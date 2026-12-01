@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: docker-compose-overview-001
     title: Docker Compose là gì và giải quyết bài toán ứng dụng nhiều container như thế nào
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: docker-compose-overview-002
     title: Phân biệt Docker Engine, Docker CLI, Dockerfile và Docker Compose
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: docker-compose-overview-003
     title: Mối liên hệ giữa project, service, container, image, network và volume
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: docker-compose-overview-004
     title: Hiểu cấu hình khai báo và cách Compose đưa ứng dụng về trạng thái mong muốn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: docker-compose-overview-005
     title: Phân biệt chạy nhiều lệnh docker run với quản lý một ứng dụng bằng Compose
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: docker-compose-overview-006
     title: Nhận diện phạm vi phát triển, kiểm thử và triển khai trên một máy chủ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: docker-compose-overview-007
     title: Phân biệt Docker Compose với Docker Swarm và Kubernetes
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -67,7 +67,7 @@ menu:
     summary: ''
   - slug: docker-compose-overview-008
     title: Điều kiện tiên quyết và lộ trình thực hành Compose
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -79,7 +79,7 @@ menu:
   childs:
   - slug: installation-environment-001
     title: Chuẩn bị Docker Engine hoặc Docker Desktop và kiểm tra daemon
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
     summary: ''
   - slug: installation-environment-002
     title: Cài đặt Compose CLI plugin và kiểm tra bằng docker compose version
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: installation-environment-003
     title: Phân biệt lệnh docker compose với docker-compose trong tài liệu cũ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: installation-environment-004
     title: Kiểm tra quyền truy cập Docker và danh tính người thực thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: installation-environment-005
     title: Xác định Docker context và máy chủ đang nhận lệnh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: installation-environment-006
     title: Chuẩn bị thư mục dự án, trình soạn thảo YAML và công cụ dòng lệnh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: installation-environment-007
     title: Kiểm tra cổng, bộ nhớ, dung lượng đĩa và kết nối tới registry
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -142,7 +142,7 @@ menu:
     summary: ''
   - slug: installation-environment-008
     title: Xác minh tính năng được hỗ trợ theo phiên bản Compose và nền tảng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -154,7 +154,7 @@ menu:
   childs:
   - slug: first-compose-app-001
     title: Tạo compose.yaml cho một dịch vụ đơn giản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -163,7 +163,7 @@ menu:
     summary: ''
   - slug: first-compose-app-002
     title: Chạy ứng dụng bằng docker compose up và chế độ tách terminal
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
     summary: ''
   - slug: first-compose-app-003
     title: Quan sát container, network và tài nguyên do Compose tạo
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: first-compose-app-004
     title: Kiểm tra dịch vụ bằng ps, logs và yêu cầu truy cập thực tế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: first-compose-app-005
     title: Thay đổi cấu hình rồi chạy up để đối chiếu hành vi cập nhật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
     summary: ''
   - slug: first-compose-app-006
     title: Thêm dịch vụ thứ hai và kết nối bằng tên service
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -208,7 +208,7 @@ menu:
     summary: ''
   - slug: first-compose-app-007
     title: Dừng ứng dụng và phân biệt giữ lại container với gỡ bỏ tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -217,7 +217,7 @@ menu:
     summary: ''
   - slug: first-compose-app-008
     title: Dọn môi trường thực hành mà vẫn bảo toàn dữ liệu cần giữ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -229,7 +229,7 @@ menu:
   childs:
   - slug: compose-yaml-structure-001
     title: Đọc cấu trúc Compose Specification và các phần khai báo cấp cao
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -238,7 +238,7 @@ menu:
     summary: ''
   - slug: compose-yaml-structure-002
     title: Vai trò của services, networks, volumes, configs và secrets
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -247,7 +247,7 @@ menu:
     summary: ''
   - slug: compose-yaml-structure-003
     title: Phân biệt tên service với thuộc tính cấu hình bên trong service
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -256,7 +256,7 @@ menu:
     summary: ''
   - slug: compose-yaml-structure-004
     title: Sử dụng chuỗi, số, boolean, list và mapping đúng kiểu YAML
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -265,7 +265,7 @@ menu:
     summary: ''
   - slug: compose-yaml-structure-005
     title: Hiểu ảnh hưởng của thụt dòng, dấu nháy và ký tự đặc biệt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -274,7 +274,7 @@ menu:
     summary: ''
   - slug: compose-yaml-structure-006
     title: Phân biệt cú pháp ngắn với cú pháp đầy đủ của cùng thuộc tính
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: compose-yaml-structure-007
     title: Sử dụng YAML anchor, alias và extension field x-* để giảm lặp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -292,7 +292,7 @@ menu:
     summary: ''
   - slug: compose-yaml-structure-008
     title: Phân biệt trường version trong tệp cũ với khả năng thực thi của Compose CLI
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -301,7 +301,7 @@ menu:
     summary: ''
   - slug: compose-yaml-structure-009
     title: Kiểm tra và xem mô hình cấu hình hiệu lực bằng docker compose config
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -310,7 +310,7 @@ menu:
     summary: ''
   - slug: compose-yaml-structure-010
     title: Đọc lỗi schema và xử lý trường cấu hình không được hỗ trợ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -322,7 +322,7 @@ menu:
   childs:
   - slug: projects-identifiers-001
     title: Hiểu project là ranh giới nhóm tài nguyên của một lần chạy ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -331,7 +331,7 @@ menu:
     summary: ''
   - slug: projects-identifiers-002
     title: Xác định tên project từ -p, COMPOSE_PROJECT_NAME, name và thư mục
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -340,7 +340,7 @@ menu:
     summary: ''
   - slug: projects-identifiers-003
     title: Phân biệt thư mục làm việc, project directory và vị trí tệp Compose
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -349,7 +349,7 @@ menu:
     summary: ''
   - slug: projects-identifiers-004
     title: Chọn tệp bằng -f và quản lý COMPOSE_FILE có kiểm soát
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
     summary: ''
   - slug: projects-identifiers-005
     title: Nhận diện tên container, network và volume được Compose sinh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -367,7 +367,7 @@ menu:
     summary: ''
   - slug: projects-identifiers-006
     title: Sử dụng labels để truy vết tài nguyên thuộc project
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: projects-identifiers-007
     title: Chạy nhiều bản sao cùng ứng dụng mà không trùng project
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -385,7 +385,7 @@ menu:
     summary: ''
   - slug: projects-identifiers-008
     title: Đánh giá tác động của tên tài nguyên cố định tới khả năng cô lập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -394,7 +394,7 @@ menu:
     summary: ''
   - slug: projects-identifiers-009
     title: Nhận diện orphan container khi cấu hình service thay đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -406,7 +406,7 @@ menu:
   childs:
   - slug: service-definitions-001
     title: Chọn image hoặc build làm nguồn tạo container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -415,7 +415,7 @@ menu:
     summary: ''
   - slug: service-definitions-002
     title: Cấu hình command và entrypoint rồi đối chiếu với mặc định của image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -424,7 +424,7 @@ menu:
     summary: ''
   - slug: service-definitions-003
     title: Phân biệt lệnh dạng danh sách với lệnh cần shell xử lý
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -433,7 +433,7 @@ menu:
     summary: ''
   - slug: service-definitions-004
     title: Thiết lập working_dir, user và init theo nhu cầu tiến trình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -442,7 +442,7 @@ menu:
     summary: ''
   - slug: service-definitions-005
     title: Phân biệt container_name, hostname và tên service
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -451,7 +451,7 @@ menu:
     summary: ''
   - slug: service-definitions-006
     title: Thiết lập labels, stdin_open và tty đúng mục đích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -460,7 +460,7 @@ menu:
     summary: ''
   - slug: service-definitions-007
     title: Quản lý thiết bị, capabilities và tùy chọn đặc quyền khi thật sự cần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -469,7 +469,7 @@ menu:
     summary: ''
   - slug: service-definitions-008
     title: Phân biệt tài nguyên được khai báo với hành vi ứng dụng bên trong container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -478,7 +478,7 @@ menu:
     summary: ''
   - slug: service-definitions-009
     title: Đọc cấu hình hiệu lực để phát hiện mặc định bị ghi đè ngoài ý muốn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -490,7 +490,7 @@ menu:
   childs:
   - slug: cli-lifecycle-001
     title: Phân biệt up, create và start trong vòng đời ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -499,7 +499,7 @@ menu:
     summary: ''
   - slug: cli-lifecycle-002
     title: Phân biệt stop, restart, down và rm theo tài nguyên bị tác động
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -508,7 +508,7 @@ menu:
     summary: ''
   - slug: cli-lifecycle-003
     title: Hiểu khi nào up tái tạo container do cấu hình hoặc image thay đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -517,7 +517,7 @@ menu:
     summary: ''
   - slug: cli-lifecycle-004
     title: Sử dụng tùy chọn build, no-deps và force-recreate đúng tình huống
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -526,7 +526,7 @@ menu:
     summary: ''
   - slug: cli-lifecycle-005
     title: Phân biệt run tạo container dùng một lần với exec chạy trong container đang có
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -535,7 +535,7 @@ menu:
     summary: ''
   - slug: cli-lifecycle-006
     title: Kiểm soát cổng và dọn container dùng một lần với run --service-ports cùng --rm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -544,7 +544,7 @@ menu:
     summary: ''
   - slug: cli-lifecycle-007
     title: Hiểu lệnh chạy riêng một service và phạm vi dependency đi kèm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -553,7 +553,7 @@ menu:
     summary: ''
   - slug: cli-lifecycle-008
     title: Quản lý exit code của tiến trình, service và lệnh Compose
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -562,7 +562,7 @@ menu:
     summary: ''
   - slug: cli-lifecycle-009
     title: Theo dõi container kết thúc bằng wait và phân biệt với chờ trạng thái sẵn sàng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -571,7 +571,7 @@ menu:
     summary: ''
   - slug: cli-lifecycle-010
     title: Đánh giá ảnh hưởng của remove-orphans trước khi dọn container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -580,7 +580,7 @@ menu:
     summary: ''
   - slug: cli-lifecycle-011
     title: Kiểm tra phạm vi project trước mọi thao tác dừng hoặc xóa
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -592,7 +592,7 @@ menu:
   childs:
   - slug: image-builds-001
     title: Khai báo build context và đường dẫn Dockerfile
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -601,7 +601,7 @@ menu:
     summary: ''
   - slug: image-builds-002
     title: Phân biệt đường dẫn Dockerfile với phạm vi tệp được gửi vào build
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -610,7 +610,7 @@ menu:
     summary: ''
   - slug: image-builds-003
     title: Truyền build args và phân biệt với biến môi trường lúc chạy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -619,7 +619,7 @@ menu:
     summary: ''
   - slug: image-builds-004
     title: Chọn target trong Dockerfile nhiều giai đoạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -628,7 +628,7 @@ menu:
     summary: ''
   - slug: image-builds-005
     title: Kết hợp build với image và hiểu tên image đầu ra
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -637,7 +637,7 @@ menu:
     summary: ''
   - slug: image-builds-006
     title: Thiết lập chính sách build hoặc pull theo mục đích sử dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -646,7 +646,7 @@ menu:
     summary: ''
   - slug: image-builds-007
     title: Sử dụng cache để tăng tốc và nhận diện khi cần build lại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -655,7 +655,7 @@ menu:
     summary: ''
   - slug: image-builds-008
     title: Truyền build secrets hoặc SSH theo khả năng hỗ trợ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -664,7 +664,7 @@ menu:
     summary: ''
   - slug: image-builds-009
     title: Tránh đưa bí mật vào ARG, lớp image và build context
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -673,7 +673,7 @@ menu:
     summary: ''
   - slug: image-builds-010
     title: Kiểm tra nền tảng build và khả năng tái hiện giữa máy phát triển với CI
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -685,7 +685,7 @@ menu:
   childs:
   - slug: image-registry-001
     title: Lựa chọn image theo tag hoặc digest và kiểm soát tính bất biến
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -694,7 +694,7 @@ menu:
     summary: ''
   - slug: image-registry-002
     title: Phân biệt tên image cục bộ với địa chỉ image trong registry
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -703,7 +703,7 @@ menu:
     summary: ''
   - slug: image-registry-003
     title: Kéo image bằng pull và đọc chính sách pull của service
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -712,7 +712,7 @@ menu:
     summary: ''
   - slug: image-registry-004
     title: Đăng nhập registry mà không đưa thông tin xác thực vào Compose YAML
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -721,7 +721,7 @@ menu:
     summary: ''
   - slug: image-registry-005
     title: Gắn tên image cho bản build để phục vụ push và chia sẻ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -730,7 +730,7 @@ menu:
     summary: ''
   - slug: image-registry-006
     title: Đẩy image bằng Compose trong phạm vi service có cấu hình phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -739,7 +739,7 @@ menu:
     summary: ''
   - slug: image-registry-007
     title: Xử lý image không tồn tại, quyền truy cập bị từ chối và lỗi mạng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -748,7 +748,7 @@ menu:
     summary: ''
   - slug: image-registry-008
     title: Quản lý image cache cục bộ và dọn image có chủ đích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -757,7 +757,7 @@ menu:
     summary: ''
   - slug: image-registry-009
     title: Phân biệt cập nhật tag từ registry với container đang chạy phiên bản cũ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -769,7 +769,7 @@ menu:
   childs:
   - slug: variable-interpolation-001
     title: Hiểu nội suy biến xảy ra khi Compose đọc mô hình cấu hình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -778,7 +778,7 @@ menu:
     summary: ''
   - slug: variable-interpolation-002
     title: Sử dụng biến từ shell, .env và --env-file cho nội suy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -787,7 +787,7 @@ menu:
     summary: ''
   - slug: variable-interpolation-003
     title: Đối chiếu thứ tự ưu tiên của nguồn biến dùng để nội suy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -796,7 +796,7 @@ menu:
     summary: ''
   - slug: variable-interpolation-004
     title: Khai báo giá trị mặc định và yêu cầu biến bắt buộc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -805,7 +805,7 @@ menu:
     summary: ''
   - slug: variable-interpolation-005
     title: Phân biệt biến không được đặt với biến có giá trị rỗng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -814,7 +814,7 @@ menu:
     summary: ''
   - slug: variable-interpolation-006
     title: Sử dụng $$ để trì hoãn nội suy cho tiến trình bên trong container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -823,7 +823,7 @@ menu:
     summary: ''
   - slug: variable-interpolation-007
     title: Xử lý dấu nháy, ký tự đặc biệt và đường dẫn trong giá trị biến
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -832,7 +832,7 @@ menu:
     summary: ''
   - slug: variable-interpolation-008
     title: Kiểm tra mô hình đã nội suy bằng docker compose config
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -841,7 +841,7 @@ menu:
     summary: ''
   - slug: variable-interpolation-009
     title: Tránh hiểu nhầm .env tự động đưa mọi biến vào container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -850,7 +850,7 @@ menu:
     summary: ''
   - slug: variable-interpolation-010
     title: Ngăn lộ giá trị nhạy cảm khi in cấu hình hoặc ghi log
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -862,7 +862,7 @@ menu:
   childs:
   - slug: container-environment-variables-001
     title: Khai báo environment bằng mapping hoặc danh sách
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -871,7 +871,7 @@ menu:
     summary: ''
   - slug: container-environment-variables-002
     title: Truyền biến qua env_file và phân biệt với .env dùng cho nội suy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -880,7 +880,7 @@ menu:
     summary: ''
   - slug: container-environment-variables-003
     title: Đối chiếu ưu tiên giữa tùy chọn CLI, environment, env_file và ENV của image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -889,7 +889,7 @@ menu:
     summary: ''
   - slug: container-environment-variables-004
     title: Kết hợp nhiều env_file và kiểm tra thứ tự ghi đè
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -898,7 +898,7 @@ menu:
     summary: ''
   - slug: container-environment-variables-005
     title: Xử lý giá trị rỗng, biến bị bỏ qua và giá trị cần giữ nguyên ký tự
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -907,7 +907,7 @@ menu:
     summary: ''
   - slug: container-environment-variables-006
     title: Phân biệt cấu hình lúc build với cấu hình lúc container chạy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -916,7 +916,7 @@ menu:
     summary: ''
   - slug: container-environment-variables-007
     title: Kiểm tra biến thực tế trong container mà không làm lộ bí mật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -925,7 +925,7 @@ menu:
     summary: ''
   - slug: container-environment-variables-008
     title: Quản lý tệp mẫu .env.example và dữ liệu riêng của từng môi trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -934,7 +934,7 @@ menu:
     summary: ''
   - slug: container-environment-variables-009
     title: Nhận diện thay đổi biến cần tái tạo container thay vì chỉ restart
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -946,7 +946,7 @@ menu:
   childs:
   - slug: networking-name-resolution-001
     title: Hiểu default network và cơ chế kết nối giữa các service
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -955,7 +955,7 @@ menu:
     summary: ''
   - slug: networking-name-resolution-002
     title: Sử dụng tên service để truy cập thay cho địa chỉ IP thay đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -964,7 +964,7 @@ menu:
     summary: ''
   - slug: networking-name-resolution-003
     title: Phân biệt localhost trong container với host và container khác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -973,7 +973,7 @@ menu:
     summary: ''
   - slug: networking-name-resolution-004
     title: Khai báo nhiều network để phân chia các nhóm dịch vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -982,7 +982,7 @@ menu:
     summary: ''
   - slug: networking-name-resolution-005
     title: Đặt network alias và hiểu phạm vi phân giải tên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -991,7 +991,7 @@ menu:
     summary: ''
   - slug: networking-name-resolution-006
     title: Kết nối tới external network có sẵn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1000,7 +1000,7 @@ menu:
     summary: ''
   - slug: networking-name-resolution-007
     title: Sử dụng internal network và kiểm tra phạm vi kết nối thực tế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1009,7 +1009,7 @@ menu:
     summary: ''
   - slug: networking-name-resolution-008
     title: Đánh giá network_mode và giới hạn theo nền tảng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1018,7 +1018,7 @@ menu:
     summary: ''
   - slug: networking-name-resolution-009
     title: Truy cập dịch vụ trên host bằng cơ chế phù hợp với môi trường chạy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1027,7 +1027,7 @@ menu:
     summary: ''
   - slug: networking-name-resolution-010
     title: Kiểm tra DNS, tuyến đường và kết nối khi service không giao tiếp được
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1036,7 +1036,7 @@ menu:
     summary: ''
   - slug: networking-name-resolution-011
     title: Tránh cố định địa chỉ IP khi tên dịch vụ đã đáp ứng yêu cầu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1048,7 +1048,7 @@ menu:
   childs:
   - slug: ports-access-001
     title: Phân biệt cổng ứng dụng trong container với cổng công bố trên host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1057,7 +1057,7 @@ menu:
     summary: ''
   - slug: ports-access-002
     title: Khai báo ports bằng cú pháp ngắn và cú pháp đầy đủ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1066,7 +1066,7 @@ menu:
     summary: ''
   - slug: ports-access-003
     title: Giới hạn địa chỉ bind trên host theo phạm vi truy cập cần thiết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1075,7 +1075,7 @@ menu:
     summary: ''
   - slug: ports-access-004
     title: Phân biệt expose với ports và cơ chế kết nối nội bộ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1084,7 +1084,7 @@ menu:
     summary: ''
   - slug: ports-access-005
     title: Hiểu vì sao expose không thay thế tường lửa hoặc phân tách mạng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1093,7 +1093,7 @@ menu:
     summary: ''
   - slug: ports-access-006
     title: Xử lý cổng host bị trùng khi chạy nhiều project hoặc nhiều replica
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1102,7 +1102,7 @@ menu:
     summary: ''
   - slug: ports-access-007
     title: Kiểm tra cổng được gán bằng docker compose port
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1111,7 +1111,7 @@ menu:
     summary: ''
   - slug: ports-access-008
     title: Phân biệt ứng dụng bind 127.0.0.1 với 0.0.0.0 bên trong container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1120,7 +1120,7 @@ menu:
     summary: ''
   - slug: ports-access-009
     title: Đặt reverse proxy phía trước nhiều service khi cần một điểm truy cập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1129,7 +1129,7 @@ menu:
     summary: ''
   - slug: ports-access-010
     title: Kiểm tra khả năng truy cập từ host, container khác và máy bên ngoài
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1141,7 +1141,7 @@ menu:
   childs:
   - slug: volumes-data-001
     title: Phân biệt dữ liệu trong lớp ghi container với dữ liệu lưu bền vững
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1150,7 +1150,7 @@ menu:
     summary: ''
   - slug: volumes-data-002
     title: Khai báo named volume và gắn vào đúng đường dẫn dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1159,7 +1159,7 @@ menu:
     summary: ''
   - slug: volumes-data-003
     title: Phân biệt named volume, anonymous volume và external volume
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1168,7 +1168,7 @@ menu:
     summary: ''
   - slug: volumes-data-004
     title: Hiểu tên volume theo project và ảnh hưởng của thay đổi tên project
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1177,7 +1177,7 @@ menu:
     summary: ''
   - slug: volumes-data-005
     title: Kiểm tra quyền sở hữu, UID, GID và quyền ghi của tiến trình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1186,7 +1186,7 @@ menu:
     summary: ''
   - slug: volumes-data-006
     title: Đánh giá nội dung ban đầu khi gắn volume vào đường dẫn trong image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1195,7 +1195,7 @@ menu:
     summary: ''
   - slug: volumes-data-007
     title: Đọc thông tin volume và xác minh dữ liệu sau khi container được tái tạo
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1204,7 +1204,7 @@ menu:
     summary: ''
   - slug: volumes-data-008
     title: Phân biệt down thông thường với down --volumes
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1213,7 +1213,7 @@ menu:
     summary: ''
   - slug: volumes-data-009
     title: Hiểu vòng đời external volume và trách nhiệm dọn dẹp của người quản trị
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1222,7 +1222,7 @@ menu:
     summary: ''
   - slug: volumes-data-010
     title: Tránh coi việc dữ liệu còn tồn tại là bằng chứng đã có bản sao lưu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1234,7 +1234,7 @@ menu:
   childs:
   - slug: bind-mount-tmpfs-001
     title: Phân biệt bind mount với volume do Docker quản lý
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1243,7 +1243,7 @@ menu:
     summary: ''
   - slug: bind-mount-tmpfs-002
     title: Gắn mã nguồn hoặc tệp cấu hình từ host vào container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1252,7 +1252,7 @@ menu:
     summary: ''
   - slug: bind-mount-tmpfs-003
     title: Hiểu đường dẫn tương đối, đường dẫn tuyệt đối và thư mục gốc để phân giải
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1261,7 +1261,7 @@ menu:
     summary: ''
   - slug: bind-mount-tmpfs-004
     title: Phân biệt gắn một tệp với gắn cả thư mục
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1270,7 +1270,7 @@ menu:
     summary: ''
   - slug: bind-mount-tmpfs-005
     title: Nhận diện nội dung image bị che khuất khi mount đè lên đường dẫn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1279,7 +1279,7 @@ menu:
     summary: ''
   - slug: bind-mount-tmpfs-006
     title: Sử dụng chế độ chỉ đọc cho dữ liệu không cần sửa từ container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1288,7 +1288,7 @@ menu:
     summary: ''
   - slug: bind-mount-tmpfs-007
     title: Xử lý khác biệt quyền tệp và hiệu năng chia sẻ thư mục giữa các nền tảng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1297,7 +1297,7 @@ menu:
     summary: ''
   - slug: bind-mount-tmpfs-008
     title: Sử dụng tmpfs cho dữ liệu tạm thời theo khả năng hỗ trợ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1306,7 +1306,7 @@ menu:
     summary: ''
   - slug: bind-mount-tmpfs-009
     title: Nhận diện rủi ro tạo nhầm thư mục host hoặc ghi dữ liệu ngoài ý muốn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1318,7 +1318,7 @@ menu:
   childs:
   - slug: configs-secrets-001
     title: Phân biệt cấu hình thông thường với dữ liệu bí mật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1327,7 +1327,7 @@ menu:
     summary: ''
   - slug: configs-secrets-002
     title: Khai báo configs và cấp cho từng service cần đọc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1336,7 +1336,7 @@ menu:
     summary: ''
   - slug: configs-secrets-003
     title: Khai báo secrets từ nguồn được hỗ trợ và cấp quyền theo service
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1345,7 +1345,7 @@ menu:
     summary: ''
   - slug: configs-secrets-004
     title: Đọc bí mật từ tệp trong container thay cho nhúng trực tiếp vào YAML
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1354,7 +1354,7 @@ menu:
     summary: ''
   - slug: configs-secrets-005
     title: Kiểm tra đường dẫn đích, quyền truy cập và hỗ trợ UID hoặc GID thực tế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1363,7 +1363,7 @@ menu:
     summary: ''
   - slug: configs-secrets-006
     title: Phân biệt secrets của Compose với kho bí mật có mã hóa và luân chuyển tập trung
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1372,7 +1372,7 @@ menu:
     summary: ''
   - slug: configs-secrets-007
     title: Ngăn lưu tệp bí mật trong Git, image hoặc artifact chia sẻ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1381,7 +1381,7 @@ menu:
     summary: ''
   - slug: configs-secrets-008
     title: Xác định thay đổi cần tái tạo container hoặc nạp lại cấu hình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1390,7 +1390,7 @@ menu:
     summary: ''
   - slug: configs-secrets-009
     title: Thiết kế cách thay thế bí mật và thu hồi giá trị cũ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1399,7 +1399,7 @@ menu:
     summary: ''
   - slug: configs-secrets-010
     title: Xử lý thiếu tệp cấu hình hoặc bí mật trước khi khởi động ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1411,7 +1411,7 @@ menu:
   childs:
   - slug: dependencies-startup-order-001
     title: Hiểu depends_on mô tả quan hệ giữa các service
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1420,7 +1420,7 @@ menu:
     summary: ''
   - slug: dependencies-startup-order-002
     title: Phân biệt container đã chạy với dịch vụ đã sẵn sàng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1429,7 +1429,7 @@ menu:
     summary: ''
   - slug: dependencies-startup-order-003
     title: Sử dụng điều kiện service_started và hiểu giới hạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1438,7 +1438,7 @@ menu:
     summary: ''
   - slug: dependencies-startup-order-004
     title: Kết hợp healthcheck với điều kiện service_healthy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1447,7 +1447,7 @@ menu:
     summary: ''
   - slug: dependencies-startup-order-005
     title: Dùng service_completed_successfully cho công việc khởi tạo một lần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1456,7 +1456,7 @@ menu:
     summary: ''
   - slug: dependencies-startup-order-006
     title: Phân biệt depends_on.restart với restart policy của container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1465,7 +1465,7 @@ menu:
     summary: ''
   - slug: dependencies-startup-order-007
     title: Hiểu thứ tự dừng và tác động của dependency khi thao tác từng service
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1474,7 +1474,7 @@ menu:
     summary: ''
   - slug: dependencies-startup-order-008
     title: Tránh vòng phụ thuộc và giả định thứ tự chỉ dựa vào vị trí trong YAML
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1483,7 +1483,7 @@ menu:
     summary: ''
   - slug: dependencies-startup-order-009
     title: Thiết kế retry trong ứng dụng khi dependency mất kết nối sau khi đã khởi động
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1492,7 +1492,7 @@ menu:
     summary: ''
   - slug: dependencies-startup-order-010
     title: Nhận diện giới hạn của depends_on trong bảo đảm hệ thống luôn sẵn sàng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1504,7 +1504,7 @@ menu:
   childs:
   - slug: healthchecks-restarts-001
     title: Khai báo healthcheck bằng lệnh phù hợp với image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1513,7 +1513,7 @@ menu:
     summary: ''
   - slug: healthchecks-restarts-002
     title: Phân biệt CMD với CMD-SHELL trong kiểm tra sức khỏe
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1522,7 +1522,7 @@ menu:
     summary: ''
   - slug: healthchecks-restarts-003
     title: Thiết lập interval, timeout, retries và thời gian khởi động
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1531,7 +1531,7 @@ menu:
     summary: ''
   - slug: healthchecks-restarts-004
     title: Phân biệt tiến trình còn chạy với chức năng ứng dụng đang hoạt động
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1540,7 +1540,7 @@ menu:
     summary: ''
   - slug: healthchecks-restarts-005
     title: Kiểm tra trạng thái healthy, unhealthy và lịch sử kiểm tra
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1549,7 +1549,7 @@ menu:
     summary: ''
   - slug: healthchecks-restarts-006
     title: Sử dụng up --wait theo khả năng của Compose CLI
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1558,7 +1558,7 @@ menu:
     summary: ''
   - slug: healthchecks-restarts-007
     title: Phân biệt healthcheck thất bại với điều kiện tự khởi động lại container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1567,7 +1567,7 @@ menu:
     summary: ''
   - slug: healthchecks-restarts-008
     title: Chọn restart policy theo yêu cầu và hiểu tác động khi dừng thủ công
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1576,7 +1576,7 @@ menu:
     summary: ''
   - slug: healthchecks-restarts-009
     title: Nhận diện vòng lặp khởi động lại và điều tra nguyên nhân trước khi tăng retry
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1585,7 +1585,7 @@ menu:
     summary: ''
   - slug: healthchecks-restarts-010
     title: Thiết kế kiểm tra tránh gây tải lớn hoặc làm lộ thông tin nhạy cảm
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1597,7 +1597,7 @@ menu:
   childs:
   - slug: processes-graceful-shutdown-001
     title: Hiểu vai trò PID 1 và cách tiến trình nhận tín hiệu trong container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1606,7 +1606,7 @@ menu:
     summary: ''
   - slug: processes-graceful-shutdown-002
     title: Phối hợp entrypoint, command và ứng dụng để chuyển tiếp tín hiệu đúng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1615,7 +1615,7 @@ menu:
     summary: ''
   - slug: processes-graceful-shutdown-003
     title: Sử dụng init khi cần xử lý tiến trình con phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1624,7 +1624,7 @@ menu:
     summary: ''
   - slug: processes-graceful-shutdown-004
     title: Cấu hình stop_signal và stop_grace_period
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1633,7 +1633,7 @@ menu:
     summary: ''
   - slug: processes-graceful-shutdown-005
     title: Ngừng nhận yêu cầu mới trước khi kết thúc tiến trình
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1642,7 +1642,7 @@ menu:
     summary: ''
   - slug: processes-graceful-shutdown-006
     title: Hoàn tất giao dịch hoặc tác vụ đang chạy trong thời gian cho phép
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1651,7 +1651,7 @@ menu:
     summary: ''
   - slug: processes-graceful-shutdown-007
     title: Phân biệt dừng có kiểm soát với bị cưỡng chế kết thúc
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1660,7 +1660,7 @@ menu:
     summary: ''
   - slug: processes-graceful-shutdown-008
     title: Kiểm tra exit code và lý do container thoát
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1669,7 +1669,7 @@ menu:
     summary: ''
   - slug: processes-graceful-shutdown-009
     title: Thực hành stop, restart và down mà không làm hỏng dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1681,7 +1681,7 @@ menu:
   childs:
   - slug: compose-file-merging-reuse-001
     title: Kết hợp nhiều tệp Compose bằng -f theo thứ tự xác định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1690,7 +1690,7 @@ menu:
     summary: ''
   - slug: compose-file-merging-reuse-002
     title: Hiểu tệp mặc định và tệp override được nạp khi không chỉ định -f
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1699,7 +1699,7 @@ menu:
     summary: ''
   - slug: compose-file-merging-reuse-003
     title: Phân biệt quy tắc ghép mapping, danh sách và giá trị đơn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1708,7 +1708,7 @@ menu:
     summary: ''
   - slug: compose-file-merging-reuse-004
     title: Kiểm tra đường dẫn tương đối khi ghép nhiều tệp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1717,7 +1717,7 @@ menu:
     summary: ''
   - slug: compose-file-merging-reuse-005
     title: Sử dụng extension field và YAML anchor cho phần cấu hình lặp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1726,7 +1726,7 @@ menu:
     summary: ''
   - slug: compose-file-merging-reuse-006
     title: Phân biệt merge của YAML với merge của mô hình Compose
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1735,7 +1735,7 @@ menu:
     summary: ''
   - slug: compose-file-merging-reuse-007
     title: Tái sử dụng service bằng extends và kiểm tra tài nguyên liên quan
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1744,7 +1744,7 @@ menu:
     summary: ''
   - slug: compose-file-merging-reuse-008
     title: Sử dụng include để tổ chức nhiều mô hình theo khả năng hỗ trợ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1753,7 +1753,7 @@ menu:
     summary: ''
   - slug: compose-file-merging-reuse-009
     title: Nhận diện cổng, volume hoặc biến môi trường bị giữ lại ngoài dự kiến
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1762,7 +1762,7 @@ menu:
     summary: ''
   - slug: compose-file-merging-reuse-010
     title: Đọc cấu hình cuối cùng để xác minh kết quả thay vì suy luận từng tệp riêng lẻ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1774,7 +1774,7 @@ menu:
   childs:
   - slug: profiles-optional-services-001
     title: Hiểu profile dùng để chọn nhóm service cần kích hoạt
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1783,7 +1783,7 @@ menu:
     summary: ''
   - slug: profiles-optional-services-002
     title: Khai báo profiles cho công cụ quản trị, kiểm thử và chẩn đoán
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1792,7 +1792,7 @@ menu:
     summary: ''
   - slug: profiles-optional-services-003
     title: Kích hoạt profile qua CLI hoặc COMPOSE_PROFILES
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1801,7 +1801,7 @@ menu:
     summary: ''
   - slug: profiles-optional-services-004
     title: Phân biệt service không gắn profile với service tùy chọn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1810,7 +1810,7 @@ menu:
     summary: ''
   - slug: profiles-optional-services-005
     title: Hiểu hành vi khi gọi trực tiếp một service có profile
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1819,7 +1819,7 @@ menu:
     summary: ''
   - slug: profiles-optional-services-006
     title: Kiểm tra quan hệ phụ thuộc giữa các service thuộc nhiều profile
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1828,7 +1828,7 @@ menu:
     summary: ''
   - slug: profiles-optional-services-007
     title: Tránh xem profile là cơ chế phân quyền hoặc cô lập bảo mật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1837,7 +1837,7 @@ menu:
     summary: ''
   - slug: profiles-optional-services-008
     title: Thiết kế bộ profile phát triển, kiểm thử và vận hành dễ sử dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1846,7 +1846,7 @@ menu:
     summary: ''
   - slug: profiles-optional-services-009
     title: Xác minh các tổ hợp profile không tạo cấu hình thiếu dependency
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1858,7 +1858,7 @@ menu:
   childs:
   - slug: development-workflows-001
     title: Kết hợp mã nguồn trên host với runtime trong container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1867,7 +1867,7 @@ menu:
     summary: ''
   - slug: development-workflows-002
     title: Phân biệt bind mount, đồng bộ tệp và build lại image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1876,7 +1876,7 @@ menu:
     summary: ''
   - slug: development-workflows-003
     title: Sử dụng Compose Watch theo khả năng của phiên bản
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1885,7 +1885,7 @@ menu:
     summary: ''
   - slug: development-workflows-004
     title: Thiết kế hành động đồng bộ, khởi động lại hoặc build lại khi tệp thay đổi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1894,7 +1894,7 @@ menu:
     summary: ''
   - slug: development-workflows-005
     title: Loại trừ thư mục phụ thuộc, tệp sinh và dữ liệu nhạy cảm khỏi theo dõi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1903,7 +1903,7 @@ menu:
     summary: ''
   - slug: development-workflows-006
     title: Tránh xung đột giữa thư mục phụ thuộc trên host với môi trường container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1912,7 +1912,7 @@ menu:
     summary: ''
   - slug: development-workflows-007
     title: Gắn cổng gỡ lỗi và giới hạn phạm vi truy cập
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1921,7 +1921,7 @@ menu:
     summary: ''
   - slug: development-workflows-008
     title: Dùng exec, run và cp phục vụ công việc phát triển hằng ngày
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1930,7 +1930,7 @@ menu:
     summary: ''
   - slug: development-workflows-009
     title: Tổ chức lệnh khởi động, kiểm tra và dọn môi trường cho thành viên mới
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1939,7 +1939,7 @@ menu:
     summary: ''
   - slug: development-workflows-010
     title: Đánh giá hiệu năng vòng lặp sửa mã và khả năng tái hiện trên máy khác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1951,7 +1951,7 @@ menu:
   childs:
   - slug: database-initialization-001
     title: Khai báo dịch vụ cơ sở dữ liệu với image và volume phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1960,7 +1960,7 @@ menu:
     summary: ''
   - slug: database-initialization-002
     title: Truyền thông tin kết nối cho ứng dụng qua tên service và cổng nội bộ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1969,7 +1969,7 @@ menu:
     summary: ''
   - slug: database-initialization-003
     title: Phân biệt cơ sở dữ liệu khởi động xong với đã sẵn sàng nhận truy vấn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1978,7 +1978,7 @@ menu:
     summary: ''
   - slug: database-initialization-004
     title: Hiểu điều kiện chạy script khởi tạo phụ thuộc từng image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1987,7 +1987,7 @@ menu:
     summary: ''
   - slug: database-initialization-005
     title: Tách migration thành công việc một lần khi phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1996,7 +1996,7 @@ menu:
     summary: ''
   - slug: database-initialization-006
     title: Phối hợp migration thành công trước khi khởi động ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2005,7 +2005,7 @@ menu:
     summary: ''
   - slug: database-initialization-007
     title: Quản lý dữ liệu mẫu và tránh nạp lặp gây trùng dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2014,7 +2014,7 @@ menu:
     summary: ''
   - slug: database-initialization-008
     title: Thay đổi tài khoản hoặc cấu hình mà không nhầm với tái khởi tạo dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2023,7 +2023,7 @@ menu:
     summary: ''
   - slug: database-initialization-009
     title: Đánh giá nâng cấp image cơ sở dữ liệu và tương thích dữ liệu đang có
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2032,7 +2032,7 @@ menu:
     summary: ''
   - slug: database-initialization-010
     title: Sao lưu trước thay đổi và kiểm chứng khả năng khôi phục
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2044,7 +2044,7 @@ menu:
   childs:
   - slug: multi-tier-applications-001
     title: Mô hình hóa frontend, API, cơ sở dữ liệu, cache và hàng đợi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2053,7 +2053,7 @@ menu:
     summary: ''
   - slug: multi-tier-applications-002
     title: Phân chia network cho dịch vụ công khai và dịch vụ nội bộ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2062,7 +2062,7 @@ menu:
     summary: ''
   - slug: multi-tier-applications-003
     title: Phân biệt địa chỉ API mà trình duyệt truy cập với địa chỉ dùng giữa container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2071,7 +2071,7 @@ menu:
     summary: ''
   - slug: multi-tier-applications-004
     title: Đặt reverse proxy để định tuyến và phục vụ nhiều thành phần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2080,7 +2080,7 @@ menu:
     summary: ''
   - slug: multi-tier-applications-005
     title: Truyền cấu hình kết nối giữa ứng dụng với cache hoặc message broker
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2089,7 +2089,7 @@ menu:
     summary: ''
   - slug: multi-tier-applications-006
     title: Tổ chức worker và tác vụ định kỳ tách khỏi dịch vụ nhận HTTP
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2098,7 +2098,7 @@ menu:
     summary: ''
   - slug: multi-tier-applications-007
     title: Phối hợp healthcheck, dependency và retry cho toàn bộ luồng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2107,7 +2107,7 @@ menu:
     summary: ''
   - slug: multi-tier-applications-008
     title: Quản lý dữ liệu lưu bền vững riêng theo từng thành phần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2116,7 +2116,7 @@ menu:
     summary: ''
   - slug: multi-tier-applications-009
     title: Kiểm chứng luồng nghiệp vụ đi qua nhiều service thay vì chỉ kiểm tra container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2128,7 +2128,7 @@ menu:
   childs:
   - slug: testing-ci-001
     title: Tạo môi trường integration test bằng Compose
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2137,7 +2137,7 @@ menu:
     summary: ''
   - slug: testing-ci-002
     title: Tách cấu hình kiểm thử khỏi môi trường phát triển cá nhân
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2146,7 +2146,7 @@ menu:
     summary: ''
   - slug: testing-ci-003
     title: Dùng project name riêng cho mỗi lần chạy CI
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2155,7 +2155,7 @@ menu:
     summary: ''
   - slug: testing-ci-004
     title: Chờ dịch vụ sẵn sàng trước khi thực hiện kiểm thử
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2164,7 +2164,7 @@ menu:
     summary: ''
   - slug: testing-ci-005
     title: Chạy test bằng service chuyên dụng hoặc container dùng một lần
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2173,7 +2173,7 @@ menu:
     summary: ''
   - slug: testing-ci-006
     title: Kết hợp abort-on-container-exit và exit-code-from đúng mục đích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2182,7 +2182,7 @@ menu:
     summary: ''
   - slug: testing-ci-007
     title: Thu thập logs, kết quả kiểm thử và thông tin container khi thất bại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2191,7 +2191,7 @@ menu:
     summary: ''
   - slug: testing-ci-008
     title: Quản lý image cache cùng thông tin xác thực registry trong CI
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2200,7 +2200,7 @@ menu:
     summary: ''
   - slug: testing-ci-009
     title: Dọn tài nguyên cả khi kiểm thử lỗi hoặc job bị hủy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2209,7 +2209,7 @@ menu:
     summary: ''
   - slug: testing-ci-010
     title: Ngăn kiểm thử truy cập nhầm dữ liệu hoặc dịch vụ của môi trường thật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2221,7 +2221,7 @@ menu:
   childs:
   - slug: scaling-resources-001
     title: Tăng số container của một service bằng --scale
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2230,7 +2230,7 @@ menu:
     summary: ''
   - slug: scaling-resources-002
     title: Hiểu giới hạn scale khi khai báo container_name cố định
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2239,7 +2239,7 @@ menu:
     summary: ''
   - slug: scaling-resources-003
     title: Xử lý cổng host cố định khi có nhiều replica
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2248,7 +2248,7 @@ menu:
     summary: ''
   - slug: scaling-resources-004
     title: Thiết kế điểm cân bằng tải thay vì giả định Compose tự cung cấp mọi cơ chế
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2257,7 +2257,7 @@ menu:
     summary: ''
   - slug: scaling-resources-005
     title: Đánh giá khả năng chia sẻ volume và xung đột khi nhiều replica cùng ghi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2266,7 +2266,7 @@ menu:
     summary: ''
   - slug: scaling-resources-006
     title: Giới hạn CPU, bộ nhớ và số tiến trình theo khả năng triển khai
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2275,7 +2275,7 @@ menu:
     summary: ''
   - slug: scaling-resources-007
     title: Phân biệt cấu hình resource của service với phần deploy được hỗ trợ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2284,7 +2284,7 @@ menu:
     summary: ''
   - slug: scaling-resources-008
     title: Nhận diện container bị thiếu bộ nhớ hoặc bị OOM kill
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2293,7 +2293,7 @@ menu:
     summary: ''
   - slug: scaling-resources-009
     title: Kiểm tra tổng tài nguyên của toàn project trên một host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2302,7 +2302,7 @@ menu:
     summary: ''
   - slug: scaling-resources-010
     title: Phân biệt scale thủ công với autoscaling và tự phục hồi đa máy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2314,7 +2314,7 @@ menu:
   childs:
   - slug: compose-application-security-001
     title: Chạy tiến trình bằng người dùng phù hợp và hạn chế quyền root
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2323,7 +2323,7 @@ menu:
     summary: ''
   - slug: compose-application-security-002
     title: Sử dụng filesystem chỉ đọc và vùng ghi tạm khi ứng dụng cho phép
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2332,7 +2332,7 @@ menu:
     summary: ''
   - slug: compose-application-security-003
     title: Giảm capabilities và tránh privileged nếu không có lý do cụ thể
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2341,7 +2341,7 @@ menu:
     summary: ''
   - slug: compose-application-security-004
     title: Đánh giá rủi ro gắn Docker socket hoặc thư mục nhạy cảm của host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2350,7 +2350,7 @@ menu:
     summary: ''
   - slug: compose-application-security-005
     title: Giới hạn cổng công bố và cô lập các nhóm dịch vụ bằng network
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2359,7 +2359,7 @@ menu:
     summary: ''
   - slug: compose-application-security-006
     title: Quản lý bí mật ngoài mã nguồn và kiểm soát quyền đọc tệp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2368,7 +2368,7 @@ menu:
     summary: ''
   - slug: compose-application-security-007
     title: Chọn nguồn image đáng tin cậy và kiểm tra cập nhật bảo mật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2377,7 +2377,7 @@ menu:
     summary: ''
   - slug: compose-application-security-008
     title: Kiểm soát quyền truy cập Docker daemon và thông tin đăng nhập registry
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2386,7 +2386,7 @@ menu:
     summary: ''
   - slug: compose-application-security-009
     title: Tránh đưa công cụ gỡ lỗi hoặc giao diện quản trị ra mạng ngoài
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2395,7 +2395,7 @@ menu:
     summary: ''
   - slug: compose-application-security-010
     title: Rà soát cấu hình hiệu lực trước khi dùng ở môi trường quan trọng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2407,7 +2407,7 @@ menu:
   childs:
   - slug: observability-diagnostics-001
     title: Đọc trạng thái service bằng ps, ls và thông tin container liên quan
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2416,7 +2416,7 @@ menu:
     summary: ''
   - slug: observability-diagnostics-002
     title: Theo dõi logs theo service, thời gian và số dòng cần thiết
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2425,7 +2425,7 @@ menu:
     summary: ''
   - slug: observability-diagnostics-003
     title: Sử dụng events và thông tin tiến trình để phân tích vòng đời container
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2434,7 +2434,7 @@ menu:
     summary: ''
   - slug: observability-diagnostics-004
     title: Đọc cấu hình hiệu lực và kiểm tra biến môi trường phục vụ điều tra
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2443,7 +2443,7 @@ menu:
     summary: ''
   - slug: observability-diagnostics-005
     title: Chẩn đoán lỗi YAML, nội suy biến và đường dẫn tệp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2452,7 +2452,7 @@ menu:
     summary: ''
   - slug: observability-diagnostics-006
     title: Xử lý lỗi cổng bị chiếm, bind sai địa chỉ và không phân giải được tên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2461,7 +2461,7 @@ menu:
     summary: ''
   - slug: observability-diagnostics-007
     title: Điều tra volume không có dữ liệu hoặc ứng dụng bị từ chối quyền ghi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2470,7 +2470,7 @@ menu:
     summary: ''
   - slug: observability-diagnostics-008
     title: Xử lý service khởi động trước dependency hoặc healthcheck luôn thất bại
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2479,7 +2479,7 @@ menu:
     summary: ''
   - slug: observability-diagnostics-009
     title: Điều tra crash loop, exit code và container bị thiếu bộ nhớ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2488,7 +2488,7 @@ menu:
     summary: ''
   - slug: observability-diagnostics-010
     title: Phân biệt lỗi Compose, lỗi Docker Engine, lỗi image và lỗi ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2497,7 +2497,7 @@ menu:
     summary: ''
   - slug: observability-diagnostics-011
     title: Thiết kế logging có luân chuyển để tránh đầy đĩa host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2509,7 +2509,7 @@ menu:
   childs:
   - slug: multi-environment-management-001
     title: Tách cấu hình dùng chung với phần thay đổi theo môi trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2518,7 +2518,7 @@ menu:
     summary: ''
   - slug: multi-environment-management-002
     title: Kết hợp tệp override, biến đầu vào và profile đúng vai trò
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2527,7 +2527,7 @@ menu:
     summary: ''
   - slug: multi-environment-management-003
     title: Quản lý project name, cổng và dữ liệu để tránh chồng lấn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2536,7 +2536,7 @@ menu:
     summary: ''
   - slug: multi-environment-management-004
     title: Dùng image đã kiểm chứng thay vì build lại không kiểm soát ở mỗi môi trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2545,7 +2545,7 @@ menu:
     summary: ''
   - slug: multi-environment-management-005
     title: Phân phối cấu hình và bí mật riêng theo môi trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2554,7 +2554,7 @@ menu:
     summary: ''
   - slug: multi-environment-management-006
     title: Kiểm tra cấu hình hiệu lực trước khi chạy trên host đích
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2563,7 +2563,7 @@ menu:
     summary: ''
   - slug: multi-environment-management-007
     title: Quản lý Docker context từ xa và xác minh máy nhận lệnh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2572,7 +2572,7 @@ menu:
     summary: ''
   - slug: multi-environment-management-008
     title: Nhận diện bind mount phụ thuộc filesystem của máy chạy Docker daemon
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2581,7 +2581,7 @@ menu:
     summary: ''
   - slug: multi-environment-management-009
     title: Ngăn cấu hình phát triển như debug hoặc mount mã nguồn đi vào môi trường thật
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2590,7 +2590,7 @@ menu:
     summary: ''
   - slug: multi-environment-management-010
     title: Lưu hướng dẫn sử dụng và hợp đồng biến cấu hình cho từng môi trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2602,7 +2602,7 @@ menu:
   childs:
   - slug: single-host-deployment-001
     title: Đánh giá điều kiện sử dụng Compose cho dịch vụ trên một máy chủ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2611,7 +2611,7 @@ menu:
     summary: ''
   - slug: single-host-deployment-002
     title: Chuẩn bị host, runtime, registry và quyền thực thi
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2620,7 +2620,7 @@ menu:
     summary: ''
   - slug: single-host-deployment-003
     title: Thiết lập reverse proxy, TLS và điểm truy cập quản trị phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2629,7 +2629,7 @@ menu:
     summary: ''
   - slug: single-host-deployment-004
     title: Quản lý khởi động lại sau sự cố tiến trình hoặc máy chủ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2638,7 +2638,7 @@ menu:
     summary: ''
   - slug: single-host-deployment-005
     title: Cập nhật image cùng cấu hình và hiểu container nào có thể bị tái tạo
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2647,7 +2647,7 @@ menu:
     summary: ''
   - slug: single-host-deployment-006
     title: Chuẩn bị cửa sổ bảo trì và không mặc định up bảo đảm không gián đoạn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2656,7 +2656,7 @@ menu:
     summary: ''
   - slug: single-host-deployment-007
     title: Giữ phiên bản image cũ cùng cấu hình tương thích để quay lui
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2665,7 +2665,7 @@ menu:
     summary: ''
   - slug: single-host-deployment-008
     title: Tổ chức backup, giám sát, luân chuyển log và kiểm tra dung lượng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2674,7 +2674,7 @@ menu:
     summary: ''
   - slug: single-host-deployment-009
     title: Nhận diện điểm lỗi duy nhất và giới hạn tự phục hồi đa máy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2683,7 +2683,7 @@ menu:
     summary: ''
   - slug: single-host-deployment-010
     title: Xác định khi nào cần chuyển sang nền tảng điều phối khác
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2695,7 +2695,7 @@ menu:
   childs:
   - slug: backups-recovery-001
     title: Kiểm kê dữ liệu cần giữ trong volume, bind mount và dịch vụ bên ngoài
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2704,7 +2704,7 @@ menu:
     summary: ''
   - slug: backups-recovery-002
     title: Phân biệt sao lưu tệp với sao lưu nhất quán của cơ sở dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2713,7 +2713,7 @@ menu:
     summary: ''
   - slug: backups-recovery-003
     title: Thiết lập thời điểm, phạm vi và quyền truy cập bản sao lưu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2722,7 +2722,7 @@ menu:
     summary: ''
   - slug: backups-recovery-004
     title: Sao lưu cấu hình cần thiết mà không sao chép bí mật thiếu kiểm soát
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2731,7 +2731,7 @@ menu:
     summary: ''
   - slug: backups-recovery-005
     title: Khôi phục dữ liệu vào môi trường cô lập để kiểm chứng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2740,7 +2740,7 @@ menu:
     summary: ''
   - slug: backups-recovery-006
     title: Đối chiếu phiên bản image với định dạng dữ liệu được khôi phục
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2749,7 +2749,7 @@ menu:
     summary: ''
   - slug: backups-recovery-007
     title: Xử lý xóa nhầm volume, đổi tên project hoặc mount sai đường dẫn
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2758,7 +2758,7 @@ menu:
     summary: ''
   - slug: backups-recovery-008
     title: Phân biệt quay lui image với khôi phục dữ liệu sau migration
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2767,7 +2767,7 @@ menu:
     summary: ''
   - slug: backups-recovery-009
     title: Diễn tập phục hồi toàn bộ ứng dụng và xác nhận luồng nghiệp vụ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2779,7 +2779,7 @@ menu:
   childs:
   - slug: platform-differences-001
     title: Phân biệt chạy trên Linux với Docker Desktop trên Windows hoặc macOS
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2788,7 +2788,7 @@ menu:
     summary: ''
   - slug: platform-differences-002
     title: Xử lý đường dẫn, ký tự phân cách và cú pháp shell theo hệ điều hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2797,7 +2797,7 @@ menu:
     summary: ''
   - slug: platform-differences-003
     title: Đánh giá quyền tệp, UID, GID và chia sẻ thư mục host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2806,7 +2806,7 @@ menu:
     summary: ''
   - slug: platform-differences-004
     title: Nhận diện ảnh hưởng của WSL và filesystem tới hiệu năng bind mount
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2815,7 +2815,7 @@ menu:
     summary: ''
   - slug: platform-differences-005
     title: Kiểm tra kết nối tới host và hỗ trợ chế độ mạng theo nền tảng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2824,7 +2824,7 @@ menu:
     summary: ''
   - slug: platform-differences-006
     title: Phân biệt kiến trúc amd64 với arm64 khi chọn hoặc build image
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2833,7 +2833,7 @@ menu:
     summary: ''
   - slug: platform-differences-007
     title: Đánh giá thiết bị, GPU và tính năng phụ thuộc hệ điều hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2842,7 +2842,7 @@ menu:
     summary: ''
   - slug: platform-differences-008
     title: Đồng bộ phiên bản Compose trong nhóm và kiểm tra tệp cấu hình dùng chung
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2851,7 +2851,7 @@ menu:
     summary: ''
   - slug: platform-differences-009
     title: Đọc giới hạn hỗ trợ thay vì giả định mọi thuộc tính hoạt động giống nhau
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2863,7 +2863,7 @@ menu:
   childs:
   - slug: maintenance-upgrades-001
     title: Quản lý compose.yaml, tệp mẫu và tài liệu vận hành trong Git
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2872,7 +2872,7 @@ menu:
     summary: ''
   - slug: maintenance-upgrades-002
     title: Cố định hoặc kiểm soát phiên bản image để tái hiện môi trường
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2881,7 +2881,7 @@ menu:
     summary: ''
   - slug: maintenance-upgrades-003
     title: Nâng cấp Compose CLI và kiểm tra thay đổi tính năng trước khi áp dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2890,7 +2890,7 @@ menu:
     summary: ''
   - slug: maintenance-upgrades-004
     title: Rà soát cấu hình cũ khi chuyển từ docker-compose sang docker compose
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2899,7 +2899,7 @@ menu:
     summary: ''
   - slug: maintenance-upgrades-005
     title: Kiểm tra kết quả merge và các trường không còn phù hợp
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2908,7 +2908,7 @@ menu:
     summary: ''
   - slug: maintenance-upgrades-006
     title: Dọn orphan container, image, network và volume theo phạm vi xác minh
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2917,7 +2917,7 @@ menu:
     summary: ''
   - slug: maintenance-upgrades-007
     title: Phân biệt dọn một project với lệnh prune ảnh hưởng toàn Docker host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2926,7 +2926,7 @@ menu:
     summary: ''
   - slug: maintenance-upgrades-008
     title: Rà soát hạn mức dữ liệu, log, cache build và dung lượng định kỳ
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2935,7 +2935,7 @@ menu:
     summary: ''
   - slug: maintenance-upgrades-009
     title: Cập nhật sổ tay vận hành, chủ sở hữu và quy trình bàn giao ứng dụng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2947,7 +2947,7 @@ menu:
   childs:
   - slug: integrated-exercises-001
     title: Dựng ứng dụng API và cơ sở dữ liệu với network cùng named volume
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2956,7 +2956,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-002
     title: Thêm cache, message broker và worker để kiểm chứng luồng nhiều service
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2965,7 +2965,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-003
     title: Thiết lập healthcheck cùng migration một lần trước khi ứng dụng chạy
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2974,7 +2974,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-004
     title: Tách cấu hình phát triển, kiểm thử và triển khai trên host
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2983,7 +2983,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-005
     title: Thiết lập vòng lặp phát triển với bind mount hoặc Compose Watch
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2992,7 +2992,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-006
     title: Chạy integration test trong CI và trả đúng exit code của bộ kiểm thử
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3001,7 +3001,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-007
     title: Chạy hai project độc lập và chứng minh không trùng cổng hoặc dữ liệu
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3010,7 +3010,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-008
     title: Tăng replica của API và kiểm tra định tuyến cùng giới hạn tài nguyên
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3019,7 +3019,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-009
     title: Mô phỏng lỗi DNS, cổng, quyền tệp và dependency chưa sẵn sàng
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3028,7 +3028,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-010
     title: Cập nhật image, kiểm tra dữ liệu và diễn tập quay lui có kiểm soát
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3037,7 +3037,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-011
     title: Sao lưu rồi phục hồi cơ sở dữ liệu vào project mới
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3046,7 +3046,7 @@ menu:
     summary: ''
   - slug: integrated-exercises-012
     title: Rà soát bảo mật, dọn tài nguyên thử nghiệm và bàn giao hướng dẫn vận hành
-    status: ''
+    status: WRITTEN
     difficult: ''
     focus: ''
     problemSolved: ''

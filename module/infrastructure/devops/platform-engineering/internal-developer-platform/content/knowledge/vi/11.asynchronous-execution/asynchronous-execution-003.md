@@ -1,417 +1,684 @@
 # Quản lý bước phụ thuộc và trạng thái công việc bền vững
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Các yêu cầu này thường cần nhiều thao tác phụ thuộc nhau và không thể hoàn tất trong một lần gọi API. Một workflow có thể tạo repository, cấu hình pipeline, cấp namespace, thiết lập quyền và đăng ký service vào catalog. Một số bước có thể chạy song song; một số chỉ bắt đầu khi bước trước đã hoàn tất.
-
-Để thực thi đáng tin cậy, nền tảng cần quản lý **quan hệ phụ thuộc giữa các bước** và lưu **trạng thái công việc bền vững**. Bộ điều phối phải biết bước nào đủ điều kiện chạy, bước nào đang thực thi, kết quả nào đã được ghi nhận và cần tiếp tục từ đâu khi worker bị dừng. Trạng thái không thể chỉ nằm trong bộ nhớ của tiến trình vì worker có thể khởi động lại, message có thể được gửi lặp và provider có thể phản hồi chậm.
-
-## 1. Mô hình workflow gồm các bước và quan hệ phụ thuộc
-
-Một workflow là tập hợp các bước thực thi cùng quy tắc điều phối. Mỗi bước nên có định danh ổn định, loại thao tác, đầu vào, phụ thuộc, timeout, retry policy và điều kiện hoàn tất. Quan hệ phụ thuộc cho biết một bước cần kết quả hoặc điều kiện nào trước khi bắt đầu.
-
-Ví dụ, tạo một dịch vụ API có thể gồm:
-
-1. Xác thực đầu vào và kiểm tra policy.
-2. Tạo repository.
-3. Cấp namespace development.
-4. Cấu hình pipeline sau khi repository đã sẵn sàng.
-5. Thiết lập quyền workload và secret reference.
-6. Kiểm tra deployment thử nghiệm.
-7. Đăng ký metadata và liên kết vận hành vào service catalog.
-
-Repository và namespace có thể được tạo song song sau bước kiểm tra. Cấu hình pipeline cần repository; kiểm tra deployment cần cả pipeline lẫn namespace; đăng ký catalog có thể cần các định danh tài nguyên đã được xác nhận.
-
-### Biểu diễn bằng đồ thị phụ thuộc
-
-Có thể biểu diễn workflow dưới dạng đồ thị có hướng không chu trình (DAG – Directed Acyclic Graph). Mỗi node là một bước; mỗi cạnh `A -> B` nghĩa là B chỉ đủ điều kiện chạy sau khi A đạt điều kiện phụ thuộc đã khai báo.
-
-```mermaid
-flowchart TD
-    VALIDATE["validate-request"] --> REPO["create-repository"]
-    VALIDATE --> NS["provision-namespace"]
-    REPO --> PIPE["configure-pipeline"]
-    REPO --> ACCESS["configure-repository-access"]
-    NS --> ID["configure-workload-identity"]
-    PIPE --> DEPLOY["deploy-smoke-test"]
-    ID --> DEPLOY
-    DEPLOY --> VERIFY["verify-readiness"]
-    VERIFY --> CATALOG["register-catalog-entry"]
-    ACCESS --> CATALOG
-```
-
-DAG giúp bộ điều phối xác định các bước có thể chạy song song và những bước phải chờ. Nếu không có quan hệ phụ thuộc, scheduler có thể phân phối nhiều bước cho worker khác nhau để giảm tổng thời gian. Khi có cạnh phụ thuộc, bước sau chỉ được đưa vào hàng đợi khi các điều kiện của bước trước đã đạt.
-
-### Phụ thuộc thành công và phụ thuộc điều kiện
-
-Không phải mọi cạnh đều có nghĩa “bước trước phải thành công”. Một workflow có thể cần phân biệt:
-
-- **Success dependency:** bước B chỉ chạy khi A thành công.
-- **Completion dependency:** B chạy sau khi A kết thúc, bất kể thành công hay thất bại; thường dùng cho cleanup hoặc thu thập log.
-- **Conditional dependency:** B chạy nếu kết quả A thỏa một điều kiện, ví dụ chỉ tạo database khi người dùng chọn PostgreSQL.
-- **Any-of dependency:** B cần ít nhất một trong nhiều nhánh hoàn tất, ví dụ chọn một provider khả dụng.
-- **All-of dependency:** B cần tất cả các bước trong tập phụ thuộc hoàn tất theo điều kiện đã định.
-
-Điều kiện phụ thuộc phải được định nghĩa rõ trong workflow version. Nếu chỉ dùng một danh sách `dependsOn` mà không mô tả semantics, người viết workflow có thể hiểu khác nhau về việc bước sau có chạy khi bước trước thất bại hay bị bỏ qua.
-
-### Tránh chu trình phụ thuộc
-
-DAG không được có chu trình. Nếu A chờ B, B chờ C và C lại chờ A, không bước nào có thể bắt đầu. Workflow definition cần được validate trước khi phát hành để phát hiện cycle, node không tồn tại, dependency tự tham chiếu và nhánh không thể đạt tới.
-
-## 2. Trạng thái của job và từng bước
-
-Job là một lần thực thi workflow gắn với một request cụ thể. Job có trạng thái tổng thể; mỗi step có trạng thái riêng. Không nên chỉ lưu một trường `status` cho toàn workflow vì khi một bước thất bại hoặc retry, nền tảng cần biết những bước khác đã hoàn tất hay chưa.
-
-### Trạng thái step thường dùng
-
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `PENDING` | Đã được tạo nhưng chưa đủ điều kiện chạy hoặc chưa được scheduler xử lý |
-| `READY` | Các dependency đã đạt; step có thể được worker nhận |
-| `RUNNING` | Worker đã claim và đang thực thi step |
-| `RETRY_WAIT` | Step gặp lỗi có thể retry và đang chờ thời điểm thử tiếp |
-| `SUCCEEDED` | Step hoàn tất và kết quả đã được lưu |
-| `FAILED` | Step không thể tiếp tục theo retry policy |
-| `SKIPPED` | Step không cần chạy do nhánh điều kiện hoặc quy tắc workflow |
-| `CANCELLED` | Step chưa chạy hoặc đã dừng theo quy tắc hủy |
-
-`READY` và `RETRY_WAIT` có thể được triển khai như trạng thái tường minh hoặc suy ra từ dữ liệu scheduler. Dù chọn cách nào, hệ thống phải xác định rõ điều kiện để step có thể được claim và tránh hai worker cùng thực thi ngoài ý muốn.
-
-### Trạng thái tổng thể của job
-
-Job có thể dùng các trạng thái như `QUEUED`, `RUNNING`, `WAITING_APPROVAL`, `SUCCEEDED`, `FAILED`, `CANCELLING` và `CANCELLED`. Job chỉ `SUCCEEDED` khi mọi step bắt buộc đã đạt điều kiện hoàn tất. Một step `SKIPPED` được xem là hợp lệ nếu workflow definition cho phép nhánh đó.
-
-Job có thể vẫn `RUNNING` trong khi một số step `RETRY_WAIT` và một số step khác đã `SUCCEEDED`. Trạng thái tổng thể nên phản ánh rằng workflow vẫn còn khả năng tiến triển, không chỉ phản ánh step vừa cập nhật gần nhất.
-
-### Quy tắc chuyển trạng thái step
-
-| Trạng thái hiện tại | Sự kiện | Trạng thái tiếp theo | Điều kiện |
-|---|---|---|---|
-| `PENDING` | Dependency đạt | `READY` | Tất cả điều kiện phụ thuộc được thỏa mãn |
-| `READY` | Worker claim thành công | `RUNNING` | Lease được cấp và attempt được ghi nhận |
-| `RUNNING` | Step hoàn tất | `SUCCEEDED` | Kết quả và output được lưu bền vững |
-| `RUNNING` | Lỗi tạm thời | `RETRY_WAIT` | Còn attempt và lỗi được phép retry |
-| `RETRY_WAIT` | Đến thời điểm retry | `READY` | Job chưa bị hủy và policy vẫn hợp lệ |
-| `RUNNING` | Lỗi không thể phục hồi | `FAILED` | Không còn retry hoặc cần can thiệp |
-| `PENDING` / `READY` | Nhánh không được chọn | `SKIPPED` | Điều kiện workflow xác định step không cần chạy |
-| Chưa chạy / đang chạy | Hủy được chấp nhận | `CANCELLED` | Step dừng an toàn và side effect được xử lý theo quy tắc |
-
-## 3. Scheduler và thực thi song song
-
-Scheduler xác định step nào đủ điều kiện, đưa chúng vào hàng đợi và phân phối cho worker. Scheduler không nên giả định một worker luôn sẵn sàng hoặc một message chỉ được giao đúng một lần.
-
-Một chu trình scheduling có thể gồm:
-
-1. Đọc các job còn hoạt động.
-2. Tính những step có dependency đã đạt và chưa có kết quả thành công.
-3. Kiểm tra quota concurrency, giới hạn theo provider hoặc team.
-4. Đưa step đủ điều kiện vào queue hoặc cấp lease trực tiếp cho worker.
-5. Worker claim step và ghi nhận attempt.
-6. Worker thực thi, lưu kết quả và phát sự kiện hoàn tất.
-7. Bộ điều phối cập nhật trạng thái các step phụ thuộc và tiếp tục scheduling.
-
-### Khai thác song song có giới hạn
-
-Nếu repository và namespace không phụ thuộc lẫn nhau, chúng có thể chạy song song. Tuy nhiên, số worker đồng thời cần được giới hạn theo năng lực hệ thống và quota của provider. Không giới hạn concurrency có thể gây rate limit, cạn quota hoặc làm tăng tải lên control plane.
-
-Có thể áp dụng nhiều lớp giới hạn:
-
-- Số step đồng thời trên một job.
-- Số job đồng thời của một team.
-- Số thao tác đồng thời trên một provider hoặc cloud account.
-- Giới hạn toàn nền tảng để bảo vệ scheduler và worker pool.
-
-Khi queue tăng cao, scheduler nên có chính sách fairness hoặc priority để một team không chiếm hết worker. Priority cần được kiểm soát để tránh job ưu tiên thấp bị bỏ đói vô thời hạn.
-
-### Claim và lease
-
-Worker cần claim step theo cơ chế nguyên tử để hai worker không cùng nhận một step. Lease là quyền thực thi có thời hạn. Worker phải gia hạn lease khi vẫn làm việc; nếu worker chết hoặc mất kết nối, lease hết hạn và scheduler có thể đưa step trở lại hàng đợi sau khi kiểm tra trạng thái.
-
-Lease không tự ngăn worker cũ tiếp tục chạy sau khi bị mất quyền. Với thao tác quan trọng, cần fencing token hoặc version tăng dần để provider adapter hoặc kho trạng thái từ chối ghi kết quả từ worker đã hết lease. Đây là cách hạn chế worker cũ ghi đè kết quả của worker mới.
-
-## 4. Lưu trạng thái công việc bền vững
-
-Trạng thái job và step cần tồn tại qua lần restart của API, scheduler và worker. Một kho bền vững nên lưu tối thiểu:
-
-- Định danh job, request, workflow definition và workflow version.
-- Trạng thái tổng thể và state version.
-- Danh sách step, dependency, trạng thái và attempt.
-- Input đã chuẩn hóa hoặc tham chiếu an toàn đến input.
-- Output hoặc tham chiếu tới artifact/resource được tạo.
-- Thời điểm tạo, bắt đầu, cập nhật, kết thúc và heartbeat.
-- Lease owner, lease expiry và fencing token nếu dùng.
-- Lỗi gần nhất, retry policy và `nextAttemptAt`.
-- Correlation ID, actor khởi tạo và thông tin audit.
-
-Không nên lưu secret thô trong record job, event hoặc output. Chỉ lưu secret reference và lấy giá trị qua secret manager khi worker có quyền thực thi.
-
-### Ví dụ cấu trúc job và step
-
-```json
-{
-  "jobId": "job-51ac",
-  "requestId": "req-8f31",
-  "workflow": {
-    "id": "create-api-service",
-    "version": "2.3.0"
-  },
-  "status": "RUNNING",
-  "stateVersion": 14,
-  "createdAt": "2026-12-01T09:00:00Z",
-  "updatedAt": "2026-12-01T09:04:30Z",
-  "steps": [
-    {
-      "stepId": "validate-request",
-      "status": "SUCCEEDED",
-      "attempt": 1,
-      "outputRef": "result://job-51ac/validate-request"
-    },
-    {
-      "stepId": "create-repository",
-      "status": "SUCCEEDED",
-      "attempt": 1,
-      "outputRef": "resource://repo-8841"
-    },
-    {
-      "stepId": "provision-namespace",
-      "status": "RUNNING",
-      "attempt": 2,
-      "leaseOwner": "worker-07",
-      "leaseExpiresAt": "2026-12-01T09:05:00Z"
-    },
-    {
-      "stepId": "configure-pipeline",
-      "status": "PENDING",
-      "dependsOn": ["create-repository"]
-    }
-  ],
-  "correlationId": "corr-2d90"
-}
-```
-
-Đây là ví dụ mô hình dữ liệu, không phải schema bắt buộc. `outputRef` trỏ tới kết quả hoặc tài nguyên được lưu ở nơi phù hợp; không cần nhúng toàn bộ output lớn vào record job. Cần xác định retention và quyền truy cập cho cả record lẫn dữ liệu được tham chiếu.
-
-### Event log và snapshot
-
-Có thể lưu lịch sử chuyển trạng thái dưới dạng event, chẳng hạn `StepReady`, `StepClaimed`, `StepStarted`, `StepSucceeded` và `StepRetryScheduled`. Event log giúp điều tra và tái dựng tiến trình. Snapshot trạng thái hiện tại giúp scheduler đọc nhanh mà không phải phát lại toàn bộ lịch sử.
-
-Nếu dùng event sourcing hoàn toàn, cần quản lý version schema, thứ tự event, replay và snapshot cẩn thận. Một hệ thống đơn giản hơn có thể lưu state hiện tại cùng append-only audit/event history. Dù chọn mô hình nào, lịch sử cần đủ để biết ai hoặc worker nào đã thực hiện chuyển trạng thái, vào lúc nào và vì sao.
-
-## 5. Checkpoint và khôi phục sau gián đoạn
-
-Checkpoint là điểm mà trạng thái và kết quả của một phần workflow đã được lưu đủ để có thể tiếp tục mà không phải thực hiện lại mọi bước trước đó.
-
-Ví dụ, nếu repository đã tạo và output chứa repository ID, khi worker cấu hình namespace bị dừng, workflow có thể tiếp tục từ step namespace. Nó không cần tạo repository lần nữa nếu kết quả trước đã được xác nhận và lưu.
-
-Một checkpoint tốt cần lưu:
-
-- Step nào đã hoàn tất và bằng chứng hoàn tất.
-- Output cần cho step phụ thuộc.
-- Phiên bản workflow và input liên quan.
-- Attempt và kết quả retry.
-- Tài nguyên hoặc side effect đã tạo.
-- Thông tin cần thiết để tiếp tục hoặc thực hiện compensation.
-
-Checkpoint không nhất thiết là bản sao toàn bộ bộ nhớ của worker. Thường nên lưu dữ liệu nghiệp vụ và tham chiếu tài nguyên đủ để tái tạo ngữ cảnh. Tránh lưu object tạm thời hoặc credential sống lâu.
-
-### Khôi phục khi worker chết
-
-Khi worker không heartbeat hoặc lease hết hạn:
-
-1. Scheduler đánh dấu attempt cũ bị mất hoặc hết lease.
-2. Đọc lại trạng thái step và kiểm tra provider xem side effect có thể đã xảy ra hay chưa.
-3. Nếu kết quả đã tồn tại, xác minh và ghi nhận output thay vì tạo lại.
-4. Nếu chưa xảy ra, đưa step về `READY` hoặc `RETRY_WAIT` theo policy.
-5. Cấp lease mới cho worker khác và ghi attempt mới.
-
-Không nên tự động retry chỉ vì worker không trả lời. Lệnh có thể đã tới provider nhưng phản hồi bị mất. Observe-before-retry và idempotency giúp xác định trạng thái thực tế trước khi thực hiện lại.
-
-## 6. Retry, timeout và idempotency
-
-Thực thi bất đồng bộ thường phải đối mặt với lỗi mạng, rate limit, provider unavailable và worker restart. Retry giúp phục hồi lỗi tạm thời, nhưng retry sai cách có thể tạo tài nguyên trùng hoặc làm tăng chi phí.
-
-### Phân loại lỗi
-
-| Loại lỗi | Ví dụ | Hành động phù hợp |
-|---|---|---|
-| Transient | Timeout mạng, HTTP 429, provider tạm unavailable | Retry với backoff và jitter |
-| Permanent | Sai tham số, loại tài nguyên không hỗ trợ | Dừng và trả lỗi có thể hành động |
-| Authorization / policy | Hết quyền, quota không đủ, policy deny | Dừng hoặc chờ thay đổi quyền/phê duyệt |
-| Unknown outcome | Request tới provider nhưng client timeout trước khi nhận phản hồi | Quan sát trạng thái provider trước khi retry |
-| Worker failure | Process crash hoặc mất lease | Khôi phục từ checkpoint và kiểm tra side effect |
-
-### Backoff và giới hạn retry
-
-Retry policy nên quy định số lần thử tối đa, thời gian chờ và tổng deadline. Exponential backoff làm khoảng chờ tăng dần; jitter giúp tránh nhiều worker retry cùng lúc. Với rate limit, cần tôn trọng thông tin retry từ provider nếu có.
-
-Khi hết retry, step có thể chuyển `FAILED` và job cần lưu lỗi cùng partial result. Một số workflow cho phép operator hoặc người dùng retry/resume sau khi sửa nguyên nhân; việc đó nên tạo attempt mới và giữ lại lịch sử cũ.
-
-### Idempotency và giao nhận ít nhất một lần
-
-Hệ thống queue thường đảm bảo giao message ít nhất một lần, vì vậy worker có thể nhận cùng một lệnh nhiều lần. Không nên giả định exactly-once execution trên toàn bộ hệ thống phân tán. Thay vào đó, thiết kế thao tác idempotent:
-
-- Dùng stable resource key để nhận diện tài nguyên cần tạo.
-- Dùng idempotency key khi gọi API provider nếu provider hỗ trợ.
-- Trước khi tạo, kiểm tra tài nguyên đã tồn tại và có thuộc đúng request không.
-- Lưu kết quả theo step ID và attempt để nhận biết thao tác đã hoàn tất.
-- Xử lý message trùng bằng event ID hoặc deduplication key.
-
-Ví dụ, thao tác “ensure namespace `team-commerce-dev` tồn tại với cấu hình X” an toàn hơn “create namespace mới” mỗi lần nhận message. Nếu namespace đã tồn tại, adapter cần kiểm tra ownership và cấu hình trước khi kết luận bước thành công.
-
-## 7. Đồng thời, tranh chấp và cập nhật trạng thái
-
-Một job có thể được xử lý bởi nhiều worker; scheduler, cancellation handler và callback provider cũng có thể cùng cập nhật state. Cần bảo vệ các chuyển trạng thái để không mất cập nhật hoặc ghi nhận kết quả mâu thuẫn.
-
-### Optimistic concurrency
-
-Mỗi job có thể có `stateVersion`. Khi worker đọc version 14 và muốn ghi kết quả, thao tác cập nhật chỉ thành công nếu version vẫn là 14. Nếu một thành phần khác đã cập nhật lên version 15, worker phải tải lại state và xử lý sự kiện theo trạng thái mới.
-
-Điều này tránh việc worker ghi kết quả cũ đè lên trạng thái mới, chẳng hạn cancellation đã được chấp nhận hoặc job đã được một worker khác tiếp tục.
-
-### Lease, lock và fencing
-
-Lease cho biết worker nào đang sở hữu step trong một khoảng thời gian. Nếu cần bảo vệ tài nguyên dùng chung, có thể dùng lock theo resource key hoặc cơ chế serialization. Lock cần timeout và quy tắc giải phóng khi worker chết.
-
-Fencing token tăng theo mỗi lần cấp quyền thực thi. Hệ thống đích hoặc adapter từ chối thao tác mang token cũ hơn token hiện hành. Điều này bảo vệ khỏi worker cũ tiếp tục ghi sau khi lease đã hết hạn và một worker khác đã nhận việc.
-
-Không nên dùng lock rộng cho toàn bộ job nếu chỉ một tài nguyên cần serialize. Khóa quá rộng làm giảm concurrency và dễ gây deadlock. Phạm vi khóa cần tương ứng với tài nguyên hoặc critical section thực sự.
-
-## 8. Xử lý lỗi giữa các bước và compensation
-
-Workflow nhiều bước thường không thể rollback toàn bộ bằng một transaction ACID vì mỗi bước gọi một hệ thống khác nhau. Thay vào đó, có thể dùng mô hình Saga: mỗi bước có hành động bù trừ (compensation) phù hợp nếu workflow không thể tiếp tục.
+Một nền tảng **Internal Developer Platform (IDP)** cho phép lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Trên portal, thao tác **Create service** có thể chỉ là một nút bấm; bên dưới, nền tảng phải tạo repository từ template, đăng ký service catalog, cấu hình pipeline, cấp namespace, áp chính sách bảo vệ và chờ ứng dụng sẵn sàng. Các bước phụ thuộc nhau, một số chạy song song, một số cần đợi hệ thống bên ngoài hoặc phê duyệt.
+
+Nếu tiến trình điều phối bị khởi động lại sau khi đã tạo repository nhưng chưa kịp ghi kết quả, hệ thống cần trả lời được: **bước nào đã hoàn thành, bước nào được phép chạy tiếp, thao tác nào đã tác động ra bên ngoài, và làm sao tiếp tục mà không tạo tài nguyên trùng?** Đó là bài toán quản lý **phụ thuộc giữa các bước (step dependencies)** và **trạng thái công việc bền vững (durable job state)**.
+
+Trong mô-đun `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, nội dung này gắn với thiết kế IDP như một **sản phẩm nội bộ**: không chỉ làm cho tác vụ chạy được, mà còn phải cung cấp trạng thái đáng tin cậy cho người dùng, thực thi chính sách đúng thời điểm, phục hồi khi lỗi, và đo được trải nghiệm nhà phát triển. Bài viết dùng một yêu cầu tạo dịch vụ để đi từ mô hình phụ thuộc đến lưu trữ, thuật toán điều phối, retry, khôi phục và vận hành.
+
+## 1. Từ một yêu cầu đến đồ thị các bước
+
+Giả sử developer yêu cầu tạo dịch vụ `billing-api` trong môi trường `dev`. Một lộ trình chuẩn có thể gồm:
+
+| Mã bước | Công việc | Phụ thuộc | Kết quả bền vững cần lưu |
+| --- | --- | --- | --- |
+| `A` | Kiểm tra yêu cầu, chủ sở hữu, template và chính sách | Không có | Ý định chuẩn hóa, phiên bản template/policy |
+| `B` | Tạo hoặc tìm repository từ template | `A` | Repository ID/URL |
+| `C` | Đăng ký service catalog | `B` | Catalog entity ID |
+| `D` | Cấu hình CI pipeline | `B` | Pipeline/project ID |
+| `E` | Cấp namespace `dev` và quota đúng chính sách | `A` | Namespace/resource reference |
+| `F` | Triển khai image ban đầu | `C`, `D`, `E` | Deployment ID và desired image |
+| `G` | Kiểm tra ứng dụng đạt `Ready` | `F` | Phiên bản đã quan sát, tình trạng readiness |
+| `H` | Đánh dấu onboarding hoàn tất và công bố URL | `G` | URL, mốc hoàn tất, kết quả tổng hợp |
+
+~~~mermaid
+flowchart LR
+    S["Yêu cầu tạo billing-api"] --> A["A. Policy và template"]
+    A --> B["B. Repository"]
+    A --> E["E. Namespace + quota"]
+    B --> C["C. Service catalog"]
+    B --> D["D. CI pipeline"]
+    C --> F["F. Deploy"]
+    D --> F
+    E --> F
+    F --> G["G. Kiểm tra Ready"]
+    G --> H["H. Hoàn tất"]
+~~~
+
+Đây là **đồ thị có hướng không chu trình (DAG)**. `B` và `E` có thể chạy song song khi `A` thành công. `F` chỉ được chạy sau khi **tất cả** `C`, `D` và `E` hoàn thành thành công. Nếu `D` đang retry, `F` vẫn phải chờ dù `C` và `E` đã xong.
+
+Điều kiện thông thường để một bước `s` trở nên **READY** là:
+
+\[
+\operatorname{ready}(s)
+= \bigl(\operatorname{status}(s)=\text{BLOCKED}\bigr)
+\land \bigwedge_{d \in \operatorname{deps}(s)}
+\bigl(\operatorname{status}(d)=\text{SUCCEEDED}\bigr)
+\]
+
+Trong đó `deps(s)` là tập các bước tiền nhiệm bắt buộc của `s`. Với bước không có phụ thuộc, điều kiện “tất cả tiền nhiệm thành công” luôn đúng. Cần kiểm tra đồ thị **không có chu trình**, tất cả mã bước tham chiếu đều tồn tại và điều kiện thành công của mỗi bước có thể xác minh.
+
+### Phụ thuộc kỹ thuật và phụ thuộc nghiệp vụ
+
+Không nên nhầm “bước trước đã chạy xong” với “điều kiện kinh doanh đã được đáp ứng”:
+
+- `D` cấu hình pipeline thành công có thể chỉ nghĩa là pipeline đã tồn tại, **chưa** nghĩa là build image đã hoàn thành. Nếu `F` cần image, DAG phải có bước build hoặc điều kiện kiểm tra artifact riêng.
+- `E` đã gửi yêu cầu cấp namespace không có nghĩa namespace và quota đã sẵn sàng. Nếu cần trạng thái `Ready`, bước `E` phải chờ hoặc ghi điều kiện hội tụ rõ.
+- Phê duyệt production là **một cổng chính sách**, không phải một checkbox tùy ý do client đưa vào. Việc vượt qua cổng phải gắn với danh tính người phê duyệt, phạm vi, thời hạn và phiên bản yêu cầu.
+
+Đồ thị nên mô tả **điều kiện để được phép làm tiếp**, không chỉ mô tả thứ tự các HTTP call.
+
+## 2. Phân biệt trạng thái của job, từng bước và tài nguyên
+
+Một job có thể đã được tiếp nhận, nhưng chưa bước nào bắt đầu. Một bước có thể báo thành công trong khi tài nguyên do nó tạo ra vẫn đang hội tụ. Vì vậy nên giữ ba lớp trạng thái:
+
+1. **Job/operation:** tiến trình nghiệp vụ tổng thể mà người dùng theo dõi.
+2. **Step/attempt:** từng đơn vị thực thi, mối quan hệ phụ thuộc, lịch retry và lỗi.
+3. **Resource/desired state:** trạng thái thật của hệ thống được tạo, triển khai hoặc quản lý lâu dài.
+
+Ví dụ `CreateService` có job `RUNNING`, bước `F` `SUCCEEDED` vì Kubernetes đã chấp nhận khai báo Deployment, nhưng bước `G` vẫn `WAITING_EXTERNAL` vì Pod chưa `Ready`. Portal phải hiển thị **“Đang chờ ứng dụng sẵn sàng”** thay vì tuyên bố đã hoàn tất onboarding.
+
+### State machine cho từng bước
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> BLOCKED: Đã tạo bước
+    BLOCKED --> READY: Mọi tiền nhiệm thành công
+    READY --> RUNNING: Worker claim + lease
+    RUNNING --> SUCCEEDED: Kết quả được xác minh và ghi bền vững
+    RUNNING --> RETRY_WAIT: Lỗi tạm thời, còn ngân sách retry
+    RETRY_WAIT --> READY: Đến nextRunAt
+    RUNNING --> WAITING_EXTERNAL: Đã đăng ký điều kiện chờ
+    WAITING_EXTERNAL --> READY: Tín hiệu hợp lệ yêu cầu chạy tiếp
+    WAITING_EXTERNAL --> SUCCEEDED: Điều kiện ngoài đã hoàn thành, xác minh hợp lệ
+    RUNNING --> FAILED: Lỗi vĩnh viễn hoặc hết retry
+    RETRY_WAIT --> FAILED: Hết deadline chung
+    BLOCKED --> SKIPPED: Nhánh không được chọn
+    READY --> CANCELED: Chưa thực thi và được hủy
+    WAITING_EXTERNAL --> CANCELED: Hủy điều kiện chờ
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+    SKIPPED --> [*]
+    CANCELED --> [*]
+~~~
+
+Đây là **mẫu trạng thái**, không phải quy định cứng cho mọi workflow. Các trạng thái nên có ý nghĩa nhất quán:
+
+| Trạng thái bước | Ý nghĩa | Có worker đang làm việc? |
+| --- | --- | --- |
+| `BLOCKED` | Chưa đủ điều kiện phụ thuộc | Không |
+| `READY` | Đủ điều kiện và sẵn sàng được claim | Không |
+| `RUNNING` | Đã có attempt và lease hợp lệ | Có hoặc worker đang bị mất kết nối |
+| `RETRY_WAIT` | Lỗi tạm thời, chờ `nextRunAt` | Không |
+| `WAITING_EXTERNAL` | Đợi approval, callback hoặc resource condition | Không cần giữ worker |
+| `SUCCEEDED` | Điều kiện thành công của bước đã được xác minh và lưu | Không |
+| `FAILED` | Bước kết thúc với lỗi cần can thiệp hoặc không retry tiếp | Không |
+| `SKIPPED` | Nhánh có điều kiện không cần chạy | Không |
+| `CANCELED` | Bước được dừng theo quy trình hủy | Không |
+
+Ở cấp job, có thể dùng `ACCEPTED`, `RUNNING`, `WAITING_APPROVAL`, `CANCEL_REQUESTED`, `SUCCEEDED`, `FAILED` và `CANCELED`. Trạng thái job **không nên được tính đơn giản** từ “đã có một bước thành công”: cần xét toàn bộ các bước bắt buộc, nhánh được chọn, lỗi và tình trạng hủy.
+
+**Quy tắc nhất quán:** chỉ khi mọi bước thuộc đường đi bắt buộc đã hoàn thành đúng điều kiện, đồng thời các phép kiểm tra cuối cùng còn hợp lệ, mới chuyển job sang `SUCCEEDED`. Một số bước `SKIPPED` là hợp lệ nếu workflow chọn nhánh khác; bước bị bỏ qua không thể tự động thỏa một phụ thuộc cần `SUCCEEDED` nếu đồ thị không định nghĩa như vậy.
+
+## 3. Thiết kế dữ liệu bền vững: lưu ý định, phụ thuộc, attempt và kết quả
+
+Một thiết kế đơn giản cho phép dùng cơ sở dữ liệu quan hệ làm **nguồn chân lý**. Queue, scheduler và worker có thể dừng rồi khởi động lại mà không mất trạng thái đã commit. Ví dụ schema PostgreSQL rút gọn:
+
+~~~sql
+CREATE TABLE platform_jobs (
+    id                UUID PRIMARY KEY,
+    tenant_id         TEXT NOT NULL,
+    requester_subject TEXT NOT NULL,
+    idempotency_key   TEXT NOT NULL,
+    request_hash      TEXT NOT NULL,
+    workflow_version  INTEGER NOT NULL,
+    status            TEXT NOT NULL,
+    request_snapshot  JSONB NOT NULL,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (tenant_id, requester_subject, idempotency_key)
+);
+
+CREATE TABLE platform_steps (
+    id              UUID PRIMARY KEY,
+    job_id          UUID NOT NULL REFERENCES platform_jobs(id),
+    step_key        TEXT NOT NULL,
+    step_type       TEXT NOT NULL,
+    status          TEXT NOT NULL,
+    input_snapshot  JSONB NOT NULL,
+    output_snapshot JSONB,
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    next_run_at     TIMESTAMPTZ,
+    lease_owner     TEXT,
+    lease_expires_at TIMESTAMPTZ,
+    fence           BIGINT NOT NULL DEFAULT 0,
+    error_code      TEXT,
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (job_id, step_key)
+);
+
+CREATE TABLE step_dependencies (
+    step_id       UUID NOT NULL REFERENCES platform_steps(id),
+    predecessor_id UUID NOT NULL REFERENCES platform_steps(id),
+    PRIMARY KEY (step_id, predecessor_id),
+    CHECK (step_id <> predecessor_id)
+);
+
+CREATE TABLE outbox_events (
+    id           UUID PRIMARY KEY,
+    job_id       UUID NOT NULL REFERENCES platform_jobs(id),
+    event_type   TEXT NOT NULL,
+    payload      JSONB NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    published_at TIMESTAMPTZ
+);
+~~~
+
+Đây là **schema minh họa**, chưa phải migration sẵn sàng production. Cần bổ sung check constraint/enum trạng thái, index cho các bước `READY` và `next_run_at`, retention/partitioning, lịch sử attempt, khóa và kiểm tra cùng `job_id` trong bảng phụ thuộc, cũng như quyền truy cập dữ liệu. Việc phát hiện chu trình DAG nên được thực hiện lúc biên dịch/khởi tạo workflow, không dựa vào ràng buộc `CHECK` đơn giản.
+
+### Tại sao cần từng nhóm trường?
+
+- `workflow_version` và `request_snapshot` ghi lại bản kế hoạch được duyệt lúc tạo job. Thay đổi template hoặc mã workflow sau này không được âm thầm viết lại các bước của job đang chạy.
+- `step_key` là mã nghiệp vụ ổn định (`repo`, `pipeline`, `deploy`) trong phạm vi job. Đừng dùng thứ tự phần tử trong danh sách làm định danh bền vững.
+- `input_snapshot` giữ dữ liệu đầu vào đã chuẩn hóa, đủ tái lập bước. Chỉ lưu tham chiếu đến secret, không đưa token hoặc mật khẩu vào bảng.
+- `output_snapshot` chứa kết quả cần cho bước sau, ví dụ `repository_id`, `namespace`, `deployment_ref`. Cần phân quyền và giới hạn dữ liệu nhạy cảm.
+- `lease_owner`, `lease_expires_at` và `fence` phục vụ worker claim và chống ghi kết quả bởi worker sở hữu lease cũ.
+- `attempts`, `next_run_at`, `error_code` hỗ trợ retry, hiển thị lỗi và cảnh báo.
+- `outbox_events` giúp phát tín hiệu cập nhật queue mà không phụ thuộc vào việc API/worker còn sống sau commit.
+
+Có thể chọn event sourcing thay cho bảng trạng thái hiện tại, nhưng khi đó cần xây dựng cách tái tạo trạng thái, xử lý sự kiện lặp, event schema versioning và snapshot. **Dữ liệu bền vững là đảm bảo về ghi nhận tiến trình**, không phải đảm bảo mọi tác động bên ngoài đều exactly-once.
+
+### Ghi nhận toàn bộ đồ thị từ đầu hay tạo động?
+
+- **DAG tĩnh:** lưu toàn bộ bước và phụ thuộc trong transaction khởi tạo job. Dễ xác minh, thống kê tiến độ và so sánh phiên bản.
+- **DAG động:** các bước có thể được bổ sung sau khi một bước trả về kết quả, ví dụ tạo các bước scan cho từng image tìm được. Phải ghi việc mở rộng DAG **một cách nguyên tử**, có khóa chống tạo lặp, xác minh không tạo chu trình và ghi phiên bản quyết định.
+- **Nhánh có điều kiện:** quyết định chọn nhánh được lưu như dữ liệu lịch sử, không đánh giá lại tùy ý ở mỗi lần restart nếu điều đó làm đổi đường đi đã được phê duyệt.
+
+Một nguyên tắc hữu ích: mỗi quyết định làm thay đổi cấu trúc công việc phải được **commit trước khi** scheduler có thể phát bước mới.
+
+## 4. Thực hiện chuyển trạng thái nguyên tử
+
+Giả sử worker vừa hoàn thành `D` (cấu hình CI). Khi nó ghi `D=SUCCEEDED`, scheduler cần kiểm tra xem `F` có đủ ba tiền nhiệm `C`, `D`, `E` hay chưa. Nếu ghi trạng thái bước và phát thông điệp trong hai thao tác không liên kết, việc crash giữa chừng có thể làm mất thông báo hoặc chạy sai thứ tự.
+
+Thiết kế dùng **giao dịch database** cho chuyển trạng thái và **transactional outbox** để phát tín hiệu:
+
+~~~mermaid
+sequenceDiagram
+    participant W as Worker step D
+    participant DB as Job/step store
+    participant Relay as Outbox relay
+    participant Q as Queue
+    participant S as Scheduler/worker step F
+
+    W->>DB: Begin transaction, kiểm tra lease và fence
+    W->>DB: D = SUCCEEDED, lưu pipelineId
+    W->>DB: Kiểm tra tất cả deps(F) thành công
+    W->>DB: Nếu đủ: F BLOCKED -> READY, tạo outbox
+    W->>DB: Commit
+    DB-->>Relay: Sự kiện chưa publish
+    Relay->>Q: Publish StepReady(F)
+    Q->>S: Giao jobId, stepKey
+    S->>DB: Claim F bằng điều kiện READY + version
+    DB-->>S: Lease/fencing token nếu claim thành công
+~~~
+
+Trong database, việc “kiểm tra mọi phụ thuộc và đổi `BLOCKED → READY`” cần được thực hiện với **đồng bộ tranh chấp hợp lệ**. Hai worker có thể hoàn tất `C` và `E` cùng lúc. Có thể khóa hàng của job hoặc step đích, dùng transaction isolation thích hợp, hoặc chạy scheduler tuần tự theo job. Không nên dựa vào kiểm tra-ghi tách rời bên ngoài transaction.
+
+Mã giả cho transaction hoàn tất bước:
+
+~~~python
+async def finish_step(job_id, step_key, lease_fence, output):
+    async with db.transaction() as tx:
+        changed = await tx.mark_succeeded_if_running_and_fenced(
+            job_id=job_id,
+            step_key=step_key,
+            fence=lease_fence,
+            output=output,
+        )
+        if not changed:
+            return "STALE_OR_DUPLICATE_RESULT"
+
+        newly_ready = await tx.unlock_successors_if_all_deps_succeeded(
+            job_id=job_id,
+            completed_step=step_key,
+        )
+        for step in newly_ready:
+            await tx.add_outbox_event(
+                kind="StepReady",
+                job_id=job_id,
+                step_key=step.key,
+            )
+
+        if await tx.all_required_steps_succeeded(job_id):
+            await tx.mark_job_succeeded(job_id)
+            await tx.add_outbox_event(kind="JobSucceeded", job_id=job_id)
+
+    return "COMMITTED"
+~~~
+
+Các hàm là **adapter minh họa**; việc đánh dấu job thành công cũng cần kiểm tra điều kiện cuối và trạng thái hủy trong cùng transaction. `StepReady` có thể được publish nhiều lần khi relay retry, nên consumer phải claim bằng trạng thái/lease từ database. **Message cho phép thử xử lý, còn database quyết định có quyền xử lý hay không.**
+
+### Quy tắc commit và acknowledgment
+
+1. Đảm bảo side effect thực tế đã đạt điều kiện thành công của bước.
+2. Commit `step=SUCCEEDED`, output và chuyển trạng thái các successor đủ điều kiện trong một transaction.
+3. Publish từ outbox; message có thể bị phát lặp.
+4. Chỉ ack message sau khi đã ghi trạng thái bền vững hoặc đã ghi quyết định retry/dừng một cách bền vững.
+
+Nếu dùng một workflow engine có sẵn, engine có thể cung cấp persistence, timer và chuyển bước tương đương. Nhưng các hoạt động bên ngoài engine vẫn cần hợp đồng idempotency và xử lý lỗi như trên.
+
+## 5. Scheduler và worker: claim công việc mà không chạy trùng mất kiểm soát
+
+Scheduler lấy các bước `READY` đủ thời điểm chạy, áp quota và giới hạn concurrency, rồi phát tín hiệu. Một số hệ thống đẩy trực tiếp sự kiện qua queue; một số quét bảng `READY` để phục hồi khi mất event. Cách nào cũng cần một nguồn chân lý thống nhất.
+
+### Claim có điều kiện và lease
+
+Một cách triển khai là dùng lệnh `UPDATE ... WHERE status='READY' ... RETURNING` hoặc lấy hàng bằng `SELECT ... FOR UPDATE SKIP LOCKED` trong transaction rồi cập nhật lease. Khả năng transaction/locking phải phù hợp với database cụ thể.
+
+~~~sql
+-- Ví dụ PostgreSQL cho một step có id đã biết.
+UPDATE platform_steps
+SET status = 'RUNNING',
+    lease_owner = :worker_id,
+    lease_expires_at = now() + interval '2 minutes',
+    fence = fence + 1,
+    attempts = attempts + 1,
+    updated_at = now()
+WHERE id = :step_id
+  AND status = 'READY'
+  AND (next_run_at IS NULL OR next_run_at <= now())
+RETURNING job_id, step_key, input_snapshot, fence;
+~~~
+
+Nếu không có dòng nào được trả về, message có thể đã trùng, step chưa `READY` hoặc đã có worker khác claim. Lease cần có khả năng gia hạn cho công việc dài; recovery process chỉ cho phép claim lại sau khi lease hết hạn và đã kiểm tra điều kiện phù hợp. Tăng `fence` ở mỗi lần chuyển quyền sở hữu.
+
+### Fencing token giúp được gì, chưa giúp được gì?
+
+Giả sử worker `W1` mất kết nối, lease hết hạn. Worker `W2` claim lại với `fence=12`. Sau đó `W1` tỉnh lại và cố ghi kết quả với `fence=11`. Lệnh cập nhật có điều kiện `WHERE fence=11` sẽ thất bại, tránh `W1` ghi đè **trạng thái trong job store**.
+
+Tuy nhiên fencing trong database **không tự ngăn** `W1` tiếp tục gọi API Kubernetes hay tạo repository. Với hệ thống đích cần có biện pháp tương ứng: khóa tài nguyên/phiên bản, idempotency key được hỗ trợ, resource version, owner marker, hoặc cơ chế serialize theo `(tenant, service, environment)`. Với thao tác không hỗ trợ fencing, cần chấp nhận nguy cơ lặp và thiết kế bước **kiểm tra kết quả thực tế** trước khi thực thi tiếp.
+
+### Worker không phải nơi giữ trạng thái duy nhất
+
+Mã giả thực thi một bước:
+
+~~~python
+async def run_step(message):
+    ref = parse_message(message)  # Chỉ jobId/stepKey/schemaVersion.
+    claim = await job_store.claim_if_ready(ref.job_id, ref.step_key)
+    if claim is None:
+        return  # Đã được claim, đã hoàn thành hoặc message cũ.
+
+    try:
+        await policy.authorize_execution(
+            requester=claim.job.requester,
+            tenant=claim.job.tenant,
+            step_type=claim.step.type,
+            target=claim.step.input.target,
+        )
+        result = await activity_runner.ensure_effect(
+            step_type=claim.step.type,
+            input=claim.step.input,
+            operation_key=f"{claim.job.id}:{claim.step.key}",
+            deadline=claim.step.deadline,
+        )
+        await job_store.finish_step_if_fenced(
+            claim.job.id, claim.step.key, claim.fence, result
+        )
+    except RetryableError as err:
+        await job_store.schedule_retry_if_fenced(
+            claim.job.id, claim.step.key, claim.fence, err.safe_code
+        )
+    except (PolicyDenied, InvalidInput) as err:
+        await job_store.fail_step_if_fenced(
+            claim.job.id, claim.step.key, claim.fence, err.safe_code
+        )
+~~~
+
+Các hàm ở trên là **mã giả**, không phải SDK cụ thể. Worker phải dùng danh tính workload với quyền tối thiểu cho loại activity; không giữ thông tin xác thực hạ tầng của người dùng hoặc chạy command tự do lấy trực tiếp từ payload.
+
+## 6. Side effect và bài toán “đã làm nhưng chưa kịp ghi”
+
+Tình huống quan trọng nhất trong thực tế:
+
+1. Worker gọi API tạo repository.
+2. Git provider **đã tạo** repository thành công.
+3. Worker bị kill trước khi ghi `B=SUCCEEDED` và `repository_id`.
+4. Sau khi lease hết hạn, worker khác thực hiện lại `B`.
+
+Nếu activity chỉ gọi “Create repository” một lần nữa, IDP có thể tạo hai repository hoặc nhận lỗi trùng tên. Mục tiêu đúng là **thực thi hiệu quả có thể lặp lại an toàn**, không hứa exactly-once cho những hệ thống không có giao dịch chung.
+
+### Mẫu ensure thay cho create mù
+
+~~~python
+async def ensure_repository(service_id, template_version, operation_key):
+    existing = await git_provider.find_repository_by_service_id(service_id)
+    if existing:
+        validate_owner_and_template_policy(existing, service_id)
+        return {"repository_id": existing.id, "url": existing.url}
+
+    try:
+        created = await git_provider.create_from_template(
+            service_id=service_id,
+            template_version=template_version,
+            request_key=operation_key,  # Chỉ dùng nếu provider hỗ trợ.
+        )
+        return {"repository_id": created.id, "url": created.url}
+    except AlreadyExists:
+        existing = await git_provider.find_repository_by_service_id(service_id)
+        if not existing:
+            raise RetryableError("REPOSITORY_VISIBILITY_DELAY")
+        validate_owner_and_template_policy(existing, service_id)
+        return {"repository_id": existing.id, "url": existing.url}
+~~~
+
+Nếu provider không hỗ trợ idempotency key và tìm-kiểm tra-tạo không nguyên tử, vẫn tồn tại race condition; cần **đặt tên/định danh tài nguyên duy nhất và ràng buộc phía provider**, hoặc serialize theo `service_id`. Khi bước có kết quả không chắc chắn sau timeout, worker phải **quan sát lại tài nguyên** trước khi retry.
+
+| Side effect | Cách giảm trùng lặp | Điều kiện xác nhận thành công |
+| --- | --- | --- |
+| Tạo repository | Service ID cố định, lookup có kiểm tra owner, xử lý `AlreadyExists` | Repository thuộc đúng service/template policy |
+| Đăng ký catalog | Upsert theo service ID hoặc resource version | Entity tồn tại và phản ánh owner/metadata đã duyệt |
+| Tạo namespace | Desired resource name ổn định, create-or-patch | Namespace và quota khớp cấu hình đích |
+| Deploy image | Digest bất biến, compare-and-set/resource version | Deployment đã nhận image mong muốn |
+| Gửi email | Delivery idempotency key nếu được hỗ trợ, bảng sent marker | Kết quả gửi được ghi nhận; chấp nhận rằng một số provider có giới hạn chống trùng |
+| Cấp database | Request ID ổn định từ nhà cung cấp, tra cứu tài nguyên hiện có | DB đúng owner, tier, region, trạng thái sẵn sàng |
+
+Đừng lưu toàn bộ response chứa token hoặc credential vào `output_snapshot`. Lưu reference không nhạy cảm và dùng secret manager/workload identity để truy cập lại khi cần.
+
+## 7. Xử lý phê duyệt, callback và điều kiện chờ lâu
+
+Không nên giữ worker chạy suốt 48 giờ chỉ để đợi trưởng nhóm phê duyệt. Khi gặp bước chờ, workflow cần ghi **`WAITING_EXTERNAL` cùng điều kiện đánh thức, correlation ID và deadline**, rồi trả worker về pool.
+
+Ví dụ một bước cấp database production:
+
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    actor Approver as Người phê duyệt
+    participant API as IDP API
+    participant Store as Durable job store
+    participant Scheduler as Scheduler
+    participant Worker as Worker quyền hạn chế
+
+    Dev->>API: POST /database-requests
+    API->>Store: Lưu job, DAG, approval step
+    API-->>Dev: 202 Accepted + operationId
+    Worker->>Store: Approval step = WAITING_EXTERNAL
+    Approver->>API: Phê duyệt yêu cầu
+    API->>API: Xác thực danh tính, policy, request/version
+    API->>Store: Transaction: ghi approval + đánh thức bước
+    Store-->>Scheduler: Outbox ApprovalRecorded
+    Scheduler->>Worker: Chạy bước cấp DB khi đủ phụ thuộc
+    Worker->>API: Kiểm tra lại quyền/approval trước thao tác
+    Worker->>Store: Lưu kết quả bền vững
+    API-->>Dev: GET /operations/{id} để theo dõi
+~~~
+
+Các yêu cầu thiết kế quan trọng:
+
+- **Tín hiệu đến sớm:** nếu callback đến trước khi bước được đánh dấu `WAITING_EXTERNAL`, cần lưu event có khóa tương quan, sau đó áp dụng khi điều kiện chờ xuất hiện. Đừng bỏ tín hiệu chỉ vì chưa có worker chờ.
+- **Tín hiệu trùng hoặc đến muộn:** ghi `event_id` và ràng buộc unique, kiểm tra workflow/job version, trạng thái hiện hành; một phê duyệt đã dùng không được đánh thức hai lần.
+- **Xác thực và phân quyền:** biết `operationId` chưa đủ quyền phê duyệt; phải xác minh quyền người ký và phạm vi team/service/environment.
+- **Timeout có thể phục hồi:** lưu `deadline_at` trong database/engine để scheduler xử lý sau restart; không dựa hoàn toàn vào timer trong RAM.
+- **Đổi policy trong lúc chờ:** kiểm tra lại hiệu lực approval, quyền người yêu cầu và policy ngay trước hoạt động đặc quyền.
+- **Không treo tài nguyên:** bước đợi external có deadline và tình huống escalation hoặc kết thúc với lý do rõ ràng.
+
+Nếu dùng workflow engine có persistent signal/timer, các nguyên tắc về authentication, idempotency, timeout và versioning vẫn áp dụng dù engine tự lo phần lưu trạng thái chờ.
+
+## 8. Retry, timeout và lỗi dây chuyền theo phụ thuộc
+
+Mỗi bước nên khai báo một **retry policy** cụ thể theo loại thao tác, không dùng một số lần thử chung cho toàn DAG.
 
 Ví dụ:
 
-| Bước | Side effect | Compensation có thể có |
-|---|---|---|
-| Tạo repository | Repository mới xuất hiện | Archive hoặc xóa nếu chưa có dữ liệu quan trọng và policy cho phép |
-| Cấp namespace | Namespace và quota được tạo | Xóa namespace nếu không chứa workload hoặc dữ liệu cần giữ |
-| Cấu hình pipeline | Pipeline và quyền được tạo | Disable pipeline hoặc thu hồi quyền đã cấp |
-| Tạo database | Database được provision | Xóa database chỉ khi backup, retention và ownership cho phép |
-| Đăng ký catalog | Entity được tạo/cập nhật | Đánh dấu incomplete hoặc khôi phục metadata theo audit |
+~~~yaml
+steps:
+  - key: repo
+    type: ensure_repository
+    dependsOn: [validate]
+    timeout: 90s
+    retry:
+      maxAttempts: 4
+      initialBackoff: 2s
+      maxBackoff: 30s
+      jitter: true
 
-Compensation không phải lúc nào cũng đảo ngược hoàn toàn side effect. Ví dụ, xóa database không thể khôi phục dữ liệu nếu không có backup phù hợp. Workflow cần quyết định giữ tài nguyên để tiếp tục sửa, thu hồi tài nguyên tạm hoặc chuyển sang xử lý thủ công. Quyết định phải dựa trên loại tài nguyên, chi phí, dữ liệu và policy.
+  - key: await_deployment_ready
+    type: await_condition
+    dependsOn: [deploy]
+    timeout: 15m
+    retry:
+      maxAttempts: 1
+    waiting:
+      condition: DeploymentReady
+      deadline: 15m
+~~~
 
-## 9. Phiên bản hóa workflow definition
+Đây là **cú pháp workflow minh họa**, không khẳng định một công cụ cụ thể hỗ trợ trực tiếp file YAML này. `timeout` của một attempt và `deadline` của toàn bước có thể là hai khái niệm khác nhau. Khi dùng cơ chế callback/waiting, timeout nên được hiện thực bằng mốc thời gian bền vững, không giữ một process ngủ dài.
 
-Job đang chạy cần gắn với một phiên bản workflow bất biến. Nếu definition thay đổi giữa lúc job thực thi, worker không nên tự động đọc logic mới cho các step còn lại mà không có quy tắc migration.
+| Trường hợp | Cách xử lý | Tác động lên các bước phụ thuộc |
+| --- | --- | --- |
+| Lỗi mạng đến Git provider | Retry với backoff và jitter | Bước kế tiếp tiếp tục `BLOCKED` |
+| `429 Too Many Requests` | Tôn trọng `Retry-After` nếu có, hạn mức chung | Tránh chạy nhiều bước làm khuếch đại tải |
+| Dữ liệu template không hợp lệ | `FAILED` với mã lỗi ổn định | Không mở khóa bước phụ thuộc |
+| Người dùng mất quyền tạo tài nguyên | Từ chối khi thực thi, audit và mã lý do | Không mở khóa bước có đặc quyền |
+| API deploy timeout nhưng đã nhận lệnh | Quan sát trạng thái đích trước khi retry | Chỉ chuyển thành công khi có bằng chứng |
+| Chờ approval quá hạn | `FAILED`/`EXPIRED` theo hợp đồng, thông báo | Các bước sau không được thực thi |
+| Worker chết sau side effect | Lease hết hạn, claim lại, chạy `ensure_*` | Khi xác minh xong mới mở khóa successor |
+| Một nhánh song song thất bại vĩnh viễn | Xác định fail-fast hay chờ các nhánh đang chạy hoàn tất an toàn | Các bước join vẫn bị chặn, job cập nhật lý do |
 
-Workflow definition nên có:
+### Failure propagation phải được định nghĩa
 
-- ID và version.
-- Danh sách step cùng dependency.
-- Input/output schema của từng step.
-- Timeout, retry policy và concurrency limits.
-- Điều kiện nhánh và postconditions.
-- Compensation hoặc cleanup action nếu có.
-- Owner và tài liệu vận hành.
+Khi `D` thất bại vĩnh viễn, `F` không thể chạy. Có ba quyết định nghiệp vụ khác nhau:
 
-Khi phát hành version mới, job mới dùng version mới; job đang chạy tiếp tục với version đã gắn trừ khi có migration được thiết kế và kiểm chứng. Nếu một provider API bị ngừng hỗ trợ giữa lúc job chạy, cần có chính sách tương thích hoặc can thiệp có kiểm soát.
+- **Fail-fast:** đánh dấu job thất bại, dừng khởi chạy bước mới và yêu cầu các bước đang chạy dừng ở checkpoint an toàn.
+- **Collect failures:** để các nhánh độc lập còn lại hoàn thành rồi tổng hợp lỗi, phù hợp tác vụ thu thập kết quả.
+- **Partial success:** nếu sản phẩm cho phép tạo repository thành công dù pipeline thất bại, hiển thị trạng thái `PARTIAL` và cung cấp thao tác tiếp tục/sửa cụ thể; không gọi đó là hoàn tất onboarding.
 
-## 10. Quan sát và vận hành workflow bất đồng bộ
+Đừng tự động chuyển mọi bước `BLOCKED` thành `FAILED` theo kiểu “các bước này đã thực thi và lỗi”: nên dùng mã **`BLOCKED_BY_DEPENDENCY`** hoặc trạng thái `SKIPPED` có lý do để phản ánh đúng rằng chúng chưa chạy.
 
-Để điều tra job chậm hoặc bị treo, người vận hành cần liên kết request, job, step, worker và provider operation bằng correlation ID hoặc trace ID. Log của từng step nên ghi thời điểm bắt đầu/kết thúc, attempt, trạng thái, mã lỗi và resource reference; không ghi secret hoặc dữ liệu nhạy cảm.
+### Retry không phải compensation
 
-Các metric hữu ích:
+Ví dụ tạo namespace đã thành công nhưng bước deploy thất bại. Retry deploy là thử thực hiện lại **cùng ý định**; compensation là xử lý side effect đã tạo nếu toàn bộ nghiệp vụ không thể tiếp tục, chẳng hạn dọn namespace mới tạo. Compensation có thể là một DAG khác, phải có quyền, idempotency và audit riêng:
 
-| Metric | Ý nghĩa |
-|---|---|
-| Queue wait time | Thời gian step chờ từ `READY` đến khi được claim |
-| Step duration | Thời gian thực thi theo loại step và provider |
-| Job end-to-end duration | Tổng thời gian từ lúc job bắt đầu đến kết quả cuối |
-| Retry rate | Tỷ lệ step phải retry và số attempt trung bình |
-| Lease expiration count | Số lần worker mất lease hoặc không heartbeat |
-| Queue depth | Số step đang chờ theo priority hoặc team |
-| Dependency blocked time | Thời gian step chờ dependency chưa đạt |
-| Partial failure count | Số job thất bại nhưng đã tạo side effect |
-| Compensation success rate | Tỷ lệ hành động bù trừ hoàn tất |
+~~~mermaid
+flowchart TD
+    X["B. Repository thành công"] --> Y["E. Namespace thành công"]
+    Y --> Z["F. Deploy thất bại vĩnh viễn"]
+    Z --> P{"Chính sách cleanup?"}
+    P -->|Giữ để sửa lỗi| R["PARTIAL: giữ resource, cấp hướng dẫn sửa"]
+    P -->|Cho phép dọn| C["Compensation: dọn resource được phép"]
+    C --> V["Kiểm tra cleanup + ghi audit"]
+~~~
 
-Không nên chỉ đo thời gian toàn job. Một job lâu có thể do queue wait, dependency, provider hoặc approval. Tách metric theo giai đoạn giúp xác định đúng nút thắt và tránh tăng worker khi nguyên nhân thực tế là quota provider.
+**Cảnh báo về dữ liệu:** không xóa database hoặc repository đang chứa dữ liệu người dùng chỉ để “rollback sạch” nếu không có chính sách và sự đồng ý phù hợp. Một số tác động không thể hoàn tác; trạng thái phải phản ánh chính xác phần đã hoàn thành.
 
-### Cảnh báo và xử lý job bất thường
+## 9. Hủy công việc và thay đổi yêu cầu đang chạy
 
-Có thể cảnh báo khi:
+Lệnh `Cancel` không nhất thiết dừng ngay một cuộc gọi API đã gửi. IDP cần thiết kế **hủy có kiểm soát**:
 
-- Job không có tiến triển vượt quá deadline hoặc heartbeat threshold.
-- Queue depth tăng liên tục hoặc queue wait time vượt mục tiêu.
-- Một loại step có retry rate cao bất thường.
-- Lease hết hạn lặp lại trên cùng worker hoặc provider.
-- Có nhiều partial failure chưa được cleanup.
-- Compensation thất bại hoặc tài nguyên orphan tăng.
+1. API xác thực người có quyền hủy, ghi `CANCEL_REQUESTED` cùng người yêu cầu và thời điểm.
+2. Scheduler không mở khóa các bước mới; những bước `BLOCKED`, `READY` hoặc `WAITING_EXTERNAL` có thể chuyển `CANCELED` theo chính sách.
+3. Worker đang chạy kiểm tra cancellation ở các checkpoint; nếu thao tác bên ngoài không thể ngắt an toàn thì đợi phản hồi hoặc đối soát kết quả.
+4. Tính toán phần đã tạo: giữ, dọn theo compensation hoặc bàn giao cho người dùng. Lưu trạng thái cuối đúng với side effect thực tế.
+5. Portal hiển thị có thể còn tài nguyên nào cần quản lý; không gắn nhãn `CANCELED` như một cam kết đã rollback toàn bộ.
 
-Runbook nên hướng dẫn tìm job theo request ID, xem dependency graph, xác định step lỗi, kiểm tra provider operation và quyết định resume, retry, cancel hoặc cleanup. Người vận hành cần có quyền phù hợp và mọi thao tác thủ công phải được audit.
+Nếu developer đổi image, template hoặc môi trường giữa chừng, **không nên sửa lén `request_snapshot` của job hiện tại**. Những thay đổi đáng kể có thể được triển khai thành operation mới, một version mới của desired state hoặc một nhánh workflow có chuyển đổi được ghi rõ; tránh khiến kết quả không thể tái hiện.
 
-## 11. Ví dụ workflow definition
+Hai yêu cầu đồng thời trên cùng `(tenant, service, environment)` cũng cần concurrency policy: xếp hàng nối tiếp, “last request wins” với version rõ, hoặc báo `409 Conflict`. Nếu bỏ qua, một job cũ hoàn thành muộn có thể ghi đè bản deploy mới.
 
-Một định nghĩa đơn giản cho việc tạo service có thể biểu diễn như sau:
+## 10. Khôi phục tiến trình và nâng cấp khi workflow đang chạy
 
-```yaml
-workflow:
-  id: create-api-service
-  version: 2.3.0
-  steps:
-    - id: validate-request
-      action: platform.validateServiceRequest
-      retry:
-        maxAttempts: 1
+“Durable” phải được kiểm chứng bằng một câu hỏi rất thực tế: **nếu tất cả API pod, scheduler pod và worker pod cùng restart ngay bây giờ, hệ thống có thể xác định bước tiếp theo chỉ từ dữ liệu đã lưu không?**
 
-    - id: create-repository
-      action: sourceControl.ensureRepository
-      dependsOn: [validate-request]
-      retry:
-        maxAttempts: 4
-        backoff: exponential
-      timeout: 5m
+Một thành phần recovery nên xử lý:
 
-    - id: provision-namespace
-      action: kubernetes.ensureNamespace
-      dependsOn: [validate-request]
-      retry:
-        maxAttempts: 5
-        backoff: exponential
-      timeout: 10m
+- Bước `RUNNING` có lease đã hết hạn: đối chiếu tình trạng external side effect, cho retry/claim lại theo chính sách.
+- Bước `RETRY_WAIT` có `next_run_at` đã tới: chuyển lại `READY` và phát outbox.
+- Bước `READY` nhưng event queue bị mất: phát lại tín hiệu hoặc scheduler quét và claim trực tiếp.
+- Bước `WAITING_EXTERNAL` quá deadline: kết thúc chờ, ghi lỗi hoặc escalation.
+- Job còn `RUNNING` nhưng không bước nào đang chạy và không có điều kiện chờ hợp lệ: đánh dấu bất thường và cảnh báo để tránh job “mồ côi”.
+- Outbox chưa publish: relay gửi lại; consumer chấp nhận message trùng.
 
-    - id: configure-pipeline
-      action: cicd.ensurePipeline
-      dependsOn: [create-repository]
-      timeout: 5m
+### Quy trình thử lỗi
 
-    - id: deploy-smoke-test
-      action: deployment.runSmokeTest
-      dependsOn: [configure-pipeline, provision-namespace]
-      timeout: 15m
+~~~mermaid
+flowchart LR
+    A["Khôi phục từ job store"] --> B["Đọc job/version và đồ thị"]
+    B --> C{"Bước nào có tiến độ cần sửa?"}
+    C --> D["Lease quá hạn → kiểm tra side effect"]
+    C --> E["Retry đến hạn → READY"]
+    C --> F["Wait deadline → timeout/escalate"]
+    C --> G["READY chưa có tín hiệu → publish lại"]
+    D --> H["Chuyển trạng thái có điều kiện + outbox"]
+    E --> H
+    F --> H
+    G --> H
+~~~
 
-    - id: register-catalog
-      action: catalog.ensureServiceEntity
-      dependsOn: [deploy-smoke-test]
-      timeout: 2m
-```
+Khôi phục không nên tạo ra **cơ chế thực thi thứ hai bỏ qua chính sách**, ví dụ một cron script tự xử lý mọi bước theo quyền admin. Recovery phải dùng cùng state machine, ràng buộc quyền, idempotency và điều kiện chuyển trạng thái với luồng bình thường.
 
-Đây là ví dụ minh họa; cú pháp workflow thực tế tùy engine. Trong triển khai thật, cần bổ sung input/output mapping, điều kiện phụ thuộc, compensation, policy, idempotency key và quyền của từng action. `ensureRepository` và `ensureNamespace` thể hiện ý định idempotent: bảo đảm tài nguyên tồn tại theo định danh, thay vì tạo mới vô điều kiện.
+### Versioning của workflow, template và dữ liệu
 
-## 12. Những lỗi thiết kế thường gặp
+Một workflow có thể tồn tại nhiều giờ trong khi phiên bản phần mềm mới đã triển khai. Muốn tiếp tục an toàn, cần phân biệt:
 
-| Lỗi | Hệ quả | Cách cải thiện |
-|---|---|---|
-| Workflow không khai báo dependency rõ ràng | Step chạy quá sớm hoặc phải chờ tuần tự không cần thiết | Dùng DAG và validate dependency trước phát hành |
-| Coi mọi dependency là “phải thành công” | Cleanup hoặc nhánh điều kiện không thể chạy đúng | Phân biệt success, completion và conditional dependency |
-| Chỉ lưu trạng thái trong bộ nhớ worker | Restart làm mất tiến độ và output | Persist job/step state và checkpoint |
-| Queue được giả định giao message đúng một lần | Message lặp có thể tạo tài nguyên trùng | Thiết kế at-least-once với idempotent handler |
-| Không có lease hoặc claim nguyên tử | Hai worker có thể cùng thực thi một step | Atomic claim, lease và fencing token khi cần |
-| Retry mọi lỗi | Tốn quota và lặp lại lỗi vĩnh viễn | Phân loại lỗi, backoff và giới hạn attempt |
-| Retry khi kết quả provider chưa rõ | Side effect có thể bị thực hiện hai lần | Observe-before-retry và idempotency key |
-| Workflow definition thay đổi khi job đang chạy | Kết quả không thể tái tạo hoặc logic bị pha trộn | Gắn job với workflow version bất biến |
-| Không có compensation hoặc partial result | Tài nguyên mồ côi và chi phí tồn đọng | Ghi side effect và thiết kế cleanup theo loại tài nguyên |
-| Đo thời gian job mà không tách queue/dependency/provider | Khó xác định nút thắt | Đo thời gian theo từng giai đoạn và step |
+| Phiên bản | Lưu để làm gì? | Rủi ro khi bỏ qua |
+| --- | --- | --- |
+| `workflow_version` | Xác định cấu trúc bước, tên activity, semantics chuyển trạng thái | Job đang chạy có bước không còn tồn tại trong code mới |
+| `template_version` hoặc commit SHA | Xác định nội dung template đã dùng | Retry tạo ra repository khác với lần thử trước |
+| `policy_decision` và thời điểm | Giữ audit quyết định lúc tiếp nhận/phê duyệt | Không giải thích được vì sao job được nhận |
+| Policy hiện hành tại thời điểm thực thi | Chặn quyền đã bị thu hồi hoặc môi trường bị khóa | Job chờ lâu vẫn thực hiện thao tác không còn hợp lệ |
+| `schemaVersion` của event và output | Cho phép đọc lại message/snapshot cũ | Consumer mới không parse được dữ liệu cũ |
 
-## Câu hỏi tự kiểm tra
+Có hai vấn đề tưởng như mâu thuẫn nhưng phải xử lý đồng thời: giữ **dữ liệu mô tả ý định ban đầu** để job tái hiện được; và **đánh giá lại những điều kiện an toàn bắt buộc** trước khi dùng quyền đặc biệt. Cần chính sách rõ cho thay đổi policy giữa chừng: dừng, yêu cầu phê duyệt lại hoặc tiếp tục với một grant có hiệu lực được xác minh.
 
-1. Vì sao workflow tạo dịch vụ phù hợp với mô hình DAG và bước nào có thể chạy song song?
-2. Sự khác nhau giữa success dependency, completion dependency và conditional dependency là gì?
-3. Điều kiện nào làm một step chuyển từ `PENDING` sang `READY`?
-4. Scheduler dùng claim và lease để tránh hai worker cùng thực thi như thế nào?
-5. Vì sao job và step state cần được lưu bền vững cùng checkpoint và workflow version?
-6. Khi worker mất lease sau khi provider đã nhận lệnh nhưng chưa trả kết quả, hệ thống cần làm gì trước khi retry?
-7. Idempotency, fencing token và optimistic concurrency giải quyết những loại tranh chấp nào?
-8. Compensation khác rollback transaction như thế nào trong workflow nhiều hệ thống?
-9. Metric nào giúp phân biệt queue wait, dependency blocked time và step execution time?
+Với workflow engine hỗ trợ event history/replay, thay đổi mã điều phối có thể cần workflow versioning, patch markers hoặc giữ worker tương thích. Với bộ điều phối tự xây trên DB, cần migration có thể đọc cả các `step_type` và output schema từ phiên bản trước; không xóa handler khi vẫn có job đang dùng nó.
 
-Quản lý dependency và trạng thái bền vững giúp workflow bất đồng bộ có thể chạy song song, tiếp tục sau gián đoạn và xử lý lỗi có kiểm soát. Khi mỗi step có định danh, điều kiện phụ thuộc, trạng thái, checkpoint và quy tắc retry rõ ràng, IDP có thể cung cấp quy trình self-service đáng tin cậy mà người dùng và đội vận hành đều theo dõi, giải thích và phục hồi được.
+## 11. Quyền hạn chế, tenant isolation và kiểm toán
+
+Trạng thái bền vững dễ tạo ra một lỗ hổng khác: **job được chấp nhận dưới danh tính người gọi rồi thực thi sau bởi worker có quyền hạ tầng**. Bởi vậy cần ba lớp kiểm soát:
+
+- **Lúc nhận yêu cầu:** API xác thực người gọi, kiểm tra team/service, schema, quota và điều kiện dùng template. Trường `tenant_id` và `requester_subject` phải xuất phát từ danh tính được kiểm chứng, không tin payload tự khai.
+- **Lúc mở khóa và thực thi bước:** scheduler chỉ phát bước đúng DAG; worker kiểm tra lại policy, approval, resource mapping từ catalog và giới hạn đích. Worker tạo repo không nhất thiết cần quyền Kubernetes, worker deploy `dev` không cần `cluster-admin`.
+- **Lúc đọc và thay đổi trạng thái:** API kiểm tra quyền xem theo operation/tenant; callback/approval và cancel đều yêu cầu phân quyền tương ứng. Worker chỉ được cập nhật bước mà nó đang sở hữu lease/fence và không tự tạo trạng thái thành công cho job bất kỳ.
+
+Không đưa access token, kubeconfig, thông tin đăng nhập database hay webhook secret vào event, step input/output hoặc log. Dùng secret manager và workload identity; hạn chế retention và quyền đọc workflow history, bởi metadata như URL repository, tên tài nguyên, người phê duyệt cũng có thể nhạy cảm.
+
+Audit tối thiểu nên ghi **ai yêu cầu**, **service/environment nào**, **phiên bản ý định**, **bước và attempt**, **lần kiểm tra policy**, **ai phê duyệt**, **worker identity**, **kết quả/side effect reference** và **mốc thời gian**. Trường `correlation_id`/`operation_id` phải theo suốt API, outbox, queue, worker và hệ thống đích.
+
+## 12. Thiết kế giao diện trạng thái và đo trải nghiệm developer
+
+Người dùng không cần biết nội bộ dùng queue hay workflow engine. Họ cần trả lời được: **Đã nhận việc chưa? Đang ở bước nào? Vì sao bị chặn? Tôi phải làm gì? Kết quả có dùng được chưa?**
+
+Một phản hồi từ API minh họa:
+
+~~~http
+POST /v1/services HTTP/1.1
+Authorization: Bearer <user-access-token>
+Idempotency-Key: create-billing-api-2026-12-01
+Content-Type: application/json
+
+{
+  "serviceName": "billing-api",
+  "template": "http-service",
+  "environment": "dev"
+}
+~~~
+
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/operations/op_a82d
+Content-Type: application/json
+
+{"operationId":"op_a82d","status":"ACCEPTED"}
+~~~
+
+`202 Accepted` phải tương ứng với một **cam kết tiếp nhận bền vững**, ví dụ job/outbox đã được commit. Nó **không** đồng nghĩa dịch vụ đã được tạo xong.
+
+API trạng thái:
+
+~~~json
+{
+  "operationId": "op_a82d",
+  "type": "CREATE_SERVICE",
+  "serviceName": "billing-api",
+  "status": "RUNNING",
+  "currentPhase": "Setting up CI",
+  "completedRequiredSteps": 4,
+  "totalRequiredSteps": 8,
+  "steps": [
+    {"key": "validate", "status": "SUCCEEDED"},
+    {"key": "repository", "status": "SUCCEEDED"},
+    {"key": "catalog", "status": "SUCCEEDED"},
+    {"key": "namespace", "status": "SUCCEEDED"},
+    {"key": "pipeline", "status": "RETRY_WAIT", "reasonCode": "PROVIDER_RATE_LIMIT"},
+    {"key": "deploy", "status": "BLOCKED", "blockedBy": ["pipeline"]},
+    {"key": "verify_ready", "status": "BLOCKED", "blockedBy": ["deploy"]},
+    {"key": "complete", "status": "BLOCKED", "blockedBy": ["verify_ready"]}
+  ],
+  "nextAction": "Automatic retry scheduled",
+  "links": {"self": "/v1/operations/op_a82d"}
+}
+~~~
+
+Đây là hợp đồng **minh họa**, không phải tiêu chuẩn cố định. Số bước hoàn thành có thể giúp định hướng nhưng **không nhất thiết** là tỷ lệ thời gian hoàn tất; bước deploy có thể lâu hơn mọi bước khác cộng lại. Với DAG động, tổng số bước cũng có thể thay đổi; portal nên ưu tiên tên bước, lý do chờ, thời điểm retry và hành động tiếp theo hơn phần trăm không đáng tin.
+
+### Metrics theo lớp
+
+| Nhóm đo | Chỉ số hữu ích | Câu hỏi trả lời |
+| --- | --- | --- |
+| Tiếp nhận | `request_accept_latency`, tỉ lệ từ chối hợp lệ | Developer có nhận phản hồi nhanh, rõ ràng không? |
+| Điều phối | `ready_queue_age`, số bước `BLOCKED` lâu, tuổi job già nhất | Có bước đủ điều kiện nhưng chưa được chạy không? |
+| Thực thi | Attempt duration, retry count, lease expiry, error code | Lỗi nằm ở worker, hạ tầng hay provider? |
+| Chờ phụ thuộc | `dependency_wait_seconds` theo bước, approval wait time | Bước nào làm dài thời gian onboarding? |
+| Phục hồi | Outbox lag, orphan jobs, duplicate event ignored | Restart và event lặp có được xử lý đúng không? |
+| Sản phẩm | Time-to-first-deploy, success rate, manual intervention | Self-service có thực sự tiết kiệm thời gian cho developer? |
+
+Có thể đặt SLO theo trải nghiệm thực: “95% yêu cầu tạo service hợp lệ hoàn tất mà không cần ticket” hoặc “95% bước `READY` được claim trong 30 giây khi hệ thống bình thường”. Các con số chỉ là **ví dụ để thiết kế chỉ tiêu**, phải dựa vào số liệu và cam kết của nền tảng.
+
+Quan sát kỹ chuỗi **critical path**: tăng worker cho nhánh `E` không giúp giảm tổng thời gian nếu `D` luôn là nút thắt trước `F`. Khi có DAG, việc đo thời gian từng bước và thời gian chờ phụ thuộc giúp đội platform đầu tư vào đúng nút nghẽn.
+
+## 13. Những tình huống cần kiểm chứng trước khi phát hành
+
+Thay vì chỉ thử “Create service thành công”, hãy dựng các kịch bản phá vỡ thời điểm ghi trạng thái. Kết quả mong đợi là trạng thái nhất quán, không tăng quyền và có cách phục hồi rõ.
+
+| Kịch bản thử | Điều phải đúng |
+| --- | --- |
+| API chết ngay sau commit tạo job | Job vẫn tra cứu được, outbox được phát lại |
+| Hai worker cùng nhận `StepReady(B)` | Tối đa một lease hợp lệ; không ghi kết quả từ fence cũ |
+| `B` tạo repository xong nhưng worker chết trước commit | Attempt sau nhận diện repository có sẵn đúng owner và lưu lại output |
+| `C` và `E` hoàn tất đồng thời | `F` chỉ chuyển `READY` khi cả `D` cũng thành công |
+| Queue làm mất tín hiệu `StepReady(F)` | Scheduler/recovery phát lại từ trạng thái bền vững |
+| Worker hết lease rồi kết quả cũ đến muộn | Không ghi đè kết quả của worker đang sở hữu lease mới |
+| Callback approval đến trước bước chờ | Event được lưu, xác thực và xử lý đúng một lần theo ngữ nghĩa nghiệp vụ |
+| Approval trùng hoặc đã hết hạn | Không mở khóa hai lần, không thực thi khi không còn hợp lệ |
+| `D` thất bại vĩnh viễn | `F` vẫn chưa chạy; job phản ánh rõ bước lỗi và hành động tiếp theo |
+| Hủy job khi đang deploy | Không phát bước mới; trạng thái tài nguyên thực tế vẫn được phản ánh |
+| Hai job cùng sửa service/environment | Không để job cũ ghi đè cấu hình mới trái quy tắc concurrency |
+| Nâng cấp engine giữa khi workflow đang chờ | Job cũ vẫn tiếp tục bằng phiên bản/handler tương thích |
+| Tenant A đoán được operation ID của B | API từ chối đọc, sửa và approve job không thuộc quyền |
+| Worker bị giảm quyền Kubernetes | Bước dừng có mã lỗi phù hợp, không bí mật nâng quyền hoặc retry vô hạn |
+
+### Checklist đưa vào vận hành
+
+1. **Phạm vi thành công rõ:** mỗi bước có điều kiện thành công kiểm tra được, output và người chịu trách nhiệm.
+2. **DAG hợp lệ:** không chu trình, quan hệ phụ thuộc chính xác, trạng thái các nhánh có điều kiện được lưu.
+3. **Độ bền rõ:** request, bước, dependency, attempt, kết quả và outbox được commit theo đúng ranh giới transaction.
+4. **Đồng thời an toàn:** claim có điều kiện, lease/fencing, idempotency và kiểm soát thay đổi cùng tài nguyên.
+5. **Lỗi có đường ra:** retry có hạn, deadline, phân loại lỗi, compensation và cơ chế can thiệp thủ công.
+6. **Đợi lâu bền vững:** approval/signal/timer được lưu, xác thực và đánh thức lại sau restart.
+7. **Quyền đúng lúc:** kiểm tra lại policy trước side effect đặc quyền, worker có danh tính quyền tối thiểu.
+8. **Dễ quan sát:** portal/CLI thể hiện tiến trình, bước bị chặn, mã lỗi và kết quả; logs/audit có correlation ID.
+9. **Nâng cấp an toàn:** workflow/template/schema version và cơ chế tiếp tục job cũ được định nghĩa.
+10. **Khôi phục đã thử:** các kịch bản crash, duplicate, timeout, lost signal và stale lease có kết quả đúng.
+
+## 14. Tự đánh giá
+
+**Câu hỏi 1.** Trong đồ thị mẫu, `C` và `E` đã thành công nhưng `D` đang chờ retry. Có được chạy `F` chưa?  
+**Trả lời:** Chưa. `F` phụ thuộc vào **tất cả** `C`, `D` và `E`; `D` phải được xác minh thành công trước khi mở khóa `F`.
+
+**Câu hỏi 2.** Vì sao chỉ ghi `step=SUCCEEDED` rồi publish `StepReady` trong hai thao tác độc lập có thể nguy hiểm?  
+**Trả lời:** Tiến trình có thể chết giữa hai thao tác, làm job chờ mà không có tín hiệu. Dùng transaction cho trạng thái/outbox và relay có thể phát lại an toàn.
+
+**Câu hỏi 3.** Worker nhận lease mới có `fence=12`. Worker cũ `fence=11` có thể vô tình tạo thêm repository không?  
+**Trả lời:** Có thể, nếu hệ thống đích không có idempotency hoặc cơ chế fencing tương ứng. Fence trong job store chỉ chặn ghi trạng thái cũ; activity phải kiểm tra, bảo vệ tác động bên ngoài.
+
+**Câu hỏi 4.** Một approval mất 2 ngày, có nên giữ worker trong `RUNNING` suốt thời gian chờ?  
+**Trả lời:** Không. Lưu trạng thái `WAITING_EXTERNAL`, correlation/deadline và signal handler, sau đó trả worker về pool; kiểm quyền khi nhận signal và khi thực thi tác động đặc quyền.
+
+**Câu hỏi 5.** Nếu một bước tạo namespace thành công nhưng deploy thất bại, có thể hiển thị job đã rollback hoàn toàn sau khi người dùng bấm Cancel?  
+**Trả lời:** Chỉ khi quá trình cleanup/compensation đã thực sự hoàn tất và được xác minh. Ngược lại phải báo rõ namespace hoặc tài nguyên nào vẫn tồn tại.
+
+## Ghi nhớ
+
+**Phụ thuộc xác định khi nào một bước được phép chạy; trạng thái bền vững xác định sau sự cố hệ thống biết mình đã làm đến đâu.** Muốn tự phục vụ đáng tin cậy, IDP phải lưu DAG và quyết định chuyển bước như dữ liệu có thể phục hồi, thực hiện trạng thái/outbox theo transaction, dùng lease và idempotency cho các activity, kiểm tra quyền khi thực thi, và hiển thị tiến trình có ý nghĩa với lập trình viên. Mục tiêu cuối cùng không phải là chạy đủ các task, mà là hoàn tất một lộ trình chuẩn **đúng thứ tự, đúng chính sách, không gây tác động trùng ngoài kiểm soát và có thể giải thích được kết quả**.

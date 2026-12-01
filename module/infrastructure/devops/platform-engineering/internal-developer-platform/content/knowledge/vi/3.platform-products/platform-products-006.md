@@ -1,330 +1,654 @@
 # Tách tiêu chuẩn bắt buộc khỏi lựa chọn mặc định được khuyến nghị
 
-Một Internal Developer Platform (IDP) tốt giúp lập trình viên tự hoàn thành công việc trong khi tổ chức vẫn duy trì được chất lượng, bảo mật và khả năng vận hành. Để đạt được điều đó, đội nền tảng phải quyết định điều gì mọi dịch vụ đều phải tuân thủ và điều gì chỉ nên được cung cấp như một lựa chọn thuận tiện. Nếu mọi khuyến nghị đều bị biến thành quy định cứng, nền tảng sẽ làm giảm quyền chủ động và tạo ra các ngoại lệ không cần thiết. Nếu các yêu cầu thực sự bắt buộc chỉ được trình bày như lời khuyên, tổ chức sẽ khó bảo đảm mức kiểm soát tối thiểu.
+> **Chương:** Sản phẩm nền tảng  
+> **Phạm vi:** Thiết kế Internal Developer Platform (IDP) như một sản phẩm nội bộ của Platform Engineering.  
+> **Trọng tâm:** Phân biệt điều kiện phải tuân thủ với cách làm được khuyến nghị khi xây service catalog, software template, self-service API và golden path.
 
-Trong `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, việc tách hai loại này là một phần của thiết kế sản phẩm nền tảng. Các tiêu chuẩn bắt buộc cần có lý do, phạm vi và cơ chế kiểm tra rõ ràng. Các lựa chọn mặc định được khuyến nghị cần giúp người dùng bắt đầu nhanh, có thể điều chỉnh khi bối cảnh yêu cầu và có hướng dẫn về tác động của việc thay đổi. Sự khác biệt phải nhất quán trong service catalog, project template, self-service API, golden path, tài liệu và công cụ thực thi chính sách.
+## Mục tiêu học tập
 
-## 1. Vì sao cần phân biệt?
+Sau bài này, người học có thể:
 
-Khi xây dựng nền tảng dùng chung, đội nền tảng thường có nhiều đề xuất tốt: dùng một runtime được hỗ trợ, theo một cấu trúc repository quen thuộc, bật kiểm tra chất lượng, sử dụng thư viện logging chuẩn, khai báo tài nguyên, giới hạn quyền và đưa dịch vụ vào hệ thống quan sát. Tuy nhiên, các đề xuất này có mức độ bắt buộc khác nhau.
+1. Giải thích khác biệt giữa **tiêu chuẩn bắt buộc**, **tiêu chuẩn có điều kiện**, **mặc định khuyến nghị** và **phương án được hỗ trợ**.
+2. Nhận diện quy tắc nào cần được thực thi vì rủi ro thực tế, quy tắc nào chỉ là lựa chọn thuận tiện của nhóm nền tảng.
+3. Xác định phạm vi chính sách theo môi trường, loại workload, phân loại dữ liệu, quyền và mức độ quan trọng.
+4. Thiết kế template và API cho phép thay đổi những giá trị mặc định hợp lệ nhưng vẫn ngăn vượt quyền, vượt quota hoặc vi phạm bảo mật.
+5. Viết hồ sơ policy có owner, lý do, điều kiện, bằng chứng, điểm thực thi, ngoại lệ và vòng đời.
+6. Tổ chức quy trình kiểm tra chính sách, xử lý lỗi và phê duyệt ngoại lệ minh bạch.
+7. Đo tác động của quy định và mặc định đến độ an toàn, tỷ lệ hoàn tất self-service và trải nghiệm nhà phát triển.
+8. Quản lý việc thay đổi tiêu chuẩn và nâng cấp template mà không làm đứt gãy các dịch vụ đang sử dụng nền tảng.
 
-Một số yêu cầu xuất phát từ luật, hợp đồng, chính sách bảo mật, quản trị dữ liệu hoặc điều kiện để tổ chức vận hành dịch vụ an toàn. Chúng phải được áp dụng trong phạm vi đã xác định. Một số đề xuất khác phản ánh cách làm đã được đội nền tảng kiểm chứng và thường phù hợp với phần lớn dự án. Chúng giúp giảm quyết định lặp lại nhưng có thể cần thay đổi cho một trường hợp đặc biệt.
+## 1. Vấn đề nền tảng phải giải quyết
 
-Nếu không phân biệt rõ, một số vấn đề thường xuất hiện:
+Một IDP giúp lập trình viên tự khởi tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Tuy nhiên, các lộ trình này phải phục vụ đồng thời hai mục tiêu:
 
-- Lập trình viên không biết điều gì có thể thay đổi và điều gì sẽ khiến yêu cầu bị từ chối.
-- Đội nền tảng phải xử lý nhiều yêu cầu ngoại lệ chỉ vì một lựa chọn thuận tiện bị khóa cứng.
-- Các nhóm tìm cách đi vòng qua nền tảng khi họ cảm thấy quy định không phù hợp với công việc.
-- Những kiểm soát quan trọng bị xem nhẹ vì xuất hiện cùng với nhiều quy tắc hình thức.
-- Khó đo mức độ tuân thủ, vì hệ thống không phân biệt vi phạm chính sách với việc chọn một phương án khác được cho phép.
+- **Bảo vệ tổ chức:** Không cấp quyền vô hạn, làm lộ secret, bỏ qua kiểm soát dữ liệu hoặc tạo tài nguyên không rõ người chịu trách nhiệm.
+- **Giúp người dùng hoàn thành công việc:** Không ép mọi đội dùng cùng framework, dung lượng bộ nhớ, cách tổ chức thư mục hoặc công cụ chỉ vì đó là cấu hình nhóm nền tảng quen dùng.
 
-Phân loại đúng giúp nền tảng đặt kiểm soát ở nơi cần thiết, đồng thời giữ lại không gian lựa chọn cho nhóm phát triển. Mục tiêu là tạo một lộ trình mặc định dễ dùng và bảo đảm những điều kiện thực sự cần thiết.
+Giả sử template HTTP của IDP chọn Java, pipeline chuẩn, 512 MiB RAM và tạo một workload identity có quyền tối thiểu. Một đội muốn dùng Node.js với 1 GiB RAM để chạy ứng dụng. Nếu Node.js là runtime được hỗ trợ và mức RAM nằm trong quota, hai thay đổi này có thể hoàn toàn hợp lệ. Ngược lại, đội không thể tự chọn một identity có quyền quản trị cluster nếu điều đó vi phạm chính sách.
 
-## 2. Hai khái niệm cốt lõi
+Điểm khác biệt nằm ở **nghĩa vụ** và **lựa chọn**. Nếu không phân biệt, IDP có thể tạo ra hai thất bại trái ngược: chính sách quá chặt gây đường vòng, hoặc chính sách quá lỏng gây mất kiểm soát.
 
-### Tiêu chuẩn bắt buộc
+### 1.1. Bốn loại quy tắc cần nhận diện
 
-Tiêu chuẩn bắt buộc (mandatory standard) là yêu cầu mà đối tượng thuộc phạm vi áp dụng phải đáp ứng. Yêu cầu này thường bắt nguồn từ nghĩa vụ pháp lý, hợp đồng, chính sách tổ chức, rủi ro đã được chấp nhận hoặc điều kiện vận hành cần thiết. Nó có thể áp dụng cho tất cả dịch vụ hoặc chỉ một nhóm dịch vụ, môi trường, loại dữ liệu hay mức độ quan trọng nhất định.
+| Loại | Định nghĩa | Ví dụ | Trải nghiệm đúng |
+| --- | --- | --- | --- |
+| **Bắt buộc (mandatory)** | Điều kiện phải đáp ứng trong phạm vi được quy định | Workload có owner hợp lệ; hành động không vượt quyền; secret không ghi plaintext vào Git | Kiểm tra và từ chối khi vi phạm; đưa ra cách sửa |
+| **Bắt buộc có điều kiện (conditional)** | Chỉ có hiệu lực theo môi trường, dữ liệu hoặc mức độ quan trọng | Production cần kiểm soát bổ sung về rollout, khôi phục và vận hành | Chỉ kích hoạt trong ngữ cảnh áp dụng |
+| **Mặc định khuyến nghị (recommended default)** | Giá trị được điền sẵn vì phù hợp với phần lớn trường hợp | Runtime Java, preset bộ nhớ nhỏ, dashboard tiêu chuẩn | Người dùng được thay đổi trong phạm vi hợp lệ |
+| **Phương án được hỗ trợ (supported alternative)** | Cấu hình khác mặc định nhưng được nền tảng hỗ trợ | Node.js, preset medium, một pipeline đã kiểm thử khác | Cho chọn và giữ hợp đồng hỗ trợ rõ ràng |
 
-Một tiêu chuẩn bắt buộc cần trả lời được các câu hỏi:
+Cần phân biệt thêm **ngoài phạm vi hỗ trợ (out of scope)**. Ví dụ, offering tạo HTTP service trên dev/test chưa hỗ trợ workload production với dữ liệu nhạy cảm. Một yêu cầu production có thể hoàn toàn chính đáng, chỉ là offering này chưa cung cấp nó. **Ngoài phạm vi không tự động đồng nghĩa với vi phạm chính sách.**
 
-- Yêu cầu chính xác là gì và kết quả nào được xem là đạt?
-- Những dịch vụ, nhóm, môi trường hoặc loại dữ liệu nào nằm trong phạm vi?
-- Ai chịu trách nhiệm sở hữu và giải thích yêu cầu?
-- Hệ thống kiểm tra yêu cầu ở thời điểm nào và bằng bằng chứng nào?
-- Nếu không đáp ứng, điều gì sẽ xảy ra và ai có thẩm quyền xử lý ngoại lệ?
+### 1.2. Ba câu hỏi phân định quy tắc
 
-Ví dụ, mọi dịch vụ xử lý dữ liệu thuộc một phân loại nhất định có thể phải sử dụng cơ chế quản lý secret được tổ chức phê duyệt. Mọi dịch vụ production có thể phải khai báo chủ sở hữu và kênh liên hệ vận hành. Đây là các ví dụ minh họa; phạm vi và nội dung thực tế phải theo chính sách của tổ chức.
+Trước khi đánh dấu một yêu cầu là bắt buộc, hãy hỏi:
 
-### Lựa chọn mặc định được khuyến nghị
+1. Nếu không thực hiện, **rủi ro hoặc nghĩa vụ cụ thể** nào bị ảnh hưởng?
+2. Yêu cầu này áp dụng **cho ai, khi nào và ở môi trường nào**?
+3. Có **phương án tương đương** đạt được mục tiêu bảo vệ mà không dùng cùng một công cụ hay mẫu cấu hình không?
 
-Lựa chọn mặc định được khuyến nghị (recommended default) là phương án nền tảng đề xuất vì đã được kiểm chứng, dễ hỗ trợ hoặc phù hợp với đa số trường hợp. Nền tảng có thể tự điền lựa chọn này, đưa nó lên đầu danh sách hoặc tạo sẵn cấu hình tương ứng. Người dùng có thể giữ nguyên để tiết kiệm thời gian hoặc thay đổi khi có lý do hợp lệ.
+Nếu câu trả lời chỉ là “đội nền tảng quen dùng thế”, “dễ viết tài liệu hơn” hoặc “template hiện chỉ hỗ trợ như vậy”, nên mô tả đây là **mặc định hoặc giới hạn sản phẩm**, trừ khi có căn cứ khác để đặt quy định bắt buộc.
 
-Một lựa chọn mặc định tốt cần giải thích:
+## 2. Golden path là hành trình được hỗ trợ tốt nhất
 
-- Vì sao phương án này được đề xuất và lợi ích chính của nó.
-- Trường hợp nào phương án này phù hợp.
-- Người dùng có thể thay đổi điều gì và thay đổi ở đâu.
-- Hệ quả về hỗ trợ, tương thích, chi phí hoặc vận hành khi chọn phương án khác.
-- Có yêu cầu bắt buộc nào vẫn phải được đáp ứng dù người dùng đổi lựa chọn hay không.
+Golden path là con đường được IDP chuẩn hóa để người dùng đạt kết quả với ít thao tác và rủi ro nhất. Một golden path tạo dịch vụ HTTP có thể bao gồm:
 
-Ví dụ, template có thể chọn sẵn một phiên bản runtime đang được hỗ trợ rộng rãi, một cấu trúc thư mục quen thuộc hoặc một cấu hình tài nguyên ban đầu. Nhóm phát triển có thể chọn phương án khác nếu nhu cầu kỹ thuật yêu cầu, miễn là lựa chọn đó vẫn đáp ứng các tiêu chuẩn bắt buộc và nằm trong phạm vi hỗ trợ đã công bố.
+1. Tìm mẫu đúng trong service catalog.
+2. Chọn template có cấu hình được điền sẵn.
+3. Nhập tên và owner, xác nhận quyền và quota.
+4. Tự động tạo repository, pipeline và môi trường.
+5. Triển khai thử, nhận log, dashboard và runbook.
+6. Theo dõi trạng thái, xử lý lỗi và quản lý vòng đời dịch vụ.
 
-Điểm quan trọng là một giá trị mặc định không tự động trở thành tiêu chuẩn bắt buộc. Nếu người dùng không được phép thay đổi nó, hoặc thay đổi sẽ luôn bị từ chối, thì về bản chất đó là một yêu cầu bắt buộc và cần được công bố như vậy.
+**Golden path không phải là con đường hợp lệ duy nhất của mọi ứng dụng.** Nó là hành trình nhóm nền tảng kiểm thử, tài liệu hóa, đo lường và hỗ trợ tốt nhất trong một phạm vi cụ thể.
 
-## 3. Phân loại theo mức độ áp dụng
+Ví dụ, dịch vụ Node.js có thể thuộc golden path với một preset khác. Một batch worker ngoài phạm vi HTTP offering có thể cần golden path riêng. Không nên bắt worker trở thành dịch vụ HTTP để làm đẹp số liệu adoption.
 
-Trong thực tế, đội nền tảng có thể sử dụng một số mức rõ ràng thay vì chỉ có hai nhãn. Mô hình dưới đây giúp mô tả kỳ vọng và cách xử lý:
+### 2.1. Ví dụ tiêu chuẩn và mặc định trong cùng một golden path
 
-| Mức | Ý nghĩa | Cách nền tảng thể hiện | Có thể thay đổi? |
-|---|---|---|---|
-| Bắt buộc | Phải đáp ứng trong phạm vi được nêu | Hiển thị yêu cầu, kiểm tra và bằng chứng tuân thủ | Chỉ theo quy trình ngoại lệ được phê duyệt, nếu chính sách cho phép |
-| Mặc định được khuyến nghị | Phương án phù hợp với phần lớn trường hợp | Điền sẵn, nêu lý do và lợi ích | Có; cần đáp ứng các tiêu chuẩn bắt buộc liên quan |
-| Được hỗ trợ | Phương án khác đã được kiểm thử và đội nền tảng có khả năng hỗ trợ | Liệt kê cùng điều kiện, giới hạn hoặc mức hỗ trợ | Có, trong phạm vi hỗ trợ |
-| Do nhóm tự quản lý | Phương án nằm ngoài danh mục hỗ trợ thông thường | Nêu trách nhiệm vận hành và yêu cầu tương thích | Có thể được phép, tùy chính sách và mức rủi ro |
+| Hạng mục | Tiêu chuẩn bắt buộc | Mặc định được khuyến nghị |
+| --- | --- | --- |
+| Owner | Có đội chịu trách nhiệm được xác minh | Điền owner từ workspace/team hiện tại |
+| Runtime | Version không bị cấm theo chính sách tổ chức | Java hoặc runtime phổ biến nhất trong offering |
+| CI/CD | Các kiểm tra artifact và quyền có hiệu lực phải được đáp ứng | Pipeline mẫu do nền tảng cung cấp |
+| Secret | Không rò rỉ thông tin bí mật; quyền truy cập phù hợp | Dùng secret reference/workload identity theo template |
+| Resource | Không vượt quota hoặc chính sách sử dụng tài nguyên | CPU/RAM preset nhỏ |
+| Observability | Có tín hiệu kiểm soát và trách nhiệm vận hành theo loại workload | Log JSON, dashboard và alert preset |
+| Network | Không mở truy cập trái chính sách | Network policy mặc định an toàn |
+| Release | Thỏa yêu cầu triển khai theo môi trường và độ quan trọng | Chiến lược rollout tiêu chuẩn |
 
-Mức “được hỗ trợ” hữu ích vì không phải lựa chọn thay thế nào cũng là mặc định được khuyến nghị, và cũng không phải lựa chọn nào khác mặc định đều nằm ngoài phạm vi hỗ trợ. Ví dụ, một nền tảng có thể khuyến nghị runtime A nhưng vẫn hỗ trợ runtime B cho một số nhóm dịch vụ. Khi đó người dùng biết runtime B hợp lệ nhưng có thể có tài liệu, khả năng tự động hóa hoặc mức hỗ trợ khác.
+Một phần mặc định có thể là cách **tự động đáp ứng tiêu chuẩn**. Chẳng hạn template tạo identity ít quyền theo quy định. Người dùng không phải tự cấu hình; nhưng nếu họ thay template, kết quả vẫn phải thỏa kiểm soát bắt buộc.
 
-Không nên dùng nhãn “tùy chọn” cho một cấu hình mà người dùng không thể bỏ qua. Tên gọi, giao diện, API và hành vi thực thi cần thể hiện cùng một mức độ ràng buộc.
+## 3. Viết tiêu chuẩn theo mục tiêu kiểm soát, không theo sở thích công cụ
 
-## 4. Tiêu chí quyết định điều gì là bắt buộc
+Một chính sách cần mô tả **kết quả bảo vệ** có thể kiểm chứng.
 
-Không nên phân loại dựa trên sở thích của đội nền tảng hoặc mong muốn có một môi trường hoàn toàn đồng nhất. Hãy xem xét căn cứ và hậu quả nếu yêu cầu không được áp dụng.
+Cách viết chưa tốt:
 
-### 4.1. Nghĩa vụ và chính sách
+> Mọi nhóm phải dùng pipeline X và cấu trúc repository Y.
 
-Nếu yêu cầu xuất phát từ luật, hợp đồng, chính sách bảo vệ dữ liệu, yêu cầu kiểm toán hoặc quyết định quản trị đã được phê duyệt, cần xác định chính xác đối tượng và phạm vi áp dụng. Tránh diễn giải một yêu cầu áp dụng cho dữ liệu nhạy cảm thành quy tắc cho mọi dự án nếu không có căn cứ.
+Cách viết rõ hơn:
 
-### 4.2. Mức độ rủi ro
+> Mọi artifact triển khai lên production phải có nguồn gốc truy vết được và vượt qua các kiểm tra bảo mật được tổ chức quy định. Pipeline X là phương án được IDP hỗ trợ mặc định để thực hiện các kiểm soát đó.
 
-Đánh giá khả năng xảy ra và tác động của việc không tuân thủ. Rủi ro về lộ secret, truy cập trái phép, mất dữ liệu hoặc không thể khôi phục dịch vụ có thể cần kiểm soát bắt buộc. Một lựa chọn về cách đặt tên thư mục thường không có mức rủi ro tương đương.
+Điều này không có nghĩa các công cụ luôn có thể thay thế tự do. Một quy định có thể bắt buộc dùng công cụ cụ thể khi có căn cứ về tuân thủ, kiểm toán, vận hành hoặc bảo mật. Khi đó phải ghi rõ **lý do, phạm vi và chủ sở hữu**, thay vì để công cụ trở thành quy tắc ngầm.
 
-### 4.3. Khả năng tương tác và vận hành
+### 3.1. Phân loại chính sách thường gặp
 
-Một số yêu cầu cần thiết để các hệ thống phối hợp hoặc để đội trực có thể hỗ trợ. Ví dụ, dịch vụ production cần có định danh và chủ sở hữu có thể tra cứu. Tuy vậy, cách thể hiện metadata hoặc công cụ cụ thể có thể vẫn là lựa chọn nếu tồn tại nhiều cách đáp ứng cùng một yêu cầu.
-
-### 4.4. Mức độ linh hoạt của giải pháp
-
-Phân biệt kết quả bắt buộc với cách triển khai được đề xuất. Chẳng hạn, yêu cầu có thể là “secret không được lưu trực tiếp trong repository”; việc sử dụng một secrets manager cụ thể có thể là lựa chọn mặc định nếu tổ chức chấp nhận các giải pháp tương đương. Khi có nhiều cách đạt cùng một kết quả kiểm soát, hãy định nghĩa tiêu chí chấp nhận thay vì khóa một công cụ nếu không có lý do cần thiết.
-
-### 4.5. Khả năng kiểm tra và thực thi
-
-Một quy tắc chỉ nên được xem là tiêu chuẩn có thể thực thi khi tổ chức định nghĩa được bằng chứng đạt và cách xử lý vi phạm. Nếu chưa thể kiểm tra tự động, có thể dùng review hoặc quy trình có người chịu trách nhiệm trong thời gian chuyển tiếp. Không nên công bố một yêu cầu là “được tự động bảo đảm” khi hệ thống chưa có cơ chế đó.
-
-Có thể dùng các câu hỏi sau để ra quyết định:
-
-1. Nếu một nhóm không làm theo, tổ chức có vi phạm nghĩa vụ hoặc chấp nhận một rủi ro không được phép không?
-2. Yêu cầu áp dụng cho tất cả dịch vụ hay chỉ một phạm vi được xác định?
-3. Có nhiều cách triển khai tương đương cùng đáp ứng mục tiêu không?
-4. Nếu có lựa chọn khác, nền tảng có thể kiểm tra nó bằng cùng một tiêu chí không?
-5. Ai có thẩm quyền quyết định ngoại lệ và thời hạn xem xét lại?
-
-Nếu câu trả lời cho câu hỏi đầu tiên là không, và có thể chấp nhận các phương án tương đương, yêu cầu thường phù hợp hơn với vai trò khuyến nghị hoặc lựa chọn được hỗ trợ. Đây là hướng dẫn ra quyết định; chủ sở hữu chính sách vẫn cần xác nhận phân loại cuối cùng.
-
-## 5. Ví dụ trong một Internal Developer Platform
-
-Bảng sau minh họa cách tách yêu cầu và phương án triển khai. Tổ chức cần điều chỉnh các ví dụ theo chính sách, công nghệ và rủi ro thực tế.
-
-| Chủ đề | Tiêu chuẩn bắt buộc có thể áp dụng | Lựa chọn mặc định được khuyến nghị |
-|---|---|---|
-| Chủ sở hữu dịch vụ | Dịch vụ production phải có nhóm sở hữu và kênh liên hệ hợp lệ | Chọn nhóm sở hữu từ danh sách được đồng bộ với hệ thống danh tính |
-| Secret | Secret không được commit trực tiếp vào mã nguồn | Dùng tích hợp secrets manager do nền tảng cấu hình sẵn |
-| Phân loại dữ liệu | Dịch vụ phải khai báo phân loại dữ liệu đúng theo chính sách | Điền giá trị đề xuất từ loại template hoặc thông tin dự án đã biết, nếu được phép |
-| Kiểm tra mã nguồn | Các kiểm tra bảo mật bắt buộc phải đạt trước khi phát hành theo phạm vi chính sách | Dùng workflow CI dùng chung đã tích hợp các bước kiểm tra |
-| Runtime | Chỉ dùng runtime nằm trong danh sách được phép đối với môi trường hoặc loại dịch vụ tương ứng | Chọn phiên bản runtime được khuyến nghị và còn thời gian hỗ trợ dài |
-| Cấu trúc repository | Phải có vị trí lưu metadata hoặc thông tin chủ sở hữu mà nền tảng có thể đọc | Dùng cấu trúc thư mục chuẩn của template |
-| Quan sát | Dịch vụ production phải cung cấp tín hiệu sức khỏe và thông tin cần thiết cho vận hành theo yêu cầu áp dụng | Dùng thư viện logging và dashboard mẫu được tích hợp sẵn |
-| Tài nguyên | Không vượt quota và phải tuân thủ giới hạn theo môi trường | Bắt đầu với cấu hình CPU, bộ nhớ và số replica được đề xuất |
-| Triển khai | Production phải đi qua cơ chế xác thực và kiểm soát phát hành được phê duyệt | Dùng golden path với pipeline và quy trình triển khai tiêu chuẩn |
-| Đặt tên | Tên định danh phải đáp ứng quy tắc cần thiết cho hệ thống và tránh xung đột | Dùng mẫu tên do template đề xuất để dễ nhận biết và tìm kiếm |
-
-Một tiêu chuẩn có thể bao gồm nhiều cách đáp ứng. Ví dụ, mục tiêu bắt buộc là mọi dịch vụ production có thể được nhóm trực vận hành nhận diện và liên hệ. Một nền tảng có thể cung cấp metadata trong catalog làm phương án mặc định; nếu một hệ thống đặc thù dùng registry khác nhưng có thể đồng bộ đầy đủ dữ liệu và đáp ứng kiểm tra, nó có thể là phương án được hỗ trợ.
-
-Tương tự, cấu hình tài nguyên đề xuất không nên trở thành giới hạn cứng cho mọi dịch vụ. Một tác vụ nền có thể cần bộ nhớ lớn nhưng ít CPU; một API có thể cần nhiều replica hơn trong giờ cao điểm. Các giới hạn quota và điều kiện an toàn có thể bắt buộc, trong khi giá trị khởi đầu chỉ là khuyến nghị.
-
-## 6. Đưa sự phân biệt vào sản phẩm nền tảng
-
-Việc phân biệt chỉ có ý nghĩa khi được thể hiện đồng nhất ở mọi điểm chạm. Nếu tài liệu nói một trường là tùy chọn nhưng API từ chối khi thiếu, người dùng sẽ không biết phải tin vào nguồn nào.
-
-### 6.1. Service catalog
-
-Catalog nên công bố các tiêu chuẩn áp dụng cho loại dịch vụ, trạng thái tuân thủ, chủ sở hữu và thông tin về các lựa chọn được hỗ trợ. Người dùng cần phân biệt được:
-
-- Yêu cầu bắt buộc nào đang áp dụng cho dịch vụ.
-- Yêu cầu nào đã được đáp ứng và bằng chứng được cập nhật khi nào.
-- Cấu hình nào là khuyến nghị để cải thiện khả năng vận hành.
-- Lựa chọn nào đang được hỗ trợ, lựa chọn nào do nhóm tự quản lý.
-- Ai có thể giải thích hoặc phê duyệt thay đổi.
-
-Không nên hiển thị một dấu kiểm “compliant” nếu chỉ biết người dùng đã chọn giá trị mặc định. Trạng thái tuân thủ cần dựa trên bằng chứng kiểm tra của tiêu chuẩn tương ứng.
-
-### 6.2. Project template
-
-Template nên cung cấp cấu hình khởi đầu tốt, kèm mô tả những phần có thể thay đổi và những yêu cầu phải giữ. Ví dụ, template có thể tạo sẵn workflow CI, cấu hình logging và một mức tài nguyên ban đầu. Người dùng được phép thay thư viện logging nếu giải pháp thay thế vẫn đáp ứng yêu cầu bắt buộc về trường log, định dạng hoặc khả năng truy xuất.
-
-Trường đầu vào nên được đánh dấu rõ:
-
-- **Bắt buộc:** cần có giá trị hợp lệ để tạo dự án hoặc đáp ứng chính sách.
-- **Được đề xuất:** đã có giá trị khởi đầu và có thể điều chỉnh.
-- **Tùy chọn:** chỉ cần khi người dùng bật một năng lực hoặc trường hợp cụ thể.
-
-Mô tả trường nên nói rõ lý do và tác động. Tránh dùng dấu sao hoặc màu sắc mà không có chú giải, vì người dùng có thể không hiểu đâu là bắt buộc theo chính sách và đâu chỉ là thông tin cần để template hoạt động.
-
-### 6.3. Self-service API và CLI
-
-API là hợp đồng thực thi; nó phải áp dụng cùng quy tắc như giao diện. Một yêu cầu không hợp lệ cần trả về lỗi có cấu trúc, nêu trường hoặc chính sách liên quan, lý do và hướng khắc phục. Người dùng có thể gọi API trực tiếp nên không thể dựa vào kiểm tra phía giao diện.
-
-API cũng nên phân biệt giữa:
-
-- Lỗi đầu vào, chẳng hạn thiếu trường bắt buộc hoặc sai định dạng.
-- Lỗi quyền, chẳng hạn người yêu cầu không được tạo tài nguyên trong nhóm đó.
-- Vi phạm tiêu chuẩn, chẳng hạn lựa chọn không đáp ứng chính sách áp dụng.
-- Cảnh báo khuyến nghị, chẳng hạn người dùng đã chọn một phương án được hỗ trợ nhưng khác phương án mặc định.
-
-Cảnh báo khuyến nghị thường không nên làm yêu cầu thất bại. Nếu có lý do khiến lựa chọn thay thế không được phép, phản hồi cần chỉ rõ tiêu chuẩn bắt buộc liên quan.
-
-### 6.4. Golden path và pipeline
-
-Golden path nên đưa các tiêu chuẩn bắt buộc vào các bước kiểm tra tương ứng và cung cấp cấu hình mặc định cho những phần còn lại. Ví dụ, pipeline có thể chặn phát hành khi kiểm tra bảo mật bắt buộc thất bại, đồng thời đưa ra khuyến nghị về cách tối ưu cache build hoặc cấu trúc workflow.
-
-Không nên biến mọi cảnh báo chất lượng thành điều kiện chặn. Nếu một khuyến nghị bị chặn phát hành, cần có lý do và chủ sở hữu chính sách chịu trách nhiệm. Việc chặn cần tương xứng với rủi ro, có thông báo rõ và có cơ chế xử lý trường hợp hợp lệ.
-
-## 7. Kiến trúc thực thi chính sách và mặc định
-
-Một mô hình triển khai phổ biến gồm nguồn định nghĩa tiêu chuẩn, lớp đánh giá chính sách, điểm thực thi và kênh phản hồi cho người dùng.
-
-```mermaid
+| Nhóm chính sách | Mục tiêu | Kiểm tra có thể áp dụng |
+| --- | --- | --- |
+| **Danh tính và quyền** | Ngăn truy cập vượt thẩm quyền | Người yêu cầu đủ quyền; workload identity có scope phù hợp |
+| **Secrets và dữ liệu** | Tránh lộ secret, quản lý dữ liệu theo phân loại | Không lưu plaintext secret; vùng/đường truy cập hợp lệ |
+| **Supply chain** | Kiểm soát artifact và chuỗi xây dựng | Nguồn build, kiểm tra image và dependency theo chính sách |
+| **Ownership** | Có trách nhiệm xử lý sự cố và tài nguyên | Owner có thật trong team registry và còn hoạt động |
+| **Quan sát/kiểm toán** | Có khả năng phát hiện, truy vết và điều tra | Tín hiệu log, event, audit được quy định theo loại dịch vụ |
+| **Reliability** | Dịch vụ quan trọng có thể khôi phục | Kế hoạch rollout/rollback hoặc restore có bằng chứng |
+| **Quota và chi phí** | Tránh chi tiêu không kiểm soát và tài nguyên mồ côi | Resource request trong quota, nhãn chi phí và TTL khi áp dụng |
+| **Tuân thủ** | Đáp ứng nghĩa vụ riêng của dữ liệu và nghiệp vụ | Retention, phê duyệt, phân vùng theo context |
+
+### 3.2. Sử dụng từ ngữ có mức ràng buộc rõ
+
+Tài liệu nội bộ có thể thống nhất:
+
+- **PHẢI / MUST:** bắt buộc trong phạm vi áp dụng; không đáp ứng thì từ chối hoặc chuyển theo quy trình ngoại lệ được phép.
+- **KHÔNG ĐƯỢC / MUST NOT:** cấm hành vi được mô tả rõ.
+- **NÊN / SHOULD:** khuyến nghị mạnh, có thể chọn cách khác.
+- **CÓ THỂ / MAY:** lựa chọn được phép.
+
+Ví dụ:
+
+> Dịch vụ production **PHẢI** có owner và đường xử lý sự cố. Dịch vụ HTTP mới **NÊN** sử dụng template được hỗ trợ. Người dùng **CÓ THỂ** thay đổi runtime khi lựa chọn đó thuộc phạm vi offering và đáp ứng các kiểm soát áp dụng.
+
+Nếu cả ba câu đều bị triển khai thành nút chặn giống nhau, thiết kế đã đánh mất sự khác biệt quan trọng.
+
+## 4. Điều kiện áp dụng phải phụ thuộc ngữ cảnh
+
+Một quy tắc có thể hợp lý cho production nhưng quá mức với sandbox có dữ liệu giả. Một yêu cầu về lưu trữ dữ liệu nhạy cảm không thể được suy ra chỉ từ tên framework.
+
+Các chiều ngữ cảnh thường gồm:
+
+- Môi trường: dev, test, staging, production.
+- Loại workload: HTTP, worker, batch, stateful database, stream.
+- Phân loại dữ liệu: dữ liệu thử, nội bộ, nhạy cảm hoặc có yêu cầu tuân thủ.
+- Mức độ quan trọng: workload thử nghiệm, hệ thống nghiệp vụ, hệ thống quan trọng.
+- Vùng triển khai và cloud account.
+- Người thực hiện, đội quản lý, quyền được cấp.
+- Vòng đời: tạo mới, triển khai, nâng cấp, thay đổi quyền, xóa tài nguyên.
+
+### 4.1. Ma trận ví dụ
+
+*Bảng này chỉ minh họa phương pháp. Tổ chức phải tự định nghĩa policy theo rủi ro và nghĩa vụ thực tế.*
+
+| Trường hợp | Điều kiện bắt buộc minh họa | Mặc định khuyến nghị | Đường khi ngoài scope |
+| --- | --- | --- | --- |
+| HTTP dev với dữ liệu giả | Owner, identity, quota, secret handling | Một replica, preset small, log JSON | Yêu cầu offering mới nếu framework chưa hỗ trợ |
+| HTTP test với dữ liệu nội bộ | Các rule cơ bản và điều kiện truy cập dữ liệu | Pipeline và dashboard mẫu | Quy trình đánh giá khi cần dữ liệu nhạy cảm |
+| HTTP production | Policy release, owner, audit, vận hành phù hợp | Pipeline chuẩn và cấu hình rollout đã kiểm thử | Xem xét trường hợp đặc thù |
+| Production có dữ liệu nhạy cảm | Điều kiện production cộng kiểm soát dữ liệu tương ứng | Preset cấu hình tăng cường | Đánh giá bảo mật/tuân thủ với owner rõ |
+| Sandbox tạm thời | Quyền, quota, phân tách và thời hạn khi cần | TTL ngắn, kích thước nhỏ | Xin tăng hạn mức nếu có lý do |
+
+Áp dụng phân tầng không có nghĩa một số quy định cốt lõi bị bỏ qua ở dev. Ví dụ, nguy cơ lộ credential vẫn cần phòng tránh trong mọi môi trường.
+
+## 5. Mô hình hóa chính sách và mặc định như hai tài sản riêng
+
+**Mandatory policy** và **recommended default** có người sở hữu, lý do thay đổi và cách kiểm tra khác nhau.
+
+### 5.1. Hồ sơ của một chính sách bắt buộc
+
+Mỗi policy nên có:
+
+| Thuộc tính | Câu hỏi cần trả lời |
+| --- | --- |
+| Policy ID, version | Quy tắc có định danh và lịch sử thay đổi không? |
+| Rationale | Kiểm soát rủi ro hoặc nghĩa vụ gì? |
+| Owner | Ai có quyền phê duyệt, sửa hoặc ngừng quy tắc? |
+| Scope | Trường hợp và đối tượng nào phải tuân thủ? |
+| Pass/fail | Điều kiện nào chứng minh được phép hoặc bị từ chối? |
+| Enforcement | Kiểm tra ở đâu: API, CI/CD, IaC, admission, IAM? |
+| Evidence | Có lưu policy version, người thao tác và kết quả kiểm tra không? |
+| Remediation | Người dùng tự sửa thế nào? |
+| Exception | Có cho phép ngoại lệ không; ai phê duyệt và khi nào hết hạn? |
+| Lifecycle | Ngày có hiệu lực, kỳ review và kế hoạch chuyển tiếp? |
+
+Ví dụ metadata **do bài học đề xuất**, không phải schema chuẩn của một policy engine:
+
+~~~yaml
+kind: MandatoryPolicy
+apiVersion: platform.example.org/v1
+metadata:
+  id: workload-owner-required
+  version: "1"
+  ownerTeam: platform-security-governance
+spec:
+  rationale: "Bao dam truy vet trach nhiem workload"
+  appliesTo:
+    environments: [dev, test, staging, production]
+    workloadKinds: [service, worker, batch]
+  rule:
+    field: ownerTeam
+    validation: active-team-registry
+  enforcement:
+    points: [self-service-api, deployment-policy]
+    decisionOnViolation: deny
+  evidence:
+    record: [actor, workload, policyVersion, decision]
+  exceptions:
+    allowed: false
+  lifecycle:
+    status: active
+~~~
+
+Một trường owner được nhập tự do chưa đủ để xác minh trách nhiệm. Giá trị owner nên được đối chiếu nguồn quản trị nhóm đáng tin cậy.
+
+### 5.2. Hồ sơ mặc định được khuyến nghị
+
+~~~yaml
+kind: RecommendedDefault
+apiVersion: platform.example.org/v1
+metadata:
+  id: http-dev-resource-preset
+  version: "2"
+  ownerTeam: platform-engineering
+spec:
+  offering: http-service-dev
+  field: resources.preset
+  default: small
+  supportedAlternatives: [medium, large]
+  userCanOverride: true
+  overrideRequiresApproval: false
+  rationale: "Phu hop voi workload dev pho bien"
+  mandatoryConstraints:
+    - resource-quota
+  metrics:
+    - default-acceptance-rate
+    - override-rate
+    - completion-rate
+~~~
+
+Trong ví dụ này, việc đổi small thành medium là **override hợp lệ** nếu quota cho phép. Không cần yêu cầu phê duyệt ngoại lệ chính sách.
+
+### 5.3. Khi nào khuyến nghị có thể trở thành quy định?
+
+Một thông số ban đầu chỉ là mặc định có thể về sau trở thành điều kiện bắt buộc nếu xuất hiện căn cứ mới. Tuy nhiên, trước khi chuyển đổi cần:
+
+1. Định nghĩa rủi ro và mục tiêu kiểm soát.
+2. Xác định phạm vi và owner.
+3. Đo số dịch vụ bị ảnh hưởng và hành vi đang dùng.
+4. Kiểm tra khả năng thực thi, false positive và bypass.
+5. Cung cấp hướng sửa, migration và đường ngoại lệ khi được phép.
+6. Thông báo ngày hiệu lực, version và trách nhiệm.
+
+Không âm thầm nâng một sở thích của nhóm platform thành quy định chung chỉ bằng cách khóa field trong template.
+
+## 6. Thực thi policy ở ranh giới đáng tin
+
+IDP có thể được truy cập qua portal, CLI, API và workflow tự động. Một người dùng có thể bỏ qua portal mà gọi trực tiếp API hoặc triển khai qua CI/CD. Vì vậy **ẩn một lựa chọn trên giao diện không thể thay thế kiểm soát tại điểm thực thi**.
+
+~~~mermaid
 flowchart TD
-    A[Tiêu chuẩn và khuyến nghị có chủ sở hữu] --> B[Metadata và quy tắc chính sách]
-    B --> C[Policy evaluation]
-    D[Portal / CLI / API] --> E[Self-service workflow]
-    E --> C
-    C -->|Đạt yêu cầu| F[Thực hiện tác vụ]
-    C -->|Vi phạm bắt buộc| G[Từ chối và giải thích]
-    C -->|Khác khuyến nghị| H[Cảnh báo hoặc đề xuất]
-    H --> I[Người dùng xác nhận lựa chọn]
-    I --> F
-    F --> J[Trạng thái và bằng chứng]
-    G --> J
-    J --> K[Catalog và audit records]
-```
+    U["Portal / CLI / API client"] --> I["Self-service API"]
+    I --> A["Authentication và authorization"]
+    A --> V["Validation + mandatory policy checks"]
+    V -->|Pass| W["Workflow / CI-CD / IaC"]
+    V -->|Fail| E["Giải thích lỗi và cách sửa"]
+    W --> P["Provider / IAM / admission enforcement"]
+    P -->|Pass| R["Resource hoặc deployment"]
+    P -->|Fail| E
+    V --> L["Audit + policy version"]
+    P --> L
+~~~
 
-Các thành phần cần phối hợp:
+### 6.1. Vai trò của mỗi tầng
 
-1. **Nguồn tiêu chuẩn có thẩm quyền:** nơi lưu yêu cầu, phạm vi, chủ sở hữu, căn cứ và thời hạn xem xét.
-2. **Policy as code hoặc cơ chế đánh giá tương đương:** biểu diễn điều kiện có thể kiểm tra bằng máy, với phiên bản và kết quả có thể truy vết.
-3. **Điểm thực thi:** nơi yêu cầu được xác thực hoặc chặn, chẳng hạn API tạo tài nguyên, pipeline, admission control hoặc quy trình phát hành.
-4. **Cơ chế cung cấp mặc định:** template, scaffold, cấu hình mẫu hoặc giá trị khởi tạo giúp người dùng chọn nhanh.
-5. **Phản hồi và bằng chứng:** giải thích quyết định, trạng thái, log kiểm toán và thông tin để người dùng khắc phục.
+| Tầng | Nhiệm vụ | Điều không nên kỳ vọng |
+| --- | --- | --- |
+| **Template, portal** | Điền mặc định, giúp chọn offering, báo lỗi sớm | Không có bypass chỉ vì form khóa field |
+| **Self-service API** | Xác thực, kiểm tra quyền, scope, input, policy và ghi audit | Trả HTTP 202 là bằng chứng tài nguyên đã sẵn sàng |
+| **CI/CD** | Kiểm tra điều kiện build/deploy, provenance hoặc policy tương ứng | Một lần kiểm tra thay thế mọi kiểm soát lúc chạy |
+| **IaC/provisioning** | Kiểm tra cấu hình hạ tầng, quota, tính hợp lệ | Manifest hợp lệ đồng nghĩa provisioning đã hoàn tất |
+| **Provider/IAM/admission** | Ngăn thao tác trái quyền tại nơi thực sự tạo/thay đổi tài nguyên | Portal là đường truy cập duy nhất |
+| **Telemetry/audit** | Theo dõi việc tuân thủ, drift và sự cố | Không có alert nghĩa là không có vi phạm |
 
-Chọn điểm thực thi theo thời điểm rủi ro xuất hiện. Có thể kiểm tra tên và quyền trước khi tạo repository; kiểm tra secret và dependency trong CI; kiểm tra cấu hình workload khi triển khai; kiểm tra trạng thái vận hành liên tục khi dịch vụ chạy. Không phải mọi quy tắc đều nên được kiểm tra ở cùng một giai đoạn.
+Cần chia sẻ một nguồn định nghĩa chính sách đáng tin hoặc có cơ chế đồng bộ được kiểm soát để tránh portal thông báo “được phép” nhưng provider luôn từ chối, hoặc ngược lại.
 
-Một quy tắc cần có mã định danh ổn định và phiên bản để kết quả kiểm tra có thể được giải thích về sau. Khi tiêu chuẩn thay đổi, cần biết dịch vụ nào được đánh giá theo phiên bản nào và thay đổi có hiệu lực từ thời điểm nào.
+## 7. Tách quá trình áp mặc định khỏi kiểm tra chính sách
 
-## 8. Thiết kế thông báo và trải nghiệm khi có vi phạm
+Hai chức năng phải có trách nhiệm riêng:
 
-Một thông báo chính sách tốt cần giúp người dùng hiểu vấn đề và hành động tiếp theo. Thông báo như “Policy failed” hoặc “Invalid configuration” không đủ để tự khắc phục.
+- **Default resolution:** Điền những thông số người dùng chưa chỉ định, dựa trên offering/version, nhóm và môi trường.
+- **Policy evaluation:** Đánh giá cấu hình cuối cùng theo quyền, scope và những quy tắc bắt buộc có hiệu lực.
 
-Nội dung phản hồi nên bao gồm:
+Quy trình mô tả:
 
-- Tên hoặc mã tiêu chuẩn liên quan.
-- Giá trị hoặc điều kiện đã được kiểm tra.
-- Lý do yêu cầu không đạt và phạm vi áp dụng.
-- Cách sửa hoặc lựa chọn thay thế được phép.
-- Chủ sở hữu hoặc đường dẫn tài liệu khi cần giải thích thêm.
-- Thông tin về quy trình ngoại lệ nếu chính sách cho phép.
+~~~text
+function submitCreateService(user, request):
+    checkAuthentication(user)
+    offering = findSupportedOffering(request.offering)
+    checkEligibility(user, offering)
 
-Ví dụ minh họa:
+    effective = applyDefaultsOnlyWhenMissing(
+        request, offering.defaults
+    )
+    validateSchema(effective)
 
-```text
-Yêu cầu không thể tiếp tục: service owner chưa hợp lệ.
+    decision = evaluateMandatoryPolicies(
+        user, effective, offering.policyVersion
+    )
+    audit(user, decision, offering.version)
 
-Tiêu chuẩn: SVC-OWNER-001
-Phạm vi: dịch vụ production
-Vấn đề: nhóm "team-payments-old" không còn hoạt động.
-Cách xử lý: chọn nhóm sở hữu hiện hành trong danh sách nhóm.
-Hỗ trợ: liên hệ chủ sở hữu service catalog nếu nhóm cần được cập nhật.
-```
+    if decision.denied:
+        return explain(decision.violations, decision.remediation)
 
-Ngược lại, khi người dùng thay một lựa chọn mặc định nhưng phương án mới vẫn hợp lệ, thông báo nên mang tính giải thích, không dùng ngôn ngữ như một vi phạm. Ví dụ: “Bạn đang dùng runtime khác với phiên bản được đề xuất. Runtime này vẫn nằm trong danh sách được hỗ trợ; nhóm cần theo dõi lịch hỗ trợ của phiên bản đã chọn.”
+    id = startWorkflow(effective)
+    return accepted(id, statusUrl(id))
+~~~
 
-## 9. Ngoại lệ và phương án tương đương
+Đây là pseudocode minh họa, không phải code production. Hệ thống thực tế còn cần idempotency, bảo vệ dữ liệu nhạy cảm, trạng thái bất đồng bộ, chính sách tại điểm triển khai và xử lý thất bại một phần.
 
-Có những trường hợp không thể đáp ứng tiêu chuẩn theo cách thông thường: hệ thống cũ chưa thể nâng cấp, ràng buộc của nhà cung cấp, yêu cầu hiệu năng đặc thù hoặc thời gian chuyển đổi chưa cho phép. Ngoại lệ cần là một quy trình quản trị có kiểm soát, không phải một lối tắt bí mật.
+### 7.1. Bảng quyết định mẫu
 
-Một yêu cầu ngoại lệ nên ghi lại:
+| Request | Kết quả | Lý do |
+| --- | --- | --- |
+| Không khai báo preset | Điền small, kiểm tra quota | Mặc định hữu ích |
+| Chọn medium và đủ quota | Cho phép | Override hợp lệ |
+| Chọn large nhưng vượt quota | Từ chối hoặc hướng xin tăng quota | Ràng buộc bắt buộc |
+| Chọn Node.js thuộc offering | Cho phép | Phương án được hỗ trợ |
+| Runtime chưa thuộc offering nhưng không vi phạm policy | Ngoài phạm vi self-service; hướng dẫn đường hỗ trợ | Giới hạn sản phẩm |
+| Không có owner hợp lệ | Từ chối | Vi phạm ownership policy |
+| Production thiếu các điều kiện áp dụng | Từ chối triển khai đến khi đáp ứng | Policy theo môi trường |
+| Người dùng đổi runtime sau khi được chấp thuận | Kiểm tra lại ở bước deploy phù hợp | Cấu hình thực thi cần thỏa policy hiện hành |
 
-- Tiêu chuẩn và điều kiện cụ thể cần ngoại lệ.
-- Dịch vụ, môi trường và phạm vi bị ảnh hưởng.
-- Lý do nghiệp vụ hoặc kỹ thuật và bằng chứng hỗ trợ.
-- Rủi ro phát sinh, biện pháp giảm thiểu và người chấp nhận rủi ro.
-- Người phê duyệt có thẩm quyền.
-- Ngày bắt đầu, ngày hết hạn và thời điểm xem xét lại.
-- Kế hoạch khắc phục hoặc chuyển về trạng thái tuân thủ, nếu có.
+Điểm cần ghi nhớ: **giá trị mặc định cũng phải đi qua kiểm tra bắt buộc**. Nếu preset small vượt quota còn lại của nhóm, việc dùng mặc định không tạo quyền vượt quota.
 
-Ngoại lệ nên có thời hạn và được liên kết với service catalog hoặc hệ thống quản lý rủi ro để đội nền tảng biết dịch vụ nào đang được áp dụng ngoại lệ. Hết hạn cần kích hoạt xem xét hoặc tái phê duyệt; không nên tự động kéo dài vô thời hạn.
+## 8. Thiết kế UX để người dùng hiểu mức ràng buộc
 
-Trước khi tạo ngoại lệ, hãy xem xét phương án tương đương. Nếu tiêu chuẩn yêu cầu một kết quả kiểm soát, có thể một cơ chế khác đạt cùng kết quả mà không làm giảm mức bảo vệ. Chủ sở hữu tiêu chuẩn cần đánh giá bằng chứng và quyết định liệu phương án đó có đáp ứng mục tiêu hay không. Chấp nhận phương án tương đương là một quyết định thiết kế chính sách; nó không nên phụ thuộc vào việc một nhóm tự tuyên bố rằng cách làm của họ là đủ.
+Form tự phục vụ nên cho biết **vì sao** có một giá trị và **người dùng có được đổi không**.
 
-## 10. Quản trị và vòng đời của tiêu chuẩn
+Ví dụ trong luồng tạo HTTP service:
 
-Tiêu chuẩn và khuyến nghị đều cần chủ sở hữu. Nếu không có người duy trì, nội dung sẽ lỗi thời, không còn phù hợp với nền tảng hoặc tiếp tục được áp dụng sau khi lý do ban đầu đã biến mất.
+| Trường | Hiển thị | Hành vi |
+| --- | --- | --- |
+| Service owner | Bắt buộc, đề xuất team từ identity | Chọn team hợp lệ; kiểm tra quyền |
+| Runtime | Java được khuyến nghị | Cho đổi sang runtime được hỗ trợ |
+| Memory | Small được khuyến nghị | Cho chọn các preset trong quota |
+| Pipeline | Standard được khuyến nghị | Có thể thay bằng phương án được hỗ trợ |
+| Secrets | Sử dụng secret reference là yêu cầu | Không cho nhập secret plaintext để lưu vào repo |
+| Environment | Offering hiện hỗ trợ dev/test | Production dẫn sang offering hoặc quy trình khác |
+| Audit | Tự động bật, không được tắt trong phạm vi áp dụng | Giải thích mục đích và người sở hữu policy |
 
-Mỗi mục nên có metadata tối thiểu:
+Các thông báo nên phân biệt rõ:
 
-| Thuộc tính | Mục đích |
-|---|---|
-| ID và tên | Nhận diện ổn định trong tài liệu, API và báo cáo |
-| Mức độ | Bắt buộc, mặc định được khuyến nghị hoặc được hỗ trợ |
-| Mục tiêu và căn cứ | Giải thích vấn đề hoặc rủi ro mà mục này giải quyết |
-| Phạm vi áp dụng | Loại dịch vụ, dữ liệu, môi trường hoặc nhóm liên quan |
-| Chủ sở hữu | Người hoặc nhóm chịu trách nhiệm về nội dung và quyết định |
-| Cách đánh giá | Quy tắc, bằng chứng và thời điểm kiểm tra |
-| Cách xử lý | Hành vi khi không đạt hoặc khi người dùng chọn phương án khác |
-| Phiên bản và hiệu lực | Thời điểm bắt đầu, lịch sử thay đổi và thời gian xem xét |
-| Liên kết hỗ trợ | Tài liệu, hướng dẫn và quy trình ngoại lệ |
+- **DEFAULT_OVERRIDDEN:** Thay đổi giá trị khuyến nghị, vẫn được hỗ trợ.
+- **POLICY_DENIED:** Vi phạm quy tắc bắt buộc; có policy ID và hướng sửa.
+- **OUT_OF_SCOPE:** Nhu cầu không thuộc offering hiện có.
+- **REVIEW_REQUIRED:** Trường hợp cần phê duyệt theo chính sách.
+- **WORKFLOW_FAILED:** Đã được phép nhưng quá trình thực thi thất bại.
 
-Vòng đời nên gồm các bước đề xuất, đánh giá rủi ro, tham vấn nhóm bị ảnh hưởng, phê duyệt, công bố, triển khai, theo dõi và rà soát định kỳ. Với tiêu chuẩn mới, có thể cần giai đoạn thông báo và cảnh báo trước khi bắt đầu chặn, trừ khi có rủi ro khẩn cấp cần áp dụng ngay theo thẩm quyền.
+Tên mã lỗi là gợi ý minh họa; khi dùng thực tế phải thống nhất với hợp đồng API.
 
-Khi một lựa chọn mặc định không còn phù hợp, đội nền tảng có thể cập nhật giá trị đề xuất, giải thích lý do và thông báo tác động. Khi một khuyến nghị được nâng thành bắt buộc, cần công bố căn cứ, phạm vi, thời hạn áp dụng, cách xử lý dịch vụ hiện hữu và cơ chế ngoại lệ. Không nên âm thầm đổi mức ràng buộc vì điều đó làm suy giảm niềm tin vào nền tảng.
+### 8.1. Phản hồi API khi thay đổi mặc định hợp lệ
 
-## 11. Đo lường hiệu quả của mô hình tiêu chuẩn
+~~~json
+{
+  "requestId": "req-208",
+  "state": "PENDING",
+  "offering": "http-service-dev",
+  "effectiveConfiguration": {
+    "runtime": "node",
+    "resourcePreset": "medium"
+  },
+  "defaultsOverridden": ["runtime", "resourcePreset"],
+  "policy": {
+    "decision": "ALLOWED",
+    "bundleVersion": "2026-12"
+  },
+  "statusUrl": "/v1/requests/req-208"
+}
+~~~
 
-Đội nền tảng cần đo cả mức độ tuân thủ và chất lượng trải nghiệm. Chỉ số tuân thủ cao chưa chắc cho thấy sản phẩm tốt nếu người dùng phải mở nhiều ticket hoặc tìm cách đi vòng.
+Trạng thái PENDING cho thấy yêu cầu đã được nhận, **chưa chứng minh** có deployment thành công. Cần đường theo dõi kết quả và lỗi riêng.
 
-| Chỉ số | Điều cần quan sát | Cách diễn giải |
-|---|---|---|
-| Tỷ lệ đáp ứng tiêu chuẩn bắt buộc | Số dịch vụ đạt trên tổng số dịch vụ thuộc phạm vi | Cho biết mức độ tuân thủ; cần tách các ngoại lệ hợp lệ và dịch vụ chưa được đánh giá |
-| Tỷ lệ cảnh báo khuyến nghị được chấp nhận | Số lựa chọn giữ hoặc áp dụng khuyến nghị trên tổng trường hợp hiển thị | Giúp đánh giá mức độ phù hợp của mặc định |
-| Tỷ lệ thay đổi mặc định | Tần suất người dùng chọn phương án khác và lý do | Nếu cao, cần kiểm tra giả định hoặc nhu cầu của nhóm |
-| Số lượng và tuổi ngoại lệ | Số ngoại lệ còn hiệu lực, thời gian tồn tại và số ngoại lệ quá hạn | Phát hiện tiêu chuẩn khó áp dụng hoặc kế hoạch khắc phục bị đình trệ |
-| Tỷ lệ yêu cầu bị chặn do chính sách | Số yêu cầu thất bại theo từng mã tiêu chuẩn | Giúp tìm lỗi cấu hình, thông tin khó hiểu hoặc yêu cầu không phù hợp |
-| Thời gian xử lý ngoại lệ | Từ khi gửi yêu cầu đến khi có quyết định | Đánh giá độ rõ ràng và khả năng đáp ứng của quy trình quản trị |
-| Tỷ lệ can thiệp thủ công | Số tác vụ cần đội nền tảng hoặc nhóm khác xử lý ngoài luồng tự phục vụ | Cho biết điểm nào còn gây ma sát |
-| Sự cố liên quan đến kiểm soát | Sự cố, vi phạm hoặc phát hiện audit gắn với tiêu chuẩn | Kiểm tra tiêu chuẩn có giảm rủi ro như dự kiến không |
+### 8.2. Phản hồi khi vi phạm quy định
 
-Khi đo tỷ lệ chấp nhận khuyến nghị, cần phân biệt người dùng giữ giá trị mặc định vì nó phù hợp với nhu cầu và người dùng không biết cách thay đổi. Phỏng vấn hoặc khảo sát ngắn sau tác vụ giúp giải thích số liệu. Tương tự, tỷ lệ ngoại lệ tăng có thể phản ánh tiêu chuẩn không phù hợp với một loại workload mới, hoặc chỉ ra rằng một nhóm chưa có kế hoạch nâng cấp.
+~~~json
+{
+  "state": "REJECTED",
+  "policy": {
+    "decision": "DENIED",
+    "violations": [
+      {
+        "id": "workload-owner-required",
+        "message": "Khong xac minh duoc ownerTeam",
+        "remediation": "Chon mot nhom hop le trong team registry",
+        "exceptionAvailable": false
+      }
+    ]
+  }
+}
+~~~
 
-Theo dõi xu hướng theo thời gian và theo loại dịch vụ. Một mức trung bình toàn nền tảng có thể che khuất việc một template cụ thể thường xuyên bị từ chối hoặc một môi trường có quá nhiều ngoại lệ. Chỉ số cần gắn với mục tiêu rõ ràng và có người chịu trách nhiệm hành động khi kết quả lệch kỳ vọng.
+Thông báo lỗi nên đủ cụ thể để người dùng sửa nhưng không để lộ token, secret hoặc chi tiết nhạy cảm của hệ thống.
 
-## 12. Những sai lầm thường gặp
+## 9. Override mặc định khác với xin ngoại lệ chính sách
 
-**Biến mọi sở thích kỹ thuật thành bắt buộc.** Đội nền tảng có thể thích một framework hoặc cấu trúc repository, nhưng sở thích đó không tự tạo ra căn cứ để áp dụng cho mọi dịch vụ. Hãy dùng nó làm mặc định nếu có lợi và cho phép lựa chọn khác khi vẫn đáp ứng tiêu chuẩn.
+Đây là khác biệt quan trọng trong vận hành sản phẩm.
 
-**Gọi một quy tắc là khuyến nghị nhưng thực thi như bắt buộc.** Sự không nhất quán giữa tài liệu, portal và API khiến người dùng mất niềm tin. Mức độ ràng buộc phải giống nhau ở mọi điểm chạm.
+| Tình huống | Phân loại | Cách xử lý |
+| --- | --- | --- |
+| Đổi bộ nhớ từ small sang medium trong quota | Override mặc định | Tự thay đổi, không cần phê duyệt |
+| Chọn Node.js thay vì Java khi IDP hỗ trợ | Phương án được hỗ trợ | Tự thay đổi |
+| Dùng pipeline khác nhưng vẫn thỏa control bắt buộc | Phương án khác hoặc đánh giá tương đương | Xem hợp đồng hỗ trợ, kiểm tra bằng chứng |
+| Cần quota vượt hạn mức được cấp | Đề xuất thay đổi quota/ngoại lệ theo policy | Yêu cầu được đánh giá bởi người có thẩm quyền |
+| Bỏ qua kiểm tra bắt buộc về dữ liệu nhạy cảm | Vi phạm chính sách | Từ chối; chỉ xem xét ngoại lệ nếu quy định cho phép |
+| Tạo worker production ngoài offering HTTP dev/test | Ngoài phạm vi offering | Xem offering khác hoặc gửi nhu cầu mở rộng |
+| Không có owner cho workload phải có owner | Vi phạm bắt buộc | Bổ sung owner, không tự mở bypass |
 
-**Không xác định phạm vi.** Một yêu cầu dành cho production hoặc dữ liệu nhạy cảm có thể bị áp dụng nhầm cho môi trường thử nghiệm. Hãy mô tả đối tượng và điều kiện áp dụng một cách rõ ràng.
+### 9.1. Quy trình ngoại lệ có trách nhiệm
 
-**Khóa cách triển khai thay vì mục tiêu kiểm soát.** Nếu có nhiều phương án đạt cùng yêu cầu, việc ép dùng một công cụ có thể tạo chi phí và cản trở đổi mới. Định nghĩa kết quả cần đạt và cách đánh giá phương án tương đương.
+~~~mermaid
+flowchart TD
+    A["Chọn cấu hình"] --> B{"Khác mặc định?"}
+    B -->|Không| C["Đánh giá policy"]
+    B -->|Có| D{"Thay đổi trong giới hạn hỗ trợ?"}
+    D -->|Có| C
+    D -->|Không| E{"Ngoài scope hay vi phạm policy?"}
+    E -->|Ngoài scope| F["Hướng dẫn offering hoặc yêu cầu hỗ trợ"]
+    E -->|Vi phạm policy| G{"Policy cho phép ngoại lệ?"}
+    G -->|Không| H["Từ chối, giải thích cách khắc phục"]
+    G -->|Có| I["Ghi lý do, owner, phạm vi và thời hạn"]
+    I --> J["Đánh giá rủi ro và biện pháp bù"]
+    J --> K{"Có phê duyệt?"}
+    K -->|Có| L["Ngoại lệ có thời hạn + audit"]
+    K -->|Không| H
+    L --> C
+    C --> M["Workflow nếu đáp ứng điều kiện"]
+~~~
 
-**Không có chủ sở hữu hoặc ngày rà soát.** Tiêu chuẩn cũ tiếp tục chặn dự án dù công nghệ đã thay đổi. Mỗi mục cần người chịu trách nhiệm và lịch xem xét.
+Một ngoại lệ nên có ID, policy liên quan, actor, owner, phạm vi, lý do, kiểm soát bù, người phê duyệt, ngày hiệu lực và hết hạn. Không phải rule nào cũng được phép có ngoại lệ.
 
-**Chặn mà không giải thích.** Người dùng không biết lỗi đến từ dữ liệu, quyền hay chính sách và không thể tự khắc phục. Phản hồi cần có mã quy tắc, lý do và hướng dẫn.
+Cần thu hồi ngoại lệ khi hết hạn hoặc không còn cần thiết. Số lượng ngoại lệ lặp lại cũng là tín hiệu: policy có quá cứng, offering quá hẹp hay người dùng chưa hiểu hướng chuẩn?
 
-**Ngoại lệ không có thời hạn.** Các trường hợp tạm thời trở thành trạng thái vĩnh viễn, làm giảm hiệu lực của tiêu chuẩn. Ngoại lệ cần người chấp nhận rủi ro, ngày hết hạn và kế hoạch xử lý.
+## 10. Policy-as-code phải đi kèm kiểm thử và phiên bản
 
-**Đo tuân thủ mà bỏ qua trải nghiệm.** Tỷ lệ đạt cao có thể đến từ việc người dùng bị khóa vào một cấu hình cứng. Hãy đo thêm tỷ lệ thay đổi khuyến nghị, thời gian hoàn thành và nhu cầu hỗ trợ.
+Policy-as-code giúp viết quy tắc thành mã/cấu hình được review, thử nghiệm và triển khai có dấu vết. Nó **không thay thế** hoạt động xác định rủi ro, quyền quyết định và truyền thông với người dùng.
 
-## 13. Danh sách kiểm tra trước khi công bố một yêu cầu
+### 10.1. Bộ kiểm tra nên gồm cả trường hợp hợp lệ
 
-- [ ] Đã xác định mục tiêu, căn cứ và rủi ro mà yêu cầu giải quyết.
-- [ ] Đã quyết định rõ yêu cầu là bắt buộc, mặc định được khuyến nghị hay lựa chọn được hỗ trợ.
-- [ ] Phạm vi áp dụng được mô tả theo dịch vụ, môi trường, dữ liệu hoặc nhóm.
-- [ ] Có chủ sở hữu và ngày xem xét lại.
-- [ ] Có tiêu chí đạt, bằng chứng và nơi thực thi phù hợp.
-- [ ] Nếu là mặc định, người dùng biết lợi ích và cách thay đổi.
-- [ ] Nếu là bắt buộc, thông báo vi phạm nêu lý do và hướng khắc phục.
-- [ ] Có đánh giá phương án tương đương và quy trình ngoại lệ nếu phù hợp.
-- [ ] Portal, template, API, CLI, pipeline và tài liệu thể hiện cùng một mức ràng buộc.
-- [ ] Có kế hoạch theo dõi tuân thủ, trải nghiệm và tác động vận hành.
-- [ ] Có quy trình thông báo khi yêu cầu hoặc mức độ ràng buộc thay đổi.
+| Trường hợp | Expected result |
+| --- | --- |
+| Dev, owner hợp lệ, preset medium trong quota | ALLOW |
+| Dev, owner không có trong registry | DENY |
+| Dev, preset mặc định nhưng vượt quota hiện tại | DENY |
+| Production, thiếu điều kiện release bắt buộc | DENY |
+| Production, runtime không mặc định nhưng được policy cho phép | ALLOW nếu offering/đường thực thi hỗ trợ |
+| Ngoại lệ đã được phê duyệt nhưng hết hạn | DENY |
+| Người dùng có quyền ở portal nhưng bị thu hồi trước deploy | DENY ở điểm thực thi |
+| Cấu hình hợp lệ ở portal nhưng khác manifest thực tế | Kiểm tra lại và từ chối nếu vi phạm |
 
-## 14. Bài tập áp dụng
+Test chỉ xác nhận hàm policy đã được gọi chưa đủ; phải kiểm tra hành vi cho phép và từ chối trên các ranh giới thực tế.
 
-Chọn một chủ đề trong IDP, chẳng hạn runtime, logging, secrets, metadata chủ sở hữu hoặc cấu hình tài nguyên. Viết ra ba mục: kết quả tổ chức bắt buộc phải đạt, phương án mặc định nền tảng đề xuất và các phương án thay thế có thể được hỗ trợ. Với mỗi mục, xác định phạm vi, cách kiểm tra, người chịu trách nhiệm và thông báo mà lập trình viên sẽ nhìn thấy.
+### 10.2. Triển khai rule mới có kiểm soát
 
-Sau đó thử hai tình huống: một dự án làm theo mặc định và một dự án chọn phương án khác. Dự án thứ hai cần được chấp nhận nếu vẫn đáp ứng mọi tiêu chuẩn bắt buộc và nằm trong phạm vi hỗ trợ. Nếu hệ thống từ chối, hãy kiểm tra xem đó là do một yêu cầu thực sự bắt buộc hay do một lựa chọn mặc định vô tình bị khóa cứng.
+1. Công bố mục tiêu, owner, phạm vi và ngày có hiệu lực.
+2. Xem dữ liệu các workload bị tác động và đường sửa.
+3. Kiểm thử rule, bao gồm false positive và các đường có thể bypass.
+4. Dùng giai đoạn cảnh báo/quan sát trước khi chặn nếu rủi ro cho phép.
+5. Cập nhật template mặc định để người dùng mới dễ tuân thủ.
+6. Cung cấp hướng migration, ngoại lệ và hỗ trợ cho hệ thống cũ.
+7. Bật enforcement theo kế hoạch có thẩm quyền.
+8. Theo dõi incident, ticket, false positive, độ trễ và tỷ lệ tuân thủ.
 
-## Kết luận
+Khi có nguy cơ nghiêm trọng yêu cầu hành động khẩn cấp, tổ chức có thể bỏ qua giai đoạn cảnh báo dài; quyết định phụ thuộc mức rủi ro và cơ chế ứng phó đang áp dụng.
 
-Tách tiêu chuẩn bắt buộc khỏi lựa chọn mặc định được khuyến nghị giúp Internal Developer Platform vừa duy trì các điều kiện cần thiết về bảo mật, tuân thủ và vận hành, vừa cho phép nhóm phát triển chọn cách làm phù hợp với bối cảnh. Tiêu chuẩn bắt buộc cần có căn cứ, phạm vi, chủ sở hữu và cơ chế kiểm tra; mặc định được khuyến nghị cần có lợi ích rõ ràng và đường thay đổi minh bạch. Khi cùng một cách phân loại được thể hiện trong catalog, template, API, golden path và quy trình quản trị, người dùng hiểu được giới hạn của mình, còn đội nền tảng có thể đo lường và cải tiến sản phẩm dựa trên bằng chứng.
+## 11. Vòng đời tiêu chuẩn, template và offering là ba chuyện khác nhau
+
+Giả sử nhóm platform đổi default memory từ 512 MiB sang 1 GiB. Các dịch vụ đã tạo trước đó không tự động vi phạm chính sách vì tiếp tục dùng 512 MiB. Đây là thay đổi template.
+
+Nếu Security ban hành yêu cầu mới đối với workload production chứa dữ liệu nhạy cảm, các workload nằm trong phạm vi phải được kiểm tra và cập nhật theo ngày hiệu lực. Đây là thay đổi mandatory policy.
+
+Nếu golden path dev/test mở rộng hỗ trợ production với SLO và runbook khác, đây là thay đổi phạm vi offering.
+
+| Loại thay đổi | Ý nghĩa với dịch vụ hiện có | Công việc cần làm |
+| --- | --- | --- |
+| Template default | Dịch vụ mới có preset khác; dịch vụ cũ có thể giữ hoặc nâng cấp | Version template, migration guide khi thích hợp |
+| Mandatory policy | Tập workload trong phạm vi phải đáp ứng điều kiện mới | Đánh giá ảnh hưởng, truyền thông, kiểm tra và thực thi |
+| Offering scope | Đối tượng/khả năng được hỗ trợ thay đổi | Cập nhật contract, tài liệu, trạng thái, trách nhiệm và SLO |
+| Runtime hết hỗ trợ | Có thể kéo theo cả default và policy | Lộ trình thay thế, migration, thời hạn và hỗ trợ |
+
+Đừng để một thay đổi template ngầm thay thế phê duyệt chính sách. Đừng ghi trong tài liệu “mọi dịch vụ đã đạt chuẩn” chỉ vì template mới đã được sửa.
+
+## 12. Đo hiệu quả bảo vệ và trải nghiệm cùng lúc
+
+IDP phải có chỉ số cho **bảo vệ**, **hoàn tất công việc** và **chất lượng lựa chọn mặc định**.
+
+| Nhóm chỉ số | Định nghĩa gợi ý | Ý nghĩa |
+| --- | --- | --- |
+| Tuân thủ | Số workload trong scope đáp ứng rule / tổng workload thuộc scope | Có đáp ứng chuẩn theo môi trường và policy không? |
+| Vi phạm và bypass | Số vi phạm thực, trường hợp cố vượt kiểm soát được xác minh | Rủi ro có được ngăn và phát hiện không? |
+| Ngoại lệ | Số ngoại lệ còn hiệu lực, sắp hết hạn, quá hạn | Policy có tạo nợ hoặc nhu cầu đặc thù lặp lại không? |
+| False positive | Trường hợp hợp lệ bị chặn do rule/metadata sai | Chính sách có gây ma sát không cần thiết không? |
+| Default acceptance | Tỷ lệ yêu cầu giữ nguyên các giá trị khuyến nghị | Mặc định có hợp với phân khúc không? |
+| Override rate | Tỷ lệ yêu cầu thay một hoặc nhiều mặc định | Nhu cầu người dùng đa dạng đến đâu? |
+| Self-service completion | Yêu cầu đủ điều kiện hoàn tất không cần can thiệp / tổng yêu cầu đủ điều kiện | Golden path tạo giá trị thực không? |
+| p75 thời gian hoàn tất | Từ lúc bắt đầu tác vụ đến kết quả dùng được | Đo toàn bộ trải nghiệm, gồm thời gian chờ |
+| Policy friction | Thời gian sửa policy denial; ticket/100 yêu cầu | Người dùng có thể tự sửa lỗi không? |
+| TCO quản trị | Công sức cập nhật rule, xử lý exception, audit và hỗ trợ | Chi phí duy trì tiêu chuẩn có hợp lý không? |
+
+### 12.1. Ví dụ tính toán các tỷ lệ
+
+Trong một tháng giả định, golden path nhận 100 yêu cầu hợp lệ theo phạm vi:
+
+- 70 yêu cầu giữ runtime và resource preset mặc định.
+- 30 yêu cầu thay ít nhất một mặc định trong giới hạn được hỗ trợ.
+- Có 92 yêu cầu hoàn tất, trong đó 25 yêu cầu là từ nhóm override.
+- Có 8 yêu cầu thất bại hoặc bỏ dở; 3 bị từ chối do thiếu điều kiện bắt buộc, 5 do workflow hoặc nguyên nhân khác.
+
+Khi đó:
+
+\[
+\text{Tỷ lệ giữ mặc định} = 70/100 = 70\%
+\]
+
+\[
+\text{Tỷ lệ hoàn tất} = 92/100 = 92\%
+\]
+
+\[
+\text{Tỷ lệ hoàn tất nhóm override} = 25/30 \approx 83{,}3\%
+\]
+
+Tỷ lệ giữ mặc định **không phải tỷ lệ tuân thủ**. Người dùng override hợp lệ vẫn tuân thủ. Chênh lệch completion của hai nhóm chỉ là tín hiệu cần tìm nguyên nhân, không chứng minh việc override làm workflow thất bại.
+
+### 12.2. Đọc sự thay đổi của chỉ số đúng cách
+
+Khi policy mới được bật và số deploy lỗi tăng, cần phân biệt:
+
+- Policy phát hiện sai cấu hình thực sự trước đây bị bỏ qua.
+- Người dùng không biết điều kiện mới hoặc chưa có template đáp ứng.
+- Metadata owner hoặc classification bị sai.
+- Rule có false positive và chặn cả yêu cầu hợp lệ.
+- Một đoạn workflow đang thiếu status và khiến người dùng phải hỏi trong chat.
+
+Đánh giá cần phối hợp audit, telemetry, ticket, khảo sát theo tác vụ và dữ liệu vận hành. Không nên đo thành công chỉ bằng số lượng request bị chặn hay số policy được thêm.
+
+## 13. Tình huống xuyên suốt: ba nhóm phát triển
+
+**Bối cảnh giả định:** Công ty Bình Minh có 20 nhóm ứng dụng. IDP hỗ trợ khởi tạo HTTP service, cấp namespace dev/test và triển khai qua pipeline đã chuẩn hóa. Nền tảng mặc định Java, memory small, CI/CD chuẩn và dashboard log mẫu. Security yêu cầu owner, quyền tối thiểu, secret handling và quota.
+
+Ba nhóm cần dùng IDP:
+
+- **Nhóm A:** HTTP service Java, nhu cầu thông thường, chấp nhận mọi default.
+- **Nhóm B:** HTTP service Node.js, cần memory medium nhưng vẫn trong quota.
+- **Nhóm C:** Worker production xử lý dữ liệu nhạy cảm, cần mạng và khôi phục riêng.
+
+### 13.1. Ánh xạ nhu cầu vào mức ràng buộc
+
+| Trường hợp | Loại quyết định | Hướng xử lý |
+| --- | --- | --- |
+| A dùng Java và small | Chấp nhận default | Dùng golden path hiện có |
+| B chọn Node.js được hỗ trợ | Override mặc định | Không cần ngoại lệ |
+| B chọn medium trong quota | Override mặc định | Kiểm tra quota, cho phép |
+| A/B không có owner hợp lệ | Vi phạm mandatory | Chặn và hướng xác minh owner |
+| A/B xin quyền quản trị cluster không được phép | Vi phạm mandatory | Từ chối, hướng xin quyền hợp lệ |
+| C cần worker production | Ngoài scope offering HTTP dev/test | Đề xuất offering/đường triển khai khác |
+| C xử lý dữ liệu nhạy cảm | Conditional mandatory | Đánh giá thêm điều kiện dữ liệu, IAM, audit và vận hành |
+
+Không thể kết luận C “không tuân thủ” chỉ vì không dùng template HTTP. Đội platform cần mô tả giới hạn hiện có và yêu cầu của đường production, tránh tạo một danh sách cấm mơ hồ.
+
+### 13.2. Dự kiến hành trình
+
+Đối với A và B, cùng một self-service API có thể nhận cấu hình khác nhau, áp default cho trường chưa chọn, kiểm tra policy, gọi workflow và trả trạng thái. Đối với C, IDP nên hiển thị giới hạn trước khi tạo và chỉ đường phù hợp.
+
+Một luồng trạng thái có thể gồm:
+
+~~~mermaid
+flowchart LR
+    A["Chọn offering"] --> B["Áp default và cho override hợp lệ"]
+    B --> C["Kiểm tra quyền, quota và policy"]
+    C -->|Đạt| D["Workflow tạo dịch vụ"]
+    C -->|Không đạt| E["Lý do + cách khắc phục / ngoại lệ"]
+    D --> F["READY khi deploy và kiểm tra đạt"]
+    D -->|Lỗi| G["Trạng thái, bước thất bại và retry"]
+~~~
+
+### 13.3. Quyết định cải tiến sau pilot
+
+Giả sử 40% yêu cầu thay preset small thành medium và phần lớn hoàn tất thành công. Đội platform có thể nghiên cứu:
+
+- Có phân khúc workload nào thường cần medium?
+- Default small có khiến người dùng mất nhiều lần chạy thử?
+- Việc nâng default có ảnh hưởng chi phí, quota và hiệu quả tài nguyên?
+- Có nên thay mặc định theo loại runtime hoặc tạo hai template rõ ràng?
+- Rule quota và identity có tiếp tục bảo vệ đầy đủ không?
+
+Phương án có thể là giữ small cho nhóm A, đặt medium làm mặc định cho một phân khúc Node.js đã xác minh. **Không cần chuyển memory medium thành chính sách bắt buộc** chỉ vì nhiều người chọn.
+
+## 14. Những sai lầm phổ biến
+
+| Sai lầm | Hệ quả | Hướng sửa |
+| --- | --- | --- |
+| Khóa toàn bộ cấu hình template | Người dùng xin ngoại lệ cho thay đổi vô hại | Tách policy khỏi default và offering scope |
+| Viết “bắt buộc dùng công cụ X” nhưng mục tiêu là kiểm soát Y | Tăng phụ thuộc nhà cung cấp và chặn giải pháp tương đương | Viết outcome kiểm soát và bằng chứng |
+| Chỉ kiểm tra ở frontend | API/CLI có thể đi đường vòng | Áp dụng policy tại server/provider |
+| Áp policy production lên mọi sandbox | Tăng ma sát không tương xứng rủi ro | Phân tầng theo context |
+| Mở ngoại lệ vô thời hạn | Tạo nợ kiểm soát không được rà soát | Có owner, lý do, expiry và audit |
+| Đồng nhất out of scope với policy violation | Thông báo sai và mất niềm tin | Reason code và đường xử lý riêng |
+| Chỉ đo policy pass rate | Không thấy trải nghiệm xấu đi | Đo completion, p75, false positive, ticket |
+| Mặc định tăng quyền vì nhiều yêu cầu bị từ chối | Làm yếu quyền và guardrail | Phân tích nguyên nhân, sửa quy trình hợp lệ |
+| Đổi template nhưng nghĩ toàn bộ dịch vụ cũ tuân thủ | Tồn tại drift và lỗ hổng nâng cấp | Version, migration và kiểm tra fleet |
+| Không có owner policy | Quy tắc tồn tại mà không ai quyết định | Ràng trách nhiệm và chu kỳ review |
+| Coi override rate cao là vi phạm | Ép adoption hình thức | Đo kết quả và xem lại chất lượng default |
+| Không có lỗi có thể sửa | Người dùng phụ thuộc nhóm platform | Gắn policy ID, phạm vi và remediation |
+
+## 15. Bài tập thực hành
+
+Một nhóm nền tảng có form tạo dịch vụ HTTP với các trường: runtime, CPU, pipeline, owner, environment và secret configuration. Nhóm platform muốn khóa tất cả vì “đã chuẩn hóa”. Security yêu cầu không cấp quyền quá rộng, không đưa secret plaintext vào source code và không vượt quota.
+
+Hãy thực hiện:
+
+1. Chọn những trường là **bắt buộc**, **mặc định**, **lựa chọn được hỗ trợ** hoặc **giới hạn offering**. Giải thích các điều kiện khiến cùng một trường có thể thuộc mức khác trong ngữ cảnh khác.
+2. Viết ba mandatory policies với ID, mục tiêu, scope, owner, kiểm tra pass/fail và cách khắc phục.
+3. Đề xuất ba mặc định có thể override, nêu điều kiện cho phép.
+4. Thiết kế bảng quyết định cho các trường hợp: đổi CPU trong quota, vượt quota, đổi runtime được hỗ trợ, runtime ngoài scope, thiếu owner, yêu cầu production.
+5. Xác định nơi kiểm tra tại portal, API, CI/CD/IaC và provider.
+6. Thiết kế đường xin tăng quota có thời hạn, phân biệt với override CPU nằm trong quota.
+7. Đặt bốn chỉ số về tuân thủ, default override, completion và policy friction.
+8. Viết kế hoạch xử lý khi một policy mới phải có hiệu lực sau một giai đoạn chuyển đổi.
+
+### Gợi ý đáp án
+
+- Java, CPU small và pipeline tiêu chuẩn có thể là **mặc định khuyến nghị**. Node.js hoặc medium trong offering là lựa chọn hợp lệ.
+- Owner hợp lệ, IAM theo quyền, secret không plaintext và quota là **tiêu chuẩn bắt buộc** theo phạm vi đã quy định.
+- Production nằm ngoài offering HTTP dev/test; cần xem offering hoặc quy trình riêng, không đồng nhất với hành vi vi phạm.
+- Policy kiểm tra ở API và hệ thống thực thi, trong khi portal hiển thị hướng dẫn để người dùng sửa lỗi sớm.
+- Đo tỷ lệ hành trình đủ điều kiện hoàn tất, tỷ lệ override, tỷ lệ tuân thủ theo policy và thời gian xử lý từ lúc bị từ chối đến khi request hợp lệ.
+- Khi có policy mới, cần owner, lý do, kiểm tra tác động, migration, thông báo, thử nghiệm rule và mốc chuyển sang enforcement.
+
+## 16. Checklist trước khi phát hành golden path
+
+| Câu hỏi | Bằng chứng cần có |
+| --- | --- |
+| Có phân loại mandatory / conditional / recommended / supported? | Bảng rule và ví dụ hành vi |
+| Mỗi rule bắt buộc có mục tiêu, owner và scope? | Policy ID, nguồn phê duyệt và lý do |
+| Default đã được kiểm thử với nhóm người dùng mục tiêu? | Pilot và tỷ lệ lựa chọn |
+| Override hợp lệ có thực hiện được? | Form/API chấp nhận và cùng kiểm tra policy |
+| Có phân biệt policy denial với out-of-scope? | Reason code và đường hỗ trợ khác nhau |
+| Điểm thực thi có đáng tin? | Bypass portal không bỏ được kiểm soát |
+| Policy có cách tự sửa lỗi? | Thông báo gắn ID, nguyên nhân, remediation |
+| Ngoại lệ có quyền quyết định và thời hạn? | Approval, audit, expiry |
+| Có kiểm thử trường hợp được phép và bị từ chối? | Test cases theo môi trường và scope |
+| Có phiên bản, migration và truyền thông thay đổi? | Policy/template/offering version |
+| Có đo trải nghiệm và an toàn? | Completion, p75, false positive, overrides, incidents |
+| Có người chịu trách nhiệm vận hành? | Owner, kênh hỗ trợ, runbook, kỳ review |
+
+## 17. Ghi nhớ
+
+- **Tiêu chuẩn bắt buộc** tồn tại để đáp ứng mục tiêu bảo vệ và trách nhiệm xác định. **Mặc định khuyến nghị** giúp người dùng bắt đầu nhanh với cấu hình có khả năng thành công cao.
+- **Golden path** là con đường được hỗ trợ tốt nhất trong phạm vi rõ ràng; một khác biệt với template không tự động là vi phạm.
+- Phân biệt **override mặc định**, **ngoại lệ chính sách** và **ngoài phạm vi offering** để người dùng có đúng cách xử lý.
+- Ghi rõ mục tiêu, scope, bằng chứng, owner, enforcement, ngoại lệ và vòng đời cho policy. Với default, ghi giá trị gợi ý, các phương án hợp lệ và cách đo.
+- Thực thi quy tắc ở **ranh giới đáng tin**, đồng thời giải thích sớm trong portal, CLI và API để giảm công sức sửa lỗi.
+- Theo dõi cả **mức tuân thủ**, **tỷ lệ self-service hoàn tất**, **ma sát do policy**, **tỷ lệ override** và **chi phí duy trì**.
+- Việc thay đổi policy, template và offering có ý nghĩa khác nhau; cần version hóa và có kế hoạch cho các dịch vụ đang phụ thuộc.
+
+**Câu hỏi tự kiểm tra:** Nếu 60% dịch vụ HTTP mới tăng preset memory từ small lên medium mà vẫn thỏa quota và IAM, đó có phải lỗi tuân thủ không? Dữ liệu nào giúp quyết định nên đổi mặc định thay vì khóa preset?

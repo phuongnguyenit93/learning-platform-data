@@ -1,681 +1,890 @@
 # Phát hiện tài nguyên tạo bên ngoài hoặc sai lệch so với khai báo
 
-Trong một Internal Developer Platform (IDP), lập trình viên có thể yêu cầu tạo database, namespace, queue, bucket hoặc môi trường triển khai qua giao diện self-service. Platform ghi nhận yêu cầu, kiểm tra policy, gọi hệ thống cấp phát và lưu định danh tài nguyên vào service catalog hoặc kho trạng thái. Tuy nhiên, hạ tầng còn có thể thay đổi qua nhiều con đường khác: kỹ sư thao tác trực tiếp trên cloud console, pipeline riêng tạo resource, controller tự điều chỉnh cấu hình, nhà cung cấp cập nhật thuộc tính mặc định hoặc một công cụ khác xóa tài nguyên đã khai báo.
+> **Chương:** Cấp phát hạ tầng  
+> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM  
+> **Định hướng:** Thiết kế Internal Developer Platform (IDP) như một sản phẩm nội bộ: developer tự tạo dịch vụ, cấp tài nguyên và triển khai bằng service catalog, template và self-service API; platform team bảo đảm chính sách, vận hành nền tảng và đo trải nghiệm nhà phát triển.
 
-Khi trạng thái thực tế khác với trạng thái được quản lý, tổ chức cần phát hiện và xử lý sai lệch (configuration drift). Khi một tài nguyên xuất hiện nhưng không có bản ghi quản lý tương ứng, đó có thể là tài nguyên được tạo ngoài luồng (unmanaged hoặc externally created resource). Hai tình huống liên quan nhưng khác nhau: drift là khác biệt trên một đối tượng đã biết; tài nguyên ngoài luồng là đối tượng chưa được gắn với nguồn khai báo hoặc owner có thẩm quyền.
+## 1. Bài toán: tài nguyên thực tế không còn giống những gì IDP ghi nhận
 
-Trong DEVOPS_INTERNAL_DEVELOPER_PLATFORM, phát hiện drift giúp platform team hiểu hạ tầng đang tồn tại, giữ an toàn cho workload và đưa tài nguyên về một mô hình quản lý có trách nhiệm. Việc xử lý cần bắt đầu từ bằng chứng và ownership. Không phải mọi khác biệt đều là lỗi cần tự động ghi đè; một thay đổi có thể là ngoại lệ được phê duyệt, thay đổi do controller thực hiện hoặc một điều chỉnh khẩn cấp cần được đưa ngược vào khai báo.
+Nhóm **billing** tạo môi trường staging của `invoice-api` qua developer portal. IDP đã áp dụng một module IaC tạo bucket private, chính sách kết nối nội bộ và workload chạy trên cluster. Trong service catalog, environment được đánh dấu **Ready**.
 
-## 1. Desired state, observed state và drift
+Một tuần sau, có ba thay đổi xảy ra ngoài quy trình tiêu chuẩn:
 
-Desired state là trạng thái mà hệ thống quản lý mong muốn tài nguyên đạt tới. Nó thường được mô tả bằng source of truth như mã IaC, manifest Kubernetes, cấu hình platform hoặc resource specification đã được phê duyệt.
+1. Một kỹ sư mở cloud console và tạo thêm bucket `billing-export-temp` để thử dữ liệu. Bucket không xuất hiện trong service catalog.
+2. Một quản trị viên sửa quyền của bucket `invoice-documents`, vô tình cho phép truy cập rộng hơn cấu hình đã được duyệt.
+3. Autoscaler tăng số bản sao của `invoice-api` từ hai lên bốn theo tải. Thông tin runtime khác giá trị ban đầu nhưng **đây có thể là thay đổi hoàn toàn hợp lệ**.
 
-Observed state là trạng thái mà hệ thống discovery hoặc provider API quan sát được tại một thời điểm. Nó phản ánh cấu hình và sự tồn tại thực tế, có thể bao gồm thay đổi do người dùng, controller, provider hoặc automation tạo ra.
+Nếu hệ thống chỉ so sánh mọi giá trị runtime với một tệp YAML tĩnh, nó có thể cảnh báo sai về autoscaling nhưng bỏ sót bucket được tạo ngoài IDP. Nếu nó chỉ đọc Terraform state, bucket được tạo qua console sẽ không nằm trong danh sách tài nguyên do Terraform quản lý. Nếu nó chỉ tin các nhãn `owner` tự khai, người dùng có thể gán tài nguyên sang một nhóm khác để tránh trách nhiệm.
 
-Drift xuất hiện khi những thuộc tính được so sánh giữa desired state và observed state không khớp theo quy tắc đã định nghĩa.
+IDP cần phát hiện, giải thích và xử lý hai vấn đề có quan hệ nhưng khác bản chất:
 
-Ví dụ, khai báo IaC yêu cầu database có backup retention 14 ngày, private network và encryption bật. Một người vận hành thay retention thành 3 ngày trên cloud console. Resource vẫn tồn tại và có thể vẫn phục vụ ứng dụng, nhưng observed state không còn khớp với khai báo.
+- **Tài nguyên tạo bên ngoài (out-of-band/unmanaged):** tài nguyên tồn tại trong môi trường thực nhưng không có quan hệ quản lý đã được xác minh từ nền tảng.
+- **Sai lệch so với khai báo (configuration drift):** một thuộc tính đang được nền tảng quản lý có trạng thái thực khác trạng thái mong muốn theo hợp đồng và chính sách tại thời điểm đánh giá.
 
-### 1.1. Drift không đồng nghĩa với tài nguyên không được quản lý
+Mục tiêu **không phải tự động xóa mọi tài nguyên lạ hay sửa mọi sai khác**, mà là duy trì bức tranh có thể tin cậy về *cái gì tồn tại, ai sở hữu, điều gì được phép và hành động an toàn tiếp theo là gì*.
 
-| Tình huống | Mô tả | Câu hỏi cần trả lời |
+### Mục tiêu học tập
+
+Sau bài học, người học có thể:
+
+- Phân biệt `desired state`, `IaC recorded state`, `observed state`, `resource inventory` và `catalog projection`.
+- Thiết kế discovery cho tài nguyên tạo ngoài luồng ở nhiều cloud account, cluster và dịch vụ quản lý.
+- Phân loại drift thật, thay đổi runtime được phép, trạng thái chưa đồng bộ và các trường hợp chưa xác định owner.
+- Xây quy trình phát hiện có bằng chứng, đánh giá mức độ tác động, đối soát và quản lý ngoại lệ.
+- Chọn giữa `reconcile`, `adopt/import`, thay đổi khai báo, giữ lại có kiểm soát, cách ly hoặc thu hồi.
+- Bảo vệ dữ liệu, danh tính dịch vụ và tính nhất quán của IaC state trong quá trình khắc phục.
+- Xây kiểm thử, chỉ số vận hành và trải nghiệm developer cho tính năng phát hiện sai lệch.
+
+## 2. Năm nguồn thông tin cần phân biệt
+
+Một hệ thống nhiều lớp không có một tệp đơn lẻ chứa “sự thật tuyệt đối” về hạ tầng.
+
+| Lớp | Mô tả | Có thể sai theo cách nào? |
 |---|---|---|
-| Managed resource bị drift | Resource đã có owner và khai báo, nhưng thuộc tính thực tế khác desired state | Thay đổi nào đã xảy ra và có được chấp thuận không? |
-| Externally created resource | Resource tồn tại nhưng chưa có mapping đến project, IaC state hoặc catalog entry | Ai tạo, ai sở hữu và có được phép tồn tại không? |
-| Orphaned resource | Resource còn tồn tại nhưng owner hoặc workload liên quan đã bị xóa/ngừng hoạt động | Có thể thu hồi an toàn không? |
-| Missing resource | Resource được khai báo nhưng không còn được tìm thấy trong provider | Bị xóa có chủ ý, bị xóa nhầm hay discovery chưa cập nhật? |
-| Controller-managed change | Controller thay đổi thuộc tính để hội tụ theo một desired state khác | Nguồn nào là authority thực sự? |
-| Provider-managed change | Provider thay đổi metadata hoặc default mà không làm sai hợp đồng mong muốn | Có cần cập nhật baseline hoặc adapter không? |
+| **Desired state** | Yêu cầu theo hợp đồng sản phẩm, template và baseline được platform phê duyệt | Chưa áp dụng xong; có thể là phiên bản cũ hoặc hết hiệu lực |
+| **IaC recorded state** | Quan hệ giữa địa chỉ tài nguyên trong IaC và đối tượng nhà cung cấp cùng metadata đã lưu | Có thể không phản ánh thay đổi ngoài console hoặc kết quả một phần |
+| **Observed actual state** | Những gì API cloud, Kubernetes, database hoặc hệ thống khác trả về lúc kiểm tra | Có độ trễ, thiếu quyền truy cập, bị phân trang, chứa thuộc tính tạm thời |
+| **Platform resource inventory** | Danh sách tài nguyên và quan hệ ownership, environment, provisioner, lifecycle do IDP quản lý | Có thể thiếu tài nguyên ngoài luồng hoặc chưa kịp đồng bộ |
+| **Service catalog projection** | Thông tin thuận tiện cho developer tìm dịch vụ, owner, phụ thuộc và tài nguyên | Có thể hiển thị trạng thái cũ do event/projector chậm |
 
-Không nên gộp tất cả vào một nhãn drift. Phân loại đúng giúp tránh cảnh báo sai và chọn cách xử lý phù hợp.
+Ví dụ, một bucket có thể xuất hiện trong **observed actual state**, không có trong **IaC state** và không có trong **inventory**. Điều đó làm bucket trở thành *ứng viên unmanaged*; chưa đủ bằng chứng để kết luận bucket phải xóa hay không có chủ sở hữu hợp lệ.
 
-### 1.2. Desired state cũng cần được xác định rõ
+Trường hợp khác, Terraform state ghi bucket có chính sách `private`, nhưng backend hiện quan sát cấu hình `public`. Đây là dấu hiệu drift nghiêm trọng **nếu thuộc tính đó thuộc quyền quản lý của IDP và backend quan sát chính xác**.
 
-Một resource có thể được điều khiển bởi nhiều lớp: module IaC, policy engine, Kubernetes controller, cloud provider và người vận hành. Nếu hai hệ thống cùng được coi là authority cho một trường, chúng có thể liên tục ghi đè nhau.
+### Ba phép đối chiếu không được gộp làm một
 
-Ví dụ, Terraform quản lý cấu hình database, trong khi một operator điều chỉnh số replica của một workload. Nếu Terraform khai báo replica cố định nhưng operator có quyền thay đổi, plan có thể báo drift liên tục. Cần quyết định trường nào do Terraform quản lý, trường nào do controller quản lý và cách hai hệ thống phối hợp.
+1. **Declared ↔ recorded:** mã IaC khác state hiện tại như thế nào? Dùng để tạo plan có ý nghĩa đối với những resource IaC đã quản lý.
+2. **Recorded ↔ observed:** trạng thái tại backend đã bị thay đổi ngoài IaC hay chưa? Cần refresh/đối soát và giải thích sai khác.
+3. **Inventory ↔ discovered:** ngoài những resource đã đăng ký, account/cluster còn những resource nào? Dùng để phát hiện ứng viên unmanaged hoặc orphan.
 
-## 2. Vì sao tài nguyên ngoài luồng xuất hiện?
-
-Tài nguyên ngoài luồng có thể xuất hiện vì nhiều lý do. Không phải tất cả đều xuất phát từ hành vi sai trái hoặc thiếu quy trình.
-
-Các nguyên nhân phổ biến:
-
-- Kỹ sư tạo nhanh resource từ cloud console để xử lý incident.
-- Một pipeline hoặc script cũ cấp phát resource nhưng không đăng ký vào catalog.
-- Nhóm ứng dụng dùng tài khoản hoặc subscription chưa được tích hợp vào IDP.
-- Template hoặc module tạo resource nhưng bước ghi nhận output bị lỗi.
-- Controller hoặc operator tạo resource phụ trợ.
-- Nhà cung cấp tự tạo resource liên quan đến dịch vụ managed.
-- Một migration chuyển resource giữa account, project, region hoặc workspace.
-- Tài nguyên được tạo thủ công cho thử nghiệm rồi bị bỏ quên.
-- Import hoặc state mapping bị mất sau khi thay đổi repository.
-- Một người dùng tạo resource bằng quyền được cấp rộng hơn phạm vi trách nhiệm.
-
-Tài nguyên ngoài luồng có thể gây ra chi phí, lỗ hổng bảo mật, vi phạm residency, thiếu backup hoặc không có owner trực tiếp. Nhưng xóa ngay khi phát hiện có thể làm gián đoạn ứng dụng hoặc phá hủy dữ liệu. Discovery cần đi cùng quy trình phân loại và ownership.
-
-## 3. Mô hình quản lý và nguồn dữ liệu
-
-Để so sánh desired state với observed state, IDP cần biết dữ liệu đến từ đâu và liên kết các đối tượng qua định danh ổn định.
-
-Các nguồn thường gặp:
-
-| Nguồn | Dữ liệu cung cấp | Vai trò |
-|---|---|---|
-| Git repository và IaC | Module, resource declaration, variable, version và owner metadata | Desired state cho resource được quản lý bằng IaC |
-| Kubernetes API | Object, labels, annotations, owner references và trạng thái controller | Observed state của cluster |
-| Cloud asset inventory | Resource ID, loại, account/project, region và thuộc tính | Discovery diện rộng |
-| Provider API | Cấu hình chi tiết, tags, lifecycle và operation state | Xác minh thuộc tính cụ thể |
-| Terraform state hoặc state backend | Mapping giữa resource address và provider resource ID | Liên kết resource IaC với resource thực |
-| Service catalog | Service, owner, system, environment và resource relationship | Ngữ cảnh developer và ownership |
-| CMDB/ITSM | Configuration item, lifecycle và change record | Quản trị CI, change và audit |
-| Audit log/event stream | Ai thực hiện thay đổi, lúc nào, qua API nào | Bằng chứng về nguồn thay đổi |
-
-Không nguồn nào tự trả lời tất cả câu hỏi. IaC mô tả trạng thái mong muốn; cloud inventory cho biết resource đang tồn tại; provider API trả về cấu hình chi tiết; audit log có thể cho biết actor và thao tác; catalog giúp xác định service và owner.
-
-### 3.1. Stable identity và resource mapping
-
-Tên hiển thị không đủ để ghép resource. Một tên database có thể trùng giữa hai account; resource có thể đổi tên hoặc chuyển region. Nên dùng định danh provider ổn định kết hợp với scope.
-
-Một resource identity thường gồm:
-
-- Provider hoặc platform.
-- Account, subscription, project hoặc tenant.
-- Resource type.
-- Region, zone hoặc cluster khi có ý nghĩa.
-- Provider resource ID hoặc ARN tương đương.
-- IaC address và workspace/state reference nếu được quản lý bằng IaC.
-- Service/catalog entity ID khi đã xác định owner.
-
-Ví dụ, một database trong cloud có provider ID ổn định, còn IaC address có thể là module.orders.database.primary. Mapping giữa hai định danh giúp hệ thống biết hai bản ghi mô tả cùng một resource.
-
-Không ghép tự động chỉ dựa vào tên hoặc tag đơn lẻ. Nếu có nhiều candidate hoặc dữ liệu không đủ, ghi nhận trạng thái unresolved để owner xác minh.
-
-## 4. Discovery: tìm tài nguyên đang tồn tại
-
-Discovery là quá trình thu thập inventory từ các hệ thống nguồn. Nó có thể chạy theo lịch, nhận event hoặc kết hợp cả hai.
-
-### 4.1. Scheduled discovery
-
-Một scanner định kỳ truy vấn cloud inventory, Kubernetes API hoặc provider API để lấy snapshot. Cách này dễ triển khai và có thể phát hiện cả những thay đổi không phát event.
-
-Ưu điểm:
-- Bao phủ resource tồn tại kể cả khi event bị mất.
-- Có thể chạy lại để xác minh.
-- Dễ đo độ đầy đủ của inventory.
-
-Hạn chế:
-- Có độ trễ giữa hai lần quét.
-- Tạo tải lên API provider nếu phạm vi lớn.
-- Snapshot lớn có thể tốn chi phí lưu trữ và xử lý.
-
-### 4.2. Event-driven discovery
-
-Hệ thống nhận audit event, cloud event hoặc Kubernetes watch event để cập nhật inventory gần thời gian thực.
-
-Ưu điểm:
-- Phát hiện thay đổi nhanh.
-- Có thể xác định actor, request hoặc operation từ event.
-- Giảm nhu cầu quét toàn bộ thường xuyên.
-
-Hạn chế:
-- Event có thể đến trễ, trùng hoặc sai thứ tự.
-- Một số provider không phát event cho mọi loại thuộc tính.
-- Mất kết nối consumer có thể tạo khoảng trống.
-
-### 4.3. Kết hợp event và periodic reconciliation
-
-Một mô hình đáng tin cậy là dùng event để cập nhật nhanh và periodic scan để kiểm tra lại toàn bộ hoặc một phần inventory. Event stream cung cấp tín hiệu thay đổi; snapshot giúp phát hiện event bị mất hoặc mapping đã lỗi thời.
+Sơ đồ khái niệm:
 
 ~~~mermaid
 flowchart LR
-    CLOUD[Cloud APIs and inventory] --> SCAN[Scheduled discovery]
-    AUDIT[Audit and change events] --> EVENT[Event consumer]
-    K8S[Kubernetes API watches] --> EVENT
-    SCAN --> NORMALIZE[Normalize resource identity]
-    EVENT --> NORMALIZE
-    NORMALIZE --> INVENTORY[(Observed inventory)]
-    DESIRED[IaC and declared configuration] --> COMPARE[Drift comparison]
-    INVENTORY --> COMPARE
-    CATALOG[Service catalog and ownership] --> ENRICH[Ownership enrichment]
-    COMPARE --> ENRICH
-    ENRICH --> FINDINGS[Drift findings]
-    FINDINGS --> POLICY[Policy and remediation workflow]
+    D["Desired state: hợp đồng + baseline"] --> M["IaC / controller"]
+    M --> S["Recorded state"]
+    M --> R["Observed resources"]
+    S <-->|refresh / plan| R
+    R --> DISC["Discovery scanner + event feeds"]
+    DISC --> RECON["Reconciliation engine"]
+    D --> RECON
+    S --> RECON
+    INV["Resource inventory + ownership"] --> RECON
+    RECON --> FIND["Findings + evidence + actions"]
+    INV --> CAT["Service catalog"]
+    FIND --> CAT
 ~~~
 
-Event-driven không loại bỏ nhu cầu reconciliation định kỳ. Scheduled scan không thay thế được audit event nếu cần biết ai đã thay đổi cấu hình. Hai cơ chế bổ sung cho nhau.
+**Sai khác quan sát được chưa đồng nghĩa vi phạm chính sách.** Kết luận cần biết thuộc tính nào do ai sở hữu, trạng thái nào đang mong muốn, có ngoại lệ hay operation hợp lệ đang chạy không và dữ liệu quan sát có đủ mới không.
 
-## 5. Chuẩn hóa observed state trước khi so sánh
+## 3. Phân loại tình huống trước khi khắc phục
 
-Provider API có thể trả về cùng một cấu hình theo các định dạng khác nhau. Một giá trị mặc định có thể không xuất hiện trong response, thứ tự phần tử trong danh sách có thể không mang ý nghĩa, và timestamp hoặc computed field có thể thay đổi dù cấu hình nghiệp vụ không đổi.
+Dùng một taxonomy chung cho API, dashboard, audit và cảnh báo giúp platform team tránh phản ứng sai.
 
-Trước khi so sánh, cần chuẩn hóa:
+| Loại finding | Dấu hiệu | Ví dụ | Phản ứng điển hình |
+|---|---|---|---|
+| `UNMANAGED_RESOURCE` | Backend có resource chưa xác minh nguồn quản lý | Bucket tạo trong console | Tìm owner, đánh giá policy và vòng đời |
+| `ORPHAN_CANDIDATE` | Có record/resource nhưng không có owner hoặc service còn hiệu lực | Volume gắn với service đã ngừng dùng | Xác minh consumer/retention trước thu hồi |
+| `CONFIGURATION_DRIFT` | Thuộc tính platform-owned khác desired | Bucket bị mở public | Kiểm tra bằng chứng, ưu tiên khôi phục policy |
+| `POLICY_VIOLATION` | Trạng thái thực vi phạm guardrail dù chưa xác định nguồn | Bỏ encryption, cấp IAM quá rộng | Ưu tiên xử lý theo mức rủi ro và thẩm quyền |
+| `EXPECTED_RUNTIME_VARIATION` | Thuộc tính thay đổi theo cơ chế tự động được phép | Replica tăng do HPA | Không tự sửa về giá trị cố định |
+| `IN_PROGRESS_CHANGE` | Operation đã được nhận nhưng chưa hoàn thành | DNS đang chuyển vùng | Theo dõi operation và giới hạn thời gian chờ |
+| `APPROVED_EXCEPTION` | Sai khác được cho phép trong phạm vi và hạn dùng | Firewall mở tạm qua break-glass | Theo dõi TTL, điều kiện và thu hồi |
+| `OWNERSHIP_CONFLICT` | Hai nguồn nhận quyền quản lý cùng resource | Hai Terraform state quản lý một bucket | Chặn writer xung đột và xử lý ownership |
+| `UNKNOWN_OR_STALE` | Bằng chứng không đủ, lỗi API hoặc dữ liệu quá cũ | Scanner thiếu quyền list resource | Báo thiếu coverage, không kết luận an toàn |
+| `CATALOG_SYNC_LAG` | Resource/inventory đúng nhưng catalog cũ | Bucket vừa cấp chưa hiện trên portal | Đồng bộ lại projection, không tạo resource mới |
 
-- Resource identity và scope.
-- Tên field và kiểu dữ liệu.
-- Default value và omitted field.
-- Đơn vị đo, timezone và format.
-- Danh sách có thứ tự và danh sách không có thứ tự.
-- Trường do provider tự quản lý.
-- Trường nhạy cảm không thể đọc lại.
-- Thuộc tính computed hoặc volatile.
-- Quan hệ giữa parent và child resource.
+Một finding có thể có **nhiều nhãn**. Bucket chưa được quản lý có public access là cả `UNMANAGED_RESOURCE` và `POLICY_VIOLATION`; ưu tiên xử lý cần dựa trên rủi ro thực, không chỉ tên loại.
 
-Ví dụ, provider có thể trả retention là số nguyên ngày, còn IaC module dùng duration string. Hai giá trị tương đương phải được chuyển về một dạng chuẩn trước khi so sánh.
+### Không biến mọi sai khác thành drift
 
-### 5.1. Không so sánh mọi field như nhau
+Trong Kubernetes, controller có thể tạo `status`, `resourceVersion`, `managedFields`, số pod đã chạy hoặc giá trị do autoscaler điều chỉnh. So sánh YAML bằng chuỗi rồi cảnh báo mọi khác biệt sẽ tạo nhiều nhiễu.
 
-Một số field có ý nghĩa bảo mật cao như public access, encryption, network exposure và backup retention. Một số field thay đổi tự nhiên như last modified timestamp hoặc provider-generated status. Một số field chỉ được controller quản lý.
+Một bộ so sánh cần biết các trường thuộc ba nhóm:
 
-Cần có schema mô tả:
-- Field có được quản lý hay không.
-- Desired source nào có authority.
-- Cách chuẩn hóa và so sánh.
-- Mức độ quan trọng nếu khác biệt.
-- Có được tự động sửa hay cần approval.
-- Field có thể đọc lại từ provider hay không.
+- **Managed desired fields:** platform hoặc developer đã được ủy quyền khai báo; thay đổi trái nguồn sự thật có thể là drift.
+- **System/computed fields:** do backend sinh, thường nên so sánh bằng điều kiện hoặc bỏ qua khác biệt thông thường.
+- **Shared or delegated fields:** controller khác, autoscaler hoặc cơ chế khẩn cấp được phép quản lý; phải có quy tắc cụ thể cho ownership và ngữ nghĩa.
 
-Không nên tạo drift finding cho mọi khác biệt trong raw JSON. Điều đó tạo nhiễu và làm người vận hành bỏ qua cảnh báo quan trọng.
+Không dùng danh sách `ignoreChanges: "*"` rộng để loại hết cảnh báo. Nó có thể che cả việc mở quyền trái phép. Mọi loại trừ nên có chủ sở hữu, phạm vi và giải thích.
 
-## 6. Phân loại drift theo nguyên nhân và mức độ ảnh hưởng
+## 4. Từ service catalog tới resource inventory có thể đối soát
 
-Một finding nên mô tả loại sai lệch, bằng chứng và tác động. Có thể phân loại theo nhiều chiều.
+**Service catalog** là mặt sản phẩm cho developer khám phá dịch vụ, template, owner và môi trường. Việc phát hiện tài nguyên ngoài luồng cần một **resource inventory** có thể tra cứu theo account, vùng, cluster, provider type, environment và physical locator.
 
-### 6.1. Theo loại thay đổi
+Một mô hình resource record minh họa:
 
-| Loại | Ví dụ | Rủi ro thường gặp |
-|---|---|---|
-| Configuration drift | Backup retention bị giảm | Khả năng khôi phục suy giảm |
-| Security drift | Storage chuyển sang public | Rò rỉ dữ liệu |
-| Network drift | Security group mở thêm port | Tăng bề mặt tấn công |
-| Capacity drift | Instance size bị đổi | Hiệu năng hoặc chi phí thay đổi |
-| Version drift | Base image hoặc runtime khác baseline | Lỗi tương thích hoặc lỗ hổng |
-| Relationship drift | Resource chuyển sang account hoặc network khác | Mất khả năng truy vết và phân tích tác động |
-| Existence drift | Resource bị xóa hoặc xuất hiện ngoài khai báo | Service gián đoạn hoặc inventory thiếu |
-| Tag/ownership drift | Owner tag bị xóa hoặc sai | Không biết ai chịu trách nhiệm |
-
-### 6.2. Theo mức độ nghiêm trọng
-
-Mức độ cần dựa trên tác động thực tế, không chỉ số lượng field khác nhau.
-
-- Critical: public exposure ngoài ý muốn, mất encryption bắt buộc, xóa resource trọng yếu hoặc thay đổi gây rủi ro dữ liệu nghiêm trọng.
-- High: thay đổi security/network, backup hoặc availability vượt baseline.
-- Medium: sai lệch cấu hình có ảnh hưởng vận hành nhưng có biện pháp kiểm soát.
-- Low: metadata, tag hoặc khác biệt không ảnh hưởng trực tiếp đến runtime.
-
-Một finding nên có severity, confidence, detected_at, last_seen_at, affected_service, resource_id, desired_value, observed_value, source và recommended_action.
-
-### 6.3. Phân biệt drift thực với noise
-
-Các khác biệt có thể là false positive khi:
-- Provider tự bổ sung default field.
-- Field là computed value.
-- Một danh sách được sắp xếp lại nhưng semantics không đổi.
-- Controller liên tục cập nhật field do nó sở hữu.
-- Discovery snapshot chưa đồng bộ.
-- Hai hệ thống biểu diễn cùng giá trị theo đơn vị khác nhau.
-- Giá trị bị che bởi API nên không thể so sánh chính xác.
-
-Hệ thống cần confidence hoặc finding type như confirmed, suspected, suppressed và unknown. Suppression cần có lý do, owner và thời hạn; không nên tắt cảnh báo vĩnh viễn mà không có review.
-
-## 7. Xác định owner trước khi hành động
-
-Tài nguyên được tạo ngoài luồng thường thiếu metadata. Việc xác định owner cần kết hợp nhiều bằng chứng:
-
-- Tags như service, team, environment, cost center và managed-by.
-- Audit event chỉ ra principal hoặc pipeline đã tạo resource.
-- IaC state hoặc deployment record có resource ID tương ứng.
-- Network relationship, DNS name hoặc workload connection.
-- Cloud account/project ownership.
-- CMDB CI relationship.
-- Catalog service và dependency.
-- Ticket hoặc change record có liên quan.
-
-Một tag đơn lẻ không phải bằng chứng tuyệt đối. Ví dụ, tag team có thể cũ sau khi tái cơ cấu; creator có thể là service account dùng chung; resource có thể được tạo bởi managed service thay mặt một workload.
-
-Nên lưu cả owner đã xác minh và confidence của kết quả. Nếu không đủ bằng chứng, gán trạng thái ownership unresolved và yêu cầu triage.
-
-### 7.1. Resource owner và creator là hai vai trò khác nhau
-
-Creator là principal thực hiện thao tác tạo. Owner là nhóm chịu trách nhiệm về mục đích, vận hành, chi phí và vòng đời của resource. Một pipeline platform có thể tạo resource cho team Commerce; creator là workload identity của platform, owner vẫn là Commerce.
-
-Không gán owner chỉ dựa vào creator. Hãy đối chiếu request metadata, service catalog, IaC mapping và quy trình cấp phát.
-
-## 8. Drift detection trong IaC và Kubernetes
-
-### 8.1. IaC state và provider refresh
-
-Với công cụ IaC như Terraform, state map resource address trong cấu hình với resource thực tế. Khi refresh hoặc chạy plan, công cụ đọc trạng thái provider và so sánh với configuration để xác định thay đổi.
-
-Một plan có thể phát hiện:
-- Resource được chỉnh sửa ngoài Terraform.
-- Resource bị xóa trực tiếp.
-- Configuration thay đổi khiến plan muốn update hoặc replace resource.
-
-Terraform plan chỉ đánh giá những resource được mô tả hoặc liên kết trong cấu hình và state của workspace; nó không tự inventory toàn bộ cloud để tìm mọi resource chưa import. Cần discovery từ cloud inventory/provider API để phát hiện các resource chưa có mapping, sau đó mới quyết định import.
-
-Chế độ refresh-only có thể giúp xem và ghi nhận trạng thái remote mới vào state mà không thay đổi configuration. Tuy nhiên, state được refresh không làm cho cấu hình khai báo tự cập nhật. Một normal plan tiếp theo vẫn có thể đề xuất đưa resource về desired configuration. Không apply refresh-only hoặc chỉnh state chỉ để làm biến mất finding; trước hết cần xác định thay đổi bên ngoài là quyết định cần giữ và đưa vào code, hay là drift cần revert.
-
-Ví dụ minh họa:
-
-~~~hcl
-resource "example_database" "orders" {
-  name                   = "orders-prod"
-  backup_retention_days  = 14
-  public_access_enabled  = false
-  encryption_enabled     = true
-}
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: ResourceInventoryRecord
+metadata:
+  resourceRef: storage://billing/invoice-api/staging/invoices
+spec:
+  serviceRef: service://billing/invoice-api
+  environmentRef: environment://billing/invoice-api/staging
+  ownerTeamRef: team://billing
+  capability: object-storage
+  management:
+    source: iac
+    stateRef: state://billing/staging/invoice-api/storage
+    implementationVersion: object-store-v3
+    desiredRevision: "git:8d4e1f"
+  physical:
+    provider: provider-a
+    accountRef: cloud-account://staging-a
+    region: region-a
+    locatorRef: provider-resource://object/obj-stg-42b72
+status:
+  lifecycle: Active
+  observedGeneration: 12
+  lastObservedAt: "2026-12-01T08:30:00Z"
+  compliance: Compliant
 ~~~
 
-Nếu observed state cho thấy backup retention còn 3 ngày, drift finding cần ghi cả desired value 14 và observed value 3, cùng provider resource ID và thời điểm quan sát. Người vận hành quyết định cập nhật khai báo, khôi phục cấu hình hoặc ghi nhận ngoại lệ có thời hạn.
+Đây là **schema để học thiết kế**, không phải định dạng chuẩn của công cụ thực. Những trường như `accountRef` và `locatorRef` có thể là thông tin nội bộ chỉ hiển thị cho người có quyền. `desiredRevision` và `observedGeneration` cần được gắn đúng ngữ nghĩa phiên bản trong triển khai thật; không suy ra mọi API cung cấp chúng.
 
-### 8.2. Kubernetes desired state và controller
+Một tài nguyên được phát hiện ngoài luồng có thể chưa có `serviceRef` đáng tin. Thay vì giả tạo quan hệ, tạo **discovered resource record** với trạng thái `OwnershipUnverified` và bằng chứng nguồn phát hiện.
 
-Trong Kubernetes, manifest hoặc custom resource thường mô tả desired state. Controller liên tục so sánh trạng thái hiện tại với mong muốn rồi thực hiện reconciliation.
+### Stable identity và matching
 
-Tuy nhiên, không phải mọi thay đổi trong live object đều là drift:
-- status do controller cập nhật là observed status.
-- metadata do admission webhook hoặc controller bổ sung có thể là field được hệ thống sở hữu.
-- replica count có thể do Horizontal Pod Autoscaler quản lý.
-- field do nhiều controller cùng ghi có thể gây conflict.
+Dùng **khóa định danh vật lý có phạm vi** như provider + account/tenant + region/cluster + resource type + provider resource ID. Tên hiển thị hoặc tag thường không đủ vì có thể trùng, đổi tên hoặc bị chỉnh tay.
 
-Nếu GitOps controller quản lý replicas nhưng HPA cũng điều chỉnh replicas, cần cấu hình quyền sở hữu field phù hợp. Nếu không, hai controller có thể liên tục kéo trạng thái theo hai hướng.
+Matching phải chống các trường hợp:
 
-## 9. Phát hiện resource không có trong desired inventory
+- Cùng tên resource trong hai account.
+- Provider ID được tái sử dụng sau xóa nếu không xét lifetime.
+- Hai IaC state cùng tuyên bố quản lý một physical locator.
+- Service rename không làm thay đổi stable service ID.
+- Resource đã migration có physical ID mới nhưng logical resource reference được giữ theo hợp đồng.
+- Import/adoption chưa xong, inventory và state ở trạng thái chuyển tiếp.
 
-Để phát hiện tài nguyên ngoài luồng, cần so sánh observed inventory với tập resource đã được quản lý hoặc cho phép tồn tại.
+### Quan hệ owner và consumer tách biệt
 
-Một resource được xem là unmanaged candidate khi:
-- Discovery tìm thấy resource trong scope được quản lý.
-- Không có mapping đến IaC state, platform request, catalog entity hoặc nguồn khai báo được công nhận.
-- Resource không thuộc nhóm provider-managed hoặc system-managed đã biết.
-- Không có exception hoặc ownership record hợp lệ.
+Resource dùng chung có thể do nhóm `platform-data` quản lý nhưng nhiều service của các team khác sử dụng. Không coi resource là orphan vì không có owner trực tiếp là team đang tiêu thụ nó; cần tra **owner thực**, **consumer bindings** và **lifecycle dependencies**.
 
-Không nên lập tức kết luận đây là resource trái phép. Nó có thể là resource mới được tạo trong một migration hoặc chưa kịp đồng bộ.
+~~~mermaid
+flowchart TB
+    TEAM["Team: platform-data"] -->|owns| DB["Shared database"]
+    DB -->|registered as| INV["Platform resource inventory"]
+    C1["checkout-api/prod"] -->|consumes| DB
+    C2["report-worker/prod"] -->|consumes| DB
+    INV --> CAT["Service Catalog"]
+    SCAN["Discovery scanner"] -->|observes| DB
+    SCAN --> F["Finding nếu quan hệ hoặc policy lệch"]
+    CAT --> C1
+~~~
 
-### 9.1. Resource classification
+## 5. Hai nguồn phát hiện chính: quét trạng thái và sự kiện thay đổi
 
-Có thể chia thành:
+Một IDP có thể kết hợp **periodic reconciliation** với **event-driven discovery**.
 
-1. **Managed:** có nguồn khai báo và owner rõ.
-2. **Managed with drift:** có mapping nhưng thuộc tính sai lệch.
-3. **Unmanaged candidate:** có observed resource nhưng chưa có mapping.
-4. **Approved external:** resource được tạo bởi hệ thống khác nhưng đã đăng ký owner và phạm vi.
-5. **Provider/system managed:** resource do provider hoặc controller tạo và nằm trong danh sách loại trừ có kiểm soát.
-6. **Orphaned:** resource còn tồn tại nhưng không còn owner hoặc workload hợp lệ.
-7. **Unknown:** chưa đủ dữ liệu để phân loại.
+### 5.1. Quét định kỳ
 
-Loại trừ provider-managed resource cần dựa trên rule cụ thể như resource type, tag, relationship hoặc account boundary. Không dùng một allowlist quá rộng khiến resource lạ bị bỏ qua.
+Scanner dùng danh tính đọc theo phạm vi được cấp để liệt kê tài nguyên theo cloud account, vùng, cluster và loại dịch vụ.
 
-### 9.2. Kiểm tra trước khi đánh dấu unmanaged
+Ưu điểm:
 
-Trước khi mở finding, hãy kiểm tra:
-- Discovery scope có đúng account/project/region không?
-- Resource có phải child resource hoặc managed resource phụ trợ?
-- Mapping index đã cập nhật đủ chưa?
-- IaC state backend có đang unavailable không?
-- Event ingestion có lag hoặc lỗi không?
-- Resource có được tạo trong change window không?
-- Có migration hoặc import đang diễn ra không?
+- Có thể phát hiện tài nguyên tạo trước khi IDP xuất hiện.
+- Tìm được resource do console hoặc pipeline ngoài nền tảng tạo.
+- Có thể xác minh trạng thái hiện tại ngay cả khi sự kiện trước đó bị mất.
+- Thích hợp đối soát toàn bộ inventory theo chu kỳ.
 
-Những bước này giúp giảm cảnh báo sai do pipeline đồng bộ chậm.
+Giới hạn:
 
-## 10. Quy trình xử lý tài nguyên tạo bên ngoài
+- API phân trang, rate limiting, quota, eventual consistency.
+- Một số loại resource không thể liệt kê bằng cùng một API.
+- Scan nhiều account/region tốn thời gian và chi phí.
+- Quyền truy cập không đủ có thể làm thiếu dữ liệu, gây **false negative**.
+- Scan định kỳ có độ trễ phát hiện tối đa tùy chu kỳ và thời gian xử lý.
 
-Khi phát hiện một unmanaged candidate, quy trình cần thu thập bằng chứng, xác định owner, đánh giá rủi ro rồi mới chọn hành động.
+**Không xem kết quả rỗng là “không có tài nguyên” nếu scanner thiếu quyền hoặc lỗi một trang dữ liệu.** Hệ thống phải lưu coverage cho mỗi account/region/type và trạng thái quét.
 
-Một luồng triage tham khảo:
+### 5.2. Sự kiện thay đổi và audit feeds
+
+Cloud activity logs, API audit events, Kubernetes audit hoặc các event nguồn khác có thể báo khi resource được tạo, sửa hoặc xóa.
+
+Ưu điểm:
+
+- Phát hiện nhanh hoạt động nằm ngoài quy trình chuẩn.
+- Có thêm ngữ cảnh như principal, thời điểm, API action và nguồn thao tác.
+- Hữu ích cho cảnh báo thay đổi nhạy cảm, như policy public hoặc quyền IAM.
+
+Giới hạn:
+
+- Event có thể đến trễ, trùng hoặc bị mất do cấu hình chuyển tiếp.
+- Event “API request accepted” không phải bằng chứng resource đã hoàn thành.
+- Audit retention có hạn; nguồn sự kiện khác nhau có mức chi tiết khác nhau.
+- Event thường chứa định danh phải được chuẩn hóa và kết hợp với inventory.
+
+**Kiến trúc thực dụng** là event phát hiện nhanh, scanner định kỳ xác minh trạng thái cuối và khôi phục trường hợp mất event.
+
+### Ví dụ luồng discovery
 
 ~~~mermaid
 flowchart TD
-    FOUND[Resource discovered] --> MATCH{Known mapping exists?}
-    MATCH -->|Yes| COMPARE[Compare desired and observed]
-    MATCH -->|No| CLASSIFY[Classify resource type and scope]
-    CLASSIFY --> EXCLUDE{Provider or controller managed?}
-    EXCLUDE -->|Yes| REGISTER[Record managed relationship]
-    EXCLUDE -->|No| OWNER[Resolve creator and owner]
-    OWNER --> KNOWN{Owner confirmed?}
-    KNOWN -->|No| REVIEW[Ownership investigation]
-    KNOWN -->|Yes| RISK[Assess security, cost and impact]
-    COMPARE --> DRIFT{Drift confirmed?}
-    DRIFT -->|No| CLOSE[Close as expected or noise]
-    DRIFT -->|Yes| RISK
-    RISK --> ACTION[Choose adopt, revert, quarantine or retire]
-    ACTION --> VERIFY[Verify and record outcome]
+    EVENTS["Provider / cluster audit events"] --> INGEST["Event ingestion"]
+    SCAN["Periodic inventory scan"] --> INGEST
+    INGEST --> NORMALIZE["Normalize provider locator + scope"]
+    NORMALIZE --> DEDUPE["Deduplicate, version, freshness"]
+    DEDUPE --> MATCH["Match inventory, state, ownership"]
+    MATCH --> DIFFER["Compare desired vs observed theo field ownership"]
+    DIFFER --> CLASSIFY["Findings: unmanaged, drift, violation, expected"]
+    CLASSIFY --> RISK["Triage risk + evidence confidence"]
+    RISK --> ACTION["Alert / review / reconcile / adoption / retention"]
+    ACTION --> CATALOG["Catalog + operation + audit"]
 ~~~
 
-### 10.1. Xác định creator và owner
+Ingestion cần xử lý **idempotency và thứ tự sự kiện**, vì một event cũ có thể tới sau bản scan mới. Không dùng timestamp từ các đồng hồ khác nhau như bằng chứng thứ tự duy nhất; khi có thể dùng provider resource version, sequence, revision hoặc cơ chế quan sát mới nhất được tin cậy.
 
-Đối chiếu audit log, principal, source IP nếu được phép, request ID, pipeline run và change ticket. Sau đó liên hệ resource với service hoặc nhóm có thể chịu trách nhiệm. Nếu owner chưa rõ, mở finding cần triage và gắn deadline.
+## 6. Mô hình hóa dữ liệu phát hiện và bằng chứng
 
-### 10.2. Đánh giá tác động trước khi thay đổi
+Một finding hữu ích cho developer và platform operator cần hơn một tên tài nguyên.
 
-Thu thập:
-- Có workload hoặc traffic đang dùng resource không?
-- Resource có dữ liệu quan trọng không?
-- Có dependency hoặc consumer nào không?
-- Có public exposure hoặc policy violation không?
-- Có backup, encryption và recovery path không?
-- Resource tạo ra chi phí bao nhiêu?
-- Xóa hoặc thay đổi có ảnh hưởng đến production không?
-- Có approval hoặc change freeze đang hiệu lực không?
-
-Không xóa resource chỉ vì không tìm thấy trong IaC. Resource có thể đang được một hệ thống khác quản lý.
-
-## 11. Chọn hành động: adopt, revert, quarantine hay retire
-
-Không có một remediation phù hợp cho mọi finding. Hành động cần dựa trên owner, mục đích và rủi ro.
-
-| Hành động | Khi phù hợp | Việc cần làm |
-|---|---|---|
-| Adopt/import | Resource hợp lệ và cần tiếp tục được quản lý | Xác định owner, import vào IaC hoặc đăng ký vào platform inventory, tạo baseline |
-| Revert/remediate | Resource được quản lý và thay đổi là ngoài ý muốn | Khôi phục desired configuration qua nguồn có thẩm quyền |
-| Quarantine | Resource chưa rõ owner hoặc có rủi ro cần cô lập | Giới hạn access/network theo quy trình an toàn, giữ bằng chứng |
-| Register external | Resource được một hệ thống khác quản lý hợp lệ | Ghi owner, authority, relationship và nguồn trạng thái |
-| Retire/delete | Resource không còn mục đích và đã xác minh không có dependency | Thực hiện decommission có approval, backup và kiểm tra sau xóa |
-| Exception | Sai lệch được chấp thuận trong một khoảng thời gian | Ghi lý do, risk owner, expiry và compensating control |
-
-### 11.1. Adopt hoặc import resource
-
-Adopt phù hợp khi resource ngoài luồng là hợp lệ và tổ chức muốn đưa nó vào quy trình quản lý chuẩn.
-
-Các bước:
-1. Xác minh owner, mục đích và environment.
-2. Thu thập cấu hình thực tế từ provider.
-3. Kiểm tra policy, security, network, backup và encryption.
-4. Xác định module hoặc resource definition phù hợp.
-5. Import resource vào state hoặc tạo mapping inventory.
-6. Viết desired configuration khớp với trạng thái đã xác minh.
-7. Chạy plan và review mọi thay đổi dự kiến.
-8. Đưa resource vào pipeline và catalog.
-9. Ghi provenance, import actor, thời điểm và baseline.
-
-Import chỉ tạo mapping quản lý; nó không tự đảm bảo cấu hình resource an toàn hoặc đã phù hợp với chuẩn. Sau import, plan có thể đề xuất thay đổi lớn. Cần review trước khi apply.
-
-### 11.2. Revert drift
-
-Nếu thay đổi ngoài ý muốn, sửa desired source và triển khai qua pipeline đã được kiểm soát. Không sửa trực tiếp state hoặc console để che khác biệt. Sau remediation, chạy discovery/plan lại để xác minh observed state khớp với desired state.
-
-Với thay đổi security critical, có thể cần xử lý nhanh hơn quy trình thông thường nhưng vẫn cần ghi incident/change record, xác nhận impact và có người chịu trách nhiệm.
-
-### 11.3. Quarantine
-
-Quarantine có thể bao gồm thu hồi quyền truy cập, chặn network, tắt public endpoint hoặc giới hạn credential. Tuy nhiên, thao tác cô lập cũng có thể làm service ngừng hoạt động. Cần policy theo loại resource, environment và mức rủi ro; production resource cần quy trình incident/approval phù hợp.
-
-### 11.4. Delete hoặc retire
-
-Trước khi xóa, xác minh owner, dependency, backup, retention, legal hold, state mapping và change approval. Thực hiện decommission qua workflow có thể phục hồi hoặc có bước xác nhận. Sau xóa, kiểm tra provider inventory và cập nhật catalog/CMDB.
-
-## 12. Tự động remediation đến đâu?
-
-Tự động hóa giúp giảm thời gian tồn tại của drift nhưng có thể gây outage nếu hành động sai. Nên phân chia theo mức rủi ro.
-
-- **Tự động quan sát:** discovery, diff, phân loại, gắn owner candidate và tạo finding.
-- **Tự động thông báo:** cảnh báo owner, mở ticket hoặc gửi notification qua kênh đã được phê duyệt.
-- **Tự động sửa an toàn:** chỉ áp dụng với field có semantics rõ, impact thấp và policy cho phép; cần idempotency và kiểm chứng.
-- **Cần approval:** thay đổi production, network/security boundary, data retention, database configuration hoặc resource có dữ liệu.
-- **Cần điều tra thủ công:** owner không rõ, kết quả discovery mâu thuẫn, side effect không xác định hoặc resource không thể đối soát.
-
-Một policy có thể cho phép tự động sửa tag chuẩn hóa hoặc bật encryption khi thao tác không gây mất dữ liệu và đã được kiểm chứng. Việc thay đổi database tier, xóa bucket hoặc đóng network route production cần đánh giá tác động riêng.
-
-### 12.1. Guardrail cho remediation tự động
-
-Mỗi action tự động nên có:
-- Scope resource và environment.
-- Policy version và điều kiện áp dụng.
-- Owner hoặc approval rule.
-- Idempotency key và execution ID.
-- Pre-check và post-check.
-- Timeout, retry và rollback/compensation nếu khả thi.
-- Audit record và thông báo.
-- Kill switch hoặc cơ chế pause rollout.
-
-Không chạy remediation trên toàn bộ inventory cùng lúc. Dùng canary hoặc batch nhỏ, quan sát kết quả rồi mới mở rộng.
-
-## 13. Drift do thay đổi khẩn cấp
-
-Trong incident, kỹ sư có thể thay đổi cấu hình trực tiếp để khôi phục dịch vụ. Đây là break-glass change và có thể cần thiết khi pipeline hoặc control plane không khả dụng.
-
-Sau khi incident được kiểm soát:
-1. Ghi nhận ai thay đổi, lúc nào, vì sao và resource nào bị tác động.
-2. Tạo incident/change record.
-3. Đánh giá thay đổi còn cần thiết hay chỉ là biện pháp tạm thời.
-4. Nếu giữ thay đổi, cập nhật desired source qua pull request và review.
-5. Nếu không giữ, khôi phục cấu hình theo kế hoạch an toàn.
-6. Chạy discovery và xác nhận drift đã được giải quyết.
-7. Xem lại quyền break-glass và thời hạn credential.
-
-Break-glass không nên trở thành đường vận hành thường xuyên. Quyền đặc biệt cần được giới hạn, audit và thu hồi sau khi hết nhu cầu.
-
-## 14. Quản lý exception có thời hạn
-
-Một số sai lệch được chấp thuận vì giới hạn của provider, yêu cầu migration hoặc đặc thù workload. Exception cần được ghi nhận có cấu trúc:
-
-- Resource ID và field được miễn.
-- Desired value và observed value.
-- Lý do nghiệp vụ/kỹ thuật.
-- Owner và risk approver.
-- Ngày bắt đầu và ngày hết hạn.
-- Compensating control.
-- Kế hoạch khắc phục hoặc review lại.
-- Policy version và change record liên quan.
-
-Khi exception hết hạn, hệ thống cần tạo finding hoặc yêu cầu owner quyết định gia hạn có review. Không để suppression không thời hạn làm mất khả năng nhìn thấy rủi ro.
-
-## 15. Đưa drift finding vào service catalog và quy trình vận hành
-
-Developer portal có thể là điểm vào để owner xem tài nguyên và sai lệch liên quan service. Mỗi finding nên hiển thị:
-
-- Service và resource identity.
-- Resource type, environment, account/project và region.
-- Finding category và severity.
-- Desired/observed values đã được mask phù hợp.
-- Nguồn dữ liệu và thời điểm discovery.
-- Creator hoặc principal nếu có bằng chứng.
-- Owner, confidence và trạng thái triage.
-- Recommended action và policy.
-- Exception/change ticket liên quan.
-- Link đến IaC, provider console, runbook hoặc incident.
-
-Không đưa toàn bộ raw provider response hoặc secret vào catalog. Chỉ hiển thị thuộc tính cần thiết; thông tin nhạy cảm cần được truy cập qua nguồn có quyền riêng.
-
-### 15.1. Trạng thái finding
-
-Một lifecycle tham khảo:
-
-| Trạng thái | Ý nghĩa |
+| Trường finding | Ý nghĩa |
 |---|---|
-| Detected | Discovery ghi nhận khác biệt |
-| Validating | Đang xác minh mapping và dữ liệu |
-| Open | Drift hoặc unmanaged resource được xác nhận |
-| Assigned | Đã có owner xử lý |
-| Exception | Có miễn trừ được phê duyệt và còn hạn |
-| Remediating | Đang thực hiện hành động |
-| Resolved | Đã xác minh desired/observed state phù hợp hoặc resource đã được quản lý |
-| Suppressed | Được loại khỏi cảnh báo theo rule có lý do và expiry |
-| Reopened | Sai lệch xuất hiện lại sau khi đã xử lý |
+| `findingId` | Định danh ổn định để xử lý trùng và lịch sử |
+| `resourceLocator` | Physical ID + provider/account/region/type đủ phân biệt |
+| `resourceRef` | Logical reference trong IDP nếu đã xác minh |
+| `serviceRef` / `ownerRef` | Quan hệ đã chứng thực hoặc trạng thái unknown |
+| `category` | Unmanaged, drift, violation, stale, orphan candidate... |
+| `fieldPaths` | Những thuộc tính khác nhau và ownership của từng thuộc tính |
+| `expected` / `observed` | Giá trị hoặc mô tả đã được lọc nhạy cảm |
+| `source` | Scanner, audit feed, Terraform plan, controller status... |
+| `firstSeen` / `lastSeen` | Thời điểm phát hiện và lần xác minh mới nhất |
+| `confidence` | Mức chắc chắn về matching, freshness và nguồn quan sát |
+| `severity` | Mức tác động dựa trên rủi ro, dữ liệu, môi trường, blast radius |
+| `operationContext` | Có operation/migration/exception hợp lệ đang chạy không? |
+| `recommendedAction` | Điều tra, sửa khai báo, reconcile, adopt, retire, quarantine |
+| `status` | Open, Acknowledged, Investigating, ApprovedException, Resolved... |
 
-Resolved cần dựa trên lần discovery hoặc kiểm tra sau remediation. Việc đóng ticket không tự chứng minh resource đã trở về đúng trạng thái.
+Ví dụ record **đã loại thông tin nhạy cảm**:
 
-## 16. Ví dụ: phát hiện database được tạo thủ công
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: InfrastructureFinding
+metadata:
+  findingId: finding-2026-1201-027
+spec:
+  category: CONFIGURATION_DRIFT
+  resourceRef: storage://billing/invoice-api/staging/invoices
+  detection:
+    source: provider-inventory-scan
+    observedAt: "2026-12-01T08:32:00Z"
+    desiredRevision: "git:8d4e1f"
+    fieldPath: storage.publicAccess
+    expected: blocked
+    observed: enabled
+  impact:
+    dataClassification: internal
+    severity: high
+    confidence: verified
+  context:
+    activeOperation: none
+    approvedException: none
+status:
+  phase: Open
+  ownerTeamRef: team://billing
+  recommendedAction: restore-private-access
+~~~
 
-Một nhóm Commerce cần database mới cho service orders-api. Một kỹ sư tạo database từ cloud console trong lúc chờ pipeline cấp phát. Database hoạt động nhưng không có IaC mapping và không xuất hiện trong catalog.
+Ví dụ chỉ minh họa cấu trúc. **Không nên công bố cứng** dữ liệu như chính sách IAM, danh sách object hoặc tên account nội bộ trong trang catalog mà không kiểm tra quyền. Các thuộc tính nhạy cảm có thể được biểu diễn bằng diff tóm tắt và link đến hệ thống điều tra có kiểm soát.
 
-Discovery tìm thấy resource với account, region, resource ID và tags. Audit event cho thấy creator là principal của kỹ sư. Catalog không có resource mapping, còn CMDB chưa có CI. Policy cho biết production database phải có encryption, private networking và backup retention tối thiểu.
+### Quality gate cho bằng chứng
 
-Quy trình xử lý:
+Trước khi tự sửa hoặc thu hồi, cần hỏi:
 
-1. Đánh dấu unmanaged candidate, chưa xóa.
-2. Đối chiếu audit event và liên hệ nhóm Commerce.
-3. Xác minh resource thực sự phục vụ orders-api và có dữ liệu cần giữ.
-4. Kiểm tra encryption, network, backup, access policy và cost.
-5. Nếu resource hợp lệ, chọn module database chuẩn và import resource vào state.
-6. Viết desired configuration phản ánh baseline đã phê duyệt.
-7. Chạy plan; review để bảo đảm không có replacement hoặc destructive change ngoài dự kiến.
-8. Merge thay đổi, đưa resource vào pipeline và đăng ký catalog relationship.
-9. Chạy discovery lại để xác nhận mapping và policy.
-10. Ghi provenance và đóng finding.
+1. Resource locator có xác định đúng đối tượng hay không?
+2. Nguồn quan sát có đủ quyền và bao quát loại resource đó không?
+3. Thời điểm kiểm tra có mới và có phải trạng thái cuối sau operation đang chạy?
+4. Desired revision và policy version dùng để so sánh còn hiệu lực không?
+5. Field có thuộc quyền quản lý của nền tảng không?
+6. Có approved exception hoặc emergency change còn hiệu lực không?
+7. Có khả năng kết quả bị trễ do eventual consistency không?
 
-Nếu database không đạt yêu cầu security, nhóm cần lập remediation plan. Không nên bật một thay đổi có thể gây downtime mà chưa đánh giá; có thể cần cửa sổ bảo trì, migration hoặc tạo resource thay thế rồi chuyển dữ liệu.
+Khi chưa đủ bằng chứng, finding chuyển `NeedsVerification` hoặc `Unknown`. **Không xem thiếu dữ liệu là an toàn hoặc là lý do để xóa tự động.**
+
+## 7. Phát hiện drift với Terraform/OpenTofu và IaC state
+
+Đối với resource đã được Terraform hoặc OpenTofu quản lý, plan/refresh có thể chỉ ra sai khác do thay đổi ngoài IaC trong phạm vi resource do công cụ theo dõi.
+
+Một workflow minh họa của **runner đáng tin cậy**, với backend state và provider credential đã được cấu hình:
+
+~~~bash
+terraform init -input=false
+
+# Lập kế hoạch so sánh cấu hình và trạng thái được làm mới, không áp dụng thay đổi.
+terraform plan -input=false -lock-timeout=5m -out=drift-check.tfplan
+
+# Trích dữ liệu máy đọc được tại vùng artifact có phân quyền chặt.
+terraform show -json drift-check.tfplan > restricted-drift-check.json
+
+# Chỉ xem chênh lệch quan sát vào state, không tự sửa cấu hình.
+terraform plan -refresh-only -input=false
+~~~
+
+Đây **không phải script production hoàn chỉnh** và không nên chạy trong workspace ngẫu nhiên trên máy cá nhân. Cần bảo vệ state, raw plan và JSON output vì có thể chứa dữ liệu nhạy cảm. Công cụ, provider và backend có thể khác về phiên bản và hành vi; kiểm tra phù hợp với môi trường đã triển khai.
+
+### Đọc kết quả đúng ý nghĩa
+
+- **Normal plan** so sánh cấu hình mong muốn với trạng thái hiện có (và thông tin refresh khi áp dụng); nó giúp thấy điều gì sẽ thay đổi để đưa resource về mục tiêu.
+- **Refresh-only plan** tập trung vào những cập nhật của IaC state dựa trên remote state đã quan sát, nhưng *chỉ tạo plan chưa ghi state*. Áp dụng refresh-only là thao tác khác, cần kiểm soát.
+- **State-only inspection** cho thấy những resource mà state biết, nhưng không thể phát hiện resource hoàn toàn không có trong state.
+- **No-op plan** trong phạm vi IaC không chứng minh toàn bộ account/cluster không có tài nguyên lạ hoặc policy ứng dụng đều đúng.
+- **Replace hoặc delete** do plan đề xuất có thể phá hủy dữ liệu. Drift remediation vẫn phải đi qua preview, policy và approval phù hợp.
+
+### Ví dụ drift do sửa console
+
+Khai báo mong muốn của bucket là `publicAccess = blocked`. Một quản trị viên đổi policy thành mở truy cập. Plan có thể thể hiện cần sửa quyền về private; scanner cũng có thể tạo finding nếu đọc được effective policy.
+
+Nếu cloud API phản hồi rằng chính sách thay đổi đã được nhận nhưng chưa có hiệu lực trên mọi request, `PolicyApplied` và `PolicyVerified` có thể phải tách. **Không tự tuyên bố đã hết rủi ro chỉ vì lệnh apply exit code 0.**
+
+### Điều gì Terraform có thể không phát hiện?
+
+Terraform thường không quản lý resource không nằm trong config/state của nó, trừ khi có nguồn tra cứu/kiểm tra bổ sung. Nó cũng không tự biết resource đang có người dùng bên ngoài, dữ liệu kinh doanh không thể mất hay một ngoại lệ vừa được security duyệt.
+
+Vì thế **quét inventory ngoài IaC là năng lực bổ sung**, không phải bản thay thế cho plan/refresh.
+
+## 8. Phát hiện drift với Kubernetes, GitOps và controller
+
+Trong Kubernetes, nhiều bộ điều khiển cùng tạo và cập nhật đối tượng. Cần hiểu **field ownership** trước khi so sánh.
+
+| Đối tượng/thuộc tính | Nguồn mong muốn thường gặp | Điều cần cẩn trọng |
+|---|---|---|
+| Deployment image, resources, env config | GitOps/CI hoặc platform deployment controller | Tránh thay trực tiếp rồi bị controller ghi đè |
+| Deployment replicas | GitOps hoặc HPA tùy thiết kế | Khi HPA điều khiển, giá trị runtime có thể thay đổi hợp lệ |
+| Pod/status, timestamps | Kubernetes control plane | Không coi status/computed fields là drift |
+| NetworkPolicy | Platform/network controller hoặc GitOps | Drift mở quyền có thể nghiêm trọng |
+| ServiceAccount/workload identity binding | Identity/platform controller | Cần kiểm chứng issuer, scope và quyền hiệu lực |
+| Managed CRD | Operator riêng | Một CRD có thể quản lý cloud resource bên ngoài |
+| Admission-generated defaults | Admission/defaulting controller | So sánh theo effective policy thay vì chuỗi raw YAML |
+
+Một số công cụ GitOps có khả năng báo `OutOfSync` hoặc đối chiếu manifest với đối tượng trực tiếp. Tuy nhiên, **OutOfSync không đồng nghĩa tài nguyên đang vi phạm chính sách**, và trạng thái đồng bộ không chứng minh mọi phụ thuộc ngoài cluster đã sẵn sàng.
+
+### Ví dụ về HPA
+
+Giả sử Deployment ban đầu cần hai replica nhưng HPA có quyền điều khiển scale trong khoảng 2–6. Khi runtime hiện có năm replica, đó có thể là **EXPECTED_RUNTIME_VARIATION**. Nếu một quản trị viên sửa `maxReplicas` của HPA từ 6 lên 100 trái policy, đây là drift ở một field quản lý khác.
+
+Cách tiếp cận phù hợp là so sánh:
+
+- Chính sách mong muốn của HPA: min/max replicas, metric target, ownership.
+- Trạng thái thực của HPA: spec và status.
+- Số pod hiện chạy: thông tin vận hành, không nhất thiết là config drift.
+
+### Thay đổi trực tiếp ngoài GitOps
+
+Một engineer sửa trực tiếp NetworkPolicy trong cluster để mở kết nối khẩn cấp. GitOps có thể sửa lại về giá trị cũ trong lần reconcile, gây vòng lặp với người vận hành.
+
+Cần một **đường emergency override có thẩm quyền**: scope, lý do, thời hạn, người duyệt, audit và chính sách đưa thay đổi về desired state. Tránh vừa yêu cầu SRE cứu sự cố vừa để bộ điều khiển âm thầm ghi đè mọi thao tác mà không thông báo.
+
+### CRD tạo tài nguyên bên ngoài
+
+Một custom resource `ManagedDatabase` trong cluster có thể được operator dùng để tạo database ở cloud. Chỉ so sánh CRD spec với Git là chưa đủ: database bên ngoài có thể đã bị đổi hoặc xóa.
+
+IDP cần kết hợp **operator conditions**, backend inventory, service identity và resource relationship graph để biết trạng thái cuối của khả năng được cấp phát.
+
+## 9. Tìm tài nguyên tạo ngoài nền tảng
+
+Một scanner có thể tìm ứng viên unmanaged bằng cách so tập tài nguyên **đã được quan sát** với tập **đã đăng ký có nguồn quản lý xác thực**.
+
+~~~text
+discoveredPhysicalKeys = listAllSupportedResources(scope)
+managedPhysicalKeys = verifiedInventory.activePhysicalLocators(scope)
+
+unmatched = discoveredPhysicalKeys - managedPhysicalKeys
+
+for resource in unmatched:
+    if discoveryCoverageIncomplete(resource.scope):
+        createFinding(UNKNOWN_OR_STALE, resource)
+        continue
+
+    if isInKnownProvisioningWindow(resource):
+        createFinding(IN_PROGRESS_CHANGE, resource)
+        continue
+
+    createFinding(
+        UNMANAGED_RESOURCE,
+        physicalLocator = resource.key,
+        evidence = observedMetadataAndAuditEvents(resource),
+        ownership = "unverified"
+    )
+~~~
+
+Pseudocode **không** tự sửa, cấp quyền hoặc thu hồi resource. Trong triển khai thật, việc trừ hai tập cần xử lý uniqueness, alias, migration, nhiều state, provider eventual consistency và tài nguyên tạm được cấp bởi hệ thống quản lý khác.
+
+### Tag và naming convention hữu ích nhưng chưa đủ
+
+Các nhãn như `owner`, `service`, `environment`, `managed-by`, `cost-center` giúp lọc và tìm kiếm. Nhưng chúng có thể:
+
+- Bị người tạo nhập sai hoặc bỏ trống.
+- Được sao chép từ resource khác.
+- Bị đổi ngoài luồng sau khi tạo.
+- Không được provider hỗ trợ trên mọi loại resource.
+- Mang tên team đã đổi.
+- Bị giả mạo nếu principal có quyền ghi tag.
+
+**Tag là chứng cứ phụ, không phải bằng chứng authorization hoặc ownership duy nhất.** Quyền quản trị được quyết định bởi identity, inventory và workflow đã chứng thực. Khi tag mâu thuẫn với audit/provider ownership, hệ thống phải điều tra.
+
+### Phân biệt ba dạng unmanaged
+
+1. **Được phép nhưng chưa nhập vào IDP:** ví dụ tài nguyên legacy do đội cơ sở hạ tầng quản lý riêng.
+2. **Tạo ngoài quy trình nhưng có owner hợp lệ:** ví dụ team tạo resource thử nghiệm trực tiếp; cần review, adopt hoặc retire.
+3. **Không rõ owner hoặc vi phạm policy:** cần ưu tiên triage, cách ly/thu hồi theo mức độ nguy hiểm và dữ liệu bên trong.
+
+Không đồng nhất `managed-by != IDP` với `unauthorized`. Tổ chức có thể có các hệ thống IaC, SaaS, hệ thống dữ liệu hoặc tài nguyên legacy được vận hành hợp lệ theo nguồn sự thật khác.
+
+## 10. Xác minh ownership và phân định nguồn sự thật
+
+Khi phát hiện một bucket không nằm trong inventory, câu hỏi đầu tiên không phải “xóa hay giữ?” mà là **“ai có quyền quyết định và hiện hệ thống nào đang quản lý nó?”**
+
+Một quy trình xác minh owner có thể dùng:
+
+1. Audit event ghi principal tạo resource, thời điểm và phương thức.
+2. Danh tính cloud account/project và quyền của principal.
+3. Tags, naming convention và billing metadata như tín hiệu hỗ trợ.
+4. Repository/CI/IaC state khác có khai báo cùng resource hay không, trong phạm vi được cho phép tra cứu.
+5. Danh sách workload và access bindings có sử dụng resource hay không.
+6. Service catalog, thay đổi đã phê duyệt, incident record và ngoại lệ.
+7. Xác nhận của người phụ trách phù hợp khi bằng chứng còn thiếu.
+
+Nếu có **hai state cùng nhận quản lý một resource**, không được tùy tiện cho cả hai tiếp tục apply. Đó là `OWNERSHIP_CONFLICT`; cần chặn các writer có thể xung đột, xác định một nguồn desired state, sau đó thực hiện handover có kiểm soát.
+
+Nếu resource nằm ngoài catalog nhưng thuộc một hệ thống legacy được quản lý hợp lệ, giải pháp có thể là **đăng ký liên kết khám phá** đến hệ thống owner, thay vì import sang Terraform của IDP.
+
+### Ranh giới tin cậy
+
+Một developer không được gắn nhãn `serviceRef: team-b/prod` vào resource của team B rồi lấy quyền quản trị qua IDP. Việc nhận quyền sở hữu resource phải kiểm tra nguồn gốc, quyền của requester và sự đồng ý của owner hiện tại khi cần.
+
+Tương tự, scanner có quyền đọc nhiều account không nên tự trở thành một cloud admin có quyền xóa mọi thứ mà nó tìm thấy. Cần tách **discovery identity**, **policy evaluation identity** và **remediation identity** theo nguyên tắc quyền tối thiểu.
+
+## 11. So sánh theo policy, tránh báo động sai
+
+Một drift engine nên nhận **hợp đồng năng lực** và **field ownership** để biết khác biệt nào quan trọng.
+
+Ví dụ profile storage `standard-private` có thể quy định:
+
+- Encryption bắt buộc.
+- Public access bị chặn.
+- Versioning có cấu hình theo yêu cầu.
+- Retention theo class và chính sách dữ liệu.
+- Tên bucket vật lý do provider/platform quyết định.
+- Số lượng object và kích thước dữ liệu có thể thay đổi theo workload.
+
+| Field | Dự kiến | Quan sát | Kết luận |
+|---|---|---|---|
+| `storage.publicAccess` | blocked | enabled | Policy violation / security drift |
+| `storage.encryption` | enabled | disabled | Policy violation |
+| `storage.versioning` | enabled | disabled | Managed-field drift |
+| `storage.objectCount` | Không áp giá trị cố định | 18.000 | Dữ liệu vận hành, không phải drift |
+| `storage.providerId` | Do provider cấp | Đổi sau migration được duyệt | Kiểm tra trạng thái migration |
+| `storage.retentionDays` | 90 theo contract | 30 | Drift hoặc vi phạm retention, cần xem semantics |
+| `compute.currentReplicas` | HPA cho 2–6 | 5 | Biến động runtime hợp lệ |
+| `network.allowedCallers` | checkout-api | checkout-api + anonymous | Security drift nghiêm trọng |
+
+**Giá trị “expected” phải được tính trên snapshot policy đúng phiên bản**, vì default và baseline có thể thay đổi theo thời gian. Nếu security baseline mới bắt buộc encryption, cần có quy trình rollout và compliance deadline cho resource cũ; không giả định mọi resource lập tức đáp ứng dù chưa chuyển đổi.
+
+### Unknown fields và quan sát không đầy đủ
+
+Một API provider có thể không trả full IAM permissions hoặc một cơ chế mã hóa backend có thể không được mô tả bằng một boolean. Nếu hệ thống không quan sát được điều kiện quan trọng, kết luận phải là `Unknown` hoặc `NeedsVerification`, không phải `Compliant`.
+
+Đối với những guardrail nhạy cảm như public access và identity privilege, nên xác minh **effective permissions**, không chỉ đọc field một lớp mà bỏ qua policy ở cấp account, organization, gateway hoặc resource share.
+
+## 12. Đánh giá rủi ro và sắp xếp thứ tự xử lý
+
+Không nên xếp hàng theo thời gian phát hiện thuần túy. Một public database không có owner trong production cần ưu tiên hơn một object storage dev đã hết TTL nhưng vẫn đang chờ xác minh.
+
+Một risk model nên xét:
+
+| Yếu tố | Ví dụ | Tác động tới ưu tiên |
+|---|---|---|
+| Môi trường và mức quan trọng | Production payment API | Độ ưu tiên cao hơn |
+| Phân loại dữ liệu | PII, tài chính, dữ liệu không thể tái tạo | Bảo vệ dữ liệu và pháp lý |
+| Exposure và quyền | Public internet, anonymous access, admin role | Có thể là sự cố bảo mật cấp cao |
+| Blast radius | VPC gateway/shared DB dùng bởi nhiều service | Cần phối hợp nhiều owner |
+| Tuổi và vòng đời | Resource tồn tại lâu, không có owner | Nguy cơ tăng chi phí và khó hỗ trợ |
+| Chi phí/usage | Instance thử nghiệm chạy liên tục chi phí lớn | Ưu tiên kiểm soát ngân sách |
+| Confidence/freshness | Quan sát có đủ quyền và còn mới? | Tránh remediation dựa vào dữ liệu yếu |
+| Reversibility | Xóa có mất dữ liệu? Có backup thật? | Quyết định review, cách ly hoặc giữ lại |
+| Active operation/exception | Đang migration, emergency override còn hạn | Tránh cản trở thao tác hợp lệ |
+
+Mức `critical/high/medium/low` và các SLA phản hồi là quyết định nội bộ cần được công bố. **Không dùng điểm số rủi ro số học duy nhất để tự cho phép phá hủy dữ liệu**; những yêu cầu phê duyệt và retention bắt buộc vẫn phải là policy gate.
+
+### Khác nhau giữa remediation bảo mật và cleanup
+
+Đối với một bucket vô tình mở public, có thể cần **chặn ngay access theo quy trình bảo mật đã cấp quyền** dù owner chưa xác định rõ. Nhưng việc **xóa bucket** có thể xóa dữ liệu đang được hệ thống khác sử dụng. Hai hành động có tác động rất khác nhau: chặn truy cập trái phép và phá hủy tài nguyên.
+
+Nếu có nguy cơ mất khả năng vận hành khi cách ly, quyết định phải cân bằng mức độ khẩn cấp, blast radius và quyền của người điều hành. Không thể mặc định mọi cách ly đều không ảnh hưởng ứng dụng.
+
+## 13. Chọn cách khắc phục phù hợp: không chỉ “terraform apply”
+
+Tùy loại finding và ownership, nền tảng có nhiều hướng xử lý.
+
+| Hướng xử lý | Khi phù hợp | Kiểm soát cần có |
+|---|---|---|
+| **Reconcile về desired state** | Field do IDP quản lý bị sửa ngoài luồng | Plan, policy, lock, khả năng gây gián đoạn |
+| **Chấp nhận thay đổi và cập nhật khai báo** | Thay đổi hợp lệ cần tồn tại lâu dài | Review, cập nhật contract/config, audit |
+| **Đăng ký resource có owner bên ngoài** | Hệ thống khác là nguồn quản lý chính thức | Owner verified, external reference, support runbook |
+| **Adopt/import vào IaC** | Resource hợp lệ cần chuyển sang IDP quản lý | Không có writer khác, plan không phá hủy, quyền chuyển giao |
+| **Approved exception** | Sai khác hợp lý tạm thời | Scope, approver, TTL, review và thu hồi |
+| **Quarantine/restrict access** | Tài nguyên nguy hiểm, chưa được phép sử dụng | Kiểm tra impact và khả năng phục hồi |
+| **Retire/delete** | Resource không còn consumer và đủ điều kiện xóa | Backup, retention, preview, owner approval |
+| **Investigate** | Ownership, freshness hoặc tác động chưa rõ | Giữ bằng chứng và yêu cầu người phù hợp xác minh |
+
+### Một decision flow minh họa
 
 ~~~mermaid
-sequenceDiagram
-    participant User as Engineer
-    participant Cloud as Cloud console
-    participant Audit as Audit events
-    participant Scan as Discovery service
-    participant IDP as IDP inventory
-    participant Owner as Commerce owner
-    participant IaC as IaC pipeline
-
-    User->>Cloud: Create database manually
-    Cloud-->>Audit: ResourceCreated event
-    Scan->>Cloud: Discover resource
-    Cloud-->>Scan: Resource ID and configuration
-    Scan->>IDP: Upsert observed inventory
-    IDP->>IDP: No declared mapping found
-    IDP->>Owner: Open unmanaged resource finding
-    Owner->>IDP: Confirm ownership and intent
-    Owner->>IaC: Prepare import and desired config
-    IaC->>Cloud: Plan and verify
-    IaC-->>IDP: Managed resource reference
-    IDP->>IDP: Reconcile and close finding
+flowchart TD
+    F["Finding mới"] --> V{"Bằng chứng đủ tin cậy?"}
+    V -->|Chưa| A["NeedsVerification + scan lại"]
+    V -->|Có| P{"Vi phạm bảo vệ nghiêm trọng?"}
+    P -->|Có| S["Security triage / cách ly có kiểm soát"]
+    P -->|Không| M{"Có source of truth xác thực?"}
+    M -->|Có| D{"Khác desired ở field được quản lý?"}
+    D -->|Không| N["Bỏ qua biến động hợp lệ / cập nhật thông tin"]
+    D -->|Có| R["Preview reconcile hoặc cập nhật desired state"]
+    M -->|Không| O["Tìm owner, audit, consumer, retention"]
+    O --> T{"Ownership được xác minh?"}
+    T -->|Có| H["Adopt / register external / retire theo policy"]
+    T -->|Không| Q["Quarantine candidate + review"]
+    S --> X["Verify effective policy + audit"]
+    R --> X
+    H --> X
+    Q --> X
+    X --> C["Cập nhật inventory, catalog, finding status"]
 ~~~
 
-## 17. Kiểm soát thay đổi đồng thời giữa IaC và người vận hành
+Bất kỳ nhánh nào có thể thay quyền truy cập hoặc tài nguyên đều phải tuân thủ authorization. Việc một hệ thống *có thể* tự động khắc phục không có nghĩa chính sách nội bộ *cho phép* nó thực hiện mọi thao tác.
 
-Một vấn đề khó là drift detection và remediation có thể chạy cùng lúc với một deployment hoặc thao tác thủ công hợp lệ. Nếu scanner so sánh snapshot giữa lúc apply đang diễn ra, nó có thể báo drift tạm thời. Nếu remediation chạy khi pipeline đang cập nhật, hai actor có thể ghi đè nhau.
+## 14. Reconciliation tự động: điều kiện nào đủ an toàn?
 
-Các biện pháp:
-- Ghi nhận operation window và change ID.
-- Tạm hoãn hoặc giảm severity finding trong thời gian apply đã được phê duyệt.
-- Dùng lock hoặc concurrency control của IaC state backend.
-- Không chạy hai apply cùng lúc trên cùng state.
-- So sánh lại sau khi operation hoàn tất.
-- Kiểm tra generation/version hoặc resource etag trước khi update.
-- Nếu observed state thay đổi sau pre-check, dừng remediation và yêu cầu plan mới.
+**Auto-remediation** có giá trị với những drift lặp lại, dễ xác minh và có tác động giới hạn. Ví dụ, khôi phục một tag bắt buộc do platform quản lý hoặc áp lại một baseline network policy đã được kiểm chứng.
 
-Không dùng suppression dài hạn cho mọi resource trong một environment chỉ vì có pipeline đang chạy. Suppression cần giới hạn theo resource, operation và thời gian.
+Trước khi bật tự sửa, cần định nghĩa:
 
-## 18. Bảo mật và audit của discovery/remediation
+1. **Field owner:** platform là nguồn desired state được xác thực.
+2. **Desired revision:** cấu hình nguồn có version/approval còn hiệu lực.
+3. **Observation quality:** dữ liệu hiện tại mới, không bị lỗi quyền hoặc partial scan.
+4. **Conflict detection:** không có operation/migration/emergency override đang sửa cùng tài nguyên.
+5. **Risk guardrail:** thao tác không xóa dữ liệu, không replace resource ngoài chính sách cho phép.
+6. **Idempotency:** retry không tạo resource hoặc quyền trùng.
+7. **Concurrency:** operation lock và state lock áp dụng theo scope.
+8. **Verification:** sau thao tác phải kiểm tra trạng thái hiệu lực; lỗi có thể escalate.
+9. **Rate limit và circuit breaker:** ngăn loop sửa đi sửa lại khi controller/actor khác không đồng ý.
+10. **Audit và ownership:** ghi rõ cơ chế nào quyết định, áp dụng và xác minh.
 
-Discovery thường cần quyền đọc inventory rộng, còn remediation cần quyền ghi có phạm vi lớn hơn. Không nên dùng cùng một credential có toàn quyền cho cả hai vai trò.
+### Ví dụ auto-reconcile có hạn chế
 
-Nguyên tắc:
-- Dùng read-only identity cho discovery khi có thể.
-- Tách identity của scanner, importer và remediation worker.
-- Scope quyền theo account, project, resource type và environment.
-- Cấp quyền ngắn hạn hoặc workload identity thay cho secret dài hạn.
-- Ghi audit cho mọi import, update, quarantine và delete.
-- Không lưu secret hoặc dữ liệu nhạy cảm trong finding.
-- Mask field nhạy cảm trong diff và log.
-- Bảo vệ state backend, inventory store và audit log.
-- Kiểm soát quyền phê duyệt exception và remediation.
-- Đảm bảo người yêu cầu remediation không tự phê duyệt thay đổi nhạy cảm nếu policy yêu cầu separation of duties.
+~~~text
+remediate(finding):
+    require(finding.category == "CONFIGURATION_DRIFT")
+    require(finding.evidence.isFreshAndComplete)
+    require(finding.resource.ownerVerified)
+    require(finding.changedFieldsArePlatformOwned)
+    require(noActiveConflictingOperation(finding.resource))
+    require(noValidException(finding.resource, finding.fields))
 
-Một finding có thể tiết lộ cấu trúc mạng hoặc tên resource nội bộ. Quyền xem finding cần theo service, environment và data classification.
+    proposal = buildChangePreview(finding)
+    if proposal.isDestructiveOrHighRisk:
+        return requestApproval(proposal)
 
-## 19. Độ mới và độ tin cậy của dữ liệu
+    if not policy.allowsAutomaticRepair(proposal):
+        return manualReview(proposal)
 
-Drift detection chỉ tốt khi observed inventory đủ mới và desired snapshot đúng phiên bản. Mỗi finding cần ghi:
+    acquireOperationLock(finding.resource)
+    try:
+        revalidateResourceAndDesiredRevision(proposal)
+        applyIdempotently(proposal)
+        verifyEffectiveState()
+        recordAuditAndCloseFinding()
+    finally:
+        releaseOperationLock()
+~~~
 
-- Observed_at: thời điểm provider hoặc scanner quan sát resource.
-- Discovered_at: thời điểm hệ thống inventory nhận dữ liệu.
-- Desired_revision: commit, version hoặc revision của khai báo.
-- Last_successful_scan: lần discovery thành công gần nhất.
-- Source health: trạng thái kết nối đến provider.
-- Confidence: mức chắc chắn của mapping và so sánh.
+Đây là pseudocode mô tả ý tưởng. Không thể dùng nguyên xi để thao tác trên một backend; cần state machine, retries, fencing, xử lý provider errors và kiểm soát thời điểm xảy ra lỗi.
 
-Nếu scanner mất quyền truy cập cloud API, không nên kết luận resource đã biến mất. Hãy thể hiện inventory stale hoặc source unavailable. Tương tự, nếu pipeline vừa cập nhật desired state nhưng catalog chưa đồng bộ, finding cần được đánh dấu pending synchronization thay vì mở một incident giả.
+### Tránh vòng lặp drift
 
-Có thể đặt freshness target theo loại resource và mức criticality. Production network/security resource cần chu kỳ phát hiện nhanh hơn metadata ít thay đổi. Nhưng chu kỳ quét phải tôn trọng API quota và tải của provider.
+Nếu HPA sửa replicas trong khi GitOps liên tục ép con số cố định, cả hai có thể “sửa đúng” theo nguồn riêng nhưng gây biến động vô ích. Giải pháp là **phân định field ownership**, không tăng tần suất reconcile vô hạn.
 
-## 20. Đo lường hiệu quả drift management
+Nếu SRE đang dùng break-glass thay policy, IDP phải thấy exception/handover hợp lệ. Nếu exception hết hạn, cần quy trình rõ về việc khôi phục, thông báo và xử lý phụ thuộc; không tự chạy một thao tác nguy hiểm khi chưa xác minh được tình hình.
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Discovery coverage | Tỷ lệ account/project/cluster nằm trong phạm vi inventory |
-| Managed resource coverage | Tỷ lệ resource có owner và nguồn khai báo |
-| Unmanaged resource count | Số candidate chưa được phân loại hoặc quản lý |
-| Drift detection latency | Thời gian từ thay đổi đến khi finding được tạo |
-| Mean time to acknowledge | Thời gian từ finding đến khi owner nhận xử lý |
-| Mean time to remediate | Thời gian từ xác nhận đến khi drift được giải quyết |
-| Repeat drift rate | Tỷ lệ resource tái xuất hiện cùng loại sai lệch |
-| False positive rate | Tỷ lệ finding được đóng vì noise hoặc mapping sai |
-| Exception age | Tuổi và số exception quá hạn |
-| Orphan resource cost | Chi phí resource chưa có owner hoặc không còn mục đích |
-| Policy violation exposure | Thời gian resource tồn tại trong trạng thái vi phạm policy |
-| Auto-remediation success | Tỷ lệ action tự động thành công và được post-check xác nhận |
+## 15. Adoption/import: đưa tài nguyên ngoài luồng vào quản lý
 
-Không nên chỉ đặt mục tiêu giảm số finding bằng cách tăng suppression. Cần theo dõi cả thời gian phơi nhiễm rủi ro, tỷ lệ owner được xác định, chi phí orphan và mức độ tái diễn.
+Một resource không có trong IaC state không thể trở thành tài nguyên do Terraform quản lý chỉ bằng việc thêm một dòng vào catalog.
 
-## 21. Những sai lầm thường gặp
+### Trước khi adopt
 
-### 21.1. Tự động revert mọi khác biệt
+Cần xác minh:
 
-Một thay đổi có thể là break-glass fix hoặc thuộc quyền sở hữu của controller. Revert tự động có thể làm incident tái diễn hoặc phá hỏng workload. Cần xác định authority, change window và mức rủi ro trước khi sửa.
+- Physical resource locator chính xác, chưa bị chiếm bởi state/controller khác.
+- Owner, team, service, environment và người có quyền yêu cầu adoption.
+- Dữ liệu đang lưu, retention, backup, RPO/RTO và consumer phụ thuộc.
+- Quyền truy cập đang có, tình trạng compliance, encryption, region.
+- Cấu hình IaC tương ứng có thể biểu diễn trạng thái hiện tại mà không buộc replace.
+- Module, provider và state key dự kiến; isolation và permission boundary.
+- Migration/transfer of ownership từ hệ thống cũ đã được chấp thuận.
 
-### 21.2. Xóa ngay resource không có trong IaC
+### Một quy trình adoption an toàn
 
-Resource có thể được quản lý bởi một hệ thống khác, có dữ liệu hoặc đang phục vụ traffic. Hãy xác định owner, dependency và retention trước khi decommission.
+1. **Phát hiện:** scanner tạo resource discovery record có evidence.
+2. **Xác minh:** owner và hệ thống đang quản lý resource được xác nhận.
+3. **Lập kế hoạch:** tạo desired configuration phù hợp với tài nguyên hiện có và hợp đồng sản phẩm.
+4. **Chặn xung đột:** dừng writer cũ hoặc chuyển quyền quản lý theo lịch kiểm soát.
+5. **Import/adopt:** dùng cơ chế phù hợp với công cụ và phiên bản; Terraform có các cách import state resource khi được cấu hình đúng.
+6. **Plan sau import:** kiểm tra diff, nhất là replace/delete, drift bảo mật, permission thay đổi và chi phí.
+7. **Review/approval:** các thay đổi gây gián đoạn hoặc có dữ liệu phải tuân thủ chính sách.
+8. **Verify:** quan sát resource và outputs; kiểm tra access bindings.
+9. **Publish:** tạo logical resourceRef, liên kết owner/service/environment, version và runbook trong inventory/catalog.
+10. **Gỡ quyền hệ thống cũ:** chỉ sau khi chuyển giao thành công và đã xác minh không có writer còn hoạt động.
 
-### 21.3. Dùng tag làm bằng chứng owner duy nhất
+### Điều cần tránh khi import
 
-Tag có thể sai hoặc cũ. Kết hợp audit, request, IaC mapping, catalog và relationship; nếu chưa đủ bằng chứng, để unresolved.
+Import có thể gắn resource vật lý vào một địa chỉ IaC. Nó **không tự tạo chính sách bảo mật đúng**, không tự đưa tất cả thuộc tính resource vào config, và không tự chứng minh application không bị gián đoạn trong plan tiếp theo.
 
-### 21.4. So sánh raw JSON
+Cũng không nên dùng import để “nhận đại” tài nguyên của team khác chỉ vì ID hiện trong scan. Adoption phải là **thay đổi ownership được cấp quyền**.
 
-Provider default, computed field, thứ tự danh sách và format khác nhau tạo false positive. Chuẩn hóa theo schema và field ownership trước khi diff.
+### Nếu resource vẫn được hệ thống khác quản lý
 
-### 21.5. Bỏ qua drift vì scanner không truy cập được
+Ví dụ một database legacy đang được nhóm data vận hành bằng quy trình riêng và IDP chỉ cần cho service khám phá/tạo connection. Giải pháp hợp lý có thể là tạo một **external-managed resource reference** với owner, SLA, policy và access binding. Không cần ép database vào state của IDP nếu việc đó làm xuất hiện hai controller tranh quyền.
 
-Source unavailable không có nghĩa resource không tồn tại hoặc không drift. Hiển thị trạng thái dữ liệu stale, retry discovery và cảnh báo về coverage.
+## 16. Thu hồi tài nguyên lạ hoặc mồ côi: bảo toàn dữ liệu và phụ thuộc
 
-### 21.6. Import resource mà không review plan
+Một tài nguyên có tag `environment=dev` không đương nhiên an toàn để xóa. Nó có thể chứa dữ liệu thử nghiệm không thể tái tạo, đang phục vụ công cụ nội bộ hoặc có retention bắt buộc.
 
-Import chỉ gắn mapping. Plan tiếp theo có thể đề xuất thay đổi hoặc thay thế resource. Phải review và xác nhận tác động trước khi apply.
+### Các bước an toàn trước khi xóa
 
-### 21.7. Không đưa emergency change về source of truth
+1. **Xác định resource và owner:** physical ID, logical ID nếu có, nguồn tạo và mức chắc chắn.
+2. **Kiểm tra consumer:** network connections, workload bindings, storage clients, service catalog dependencies.
+3. **Xác minh dữ liệu:** loại dữ liệu, retention, backup, legal hold, khả năng restore.
+4. **Đánh giá tác động:** preview delete/replace, chi phí, downtime, blast radius.
+5. **Phê duyệt:** owner/data owner/platform operator theo yêu cầu.
+6. **Đặt cửa sổ thực hiện:** thông báo consumer, kế hoạch recovery, timeout.
+7. **Thu hồi có thứ tự:** dừng quyền, phụ thuộc hoặc workload theo lifecycle; không cắt kết nối khi chưa có kế hoạch.
+8. **Verify:** provider xác nhận resource đã xóa/giữ lại đúng; quyền, billing và inventory phản ánh kết quả.
+9. **Audit/tombstone:** giữ lịch sử theo chính sách; ngăn ID cũ bị tái sử dụng trái phép.
 
-Nếu thay đổi khẩn cấp được giữ lại nhưng không cập nhật IaC, drift sẽ tái xuất hiện ở lần apply sau. Cần post-incident review và cập nhật desired source.
+**Retain** cũng là kết quả hợp lệ. Có thể xóa environment compute nhưng giữ object storage tới khi hết retention, chuyển owner rõ ràng và chặn workload cũ truy cập.
 
-### 21.8. Không có thời hạn cho exception
+### Tài nguyên bị xóa ngoài luồng
 
-Suppression vĩnh viễn làm mất khả năng phát hiện. Mọi exception cần owner, expiry và review.
+Nếu scanner thấy resource đã biến mất trong provider nhưng IaC state vẫn nghĩ nó tồn tại, đây không phải “orphan cần cleanup” theo nghĩa resource còn chiếm chi phí; đó là **missing managed resource**. Cần đánh giá liệu nên tái tạo, restore dữ liệu hay cập nhật desired state. Tự tạo lại database trống có thể che mất sự cố mất dữ liệu.
 
-## 22. Lộ trình triển khai
+## 17. Ví dụ xuyên suốt: bucket ngoài luồng và bucket bị mở public
 
-Có thể triển khai drift management theo từng bước:
+Giả sử IDP có hai resource ở cloud account staging:
 
-1. **Xác định phạm vi discovery:** chọn account, project, cluster và loại resource quan trọng.
-2. **Xây stable identity mapping:** liên kết provider resource ID, IaC state, catalog entity và CMDB CI.
-3. **Định nghĩa schema và authority:** chỉ rõ field nào do IaC, controller, provider hoặc owner quản lý.
-4. **Thu thập observed inventory:** kết hợp scheduled scan và event stream; theo dõi freshness.
-5. **Chuẩn hóa và so sánh:** loại bỏ volatile field, chuẩn hóa default và phân loại finding.
-6. **Bổ sung ownership enrichment:** kết hợp tags, audit, request, catalog và relationship.
-7. **Triển khai triage workflow:** xác nhận owner, severity, change context và hành động.
-8. **Bắt đầu remediation có approval:** ưu tiên import/adopt và sửa drift có rủi ro rõ ràng.
-9. **Tự động hóa phạm vi thấp:** chỉ bật auto-remediation cho field an toàn, có pre-check và post-check.
-10. **Đo coverage và giảm tái diễn:** theo dõi detection latency, remediation time, false positive và exception age.
+- `invoice-documents`: đã đăng ký với `service://billing/invoice-api`, do module IaC quản lý, contract yêu cầu private.
+- `billing-export-temp`: được tạo qua console vào lúc thử nghiệm; không có inventory record.
 
-Bắt đầu với một nhóm resource như database hoặc network policy giúp kiểm chứng mapping và semantics trước khi mở rộng toàn bộ cloud estate.
+Lần quét gần nhất cho kết quả:
 
-## 23. Nguyên tắc thực hành
+| Resource | Inventory | Observed | Kết luận ban đầu |
+|---|---|---|---|
+| invoice-documents | Managed, private expected | Public access enabled | Security drift + policy violation |
+| billing-export-temp | Không tìm thấy record | Private, có objects | Unmanaged candidate, owner unverified |
 
-- Phân biệt managed drift, unmanaged resource, orphaned resource và missing resource.
-- Xác định desired state và authority theo từng field; không giả định một công cụ sở hữu toàn bộ cấu hình.
-- Dùng scheduled discovery cùng event-driven discovery để cân bằng độ mới và độ bao phủ.
-- Ghép resource bằng stable identity, không chỉ dựa vào tên hoặc tag.
-- Chuẩn hóa observed state và loại field volatile trước khi so sánh.
-- Ghi bằng chứng, nguồn, timestamp, severity, confidence và owner cho từng finding.
-- Xác minh creator, owner, workload dependency và change context trước khi hành động.
-- Chọn adopt/import, revert, quarantine, register external, exception hoặc retire theo rủi ro.
-- Review plan và tác động trước khi apply hoặc xóa resource.
-- Giới hạn auto-remediation theo policy, environment, idempotency, pre-check và post-check.
-- Đưa break-glass change trở lại desired source sau incident.
-- Đặt expiry cho exception và suppression; theo dõi drift tái diễn.
-- Tách quyền discovery read-only khỏi quyền remediation.
-- Đo discovery coverage, detection latency, remediation time, orphan cost và false positive rate.
+### Xử lý invoice-documents
 
-Phát hiện tài nguyên tạo ngoài hoặc sai lệch so với khai báo giúp IDP duy trì một bức tranh đáng tin cậy về hạ tầng. Discovery cho biết resource nào đang tồn tại; mapping và ownership xác định ai chịu trách nhiệm; so sánh desired/observed state làm rõ sai lệch; policy và quy trình remediation quyết định cách xử lý. Khi các bước này có bằng chứng, quyền hạn và kiểm tra sau thay đổi, platform có thể giảm tài nguyên mồ côi, hạn chế drift bảo mật và giữ cho hạ tầng thực tế phù hợp với những gì tổ chức đã khai báo và phê duyệt.
+1. Đối chiếu provider locator và desired revision đã được duyệt.
+2. Xác nhận public access có thực sự hiệu lực từ các lớp policy không.
+3. Tìm operation hoặc exception còn hiệu lực; nếu không có, coi đây là finding bảo mật nghiêm trọng.
+4. Áp dụng quy trình bảo vệ phù hợp, có thể hạn chế truy cập khẩn cấp dưới quyền được cấp.
+5. Tạo plan/operation đưa policy về contract `private`; tránh thay thế bucket hoặc xóa dữ liệu.
+6. Verify quyền hiệu lực, audit nguyên nhân và đóng finding theo bằng chứng.
 
+### Xử lý billing-export-temp
+
+1. Dùng audit tạo resource để tìm principal và thời điểm, đối chiếu team/owner.
+2. Kiểm tra object trong bucket, access grants, consumer, retention và chi phí.
+3. Nếu team xác nhận đây là resource cần giữ, lựa chọn đăng ký external resource hoặc adopt vào IDP theo chính sách.
+4. Nếu không còn cần, tạo preview retire/delete; xét backup và dữ liệu trước khi phê duyệt.
+5. Nếu chưa tìm ra owner, để `OwnershipUnverified` và tiếp tục điều tra hoặc cách ly theo risk policy.
+6. Cập nhật inventory, service catalog và audit sau kết quả cuối.
+
+**Không nên dùng cùng một “Fix all”** để vừa khôi phục private access của bucket quan trọng vừa xóa bucket còn chứa dữ liệu chưa rõ owner.
+
+## 18. Vận hành ở quy mô nhiều account, cluster và provider
+
+Khi số lượng resource tăng, khó khăn chính không chỉ là viết một vòng quét mà là **độ bao phủ và độ tin cậy của dữ liệu**.
+
+### Phạm vi quét
+
+Nên quản lý một **coverage matrix**:
+
+| Trục | Ví dụ | Tại sao cần |
+|---|---|---|
+| Account/project/subscription | Dev, staging, prod, shared | Ngăn bỏ sót ranh giới tổ chức |
+| Region/zone | Những vùng được phép dùng | Tìm resource ở vùng không mong muốn |
+| Provider/service type | Compute, object storage, IAM, DB, network | Các API liệt kê và policy khác nhau |
+| Cluster/namespace | Cluster và namespace IDP hỗ trợ | Phân biệt workload do IDP quản lý và workload khác |
+| Scan mode | Event, periodic, on-demand | Biết freshness và hành vi mất event |
+| Permission coverage | Có quyền list/get/policy read? | Ngăn “không thấy” bị diễn giải là “không tồn tại” |
+| Last success | Thời điểm quét đủ và không lỗi | Xác định finding đã stale |
+| Ownership domain | Team, platform, legacy, external | Tránh adoption/cleanup sai phạm vi |
+
+### Scaling discovery
+
+- Dùng pagination và retry có backoff để xử lý provider rate limits.
+- Giới hạn concurrency theo account/region và API quota.
+- Có checkpoint để tiếp tục quét khi một phần bị lỗi.
+- Lưu `lastSuccessfulScan`, `lastPartialScan`, số record và mã lỗi.
+- Chống duplicate events và cập nhật phiên bản chỉ khi bằng chứng mới hơn.
+- Đưa scan khó hoặc loại resource chưa hỗ trợ vào backlog capability với trạng thái rõ.
+- Kiểm soát chi phí API discovery và telemetry của scanner.
+- Không dùng credential cloud admin cấp phát resource cho tác vụ discovery read-only.
+
+Một scan có thể cần **consistent snapshot logic** hoặc ít nhất cơ chế xử lý tài nguyên tạo/xóa trong lúc quét. Không tuyên bố inventory tại một thời điểm là chính xác tuyệt đối nếu mỗi API được gọi vào những thời điểm khác nhau.
+
+### Cân bằng giữa phát hiện nhanh và cảnh báo nhiễu
+
+Sự kiện mới tạo có thể xuất hiện trước khi workflow IDP kịp đăng ký resource. Do đó có thể đặt **grace period** hoặc liên kết với operation ID đang xử lý, nhưng cần ngoại lệ cho nguy cơ bảo mật khẩn cấp. Không trì hoãn cảnh báo mở public access chỉ vì “resource còn mới” nếu policy yêu cầu chặn ngay.
+
+## 19. Trải nghiệm developer: finding phải dẫn tới hành động
+
+Đối với developer, một cảnh báo `Drift detected` chung chung ít hữu ích. Portal nên trả lời được:
+
+- Tài nguyên nào và service/environment nào bị ảnh hưởng?
+- Sự khác nhau xảy ra ở field gì và vì sao field đó được kiểm soát?
+- Bằng chứng từ khi nào, độ tin cậy bao nhiêu?
+- Tác động đến chi phí, quyền, dữ liệu và khả năng sẵn sàng ra sao?
+- Có operation hoặc ngoại lệ đang chờ không?
+- Người dùng có quyền tự sửa không, hay phải nhờ platform/security?
+- Sau khi khắc phục, điều kiện nào chứng minh resource đã trở lại trạng thái mong muốn?
+
+### Ví dụ thông báo trên service page
+
+> **Finding: Private access drift — invoice-documents**  
+> Môi trường: staging · Owner: billing  
+> Trạng thái mong muốn: chỉ cho truy cập riêng tư.  
+> Quan sát gần nhất: policy public access đang mở; cần kiểm tra mức tiếp xúc hiệu lực.  
+> Mức độ: High theo chính sách nội bộ minh họa.  
+> Hành động: Xem diff đã lọc, xác minh operation/exception, yêu cầu khôi phục private access.  
+> Bằng chứng: scan mới nhất cùng link audit có phân quyền.
+
+Developer không cần xem raw IAM policy hoặc Terraform state để biết vấn đề. Nếu không có quyền sửa, UI phải cung cấp một **đường hỗ trợ rõ ràng** và ghi nhận finding để theo dõi.
+
+### API phát hiện và trạng thái remediation
+
+~~~http
+GET /v1/services/invoice-api/findings?environment=staging
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{
+  "findings": [
+    {
+      "findingId": "finding-2026-1201-027",
+      "category": "CONFIGURATION_DRIFT",
+      "resourceRef": "storage://billing/invoice-api/staging/invoices",
+      "fieldPath": "storage.publicAccess",
+      "severity": "high",
+      "phase": "Open",
+      "lastObservedAt": "2026-12-01T08:32:00Z",
+      "recommendedAction": "restore-private-access"
+    }
+  ]
+}
+~~~
+
+API là **minh họa thiết kế**, không phải endpoint đang tồn tại. Cần có authorization cho cả danh sách finding và chi tiết audit. Một finding đã `Resolved` không có nghĩa sẽ không tái diễn; bộ phát hiện nên lưu `firstSeen`, `lastSeen`, `resolvedAt`, recurrence count và evidence.
+
+## 20. Đo độ tin cậy của phát hiện và chất lượng platform
+
+Chỉ đếm số lượng drift không đủ. Nhiều finding có thể phản ánh scanner tốt hơn, chứ chưa chắc hạ tầng xấu đi.
+
+| Chỉ số | Định nghĩa gợi ý | Quyết định hỗ trợ |
+|---|---|---|
+| **Discovery coverage** | Tỷ lệ account/region/type trong phạm vi được quét thành công | Tìm vùng mù và quyền thiếu |
+| **Inventory linkage coverage** | Tỷ lệ resource được quan sát có owner/management source xác thực | Giảm resource không rõ trách nhiệm |
+| **Unmanaged resource count/age** | Số lượng và tuổi resource chưa có nguồn quản lý rõ | Ưu tiên điều tra legacy/shadow resources |
+| **Drift detection latency p50/p95** | Từ thay đổi thực đến lúc finding được tạo | Cải thiện event pipeline/scan frequency |
+| **False positive rate** | Tỷ lệ finding được xác định không phải sai lệch đáng xử lý | Điều chỉnh normalization/field ownership |
+| **Critical policy exposure duration** | Thời gian trạng thái rủi ro còn tồn tại trước verify khắc phục | Giảm thời gian phơi nhiễm |
+| **Time to acknowledge / resolve** | Từ finding mở đến nhận xử lý/verify hoàn tất | Tối ưu owner routing và runbook |
+| **Recurrence rate** | Finding cùng nguyên nhân lặp lại sau khi sửa | Tìm tranh chấp controller hoặc quy trình ngoài luồng |
+| **Auto-remediation success rate** | Tỷ lệ sửa tự động được verify và không phá policy | Đánh giá an toàn của automation |
+| **Unverified ownership backlog** | Resource chưa xác định owner hoặc nguồn quản lý | Ưu tiên cleanup và cải thiện tagging/provisioning |
+| **Catalog freshness** | Độ trễ inventory → catalog projection | Trải nghiệm developer và độ tin cậy hiển thị |
+| **Developer satisfaction** | Mức dễ hiểu finding, tự xử lý, biết đường hỗ trợ | Cải tiến sản phẩm IDP |
+
+### Định nghĩa mẫu
+
+Nếu phạm vi bắt buộc có **20 account-region-type partitions**, scanner quét đủ và thành công 18 partitions, có thể báo **discovery coverage = 18/20 = 90%** theo định nghĩa này. Đây là ví dụ toán học; cần xác định trọng số và “thành công” trước khi dùng thực tế.
+
+Mục tiêu như **95% sai lệch ở tài nguyên dev chuẩn được phát hiện trong 10 phút** chỉ là **SLO minh họa**, không phải tiêu chuẩn chung. Nên phân nhóm theo độ quan trọng, loại provider, khả năng nhận event và yêu cầu bảo mật.
+
+### Ngăn tối ưu sai chỉ số
+
+Nếu team đóng finding bằng cách bỏ field khỏi danh sách kiểm tra, số lượng cảnh báo giảm nhưng độ tin cậy không tăng. Vì thế nên theo dõi **coverage, false negatives được phát hiện qua audit, ngoại lệ, thời gian phơi nhiễm và kiểm chứng kết quả**, thay vì chỉ nhìn số ticket đã đóng.
+
+## 21. Bài tập: thiết kế phát hiện và xử lý cho môi trường nhiều team
+
+Một IDP quản lý ba environment:
+
+- **checkout-api/prod** dùng database managed service và private API gateway.
+- **report-worker/staging** dùng object storage và queue.
+- **frontend-preview/dev** dùng container compute có TTL.
+
+Scanner báo năm sự kiện:
+
+1. Gateway production có rule mới cho phép CIDR truy cập rộng hơn policy.
+2. Một object storage xuất hiện trong account staging với tag `owner=reporting`, nhưng không có inventory record.
+3. HPA tăng `frontend-preview/dev` từ một lên ba replica trong khoảng min/max được duyệt.
+4. Database production thiếu khỏi kết quả API một lần do scanner hết quyền ở region đó.
+5. Một volume của environment đã xóa vẫn tồn tại, có snapshot và retention chưa hết hạn.
+
+### Câu hỏi phân tích
+
+1. Hãy gán taxonomy phù hợp cho từng sự kiện và giải thích tại sao không thể gọi cả năm là `CONFIGURATION_DRIFT`.
+2. Sự kiện nào cần ưu tiên security triage? Bằng chứng nào xác nhận quyền thực sự được mở?
+3. Tại sao tag `owner=reporting` chưa đủ để trao quyền xóa storage cho team reporting?
+4. Nếu API scanner bị từ chối truy cập, `database missing` có được xem là bằng chứng resource đã bị xóa không?
+5. HPA tăng replica trong giới hạn có cần auto-reconcile về một replica không?
+6. Với volume còn retention, cần lưu những thông tin owner/data/lifecycle nào trước khi thu hồi?
+7. Hãy đề xuất quy trình adopt storage nếu team xác nhận resource hợp lệ và muốn đưa vào managed IaC.
+8. Mỗi finding cần API status, audit và số đo nào để developer theo dõi kết quả?
+
+### Một hướng lời giải
+
+| Sự kiện | Phân loại ban đầu | Hành động |
+|---|---|---|
+| Gateway prod mở rule | Security drift / policy violation | Xác minh effective policy, xem exception, bảo vệ theo quy trình, reconcile hoặc rollback có kiểm soát |
+| Storage staging ngoài inventory | Unmanaged candidate / ownership unverified | Điều tra audit, owner, dữ liệu, quyền; adopt/register/retire |
+| HPA scale 1 → 3 | Expected runtime variation nếu đúng contract | Theo dõi metrics, không ép replica về 1 |
+| DB không hiện vì thiếu quyền scan | Unknown / coverage gap | Khắc phục quyền scanner, quét lại; không tuyên bố DB đã xóa |
+| Volume sau xóa environment | Retained resource hoặc orphan candidate tùy dữ liệu | Kiểm tra retention, snapshot, consumer, owner; không xóa trước hạn |
+
+Bài tập có thể mở rộng bằng cách đề xuất một bảng **findings** có trường `category`, `confidence`, `ownerRef`, `resourceRef`, `firstSeen`, `lastObservedAt`, `status` và `recommendedAction`. Một thiết kế tốt sẽ có **quy trình xác minh trước khi hành động**, đặc biệt với resource chứa dữ liệu và các thay đổi bảo mật.
+
+## 22. Checklist nghiệm thu cho khả năng phát hiện resource và drift
+
+- [ ] Service catalog và resource inventory có stable IDs, owner, environment, capability và lifecycle.
+- [ ] Discovery bao quát những account/region/cluster/resource type được công bố hỗ trợ.
+- [ ] Mỗi lần scan ghi rõ thời điểm, quyền, phạm vi, completeness và lỗi; thiếu dữ liệu không bị coi là an toàn.
+- [ ] Kết hợp event-driven discovery và periodic scan/resync theo nhu cầu độ trễ.
+- [ ] Physical locator được chuẩn hóa đủ scope; có xử lý rename, migration và resource ID conflict.
+- [ ] Đối chiếu inventory với provider để tìm unmanaged, orphan candidate và resource missing.
+- [ ] So sánh desired, IaC recorded, observed với nguồn và version đúng.
+- [ ] Field ownership phân biệt platform-managed, developer-managed và system-generated.
+- [ ] Autoscaling, controller status và biến động runtime hợp lệ không tạo false positive hàng loạt.
+- [ ] Findings có category, evidence, freshness, confidence, severity, owner và trạng thái rõ.
+- [ ] Resource ngoài luồng không tự được nhận owner/quyền chỉ vì tag hoặc tên.
+- [ ] Có đường xử lý ownership conflict giữa IaC states/controllers khác nhau.
+- [ ] Policy guardrails đọc được effective permission, public access, encryption và các điều kiện bắt buộc phù hợp.
+- [ ] Approved exceptions có scope, người duyệt, hạn dùng và bằng chứng, tránh reconcile trái quy trình.
+- [ ] Auto-remediation có giới hạn field, revalidation, concurrency, idempotency và verify.
+- [ ] Resource chứa dữ liệu hoặc được dùng chung không bị tự xóa trước backup/retention/approval.
+- [ ] Adoption/import có kiểm tra ownership và plan sau import; không tạo hai nguồn desired state.
+- [ ] Resource đã xóa ở provider được đánh giá theo missing-resource recovery thay vì tạo database trống mù quáng.
+- [ ] Reconciliation cập nhật inventory, catalog, status và audit sau khi verify.
+- [ ] Portal/API/CLI/GitOps cung cấp finding có thể hành động và đường hỗ trợ phù hợp quyền.
+- [ ] Có contract/integration/security tests cho scan thiếu quyền, duplicate event, stale snapshot, drift và adoption.
+- [ ] Có failure-injection tests cho provider timeout, scanner outage, partial scan và state conflicts.
+- [ ] Có dashboard cho coverage, detection latency, MTTR, recurrence, orphan backlog và developer satisfaction.
+- [ ] Team platform sở hữu scanner/policy engine và runbook; owner tài nguyên chịu trách nhiệm theo hợp đồng công bố.
+
+### Kết luận
+
+**Phát hiện tài nguyên tạo bên ngoài hoặc sai lệch so với khai báo** giúp Internal Developer Platform duy trì tính nhất quán khi hạ tầng thực tế thay đổi qua cloud console, pipeline khác, autoscaler, controller và quá trình khôi phục sự cố. Chức năng này nối **quan sát tài nguyên thật** với **desired state, quyền sở hữu và chính sách của sản phẩm nội bộ**.
+
+Một IDP trưởng thành phải phân biệt điều gì thực sự vi phạm với biến động runtime hợp lệ, công bố độ tin cậy của bằng chứng, xác định đúng owner và cung cấp hướng xử lý an toàn. Khi discovery, policy, IaC reconciliation, service catalog và kiểm toán phối hợp, developer có thể tự phục vụ tài nguyên mà vẫn biết điều gì đang được quản lý, điều gì sai lệch và làm sao đưa hệ thống trở lại trạng thái mong muốn.

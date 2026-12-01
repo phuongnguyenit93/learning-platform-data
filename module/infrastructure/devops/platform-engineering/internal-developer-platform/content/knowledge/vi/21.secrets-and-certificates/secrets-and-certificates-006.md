@@ -1,656 +1,1480 @@
 # Quản lý chứng chỉ, khóa và danh tính kết nối theo vòng đời
 
-Một dịch vụ nội bộ không chỉ cần endpoint để kết nối. Nó còn cần chứng minh danh tính với dịch vụ khác, xác minh bên đối tác, bảo vệ dữ liệu truyền qua mạng và quản lý những vật liệu mật mã có thời hạn sử dụng. Certificate hết hạn có thể làm gián đoạn kết nối; private key bị lộ có thể cho phép giả mạo dịch vụ; workload identity cấp quyền quá rộng có thể biến một lỗi ứng dụng thành sự cố lan sang nhiều hệ thống.
+## 1. Chứng chỉ, khóa và danh tính kết nối là tài sản có vòng đời
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Vì vậy, chứng chỉ, khóa và danh tính kết nối cần được quản lý như các tài nguyên có vòng đời, owner, policy và trạng thái quan sát được. Bài viết trình bày cách thiết kế lifecycle từ tạo/cấp phát đến gia hạn, rotation, thu hồi và hủy; phân biệt certificate, cryptographic key và connection identity; tích hợp chúng vào service catalog, runtime, workload identity và quy trình vận hành của IDP.
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, **Internal Developer Platform (IDP)** là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn (*golden paths*). Một ứng dụng mới có thể được tạo từ software template, đăng ký trong service catalog, cấp database, thiết lập secret binding và triển khai qua self-service API. Để các dịch vụ giao tiếp an toàn, nền tảng còn phải quản lý **chứng chỉ số, khóa mật mã và danh tính kết nối** trong suốt vòng đời.
 
-## 1. Ba loại tài nguyên cần quản lý riêng
+Hãy xét một dịch vụ **orders-api** gọi một dịch vụ payments qua HTTPS và kết nối PostgreSQL. Nó có thể cần:
 
-Certificate, key và connection identity liên quan chặt chẽ nhưng không đồng nghĩa. Một certificate thường chứa public key và thông tin ràng buộc danh tính; private key là vật liệu bí mật dùng để chứng minh quyền sở hữu key; connection identity là danh tính mà một workload hoặc service dùng khi kết nối và được hệ thống đích authorize.
+- Một danh tính workload để chứng minh đây là orders-api staging.
+- Một certificate server TLS nếu dịch vụ nhận kết nối HTTPS.
+- Một certificate client mTLS nếu đối tác hoặc dịch vụ đích yêu cầu xác thực hai chiều.
+- Private key tương ứng, cần được bảo vệ và sử dụng đúng phạm vi.
+- CA/trust bundle để xác minh danh tính peer.
+- Database credential hoặc token riêng cho kết nối dữ liệu.
+- Quy trình gia hạn, xoay khóa, thu hồi và xác minh mọi replica đã chuyển phiên bản.
 
-| Loại tài nguyên | Vai trò | Ví dụ | Rủi ro chính |
-|---|---|---|---|
-| Certificate | Ràng buộc public key với một danh tính theo trust model | TLS server certificate cho `orders-api` | Hết hạn, sai SAN, chain không tin cậy, bị revoke |
-| Cryptographic key | Thực hiện ký, giải mã, mã hóa hoặc dẫn xuất key | TLS private key, signing key, data encryption key | Lộ key, dùng sai mục đích, mất key, thuật toán lỗi thời |
-| Connection identity | Xác định workload/service đang kết nối | SPIFFE ID, cloud workload identity, service account | Giả mạo, scope quá rộng, token sống quá lâu, quyền không được thu hồi |
+Những tài sản này có quan hệ nhưng không đồng nhất. **Certificate** là một chứng thư ràng buộc public key với một danh tính và được issuer ký. **Private key** là vật liệu mật dùng để chứng minh quyền sở hữu key hoặc thực hiện thao tác mật mã. **Workload identity** xác định một workload trong một trust domain. **Connection identity** là danh tính mà peer nhìn thấy trong một kết nối cụ thể, có thể được chứng minh bằng certificate, token hoặc cơ chế khác.
 
-### 1.1. Quan hệ giữa ba loại tài nguyên
+Một certificate được cấp thành công không bảo đảm ứng dụng đang dùng nó. Một private key được lưu trong HSM không tự bảo đảm quyền gọi ký đúng. Một workload có identity hợp lệ cũng không tự động được quyền gọi mọi dịch vụ. Quản lý vòng đời phải nối **issuance, distribution, trust, use, renewal, rotation, revocation và retirement** với owner, policy và bằng chứng ở runtime.
 
-Trong TLS, server có certificate chứa public key. Server chứng minh quyền sở hữu private key tương ứng trong handshake. Client xác minh certificate chain, validity, hostname/SAN và trust policy. Sau khi kênh được thiết lập, ứng dụng vẫn cần authorization để quyết định client được gọi API nào.
+### Mục tiêu học tập
 
-Với mTLS, cả client và server đều trình certificate để xác thực lẫn nhau. Tuy vậy, certificate identity không tự động quyết định mọi quyền nghiệp vụ; hệ thống vẫn cần ánh xạ identity sang principal và policy.
+Sau bài này, người học có thể:
 
-### 1.2. Không gộp lifecycle vào một trạng thái chung
+1. Phân biệt certificate, public/private key, CA, trust bundle, workload identity và connection identity.
+2. Thiết kế inventory và ownership cho chứng chỉ/khóa theo service, environment và mục đích.
+3. Mô tả PKI hierarchy, certificate profile, CSR, SAN, key usage và trust chain.
+4. Chọn cách tạo, lưu và sử dụng khóa phù hợp với workload, KMS/HSM và runtime.
+5. Tự động hóa issuance, renewal, rotation, revocation và kiểm tra kết nối.
+6. Giải thích TLS/mTLS handshake và các điều kiện xác minh peer.
+7. Xử lý certificate expiry, key compromise, CA rollover và outage.
+8. Đưa lifecycle vào service catalog, template, self-service API, observability và SLO của IDP.
 
-Certificate có thể được renewed trong khi private key được giữ nguyên hoặc được thay mới theo policy. Workload identity có thể tiếp tục hoạt động qua nhiều certificate version nếu mapping principal không đổi. Ngược lại, revoke một certificate không nhất thiết thu hồi mọi token hoặc session đã được cấp trước đó.
+## 2. Phân biệt tài sản mật mã và danh tính
 
-Mỗi loại tài nguyên cần trạng thái và sự kiện riêng, đồng thời có liên kết để điều phối thay đổi liên quan.
+### 2.1. Certificate không phải private key
 
-## 2. Lifecycle tổng thể và các trạng thái
+| Thành phần | Nội dung | Có được công khai? | Cách quản lý |
+| --- | --- | --- | --- |
+| **Public key** | Thành phần công khai của cặp khóa | Thường có thể phân phối | Gắn với certificate/identity và thuật toán |
+| **Private key** | Thành phần bí mật dùng ký hoặc giải mã tùy thuật toán | Không | Keystore, workload secret store, KMS/HSM; quyền sử dụng hẹp |
+| **X.509 certificate** | Public key, subject/SAN, issuer, validity, extensions và chữ ký CA | Có thể phân phối theo mục đích | Inventory, validation, renewal, revoke |
+| **CSR** | Yêu cầu chứng chỉ, public key và thông tin subject/SAN do requester đề xuất | Không phải secret theo mặc định | Kiểm ownership và profile trước khi ký |
+| **CA certificate** | Public certificate của CA, dùng xác minh chain | Thường phân phối cho trust store | Quản lý trust anchor và rollover |
+| **CA private signing key** | Khóa ký chứng chỉ | Tuyệt đối không xuất bừa bãi | HSM/CA boundary và dual control phù hợp |
+| **Trust bundle** | Tập CA certificates được client tin | Có thể phân phối, nhưng thay đổi có ảnh hưởng lớn | Versioning, review, rollout và rollback |
+| **Key handle/reference** | Định danh key trong KMS/HSM | Có thể lưu theo quyền | Không tự cấp quyền; authorization riêng cho crypto operation |
+| **Workload identity** | Danh tính workload được runtime xác thực | Metadata theo quyền | Identity provider/broker, trust domain, audience và TTL |
 
-Quản lý theo vòng đời nghĩa là biết tài nguyên được yêu cầu bởi ai, được tạo ở đâu, đang được workload nào dùng, khi nào cần thay mới và cách thu hồi an toàn.
+Certificate X.509 thường không chứa private key. Tuy vậy, file bundle như **PKCS#12/PFX** có thể chứa cả certificate và private key; một PEM file cũng có thể chứa private key. Phải phân loại theo nội dung thật, không theo tên file hoặc phần mở rộng.
 
-### 2.1. Lifecycle tham khảo
+### 2.2. Danh tính kết nối là kết quả của trust
 
-```mermaid
+Trong TLS, server thường chứng minh danh tính với client bằng certificate. Trong **mutual TLS (mTLS)**, client cũng trình certificate để server xác thực. Peer không nên tin chỉ vì certificate tồn tại hoặc được ký bởi một CA bất kỳ; nó cần kiểm:
+
+- Chain dẫn tới trust anchor được cấu hình.
+- Thời hạn certificate.
+- Tên server/hostname hoặc SAN phù hợp.
+- Key usage/extended key usage phù hợp vai trò.
+- Chính sách revocation hoặc trạng thái hiệu lực theo mô hình triển khai.
+- Danh tính/claims được phép gọi tài nguyên trong authorization layer.
+
+**TLS authentication không đồng nghĩa authorization ứng dụng.** Một client certificate có thể chứng minh client là payments-worker, nhưng policy vẫn phải quyết định workload đó được gọi endpoint hoặc thao tác nào.
+
+### 2.3. Workload identity khác service name trong catalog
+
+Service catalog có thể lưu service_id là orders-api, nhưng chuỗi này chỉ là metadata. Runtime identity phải được cấp hoặc xác minh bởi một nguồn tin cậy, chẳng hạn:
+
+- Cloud workload identity federation.
+- Kubernetes service account được liên kết với identity provider.
+- SPIFFE/SPIRE hoặc một workload identity broker.
+- Certificate-based workload identity theo trust domain nội bộ.
+
+Không tin header X-Service-Name do client tự gửi nếu không có bằng chứng xác thực. IDP có thể dùng service catalog để tra owner/policy, nhưng **principal phải được xác thực độc lập**.
+
+### 2.4. Một tài sản có nhiều identity context
+
+Một dịch vụ có thể có:
+
+- Identity của repository/pipeline.
+- Identity của workload khi chạy.
+- Identity của service ở tầng ứng dụng.
+- Identity TLS server khi nhận kết nối.
+- Identity TLS client khi gọi dịch vụ khác.
+- Identity của database user.
+
+Không nên gộp tất cả thành một certificate hoặc một service account có quyền rộng. Tách identity theo mục đích giúp giới hạn blast radius và thu hồi từng đường kết nối khi có sự cố.
+
+## 3. PKI và trust hierarchy
+
+**Public Key Infrastructure (PKI)** là tập hợp chính sách, tổ chức, quy trình và hệ thống mật mã để tạo, phát hành, phân phối, xác minh, gia hạn và thu hồi chứng chỉ. Một IDP có thể tích hợp PKI nội bộ, public CA hoặc certificate service của cloud, nhưng vẫn cần quy định rõ **ai được yêu cầu loại certificate nào và ai có quyền sử dụng key**.
+
+### 3.1. Root CA, intermediate CA và issuer
+
+Mô hình phân cấp phổ biến:
+
+~~~mermaid
 flowchart TD
-    A[Request and policy validation] --> B[Generate or allocate key/identity]
-    B --> C[Issue certificate or credential]
-    C --> D[Bind to service and workload]
-    D --> E[Distribute reference and trust configuration]
-    E --> F[Monitor usage, expiry and health]
-    F --> G{Lifecycle event?}
-    G -->|Renew/rotate| H[Create new version]
-    H --> I[Deploy and verify new version]
-    I --> J[Retire old version]
-    J --> F
-    G -->|Compromise/ownership change| K[Revoke identity/certificate/key access]
-    K --> L[Contain, replace and audit]
-    G -->|Service retirement| M[Revoke, archive metadata and destroy per policy]
-```
+    R[Offline Root CA / Trust Anchor] --> I1[Intermediate CA - Production]
+    R --> I2[Intermediate CA - Non-production]
+    I1 --> S1[Service TLS Issuer]
+    I1 --> C1[Workload mTLS Issuer]
+    I2 --> S2[Staging Issuer]
+    S1 --> A[orders-api production certificate]
+    C1 --> B[payments-worker production certificate]
+    S2 --> D[orders-api staging certificate]
+~~~
+
+Root CA thường được bảo vệ nghiêm ngặt, ít khi trực tiếp ký leaf certificate. Intermediate CA tách môi trường hoặc mục đích, giảm ảnh hưởng nếu một issuer bị compromise. Một hierarchy thực tế có thể phức tạp hơn và cần trust path phù hợp với client.
 
-### 2.2. Trạng thái certificate
+### 3.2. Trust anchor và certificate chain
 
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `requested` | Có yêu cầu cấp certificate |
-| `pending_validation` | Đang xác minh domain, identity hoặc approval |
-| `issued` | CA đã phát hành certificate |
-| `deployed` | Certificate đã được cài vào endpoint/workload |
-| `active` | Endpoint đang phục vụ certificate và validation đạt |
-| `renewal_due` | Đến ngưỡng cần gia hạn |
-| `renewing` | Đang phát hành và triển khai version mới |
-| `expired` | Hết thời hạn hiệu lực |
-| `revoked` | CA hoặc trust system đã đánh dấu không còn tin cậy |
-| `retired` | Không còn được sử dụng và đã được gỡ khỏi consumer |
+Một certificate leaf thường được xác minh qua intermediate certificate tới trust anchor đã cài trong client. Việc phân phối chain phải đúng thứ tự và đúng CA; một chain hợp lệ về chữ ký vẫn có thể bị từ chối nếu:
 
-`issued` không đồng nghĩa `active`: certificate có thể đã được CA phát hành nhưng chưa được deploy, hoặc endpoint vẫn phục vụ certificate cũ.
+- Trust anchor không nằm trong trust store.
+- Issuer/intermediate bị thiếu hoặc không đúng.
+- Certificate hết hạn hoặc chưa đến thời điểm hiệu lực.
+- SAN không khớp hostname hoặc service identity.
+- Key usage/EKU không phù hợp client/server.
+- Algorithm/key size không được policy chấp nhận.
+- Revocation status bị đánh giá không đạt theo policy.
 
-### 2.3. Trạng thái key
+### 3.3. Tách trust domain và môi trường
 
-Key lifecycle có thể gồm `planned`, `generated`, `active`, `rotation_pending`, `retiring`, `revoked`, `destroyed` và `compromised`. Một key có thể vẫn được giữ để decrypt dữ liệu cũ sau khi không còn được dùng để encrypt dữ liệu mới. Do đó, trạng thái key cần thể hiện mục đích và operation được phép, không chỉ một cờ enabled/disabled.
+Không nên để certificate staging được chấp nhận như production identity nếu hai môi trường cần ranh giới độc lập. Có thể tách:
 
-### 2.4. Trạng thái connection identity
+- Trust domain/issuer cho development và staging.
+- Issuer/profile production với điều kiện review cao hơn.
+- Certificate purpose: server TLS, client mTLS, signing, device identity.
+- Namespace/cluster/account hoặc tenant.
+- Allowed SAN patterns và thời hạn.
 
-Identity có thể là `provisioning`, `active`, `suspended`, `rotation_pending`, `revoked` hoặc `retired`. Token/session được phát hành từ identity có vòng đời riêng. Khi identity bị thu hồi, cần xác định token, certificate, session hoặc connection đã cấp trước đó sẽ mất hiệu lực khi nào.
+Một CA dùng chung có thể vẫn phục vụ nhiều môi trường nếu policy, name constraints, issuer profile và authorization được thiết kế chặt. Nhưng chỉ đổi tên alias staging/prod trong catalog không tạo ra ranh giới cryptographic.
 
-## 3. Thiết kế certificate lifecycle
+### 3.4. Trust bundle là tài sản cần lifecycle riêng
 
-Certificate lifecycle bắt đầu từ nhu cầu xác thực và trust boundary, không chỉ từ thao tác tạo CSR. Trước khi cấp, cần xác định subject, SAN, key usage, extended key usage, CA, validity, owner và endpoint sẽ sử dụng certificate.
+Client cần trust bundle để xác minh peer. Khi thêm hoặc loại CA, có thể ảnh hưởng nhiều dịch vụ cùng lúc. Vì vậy trust bundle cần:
 
-### 3.1. Xác định loại certificate
+- Owner và nguồn phát hành rõ.
+- Version, checksum/fingerprint và lịch sử thay đổi.
+- Kiểm chứng chain tương thích trước rollout.
+- Phân phối tới client/cluster/agent theo cohort.
+- Theo dõi client nào đã nhận version mới.
+- Kế hoạch overlap và rollback khi CA rollover.
 
-| Loại | Mục đích | Nội dung cần kiểm tra |
-|---|---|---|
-| TLS server | Client xác minh server | DNS SAN/IP SAN, EKU serverAuth, chain và validity |
-| TLS client | Server xác minh client | Subject/SAN hoặc identity URI, EKU clientAuth, mapping principal |
-| mTLS workload | Xác thực service-to-service hai chiều | Trust domain, workload identity, audience/policy và rotation |
-| Code signing | Xác minh nguồn gốc phần mềm | Key usage, signing policy, timestamp và trust store |
-| Document signing | Chứng minh nguồn ký tài liệu | Identity, key protection, validity và verification policy |
-| Internal CA/intermediate | Cấp certificate cho hệ thống nội bộ | CA key protection, path length, constraints và trust distribution |
+Không thay trust anchor toàn bộ tổ chức bằng một thay đổi manifest không có đánh giá blast radius. Thay trust bundle có thể gây outage hoặc mở rộng trust nếu CA ngoài dự kiến được thêm vào.
 
-Không dùng một certificate/key cho nhiều mục đích nếu policy và cryptographic design không cho phép. Tách key usage giúp giảm hậu quả khi một credential bị lộ và làm rõ quy trình thu hồi.
+## 4. Certificate profile: xác định certificate được phép đại diện cho điều gì
 
-### 3.2. CSR và xác minh danh tính
+**Certificate profile** là tập quy tắc cho loại chứng chỉ: subject/SAN, key algorithm, key usage, extended key usage, TTL, issuer, name constraints và điều kiện phê duyệt.
 
-Certificate Signing Request (CSR) chứa public key cùng thông tin đề nghị CA cấp certificate. CSR không chứa private key. Private key nên được tạo tại nơi sử dụng hoặc trong HSM/KMS khi cần bảo vệ chặt; chỉ public key được gửi đến CA.
+### 4.1. Những trường quan trọng
 
-Trước khi ký, CA hoặc issuance service cần xác minh requester có quyền yêu cầu danh tính đó. Ví dụ, team chỉ được xin certificate cho domain/service thuộc quyền sở hữu, environment được phép và loại EKU được policy chấp nhận.
+| Trường/extension | Ý nghĩa | Cần kiểm |
+| --- | --- | --- |
+| Subject | Danh tính được ghi trong certificate | Không dùng làm căn cứ duy nhất nếu SAN là chuẩn xác minh |
+| Subject Alternative Name (SAN) | DNS/IP/URI/other names được chứng thực | Requester có quyền sở hữu/được đại diện cho SAN |
+| Issuer | CA phát hành | Nằm trong trust path được phép |
+| Not Before/Not After | Khoảng thời gian hiệu lực | TTL phù hợp profile và renewal window |
+| Key Usage | Hoạt động mật mã được phép | Digital signature, key encipherment, key agreement... theo thuật toán/mục đích |
+| Extended Key Usage (EKU) | Mục đích TLS client/server hoặc usage khác | Không cấp usage rộng hơn nhu cầu |
+| Basic Constraints | CA hay end-entity | Leaf certificate không được có quyền CA |
+| Signature algorithm | Thuật toán CA dùng ký | Phù hợp crypto policy |
+| Public key algorithm/size | Thuật toán và kích thước public key | Phù hợp yêu cầu hiện hành |
 
-### 3.3. SAN và hostname verification
+### 4.2. SAN là điểm kiểm soát danh tính quan trọng
 
-Client TLS hiện đại cần xác minh tên host với Subject Alternative Name (SAN). Không nên dựa vào Common Name như cơ chế duy nhất. Certificate server phải có DNS SAN hoặc IP SAN phù hợp với endpoint mà client kết nối.
+Với TLS server, client thường xác minh hostname theo SAN DNS/IP. Với workload mTLS, SAN URI có thể biểu diễn identity trong một trust domain, tùy hệ thống. Người yêu cầu certificate không được tự chọn SAN bất kỳ rồi nhận certificate từ issuer có quyền rộng.
 
-Certificate hợp lệ về chữ ký và thời hạn nhưng thiếu SAN đúng vẫn có thể bị client từ chối. Catalog nên lưu endpoint và certificate reference để kiểm tra tính nhất quán giữa tên dịch vụ, SAN và cấu hình kết nối.
+Ví dụ profile minh họa:
 
-### 3.4. Trust chain
+~~~yaml
+profile: internal-service-mtls
+issuer: workload-intermediate-production
+subject_alt_names:
+  uri_prefix: spiffe://corp.example/ns/
+  allowed_namespace: orders
+key:
+  algorithm: ECDSA
+  curve: P-256
+usage:
+  extended_key_usage:
+    - clientAuth
+validity:
+  maximum_ttl: 24h
+approval:
+  mode: owner_and_policy
+~~~
 
-Client xác minh certificate chain từ leaf certificate qua intermediate CA đến trust anchor. Cần phân phối trust bundle đúng cách, quản lý thay đổi CA/intermediate và kiểm tra chain trên client thực tế.
+Đây là ví dụ chính sách, không phải cấu hình CA cụ thể. Giá trị trust domain, key algorithm, TTL và SAN phải theo crypto policy của tổ chức.
 
-Không nên tắt certificate validation hoặc dùng `insecureSkipVerify` để xử lý lỗi chain. Cần xác định CA thiếu, intermediate sai, hostname không khớp hay certificate đã hết hạn rồi sửa trust configuration.
+### 4.3. Không cấp certificate với quyền sử dụng quá rộng
 
-### 3.5. Validity và issuance policy
+Một certificate có cả clientAuth và serverAuth, wildcard SAN hoặc thời hạn quá dài có thể tăng blast radius. Nếu service chỉ cần client mTLS, profile nên giới hạn usage đó. Nếu một workload có nhiều endpoint, cân nhắc certificate riêng theo identity/purpose thay vì wildcard quá rộng.
 
-Thời hạn certificate phụ thuộc loại certificate, CA policy và khả năng tự động renewal. Certificate có validity ngắn giúp giảm cửa sổ sử dụng nếu bị lộ nhưng yêu cầu automation và monitoring đáng tin cậy. Certificate dài hạn dễ vận hành hơn trong hệ thống cũ nhưng tăng thời gian rủi ro.
+### 4.4. CSR là yêu cầu, không phải sự thật đã được xác minh
 
-Catalog nên hiển thị `notBefore`, `notAfter`, issuer, serial/fingerprint, owner và trạng thái renewal. Không nên tự đặt validity dài hoặc ngắn chỉ vì tiện lợi; dùng policy đã được tổ chức phê duyệt.
+Certificate Signing Request (CSR) mang public key và thông tin subject/SAN do requester đề xuất. Issuer cần kiểm:
 
-## 4. Bảo vệ và quản lý cryptographic key
+- Principal gửi CSR là ai.
+- Service/owner nào được phép yêu cầu.
+- SAN có nằm trong phạm vi sở hữu hay không.
+- Profile và environment có cho phép không.
+- Public key và thuật toán có đáp ứng policy không.
+- Approval có ràng buộc target và thời hạn không.
 
-Key là tài sản có giá trị cao. Vòng đời key cần bao gồm tạo, lưu, phân quyền, sử dụng, rotate, backup/recovery nếu được phép, revoke và destroy.
+Không ký nguyên CSR chỉ vì chữ ký CSR hợp lệ. Chữ ký chứng minh requester có private key tương ứng với public key trong CSR, **không chứng minh requester sở hữu hostname hoặc service identity được yêu cầu**.
 
-### 4.1. Tạo key ở đúng ranh giới
+## 5. Tạo và bảo vệ khóa riêng
 
-Private key nên được tạo bằng cryptographic random generator đáng tin cậy và ở nơi có thể kiểm soát quyền truy cập. Với key quan trọng, ưu tiên HSM/KMS hoặc thiết bị bảo mật phù hợp để key không phải xuất ra dưới dạng plaintext.
+Private key là tài sản cần được bảo vệ ở mức cao hơn certificate công khai. Cách tạo và nơi giữ key quyết định liệu hệ thống có thể bảo đảm key không bị sao chép, dùng sai hoặc tồn tại lâu hơn workload hay không.
 
-Không tạo key bằng timestamp, random generator không an toàn hoặc giá trị do người dùng tự chọn. Không commit private key vào source, lưu trong catalog hoặc bake vào container image.
+### 5.1. Tạo khóa ở nơi phù hợp
 
-### 4.2. Key purpose và usage
+Các lựa chọn thường gặp:
 
-Mỗi key cần có metadata:
+| Cách tạo | Khi phù hợp | Rủi ro/điều cần kiểm |
+| --- | --- | --- |
+| **Trong workload hoặc host** | Workload cần giữ private key cục bộ và môi trường có bảo vệ phù hợp | Memory, filesystem, backup, image, crash dump và quyền operator |
+| **Trong agent/sidecar** | Agent được tin cậy tạo key/CSR và chuyển key vào keystore/runtime | Agent identity, socket permissions, volume, lifecycle và compromise boundary |
+| **KMS/HSM tạo key** | Key cần không export hoặc dùng cho signing/crypto operations | API authorization, key policy, region/availability và audit |
+| **External CA/managed PKI** | Tổ chức dùng issuer dịch vụ và cần tự động hóa issuance | Trust, requester auth, API credentials, CA policy và service dependency |
 
-- Key ID và version.
-- Algorithm và key size/curve theo policy.
-- Purpose: sign, encrypt, decrypt, wrap, unwrap hoặc TLS.
-- Owner/service/environment.
-- Storage boundary: HSM, KMS, secret manager hoặc workload.
-- Allowed operations và principal được phép gọi.
-- Creation time, activation time, rotation schedule và retirement state.
+Không có một phương án tối ưu cho mọi key. Một certificate server TLS có thể cần private key được nạp vào proxy; một signing key có thể phù hợp hơn khi giữ trong HSM và chỉ expose thao tác ký. Phải xét **thuật toán, latency, availability, exportability, runtime support và threat model**.
 
-Không tái sử dụng cùng key cho encryption, signing và TLS chỉ để giảm số lượng key. Key purpose cần được ràng buộc trong policy và API.
+### 5.2. Nguyên tắc key generation
 
-### 4.3. HSM, KMS và software key store
+- Dùng cryptographically secure random number generator của nền tảng đáng tin cậy.
+- Chọn algorithm/key size/curve theo crypto policy và khả năng tương thích.
+- Không tạo private key từ password hoặc chuỗi dễ đoán.
+- Không dùng chung một private key cho nhiều workload không cùng trust boundary.
+- Tránh sinh key trong build stage rồi đóng gói vào image.
+- Giới hạn quyền đọc file/keystore và quyền gọi key operation.
+- Có quy trình backup/recovery nếu loại key và policy cho phép; không tự sao chép mọi key vào backup.
+- Lưu metadata về key owner, purpose, algorithm, creation time và rotation state.
 
-| Nơi quản lý | Đặc điểm | Phù hợp khi |
-|---|---|---|
-| HSM | Key được bảo vệ trong phần cứng; operation có thể diễn ra bên trong thiết bị | Signing key, CA key hoặc key có yêu cầu bảo vệ cao |
-| KMS | Quản lý key và cryptographic operations qua service API | Envelope encryption, key wrapping và tích hợp cloud workload |
-| Secrets manager | Lưu secret/key material với policy, version và audit | Credential ứng dụng hoặc key cần phân phối đến workload |
-| Software keystore | Key lưu trong file/store được bảo vệ bởi OS hoặc runtime | Workload có yêu cầu thấp hơn hoặc môi trường local/dev |
+### 5.3. Private key có thể không export được
 
-Lựa chọn cần xét threat model, performance, availability, backup/recovery, portability và chi phí. HSM/KMS không tự động làm mọi ứng dụng an toàn; quyền gọi `decrypt` hoặc `sign` vẫn cần scope và audit.
+KMS/HSM có thể giữ private key và chỉ cho phép workload gọi một operation như sign, decrypt hoặc key agreement. Cách này giảm nguy cơ lộ raw key, nhưng **không loại bỏ quyền sử dụng key**.
 
-### 4.4. Envelope encryption
+Nếu một principal có thể ký bất kỳ payload nào bằng signing key production, nó có thể tạo token/artifact/chữ ký giả hợp lệ mà không cần đọc private key. Vì vậy phải giới hạn:
 
-Với dữ liệu lớn, ứng dụng thường dùng data encryption key (DEK) để mã hóa dữ liệu; key encryption key (KEK) trong KMS dùng để wrap/unwrap DEK. Cách này giảm số lượng thao tác KMS trên từng byte dữ liệu và cho phép rotate KEK bằng cách rewrap DEK trong một số thiết kế.
+- Principal nào được gọi operation.
+- Operation type, key ID và algorithm.
+- Payload/digest hoặc context nếu dịch vụ hỗ trợ ràng buộc.
+- Environment và artifact/release scope.
+- Quota/rate limit, approval và audit.
 
-Phải phân biệt rotate KEK với rotate DEK. Nếu chỉ rewrap DEK, ciphertext dữ liệu có thể không cần mã hóa lại. Nếu rotate DEK, dữ liệu cần được re-encrypt hoặc có cơ chế migration phù hợp. Catalog chỉ nên lưu key reference, algorithm metadata và trạng thái; không lưu plaintext DEK/KEK.
+### 5.4. Không đưa private key vào nơi chỉ cần metadata
 
-### 4.5. Backup, recovery và destruction
+Không lưu key material trong:
 
-Không phải key nào cũng được phép export hoặc backup. Với key không thể tái tạo, cần recovery plan phù hợp, dual control và kiểm thử. Với key có thể tái tạo, cần biết dữ liệu hoặc chữ ký cũ sẽ bị ảnh hưởng thế nào khi key bị mất.
+- Service catalog và template parameters.
+- Git repository, pull request, Helm values và deployment manifests.
+- Dockerfile, image layer, build cache và artifact.
+- CI job outputs, environment dump và workflow history.
+- Logs, traces, metrics, support ticket hoặc notification.
 
-Destroy key là hành động có thể làm dữ liệu không thể giải mã hoặc chữ ký không thể xác minh theo một số mô hình. Cần kiểm tra retention, legal hold, backup và dependency trước khi destroy. Thu hồi quyền sử dụng key có thể cần thực hiện trước khi xóa vật liệu key.
+Nếu một ứng dụng cần private key lúc runtime, dùng keystore hoặc secret delivery có kiểm soát. Nếu chỉ cần ký, cân nhắc crypto operation qua KMS/HSM thay vì export key.
 
-## 5. Quản lý connection identity cho workload
+## 6. Lưu trữ và sử dụng khóa: KMS, HSM, keystore và runtime
 
-Connection identity xác định workload hoặc service khi truy cập tài nguyên. Nó có thể được biểu diễn bằng certificate subject/SAN, SPIFFE ID, cloud workload principal, Kubernetes service account hoặc token federation.
+### 6.1. Chọn nơi giữ key theo nhu cầu
 
-### 5.1. Identity phải gắn với workload, không chỉ host
+| Nơi giữ | Cách dùng | Kiểm soát cần có |
+| --- | --- | --- |
+| OS keystore/TPM | Khóa gắn với host hoặc thiết bị | Host admin, hardware trust, backup/recovery |
+| Container/Pod volume | Key file được mount vào runtime | Volume permissions, node isolation, rotation và cleanup |
+| Secret manager | Quản lý private key như secret có lifecycle | Workload identity, read scope, TTL, audit |
+| Cloud KMS | Key handle và crypto APIs | IAM key policy, service identity, region/availability |
+| HSM | Key được bảo vệ trong phần cứng | Operator roles, quorum/dual control, backup ceremony |
+| Service mesh identity agent | Cấp certificate ngắn hạn cho workload | Agent trust, workload attestation, socket/file access |
 
-Một VM hoặc node có thể chạy nhiều workload. Nếu mọi workload dùng cùng identity của host, việc xâm nhập một ứng dụng có thể cho phép truy cập tài nguyên của ứng dụng khác. Nên cấp identity theo service, workload, environment và purpose.
+Không chọn HSM chỉ vì nghe có vẻ an toàn hơn. Nếu ứng dụng cần handshake TLS ở tốc độ cao, cần hiểu cách HSM/engine tích hợp, latency và HA. Nếu chọn file key, phải kiểm soát node/Pod và khả năng copy.
 
-Ví dụ identity logic:
+### 6.2. Tách quyền quản lý key khỏi quyền sử dụng key
 
-```text
-spiffe://prod.example.internal/ns/orders/sa/orders-api
-```
+Một số action nên được phân biệt:
 
-Đây là ví dụ URI identity theo mô hình SPIFFE; trust domain và path thực tế cần được tổ chức định nghĩa. Identity không phải password và không nên được dùng như một chuỗi bí mật; nó là principal được xác minh qua trust mechanism.
+- key:create/generate.
+- key:read/export nếu được phép.
+- key:use/sign/decrypt.
+- key:rotate/version.
+- key:disable/revoke/delete.
+- policy:edit và key:admin.
 
-### 5.2. Authentication và authorization
+Người vận hành một service có thể được quyền yêu cầu certificate hoặc xem trạng thái, nhưng không nhất thiết được export private key. Workload có thể được quyền dùng một key để ký một loại payload, nhưng không được đổi key policy hoặc tạo key mới.
 
-- Authentication trả lời: peer là ai?
-- Authorization trả lời: peer được phép làm gì trên resource nào?
+### 6.3. KMS/HSM có dependency vận hành
 
-mTLS có thể xác thực workload identity, nhưng service đích vẫn phải map identity sang role/policy và kiểm tra quyền theo API, tenant, data scope hoặc operation. Không cấp quyền admin chỉ vì handshake thành công.
+Nếu workload cần KMS mỗi request, outage hoặc rate limit có thể ảnh hưởng trực tiếp đến ứng dụng. Cần thiết kế:
 
-### 5.3. Short-lived credential và token audience
+- Multi-zone/region strategy phù hợp với key semantics và quy định dữ liệu.
+- Quota/rate limit và latency budget.
+- Retry/backoff và circuit breaker.
+- Cache public certificate/chain khi hợp lệ; không cache private key tùy tiện.
+- Quy trình khi key disabled/revoked.
+- Backup/recovery và kiểm thử restore/availability theo loại key.
 
-Credential ngắn hạn giảm cửa sổ rủi ro. Token cần có issuer, audience, subject, expiry và scope phù hợp. Token phát cho secret manager không nên được chấp nhận như token truy cập mọi API nội bộ.
+Không tự tạo fallback bằng cách xuất private key sang file plaintext chỉ vì KMS không sẵn sàng. Cần có kiến trúc HA/DR và decision record trước.
 
-Workload cần xử lý refresh trước khi token hết hạn, clock skew và lỗi identity provider. Nếu token hết hạn, ứng dụng nên lấy credential mới qua cơ chế hợp lệ thay vì fallback sang static key dài hạn.
+### 6.4. File permission và runtime hardening
 
-### 5.4. Identity federation
+Nếu private key cần tồn tại ở file:
 
-Federation cho phép workload dùng identity từ môi trường chạy để nhận credential ở hệ thống khác mà không cần lưu secret bootstrap lâu dài. Ví dụ, cloud workload identity có thể được federation với secrets manager hoặc service account khác dựa trên issuer, subject và audience.
+- Chỉ process/UID cần dùng mới đọc được.
+- Directory/volume không được mount rộng cho container không liên quan.
+- Không lưu vào writable layer của container nếu không cần.
+- Hạn chế exec/debug/node access.
+- Tránh dump environment, filesystem và memory trong hỗ trợ thường ngày.
+- Có cơ chế reload/reopen key khi rotation.
+- Xử lý file cũ, volume snapshot và node cache theo policy.
 
-Trust policy phải giới hạn đúng cluster, namespace, service account, repository hoặc environment. Không chấp nhận mọi token từ cùng issuer mà không kiểm tra subject và audience.
+Permission kiểu 0600 chỉ là một phần; cần xem ai kiểm soát owner, node, container runtime, CSI driver và backup.
 
-### 5.5. Identity lifecycle
+## 7. Cấp phát certificate tự động
 
-Khi service được tạo, IDP tạo identity và policy cần thiết. Khi workload đổi environment, owner hoặc runtime, policy cần được cập nhật. Khi service decommission, identity bị disable/revoke, token issuance bị chặn và các quyền downstream được thu hồi.
+Một IDP có thể cung cấp hành trình certificate qua portal, CLI hoặc template. Developer khai báo **mục đích và danh tính cần chứng thực**; hệ thống kiểm ownership/policy, tạo key/CSR theo profile và yêu cầu issuer cấp certificate.
 
-Identity cần owner và resource reference trong catalog để phát hiện principal không còn workload sử dụng hoặc quyền tồn tại sau khi service bị retire.
+### 7.1. Hành trình issuance chuẩn
 
-## 6. Thiết kế mTLS và trust giữa các dịch vụ
-
-Mutual TLS (mTLS) cung cấp xác thực hai chiều và mã hóa kênh giữa client/server. Nó thường được dùng trong service-to-service communication, service mesh hoặc API nội bộ yêu cầu xác minh workload.
-
-### 6.1. Luồng kết nối mTLS
-
-```mermaid
+~~~mermaid
 sequenceDiagram
-    participant C as orders-api client
-    participant S as inventory-api server
-    participant CA as Trust/Certificate system
-    C->>CA: Obtain workload certificate
-    CA-->>C: Client certificate and chain
-    S->>CA: Obtain server certificate
-    CA-->>S: Server certificate and chain
-    C->>S: TLS ClientHello
-    S-->>C: Server certificate and proof of key possession
-    C->>C: Validate server chain and SAN
-    C->>S: Client certificate and proof of key possession
-    S->>S: Validate client chain and map identity
-    S-->>C: TLS established
-    C->>S: Authenticated application request
-    S->>S: Authorize operation and resource scope
-```
-
-### 6.2. Trust domain và CA hierarchy
-
-Tổ chức cần định nghĩa trust domain, root/intermediate CA, issuance boundary và cách phân phối trust bundle. Một trust domain có thể đại diện cho môi trường hoặc miền quản trị. Không nên gộp development và production vào cùng trust boundary nếu policy yêu cầu cách ly.
-
-Root CA private key thường cần được bảo vệ nghiêm ngặt và ít được sử dụng; intermediate CA có thể thực hiện issuance thường ngày theo policy. CA hierarchy cần quy trình rotation, compromise response và trust bundle update.
-
-### 6.3. Map certificate identity sang principal
-
-Service đích cần xác định claim nào là identity ổn định: URI SAN, SPIFFE ID hoặc một extension được kiểm soát. Tránh map quyền chỉ dựa trên Common Name hoặc chuỗi có thể bị trùng. Mapping phải được quản lý cùng authorization policy.
-
-### 6.4. mTLS không thay thế authorization nghiệp vụ
-
-mTLS chứng minh peer thuộc một trust domain và có key tương ứng. Nó không tự quyết định peer được đọc customer nào, gọi API admin nào hoặc truy cập database schema nào. Ứng dụng vẫn cần authorization theo principal và resource.
-
-### 6.5. Connection pooling và certificate rotation
-
-Certificate mới có thể được cấp nhưng connection pool vẫn giữ TLS session hoặc kết nối lâu dài đã thiết lập bằng certificate cũ. Rotation cần xác định:
-
-- Client và server reload certificate theo cơ chế nào.
-- Kết nối mới dùng certificate version nào.
-- Session resumption/ticket có ảnh hưởng đến thời gian chuyển đổi không.
-- Connection pool được drain hoặc tái tạo khi nào.
-- Certificate cũ được revoke sau khi consumer đã chuyển hay ngay lập tức theo incident policy.
+    participant Dev as Developer / Service Owner
+    participant IDP as IDP Self-service API
+    participant IAM as Identity and Policy
+    participant Agent as Workload Key Agent
+    participant CA as PKI Issuer
+    participant Runtime as Workload Runtime
+    Dev->>IDP: Request certificate profile and identity
+    IDP->>IAM: Verify requester, owner, environment, SAN scope
+    IAM-->>IDP: Allow or require approval
+    IDP->>Agent: Request key/CSR for verified workload
+    Agent->>CA: Submit CSR and authenticated request
+    CA->>CA: Validate profile, SAN, key and issuer policy
+    CA-->>Agent: Certificate chain and metadata
+    Agent->>Runtime: Install certificate/key through protected path
+    Runtime-->>IDP: Report status and handshake verification
+    IDP-->>Dev: Status, expiry and next action
+~~~
+
+Sơ đồ là mô hình tham khảo. Với key không export, key có thể được tạo trong HSM và issuer chỉ nhận public key/CSR. Với agent-based issuance, private key được giữ tại agent/keystore và không đi qua control plane.
+
+### 7.2. Input của self-service API
+
+Một request có thể gồm:
 
-Không coi việc file certificate đã được cập nhật là bằng chứng mọi kết nối đang dùng certificate mới.
+- Service ID và environment.
+- Certificate profile, purpose và consumer workload identity.
+- SAN/hostname/URI trong phạm vi được phép.
+- TTL hoặc renewal policy trong giới hạn profile.
+- Owner và change/request reference khi cần.
 
-## 7. Tích hợp lifecycle vào service catalog và IDP
+Không nên cho caller tự chọn issuer tùy ý, CA root, key usage, wildcard SAN hoặc TTL vượt profile. Các trường đặc quyền phải do policy quyết định.
 
-Catalog cần giúp người dùng hiểu danh tính và certificate nào gắn với service, trạng thái hiện tại ra sao và ai chịu trách nhiệm. Nó chỉ giữ metadata/reference; private key và secret value được quản lý trong hệ thống chuyên dụng.
+### 7.3. Kiểm ownership của SAN
 
-### 7.1. Metadata nên lưu
+Issuer hoặc IDP phải xác minh requester có quyền đại diện cho:
 
-- Certificate ID, serial number và fingerprint.
-- Subject, SAN, issuer, EKU và key usage.
-- `notBefore`, `notAfter` và trạng thái renewal.
-- Key ID/reference, algorithm và key purpose.
-- Connection identity/principal và trust domain.
-- Service ID, environment, owner team và endpoint.
-- Workload consumer, namespace hoặc runtime reference.
-- CA/secret manager/KMS reference.
-- Rotation policy, runbook và audit link.
+- DNS name/domain.
+- IP address nếu profile cho phép.
+- URI identity trong trust domain.
+- Service account/namespace/cluster mapping.
+- Mục đích clientAuth/serverAuth.
 
-### 7.2. Dữ liệu không nên lưu trong catalog
+Một CSR hợp lệ về mật mã không thay thế ownership check. Nếu certificate chứa SAN không đúng, nó có thể làm giả danh một service khác dù key được bảo vệ tốt.
 
-- Private key plaintext hoặc passphrase.
-- Token có thể dùng trực tiếp để truy cập service.
-- Secret bootstrap dài hạn.
-- HSM/KMS credential.
-- Nội dung secret version.
+### 7.4. ACME và các giao thức tự động hóa
 
-Public certificate có thể được lưu hoặc hiển thị nếu cần, nhưng cần xem xét classification và mục đích. Private key luôn cần nằm trong boundary được bảo vệ.
+**ACME (Automatic Certificate Management Environment)** là giao thức tự động hóa issuance/renewal phổ biến cho certificate, đặc biệt trong các use case domain validation. Nó có thể giảm thao tác thủ công nhưng vẫn cần:
 
-### 7.3. Ví dụ catalog record
+- Account identity và quyền tạo order.
+- Challenge method được kiểm soát.
+- Domain/hostname ownership validation.
+- Rate limits và renewal scheduling.
+- Account key protection.
+- Kiểm tra certificate được cấp đúng profile/issuer.
 
-```yaml
-apiVersion: platform.example.io/v1
-kind: ConnectionIdentity
-metadata:
-  serviceId: orders-api
-  environment: production
-  ownerTeam: team-order-platform
-spec:
-  principal:
-    type: spiffe
-    id: spiffe://prod.example.internal/ns/orders/sa/orders-api
-    trustDomain: prod.example.internal
-  certificate:
-    certificateRef: certref://orders-api/production/workload-mtls
-    issuer: internal-workload-ca
-    sanType: uri
-    renewalPolicy: automatic
-    notAfter: "2027-01-15T00:00:00Z"
-  key:
-    keyRef: keyref://orders-api/production/workload-mtls
-    algorithm: ECDSA-P256
-    storage: hsm-backed
-    exportable: false
-  authorization:
-    policyRef: policyref://inventory-api/allow-orders-read
-```
+ACME không tự giải quyết mọi workload mTLS nội bộ. Với workload identity, có thể dùng SPIFFE/SPIRE hoặc certificate service tích hợp identity attestation; lựa chọn phụ thuộc trust model.
 
-Ví dụ chỉ lưu reference và metadata. Giá trị key, token và credential không xuất hiện trong catalog record.
+### 7.5. SPIFFE/SPIRE và workload identity
 
-### 7.4. Service catalog liên kết tới lifecycle operation
+SPIFFE mô tả cách biểu diễn workload identity trong trust domain; SVID có thể được dùng để chứng minh danh tính, bao gồm X.509-SVID cho mTLS. SPIRE là một triển khai cung cấp attestation và cấp SVID cho workload.
 
-Từ service detail, người có quyền có thể xem certificate expiry, rotation status, identity policy, consumer và lịch sử cấp phát. Hành động renew/revoke phải gọi workflow chuyên dụng có authorization và audit, không sửa trực tiếp metadata để giả lập trạng thái.
+Mô hình này có thể giúp workload nhận certificate ngắn hạn mà không cần developer lưu private key hoặc bootstrap token dài hạn. Tuy nhiên, phải bảo vệ:
+
+- SPIRE server/agent và node attestation.
+- Registration entries và selectors.
+- Trust domain, audience và identity path.
+- Socket/endpoint mà workload dùng để lấy SVID.
+- Quyền sửa registration và impersonation.
+- Renewal, rotation và trust bundle distribution.
+
+Đừng coi URI identity trong certificate là authorization hoàn chỉnh. Service đích vẫn cần policy cho biết identity nào được gọi API nào.
+
+## 8. TLS và mTLS: xác minh kết nối thực tế
+
+### 8.1. TLS server authentication
+
+Trong kết nối HTTPS thông thường:
+
+1. Client bắt đầu TLS handshake và thương lượng phiên bản/cipher phù hợp.
+2. Server gửi certificate và chain cần thiết.
+3. Client xác minh chain, validity, hostname/SAN, usage và trust policy.
+4. Server chứng minh quyền sở hữu private key tương ứng trong handshake.
+5. Hai bên thiết lập session keys theo giao thức.
+6. Ứng dụng tiếp tục authorization ở tầng HTTP/API.
+
+TLS 1.3 có chi tiết handshake khác TLS 1.2; không cần coi mọi bước trên là packet sequence cố định. Điều quan trọng là client phải **xác minh certificate và danh tính server**. Tắt hostname verification hoặc trust mọi certificate tự ký sẽ làm mất mục tiêu xác thực peer.
+
+### 8.2. Mutual TLS
+
+Trong mTLS, server có thể yêu cầu client certificate. Server xác minh chain và identity của client theo trust domain, sau đó policy ứng dụng quyết định quyền. mTLS hữu ích cho service-to-service, nhưng certificate không nên được dùng như một quyền truy cập không giới hạn.
+
+~~~mermaid
+sequenceDiagram
+    participant Client as orders-api
+    participant Server as payments-api
+    Client->>Server: ClientHello
+    Server-->>Client: Server certificate and proof
+    Client->>Client: Validate chain, SAN, expiry and trust
+    Server-->>Client: Request client certificate
+    Client->>Server: Client certificate and proof
+    Server->>Server: Validate client identity and policy
+    Server-->>Client: Handshake success or reject
+    Client->>Server: Application request
+    Server->>Server: Authorize service action
+    Server-->>Client: Application response
+~~~
 
-## 8. Tự động hóa issuance, renewal và distribution
+### 8.3. Các kiểm tra không nên bỏ qua
 
-IDP có thể cung cấp self-service request để cấp certificate hoặc connection identity theo profile đã được phê duyệt.
+- Trust chain đầy đủ và đúng trust anchor.
+- SAN đúng hostname hoặc workload identity.
+- Validity period và clock synchronization.
+- Key usage/EKU phù hợp.
+- Protocol/cipher/algorithm policy.
+- Revocation semantics phù hợp với hệ thống.
+- Client/server không bỏ qua lỗi validation.
+- Authorization ở tầng ứng dụng sau handshake.
+
+### 8.4. Kiểm tra bằng công cụ
 
-### 8.1. Issuance workflow
+Trong môi trường được phép, có thể dùng công cụ TLS client/server để kiểm handshake, certificate chain, hostname và protocol. Ví dụ lệnh OpenSSL có thể xem certificate từ endpoint:
 
-1. Developer hoặc provisioning workflow chọn service, environment và identity purpose.
-2. IDP xác thực owner, domain/resource ownership và policy.
-3. Key được tạo ở workload, agent hoặc HSM/KMS theo policy.
-4. CSR hoặc identity request được gửi đến issuance service.
-5. CA xác minh requester và phát certificate.
-6. Certificate reference, key reference và trust bundle được cấu hình cho workload.
-7. Runtime tải/reload certificate theo cơ chế hỗ trợ.
-8. Health check xác minh handshake và authorization.
-9. Catalog cập nhật metadata và trạng thái `active`.
+~~~bash
+openssl s_client -connect api.internal.example:443 -servername api.internal.example -showcerts
+~~~
 
-### 8.2. Renewal tự động
+Lệnh minh họa này mở kết nối TLS và hiển thị certificate chain; nó không tự chứng minh ứng dụng có authorization đúng. Với mTLS, cần cung cấp client certificate/key từ keystore được bảo vệ và không đưa private key vào command history hoặc log. Không copy key production vào terminal chỉ để chạy thử.
 
-Renewal nên bắt đầu trước thời điểm hết hạn với khoảng đệm đủ cho retry, approval và deploy. Thời điểm bắt đầu cần tính đến certificate lifetime, CA availability, workload rollout và mức độ quan trọng của service.
+## 9. Renewal, rotation và chuyển đổi certificate
 
-Renewal workflow cần theo dõi riêng:
+Certificate có thời hạn; việc chờ tới sát expiry rồi mới xử lý tạo nguy cơ outage. **Renewal** phát hành certificate mới theo danh tính/profile tương tự. **Rotation** có thể thay keypair, certificate hoặc cả hai. **Rollover** thường mô tả chuyển trust/key/issuer giữa phiên bản hoặc CA. Cần dùng đúng ngữ nghĩa trong state machine.
 
-- Request đã được tạo chưa.
-- CA đã issue certificate mới chưa.
-- Certificate đã được phân phối chưa.
-- Workload đã reload chưa.
-- Endpoint đã phục vụ certificate mới chưa.
-- Client đã xác minh chain và hostname thành công chưa.
-- Certificate cũ đã được retire/revoke chưa.
+### 9.1. Lịch renewal cần dựa vào expiry và thời gian phục hồi
 
-### 8.3. Phân phối trust bundle
+Không có một mốc chung cho mọi certificate. Lịch cần tính:
 
-Khi root/intermediate CA thay đổi, client cần trust bundle mới trước khi server chuyển sang chain mới nếu không sẽ gây lỗi handshake. Có thể dùng giai đoạn overlap: phân phối trust anchor mới, xác minh client đã cập nhật, sau đó chuyển certificate chain và cuối cùng loại bỏ CA cũ theo kế hoạch.
+- TTL và policy của issuer.
+- Thời gian CA/provider xử lý.
+- Thời gian rollout đến mọi replica/region.
+- Tần suất deploy/restart và khả năng reload nóng.
+- Consumer/peer cache và trust propagation.
+- Cửa sổ bảo trì, lịch batch và criticality.
+- Thời gian cần để retry, khôi phục hoặc chuyển issuer.
 
-### 8.4. Idempotency và partial failure
+Certificate ngắn hạn giảm thời gian key bị lộ nhưng tăng nhu cầu automation và độ tin cậy của control plane. Certificate dài hạn giảm tần suất renewal nhưng kéo dài exposure. Chọn TTL theo risk model, không theo thói quen.
 
-Nếu certificate đã được issue nhưng bước deploy thất bại, retry không nên tạo vô hạn certificate mới. Workflow cần lưu issuance ID, serial, key reference và deployment state. Nếu catalog update thất bại, reconcile metadata từ CA/secret manager thay vì yêu cầu cấp lại key một cách mù quáng.
+### 9.2. State machine lifecycle
 
-## 9. Rotation certificate và key không gây gián đoạn
+~~~mermaid
+stateDiagram-v2
+    [*] --> requested
+    requested --> validated
+    validated --> issued
+    issued --> distributed
+    distributed --> active
+    active --> renewal_due
+    renewal_due --> issuing_new
+    issuing_new --> new_version_ready
+    new_version_ready --> deploying
+    deploying --> verifying
+    verifying --> active_new: consumers verified
+    verifying --> blocked: verification failed
+    blocked --> deploying: remediation
+    active_new --> retiring_old
+    retiring_old --> retired
+    active --> revocation_pending: compromise or policy
+    revocation_pending --> revoked
+    issued --> failed
+    validated --> denied
+~~~
 
-Rotation là thay key/certificate đang sử dụng bằng version mới. Cần thiết kế thứ tự để consumer chuyển sang version mới trước khi version cũ bị thu hồi, trừ trường hợp compromise đòi hỏi revoke ngay.
+Đây là state model minh họa. Một hệ thống có thể cần trạng thái partially_deployed, unknown, reconciling, expired hoặc superseded. Không chuyển sang active_new chỉ vì issuer đã trả certificate.
 
-### 9.1. Quy trình overlap
+### 9.3. Safe rotation với overlap
 
-1. Tạo key mới theo policy.
-2. Phát hành certificate mới gắn với public key mới.
-3. Phân phối certificate và trust material cần thiết.
-4. Cập nhật server/client hoặc workload agent.
-5. Reload/restart/drain connection theo cơ chế runtime.
-6. Kiểm tra handshake, SAN, chain và principal mapping.
-7. Xác minh traffic mới sử dụng certificate mới.
-8. Retire certificate/key cũ sau thời gian overlap.
-9. Cập nhật catalog, audit và rotation status.
+Nếu backend, peer và policy cho phép, quy trình chuyển đổi có thể:
 
-### 9.2. Giữ nguyên key hay tạo key mới?
+1. Tạo keypair/certificate mới.
+2. Kiểm certificate profile, chain, SAN và expiry.
+3. Phân phối tới một canary/replica.
+4. Reload/restart và xác minh handshake.
+5. Mở rộng tới các consumer/replica còn lại.
+6. Theo dõi lỗi TLS, auth và SLO.
+7. Khi tất cả consumer đã chuyển, retire/revoke certificate/key cũ theo policy.
 
-Renew certificate có thể tái sử dụng key hoặc tạo key mới. Tái sử dụng key giảm thay đổi consumer nhưng kéo dài thời gian sử dụng key. Tạo key mới cải thiện crypto hygiene và hỗ trợ thay key nghi ngờ compromise, nhưng cần triển khai public key mới và có thể ảnh hưởng client pinning.
+Overlap không phải lúc nào cũng an toàn. Nếu key cũ bị nghi compromise, cần incident response có thể yêu cầu revoke ngay thay vì chờ overlap. Nếu issuer hoặc peer chỉ cho phép một certificate, cần migration plan khác.
 
-Policy cần quy định khi nào bắt buộc rekey, khi nào được reuse key và thời hạn tối đa của key. Với key compromise, chỉ renew certificate dùng lại key cũ là không đủ.
+### 9.4. Certificate renewal không nhất thiết rotate key
 
-### 9.3. Client certificate pinning
+Một số policy cho phép tái sử dụng key khi renew; policy khác yêu cầu tạo keypair mới. Tái sử dụng key giảm thay đổi nhưng kéo dài thời gian key tồn tại. Key rotation thay public key và yêu cầu private key mới, có thể tác động tới pinning, trust cache và consumer.
 
-Nếu client pin certificate fingerprint hoặc public key, rotation có thể làm kết nối thất bại dù certificate mới hợp lệ theo CA. Nên ưu tiên pin trust anchor hoặc public key set có overlap nếu kiến trúc cho phép, và có quy trình cập nhật pinning trước khi chuyển certificate.
+Quyết định phụ thuộc:
 
-### 9.4. Connection draining
+- Key compromise hoặc nghi ngờ lộ.
+- Crypto policy và tuổi key.
+- Khả năng tạo key không export.
+- Certificate pinning hoặc allowlist public key.
+- Khả năng phân phối đồng thời nhiều phiên bản.
+- Yêu cầu compliance và quy trình issuer.
 
-Kết nối TLS đã thiết lập có thể tiếp tục sống sau khi certificate mới được cài. Cần xác định thời gian drain, max connection age và cách đóng connection pool. Đừng terminate mọi connection đồng thời nếu có thể gây gián đoạn; nhưng cũng không giữ connection cũ vô hạn khiến rotation không hoàn tất.
+Không gọi mọi renewal là key rotation; inventory phải thể hiện key fingerprint/version để biết điều gì thực sự thay đổi.
 
-## 10. Revocation, compromise và incident response
+## 10. Revocation, expiry và xử lý key compromise
 
-Khi private key hoặc credential bị nghi ngờ lộ, cần containment và thay thế theo mức độ rủi ro. Revoke certificate không đảm bảo mọi client lập tức ngừng tin cậy nếu chúng không kiểm tra revocation hoặc cache trust status.
+**Revocation** là hành động làm certificate hoặc credential không còn được tin cậy trước thời điểm hết hạn tự nhiên. Nó thường được dùng khi private key bị lộ, certificate cấp sai danh tính, service ngừng hoạt động hoặc policy yêu cầu thu hồi.
 
-### 10.1. Certificate revocation
+### 10.1. Các tình huống cần xem xét revoke
 
-CA có thể công bố trạng thái revoke qua CRL hoặc OCSP tùy hệ thống và loại certificate. Một số workload nội bộ dựa vào certificate lifetime ngắn và trust bundle/identity control thay vì kiểm tra OCSP cho mọi handshake. Cần biết client thực tế áp dụng cơ chế nào.
+- Private key bị lộ hoặc nghi đã bị sao chép.
+- Certificate chứa SAN/identity sai hoặc được cấp trái phép.
+- Workload/service bị compromise hoặc identity bị thu hồi.
+- Key algorithm/profile không còn được chấp nhận.
+- Service đã ngừng và certificate không còn cần thiết.
+- Issuer/CA bị compromise và trust cần được thay đổi.
+- Certificate được cấp cho consumer không còn owner hoặc purpose hợp lệ.
 
-### 10.2. Khi key bị compromise
+Không phải mọi certificate expiry đều cần explicit revoke. Nhưng khi key compromise, chỉ chờ NotAfter có thể để attacker tiếp tục giả danh trong thời gian còn lại.
 
-- Xác định key ID, certificate serial/fingerprint, service và consumer.
-- Chặn issuance hoặc operation dùng key bị ảnh hưởng.
-- Revoke certificate/identity theo incident policy.
-- Tạo key mới trong boundary an toàn.
-- Issue certificate/credential mới và cập nhật workload.
-- Kiểm tra log/audit để xác định truy cập bất thường.
-- Cập nhật trust policy, allowlist hoặc dependent service nếu cần.
-- Theo dõi các consumer chưa chuyển sang identity mới.
+### 10.2. CRL và OCSP
 
-### 10.3. Phân biệt revoke certificate và revoke identity
+Hai cơ chế phổ biến để công bố trạng thái thu hồi:
 
-Revoke certificate làm certificate đó không còn được trust theo cơ chế được hỗ trợ. Revoke identity cần chặn việc principal tiếp tục nhận token hoặc truy cập resource. Nếu certificate chỉ là một phương thức chứng minh identity, có thể cần vô hiệu hóa cả mapping hoặc policy để tránh principal nhận credential mới ngay sau khi certificate cũ bị revoke.
+| Cơ chế | Cách hoạt động | Điều cần lưu ý |
+| --- | --- | --- |
+| **CRL (Certificate Revocation List)** | CA công bố danh sách serial number đã bị revoke | Client cần tải/cập nhật CRL; kích thước và độ trễ cập nhật có thể ảnh hưởng |
+| **OCSP (Online Certificate Status Protocol)** | Client hỏi responder về trạng thái certificate | Availability, latency, privacy và cách client xử lý responder lỗi |
+| **OCSP stapling** | Server gửi kèm OCSP response đã ký để giảm client query | Cần refresh response và xử lý expiry/status |
+| **Short-lived certificates** | TTL ngắn làm giảm thời gian còn hiệu lực sau sự cố | Cần renewal tự động, đồng hồ chính xác và control plane sẵn sàng |
 
-### 10.4. Emergency rotation
+Không phải mọi client/runtime đều kiểm revocation giống nhau. Một số có thể soft-fail khi responder không sẵn sàng; một số không kiểm CRL/OCSP mặc định. Phải xác định **semantics thực tế của từng consumer** và test.
 
-Emergency rotation có thể bỏ qua overlap nếu rủi ro compromise cao. Khi đó cần chuẩn bị ảnh hưởng availability, xác định consumer, cập nhật trust và phối hợp thời điểm. IDP nên hỗ trợ workflow có owner, incident ID, approval/break-glass, trạng thái từng consumer và xác minh hoàn tất.
+### 10.3. Revoke certificate không tự xóa private key
 
-## 11. Trust store và certificate distribution
+Revoke thay đổi trạng thái trust, nhưng bản private key có thể còn ở:
 
-Trust store là tập CA certificate hoặc trust anchor mà client dùng để xác minh chain. Quản lý trust store quan trọng không kém việc cấp leaf certificate.
+- Pod/VM filesystem hoặc memory.
+- Node-local cache và volume.
+- Backup/snapshot.
+- Image hoặc artifact cũ.
+- Keystore, HSM/KMS key version.
+- Developer workstation hoặc bản sao ngoài quy trình.
 
-### 11.1. Phân phối trust anchor
+Khi key compromise, cần xử lý cả **trust state và key material**. Nếu key nằm trong HSM, có thể disable key handle hoặc ngăn crypto operation; nếu key đã export, cần đánh giá mọi bản sao và thay keypair.
 
-Trust bundle có thể được phân phối qua base image, runtime configuration, service mesh, OS trust store hoặc một agent. Cần xác định nguồn có thẩm quyền, version và cách reload.
+### 10.4. Revoke khẩn cấp và ảnh hưởng vận hành
 
-### 11.2. CA rollover
+Một certificate client mTLS bị revoke có thể làm các kết nối mới bị từ chối. Nhưng kết nối TLS đã thiết lập có thể tiếp tục tới khi đóng hoặc hết session tùy hệ thống. Session resumption, connection pooling và cache cũng ảnh hưởng thời điểm revoke có hiệu lực.
 
-Khi thay root/intermediate CA, quy trình an toàn thường có overlap:
+Runbook cần chỉ rõ:
 
-1. Phân phối trust bundle chứa CA mới cùng CA cũ.
-2. Xác minh các client quan trọng đã nhận trust bundle mới.
-3. Bắt đầu issue certificate chain mới.
-4. Theo dõi handshake và lỗi trust.
-5. Ngừng issue bằng CA cũ.
-6. Chỉ loại CA cũ sau khi consumer đã chuyển và policy cho phép.
+- Thao tác revoke tại issuer/CA/KMS nào.
+- Peer kiểm trạng thái bằng cách nào và với độ trễ nào.
+- Có cần đóng connection/pool, restart hoặc rollout workload không.
+- Cách kiểm mọi replica và vùng đã ngừng chấp nhận certificate cũ.
+- Người chịu trách nhiệm và điều kiện hoàn tất.
 
-Nếu xóa CA cũ quá sớm, client chưa cập nhật có thể mất kết nối. Nếu giữ CA cũ quá lâu sau compromise, trust boundary vẫn còn rủi ro.
+## 11. CA rollover và trust migration
 
-### 11.3. Certificate transparency và inventory
+Thay CA hoặc trust anchor là thay đổi có blast radius rộng hơn renew một leaf certificate. Nếu client tin CA cũ nhưng server chuyển sang chain mới chưa được phân phối, handshake có thể thất bại. Nếu client tin thêm CA không đúng, trust boundary có thể bị mở rộng.
 
-Với certificate public-facing, certificate transparency logs có thể giúp phát hiện certificate được issue ngoài dự kiến. Với certificate nội bộ, inventory tập trung giúp tìm certificate sắp hết hạn, SAN bất thường hoặc owner không rõ. Không đưa private key vào inventory.
+### 11.1. Quy trình rollover có overlap
 
-## 12. Authorization cho kết nối service-to-service
+Khi CA cũ chưa bị compromise và có thể overlap:
 
-Sau khi xác thực certificate hoặc workload identity, hệ thống đích cần áp dụng authorization. Nên xây dựng policy dựa trên principal ổn định, service relationship và operation scope.
+1. Tạo hoặc chuẩn bị CA/intermediate mới theo policy.
+2. Phân phối trust bundle chứa CA cũ và CA mới tới client.
+3. Xác minh client đã nhận và tin chain mới.
+4. Bắt đầu cấp leaf certificate từ issuer mới cho canary.
+5. Kiểm handshake server/client và mTLS authorization.
+6. Chuyển dần các service, region và consumer.
+7. Kiểm inventory không còn certificate leaf phụ thuộc CA cũ.
+8. Loại CA cũ khỏi trust bundle theo change plan.
+9. Revoke/retire issuer cũ và lưu audit/metadata theo retention.
 
-### 12.1. Policy dimensions
+### 11.2. Nếu CA hoặc intermediate bị compromise
 
-- Source principal/workload identity.
-- Destination service và environment.
-- Operation/API method.
-- Resource/tenant/data scope.
-- Network zone hoặc trust domain nếu cần.
-- Token/certificate claims được xác minh.
-- Time, risk và approval condition cho thao tác đặc biệt.
+Không nên áp dụng overlap như routine rollover một cách máy móc. Trust anchor/intermediate bị compromise có thể khiến mọi certificate dưới nó không còn đáng tin. Incident response cần đánh giá:
 
-### 12.2. Ví dụ policy logic
+- CA/key nào bị ảnh hưởng và chain nào phụ thuộc.
+- Certificate nào được cấp trong khoảng thời gian rủi ro.
+- Client trust store nào chấp nhận CA đó.
+- Khả năng phát hành lại certificate và chuyển keypair.
+- Cách phân phối trust change khẩn cấp.
+- Tác động tới service-to-service, external partners và thiết bị không được quản lý tập trung.
+- Bằng chứng audit và thông tin cần thông báo cho owner/peer.
 
-```yaml
-policy:
-  id: inventory-read-from-orders
-  effect: allow
-  when:
-    sourceIdentity: spiffe://prod.example.internal/ns/orders/sa/orders-api
-    destinationService: inventory-api
-    environment: production
-  permissions:
-    - inventory.items.read
-  constraints:
-    tenantScope: orders-owned
-    requireMutualTLS: true
-    maxCredentialAge: 15m
-```
+Có thể cần **distrust CA ngay**, dù điều đó gây gián đoạn. Đây là quyết định incident cấp tổ chức, không phải thao tác tự phục vụ của một developer.
 
-Đây là policy minh họa, không phải cú pháp của một authorization engine cụ thể. `maxCredentialAge` và các claim cần được đánh giá theo semantics thực tế của identity provider.
+### 11.3. Trust bundle versioning
 
-### 12.3. Không dựa riêng vào network location
+Một trust bundle nên có:
 
-Việc hai service nằm cùng VPC, cluster hoặc subnet không đủ để xác minh danh tính. Network policy là một lớp bảo vệ bổ sung; authorization vẫn nên dựa trên identity và operation scope.
+- Bundle ID và version.
+- Fingerprint của CA certificates.
+- Issuer/source và owner.
+- Thời điểm phát hành, hiệu lực và trạng thái.
+- Consumer cohort được yêu cầu nhận.
+- Trạng thái rollout/verification.
+- Change/incident reference và rollback plan.
 
-### 12.4. Kiểm tra cả identity lẫn resource ownership
+Không dùng chỉ một tên file ca-bundle.pem để theo dõi vòng đời. Cần biết consumer đang dùng **phiên bản nội dung nào**, không chỉ file name.
 
-Một service có thể có identity hợp lệ nhưng không còn thuộc owner hoặc environment được phép. Policy cần cập nhật khi team chuyển quyền sở hữu, service được clone sang environment khác hoặc workload bị decommission.
+## 12. Inventory và ownership của certificate/key
 
-## 13. Certificate/key/identity cho các môi trường khác nhau
+Không thể gia hạn hoặc thu hồi đúng hạn nếu tổ chức không biết certificate nào tồn tại, service nào sử dụng và ai chịu trách nhiệm.
 
-Development, staging và production cần trust boundary, principal và quyền phù hợp. Không nên dùng chung private key hoặc client certificate giữa mọi môi trường.
+### 12.1. Trường inventory tối thiểu
 
-| Thuộc tính | Development | Staging | Production |
-|---|---|---|---|
-| Identity | Developer/local hoặc workload dev | Workload staging | Workload production |
-| Trust domain | Tách biệt hoặc scope riêng | Tách biệt theo policy | Trust boundary được kiểm soát chặt |
-| Certificate | Có thể dùng certificate ngắn hạn/dev CA | CA/profile gần production | Issuance policy và audit nghiêm ngặt |
-| Key storage | Local protected store hoặc managed service | KMS/secret manager theo policy | HSM/KMS hoặc key boundary được phê duyệt |
-| Secret access | Synthetic/limited credential | Scoped non-production secret | Least privilege và access review |
-| Approval | Thường tự động | Theo criticality | Theo change/security policy |
-| Audit | Theo yêu cầu phát triển | Đầy đủ cho release | Đầy đủ, retention theo policy |
+| Nhóm | Metadata cần có |
+| --- | --- |
+| Identity | Certificate ID, service ID, owner group, environment, SAN/profile |
+| Issuance | Issuer, CA chain, serial number, issued_at, not_before, not_after |
+| Key | Key reference/fingerprint, algorithm, size/curve, exportability |
+| Purpose | serverAuth/clientAuth/signing hoặc mục đích được duyệt |
+| Consumer | Workload/endpoint/replica/cluster hoặc trust bundle cohort |
+| Lifecycle | requested/issued/active/renewal_due/revoked/retired |
+| Policy | Profile version, TTL, approval/change reference |
+| Operations | Last renewal, last verification, failure state, correlation ID |
 
-Việc dùng cùng CA root không tự động có nghĩa các môi trường có cùng quyền. Cần xem xét trust domain, issuance constraints, principal mapping và authorization. Tách trust boundary có thể giảm khả năng credential từ dev được dùng ở production.
+Không lưu private key hoặc credential trong inventory. Key reference không được trở thành bearer token; quyền đọc key hoặc gọi crypto operation vẫn do KMS/HSM/secret store thực thi.
 
-## 14. Quan sát và cảnh báo lifecycle
+### 12.2. Owner không chỉ là người yêu cầu
 
-Certificate/key/identity cần được đưa vào inventory và telemetry. Nếu chỉ phát hiện khi handshake thất bại hoặc secret hết hạn, quy trình vận hành đã phản ứng quá muộn.
+Một certificate có thể được tạo bởi automation nhưng service owner chịu trách nhiệm về endpoint; platform/PKI team chịu trách nhiệm issuer; SRE có thể chịu trách nhiệm rollout; security/IAM định nghĩa policy. Inventory nên phân biệt:
 
-### 14.1. Chỉ số certificate
+- Business/service owner.
+- Technical consumer owner.
+- PKI/issuer operator.
+- Runtime/rotation controller owner.
+- Security policy owner.
 
-- Số certificate còn hiệu lực và sắp hết hạn theo ngưỡng.
-- Renewal success rate và renewal lead time.
-- Số certificate đã issue nhưng chưa deploy.
-- Số endpoint vẫn phục vụ certificate version cũ.
-- Handshake failure theo reason: expired, SAN mismatch, unknown CA, revoked.
-- Certificate không có owner hoặc service reference.
+Nếu một certificate không có owner rõ, nó có nguy cơ hết hạn mà không ai xử lý hoặc bị revoke mà không ai biết consumer nào phụ thuộc.
 
-### 14.2. Chỉ số key
+### 12.3. Khám phá certificate không được quản lý
 
-- Key theo algorithm/purpose/storage boundary.
-- Key rotation overdue và key không còn consumer.
-- Số key operation denied hoặc bất thường.
-- Key compromise/revocation event.
-- Key không có owner hoặc không có rotation/recovery policy.
+Inventory có thể kết hợp:
 
-Không thu thập key material hoặc plaintext trong metrics/logs. Chỉ dùng key ID/reference và operation metadata.
+- Catalog và self-service binding records.
+- CA issuance records.
+- Cloud certificate managers/KMS/HSM.
+- Kubernetes secrets, ingress/gateway configuration và service mesh.
+- Endpoint discovery/TLS scanning trong phạm vi được phép.
+- Repository/manifest metadata và CMDB nếu phù hợp.
 
-### 14.3. Chỉ số identity/kết nối
+Quét endpoint chỉ phát hiện certificate đang được trình bày; nó không chắc tìm được certificate dự phòng, private key nằm ngoài runtime hoặc certificate không được dùng thường xuyên. Cần đối chiếu với issuer records và owner.
 
-- Token issuance/refresh success và latency.
-- Identity access denied theo principal/destination.
-- Credential age và số token quá hạn.
-- mTLS handshake success/failure.
-- Service-to-service authorization denial.
-- Identity còn active sau khi service retired.
+### 12.4. Orphan và unmanaged certificates
 
-### 14.4. Alert theo thời hạn và owner
+Định nghĩa trạng thái cần review:
 
-Alert certificate sắp hết hạn cần có certificate ID, service owner, endpoint, issuer, expiry và renewal runbook. Alert identity không còn owner cần route đến platform/security team. Alert rotation thất bại cần phân biệt issuance, distribution, reload và verification để người trực biết bước đang bị kẹt.
+- Không có owner hoặc service đã xóa.
+- Certificate còn hiệu lực nhưng không có consumer hợp lệ.
+- SAN trỏ tới domain/hostname không còn được sở hữu.
+- Key reference không có workload binding.
+- Certificate hết hạn nhưng endpoint vẫn trình bày.
+- Issuer không còn được policy tin cậy.
+- Certificate xuất hiện trong runtime nhưng không có issuance record.
 
-## 15. Kiểm thử và xác minh trước khi đưa vào golden path
+Không tự động revoke tất cả orphan theo một job chung nếu chưa xác định dependency và môi trường. Có thể dùng trạng thái quarantined/needs_review, gán owner và thời hạn khắc phục.
 
-Tích hợp certificate/key/identity cần được kiểm tra cả happy path và failure path.
+## 13. Tự động hóa lifecycle qua IDP
 
-### 15.1. Certificate tests
+Một IDP nên làm cho việc yêu cầu, gia hạn và kiểm tra certificate trở thành capability có thể tự phục vụ, nhưng quyền thực thi được giữ ở issuer/controller phù hợp.
 
-- SAN khớp endpoint và hostname verification thành công.
-- Chain đầy đủ và trust bundle đúng.
-- EKU/key usage phù hợp với vai trò client/server.
-- Certificate hết hạn hoặc revoked bị từ chối theo policy.
-- Renewal tạo version mới và workload reload thành công.
-- CA rollover có overlap và không làm client mất trust.
-- Endpoint thực tế phục vụ certificate mới sau rotation.
+### 13.1. Các thành phần
 
-### 15.2. Key tests
+| Thành phần | Trách nhiệm |
+| --- | --- |
+| Service catalog | Hiển thị owner, profile, expiry/status và consumer metadata theo quyền |
+| Template | Đăng ký identity, profile và binding cần thiết khi tạo service |
+| Self-service API | Nhận request, xác thực caller và kiểm policy |
+| Identity provider | Xác minh user/workload và trust domain |
+| PKI issuer/CA | Ký và phát hành certificate theo profile |
+| Key agent/KMS/HSM | Tạo, giữ hoặc sử dụng private key |
+| Runtime integration | Cài certificate/key hoặc cung cấp key operation |
+| Rotation controller | Theo dõi expiry, renewal, distribution và verification |
+| Policy engine | Quyết định SAN, profile, TTL, approval và scope |
+| Observability | Log metadata, metric, alert và audit không chứa key material |
 
-- Key được tạo trong storage boundary đúng policy.
-- Workload chỉ được gọi operation được phép.
-- Key không exportable khi yêu cầu.
-- Rotation và rewrap/re-encryption được phân biệt đúng.
-- Backup/recovery được kiểm thử theo policy.
-- Revoke/destroy không làm mất dữ liệu còn cần giữ.
+### 13.2. API contract metadata-only
 
-### 15.3. Identity tests
+~~~yaml
+request:
+  service_id: orders-api
+  environment: staging
+  certificate_profile: internal-service-mtls
+  workload_identity_ref: orders-api-staging
+  requested_san:
+    uri: spiffe://corp.example/ns/orders/sa/orders-api
+  renewal_policy: automatic
+response:
+  request_id: cert-req-194
+  certificate_ref: cert-orders-staging-v3
+  key_ref: key-orders-staging-v3
+  state: issued_pending_installation
+  expires_at: "2026-12-02T10:00:00Z"
+~~~
 
-- Workload identity đúng subject, issuer, audience và expiry.
-- Token từ development không truy cập được production.
-- Identity không thuộc service/namespace được từ chối.
-- Authorization scope giới hạn đúng operation và resource.
-- Identity bị revoke không thể nhận credential mới.
-- Token/session cũ được xử lý theo revocation semantics đã định nghĩa.
+Ví dụ minh họa. API trả reference và trạng thái, không trả private key. Certificate công khai có thể được phân phối tới consumer, nhưng vẫn cần quản lý trust, SAN và metadata theo quyền.
 
-### 15.4. Failure injection
+### 13.3. Kiểm tra authorization ở mỗi boundary
 
-Mô phỏng CA unavailable, secret manager timeout, renewal race, workload restart, trust bundle chưa cập nhật, connection pool giữ certificate cũ và identity provider lỗi. Kiểm tra workflow có retry, cảnh báo, trạng thái `pending/manual intervention` và không tạo certificate/key trùng ngoài kiểm soát.
+- Developer có quyền request profile cho service thuộc owner group.
+- Control plane xác thực workload identity hoặc registration.
+- Policy engine kiểm SAN, environment, purpose và TTL.
+- Issuer kiểm profile và quyền ký của request.
+- Key service kiểm principal/action/key reference cho crypto operation.
+- Runtime chỉ nhận certificate/key đúng workload.
+- Rotation controller chỉ xử lý certificate được giao.
 
-## 16. Ví dụ end-to-end: cấp mTLS identity cho orders-api
+Không giả định IDP đã kiểm quyền một lần thì issuer/KMS có thể bỏ qua authorization của chính nó. Các boundary có thể bị gọi trực tiếp hoặc bị thay đổi request trên đường truyền.
 
-Giả sử `orders-api` cần gọi `inventory-api` trong production bằng mTLS. IDP cần cấp workload identity, certificate và authorization policy.
+### 13.4. Event contract cho lifecycle
 
-### 16.1. Request ở cấp sản phẩm
+Event nên chứa:
 
-```yaml
-apiVersion: platform.example.io/v1
-kind: ConnectionIdentityRequest
-metadata:
-  requestId: req-orders-mtls-1042
-spec:
-  serviceId: orders-api
-  environment: production
-  identityPurpose: service-to-service-mtls
-  trustDomain: prod.example.internal
-  destinationServices:
-    - inventory-api
-  permissions:
-    - inventory.items.read
-```
+- Certificate reference và version.
+- Service/environment/profile.
+- Principal/action và policy decision.
+- Issuer/result/reason code.
+- Expiry, renewal_due và consumer verification state.
+- Operation/correlation ID.
 
-Developer yêu cầu capability kết nối và quyền nghiệp vụ cần thiết. Họ không tự chọn CA admin, private key path hoặc credential dùng chung.
+Không ghi private key, CSR có dữ liệu nhạy cảm không cần thiết, token issuer, raw provider response hoặc keystore password. Nếu CSR cần lưu, kiểm soát quyền và retention riêng; thường chỉ cần fingerprint/public key metadata để truy vết.
 
-### 16.2. Provisioning
+## 14. Theo dõi expiry, renewal window và SLO
 
-1. IDP xác thực owner, environment và entitlement.
-2. Identity service cấp principal ổn định cho workload.
-3. Key được tạo trong workload agent hoặc HSM/KMS theo policy.
-4. CSR được gửi đến internal workload CA.
-5. CA xác minh requester và issue client certificate với URI SAN phù hợp.
-6. Trust bundle được phân phối cho client/server.
-7. Authorization policy cho phép identity `orders-api` gọi đúng operation đọc inventory.
-8. Runtime nhận certificate reference và cấu hình mTLS.
-9. Health check thực hiện handshake và kiểm tra authorization.
-10. Catalog lưu identity/certificate/key references, expiry, owner và rotation policy.
+Một certificate lifecycle service phải phát hiện renewal sớm đủ để phục hồi nếu issuer, agent hoặc runtime integration bị lỗi.
 
-### 16.3. Kết quả catalog
+### 14.1. Metric và cảnh báo
 
-Catalog hiển thị principal, certificate serial/fingerprint, issuer, expiry, key reference, trust domain, policy reference và trạng thái `active`. Private key và token không xuất hiện trong response.
+| Chỉ số | Ý nghĩa |
+| --- | --- |
+| Certificates expiring by window | Số certificate sắp hết hạn theo cohort |
+| Renewal success rate | Tỷ lệ renewal hoàn tất đúng policy |
+| Time to renewed-and-verified | Thời gian từ lúc renewal_due tới consumer verification |
+| Renewal backlog age | Thời gian certificate chờ xử lý |
+| Distribution failures | Lỗi cài đặt/reload/propagation |
+| Handshake failures | Lỗi TLS/mTLS theo stage/reason |
+| Revocation propagation time | Thời gian peer ngừng chấp nhận credential đã revoke |
+| Unowned certificate count | Certificate không có owner hợp lệ |
+| Trust bundle rollout coverage | Tỷ lệ consumer nhận version được yêu cầu |
 
-### 16.4. Rotation định kỳ
+Metric label nên dùng profile, environment, issuer class, result và reason code đã chuẩn hóa. Tránh đưa private key, full SAN/secret path hoặc mọi certificate ID vào metric labels gây cardinality và lộ topology.
 
-Trước expiry, workflow tạo key/certificate mới, phân phối trust/configuration, reload workload và xác minh handshake. Sau khi traffic dùng certificate mới, version cũ được retire theo overlap policy. Catalog cập nhật version và trạng thái rotation.
+### 14.2. Cảnh báo theo thời gian còn lại
 
-### 16.5. Khi workload bị decommission
+Có thể phân loại:
 
-IDP thu hồi identity issuance, certificate hoặc trust mapping theo policy, xóa authorization binding, thu hồi quyền key operation và cập nhật catalog lifecycle. Audit giữ lại bằng chứng cần thiết nhưng không giữ private key plaintext.
+- Renewal due: cần controller bắt đầu xử lý.
+- Renewal at risk: còn ít thời gian so với thời gian phục hồi.
+- Critical expiry: nguy cơ ảnh hưởng endpoint/consumer.
+- Expired but still served: runtime vẫn trình certificate đã hết hạn.
+- Issued but not installed: certificate mới chưa tới consumer.
+- Trust rollout incomplete: client chưa nhận CA bundle mới.
 
-## 17. Những sai lầm thường gặp
+Ngưỡng cần dựa vào TTL, issuer SLA, số consumer và khả năng rollout; không áp một số ngày giống nhau cho mọi certificate.
 
-- **Coi certificate, key và identity là một tài nguyên:** renewal certificate không tự động rotate private key hoặc revoke principal. Quản lý từng lifecycle và quan hệ giữa chúng.
-- **Chỉ kiểm tra certificate đã issue:** endpoint có thể vẫn phục vụ certificate cũ. Xác minh certificate thực tế và handshake.
-- **Dựa vào Common Name thay vì SAN:** hostname verification có thể thất bại hoặc mapping identity không ổn định. Dùng SAN và policy rõ.
-- **Tắt TLS verification để khắc phục lỗi:** làm mất khả năng xác minh peer. Sửa chain, trust bundle, SAN hoặc clock.
-- **Dùng một key cho nhiều mục đích:** tăng blast radius và làm rotation phức tạp. Tách key theo purpose.
-- **Để private key trong catalog, image hoặc source:** tạo bản sao khó thu hồi. Dùng HSM/KMS/secret manager và reference.
-- **Chỉ rotate certificate nhưng giữ key đã compromise:** không loại bỏ rủi ro private key bị lộ. Tạo key mới và cập nhật trust.
-- **Revoke certificate nhưng giữ identity policy:** workload có thể nhận certificate/token mới ngay. Thu hồi cả issuance/mapping khi cần.
-- **Không tính đến connection pool:** kết nối cũ tiếp tục tồn tại sau rotation. Drain/recycle theo policy.
-- **Dùng chung identity giữa dev và production:** credential dev có thể vượt trust boundary. Tách principal và policy theo environment.
-- **Coi mTLS là authorization đầy đủ:** xác thực peer không quyết định quyền nghiệp vụ. Áp dụng policy theo operation và resource.
-- **Không có inventory và owner:** certificate hết hạn hoặc identity mồ côi không được phát hiện. Đồng bộ metadata vào catalog.
-- **Xóa key ngay khi retire certificate:** có thể làm mất khả năng decrypt hoặc verify dữ liệu cũ. Kiểm tra retention và key usage trước destroy.
+### 14.3. Định nghĩa hoàn tất
 
-## 18. Checklist quản lý certificate, key và connection identity
+Một certificate được xem là **renewed and usable** khi:
 
-Trước khi đưa một capability vào golden path, hãy xác nhận:
+1. Certificate mới đúng profile, SAN, issuer, validity và key.
+2. Key/reference được cài hoặc sử dụng ở đúng workload.
+3. Mọi consumer/replica trong scope đã nhận phiên bản.
+4. TLS/mTLS handshake và application authorization đạt.
+5. Certificate cũ được giữ hoặc thu hồi theo policy.
+6. Inventory/catalog và audit phản ánh trạng thái thực.
 
-- [ ] Certificate, key và connection identity có model và lifecycle riêng.
-- [ ] Mỗi tài nguyên có service ID, environment, owner và purpose rõ ràng.
-- [ ] Issuance policy xác minh requester, domain, SAN, EKU và trust boundary.
-- [ ] Private key được tạo/lưu trong boundary phù hợp; không xuất hoặc commit ngoài policy.
-- [ ] Key có algorithm, purpose, allowed operations và rotation/recovery policy.
-- [ ] Workload identity có subject, issuer, audience, expiry và scope rõ.
-- [ ] Authentication tách biệt với authorization nghiệp vụ.
-- [ ] mTLS client/server validation và trust bundle được kiểm thử.
-- [ ] Catalog chỉ lưu metadata và reference, không lưu private key hoặc token.
-- [ ] Renewal/rotation có overlap, reload, connection draining và verification.
-- [ ] Revocation xử lý cả certificate, identity mapping, token/session và quyền downstream khi cần.
-- [ ] CA rollover có kế hoạch phân phối trust bundle và gỡ CA cũ.
-- [ ] Key destruction xem xét retention, decrypt/verify dependency và recovery.
-- [ ] CI/runtime có identity riêng; development và production được tách trust boundary.
-- [ ] Audit ghi principal, resource, operation và result nhưng không ghi key material.
-- [ ] Inventory theo dõi expiry, owner, rotation status và orphaned identity.
-- [ ] Có runbook cho renewal failure, CA outage, key compromise và identity revocation.
-- [ ] Có kiểm thử SAN, chain, rotation, token expiry, access denial và failure injection.
+Issuer trả trạng thái issued chỉ là một bước trung gian. Không lấy tỷ lệ issue thành công làm tỷ lệ lifecycle hoàn tất.
 
-Quản lý chứng chỉ, khóa và danh tính kết nối theo vòng đời giúp IDP cung cấp kết nối tin cậy như một năng lực nền tảng có thể tự phục vụ. Certificate chứng minh danh tính theo trust model; key thực hiện operation mật mã trong boundary được bảo vệ; connection identity xác định workload và được authorization theo scope. Khi các tài nguyên này có owner, reference, policy, rotation, revocation, audit và telemetry rõ ràng, nhóm ứng dụng có thể kết nối an toàn mà không phải tự quản lý credential dài hạn hoặc xử lý certificate hết hạn bằng thao tác thủ công trong production.
+## 15. Kubernetes, service mesh và runtime certificate delivery
+
+Kubernetes là một môi trường phổ biến cho IDP, nhưng quản lý certificate trong cluster cần xét nhiều boundary: API server, etcd, node, Pod, ServiceAccount, CSI driver, ingress controller và service mesh.
+
+### 15.1. Những mô hình tích hợp
+
+| Mô hình | Cách hoạt động | Điểm cần quản lý |
+| --- | --- | --- |
+| **Kubernetes Secret** | Certificate/key được lưu dưới dạng Secret và mount/env vào Pod | RBAC, encryption at rest, backup, node access và rollout |
+| **cert-manager** | Controller quản lý Certificate resources và issuer integrations | RBAC/CRD, issuer credentials, renewal, secret target và status |
+| **Secrets Store CSI Driver** | Mount dữ liệu từ external secret store vào Pod volume | Node plugin, provider identity, volume permissions và refresh |
+| **Service mesh** | Mesh cấp workload certificates và mTLS tự động | Control plane identity, trust bundle, proxy/sidecar và policy |
+| **SPIRE integration** | Agent cấp SVID theo workload attestation | Node/workload attestation, registration và trust domain |
+| **Ingress/gateway controller** | Nhận certificate để terminate TLS | Secret access, reload, HA và endpoint verification |
+
+Mỗi mô hình có threat model và semantics riêng. Không giả định controller nào cũng tự cập nhật certificate cho process đang chạy hoặc mọi ứng dụng đều reload file tự động.
+
+### 15.2. Kubernetes Secret không phải vault đầy đủ
+
+Kubernetes Secret là object API để phân phối dữ liệu nhạy cảm tới workload. Base64 encoding không phải encryption. Cần đánh giá:
+
+- Encryption at rest cho etcd và backup.
+- RBAC tối thiểu; tránh list/watch secrets toàn namespace nếu không cần.
+- Node, kubelet, exec/debug và privileged Pod access.
+- Namespace isolation và quyền tạo Pod sử dụng ServiceAccount.
+- CSI/External Secret controller scope.
+- Secret sync copies, snapshots và retention.
+- Process reload/restart khi certificate/key thay đổi.
+
+Một người không có quyền get Secret trực tiếp vẫn có thể tạo Pod/Deployment đọc secret nếu quyền workload/ServiceAccount không được kiểm soát. Cần xét **effective access path** chứ không chỉ verb get.
+
+### 15.3. cert-manager và issuer boundary
+
+cert-manager có thể tự động tạo, renew và quản lý certificate resources. Tuy nhiên:
+
+- Người tạo Certificate object không được tùy ý chọn mọi issuer hoặc SAN.
+- ClusterIssuer có quyền rộng cần được bảo vệ.
+- Private key trong Secret target cần RBAC và mount permissions phù hợp.
+- Issuer credentials và webhook provider cần scope riêng.
+- Status conditions không được chứa raw private key/provider secrets.
+- Renewal thành công phải được xác minh tại ingress/workload/peer.
+
+Một template có thể tạo Certificate resource chuẩn nhưng vẫn cần admission/policy kiểm soát namespace, issuerRef, DNS names, usages và TTL.
+
+### 15.4. Service mesh identity
+
+Service mesh có thể cấp certificate ngắn hạn cho workload và tự động thiết lập mTLS. Điều này giảm công việc ứng dụng nhưng chuyển một phần trust vào mesh control plane, agent và proxy. Cần kiểm:
+
+- Mesh CA và trust domain.
+- Cách proxy xác thực workload.
+- Authorization policy theo service identity.
+- Trust bundle distribution/rotation.
+- Sidecar/ambient data plane health.
+- Behavior khi control plane hoặc certificate issuer outage.
+- Workload nào được bypass mesh và vì sao.
+
+Mesh mTLS không thay thế authorization ở tầng ứng dụng nếu service cần kiểm quyền theo API, tenant hoặc resource.
+
+### 15.5. Reload và connection lifecycle
+
+Certificate file được thay đổi không bảo đảm process đã nạp certificate mới. Tùy runtime:
+
+- Process có thể chỉ đọc file lúc startup.
+- Sidecar có thể reload nhưng upstream connection pool còn session cũ.
+- Ingress controller có thể cần cập nhật Secret và reload worker.
+- TLS session resumption có thể giữ trạng thái cũ trong một khoảng thời gian.
+- Một số ứng dụng cache trust bundle lâu hơn dự kiến.
+
+Acceptance test phải xác minh **certificate fingerprint/version đang được endpoint trình bày**, handshake từ client thật và trạng thái mọi replica.
+
+## 16. Danh tính kết nối tới hệ thống bên ngoài
+
+IDP thường quản lý cả kết nối nội bộ và kết nối tới đối tác, SaaS, payment provider hoặc database managed. Mỗi peer có trust model và khả năng rotation khác nhau.
+
+### 16.1. Phân loại kết nối
+
+| Kiểu kết nối | Danh tính có thể dùng | Quản lý vòng đời |
+| --- | --- | --- |
+| Internal service-to-service | Workload identity, mTLS certificate | Issuer nội bộ, short TTL, auto renewal |
+| Public HTTPS client | TLS server identity của peer; token/API credential riêng | Public CA trust, endpoint verification và token lifecycle |
+| Partner mTLS | Client certificate và partner trust bundle | CSR/approval, partner onboarding, renewal/revocation coordination |
+| Database TLS | Server certificate của DB, client identity tùy kiến trúc | Trust store, hostname verification và DB auth riêng |
+| Cloud API | Workload federation hoặc cloud identity | IAM trust policy, token TTL và audience |
+| Legacy appliance | Certificate/file keystore hoặc account tĩnh | Inventory, controlled rollout và migration plan |
+
+Không dùng một certificate client để thay thế mọi API token/password. TLS certificate chứng minh danh tính ở tầng kết nối; API authorization hoặc credential nghiệp vụ có thể vẫn cần cơ chế riêng.
+
+### 16.2. Onboarding đối tác mTLS
+
+Một hành trình chuẩn có thể gồm:
+
+1. Đăng ký partner và technical owner.
+2. Trao đổi trust requirements, CA chain, SAN format, key algorithms và TTL.
+3. Xác minh partner identity và domain/account ownership.
+4. Cấp certificate client theo profile và approval.
+5. Cài trust bundle/certificate tại đúng endpoint.
+6. Kiểm handshake, authorization và test traffic.
+7. Thiết lập expiry notification, renewal contact và incident channel.
+8. Diễn tập revoke/rotate trước khi production.
+
+Partner onboarding cần ghi rõ ai chịu trách nhiệm nếu certificate sắp hết hạn hoặc private key bị compromise. Không đợi đến ngày hết hạn mới tìm đầu mối bên ngoài.
+
+### 16.3. Certificate pinning và trust migration
+
+Một số client pin public key hoặc certificate fingerprint. Pinning có thể tăng kiểm soát nhưng làm rotation/CA rollover phức tạp nếu không có cơ chế cập nhật pin. Cần:
+
+- Phân biệt pin leaf certificate, public key hay CA.
+- Có overlap/pin set mới trước khi thay key.
+- Test app version cũ và mới.
+- Xác định client update cadence và offline devices.
+- Có incident path nếu pin cũ cần loại bỏ khẩn cấp.
+
+Không triển khai pinning nếu không có quy trình cập nhật và recovery rõ ràng; nó có thể biến một rotation bình thường thành outage kéo dài.
+
+### 16.4. Đồng hồ và thời gian
+
+Certificate validity phụ thuộc thời gian. Clock drift có thể khiến certificate bị coi là chưa hiệu lực hoặc hết hạn. Cần:
+
+- Đồng bộ thời gian đáng tin trên node, VM, container host và control plane.
+- Theo dõi clock skew.
+- Định nghĩa renewal buffer đủ lớn.
+- Xử lý thời gian trong test/DR.
+- Không sửa thời gian hệ thống tùy tiện để bỏ qua lỗi certificate.
+
+## 17. Availability, disaster recovery và outage của PKI
+
+PKI là dependency quan trọng. Nếu issuer/CA, KMS/HSM, identity provider hoặc trust bundle service ngừng hoạt động, workload có thể không lấy được certificate mới hoặc không xác minh được peer.
+
+### 17.1. Phân loại dependency
+
+- **Issuance dependency:** cần để cấp certificate mới.
+- **Renewal dependency:** cần để duy trì workload identity ngắn hạn.
+- **Handshake dependency:** thường client xác minh chain cục bộ; có thể phụ thuộc OCSP/CRL hoặc network.
+- **Key-use dependency:** workload gọi KMS/HSM mỗi lần ký/giải mã.
+- **Trust distribution dependency:** client nhận CA bundle và policy.
+- **Control-plane dependency:** IDP cập nhật binding/catalog/owner.
+
+Không phải outage PKI nào cũng làm mọi TLS connection hiện hữu ngừng ngay. Tác động phụ thuộc cache, TTL, handshake mới, revocation mode và cách ứng dụng sử dụng key.
+
+### 17.2. Thiết kế availability
+
+| Lớp | Biện pháp |
+| --- | --- |
+| CA/issuer | HA phù hợp, backup/recovery và kiểm soát quyền |
+| KMS/HSM | Multi-zone/region theo key semantics, quota và failover đã thử |
+| Identity provider | Availability, token TTL và federation fallback được thiết kế |
+| Trust bundle | Versioned distribution, cache hợp lệ và rollout status |
+| Rotation controller | Durable queue, idempotency, reconciliation và retry |
+| Runtime | Graceful handling, reload/reconnect và health checks |
+| Observability | Alert expiry backlog, issuer failures, handshake errors |
+
+Không sao chép root CA private key sang nhiều nơi để đạt HA nếu chưa có mô hình HSM/ceremony và dual control. Availability không được đổi thành key exposure.
+
+### 17.3. Hành vi khi issuer tạm thời không sẵn sàng
+
+- Không tự tạo private key/certificate bằng một CA không được tin cậy.
+- Không tắt hostname verification hoặc mTLS để “khôi phục nhanh”.
+- Không dùng certificate hết hạn như fallback không giới hạn.
+- Dùng retry/backoff và trạng thái reconciling.
+- Theo dõi certificate còn bao lâu trước expiry.
+- Ưu tiên renew workload theo criticality và thời gian còn lại.
+- Kích hoạt DR/failover đã kiểm thử nếu điều kiện đạt.
+- Báo owner biết tác động và thời gian còn lại, không gửi private key.
+
+### 17.4. Disaster recovery và key backup
+
+Backup CA/KMS/HSM key là chủ đề có rủi ro cao. Cần xác định:
+
+- Key nào được backup và key nào không export.
+- Ai có quyền thực hiện backup/restore.
+- Quorum/dual control và custody.
+- Bảo vệ backup encryption keys.
+- Vị trí, region và access control của backup.
+- Quy trình khôi phục và bằng chứng audit.
+- Test restore định kỳ trong môi trường phù hợp.
+
+Không sao lưu mọi leaf private key chỉ để “phòng khi cần”. Với workload có thể tái tạo identity/keypair, cấp mới có thể an toàn và dễ quản lý hơn restore key cũ.
+
+### 17.5. RTO/RPO và certificate lifecycle
+
+RTO/RPO cho PKI/identity services nên được xác định theo impact:
+
+- Nếu issuer ngừng trong 30 phút, certificate nào sắp hết hạn?
+- Có thể duy trì workload hiện tại mà không cấp credential mới không?
+- KMS outage ảnh hưởng request nào?
+- Nếu CA bị compromise, có thể phân phối trust change tới client trong bao lâu?
+- Nếu mất inventory, có thể tái dựng certificate-owner-consumer map từ nguồn nào?
+
+Đừng đặt một RTO cho toàn bộ PKI mà không phân biệt issuance, trust distribution và crypto operation dependencies.
+
+## 18. Incident response: key compromise, sai certificate và trust failure
+
+Sự cố certificate/identity có thể gây giả danh, chặn kết nối hoặc lạm dụng ký. Runbook phải phân biệt **private key compromise, certificate mis-issuance, CA compromise, trust bundle error và identity impersonation**.
+
+### 18.1. Key compromise
+
+1. Xác định key reference/fingerprint, owner, purpose, certificate và consumer liên quan.
+2. Đánh giá khả năng attacker sử dụng key, quyền crypto operation và các bản sao.
+3. Chặn hoặc disable key operation nếu cần và có thẩm quyền.
+4. Revoke certificate/identity theo semantics của CA/peer.
+5. Tạo keypair mới từ nguồn tin cậy, cấp certificate mới.
+6. Cài lên consumer, xác minh handshake và authorization.
+7. Xử lý key cũ ở file, volume, backup, image, cache và HSM/KMS.
+8. Kiểm audit/usage để xác định hành vi đáng ngờ.
+9. Cập nhật inventory, policy và test để tránh tái diễn.
+
+### 18.2. Certificate cấp sai SAN hoặc identity
+
+- Chặn sử dụng certificate và xác định endpoint/peer đã tin nó.
+- Revoke certificate sai.
+- Kiểm nguồn CSR, ownership validation, issuer profile và approval.
+- Xác định có certificate khác được cấp cùng lỗi không.
+- Cấp lại đúng SAN/profile và kiểm handshake.
+- Sửa policy/admission/registration để ngăn yêu cầu tương tự.
+
+### 18.3. Trust bundle sai
+
+Một trust bundle thiếu CA có thể gây lỗi handshake; thêm CA không đúng có thể khiến client tin peer ngoài dự kiến. Cần:
+
+- Xác định bundle version và consumer cohort.
+- Dừng rollout nếu chưa phát tán rộng.
+- Rollback hoặc phát bundle sửa theo quy trình.
+- Kiểm các client/replica đã nạp nội dung nào.
+- Kiểm handshake và authorization sau phục hồi.
+- Ghi lại fingerprint và policy version.
+
+### 18.4. Workload identity bị giả mạo
+
+Nếu attacker có thể lấy SVID/certificate hoặc token của workload, nó có thể giả danh service. Phải:
+
+- Thu hồi registration/identity binding bị ảnh hưởng.
+- Disable hoặc giới hạn workload principal.
+- Reissue identity cho workload sạch.
+- Kiểm quyền node/agent/ServiceAccount và attestation source.
+- Kiểm logs truy cập dịch vụ và hành động đã thực hiện.
+- Đảm bảo service đích không chỉ tin tên identity mà bỏ authorization.
+
+### 18.5. Incident record metadata-only
+
+Incident record nên lưu:
+
+- Incident ID, severity, detected_at và owner.
+- Certificate/key reference và fingerprint có phân quyền.
+- Service, environment, issuer và trust domain.
+- Action đã thực hiện, policy/approval và timestamp.
+- Consumer verification và revocation status.
+- Known impact, unresolved copies và next review.
+
+Không lưu private key, token issuer hoặc raw CSR/request nếu không có nhu cầu đã đánh giá.
+
+## 19. Kiểm thử certificate và key lifecycle
+
+Test không chỉ kiểm issuer trả certificate. Cần kiểm cả identity, trust, runtime install, handshake, renewal và revoke.
+
+### 19.1. Test matrix
+
+| Nhóm | Test | Kết quả mong đợi |
+| --- | --- | --- |
+| Issuance | Principal hợp lệ yêu cầu đúng profile | Issue đúng SAN/usage/TTL |
+| Ownership | Requester xin SAN ngoài scope | Deny |
+| CSR | CSR signature đúng nhưng SAN không được sở hữu | Deny |
+| Key | Workload không có quyền đọc/export key | Deny |
+| KMS/HSM | Principal gọi operation không được cấp | Deny và audit |
+| Trust | Client không tin CA chain | Handshake fail |
+| Hostname | SAN không khớp endpoint | Client reject |
+| EKU | Client certificate dùng sai purpose | Reject theo policy |
+| Expiry | Certificate hết hạn | Không được chấp nhận |
+| Renewal | Certificate mới được cấp và cài | Fingerprint mới xuất hiện ở mọi consumer |
+| Rotation | Một replica chưa reload | Chưa đánh dấu completed |
+| Revocation | Certificate bị revoke | Consumer áp dụng trạng thái theo semantics đã định |
+| CA rollover | Bundle mới rollout từng cohort | Client trust đúng chain trước leaf switch |
+| Outage | Issuer timeout | Retry/reconcile, không tạo duplicate hoặc fallback không tin |
+| Inventory | Certificate không có owner | Alert/review, không tự xóa mù |
+
+### 19.2. Negative tests quan trọng
+
+- Workload staging không lấy được certificate profile production.
+- Developer không thể yêu cầu SAN của service khác.
+- Pipeline không export private key hoặc gọi signing key ngoài release scope.
+- Certificate issuer không ký CA certificate nếu profile chỉ cấp leaf.
+- Client không được phép tắt hostname verification trong golden path.
+- Rotation controller không retire certificate đang được consumer dùng ngoài plan.
+- Người biết certificate ID không tự xem key reference/secret.
+- Một certificate revoked không được xem như active chỉ vì catalog cache cũ.
+
+### 19.3. Dùng fixture và key test
+
+Không dùng private key production hoặc certificate có quyền thật trong test. Dùng:
+
+- Test CA/trust domain riêng.
+- Keypair và certificate fixture không được trust production.
+- Hostname thuộc domain test.
+- Workload identity test và policy sandbox.
+- Marker giả cho secret/key references.
+- Issuer/provider simulator để kiểm lỗi timeout, invalid SAN và revoke.
+
+Test data không nên vô tình được cài vào trust store production hoặc dùng chung với workload thật.
+
+### 19.4. Kiểm consumer thực tế
+
+Khi kiểm certificate version:
+
+- Đọc fingerprint/certificate metadata đang được endpoint trình bày.
+- Kiểm SAN, issuer, validity và EKU.
+- Test handshake từ client/peer đúng môi trường.
+- Kiểm mọi replica/region/ingress node.
+- Xác minh application authorization sau handshake.
+- Kiểm old certificate không còn được sử dụng theo policy.
+
+Không lấy thông báo từ issuer làm bằng chứng duy nhất. **Issuer biết nó đã cấp gì; runtime verification chứng minh ứng dụng đang dùng gì.**
+
+## 20. Những sai lầm thường gặp trong quản lý vòng đời
+
+| Sai lầm | Hệ quả | Điều chỉnh |
+| --- | --- | --- |
+| Coi certificate là private key | Lộ key hoặc phân loại sai file bundle | Inventory riêng certificate, key reference và exportability |
+| Coi SAN do requester khai là danh tính đã xác minh | Issuer cấp certificate cho service/domain khác | Kiểm ownership và identity attestation |
+| Ký mọi CSR hợp lệ về chữ ký | CSR có thể yêu cầu SAN ngoài scope | Kiểm principal, profile, SAN và approval |
+| Dùng một CA/profile cho mọi môi trường mà không phân ranh giới | Staging identity có thể được tin ở production | Tách trust domain/profile hoặc policy rõ |
+| Cấp wildcard SAN rộng | Một key có thể đại diện quá nhiều endpoint | Giới hạn SAN theo service/purpose |
+| Để leaf certificate tồn tại quá lâu | Kéo dài thời gian key compromise có thể bị lợi dụng | TTL phù hợp và renewal tự động |
+| Certificate ngắn hạn nhưng không có renewal automation | Outage do expiry thường xuyên | Theo dõi renewal backlog và consumer verification |
+| Chỉ rotate certificate mà giữ key cũ | Key compromise không được giải quyết | Phân biệt renewal với key rotation; thay key khi cần |
+| Copy private key vào Git/CI/image để dễ deploy | Key bị nhân bản ra nhiều hệ thống | Runtime keystore, KMS/HSM hoặc secret delivery |
+| Cho KMS key không export nên bỏ authorization | Principal có thể lạm dụng sign/decrypt | Giới hạn crypto operation, context và audit |
+| Dùng chung private key cho nhiều service | Blast radius và khó revoke riêng | Key/certificate theo workload và purpose |
+| Tin mTLS là authorization hoàn chỉnh | Peer đã xác thực vẫn có thể gọi API trái quyền | Authorization ở application/service layer |
+| Tắt hostname verification để xử lý lỗi | Client có thể tin nhầm server | Sửa SAN/chain/trust; không bỏ xác minh |
+| Tin certificate issued là service đã chuyển | Process vẫn dùng certificate cũ | Kiểm fingerprint/handshake ở mọi replica |
+| Coi xóa Kubernetes Secret là revoke key | Key có thể còn trong Pod, backup, node/cache | Revoke tại issuer/KMS và kiểm các bản sao |
+| Không kiểm service account/Pod creation | Workload khác có thể dùng identity đặc quyền | Admission/RBAC và effective access-path review |
+| Thêm CA mới mà không kiểm consumer | Trust mở rộng hoặc handshake fail | Versioned trust bundle, rollout theo cohort |
+| Xóa CA cũ trước khi client nhận CA mới | Outage diện rộng | Overlap khi an toàn, verify trước khi retire |
+| Dùng OCSP/CRL mà không test client semantics | Một số client soft-fail hoặc không kiểm | Kiểm runtime và quyết định fail-open/closed |
+| Revoke certificate nhưng không đóng session cũ | Kết nối hiện hữu có thể tiếp tục | Kiểm connection pool, session resumption và restart |
+| Không đồng bộ thời gian | Certificate bị coi chưa hiệu lực/hết hạn | Time sync và clock-skew monitoring |
+| Tự backup mọi private key | Tạo thêm bản sao nhạy cảm | Backup theo key class và recovery policy |
+| Quét endpoint là inventory đầy đủ | Bỏ sót key dự phòng/certificate không đang được trình | Đối chiếu CA records, catalog và owner |
+| Xóa orphan certificate tự động | Có thể ngắt dependency chưa biết | Quarantine/review và kiểm consumer |
+| Dùng một SLO cho issuance | Bỏ sót rollout/handshake/revoke | Đo renewed-and-verified và trust propagation |
+
+## 21. Tích hợp vòng đời vào service catalog và golden path
+
+Certificate lifecycle nên xuất hiện trong hành trình developer tạo và vận hành service, không phải một portal riêng mà người dùng chỉ nhớ tới khi có cảnh báo hết hạn.
+
+### 21.1. Metadata hiển thị trong catalog
+
+Một catalog entry có thể trình bày:
+
+- Service owner và technical owner.
+- Certificate profile và mục đích.
+- Certificate reference/fingerprint rút gọn theo quyền.
+- Issuer/trust domain.
+- NotAfter và renewal status.
+- Consumer/endpoint scope.
+- Last verified handshake.
+- Rotation/renewal operation và người hỗ trợ.
+
+Không hiển thị private key, key export, CA signing credentials hoặc raw provider response. SAN/hostnames nội bộ cũng cần scope phù hợp.
+
+### 21.2. Template khởi tạo certificate đúng cách
+
+Khi tạo service mới, template có thể:
+
+1. Đăng ký workload identity.
+2. Chọn certificate profile đã được duyệt.
+3. Yêu cầu SAN/URI trong scope.
+4. Tạo key/CSR trong agent hoặc KMS/HSM.
+5. Cấp certificate từ issuer.
+6. Gắn certificate reference vào runtime integration.
+7. Đăng ký renewal policy và owner.
+8. Thêm metadata vào catalog.
+
+Template không nên yêu cầu developer tự tạo private key trên laptop rồi upload lên Git hoặc paste vào portal.
+
+### 21.3. Self-service renewal
+
+Một developer/service owner cần có thể:
+
+- Xem certificate sắp hết hạn.
+- Xem renewal đã bắt đầu hay đang bị chặn.
+- Trigger renewal nếu profile cho phép.
+- Xem consumer verification.
+- Biết cần cập nhật endpoint/partner trust nếu có.
+- Yêu cầu hỗ trợ khi policy hoặc issuer không cho phép.
+
+Automation nên xử lý routine renewal. Developer không cần quyền CA admin hoặc quyền export private key để hoàn tất công việc thường ngày.
+
+### 21.4. Policy-as-code và guardrails
+
+Policy có thể kiểm:
+
+- Profile được phép theo service type/environment.
+- SAN nằm trong ownership scope.
+- Key algorithm/usage phù hợp.
+- TTL không vượt giới hạn.
+- Issuer/trust domain đúng.
+- Approval khi certificate có SAN/usage đặc biệt.
+- Không sử dụng private key hoặc trust bundle ngoài scope.
+
+Admission policy, API policy và issuer policy cần nhất quán. Nếu chỉ UI kiểm SAN, caller có thể gọi API trực tiếp. Nếu chỉ API kiểm mà CA cho phép request khác, boundary vẫn có thể bị bypass.
+
+## 22. Tình huống A: tạo service mới với mTLS nội bộ
+
+### 22.1. Bối cảnh
+
+Team orders tạo orders-api staging từ template. Ứng dụng cần gọi payments-api staging qua mTLS. IDP có workload identity provider, PKI issuer nội bộ và service catalog.
+
+### 22.2. Quyết định thiết kế
+
+| Thành phần | Quyết định |
+| --- | --- |
+| Workload identity | Identity riêng cho orders-api staging |
+| Certificate profile | Client mTLS, SAN URI thuộc trust domain staging |
+| Key generation | Workload agent tạo key/CSR trong runtime boundary |
+| Issuer | Intermediate CA non-production |
+| Key storage | Agent/keystore được bảo vệ, không lưu trong repo |
+| Trust | Payments-api chỉ tin trust bundle staging phù hợp |
+| Authorization | Payments policy chỉ cho identity orders-api gọi API được phép |
+| Renewal | Controller tự động renew trước hạn và verify handshake |
+| Catalog | Alias, issuer, expiry, owner, state và operation reference |
+
+### 22.3. Hành trình
+
+~~~mermaid
+flowchart TD
+    A[Developer tạo orders-api staging] --> B[IDP xác minh owner và workload]
+    B --> C[Policy chọn profile client mTLS]
+    C --> D[Agent tạo key và CSR]
+    D --> E[Issuer kiểm SAN/profile và cấp certificate]
+    E --> F[Agent cài key/certificate vào runtime]
+    F --> G[orders-api gọi payments-api]
+    G --> H[payments-api kiểm trust, identity và authorization]
+    H --> I[Handshake và API test đạt]
+    I --> J[Catalog ghi trạng thái active và expiry]
+~~~
+
+### 22.4. Tiêu chí hoàn tất
+
+- Identity runtime được xác minh, không dựa vào service name tự khai.
+- SAN đúng workload orders-api staging.
+- Key không xuất hiện trong Git, image, CI log hoặc catalog.
+- Payments-api tin đúng trust domain và authorization policy.
+- Handshake thành công từ workload thật.
+- Catalog ghi active sau khi verification đạt.
+- Renewal được tự động hóa và có owner.
+
+Nếu issuer trả certificate nhưng workload không reload, trạng thái phải là issued_pending_installation hoặc tương đương, không phải active.
+
+## 23. Tình huống B: gia hạn certificate production có nhiều replica
+
+### 23.1. Bối cảnh
+
+Gateway production có sáu replica và certificate server TLS sẽ hết hạn trong một khoảng thời gian ngắn. Certificate mới được cấp từ issuer hiện tại; mỗi replica có cơ chế reload riêng. Client bên ngoài có thể cache session và trust information.
+
+### 23.2. Lập kế hoạch trước khi renew
+
+- Kiểm inventory: SAN, issuer, key fingerprint, expiry và tất cả endpoint.
+- Xác định replica, region, load balancer và ingress controller.
+- Xác minh certificate mới đúng chain, SAN, EKU, key algorithm và TTL.
+- Kiểm tra có thể overlap hai certificate hay không.
+- Chọn canary, health check và điều kiện dừng.
+- Chuẩn bị rollback/forward-fix và owner trực.
+- Xác định khi nào được retire/revoke certificate cũ.
+
+### 23.3. Thực hiện theo cohort
+
+1. Issue certificate/key version mới.
+2. Cài trên một replica canary.
+3. Kiểm endpoint trình fingerprint mới và handshake từ client.
+4. Theo dõi TLS errors, latency và application health.
+5. Rollout các replica còn lại theo cohort.
+6. Kiểm mọi region/edge node.
+7. Xác nhận không còn traffic dùng certificate cũ theo tiêu chí phù hợp.
+8. Retire/revoke certificate cũ khi an toàn và được policy cho phép.
+
+### 23.4. Khi một replica không reload
+
+Không đánh dấu rotation hoàn tất. Xác định:
+
+- Replica còn dùng file/Secret version nào.
+- Process có reload được không.
+- Proxy/ingress có cache certificate không.
+- Node/CSI/agent có lỗi phân phối không.
+- Có thể restart/rollout an toàn không.
+- Nếu cần, có thể loại replica khỏi traffic trong lúc sửa không.
+
+Catalog phải hiển thị partial rollout/verification pending để owner và SRE hiểu đúng trạng thái.
+
+## 24. Tình huống C: partner mTLS yêu cầu CA rollover
+
+### 24.1. Bối cảnh
+
+Một đối tác sẽ thay CA intermediate. orders-api dùng client certificate để kết nối partner endpoint; partner cũng xác minh certificate của client. Hai bên cần phối hợp chuyển trust mà không làm gián đoạn giao dịch.
+
+### 24.2. Những dependency cần ghi nhận
+
+- Partner trust bundle hiện tại và phiên bản mới.
+- CA chain mới và thời điểm bắt đầu tin cậy.
+- Client certificate hiện tại, issuer và expiry.
+- Client pinning hoặc allowlist public key nếu có.
+- Lịch rollout partner/client và cửa sổ test.
+- Contact security/operations hai bên.
+- Quy trình revoke khẩn cấp nếu CA cũ bị compromise.
+
+### 24.3. Kế hoạch chuyển đổi
+
+1. Nhận fingerprint/chain mới qua kênh xác minh độc lập.
+2. Kiểm certificate chain và policy với partner.
+3. Thêm CA mới vào trust bundle client theo change plan.
+4. Xác minh client đã nhận trust bundle mới.
+5. Test handshake với endpoint dùng chain mới.
+6. Phối hợp partner chuyển dần certificate/issuer.
+7. Theo dõi giao dịch thật và handshake errors.
+8. Loại CA cũ khi mọi consumer đã chuyển và không còn dependency.
+
+Nếu CA cũ bị compromise, không dùng kế hoạch overlap thông thường; incident owner cần quyết định distrust và chuyển đổi khẩn cấp.
+
+## 25. Workshop: thiết kế certificate lifecycle cho IDP
+
+### 25.1. Bối cảnh
+
+Một tổ chức có ba nhu cầu:
+
+**A. orders-api staging:** service mới gọi payments-api qua mTLS, được tạo từ software template.
+
+**B. public-gateway production:** gateway có certificate server TLS, sáu replica và yêu cầu renew tự động.
+
+**C. partner-connector production:** kết nối mTLS với đối tác, đang dùng certificate từ CA sắp rollover.
+
+Platform có service catalog, self-service API, workload identity provider, PKI issuer và secret manager. Đội vận hành chưa có inventory thống nhất và thường chỉ phát hiện certificate hết hạn qua sự cố.
+
+### 25.2. Nhiệm vụ A — lập inventory
+
+Với từng workload, xác định:
+
+- Service/technical owner và môi trường.
+- Certificate purpose/profile, SAN, issuer và trust domain.
+- Key reference, algorithm, exportability và nơi lưu.
+- Consumer/replica/peer và trust bundle version.
+- Issued_at, not_after, renewal window và status.
+- Renewal/revoke controller và incident owner.
+
+Không đưa private key vào inventory.
+
+### 25.3. Nhiệm vụ B — thiết kế state machine
+
+Vẽ các trạng thái từ request tới active, renewal_due, issuing_new, deploying, verifying, retiring_old, revoked và retired. Bổ sung trạng thái partial/unknown/reconciling khi phù hợp. Nêu rõ sự kiện nào cho phép chuyển trạng thái và principal nào được thực hiện.
+
+### 25.4. Nhiệm vụ C — viết policy profile
+
+Tạo profile cho:
+
+- Client mTLS staging của orders-api.
+- Server TLS production của public-gateway.
+- Partner client mTLS production.
+
+Mỗi profile phải nêu issuer, SAN scope, algorithm/key usage, TTL, approval, key storage, renewal và revocation. Dùng domain/trust domain giả trong bài tập.
+
+### 25.5. Nhiệm vụ D — kiểm thử
+
+Thiết kế tối thiểu tám test:
+
+1. Requester hợp lệ nhận đúng certificate profile.
+2. Requester xin SAN ngoài scope bị deny.
+3. Workload staging không nhận certificate production.
+4. Client reject certificate sai hostname.
+5. Workload không export được key khi policy yêu cầu non-exportable.
+6. Rotation chưa complete khi một replica còn certificate cũ.
+7. CA rollover chỉ retire CA cũ sau khi consumer verification đạt.
+8. Revoked certificate không còn được chấp nhận theo semantics đã định.
+
+Thêm test issuer outage, clock skew, KMS quota và trust bundle rollout incomplete.
+
+### 25.6. Mẫu decision record
+
+~~~yaml
+# Mẫu workshop, không phải cấu hình PKI production.
+decision_id: orders-api-staging-mtls
+service:
+  id: orders-api
+  environment: staging
+  owner: orders-team
+identity:
+  trust_domain: spiffe://corp.example
+  workload_ref: orders-api-staging
+certificate:
+  profile: internal-service-mtls
+  issuer: nonproduction-intermediate
+  san_scope: orders-namespace-only
+  key_algorithm: ECDSA-P256
+  key_exportable: false
+  renewal: automatic
+  rotation_verification: runtime_handshake
+trust:
+  peer: payments-api-staging
+  bundle_version: staging-trust-v4
+guardrails:
+  - "No private key in Git, image, CI output or catalog"
+  - "SAN ownership is verified"
+  - "Cross-environment issuance is denied"
+  - "Active state requires consumer handshake verification"
+status: proposed_for_pilot
+~~~
+
+### 25.7. Câu hỏi tự kiểm tra
+
+1. Certificate và private key khác nhau thế nào?
+2. Vì sao chữ ký CSR hợp lệ không chứng minh requester sở hữu SAN?
+3. Trust anchor và intermediate CA có vai trò gì?
+4. Vì sao trust bundle cần version và rollout verification?
+5. KMS/HSM không export private key nhưng vẫn cần authorization ra sao?
+6. TLS authentication khác application authorization như thế nào?
+7. Vì sao certificate issued không có nghĩa runtime đã sử dụng certificate mới?
+8. Renewal khác key rotation và CA rollover như thế nào?
+9. CRL và OCSP có giới hạn vận hành gì?
+10. Revoke certificate có tự đóng connection hiện hữu không?
+11. Khi nào overlap an toàn và khi nào phải revoke khẩn?
+12. Vì sao certificate ngắn hạn cần control plane đáng tin cậy?
+13. Làm thế nào inventory phát hiện orphan certificate?
+14. Kubernetes Secret/CSI/service mesh có những trust boundary nào?
+15. Nếu CA bị compromise, vì sao không nên chỉ áp dụng routine rollover?
+
+## 26. Checklist nghiệm thu quản lý certificate, key và connection identity
+
+### 26.1. Inventory và ownership
+
+- [ ] Có inventory certificate, key reference, issuer, SAN, purpose, owner và consumer.
+- [ ] Certificate và private key được phân loại riêng; bundle chứa key được nhận diện đúng.
+- [ ] Mọi certificate production có service owner và technical consumer owner.
+- [ ] Có nguồn đối chiếu giữa catalog, CA issuance records, KMS/HSM, runtime và endpoint scans.
+- [ ] Có quy trình xử lý orphan/unmanaged/expired certificates.
+- [ ] Trust bundle có version, fingerprint, owner và rollout state.
+
+### 26.2. PKI, profile và key protection
+
+- [ ] Root/intermediate/issuer hierarchy có trust boundary và owner rõ.
+- [ ] Certificate profile giới hạn SAN, key usage/EKU, algorithm và TTL.
+- [ ] CSR được kiểm principal, ownership và profile trước khi ký.
+- [ ] Private key được tạo bằng nguồn random đáng tin cậy.
+- [ ] Key storage phù hợp workload và exportability policy.
+- [ ] KMS/HSM operation permissions được giới hạn theo principal/action/key/purpose.
+- [ ] CA private signing key có protection, dual control và recovery policy phù hợp.
+- [ ] Không có private key trong Git, image, artifact, CI output, log hoặc catalog.
+
+### 26.3. Identity, TLS và runtime
+
+- [ ] Workload identity được xác thực, không dựa vào service name tự khai.
+- [ ] Trust domain và issuer được phân tách theo môi trường/mục đích khi cần.
+- [ ] Client xác minh chain, SAN/hostname, validity, EKU và trust.
+- [ ] TLS/mTLS không bị tắt hostname verification hoặc bỏ qua validation để chữa cháy.
+- [ ] Authorization tầng ứng dụng được thực hiện sau TLS authentication.
+- [ ] Kubernetes/CSI/service mesh/controller RBAC và effective access paths được kiểm tra.
+- [ ] Runtime có cách reload/restart/reconnect và xác minh certificate version.
+- [ ] Trust bundle được phân phối và xác minh ở mọi consumer trong scope.
+
+### 26.4. Renewal, rotation, revoke và resilience
+
+- [ ] Có renewal window dựa trên TTL, issuer latency, rollout và recovery time.
+- [ ] Rotation state machine phân biệt issued, distributed, active, verified và retired.
+- [ ] Routine rotation có canary/overlap khi an toàn và rollback/forward-fix plan.
+- [ ] Key compromise có incident path và revoke khẩn cấp.
+- [ ] CRL/OCSP/short-lived certificate semantics được kiểm ở client thực tế.
+- [ ] CA rollover có trust bundle rollout, consumer verification và kế hoạch retire.
+- [ ] KMS/HSM/issuer/identity outage có HA/DR, retry và reconciliation.
+- [ ] Backup/recovery của key tuân policy; không tạo bản sao private key tùy tiện.
+- [ ] Có cảnh báo expiry backlog, renewal failure, handshake errors và trust rollout incomplete.
+
+### 26.5. Kiểm thử và trải nghiệm developer
+
+- [ ] Có positive và negative tests cho issuance, SAN ownership, trust, TLS/mTLS và authorization.
+- [ ] Có test certificate expiry, key rotation, revocation và CA rollover.
+- [ ] Có test mọi replica/endpoint đã dùng certificate version mới.
+- [ ] Test dùng CA/key/identity riêng, không dùng private key production.
+- [ ] Catalog hiển thị owner, profile, expiry và state theo quyền.
+- [ ] Developer có thể request/renew và theo dõi mà không cần CA admin hoặc export private key.
+- [ ] Completion dựa trên runtime handshake/consumer verification, không chỉ issuer response.
+- [ ] Có runbook, owner, support path và incident communication với partner khi cần.
+
+## 27. Kết luận ứng dụng
+
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, certificate, private key và connection identity phải được quản lý như **một lifecycle có owner và consumer**, không phải những file được tạo một lần rồi quên. Service catalog giữ metadata và trạng thái; template/self-service API nhận ý định; policy kiểm requester, SAN, purpose và môi trường; PKI issuer cấp certificate; KMS/HSM hoặc runtime agent bảo vệ key; workload sử dụng identity để thiết lập kết nối; rotation controller gia hạn và xác minh consumer.
+
+Một thiết kế tốt phân biệt **certificate issuance, key generation/use, TLS trust, application authorization, renewal, rotation, revocation và CA rollover**. Nó kiểm chứng endpoint thật đang trình đúng certificate, mọi replica đã chuyển và peer vẫn xác minh đúng trust chain. Khi key hoặc CA bị compromise, tổ chức có thể thu hồi danh tính, chuyển key/trust, khôi phục consumer và lưu audit mà không phát tán private key.
+
+Đây là cách biến quản lý PKI từ một công việc thủ công, dễ quên hạn thành capability tự phục vụ có guardrails, có thể quan sát và vận hành được trong IDP.

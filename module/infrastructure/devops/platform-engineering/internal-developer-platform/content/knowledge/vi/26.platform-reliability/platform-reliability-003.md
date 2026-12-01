@@ -1,666 +1,995 @@
 # Thiết lập SLI, SLO và điều kiện cảnh báo cho API và công việc nền tảng
 
-Internal Developer Platform (IDP) cung cấp những năng lực mà lập trình viên sử dụng mỗi ngày: service catalog, template, self-service API, provisioning, deployment, artifact registry, identity, secrets và các dịch vụ dùng chung. Khi một năng lực nền tảng suy giảm, nhiều nhóm có thể cùng bị ảnh hưởng. Vì vậy, đội nền tảng cần đo độ tin cậy theo kết quả mà người dùng nhận được và thiết lập cảnh báo đủ sớm để xử lý trước khi tác động lan rộng.
+Một developer gửi yêu cầu tạo service mới qua Internal Developer Platform (IDP). API trả HTTP 202 trong 120 ms, nên dashboard API latency vẫn xanh. Nhưng workflow nằm trong queue 18 phút, worker liên tục retry khi gọi cloud provider và database chỉ được tạo sau khi deadline onboarding đã qua. Ở tình huống khác, queue depth tăng gấp đôi nhưng tất cả job vẫn hoàn tất trước deadline vì worker đang xử lý một đợt tải lớn đã dự kiến. Nếu chỉ alert theo queue depth, đội vận hành nhận nhiều cảnh báo không có tác động; nếu chỉ đo API response, nền tảng có thể báo tốt trong khi developer không hoàn thành được công việc.
 
-Service Level Indicator (SLI) là phép đo định lượng một thuộc tính độ tin cậy. Service Level Objective (SLO) là mục tiêu đặt cho SLI trong một khoảng thời gian. Alert là tín hiệu yêu cầu con người hoặc hệ thống hành động khi có triệu chứng, mức tiêu thụ error budget hoặc điều kiện vận hành cần chú ý. Ba khái niệm có liên quan nhưng phục vụ các mục đích khác nhau: SLI cho biết điều gì đang xảy ra, SLO xác định mức độ đáng tin cậy cần đạt, còn alert kích hoạt hành động.
+Để vận hành IDP đáng tin cậy, cần chuyển kỳ vọng của người dùng thành **Service Level Indicators (SLI)**, đặt mục tiêu bằng **Service Level Objectives (SLO)** và xác định điều kiện cảnh báo để người có trách nhiệm hành động đúng lúc. Các chỉ số cần phản ánh cả API đồng bộ lẫn workflow bất đồng bộ, bao gồm thời gian chờ, retry, provider dependency, trạng thái cuối và freshness của kết quả.
 
-Trong `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, cần thiết lập SLI/SLO cho cả API đồng bộ lẫn công việc nền tảng bất đồng bộ. API có thể trả lời nhanh nhưng workflow tạo database vẫn bị kẹt trong queue; worker có thể xử lý nhiều job nhưng phần lớn hoàn tất quá thời hạn; provisioning có thể báo thành công nhưng tài nguyên tạo ra sai cấu hình. Bài học này trình bày cách định nghĩa SLI theo hành trình người dùng, chọn SLO, tính error budget và tạo điều kiện cảnh báo có thể hành động.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Các API và công việc nền tảng như service catalog, template rendering, provisioning, policy validation, secret binding, build/deploy, rollback, cleanup và observability onboarding trực tiếp quyết định developer có hoàn thành công việc hay không. Bài học này hướng dẫn xác định SLI/SLO, mẫu số, latency, error budget, alerting theo burn rate, queue và deadline, PromQL minh họa, dashboard, runbook và kiểm thử.
 
-## 1. Độ tin cậy từ góc nhìn người sử dụng nền tảng
+Các con số, metric names, YAML và truy vấn trong bài là **ví dụ thiết kế**, không phải cam kết hoặc ngưỡng production mặc định. Hãy chọn mục tiêu dựa trên baseline, user expectation, workload profile, dependency contract, criticality và chi phí vận hành.
 
-Độ tin cậy của IDP được cảm nhận qua khả năng hoàn thành công việc. Developer muốn tìm được template, tạo service, cấp tài nguyên, triển khai và nhận kết quả có thể dự đoán. Một API trả HTTP 200 nhưng chỉ ghi yêu cầu vào queue mà không bao giờ hoàn tất không phải là một trải nghiệm đáng tin cậy.
+## 1. SLI, SLO, SLA và alert là bốn khái niệm khác nhau
 
-Các hành trình quan trọng có thể gồm:
-
-- Tìm và đọc metadata của một service trong catalog.
-- Tạo repository hoặc service mới từ template.
-- Gửi yêu cầu tạo database, queue hoặc môi trường.
-- Nhận kết quả provisioning trong thời gian cam kết.
-- Publish artifact và tải artifact khi deploy.
-- Lấy credential hoặc workload identity để gọi dependency.
-- Tạo deployment và theo dõi rollout.
-- Đọc dashboard, log hoặc trace khi cần điều tra.
-
-Mỗi hành trình có thể đi qua nhiều thành phần. Đo uptime của portal riêng lẻ không phản ánh được độ tin cậy của toàn bộ hành trình. SLI nên đo kết quả tại ranh giới mà người dùng quan tâm, đồng thời có metric nội bộ để chẩn đoán từng bước.
-
-## 2. Phân biệt SLI, SLO, SLA và alert
-
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Khái niệm | Ý nghĩa | Ví dụ trong IDP |
 |---|---|---|
-| SLI | Đang đo thuộc tính nào và kết quả thực tế ra sao? | 99,92% yêu cầu provisioning hợp lệ hoàn tất trong 15 phút |
-| SLO | Mục tiêu nội bộ cần đạt trong cửa sổ nào? | Ít nhất 99,5% yêu cầu hợp lệ hoàn tất trong 15 phút trong 30 ngày |
-| SLA | Cam kết chính thức với khách hàng/người dùng và hệ quả nếu không đạt | Cam kết dịch vụ trong hợp đồng hoặc chính sách nội bộ có điều khoản cụ thể |
-| Alert | Khi nào cần điều tra hoặc hành động? | Burn rate cao cho thấy error budget có thể cạn nhanh |
+| **SLI** | Chỉ số đo một khía cạnh chất lượng dịch vụ | Tỷ lệ request tạo service hoàn tất đúng deadline |
+| **SLO** | Mục tiêu cần đạt cho SLI trong cửa sổ thời gian | 99% provisioning journeys hoàn tất trong 15 phút |
+| **SLA** | Cam kết dịch vụ với bên sử dụng, có thể kèm hệ quả khi vi phạm | Cam kết hỗ trợ hoặc service credit theo hợp đồng nội bộ |
+| **Alert** | Thông báo cần người hoặc hệ thống hành động | Burn rate provisioning SLO tăng nhanh |
 
-SLO thường là công cụ quản trị kỹ thuật và ưu tiên công việc. SLA có thể bao gồm cam kết pháp lý, tín dụng dịch vụ hoặc điều khoản bồi hoàn. Không nên tự động xem một SLO nội bộ là SLA.
+SLI là phép đo, SLO là mục tiêu, SLA là cam kết có tính quản trị/hợp đồng, còn alert là cơ chế phát hiện và điều phối hành động. Một alert không tự tạo ra SLO; một dashboard có metric cũng không có nghĩa là dịch vụ đã có mục tiêu reliability.
 
-Alert không phải là một SLO khác. Alert có thể dựa trên burn rate, triệu chứng trực tiếp, saturation hoặc lỗi của telemetry. Một metric vượt ngưỡng trong vài giây chưa chắc cần page; một SLO đang bị tiêu thụ nhanh có thể cần phản ứng ngay cả khi từng metric riêng lẻ chưa chạm ngưỡng cố định.
+### 1.1. SLI phải đo điều người dùng nhận được
 
-## 3. Chọn hành trình và thuộc tính cần đo
+Một SLI tốt:
+- Gắn với hành trình hoặc outcome có ý nghĩa.
+- Có định nghĩa numerator, denominator và eligibility.
+- Có unit, time window và nguồn dữ liệu.
+- Có semantics khi thiếu dữ liệu hoặc query lỗi.
+- Có owner và cách kiểm chứng.
+- Có thể dẫn tới quyết định cải thiện.
 
-Trước khi chọn metric, hãy xác định ai sử dụng năng lực, mục tiêu công việc là gì và thất bại được nhìn thấy như thế nào.
+Không chọn metric chỉ vì backend dễ thu thập. CPU, memory, pod count và queue depth rất hữu ích để chẩn đoán, nhưng thường là **leading indicators hoặc diagnostic signals**, không phải thước đo duy nhất cho chất lượng người dùng.
 
-Ví dụ với self-service database provisioning:
+### 1.2. Một SLO cần có owner và hành động
 
-1. Developer xác thực và chọn service/environment.
-2. Portal gửi request tới API.
-3. API xác thực quyền và policy.
-4. Workflow tạo job và đưa vào queue.
-5. Worker gọi cloud/database provider.
-6. Hệ thống kiểm tra cấu hình và trạng thái tài nguyên.
-7. Catalog cập nhật trạng thái và thông báo kết quả.
+SLO phải có một owner chịu trách nhiệm xem xét, giải thích và cải thiện. Nếu SLO vi phạm nhưng không có ai nhận alert, runbook hoặc quyền thay đổi, nó chỉ là con số báo cáo.
 
-```mermaid
-flowchart TD
-    A[Developer gửi yêu cầu] --> B[API xác thực và tiếp nhận]
-    B --> C[Đưa job vào queue]
-    C --> D[Worker provision resource]
-    D --> E[Kiểm tra resource readiness]
-    E --> F[Cập nhật service catalog]
-    F --> G[Thông báo hoàn tất]
-    B -.-> H[SLI API acceptance]
-    G -.-> I[SLI end-to-end completion]
-    C -.-> J[Queue age và enqueue delay]
-    D -.-> K[Worker duration và provider errors]
-```
+## 2. Bắt đầu từ API và workflow mà developer sử dụng
 
-Sơ đồ cho thấy vì sao cần đo cả bước API tiếp nhận lẫn kết quả end-to-end. Các metric queue và worker giúp giải thích nơi phát sinh độ trễ.
+IDP thường có hai kiểu tương tác chính.
 
-Từ góc nhìn người dùng, hành trình chỉ hoàn tất khi tài nguyên sẵn sàng và thông tin truy cập được cung cấp an toàn. API response `202 Accepted` chỉ xác nhận yêu cầu đã được tiếp nhận. Vì vậy, cần ít nhất một SLI cho khả năng tiếp nhận API và một SLI khác cho tỷ lệ/thời gian hoàn tất workflow.
+**API đồng bộ**
+- Login/session exchange.
+- Tìm kiếm service catalog hoặc template.
+- Validate request và policy.
+- Đăng ký metadata.
+- Đọc workflow status.
+- Query observability metadata.
 
-### 3.1. Chọn ranh giới đo
+**Workflow bất đồng bộ**
+- Tạo repository và bootstrap pipeline.
+- Provision database, queue, bucket hoặc namespace.
+- Build, deploy, promote và rollback.
+- Bind secrets/certificates.
+- Reconcile resource với service catalog.
+- Tạo preview environment và cleanup.
+- Chạy scheduled maintenance hoặc policy scan.
 
-Đặt SLI ở điểm mà người dùng có thể quan sát hoặc xác minh. Ví dụ:
-
-- API SLI đo từ khi request hợp lệ tới khi response được trả.
-- Workflow SLI đo từ khi request được chấp nhận tới khi resource sẵn sàng.
-- Deployment SLI đo từ khi rollout bắt đầu tới khi workload đạt trạng thái healthy.
-- Artifact SLI đo khả năng publish/pull artifact đã được policy chấp thuận.
-
-Metric nội bộ như worker CPU, queue depth hoặc provider API latency giải thích nguyên nhân nhưng không thay thế SLI kết quả.
-
-### 3.2. Phân loại request hợp lệ
-
-Định nghĩa denominator rõ ràng. Request không hợp lệ do thiếu trường bắt buộc hoặc bị từ chối vì requester không có quyền thường không nên tính là lỗi availability của nền tảng. Tuy nhiên, request bị từ chối do policy là một kết quả sản phẩm cần theo dõi riêng để phát hiện policy sai hoặc trải nghiệm khó hiểu.
-
-Lỗi 429 do hệ thống tự áp dụng rate limit có thể được tính là lỗi nếu người dùng đã ở trong phạm vi sử dụng được cam kết. Lỗi 4xx do người dùng gửi dữ liệu sai thường được loại khỏi SLI thành công, nhưng cần thống kê riêng. Lỗi provider hoặc lỗi nội bộ khi xử lý request hợp lệ thường phải tính vào SLI thất bại.
-
-## 4. Định nghĩa SLI cho API
-
-API thường cần đo availability, latency và đôi khi correctness hoặc freshness. Không nên chỉ đo tỷ lệ HTTP 2xx vì một response thành công có thể không phản ánh kết quả nghiệp vụ.
-
-### 4.1. Availability SLI
-
-Một cách định nghĩa phổ biến:
-
-\[
-SLI_{availability}=\frac{\text{số request hợp lệ hoàn tất thành công}}{\text{tổng số request hợp lệ}}
-\]
-
-Ví dụ, API catalog có 99.950 request hợp lệ thành công trên 100.000 request trong cửa sổ đo thì availability SLI là 99,95%.
-
-Định nghĩa “thành công” cần chỉ rõ:
-
-- HTTP status nào được coi là thành công.
-- Timeout và connection reset được tính thế nào.
-- Request bị hủy bởi client có được tính không.
-- Rate limit do nền tảng áp dụng có tính vào lỗi không.
-- Response có đúng schema hoặc chứa kết quả cần thiết không.
-- Request được chuyển tới provider nhưng provider thất bại có tính là lỗi không.
-
-Với API tạo job, `202 Accepted` có thể là thành công của SLI tiếp nhận, nhưng không phải thành công của SLI hoàn tất công việc.
-
-### 4.2. Latency SLI
-
-Có thể định nghĩa latency SLI là tỷ lệ request hợp lệ hoàn tất dưới một ngưỡng thời gian:
-
-\[
-SLI_{latency}=\frac{\text{request hợp lệ có latency}\leq T}{\text{tổng request hợp lệ}}
-\]
-
-Ví dụ: ít nhất 99% request đọc catalog hoàn tất trong 300 ms. Đây là định nghĩa dễ gắn với SLO theo sự kiện. Dashboard vẫn nên hiển thị p50, p95 và p99 để phân tích phân phối latency.
-
-Không nên dùng latency trung bình làm chỉ số duy nhất vì một số ít request rất chậm có thể bị che khuất. Cần xác định thời điểm bắt đầu/kết thúc đo và xử lý request bị timeout.
-
-### 4.3. Correctness SLI
-
-Một API có thể trả thành công nhưng kết quả sai: trả metadata cũ, tạo tài nguyên sai owner hoặc bỏ sót field. Với hành trình quan trọng, cần SLI correctness dựa trên kiểm tra schema, invariant hoặc kết quả đối chiếu.
-
-Ví dụ, tỷ lệ yêu cầu tạo service có owner, repository và policy reference đúng như request đã được chấp thuận. Correctness thường cần synthetic check hoặc reconciliation vì không thể suy ra từ HTTP status.
-
-### 4.4. Freshness SLI
-
-Với service catalog, dashboard hoặc inventory đồng bộ bất đồng bộ, dữ liệu có thể tồn tại nhưng đã cũ. Freshness đo độ trễ từ khi thay đổi nguồn phát sinh tới khi trạng thái mới xuất hiện ở nơi người dùng đọc.
-
-Ví dụ: 99% thay đổi service metadata xuất hiện trong catalog trong vòng 2 phút. Cần định nghĩa timestamp nguồn, timestamp nhận và xử lý event đến trễ.
-
-### 4.5. Phân tách theo route và operation
-
-Không nên gộp mọi API vào một SLI nếu có hành vi và mức quan trọng khác nhau. `GET /catalog` có thể cần latency thấp; `POST /provisioning` cần tiếp nhận ổn định và hoàn tất theo thời hạn dài hơn. Có thể định nghĩa SLO theo nhóm operation hoặc journey.
-
-## 5. Định nghĩa SLI cho công việc nền tảng bất đồng bộ
-
-Với worker, queue và workflow engine, throughput cao không đồng nghĩa công việc được hoàn tất đúng hạn. Cần đo kết quả, độ trễ và backlog.
-
-### 5.1. Completion success ratio
-
-\[
-SLI_{completion}=\frac{\text{số job hợp lệ hoàn tất thành công}}{\text{tổng job hợp lệ đã đến hạn đánh giá}}
-\]
-
-Denominator cần tính cả job thất bại và job chưa hoàn tất sau deadline. Nếu chỉ tính job đã kết thúc, các job bị kẹt lâu sẽ biến mất khỏi mẫu số và SLI có thể trông tốt giả tạo.
-
-### 5.2. Completion within deadline
-
-Đối với workflow provisioning, có thể đo tỷ lệ job hoàn tất trước deadline:
-
-\[
-SLI_{deadline}=\frac{\text{job hợp lệ hoàn tất trước deadline}}{\text{tổng job hợp lệ đã đến deadline}}
-\]
-
-Ví dụ: 99% yêu cầu tạo môi trường staging hoàn tất trong 20 phút. Job vẫn đang chạy sau 20 phút phải được tính là chưa đạt, dù cuối cùng có thể hoàn tất.
-
-### 5.3. Queue age và backlog
-
-Queue depth cho biết số lượng job đang chờ; queue age cho biết job cũ nhất đã chờ bao lâu. Một queue có 1.000 job mới phát sinh trong một đợt batch có thể ít đáng lo hơn queue chỉ có 10 job nhưng job cũ nhất đã chờ nhiều giờ.
-
-Nên đo:
-
-- Số job pending theo queue và priority.
-- Tuổi của job cũ nhất.
-- Thời gian từ enqueue tới start.
-- Processing duration.
-- Retry count và dead-letter count.
-- Tỷ lệ job hoàn tất trước deadline.
-- Tỷ lệ job thất bại vĩnh viễn hoặc cần can thiệp thủ công.
-
-### 5.4. Freshness và schedule adherence
-
-Với scheduled job hoặc đồng bộ định kỳ, đo thời điểm dữ liệu được cập nhật lần cuối và độ trễ so với lịch. Một job chạy thành công nhưng bắt đầu muộn nhiều giờ có thể không đáp ứng mục tiêu nghiệp vụ.
-
-### 5.5. Resource readiness
-
-Provisioning không nên được tính hoàn tất chỉ vì provider API trả thành công. Có thể cần kiểm tra resource tồn tại, cấu hình đúng, network/identity hoạt động và catalog được cập nhật. Định nghĩa ready state rõ theo từng loại resource.
-
-## 6. SLI cho các năng lực cụ thể của IDP
-
-Mỗi capability có hành trình và tiêu chí hoàn tất riêng.
-
-| Capability | SLI gợi ý | Điều cần xác định |
+| Loại tương tác | Phản hồi đầu tiên | Outcome thực sự |
 |---|---|---|
-| Service catalog | Availability, read latency, metadata freshness | Catalog có hiển thị owner/version/trạng thái mới nhất không? |
-| Template bootstrap | Success ratio, completion time, correctness | Repository, pipeline và policy có được tạo đầy đủ không? |
-| Self-service API | Valid request success, latency | Phân biệt accept request và hoàn tất workflow |
-| Infrastructure provisioning | Completion within deadline, resource readiness | Provider operation, network, identity và catalog sync |
-| Artifact registry | Push/pull success, digest verification availability | Quyền truy cập và tính toàn vẹn artifact |
-| Identity/secrets | Token issuance success, credential freshness, revoke latency | Credential có đúng scope và hết hạn/thu hồi đúng lúc không? |
-| Deployment platform | Rollout success, deployment duration, rollback rate | Healthy state và thời gian phục hồi |
-| Observability | Telemetry freshness, query availability | Người dùng có dữ liệu đủ mới để điều tra không? |
+| Catalog search | Kết quả trả về | Kết quả đúng scope, đủ mới và có thể dùng |
+| Create service | API accepted | Repository, catalog, pipeline và quyền đã sẵn sàng |
+| Provision database | Request ID/202 | Database Ready, credentials được bind và kết nối thành công |
+| Deploy | Workflow accepted | Desired version được rollout và smoke test pass |
+| Rollback | Action accepted | Version an toàn phục vụ traffic và SLI phục hồi |
+| Cleanup preview | Delete accepted | Tài nguyên đã được thu hồi và catalog reconciled |
 
-Không cần đặt SLO cho mọi metric. Chọn những capability quan trọng, có người dùng rõ ràng và có cách đo đáng tin cậy. Metric chẩn đoán có thể được theo dõi mà không trở thành SLI cam kết.
+**HTTP 202 không phải workflow success.** API acceptance và terminal completion cần SLI riêng để không che thời gian chờ phía sau.
 
-## 7. Thiết kế SLI event-based và tránh sai lệch mẫu số
+## 3. Thiết kế SLI cho API đồng bộ
 
-Một SLI tốt có denominator ổn định và phản ánh các sự kiện mà người dùng thực sự quan tâm.
+API SLI thường tập trung vào availability và latency, nhưng cần xác định request nào thuộc phạm vi đo.
 
-### 7.1. Good event và bad event
+### 3.1. Availability SLI
 
-Với availability, good event là request hợp lệ hoàn tất đúng tiêu chí; bad event là request hợp lệ không đạt. Với latency, good event là request hoàn tất trong ngưỡng; bad event là request chậm hoặc timeout.
+Một cách định nghĩa:
 
-Với async job, mỗi job cần một định danh ổn định và trạng thái kết thúc có thể xác định. Job bị retry không nên bị đếm thành nhiều request độc lập nếu người dùng chỉ gửi một yêu cầu. Có thể đo ở cả hai lớp: request-level journey và attempt-level worker reliability.
+\[
+\text{API availability SLI} =
+\frac{\text{Eligible requests trả kết quả tốt}}
+{\text{Tổng eligible requests}}
+\]
 
-### 7.2. Pending job và job chưa đến hạn
+Good/bad cần được định nghĩa theo contract:
+- Response đúng semantics và status thuộc nhóm thành công.
+- Request không bị lỗi nội bộ hoặc dependency ngoài kiểm soát.
+- API trả kết quả trong giới hạn latency nếu SLI là composite.
+- Response body/schema hợp lệ khi đó là một phần của contract.
 
-Job chưa đến deadline chưa nhất thiết là lỗi. Job đã quá deadline nhưng vẫn pending phải được tính là bad event cho SLI completion-within-deadline. Cần thiết kế query để job pending không biến mất khỏi denominator.
+Không mặc định coi mọi HTTP 2xx là good. Một API trả 200 với payload lỗi, trạng thái stale hoặc thiếu trường bắt buộc có thể không đạt outcome.
 
-### 7.3. Exclusion có kiểm soát
+### 3.2. Phân loại status code
 
-Có thể loại trừ request do người dùng hủy, dữ liệu test hoặc maintenance window đã công bố nếu policy cho phép. Mọi exclusion phải được định nghĩa trước, có lý do và không được thêm sau sự cố chỉ để làm đẹp SLI.
-
-### 7.4. Low traffic
-
-Với dịch vụ ít request, tỷ lệ theo cửa sổ ngắn có thể dao động mạnh. Có thể dùng synthetic probe hoặc đo theo event dài hơn, nhưng synthetic check cần đại diện cho hành trình thật và không được tính trùng với traffic production nếu denominator không phù hợp.
-
-### 7.5. Missing telemetry
-
-Không có metric không đồng nghĩa không có lỗi. Nếu collector, exporter hoặc pipeline telemetry ngừng hoạt động, SLI có thể bị thiếu dữ liệu. Cần alert riêng cho telemetry freshness/ingestion và hiển thị trạng thái “unknown” thay vì coi là 100% healthy.
-
-## 8. Chọn mục tiêu SLO
-
-SLO cần đủ tham vọng để bảo vệ trải nghiệm nhưng không đặt cao đến mức không thể đạt hoặc tiêu tốn nguồn lực không tương xứng.
-
-Khi chọn target, cân nhắc:
-
-- Mức quan trọng của journey đối với developer.
-- Tác động khi capability không hoạt động.
-- Số team và service phụ thuộc.
-- Độ trễ mà người dùng có thể chấp nhận.
-- Khả năng kiểm soát của đội nền tảng.
-- Chất lượng dữ liệu đo và lịch sử vận hành.
-- Chi phí cần thiết để cải thiện thêm độ tin cậy.
-- Dependency bên ngoài và các giới hạn provider.
-
-### 8.1. SLO theo tier
-
-Có thể phân loại capability theo tier:
-
-| Tier | Ví dụ | Định hướng SLO |
+| Kết quả | Xử lý SLI gợi ý | Ghi chú |
 |---|---|---|
-| Critical | Identity, deployment control plane, provisioning core | Mục tiêu cao, alert nhanh và recovery plan rõ |
-| Standard | Service catalog, artifact metadata, shared developer API | Mục tiêu ổn định theo giờ làm việc hoặc toàn thời gian tùy nhu cầu |
-| Best effort | Preview environment, báo cáo không thiết yếu, thử nghiệm | Mục tiêu thấp hơn hoặc không có SLO chính thức; giới hạn kỳ vọng rõ |
+| 2xx và response hợp lệ | Good | Nếu contract của endpoint xác nhận outcome |
+| 3xx | Theo contract | Redirect có thể hợp lệ hoặc là lỗi cấu hình |
+| 4xx do input không hợp lệ | Thường loại khỏi platform availability | Theo dõi riêng validation/user error |
+| 401/403 do quyền thực sự không có | Policy outcome riêng | Không nhất thiết là platform failure |
+| 401/403 do identity/policy integration lỗi | Bad | Người dùng hợp lệ bị chặn |
+| 404 do resource không tồn tại đúng nghĩa | Theo contract | Có thể là kết quả nghiệp vụ bình thường |
+| 409 do conflict/idempotency | Theo contract | Conflict có thể cần xử lý client |
+| 429 do quota công bố rõ | Theo contract và quota SLI | Không được giấu throttling do capacity thiếu |
+| 5xx | Bad | Server hoặc dependency failure |
+| Timeout/connection reset | Bad | Dù không có HTTP status |
+| Response sai schema hoặc sai scope | Bad | Lỗi correctness/security |
+| Query không có dữ liệu kỳ vọng | UNKNOWN/MISSING | Không tự đổi thành good |
 
-Tier cần phản ánh mức tác động và dependency, không chỉ tên đội sở hữu. Một dịch vụ best effort có thể trở thành critical nếu nhiều workflow quan trọng phụ thuộc vào nó.
+Không loại mọi 4xx/429 một cách tự động. Ví dụ, 403 vì actor không có quyền là policy outcome hợp lệ; 403 vì role mapping bị hỏng là platform failure. 429 do quota đã công bố có thể là expected policy outcome, nhưng nếu nền tảng throttling vượt quota hoặc không đúng contract thì đó là lỗi dịch vụ. Hãy có reason taxonomy để phân biệt.
 
-### 8.2. Mục tiêu ban đầu là giả thuyết
+### 3.3. Latency SLI
 
-Nếu chưa có dữ liệu, bắt đầu với SLO tạm thời, đo trong vài chu kỳ và điều chỉnh sau khi hiểu baseline. Không nên đặt 99,99% chỉ vì con số nghe có vẻ tốt. Mỗi chữ số bổ sung làm error budget nhỏ hơn và tăng yêu cầu vận hành.
-
-### 8.3. Cửa sổ thời gian
-
-SLO có thể dùng rolling window 7, 28 hoặc 30 ngày. Rolling window giúp đánh giá trạng thái hiện tại liên tục. Calendar window có thể phù hợp cho báo cáo tài chính hoặc hợp đồng nhưng dễ tạo ranh giới tháng gây hiệu ứng reset.
-
-### 8.4. SLO nhiều chỉ số
-
-Một capability có thể có SLO availability và latency. Cần nêu rõ từng objective. Không nên gộp thành một con số duy nhất nếu người dùng không thể hiểu thuộc tính nào đang không đạt.
-
-## 9. Tính error budget
-
-Error budget là phần bad event được phép trong cửa sổ SLO.
-
-Nếu availability SLO là 99,9%, error budget ratio là:
+Latency có thể đo tỷ lệ request hoàn tất trong threshold:
 
 \[
-1-0.999=0.001=0.1\%
+\text{Latency SLI} =
+\frac{\text{Eligible requests hoàn tất trong } T}
+{\text{Tổng eligible requests}}
 \]
 
-Với 100.000 request hợp lệ trong cửa sổ, ngân sách lỗi tương ứng là khoảng 100 request không đạt. Đây là ví dụ theo request count; với SLO theo latency hoặc job completion, cách tính dựa trên số event đủ điều kiện tương ứng.
+Ví dụ: 99% request catalog search hoàn tất dưới 500 ms trong rolling 30 ngày. Đây là **threshold-based latency SLI**. Nó khác với p95 latency, dù có thể dùng histogram để tính cả hai.
 
-### 9.1. Error budget còn lại
+Một request timeout cần được tính là bad theo semantics, không biến mất khỏi histogram chỉ vì server không ghi duration cuối. Có thể ghi timeout outcome riêng và dùng request-start/timeout instrumentation.
 
-Nếu bad event thực tế là 40 trên tổng 100.000 request và budget cho phép 100 bad event, đã dùng 40% error budget và còn 60%.
+### 3.4. Composite good event
 
-### 9.2. Budget không phải số lỗi cố định cho mọi thời điểm
+Với một số API, good event cần đồng thời đáp ứng:
+- Response đúng.
+- Latency dưới threshold.
+- Data scope đúng.
+- Data freshness đạt yêu cầu.
 
-Số request thay đổi theo traffic. Với event-based SLI, error budget là tỷ lệ trên denominator trong cửa sổ. Khi traffic thấp, một lỗi có thể tạo ra tỷ lệ lớn; khi traffic cao, số lỗi tuyệt đối có thể lớn nhưng tỷ lệ vẫn nhỏ. Cần xem cả tỷ lệ và số lượng tác động.
+Ví dụ dashboard status API trả nhanh nhưng trả trạng thái cache cũ hơn giới hạn đã công bố thì không nên tính good cho SLI của status freshness. Có thể tách SLI latency và correctness/freshness để phân tích nguyên nhân rõ hơn.
 
-### 9.3. Sử dụng budget trong quyết định kỹ thuật
+## 4. Chọn latency percentile và histogram
 
-Khi budget còn nhiều, team có thể tiếp tục phát hành và thử nghiệm trong giới hạn. Khi budget cạn hoặc burn rate cao, có thể ưu tiên reliability work, giảm thay đổi rủi ro hoặc tạm dừng release không khẩn cấp. Đây là policy tổ chức cần công bố trước, không nên quyết định tùy tiện sau mỗi incident.
+Latency thường có phân phối lệch. Average có thể đẹp trong khi một nhóm request bị chậm rất lâu.
 
-## 10. Burn rate và tốc độ tiêu thụ error budget
+| Thống kê | Ý nghĩa | Dùng khi |
+|---|---|---|
+| **p50** | Median, một nửa request nhanh hơn | Trải nghiệm điển hình |
+| **p90** | 90% request nhanh hơn | Theo dõi nhóm chậm |
+| **p95** | 95% request nhanh hơn | Dashboard/SLO tail phổ biến |
+| **p99** | 99% request nhanh hơn | Endpoint critical, tail latency |
+| **Max** | Request chậm nhất | Điều tra outlier |
+| **Mean** | Tổng duration chia số mẫu | Theo dõi xu hướng bổ sung |
 
-Burn rate so sánh tỷ lệ lỗi quan sát được với tỷ lệ lỗi cho phép theo SLO.
+### 4.1. Dùng histogram để tổng hợp đúng
+
+Histogram cho phép tổng hợp bucket từ nhiều replicas. Không tính global p95 bằng cách average p95 từng pod. Ví dụ metric:
+
+~~~text
+idp_api_request_duration_seconds_bucket{
+  service="catalog-api",
+  route="/v1/services",
+  method="GET",
+  le="0.5"
+}
+~~~
+
+Labels cần bounded: service, normalized route, method, status class, region và workload profile khi hữu ích. Không dùng raw URL, user ID, request ID, trace ID hoặc error text làm labels.
+
+### 4.2. Chọn threshold theo user expectation
+
+Threshold nên dựa trên:
+- Tác vụ có tương tác trực tiếp hay chạy nền.
+- Thời gian người dùng có thể chờ.
+- Dependency latency và network.
+- Client timeout/retry behavior.
+- Kết quả có thể hiển thị progress hay không.
+- Mức độ criticality và chi phí tối ưu.
+
+Không đặt threshold chỉ vì API hiện tại đang đạt. Nếu baseline p95 là 4 giây nhưng developer cần feedback trong 1 giây, mục tiêu cần được cải thiện theo roadmap; nếu endpoint tạo export nặng vốn mất vài phút, cần async workflow thay vì ép threshold vô lý.
+
+## 5. Định nghĩa SLI cho background jobs và workflow
+
+Công việc nền tảng thường có lifecycle dài và nhiều bước. SLI cần đo logical job/journey, không chỉ lần chạy worker.
+
+### 5.1. Job completion SLI
+
+Một định nghĩa cơ bản:
 
 \[
-BurnRate=\frac{Observed\ error\ ratio}{Allowed\ error\ ratio}
+\text{Job completion SLI} =
+\frac{\text{Eligible logical jobs đạt terminal success}}
+{\text{Eligible logical jobs đã đến hạn đánh giá}}
 \]
 
-Nếu SLO 99,9% cho phép bad event ratio 0,1% và tỷ lệ lỗi quan sát là 1%, burn rate bằng 10. Điều đó có nghĩa error budget đang bị tiêu thụ nhanh gấp 10 lần tốc độ tương ứng với mục tiêu.
+Một job chỉ là good khi outcome cuối được xác minh. Với provisioning database, success có thể yêu cầu:
+- Provider resource ở trạng thái Ready.
+- Network/policy binding hợp lệ.
+- Secret/credential được phân phối đúng.
+- Service catalog đã đồng bộ.
+- Smoke test kết nối thành công.
 
-Burn rate hữu ích hơn một ngưỡng lỗi cố định khi traffic và cửa sổ thời gian thay đổi. Nó giúp đánh giá tốc độ cạn budget và tạo alert theo mức độ tác động.
+### 5.2. Completion within deadline SLI
 
-### 10.1. Multi-window, multi-burn-rate alert
+Với workflow có deadline \(D\):
 
-Một mô hình phổ biến yêu cầu burn rate cao trên cả cửa sổ dài và ngắn trước khi page. Cửa sổ dài xác nhận vấn đề kéo dài; cửa sổ ngắn giúp phát hiện vấn đề vẫn đang diễn ra. Điều này giảm cảnh báo do spike rất ngắn.
+\[
+\text{On-time completion SLI} =
+\frac{\text{Eligible jobs hoàn tất trước deadline}}
+{\text{Eligible jobs đã đủ điều kiện đánh giá}}
+\]
 
-Ví dụ minh họa cho SLO 30 ngày:
+Nếu job chưa tới deadline, chưa được coi là good chỉ vì chưa thất bại. Nếu deadline đã qua và job còn Pending, đó là bad/late theo contract. Đây là lý do cần cohort evaluator hoặc job lifecycle store.
 
-| Mẫu | Cửa sổ dài | Cửa sổ ngắn | Ý nghĩa gần đúng |
+### 5.3. Các trạng thái cần phân biệt
+
+| State | Ý nghĩa | SLI treatment gợi ý |
+|---|---|---|
+| ACCEPTED | Request hợp lệ đã được tiếp nhận | Chưa phải completion |
+| QUEUED | Đang chờ worker/dependency | Theo dõi queue age |
+| RUNNING | Đang thực thi | Theo dõi elapsed/step duration |
+| WAITING_APPROVAL | Chờ người có quyền | Đo riêng approval wait |
+| SUCCEEDED | Outcome cuối đã xác minh | Good nếu trước deadline |
+| FAILED | Lỗi terminal | Bad |
+| TIMED_OUT | Quá deadline | Bad |
+| CANCELLED | Người dùng hủy hợp lệ | Exclude theo rule |
+| REJECTED | Policy từ chối | Policy outcome; phân loại reason |
+| NEEDS_ATTENTION | Partial success hoặc cleanup/reconcile chưa xong | Không tính good |
+| UNKNOWN | Không đủ dữ liệu để xác định | SLI evaluator degraded |
+
+Không để workflow ở Pending vô hạn. Cần timeout, terminal state hoặc escalation.
+
+## 6. Tách API acceptance, queue wait, execution và time-to-ready
+
+Với async workflow, cần đo cả trải nghiệm đầu-cuối lẫn từng thành phần.
+
+| Metric | Điểm bắt đầu | Điểm kết thúc | Ý nghĩa |
 |---|---|---|---|
-| Burn 14,4x | 1 giờ | 5 phút | Có thể tiêu thụ khoảng 2% budget trong 1 giờ |
-| Burn 6x | 6 giờ | 30 phút | Có thể tiêu thụ khoảng 5% budget trong 6 giờ |
-| Burn 3x | 1 ngày | 2 giờ | Có thể tiêu thụ khoảng 10% budget trong 1 ngày |
+| API acceptance latency | Request tới gateway | API trả accepted/rejected | API responsiveness |
+| Queue wait | Job được enqueue | Worker claim | Backlog/scheduling |
+| Execution duration | Worker bắt đầu | Provider step hoàn tất | Thời gian xử lý |
+| Approval wait | Approval được yêu cầu | Quyết định được ghi nhận | Human dependency |
+| Provider duration | Provider call bắt đầu | Provider operation kết thúc | External integration |
+| Reconciliation duration | Provider báo thành công | Catalog/state được xác minh | Eventual consistency |
+| Time-to-ready | User submit | Resource dùng được | User outcome |
+| Oldest pending age | Workflow còn pending | Thời điểm hiện tại | Nguy cơ deadline breach |
 
-Các ngưỡng này là ví dụ thường dùng để minh họa cách thiết kế; cần hiệu chỉnh theo SLO, độ nhạy, traffic và khả năng phản ứng của đội.
+Ví dụ:
 
-### 10.2. Cửa sổ ngắn và dài cần cùng phát hiện một vấn đề
+~~~text
+Request accepted       09:00:00
+Queue enqueued         09:00:00.200
+Worker claimed         09:00:18
+Provider ready         09:04:10
+Secret binding ready   09:04:25
+Catalog reconciled     09:04:38
+Smoke test passed      09:04:48
 
-Điều kiện alert nên dùng cùng SLI và cùng cách tính bad event. Nếu cửa sổ dài dùng request-level errors nhưng cửa sổ ngắn dùng pod restarts, kết quả AND không còn mang cùng ý nghĩa.
+API acceptance:        200 ms
+Queue wait:            17.8 s
+Provider execution:    3m52s
+Post-provision checks: 38 s
+Time-to-ready:         4m48s
+~~~
 
-### 10.3. Alert cho slow burn
+API có thể đạt p95 300 ms trong khi time-to-ready là gần 5 phút. Nếu chỉ báo API latency, trải nghiệm provisioning bị che khuất.
 
-Không phải mọi vấn đề đều đốt budget rất nhanh. Có thể dùng ticket hoặc cảnh báo mức thấp khi burn rate vừa phải kéo dài nhiều giờ/ngày. Mục tiêu là phát hiện xu hướng trước khi budget cạn mà không page liên tục.
+## 7. Queue depth, queue age và backlog
 
-## 11. Thiết lập điều kiện cảnh báo cho API
+Queue depth là số lượng job đang chờ; nó không nói trực tiếp người dùng phải chờ bao lâu. Một queue có 1.000 job có thể vẫn ổn nếu worker xử lý nhanh; queue 20 job có thể nghiêm trọng nếu job đầu tiên đã chờ 40 phút và deadline là 15 phút.
 
-Alert API nên tập trung vào triệu chứng người dùng gặp phải và mức độ kéo dài.
+Theo dõi ít nhất:
+- Queue depth theo job type/priority.
+- Oldest queued age.
+- p50/p95 queue wait.
+- Arrival rate và completion/service rate.
+- In-flight jobs.
+- Retry count và retry age.
+- Dead-letter count.
+- Jobs approaching deadline.
+- Worker concurrency/capacity.
+- Provider throttling/error rate.
 
-Những điều kiện thường hữu ích:
+### 7.1. Backlog growth
 
-- Availability SLI giảm dưới ngưỡng trong cửa sổ đủ dài.
-- SLO burn rate vượt ngưỡng multi-window.
-- p95/p99 latency tăng và tỷ lệ request chậm vượt mục tiêu.
-- Timeout hoặc 5xx tăng đồng thời ở nhiều instance/region.
-- API không nhận được request thành công từ synthetic probe.
-- Tỷ lệ response schema invalid hoặc correctness check thất bại.
-- Telemetry không cập nhật hoặc metrics pipeline bị gián đoạn.
+Nếu arrival rate \(\lambda\) lớn hơn service rate \(\mu\) trong thời gian đủ dài, backlog tăng. Một biểu diễn đơn giản:
 
-### 11.1. Không page chỉ vì CPU cao
+\[
+\Delta Q \approx (\lambda - \mu) \times \Delta t
+\]
 
-CPU cao có thể là tải bình thường. Nếu latency, error rate và queue đều ổn định, chưa chắc cần page. CPU saturation kéo dài có thể tạo ticket capacity hoặc cảnh báo nếu dự báo sắp ảnh hưởng SLO.
+Đây là xấp xỉ khi không xét priority, retry, cancellation và nhiều worker class. Nếu queue tăng nhưng oldest age vẫn thấp, có thể là burst ngắn; nếu oldest age tăng liên tục, workflow đang mất khả năng bắt kịp.
 
-### 11.2. Phân biệt client error và server error
+### 7.2. Queue alerts cần dựa trên deadline
 
-4xx có thể phản ánh input không hợp lệ hoặc quyền truy cập bị từ chối; 5xx thường chỉ ra lỗi phía server/provider. Tuy nhiên, 429 do nền tảng tự rate-limit có thể là một phần của trải nghiệm không đạt. Alert cần dùng phân loại lỗi đúng với SLI.
+Alert khi:
+- Oldest age vượt warning/hard threshold.
+- Dự báo jobs sẽ trễ deadline.
+- Completion rate thấp hơn arrival rate kéo dài.
+- Queue growth đi cùng worker saturation/provider errors.
+- Dead-letter hoặc retry exhaustion tăng.
+- Một priority class bị starvation.
 
-### 11.3. Synthetic check
+Không page chỉ vì queue depth vượt một số cố định mà không xem workload profile, service rate và deadline.
 
-Synthetic check có thể xác minh một hành trình đơn giản từ bên ngoài như đọc catalog hoặc tạo yêu cầu test. Không nên để probe tạo tài nguyên thật không kiểm soát. Dùng tenant/resource test, cleanup tự động và identity riêng. Synthetic failure cần được đối chiếu với real-user telemetry trước khi kết luận phạm vi.
+## 8. SLI cho scheduled jobs và data freshness
 
-## 12. Thiết lập điều kiện cảnh báo cho công việc nền tảng
+Một số công việc nền tảng chạy theo lịch: policy scan, certificate inventory, cleanup, reconciliation, cost report hoặc catalog sync. Chúng cần SLI theo **lịch dự kiến và deadline**, không theo heartbeat liên tục.
 
-Async workflow có thể tiếp tục trả lời API bình thường trong khi job bị kẹt. Alert cần quan sát cả queue và kết quả cuối.
+### 8.1. On-time run SLI
 
-Các điều kiện có thể áp dụng:
+\[
+\text{On-time run SLI} =
+\frac{\text{Scheduled runs hoàn tất đúng deadline}}
+{\text{Scheduled runs đủ điều kiện đánh giá}}
+\]
 
-- Tỷ lệ job hoàn tất trước deadline giảm dưới SLO.
-- Job oldest age vượt giới hạn.
-- Queue depth tăng liên tục trong khi completion rate không tăng tương ứng.
-- Retry hoặc dead-letter rate tăng bất thường.
-- Worker concurrency cạn hoặc không có worker active.
-- Provider API latency/error tăng và gây ảnh hưởng tới completion SLI.
-- Provisioned resource không đạt ready state trong thời hạn.
-- Workflow stuck ở một state lâu hơn ngưỡng.
-- Reconciliation phát hiện tài nguyên tạo thành công nhưng catalog không cập nhật.
+Cần định nghĩa:
+- Lịch và timezone.
+- Deadline và grace period.
+- Run bị suspend/cancel hợp lệ.
+- Retry có cùng logical run ID hay không.
+- Output freshness/completeness.
+- Source partitions/tenants dự kiến.
 
-### 12.1. Queue depth cần có ngữ cảnh
+### 8.2. Freshness SLI
 
-Queue depth tăng không nhất thiết là incident nếu worker đang xử lý nhanh và job chưa quá deadline. Kết hợp depth với oldest age, enqueue rate, completion rate và deadline miss để xác định vấn đề.
+Với output cần mới trước thời điểm \(T\):
 
-### 12.2. Phân biệt backlog tăng và worker chết
+\[
+\text{Data freshness SLI} =
+\frac{\text{Cửa sổ có latest valid output age} \leq T}
+{\text{Tổng cửa sổ được kỳ vọng}}
+\]
 
-Backlog có thể tăng do tải tăng, provider chậm hoặc worker không hoạt động. Cần metric worker heartbeat, active concurrency, processing duration và provider error để phân loại. Alert nên liên kết tới dashboard và runbook tương ứng.
+Một job exit 0 nhưng output không cập nhật hoặc thiếu partition vẫn có thể là bad. Cần đối chiếu timestamp, watermark, expected inputs và output manifest.
 
-### 12.3. Job bị kẹt
+### 8.3. Ví dụ job schedule contract
 
-Một workflow có thể mắc ở `pending_approval`, `provisioning`, `waiting_for_provider` hoặc `catalog_sync`. Mỗi state cần timeout kỳ vọng, owner và cách recovery. Alert nên chỉ ra state, tuổi job và request ID an toàn để điều tra.
+~~~yaml
+scheduledJob:
+  id: nightly-catalog-reconciliation
+  schedule: "0 2 * * *"
+  timezone: UTC
+  expectedCompletionBy: "04:00"
+  gracePeriodMinutes: 15
+  requiredSignals:
+    - run-start
+    - run-complete
+    - output-freshness
+    - expected-tenant-coverage
+  terminalSuccessRequires:
+    - all-required-partitions-reconciled
+    - catalog-drift-within-policy
+~~~
 
-## 13. Phân loại alert theo hành động
+Đây là pseudo-schema. Lịch thực cần xét timezone, daylight saving, maintenance windows và lịch chạy có thể thay đổi.
 
-Không phải alert nào cũng cần đánh thức người trực.
+## 9. Chọn denominator và eligibility công bằng
 
-| Mức | Khi nào dùng | Hành động |
+Một SLI sai denominator có thể tạo cảm giác reliability giả.
+
+### 9.1. Quy tắc chung
+
+- Mỗi logical request/job được tính một lần.
+- Retry attempts là diagnostic metrics, không tạo thêm good journey.
+- Request chưa đủ deadline không được tính good sớm.
+- Request đã quá deadline mà còn pending phải được tính bad/late.
+- User cancellation được exclude nếu policy định nghĩa rõ và không bị dùng để che lỗi.
+- Policy rejection đúng được theo dõi riêng.
+- Platform misconfiguration, identity outage hoặc policy engine error làm user hợp lệ bị chặn cần tính vào trải nghiệm.
+- Không loại provider failure nếu provider nằm trong dependency mà IDP cam kết cung cấp.
+- Không gộp staging, production và preview nếu objective khác nhau.
+
+### 9.2. Reason taxonomy
+
+| Reason | Ví dụ | Phân loại |
 |---|---|---|
-| Page / Critical | Tác động người dùng đang diễn ra, burn rate cao hoặc core capability unavailable | On-call phản ứng ngay theo incident process |
-| Warning | SLI suy giảm hoặc saturation có nguy cơ ảnh hưởng trong thời gian gần | Điều tra trong giờ làm việc hoặc theo SLA nội bộ |
-| Ticket | Xu hướng dài hạn, capacity, drift hoặc việc cần cải tiến | Tạo backlog có owner và due date |
-| Informational | Thay đổi trạng thái hoặc sự kiện phục vụ ngữ cảnh | Ghi nhận, không yêu cầu phản ứng ngay |
+| INVALID_INPUT | Thiếu field bắt buộc | Client/input outcome |
+| POLICY_DENIED | Actor không có quyền theo policy | Policy outcome |
+| POLICY_ENGINE_UNAVAILABLE | Không thể quyết định do engine outage | Platform bad |
+| QUOTA_EXCEEDED | Quota đã công bố bị vượt | Policy/capacity theo contract |
+| PROVIDER_RATE_LIMITED | Cloud/Git API trả 429 | Dependency failure nếu thuộc cam kết |
+| WORKER_TIMEOUT | Job vượt deadline | Bad |
+| USER_CANCELLED | Người dùng hủy trước khi thực thi | Excluded theo rule |
+| CATALOG_RECONCILE_FAILED | Resource tạo xong nhưng catalog sai | Bad/needs attention |
+| UNKNOWN | Không có terminal evidence | Evaluator/data-quality issue |
 
-### 13.1. Alert phải có owner
+Không để reason code là free-form label; dùng enum hữu hạn, có owner và version.
 
-Mỗi alert cần service/team owner, severity, environment, runbook, dashboard và điều kiện clear. Alert không có owner dễ bị bỏ qua hoặc chuyển vòng quanh giữa các nhóm.
+## 10. SLO window, target và error budget
 
-### 13.2. Alert phải có hành động
+SLO cần có:
+- SLI definition/version.
+- Target.
+- Rolling hoặc calendar window.
+- Eligible population.
+- Exclusions.
+- Data source và freshness requirement.
+- Owner.
 
-Trước khi tạo alert, hãy trả lời: người nhận cần làm gì khi alert kích hoạt? Nếu không có hành động cụ thể, có thể chỉ cần dashboard hoặc ticket định kỳ.
+Ví dụ SLO availability 99,9% trong 30 ngày:
+- Allowed bad fraction = \(1 - 0.999 = 0.001\), tức 0,1%.
+- Nếu có 1.000.000 eligible requests, error budget tương ứng 1.000 bad requests.
+- Nếu observed bad events là 2.000, objective đã vượt budget.
 
-### 13.3. Deduplication và grouping
+\[
+\text{Error budget} = (1 - \text{SLO target}) \times \text{eligible events}
+\]
 
-Một sự cố có thể tạo nhiều alert từ nhiều pod hoặc region. Group theo service, environment, symptom và incident context để giảm noise. Không gộp các lỗi có owner hoặc hành động khắc phục khác nhau vào một alert không thể xử lý.
+Với SLO 99% cho workflow completion, allowed bad fraction là 1%; cần tính theo đúng target của journey.
 
-## 14. Ví dụ rule và query minh họa
+### 10.1. Rolling window hay calendar window?
 
-Các ví dụ sau dùng Prometheus/PromQL và tên metric giả định. Cần ánh xạ với instrumentation thực tế và kiểm thử query trước khi triển khai.
+| Window | Ưu điểm | Lưu ý |
+|---|---|---|
+| Rolling 7/28/30 ngày | Phản ánh reliability gần đây liên tục | Cần query/evaluator chính xác |
+| Calendar month | Dễ báo cáo theo kỳ | Đầu tháng reset có thể che xu hướng |
+| Business hours | Phù hợp support workflow có giờ hoạt động | Cần timezone/lịch rõ |
+| Per-run/per-release | Hợp với batch/deployment | Không thay thế long-term trend |
 
-### 14.1. API availability ratio
+Không chọn window chỉ để làm dashboard dễ đọc. Hãy chọn theo tác động và cách ra quyết định.
 
-```promql
-sum(rate(idp_api_requests_total{route="catalog", outcome="good"}[5m]))
+### 10.2. Không đặt target 100% một cách tùy tiện
+
+100% thường không thực tế với hệ thống phụ thuộc nhiều provider và network. Target quá cao có thể tạo chi phí lớn; target quá thấp có thể khiến người dùng chịu outage kéo dài. Dùng baseline và user impact để thương lượng mục tiêu.
+
+## 11. SLO latency khác với p95 dashboard
+
+Một dashboard hiển thị p95 400 ms không đồng nghĩa 95% request đạt SLO nếu:
+- Threshold SLO là 300 ms.
+- Một số request timeout không được ghi duration.
+- Denominator khác nhau.
+- Query chỉ tính successful requests.
+- Dashboard gộp các route có objective khác nhau.
+
+Có thể định nghĩa latency SLI theo tỷ lệ request dưới threshold và hiển thị p95/p99 như diagnostic percentile. Cả hai nên có semantics nhất quán.
+
+### 11.1. Multi-window latency
+
+Một API có thể có p95 tăng trong 5 phút nhưng SLO rolling vẫn còn nhiều budget. Không cần page mọi spike ngắn. Dùng symptom alert cho user-impact kéo dài hoặc SLO burn, kết hợp diagnostic alert cho saturation/dependency.
+
+### 11.2. Tail latency và failed requests
+
+Đừng chỉ tính latency của successful requests. Nếu request chậm bị timeout trước khi histogram observe, hệ thống có thể trông nhanh giả. Hãy:
+- Ghi timeout/error duration.
+- Theo dõi request count và timeout count riêng.
+- Đo completion within deadline.
+- Hiển thị latency theo outcome.
+- Kiểm tra instrumentation khi server process bị kill.
+
+## 12. Error budget và burn rate
+
+Burn rate cho biết tốc độ tiêu thụ error budget so với tốc độ cho phép.
+
+\[
+\text{Burn rate} =
+\frac{\text{Observed bad-event ratio}}
+{1 - \text{SLO target}}
+\]
+
+Nếu target 99,9%, bad ratio hiện tại 1,44%, burn rate là 14,4 lần tốc độ cho phép. Nếu tốc độ đó kéo dài, budget sẽ cạn rất nhanh.
+
+### 12.1. Vì sao dùng nhiều cửa sổ?
+
+Một cửa sổ ngắn phản ứng nhanh nhưng dễ nhiễu. Một cửa sổ dài ổn định hơn nhưng phát hiện chậm. Kết hợp short window và long window giúp chỉ page khi:
+- Tốc độ tiêu thụ budget đáng kể.
+- Tác động kéo dài đủ lâu.
+- Cửa sổ dài xác nhận đây không chỉ là spike rất ngắn.
+
+### 12.2. Ví dụ burn-rate bands
+
+| Mức | Burn rate minh họa | Phản ứng |
+|---|---:|---|
+| Fast burn | 14,4x | Page, điều tra ngay |
+| High burn | 6x | Page hoặc urgent escalation tùy tier |
+| Moderate burn | 3x | Ticket/working-hours alert |
+| Slow burn | 1x kéo dài | Review trend và capacity |
+| Healthy | Dưới 1x | Theo dõi định kỳ |
+
+Các giá trị là ví dụ cho một số window/SLO patterns, không phải ngưỡng universal. Hãy tính theo error budget, cửa sổ và thời gian phản ứng mà tổ chức cần.
+
+## 13. Thiết kế điều kiện cảnh báo cho API
+
+Một alert API tốt thường kết hợp symptom và diagnostic signals.
+
+### 13.1. Symptom alerts
+
+- Availability SLI burn vượt ngưỡng.
+- Latency SLI burn kéo dài.
+- p95/p99 vượt objective trong khi traffic đủ mẫu.
+- Tỷ lệ timeout hoặc 5xx tăng.
+- Một critical route không có dữ liệu trong khi traffic/synthetic expected.
+- Response correctness/schema failure tăng.
+
+### 13.2. Diagnostic alerts
+
+- CPU/memory saturation.
+- Connection pool exhaustion.
+- Thread/worker pool queue.
+- Database/provider latency.
+- Dependency timeout.
+- Rate limit/throttling.
+- Pod restart/unschedulable.
+- Network/DNS/TLS errors.
+
+Diagnostic alert giúp tìm nguyên nhân; symptom alert xác định người dùng đang bị ảnh hưởng. Không page mọi diagnostic alert nếu chưa có tác động hoặc nguy cơ sắp xảy ra.
+
+### 13.3. Ví dụ PromQL: API error ratio
+
+Giả sử metric đếm request theo normalized route và status class:
+
+~~~promql
+sum(rate(idp_api_requests_total{
+  service="catalog-api",
+  environment="production",
+  outcome="bad"
+}[5m]))
 /
-sum(rate(idp_api_requests_total{route="catalog", eligible="true"}[5m]))
-```
+clamp_min(
+  sum(rate(idp_api_requests_total{
+    service="catalog-api",
+    environment="production"
+  }[5m])),
+  0.000001
+)
+~~~
 
-Query này minh họa tỷ lệ request good trên request đủ điều kiện. Nếu metric không có `eligible` label, cần thiết kế instrumentation để phân biệt request hợp lệ và request bị loại trừ.
+Đây là tỷ lệ bad requests trong cửa sổ 5 phút. Outcome phải được gán theo contract, không chỉ dựa vào status code. Nếu không có traffic, kết quả fallback không được diễn giải là 0% lỗi; cần kiểm tra sample count/expected traffic và synthetic state riêng.
 
-### 14.2. Tỷ lệ latency đạt ngưỡng
+### 13.4. Ví dụ PromQL: p95 latency
 
-```promql
-sum(rate(idp_api_request_duration_seconds_bucket{route="catalog", le="0.3"}[5m]))
+~~~promql
+histogram_quantile(
+  0.95,
+  sum by (le, route) (
+    rate(idp_api_request_duration_seconds_bucket{
+      service="catalog-api",
+      environment="production"
+    }[5m])
+  )
+)
+~~~
+
+Query cần histogram có bucket phù hợp và đủ mẫu. Với traffic thấp, p95 không ổn định; hiển thị request count và dùng synthetic/canary hoặc window dài hơn.
+
+## 14. Điều kiện cảnh báo cho background jobs
+
+Một job có thể không phát request liên tục. Alert phải dựa trên schedule, deadline và queue behavior.
+
+### 14.1. Các signal quan trọng
+
+| Signal | Ý nghĩa | Alert condition gợi ý |
+|---|---|---|
+| Queue oldest age | Job cũ nhất đang chờ | Vượt warning/hard deadline |
+| Queue growth | Backlog đang tăng | Arrival rate cao hơn completion rate kéo dài |
+| Completion ratio | Job đạt terminal success | SLO burn vượt ngưỡng |
+| Job duration | Thời gian thực thi | p95/p99 tăng so với objective |
+| Retry exhaustion | Không còn retry | Tăng theo job type |
+| Dead-letter count | Job không thể tiếp tục | Có job critical hoặc tăng bất thường |
+| Scheduled run freshness | Run/output mới nhất | Quá deadline/grace period |
+| Reconciliation lag | Provider và catalog lệch nhau | Vượt consistency window |
+| In-flight age | Job đang chạy quá lâu | Vượt max execution time |
+| Worker availability | Có worker nhận job | Không có worker khi queue expected |
+
+### 14.2. Queue depth không phải page condition độc lập
+
+Ví dụ:
+- Queue depth 2.000 trong đợt import đã lên lịch, oldest age 20 giây, completion rate cao: có thể chỉ cần theo dõi.
+- Queue depth 50 nhưng oldest age 25 phút, deadline 10 phút: có thể là outage nghiêm trọng.
+- Queue depth bằng 0 nhưng producer không gửi job trong khi expected traffic cao: có thể là upstream failure.
+
+Alert phải xem queue age, arrival/completion rate, job deadline và workload schedule.
+
+### 14.3. PromQL: oldest queued age
+
+Giả sử exporter phát gauge tuổi job cũ nhất:
+
+~~~promql
+max by (queue, job_type, environment) (
+  idp_queue_oldest_message_age_seconds{
+    environment="production"
+  }
+)
+~~~
+
+Không dùng label job ID hoặc tenant ID tùy ý. Nếu cần tìm một job cụ thể, dùng workflow UI/logs có authorization.
+
+### 14.4. PromQL: completion ratio
+
+Giả sử evaluator chỉ ghi những logical jobs đã đủ điều kiện đánh giá:
+
+~~~promql
+sum(increase(idp_jobs_evaluated_total{
+  job_type="provision-database",
+  environment="production",
+  outcome="good"
+}[30d]))
 /
-sum(rate(idp_api_requests_total{route="catalog", eligible="true"}[5m]))
-```
+clamp_min(
+  sum(increase(idp_jobs_evaluated_total{
+    job_type="provision-database",
+    environment="production"
+  }[30d])),
+  1
+)
+~~~
+
+Metric evaluator phải tính mỗi logical job một lần, bao gồm job quá deadline còn pending như bad. Không dùng completed_total chia started_total trong cùng cửa sổ nếu nhiều job chưa đủ deadline; điều đó tạo cohort bias.
+
+## 15. Alerting cho scheduled jobs và freshness
+
+Với nightly job, không có sample trước giờ chạy không phải incident. Alert nên dùng scheduler registry làm nguồn kỳ vọng.
+
+Ví dụ:
+- Run dự kiến lúc 02:00 UTC.
+- Deadline 04:00 UTC.
+- Grace period 15 phút.
+- Sau 04:15 không có terminal success: phát alert late/missing.
+- Có run complete nhưng output watermark cũ hoặc thiếu partition: phát alert data freshness/completeness.
+
+Không dựa duy nhất vào heartbeat bên trong process; nếu process không khởi động thì heartbeat cũng không tồn tại. Scheduler hoặc control-plane registry phải cung cấp expected run độc lập.
+
+### 15.1. Phân biệt run failure và output failure
+
+| Tình huống | Run state | Data state |
+|---|---|---|
+| Job không khởi chạy | Missing run | Stale/missing output |
+| Job chạy và exit non-zero | Failed | Output có thể không cập nhật |
+| Job exit 0, thiếu partition | Succeeded process | Incomplete output |
+| Job exit 0, output timestamp cũ | Succeeded process | Stale data |
+| Job hoàn tất đúng hạn, output hợp lệ | Success | Fresh/complete |
+| Job hoàn tất muộn nhưng output đúng | Late | Fresh now, timeliness SLI bad |
+
+Đo cả execution reliability và output quality.
+
+## 16. Alert policy: page, ticket, warning và informational
+
+Không phải mọi vi phạm SLO đều cần page ngay.
+
+| Mức | Khi dùng | Kênh/hành động |
+|---|---|---|
+| **Page** | User impact lớn, fast budget burn, critical workflow mất khả năng phục hồi | On-call ngay |
+| **Urgent ticket** | Burn cao nhưng có workaround hoặc chưa tới mức page | Ticket có deadline xử lý |
+| **Warning** | Diagnostic trend hoặc approaching threshold | Dashboard/chat notification theo policy |
+| **Informational** | Expected maintenance, job skipped hợp lệ, policy rejection bình thường | Event/audit, không đánh thức on-call |
+| **Unknown/degraded** | Evaluator/query/telemetry không đủ bằng chứng | Route tới owner của monitoring path |
+
+Một page cần có:
+- Service/journey và environment.
+- SLI/SLO và burn rate.
+- Sample count, window và freshness.
+- Impact/affected cohort.
+- Current owner/on-call.
+- Runbook và safe first actions.
+- Links có scope tới dashboard/logs/traces.
+- Thông tin dependency/related alerts.
+
+## 17. Multi-window, multi-burn-rate alerting
+
+Một mô hình tham khảo cho SLO rolling 30 ngày có thể dùng hai cửa sổ cho mỗi burn-rate threshold.
+
+| Pattern minh họa | Long window | Short window | Mục đích |
+|---|---|---|---|
+| Fast burn | 1 giờ | 5 phút | Phát hiện budget bị tiêu thụ rất nhanh |
+| High burn | 6 giờ | 30 phút | Phát hiện outage kéo dài |
+| Moderate burn | 1 ngày | 2 giờ | Cảnh báo xu hướng cần xử lý |
+| Slow burn | 3 ngày | 6 giờ | Theo dõi tiêu thụ budget dài hạn |
+
+Một alert có thể yêu cầu cả long và short window vượt cùng ngưỡng. Cách này giảm page do spike ngắn. Các cửa sổ và ngưỡng cần tính từ SLO target, window, traffic volume và response expectation.
+
+### 17.1. Đừng copy burn-rate rule mà không kiểm tra traffic
+
+Với traffic thấp, một request lỗi có thể tạo error ratio rất cao nhưng chỉ ảnh hưởng một người. Có thể:
+- Dùng minimum event count.
+- Kết hợp synthetic checks.
+- Dùng absolute failure count cho critical workflows.
+- Dùng window dài hơn.
+- Phân loại alert theo tier và user impact.
+
+Ngược lại, không bỏ qua service ít traffic nếu mỗi request là critical, ví dụ credential revocation hoặc emergency rollback.
+
+### 17.2. Burn rate không thay thế diagnostic alerts
+
+Burn rate nói budget đang cạn nhanh; nó không cho biết do policy engine, provider hay queue worker. Dùng labels/links và correlated findings để hỗ trợ triage, nhưng không biến mọi nguyên nhân thành một alert khổng lồ.
+
+## 18. Ví dụ SLO contract cho IDP
+
+Một service có thể đăng ký nhiều SLO theo workload profile.
+
+~~~yaml
+# Pseudoconfiguration; cần validator và evaluator thực thi.
+slos:
+  - id: catalog-search-availability
+    owner: developer-platform
+    sli:
+      type: request-success-ratio
+      metric: idp_api_requests_total
+      goodOutcome: valid-success
+      eligiblePopulation: valid-authorized-requests
+    target: 99.9
+    window: 30d
+    alertPolicy: slo-fast-burn-v1
+
+  - id: provision-database-on-time
+    owner: resource-provisioning
+    sli:
+      type: logical-job-completion-within-deadline
+      metric: idp_jobs_evaluated_total
+      goodOutcome: ready-and-catalog-reconciled
+      deadlineSeconds: 900
+    target: 99.0
+    window: 30d
+    alertPolicy: async-workflow-burn-v1
+
+  - id: nightly-catalog-reconciliation
+    owner: service-catalog
+    sli:
+      type: scheduled-run-on-time-and-complete
+      deadline: "04:00 UTC"
+      gracePeriodMinutes: 15
+    target: 99.5
+    window: 90d
+    alertPolicy: scheduled-job-late-v1
+~~~
+
+Schema trên là minh họa. Production definition cần target theo unit/precision rõ, window semantics, eligibility, exclusion, missing-data behavior, source, version và owner. Tránh lưu target dưới dạng string không kiểm tra hoặc dùng một metric cho nhiều semantics.
+
+## 19. Alert rule và routing contract
+
+Một alert rule cần metadata để routing và runbook hoạt động.
+
+~~~yaml
+# Alert payload minh họa.
+alert:
+  id: idp.provision-db.slo-fast-burn
+  severity: page
+  ownerTeam: team-resource-provisioning
+  serviceId: idp-resource-provisioner
+  environment: production
+  sloRef: slo://idp/provision-database-on-time
+  condition:
+    burnRateAbove: 14.4
+    longWindow: 1h
+    shortWindow: 5m
+    requireBothWindows: true
+    minimumEvaluatedJobs: 20
+  annotations:
+    summary: Database provisioning SLO is burning fast
+    runbook: runbook://idp/provisioning/slo-burn
+    action: Check queue age, provider throttling and reconciliation
+  routing:
+    primary: oncall://resource-provisioning
+    fallback: oncall://developer-platform
+~~~
+
+Đây là pseudoconfiguration. Alert engine cần validate owner, policy, SLO reference và runbook trước khi enable. Nếu owner resolver thất bại, alert phải đi tới fallback và phát metadata-quality finding.
+
+### 19.1. Routing theo failure domain
+
+- API gateway/authentication → API/identity owner.
+- Workflow queue/worker → workflow owner.
+- Cloud/Git/Kubernetes provider integration → integration owner.
+- Catalog reconciliation → catalog owner.
+- SLO evaluator/alert engine → reliability/observability platform.
+- Business SLI definition/source → service/domain owner.
+
+Một alert có thể có secondary recipients, nhưng cần một primary owner chịu trách nhiệm điều phối.
+
+## 20. Dashboard cho SLI/SLO
+
+Một dashboard hữu ích nên có:
+- Current SLI và target.
+- Rolling window và sample count.
+- Error budget remaining và burn rate.
+- Availability/error ratio.
+- Latency histogram, p50/p95/p99.
+- Queue depth, oldest age, arrival/completion rate.
+- In-flight jobs và deadline breaches.
+- Job success/failure/retry/dead-letter.
+- Scheduled run status và output freshness.
+- Dependency latency/throttling.
+- Evaluator/query freshness.
+- Owner, on-call và runbook.
+
+### 20.1. Tách overview và diagnostic views
+
+Overview trả lời “developer có đang hoàn thành công việc không?”. Diagnostic view trả lời “bước nào gây lỗi?”. Không nhồi mọi metric vào một trang. Cần drill-down từ SLO → journey → step → dependency → logs/traces có quyền.
+
+### 20.2. Hiển thị no-data đúng ngữ nghĩa
+
+Nếu evaluator không có sample:
+- Hiển thị UNKNOWN/NO DATA.
+- Ghi last evaluation timestamp.
+- Kiểm tra expected workload và traffic.
+- Không hiển thị 100% good vì denominator bằng 0.
+- Alert riêng nếu evaluator hoặc telemetry path stale.
+
+## 21. Runbook khi SLO hoặc alert vi phạm
+
+Một runbook tốt hướng người trực tới bằng chứng và hành động an toàn.
+
+### 21.1. API SLO burn
+
+1. Xác minh service, route, environment, cohort và sample count.
+2. Kiểm tra freshness của metrics/evaluator.
+3. Phân loại 4xx, 429, 5xx, timeout và correctness failures.
+4. Xem dependency latency/error và deployment markers.
+5. Kiểm tra saturation, connection pools và rate limits.
+6. Xác định blast radius và user impact.
+7. Thực hiện mitigation được phê duyệt: rollback, failover, traffic shaping hoặc disable feature.
+8. Xác minh SLI phục hồi qua verification window.
+9. Ghi nhận budget impact và follow-up.
+
+### 21.2. Background workflow SLO burn
+
+1. Xem oldest pending age và số job gần deadline.
+2. Phân biệt queue wait, execution, approval, provider và reconciliation.
+3. Kiểm tra arrival rate, worker capacity và retry storm.
+4. Kiểm tra provider throttling/quota.
+5. Kiểm tra dead-letter và partial resource state.
+6. Dừng retry không an toàn hoặc giảm concurrency nếu provider đang quá tải.
+7. Reconcile trước khi replay để tránh resource trùng.
+8. Ưu tiên job critical theo policy.
+9. Xác minh terminal outcomes và queue age sau recovery.
+
+### 21.3. Không tự động scale chỉ vì queue depth tăng
+
+Nếu provider rate limit là bottleneck, tăng worker concurrency sẽ làm nhiều request 429 hơn và kéo dài recovery. Chọn action dựa trên limiting dependency: scale worker khi worker capacity là bottleneck; giảm concurrency/backoff khi provider throttling; sửa catalog khi reconciliation kẹt.
+
+## 22. Kiểm thử SLI, SLO và alert rules
+
+Alert rule cần được kiểm thử như code. Kiểm tra cả firing, pending, resolve, no-data và owner routing.
+
+| Test case | Dữ liệu/kịch bản | Kết quả mong đợi |
+|---|---|---|
+| API success baseline | Request hợp lệ trả outcome tốt | Good event |
+| API 5xx spike | Server errors tăng | Error SLI bad, burn alert |
+| API 4xx invalid input | Input sai | User/input outcome riêng |
+| Identity outage | User hợp lệ bị 401/403 | Platform bad |
+| Policy deny đúng | Actor không có quyền | Policy outcome, không che bằng generic success |
+| API timeout | Request không hoàn tất | Bad/timeout count |
+| Latency threshold | Request vượt T | Latency SLI bad |
+| No traffic | Không có request nhưng synthetic healthy | No-data/low-traffic, không auto 100% |
+| Query/evaluator outage | SLI data không cập nhật | UNKNOWN và monitoring alert |
+| Job success | Logical job hoàn tất đúng hạn | Một good outcome |
+| Job retry | Nhiều attempt cho một job | Một logical journey |
+| Job pending past deadline | Không terminal success | Bad/late |
+| User cancellation | Hủy theo rule | Excluded và audit |
+| Provider 429 | Dependency throttle | Dependency reason, journey impact |
+| Queue depth burst | Depth tăng nhưng age thấp | Không page chỉ từ depth |
+| Queue oldest age breach | Job cũ vượt deadline | Workflow alert |
+| Scheduled job late | Không hoàn tất sau grace | Late/missing alert |
+| Job exit 0, output stale | Process success, data cũ | Freshness SLI bad |
+| Duplicate event | Event replay | Dedup, không double-count |
+| Owner resolver failure | Catalog thiếu on-call | Fallback routing |
+| Burn-rate short spike | Short window vượt, long window không | Không page theo multi-window policy |
+| Sustained burn | Cả hai cửa sổ vượt | Alert firing |
+| Alert recovery | SLI phục hồi ổn định | Resolve sau verification |
+| Low sample count | Một request lỗi trên traffic thấp | Policy xử lý minimum sample/synthetic |
+| Histogram aggregation | Nhiều replicas | Global percentile tính từ bucket sum |
+| Deadline evaluator drift | Job cohort đánh giá sai thời điểm | Contract test fail |
+
+### 22.1. Unit và rule tests
+
+- Kiểm thử mapping status/reason → good/bad/excluded.
+- Kiểm thử eligibility và cohort deadline.
+- Kiểm thử retry/idempotency và duplicate event.
+- Kiểm thử PromQL/recording rules với fixture.
+- Kiểm thử multi-window alert firing/resolve.
+- Kiểm thử no-data và evaluator stale.
+- Kiểm thử owner routing/fallback/runbook links.
+
+### 22.2. End-to-end fault injection
+
+Trong staging:
+- Tạo provider latency và 429.
+- Dừng worker trong khi queue nhận job.
+- Tạo dead-letter và retry exhaustion.
+- Làm catalog reconciliation chậm.
+- Làm policy engine timeout.
+- Tạo batch trễ qua deadline.
+- Gửi duplicate/out-of-order workflow events.
+- Dừng SLO evaluator.
+- Làm metrics backend stale.
+- Phục hồi dependency và xác minh queue drain không tạo retry storm.
+
+Không inject fault production nếu chưa có scope, approval, abort condition và blast-radius control.
+
+## 23. Ownership và governance của SLO
+
+| Hoạt động | Owner chính | Vai trò phối hợp |
+|---|---|---|
+| Định nghĩa API SLI | API/service owner | Platform reliability |
+| Định nghĩa job outcome | Workflow/domain owner | Provider integration |
+| Chọn SLO target | Service owner/product stakeholders | Platform/SRE |
+| Instrumentation và metric schema | Platform cung cấp chuẩn; service team phát semantics | Observability |
+| SLI evaluator/recording rules | Reliability/observability platform | Service owner |
+| Alert rule business | Journey/service owner | On-call |
+| Alert engine/routing | Observability platform | Catalog owner |
+| Runbook | Alert owner | Dependency owner |
+| Error budget review | Service owner | Engineering leadership |
+| Exception/exclusion approval | SLO governance owner | Security/data owner khi liên quan |
+| SLO versioning | SLI owner | Platform tooling |
+
+Platform Team có thể cung cấp framework và validator, nhưng không tự định nghĩa good outcome cho business workflow. Service owner chịu trách nhiệm về semantics, denominator và hành động khi budget burn.
+
+### 23.1. SLO review cadence
+
+- Theo dõi burn và critical alerts liên tục.
+- Review SLI/SLO theo chu kỳ vận hành (ví dụ hàng tháng).
+- Review sau incident lớn hoặc thay đổi contract.
+- Kiểm tra exclusions và data quality.
+- So sánh target với baseline và developer feedback.
+- Điều chỉnh target có version/effective date, không thay lịch sử âm thầm.
+
+### 23.2. Không dùng SLO như bảng xếp hạng
+
+SLO phục vụ quyết định reliability và trade-off. Một service ít traffic, một batch job và một API công khai có population/impact khác nhau. So sánh phần trăm đơn thuần có thể khuyến khích loại request khó hoặc đặt target thấp. Đánh giá cần có ngữ cảnh và user impact.
+
+## 24. Những sai lầm thường gặp
+
+| Sai lầm | Hậu quả | Cách sửa |
+|---|---|---|
+| Chỉ đo API response 202 | Workflow treo vẫn bị tính success | Completion SLI |
+| Denominator không định nghĩa | SLI thay đổi theo query | Eligibility contract |
+| Retry được tính thành nhiều jobs | Good/bad ratio sai | Logical job ID |
+| Job pending không tính bad sau deadline | SLI đẹp giả | Cohort/deadline evaluator |
+| Mọi 4xx đều bị loại | Platform auth/config lỗi bị che | Reason taxonomy |
+| Mọi 429 đều coi expected | Capacity/rate-limit failure bị che | Quota contract |
+| Chỉ dùng average latency | Tail latency bị che | Histogram/percentiles |
+| Average p95 của từng pod | Global percentile sai | Aggregate histogram buckets |
+| Chỉ alert queue depth | False positive/false negative | Oldest age + rates + deadlines |
+| Page mỗi job lỗi | Alert fatigue | SLO burn và systemic impact |
+| Chỉ tính successful latency | Timeout/chậm bị loại | Completion and timeout SLI |
+| Scheduled job không có heartbeat bị page mọi lúc | Alert ngoài lịch | Schedule-aware expectation |
+| SLO evaluator không được monitor | SLI cũ vẫn xanh | Evaluator freshness SLI |
+| Empty vector thành 100% | No data giả thành healthy | UNKNOWN/no-data semantics |
+| Copy burn rate không xét traffic | Alert nhiễu ở low-volume | Minimum sample/synthetic |
+| Exclude provider failure | Che trải nghiệm end-to-end | Journey SLI + attribution |
+| Không có owner/runbook | Alert không dẫn tới hành động | Catalog validation |
+| Target đổi không version | Báo cáo lịch sử sai | Versioned SLO contract |
+| Budget hết nhưng không có policy | Không biết ưu tiên feature/reliability | Error budget policy |
+| Alert cause thay symptom | Nhiều cảnh báo nhưng không rõ impact | Symptom + diagnostic layers |
+
+## 25. Checklist phát hành SLI/SLO và alert policy
+
+Trước khi bật SLO cho một API hoặc job nền tảng, hãy xác nhận:
+
+1. **User outcome:** SLI đo kết quả nào mà developer cần?
+2. **Scope:** service, route, job type, environment, region và workload profile?
+3. **Eligibility:** numerator/denominator, exclusions và policy outcomes?
+4. **Correctness:** response/job success có được xác minh theo semantics?
+5. **Latency:** API response, queue wait, execution, approval, reconciliation và time-to-ready?
+6. **Deadline:** job nào có deadline, grace period và terminal state?
+7. **Retries:** logical request, attempt, idempotency và duplicate handling?
+8. **Freshness:** event, ingest, evaluator và query data có đủ mới?
+9. **Histogram:** bucket phù hợp, sample count và aggregation đúng?
+10. **SLO:** target, window, owner, version và error budget?
+11. **Alert:** page/ticket/warning, burn rate, multi-window và minimum sample?
+12. **No data:** UNKNOWN, NOT_EXPECTED, zero và absent được phân biệt?
+13. **Queue:** oldest age, arrival/completion rate, backlog và worker capacity?
+14. **Scheduled jobs:** schedule/timezone/deadline và output completeness?
+15. **Routing:** primary owner, fallback, runbook và escalation?
+16. **Dashboard:** SLI, target, burn, latency, queue, freshness và dependencies?
+17. **Testing:** rule tests, fault injection, firing/resolution và no-data?
+18. **Governance:** review cadence, exclusions, exception và change history?
+
+### Bài tập thực hành: thiết lập SLO cho service provisioning và catalog API
+
+IDP phục vụ 40 đội phát triển. Các thao tác chính gồm:
+- GET service catalog và template search.
+- POST tạo service, trả 202 rồi chạy workflow.
+- Provision PostgreSQL và message queue.
+- Deploy service lên staging/production.
+- Cleanup preview environment.
+- Nightly catalog reconciliation lúc 02:00 UTC.
+
+Trong một tháng, API catalog có p95 350 ms nhưng một số request timeout. Provisioning API trả 202 trong 100 ms, song 4% jobs chờ quá 15 phút; provider 429 tăng trong hai ngày. Nightly reconciliation exit 0 nhưng một region không cập nhật. Queue depth có lúc tăng 5 lần trong đợt onboarding theo kế hoạch nhưng oldest age vẫn thấp.
+
+Hãy thiết kế:
+
+**A — SLI inventory:** định nghĩa availability/latency cho catalog API, request acceptance, provisioning completion, deploy completion, cleanup và nightly reconciliation.
+
+**B — Eligibility:** phân loại success, 4xx, 403 policy deny, policy outage, 429, timeout, user cancel, retry, duplicate và pending past deadline.
+
+**C — SLO:** chọn target/window, deadline, error budget và owner cho từng critical workflow; giải thích trade-off.
+
+**D — Instrumentation:** đề xuất bounded metrics, histogram buckets, logical job IDs, attempts, queue age, provider latency và output freshness.
+
+**E — PromQL:** viết query cho API error ratio, p95 latency, job completion ratio, oldest queue age và burn rate; xử lý no-data đúng semantics.
+
+**F — Alerting:** thiết kế page/ticket/warning với multi-window burn, minimum sample, queue deadline, provider throttle và scheduled job freshness.
+
+**G — Dashboard/runbook:** thể hiện SLI, SLO, budget, queue, latency, retry, dependency, owner và first actions.
+
+**H — Validation:** lập ít nhất mười lăm test cho API 5xx, 4xx, timeout, low traffic, job retry, pending deadline, duplicate, provider 429, queue burst, scheduled run late, output stale, evaluator outage, burn firing/resolution và owner fallback.
+
+Đầu ra cần có SLI catalog, SLO YAML, metric/event contract, PromQL examples, alert policy, routing matrix, dashboard outline, runbook và test matrix. Đánh giá thành công khi đội nền tảng có thể trả lời **API có phản hồi đúng không, workflow có hoàn tất đúng hạn không, error budget còn bao nhiêu, nguyên nhân nằm ở đâu và ai cần hành động**.
+
+**SLI, SLO và alert chỉ có giá trị khi chúng phản ánh đúng outcome của developer và dẫn tới hành động cụ thể.** Với API, hãy đo response correctness, availability và latency; với công việc nền tảng, hãy đo logical completion, queue wait, deadline, retries và reconciliation. Khi denominator rõ, error budget có owner, burn-rate alert được kiểm thử và no-data được xử lý trung thực, IDP có thể ưu tiên reliability dựa trên bằng chứng thay vì phản ứng với những con số thành phần rời rạc.
 
-Query dùng histogram bucket để đo tỷ lệ request hoàn tất trong 300 ms. Cần xác minh bucket `le="0.3"` tồn tại và denominator khớp với số request được quan sát trong histogram.
-
-### 14.3. Queue oldest age
-
-```promql
-max(idp_queue_oldest_job_age_seconds{queue="provisioning"})
-```
-
-Đây là metric hỗ trợ alert backlog. Cần kết hợp với deadline miss hoặc completion SLI để tránh page khi queue có job đang chờ hợp lệ.
-
-### 14.4. Completion within deadline
-
-```promql
-sum(rate(idp_workflow_jobs_total{workflow="database-provision", result="completed_within_deadline"}[30m]))
-/
-sum(rate(idp_workflow_jobs_total{workflow="database-provision", eligible="true"}[30m]))
-```
-
-Metric cần được phát khi job hoàn tất hoặc khi job vượt deadline. Nếu job pending sau deadline không được đưa vào bad-event counter, query sẽ đánh giá quá cao SLI.
-
-### 14.5. Alert rule minh họa
-
-```yaml
-groups:
-  - name: idp-api-reliability
-    rules:
-      - alert: IDPCatalogHighErrorRate
-        expr: |
-          (
-            sum(rate(idp_api_requests_total{route="catalog", outcome="bad"}[1h]))
-            /
-            sum(rate(idp_api_requests_total{route="catalog", eligible="true"}[1h]))
-          ) > 0.0144
-          and
-          (
-            sum(rate(idp_api_requests_total{route="catalog", outcome="bad"}[5m]))
-            /
-            sum(rate(idp_api_requests_total{route="catalog", eligible="true"}[5m]))
-          ) > 0.0144
-        for: 2m
-        labels:
-          severity: page
-          service: idp-catalog
-          team: platform
-        annotations:
-          summary: "Catalog API đang tiêu thụ error budget nhanh"
-          runbook: "https://runbooks.example.invalid/idp/catalog"
-```
-
-Ngưỡng `0.0144` ở đây chỉ là ví dụ minh họa cho một SLO cụ thể, không phải giá trị dùng chung. Trong production, nên tính burn rate từ SLO đã khai báo và dùng recording rule để tránh lặp query dài. URL trong ví dụ là placeholder cần thay bằng runbook thật.
-
-## 15. Cảnh báo về telemetry và chất lượng phép đo
-
-SLI chỉ đáng tin khi dữ liệu đo có chất lượng. Cần theo dõi chính pipeline quan sát.
-
-Các tình huống cần phát hiện:
-
-- Exporter không scrape được.
-- Metrics ingestion bị trễ hoặc drop sample.
-- Label cardinality tăng đột biến.
-- Histogram bucket thay đổi hoặc bị thiếu.
-- Clock skew làm sai thứ tự event.
-- Worker không phát event khi job quá hạn.
-- Job retry bị đếm thành nhiều user request.
-- Dashboard query lỗi nhưng alert engine vẫn dùng dữ liệu cũ.
-
-Nên có SLI hoặc alert riêng cho telemetry freshness, scrape success, ingestion lag và rule evaluation health. Nếu dữ liệu không đủ, trạng thái SLO phải là unknown hoặc data gap; không được mặc định là healthy.
-
-### 15.1. Cardinality
-
-Không đưa user ID, request ID, job ID hoặc resource ID có số lượng lớn vào label metric. Dùng log/trace để lưu định danh chi tiết và metric label ổn định như service, environment, route template, workflow type hoặc result class.
-
-### 15.2. Instrumentation consistency
-
-Các service nên dùng convention và thư viện instrumentation chung khi có thể. Cần định nghĩa đơn vị, bucket, outcome và cách đếm retry. Nếu mỗi team đo latency hoặc error khác nhau, dashboard và SLO sẽ khó so sánh.
-
-## 16. Dashboard SLO và error budget
-
-Dashboard nên hiển thị:
-
-- SLI hiện tại và xu hướng trong rolling window.
-- Target SLO và thời gian còn lại của cửa sổ.
-- Error budget tổng, đã dùng và còn lại.
-- Burn rate theo nhiều cửa sổ.
-- Số lượng request/job good và bad.
-- Phân tách theo route, workflow, environment và region khi cần.
-- Deployment hoặc policy change gần đây.
-- Dependency và saturation liên quan.
-- Alert đang mở, owner và runbook.
-
-Với async workflow, dashboard nên hiển thị queue age và deadline miss cùng completion SLI. Chỉ hiển thị số job hoàn tất có thể che giấu các job đang bị kẹt.
-
-## 17. Quy tắc sử dụng error budget
-
-Error budget giúp ưu tiên giữa feature delivery và reliability work. Cần công bố trước cách sử dụng để tránh tranh luận trong lúc incident.
-
-Một policy tham khảo:
-
-- Budget còn khỏe: tiếp tục phát hành theo quy trình thông thường.
-- Budget tiêu thụ nhanh: xem xét giảm rủi ro release, tăng giám sát và điều tra nguyên nhân.
-- Budget gần cạn: ưu tiên reliability work, hạn chế thay đổi không khẩn cấp.
-- Budget cạn: kích hoạt review với owner và platform leadership; chỉ tiếp tục thay đổi rủi ro khi có quyết định phù hợp.
-
-Không nên dùng budget như hình phạt cho team. Mục tiêu là tạo tín hiệu để đưa ra quyết định dựa trên độ tin cậy và tác động người dùng.
-
-### 17.1. Không dùng budget để bỏ qua incident
-
-Budget còn lại không có nghĩa tổ chức được phép bỏ qua sự cố nghiêm trọng, vi phạm bảo mật hoặc mất dữ liệu. Một số điều kiện cần phản ứng ngay dù SLO chưa bị ảnh hưởng nhiều.
-
-### 17.2. Budget và thay đổi phụ thuộc
-
-Nếu IDP phụ thuộc provider bên ngoài, cần đo SLI ở ranh giới người dùng và theo dõi provider dependency riêng. Không nên loại trừ mọi lỗi provider khỏi SLO nếu người dùng vẫn không thể hoàn thành công việc; có thể tách attribution để phân tích nguyên nhân nhưng vẫn tính tác động vào user-facing SLI.
-
-## 18. Quản trị SLO trong IDP
-
-SLO cần owner và quy trình review. Một cấu hình SLO nên lưu:
-
-- Service/capability ID và owner team.
-- User journey và SLI definition.
-- Good/bad event criteria và exclusions.
-- Target, rolling window và data source.
-- Alert policy, severity và runbook.
-- Policy sử dụng error budget.
-- Ngày bắt đầu hiệu lực và version.
-- Dependency và giới hạn đo lường đã biết.
-
-### 18.1. SLO as code
-
-Lưu định nghĩa SLO, query và alert rule trong version control giúp review, test và truy vết thay đổi. Pipeline có thể kiểm tra schema, query syntax, owner, runbook và sự tồn tại của datasource trước khi publish.
-
-### 18.2. Review định kỳ
-
-Review SLO theo chu kỳ hoặc khi journey, traffic, dependency, tier hay business criticality thay đổi. Nếu SLO thường xuyên không đạt, cần quyết định nâng reliability, thay target dựa trên nhu cầu thực hoặc thay đổi kiến trúc. Không nên chỉ tăng target hoặc sửa denominator để báo cáo đẹp hơn.
-
-### 18.3. Tránh SLO vanity
-
-Một SLO chỉ đo metric dễ thu thập nhưng không liên quan tới kết quả người dùng có thể tạo cảm giác an toàn giả. Ví dụ, uptime của portal không đủ đại diện cho khả năng provisioning hoàn tất. Mỗi SLO cần gắn với một hành trình hoặc thuộc tính mà người dùng thực sự quan tâm.
-
-## 19. Ví dụ hoàn chỉnh: SLO cho API catalog
-
-Giả sử `GET /catalog` là API được developer sử dụng thường xuyên.
-
-**Availability SLI:** request hợp lệ nhận response đúng schema và không có server error/timeout chia cho tổng request hợp lệ. Các request sai schema do client được loại khỏi denominator và thống kê riêng.
-
-**Latency SLI:** tỷ lệ request hợp lệ hoàn tất trong 300 ms. Dashboard hiển thị p50/p95/p99 để hỗ trợ phân tích.
-
-**SLO minh họa:** availability ít nhất 99,9% và 99% request hợp lệ hoàn tất trong 300 ms trên rolling window 30 ngày.
-
-**Alert:** page khi multi-window burn rate availability cao; warning khi latency SLI giảm kéo dài; ticket khi cache hit ratio hoặc capacity trend có nguy cơ làm giảm SLO.
-
-**Runbook:** kiểm tra API gateway, catalog database, cache, dependency identity và telemetry ingestion; xác định thay đổi gần nhất; giảm tải hoặc rollback theo quy trình.
-
-SLO này đo trải nghiệm đọc catalog. Nó không tự đại diện cho khả năng tạo service từ template hoặc hoàn tất provisioning; các journey đó cần SLI riêng.
-
-## 20. Ví dụ hoàn chỉnh: SLO cho database provisioning workflow
-
-Giả sử developer gửi yêu cầu tạo database staging qua IDP. API trả `202 Accepted` và workflow chạy bất đồng bộ.
-
-**SLI tiếp nhận:** tỷ lệ request hợp lệ được API chấp nhận và tạo request ID thành công.
-
-**SLI hoàn tất:** tỷ lệ request hợp lệ hoàn tất provisioning trong 20 phút, bao gồm database ready, network access đúng policy và catalog record được cập nhật.
-
-**SLI correctness:** tỷ lệ resource được tạo với owner, encryption, region, backup và network policy đúng cấu hình đã được duyệt.
-
-**SLO minh họa:** 99% request hợp lệ hoàn tất trong 20 phút trên rolling window 30 ngày; 99,9% request hợp lệ được tiếp nhận thành công.
-
-**Alert:** page khi completion SLI burn nhanh hoặc worker/provider outage khiến job quá deadline; warning khi oldest job age tăng; ticket khi retry hoặc dead-letter rate tăng kéo dài.
-
-**Dashboard:** hiển thị request rate, accepted/rejected, queue age, worker concurrency, provider API latency, completion time, deadline miss, dead-letter và resource readiness.
-
-Nếu API tiếp nhận đạt 99,99% nhưng workflow completion chỉ đạt 92%, người dùng vẫn có trải nghiệm provisioning kém. Hai SLI cho thấy rõ vấn đề nằm sau bước tiếp nhận.
-
-## 21. Quy trình triển khai SLI/SLO và alert
-
-Một quy trình triển khai có thể gồm:
-
-1. Chọn capability và user journey quan trọng.
-2. Xác định owner, user expectation và failure mode.
-3. Định nghĩa good/bad event, denominator và exclusion.
-4. Kiểm tra dữ liệu telemetry và instrumentation hiện có.
-5. Tạo SLI query và kiểm thử với dữ liệu lịch sử.
-6. Chọn target và rolling window dựa trên baseline/tác động.
-7. Tính error budget và xác định policy sử dụng.
-8. Thiết kế alert theo symptom và multi-window burn rate.
-9. Gắn owner, severity, dashboard và runbook.
-10. Chạy thử ở chế độ observe hoặc non-paging để hiệu chỉnh.
-11. Đưa vào vận hành và review noise, missed incident, budget burn.
-12. Cập nhật khi journey hoặc dependency thay đổi.
-
-## 22. Những sai lầm thường gặp
-
-**Chỉ đo uptime của portal.** API hoặc worker phía sau có thể lỗi trong khi trang vẫn mở. Hãy đo user journey end-to-end.
-
-**Coi HTTP 202 là workflow thành công.** Request mới chỉ được tiếp nhận. Hãy có SLI riêng cho completion và deadline.
-
-**Chỉ tính job đã kết thúc.** Job bị kẹt biến mất khỏi denominator. Hãy tính job quá hạn chưa hoàn tất là bad event.
-
-**Dùng average latency.** Tail latency bị che khuất. Hãy đo tỷ lệ đạt ngưỡng và theo dõi percentile.
-
-**Không định nghĩa request hợp lệ.** Client error và platform failure bị trộn lẫn. Hãy công bố denominator và exclusion.
-
-**Đặt SLO quá cao theo cảm tính.** Error budget nhỏ đến mức mọi thay đổi đều bị coi là rủi ro. Hãy dựa trên user need, baseline và chi phí reliability.
-
-**Alert theo mọi metric vượt ngưỡng.** Người trực nhận quá nhiều cảnh báo không có hành động. Hãy ưu tiên symptom, burn rate và severity.
-
-**Page vì queue depth đơn lẻ.** Queue có thể tăng tạm thời mà job vẫn hoàn tất đúng hạn. Hãy kết hợp oldest age và deadline miss.
-
-**Không giám sát telemetry.** Metrics mất khiến SLO có vẻ khỏe. Hãy phát hiện data gap và trạng thái unknown.
-
-**Không có owner hoặc runbook.** Alert không dẫn tới hành động. Hãy gắn trách nhiệm và bước điều tra cụ thể.
-
-**Thay denominator sau sự cố.** SLO mất khả năng so sánh. Hãy version hóa định nghĩa và review thay đổi minh bạch.
-
-## 23. Danh sách kiểm tra thiết kế
-
-- [ ] SLI gắn với user journey và capability cụ thể.
-- [ ] Có owner chịu trách nhiệm cho SLO.
-- [ ] Good event, bad event và eligible denominator được định nghĩa.
-- [ ] Client error, policy denial, timeout và provider failure được phân loại rõ.
-- [ ] API có SLI availability và latency phù hợp.
-- [ ] Async job có completion, deadline, queue age và retry/dead-letter metrics.
-- [ ] Job pending quá deadline được tính đúng trong SLI.
-- [ ] Resource readiness và correctness được kiểm tra khi cần.
-- [ ] SLO target và rolling window có lý do rõ ràng.
-- [ ] Error budget và burn rate được tính từ cùng một SLI.
-- [ ] Alert multi-window được kiểm thử và hiệu chỉnh.
-- [ ] Alert phản ánh symptom hoặc hành động cần thiết.
-- [ ] Mỗi alert có owner, severity, dashboard và runbook.
-- [ ] Có cảnh báo riêng cho telemetry freshness và missing data.
-- [ ] Metric label có cardinality được kiểm soát.
-- [ ] Dashboard hiển thị SLI, SLO, budget và dependency context.
-- [ ] SLO/alert rule được version hóa và review như code.
-- [ ] Có quy trình review định kỳ và policy sử dụng error budget.
-
-## 24. Bài tập áp dụng
-
-Chọn hai capability của IDP: một API đọc service catalog và một workflow tạo môi trường staging. Với mỗi capability, định nghĩa user journey, good event, bad event, denominator, latency/deadline và exclusion. Đề xuất một SLO availability hoặc completion cùng một SLO latency/freshness nếu phù hợp.
-
-Tiếp theo, tính error budget cho một cửa sổ 30 ngày và mô phỏng burn rate tăng gấp 6 lần. Thiết kế alert multi-window, phân biệt page, warning và ticket. Với workflow staging, mô phỏng API trả `202` nhưng worker bị kẹt trong queue; chỉ ra dashboard và alert nào giúp phát hiện vấn đề trước khi developer phải gửi ticket. Cuối cùng, viết runbook ngắn xác định owner, bước kiểm tra và điều kiện đóng alert.
-
-## Kết luận
-
-SLI/SLO và alert cần phản ánh khả năng developer hoàn thành công việc trên IDP. API cần đo availability, latency và correctness phù hợp; công việc nền tảng cần đo completion, deadline, freshness, queue age và resource readiness. Khi denominator rõ, SLO có target và cửa sổ hợp lý, error budget được sử dụng để ưu tiên reliability work và alert tập trung vào triệu chứng có thể hành động, đội nền tảng có thể phát hiện suy giảm sớm và cải thiện độ tin cậy dựa trên tác động thực tế tới các nhóm phát triển.

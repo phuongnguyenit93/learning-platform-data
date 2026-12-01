@@ -1,515 +1,977 @@
 # Thu hồi môi trường mà không xóa nhầm tài nguyên hoặc dữ liệu dùng chung
 
-Trong module `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Một phần quan trọng của vòng đời môi trường là thu hồi (decommission hoặc teardown) khi môi trường không còn cần thiết. Việc thu hồi có thể giải phóng namespace, compute, storage, network, secret, database hoặc tài nguyên cloud, đồng thời cập nhật service catalog và quyền truy cập.
+Một team đóng pull request và yêu cầu IDP xóa preview environment. Controller thấy namespace đã hết hạn, xóa workload, rồi tiếp tục xóa database, queue, bucket và các quyền có cùng tiền tố orders-pr-217. Tuy nhiên database đó còn được một job kiểm thử khác sử dụng; queue là broker dùng chung; bucket chứa báo cáo cần giữ cho đợt kiểm toán; còn một workload mới vừa được tạo lại dưới cùng tên environment. Một thao tác cleanup tưởng đơn giản có thể gây mất dữ liệu, gián đoạn service và làm sai lệch bằng chứng vận hành.
 
-Thu hồi môi trường cần được thực hiện có kiểm soát vì một môi trường thường chứa nhiều loại tài nguyên với phạm vi sở hữu khác nhau. Có tài nguyên chỉ phục vụ một môi trường; có tài nguyên được chia sẻ giữa nhiều môi trường hoặc nhiều dịch vụ; có dữ liệu cần lưu giữ theo yêu cầu nghiệp vụ và tuân thủ. Nếu workflow chỉ xóa theo tên môi trường hoặc theo một danh sách tài nguyên đơn giản, nó có thể xóa nhầm database dùng chung, bucket chứa dữ liệu quan trọng, network policy của nhóm khác hoặc secret đang được workload khác sử dụng.
+**Thu hồi môi trường (environment decommissioning)** là quy trình kết thúc một environment và xử lý từng resource, binding, identity, dữ liệu và bằng chứng liên quan theo quyền sở hữu và chính sách vòng đời. Đây là một capability quan trọng của Internal Developer Platform (IDP): developer tự tạo dịch vụ, cấp tài nguyên và triển khai qua golden paths, nhưng cũng cần có đường tự phục vụ để kết thúc môi trường một cách an toàn, có thể kiểm chứng và truy vết.
 
-IDP cần xác định chính xác phạm vi thu hồi, kiểm tra quan hệ phụ thuộc và quyền sở hữu, bảo vệ dữ liệu, yêu cầu phê duyệt khi cần, rồi thực hiện cleanup theo thứ tự an toàn. Quy trình phải có khả năng xem trước, ghi audit, xử lý lỗi một phần và xác minh tài nguyên sau khi thu hồi.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP được thiết kế như **sản phẩm nội bộ** kết nối service catalog, software templates, self-service API, policy guardrails, vận hành nền tảng và đo trải nghiệm developer. Bài này tập trung vào câu hỏi: **làm sao thu hồi đúng những gì thuộc môi trường cần kết thúc, trong khi bảo toàn shared resources, dữ liệu có retention và các môi trường khác?**
 
-## 1. Vì sao thu hồi môi trường có rủi ro?
+Nguyên tắc cốt lõi:
 
-Môi trường phát triển thường được tạo tự động từ template và có thể gồm nhiều thành phần: namespace, deployment, service, ingress, database, queue, bucket, volume, secret, service account, DNS record, firewall rule và cấu hình CI/CD. Những thành phần này không nhất thiết có cùng vòng đời.
+> **Xóa một environment không đồng nghĩa xóa mọi resource có tên giống nó. Mỗi thao tác phải dựa trên danh tính resource, ownership, consumer graph, deletion authority, data policy và bằng chứng trạng thái thực.**
 
-Ví dụ, môi trường staging của `orders-api` có thể có namespace riêng, deployment riêng và database schema riêng, nhưng dùng chung cluster, network, registry, database server, secret store hoặc DNS zone. Xóa toàn bộ những gì có tên chứa `orders` có thể ảnh hưởng tới production hoặc một dịch vụ khác.
+## 1. Vì sao cleanup có thể gây sự cố nghiêm trọng?
 
-Các rủi ro thường gặp:
+Một environment có thể được tạo từ hàng chục resource ở nhiều control planes:
 
-- Xóa tài nguyên dùng chung vì tên hoặc tag không thể hiện rõ owner.
-- Xóa nhầm dữ liệu cần giữ lại để kiểm thử, đối soát hoặc kiểm toán.
-- Xóa volume hoặc database trước khi xác nhận backup và retention.
-- Thu hồi secret hoặc service account còn được workload khác sử dụng.
-- Xóa network, DNS hoặc IAM rule đang phục vụ nhiều môi trường.
-- Chạy cleanup khi workflow tạo môi trường vẫn đang hoạt động.
-- Thực hiện một phần rồi thất bại, để lại tài nguyên mồ côi hoặc trạng thái catalog sai.
-- Một thao tác retry xóa nhầm tài nguyên mới được tạo lại với cùng tên.
-- Một người dùng có quyền xóa môi trường nhưng không có thẩm quyền xóa tài nguyên dùng chung.
+- Namespace, workload, service account, persistent volume và ingress.
+- Managed database, schema, user, snapshot và backup.
+- Queue, topic, consumer group, broker, DLQ và message retention.
+- Bucket, object versions, CDN, DNS, load balancer và IP address.
+- IAM roles, policies, service principals, workload identities và grants.
+- Secrets, certificates, encryption keys và KMS grants.
+- Logs, traces, test reports, artifacts và incident evidence.
 
-Vì vậy, thao tác thu hồi không nên được xem là lệnh xóa đơn giản. Nó là một workflow có kiểm tra trước, xác định phạm vi, xử lý dependency, xác nhận điều kiện an toàn và đối chiếu kết quả.
+Không phải tất cả đều có cùng owner, cùng vòng đời hoặc cùng quyền xóa. Một database có thể là shared instance với schema riêng của từng service. Một queue broker có thể được nhiều nhóm dùng chung, trong khi topic thuộc riêng một environment. Một snapshot có thể chứa dữ liệu nhạy cảm cần giữ theo retention dù preview đã kết thúc.
 
-## 2. Xác định ranh giới môi trường và quyền sở hữu tài nguyên
+Cleanup sai có thể dẫn đến:
 
-Trước khi xóa bất cứ thứ gì, IDP cần biết môi trường được cấu thành từ những tài nguyên nào và tài nguyên nào thuộc quyền sở hữu của môi trường đó.
+1. **Data loss:** xóa database, object versions, queue backlog hoặc snapshot còn cần thiết.
+2. **Service outage:** xóa shared DNS, network route, broker hoặc identity mà consumer khác đang dùng.
+3. **Security exposure:** chỉ xóa workload nhưng để lại public endpoint, IAM grant hoặc secret.
+4. **Cost leakage:** xóa namespace nhưng để lại disks, IPs, database và load balancers.
+5. **Audit gaps:** xóa logs hoặc release evidence cần cho incident/legal review.
+6. **Race conditions:** cleanup worker cũ xóa tài nguyên của incarnation mới.
+7. **Ownership disputes:** một team yêu cầu xóa tài nguyên thuộc team/provider khác.
 
-Mỗi môi trường nên có định danh ổn định, owner và metadata quản lý vòng đời. Không nên xác định phạm vi chỉ bằng tên hiển thị như `staging` hoặc `dev`, vì nhiều dịch vụ có thể dùng tên giống nhau.
+Vì vậy **cleanup correctness** cần được xem là yêu cầu sản phẩm và vận hành, không phải script phụ chạy sau deploy.
 
-Một định danh môi trường có thể gồm:
+## 2. Phân biệt environment, incarnation, resource và binding
 
-- Environment ID ổn định.
-- Service ID hoặc system ID liên quan.
-- Owner team và người chịu trách nhiệm.
-- Loại môi trường: development, test, staging, production hoặc ephemeral.
-- Account, project, region, cluster và namespace.
-- Thời điểm tạo, thời hạn dự kiến và trạng thái vòng đời.
-- Request ID hoặc operation ID đã tạo môi trường.
-- Danh sách resource reference và quan hệ phụ thuộc.
-- Chính sách lưu giữ dữ liệu và quy tắc thu hồi.
+Muốn xóa đúng, phải xác định chính xác đối tượng.
 
-Ví dụ metadata minh họa:
+| Thực thể | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| **Service** | Thành phần logic và owner nghiệp vụ. | orders-api |
+| **Environment** | Ngữ cảnh logic cho một mục đích. | orders-pr-217 |
+| **Incarnation** | Một lần cấp cụ thể của environment. | orders-pr-217/run-04 |
+| **Execution target** | Cluster/account/namespace nơi workload chạy. | cluster-test-a / namespace-217 |
+| **Resource** | Tài nguyên do provider quản lý. | db-instance-628 |
+| **Binding** | Quan hệ giữa consumer và resource. | orders-api preview dùng topic orders-test-217 |
+| **Consumer** | Workload/service/job đang sử dụng resource. | orders-worker-test |
+| **Owner** | Team/cá nhân có trách nhiệm theo policy. | team-checkout |
+| **Retention record** | Quyết định giữ dữ liệu/evidence. | snapshot giữ tới ngày review |
+
+**Environment ID không phải resource ID.** Tên environment có thể tái sử dụng, resource có thể được đổi tên hoặc chuyển provider, và nhiều environments có thể dùng chung một resource. Mỗi incarnation cần một ID riêng; mỗi resource phải được nhận diện bằng provider/account/region/tenant và ID có thẩm quyền.
+
+### Ví dụ identity
 
 ~~~yaml
+# Schema minh họa, không phải API/CRD chuẩn có sẵn.
 environment:
-  id: env-orders-staging-42
+  environmentId: orders-pr-217
+  incarnationId: run-04
+  generation: 12
   serviceId: orders-api
-  owner: team-commerce
-  type: staging
-  lifecycle: active
-  createdByRequest: req-4821
-  scope:
-    cloudAccount: engineering-nonprod
+  ownerTeamId: team-checkout
+resources:
+  - provider: cloud-db
+    account: sandbox-account-a
     region: region-a
-    cluster: cluster-a
-    namespace: commerce-staging
-  teardown:
-    eligible: true
-    retentionClass: non-production
+    resourceId: db-628
+    ownership: dedicated
+    bindingId: bind-orders-preview-db
+  - provider: messaging
+    account: shared-platform
+    region: region-a
+    resourceId: broker-01
+    ownership: shared
+    bindingId: bind-orders-preview-topic
 ~~~
 
-Schema thực tế cần quy định trường bắt buộc, nguồn có thẩm quyền và cách xác minh. Metadata không nên chứa credential, token hoặc secret.
+Tên provider, IDs và schema đều giả định. Điểm quan trọng là **resource ID và binding ID tách nhau**, cho phép gỡ một consumer mà không xóa tài nguyên dùng chung.
 
-### Ownership phải gắn với resource ID
+## 3. Phân loại tài nguyên trước khi decommission
 
-Tên tài nguyên có thể được tái sử dụng. Ví dụ, namespace `commerce-staging` bị xóa rồi được tạo lại. Một workflow cũ nếu chỉ dựa trên tên có thể vô tình xóa namespace mới. Nên lưu resource UID, provider ID, ARN hoặc định danh bất biến tương ứng với hệ thống đích.
+Một quyết định cleanup cần biết resource thuộc loại nào.
 
-Mỗi resource reference cần thể hiện:
+| Loại | Đặc điểm | Hành động điển hình |
+| --- | --- | --- |
+| **Dedicated** | Được cấp riêng cho một incarnation và có deletion authority rõ. | Có thể xóa sau khi kiểm tra data/retention. |
+| **Shared** | Có nhiều consumers hoặc được platform quản lý chung. | Gỡ binding/consumer của environment; giữ resource. |
+| **Externally managed** | Do team/provider khác sở hữu hoặc quản lý. | Yêu cầu owner thực hiện hoặc chấp thuận. |
+| **Retained** | Được giữ theo retention, incident, legal hoặc business policy. | Giữ trong scope và thời hạn đã duyệt. |
+| **Ephemeral** | Tạo lại được, không mang state cần giữ. | Xóa theo TTL và policy. |
+| **Stateful** | Chứa dữ liệu, backlog hoặc state vận hành. | Quiesce, backup/retention review và xác minh trước xóa. |
+| **Unknown/unmanaged** | Không rõ owner, consumer hoặc nguồn tạo. | Điều tra; không xóa tự động. |
 
-| Trường | Ý nghĩa |
-|---|---|
-| Resource ID | Định danh ổn định tại provider |
-| Resource kind | Namespace, database, volume, DNS record, IAM role... |
-| Scope | Account, project, region, cluster hoặc namespace |
-| Owner | Service, environment hoặc nhóm sở hữu |
-| Lifecycle | Active, shared, protected, pending deletion, deleted |
-| Created by | Request/operation đã tạo resource |
-| Deletion policy | Có thể xóa tự động, cần phê duyệt hay không được xóa |
-| Last observed | Thời điểm gần nhất xác minh trạng thái |
+Một resource có thể vừa shared vừa stateful, hoặc dedicated nhưng retained. Vì vậy nên dùng **nhiều thuộc tính độc lập** thay vì một enum duy nhất để mô tả mọi đặc điểm.
 
-Ownership nên được xác minh bằng metadata và nguồn dữ liệu của provider. Tag hoặc label là tín hiệu hữu ích nhưng không nên là bằng chứng duy nhất nếu chúng có thể bị chỉnh sửa hoặc thiếu đồng bộ.
+### Phân loại không dựa trên tên
 
-## 3. Phân loại tài nguyên riêng, dùng chung và được bảo vệ
+Tên orders-pr-217-db không chứng minh database thuộc riêng preview. Nó có thể là alias tới shared cluster, hoặc tên cũ đã được tái sử dụng. Cần kiểm tra provider resource ID, ownership binding, IaC state, consumer graph và metadata nguồn.
 
-Mỗi tài nguyên trong môi trường cần được phân loại trước khi thu hồi. Một mô hình đơn giản có thể chia thành bốn nhóm:
+## 4. Ownership và deletion authority
 
-| Nhóm | Ví dụ | Cách xử lý |
-|---|---|---|
-| Environment-owned | Deployment, namespace riêng, ephemeral cache | Có thể xóa sau khi kiểm tra owner và dependency |
-| Shared | Cluster, VPC, registry, DNS zone, secret store | Giữ lại; chỉ xóa liên kết hoặc cấu hình riêng của môi trường |
-| Data-bearing | Database, object storage, persistent volume, backup | Áp dụng retention, backup và phê duyệt riêng |
-| Protected/critical | Production resource, audit store, key management, tài nguyên tuân thủ | Chặn teardown tự động hoặc yêu cầu quy trình đặc biệt |
+**Người yêu cầu xóa environment không mặc nhiên có quyền xóa mọi resource liên quan.**
 
-Một tài nguyên dùng chung có thể có cấu hình hoặc đối tượng con riêng cho từng môi trường. Ví dụ, VPC được chia sẻ nhưng subnet có thể thuộc riêng một môi trường; database server được chia sẻ nhưng schema hoặc database riêng có thể được thu hồi. Cần phân loại ở đúng cấp tài nguyên.
+| Vai trò | Quyền/trách nhiệm |
+| --- | --- |
+| Environment owner | Yêu cầu kết thúc environment và xác nhận mục đích đã hoàn tất. |
+| Service owner | Xác nhận ứng dụng, consumers và dependencies không còn cần. |
+| Resource owner | Quyết định thao tác trên resource thuộc phạm vi quản lý. |
+| Data owner/steward | Quyết định retention, deletion hoặc xử lý dữ liệu. |
+| Platform operator | Chạy controller/workflow trong phạm vi được ủy quyền. |
+| Security/incident/legal approver | Đặt hoặc gỡ hold, duyệt ngoại lệ theo policy. |
+| Cost owner | Xác nhận attribution và trách nhiệm chi phí. |
 
-Không nên suy luận rằng tài nguyên là riêng chỉ vì tên có chứa environment ID. Một bucket có thể được tạo từ template nhưng sau đó được nhiều service dùng chung. Ngược lại, một resource có tên chung có thể thực sự được dành riêng cho một môi trường. Phải dựa trên quan hệ, owner và cấu hình thực tế.
+Một team có thể được quyền xóa preview namespace và database dedicated được cấp qua template, nhưng không có quyền xóa broker dùng chung hoặc audit logs. Quyền nên được gắn với **resource type, ownership, action và scope**, không chỉ role EnvironmentAdmin.
 
-### Quy tắc mặc định an toàn
+### Metadata cần có trước khi cấp resource
 
-Khi ownership không rõ, dependency chưa xác minh hoặc metadata mâu thuẫn, workflow nên dừng ở bước đánh giá và yêu cầu owner xử lý. Không nên tự coi tài nguyên là disposable chỉ vì nó nằm trong môi trường non-production.
+- ownerTeamId, createdBy, managedBy.
+- environmentId, incarnationId, bindingId.
+- ownershipClass: dedicated/shared/external/retained.
+- dataClassification và retentionPolicyRef nếu có dữ liệu.
+- consumers hoặc reference tới dependency graph.
+- deletionAuthority và cleanupContract.
+- sourceRef: IaC run, provisioning request hoặc provider inventory.
 
-Đối với resource được đánh dấu protected, việc bỏ protection cần có quy trình riêng, người phê duyệt và audit. Cờ bảo vệ không nên bị bỏ qua chỉ vì người gửi có quyền xóa environment record.
+Thiếu metadata là một vấn đề cần khắc phục ở provisioning path. Không thể sửa an toàn bằng cách đoán resource dựa vào tên khi cleanup chạy.
 
-## 4. Lập đồ thị phụ thuộc trước khi xóa
+## 5. Dependency graph quyết định thứ tự và phạm vi xóa
 
-Tài nguyên có quan hệ phụ thuộc theo nhiều hướng. Một deployment có thể phụ thuộc service account, secret, config map, network policy và persistent volume. Database schema có thể được dùng bởi nhiều service. DNS record có thể trỏ tới load balancer chung.
-
-Trước khi thu hồi, IDP nên tạo dependency graph thể hiện:
-
-- Tài nguyên nào thuộc môi trường.
-- Tài nguyên nào được môi trường sử dụng nhưng do hệ thống khác sở hữu.
-- Tài nguyên nào đang được consumer khác tham chiếu.
-- Tài nguyên nào phải được giữ lại.
-- Tài nguyên nào cần xóa trước hoặc sau tài nguyên khác.
-- Tài nguyên nào có dữ liệu cần backup hoặc retention.
-
-Ví dụ:
+Một resource có thể là dependency của nhiều services. Trước khi xóa cần biết **ai sử dụng nó, quan hệ nào sẽ bị gỡ và còn consumer nào sống**.
 
 ~~~mermaid
-flowchart TD
-    ENV[Environment: orders-staging] --> NS[Namespace]
-    NS --> DEP[Deployment]
-    DEP --> SA[Service Account]
-    DEP --> SEC[Secret Reference]
-    DEP --> PVC[Persistent Volume Claim]
-    PVC --> PV[Persistent Volume]
-    DEP --> SVC[Service and Ingress]
-    SVC --> DNS[DNS Record]
-    DNS --> ZONE[Shared DNS Zone]
-    DEP --> DB[Shared Database Server]
-    DB --> SCHEMA[Environment-owned Schema]
+flowchart TB
+    ENV["orders-pr-217 / incarnation run-04"]
+    APP["orders-api preview"]
+    DB["Dedicated test database db-628"]
+    TOPIC["Dedicated topic orders-test-217"]
+    BROKER["Shared broker broker-01"]
+    BUCKET["Dedicated test bucket"]
+    DNS["Preview DNS record"]
+    ID["Workload identity"]
+    OTHER["inventory-worker-test"]
+    ENV --> APP
+    ENV --> DB
+    ENV --> TOPIC
+    TOPIC --> BROKER
+    ENV --> BUCKET
+    ENV --> DNS
+    ENV --> ID
+    OTHER --> BROKER
 ~~~
 
-Trong ví dụ, namespace, deployment, service account, secret reference, PVC và schema có thể thuộc môi trường tùy thiết kế. DNS zone và database server là tài nguyên dùng chung. Thu hồi môi trường có thể xóa DNS record riêng và schema sau khi kiểm tra, nhưng không xóa DNS zone hoặc database server.
-
-### Kiểm tra cả consumer ngoài môi trường
-
-Dependency graph phải bao gồm consumer bên ngoài phạm vi môi trường. Một resource có thể không được tham chiếu trong manifest của môi trường nhưng vẫn được dịch vụ khác dùng. Ví dụ, bucket được dùng chung qua một URL cấu hình hoặc database schema được truy cập bởi một batch job không nằm trong cùng namespace.
-
-Có thể kết hợp nhiều nguồn:
-
-- Metadata catalog và khai báo IaC.
-- Resource tags/labels và provider relationship APIs.
-- Kubernetes owner references và workload configuration.
-- IAM policy, secret access logs và network flow.
-- Service discovery, DNS và hệ thống observability.
-- Danh sách consumer được khai báo bởi owner.
-
-Không có một nguồn duy nhất bảo đảm phát hiện mọi dependency. Với dữ liệu quan trọng, nên yêu cầu owner xác nhận các consumer đã biết trước khi xóa.
-
-## 5. Xác định điều kiện đủ để bắt đầu teardown
-
-Một request thu hồi cần được kiểm tra trước khi chuyển sang trạng thái thực thi. Những điều kiện thường cần xác minh:
-
-1. Người gửi có quyền yêu cầu thu hồi environment này không?
-2. Owner hiện tại đã xác nhận hoặc quy trình phê duyệt đã hoàn tất chưa?
-3. Environment ID và resource scope có khớp với catalog và provider không?
-4. Có operation tạo, cập nhật hoặc triển khai nào đang chạy không?
-5. Các resource có owner và deletion policy rõ ràng không?
-6. Có consumer ngoài môi trường đang sử dụng resource không?
-7. Dữ liệu cần backup, export hoặc giữ lại đã được xử lý chưa?
-8. Có retention period, legal hold hoặc yêu cầu kiểm toán không?
-9. Có resource được bảo vệ hoặc thuộc production không?
-10. Có thể thực hiện cleanup theo thứ tự và xác minh kết quả không?
-
-Nếu một điều kiện bắt buộc chưa đạt, workflow nên chuyển sang `Blocked` hoặc `Needs approval`, kèm lý do và người cần hành động. Không nên bắt đầu xóa một phần rồi mới phát hiện database đang được chia sẻ.
-
-### Kiểm tra trạng thái môi trường
-
-Một môi trường có thể đang được sử dụng hoặc có thay đổi chưa hoàn tất. Trước teardown cần kiểm tra:
-
-- Deployment và job còn hoạt động.
-- Traffic hoặc request đang đi tới endpoint.
-- Scheduled task hoặc event subscription còn tồn tại.
-- Pipeline hoặc release đang chạy.
-- Backup hoặc data export đang thực hiện.
-- Resource đang được cập nhật bởi controller hoặc IaC.
-- Reservation hoặc lease còn hiệu lực.
-
-Có thể yêu cầu owner xác nhận môi trường đã ngừng sử dụng và thông báo tới các consumer liên quan. Với môi trường ephemeral có TTL, việc thu hồi có thể tự động hơn nhưng vẫn cần kiểm tra protection và data policy.
-
-## 6. Dùng quy trình hai pha: plan và execute
-
-Một thiết kế hữu ích là tách teardown thành hai pha.
-
-**Pha 1: Plan (lập kế hoạch).** Hệ thống thu thập inventory, kiểm tra ownership và dependency, xác định tài nguyên sẽ xóa/giữ lại, đánh giá dữ liệu và tạo một kế hoạch có thể review. Chưa thực hiện hành động phá hủy.
-
-**Pha 2: Execute (thực thi).** Sau khi điều kiện và phê duyệt đạt, workflow khóa phạm vi phù hợp, xác minh lại trạng thái, rồi thực hiện cleanup theo thứ tự. Sau mỗi bước, hệ thống ghi kết quả và xác minh tài nguyên.
-
-Một teardown plan có thể trình bày:
-
-| Resource | Owner | Dependency/consumer | Hành động dự kiến | Điều kiện |
-|---|---|---|---|---|
-| Deployment orders-api | env-orders-staging-42 | Không có consumer khác | Delete | Xác nhận đã drain |
-| Namespace commerce-staging | env-orders-staging-42 | Chứa resource riêng | Delete sau cleanup | Inventory hoàn tất |
-| PVC orders-data | env-orders-staging-42 | Gắn với PV | Snapshot rồi delete theo retention | Backup verified |
-| Database server | data-platform | Nhiều service | Keep | Shared resource |
-| Schema orders_staging | env-orders-staging-42 | Chỉ môi trường staging | Export rồi drop | Owner approval |
-| DNS zone | network-platform | Nhiều service | Keep | Shared resource |
-| Record staging.orders | env-orders-staging-42 | Trỏ tới ingress riêng | Delete | Consumer check passed |
-
-Kế hoạch cần có thời điểm tạo, người tạo, revision, nguồn inventory và thời hạn hiệu lực. Nếu trạng thái resource hoặc dependency thay đổi trước khi execute, plan cần được đánh giá lại.
-
-### Approval phải gắn với plan cụ thể
-
-Người phê duyệt nên thấy chính xác tài nguyên nào sẽ bị xóa, tài nguyên nào được giữ và dữ liệu nào sẽ bị tác động. Approval chung kiểu “xóa môi trường staging” không đủ nếu phạm vi có thể thay đổi sau đó.
-
-Có thể tạo plan hash hoặc revision ID. Khi danh sách resource, hành động hoặc retention thay đổi, approval trước đó cần được xem xét lại. Điều này ngăn workflow thực hiện một kế hoạch khác với kế hoạch đã được duyệt.
-
-## 7. Bảo vệ dữ liệu trước khi thu hồi
-
-Dữ liệu là phần có rủi ro cao nhất trong teardown. Một môi trường non-production vẫn có thể chứa dữ liệu thử nghiệm có giá trị, dữ liệu được ẩn danh nhưng cần giữ, hoặc dữ liệu được dùng để tái hiện lỗi.
-
-Trước khi xóa database, volume hoặc bucket cần xác định:
-
-- Dữ liệu có phải giữ theo chính sách nghiệp vụ hoặc pháp lý không?
-- Có legal hold hoặc yêu cầu điều tra sự cố không?
-- Backup hiện tại có tồn tại và còn khả năng phục hồi không?
-- Có cần export dữ liệu trước khi xóa không?
-- Retention period bắt đầu từ thời điểm nào?
-- Ai được phép truy cập bản backup và dữ liệu đã export?
-- Dữ liệu cần được xóa vĩnh viễn hay chỉ chuyển sang trạng thái archived?
-
-Backup thành công cần được xác minh. Việc chỉ tạo snapshot hoặc nhận response từ API chưa chứng minh dữ liệu có thể phục hồi. Với dữ liệu quan trọng, có thể cần kiểm tra snapshot status, encryption, retention lock và thử restore theo quy trình.
-
-### Phân biệt xóa tài nguyên và xóa dữ liệu
-
-Xóa một workload không nhất thiết cần xóa dữ liệu mà nó sử dụng. Có thể thu hồi compute và network trước, trong khi giữ database hoặc bucket ở trạng thái archived theo retention. Ngược lại, một tài nguyên lưu trữ có thể cần xóa dữ liệu trước khi xóa hạ tầng chứa nó.
-
-Quy trình cần phân biệt các hành động:
-
-- **Detach:** tách tài nguyên khỏi workload hoặc môi trường.
-- **Archive:** chuyển sang trạng thái lưu trữ, hạn chế truy cập.
-- **Snapshot/export:** tạo bản sao phục vụ phục hồi hoặc lưu giữ.
-- **Delete resource:** xóa đối tượng hạ tầng.
-- **Purge data:** xóa dữ liệu theo quy trình và quyền riêng.
-- **Retain:** giữ lại tài nguyên hoặc dữ liệu trong thời hạn đã xác định.
-
-Không nên dùng từ “delete environment” như thể nó tự động có nghĩa xóa vĩnh viễn mọi dữ liệu. Giao diện cần nêu rõ phạm vi tác động và lựa chọn retention phù hợp.
-
-## 8. Xác minh backup và retention
-
-Backup trước teardown nên có metadata để liên kết với environment và resource gốc:
-
-- Resource ID và loại dữ liệu.
-- Snapshot/export ID.
-- Thời điểm tạo và trạng thái hoàn tất.
-- Encryption key hoặc chính sách mã hóa được áp dụng.
-- Retention class và ngày hết hạn.
-- Vị trí lưu trữ và quyền truy cập.
-- Kết quả kiểm tra tính toàn vẹn hoặc restore test.
-
-Nếu backup thất bại hoặc chưa xác minh, workflow cần dừng ở bước bảo vệ dữ liệu. Có thể cho phép ngoại lệ khi chính sách quy định, nhưng ngoại lệ phải có người phê duyệt và lý do được ghi audit.
-
-Khi retention hết hạn, việc purge dữ liệu có thể là workflow riêng, với quyền và kiểm tra khác với việc thu hồi môi trường. Tách hai hành động giúp tránh xóa dữ liệu quá sớm chỉ vì môi trường không còn chạy.
-
-## 9. Thực hiện cleanup theo thứ tự dependency
-
-Sau khi plan được duyệt, workflow cần xóa theo thứ tự phù hợp. Thường phải dừng traffic và workload trước, sau đó xử lý tài nguyên phụ thuộc, rồi mới xóa các thành phần gốc.
-
-Một trình tự tham khảo:
-
-1. Đánh dấu môi trường là `Decommissioning` để ngăn request mới và thay đổi ngoài kế hoạch.
-2. Dừng lịch chạy, pipeline hoặc job tự động tạo lại tài nguyên.
-3. Drain traffic hoặc gỡ endpoint khỏi service discovery.
-4. Dừng workload, consumer và background job.
-5. Thu hồi hoặc vô hiệu hóa credential riêng của môi trường sau khi xác minh không còn consumer.
-6. Snapshot/export dữ liệu và xác nhận retention.
-7. Xóa resource riêng theo dependency order.
-8. Gỡ DNS record, ingress, route hoặc network binding riêng.
-9. Giải phóng quota, reservation và địa chỉ được cấp riêng.
-10. Đối chiếu provider để xác nhận resource đã được xóa hoặc giữ lại đúng kế hoạch.
-11. Cập nhật catalog, audit và trạng thái môi trường thành `Retired` hoặc `Deleted`.
-
-Trình tự chính xác phụ thuộc loại tài nguyên. Ví dụ, cần xóa workload trước PVC nếu storage protection yêu cầu; nhưng với database schema, có thể cần dừng consumer và xác nhận backup trước khi drop schema. Không nên áp một thứ tự cứng cho mọi provider.
-
-### Tôn trọng controller và IaC
-
-Nếu resource được quản lý bởi Terraform, Kubernetes operator hoặc GitOps controller, xóa trực tiếp qua console có thể khiến controller tạo lại hoặc làm trạng thái drift. Teardown nên được thực hiện qua nguồn có thẩm quyền: cập nhật khai báo, chạy destroy plan được review hoặc yêu cầu controller chuyển trạng thái.
-
-Với Kubernetes, namespace deletion có thể kéo theo nhiều object trong namespace. Trước khi xóa namespace, cần inventory PVC, secret, workload, custom resource và finalizer. Không nên xóa finalizer một cách cưỡng bức chỉ để hoàn tất nhanh; finalizer có thể đang bảo vệ cleanup của tài nguyên ngoài cluster.
-
-## 10. Bảo vệ tài nguyên dùng chung
-
-Tài nguyên dùng chung cần có owner độc lập với environment. Ví dụ, cluster thuộc đội platform, VPC thuộc đội network, database server thuộc đội data platform và registry thuộc đội developer platform. Một môi trường chỉ có quyền sử dụng các tài nguyên đó.
-
-Khi thu hồi môi trường, thao tác nên xóa binding hoặc consumer relationship của môi trường, không xóa resource dùng chung. Ví dụ:
-
-- Gỡ namespace khỏi cluster nhưng giữ cluster.
-- Xóa database schema riêng nhưng giữ database server.
-- Xóa DNS record của môi trường nhưng giữ DNS zone.
-- Thu hồi quyền truy cập riêng nhưng giữ secret store.
-- Gỡ subscription của môi trường nhưng giữ message broker.
-- Xóa ingress riêng nhưng giữ load balancer hoặc gateway dùng chung.
-- Giải phóng quota được cấp cho môi trường nhưng giữ quota pool của nhóm.
-
-Nếu một tài nguyên dùng chung không còn consumer, việc xóa nó vẫn cần quy trình quản lý riêng của owner. Không nên để teardown của một môi trường tự động quyết định vòng đời của tài nguyên dùng chung chỉ dựa trên kết quả truy vấn tức thời.
-
-### Reference counting và consumer inventory
-
-Có thể dùng reference count hoặc danh sách consumer để biết tài nguyên đang được sử dụng ở đâu. Tuy nhiên, reference count chỉ đáng tin khi mọi consumer đều được đăng ký và cập nhật đúng. Một consumer ngoài hệ thống có thể không xuất hiện trong catalog.
-
-Do đó, với tài nguyên có tác động lớn, cần kết hợp inventory tự động với xác nhận của owner và kiểm tra provider. Nếu không thể chứng minh resource chỉ thuộc môi trường đang xóa, mặc định giữ lại và chuyển sang review.
-
-## 11. Ngăn xung đột với workflow đang chạy
-
-Teardown có thể chạy đồng thời với một operation khác đang cấp phát hoặc cập nhật môi trường. Nếu không có cơ chế khóa hoặc kiểm tra revision, một workflow có thể xóa tài nguyên vừa được workflow khác tạo.
-
-Một số cơ chế cần có:
-
-- **Lifecycle state:** chuyển environment sang `Decommissioning` để chặn request mới.
-- **Optimistic concurrency:** kiểm tra environment revision trước mỗi hành động quan trọng.
-- **Lease/lock:** chỉ một workflow được thực hiện thay đổi phá hủy trên cùng scope tại một thời điểm.
-- **Operation cancellation:** hủy hoặc chờ các operation đang chạy trước khi cleanup.
-- **Resource ownership check:** xác minh resource UID và owner ngay trước khi xóa.
-- **Idempotency:** chạy lại bước cleanup không làm ảnh hưởng resource khác.
-- **Tombstone:** ghi nhận resource đã bị thu hồi để tránh nhầm với resource mới cùng tên.
-
-Lock cần có TTL và cơ chế phục hồi nếu worker bị lỗi. Không nên giữ lock vô thời hạn. Khi lock hết hạn, workflow tiếp theo phải đọc lại trạng thái và inventory trước khi tiếp tục.
-
-### Xác minh ngay trước lệnh xóa
-
-Plan có thể được tạo vài giờ trước khi execute. Trong thời gian đó, một resource có thể được gắn thêm consumer hoặc chuyển owner. Vì vậy, trước mỗi thao tác xóa cần kiểm tra lại:
-
-- Resource ID có còn khớp plan không?
-- Owner và lifecycle có còn đúng không?
-- Resource có đang được sử dụng hoặc được bảo vệ không?
-- Dependency/consumer graph có thay đổi không?
-- Approval còn hiệu lực cho plan revision hiện tại không?
-- Backup và retention condition còn đạt không?
-
-Nếu bất kỳ điều kiện quan trọng nào thay đổi, workflow nên dừng hoặc tạo revision plan mới.
-
-## 12. Thiết kế teardown an toàn và có thể chạy lại
-
-Workflow cleanup thường có thể thất bại giữa chừng do API timeout, provider throttling hoặc dependency chưa được giải phóng. Cần thiết kế để có thể tiếp tục mà không lặp lại hành động phá hủy ngoài ý muốn.
-
-Các nguyên tắc:
-
-- Mỗi bước có operation ID và trạng thái riêng.
-- Ghi nhận resource ID trước khi xóa.
-- Trước khi xóa, xác minh ownership và scope.
-- Dùng idempotency key hoặc kiểm tra trạng thái hiện tại.
-- Nếu resource đã biến mất, phân biệt đã xóa thành công với không tìm thấy do sai scope.
-- Retry có giới hạn và backoff cho lỗi tạm thời.
-- Lỗi policy hoặc ownership không được retry vô hạn.
-- Lưu kết quả cleanup từng resource.
-- Hỗ trợ pause, resume và manual intervention.
-- Không đánh dấu toàn bộ environment deleted khi còn resource bắt buộc chưa được xử lý.
-
-Ví dụ, một lệnh delete trả về timeout. Workflow không biết provider đã nhận lệnh hay chưa. Khi retry, cần truy vấn resource theo ID ổn định. Nếu resource đã ở trạng thái deleting hoặc deleted, workflow cập nhật tiến trình; nếu vẫn active, mới cân nhắc gửi lại lệnh. Không được tạo lại tài nguyên chỉ để kiểm tra xem lệnh xóa trước đã thành công hay chưa.
-
-### Kết quả một phần
-
-Nếu workload đã xóa nhưng database schema chưa thể drop vì còn consumer, environment nên ở trạng thái `Decommissioning` hoặc `Partially retired`. Portal cần hiển thị resource nào đã xóa, resource nào được giữ và lý do.
-
-Không nên chuyển environment thành `Deleted` chỉ vì bước cuối cùng của workflow đã kết thúc. Trạng thái cuối phải phản ánh postcondition: các resource thuộc phạm vi đã được xóa hoặc xử lý theo retention, tài nguyên dùng chung vẫn còn và catalog đã được cập nhật.
-
-## 13. Quản lý TTL và thu hồi môi trường tạm thời
-
-IDP có thể tạo môi trường preview, branch environment hoặc ephemeral test environment với thời hạn sống (TTL). TTL giúp giải phóng tài nguyên không còn được sử dụng, nhưng không thay thế quy trình kiểm tra ownership và dữ liệu.
-
-Một môi trường có TTL nên có:
-
-- Created at và expires at.
-- Owner và nhóm liên hệ.
-- Lý do hoặc request tạo môi trường.
-- Quy tắc gia hạn và số lần gia hạn tối đa nếu có.
-- Loại dữ liệu được phép lưu.
-- Chính sách backup/retention.
-- Danh sách tài nguyên và dependency.
-- Trạng thái nhắc nhở và decommission.
-
-Trước khi hết hạn, hệ thống có thể gửi thông báo cho owner và cho phép gia hạn theo policy. Nếu không có phản hồi, workflow tạo teardown plan và thực hiện sau khi kiểm tra các điều kiện bắt buộc. Với môi trường chứa dữ liệu hoặc resource protected, không nên tự động xóa chỉ vì TTL đã tới hạn.
-
-Có thể phân biệt TTL của environment với TTL của từng resource. Một cache có thể hết hạn nhanh hơn environment; một backup có thể cần tồn tại lâu hơn environment. Mỗi đối tượng nên có chính sách vòng đời riêng.
-
-## 14. Ví dụ: thu hồi môi trường staging của orders-api
-
-Giả sử `orders-api` có môi trường staging gồm namespace Kubernetes, deployment, ingress, PVC và database schema riêng. Cluster, database server, DNS zone và registry được chia sẻ với nhiều dịch vụ.
-
-Owner yêu cầu thu hồi môi trường. IDP thực hiện:
-
-1. Xác minh requester thuộc nhóm có quyền và owner hiện tại là `team-commerce`.
-2. Chuyển environment sang `Decommissioning`, chặn request mới và kiểm tra các operation đang chạy.
-3. Thu thập inventory bằng environment ID, resource UID và provider scope.
-4. Phát hiện cluster, database server, DNS zone và registry là tài nguyên dùng chung.
-5. Kiểm tra database schema chỉ có consumer từ staging, yêu cầu owner xác nhận và tạo export theo retention policy.
-6. Tạo teardown plan: dừng deployment, gỡ ingress và DNS record riêng, snapshot PVC, drop schema sau khi backup được xác minh, rồi xóa namespace.
-7. Hiển thị plan để owner review; approval gắn với revision và danh sách resource.
-8. Trước execute, workflow kiểm tra lại consumer, resource UID, policy và backup status.
-9. Thực hiện cleanup theo dependency order và ghi kết quả từng bước.
-10. Truy vấn provider để xác minh namespace, deployment, ingress và resource riêng đã được xử lý; cluster, database server, DNS zone và registry vẫn tồn tại.
-11. Cập nhật catalog thành `Retired`, giữ audit và metadata backup theo retention.
-
-Nếu phát hiện batch job khác vẫn dùng database schema, workflow dừng bước drop schema và chuyển sang manual review. Những resource riêng đã xóa được ghi nhận; tài nguyên dùng chung không bị tác động. Sau khi owner xử lý consumer còn lại, workflow có thể tiếp tục từ bước chưa hoàn tất.
-
-## 15. Kiến trúc workflow thu hồi môi trường
-
-Một kiến trúc có thể tách các thành phần:
-
-- **Environment API:** nhận request thu hồi và kiểm tra quyền.
-- **Inventory service:** thu thập resource reference, owner và dependency.
-- **Policy engine:** đánh giá deletion policy, protection, retention và approval.
-- **Plan generator:** tạo danh sách hành động, thứ tự và tác động.
-- **Approval service:** ghi nhận phê duyệt theo plan revision.
-- **Workflow engine:** điều phối pause/resume, timeout, retry và compensation.
-- **Provider adapters:** thực hiện detach, archive, snapshot, delete và query.
-- **Audit store:** lưu quyết định, thao tác và kết quả.
-- **Catalog integration:** cập nhật lifecycle và resource references.
-- **Notification service:** thông báo owner, requester và nhóm phụ thuộc.
+Khi kết thúc orders-pr-217:
+
+- Có thể dừng và xóa orders-api preview.
+- Có thể xóa db-628 nếu database thật sự dedicated, data owner cho phép và không có retention.
+- Có thể xóa topic riêng sau khi xử lý producer/consumer/backlog.
+- Chỉ gỡ binding/topic consumer tương ứng; **không xóa broker-01** vì inventory-worker-test còn dùng.
+- Có thể xóa bucket/DNS/identity nếu ownership và provider state xác nhận đúng incarnation.
+
+### Đừng nhầm quan hệ với ownership
+
+Một service uses database không có nghĩa service sở hữu database. Một environment created secret reference không có nghĩa được xóa secret gốc. Dependency graph cần biểu diễn loại cạnh: owns, provisions, consumes, publishes-to, grants-access, routes-to, retained-by.
+
+## 6. Deletion plan: liệt kê hành động trước khi thực thi
+
+Một plan cần thể hiện **resource cụ thể, hành động, căn cứ, dependencies, rủi ro, approver và kết quả mong đợi**.
+
+~~~yaml
+# Decommission plan minh họa.
+apiVersion: platform.example.org/v1alpha1
+kind: EnvironmentDecommissionPlan
+metadata:
+  environmentId: orders-pr-217
+  incarnationId: run-04
+spec:
+  reason: pull-request-closed
+  actions:
+    - resourceRef: cloud://sandbox-a/region-a/namespace/ns-217
+      action: delete
+      ownership: dedicated
+      verify: provider-not-found
+    - resourceRef: cloud-db://sandbox-a/region-a/db-628
+      action: delete
+      ownership: dedicated
+      preconditions:
+        - no-active-consumers
+        - data-retention-cleared
+    - resourceRef: messaging://shared/broker-01/topic/orders-test-217
+      action: delete-binding-and-topic
+      ownership: shared-parent-dedicated-child
+      preconditions:
+        - producers-stopped
+        - backlog-policy-satisfied
+    - resourceRef: messaging://shared/broker-01
+      action: retain
+      ownership: shared
+      reason: other-consumers-exist
+  approval:
+    resourceOwnerVerified: true
+    dataOwnerVerified: true
+~~~
+
+Ví dụ dùng URI và schema giả định. Một plan thực cần provider IDs có thể gọi được, policy evaluation và nguồn evidence. Các approval fields không được tin từ YAML do client gửi; backend phải tự xác minh.
+
+### Plan phải có cả những gì không xóa
+
+Ghi rõ shared resource nào được giữ và binding nào được gỡ. Điều này giúp reviewer phát hiện scope xóa quá rộng, đồng thời giải thích vì sao một số chi phí hoặc tài nguyên vẫn còn sau khi environment kết thúc.
+
+## 7. Dry-run và diff trước khi xóa
+
+Dry-run tạo cơ hội phát hiện resource không thuộc environment hoặc còn consumer. Một bản plan có thể hiển thị:
+
+- Resource sẽ xóa, detach, revoke, retain hoặc chuyển owner.
+- Provider ID, region/account, resource owner và source.
+- Consumers còn hoạt động và binding liên quan.
+- Data classification, retention/backup status và holds.
+- Shared parent resources sẽ được giữ.
+- Tác động downtime, backlog, DNS, credentials và quota.
+- Các điều kiện chưa xác minh hoặc provider APIs không sẵn sàng.
+
+### Ví dụ diff
+
+| Resource | Trạng thái hiện tại | Kế hoạch | Kết quả |
+| --- | --- | --- | --- |
+| ns-217 | Dedicated namespace | Delete | Xóa |
+| db-628 | Dedicated DB, no consumers | Delete after data check | Chờ xác minh retention |
+| topic-orders-217 | Topic riêng, backlog 42 | Drain/retain then delete | Chờ xử lý backlog |
+| broker-01 | Shared, 4 consumers | Retain | Giữ |
+| audit-bucket | Shared evidence store | Retain | Giữ |
+| role-orders-217 | Dedicated identity role | Revoke/delete | Xác minh trust relationships |
+
+**Dry-run không phải phép thử tuyệt đối.** Consumer có thể xuất hiện sau khi plan được tạo, provider state có thể thay đổi và event có thể đến muộn. Plan cần có thời gian hết hiệu lực, generation/fencing và kiểm tra preconditions ngay trước từng destructive action.
+
+## 8. Hai pha: chuẩn bị và thực thi
+
+Với resource có state hoặc blast radius lớn, nên tách **prepare** và **commit**:
+
+1. **Prepare:** xác định scope, inventory, consumers, owners, retention, approvals và plan.
+2. **Freeze/Quiesce:** chặn thay đổi mới hoặc yêu cầu binding mới trong lúc decommission.
+3. **Revalidate:** kiểm tra plan vẫn đúng với generation và provider state mới nhất.
+4. **Commit:** thực hiện từng action theo dependency order.
+5. **Verify:** xác nhận deletion/detach/revoke ở nguồn có thẩm quyền.
+6. **Finalize:** cập nhật catalog, audit, quota và trạng thái lifecycle.
 
 ~~~mermaid
-flowchart TD
-    A[Teardown request] --> B[Authorize and freeze environment]
-    B --> C[Inventory resources and dependencies]
-    C --> D[Classify ownership and data]
-    D --> E[Generate teardown plan]
-    E --> F{Policy and approval passed?}
-    F -->|No| G[Blocked or needs review]
-    F -->|Yes| H[Revalidate plan and resources]
-    H --> I[Backup, detach and cleanup]
-    I --> J[Verify each resource]
-    J --> K{All postconditions met?}
-    K -->|No| L[Pause, retry or manual intervention]
-    L --> H
-    K -->|Yes| M[Update catalog and audit]
-    M --> N[Mark environment retired]
+sequenceDiagram
+    actor Owner as Environment owner
+    participant API as IDP lifecycle API
+    participant PLAN as Planner / policy engine
+    participant REG as Registry / dependency graph
+    participant OPS as Cleanup controller
+    participant CLOUD as Cloud / data / IAM providers
+    Owner->>API: Request decommission
+    API->>PLAN: Validate actor, scope and reason
+    PLAN->>REG: Resolve incarnation, owners, bindings, consumers
+    REG-->>PLAN: Resource graph + retention + holds
+    PLAN-->>API: Dry-run plan + unresolved conditions
+    API-->>Owner: Review and approvals
+    Owner->>API: Confirm plan revision
+    API->>PLAN: Revalidate generation and preconditions
+    PLAN-->>API: Commit allowed / blocked
+    API->>OPS: Execute approved actions
+    OPS->>CLOUD: Detach / revoke / delete by provider ID
+    CLOUD-->>OPS: Observed results
+    OPS->>REG: Persist evidence and residual resources
+    REG-->>API: Deleted / Retained / CleanupFailed
+    API-->>Owner: Final status and audit links
 ~~~
 
-Inventory, policy và plan nên được lưu bền vững để workflow có thể tiếp tục sau khi worker khởi động lại. Provider adapters cần chuẩn hóa lỗi và trạng thái nhưng giữ lại resource ID cùng reason gốc để điều tra.
+Đây là mô hình workflow khái niệm. Một số hành động low-risk có thể tự động sau grace period, nhưng destructive actions với stateful/shared/retained resources cần kiểm soát phù hợp.
 
-## 16. Audit và bằng chứng sau thu hồi
+## 9. Freeze và quiesce trước khi xóa
 
-Một teardown cần để lại bằng chứng đủ để trả lời: ai yêu cầu, ai phê duyệt, tài nguyên nào bị tác động, vì sao tài nguyên đó được xem là có thể xóa và kết quả thực tế ra sao.
+Nếu resource còn ghi dữ liệu hoặc nhận traffic trong lúc cleanup, trạng thái có thể thay đổi giữa lúc plan và delete.
 
-Audit record nên có:
+**Quiesce** có thể bao gồm:
 
-- Environment ID, request ID, operation ID và plan revision.
-- Người gửi, owner và approver.
-- Inventory snapshot và thời điểm thu thập.
-- Resource ID, kind, scope và ownership classification.
-- Dependency/consumer đã kiểm tra.
-- Policy version và quyết định.
-- Backup/export ID và retention metadata.
-- Hành động detach/archive/delete đã thực hiện.
-- Thời điểm, provider response và observed state sau thao tác.
-- Lỗi, retry, manual intervention và compensation.
-- Resource được giữ lại cùng lý do.
+- Chặn request mới hoặc đưa preview vào maintenance state.
+- Dừng ingress/route tới workload.
+- Ngừng producer trước khi drain queue.
+- Tạm ngừng scheduler, CronJobs và background workers.
+- Chờ active transactions hoặc jobs kết thúc theo timeout.
+- Kiểm tra open connections và active consumers.
+- Ngăn tạo binding/resource mới cho incarnation đang decommission.
 
-Audit log cần được bảo vệ khỏi sửa đổi trái phép và có thời hạn lưu giữ phù hợp. Không ghi secret, nội dung dữ liệu nhạy cảm hoặc credential vào audit. Có thể lưu định danh và tham chiếu tới hệ thống backup hoặc ticket có kiểm soát quyền.
+Không nên force terminate mọi workload ngay lập tức. Với database migration, queue processing hoặc job dài, cần **graceful shutdown và deadline**. Nếu không thể quiesce an toàn, chuyển trạng thái sang blocked/needs-review thay vì giả vờ cleanup hoàn tất.
 
-Sau teardown, nên có báo cáo kết quả cho owner: resource đã xóa, resource được giữ, backup đã tạo, hành động còn dang dở và thời điểm xác minh cuối. Báo cáo này giúp nhóm biết môi trường đã được thu hồi ở phạm vi nào.
+## 10. Shared resource: gỡ binding thay vì xóa parent
 
-## 17. Đo chất lượng quy trình thu hồi
+Đây là ranh giới quan trọng nhất trong cleanup:
 
-Đội nền tảng cần đo không chỉ tốc độ xóa mà cả độ chính xác và mức độ an toàn của quy trình.
+| Resource pattern | Khi environment kết thúc |
+| --- | --- |
+| Shared DB server + dedicated database/schema | Gỡ credentials/binding; chỉ drop database/schema riêng sau owner/data checks. |
+| Shared broker + dedicated topic | Dừng producer/consumer riêng, xử lý backlog, xóa topic nếu được phép; giữ broker. |
+| Shared object bucket + prefix riêng | Xóa objects/versions thuộc prefix nếu ownership/retention xác minh; giữ bucket và policy dùng chung. |
+| Shared VPC + dedicated security group | Gỡ rules/attachments riêng; giữ VPC và route dùng chung. |
+| Shared Kubernetes cluster + namespace riêng | Xóa namespace objects; giữ cluster, shared controllers và node pools. |
+| Shared secret manager + per-environment secret version | Revoke/delete đúng secret binding/version; giữ vault và keys dùng chung. |
+| Shared DNS zone + preview record | Xóa record riêng; giữ zone và records của services khác. |
 
-| Nhóm đo lường | Chỉ số gợi ý | Ý nghĩa |
-|---|---|---|
-| Efficiency | Thời gian từ request tới plan và hoàn tất | Quy trình có giải phóng tài nguyên kịp thời không? |
-| Accuracy | Số lần phát hiện resource owner/dependency sai trước khi xóa | Inventory có đáng tin không? |
-| Safety | Số sự cố xóa nhầm hoặc tác động consumer ngoài phạm vi | Quy trình có bảo vệ tài nguyên dùng chung không? |
-| Data protection | Tỷ lệ resource data-bearing có backup/retention đạt yêu cầu | Dữ liệu có được bảo vệ trước teardown không? |
-| Cleanup completeness | Tỷ lệ resource riêng đã xử lý và xác minh | Có còn tài nguyên mồ côi không? |
-| Shared resource protection | Số lần teardown bị chặn do resource shared/protected | Kiểm soát có phát hiện đúng rủi ro không? |
-| Reliability | Tỷ lệ cleanup thành công, retry và compensation | Workflow có phục hồi được lỗi một phần không? |
-| Cost | Chi phí tài nguyên non-production còn tồn tại sau TTL | Thu hồi có giúp giảm lãng phí không? |
-| Experience | Thời gian owner review, số lần cần hỗ trợ | Plan và thông báo có dễ hiểu không? |
+**Shared parent và dedicated child phải được quản lý thành hai resource IDs khác nhau.** Nếu provider chỉ cho thao tác trên parent, cleanup controller phải dùng API hỗ trợ phạm vi child hoặc chuyển sang owner workflow; không xóa parent để dọn một child.
 
-Chỉ số “số resource đã xóa” không nên là mục tiêu độc lập. Một quy trình xóa nhiều tài nguyên nhưng xóa nhầm hoặc bỏ sót dữ liệu là thất bại. Nên theo dõi số resource được giữ lại có chủ đích và lý do để đánh giá chất lượng phân loại.
+## 11. Database: bảo vệ dữ liệu và schema
 
-Với chỉ số cleanup completeness, mẫu số cần chỉ gồm resource được xác định thuộc phạm vi teardown. Resource shared hoặc protected không được tính là cleanup thất bại nếu kế hoạch yêu cầu giữ lại.
+Database là loại resource cần thận trọng nhất vì delete có thể không đảo ngược.
 
-## 18. Những sai lầm cần tránh
+### Trước khi xóa
 
-- **Xóa theo tên hoặc prefix:** có thể tác động tài nguyên của môi trường khác.
-- **Coi mọi resource trong namespace/account là riêng:** phạm vi hạ tầng có thể được chia sẻ.
-- **Chỉ dựa vào tag:** tag có thể thiếu, sai hoặc bị chỉnh sửa.
-- **Không kiểm tra consumer ngoài môi trường:** tài nguyên có thể vẫn được service khác sử dụng.
-- **Xóa database hoặc volume trước khi xác minh backup:** có nguy cơ mất dữ liệu không phục hồi được.
-- **Approval chung không gắn với teardown plan:** danh sách resource có thể thay đổi sau phê duyệt.
-- **Không khóa môi trường trước cleanup:** workflow khác có thể tạo hoặc cập nhật resource trong lúc xóa.
-- **Xóa trực tiếp tài nguyên do IaC/controller quản lý:** controller có thể tạo lại hoặc trạng thái drift.
-- **Bỏ qua finalizer hoặc protection:** có thể để lại tài nguyên phụ thuộc hoặc làm hỏng cleanup.
-- **Retry delete mà không kiểm tra resource ID và ownership:** có thể tác động đối tượng mới cùng tên.
-- **Đánh dấu deleted khi còn resource chưa xử lý:** catalog không phản ánh trạng thái thực.
-- **Dùng TTL thay cho policy:** môi trường hết hạn vẫn có thể chứa dữ liệu hoặc tài nguyên protected.
-- **Không lưu audit và báo cáo:** khó điều tra và chứng minh phạm vi thu hồi.
+1. Xác minh database ID, instance/cluster, account, region và owner.
+2. Phân biệt dedicated database, schema riêng hay shared instance.
+3. Kiểm tra active connections, jobs, replication, CDC và consumers.
+4. Xác định data classification, source/lineage và purpose.
+5. Kiểm tra backup/snapshot, retention, legal/incident holds.
+6. Xác minh data owner và deletion authority.
+7. Xác định có cần export/retain synthetic fixtures, migration evidence hay audit không.
+8. Tạo plan cho users, roles, grants, schema và database.
 
-## 19. Tiêu chí của một quy trình thu hồi môi trường an toàn
+### Dedicated database
 
-Một quy trình teardown đáng tin cậy thường đáp ứng các tiêu chí sau:
+Nếu database được cấp riêng, chứa synthetic data, không còn consumer, không có hold và policy cho phép, có thể xóa sau khi quiesce và xác minh. Backup của database cũng phải có lifecycle; không để snapshot tồn tại vô thời hạn ngoài inventory.
 
-- Environment có định danh ổn định, owner và inventory tài nguyên.
-- Mỗi resource có owner, scope, lifecycle và deletion policy rõ ràng.
-- Tài nguyên riêng, dùng chung, chứa dữ liệu và protected được phân loại.
-- Dependency graph bao gồm consumer ngoài môi trường.
-- Plan được tạo trước, thể hiện rõ tài nguyên xóa/giữ và tác động dữ liệu.
-- Approval gắn với plan revision và được revalidate trước execute.
-- Backup, retention và legal hold được kiểm tra trước khi xóa dữ liệu.
-- Cleanup theo dependency order, tôn trọng IaC và controller.
-- Workflow có lock, idempotency, retry, pause/resume và xử lý kết quả một phần.
-- Resource được xác minh bằng ID ổn định và provider state sau cleanup.
-- Catalog và audit phản ánh chính xác tài nguyên đã xóa hoặc được giữ.
-- TTL không bỏ qua ownership, protection và data policy.
-- Dashboard đo accuracy, safety, completeness, reliability và chi phí còn tồn tại.
+### Shared database server
 
-Khi thu hồi môi trường được quản lý theo ownership, dependency và chính sách dữ liệu, IDP có thể giải phóng tài nguyên không còn cần thiết mà vẫn bảo vệ hệ thống dùng chung. Người dùng biết rõ điều gì sẽ bị xóa và điều gì được giữ; đội nền tảng có kế hoạch có thể review, thực thi theo thứ tự và xác minh kết quả; tổ chức có bằng chứng để truy vết và kiểm soát rủi ro trong toàn bộ vòng đời môi trường.
+Nếu environment chỉ có schema/database riêng trên server dùng chung:
 
+- Chỉ thao tác trên schema/database thuộc binding.
+- Thu hồi user/role riêng của environment.
+- Kiểm tra grants không được chia sẻ với service khác.
+- Giữ instance, backups và maintenance configuration do resource owner quản lý.
+- Không drop database nếu một service khác còn consumer hoặc owner chưa xác nhận.
+
+### Backup không tự động được giữ hoặc xóa
+
+Backup có thể chứa cùng dữ liệu nhạy cảm như nguồn. Phải áp dụng classification, access, encryption, retention và deletion theo policy. **Snapshot để “phòng khi cần” cần owner, ngày review và lý do**, không phải mặc định giữ mãi.
+
+## 12. Message broker, queue và event backlog
+
+Xóa topic/queue khi còn message có thể làm mất sự kiện chưa xử lý hoặc phá khả năng replay.
+
+### Cần xác định
+
+- Topic/queue là dedicated hay shared.
+- Producer và consumer identities nào đang bind.
+- Backlog, offsets, retry queue và DLQ hiện có.
+- Message retention và replay requirements.
+- Payload classification và retention obligations.
+- Consumer group có service/environment khác sử dụng không.
+
+### Thứ tự xử lý tham khảo
+
+1. Ngừng producer của incarnation cần xóa.
+2. Xác nhận producer không còn gửi message.
+3. Theo policy, drain, replay, archive hoặc expire backlog.
+4. Dừng consumer riêng và ghi lại offsets/status cần giữ.
+5. Gỡ IAM grants và consumer bindings.
+6. Xóa topic/queue dedicated khi không còn consumer và retention cho phép.
+7. Giữ broker/shared cluster.
+
+Thứ tự cụ thể phụ thuộc semantics của broker và ứng dụng. Với event có thể replay từ nguồn khác, cách xử lý khác với queue chứa command một lần. Không mặc định drain là an toàn; cần hiểu duplicate, ordering và idempotency.
+
+## 13. Object storage, volumes và snapshots
+
+Object storage có thể giữ nhiều versions, delete markers, replicas, lifecycle archives và retention locks. Một lệnh delete object đơn giản chưa chắc xóa hết dữ liệu.
+
+### Checklist
+
+- Xác định bucket/container owner và resource ID.
+- Xác định prefix/object set thuộc environment và kiểm tra ownership.
+- Kiểm tra versioning, replication, archive tiers và legal holds.
+- Kiểm tra logs, reports, exports, screenshots và test artifacts.
+- Kiểm tra persistent volumes, snapshots và backup copies.
+- Xác định encryption key/KMS grants và dependencies khác.
+- Xóa đúng objects/versions theo provider semantics và policy.
+- Đối soát bằng inventory/listing và deletion evidence.
+
+Với shared bucket, **prefix naming không phải ranh giới bảo mật tuyệt đối**. IAM policy và object ownership cần đảm bảo team chỉ xóa được objects của mình. Nếu objects không có metadata ownership đáng tin cậy, chuyển review thay vì recursive delete theo prefix.
+
+## 14. Kubernetes và external resources
+
+Namespace là một scope hữu ích nhưng không chứa tất cả tài nguyên được tạo bởi workload.
+
+### Resource cần inventory
+
+- Namespaced objects: Deployment, StatefulSet, Service, Job, CronJob, ConfigMap, Secret, PVC.
+- Cluster-scoped objects: CRD, ClusterRole, ClusterRoleBinding, webhook configuration.
+- Persistent volumes và storage snapshots.
+- Load balancers, ingress, Gateway API resources.
+- ExternalDNS records, certificates và secret references.
+- Cloud databases, buckets, queues, IP addresses và security groups.
+- Operators/controllers có thể tạo external resources.
+
+### Finalizers và controller ownership
+
+Custom resources có thể dùng finalizer để chờ controller cleanup external resource. Nếu controller không hoạt động, object bị kẹt Terminating. **Không xóa finalizer chỉ để namespace biến mất** khi chưa biết external resource nào còn tồn tại.
+
+Runbook cần ghi:
+
+1. Controller/finalizer owner và semantics.
+2. External provider resource IDs đã tạo.
+3. Cleanup action và retry behavior.
+4. Cách xác minh deletion tại provider.
+5. Cách xử lý orphan nếu controller không còn.
+
+Cluster-scoped resource hoặc CRD thường được chia sẻ giữa nhiều namespaces. Không xóa chúng chỉ vì một preview namespace kết thúc.
+
+## 15. IAM, secrets, certificates và keys
+
+Thu hồi quyền là một phần của decommission, nhưng phải xác định đúng principal và trust relationships.
+
+### Những gì có thể cần xử lý
+
+- Workload identity và service account riêng.
+- Cloud role, policy attachment và trust relationship.
+- Database user/role/grants và active sessions.
+- Secret references, secret versions và access grants.
+- API keys, OAuth clients, certificates và deploy keys.
+- KMS grants/key aliases và encryption dependencies.
+
+### Quy trình an toàn
+
+1. Tìm mọi consumer sử dụng identity/credential.
+2. Dừng workload hoặc chuyển sang identity mới nếu còn consumer hợp lệ.
+3. Revoke quyền/credential đúng scope.
+4. Chờ hoặc buộc token/session hết hiệu lực theo provider semantics.
+5. Xác minh credential cũ không còn truy cập được.
+6. Xóa principal riêng nếu không còn trust relationship.
+7. Giữ audit metadata; không giữ plaintext secret.
+
+Không xóa một IAM role chỉ vì tên có orders-pr-217. Role có thể được dùng bởi workload khác hoặc một controller chung. Dựa vào provider ID, trust policy, attachments và observed assume-role activity.
+
+## 16. Network, DNS và ingress
+
+Một environment bị xóa nhưng còn DNS record hoặc firewall rule có thể gây rủi ro bảo mật và định tuyến.
+
+Kiểm tra:
+
+- DNS A/AAAA/CNAME/TXT records và ownership.
+- Ingress/Gateway routes, load balancer listeners và target groups.
+- Firewall/security group/network policy rules.
+- Private endpoints, peering, routes và NAT resources.
+- TLS certificates, certificate bindings và renewal automation.
+- External webhook callbacks và allowlists.
+
+**Shared DNS zone, VPC hoặc gateway không được xóa cùng preview.** Chỉ gỡ record, route, listener hoặc attachment riêng sau khi xác nhận không còn consumer. Với hostname có thể được tái sử dụng, cần xử lý cache/TTL và nguy cơ dangling DNS.
+
+## 17. Logs, telemetry, artifacts và audit evidence
+
+Không phải dữ liệu nào cũng nên bị xóa cùng environment:
+
+| Dữ liệu | Hướng xử lý |
+| --- | --- |
+| Ephemeral application logs | Xóa theo log retention của environment nếu không có hold. |
+| Test reports | Giữ theo thời hạn cần cho PR/release evidence. |
+| Build artifacts | Theo artifact retention và provenance policy. |
+| Security/audit logs | Theo retention và access policy độc lập. |
+| Incident evidence | Giữ theo incident/legal hold; không cleanup tự động. |
+| Metrics/traces | Giữ theo retention/aggregation; kiểm tra sensitive payload. |
+| Backup/snapshots | Data owner quyết định theo classification/recovery policy. |
+
+Một environment bị xóa không nên kéo theo việc xóa audit record về chính thao tác xóa đó. Cần lưu event, actor, plan, approvals, resource IDs và observed outcomes theo retention đã định.
+
+## 18. Retention và legal/incident holds
+
+Trước mọi destructive action, phải kiểm tra hold:
+
+- Legal hold hoặc yêu cầu bảo toàn dữ liệu.
+- Security incident investigation.
+- Release certification hoặc audit evidence.
+- Data retention obligations.
+- Recovery window hoặc backup policy.
+- Business owner request có thời hạn.
+
+Một **retention record** nên chứa owner, resource/data scope, reason, classification, approver, start/end/review date, access policy và exit criteria.
+
+Nếu hold tồn tại, decommission có thể vẫn tiếp tục với compute/network/identity không còn cần, trong khi data snapshot/logs được chuyển sang vùng retained có kiểm soát. **Hold không nhất thiết giữ toàn bộ environment chạy**, nhưng phải bảo toàn chính xác evidence cần thiết.
+
+## 19. Dependency checks và blast radius
+
+Trước khi xóa, phải tính được ảnh hưởng đến các consumers.
+
+### Các câu hỏi
+
+- Có service, job, user hoặc environment nào đang dùng resource?
+- Có bindings mới đang được tạo song song không?
+- Resource có shared parent hoặc child resources nào?
+- Có traffic, connections, queue backlog hoặc scheduled job không?
+- Có route/secret/identity nào được dùng bởi service khác?
+- Xóa resource có ảnh hưởng tới backup, restore hoặc replication?
+- Có resource nào chỉ là metadata alias tới resource khác?
+
+### Blast radius theo cấp
+
+| Phạm vi | Ví dụ | Mức kiểm soát |
+| --- | --- | --- |
+| Một incarnation | Preview namespace riêng. | Có thể tự động nếu ownership rõ. |
+| Một service trong shared platform | Topic/schema riêng trên broker/database chung. | Kiểm tra consumer và resource owner. |
+| Một team | Shared staging hoặc test account. | Team/resource owner review. |
+| Nhiều teams | Shared cluster, VPC, broker hoặc observability. | Platform owner/change process. |
+| Production/data critical | DB, backups, audit hoặc shared identity. | Data/resource owner và quy trình chuyên biệt. |
+
+Blast radius không chỉ là số resource. Một IAM role có thể mở quyền rộng hơn cả một database; một DNS record có thể ảnh hưởng traffic lớn. Đánh giá theo **tác động nghiệp vụ và bảo mật**.
+
+## 20. Race conditions: môi trường được tạo lại trong lúc cleanup
+
+Giả sử orders-pr-217/run-04 hết TTL. Cleanup worker lên lịch xóa namespace. Developer push commit mới và tạo run-05 dưới cùng environment ID. Nếu worker tìm resource theo tên orders-pr-217, nó có thể xóa workload mới.
+
+### Các cơ chế bảo vệ
+
+1. **Incarnation ID:** mỗi lần tạo có ID mới.
+2. **Generation/fencing token:** worker phải kiểm tra generation hiện hành.
+3. **Provider resource IDs:** thao tác trên ID cụ thể đã ghi trong plan.
+4. **Compare-and-swap:** chỉ chuyển trạng thái nếu version/generation chưa đổi.
+5. **Deletion lock/lease:** chặn request mới hoặc yêu cầu tạo incarnation mới trong khi cleanup.
+6. **Idempotency key:** retry cùng action không tạo side effects khác.
+7. **Precondition revalidation:** kiểm tra owner, consumer, retention và provider state ngay trước xóa.
+
+Một cleanup worker cũ phải bị từ chối nếu generation đã thay đổi. Không để một thao tác xóa được ủy quyền trước đó tiếp tục tác động tài nguyên mới chỉ vì tên environment không đổi.
+
+## 21. Idempotency và retry theo resource
+
+Provider API có thể timeout sau khi đã thực hiện delete. Nếu controller retry mà không kiểm tra, có thể xử lý sai trạng thái hoặc tạo side effects.
+
+### Hành vi mong muốn
+
+- Nếu resource đã xóa và provider xác nhận NotFound theo semantics hợp lệ, bước delete có thể được coi là hoàn tất.
+- Nếu resource còn tồn tại, retry action idempotent với cùng provider ID.
+- Nếu provider trả timeout/Unknown, query observed state trước khi quyết định retry.
+- Nếu resource đã chuyển owner hoặc có consumer mới, dừng plan và re-evaluate.
+- Nếu resource shared, chỉ retry detach action trong binding scope.
+
+Không coi mọi HTTP 404 là thành công nếu ID có thể sai account/region hoặc permission khiến provider che giấu resource. Cần xác minh đúng scope và API semantics.
+
+## 22. Partial failure: một số tài nguyên xóa được, một số chưa
+
+Cleanup nhiều providers hiếm khi là transaction nguyên tử. Có thể namespace đã xóa, database còn pending, IAM revoke timeout và DNS record chưa gỡ.
+
+### Trạng thái tổng hợp
+
+| Trạng thái | Ý nghĩa |
+| --- | --- |
+| **Planned** | Đã tạo plan, chưa thực thi. |
+| **Blocked** | Thiếu approval, owner, retention hoặc dependency evidence. |
+| **Decommissioning** | Đang thực hiện actions. |
+| **PartiallyDecommissioned** | Một số actions hoàn tất, còn residual resources. |
+| **CleanupFailed** | Có lỗi cần can thiệp hoặc retry. |
+| **Retained** | Resource/data được giữ có chủ đích. |
+| **Deleted** | Tất cả actions bắt buộc đã được xác minh hoàn tất. |
+| **Unknown** | Không thể xác minh do provider/source unavailable. |
+
+Không đánh dấu environment Deleted khi một database hoặc IAM grant vẫn chưa rõ trạng thái. Có thể đánh dấu workload stopped trong khi lifecycle tổng thể là PartiallyDecommissioned.
+
+### Retry strategy
+
+- Backoff có giới hạn và jitter.
+- Retry theo từng resource action, không chạy lại toàn bộ plan mù quáng.
+- Lưu provider request IDs và lỗi cuối.
+- Có dead-letter/manual review queue.
+- Cảnh báo owner/operator khi vượt SLA.
+- Không release quota/cost attribution cho tới khi provider state được đối soát.
+
+## 23. Reconciliation giữa registry, IaC và provider inventory
+
+Không một nguồn duy nhất mô tả toàn bộ trạng thái:
+
+- Environment registry biết owner, purpose, incarnation và lease.
+- IaC state biết resource bindings được quản lý.
+- Cloud/provider inventory biết tài nguyên thực.
+- Kubernetes API biết objects và finalizers.
+- IAM/secret manager biết grants và identities.
+- Data catalog biết classification/retention.
+- Monitoring biết traffic/consumers theo thời gian.
+
+~~~mermaid
+flowchart LR
+    REG["Environment registry"]
+    IAC["IaC state / bindings"]
+    CLOUD["Cloud / Kubernetes inventory"]
+    IAM["IAM / secret inventory"]
+    DATA["Data catalog / retention"]
+    OBS["Activity / consumers"]
+    COMP["Correlate IDs, ownership, generation"]
+    DEC{"Evidence consistent?"}
+    PLAN["Generate decommission plan"]
+    HOLD["Unknown / conflict / hold"]
+    REG --> COMP
+    IAC --> COMP
+    CLOUD --> COMP
+    IAM --> COMP
+    DATA --> COMP
+    OBS --> COMP
+    COMP --> DEC
+    DEC -->|"yes"| PLAN
+    DEC -->|"no"| HOLD
+~~~
+
+Nếu registry nói resource dedicated nhưng provider inventory cho thấy consumers khác, cần dừng và điều tra. Nếu IaC state mất nhưng provider resource còn, không tự xóa theo tên; tìm owner và provenance. **Mâu thuẫn nguồn là một trạng thái cần giải quyết**, không phải lý do chọn nguồn thuận tiện nhất.
+
+## 24. Kubernetes finalizers và controller cleanup
+
+Khi một custom resource đại diện cloud database hoặc bucket bị xóa, finalizer có thể yêu cầu controller thu hồi external resource trước khi Kubernetes hoàn tất deletion.
+
+### Vì sao finalizer quan trọng?
+
+- Nó tạo cơ hội cho controller thực hiện cleanup.
+- Nó có thể khiến object ở Terminating nếu controller/provider lỗi.
+- Bỏ finalizer có thể để lại orphan resource hoặc làm mất reference cần để cleanup.
+
+### Quy trình xử lý
+
+1. Xác định custom resource và finalizer owner.
+2. Đọc status/conditions và controller events.
+3. Lấy provider resource IDs từ status/registry.
+4. Kiểm tra provider state và cleanup authority.
+5. Khôi phục controller hoặc chạy recovery workflow được phê duyệt.
+6. Chỉ gỡ finalizer khi external cleanup đã xác minh hoặc resource được chuyển sang retained/managed state có owner.
+
+Không patch finalizer thành rỗng để “dọn cho sạch” nếu chưa hiểu tác động. Namespace biến mất nhưng external DB còn có thể là sự cố bảo mật/chi phí.
+
+## 25. Data deletion và secure disposal
+
+Xóa logic một resource không luôn đồng nghĩa dữ liệu đã biến mất khỏi mọi bản sao.
+
+Các lớp cần xem:
+
+- Primary data store.
+- Replicas và read replicas.
+- Backups, snapshots và point-in-time recovery logs.
+- Object versions, archives và cross-region copies.
+- Caches, search indexes và analytics pipelines.
+- Exports, local downloads và CI artifacts.
+- Encryption keys, wrapped keys và tokenization mappings.
+
+Phương pháp xóa có thể là delete API, lifecycle expiry, cryptographic erasure hoặc quy trình provider-specific. **Không tuyên bố secure erasure** nếu chỉ gửi một lệnh delete và chưa hiểu semantics provider, replicas, backups và retention.
+
+### Bằng chứng xóa
+
+Tùy resource, evidence có thể gồm:
+
+- Provider resource state/operation ID.
+- Inventory query xác nhận không còn object/resource trong scope.
+- Deletion marker/version status.
+- Access test xác nhận principal không còn quyền.
+- KMS/key lifecycle evidence theo policy.
+- Backup expiry schedule hoặc deletion confirmation.
+- Audit event và approver.
+
+Một số backup không thể xóa ngay vì immutable retention. Khi đó trạng thái phù hợp là **RetainedUntil(date)** với access controls, không phải Deleted.
+
+## 26. Shared account, cluster và network
+
+Một environment có thể chạy trong shared account/cluster. Không được xóa parent chỉ vì child hết hạn.
+
+### Cloud account/project
+
+Account thường chứa nhiều teams, audit configuration, shared roles, networking và billing. Environment cleanup chỉ gỡ resources được bind; không đóng account/project.
+
+### Kubernetes cluster
+
+Giữ cluster, CRDs, operators, admission policies và node pools dùng chung. Xóa namespace-scoped objects và external resources dedicated sau khi xác minh.
+
+### Network
+
+Giữ VPC/VNet, subnets, shared NAT, transit gateways và shared DNS zones. Gỡ route, security group, private endpoint hoặc listener riêng khi không còn consumer.
+
+### Shared observability
+
+Giữ logging/metrics/tracing platform. Xóa hoặc expire environment-specific labels, dashboards, test artifacts và data theo retention. Không xóa index dùng chung nếu còn services khác.
+
+## 27. Shared secrets và encryption keys
+
+Secret store và KMS thường là shared services. Decommission một environment có thể cần:
+
+- Revoke secret access grant của workload.
+- Xóa secret version riêng nếu không còn consumer và policy cho phép.
+- Revoke certificate/credential riêng.
+- Giữ vault, KMS key hoặc key policy dùng chung.
+- Kiểm tra token/session đã phát trước đó và thời hạn hiệu lực.
+- Giữ audit metadata và rotation evidence.
+
+**Không xóa encryption key dùng chung** chỉ vì một bucket/database bị xóa. Làm vậy có thể khiến dữ liệu của consumers khác không thể giải mã. Key destruction thường là hành động đặc biệt, cần owner và retention checks.
+
+## 28. Shared DNS, certificates và public endpoints
+
+DNS và certificates có thể được dùng bởi nhiều preview/service endpoints.
+
+Trước khi xóa:
+
+1. Xác định zone, record ID và owner.
+2. Kiểm tra target/load balancer và các aliases.
+3. Xác định certificate có SANs/domains khác hay không.
+4. Kiểm tra renewal automation và consumers.
+5. Xóa record/attachment riêng, không xóa zone/certificate dùng chung.
+6. Xác minh propagation, cache TTL và không còn dangling endpoint.
+
+Một certificate có thể bao phủ nhiều hostnames; xóa certificate gốc có thể làm gián đoạn service khác. Nếu không có certificate ownership mapping, cần resource owner review.
+
+## 29. Self-service API cho decommission
+
+IDP có thể cung cấp API thống nhất để yêu cầu plan, approve, commit và theo dõi cleanup.
+
+### Ví dụ request
+
+~~~json
+{
+  "environmentId": "orders-pr-217",
+  "incarnationId": "run-04",
+  "generation": 12,
+  "reason": "pull-request-closed",
+  "mode": "dry-run",
+  "requestedBy": "authenticated-actor-context",
+  "idempotencyKey": "close-pr-217-run-04"
+}
+~~~
+
+Client không được tự quyết định requestedBy, owner, deletion authority hoặc bỏ qua retention bằng cách gửi thêm fields. Backend phải lấy actor từ authenticated context, tính quyền và sinh plan từ nguồn có thẩm quyền.
+
+### Response
+
+~~~json
+{
+  "requestId": "decommission-req-217",
+  "status": "planned",
+  "planRevision": 3,
+  "summary": {
+    "delete": 5,
+    "detach": 2,
+    "revoke": 3,
+    "retain": 2,
+    "blocked": 1
+  },
+  "conditions": [
+    {"resource": "db-628", "condition": "RetentionReview", "status": "Pending"},
+    {"resource": "broker-01", "condition": "SharedResource", "status": "Retain"}
+  ],
+  "statusUrl": "https://platform.example.org/lifecycle/decommission-req-217"
+}
+~~~
+
+Response minh họa. Số lượng actions không thay thế việc review resource-level plan. planned không có nghĩa đã xóa; commit phải tham chiếu đúng plan revision và revalidate conditions.
+
+## 30. Audit trail và bằng chứng decommission
+
+Mỗi action cần có:
+
+- Request ID, plan revision và idempotency key.
+- Environment/incarnation/generation.
+- Actor yêu cầu, approver và execution identity.
+- Resource provider IDs và ownership classification.
+- Action: delete, detach, revoke, retain, transfer.
+- Reason, policy decision và retention/hold check.
+- Preconditions và dependency evidence.
+- Provider request IDs, observed result và timestamps.
+- Partial failures, retries và manual interventions.
+
+Không ghi plaintext secrets hoặc dữ liệu khách hàng vào audit. Audit cần được bảo vệ khỏi sửa/xóa trái phép và retention theo policy. **Bản ghi decommission là bằng chứng về điều gì đã được quyết định và thực hiện**, nên không bị xóa cùng environment.
+
+## 31. Cost, quota và chargeback sau cleanup
+
+Khi environment kết thúc, platform cần đối soát chi phí và capacity:
+
+- Compute, database, storage, snapshots, IPs, load balancers.
+- Shared broker/cluster costs còn tiếp tục.
+- Logs/retained data costs.
+- Provider billing lag và pending operations.
+- Quota reservations và resource counts.
+- Cost center/team attribution.
+
+Không release quota ngay khi gửi delete request. Chỉ release khi resource state đáp ứng tiêu chí đã định. Nếu resource retained, cần tiếp tục gắn owner/cost center và tính chi phí tương ứng.
+
+### Phân biệt estimated và actual savings
+
+Plan có thể ước lượng chi phí sẽ giảm, nhưng billing thực tế có thể trễ hoặc shared costs không giảm tuyến tính. Ghi riêng:
+
+- Estimated avoidable cost.
+- Confirmed resources removed.
+- Billing-period actual cost delta.
+- Retained/shared cost còn lại.
+
+Điều này tránh báo cáo tiết kiệm không có căn cứ.
+
+## 32. Metrics đánh giá cleanup correctness
+
+| Metric | Ý nghĩa | Lưu ý |
+| --- | --- | --- |
+| **Cleanup completion rate** | Tỷ lệ decommission requests đạt trạng thái cuối hợp lệ. | Phân biệt Retained với Deleted. |
+| **Unintended deletion count** | Số resource/data bị xóa nhầm. | Mục tiêu bằng 0; phân tích near misses. |
+| **Shared-resource incident rate** | Sự cố do xóa/gián đoạn shared dependencies. | Phân loại blast radius. |
+| **Residual resource count** | Resource còn sau cleanup. | Phân biệt retained hợp lệ và orphan. |
+| **Revocation latency** | Thời gian từ decommission đến khi quyền thực sự bị thu hồi. | Kiểm tra provider/session. |
+| **Data retention compliance** | Tỷ lệ data/snapshots xử lý đúng policy. | Bao gồm holds và backup expiry. |
+| **Plan accuracy** | Tỷ lệ plan phản ánh đúng observed resources và consumers. | Đo false positives/unknowns. |
+| **Partial failure rate** | Tỷ lệ workflow gặp provider errors hoặc stuck finalizers. | Theo resource type/provider. |
+| **Cleanup duration** | Thời gian từ request đến verified terminal state. | Phân vị và theo tier. |
+| **Cost attribution after cleanup** | Tỷ lệ retained/shared spend có owner. | Theo billing lag. |
+| **Developer self-service success** | Tỷ lệ cleanup hoàn tất mà không cần ticket thủ công. | Không đánh đổi correctness. |
+
+### Một ví dụ về completion rate
+
+Trong 100 decommission requests:
+
+- 82 hoàn tất và provider xác nhận mọi action bắt buộc.
+- 10 được chuyển sang Retained có owner, reason và expiry.
+- 5 bị Blocked do thiếu deletion authority.
+- 3 ở CleanupFailed do provider API.
+
+Không nên gộp cả 100 vào một con số delete success. Có thể báo:
+
+\[
+\text{Verified terminal resolution}
+=\frac{82+10}{100}\times100\%=92\%
+\]
+
+Trong đó **82 Deleted** và **10 Retained** là hai kết quả khác nhau. 8 requests còn lại cần xử lý; retained không phải delete thành công.
+
+## 33. Runbook khi cleanup không an toàn hoặc có mâu thuẫn
+
+Khi plan phát hiện owner không rõ, shared consumers, data hold hoặc provider state không nhất quán:
+
+1. Đưa environment vào trạng thái DecommissionBlocked hoặc NeedsReview.
+2. Dừng destructive actions; không tiếp tục các bước phụ thuộc vào resource chưa rõ.
+3. Lưu plan revision, resource IDs và evidence đã thu thập.
+4. Xác định owner/service owner/resource owner/data owner.
+5. Kiểm tra active consumers, network, IAM, data lineage và retention.
+6. Nếu có security exposure, containment theo incident process mà không xóa evidence.
+7. Xin approval đúng authority và cập nhật plan revision.
+8. Revalidate generation, provider state và consumer graph.
+9. Tiếp tục từng action idempotent; xử lý partial failures.
+10. Đối soát inventory, audit, catalog, quota và billing.
+
+### Những tình huống phải dừng
+
+- Không thể xác định resource ID hoặc account/region chính xác.
+- Owner/deletion authority không rõ.
+- Có consumer còn hoạt động hoặc binding mới xuất hiện.
+- Data classification/retention chưa được xác nhận.
+- Legal/incident hold đang hoạt động.
+- Plan đã cũ hoặc generation thay đổi.
+- Provider API không cho biết kết quả delete.
+- Resource shared parent bị đưa vào danh sách delete.
+
+**Dừng destructive action là kết quả vận hành đúng** khi evidence chưa đủ. Có thể vẫn tiếp tục các hành động độc lập, an toàn như gỡ một preview ingress đã xác minh hoặc revoke credential riêng có nguy cơ, nhưng phải cập nhật plan và đánh giá tác động.
+
+## 34. Bài tập tình huống: thu hồi preview mà không phá shared platform
+
+Một công ty có tám nhóm backend và IDP tự động tạo preview cho pull requests. Team checkout yêu cầu xóa orders-pr-217. Inventory cho thấy:
+
+- Namespace ns-217 chỉ phục vụ incarnation run-04.
+- Database db-628 được tạo bởi preview, nhưng một QA job vẫn kết nối bằng role dùng chung.
+- Topic orders-test-217 có backlog 42 messages; broker broker-01 được ba services khác sử dụng.
+- Bucket checkout-artifacts là shared bucket, prefix orders-pr-217/ chứa test reports và một file export có classification chưa rõ.
+- IAM role role-orders-217 có trust relationship với hai service accounts.
+- DNS record pr-217.preview.example trỏ tới load balancer dùng chung.
+- Một incident hold đang áp dụng cho một test report.
+- Developer đã tạo incarnation run-05 dưới cùng environment ID trong lúc cleanup run-04 được lên lịch.
+- Cleanup script cũ tìm resource theo tên và có quyền delete cả shared broker.
+
+### Nhiệm vụ
+
+1. Phân biệt environment ID, incarnation ID, generation, resource ID và binding ID.
+2. Phân loại resource dedicated/shared/retained/unknown.
+3. Xác định deletion authority cho database, queue, bucket, IAM và DNS.
+4. Thiết kế dry-run plan và chỉ ra action nào delete, detach, revoke hoặc retain.
+5. Xử lý database connection của QA job và role dùng chung.
+6. Quyết định cách xử lý 42 messages và topic trước khi xóa.
+7. Xóa đúng objects/versions thuộc preview trong shared bucket; giữ incident evidence.
+8. Đánh giá IAM trust relationships trước khi revoke role.
+9. Gỡ DNS record mà không xóa shared load balancer.
+10. Ngăn cleanup run-04 tác động run-05 bằng generation fencing.
+11. Xử lý partial failure nếu provider DB timeout sau khi namespace đã xóa.
+12. Xác định bằng chứng cần có trước khi báo Deleted và release quota.
+
+### Một hướng giải quyết tham khảo
+
+Khóa cleanup vào run-04 và generation đã duyệt. Xóa namespace theo provider ID sau khi quiesce. Với db-628, dừng QA connection hoặc chuyển job sang role riêng, xác minh data retention và chỉ xóa database nếu data/resource owner chấp thuận. Với topic, ngừng producer, xử lý backlog theo semantics và retention, gỡ consumer/binding riêng rồi xóa topic nếu được phép; giữ broker. Trong bucket shared, xử lý prefix/object versions bằng ownership metadata, giữ report nằm trong incident hold và không xóa bucket. Với IAM role, phân tích trust relationships, chuyển consumer hợp lệ rồi revoke principal riêng; không xóa quyền chung. DNS record có thể được gỡ riêng sau khi xác minh ownership, giữ load balancer shared. Nếu DB API timeout, trạng thái là PartiallyDecommissioned/CleanupPending, retry theo resource ID và chưa release quota. Mọi action ghi audit và provider evidence.
+
+**Không có một lệnh delete an toàn cho toàn bộ resource graph.** Quyết định phải được đưa ra theo từng resource và binding.
+
+## 35. Lộ trình triển khai capability trong IDP
+
+### Giai đoạn 1 — Chuẩn hóa identity và ownership
+
+- Environment/incarnation/generation IDs.
+- Resource provider IDs và binding IDs.
+- Owner, managedBy, deletion authority và lifecycle class.
+- Data classification, retention và consumer references.
+
+### Giai đoạn 2 — Xây inventory và dependency graph
+
+- Thu thập từ registry, IaC, Kubernetes, cloud, IAM, data catalog.
+- Phân biệt owns/consumes/depends-on/shared-parent.
+- Phát hiện unknown resources và mâu thuẫn nguồn.
+
+### Giai đoạn 3 — Plan và dry-run
+
+- Tạo resource-level action plan.
+- Hiển thị delete/detach/revoke/retain/blocked.
+- Kiểm tra consumer, retention, owner và blast radius.
+- Thêm plan revision và expiry.
+
+### Giai đoạn 4 — Controller và verified cleanup
+
+- Prepare/commit workflow.
+- Quiesce, idempotency, generation fencing và retries.
+- Provider-specific cleanup và finalizer handling.
+- Partial failure/reconciliation, audit và catalog status.
+
+### Giai đoạn 5 — Pilot và mở rộng
+
+- Bắt đầu với ephemeral previews dùng synthetic data.
+- Thử shared DB/topic/bucket và retention cases.
+- Kiểm tra race conditions và provider timeouts.
+- Đo unintended deletion, residual resources, cleanup duration và DX.
+
+~~~mermaid
+flowchart LR
+    ID["Stable IDs + ownership"]
+    GRAPH["Resource and consumer graph"]
+    POLICY["Data / retention / authority checks"]
+    PLAN["Dry-run plan + approval"]
+    QUIESCE["Freeze / quiesce / revalidate"]
+    EXEC["Scoped provider actions"]
+    VERIFY["Verify delete / detach / revoke"]
+    AUDIT["Catalog + audit + quota + metrics"]
+    ID --> GRAPH --> POLICY --> PLAN --> QUIESCE --> EXEC --> VERIFY --> AUDIT
+    AUDIT -. "reconcile and improve" .-> GRAPH
+~~~
+
+## 36. Checklist trước khi commit decommission
+
+### Identity và ownership
+
+- [ ] Environment ID, incarnation ID và generation đã được xác định.
+- [ ] Resource IDs đến từ provider/registry có thẩm quyền.
+- [ ] Owner, resource owner và deletion authority đã được xác minh.
+- [ ] Dedicated/shared/external/retained/unknown được phân loại riêng.
+- [ ] Plan không dựa chỉ vào tên, tag hoặc prefix.
+
+### Dependencies và dữ liệu
+
+- [ ] Consumer graph và active connections đã được kiểm tra.
+- [ ] Producer/consumer, queue backlog, offsets và DLQ đã được xử lý.
+- [ ] Database/schema/objects/backups/snapshots có data owner và retention decision.
+- [ ] Shared parent resources được giữ; chỉ gỡ child binding được phép.
+- [ ] Incident/legal holds được kiểm tra.
+- [ ] Secrets, IAM, keys, certificates, DNS và network dependencies được đánh giá.
+
+### Execution và verification
+
+- [ ] Dry-run plan có revision, expiry, risk và approvals.
+- [ ] Quiesce/freeze và precondition revalidation hoàn tất.
+- [ ] Generation fencing/idempotency ngăn cleanup cũ tác động incarnation mới.
+- [ ] Actions được thực hiện theo resource-specific dependency order.
+- [ ] Provider state xác nhận delete/detach/revoke; unknown không được coi là success.
+- [ ] Partial failures có retry, escalation và residual inventory.
+- [ ] Audit, catalog, quota và billing được cập nhật theo trạng thái thực.
+
+## 37. Ghi nhớ
+
+- **Thu hồi environment là quy trình theo từng resource và binding**, không phải xóa mọi thứ có cùng tên.
+- **Environment, incarnation, resource và binding có danh tính riêng.** Dùng provider IDs và generation để tránh tác động nhầm.
+- **Shared resources thường chỉ cần gỡ consumer/binding**; giữ parent resource cho các teams khác.
+- **Deletion authority phụ thuộc owner, resource type, data policy và blast radius.** Người tạo environment không mặc nhiên có quyền xóa mọi dữ liệu.
+- **Dry-run, dependency graph và consumer checks** giúp phát hiện tác động trước khi commit.
+- **Quiesce stateful workloads** và xử lý transactions, backlog, offsets, snapshots trước khi xóa.
+- **Data, backup, logs và incident evidence có retention riêng.** Environment kết thúc không tự động kết thúc nghĩa vụ giữ dữ liệu.
+- **IAM, secrets, DNS, network và certificates** cũng cần được revoke/detach đúng scope; tránh xóa shared identities/keys.
+- **Prepare/commit, idempotency, generation fencing và provider verification** bảo vệ khỏi race conditions và partial failures.
+- **Deleted chỉ khi mọi action bắt buộc đã được xác minh.** Retained, Blocked, Unknown và CleanupFailed là các trạng thái hợp lệ khi chưa thể xóa an toàn.
+- **IDP là sản phẩm nội bộ:** decommission phải có self-service contract, guardrails, catalog, audit, runbook và metrics như capability tạo môi trường.
+
+**Câu hỏi tự ôn tập:** Một preview cần kết thúc nhưng database còn consumer, topic có backlog, bucket là shared, IAM role có nhiều trust relationships, DNS trỏ tới load balancer dùng chung và một report có incident hold. Hãy thiết kế **resource-level decommission plan** chỉ rõ từng action delete/detach/revoke/retain, owner và approval, dependency order, generation fencing, preconditions, provider evidence và trạng thái cuối. Điều gì phải được xác minh trước khi environment được đánh dấu Deleted?

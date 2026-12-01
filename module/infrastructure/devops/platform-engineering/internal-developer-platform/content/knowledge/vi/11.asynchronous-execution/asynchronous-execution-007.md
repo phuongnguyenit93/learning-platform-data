@@ -1,542 +1,692 @@
 # Ngăn hai công việc cùng thay đổi một tài nguyên theo cách xung đột
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, Internal Developer Platform (IDP) tiếp nhận yêu cầu tự phục vụ và điều phối các công việc bất đồng bộ như tạo môi trường, thay đổi cấu hình, mở rộng tài nguyên, triển khai hoặc thu hồi dịch vụ. Nhiều yêu cầu có thể đến gần như cùng lúc và được xử lý bởi nhiều worker, pipeline hoặc controller. Nếu hai công việc cùng đọc rồi ghi một tài nguyên mà không có quy tắc phối hợp, công việc đến sau có thể ghi đè kết quả của công việc trước, tạo cấu hình không nhất quán hoặc xóa tài nguyên mà một operation khác vẫn đang sử dụng.
+Một **Internal Developer Platform (IDP)** tốt cho phép lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn mà không phải chờ đội vận hành thực hiện thủ công. Tuy nhiên, sự tiện lợi của self-service khiến **nhiều yêu cầu có thể xuất hiện gần như đồng thời**: hai developer cùng bấm Deploy, pipeline CI triển khai phiên bản mới trong khi portal đang rollback, hoặc tác vụ tự động chỉnh quota đúng lúc một workflow đang cấp namespace.
 
-Đây là bài toán **đồng thời (concurrency)** và **xung đột cập nhật (write conflict)**. Nền tảng cần xác định tài nguyên nào đang được thay đổi, những operation nào có thể chạy song song, lúc nào phải tuần tự hóa và cách phát hiện một kết quả đã lỗi thời. Các cơ chế thường dùng gồm khóa (lock), lease có thời hạn và fencing token, cập nhật lạc quan bằng version/ETag, hàng đợi tuần tự theo khóa tài nguyên và compare-and-swap. Không có một cơ chế duy nhất phù hợp với mọi loại công việc; lựa chọn phụ thuộc vào thời gian thực thi, phạm vi thay đổi, khả năng hỗ trợ của kho trạng thái và mức độ hậu quả khi có ghi đè.
+Nếu hai job cùng ghi vào một tài nguyên mà không có quy tắc điều phối, kết quả có thể phụ thuộc vào **thứ tự hoàn thành thực tế** thay vì ý định đã được chấp nhận. Một job cũ chạy chậm có thể ghi đè job mới; hai bước cùng đọc một phiên bản rồi lần lượt cập nhật khiến thay đổi của người trước bị mất; worker hết lease vẫn có thể tiếp tục gửi lệnh tới hạ tầng.
 
-## Xung đột xảy ra như thế nào?
+Bài học thuộc chương **Thực thi bất đồng bộ** của mô-đun `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`. Trong bối cảnh thiết kế IDP như một **sản phẩm nội bộ**, cần giải quyết tranh chấp để service catalog, template, self-service API, policy guardrails và execution worker đưa ra một kết quả **có thể dự đoán, được phân quyền và giải thích được cho developer**.
 
-Giả sử một dịch vụ có logical resource ID là env-491. Developer A gửi yêu cầu tăng số replica từ 2 lên 4. Gần như cùng lúc, Developer B gửi yêu cầu thay profile compute. Hai operation được đưa đến hai worker khác nhau. Cả hai đọc cấu hình hiện tại ở version 12. Worker A sửa replica và ghi toàn bộ cấu hình mới. Worker B, vẫn dựa trên version 12, ghi profile mới cùng bản sao cấu hình cũ có replica bằng 2. Kết quả của A bị ghi đè dù operation A có thể đã báo thành công.
+Mục tiêu không phải khóa toàn bộ nền tảng vào một luồng chạy chậm. Mục tiêu là **xác định đúng phạm vi tài nguyên có thể xung đột**, quy tắc thắng/thua giữa các ý định, cơ chế kiểm tra trước tác động và cách phục hồi khi job đang thực thi bị gián đoạn.
 
-Đây là hiện tượng **lost update**. Những dạng xung đột khác gồm:
+## 1. Tình huống nền: hai deploy trên cùng một dịch vụ
 
-- **Write-write conflict:** hai operation ghi cùng một trường hoặc cùng một tài nguyên trong khoảng thời gian chồng lấn.
-- **Read-write conflict:** một operation đọc dữ liệu để lập kế hoạch, nhưng dữ liệu bị operation khác thay đổi trước khi operation đầu tiên ghi kết quả.
-- **Delete-update conflict:** một operation xóa tài nguyên trong khi operation khác đang cập nhật hoặc tạo phụ thuộc đến tài nguyên đó.
-- **Create-create conflict:** hai operation cùng tạo tài nguyên có định danh nghiệp vụ duy nhất, dẫn đến tạo trùng hoặc một lần tạo thất bại.
-- **Cross-resource conflict:** hai operation thay đổi các tài nguyên khác nhau nhưng có quan hệ phụ thuộc, ví dụ đổi subnet trong khi một operation khác gắn workload vào subnet đó.
-- **Out-of-order completion:** operation mới hoàn tất trước operation cũ, nhưng operation cũ ghi kết quả sau và làm trạng thái quay về cấu hình lỗi thời.
+Giả sử `orders-api` trên môi trường `dev` đang dùng image `v1`. Hai yêu cầu tới gần nhau:
 
-Vấn đề không chỉ xuất hiện khi hai người dùng bấm nút cùng lúc. Một người có thể gửi lại request sau timeout, CI pipeline có thể chạy lại, controller có thể reconcile nhiều lần, một thao tác thủ công có thể chạy song song với automation, hoặc hai dịch vụ nền tảng có thể cùng quản lý một resource. Vì vậy, kiểm soát xung đột phải nằm ở lớp lưu trạng thái hoặc ranh giới thực thi có thẩm quyền, thay vì chỉ khóa nút trên giao diện.
-
-## Phân biệt các cơ chế thường bị nhầm lẫn
-
-Một số cơ chế giải quyết các vấn đề khác nhau và có thể cần phối hợp:
-
-| Cơ chế | Mục tiêu chính | Câu hỏi được trả lời |
+| Mốc | Operation | Điều xảy ra |
 | --- | --- | --- |
-| Idempotency | Một yêu cầu gửi lặp không tạo thêm hiệu ứng ngoài dự kiến | Cùng request được gửi lại thì có tạo thêm tài nguyên không? |
-| Mutual exclusion / lock | Chỉ một operation được vào vùng thay đổi được bảo vệ tại một thời điểm | Operation nào đang giữ quyền thay đổi tài nguyên? |
-| Optimistic concurrency | Phát hiện dữ liệu đã thay đổi kể từ lúc đọc | Bản ghi tôi định ghi có còn ở version tôi đã đọc không? |
-| Serialization / per-resource queue | Sắp xếp các operation có cùng khóa theo thứ tự | Operation nào được chạy trước trên resource này? |
-| Fencing token | Ngăn một worker cũ tiếp tục ghi sau khi quyền sở hữu của nó hết hiệu lực | Lệnh ghi này có đến từ lease holder mới nhất không? |
-| Transaction | Đảm bảo một nhóm thay đổi trong cùng ranh giới dữ liệu được commit nhất quán | Các thay đổi liên quan có được ghi cùng nhau không? |
+| 09:00 | `op-A` | Developer A yêu cầu deploy image `v2`, worker đọc trạng thái hiện tại |
+| 09:01 | `op-B` | Developer B yêu cầu deploy image `v3`; IDP chấp nhận đây là phiên bản mong muốn mới |
+| 09:02 | `op-B` | Worker B cập nhật Deployment, rollout `v3` đạt `Ready` |
+| 09:03 | `op-A` | Worker A vừa hết chờ quay lại, patch Deployment bằng `v2` |
+| 09:04 | Cả hai | Portal có thể báo `op-B=SUCCEEDED` nhưng tài nguyên thực tế lại đang dùng `v2` |
 
-Idempotency không tự ngăn hai operation khác nhau cập nhật cùng resource. Lock không tự bảo đảm một request gửi lại không tạo duplicate. Optimistic concurrency phát hiện xung đột nhưng thường yêu cầu caller đọc lại và quyết định hợp nhất hoặc thử lại. Queue tuần tự hóa các công việc có cùng partition key nhưng cần thiết kế key và xử lý hàng đợi đúng. Fencing token bảo vệ tài nguyên trước worker cũ trong một số tình huống lock phân tán. Transaction chỉ bảo vệ phạm vi mà transaction manager thực sự kiểm soát; nó không tự bao trùm một API cloud bên ngoài.
+~~~mermaid
+sequenceDiagram
+    actor A as Developer A
+    actor B as Developer B
+    participant API as IDP API
+    participant Store as Job/desired-state store
+    participant WA as Worker A
+    participant WB as Worker B
+    participant K8s as Kubernetes
 
-## Xác định đơn vị cần bảo vệ
-
-Trước khi chọn cơ chế, phải xác định **resource identity** và **conflict domain**. Resource identity là định danh ổn định của đối tượng được quản lý. Conflict domain là phạm vi mà hai thay đổi không được phép diễn ra đồng thời hoặc phải được phối hợp.
-
-Ví dụ trong IDP:
-
-| Tài nguyên | Resource key ví dụ | Conflict domain có thể dùng |
-| --- | --- | --- |
-| Môi trường dịch vụ | environment/env-491 | Toàn bộ thay đổi cấu hình môi trường |
-| Database | database/db-42 | Thay đổi topology, storage, version hoặc backup |
-| Network | network/net-17 | Thay đổi route, subnet và policy dùng chung |
-| Namespace | cluster/prod-a/namespace/team-commerce | Thay đổi quota, policy và cấu hình namespace |
-| Deployment | cluster/prod-a/namespace/team-commerce/order-api | Thay đổi desired state của workload |
-| Quota của nhóm | quota/team-commerce/production | Các yêu cầu cùng tiêu thụ hoặc điều chỉnh quota |
-
-Khóa quá rộng làm giảm khả năng chạy song song. Ví dụ, khóa toàn bộ project khiến hai service độc lập không thể cấp phát đồng thời. Khóa quá hẹp lại bỏ sót phụ thuộc: hai operation sửa hai object riêng nhưng cùng tác động một subnet hoặc quota chung. Có thể cần nhiều lớp khóa, hoặc một khóa ở cấp resource aggregate khi các thuộc tính phải thay đổi nhất quán.
-
-Nên phân biệt:
-
-- **Logical resource:** đối tượng mà developer nhìn thấy và tham chiếu trong catalog.
-- **Physical resource:** tài nguyên cụ thể ở cloud, cluster hoặc hệ thống đích.
-- **Aggregate:** tập hợp resource phải giữ một số bất biến chung, ví dụ môi trường gồm network, database và runtime.
-- **Shared resource:** tài nguyên được nhiều service dùng chung, ví dụ subnet, cluster hoặc quota pool.
-
-IDP nên duy trì mapping rõ ràng từ logical resource ID đến physical resource ID và xác định thành phần nào có quyền ghi. Nếu hai controller khác nhau cùng sửa một resource vật lý mà không có ownership boundary, lock trong từng controller riêng lẻ không đủ để tránh xung đột xuyên hệ thống.
-
-## Chiến lược 1: Khóa loại trừ (mutual exclusion)
-
-Khóa cho phép một operation giành quyền thay đổi một resource hoặc conflict domain. Operation khác muốn thay đổi cùng resource phải chờ khóa được giải phóng hoặc hết hạn. Mô hình cơ bản:
-
-1. Tạo resource key ổn định.
-2. Yêu cầu lock cho key đó.
-3. Nếu lock đã có owner, operation chuyển sang WAITING_FOR_LOCK.
-4. Khi lấy được lock, ghi nhận owner, thời điểm cấp và thời hạn.
-5. Đọc trạng thái mới nhất, thực hiện thay đổi và xác minh kết quả.
-6. Giải phóng lock khi hoàn tất hoặc để lease hết hạn nếu worker bị mất.
-
-Một bản ghi lock minh họa:
-
-~~~json
-{
-  "resourceKey": "environment/env-491",
-  "ownerOperationId": "op-82d1",
-  "leaseId": "lease-771",
-  "acquiredAt": "2026-12-01T09:00:00Z",
-  "expiresAt": "2026-12-01T09:02:00Z",
-  "fencingToken": 184
-}
+    A->>API: Deploy v2
+    API->>Store: op-A, desired generation 21
+    Store-->>WA: Chạy op-A
+    B->>API: Deploy v3
+    API->>Store: op-B, desired generation 22
+    Store-->>WB: Chạy op-B
+    WB->>K8s: Patch image v3
+    K8s-->>WB: Ready v3
+    WB->>Store: op-B hoàn thành
+    WA->>K8s: Patch image v2 (lệnh cũ)
+    Note over K8s: v2 ghi đè v3 nếu thiếu kiểm soát
 ~~~
 
-Đây là cấu trúc minh họa. Hệ thống thực tế cần lưu lock trong một kho có thao tác atomic, có điều kiện duy nhất theo resource key và hỗ trợ cập nhật/giải phóng có kiểm tra owner. Không nên triển khai lock bằng cách chỉ ghi một file tạm hoặc một biến trong bộ nhớ của worker, vì các worker khác không chia sẻ trạng thái đó.
+Ở đây, cả hai request có thể **hợp lệ về quyền**. Vấn đề nằm ở **concurrency**: ai được quyền thay đổi tài nguyên ở thời điểm nào, dựa trên phiên bản mục tiêu nào và kết quả nào còn có hiệu lực.
 
-### Khi nào dùng lock?
+Cần phân biệt ba hiện tượng:
 
-Lock phù hợp khi:
+- **Concurrent execution:** hai job cùng chạy. Không phải lúc nào cũng sai; tạo repository cho hai service khác nhau có thể chạy song song.
+- **Conflicting intent:** hai job muốn thay đổi cùng phần trạng thái theo cách không thể tự kết hợp; ví dụ cùng đặt `spec.image` thành hai digest khác nhau.
+- **Lost update/stale write:** một job ghi dựa trên thông tin cũ, làm mất hoặc đảo ngược thay đổi đã được chấp nhận sau đó.
 
-- Thay đổi có thời gian thực thi tương đối dài và không dễ phát hiện/hợp nhất xung đột sau đó.
-- Tài nguyên có thao tác phá hủy hoặc thay đổi topology, nơi hai operation đồng thời có thể gây hỏng trạng thái.
-- Provider hoặc API đích không hỗ trợ version check hay conditional update.
-- Cần tuần tự hóa một chuỗi thay đổi để duy trì bất biến.
+## 2. “Cùng một tài nguyên” phải được định nghĩa chính xác
 
-Lock có thể gây nghẽn nếu giữ quá lâu. Một operation chờ phê duyệt không nên giữ lock tài nguyên trong nhiều giờ nếu chưa cần bắt đầu thay đổi. Nên thực hiện các bước đọc, kiểm tra schema và policy trước; chỉ lấy lock gần thời điểm cần áp dụng thay đổi. Sau khi lấy lock, đọc lại trạng thái vì dữ liệu có thể đã thay đổi trong lúc chờ.
+Một khóa quá rộng khiến nền tảng nghẽn không cần thiết; khóa quá hẹp không chặn được xung đột.
 
-### Lock phải có owner và thời hạn
+| Thao tác | Khóa tranh chấp đề xuất | Vì sao |
+| --- | --- | --- |
+| Deploy image cho service | `(tenant, cluster, namespace, deployment)` hoặc ID service/môi trường đã ánh xạ | Hai image cùng ghi trường của một Deployment |
+| Thay đổi replica của service | Cùng resource Deployment, nhưng có thể quản lý riêng field ownership | Replica và image có thể độc lập ở một số cơ chế, nhưng cần tránh ghi toàn object |
+| Tạo repository từ template | `(tenant, provider, repository_name)` hoặc service ID toàn cục | Ngăn tạo hai repo cho cùng service |
+| Cấp database | `(tenant, account, region, database_identity)` | Ngăn tạo database hoặc request tính phí trùng |
+| Thay đổi quota namespace | `(cluster, namespace, quota_name)` | Hai job cùng tăng/giảm quota có thể làm mất update |
+| Chỉnh service catalog entity | `(catalog_instance, entity_id)` | Tránh ghi đè metadata/owner |
+| Cấp preview environment | `(tenant, preview_request_id)` | Giữ một vòng đời và hạn sử dụng cho một preview |
 
-Lock cần gắn với operation ID hoặc một owner duy nhất, thời điểm tạo và lease expiry. Khi operation kết thúc, chỉ owner hiện tại mới được giải phóng lock. Nếu một worker cũ gửi lệnh release sau khi lease đã được cấp cho worker mới, thao tác release đó không được xóa lock mới.
+**Resource key phải đến từ dữ liệu được tin cậy.** Client chỉ gửi `service=orders-api`, `environment=dev`; platform tra namespace/cluster/định danh thực tế từ catalog và chính sách đã quản trị. Không để client tự chọn một chuỗi `lockKey` nhằm khóa tài nguyên người khác hoặc né khóa.
 
-Việc có timeout không giải quyết mọi vấn đề. Worker có thể bị pause lâu, mất kết nối với lock service nhưng vẫn tiếp tục chạy và gọi provider. Khi lease hết hạn, worker mới có thể lấy lock trong khi worker cũ vẫn còn sống. Đây là lý do lock phân tán thường cần fencing token hoặc cơ chế tương đương ở nơi ghi tài nguyên.
+Một số xung đột không chỉ theo một tài nguyên: cấp database có thể tiêu thụ **quota chung của tenant**, đổi owner service ảnh hưởng nhiều policy, tạo namespace có thể cạnh tranh tên trên cluster. Khi đó cần thêm kiểm soát **invariant dùng chung** (quota reservation nguyên tử, unique constraint hoặc giao dịch trên aggregate), không chỉ khóa một database cụ thể.
 
-## Lease và fencing token
+### Nên xét xung đột ở mức trường hay mức tài nguyên?
 
-**Lease** là quyền sở hữu lock trong một khoảng thời gian có giới hạn. Worker phải gia hạn lease khi vẫn cần thực thi. Nếu không gia hạn trước thời điểm hết hạn, worker mất quyền sở hữu. Lease giúp hệ thống phục hồi khi worker chết mà không giữ lock vĩnh viễn.
+Hai thao tác cập nhật các trường khác nhau có thể song song nếu có **field ownership**, API merge an toàn và không vi phạm bất biến chung. Chẳng hạn một controller sở hữu `replicas`, một workflow chỉ thay `image`. Tuy nhiên hai tác nhân cùng dùng thao tác **replace toàn bộ object** có thể xóa thay đổi của nhau ngay cả khi chúng định sửa hai trường khác nhau.
 
-**Fencing token** là số thứ tự tăng đơn điệu được cấp mỗi lần quyền sở hữu mới được tạo. Ví dụ:
+Khi chưa chắc, dùng khóa hoặc version trên **toàn tài nguyên**. Chỉ tách nhỏ khóa khi hiểu rõ API update, field ownership và các invariant cần giữ.
 
-- Operation A lấy lease với token 184.
-- A bị pause và lease hết hạn.
-- Operation B lấy lease mới với token 185.
-- A hoạt động lại và cố ghi bằng token 184.
-- Kho dữ liệu hoặc resource gateway từ chối lệnh ghi của A vì token 184 cũ hơn token mới nhất 185.
+## 3. Phải quyết định ngữ nghĩa xung đột trước khi chọn khóa
 
-Fencing token chỉ hữu ích nếu thành phần nhận lệnh ghi có thể kiểm tra token. Nếu worker chỉ kiểm tra lease tại thời điểm bắt đầu rồi gọi provider không hỗ trợ token, worker cũ vẫn có thể ghi sau khi lease hết hạn. Khi đó cần một lớp gateway/controller duy nhất kiểm tra token, hoặc dùng API provider có conditional write/version phù hợp.
+Có ít nhất bốn chính sách nghiệp vụ hợp lệ; cơ chế điều phối kỹ thuật phải phục vụ chính sách đã chọn.
 
-Một quy trình lease an toàn cần:
+| Chính sách | Ý nghĩa | Ví dụ IDP | Điểm cần cảnh giác |
+| --- | --- | --- | --- |
+| **Serialize (FIFO)** | Thực hiện theo thứ tự yêu cầu được chấp nhận | Các thay đổi schema cần chạy tuần tự | Job cũ chậm kéo dài thời gian chờ; thứ tự theo queue phải thực sự được bảo đảm |
+| **Reject on conflict** | Trả lỗi nếu có operation tương đương đang chiếm resource | Không nhận hai thao tác phá hủy DB cùng lúc | Client phải hiểu khi nào được gửi lại; cần API cho biết job đang chạy |
+| **Latest desired state wins** | Phiên bản mới được chấp nhận trở thành mục tiêu, job cũ hết quyền ghi | Deploy image mới trong môi trường `dev` | Phải chặn side effect cũ ở hệ thống đích, không chỉ thay nhãn trạng thái |
+| **Merge/commutative update** | Kết hợp thay đổi nếu phép toán có tính giao hoán và an toàn | Cộng quota reservation trong transaction có điều kiện | Không áp dụng cho mọi field; thay thế mảng/list thường không giao hoán |
 
-- Cấp token bằng thao tác atomic và bảo đảm token tăng đơn điệu trong phạm vi resource key.
-- Gắn token với mọi lệnh ghi có thể kiểm tra.
-- Không cho worker cũ gia hạn hoặc giải phóng lease của owner mới.
-- Gia hạn theo chu kỳ ngắn hơn đáng kể so với TTL và xử lý thất bại gia hạn như mất quyền.
-- Dừng gửi lệnh thay đổi ngay khi không xác nhận được lease.
-- Ghi log acquire, renew, expire, release và rejected stale write.
+**“Last write wins” không phải luôn là chính sách đúng.** Nó thường chỉ phản ánh thứ tự gói tin đến database, có thể khác thứ tự mà product đã thông báo. Nếu muốn “yêu cầu mới nhất được chấp nhận thắng”, phải có **phiên bản ý định được cấp nguyên tử** và cơ chế chặn công việc mang phiên bản cũ.
 
-Không nên tự xây dựng thuật toán lock phân tán từ nhiều cache hoặc clock không đồng bộ nếu hệ thống chưa có chuyên môn và yêu cầu phù hợp. Có thể dùng database transaction/unique constraint, dịch vụ coordination hoặc cơ chế lock được nền tảng hạ tầng hỗ trợ, nhưng vẫn phải xác minh semantics thực tế.
+Đối với production, IDP có thể chọn **tuần tự + phê duyệt rõ**; đối với preview/dev, có thể chọn **latest desired state** và đánh dấu job cũ là `SUPERSEDED`. Quyết định này thuộc hợp đồng sản phẩm, cần được hiển thị trong portal/CLI và audit.
 
-## Chiến lược 2: Optimistic concurrency với version hoặc ETag
+## 4. Bốn lớp bảo vệ phối hợp
 
-Thay vì khóa từ đầu, optimistic concurrency cho phép nhiều operation đọc dữ liệu, nhưng chỉ chấp nhận ghi nếu version hiện tại vẫn giống version mà operation đã đọc. Cách này hiệu quả khi xung đột không thường xuyên và thao tác ghi ngắn.
+Không có một distributed lock đơn lẻ đủ bảo đảm mọi thứ khi có timeout, message lặp hoặc worker mất kết nối. Một kiến trúc đáng tin thường phối hợp:
 
-Ví dụ resource có version 12. Worker A và B đều đọc version 12. A ghi thành công và version tăng lên 13. B gửi cập nhật với điều kiện version vẫn là 12; kho dữ liệu từ chối vì resource đã đổi. B phải đọc lại version 13, đánh giá yêu cầu còn hợp lệ không rồi tạo bản cập nhật mới.
+1. **Admission control:** API kiểm tra quyền, policy, quota, idempotency và conflict policy trước khi chấp nhận ý định.
+2. **Durable ordering/state:** job store lưu resource key, phiên bản ý định và trạng thái job; scheduler chỉ mở các công việc đủ điều kiện.
+3. **Concurrency guard:** serialize theo resource key, optimistic compare-and-set (CAS), lease hoặc fencing để tránh hai worker cùng ghi trạng thái.
+4. **Side-effect guard + reconciliation:** hệ thống đích phải chấp nhận cập nhật có điều kiện hoặc có cơ chế giữ desired state hiện hành; theo dõi và sửa các kết quả lỗi thời.
 
-Ví dụ HTTP dùng ETag:
+~~~mermaid
+flowchart LR
+    D["Developer / CI"] --> API["Self-service API"]
+    API --> POL["Authn, authz, policy, quota"]
+    POL --> STORE[("Job store + desired version")]
+    STORE --> SCHED["Scheduler theo resource key"]
+    SCHED --> W["Worker quyền hạn chế"]
+    W --> GUARD{"Kiểm tra version, lease, approval"}
+    GUARD -->|Hợp lệ| TARGET["Kubernetes / cloud / Git"]
+    GUARD -->|Lỗi thời| SKIP["SUPERSEDED / CONFLICT"]
+    TARGET --> REC["Observe + reconcile"]
+    REC --> STORE
+    STORE --> UI["Portal: operation status"]
+~~~
+
+Những lớp này có thể nằm trong workflow engine, controller, database hoặc dịch vụ điều phối riêng. **Chức năng mới là điều quan trọng**; tên queue hoặc framework không tự tạo tính đúng đắn.
+
+## 5. Serialize theo resource key bằng scheduler
+
+Với thao tác cần chạy tuần tự, IDP có thể lập **logical lane** theo `resourceKey`. Các job cho cùng key được điều phối theo thứ tự được xác định; job cho các key khác nhau chạy song song.
+
+~~~text
+Lane: orders-api / dev
+  op-101: Deploy v2   RUNNING
+  op-102: Deploy v3   WAITING_RESOURCE
+  op-103: Scale to 4  WAITING_RESOURCE
+
+Lane: billing-api / dev
+  op-201: Deploy v7   RUNNING  <-- Có thể chạy song song
+~~~
+
+Một scheduler có thể lấy job đầu tiên chưa kết thúc cho mỗi key, cấp lease cho worker, rồi mở job sau khi hoàn tất. Nếu queue hỗ trợ **partition key/message group ID** và ordering phù hợp, có thể tận dụng để giảm tranh chấp. Tuy nhiên:
+
+- Nhiều producer có thể publish không cùng thứ tự commit.
+- Message có thể được giao lại hoặc bị retry; callback từ provider không nhất thiết theo thứ tự queue.
+- Worker có thể chạy lâu hơn visibility timeout.
+- Một job ở đầu lane có thể chờ approval hàng ngày và gây nghẽn các job sau.
+- Queue ordering không tự chặn worker cũ đã nhận lệnh rồi tiếp tục gửi side effect.
+
+Vì vậy cần **job store là nguồn chân lý về job nào còn được quyền thực thi**. Không dựa duy nhất vào thứ tự giao message.
+
+### Khóa theo resource, không khóa toàn nền tảng
+
+Một `global mutex` cho mọi deploy sẽ làm hai service độc lập chờ nhau. Đúng hơn là kiểm soát theo resource key, đặt quota concurrency tổng và quota theo tenant riêng. Đối với tài nguyên chung (ví dụ cloud account quota), sử dụng reservation/transaction để bảo vệ invariant chung.
+
+### Thời điểm nào được “nhả lane”?
+
+Một API call trả thành công có thể chỉ nghĩa hệ thống đích **đã nhận desired config**, chưa đạt `Ready`. Hợp đồng operation phải chỉ rõ lane nhả khi:
+
+- **Submitted:** thao tác ghi desired state đã commit; controller có trách nhiệm hội tụ về sau; hoặc
+- **Converged:** tài nguyên đã đạt điều kiện Ready cho đúng generation; hoặc
+- **Safe checkpoint:** chuyển quyền sở hữu rõ ràng cho thành phần khác, không còn writer cạnh tranh.
+
+Nếu lane chỉ nhả sau khi một database được cấp hoàn chỉnh, các job liên quan có thể bị chặn lâu. Nếu nhả ngay sau submit, cần cơ chế chặn cập nhật lỗi thời tại tầng desired state/controller. Chọn mốc giải phóng dựa trên invariant và trải nghiệm developer.
+
+## 6. Optimistic concurrency: cập nhật có điều kiện bằng version
+
+**Optimistic concurrency control** phù hợp khi contention không thường xuyên hoặc việc chấp nhận conflict rồi thử lại an toàn. Ý tưởng: đọc bản ghi kèm `version`; khi cập nhật, yêu cầu version vẫn đúng.
+
+Ví dụ hai job cùng đọc `version=7`. Một job cập nhật thành `version=8`. Job còn lại phải nhận conflict nếu vẫn dùng `expectedVersion=7`, thay vì âm thầm ghi đè.
+
+~~~sql
+-- Ví dụ bảng nguồn chân lý của desired state.
+CREATE TABLE service_desired_state (
+  tenant_id       TEXT NOT NULL,
+  service_id      TEXT NOT NULL,
+  environment     TEXT NOT NULL,
+  desired_image   TEXT NOT NULL,
+  version         BIGINT NOT NULL DEFAULT 1,
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, service_id, environment)
+);
+
+-- Compare-and-set: thao tác trả về 0 dòng khi version đã đổi.
+UPDATE service_desired_state
+SET desired_image = :new_image,
+    version = version + 1,
+    updated_at = now()
+WHERE tenant_id = :tenant_id
+  AND service_id = :service_id
+  AND environment = :environment
+  AND version = :expected_version
+RETURNING version;
+~~~
+
+Nếu `RETURNING` không có dòng, worker phải **đọc lại trạng thái**, đánh giá lại ý định và conflict policy. Không tự động tăng `expected_version` rồi gửi lại cho bằng được; làm vậy có thể ghi đè quyết định mới mà người dùng không chấp thuận.
+
+### API dùng If-Match/ETag
+
+Một API self-service có thể công bố version của desired state qua ETag:
 
 ~~~http
-GET /platform/resources/env-491
+GET /v1/services/orders-api/environments/dev HTTP/1.1
+Authorization: Bearer <user-token>
 ~~~
 
 ~~~http
 HTTP/1.1 200 OK
-ETag: "v12"
+ETag: "service-dev-v7"
 Content-Type: application/json
-~~~
 
-~~~json
 {
-  "id": "env-491",
-  "replicas": 2,
-  "computeProfile": "standard"
+  "service": "orders-api",
+  "environment": "dev",
+  "desiredImage": "registry.example.internal/orders@sha256:<digest-v1>",
+  "version": 7
 }
 ~~~
 
-Client cập nhật có điều kiện:
+Client gửi yêu cầu dựa trên version vừa đọc:
 
 ~~~http
-PATCH /platform/resources/env-491
-If-Match: "v12"
-Content-Type: application/merge-patch+json
+PUT /v1/services/orders-api/environments/dev/desired-image HTTP/1.1
+Authorization: Bearer <user-token>
+If-Match: "service-dev-v7"
+Idempotency-Key: deploy-orders-v2
+Content-Type: application/json
+
+{"image": "registry.example.internal/orders@sha256:<digest-v2>"}
 ~~~
 
-~~~json
-{
-  "replicas": 4
-}
-~~~
+Nếu version đã khác, trả `412 Precondition Failed` hoặc `409 Conflict` theo hợp đồng. Khi thiếu precondition trên endpoint bắt buộc, có thể trả `428 Precondition Required`. ETag là ví dụ cấu trúc API; token `"service-dev-v7"` phải do server tạo/quản lý. **ETag không thay thế authorization:** API vẫn kiểm tra quyền người gọi, service catalog mapping, image policy và approval.
 
-Nếu resource đã được cập nhật bởi một operation khác, server trả về lỗi điều kiện không còn đúng, thường là HTTP 412 Precondition Failed. Client cần đọc lại resource và quyết định hợp nhất, yêu cầu người dùng xác nhận hoặc tạo operation mới. Có thể dùng HTTP 409 Conflict cho xung đột nghiệp vụ không thể giải quyết bằng điều kiện ETag đơn thuần.
+### CAS chỉ bảo vệ nơi thực hiện CAS
 
-Một API cập nhật nên tránh trả 200 thành công nếu conditional write thất bại. Nếu hệ thống tự merge, phải định nghĩa trường nào có thể merge an toàn và bảo đảm không làm mất invariant. Ví dụ, hai cập nhật độc lập ở trường owner và description có thể merge; hai thay đổi đồng thời ở topology database có thể không.
+Việc CAS thành công trong database cho biết **ai sở hữu phiên bản desired state tại thời điểm commit**. Nếu worker đã đọc intent cũ và gọi Kubernetes ngoài transaction, CAS trong database không tự chặn patch đến muộn. Cần thêm **kiểm tra version trước side effect** và cơ chế tránh ghi lỗi thời ở hệ thống đích.
 
-### Version trong kho dữ liệu
+## 7. Claim bằng lease: một worker sở hữu attempt trong khoảng thời gian hữu hạn
 
-Trong database, có thể dùng cột version và câu lệnh cập nhật có điều kiện:
+Với queue hoặc scheduler nhiều worker, cần ngăn hai worker cùng xử lý một job/step. Một mô hình phổ biến là **lease có hạn sử dụng** lưu trong database:
 
 ~~~sql
-UPDATE managed_resources
-SET replicas = 4,
-    version = version + 1,
-    updated_at = CURRENT_TIMESTAMP
-WHERE resource_id = 'env-491'
-  AND version = 12;
+-- Ví dụ PostgreSQL, cấp quyền chạy cho một step READY.
+UPDATE platform_steps
+SET status = 'RUNNING',
+    lease_owner = :worker_id,
+    lease_until = now() + interval '90 seconds',
+    fencing_token = fencing_token + 1,
+    attempt_count = attempt_count + 1
+WHERE id = :step_id
+  AND status = 'READY'
+RETURNING id, job_id, fencing_token, lease_until;
 ~~~
 
-Ứng dụng phải kiểm tra số dòng được cập nhật. Nếu bằng 0, version đã đổi hoặc resource không còn tồn tại; operation cần xử lý conflict thay vì giả định đã ghi thành công.
+Nếu không trả về dòng nào, message có thể trùng hoặc step đã được claim. Worker đang chạy cần **gia hạn lease** qua conditional update; scheduler chỉ cho phép claim lại khi lease hết hạn và job còn hợp lệ.
 
-Trong một controller như Kubernetes, trường metadata.resourceVersion hỗ trợ optimistic concurrency. Client đọc object rồi gửi update/patch theo version; nếu object đã thay đổi, API server có thể từ chối để client lấy trạng thái mới và reconcile lại. Cần tuân thủ semantics của API server và loại patch đang dùng, không tự bỏ qua conflict bằng cách ghi đè vô điều kiện.
+### Tại sao timeout của lease không đủ?
 
-## Chiến lược 3: Tuần tự hóa bằng hàng đợi theo resource key
+Giả sử:
 
-Một hàng đợi có thể phân vùng công việc theo resource key để các operation cùng tác động một resource được xử lý tuần tự, trong khi các resource khác vẫn chạy song song.
+1. Worker A nhận lease và bắt đầu gọi cloud API.
+2. A bị treo 120 giây vì network pause; lease 90 giây hết hạn.
+3. Worker B nhận lease mới và gửi cập nhật.
+4. A tỉnh lại, tiếp tục gửi thao tác từ trạng thái cũ.
 
-Ví dụ:
+Cả A và B có thể tin mình được phép thao tác ở các thời điểm khác nhau. Lease giúp giới hạn **thời gian phân quyền trong bộ điều phối**, nhưng không tự rút lại lệnh A đã gửi hoặc ngăn A tiếp tục thực thi ngoài database.
 
-- op-A cập nhật environment/env-491.
-- op-B cập nhật environment/env-491.
-- op-C cập nhật environment/env-492.
+## 8. Fencing token: chống worker cũ ghi đè trạng thái mới
 
-op-A và op-B đi cùng partition key và được xử lý theo thứ tự. op-C có key khác nên có thể chạy đồng thời. Cách này hữu ích khi nền tảng có nhiều operation dài, đã có queue/workflow engine và muốn điều phối công việc thay đổi resource ở một điểm tập trung.
-
-~~~mermaid
-flowchart TD
-    A[Operation A: env-491] --> Q1[Partition env-491]
-    B[Operation B: env-491] --> Q1
-    C[Operation C: env-492] --> Q2[Partition env-492]
-    Q1 --> W1[Worker xử lý tuần tự]
-    Q2 --> W2[Worker độc lập]
-    W1 --> R1[Resource env-491]
-    W2 --> R2[Resource env-492]
-~~~
-
-Queue serialization cần xử lý:
-
-- **Ordering:** xác định thứ tự theo thời điểm tiếp nhận, mức ưu tiên hoặc sequence number; không giả định mọi broker bảo đảm thứ tự toàn cục.
-- **Partition key:** mọi operation có thể xung đột phải dùng cùng một key. Chọn key không đủ rộng sẽ bỏ sót xung đột.
-- **Retry:** khi operation đầu thất bại, quyết định operation sau được tiếp tục, dừng hay đánh giá lại.
-- **Poison message:** một operation lỗi lặp lại không được chặn vô hạn toàn bộ partition.
-- **Fairness:** một resource có nhiều request liên tục không nên làm các request khác đói tài nguyên.
-- **Backpressure:** giới hạn tốc độ nhận hoặc số operation chờ để tránh backlog tăng vô hạn.
-- **Durability:** queue và trạng thái operation phải bền vững qua restart.
-
-Hàng đợi theo key chỉ tuần tự hóa trong phạm vi queue và partition mà nó quản lý. Nếu một công cụ khác thay đổi trực tiếp resource ngoài luồng đó, vẫn cần conditional update, lock ở ranh giới ghi hoặc cơ chế reconciliation để phát hiện sai lệch.
-
-## Chọn chiến lược theo loại thay đổi
-
-Không nên áp dụng lock cho mọi thao tác hoặc dùng optimistic concurrency cho mọi tài nguyên. Hãy xem xét mức xung đột, thời gian thực thi và khả năng phục hồi:
-
-| Loại công việc | Chiến lược thường phù hợp | Lý do |
-| --- | --- | --- |
-| Sửa metadata độc lập, ít xung đột | Optimistic concurrency | Ghi nhanh, dễ trả conflict để client đọc lại |
-| Thay đổi cấu hình workload | Version/ETag hoặc queue theo resource | Có thể reconcile từ desired state và tuần tự hóa theo workload |
-| Thay topology network | Lock/lease hoặc queue theo network aggregate | Nhiều phụ thuộc và tác động rộng |
-| Nâng cấp database | Lock/lease kết hợp maintenance window và kiểm tra version | Thay đổi dài, có thể ảnh hưởng dữ liệu và kết nối |
-| Tạo resource có tên duy nhất | Unique constraint/idempotency cùng kiểm tra trạng thái | Ngăn duplicate create |
-| Thay quota dùng chung | Atomic reservation/transaction theo quota key | Nhiều request cạnh tranh cùng ngân sách |
-| Reconcile desired state | Single-writer per key hoặc optimistic compare-and-swap | Controller cần tránh ghi đè quan sát mới hơn |
-| Xóa môi trường | Lock/lease trên aggregate và kiểm tra dependency | Phải phối hợp các operation con và thao tác phá hủy |
-
-Có thể kết hợp nhiều cơ chế. Ví dụ, queue theo resource key để tuần tự hóa operation, ETag để phát hiện thay đổi ngoài queue, và idempotency key để xử lý request gửi lặp. Một thao tác database production có thể lấy lease trong lúc thực thi, dùng fencing token ở gateway và vẫn kiểm tra version trước khi commit desired state.
-
-## Xử lý nhiều tài nguyên trong một operation
-
-Một workflow IDP thường thay đổi nhiều resource có quan hệ với nhau. Ví dụ, chuyển môi trường sang subnet mới có thể cần cập nhật route, security policy, database endpoint và workload. Nếu lấy lock nhiều resource, thứ tự acquire không nhất quán có thể tạo deadlock:
-
-- Operation A giữ lock network rồi chờ database.
-- Operation B giữ lock database rồi chờ network.
-- Cả hai không thể tiếp tục.
-
-Các nguyên tắc giảm rủi ro:
-
-1. Xác định trước tập resource cần thay đổi và dependency graph.
-2. Sắp xếp resource key theo một thứ tự toàn cục ổn định khi phải lấy nhiều lock.
-3. Giữ thời gian lock ngắn và không chờ tương tác người dùng khi đang giữ lock.
-4. Đặt timeout cho việc acquire và thực thi; nếu không lấy đủ lock, giải phóng những lock đã lấy.
-5. Theo dõi wait-for graph hoặc thời gian chờ để phát hiện deadlock và starvation.
-6. Với workflow kéo dài, cân nhắc Saga/compensation thay vì giữ một transaction hoặc lock xuyên suốt nhiều bước.
-
-Không phải lúc nào cũng cần khóa tất cả resource ngay đầu workflow. Có thể chia thành các bước nhỏ, mỗi bước kiểm tra version và áp dụng thay đổi trong ranh giới riêng. Sau mỗi bước, workflow lưu checkpoint và trạng thái. Nếu một bước thất bại, nó thực hiện compensation hoặc đưa aggregate vào trạng thái cần reconcile.
-
-## Xử lý operation đến trong khi resource đang bị khóa
-
-Khi một operation không lấy được lock ngay, hệ thống cần có chính sách rõ ràng:
-
-- **Wait:** giữ operation ở trạng thái WAITING_FOR_LOCK và đưa vào hàng đợi.
-- **Reject:** trả conflict nếu operation cần được gửi lại sau khi caller đọc trạng thái mới.
-- **Coalesce:** gộp nhiều yêu cầu cùng mục tiêu cuối, ví dụ các yêu cầu thay đổi replicas thành desired value mới nhất, chỉ khi semantics cho phép.
-- **Supersede:** đánh dấu operation cũ không còn cần thiết khi một yêu cầu mới thay thế, sau khi xác nhận không có side effect đang chạy không thể đảo ngược.
-- **Cancel:** hủy operation chưa bắt đầu hoặc chưa vượt qua điểm không thể hủy; phải xử lý tài nguyên đã tạo một phần.
-
-Không nên tự động gộp mọi operation. Yêu cầu “tăng replicas lên 5” và “giảm replicas xuống 2” có thể là ý định thay thế nhau, nhưng “rotate credential” và “xóa database” không thể gộp thành một desired state đơn giản. Hệ thống cần phân loại thao tác và bảo toàn ý nghĩa nghiệp vụ.
-
-Giao diện nên hiển thị resource đang được thay đổi, operation sở hữu lock nếu người dùng có quyền xem, lý do chờ và thời điểm cập nhật gần nhất. Tránh lộ thông tin nhạy cảm của operation thuộc nhóm khác; có thể hiển thị thông báo tổng quát rằng resource đang có thay đổi được xử lý.
-
-## Quy trình an toàn cho một operation cập nhật resource
-
-Một luồng mẫu kết hợp version check với lock:
-
-1. Tiếp nhận request, xác thực identity và tạo request ID/operation ID.
-2. Kiểm tra schema, quyền, quota và policy; chưa giữ lock trong bước chờ phê duyệt dài.
-3. Xác định resource key và conflict domain.
-4. Chờ hoặc lấy lease/lock theo chính sách.
-5. Sau khi lấy quyền thay đổi, đọc lại resource và version mới nhất.
-6. Kiểm tra yêu cầu còn hợp lệ, dependency và precondition.
-7. Tạo plan từ trạng thái mới nhất.
-8. Áp dụng thay đổi với fencing token hoặc conditional version nếu có.
-9. Xác minh provider state và desired state.
-10. Ghi kết quả, tăng version, cập nhật operation và phát sự kiện.
-11. Giải phóng lock đúng owner.
-12. Nếu lỗi, phân loại retryable/conflict/permanent; thực hiện compensation nếu cần.
+**Fencing token** là số tăng đơn điệu mỗi lần cấp quyền sở hữu. Worker mới nhận token cao hơn; mọi ghi trạng thái bền vững phải kiểm tra đúng token hiện hành.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Developer
-    participant I as IDP API
-    participant O as Operation worker
-    participant L as Lock / version store
-    participant P as Provider
-    U->>I: PATCH resource
-    I->>I: Validate identity, schema, policy
-    I-->>U: 202 Accepted + operationId
-    I->>O: Enqueue operation
-    O->>L: Acquire lease(resourceKey)
-    alt Lease unavailable
-        L-->>O: Busy / owner exists
-        O->>I: WAITING_FOR_LOCK
-    else Lease acquired
-        L-->>O: leaseId + fencingToken + version
-        O->>L: Read latest state
-        O->>O: Revalidate and plan
-        O->>P: Apply change with guard
-        P-->>O: Applied
-        O->>L: Commit version and operation result
-        O->>L: Release lease by owner
-        O->>I: SUCCEEDED
-    end
+    participant A as Worker A
+    participant DB as Job store
+    participant B as Worker B
+    participant Target as Resource API
+
+    A->>DB: Claim: fence=41
+    A->>Target: Bắt đầu thao tác, request chậm
+    Note over DB: Lease A hết hạn
+    B->>DB: Reclaim: fence=42
+    B->>Target: Thao tác theo version hiện hành
+    B->>DB: Commit với fence=42
+    A->>DB: Commit kết quả với fence=41
+    DB-->>A: REJECT stale fencing token
 ~~~
 
-Đây là trình tự khái quát. Nếu provider không hỗ trợ fencing token hoặc conditional update, cần có một writer/gateway duy nhất kiểm soát thao tác ghi hoặc dùng cơ chế provider-native phù hợp. Không được giả định việc giữ lock ở một database nội bộ tự động ngăn mọi actor khác sửa resource bên ngoài.
+Ví dụ cập nhật có điều kiện:
 
-## Ví dụ: hai yêu cầu thay đổi cùng môi trường
-
-Giả sử environment env-491 hiện có replicas=2, computeProfile=standard và version=12. Hai request đến gần nhau:
-
-- op-A muốn replicas=4.
-- op-B muốn computeProfile=memory-optimized.
-
-Với optimistic concurrency, cả hai đọc version 12. op-A ghi thành công và version tăng lên 13. op-B gửi cập nhật với If-Match version 12 và nhận 412. Worker B đọc lại version 13, xác nhận thay đổi profile vẫn hợp lệ, tạo plan mới giữ replicas=4 rồi ghi thành version 14. Không có thay đổi nào của A bị mất.
-
-Nếu thay đổi profile có thể gây thay thế instance và cần độc quyền, nền tảng có thể yêu cầu lock. op-A lấy lease trước, cập nhật replicas rồi giải phóng. op-B lấy lease sau, đọc trạng thái mới nhất và áp dụng profile. Thứ tự kết quả rõ ràng và cả hai thay đổi được giữ nếu chúng tương thích.
-
-Một ví dụ resource record:
-
-~~~yaml
-resource:
-  id: env-491
-  version: 14
-  desiredState:
-    replicas: 4
-    computeProfile: memory-optimized
-  lastOperationId: op-B
-  updatedAt: "2026-12-01T09:12:00Z"
+~~~sql
+UPDATE platform_steps
+SET status = 'SUCCEEDED',
+    output = :verified_output,
+    lease_owner = NULL,
+    lease_until = NULL
+WHERE id = :step_id
+  AND status = 'RUNNING'
+  AND fencing_token = :issued_token
+  AND lease_owner = :worker_id
+  AND lease_until > now()
+RETURNING id;
 ~~~
 
-Record này chỉ minh họa kết quả cuối. Hệ thống cần lưu lịch sử operation riêng để truy vết cả op-A và op-B, không chỉ giữ lastOperationId.
+Dấu kiểm tra `lease_until > now()` là lựa chọn bảo thủ để không chấp nhận worker quá hạn; cần quyết định khi nào cho commit và phối hợp với gia hạn lease. **Fencing token ở job store không tự bảo vệ tài nguyên bên ngoài.** Để ngăn writer cũ ở API đích, hệ thống đích phải hiểu token/phiên bản hoặc worker phải dùng update có điều kiện, version và cơ chế điều phối phù hợp.
 
-## Ví dụ API xử lý conflict
+Một worker giữ lease hợp lệ tại thời điểm **bắt đầu** gọi provider không thể chứng minh lệnh đó sẽ còn hợp lệ khi provider **áp dụng** nó. Đối với thao tác nguy hiểm, cần cơ chế bảo vệ **tại điểm commit của hệ thống đích** hoặc sử dụng controller duy nhất quản lý desired state.
 
-API có thể dùng ETag để yêu cầu client chỉ cập nhật đúng version mà họ đã đọc:
+## 9. Cần khóa phân tán không? Các điều kiện và giới hạn
+
+Có thể dùng database row lock, Redis lock, advisory lock hoặc hệ thống coordination hỗ trợ lease. Mỗi lựa chọn có giới hạn:
+
+| Cơ chế | Ưu điểm | Giới hạn cần hiểu |
+| --- | --- | --- |
+| **DB transaction / row lock** | Nguyên tử với dữ liệu cùng database; dễ dùng CAS | Không nên giữ transaction mở trong lúc gọi API cloud chậm |
+| **Unique constraint** | Chặn tạo bản ghi/reservation trùng | Không tự điều phối chuỗi thao tác hoặc quản lý worker đang chạy |
+| **Logical lock record + lease** | Có thể giữ quyền qua nhiều bước không giữ DB transaction | Hết hạn, takeover, stale worker và fencing cần xử lý |
+| **Redis `SET NX PX`** | Có thể làm coordination ngắn hạn/giảm tranh chấp | Không biến side effect thành exactly-once; phải xử lý owner, release an toàn, failover và fencing |
+| **Per-resource queue partition** | Giảm concurrency và giữ thứ tự trong phạm vi queue hỗ trợ | Không chắc bảo vệ callback/provider hoặc lệnh đã gửi từ worker cũ |
+| **Optimistic CAS/ETag** | Chặn lost update khi tài nguyên hỗ trợ version | Conflict cần xử lý nghiệp vụ; không khóa một workflow nhiều bước |
+| **Reconciliation controller** | Duy trì trạng thái mong muốn theo nguồn chân lý | Có eventual consistency; cần field ownership, RBAC, generation/version |
+
+**Quy tắc thực hành:** chọn **ràng buộc/compare-and-set càng gần nguồn chân lý và điểm side effect càng tốt**, dùng queue/lock để giảm xung đột và điều phối tải. Một lock dùng để “có vẻ chỉ một worker chạy” nhưng không được hệ thống đích thực thi bằng version sẽ không đủ trong trường hợp worker pause, timeout và takeover.
+
+### Tránh deadlock nếu một job cần nhiều khóa
+
+Một workflow tạo service có thể cần khóa **service** và **tenant quota**. Job X giữ khóa service A rồi đợi quota; job Y giữ quota rồi đợi service A có thể deadlock.
+
+Giải pháp thường dùng: kiểm tra quota/reserve bằng **giao dịch riêng ngắn**, chỉ giữ resource lock cho giai đoạn thay đổi cần bảo vệ; nếu phải lấy nhiều khóa, có **thứ tự toàn cục nhất quán**, timeout, retry có backoff và giải phóng đúng owner. Không giữ lock kéo dài suốt thời gian chờ approval hoặc rollout nếu không có lý do bắt buộc.
+
+## 10. Dùng desired state và reconciliation để tránh job cũ ghi đè
+
+Đối với tài nguyên sống lâu như Deployment, namespace, database cấu hình hay preview environment, cách mạnh hơn một chuỗi patch tùy ý là tách:
+
+- **Ý định được duyệt:** desired state (Git, CRD hoặc database) và phiên bản của nó.
+- **Thành phần thực thi:** controller/reconciler đọc **phiên bản mới nhất** rồi đưa tài nguyên đích về trạng thái đó.
+- **Trạng thái quan sát:** observed state, condition và generation cho developer tra cứu.
+
+~~~mermaid
+flowchart LR
+    R1["Deploy v2 → generation 21"] --> D[("Desired state")]
+    R2["Deploy v3 → generation 22"] --> D
+    D --> C["Controller: đọc latest generation"]
+    C --> K8S["Kubernetes Deployment"]
+    K8S --> O["Observed state / status"]
+    O --> C
+    O --> UI["Portal: Ready cho generation 22?"]
+~~~
+
+Trong mô hình này, `op-A` có thể hoàn thành **phần gửi ý định** của generation 21, nhưng sau khi generation 22 được chấp nhận, **controller không được dùng message cũ để đặt lại desired state về generation 21**. Nó có thể nhận event lặp/out of order, nhưng mỗi lần reconcile cần lấy desired state mới nhất.
+
+### Ba điều kiện để báo Deploy thành công
+
+1. **Accepted:** API nhận request, kiểm tra quyền và ghi bền vững ý định.
+2. **Applied:** hệ thống đích đã quan sát/áp dụng thế hệ mong muốn.
+3. **Ready:** ứng dụng đạt điều kiện sẵn sàng cho **đúng image và generation** theo hợp đồng.
+
+Một status `Ready=True` thuộc generation cũ không chứng minh request mới đã hoàn tất. Với Kubernetes CRD thường dùng `metadata.generation` và `status.observedGeneration`; với Deployment gốc cần đọc đúng semantics của `status.observedGeneration` và trạng thái rollout, không suy ra từ một condition cũ.
+
+### Cẩn trọng với hai chủ sở hữu
+
+Nếu workflow patch Deployment trực tiếp **trong khi** GitOps controller cũng liên tục áp cấu hình từ Git, hai bên sẽ giằng co. Chọn **một nguồn chân lý cho mỗi trường/tài nguyên**: workflow cập nhật desired config (hoặc PR rồi chờ merge), controller chịu trách nhiệm thay đổi hạ tầng. Với các trường do Horizontal Pod Autoscaler quản lý, không để pipeline liên tục ghi replicas bằng cơ chế không tôn trọng ownership.
+
+## 11. Cập nhật Kubernetes với version và field ownership
+
+Kubernetes hỗ trợ cơ chế hạn chế cập nhật cạnh tranh. Khi đọc object, client nhận `metadata.resourceVersion`; có thể dùng một thao tác update có precondition version để phát hiện object đã đổi.
+
+Ví dụ minh họa logic read-modify-write:
+
+~~~python
+async def update_deployment_image(kube, namespace, name, image):
+    for attempt in range(3):
+        current = await kube.get_deployment(namespace, name)
+        updated = deepcopy(current)
+        updated.spec.template.spec.containers["app"].image = image
+
+        try:
+            # Update/replace mang resourceVersion đọc được trong current.
+            return await kube.replace_deployment(
+                namespace,
+                name,
+                updated,
+            )
+        except KubernetesConflict409:
+            if attempt == 2:
+                raise
+            # Đọc bản mới và đánh giá lại quyền/version trước khi thử tiếp.
+
+    raise RuntimeError("Unreachable")
+~~~
+
+Đoạn này là **mã giả**: API Python thực tế biểu diễn `containers` là danh sách và phải tìm phần tử theo `name`. Ở production, sau `409`, không tự động ép image cũ lên bản mới: phải kiểm tra **desired generation của IDP** và conflict policy trước khi retry. Một `replace` toàn object có thể ảnh hưởng các trường không thuộc ownership của worker; khi phù hợp nên dùng patch có điều kiện hoặc Server-Side Apply với field manager được quản trị.
+
+### Khác biệt giữa conflict kỹ thuật và conflict nghiệp vụ
+
+- **Conflict kỹ thuật `409`:** phiên bản Kubernetes object đã thay đổi giữa read và write. Có thể đọc lại và tính toán bản cập nhật mới **nếu ý định vẫn được cho phép**.
+- **Conflict nghiệp vụ:** ý định `v2` đã bị thay bởi `v3`. Đọc lại rồi cố ghi `v2` vẫn là sai, dù lệnh mới không gặp `409`.
+
+Kubernetes `resourceVersion` ngăn một số kiểu lost update, nhưng không tự hiểu “deploy mới nhất trên portal thắng”. IDP phải mang **generation/operation policy** vào quyết định writer nào còn hiệu lực.
+
+## 12. GitOps và service catalog: đồng bộ cùng một nguồn chân lý
+
+Một Internal Developer Platform có thể lưu desired config trong Git. Nếu hai workflow cùng mở pull request sửa manifest của `orders-api/dev`, Git cung cấp cơ chế kiểm soát commit và merge conflict, nhưng **không tự định nghĩa ý định nào được chấp thuận**.
+
+Một quy trình hợp lý:
+
+1. API xác thực người yêu cầu và tra mapping trong service catalog.
+2. Cấp `operationId`, `resourceKey` và expected desired version; ghi yêu cầu bền vững.
+3. Worker tạo PR dựa trên commit SHA/branch đã đọc, chỉ thay các trường được phép.
+4. Nếu branch chính thay đổi, rebase/merge với **kiểm tra conflict nghiệp vụ** và policy, thay vì force push manifest cũ.
+5. Chỉ sau khi PR được duyệt/merge và phiên bản desired state mới được công nhận, controller GitOps mới triển khai.
+6. Portal đối chiếu revision đã merge và trạng thái ứng dụng đạt `Ready`; job cũ bị supersede không được báo đã triển khai thành công phiên bản hiện tại.
+
+Service catalog cũng cần version/ETag/transaction khi nhiều workflow cùng cập nhật metadata như owner, repository URL hoặc environment. Một event `ServiceUpdated` đến muộn không được ghi đè entity bằng snapshot cũ; có thể dùng versioned projection hoặc đọc lại catalog latest state.
+
+## 13. Vòng đời job và trạng thái xung đột rõ ràng
+
+Một state machine cho operation nên phân biệt lỗi hạ tầng với xung đột ý định:
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> ACCEPTED
+    ACCEPTED --> WAITING_RESOURCE: Key đang có operation sở hữu
+    ACCEPTED --> READY: Không có xung đột
+    WAITING_RESOURCE --> READY: Lane được nhả theo policy
+    READY --> RUNNING: Worker claim và kiểm tra version
+    RUNNING --> SUCCEEDED: Kết quả đúng generation
+    RUNNING --> VERIFYING: Side effect chưa rõ sau timeout
+    VERIFYING --> SUCCEEDED: Đối soát xác minh thành công
+    VERIFYING --> RETRY_WAIT: An toàn để retry
+    RETRY_WAIT --> READY: Đến lịch và policy còn hợp lệ
+    RUNNING --> SUPERSEDED: Generation mới thắng
+    WAITING_RESOURCE --> REJECTED: Chính sách từ chối cạnh tranh
+    RUNNING --> CONFLICT: Precondition thất bại không thể tự giải quyết
+    RUNNING --> FAILED: Lỗi cuối
+    SUPERSEDED --> [*]
+    REJECTED --> [*]
+    CONFLICT --> [*]
+    FAILED --> [*]
+    SUCCEEDED --> [*]
+~~~
+
+Đây là mô hình minh họa: tên trạng thái phải thống nhất với API IDP. **`SUPERSEDED` không đồng nghĩa rollback:** nếu job cũ đã tạo tài nguyên hoặc gửi lệnh ghi, cần tiếp tục đối soát/cleanup theo ownership và chính sách trước khi kết luận hệ thống an toàn.
+
+### Khi user bấm Cancel
+
+Nếu developer hủy `op-A` trong lúc worker A đang patch tài nguyên, API ghi `CANCEL_REQUESTED` và ngăn các bước mới. Worker phải kiểm tra cancellation tại checkpoint, nhưng không thể giả định lệnh gửi đến Kubernetes/cloud đã dừng. Cần quan sát kết quả, bảo vệ desired generation mới và chỉ báo `CANCELED` theo đúng nghĩa đã định. Hủy operation không nên âm thầm xóa database hoặc repository có dữ liệu.
+
+### Khi job cũ bị supersede
+
+Portal nên có thông điệp: “Yêu cầu deploy v2 đã được thay thế bởi yêu cầu v3 của cùng service/môi trường; trạng thái cuối sẽ theo v3”. Lịch sử cần giữ chủ thể gửi, thời điểm, version và operation thay thế. Với môi trường yêu cầu review chặt, có thể từ chối yêu cầu B hoặc bắt B chờ A thay vì tự supersede.
+
+## 14. Ví dụ hợp đồng API chống lost update
+
+API có thể trả `409 Conflict` khi resource đang có operation không cho phép chạy song song, hoặc `412 Precondition Failed` khi caller dùng version cũ.
 
 ~~~http
-PATCH /platform/resources/env-491
-If-Match: "v12"
-Idempotency-Key: change-replicas-req-991
+POST /v1/deployments HTTP/1.1
+Authorization: Bearer <user-token>
+Idempotency-Key: deploy-orders-op-b
+If-Match: "orders-dev-v21"
 Content-Type: application/json
-~~~
 
-~~~json
 {
-  "replicas": 4
+  "service": "orders-api",
+  "environment": "dev",
+  "image": "registry.example.internal/orders@sha256:<digest-v3>"
 }
 ~~~
 
-Nếu version hiện tại là v13, API trả:
+Khi có xung đột không được tự động thay thế:
 
 ~~~http
-HTTP/1.1 412 Precondition Failed
+HTTP/1.1 409 Conflict
 Content-Type: application/problem+json
-~~~
 
-~~~json
 {
-  "type": "https://platform.example/problems/version-conflict",
-  "title": "Resource changed",
-  "status": 412,
-  "detail": "Resource env-491 đã được cập nhật kể từ lần đọc gần nhất.",
-  "resourceId": "env-491",
-  "expectedVersion": "v12",
-  "currentVersion": "v13"
+  "type": "https://platform.example.internal/problems/resource-busy",
+  "title": "Resource has a conflicting operation",
+  "status": 409,
+  "code": "RESOURCE_OPERATION_CONFLICT",
+  "resource": "orders-api/dev",
+  "conflictingOperationId": "op-A",
+  "action": "WAIT_OR_REVIEW"
 }
 ~~~
 
-Client có thể đọc lại resource, hiển thị khác biệt và cho người dùng xác nhận lại. Với operation bất đồng bộ, API có thể tiếp nhận request rồi phát hiện conflict trong lúc thực thi; khi đó operation kết thúc với mã lỗi conflict có cấu trúc. Cần phân biệt lỗi HTTP của request tạo operation với lỗi cuối cùng của operation.
+Các trường `code`, `resource`, `conflictingOperationId`, `action` là mở rộng minh họa của IDP. **Không tiết lộ operationId hoặc tên tài nguyên của tenant khác** khi người gọi không có quyền; authorization phải kiểm tra trước khi phản hồi chi tiết.
 
-## Quy tắc cho controller và desired state
+Nếu chính sách cho phép xếp hàng, API có thể trả `202 Accepted` và trạng thái `WAITING_RESOURCE`, cùng vị trí hàng đợi hoặc điều kiện mở khóa có ý nghĩa. Nếu chính sách cho phép latest desired state, có thể trả generation mới và tham chiếu operation cũ đã bị supersede. **202** chỉ có nghĩa request đã được tiếp nhận bền vững; không đồng nghĩa deploy đã Ready.
 
-Trong mô hình reconciliation, nhiều controller liên tục đọc desired state và observed state rồi điều chỉnh sai lệch. Nếu hai controller cùng ghi một trường hoặc cùng sở hữu một resource, chúng có thể tạo vòng lặp ghi đè:
+### Request idempotency khác concurrency control
 
-- Controller A đặt replicas=3.
-- Controller B đặt replicas=5.
-- A quan sát 5 và đưa về 3.
-- B quan sát 3 và đưa về 5.
+`Idempotency-Key` giúp một client gửi lại **cùng request** mà không tạo thêm job. Nó không ngăn **hai request hợp lệ nhưng khác key** cùng tác động lên một Deployment. Vì vậy cần cả hai:
 
-Kết quả là hệ thống dao động liên tục. Cách giải quyết là xác định ownership của trường và resource, không chỉ thêm retry. Một field manager hoặc ownership model rõ ràng giúp mỗi controller chỉ quản lý phần thuộc trách nhiệm của nó. Nếu hai nguồn khai báo cùng một field, cần báo conflict hoặc yêu cầu một nguồn có thẩm quyền duy nhất.
+- Dedup request theo idempotency key có phạm vi và hash payload.
+- Conflict policy và phiên bản trạng thái cho những ý định khác nhau trên cùng resource.
 
-Các nguyên tắc:
+## 15. Tạo reservation nguyên tử thay vì check-then-insert
 
-- Mỗi resource hoặc field có một writer có thẩm quyền trong mô hình desired state.
-- Controller đọc lại trạng thái mới nhất trước khi ghi và xử lý version conflict.
-- Reconcile phải idempotent và có thể chạy lặp.
-- Không ghi đè field do controller khác quản lý nếu không có thỏa thuận ownership.
-- Dùng generation/resourceVersion hoặc revision để phân biệt desired state mới và observed state cũ.
-- Phát hiện drift do thao tác ngoài luồng và có chính sách cảnh báo hoặc sửa lại.
+Một lỗi phổ biến là API làm:
 
-Ví dụ, Terraform có thể sở hữu security group và GitOps sở hữu Deployment trong Kubernetes. GitOps không nên sửa security group mà Terraform đang quản lý; Terraform cũng không nên liên tục ghi đè replica do GitOps quản lý. Ranh giới phải được thể hiện trong repository, module và quyền thực thi.
+~~~text
+1. SELECT có job RUNNING nào cho resourceKey không?
+2. Nếu không → INSERT job RUNNING.
+~~~
 
-## Phân bổ quota và tài nguyên dùng chung
+Hai request đồng thời có thể đều đọc thấy “không có” trước khi một request insert. Chỉ kiểm tra trong ứng dụng là không đủ.
 
-Xung đột không chỉ là ghi cùng một resource. Hai request có thể cùng tiêu thụ một quota giới hạn. Ví dụ, nhóm team-commerce còn quota 8 vCPU. Hai operation cùng đọc mức sử dụng 4 vCPU và mỗi operation yêu cầu thêm 3 vCPU. Nếu cả hai kiểm tra riêng rồi cấp phát, tổng mức sử dụng có thể thành 10 vCPU và vượt quota.
+Một cách đơn giản là bảng **active resource claim** với unique key:
 
-Quota cần được cập nhật bằng thao tác atomic hoặc reservation:
+~~~sql
+CREATE TABLE resource_claims (
+    resource_key    TEXT PRIMARY KEY,
+    operation_id    UUID NOT NULL,
+    fencing_token   BIGINT NOT NULL,
+    lease_until     TIMESTAMPTZ NOT NULL,
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
-1. Đọc quota và mức sử dụng hiện tại.
-2. Tính nhu cầu bổ sung.
-3. Tạo reservation có điều kiện trong transaction hoặc compare-and-swap.
-4. Chỉ tiếp tục provisioning khi reservation thành công.
-5. Khi provisioning hoàn tất, chuyển reservation thành usage thực tế.
-6. Nếu provisioning thất bại, giải phóng reservation một cách idempotent.
+-- Trong transaction tạo job, thử đặt claim.
+INSERT INTO resource_claims
+    (resource_key, operation_id, fencing_token, lease_until)
+VALUES
+    (:resource_key, :operation_id, 1, now() + interval '90 seconds')
+ON CONFLICT (resource_key) DO NOTHING
+RETURNING resource_key;
+~~~
 
-Không nên chỉ kiểm tra quota trước khi enqueue operation rồi tin rằng năng lực vẫn còn khi worker bắt đầu. Trong khoảng chờ, các request khác có thể tiêu thụ phần quota đó. Reservation cần TTL và quy trình reconcile để giải phóng reservation mồ côi khi worker chết.
+Nếu insert không trả về dòng, thao tác phải theo **conflict policy**: xếp hàng, báo `409` hoặc tạo desired generation mới để supersede. Lược đồ này là **minh họa**, chưa xử lý trọn vẹn takeover sau lease hết hạn, fencing token tăng đơn điệu qua nhiều lần sở hữu, cleanup và việc claim có thể bị xóa rồi tạo lại.
 
-## Retry sau conflict
+Trong production, fencing token phải được cấp bởi một **bộ đếm có tính đơn điệu bền vững**, không reset về 1 mỗi lần xóa/reinsert claim. Một phương án là bảng resource state với `next_fence` tăng trong transaction; không xóa lịch sử phiên bản cần thiết để phát hiện stale writer.
 
-Conflict thường là tín hiệu cần đọc lại trạng thái, không phải lỗi tạm thời để retry cùng payload vô hạn. Quy trình xử lý:
+### Bảo toàn bất biến với quota chung
 
-- Đọc lại resource và version mới nhất.
-- Xác định operation khác đã thay đổi trường nào.
-- Kiểm tra yêu cầu ban đầu còn hợp lệ với trạng thái mới không.
-- Nếu thay đổi độc lập và có thể merge an toàn, tạo plan mới.
-- Nếu ý định xung đột, kết thúc operation với conflict để người dùng quyết định.
-- Nếu resource đã bị xóa hoặc chuyển owner, không tự tạo lại hoặc ghi vào resource khác.
+Nếu hai job cùng cấp CPU cho các service khác nhau nhưng tiêu thụ cùng quota team, chúng không xung đột trên `serviceId` mà vẫn có thể vượt hạn mức tổng. Cần reservation bằng transaction trên **tenant quota aggregate**:
 
-Retry có exponential backoff và jitter phù hợp với lỗi tạm thời của dịch vụ phụ thuộc, nhưng không giải quyết một conflict logic. Khi operation được retry, phải dùng idempotency và kiểm tra side effect trước đó để tránh tạo tài nguyên trùng.
+~~~sql
+-- Pseudocode SQL: đặt trong transaction và xử lý số dòng RETURNING.
+UPDATE tenant_quotas
+SET reserved_cpu = reserved_cpu + :requested_cpu,
+    version = version + 1
+WHERE tenant_id = :tenant_id
+  AND reserved_cpu + :requested_cpu <= cpu_limit
+RETURNING version;
+~~~
 
-Một operation có thể có trạng thái:
+Không có dòng nghĩa là quota đã hết hoặc đang bị tranh chấp; không tự “retry đến khi được” mà bỏ qua giới hạn. Reservation phải có owner, thời hạn, cleanup/compensation để không chiếm quota vĩnh viễn khi job thất bại.
 
-| Trạng thái | Ý nghĩa |
+## 16. Chuyển giao quyền sở hữu job một cách bền vững
+
+Một mô hình job có thể lưu:
+
+~~~json
+{
+  "operationId": "op-B",
+  "resourceKey": "tenant-a/cluster-dev/team-orders-dev/orders-api",
+  "desiredGeneration": 22,
+  "status": "RUNNING",
+  "currentAttempt": "attempt-2",
+  "leaseOwner": "worker-17",
+  "fencingToken": 42,
+  "leaseUntil": "2026-12-01T09:04:30Z",
+  "requesterSubject": "developer-subject-from-identity",
+  "policyDecisionRef": "policy-dec-108",
+  "requestedImage": "registry.example.internal/orders@sha256:<digest-v3>"
+}
+~~~
+
+Job store phải lưu state transition cùng outbox event để scheduler/worker khôi phục khi tiến trình chết. Khi worker hoàn thành:
+
+~~~sql
+UPDATE platform_jobs
+SET status = 'SUCCEEDED',
+    result_ref = :verified_ref,
+    updated_at = now()
+WHERE id = :operation_id
+  AND resource_key = :resource_key
+  AND status = 'RUNNING'
+  AND fencing_token = :fencing_token
+  AND desired_generation = :expected_generation
+  AND lease_owner = :worker_id;
+~~~
+
+Trong giao dịch thật cần kiểm tra **row count** và đồng bộ status trên desired state nếu được cập nhật, đặc biệt là kiểm tra `expected_generation` so với **generation hiện hành của tài nguyên** trong cùng ranh giới transaction hoặc một CAS. Nếu chỉ so với `desired_generation` lưu trong job, job cũ có thể vẫn ghi success dù resource mới đã được chấp nhận.
+
+### Outbox và giao message lặp
+
+Sau khi job chuyển `WAITING_RESOURCE → READY`, ghi outbox `JobReady` cùng transaction. Outbox relay có thể publish lặp, broker có thể giao lại; worker phải claim có điều kiện theo resource claim + job version. Message trùng không được tạo một quyền xử lý mới nếu operation đã ở trạng thái khác.
+
+## 17. Không giữ lock lâu để chờ approval hoặc readiness
+
+Một job production deploy có thể đợi phê duyệt 2 ngày. Giữ resource lock trong toàn bộ thời gian chờ làm mọi job khác trên service bị kẹt dù chưa có side effect.
+
+Thay vào đó, tách:
+
+1. **Intent reservation / approval:** job ở `WAITING_APPROVAL`; xác định xung đột ở cấp nghiệp vụ nhưng không cần giữ worker hay transaction lock.
+2. **Execution admission:** sau approval, kiểm tra lại quyền, quota, desired generation và conflict policy; chỉ lúc đó cấp claim thực thi.
+3. **Submit desired state:** commit cấu hình đã duyệt bằng CAS/PR/CRD; thiết lập owner rõ.
+4. **Reconciliation/readiness:** chờ bằng durable timer/event, không giữ transaction database trong suốt thời gian rollout.
+5. **Release/transition:** nhả claim khi đến checkpoint an toàn theo hợp đồng; job có thể vẫn quan sát `Ready` nhưng không còn làm writer cạnh tranh.
+
+Với workflow engine, các bước chờ lâu cần **durable signal/timer**. Với queue + worker, lưu trạng thái `WAITING_EXTERNAL` và đánh thức theo event/resync. Cả hai đều cần kiểm tra lại policy trước side effect mới.
+
+## 18. Hủy, retry và kết quả muộn cần được quản lý như xung đột
+
+### Retry của job cũ
+
+Worker A đã bị mất lease và scheduler giao cho worker B. A sau đó tỉnh lại và trả kết quả thành công. **Không dùng “ai trả về trước/đến sau thắng”.** Khi ghi job state cần so `attemptId`, fencing token và expected version. Nếu A đã tạo tài nguyên, ghi evidence để đối soát, không cho A ghi lại desired state.
+
+### Rollback cũng là một yêu cầu thay đổi
+
+Rollback image `v3 → v2` không nên là “khôi phục lại trạng thái cũ bất chấp version hiện hành”. Nó là **một operation mới** với expected version, người yêu cầu, quyền, phê duyệt và generation mới. Như vậy rollback không vô tình ghi đè một hotfix `v4` đã được deploy trong lúc lệnh rollback đang chờ.
+
+### Cancel không đồng nghĩa resource chưa bị ảnh hưởng
+
+Một job bị cancel sau khi gửi lệnh tạo database có thể vẫn nhận callback cấp database thành công. IDP phải đối soát tài nguyên, lập kế hoạch giữ/dọn phù hợp chính sách và có audit. Nếu cần xóa, thực hiện một thao tác cleanup có idempotency và phân quyền riêng; không xóa tài nguyên đã được người dùng khác tiếp quản.
+
+## 19. Observability: đo xung đột và thời gian chờ
+
+Quản lý concurrency không chỉ để ngăn bug; nó ảnh hưởng trực tiếp tốc độ tự phục vụ và khả năng dự đoán của nền tảng.
+
+| Chỉ số | Ý nghĩa | Cách sử dụng |
+| --- | --- | --- |
+| `resource_conflicts_total{operation,type}` | Bao nhiêu thao tác bị tranh chấp? | Rà soát conflict policy, nhu cầu serialize |
+| `resource_lane_wait_seconds` | Job phải chờ resource key bao lâu? | Phát hiện head-of-line blocking |
+| `optimistic_conflict_total{resource_type}` | Bao nhiêu CAS/ETag không đạt? | Tìm hot resource, cải thiện retry/rebase |
+| `stale_worker_write_rejected_total` | Bao nhiêu ghi từ fence/version cũ bị chặn? | Đánh giá worker timeout/lease |
+| `superseded_operations_total{environment}` | Bao nhiêu job cũ được thay bởi generation mới? | Phân tích trải nghiệm deploy liên tục |
+| `resource_reconcile_drift_seconds` | Tài nguyên lệch desired state bao lâu? | Theo dõi việc stale writes gây drift |
+| `resource_claim_age_seconds` | Claim đang được giữ bao lâu? | Phát hiện orphan/stuck claims |
+| `quota_reservation_expired_total` | Reservation mồ côi được giải phóng | Điều tra workflow thất bại |
+| `time_to_ready_seconds` | Developer nhận kết quả dùng được khi nào? | Cân bằng tính đúng và latency |
+
+Metric labels nên có cardinality thấp (operation type, environment, resource type), không đưa `resourceKey`, `jobId` hoặc subject người dùng trực tiếp vào metric labels. Các định danh này phù hợp với log/trace có kiểm soát truy cập.
+
+Audit nên giữ `operationId`, `resourceKey`, `requester`, `expectedVersion`, `desiredGeneration`, `attemptId`, `fencingToken`, quyết định conflict policy, thời điểm claim/release và resource reference. Tránh ghi token, kubeconfig hoặc secret. Portal nên giải thích **job đang đợi tài nguyên, bị từ chối xung đột hay đã bị thay thế**, thay vì chỉ hiện “Deploy failed”.
+
+## 20. Kiểm thử lỗi thời và tranh chấp trước khi phát hành
+
+| Kịch bản | Kết quả phải đạt |
 | --- | --- |
-| WAITING_FOR_LOCK | Đang chờ quyền thay đổi resource |
-| CONFLICT_DETECTED | Version hoặc precondition không còn hợp lệ |
-| REPLANNING | Đọc lại state và tính toán kế hoạch mới |
-| RETRYING | Thử lại một bước có thể retry an toàn |
-| NEEDS_USER_ACTION | Không thể tự hợp nhất ý định |
-| SUCCEEDED | Thay đổi đã hoàn tất và được xác minh |
-| FAILED | Thất bại không thể tiếp tục tự động |
+| Hai request cùng đọc version 7 rồi cùng cập nhật | Tối đa một CAS thành công; bên còn lại nhận conflict |
+| Hai request đồng thời tạo claim cùng resource key | Unique constraint/transaction ngăn hai chủ sở hữu hợp lệ |
+| Hai service khác resource key cùng deploy | Có thể chạy song song trong quota |
+| Job A chậm, job B ghi desired generation mới | A không ghi đè B; kết quả đúng generation |
+| Worker A hết lease, B takeover | A không commit job state với fence cũ |
+| A đã gửi side effect rồi mất lease | B kiểm tra kết quả và idempotency trước khi thử lại |
+| Outbox publish `JobReady` hai lần | Claim/inbox ngăn việc xử lý trùng |
+| Queue giao lại message sau commit | Operation không bị chuyển lùi trạng thái |
+| API trả 409 khi resource busy | Người dùng nhận mã lỗi, tham chiếu job có quyền xem và hướng xử lý |
+| API trả 412 khi If-Match cũ | Không cập nhật resource, người dùng có thể lấy version mới |
+| Cancel khi lệnh deploy đã gửi | Trạng thái phản ánh side effect thực tế và cleanup hợp lệ |
+| Rollback cũ hoàn thành sau deploy hotfix | Không ghi đè hotfix mới nếu expected version đã đổi |
+| Workflow đang chờ approval lâu | Không giữ DB transaction/worker lease, vẫn xử lý conflict đúng khi được duyệt |
+| Hai job cấp CPU vào cùng quota team | Reservation transaction ngăn vượt hạn mức |
+| GitOps và workflow cùng sửa Deployment | Quy định một owner, tránh vòng lặp ghi đè |
+| Webhook callback từ generation cũ | Không cập nhật projection của generation mới |
+| Tenant A đoán được resource key tenant B | Không chiếm khóa/đọc job/ghi tài nguyên vượt quyền |
+| Resource claim hết hạn nhưng worker cũ còn sống | Hệ thống đích hoặc reconciliation chặn/sửa stale side effect |
+| Có job kẹt và claim không giải phóng | Recovery có timeout, fencing và runbook, không giải phóng bừa |
+| Provider cloud không hỗ trợ CAS | Dùng stable resource key, ID/idempotency và serialization/reconciliation, ghi rõ giới hạn đảm bảo |
 
-Tên trạng thái thực tế có thể khác; quan trọng là UI và API phân biệt chờ khóa với conflict cần quyết định.
+### Bài tập: chọn cơ chế cho từng loại công việc
 
-## Bảo mật và quyền điều khiển
+**Tình huống A — Hai image cạnh tranh.** Developer A deploy image A, một phút sau developer B deploy image B. B được chấp nhận là desired state mới. A hoàn thành muộn. Bạn thiết kế gì?  
+**Gợi ý:** cấp desired generation tăng đơn điệu khi chấp nhận B, không cho A ghi lại desired config; controller áp generation B, phản hồi A là `SUPERSEDED` (hoặc trạng thái lịch sử phù hợp), xác minh image quan sát được.
 
-Lock không thay thế authorization. Một worker có lock vẫn phải có quyền thực hiện thay đổi đó. Trước khi apply, hệ thống cần xác minh identity, owner, environment, policy và scope. Lock chỉ điều phối cạnh tranh giữa các operation hợp lệ.
+**Tình huống B — Hai job cùng tăng quota.** Mỗi job muốn dành 4 CPU cho một service khác, quota tenant còn 6 CPU. Nếu cả hai đọc “còn 6” rồi ghi độc lập, chuyện gì xảy ra?  
+**Gợi ý:** race dẫn đến vượt quota. Phải reserve nguyên tử trong DB hoặc quota service qua CAS/transaction, chỉ một trong hai yêu cầu được cấp 4 CPU.
 
-Các nguyên tắc bảo vệ:
+**Tình huống C — Distributed lock hết hạn.** A giữ lock 60 giây, nhưng lời gọi API chậm 90 giây. B đã takeover. A có thể gây lỗi dù không còn lock không?  
+**Gợi ý:** Có. A vẫn có thể gửi side effect hoặc nhận phản hồi muộn. Fencing trong DB ngăn ghi state cũ, còn API đích phải có precondition/idempotency hoặc có reconciler theo desired state mới nhất.
 
-- Mọi thao tác acquire, renew, release và write phải gắn với danh tính máy hoặc operation đã xác thực.
-- Không cho client tự khai báo ownerOperationId hoặc fencing token có quyền tùy ý.
-- Kiểm tra owner khi release lock để tránh worker cũ giải phóng lease mới.
-- Giới hạn ai có thể xem operation đang giữ lock và thông tin resource.
-- Ghi audit event cho lock acquisition, timeout, conflict, rejected stale write và thay đổi cuối.
-- Không đưa secret hoặc credential vào lock record, event payload hay log.
-- Dùng quyền tối thiểu cho lock store và provider adapter.
+**Tình huống D — GitOps và portal cùng sửa manifest.** Portal patch trực tiếp Deployment khi GitOps controller liên tục sync từ Git. Người dùng thấy image đổi qua lại. Cách sửa?  
+**Gợi ý:** thống nhất ownership. Portal/workflow cập nhật desired state/PR, GitOps controller áp manifest; đợi revision mới hội tụ thay vì hai writer đồng thời chỉnh cùng trường.
 
-Audit event nên có resource key, operation ID, actor/workload identity, thời điểm, token/version, hành động và kết quả. Với resource nhạy cảm, chỉ ghi định danh cần thiết và tham chiếu đến bản ghi chi tiết được bảo vệ.
+**Tình huống E — Rollback sau hotfix.** Một rollback được tạo khi image đang ở v3, nhưng khi được duyệt thì hotfix v4 đã triển khai. Có thể áp rollback về v2 ngay không?  
+**Gợi ý:** Không tự động. Approval/expected desired version cần được kiểm tra lại; báo conflict, yêu cầu xác nhận ý định mới, ghi thành operation/generation mới hợp lệ.
 
-## Quan sát và đo lường xung đột
+## 21. Checklist thiết kế trong Internal Developer Platform
 
-Nếu không có telemetry, operation chờ lock có thể trông giống worker bị treo. Đội nền tảng nên theo dõi:
+1. **Định nghĩa resource identity:** khóa được tra từ catalog/nguồn tin cậy, đúng phạm vi tenant, service, môi trường và cloud account.
+2. **Định nghĩa conflict policy:** serialize, reject, latest desired state hoặc merge; thể hiện rõ trên self-service API.
+3. **Bảo vệ admission:** authn, authz, quota, approval, idempotency và expected version.
+4. **Cập nhật bền vững bằng transaction/CAS:** không dựa vào `SELECT rồi INSERT` tách rời khi cạnh tranh.
+5. **Chặn worker cũ:** lease + fencing + attempt/version checks, không chỉ khóa có TTL.
+6. **Bảo vệ side effect:** idempotency key, external version/precondition hoặc single-writer reconciliation.
+7. **Giữ một owner của desired state:** tránh workflow, GitOps, HPA và controller giằng co cùng trường.
+8. **Không giữ lock trong lúc chờ lâu:** tách reservation, approval, execution, readiness; có checkpoint và recovery.
+9. **Cấp generation cho mỗi ý định mới:** không để callback/job cũ khẳng định generation mới đã Ready.
+10. **Xử lý rollback/cancel như operation có kiểm soát:** không thay đổi tài nguyên theo snapshot cũ một cách ngầm định.
+11. **Bảo vệ quota và invariant chung:** dùng reservation transaction thay vì chỉ khóa từng service.
+12. **Quan sát xung đột:** đo conflict, queue wait, stale writes, drift và time-to-ready; cung cấp thông điệp hành động cho developer.
+13. **Kiểm thử race thực tế:** đồng thời nhận request, mất lease, message lặp, callback đến muộn, GitOps drift, retry và provider timeout.
 
-| Chỉ số | Ý nghĩa |
-| --- | --- |
-| Lock acquisition latency | Thời gian từ yêu cầu lock đến khi lấy được |
-| Lock wait time | Thời gian operation ở WAITING_FOR_LOCK |
-| Lock hold duration | Thời gian giữ lock thực tế |
-| Lock timeout rate | Tỷ lệ acquire hoặc renew thất bại do timeout |
-| Lease expiry count | Số lease hết hạn khi operation chưa hoàn tất |
-| Stale write rejection | Số lệnh ghi bị từ chối vì fencing token/version cũ |
-| Optimistic conflict rate | Tỷ lệ conditional update thất bại do version thay đổi |
-| Retry-after-conflict count | Số operation phải đọc lại và lập plan lại |
-| Queue age per resource key | Tuổi operation chờ lâu nhất theo resource |
-| Deadlock/lock contention incidents | Số lần phát hiện deadlock hoặc tranh chấp nghiêm trọng |
-| Orphan lock/reservation count | Số lock hoặc quota reservation cần reconcile |
+## Ghi nhớ
 
-Metric cần phân đoạn theo resource type, environment, operation type và team. Không nên chỉ tối ưu tỷ lệ conflict thấp: nếu từ chối mọi thay đổi song song, tỷ lệ conflict có thể giảm nhưng thời gian chờ tăng. Mục tiêu là giữ tính đúng đắn với mức song song phù hợp.
+**Hai job chạy cùng lúc không nhất thiết sai; sai là khi chúng cùng sửa một tài nguyên mà thiếu quy tắc về ý định, phiên bản và quyền ghi.** IDP cần xác định resource key và conflict policy, bảo vệ state bằng transaction/CAS, quản lý worker bằng lease/fencing, giữ idempotency và đối soát side effect ở hệ thống đích. Với tài nguyên sống lâu, một desired state có version và controller chịu trách nhiệm hội tụ thường giúp tránh nhiều xung đột giữa các job bất đồng bộ.
 
-Log và trace nên liên kết request ID, operation ID, resource key, lock lease ID, fencing token, resource version và provider request ID. Không ghi toàn bộ cấu hình nhạy cảm vào span hoặc log. Dashboard có thể hiển thị operation đang chờ, owner lock, thời gian giữ và lịch sử conflict theo quyền truy cập.
-
-## Các lỗi thiết kế thường gặp
-
-- **Khóa trong bộ nhớ của worker:** chỉ ngăn xung đột trong một process, không ngăn worker khác hoặc instance khác.
-- **Lease hết hạn nhưng worker cũ vẫn ghi:** thiếu fencing token hoặc kiểm tra quyền ở nơi thực sự ghi resource.
-- **Release không kiểm tra owner:** worker cũ có thể xóa lock do worker mới đang giữ.
-- **Giữ lock trong lúc chờ phê duyệt:** khóa tài nguyên quá lâu và làm backlog tăng.
-- **Dùng một lock toàn hệ thống:** giảm concurrency không cần thiết và tạo điểm nghẽn.
-- **Resource key không nhất quán:** các operation xung đột dùng khóa khác nhau nên vẫn chạy song song.
-- **Retry conflict như lỗi mạng:** gửi lại cùng payload mà không đọc state mới.
-- **Idempotency bị xem là lock:** request lặp được xử lý an toàn nhưng hai request khác nhau vẫn có thể ghi đè.
-- **Không có version check khi ghi:** một kết quả đọc cũ có thể ghi đè trạng thái mới.
-- **Nhiều controller cùng sở hữu một field:** desired state liên tục bị ghi qua lại.
-- **Kiểm tra quota không atomic:** nhiều request cùng tiêu thụ một phần quota còn lại.
-- **Không xử lý lock mồ côi:** worker chết để lại resource key bị khóa hoặc reservation không được giải phóng.
-
-## Quy trình lựa chọn cơ chế
-
-Khi thiết kế một loại operation mới, hãy đi qua các bước:
-
-1. **Xác định resource và conflict domain:** operation thay đổi object nào, aggregate nào và shared resource nào?
-2. **Xác định bất biến cần giữ:** điều gì không được xảy ra, ví dụ hai lần migrate database đồng thời hoặc quota vượt giới hạn?
-3. **Kiểm tra hỗ trợ native:** provider, database hoặc API đích có ETag, version, transaction, lock hay conditional update không?
-4. **Đánh giá thời gian và tần suất:** thao tác ngắn, ít conflict có thể dùng optimistic concurrency; thao tác dài hoặc phá hủy có thể cần lease/serialization.
-5. **Chọn writer có thẩm quyền:** xác định controller, workflow hoặc service duy nhất được phép quản lý desired state của resource/field.
-6. **Thiết kế retry và conflict UX:** operation tự replan được trong trường hợp nào, trường hợp nào cần developer xác nhận?
-7. **Kiểm tra failure mode:** worker pause, lease expire, network partition, provider timeout, duplicate message, process restart và thao tác thủ công.
-8. **Đo và điều chỉnh:** theo dõi contention, wait time, stale writes, retries và tỷ lệ thành công.
-
-Một bài kiểm tra quan trọng là mô phỏng hai operation cùng đọc một version rồi ghi theo thứ tự ngược nhau. Hệ thống phải bảo đảm một trong các kết quả: một operation bị từ chối do version conflict; hai thay đổi được tuần tự hóa; hoặc thay đổi được merge theo quy tắc rõ ràng. Không được để kết quả cuối phụ thuộc ngẫu nhiên vào worker nào hoàn tất sau cùng.
-
-## Checklist triển khai
-
-Trước khi đưa workflow thay đổi resource vào production, hãy xác nhận:
-
-1. Resource key ổn định và được dùng thống nhất bởi mọi operation có thể xung đột.
-2. Conflict domain bao phủ đúng các resource và phụ thuộc cần bảo vệ.
-3. Có một writer có thẩm quyền cho mỗi resource hoặc field trong desired state.
-4. Conditional write/version check được thực hiện ở nơi lưu trạng thái hoặc nơi áp dụng thay đổi.
-5. Nếu dùng lock, acquire và release có tính atomic, có owner và TTL.
-6. Nếu dùng lease phân tán, worker cũ không thể ghi sau khi mất quyền; fencing token được kiểm tra ở write boundary.
-7. Operation không giữ lock trong khi chờ phê duyệt hoặc tương tác người dùng kéo dài.
-8. Multi-resource lock có thứ tự nhất quán và timeout để giảm deadlock.
-9. Conflict được phân biệt với lỗi tạm thời; retry đọc lại state và replan.
-10. Idempotency bảo vệ request gửi lặp, còn concurrency control bảo vệ các request khác nhau.
-11. Quota và reservation được cập nhật atomic và có TTL/reconciliation.
-12. Có telemetry cho lock wait/hold, conflict, stale write, lease expiry và operation bị kẹt.
-13. Có kiểm thử worker pause, lease expiry, duplicate delivery, out-of-order completion và external mutation.
-14. Audit ghi lại ai hoặc operation nào đã thay đổi resource, version nào và kết quả ra sao.
-
-## Kết luận
-
-Ngăn hai công việc cùng thay đổi một tài nguyên theo cách xung đột đòi hỏi nền tảng xác định đúng resource identity, conflict domain và writer có thẩm quyền. Lock/lease hữu ích khi cần loại trừ trong lúc thực thi; fencing token ngăn worker cũ tiếp tục ghi sau khi mất lease; optimistic concurrency dùng version hoặc ETag để phát hiện dữ liệu đã đổi; queue theo resource key tuần tự hóa operation cùng đối tượng. Idempotency xử lý request gửi lặp và bổ trợ cho các cơ chế này.
-
-Thiết kế an toàn không chỉ dừng ở việc lấy lock. Nền tảng phải đọc lại trạng thái sau khi có quyền thay đổi, kiểm tra version và policy, xử lý retry/conflict có chủ đích, quản lý nhiều resource theo thứ tự nhất quán và quan sát được thời gian tranh chấp. Khi quyền ghi và trạng thái được điều phối tại ranh giới có thẩm quyền, IDP có thể chạy nhiều operation song song trên các resource độc lập mà vẫn bảo vệ tính nhất quán của từng tài nguyên.
+Khi portal giải thích được vì sao job bị xếp hàng, bị từ chối, bị thay thế hoặc đã hội tụ đến đúng generation, nền tảng đáp ứng mục tiêu tự phục vụ **an toàn, có thể dự đoán và dễ vận hành** cho lập trình viên.

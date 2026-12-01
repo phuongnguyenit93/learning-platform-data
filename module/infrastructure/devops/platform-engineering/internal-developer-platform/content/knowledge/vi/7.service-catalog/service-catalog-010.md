@@ -1,616 +1,787 @@
 # Quản lý vòng đời đăng ký, đổi chủ sở hữu, lưu trữ và xóa mục catalog
 
-Service catalog là nơi Internal Developer Platform (IDP) ghi nhận các hệ thống, dịch vụ, thành phần và tài nguyên mà tổ chức đang xây dựng hoặc vận hành. Catalog giúp lập trình viên tìm đúng dịch vụ, hiểu dịch vụ cung cấp năng lực gì, biết ai chịu trách nhiệm và truy cập repository, API, tài liệu, dashboard hoặc runbook liên quan. Giá trị của catalog phụ thuộc vào độ chính xác của thông tin theo thời gian. Một bản ghi được tạo đúng lúc nhưng không được cập nhật khi dịch vụ đổi nhóm, ngừng hoạt động hoặc bị xóa sẽ dần trở thành nguồn thông tin sai.
+## Mục tiêu học tập
 
-Vì vậy, quản lý catalog không dừng ở việc đăng ký một dịch vụ. Mỗi mục cần có vòng đời rõ ràng từ lúc đề xuất, xác minh, công bố, cập nhật, bàn giao chủ sở hữu, lưu trữ cho đến khi xóa theo chính sách. Những thao tác này cần gắn với quyền hạn, trách nhiệm, quan hệ phụ thuộc và dấu vết kiểm toán. Khi vòng đời được tự động hóa và công khai, lập trình viên có thể tự quản lý thông tin dịch vụ, còn đội nền tảng duy trì được độ tin cậy của danh mục.
+Sau bài học, bạn có thể:
 
-## 1. Vì sao mục catalog cần vòng đời?
+1. Phân biệt **vòng đời của một mục software catalog**, **vòng đời của service phần mềm** và **vòng đời của một deployment hoặc tài nguyên hạ tầng**.
+2. Thiết kế luồng **đăng ký và xác minh** service mới hoặc service đã tồn tại, có kiểm tra identity, owner, tài liệu và các tham chiếu quan trọng.
+3. Xây quy trình **chuyển quyền sở hữu** có sự chấp thuận của nhóm nhận, bàn giao quyền thực thi, tài liệu, on-call và lịch sử audit.
+4. Phân biệt **deprecate**, **archive**, **unregister**, **delete** và **deprovision**; xác định điều kiện, tác động và đường khôi phục của mỗi hành động.
+5. Đưa guardrail, xử lý lỗi, idempotency, quyền truy cập, quản trị lưu giữ và quan sát workflow vào Internal Developer Platform (IDP).
+6. Đo trải nghiệm developer và sự an toàn của vòng đời catalog bằng chỉ số có định nghĩa rõ ràng.
 
-Một dịch vụ có thể được tạo từ template, được nhập từ repository hiện hữu, được phát hiện từ cluster hoặc được đăng ký thủ công. Sau khi đi vào hoạt động, dịch vụ có thể đổi tên, chuyển nhóm sở hữu, thay đổi hệ thống liên quan, được hợp nhất với dịch vụ khác hoặc ngừng phục vụ. Catalog cần phản ánh các thay đổi này mà vẫn giữ được lịch sử và các liên kết cần thiết.
+## 1. Vòng đời mục catalog là vấn đề quản trị, không chỉ là nút xóa
 
-Nếu không quản lý vòng đời, tổ chức thường gặp:
+Giả sử công ty dùng **checkout-api** để tạo đơn hàng. Một developer có thể tạo bản ghi trong software catalog bằng cách commit một file mô tả service. Sáu tháng sau, đội Checkout chuyển sang nhóm Order Experience. Một năm sau, API cũ bị thay thế, nhưng một vài ứng dụng vẫn gọi nó. Cuối cùng, service được tắt và phần mô tả cũ được lưu lại để điều tra sự cố hoặc tra cứu lịch sử thay đổi.
 
-- **Bản ghi mồ côi:** dịch vụ vẫn xuất hiện dù repository đã bị xóa hoặc nhóm sở hữu không còn tồn tại.
-- **Sai chủ sở hữu:** ticket, cảnh báo và yêu cầu phê duyệt được gửi đến nhóm không còn chịu trách nhiệm.
-- **Thông tin lỗi thời:** tài liệu, endpoint, dashboard hoặc môi trường không còn đúng với hệ thống thực tế.
-- **Xóa nhầm đối tượng đang dùng:** mục catalog bị xóa trong khi dịch vụ khác vẫn phụ thuộc vào nó.
-- **Mất lịch sử:** không thể biết dịch vụ đã từng thuộc nhóm nào, dùng tài nguyên gì hoặc vì sao bị ngừng.
-- **Rủi ro bảo mật:** tài khoản, quyền truy cập hoặc metadata nhạy cảm còn tồn tại sau khi dịch vụ kết thúc.
-- **Khó đo lường:** số lượng dịch vụ đang hoạt động bị phóng đại bởi bản ghi thử nghiệm, trùng lặp hoặc đã ngừng sử dụng.
+Nếu catalog chỉ có hai thao tác **“Add”** và **“Delete”**, tổ chức rất dễ gặp các vấn đề:
 
-Vòng đời tốt tạo ra nguồn dữ liệu đáng tin cậy cho self-service API, phân quyền, policy, quản lý tài nguyên, xử lý sự cố và đo trải nghiệm nhà phát triển.
+- Tạo một service mới nhưng thiếu owner hoặc trùng identity với bản ghi đã có.
+- Đổi chủ sở hữu trong catalog mà không chuyển quyền repository, pipeline, secret, tài nguyên và trực ca.
+- Xóa một Component vì repo đã chuyển tên dù workload production vẫn chạy.
+- Xóa API entity trước khi consumer có kế hoạch chuyển sang phiên bản mới.
+- Coi việc xóa metadata catalog là hành động thu hồi tài nguyên cloud, hoặc ngược lại, quên cleanup tài nguyên sau khi retire service.
+- Xóa bản ghi lịch sử cần thiết cho audit, điều tra sự cố hoặc chính sách lưu giữ.
 
-## 2. Mục catalog đại diện cho điều gì?
+Để tránh các hậu quả đó, cần thiết kế vòng đời catalog như **một sản phẩm nội bộ có hợp đồng, trạng thái, quyền và quy trình**.
 
-Trước khi xác định vòng đời, cần xác định rõ loại đối tượng mà catalog quản lý:
+Đây là chủ đề thuộc chương **Danh mục dịch vụ** của mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Mô-đun hướng tới một **Internal Developer Platform** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua **golden path**, kết nối **service catalog, template, self-service API, guardrail, vận hành nền tảng và đo trải nghiệm developer**. Quản lý vòng đời nhất quán giúp các hành trình này không chỉ tạo ra service nhanh mà còn duy trì và kết thúc service an toàn.
 
-- **System:** nhóm dịch vụ và thành phần phối hợp để cung cấp một năng lực đầu cuối.
-- **Service:** năng lực được cung cấp cho người dùng hoặc hệ thống khác thông qua một hợp đồng.
-- **Component:** bộ phận của dịch vụ, chẳng hạn API, worker, website hoặc tác vụ định kỳ.
-- **Resource:** tài nguyên được cấp phát và quản lý như database, queue, namespace hoặc bucket.
-- **API hoặc interface:** giao diện mà một dịch vụ công bố hoặc tiêu thụ.
-- **Template:** mẫu chuẩn dùng để tạo dịch vụ hoặc tài nguyên.
+## 2. Phân biệt ba vòng đời thường bị đánh đồng
 
-Không phải mọi file mã nguồn, container hay tài nguyên vật lý đều cần trở thành mục catalog độc lập. Chỉ nên tạo bản ghi riêng khi đối tượng có ý nghĩa quản trị, quyền sở hữu, vòng đời hoặc nhu cầu khám phá riêng. Một database dùng chung có thể cần mục resource riêng vì có quota, policy, backup và nhóm vận hành riêng; một thư viện nhỏ có thể chỉ cần được mô tả như thành phần của service.
+| Lớp | Đối tượng | Trạng thái ví dụ | Ý nghĩa |
+|---|---|---|---|
+| **Vòng đời component** | Phần mềm logic do một nhóm sở hữu | experimental, production, deprecated | Giai đoạn phát triển và hỗ trợ của service |
+| **Vòng đời đăng ký catalog** | Entity record và quan hệ trong hệ thống tra cứu | pending, verified, archived, removal-requested | Metadata có được công bố, kiểm chứng, tìm kiếm và lưu giữ thế nào |
+| **Vòng đời hạ tầng/triển khai** | Deployment, cloud resource, database, queue, artifact | provisioned, deployed, stopped, retired | Những đối tượng runtime thực sự tồn tại và được vận hành ra sao |
 
-Mục catalog nên có định danh ổn định. Tên hiển thị, slug, repository hoặc nhóm sở hữu có thể thay đổi; ID nội bộ nên giữ nguyên trong suốt vòng đời của cùng một đối tượng logic. Khi một dịch vụ mới thực sự được tạo thay cho dịch vụ cũ, nên cấp ID mới và ghi quan hệ thay thế để giữ lịch sử.
+Một service **production** có thể có deployment production tạm thời lỗi nhưng vẫn cần tồn tại trong catalog. Ngược lại, Component `experimental` có thể đã được khai báo trong catalog dù chưa có workload nào được triển khai.
 
-### 2.1. Metadata cốt lõi
+**Hành động xóa entity khỏi catalog không mặc nhiên xóa repository, workload, database, secret hoặc cloud account.** Đây là hai loại thay đổi khác nhau, có thể liên quan nhưng phải được điều phối riêng và có kiểm soát.
 
-| Nhóm metadata | Ví dụ | Mục đích |
-|---|---|---|
-| Định danh | ID, tên kỹ thuật, tên hiển thị | Tham chiếu và tìm kiếm ổn định |
-| Mô tả | Mục đích, năng lực, domain nghiệp vụ | Giúp người dùng hiểu dịch vụ |
-| Quyền sở hữu | Nhóm owner, technical contact, support channel | Xác định trách nhiệm |
-| Vị trí mã nguồn | Repository, đường dẫn manifest | Kết nối catalog với code |
-| Giao diện | API, event, endpoint, tài liệu | Hướng dẫn cách sử dụng |
-| Quan hệ | System, component, dependency, resource | Hiểu cấu trúc và tác động |
-| Vận hành | Dashboard, alert, runbook, SLO | Hỗ trợ vận hành |
-| Phân loại | Criticality, data classification, lifecycle | Áp dụng policy phù hợp |
-| Trạng thái | Draft, Active, Deprecated, Archived | Thể hiện vòng đời |
-| Lịch sử | Người tạo, thời điểm cập nhật, thay đổi owner | Kiểm toán và truy vết |
+### 2.1. “Lifecycle” trong Backstage không phải trạng thái workflow đăng ký
 
-Không nên yêu cầu mọi trường ở mọi giai đoạn. Khi đăng ký bản nháp, IDP có thể chỉ cần tên, repository và nhóm đề xuất. Trước khi công bố dịch vụ production, catalog có thể yêu cầu owner đã xác minh, mô tả, tài liệu vận hành, phân loại dữ liệu và liên kết giám sát.
+Trong mô hình Component của Backstage, `spec.lifecycle` thường biểu diễn giai đoạn như `experimental`, `production`, `deprecated` theo quy ước tổ chức. Giá trị này không phải state machine có sẵn để quản lý `AWAITING_APPROVAL`, `ARCHIVED`, `PENDING_DELETION` hay `DELETED`.
 
-## 3. Các trạng thái trong vòng đời catalog
+Các trạng thái quản trị trong bài dưới đây là **đề xuất thiết kế workflow IDP**, cần được triển khai bằng công cụ/orchestrator hoặc mô hình dữ liệu mở rộng riêng. Không nên thêm các giá trị tùy tiện vào `spec.lifecycle` rồi giả định catalog tự động tạo approval, redirect, retention hay deprovision.
 
-Vòng đời cần phản ánh trạng thái thực tế và những hành động được phép ở từng giai đoạn. Tên trạng thái có thể khác nhau giữa các tổ chức, nhưng ý nghĩa và điều kiện chuyển trạng thái cần được công bố rõ.
-
-| Trạng thái | Ý nghĩa | Hành động thường được phép |
-|---|---|---|
-| Proposed | Có đề xuất đăng ký nhưng chưa xác minh | Bổ sung metadata, xác nhận owner |
-| Draft | Bản ghi đang được chuẩn bị | Chỉnh sửa, kiểm tra liên kết, gửi review |
-| Active | Dịch vụ đang được quản lý và công bố | Cập nhật metadata, đổi owner, tạo quan hệ |
-| Deprecated | Không khuyến nghị dùng mới, đang trong thời gian chuyển đổi | Thông báo, lập kế hoạch migration, cập nhật consumer |
-| Retiring | Đang kết thúc hoạt động theo kế hoạch | Chặn đăng ký mới, chuyển traffic và phụ thuộc |
-| Archived | Không còn hoạt động hoặc không còn được catalog vận hành, nhưng hồ sơ được giữ | Tra cứu lịch sử, khôi phục theo quyền |
-| Deleted | Bản ghi đã bị xóa hoặc ẩn theo chính sách lưu giữ | Không còn thao tác thông thường; chỉ truy vết qua audit nếu được phép |
-
-Không nhất thiết mọi mục phải đi qua tất cả trạng thái. Một bản ghi draft tạo nhầm có thể bị hủy trước khi công bố; một dịch vụ đã ngừng và không có consumer có thể chuyển sang archived mà không cần giai đoạn deprecation dài. Tuy nhiên, những bước bỏ qua cần có điều kiện và dấu vết.
+### 2.2. Mô hình trạng thái tham khảo
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Proposed
-    Proposed --> Draft: Xác nhận yêu cầu
-    Draft --> Active: Review đạt
-    Draft --> Archived: Hủy bản nháp
-    Active --> Deprecated: Công bố ngừng khuyến nghị
-    Deprecated --> Retiring: Bắt đầu kết thúc dịch vụ
-    Active --> Retiring: Ngừng khẩn cấp
-    Retiring --> Archived: Hoàn tất ngừng hoạt động
-    Archived --> Active: Khôi phục có kiểm soát
-    Archived --> Deleted: Đủ điều kiện xóa
-    Deleted --> [*]
+    [*] --> Proposed: Tạo yêu cầu / phát hiện service
+    Proposed --> Validating: Kiểm tra định danh và metadata
+    Validating --> NeedsReview: Thiếu owner hoặc có xung đột
+    NeedsReview --> Validating: Bổ sung và xác minh
+    Validating --> Registered: Đạt điều kiện đăng ký
+    Registered --> Active: Ingest/index và kiểm tra tham chiếu
+    Active --> TransferPending: Đề nghị chuyển owner
+    TransferPending --> Active: Bàn giao thành công hoặc hủy
+    Active --> Deprecating: Công bố kế hoạch ngừng hỗ trợ
+    Deprecating --> Active: Hủy kế hoạch, có phê duyệt
+    Deprecating --> Archived: Xác nhận ngừng phục vụ và lưu trữ
+    Archived --> RestoreReview: Yêu cầu khôi phục
+    RestoreReview --> Active: Xác minh và kích hoạt lại
+    Archived --> RemovalPending: Đề nghị xóa metadata
+    RemovalPending --> Archived: Từ chối hoặc tạm dừng
+    RemovalPending --> Removed: Kiểm tra retention và references
+    Removed --> [*]
 ~~~
 
-State machine cần xác định ai được chuyển trạng thái, điều kiện cần thỏa mãn, sự kiện phát ra và hành động tự động đi kèm. Chuyển từ Active sang Deprecated có thể yêu cầu ngày ngừng hỗ trợ, dịch vụ thay thế và danh sách consumer bị ảnh hưởng. Chuyển từ Archived sang Deleted cần kiểm tra retention, audit và các quan hệ còn tồn tại.
+Sơ đồ là một **mô hình khái niệm**. Tổ chức có thể cho phép đăng ký ở `Active` ngay nếu mọi điều kiện đạt hoặc giữ Component deprecated trong catalog rất lâu. Trạng thái `Removed` là dấu mốc của quy trình quản trị; trong công cụ catalog cụ thể, entity có thể biến mất khi nguồn metadata ngừng cung cấp nó và lần ingest sau hoàn tất.
 
-## 4. Đăng ký một mục catalog
+Hai trạng thái quan trọng phải được tách khỏi sơ đồ:
 
-Đăng ký (registration) là quá trình tạo bản ghi catalog và xác minh rằng đối tượng đủ thông tin để được quản lý. IDP nên hỗ trợ nhiều nguồn đăng ký nhưng đưa dữ liệu về cùng một schema và quy trình kiểm soát.
+- **Workflow execution state:** RUNNING, WAITING_FOR_APPROVAL, FAILED, RETRYABLE, SUCCEEDED. Một yêu cầu chuyển owner có thể thất bại, trong khi Component vẫn Active.
+- **Runtime state:** trạng thái workload/triển khai có timestamp, không tự động được đổi vì entity đang Deprecating hay Archived.
 
-### 4.1. Các cách đăng ký
+## 3. Hợp đồng dữ liệu tối thiểu để quản lý vòng đời
 
-- **Tạo từ template:** khi lập trình viên khởi tạo dịch vụ mới, template tự tạo metadata và liên kết repository.
-- **Đăng ký từ repository hiện hữu:** chủ dịch vụ cung cấp repository và manifest để catalog nhập thông tin.
-- **Đăng ký qua API hoặc CLI:** pipeline hoặc hệ thống tự động tạo/cập nhật bản ghi bằng hợp đồng có version.
-- **Phát hiện từ môi trường chạy:** bộ đồng bộ quan sát workload và gợi ý tạo mục catalog khi chưa tìm thấy đối tượng tương ứng.
-- **Nhập từ hệ thống khác:** đồng bộ từ CMDB, hệ thống quản lý mã nguồn hoặc catalog cũ.
+Một workflow an toàn cần đủ metadata để xác định đúng mục và người có trách nhiệm.
 
-Phát hiện tự động không đồng nghĩa tự động công bố. Một workload có thể là job tạm thời, thử nghiệm hoặc thành phần nội bộ không cần mục catalog riêng. Nền tảng nên tạo đề xuất hoặc bản ghi draft để owner xác nhận trước khi đưa vào danh mục chính thức.
-
-### 4.2. Thông tin tối thiểu khi đăng ký
-
-Một form đăng ký service có thể thu thập:
-
-- Tên kỹ thuật và tên hiển thị.
-- Mô tả năng lực và mục đích sử dụng.
-- Repository hoặc manifest nguồn.
-- Nhóm sở hữu và kênh liên hệ.
-- System hoặc domain mà dịch vụ thuộc về.
-- Loại service/component và môi trường dự kiến.
-- API hoặc giao diện được cung cấp nếu đã có.
-- Phân loại dữ liệu và mức độ quan trọng khi cần áp dụng policy.
-
-Các trường có thể được điền tự động từ repository metadata, file manifest hoặc danh tính người gửi. IDP cần hiển thị nguồn dữ liệu và cho phép owner sửa những trường họ có thẩm quyền quản lý.
-
-### 4.3. Xác minh trước khi công bố
-
-Trước khi chuyển Draft sang Active, quy trình có thể kiểm tra:
-
-1. Định danh không trùng với một mục đang tồn tại.
-2. Repository hoặc nguồn cấu hình có thể truy cập và thuộc tổ chức hợp lệ.
-3. Owner là nhóm tồn tại và có người chịu trách nhiệm.
-4. Metadata bắt buộc đã đầy đủ và đúng định dạng.
-5. Các liên kết tới system, component, API và resource hợp lệ.
-6. Policy về phân loại dữ liệu, môi trường và mức độ quan trọng đã được đáp ứng.
-7. Tài liệu vận hành tối thiểu có sẵn nếu dịch vụ cần được hỗ trợ production.
-
-Không phải mọi điều kiện đều phải là gate cứng. Dịch vụ development có thể chưa có SLO chính thức; dịch vụ production có thể cần runbook và dashboard trước khi công bố. Rule cần phụ thuộc loại dịch vụ, môi trường và criticality.
-
-### 4.4. Ví dụ manifest đăng ký
-
-~~~yaml
-apiVersion: platform.example/v1
-kind: Service
-metadata:
-  id: svc-order
-  name: order-service
-  displayName: Order Service
-  lifecycle: active
-spec:
-  description: Quan ly vong doi don hang
-  system: order-platform
-  owner:
-    teamId: team-commerce
-    contact: team-commerce-channel
-  source:
-    repository: commerce/order-service
-  interfaces:
-    - type: http-api
-      documentation: https://docs.example.internal/order-api
-  operations:
-    runbook: https://docs.example.internal/order-runbook
-    dashboard: https://observe.example.internal/order-service
-~~~
-
-Manifest chỉ minh họa cách biểu diễn. Schema thực tế cần quy định trường bắt buộc, cách xác thực URL, quyền cập nhật, định danh owner và nguồn có thẩm quyền. Không nên đưa secret, token hoặc thông tin xác thực trực tiếp vào catalog.
-
-## 5. Quản lý metadata trong thời gian Active
-
-Sau khi công bố, mục catalog cần được cập nhật khi dịch vụ thay đổi. Metadata có thể đến từ repository, service owner, CI/CD, cloud provider, Kubernetes hoặc hệ thống tổ chức. Nếu nhiều nguồn cùng ghi một trường mà không có quy tắc, dữ liệu sẽ bị ghi đè hoặc mâu thuẫn.
-
-Nên xác định nguồn có thẩm quyền theo từng loại trường:
-
-| Trường | Nguồn có thể quản lý | Ghi chú |
+| Nhóm trường | Ví dụ | Mục đích |
 |---|---|---|
-| Platform ID | IDP | Không thay đổi trong vòng đời đối tượng |
-| Tên và mô tả | Service owner hoặc manifest được chọn | Có thể đồng bộ từ repository |
-| Repository | Hệ thống quản lý mã nguồn hoặc owner | Cần xác minh quyền truy cập |
-| Owner team | Service owner qua quy trình catalog hoặc directory | Cần lưu lịch sử thay đổi |
-| Runtime/deployment status | CI/CD hoặc cluster controller | Là dữ liệu quan sát, không phải trạng thái catalog |
-| Dashboard và runbook | Service owner hoặc hệ thống tài liệu | Kiểm tra liên kết định kỳ |
-| Lifecycle | Catalog workflow | Chỉ chuyển qua hành động được phép |
+| **Canonical entity reference** | `component:default/checkout-api` | Định danh ổn định qua rename hoặc chuyển repository |
+| **Entity kind/type** | Component/service, API/openapi, Resource/database | Áp quy trình đúng đối tượng |
+| **Description/system/domain** | Checkout API, commerce | Hiểu mục đích và tác động |
+| **Lifecycle khai báo** | production, deprecated | Biết chính sách hỗ trợ của phần mềm |
+| **Owner group** | `group:default/checkout-team` | Người chịu trách nhiệm xác minh, thay đổi và tiếp nhận |
+| **Source of truth** | Git descriptor và SCM ID | Địa chỉ sửa metadata thực sự |
+| **External IDs** | SCM repo ID, CMDB CI ID, GitOps app ID | Hòa giải khi tên URL thay đổi |
+| **Relationships** | dependsOn, providesApis, consumesApis | Tìm consumer và phạm vi tác động |
+| **Docs/runbook/release** | Link có phân quyền | Hỗ trợ bàn giao, deprecation và điều tra |
+| **Deployment references** | dev, staging, production theo target | Kiểm tra workload còn hoạt động khi retire |
+| **Provenance/freshness** | source, sourceRevision, observedAt, syncedAt | Đánh giá bằng chứng mới và hợp lệ |
+| **Governance record** | workflowId, approvals, decisions, audit | Truy vết thay đổi vòng đời |
 
-IDP có thể nhận tín hiệu từ hệ thống chạy để phát hiện dịch vụ đã mất workload, nhưng không nên tự động đổi lifecycle sang Archived chỉ vì một deployment tạm thời không tồn tại. Trạng thái vận hành và trạng thái vòng đời catalog là hai khái niệm khác nhau.
+Một bản ghi quản trị có thể cần thêm `replacementRef`, `deprecationNotice`, `sunsetAt`, `archiveReason`, `retentionUntil` và `legalHold`; **đây là ví dụ mở rộng nội bộ**, không phải các field Component mặc định của Backstage.
 
-### 5.1. Kiểm tra chất lượng dữ liệu định kỳ
+### 3.1. Identity không bằng tên repo hoặc tên deployment
 
-Catalog có thể chạy các kiểm tra định kỳ:
+Trước khi đăng ký, chuyển hoặc xóa:
 
-- Owner team còn tồn tại và có kênh liên hệ hoạt động.
-- Repository còn tồn tại và quyền truy cập hợp lệ.
-- Dashboard, runbook và tài liệu không bị hỏng liên kết.
-- Service có quan hệ với system và dependency còn hợp lệ.
-- Các trường bắt buộc theo criticality vẫn được điền.
-- Metadata được cập nhật trong thời hạn đã quy định.
-- Bản ghi không bị trùng hoặc không còn gắn với tài nguyên nào mà không có lý do.
+- Repository `commerce-services` có thể chứa **checkout-api** và **pricing-worker**: một repository không nhất thiết là một Component.
+- Checkout-api có thể chạy ở staging và hai vùng production: nhiều workload vẫn thuộc một Component logic.
+- Một API entity có thể được cung cấp bởi Component và được nhiều consumer sử dụng, cần quy trình retire riêng.
+- Khi đổi tên repository, không nên tạo entity mới nếu component logic không đổi.
 
-Khi kiểm tra thất bại, nên tạo cảnh báo hoặc yêu cầu cập nhật cho owner. Chỉ những trường hợp có rủi ro rõ ràng mới nên tự động thay đổi trạng thái. Việc tự động lưu trữ một service chỉ vì link runbook lỗi có thể làm giảm khả năng khám phá.
+Mọi workflow phải dùng **canonical ref** cộng mapping nguồn đã xác minh, tránh áp nhầm thao tác lên service cùng tên ở namespace khác.
 
-## 6. Đổi chủ sở hữu (ownership transfer)
+## 4. Đăng ký service mới: từ yêu cầu đến entity đáng tin
 
-Owner là nhóm chịu trách nhiệm về mục đích, mã nguồn, hành vi và chất lượng dịch vụ. Operator có thể là nhóm nền tảng vận hành hạ tầng dùng chung; approver là người có quyền chấp thuận thay đổi; consumer là các dịch vụ sử dụng giao diện. Những vai trò này có thể khác nhau và cần được mô hình hóa riêng.
+Đăng ký trong catalog không đồng nghĩa với tạo code, tạo repo hay deploy. Tuy nhiên, một golden path tốt có thể **điều phối** các bước đó và cho developer thấy tiến độ toàn hành trình.
 
-Đổi chủ sở hữu xảy ra khi nhóm được tổ chức lại, dịch vụ được chuyển sang domain khác, một nhóm tiếp nhận hệ thống cũ hoặc trách nhiệm vận hành được chuyển giao. Đây là thay đổi quan trọng vì nó ảnh hưởng đến cảnh báo, quyền truy cập, phê duyệt, chi phí và trách nhiệm xử lý sự cố.
+### 4.1. Luồng cho service mới qua template
 
-### 6.1. Nguyên tắc chuyển giao
+1. **Chọn template và ngữ cảnh:** REST API, worker hoặc scheduled job; chọn system/domain, group owner, mô tả và nhu cầu tài nguyên.
+2. **Kiểm tra identity và quyền:** canonical ref chưa trùng, requester có quyền với team/system, policy/quota cho phép tài nguyên dự kiến.
+3. **Scaffold và provision:** tạo source repo/module, CI/CD, docs, IaC và các tài nguyên theo workflow có checkpoint.
+4. **Sinh descriptor:** đưa name, description, owner, system, lifecycle, repository, API/Resource refs và docs vào metadata.
+5. **Đăng ký location/discovery:** để catalog có thể ingest descriptor từ nguồn hợp lệ.
+6. **Xác minh ingest/index:** entity thực sự truy vấn được; owner và các ref quan trọng resolve được; link repo/docs hoạt động.
+7. **Bàn giao:** developer có link catalog, repo, pipeline, docs, hướng dẫn triển khai và thông báo hạng mục readiness còn thiếu.
 
-- Mỗi dịch vụ Active cần có owner hợp lệ hoặc có trạng thái ngoại lệ được phê duyệt.
-- Chỉ người có quyền hiện tại hoặc vai trò quản trị được ủy quyền mới có thể đề xuất chuyển owner.
-- Nhóm tiếp nhận phải xác nhận đồng ý và có khả năng chịu trách nhiệm.
-- Chuyển giao cần rà soát repository, tài liệu, quyền truy cập, tài nguyên và phụ thuộc.
-- Thời điểm hiệu lực và lịch sử owner cũ phải được lưu lại.
-- Cảnh báo, ticket routing và quyền quản trị cần được cập nhật theo owner mới.
-- Không xóa owner cũ khỏi audit trail.
+Không thông báo **READY** chỉ vì SCM API đã tạo repository. Các bước index, provider discovery, validation và mapping resource có thể diễn ra bất đồng bộ.
 
-Không nên chỉ sửa trường owner trong catalog rồi coi việc bàn giao đã hoàn tất. Nếu quyền trên repository, cloud, secret hoặc on-call chưa chuyển, catalog sẽ thể hiện một trách nhiệm chưa tồn tại trong thực tế.
+### 4.2. Validation: chặn cái gì, cảnh báo cái gì?
 
-### 6.2. Quy trình đổi owner
+| Quy tắc | Mức độ đề xuất | Lý do |
+|---|---|---|
+| Canonical ref trùng hoặc định dạng sai | Chặn đăng ký mới | Tránh hai Component cạnh tranh identity |
+| Requester không có quyền tạo dưới owner/system | Chặn | Phòng giả mạo ownership hoặc cấp tài nguyên trái phép |
+| Owner group không tồn tại hoặc chưa có nhóm nhận | Chặn hoàn tất theo policy | Không có trách nhiệm duy trì rõ |
+| Descriptor YAML sai schema | Chặn ingestion | Không thể tạo entity hợp lệ |
+| Thiếu mô tả mục đích | Cảnh báo hoặc chặn theo loại | Làm giảm khả năng tìm kiếm |
+| API/resource ref chưa resolve | Theo mức quan trọng của ref | Tránh tạo quan hệ không đáng tin |
+| Thiếu runbook production | Chặn production readiness hoặc cảnh báo có kế hoạch | Không đánh đồng đăng ký với sẵn sàng vận hành |
+| Deployment chưa tồn tại | Không mặc định là lỗi catalog | Service có thể đang ở bước phát triển |
 
-Một quy trình có kiểm soát có thể gồm:
+Lỗi phải cho biết **sửa ở đâu, ai có quyền sửa và thử lại bằng cách nào**. Một API self-service không nên trả kết quả mơ hồ “400 Invalid” khi đã biết source metadata hoặc owner ref bị lỗi.
 
-1. **Đề xuất:** owner hiện tại hoặc quản trị viên gửi yêu cầu chuyển sang team mới, nêu lý do và ngày hiệu lực.
-2. **Xác nhận bên nhận:** team mới xác nhận nhận trách nhiệm và chỉ định contact.
-3. **Đánh giá phụ thuộc:** liệt kê resource, component, API, consumer, pipeline, alert và quyền liên quan.
-4. **Lập kế hoạch chuyển giao:** xác định việc cần chuyển, người phụ trách, thời hạn và cách xử lý khi có sự cố trong thời gian chuyển tiếp.
-5. **Phê duyệt:** các bên cần thiết xác nhận theo criticality và policy.
-6. **Thực hiện:** cập nhật owner trong catalog, quyền truy cập, notification route, on-call và các hệ thống liên quan.
-7. **Xác minh:** kiểm tra owner mới truy cập được công cụ, nhận được cảnh báo và có runbook cần thiết.
-8. **Hoàn tất:** lưu audit event và thông báo các consumer hoặc nhóm liên quan.
+### 4.3. Trạng thái bất đồng bộ, retry và bù trừ
+
+Một workflow có thể tạo repo thành công nhưng không cấp được database. Nếu retry toàn bộ mà không có checkpoint, hệ thống có thể tạo trùng repository hoặc tài nguyên.
+
+Nên thiết kế:
+
+- **Idempotency key** cho yêu cầu có side effect.
+- **Operation ID** để theo dõi bước đã chạy và tài nguyên được tạo.
+- **Checkpoint** của từng công đoạn; retry bước an toàn khi có lỗi tạm thời.
+- **Compensation** có kiểm soát khi hủy; không tự xóa database chứa dữ liệu chỉ vì một bước sau đó thất bại.
+- **Audit** các yêu cầu, policy, phê duyệt, kết quả và lý do thất bại.
+- **Thời điểm hoàn tất** chỉ sau khi kiểm tra đúng đầu ra được cam kết.
+
+## 5. Tiếp nhận service có sẵn: khác với tạo mới
+
+Một tổ chức có thể có hàng trăm service tồn tại trước khi IDP được triển khai. Buộc tất cả chuyển CI/CD, runtime hoặc repository ngay mới được đăng ký sẽ làm catalog thiếu một phần lớn hệ thống đang vận hành.
+
+Một luồng tiếp nhận phù hợp:
+
+1. **Discover:** tìm service từ Git, Kubernetes/cloud inventory, CI/CD hoặc API registry.
+2. **Resolve identity:** đối chiếu canonical ref, repo ID/path, workload/target, tên cũ và alias; tránh nhập trùng.
+3. **Xác nhận owner:** người commit gần nhất hay team trực ca chỉ là bằng chứng tham khảo, không tự trở thành owner.
+4. **Chuẩn hóa metadata:** mô tả, lifecycle, system, API, Resource, docs, runbook và liên kết triển khai.
+5. **Đăng ký catalog:** dùng descriptor/SCM discovery/provider đúng cấu hình; kiểm tra entity và quan hệ.
+6. **Chấm điểm độ sẵn sàng:** đánh dấu các guardrail chưa đạt, có owner và hạn cải thiện.
+7. **Nâng cấp từng phần:** áp dụng template, CI security scan, SLO, policy, observability khi có kế hoạch phù hợp.
+
+**Onboarding vào catalog không phải chứng nhận đã đạt mọi tiêu chí production readiness.** Legacy service đang chạy vẫn nên được tìm thấy với trạng thái chất lượng metadata rõ ràng, ngay cả khi cần khắc phục các thiếu sót.
+
+## 6. Chuyển owner là thay đổi trách nhiệm có hệ quả thực thi
+
+Chuyển `spec.owner` từ `group:default/checkout-team` sang `group:default/order-experience-team` là **một phần** của công việc, không phải toàn bộ.
+
+Nếu nhóm mới không có quyền đọc repo, chạy pipeline, điều tra alert hoặc truy cập runbook, catalog chỉ hiển thị **ownership trên giấy**. Ngược lại, nếu nhóm cũ bị thu hồi quyền trước khi nhóm mới tiếp nhận, sự cố có thể không còn ai xử lý.
+
+### 6.1. Ai cần tham gia?
+
+| Vai trò | Trách nhiệm |
+|---|---|
+| **Outgoing owner** | Cung cấp ngữ cảnh, tình trạng, công việc tồn đọng và lịch bàn giao |
+| **Incoming owner** | Xác nhận phạm vi trách nhiệm, năng lực hỗ trợ và nhận quyền cần thiết |
+| **System owner/manager** | Giải quyết trường hợp tranh chấp hoặc không có owner rõ |
+| **Platform team** | Quản lý workflow, catalog schema, access automation và xác minh đầu ra |
+| **Security/IAM** | Đặt policy về quyền, secret, approval và thu hồi truy cập |
+| **SRE/on-call owner** | Chuyển lịch trực, escalation và cảnh báo nếu có thay đổi |
+| **Developer/requester** | Tạo yêu cầu, cung cấp lý do và kiểm tra kết quả được phép xem |
+
+Không nên mặc định mọi transfer đều phải có một hội đồng phê duyệt lớn; với service ít rủi ro, nhóm nhận và chính sách tự động có thể đủ. Với service quan trọng, dữ liệu nhạy cảm hoặc quyền production, cần mức kiểm soát tương xứng.
+
+### 6.2. Các điều kiện trước khi chuyển
+
+- Canonical Component tồn tại và không đang bị tranh chấp identity.
+- Incoming group tồn tại, active và có người được ủy quyền xác nhận nhận trách nhiệm.
+- Requester có quyền đề xuất chuyển; thay đổi owner phải được authorized theo policy.
+- Không có workflow xóa hoặc transfer khác đang chạy trên cùng entity nếu cơ chế xung đột không hỗ trợ.
+- Có bản kiểm kê repository, pipeline, secrets ownership, tài nguyên, dashboard, SLO, runbook, on-call và API consumer.
+- Quyền/phê duyệt quan trọng được cập nhật qua IAM, CI/CD hoặc hệ thống nguồn có thẩm quyền; catalog không tự cấp quyền chỉ nhờ sửa metadata.
+
+### 6.3. Trình tự bàn giao ít gián đoạn
 
 ~~~mermaid
-flowchart TD
-    A["Đề xuất đổi owner"] --> B["Kiểm tra quyền người đề xuất"]
-    B --> C["Team mới xác nhận tiếp nhận"]
-    C --> D["Rà soát tài nguyên, phụ thuộc và quyền"]
-    D --> E{"Đủ điều kiện bàn giao?"}
-    E -- "Không" --> F["Bổ sung kế hoạch hoặc từ chối có lý do"]
-    F --> D
-    E -- "Có" --> G["Phê duyệt theo policy"]
-    G --> H["Cập nhật catalog và hệ thống liên quan"]
-    H --> I["Xác minh quyền, cảnh báo và runbook"]
-    I --> J["Ghi lịch sử và thông báo hoàn tất"]
+sequenceDiagram
+    participant Req as Người yêu cầu
+    participant IDP as IDP Workflow
+    participant Old as Nhóm cũ
+    participant New as Nhóm nhận
+    participant IAM as IAM / Git / Deploy
+    participant Cat as Catalog
+    Req->>IDP: Đề nghị chuyển owner, lý do, entityRef
+    IDP->>Cat: Xác minh identity và owner hiện hành
+    IDP->>New: Yêu cầu xác nhận nhận trách nhiệm
+    New-->>IDP: Đồng ý + checklist cần bàn giao
+    IDP->>Old: Thông báo và đề nghị bàn giao
+    Old-->>IDP: Tài liệu / lịch trực / tồn đọng
+    IDP->>IAM: Cấp quyền mới theo policy
+    IAM-->>IDP: Quyền nhóm nhận đã xác minh
+    IDP->>Cat: Cập nhật owner tại nguồn chuẩn
+    Cat-->>IDP: Ingest và ref mới resolve
+    IDP->>IAM: Thu hồi quyền cũ theo kế hoạch
+    IAM-->>IDP: Hoàn thành / cần xử lý
+    IDP-->>Req: Trạng thái bàn giao, audit và link
 ~~~
 
-### 6.3. Xử lý khi owner cũ không còn tồn tại
+**Trình tự trong sơ đồ là một ví dụ**, cần điều chỉnh theo chính sách an toàn. Một số quyền cũ chỉ nên thu hồi sau cửa sổ hỗ trợ chuyển tiếp, hoặc sau khi xác minh nhóm mới có đủ khả năng khôi phục sự cố. Khi một bước thất bại, workflow phải nói rõ quyền nào đang ở trạng thái trung gian và ai có quyền xử lý.
 
-Trong một số trường hợp, nhóm cũ đã giải thể hoặc không thể xác nhận. Không nên để dịch vụ mất owner vô thời hạn. Tổ chức cần có quy tắc tiếp nhận:
+### 6.4. Checklist chuyển giao
 
-- Quản trị viên catalog có thể mở quy trình ownership recovery.
-- Manager của domain hoặc đơn vị chịu trách nhiệm có thể chỉ định nhóm tạm thời.
-- Nhóm nền tảng có thể giữ vai trò custodian tạm thời cho metadata và điều phối, nhưng không tự nhận quyền sở hữu ứng dụng nếu không có ủy quyền.
-- Dịch vụ critical cần được ưu tiên tìm owner mới trước khi kết thúc thời hạn chuyển tiếp.
-- Mọi quyết định phải có người phê duyệt, lý do và thời điểm xem xét lại.
+| Hạng mục | Bằng chứng hoàn tất |
+|---|---|
+| Owner tiếp nhận | Incoming group active và chấp thuận được ghi audit |
+| Repository | Nhóm mới có quyền cần thiết; CODEOWNERS/review rules được cập nhật phù hợp |
+| CI/CD và GitOps | Quyền build/deploy đúng môi trường, account và policy |
+| Secrets và IAM | Đầu mối quản lý/rotation rõ; không chuyển secret trực tiếp qua ticket |
+| On-call và alert | Có schedule, escalation, kênh liên lạc phù hợp |
+| Docs, runbook, SLO | Nhóm nhận đọc và xác nhận mức độ sẵn sàng |
+| Tài nguyên và chi phí | Quota, resource ownership, cost attribution được xem lại nếu cần |
+| API/consumer | Các đội phụ thuộc được thông báo khi trách nhiệm hỗ trợ thay đổi |
+| Catalog record | Owner ref mới resolve; search và link hiển thị đúng |
+| Hậu kiểm | Không còn quyền không cần thiết của nhóm cũ; ngoại lệ được ghi thời hạn |
 
-Có thể biểu diễn trạng thái tạm thời như OwnershipReviewRequired hoặc Unassigned với cảnh báo rõ. Không nên gán một team mặc định chỉ để làm cho trường owner không còn rỗng.
+**Không nên ghi toàn bộ quyền và bí mật vào metadata catalog.** Catalog liên kết tới nguồn có thẩm quyền và hiển thị mức hoàn tất hoặc policy status; IAM và hệ thống quản lý secret thực thi thay đổi thực sự.
 
-### 6.4. Lịch sử ownership
+### 6.5. Nếu owner cũ không còn tồn tại
 
-Catalog nên lưu lịch sử thay đổi owner với các trường:
+Khi `old-checkout-team` đã giải thể, không thể đợi một approval không bao giờ đến. Cần quy trình **orphan ownership remediation**: steward/system owner được ủy quyền đề xuất người nhận; incoming group xác nhận; policy xác định ai có thể phê duyệt thay cho nhóm cũ; audit ghi rõ lý do sử dụng ngoại lệ.
 
-- Owner cũ và owner mới.
-- Người đề xuất và người phê duyệt.
-- Lý do và mã yêu cầu chuyển giao.
-- Thời điểm đề xuất, chấp thuận và hiệu lực.
-- Trạng thái bàn giao quyền, tài liệu, alert và tài nguyên.
+Không tự gán tất cả service thiếu owner cho platform team. **Steward xử lý vấn đề** khác **owner chính của Component**; nếu chưa xác minh, trang catalog phải hiển thị rõ “Owner chưa xác nhận”.
 
-Lịch sử giúp xác định ai chịu trách nhiệm tại một thời điểm trong quá khứ và hỗ trợ kiểm toán. Nó cũng tránh việc cập nhật owner mới làm mất thông tin về nhóm từng vận hành dịch vụ.
+## 7. Deprecation: công bố ngừng hỗ trợ trước khi ngừng phục vụ
 
-## 7. Deprecation và ngừng cung cấp dịch vụ
+**Deprecation** là tuyên bố rằng một service, API hoặc phiên bản **không còn được khuyến nghị cho tích hợp mới** và có lộ trình thay thế hoặc ngừng hỗ trợ. Nó không đồng nghĩa đã tắt mọi workload.
 
-Deprecation là thông báo một dịch vụ hoặc giao diện không còn được khuyến nghị sử dụng mới và sẽ được thay thế hoặc ngừng hỗ trợ theo lộ trình. Đây là bước quan trọng trước khi retire hoặc archive nếu dịch vụ có consumer đang hoạt động.
+Đối với **checkout-public-api v1**, các bước thường gồm:
 
-Một mục catalog chuyển sang Deprecated nên công bố:
+1. Xác định phạm vi cụ thể: API version, endpoint, Component hay toàn bộ system.
+2. Tìm consumer được khai báo trong catalog và consumer được quan sát từ API gateway/telemetry nếu có.
+3. Xác định replacement, đường migration, compatibility, mốc thông báo và hỗ trợ.
+4. Gửi thông báo tới nhóm phụ thuộc; ghi quyết định và owner của kế hoạch.
+5. Cập nhật docs/API registry, các thông báo deprecation và lifecycle metadata tương ứng.
+6. Theo dõi migration, các dependency còn tồn tại và ngoại lệ cần gia hạn.
+7. Chỉ chuyển sang ngừng hoạt động khi đạt điều kiện đã xác minh.
 
-- Lý do ngừng khuyến nghị.
-- Dịch vụ hoặc API thay thế.
-- Consumer và nhóm có thể bị ảnh hưởng.
-- Mốc thời gian dự kiến ngừng hỗ trợ.
-- Hướng dẫn di chuyển và kênh trợ giúp.
-- Trạng thái hỗ trợ trong giai đoạn chuyển tiếp.
+### 7.1. Có đường dẫn replacement
 
-Không nên dùng Archived để thay cho Deprecated. Archived thường biểu thị dịch vụ đã ngừng hoạt động; Deprecated biểu thị dịch vụ vẫn có thể tồn tại và được sử dụng trong thời gian di chuyển.
+Một trang catalog của API cũ nên trả lời:
 
-### 7.1. Quy trình retiring
+- Thay bằng API hoặc Component nào?
+- Vẫn có quyền truy cập tới ngày nào, ở môi trường nào?
+- Thông tin migration và ví dụ thay đổi contract nằm ở đâu?
+- Consumer nào đã xác nhận chuyển, consumer nào còn bị chặn?
+- Có trường hợp ngoại lệ nào và ai phê duyệt?
 
-Khi bắt đầu retiring:
+Không tự suy rằng mọi consumer đã chuyển chỉ vì không có trace trong vài ngày. Telemetry có sampling, batch jobs và những luồng ít được gọi; cần kết hợp khai báo, runtime, owner attestation và đánh giá theo cửa sổ đủ dài.
 
-1. Xác nhận quyết định ngừng dịch vụ và người chịu trách nhiệm.
-2. Kiểm kê consumer, API client, event subscriber, job và resource liên quan.
-3. Thông báo thời hạn và hướng dẫn di chuyển.
-4. Chặn tạo consumer hoặc dependency mới nếu phù hợp.
-5. Chuyển traffic, dữ liệu và tích hợp sang dịch vụ thay thế.
-6. Xác nhận không còn workload hoặc consumer hợp lệ.
-7. Thu hồi credential, quyền và tài nguyên theo kế hoạch.
-8. Cập nhật catalog sang Archived và lưu hồ sơ lịch sử.
+### 7.2. Phân biệt các mốc thời gian
 
-Với API hoặc thư viện dùng chung, thời gian deprecation có thể dài hơn một ứng dụng nội bộ ít consumer. Thời hạn cần dựa trên criticality, khả năng di chuyển và cam kết hỗ trợ đã công bố.
+| Mốc | Ý nghĩa |
+|---|---|
+| **AnnouncedAt** | Bắt đầu thông báo kế hoạch ngừng hỗ trợ |
+| **DeprecatedAt** | Không khuyến nghị sử dụng mới, nhưng có thể vẫn hoạt động |
+| **SunsetTargetAt** | Mốc dự kiến tắt chức năng/phiên bản, phụ thuộc điều kiện |
+| **LastObservedUseAt** | Lần nguồn telemetry nhìn thấy usage; không tự chứng minh hết consumer |
+| **RetiredAt** | Đã xác minh ngừng vận hành theo quy trình |
+| **ArchivedAt** | Metadata chuyển sang trạng thái lưu trữ |
+| **DeletionEligibleAt** | Có thể xem xét xóa nếu không vướng retention, legal hold, policy |
 
-## 8. Lưu trữ mục catalog (archive)
+Những mốc trên là **trường quản trị minh họa của tổ chức**, không mặc định được mọi catalog hỗ trợ. Cần định nghĩa timezone, người có quyền chỉnh và bằng chứng cho mỗi mốc.
 
-Archive là đưa một mục ra khỏi danh mục hoạt động hoặc khỏi kết quả tìm kiếm mặc định, đồng thời giữ hồ sơ để tra cứu lịch sử. Đây là lựa chọn phù hợp khi dịch vụ đã ngừng hoạt động, được thay thế hoặc không còn được vận hành nhưng thông tin vẫn có giá trị kiểm toán và tham chiếu.
+## 8. Archive: lưu tri thức, không mặc nhiên tắt hệ thống
 
-Archive không nhất thiết xóa tài nguyên vật lý. Một service catalog entry có thể được archived trong khi dữ liệu backup, log hoặc hồ sơ pháp lý vẫn phải được lưu. Ngược lại, resource có thể đã được xóa khỏi cloud nhưng bản ghi catalog vẫn cần được giữ để thể hiện lịch sử.
+**Archiving** là giữ lại bản ghi cho mục đích tra cứu hoặc tuân thủ sau khi service hoặc phiên bản không còn là lựa chọn sử dụng thường ngày. Một record archived có thể còn hữu ích để hiểu sự cố cũ, các dependency lịch sử hoặc lý do một API được thay thế.
 
-### 8.1. Điều kiện trước khi archive
+Trong thực hành IDP, archive có thể gồm:
 
-Trước khi archive, cần xác minh:
+- Chuyển entity ra khỏi kết quả tìm kiếm mặc định của service đang hoạt động, nhưng có filter **“Bao gồm đã lưu trữ”**.
+- Hiển thị banner về ngừng sử dụng, replacement và thời điểm xác minh.
+- Đóng băng hoặc hạn chế các thao tác self-service không phù hợp (chẳng hạn không tạo deployment mới từ Component đã retire), nhưng vẫn cho xem dữ liệu theo quyền.
+- Giữ owner/steward chịu trách nhiệm archive, link docs/ADR/runbook quan trọng và audit theo chính sách.
+- Lưu những relationship phục vụ điều tra lịch sử, phân biệt chúng với dependency hiện hành.
+- Ghi retention deadline, legal hold và các quy tắc khôi phục.
 
-- Dịch vụ đã ngừng phục vụ hoặc được thay thế.
-- Consumer đang hoạt động đã được chuyển hoặc có quyết định chấp nhận rủi ro.
-- API, DNS, event subscription và tích hợp đã được xử lý.
-- Tài nguyên đã được chuyển giao, thu hồi hoặc có owner giữ lại.
-- Quyền truy cập và credential đã được thu hồi phù hợp.
-- Hồ sơ cần lưu giữ đã được xác định.
-- Owner hoặc người có thẩm quyền đã xác nhận hoàn tất.
+**Archive là trạng thái quản trị metadata của IDP, không phải nút “Archive” phổ quát có sẵn trong mọi bản cài Backstage.** Triển khai có thể dùng scorecard, annotation, entity processor riêng, archived entity store hoặc liên kết tới hệ thống lưu trữ.
 
-Không nên archive một mục chỉ vì không thấy traffic trong thời gian ngắn. Một dịch vụ có thể chạy theo mùa vụ, batch hoặc chỉ được gọi khi có sự kiện hiếm. Cần kết hợp tín hiệu vận hành với xác nhận của owner và dependency graph.
+### 8.1. Khi nào nên archive?
 
-### 8.2. Hành vi sau khi archive
+Ví dụ điều kiện có thể yêu cầu:
 
-Một mục Archived nên:
+1. Owner xác nhận service hoặc phiên bản đã ngừng phục vụ theo mục tiêu đề ra.
+2. Không còn deployment production thuộc phạm vi cần retire hoặc có ngoại lệ được chấp thuận.
+3. Consumer và upstream/downstream dependency đã được xem xét, migration được ghi nhận.
+4. Những dữ liệu cần lưu giữ theo audit, incident và compliance đã có nơi bảo quản phù hợp.
+5. Tài nguyên vật lý/cloud được quản lý bởi quy trình riêng, không bị bỏ quên.
+6. Có chỉ dẫn “đây là lịch sử” để người tìm kiếm không lựa chọn nhầm service đã ngừng.
 
-- Không xuất hiện trong danh sách dịch vụ hoạt động mặc định.
-- Vẫn có thể tìm thấy qua bộ lọc lịch sử hoặc truy vấn theo ID.
-- Hiển thị trạng thái, thời điểm archive và lý do.
-- Giữ owner cuối cùng, system liên quan và các liên kết lịch sử cần thiết.
-- Không cho tạo consumer mới hoặc cấp tài nguyên mới thông qua mục đó.
-- Cho phép khôi phục theo quyền và quy trình được công bố.
+Một service có thể bị gắn **deprecated** rất lâu mà chưa đủ điều kiện **archived** vì còn consumer production.
 
-Việc archive nên là thao tác có thể truy vết và, trong trường hợp phù hợp, có thể khôi phục. Khôi phục cần xác minh repository, owner, tài nguyên và policy vẫn hợp lệ; không nên tự động chuyển Archived sang Active chỉ vì một workload cũ xuất hiện trở lại.
+### 8.2. Archive khác giữ lại một bản sao cũ vô thời hạn
 
-### 8.3. Ví dụ metadata archive
+Metadata archived vẫn cần người chịu trách nhiệm, điều kiện truy cập và chính sách lưu giữ. Không nên lưu bí mật, token hoặc thông tin người dùng quá hạn vào bản archive chỉ vì “để lịch sử”.
+
+Một số tài liệu/runbook có thể là đối tượng retention khác với dữ liệu vận hành hay dữ liệu cá nhân. Khi hết retention, việc xóa phải kiểm tra chính sách và legal hold; không dùng một thời hạn cố định cho mọi trường.
+
+## 9. “Xóa” có nhiều nghĩa: xác định chính xác thao tác
+
+| Thao tác | Nó tác động tới đâu? | Điều không tự xảy ra |
+|---|---|---|
+| **Ẩn khỏi tìm kiếm mặc định** | Search/UI view của catalog | Không xóa entity, repo hay runtime |
+| **Đánh dấu archived** | Metadata quản trị vòng đời | Không tắt workload hoặc xóa tài nguyên |
+| **Unregister catalog source/location** | Hệ thống ingest không còn đọc descriptor từ nguồn đó | Không bảo đảm mọi bản ghi đều biến mất ngay; còn tùy provider và nguồn khác |
+| **Remove entity khỏi catalog** | Entity/quan hệ trong data store hoặc qua quá trình ingestion | Không xóa CI/CD, SCM, database, cloud resource |
+| **Delete/retire source descriptor** | Git/registry nguồn của metadata | Không bảo đảm entity biến mất nếu provider khác vẫn tạo cùng ref |
+| **Delete repository** | SCM repository, theo policy SCM | Không mặc nhiên xóa workload hoặc resource đã provision |
+| **Decommission deployment** | CI/CD/GitOps/Kubernetes hoặc cloud platform | Không tự xóa catalog record hoặc dữ liệu cần retention |
+| **Deprovision resource** | Database, queue, bucket, VM, cloud account, v.v. | Không đồng nghĩa đã xử lý backup, dữ liệu, consumer hay audit |
+
+Sự khác biệt này quan trọng: yêu cầu “xóa checkout-api khỏi catalog” không có nghĩa “xóa tất cả dữ liệu đơn hàng”. Workflow cần **tên thao tác cụ thể**, mô tả phạm vi và cảnh báo khi có nguy cơ tác động dữ liệu.
+
+### 9.1. Soft delete, tombstone và hard delete
+
+- **Soft delete:** ẩn hoặc đánh dấu bản ghi không còn Active; có thể khôi phục theo policy.
+- **Tombstone:** giữ dấu vết tối thiểu rằng canonical ref từng tồn tại, ai retire và ID mới/redirect nếu có. Không được chứa dữ liệu đã hết quyền lưu giữ.
+- **Hard delete:** loại bỏ bản ghi khỏi nơi lưu đang dùng theo quy tắc retention; cần kiểm tra backup, cache, search index và nguồn đồng bộ theo phạm vi mà tổ chức kiểm soát.
+
+Không phải software catalog nào cũng hỗ trợ cả ba ở mức API. Nếu một entity được tạo bởi provider, xóa bản ghi cache trực tiếp có thể khiến nó **được tạo lại ở lần sync tiếp theo**. Phải xử lý tại **nguồn có thẩm quyền hoặc provider registration**.
+
+### 9.2. Một yêu cầu xóa không có nghĩa xóa ngay
+
+Nếu một service vẫn được API consumer dùng, hoặc database chưa được di chuyển, yêu cầu có thể chuyển thành `BLOCKED_BY_DEPENDENTS` hoặc `NEEDS_REVIEW` và hiển thị các bước bắt buộc. Điều này tốt hơn việc ẩn service rồi để consumer mất đầu mối.
+
+Với metadata đã archived và không còn ràng buộc, quy trình có thể cho phép unregister/deletion có audit. Nếu có legal hold hoặc yêu cầu lưu giữ, cần giữ phần dữ liệu thuộc phạm vi bắt buộc và từ chối hard delete khi không có thẩm quyền.
+
+## 10. Pre-delete checklist: kiểm tra trước khi loại mục catalog
+
+Một checklist tối thiểu cho Component production:
+
+| Câu hỏi | Nguồn kiểm tra | Nếu chưa đạt |
+|---|---|---|
+| Yêu cầu đúng canonical ref và phạm vi? | Catalog identity, source mapping | Chặn thao tác nếu identity mơ hồ |
+| Người yêu cầu và người phê duyệt có quyền? | IAM, workflow policy | Chờ approval/ủy quyền |
+| Đã thông báo owner và nhóm liên quan? | Group directory, audit workflow | Chờ xác nhận hoặc điều phối |
+| Có API consumer hoặc dependents còn hoạt động? | Catalog graph + API gateway/telemetry + owner review | Chặn/hẹn kế hoạch migration |
+| Có deployment ở dev/staging/production hoặc nhiều region? | GitOps, CI/CD, Kubernetes/cloud inventory | Không coi đã retire |
+| Tài nguyên hoặc dữ liệu nào còn tồn tại? | IaC, cloud, database inventory, backup catalog | Có kế hoạch deprovision/retention riêng |
+| Có change/incident/contract cần lưu không? | CMDB/ITSM, audit, compliance | Xác định retention và legal hold |
+| Có link/reference đi vào entity? | Graph, docs, URL bookmarks, automation configs | Tạo redirect hoặc cập nhật refs trước |
+| Source descriptor/provider nào còn khai báo entity? | Git, catalog location, discovery providers | Ngăn entity tự xuất hiện lại |
+| Cần đường khôi phục nào? | Archive snapshot, backups/retention, runbook | Lập phương án restore/rollback |
+| Trạng thái nguồn có mới và đầy đủ không? | Provenance, connector health, snapshot completeness | Hoãn khi không chắc entity đã ngừng chạy |
+
+Với `API` và `Resource`, điều kiện cần điều chỉnh theo loại: API cần kiểm tra consumer/version và lộ trình deprecation; Resource database cần kiểm tra dữ liệu, backup, chính sách retention và mọi service còn phụ thuộc.
+
+**Đồ thị quan hệ khai báo chỉ cung cấp danh sách ứng viên**: thiếu một cạnh không chứng minh không còn consumer. Khi tác động lớn, đối chiếu thêm runtime và nguồn chuyên trách, chú ý job định kỳ, batch và traffic hiếm xuất hiện.
+
+### 10.1. Thứ tự retire/deprovision và unregister
+
+Với một service ngừng hoạt động chủ động, một quy trình thường là:
+
+1. Công bố deprecation và replacement.
+2. Chuyển consumer và xác minh giảm usage theo điều kiện.
+3. Xác nhận phạm vi môi trường và lịch decommission.
+4. Tắt/thu hồi deployment theo công cụ thực thi có quyền, duy trì rollback trong thời hạn phù hợp.
+5. Quản lý tài nguyên, dữ liệu, backup và secret theo policy riêng; có thể không xóa ngay khi tắt app.
+6. Đánh dấu archived trong catalog, giữ runbook, owner/steward và audit cần thiết.
+7. Sau thời gian lưu giữ và khi không còn ref/ràng buộc, unregister/remove metadata theo nguồn.
+
+**Thứ tự có thể khác** với service có rủi ro bảo mật hoặc yêu cầu pháp lý khẩn cấp; policy và người có thẩm quyền quyết định. Nhưng không nên xóa ngữ cảnh catalog quá sớm khiến operator mất thông tin khi chính việc decommission còn đang diễn ra.
+
+## 11. Mô hình dữ liệu minh họa: khai báo và governance tách biệt
+
+Một Component có thể được mô tả bằng định dạng Backstage thông thường:
 
 ~~~yaml
-apiVersion: platform.example/v1
-kind: Service
+# catalog-info.yaml (ví dụ theo mô hình Backstage)
+apiVersion: backstage.io/v1alpha1
+kind: Component
 metadata:
-  id: svc-order-v1
-  name: order-service-v1
-  lifecycle: archived
-  archivedAt: "2026-11-30T10:00:00Z"
-  archiveReason: replaced-by-successor
+  name: checkout-api
+  title: Checkout API
+  description: Xác nhận giỏ hàng và tạo đơn
+  tags:
+    - checkout
+    - commerce
+  annotations:
+    github.com/project-slug: example-org/commerce-services
+  links:
+    - url: https://example.org/docs/checkout-api
+      title: Tài liệu kỹ thuật
+    - url: https://example.org/runbooks/checkout-api
+      title: Runbook
 spec:
-  owner:
-    teamId: team-commerce
-  successor:
-    serviceId: svc-order-v2
-  history:
-    finalRunbook: https://docs.example.internal/archive/order-v1
+  type: service
+  lifecycle: production
+  owner: group:default/checkout-team
+  system: commerce
+  providesApis:
+    - checkout-public-api
+  dependsOn:
+    - component:default/pricing-api
+    - resource:default/orders-db
 ~~~
 
-Ví dụ chỉ minh họa. Schema thực tế cần bảo vệ thông tin nhạy cảm, xác định metadata nào được giữ và áp dụng retention phù hợp.
+Sau khi owner chấp thuận kế hoạch ngừng hỗ trợ, nhóm có thể sửa lifecycle theo taxonomy của tổ chức:
 
-## 9. Xóa mục catalog và xóa tài nguyên
-
-Xóa mục catalog là thao tác loại bỏ bản ghi hoặc dữ liệu catalog theo chính sách. Xóa tài nguyên là thao tác thu hồi đối tượng ở cloud, cluster hoặc hệ thống bên ngoài. Hai thao tác có thể liên quan nhưng không đồng nghĩa.
-
-Ví dụ, database có thể đã bị xóa ở cloud nhưng bản ghi resource vẫn được giữ ở trạng thái Deleted để kiểm toán. Một service có thể được archived trong catalog dù repository còn tồn tại để lưu mã nguồn. Vì vậy, quy trình xóa phải nói rõ đang xóa dữ liệu nào và hệ thống nào chịu trách nhiệm.
-
-### 9.1. Phân biệt archive, soft delete và hard delete
-
-| Hành động | Hành vi | Khi phù hợp |
-|---|---|---|
-| Archive | Giữ bản ghi và lịch sử, bỏ khỏi danh mục hoạt động | Dịch vụ đã ngừng nhưng cần tra cứu |
-| Soft delete | Đánh dấu xóa, ẩn khỏi thao tác thông thường nhưng giữ dữ liệu trong thời hạn | Cần cửa sổ khôi phục hoặc chờ retention |
-| Hard delete | Xóa dữ liệu theo chính sách, có thể không khôi phục được | Đã hết thời hạn lưu giữ và được phép xóa |
-
-Soft delete thường hữu ích để tránh xóa nhầm và hỗ trợ khôi phục. Hard delete cần được kiểm soát bởi retention, legal hold, chính sách bảo mật và quyền xóa. Không phải mọi metadata đều có thể xóa cùng thời điểm; audit record có thể cần giữ lâu hơn dữ liệu hiển thị.
-
-### 9.2. Kiểm tra dependency trước khi xóa
-
-Trước khi xóa một mục, IDP cần kiểm tra:
-
-1. Có dịch vụ, component hoặc resource nào đang tham chiếu đến mục này không?
-2. Có API consumer, event subscriber hoặc pipeline nào còn sử dụng không?
-3. Có alert, dashboard, runbook hoặc ticket đang liên kết không?
-4. Có tài nguyên dùng chung hoặc dữ liệu cần giữ không?
-5. Có yêu cầu legal hold, backup hoặc retention nào áp dụng không?
-6. Ai có quyền phê duyệt và ai chịu trách nhiệm xác nhận?
-
-Nếu còn dependency, hệ thống nên chặn thao tác hoặc yêu cầu giải quyết từng liên kết. Không nên tự động cascade delete qua các resource dùng chung hoặc dịch vụ khác.
-
-### 9.3. Quy trình xóa có kiểm soát
-
-Một luồng xóa có thể gồm:
-
-1. Người có quyền gửi yêu cầu xóa, nêu mục tiêu, lý do và phạm vi.
-2. IDP kiểm tra trạng thái, owner và dependency.
-3. Policy đánh giá quyền xóa, retention, legal hold và mức độ quan trọng.
-4. Nếu cần, gửi yêu cầu phê duyệt tới owner, security hoặc data custodian.
-5. Đưa mục vào trạng thái DeletionPending và ngừng các thao tác tạo mới.
-6. Thu hồi hoặc chuyển giao tài nguyên theo từng hệ thống đích.
-7. Xác minh kết quả, ghi nhận các phần thất bại hoặc còn tồn tại.
-8. Thực hiện soft delete hoặc hard delete theo chính sách.
-9. Lưu audit event và thông báo kết quả cho người yêu cầu.
-
-Nếu một bước thu hồi tài nguyên thất bại, catalog không nên báo Deleted hoàn toàn. Trạng thái cần thể hiện phần nào đã hoàn tất, phần nào đang chờ xử lý để đội vận hành không nhầm lẫn.
-
-~~~mermaid
-flowchart TD
-    A["Yêu cầu xóa mục catalog"] --> B["Kiểm tra owner và quyền"]
-    B --> C["Kiểm tra dependency và retention"]
-    C --> D{"Có phụ thuộc hoặc legal hold?"}
-    D -- "Có" --> E["Chặn hoặc yêu cầu giải quyết/ngoại lệ"]
-    D -- "Không" --> F{"Cần phê duyệt?"}
-    F -- "Có" --> G["Xin phê duyệt"]
-    G --> H{"Được chấp thuận?"}
-    H -- "Không" --> I["Từ chối và lưu lý do"]
-    H -- "Có" --> J["Đánh dấu DeletionPending"]
-    F -- "Không" --> J
-    J --> K["Thu hồi hoặc chuyển giao tài nguyên"]
-    K --> L{"Đã xác minh hoàn tất?"}
-    L -- "Chưa" --> M["Giữ trạng thái xử lý và mở tác vụ khắc phục"]
-    L -- "Rồi" --> N["Soft delete hoặc hard delete theo policy"]
-    N --> O["Lưu audit và thông báo kết quả"]
+~~~yaml
+spec:
+  type: service
+  lifecycle: deprecated
+  owner: group:default/order-experience-team
+  system: commerce
 ~~~
 
-## 10. Chính sách lưu giữ và bảo vệ dữ liệu
+Đoạn thứ hai **chỉ minh họa phần `spec` được thay đổi trong descriptor hiện có**, không phải file catalog đầy đủ để đăng ký độc lập. Việc cập nhật `spec.owner` phải đi kèm quy trình nhận trách nhiệm, không phải một edit tự phát.
 
-Catalog có thể chứa thông tin nội bộ như repository riêng tư, sơ đồ phụ thuộc, endpoint, nhóm owner, phân loại dữ liệu và liên kết công cụ. Một số trường có thể nhạy cảm dù bản thân chúng không phải secret. Cần áp dụng quyền đọc theo vai trò và phạm vi tổ chức.
+### 11.1. Lưu governance ở hợp đồng riêng
 
-Chính sách retention nên phân biệt:
+Nếu tổ chức cần quản lý lifecycle workflow, có thể thiết kế một bản ghi nội bộ:
 
-- Metadata catalog đang hoạt động.
-- Hồ sơ dịch vụ đã archived.
-- Lịch sử owner và relationship.
-- Audit event về thay đổi và xóa.
-- Log, trace, metric và dữ liệu vận hành.
-- Backup hoặc snapshot tài nguyên.
-- Dữ liệu cá nhân hoặc thông tin cần xóa theo yêu cầu hợp lệ.
+~~~json
+{
+  "entityRef": "component:default/checkout-api",
+  "governance": {
+    "catalogRecordState": "DEPRECATING",
+    "operationId": "lifecycle-op-2041",
+    "currentOwner": "group:default/order-experience-team",
+    "replacementRef": "component:default/checkout-v2",
+    "announcedAt": "2026-11-01T09:00:00Z",
+    "sunsetTargetAt": "2027-02-01T00:00:00Z",
+    "retentionClass": "engineering-audit",
+    "approvedBy": [
+      "group:default/order-experience-team"
+    ],
+    "sourceRevision": "git-commit-abc123",
+    "lastVerifiedAt": "2026-12-01T08:00:00Z"
+  }
+}
+~~~
 
-Mỗi loại dữ liệu có mục đích, thời hạn và quyền truy cập riêng. Không nên giữ mọi thứ vô thời hạn chỉ vì storage rẻ; cũng không nên xóa audit record cần thiết chỉ vì mục catalog đã bị xóa.
+**Đây là JSON API/data contract giả định do platform team tự thiết kế**, không phải trường hay endpoint mặc định của Backstage. Các giá trị thời gian và nhóm chỉ phục vụ minh họa. Khi dùng thật, retention class phải ánh xạ tới chính sách có thẩm quyền; thuộc tính approval cần lưu bằng chứng xác thực, không chỉ chuỗi tên nhóm.
 
-Trước hard delete, cần kiểm tra legal hold và các yêu cầu lưu giữ có liên quan. Khi cần xóa dữ liệu nhạy cảm, có thể phải xóa hoặc ẩn dữ liệu ở nhiều hệ thống: catalog, search index, cache, event store, backup và công cụ bên ngoài. Quy trình cần chỉ rõ hệ thống nào đã hoàn tất và phần nào còn nằm trong thời hạn retention.
-
-## 11. API và tự động hóa vòng đời catalog
-
-Các thao tác vòng đời nên được cung cấp qua API để portal, CLI, template và automation dùng cùng một hợp đồng. API cần xác thực người gọi, phân quyền theo đối tượng, kiểm tra trạng thái hiện tại và ghi audit.
-
-| Thao tác | Mục đích | Kiểm soát quan trọng |
-|---|---|---|
-| Register | Tạo bản ghi mới | Trùng ID/slug, owner, schema validation |
-| Update | Cập nhật metadata | Field ownership, optimistic concurrency |
-| Transfer owner | Chuyển trách nhiệm | Xác nhận bên nhận và phê duyệt |
-| Deprecate | Công bố ngừng khuyến nghị | Successor, thời hạn và consumer |
-| Retire | Bắt đầu kết thúc dịch vụ | Dependency, traffic, resource và quyền |
-| Archive | Giữ lịch sử, bỏ khỏi danh mục hoạt động | Điều kiện ngừng hoạt động và retention |
-| Restore | Khôi phục mục đã archive hoặc soft delete | Owner, repository và policy còn hợp lệ |
-| Delete | Xóa bản ghi theo chính sách | Dependency, approval, legal hold, audit |
-
-Ví dụ request chuyển owner:
+### 11.2. Ví dụ self-service API để đề nghị chuyển owner
 
 ~~~http
-POST /platform/v1/catalog/services/svc-order/ownership-transfers
+POST /platform/v1/catalog/lifecycle-operations
+Authorization: Bearer <access-token>
+Idempotency-Key: <unique-request-id>
 Content-Type: application/json
-~~~
 
-~~~json
 {
-  "targetTeamId": "team-commerce-platform",
-  "reason": "Reorganization of service ownership",
-  "effectiveAt": "2026-12-15T00:00:00Z",
-  "handoverRequestId": "req-ownership-1042"
+  "entityRef": "component:default/checkout-api",
+  "operation": "TRANSFER_OWNER",
+  "parameters": {
+    "fromOwner": "group:default/checkout-team",
+    "toOwner": "group:default/order-experience-team",
+    "reason": "Bàn giao năng lực checkout cho nhóm Order Experience"
+  },
+  "expectedEntityRevision": "git-commit-abc123"
 }
 ~~~
 
-API có thể trả về mã yêu cầu và trạng thái workflow. Chuyển owner có thể là thao tác kéo dài vì cần xác nhận, phê duyệt và cập nhật nhiều hệ thống. Không nên trả thành công cuối cùng ngay khi mới tiếp nhận request.
+Đây cũng là **endpoint minh họa của IDP**, không phải API chuẩn có sẵn. Backend có thể trả `202 Accepted` cùng `operationId` cho quy trình bất đồng bộ. Nó phải:
 
-Ví dụ yêu cầu archive:
+- Xác thực requester và quyền đề xuất/chuyển owner.
+- Xác minh expected revision để tránh áp thay đổi trên dữ liệu đã được người khác cập nhật.
+- Áp policy approval; incoming group xác nhận.
+- Điều phối quyền Git/IAM/deploy/on-call theo workflow riêng.
+- Cập nhật đúng nguồn descriptor và kiểm tra ingestion/ref.
+- Báo lỗi có mã và hướng khắc phục; không báo thành công khi còn bước quan trọng chưa hoàn tất.
 
-~~~json
-{
-  "reason": "Service replaced by svc-order-v2",
-  "successorServiceId": "svc-order-v2",
-  "ownerConfirmation": true,
-  "dependencyReviewId": "review-archive-208"
-}
+Không gửi secret, token production hay mật khẩu qua API quản lý lifecycle hoặc lưu chúng trong issue/audit log.
+
+## 12. Kiến trúc điều phối và các ranh giới chịu trách nhiệm
+
+~~~mermaid
+flowchart TD
+    UI["Developer Portal / Self-service UI"] --> WF["Lifecycle Workflow API"]
+    WF --> AU["AuthN/AuthZ + Policy + Approval"]
+    AU --> ST["Operation store / Audit / Idempotency"]
+    ST --> G["Git descriptor / SCM"]
+    ST --> ID["Group directory / IAM"]
+    ST --> CD["CI/CD / GitOps / Provisioning"]
+    ST --> IT["ITSM / CMDB / Retention registry"]
+    G --> ING["Catalog ingestion & reconciliation"]
+    ID --> ING
+    CD --> ING
+    ING --> CA["Software catalog / Search index"]
+    CA --> UI
+    CD --> OBS["Runtime observations / Health"]
+    OBS --> UI
 ~~~
 
-Với thao tác có tác động lớn như xóa, API nên hỗ trợ dry-run hoặc preflight để trả về dependency, policy và bước cần làm trước khi thực hiện. Yêu cầu cần có idempotency key để retry an toàn nếu client mất kết nối sau khi gửi.
+Sơ đồ là **một kiến trúc đề xuất**, không nói rằng mọi hệ thống phải được triển khai thành các service riêng hay mọi nguồn đều viết dữ liệu vào catalog. Các trách nhiệm nên tách rõ:
 
-## 12. Đồng bộ catalog với hệ thống khác
+| Thành phần | Chịu trách nhiệm |
+|---|---|
+| **Portal** | Người dùng chọn hành động, xem điều kiện, tiến độ và nơi sửa lỗi |
+| **Lifecycle workflow engine** | Điều phối các bước, checkpoint, retry/compensation và trạng thái yêu cầu |
+| **Policy/approval** | Xác định ai được đăng ký, chuyển, archive hoặc xóa đối tượng nào |
+| **SCM/source metadata** | Nguồn chuẩn của descriptor, repo, docs và các thay đổi được review |
+| **Identity/IAM** | Group active, quyền repository/deploy và các access grant |
+| **Deployment/provisioning** | Thao tác hạ tầng thực tế, health và cleanup theo policy |
+| **CMDB/ITSM/retention** | CI, change record, business impact và chính sách lưu giữ nếu tổ chức dùng |
+| **Catalog ingestion/graph/search** | Đọc nguồn, chuẩn hóa entity, tạo quan hệ và lập chỉ mục |
+| **Audit/observability** | Ai yêu cầu gì, bước nào hoàn tất, lỗi ở đâu và bằng chứng nào được dùng |
 
-Service catalog hiếm khi là nơi duy nhất lưu thông tin dịch vụ. Repository có thể chứa manifest; CI/CD biết lần triển khai gần nhất; Kubernetes phản ánh workload; cloud provider quản lý tài nguyên; hệ thống danh tính quản lý team; công cụ quan sát lưu dashboard và alert.
+### 12.1. Đừng biến catalog thành hệ thống thực thi thiếu kiểm soát
 
-Để giữ dữ liệu nhất quán, cần:
+Catalog chủ yếu trả lời “cái gì đang tồn tại, ai chịu trách nhiệm và thông tin ở đâu”. Một nút **“Delete”** xuất hiện trên portal không được tự thực hiện `kubectl delete`, xóa database hoặc xóa repo với quyền quản trị chung.
 
-- Chỉ định nguồn có thẩm quyền cho từng trường.
-- Dùng ID ổn định để ghép bản ghi giữa các hệ thống.
-- Phân biệt metadata do owner khai báo với trạng thái được phát hiện tự động.
-- Xử lý event lặp, đến trễ và sai thứ tự.
-- Đồng bộ theo sự kiện kết hợp đối soát định kỳ.
-- Ghi nhận nguồn và thời điểm cập nhật.
-- Không tự động xóa mục catalog chỉ vì một nguồn dữ liệu tạm thời không truy cập được.
+Mỗi backend thực thi phải kiểm tra quyền tại thời điểm hành động, loại tài nguyên, môi trường, quota và policy. Với thao tác phá hủy, cần bảo vệ khỏi nhầm mục tiêu bằng canonical ID, target ID và cơ chế approval tương xứng.
 
-Ví dụ, repository bị xóa có thể là dấu hiệu dịch vụ đã nghỉ, nhưng cũng có thể do repository được chuyển sang tổ chức mới. IDP nên đưa bản ghi vào trạng thái cần xác minh thay vì tự động archive hoặc delete.
+### 12.2. Một hoạt động dài có thể thất bại từng phần
 
-### 12.1. Xử lý xung đột metadata
+Ví dụ yêu cầu transfer đã cập nhật owner trong Git nhưng bước chuyển on-call thất bại. Nếu trả `SUCCEEDED`, người dùng tin rằng bàn giao hoàn tất trong khi vẫn có rủi ro vận hành.
 
-Nếu owner sửa tên dịch vụ trong catalog trong khi pipeline đồng bộ manifest ghi lại tên cũ, nền tảng cần có quy tắc giải quyết. Một số cách:
+Nên ghi:
 
-- Quy định manifest là nguồn chính cho tên kỹ thuật, còn catalog là nguồn chính cho display name.
-- Dùng field-level ownership để chỉ nguồn được ủy quyền mới có thể cập nhật trường tương ứng.
-- Phát hiện drift và yêu cầu owner xác nhận thay vì âm thầm ghi đè.
-- Ghi lịch sử giá trị cũ, giá trị mới và nguồn thay đổi.
+- Từng bước `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`, `WAITING_FOR_APPROVAL`, hoặc `MANUAL_ACTION_REQUIRED`.
+- Operation ID, target entity revision, nguồn và kết quả kiểm tra.
+- Tài nguyên/quyền nào đã thay đổi; phần nào còn phải xác minh.
+- Người có thể retry, hủy hoặc hoàn tất thủ công.
+- Trạng thái cuối `SUCCEEDED` chỉ sau khi các điều kiện chấp nhận của thao tác đạt.
 
-Đồng bộ không nên biến thành cuộc đua giữa nhiều hệ thống ghi cùng một trường. Nguồn có thẩm quyền cần được công bố và thực thi trong API.
+## 13. Các tình huống góc cạnh cần thiết kế trước
 
-## 13. Phân quyền và kiểm toán
+### 13.1. Repo bị xóa nhưng workload production vẫn chạy
 
-Các hành động trong vòng đời có mức độ tác động khác nhau. Đăng ký bản nháp có thể cho phép mọi developer; công bố service production có thể cần owner review; chuyển owner cần xác nhận của nhóm nhận; hard delete có thể cần quyền quản trị và phê duyệt riêng.
+SCM discovery không tìm thấy descriptor nữa. **Đừng tự xem service đã ngừng hoạt động.** Có thể repo bị đổi tên, permission lỗi hoặc Git API trả snapshot không đầy đủ.
 
-| Vai trò | Đăng ký/draft | Cập nhật metadata | Chuyển owner | Archive | Hard delete |
-|---|---|---|---|---|---|
-| Developer | Có thể đề xuất | Trường được phép | Có thể đề xuất | Không mặc định | Không |
-| Service owner | Có | Trong phạm vi service | Có thể khởi tạo/xác nhận | Có thể yêu cầu | Theo policy |
-| Receiving owner | Không | Sau khi nhận bàn giao | Xác nhận tiếp nhận | Theo quyền owner | Theo policy |
-| Catalog administrator | Có | Có | Điều phối hoặc xử lý ngoại lệ | Có | Chỉ khi được ủy quyền |
-| Security/data custodian | Theo phạm vi | Trường thuộc trách nhiệm | Review khi cần | Review khi cần | Phê duyệt theo retention |
+Hướng xử lý: đánh dấu `source_missing/needs_review` trong chất lượng metadata, giữ thông tin catalog gần nhất với dấu thời gian phù hợp, đối chiếu runtime, hỏi owner và khôi phục link/source khi cần.
 
-Quyền cụ thể phụ thuộc chính sách tổ chức. Nên dùng least privilege, kiểm tra cả quyền trên đối tượng và quyền thực hiện hành động. Người dùng có quyền cập nhật mô tả không mặc nhiên có quyền đổi owner hoặc xóa service.
+### 13.2. Group owner bị vô hiệu hóa khi đang chuyển giao
 
-Audit record nên ghi:
+Directory báo owner cũ inactive trước khi nhóm mới chấp thuận. Không âm thầm thay owner bằng platform team; dùng steward/system owner được policy ủy quyền để điều phối. Hiển thị rõ owner chưa xác nhận, trạng thái transfer và người xử lý tạm thời.
 
-- Đối tượng và hành động.
-- Người hoặc workload thực hiện.
-- Giá trị trước và sau khi thay đổi ở phạm vi cần thiết.
-- Lý do, request ID và approval ID.
-- Thời điểm, nguồn và kết quả.
-- Các hệ thống đích đã được cập nhật.
+### 13.3. API đã deprecated nhưng vẫn có consumer production
 
-Audit cần chống sửa đổi trái phép và có retention phù hợp. Không nên ghi secret hoặc dữ liệu nhạy cảm vào audit payload; chỉ lưu tham chiếu an toàn nếu cần.
+Không chuyển ngay sang Archived hoặc xóa API entity. Ghi rõ replacement, hỗ trợ migration, owner consumer và dữ liệu usage. Một số consumer batch có thể không xuất hiện trong telemetry ngắn hạn; cần xác minh với đội liên quan.
 
-## 14. Khôi phục mục catalog
+### 13.4. Hai provider cùng đăng ký một entity
 
-Khôi phục (restore) hữu ích khi archive hoặc soft delete được thực hiện nhầm, hoặc một dịch vụ quay lại hoạt động. Khôi phục không chỉ đổi trạng thái thành Active.
+Xóa descriptor ở một repo không bảo đảm entity mất nếu provider thứ hai tiếp tục cấp cùng canonical ref. Cần liệt kê nguồn đang sở hữu entity, xác định authority và hợp nhất/loại nguồn trùng an toàn. Không xử lý duplicate bằng cách xóa record đang dùng mà chưa xem các relation riêng.
 
-Trước khi restore, cần kiểm tra:
+### 13.5. Recreate service với tên đã retire
 
-- Repository và mã nguồn còn hợp lệ.
-- Owner hiện tại đã được xác nhận.
-- API, tài liệu và dashboard còn chính xác.
-- Tài nguyên cần thiết đã tồn tại hoặc có kế hoạch cấp phát lại.
-- Quan hệ phụ thuộc không còn trỏ đến đối tượng đã bị xóa.
-- Policy hiện tại vẫn được đáp ứng.
-- Các consumer có cần thông báo rằng dịch vụ đã hoạt động trở lại hay không.
+Một nhóm muốn tạo service mới dùng tên `checkout-api` đã archived. Có thể xảy ra **identity reuse** gây nhầm các link cũ, API consumer và audit. Nên kiểm tra tombstone/alias và áp chính sách:
 
-Nếu dịch vụ đã bị hard delete theo chính sách, restore có thể không khả thi. Trong trường hợp đó, nên tạo mục mới với ID mới và liên kết lịch sử tới mục cũ bằng quan hệ successor hoặc restored-from.
+- Nếu là **khôi phục cùng service**, thực hiện quy trình restore, tái xác minh owner, docs, permissions và target.
+- Nếu là **service khác với ranh giới mới**, dùng identity mới hoặc namespace được phê duyệt; tránh chiếm lại canonical ID cũ một cách tùy tiện.
 
-## 15. Ví dụ end-to-end: bàn giao và ngừng một dịch vụ
+### 13.6. Full scan trả thiếu dữ liệu
 
-Giả sử đội Commerce đang sở hữu order-service. Tổ chức tái cấu trúc và chuyển dịch vụ sang team Commerce Platform. Sau đó, phiên bản cũ được thay bằng một service mới.
+Một connector chỉ đọc được 60% repository do API rate limit. Không được coi 40% vắng mặt là xóa và chuyển hàng loạt entity sang Removed. Chỉ áp quy tắc phát hiện deletion sau khi snapshot hoàn chỉnh và các điều kiện nguồn, grace period được thỏa.
 
-**Bước 1: Đăng ký và công bố.** Dịch vụ hiện tại đã có ID, repository, owner, system, API, runbook và dashboard trong catalog. Metadata đã được xác minh và trạng thái là Active.
+### 13.7. Service được tắt nhưng dữ liệu cần lưu giữ
 
-**Bước 2: Chuyển owner.** Team Commerce tạo yêu cầu bàn giao. Team Commerce Platform xác nhận tiếp nhận. Workflow kiểm tra quyền trên repository, pipeline, cloud resource, secret, alert và tài liệu. Các bên thống nhất ngày hiệu lực và kế hoạch chuyển on-call.
+Decommission workload có thể hoàn tất, trong khi database chứa dữ liệu hợp đồng hoặc bản ghi audit cần giữ. Catalog có thể Archive và liên kết tới retention record; không khởi động hard delete tài nguyên từ thao tác “xóa mục catalog”. Quy trình dữ liệu phải xử lý backup, bản sao, quyền truy cập, retention và legal hold theo chính sách riêng.
 
-**Bước 3: Xác minh.** Catalog cập nhật owner mới; quyền truy cập và notification route được chuyển; team mới xác nhận truy cập được dashboard và runbook. Lịch sử owner cũ được giữ lại.
+### 13.8. Đã xóa metadata nhưng search vẫn trả kết quả
 
-**Bước 4: Công bố deprecation.** Một service mới được phát hành thay thế. Catalog đánh dấu service cũ Deprecated, chỉ rõ successor và thời hạn chuyển consumer.
+Catalog store, ingestion và search index có thể **eventually consistent**. Sau unregister, phải xác minh nguồn không tái sinh entity, index đã cập nhật, cache đã làm mới và redirect/bookmark có hành vi đúng. Không chỉ dựa trên response thành công từ một API để báo “đã xóa hoàn tất”.
 
-**Bước 5: Retire.** Consumer được chuyển sang service mới; traffic, event subscription và tài nguyên được xử lý. Workflow xác nhận không còn dependency đang hoạt động.
+## 14. Chính sách bảo mật, tuân thủ và khả năng kiểm toán
 
-**Bước 6: Archive.** Mục cũ chuyển sang Archived. Catalog giữ ID, owner cuối cùng, thời điểm archive, lý do và liên kết tới service thay thế.
+### 14.1. Phân quyền theo hành động, môi trường và mức độ ảnh hưởng
 
-**Bước 7: Xóa theo retention.** Sau khi hết thời hạn lưu giữ và không còn legal hold, quản trị viên có thẩm quyền có thể yêu cầu xóa dữ liệu catalog theo policy. Audit record được giữ theo thời hạn riêng.
+| Hành động | Quyền/kiểm tra tối thiểu |
+|---|---|
+| Đăng ký service | Requester có quyền tạo dưới owner/system; ID hợp lệ |
+| Sửa description/docs | Được phép sửa metadata tại nguồn, qua review phù hợp |
+| Chuyển owner | Incoming owner xác nhận; policy quyết định approver và access handover |
+| Deprecate API | Owner có quyền; xem consumer, replacement và thời gian thông báo |
+| Archive Component | Được phê duyệt trong phạm vi phù hợp; xác minh retirement/retention |
+| Unregister/delete metadata | Đúng source/identity, không vi phạm retention và phụ thuộc |
+| Decommission production | Quyền runtime và change policy riêng, có kế hoạch phục hồi |
+| Xóa resource chứa dữ liệu | Kiểm tra quyền hạ tầng, backup, data retention, legal hold, consumers |
 
-Luồng này cho thấy ownership transfer, deprecation, archive và delete là các bước khác nhau. Mỗi bước giải quyết một mục tiêu quản trị riêng và cần bằng chứng hoàn tất trước khi chuyển tiếp.
+Quyền **xem catalog** khác quyền **sửa owner**, khác quyền **deploy** và khác quyền **xóa database**. Các guardrail quan trọng phải đặt ở backend, không chỉ ẩn nút trên giao diện.
 
-## 16. Đo lường chất lượng vòng đời catalog
+### 14.2. Audit cần trả lời những gì?
 
-Một catalog tốt cần được đánh giá theo độ chính xác, khả năng tìm kiếm và mức độ cập nhật, không chỉ theo tổng số mục đã đăng ký.
+Một bản ghi audit hữu ích gồm:
 
-| Chỉ số | Cách đo | Ý nghĩa |
+1. **Ai** yêu cầu, phê duyệt, từ chối hoặc thực thi (principal/service account).
+2. **Làm gì** với entity ref nào, target và nguồn nào.
+3. **Trước/sau** đối với các field quan trọng, không lộ secret.
+4. **Khi nào** và theo policy phiên bản nào.
+5. **Bằng chứng** như owner attestation, CI result, source revision, kiểm tra dependency.
+6. **Operation ID** và trạng thái từng bước.
+7. **Lý do/ngoại lệ**, thời hạn và người chịu trách nhiệm.
+
+Không đẩy token, secret hoặc dữ liệu cá nhân nhạy cảm vào log. Quyền xem audit và thời hạn lưu giữ phải do chính sách của tổ chức xác định.
+
+### 14.3. Retention và quyền xóa
+
+Yêu cầu lưu giữ có thể đến từ chính sách kỹ thuật, hợp đồng, pháp lý, quản trị dữ liệu hoặc điều tra sự cố. Không có một khoảng thời gian retention phù hợp cho mọi tổ chức hoặc mọi loại record.
+
+Với yêu cầu xóa, cần xem xét:
+
+- Metadata active/archive đang nằm ở đâu, nguồn SCM nào chứa phiên bản cũ?
+- Search index, cache, backup, audit có cần xóa hoặc giữ theo chính sách nào?
+- Có legal hold, regulatory retention hoặc incident đang mở không?
+- Người yêu cầu có đúng thẩm quyền không?
+- Có thể khôi phục dữ liệu nếu xóa nhầm không; và dữ liệu nào không nên khôi phục sau khi xóa theo yêu cầu hợp lệ?
+
+**Không dùng tombstone chứa dữ liệu nhạy cảm để né một chính sách xóa.** Nếu cần ngăn tái sử dụng ID, giữ một dấu vết tối thiểu được phép lưu và được đánh giá quyền truy cập.
+
+## 15. Vận hành vòng đời và đo trải nghiệm developer
+
+IDP là sản phẩm nội bộ; không nên chỉ đếm số API call thành công hay số Component đã xóa. Cần kết hợp chất lượng quy trình, an toàn thao tác và kết quả người dùng.
+
+| Chỉ số | Cách đo đề xuất | Câu hỏi phục vụ |
 |---|---|---|
-| Tỷ lệ mục Active có owner hợp lệ | Số mục Active có owner được xác minh / tổng mục Active | Đo khả năng xác định trách nhiệm |
-| Tỷ lệ metadata đầy đủ | Số mục đạt trường bắt buộc theo loại / tổng mục cần quản lý | Đo chất lượng catalog |
-| Thời gian đăng ký đến Active | Từ lúc gửi đề xuất đến khi công bố | Đo độ thuận tiện của onboarding |
-| Thời gian hoàn tất ownership transfer | Từ lúc yêu cầu đến khi xác minh bàn giao | Phát hiện điểm nghẽn chuyển giao |
-| Tỷ lệ owner xác nhận định kỳ | Mục được owner xác nhận trong kỳ / mục cần xác nhận | Đo độ tươi của dữ liệu |
-| Số bản ghi không có owner | Đếm mục thiếu hoặc owner không còn hợp lệ | Phát hiện orphan |
-| Tỷ lệ dependency hợp lệ | Quan hệ còn đúng / tổng quan hệ cần kiểm tra | Đo độ tin cậy của graph |
-| Thời gian từ retire đến archive | Đo khoảng thời gian kết thúc dịch vụ | Theo dõi tồn đọng trong vòng đời |
-| Số yêu cầu xóa bị chặn vì dependency | Đếm theo loại dependency | Phát hiện liên kết chưa được xử lý |
-| Tỷ lệ khôi phục sau archive | Số mục được restore / số mục archived | Có thể chỉ ra archive quá sớm hoặc phân loại chưa đúng |
+| **Registration time-to-ready** | Trung vị từ yêu cầu hợp lệ đến entity tra cứu được với owner/ref tối thiểu | Developer tự tạo service nhanh không? |
+| **Self-service completion rate** | Yêu cầu đăng ký/transfer hoàn thành không cần platform can thiệp / tổng yêu cầu hợp lệ tương ứng | Workflow có thực sự self-service? |
+| **Ownership transfer lead time** | Từ đề nghị đến khi nhóm nhận, quyền và catalog đều xác minh xong | Bàn giao có bị tắc nghẽn? |
+| **Owner validity coverage** | Component có owner group active và đã xác nhận / tổng Component phải có owner | Catalog có đầu mối đáng tin? |
+| **Stale/orphan issue backlog** | Số entity/ref thiếu nguồn, trùng hoặc owner không hợp lệ theo độ tuổi | Nợ quản trị có được xử lý? |
+| **Deprecation migration completion** | Consumer đã được xác minh chuyển / tổng consumer cần chuyển | Có thể retire an toàn? |
+| **Deletion request safety** | Tỷ lệ yêu cầu destructive được kiểm tra toàn bộ điều kiện bắt buộc trước khi thực thi | Guardrail có hoạt động? |
+| **Unintended recreation rate** | Entity đã remove nhưng xuất hiện lại trái ý muốn / tổng removal | Nguồn ingestion có được quản lý? |
+| **Dangling reference rate** | Inbound/outbound ref không resolve được / tổng ref trong phạm vi | Merge/archive/delete có làm hỏng graph? |
+| **Time to find historical owner** | Thời gian xác định owner/steward của service archived | Lịch sử có hữu ích khi cần điều tra? |
+| **Workflow failure recovery time** | Thời gian từ FAILED đến khi retry/compensation hoặc bàn giao thủ công hoàn tất | Vận hành có bền vững? |
+| **Developer task success** | Người dùng hoàn thành đúng tác vụ đăng ký, chuyển owner, tìm bản archived trong bài thử | Trải nghiệm thực tế ra sao? |
 
-Chỉ số cần được phân tách theo criticality và loại dịch vụ. Một service batch chạy theo tháng không nên bị đánh giá là stale chỉ vì không có traffic hằng ngày. Tỷ lệ restore cao không nhất thiết là xấu nếu có quy trình lưu trữ nhằm hỗ trợ dịch vụ theo mùa, nhưng có thể cho thấy tiêu chí archive chưa đủ chính xác.
+### 15.1. Ví dụ tính tỷ lệ hoàn thành transfer
 
-## 17. Những sai lầm thường gặp
+Giả sử trong một quý có **40 yêu cầu chuyển owner hợp lệ**, trong đó:
 
-- **Coi catalog là danh sách tĩnh:** dữ liệu nhanh chóng lỗi thời khi owner, repository và dependency thay đổi.
-- **Cho phép đăng ký không có owner:** không ai chịu trách nhiệm cập nhật hoặc xử lý sự cố.
-- **Đổi owner chỉ trong một trường metadata:** quyền, on-call, tài liệu và tài nguyên vẫn thuộc nhóm cũ.
-- **Nhầm trạng thái deployment với lifecycle:** workload tạm thời không tồn tại không có nghĩa service đã archived.
-- **Archive thay cho deprecation:** consumer không có thời gian hoặc hướng dẫn di chuyển.
-- **Xóa catalog cùng lúc với xóa tài nguyên:** mất audit và lịch sử phụ thuộc cần thiết.
-- **Cascade delete không kiểm tra consumer:** có thể xóa nhầm tài nguyên dùng chung.
-- **Không có soft delete hoặc preflight:** một thao tác nhầm khó khôi phục.
-- **Không giữ lịch sử ownership:** khó xác định trách nhiệm ở thời điểm xảy ra sự cố.
-- **Đồng bộ hai chiều không có nguồn chuẩn:** metadata liên tục bị ghi đè và khó giải thích.
-- **Giữ bản ghi archived trong kết quả mặc định:** làm người dùng khó phân biệt dịch vụ đang hoạt động.
-- **Hard delete không xét retention và legal hold:** có thể vi phạm chính sách lưu giữ hoặc xóa dữ liệu cần thiết.
+- **28 yêu cầu** hoàn tất đầy đủ với xác nhận incoming team, quyền truy cập, catalog update và hậu kiểm mà không cần platform can thiệp thủ công.
+- **7 yêu cầu** hoàn tất nhưng cần platform team hỗ trợ.
+- **5 yêu cầu** còn chờ hoặc thất bại.
 
-## 18. Lộ trình xây dựng quản lý vòng đời catalog
+Khi đó:
 
-Đội nền tảng có thể triển khai theo từng giai đoạn:
+~~~text
+Self-service transfer completion = 28 / 40 × 100% = 70%
+Total completed transfer = (28 + 7) / 40 × 100% = 87.5%
+~~~
 
-1. **Chuẩn hóa resource model:** định nghĩa loại đối tượng, ID ổn định, owner, lifecycle state và relationship.
-2. **Thiết lập đăng ký:** tạo template, manifest hoặc API để đăng ký; kiểm tra trùng lặp và owner.
-3. **Xác minh và công bố:** áp dụng metadata requirements theo loại dịch vụ và criticality.
-4. **Quản lý owner:** xây dựng quy trình chuyển giao, xác nhận team nhận và cập nhật quyền liên quan.
-5. **Công bố deprecation:** hỗ trợ successor, thời hạn và dependency review.
-6. **Triển khai archive và restore:** giữ lịch sử, bộ lọc tìm kiếm và điều kiện khôi phục.
-7. **Thiết kế delete workflow:** preflight, approval, retention, legal hold, soft delete và hard delete.
-8. **Tích hợp hệ thống:** đồng bộ repository, directory, CI/CD, cloud và observability theo nguồn có thẩm quyền.
-9. **Đo lường chất lượng:** theo dõi owner validity, metadata completeness, stale records và thời gian xử lý.
-10. **Cải tiến định kỳ:** dùng dữ liệu và phản hồi để giảm thao tác thủ công, làm rõ policy và tối ưu trải nghiệm.
+Hai tỷ lệ trả lời hai câu hỏi khác nhau. Không tính một yêu cầu chỉ mới đổi `spec.owner` là hoàn tất nếu quyền production hoặc lịch trực vẫn chưa bàn giao theo tiêu chí.
 
-Nên bắt đầu từ một nhóm dịch vụ có owner rõ ràng, thử nghiệm đăng ký và ownership transfer trước, sau đó mở rộng sang archive/delete khi đã có dependency graph, audit và retention policy đủ tin cậy.
+### 15.2. Đừng tối ưu một chỉ số gây tác dụng ngược
 
-## 19. Kết luận
+- **Xóa nhiều entity** không đồng nghĩa catalog sạch hơn nếu đã xóa nhầm service vẫn chạy.
+- **Transfer nhanh** không có nghĩa an toàn nếu bỏ qua incoming owner attestation và quyền on-call.
+- **Registration nhiều** có thể che lấp duplicate hoặc owner không hợp lệ.
+- **Không có deletion lỗi** có thể là do hệ thống không kiểm tra hậu quả sau xóa.
 
-Quản lý vòng đời service catalog bao gồm đăng ký và xác minh metadata, cập nhật trong thời gian hoạt động, chuyển giao chủ sở hữu, deprecation, retiring, archive, restore và delete. Mỗi bước cần có trạng thái, điều kiện, quyền thực hiện, người chịu trách nhiệm và dấu vết kiểm toán rõ ràng.
+Đặt KPI chất lượng và an toàn cạnh KPI tốc độ. Với quy trình nhiều rủi ro, chậm để xác minh một dependency production có thể là hành vi phù hợp hơn tự động làm nhanh mà sai.
 
-Phân biệt archive với delete và phân biệt mục catalog với tài nguyên vật lý giúp tránh mất lịch sử hoặc xóa nhầm đối tượng đang được sử dụng. Khi IDP liên kết catalog với dependency graph, repository, hệ thống danh tính, CI/CD và công cụ vận hành, các thay đổi vòng đời có thể được thực hiện nhất quán và có thể truy vết. Điều đó giữ cho service catalog phản ánh đúng hệ thống đang tồn tại và hỗ trợ lập trình viên tìm đúng dịch vụ, đúng chủ sở hữu và đúng hướng dẫn tại mọi thời điểm.
+## 16. Runbook cho ba tình huống
+
+### 16.1. Trùng dịch vụ khi đăng ký mới
+
+**Tình huống:** developer tạo `checkout-api` từ template nhưng catalog đã có `component:default/checkout-api`.
+
+**Cách xử lý:**
+
+1. Dừng tạo thêm nguồn nếu kiểm tra trước phát hiện canonical ID trùng.
+2. Hiển thị entity hiện có theo đúng quyền của requester; không tiết lộ metadata mà người dùng không được phép xem.
+3. Cho lựa chọn hợp lệ: mở entity, đề nghị onboarding bổ sung, restore nếu chính là service đã archived, hoặc chọn identity mới.
+4. Nếu race condition khiến hai yêu cầu cùng qua validation, backend dùng unique constraint, idempotency key hoặc reservation cơ chế tương đương.
+5. Nếu có tài nguyên đã tạo dở, dùng checkpoint để reconcile; không tự cleanup dữ liệu có thể đã được sử dụng.
+
+**Không làm:** tạo `checkout-api-2` tự động mà không có ý nghĩa kiến trúc hoặc owner chấp thuận.
+
+### 16.2. Chuyển owner khi team cũ giải thể
+
+**Tình huống:** descriptor còn `old-checkout-team`, directory cho biết group đã inactive.
+
+**Cách xử lý:**
+
+1. Đánh dấu owner cần xác minh, không tuyên bố đang có owner hợp lệ.
+2. Thu thập CODEOWNERS, lịch sử repo, on-call, system steward và người quản lý đã được ủy quyền.
+3. Đề nghị incoming group nhận trách nhiệm, có checklist repo, IAM, secrets ownership, deployment và runbook.
+4. Nếu outgoing approval bất khả thi, áp chính sách exception qua system owner/security phù hợp.
+5. Cấp và xác minh quyền mới; cập nhật owner ở nguồn chuẩn, kiểm tra ingestion và search.
+6. Thu hồi quyền cũ an toàn, lưu audit và đóng issue sau hậu kiểm.
+
+**Không làm:** coi người commit gần nhất hoặc platform team mặc nhiên là owner mới.
+
+### 16.3. Yêu cầu xóa Component vẫn có deployment
+
+**Tình huống:** team đề nghị xóa `checkout-api` khỏi catalog vì “không dùng nữa”, nhưng GitOps còn application ở production.
+
+**Cách xử lý:**
+
+1. Chuyển yêu cầu về `NEEDS_REVIEW`; hiển thị đúng application, cluster, environment và timestamp.
+2. Kiểm tra quan hệ consumer/API, usage, dữ liệu và bản ghi tài nguyên. Không suy kết luận chỉ từ một nguồn đang stale.
+3. Xác nhận kế hoạch deprecation/migration và điều kiện ngừng vận hành.
+4. Để nhóm có quyền thực thi decommission theo workflow riêng; xác minh trạng thái runtime sau thực thi.
+5. Archive metadata và xử lý retention; khi đủ điều kiện, unregister tại nguồn catalog được quản lý.
+6. Xác minh entity không bị provider khác tạo lại, các ref quan trọng được điều hướng hoặc cập nhật, audit còn đầy đủ.
+
+**Không làm:** xem “Remove from catalog” là tương đương “xóa sạch ứng dụng, database và dữ liệu sản xuất”.
+
+## 17. Lộ trình triển khai cho platform team
+
+1. **Chốt định danh và taxonomy:** canonical ref, loại entity, owner group, lifecycle khai báo và mô hình source mapping.
+2. **Chọn hai use case đầu tiên:** tạo service mới qua template và chuyển owner của service hiện hữu.
+3. **Xây state machine vận hành:** request, validation, approval, execution, verification, failed/retryable, archived/removal theo chính sách.
+4. **Thiết kế policy và field ownership:** ai có quyền thay đổi, nguồn nào giữ dữ liệu chuẩn, kiểm tra nào chặn và kiểm tra nào cảnh báo.
+5. **Thêm API với idempotency và audit:** operation ID, expected revision, checkpoint và lỗi rõ nguyên nhân.
+6. **Tích hợp directory, SCM và deployment:** xác minh owner, repo, relation và workload trước các thay đổi quan trọng.
+7. **Triển khai deprecation/archive trước delete:** làm rõ replacement, consumer migration, retention và khả năng khôi phục.
+8. **Xây checklist removal và decommission riêng:** xác nhận runtime, dữ liệu, legal hold, refs, index và provider sources.
+9. **Chạy pilot với một system:** đo registration time, transfer lead time, task success và tỷ lệ lỗi hậu kiểm.
+10. **Mở rộng dần:** bổ sung Resource/API lifecycle, nhiều runtime, CMDB/ITSM nếu tổ chức cần và cải tiến self-service từ phản hồi.
+
+Đội platform sở hữu **trải nghiệm và cơ chế vòng đời**, không thể thay trách nhiệm service owner hay đội quản lý dữ liệu. Một workflow tốt cần giải thích rõ phần việc thuộc người dùng, nhóm nhận trách nhiệm và hệ thống thực thi.
+
+## 18. Bài tập tình huống
+
+**Bối cảnh:** tổ chức có 75 Component production và 20 Component experimental. Nhóm Commerce đổi tên và tách thành Checkout và Pricing. Một API checkout v1 sắp bị ngừng hỗ trợ; hai consumer production đã migration nhưng một batch job chạy hằng tuần chưa được xác nhận. Repository checkout-api đang được chuyển vào monorepo mới, workload production còn chạy ở hai region. Platform team nhận ba yêu cầu:
+
+- Đăng ký `pricing-worker` mới bằng template nhưng tên đã tồn tại trong catalog do legacy import.
+- Chuyển owner `checkout-api` từ `commerce-team` sang `checkout-team`.
+- “Xóa checkout-public-api-v1 và checkout-api cũ khỏi catalog” trước ngày triển khai phiên bản mới.
+
+**Yêu cầu:**
+
+1. Phân biệt những bước thuộc **registration**, **ownership transfer**, **deprecation**, **archival**, **catalog removal** và **decommission**.
+2. Với pricing-worker, nêu các bằng chứng để xác định record có sẵn là cùng Component logic, một service khác hay một alias cũ; giải thích vì sao không được ghi đè.
+3. Với checkout-api, thiết kế approval và checklist bàn giao giữa hai team, bao gồm repo, CI/CD, IAM, on-call, docs và audit.
+4. Với API v1, xác định điều kiện cần để sunset; giải thích vì sao batch job ít traffic không được tự coi là đã migration.
+5. Xác định dữ liệu nào cần giữ trong catalog/archive khi deployment production vẫn còn ở hai region.
+6. Nêu các nguồn cần kiểm tra trước khi unregister: Git provider, directory, API registry, GitOps/Kubernetes, consumer graph và retention.
+7. Phác thảo state machine hoặc workflow API cho một trong ba yêu cầu, kèm idempotency và xử lý thất bại từng phần.
+8. Chọn ít nhất ba KPI về an toàn/chất lượng dữ liệu và hai KPI về trải nghiệm developer.
+
+**Gợi ý hướng giải:**
+
+- Với pricing-worker, tra canonical ref, repo stable ID/module path, mapping deployment và owner; record cùng tên chưa chứng minh trùng. Nếu là legacy service hiện hữu, dùng onboarding/reconciliation thay vì tạo mới; nếu là service mới khác nghĩa, chọn ID mới theo taxonomy.
+- Với owner transfer, incoming group phải nhận trách nhiệm và quyền thực thi được kiểm chứng, sau đó cập nhật source descriptor, ref và audit; CODEOWNERS/on-call chỉ hỗ trợ xác minh.
+- Với API v1, giữ status deprecating và đường migration đến khi owner xác nhận tất cả consumer, bao gồm batch chạy theo tuần, đã xử lý; telemetry vắng trong vài ngày không đủ kết luận.
+- Với checkout-api production đa region, không ẩn/xóa ngay catalog; runtime có thể còn chạy và cần owner, runbook để xử lý sự cố.
+- Unregister catalog phải xem nguồn provider, refs, retention và index; decommission app/database là workflow riêng, được kiểm tra quyền.
+- KPI có thể gồm dangling-reference rate, owner validity, unintended recreation, transfer lead time, time-to-ready và task success.
+
+## 19. Câu hỏi tự kiểm tra
+
+1. Vì sao `spec.lifecycle: deprecated` không đồng nghĩa entity đã bị xóa hoặc workload đã dừng?
+2. Một service có thể được đăng ký vào catalog trước khi deploy không? Khi nào workflow nên báo READY?
+3. Tại sao đổi repository URL không tự động đòi đổi canonical Component ref?
+4. Điều gì cần làm nếu một service legacy có owner ref trỏ tới Group đã bị disable?
+5. Vai trò của incoming owner attestation khác gì việc sửa `spec.owner` trong Git?
+6. Với ownership transfer, tại sao phải quan tâm quyền IAM và on-call ngoài catalog metadata?
+7. Khi API bị deprecated, tại sao không thể dựa duy nhất vào việc không có trace để kết luận hết consumer?
+8. Archive và hard delete khác nhau thế nào về khả năng tra cứu, retention và khôi phục?
+9. Xóa file `catalog-info.yaml` có bảo đảm entity mất khỏi catalog không? Vì sao?
+10. Xóa entity khỏi software catalog có xóa database production không?
+11. Vì sao full scan thiếu dữ liệu không phải bằng chứng một service đã retire?
+12. Khi re-register một canonical ID từng bị retire, cần kiểm tra những gì?
+13. Độ mới của status GitOps ảnh hưởng thế nào đến quyết định cho phép xóa mục catalog?
+14. Tại sao nên tách workflow state, component lifecycle và runtime health?
+15. Với một yêu cầu chuyển owner thất bại sau khi đã cấp quyền Git, làm thế nào báo trạng thái và khôi phục an toàn?
+16. Những bằng chứng tối thiểu nào cần lưu cho audit của một yêu cầu xóa metadata?
+17. Tỷ lệ transfer được đánh dấu thành công cao có thể che giấu vấn đề gì?
+18. Làm sao một IDP vừa hỗ trợ developer tự phục vụ vừa bảo đảm các thao tác phá hủy được kiểm soát?
+
+## Kết luận
+
+Quản lý vòng đời software catalog không dừng ở việc tạo và xóa một dòng metadata. Nó đòi hỏi **định danh ổn định, nguồn dữ liệu rõ ràng, ownership thực sự được bàn giao, lộ trình deprecation, lưu trữ có chính sách và quy trình loại bỏ an toàn**. Một Component đã archived vẫn có thể chứa tri thức cần thiết cho lịch sử và vận hành; ngược lại, xóa metadata chưa bao giờ tự chứng minh deployment hay dữ liệu hạ tầng đã được decommission.
+
+Trong **Internal Developer Platform**, các quy trình này phải kết nối với **template, self-service API, service catalog, cấp tài nguyên, golden path, guardrail và vận hành**. Một trải nghiệm tốt giúp developer thực hiện đúng hành động, thấy rõ tiến độ và nguyên nhân bị chặn; đồng thời bảo đảm mỗi bước thay đổi trách nhiệm hoặc xóa bỏ có bằng chứng, quyền phù hợp và khả năng kiểm chứng sau thực thi.

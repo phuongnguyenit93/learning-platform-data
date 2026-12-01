@@ -1,502 +1,1007 @@
 # Quản lý tài nguyên dùng chung và ranh giới quyền sở hữu
 
-Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, yêu cầu năng lực hạ tầng và triển khai theo những lộ trình được tổ chức hỗ trợ. Đằng sau trải nghiệm tự phục vụ đó là một mô hình tài nguyên xác định ai sở hữu từng tài nguyên, ai được sử dụng, ai chịu chi phí, ai vận hành và điều gì xảy ra khi tài nguyên không còn cần thiết.
+Một **Internal Developer Platform (IDP)** có thể cho phép developer tạo dịch vụ, cấp tài nguyên và triển khai chỉ qua vài lựa chọn trong portal. Tuy nhiên, những lựa chọn “tạo queue”, “kết nối database” hoặc “sử dụng Redis” không nhất thiết tương ứng với **một hạ tầng vật lý dành riêng cho một dịch vụ**. Một cụm PostgreSQL có thể phục vụ nhiều database logic, một message broker có thể phục vụ nhiều topic, một cluster Kubernetes có thể chạy hàng trăm workload và một API gateway có thể định tuyến yêu cầu cho nhiều team.
 
-Trong `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, nhiều năng lực có thể được dùng chung: cụm Kubernetes, mạng, registry image, hệ thống quan sát, cơ sở dữ liệu, hàng đợi, runner CI, secrets manager hoặc nền tảng triển khai. Dùng chung giúp tăng hiệu quả sử dụng và giảm công việc lặp lại, nhưng cũng làm tăng yêu cầu về cách ly, quyền truy cập, giới hạn tiêu thụ và trách nhiệm khi có sự cố. Nếu ranh giới quyền sở hữu không rõ, một nhóm có thể vô tình ảnh hưởng đến nhóm khác, tài nguyên không có người chịu trách nhiệm hoặc chi phí không được phân bổ đúng.
+Tài nguyên dùng chung giúp tận dụng công suất, giảm chi phí và tập trung vận hành. Nhưng nó cũng làm xuất hiện những câu hỏi khó hơn nhiều so với “resource có owner nào?”:
 
-Bài học này trình bày cách xây dựng mô hình tài nguyên cho IDP, phân biệt tài nguyên dùng chung với tài nguyên dành riêng, xác định ranh giới sở hữu và thiết kế quy trình cấp phát, vận hành, thu hồi có thể kiểm soát.
+- Ai chịu trách nhiệm khi **hạ tầng dùng chung** bị lỗi?
+- Ai có quyền tạo **resource logic** hoặc **binding** trên hạ tầng đó?
+- Một nhóm được đọc dữ liệu hoặc làm ảnh hưởng nhóm khác tới mức nào?
+- Ai chịu chi phí của công suất dùng chung và lưu lượng từng consumer?
+- Khi một service bị **retired**, nền tảng có được xóa broker hoặc database cluster không?
+- Nếu cần nâng version, đổi region hoặc thay nhà cung cấp, ai phê duyệt và phải thông báo cho những consumer nào?
 
-## 1. Tài nguyên trong Internal Developer Platform
+Bài này thuộc chương **Mô hình tài nguyên** của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Trong hướng tiếp cận IDP như một **sản phẩm nội bộ**, platform team cung cấp service catalog, template, self-service API, golden path và guardrail để developer tự phục vụ mà không cần biết toàn bộ chi tiết hạ tầng. Việc quản lý shared resource phải trở thành **một phần của mô hình sản phẩm, quan hệ và chính sách**, chứ không phải một bảng tính các nhóm đang dùng chung tài nguyên.
 
-Tài nguyên (resource) là năng lực hoặc đối tượng kỹ thuật mà một dịch vụ cần để phát triển, triển khai và vận hành. Tài nguyên có thể là hạ tầng vật lý, tài nguyên cloud, dịch vụ được quản lý, cấu hình logic hoặc năng lực nền tảng.
+Các tên thực thể, API, YAML và policy sau đây là **thiết kế minh họa** để học cách suy luận; không phải schema được chuẩn hóa cho tất cả các IDP hoặc cấu hình có thể áp dụng nguyên xi lên cloud/Kubernetes.
 
-Một số nhóm tài nguyên thường gặp:
+## 1. Mục tiêu học tập
 
-| Nhóm | Ví dụ | Nhu cầu quản lý chính |
-|---|---|---|
-| Tính toán | VM, container, pod, node pool, serverless function | CPU, bộ nhớ, autoscaling, quota và cách ly workload |
-| Lưu trữ | Block volume, object storage, file share, backup | Dung lượng, độ bền, mã hóa, lưu giữ và khôi phục |
-| Dữ liệu | Database, cache, data warehouse | Quyền truy cập, phân loại dữ liệu, sao lưu, hiệu năng và vòng đời |
-| Mạng | VPC, subnet, load balancer, DNS, firewall rule | Phân đoạn mạng, luồng truy cập, địa chỉ và giới hạn kết nối |
-| Tích hợp | Queue, topic, event bus, API gateway | Quyền publish/subscribe, quota, schema và xử lý lỗi |
-| Chuỗi cung ứng phần mềm | Repository, artifact registry, CI runner, signing service | Quyền ghi/đọc, tính toàn vẹn artifact, quota và audit |
-| Quan sát | Log pipeline, metric workspace, tracing backend, alert channel | Phân vùng dữ liệu, retention, chi phí ingest và quyền xem |
-| Bảo mật | Secret, certificate, key, identity, policy | Phạm vi truy cập, luân chuyển, thu hồi và bằng chứng kiểm soát |
-| Môi trường | Development, test, staging, production | Cách ly, dữ liệu, quyền triển khai và chính sách khác nhau |
+Sau bài học, bạn có thể:
 
-Không phải mọi tài nguyên đều được cấp theo cùng cách. Một database có thể là một instance riêng cho từng dịch vụ, một database dùng chung với schema tách biệt, hoặc một dịch vụ database multi-tenant. Một cụm Kubernetes có thể được nhiều nhóm dùng chung nhưng mỗi nhóm chỉ có quyền trong namespace của mình. Mô hình cần mô tả cả tài nguyên vật lý lẫn các đơn vị logic mà người dùng thực sự yêu cầu.
+1. Phân biệt **shared infrastructure**, **shared platform product**, **logical resource**, **resource instance** và **consumer binding**.
+2. Phân công đúng **accountable owner**, **operator**, **data owner**, **consumer owner**, **support team** và **người có quyền thay đổi**.
+3. Biểu diễn quan hệ sử dụng nhiều-nhiều trong service catalog mà không đánh đồng owner với người sử dụng.
+4. Xác định ranh giới **tenant, environment, identity, network, data và quota** cho tài nguyên dùng chung.
+5. Thiết kế API tự phục vụ để xin quyền sử dụng, thay đổi và thu hồi binding theo điều kiện.
+6. Áp dụng chính sách ngăn truy cập xuyên tenant, vượt quota, thay đổi gây ảnh hưởng dây chuyền và xóa nhầm tài nguyên dùng chung.
+7. Xây dựng quy trình change management, version upgrade, incident response, cost allocation và migration.
+8. Kiểm thử tính cô lập, điều kiện sẵn sàng, tác động của thay đổi và chất lượng trải nghiệm developer.
 
-## 2. Các khái niệm cần tách biệt
+## 2. Tình huống xuyên suốt: nền tảng đặt chỗ và thông báo
 
-Khi thiết kế mô hình tài nguyên, cần phân biệt một số vai trò thường bị gộp làm một:
+Giả sử hệ thống <code>rental-core</code> có ba service:
 
-- **Chủ sở hữu (owner):** cá nhân hoặc nhóm chịu trách nhiệm về mục đích sử dụng, quyết định thay đổi và vòng đời tài nguyên.
-- **Người sử dụng (consumer):** dịch vụ, nhóm hoặc workload được phép dùng tài nguyên.
-- **Người vận hành (operator):** nhóm duy trì nền tảng, cập nhật, giám sát, khôi phục và xử lý sự cố ở lớp hạ tầng hoặc dịch vụ dùng chung.
-- **Người cấp phát (provisioner):** hệ thống hoặc vai trò thực hiện tạo, cấu hình và thu hồi tài nguyên theo yêu cầu đã được xác thực.
-- **Người chịu chi phí (cost owner):** nhóm hoặc đơn vị mà chi phí sử dụng được ghi nhận hoặc phân bổ.
+- <code>booking</code>: tạo, sửa và xác nhận đơn đặt chỗ; owner là <code>team-rentals</code>.
+- <code>notification</code>: gửi thông báo qua email/push; owner là <code>team-messaging</code>.
+- <code>reporting</code>: phân tích dữ liệu theo lịch; owner là <code>team-analytics</code>.
 
-Một nhóm có thể giữ nhiều vai trò, nhưng không nên giả định chúng luôn trùng nhau. Đội nền tảng có thể sở hữu và vận hành một cụm Kubernetes; nhóm sản phẩm sở hữu workload chạy trên cụm; tài chính phân bổ chi phí theo nhãn của nhóm sản phẩm. Trong mô hình này, nhóm sản phẩm chịu trách nhiệm về mức tiêu thụ của workload, còn đội nền tảng chịu trách nhiệm về sức khỏe của cụm.
+Cả ba được triển khai ở production. Đội platform vận hành một **message broker managed** dùng chung. <code>booking</code> phát sự kiện <code>BookingConfirmed</code>; <code>notification</code> và <code>reporting</code> nhận sự kiện cho mục đích riêng.
 
-### 2.1. Ranh giới quyền sở hữu
-
-Ranh giới quyền sở hữu (ownership boundary) xác định nơi trách nhiệm và quyền kiểm soát của một bên bắt đầu và kết thúc. Ranh giới có thể được xác định theo:
-
-- **Tổ chức hoặc đơn vị:** toàn công ty, khối, phòng ban hoặc nhóm.
-- **Sản phẩm hoặc dịch vụ:** một service ID, application hoặc workload.
-- **Môi trường:** development, staging, production hoặc vùng triển khai.
-- **Tài nguyên logic:** namespace, database schema, bucket prefix, queue hoặc tenant.
-- **Lớp nền tảng:** hạ tầng vật lý, control plane, cluster, shared service hoặc workload.
-
-Ranh giới cần đủ rõ để trả lời: ai có quyền tạo, ai được thay đổi cấu hình, ai xem được dữ liệu, ai nhận cảnh báo, ai xử lý sự cố và ai có quyền thu hồi tài nguyên.
-
-### 2.2. Quyền sở hữu không đồng nghĩa quyền truy cập
-
-Chủ sở hữu tài nguyên không nhất thiết cần quyền quản trị mọi lớp hạ tầng. Ngược lại, người vận hành nền tảng có quyền quản trị hạ tầng không đồng nghĩa được phép đọc dữ liệu nghiệp vụ của mọi workload. Cần tách quyền theo nhiệm vụ và lớp tài nguyên.
-
-Ví dụ, nhóm nền tảng có thể nâng cấp node pool và kiểm tra trạng thái cụm nhưng không được truy cập nội dung dữ liệu hóa đơn trong database của một dịch vụ. Nhóm sở hữu dịch vụ có thể quản lý schema, tài khoản ứng dụng và cấu hình kết nối được cấp, nhưng không được thay đổi firewall dùng chung của toàn cụm.
-
-## 3. Phân loại tài nguyên dùng chung và tài nguyên dành riêng
-
-### 3.1. Tài nguyên dùng chung
-
-Tài nguyên dùng chung (shared resource) phục vụ nhiều nhóm hoặc nhiều dịch vụ trên cùng một nền tảng vật lý hay dịch vụ quản lý. Các consumer chia sẻ một phần năng lực, chi phí hoặc miền vận hành.
-
-Ví dụ:
-
-- Một cluster Kubernetes chạy workload của nhiều nhóm trong các namespace khác nhau.
-- Một artifact registry lưu image của nhiều dịch vụ với repository và quyền riêng.
-- Một nền tảng observability tiếp nhận log, metric và trace từ nhiều workload.
-- Một message broker phục vụ nhiều tenant với topic, queue hoặc virtual host riêng.
-- Một cụm database cung cấp nhiều database hoặc schema cho các dịch vụ khác nhau.
-
-Lợi ích chính là tận dụng năng lực, giảm số lượng hệ thống cần vận hành, chuẩn hóa cấu hình và giúp nhóm mới tiếp cận dịch vụ nhanh hơn. Đổi lại, nền tảng phải kiểm soát tranh chấp tài nguyên, ảnh hưởng chéo, quyền truy cập, giới hạn tiêu thụ và phạm vi sự cố.
-
-### 3.2. Tài nguyên dành riêng
-
-Tài nguyên dành riêng (dedicated resource) được phân bổ cho một nhóm, dịch vụ hoặc workload cụ thể. Nó có thể là hạ tầng vật lý riêng, instance riêng hoặc một phân vùng logic được bảo đảm không dùng chung theo mức cam kết.
-
-Ví dụ:
-
-- Một database instance riêng cho workload có yêu cầu cách ly cao.
-- Một node pool riêng cho workload cần cấu hình phần cứng hoặc lịch bảo trì đặc thù.
-- Một account cloud riêng cho môi trường production có yêu cầu quản trị độc lập.
-- Một runner chuyên dụng cho tác vụ build cần phần cứng đặc biệt.
-
-Tài nguyên dành riêng giúp kiểm soát hiệu năng, thay đổi và phạm vi ảnh hưởng tốt hơn trong một số trường hợp. Tuy nhiên, nó có thể làm tăng chi phí, công việc vận hành và nguy cơ sử dụng năng lực thấp. Dedicated không tự động đồng nghĩa với an toàn; vẫn cần phân quyền, giám sát, backup, vá lỗi và quy trình thu hồi.
-
-### 3.3. So sánh
-
-| Tiêu chí | Dùng chung | Dành riêng |
-|---|---|---|
-| Hiệu quả sử dụng | Có thể cao nhờ chia sẻ tải | Có thể thấp nếu tải không đều |
-| Chi phí | Chia sẻ chi phí nền tảng, cần phân bổ hợp lý | Thường gắn với một nhóm hoặc dịch vụ cụ thể |
-| Cách ly | Cần cơ chế phân vùng và giới hạn mạnh | Có thể có ranh giới hạ tầng rõ hơn, tùy cách triển khai |
-| Ảnh hưởng chéo | Có nguy cơ noisy neighbor hoặc lỗi lan truyền | Thường giảm ảnh hưởng từ consumer khác |
-| Vận hành | Chuẩn hóa và tập trung | Có thể phát sinh nhiều cấu hình và instance riêng |
-| Tùy chỉnh | Giới hạn bởi nhu cầu chung | Linh hoạt hơn trong phạm vi được phép |
-| Khả năng mở rộng | Dựa vào capacity chung và quota | Cần kế hoạch năng lực cho từng đơn vị |
-
-Quyết định nên dựa trên yêu cầu cách ly, mức độ quan trọng, đặc điểm tải, độ nhạy dữ liệu, chi phí và khả năng vận hành. Không nên mặc định mọi dịch vụ đều cần tài nguyên riêng hoặc mọi workload đều phù hợp với mô hình dùng chung.
-
-## 4. Mô hình nhiều tầng: nền tảng, nhóm, dịch vụ và môi trường
-
-Một mô hình sở hữu dễ hiểu thường có nhiều tầng. Tầng cao hơn quản lý năng lực và chính sách chung; tầng thấp hơn quản lý mục đích sử dụng và cấu hình của workload.
-
-| Tầng | Ví dụ thực thể | Trách nhiệm điển hình |
-|---|---|---|
-| Tổ chức | Organization, business unit | Chính sách chung, ngân sách, phân loại dữ liệu và ranh giới quản trị |
-| Nền tảng | Cloud account, cluster, network, shared database service | Năng lực dùng chung, bảo mật nền tảng, độ sẵn sàng và capacity |
-| Nhóm | Team, namespace group, cost center | Người chịu trách nhiệm, quota nhóm, quyền thành viên và phân bổ chi phí |
-| Dịch vụ | Service, application, workload | Mục đích sử dụng, cấu hình ứng dụng, mức tiêu thụ và vòng đời |
-| Môi trường | Development, staging, production | Chính sách triển khai, dữ liệu, quyền và mức độ bảo vệ theo môi trường |
-| Tài nguyên con | Database, queue, bucket, secret, deployment | Cấu hình, quan hệ phụ thuộc, quyền sử dụng và trạng thái vòng đời |
-
-Không phải tổ chức nào cũng cần đủ các tầng hoặc dùng cùng tên. Điều quan trọng là xác định quan hệ cha-con và kế thừa chính sách. Một dịch vụ có thể thuộc một nhóm, có nhiều môi trường và tiêu thụ nhiều tài nguyên. Một tài nguyên dùng chung có thể phục vụ nhiều dịch vụ, vì vậy quan hệ không phải lúc nào cũng là cây đơn giản.
-
-### 4.1. Quan hệ sở hữu và quan hệ sử dụng
-
-Hãy mô hình hóa riêng:
-
-- **Owns:** một chủ thể chịu trách nhiệm về vòng đời tài nguyên.
-- **Uses:** một dịch vụ hoặc workload tiêu thụ tài nguyên.
-- **Operates:** một nhóm vận hành lớp hạ tầng hoặc dịch vụ nền tảng.
-- **Funds / charged to:** đơn vị chịu chi phí hoặc được phân bổ chi phí.
-- **Depends on:** một dịch vụ cần tài nguyên hoặc dịch vụ khác để hoạt động.
-
-Một tài nguyên có thể có một owner chính nhưng nhiều consumer. Một shared service có thể do đội nền tảng vận hành, được nhiều nhóm dùng và chi phí được phân bổ theo mức tiêu thụ. Nếu chỉ lưu một trường `owner`, catalog sẽ khó thể hiện đầy đủ các quan hệ này.
-
-## 5. Thiết kế tài nguyên dùng chung an toàn
-
-Dùng chung không có nghĩa là mọi consumer nhìn thấy hoặc thay đổi cùng một không gian. Nền tảng cần định nghĩa ranh giới logic và các kiểm soát tại nhiều lớp.
-
-### 5.1. Phân vùng (tenancy)
-
-Tenancy mô tả cách nhiều nhóm hoặc workload cùng sử dụng một nền tảng. Có thể phân vùng bằng account, project, namespace, schema, database, bucket, topic, virtual host hoặc một định danh tenant riêng.
-
-Ví dụ, trong Kubernetes, namespace giúp tổ chức tài nguyên và áp dụng một số quyền, quota, network policy. Tuy nhiên, namespace không phải ranh giới cách ly tuyệt đối cho mọi mối đe dọa. Cần xem xét thêm quyền RBAC, network policy, admission policy, giới hạn tài nguyên, cấu hình node và mức độ tin cậy giữa các workload.
-
-Với database dùng chung, có thể phân tách bằng database riêng, schema riêng hoặc row-level security. Mỗi lựa chọn có mức cách ly, độ phức tạp vận hành và nguy cơ cấu hình sai khác nhau. Với dữ liệu nhạy cảm hoặc yêu cầu cách ly cao, một instance riêng hoặc account riêng có thể phù hợp hơn.
-
-### 5.2. Cách ly tài nguyên và noisy neighbor
-
-Noisy neighbor xảy ra khi một consumer sử dụng quá nhiều năng lực dùng chung và làm giảm chất lượng dịch vụ của consumer khác. Các biện pháp giảm thiểu gồm:
-
-- CPU và memory requests/limits hoặc quota tương đương.
-- Giới hạn số kết nối, throughput, queue depth, storage và tốc độ API.
-- Priority và scheduling policy có quy tắc rõ.
-- Capacity planning, autoscaling và cảnh báo ngưỡng.
-- Phân loại workload và tách node pool hoặc instance khi cần.
-- Theo dõi mức sử dụng theo tenant, nhóm và dịch vụ.
-
-Giới hạn cần phù hợp với đặc tính tài nguyên. CPU có thể được chia sẻ theo thời gian; bộ nhớ vượt giới hạn có thể làm workload bị dừng; storage cần quota dung lượng và IOPS; message broker cần kiểm soát tốc độ publish và consumer lag. Một con số quota chung cho mọi loại tài nguyên thường không đủ.
-
-### 5.3. Ranh giới mạng
-
-Mạng dùng chung cần xác định luồng nào được phép đi qua, từ đâu tới đâu và vì mục đích gì. Network policy, security group, firewall, subnet, private endpoint và API gateway có thể giúp thực thi các ranh giới đó.
-
-Không nên mặc định các workload cùng một cluster được phép kết nối với nhau. Hãy dùng nguyên tắc từ chối mặc định khi phù hợp, mở đúng luồng cần thiết và ghi nhận chủ sở hữu của rule. Quy trình thu hồi cần loại bỏ các rule không còn được sử dụng để tránh tích lũy quyền truy cập.
-
-### 5.4. Ranh giới dữ liệu và secret
-
-Log, metric, trace, backup và dữ liệu ứng dụng có thể chứa thông tin nhạy cảm. Nền tảng cần xác định quyền đọc, thời hạn lưu giữ, phân vùng tenant và cách xử lý khi dữ liệu được xuất hoặc xóa. Secret cần được cấp theo danh tính workload hoặc service account, có phạm vi hẹp, được luân chuyển và thu hồi khi không còn cần.
-
-Một nhóm có quyền triển khai workload không nên mặc nhiên có quyền đọc secret của mọi workload khác. Tương tự, quyền truy cập dashboard tổng hợp không có nghĩa người dùng được xem mọi log hoặc payload thuộc tenant khác.
-
-## 6. Mô hình quyền sở hữu và trách nhiệm
-
-Ranh giới sở hữu cần được phản ánh trong metadata, quyền và quy trình. Một bảng RACI có thể giúp xác định ai chịu trách nhiệm thực hiện (Responsible), ai chịu trách nhiệm cuối cùng (Accountable), ai cần được tham vấn (Consulted) và ai cần được thông báo (Informed).
-
-Ví dụ cho một cluster Kubernetes dùng chung:
-
-| Hoạt động | Đội nền tảng | Nhóm sản phẩm | Đội bảo mật |
-|---|---|---|---|
-| Cập nhật control plane và node | A/R | I | C |
-| Tạo workload trong namespace | C | A/R | I hoặc C theo chính sách |
-| Quản lý cấu hình ứng dụng | I hoặc C | A/R | C khi liên quan kiểm soát |
-| Thiết lập ranh giới mạng dùng chung | A/R | C | C hoặc A theo mô hình quản trị |
-| Xử lý lỗi ứng dụng | C | A/R | I nếu có sự cố bảo mật |
-| Xử lý lỗi của cluster | A/R | C | I hoặc C |
-| Phân bổ quota và capacity | A/R | C | C |
-
-Ký hiệu A/R cần được điều chỉnh theo cấu trúc tổ chức; mỗi hoạt động nên có một bên Accountable rõ ràng. Bảng này là ví dụ để thảo luận, không phải quy tắc cố định cho mọi công ty.
-
-### 6.1. Trách nhiệm của đội nền tảng
-
-Đội nền tảng thường chịu trách nhiệm về control plane, độ sẵn sàng của dịch vụ dùng chung, bảo mật hạ tầng, cập nhật, backup của lớp nền tảng, quota cấp cao, quan sát và công cụ tự phục vụ. Đội này cần công bố khả năng, giới hạn, SLO, cửa sổ bảo trì và cách yêu cầu hỗ trợ.
-
-### 6.2. Trách nhiệm của nhóm sở hữu dịch vụ
-
-Nhóm sản phẩm chịu trách nhiệm về workload, cấu hình ứng dụng, mức tiêu thụ tài nguyên, dữ liệu nghiệp vụ, quyền của ứng dụng, mục tiêu vận hành và việc dọn dẹp khi dịch vụ kết thúc. Nhóm cũng cần khai báo owner và liên hệ để nền tảng biết ai xử lý khi phát sinh vấn đề.
-
-### 6.3. Trách nhiệm chung
-
-Một số hoạt động cần phối hợp: capacity planning, phân tích chi phí, đánh giá rủi ro, thay đổi kiến trúc, xử lý sự cố ảnh hưởng nhiều tenant và ngừng dịch vụ có phụ thuộc chung. Cần có quy trình xác định đầu mối, mức độ ưu tiên và cách truyền thông.
-
-## 7. Quy trình tự phục vụ để yêu cầu tài nguyên
-
-Self-service API hoặc portal nên cho phép người dùng yêu cầu tài nguyên thông qua một hợp đồng rõ ràng. Người dùng khai báo mục đích và các thuộc tính cần thiết; nền tảng xác thực quyền, kiểm tra chính sách, cấp phát và đăng ký tài nguyên vào catalog.
-
-Một quy trình điển hình:
-
-```mermaid
+~~~mermaid
 flowchart TD
-    A[Chọn loại tài nguyên] --> B[Khai báo dịch vụ, môi trường và nhu cầu]
-    B --> C[Xác thực danh tính và quyền]
-    C --> D[Kiểm tra policy, quota và ngân sách]
-    D -->|Không đạt| E[Trả lý do và hướng xử lý]
-    D -->|Đạt| F[Provisioning]
-    F --> G[Thiết lập quyền và cấu hình]
-    G --> H[Đăng ký metadata và quan hệ]
-    H --> I[Trả trạng thái và hướng dẫn sử dụng]
-```
+    PLAT["Platform team: operator của broker"] --> BROKER["Shared broker instance: event-prod"]
+    BOOK["Service: booking / team-rentals"] --> TOPIC["Logical topic: booking-confirmed"]
+    TOPIC --> BROKER
+    BOOK --> PUB["Producer binding"]
+    PUB --> TOPIC
+    TOPIC --> SUB1["Consumer binding: notification"]
+    TOPIC --> SUB2["Consumer binding: reporting"]
+    SUB1 --> NOTI["Service: notification / team-messaging"]
+    SUB2 --> REP["Service: reporting / team-analytics"]
+~~~
+
+Đây là một mô hình **chia sẻ hạ tầng nhưng không chia sẻ trách nhiệm nghiệp vụ như nhau**:
 
-### 7.1. Hợp đồng yêu cầu tài nguyên
+- Platform team vận hành broker, đảm bảo capacity, nâng cấp, giám sát và đường hỗ trợ hạ tầng.
+- Team rentals chịu trách nhiệm **hợp đồng sự kiện** và những thay đổi đối với topic do họ sở hữu.
+- Team messaging và analytics sở hữu consumer của mình, xử lý retry, idempotency, xử lý dữ liệu và giám sát các luồng tiêu thụ.
+- Bộ phận quản trị dữ liệu có thể thiết lập quy tắc về classification, retention và những consumer được phép nhận nội dung sự kiện.
+
+Nếu broker lỗi, platform team xử lý hệ thống chung. Nếu payload <code>BookingConfirmed</code> sai semantics, owner của nguồn sự kiện cần tham gia giải quyết. Nếu reporting xử lý sự kiện chậm và đầy backlog, reporting team xử lý consumer của mình, trừ khi nguyên nhân là lỗi hệ thống dùng chung.
+
+## 3. Những kiểu “dùng chung” thường gặp
+
+Không phải mọi tài nguyên được gọi là shared đều có cấu trúc giống nhau.
+
+| Kiểu chia sẻ | Ví dụ | Đơn vị cô lập thông dụng | Rủi ro cần kiểm tra |
+| --- | --- | --- | --- |
+| **Shared compute** | Cluster Kubernetes phục vụ nhiều namespace | Namespace, workload identity, network policy, node pool | Noisy neighbor, rò rỉ quyền, thiếu capacity |
+| **Shared data platform** | PostgreSQL server hoặc database cluster | Database/schema/role, đôi khi instance riêng | Truy cập chéo, contention, backup/restore không tách |
+| **Shared messaging** | Kafka-like broker, managed queue service | Topic/queue, consumer group, ACL | ACL sai, backlog, retention, event contract |
+| **Shared cache** | Redis cluster dùng chung | Namespace/key prefix, database logic hoặc instance | Key collision, eviction, memory exhaustion, dữ liệu lẫn |
+| **Shared ingress** | API gateway hoặc ingress controller | Route/hostname, cert, policy | Route conflict, giới hạn request, thay đổi TLS |
+| **Shared observability** | Logging, tracing, metrics backend | Tenant/project, index, access filter | Thông tin nhạy cảm trong log, retention, query quá tải |
+| **Shared identity/secrets** | Identity provider, secrets manager | Principal, path, role, scope | Lộ credential, cấp quyền quá rộng |
+| **Shared network/platform** | VPC, DNS, service mesh, NAT | Policy/routing boundary | Ảnh hưởng chéo, chi phí, điểm lỗi chung |
+
+Một broker nhiều tenant vẫn có thể cung cấp **topic logic riêng**. Một database server chia sẻ không có nghĩa hai service được dùng cùng database/schema; điều đó tùy theo yêu cầu dữ liệu và chính sách cô lập. Nên mô tả **mức chia sẻ cụ thể** thay vì chỉ gắn nhãn <code>shared=true</code>.
+
+### 3.1. Bốn tầng thực thể cần tách
+
+1. **Platform product:** năng lực được công bố cho developer, ví dụ <code>Messaging Standard</code>.
+2. **Shared provider instance:** hạ tầng broker, cluster hoặc gateway thực tế do platform vận hành.
+3. **Logical resource:** topic, queue, database, bucket hoặc route có danh tính và hợp đồng riêng.
+4. **Binding/entitlement:** quan hệ có điều kiện giữa một consumer/producer và resource logic, có quyền sử dụng cụ thể.
 
-Một yêu cầu nên có tối thiểu:
+Nhờ tách bốn tầng, platform có thể chuyển một topic sang broker mới mà không nhất thiết thay service ID hoặc bắt mọi developer biết external broker hostname.
+
+### 3.2. “Một cái chung” không tự động là một đơn vị ownership
+
+Một cluster có thể có một platform owner, nhưng mỗi namespace do một team khác sở hữu. Một topic có thể có một data producer owner, song có nhiều consumer độc lập. Không nên thiết kế bảng <code>resource.owner</code> chứa chuỗi email nối bằng dấu phẩy rồi coi mỗi consumer là owner của broker.
+
+## 4. Các vai trò ownership và trách nhiệm
+
+Tài nguyên dùng chung cần nhiều loại trách nhiệm, nhưng **không được mơ hồ về quyền quyết định cuối cùng**.
+
+| Vai trò | Trách nhiệm chính | Ví dụ với broker |
+| --- | --- | --- |
+| **Platform product owner** | Định nghĩa service class, giới hạn, roadmap và hỗ trợ của sản phẩm nội bộ | Product owner của Messaging Platform |
+| **Accountable infrastructure owner** | Chịu trách nhiệm cuối cùng với shared instance | Team platform messaging |
+| **Operator** | Provisioning, patch, backup, capacity, giám sát, incident hạ tầng | SRE/platform operator |
+| **Logical resource owner** | Quản lý hợp đồng topic/queue và lifecycle của resource logic | <code>team-rentals</code> |
+| **Producer owner** | Bảo đảm chất lượng và tính đúng đắn thông điệp phát ra | Booking team |
+| **Consumer owner** | Quản lý ứng dụng nhận, offsets/ack, retry, xử lý dữ liệu | Messaging hoặc Analytics team |
+| **Data owner/steward** | Định nghĩa phân loại, quyền chia sẻ, retention và mục đích dùng dữ liệu | Đơn vị chịu trách nhiệm dữ liệu booking |
+| **Support/on-call owner** | Tiếp nhận và điều phối sự cố theo phạm vi | Platform on-call và on-call từng service |
+| **Security/policy authority** | Định nghĩa guardrail, ngoại lệ và phạm vi quyền | Security/governance team |
 
-- `resource_type`: loại tài nguyên, ví dụ database, queue hoặc bucket.
-- `service_id`: dịch vụ sử dụng tài nguyên.
-- `environment`: môi trường đích.
-- `owner_team`: nhóm chịu trách nhiệm.
-- `purpose`: mục đích sử dụng hoặc loại workload.
-- `size` hoặc `capacity`: nhu cầu năng lực ban đầu.
-- `data_classification`: phân loại dữ liệu nếu liên quan.
-- `retention` và `backup`: yêu cầu lưu giữ và khôi phục.
-- `network_access`: luồng truy cập cần thiết.
-- `cost_center` hoặc thông tin phân bổ chi phí nếu áp dụng.
+Nhiều vai trò có thể do một team kiêm nhiệm, nhưng không nên suy ra:
 
-Không nên yêu cầu người dùng nhập thủ công thông tin mà nền tảng có thể xác định an toàn từ danh tính hoặc catalog. Tuy nhiên, không được tự suy đoán các thuộc tính quan trọng như phân loại dữ liệu, chủ sở hữu hay mức độ quan trọng nếu chưa có nguồn đáng tin cậy.
+- Operator broker **được quyền đọc dữ liệu khách hàng** chỉ vì họ quản trị hạ tầng.
+- Consumer **được thay schema hoặc retention** của topic chỉ vì đang dùng topic đó.
+- Team tạo service **có quyền xóa shared instance** do platform sở hữu.
+- Platform team **chịu trách nhiệm đúng đắn nội dung nghiệp vụ** của mọi event qua broker.
+
+### 4.1. Nguyên tắc một đầu mối giải trình cho từng đối tượng
+
+Mỗi đối tượng quan trọng nên có **một accountable owner chính** (thường là Team ID ổn định) và các vai trò bổ sung. Nếu nhiều nhóm cùng “sở hữu” một shared instance nhưng không có người quyết định cuối, patching, cost, incident và change approval sẽ bị đùn đẩy.
 
-### 7.2. Xác thực và policy checks
+Ví dụ:
 
-Trước khi cấp phát, nền tảng cần xác minh người yêu cầu có quyền thao tác trên dịch vụ và nhóm tương ứng. Sau đó kiểm tra quota, loại tài nguyên được phép, vùng triển khai, phân loại dữ liệu, yêu cầu backup, mạng và giới hạn chi phí.
+~~~yaml
+# Ban ghi shared instance gia dinh
+apiVersion: idp.example/v1
+kind: SharedResourceInstance
+metadata:
+  id: shared-instance-event-prod-01
+  tenant: org-rental
+  name: event-prod
+spec:
+  productRef: platform-product:org-rental/messaging-standard
+  environmentRef: environment:org-rental/production
+  ownership:
+    accountableTeamRef: team:org-rental/team-platform-messaging
+    operatorTeamRef: team:org-rental/team-platform-messaging
+    supportTeamRef: team:org-rental/team-platform-oncall
+  isolationProfileRef: isolation-profile:messaging-prod
+  lifecycle:
+    phase: active
+~~~
 
-Kiểm tra phải được thực hiện ở phía dịch vụ, kể cả khi portal đã kiểm tra biểu mẫu. API có thể được gọi trực tiếp từ CLI hoặc pipeline. Nếu yêu cầu không hợp lệ, phản hồi cần chỉ ra điều kiện không đạt và cách khắc phục.
+Đây không phải manifest cloud/Kubernetes thật. Những trường <code>Ref</code> là tham chiếu nội bộ được registry phân giải, có kiểm tra quyền.
 
-### 7.3. Trạng thái và thao tác lặp an toàn
+### 4.2. Tách owner của dữ liệu khỏi operator
 
-Provisioning có thể mất thời gian hoặc chỉ hoàn tất một phần. API nên trả mã yêu cầu và các trạng thái có ý nghĩa, chẳng hạn `accepted`, `validating`, `provisioning`, `ready`, `failed`, `deleting` và `deleted`. Người dùng cần biết tài nguyên đã được tạo hay chưa và thao tác nào còn thiếu.
+Với database managed chứa thông tin đặt chỗ, team booking hoặc đơn vị nghiệp vụ chịu trách nhiệm **mục đích và phân loại dữ liệu**, kể cả khi platform team giữ quyền quản trị server. Quyền admin hạ tầng phải giới hạn theo nhu cầu công việc; việc đọc dữ liệu ứng dụng cần authorization, logging và kiểm soát riêng.
 
-Nếu người dùng gửi lại yêu cầu do timeout, nền tảng cần hỗ trợ idempotency key hoặc cơ chế tương đương để tránh tạo nhiều tài nguyên trùng. Các bước cấp phát nên lưu trạng thái trung gian, có retry có giới hạn và quy trình xử lý khi một thành phần thành công nhưng thành phần khác thất bại.
+### 4.3. Owner không đồng nghĩa người trả chi phí
 
-## 8. Quota, capacity và phân bổ chi phí
+Cost center có thể thuộc một đơn vị kinh doanh khác accountable owner. Ví dụ platform team vận hành gateway chung, nhưng chi phí request được phân bổ cho các service sử dụng. Phải lưu quan hệ **owner** và **cost allocation** riêng, tránh làm sai hai loại báo cáo.
 
-Quota và capacity có liên quan nhưng là hai khái niệm khác nhau:
+## 5. Mô hình quan hệ và phạm vi danh tính
 
-- **Capacity** là năng lực thực tế của nền tảng hoặc một vùng tài nguyên có thể cung cấp.
-- **Quota** là giới hạn sử dụng được phân bổ cho một chủ thể, nhóm hoặc dịch vụ.
+Service catalog cần biểu diễn được **nhiều service sử dụng một tài nguyên**. Quan hệ cơ bản:
 
-Một cluster có thể còn capacity nhưng một nhóm đã hết quota. Ngược lại, một nhóm còn quota nhưng cluster không còn capacity để cấp thêm. Giao diện cần giải thích đúng nguyên nhân thay vì chỉ trả lỗi “insufficient resources”.
+~~~mermaid
+erDiagram
+    TEAM ||--o{ SERVICE : owns
+    TEAM ||--o{ SHARED_INSTANCE : operates
+    SERVICE ||--o{ LOGICAL_RESOURCE : owns
+    PLATFORM_PRODUCT ||--o{ SHARED_INSTANCE : provides
+    SHARED_INSTANCE ||--o{ LOGICAL_RESOURCE : hosts
+    LOGICAL_RESOURCE ||--o{ RESOURCE_BINDING : grants
+    COMPONENT ||--o{ RESOURCE_BINDING : consumes
+    ENVIRONMENT ||--o{ SHARED_INSTANCE : scopes
+    ENVIRONMENT ||--o{ RESOURCE_BINDING : scopes
+~~~
 
-### 8.1. Thiết kế quota
+Đây là mô hình khái niệm; có thể có trường hợp một logical resource được chuyển từ shared instance A sang B, hoặc một logical resource phục vụ nhiều environment theo chính sách. Những quan hệ nhiều-nhiều hoặc lịch sử chuyển cần bảng liên kết/phiên bản, không nhét tất cả vào một field string.
 
-Quota có thể áp dụng theo tổ chức, nhóm, dịch vụ, môi trường hoặc loại tài nguyên. Ví dụ:
+### 5.1. Định danh ổn định
 
-| Tài nguyên | Đơn vị quota có thể dùng | Ví dụ giới hạn |
-|---|---|---|
-| Compute | CPU core, GiB RAM, số pod hoặc số VM | Tổng request CPU và RAM của một nhóm |
-| Storage | GiB, IOPS, số volume hoặc bucket | Dung lượng tối đa theo môi trường |
-| Database | Số instance, storage, connection hoặc throughput | Số kết nối đồng thời hoặc dung lượng lưu trữ |
-| Queue | Số queue/topic, throughput, retention | Số topic hoặc tốc độ publish tối đa |
-| Observability | GB log/ngày, số series, trace ingest | Lượng dữ liệu ingest hoặc thời gian lưu |
-| Network | IP, load balancer, endpoint hoặc băng thông | Số endpoint hoặc địa chỉ được cấp |
+- **Service ID:** không đổi khi team đổi tên hoặc repository chuyển nơi khác.
+- **Logical resource ID:** đại diện nhu cầu và hợp đồng tài nguyên, tồn tại qua migration nếu semantics giữ nguyên.
+- **Shared instance ID:** định danh broker/cluster/provider instance, khác ID logic.
+- **Binding ID:** định danh một quan hệ sử dụng và quyền được cấp cụ thể; việc gỡ quyền không xóa tài nguyên logic.
+- **Team ID:** phân giải từ directory, không dùng email cá nhân làm khóa.
+- **Environment ID:** phân biệt staging/production, kể cả khi hai môi trường nằm trên cùng tài khoản hạ tầng.
 
-Quota cần có owner, đơn vị, phạm vi, thời gian hiệu lực và cách xin điều chỉnh. Nên cung cấp mức sử dụng hiện tại, giới hạn và phần còn lại để nhóm có thể lập kế hoạch.
+Một quy ước ref giả định là <code>kind:tenant/name</code>; hệ thống thực tế có thể dùng UUID và alias. Với đối tượng đa tenant, cần mang **tenant scope** trong khóa và authorization; không tin tenant do người gọi tự gửi.
 
-### 8.2. Capacity planning
+### 5.2. Cardinality và invariants
 
-Đội nền tảng dự báo nhu cầu dựa trên lịch sử tiêu thụ, xu hướng tăng trưởng, kế hoạch sản phẩm, giới hạn của nhà cung cấp và headroom cần giữ cho sự cố hoặc đột biến tải. Với tài nguyên dùng chung, capacity planning cần tính cả mức sử dụng cao điểm và mức ảnh hưởng khi một tenant tăng tải.
+Nên đặt ràng buộc:
 
-Không nên cấp quota vượt xa capacity chỉ để làm đẹp trải nghiệm đăng ký. Quota là quyền tiêu thụ được cho phép; capacity là khả năng thực tế để đáp ứng quyền đó. Hai con số phải được quản lý cùng nhau.
+1. Một logical resource active có accountable owner hợp lệ.
+2. Một binding tham chiếu đúng một consumer principal/component và một logical resource ở phiên bản/quyền được xác định.
+3. Một shared instance có một operator/accountable owner chính, dù có nhiều consumer.
+4. Không tồn tại binding <code>active</code> tới resource đã <code>deleted</code>.
+5. Cross-tenant binding mặc định bị từ chối, trừ khi có hợp đồng và approval chuyên biệt.
+6. Một resource vật lý chỉ bị xóa sau khi không còn dependency, retention/approval được xử lý và provider xác nhận.
+7. Những external ID của provider không thay thế canonical ID logic trong API.
 
-### 8.3. Showback và chargeback
+### 5.3. Không coi resource thuộc về mọi consumer
 
-**Showback** cung cấp cho nhóm thông tin về chi phí mà họ đang tạo ra nhưng chưa nhất thiết chuyển khoản chi phí nội bộ. **Chargeback** phân bổ hoặc tính chi phí cho đơn vị sử dụng theo quy tắc tài chính của tổ chức.
+Nếu ba service dùng một topic, chỉ **topic owner** (hoặc workflow được ủy quyền) được đổi schema/retention/chính sách publish. Consumer có thể được phép tạo hoặc xóa **binding của mình** trong phạm vi quyền. Nếu consumer không còn dùng, chỉ thu hồi binding; không được xóa topic/broker chung.
 
-Để phân bổ chi phí tài nguyên dùng chung, có thể sử dụng:
+## 6. Ranh giới tenancy và mức cô lập
 
-- Mức tiêu thụ đo được, chẳng hạn CPU-hours, GB-month, request hoặc dung lượng lưu.
-- Định mức sử dụng hoặc tỷ lệ phân bổ đã được thống nhất.
-- Phí nền tảng cố định kết hợp với phí theo mức tiêu thụ.
-- Nhãn owner, service ID, môi trường và cost center.
+**Tenant** có thể là công ty, business unit, team hoặc không gian tổ chức được IDP định nghĩa. Không đồng nhất tenant với environment: team A và team B có thể cùng production nhưng phải tách quyền; cùng một team ở staging và production vẫn cần ranh giới dữ liệu khác.
 
-Nếu không thể đo trực tiếp phần tiêu thụ của từng tenant, cần công bố phương pháp phân bổ ước tính và giới hạn của nó. Không nên tạo cảm giác chính xác tuyệt đối khi chi phí được phân bổ bằng tỷ lệ hoặc định mức.
+### 6.1. Các tầng cô lập cần đánh giá
 
-## 9. Vòng đời tài nguyên
+| Tầng | Câu hỏi thiết kế | Biện pháp thường gặp |
+| --- | --- | --- |
+| **Identity** | Workload nào thực sự đang gọi? | Workload identity, service principal, short-lived credentials |
+| **Authentication** | Caller đã được xác minh chưa? | OAuth/OIDC, mTLS hoặc phương thức phù hợp |
+| **Authorization** | Được làm hành động nào trên resource nào? | Least privilege RBAC/ABAC, scoped policy |
+| **Network** | Có đường kết nối nào được cho phép? | Private networking, network policy, firewall |
+| **Data** | Có thể đọc/ghi hoặc suy ra dữ liệu tenant khác không? | Database/schema isolation, ACL, row-level policy khi phù hợp |
+| **Compute/capacity** | Có thể dùng hết tài nguyên chung không? | CPU/memory quota, rate limit, partitioning |
+| **Operations** | Một team có thể restart, xóa hoặc đổi cấu hình shared instance không? | Admin role separation, workflow approval |
+| **Observability** | Có thể xem log, metric, trace của team khác không? | Tenant-aware queries, access filter, redaction |
+| **Billing** | Ai tạo ra usage, ai chịu chi phí? | Metering theo identity/topic/tenant và allocation policy |
 
-Tài nguyên cần được quản lý từ lúc yêu cầu đến khi thu hồi. Vòng đời rõ giúp tránh tài nguyên mồ côi, quyền tồn tại lâu hơn nhu cầu và chi phí không có chủ sở hữu.
+**Cô lập mạng không thay thế cô lập dữ liệu**; kiểm soát API cấp cao không thay thế authz trực tiếp trên broker/database. Ngay cả khi chỉ những workload trong VPC được truy cập, chúng vẫn cần identity và quyền theo resource.
 
-| Trạng thái | Ý nghĩa | Việc cần thực hiện |
-|---|---|---|
-| Requested | Người dùng gửi yêu cầu | Ghi owner, service, mục đích và cấu hình mong muốn |
-| Validating | Đang xác thực quyền và chính sách | Kiểm tra dữ liệu, quota, ngân sách và điều kiện |
-| Provisioning | Đang cấp phát | Theo dõi tiến trình và các bước đã hoàn tất |
-| Ready | Có thể sử dụng | Cấp thông tin kết nối qua kênh an toàn, đăng ký catalog |
-| Updating | Đang thay đổi cấu hình hoặc dung lượng | Kiểm tra tác động và lưu lịch sử thay đổi |
-| Decommissioning | Đang ngừng sử dụng | Kiểm tra phụ thuộc, thông báo, backup và thu hồi quyền |
-| Deleted / Archived | Đã thu hồi hoặc lưu trữ | Cập nhật inventory, chi phí và dấu vết kiểm toán |
+### 6.2. Các cấp độ cô lập của shared resource
 
-Không phải mọi tài nguyên đều có cùng vòng đời. Một secret có thể cần luân chuyển định kỳ; một database cần backup và retention; một namespace có thể được tạo và xóa theo môi trường; một cluster dùng chung có vòng đời dài hơn nhiều workload trên đó.
+Có thể lựa chọn:
 
-### 9.1. Gắn owner và thời hạn
+- **Physical isolation:** instance/cluster riêng cho tenant hoặc service quan trọng. Tốn chi phí hơn nhưng có ranh giới lỗi/quản trị mạnh hơn.
+- **Logical isolation:** cùng instance nhưng database/topic/namespace/role riêng, với quota và ACL. Cần kiểm tra khả năng phòng chống truy cập và noisy neighbor.
+- **Application-level isolation:** cùng database/bảng nhưng phân biệt tenant bằng dữ liệu và chính sách ở tầng ứng dụng. Có rủi ro sai truy vấn và cần kiểm thử rất chặt.
 
-Mỗi tài nguyên nên có định danh, owner, service liên quan, môi trường, ngày tạo và trạng thái. Với tài nguyên tạm thời hoặc thử nghiệm, có thể thêm `expires_at`, lease hoặc TTL. Trước khi hết hạn, nền tảng gửi thông báo để chủ sở hữu gia hạn hoặc xác nhận thu hồi.
-
-TTL không nên được áp dụng mù quáng cho dữ liệu production hoặc tài nguyên có yêu cầu lưu giữ. Chính sách hết hạn cần phân biệt tài nguyên tạm thời, tài nguyên lâu dài và dữ liệu cần bảo tồn.
-
-### 9.2. Tài nguyên mồ côi
-
-Tài nguyên mồ côi (orphaned resource) là tài nguyên không còn owner hợp lệ, không còn liên kết với dịch vụ đang hoạt động hoặc không có người xác nhận trách nhiệm. Có thể phát hiện qua:
-
-- Owner không tồn tại hoặc nhóm đã bị giải thể.
-- Service catalog không còn bản ghi dịch vụ liên quan.
-- Không có hoạt động trong thời gian dài theo ngưỡng phù hợp.
-- Tài nguyên không còn được tham chiếu trong cấu hình hoặc inventory.
-- Chi phí vẫn phát sinh sau khi dịch vụ được đánh dấu ngừng.
-
-Không nên tự động xóa chỉ vì không có hoạt động. Một backup hoặc bucket lưu trữ có thể ít được truy cập nhưng vẫn cần thiết. Hãy tạo quy trình xác minh owner, phụ thuộc, retention và kế hoạch khôi phục trước khi thu hồi.
-
-### 9.3. Ngừng và thu hồi
-
-Quy trình decommission nên kiểm tra consumer, chuyển lưu lượng nếu cần, xử lý dữ liệu theo chính sách, thu hồi credential, gỡ rule mạng, dừng backup theo kế hoạch, xóa hoặc lưu trữ tài nguyên và cập nhật catalog. Với tài nguyên dùng chung, việc ngừng một tenant không được làm gián đoạn tenant khác.
-
-## 10. Service catalog và inventory tài nguyên
-
-Service catalog thường tập trung vào dịch vụ và chủ sở hữu; resource inventory theo dõi các tài nguyên được cấp và quan hệ của chúng. Hai mô hình nên liên kết bằng ID ổn định.
-
-Một bản ghi tài nguyên có thể gồm:
-
-```yaml
-resource_id: db-invoice-staging
-resource_type: managed-database
-service_id: svc-invoice-api
-owner_team: team-finance
-operator_team: platform-data
-environment: staging
-sharing_mode: dedicated
-region: region-a
-created_at: 2026-12-01T09:00:00Z
-expires_at: null
-cost_center: finance-engineering
-status: ready
-```
-
-Đây là ví dụ metadata minh họa. Trường `owner_team` xác định nhóm chịu trách nhiệm về việc sử dụng tài nguyên; `operator_team` xác định nhóm vận hành dịch vụ database; `sharing_mode` mô tả tài nguyên được dành riêng hay chia sẻ; `service_id` liên kết tài nguyên với dịch vụ. Với tài nguyên dùng chung, có thể cần thêm danh sách consumer hoặc quan hệ many-to-many thay vì một `service_id` duy nhất.
-
-Catalog nên cung cấp câu trả lời cho các câu hỏi:
-
-- Tài nguyên này là gì và đang ở trạng thái nào?
-- Ai sở hữu mục đích sử dụng và ai vận hành lớp nền tảng?
-- Dịch vụ hoặc nhóm nào đang sử dụng?
-- Tài nguyên dùng chung hay dành riêng, có giới hạn gì?
-- Chính sách truy cập, backup, retention và quota nào áp dụng?
-- Chi phí được ghi nhận hoặc phân bổ cho ai?
-- Khi có sự cố hoặc cần ngừng, liên hệ ai và theo quy trình nào?
-
-Không nên hiển thị secret, credential hoặc thông tin cấu hình nhạy cảm trong catalog. Catalog có thể liên kết tới hệ thống quản lý tương ứng và kiểm tra quyền trước khi cung cấp chi tiết.
-
-## 11. Ví dụ: nhiều dịch vụ dùng chung nền tảng nhưng giữ ranh giới riêng
+Không có một mức cô lập phù hợp mọi tài nguyên. Sản phẩm platform nên công bố **isolation class**, giới hạn và tác động của việc dùng chung trước khi developer chọn.
 
-Giả sử tổ chức có ba nhóm `team-finance`, `team-orders` và `team-notifications`. Các nhóm triển khai dịch vụ trên một nền tảng Kubernetes dùng chung. Họ cũng sử dụng chung artifact registry và observability backend. Mỗi dịch vụ có namespace, service account, quota và metadata riêng.
+### 6.3. Không giả định “namespace là hàng rào bảo mật tuyệt đối”
+
+Ví dụ Kubernetes namespace là đơn vị tổ chức và scope cho một số resource/policy, nhưng không tự nó bảo đảm cách ly tuyệt đối compute, network hoặc node. Phải kết hợp RBAC, pod security, workload identity, network policy, quotas, admission controls và cách vận hành cụm.
+
+Tương tự, schema riêng trong một database không chứng minh tuyệt đối rằng ứng dụng này không thể đọc dữ liệu của schema khác nếu credential/role vẫn cấp quyền rộng.
+
+## 7. Thiết kế quyền truy cập theo binding, không theo liên kết tùy ý
 
-```mermaid
-flowchart TB
-    subgraph Platform[Đội nền tảng sở hữu và vận hành]
-        K8S[Kubernetes cluster]
-        REG[Artifact registry]
-        OBS[Observability backend]
-    end
-    subgraph Finance[team-finance]
-        NF[Namespace finance]
-        IF[invoice-api]
-    end
-    subgraph Orders[team-orders]
-        NO[Namespace orders]
-        OA[orders-api]
-    end
-    subgraph Notify[team-notifications]
-        NN[Namespace notifications]
-        NS[notification-worker]
-    end
-    K8S --> NF
-    K8S --> NO
-    K8S --> NN
-    NF --> IF
-    NO --> OA
-    NN --> NS
-    REG -. images .-> IF
-    REG -. images .-> OA
-    REG -. images .-> NS
-    IF --> OBS
-    OA --> OBS
-    NS --> OBS
-```
+Một consumer không được quyền sử dụng resource chỉ vì biết endpoint hoặc Resource ID. Nên biểu diễn quyền qua **binding có danh tính, môi trường, phạm vi và vòng đời**.
 
-Đội nền tảng chịu trách nhiệm cluster, registry và backend quan sát. Mỗi nhóm sở hữu workload, metadata, quota được phân bổ và quyền của ứng dụng. Họ có thể xem dashboard và log thuộc dịch vụ mình theo quyền được cấp. Các nhóm không được đọc secret hoặc thay đổi workload của nhau.
+### 7.1. Hợp đồng binding minh họa
 
-Nếu `team-orders` có một batch job sử dụng CPU quá mức, quota và giới hạn workload giúp giảm nguy cơ ảnh hưởng tới `team-finance`. Nếu sự cố nằm ở control plane hoặc node, đội nền tảng chịu trách nhiệm điều tra và truyền thông tới các nhóm bị ảnh hưởng. Nếu lỗi nằm trong mã `invoice-api`, nhóm tài chính chịu trách nhiệm khắc phục, có thể nhờ đội nền tảng hỗ trợ ở lớp cluster.
+~~~yaml
+apiVersion: idp.example/v1
+kind: ResourceBinding
+metadata:
+  id: binding-booking-notification-01
+  tenant: org-rental
+  name: notification-consumes-booking-confirmed
+spec:
+  resourceRef: logical-topic:org-rental/booking-confirmed
+  consumerRef: component:org-rental/notification-worker
+  environmentRef: environment:org-rental/production
+  access:
+    actions:
+      - consume
+    consumerGroup: notification-booking-prod
+  requestedByTeamRef: team:org-rental/team-messaging
+  purpose: "Gui thong bao don dat cho"
+  dataUsage:
+    classification: internal
+  expiresAt: null
+status:
+  phase: Ready
+  observedGeneration: 1
+  conditions:
+    - type: AccessPolicyApplied
+      status: "True"
+      reason: BrokerAclVerified
+    - type: ConsumerIdentityResolved
+      status: "True"
+      reason: WorkloadIdentityVerified
+~~~
+
+Ví dụ chỉ dùng để chỉ ra **những thông tin cần có**. Trong hệ thống thực tế, consumer group và event schema phải khớp semantics broker; trạng thái Ready không thể do client tự gửi.
+
+### 7.2. Ai được tạo binding?
+
+Một quy trình hợp lý:
+
+1. Consumer owner gửi yêu cầu dùng logical resource.
+2. API xác nhận identity, tenant, environment và quyền của caller trên consumer.
+3. Kiểm tra resource tồn tại, lifecycle cho phép cấp quyền, data classification và mục đích dùng.
+4. Nếu policy của producer/data owner yêu cầu approval, mở workflow phê duyệt.
+5. Platform cấp principal/ACL và binding trong provider theo least privilege.
+6. Controller quan sát lại quyền có hiệu lực và, nếu class hứa, kiểm tra khả năng kết nối.
+7. Catalog ghi binding, owner, điều kiện Ready và audit.
+
+Có những resource nội bộ không cần approval thủ công nếu policy cho phép; nên tự động hóa để giảm ma sát. Nhưng **self-service** không có nghĩa **self-grant quyền bất kỳ**.
+
+### 7.3. Quyền producer và consumer phải riêng biệt
+
+| Hành động | Producer owner | Consumer owner | Platform operator |
+| --- | --- | --- | --- |
+| Publish vào topic | Khi được cấp quyền | Không mặc nhiên | Chỉ khi cần vận hành |
+| Consume từ topic | Không mặc nhiên | Khi binding được duyệt | Không mặc nhiên |
+| Đổi schema/retention | Theo ownership/workflow | Không mặc nhiên | Thực thi khi được ủy quyền |
+| Tạo consumer group | Theo quyền trên resource | Theo policy và quota | Có công cụ quản lý |
+| Thay cấu hình broker shared | Không mặc nhiên | Không mặc nhiên | Theo change management |
+| Xóa broker instance | Không | Không | Chỉ qua lifecycle/approval và dependency checks |
+
+Operator có thể có quyền kỹ thuật ở provider nhưng platform API cần ghi đúng thẩm quyền và audit. Quyền kỹ thuật không đồng nghĩa được phép sử dụng dữ liệu nghiệp vụ ngoài mục đích vận hành.
+
+## 8. Resource catalog và consumer graph
+
+Đối với shared resource, **đồ thị quan hệ** quan trọng không kém danh sách resource. Khi có sự cố hoặc kế hoạch nâng cấp, platform cần tìm:
+
+- Những service/component đang dùng resource.
+- Quan hệ producer, consumer, writer, reader, admin khác nhau.
+- Environment, tenant, identity và owner liên quan.
+- Version/protocol/schema contract của mỗi consumer.
+- SLA/support route và criticality tác động.
+- Binding còn hiệu lực, hết hạn hoặc có thể thu hồi.
+- Cost attribution và capacity usage theo consumer.
+
+### 8.1. Truy vấn tác động (blast radius)
+
+Giả sử broker <code>event-prod</code> chuẩn bị nâng cấp. Cần truy vấn những logical topic được host trên broker, sau đó tất cả producer/consumer bindings và deployment thực sự liên quan.
+
+~~~mermaid
+flowchart TD
+    PLAN["Planned change: event-prod broker"] --> INST["Shared instance event-prod"]
+    INST --> T1["booking-confirmed topic"]
+    INST --> T2["inventory-updated topic"]
+    T1 --> B1["Producer: booking-api"]
+    T1 --> B2["Consumer: notification-worker"]
+    T1 --> B3["Consumer: reporting-worker"]
+    T2 --> B4["Consumer/producer khác"]
+    B1 --> O1["team-rentals"]
+    B2 --> O2["team-messaging"]
+    B3 --> O3["team-analytics"]
+    B4 --> O4["Owner theo catalog"]
+~~~
+
+Không nên chỉ gửi thông báo tới owner của broker; **những consumer được tìm từ binding graph** mới là nhóm có thể bị ảnh hưởng. Tuy nhiên cũng không nên đưa toàn bộ nội dung sensitive của resource vào thông báo cho consumer không đủ quyền.
+
+### 8.2. Độ tin cậy của dependency graph
+
+Một số consumer có thể kết nối trực tiếp tới broker mà không tạo binding qua IDP (shadow usage). Platform cần đối soát qua identity logs, inventory, telemetry và provider ACL để phát hiện **unregistered consumers**. Tự động xóa quyền của consumer không đăng ký ngay có thể gây downtime; nên phân loại rủi ro và xử lý theo policy.
+
+Catalog cung cấp **khai báo được quản lý**, còn provider/runtime là nguồn để kiểm tra mức độ đúng của khai báo. Hai loại dữ liệu có thể lệch và cần reason code rõ.
+
+## 9. Mô hình khai báo shared platform product
+
+Developer không nên tự chọn broker host, subnet hoặc admin credential khi xin một topic theo golden path. Thay vào đó, họ chọn **năng lực và môi trường** trong catalog.
+
+~~~yaml
+# Product definition minh hoa
+apiVersion: idp.example/v1
+kind: PlatformProduct
+metadata:
+  id: platform-product-messaging-standard
+  name: messaging-standard
+spec:
+  capability: publish-subscribe
+  supportedEnvironments:
+    - staging
+    - production
+  ownership:
+    accountableTeamRef: team:org-rental/team-platform-messaging
+    supportTeamRef: team:org-rental/team-platform-oncall
+  serviceClasses:
+    standard:
+      isolationProfileRef: isolation-profile:messaging-standard
+      quotaProfileRef: quota-profile:messaging-standard
+      retentionPolicyRef: retention-policy:messaging-standard
+  support:
+    docsRef: docs:messaging-product
+    runbookRef: docs:messaging-operations
+~~~
 
-Nếu `notification-worker` ngừng hoạt động, nhóm thông báo xác nhận consumer, dừng lịch tác vụ, xử lý dữ liệu và thu hồi workload trong namespace của mình. Đội nền tảng vẫn duy trì cluster và các dịch vụ dùng chung cho hai nhóm còn lại.
+Các profile <code>Ref</code> đại diện điều khoản sản phẩm; người dùng cần biết **hành vi công bố** như retention, giới hạn thông điệp, ordering/delivery semantics, rate limits và cơ chế khôi phục. Tên class standard không đủ làm bằng chứng các nhà cung cấp có tính năng tương đương.
 
-Ví dụ này cho thấy dùng chung hạ tầng không làm mất quyền sở hữu của từng nhóm. Điều cần thiết là các ranh giới được thể hiện bằng định danh, quyền, quota, quan hệ catalog và quy trình vận hành.
+### 9.1. Logical resource nằm trong shared instance
+
+~~~yaml
+apiVersion: idp.example/v1
+kind: LogicalTopic
+metadata:
+  id: topic-booking-confirmed
+  tenant: org-rental
+  name: booking-confirmed
+spec:
+  environmentRef: environment:org-rental/production
+  productRef: platform-product:org-rental/messaging-standard
+  serviceRef: service:org-rental/booking
+  ownerTeamRef: team:org-rental/team-rentals
+  eventContractRef: event-contract:booking-confirmed-v1
+  class: standard
+  dataClassification: internal
+  retentionIntent:
+    maximumHours: 72
+status:
+  phase: Ready
+  sharedInstanceRef: shared-instance:org-rental/event-prod
+  observedGeneration: 1
+~~~
 
-## 12. Chọn mô hình dùng chung hay dành riêng
+Chú ý <code>sharedInstanceRef</code> trong status là **placement đã được xác nhận**, không phải field buộc developer chọn. Điều này cho phép platform đổi backend mà vẫn giữ topic ID logic nếu hợp đồng dữ liệu được bảo đảm.
 
-Có thể sử dụng một ma trận quyết định để đánh giá từng loại tài nguyên:
+## 10. Ranh giới giữa dữ liệu dùng chung và hạ tầng dùng chung
 
-| Yếu tố | Nghiêng về dùng chung | Nghiêng về dành riêng |
-|---|---|---|
-| Độ nhạy dữ liệu | Dữ liệu có thể phân vùng và kiểm soát truy cập hiệu quả | Yêu cầu cách ly dữ liệu hoặc khóa mã hóa riêng biệt cao |
-| Đặc điểm tải | Tải ổn định, có thể giới hạn và chia sẻ | Tải biến động mạnh hoặc cần hiệu năng được bảo đảm |
-| Ảnh hưởng sự cố | Có thể giới hạn blast radius bằng tenancy và quota | Sự cố của tenant khác không được phép ảnh hưởng workload |
-| Tùy chỉnh | Có cấu hình chung đáp ứng phần lớn nhu cầu | Cần cấu hình phần cứng, mạng hoặc vận hành riêng |
-| Chi phí | Tối ưu tổng chi phí và có thể phân bổ công bằng | Ngân sách cho phép trả thêm để có cách ly hoặc cam kết riêng |
-| Tuân thủ | Cơ chế chia sẻ được phê duyệt | Quy định yêu cầu account, vùng hoặc instance tách biệt |
-| Khả năng vận hành | Đội nền tảng có thể quản lý tập trung | Có đội hoặc quy trình đủ năng lực vận hành riêng |
+Một lỗi quản trị lớn là suy ra “hạ tầng shared” đồng nghĩa “dữ liệu được chia sẻ”. Thực tế có ít nhất ba mô hình:
 
-Một số trường hợp có thể dùng mô hình lai: control plane và một số dịch vụ nền tảng được chia sẻ, trong khi dữ liệu hoặc workload nhạy cảm chạy trên node pool, account hoặc instance riêng. Mô hình lai cần ghi rõ ranh giới nào được cách ly và ranh giới nào vẫn dùng chung.
+1. **Shared infrastructure, private data:** nhiều service dùng cùng database server nhưng mỗi service có database/role riêng; không được đọc chéo.
+2. **Shared data contract:** dữ liệu hoặc event có chủ sở hữu công bố, consumer được truy cập theo contract và mục đích đã được duyệt.
+3. **Shared application state:** nhiều ứng dụng cùng ghi vào một tập bảng hoặc cache keys. Cần ownership, concurrency, schema evolution và consistency rõ; thường phức tạp hơn và dễ tạo coupling.
 
-## 13. Quản trị thay đổi và xử lý xung đột
+Với hệ thống đặt chỗ, <code>booking</code> có thể công bố event cho <code>notification</code> sử dụng. Điều này **không cấp quyền** cho notification truy vấn trực tiếp các bảng nhạy cảm trong database booking.
 
-Tài nguyên dùng chung tạo ra thay đổi có thể ảnh hưởng nhiều consumer. Ví dụ nâng cấp cluster, thay đổi phiên bản database, cập nhật CA certificate, thay đổi network policy hoặc giới hạn quota. Đội vận hành cần xác định phạm vi ảnh hưởng, thứ tự triển khai, cách kiểm thử và kế hoạch quay lui.
+### 10.1. Data contract cho resource dùng chung
 
-Quy trình thay đổi nên gồm:
+Đối với event/topic hoặc dữ liệu công bố, cần:
 
-1. Ghi rõ tài nguyên, owner, operator và các consumer bị ảnh hưởng.
-2. Đánh giá tác động, rủi ro và yêu cầu tương thích.
-3. Thông báo trước theo mức độ ảnh hưởng và thời gian cần thiết.
-4. Thử nghiệm trên môi trường hoặc tenant đại diện.
-5. Triển khai theo từng giai đoạn, theo dõi chỉ số và trạng thái.
-6. Có phương án rollback hoặc khôi phục nếu kết quả không đạt.
-7. Cập nhật catalog, tài liệu và lịch sử thay đổi.
+- Schema và version; trường nào bắt buộc/không bắt buộc.
+- Semantics của event và ý nghĩa thời gian/ordering.
+- Phân loại dữ liệu, mục đích dùng, retention và phạm vi consumer.
+- Chính sách tương thích khi đổi schema.
+- Producer owner, consumer owner và hỗ trợ.
+- Quy tắc replay, duplicate delivery và idempotent processing.
+- Cơ chế xử lý dữ liệu sai, kiểm tra chất lượng, log và incident.
 
-Khi hai nhóm tranh chấp tài nguyên hoặc một nhóm vượt quota, cần có cơ chế ưu tiên và phân xử được công bố. Không nên để quyết định phụ thuộc vào việc nhóm nào gửi yêu cầu trước trong chat. Chính sách có thể dựa trên mức độ quan trọng dịch vụ, SLA, quota đã thống nhất và mức ưu tiên nghiệp vụ.
+Một topic tồn tại trên broker không chứng minh consumer hiểu đúng payload. **Data contract** là một quan hệ quản trị khác với **resource binding** kỹ thuật.
 
-## 14. Đo lường hiệu quả mô hình tài nguyên
+### 10.2. Tránh shared database schema khi không có ranh giới rõ
 
-Đội nền tảng cần theo dõi hiệu quả sử dụng, độ tin cậy, chi phí và mức độ tự phục vụ. Các chỉ số có thể gồm:
+Hai service trực tiếp sửa cùng bảng sẽ khó xác định ai sở hữu migration, rollback, locks và thay đổi dữ liệu. Nếu buộc phải dùng shared schema, cần một owner chịu trách nhiệm cuối, change process, backward compatibility và quy tắc ghi/đọc cụ thể. Không coi “cùng namespace database” là lý do để tất cả service được quyền sửa mọi bảng.
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
-|---|---|---|
-| Utilization | Mức sử dụng CPU, RAM, storage, IOPS hoặc throughput | Tìm tài nguyên thiếu hoặc dư và cải thiện capacity |
-| Quota consumption | Mức sử dụng so với quota được cấp | Phát hiện nhóm sắp chạm giới hạn hoặc quota không phù hợp |
-| Noisy-neighbor incidents | Số sự cố ảnh hưởng chéo giữa các tenant | Đánh giá hiệu quả cách ly và giới hạn |
-| Provisioning lead time | Thời gian từ yêu cầu hợp lệ đến tài nguyên sẵn sàng | Đo trải nghiệm tự phục vụ và điểm nghẽn cấp phát |
-| Orphaned resource count | Số tài nguyên thiếu owner hoặc không còn liên kết | Giảm lãng phí và rủi ro quản trị |
-| Unit cost | Chi phí trên đơn vị dịch vụ hoặc mức tiêu thụ | Hỗ trợ showback, chargeback và tối ưu |
-| Policy violation rate | Tỷ lệ yêu cầu hoặc tài nguyên vi phạm chính sách | Tìm lỗi hợp đồng, cấu hình hoặc hướng dẫn |
-| Resource deletion lead time | Thời gian từ khi yêu cầu ngừng hợp lệ đến khi thu hồi xong | Đánh giá vòng đời và giảm chi phí tồn dư |
-| Shared-service availability | Độ sẵn sàng của năng lực dùng chung | Theo dõi chất lượng dịch vụ nền tảng |
+## 11. Noisy neighbor, quota và công bằng tài nguyên
 
-Các chỉ số cần có định nghĩa, phạm vi và cách tính nhất quán. Ví dụ, utilization trung bình có thể che khuất những đợt quá tải ngắn; số tài nguyên mồ côi cần phân biệt tài nguyên không hoạt động với tài nguyên lưu trữ có chủ đích. Khi phân bổ chi phí, cần nêu rõ dữ liệu đo trực tiếp hay ước tính.
+Dùng chung hạ tầng tạo nguy cơ một tenant làm giảm chất lượng của tất cả. Ví dụ một consumer replay hàng triệu sự kiện có thể chiếm network, storage I/O hoặc CPU của broker; một truy vấn báo cáo nặng có thể làm chậm transaction booking nếu chia sẻ cơ sở dữ liệu không có giới hạn.
 
-Không tối ưu utilization bằng cách loại bỏ toàn bộ headroom. Năng lực dự phòng giúp hấp thụ đột biến và duy trì dịch vụ khi có lỗi. Cần cân bằng hiệu quả chi phí với SLO, khả năng phục hồi và yêu cầu tăng trưởng.
+### 11.1. Các hạn mức cần xem xét
 
-## 15. Những sai lầm thường gặp
+| Loại | Điều cần giới hạn | Đơn vị theo dõi |
+| --- | --- | --- |
+| CPU/memory | Tải và sử dụng tài nguyên | Workload/namespace/tenant |
+| Database connections | Số kết nối và truy vấn đồng thời | Service principal / logical DB |
+| Message throughput | Publish/consume rate, kích thước thông điệp | Topic, consumer group, tenant |
+| Storage | Dung lượng lưu, retention, tăng trưởng | Topic/database/bucket owner |
+| API gateway | Requests per second, burst, concurrency | Route, client principal, tenant |
+| Cache | Memory, key count, request rate | Namespace/tenant hoặc instance |
+| Observability | Log ingestion, trace sampling, query cost | Team/service/environment |
+| Network | Egress, connection limit | Service/tenant |
 
-**Không có owner cho tài nguyên.** Khi tài nguyên được tạo tự động nhưng không gắn với dịch vụ và nhóm, không ai chịu trách nhiệm về mức tiêu thụ, cập nhật hoặc thu hồi. Hãy yêu cầu owner hợp lệ và lưu quan hệ trong inventory.
+Quota và rate limit phải được **thiết kế theo blast radius**; một shared instance có tổng capacity hữu hạn, nên từng tenant có thể có quota riêng và tổng mức cấp vượt ngưỡng cảnh báo phải được kiểm soát.
 
-**Nhầm owner với operator.** Nhóm sử dụng tài nguyên không nhất thiết vận hành lớp hạ tầng; đội vận hành hạ tầng cũng không sở hữu dữ liệu nghiệp vụ. Hãy mô hình hóa hai vai trò riêng.
+### 11.2. Reservation, quota và usage
 
-**Dùng chung nhưng không cách ly.** Một namespace hoặc tên tenant riêng không đủ nếu quyền, network, secret và quota vẫn mở rộng quá mức. Cần kiểm tra ranh giới ở từng lớp.
+Cần phân biệt:
 
-**Dùng dedicated cho mọi nhu cầu.** Tài nguyên riêng có thể làm tăng chi phí và gánh nặng vận hành mà không cải thiện đáng kể rủi ro. Hãy lựa chọn theo yêu cầu thực tế.
+- **Reservation:** capacity đã dành cho một tenant/service.
+- **Quota:** mức sử dụng tối đa được cho phép.
+- **Observed usage:** tài nguyên thực sự tiêu thụ.
+- **Limit enforcement:** hành vi khi vượt ngưỡng (throttle, reject, scale, alert).
+- **Burst allowance:** khả năng dùng thêm tạm thời nếu được chính sách cho phép.
+
+Không nên gộp thành một trường <code>capacity: 100</code> không nói đơn vị và semantics. Trong self-service API, developer có thể chọn nhu cầu tối thiểu hoặc tier; platform quyết định quota/placement trong chính sách và ghi observed usage.
+
+### 11.3. Tín hiệu cần tách isolation class
+
+Nếu một tenant có traffic đột biến, yêu cầu latency chặt, dữ liệu rất nhạy cảm hoặc cần khả năng phục hồi riêng, dùng chung có thể không còn phù hợp. Platform nên có khả năng cung cấp **dedicated class** hoặc **tier cao hơn** bằng workflow chuyển đổi được kiểm chứng, thay vì cố duy trì mọi nhu cầu trong một shared broker duy nhất.
+
+## 12. Phân bổ chi phí và trách nhiệm sử dụng
 
-**Không có quota hoặc giới hạn tiêu thụ.** Một consumer có thể chiếm năng lực chung và làm giảm chất lượng dịch vụ. Hãy kết hợp quota, capacity planning, alert và cơ chế điều chỉnh.
+Shared resource khó tính chi phí vì nhiều khoản là **fixed cost** và nhiều khoản thay đổi theo usage.
+
+### 12.1. Các cách allocation phổ biến
 
-**Phân bổ chi phí không minh bạch.** Nhóm không hiểu vì sao bị tính phí hoặc chi phí chung được chia thế nào. Hãy công bố đơn vị đo và phương pháp phân bổ.
-
-**Tài nguyên tạm thời không có TTL.** Môi trường thử nghiệm và tài nguyên dùng cho một lần kiểm tra có thể tồn tại lâu hơn nhu cầu. Hãy gắn ngày hết hạn và thông báo trước khi thu hồi.
-
-**Tự động xóa tài nguyên không hoạt động.** Tài nguyên ít được truy cập có thể vẫn giữ backup hoặc dữ liệu cần thiết. Hãy xác minh owner, phụ thuộc và retention trước khi xóa.
-
-**Không liên kết resource inventory với service catalog.** Đội nền tảng không biết dịch vụ nào sử dụng tài nguyên, còn chủ sở hữu dịch vụ không nhìn thấy mức tiêu thụ. Hãy liên kết bằng ID ổn định và đồng bộ trạng thái.
-
-## 16. Danh sách kiểm tra thiết kế
-
-- [ ] Mỗi loại tài nguyên có owner, operator và consumer được xác định.
-- [ ] Ranh giới tổ chức, nhóm, dịch vụ, môi trường và tài nguyên con được mô tả.
-- [ ] Quan hệ sở hữu, sử dụng, vận hành, phụ thuộc và phân bổ chi phí được phân biệt.
-- [ ] Đã quyết định tài nguyên nào dùng chung, dành riêng hoặc theo mô hình lai.
-- [ ] Tài nguyên dùng chung có tenancy, cách ly, quota và kiểm soát noisy neighbor.
-- [ ] Quyền truy cập được giới hạn theo vai trò và nhiệm vụ.
-- [ ] Hợp đồng self-service xác định service, owner, môi trường, mục đích và nhu cầu năng lực.
-- [ ] Policy, quota và ngân sách được kiểm tra ở phía dịch vụ trước khi cấp phát.
-- [ ] Provisioning có trạng thái, retry và xử lý lặp an toàn.
-- [ ] Catalog hoặc inventory lưu định danh, quan hệ, trạng thái và metadata cần thiết.
-- [ ] Tài nguyên có vòng đời, thời hạn, retention và quy trình thu hồi.
-- [ ] Có cơ chế phát hiện và xác minh tài nguyên mồ côi.
-- [ ] Chi phí dùng chung có phương pháp showback hoặc chargeback minh bạch.
-- [ ] Có quy trình thay đổi và xử lý sự cố ảnh hưởng nhiều consumer.
-- [ ] Có chỉ số về utilization, provisioning, chi phí, cách ly và thu hồi.
-
-## 17. Bài tập áp dụng
-
-Chọn một tài nguyên mà nhiều nhóm trong tổ chức đang sử dụng, chẳng hạn Kubernetes cluster, database platform hoặc observability backend. Xác định owner, operator, consumer, cost owner và các ranh giới tenant. Liệt kê các quyền được phép ở từng vai trò, quota cần có và cách phân bổ chi phí.
-
-Sau đó mô tả hai luồng: một nhóm mới yêu cầu sử dụng tài nguyên và một nhóm ngừng dịch vụ. Với luồng đầu, chỉ ra cách xác thực, provisioning, cấp quyền và đăng ký catalog. Với luồng sau, xác định cách kiểm tra phụ thuộc, xử lý dữ liệu, thu hồi quyền và giải phóng capacity. Cuối cùng, chọn một chỉ số hiệu quả và một chỉ số bảo vệ để đánh giá mô hình.
-
-## Kết luận
-
-Quản lý tài nguyên dùng chung đòi hỏi IDP xác định rõ ai sở hữu mục đích sử dụng, ai vận hành nền tảng, ai được phép tiêu thụ và ai chịu chi phí. Ranh giới cần được thể hiện trong định danh, tenancy, quyền truy cập, quota, inventory và quy trình vòng đời. Khi lựa chọn dùng chung hay dành riêng dựa trên rủi ro, hiệu năng, chi phí và khả năng vận hành, nền tảng có thể tăng hiệu quả sử dụng mà vẫn giữ được trách nhiệm và khả năng cách ly giữa các nhóm dịch vụ.
+| Cách | Khi dùng | Điểm hạn chế |
+| --- | --- | --- |
+| Chia đều theo team | Chi phí chung nhỏ, ít biến động | Không phản ánh mức sử dụng |
+| Theo usage đo được | Broker throughput, storage, compute | Cần telemetry đáng tin và tránh double count |
+| Theo reservation/quota | Có capacity đặt trước | Có thể không phản ánh usage thực |
+| Theo weighted model | Kết hợp fixed + variable cost | Cần công bố trọng số và nguyên tắc |
+| Chi phí trung tâm | Dịch vụ nền tảng được tài trợ chung | Cần guardrail để tránh lạm dụng |
+
+Giả sử chi phí broker một tháng gồm 60% capacity cố định và 40% lưu lượng đo được. Có thể phân bổ phần biến đổi theo bytes published/retained và phần cố định theo reservation hoặc quy định. Đây chỉ là **ví dụ phương pháp**, không phải tỷ lệ chuẩn.
+
+### 12.2. Tránh double counting
+
+Nếu booking publish một event và hai consumer cùng đọc, không nên tùy tiện cộng toàn bộ chi phí broker cho cả ba service. Cần xác định đơn vị đo, ai chịu phí publish, retention, egress, consumer processing và chi phí nền tảng. Mô hình allocation là **quyết định quản trị** và cần giải thích được.
+
+### 12.3. Metadata hỗ trợ cost
+
+Mỗi binding/logical resource nên truy được:
+
+- Owner team, service và cost center.
+- Shared instance và product class.
+- Quota/reservation và usage theo thời gian.
+- Công thức allocation có version.
+- Thông tin bất thường: tenant vượt mức, orphan resource, idle resource.
+
+Không để người dùng đổi cost center tùy ý để chuyển chi phí sang nhóm khác; cần quyền và audit giống những trường governance khác.
+
+## 13. Self-service API: cấp quyền sử dụng không đồng nghĩa tạo instance
+
+Một luồng chuẩn nên tách:
+
+- **Create logical resource:** tạo topic/queue/database logic theo service class.
+- **Create binding:** cấp quyền cho consumer/producer dùng resource.
+- **Update logical contract:** đổi retention/schema/capacity trong giới hạn.
+- **Revoke binding:** gỡ quyền của một consumer.
+- **Retire logical resource:** kết thúc sử dụng sau khi xử lý dependencies.
+- **Operate shared instance:** thay đổi backend do platform operator quản lý.
+
+### 13.1. Ví dụ API minh họa
+
+~~~http
+POST /api/v1/logical-topics
+POST /api/v1/resource-bindings
+GET  /api/v1/logical-topics/{logicalTopicId}/consumers
+GET  /api/v1/resource-bindings/{bindingId}
+POST /api/v1/resource-bindings/{bindingId}:revoke
+POST /api/v1/logical-topics/{logicalTopicId}:retire
+GET  /api/v1/shared-instances/{sharedInstanceId}/impact
+~~~
+
+Đây là đề xuất endpoint; tên path và semantics cần được tổ chức chuẩn hóa. Không dùng <code>DELETE shared-instances</code> như thao tác tự phục vụ mặc định cho developer.
+
+### 13.2. Request xin binding
+
+~~~http
+POST /api/v1/resource-bindings HTTP/1.1
+Content-Type: application/json
+Idempotency-Key: notification-booking-consume-001
+Authorization: Bearer <access-token>
+
+{
+  "resourceRef": "logical-topic:org-rental/booking-confirmed",
+  "consumerRef": "component:org-rental/notification-worker",
+  "environmentRef": "environment:org-rental/production",
+  "access": {
+    "actions": ["consume"],
+    "consumerGroup": "notification-booking-prod"
+  },
+  "purpose": "Thông báo xác nhận đặt chỗ"
+}
+~~~
+
+Ví dụ payload này không nhận nguyên IAM credentials hoặc broker admin config. Server phân giải các ref, kiểm tra owner và policy, rồi controller cấp quyền phù hợp.
+
+### 13.3. Phản hồi bất đồng bộ
+
+~~~http
+HTTP/1.1 202 Accepted
+Content-Type: application/json
+Location: /api/v1/operations/op-binding-008
+
+{
+  "operationId": "op-binding-008",
+  "bindingId": "binding-booking-notification-01",
+  "phase": "Accepted",
+  "links": {
+    "operation": "/api/v1/operations/op-binding-008",
+    "binding": "/api/v1/resource-bindings/binding-booking-notification-01"
+  }
+}
+~~~
+
+**Accepted khác Ready.** Broker ACL có thể cần thời gian áp dụng, identity có thể chưa tồn tại hoặc approval chưa hoàn tất. Controller cập nhật observed conditions; client theo dõi operation/binding.
+
+### 13.4. Lỗi policy cần rõ lý do
+
+~~~http
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+
+{
+  "error": {
+    "code": "CROSS_TENANT_BINDING_DENIED",
+    "message": "Consumer không được phép sử dụng resource ở phạm vi tenant đã yêu cầu.",
+    "retryable": false,
+    "fieldErrors": [
+      {
+        "path": "consumerRef",
+        "reason": "SCOPE_NOT_AUTHORIZED"
+      }
+    ],
+    "nextActions": [
+      {
+        "action": "REQUEST_ACCESS_REVIEW",
+        "label": "Yêu cầu đánh giá quyền chia sẻ"
+      }
+    ],
+    "requestId": "req-binding-008"
+  }
+}
+~~~
+
+Mã HTTP phải phù hợp contract thực tế; lỗi authorization có thể chọn 403/404 theo quy tắc chống lộ thông tin. Không liệt kê dữ liệu tenant khác để “giải thích rõ hơn”.
+
+## 14. Guardrail: phân định quyền trên ba cấp
+
+Một phân cấp chính sách hữu ích:
+
+1. **Shared infrastructure policy:** ai được tạo, patch, nâng cấp, xóa cluster/broker; capacity, isolation baseline, admin access.
+2. **Logical resource policy:** ai tạo topic/DB/route, chọn class, đổi schema, retention, owner và lifecycle.
+3. **Binding policy:** ai publish/consume/read/write; consumer nào, environment nào, với những permission nào.
+
+~~~text
+ALLOW createBinding(caller, consumer, resource, requestedActions) khi:
+  caller có quyền quản lý consumer;
+  consumer và resource tồn tại và lifecycle cho phép;
+  tenant/environment scopes hợp lệ;
+  data owner/producer policy cho phép mục đích sử dụng;
+  requestedActions nằm trong allowed actions;
+  quota, security và capability đáp ứng;
+  approval có hiệu lực nếu loại binding bắt buộc phê duyệt.
+  
+DENY nếu:
+  chỉ biết endpoint nhưng thiếu identity/binding;
+  caller yêu cầu broker admin bằng quyền developer;
+  cross-tenant/cross-environment vi phạm chính sách;
+  resource đang retiring/deleting;
+  dữ liệu hoặc service class không cho chia sẻ loại đó.
+~~~
+
+Policy ở portal giúp hướng dẫn, nhưng **API và provider adapter phải thực thi thực sự**. Client có thể gọi thẳng API, và policy có thể thay đổi giữa lúc Accepted và lúc binding được áp dụng.
+
+### 14.1. Không thừa hưởng quyền admin từ ownership
+
+Một service owner có thể được quyền quản lý logical resource của service đó, nhưng không tự động được chỉnh broker instance. Team operator có thể cấu hình hạ tầng nhưng không tự động được xem payload nội bộ theo mục đích tùy ý. Quyền truy cập cần ít nhất là **principal + action + resource + scope + conditions**, không chỉ là role name.
+
+### 14.2. Chính sách theo environment
+
+Staging và production không nên chia sẻ quyền tùy tiện:
+
+| Hành động | Staging | Production |
+| --- | --- | --- |
+| Tạo topic logic | Có thể tự động qua quota | Qua service class/policy production |
+| Tạo consumer binding | Trong phạm vi được phép | Có thể cần data owner approval |
+| Thay retention | Trong giới hạn test | Phân tích dữ liệu và consumer impact |
+| Tắt encryption | Không nên cho phá baseline | Không cho trái chính sách |
+| Thay shared broker instance | Operator | Operator + change management |
+| Xóa logical resource | Kiểm tra consumer | Kiểm tra consumer, retention, audit/approval |
+
+Tổ chức có thể thiết lập chính sách khác, nhưng ranh giới theo môi trường phải **được khai báo và kiểm thử**, không chỉ tồn tại trong tài liệu.
+
+## 15. Vòng đời của logical resource, binding và shared instance
+
+Ba đối tượng cần có vòng đời **riêng**.
+
+### 15.1. Logical resource
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> Proposed
+    Proposed --> Provisioning: Admitted
+    Provisioning --> Active: Ready
+    Active --> Deprecated: Có thay thế / thông báo
+    Deprecated --> Retiring: Không còn consumer cần thiết
+    Retiring --> Retired: Xử lý retention và bindings
+    Retired --> Archived: Audit/tombstone
+    Provisioning --> Blocked: Provider/policy failure
+    Blocked --> Provisioning: Retry hoặc sửa yêu cầu
+~~~
+
+Một logical topic <code>deprecated</code> có thể vẫn phục vụ consumer cũ trong thời gian di chuyển. Không chuyển thẳng sang <code>retired</code> chỉ vì đội sở hữu đã có phiên bản mới.
+
+### 15.2. Binding
+
+Một binding có thể là <code>Requested → WaitingForApproval → Provisioning → Ready → Revoking → Revoked</code>, kèm <code>Failed/Blocked</code> theo thiết kế.
+
+**Revoke binding** nghĩa là thu hồi **quyền của consumer cụ thể**, không xóa resource logic hoặc shared instance. Khi revoke, phải xét:
+
+- Có message backlog/offset hoặc công việc đang chạy không?
+- Có yêu cầu retention và audit đối với dữ liệu đã nhận không?
+- Phía consumer có biết quyền bị thu hồi hay chưa?
+- Secret/credential liên quan đã hết hiệu lực chưa?
+- Provider ACL đã được quan sát xác nhận xóa chưa?
+
+### 15.3. Shared instance
+
+Shared instance do platform quản lý có các bước như <code>Planned → Active → Draining → Retired</code>. Trước khi thu hồi cần tìm **tất cả logical resources, bindings và workload phụ thuộc**, chuyển chúng qua nơi khác hoặc xác nhận dừng hợp lệ.
+
+Một shared broker không được xóa chỉ vì logical topic cuối cùng của một team bị retired; có thể còn logical resource hoặc consumer của team khác.
+
+## 16. Quy trình xóa an toàn và dependency guard
+
+Giả sử <code>notification</code> ngừng tiêu thụ sự kiện booking. Quy trình đúng:
+
+1. Team messaging xin thu hồi **binding của notification-worker**.
+2. API kiểm tra quyền và phạm vi.
+3. IDP đánh giá backlog, luồng đang xử lý và chính sách lưu trữ.
+4. Controller gỡ ACL/credential dành riêng cho binding theo cơ chế đã chọn.
+5. Quan sát provider xác nhận quyền đã thu hồi.
+6. Catalog ghi <code>Revoked</code> và giữ audit theo quy định.
+7. Logical topic <code>booking-confirmed</code> vẫn hoạt động cho reporting.
+
+Khi **owner topic** muốn retire topic, phải kiểm tra mọi consumer, producer, schema contract, dữ liệu, retention và thông báo. Khi **operator broker** muốn retire instance, phải kiểm tra toàn bộ logical resources và binding liên quan, kể cả những consumer chưa đăng ký đã phát hiện qua runtime.
+
+~~~mermaid
+flowchart TD
+    REQ["Yêu cầu retire shared instance"] --> AUTH["Kiểm tra quyền operator / approval"]
+    AUTH --> GRAPH["Truy vấn toàn bộ logical resources và bindings"]
+    GRAPH --> LIVE{"Còn active consumer hoặc dữ liệu cần giữ?"}
+    LIVE -->|"Có"| PLAN["Lập migration/drain/retention plan"]
+    PLAN --> MOVE["Chuyển resource/binding tới backend mới"]
+    MOVE --> VERIFY["Kiểm thử consumer và kiểm chứng dữ liệu"]
+    LIVE -->|"Không"| VERIFY
+    VERIFY --> GATE{"Tất cả điều kiện hoàn tất?"}
+    GATE -->|"Không"| STOP["Chặn xóa, báo blockers và owners"]
+    GATE -->|"Có"| DELETE["Deprovision provider có kiểm soát"]
+    DELETE --> AUDIT["Ghi kết quả, audit và tombstone"]
+~~~
+
+### 16.1. Hành vi khi resource có owner mất hiệu lực
+
+Nếu <code>team-rentals</code> giải thể nhưng topic vẫn có consumer, IDP phải phát hiện owner ref không còn hợp lệ, mở workflow chuyển ownership và bảo đảm có support route dự phòng. Không tự động xóa topic hoặc chuyển tài khoản broker cho consumer chỉ vì owner không còn trong directory.
+
+### 16.2. Tombstone và ID tái sử dụng
+
+Khi xóa logical topic, nên cân nhắc giữ tombstone hoặc reservation tên trong thời gian phù hợp để tránh resource mới có cùng tên được các client cũ kết nối nhầm. Canonical ID cũ không nên tái sử dụng; provider resource mới phải có ID mới và audit riêng.
+
+## 17. Thay đổi shared instance: blast radius và phê duyệt
+
+Một thay đổi ở shared broker có thể ảnh hưởng nhiều service cùng lúc. Ví dụ nâng broker version, đổi TLS policy, chuyển region hoặc thay retention mặc định.
+
+### 17.1. Change impact record
+
+~~~yaml
+# Minh hoa phieu thay doi hạ tầng dung chung
+apiVersion: idp.example/v1
+kind: SharedResourceChange
+metadata:
+  name: event-prod-version-upgrade
+spec:
+  sharedInstanceRef: shared-instance:org-rental/event-prod
+  requestedByTeamRef: team:org-rental/team-platform-messaging
+  changeType: version-upgrade
+  reason: "Nang cap theo chu ky ho tro"
+  targetWindow:
+    start: "2027-01-15T02:00:00Z"
+    end: "2027-01-15T04:00:00Z"
+  impact:
+    discoveryMode: dependency-graph-and-runtime-inventory
+    notifyConsumerOwners: true
+    verifyNoUnregisteredActiveConsumer: true
+  rollout:
+    strategy: staged
+    precheckRef: test-plan:event-prod-upgrade
+    rollbackPlanRef: docs:event-prod-rollback
+~~~
+
+Không biến change record thành giấy phép vô điều kiện: trước lúc thực hiện phải kiểm tra lại graph, khả năng provider, backup và thời điểm phù hợp.
+
+### 17.2. Trình tự thay đổi có trách nhiệm
+
+1. **Khám phá tác động:** liệt kê resource logic, binding, owner, criticality và consumer thực tế.
+2. **Phân loại rủi ro:** availability, data compatibility, backlog, security, cost và blast radius.
+3. **Thử nghiệm:** môi trường staging hoặc canary với hợp đồng tương đương.
+4. **Thông báo:** tuyến liên hệ từng consumer owner và hỗ trợ sự cố.
+5. **Approval:** phù hợp mức quan trọng và chính sách tổ chức.
+6. **Thực hiện theo giai đoạn:** cho phép rollback hoặc chuyển hướng khi có thể.
+7. **Kiểm chứng:** không chỉ broker “healthy” mà các critical consumers còn publish/consume được.
+8. **Kết thúc và audit:** cập nhật catalog, runbook, capability map và post-change review.
+
+### 17.3. Không hứa “không gián đoạn” nếu chưa chứng minh
+
+Các phiên bản broker, database engine hoặc gateway có thể khác semantics, retry behavior, client compatibility, connection handling và protocol support. Nếu không kiểm chứng được zero-downtime, hãy công bố cửa sổ tác động và kế hoạch phục hồi. Một lớp trừu tượng platform không làm biến mất rủi ro của nhà cung cấp.
+
+## 18. Sự cố tài nguyên dùng chung: phân công tuyến ứng cứu
+
+Giả sử broker production tăng độ trễ, khiến booking phát event chậm và notification gửi email trễ.
+
+~~~mermaid
+sequenceDiagram
+    participant OBS as Observability
+    participant ROUTE as Incident Router
+    participant CAT as Service Catalog
+    participant P as Platform On-call
+    participant B as Booking Owner
+    participant N as Notification Owner
+    OBS->>ROUTE: Alert: broker latency tăng
+    ROUTE->>CAT: Tra shared instance và dependency graph
+    CAT-->>ROUTE: Owners, consumers, criticality, runbooks
+    ROUTE->>P: Kích hoạt platform incident route
+    ROUTE->>B: Thông báo producer bị ảnh hưởng
+    ROUTE->>N: Thông báo consumer bị ảnh hưởng
+    P->>OBS: Điều tra capacity và hạ tầng
+    B->>OBS: Đánh giá ảnh hưởng booking
+    N->>OBS: Đánh giá backlog/độ trễ notification
+    P-->>ROUTE: Khôi phục broker, cập nhật trạng thái
+    ROUTE-->>B: Thông báo phục hồi
+    ROUTE-->>N: Thông báo phục hồi
+~~~
+
+**Accountability không bị xóa vì dùng chung**:
+
+- Platform operator chỉ đạo sửa broker và cung cấp tình trạng hạ tầng.
+- Mỗi service owner đánh giá impact của nghiệp vụ mình và thực hiện mitigation riêng: queue buffering, circuit breaker, idempotent retry, giảm tải hoặc bật chế độ suy giảm chức năng.
+- Nếu data contract sai, producer/data owner phối hợp để khôi phục semantics.
+- Incident commander và thông tin truyền thông phải được xác định theo quy trình sự cố, không suy đoán từ owner field duy nhất.
+
+### 18.1. Tính criticality của shared resource
+
+Không tự động gán tier cao nhất của mọi consumer lên toàn bộ broker mà không phân tích. Cần biết dependency nào nằm trên critical path, có cơ chế buffer/fallback không và mức cô lập đủ tách blast radius không. Tuy nhiên sự cố broker có thể ảnh hưởng nhiều service đồng thời, nên **tổng tác động** phải được đánh giá thay vì nhìn một owner riêng lẻ.
+
+### 18.2. Runbook theo cấp
+
+| Runbook | Người dùng chính | Nội dung |
+| --- | --- | --- |
+| Shared broker operations | Platform on-call | Capacity, cluster health, network, broker upgrade, restore |
+| Topic/event contract | Logical resource owner | Schema, publish semantics, compatibility, retention |
+| Consumer remediation | Consumer service owner | Retry, backlog, dead-letter, offset, idempotency |
+| Incident coordination | Incident commander/support | Liên hệ, phân loại ảnh hưởng, escalation, truyền thông |
+
+Không đưa credential nhạy cảm hoặc thông tin tenant khác vào runbook phổ thông; phân quyền tài liệu theo vai trò.
+
+## 19. Observability và điều kiện Ready của tài nguyên dùng chung
+
+Một shared instance có thể <code>Ready=True</code> nhưng một consumer binding bị lỗi ACL. Ngược lại, một broker có một partition lỗi có thể chỉ ảnh hưởng một nhóm topic trong khi nhiều consumer vẫn phục vụ.
+
+Cần tách trạng thái:
+
+| Đối tượng | Ví dụ điều kiện cần quan sát |
+| --- | --- |
+| **Shared instance** | ProviderAvailable, CapacityHealthy, IsolationBaselineApplied, PlatformSupportRouteValid |
+| **Logical resource** | TopicExists, ContractVersionSupported, RetentionApplied, ProducerPolicyApplied |
+| **Binding** | PrincipalResolved, AccessPolicyApplied, ConnectionCheckPassed, LifecycleValid |
+| **Consumer workload** | DeploymentReady, ProcessingHealthy, BacklogWithinObjective |
+| **Cost/quota scope** | QuotaWithinLimit, UsageMeteringAvailable |
+
+### 19.1. Ready không lan truyền tự động
+
+Broker Ready không đủ chứng minh notification binding Ready. Một binding Ready không đủ chứng minh ứng dụng xử lý event đúng nghiệp vụ. Catalog nên cho phép drill-down theo quan hệ và hiển thị reason code.
+
+### 19.2. Desired/effective/observed theo từng cấp
+
+Ví dụ consumer yêu cầu quyền consume topic ở production:
+
+~~~yaml
+# Minh hoa response sau admission nhung chua ap dung xong ACL
+metadata:
+  id: binding-booking-notification-01
+  generation: 2
+spec:
+  consumerRef: component:org-rental/notification-worker
+  resourceRef: logical-topic:org-rental/booking-confirmed
+  access:
+    actions: [consume]
+effective:
+  policyVersion: messaging-binding-policy-v3
+  resolvedGeneration: 2
+  scope:
+    environmentRef: environment:org-rental/production
+status:
+  phase: Configuring
+  observedGeneration: 1
+  conditions:
+    - type: AccessPolicyApplied
+      status: "False"
+      reason: AclUpdatePending
+~~~
+
+Phản hồi thể hiện binding chưa hội tụ generation mới, dù broker vẫn đang hoạt động. **Status chỉ do controller/provider cập nhật**, không do người dùng tự đặt.
+
+### 19.3. Phát hiện consumer ẩn
+
+Nếu provider log có principal đang dùng broker nhưng catalog không có binding tương ứng, nên phát sinh condition <code>UnregisteredConsumerDetected</code> hoặc cảnh báo vận hành. Hành động khắc phục có thể là đăng ký hợp lệ, chuyển sang identity mới hoặc thu hồi có kiểm soát; không nhất thiết lập tức xóa quyền khi chưa đánh giá downtime.
+
+## 20. Một mô hình quyền và dữ liệu đáng kiểm thử
+
+Các tình huống dưới đây cần được kiểm tra **ở API lẫn backend thực tế**:
+
+| Kịch bản | Kỳ vọng |
+| --- | --- |
+| Developer của booking yêu cầu tạo topic trong service của mình | Cho phép nếu class/quota/policy phù hợp |
+| Developer của reporting yêu cầu xóa shared broker | Từ chối; quyền thuộc operator/change workflow |
+| Consumer chỉ có consume permission thử publish | Provider cũng phải từ chối |
+| Consumer thuộc staging dùng binding production | Từ chối nếu vi phạm environment policy |
+| Principal thuộc tenant khác biết topic ID | Không được đọc/ghi hay xem thông tin vượt quyền |
+| Consumer được approve nhưng ACL chưa áp dụng | Binding chưa Ready |
+| Shared instance Ready nhưng topic quota hết | Topic/operation có condition về quota, không nói toàn hệ thống Ready |
+| Một consumer bắn traffic bất thường | Rate limit/quota bảo vệ tenant khác |
+| Topic owner muốn đổi schema phá compatibility | Change workflow và kiểm tra consumer impact |
+| Consumer bỏ đi và revoke binding | Không xóa topic hoặc broker |
+| Logical topic retired nhưng có consumer active | Chặn hoặc thực hiện migration theo policy |
+| Shared instance được retire khi còn nhiều topic | Chặn, nêu dependency rõ |
+| Operator thay trực tiếp ACL trong sự cố | Drift/audit, xử lý emergency override hợp lệ |
+| Cloud API timeout khi tạo topic | Reconcile external ID trước khi retry |
+| Consumer owner bị giải thể | Phát hiện owner invalid, chuyển trách nhiệm, không xóa bừa |
+| Quota và usage của tenant A | Tenant B không được thấy dữ liệu nhạy cảm không thuộc quyền |
+
+### 20.1. Kiểm thử “không có quyền” phải đi đến backend
+
+Một API có thể từ chối consume binding nhưng provider vẫn cho workload kết nối bằng credential dùng chung quá rộng. Khi đó guardrail chỉ có tác dụng trên giấy. Cần kiểm thử truy cập thật bằng principal của từng tenant, qua mạng và quyền thực.
+
+### 20.2. Kiểm thử noisy neighbor
+
+Trong môi trường thử nghiệm, mô phỏng consumer A tăng throughput hoặc mở nhiều connection; đo latency/error của consumer B, giới hạn quota và cảnh báo. Kết quả giúp quyết định class shared có đáp ứng cam kết hay cần dedicated isolation.
+
+## 21. Chống các anti-pattern phổ biến
+
+| Anti-pattern | Hậu quả | Cách sửa |
+| --- | --- | --- |
+| Một trường <code>owner</code> áp dụng cho broker, topic và consumer | Không rõ trách nhiệm | Owner riêng theo cấp và role |
+| Dùng email cá nhân làm owner duy nhất | Nghỉ việc/chuyển team gây orphan | Stable Team ID và support fallback |
+| Consumer được sửa cấu hình cluster chung | Blast radius lớn | Field-level authz và admin workflow |
+| Biết endpoint là đủ kết nối | Truy cập vượt quyền | Workload identity + binding + provider ACL |
+| Dùng một credential chung cho tất cả consumer | Không thu hồi/trace quyền riêng được | Principal riêng theo workload/scope |
+| Dùng chung dữ liệu chỉ vì dùng chung server | Rò rỉ dữ liệu và coupling | Logical/data isolation, contract |
+| Chỉ có quota toàn cluster | Một tenant làm nghẽn tất cả | Quota/rate limit theo consumer/tenant |
+| Xóa topic khi consumer cuối một team rời đi | Team khác mất dữ liệu | Reverse dependency và lifecycle riêng |
+| Resource logic ID bằng broker external ID | Migration làm đứt tham chiếu | ID logic ổn định, instance ID riêng |
+| Xóa shared broker dựa trên catalog không đầy đủ | Shadow consumers bị ngắt | Đối soát runtime/inventory trước xóa |
+| Không phân bổ chi phí | Không biết ai tiêu thụ capacity | Metering và allocation minh bạch |
+| Mọi thay đổi shared instance do operator tự quyết, không thông báo | Consumer hỏng khi upgrade | Impact graph, approval, rollout |
+| Gộp broker Ready với consumer Ready | Portal báo sai khả năng sử dụng | Conditions theo cấp/binding |
+| Dùng raw provider admin API trong self-service | Hỏng guardrail, lock-in | Platform product + logical API |
+| Không có đường xin ngoại lệ | Shadow infrastructure xuất hiện | Escape hatch có scope/owner/audit |
+
+## 22. Bài thực hành: thiết kế nền tảng messaging dùng chung
+
+**Bối cảnh:** tổ chức vận hành một broker production dùng chung cho <code>booking</code>, <code>notification</code> và <code>reporting</code>. Team platform quản trị broker. Booking phát event <code>BookingConfirmed</code>; notification và reporting tiêu thụ. Reporting có thể đôi khi replay lượng lớn event. Platform muốn công bố sản phẩm <code>Messaging Standard</code> trong service catalog để developer tự tạo topic và xin binding.
+
+### 22.1. Nhiệm vụ A — Mô hình đối tượng và ownership
+
+1. Vẽ đồ thị **PlatformProduct → SharedInstance → LogicalTopic → ResourceBinding → Component/Service**.
+2. Chỉ rõ accountable owner/operator của broker, owner của topic, owner từng consumer và data owner.
+3. Đề xuất ID ổn định cho service, topic, instance và hai binding.
+4. Giải thích vì sao notification consumer không có quyền đổi retention/schema topic hoặc xóa broker.
+5. Nêu cách phát hiện consumer không đăng ký và xử lý an toàn.
+
+### 22.2. Nhiệm vụ B — Hợp đồng tự phục vụ
+
+1. Viết logical topic manifest gồm owner, environment, contract version, classification và retention intent.
+2. Viết binding manifest cho notification với quyền <code>consume</code>, consumer group và mục đích.
+3. Đề xuất permission checks và điều kiện approval khi reporting muốn đọc dữ liệu có classification cao hơn.
+4. Định nghĩa trạng thái <code>Accepted</code>, <code>Provisioning</code> và <code>Ready</code> cho binding.
+5. Thiết kế lỗi khi caller cố xin quyền cross-tenant, nêu error code và next action.
+
+### 22.3. Nhiệm vụ C — Vận hành và thay đổi
+
+1. Đề xuất quota/rate limit để reporting replay không làm gián đoạn booking/notification.
+2. Xây dựng công thức phân bổ chi phí fixed và variable, ghi rõ các giả định.
+3. Lập impact assessment cho kế hoạch nâng broker version, xác định tất cả nhóm cần thông báo.
+4. Mô tả quy trình gỡ binding notification sau khi service ngừng dùng, nhưng giữ topic cho reporting.
+5. Thiết kế quy trình retire broker khi còn 30 logical topic hoạt động.
+6. Định nghĩa 5 kiểm thử isolation và 3 chỉ số trải nghiệm developer.
+
+### 22.4. Một hướng giải tham khảo
+
+**Ownership:** shared broker có owner/operator là platform messaging; logical topic <code>booking-confirmed</code> thuộc team rentals; notification và reporting có binding/consumer của riêng mình. Data owner quyết định phạm vi nội dung có thể chia sẻ, không đồng nhất với operator.
+
+**Binding:** consumer chỉ xin <code>consume</code> trên topic và environment được phép. API kiểm tra identity, tenant, classification, purpose, quota và có thể cần approval. Controller áp dụng broker ACL và kiểm tra điều kiện truy cập trước Ready.
+
+**Quota:** giới hạn replay throughput và connection theo consumer; phân biệt broker capacity tổng, per-topic throughput và per-consumer group. Nếu không bảo đảm noisy-neighbor isolation, xem xét class khác hoặc instance riêng.
+
+**Cost:** phần fixed có thể phân bổ theo reservation, phần variable theo usage có nguồn đo; không tính trùng một khoản cho cả producer và mọi consumer nếu chưa có quy tắc.
+
+**Change:** upgrade broker cần truy dependency graph, kiểm tra unregistered consumers, thử staging/canary, thông báo owner và có rollback plan. Retire shared instance chỉ sau khi toàn bộ resources và bindings đã được xử lý theo điều kiện.
+
+**Metrics:** time to usable binding, policy rejection clarity và số lần phải yêu cầu platform hỗ trợ trên mỗi 100 requests là ba phép đo mở đầu; bổ sung noisy-neighbor incidents, orphan bindings và quota-related failures nếu cần.
+
+## 23. Câu hỏi tự kiểm tra
+
+**Câu 1.** Nhiều service dùng một broker. Có thể gán tất cả các service là primary owner của broker không?  
+**Đáp án:** Không nên; cần accountable owner/operator chính cho shared instance, còn các service là consumer/producer owner với quyền riêng.
+
+**Câu 2.** Team platform vận hành database server có tự động sở hữu dữ liệu của các service không?  
+**Đáp án:** Không. Phân biệt operator hạ tầng với data owner và mục đích sử dụng dữ liệu.
+
+**Câu 3.** Biết endpoint của topic có đồng nghĩa được quyền consume không?  
+**Đáp án:** Không. Phải xác minh identity, policy và binding/ACL ở provider.
+
+**Câu 4.** Consumer notification không còn dùng topic. Có nên xóa topic ngay không?  
+**Đáp án:** Không. Chỉ revoke binding của notification; topic có thể vẫn phục vụ reporting và các consumer khác.
+
+**Câu 5.** Broker Ready có chứng minh mọi binding đều Ready?  
+**Đáp án:** Không. ACL, identity, network hoặc consumer-specific conditions có thể lỗi.
+
+**Câu 6.** Namespace Kubernetes đã đủ ngăn mọi noisy-neighbor và data leak?  
+**Đáp án:** Không. Cần RBAC, network policy, workload identity, quotas và các kiểm soát runtime phù hợp.
+
+**Câu 7.** Vì sao cần logical resource ID riêng với provider instance ID?  
+**Đáp án:** Để giữ danh tính/contract ổn định khi hạ tầng chuyển provider hoặc instance thay thế.
+
+**Câu 8.** Một consumer cần thêm quyền <code>publish</code> vào topic chỉ có quyền consume; có nên cấp ngầm?  
+**Đáp án:** Không. Yêu cầu quyền mới phải qua policy và approval nếu cần.
+
+**Câu 9.** Có nên lập kế hoạch nâng broker chỉ dựa trên danh sách topic của một team?  
+**Đáp án:** Không. Cần toàn bộ dependency graph, các consumer của những team khác và runtime inventory.
+
+**Câu 10.** Shared resource dùng nhiều tenant có cần đo chi phí riêng không?  
+**Đáp án:** Nên đo và phân bổ theo quy tắc công bố; không trộn ownership với cost attribution.
+
+**Câu 11.** Một developer gọi API xin binding và nhận HTTP 202. Đã chắc có quyền kết nối chưa?  
+**Đáp án:** Chưa. Cần operation và observed binding status xác nhận provider ACL/identity đã áp dụng.
+
+**Câu 12.** Tại sao cross-environment binding cần kiểm soát?  
+**Đáp án:** Vì có thể tạo truy cập từ staging vào dữ liệu production, vi phạm cách ly và policy.
+
+**Câu 13.** Nếu broker được đổi từ provider A sang B, có cần đổi service ID và logical topic ID?  
+**Đáp án:** Không nếu contract logic giữ nguyên; instance mapping và binding cần được migrate có kiểm soát.
+
+**Câu 14.** Một team mất owner, logical topic vẫn có traffic. Có được tự xóa?  
+**Đáp án:** Không. Cần tìm owner mới, duy trì hỗ trợ và xử lý dependency theo workflow.
+
+**Câu 15.** Cùng dùng chung hạ tầng có đồng nghĩa dữ liệu được chia sẻ công khai?  
+**Đáp án:** Không. Data access đòi hỏi hợp đồng, phân loại và quyền riêng.
+
+## 24. Tổng kết và hướng áp dụng
+
+**Tài nguyên dùng chung cần được mô hình hóa theo tầng và theo quan hệ**, không chỉ bằng một nhãn <code>shared</code>. Đội platform chịu trách nhiệm sản phẩm và hạ tầng dùng chung; service owner sở hữu nhu cầu logic; producer/data owner quyết định semantics và phạm vi dữ liệu; consumer owner quản lý workload và quyền sử dụng của mình. Mỗi quan hệ binding phải có identity, action, scope, lifecycle, policy và trạng thái quan sát được.
+
+Một mô hình đúng kết hợp **ID ổn định**, **quyền tách biệt theo cấp**, **tenant/environment isolation**, **quota chống noisy neighbor**, **cost allocation**, **dependency graph**, **change impact assessment**, **reconciliation** và **deprovision có bảo vệ**. Nhờ đó, developer có thể tự xin topic, database hoặc kết nối qua golden path mà không được tự ý thay đổi broker/cluster chung; platform có thể nâng cấp, theo dõi và hỗ trợ tài nguyên mà vẫn nhìn rõ consumer nào chịu tác động.
+
+Khi **service catalog** trở thành bản đồ chính xác của quyền sở hữu và tiêu thụ, **template** tạo ra các khai báo đúng scope, **self-service API** cấp binding có kiểm soát và guardrail được thực thi thực sự ở backend, IDP không chỉ tiết kiệm thao tác. Nó trở thành một **sản phẩm nội bộ đáng tin**, có khả năng quản trị thay đổi, bảo vệ dữ liệu, phân bổ chi phí và đo trải nghiệm nhà phát triển trong môi trường nhiều team cùng chia sẻ hạ tầng.

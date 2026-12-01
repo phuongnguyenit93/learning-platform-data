@@ -1,255 +1,625 @@
 # Xác định giá trị cung cấp và phạm vi khả năng được cam kết
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) được xây dựng như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Để IDP tạo ra giá trị bền vững, nhóm Platform Engineering cần xác định rõ sản phẩm giúp ai hoàn thành công việc gì, những năng lực nào được cung cấp, chất lượng nào được cam kết và giới hạn nào người dùng cần hiểu trước khi sử dụng.
+> **Chương:** Sản phẩm nền tảng  
+> **Phạm vi:** Internal Developer Platform (IDP) trong Platform Engineering.  
+> **Trọng tâm:** Định nghĩa giá trị mà nhóm phát triển nhận được, chọn phạm vi dịch vụ của IDP và biến mỗi khả năng thành cam kết rõ ràng, có thể kiểm chứng.
 
-Một IDP không tạo giá trị chỉ vì có portal, catalog hoặc nhiều tích hợp kỹ thuật. Giá trị xuất hiện khi lập trình viên hoàn thành công việc cần thiết với ít thao tác lặp lại hơn, ít phải chờ bàn giao hơn và có thể tuân theo các yêu cầu bảo mật, vận hành của tổ chức. Vì vậy, phạm vi sản phẩm cần được xác định từ nhu cầu của người dùng và kết quả mong muốn, sau đó mới lựa chọn tính năng và công nghệ để cung cấp kết quả đó.
+## Mục tiêu học tập
 
-## 1. Giá trị sản phẩm bắt đầu từ công việc của người dùng
+Sau bài này, bạn có thể:
 
-Người dùng trực tiếp của IDP thường là lập trình viên, nhưng sản phẩm còn phục vụ các vai trò liên quan như tech lead, đội vận hành dịch vụ, SRE, bảo mật, quản trị hạ tầng và quản lý kỹ thuật. Mỗi vai trò nhìn thấy một phần khác nhau của giá trị.
+1. Phân biệt **giá trị cung cấp (value proposition)**, **khả năng nền tảng (platform capability)** và **cam kết cung cấp dịch vụ (service commitment)**.
+2. Chọn nhóm người dùng, công việc ưu tiên và kết quả mong đợi thay vì bắt đầu từ danh sách công nghệ.
+3. Xác định ranh giới **được hỗ trợ theo chuẩn**, **được hỗ trợ có điều kiện** và **chưa hỗ trợ** cho golden path, catalog, template, self-service API và quy trình triển khai.
+4. Viết một bản mô tả khả năng IDP có đầu vào, đầu ra, giới hạn, trách nhiệm, kỳ vọng thời gian, chính sách và cơ chế hỗ trợ.
+5. Thiết lập chỉ số và cách nghiệm thu để kiểm tra liệu lời hứa sản phẩm có được thực hiện trong thực tế.
+6. Quản lý ngoại lệ, thay đổi phiên bản, suy giảm chất lượng và vòng đời của những cam kết đã công bố.
 
-| Nhóm người dùng | Công việc cần hoàn thành | Giá trị IDP có thể cung cấp |
-|---|---|---|
-| Lập trình viên | Khởi tạo dịch vụ, có môi trường phát triển, build và triển khai | Tự phục vụ qua template và workflow có hướng dẫn |
-| Tech lead | Tạo dịch vụ nhất quán, duy trì ownership và tiêu chuẩn kỹ thuật | Template có phiên bản, metadata rõ ràng và quy tắc dùng chung |
-| Đội vận hành dịch vụ | Theo dõi triển khai, cấu hình và phụ thuộc của dịch vụ | Trạng thái tập trung, đường dẫn tài liệu và tích hợp vận hành |
-| SRE | Giúp dịch vụ đáp ứng mục tiêu độ tin cậy | Khả năng quan sát, health check, cảnh báo và thực hành vận hành tích hợp |
-| Security / Governance | Đảm bảo quyền, dữ liệu và tài nguyên tuân thủ chính sách | Guardrail được thực thi tự động, audit và dấu vết truy cập |
-| Nhóm nền tảng | Duy trì năng lực dùng chung và giảm yêu cầu hỗ trợ lặp lại | API, workflow, catalog và dữ liệu đo lường mức sử dụng |
+## 1. Vì sao IDP cần tuyên bố giá trị và phạm vi rõ ràng?
 
-Không nên giả định mọi nhóm có cùng nhu cầu. Lập trình viên muốn hoàn thành tác vụ nhanh; đội bảo mật cần bằng chứng kiểm soát; SRE cần dữ liệu để đánh giá độ tin cậy; nhóm nền tảng cần khả năng vận hành và mở rộng sản phẩm. Một giá trị cung cấp tốt kết nối các nhu cầu này trong cùng một đường đi có thể sử dụng được.
+Một Internal Developer Platform (IDP) có thể cung cấp service catalog, software template, API tự cấp tài nguyên, pipeline triển khai, chính sách bảo vệ và công cụ quan sát. Tuy nhiên, những thành phần này chỉ có ý nghĩa nếu giúp lập trình viên hoàn thành công việc nhanh hơn, ít sai sót hơn và chủ động hơn.
 
-### Mô tả giá trị bằng kết quả
+Hãy xét hai cách giới thiệu IDP:
 
-Thay vì mô tả sản phẩm bằng danh sách công nghệ, hãy mô tả kết quả người dùng nhận được. Ví dụ:
+- “Chúng tôi cung cấp portal, Kubernetes, GitOps, Terraform, service catalog và hơn 20 template.”
+- “Với dịch vụ HTTP container hóa thuộc phạm vi hỗ trợ, nhóm phát triển có thể tự tạo repository, cấp môi trường phát triển và triển khai bản đầu tiên theo một quy trình thống nhất; thông tin owner, kiểm soát quyền và hướng dẫn vận hành được thiết lập ngay từ đầu.”
 
-- Mô tả theo công nghệ: “Portal tích hợp Kubernetes, Git, CI/CD và Terraform.”
-- Mô tả theo giá trị: “Một nhóm có thể khởi tạo dịch vụ API từ template được hỗ trợ, nhận repository và môi trường development, rồi theo dõi trạng thái cấp phát từ một quy trình có kiểm soát.”
+Thông điệp thứ hai hữu ích hơn vì chỉ ra **người dùng**, **công việc**, **kết quả** và **điều kiện áp dụng**. Người dùng có thể đối chiếu lời hứa đó với trải nghiệm thực tế; nhóm nền tảng có thể lập kế hoạch, đo lường và hỗ trợ đúng phạm vi.
 
-Mô tả thứ hai cho biết ai dùng, họ làm gì và kết quả nào được cung cấp. Công nghệ vẫn quan trọng trong thiết kế, nhưng người dùng đánh giá sản phẩm qua khả năng hoàn thành công việc.
+Một IDP vận hành như sản phẩm nội bộ cần trả lời nhất quán ba câu hỏi:
 
-Một cách diễn đạt ngắn gọn cho giá trị IDP là:
+| Câu hỏi | Nội dung cần xác định | Ví dụ với dịch vụ HTTP |
+| --- | --- | --- |
+| **Chúng tôi tạo giá trị gì?** | Thay đổi mong muốn trong trải nghiệm và kết quả công việc | Giảm chờ đợi khi tạo và triển khai dịch vụ |
+| **Chúng tôi cung cấp khả năng gì?** | Hành động cụ thể nền tảng hỗ trợ người dùng thực hiện | Template, API cấp namespace, pipeline, catalog |
+| **Chúng tôi cam kết đến đâu?** | Đối tượng, điều kiện, giới hạn, trách nhiệm và mức phục vụ | Chỉ hỗ trợ một số runtime, môi trường, quota và chính sách đã công bố |
 
-> IDP giúp các nhóm phát triển tự khởi tạo và đưa dịch vụ vào đường đi chuẩn bằng những thao tác nhất quán, có thể truy vết và đáp ứng các guardrail của tổ chức.
+Không phân định rõ ba lớp sẽ tạo **khoảng cách kỳ vọng**: người dùng tưởng rằng “self-service database” nghĩa là được cấp mọi loại cơ sở dữ liệu trên mọi môi trường, trong khi nhóm nền tảng chỉ triển khai được PostgreSQL cho môi trường phát triển. Khoảng cách ấy làm tăng yêu cầu hỗ trợ, tạo giải pháp đi đường vòng và làm giảm niềm tin vào IDP.
 
-Đây là lời hứa sản phẩm ở mức tổng quát. Khi đưa vào sử dụng, nhóm nền tảng cần cụ thể hóa nó thành những tác vụ được hỗ trợ, điều kiện đầu vào, thời gian xử lý mục tiêu, trách nhiệm và giới hạn rõ ràng.
+### 1.1. Phân biệt sản phẩm, khả năng, tính năng và công cụ
 
-## 2. Xác định vấn đề và kiểm chứng giá trị
+| Khái niệm | Bản chất | Ví dụ |
+| --- | --- | --- |
+| **IDP như sản phẩm** | Trải nghiệm tổng thể nhằm giúp nhóm phát triển đạt kết quả | “Từ ý tưởng đến dịch vụ có thể triển khai và vận hành” |
+| **Khả năng (capability)** | Việc người dùng có thể làm nhờ nền tảng | “Tạo dịch vụ HTTP theo chuẩn” |
+| **Tính năng (feature)** | Cơ chế cụ thể cung cấp khả năng | Form khởi tạo, template, endpoint cấp tài nguyên |
+| **Công cụ (tool)** | Thành phần thực thi phía sau | Git, CI/CD engine, IaC, orchestrator, registry |
+| **Cam kết (commitment)** | Điều người dùng được quyền kỳ vọng khi đáp ứng điều kiện sử dụng | “Yêu cầu hợp lệ có trạng thái rõ ràng; lỗi trả về hướng xử lý; có owner hỗ trợ” |
 
-Phạm vi IDP nên xuất phát từ những điểm gây ma sát trong vòng đời phát triển. Một số dấu hiệu thường gặp là lập trình viên phải mở nhiều ticket để tạo tài nguyên, mỗi nhóm tự viết pipeline, cấu hình môi trường khác nhau, không biết ai sở hữu một dịch vụ hoặc mất nhiều thời gian tìm tài liệu vận hành.
+Có công cụ không đồng nghĩa có khả năng sử dụng hoàn chỉnh. Có khả năng chạy được một lần không đồng nghĩa đã có cam kết dịch vụ đủ tin cậy để các nhóm ứng dụng phụ thuộc lâu dài.
 
-Nhóm nền tảng có thể khảo sát quy trình hiện tại bằng cách:
+## 2. Bắt đầu từ người dùng và kết quả họ cần
 
-1. Chọn một tác vụ có tần suất cao, chẳng hạn tạo một API service mới hoặc cấp môi trường thử nghiệm.
-2. Theo dõi người dùng thực hiện tác vụ từ đầu đến cuối, ghi lại bước thủ công, thời gian chờ, lần bàn giao và lỗi thường gặp.
-3. Phỏng vấn người thực hiện và người nhận yêu cầu để hiểu vì sao bước đó tồn tại, ai phê duyệt và ràng buộc nào cần giữ.
-4. Đo đường cơ sở, ví dụ thời gian từ lúc gửi yêu cầu đến khi môi trường sẵn sàng, số ticket liên quan và tỷ lệ yêu cầu phải sửa lại.
-5. Thử một đường đi chuẩn với một nhóm sử dụng, rồi so sánh kết quả trước và sau.
+Giá trị của IDP phụ thuộc vào **ngữ cảnh người dùng**. Kỹ sư mới vào tổ chức cần khởi tạo dịch vụ với hướng dẫn rõ ràng; nhóm ứng dụng đã trưởng thành có thể muốn API để tự động hóa; SRE cần khả năng truy vết ownership và vận hành; nhóm bảo mật muốn chính sách được thực thi nhất quán.
 
-Không phải mọi bước thủ công đều nên tự động hóa. Một bước phê duyệt có thể cần thiết với môi trường production hoặc tài nguyên nhạy cảm. Giá trị của IDP có thể đến từ việc thu thập đủ thông tin, chuyển yêu cầu đúng người và thể hiện trạng thái rõ ràng, ngay cả khi một số quyết định vẫn cần con người thực hiện.
+Để tìm đúng nhu cầu, hãy đặt những câu hỏi sau:
 
-### Viết giả thuyết giá trị
+1. **Ai là người sử dụng trực tiếp?** Nhóm, vai trò, kinh nghiệm, công cụ và loại workload.
+2. **Công việc nào họ cần hoàn thành?** Tạo dịch vụ, xin tài nguyên, triển khai, tìm owner, xử lý sự cố hay ngừng dịch vụ.
+3. **Việc gì đang gây cản trở?** Chờ người khác, chuyển qua nhiều công cụ, lặp lại cấu hình, thiếu thông tin hoặc sợ vi phạm chính sách.
+4. **Kết quả nào chứng minh đã cải thiện?** Hoàn tất nhiệm vụ, giảm thời gian chờ, ít sai cấu hình, tự xử lý lỗi.
+5. **Có điều kiện không thể bỏ qua nào?** Quyền hạn, phân loại dữ liệu, yêu cầu vận hành, quota, ngân sách, quy trình phê duyệt.
 
-Một giả thuyết tốt kết nối vấn đề, người dùng, thay đổi dự kiến và phép đo. Ví dụ:
+### 2.1. Viết nhu cầu bằng Jobs to Be Done
 
-> Nếu cung cấp template dịch vụ API cùng workflow tự tạo repository và namespace development, lập trình viên mới có thể bắt đầu dịch vụ mà không cần mở nhiều ticket. Chúng ta kỳ vọng giảm thời gian khởi tạo trung vị từ vài ngày xuống dưới một giờ, đồng thời giữ tỷ lệ job thành công và tuân thủ policy ở mức mục tiêu.
+Cấu trúc đơn giản:
 
-Các con số trong giả thuyết phải được thay bằng dữ liệu đường cơ sở và mục tiêu phù hợp của tổ chức. Không nên đưa một con số tham khảo thành cam kết trước khi thử nghiệm xác nhận khả năng thực hiện.
+> **Khi** [tình huống], **tôi muốn** [thực hiện công việc], **để** [đạt kết quả].
 
-## 3. Phân định phạm vi sản phẩm
+Ví dụ:
 
-IDP có thể mở rộng tới nhiều phần của vòng đời phần mềm, nhưng một sản phẩm không thể cam kết mọi loại tác vụ ngay từ đầu. Nhóm nền tảng cần công bố phần nào nằm trong phạm vi, phần nào phụ thuộc hệ thống khác và phần nào chưa được hỗ trợ.
+> Khi nhóm cần phát triển một microservice mới, tôi muốn chọn một template đã được phê duyệt, cấp môi trường và triển khai bản thử đầu tiên mà không phải phối hợp thủ công với nhiều nhóm, để có thể bắt đầu thực hiện chức năng nghiệp vụ với cấu hình vận hành nhất quán.
 
-Một cách phân nhóm phạm vi là:
+Từ công việc này có thể tách hai loại yêu cầu:
 
-| Nhóm khả năng | Nội dung thường thuộc phạm vi IDP | Ví dụ kết quả người dùng nhận |
-|---|---|---|
-| Khám phá và metadata | Service catalog, owner, tài liệu, phụ thuộc, vòng đời | Tìm được dịch vụ và người chịu trách nhiệm |
-| Khởi tạo | Template, tham số, tạo repository và cấu hình ban đầu | Có repository mới theo cấu trúc được hỗ trợ |
-| Self-service resource | Yêu cầu namespace, database, queue hoặc môi trường theo policy | Có tài nguyên được cấp và định danh để sử dụng |
-| Build và delivery | Tạo hoặc cấu hình pipeline, registry, deployment workflow | Có quy trình build và phát hành được chuẩn hóa |
-| Vận hành | Liên kết dashboard, log, metrics, tracing, runbook và cảnh báo | Có điểm bắt đầu để theo dõi và xử lý dịch vụ |
-| Quản trị và bảo vệ | Identity, authorization, quota, policy, audit và phê duyệt | Yêu cầu được kiểm tra và có dấu vết thực thi |
-| Đo trải nghiệm | Theo dõi thời gian, tỷ lệ hoàn tất, lỗi và phản hồi | Nhóm nền tảng biết đường đi nào đang tạo giá trị |
+- **Giá trị đối với người dùng:** nhanh bắt đầu, tự chủ, ít bước thủ công, dễ sửa lỗi.
+- **Điều kiện tổ chức:** mỗi dịch vụ phải có owner, nguồn mã, cấu hình quyền phù hợp, audit trail, cách xem log và chính sách chi phí.
 
-Đây là danh mục khả năng có thể xem xét, không phải danh sách bắt buộc phải triển khai toàn bộ. Mỗi tổ chức cần chọn phần phù hợp với vấn đề ưu tiên, hệ thống hiện có, năng lực hỗ trợ và mức độ trưởng thành của nền tảng.
+Không nên mặc định những yếu tố tổ chức là thứ người dùng chủ động tìm kiếm. IDP cần làm chúng xuất hiện trong hành trình một cách rõ ràng và hợp lý, để đạt cả trải nghiệm lẫn yêu cầu quản trị.
 
-### Phân biệt năng lực nền tảng và trách nhiệm của nhóm sản phẩm
+### 2.2. Chuyển nhu cầu thành tuyên bố giá trị
 
-IDP cung cấp cơ chế và đường đi chuẩn để nhóm phát triển sử dụng. Nhóm sở hữu dịch vụ vẫn cần chịu trách nhiệm về logic nghiệp vụ, chất lượng mã, kiểm thử, cấu hình riêng, dữ liệu và kết quả vận hành của dịch vụ. Nền tảng có thể tạo pipeline, dashboard và môi trường, nhưng điều đó không tự động đảm bảo ứng dụng có thiết kế tốt hoặc đạt SLO.
+Có thể dùng mẫu:
 
-Ví dụ, IDP có thể cấp database từ một cấu hình được phê duyệt, tạo secret reference và đăng ký metadata. Nhóm sản phẩm vẫn phải thiết kế schema, quản lý migration, quyết định chính sách lưu trữ nghiệp vụ và xác định cách khôi phục dữ liệu. Ranh giới này cần được ghi trong mô tả dịch vụ để người dùng không hiểu rằng “self-service” đồng nghĩa với chuyển toàn bộ trách nhiệm sang nhóm nền tảng.
+> **Dành cho** [nhóm đủ điều kiện], **khi** [công việc], **IDP cung cấp** [khả năng và trải nghiệm], **giúp** [kết quả], **trong phạm vi** [điều kiện / giới hạn]; **thành công được đo bằng** [chỉ số].
 
-### Công bố phần không thuộc phạm vi
+Ví dụ mang tính minh họa:
 
-Nêu rõ giới hạn giúp người dùng chọn đúng đường đi và giảm kỳ vọng sai. Tùy tổ chức, những nội dung sau có thể nằm ngoài phạm vi của một phiên bản IDP:
+> Dành cho các nhóm tạo dịch vụ HTTP container hóa trên môi trường phát triển tiêu chuẩn, IDP cung cấp luồng tạo dịch vụ và triển khai tự phục vụ qua template và API; giúp giảm thời gian từ yêu cầu đến bản triển khai đầu tiên và giảm số ticket provisioning. Phạm vi ban đầu chỉ gồm runtime đã công bố, namespace dùng chung và mức tài nguyên dưới quota của nhóm.
 
-- Hỗ trợ mọi loại workload hoặc mọi cloud provider chưa được tích hợp và kiểm chứng.
-- Cho phép người dùng tự cấp quyền quản trị rộng trên cluster hoặc cloud account.
-- Tự động thiết kế kiến trúc nghiệp vụ, schema dữ liệu hoặc logic ứng dụng.
-- Bảo đảm mọi dịch vụ được tạo ra đều đạt một SLO giống nhau.
-- Thay thế hoàn toàn quy trình phê duyệt pháp lý, bảo mật hoặc thay đổi production của tổ chức.
-- Vận hành thay cho nhóm sở hữu ứng dụng trong mọi sự cố của ứng dụng đó.
+Tuyên bố này có thể được kiểm thử ngay: nhóm đủ điều kiện có thực sự hoàn tất luồng không, cần hỗ trợ ở bước nào và những bước nào nằm ngoài lời hứa?
 
-Phần ngoài phạm vi có thể được xem xét trong lộ trình tương lai, nhưng cần có quyết định sản phẩm, nguồn lực và tiêu chí hỗ trợ trước khi được công bố là khả năng được cam kết.
+## 3. Kết nối lời hứa giá trị với khả năng cụ thể
 
-## 4. Biến khả năng thành lời cam kết có thể kiểm chứng
+Đừng lập roadmap dựa hoàn toàn vào số lượng tích hợp. Hãy liên kết từ kết quả của người dùng đến năng lực cần cung cấp và bằng chứng đo được.
 
-Một tính năng chỉ trở thành khả năng sản phẩm đáng tin cậy khi người dùng biết cách sử dụng, điều kiện áp dụng, kết quả mong đợi và nơi nhận hỗ trợ. Nhóm nền tảng nên mô tả mỗi khả năng như một hợp đồng dịch vụ.
+~~~mermaid
+flowchart TD
+    A["Nỗi đau: tạo dịch vụ phải chờ nhiều nhóm"] --> B["Giá trị: tự hoàn tất và có cấu hình chuẩn"]
+    B --> C["Khả năng: khởi tạo dịch vụ theo golden path"]
+    C --> D["Template + cấp tài nguyên + CI/CD + catalog"]
+    D --> E["Hành trình triển khai thử thành công"]
+    E --> F["Đo thời gian, tỷ lệ hoàn tất, hỗ trợ và lỗi"]
+    F --> G["Điều chỉnh phạm vi / cam kết"]
+    G --> C
+~~~
 
-Một hợp đồng khả năng tối thiểu nên có các phần sau:
+Một nhóm nền tảng có thể sắp xếp danh mục giá trị như sau:
+
+| Giá trị với người dùng | Khả năng IDP | Giao diện sử dụng | Bằng chứng giá trị |
+| --- | --- | --- | --- |
+| Biết hệ thống nào tồn tại và ai chịu trách nhiệm | Service discovery | Service catalog / API | Tìm được owner và runbook đúng |
+| Bắt đầu dịch vụ mới nhất quán | Service scaffolding | Software template / CLI | Tạo và chạy thành công dịch vụ mẫu |
+| Không chờ ticket cho tài nguyên phổ biến | Resource self-service | Portal / API / workflow | Provisioning hợp lệ hoàn tất không cần can thiệp |
+| Triển khai an toàn và có thể lặp lại | Deployment golden path | CI/CD, GitOps, hướng dẫn | Bản triển khai thành công, biết rollback |
+| Thực hiện chính sách mà ít thao tác hơn | Built-in guardrails | Policy check, IAM, quota | Các vi phạm bị phát hiện và hướng sửa rõ ràng |
+| Có thể vận hành sau khi triển khai | Observability & operations | Dashboard, alert, catalog, runbook | Xác định được tình trạng, owner và quy trình khắc phục |
 
-| Thành phần | Câu hỏi cần trả lời |
-|---|---|
-| Tên và mục đích | Khả năng này giải quyết công việc nào? |
-| Người dùng và quyền | Ai có thể sử dụng, ai phê duyệt và cần vai trò nào? |
-| Điều kiện đầu vào | Cần team, owner, môi trường, quota hoặc metadata gì? |
-| Phạm vi hỗ trợ | Loại dịch vụ, provider, region, runtime và phiên bản nào được hỗ trợ? |
-| Kết quả | Tài nguyên, repository, pipeline hoặc metadata nào sẽ được tạo hay cập nhật? |
-| Thời gian xử lý | Yêu cầu thường hoàn tất trong khoảng nào và điều gì có thể làm chậm? |
-| Chất lượng dịch vụ | Mục tiêu khả dụng, độ trễ API hoặc thời gian hoàn tất là gì? |
-| Bảo mật và audit | Chính sách nào được kiểm tra, sự kiện nào được ghi lại? |
-| Giới hạn và chi phí | Quota, hạn mức, chi phí phát sinh và ngoại lệ nào áp dụng? |
-| Hỗ trợ và ownership | Nhóm nào vận hành, nhận ticket và xử lý sự cố? |
-| Thay đổi và ngừng hỗ trợ | Cách thông báo phiên bản mới, migration và deprecation ra sao? |
+Một khả năng có thể xuất hiện qua portal, CLI và API. Phạm vi, chính sách và ngữ nghĩa kết quả phải nhất quán trên các bề mặt này; nếu CLI cấp được tài nguyên bị portal cấm, ranh giới sản phẩm bị phá vỡ.
 
-Không phải mọi khả năng đều cần cam kết cùng mức chất lượng. Ví dụ, API tiếp nhận yêu cầu có thể có SLO về khả dụng và độ trễ riêng; workflow cấp database có thể có mục tiêu thời gian hoàn tất cùng điều kiện phụ thuộc provider. Cần ghi rõ cách đo và cửa sổ thời gian để người dùng hiểu cam kết có ý nghĩa gì.
+## 4. Định nghĩa phạm vi: IDP hỗ trợ điều gì?
 
-### Ví dụ hợp đồng cho khả năng tạo dịch vụ
+**Phạm vi** là tập hợp các điều kiện mà trong đó nền tảng chấp nhận chịu trách nhiệm cung cấp khả năng đã công bố. Phạm vi được xác định theo nhiều chiều, không chỉ theo tên tính năng:
 
-Giả sử IDP cung cấp khả năng “Tạo dịch vụ API từ template chuẩn”. Một mô tả sản phẩm có thể như sau:
+- **Người sử dụng:** nhóm, tổ chức, vai trò, quyền và mức onboarding.
+- **Workload:** dịch vụ HTTP, worker, batch job, data pipeline; runtime và quy mô.
+- **Môi trường:** phát triển, kiểm thử, staging, production; region và cloud account.
+- **Loại tài nguyên:** cơ sở dữ liệu, message queue, namespace, secret, storage; phiên bản và cấu hình được phép.
+- **Phân loại dữ liệu:** dữ liệu thử, dữ liệu nội bộ, dữ liệu nhạy cảm hoặc có yêu cầu tuân thủ riêng.
+- **Hạn mức:** CPU, bộ nhớ, lưu trữ, kết nối, số lượng tài nguyên, ngân sách.
+- **Vòng đời:** tạo mới, cập nhật, sao lưu, khôi phục, giám sát, chuyển owner, xóa bỏ.
+- **Hình thức hỗ trợ:** tự phục vụ hoàn toàn, hỗ trợ có phê duyệt, hoặc xử lý theo yêu cầu riêng.
+
+Chỉ công bố “Có self-service PostgreSQL” mà không nêu môi trường, phiên bản và trách nhiệm sao lưu là chưa đủ để người dùng quyết định sử dụng.
+
+### 4.1. Phân tầng lời hứa theo mức hỗ trợ
+
+| Trạng thái khả năng | Ý nghĩa với người dùng | Nghĩa vụ của nhóm nền tảng |
+| --- | --- | --- |
+| **Được hỗ trợ chuẩn (standard / golden path)** | Người dùng đủ điều kiện có thể thực hiện qua luồng đã công bố | Cung cấp hướng dẫn, automation, policy, telemetry, kênh hỗ trợ và mục tiêu chất lượng |
+| **Được hỗ trợ có điều kiện (assisted / exception)** | Có thể thực hiện khi được xét duyệt hoặc có người phối hợp | Công bố điều kiện xét duyệt, người quyết định, thời gian phản hồi kỳ vọng và trách nhiệm đặc biệt |
+| **Thử nghiệm (preview / beta)** | Có thể dùng để đánh giá nhưng phạm vi và độ ổn định còn hạn chế | Công bố hạn chế, khả năng thay đổi và cách gửi phản hồi; không ngầm hứa chuẩn production |
+| **Chưa được hỗ trợ (out of scope)** | Không có cam kết cung cấp hoặc vận hành qua IDP | Giải thích giới hạn và đường đề xuất nhu cầu hoặc tích hợp ngoài khi phù hợp |
+
+Không nên trình bày “chưa hỗ trợ” như lỗi của người dùng. Một ngoại lệ chính đáng có thể trở thành tín hiệu để mở rộng sản phẩm sau khi xác nhận nhu cầu, rủi ro và chi phí.
+
+### 4.2. Ví dụ ma trận phạm vi cho Golden Path HTTP
+
+**Tình huống giả định:** Nhóm nền tảng triển khai golden path đầu tiên cho dịch vụ HTTP.
+
+| Chiều | Hỗ trợ chuẩn | Có điều kiện | Chưa hỗ trợ trong bản đầu |
+| --- | --- | --- | --- |
+| Runtime | Java 21, Node.js 22 | Runtime khác sau đánh giá | Runtime không có image hoặc quy trình kiểm thử phù hợp |
+| Môi trường | Dev, test | Staging sau kiểm tra | Production trong pilot |
+| Workload | HTTP stateless container | Worker nền khi template sẵn có | Stateful workload đặc thù |
+| Tài nguyên | Namespace, cấu hình log, resource quota tiêu chuẩn | Tăng quota khi có phê duyệt | Database chuyên biệt chưa tích hợp |
+| Dữ liệu | Dữ liệu phát triển không nhạy cảm | Dữ liệu nội bộ có kiểm soát bổ sung | Dữ liệu thuộc nhóm yêu cầu cách ly đặc biệt |
+| Hình thức dùng | Portal và API cùng policy | Tùy biến template có review | Tự ý sửa policy của nền tảng |
+
+Các phiên bản, giới hạn và phạm vi trong bảng chỉ để minh họa cách công bố sản phẩm. Một tổ chức phải chọn chúng theo hạ tầng và quy định thực tế, không sao chép mặc định.
+
+### 4.3. Tránh các lời hứa mơ hồ
+
+Các câu như “triển khai nhanh”, “sẵn sàng production”, “an toàn theo chuẩn”, “hỗ trợ 24/7” có thể gây hiểu lầm nếu thiếu tiêu chí. Hãy thay bằng mô tả có thể quan sát:
+
+- “Tự tạo dịch vụ” → **Công việc hoàn thành khi** repository, pipeline, catalog entry và lần deploy thử thành công.
+- “Triển khai an toàn” → **Kiểm soát cụ thể** gồm kiểm tra quyền, secret không xuất hiện trong log, policy về image và quota, đường rollback.
+- “Hỗ trợ nhanh” → **Kênh, phạm vi giờ hỗ trợ, quy tắc ưu tiên và kỳ vọng phản hồi** theo mức ảnh hưởng.
+- “Có backup” → **Dữ liệu nào được sao lưu, tần suất, thời gian lưu, quyền khôi phục, RPO/RTO nếu được cam kết**.
+- “Có khả năng tự phục vụ” → **Tác vụ nào và loại yêu cầu nào tự động hoàn toàn**, tác vụ nào vẫn cần phê duyệt.
+
+## 5. Biến mỗi khả năng thành một bản cam kết sản phẩm
+
+Đối với các năng lực IDP có người dùng phụ thuộc thường xuyên, nên có **capability contract** (hợp đồng kỳ vọng của khả năng). Đây có thể là trang tài liệu, phần metadata trong catalog hoặc manifest do nhóm nền tảng quản lý. Nó mô tả những gì người dùng được mong đợi, thay vì chỉ liệt kê nút bấm và endpoint.
+
+Một bản cam kết nên chứa:
+
+| Trường | Câu hỏi cần trả lời |
+| --- | --- |
+| **Tên, mục đích, owner** | Khả năng giải quyết công việc gì và nhóm nào chịu trách nhiệm? |
+| **Đối tượng và điều kiện sử dụng** | Ai được dùng, cần tài khoản/quyền/điều kiện nào? |
+| **Đầu vào bắt buộc** | Tham số, metadata, quota, phân loại dữ liệu, nguồn cấu hình từ đâu? |
+| **Đầu ra và tiêu chí hoàn tất** | Người dùng nhận được tài nguyên/trạng thái gì; biết thành công bằng cách nào? |
+| **Phạm vi hỗ trợ / ngoài phạm vi** | Loại workload, môi trường, region, phiên bản, giới hạn nào được cam kết? |
+| **Hành vi lỗi và thử lại** | Có mã lỗi, trạng thái, cách khắc phục, xử lý yêu cầu trùng và rollback không? |
+| **Chính sách và trách nhiệm** | Policy, phê duyệt, audit, owner tài nguyên và nghĩa vụ của người dùng? |
+| **Mức phục vụ** | SLI/SLO phù hợp, cửa sổ đo, thời gian hỗ trợ, kênh escalation? |
+| **Vòng đời và tương thích** | Version, lịch thay đổi, migration, deprecation và thu hồi tài nguyên ra sao? |
+| **Chi phí / hạn mức** | Giới hạn sử dụng, nhãn phân bổ, ngân sách, ai trả chi phí phát sinh? |
+
+Điểm quan trọng là **định nghĩa hoàn tất**. Ví dụ, API trả HTTP 202 chỉ có nghĩa yêu cầu đã được chấp nhận xử lý; chưa chứng minh namespace hoặc database đã sẵn sàng sử dụng. Hợp đồng cần nêu cách theo dõi tác vụ bất đồng bộ và trạng thái nào mới là hoàn tất.
+
+### 5.1. Ví dụ: “PostgreSQL tự phục vụ cho môi trường dev/test”
+
+**Đề xuất giá trị:** Nhóm ứng dụng có thể tự cấp một PostgreSQL dùng cho phát triển hoặc kiểm thử, với cấu hình nhất quán, owner và giới hạn chi phí rõ ràng.
+
+**Bản mô tả năng lực mẫu:**
+
+| Mục | Cam kết minh họa |
+| --- | --- |
+| Người dùng | Nhóm ứng dụng đã có workspace và quyền yêu cầu resource |
+| Phạm vi | PostgreSQL phiên bản được công bố, môi trường dev/test trong region được hỗ trợ |
+| Điều kiện | Tài nguyên có owner, nhãn dự án, ngân sách và quota khả dụng |
+| Đầu vào | Tên, environment, dung lượng, kích thước instance, owner, thời hạn sử dụng |
+| Đầu ra | Resource ID, endpoint nội bộ, secret reference, trạng thái ready, dashboard sử dụng |
+| Thành công | Trạng thái READY, kiểm tra kết nối từ workload được phép thành công |
+| Không bao gồm | Production SLA, HA liên vùng, khôi phục theo RPO/RTO riêng, database engine khác |
+| An toàn | IAM theo vai trò, network policy, mã hóa phù hợp, audit, không hiển thị password trong phản hồi thường |
+| Vận hành | Hiện trạng thái và lỗi, có quy trình hỗ trợ, gia hạn và xóa tài nguyên |
+| Chi phí | Có quota và nhãn chi phí; tài nguyên quá hạn được thông báo trước khi thu hồi |
+
+Cần xác định rõ **ai vận hành cơ sở dữ liệu**. Nếu IDP chỉ tạo hạ tầng bằng workflow nhưng nhóm database khác chịu trách nhiệm backup và incident, công bố hai đầu mối thay vì ghi mơ hồ “do Platform quản lý”.
+
+### 5.2. Bản manifest có thể sử dụng trong catalog
+
+Ví dụ minh họa; **không phải schema chuẩn của một công cụ IDP cụ thể**:
+
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: CapabilityOffering
+metadata:
+  id: postgres-devtest
+  title: PostgreSQL self-service - dev/test
+  owner: platform-team
+spec:
+  valueProposition: "Cap PostgreSQL dev/test khong can ticket thu cong"
+  audience:
+    - application-team
+  supportTier: standard
+  eligibleEnvironments:
+    - dev
+    - test
+  supportedRegions:
+    - region-a
+  prerequisites:
+    - "Nguoi yeu cau co quyen resource.create"
+    - "Du quota va ngan sach"
+  inputs:
+    - resourceName
+    - environment
+    - storageGiB
+    - owner
+    - expiresAt
+  outputs:
+    - resourceId
+    - state
+    - endpoint
+    - secretReference
+  readyCondition: "state=READY and connectivityCheck=PASS"
+  exclusions:
+    - production
+    - cross-region-replication
+  limits:
+    maxStorageGiB: 100
+    requireExpiry: true
+  support:
+    channel: "#platform-help"
+    hours: "business-hours"
+    runbook: "https://docs.example.org/platform/postgres-devtest"
+  lifecycle:
+    version: "1"
+    status: generally-available
+    deprovisionSupported: true
+~~~
+
+Ví dụ dùng nhãn tiếng Anh trong cấu trúc dữ liệu để dễ ánh xạ tới một API giả định; phần giải thích, lựa chọn hạn mức, giờ hỗ trợ và cách thực thi vẫn phải được điều chỉnh theo thực tế.
+
+**Một manifest không tự tạo ra cam kết.** Chỉ công bố khi workflow, tài liệu, chính sách, kênh hỗ trợ và cách đo đã đủ để thực hiện nội dung được khai báo.
+
+## 6. Cam kết vận hành: SLI, SLO, SLA và trách nhiệm
+
+Người dùng cần biết IDP vận hành đáng tin cậy đến đâu. Để diễn đạt chính xác, phân biệt:
+
+- **SLI (Service Level Indicator):** phép đo chất lượng, như tỷ lệ yêu cầu cấp tài nguyên thành công hoặc thời gian xử lý.
+- **SLO (Service Level Objective):** mục tiêu nội bộ cho SLI trong một cửa sổ thời gian, ví dụ “95% yêu cầu đủ điều kiện được cấp thành công trong 20 phút, tính theo tháng”.
+- **SLA (Service Level Agreement):** thỏa thuận chính thức giữa các bên, thường gắn với nghĩa vụ và quy trình xử lý khi không đáp ứng; không đồng nghĩa với SLO.
+
+Với IDP nội bộ, thường nên bắt đầu từ **SLI và SLO có thể đo**. Chỉ dùng chữ “SLA” nếu tổ chức thực sự có thỏa thuận trách nhiệm tương ứng.
+
+### 6.1. Chọn SLO sát với hành trình, không chỉ với thành phần
+
+Ví dụ minh họa:
+
+| Khả năng | SLI nên đo | SLO giả định | Lưu ý đo lường |
+| --- | --- | --- | --- |
+| Tìm kiếm catalog | Tỷ lệ truy vấn thành công, độ trễ tìm kiếm | 99,5% truy vấn hợp lệ thành công trong tháng | Thành công kỹ thuật vẫn cần kiểm tra metadata đúng |
+| Template khởi tạo | Tỷ lệ run tạo đủ artifact và build mẫu thành công | 97% run đủ điều kiện thành công trong tháng | Phân biệt lỗi platform, template và mã sửa bởi người dùng |
+| Cấp namespace | Thời gian từ lúc xác nhận yêu cầu đến trạng thái READY | 95% yêu cầu hợp lệ sẵn sàng trong 15 phút | Bao gồm thời gian chờ phụ thuộc thực tế của workflow |
+| Portal/API IDP | Tỷ lệ request hợp lệ được phục vụ | 99,9% trong cửa sổ 30 ngày | Portal khỏe chưa có nghĩa provisioning hoạt động |
+| Thông tin tiến trình | Tỷ lệ yêu cầu dài có status có thể tra cứu | 99% request đang xử lý có trạng thái khả dụng | Cần cảnh báo khi trạng thái bị kẹt |
+
+Các mức ở bảng **không phải tiêu chuẩn ngành hoặc lời cam kết bắt buộc**. Mức mục tiêu phải được chọn theo baseline, nhu cầu và chi phí đáng tin cậy của hệ thống.
+
+Nếu đặt SLO 99,9% khả dụng trong 30 ngày, ngân sách lỗi lý thuyết cho SLI đó tương đương khoảng **43,2 phút** không đáp ứng mục tiêu, với cách tính liên tục theo thời gian. Cần định nghĩa rõ phút nào được tính là lỗi; không tự loại các lỗi của hệ thống phụ thuộc chỉ để làm đẹp kết quả.
+
+### 6.2. Cách tránh cam kết vượt quyền kiểm soát
+
+IDP có thể đảm bảo việc **tạo pipeline theo template**, nhưng chưa chắc có quyền cam kết uptime của **dịch vụ ứng dụng** do nhóm khác phát triển. IDP có thể cấp một database do dịch vụ managed của cloud cung cấp, nhưng không mặc nhiên sở hữu mọi điều khoản backup, khôi phục dữ liệu và hỗ trợ liên vùng.
+
+Một ma trận ranh giới trách nhiệm:
+
+| Phần việc | Trách nhiệm mặc định cần công bố | Điều cần làm rõ |
+| --- | --- | --- |
+| Template và policy khởi tạo | Platform team | Version, lỗi template và cách nâng cấp |
+| Mã ứng dụng | Nhóm phát triển | Kiểm thử, logic nghiệp vụ, lỗi runtime |
+| Pipeline chung | Platform team hoặc DevEx team | Nền tảng pipeline và cấu hình được hỗ trợ |
+| Quyết định phát hành | Nhóm phát triển cùng kiểm soát tổ chức | Ai phê duyệt, ai rollback và khi nào |
+| Hạ tầng chạy ứng dụng | Theo mô hình platform/SRE/cloud | SLO hạ tầng khác với SLO ứng dụng |
+| Tài nguyên lưu trữ dữ liệu | Theo hợp đồng managed service/database team | Backup, retention, RPO/RTO và trách nhiệm restore |
+| Sự cố ảnh hưởng nhiều nhóm | Đầu mối on-call của nền tảng | Nhận diện sự cố, truyền thông và escalation |
+
+RACI hoặc bảng phân công trách nhiệm cụ thể có thể cần thiết ở tổ chức lớn. Điều cốt lõi: **người dùng biết ai chịu trách nhiệm cho kết quả nào** và đường xử lý khi có sự cố.
+
+### 6.3. Cam kết hỗ trợ là một phần của sản phẩm
+
+Ngoài chỉ số kỹ thuật, một capability cần nêu:
+
+- Kênh nhận yêu cầu và báo sự cố: portal, ticket, chat hoặc trực on-call.
+- Khung giờ: giờ hành chính hay 24/7, áp dụng cho lỗi nào.
+- Phân loại mức ảnh hưởng: ngừng toàn bộ golden path khác với lỗi của một người dùng.
+- Kỳ vọng phản hồi, cập nhật trạng thái và cơ chế chuyển cấp.
+- Hướng tự xử lý, link runbook và lịch bảo trì hoặc thay đổi đã thông báo.
+
+Không nên ghi “24/7” khi nhóm chỉ theo dõi hệ thống tự động nhưng không có người trực nhận sự cố. Hãy tách **khả năng giám sát 24/7** khỏi **cam kết hỗ trợ của con người**.
+
+## 7. Tích hợp guardrail vào phạm vi cam kết
+
+Chính sách bảo vệ (guardrails) giúp người dùng tự phục vụ trong giới hạn được chấp nhận. Chúng cần được thiết kế cùng khả năng nền tảng, không bổ sung sau khi đã cho phép sử dụng.
+
+| Guardrail | Khi nào áp dụng? | Thông tin người dùng cần thấy |
+| --- | --- | --- |
+| **Authentication / authorization** | Trước khi xem hoặc tạo tài nguyên | Cần quyền nào, cách yêu cầu quyền |
+| **Quota / budget** | Khi chọn cấu hình và trước provisioning | Mức tối đa, mức đã dùng, lựa chọn giảm hoặc xin tăng |
+| **Policy-as-code** | Khi đánh giá cấu hình hoặc triển khai | Policy bị vi phạm, lý do, ví dụ sửa |
+| **Template mặc định an toàn** | Khi tạo dịch vụ | Các cấu hình đã áp dụng và cấu hình được phép đổi |
+| **Audit / ownership** | Trong toàn bộ vòng đời | Ai yêu cầu, ai sở hữu, lịch sử thay đổi |
+| **Secret management** | Khi tạo và sử dụng credential | Đường tham chiếu secret và quyền truy cập, không lộ secret |
+| **Resource lifecycle** | Khi tạo, gia hạn, chuyển owner và xóa | Thời hạn, phụ thuộc, chi phí, hậu quả thu hồi |
+
+### 7.1. Ngoại lệ phải là một quy trình minh bạch
+
+Không phải nhu cầu nào cũng phù hợp golden path. Khi một nhóm cần tài nguyên vượt quota hoặc workload đặc thù, IDP nên có đường ngoại lệ:
+
+~~~mermaid
+flowchart TD
+    A["Người dùng gửi yêu cầu"] --> B{"Đủ điều kiện / trong quota?"}
+    B -->|Có| C["Chạy golden path tự phục vụ"]
+    B -->|Không| D["Hiển thị lý do + lựa chọn"]
+    D --> E{"Có loại ngoại lệ được đánh giá?"}
+    E -->|Có| F["Gửi yêu cầu, owner và lý do"]
+    F --> G["Xem xét bảo mật, chi phí, vận hành"]
+    G --> H{"Được duyệt?"}
+    H -->|Có| I["Cấp quyền / tài nguyên có thời hạn"]
+    H -->|Không| J["Giải thích và đề xuất lựa chọn khác"]
+    E -->|Chưa| J
+    C --> K["Theo dõi trạng thái và kết quả"]
+    I --> K
+~~~
+
+Ngoại lệ nên có người phê duyệt, lý do, phạm vi, ngày hết hạn hoặc kỳ đánh giá lại, dấu vết kiểm toán và trách nhiệm vận hành. Không mở “bypass toàn bộ policy” chỉ để tăng tỷ lệ self-service.
+
+Nếu các ngoại lệ giống nhau xảy ra thường xuyên, nhóm nền tảng nên xem xét mở rộng phạm vi chuẩn, thay vì duy trì mãi quy trình thủ công.
+
+## 8. Hợp đồng API và hành vi tự phục vụ
+
+Một khả năng chỉ thực sự tự phục vụ nếu người dùng hiểu **cách bắt đầu, theo dõi, xử lý lỗi và hoàn tất**. Điều này đặc biệt quan trọng với tác vụ bất đồng bộ như tạo database hoặc namespace.
+
+### 8.1. Ví dụ luồng cấp tài nguyên
+
+Một API giả định có thể nhận yêu cầu:
+
+~~~http
+POST /v1/resource-requests
+Idempotency-Key: req-team-a-orders-db-001
+Content-Type: application/json
+
+{
+  "offeringId": "postgres-devtest",
+  "owner": "team-orders",
+  "environment": "test",
+  "storageGiB": 20,
+  "expiresAt": "2027-03-01"
+}
+~~~
+
+Phản hồi thể hiện **đã nhận yêu cầu**, chưa xác nhận tài nguyên sẵn sàng:
+
+~~~http
+HTTP/1.1 202 Accepted
+Content-Type: application/json
+
+{
+  "requestId": "r-6ac2",
+  "state": "PENDING",
+  "statusUrl": "/v1/resource-requests/r-6ac2"
+}
+~~~
+
+Người dùng truy vấn trạng thái và nhận một trong các kết quả: đang chờ, đang cấp tài nguyên, hoàn tất, thất bại hoặc bị từ chối theo policy. Ví dụ khi hoàn tất:
 
-| Thuộc tính | Cam kết minh họa |
-|---|---|
-| Người dùng | Thành viên của team đã được đăng ký trong hệ thống danh tính |
-| Đầu vào | Tên dịch vụ hợp lệ, owner, template version và môi trường khởi tạo |
-| Phạm vi hỗ trợ | Template API đã được công bố trong service catalog; môi trường development |
-| Kết quả | Repository, cấu hình build ban đầu, namespace development và catalog entry |
-| Theo dõi | Mã job, trạng thái từng bước và liên kết kết quả |
-| Kiểm soát | Kiểm tra quyền, naming convention, quota và policy trước khi cấp tài nguyên |
-| Hỗ trợ | Nhóm nền tảng xử lý lỗi workflow và tích hợp; team sở hữu xử lý mã nguồn và cấu hình ứng dụng |
-| Giới hạn | Không bao gồm cấp quyền production hoặc tự động thiết kế dữ liệu nghiệp vụ |
+~~~json
+{
+  "requestId": "r-6ac2",
+  "state": "READY",
+  "resourceId": "db-orders-test-01",
+  "endpoint": "orders-test.db.internal",
+  "secretReference": "secret://team-orders/orders-test",
+  "owner": "team-orders"
+}
+~~~
 
-Các giá trị cụ thể về thời gian hoàn tất, khả dụng và hỗ trợ cần được xác lập từ năng lực vận hành đã kiểm chứng. Bảng trên mô tả cấu trúc của cam kết, không phải SLA mặc định.
+Các đoạn trên minh họa hợp đồng, không mô tả API thực của một sản phẩm cụ thể. Một triển khai cần cân nhắc bảo mật, chuẩn mã lỗi, tình trạng không đồng bộ, thời hạn hiệu lực, quyền đọc phản hồi và ràng buộc truy cập tài nguyên.
 
-## 5. Chọn mức độ trưởng thành và mức hỗ trợ
+### 8.2. Những hành vi cần cam kết nhất quán
 
-Không nên giới thiệu một khả năng mới với cùng mức cam kết như một dịch vụ đã vận hành ổn định. Nhóm nền tảng có thể công bố mức độ trưởng thành để người dùng hiểu độ phù hợp và rủi ro khi sử dụng.
+**Chống tạo trùng:** Có cơ chế idempotency hoặc định danh yêu cầu thích hợp, đặc biệt khi mạng mất kết nối và người dùng thử lại.
 
-| Mức | Ý nghĩa | Cách công bố |
-|---|---|---|
-| Thử nghiệm | Đang kiểm chứng nhu cầu hoặc kỹ thuật; có thể thay đổi nhanh | Nêu rõ giới hạn, nhóm dùng thử và cách gửi phản hồi |
-| Preview | Đã có thể sử dụng trong phạm vi xác định nhưng còn giới hạn | Công bố điều kiện, rủi ro đã biết và hỗ trợ ở mức phù hợp |
-| Được hỗ trợ | Đã có owner, tài liệu, quy trình vận hành và mục tiêu chất lượng | Đưa vào catalog chính thức và công bố kênh hỗ trợ |
-| Ngừng phát triển / deprecation | Không khuyến nghị cho dịch vụ mới và có kế hoạch thay thế | Công bố thời điểm, phương án migration và hạn cuối hỗ trợ |
+**Theo dõi trạng thái:** Có request ID, trạng thái tiến trình, sự kiện lỗi và đường xem lịch sử. Người dùng không phải hỏi trong chat “database của tôi tạo xong chưa?”.
 
-Tên các mức có thể khác nhau giữa tổ chức. Điều cần giữ nhất quán là tiêu chí chuyển mức. Một khả năng nên được xem là “được hỗ trợ” khi có owner rõ ràng, quy trình triển khai và phục hồi, tài liệu cập nhật, kiểm soát bảo mật, telemetry và cơ chế xử lý sự cố.
+**Lỗi có thể hành động:** Ví dụ “QUOTA_EXCEEDED: nhóm đang dùng 90/100 GiB, yêu cầu thêm 20 GiB” hữu ích hơn “Internal Error”. Thông báo không tiết lộ secret hoặc chi tiết nhạy cảm.
 
-### Không cam kết vượt quá phần mình kiểm soát
+**Tính nhất quán giữa giao diện:** Portal, CLI và API dùng cùng policy và trạng thái. Sự khác biệt về UX không được tạo đường vượt kiểm soát.
 
-IDP thường phụ thuộc source control, cloud provider, Kubernetes, hệ thống CI/CD, DNS hoặc secret manager. Nếu một provider gặp sự cố, workflow của IDP có thể bị ảnh hưởng. Cam kết cần phân biệt phần do nhóm nền tảng trực tiếp kiểm soát với phần phụ thuộc nhà cung cấp hoặc nhóm khác.
+**Thu hồi và vòng đời:** Nếu có khả năng tạo, cần nói rõ việc sửa, nâng cấp, gia hạn, chuyển owner và xóa có được hỗ trợ hay không. Tạo tài nguyên mà không có quy trình thu hồi gây chi phí và rủi ro tích tụ.
 
-Ví dụ, nhóm nền tảng có thể cam kết API tiếp nhận yêu cầu đạt một mục tiêu khả dụng, trong khi thời gian cấp database phụ thuộc vào dịch vụ cloud và quota tài khoản. Khi công bố thời gian hoàn tất, cần chỉ rõ phép đo bắt đầu và kết thúc ở đâu, có tính thời gian chờ phê duyệt hay không và các trường hợp tạm dừng được xử lý thế nào.
+**Hệ quả khi thất bại một phần:** Nếu repository đã tạo nhưng database chưa cấp được, người dùng cần biết những phần nào tồn tại, phần nào có thể thử lại và cách dọn dẹp.
 
-## 6. Ưu tiên phạm vi theo giá trị và chi phí vận hành
+## 9. Chọn phạm vi MVP có thể thực hiện trọn vẹn
 
-Danh sách yêu cầu từ người dùng thường dài hơn năng lực của nhóm nền tảng. Việc ưu tiên cần xét đến mức độ đau của vấn đề, số người được hưởng lợi, tần suất tác vụ, mức giảm thời gian hoặc lỗi, độ rủi ro, chi phí xây dựng và chi phí duy trì.
+MVP của IDP nên là một **hành trình hữu ích hoàn chỉnh** cho nhóm người dùng xác định, thay vì nhiều tính năng rời rạc. Một flow tạo dịch vụ chỉ kết thúc khi người dùng thực sự có thể chạy hoặc triển khai thành công theo mục tiêu đã công bố.
 
-Một ma trận đơn giản có thể hỗ trợ thảo luận:
+Cách quyết định phạm vi:
 
-| Tiêu chí | Câu hỏi gợi ý |
-|---|---|
-| Tác động | Khả năng này giảm bao nhiêu thời gian, lần bàn giao hoặc lỗi? |
-| Phạm vi người dùng | Bao nhiêu team và loại dịch vụ có thể sử dụng? |
-| Tần suất | Công việc xảy ra hằng ngày, hằng tuần hay chỉ vài lần mỗi năm? |
-| Mức cấp thiết | Có đang chặn phát triển, release hoặc yêu cầu tuân thủ không? |
-| Khả năng tái sử dụng | Có tạo ra một năng lực dùng chung hay chỉ giải quyết một trường hợp riêng? |
-| Chi phí vòng đời | Ai xây dựng, nâng cấp, trực vận hành, xử lý lỗi và hỗ trợ người dùng? |
-| Rủi ro | Tự động hóa có thể cấp sai quyền, tạo tài nguyên tốn kém hoặc gây ảnh hưởng production không? |
-| Độ sẵn sàng phụ thuộc | API, provider, dữ liệu catalog và quy trình phê duyệt đã sẵn sàng chưa? |
+1. **Chọn JTBD có tần suất hoặc mức đau cao:** ví dụ tạo dịch vụ HTTP mới.
+2. **Ghi baseline:** thời gian và số lượt tương tác thủ công hiện tại, lỗi phổ biến, lượng ticket.
+3. **Chọn trường hợp đủ điều kiện hẹp:** một loại runtime, một môi trường, một mức quota.
+4. **Xác định điều kiện thành công cuối hành trình:** dịch vụ có repository, pipeline, catalog entry và bản deploy thử.
+5. **Đưa các ràng buộc bắt buộc vào từ đầu:** quyền, metadata, quota, chính sách và audit.
+6. **Phân biệt cam kết hiện tại với roadmap:** chỉ giới thiệu tính năng đã hoạt động và được hỗ trợ.
+7. **Chạy pilot và đo lại:** số người hoàn tất, thời gian, lỗi, can thiệp thủ công, chi phí và phản hồi.
+8. **Mở rộng từng chiều:** thêm runtime, môi trường hoặc tài nguyên khi bằng chứng và năng lực vận hành cho phép.
 
-Có thể dùng mô hình điểm để so sánh sơ bộ, nhưng điểm số không thay thế trao đổi với người dùng và đánh giá rủi ro. Một tính năng có nhiều người yêu cầu vẫn có thể không nên triển khai nếu chi phí vận hành quá lớn hoặc chưa có cơ chế bảo vệ phù hợp.
+Ví dụ bảng quyết định:
 
-### Bắt đầu từ một lát cắt có giá trị
+| Hạng mục | MVP nên nhận | Để sau / xem xét riêng | Lý do |
+| --- | --- | --- | --- |
+| Một template HTTP tiêu chuẩn | Có | Các runtime khác | Hạn chế biến thể khi xác thực journey |
+| Tạo namespace dev/test | Có | Production và cấu hình chuyên biệt | Kiểm soát rủi ro và chi phí |
+| Policy, owner, quota, audit | Có | — | Là điều kiện cung cấp self-service an toàn |
+| CI/CD đến deploy thử | Có | Chiến lược progressive delivery nâng cao | Cần kết quả trọn hành trình |
+| Tài liệu, trạng thái, lỗi và hỗ trợ | Có | Giao diện tùy biến rộng | Tạo niềm tin và khả năng sử dụng |
+| HA liên vùng, backup nâng cao | Chỉ khi thuộc lời hứa MVP | Đánh giá riêng | Không nên ngầm nhận trách nhiệm vượt khả năng |
 
-Thay vì cố xây dựng một cổng thông tin bao phủ mọi hệ thống, nhóm có thể chọn một đường đi có đầu cuối rõ ràng, ví dụ tạo dịch vụ API trong môi trường development. Đường đi này có thể gồm catalog, template, repository, pipeline cơ bản, namespace, policy và liên kết quan sát.
+Cần tránh hai thái cực: định nghĩa MVP quá rộng khiến không có hành trình nào đáng tin, hoặc cắt bỏ các điều kiện tối thiểu về bảo mật/vận hành để tạo một demo chỉ chạy được một lần.
 
-Khi đường đi hoạt động ổn định, nhóm có thể mở rộng sang database, staging, deployment production hoặc nhiều loại workload. Mỗi mở rộng cần trả lời được: người dùng nào cần, vấn đề nào được giải quyết, điều kiện hỗ trợ nào thay đổi và ai chịu trách nhiệm vận hành.
+## 10. Đo liệu giá trị đã được thực hiện hay chưa
 
-## 7. Đo giá trị đã cung cấp
+Chỉ số nên bám theo **lời hứa**, **mức sử dụng trong phạm vi đủ điều kiện** và **sức khỏe vận hành**.
 
-Đo lường phải kiểm tra cả việc sử dụng và kết quả. Số lượt truy cập portal hoặc số template được tạo chỉ cho biết hoạt động, chưa chứng minh lập trình viên hoàn thành công việc tốt hơn.
+| Điều đã hứa | Chỉ số chính | Chỉ số bổ sung / guardrail |
+| --- | --- | --- |
+| Tự tạo dịch vụ không chờ ticket | Tỷ lệ hành trình đủ điều kiện hoàn tất self-service | Số lần cần hỗ trợ/100 yêu cầu; tỷ lệ bỏ dở |
+| Rút ngắn thời gian bắt đầu | p50/p75/p90 từ yêu cầu đến lần deploy thử đầu tiên | Thời gian ở từng bước, chờ phê duyệt, lỗi thử lại |
+| Cấp tài nguyên đáng tin cậy | Tỷ lệ READY trong mục tiêu thời gian | Lỗi provisioning, tài nguyên mồ côi, lượng retry |
+| Dễ khám phá và vận hành | Tỷ lệ tìm đúng owner/runbook, phản hồi theo tác vụ | Tỷ lệ metadata thiếu/sai; câu hỏi lặp lại |
+| An toàn trong giới hạn | Tỷ lệ yêu cầu tuân thủ policy, số sự cố | Vi phạm bảo mật, vượt quota, chi phí phát sinh |
+| Hỗ trợ đúng kỳ vọng | Thời gian phản hồi và xử lý theo mức ảnh hưởng | Số lần escalations, mức hài lòng sau hỗ trợ |
 
-| Nhóm chỉ số | Ví dụ | Cách diễn giải |
-|---|---|---|
-| Adoption | Số team sử dụng, tỷ lệ dịch vụ mới đi qua golden path | Cho biết mức chấp nhận của người dùng mục tiêu |
-| Time to value | Thời gian từ yêu cầu đến khi repository hoặc môi trường sẵn sàng | Cho biết người dùng chờ bao lâu để bắt đầu công việc |
-| Self-service completion | Tỷ lệ job hoàn tất không cần can thiệp thủ công | Cho biết quy trình có tự phục vụ được không |
-| Reliability | Tỷ lệ job thành công, retry, timeout và thời gian gián đoạn | Cho biết khả năng cung cấp có ổn định không |
-| Developer experience | Phản hồi sau tác vụ, mức dễ tìm tài liệu, số lần cần hỏi hỗ trợ | Cho biết trải nghiệm có thực sự thuận tiện không |
-| Governance | Tỷ lệ yêu cầu tuân thủ policy, audit completeness và vi phạm | Cho biết guardrail có được thực thi hiệu quả không |
-| Cost to serve | Chi phí vận hành trên mỗi yêu cầu hoặc mỗi team được hỗ trợ | Cho biết mô hình cung cấp có bền vững không |
+### 10.1. Mẫu số đúng để tránh hiểu sai “adoption”
 
-Nên kết hợp dữ liệu định lượng với phỏng vấn và quan sát. Một tỷ lệ job thành công cao nhưng người dùng phải điền quá nhiều trường hoặc không hiểu thông báo lỗi vẫn có thể là trải nghiệm kém. Ngược lại, thời gian cấp phát thấp nhưng tạo ra tài nguyên dư thừa có thể làm tăng chi phí và rủi ro.
+Giả sử trong tháng có 100 yêu cầu tạo dịch vụ. Trong đó:
 
-### Phân biệt đầu ra, kết quả và tác động
+- 70 yêu cầu thuộc phạm vi golden path đã công bố.
+- 56 trong 70 yêu cầu đủ điều kiện hoàn tất tự phục vụ.
+- 14 yêu cầu đủ điều kiện cần can thiệp hoặc thất bại.
+- 30 yêu cầu còn lại thuộc runtime/môi trường chưa được hỗ trợ.
 
-- **Đầu ra:** portal, template, API hoặc workflow được phát hành.
-- **Kết quả:** lập trình viên tạo dịch vụ nhanh hơn, giảm số ticket hoặc hoàn tất quy trình tự phục vụ nhiều hơn.
-- **Tác động:** thời gian đưa tính năng đến người dùng giảm, chất lượng vận hành cải thiện hoặc nhóm sản phẩm có thêm thời gian tập trung vào logic nghiệp vụ.
+Khi đó:
 
-Nhóm nền tảng nên theo dõi cả ba mức để tránh tối ưu số lượng tính năng mà không cải thiện kết quả thực tế.
+- **Tỷ lệ hoàn tất self-service trong phạm vi đủ điều kiện:** 56 / 70 = **80%**.
+- **Tỷ lệ yêu cầu được bao phủ bởi phạm vi hiện tại:** 70 / 100 = **70%**.
+- **Tỷ lệ mọi yêu cầu được giải quyết hoàn toàn qua golden path:** 56 / 100 = **56%**.
 
-## 8. Quản lý thay đổi và kỳ vọng người dùng
+Chỉ báo cáo 80% sẽ che giấu việc 30% nhu cầu chưa được phục vụ. Chỉ báo cáo 56% có thể che giấu tiến bộ đáng kể trong phạm vi MVP. **Cả ba chỉ số cung cấp những góc nhìn khác nhau** và giúp quyết định nên cải thiện trải nghiệm hiện có hay mở rộng phạm vi.
 
-Phạm vi IDP sẽ thay đổi khi công nghệ, nhu cầu và chính sách của tổ chức thay đổi. Một khả năng được hỗ trợ hôm nay có thể cần nâng phiên bản, giới hạn lại hoặc ngừng hỗ trợ. Thay đổi cần được quản lý như thay đổi của sản phẩm có người dùng phụ thuộc.
+### 10.2. Phép đo phải phù hợp với điều kiện nghiệm thu
 
-Nhóm nền tảng nên:
+Định nghĩa sự kiện trước khi triển khai telemetry:
 
-- Công bố owner, phiên bản, trạng thái hỗ trợ và tài liệu cho mỗi khả năng trong catalog.
-- Thông báo trước thay đổi ảnh hưởng đến API, template, workflow hoặc policy.
-- Cung cấp hướng dẫn migration và khoảng thời gian chuyển tiếp hợp lý.
-- Theo dõi mức sử dụng trước khi ngừng một khả năng để xác định nhóm bị ảnh hưởng.
-- Ghi nhận lý do thay đổi và kênh hỗ trợ trong giai đoạn chuyển tiếp.
-- Không âm thầm thay đổi mặc định có thể làm thay đổi quyền, chi phí hoặc hành vi của dịch vụ đang chạy.
+- **Start:** người dùng bắt đầu một yêu cầu đủ điều kiện, không phải khi job nội bộ bắt đầu chạy.
+- **Success:** kết quả sẵn sàng sử dụng theo contract, không phải chỉ có HTTP 200 hoặc 202.
+- **Failure:** yêu cầu không hoàn tất hoặc kết thúc lỗi, có nguyên nhân; tránh tự loại lỗi khó để làm đẹp tỷ lệ.
+- **Manual intervention:** có người ngoài người dùng yêu cầu phải thao tác cấp tài nguyên hoặc sửa workflow.
+- **Scope eligibility:** được xác định từ thông số và phạm vi hỗ trợ tại thời điểm yêu cầu, có version của offering.
 
-API và template cần có phiên bản hoặc quy tắc tương thích phù hợp. Ví dụ, một template `service-api@2` đã được dùng để tạo dịch vụ không nên tự thay đổi nội dung hồi tố chỉ vì nhóm nền tảng phát hành `service-api@3`. Nếu cần nâng cấp dịch vụ hiện có, hãy cung cấp một quy trình migration có thể kiểm tra và có phương án xử lý khi thất bại.
+Đo theo cohort người dùng mới/cũ, runtime, môi trường, nhóm và phiên bản. Công bố kích thước mẫu, cửa sổ đo và mức biến động trước khi kết luận.
 
-## 9. Ví dụ: xác định phạm vi phiên bản đầu tiên của IDP
+### 10.3. Không đồng nhất tác động tổ chức với số lượt sử dụng
 
-Giả sử tổ chức có nhiều nhóm phát triển, mỗi nhóm đang tự tạo repository, pipeline và namespace theo cách riêng. Nhóm nền tảng chọn vấn đề “khởi tạo dịch vụ API mới mất nhiều ngày và thường thiếu metadata owner”.
+Số người đăng nhập portal, số API call hoặc số template được tạo là tín hiệu về hoạt động. Chúng không tự chứng minh thời gian đưa tính năng ra thị trường giảm hay mức tải nhận thức của lập trình viên thấp hơn.
 
-Một phạm vi phiên bản đầu tiên có thể được xác định như sau:
+Để kiểm tra tác động rộng hơn, có thể kết hợp:
 
-**Người dùng mục tiêu:** lập trình viên thuộc các team đã có owner và quyền truy cập được đăng ký.
+- Phỏng vấn và khảo sát sau một hành trình hoàn tất hoặc thất bại.
+- Thời gian đến lần triển khai đầu tiên và các bước phải chuyển công cụ.
+- Ticket hỗ trợ lặp lại, số lỗi cấu hình và thời gian chờ thực.
+- Các chỉ số phân phối phần mềm khi có cơ sở so sánh; không quy toàn bộ biến động cho IDP vì còn ảnh hưởng từ quy mô nhóm, sản phẩm và kiến trúc.
 
-**Công việc được hỗ trợ:** tạo một dịch vụ API mới trong môi trường development từ template được công bố.
+## 11. Quản lý cam kết khi sản phẩm thay đổi
 
-**Khả năng được cam kết:**
+Mỗi capability có vòng đời. Việc thêm runtime, đổi template hoặc bỏ hỗ trợ một phiên bản có thể ảnh hưởng hàng chục nhóm ứng dụng. Vì vậy, cam kết cần có **chủ sở hữu, phiên bản và cơ chế thay đổi**.
 
-1. Tìm và chọn template dịch vụ API trong catalog.
-2. Kiểm tra tên dịch vụ, team owner và tham số bắt buộc.
-3. Tạo repository từ template có phiên bản.
-4. Tạo cấu hình build và pipeline cơ bản.
-5. Cấp namespace development theo quota và policy.
-6. Đăng ký service metadata và trả lại liên kết repository, tài liệu cùng trạng thái job.
+### 11.1. Trạng thái vòng đời nên rõ ràng
 
-**Yêu cầu chất lượng:** job có trạng thái bền vững; yêu cầu có thể truy vết; thao tác gửi lại không tạo tài nguyên trùng; lỗi được phân loại và có hướng dẫn; log không làm lộ secret.
+| Trạng thái | Kỳ vọng sử dụng | Công việc của platform team |
+| --- | --- | --- |
+| **Experimental / preview** | Dùng thử có kiểm soát; giao diện có thể thay đổi | Nêu rõ giới hạn, người tham gia pilot, kênh phản hồi |
+| **Generally available / supported** | Phù hợp phạm vi được công bố và được hỗ trợ chính thức | Duy trì SLI/SLO, docs, incident, owner và roadmap |
+| **Deprecated** | Vẫn hoạt động trong thời gian chuyển đổi, khuyến khích chuyển sang lựa chọn mới | Công bố lý do, hạn chuyển, migration guide và phạm vi hỗ trợ còn lại |
+| **Retired / removed** | Không nhận yêu cầu mới; chức năng cũ đã được thu hồi theo kế hoạch | Xác nhận không còn phụ thuộc, dọn tài nguyên và lưu bằng chứng cần thiết |
 
-**Giới hạn:** chưa bao gồm database production, cấp quyền quản trị cluster, thiết kế kiến trúc ứng dụng hoặc vận hành thay nhóm sở hữu dịch vụ.
+Đổi trạng thái từ supported sang deprecated mà không có hướng nâng cấp sẽ khiến người dùng rơi vào tình trạng phụ thuộc bị bỏ rơi. Những thay đổi phá vỡ tương thích cần có kế hoạch, phân tích người dùng bị ảnh hưởng và thông báo phù hợp.
 
-**Chỉ số đánh giá:** thời gian khởi tạo trung vị, tỷ lệ job hoàn tất tự động, tỷ lệ metadata owner hợp lệ, số ticket cần hỗ trợ và phản hồi của các team thử nghiệm.
+### 11.2. Thiết lập quy trình đổi phạm vi
 
-Phạm vi này đủ để kiểm chứng một giá trị xuyên suốt từ yêu cầu đến kết quả. Khi có dữ liệu sử dụng và vận hành, nhóm có thể quyết định mở rộng sang database, staging hoặc nhiều template khác. Nếu tỷ lệ lỗi tập trung ở bước tạo namespace, nhóm có thể cải thiện adapter và policy trước khi mở rộng thêm chức năng.
+Một thay đổi có trách nhiệm thường diễn ra theo chuỗi:
 
-## Câu hỏi tự kiểm tra
+1. **Đề xuất:** Nêu nhu cầu, phần capability chịu ảnh hưởng, nhóm người dùng và giá trị.
+2. **Đánh giá:** Xem ảnh hưởng đến bảo mật, độ tin cậy, chi phí, version, hỗ trợ và trách nhiệm.
+3. **Thử nghiệm:** Kiểm tra template/API/workflow trên các trường hợp đã cam kết; thử đường lỗi và rollback.
+4. **Cập nhật hợp đồng:** Scope matrix, tài liệu, catalog, quota, SLI/SLO và trạng thái vòng đời.
+5. **Thông báo:** Nêu thay đổi và tác động, ngày áp dụng, cách chuyển, kênh hỏi đáp.
+6. **Theo dõi sau phát hành:** So sánh hành vi thực với cam kết, incident, ticket và phản hồi.
+7. **Điều chỉnh:** Sửa nguyên nhân khi SLO không đạt hoặc lời hứa không còn phù hợp.
 
-1. Vì sao mô tả giá trị IDP bằng công việc người dùng hoàn thành hữu ích hơn mô tả bằng danh sách công nghệ?
-2. Những vai trò nào sử dụng hoặc chịu ảnh hưởng bởi IDP, và nhu cầu của họ khác nhau ra sao?
-3. Một hợp đồng khả năng cần công bố những thông tin nào để người dùng hiểu điều kiện và chất lượng được cam kết?
-4. Vì sao cần phân biệt phần do nhóm nền tảng kiểm soát với phần phụ thuộc cloud provider hoặc hệ thống khác?
-5. Khi nào một khả năng nên được công bố là thử nghiệm, preview hay được hỗ trợ?
-6. Nhóm nền tảng có thể dùng những chỉ số nào để chứng minh IDP giảm ma sát mà vẫn duy trì guardrail?
-7. Với ví dụ tạo dịch vụ API, đâu là trách nhiệm của IDP và đâu là trách nhiệm của nhóm sở hữu dịch vụ?
+Không nên xóa một capability khỏi catalog chỉ vì code phía sau đã bị ngừng chạy; cần tính đến những người còn phụ thuộc và trách nhiệm thu hồi.
 
-Giá trị và phạm vi của IDP cần được xem xét liên tục dựa trên công việc thực tế của lập trình viên, kết quả vận hành và khả năng hỗ trợ của nhóm nền tảng. Khi lời hứa sản phẩm được diễn đạt rõ, đo được và có owner, người dùng biết điều gì có thể tự phục vụ, nhóm nền tảng biết điều gì phải duy trì và tổ chức có cơ sở để ưu tiên đầu tư tiếp theo.
+## 12. Tình huống thực hành: xác định lời hứa của nền tảng
+
+**Bối cảnh giả định:** Công ty Ánh Dương có 18 nhóm sản phẩm. Mỗi quý có khoảng 60 yêu cầu tạo dịch vụ mới; phần lớn là HTTP service cho môi trường phát triển và kiểm thử. Quy trình hiện tại cần gửi ticket tạo repository, xin namespace, ghép pipeline và hỏi cách gắn dashboard. Nhiều nhóm cho biết họ “không biết yêu cầu nào có thể tự làm”.
+
+Nhóm nền tảng ban đầu viết backlog gồm: “Xây developer portal”, “Tích hợp Terraform”, “Làm 10 template”, “Bổ sung catalog”. Những mục này chưa chỉ rõ người dùng sẽ đạt kết quả gì.
+
+### 12.1. Làm rõ nhu cầu và lời hứa
+
+Nhóm quan sát ba hành trình tạo dịch vụ và xem dữ liệu ticket. Họ phát hiện 70% yêu cầu thuộc một dạng HTTP service phổ biến và trễ chủ yếu do chờ cấp tài nguyên. Họ viết:
+
+> “Các nhóm có quyền tạo dịch vụ HTTP trên dev/test có thể tự tạo repository theo template được hỗ trợ, cấp namespace và deploy bản thử đầu tiên, đồng thời nhận owner, pipeline, dashboard và hướng dẫn vận hành. Yêu cầu ngoài runtime, quota hoặc môi trường được hỗ trợ sẽ có cách xin ngoại lệ rõ ràng.”
+
+Đó là lời hứa có người dùng, điều kiện và kết quả; backlog kỹ thuật được sắp theo khả năng cần để hiện thực lời hứa.
+
+### 12.2. Công bố phạm vi và trách nhiệm
+
+**Giai đoạn pilot giả định:**
+
+| Nội dung | Cam kết được công bố |
+| --- | --- |
+| Đối tượng | Ba nhóm ứng dụng thí điểm đã onboarding |
+| Workload | HTTP stateless với hai runtime được hỗ trợ |
+| Môi trường | Dev/test tiêu chuẩn |
+| Tác vụ | Tạo repository, metadata, namespace, pipeline, deploy thử, dashboard |
+| Giới hạn | Quota theo nhóm; production và workload stateful ngoài phạm vi |
+| Thành công | Lần deploy thử thành công, có đường xem log và owner |
+| Sự cố nền tảng | Kênh hỗ trợ giờ hành chính, tài liệu tự xử lý và chủ sở hữu rõ |
+| Ngoại lệ | Phiếu đánh giá cho quota lớn và workload đặc thù |
+| Vòng đời | Template có version, có hướng nâng cấp và thông báo thay đổi |
+
+Nhóm nền tảng chỉ gắn nhãn “supported” sau khi thử đủ đường thành công, lỗi, rollback và có người chịu trách nhiệm hỗ trợ. Mọi con số SLO phải được xác định từ khả năng đo và vận hành thực tế.
+
+### 12.3. Kiểm chứng bằng hành vi người dùng
+
+Sau pilot, nhóm có thể quan sát:
+
+- Người dùng đủ điều kiện có tự hoàn tất không?
+- Người mới có tìm đúng template và biết bước tiếp theo không?
+- Có yêu cầu nào bị kẹt ở trạng thái “đang xử lý” không rõ nguyên nhân?
+- Người dùng có hiểu giới hạn quota và cách xin ngoại lệ không?
+- Những việc nào buộc phải nhắn tin cho platform team dù tài liệu tuyên bố self-service?
+- Chi phí và số tài nguyên vô chủ có tăng sau khi giảm rào cản tạo mới không?
+
+Nếu tỷ lệ hoàn tất tốt nhưng đa số nhóm khác cần production hoặc runtime chưa hỗ trợ, roadmap cần xem xét mở rộng **độ bao phủ**. Nếu độ bao phủ cao nhưng tỷ lệ hoàn tất thấp, ưu tiên sửa **độ tin cậy và trải nghiệm** của khả năng hiện có.
+
+## 13. Checklist trước khi công bố một khả năng IDP
+
+Hãy dùng bảng kiểm dưới đây trong buổi review sản phẩm trước khi mở rộng người dùng:
+
+| Câu hỏi kiểm tra | Bằng chứng tối thiểu |
+| --- | --- |
+| Người dùng và JTBD có cụ thể? | Phân khúc, tình huống, nhu cầu được xác minh |
+| Lời hứa có gắn với kết quả? | Kết quả mong đợi và chỉ số theo hành trình |
+| Scope có minh bạch? | In-scope/out-of-scope, môi trường, phiên bản, quota |
+| Đầu ra có kiểm chứng được? | Ready condition, smoke test hoặc kiểm tra tương ứng |
+| Có thể tự xử lý lỗi cơ bản? | Trạng thái, mã lỗi, hướng thử lại, runbook |
+| Guardrail được áp dụng nhất quán? | IAM, policy, quota, audit, secret và ownership |
+| Có hỗ trợ và escalation? | Owner, kênh, giờ hỗ trợ, mức ưu tiên và hướng xử lý |
+| Có đo từ đầu đến cuối? | SLI, cửa sổ đo, mẫu số, telemetry, baseline |
+| Có đường ngoại lệ? | Quy trình xem xét và giới hạn trách nhiệm |
+| Có vòng đời đầy đủ? | Version, thay đổi, nâng cấp, ngừng hỗ trợ và thu hồi tài nguyên |
+
+Nếu một tiêu chí thiết yếu chưa có, có thể duy trì nhãn preview, thu hẹp phạm vi hoặc bổ sung điều kiện trước khi cam kết hỗ trợ chính thức.
+
+## 14. Bài tập tự áp dụng
+
+Một nhóm nền tảng dự kiến công bố “Self-service tạo database cho tất cả developer”. Thực tế mới tự động tạo được PostgreSQL trên dev, có quota mặc định nhưng chưa có trạng thái yêu cầu, chưa có luồng xóa và người dùng phải nhắn tin cho SRE để nhận mật khẩu.
+
+Hãy thực hiện:
+
+1. Viết lại **tuyên bố giá trị** kèm phân khúc, công việc, kết quả và điều kiện.
+2. Liệt kê **phạm vi chuẩn, có điều kiện và ngoài phạm vi**, bao gồm môi trường, loại database, quyền và loại dữ liệu.
+3. Xây một **capability contract** với ít nhất tám trường cần công bố.
+4. Chỉ ra ba **lỗ hổng giữa lời hứa và khả năng hiện tại**, đề xuất cách xử lý trước khi chuyển sang supported.
+5. Đặt hai **chỉ số outcome**, hai **chỉ số vận hành/guardrail** và định nghĩa sự kiện bắt đầu-kết thúc.
+6. Mô tả cách xử lý yêu cầu từ nhóm cần production với dữ liệu nhạy cảm, chưa nằm trong scope.
+
+**Gợi ý đáp án:** Thu hẹp lời hứa thành “cấp PostgreSQL dev cho nhóm đã được cấp quyền, trong quota cho phép”. Tạm duy trì preview trong khi bổ sung trạng thái READY/FAILED, secret reference an toàn và khả năng thu hồi; công bố owner hỗ trợ và giới hạn. Đo tỷ lệ yêu cầu hợp lệ hoàn tất không cần SRE và thời gian từ bắt đầu đến khi kiểm tra kết nối thành công; theo dõi policy violation và tài nguyên không có owner. Với production chứa dữ liệu nhạy cảm, cung cấp đường đánh giá riêng thay vì để người dùng vượt policy.
+
+## 15. Ghi nhớ
+
+- **Giá trị cung cấp** trả lời người dùng đạt kết quả gì; **khả năng** trả lời nền tảng giúp họ làm gì; **cam kết** trả lời điều gì chắc chắn được hỗ trợ trong những điều kiện nào.
+- Phạm vi của IDP phải rõ theo người dùng, workload, môi trường, tài nguyên, dữ liệu, quota và vòng đời; nên phân biệt standard, assisted, preview và unsupported.
+- Một capability được công bố cần có người chịu trách nhiệm, đầu vào, đầu ra, điều kiện thành công, lỗi, policy, hỗ trợ, chỉ số và kế hoạch thay đổi.
+- Self-service chỉ đáng tin khi người dùng có thể đi từ **yêu cầu** đến **kết quả sẵn sàng sử dụng**, kể cả quan sát trạng thái, sửa lỗi và thu hồi tài nguyên.
+- Đo cả **hiệu quả trong phạm vi** lẫn **độ bao phủ nhu cầu**, cùng các guardrail về bảo mật, vận hành và chi phí.
+- Bắt đầu với một hành trình hẹp nhưng hoàn chỉnh, mở rộng cam kết theo năng lực thực và chứng cứ người dùng; không để lộ trình dự kiến bị hiểu là dịch vụ đã sẵn sàng.
+
+**Câu hỏi tự kiểm tra:** Một nhóm quảng bá IDP “hỗ trợ triển khai production” vì portal có nút Deploy, nhưng chưa có rollback, owner trực sự cố và giới hạn thời gian hỗ trợ. Bạn sẽ yêu cầu bổ sung những bằng chứng và ranh giới nào trước khi chấp nhận lời cam kết này?

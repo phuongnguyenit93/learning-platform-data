@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report Markdown knowledge completion for every java-learning module.
+"""Report Vietnamese Markdown knowledge completion for every module.
 
 A module with Markdown belongs to exactly one of:
 - unfinishedKnowledge: some Markdown files have content and some are blank.
@@ -7,8 +7,8 @@ A module with Markdown belongs to exactly one of:
 - finishedKnowledge: all Markdown files contain non-whitespace text.
 
 Files containing only whitespace count as blank, including nonzero-byte files.
-All language folders under content/knowledge are included. No module content is
-modified. Three separate YAML reports are written in report/ next to this script.
+Only content/knowledge/vi is included; other languages such as en are ignored.
+No module content is modified. Three separate YAML reports are written in report/.
 Modules without any Markdown are included separately in the blank report.
 
 An incremental cache avoids reopening unchanged nonempty Markdown files.
@@ -33,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent / "report"
 CACHE_FILENAME = ".knowledge-scan-cache.json"
 CACHE_VERSION = 1
+KNOWLEDGE_LANGUAGE = "vi"
 GROUPS = ("unfinishedKnowledge", "blankKnowledge", "finishedKnowledge")
 REPORT_FILES = {
     "unfinishedKnowledge": "knowledge-unfinished.yml",
@@ -118,7 +119,10 @@ class KnowledgeScanner:
                         self.stats["zeroByteFiles"] += 1
                         continue
 
-                    key = f"{module_key}/content/knowledge/{relative_folder}{entry.name}"
+                    key = (
+                        f"{module_key}/content/knowledge/{KNOWLEDGE_LANGUAGE}/"
+                        f"{relative_folder}{entry.name}"
+                    )
                     signature = [stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
                     cached = self.previous.get(key) if self.use_cache else None
                     if (
@@ -159,7 +163,9 @@ def build_report(root: Path, scanner: KnowledgeScanner | None = None) -> dict:
         if not isinstance(module_info, dict):
             raise ValueError(f"Invalid module-info.json object: {info_path}")
 
-        counts = scanner.count_files(module / "content" / "knowledge", module_key)
+        counts = scanner.count_files(
+            module / "content" / "knowledge" / KNOWLEDGE_LANGUAGE, module_key
+        )
         item = {
             "location": module_key,
             "CURRENT_STEP": metadata_value(module_info, "CURRENT_STEP"),

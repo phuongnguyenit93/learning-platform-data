@@ -1,487 +1,758 @@
 # Đồng bộ thông tin khi webhook bị mất, trễ hoặc đến sai thứ tự
 
-Internal Developer Platform (IDP) thường tích hợp với nhiều hệ thống bên ngoài và nội bộ: hệ thống danh tính, service catalog, Git provider, CI/CD, cloud API, hệ thống ticket, secret manager và nền tảng quan sát. Webhook giúp một hệ thống thông báo cho IDP khi có sự kiện như repository được tạo, thành viên đổi nhóm, pipeline hoàn tất hoặc tài nguyên thay đổi. Nhờ đó, IDP có thể cập nhật thông tin gần thời gian thực mà không phải liên tục truy vấn mọi hệ thống.
+Một **Internal Developer Platform (IDP)** nhận tín hiệu từ Git provider, CI/CD, Kubernetes, cloud provider và identity system để cập nhật service catalog, trạng thái deployment, inventory tài nguyên và workflow. Webhook giúp IDP phản ứng nhanh khi có thay đổi. Nhưng webhook không phải lúc nào cũng được giao đúng một lần, đúng thứ tự hay được giao thành công: endpoint có thể tạm ngừng, provider retry rồi bỏ cuộc, mạng có thể timeout, queue có thể backlog và consumer có thể xử lý event mới trước event cũ.
 
-Webhook đi qua mạng nên có thể bị mất, gửi lặp, đến trễ hoặc đến sai thứ tự. Endpoint có thể tạm thời không truy cập được; sender có thể retry sau timeout dù receiver đã xử lý; proxy hoặc queue có thể làm thay đổi thứ tự; một event cũ có thể đến sau event mới. Nếu IDP giả định mỗi webhook chỉ đến một lần và theo đúng thứ tự, dữ liệu trong catalog, quyền truy cập hoặc trạng thái triển khai có thể lệch khỏi hệ thống nguồn.
+Nếu IDP chỉ dựa vào webhook, service catalog có thể giữ repository đã bị xóa, deployment cũ có thể ghi đè trạng thái mới, resource đã được tạo nhưng portal vẫn báo pending, hoặc team vừa chuyển owner vẫn hiển thị owner cũ. Một webhook báo thành công cũng có thể đến trước khi API đọc trạng thái provider đã nhất quán.
 
-Để đồng bộ đáng tin cậy, cần kết hợp xử lý webhook có tính lặp an toàn với cơ chế phát hiện khoảng trống, đối chiếu trạng thái và khôi phục. Webhook là tín hiệu thông báo thay đổi; trạng thái hiện tại của hệ thống có thẩm quyền vẫn là căn cứ để xác nhận dữ liệu cuối cùng.
+Bài thuộc chương **Tích hợp hệ thống**, mô-đun `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`. Mục tiêu là thiết kế Internal Developer Platform **như một sản phẩm nội bộ** có service catalog, template, self-service API, policy guardrails, vận hành nền tảng và trải nghiệm developer đáng tin cậy.
 
-## 1. Hiểu các kiểu lỗi của webhook
+**Nguyên tắc cốt lõi:** webhook là tín hiệu báo có thể đã thay đổi; API/change feed/snapshot của hệ thống có thẩm quyền cung cấp trạng thái cần xác minh. IDP phải phát hiện khoảng trống, đọc lại dữ liệu theo cursor/revision, áp cập nhật có điều kiện và chạy reconciliation định kỳ. Cần công bố freshness và completeness để developer biết dữ liệu đang mới đến đâu.
 
-Một webhook thường gồm yêu cầu HTTP, metadata về event và payload mô tả thay đổi. Sender có thể lưu event vào hàng đợi rồi gửi đến endpoint receiver. Giữa hai phía có nhiều điểm lỗi: tạo event, publish, truyền mạng, xác thực, tiếp nhận, lưu trữ và xử lý nghiệp vụ.
+## 1. Vì sao webhook không thể là cơ chế đồng bộ duy nhất?
 
-| Tình huống | Nguyên nhân thường gặp | Hậu quả nếu không xử lý |
-|---|---|---|
-| Event bị mất | Sender không lưu bền vững, retry hết hạn, endpoint không được gọi lại | IDP không biết một thay đổi đã xảy ra |
-| Event đến trễ | Queue backlog, retry, mạng chậm hoặc sender xử lý theo batch | Catalog hiển thị trạng thái cũ trong một khoảng thời gian |
-| Event đến sai thứ tự | Nhiều worker gửi song song, retry event cũ hoặc partition khác nhau | Trạng thái mới bị ghi đè bởi dữ liệu cũ |
-| Event gửi lặp | Receiver timeout sau khi xử lý, sender không nhận được ACK | Một hành động bị thực hiện nhiều lần |
-| Event xử lý một phần | Receiver cập nhật DB nhưng lỗi trước khi hoàn tất side effect | Dữ liệu và hệ thống phụ trợ không nhất quán |
-| Payload không hợp lệ | Schema thay đổi, dữ liệu thiếu hoặc event bị lỗi | Event bị từ chối hoặc gây lỗi lặp lại |
-| Event không còn phù hợp | Tài nguyên đã bị xóa hoặc có thay đổi mới hơn | Receiver tạo lại hoặc phục hồi trạng thái không còn tồn tại |
+Giả sử Git provider gửi webhook `repository.renamed` lúc 10:00. Ingress của IDP deploy lỗi từ 09:58 đến 10:20. Provider retry trong 10 phút rồi ngừng. Khi ingress hoạt động lại, IDP không nhận event rename; service catalog vẫn hiển thị tên cũ dù repository đã đổi tên.
 
-Các tình huống có thể xảy ra đồng thời. Ví dụ, receiver xử lý event, cập nhật database nhưng trả HTTP 500 do lỗi ghi log; sender retry và gửi lại event. Receiver cần nhận ra đây là cùng một event để không lặp side effect.
+Tình huống khác: CI phát `RUNNING` revision 8, sau đó `SUCCEEDED` revision 10. Event revision 10 đến trước; event revision 8 đến trễ. Nếu consumer dùng “last received wins”, trạng thái có thể quay từ SUCCEEDED về RUNNING.
 
-## 2. Chọn delivery semantics phù hợp
+| Sự cố | Nguyên nhân có thể | Hậu quả |
+| --- | --- | --- |
+| Webhook mất | Retry horizon hết, endpoint lỗi, subscription bị disable | Projection không được cập nhật |
+| Webhook trễ | Queue backlog, retry/backoff, network partition | Portal hiển thị trạng thái cũ |
+| Webhook đảo thứ tự | Nhiều worker, partition khác nhau, provider async | State regression |
+| Webhook trùng | At-least-once delivery, ACK mất | Side effect lặp nếu thiếu idempotency |
+| Webhook thiếu field | Payload chỉ là notification hoặc schema version khác | Projection không đủ thông tin |
+| Event đến trước read API | Event publish trước khi read model nhất quán | Read-after-notification thấy dữ liệu cũ |
+| Event bị poison | Payload hỏng hoặc decoder lỗi | Một partition/consumer bị kẹt |
+| Subscription bị mất | Secret hết hạn, endpoint đổi, cấu hình drift | Không còn tín hiệu mới |
 
-Có ba cách mô tả phổ biến về bảo đảm giao nhận:
+Webhook phù hợp cho **low-latency notification**. Nó không tự cung cấp bảo đảm rằng mọi thay đổi đã được giao, không bị mất và luôn đúng thứ tự. Cần một đường đọc trạng thái độc lập để phát hiện và sửa sai lệch.
 
-| Semantics | Ý nghĩa | Đánh đổi |
-|---|---|---|
-| At-most-once | Event được gửi tối đa một lần; có thể mất nếu lỗi xảy ra | Tránh xử lý lặp nhưng không bảo đảm mọi thay đổi được nhận |
-| At-least-once | Sender retry cho đến khi nhận ACK hoặc hết chính sách retry; có thể gửi lặp | Giảm khả năng mất event nhưng receiver phải idempotent |
-| Exactly-once | Mỗi event tạo đúng một hiệu ứng nghiệp vụ | Khó bảo đảm xuyên suốt qua HTTP, queue, database và hệ thống ngoài |
+## 2. Phân biệt notification, event log và authoritative state
 
-Trong tích hợp webhook thực tế, nên thiết kế theo hướng at-least-once delivery kết hợp idempotent processing. Không nên tuyên bố “exactly once” chỉ vì sender có event ID hoặc receiver có deduplication. Một giao dịch có thể thành công ở hệ thống đích nhưng ACK bị mất; retry vẫn xảy ra. Muốn đạt hiệu ứng đúng một lần trong phạm vi một database, có thể dùng unique constraint và transaction; khi gọi hệ thống ngoài, cần idempotency key hoặc quy trình đối soát riêng.
+Ba khái niệm thường bị trộn lẫn:
 
-Hợp đồng tích hợp phải nêu rõ sender retry trong bao lâu, có retry khi timeout/5xx không, có hỗ trợ redelivery thủ công không, và receiver cần phản hồi trong thời gian nào. Nếu không biết semantics của provider, hãy coi webhook có thể bị gửi lặp, trễ và mất.
+| Thành phần | Vai trò | Câu hỏi |
+| --- | --- | --- |
+| Notification/webhook | Báo có điều gì đó có thể vừa xảy ra | Có aggregate nào cần refresh? |
+| Event log/change feed | Liệt kê thay đổi theo sequence/cursor | Đã có những thay đổi nào từ checkpoint? |
+| Authoritative state/API | Trạng thái hiện hành do nguồn có thẩm quyền quản lý | Resource hiện thực sự ra sao? |
+| IDP projection | Bản sao phục vụ portal/workflow/search | IDP đã xác minh và đồng bộ đến đâu? |
 
-## 3. Thiết kế event envelope có định danh và phiên bản
+Một webhook `deployment.completed` có thể chỉ chứa deployment ID. IDP dùng nó để đánh thức adapter, rồi gọi provider API đọc trạng thái, revision, resource UID và health. Với provider có change feed, worker có thể lấy mọi thay đổi sau cursor gần nhất thay vì chỉ đọc object được webhook nhắc đến.
 
-Một event cần có metadata đủ để nhận diện, sắp xếp và truy vết. Không nên dựa vào payload nghiệp vụ để suy ra duy nhất event nào đã được gửi.
+**Không coi payload notification là snapshot đầy đủ** trừ khi provider contract nói rõ payload có snapshot/version và semantics đó được bảo đảm. Với thao tác quan trọng, giữ source reference và thời điểm xác minh.
 
-Một envelope tham khảo:
+## 3. Chọn nguồn sự thật theo từng loại dữ liệu
 
-```json
+Một hệ thống có thể có nhiều nguồn, nhưng mỗi field hoặc domain fact cần authority rõ ràng.
+
+| Dữ liệu | Nguồn có thể làm authority | Vai trò của webhook |
+| --- | --- | --- |
+| Repository ID, default branch, Git visibility | Git provider | Báo repository thay đổi |
+| Service owner theo governance nội bộ | Service catalog/ownership workflow | Tạo tín hiệu drift/proposal |
+| Build status và artifact digest | CI provider + artifact registry/provenance | Báo pipeline transition |
+| Deployment rollout/replica health | Kubernetes hoặc deployment controller | Đánh thức observer |
+| Cloud database state/UID | Cloud control plane | Báo operation/resource transition |
+| User/group membership | Identity provider | Báo directory change |
+| Approval production | Approval/policy system | Không được suy từ build webhook |
+| Desired configuration | IDP catalog/policy hoặc GitOps source đã chọn | Báo revision thay đổi |
+
+Không chọn một authority toàn cục cho mọi field. Ví dụ Git provider có thể là authority của repository metadata nhưng không có quyền quyết định owner team nội bộ. Kubernetes là authority của observed pod state nhưng desired replicas có thể do GitOps controller quản lý.
+
+Khi hai nguồn mâu thuẫn, không tự chọn timestamp mới nhất. Dùng authority matrix, resource identity, revision và policy; nếu không xác định được, ghi drift/NEEDS_REVIEW.
+
+## 4. Mô hình đồng bộ kết hợp: webhook + change feed + reconciliation
+
+Một kiến trúc vững thường kết hợp ba đường:
+
+1. **Webhook nhanh:** đánh thức worker, ghi inbox, gắn aggregate ID và trigger reason.
+2. **Incremental change feed/poll:** đọc thay đổi sau cursor/watermark để lấp khoảng trống.
+3. **Full reconciliation:** định kỳ so projection với inventory nguồn, phát hiện missing/extra/stale records.
+
+~~~mermaid
+flowchart TD
+    WH["Provider webhook"] --> IN["Verify + durable inbox"]
+    IN --> Q["Refresh queue"]
+    FEED["Change feed / polling"] --> Q
+    TIMER["Scheduled reconciliation"] --> Q
+    Q --> SCH["Fair scheduler + rate limiter"]
+    SCH --> READ["Read authoritative API"]
+    READ --> NORM["Normalize + validate revision"]
+    NORM --> CAS["Conditional projection update"]
+    CAS --> CAT[("Catalog / inventory projection")]
+    CAT --> PORTAL["Developer portal / workflows"]
+    READ --> AUDIT["Sync evidence + audit"]
+~~~
+
+Webhook giảm latency; feed/poll giúp catch-up; reconciliation kiểm tra completeness. Các đường có thể cùng kích hoạt refresh một resource, nên upsert/refresh phải idempotent và được điều phối theo aggregate.
+
+## 5. Định danh aggregate và khóa thứ tự
+
+Event ordering chỉ có ý nghĩa trong phạm vi một aggregate, ví dụ một repository, pipeline run, deployment hoặc cloud resource. Không cần ép mọi event trên toàn provider vào một thứ tự toàn cục.
+
+Aggregate key minh họa:
+
+~~~text
+aggregateKey = provider + account + resourceType + immutableResourceId
+~~~
+
+Dùng immutable provider ID hoặc UID thay vì display name, URL có thể đổi hoặc resource name có thể tái sử dụng. Với event về pipeline, aggregate có thể là project + pipeline + run ID; không gom mọi run thành một aggregate nếu chúng độc lập.
+
+| Aggregate | Khóa ổn định | Ví dụ thay đổi |
+| --- | --- | --- |
+| Repository | provider installation + repository ID | rename, transfer, archive |
+| Pipeline run | project ID + run ID | queued, running, completed |
+| Deployment | cluster/account + deployment UID | progressing, available, failed |
+| Cloud resource | account + region + provider UID | creating, available, deleting |
+| Identity object | directory/tenant + immutable object ID | member added, group changed |
+
+Nếu event không chứa đủ identity, lấy từ integration binding và authoritative lookup. Không ghép resource chỉ theo tên vì hai tenant có thể cùng tên hoặc resource mới có thể tái sử dụng tên cũ.
+
+## 6. Sequence, revision và version: chống state regression
+
+Ưu tiên các tín hiệu thứ tự có ý nghĩa do provider cung cấp:
+- Monotonic sequence number trong một stream/aggregate.
+- Resource version hoặc generation.
+- ETag/version token.
+- Change-feed cursor gắn với snapshot.
+- Revision của pipeline run/deployment attempt.
+
+Không mặc định mọi provider có sequence liên tục hoặc sequence toàn cục. Một số version chỉ so sánh được trong một resource; một số token opaque không thể tự tăng hoặc so sánh.
+
+Nếu source revision có thứ tự, áp dụng điều kiện kiểu compare-and-set:
+
+~~~sql
+UPDATE resource_projection
+SET observed_state = :new_state,
+    source_revision = :new_revision,
+    observed_at = now()
+WHERE tenant_id = :tenant_id
+  AND provider_resource_id = :resource_id
+  AND source_revision < :new_revision;
+~~~
+
+Đây là pseudocode SQL. Cần định nghĩa kiểu revision và so sánh đúng contract; không so lexicographic chuỗi nếu revision là số hoặc token opaque. Nếu revision bằng nhau nhưng payload khác, ghi conflict và xác minh lại. Nếu revision không có thứ tự, đọc authoritative state và dùng state machine/precondition thay vì so timestamp tùy tiện.
+
+## 7. Không dùng event timestamp làm thứ tự tuyệt đối
+
+Các thời điểm thường khác nhau:
+- `occurredAt`: provider nói event xảy ra khi nào.
+- `publishedAt`: provider publish notification lúc nào.
+- `receivedAt`: ingress nhận request lúc nào.
+- `processedAt`: worker bắt đầu/kết thúc xử lý lúc nào.
+- `observedAt`: IDP đọc authoritative API lúc nào.
+
+Clock skew, queue delay, retry và timezone có thể làm timestamp đến sai thứ tự. Event đến sau không nhất thiết mới hơn; `occurredAt` mới hơn cũng không đảm bảo source revision mới hơn nếu đồng hồ nguồn sai.
+
+Dùng timestamp để đo latency/freshness và hỗ trợ điều tra. Dùng source sequence/revision, generation, ETag hoặc authoritative re-read để quyết định state transition. Nếu chỉ có timestamp, áp clock-skew tolerance và kiểm tra state hiện hành.
+
+## 8. Ordering strategy: partition, serialize hoặc reconcile
+
+Có ba cách thường dùng:
+
+| Chiến lược | Cách làm | Khi phù hợp | Giới hạn |
+| --- | --- | --- | --- |
+| Partition by aggregate | Cùng aggregate vào một queue partition | Broker hỗ trợ key ordering | Retry/rebalance vẫn cần version guard |
+| Per-aggregate serialization | Distributed lock/lease cho một resource | Mutation cần tuần tự | Giảm throughput của aggregate đó |
+| Optimistic concurrency | CAS theo revision/ETag | Provider có version/precondition | Conflict phải re-read/retry |
+| State machine | Chỉ cho transition hợp lệ | Pipeline/deployment lifecycle | Cần mô hình transition rõ |
+| Latest-state refresh | Event chỉ đánh thức, worker đọc state mới nhất | Webhook notification, không có ordered feed | Có thể bỏ qua intermediate transitions |
+| Reconciliation | So nguồn với projection và sửa drift | Catch-up/completeness | Không thay event audit nếu cần từng transition |
+
+Không cần xử lý mọi event trung gian nếu mục tiêu là current-state projection. Ví dụ `RUNNING` đến muộn sau `SUCCEEDED` có thể chỉ cần ghi audit stale rồi bỏ qua cập nhật projection. Nhưng nếu event là financial/audit ledger hoặc mỗi transition có ý nghĩa nghiệp vụ, cần event log/sequence và xử lý đầy đủ theo contract.
+
+## 9. Webhook gap detection: phát hiện khoảng trống giao nhận
+
+Cần phân biệt:
+- Provider có delivery ID và retry history.
+- Event ID ổn định cho occurrence.
+- Stream sequence hoặc change cursor.
+- Ingress nhận event và durable inbox commit.
+- Consumer xử lý xong projection.
+
+Nếu provider cung cấp sequence liên tục trong cùng scope, IDP có thể phát hiện gap: đã nhận 100, 101, 104 thì có thể thiếu 102–103. Tuy nhiên sequence có thể bị filter, phân vùng hoặc reset; chỉ gọi là gap khi contract bảo đảm continuity trong scope đó.
+
+Khi có gap:
+1. Ghi observed sequence/cursor và aggregate scope.
+2. Đánh dấu projection/stream DEGRADED hoặc CATCHING_UP.
+3. Yêu cầu change feed từ sequence cuối đã commit.
+4. Nếu cursor còn hiệu lực, replay các thay đổi thiếu.
+5. Nếu cursor hết hạn hoặc sequence không thể khôi phục, mở snapshot/full resync.
+6. Không tự tạo event giả để lấp số sequence.
+7. Sau catch-up, chạy reconciliation và cập nhật lastVerifiedAt.
+
+Nếu provider không có sequence hoặc retry history, không thể chứng minh webhook nào đã mất chỉ bằng ingress metrics. Dùng periodic list/change feed và inventory comparison để phát hiện chênh lệch.
+
+## 10. Cursor và watermark: tiến độ đồng bộ bền vững
+
+Change feed có thể trả opaque cursor. Cursor là checkpoint do provider cấp; client lưu lại nguyên trạng, không decode hoặc tự tính. Watermark có thể là timestamp/sequence khi provider cho phép semantics rõ.
+
+Checkpoint nên gắn với:
+- Provider, integration, tenant, account/project scope.
+- Feed name, filter, sort, API version và page size.
+- Cursor hoặc watermark.
+- Snapshot ID/revision nếu có.
+- Scan generation và checkpoint version.
+- Last committed event/resource key.
+- `lastReceivedAt`, `lastAppliedAt`, `lastVerifiedAt`.
+- Trạng thái RUNNING, CAUGHT_UP, EXPIRED, FAILED hoặc PARTIAL.
+- Lease/fencing token và retry metadata.
+
+Chỉ advance cursor sau khi toàn bộ records trước cursor đã được ghi bền vững. Nếu consumer crash sau khi ghi records nhưng trước cursor commit, replay lại phải an toàn nhờ upsert/dedup. Nếu cursor commit trước records, có thể bỏ mất thay đổi.
+
+### Cursor expiry
+
+Cursor có thể hết hạn do retention change feed. Khi provider trả cursor expired/invalid:
+- Không retry token cũ vô hạn.
+- Ghi scan generation cũ là EXPIRED/INCOMPLETE.
+- Mở generation mới từ snapshot/full list theo contract.
+- Dedup theo immutable resource ID và revision.
+- Không trộn dữ liệu hai snapshot mà không lưu generation.
+- Sau full scan, reconcile missing/extra và đặt checkpoint mới.
+
+## 11. Snapshot bootstrap không được tạo race với change feed
+
+Khi IDP mới cài integration, cần lấy full inventory ban đầu. Nếu chỉ list snapshot rồi sau đó subscribe change feed, thay đổi xảy ra giữa hai bước có thể bị mất.
+
+Một quy trình tốt nếu provider hỗ trợ snapshot cursor:
+1. Mở snapshot hoặc lấy starting cursor `C0`.
+2. Đọc toàn bộ snapshot gắn với `C0`.
+3. Commit projection và checkpoint snapshot.
+4. Replay change feed từ `C0` đến hiện tại.
+5. Apply thay đổi theo revision/UID.
+6. Reconcile và công bố CAUGHT_UP.
+
+~~~mermaid
+sequenceDiagram
+    participant I as IDP sync worker
+    participant P as Provider
+    participant D as Projection DB
+
+    I->>P: Start snapshot / get cursor C0
+    P-->>I: Snapshot ID + C0
+    loop Pages in snapshot
+        I->>P: Read next snapshot page
+        P-->>I: Records + next page token
+        I->>D: Upsert records + page checkpoint
+    end
+    I->>P: Read change feed from C0
+    P-->>I: Changes C0..Cnow
+    I->>D: Apply by revision and commit cursor
+    I->>D: Mark initial sync CAUGHT_UP
+~~~
+
+Nếu provider không hỗ trợ snapshot cursor:
+- Ghi thời điểm bắt đầu scan `T0`.
+- List inventory với overlap window từ T0 theo khả năng API.
+- Sau scan, đọc changes từ T0 hoặc re-list resources có updatedAt >= T0.
+- Dedup và compare revisions.
+- Chạy thêm một reconciliation pass.
+- Ghi rõ mức bảo đảm best-effort và freshness, không tuyên bố snapshot nhất quán.
+
+## 12. Incremental sync và full reconciliation
+
+| Cơ chế | Phạm vi | Mục đích |
+| --- | --- | --- |
+| Webhook refresh | Một resource/aggregate được nhắc tới | Latency thấp |
+| Incremental feed | Thay đổi kể từ cursor/watermark | Catch-up hiệu quả |
+| Targeted poll | Một operation/resource đang chờ | Xác minh tiến độ |
+| Periodic full scan | Toàn bộ scope | Phát hiện missing/extra records |
+| Repair scan | Scope/record lỗi đã xác định | Khôi phục projection |
+| Audit/reconciliation | So state với authority | Phát hiện drift và stale data |
+
+Incremental sync thường rẻ hơn nhưng phụ thuộc cursor retention và event completeness. Full scan tốn quota nhưng giúp phát hiện event bị mất, resource bị xóa hoặc mapping sai. Tần suất dựa trên freshness SLO, chi phí API, mức độ quan trọng và quota; không cần chạy full scan liên tục.
+
+Reconciliation phải dùng rate limiter, concurrency cap, tenant fairness và checkpoint. Một đợt repair không được chiếm hết quota của thao tác deploy/provision foreground.
+
+## 13. Xử lý deletion: tombstone, absence và eventual consistency
+
+Resource không xuất hiện trong một page không có nghĩa đã bị xóa. API có thể filter, phân trang chưa xong, permission bị thu hồi hoặc dữ liệu chưa nhất quán.
+
+Chỉ kết luận deletion khi có evidence:
+- Provider gửi explicit delete event với resource UID/revision đáng tin.
+- Change feed có tombstone/delete record.
+- API trả 404 theo semantics đã xác minh và đủ consistency window.
+- Full scan hoàn tất trong đúng scope, quyền truy cập đầy đủ và nguồn bảo đảm list completeness.
+
+Tombstone giúp nhớ resource đã bị xóa:
+
+~~~json
 {
-  "id": "evt_01J9X8Q4M6P2",
-  "source": "identity-directory",
-  "type": "group.membership.updated",
-  "subject": "group/team-commerce",
-  "aggregate": {
-    "type": "group",
-    "id": "grp_2048",
-    "version": 18
-  },
-  "occurredAt": "2026-12-01T09:30:00Z",
-  "publishedAt": "2026-12-01T09:30:02Z",
-  "schemaVersion": "2.1",
-  "data": {
-    "memberId": "usr_583",
-    "operation": "added"
+  "providerResourceId": "db-71",
+  "resourceUid": "uid-71",
+  "deletedAt": "2026-12-01T10:15:00Z",
+  "sourceRevision": 42,
+  "deletionSource": "provider-change-feed",
+  "syncGeneration": 9
+}
+~~~
+
+Giữ tombstone đủ lâu để chặn event cũ làm resource sống lại. Nếu cùng tên được tạo mới với UID khác, đó là resource mới. Không xóa ngay projection chỉ vì một lần read timeout/403/partial scan.
+
+## 14. Webhook refresh queue: coalesce tín hiệu, đọc state mới nhất
+
+Nếu một resource phát sinh 30 webhook trong một phút, IDP không nhất thiết phải tạo 30 lần gọi API. Với current-state projection, có thể coalesce theo aggregate key:
+- Ghi từng event/inbox record để audit và dedup.
+- Đưa aggregate key vào refresh queue.
+- Nếu key đã pending, tăng dirty generation hoặc đánh dấu cần refresh lại.
+- Worker đọc authoritative state mới nhất một lần.
+- Sau khi commit, kiểm dirty generation; nếu có event mới đến trong lúc đọc, chạy thêm một vòng.
+
+~~~text
+onWebhook(event):
+    persistInbox(event)
+    markAggregateDirty(event.aggregateKey, event.sourceRevision)
+
+refreshWorker(key):
+    generation = claimDirtyGeneration(key)
+    current = readAuthoritativeState(key)
+    applyIfNewer(current)
+    if dirtyGeneration(key) > generation:
+        enqueue(key)
+~~~
+
+Đây là pseudocode. Coalescing giảm request và backlog nhưng chỉ phù hợp khi cần current state. Nếu mỗi event là một transition nghiệp vụ không thể bỏ qua, consumer phải đọc event log theo sequence và áp từng transition.
+
+Không xóa dirty marker trước khi refresh commit. Nếu webhook đến trong lúc worker đang chạy, generation counter hoặc dirty flag version giúp phát hiện và lên lịch vòng tiếp theo.
+
+## 15. Thuật toán incremental change-feed sync
+
+Một vòng incremental sync nên có trình tự rõ:
+
+1. Load checkpoint hiện tại theo integration/account/feed.
+2. Xin lease để chỉ một worker sở hữu stream scope.
+3. Đọc page từ cursor đã commit.
+4. Validate scope, schema, source identity và revision của từng record.
+5. Upsert projection hoặc tombstone theo conditional update.
+6. Lưu lỗi item/partial state nếu có.
+7. Commit record changes và next cursor atomically nếu cùng database.
+8. Tiếp tục page kế tiếp đến giới hạn batch/deadline.
+9. Đặt trạng thái CAUGHT_UP khi provider báo hết trang.
+10. Nếu còn backlog, lưu nextAttemptAt và tiếp tục ở worker run sau.
+
+~~~typescript
+async function syncFeed(scope) {
+  let checkpoint = await store.loadCheckpoint(scope);
+
+  while (!checkpoint.done) {
+    const page = await provider.readChanges({
+      scope,
+      cursor: checkpoint.cursor,
+      limit: 200
+    });
+
+    await store.transaction(async tx => {
+      for (const change of page.items) {
+        await applyChangeConditionally(tx, change);
+      }
+
+      await tx.saveCheckpoint({
+        scope,
+        cursor: page.nextCursor,
+        generation: checkpoint.generation,
+        status: page.nextCursor ? "RUNNING" : "CAUGHT_UP"
+      });
+    });
+
+    checkpoint = await store.loadCheckpoint(scope);
   }
 }
-```
+~~~
 
-Các trường quan trọng:
+Đây là pseudocode; cần bounded pages per invocation, cancellation, rate limiter, retry budget và lease/fencing. Nếu page có record lỗi, checkpoint policy phải ngăn việc bỏ qua record chưa xử lý: giữ item error trong batch state, hoặc commit cursor chỉ khi tất cả records đã được xử lý/quarantine có kiểm soát.
 
-- `id`: định danh duy nhất của event trong phạm vi source đã xác định.
-- `source`: hệ thống phát event, giúp phân biệt namespace event ID.
-- `type`: loại thay đổi theo hợp đồng.
-- `subject` hoặc `aggregate.id`: đối tượng mà event tác động.
-- `aggregate.version`: số phiên bản tăng dần của đối tượng nếu source hỗ trợ.
-- `occurredAt`: thời điểm thay đổi xảy ra ở nguồn.
-- `publishedAt`: thời điểm sender phát event.
-- `schemaVersion`: phiên bản cấu trúc payload.
-- `data`: nội dung nghiệp vụ tối thiểu cần thiết.
+## 16. Polling fallback: khi provider không có webhook hoặc change feed
 
-`occurredAt` hữu ích để quan sát độ trễ nhưng không phải cơ chế sắp xếp đáng tin cậy duy nhất vì clock có thể lệch. Nếu có thể, dùng sequence hoặc version tăng đơn điệu theo từng aggregate. Event ID nên duy nhất và ổn định qua các lần retry.
+Một số provider chỉ có list/get API. Khi đó polling là cơ chế đồng bộ chính:
+- Poll theo updatedSince/filter nếu semantics đáng tin.
+- Dùng overlap window để giảm nguy cơ bỏ sót ở ranh giới thời gian.
+- Sắp xếp theo updatedAt + immutable ID nếu API hỗ trợ.
+- Dedup theo resource ID + source revision.
+- Phân trang đầy đủ và checkpoint.
+- Full scan định kỳ để kiểm completeness.
+- Lưu lần poll thành công gần nhất và thời điểm quan sát từng resource.
 
-## 4. Tiếp nhận webhook nhanh và lưu bền vững trước khi ACK
+Overlap window minh họa:
 
-Endpoint webhook nên làm ít việc đồng bộ nhất có thể. Nhiệm vụ đầu tiên là xác thực request, kiểm tra envelope cơ bản và ghi event vào inbox hoặc durable queue. Chỉ trả ACK thành công sau khi event đã được lưu bền vững.
+~~~text
+pollFrom = lastSuccessfulWatermark - overlapDuration
+pollTo = providerCurrentTime
+~~~
 
-Một luồng tiếp nhận:
+Nếu overlap là 10 phút, mỗi poll đọc lại một phần dữ liệu gần nhất. Con số thực tế dựa trên provider consistency, update frequency, clock skew, quota và latency. Overlap chỉ giảm rủi ro; nó không bảo đảm completeness nếu provider có late updates dài hơn cửa sổ. Full reconciliation vẫn cần thiết.
 
-```mermaid
-flowchart TD
-    A[Webhook request] --> B[Kiểm tra TLS, signature và timestamp]
-    B -->|Không hợp lệ| X[Trả 4xx và ghi security event]
-    B --> C[Validate envelope và schema]
-    C -->|Payload sai| Y[Quarantine hoặc trả 4xx theo hợp đồng]
-    C --> D[Persist vào inbox / durable queue]
-    D -->|Lưu thất bại| Z[Trả 5xx để sender retry]
-    D --> E[Trả 2xx ACK]
-    E --> F[Worker xử lý bất đồng bộ]
-    F --> G[Deduplicate, kiểm tra version và cập nhật state]
-```
+Không dùng local clock làm watermark duy nhất nếu provider có source timestamp. Khi provider không có updatedSince, cần paginate full list theo lịch và so version/hash; tối ưu bằng targeted polling cho resource đang pending.
 
-Không nên thực hiện hàng loạt API call, đồng bộ directory hoặc triển khai tài nguyên ngay trong request handler. Nếu xử lý lâu hơn timeout của sender, sender có thể retry dù công việc vẫn đang chạy. Worker bất đồng bộ giúp tách thời gian tiếp nhận khỏi thời gian xử lý.
+## 17. Checkpoint và projection phải commit đúng thứ tự
 
-Nếu inbox và business state nằm trong cùng database, có thể ghi event vào inbox trong transaction. Nếu dùng broker, cần bảo đảm việc publish vào broker hoàn tất trước khi ACK. Một queue chỉ nằm trong memory của process không đủ bền vững để xác nhận đã nhận event.
+Với incremental feed, nếu cursor advance trước khi ghi projection, crash có thể làm mất thay đổi vĩnh viễn. Nếu projection commit trước cursor rồi crash, feed replay sẽ áp lại records; vì vậy upsert và conditional revision phải idempotent.
 
-## 5. Dùng inbox và unique key để chống xử lý trùng
+Khi cùng database, ghi projection/tombstone, per-item outcome và checkpoint trong một transaction. Nếu projection và checkpoint ở hai storage khác nhau, cần durable sync journal hoặc replay-safe design.
 
-Inbox pattern lưu event đã nhận trước khi xử lý. Một unique key như `(source, event_id)` giúp database từ chối bản ghi trùng. Worker có thể lấy các event ở trạng thái pending và xử lý theo cơ chế retry nội bộ.
+| Crash point | Hành vi mong đợi |
+| --- | --- |
+| Trước khi fetch page | Resume từ cursor đã commit |
+| Sau fetch, trước transaction | Fetch lại cùng page |
+| Giữa transaction | Rollback cả projection và checkpoint |
+| Sau commit, trước worker ACK | Replay page; conditional upsert không tạo regression |
+| Sau checkpoint nhưng trước event publish | Outbox/journal bảo đảm publish/replay |
+| Worker lease hết hạn | Worker mới tiếp quản; fencing chặn worker cũ commit |
 
-Ví dụ bảng inbox khái niệm:
+Không dùng “exactly once page processing” làm giả định. Thiết kế at-least-once replay, idempotent application và durable checkpoint.
 
-| Trường | Vai trò |
-|---|---|
-| `source` | Namespace của sender |
-| `event_id` | ID ổn định của event |
-| `aggregate_id` | Đối tượng chịu tác động |
-| `aggregate_version` | Version hoặc sequence của đối tượng |
-| `event_type` | Loại event |
-| `payload` | Payload đã xác thực và chuẩn hóa |
-| `received_at` | Thời điểm receiver nhận |
-| `status` | Pending, processing, processed, retrying hoặc quarantined |
-| `attempt_count` | Số lần xử lý |
-| `last_error` | Mã lỗi an toàn để điều tra |
+## 18. Reconciliation algorithm: so sánh nguồn và projection
 
-Khi event trùng đã được xử lý, receiver có thể trả lại kết quả đã ghi nhận hoặc đánh dấu duplicate mà không chạy lại side effect. Unique constraint phải được áp dụng ở storage bền vững; chỉ kiểm tra một cache trong memory sẽ không chống được duplicate sau khi process restart hoặc nhiều replica cùng xử lý.
+Reconciliation có thể chạy theo từng provider account, tenant, resource type hoặc partition:
 
-Thời gian giữ deduplication record phải dài hơn khoảng thời gian sender có thể redeliver và phù hợp yêu cầu replay. Nếu xóa record quá sớm, một event cũ được gửi lại có thể bị xử lý như mới. Với event quan trọng, có thể giữ ID và kết quả xử lý lâu dài trong event ledger.
+1. Tạo scan generation mới, lưu scope/filter/snapshot/time.
+2. Đọc toàn bộ authoritative inventory theo pagination.
+3. Với mỗi resource, upsert observed state nếu revision mới hơn.
+4. Ghi seen generation hoặc lastSeenGeneration.
+5. Sau khi scan hoàn tất, tìm projection trong scope nhưng không được nhìn thấy ở generation này.
+6. Kiểm tra quyền truy cập, filter, pagination completeness và nguồn consistency.
+7. Đánh dấu candidates là MISSING/UNCONFIRMED trước khi xóa.
+8. Xác minh lại qua targeted GET hoặc lần scan tiếp theo.
+9. Chỉ tombstone/delete projection khi evidence và policy đủ mạnh.
+10. Công bố generation, completeness, lastVerifiedAt và số unresolved differences.
 
-## 6. Làm cho xử lý nghiệp vụ idempotent
+Một record không xuất hiện trong scan partial/failed không được coi là deleted. Nếu provider trả 403 cho một project, scope đó là UNKNOWN; không biến UNKNOWN thành absence.
 
-Idempotent processing nghĩa là cùng một event được xử lý nhiều lần vẫn dẫn đến cùng trạng thái cuối, không tạo thêm hiệu ứng ngoài ý muốn.
+### Reconciliation states
 
-Các cách thực hiện:
+| Trạng thái | Ý nghĩa |
+| --- | --- |
+| IN_SYNC | Projection khớp nguồn theo revision đã kiểm |
+| STALE | Chưa refresh trong freshness window |
+| CATCHING_UP | Đang replay cursor/backlog |
+| MISSING_CANDIDATE | Không thấy trong một scan hoàn tất, cần xác minh |
+| DELETION_CONFIRMED | Có tombstone hoặc authoritative evidence |
+| PARTIAL | Scan có item/scope lỗi |
+| UNKNOWN | Không đủ quyền hoặc nguồn không sẵn sàng |
+| DRIFT | Giá trị khác nhau, cần policy/owner decision |
 
-- Dùng event ID làm khóa deduplication.
-- Dùng unique constraint cho thao tác tạo tài nguyên hoặc quan hệ.
-- Dùng upsert theo resource ID thay vì luôn insert bản ghi mới.
-- Ghi trạng thái xử lý và cập nhật business state trong cùng transaction khi có thể.
-- Với API ngoài, truyền idempotency key nếu provider hỗ trợ.
-- Trước khi thực hiện side effect, kiểm tra trạng thái hiện tại hoặc version đã áp dụng.
-- Tránh thao tác kiểu “tăng thêm một” nếu event thực chất biểu diễn trạng thái tuyệt đối.
+Giữ trạng thái UNKNOWN riêng với DELETED. Điều này tránh việc sự cố credentials hoặc API outage làm IDP xóa hàng loạt tài nguyên khỏi catalog.
 
-Ví dụ, event `service.created` nên tạo hoặc cập nhật catalog entry theo `serviceId`; nếu event đến lần hai, không tạo thêm một service mới. Event `replica_count.changed` nên mang giá trị đích như `replicas=4`, thay vì chỉ nói “tăng một replica”, vì thao tác tương đối khó chống lặp.
+## 19. Tombstone, resurrection và resource identity
 
-Idempotency ở database không tự bảo đảm side effect ngoài database cũng chỉ xảy ra một lần. Nếu worker cập nhật catalog rồi gọi hệ thống ticket, process có thể crash giữa hai bước. Cần lưu trạng thái side effect, dùng outbox hoặc gọi API đích với idempotency key để retry an toàn.
+Delete event có thể đến trước create event do reorder hoặc do resource ID bị tái sử dụng. Mỗi resource cần immutable UID/generation nếu provider hỗ trợ.
 
-## 7. Xử lý event đến sai thứ tự bằng version hoặc sequence
+- Tombstone ghi resource UID, source revision, deletion evidence và sync generation.
+- Event cũ có revision thấp hơn tombstone không được resurrect projection.
+- Resource cùng tên nhưng UID khác là resource mới.
+- Nếu provider tái sử dụng cùng ID, cần incarnation/generation hoặc authoritative re-read để phân biệt.
+- Tombstone retention phải dài hơn webhook retry, feed replay, DLQ re-drive và disaster recovery window.
 
-Thứ tự HTTP request đến receiver không nhất thiết là thứ tự thay đổi ở nguồn. Ví dụ, một event đổi owner từ `team-a` sang `team-b` có version 12; event tiếp theo đổi sang `team-c` có version 13. Nếu event version 13 đến trước và version 12 đến sau, receiver không được để dữ liệu quay lại `team-b`.
+Không dùng tên làm identity. Với Kubernetes, UID phân biệt object bị xóa và object mới tạo cùng namespace/name. Với cloud resource, dùng provider resource ID/ARN và account/region scope cùng incarnation khi cần.
 
-Nếu source cung cấp version tăng dần theo đối tượng, có thể áp dụng quy tắc:
+## 20. Retry, backoff và circuit breaker trong catch-up
 
-| Điều kiện | Cách xử lý |
-|---|---|
-| `event.version` lớn hơn version đã áp dụng và liền kề | Áp dụng event, cập nhật version |
-| `event.version` bằng version đã áp dụng và cùng event ID | Xem là duplicate |
-| `event.version` nhỏ hơn version đã áp dụng | Bỏ qua như event cũ, lưu audit |
-| `event.version` lớn hơn nhưng có khoảng trống | Đánh dấu gap, truy vấn nguồn hoặc buffer chờ event thiếu |
-| Không có version đáng tin cậy | Dùng event như tín hiệu để đọc trạng thái hiện tại từ API nguồn |
+Khi feed API trả 429/503, giữ nguyên cursor và hẹn retry theo Retry-After/backoff policy. Retry phải nằm trong deadline và budget của sync job. Không tạo hàng nghìn poll jobs khi provider đã rate limit.
 
-Không nên sắp xếp toàn bộ event theo timestamp toàn hệ thống. Cần thứ tự theo aggregate hoặc partition key, ví dụ một `serviceId`, `userId` hoặc `repositoryId`. Hai event thuộc hai service độc lập không cần có thứ tự toàn cục.
+- Retry read page thường an toàn nếu cursor còn hiệu lực.
+- Cursor expired yêu cầu restart/resync theo contract, không retry token vô hạn.
+- 401 có thể yêu cầu refresh credential theo policy.
+- 403 thường là scope/permission issue; không retry mù.
+- 5xx/network timeout có thể transient.
+- Parse/schema error cần quarantine/alert, không retry vô hạn.
+- Circuit breaker ngăn request vào provider đang lỗi; half-open probe xác minh phục hồi.
+- Backpressure giảm admission và concurrency khi queue age tăng.
 
-Nếu source không cung cấp sequence, có thể dùng `updatedAt` hoặc revision của resource như một chỉ báo, nhưng phải hiểu giới hạn về clock skew và độ phân giải timestamp. Khi không thể xác định thứ tự chắc chắn, cách an toàn hơn là fetch trạng thái hiện tại từ nguồn có thẩm quyền.
+Wait-for-capacity và retry delay cũng tiêu thụ sync deadline. Khi hết budget, ghi PARTIAL/NEEDS_ATTENTION, giữ checkpoint và tạo repair plan; không đánh dấu CAUGHT_UP.
+
+## 21. Dead-letter và re-drive: giữ khả năng phục hồi có kiểm soát
+
+Poison event hoặc record không parse được có thể làm consumer kẹt. Dead-letter record cần có:
+- Source/integration/tenant scope đã resolve.
+- Event ID/resource ID, cursor/sequence và payload hash.
+- Schema version/decoder version.
+- Error category, first/last failure, attempt count.
+- Checkpoint/generation và correlation ID.
+- Redacted payload hoặc secure reference nếu policy cho phép.
+- Re-drive status, operator/action reference và thời điểm.
 
-## 8. Phát hiện khoảng trống và buffer event
+Re-drive phải:
+1. Kiểm nguồn và chữ ký/evidence còn hợp lệ.
+2. Kiểm schema/decoder đã được sửa.
+3. Kiểm event chưa stale hoặc đã superseded.
+4. Kiểm dedup/idempotency state và external side effect.
+5. Áp lại trong cùng tenant/account scope.
+6. Lưu audit ai re-drive và kết quả.
+
+Không reset checkpoint stream chỉ để bỏ qua một poison record nếu điều đó làm mất thay đổi sau nó. Có thể quarantine item, giữ gap marker và tiếp tục các record độc lập chỉ khi ordering/authority contract cho phép.
+
+## 22. Webhook subscription health: phát hiện đường notification đã hỏng
+
+Một provider có thể disable webhook subscription do secret sai, endpoint timeout, quota hoặc cấu hình bị xóa. IDP cần giám sát cả **subscription** chứ không chỉ request ingress:
+- Lưu subscription ID, callback URL reference, event types và provider account.
+- Theo dõi expiration/renewal của subscription.
+- Định kỳ query provider API xem subscription còn active không.
+- Theo dõi last delivery/last successful receipt nếu provider cung cấp.
+- Gửi test event hoặc challenge theo cơ chế provider hỗ trợ.
+- Alert khi subscription inactive, secret gần hết hạn hoặc delivery failures tăng.
+- Recreate/renew subscription bằng workflow có audit và least privilege.
+
+Nếu provider không có API kiểm tra delivery, dựa vào heartbeat/test event và periodic reconciliation. Không coi “không có webhook trong 1 giờ” là sự cố nếu aggregate không phát sinh thay đổi; cần kết hợp subscription state, expected activity và source polling.
+
+## 23. Freshness và completeness là hai SLO khác nhau
+
+Developer cần biết catalog mới đến đâu và đã bao phủ đầy đủ đến đâu.
+
+| Chỉ số | Ý nghĩa | Ví dụ mục tiêu minh họa |
+| --- | --- | --- |
+| Event-to-observed latency | Từ provider event đến authoritative read | p95 dưới 60 giây |
+| Projection freshness | Tuổi của lần xác minh gần nhất | p95 dưới 5 phút |
+| Change-feed lag | Khoảng cách cursor/sequence với source head | Dưới 2 phút |
+| Reconciliation completeness | Scope đã scan và verify thành công | 99,9% mỗi ngày |
+| Unknown scope ratio | Phần inventory chưa xác minh do quyền/outage | Dưới ngưỡng vận hành đã chọn |
+| Catch-up recovery time | Thời gian khôi phục sau outage | Theo RTO/SLO của integration |
+| Stale regression count | Số lần state bị ghi lùi | Bằng 0 |
+
+Các số trên chỉ là ví dụ, không phải mặc định cho mọi provider. Chọn SLO theo mức criticality, quota và kỳ vọng developer. Không gộp freshness với completeness: dữ liệu vừa được refresh có thể vẫn thiếu resource; scan đầy đủ hôm qua có thể đã stale hôm nay.
+
+Portal có thể hiển thị last verified time, sync status (IN_SYNC/STALE/CATCHING_UP/PARTIAL/UNKNOWN) và source reference để developer hiểu mức tin cậy.
+
+## 24. Multi-tenant fairness và quota khi reconciliation
+
+Full scan nhiều tenant có thể tiêu hết provider quota. Scheduler cần:
+- Global provider/account budget.
+- Per-tenant concurrency và request budget.
+- Reserved capacity cho deploy/provision foreground.
+- Fair queueing hoặc round-robin có trọng số.
+- Giới hạn pages/items/bytes/duration cho mỗi scan.
+- Adaptive schedule dựa trên freshness SLO và queue age.
+- Pause/reduce background scans khi 429, circuit open hoặc foreground latency tăng.
+
+Không đặt local rate limiter riêng cho từng worker nếu provider quota dùng chung. Tổng replicas và concurrent scans phải nằm trong quota scope thật. Một tenant lớn không được chiếm toàn bộ capacity của provider integration dùng chung.
+
+## 25. Outbox và CDC ở phía nguồn: tăng độ tin cậy của event publication
+
+Nếu IDP sở hữu hệ thống phát event, transactional outbox có thể tránh dual-write: cập nhật domain state và ghi outbox trong cùng transaction, sau đó relay publish. Nếu nguồn hỗ trợ CDC, có thể đọc log thay đổi database thay vì phụ thuộc webhook best-effort.
+
+Nhưng:
+- Outbox relay có thể publish trùng sau ACK loss; consumer vẫn cần dedup.
+- CDC cần quản lý log retention, replication slot, schema evolution và offset.
+- Database restore/offset rewind có thể phát lại records; idempotency vẫn cần.
+- Event log/CDC không thay authoritative re-read khi cần xác minh external resource.
+- Nếu provider bên ngoài sở hữu state, IDP không thể tự thêm outbox vào database của provider.
+
+Chọn cơ chế theo quyền kiểm soát nguồn, delivery contract và mục tiêu latency/completeness.
+
+## 26. Tránh vòng lặp đồng bộ và feedback loop
+
+Một thay đổi do IDP ghi vào provider có thể phát webhook quay lại IDP. Nếu consumer coi đó là thay đổi mới và ghi lại, hệ thống có thể tạo loop liên tục.
+
+Dùng:
+- Correlation/causation ID cho operation do IDP khởi tạo.
+- Desired revision/operation key.
+- Actor/source metadata.
+- Compare desired vs observed state.
+- Conditional update chỉ khi khác biệt có ý nghĩa.
+- Provider request ID/resource UID để liên kết callback với command.
+- Loop detection/maximum propagation depth nếu event chain có thể quay vòng.
+
+Không bỏ qua tất cả event do service account gửi; chúng có thể chứa drift hoặc mutation ngoài workflow. Kiểm origin và expected operation, sau đó verify state. Chỉ suppress event nếu chứng minh nó phản ánh chính mutation đã áp dụng.
+
+## 27. Ví dụ end-to-end: Git webhook bị mất trong thời gian ingress outage
+
+1. Git provider gửi `repository.renamed`, nhưng ingress không hoạt động.
+2. Provider retry hết delivery window; IDP không có inbox record.
+3. Ingress phục hồi và subscription health check báo active.
+4. Scheduled incremental feed đọc changes từ cursor cuối đã commit.
+5. Change feed trả rename event hoặc resource revision mới.
+6. Adapter map immutable repository ID tới catalog entity.
+7. Projection update có điều kiện theo revision.
+8. Reconciliation kiểm tra repository inventory và owner mapping.
+9. Portal cập nhật tên, lastVerifiedAt và sync status.
+10. Metrics ghi gap duration và recovery time.
+
+Nếu provider không có change feed, full inventory scan phát hiện tên hiện tại khác projection. IDP cập nhật projection từ authoritative GET/list và lưu evidence. Không cần giả lập webhook cũ nếu current-state sync đủ; nếu cần audit transition, ghi rõ nguồn là reconciliation chứ không bịa event source.
+
+## 28. Ví dụ end-to-end: deployment event đến sai thứ tự
+
+CI/controller gửi:
+- Attempt 3: RUNNING, revision 8.
+- Attempt 3: SUCCEEDED, revision 10.
+- Attempt 2: FAILED, revision 7 đến trễ.
+
+IDP:
+1. Resolve deployment/pipeline aggregate và attempt ID.
+2. Xác minh source revision và authoritative run state.
+3. Áp revision 10 nếu attempt 3 còn là desired/current attempt.
+4. Event revision 7 được ghi audit STALE; không ghi đè trạng thái.
+5. Đọc deployment controller để xác minh rollout/health.
+6. Chỉ công bố READY khi deployment state và policy checks đạt.
+7. Reconciliation tiếp tục kiểm drift giữa desired và observed.
+
+Build SUCCEEDED không đồng nghĩa deployment READY. Mỗi lifecycle boundary có authority và transition riêng.
+
+## 29. Metrics và audit cho sync correctness
+
+| Metric | Câu hỏi |
+| --- | --- |
+| webhook_delivery_received_total{source,type} | Ingress nhận được bao nhiêu notification? |
+| webhook_delivery_lag_seconds{source} | Event đến trễ bao lâu? |
+| webhook_subscription_status{provider} | Subscription còn active? |
+| sync_feed_cursor_lag{provider,feed} | Feed còn backlog bao xa? |
+| sync_cursor_expired_total{provider,feed} | Cursor expiry tăng? |
+| sync_gap_detected_total{provider,scope} | Có sequence gap được xác nhận? |
+| sync_reconciliation_scans_total{provider,result} | Scan complete/partial/fail? |
+| sync_records_missing_total{provider,type} | Projection thiếu resource? |
+| sync_records_extra_total{provider,type} | Projection còn resource không thấy ở nguồn? |
+| sync_stale_updates_rejected_total{provider,type} | Bao nhiêu update cũ bị chặn? |
+| sync_tombstones_total{provider,type} | Bao nhiêu deletion đã xác minh? |
+| sync_checkpoint_age_seconds{provider,feed} | Checkpoint cũ bao lâu? |
+| sync_projection_freshness_seconds{provider,type} | Dữ liệu portal cũ bao lâu? |
+| sync_catchup_duration_seconds{provider} | Phục hồi backlog mất bao lâu? |
+| sync_partial_scopes_total{provider,reason} | Scope nào chưa xác minh? |
 
-Giả sử receiver đã áp dụng version 20 và nhận version 22. Điều này có thể cho thấy version 21 bị mất hoặc chưa đến. Nếu event 22 là delta phụ thuộc vào thay đổi trước, áp dụng ngay có thể tạo trạng thái sai.
+Labels phải có cardinality thấp; không đưa raw cursor, resource UID, tenant ID hoặc event ID vào metric labels. Audit/log/trace có kiểm soát lưu scan generation, cursor hash, aggregate ID, source revision, provider request ID, received/observed timestamps, sync outcome và lý do quarantine.
 
-Có hai cách xử lý chính:
+## 30. Runbook: webhook bị mất hoặc subscription ngừng hoạt động
 
-- **Buffer:** giữ event 22 ở trạng thái chờ trong một khoảng thời gian, chờ version 21 đến. Nếu khoảng chờ hết hạn, chuyển sang reconciliation.
-- **Fetch current state:** truy vấn API nguồn để lấy snapshot/version mới nhất, cập nhật local state rồi đánh dấu các event cũ hơn là đã được supersede.
+1. Xác định provider, integration/account, event types và khoảng thời gian nghi bị mất.
+2. Kiểm subscription status, expiration, endpoint, secret/certificate và provider delivery history.
+3. Kiểm ingress health, signature failures, 4xx/5xx, queue lag và durable inbox commit.
+4. Kiểm provider có change feed, audit log hoặc API liệt kê changes sau checkpoint không.
+5. Nếu cursor còn hiệu lực, chạy incremental catch-up từ cursor đã commit.
+6. Nếu cursor hết hạn/không có feed, mở full reconciliation generation.
+7. Giới hạn concurrency/rate để không vượt quota và không ảnh hưởng foreground.
+8. Upsert theo immutable ID/revision; xử lý tombstone và owner mapping.
+9. Verify missing candidates qua targeted GET hoặc scan tiếp theo trước khi xóa.
+10. Cập nhật lastVerifiedAt, completeness và sync status; alert nếu scope còn UNKNOWN/PARTIAL.
+11. Sửa subscription/secret/endpoint và theo dõi delivery health sau phục hồi.
+12. Ghi recovery duration, số records repaired và root cause.
 
-Buffer phù hợp khi event là delta và source có thể redeliver event bị thiếu. Fetch current state phù hợp khi API nguồn trả trạng thái hiện tại đáng tin cậy. Cần đặt giới hạn số event chờ và thời gian chờ để tránh queue bị chặn bởi một gap không bao giờ được lấp đầy.
+## 31. Runbook: event trễ hoặc state bị ghi lùi
 
-Khi phát hiện gap, ghi lại aggregate ID, expected version, received version và thời điểm. Điều này giúp vận hành biết một nguồn đang mất event có hệ thống hay chỉ có độ trễ tạm thời.
+1. Lấy aggregate ID, event ID, source revision/sequence, occurredAt, receivedAt và appliedAt.
+2. Kiểm provider contract: revision có thứ tự trong scope này không, có reset hoặc filter không?
+3. So revision event với projection revision và authoritative GET.
+4. Kiểm attempt/generation/UID để tránh nhầm resource cũ với resource mới.
+5. Nếu event stale, ghi audit và không áp state regression.
+6. Nếu event có thể phản ánh side effect chưa xác minh, đọc authoritative state.
+7. Nếu thiếu sequence/cursor, chạy targeted refresh hoặc incremental feed.
+8. Kiểm worker partition/lease và optimistic concurrency conflicts.
+9. Reconcile aggregate sau khi xử lý; công bố trạng thái PARTIAL/STALE nếu chưa đủ evidence.
+10. Thêm test đảo thứ tự, clock skew và concurrent worker.
 
-## 9. Phân biệt event dạng delta và event dạng state snapshot
+## 32. Ma trận fault tests cho synchronization
 
-Event dạng delta chỉ mô tả thay đổi, ví dụ `member_added` hoặc `quota_increased_by_2`. Event dạng snapshot mô tả trạng thái mới, ví dụ `members=[...]` hoặc `replica_count=4`.
+| Tình huống | Kết quả mong đợi |
+| --- | --- |
+| Webhook mất trong thời gian ingress outage | Change feed/full scan tìm ra thay đổi |
+| Provider retry hết hạn trước khi ingress phục hồi | Reconciliation vẫn catch-up |
+| Webhook đến trùng với scheduled poll | Một projection effect idempotent |
+| Event revision 10 đến trước revision 8 | Revision 8 không ghi lùi state |
+| Event timestamp mới nhưng revision cũ | Không dùng timestamp để override revision |
+| Cursor commit trước projection | Test phải fail; transaction ngăn mất records |
+| Crash sau projection commit trước cursor commit | Replay an toàn, không regression |
+| Cursor hết hạn | Mở generation resync, không loop token cũ |
+| Snapshot và feed có thay đổi giao nhau | Bootstrap cursor không bỏ sót change |
+| Full scan bị 403 một scope | Scope UNKNOWN/PARTIAL, không xóa resource |
+| Resource không xuất hiện ở một page | Không kết luận deleted |
+| Explicit tombstone đến rồi event create cũ đến | Không resurrect resource cũ |
+| Resource cùng tên nhưng UID mới | Nhận diện resource mới |
+| Provider trả 429 trong catch-up | Honor Retry-After, backpressure |
+| Poison event trong feed | Quarantine có gap marker/re-drive |
+| Worker lease hết hạn và worker cũ tiếp tục | Fencing/CAS chặn stale commit |
+| Webhook subscription bị disable | Health monitor phát hiện và cảnh báo |
+| IDP update tạo webhook quay lại | Correlation/desired state ngăn feedback loop |
+| Multi-tenant full scan đồng thời | Fairness và global quota được giữ |
+| Provider API outage trong reconciliation | Không đánh dấu complete/deleted |
 
-| Loại event | Ưu điểm | Rủi ro khi đến trễ/sai thứ tự |
-|---|---|---|
-| Delta | Payload nhỏ, mô tả rõ thay đổi | Thường phụ thuộc thứ tự; mất một event có thể làm sai trạng thái tích lũy |
-| Snapshot | Có thể thay thế state cũ trực tiếp | Payload lớn hơn; snapshot cũ đến sau có thể ghi đè snapshot mới nếu không kiểm tra version |
+## 33. Bài tập tình huống
 
-Nếu dùng delta, cần sequence, gap detection và replay. Nếu dùng snapshot, vẫn cần version hoặc revision để từ chối snapshot cũ. Một chiến lược phổ biến là webhook chỉ báo “resource đã thay đổi”; receiver sau đó gọi API nguồn lấy snapshot mới nhất. Cách này giảm phụ thuộc vào thứ tự payload nhưng cần xử lý rate limit và API availability.
+### Bài 1 — Ingress outage
 
-## 10. Thiết kế retry ở sender và receiver
+Webhook repository rename bị mất vì endpoint lỗi 30 phút và provider chỉ retry 10 phút. IDP phục hồi bằng cách nào?
 
-Retry giúp vượt qua lỗi tạm thời nhưng có thể khuếch đại tải nếu không có giới hạn. Sender nên dùng exponential backoff và jitter; receiver worker cũng cần retry có giới hạn theo loại lỗi.
+**Gợi ý:** kiểm subscription, dùng change feed từ cursor đã commit; nếu không có thì full inventory reconciliation và authoritative GET. Không giả định provider còn retry.
 
-Ví dụ lịch retry khái niệm:
+### Bài 2 — State regression
 
-| Lần thử | Thời gian chờ minh họa |
-|---:|---:|
-| 1 | 1 giây |
-| 2 | 2 giây |
-| 3 | 4 giây |
-| 4 | 8 giây |
-| 5 | 16 giây |
+SUCCEEDED revision 10 đã được áp dụng; RUNNING revision 8 đến sau. Consumer làm gì?
 
-Thực tế cần thêm jitter ngẫu nhiên, giới hạn thời gian tổng và tôn trọng `Retry-After` nếu sender/provider hỗ trợ. Không nên để mọi event retry đồng thời theo cùng một lịch cố định vì có thể tạo thundering herd sau khi endpoint phục hồi.
+**Gợi ý:** revision guard/state machine từ chối update cũ, ghi audit stale; có thể đọc authoritative state để xác minh.
 
-Phân loại lỗi:
+### Bài 3 — Timestamp mâu thuẫn
 
-- **Lỗi tạm thời:** timeout, connection reset, HTTP 429, một số lỗi 5xx hoặc dependency unavailable. Có thể retry.
-- **Lỗi vĩnh viễn của request:** signature sai, schema không hỗ trợ, event thiếu trường bắt buộc hoặc resource không hợp lệ. Thường cần 4xx và xử lý/quarantine theo hợp đồng.
-- **Lỗi nghiệp vụ có thể khắc phục:** dependency nội bộ tạm thời lỗi, version gap hoặc resource chưa được provision. Có thể retry nội bộ với backoff.
-- **Poison event:** cùng một payload luôn gây lỗi do dữ liệu hoặc code path. Sau số lần thử giới hạn, chuyển quarantine/DLQ để không chặn queue.
+Event đến sau có occurredAt lớn hơn nhưng source revision thấp hơn. Chọn tín hiệu nào?
 
-Không trả 2xx trước khi event được lưu bền vững. Ngược lại, không trả 5xx cho một duplicate đã được xử lý thành công chỉ vì receiver không muốn xử lý lại; sender sẽ retry vô ích. Cần quy định rõ mã phản hồi cho duplicate và lỗi validation.
+**Gợi ý:** source revision có semantics đáng tin thắng timestamp. Timestamp chủ yếu đo latency; kiểm authority và aggregate scope.
 
-## 11. Dùng Dead Letter Queue và quarantine có kiểm soát
+### Bài 4 — Cursor hết hạn
 
-Dead Letter Queue (DLQ) lưu các event không thể xử lý sau số lần retry hoặc thời hạn quy định. DLQ ngăn một poison event chặn các event khác và cung cấp điểm điều tra.
+Feed cursor hết hạn sau 7 ngày outage, checkpoint dừng ở page cũ. Phục hồi?
 
-Một bản ghi DLQ nên chứa:
+**Gợi ý:** đánh dấu generation cũ incomplete, mở snapshot/full resync mới, dedup theo UID/revision và reconciliation trước khi công bố caught up.
 
-- Event ID, source, type, aggregate ID/version.
-- Payload đã được bảo vệ hoặc reference đến payload lưu an toàn.
-- Số lần thử, thời điểm thử cuối và reason code.
-- Lỗi đã được phân loại, không chứa secret hoặc dữ liệu nhạy cảm không cần thiết.
-- Consumer/version code đã xử lý.
-- Trạng thái xử lý thủ công, replay hoặc bỏ qua.
+### Bài 5 — Resource biến mất khỏi scan
 
-Replay DLQ không nên là thao tác “gửi lại tất cả” không kiểm soát. Người vận hành cần xác định nguyên nhân đã được khắc phục, schema/consumer tương thích, event có còn phù hợp và replay có thể tạo side effect hay không. Có thể replay vào hàng đợi riêng, theo batch nhỏ và quan sát kết quả.
+Repository không có trong scan nhưng một organization trả 403. Có xóa khỏi catalog không?
 
-Nếu event cũ đã bị thay thế bởi snapshot mới hơn, không nên replay delta cũ chỉ để làm đầy sequence; có thể đánh dấu superseded sau khi reconciliation xác nhận state. Mọi thao tác replay, skip hoặc redrive cần audit.
+**Gợi ý:** không. Scope không đọc được là UNKNOWN/PARTIAL, không phải absence/deletion. Khôi phục quyền và scan lại.
 
-## 12. Dùng reconciliation để khôi phục event bị mất
+### Bài 6 — Snapshot race
 
-Retry chỉ xử lý event mà sender còn giữ và có thể gửi lại. Nếu event bị mất trước khi publish, hết thời hạn retry hoặc bị xóa khỏi queue, receiver không thể biết có khoảng trống nếu không đối chiếu trạng thái nguồn.
+Một repository được tạo sau khi snapshot bắt đầu nhưng trước khi snapshot hoàn tất. Cách tránh bỏ sót?
 
-Reconciliation là quy trình so sánh dữ liệu IDP đang lưu với trạng thái hiện tại của hệ thống có thẩm quyền, sau đó phát hiện và sửa khác biệt.
+**Gợi ý:** snapshot cursor C0 rồi replay change feed từ C0; nếu không có, overlap window + second pass + full reconciliation và công bố best-effort.
 
-Một chu kỳ reconciliation có thể gồm:
+### Bài 7 — Delete rồi recreate cùng tên
 
-1. Chọn tập resource cần đối chiếu theo source, tenant hoặc loại dữ liệu.
-2. Lấy snapshot hoặc danh sách có pagination từ API nguồn.
-3. Dùng cursor, updated timestamp hoặc version để xác định phạm vi thay đổi.
-4. So sánh source state với local state theo resource ID.
-5. Tạo danh sách missing, stale, extra hoặc conflicting records.
-6. Áp dụng cập nhật idempotent và ghi version/source timestamp.
-7. Xử lý resource đã bị xóa bằng tombstone hoặc trạng thái deactivated.
-8. Ghi kết quả, số lượng chênh lệch và cursor đã hoàn tất.
+Resource cũ UID A bị xóa; resource mới cùng tên UID B được tạo. Projection xử lý ra sao?
 
-Reconciliation nên chạy định kỳ và cũng có thể được kích hoạt khi phát hiện gap, DLQ tăng hoặc webhook delivery bị gián đoạn. Webhook cung cấp độ trễ thấp; reconciliation cung cấp khả năng hội tụ cuối cùng.
+**Gợi ý:** tombstone UID A; tạo record mới UID B. Không dùng display name làm identity.
 
-## 13. Dùng cursor và watermark khi đọc lại dữ liệu nguồn
+### Bài 8 — Webhook storm
 
-Khi API nguồn hỗ trợ pagination hoặc change feed, cần lưu cursor để tiếp tục từ vị trí đã xử lý. Cursor có thể là opaque token, sequence hoặc timestamp tùy nhà cung cấp.
+Một repository tạo 100 events trong 20 giây, mỗi event trigger GET. Giảm tải thế nào?
 
-Một quy trình an toàn cần:
+**Gợi ý:** coalesce refresh theo aggregate, dirty generation, latest-state read và rate limiter; vẫn lưu inbox/audit event nếu semantics yêu cầu.
 
-- Lưu cursor sau khi toàn bộ page/batch đã được xử lý thành công.
-- Không tăng cursor trước khi cập nhật local state đã commit.
-- Dùng overlap window nếu nguồn chỉ cung cấp `updatedAt` và có thể xuất hiện dữ liệu đến trễ.
-- Deduplicate theo resource ID/version trong vùng overlap.
-- Xử lý pagination snapshot nhất quán nếu API có hỗ trợ.
-- Có cơ chế full resync khi cursor hết hạn hoặc không còn hợp lệ.
+### Bài 9 — Full reconciliation chiếm quota
 
-Watermark biểu thị mốc thời gian hoặc sequence mà hệ thống tin rằng đã xử lý đầy đủ. Nếu source có eventual consistency, watermark cần chậm hơn thời điểm hiện tại một khoảng an toàn để các cập nhật trễ có cơ hội xuất hiện. Không nên dùng `now()` làm watermark nếu API nguồn không bảo đảm dữ liệu đã đầy đủ đến thời điểm đó.
+Background scan làm deploy foreground bị 429. Scheduler cần thay đổi gì?
 
-## 14. Xử lý event xóa và tombstone
+**Gợi ý:** global provider budget, reserved foreground capacity, tenant fairness, scan budget và adaptive concurrency.
 
-Event xóa có thể đến trễ hơn event tạo hoặc cập nhật. Nếu receiver xóa cứng record ngay, một event cập nhật cũ đến sau có thể tạo lại resource đã bị xóa.
+### Bài 10 — Feedback loop
 
-Tombstone là dấu ghi nhận rằng resource đã bị xóa hoặc vô hiệu hóa tại một version/revision cụ thể. Ví dụ:
+IDP cập nhật metadata rồi provider gửi webhook phản ánh đúng mutation đó. Làm sao tránh loop mà không bỏ qua drift thật?
 
-```json
-{
-  "id": "evt_01J9X9DELETE",
-  "type": "service.deleted",
-  "aggregate": {
-    "type": "service",
-    "id": "svc-orders-api",
-    "version": 24
-  },
-  "data": {
-    "deleted": true,
-    "reason": "owner-requested"
-  }
-}
-```
+**Gợi ý:** correlation/causation ID, operation key, desired revision và compare desired/observed; suppress chỉ khi xác minh đúng mutation dự kiến.
 
-Local state có thể chuyển sang `deprovisioned` hoặc `deleted` kèm version 24. Nếu event update version 23 đến sau, receiver bỏ qua vì cũ hơn tombstone. Tombstone cần được giữ đủ lâu để chống event trễ và phục vụ audit; thời gian giữ phụ thuộc retention của nguồn và yêu cầu nghiệp vụ.
+## 34. Checklist triển khai sync có khả năng tự phục hồi
 
-Xóa khỏi catalog không nhất thiết đồng nghĩa xóa ngay tài nguyên cloud hoặc dữ liệu audit. IDP cần phân biệt trạng thái catalog, trạng thái deprovision và chính sách retention.
+1. Xác định authority theo từng field/domain fact.
+2. Xem webhook là notification trừ khi contract bảo đảm snapshot semantics.
+3. Lưu inbox bền vững và dedup event theo scope.
+4. Dùng immutable resource ID/UID và aggregate key.
+5. Ưu tiên source sequence/revision/generation/ETag; không dùng receive time làm ordering.
+6. Tách occurredAt, publishedAt, receivedAt, processedAt và observedAt.
+7. Dùng partition/serialization/CAS/state machine theo yêu cầu ordering.
+8. Có change feed/cursor hoặc polling fallback.
+9. Lưu checkpoint sau khi projection records đã commit.
+10. Thiết kế snapshot bootstrap không có gap với change feed.
+11. Có overlap window khi provider chỉ hỗ trợ timestamp polling.
+12. Chạy incremental sync và periodic full reconciliation.
+13. Phân biệt IN_SYNC, STALE, CATCHING_UP, PARTIAL, UNKNOWN và DELETED.
+14. Dùng tombstone để chặn stale event resurrect resource.
+15. Chỉ xóa projection khi scan hoàn tất và deletion evidence đủ mạnh.
+16. Coalesce webhook refresh khi chỉ cần current-state projection.
+17. Có bounded retry, Retry-After, circuit breaker và backpressure.
+18. Quản lý poison event, DLQ và controlled re-drive.
+19. Giám sát subscription health, secret expiry và delivery history.
+20. Công bố freshness/completeness SLO riêng biệt.
+21. Dùng fair scheduling và global provider quota cho reconciliation.
+22. Ngăn feedback loop bằng correlation và desired-state comparison.
+23. Có metrics cho cursor lag, gap, stale update, partial scan và recovery time.
+24. Có runbook lost webhook, cursor expiry, state regression và permission gap.
+25. Test crash, reorder, replay, delete/recreate, snapshot race và provider outage.
+26. Công bố rõ mức bảo đảm khi provider không có sequence/change feed/snapshot.
 
-## 15. Dùng Transactional Outbox ở hệ thống phát event
+## Ghi nhớ
 
-Nếu có quyền thiết kế hệ thống phát event, Transactional Outbox giúp tránh trường hợp business database đã commit nhưng webhook không được publish. Trong cùng một transaction, ứng dụng cập nhật dữ liệu nghiệp vụ và ghi một outbox record. Một publisher riêng đọc outbox, gửi event đến broker hoặc webhook endpoint, sau đó đánh dấu đã publish.
+**Webhook giúp nhanh, reconciliation giúp đúng và có thể phục hồi.** Notification không phải nguồn sự thật; revision/sequence và authoritative read ngăn state regression; cursor/checkpoint cho phép catch-up; snapshot bootstrap và overlap window giảm race; tombstone bảo vệ deletion; full reconciliation phát hiện thay đổi đã mất; freshness/completeness cho developer biết mức tin cậy của catalog.
 
-```mermaid
-flowchart TD
-    A[Business command] --> B[Database transaction]
-    B --> C[Update business state]
-    B --> D[Insert outbox event]
-    C --> E[Commit cùng transaction]
-    D --> E
-    E --> F[Outbox publisher]
-    F --> G[Message broker / webhook sender]
-    G --> H[IDP receiver inbox]
-```
-
-Outbox bảo đảm thay đổi nghiệp vụ và bản ghi event được commit cùng nhau trong database. Publisher vẫn có thể gửi lặp nếu crash sau khi gửi nhưng trước khi đánh dấu published; vì vậy receiver vẫn cần deduplication. Outbox không tự tạo exactly-once delivery xuyên hệ thống, nhưng loại bỏ một cửa sổ mất event quan trọng.
-
-## 16. Dùng Inbox pattern ở receiver
-
-Inbox là phía nhận tương ứng với outbox. Receiver lưu event và trạng thái xử lý bền vững. Nếu cập nhật local business state và đánh dấu inbox processed trong cùng transaction, hệ thống tránh trường hợp đánh dấu đã xử lý nhưng dữ liệu chưa cập nhật hoặc ngược lại.
-
-Nếu xử lý yêu cầu gọi API ngoài, không thể bao một transaction database và HTTP call trong cùng một giao dịch ACID thông thường. Có thể:
-
-- Ghi yêu cầu side effect vào outbox nội bộ trong transaction.
-- Worker gọi API ngoài bằng idempotency key.
-- Lưu response và trạng thái hoàn tất.
-- Retry khi lỗi tạm thời và quarantine khi lỗi vĩnh viễn.
-
-Kết hợp outbox ở sender và inbox ở receiver giúp xây dựng luồng giao nhận có thể phục hồi, nhưng vẫn cần xử lý duplicate, ordering và reconciliation.
-
-## 17. Chọn chiến lược đồng bộ theo loại dữ liệu
-
-Không phải dữ liệu nào cũng cần xử lý event theo cùng cách. Ví dụ, trạng thái pipeline có thể được cập nhật bằng event và truy vấn lại run detail; group membership cần đảm bảo quyền thu hồi kịp thời; service catalog có thể chấp nhận eventual consistency trong vài phút.
-
-| Dữ liệu | Cách xử lý phù hợp | Lý do |
-|---|---|---|
-| Pipeline/job status | Webhook + fetch run detail khi event đến | Event có thể đến lặp; API run detail là nguồn xác nhận trạng thái |
-| User/group membership | Webhook nhanh + reconciliation định kỳ, ưu tiên thu hồi quyền | Event mất có thể để lại quyền dư thừa |
-| Service catalog metadata | Event + upsert theo resource version + full/partial sync | Có thể hội tụ theo trạng thái nguồn |
-| Cloud resource inventory | Event từ cloud + periodic inventory scan | Có thể có event bị bỏ lỡ hoặc thay đổi ngoài IDP |
-| Deployment status | Controller watch/event + query observed state | Cần phân biệt desired revision và runtime observation |
-| Secret/certificate lifecycle | Event + kiểm tra expiry/version trực tiếp từ nguồn | Không được bỏ sót revoke hoặc expiry quan trọng |
-
-Độ trễ đồng bộ chấp nhận được cần dựa trên tác động. Một cập nhật tên hiển thị có thể chậm vài phút; thu hồi quyền production hoặc certificate bị xâm phạm cần đường xử lý ưu tiên và cảnh báo ngay.
-
-## 18. Giải quyết xung đột giữa webhook và thao tác người dùng
-
-IDP có thể nhận webhook đồng thời người dùng chỉnh sửa thông tin trong portal. Cần xác định trường nào do hệ thống nguồn sở hữu và trường nào là metadata nội bộ.
-
-Ví dụ, organizational directory là nguồn có thẩm quyền cho email và group membership; IDP là nguồn có thẩm quyền cho nhãn hiển thị nội bộ hoặc liên kết dashboard. Một webhook không nên ghi đè trường do IDP sở hữu.
-
-Các chiến lược:
-
-- **Field ownership:** quy định nguồn nào được phép cập nhật từng trường.
-- **Source version:** dùng version/revision để từ chối cập nhật cũ.
-- **Compare-and-set:** chỉ cập nhật nếu local version vẫn bằng version đã đọc.
-- **Merge rule:** hợp nhất các trường độc lập theo quy tắc rõ ràng.
-- **Manual resolution:** đưa xung đột nhạy cảm vào hàng chờ xử lý, không tự chọn ngẫu nhiên.
-
-Không nên dùng “last write wins” dựa trên thời điểm receiver nhận request. Event đến sau chưa chắc phản ánh thay đổi mới hơn. Nếu không có version đáng tin cậy, đọc lại resource từ nguồn có thẩm quyền trước khi cập nhật.
-
-## 19. Quản lý schema evolution và event không tương thích
-
-Event schema có thể thay đổi khi hệ thống nguồn bổ sung trường, đổi kiểu dữ liệu hoặc đổi semantics. Receiver cần kiểm tra `schemaVersion` và có chiến lược tương thích.
-
-Các nguyên tắc:
-
-- Ưu tiên thay đổi tương thích ngược như thêm trường optional.
-- Không đổi ý nghĩa trường hiện tại mà không tăng version hoặc công bố migration.
-- Receiver bỏ qua trường không biết nếu schema cho phép, nhưng không bỏ qua trường bắt buộc mà không báo lỗi.
-- Version hóa event type hoặc schema theo hợp đồng được công bố.
-- Có consumer contract test giữa sender và receiver.
-- Theo dõi event bị quarantine do schema không hỗ trợ.
-- Có thời hạn hỗ trợ phiên bản cũ và kế hoạch nâng cấp consumer.
-
-Không nên parse payload bằng cách giả định field luôn tồn tại hoặc kiểu dữ liệu không thay đổi. Event sai schema cần được giữ an toàn để điều tra hoặc replay sau khi cập nhật consumer.
-
-## 20. Bảo vệ webhook khỏi giả mạo và replay
-
-Webhook endpoint thường có thể truy cập từ mạng ngoài hoặc mạng tích hợp. Người tấn công có thể giả mạo event, phát lại request cũ hoặc khai thác payload để truy cập hệ thống nội bộ.
-
-Các biện pháp bảo vệ:
-
-- Dùng HTTPS/TLS; cân nhắc mTLS cho kết nối giữa hệ thống được quản lý.
-- Xác minh chữ ký HMAC hoặc chữ ký bất đối xứng theo giao thức của provider.
-- Tính chữ ký trên raw request body đúng định dạng; so sánh constant-time.
-- Kiểm tra timestamp và giới hạn tuổi request để giảm replay.
-- Dùng event ID để deduplicate; timestamp một mình không ngăn replay.
-- Xoay vòng webhook secret với giai đoạn overlap và audit.
-- Giới hạn kích thước payload, content type, request rate và timeout.
-- Không tin URL hoặc địa chỉ do payload cung cấp để server tự gọi; tránh SSRF.
-- Kiểm tra tenant/source binding để event của tổ chức này không cập nhật dữ liệu tổ chức khác.
-
-Chỉ allowlist IP không đủ nếu provider dùng dải IP thay đổi hoặc có nhiều vùng. Có thể kết hợp signature, network control và xác minh danh tính sender. Không ghi secret ký hoặc payload nhạy cảm vào log.
-
-## 21. Thiết kế xử lý theo tenant và rate limit
-
-Một IDP có thể nhận webhook từ nhiều tenant hoặc nhiều hệ thống nguồn. Một sender bị lỗi có thể tạo lượng retry lớn và làm chậm toàn bộ queue.
-
-Nên:
-
-- Xác định tenant/source từ cấu hình endpoint hoặc credential đã xác minh, không chỉ từ payload.
-- Tách queue hoặc partition theo source/tenant khi cần cô lập tải.
-- Áp dụng rate limit và quota tiếp nhận theo sender.
-- Dùng fair scheduling để một tenant không chiếm hết worker.
-- Giới hạn concurrency và retry budget theo dependency.
-- Có circuit breaker khi API nguồn liên tục lỗi.
-- Ưu tiên event liên quan đến thu hồi quyền hoặc rủi ro bảo mật theo policy.
-- Theo dõi backlog và độ trễ theo tenant để phát hiện ảnh hưởng cục bộ.
-
-Nếu dùng một queue chung, cần đảm bảo poison event hoặc retry storm không chặn các event khác. Có thể dùng dead-letter queue riêng theo loại event và giới hạn số lần retry.
-
-## 22. Đo lường chất lượng webhook và độ hội tụ dữ liệu
-
-Một hệ thống có webhook endpoint trả 2xx nhanh chưa chắc đồng bộ chính xác. Cần đo cả giao nhận, xử lý và mức độ khớp với nguồn.
-
-Các chỉ số hữu ích:
-
-| Nhóm | Chỉ số | Ý nghĩa |
-|---|---|---|
-| Delivery | Số event nhận, tỷ lệ ACK, retry count, delivery failure | Sender có gửi được đến receiver không |
-| Processing | Queue age, processing latency, success/failure rate | Receiver có xử lý kịp và đúng không |
-| Deduplication | Duplicate rate, duplicate side effect count | Sender retry có được xử lý an toàn không |
-| Ordering | Version gap, stale event count, out-of-order count | Có mất hoặc đảo thứ tự theo aggregate không |
-| Recovery | DLQ size/age, replay success, reconciliation duration | Hệ thống có phục hồi được event lỗi/mất không |
-| Convergence | Số resource khác biệt, sync lag so với source | Local state có hội tụ với source không |
-| Security | Invalid signature, replay rejection, rate-limit event | Endpoint có đang bị lạm dụng không |
-
-Nên theo dõi p50/p95/p99 của thời gian từ `occurredAt` đến `processedAt`, nhưng cần lưu ý clock skew. Nếu source cung cấp sequence, đo lag theo sequence hoặc revision thường đáng tin cậy hơn timestamp. Dashboard cần phân nhóm theo source, tenant, event type và consumer version với cardinality được kiểm soát.
-
-## 23. Xây dựng runbook khi phát hiện mất hoặc trễ event
-
-Khi dữ liệu trong IDP khác nguồn, người vận hành cần xác định sự cố nằm ở sender, delivery, receiver hay business processing.
-
-Một quy trình điều tra:
-
-1. Xác định source, tenant, resource ID và event type bị ảnh hưởng.
-2. Kiểm tra event ID, occurred time, published time, received time và processed time.
-3. Tìm event trong sender delivery log, inbox, queue và DLQ.
-4. Kiểm tra retry attempts, HTTP response, signature validation và endpoint availability.
-5. So sánh aggregate version/source revision với local version.
-6. Nếu thiếu event, gọi reconciliation hoặc fetch snapshot từ nguồn.
-7. Nếu event bị quarantine, sửa nguyên nhân rồi replay theo batch có kiểm soát hoặc đánh dấu superseded.
-8. Xác minh local state đã hội tụ; kiểm tra side effect như quyền truy cập hoặc tài nguyên đã được cập nhật.
-9. Ghi incident, phạm vi ảnh hưởng và biện pháp ngăn tái diễn.
-
-Không nên replay toàn bộ queue ngay khi endpoint phục hồi. Trước tiên cần xác định backlog, event nào còn hợp lệ, có thể gây side effect lặp hay không và consumer có đủ capacity để xử lý.
-
-## 24. Ví dụ: đồng bộ group membership khi webhook đến sai thứ tự
-
-Organizational directory là nguồn có thẩm quyền cho group membership. Group `team-commerce` có version 40 với thành viên `user-a` và `user-b`. Người quản trị thêm `user-c`, tạo version 41; sau đó xóa `user-b`, tạo version 42.
-
-Do retry và worker song song, IDP nhận event version 42 trước. Receiver xác thực signature, lưu event vào inbox và worker cập nhật membership theo version 42. Sau đó event version 41 đến. Vì local state đã ở version 42, worker nhận diện version 41 là cũ và không thêm lại `user-b`.
-
-Nếu IDP nhận version 44 trong khi local đang ở version 42, hệ thống phát hiện gap version 43. Nó có thể buffer trong thời gian ngắn để chờ event hoặc gọi API directory lấy snapshot mới nhất. Sau khi nhận snapshot version 44, IDP cập nhật membership, ghi version và đánh dấu các event delta cũ hơn là superseded.
-
-Nếu webhook version 43 bị mất hoàn toàn, periodic reconciliation vẫn phát hiện khác biệt giữa directory và IDP. Vì group membership ảnh hưởng authorization, hệ thống nên đặt mục tiêu hội tụ ngắn, ưu tiên xử lý việc thu hồi quyền và cảnh báo khi dữ liệu provisioning quá cũ.
-
-## 25. Kiểm thử độ bền của luồng webhook
-
-Không nên chỉ kiểm thử trường hợp event đến đúng một lần và receiver luôn hoạt động. Cần mô phỏng lỗi thực tế:
-
-- Gửi cùng event nhiều lần và xác nhận không tạo side effect trùng.
-- Gửi event theo thứ tự ngược và xác nhận state không bị lùi version.
-- Bỏ một version ở giữa và xác nhận gap detection/reconciliation hoạt động.
-- Cho receiver timeout sau khi commit nhưng trước khi trả ACK; xác nhận retry an toàn.
-- Dừng worker giữa transaction hoặc side effect và kiểm tra khả năng tiếp tục.
-- Làm API nguồn trả 429/5xx và xác nhận backoff, Retry-After, retry budget.
-- Gửi payload schema cũ/mới và xác nhận compatibility hoặc quarantine.
-- Làm cursor hết hạn và kiểm tra full resync.
-- Gửi event delete rồi event update cũ và xác nhận tombstone ngăn tái tạo.
-- Gửi signature sai, timestamp cũ và event ID đã dùng để kiểm tra bảo vệ replay.
-- Tạo backlog lớn hoặc poison event và xác nhận tenant khác vẫn được phục vụ.
-
-Các bài kiểm thử này có thể chạy trong môi trường staging với dữ liệu giả lập. Với luồng quyền truy cập hoặc deprovisioning, cần xác minh cả trạng thái dữ liệu lẫn hiệu lực quyền thực tế.
-
-## 26. Mẫu rà soát thiết kế đồng bộ webhook
-
-Trước khi tích hợp một nguồn event vào IDP, nhóm nền tảng và nhóm sở hữu hệ thống có thể dùng checklist sau:
-
-| Thành phần | Câu hỏi cần xác định |
-|---|---|
-| Source of truth | Hệ thống nào có thẩm quyền cho từng trường dữ liệu? |
-| Delivery semantics | At-least-once, retry window và ACK contract là gì? |
-| Event identity | Event ID có ổn định và duy nhất theo source không? |
-| Version/order | Có aggregate version, sequence hoặc revision không? |
-| Envelope/schema | Event type, schema version, occurred/published time được định nghĩa ra sao? |
-| Receiver | Event được lưu bền vững trước ACK ở đâu? |
-| Idempotency | Duplicate được phát hiện và side effect được bảo vệ thế nào? |
-| Ordering/gap | Event cũ, event đến ngược và version gap được xử lý ra sao? |
-| Retry | Backoff, jitter, timeout, Retry-After và retry budget là gì? |
-| DLQ | Poison event được quarantine, điều tra và replay thế nào? |
-| Reconciliation | Snapshot, cursor, watermark và full resync được thực hiện ra sao? |
-| Delete/conflict | Tombstone và field ownership được quản lý thế nào? |
-| Security | Signature, replay protection, tenant binding và rate limit ra sao? |
-| Observability | Delivery lag, processing lag, gap, DLQ và convergence được đo thế nào? |
-| Recovery | Có runbook và kiểm thử mất event, duplicate, reorder, outage không? |
-
-Đồng bộ thông tin khi webhook bị mất, trễ hoặc đến sai thứ tự cần dựa trên khả năng xử lý lặp an toàn và cơ chế hội tụ với nguồn có thẩm quyền. Khi event có định danh/version rõ ràng, receiver lưu bền vững trước ACK, worker deduplicate và kiểm tra thứ tự, còn reconciliation phát hiện khoảng trống, IDP có thể duy trì dữ liệu nhất quán ngay cả khi delivery không hoàn hảo.
+Với Internal Developer Platform, hãy **nhận webhook bền vững → đánh thức refresh theo aggregate → đọc authoritative state/change feed → áp revision có điều kiện → commit projection cùng checkpoint → catch-up khi có gap → reconcile định kỳ → xác minh deletion và công bố sync health**. Nhờ vậy Git, CI, Kubernetes, cloud và identity integrations vẫn giữ service catalog và workflow chính xác khi webhook bị mất, trễ, trùng hoặc đến sai thứ tự.

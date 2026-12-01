@@ -1,569 +1,904 @@
 # Phát hiện môi trường tạm quá hạn và tài nguyên không còn sử dụng
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Môi trường development, test, preview, review app và sandbox thường được tạo nhanh để phục vụ một nhánh code, pull request, thử nghiệm hoặc workshop. Những môi trường này hữu ích khi tồn tại đúng thời gian cần thiết; nếu bị bỏ quên, chúng tiếp tục tiêu thụ compute, storage, database, IP, load balancer và quota.
+Một pull request đã được merge từ hai tuần trước nhưng preview environment vẫn chạy. Namespace của nó đã bị xóa, song database, load balancer, public IP và snapshot vẫn tồn tại. Ở một cluster khác, một staging service có CPU usage gần bằng không trong ba ngày vì đang chờ đợt kiểm thử theo lịch. Một database không có traffic ứng dụng nhưng vẫn được dùng cho báo cáo cuối tháng. Dashboard chi phí cho thấy có nhiều tài nguyên ít hoạt động, nhưng không thể kết luận tất cả đều nên xóa.
 
-IDP cần phát hiện hai tình huống có liên quan nhưng không giống nhau. **Môi trường tạm quá hạn** đã vượt thời điểm hết hạn hoặc TTL được công bố. **Tài nguyên không còn sử dụng** có dấu hiệu không tạo ra giá trị trong một khoảng thời gian, dù có thể chưa được gắn TTL. Một môi trường vẫn có traffic thấp nhưng còn phục vụ một thử nghiệm dài ngày; một volume có thể không tạo I/O trong nhiều tuần nhưng đang giữ dữ liệu cần thiết. Vì vậy, detection phải kết hợp metadata, activity signals, ownership, dependency và chính sách rủi ro trước khi hành động.
+Đây là bài toán phát hiện **môi trường tạm quá hạn (expired temporary environments)** và **tài nguyên không còn sử dụng (unused resources)**. Phát hiện đúng giúp giảm chi phí, giải phóng capacity và giảm bề mặt tấn công. Phát hiện sai có thể làm gián đoạn dịch vụ, mất dữ liệu, phá hỏng kiểm thử hoặc xóa bằng chứng cần giữ.
 
-Mục tiêu là giảm chi phí và giải phóng capacity mà không xóa nhầm workload, dữ liệu hoặc dependency còn cần thiết. Quy trình nên có thể giải thích, thông báo cho owner, hỗ trợ exception, thực hiện cleanup theo giai đoạn và xác minh kết quả.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) được thiết kế như **một sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các golden paths. Service catalog, templates, self-service APIs, guardrails, vận hành nền tảng và đo trải nghiệm developer cần phối hợp để biết resource nào còn mục đích, resource nào đã hết lease và ai có trách nhiệm xử lý.
 
-## 1. Phân biệt môi trường quá hạn và tài nguyên idle
+Nguyên tắc cốt lõi:
 
-Hai khái niệm này nên được theo dõi bằng các quy tắc riêng:
+> **Tín hiệu ít hoạt động chỉ tạo candidate để điều tra; metadata vòng đời, ownership, dependency, retention và policy mới quyết định hành động. Phát hiện, phê duyệt, thu hồi và xác minh phải là các bước có trạng thái và bằng chứng riêng.**
 
-- **Expired environment:** môi trường có thời hạn hoặc TTL và thời điểm hiện tại đã vượt `expiresAt`.
-- **Idle environment:** môi trường chưa hết hạn nhưng có các tín hiệu hoạt động thấp hơn ngưỡng trong một khoảng thời gian.
-- **Unused resource:** tài nguyên riêng lẻ không có activity hoặc consumer hợp lệ được quan sát trong thời gian đủ dài.
-- **Orphaned resource:** tài nguyên không có owner hoặc không còn liên kết tới service/environment hợp lệ.
-- **Abandoned resource:** tài nguyên được tạo cho một mục đích tạm thời nhưng không còn owner theo dõi hoặc workflow gốc đã kết thúc.
+## 1. Vì sao cần phát hiện môi trường và tài nguyên không còn sử dụng?
 
-Một tài nguyên có thể thuộc nhiều nhóm. Ví dụ, namespace preview đã quá hạn, không có traffic và không còn gắn với pull request nào. Ngược lại, một database staging vẫn có thể idle trong cuối tuần nhưng cần giữ để kiểm thử vào đầu tuần sau.
+Tài nguyên cloud và platform có thể tiếp tục tính phí sau khi mục đích ban đầu đã kết thúc:
 
-| Trạng thái | Bằng chứng chính | Hành động ban đầu |
-|---|---|---|
-| Active | Owner hợp lệ, activity hoặc workload đang phục vụ | Giữ nguyên, tiếp tục quan sát |
-| Expiring soon | Gần tới `expiresAt` | Thông báo và nhắc gia hạn hoặc xóa |
-| Expired | Vượt TTL đã công bố | Bắt đầu grace period và kiểm tra dependency |
-| Idle candidate | Activity thấp theo ngưỡng | Đánh giá thêm metadata, lịch sử và owner |
-| Orphan candidate | Thiếu owner hoặc liên kết catalog | Tìm owner và xác minh trước khi cleanup |
-| Quarantined | Đã cảnh báo và tạm ngừng một phần chức năng theo policy | Chờ xác nhận hoặc cleanup |
-| Decommissioned | Cleanup và verification đã hoàn tất | Lưu metadata audit theo retention |
+- Preview environment còn chạy sau khi pull request đóng.
+- Namespace bị xóa nhưng external database hoặc load balancer còn tồn tại.
+- Persistent volume, snapshot, public IP hoặc DNS record không còn consumer.
+- Database được cấp cho thử nghiệm đã hoàn tất nhưng vẫn provisioned.
+- Queue/topic còn lại sau khi workload kết thúc.
+- CI runner, cache hoặc artifact storage tích lũy theo thời gian.
+- Reservation giữ GPU/capacity nhưng cửa sổ sử dụng đã qua.
+- Log index hoặc backup tiếp tục giữ dữ liệu của environment đã decommission.
 
-Không nên coi `idle`, `expired` và `orphaned` là cùng một trạng thái. Mỗi trạng thái có mức bằng chứng và mức chắc chắn khác nhau.
+Các vấn đề này gây:
 
-## 2. Đăng ký ownership và metadata ngay khi cấp phát
+1. **Cost leakage:** chi phí phát sinh mà không tạo thêm giá trị.
+2. **Capacity waste:** shared pool bị chiếm bởi resource không còn cần thiết.
+3. **Security exposure:** endpoint, credential hoặc identity cũ vẫn tồn tại.
+4. **Operational complexity:** inventory chứa nhiều resource không rõ owner.
+5. **Noisy-neighbor risk:** workload tạm chiếm quota/capacity của service khác.
+6. **Audit uncertainty:** không biết resource nào phải giữ và ai đã quyết định.
 
-Detection hiệu quả bắt đầu từ lúc resource được tạo. Nếu IDP không ghi nhận resource thuộc service nào, team nào, mục đích gì và hết hạn khi nào, việc tìm owner sau vài tháng sẽ tốn kém và dễ dẫn tới xóa nhầm.
+Mục tiêu không phải xóa mọi resource ít hoạt động. Mục tiêu là phát hiện đúng đối tượng, xác minh mục đích và đưa nó vào lifecycle phù hợp.
 
-### Metadata tối thiểu
+## 2. Phân biệt expired, idle, orphaned và unused
 
-Mỗi môi trường tạm hoặc tài nguyên có thể quản lý nên có:
+Các thuật ngữ này thường bị dùng thay thế nhau nhưng mô tả các tình huống khác nhau:
 
-- `resourceId`: định danh ổn định của resource.
-- `serviceId` và `environmentId`: quan hệ trong service catalog.
-- `ownerTeam` và `ownerPrincipal`: nhóm và người chịu trách nhiệm.
-- `purpose`: pull request, branch, experiment, demo, test run hoặc workshop.
-- `createdAt`, `lastActivityAt` và `expiresAt`.
-- `ttlPolicy` hoặc `lifecycleProfile` đã áp dụng.
-- `costCenter`, `project` hoặc budget owner nếu có.
-- `dependencyRefs`: resource liên quan cần đánh giá cùng nhau.
-- `cleanupPolicy` và `retentionProfile`.
-- `exceptionRef` nếu được miễn trừ.
+| Trạng thái | Ý nghĩa | Ví dụ | Hành động đầu tiên |
+| --- | --- | --- | --- |
+| **Expired environment** | Lease/TTL đã hết hạn theo lifecycle policy. | Preview hết hạn sau 72 giờ. | Đánh giá gia hạn hoặc decommission. |
+| **Idle environment** | Environment vẫn hợp lệ nhưng hoạt động thấp hơn baseline trong một khoảng thời gian. | Dev sandbox không có traffic 5 ngày. | Xác minh lịch sử dụng và owner. |
+| **Orphaned resource** | Không tìm được owner, parent environment hoặc binding đáng tin cậy. | Disk còn sau khi namespace bị xóa. | Reconcile inventory và provenance. |
+| **Unattached resource** | Resource không còn attachment/consumer ở provider. | Public IP không gắn vào NIC/load balancer. | Kiểm tra ownership và dependency. |
+| **Unused candidate** | Có nhiều tín hiệu cho thấy resource có thể không còn mục đích. | DB không có connections và không có scheduled jobs. | Tạo candidate để review. |
+| **Retained resource** | Resource được giữ có chủ đích theo retention, incident hoặc business policy. | Snapshot phục vụ kiểm toán. | Giữ theo policy và gắn owner/expiry. |
 
-Không phải provider nào cũng hỗ trợ tag đầy đủ. IDP có thể lưu metadata trong catalog/resource registry và gắn tag tương quan lên resource thật. Cần có `resourceId` hoặc provider identifier để đối chiếu hai nguồn.
+**Expired không đồng nghĩa unused; idle không đồng nghĩa orphaned; orphaned không tự động có nghĩa được phép xóa.** Một environment hết TTL có thể đang phục vụ incident. Một resource không có owner mapping có thể là shared infrastructure quan trọng.
 
-### Owner khác người tạo
+## 3. Environment, incarnation, resource và binding
 
-Người tạo môi trường có thể nghỉ việc, chuyển team hoặc chỉ là automation account. Owner nên là team chịu trách nhiệm lâu dài, kèm principal liên hệ khi cần. Nếu chỉ dựa vào `createdBy`, resource dễ trở thành orphan sau khi tài khoản người tạo bị vô hiệu hóa.
+Muốn phát hiện chính xác cần phân biệt các đối tượng:
 
-### Tagging và admission checks
+| Đối tượng | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| Service | Thành phần nghiệp vụ và owner. | orders-api |
+| Environment | Ngữ cảnh sử dụng. | orders-pr-217 |
+| Incarnation | Một lần tạo cụ thể của environment. | run-04 |
+| Resource | Tài nguyên provider quản lý. | db-628 |
+| Binding | Quan hệ giữa environment/service và resource. | preview dùng topic riêng |
+| Lease | Quyền sử dụng có thời hạn. | Hết hạn lúc 18:00 UTC |
+| Consumer | Workload/job đang dùng resource. | orders-worker-preview |
+| Owner | Team/cá nhân chịu trách nhiệm. | team-checkout |
 
-Khi tạo resource tạm, policy có thể bắt buộc owner, purpose, TTL và cost center. Nếu thiếu metadata, IDP nên từ chối hoặc yêu cầu bổ sung trước khi provision. Đây là cách giảm orphan resource từ nguồn thay vì chỉ dọn dẹp về sau.
+Tên environment có thể được tái sử dụng. Một preview có thể được tạo lại nhiều lần với cùng PR ID nhưng incarnation khác nhau. Detection job phải gắn candidate với environment ID, incarnation ID, generation và provider resource ID để không nhầm tài nguyên cũ với tài nguyên mới.
 
-## 3. Thiết kế TTL và thời hạn cho môi trường tạm
+### Ví dụ metadata vòng đời
 
-TTL (time to live) là khoảng thời gian một môi trường được phép tồn tại theo profile. IDP nên cung cấp profile phù hợp với mục đích thay vì đặt một thời hạn duy nhất cho mọi loại môi trường.
+~~~yaml
+environment:
+  environmentId: orders-pr-217
+  incarnationId: run-04
+  generation: 12
+  serviceId: orders-api
+  ownerTeamId: team-checkout
+  environmentClass: preview
+  createdAt: "2026-12-01T09:00:00Z"
+  lastRenewedAt: "2026-12-02T09:00:00Z"
+  expiresAt: "2026-12-04T09:00:00Z"
+  lifecycleState: Active
+  purposeRef: pull-request-217
+~~~
 
-Ví dụ profile tham khảo:
+Schema chỉ mang tính minh họa. Thời gian hết hạn phải được lưu theo timezone/format thống nhất; backend cần xác minh owner và generation từ registry.
 
-| Loại môi trường | TTL mặc định minh họa | Gia hạn |
-|---|---:|---|
-| Pull request preview | 3 ngày | Tự gia hạn khi PR còn mở và có activity hợp lệ |
-| Branch integration | 7 ngày | Owner có thể gia hạn theo giới hạn |
-| Ephemeral test run | 24 giờ | Không gia hạn nếu test run đã kết thúc |
-| Developer sandbox | 14 ngày | Owner xác nhận tiếp tục sử dụng |
-| Workshop/demo | 2 ngày | Gia hạn qua request có owner |
-| Shared staging | Theo lịch release hoặc ownership agreement | Cần service owner xác nhận |
+## 4. Lease và TTL: cơ sở phát hiện môi trường tạm quá hạn
 
-Các thời hạn trên chỉ là ví dụ. Tổ chức cần chọn TTL dựa trên chu kỳ phát triển, chi phí, yêu cầu dữ liệu và cách làm việc của các team.
+**Lease** là quyền sử dụng environment/resource trong một khoảng thời gian. **TTL (time to live)** xác định thời gian mặc định trước khi lease hết hạn.
 
-### TTL và idle timeout không giống nhau
+Một temporary environment nên có:
 
-- TTL là thời hạn tối đa hoặc mốc hết hạn đã công bố.
-- Idle timeout dựa trên activity và có thể kích hoạt dù TTL chưa tới.
-- Maximum lifetime giới hạn tổng thời gian tồn tại, kể cả khi có gia hạn.
-- Grace period là khoảng thời gian sau cảnh báo hoặc expiry trước khi cleanup.
+- createdAt.
+- expiresAt.
+- defaultTTL và maximumLifetime.
+- lastRenewedAt.
+- ownerTeamId và serviceId.
+- purpose/ticket/PR reference.
+- renewal policy và approver.
+- cleanup policy và retention class.
 
-Một môi trường có thể được gia hạn nhiều lần nhưng vẫn cần `maximumLifetime` để tránh tồn tại vô thời hạn. Gia hạn nên ghi actor, lý do và thời hạn mới.
+Ví dụ:
 
-### Không gia hạn tự động chỉ vì có heartbeat giả
+| Environment class | Default TTL minh họa | Gia hạn |
+| --- | ---: | --- |
+| Preview | 72 giờ | Tự gia hạn khi PR còn mở hoặc owner xác nhận. |
+| Development sandbox | 7 ngày | Owner renew theo nhu cầu. |
+| Integration test | 24 giờ | Workflow test có thể renew trong run. |
+| Performance test | Theo booking window | Approval khi vượt cửa sổ. |
+| Staging | Không dùng TTL ngắn mặc định | Theo release/lifecycle policy. |
 
-Một cron job hoặc health check có thể tạo activity đều đặn dù môi trường không còn được dùng. Không nên dùng bất kỳ network packet nào làm tín hiệu gia hạn. Cần phân biệt health probe, telemetry tự động và hành động thực sự của developer hoặc workflow.
+Các giá trị phải được điều chỉnh theo workload và policy tổ chức. Production và staging dài hạn thường cần lifecycle riêng, không nên bị áp dụng TTL của preview.
 
-## 4. Thu thập tín hiệu để phát hiện tài nguyên không sử dụng
+## 5. Những nguồn dữ liệu phục vụ detection
 
-Không có một metric duy nhất chứng minh resource không còn giá trị. Detection nên kết hợp nhiều tín hiệu và ghi lại nguồn, thời gian quan sát cũng như giới hạn của từng tín hiệu.
+Không có một nguồn nào đủ để kết luận resource không còn sử dụng.
 
-### Nhóm tín hiệu hoạt động
+| Nguồn | Dữ liệu | Dùng để trả lời |
+| --- | --- | --- |
+| Environment registry | Lease, owner, purpose, state, generation | Environment đã hết hạn chưa? |
+| Service catalog | Service owner, criticality, contact | Ai chịu trách nhiệm? |
+| Cloud inventory | Resource IDs, attachments, state, tags | Resource còn tồn tại và được gắn vào đâu? |
+| Kubernetes API | Namespace, pods, PVCs, events, finalizers | Workload/objects còn không? |
+| IaC/provisioning records | Resource provenance và bindings | Resource được tạo từ request nào? |
+| Metrics/telemetry | CPU, memory, requests, connections, bytes | Hoạt động có thấp kéo dài không? |
+| Logs/traces | Requests, jobs, errors, scheduled activity | Có workload hiếm hoặc theo lịch không? |
+| Billing exports | Spend, usage, SKU, resource ID | Resource có còn phát sinh chi phí? |
+| IAM/secret inventory | Principals, grants, last activity | Identity còn được sử dụng không? |
+| Data catalog/retention | Classification, holds, expiry | Dữ liệu có phải giữ không? |
+| Scheduler/CI systems | Bookings, pipelines, upcoming runs | Resource có lịch sử dụng tương lai không? |
 
-| Nhóm | Ví dụ tín hiệu | Điều có thể gợi ý |
-|---|---|---|
-| Compute | CPU, memory, GPU utilization; request/replica count | Workload ít xử lý hoặc không có traffic |
-| Network | Ingress request, egress bytes, connection count | Không có client hoặc dependency traffic |
-| Storage | IOPS, read/write bytes, volume attachment | Volume có thể không được sử dụng |
-| Database | Active connections, query count, transaction rate | Database hoặc schema ít hoạt động |
-| Queue/stream | Consumer count, lag, publish/consume rate | Topic hoặc broker subscription có thể không còn consumer |
-| Application | Request rate, job execution, trace activity | Ứng dụng ít hoặc không phục vụ tác vụ |
-| Developer activity | PR state, branch state, deployment, recent access | Mục đích tạo môi trường có thể đã kết thúc |
-| Resource lifecycle | Owner, TTL, lease, last reconcile | Resource có thể đã quá hạn hoặc orphan |
+Mỗi source cần freshness timestamp và độ tin cậy. Thiếu telemetry không có nghĩa usage bằng zero; provider inventory không có nghĩa owner đã được xác định.
 
-### Tín hiệu phải được diễn giải theo loại resource
+## 6. Inventory và resource identity
 
-CPU thấp không có nghĩa một database không cần thiết. Một standby replica có thể gần như không xử lý traffic nhưng phục vụ failover. Một bucket có thể không có request trong tháng này nhưng chứa artifact hoặc backup cần giữ. Một IP hoặc certificate có thể không có activity nhưng vẫn là thành phần cần thiết của một endpoint.
+Detection pipeline cần một inventory chuẩn hóa với:
 
-Do đó, cần định nghĩa tín hiệu phù hợp cho từng resource type và phân biệt `unused`, `low utilization`, `standby`, `reserved` và `retained for compliance`.
+- Provider, account/project, region/zone.
+- Provider resource ID và resource type.
+- Service/environment/incarnation/binding IDs.
+- Owner, operator và cost center.
+- CreatedAt, lastObservedAt, lastAttachedAt.
+- ManagedBy/provisioning source.
+- Resource lifecycle class.
+- Data classification/retention reference.
+- Current state và dependency references.
 
-### Cửa sổ quan sát
+Tên resource và tag giúp tìm kiếm nhưng không nên là identity duy nhất. Provider IDs có scope account/region; cùng một chuỗi ID có thể không duy nhất giữa các provider hoặc tenants.
 
-Tín hiệu nên được tổng hợp trong cửa sổ đủ dài để bao phủ chu kỳ sử dụng. Với môi trường preview, vài ngày có thể đủ; với môi trường staging theo lịch release hàng tuần, cửa sổ ngắn có thể tạo false positive. Batch job theo tháng hoặc backup theo quý cần cửa sổ quan sát dài hơn hoặc metadata retention riêng.
+### Provenance
 
-Nếu telemetry bị thiếu, collector lỗi hoặc provider không trả dữ liệu, trạng thái phải là `UNKNOWN`. Không được diễn giải không có metric thành utilization bằng 0.
+Provenance cho biết resource được tạo từ đâu:
 
-## 5. Kết hợp nhiều tín hiệu và đánh giá độ tin cậy
+- Self-service request ID.
+- Template/profile version.
+- IaC workspace/state reference.
+- Controller/custom resource UID.
+- Provider operation ID.
+- Parent environment/incarnation.
 
-Detection có thể dùng rule-based policy trước, sau đó bổ sung scoring khi số lượng resource và độ phức tạp tăng. Mỗi candidate nên có lý do được giải thích để owner hiểu tại sao tài nguyên được đánh dấu.
+Nếu một resource không có provenance, đánh dấu unknown/orphan candidate và điều tra. Không đoán owner bằng prefix tên.
 
-### Rule-based detection
+## 7. Dấu hiệu environment đã hết hạn
 
-Ví dụ rule cho preview environment:
+Các tín hiệu mạnh:
 
-- PR đã đóng hoặc bị merge.
-- `expiresAt` đã qua.
-- Không có deployment hoặc developer activity trong 72 giờ.
-- Không có exception đang hiệu lực.
-- Resource không được đánh dấu shared hoặc retention-protected.
+- expiresAt đã qua.
+- Lease không được renew trong policy window.
+- Pull request/ticket/project reference đã đóng.
+- Booking hoặc test run đã hoàn tất.
+- Environment registry đã chuyển sang Expired.
+- Owner đã yêu cầu kết thúc.
 
-Khi tất cả điều kiện đạt, môi trường có thể chuyển sang `EXPIRED_CANDIDATE`. Rule cần được version hóa và có owner.
+Các tín hiệu hỗ trợ:
 
-### Idle score
+- Không có ingress traffic.
+- Không có active jobs hoặc sessions.
+- Workload replicas bằng zero.
+- Không có scheduled run trong tương lai.
+- Resource usage thấp trong một cửa sổ đủ dài.
 
-Một score có thể kết hợp:
+Thời điểm expiresAt là tín hiệu lifecycle có thẩm quyền nếu registry và policy còn hợp lệ. Traffic thấp chỉ hỗ trợ đánh giá; không nên thay thế lease.
 
-- Thời gian không có application request.
-- Thời gian không có developer activity.
-- CPU/IO/network utilization thấp.
-- Workflow gốc đã hoàn tất.
-- Owner không xác nhận tiếp tục.
-- Resource không có consumer/dependency đang hoạt động.
+## 8. Dấu hiệu resource có thể không còn sử dụng
 
-Ví dụ minh họa:
+Tùy resource type, tín hiệu có thể gồm:
+
+- Không có attachment hoặc consumer references.
+- Không có traffic/request/connection trong cửa sổ quan sát.
+- CPU, memory, I/O hoặc network dưới ngưỡng trong thời gian dài.
+- Database không có active sessions, query hoặc scheduled jobs.
+- Queue/topic không có producers/consumers và backlog bằng zero.
+- Disk/volume không còn mount hoặc attachment.
+- Public IP/load balancer không còn target.
+- Snapshot/backup không còn retention owner hoặc restore dependency.
+- Secret/certificate không có consumer references hoặc recent usage.
+- Reservation không có workload trong booking window.
+
+Một tín hiệu riêng lẻ thường không đủ. Ví dụ database không có query trong 24 giờ có thể vẫn là database của báo cáo chạy vào ngày cuối tháng.
+
+## 9. Phân biệt idle với low traffic có chủ đích
+
+Workload có thể ít hoạt động nhưng vẫn hợp lệ:
+
+- Batch job chạy hàng tuần/hàng tháng.
+- Disaster recovery standby.
+- Warm cache trước giờ cao điểm.
+- Seasonal service ngoài mùa.
+- Staging chỉ hoạt động trong release window.
+- Database phục vụ báo cáo hoặc reconciliation định kỳ.
+- Reserved capacity cho failover hoặc peak.
+- Security scanners và scheduled maintenance.
+
+Detection cần biết **expected activity pattern**. Một resource chỉ nên bị đánh dấu idle khi cửa sổ quan sát đủ dài so với chu kỳ hoạt động và không có lịch sử dụng hợp lệ sắp tới.
+
+## 10. Cửa sổ quan sát và ngưỡng sử dụng
+
+Ngưỡng phụ thuộc resource class:
+
+| Resource | Tín hiệu | Cửa sổ minh họa |
+| --- | --- | --- |
+| Preview workload | Không ingress/jobs, TTL hết | Lease expiry + grace period |
+| Dev VM | CPU/network/session thấp | 3–7 ngày |
+| Database | Connections/query/IO thấp | 7–30 ngày hoặc qua chu kỳ batch |
+| Queue/topic | Producer/consumer/backlog thấp | 7–14 ngày và kiểm tra lịch |
+| Disk/volume | Không attachment | Provider state + grace |
+| Public IP | Không attachment | Provider state + owner check |
+| Snapshot | Không restore reference, retention hết | Theo data policy |
+| CI runner | Không jobs trong pool | 7–30 ngày theo workload pattern |
+
+Đây là ví dụ để thiết kế policy, không phải default chung. Production database, security systems và disaster recovery cần cửa sổ dài hơn hoặc loại trừ tự động.
+
+### Cần xử lý missing telemetry
+
+Nếu metrics không có, collector lỗi hoặc provider API không trả lời, trạng thái phải là Unknown/InsufficientEvidence. Không gán zero usage và không tạo destructive recommendation từ dữ liệu thiếu.
+
+## 11. Phân loại candidate theo nhiều chiều
+
+Một detection engine có thể phân loại:
+
+| Candidate class | Bằng chứng chính | Mức rủi ro |
+| --- | --- | --- |
+| Expired temporary environment | Lease hết hạn, purpose hoàn tất | Thấp đến trung bình tùy resource |
+| Idle non-production workload | Usage thấp kéo dài, owner xác định | Trung bình |
+| Orphaned compute/storage | Parent/binding mất, provider resource còn | Trung bình đến cao |
+| Unattached network resource | Provider xác nhận không attachment | Thấp đến trung bình |
+| Unused stateful resource | Ít activity, có dữ liệu | Cao |
+| Stale reservation | Booking hết hạn, không có consumer | Thấp đến trung bình |
+| Retained resource | Hold/retention record còn hiệu lực | Không phải cleanup candidate |
+| Unknown owner/usage | Thiếu provenance hoặc telemetry | Cao; cần review |
+
+Detection output nên có reason, evidence, confidence, owner và suggested action. Không chỉ trả một boolean unused.
+
+## 12. Scoring và confidence của candidate
+
+Có thể dùng scoring để xếp thứ tự review, nhưng score không thay thế policy.
+
+Một ví dụ:
 
 \[
-IdleScore = w_1 A + w_2 D + w_3 U + w_4 O
+\text{Candidate score}
+=w_1E+w_2I+w_3O+w_4D-w_5R-w_6U
 \]
 
-Trong đó `A`, `D`, `U`, `O` là các điểm chuẩn hóa cho inactivity, developer inactivity, low utilization và orphan evidence; các trọng số `w` cần được hiệu chỉnh theo resource type. Score cao chỉ tạo candidate để review hoặc quarantine; không tự chứng minh được phép xóa.
+Trong đó:
 
-### Confidence và reason codes
+- \(E\): mức độ lease/TTL đã hết hạn.
+- \(I\): độ mạnh của idle signals.
+- \(O\): độ rõ ownership/provenance.
+- \(D\): mức độ độc lập, không có consumer/dependency.
+- \(R\): rủi ro dữ liệu/criticality/retention.
+- \(U\): uncertainty do telemetry hoặc inventory thiếu.
+- \(w_i\): trọng số được policy owner xác định.
 
-Mỗi candidate nên lưu reason code, ví dụ:
+Ví dụ, environment preview hết TTL, PR đã đóng, không có consumers và owner rõ có thể được ưu tiên cleanup. Một database production không có traffic 3 ngày nhưng có monthly batch schedule phải bị loại hoặc chuyển review.
 
-- `TTL_EXPIRED`.
-- `SOURCE_PR_CLOSED`.
-- `NO_APP_TRAFFIC_WINDOW`.
-- `NO_OWNER_ACTIVITY_WINDOW`.
-- `NO_ACTIVE_CONSUMER`.
-- `OWNER_MISSING`.
-- `TELEMETRY_INCOMPLETE`.
-- `SHARED_DEPENDENCY_DETECTED`.
-- `RETENTION_PROTECTED`.
+**Không dùng một score cao để tự động xóa resource stateful.** Hard policy gates như legal hold, production criticality, shared ownership và unknown provider state luôn có quyền chặn.
 
-Reason code giúp owner và operator hiểu bằng chứng. Nếu có tín hiệu mâu thuẫn, ví dụ TTL hết hạn nhưng database còn query, hệ thống nên chuyển sang review thay vì cleanup tự động.
+## 13. False positives: vì sao detector có thể kết luận sai?
 
-## 6. Phân loại tài nguyên trước khi quyết định cleanup
+Những nguyên nhân thường gặp:
 
-Resource lifecycle policy cần phân loại theo khả năng tái tạo, mức quan trọng, dữ liệu và quan hệ phụ thuộc.
+- Metrics bị mất do agent/collector lỗi.
+- Workload chạy theo lịch hiếm.
+- Traffic đi qua private endpoint không được đo.
+- Database chỉ nhận traffic qua batch hoặc CDC.
+- Failover standby không có traffic bình thường.
+- Resource đang được giữ cho release hoặc incident.
+- Service chuyển owner nhưng catalog chưa cập nhật.
+- Resource shared có consumer ở account/namespace khác.
+- Provider inventory cập nhật chậm.
+- Resource đang migrate hoặc restore.
 
-| Resource type | Tín hiệu có thể dùng | Rủi ro khi xóa |
-|---|---|---|
-| Preview namespace | PR đóng, không có deployment/activity | Xóa nhầm test hoặc demo còn cần |
-| Ephemeral VM/container | TTL, job hoàn tất, không có lease | Mất tác vụ hoặc dữ liệu local chưa lưu |
-| Load balancer/IP | Không có backend hoặc traffic trong cửa sổ | Làm hỏng DNS, endpoint hoặc shared ingress |
-| Database instance | Không có connection/query, owner xác nhận | Mất dữ liệu, backup hoặc consumer định kỳ |
-| Database volume/snapshot | Attachment và retention metadata | Mất khả năng phục hồi |
-| Object storage bucket | Không có access hoặc lifecycle tag | Xóa artifact, evidence hoặc dữ liệu cần lưu |
-| Queue/topic | Không có producer/consumer, lag bằng 0 | Mất message chưa xử lý hoặc contract còn dùng |
-| Cache | Không có connection hoặc key activity | Tăng tải backend khi cache bị xóa |
-| Certificate/API key | Không có usage hoặc owner không rõ | Gián đoạn consumer chưa được phát hiện |
-| Cloud reservation/GPU | Utilization và allocation schedule | Mất capacity cần cho workload quan trọng |
+Detector nên có exclusion/suppression records với owner, reason, scope, start/end và review date. Suppression không được vô thời hạn hoặc không có người chịu trách nhiệm.
 
-Một số resource không nên tự động xóa chỉ dựa trên idle signal: backup, snapshot, audit archive, encryption key, shared database, production resource và tài nguyên chịu legal hold. Chúng cần lifecycle riêng và approval phù hợp.
+## 14. False negatives: resource thừa nhưng detector không phát hiện
 
-## 7. Quy trình cảnh báo, grace period và cleanup
+Một số resource khó phát hiện vì:
 
-Một quy trình an toàn nên chia thành các giai đoạn để owner có cơ hội xác nhận và hệ thống có thể dừng khi phát hiện rủi ro.
+- Có health checks/monitoring traffic giả tạo activity.
+- Một IP/volume được gắn vào resource nhưng không còn workload thực.
+- Database có connection pool luôn mở dù không xử lý request.
+- Logs liên tục ghi heartbeat nhưng không tạo business value.
+- Tag/owner vẫn còn dù environment đã kết thúc.
+- Snapshot và backup không có telemetry runtime.
+- Shared resource chứa tenant cũ nhưng không có binding metadata.
 
-```mermaid
-flowchart TD
-    INVENTORY["Inventory + ownership + telemetry"] --> DETECT["TTL / idle detection"]
-    DETECT --> CLASSIFY["Classify risk and dependencies"]
-    CLASSIFY -->|Protected / uncertain| REVIEW["Manual review or exception"]
-    CLASSIFY -->|Candidate| NOTICE["Notify owner with evidence"]
-    NOTICE --> GRACE["Grace period"]
-    GRACE -->|Owner renews / exception| KEEP["Extend or retain with expiry"]
-    GRACE -->|No valid response| QUAR["Quarantine / disable new use"]
-    QUAR --> VERIFY["Recheck owner, consumers and dependencies"]
-    VERIFY -->|Risk found| REVIEW
-    VERIFY -->|Safe to remove| CLEAN["Cleanup resources"]
-    CLEAN --> CHECK["Verify deletion and cost release"]
-    CHECK --> DONE["Decommission + audit"]
-```
+Vì vậy detection cần kết hợp lifecycle metadata, provider state, dependency graph, activity và billing. Không dùng một metric như CPU hoặc last activity làm chuẩn duy nhất.
 
-### Giai đoạn 1: phát hiện và tạo candidate
+## 15. Detection pipeline: ingest, correlate, classify, notify
 
-Collector thu thập metadata và telemetry, sau đó áp dụng policy theo resource type. Candidate cần lưu thời điểm phát hiện, rule version, evidence và owner. Detection không nên xóa resource ngay.
+~~~mermaid
+flowchart LR
+    REG["Environment registry / catalog"]
+    INV["Cloud and Kubernetes inventory"]
+    OBS["Metrics, logs, traces, jobs"]
+    BILL["Billing and usage"]
+    DATA["Retention / holds / schedules"]
+    NORM["Normalize identities and timestamps"]
+    CORR["Correlate owner, bindings, consumers"]
+    DET["Evaluate TTL and idle rules"]
+    SCORE["Confidence and risk gates"]
+    CAND["Candidate registry"]
+    REVIEW["Owner review / notification"]
+    REG --> NORM
+    INV --> NORM
+    OBS --> NORM
+    BILL --> NORM
+    DATA --> NORM
+    NORM --> CORR --> DET --> SCORE --> CAND --> REVIEW
+~~~
 
-### Giai đoạn 2: thông báo owner
+### Các bước
 
-Thông báo nên nêu:
+1. Ingest dữ liệu từ registry, inventory, telemetry, billing và retention systems.
+2. Normalize resource IDs, timestamps, account/region và units.
+3. Correlate resource với environment/incarnation, service, owner và consumer.
+4. Evaluate lease expiry và resource-specific idle rules.
+5. Apply policy exclusions, holds và risk gates.
+6. Tạo/update candidate với evidence và confidence.
+7. Notify owner/operator và mở review window.
+8. Chuyển candidate đủ điều kiện sang decommission planning workflow.
 
-- Resource/service/environment nào bị đánh dấu.
-- Lý do và bằng chứng activity/TTL.
-- Chi phí hoặc capacity đang chiếm nếu có dữ liệu đáng tin cậy.
-- Thời điểm dự kiến quarantine và cleanup.
-- Cách gia hạn, đánh dấu shared hoặc yêu cầu exception.
-- Owner chịu trách nhiệm và kênh hỗ trợ.
+Detection engine chỉ tạo candidate. Cleanup controller phải thực hiện workflow riêng với authorization và provider verification.
 
-Thông báo cần tới team owner, không chỉ người tạo ban đầu. Có thể gửi nhắc lại trước khi grace period kết thúc.
+## 16. Event-driven và scheduled detection
 
-### Giai đoạn 3: grace period
+Hai cách bổ trợ nhau:
 
-Grace period cho phép owner gia hạn hoặc xác nhận resource còn cần. Thời hạn phụ thuộc rủi ro và resource type. Môi trường preview có thể có grace ngắn; database có dữ liệu hoặc resource không thể tái tạo cần thời gian review dài hơn.
+### Event-driven
 
-### Giai đoạn 4: quarantine
+- PR closed/merged.
+- Environment lease renewed/expired.
+- Deployment deleted.
+- Kubernetes namespace removed.
+- Provider resource detached.
+- Reservation window ended.
+- Owner/service lifecycle changed.
 
-Quarantine là trạng thái trung gian để giảm rủi ro trước khi xóa. Hành động có thể gồm:
+Ưu điểm: phản ứng nhanh và có context sự kiện. Hạn chế: event có thể bị mất, đến trễ hoặc xử lý trùng.
 
-- Ngăn tạo deployment hoặc request mới vào environment.
-- Gỡ khỏi service discovery hoặc catalog entry point nếu an toàn.
-- Tạm dừng compute nhưng giữ storage trong thời gian ngắn.
-- Chặn cấp credential mới cho resource.
-- Gắn tag `cleanup-pending` và khóa thay đổi ngoài workflow cleanup.
+### Scheduled scans
 
-Không phải resource nào cũng có thể quarantine giống nhau. Dừng database có thể gây mất khả năng truy cập dữ liệu; gỡ load balancer có thể làm endpoint shared bị ảnh hưởng. Cần xác định hành động an toàn theo resource type.
+- Quét lease expiry mỗi giờ.
+- Reconcile cloud inventory mỗi ngày.
+- Đánh giá idle signals theo cửa sổ 7/30 ngày.
+- Kiểm tra unattached disks/IPs.
+- Reconcile reservation và owner mappings.
 
-### Giai đoạn 5: cleanup và verification
+Ưu điểm: tìm được resource bị bỏ sót khi event không đến. Hạn chế: độ trễ và chi phí scan.
 
-Sau khi recheck dependency và owner, workflow thực hiện xóa theo dependency order. Sau cleanup, cần xác minh provider đã xóa resource, quota/capacity đã được giải phóng và metadata catalog được cập nhật. Nếu provider timeout hoặc trạng thái không rõ, giữ `CLEANUP_PENDING` thay vì báo thành công.
+Kết hợp event-driven detection với periodic reconciliation để không phụ thuộc tuyệt đối vào một nguồn.
 
-## 8. Dependency graph và thứ tự xóa
+## 17. Phát hiện expired environments trong Kubernetes
 
-Môi trường thường gồm nhiều resource liên kết: DNS, load balancer, ingress, workload, database, volume, secret, certificate và network policy. Xóa sai thứ tự có thể tạo orphan resource hoặc ảnh hưởng service khác.
+Kubernetes có thể cung cấp:
 
-Một dependency graph nên phân biệt:
+- Namespace labels/annotations.
+- Creation timestamp và owner references.
+- Pods, Deployments, StatefulSets, Jobs, CronJobs.
+- PVCs/PVs và VolumeAttachments.
+- Services, Ingress/Gateway, LoadBalancer status.
+- Events, finalizers và custom resources.
 
-- Resource do environment sở hữu hoàn toàn.
-- Resource được environment tham chiếu nhưng do team khác sở hữu.
-- Shared resource có nhiều consumer.
-- Resource có dữ liệu hoặc retention requirement.
-- Resource được tạo bởi provider hoặc controller bên ngoài IDP.
+### Quy trình
 
-### Nguyên tắc dependency ordering
+1. Lấy environment ID/incarnation/generation từ namespace metadata.
+2. Đối chiếu environment registry và expiresAt.
+3. Kiểm tra active pods, jobs, scheduled jobs và recent deployments.
+4. Kiểm tra PVC/PV, snapshots và external resource references.
+5. Kiểm tra owner, hold, exception và renewal.
+6. Tạo candidate, thông báo owner và chờ grace period.
 
-1. Ngừng nhận workload hoặc request mới.
-2. Drain traffic, job và consumer đang xử lý.
-3. Thu hồi credential và binding riêng theo quy trình tương ứng.
-4. Xóa workload và resource phụ thuộc riêng.
-5. Xóa network endpoint, DNS hoặc load balancer riêng sau khi xác nhận không còn consumer.
-6. Xử lý storage/data theo retention policy, không mặc định xóa cùng compute.
-7. Cập nhật catalog và kiểm tra orphan resource.
+Namespace không còn pods chưa chắc không còn resource. PVC có reclaim policy giữ PV; operator có thể đã tạo database ngoài cluster; load balancer có thể tồn tại sau khi Service bị xóa.
 
-Thứ tự cụ thể phụ thuộc kiến trúc. Ví dụ, có thể cần giữ DNS cho tới khi traffic đã được chuyển; cần giữ volume tới khi backup hoàn tất; cần revoke credential trước khi xóa secret reference. Workflow phải biểu diễn dependency bằng ID và quan hệ thực, không chỉ dựa vào tên.
+## 18. Phát hiện tài nguyên cloud không còn sử dụng
 
-### Shared resources
+Cloud inventory nên phát hiện:
 
-Nếu một môi trường dùng chung database, cluster, ingress hoặc secret store, cleanup chỉ được xóa binding riêng của environment. Trước khi xóa shared resource, phải kiểm tra tất cả consumer và owner. Một resource không có traffic gần đây vẫn có thể phục vụ batch job hoặc disaster recovery.
+- VM/instance stopped lâu nhưng disk vẫn tính phí.
+- Disk/volume không attachment.
+- Public IP không association.
+- Load balancer không có healthy targets hoặc traffic.
+- Snapshot/backup quá retention hoặc không còn owner.
+- NAT/gateway/network endpoint không có flow.
+- Database không có consumer/activity trong chu kỳ đủ dài.
+- Object storage prefix không còn owner hoặc producer.
+- Reservation/commitment không còn workload liên quan.
 
-## 9. Exception, gia hạn và bảo vệ tài nguyên quan trọng
+### Provider state phải có thẩm quyền
 
-Không phải mọi môi trường tạm hoặc idle candidate đều nên bị xóa. Exception cho phép giữ resource có lý do rõ ràng trong một thời hạn xác định.
+Một dashboard không có traffic không chứng minh load balancer không có target. Cần truy vấn provider API và kiểm tra account/region chính xác. Với resource không thể đọc state do permission/API outage, kết quả là Unknown.
 
-### Trường hợp có thể cần exception
+## 19. Database, queue và object storage
 
-- Thử nghiệm dài ngày đã được service owner phê duyệt.
-- Demo hoặc workshop có lịch diễn ra trong tương lai.
-- Môi trường phục vụ điều tra incident hoặc tái hiện lỗi.
-- Database có dữ liệu cần giữ để phân tích.
-- Workload chạy batch theo lịch thưa.
-- Resource được dùng cho DR, standby hoặc failover.
-- Legal hold, audit hoặc retention policy yêu cầu giữ.
+Stateful resources cần các tín hiệu chuyên biệt:
 
-### Exception cần có metadata
+### Database
 
-- Owner và approver.
-- Resource scope chính xác.
-- Lý do và bằng chứng cần giữ.
-- Ngày bắt đầu và ngày hết hạn.
-- Chi phí/capacity dự kiến.
-- Biện pháp giảm chi phí nếu có.
-- Ngày review tiếp theo.
+- Active sessions/connections.
+- Query/transaction volume.
+- Read/write IOPS và storage growth.
+- Replication/CDC/backup jobs.
+- Scheduled reporting/batch consumers.
+- Data classification và retention.
 
-Exception không nên vô thời hạn. Khi hết hạn, resource quay lại detection lifecycle. Gia hạn cần ghi lại lý do và người phê duyệt; không tự gia hạn chỉ vì có activity tự động.
+### Queue/broker
 
-### Protected resource
+- Producer/consumer activity.
+- Backlog, offsets, DLQ và replay requirement.
+- Scheduled consumers.
+- Retention window và message classification.
 
-Một số resource cần được bảo vệ khỏi auto-cleanup bằng policy rõ ràng: production, backup, snapshot, shared database, encryption key, audit log, resource có legal hold và resource không xác định được owner. `protected=true` cần có owner và lý do; không nên là nhãn có thể tự gắn để né cleanup mà không review.
+### Object storage
 
-## 10. Tự động hóa cleanup an toàn
+- Object access/request patterns.
+- Versioning, replication và lifecycle rules.
+- Legal/incident holds.
+- Consumers, exports và artifact references.
+- Restore dependencies và retention expiry.
 
-Cleanup tự động có thể giảm công việc thủ công, nhưng cần giới hạn blast radius và có khả năng retry an toàn.
+Ít activity có thể là đặc điểm bình thường của các resource này. Không tự động xóa database, queue hoặc object data chỉ dựa vào CPU thấp hay request count bằng zero.
 
-### Guardrails
+## 20. Phát hiện reservation và capacity không còn cần
 
-- Chỉ xử lý resource có ID và ownership được xác minh.
-- Chỉ dùng rule đã version hóa và được review.
-- Kiểm tra `expiresAt`, exception và protected status ngay trước khi xóa.
-- Recheck consumer/dependency trước destructive action.
-- Dùng allowlist resource type và scope.
-- Giới hạn số resource mỗi batch và mỗi team.
-- Có dry-run/plan mode để owner xem trước.
-- Ghi audit cho detection, notice, quarantine, delete và verify.
-- Có kill switch để dừng cleanup toàn cục hoặc theo provider.
-- Không tự động xóa resource `UNKNOWN`, shared hoặc retention-protected.
+Reservation có thể giữ capacity ngay cả khi chưa tạo workload:
 
-### Idempotency và concurrency
+- GPU booking cho load test đã kết thúc.
+- Reserved node pool cho migration đã hủy.
+- Temporary capacity burst chưa được release.
+- CI runner reservation cho project đã đóng.
 
-Cleanup có thể được gửi lại do timeout hoặc worker restart. Mỗi action cần idempotent hoặc có precondition rõ. Trước khi xóa, kiểm tra resource generation/version để tránh xóa resource mới được tạo lại cùng tên. Dùng resource ID ổn định, request ID và lock/lease phù hợp để tránh hai workflow cùng cleanup một resource.
+Detection cần đối chiếu:
 
-Nếu provider trả timeout, không nên gửi lệnh delete liên tục mà không kiểm tra trạng thái. Có thể resource đã bị xóa nhưng response bị mất. Hãy query provider, đối chiếu resource ID và ghi trạng thái `ALREADY_ABSENT` khi phù hợp.
+- Reservation owner và request ID.
+- Start/end window.
+- Workload/job status.
+- Actual utilization trong booking window.
+- Renewal/exception records.
+- Parent quota/capacity pool.
 
-### Dry-run và canary cleanup
+Reservation hết thời hạn cần được release theo contract. Nếu workload vẫn chạy, không release mù quáng; đưa vào review và kiểm tra actual provider allocation.
 
-Trước khi bật auto-delete, chạy dry-run để đo số candidate, owner coverage, false positive và chi phí ước tính. Sau đó canary trên một nhóm preview environment nhỏ, kiểm tra log/audit và phản hồi owner. Chỉ mở rộng khi tỷ lệ xóa nhầm và lỗi cleanup nằm trong ngưỡng được chấp nhận.
+## 21. Cost signals hỗ trợ ưu tiên candidate
 
-## 11. Ví dụ lifecycle policy cho môi trường preview
+Billing có thể giúp xếp ưu tiên:
 
-Một policy minh họa:
+- Chi phí hàng ngày/hàng tháng của resource.
+- Chi phí tăng sau khi environment hết hạn.
+- Chi phí idle estimate.
+- Cost of retained snapshots/disks/IPs.
+- Shared pool capacity opportunity cost.
 
-```yaml
-apiVersion: platform.example/v1
-kind: EnvironmentLifecyclePolicy
-metadata:
-  name: preview-environment-default
-spec:
-  selector:
-    environmentType: preview
-  ttl:
-    defaultDays: 3
-    maximumDays: 14
-    renewWhen:
-      - sourcePullRequestOpen
-      - ownerApprovedExtension
-  detection:
-    idleWindowHours: 72
-    requireSignals:
-      - noApplicationTraffic
-      - noDeveloperActivity
-    ignoreSignals:
-      - healthProbe
-      - telemetryHeartbeat
-  cleanup:
-    notifyBeforeExpiryHours: 24
-    gracePeriodHours: 24
-    quarantineHours: 6
-    requireOwner: true
-    requireNoActiveConsumers: true
-    dryRunByDefault: true
-  protections:
-    excludeProduction: true
-    excludeSharedResources: true
-    excludeRetentionProtected: true
-  audit:
-    recordEvidence: true
-    preserveMetadataDays: 180
-```
+Một candidate 1 USD/tháng có thể không cần xử lý khẩn cấp; một GPU reservation 1.000 USD/ngày có thể cần ưu tiên cao. Nhưng cost cao không tự động cấp quyền xóa. Rủi ro dữ liệu, criticality và ownership vẫn là gates bắt buộc.
 
-Đây là ví dụ cấu hình, không phải schema chuẩn của một provider. Policy thật cần xác định timezone, cách tính ngày, nguồn pull request, semantics của activity, owner fallback, approval và hành vi khi telemetry không có dữ liệu. `dryRunByDefault` nên được giữ cho tới khi detection đã được kiểm chứng.
+### Potential savings
 
-### Candidate record
+\[
+\text{Potential avoidable cost}
+=\text{Estimated ongoing cost}
+\times\text{Expected remaining period}
+\]
 
-Một candidate có thể lưu bằng chứng như sau:
+Đây là ước lượng cơ hội tiết kiệm, không phải actual savings. Chỉ xác nhận tiết kiệm sau khi resource đã được thu hồi và billing/provider state được đối soát.
 
-```json
+## 22. Candidate registry và evidence record
+
+Mỗi candidate nên có:
+
+- Candidate ID và rule/version.
+- Resource provider ID và scope.
+- Environment/incarnation/generation nếu có.
+- Owner/service/team.
+- Candidate type: expired, idle, orphaned, unattached, stale reservation.
+- Evidence list và source timestamps.
+- Observation window và thresholds.
+- Confidence/risk level.
+- Exclusions/holds/suppression.
+- Suggested action và review deadline.
+- State, reviewer và audit history.
+
+Candidate registry tránh tạo alert trùng mỗi lần scan. Candidate được cập nhật khi evidence thay đổi và lưu lịch sử quyết định.
+
+## 23. State machine cho detection và review
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> Observed
+    Observed --> Candidate: rule matched
+    Candidate --> Suppressed: valid exemption or hold
+    Candidate --> Notified: owner identified
+    Candidate --> NeedsReview: owner or evidence unclear
+    Notified --> Renewed: lease extended
+    Notified --> GracePeriod: no renewal / review accepted
+    NeedsReview --> Notified: owner and evidence resolved
+    NeedsReview --> Suppressed: approved retention
+    GracePeriod --> Revalidated: grace expired
+    Revalidated --> Renewed: new activity or lease
+    Revalidated --> DecommissionReady: policy checks pass
+    Revalidated --> NeedsReview: conflict or unknown
+    DecommissionReady --> Decommissioning
+    Decommissioning --> VerifiedClosed
+    Decommissioning --> CleanupFailed
+    CleanupFailed --> Decommissioning: retry/recovery
+    Suppressed --> Candidate: suppression expires
+    Renewed --> [*]
+    VerifiedClosed --> [*]
+~~~
+
+Detection candidate và decommission state nên được lưu riêng nếu một environment chứa nhiều resources có lifecycle khác nhau. Một database retained có thể còn tồn tại sau khi compute đã được thu hồi.
+
+## 24. Grace period và thông báo owner
+
+Không nên xóa ngay khi detector lần đầu phát hiện expiry/idle, trừ những loại ephemeral có policy và evidence rất rõ.
+
+Grace period có thể:
+
+- Thông báo owner trước expiry.
+- Gửi reminder khi còn 24 giờ.
+- Đánh dấu Expired nhưng giữ workload trong grace window.
+- Cho owner renew, export hoặc request retention.
+- Escalate khi owner không phản hồi.
+- Sau grace period, revalidate và tạo decommission plan.
+
+Thời gian tùy environment class và blast radius. Preview có thể có grace ngắn; staging hoặc stateful test data cần dài hơn. Notification phải đi qua service catalog/team directory và có fallback nếu owner không còn hoạt động.
+
+## 25. Suppression, exemptions và retention holds
+
+Một resource có thể không được cleanup vì:
+
+- Legal hold.
+- Security incident.
+- Release certification.
+- Disaster recovery exercise.
+- Scheduled batch/report.
+- Business owner extension.
+- Data retention requirement.
+- Migration/restore in progress.
+
+Suppression record cần:
+
+- Resource/environment scope.
+- Reason và evidence.
+- Owner/approver.
+- Start/end/review date.
+- Data access policy nếu retained.
+- Exit criteria.
+
+Không cho phép suppression vô thời hạn nếu không có review. Khi suppression hết hạn, candidate được đánh giá lại bằng dữ liệu mới; không tự động xóa ngay.
+
+## 26. Phân biệt resource orphan với resource shared
+
+Resource không có binding trong registry có thể là:
+
+- Orphan thực sự do cleanup thất bại.
+- Shared resource được quản lý ở một catalog khác.
+- Resource external do team/provider khác sở hữu.
+- Resource được retain theo policy.
+- Inventory mapping bị thiếu hoặc stale.
+
+Trước khi đánh dấu orphan:
+
+1. Query provider identity trong account/region.
+2. Kiểm tra tags và provisioning provenance.
+3. Kiểm tra IAM/network/storage attachments.
+4. Tìm consumers trong dependency graph.
+5. Hỏi resource owner hoặc platform owner theo escalation.
+6. Ghi nhận unresolved state nếu không đủ bằng chứng.
+
+**Không xóa resource shared parent để dọn một binding thiếu.** Gỡ consumer-specific child hoặc chuyển sang owner workflow.
+
+## 27. Detection và decommission là hai quyền riêng
+
+Detection engine có thể có quyền đọc inventory, metrics và billing. Cleanup controller có quyền detach/revoke/delete theo resource-specific authorization. Tách hai quyền giúp giảm blast radius:
+
+- Detector chỉ đọc và tạo candidate.
+- Reviewer xác nhận owner, purpose và exceptions.
+- Policy engine quyết định action có được phép không.
+- Cleanup controller thực thi theo plan đã được duyệt.
+- Verifier đối chiếu provider state và audit evidence.
+
+Không để một query "CPU dưới 1% trong 7 ngày" gọi trực tiếp provider delete API.
+
+## 28. Safe action: notify, renew, stop, detach hay delete?
+
+Candidate có thể dẫn tới nhiều hành động:
+
+| Action | Khi phù hợp | Ví dụ |
+| --- | --- | --- |
+| Notify | Evidence chưa đủ hoặc chỉ mới chạm threshold. | Idle dev sandbox. |
+| Renew | Có purpose hợp lệ và owner xác nhận. | Staging release window kéo dài. |
+| Sleep/scale-to-zero | Có thể dừng compute nhưng giữ state. | Dev environment ngoài giờ. |
+| Stop | Workload có thể dừng an toàn, chưa cần xóa data. | Temporary VM sau test. |
+| Detach/revoke | Binding/credential riêng cần thu hồi. | Gỡ preview DNS hoặc identity grant. |
+| Delete | Dedicated resource hết mục đích, owner/policy cho phép. | Ephemeral namespace và database synthetic riêng. |
+| Retain/archive | Dữ liệu phải giữ theo policy. | Snapshot có incident hold. |
+| Transfer ownership | Resource vẫn cần nhưng owner thay đổi. | Database chuyển sang team mới. |
+
+Action nên được chọn theo resource type, state, dependency và policy. Một environment có thể stop compute, giữ snapshot, revoke credential và gỡ DNS theo các bước khác nhau.
+
+## 29. Dry-run và decommission plan
+
+Trước destructive actions, tạo plan liệt kê:
+
+- Resource IDs cụ thể và provider scope.
+- Candidate evidence và rule version.
+- Owner, deletion authority và approvals.
+- Consumers/bindings còn hoạt động.
+- Retention/hold status.
+- Actions: notify, stop, detach, revoke, delete, retain.
+- Dependency order và preconditions.
+- Expected provider state sau mỗi action.
+- Rollback/recovery hoặc residual handling.
+
+Dry-run phải hiển thị những gì sẽ giữ lại và lý do. Plan hết hạn khi generation, consumer graph, owner hoặc provider state thay đổi.
+
+## 30. Race conditions và stale candidates
+
+Giả sử detector tìm thấy orders-pr-217/run-04 hết hạn. Owner tạo run-05 trong khi candidate cũ chờ grace period. Nếu cleanup worker chỉ dùng environment name, nó có thể xóa run-05.
+
+Bảo vệ bằng:
+
+- Incarnation ID và generation.
+- Provider resource IDs thay vì name-only lookup.
+- Candidate/plan revision và expiry.
+- Compare-and-swap/fencing token.
+- Revalidation trước mỗi destructive action.
+- Idempotency keys cho retry.
+- Reservation/lease lock khi decommission.
+
+Nếu generation thay đổi, candidate cũ phải chuyển Stale/NeedsReview. Không được áp dụng plan cũ cho incarnation mới.
+
+## 31. Xử lý partial failure và orphan recovery
+
+Cleanup có thể dừng giữa chừng:
+
+- Namespace đã xóa nhưng database còn.
+- Workload đã stop nhưng disk còn attachment.
+- DNS đã gỡ nhưng load balancer chưa delete.
+- IAM revoke timeout.
+- Provider API timeout không rõ delete đã thành công chưa.
+
+Trạng thái nên phân biệt:
+
+- Candidate.
+- NeedsReview.
+- Decommissioning.
+- PartiallyDecommissioned.
+- CleanupFailed.
+- Retained.
+- VerifiedClosed.
+- Unknown.
+
+Không đánh dấu VerifiedClosed khi resource bắt buộc vẫn có trạng thái unknown. Retry theo từng resource action, kiểm tra provider state trước khi lặp và ghi residual resources có owner.
+
+## 32. Self-service API cho detection và cleanup review
+
+IDP có thể cung cấp:
+
+- GET /environments/{id}/lifecycle: lease/state/expiry.
+- GET /resources/candidates: candidates trong scope được phép xem.
+- GET /candidates/{id}: evidence, confidence và suggested actions.
+- POST /candidates/{id}/renew: gia hạn lease.
+- POST /candidates/{id}/suppressions: request retention/exemption.
+- POST /candidates/{id}/decommission-plans: tạo dry-run plan.
+- POST /decommission-plans/{id}/confirm: xác nhận plan revision.
+
+### Ví dụ candidate response
+
+~~~json
 {
-  "candidateId": "cleanup-71a2",
-  "resourceId": "env-orders-pr-184",
-  "serviceId": "svc-orders",
-  "environmentType": "preview",
-  "ownerTeam": "team-commerce",
-  "expiresAt": "2026-12-01T08:00:00Z",
-  "detectedAt": "2026-12-01T09:00:00Z",
-  "reasons": ["TTL_EXPIRED", "SOURCE_PR_CLOSED", "NO_APP_TRAFFIC_WINDOW"],
-  "signals": {
-    "telemetryWindowHours": 72,
-    "lastDeveloperActivityAt": "2026-11-27T10:00:00Z",
-    "activeConsumers": 0,
-    "telemetryComplete": true
-  },
-  "phase": "NOTICE_SENT"
+  "candidateId": "cand-217",
+  "candidateType": "expired-environment",
+  "environmentId": "orders-pr-217",
+  "incarnationId": "run-04",
+  "generation": 12,
+  "ownerTeamId": "team-checkout",
+  "detectedAt": "2026-12-04T10:00:00Z",
+  "evidence": [
+    {"type": "lease-expired", "source": "environment-registry"},
+    {"type": "pull-request-closed", "source": "source-control"},
+    {"type": "no-active-consumers", "source": "dependency-inventory"}
+  ],
+  "confidence": "high",
+  "state": "notified",
+  "gracePeriodEndsAt": "2026-12-05T10:00:00Z"
 }
-```
+~~~
 
-Candidate lưu metadata và evidence, không cần lưu secret value hoặc dữ liệu ứng dụng. Timestamp, timezone và nguồn signal phải được chuẩn hóa để policy có thể đánh giá nhất quán.
+Schema minh họa. Actor, owner, evidence và confidence phải do backend xác định; client không thể tự nâng confidence hoặc xác nhận deletion authority.
 
-## 12. Xử lý trường hợp tín hiệu không đầy đủ hoặc mâu thuẫn
+## 33. Dashboard cho developer và platform operators
 
-Detection có thể gặp telemetry bị mất, owner không tồn tại, tag sai hoặc resource được dùng theo lịch ít thường xuyên. Cần có trạng thái trung gian thay vì ép mọi trường hợp thành active hoặc delete.
+### Developer/team view
 
-| Tình huống | Hành vi phù hợp |
-|---|---|
-| Không có telemetry trong thời gian dài | Đánh dấu `UNKNOWN` nếu collector/provider có thể đang lỗi |
-| TTL đã hết nhưng có consumer hoạt động | Cảnh báo owner và review dependency trước cleanup |
-| Owner không còn active | Tìm owner team từ catalog; không tự xóa ngay |
-| Resource không có catalog entry | Đối chiếu provider tags và inventory; chuyển manual review nếu không xác định |
-| Batch job chạy hàng tháng | Dùng schedule metadata và cửa sổ quan sát phù hợp |
-| Resource thuộc DR/standby | Đánh dấu protected với owner và test DR evidence |
-| Tên resource được tái sử dụng | Dùng immutable resource ID/generation, không chỉ dùng tên |
-| Provider API unavailable | Giữ trạng thái pending và retry có backoff |
-| Exception hết hạn trong lúc cleanup | Re-evaluate exception ngay trước destructive action |
+- Temporary environments sắp hết hạn.
+- Environments đã expired và grace deadline.
+- Owner, purpose và last renewed time.
+- Resource breakdown và estimated ongoing cost.
+- Candidates cần renew, retain hoặc decommission.
+- Exceptions/holds và ngày review.
 
-Khi tín hiệu mâu thuẫn, ưu tiên giữ candidate ở trạng thái review. Chi phí của một lần trì hoãn cleanup thường nhỏ hơn chi phí xóa nhầm dữ liệu hoặc gây downtime.
+### Platform/operator view
 
-## 13. Tính chi phí và capacity được giải phóng
+- Idle/orphan/unattached candidates theo resource type.
+- Potential avoidable spend và capacity impact.
+- Unknown owner/telemetry/inventory conflicts.
+- Candidate age và review SLA.
+- Cleanup success/partial failure.
+- Shared resources bị exclude và lý do.
+- Top noisy rules/false positives.
 
-Phát hiện resource idle có giá trị hơn khi gắn với chi phí và capacity. Tuy nhiên, ước tính savings cần dựa trên billing/usage data thực tế và phân biệt chi phí có thể tránh với chi phí cố định.
+Dashboard cần phân biệt candidate count, confirmed unused và verified deleted. Không trình bày toàn bộ candidate value như savings đã đạt được.
 
-### Chi phí có thể và không thể giảm ngay
+## 34. Metrics đánh giá detection quality
 
-- Dừng VM hoặc node pool có thể giảm compute charge nếu provider tính theo thời gian chạy.
-- Xóa unattached disk có thể giảm storage charge.
-- Xóa load balancer hoặc public IP không còn dùng có thể giảm phí theo giờ.
-- Giảm database instance có thể giảm compute nhưng cần xem storage, backup và replica.
-- Xóa resource có reservation hoặc committed-use discount có thể không giảm hóa đơn ngay.
-- Giải phóng quota/capacity có thể tạo giá trị vận hành dù billing không thay đổi tức thì.
+| Nhóm | Metric | Ý nghĩa |
+| --- | --- | --- |
+| **Expired environment coverage** | Tỷ lệ environments có lease/expiry metadata hợp lệ. | Độ phủ lifecycle metadata. |
+| **Candidate precision** | Tỷ lệ candidates được xác nhận thực sự không còn cần. | False-positive rate. |
+| **Candidate recall** | Tỷ lệ unused resources đã biết được detector tìm ra. | Khả năng phát hiện. |
+| **Owner resolution rate** | Tỷ lệ candidates có owner xác minh. | Chất lượng ownership. |
+| **Evidence completeness** | Tỷ lệ candidates có đủ source/time/dependency evidence. | Khả năng review. |
+| **Time to detect** | Từ expiry/idle condition tới candidate. | Độ trễ detection. |
+| **Time to resolve** | Từ candidate tới renew/retain/verified close. | Hiệu quả lifecycle. |
+| **False deletion count** | Resource bị xóa nhầm. | An toàn; mục tiêu bằng 0. |
+| **Residual resource count** | Resource còn sau decommission. | Cleanup effectiveness. |
+| **Potential vs realized savings** | Estimate và actual savings đã xác minh. | Tránh báo cáo savings giả. |
+| **Capacity recovered** | Capacity được giải phóng và provider xác nhận. | Tác động kỹ thuật. |
+| **Suppression expiry backlog** | Exemptions quá hạn chưa review. | Governance health. |
 
-### Ước tính savings
+Precision và recall cần được đo bằng review outcomes và audit, không chỉ bằng rule match count. Một detector tạo rất nhiều candidates nhưng không có owner hoặc evidence có thể làm tăng toil thay vì tạo giá trị.
 
-Có thể ước tính:
+## 35. Tình huống thực tế: preview hết hạn nhưng resource vẫn còn
 
-\[
-EstimatedSavings = AvoidableHourlyCost \times AvoidedHours
-\]
+Một công ty có IDP tự động tạo preview cho pull requests. Một scan phát hiện:
 
-Với resource bị xóa hoàn toàn, `AvoidedHours` là thời gian còn lại trong kỳ mà resource đáng lẽ tiếp tục phát sinh phí. Với resource được scale down, cần tính chênh lệch giữa cấu hình trước và sau. Đây là ước tính; billing export hoặc invoice mới xác nhận savings thực tế.
+- Environment orders-pr-217 đã quá TTL 48 giờ và PR đã merge.
+- Namespace preview không còn pods nhưng một PVC/PV vẫn tồn tại.
+- Database db-628 không có query trong 5 ngày; QA chạy batch vào ngày thứ Sáu.
+- Topic orders-test-217 không có consumer trong 3 ngày nhưng còn backlog 42 messages.
+- Public IP ip-217 không còn attachment.
+- Snapshot snap-217 có incident hold.
+- Shared broker broker-01 còn ba services khác sử dụng.
+- Environment ID orders-pr-217 đã được tạo lại thành run-05.
+- Service catalog vẫn ghi owner team-checkout cũ.
+- Metrics collector mất dữ liệu 12 giờ trong thời gian quan sát.
 
-### Capacity recovery
+### Nhiệm vụ
 
-Ngoài chi phí, cleanup có thể giải phóng:
+1. Phân loại expired environment, idle, orphaned, unattached, retained và shared resources.
+2. Xác định evidence nào có độ tin cậy cao/thấp và nguồn nào bị stale.
+3. Xác minh owner mới và incarnation/generation.
+4. Quyết định có thể xóa PVC/PV hay phải kiểm tra reclaim policy/attachments.
+5. Xử lý database có scheduled QA batch.
+6. Xử lý topic backlog và shared broker.
+7. Gỡ public IP đúng scope sau owner check.
+8. Giữ snapshot theo incident hold.
+9. Ngăn candidate run-04 tác động run-05.
+10. Tạo dry-run plan, grace period, notifications và provider verification.
+11. Xử lý missing telemetry mà không kết luận usage bằng zero.
+12. Đo potential savings và realized savings sau cleanup.
 
-- CPU, memory và GPU quota.
-- IP address, load balancer và network attachment.
-- Storage quota, IOPS và database connection slots.
-- Kubernetes namespace quota và cluster scheduling capacity.
-- Cloud account/project quota.
+### Một hướng giải quyết tham khảo
 
-Nên đo capacity trước/sau cleanup để biết tài nguyên đã thực sự được provider giải phóng hay chỉ biến mất khỏi catalog.
+Đánh dấu run-04 là expired candidate dựa trên lease và PR state, nhưng khóa candidate vào incarnation/generation cũ. Owner mapping cần được xác minh lại trước khi notify/commit. PVC/PV cần kiểm tra attachment, reclaim policy, snapshot và data retention; không xóa chỉ vì namespace đã hết pods. Database được loại khỏi auto-delete candidate hoặc chuyển NeedsReview vì có batch QA định kỳ. Topic cần xử lý backlog theo semantics; gỡ binding của preview nhưng giữ broker-01 và không xóa topic cho tới khi owner xác nhận backlog policy. Public IP có thể trở thành candidate sau khi provider xác nhận unattached và owner/dependency check hoàn tất. Snapshot được Suppressed/Retained theo incident hold với review date. Metrics gap 12 giờ làm giảm confidence; detector phải kéo dài observation hoặc chờ telemetry phục hồi. Candidate cũ không được áp dụng lên run-05. Sau khi cleanup, đối soát provider inventory, billing và audit để xác nhận savings thực tế.
 
-## 14. Tích hợp lifecycle detection vào IDP
+## 36. Lộ trình triển khai detection capability
 
-IDP có thể cung cấp lifecycle management như một năng lực self-service và governance.
+### Giai đoạn 1 — Metadata và lifecycle contracts
 
-### Service catalog
+- Stable service/environment/incarnation/resource/binding IDs.
+- Owner, purpose, TTL, expiry và renewal policy.
+- Resource provenance và retention metadata.
+- Profile-specific lifecycle rules.
 
-Catalog lưu owner, service/environment, purpose, TTL profile, dependency và exception. Khi owner hoặc environment thay đổi, metadata lifecycle cần được cập nhật.
+### Giai đoạn 2 — Inventory và evidence sources
 
-### Provisioning workflow
+- Cloud/Kubernetes inventory.
+- IaC/provisioning records.
+- Metrics, logs, jobs và scheduler.
+- Billing, IAM và data retention.
+- Freshness và confidence metadata.
 
-Khi tạo môi trường, workflow áp dụng TTL mặc định, gắn tag, đăng ký resource ID và tạo lịch kiểm tra. Khi gia hạn, workflow xác minh owner, maximum lifetime và approval.
+### Giai đoạn 3 — Candidate detection
 
-### Cost/capacity dashboard
+- Expiry rules và resource-specific idle windows.
+- Orphan/unattached detection.
+- Dependency and consumer correlation.
+- Suppression, holds và risk gates.
+- Candidate registry và deduplication.
 
-Dashboard nên hiển thị:
+### Giai đoạn 4 — Review và safe lifecycle
 
-- Môi trường sắp hết hạn và đã quá hạn.
-- Candidate idle/orphan theo team và resource type.
-- Chi phí ước tính và capacity đang bị giữ.
-- Owner chưa xác định hoặc exception sắp hết hạn.
-- Cleanup đang chờ, thất bại hoặc đã xác minh.
-- Savings/capacity thực tế sau khi đối chiếu provider.
+- Owner notifications và grace periods.
+- Renew/retain/sleep/detach/delete actions.
+- Dry-run decommission plan.
+- Generation fencing và idempotent cleanup.
+- Provider verification và partial failure recovery.
 
-### Notification và access
+### Giai đoạn 5 — FinOps và continuous improvement
 
-Thông báo cần tới owner có quyền xem resource. Dashboard không nên làm lộ chi phí hoặc metadata nhạy cảm của team khác nếu policy không cho phép. Action gia hạn, exception và cleanup cần authorization theo scope.
+- Potential vs realized savings.
+- Capacity recovered.
+- Precision/recall và false-positive review.
+- Policy tuning và developer feedback.
+- Cleanup runbooks và operational SLOs.
 
-## 15. Kiểm thử và vận hành detection policy
+~~~mermaid
+flowchart LR
+    META["Lease + owner + provenance"]
+    SOURCES["Inventory + telemetry + billing + retention"]
+    DETECT["Expiry / idle / orphan detection"]
+    REVIEW["Evidence + risk + owner review"]
+    PLAN["Dry-run + grace + approval"]
+    CLEAN["Scoped cleanup and provider verification"]
+    LEARN["Metrics + savings + rule tuning"]
+    META --> SOURCES --> DETECT --> REVIEW --> PLAN --> CLEAN --> LEARN
+    LEARN -. "improve metadata and rules" .-> META
+~~~
 
-Trước khi bật cleanup tự động, cần kiểm tra detection logic và hành vi khi có dữ liệu thiếu.
+## 37. Những sai lầm thường gặp
 
-### Test cases quan trọng
+| Anti-pattern | Hậu quả | Cách cải thiện |
+| --- | --- | --- |
+| **CPU thấp = unused.** | Xóa nhầm batch, standby hoặc scheduled workloads. | Multi-signal detection và lịch sử dụng. |
+| **TTL hết = xóa ngay.** | Bỏ qua incident, renewal và grace period. | Candidate, notify, revalidate và decommission workflow. |
+| **Không có owner metadata.** | Candidate không ai xử lý. | Bắt buộc owner/provenance từ provisioning path. |
+| **Dùng tên resource làm identity.** | Candidate cũ có thể tác động incarnation mới. | Provider IDs, incarnation và generation. |
+| **Namespace trống = không còn resource.** | Bỏ sót PV, IP, DB và external resources. | Inventory toàn dependency graph. |
+| **Không có telemetry = zero usage.** | False positives khi collector lỗi. | Unknown/insufficient evidence. |
+| **Không kiểm tra scheduled jobs.** | Xóa resource dùng theo chu kỳ. | Workload calendar và observation window phù hợp. |
+| **Orphan = được phép delete.** | Xóa shared/external/retained resources. | Owner resolution và deletion authority. |
+| **Candidate score tự quyết định delete.** | Bỏ qua holds và high-impact risks. | Hard policy gates và approval. |
+| **Không có grace period.** | Owner không có cơ hội renew/export. | Notification và review window. |
+| **Không kiểm tra shared consumers.** | Gián đoạn services khác. | Dependency graph và scoped actions. |
+| **Đo savings bằng candidate cost.** | Báo cáo tiết kiệm chưa xảy ra. | Đo actual billing sau verified cleanup. |
 
-- TTL chưa hết: không tạo expired candidate.
-- TTL vừa hết: tạo candidate và gửi notice đúng owner.
-- PR còn mở: áp dụng renewal rule theo policy.
-- PR đã đóng nhưng có exception hợp lệ: không cleanup.
-- Có active consumer: chuyển review hoặc block cleanup.
-- Telemetry thiếu: không diễn giải thành idle.
-- Health probe liên tục: không gia hạn TTL nếu policy loại trừ probe.
-- Resource shared: chỉ xử lý binding riêng hoặc block delete.
-- Owner chuyển team: notification và approval đi tới owner hiện hành.
-- Resource generation đổi sau candidate creation: stale cleanup request bị từ chối.
-- Provider timeout: workflow retry idempotent và không xóa nhầm resource mới.
-- Dry-run và actual run: danh sách candidate và kết quả có thể đối chiếu.
+## 38. Checklist vận hành
 
-### Policy rollout
+### Metadata và detection
 
-1. Chạy detection ở chế độ observe-only.
-2. Đối chiếu candidate với owner và resource thực tế.
-3. Điều chỉnh threshold và reason code.
-4. Bật notification-only.
-5. Bật quarantine cho một nhóm resource ít rủi ro.
-6. Bật cleanup tự động với batch limit và kill switch.
-7. Review false positive, incident và savings định kỳ.
+- [ ] Environment có stable ID, incarnation, generation, owner, purpose và expiresAt.
+- [ ] Resource có provider ID, provenance, service/environment binding và lifecycle class.
+- [ ] Detection kết hợp registry, inventory, telemetry, billing, scheduler và retention.
+- [ ] Idle windows phù hợp với resource type và workload schedule.
+- [ ] Missing/stale telemetry được đánh dấu Unknown.
+- [ ] Candidate có evidence, source timestamps, confidence và rule version.
 
-Không nên bật auto-delete trên toàn bộ cloud account chỉ dựa vào một lần chạy dry-run. Cần có thời gian quan sát qua các chu kỳ sử dụng thực tế.
+### Review và policy
 
-## 16. Metrics đánh giá hiệu quả
+- [ ] Owner/resource owner được xác minh.
+- [ ] Shared consumers, dependencies và data retention được kiểm tra.
+- [ ] Suppression/hold có reason, approver, expiry và review date.
+- [ ] Grace period và notification route phù hợp environment class.
+- [ ] Candidate stale được revalidate theo generation/provider state.
+- [ ] Detector không trực tiếp gọi destructive provider actions.
 
-Các chỉ số nên phản ánh chất lượng phát hiện, an toàn cleanup và giá trị tiết kiệm:
+### Cleanup và kết quả
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Expired environment count | Số môi trường tạm đã vượt TTL |
-| Idle candidate count | Số resource có tín hiệu idle theo policy |
-| Owner coverage | Tỷ lệ resource có owner hợp lệ |
-| Telemetry coverage/freshness | Tỷ lệ resource có dữ liệu hoạt động đủ mới |
-| False positive rate | Tỷ lệ candidate được owner xác nhận vẫn cần dùng |
-| Notification response rate | Tỷ lệ owner phản hồi trước grace deadline |
-| Cleanup success rate | Tỷ lệ cleanup hoàn tất và được provider xác minh |
-| Cleanup lead time | Thời gian từ detection tới cleanup verified |
-| Orphan resource count | Số resource không có owner hoặc catalog link hợp lệ |
-| Exception age | Thời gian exception tồn tại và số lần gia hạn |
-| Avoidable cost identified | Chi phí có thể tránh được theo billing data |
-| Realized savings | Chi phí thực tế giảm sau khi đối chiếu invoice |
-| Capacity recovered | CPU, memory, storage, IP hoặc quota đã giải phóng |
-| Cleanup incident count | Số sự cố do xóa nhầm hoặc cleanup sai thứ tự |
+- [ ] Dry-run liệt kê delete/detach/revoke/retain actions.
+- [ ] Cleanup dùng provider resource IDs và idempotency/fencing.
+- [ ] Partial failure và residual resources có owner.
+- [ ] Provider inventory xác nhận trạng thái cuối.
+- [ ] Billing xác nhận realized savings sau thời gian trễ phù hợp.
+- [ ] Metrics theo dõi precision, false deletion, detection latency và capacity recovered.
 
-Không nên chỉ tối ưu số lượng resource bị xóa. Một policy xóa được nhiều nhưng có false positive cao hoặc gây incident là policy kém. Cần cân bằng realized savings, capacity recovered, owner experience và safety.
+## 39. Ghi nhớ
 
-## 17. Những lỗi thiết kế thường gặp
+- **Expired, idle, orphaned, unattached và unused là các trạng thái khác nhau.** Không dùng chúng như từ đồng nghĩa.
+- **Lease/TTL là tín hiệu lifecycle mạnh cho temporary environments.** Usage thấp là tín hiệu cần quan sát theo resource-specific window.
+- **Environment, incarnation, resource và binding có identity riêng.** Dùng provider IDs và generation để tránh nhầm tài nguyên cũ/mới.
+- **Detection cần nhiều nguồn:** registry, service catalog, cloud/Kubernetes inventory, IaC, telemetry, billing, scheduler, IAM và retention.
+- **Thiếu telemetry hoặc inventory là Unknown, không phải zero.** Không xóa dựa trên dữ liệu không đầy đủ.
+- **Scheduled jobs, standby, seasonal workloads và incident holds** cần được tính trong false-positive protection.
+- **Orphan không tự động được phép xóa.** Phải xác định owner, shared consumers, provenance và deletion authority.
+- **Detector tạo candidate; reviewer/policy quyết định; cleanup controller thực thi; verifier xác nhận.**
+- **Grace periods, renewals, suppressions và retention records** giúp owner xử lý mục đích còn hợp lệ.
+- **Dry-run, generation fencing, idempotency và provider verification** bảo vệ khỏi stale candidates và partial failures.
+- **Potential savings khác realized savings.** Chỉ ghi nhận savings sau khi cleanup được xác minh và billing được đối soát.
+- **IDP là sản phẩm nội bộ:** phát hiện resource hết hạn và idle phải gắn với service catalog, lifecycle API, guardrails, runbooks và developer experience.
 
-| Lỗi | Hệ quả | Cách cải thiện |
-|---|---|---|
-| Dùng CPU thấp làm bằng chứng duy nhất | Xóa nhầm database, standby hoặc batch resource | Kết hợp nhiều signal theo resource type |
-| Không gắn owner/TTL lúc provision | Khó xác định ai cần xác nhận và khi nào cleanup | Bắt buộc metadata và lifecycle profile |
-| Chỉ dựa vào người tạo | Resource trở thành orphan khi người tạo rời team | Owner team và principal liên hệ riêng |
-| Health probe làm mới TTL liên tục | Môi trường bỏ quên tồn tại vô hạn | Loại trừ synthetic heartbeat khỏi developer activity |
-| Xóa ngay khi TTL hết | Không có thời gian xử lý dependency hoặc gia hạn | Notice, grace period và quarantine |
-| Xóa shared resource cùng environment | Ảnh hưởng consumer khác | Dependency graph và owner validation |
-| Xem telemetry thiếu là utilization bằng 0 | False positive và cleanup nhầm | Trạng thái UNKNOWN khi dữ liệu không đầy đủ |
-| Không recheck trước khi xóa | Candidate cũ xóa nhầm resource mới hoặc đã được gia hạn | Kiểm tra generation, expiry và exception ngay trước action |
-| Retry delete mù sau timeout | Race hoặc tác động nhầm resource tái tạo | Query provider và idempotency key |
-| Không giữ audit metadata | Không điều tra được lý do cleanup | Lưu evidence, policy version và kết quả |
-| Đo savings bằng giá niêm yết | Báo cáo savings cao hơn thực tế | Đối chiếu billing và avoidable cost |
-
-## Câu hỏi tự kiểm tra
-
-1. Expired environment, idle environment, unused resource và orphan resource khác nhau như thế nào?
-2. Vì sao metadata owner, purpose, TTL và dependency cần được gắn ngay khi provision?
-3. TTL, idle timeout, maximum lifetime và grace period có vai trò gì?
-4. Những tín hiệu nào có thể dùng để phát hiện resource không còn sử dụng và giới hạn của từng tín hiệu là gì?
-5. Vì sao telemetry không có dữ liệu phải được phân biệt với utilization bằng 0?
-6. Làm thế nào để kết hợp rule-based detection, idle score và confidence/reason code?
-7. Những loại resource nào không nên tự động xóa chỉ dựa trên idle signal?
-8. Notice, grace period, quarantine và cleanup verification giúp giảm rủi ro ra sao?
-9. Dependency graph ảnh hưởng như thế nào tới thứ tự cleanup?
-10. Exception cần owner, lý do, scope và expiry như thế nào?
-11. Idempotency, generation check và kill switch bảo vệ cleanup automation ra sao?
-12. Estimated savings khác realized savings và capacity recovered như thế nào?
-13. Những test case nào cần pass trước khi bật auto-cleanup rộng rãi?
-
-Phát hiện môi trường tạm quá hạn và tài nguyên không còn sử dụng cần dựa trên metadata đáng tin cậy, tín hiệu hoạt động đủ dài và hiểu biết về dependency. Khi IDP áp dụng TTL ngay từ lúc tạo, cảnh báo owner, cho grace period, quarantine có kiểm soát và xác minh trước/sau cleanup, nền tảng có thể giảm chi phí và giải phóng capacity mà vẫn bảo vệ dữ liệu, workload và các team đang phụ thuộc.
+**Câu hỏi tự ôn tập:** Một preview environment đã hết TTL nhưng namespace trống vẫn còn PV, database có batch job định kỳ, queue còn backlog, public IP không attachment, snapshot có incident hold và environment đã được recreate với incarnation mới. Hãy thiết kế **detection evidence, resource classification, owner/dependency resolution, observation windows, confidence/risk gates, notifications/grace period, dry-run plan, generation fencing, cleanup verification và FinOps metrics**. Những tín hiệu nào đủ để tạo candidate, và bằng chứng nào bắt buộc phải có trước destructive action?

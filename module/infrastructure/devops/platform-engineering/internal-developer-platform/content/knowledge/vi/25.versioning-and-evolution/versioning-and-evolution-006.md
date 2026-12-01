@@ -1,812 +1,1028 @@
 # Cập nhật hàng loạt cấu hình dùng chung mà vẫn giới hạn phạm vi ảnh hưởng
 
-Internal Developer Platform (IDP) thường quản lý các cấu hình được nhiều service cùng sử dụng: base runtime profile, logging policy, telemetry collector endpoint, trusted CA bundle, network policy baseline, deployment defaults, sidecar configuration, CI template, resource limits và integration settings. Khi một cấu hình dùng chung cần thay đổi, platform team có thể phải cập nhật hàng chục hoặc hàng trăm workload. Một thay đổi sai có thể làm gián đoạn toàn bộ service cùng lúc, khiến lỗi lan rộng trước khi đội vận hành kịp phát hiện.
+## 1. Vì sao cập nhật cấu hình dùng chung có thể gây sự cố diện rộng?
 
-Cập nhật hàng loạt an toàn đòi hỏi phải biết chính xác cấu hình nào đang được dùng, đối tượng nào sẽ nhận thay đổi, phiên bản cũ và mới khác nhau ở đâu, rollout theo thứ tự nào và điều kiện nào cho phép tiếp tục. Thay đổi cần có phạm vi được xác định trước, được thử nghiệm trên một nhóm nhỏ, mở rộng theo các đợt có kiểm soát và có đường rollback hoặc roll-forward rõ ràng.
+Một **Internal Developer Platform (IDP)** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Để các workload hoạt động nhất quán, platform thường cung cấp cấu hình dùng chung như runtime profile, resource defaults, network policy, trust bundle, telemetry settings, deployment strategy, retry policy, autoscaling rules và policy bundle. Một thay đổi nhỏ trong các cấu hình này có thể ảnh hưởng hàng trăm service, nhiều cluster hoặc nhiều tenant cùng lúc.
 
-Trong IDP, cấu hình dùng chung nên được quản lý như một sản phẩm có owner, schema, version, compatibility contract và lifecycle. Mỗi service tiêu thụ cấu hình qua một reference hoặc binding có phiên bản. Platform team phát hành revision mới, xác định cohort áp dụng và quan sát kết quả. Service owner có thể xem impact preview, biết khi nào workload của mình được cập nhật và nhận thông tin khi policy yêu cầu action.
+Ví dụ, Platform Team thay default connection timeout từ 2 giây lên 10 giây cho tất cả HTTP workloads. Một số service có connection pool nhỏ sẽ giữ connection lâu hơn; retry và concurrency có thể tăng; database connection saturation xuất hiện. Hoặc một network policy mới chặn egress tới endpoint mà một nhóm service vẫn dùng. Cấu hình mới có thể hợp lệ về cú pháp và rollout thành công, nhưng behavior ở production bị thay đổi theo cách không mong muốn.
 
-## 1. Vì sao bulk configuration update có rủi ro
+**Cập nhật hàng loạt config là một thay đổi có blast radius, cần được quản lý như một release.** Phải biết cấu hình nào thay đổi, áp dụng cho ai, ai sở hữu, phiên bản nào đang chạy, cách rollout theo cohort, tín hiệu nào cho phép đi tiếp và điều kiện nào buộc dừng hoặc phục hồi.
 
-Một cấu hình có thể được dùng ở nhiều lớp:
+### Kết quả học tập
 
-- Organization hoặc domain baseline.
-- Team-level defaults.
-- Service template và Golden Path.
-- Environment overlay.
-- Kubernetes namespace hoặc workload.
-- CI/CD pipeline và build runner.
-- Runtime sidecar, agent hoặc collector.
-- Cloud resource module và integration adapter.
+Sau bài học, bạn có thể:
 
-Thay đổi một giá trị ở cấp dùng chung có thể ảnh hưởng nhiều service mà không cần sửa source code từng service. Đây là lợi thế của chuẩn hóa, nhưng cũng làm tăng blast radius.
+1. Phân loại cấu hình dùng chung và xác định source of truth.
+2. Xây inventory workload, dependency và owner để ước lượng blast radius.
+3. Thiết kế selector/cohort chính xác, có snapshot membership và exclusion.
+4. Version hóa config bundle, schema, defaults và references.
+5. Validate, preview và đánh giá tác động trước khi apply.
+6. Rollout theo wave/canary với rate limit, health gates và stop conditions.
+7. Kiểm soát propagation, reload/restart, drift và reconciliation.
+8. Thiết kế rollback/roll-forward, audit và emergency controls.
 
-Các rủi ro phổ biến:
+## 2. Cấu hình dùng chung trong IDP gồm những loại nào?
 
-- Schema mới không tương thích với consumer cũ.
-- Giá trị mặc định thay đổi làm workload tiêu thụ nhiều CPU/memory hơn.
-- Endpoint hoặc certificate bundle sai khiến nhiều service mất kết nối.
-- Policy mới chặn traffic hợp lệ hoặc mở quyền ngoài dự kiến.
-- Selector chọn nhầm service, environment hoặc tenant.
-- Rollout đồng thời tạo tải đột biến lên cluster hoặc provider.
-- Một số consumer không nhận được update nhưng control plane đánh dấu thành công.
-- Rollback config không phục hồi được trạng thái do side effect đã xảy ra.
+Không phải mọi config đều có cùng semantics hoặc cách triển khai. Phân loại trước giúp chọn validation và rollout strategy đúng.
 
-Bulk update cần trả lời trước hai câu hỏi: chính xác những workload nào sẽ bị tác động, và nếu cohort đầu tiên có vấn đề thì hệ thống sẽ dừng ở đâu và quay lại trạng thái nào?
+| Nhóm cấu hình | Ví dụ | Phạm vi ảnh hưởng thường gặp |
+| --- | --- | --- |
+| Runtime profile | CPU/memory defaults, probes, termination grace period | Workload sử dụng profile |
+| Deployment defaults | Surge, max unavailable, rollout timeout | Deployment/controller |
+| Network | Egress allowlist, DNS, gateway route, mesh policy | Namespace, cluster, service |
+| Identity/trust | CA bundle, issuer, audience, workload identity | Client/server và workload bindings |
+| Security policy | Admission rules, image verification, pod security | Create/update/runtime admission |
+| Observability | Collector endpoint, sampling, log format, metric labels | Instrumentation và telemetry pipeline |
+| Resilience | Timeout, retry, circuit breaker, concurrency | Request paths và dependencies |
+| Scaling/capacity | HPA defaults, queue concurrency, node pool class | Scheduler, provider và downstream systems |
+| Storage | Storage class, mount options, backup policy | Stateful workloads và dữ liệu |
+| Feature flags | Rollout cohort, feature behavior, kill switch | Application behavior |
+| Build/template | Base image reference, CI defaults, generated manifests | Project mới và repository migration |
+| Provider integration | Region mapping, quota class, adapter options | Provisioning operations |
 
-## 2. Phân loại cấu hình dùng chung
+Cùng một field có thể được sở hữu ở nhiều tầng. Ví dụ app team khai báo retry policy cho một dependency; platform đặt giới hạn retry tối đa để bảo vệ hệ thống dùng chung. Effective config phải thể hiện cả giá trị app yêu cầu lẫn guardrail platform áp dụng.
 
-Không phải cấu hình nào cũng có cùng mức rủi ro hoặc cách rollout.
+### Phân biệt cấu hình và secret
 
-| Loại cấu hình | Ví dụ | Rủi ro chính | Cách rollout phù hợp |
-|---|---|---|---|
-| Runtime defaults | CPU/memory, timeout, retry | Tăng tải hoặc thay đổi hành vi | Canary theo service và environment |
-| Security baseline | RBAC, admission, network policy | Chặn workload hoặc mở quyền | Dry-run, shadow evaluation, cohort nhỏ |
-| Trust configuration | CA bundle, TLS policy | Mất kết nối hoặc tin nhầm identity | Dual trust window, xác minh handshake |
-| Observability | Collector endpoint, sampling, labels | Mất telemetry hoặc tăng chi phí | Canary collector/service, theo dõi signal |
-| CI/CD templates | Build action, runner image | Pipeline fail hàng loạt | Test repository cohort và staged adoption |
-| Integration settings | API endpoint, quota, auth scope | Mất kết nối provider hoặc vượt quota | Per-tenant canary, request budget |
-| Deployment policy | Rollout strategy, probes | Deployment không sẵn sàng | Canary và health gates |
-| Resource modules | Database tier, storage class | Thay đổi hạ tầng hoặc dữ liệu | Plan/preview, migration theo wave |
+Secret value cần được quản lý qua secret manager hoặc identity provider. Config chỉ nên chứa reference, version hoặc binding cần thiết. Không đưa credential vào config bundle, diff, audit log hay preview output.
 
-Trước khi thay đổi, xác định cấu hình thuộc loại nào, có side effect hay không, có cần restart/redeploy không và có thể revert chỉ bằng đổi version hay cần migration bổ sung.
+## 3. Phân biệt global default, profile, tenant override và workload config
 
-### 2.1. Cấu hình declarative và imperative
+Một mô hình nhiều tầng giúp platform giữ chuẩn chung mà vẫn cho phép khác biệt hợp lệ.
 
-Cấu hình declarative mô tả desired state, ví dụ replicas=3 hoặc policy profile=restricted. Controller liên tục reconcile trạng thái thực tế về desired state.
+| Tầng | Ví dụ | Owner | Quy tắc |
+| --- | --- | --- | --- |
+| Global platform default | Default termination grace | Runtime Platform | Áp dụng khi không có override hợp lệ |
+| Capability/profile | http-standard@4 | Runtime Platform | Versioned, tested, supported |
+| Tenant/team policy | Quota, approved region | Platform/Tenant Ops | Scope theo tenant và governance |
+| Service/workload config | Replica target, timeout | Service Owner | Trong giới hạn profile/policy |
+| Environment overlay | Production resource floor | Service + Platform | Khác biệt có kiểm soát theo environment |
+| Emergency override | Temporary deny/allow rule | Incident/Security authority | Có owner, expiry và audit |
 
-Cấu hình imperative là lệnh hoặc hành động một lần, ví dụ rotate key, migrate database hoặc revoke certificate. Đổi file cấu hình không tự đảo ngược side effect của hành động imperative.
+Không nên để nhiều tầng cùng ghi cùng một field mà không có precedence rule. Nếu global default đặt timeout 5 giây, profile đặt 3 giây, app đặt 8 giây và policy giới hạn 6 giây, hệ thống phải xác định effective value là bao nhiêu và giải thích vì sao.
 
-IDP nên phân biệt rõ hai loại. Một revision rollback có thể đưa desired state về phiên bản cũ, nhưng không thể tự khôi phục dữ liệu đã migrate hoặc credential đã revoke.
+### Effective configuration
 
-## 3. Quản lý cấu hình như một sản phẩm có phiên bản
+Một config resolver có thể tính effective config từ:
+1. Platform defaults.
+2. Profile version đã pin.
+3. Tenant/environment overlay.
+4. Workload intent.
+5. Mandatory policy constraints.
 
-Mỗi cấu hình dùng chung cần có định danh ổn định và version rõ ràng:
+Resolver cần trả về value cuối cùng, nguồn của từng field, rule đã áp dụng và lý do override bị từ chối. Không dùng thứ tự merge ngầm khiến developer không thể giải thích behavior.
 
-- Config ID: định danh logic của cấu hình.
-- Config version: phiên bản được phát hành.
-- Revision/digest: định danh nội dung bất biến.
-- Schema version: phiên bản cấu trúc dữ liệu.
-- Owner: team chịu trách nhiệm.
-- Compatibility range: phiên bản consumer được hỗ trợ.
-- Release channel: stable, preview hoặc deprecated.
-- Lifecycle state: draft, tested, active, deprecated hoặc revoked.
+## 4. Source of truth và ownership cho mỗi cấu hình
 
-Version giúp phân biệt tên cấu hình với nội dung cấu hình. Ví dụ, java-service-baseline là Config ID, 4.2.0 là version dễ đọc, còn digest xác định chính xác nội dung đã phát hành.
+Trước khi thay đổi hàng loạt, cần biết nơi nào có quyền quyết định.
 
-### 3.1. Immutable revision
+| Cấu hình | Source of truth đề xuất | Owner |
+| --- | --- | --- |
+| Runtime profile definition | Platform config registry/Git | Runtime Platform |
+| Workload intent | Git hoặc self-service API theo team policy | Service Owner |
+| Tenant quota | Tenant registry/policy service | Platform/Tenant Ops |
+| Admission policy | Policy-as-code repository | Security/Platform |
+| Secret value | Secret manager | Secret owner |
+| Secret reference/version | Workload spec | Service Owner |
+| Network baseline | Network policy repository/controller | Network Platform |
+| Feature flag state | Flag service | Application/Product Owner |
+| Observed config revision | Controller/runtime inventory | Platform controller |
 
-Sau khi phát hành, revision nên bất biến. Không sửa nội dung dưới cùng version hoặc tag. Nếu cần thay đổi, tạo version/revision mới. Điều này giúp:
+Một cấu hình có thể được render ở nhiều nơi, nhưng chỉ một authority được phép sửa canonical value. Generated manifests, cached portal views và runtime projections là bản sao cần có source revision.
 
-- So sánh diff chính xác.
-- Xác định workload đang dùng nội dung nào.
-- Tái tạo rollout.
-- Rollback về revision đã biết.
-- Audit ai phát hành và ai phê duyệt.
+### Không dùng “last write wins” làm ownership model
 
-Một tag như stable có thể trỏ tới version hiện tại để thuận tiện, nhưng deployment record cần lưu version hoặc digest bất biến.
+Nếu hai hệ thống cùng ghi một config, timestamp mới nhất không chứng minh thay đổi có thẩm quyền. Dùng owner, expected revision, approval và conflict detection. Khi có conflict, đưa operation vào `CONFLICT` hoặc `REVIEW_REQUIRED`, không âm thầm ghi đè.
 
-### 3.2. Config bundle
+## 5. Inventory trước khi cập nhật
 
-Một bundle có thể nhóm nhiều cấu hình cần phát hành cùng nhau, ví dụ runtime profile, health probes và telemetry settings. Bundle cần manifest chỉ rõ thành phần, version và dependency.
+Không thể giới hạn blast radius nếu không biết config đang được dùng ở đâu.
+
+### Nguồn inventory
+
+- Service catalog: service, owner, criticality, environment và dependency graph.
+- Runtime inventory: observed profile/config revision, cluster, namespace và provider.
+- GitOps/deployment state: declared config và source revision.
+- Config registry: profile consumers và version pins.
+- Policy engine: bindings, exemptions và evaluation results.
+- Telemetry: request paths, network destinations, feature usage.
+- Job/queue inventory: worker concurrency, schedules và retry behavior.
+- Provider inventory: region, quota, resource class và capabilities.
+
+### Consumer inventory record
 
 ~~~yaml
-apiVersion: platform.example/v1
-kind: ConfigBundle
+apiVersion: idp.example/v1
+kind: ConfigConsumer
 metadata:
-  id: java-service-baseline
-  version: 4.2.0
-  owner: platform-runtime
+  consumerRef: component:default/orders-api
 spec:
-  schemaVersion: 3
-  compatibility:
-    consumer:
-      min: 2.4.0
-      max: 3.x
-  components:
-    runtime:
-      ref: config://runtime/java-defaults@4.2.0
-      digest: sha256:111aaa...
-    telemetry:
-      ref: config://observability/java-agent@2.8.1
-      digest: sha256:222bbb...
-    probes:
-      ref: config://health/http-probes@1.5.0
-      digest: sha256:333ccc...
-  releaseChannel: stable
+  ownerRef: group:default/team-checkout
+  environment: production
+  clusterRef: cluster:prod-a
+  configRef: http-standard
+  currentVersion: "3.2.0"
+  criticality: high
+  dependencies:
+    - resource: database/orders-primary
+    - component: inventory-api
+  observedAt: "2026-12-01T10:00:00Z"
 ~~~
 
-Đây là ví dụ schema minh họa. Contract thực tế cần định nghĩa version comparison, dependency resolution, signature, validation và behavior khi thiếu component.
+Schema minh họa. Inventory cần giữ declared version và observed version riêng. Workload khai profile 3.2 nhưng controller đang áp 3.1 có thể là drift cần xử lý trước change.
 
-### 3.3. Version pinning và adoption policy
+### Xác định orphan consumers
 
-Consumer có thể pin một version cụ thể hoặc theo release channel. Pin version tăng khả năng tái lập nhưng có thể khiến service bỏ lỡ security fixes. Theo channel giúp adoption dễ hơn nhưng cần quy tắc promotion và rollout.
+Một workload không có owner rõ ràng không nên tự động nằm trong cohort đại trà. Đưa vào orphan review, xác định owner hoặc decommission trước khi áp config có rủi ro.
 
-Một mô hình:
+## 6. Ước lượng blast radius
 
-- Production service pin version đã được kiểm thử.
-- Development environment có thể theo preview channel.
-- Critical service dùng stable channel nhưng cần approval cho major update.
-- Security-critical config có thể có minimum required version và deadline nâng cấp.
+Blast radius không chỉ là số workload. Cần xem criticality, dependency fan-out, topology, data path và khả năng phục hồi.
 
-Không nên tự động nâng mọi consumer lên latest nếu không có compatibility và rollout controls.
+### Các chiều đánh giá
 
-## 4. Inventory và ownership của consumer
+- **Count:** số service, pod, tenant, cluster và region.
+- **Criticality:** payment, identity, customer-facing, internal batch.
+- **Dependency fan-out:** số service downstream hoặc shared dependencies.
+- **Topology:** zone, cluster, provider, network segment.
+- **Behavior:** reload, restart, reconnect, reschedule hay data migration.
+- **Reversibility:** config có thể revert tức thời hay có side effects?
+- **Observability:** có metric/trace theo config revision không?
+- **Recovery:** rollback time, capacity và operator availability.
 
-Không thể giới hạn blast radius nếu IDP không biết ai đang dùng cấu hình.
+### Blast radius matrix
 
-Mỗi binding cần ghi:
+| Mức | Phạm vi | Cách rollout gợi ý |
+| --- | --- | --- |
+| Low | Dev/test, một service, không stateful | Direct apply sau validation |
+| Medium | Một team hoặc một nhóm service ít criticality | Canary theo service, sau đó team wave |
+| High | Nhiều team, production, shared dependency | Canary nhỏ, wave theo cluster/tenant, approval |
+| Critical | Identity, network baseline, security enforcement, storage | Dedicated change, staged cohort, incident-ready rollback |
 
-- Config ID và version/digest hiện tại.
-- Service ID, team owner và application owner.
-- Environment, region, cluster và namespace.
-- Workload hoặc pipeline cụ thể.
-- Consumer version và schema compatibility.
-- Criticality tier hoặc SLO class.
-- Update mode: automatic, scheduled hoặc manual approval.
-- Last applied revision và observed state.
+Đừng chỉ dùng tỷ lệ phần trăm. Một canary 1% có thể chứa toàn bộ payment service nếu selector sai. Cohort phải được đánh giá theo cả count và criticality.
 
-### 4.1. Consumer registry
+## 7. Selector và cohort phải chính xác, ổn định
 
-Consumer registry là nguồn dữ liệu để truy vấn quan hệ giữa config và workload. Nó có thể được xây từ service catalog, deployment metadata, GitOps inventory và runtime observation.
+Selector xác định workload nào nhận config. Một selector quá rộng là nguyên nhân phổ biến gây rollout ngoài dự kiến.
 
-Không chỉ dựa vào file khai báo trong Git. Một workload có thể đã drift khỏi desired state hoặc chạy ở cluster khác. Kết hợp desired-state inventory và observed-state inventory để có danh sách ảnh hưởng đáng tin cậy.
+### Thuộc tính của selector tốt
 
-### 4.2. Owner và trách nhiệm
+- Dựa trên stable identity hoặc governed labels.
+- Có namespace/tenant/environment rõ.
+- Có owner và criticality.
+- Có explicit include/exclude.
+- Có thể preview ra danh sách cụ thể.
+- Có snapshot/revision để membership không đổi bất ngờ giữa các wave.
+- Có giới hạn số lượng và vùng.
+- Có policy ngăn chọn workload ngoài quyền.
 
-| Vai trò | Trách nhiệm |
-|---|---|
-| Config owner | Định nghĩa schema, version, compatibility và release |
-| Platform release manager | Chọn cohort, rollout schedule và stop criteria |
-| Service owner | Xác nhận impact, test và service readiness |
-| Environment operator | Theo dõi rollout ở môi trường được quản lý |
-| Security reviewer | Duyệt thay đổi ảnh hưởng trust, access hoặc policy |
-| IDP controller | Apply revision, theo dõi trạng thái và ghi audit |
-
-Một service có thể có nhiều owner, nhưng cần xác định ai chịu trách nhiệm phản hồi khi rollout phát hiện lỗi.
-
-## 5. Xác định phạm vi ảnh hưởng bằng selector
-
-Selector xác định consumer nào đủ điều kiện nhận thay đổi. Selector có thể dựa trên:
-
-- Service ID hoặc service group.
-- Team/domain.
-- Environment.
-- Region/cluster.
-- Runtime/platform version.
-- Config version hiện tại.
-- Criticality tier.
-- Label do catalog quản lý.
-- Capability hoặc feature adoption.
-
-Ví dụ selector:
+### Ví dụ selector
 
 ~~~yaml
 target:
-  environment:
-    in: [development, staging]
-  domain:
-    equals: commerce
-  runtime:
-    family: java
-    version:
-      gte: 21
-  configBinding:
-    id: java-service-baseline
-    currentVersion:
-      in: ["4.0.x", "4.1.x"]
-exclude:
-  - serviceId: svc-checkout
-  - criticality: tier-0
+  environments:
+    - staging
+  clusters:
+    - cluster:staging-a
+  labels:
+    runtimeFamily: http
+    profileChannel: standard
+  include:
+    - component:default/catalog-api
+    - component:default/search-api
+  exclude:
+    - component:default/payment-api
+  maxConsumers: 25
 ~~~
 
-Selector chỉ là ví dụ. Hệ thống cần validate field, operator và label source. Không cho người yêu cầu gửi tùy ý selector rộng hơn quyền của họ.
+Selector này chỉ là minh họa. Trong production, cần xác thực label do hệ thống có thẩm quyền quản lý, không cho người dùng tự gắn label để lách scope.
 
-### 5.1. Selector allow-list
+### Snapshot membership
 
-Định nghĩa các thuộc tính được phép target và nguồn authoritative cho từng thuộc tính. Ví dụ team lấy từ service catalog; environment lấy từ deployment metadata; criticality do owner hoặc governance process phê duyệt.
+Khi change được approve, lưu danh sách consumer refs và inventory revision. Nếu một service mới được tạo sau đó, nó không tự động bị thêm vào wave đang chạy trừ khi policy yêu cầu rõ. Điều này giúp biết chính xác change đã tác động lên ai.
 
-Không dùng label do workload tự khai báo nếu workload có thể sửa label để né policy hoặc tự đưa mình vào cohort.
+## 8. Không nhắm mục tiêu bằng wildcard thiếu kiểm soát
 
-### 5.2. Include và exclude
+Các pattern như `all`, `*`, “mọi namespace” rất dễ gây blast radius quá lớn.
 
-Include xác định đối tượng mục tiêu; exclude loại trừ ngoại lệ đã biết. Cần hiển thị cả hai trong impact preview. Nếu selector không match đối tượng nào hoặc match nhiều hơn dự kiến, yêu cầu xác nhận hoặc từ chối.
+### Guardrails
 
-### 5.3. Scope ceiling
+- Yêu cầu explicit confirmation cho selector rộng.
+- Đặt `maxConsumers`, `maxClusters` và `maxRegions`.
+- Chặn target production critical nếu không có approval bổ sung.
+- Bắt buộc preview trước apply.
+- Yêu cầu ít nhất một exclusion review cho nhóm critical.
+- Từ chối selector có label không được quản lý.
+- Revalidate membership ngay trước mỗi wave.
+- Ghi lý do khi selector mở rộng so với snapshot.
 
-Người yêu cầu có thể chọn một scope nhỏ hơn quyền được cấp, nhưng không được mở rộng vượt scope ceiling. Ví dụ team owner chỉ được bulk update service trong team; platform release manager có thể rollout theo domain; thay đổi organization-wide cần quyền và approval riêng.
+Nếu mục tiêu thật sự là toàn bộ fleet, vẫn cần chia thành waves. “All at once” chỉ nên dùng cho thay đổi đã được chứng minh là safe, có propagation semantics rõ và có recovery capacity tương ứng.
 
-## 6. Impact preview và dry-run
+## 9. Version hóa config bundle bất biến
 
-Trước khi apply, IDP cần tạo impact preview có thể review:
+Không sửa nội dung của một version đã phát hành. Mỗi config bundle nên có version và digest để mọi consumer biết chính xác điều gì được áp dụng.
 
-- Số consumer được chọn.
-- Danh sách service/environment/workload.
-- Owner và criticality.
-- Config version hiện tại và version đích.
-- Compatibility result.
-- Consumer không đủ điều kiện.
-- Exclusions và lý do.
-- Ước lượng số workload cần restart/redeploy.
-- Tài nguyên và quota cần dùng.
-- Phạm vi có thể bị gián đoạn.
+### Bundle metadata
 
-### 6.1. Dry-run
+- Config ID và semantic version.
+- Immutable content digest.
+- Schema version.
+- Owner.
+- Supported runtime/provider matrix.
+- Defaults và constraints.
+- Dependency references.
+- Release notes.
+- Validation evidence.
+- Lifecycle/support status.
 
-Dry-run đánh giá thay đổi mà không tạo side effect. Nó có thể:
+### Manifest minh họa
 
-- Render desired config cho từng consumer.
-- Validate schema và policy.
-- Tính diff giữa current và target revision.
-- Kiểm tra compatibility.
-- Chạy static analysis hoặc policy tests.
-- Tạo execution plan và dự đoán rollout size.
+~~~yaml
+apiVersion: idp.example/v1
+kind: ConfigBundle
+metadata:
+  name: http-standard
+  version: 4.0.0
+  ownerRef: group:default/runtime-platform
+spec:
+  schemaVersion: http-runtime/v3
+  defaults:
+    terminationGraceSeconds: 60
+    requestTimeoutSeconds: 5
+    maxUnavailable: 1
+  constraints:
+    maxRequestTimeoutSeconds: 30
+    supportedWorkloads:
+      - http
+  compatibility:
+    kubernetes: ">=1.30 <1.33"
+  digest: sha256:CONFIG_BUNDLE_DIGEST
+~~~
 
-Dry-run không thể bảo đảm mọi runtime behavior. Kết quả cần ghi rõ phần nào được mô phỏng và phần nào chỉ có thể xác minh sau khi deploy.
+Đây là schema minh họa. Registry phải tính digest trên canonical content và từ chối thay đổi payload nếu version/digest đã được publish.
 
-### 6.2. Preview phải có snapshot
+### Tránh alias động cho production
 
-Inventory có thể thay đổi giữa lúc preview và apply. Lưu snapshot hoặc fingerprint của target set, config revision và policy version. Khi apply, kiểm tra lại nếu membership hoặc config state đã thay đổi vượt ngưỡng.
+Tham chiếu `latest` hoặc `stable` có thể làm workload đổi behavior khi resolver cập nhật alias. Production nên pin version hoặc ghi resolved digest trong operation/release record. Nếu dùng channel động, cần thông báo, approval và semantics promotion rõ.
 
-Nếu target set khác preview, dừng để tạo preview mới hoặc yêu cầu approval lại. Không âm thầm mở rộng rollout.
+## 10. Schema evolution và validation cấu hình
 
-### 6.3. Ví dụ impact report
+Một config bundle có schema. Thay schema cần xem compatibility của consumer và controller.
+
+### Validation layers
+
+1. Syntax: YAML/JSON parse.
+2. Schema: type, required fields, enum, format.
+3. Semantic: range, unit, mutually exclusive fields.
+4. Policy: security, tenancy, region, quota.
+5. Capability: provider/runtime có hỗ trợ field không.
+6. Dependency: config refs và version constraints tồn tại.
+7. Behavior: representative workload test.
+
+### Ví dụ validation
+
+~~~yaml
+requestTimeoutSeconds: 5
+retry:
+  maxAttempts: 2
+  backoffSeconds: 1
+resources:
+  requests:
+    cpu: "500m"
+    memory: "512Mi"
+~~~
+
+Validation cần kiểm tra timeout/retry tổng hợp không vượt deadline downstream, resource nằm trong quota, và đơn vị đo hợp lệ. Một config đúng schema vẫn có thể tạo retry storm hoặc cost tăng mạnh.
+
+### Unknown fields
+
+Controller strict có thể reject field mới từ producer; controller permissive có thể âm thầm bỏ qua field. Contract phải chọn rõ. Với field có ảnh hưởng security hoặc behavior, fail closed và trả reason code tốt hơn silent ignore.
+
+## 11. Defaults là một phần của contract
+
+Đổi default có thể thay behavior mà không có diff trong repository của consumer.
+
+Ví dụ:
+- Default replicas từ 2 lên 3 làm tăng capacity/cost.
+- Default retry từ 1 lên 5 làm tăng load downstream.
+- Default ingress exposure đổi từ internal sang public tạo security impact.
+- Default termination grace giảm có thể làm mất request/job đang xử lý.
+
+### Quản lý default
+
+- Version hóa default cùng profile.
+- Hiển thị old/new values trong diff.
+- Ghi effective value và source.
+- Không thay default production đã pin âm thầm.
+- Có migration plan cho default có breaking behavior.
+- Test workloads dùng implicit value.
+- Cung cấp explicit opt-in hoặc version bump khi cần.
+
+## 12. Secret và certificate reference trong config rollout
+
+Secret rotation có semantics khác config thuần vì version mới có thể làm client/server mất khả năng xác thực.
+
+### Nguyên tắc
+
+- Config bundle chỉ chứa secret reference/version, không chứa secret value.
+- Cấp secret/certificate mới trước khi chuyển consumer.
+- Hỗ trợ overlap old/new trust khi an toàn.
+- Chuyển theo cohort và theo dõi auth failure.
+- Đảm bảo process có thể reload/reconnect.
+- Revoke secret cũ sau khi xác nhận consumer đã chuyển.
+- Với compromise, Security có thể yêu cầu revoke khẩn cấp và chấp nhận disruption có kiểm soát.
+
+### Không ghi secret vào diff/audit
+
+Preview chỉ nên cho biết reference đổi từ version A sang B, không hiển thị credential. Audit lưu actor, secret reference, operation ID và thời điểm; không lưu secret payload.
+
+## 13. Dry-run và impact preview trước khi apply
+
+Một thay đổi hàng loạt cần tạo plan có thể review trước khi thực thi.
+
+### Preview nên hiển thị
+
+- Config version/digest hiện tại và target.
+- Selector và snapshot membership.
+- Số workload theo owner, environment, cluster, criticality.
+- Include/exclude và consumer không resolve được.
+- Field-level diff và effective values.
+- Policy/capability validation.
+- Restart/reload requirement.
+- Expected resource/cost impact.
+- Dependency và downstream risk.
+- Wave plan, rate limit và duration estimate.
+- Rollback support và known limitations.
+
+### Ví dụ diff
 
 ~~~text
-Config: java-service-baseline
-From: 4.1.0
-To:   4.2.0
-Target snapshot: impact-01J9CFG
+http-standard@3.2.0 -> http-standard@4.0.0
 
-Selected: 42 services / 76 workloads
-Eligible: 38 services / 68 workloads
-Excluded: 4 services / 8 workloads
-  - 2 services: consumer version incompatible
-  - 1 service: tier-0 requires separate approval
-  - 1 service: active incident freeze
+terminationGraceSeconds: 30 -> 60
+requestTimeoutSeconds: 10 -> 5
+maxUnavailable: 2 -> 1
+retry.maxAttempts: 3 -> 2
 
-Expected restart: 68 workloads
-Canary cohort: 2 services / 4 workloads
-Estimated rollout waves: 5
+Affected consumers: 42
+Production: 18
+Staging: 12
+Development: 12
+Requires restart: 18
+Dynamic reload: 24
+Blocked by policy: 0
+Unknown owner: 0
 ~~~
 
-Đây là ví dụ cách trình bày, không phải số liệu từ môi trường thực tế.
+Số liệu minh họa. Preview cần ghi inventory revision và thời điểm lấy dữ liệu. Nếu membership thay đổi trước apply, plan phải được revalidated.
 
-## 7. Compatibility và schema evolution
+## 14. Risk review và approval theo blast radius
 
-Một cấu hình dùng chung thường được tiêu thụ bởi nhiều phiên bản ứng dụng hoặc platform agent. Cần định nghĩa compatibility trước khi rollout.
+Approval nên tương ứng với risk và quyền sở hữu.
 
-### 7.1. Backward-compatible changes
+| Change | Approval gợi ý |
+| --- | --- |
+| Dev-only config, scope một service | Service Owner |
+| Team-wide profile update | Team Owner + Platform Owner |
+| Production config cho nhiều team | Platform Change Owner + affected service representatives |
+| Network/identity/security baseline | Domain Platform + Security |
+| Secret/certificate rotation | Identity/Security Owner |
+| Global default change | Platform Product Owner + risk approver |
+| Emergency enforcement | Incident/Security authority |
 
-Thay đổi thường dễ tương thích:
+Reviewer cần thấy diff, target list, exclusions, test evidence, rollout plan, stop conditions và recovery. Một nút approve không thay việc kiểm tra tác động.
 
-- Thêm field optional có default an toàn.
-- Thêm giá trị enum nếu consumer bỏ qua giá trị chưa biết theo contract.
-- Thêm metadata không ảnh hưởng runtime.
-- Tăng giới hạn trong phạm vi đã được kiểm thử.
+### Separation of duties
 
-Tuy nhiên, thêm field không luôn an toàn nếu consumer strict schema hoặc serializer từ chối unknown fields.
+Người tạo config không nhất thiết là người duyệt rollout production. Với change critical, tách author, approver và executor hoặc ghi rõ emergency authority.
 
-### 7.2. Breaking changes
+## 15. Rollout theo wave thay vì cập nhật toàn bộ cùng lúc
 
-Ví dụ:
-
-- Xóa field hoặc đổi tên field.
-- Đổi kiểu dữ liệu.
-- Đổi default behavior.
-- Thay đổi semantics của timeout/retry.
-- Thay endpoint hoặc certificate trust.
-- Thu hẹp permission khiến consumer không thể hoạt động.
-- Đổi thứ tự hoặc semantics của policy evaluation.
-
-Breaking change cần major version hoặc migration plan có thời hạn.
-
-### 7.3. Expand-and-contract
-
-Với thay đổi schema lớn:
-
-1. Expand: thêm field/behavior mới nhưng giữ field cũ.
-2. Migrate consumers: cập nhật từng cohort để hiểu field mới.
-3. Observe: xác nhận không còn consumer cũ.
-4. Contract: bỏ field cũ sau khi adoption đạt tiêu chí.
-
-Không xóa field cũ ngay khi config owner đã phát hành version mới. Cần dựa trên observed consumer inventory.
-
-### 7.4. Compatibility matrix
-
-| Config version | Consumer 2.x | Consumer 3.x | Consumer 4.x |
-|---|---|---|---|
-| 4.0 | Supported | Supported | Unsupported |
-| 4.1 | Supported | Supported | Supported |
-| 4.2 | Unsupported | Supported | Supported |
-| 5.0 | Unsupported | Migration required | Supported |
-
-Bảng là ví dụ. Compatibility nên được kiểm tra tự động từ declared contract và test matrix.
-
-## 8. Thiết kế staged rollout
-
-Không áp dụng thay đổi cho tất cả consumer cùng lúc. Chia thành cohort và tăng dần phạm vi khi có bằng chứng ổn định.
-
-Một chiến lược tham khảo:
-
-1. Internal test services.
-2. Development cohort nhỏ.
-3. Một nhóm staging đại diện.
-4. Canary production với service ít rủi ro.
-5. Cohort production theo domain hoặc region.
-6. Phần còn lại sau khi health gates đạt.
-
-### 8.1. Chọn canary có tính đại diện
-
-Canary không nên chỉ chọn service dễ nhất. Chọn nhóm nhỏ nhưng đại diện cho runtime, traffic, dependency, region và criticality khác nhau. Với config ảnh hưởng database connection, canary cần có service dùng đúng database driver và pool settings tương ứng.
-
-### 8.2. Rollout theo wave
-
-Mỗi wave có:
-
-- Danh sách consumer đã snapshot.
-- Max concurrency.
-- Thời gian quan sát.
-- Health gates.
-- Stop conditions.
-- Owner chịu trách nhiệm.
-
-Chỉ bắt đầu wave tiếp theo khi wave hiện tại đạt điều kiện. Nếu một service fail nhưng các service khác pass, quyết định tiếp tục phải theo policy đã định trước; không bỏ qua lỗi nghiêm trọng chỉ để hoàn thành nhanh.
-
-### 8.3. Canary duration
-
-Thời gian quan sát cần đủ để thấy hành vi thực tế. Một config cho cron job chạy hàng giờ cần thời gian canary dài hơn config của API có traffic liên tục. Không kết thúc canary chỉ dựa trên thời gian nếu chưa có đủ request hoặc workload activity.
-
-## 9. Giới hạn concurrency và tốc độ rollout
-
-Bulk update có thể tạo nhiều restart, API calls, resource provisioning hoặc controller reconciliation. Cần giới hạn tải theo:
-
-- Số consumer được apply đồng thời.
-- Số rollout trên mỗi cluster/region.
-- Số thao tác tới cloud/provider API.
-- Số pod restart cùng lúc.
-- Database migration concurrency.
-- Team/tenant fairness.
-
-### 9.1. Max unavailable và surge
-
-Với workload Kubernetes, rollout strategy có thể dùng maxUnavailable và maxSurge. Bulk controller cũng cần giới hạn tổng số workload cùng mất khả năng phục vụ trên một cluster hoặc service group.
-
-Không chỉ áp dụng limit cho từng Deployment riêng lẻ. Nếu 50 Deployment mỗi cái cho phép một pod unavailable, tổng số pod unavailable có thể rất lớn.
-
-### 9.2. Token bucket cho rollout operations
-
-Một token bucket có thể cấp permit theo cluster hoặc provider. Ví dụ chỉ cho phép tối đa 5 config applications mỗi phút và tối đa 3 restart đồng thời trên một cluster. Các giá trị phải dựa trên capacity và SLO.
-
-### 9.3. Fairness
-
-Nếu nhiều domain cùng có config update, queue nên có fairness để một đợt lớn không chặn emergency security update hoặc rollout của domain khác. Priority cần có guardrail và audit.
-
-## 10. Health gates và điều kiện dừng
-
-Health gates xác định rollout có thể tiếp tục hay cần dừng.
-
-Tín hiệu có thể gồm:
-
-- Deployment availability và readiness.
-- Error rate và latency.
-- Restart count, crash loop và OOM.
-- CPU/memory saturation.
-- Dependency error rate.
-- Queue lag và message failure.
-- SLO burn rate.
-- Policy violation hoặc admission rejection.
-- Provider 429/5xx rate.
-- Telemetry completeness.
-
-### 10.1. Baseline comparison
-
-So sánh cohort mới với baseline trước update và control cohort chưa nhận update. Chỉ nhìn số lỗi tuyệt đối có thể gây hiểu nhầm khi traffic thay đổi. Dùng tỷ lệ theo request hoặc workload activity.
-
-### 10.2. Stop conditions
-
-Ví dụ:
-
-- Error rate tăng hơn ngưỡng trong một cửa sổ liên tiếp.
-- SLO burn rate vượt mức cho phép.
-- Readiness failure vượt số lượng.
-- Admission rejection tăng đột biến.
-- Provider quota bị exhausted.
-- Telemetry mất khiến không thể xác minh.
-- Một critical service báo regression.
-
-Stop conditions cần được định nghĩa trước khi rollout và áp dụng tự động nếu có thể.
-
-### 10.3. Pause không đồng nghĩa rollback
-
-Khi gate fail, bước đầu có thể là pause để ngăn cohort tiếp theo. Rollback chỉ thực hiện sau khi xác định revision cũ còn tương thích và rollback an toàn. Với breaking change hoặc migration, roll-forward có thể phù hợp hơn.
-
-## 11. Rollback và roll-forward
-
-Rollback đưa consumer về config revision trước đó. Roll-forward phát hành revision mới để sửa vấn đề. Lựa chọn phụ thuộc loại thay đổi và side effect.
-
-### 11.1. Rollback declarative config
-
-Nếu thay đổi chỉ ảnh hưởng desired state và revision cũ còn tương thích, controller có thể apply revision cũ. Cần ghi:
-
-- Revision trước và sau.
-- Consumer đã rollback.
-- Thời điểm và lý do.
-- Health sau rollback.
-- Consumer không rollback được và lý do.
-
-### 11.2. Rollback không luôn đảo ngược side effect
-
-Ví dụ:
-
-- Database schema đã migrate.
-- Secret cũ đã revoke.
-- Certificate trust anchor đã thay đổi.
-- Resource đã bị xóa.
-- Policy đã từ chối request và gây side effect downstream.
-
-Trong các trường hợp này, cần compensation hoặc roll-forward. Migration nên dùng expand-and-contract; credential rotation cần overlap có thời hạn; trust change cần dual trust window nếu an toàn.
-
-### 11.3. Rollback theo cohort
-
-Không nhất thiết rollback mọi consumer nếu chỉ một cohort bị ảnh hưởng. Có thể rollback cohort lỗi, giữ cohort ổn định ở revision mới và pause phần còn lại. Tuy nhiên, cần kiểm tra compatibility giữa các cohort và dependency dùng chung.
-
-### 11.4. Rollback plan trước khi apply
-
-Mỗi change plan cần ghi rollback target, prerequisites, automation, expected duration và điều kiện không thể rollback. Nếu chưa có phương án phục hồi, change có thể cần staged rollout chặt hơn hoặc approval bổ sung.
-
-## 12. Drift detection và observed state
-
-Desired config có thể khác trạng thái thực tế do:
-
-- Manual change ngoài GitOps/controller.
-- Controller sync thất bại.
-- Workload không restart hoặc reload.
-- Consumer không hỗ trợ schema mới.
-- Config cache chưa hết hạn.
-- Một cluster offline hoặc bị partition.
-- Policy chặn apply.
-
-IDP cần phân biệt:
-
-- Desired revision: revision được yêu cầu.
-- Applied revision: revision controller đã apply.
-- Observed revision: revision workload/runtime đang dùng.
-- Verified revision: revision đã vượt qua health checks.
-
-Không đánh dấu rollout hoàn tất chỉ vì config repository đã merge. Cần xác minh trạng thái thực tế.
-
-### 12.1. Drift remediation
-
-Khi phát hiện drift, có thể:
-
-- Reconcile về desired state.
-- Tạo exception có thời hạn.
-- Tạm dừng rollout nếu drift ảnh hưởng an toàn.
-- Mở incident hoặc task cho owner.
-- Loại consumer khỏi cohort nếu không thể xác minh.
-
-Không tự động ghi đè manual change nhạy cảm nếu chưa có policy và audit rõ.
-
-## 13. Approval và separation of duties
-
-Bulk update có thể ảnh hưởng nhiều service nên cần approval theo phạm vi và mức rủi ro.
-
-| Thay đổi | Kiểm soát gợi ý |
-|---|---|
-| Dev-only config, backward compatible | Owner review hoặc auto-approve |
-| Shared staging config | Platform owner review |
-| Production runtime defaults | Staged approval và canary |
-| Security baseline hoặc network policy | Security review và dry-run |
-| CA/trust configuration | PKI/security approval và rollout plan |
-| Organization-wide breaking change | Change approval, impact snapshot và migration plan |
-
-### 13.1. Approval gắn với snapshot
-
-Approval phải tham chiếu config revision, selector, target snapshot và policy version. Nếu một trong các thành phần thay đổi sau approval, hệ thống cần re-evaluate hoặc yêu cầu approval mới.
-
-### 13.2. Separation of duties
-
-Người tạo config change không nên tự phê duyệt rollout production có blast radius lớn nếu policy yêu cầu review độc lập. Người phê duyệt cần xem diff, impact preview, compatibility report, canary plan và rollback plan.
-
-### 13.3. Emergency rollout
-
-Security fix khẩn cấp có thể cần ưu tiên cao hơn rollout thông thường. Emergency path vẫn phải ghi owner, lý do, scope, health gates, audit và hậu kiểm. Không dùng emergency flag để bỏ qua target validation.
-
-## 14. API và workflow cho bulk configuration update
-
-IDP có thể cung cấp workflow theo các trạng thái:
-
-Draft → Validated → Previewed → Approved → Canary → RollingOut → Verifying → Completed
-
-Các trạng thái khác:
-
-- Rejected: policy hoặc approval từ chối.
-- Paused: rollout tạm dừng.
-- Failed: rollout không thể tiếp tục.
-- RollingBack: đang phục hồi cohort.
-- PartiallyCompleted: một phần consumer chưa áp dụng được.
-- Superseded: change plan được thay bằng revision mới.
-
-### 14.1. Ví dụ API tạo change plan
-
-~~~http
-POST /platform/v1/config-changes
-Content-Type: application/json
-Idempotency-Key: cfg-change-java-4.2.0
-~~~
-
-~~~json
-{
-  "configId": "java-service-baseline",
-  "targetRevision": "sha256:abcd1234...",
-  "selector": {
-    "domain": ["commerce"],
-    "environment": ["development", "staging"],
-    "runtimeVersion": ">=21"
-  },
-  "rollout": {
-    "strategy": "canary-waves",
-    "canaryServices": 2,
-    "maxConcurrentWorkloads": 4,
-    "observationWindow": "20m"
-  },
-  "healthGates": {
-    "maxErrorRateIncrease": "1%",
-    "maxUnavailable": 1,
-    "requireSloHealthy": true
-  },
-  "rollback": {
-    "targetRevision": "sha256:prev9876...",
-    "automaticOnCriticalGateFailure": true
-  }
-}
-~~~
-
-Server cần xác minh principal, config ownership, scope ceiling, selector, revision signature, compatibility và policy. Client không được tự khai báo approval hoặc owner để vượt kiểm soát.
-
-### 14.2. Tách preview khỏi apply
-
-Preview tạo target snapshot và execution plan. Apply tham chiếu đúng preview ID, revision và policy version. Nếu snapshot hết hạn hoặc inventory thay đổi, yêu cầu preview mới.
-
-### 14.3. Idempotency
-
-Mỗi config change có ID ổn định. Retry API không được tạo hai rollout song song. Controller phải reconcile operation state thay vì chạy lại toàn bộ side effect.
-
-## 15. Controller và kiến trúc rollout
-
-Một kiến trúc tham khảo:
+Wave chia fleet thành các nhóm có thể kiểm soát. Mỗi wave chỉ bắt đầu khi wave trước đạt health gates.
 
 ~~~mermaid
 flowchart TD
-    A["Config author"] --> B["Config registry"]
-    B --> C["Schema and compatibility validation"]
-    C --> D["Impact preview and target snapshot"]
-    D --> E["Approval and policy"]
-    E --> F["Rollout controller"]
-    F --> G["Cohort scheduler"]
-    G --> H["GitOps / Config controller"]
-    H --> I["Workloads"]
-    I --> J["Runtime health and observed revision"]
-    J --> K{"Health gates"}
-    K -- "Pass" --> L["Next cohort"]
-    K -- "Fail" --> M["Pause / rollback / roll-forward"]
-    L --> N["Completion and audit record"]
-    M --> N
+    A[Build immutable config bundle] --> B[Validate and preview]
+    B --> C[Approve target snapshot]
+    C --> D[Wave 0: sandbox]
+    D --> E[Wave 1: internal canary]
+    E --> F{Health gates pass?}
+    F -->|Yes| G[Wave 2: low-risk production]
+    F -->|No| H[Pause and investigate]
+    G --> I{Health gates pass?}
+    I -->|Yes| J[Wave 3: critical cohorts]
+    I -->|No| H
+    J --> K[Verify fleet convergence]
+    K --> L[Close change]
 ~~~
 
-### 15.1. Desired state store
+### Ví dụ wave plan
 
-Lưu config revision và binding theo service/environment. Store cần hỗ trợ version history, audit và query theo consumer.
+| Wave | Cohort | Mục tiêu |
+| --- | --- | --- |
+| 0 | Sandbox/synthetic workloads | Kiểm tra schema, controller và basic behavior |
+| 1 | Internal services, low traffic | Quan sát propagation và reload |
+| 2 | Một team/cluster hoặc 5% workload | Xác nhận tác động production có giới hạn |
+| 3 | Các team/region tiếp theo | Mở rộng theo dependency và capacity |
+| 4 | Critical services | Chỉ sau khi evidence và owner sign-off đạt |
 
-### 15.2. Rollout controller
+Không có tỷ lệ wave cố định. Với một cluster có ít workload, có thể chọn 1-2 service cụ thể. Với fleet lớn, có thể chọn theo zone, tenant hoặc provider. Cohort phải đủ nhỏ để recovery trong error budget.
 
-Controller quản lý state machine, cohort progression, concurrency, retry, pause và rollback. Nó cần reconcile sau restart để không mất tiến độ hoặc apply trùng.
+## 16. Canary phải đại diện cho failure mode
 
-### 15.3. Config delivery
+Canary không chỉ là một workload bất kỳ. Chọn service đại diện cho các cách config được sử dụng.
 
-Có thể dùng GitOps, API pull, sidecar/agent hoặc platform controller. Dù cách nào, cần có applied revision và observed revision để xác minh.
+### Canary selection
 
-### 15.4. Reconciliation
+- Một stateless HTTP service.
+- Một worker tiêu thụ queue.
+- Một service có long-lived connection.
+- Một workload có dependency/database quan trọng.
+- Một service dùng custom override.
+- Một workload ở provider/region khác nếu semantics khác.
 
-Controller định kỳ so sánh desired state với observed state. Nếu consumer offline, rollout phải hiển thị pending/unknown thay vì completed. Khi consumer trở lại, controller tiếp tục theo policy và snapshot validity.
+Không đưa toàn bộ canary vào cùng một team hoặc cùng một node pool nếu mục tiêu là kiểm tra khác biệt topology. Nhưng tránh chọn service quá quan trọng nếu chưa có recovery plan.
 
-## 16. Bảo vệ rollout khỏi lỗi vận hành
+### Canary success criteria
 
-### 16.1. Retry và rate limit
+- Config observed revision khớp target.
+- Readiness và restart behavior đúng.
+- Error/latency không vượt threshold.
+- Dependency saturation không tăng bất thường.
+- Queue lag/job completion bình thường.
+- Policy/auth/network không bị deny ngoài dự kiến.
+- Cost/resource consumption trong giới hạn.
+- Owner xác nhận behavior nghiệp vụ.
 
-Config apply có thể gọi Kubernetes API, cloud API hoặc provider endpoint. Dùng retry có backoff/jitter, rate limit và idempotency. Không retry vô hạn khi policy validation hoặc schema check thất bại.
+## 17. Rate limit và concurrency để tránh thundering herd
 
-### 16.2. Queue và backpressure
+Một config update có thể khiến hàng trăm controller reconcile, pod restart, client reconnect hoặc cache refresh cùng lúc.
 
-Nếu consumer count lớn, queue giúp điều tiết. Đặt max queue age, concurrency và cancellation. Khi rollout bị pause, không tiếp tục enqueue hàng nghìn operation mới.
+### Giới hạn propagation
 
-### 16.3. Lease và ownership
+- Max operations per minute.
+- Max concurrent workloads.
+- Max restarts per cluster/zone.
+- Delay/jitter giữa consumer.
+- Per-provider API rate limits.
+- Queue backpressure.
+- Retry with exponential backoff and jitter.
+- Circuit breaker khi error rate tăng.
+- Capacity headroom cho surge.
 
-Chỉ một rollout controller nên điều phối cùng một config change/consumer scope tại một thời điểm. Dùng lease hoặc compare-and-swap revision để tránh hai rollout cạnh tranh ghi đè lẫn nhau.
+### Ví dụ rollout budget
 
-### 16.4. Freeze window
-
-Một số service hoặc environment có deployment freeze trong incident, peak traffic hoặc business event. Selector và policy cần tôn trọng freeze window, trừ emergency path được phê duyệt.
-
-### 16.5. Partial failure
-
-Bulk rollout có thể hoàn tất một phần. Ghi trạng thái theo từng consumer và tổng hợp ở change plan. Không đánh dấu toàn bộ Completed nếu còn consumer pending hoặc failed ngoài policy cho phép.
-
-## 17. Security và integrity của cấu hình
-
-Cấu hình dùng chung có thể thay đổi quyền truy cập, network, secret binding và trust. Cần bảo vệ cả nội dung lẫn quy trình phát hành.
-
-- Chỉ config owner hoặc pipeline được phép tạo revision.
-- Ký bundle hoặc lưu digest để xác minh integrity.
-- Bảo vệ branch/repository và required reviews.
-- Không chứa secret value trong config bundle.
-- Dùng secret reference và workload identity.
-- Kiểm tra policy trước khi rollout.
-- Ghi audit mọi thay đổi selector, target snapshot, approval và rollout.
-- Tách quyền config author, approver và operator.
-- Giới hạn ai có thể thay đổi rollout scope.
-- Giữ version history và provenance của bundle.
-
-### 17.1. Config injection
-
-Nếu selector, template variable hoặc config source có thể nhận input không tin cậy, validate và escape theo đúng format. Không nội suy trực tiếp input vào shell command, YAML template hoặc policy expression mà không kiểm tra.
-
-### 17.2. Secret rotation trong bulk update
-
-Nếu config change thay secret reference, cần phối hợp secret manager và consumer rollout. Cấp secret version mới, cập nhật binding, verify consumer rồi revoke version cũ theo overlap policy. Rollback config không thể làm secret cũ hoạt động lại nếu nó đã bị revoke.
-
-## 18. Observability và báo cáo rollout
-
-Mỗi change plan cần dashboard cho:
-
-- Target count, eligible count và excluded count.
-- Consumer state theo cohort.
-- Desired/applied/observed/verified revision.
-- Rollout duration và queue age.
-- Apply success/failure rate.
-- Restart, unavailable replica và health gates.
-- Error rate, latency và SLO burn rate.
-- Drift count.
-- Retry, throttling và controller errors.
-- Rollback/roll-forward status.
-
-### 18.1. Metrics gợi ý
-
-| Metric | Ý nghĩa |
-|---|---|
-| config_change_targets | Số consumer trong snapshot |
-| config_change_applied_total | Số consumer đã apply revision |
-| config_change_failed_total | Số consumer apply thất bại |
-| config_rollout_duration_seconds | Thời gian rollout |
-| config_rollout_queue_age_seconds | Tuổi operation đang chờ |
-| config_revision_drift | Consumer lệch desired revision |
-| config_health_gate_failures_total | Số lần health gate fail |
-| config_rollback_total | Số lần rollback |
-| config_rollback_duration_seconds | Thời gian rollback |
-| config_compatibility_rejections_total | Consumer bị loại do incompatibility |
-
-Không dùng raw service ID hoặc workload ID làm label nếu số lượng lớn và không có giới hạn. Dùng dashboard/query theo catalog hoặc log/traces để drill down.
-
-### 18.2. Change report
-
-Sau rollout, report nên ghi revision, target snapshot, policy version, approvals, cohort results, exceptions, observed revision và unresolved consumers. Đây là bằng chứng để audit và lập kế hoạch adoption tiếp theo.
-
-## 19. Ví dụ end-to-end: cập nhật Java runtime baseline
-
-Platform team cần cập nhật java-service-baseline từ 4.1.0 lên 4.2.0 để đổi default memory request, timeout và telemetry agent.
-
-**Bước 1: Phát hành revision.** Config owner tạo bundle 4.2.0, giữ schema tương thích với consumer 3.x và ký revision.
-
-**Bước 2: Validate.** Pipeline kiểm tra schema, policy, compatibility matrix và render config cho các runtime profile.
-
-**Bước 3: Impact preview.** IDP tìm các service Java 21 trong Commerce development/staging đang dùng 4.0.x hoặc 4.1.x. Preview phát hiện 42 service, trong đó 4 service bị loại do incompatibility, criticality hoặc incident freeze.
-
-**Bước 4: Approval.** Platform owner duyệt preview snapshot, diff, rollout waves, health gates và rollback target.
-
-**Bước 5: Canary.** Hai service đại diện được cập nhật trước. Controller giới hạn tối đa bốn workload đồng thời, theo dõi restart, latency, error rate và SLO trong observation window.
-
-**Bước 6: Expand.** Khi canary đạt gate, controller tiếp tục các wave còn lại. Nếu một cluster bị quá tải, queue dừng cấp operation mới cho cluster đó.
-
-**Bước 7: Pause khi có regression.** Một service có error rate tăng vượt ngưỡng. Controller pause wave tiếp theo, đánh dấu service lỗi và thu thập applied/observed revision.
-
-**Bước 8: Rollback có chọn lọc.** Nếu lỗi do memory default, rollback cohort bị ảnh hưởng về 4.1.0; các service đã ổn định có thể giữ 4.2.0 nếu compatibility và dependency cho phép. Config owner tạo hotfix 4.2.1.
-
-**Bước 9: Resume.** Sau khi hotfix qua validation và canary, rollout tiếp tục từ consumer còn lại. Snapshot được cập nhật nếu membership đã thay đổi và cần approval lại.
-
-**Bước 10: Verify.** IDP xác nhận desired, applied và observed revision cho từng consumer; các service không online được giữ trạng thái pending. Change report ghi đầy đủ kết quả và ngoại lệ.
-
-~~~mermaid
-sequenceDiagram
-    participant Owner as Config Owner
-    participant Registry as Config Registry
-    participant IDP as IDP Change Service
-    participant Approver as Platform Approver
-    participant RC as Rollout Controller
-    participant W as Workloads
-    participant Obs as Observability
-    Owner->>Registry: Publish bundle 4.2.0
-    Registry-->>IDP: Revision and digest
-    IDP->>IDP: Validate schema and compatibility
-    IDP->>IDP: Build target snapshot and dry-run
-    IDP->>Approver: Impact report and rollout plan
-    Approver-->>IDP: Approve snapshot
-    IDP->>RC: Start canary cohort
-    RC->>W: Apply revision 4.2.0
-    W-->>RC: Applied/observed status
-    RC->>Obs: Evaluate health gates
-    Obs-->>RC: Canary passes
-    RC->>W: Apply next wave
-    W-->>RC: One service regresses
-    RC->>RC: Pause rollout
-    RC->>W: Roll back affected cohort
-    RC-->>IDP: Partial result and change report
+~~~yaml
+rollout:
+  maxConcurrentConsumers: 5
+  maxRestartsPerCluster: 2
+  minDelayBetweenWavesSeconds: 300
+  maxOperationsPerMinute: 20
+  pauseOnErrorRatePercent: 2
+  pauseOnUnknownStatus: true
 ~~~
 
-Ví dụ cho thấy rollout có thể tiếp tục một phần, pause và rollback theo cohort. Mọi quyết định phụ thuộc compatibility, dependency và health evidence chứ không chỉ trạng thái apply của controller.
+Thông số chỉ minh họa. Phải tính theo capacity và SLO thực tế. Không để retry tự động bỏ qua pause state do operator đặt.
 
-## 20. Những sai lầm thường gặp
+## 18. Propagation và consistency model
 
-- **Sửa cấu hình dưới cùng version:** mất khả năng tái lập và rollback chính xác.
-- **Không có consumer inventory:** không biết ai sẽ bị ảnh hưởng.
-- **Selector dựa trên label không tin cậy:** workload có thể tự đưa mình vào hoặc né cohort.
-- **Không tạo impact preview:** phát hiện scope quá rộng sau khi đã apply.
-- **Preview và apply dùng target set khác nhau:** approval không còn áp dụng cho đúng phạm vi.
-- **Rollout đồng thời toàn bộ workload:** tăng blast radius và tải đột biến.
-- **Chọn canary không đại diện:** lỗi chỉ xuất hiện ở runtime hoặc dependency chưa được thử.
-- **Không đặt health gates:** rollout tiếp tục dù SLO đang xấu đi.
-- **Chỉ nhìn desired state:** không biết workload thực tế đã nhận revision chưa.
-- **Rollback mọi consumer:** có thể làm các cohort ổn định bị ảnh hưởng thêm.
-- **Giả định rollback đảo ngược migration/rotation:** side effect vẫn tồn tại.
-- **Không giới hạn concurrency theo cluster:** nhiều rollout riêng lẻ cộng lại gây outage.
-- **Retry vô hạn khi provider throttling:** kéo dài sự cố và cạn worker.
-- **Không xử lý partial failure:** change plan báo thành công dù consumer còn pending.
-- **Không có owner cho excluded consumers:** service bị bỏ lại không được xử lý.
-- **Không audit approval và snapshot:** khó giải thích vì sao workload nhận update.
+Sau khi config được publish, không phải mọi workload nhận cùng lúc. Cần định nghĩa propagation semantics.
 
-## 21. Checklist thiết kế
+### Các trạng thái
 
-Trước khi phát hành bulk config change, hãy xác nhận:
+- `PUBLISHED`: bundle đã được registry chấp nhận.
+- `RESOLVED`: target config đã được chọn cho consumer.
+- `APPLYING`: controller đang áp dụng.
+- `OBSERVED`: runtime/provider đã phản ánh target revision.
+- `VERIFIED`: health gates và postconditions đạt.
+- `BLOCKED`: policy/capability/dependency không cho apply.
+- `DRIFTED`: observed state khác desired state ngoài khoảng convergence cho phép.
+- `FAILED`: apply thất bại và cần recovery.
 
-- [ ] Config có owner, ID, version, digest và schema version.
-- [ ] Revision đã phát hành là immutable.
-- [ ] Compatibility range và migration strategy được xác định.
-- [ ] Consumer inventory bao gồm desired và observed state.
-- [ ] Selector chỉ dùng thuộc tính authoritative.
-- [ ] Include/exclude và scope ceiling được validate.
-- [ ] Impact preview hiển thị target, exclusions và expected side effects.
-- [ ] Preview snapshot được gắn với approval và policy version.
-- [ ] Dry-run kiểm tra schema, policy, diff và compatibility.
-- [ ] Canary cohort có tính đại diện.
-- [ ] Rollout chia wave và giới hạn concurrency theo cluster/provider.
-- [ ] Health gates và stop conditions được định nghĩa trước.
-- [ ] Controller hỗ trợ pause, resume và reconcile sau restart.
-- [ ] Desired, applied, observed và verified revision được phân biệt.
-- [ ] Rollback target và non-reversible side effects được ghi rõ.
-- [ ] Partial failure và pending consumer có trạng thái riêng.
-- [ ] Secret/trust changes có workflow phối hợp phù hợp.
-- [ ] Approval tách biệt author/operator theo risk.
-- [ ] Audit ghi revision, snapshot, selector, approvals và outcomes.
-- [ ] Dashboard theo dõi drift, rollout health, SLO và rollback.
+### Desired vs observed config
 
-## 22. Lộ trình triển khai trong IDP
+Portal không nên hiển thị “updated” ngay sau khi API nhận request. Cần phân biệt desired revision với observed revision và last successful verification. Một controller có thể đã ghi desired state nhưng provider chưa áp dụng.
 
-1. **Chuẩn hóa config registry:** định danh config, version, digest, schema, owner và lifecycle.
-2. **Xây consumer inventory:** liên kết config binding với service, environment và workload.
-3. **Thiết kế selector contract:** allow-list attribute, authoritative source và scope ceiling.
-4. **Tạo impact preview:** snapshot target set, diff, compatibility và side effects.
-5. **Chuẩn hóa rollout state machine:** draft, validate, preview, approve, canary, waves, verify và complete.
-6. **Triển khai concurrency controls:** queue, per-cluster limits, fairness và backpressure.
-7. **Đưa health gates vào controller:** SLO, availability, error rate, resource saturation và policy violations.
-8. **Bổ sung rollback/recovery:** revision history, cohort rollback, compensation và roll-forward.
-9. **Tích hợp GitOps/runtime observation:** xác nhận applied và observed revision.
-10. **Bổ sung governance:** approval, audit, emergency path và exception expiry.
-11. **Đo lường và cải tiến:** theo dõi adoption, drift, rollout failure, recovery time và unresolved consumers.
+### Eventual consistency
 
-Nên bắt đầu với một cấu hình runtime backward-compatible ở development/staging. Sau khi inventory, preview, canary và observed-state verification hoạt động tốt, mở rộng sang production và các cấu hình có tác động bảo mật hoặc trust. Những thay đổi breaking cần migration plan riêng và adoption deadline rõ.
+Nếu config controller reconcile theo chu kỳ, tài liệu phải nêu convergence SLO. Với security revocation, eventual consistency chậm có thể không chấp nhận được; cần enforcement path phù hợp. Với description/tag metadata, vài phút propagation có thể chấp nhận.
 
-## 23. Kết luận
+## 19. Dynamic reload hay restart?
 
-Cập nhật hàng loạt cấu hình dùng chung an toàn cần kết hợp versioning, inventory, selector, impact preview, compatibility, staged rollout, health gates và recovery. Version bất biến giúp biết chính xác nội dung; consumer registry xác định đối tượng bị ảnh hưởng; snapshot gắn approval với phạm vi; canary và wave rollout giới hạn blast radius; observed-state verification xác nhận workload thực sự dùng revision mới.
+Một số config có thể reload mà không restart; một số thay đổi cần restart hoặc rollout lại.
 
-Rollback cần được thiết kế theo loại thay đổi vì config revision không thể tự đảo ngược mọi side effect. Khi IDP có controller điều phối, giới hạn concurrency, phát hiện drift và báo cáo theo từng consumer, platform team có thể cập nhật chuẩn dùng chung trên quy mô lớn mà vẫn giữ được khả năng kiểm soát, giải thích và phục hồi.
+| Loại thay đổi | Cách áp dụng thường gặp | Rủi ro |
+| --- | --- | --- |
+| Log level | Dynamic reload | Telemetry volume tăng đột ngột |
+| Feature flag | Poll/stream update | Cohort behavior khác nhau |
+| CA trust bundle | Reload trust store/reconnect | Connection cũ còn dùng trust cũ |
+| Connection pool | Recreate pool | Connection spike |
+| Environment variable | Process restart | Downtime và surge |
+| Runtime resource request | Pod replacement/reschedule | Capacity shortage |
+| Network policy | Dataplane reconcile | Connection reset/blocked traffic |
+| Storage mount option | Có thể cần remount/recreate | I/O disruption |
+| Admission policy | Enforcement ngay với create/update | Deploy bị deny |
+
+### Quyết định phải có trong config schema
+
+Mỗi field nên mô tả:
+- Dynamic/restart-required.
+- Atomicity semantics.
+- Propagation target.
+- Maximum convergence time.
+- Whether old/new values can coexist.
+- Health check after apply.
+- Rollback behavior.
+
+Không giả định file config được cập nhật đồng nghĩa process đã đọc giá trị mới.
+
+## 20. Atomic config update và safe reload
+
+Ứng dụng đọc file config trong lúc file đang được ghi có thể thấy nội dung một phần.
+
+### Pattern an toàn
+
+1. Render config mới vào file tạm.
+2. Validate syntax/semantics.
+3. Set permissions/ownership đúng.
+4. Flush/fsync nếu yêu cầu durability.
+5. Atomic rename/symlink switch.
+6. Notify process reload.
+7. Process parse toàn bộ config vào memory.
+8. Chỉ swap active config nếu parse và validation thành công.
+9. Emit observed revision.
+10. Nếu fail, giữ config cũ và báo reason.
+
+### Process reload
+
+App nên hỗ trợ:
+- Validate-before-activate.
+- Atomic in-memory swap.
+- Request draining nếu pool/client phải đổi.
+- Metric/log cho active config digest.
+- Fallback config khi reload fail.
+- Không expose secret trong error.
+
+Controller cần biết ứng dụng thực sự active revision nào, không chỉ file trên disk có revision mới.
+
+## 21. Restart strategy và disruption budget
+
+Khi config yêu cầu restart, rollout phải tính capacity và availability.
+
+### Kiểm tra
+
+- Replicas và topology spread.
+- PodDisruptionBudget/availability budget.
+- Startup/readiness/liveness behavior.
+- Surge capacity và node headroom.
+- Long-running request/worker drain.
+- Stateful leader/quorum.
+- Connection pool warm-up.
+- Autoscaler response.
+- Zone/region failure domain.
+
+### Stateful workloads
+
+Không restart nhiều replica cùng lúc nếu cần quorum. Dùng ordered rollout và verify replication/leader state giữa từng bước. Với worker, stop intake, drain in-flight work và ack/nack theo contract. Với scheduled job, không khởi chạy duplicate run trong lúc rollout.
+
+## 22. Health gates và stop conditions
+
+Rollout controller cần biết khi nào dừng. Threshold phải được định nghĩa trước, không điều chỉnh sau khi đã thấy lỗi để cố tiếp tục.
+
+### Health signals
+
+- Error rate theo service/revision/config digest.
+- p95/p99 latency.
+- Saturation CPU/memory/thread/connection.
+- Restart/OOM/CrashLoop.
+- Readiness failure và time-to-ready.
+- Queue lag, retry, DLQ và job deadline.
+- DNS/network/TLS/auth failure.
+- Database/provider saturation.
+- Policy deny và admission errors.
+- Business transaction success.
+- Config convergence and drift.
+- Telemetry freshness.
+
+### Stop conditions
+
+- Error budget burn vượt ngưỡng.
+- Canary health unknown/stale.
+- Restart count tăng bất thường.
+- Dependency saturation vượt limit.
+- Observed config revision không converge trong deadline.
+- Policy denies vượt baseline.
+- Data/business invariant fail.
+- Provider rate limit hoặc API errors kéo dài.
+- Owner/on-call không xác nhận critical cohort.
+
+Khi health signal mất, state nên là `UNKNOWN`/`PAUSED`, không coi như pass.
+
+## 23. Rollback và roll-forward cho config
+
+Rollback config chỉ an toàn khi old config còn hợp lệ với code/runtime/data hiện tại.
+
+### Recovery matrix
+
+| Tình huống | Recovery |
+| --- | --- |
+| Config mới chưa apply | Hủy operation, giữ current revision |
+| Một phần cohort đã apply | Pause, rollback cohort thành công nếu tương thích |
+| Dynamic reload gây lỗi | Restore previous bundle, verify active digest |
+| Restart rollout gây outage | Stop wave, recover capacity, roll back theo cohort |
+| Schema đã đổi không tương thích | Roll-forward hoặc migrate code/config; không chỉ revert file |
+| Secret cũ đã revoke | Không restore secret compromised; issue credential mới |
+| Policy mới tạo security exposure | Apply emergency policy correction, giữ audit |
+| Network rule làm mất kết nối | Recovery path qua management plane/break-glass đã kiểm soát |
+
+### Rollback plan
+
+- Previous immutable config digest.
+- Target consumer snapshot.
+- Which cohorts already changed.
+- Whether old config works with current app version.
+- Provider/runtime compatibility.
+- Revert rate and concurrency limits.
+- Stop conditions and decision owner.
+- Verification and post-recovery observation.
+
+Không dùng alias `previous` nếu alias có thể bị thay đổi. Lưu digest chính xác.
+
+## 24. Rollback có thể tạo side effects
+
+Một số config update không thể chỉ đổi file về bản cũ:
+- Retry tăng có thể đã tạo duplicate requests.
+- Network policy có thể làm connection mất và client retry.
+- Secret rotation có thể đã revoke credential cũ.
+- Storage policy có thể đã chuyển dữ liệu.
+- Autoscaling thay đổi có thể đã tạo/terminate nodes.
+- Feature flag đã bật có thể đã tạo business side effects.
+
+Vì vậy cần compensation hoặc reconciliation cho side effects. Rollback là phục hồi behavior/config; nó không tự đảo ngược giao dịch, email, payment hay resource đã tạo.
+
+## 25. Drift detection và reconciliation
+
+Sau khi rollout, workload có thể lệch desired config vì manual change, controller lỗi, provider mutation hoặc stale cache.
+
+### Drift types
+
+- **Declared drift:** Git khác registry.
+- **Desired drift:** workload spec khác target config.
+- **Observed drift:** runtime/provider không phản ánh desired revision.
+- **Policy drift:** effective config không còn tuân policy.
+- **Version drift:** consumer dùng config version ngoài support matrix.
+
+### Reconciliation
+
+- Phát hiện drift và phân loại severity.
+- Xác định source of truth.
+- Không tự overwrite khi có manual emergency change chưa được ghi nhận.
+- Tạo remediation operation có owner.
+- Reapply hoặc quarantine tùy policy.
+- Ghi reason, revision và observed evidence.
+- Cập nhật catalog sau khi converge.
+
+### Không auto-heal mù quáng
+
+Nếu một operator cố tình chỉnh config để giảm impact trong incident, auto-reconcile có thể lập tức ghi đè mitigation. Hỗ trợ freeze/hold hoặc temporary override có expiry, owner và audit.
+
+## 26. Config update trong GitOps và controller reconciliation
+
+GitOps thường dùng desired state trong Git, controller reconcile về cluster. Config rollout cần liên kết commit, bundle digest và observed state.
+
+### Quy trình
+
+1. PR thay config bundle hoặc workload reference.
+2. CI validate schema, policy và compatibility.
+3. Review diff và impact preview.
+4. Merge tạo immutable revision.
+5. Controller nhận desired revision.
+6. Rollout engine áp theo cohort.
+7. Controller ghi observed revision/conditions.
+8. Health gates xác nhận.
+9. Catalog hiển thị convergence và drift.
+
+### Tránh reconcile loop
+
+Nếu controller ghi generated defaults ngược lại Git hoặc một controller khác liên tục sửa cùng field, hệ thống có thể oscillate. Phân định field ownership và dùng managed fields/field manager hoặc explicit merge policy. Đừng để hai controller cùng là writer authority.
+
+## 27. Thay đổi policy và network config có phạm vi lớn
+
+Policy/network config có thể tác động admission hoặc traffic ngay khi reconcile.
+
+### Policy bundle
+
+- Audit/report trước enforcement.
+- Đo affected workloads.
+- Cung cấp reason codes/remediation.
+- Canary enforcement.
+- Theo dõi deny rate và exceptions.
+- Enforce theo tenant/cluster cohort.
+- Có emergency rollback/roll-forward.
+
+### Network policy
+
+- Inventory egress/ingress flows.
+- Kiểm tra DNS, service discovery và external endpoints.
+- Chạy connectivity tests.
+- Apply ở sandbox và canary namespace.
+- Theo dõi dropped packets, DNS errors và connection failures.
+- Giữ management/break-glass access theo policy.
+- Không xóa allow rule cũ trước khi traffic mới được xác nhận.
+
+### Không dùng allow-all làm rollback mặc định
+
+Một policy quá rộng có thể giảm outage nhưng mở security exposure. Recovery cần rule hẹp đã được review hoặc temporary exception có scope/expiry.
+
+## 28. Feature flags và shared behavior rollout
+
+Feature flag có thể là cách rollout behavior mới mà không thay toàn bộ config/runtime cùng lúc.
+
+### Dùng flag khi
+
+- Behavior có thể bật/tắt độc lập.
+- Có thể chọn tenant/cohort.
+- Cần canary business behavior.
+- Kill switch có thể giảm impact nhanh.
+- Old/new behavior cùng tồn tại an toàn.
+
+### Flag governance
+
+- Owner, purpose và change ID.
+- Default state.
+- Allowed environment/cohort.
+- Expiry/removal date.
+- Metrics and alert.
+- Authorization boundary.
+- Dependency/data migration.
+- Kill-switch semantics.
+
+Flag không thay thế authorization, network policy hay security enforcement. Nếu flag điều khiển behavior có side effect, cần idempotency và compensation.
+
+## 29. API và operation model cho bulk config rollout
+
+IDP nên biểu diễn bulk update như operation có plan, target snapshot và state riêng.
+
+### API minh họa
+
+~~~text
+POST /v1/config-changes
+GET  /v1/config-changes/{changeId}
+POST /v1/config-changes/{changeId}/preview
+POST /v1/config-changes/{changeId}/validate
+POST /v1/config-changes/{changeId}/approve
+POST /v1/config-changes/{changeId}/apply
+POST /v1/config-changes/{changeId}/pause
+POST /v1/config-changes/{changeId}/resume
+POST /v1/config-changes/{changeId}/rollback
+GET  /v1/config-changes/{changeId}/consumers
+~~~
+
+### Operation contract
+
+- Idempotency key.
+- Expected config digest/revision.
+- Immutable consumer snapshot.
+- Authorization and approver.
+- Dry-run report.
+- Wave schedule and rate limits.
+- State transitions and progress.
+- Pause/resume/cancel semantics.
+- Health gate definitions.
+- Rollback target digest.
+- Audit/evidence references.
+
+HTTP 202 chỉ xác nhận request đã được nhận. Client phải theo dõi từng wave tới khi `VERIFIED` hoặc terminal failure. Partial success cần được biểu diễn rõ, không trả một boolean success chung.
+
+## 30. Audit và change record
+
+Mỗi bulk config change cần truy vết được ai thay gì, ở đâu, khi nào và với bằng chứng nào.
+
+### Change record minh họa
+
+~~~yaml
+apiVersion: idp.example/v1
+kind: ConfigChange
+metadata:
+  changeId: http-profile-rollout-2026-12
+  ownerRef: group:default/runtime-platform
+spec:
+  sourceDigest: sha256:OLD_CONFIG_DIGEST
+  targetDigest: sha256:NEW_CONFIG_DIGEST
+  selectorSnapshot: inventory-revision-882
+  strategy: progressive-waves
+  waves:
+    - name: sandbox
+      maxConsumers: 5
+    - name: production-canary
+      maxConsumers: 3
+    - name: production-general
+      maxConsumers: 20
+  healthGateRef: runtime-config-gates
+  rollbackDigest: sha256:OLD_CONFIG_DIGEST
+status:
+  phase: VERIFIED
+  observedConsumers: 28
+  failedConsumers: 0
+~~~
+
+Schema minh họa. Status phải do orchestrator/controller cập nhật với evidence; không nhận `VERIFIED` từ caller như một field tự khai.
+
+### Audit fields
+
+- Actor/requester/approver/executor.
+- Change ID và reason.
+- Config old/new digest.
+- Target selector và membership snapshot.
+- Validation/approval evidence.
+- Per-consumer operation IDs.
+- Wave timestamps.
+- Observed revision và health results.
+- Rollback/override/exception.
+- Final outcome và post-change review.
+
+## 31. Observability theo config revision và cohort
+
+Dashboard chỉ có service-level aggregate có thể che lỗi ở một cohort hoặc config version.
+
+### Dimensions hữu ích
+
+- Service/environment/tenant/cluster/region.
+- Config ID/version/digest.
+- Desired/observed revision.
+- Wave/cohort.
+- Apply method: reload/restart/reconcile.
+- Operation state/reason code.
+- Application release ID.
+- Dependency class.
+
+Không đưa raw secret, customer ID hoặc high-cardinality arbitrary labels vào metrics. Dùng logs/traces có kiểm soát cho chi tiết operation.
+
+### Metrics
+
+- Consumers targeted/applied/verified/blocked/failed.
+- Config convergence latency.
+- Per-wave success/error rate.
+- Restart and forced termination count.
+- Readiness and time-to-ready.
+- Error rate/latency by config digest.
+- Dependency saturation and queue lag.
+- Policy/network deny rate.
+- Drift count/age.
+- Rollback duration and success.
+- Manual override/exception count.
+- Developer support tickets and toil.
+
+### Alerting
+
+Alert khi:
+- Canary gate fail.
+- Config không converge trong SLO.
+- Drift kéo dài.
+- Consumer chưa rõ owner nằm trong production scope.
+- Rollout vượt rate/capacity budget.
+- Telemetry stale hoặc thiếu cohort dimension.
+- Rollback không thể hoàn tất.
+
+## 32. Emergency update và freeze control
+
+Có trường hợp cần đổi cấu hình khẩn cấp: chặn endpoint độc hại, revoke trust, giảm concurrency khi downstream sắp sập hoặc tắt feature gây mất dữ liệu.
+
+### Emergency workflow
+
+1. Incident/Security authority xác định mục tiêu và scope tối thiểu.
+2. Ghi emergency change ID và owner.
+3. Preview target và affected consumers nếu thời gian cho phép.
+4. Chọn enforcement path đủ nhanh nhưng có audit.
+5. Áp dụng cohort ưu tiên theo risk.
+6. Theo dõi health/security signals.
+7. Pause/freeze các rollout liên quan để tránh config conflict.
+8. Xác minh observed state và business impact.
+9. Thay emergency override bằng config chuẩn đã review.
+10. Post-incident review và retire override.
+
+### Freeze controls
+
+- Freeze config changes theo service/cluster/tenant.
+- Giữ emergency path có quyền hẹp.
+- Không chặn security revocation cần thiết.
+- Ghi override owner, reason và expiry.
+- Tự động cảnh báo khi override gần hết hạn.
+- Reconcile sau khi freeze được gỡ.
+
+Freeze không được trở thành cách né remediation vô thời hạn.
+
+## 33. Case study: cập nhật runtime profile cho 500 workloads
+
+**Bối cảnh:** Runtime Platform muốn thay `http-standard@3.2` bằng `http-standard@4.0`. Version mới giảm request timeout, đổi retry defaults và tăng termination grace period. Có 500 workloads trên 4 cluster, 12 team; 40 workload production critical.
+
+### Bước 1 — Inventory
+
+Catalog và runtime inventory tìm 500 consumers, owner, criticality, cluster, dependencies và observed digest. Có 8 workload thiếu owner và 3 workload drift khỏi declared profile. Các trường hợp này được đưa vào review trước rollout.
+
+### Bước 2 — Version và diff
+
+Platform publish bundle 4.0 immutable. Diff cho thấy:
+- request timeout giảm từ 10 xuống 5 giây.
+- retry max attempts giảm từ 3 xuống 2.
+- termination grace tăng từ 30 lên 60 giây.
+
+Team đánh giá tác động downstream và kiểm tra capacity khi pod restart.
+
+### Bước 3 — Preview và approval
+
+Selector snapshot bao gồm 492 workload có owner và observed state hợp lệ. 8 orphan workloads bị loại khỏi cohort. Production critical có explicit approval. Preview ước lượng 160 workload cần restart; phần còn lại hỗ trợ reload.
+
+### Bước 4 — Canary
+
+Wave 0 chạy sandbox. Wave 1 chọn 5 internal services đại diện HTTP, worker, long-lived connection và database dependency. Theo dõi latency, retry, database connections, restart, readiness và business success.
+
+### Bước 5 — Progressive waves
+
+- Wave 2: 20 workload staging.
+- Wave 3: 30 workload production ít criticality trên cluster A.
+- Wave 4: các team/cluster tiếp theo.
+- Wave 5: 40 critical workloads với owner sign-off và rollout window riêng.
+
+Giới hạn concurrency và delay để tránh restart storm. Mỗi wave phải đạt health gates trước khi mở wave sau.
+
+### Bước 6 — Xử lý lỗi
+
+Một service tăng timeout error vì downstream cần hơn 5 giây; rollout dừng ở cohort đó. Service Owner điều chỉnh app-specific timeout trong giới hạn policy và chạy lại validation. Các workload khác tiếp tục theo wave đã được duyệt.
+
+### Bước 7 — Verification
+
+Controller xác nhận observed digest 4.0 cho 492 consumers. 8 orphan workloads có owner resolution plan. Dashboard không chỉ báo bundle published mà phân biệt verified, blocked và pending. Sau recovery window, profile 3.2 bị chặn cho deployment mới và retire theo lifecycle policy.
+
+## 34. Anti-pattern khi cập nhật cấu hình hàng loạt
+
+| Anti-pattern | Hậu quả | Cách khắc phục |
+| --- | --- | --- |
+| Apply global wildcard ngay lập tức | Blast radius không kiểm soát | Selector snapshot và progressive waves |
+| Chỉ đếm số workload | Bỏ qua criticality/dependency | Blast radius matrix |
+| Dùng alias latest cho production | Config đổi không có release record | Pin version/digest |
+| Sửa bundle đã publish | Không tái lập được state | Immutable versions |
+| Chỉ validate YAML | Behavior vẫn có thể sai | Semantic/policy/capability tests |
+| Không preview target list | Chọn nhầm tenant/service | Dry-run và explicit exclusions |
+| Restart tất cả cùng lúc | Capacity/reconnect storm | Rate limit, jitter và disruption budget |
+| Coi file đã cập nhật là process đã reload | Dashboard báo sai | Active digest/observed status |
+| Auto-reconcile ghi đè incident mitigation | Khôi phục sai config | Freeze/temporary override có expiry |
+| Rollback alias thay vì digest | Không biết config nào được khôi phục | Immutable rollback target |
+| Gộp nhiều thay đổi không liên quan | Khó xác định nguyên nhân | Tách change và dependency links |
+| Không theo dõi drift | Workload lệch lâu dài | Reconciliation và owner |
+| Bỏ qua secret rotation semantics | Mất authentication | Overlap, staged switch, revoke |
+| Không có stop condition | Rollout tiếp tục khi telemetry xấu | Predefined health gates |
+| Chỉ báo một trạng thái success | Che partial failure | Per-wave/per-consumer status |
+
+## 35. Checklist cập nhật cấu hình dùng chung
+
+### Trước change
+
+- [ ] Xác định config type, source of truth và owner.
+- [ ] Publish immutable target version/digest.
+- [ ] Inventory consumers, dependencies, criticality và observed state.
+- [ ] Xây selector có include/exclude và snapshot membership.
+- [ ] Đánh giá blast radius theo count, topology, behavior và recovery.
+- [ ] Validate schema, semantics, policy và provider capability.
+- [ ] Tạo dry-run diff, impact preview và cost estimate.
+- [ ] Chọn approver, wave plan, rate limit và health gates.
+- [ ] Xác định rollback digest và side-effect compensation.
+
+### Trong rollout
+
+- [ ] Revalidate cohort trước mỗi wave.
+- [ ] Apply sandbox/internal canary trước production.
+- [ ] Giới hạn concurrent operations/restarts.
+- [ ] Theo dõi desired và observed revision.
+- [ ] Đo error/latency/dependency/business metrics theo cohort.
+- [ ] Pause khi gate fail hoặc telemetry unknown.
+- [ ] Ghi per-consumer state, reason và operation ID.
+- [ ] Không để retry vượt qua pause/freeze.
+
+### Sau rollout
+
+- [ ] Verify convergence và active config digest.
+- [ ] Xử lý blocked/failed/orphan consumers.
+- [ ] Kiểm tra drift và manual overrides.
+- [ ] Cập nhật service catalog và release record.
+- [ ] Theo dõi SLO trong recovery window.
+- [ ] Retire old config theo deprecation policy.
+- [ ] Thu hồi temporary permissions/overrides.
+- [ ] Ghi post-change review và lessons.
+
+### Câu hỏi tự luyện
+
+1. Vì sao bulk config update cần được quản lý như một release?
+2. Global default, runtime profile và workload override khác nhau thế nào?
+3. Những yếu tố nào làm blast radius lớn hơn số lượng consumer?
+4. Vì sao selector cần snapshot membership và explicit exclusions?
+5. Tại sao production nên pin config digest thay vì dùng alias `latest`?
+6. Một config đúng schema vẫn có thể gây lỗi behavior theo những cách nào?
+7. Làm thế nào để tránh restart storm khi nhiều workload cùng nhận config mới?
+8. Phân biệt PUBLISHED, APPLYING, OBSERVED và VERIFIED.
+9. Khi nào nên dynamic reload và khi nào cần restart?
+10. Vì sao rollback config không tự đảo ngược side effects?
+11. Auto-reconcile có thể gây hại thế nào trong incident?
+12. Những bằng chứng nào cho phép mở wave tiếp theo?
+
+**Kết luận:** cập nhật hàng loạt cấu hình dùng chung an toàn đòi hỏi kiểm soát cả nội dung lẫn phạm vi tác động. IDP cần source-of-truth và ownership rõ, config bundle bất biến, consumer inventory, selector có snapshot, dry-run, approval theo risk, rollout theo wave, rate limit, health gates, observed-state verification và recovery plan. Sau khi rollout, tiếp tục phát hiện drift, quản override có expiry và chỉ retire config cũ khi consumers đã hội tụ. Khi mỗi change có target cụ thể, owner, digest, cohort và stop condition, platform có thể chuẩn hóa cấu hình trên fleet lớn mà vẫn giữ blast radius trong giới hạn có thể quan sát và phục hồi.

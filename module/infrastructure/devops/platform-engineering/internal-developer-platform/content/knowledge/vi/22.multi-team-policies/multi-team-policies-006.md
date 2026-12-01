@@ -1,630 +1,1233 @@
 # Quản lý ngoại lệ bằng lý do, người phê duyệt và thời hạn
 
-Trong một Internal Developer Platform (IDP), các chính sách chung giúp nhiều nhóm phát triển sử dụng tài nguyên và dịch vụ theo cùng một ranh giới. Tuy nhiên, đôi khi một nhóm có nhu cầu hợp lệ chưa được policy hiện tại hỗ trợ: cần thêm quota để xử lý đợt tải đột biến, phải dùng một phiên bản runtime cũ trong thời gian migration, cần mở tạm một network path để điều tra sự cố hoặc phải giữ một tài nguyên lâu hơn thời hạn chuẩn.
+## 1. Vì sao một IDP cần quản lý ngoại lệ có kiểm soát?
 
-Ngoại lệ (policy exception) cho phép xử lý nhu cầu đặc biệt mà vẫn giữ được trách nhiệm và khả năng kiểm soát. Một ngoại lệ hợp lệ cần có lý do cụ thể, phạm vi chính xác, người chịu trách nhiệm, người phê duyệt phù hợp, biện pháp giảm thiểu rủi ro và thời điểm hết hiệu lực. Nếu thiếu những yếu tố này, ngoại lệ dễ trở thành một đường vòng không có kiểm soát và dần biến thành policy mặc định.
+**Internal Developer Platform (IDP)** là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những **lộ trình chuẩn (golden paths)**. Nền tảng cần chính sách chung để bảo vệ dữ liệu, phân quyền giữa các nhóm, kiểm soát quota/chi phí và giữ vận hành nhất quán. Tuy nhiên, thực tế không phải mọi nhu cầu đều vừa khít với cấu hình mặc định.
 
-Trong `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, exception workflow cần tích hợp với service catalog, quota, budget, identity, provisioning và audit. Bài học này trình bày cách phân biệt ngoại lệ với thay đổi policy thông thường, thiết kế quy trình yêu cầu/phê duyệt, đặt thời hạn, xử lý gia hạn và thu hồi, quản lý ngoại lệ khẩn cấp, cũng như đo lường chất lượng quản trị ngoại lệ.
+Một số tình huống thường gặp:
 
-## 1. Ngoại lệ chính sách là gì?
+- Product checkout cần tăng dung lượng PostgreSQL staging trong một đợt kiểm thử tải kéo dài.
+- Nhóm fulfillment cần giữ preview environment lâu hơn TTL chuẩn để đối chiếu kết quả với một hệ thống đối tác.
+- Một migration cần tạm tăng quota hoặc concurrency để hoàn thành trong change window.
+- Một dịch vụ legacy chưa thể chuyển sang profile backup mới trong thời hạn chuẩn vì cần kế hoạch di chuyển dữ liệu.
+- Một incident production yêu cầu rollback qua tuyến vận hành khẩn cấp trong lúc portal hoặc policy service bị gián đoạn.
+- Một team cần một capability thử nghiệm ở staging, nhưng service catalog hiện chưa cấp entitlement mặc định.
 
-Policy exception là quyết định có giới hạn cho phép một chủ thể, dịch vụ hoặc workload tạm thời hoạt động khác với một hoặc nhiều quy tắc đang có hiệu lực. Ngoại lệ có thể nới lỏng một giới hạn, thay đổi một điều kiện hoặc cho phép sử dụng một lựa chọn chưa nằm trong phạm vi thông thường.
+Nếu mọi trường hợp đều bị từ chối, developer có thể tìm đường làm thủ công ngoài IDP. Nếu bất kỳ admin nào cũng có thể bật cờ skipPolicy=true, những ranh giới bảo vệ sẽ mất ý nghĩa. Vì vậy, IDP cần một cơ chế **ngoại lệ (exception)** có lý do, người chịu trách nhiệm, phạm vi chính xác, thời hạn và bằng chứng kiểm tra.
+
+Bài **“Quản lý ngoại lệ bằng lý do, người phê duyệt và thời hạn”** thuộc chương **Chính sách đa nhóm** của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Nội dung tập trung vào cách biến ngoại lệ thành một quyết định quản trị có thể truy vết và tự hết hiệu lực, đồng thời không biến nó thành quyền vượt mọi chính sách.
+
+Sau bài học, người đọc có thể:
+
+1. Phân biệt **override trong miền hợp lệ**, exception, approval cho một hành động và break-glass.
+2. Xác định rule nào được phép miễn trừ, rule nào không có ngoại lệ ở cấp tenant.
+3. Thiết kế exception record với **lý do, bằng chứng, người yêu cầu, người duyệt, target, giá trị được phép và expiry**.
+4. Phân quyền approver theo organization/product/team, tách requester khỏi người phê duyệt khi cần separation of duties.
+5. Áp dụng ngoại lệ ở request, execution và runtime; ngăn sử dụng sai tenant, sai resource hoặc sai input.
+6. Quản lý trạng thái, gia hạn, thu hồi, hết hạn và xử lý resource vẫn tồn tại sau expiry.
+7. Tạo audit, metrics, tests và runbooks để chứng minh ngoại lệ được thực thi đúng.
+
+> **Nguyên tắc:** Ngoại lệ là một quyết định **có phạm vi, có lý do, có người chịu trách nhiệm và có điểm kết thúc**. Nó chỉ miễn đúng rule được phép miễn trong đúng ngữ cảnh được duyệt; không tạo quyền quản trị tổng quát.
+
+## 2. Phân biệt override, exception, approval và break-glass
+
+Những khái niệm này có thể cùng xuất hiện trong một workflow nhưng có ngữ nghĩa khác nhau.
+
+| Khái niệm | Ý nghĩa | Ví dụ | Hiệu lực |
+| --- | --- | --- | --- |
+| **Override** | Người dùng chọn giá trị khác default nhưng vẫn nằm trong miền được phép | TTL default 24 giờ, chọn 48 giờ trong max 72 | Theo request/config, không cần miễn rule |
+| **Approval** | Người có thẩm quyền chấp thuận một hành động hoặc thay đổi cụ thể | Duyệt resize DB production đã nằm trong policy | Gắn với target/action/plan |
+| **Exception** | Cho phép một trường hợp vượt một rule được xác định là exception-eligible | Tăng quota staging lên mức tạm thời cao hơn | Scope và thời hạn rõ |
+| **Break-glass** | Quy trình khẩn cấp cho thao tác cần thiết khi quy trình thường không đáp ứng | Rollback production trong incident | Rất ngắn hạn, kiểm soát chặt và hậu kiểm |
+| **Policy change** | Thay đổi chính quy tắc cho phạm vi được quản trị | Organization đổi max TTL từ 72 xuống 96 giờ | Versioned, có owner và rollout |
+| **Compensating control** | Biện pháp giảm rủi ro khi một điều kiện được miễn | Chỉ cho phép network private, bật alert tăng cường | Đi cùng exception nếu policy yêu cầu |
+
+### 2.1. Override không phải exception
+
+Nếu team được phép chọn preview TTL từ 1 đến 72 giờ, chọn 48 giờ chỉ là override hợp lệ. Không cần tạo exception record hay yêu cầu người duyệt. Backend vẫn xác minh quota, owner và các điều kiện khác.
+
+Nếu team muốn TTL 96 giờ trong khi hard cap là 72 và rule có cơ chế miễn trừ, đây mới là yêu cầu exception. Nếu cap được phân loại **non-exceptionable**, request phải bị từ chối; approver không thể tự tạo quyền vượt nó.
+
+### 2.2. Approval không tự thay đổi policy
+
+Một approver có thể duyệt một operation đã hợp lệ theo policy, ví dụ production deployment trong change window. Điều đó không có nghĩa họ được phép thay policy global, nới data residency hoặc bỏ encryption.
+
+### 2.3. Break-glass không phải exception thông thường
+
+Break-glass dùng trong tình huống khẩn cấp, thường có identity, credential và audit path riêng. Nó có thể cho phép một hành động phục hồi đã định trước trong điều kiện bất thường, nhưng không nên mở mọi rule thành có thể miễn.
+
+### 2.4. Policy change không nên giả dạng exception
+
+Nếu nhiều product liên tục cần cùng một ngoại lệ, có thể default hoặc policy hiện tại không phù hợp. Thay vì cấp hàng trăm exception giống nhau, policy owner nên đánh giá thay đổi chính sách chính thức, có version, review và rollout.
+
+## 3. Phân loại rule trước khi cho phép exception
+
+Không phải mọi rule đều có thể miễn trừ. Một registry nên mô tả **exception eligibility** của từng rule.
+
+| Loại rule | Ví dụ | Có thể miễn ở cấp tenant? | Hướng xử lý |
+| --- | --- | --- | --- |
+| Legal/regulatory invariant | Data residency bắt buộc theo pháp luật | Không, nếu quy định không cho phép | Deny; escalation tới authority có thẩm quyền nếu cần diễn giải quy định |
+| Organization non-exceptionable guardrail | Production DB phải mã hóa | Không theo quy trình exception tenant | Deny; tìm giải pháp tuân thủ |
+| Security hard prohibition | Không cấp raw secret qua log/Git | Thường không | Deny và xử lý theo security policy |
+| Delegated hard limit | Quota team/product có ngưỡng tăng tạm thời được duyệt | Có, nếu rule cho phép | Exception với owner/expiry |
+| Operational constraint | TTL preview, concurrency, maintenance window | Có thể | Scope, reason, duration, safeguards |
+| Soft limit | Budget warning, recommended profile | Thường không cần exception | Warn/approval theo policy |
+| Compatibility transition | Legacy resource chưa đạt baseline mới | Có thể có transition record | Migration plan và deadline |
+| Emergency control | Rollback/containment trong incident | Theo break-glass procedure | Emergency authorization, audit và hậu kiểm |
+
+### 3.1. Non-exceptionable phải là một thuộc tính rõ ràng
+
+Không nên dựa vào tên rule hoặc suy đoán approver nào có quyền. Policy registry cần khai báo:
+
+- Rule ID và version.
+- Phạm vi áp dụng.
+- Loại rule và mức độ bắt buộc.
+- Exception eligibility true/false.
+- Những authority có quyền phê duyệt nếu true.
+- Các điều kiện bắt buộc và compensating controls.
+- Thời hạn tối đa, số lần dùng và khả năng gia hạn.
+- Hiệu lực với in-flight operations và resource hiện hữu ra sao.
+
+Một tenant-admin không được tự đánh dấu rule organization thành exceptionEligible. Quyền sửa **rule classification** phải thuộc policy governance owner ở cấp phù hợp.
+
+### 3.2. Không miễn điều kiện chỉ vì có ngân sách
+
+Product có ngân sách lớn không thể mua quyền đặt dữ liệu restricted ở region bị cấm. Có đủ quota không cho phép bỏ encryption. Có incident khẩn cấp không tự động hợp thức hóa một hành động trái quy định pháp lý.
+
+### 3.3. Có thể miễn một phần, không miễn cả policy bundle
+
+Một request có thể xin tăng storage 200 GiB lên 300 GiB, trong khi vẫn giữ encryption, backup, private networking và approved region. Exception chỉ nên thay đổi **một tập điều kiện nhỏ được nêu rõ**, không bật một công tắc bỏ toàn bộ policy.
+
+## 4. Các nguyên tắc thiết kế ngoại lệ
+
+Một hệ thống exception tốt nên đáp ứng những nguyên tắc sau:
+
+1. **Explicit:** không có exception ngầm từ admin role, environment variable hoặc payload tùy ý.
+2. **Scoped:** gắn với tenant, resource, action, environment, field và giá trị được miễn.
+3. **Justified:** có lý do cụ thể, mục tiêu, tác động và bằng chứng.
+4. **Authorized:** người duyệt có authority trên rule và target; requester không tự phê duyệt khi cần separation of duties.
+5. **Time-bound:** có effective time và expiry, không tồn tại vô thời hạn.
+6. **Least privilege:** chỉ mở đúng capability/giới hạn cần thiết.
+7. **Auditable:** lưu quyết định, phiên bản policy, actor, approver, thay đổi và lần sử dụng.
+8. **Re-evaluable:** kiểm tra lại ở execution và runtime theo semantics đã công bố.
+9. **Revocable:** có thể thu hồi khi rủi ro, owner hoặc điều kiện thay đổi.
+10. **Actionable:** developer biết cần làm gì khi bị từ chối hoặc exception sắp hết hạn.
+11. **Safe on expiry:** hết hạn không đồng nghĩa xóa mù quáng dữ liệu đang hoạt động.
+12. **Governed:** ngoại lệ lặp lại nhiều lần phải được xem xét thành policy change hoặc cải thiện golden path.
+
+## 5. Một exception record cần có những gì?
+
+Một exception record là **đối tượng quản trị có vòng đời**, không chỉ là một dòng ghi chú trong ticket.
+
+### 5.1. Các nhóm trường
+
+| Nhóm | Trường gợi ý | Mục đích |
+| --- | --- | --- |
+| Identity | exceptionId, tenantId, requesterId | Xác định bản ghi và chủ thể |
+| Target | serviceId, resourceId, environment, provider scope | Giới hạn đối tượng |
+| Rule | ruleId, policyBundleVersion, exceptionType | Xác định rule được miễn |
+| Requested change | field, requestedValue, maxUnits, action | Nêu chính xác nội dung |
+| Reason | reasonCode, rationale, businessImpact | Giải thích nhu cầu |
+| Evidence | ticketRef, incidentRef, planDigest, estimateRef | Chứng minh bối cảnh |
+| Risk | severity, dataClass, riskAssessment | Đánh giá hậu quả |
+| Safeguards | compensatingControls, monitoring, rollback | Giảm rủi ro |
+| Approval | approverId, authorityRef, decision, decidedAt | Chứng minh thẩm quyền |
+| Time | requestedAt, effectiveFrom, expiresAt, timezone | Xác định hiệu lực |
+| Usage | maxUses, usedCount, operationIds | Hạn chế số lần sử dụng |
+| Lifecycle | status, revokedAt, closedAt, outcome | Quản lý trạng thái |
+| Audit | createdVersion, updatedVersion, correlationId | Truy vết thay đổi |
+
+Không phải mọi exception cần mọi trường. Một exception tăng concurrency staging có thể ít rủi ro hơn exception mở network access. Nhưng **lý do, target, rule, approver, expiry và audit** là nền tảng.
+
+### 5.2. Schema JSON minh họa
+
+~~~json
+{
+  "exceptionId": "exc-731",
+  "status": "APPROVED",
+  "tenantId": "tnt-checkout",
+  "target": {
+    "serviceId": "checkout/checkout-api",
+    "resourceLogicalId": "tnt-checkout/checkout-api/staging/postgres",
+    "environment": "staging"
+  },
+  "rule": {
+    "ruleId": "staging.postgres.storage.max",
+    "policyVersion": "tenant-guardrails@v12",
+    "exceptionClass": "EXCEPTION_ELIGIBLE"
+  },
+  "requestedOverride": {
+    "field": "storageGiB",
+    "currentMaximum": 200,
+    "approvedMaximum": 300
+  },
+  "reason": {
+    "code": "TIME_BOUND_LOAD_TEST",
+    "text": "Kiểm thử tải cho đợt migration dữ liệu tháng này",
+    "businessImpact": "Cần hoàn tất trước change window"
+  },
+  "evidence": [
+    {"type": "change-ticket", "ref": "CHG-1842"},
+    {"type": "cost-estimate", "ref": "estimate-882"}
+  ],
+  "approval": {
+    "requestedBy": "user-741",
+    "approvedBy": "user-209",
+    "authorityRef": "product-budget-approver",
+    "decidedAt": "2026-12-01T10:00:00Z"
+  },
+  "effectiveFrom": "2026-12-01T10:05:00Z",
+  "expiresAt": "2026-12-08T10:05:00Z",
+  "maxUses": 1,
+  "usedCount": 0,
+  "compensatingControls": [
+    "private-network-only",
+    "daily-cost-alert",
+    "verified-cleanup"
+  ]
+}
+~~~
+
+Đây là schema minh họa, không phải định dạng bắt buộc của một sản phẩm cụ thể. Trong production, cần schema validation, immutable decision history, field-level access và cách lưu evidence references an toàn.
+
+### 5.3. Không cho client tự khai approver
+
+Request body có thể chứa requester rationale, nhưng approvedBy, decision, effectiveFrom và status=APPROVED phải được ghi bởi approval service hoặc actor có thẩm quyền. Không tin các trường này khi chúng đến từ browser, CLI hay CI bot.
+
+### 5.4. Lưu cả requested và approved values
+
+Không chỉ ghi “đã duyệt exception”. Cần giữ:
+
+- Giá trị ban đầu theo policy.
+- Giá trị developer yêu cầu.
+- Giá trị cuối cùng được duyệt.
+- Giá trị thực tế đã áp.
+- Resource/operation nào đã sử dụng exception.
+
+Nếu approver chỉ duyệt tối đa 250 GiB nhưng request ban đầu xin 300 GiB, hệ thống phải thực thi **250 GiB**, hoặc yêu cầu requester xác nhận bản thay đổi; không dùng con số lớn hơn trong payload ban đầu.
+
+## 6. Lý do và bằng chứng: làm cho yêu cầu có thể đánh giá
+
+Trường reason kiểu “urgent”, “need more capacity” hoặc “business request” thường không đủ để người duyệt hiểu rủi ro.
+
+### 6.1. Một lý do tốt trả lời năm câu hỏi
+
+1. **Vì sao** policy hiện tại không đáp ứng?
+2. **Cần thay đổi điều gì**, ở resource/action nào?
+3. **Trong bao lâu** và deadline kinh doanh là khi nào?
+4. **Tác động nếu không duyệt** là gì?
+5. **Rủi ro và biện pháp bù** đã được tính đến chưa?
+
+### 6.2. Reason code và narrative
+
+Có thể dùng reason codes để phân tích xu hướng:
+
+- TIME_BOUND_LOAD_TEST
+- DATA_MIGRATION_WINDOW
+- PRODUCTION_INCIDENT_RECOVERY
+- LEGACY_COMPATIBILITY
+- PROVIDER_CAPACITY_CONSTRAINT
+- SECURITY_REMEDIATION
+- BUSINESS_DEADLINE
+
+Reason code không thay phần mô tả. Ví dụ:
+
+**Chưa đủ:** “Cần tăng storage vì gấp.”
+
+**Tốt hơn:** “Đợt kiểm thử migration cho checkout staging cần 300 GiB trong bảy ngày để xác nhận tốc độ copy và rollback. Hiện profile giới hạn 200 GiB. Change ticket CHG-1842 đã có owner; chi phí tăng được product budget owner xác nhận. Sau test, workflow sẽ thu nhỏ về 200 GiB và xác minh dung lượng.”
+
+### 6.3. Evidence phải có nguồn và quyền truy cập
+
+Evidence có thể là:
+
+- Change ticket hoặc incident ID.
+- IaC plan digest.
+- Cost estimate và assumptions.
+- Security review.
+- Dependency/impact analysis.
+- Data migration plan.
+- Backup/restore test result.
+- Owner acknowledgement.
+
+Không copy raw secret, customer data hoặc nội dung ticket nhạy cảm vào exception record nếu chỉ cần một reference. Người duyệt phải có quyền đọc evidence tương ứng; link không được biến thành một đường bypass data access.
+
+### 6.4. Tránh lý do tự động trở thành giấy phép
+
+Một incident reference không tự cho phép mọi action. Hệ thống vẫn cần xác minh người duyệt, rule eligibility, target, scope, time window và required controls. **Có incident không đồng nghĩa được bỏ mọi policy.**
+
+## 7. Ai có quyền phê duyệt? Thiết kế authority theo rule và scope
+
+Người duyệt cần có **thẩm quyền đối với rule được miễn và target cụ thể**, không chỉ có một role chung mang tên admin.
+
+### 7.1. Ví dụ ma trận authority
+
+| Loại exception | Requester | Approver phù hợp | Điều kiện bổ sung |
+| --- | --- | --- | --- |
+| Tăng preview TTL trong staging | Developer/maintainer | Team hoặc product owner được ủy quyền | TTL cap phải exception-eligible |
+| Tăng DB storage staging | Service owner | Product budget owner + data/platform owner nếu cần | Cost estimate và cleanup plan |
+| Tăng quota product | Product admin | Organization capacity/budget authority | Kiểm tra provider capacity |
+| Legacy backup transition | Service owner | Data protection/security owner | Migration deadline và evidence |
+| Production destructive action | Maintainer/operator | Authorized production approver | Backup, retention, target verification |
+| Shared Kafka capacity | Consumer tenant | Owning platform team + capacity approver | Prefix, partitions, cost/usage |
+| Security rule exception | Authorized service owner | Security governance authority nếu rule cho phép | Compensating controls |
+| Break-glass incident action | Incident commander/operator | Emergency authority theo runbook | Audit độc lập và hậu kiểm |
+
+Đây là ví dụ governance; tổ chức cần xác định vai trò thực tế. **Không suy đoán rằng mọi platform admin đều là security approver hoặc budget owner.**
+
+### 7.2. Separation of duties
+
+Với action rủi ro cao, người yêu cầu không được tự phê duyệt chính mình. Có thể yêu cầu:
+
+- Requester và approver khác principal.
+- Approver thuộc group được xác minh.
+- Approver không phải owner duy nhất của resource đang xin xóa.
+- Một số thay đổi cần hai bên: product/budget owner và security/platform owner.
+- Approver không được duyệt vượt authority delegation của chính họ.
+
+Không phải mọi exception nhỏ đều cần hai người duyệt; kiểm soát nên **tương xứng với rủi ro**.
+
+### 7.3. Approval theo ngưỡng và loại rủi ro
 
 Ví dụ:
 
-- Team Finance cần tăng quota database từ 10 lên 14 trong hai tuần để chạy migration.
-- Một dịch vụ cần giữ runtime cũ thêm 30 ngày trong khi hoàn tất nâng cấp dependency.
-- On-call cần mở quyền đọc dữ liệu production trong một giờ để điều tra incident.
-- Một workload cần tạm dùng region khác vì region chuẩn đang thiếu capacity.
-- Một pipeline cần quyền publish bổ sung trong thời gian chuyển registry.
-- Một preview environment cần kéo dài TTL để phục vụ đợt kiểm thử với đối tác.
+- TTL staging tăng thêm 12 giờ: team owner duyệt.
+- Storage staging tăng 100 GiB trong bảy ngày: product budget owner duyệt.
+- Production DB public access: không có exception nếu organization cấm tuyệt đối.
+- Thay đổi encryption key hoặc data region: security/data governance review theo rule.
+- Production delete: approver độc lập + retention verification.
 
-Ngoại lệ không phải là cách bỏ qua policy tùy ý. Nó là một quyết định được ghi nhận, có owner, có thời hạn và có thể được kiểm tra lại. Nếu nhu cầu trở nên thường xuyên hoặc kéo dài, cần xem xét sửa policy hoặc service catalog chính thức thay vì tiếp tục gia hạn exception.
+### 7.4. Delegated authority cần giới hạn
 
-## 2. Phân biệt exception với các cơ chế gần giống
+Một product admin có thể được quyền duyệt tăng quota của product tới mức 20% tăng trong một kỳ, nhưng không được tự cấp quyền vượt quota organization hoặc provider account. Authority record nên có:
 
-Một số yêu cầu có vẻ giống nhau nhưng cần quy trình khác nhau.
+- Scope tenant/resource/action.
+- Maximum value hoặc threshold.
+- Effective period và expiry.
+- Quyền delegation hay không.
+- Rule classes được duyệt.
+- Nguồn cấp quyền và audit.
 
-| Cơ chế | Khi nào dùng | Ví dụ |
-|---|---|---|
-| Policy exception | Một trường hợp cụ thể cần khác quy tắc hiện hành | Cho một service vượt quota trong 14 ngày |
-| Policy change | Quy tắc chung cần thay đổi cho nhiều đối tượng hoặc trong thời gian dài | Tăng quota mặc định cho mọi team thuộc business unit |
-| Standard entitlement | Quyền hoặc hạn mức đã được cấp theo vai trò/nhóm | Team được phép tạo database staging theo quota chuẩn |
-| Break-glass access | Truy cập khẩn cấp khi quy trình thường không đáp ứng thời gian phản ứng | On-call cần quyền quản trị tạm thời trong incident nghiêm trọng |
-| Temporary resource lease | Một tài nguyên hoặc quyền được cấp theo thời hạn chuẩn của workflow | Preview environment có TTL 72 giờ |
-| Risk acceptance | Người có thẩm quyền chấp nhận một rủi ro đã được mô tả | Chấp nhận tạm thời một finding có biện pháp giảm thiểu |
+## 8. Phạm vi exception: càng chính xác càng tốt
 
-Một break-glass access có thể đồng thời là một exception, nhưng thường có quy trình khẩn cấp riêng. Risk acceptance cũng có thể là một phần của exception, nhưng cần ghi rõ ai chấp nhận rủi ro và phạm vi chấp nhận. Không nên dùng một trạng thái chung cho tất cả các cơ chế này.
+Một exception rộng như “checkout được phép dùng PostgreSQL lớn” rất khó kiểm soát. Nên giới hạn theo nhiều chiều.
 
-## 3. Khi nào nên cho phép ngoại lệ?
+### 8.1. Các chiều scope
 
-Ngoại lệ phù hợp khi nhu cầu có lý do nghiệp vụ hoặc kỹ thuật xác đáng, phạm vi có thể giới hạn và rủi ro có thể quản lý được.
+- Organization/product/team tenant.
+- Service và resource logical ID.
+- Environment (development/staging/production).
+- Capability/resource kind.
+- Action (create, resize, deploy, delete, read).
+- Field và value/range được miễn.
+- Provider/account/region.
+- Data classification.
+- Thời gian, số lần sử dụng và quota units.
+- Operation/plan digest hoặc release revision.
 
-Các trường hợp thường phù hợp:
+### 8.2. Một exception không nên rộng hơn nhu cầu
 
-- Sự cố hoặc hoạt động khôi phục cần quyền/tài nguyên tạm thời.
-- Migration có kế hoạch và ngày kết thúc rõ ràng.
-- Thử nghiệm có kiểm soát trước khi đưa capability mới vào catalog.
-- Nhu cầu tải đột biến có thời hạn.
-- Yêu cầu tương thích với đối tác hoặc hệ thống legacy trong giai đoạn chuyển tiếp.
-- Provider gặp hạn chế tạm thời và có phương án thay thế được đánh giá.
+| Yêu cầu | Scope quá rộng | Scope tốt hơn |
+| --- | --- | --- |
+| Test storage bảy ngày | Mọi DB checkout | DB staging cụ thể của checkout-api |
+| Tăng preview TTL | Toàn organization | Một team/service hoặc batch có giới hạn |
+| Cho phép provider profile mới | Tất cả environments | Staging, một product, một profile version |
+| Production rollback | Toàn cluster | Một service, một release/operation |
+| Migration backup | Mọi database legacy | Tập resource IDs có inventory và deadline |
+| Shared Kafka | Consumer được admin cluster | Topic prefix và quota cụ thể |
 
-Ngoại lệ không phù hợp nếu:
+### 8.3. Scope cần ràng buộc với resource identity
 
-- Không có owner chịu trách nhiệm.
-- Không xác định được resource, service hoặc environment cụ thể.
-- Lý do chỉ là “cần cho tiện” mà không có tác động hoặc kế hoạch.
-- Yêu cầu vi phạm ranh giới không thể miễn trừ như điều kiện pháp lý bắt buộc.
-- Không có biện pháp giảm thiểu rủi ro cho quyền hoặc cấu hình nhạy cảm.
-- Không thể xác định thời điểm kết thúc hoặc cách thu hồi.
-- Cùng một ngoại lệ được gia hạn nhiều lần mà không có kế hoạch giải quyết nguyên nhân gốc.
+Resource display name có thể trùng giữa tenants. Dùng **immutable logical ID**, tenant ID, provider account/region và external binding đã xác minh. Không cấp exception dựa trên tên “checkout-db” do client tự gửi.
 
-Một ngoại lệ bị từ chối cần có reason code và hướng xử lý thay thế, chẳng hạn chọn dịch vụ đã được phê duyệt, giảm scope hoặc gửi đề xuất thay đổi policy.
+### 8.4. Scope không tự tạo quyền truy cập
 
-## 4. Nguyên tắc thiết kế exception governance
+Exception về quota không cấp quyền đọc secret. Exception về TTL không cấp quyền sửa resource của tenant khác. Actor vẫn cần **authorization độc lập** cho hành động được miễn rule.
 
-Một quy trình ngoại lệ tốt nên tuân theo các nguyên tắc sau:
+## 9. Thời hạn: bắt đầu, hết hạn và cách tính hiệu lực
 
-1. **Lý do có thể kiểm chứng:** mô tả nhu cầu, tác động nếu không được duyệt và bằng chứng liên quan.
-2. **Phạm vi tối thiểu:** chỉ áp dụng cho subject, service, resource, action, environment và điều kiện cần thiết.
-3. **Owner rõ ràng:** có người chịu trách nhiệm triển khai, giám sát và đóng ngoại lệ.
-4. **Phê duyệt đúng thẩm quyền:** approver phải có quyền với loại rủi ro hoặc ngân sách liên quan.
-5. **Tách biệt trách nhiệm:** người yêu cầu không tự phê duyệt ngoại lệ rủi ro cao nếu policy yêu cầu kiểm soát độc lập.
-6. **Thời hạn bắt buộc:** có `starts_at` và `expires_at`, không dùng trạng thái tạm thời vô thời hạn.
-7. **Biện pháp bù trừ:** ghi rõ cách giảm rủi ro trong thời gian exception có hiệu lực.
-8. **Tự động thực thi:** policy engine và workflow phải áp dụng đúng phạm vi và thời hạn đã duyệt.
-9. **Gia hạn có đánh giá lại:** renew là một quyết định mới, không chỉ kéo dài timestamp.
-10. **Audit đầy đủ:** lưu requester, approver, policy version, lý do, điều kiện và kết quả thu hồi.
+Một exception “có expiry” vẫn có thể gây rủi ro nếu hệ thống không xác định thời điểm và semantics chính xác.
 
-## 5. Phân loại ngoại lệ theo rủi ro
+### 9.1. Các mốc thời gian
 
-Không phải ngoại lệ nào cũng cần cùng một cấp phê duyệt. Có thể phân loại theo mức độ ảnh hưởng và loại policy bị nới lỏng.
+- requestedAt: khi requester gửi.
+- decidedAt: khi approver ra quyết định.
+- effectiveFrom: thời điểm exception bắt đầu có hiệu lực.
+- expiresAt: thời điểm exception không còn được sử dụng.
+- lastUsedAt: lần gần nhất được dùng.
+- closedAt: khi hoàn tất/đóng.
+- revokedAt: khi bị thu hồi trước hạn.
 
-| Mức | Ví dụ | Kiểm soát gợi ý |
-|---|---|---|
-| Low | Tăng nhẹ quota preview trong thời gian ngắn | Team owner phê duyệt, TTL ngắn, cảnh báo budget |
-| Moderate | Dùng runtime chưa nằm trong danh mục chuẩn cho một service | Platform owner review, security scan, kế hoạch nâng cấp |
-| High | Vượt budget production, mở network path hoặc truy cập dữ liệu nhạy cảm | Owner nghiệp vụ và chuyên môn liên quan phê duyệt độc lập, kiểm soát bổ sung và audit tăng cường |
-| Critical / Emergency | Break-glass quyền đặc quyền trong incident đang diễn ra | Incident commander/on-call authority, TTL rất ngắn, ghi nhận sau hành động và review bắt buộc |
+Lưu thời gian theo UTC, có timezone rõ ở giao diện, và dùng đồng hồ hệ thống được đồng bộ. Không lưu ngày hết hạn mơ hồ như “hết ngày thứ Sáu” mà không biết múi giờ.
 
-Mức phân loại cần dựa trên policy catalog của tổ chức. Ví dụ, tăng quota compute có thể là Low ở môi trường development nhưng High ở production nếu ảnh hưởng ngân sách lớn hoặc capacity dùng chung.
+### 9.2. Expiry không nhất thiết bằng lifecycle của resource
 
-### 5.1. Phân loại theo loại policy
+Một exception cho phép **tạo** DB profile lớn trong 24 giờ có thể hết hạn sau khi tạo; DB vẫn tiếp tục tồn tại. Khi expiry đến, hệ thống cần biết:
 
-Có thể dùng nhóm policy để xác định approver:
+- Cấm sử dụng exception cho **operation mới**.
+- Resource đã tạo có được grandfathered trong thời hạn khác không?
+- Có phải resize/migrate/cleanup trước deadline không?
+- Ai là owner xử lý resource còn tồn tại?
+- Có cần một compliance finding hay reminder không?
 
-- Quota/capacity: platform capacity owner hoặc team owner.
-- Budget/cost: budget owner hoặc FinOps/Finance.
-- Security/identity: security owner hoặc IAM owner.
-- Network/data residency: network/security/data governance.
-- Service allowlist/runtime: platform owner và service owner.
-- Production change: service owner/on-call/change authority.
+**Hết quyền tạo mới** khác **hết quyền vận hành resource đã tạo**. Phải nêu rõ trong exception contract.
 
-Một exception có thể chạm nhiều nhóm policy. Khi đó, workflow cần thu thập đủ quyết định cần thiết; một approver không thể tự động thay mặt tất cả các owner khác.
+### 9.3. TTL nên ngắn và phù hợp mục đích
 
-## 6. Thông tin bắt buộc trong một yêu cầu ngoại lệ
+Một exception staging phục vụ test vài ngày không nên có expiry sáu tháng. Một legacy migration có thể cần dài hơn, nhưng nên chia thành milestones và review định kỳ. Không dùng “never expires” cho ngoại lệ thông thường.
 
-Yêu cầu cần đủ dữ liệu để approver đánh giá mà không phải hỏi lại nhiều vòng.
+### 9.4. One-time, limited-use hay duration-based?
 
-| Trường | Mục đích |
-|---|---|
-| `exception_id` | Định danh duy nhất |
-| `requester_id` | Người hoặc workload gửi yêu cầu |
-| `owner_team` | Nhóm chịu trách nhiệm thực hiện và đóng exception |
-| `service_id` | Dịch vụ bị ảnh hưởng |
-| `environment` | Development, staging, production hoặc preview |
-| `resource_scope` | Resource, project, namespace hoặc account cụ thể |
-| `policy_id` | Quy tắc cần ngoại lệ |
-| `requested_change` | Mức hoặc điều kiện muốn thay đổi |
-| `business_reason` | Lý do nghiệp vụ/kỹ thuật |
-| `impact_if_denied` | Tác động nếu không được duyệt |
-| `risk_assessment` | Rủi ro và khả năng ảnh hưởng |
-| `compensating_controls` | Biện pháp giảm thiểu |
-| `starts_at` | Thời điểm bắt đầu hiệu lực |
-| `expires_at` | Thời điểm hết hiệu lực |
-| `rollback_or_exit_plan` | Cách trở về policy chuẩn |
-| `evidence_refs` | Incident, change, test hoặc tài liệu liên quan |
-| `approver_role` | Vai trò cần phê duyệt |
+- **One-time:** dùng một lần cho một operation.
+- **Limited-use:** tối đa N operations hoặc N units.
+- **Duration-based:** mọi action hợp lệ trong khoảng thời gian.
+- **Resource-lifetime:** cho một resource cụ thể tồn tại theo điều kiện đã duyệt; cần review/renewal riêng.
 
-### 6.1. Lý do phải mô tả được nhu cầu
+Chọn kiểu phù hợp. Một exception duration-based cho phép team tạo 100 DB trong 24 giờ khác một exception one-time cho một DB staging.
 
-Một lý do như “cần thêm quyền” không đủ. Mô tả tốt cho biết công việc nào bị chặn, vì sao policy chuẩn không đáp ứng, tác động tới người dùng hoặc deadline và tại sao phương án chuẩn khác không phù hợp.
+## 10. Workflow vòng đời exception
 
-Ví dụ tốt: “`invoice-api` cần tăng thêm 4 database connection slots trong 7 ngày để chạy migration dữ liệu đã được duyệt theo CHG-2048; sau migration, connection pool trở về cấu hình chuẩn 20.”
+Một state machine giúp tránh tình trạng request đã duyệt nhưng chưa biết đã được sử dụng, hết hạn hay thu hồi.
 
-### 6.2. Scope phải cụ thể
+~~~mermaid
+stateDiagram-v2
+    [*] --> DRAFT
+    DRAFT --> SUBMITTED: Requester submits rationale and evidence
+    SUBMITTED --> REJECTED: Invalid or denied
+    SUBMITTED --> PENDING_APPROVAL: Eligibility and scope pass
+    PENDING_APPROVAL --> REJECTED: Approver denies
+    PENDING_APPROVAL --> APPROVED: Authorized approval
+    APPROVED --> ACTIVE: Effective time reached
+    APPROVED --> EXPIRED: Expiry before activation
+    ACTIVE --> PARTIALLY_USED: Limited-use exception consumed
+    ACTIVE --> EXPIRED: Expiry reached
+    PARTIALLY_USED --> ACTIVE: Remaining uses valid
+    PARTIALLY_USED --> EXPIRED: Expiry reached
+    ACTIVE --> REVOKED: Authority revokes
+    PARTIALLY_USED --> REVOKED: Authority revokes
+    ACTIVE --> CONSUMED: One-time use completed
+    PARTIALLY_USED --> CONSUMED: Use limit reached
+    CONSUMED --> CLOSED: Resource/operation follow-up complete
+    EXPIRED --> CLOSED: Follow-up and audit complete
+    REVOKED --> CLOSED: Cleanup/review complete
+    REJECTED --> CLOSED
+~~~
 
-Tránh yêu cầu kiểu “cho team Finance quyền admin”. Hãy chỉ rõ service, resource, action và environment. Nếu có thể, dùng danh sách resource ID hoặc selector có giới hạn, không áp dụng wildcard toàn organization.
+Tên trạng thái có thể khác trong implementation. Điều quan trọng là phân biệt **đã được duyệt**, **đang có hiệu lực**, **đã sử dụng**, **đã hết hạn/thu hồi** và **đã đóng công việc hậu kỳ**.
 
-### 6.3. Thời gian phải có ý nghĩa
+### 10.1. Transition phải có guard
 
-Thời hạn cần phù hợp với nhiệm vụ. Nếu công việc dự kiến kéo dài hai ngày, không nên xin 90 ngày chỉ để tránh gia hạn. Nếu cần thời gian dự phòng, nêu rõ lý do và mức tối đa theo policy.
+Ví dụ:
 
-## 7. Xác định người yêu cầu, owner và approver
+- SUBMITTED → APPROVED chỉ khi approver active và có authority.
+- APPROVED → ACTIVE chỉ khi tới effectiveFrom, chưa expiry/revoke và target/policy version còn phù hợp.
+- ACTIVE → CONSUMED chỉ sau khi operation sử dụng exception được ghi nhận bền vững.
+- ACTIVE → EXPIRED theo thời gian authoritative.
+- EXPIRED → CLOSED chỉ khi resource/operation follow-up đã được xử lý hoặc được chuyển cho owner với trạng thái rõ.
 
-Ba vai trò này cần được phân biệt.
+Không cho client tự set status bằng PATCH API.
 
-| Vai trò | Trách nhiệm |
-|---|---|
-| Requester | Nêu nhu cầu, phạm vi, thời gian và bằng chứng |
-| Exception owner | Chịu trách nhiệm thực hiện, giám sát, đóng và xử lý khi hết hạn |
-| Approver | Đánh giá rủi ro và chấp thuận trong phạm vi thẩm quyền |
-| Policy owner | Duy trì quy tắc gốc và xác định điều kiện exception được phép |
-| Executor | Workflow hoặc automation áp dụng exception trong hệ thống đích |
-| Reviewer/Auditor | Kiểm tra việc tuân thủ, thời hạn và bằng chứng |
+### 10.2. Pending approval không được áp dụng sớm
 
-Một người có thể giữ nhiều vai trò ở ngoại lệ rủi ro thấp nếu policy cho phép. Với ngoại lệ đặc quyền hoặc production, nên tách requester và approver; approver cần độc lập với người thực hiện thay đổi khi mức rủi ro yêu cầu.
+Một request đang PENDING_APPROVAL không thể tạo side effect chỉ vì operation đã có ID. Worker phải kiểm tra trạng thái exception/approval và target digest trước khi chạy.
 
-### 7.1. Approver theo phạm vi
+### 10.3. Retry không được đếm số lần dùng nhiều lần
 
-Approver phải có thẩm quyền đúng với loại quyết định:
+Limited-use exception cần **atomic consumption** theo idempotency/operation ID. Khi workflow retry hoặc message duplicate, không trừ thêm lượt sử dụng cho cùng một operation.
 
-- Team lead có thể duyệt quota trong allocation đã được business unit cấp.
-- Finance/FinOps có thể duyệt phần vượt ngân sách.
-- Security có thể đánh giá ngoại lệ security control.
-- Data owner có thể duyệt truy cập hoặc thay đổi liên quan dữ liệu.
-- Platform owner có thể duyệt thay đổi cấu hình dịch vụ nền tảng.
-- Incident commander có thể kích hoạt quyền khẩn cấp trong incident.
+## 11. Quy trình từ yêu cầu tới phê duyệt
 
-Không nên để người gửi yêu cầu tự chọn một approver bất kỳ. Hệ thống xác định approver role dựa trên policy, service catalog và phạm vi exception.
-
-### 7.2. Approval nhiều bên
-
-Nếu exception ảnh hưởng cả security và budget, có thể cần hai quyết định độc lập. Workflow nên hiển thị rõ đang chờ ai, quyết định nào đã có và điều kiện nào còn thiếu. Không coi một approval là chấp thuận toàn bộ khi policy yêu cầu nhiều owner.
-
-### 7.3. Từ chối và yêu cầu bổ sung
-
-Approver có thể từ chối, yêu cầu thêm bằng chứng hoặc đề nghị thu hẹp scope/thời hạn. Lý do từ chối nên được lưu và hiển thị cho requester theo cách có thể hành động.
-
-## 8. Đặt thời hạn và vòng đời ngoại lệ
-
-Mọi exception cần có thời điểm bắt đầu và kết thúc. Thời hạn là một phần của policy decision, không phải metadata tùy chọn.
-
-Một vòng đời tham khảo:
-
-```mermaid
+~~~mermaid
 flowchart TD
-    A[Requester tạo exception] --> B[Validate scope, reason và thời hạn]
-    B --> C[Risk assessment và policy check]
-    C -->|Không hợp lệ| D[Từ chối hoặc yêu cầu bổ sung]
-    C -->|Hợp lệ| E[Chuyển approver phù hợp]
-    E -->|Reject| D
-    E -->|Approve| F[Áp dụng exception theo starts_at]
-    F --> G[Theo dõi owner, usage và expiry]
-    G --> H{Công việc đã kết thúc?}
-    H -->|Có| I[Revoke sớm và xác minh]
-    H -->|Chưa| J{Đến hạn?}
-    J -->|Chưa| G
-    J -->|Đến hạn| K[Hết hiệu lực và thu hồi]
-    K --> L[Verify policy chuẩn được khôi phục]
-    I --> M[Đóng và lưu audit]
-    L --> M
-```
+    Requester["Developer / service owner"] --> Form["Submit exception request"]
+    Form --> Validate["Validate rule eligibility, tenant, target, scope, dates"]
+    Validate --> Eligible{"Rule allows exception?"}
+    Eligible -->|"No"| Deny["Reject with non-exceptionable reason"]
+    Eligible -->|"Yes"| Risk["Assess risk, cost, impact, compensating controls"]
+    Risk --> Route["Route to authorized approver(s)"]
+    Route --> Decision{"Decision"}
+    Decision -->|"Reject"| Rejected["Record denial and rationale"]
+    Decision -->|"Approve"| Record["Persist immutable approval and exception"]
+    Record --> Notify["Notify requester, owner and platform"]
+    Notify --> Enforce["Enforce at request/execution/runtime"]
+    Enforce --> Monitor["Track use, expiry, compliance and cleanup"]
+    Monitor --> Close["Close with evidence and audit"]
+~~~
+
+### 11.1. Bước xác minh trước khi gửi approver
+
+Hệ thống nên tự kiểm tra:
+
+1. Rule có exceptionEligible=true không?
+2. Requester có quyền trên tenant/target không?
+3. Target resource tồn tại và owner có đúng không?
+4. Giá trị xin miễn có nằm trong loại ngoại lệ được cho phép?
+5. Requested time window có nằm trong maximum duration?
+6. Có exception đang hoạt động trùng scope không?
+7. Evidence có đủ loại bắt buộc không?
+8. Approver group có được route theo rule và tenant không?
+9. Có required compensating controls nào cần cấu hình trước activation?
+10. Có conflict với policy mới hoặc incident freeze không?
+
+### 11.2. Định tuyến nhiều người duyệt
+
+Một exception có thể cần:
+
+- Product owner xác nhận nhu cầu.
+- Budget owner xác nhận chi phí.
+- Security owner xác nhận rủi ro.
+- Platform owner xác nhận capacity/operability.
+
+Không nhất thiết mọi request cần tất cả. Dùng **risk-based approval matrix** để giữ tốc độ self-service và tránh approval fatigue.
+
+### 11.3. Thông báo kết quả
+
+Requester, service owner và approver cần biết:
+
+- Exception ID và trạng thái.
+- Rule/field/value được duyệt.
+- Scope/target và số lần dùng.
+- EffectiveFrom/expiry.
+- Compensating controls và owner.
+- Cách dùng exception trong API/portal.
+- Cách thu hồi, gia hạn hoặc đóng.
+
+Không gửi thông tin ngân sách hoặc evidence nhạy cảm cho người không có quyền.
+
+## 12. Request-time enforcement: dùng exception khi nhận yêu cầu
+
+Một exception record ACTIVE không có nghĩa mọi actor đều được sử dụng. Request-time PEP cần kiểm tra:
+
+1. Caller đã xác thực và có quyền trên tenant/resource.
+2. Rule được yêu cầu miễn đúng ruleId và version compatibility.
+3. Exception ACTIVE, chưa hết hạn/thu hồi và còn usage.
+4. Target logical ID, environment, action và field khớp.
+5. Requested value không vượt approved value/range.
+6. Approver authority và required controls vẫn hợp lệ.
+7. Quota/budget/entitlement/security guardrails khác vẫn được đáp ứng.
+8. Exception được consume/reserve atomically nếu one-time/limited-use.
+9. Operation ghi exception ID, policy decision và effective spec digest.
+
+### 12.1. Ví dụ API request
+
+~~~http
+POST /v1/tenants/tnt-checkout/resources HTTP/1.1
+Authorization: Bearer <verified-token>
+Idempotency-Key: checkout-db-test-exc-731
+Content-Type: application/json
+
+{
+  "serviceId": "checkout/checkout-api",
+  "environment": "staging",
+  "capabilityId": "managed-postgres",
+  "profileId": "postgres-medium",
+  "storageGiB": 300,
+  "exceptionId": "exc-731"
+}
+~~~
+
+Backend **không tin exceptionId do client gửi**. Nó tải record authoritative, kiểm tra actor, tenant, rule, target, expiry, use count, approved value và policy hiện hành. Nếu exception được duyệt 250 GiB nhưng request xin 300 GiB, phải từ chối hoặc yêu cầu duyệt lại; không tự áp giá trị lớn hơn.
+
+### 12.2. Decision response
+
+~~~json
+{
+  "decision": "PERMIT_WITH_EXCEPTION",
+  "exceptionRef": "exc-731",
+  "ruleId": "staging.postgres.storage.max",
+  "approvedValue": 300,
+  "effectiveValue": 300,
+  "expiresAt": "2026-12-08T10:05:00Z",
+  "obligations": [
+    "private-network-only",
+    "daily-cost-alert",
+    "verified-cleanup"
+  ]
+}
+~~~
+
+Đây là response minh họa. Cần giữ nguyên mandatory constraints khác; exception chỉ miễn đúng field/rule đã duyệt.
+
+### 12.3. Lỗi request nên có reason code rõ
+
+| Mã lỗi | Ý nghĩa | Hành động |
+| --- | --- | --- |
+| EXCEPTION_NOT_FOUND | Không có record authoritative | Kiểm tra ID/request |
+| EXCEPTION_NOT_ACTIVE | Chưa đến effectiveFrom hoặc trạng thái chưa active | Chờ/kiểm tra approval |
+| EXCEPTION_EXPIRED | Hết hạn | Gửi request mới nếu rule cho phép |
+| EXCEPTION_REVOKED | Đã thu hồi | Liên hệ owner/approver |
+| RULE_NOT_EXCEPTIONABLE | Rule không được miễn | Dùng phương án compliant |
+| EXCEPTION_SCOPE_MISMATCH | Tenant/resource/action khác scope | Sửa target hoặc xin exception đúng scope |
+| EXCEPTION_VALUE_EXCEEDED | Giá trị vượt mức duyệt | Xin phê duyệt mức mới |
+| EXCEPTION_USE_LIMIT_REACHED | Hết lượt dùng | Xin exception mới nếu hợp lệ |
+| APPROVER_AUTHORITY_INVALID | Approval không đúng thẩm quyền | Route lại đúng authority |
+| REQUIRED_CONTROL_MISSING | Thiếu safeguard | Hoàn tất control trước |
+| POLICY_CHANGED | Rule mới làm exception không còn hợp lệ | Re-evaluate/migrate |
 
-### 8.1. Starts at và expires at
+Không trả 403 chung chung cho tất cả; CLI/CI cần error code ổn định và machine-readable.
 
-`starts_at` xác định thời điểm exception có hiệu lực; `expires_at` là thời điểm hết hiệu lực. Nếu approval hoàn tất trước `starts_at`, workflow có thể chờ tới thời điểm đã duyệt. Nếu yêu cầu đến sau `expires_at`, không được tự động hồi sinh exception.
+## 13. Execution-time enforcement: kiểm tra lại trước side effect
 
-### 8.2. Hard expiry
+Một exception có thể được duyệt lúc 09:00 nhưng worker chỉ chạy lúc 10:00. Trong khoảng đó:
 
-Đến thời điểm hết hạn, quyền hoặc điều kiện được nới lỏng phải mất hiệu lực theo cơ chế đã định. Với quota, hệ thống có thể ngừng cấp thêm tài nguyên vượt mức. Với IAM, cần revoke role/credential. Với network, cần gỡ rule. Với runtime exception, cần chặn deploy mới và có kế hoạch nâng cấp workload hiện hữu.
+- Approver bị thu hồi quyền.
+- Exception bị revoke.
+- Target resource được chuyển tenant.
+- Input/plan thay đổi.
+- Tenant bị suspend.
+- Mandatory policy mới có hiệu lực.
+- Quota/provider capacity không còn.
+- Compensating control chưa được bật.
 
-Không phải mọi tài nguyên đã được tạo trong thời gian exception đều có thể bị xóa ngay khi hết hạn. Cần định nghĩa hành động expiry theo loại policy: revoke quyền, dừng tạo mới, scale về mức chuẩn, decommission tài nguyên hoặc chuyển sang remediation state.
+Worker cần **recheck exception và approval** ngay trước những side effects quan trọng.
 
-### 8.3. Cảnh báo trước khi hết hạn
+### 13.1. Execution gate
 
-Thông báo cho owner trước expiry theo các mốc phù hợp, ví dụ 72 giờ và 24 giờ. Nội dung nên có exception ID, policy bị nới lỏng, thời điểm hết hạn và hành động cần hoàn tất. Với ngoại lệ rất ngắn, có thể dùng một mốc cảnh báo trước đó vài phút.
+- Load exception từ nguồn authoritative.
+- Kiểm tra status, effectiveFrom, expiresAt và revokedAt.
+- Xác minh actor/tenant/target/action/resource binding.
+- Đối chiếu requested/approved/effective values và plan digest.
+- Kiểm tra approver authority tại thời điểm quyết định; nếu governance yêu cầu, kiểm tra approval có bị thu hồi.
+- Xác minh quota reservation, cost guard và compensating controls.
+- Kiểm tra mandatory non-exceptionable rules hiện hành.
+- Chỉ thực thi với scoped provider identity và pinned spec.
+- Ghi use consumption và operation link idempotently.
 
-### 8.4. Không tự động gia hạn
+### 13.2. Không pin exception như giấy phép vĩnh viễn
 
-Không nên gia hạn tự động chỉ vì tài nguyên vẫn đang được sử dụng. Việc còn usage không chứng minh exception vẫn hợp lệ. Owner cần gửi yêu cầu renew và đánh giá lại lý do, scope, risk và phương án kết thúc.
+Operation có thể lưu bằng chứng exception được duyệt, nhưng trước side effect phải kiểm tra **còn hiệu lực và đúng scope**. Nếu exception hết hạn khi job đang chờ, semantics phải được định nghĩa: có cho hoàn tất một step đã bắt đầu hay phải dừng trước step kế tiếp? Với side effect rủi ro cao, thường cần kiểm tra trước mỗi write quan trọng.
 
-## 9. Biện pháp giảm thiểu rủi ro (compensating controls)
+### 13.3. Approval scope phải gắn với plan
 
-Khi một policy được nới lỏng, cần xác định biện pháp khác để giữ rủi ro trong mức chấp nhận được.
+Nếu exception cho phép storage 300 GiB nhưng IaC plan thực tế mở public endpoint hoặc đổi region, không được áp exception đó để permit toàn bộ plan. Policy phải xét **plan diff** và mandatory controls độc lập.
 
-Ví dụ:
+### 13.4. Unknown outcome và retry
 
-| Ngoại lệ | Rủi ro | Biện pháp bù trừ |
-|---|---|---|
-| Tăng quota database production | Tăng chi phí hoặc tải lên hệ thống | Budget alert, capacity monitoring, giới hạn TTL và owner review |
-| Dùng runtime cũ | Lỗ hổng chưa được vá | Network isolation, image pinning, scan tăng cường và ngày nâng cấp bắt buộc |
-| Mở network path tạm | Mở rộng bề mặt truy cập | Source/destination cụ thể, port tối thiểu, flow logging và expiry tự động |
-| Truy cập dữ liệu production | Lộ hoặc thay đổi dữ liệu | Read-only scope, MFA, session recording phù hợp và audit |
-| Bỏ qua một bước scan trong incident | Artifact có thể chứa lỗ hổng | Phạm vi deploy giới hạn, kiểm tra thay thế và review sau incident |
-| Kéo dài preview environment | Tăng chi phí và dữ liệu tồn đọng | TTL mới có giới hạn, cost owner và cleanup date |
-
-Biện pháp bù trừ cần có owner và cách xác minh. “Theo dõi cẩn thận” không đủ cụ thể; hãy ghi metric, alert, log hoặc bước kiểm tra nào sẽ chứng minh biện pháp đang hoạt động.
-
-### 9.1. Không dùng compensating control để hợp thức hóa rủi ro không thể chấp nhận
-
-Một số yêu cầu không thể được phê duyệt dù có biện pháp giảm thiểu, ví dụ vi phạm nghĩa vụ pháp lý hoặc cho phép truy cập dữ liệu trái phép. Policy cần chỉ rõ các ranh giới không thể miễn trừ.
-
-### 9.2. Kiểm tra control trước khi áp dụng
-
-Nếu exception dựa vào network isolation, cần xác minh rule thực sự được áp dụng. Nếu dựa vào read-only access, cần kiểm tra role ở hệ thống đích. Không đánh dấu exception an toàn chỉ dựa trên mô tả trong ticket.
-
-## 10. Phê duyệt theo ma trận thẩm quyền
-
-Một ma trận approval giúp tự động định tuyến yêu cầu tới đúng vai trò.
-
-| Loại ngoại lệ | Approver chính | Approver bổ sung có thể cần |
-|---|---|---|
-| Quota non-production trong allocation | Team owner | Platform capacity owner nếu ảnh hưởng pool chung |
-| Budget overage | Budget owner/FinOps | Business unit owner |
-| Service allowlist | Platform service owner | Security hoặc architecture owner |
-| Production IAM privilege | Resource owner hoặc security authority theo policy | Incident/change authority |
-| Network/data access | Network/security/data owner | Application owner |
-| Runtime/dependency exception | Service owner | Security/AppSec và platform runtime owner |
-| Emergency break-glass | Incident commander/on-call authority | Post-incident reviewer độc lập |
-
-Ma trận cần được cấu hình theo tổ chức thực tế. Approver role nên được tra cứu từ nguồn có thẩm quyền và có cơ chế thay thế khi approver vắng mặt. Không nên hard-code một cá nhân trong template hoặc workflow.
-
-## 11. Workflow exception trong IDP
-
-Một workflow có thể gồm các bước:
-
-1. Requester đăng nhập và chọn service/resource/policy cần exception.
-2. IDP tải policy hiện hành và phạm vi chuẩn.
-3. Requester nêu lý do, tác động, thời hạn và compensating controls.
-4. Hệ thống xác minh requester, service owner và resource scope.
-5. Policy engine phân loại rủi ro và xác định approval path.
-6. Approver xem bằng chứng, rủi ro và phương án thoát.
-7. Sau khi đủ approval, workflow tạo exception record có version.
-8. Executor áp dụng thay đổi đúng scope và xác minh trạng thái.
-9. Dashboard theo dõi usage, expiry và control status.
-10. Khi kết thúc hoặc hết hạn, workflow revoke/restore policy và xác minh.
-11. Audit record được đóng với kết quả và bằng chứng.
+Nếu provider timeout sau khi có thể đã tạo resource, đừng dùng exception one-time lần nữa một cách mù quáng. Tra resource theo logical ID/idempotency token, xác định operation đã tiêu thụ exception hay chưa, và cập nhật ledger. Một retry của cùng operation không nên tính là lần dùng mới.
 
-### 11.1. Revalidate trước khi thực thi
+## 14. Runtime enforcement: exception còn hiệu lực không có nghĩa resource được miễn mọi kiểm tra
 
-Nếu approval mất nhiều thời gian, membership, owner, policy hoặc resource state có thể thay đổi. Trước khi áp dụng, kiểm tra lại request version, approver validity, scope và expiry. Không áp dụng quyết định cũ cho một resource đã thay đổi owner hoặc environment.
+Khi resource đã tạo, exception có thể chỉ cho phép **một lần tạo** hoặc một cấu hình tồn tại trong khoảng thời gian nhất định. Runtime observer cần phân biệt:
 
-### 11.2. Idempotency
+- Resource đang dùng đúng giá trị được duyệt.
+- Resource đã vượt scope/value của exception.
+- Exception hết hạn nhưng resource vẫn còn.
+- Compensating control bị tắt hoặc mất hiệu lực.
+- Policy mới khiến resource không còn compliant.
+- Observer không đủ dữ liệu để xác minh.
 
-Apply, renew và revoke cần idempotent. Retry do timeout không được tạo nhiều role binding hoặc nhiều quota reservation. Mỗi thao tác nên gắn exception ID và operation ID.
+### 14.1. Compliance condition
 
-### 11.3. Thực thi có xác minh
-
-Không chuyển trạng thái sang `active` chỉ vì executor đã gửi API request. Cần xác minh hệ thống đích có đúng cấu hình, scope và expiry. Tương tự, khi revoke phải xác nhận trạng thái đã trở về policy chuẩn.
-
-## 12. Trạng thái và dữ liệu exception
-
-Một state machine rõ giúp người dùng và operator biết ngoại lệ đang ở bước nào.
-
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `draft` | Requester đang soạn yêu cầu |
-| `submitted` | Đã gửi yêu cầu |
-| `validating` | Đang kiểm tra danh tính, scope và policy |
-| `needs_information` | Thiếu lý do, bằng chứng hoặc điều kiện |
-| `pending_approval` | Chờ approver |
-| `partially_approved` | Một số approval đã có, còn approval khác đang chờ |
-| `rejected` | Bị từ chối |
-| `scheduled` | Đã duyệt, chờ starts_at |
-| `applying` | Executor đang áp dụng exception |
-| `active` | Exception đã được áp dụng và xác minh |
-| `renewal_pending` | Đang đánh giá gia hạn |
-| `revoking` | Đang thu hồi hoặc khôi phục policy chuẩn |
-| `expired` | Đã tới thời điểm hết hạn; cần xử lý theo policy |
-| `verification_pending` | Chưa xác minh được trạng thái cuối |
-| `closed` | Đã kết thúc và lưu bằng chứng |
-| `failed` | Workflow lỗi và cần xử lý |
+~~~json
+{
+  "findingId": "finding-811",
+  "tenantId": "tnt-checkout",
+  "resourceLogicalId": "tnt-checkout/checkout-api/staging/postgres",
+  "ruleId": "staging.postgres.storage.max",
+  "exceptionId": "exc-731",
+  "status": "EXCEPTION_ACTIVE",
+  "approvedValue": 300,
+  "observedValue": 300,
+  "observedAt": "2026-12-03T10:00:00Z",
+  "expiresAt": "2026-12-08T10:05:00Z",
+  "ownerTeamId": "team-checkout-backend"
+}
+~~~
 
-`expired` không đồng nghĩa `closed`. Nếu API revoke thất bại, exception có thể đã hết hạn theo thời gian nhưng quyền vẫn tồn tại ở hệ thống đích. Cần trạng thái `verification_pending` hoặc `failed` để tiếp tục retry và cảnh báo.
+Schema minh họa. Khi expiry, status có thể chuyển sang EXCEPTION_EXPIRED_REMEDIATION_REQUIRED; không tự đổi thành compliant nếu observed value vẫn vượt rule gốc.
 
-### 12.1. Exception record minh họa
-
-```yaml
-exception:
-  id: EXC-2048
-  policy_id: production-db-connection-limit
-  requester_id: alice
-  owner_team: team-finance
-  service_id: invoice-api
-  environment: production
-  resource_scope:
-    resource_id: db-invoice-prod
-    action: connection_limit.update
-  requested_change:
-    from: 20
-    to: 24
-  business_reason: "Temporary capacity for approved data migration CHG-2048"
-  risk_level: moderate
-  compensating_controls:
-    - "Monitor connection saturation and database latency"
-    - "Restore standard limit after migration"
-  starts_at: "2026-12-01T09:00:00Z"
-  expires_at: "2026-12-08T09:00:00Z"
-  approvers:
-    - role: service-owner
-      status: approved
-    - role: platform-capacity-owner
-      status: approved
-  status: scheduled
-```
+### 14.2. Hết hạn và tài nguyên còn tồn tại
 
-Đây là ví dụ minh họa, không phải schema bắt buộc. Hệ thống cần lưu approver identity, timestamp, policy version, request version, evidence reference và kết quả executor; không chỉ lưu tên role và status.
+Đây là tình huống quan trọng nhất. Ví dụ exception cho storage 300 GiB trong bảy ngày, sau bảy ngày DB vẫn chứa dữ liệu. Hệ thống cần:
 
-## 13. Gia hạn ngoại lệ
+1. Cảnh báo owner trước expiry.
+2. Xác định resource có thể resize về 200 GiB an toàn không.
+3. Kiểm tra capacity, data usage, backup và downtime.
+4. Tạo remediation operation/approval nếu cần.
+5. Nếu không thể giảm ngay, yêu cầu exception mới **chỉ khi rule cho phép**, hoặc escalated transition plan.
+6. Giữ audit và quota usage theo resource thực.
+7. Không tự xóa database để “đưa về compliant”.
 
-Gia hạn chỉ phù hợp khi nhu cầu ban đầu vẫn còn, rủi ro vẫn có thể chấp nhận và có lý do cho việc chưa hoàn tất đúng hạn.
+### 14.3. Compensating controls phải được giám sát
 
-Một yêu cầu renew nên trả lời:
+Nếu exception yêu cầu daily cost alert, private networking hoặc enhanced logging, observer phải xác minh controls vẫn hoạt động. Khi safeguard bị mất, exception có thể bị suspend/revoke theo policy và tạo finding riêng.
 
-- Vì sao công việc chưa hoàn thành?
-- Điều gì đã được thực hiện trong thời gian exception?
-- Có thay đổi nào về rủi ro, scope, owner hoặc environment không?
-- Biện pháp bù trừ có hoạt động không?
-- Cần thêm bao lâu và vì sao?
-- Kế hoạch kết thúc mới là gì?
-- Có phương án thay đổi policy chính thức không?
+### 14.4. Resource đã tạo không được đổi ownership bằng exception
 
-### 13.1. Gia hạn là một quyết định mới
+Nếu service chuyển từ checkout sang fulfillment, cần migration workflow và resource binding update có kiểm soát. Exception cũ không tự theo resource sang tenant mới trừ khi rule/authority cho phép re-issue hoặc transfer.
 
-Renew phải tạo audit event và approval theo mức rủi ro hiện tại. Nếu scope hoặc mức quyền tăng, cần đánh giá lại từ đầu. Không được dùng approval cũ cho một yêu cầu đã thay đổi đáng kể.
+## 15. Gia hạn, sửa đổi và thu hồi exception
 
-### 13.2. Giới hạn số lần gia hạn
+### 15.1. Gia hạn không phải tự động cộng thêm thời gian
 
-Policy có thể giới hạn số lần renew hoặc tổng thời gian exception. Khi đạt giới hạn, requester cần đề xuất policy change, migration plan hoặc phương án khác. Giới hạn giúp ngoại lệ không biến thành quyền thường trực.
+Một renewal request cần đánh giá lại:
 
-### 13.3. Không renew khi control không đạt
+- Lý do ban đầu còn đúng không?
+- Resource/operation còn cần ngoại lệ không?
+- Đã dùng hết hay vượt scope chưa?
+- Compensating controls có hiệu quả không?
+- Cost/risk/ownership thay đổi không?
+- Policy gốc có thay đổi không?
+- Ai có authority duyệt thêm thời gian?
 
-Nếu compensating control không hoạt động, telemetry không có hoặc owner không thể chứng minh việc sử dụng đúng scope, cần tạm dừng hoặc thu hồi exception cho tới khi rủi ro được xử lý.
+Có thể tạo **exception revision mới** thay vì ghi đè decision history. Renewal nên có thời hạn tối đa và giới hạn số lần nếu phù hợp.
 
-## 14. Thu hồi sớm và xử lý khi hết hạn
+### 15.2. Sửa exception cần re-approval
 
-Ngoại lệ có thể kết thúc trước `expires_at` nếu công việc hoàn thành, owner yêu cầu đóng, incident kết thúc hoặc rủi ro tăng lên.
+Nếu đổi target resource, field, value, environment, duration hoặc compensating controls, đó là thay đổi phạm vi quyết định. Không nên PATCH trực tiếp một exception ACTIVE để mở rộng quyền mà không qua workflow.
 
-Các bước kết thúc:
+### 15.3. Các lý do thu hồi
 
-1. Xác định exception và thay đổi đã áp dụng.
-2. Kiểm tra resource/workload có còn phụ thuộc vào exception không.
-3. Revoke quyền, gỡ rule hoặc trả cấu hình về policy chuẩn.
-4. Nếu có tài nguyên vượt quota, xác định giữ, giảm hoặc decommission.
-5. Xác minh trạng thái ở hệ thống đích.
-6. Kiểm tra compensating control không còn cần hoặc được gỡ an toàn.
-7. Cập nhật catalog/inventory và thông báo owner.
-8. Lưu kết quả, timestamp và evidence.
+- Incident/security concern.
+- Approver hoặc authority bị phát hiện không hợp lệ.
+- Resource owner/tenant thay đổi.
+- Evidence không đúng hoặc requester cung cấp thông tin sai.
+- Compensating control không hoạt động.
+- Budget/quota/provider constraints đổi.
+- Policy rule bị thay đổi và exception không còn tương thích.
+- Exception đã hoàn tất hoặc không còn cần.
 
-### 14.1. Revoke thất bại
+### 15.4. Thu hồi không tự động đồng nghĩa xóa resource
 
-Nếu hệ thống đích không khả dụng, exception không được đánh dấu `closed`. Đưa vào cleanup queue, retry có backoff, theo dõi tuổi task và cảnh báo owner/security khi vượt ngưỡng. Với quyền nhạy cảm, có thể cần biện pháp containment bổ sung.
+Revoke ngăn **sử dụng exception tiếp theo** và có thể dừng future operations. Với resource hiện hữu, cần remediation plan theo data safety, availability và retention. Nếu cần containment khẩn cấp, dùng một action riêng được cấp quyền và audit.
 
-### 14.2. Tài nguyên không thể thu hồi ngay
+## 16. Quản lý ngoại lệ cho in-flight operations
 
-Một exception quota có thể đã tạo ra database hoặc workload đang phục vụ production. Hết hạn không nhất thiết có nghĩa xóa tài nguyên tức thì. Policy phải quy định rõ: ngừng cấp thêm, giảm về mức chuẩn, yêu cầu approval mới hoặc decommission theo change plan. Không để trạng thái exception hết hạn nhưng resource vượt mức tồn tại vô thời hạn mà không có owner.
+Một operation có thể đang WAITING_APPROVAL, PENDING, PROVISIONING hoặc WAITING_EXTERNAL khi exception đổi trạng thái.
 
-### 14.3. Khôi phục policy chuẩn
+| Sự kiện | Operation chưa chạy | Operation đang chạy | Resource đã tồn tại |
+| --- | --- | --- | --- |
+| Exception được approve | Có thể chuyển ACTIVE | Recheck trước step | Áp trong scope/expiry |
+| Exception bị revoke | Không được bắt đầu | Block future side effects, xử lý partial state | Tạo finding/remediation |
+| Exception hết hạn | Không được sử dụng | Recheck ở gate tiếp theo theo contract | Xử lý theo expiry policy |
+| Target đổi owner | Không dùng exception cũ | Stop/revalidate | Ownership migration |
+| Mandatory policy mới | Có thể block | Recheck trước side effect | Transition/immediate remediation |
+| Approver authority bị thu hồi | Xác minh quyết định cũ theo governance | Có thể pause để review | Review/exception revalidation |
 
-Sau khi revoke, cần kiểm tra policy hiệu lực và trạng thái resource. Ví dụ, nếu exception tăng connection limit từ 20 lên 24, xác minh limit đã trở về 20; nếu exception mở firewall rule, xác minh rule không còn; nếu exception cấp IAM role, xác minh binding và session đã bị thu hồi.
+**Không hồi tố xóa lịch sử.** Lưu decision cũ đã được thực hiện tại thời điểm đó, rồi ghi thêm event revoke/expiry/new policy. Điều này cần thiết để điều tra và giải thích vì sao operation đã bắt đầu.
 
-## 15. Ngoại lệ khẩn cấp (break-glass)
+### 16.1. Phân biệt các bước đã hoàn tất
 
-Trong incident nghiêm trọng, quy trình phê duyệt thông thường có thể quá chậm. Break-glass cho phép một nhóm người được chỉ định thực hiện hành động đặc quyền trong phạm vi và thời hạn rất ngắn.
+Nếu workflow đã tạo DB và chưa triển khai app, exception bị revoke không làm DB biến mất. Worker cần checkpoint:
 
-Một quy trình break-glass nên có:
+- Side effect đã xảy ra.
+- External resource ID.
+- Quota reservation/usage.
+- Các bước chưa chạy.
+- Có thể cleanup hay phải giữ.
+- Người owner/approver chịu trách nhiệm tiếp theo.
 
-- Điều kiện kích hoạt rõ, gắn với incident hoặc emergency ID.
-- Danh sách vai trò được phép sử dụng.
-- MFA hoặc xác thực tăng cường.
-- Scope và action tối thiểu.
-- Credential ngắn hạn hoặc session có giới hạn.
-- Logging/audit tăng cường.
-- Thông báo ngay cho incident owner và security.
-- Tự động hết hạn hoặc revoke.
-- Review độc lập sau sự cố.
+### 16.2. Pause, cancel, compensate hay continue?
 
-### 15.1. Phê duyệt sau hành động
+- **Pause:** chờ decision mới.
+- **Cancel:** ngừng các bước chưa chạy.
+- **Compensate:** đảo ngược side effect đã xảy ra nếu an toàn.
+- **Continue:** chỉ khi policy và exception còn cho phép.
+- **Manual review:** khi trạng thái provider hoặc data safety không rõ.
+
+Đừng dùng một trạng thái FAILED cho mọi trường hợp; developer cần biết có resource nào đã được tạo và có chi phí hay không.
+
+## 17. API và quyền truy cập exception registry
+
+Một exception service cần API cho requester, approver, worker và runtime observer, với quyền khác nhau.
 
-Một số tình huống cho phép thực hiện trước và review sau, nhưng chỉ khi policy break-glass đã định nghĩa. Người sử dụng phải ghi lý do và incident ID ngay khi có thể; reviewer độc lập kiểm tra hành động, scope và thời gian sau khi sự cố ổn định.
+### 17.1. Endpoint minh họa
 
-### 15.2. Không dùng break-glass cho công việc thường ngày
+~~~http
+POST /v1/tenants/tnt-checkout/exceptions HTTP/1.1
+Authorization: Bearer <verified-token>
+Content-Type: application/json
 
-Nếu break-glass được dùng thường xuyên để tránh chờ approval, đó là dấu hiệu workflow chuẩn hoặc phân quyền đang thiết kế sai. Cần xem lại policy, on-call entitlement hoặc automation thay vì mở rộng danh sách người có quyền khẩn cấp.
+{
+  "ruleId": "staging.postgres.storage.max",
+  "targetResourceId": "tnt-checkout/checkout-api/staging/postgres",
+  "requestedValue": 300,
+  "unit": "GiB",
+  "reasonCode": "TIME_BOUND_LOAD_TEST",
+  "rationale": "Validate migration throughput before change window",
+  "evidenceRefs": ["CHG-1842", "estimate-882"],
+  "requestedDurationHours": 168
+}
+~~~
+
+Hệ thống có thể trả:
+
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/exceptions/exc-731
+Content-Type: application/json
+
+{
+  "exceptionId": "exc-731",
+  "status": "PENDING_APPROVAL",
+  "requiredApproverRoles": [
+    "product-budget-owner",
+    "platform-data-owner"
+  ]
+}
+~~~
+
+Đây là API giả định. Requester không được gửi approvedBy, status=ACTIVE hoặc expiresAt tùy ý để tự cấp quyền.
+
+### 17.2. Quyền theo actor
 
-## 16. Tích hợp exception với quota, budget và service catalog
+| Actor | Quyền thường cần |
+| --- | --- |
+| Requester | Tạo và xem request của mình/tenant được grant |
+| Service owner | Xem exception ảnh hưởng resource, cung cấp evidence |
+| Approver | Đọc request/evidence, approve/reject trong authority |
+| Tenant admin | Quản lý exception trong delegation scope, không tự duyệt nếu cần SoD |
+| Workflow worker | Verify exception, consume limited use, ghi operation reference |
+| Runtime observer | Đọc policy/exception state và tạo finding |
+| Auditor/security | Read audit theo scope, không tự sửa record |
+| Platform admin | Quản lý registry theo quyền governance riêng |
+
+### 17.3. Read API cũng cần authorization
 
-Exception thường chạm nhiều thành phần của IDP. Cần giữ một nguồn trạng thái có thể được các hệ thống liên quan sử dụng.
+Biết exceptionId không có nghĩa được đọc lý do, cost estimate hoặc evidence của tenant khác. List/search/export endpoints cần filter ở backend theo tenant/role. Audit evidence có thể nhạy cảm hơn metadata status.
 
-### 16.1. Quota
+### 17.4. Immutable history
 
-Exception có thể tăng quota cho một team hoặc service. Hệ thống phải tính effective quota trong khoảng thời gian có hiệu lực và trả về quota chuẩn sau khi exception kết thúc. Reservation đang mở cần được đối soát để tránh cấp vượt mức.
+Có thể cho phép cập nhật trạng thái qua command có kiểm soát, nhưng nên giữ **decision events bất biến**: submitted, approved, rejected, activated, consumed, renewed, revoked, expired, closed. Không sửa lịch sử cũ để làm như exception chưa từng được sử dụng.
 
-### 16.2. Budget
+## 18. Audit và bằng chứng tuân thủ
 
-Ngoại lệ budget cần ghi số tiền hoặc tỷ lệ vượt, chu kỳ áp dụng và nguồn ngân sách. Dashboard nên hiển thị actual, forecast và phần exception đang hiệu lực. Không nên chỉ ghi “budget override=true”.
+Một exception phải trả lời được: **ai yêu cầu, vì sao, ai duyệt, dựa trên authority nào, cho resource nào, trong thời gian nào, đã sử dụng ra sao và kết quả cuối cùng là gì?**
 
-### 16.3. Service allowlist
+### 18.1. Audit event mẫu
 
-Nếu cho phép dùng dịch vụ chưa nằm trong allowlist, exception cần giới hạn provider, service, version, environment và use case. Cần xác định ai hỗ trợ, security control nào được áp dụng và ngày kết thúc thử nghiệm.
+~~~json
+{
+  "eventType": "EXCEPTION_APPROVED",
+  "exceptionId": "exc-731",
+  "tenantId": "tnt-checkout",
+  "ruleId": "staging.postgres.storage.max",
+  "requestedBy": "user-741",
+  "approvedBy": "user-209",
+  "authorityRef": "product-budget-approver",
+  "approvedValue": 300,
+  "effectiveFrom": "2026-12-01T10:05:00Z",
+  "expiresAt": "2026-12-08T10:05:00Z",
+  "reasonCode": "TIME_BOUND_LOAD_TEST",
+  "evidenceRefs": ["CHG-1842", "estimate-882"],
+  "policyVersion": "tenant-guardrails@v12",
+  "correlationId": "corr-731"
+}
+~~~
 
-### 16.4. Service catalog
+### 18.2. Nối chuỗi audit
 
-Catalog có thể hiển thị badge/trạng thái “đang dùng exception” cho owner được phép xem, cùng ngày hết hạn và đường dẫn tới record. Khi exception kết thúc, catalog cập nhật trạng thái và hướng dẫn chuyển về lựa chọn chuẩn.
+- Request submitted và evidence snapshot/reference.
+- Eligibility decision.
+- Approval/rejection, approver authority và rationale.
+- Activation và policy version.
+- Mỗi lần exception được consume.
+- Operation/plan/provider resource binding.
+- Safeguard status và runtime findings.
+- Renewal/revocation/expiry.
+- Remediation, cleanup và close.
 
-### 16.5. Provisioning workflow
+Không log token, secret hoặc nội dung customer data không cần thiết. Audit phải có retention, access control và bảo vệ chống sửa/xóa theo yêu cầu tổ chức.
 
-Provisioning API phải kiểm tra exception record có hiệu lực và đúng scope trước khi cho phép hành động. Không tin một trường do client gửi như `exception_approved=true`. Policy engine cần xác minh trạng thái, thời hạn, resource, action và approver evidence.
+### 18.3. Dùng exception ID xuyên hệ
 
-## 17. Kiểm soát xung đột và thay đổi policy
+Exception ID có thể được gắn vào operation, IaC run metadata, change record và compliance finding. Không cần copy toàn bộ rationale vào logs; dùng reference có authorization. Khi truy vết một provider resource, có thể đi từ external ID → logical resource → operation → exception → approval.
 
-Policy có thể thay đổi trong khi exception đang hiệu lực. Cần định nghĩa cách xử lý:
+## 19. Security threats và cách phòng vệ
 
-- Nếu policy mới chặt hơn vì rủi ro bảo mật nghiêm trọng, exception cũ có thể bị thu hồi ngay.
-- Nếu policy mới chỉ thay đổi mặc định, exception có thể giữ tới expiry theo quyết định migration.
-- Nếu resource owner hoặc team thay đổi, cần revalidate owner và trách nhiệm.
-- Nếu scope resource bị thay đổi hoặc mở rộng, cần approval mới.
-- Nếu exception trùng với một exception khác, cần tính effective policy theo quy tắc ưu tiên và tránh cộng dồn ngoài ý muốn.
+| Threat | Hậu quả | Kiểm soát |
+| --- | --- | --- |
+| Requester tự gửi approvedBy | Tự cấp ngoại lệ | Server-side approval authority, signed decision |
+| Approver không có authority | Nới policy sai cấp | Authority registry, scoped roles |
+| Exception ID của tenant khác | Cross-tenant use | Tenant/target binding check |
+| Replay one-time exception | Dùng nhiều lần | Atomic consumption + idempotency |
+| Thay payload sau approval | Dùng exception cho giá trị khác | Input/plan digest binding |
+| Kéo dài expiry qua PATCH | Exception vô hạn | Revision + re-approval |
+| Clock/timezone ambiguity | Dùng sau expiry | UTC, authoritative clock, expiry enforcement |
+| Evidence giả hoặc stale | Quyết định sai | Source references, verification, review |
+| Exception áp vào non-exceptionable rule | Phá invariant | Rule registry classification, deny precedence |
+| Approver account compromise | Approval độc hại | MFA/step-up, SoD, anomaly detection |
+| Resource owner thay đổi | Exception cũ tác động tenant mới | Ownership revalidation/migration |
+| Worker dùng exception đã revoke | Side effect trái quyền | Execution-time check, provider IAM |
+| Expiry job bị lỗi | Exception sống quá hạn | Synchronous check + periodic sweeper |
+| Runtime control bị tắt | Safeguard không còn | Continuous monitoring và revoke policy |
+| Audit bị sửa/xóa | Không điều tra được | Append-only/protected audit, restricted admin |
+
+### 19.1. Không chỉ dựa vào expiry sweeper
 
-### 17.1. Version hóa quyết định
+Một scheduled job chạy mỗi giờ có thể cập nhật status EXPIRED, nhưng một API request đến đúng lúc sau expiresAt vẫn phải bị từ chối **bởi synchronous evaluation**. Sweeper chỉ là tác vụ cập nhật trạng thái, thông báo và hậu xử lý.
 
-Exception record nên lưu policy version lúc được duyệt và version hiện hành khi thực thi/renew. Điều này giúp điều tra vì sao một request được cho phép ở thời điểm đó.
+### 19.2. Chống clock skew
 
-### 17.2. Không tự động cộng dồn ngoại lệ
+- Lưu timestamp UTC.
+- Dùng clock source được đồng bộ cho service có thẩm quyền.
+- Xác định boundary inclusive/exclusive rõ, ví dụ now < expiresAt.
+- Không lấy giờ máy client.
+- Có metric clock skew và kiểm thử sát biên expiry.
 
-Hai exception riêng lẻ có thể cộng lại tạo quyền rộng hơn dự kiến. Ví dụ, một exception mở network source A và một exception khác mở destination B; kết hợp có thể tạo đường truy cập mới. Policy engine cần đánh giá effective scope sau khi kết hợp, không chỉ kiểm tra từng record độc lập.
+### 19.3. Chống escalation qua delegation
 
-### 17.3. Xung đột với ranh giới bắt buộc
+Nếu approver có quyền duyệt tăng quota 10%, không được dùng một exception để cấp quyền cho một approver khác duyệt 100% mà không có delegation. Authority phải **không tự mở rộng** qua exception.
 
-Một exception không thể vượt qua policy cấp cao hơn nếu quy định đó được đánh dấu non-waivable. Hệ thống cần phân biệt policy có thể exception và policy không thể exception ngay trong metadata.
+## 20. Fail-safe khi exception service hoặc approval authority không khả dụng
 
-## 18. Audit và bằng chứng quản trị ngoại lệ
+Khi hệ quản lý exception gặp outage, cách xử lý phải phụ thuộc loại action và bằng chứng đã có.
 
-Audit cần cho phép trả lời ai yêu cầu, vì sao, ai phê duyệt, điều gì được thay đổi, trong bao lâu và kết quả thu hồi ra sao.
+| Tình huống | Hành vi |
+| --- | --- |
+| Tạo exception mới | Không kích hoạt nếu chưa có decision authority |
+| Dùng exception hiện hữu cho production action | Recheck authoritative status/expiry; nếu không xác minh được thì block hoặc route recovery có kiểm soát |
+| Read-only xem status | Có thể dùng cache phù hợp, hiển thị freshness |
+| Cleanup sandbox hết hạn | Theo retention/ownership và permission hiện hành |
+| Break-glass incident | Dùng emergency procedure riêng nếu được phê duyệt |
+| Runtime observer mất kết nối | UNKNOWN/STALE, không giả định exception còn hợp lệ |
+| Audit store unavailable | Action rủi ro cao cần dừng nếu không thể ghi evidence bắt buộc |
 
-Các event có thể gồm:
+**Không fail-open chỉ vì exception service lỗi.** Nếu có một decision đã ký/được lưu trong cache, có thể sử dụng theo policy nếu kiểm tra được scope, expiry, revocation freshness và risk tier. Quy tắc này phải được thiết kế trước, không tùy ý do worker tự quyết.
+
+## 21. Gia hạn và thu hồi: quản lý sau khi được duyệt
+
+### 21.1. Renewal workflow
+
+Trước expiry, hệ thống có thể nhắc requester/owner. Một renewal cần:
+
+- Lý do còn hiệu lực.
+- Resource state và usage thực.
+- Compensating controls đã hoạt động.
+- Cost/risk mới nhất.
+- Deadline và thời gian gia hạn cần thiết.
+- Approver authority còn hợp lệ.
+- Rule vẫn exception-eligible.
+- Có thể chuyển từ exception sang policy change hoặc remediation không?
+
+Không tự gia hạn vì resource chưa cleanup; điều đó sẽ biến ngoại lệ tạm thời thành quyền vĩnh viễn.
+
+### 21.2. Revoke workflow
+
+Khi revoke:
+
+1. Ghi reason, actor, authority và effective time.
+2. Chặn các request mới dùng exception.
+3. Thông báo requester, service owner và operator.
+4. Liệt kê operations đang chạy và resource đã tạo.
+5. Block future side effects không còn hợp lệ.
+6. Tạo remediation/containment workflow theo risk.
+7. Xác minh quota, resource state và safeguards.
+8. Close khi đã có owner và evidence.
 
-- `exception.requested`
-- `exception.validated`
-- `exception.needs_information`
-- `exception.approved`
-- `exception.rejected`
-- `exception.scheduled`
-- `exception.applied`
-- `exception.renewal_requested`
-- `exception.renewed`
-- `exception.revoke_requested`
-- `exception.revoked`
-- `exception.expired`
-- `exception.verified_closed`
+### 21.3. Không thu hồi lịch sử
+
+Không xóa record khi revoke hoặc expire. Lưu trạng thái, event và operation references để kiểm toán. Có thể ẩn thông tin nhạy cảm khỏi user không có quyền, nhưng audit authority cần truy xuất theo retention.
+
+## 22. Exception metrics và SLO
+
+Số lượng exception nhiều không nhất thiết là xấu, nhưng **exception tồn tại lâu, dùng sai scope hoặc lặp lại** là dấu hiệu policy/template không phù hợp.
+
+| Metric | Ý nghĩa |
+| --- | --- |
+| Active exceptions by rule/tenant | Rủi ro hiện đang được miễn ở đâu |
+| Non-exceptionable request attempts | Developer/automation đang hiểu sai hoặc cố bypass |
+| Approval lead time | Quy trình có gây bottleneck không |
+| Approval rejection rate | Request thiếu evidence hoặc policy không phù hợp |
+| Exception age / overdue count | Ngoại lệ kéo dài hoặc không được đóng |
+| Renewal rate | Exception có trở thành thường lệ? |
+| One-time use replay attempts | Rủi ro replay/bug idempotency |
+| Exceptions without linked owner | Không ai chịu trách nhiệm hậu kỳ |
+| Compensating-control compliance | Safeguards có còn hoạt động |
+| Revocation-to-enforcement latency | Thu hồi có hiệu lực nhanh không |
+| Expiry-to-remediation time | Resource được đưa về trạng thái hợp lệ nhanh không |
+| Exception-caused incidents | Mức rủi ro thực tế |
+| Repeated exception by capability | Golden path/default cần cải tiến |
+| Exception-related developer friction | Tốc độ tự phục vụ có bị ảnh hưởng |
 
-Một event nên có:
+### 22.1. SLO minh họa
 
-| Trường | Mục đích |
-|---|---|
-| `event_id` | ID duy nhất |
-| `exception_id` | Liên kết vòng đời exception |
-| `occurred_at` | Thời điểm xảy ra |
-| `actor_id` và `actor_type` | Người/workload thực hiện event |
-| `action` | Request, approve, apply, renew, revoke hoặc verify |
-| `policy_id` và `policy_version` | Policy liên quan |
-| `request_version` | Phiên bản nội dung được duyệt |
-| `scope` | Service/resource/environment/action |
-| `starts_at` / `expires_at` | Khoảng hiệu lực |
-| `decision` / `result` | Quyết định và kết quả |
-| `reason_code` | Lý do hoặc loại lỗi |
-| `evidence_ref` | Tham chiếu incident/change/test |
-| `correlation_id` | Liên kết workflow và hệ thống đích |
+- 100% exception ACTIVE có rule, target, approver authority và expiry.
+- 100% one-time/limited-use consumption được ghi idempotently.
+- Không có request mới được chấp nhận sau expiry theo authoritative time.
+- 95% expiry reminders được gửi trước deadline theo SLA đã đặt.
+- 100% exception non-exceptionable bị từ chối trước provider side effect.
+- Exception high-risk có owner/remediation plan trong thời hạn review.
 
-Không ghi token, password, private key hoặc payload nhạy cảm vào audit. Nếu cần liên kết credential, dùng credential ID, lease ID hoặc fingerprint không thể dùng để xác thực.
+Đây là mục tiêu tham khảo; ngưỡng cần được chọn theo risk appetite và năng lực vận hành. Không nên tối ưu **approval time** bằng cách bỏ separation of duties hoặc giảm chất lượng evidence.
 
-### 18.1. Bảo vệ tính toàn vẹn
+### 22.2. Dùng dữ liệu để cải thiện golden paths
 
-Audit nên được lưu ở hệ thống tập trung với quyền ghi/đọc tách biệt, retention phù hợp và giám sát pipeline ingest. Người áp dụng exception không nên có quyền sửa hoặc xóa bằng chứng của chính hành động đó.
+Nếu product checkout xin tăng TTL mỗi tuần, có thể default 24 giờ quá ngắn hoặc workflow cleanup không phù hợp. Nếu nhiều teams xin cùng profile, service catalog entitlement cần được xem lại. Exception analytics nên giúp **giảm nhu cầu ngoại lệ lặp lại**, không chỉ tạo báo cáo compliance.
 
-### 18.2. Evidence cho approval
+## 23. Bộ kiểm thử exception workflow
 
-Lưu approver identity, vai trò, thời điểm, quyết định và nội dung request version được duyệt. Nếu request thay đổi sau approval, cần tạo version mới và đánh giá lại. Chỉ lưu trạng thái “approved” mà không biết ai và duyệt điều gì là không đủ.
+### 23.1. Eligibility và authorization
 
-## 19. Đo lường chất lượng quản trị ngoại lệ
+1. Rule non-exceptionable → request bị từ chối.
+2. Requester không có quyền trên tenant → không tạo exception hợp lệ.
+3. Approver không có authority cho rule/tenant → không thể approve.
+4. Requester tự approve exception high-risk khi SoD bắt buộc → deny.
+5. Exception của checkout dùng cho fulfillment → deny.
+6. Exception cho staging dùng ở production → deny.
+7. Approver delegation hết hạn → không được duyệt.
+8. Approval record bị giả mạo trong request body → bỏ qua/từ chối, không kích hoạt.
+
+### 23.2. Scope, value và thời hạn
+
+9. Requested value vượt approved value → deny.
+10. Plan digest thay đổi sau approval → re-approval.
+11. Request trước effectiveFrom → không sử dụng.
+12. Request đúng tại/sau expiresAt theo boundary contract → deny.
+13. Exception đã revoke → không dùng tiếp.
+14. Exception limited-use dùng đồng thời từ hai workers → chỉ một consume hợp lệ theo giới hạn.
+15. Retry cùng operation → không tiêu thụ thêm use.
+16. Target owner thay đổi → revalidate/revoke/transfer theo policy.
+17. Exception không có expiry → reject với loại ngoại lệ thông thường.
+
+### 23.3. Execution và runtime
+
+18. Exception hết hạn khi operation chờ → execution gate block future side effects theo semantics.
+19. Mandatory rule mới xuất hiện → exception không vượt rule non-exceptionable.
+20. Provider timeout sau side effect → observe-before-retry, không create duplicate.
+21. Compensating control bị tắt → finding/revoke theo policy.
+22. Exception hết hạn nhưng DB còn dữ liệu → remediation, không auto-delete.
+23. Runtime observer stale → UNKNOWN, không hiển thị compliant.
+24. Resource chuyển tenant → exception cũ không tự theo sang tenant mới.
+25. Revocation trong lúc workflow chạy → block future steps, ghi partial state.
+26. Break-glass → identity, scope, expiry và audit được kiểm tra.
+
+### 23.4. Audit và availability
+
+27. Mọi state transition có actor/time/correlation ID.
+28. Read API không lộ rationale/evidence tenant khác.
+29. Expiry sweeper lỗi nhưng synchronous enforcement vẫn deny.
+30. Exception service outage không fail-open high-risk action.
+31. Renewal tạo revision/event mới, không ghi đè lịch sử.
+32. Close chỉ khi hậu kỳ có owner/evidence hoặc handoff rõ.
+
+**Test phải kiểm tra cả provider side effects và quota/resource state**, không chỉ xác nhận exception API trả đúng status.
+
+## 24. Tình huống thực tế: tăng storage staging trong một tuần
+
+### 24.1. Bối cảnh
+
+Team checkout-backend cần tăng PostgreSQL staging từ 200 GiB lên 300 GiB trong bảy ngày để kiểm tra migration. Rule staging.postgres.storage.max đặt max 200 GiB và được policy registry đánh dấu **exception-eligible** tối đa 14 ngày. Các điều kiện khác vẫn giữ nguyên: encryption, private networking, backup, tenant ownership và budget.
+
+### 24.2. Luồng yêu cầu
+
+1. Developer tạo request exception với lý do load/migration test.
+2. Gắn change ticket, cost estimate, resource ID và deadline.
+3. Hệ thống xác minh requester thuộc team có quyền trên product checkout.
+4. Rule eligibility cho phép exception và maximum duration còn phù hợp.
+5. Product budget owner xác nhận chi phí.
+6. Platform data owner xác nhận storage/profile và capacity.
+7. Approver duyệt đúng 300 GiB, target DB staging, bảy ngày và compensating controls.
+8. Exception chuyển ACTIVE khi tới effectiveFrom.
+9. API request sử dụng exception ID; backend kiểm tra lại scope/value/expiry.
+10. Worker pin effective spec, execution gate và provider plan gate.
+11. Runtime observer kiểm tra resource vẫn ở private network và cost alerts hoạt động.
+12. Trước expiry, hệ thống nhắc owner và yêu cầu resize về 200 GiB hoặc xin renewal nếu rule cho phép.
+13. Sau khi resize/cleanup được xác minh, exception chuyển CLOSED và audit được giữ.
+
+### 24.3. Nếu approver chỉ duyệt 250 GiB?
+
+Request ban đầu xin 300 nhưng decision ghi approvedMaximum=250. Worker không được dùng 300. Requester cần xác nhận effective spec 250 hoặc gửi request sửa đổi để approver duyệt lại.
+
+### 24.4. Nếu DB không thể giảm storage?
+
+Một số provider không hỗ trợ shrink in-place. Khi đó cần data migration sang resource mới hoặc exception/transition mới nếu policy cho phép. Không xóa DB nguồn khi chưa có backup, replication/cutover verification và retention approval.
+
+### 24.5. Nếu rule thực tế không cho exception?
+
+Hệ thống từ chối ngay ở eligibility check, giải thích rằng max 200 GiB là non-exceptionable trong scope này. Team cần tối ưu dữ liệu, dùng một test environment khác đã được duyệt hoặc đề xuất **policy change chính thức** tới owner; không gửi yêu cầu cho một approver không có quyền.
+
+## 25. Bài tập thiết kế: exception governance cho IDP đa nhóm
 
-Các chỉ số cần cho biết exception có được dùng đúng mục đích, kết thúc đúng hạn và giảm dần theo thời gian hay không.
+**Bối cảnh:** organization Northstar Retail có products checkout, fulfillment và analytics. IDP cung cấp ManagedPostgres, PreviewEnvironment, KafkaTopic và HTTP API templates. Mỗi tenant có quota/cost center riêng. Organization có các guardrails:
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Active exception count | Số exception đang có hiệu lực |
-| Exception request approval rate | Tỷ lệ yêu cầu được chấp thuận |
-| Time to decision | Thời gian từ submit tới approve/reject |
-| Time to apply | Thời gian từ approval tới khi hệ thống đích áp dụng |
-| Expiry compliance rate | Tỷ lệ exception được thu hồi/đóng đúng hạn |
-| Overdue active exception count | Số exception hết hạn nhưng quyền/cấu hình còn tồn tại |
-| Renewal rate | Tỷ lệ exception được gia hạn |
-| Repeated renewal count | Số exception gia hạn nhiều lần |
-| Exception age | Thời gian exception tồn tại |
-| Compensating control coverage | Tỷ lệ exception có control được xác minh |
-| Exception-related incident count | Sự cố liên quan tới exception |
-| Unowned exception count | Số exception không còn owner hợp lệ |
-| Policy change conversion rate | Tỷ lệ nhu cầu lặp lại được chuyển thành policy change chính thức |
+- Production DB encryption và private networking bắt buộc.
+- Data restricted chỉ được đặt tại approved regions.
+- Preview TTL max 72 giờ, nhưng có thể exception tối đa 7 ngày ở staging.
+- Staging DB storage max 200 GiB; rule cho phép exception tối đa 300 GiB.
+- Production delete cần approval và retention check.
+- Kafka cluster do data-platform sở hữu; consumer chỉ có topic prefix/quotas.
+- Break-glass được định nghĩa cho rollback/containment trong incident.
+- Tenant admin không có quyền sửa organization policy.
 
-Phân tích theo policy type, team, environment và risk level. Approval rate cao không nhất thiết là tốt; có thể cho thấy tiêu chí quá dễ. Renewal rate cao có thể phản ánh nhu cầu hợp lệ chưa được policy hỗ trợ hoặc kế hoạch kết thúc yếu. Overdue active exception cần được xem là vấn đề vận hành cần xử lý.
+### 25.1. Nhiệm vụ
 
-## 20. Ví dụ: ngoại lệ tăng quota database cho migration
+1. Phân loại từng rule thành exception-eligible hoặc non-exceptionable.
+2. Xác định requester/approver authority cho TTL, storage, production delete và Kafka capacity.
+3. Thiết kế exception record schema với reason, evidence, scope, value, expiry và usage limit.
+4. Định nghĩa state machine và guard cho từng transition.
+5. Viết API request/approval response không cho client tự set approvedBy/status.
+6. Thiết kế one-time exception consumption an toàn khi workflow retry.
+7. Phân biệt expiry của quyền tạo mới và lifecycle resource đã tạo.
+8. Thiết kế execution gate khi exception bị revoke sau 202.
+9. Đề xuất runtime compliance findings cho compensating controls bị mất.
+10. Lập quy trình renewal/revocation và handoff cho resource owner.
+11. Định nghĩa break-glass path và audit nếu policy service outage.
+12. Viết tests cho cross-tenant use, approver scope, expiry boundary và non-exceptionable rules.
+13. Chọn metrics phát hiện exception lặp lại và policy/template không phù hợp.
 
-Giả sử `team-finance` cần tăng connection limit của `invoice-api` từ 20 lên 24 trong 7 ngày để chạy migration dữ liệu đã được phê duyệt.
+### 25.2. Gợi ý lời giải
 
-**Yêu cầu.** Service owner gửi exception gắn với change ID, nêu số connection cần thêm, lý do và thời gian. Họ mô tả tác động nếu không được duyệt và kế hoạch trở về cấu hình chuẩn sau migration.
+- Encryption/private-only/approved data region được phân loại non-exceptionable trong bài toán.
+- Preview TTL và staging storage có exception scope/maximum duration/value rõ.
+- Product owner hoặc budget owner có thể duyệt trong delegation; platform/data owner xác nhận capacity/operability.
+- Production delete cần approver độc lập và retention evidence; không biến exception quota thành delete permission.
+- Exception record lưu requested vs approved values, rule version, authority, expiry và use count.
+- Worker kiểm tra lại exception và plan digest trước provider side effect.
+- Resource còn tồn tại sau expiry được remediation theo data safety, không auto-delete.
+- Break-glass chỉ dành cho action khẩn cấp được định nghĩa, identity riêng và audit hậu kiểm.
+- Exception analytics dùng để cải thiện catalog, default và quota policy.
 
-**Đánh giá.** IDP kiểm tra team ownership, database resource, environment production, quota/budget và policy `production-db-connection-limit`. Rủi ro được phân loại Moderate vì giới hạn tăng có thể ảnh hưởng saturation.
+## 26. Game day: exception bị revoke trong lúc provisioning
 
-**Phê duyệt.** Service owner xác nhận nhu cầu và platform capacity owner kiểm tra headroom. Nếu policy yêu cầu, database owner phê duyệt thay đổi. Request version được đóng băng sau khi đủ approval.
+### 26.1. Giả thuyết
 
-**Biện pháp bù trừ.** Theo dõi connection saturation, database latency và error rate; cảnh báo khi vượt ngưỡng; chỉ áp dụng cho database ID đã nêu.
+“Nếu một exception được thu hồi sau khi request accepted nhưng trước provider call, IDP ngăn future side effects trái scope, giữ đúng trạng thái resource/usage và không tạo duplicate khi retry. Nếu resource đã tồn tại, hệ thống tạo remediation có owner thay vì xóa mù quáng.”
 
-**Thực thi.** Workflow cập nhật limit tới 24, đọc lại trạng thái từ database và ghi `exception.applied`. Dashboard hiển thị expiry sau 7 ngày.
+### 26.2. Chuẩn bị
 
-**Kết thúc.** Khi migration xong, owner yêu cầu revoke sớm. Workflow trả limit về 20 và xác minh. Nếu owner không đóng trước hạn, expiry controller thực hiện cùng hành động theo policy và cảnh báo khi verify thất bại.
+- Dùng staging/test tenants và resource profiles nhỏ.
+- Một exception test có maxUses=1, scope rõ và expiry gần.
+- Bật operation/exception/quota/provider audit.
+- Có inventory observer và rollback/cleanup runbook.
+- Đặt giới hạn chi phí và số lần provider calls.
+- Dừng nếu có cross-tenant side effect hoặc production impact.
 
-Nếu migration chưa hoàn tất, team phải gửi renew với tiến độ, lý do, rủi ro và thời gian bổ sung. Hệ thống không tự kéo dài limit chỉ vì vẫn thấy connection cao.
+### 26.3. Các bước
 
-## 21. Ví dụ: ngoại lệ runtime cũ trong giai đoạn chuyển đổi
+1. Gửi exception request và duyệt bằng approver test có authority.
+2. Tạo resource operation dùng exception, nhận 202 và quota reservation.
+3. Pause worker trước execution gate.
+4. Revoke exception qua authority service.
+5. Resume worker; kỳ vọng BLOCKED_EXCEPTION_REVOKED, không gọi provider.
+6. Chạy lại message để kiểm tra idempotency và use count không bị trừ thêm.
+7. Thực hiện kịch bản thứ hai: provider đã tạo resource nhưng callback trễ, sau đó exception bị revoke.
+8. Observer xác minh external resource; worker không create lại.
+9. Tạo finding/remediation theo data safety và policy.
+10. Khôi phục/cleanup resource test theo approval, release quota đúng điều kiện.
+11. Đối chiếu exception events, approver identity, operation, provider inventory và audit.
+12. Đánh giá developer guidance, notification và approval workflow.
 
-Một service legacy cần giữ runtime cũ thêm 30 ngày vì dependency chưa tương thích với runtime mới.
+### 26.4. Tiêu chí đạt
 
-1. Service owner ghi version runtime, dependency bị chặn và ngày dự kiến hoàn tất nâng cấp.
-2. Security/AppSec đánh giá mức độ lỗ hổng và khả năng khai thác.
-3. Platform runtime owner xác nhận image/base runtime vẫn có thể cô lập trong thời gian ngắn.
-4. Approver chấp thuận scope chỉ cho một service và production workload hiện hữu; không cho tạo service mới từ runtime cũ.
-5. Compensating controls gồm network restriction, image pinning, scan tăng cường và monitoring.
-6. Exception có expiry 30 ngày, ticket migration và checkpoint review sau 14 ngày.
-7. Pipeline chặn deploy mới nếu exception hết hạn hoặc policy risk thay đổi.
-8. Khi nâng cấp xong, owner đóng exception và xác minh workload không còn dùng runtime cũ.
+| Điều cần chứng minh | Bằng chứng |
+| --- | --- |
+| Approver đúng authority | Authority reference và decision event |
+| Exception có scope/expiry | Record và validation |
+| Revoke có hiệu lực | Execution gate từ chối trước side effect mới |
+| Không replay | One-time usage không bị consume lặp |
+| Partial resource được xử lý | Provider inventory và remediation owner |
+| Quota đúng | Reservation/active/releasing/released đối chiếu |
+| Không cross-tenant | Target binding và AuthZ logs |
+| Audit đầy đủ | Request → approval → use → revoke → remediation |
+| Developer hiểu trạng thái | Error reason, operation ID và next action |
 
-Nếu phát hiện lỗ hổng đang bị khai thác trong thời gian exception, security authority có thể thu hồi ngay theo điều kiện đã công bố. Exception không phải cam kết tiếp tục cho phép tới hết hạn bất kể rủi ro thay đổi.
+## 27. Những anti-pattern cần tránh
 
-## 22. Những sai lầm thường gặp
+### 27.1. Ngoại lệ chỉ là ghi chú trong ticket
 
-**Lý do quá chung chung.** Approver không thể đánh giá nhu cầu. Hãy yêu cầu business reason, impact và evidence cụ thể.
+Worker không thể kiểm tra expiry/scope. **Cần exception registry có authority và API**.
 
-**Scope quá rộng.** Một service được cấp quyền cho cả organization. Hãy giới hạn resource, action, environment và subject.
+### 27.2. Lý do chung chung
 
-**Không có owner.** Không ai chịu trách nhiệm đóng exception. Hãy yêu cầu owner hợp lệ và kiểm tra lại khi membership thay đổi.
+Không đánh giá được business impact/risk. **Cần reason code + rationale + evidence**.
 
-**Không có expiry.** Ngoại lệ trở thành quyền vĩnh viễn. Hãy bắt buộc starts_at và expires_at ở server-side.
+### 27.3. Approver chỉ cần role admin
 
-**Requester tự phê duyệt.** Rủi ro không được kiểm soát độc lập. Hãy áp dụng separation of duties theo mức rủi ro.
+Có thể duyệt sai tenant hoặc rule. **Cần authority theo rule, scope và delegation**.
 
-**Approval không gắn với request version.** Scope có thể bị thay đổi sau khi duyệt. Hãy version hóa request và revalidate trước khi apply.
+### 27.4. Requester tự phê duyệt
 
-**Không có compensating control.** Rủi ro tăng nhưng không có biện pháp giảm thiểu. Hãy ghi control, owner và cách xác minh.
+Không có separation of duties cho action nhạy cảm. **Cần SoD hoặc second approver theo risk**.
 
-**Tự động renew.** Nhu cầu cũ tiếp tục được chấp nhận dù bối cảnh thay đổi. Hãy đánh giá lại mỗi lần gia hạn.
+### 27.5. Exception không có expiry
 
-**Coi expired là revoked.** Hệ thống đích có thể vẫn giữ quyền. Hãy xác minh trạng thái thực tế và xử lý cleanup pending.
+Trở thành policy song song vô thời hạn. **Cần effectiveFrom, expiresAt, reminder và closure**.
 
-**Dùng break-glass cho việc thường ngày.** Quy trình khẩn cấp bị lạm dụng. Hãy cải thiện entitlement hoặc workflow chuẩn.
+### 27.6. Một exception mở mọi rule
 
-**Không đo ngoại lệ lặp lại.** Một nhu cầu xuất hiện nhiều lần nhưng policy không được cải thiện. Hãy phân tích renewal và chuyển thành policy change khi phù hợp.
+Storage exception bị dùng để bỏ encryption hoặc đổi region. **Cần rule/field/action scope cụ thể**.
 
-## 23. Danh sách kiểm tra thiết kế
+### 27.7. Exception ID có thể dùng cho tenant khác
 
-- [ ] Phân biệt exception với policy change, entitlement, lease và break-glass.
-- [ ] Xác định policy nào có thể exception và policy nào non-waivable.
-- [ ] Yêu cầu có reason, impact, evidence và phương án thay thế.
-- [ ] Scope xác định subject, service, resource, action và environment.
-- [ ] Có requester, owner, approver, policy owner và executor rõ ràng.
-- [ ] Approval được định tuyến theo risk level và loại policy.
-- [ ] Áp dụng separation of duties cho ngoại lệ rủi ro cao.
-- [ ] Có starts_at, expires_at và giới hạn thời gian tối đa.
-- [ ] Compensating controls có owner và cách xác minh.
-- [ ] Approval gắn với request version và policy version.
-- [ ] Workflow revalidate trước khi apply.
-- [ ] Apply, renew và revoke có idempotency.
-- [ ] Có cảnh báo trước expiry và quy trình revoke sớm.
-- [ ] Expired khác closed; revoke phải được xác minh ở hệ thống đích.
-- [ ] Có retry, cleanup pending và escalation khi revoke lỗi.
-- [ ] Renew được đánh giá lại, giới hạn số lần và tổng thời gian.
-- [ ] Break-glass có điều kiện kích hoạt và post-incident review.
-- [ ] Audit lưu requester, approver, scope, thời hạn, policy và kết quả.
-- [ ] Dashboard hiển thị active, overdue, renewal và exception không owner.
-- [ ] Exception lặp lại được xem xét chuyển thành policy change.
+Rò rỉ quyền xuyên nhóm. **Cần binding tenant/resource và actor authorization**.
 
-## 24. Bài tập áp dụng
+### 27.8. Approval không gắn plan/value
 
-Thiết kế exception workflow cho hai tình huống: tăng quota database production trong 7 ngày và sử dụng runtime cũ trong 30 ngày. Với mỗi trường hợp, xác định requester, owner, approver, policy bị nới lỏng, scope, lý do, impact, risk level, compensating controls, starts_at và expires_at.
+Payload bị thay sau phê duyệt. **Cần approved value và digest/version**.
 
-Tiếp theo, mô tả state machine từ submitted tới closed. Mô phỏng ba tình huống: approver từ chối; owner xin gia hạn khi sắp hết hạn; revoke API thất bại sau khi exception đã expired. Xác định trạng thái hệ thống, thông báo, retry và bằng chứng audit cần lưu. Cuối cùng, đề xuất dashboard giúp platform team phát hiện exception không owner, gia hạn lặp lại và quyền còn hiệu lực sau expiry.
+### 27.9. Cron expiry là chốt duy nhất
 
-## Kết luận
+Job lỗi khiến exception còn hiệu lực. **Cần synchronous check tại request/execution**.
 
-Ngoại lệ chính sách là một quyết định có giới hạn để xử lý nhu cầu đặc biệt mà vẫn giữ được trách nhiệm và khả năng kiểm soát. Một exception cần lý do có thể kiểm chứng, phạm vi tối thiểu, owner, approver đúng thẩm quyền, biện pháp giảm thiểu rủi ro và thời hạn bắt buộc. IDP phải thực thi quyết định đó ở hệ thống đích, đánh giá lại khi gia hạn, thu hồi hoặc khôi phục policy chuẩn khi kết thúc và xác minh kết quả. Khi ngoại lệ được audit và đo lường đầy đủ, tổ chức có thể linh hoạt trước tình huống đặc biệt mà không biến đường vòng thành quy tắc vận hành lâu dài.
+### 27.10. Revoke đồng nghĩa xóa resource ngay
+
+Có thể mất dữ liệu. **Cần xử lý side effect và remediation theo retention**.
+
+### 27.11. Renewal tự động
+
+Ngoại lệ kéo dài không được review. **Cần đánh giá lại lý do, cost, controls và approver**.
+
+### 27.12. Break-glass là cờ skipPolicy=true
+
+Không có scope/audit. **Cần emergency identity, runbook, expiry và hậu kiểm**.
+
+### 27.13. Không đo ngoại lệ lặp lại
+
+Policy/template không phù hợp mãi mãi. **Cần analytics và product feedback loop**.
+
+## 28. Checklist review một exception trước khi duyệt
+
+1. Rule ID và policy version nào được xin miễn?
+2. Rule có được phân loại exception-eligible không?
+3. Nếu không, request đã bị từ chối đúng chưa?
+4. Requester có quyền trên tenant/resource/action?
+5. Resource logical ID và provider binding có đúng?
+6. Lý do giải thích rõ nhu cầu và tác động nếu không duyệt?
+7. Evidence có nguồn, freshness và quyền truy cập phù hợp?
+8. Giá trị yêu cầu, giá trị hiện hành và giá trị duyệt có phân biệt?
+9. Scope có giới hạn tenant/service/environment/action/field?
+10. Có thể giảm scope hoặc dùng profile compliant khác không?
+11. Cost/quota/capacity đã được đánh giá?
+12. Compensating controls cụ thể, đo được và có owner?
+13. Approver có authority đúng rule và tenant?
+14. Requester/approver có cần tách theo SoD?
+15. Có cần nhiều approvers (security, budget, platform)?
+16. effectiveFrom/expiresAt/timezone có rõ và hợp lý?
+17. One-time/limited-use/duration semantics có phù hợp?
+18. Exception có max duration/use count?
+19. Approval có gắn plan/spec digest và approved values?
+20. Worker có thể recheck/revoke trước side effect?
+21. Runtime observer có kiểm tra safeguard và expiry?
+22. Resource tồn tại sau expiry sẽ được xử lý ra sao?
+23. Exception có ảnh hưởng tenant khác/shared resources?
+24. Có audit trail và notifications?
+25. Có cách revoke và incident response?
+26. Exception có lặp lại đến mức cần policy change?
+27. Không có mandatory non-exceptionable guardrail nào bị vượt?
+28. Có thể kiểm thử absence of unauthorized provider side effects?
+
+## 29. Checklist vận hành exception sau khi được duyệt
+
+1. Exception đã ACTIVE đúng thời điểm và policy version?
+2. Actor sử dụng có đúng tenant/target/action?
+3. Approved value và effective spec có khớp?
+4. Usage count/reservation có idempotent?
+5. Compensating controls có hoạt động?
+6. Resource state/owner có thay đổi?
+7. Exception có gần expiry và đã nhắc owner?
+8. Renewal có được yêu cầu trước hạn với evidence mới?
+9. Exception bị revoke có chặn operation chưa chạy?
+10. Partial side effects có resource inventory/owner?
+11. Expired resources có remediation/retention plan?
+12. Quota/cost được reconcile?
+13. Audit events đầy đủ và không chứa secret?
+14. Exception closed có outcome và evidence?
+15. Repeat patterns có được đưa vào backlog cải thiện golden path?
+
+## 30. Tổng kết
+
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, ngoại lệ là một phần cần thiết của **chính sách đa nhóm**, nhưng chỉ có giá trị khi được quản lý như một quyết định có thể thực thi và kiểm toán. Một exception đúng phải nêu **rule nào được miễn, vì sao, ai yêu cầu, ai có authority phê duyệt, target nào, giá trị nào, từ khi nào tới khi nào, dùng bao nhiêu lần và safeguards nào phải còn hoạt động**.
+
+Luồng an toàn là **xác minh rule eligibility → xác thực requester/tenant/target → thu thập reason và evidence → route tới approver đúng thẩm quyền → lưu decision bất biến → enforce tại request và execution → monitor trong runtime → renew/revoke/expire → remediate và close có bằng chứng**. Quyền sử dụng exception không thay authorization, quota, provider IAM hoặc các mandatory rules không được miễn.
+
+Mục tiêu không phải tạo thêm thủ tục cho mọi nhu cầu. **Override hợp lệ nên đơn giản**, exception chỉ dành cho những trường hợp thật sự cần vượt một rule được phép miễn, còn break-glass dành cho khẩn cấp. Khi có scope rõ, thời hạn ngắn, trách nhiệm cụ thể và đường khắc phục, IDP có thể đáp ứng nhu cầu đặc biệt mà vẫn bảo vệ dữ liệu, tài nguyên, chi phí và quyền giữa các nhóm.

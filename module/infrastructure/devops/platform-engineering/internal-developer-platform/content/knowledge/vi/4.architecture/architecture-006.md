@@ -1,343 +1,657 @@
 # Phân chia chức năng giữa IDP và các hệ thống CI/CD, IaC, GitOps
 
-Trong module `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, Internal Developer Platform (IDP) là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, yêu cầu tài nguyên và triển khai theo những lộ trình chuẩn. Để sản phẩm này hoạt động tốt, IDP cần kết nối với các hệ thống CI/CD, Infrastructure as Code (IaC) và GitOps. Mỗi hệ thống giải quyết một phần khác nhau của hành trình phát triển và vận hành phần mềm. Kiến trúc cần phân định rõ trách nhiệm, dữ liệu sở hữu và giao diện tích hợp để tránh nhiều hệ thống cùng điều khiển một tài nguyên hoặc người dùng phải phối hợp thủ công giữa các công cụ.
+## 1. Một Internal Developer Platform không thể làm thay mọi công cụ
 
-IDP cung cấp trải nghiệm và hợp đồng self-service ở mức sản phẩm nền tảng. CI/CD tự động hóa việc xây dựng, kiểm thử và phát hành phần mềm. IaC mô tả và quản lý hạ tầng bằng mã. GitOps dùng trạng thái khai báo trong Git làm nguồn mong muốn để bộ điều khiển đồng bộ môi trường chạy. IDP kết nối các năng lực này thành một hành trình có thể khám phá, sử dụng và quan sát; nó không cần thay thế toàn bộ công cụ chuyên biệt đang thực hiện từng công việc.
+**Internal Developer Platform (IDP)** là một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên, triển khai và vận hành ứng dụng theo những **lộ trình chuẩn (golden paths)**. Một IDP thường tích hợp các công cụ mà tổ chức đã có: Git, hệ thống CI/CD, công cụ Infrastructure as Code (IaC), GitOps, cloud provider, Kubernetes và hệ thống quản lý danh tính.
 
-## Vì sao cần phân chia chức năng?
+Khi phân chia chức năng không rõ, một yêu cầu tạo dịch vụ có thể được thực hiện qua nhiều nơi cùng giữ quyền thay đổi tài nguyên. Portal chạy Terraform trực tiếp; pipeline CI sửa Deployment; GitOps ghi đè lại; một script khác thay đổi labels. Kết quả là developer khó hiểu điều gì đang xảy ra, còn platform engineer khó xác định nguồn sự thật để điều tra sự cố.
 
-Một yêu cầu “tạo dịch vụ mới và đưa lên production” thường bao gồm nhiều hoạt động: khởi tạo repository, cấu hình quyền, tạo pipeline, kiểm thử mã, đóng gói image, cấp compute, thiết lập mạng, tạo storage, cập nhật cấu hình triển khai, đồng bộ workload và theo dõi trạng thái. Nếu mọi hoạt động được đặt vào một hệ thống duy nhất, hệ thống đó dễ trở thành một khối điều phối khó thay đổi và khó mở rộng. Nếu mỗi công cụ tự quyết định mọi thứ, trách nhiệm bị phân tán, chính sách không nhất quán và trạng thái khó truy vết.
+Trong kiến trúc **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, hãy phân biệt bốn trách nhiệm:
 
-Phân chia chức năng giúp trả lời bốn câu hỏi kiến trúc:
+- **IDP:** cung cấp trải nghiệm tự phục vụ, service catalog, template, danh tính người yêu cầu, chính sách bảo vệ, API, điều phối và trạng thái operation từ góc nhìn developer.
+- **CI/CD:** kiểm tra và đóng gói phần mềm, quản lý artifact, kiểm soát phát hành và thực hiện hoặc kích hoạt các bước triển khai.
+- **IaC:** mô tả hạ tầng bằng mã, tạo plan/diff, áp thay đổi tài nguyên hạ tầng, quản lý state và resource lifecycle trong phạm vi được giao.
+- **GitOps:** sử dụng cấu hình khai báo được quản lý trong Git làm trạng thái mong muốn, đối soát với hệ thống đích và báo sync/health/drift.
 
-- **Ai định nghĩa trải nghiệm cho developer?** IDP công bố service catalog, template, API, tài liệu, lộ trình chuẩn và trạng thái yêu cầu.
-- **Ai xây dựng và kiểm chứng phần mềm?** CI/CD thực hiện build, test, scan, đóng gói, ký và phát hành artifact theo quy trình được kiểm soát.
-- **Ai tạo và thay đổi hạ tầng?** IaC mô tả tài nguyên, phụ thuộc và cấu hình hạ tầng; công cụ thực thi IaC áp dụng thay đổi theo quyền hạn được cấp.
-- **Ai đồng bộ cấu hình triển khai vào môi trường?** GitOps controller theo dõi nguồn cấu hình được chỉ định và liên tục đưa môi trường chạy về trạng thái mong muốn.
+Bốn năng lực **phối hợp** nhưng không nhất thiết là bốn hệ thống vật lý riêng. Một CI runner có thể chạy IaC, một CD pipeline có thể tạo thay đổi GitOps, còn IDP có thể gọi các adapter để đọc tiến trình. Ranh giới chính xác phải được xác định theo **ai quyết định, ai thực thi, ai sở hữu dữ liệu và bằng chứng nào chứng minh kết quả**.
 
-Ranh giới rõ ràng giúp mỗi thành phần có một trách nhiệm chính, một nguồn dữ liệu có thẩm quyền và cách báo trạng thái nhất quán. Khi một pipeline lỗi, đội vận hành có thể xác định lỗi nằm ở kiểm thử, provisioning hay đồng bộ triển khai thay vì nhận một trạng thái chung chung như “deployment failed”.
+> Điểm cốt lõi: **IDP chịu trách nhiệm về lời hứa sản phẩm với developer**; các hệ thống chuyên trách chịu trách nhiệm thực thi những phần việc mà chúng quản lý tốt nhất. Không nên biến IDP thành CI engine, IaC state engine hoặc GitOps reconciler mới nếu đã có các hệ thống này.
 
-## Bốn vai trò trong kiến trúc
+## 2. So sánh nhiệm vụ theo câu hỏi mà mỗi hệ thống trả lời
 
-### Internal Developer Platform: sản phẩm và lớp điều phối trải nghiệm
+Giả sử nhóm payments muốn tạo dịch vụ billing-api trên staging, với repository, pipeline, PostgreSQL và Kubernetes Deployment.
 
-IDP là điểm vào thống nhất để developer khám phá và sử dụng năng lực nội bộ. Nó cung cấp service catalog, template, golden path, self-service API, quy tắc và tài liệu. Người dùng có thể yêu cầu tạo một dịch vụ, chọn profile compute, khai báo mức truy cập mạng, yêu cầu storage hoặc khởi tạo quy trình triển khai.
+| Hệ thống | Câu hỏi phải trả lời | Input chính | Output hoặc bằng chứng |
+| --- | --- | --- | --- |
+| IDP | Ai có quyền tạo gì, theo template nào, đã hoàn tất lời hứa tự phục vụ chưa? | Caller, owner team, template/version, môi trường, profile tài nguyên | Operation ID, policy decision, các bước thực thi và resource links |
+| CI | Source code tại commit có vượt qua kiểm thử và đóng gói thành artifact hợp lệ không? | Repository, commit SHA, build config | Build run ID, test reports, image digest |
+| CD | Artifact nào được đưa qua release gates đến môi trường nào? | Approved artifact, release policy, deployment target | Release/deploy run ID, approvals, rollout results |
+| IaC | Tài nguyên hạ tầng cần có là gì, thay đổi nào sẽ được tạo và đã apply ra sao? | Module/version, variables, state backend | Plan, apply result, state reference, external IDs |
+| GitOps | Cấu hình hiện có tại target đã khớp với revision Git được chọn chưa? | Git revision, manifests, policy/controller config | Synced/OutOfSync, observed revision, health conditions |
 
-IDP chịu trách nhiệm về:
+Phân tách **CI** với **CD** làm rõ rằng build thành công chưa chứng minh việc triển khai thành công. Continuous Delivery thường giữ sản phẩm ở trạng thái có thể phát hành, còn Continuous Deployment có thể tự động triển khai khi đủ điều kiện; cách tổ chức gate phụ thuộc hệ thống.
 
-- Mô tả năng lực được hỗ trợ, đầu vào, mặc định, giới hạn, điều kiện sử dụng và chủ sở hữu.
-- Cung cấp template khởi tạo repository, cấu trúc dự án, cấu hình pipeline và cấu hình vận hành ban đầu.
-- Xác thực danh tính, kiểm tra quyền, quota và chính sách ở ranh giới self-service.
-- Tạo yêu cầu có định danh, điều phối đến API hoặc workflow phù hợp và theo dõi trạng thái xuyên suốt.
-- Kết nối các hệ thống CI/CD, IaC, GitOps, service catalog, secrets, observability và hệ thống quản lý thay đổi.
-- Trả lại thông tin developer cần như repository, pipeline, endpoint, trạng thái môi trường, hướng dẫn và owner.
+### Sơ đồ logic
 
-IDP có thể điều phối một workflow nhiều bước, nhưng không nên tự nhúng toàn bộ logic build, Terraform plan, kiểm thử hay GitOps reconciliation vào một ứng dụng trung tâm. Các hệ thống chuyên biệt vẫn thực thi phần việc mà chúng được thiết kế để làm. IDP giữ hợp đồng sản phẩm, xác định bước nào cần chạy và tổng hợp trạng thái cho người dùng.
-
-### CI/CD: xây dựng, kiểm thử và phát hành phần mềm
-
-CI (Continuous Integration) tự động tích hợp thay đổi mã nguồn và kiểm tra chất lượng. CD có thể chỉ việc phân phối artifact hoặc tự động triển khai; trong kiến trúc này cần nói rõ ý nghĩa được sử dụng. Pipeline CI/CD thường thực hiện:
-
-- Lấy mã nguồn và xác định commit, branch, tag hoặc pull request.
-- Cài phụ thuộc, biên dịch, đóng gói và chạy unit test, integration test hoặc contract test.
-- Kiểm tra chất lượng mã, lỗ hổng dependency, cấu hình và license theo chính sách.
-- Tạo artifact bất biến như container image, package hoặc binary.
-- Gắn metadata, provenance, chữ ký và kết quả kiểm tra vào artifact.
-- Đẩy artifact đến registry hoặc kho lưu trữ được quản lý.
-- Kích hoạt bước phát hành tiếp theo, ví dụ cập nhật một tham chiếu image trong GitOps repository hoặc gửi yêu cầu triển khai đến hệ thống có thẩm quyền.
-
-CI/CD sở hữu vòng đời build và kiểm chứng artifact. Nó cần biết commit nào đã tạo artifact nào, kết quả kiểm tra ra sao và artifact được phát hành ở môi trường nào. Pipeline không nên tự trở thành nơi lưu trạng thái lâu dài của mọi tài nguyên hạ tầng hay nơi duy nhất biết dịch vụ thuộc nhóm nào.
-
-### Infrastructure as Code: mô tả và quản lý hạ tầng
-
-IaC biểu diễn hạ tầng dưới dạng mã hoặc cấu hình khai báo có thể xem xét, kiểm tra, phiên bản hóa và áp dụng lặp lại. Công cụ IaC có thể là Terraform, OpenTofu, Pulumi, Ansible, CloudFormation hoặc một cơ chế controller tương đương. Công cụ cụ thể phụ thuộc môi trường và yêu cầu của tổ chức.
-
-IaC thường chịu trách nhiệm:
-
-- Mô tả tài nguyên như network, subnet, load balancer, database, bucket, cluster, policy và quyền truy cập.
-- Khai báo quan hệ phụ thuộc và các thuộc tính cần quản lý.
-- Tạo plan hoặc preview để người có thẩm quyền xem thay đổi trước khi áp dụng.
-- Áp dụng thay đổi bằng danh tính máy có quyền giới hạn và ghi lại kết quả.
-- Quản lý state hoặc trạng thái tài nguyên theo cơ chế của công cụ.
-- Phát hiện sai lệch giữa cấu hình mong muốn và tài nguyên thực tế trong phạm vi mà công cụ quản lý.
-
-IaC sở hữu mô tả và quy trình thay đổi hạ tầng. Nó không quyết định trải nghiệm khám phá của developer, không thay thế pipeline build ứng dụng và không phải lúc nào cũng là cơ chế triển khai workload vào cluster. Một module IaC có thể được IDP đưa vào catalog như một năng lực được hỗ trợ, với các tham số đã được chuẩn hóa và kiểm soát.
-
-### GitOps: đồng bộ trạng thái mong muốn từ Git
-
-GitOps áp dụng mô hình khai báo: trạng thái mong muốn của môi trường được lưu trong Git, còn controller trong môi trường theo dõi repository và đối chiếu trạng thái thực tế với trạng thái được khai báo. Khi có thay đổi hợp lệ, controller đồng bộ môi trường theo chính sách.
-
-GitOps thường chịu trách nhiệm:
-
-- Theo dõi một hoặc nhiều repository, branch, path hoặc revision được cấu hình.
-- Đọc manifest, Helm chart, Kustomize overlay hoặc định nghĩa tương đương.
-- Kiểm tra quyền và policy trước hoặc trong quá trình đồng bộ.
-- Áp dụng cấu hình workload vào cluster hoặc môi trường đích.
-- Liên tục đối chiếu desired state với live state và xử lý drift theo chế độ được cấu hình.
-- Báo trạng thái sync, health, revision và lỗi reconciliation.
-
-GitOps phù hợp với triển khai khai báo vào Kubernetes và các môi trường có controller tương ứng. Không phải mọi thao tác hạ tầng đều nên được đẩy vào GitOps; thay đổi mạng cloud hoặc tài khoản có thể do workflow IaC quản lý. Điều quan trọng là chỉ định rõ hệ thống nào có thẩm quyền đối với từng loại tài nguyên.
-
-## Bảng phân chia trách nhiệm
-
-| Hoạt động | IDP | CI/CD | IaC | GitOps |
-| --- | --- | --- | --- | --- |
-| Khám phá năng lực và chọn template | Chủ trì | Cung cấp thông tin tích hợp | Cung cấp module/năng lực | Cung cấp mẫu cấu hình triển khai |
-| Khởi tạo repository và service metadata | Điều phối và cung cấp template | Thực thi workflow tạo hoặc cấu hình pipeline khi cần | Không phải trách nhiệm chính | Có thể tạo cấu trúc repo cấu hình qua template |
-| Build và test ứng dụng | Hiển thị trạng thái, áp dụng chuẩn nền tảng | Chủ trì | Không phải trách nhiệm chính | Không phải trách nhiệm chính |
-| Tạo artifact và provenance | Đặt yêu cầu chuẩn, hiển thị kết quả | Chủ trì | Có thể đóng gói module IaC riêng | Tiêu thụ artifact đã được chọn |
-| Cấp network, database, storage hoặc cluster | Cung cấp hợp đồng self-service và điều phối | Có thể kích hoạt workflow được ủy quyền | Chủ trì mô tả và áp dụng hạ tầng | Chỉ quản lý nếu tài nguyên nằm trong phạm vi GitOps được thiết kế |
-| Cập nhật workload vào môi trường | Cung cấp lộ trình và trạng thái tổng hợp | Tạo artifact, có thể cập nhật release reference | Không mặc định quản lý bước này | Chủ trì reconciliation khi dùng mô hình GitOps |
-| Policy và quyền | Định nghĩa guardrail sản phẩm, kiểm tra ở điểm vào | Thực thi kiểm tra build/release | Áp dụng quyền và policy hạ tầng | Áp dụng policy cấu hình và quyền đồng bộ |
-| Theo dõi vòng đời | Tổng hợp owner, trạng thái và thao tác self-service | Lưu lịch sử build/release | Theo dõi state tài nguyên IaC | Theo dõi sync/health và drift workload |
-
-Bảng này mô tả trách nhiệm điển hình, không phải ranh giới bắt buộc cho mọi sản phẩm. Một nền tảng có thể dùng GitOps để quản lý một số tài nguyên hạ tầng hoặc dùng pipeline để chạy IaC. Dù triển khai theo cách nào, cần chỉ rõ chủ sở hữu cuối cùng của mỗi tài nguyên và nơi lưu trạng thái có thẩm quyền.
-
-## Luồng tích hợp điển hình từ yêu cầu đến vận hành
-
-Hãy xét trường hợp developer tạo một dịch vụ web mới. Họ chọn template trong IDP, cung cấp tên dịch vụ, nhóm sở hữu, môi trường và nhu cầu tài nguyên. IDP tạo repository từ template, đăng ký service metadata, gắn quyền, thiết lập pipeline và khởi tạo các yêu cầu hạ tầng phù hợp.
-
-Một luồng tổng quát:
-
-```mermaid
+~~~mermaid
 flowchart TD
-    D[Developer] --> P[IDP: catalog, template, self-service API]
-    P --> R[Repository và service metadata]
-    R --> C[CI/CD: build, test, scan, package]
-    C --> A[Artifact registry]
-    P --> I[IaC workflow: plan, approve, apply]
-    I --> H[Cloud và hạ tầng dùng chung]
-    C --> G[GitOps config repository]
-    A --> G
-    G --> K[GitOps controller]
-    H --> K
-    K --> W[Workload trong môi trường chạy]
-    C --> O[Trạng thái pipeline]
-    I --> O
-    K --> O
-    O --> P
-    P --> D
-```
+    Dev["Developer / CLI / Portal"] --> API["IDP API: AuthN, AuthZ, policy"]
+    CAT["Catalog + golden-path templates"] --> API
+    API --> OP["Operation store / audit"]
+    OP --> WF["IDP workflow orchestrator"]
+    WF --> Git["Git repository / source"]
+    Git --> CI["CI: test, build, artifact"]
+    CI --> Registry["Artifact registry: digest"]
+    WF --> IaC["IaC runner: plan / apply"]
+    IaC --> Cloud["Cloud: database / network / IAM"]
+    Registry --> CD["CD: release gate"]
+    WF --> CD
+    CD --> Desired["GitOps desired config in Git"]
+    Desired --> GitOps["GitOps reconciler"]
+    GitOps --> K8s["Kubernetes: actual state"]
+    Cloud --> Observed["Observed resource conditions"]
+    K8s --> Observed
+    CI --> Feedback["Run IDs and outcomes"]
+    IaC --> Feedback
+    GitOps --> Feedback
+    Observed --> Feedback
+    Feedback --> WF
+    WF --> OP
+    OP --> API
+~~~
 
-Các bước có thể diễn ra theo thứ tự hoặc song song tùy phụ thuộc. Ví dụ, repository và pipeline có thể được tạo trước khi hạ tầng production được cấp. Một số tài nguyên dùng chung có thể đã tồn tại. IDP nên thể hiện các dependency và chỉ báo hoàn tất khi những điều kiện cần thiết cho kết quả người dùng yêu cầu đã đạt.
+Đây là **một phương án tham khảo**: CD cập nhật Git desired state, GitOps áp dụng. Một kiến trúc khác có thể dùng CD triển khai trực tiếp và không sử dụng GitOps cho cùng tài nguyên. Điều quan trọng là tránh để hai cơ chế **đồng thời quản lý một thuộc tính** mà không thống nhất nguồn sự thật.
 
-Luồng có thể được chia thành các giai đoạn:
+## 3. Ranh giới của IDP: trải nghiệm và ý định của developer
 
-1. **Yêu cầu và kiểm tra:** IDP xác thực danh tính, kiểm tra schema, owner, quota, policy và tính hợp lệ của lựa chọn.
-2. **Khởi tạo phần mềm:** template tạo repository, cấu trúc dự án, metadata, pipeline và hướng dẫn.
-3. **Xây dựng artifact:** CI/CD chạy kiểm thử và scan, tạo artifact bất biến, ghi lại commit và provenance.
-4. **Cấp phát hạ tầng:** workflow IaC tạo hoặc cập nhật tài nguyên theo hợp đồng và chính sách; kết quả được ghi vào state của công cụ.
-5. **Yêu cầu triển khai:** pipeline hoặc IDP cập nhật tham chiếu artifact đã xác minh vào cấu hình môi trường trong Git.
-6. **Đồng bộ:** GitOps controller phát hiện revision mới, kiểm tra và reconcile workload.
-7. **Xác minh:** health check, smoke test và telemetry xác nhận dịch vụ hoạt động theo tiêu chí.
-8. **Phản hồi:** IDP tổng hợp liên kết repository, pipeline, revision, tài nguyên, endpoint và trạng thái để developer tiếp tục công việc.
+### 3.1. Các năng lực IDP nên sở hữu
 
-## Ví dụ cấu trúc repository và hợp đồng
+**Service catalog** mô tả dịch vụ, owner, system/domain, repository, tài liệu, dependency, dashboard và runbook. Catalog giúp người dùng tìm và hiểu tài nguyên, nhưng không thay thế trạng thái runtime hoặc IaC state.
 
-Một dự án có thể tách mã ứng dụng, cấu hình hạ tầng và cấu hình triển khai thành các phần rõ ràng. Cách bố trí thực tế tùy mô hình quản lý repository, nhưng cần dễ xác định chủ sở hữu và quyền ghi:
+**Template/golden path registry** quy định cách tạo loại dịch vụ hoặc môi trường đã được phê duyệt. Một template cần có input schema, version, giá trị mặc định an toàn, các bước cần chạy, policy và **completion contract**.
 
-```text
-order-api/
-  app/                         # Mã nguồn ứng dụng
-  tests/                       # Unit/integration tests
-  .ci/
-    pipeline.yml               # Build, test, scan, publish artifact
-  infra/
-    modules/                   # Module IaC được phê duyệt
-    environments/
-      staging/                 # Tham số hạ tầng staging
-      production/              # Tham số hạ tầng production
-  deploy/
-    base/                      # Cấu hình workload dùng chung
-    overlays/
-      staging/                 # Cấu hình môi trường staging
-      production/              # Cấu hình môi trường production
-  service.yaml                 # Metadata theo hợp đồng IDP
-```
+**Identity và policy** xác thực caller, quyền trên team/service/environment, quota, chi phí và approval. API không được tin ownerTeam do người dùng tự nhập là bằng chứng phân quyền.
 
-Ví dụ metadata dịch vụ do template tạo. Đây là cấu trúc minh họa, không phải schema bắt buộc của một sản phẩm cụ thể:
+**Self-service API** nhận hành động có cấu trúc từ portal/CLI/automation, validate đầu vào, tạo operation bền vững và trả ID theo dõi. Các action dài cần trả acknowledgment, không giữ HTTP request chờ nhiều bước cấp phát.
 
-```yaml
-apiVersion: platform.example/v1
-kind: Service
-metadata:
-  name: order-api
-  owner: team-commerce
-spec:
-  lifecycle: production
-  runtime:
-    type: kubernetes
-    profile: standard
-  infrastructure:
-    network: internal
-    database: managed-postgresql
-  delivery:
-    pipeline: standard-container
-    deployment: gitops
-    environments:
-      - staging
-      - production
-```
+**Workflow/orchestrator** điều phối việc tạo repository, kích hoạt CI, yêu cầu IaC, chuẩn bị GitOps config, chờ readiness và xử lý lỗi/compensation. Workflow nên dùng adapter, không đặt chi tiết SDK của mọi cloud vào API handler.
 
-Metadata này cho IDP biết dịch vụ thuộc ai, cần năng lực nào và dùng lộ trình phân phối nào. Nó không chứa secret, token hoặc thông tin xác thực. IDP có thể dùng nó để liên kết catalog, IaC module, pipeline template và GitOps application.
+**Trạng thái trải nghiệm và audit** lưu người yêu cầu, template/policy version, step status, provider run IDs, resource bindings, kết quả cuối, thời gian xử lý và reason của thất bại.
 
-Pipeline build minh họa:
+### 3.2. IDP không cần tự tái tạo các công cụ đã có
 
-```yaml
-stages:
-  - test
-  - security
-  - package
-  - publish
+Một IDP không nên tự thay thế:
 
-publish:
-  needs: [test, security, package]
-  script:
-    - build-container
-    - push-image "registry.example/order-api:${GIT_COMMIT_SHA}"
-    - sign-image "registry.example/order-api:${GIT_COMMIT_SHA}"
-    - publish-provenance
-```
+- Máy build, test runner, cache và artifact registry của CI.
+- Release pipeline và history đặc thù của CD.
+- Provider dependency graph, state locking và plan/apply engine của IaC.
+- Vòng lặp theo dõi Git và reconciliation lâu dài của GitOps.
+- Runtime autoscaler, ingress router, database engine hoặc hệ thống logging chuyên dụng.
 
-Ở ví dụ này, image được gắn với commit bất biến. Bước publish tạo artifact có thể xác minh; pipeline không ghi một tag thay đổi như `latest` vào production mà không có cơ chế xác định chính xác nội dung đã được kiểm thử.
+IDP có thể **gọi** CI/CD/IaC/GitOps qua API, event, Git PR hoặc adapter; nó nên giữ **mã tham chiếu và bằng chứng** để diễn giải tiến trình, thay vì chép toàn bộ dữ liệu nội bộ của các công cụ khác về một database trung tâm.
 
-GitOps overlay có thể tham chiếu image theo digest:
+### 3.3. Hợp đồng hoàn tất thuộc IDP
 
-```yaml
+Ví dụ action “Tạo service skeleton” có thể hoàn thành khi repository được tạo đúng template và có pipeline config. Action “Tạo staging environment có thể sử dụng” có thể phải đợi database available, Deployment Ready và smoke test thành công.
+
+Điểm khác biệt này không thể suy ra từ một lệnh build hoặc apply. **IDP phải công bố cấp độ thành công đã hứa với developer và xác minh bằng tín hiệu phù hợp.**
+
+## 4. CI: trách nhiệm của build, test và artifact
+
+**Continuous Integration (CI)** xử lý mã nguồn và trả kết quả kiểm tra có thể tái hiện theo commit.
+
+Các bước thường gặp:
+
+1. Checkout code theo commit SHA hoặc PR reference.
+2. Build và chạy unit/integration tests.
+3. Chạy các gate về chất lượng, dependency hoặc security theo quy định.
+4. Đóng gói container image hoặc binary.
+5. Công bố artifact vào registry và ghi immutable digest.
+6. Trả run ID, test report, artifact reference và trạng thái.
+
+Một pseudo pipeline độc lập nhà cung cấp:
+
+~~~yaml
+# Ví dụ thiết kế, không phải cú pháp chuẩn của mọi CI.
+pipeline: billing-api-build
+trigger:
+  events: [pull_request, push]
+steps:
+  - checkout:
+      revision: commit-sha
+  - run: ./gradlew test
+  - run: ./gradlew build
+  - build_container:
+      repository: registry.example.internal/payments/billing-api
+  - push_artifact:
+      immutable_digest: true
+outputs:
+  - build_run_id
+  - test_report
+  - commit_sha
+  - image_digest
+~~~
+
+Artifact đã được CI tạo nên có **định danh bất biến**, ví dụ image digest. Một tag di động như tên phiên bản phát triển hoặc latest có thể đổi trỏ tới artifact khác và gây khó tái hiện. Khi IDP yêu cầu deploy, nó nên truyền artifact reference đã được xác minh bởi CI.
+
+### IDP và CI giao tiếp như thế nào?
+
+IDP có thể nhận commit do người dùng chọn, yêu cầu CI run, rồi chờ kết quả theo run ID. Trong golden path tạo service mới, IDP cũng có thể chỉ tạo repository với CI config và kết thúc ở đó; **có chạy pipeline lần đầu hay không** phải nằm trong completion contract.
+
+Khi test fail, CI sở hữu test log và lỗi chuyên môn; IDP sở hữu việc **hiển thị operation thất bại ở bước build**, đường dẫn tới report và cách developer tiếp tục. Không cần chép toàn bộ logs CI vào catalog.
+
+## 5. CD: trách nhiệm của phát hành và triển khai
+
+**Continuous Delivery/Deployment (CD)** đưa artifact đã đạt các gate đến môi trường đích.
+
+Tùy tổ chức, CD có thể:
+
+- Kiểm tra artifact digest và điều kiện test/security.
+- Áp release policy, approval, change window.
+- Chọn target environment và deployment strategy.
+- Triển khai trực tiếp qua API, hoặc cập nhật Git desired config để GitOps áp dụng.
+- Ghi release ID, deployment run, người phê duyệt và kết quả rollout.
+- Kích hoạt smoke test và quy trình rollback theo điều kiện đã định.
+
+### Hai kiểu tích hợp CD thường gặp
+
+**Kiểu A: CD deploy trực tiếp.** CD runner gọi Kubernetes API/Helm hoặc nhà cung cấp cloud. Phù hợp khi tổ chức chọn pipeline làm owner của deployment. Cần kiểm soát quyền target, audit và drift; không chạy song song một GitOps controller khác ghi đè cùng đối tượng.
+
+**Kiểu B: CD cập nhật desired state cho GitOps.** CD ghi image digest/config vào repository qua PR hoặc commit đã được duyệt, còn GitOps controller áp lên cluster. Phù hợp khi Git là nguồn trạng thái mong muốn và muốn có reconciliation dài hạn.
+
+| Khía cạnh | CD deploy trực tiếp | CD cập nhật Git cho GitOps |
+| --- | --- | --- |
+| Bên thực thi thay đổi lên cluster | CD runner | GitOps controller |
+| Nguồn desired state | Pipeline/deploy config được chỉ định | Git revision |
+| Quyền cần dùng | Runner có quyền deploy tại target | Runner có quyền ghi Git, controller có quyền apply |
+| Bằng chứng | Deployment run và runtime status | Git commit, sync revision và runtime status |
+| Drift sau deploy | Cần cơ chế khác để phát hiện/sửa | GitOps tiếp tục đối soát theo policy |
+| Nguy cơ | Runner token rộng, trạng thái nằm ngoài Git | Sync lag, conflict, merge/approval chậm |
+
+IDP chọn **đường chuẩn** cho từng golden path và ghi nhận hành động đã kích hoạt. CI/CD giữ thẩm quyền về artifact và release process; IDP tổng hợp kết quả trong operation của developer.
+
+## 6. IaC: mô tả và quản lý hạ tầng bằng mã
+
+**Infrastructure as Code (IaC)** dùng cấu hình khai báo hoặc chương trình để quản lý tài nguyên như mạng, database, IAM, cluster và nhiều dịch vụ cloud. Terraform/OpenTofu là ví dụ về công cụ có module, plan, apply, state và provider.
+
+### Trách nhiệm chính của IaC
+
+- Xác định module chuẩn và version cho resource profile được phép.
+- Tính thay đổi dự kiến: tạo, sửa, thay thế hoặc xóa tài nguyên.
+- Kiểm soát plan review trước thao tác có nguy cơ.
+- Áp thay đổi qua provider bằng workload identity được phân quyền.
+- Duy trì state và resource address/external IDs để quản lý vòng đời.
+- Xử lý state locking, lỗi provider và phát hiện drift trong phạm vi được giao.
+
+Ví dụ yêu cầu từ IDP ở mức **logic**:
+
+~~~yaml
+# Input chuẩn hóa từ IDP, không chứa cloud credential.
+resourceRequest:
+  logicalId: payments/billing-api/staging/postgres
+  kind: ManagedPostgres
+  ownerTeam: payments
+  environment: staging
+  profile: small
+  moduleVersion: 4.2.0
+~~~
+
+Adapter IaC chuyển request thành input cho module đã được phê duyệt:
+
+~~~hcl
+# HCL minh họa ý tưởng dùng module.
+module "billing_db" {
+  source  = "registry.example.internal/platform/postgres"
+  version = "4.2.0"
+
+  name        = "billing-api-staging"
+  owner_team  = "payments"
+  environment = "staging"
+  profile     = "small"
+}
+~~~
+
+Đây chỉ là ví dụ học thuật; thực tế còn có cấu hình provider, backend state, quyền, network, backup và policy theo tổ chức.
+
+### IaC không thay thế IDP
+
+IaC không phải nơi quyết định cách hiển thị form, team nào có quyền yêu cầu resource hay action self-service đã hoàn tất các bước khác chưa. Những vấn đề đó thuộc IDP/policy. Ngược lại, IDP không nên tự xây lại dependency graph, resource address và khóa state của IaC.
+
+### State locking và concurrency
+
+Hai operation cùng thay một state hoặc resource có thể gây tranh chấp. Cần thống nhất:
+
+1. State được phân vùng theo account, environment, tenant hoặc nhóm tài nguyên nào?
+2. Khi plan/apply, ai giữ lock và cơ chế timeout/thu hồi lock là gì?
+3. Operation của IDP có chờ, retry hay báo conflict?
+4. Quyền apply production và quyền destroy tài nguyên dữ liệu được kiểm soát ra sao?
+5. Kết quả apply lưu run ID, state reference và external resource IDs ở đâu?
+6. Khi apply timeout mà kết quả chưa rõ, cách đối chiếu resource trước khi retry thế nào?
+
+IaC state hoặc plan có thể chứa dữ liệu nhạy cảm tùy resource/provider. **Không đưa state thô, password, token hay secret vào operation log hoặc service catalog**.
+
+### Apply thành công chưa chắc ứng dụng Ready
+
+IaC apply thành công có thể chỉ chứng minh provider đã xử lý thay đổi theo nghĩa của công cụ đó. Database có thể cần thời gian để available; ứng dụng vẫn có thể thiếu mạng hoặc secret để kết nối. IDP phải xác định các **verification conditions** cần chờ ngoài kết quả apply.
+
+## 7. GitOps: quản lý desired state và vòng lặp đối soát
+
+**GitOps** dùng repository Git được chỉ định làm nguồn desired state cho các đối tượng thuộc quyền quản lý. Controller theo dõi Git revision và **reconcile** với trạng thái thực tế của cluster hoặc hệ thống đích.
+
+Các năng lực:
+
+- Nhận revision cấu hình ứng dụng đã qua review.
+- Render manifests/Helm/Kustomize theo đường chuẩn.
+- Áp các đối tượng Kubernetes trong phạm vi controller sở hữu.
+- Theo dõi sync status, observed revision và health conditions.
+- Phát hiện drift hoặc xung đột và đưa resource về desired state theo policy.
+- Tiếp tục hoạt động sau khi một operation triển khai của IDP đã kết thúc.
+
+GitOps thường được triển khai với các công cụ như Argo CD hoặc Flux. IDP không cần sao chép vòng lặp reconcile vào một workflow chạy vĩnh viễn.
+
+Ví dụ manifest Deployment mô phỏng:
+
+~~~yaml
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: order-api
+  name: billing-api
+  namespace: payments-staging
+  labels:
+    app: billing-api
+    owner-team: payments
 spec:
   replicas: 2
   selector:
     matchLabels:
-      app: order-api
+      app: billing-api
   template:
     metadata:
       labels:
-        app: order-api
+        app: billing-api
     spec:
       containers:
-        - name: app
-          image: registry.example/order-api@sha256:EXAMPLE_DIGEST
-```
+        - name: billing-api
+          image: registry.example.internal/payments/billing-api:1.2.3
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 8080
+            periodSeconds: 10
+~~~
 
-Digest trong ví dụ chỉ là chỗ giữ chỗ. Khi phát hành thật, pipeline promotion hoặc công cụ release phải ghi digest thực của artifact đã được kiểm tra. GitOps controller quan sát thay đổi trong repository cấu hình và đồng bộ deployment tương ứng.
+Trong triển khai thực tế, **pin theo image digest** giúp xác định artifact chính xác hơn tag có thể bị ghi đè. Cũng phải áp nguyên tắc phân quyền và quản lý secret; manifest không nên chứa giá trị secret trực tiếp.
 
-## Ai sở hữu trạng thái và nguồn sự thật?
+### Không đồng nhất GitOps Synced với ứng dụng khỏe
 
-Một vấn đề kiến trúc thường gặp là cùng một tài nguyên được mô tả ở nhiều nơi. Ví dụ, số replica được đặt trong pipeline, một file Helm values, một dashboard IDP và một lệnh `kubectl` thủ công. Khi các giá trị khác nhau, hệ thống nào có quyền quyết định? Nếu không có câu trả lời rõ, drift và thay đổi ngoài quy trình sẽ xuất hiện.
-
-Nên phân biệt các loại trạng thái:
-
-| Loại trạng thái | Nơi có thẩm quyền điển hình | Ví dụ |
+| Tín hiệu | Điều có thể kết luận | Điều chưa chắc chắn |
 | --- | --- | --- |
-| Ý định và quyền sở hữu dịch vụ | Metadata/service catalog do IDP quản lý hoặc liên kết đến nguồn được chỉ định | Tên dịch vụ, owner, lifecycle, tier |
-| Mã nguồn và lịch sử thay đổi | Source control repository | Commit, branch, pull request |
-| Kết quả build và kiểm thử | CI/CD system và artifact/provenance store | Build ID, test result, image digest, signature |
-| Trạng thái tài nguyên IaC | State backend hoặc control plane của công cụ IaC | Resource identity, dependency, applied revision |
-| Trạng thái triển khai mong muốn | GitOps configuration repository | Image digest, replicas, resource limits, routing config |
-| Trạng thái thực tế của workload | Cluster/API và GitOps controller | Pod health, sync state, rollout status |
-| Trạng thái hành trình self-service | IDP hoặc workflow engine liên kết các hệ thống | Request ID, bước hiện tại, kết quả và lỗi |
+| Commit đã merge | Git desired config có revision mới | Controller đã nhận revision chưa |
+| GitOps đã thấy revision | Reconciler đã ghi nhận cấu hình | Resource đã được apply hoặc Ready chưa |
+| Synced | Cấu hình được áp/đồng bộ theo semantics của công cụ | Workload có vượt readiness check chưa |
+| Healthy/Ready | Conditions của resource đã đạt | Một giao dịch nghiệp vụ hoàn chỉnh có đúng không |
+| Smoke test passed | Đường sử dụng được kiểm thử đã đạt | Chất lượng lâu dài vẫn cần runtime SLO |
 
-IDP thường giữ bản tổng hợp và liên kết đến trạng thái chi tiết, không sao chép mọi dữ liệu chuyên biệt thành nguồn có thẩm quyền thứ hai. Dashboard có thể cache để hiển thị nhanh, nhưng cần ghi nhận thời điểm cập nhật và nguồn phát sinh. Khi người dùng mở chi tiết, nên dẫn đến đúng pipeline run, IaC plan/apply hoặc GitOps reconciliation.
+IDP phải xác minh điều kiện phù hợp với golden path. Nếu action hứa “môi trường có URL truy cập được”, **merge commit hoặc Synced thôi là chưa đủ**.
 
-Đối với mỗi loại tài nguyên, hãy xác định một chủ sở hữu trạng thái mong muốn. Nếu Terraform quản lý một security group, GitOps không nên đồng thời sửa cùng security group đó. Nếu GitOps quản lý replica của một Deployment, pipeline không nên chạy lệnh trực tiếp để thay replica sau khi Git đã xác định trạng thái. Nếu có ngoại lệ khẩn cấp, cần quy trình ghi nhận, đánh giá drift và đưa thay đổi trở lại nguồn có thẩm quyền.
+## 8. Phân chia trách nhiệm bằng ma trận ownership
 
-## Hợp đồng tích hợp giữa các hệ thống
+Đối với action **Tạo billing-api staging**, một phương án phân công như sau:
 
-Để kết nối bền vững, các hệ thống nên trao đổi qua hợp đồng rõ ràng thay vì phụ thuộc vào tên job hoặc thao tác giao diện không ổn định.
+| Bước | Hệ thống sở hữu quyết định | Hệ thống thực thi | Bằng chứng IDP nên lưu |
+| --- | --- | --- | --- |
+| Chọn template, owner, profile | IDP | Portal/CLI | Template ID/version, input |
+| Xác thực caller | IDP và identity provider | API | Verified subject/team |
+| Kiểm tra quota/approval | IDP policy | API, workflow | Decision/version, approval |
+| Tạo operation | IDP | Operation DB/outbox | Operation ID và status |
+| Tạo repository skeleton | IDP chọn template | Git adapter/provider | Repository ID, commit |
+| Build/test code | CI policy/pipeline | CI runner | CI run ID, test report |
+| Tạo artifact | CI | CI + registry | Immutable image digest |
+| Tạo database, network, identity nền tảng | IaC module/policy | IaC runner/provider | IaC run/state reference, resource IDs |
+| Chọn artifact/đường release | CD release gate | CD | Release run, approved digest |
+| Ghi deployment desired config | CD hoặc workflow theo ownership | Git automation/PR | Commit SHA, PR approval |
+| Apply cấu hình Kubernetes | GitOps | GitOps/Kubernetes controller | Sync status, revision |
+| Chờ deployment Ready | IDP completion contract | Observer và controller | Condition theo revision |
+| Smoke test | Golden path định nghĩa | CI/CD job hoặc verifier chuyên trách | Test run/result |
+| Công bố metadata catalog | IDP/catalog owner | Catalog importer/API | Service entity ID, links |
+| Hoàn tất operation | IDP | Workflow | SUCCEEDED và outputs |
+| Theo dõi drift về sau | Owner resource spec | GitOps/IaC/controller | Drift và observed conditions |
 
-**API và sự kiện.** IDP có thể gọi API để tạo pipeline, khởi chạy workflow IaC hoặc đăng ký GitOps application. Các hệ thống gửi sự kiện trạng thái kèm request ID, service ID, environment, revision và correlation ID. API cần định nghĩa xác thực, quyền, schema, idempotency, timeout, retry và lỗi có thể hành động.
+Một chức năng có thể được **ủy quyền thực thi** nhưng **quyết định nghiệp vụ** vẫn ở IDP. Ví dụ policy IDP cho phép tạo database staging nhỏ; IaC runner áp module tương ứng; cloud provider có quyền cuối cùng từ chối do quota thực hoặc quyền IAM.
 
-**Artifact và metadata.** Pipeline chuyển artifact bằng reference bất biến, ví dụ image digest, cùng chữ ký, SBOM và provenance nếu tổ chức yêu cầu. GitOps repository tiêu thụ reference này. Không nên truyền image bằng cách build lại độc lập ở mỗi môi trường vì các môi trường có thể nhận các binary khác nhau dù cùng tên phiên bản.
+## 9. Luồng end-to-end: từ tự phục vụ tới ứng dụng chạy được
 
-**Module và profile được hỗ trợ.** IDP công bố các module IaC và profile đã được kiểm thử, với đầu vào có giới hạn và phiên bản rõ ràng. Người dùng có thể chọn `managed-postgresql` hoặc `internal-service-network` mà không cần tự biết mọi tham số provider. Module phải công bố đầu ra, quyền cần có, chi phí tương đối, vùng hỗ trợ và hành vi khi xóa.
+Hãy theo dõi một operation tạo billing-api từ golden path java-http-api, môi trường staging.
 
-**Trạng thái bất đồng bộ.** Provisioning hoặc rollout có thể kéo dài. API không nên giữ kết nối đồng bộ đến khi mọi việc xong. Thay vào đó, trả operation ID và cung cấp endpoint truy vấn trạng thái hoặc sự kiện hoàn tất. IDP tổng hợp tiến độ nhưng phải giữ được trạng thái từng bước để người dùng biết chính xác đang chờ build, approval, IaC apply hay GitOps health.
+1. Developer chọn template và môi trường trong portal, xác nhận owner team là payments.
+2. IDP API xác thực, kiểm tra catalog, policy và quota; ghi operation bền vững, trả 202 và operation ID.
+3. Workflow dùng template đã pin phiên bản để tạo Git repository và CI config, lưu repository ID và commit SHA.
+4. CI build/test commit theo cấu hình chuẩn, tạo image và lưu digest vào registry.
+5. Workflow yêu cầu IaC plan/apply profile PostgreSQL, ghi IaC run ID, state reference và database external ID.
+6. CD chọn image digest đã đủ điều kiện, tạo thay đổi GitOps desired manifest qua PR hoặc commit.
+7. GitOps controller phát hiện revision mới, áp Deployment, Service và các resource nằm trong scope đã chỉ định.
+8. Observer kiểm tra database available, GitOps sync, Kubernetes rollout/readiness và smoke test.
+9. IDP cập nhật metadata trong service catalog, công bố repository, pipeline, database reference, staging URL và runbook.
+10. Operation chỉ chuyển SUCCEEDED khi các điều kiện bắt buộc của golden path đạt; controller tiếp tục reconcile các resource mà nó sở hữu về sau.
 
-**Tương thích phiên bản.** Schema IDP, template, pipeline template, IaC module và cấu hình GitOps đều cần versioning. Nâng cấp phải có quy tắc tương thích, thời gian chuyển đổi, changelog và cách phát hiện dịch vụ còn dùng phiên bản cũ. Không nên âm thầm đổi ý nghĩa của một profile đã được nhiều nhóm sử dụng.
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    participant IDP as IDP API / Workflow
+    participant Git as Git
+    participant CI as CI Pipeline
+    participant IaC as IaC Runner
+    participant Cloud as Cloud Provider
+    participant CD as CD Pipeline
+    participant Ops as GitOps Controller
+    participant Cluster as Kubernetes
+    participant Catalog as Service Catalog
 
-## Bảo mật và ranh giới quyền hạn
+    Dev->>IDP: Tạo billing-api staging
+    IDP->>IDP: AuthN, AuthZ, template và policy
+    IDP-->>Dev: 202 Accepted + operationId
+    IDP->>Git: Create repository from template
+    Git-->>IDP: Repository ID + commit SHA
+    IDP->>CI: Build and test commit
+    CI-->>IDP: CI run + image digest
+    IDP->>IaC: Plan/apply PostgreSQL module
+    IaC->>Cloud: Ensure infrastructure
+    Cloud-->>IaC: Resource references + phase
+    IaC-->>IDP: IaC run + external ID
+    IDP->>CD: Release approved artifact
+    CD->>Git: Update desired deployment config
+    Git-->>Ops: New Git revision
+    Ops->>Cluster: Reconcile Kubernetes resources
+    Cluster-->>Ops: Observed state + conditions
+    Ops-->>IDP: Sync revision + health
+    IDP->>IDP: Verify readiness and smoke test
+    IDP->>Catalog: Register service metadata
+    IDP-->>Dev: SUCCEEDED + verified outputs
+    Note over Ops,Cluster: Controller tiếp tục reconcile sau khi operation hoàn tất
+~~~
 
-Mỗi hệ thống cần có danh tính máy riêng và quyền tối thiểu theo nhiệm vụ. Pipeline build chỉ cần quyền đọc mã nguồn, ghi artifact và phát hành metadata theo phạm vi được phép. Workflow IaC cần quyền tạo hoặc sửa đúng loại tài nguyên và môi trường. GitOps controller cần quyền đồng bộ vào đúng cluster, namespace và resource scope. IDP kiểm tra danh tính người dùng và quyết định họ được yêu cầu năng lực nào.
+Sơ đồ là **một kiến trúc tham khảo**, với CD ghi Git, GitOps áp tài nguyên. Nếu tổ chức chọn CD deploy trực tiếp thì phải sửa sơ đồ và hợp đồng ownership tương ứng.
 
-Các nguyên tắc nên áp dụng:
+### Ví dụ trạng thái giữa chừng
 
-- Không dùng một credential quản trị toàn cục cho tất cả pipeline, runner, controller và môi trường.
-- Ưu tiên workload identity hoặc cơ chế cấp credential ngắn hạn thay cho secret dài hạn được sao chép giữa repository.
-- Tách quyền staging và production; kiểm soát việc phê duyệt và promotion theo rủi ro.
-- Lưu secret trong hệ thống quản lý secret chuyên dụng; chỉ truyền tham chiếu hoặc cấp quyền truy cập lúc chạy.
-- Bảo vệ nhánh, yêu cầu review và kiểm tra chữ ký/provenance trước khi thay đổi cấu hình production.
-- Ghi audit event cho người yêu cầu, workflow, danh tính máy, revision và tài nguyên bị thay đổi.
-- Kiểm tra policy ở cả điểm vào IDP và điểm thực thi; không dựa vào một biểu mẫu giao diện như hàng rào bảo mật duy nhất.
+~~~json
+{
+  "operationId": "op-2194",
+  "action": "service.create",
+  "target": "payments/billing-api",
+  "status": "WAITING_EXTERNAL",
+  "currentStep": "verify-workload-ready",
+  "links": {
+    "repositoryRef": "repo-491",
+    "ciRunId": "ci-782",
+    "iacRunId": "iac-506",
+    "databaseRef": "db-274",
+    "gitDesiredRevision": "commit-8ab3"
+  },
+  "conditions": [
+    {"type": "BuildPassed", "status": "True"},
+    {"type": "InfrastructureProvisioned", "status": "True"},
+    {"type": "GitOpsSynced", "status": "True"},
+    {"type": "WorkloadReady", "status": "False", "reason": "ReadinessProbeFailed"}
+  ]
+}
+~~~
 
-Tách hệ thống không có nghĩa là tách rời kiểm soát. Ví dụ, IDP có thể kiểm tra người dùng có quyền yêu cầu database production hay không; IaC runner kiểm tra quyền thực thi thực tế; policy engine của cloud hoặc cluster tiếp tục chặn cấu hình vi phạm. Các lớp này bổ trợ nhau và cần trả mã lỗi đủ rõ để người dùng biết bước nào từ chối yêu cầu.
+Ví dụ này **chưa thể SUCCEEDED** nếu golden path yêu cầu workload Ready. Cần giữ operation đang chờ hoặc chuyển FAILED/NEEDS_ATTENTION theo timeout và loại lỗi; giao diện cần cung cấp link điều tra.
 
-## Promotion giữa các môi trường
+## 10. Hợp đồng tích hợp giữa IDP với các hệ thống chuyên trách
 
-Một quy trình phát hành đáng tin cậy nên xây dựng artifact một lần rồi promotion cùng artifact qua các môi trường. CI/CD xác định artifact đã qua kiểm thử; thay đổi môi trường được thể hiện bằng cấu hình và phê duyệt phù hợp. GitOps controller đồng bộ cấu hình của môi trường đích.
+Ranh giới trách nhiệm cần đi kèm **API/event contract được phiên bản hóa**. Tích hợp không nên dựa vào việc đọc trực tiếp bảng dữ liệu nội bộ của CI/CD/IaC/GitOps.
 
-Ví dụ:
+### 10.1. Input của một adapter
 
-1. Commit được merge vào nhánh tích hợp; CI chạy test và scan.
-2. Pipeline tạo image digest, ký và lưu provenance.
-3. Pipeline hoặc release workflow cập nhật digest vào cấu hình staging.
-4. GitOps controller đồng bộ staging; smoke test và kiểm tra health chạy sau rollout.
-5. Khi điều kiện promotion đạt, pull request cập nhật cùng digest vào cấu hình production.
-6. Sau khi được phê duyệt, GitOps controller đồng bộ production và báo trạng thái.
+~~~yaml
+# Request logic từ IDP tới IaC adapter.
+operationId: op-2194
+stepId: provision-postgres
+logicalResourceId: payments/billing-api/staging/postgres
+module:
+  id: managed-postgres
+  version: 4.2.0
+parameters:
+  ownerTeam: payments
+  environment: staging
+  profile: small
+~~~
 
-Promotion cần giữ được liên kết giữa source commit, artifact digest, test result, approval, Git revision và môi trường. Khi có sự cố, đội vận hành phải xác định được phiên bản nào đang chạy và đường lui là gì. Rollback có thể là revert commit cấu hình về digest trước đó hoặc dùng cơ chế release đã được định nghĩa; không nên tùy tiện sửa trực tiếp cluster mà không cập nhật nguồn mong muốn.
+Adapter nhận **ý định và profile đã được policy xét**, rồi chuyển thành biến và lệnh đặc thù. Credentials do runner/service identity quản lý, không gửi từ portal như một trường của payload.
 
-IaC cũng có quy trình thay đổi riêng. Một thay đổi network hoặc database production có thể cần plan review và approval độc lập với phê duyệt phát hành ứng dụng. Không phải mỗi lần deploy ứng dụng đều cần chạy toàn bộ IaC; chỉ chạy khi có thay đổi hạ tầng hoặc theo chu kỳ kiểm tra drift được thiết kế.
+### 10.2. Output từ hệ thống đích
 
-## Lỗi tích hợp và cách xử lý
+~~~json
+{
+  "operationId": "op-2194",
+  "stepId": "provision-postgres",
+  "provider": "iac-runner",
+  "providerRunId": "iac-506",
+  "phase": "APPLYING",
+  "logicalResourceId": "payments/billing-api/staging/postgres",
+  "externalResourceId": "db-274",
+  "observedAt": "2026-12-01T09:55:00Z"
+}
+~~~
 
-Khi một hành trình đi qua nhiều hệ thống, lỗi có thể xuất hiện ở ranh giới. Cần theo dõi trạng thái từng bước và quy định hành vi retry, tiếp tục hoặc bù trừ.
+Những field này là **ví dụ về hợp đồng**, không phải API của Terraform/OpenTofu. Nếu provider chưa xác định được external ID, trạng thái phải thể hiện pending/unknown, tránh tạo dữ liệu giả để coi là thành công.
 
-| Tình huống | Nguyên nhân có thể | Cách thiết kế xử lý |
+### 10.3. Các định danh cần nối được
+
+| Định danh | Sở hữu chính | Vai trò |
 | --- | --- | --- |
-| IDP gửi yêu cầu nhưng không nhận phản hồi | Timeout hoặc lỗi mạng sau khi hệ thống đích đã nhận yêu cầu | Dùng idempotency key, request ID và truy vấn operation trước khi gửi lại |
-| CI build thành công nhưng publish thất bại | Registry lỗi, quyền ghi hoặc quota | Giữ log và artifact trung gian nếu an toàn; retry có giới hạn và báo trạng thái riêng |
-| IaC apply thất bại một phần | Provider timeout, dependency hoặc quota | Lưu state, kiểm tra trạng thái thực tế, chạy plan mới trước khi tiếp tục |
-| Hạ tầng sẵn sàng nhưng GitOps chưa sync | Sai repository/path, quyền controller hoặc manifest không hợp lệ | Hiển thị trạng thái IaC và GitOps riêng; không báo dịch vụ Ready quá sớm |
-| GitOps sync thành công nhưng workload unhealthy | Lỗi ứng dụng, config hoặc dependency runtime | Tách `Synced` khỏi `Healthy`; chạy health check và đưa ra thông tin chẩn đoán |
-| Dashboard IDP khác trạng thái hệ thống đích | Sự kiện trễ, mất webhook hoặc cache chưa cập nhật | Reconcile trạng thái, hiển thị thời điểm đồng bộ và liên kết nguồn gốc |
-| Hai công cụ cùng sửa một tài nguyên | Không xác định owner hoặc phạm vi quản lý | Gán ownership theo resource boundary, phát hiện drift và chặn thao tác xung đột |
+| Service ID, owner team | Catalog/IDP | Khám phá và phân quyền |
+| Operation ID, step ID | IDP | Lịch sử một lần yêu cầu |
+| Repository ID, commit SHA | Git | Source và cấu hình |
+| CI run ID, image digest | CI/registry | Artifact được kiểm thử |
+| CD release/deployment run | CD | Lịch sử phát hành |
+| IaC run ID, state ref, external resource ID | IaC/provider | Tài nguyên hạ tầng thực |
+| Desired Git revision | Git | Cấu hình đích của GitOps |
+| Observed revision/Ready conditions | GitOps/Kubernetes | Trạng thái đã áp và sức khỏe hiện hành |
+| Correlation/trace ID | IDP và hệ tích hợp | Truy vết xuyên hệ thống |
 
-Một trạng thái tổng hợp nên thể hiện tiến trình chứ không chỉ `Success` hoặc `Failed`. Ví dụ: `RequestAccepted`, `RepositoryReady`, `BuildPassed`, `InfrastructureReady`, `DeploymentSynced`, `WorkloadHealthy`. Những trạng thái này cần có điều kiện chuyển đổi rõ ràng và liên kết đến bằng chứng của hệ thống sở hữu bước đó.
+### 10.4. Nhận kết quả qua callback, event hay polling
 
-Khi một bước thất bại, IDP có thể cho phép người dùng retry bước an toàn, mở log liên quan hoặc yêu cầu hỗ trợ. Với thao tác không thể retry mù quáng như tạo database hoặc thay đổi network, workflow cần kiểm tra trạng thái trước khi thử lại. Khi hủy yêu cầu, cần xác định tài nguyên đã tạo có được giữ lại, thu hồi hay chuyển sang trạng thái chờ xử lý.
+- **Callback/webhook:** cập nhật nhanh, nhưng cần xác thực nguồn, chống replay và kiểm tra correlation/run ID.
+- **Event bus:** hỗ trợ nhiều consumer; phải chịu được message trùng, đến muộn và schema evolution.
+- **Polling:** hữu ích khi provider chỉ có read API; cần backoff, timeout và giới hạn tải.
+- **Push qua Git PR:** phù hợp review/reconciliation nhưng cần trạng thái approval, merge conflict và thời gian chờ.
 
-## Những anti-pattern cần tránh
+Một webhook “build completed” đến muộn không nên ghi đè trạng thái của operation đã triển khai phiên bản khác. Cần so sánh **operation ID, run ID và commit/digest/revision**.
 
-- **IDP trở thành CI server thứ hai:** logic build và test bị sao chép vào backend IDP, khiến việc nâng cấp pipeline phụ thuộc vào release của portal.
-- **Pipeline sở hữu mọi thứ:** pipeline có quyền quản trị cloud, tự tạo tài nguyên và triển khai trực tiếp mà không có catalog, ownership hay lifecycle tracking.
-- **Dùng Git như một hàng đợi lệnh:** commit được tạo chỉ để kích hoạt script không có trạng thái mong muốn rõ ràng, khiến GitOps mất khả năng giải thích desired state.
-- **Hai nguồn cùng quản lý một tài nguyên:** Terraform và controller GitOps hoặc script thủ công cùng sửa một đối tượng mà không có ranh giới ownership.
-- **Trộn build với promotion:** mỗi môi trường build lại image khác nhau, làm mất bảo đảm artifact đã kiểm thử chính là artifact production đang chạy.
-- **Chỉ có một trạng thái tổng hợp:** IDP báo `Failed` nhưng không chỉ ra pipeline, IaC hay GitOps gây lỗi.
-- **Credential dùng chung và quyền quá rộng:** một lỗi trong pipeline có thể ảnh hưởng nhiều môi trường và tài nguyên không liên quan.
-- **Template đóng cứng:** IDP sinh cấu hình phụ thuộc vào một runner hoặc provider cụ thể, khiến nhóm phát triển không thể nâng cấp thành phần độc lập.
-- **Không có quy trình drift và rollback:** thay đổi ngoài Git hoặc thay đổi hạ tầng khẩn cấp không được đưa trở lại nguồn có thẩm quyền.
+## 11. Nguồn sự thật: ai sở hữu loại dữ liệu nào?
 
-## Cách quyết định ranh giới trong một tổ chức
+Một trong các quyết định quan trọng nhất là **nguồn có thẩm quyền cho từng loại state**:
 
-Không có một sơ đồ duy nhất phù hợp với mọi tổ chức. Hãy xác định ranh giới theo loại công việc, năng lực chuyên môn, mức rủi ro và hệ thống hiện có.
+| Dữ liệu | Nguồn có thẩm quyền thường phù hợp | Projection trong IDP |
+| --- | --- | --- |
+| Service owner, system, repository | Catalog metadata từ nguồn được chỉ định | Entity tìm kiếm/links |
+| User/team membership | Identity provider/directory | Verified caller context |
+| Template và version | Template registry hoặc Git source chuẩn | Template snapshot của operation |
+| Source code | Git repository | Repository URL/commit |
+| Test/build result | CI | CI run status/report URL |
+| Image bytes và digest | Artifact registry | Artifact reference đã qua gate |
+| IaC config và module version | Versioned IaC configuration | Logical resource specification |
+| IaC state | State backend được bảo vệ | Run/state reference, external resource binding |
+| GitOps desired manifest | Git repository được chỉ định | Desired revision |
+| Kubernetes actual state | Kubernetes API/observability | Observed conditions có timestamp |
+| Lịch sử yêu cầu tự phục vụ | IDP operation store | Operation, steps, decisions, outputs |
+| Runtime availability | Observability/runtime telemetry | Links/summary theo quyền |
 
-1. **Liệt kê kết quả developer cần:** tạo dịch vụ, có môi trường, phát hành phiên bản, mở rộng tài nguyên hoặc khôi phục dịch vụ.
-2. **Chia thành năng lực và thao tác:** khám phá, xác thực, build, kiểm thử, cấp hạ tầng, triển khai, quan sát và thu hồi.
-3. **Chỉ định owner cho từng loại trạng thái:** service metadata, source code, artifact, IaC state, GitOps desired state và runtime health.
-4. **Xác định giao diện:** API, event, repository, artifact registry, state backend và liên kết trạng thái.
-5. **Đặt ranh giới quyền:** danh tính máy, quyền người dùng, quyền runner và quyền controller theo môi trường.
-6. **Kiểm tra đường lỗi:** timeout sau khi yêu cầu đã được nhận, provisioning một phần, sync thất bại, drift và rollback.
-7. **Đo toàn bộ hành trình:** thời gian từ yêu cầu đến dịch vụ khỏe mạnh, tỷ lệ tự phục vụ thành công, số lần can thiệp thủ công và thời gian khôi phục.
+**Catalog không phải bản sao toàn quyền của mọi nguồn sự thật.** Nếu catalog cập nhật chậm sau khi database đã được IaC tạo, IDP có thể hiển thị resource output từ operation và thông báo metadata đang đồng bộ. Không chạy lại IaC chỉ vì catalog chưa hiện resource.
 
-Một nguyên tắc hữu ích là IDP quản lý hợp đồng và trải nghiệm; hệ thống chuyên biệt quản lý việc thực thi và trạng thái chi tiết của lĩnh vực mình phụ trách. Các thành phần phối hợp qua API, event và artifact có định danh. Nếu một tổ chức chọn cách triển khai khác, quyết định đó vẫn cần xác định rõ owner, nguồn sự thật và đường xử lý lỗi.
+### Tránh nhiều chủ thể sửa một thuộc tính
 
-## Kết luận
+**Ví dụ A:** CI/CD deploy image trực tiếp lên Kubernetes, trong khi GitOps đặt image từ Git. GitOps có thể ghi đè phiên bản vừa deploy. Giải pháp: CD cập nhật Git desired revision và để GitOps áp, hoặc chuyển hẳn ownership sang pipeline.
 
-IDP, CI/CD, IaC và GitOps bổ sung cho nhau trong một nền tảng phát triển nội bộ. IDP giúp developer khám phá và yêu cầu năng lực theo hợp đồng chuẩn; CI/CD xây dựng, kiểm thử và phát hành artifact; IaC mô tả và thay đổi tài nguyên hạ tầng; GitOps đồng bộ trạng thái triển khai mong muốn vào môi trường chạy. Ranh giới này giúp các công cụ phát huy thế mạnh riêng, trong khi IDP kết nối chúng thành một hành trình có trạng thái và trách nhiệm rõ ràng.
+**Ví dụ B:** IaC và GitOps cùng quản lý namespace labels/RBAC. Hai bộ công cụ có thể áp giá trị khác nhau. Giải pháp: một chủ thể sở hữu namespace hoặc quy tắc phân chia field rõ.
 
-Kiến trúc tốt cần xác định ai sở hữu từng loại trạng thái, tài nguyên nào do công cụ nào quản lý, giao diện tích hợp có phiên bản ra sao và cách xử lý lỗi ở mỗi ranh giới. Khi developer có một điểm vào nhất quán nhưng các hệ thống thực thi vẫn có trách nhiệm chuyên biệt, tổ chức có thể cải thiện tốc độ self-service mà vẫn duy trì khả năng kiểm soát, truy vết và vận hành an toàn.
+**Ví dụ C:** Portal cập nhật replicas trực tiếp lên cluster dù GitOps coi replicas trong Git là nguồn sự thật. Controller sẽ tự sửa trở lại. Giải pháp: self-service action cập nhật desired state ở đúng nguồn, đợi reconcile và báo kết quả.
+
+## 12. Identity, policy và secrets xuyên các tầng
+
+Một developer được phép yêu cầu database trên staging không có nghĩa họ phải nhận cloud admin token. Cần tách các principal:
+
+| Principal | Phạm vi quyền hợp lý |
+| --- | --- |
+| Developer | Yêu cầu action và đọc resource/operation trong team được phép |
+| IDP API | Kiểm tra auth và policy, ghi operation, đọc catalog |
+| Workflow service | Kích hoạt run và đọc kết quả theo operation |
+| CI runner | Đọc source, build/test, đẩy artifact vào registry được giao |
+| CD runner | Quản lý release gate, cập nhật GitOps config hoặc target đã định |
+| IaC runner | Plan/apply đúng workspace/account/profile |
+| GitOps controller | Reconcile những cluster/namespace/resource thuộc phạm vi |
+| Application workload | Truy cập database/secret nghiệp vụ tối thiểu |
+
+**Policy xuyên nhiều điểm:** IDP áp team/ownership/quota/approval; CI/CD áp quality/release gate; IaC áp module/plan/provider IAM; GitOps/Kubernetes áp RBAC/admission/network policy. Một giới hạn quan trọng cần được thực thi ở **đường ghi tài nguyên thật**, vì mọi người có thể không gọi API thông qua portal.
+
+Ưu tiên workload identity/federated credential có thời hạn ngắn. Không lưu cloud keys, kubeconfig, password hoặc Terraform state thô trong operation record, catalog hay log. Nếu IDP cần trả thông tin kết nối, nên cung cấp **secret reference** mà ứng dụng dùng với quyền runtime phù hợp.
+
+### Approval được xét ở đâu?
+
+IDP có thể quyết định action production cần approval; CD có thể là nơi lưu release approval; IaC có thể cần duyệt plan nguy hiểm. Cần chọn **nguồn có thẩm quyền cho quyết định**, đồng thời truyền reference để audit xuyên bước. Không dùng một chuỗi “approved=true” do người gọi gửi làm bằng chứng.
+
+Nếu workflow chờ nhiều giờ, các điều kiện **team membership, quota, policy và approval validity** có thể đã đổi. Cần recheck trước bước nhạy cảm.
+
+## 13. Failure handling: một thành phần xanh chưa chắc end-to-end xanh
+
+| Tình huống lỗi | Nơi phát hiện chính | IDP nên làm gì? |
+| --- | --- | --- |
+| CI unit test fail | CI pipeline | Báo step build failed, link test report |
+| Registry không push/pull được image | CI/CD và registry | Retry có giới hạn, giữ run ID và error |
+| IaC plan chứa thay đổi xóa DB dữ liệu | IaC plan + policy | Chặn apply hoặc yêu cầu approval thích hợp |
+| IaC state locked | IaC backend | Chờ/ghi lỗi có reason, không phá lock tùy ý |
+| Cloud create DB timeout | IaC/provider | Tra cứu resource theo logical/external ID trước retry |
+| GitOps không thấy revision mới | GitOps | Chờ có deadline, kiểm tra source/branch/access |
+| GitOps Synced nhưng pod CrashLoop | Kubernetes/GitOps health | Không báo Ready nếu completion contract yêu cầu |
+| Catalog chưa đồng bộ | Catalog/importer | Retry metadata riêng, không tạo resource trùng |
+| CI/CD webhook trùng | IDP event consumer | Dedup theo run/operation/revision |
+| Worker IDP restart | Operation store | Resume từ checkpoint và observed state |
+| GitOps reconcile liên tục với field khác IaC | Chủ thể ownership | Chặn đường ghi xung đột, thống nhất source of truth |
+
+### Idempotency và retry
+
+Nên bảo vệ **ba tầng**: API request (idempotency key + payload hash), workflow step (checkpoint/lease) và provider ensure (logical ID/external ID). Queue thường có thể giao message nhiều lần. **Không giả định exactly-once effect** chỉ vì dùng một queue hoặc outbox.
+
+Nếu cloud trả timeout sau create, worker không biết tài nguyên đã được tạo hay chưa. Việc gửi create tiếp có thể sinh duplicate. Cần quan sát bằng external reference, tag/owner/logical ID và dùng token idempotency của provider khi được hỗ trợ.
+
+**Retry budget** nên phân chia: IDP không lặp toàn bộ workflow vô hạn trong khi CI/IaC/GitOps đều tự retry bên trong. Backoff, rate limit và phân loại lỗi permanent/transient giúp tránh retry storm.
+
+### Partial failure và dọn dẹp an toàn
+
+Giả sử repository và database đã có nhưng Deployment không Ready. Operation FAILED không có nghĩa mọi tài nguyên đã rollback. IDP cần lưu **partial outputs**, thông tin owner và cleanup policy. Có thể giữ resource để debug hoặc bù trừ những phần an toàn. **Database đã có dữ liệu không nên tự xóa** chỉ vì một bước rollout thất bại.
+
+## 14. Vận hành và đo developer experience xuyên công cụ
+
+| Góc quan sát | Chỉ số | Dữ liệu đến từ |
+| --- | --- | --- |
+| IDP API | Acceptance latency, request failure/denial | API |
+| Golden path | Submit-to-ready p95, operation success, stuck steps | IDP operation store |
+| CI | Queue time, build/test success, artifact availability | CI/registry |
+| CD | Release duration, approval wait, deployment outcome | CD |
+| IaC | Plan/apply duration, lock contention, provider errors | IaC runner |
+| GitOps | Sync lag, drift age, observed revision, degraded status | GitOps/controller |
+| Runtime | Availability, error rate, request latency | Kubernetes/monitoring |
+| Developer experience | Time to first deploy, support tickets, action abandonment | IDP/support feedback |
+| Resource lifecycle | Orphan resources, cleanup lag, quota utilization | Cloud inventory/IDP bindings |
+
+Một self-service API trả 202 trong vài trăm mili giây chưa có nghĩa developer có môi trường nhanh. **Submit-to-ready** cần đo từ lúc yêu cầu được chấp nhận tới khi các điều kiện hoàn tất đã hứa đạt. Tương tự, CI xanh chưa chứng minh triển khai xong và GitOps Synced chưa chứng minh giao dịch nghiệp vụ khỏe.
+
+### Dashboard vận hành nên liên kết được
+
+- Operation ID, caller/team, template version, policy/approval decision.
+- Repository/commit, CI run và image digest.
+- IaC plan/apply run, state reference và external resource IDs theo quyền.
+- CD release và Git desired revision.
+- GitOps sync, observed revision, Kubernetes conditions và smoke-test result.
+- Error reason, retryability, runbook và resource vẫn còn sau lỗi.
+
+Mỗi nguồn giữ logs chi tiết riêng; IDP hiển thị tóm tắt và link với **correlation ID**, đồng thời tuân thủ phân quyền đọc thông tin.
+
+## 15. Tùy chọn kiến trúc theo quy mô
+
+### Giai đoạn đầu
+
+Một IDP có thể chỉ cần portal, service catalog, một API với operation store, một workflow worker, vài template chuẩn và adapter cho CI/CD/IaC/GitOps. Điều đáng đầu tư sớm là **hợp đồng action, identity/policy, ID truy vết, chống tạo trùng và completion conditions**.
+
+Không cần xây thêm một CI runner, một IaC state engine hoặc một GitOps reconciler mới nếu tổ chức đã có các hệ thống đủ tin cậy.
+
+### Khi mở rộng nhiều team và môi trường
+
+Cần bổ sung:
+
+1. **Adapter contracts/versioning:** thay provider bên dưới mà vẫn giữ API/UX ổn định.
+2. **Tenant isolation:** resource scope, quota, account/cluster boundaries và workload identity.
+3. **Policy-as-code:** bảo đảm quy tắc nhất quán tại API, workflow và điểm ghi tài nguyên thật.
+4. **Workflow resilience:** outbox, queue, checkpoint, compensation và trạng thái dở dang.
+5. **Source-of-truth mapping:** tránh IaC/GitOps/CD cùng sửa một field.
+6. **Observability cross-system:** correlation, step latency, drift và business outcome.
+7. **Product metrics:** số ticket, golden-path adoption, time-to-first-deploy và mức hài lòng developer.
+
+Kiến trúc phân ranh giới tốt cho phép đội platform đổi CI provider, IaC runner hoặc GitOps target với ảnh hưởng hạn chế tới trải nghiệm của lập trình viên.
+
+## 16. Những lỗi kiến trúc thường gặp
+
+1. **Portal chạy trực tiếp các lệnh với quyền admin:** khó audit, khó phục hồi, quyền quá rộng. Cần API/workflow bền vững và adapter riêng.
+2. **Pipeline CI giữ toàn bộ thông tin owner/quota:** policy phân tán, mỗi repo một kiểu. Cần nguồn policy/catalog có thẩm quyền.
+3. **Dùng IaC state như operation history của developer:** thiếu actor, approval, tiến độ Git/CI/CD và thông báo UX. Cần operation store riêng.
+4. **Cho CD apply trực tiếp đồng thời với GitOps:** dễ ghi đè nhau. Cần ranh giới desired state rõ.
+5. **Coi GitOps Synced là workload Ready:** bỏ qua health và smoke test. Cần completion contract đúng mức.
+6. **Chỉ nhìn thấy resource trong catalog rồi quyết định có tạo hay không:** catalog có thể trễ. Cần logical ID và binding/provider lookup.
+7. **Dùng một service account cho mọi bước:** blast radius rất lớn. Cần least privilege cho từng runner/controller.
+8. **Gộp tất cả retry ở IDP:** nhiều lớp cùng retry gây bão request. Cần retry budget theo tầng.
+9. **Không pin image/module/template version:** một operation khó tái hiện khi cấu hình đổi. Cần lưu version/digest/commit.
+10. **Đo pipeline xanh thay cho trải nghiệm người dùng:** không biết developer có dùng được resource hay không. Cần submit-to-ready và phản hồi thực tế.
+
+## 17. Bài tập thực hành: golden path cho preview environment
+
+**Bối cảnh:** Tổ chức có Git repository, một hệ CI/CD, Terraform/OpenTofu, Kubernetes và GitOps. IDP cần cung cấp thao tác **Tạo preview environment cho pull request**. Environment gồm namespace, database tạm, container image từ commit PR, DNS/TLS và URL. Mỗi team được tối đa **ba** preview đang hoạt động và mỗi preview tự hết hạn sau **72 giờ**.
+
+### Nhiệm vụ
+
+1. Lập ma trận chức năng: IDP, CI, CD, IaC, GitOps nhận input gì, thay đổi gì và trả bằng chứng gì.
+2. Thiết kế request schema và cách kiểm tra quyền team/PR từ nguồn đáng tin.
+3. Định nghĩa cơ chế **quota reservation nguyên tử** khi hai yêu cầu tranh suất cuối.
+4. Vẽ luồng **CI build → IaC cấp database → CD cập nhật Git config → GitOps sync → readiness/smoke test → IDP công bố URL**.
+5. Chọn nguồn sự thật cho image digest, DB external ID, desired revision, runtime health và operation history.
+6. Xử lý CI test fail, IaC timeout sau create, GitOps không sync và catalog đồng bộ chậm.
+7. Thiết kế cleanup theo TTL mà **không phụ thuộc portal còn mở**, bảo vệ dữ liệu, tránh orphan resources.
+8. Đề xuất chỉ số đo trải nghiệm: submit-to-ready, completion rate, ticket count, convergence/cleanup lag.
+
+### Gợi ý lời giải
+
+- **IDP:** xác minh caller, owner, policy/quota; ghi operation/outbox; điều phối và đưa ra trạng thái rõ.
+- **CI:** build/test đúng commit, push image với digest và test report.
+- **IaC:** plan/apply database/network profile theo module được duyệt, ghi state/resource binding.
+- **CD:** đưa digest đã được phép vào desired config ở Git bằng quy trình review.
+- **GitOps:** reconcile namespace/deployment/service theo revision, báo status và health.
+- **IDP verifier:** chờ DNS/TLS/DB/Deployment Ready và smoke test trước khi SUCCEEDED.
+- **Cleanup:** scheduler/controller hoặc workflow riêng xử lý TTL, xác nhận xóa theo owner/retention trước khi cập nhật quota; lưu trạng thái dở dang nếu cleanup thất bại.
+- **Observability:** operation ID liên kết CI run, IaC run, Git commit, GitOps revision và resource conditions.
+
+Kiểm tra xem nhóm có vô tình để **CI/CD và GitOps cùng sửa Deployment** hoặc **IDP và IaC cùng giữ nguồn sự thật riêng cho database** hay không. Nếu có, cần sửa ranh giới ownership trước khi triển khai.
+
+## 18. Checklist kiến trúc để review
+
+- **IDP** có hợp đồng self-service, quyền, catalog, template và operation rõ ràng?
+- **CI** sở hữu build/test và trả artifact reference bất biến?
+- **CD** sở hữu release gates và có đường triển khai được chỉ định?
+- **IaC** sở hữu module/plan/apply/state, có state lock và quyền phù hợp?
+- **GitOps** sở hữu desired Git config và reconciliation trong scope?
+- **Ownership** từng resource/field có được ghi rõ giữa IaC, CD và GitOps?
+- **IDs** operation, commit, image digest, IaC run, Git revision, external resource có nối được?
+- **Policy** được kiểm tra ở điểm ghi tài nguyên thật, không chỉ trên giao diện?
+- **Verification** phân biệt accepted, applied, synced, ready và smoke test?
+- **Retry** và timeout có thể xử lý khi provider đã tạo resource nhưng trả response không rõ?
+- **Partial failure** có giữ resource bindings và cleanup phù hợp chính sách dữ liệu?
+- **DevEx** có đo submit-to-ready, số ticket và phản hồi người dùng ngoài uptime các công cụ?
+
+## 19. Kết luận
+
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP là **sản phẩm nội bộ thống nhất trải nghiệm tự phục vụ**: nhận ý định, xác minh quyền, áp policy, chọn template, điều phối workflow, hiển thị tiến trình và xác minh kết quả. **CI/CD** kiểm tra, đóng gói và phát hành phần mềm; **IaC** quản lý cấu hình và vòng đời tài nguyên hạ tầng; **GitOps** áp và đối soát trạng thái mong muốn của các tài nguyên mà nó sở hữu.
+
+Một golden path tham khảo có thể diễn ra theo chuỗi: **IDP nhận yêu cầu → CI tạo artifact đã kiểm thử → IaC cấp hạ tầng → CD cập nhật Git desired config → GitOps reconcile → IDP xác minh readiness và công bố kết quả**. Khi mỗi bước có nguồn sự thật, quyền sở hữu và bằng chứng rõ ràng, developer nhận được trải nghiệm đơn giản, còn đội platform có thể thay đổi công cụ, khôi phục sau lỗi và vận hành hệ thống an toàn.

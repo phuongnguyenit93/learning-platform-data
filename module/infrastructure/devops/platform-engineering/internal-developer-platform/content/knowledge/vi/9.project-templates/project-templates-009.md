@@ -1,648 +1,746 @@
 # Thiết kế hủy thao tác hoặc dọn tài nguyên khi tạo dự án chưa hoàn tất
 
-Quy trình tạo dự án từ template thường bao gồm nhiều bước: tạo repository, đăng ký service catalog, cấp namespace hoặc tài nguyên cloud, cấu hình quyền, khởi tạo pipeline, thiết lập secrets và triển khai lần đầu. Một bước có thể thành công trong khi bước tiếp theo thất bại. Nếu workflow dừng đột ngột mà không ghi nhận những gì đã tạo, tổ chức có thể để lại repository rỗng, namespace không còn owner, quyền truy cập dư thừa hoặc tài nguyên cloud vẫn phát sinh chi phí.
+## 1. Vấn đề: nút “Create project” không phải một giao dịch nguyên tử
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Khuôn mẫu dự án cần đi kèm cơ chế quản lý vòng đời của thao tác khởi tạo: biết bước nào đã hoàn tất, hủy khi còn an toàn, bù trừ những thay đổi đã thực hiện và dọn tài nguyên còn sót. Thiết kế tốt phải bảo vệ dữ liệu và tài nguyên của người dùng, đồng thời giúp đội nền tảng điều tra và phục hồi khi có sự cố.
+Trong một **Internal Developer Platform (IDP)**, developer có thể chọn project template và tạo dịch vụ bằng một thao tác tự phục vụ. Phía sau nút **Create project**, hệ thống thường thực hiện nhiều bước: xác thực owner, giữ tên dự án, tạo repository, đẩy mã được sinh, đặt branch protection, đăng ký service catalog, cấu hình CI, yêu cầu namespace và tích hợp observability.
 
-## 1. Vì sao tạo dự án cần có cơ chế hủy và cleanup?
+Các bước này diễn ra ở **nhiều hệ thống khác nhau**. Không có một transaction chung có thể đồng thời commit hoặc rollback Git hosting, service catalog, CI provider, secret manager và Kubernetes. Ngay cả khi mọi API đều có khả năng retry, một operation vẫn có thể kết thúc trong trạng thái **đã cấp một số tài nguyên nhưng chưa bàn giao được dịch vụ**.
 
-Một yêu cầu tạo dự án không phải lúc nào cũng là một thao tác nguyên tử. Nó thường điều phối nhiều hệ thống có API, quyền hạn, thời gian xử lý và cách báo lỗi khác nhau. Ví dụ:
+Ví dụ: đội Checkout yêu cầu tạo `orders-api`. Hệ thống đã tạo repo `example-org/orders-api` và cấp namespace `checkout-dev`, nhưng bước đăng ký catalog gặp lỗi. Developer thấy “tạo dự án thất bại”, bấm **Cancel** rồi tạo lại cùng tên. Nếu IDP chỉ xóa record của tác vụ mà không xét các tài nguyên đã cấp, hệ thống có thể để lại repo/namespace mồ côi, tạo xung đột tên, lãng phí quota hoặc rò rỉ quyền.
 
-1. Tạo repository từ template.
-2. Gán nhóm sở hữu và quyền truy cập.
-3. Tạo bản ghi service catalog.
-4. Cấp namespace, service account và quota.
-5. Tạo secrets hoặc liên kết đến secrets manager.
-6. Tạo pipeline và cấu hình kiểm tra.
-7. Triển khai workload ban đầu.
+**Đề bài của bài học:** thiết kế luồng *cancel*, *compensation* và *cleanup* có thể giải thích, lặp lại an toàn và không xóa nhầm tài nguyên đã được người dùng tiếp quản.
 
-Giả sử năm bước đầu thành công nhưng bước tạo pipeline thất bại vì hệ thống CI/CD tạm thời không khả dụng. Nếu chỉ đánh dấu toàn bộ yêu cầu là `failed`, người dùng không biết repository, namespace và quyền đã được tạo. Nếu bấm tạo lại, hệ thống có thể tạo thêm tài nguyên hoặc gặp xung đột tên. Nếu tự động xóa mọi thứ ngay lập tức, dữ liệu hoặc repository đã được nhóm bắt đầu sử dụng có thể bị mất.
+Một thiết kế đáng tin phải trả lời được bốn câu hỏi:
 
-Một quy trình khởi tạo cần trả lời được:
+1. **Dừng điều gì?** Một workflow chưa hoàn tất, các API đang chạy hay một dịch vụ đã được bàn giao?
+2. **Giữ điều gì?** Audit, repository có dữ liệu, tài nguyên được đội ứng dụng nhận quyền sở hữu hoặc trạng thái để retry?
+3. **Có thể xóa điều gì?** Tài nguyên nào chứng minh được là do operation tạo, chưa được sử dụng và được phép hủy?
+4. **Làm sao biết việc hủy đã hoàn tất?** Phải đọc lại trạng thái provider, không chỉ tin response từ lệnh delete.
 
-- Những thay đổi nào đã xảy ra và thay đổi nào mới chỉ được yêu cầu?
-- Tài nguyên nào thuộc quyền sở hữu của workflow và có thể dọn an toàn?
-- Khi nào nên thử lại, khi nào cần bù trừ và khi nào phải nhờ con người?
-- Người dùng có thể hủy ở bước nào?
-- Nếu hủy không hoàn tất, trạng thái và hành động tiếp theo là gì?
-- Làm sao phát hiện và xử lý tài nguyên mồ côi sau khi worker hoặc hệ thống phụ thuộc gặp lỗi?
+### Kết quả học tập
 
-Cleanup là một phần của thiết kế workflow, không phải một script xóa tài nguyên chạy sau cùng. Nó cần được xem xét ngay khi xác định các bước tạo dự án, quyền và quan hệ phụ thuộc.
+Sau bài học, bạn có thể:
 
-## 2. Phân biệt hủy yêu cầu, dừng workflow và xóa tài nguyên
+- Phân biệt **cancel request**, **stop execution**, **compensate**, **cleanup** và **decommission**.
+- Xây state machine cho thao tác tạo dự án bất đồng bộ, gồm điểm không còn được hủy tự động.
+- Dùng **saga và compensation ledger** thay cho giả định có distributed transaction.
+- Thiết kế **resource ownership proof**, idempotency và concurrency control để tránh xóa nhầm.
+- Xử lý tình huống timeout, retries, eventual consistency, yêu cầu hủy đến đúng lúc tài nguyên đang được tạo.
+- Xây API/UX minh bạch, cơ chế dọn mồ côi, audit, guardrails và bộ kiểm thử lỗi một phần.
 
-Ba hành động này liên quan nhưng có tác động khác nhau:
+## 2. Năm khái niệm dễ bị nhầm lẫn
 
-- **Hủy yêu cầu (cancel request):** người dùng hoặc hệ thống yêu cầu không tiếp tục mục tiêu khởi tạo. Đây là ý định cần được kiểm tra quyền và điều kiện.
-- **Dừng workflow (stop operation):** bộ điều phối ngừng khởi chạy bước mới, xử lý bước đang chạy và quyết định có cần bù trừ hay không.
-- **Xóa tài nguyên (delete resource):** thực hiện thay đổi lên repository, namespace, secrets, quyền hoặc tài nguyên cloud đã được tạo.
+| Khái niệm | Nghĩa chính xác | Điều không nên giả định |
+| --- | --- | --- |
+| **Cancel request** | Người dùng/điều phối viên yêu cầu không tiếp tục operation đang chạy | Request được nhận **không có nghĩa** mọi side effect đã dừng |
+| **Stop/quiesce** | Ngăn phát sinh bước mới, chờ/đình chỉ bước đang chạy theo khả năng hệ thống | Không thể luôn “kill” một API call đã gửi tới provider |
+| **Compensation** | Thực thi hành động bù trừ cho các bước đã commit một phần | Không nhất thiết khôi phục trạng thái ban đầu từng byte |
+| **Cleanup** | Gỡ tài nguyên tạm/đã cấp sai phạm vi sau khi kiểm tra quyền và ownership | Không được xóa mọi resource có tên trùng operation |
+| **Decommission** | Ngừng một dịch vụ đã bàn giao với quy trình vòng đời riêng | Không phải chức năng của nút Cancel trong scaffolder |
 
-Nhận yêu cầu hủy không đồng nghĩa mọi tài nguyên đã bị xóa. Một lệnh tạo namespace có thể đã được gửi đến cloud provider nhưng phản hồi bị timeout; backend chưa biết tài nguyên đã tồn tại hay chưa. Trong tình huống đó, workflow cần truy vấn trạng thái trước khi quyết định tạo lại hoặc xóa.
+Ví dụ, nếu repository chưa được tạo, yêu cầu hủy có thể dừng workflow sau bước validation và giải phóng **reservation**. Nếu repository đã có nhưng chưa bàn giao, IDP có thể đề xuất dọn repo sau khi xác minh nó chưa có commit của người dùng. Nhưng nếu service đã `READY`, người dùng được cấp quyền và bắt đầu viết code, hành động “hủy tạo dự án” không còn là cách phù hợp để xóa repo; phải chuyển sang **decommission** với phê duyệt.
 
-Nên phân biệt các trạng thái sau:
+### “Rollback” không đồng nghĩa “compensation”
 
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `cancel_requested` | Hệ thống đã nhận yêu cầu hủy và đang kiểm tra hoặc dừng các bước |
-| `cancelling` | Workflow đang ngừng công việc đang chạy và thực hiện các hành động bù trừ |
-| `cleanup_pending` | Có tài nguyên cần dọn nhưng chưa thể xử lý ngay |
-| `cleanup_failed` | Một hoặc nhiều bước dọn dẹp thất bại; cần thử lại hoặc can thiệp |
-| `cancelled` | Quy trình hủy đạt điều kiện kết thúc đã định nghĩa; phần còn giữ lại được ghi rõ |
-| `completed` | Quá trình tạo dự án hoàn tất theo tiêu chí đã xác định |
-| `failed` | Khởi tạo thất bại và quy trình xử lý lỗi đã kết thúc hoặc được chuyển sang trạng thái xử lý riêng |
+Một database transaction có thể rollback thay đổi chưa commit trong một phạm vi được quản lý. Một saga tạo dịch vụ phải dùng các bước bù trừ riêng: xóa catalog entity, thu hồi token tạm, dọn namespace rỗng, giải phóng reservation. Những hành động này:
 
-Một operation có thể kết thúc ở trạng thái `cancelled` trong khi một tài nguyên được giữ lại theo chính sách, ví dụ repository đã được người dùng xác nhận giữ để kiểm tra. Giao diện cần cho biết chính xác điều gì đã được dọn và điều gì còn tồn tại.
+- Có thể **không đảo ngược hoàn toàn**: email đã gửi, workflow đã chạy, event đã được ghi.
+- Có thể **thất bại hoặc timeout**, do đó cần retry an toàn.
+- Có thể bị **chặn có chủ đích** vì tài nguyên chứa dữ liệu của người dùng.
+- Có thể cần **phê duyệt và audit** dù side effect tạo ban đầu được tự động hóa.
 
-## 3. Mô hình hóa quá trình tạo dự án như một workflow nhiều bước
+Do đó, yêu cầu “rollback all” không nên là một lệnh xóa hàng loạt thiếu điều kiện.
 
-Trước khi thiết kế cleanup, hãy mô tả từng bước tạo dự án cùng đầu vào, đầu ra, side effect và cách xác định kết quả. Một bảng workflow cơ bản:
+## 3. Xác định hợp đồng hủy ngay từ lúc thiết kế project template
 
-| Bước | Hệ thống tác động | Đầu ra | Side effect cần quản lý |
-|---|---|---|---|
-| Validate template | Template registry, policy engine | Cấu hình đã kiểm tra | Thường chưa tạo tài nguyên |
-| Create repository | Git provider | Repository ID và URL | Repository, branch và file khởi tạo |
-| Assign access | Identity/Git provider | Nhóm và quyền đã gán | Thành viên, team permission, deploy key |
-| Register catalog | Service catalog | Entity ID | Bản ghi dịch vụ và quan hệ metadata |
-| Provision environment | Cloud/Kubernetes | Resource IDs | Namespace, quota, service account, network hoặc database |
-| Configure secrets | Secrets manager | Secret references | Secret version, policy và role binding |
-| Create pipeline | CI/CD provider | Pipeline ID | Pipeline, webhook, variable và runner configuration |
-| Initial deployment | Delivery platform | Deployment reference | Workload, endpoint và các tài nguyên runtime |
+Một template không chỉ cần **output contract** mà còn cần **failure and cancellation contract**: mỗi bước tạo tài nguyên phải nói rõ có thể dừng hay bù trừ thế nào, ai có quyền và có điều kiện bảo vệ nào.
 
-### 3.1. Ghi nhận kết quả sau mỗi side effect
+| Tính chất | Câu hỏi phải được trả lời |
+| --- | --- |
+| `stepId` | Bước này là gì, có thể chạy lại độc lập không? |
+| `sideEffect` | Có tạo/sửa gì bên ngoài operation store không? |
+| `resourceIdentity` | Provider ID thực tế được lưu ở đâu sau khi tạo? |
+| `idempotency` | Retry có tạo trùng resource không? |
+| `compensation` | Có thao tác bù trừ không, hay phải giữ lại? |
+| `deleteEligibility` | Điều kiện nào cho phép xóa tự động? |
+| `ownership` | Ai đang sở hữu resource, đã được handoff chưa? |
+| `dependencies` | Cần ngừng/xóa gì trước để tránh orphan/đứt liên kết? |
+| `authorization` | Identity nào có quyền tạo và quyền dọn? |
+| `verification` | Đọc lại provider thế nào để xác nhận trạng thái? |
 
-Sau khi một hệ thống bên ngoài xác nhận thay đổi, workflow nên lưu kết quả vào kho trạng thái bền vững. Tối thiểu cần biết:
+Ví dụ một template HTTP service có thể công bố: **trước khi bàn giao** repo mới và rỗng có thể được dọn nếu chưa bị sửa; **sau bàn giao** repo luôn yêu cầu quy trình decommission, không phụ thuộc nút Cancel. Namespace chỉ tự xóa nếu chứng minh được nó do đúng operation tạo, không chứa resource ngoại lai và không còn workload được tiếp quản.
 
-- `operationId` và `stepId`.
-- Loại tài nguyên được tạo hoặc thay đổi.
-- ID ổn định của tài nguyên ở hệ thống đích.
-- Thời điểm tạo và actor thực hiện.
-- Trạng thái xác minh của side effect.
-- Metadata cần để tìm và dọn tài nguyên.
-- Hành động bù trừ tương ứng và trạng thái của hành động đó.
+### Hợp đồng minh họa, không phải schema sản phẩm sẵn có
 
-Không nên chỉ dựa vào log văn bản hoặc tên tài nguyên để suy ra thứ gì thuộc workflow. Cần lưu resource ID và quan hệ với operation, vì tên có thể thay đổi hoặc bị tái sử dụng.
+~~~yaml
+# Ví dụ DSL tự định nghĩa cho IDP; cần hiện thực bằng engine/policy thực tế
+templateId: node-http-service
+templateVersion: 2.3.0
+cancellation:
+  allowedUntil: before-handoff
+  defaultMode: stop-and-assess
+  requireExplicitConfirmationForDestructiveActions: true
+steps:
+  - id: reserve-service-name
+    sideEffect: internal-reservation
+    compensate: release-if-no-owned-resources
 
-### 3.2. Phân biệt chưa tạo, đã tạo và chưa rõ kết quả
+  - id: create-repository
+    sideEffect: git-repository
+    compensate: delete-if-created-by-operation-and-not-adopted
 
-Mỗi bước tích hợp cần phân biệt ít nhất ba tình huống:
+  - id: register-catalog
+    sideEffect: catalog-entity
+    compensate: unregister-if-owned-and-unreferenced
 
-- `not_started`: chưa gửi yêu cầu tạo.
-- `created`: hệ thống đích đã xác nhận tài nguyên tồn tại và đã lưu định danh.
-- `unknown`: yêu cầu đã gửi nhưng client timeout hoặc mất kết nối trước khi xác định kết quả.
+  - id: request-dev-namespace
+    sideEffect: kubernetes-namespace
+    compensate: remove-if-owned-empty-and-authorized
 
-Trạng thái `unknown` rất quan trọng. Nếu coi nó là `not_started`, retry có thể tạo trùng. Nếu coi nó là `created`, cleanup có thể xóa nhầm một tài nguyên chưa được tạo hoặc không thuộc operation. Khi kết quả chưa rõ, cần truy vấn theo provider request ID, idempotency key hoặc một định danh do workflow cung cấp trước khi quyết định.
+  - id: handoff
+    sideEffect: ownership-transfer
+    compensate: manual-decommission-only
+~~~
 
-### 3.3. Lưu checkpoint và thứ tự phụ thuộc
+Các tên action trên có ý nghĩa thiết kế, **không phải action ID có sẵn** trong Backstage, Kubernetes hay công cụ provisioning khác. Nếu áp dụng thực tế, từng điều kiện phải được hiện thực và kiểm thử ở backend/provider, không chỉ viết trong YAML.
 
-Checkpoint cho biết những bước nào đã hoàn tất và workflow có thể tiếp tục hoặc bù trừ từ đâu. Các bước tạo thường có quan hệ phụ thuộc: không thể triển khai workload nếu namespace chưa tồn tại; không nên xóa namespace khi workload vẫn còn chạy.
+## 4. State machine: có trạng thái “đã yêu cầu hủy” riêng với “đã hủy xong”
 
-Biểu diễn quan hệ phụ thuộc giúp cleanup đi theo thứ tự ngược với quá trình tạo. Nếu tạo `repository` rồi `pipeline`, có thể cần xóa webhook/pipeline trước khi xóa repository. Nếu tạo namespace rồi workload, cần dừng hoặc xóa workload trước khi xóa namespace.
+Một thao tác tạo dự án bất đồng bộ cần lưu trạng thái bền vững (durable), cho phép worker bị restart mà vẫn tiếp tục hoặc dừng đúng cách.
 
-## 4. Chọn chiến lược bù trừ phù hợp
+### Một bộ trạng thái tham khảo
 
-Trong workflow nhiều hệ thống, không thể luôn dùng một transaction ACID để hoàn tác mọi thay đổi. Một cách tiếp cận phổ biến là *Saga pattern*: chia quy trình thành các bước có hiệu ứng riêng, và định nghĩa hành động bù trừ (compensating action) cho những bước đã thành công nếu quy trình không thể tiếp tục.
+| Trạng thái | Ý nghĩa | Có thể nhận yêu cầu hủy? |
+| --- | --- | --- |
+| `RECEIVED` | Đã tạo operation, chưa kiểm tra | Có |
+| `VALIDATING` | Kiểm tra schema, owner, quota, policy | Có |
+| `RESERVED` | Đã giữ định danh/tài nguyên dự kiến | Có, cần xử lý reservation |
+| `PROVISIONING` | Các side effect có thể đang diễn ra | Có, nhưng không đảm bảo dừng tức thì |
+| `CANCEL_REQUESTED` | Đã ghi bền vững ý định hủy | Tiếp tục hủy là idempotent |
+| `QUIESCING` | Chặn bước mới và đối chiếu bước đang chạy | Đang thực hiện hủy |
+| `COMPENSATING` | Chạy bù trừ có guardrail | Đang thực hiện hủy |
+| `CANCELLED` | Đã đạt điều kiện hủy của hợp đồng và xác minh cần thiết | Trạng thái cuối |
+| `CLEANUP_BLOCKED` | Còn tài nguyên chưa thể dọn an toàn | Cần người xử lý hoặc workflow phê duyệt |
+| `PARTIAL_FAILURE` | Workflow tạo thất bại nhưng có side effect cần đánh giá | Có thể retry/cancel theo policy |
+| `READY` | Tài nguyên bắt buộc đã được bàn giao | Không dùng cancel; chuyển sang decommission |
+| `FAILED` | Không tạo thành công, đã xử lý tài nguyên theo quy định | Trạng thái cuối nếu không còn việc dọn |
 
-### 4.1. Compensation không phải lúc nào cũng là rollback nguyên trạng
+Tên và số trạng thái là **gợi ý**. Quan trọng là **ngữ nghĩa** và **phạm vi hủy** phải công bố rõ. `CANCELLED` không nhất thiết có nghĩa “mọi dấu vết bị xóa”: audit, operation record và các artifact được policy yêu cầu giữ lại vẫn tồn tại. Nếu có tài nguyên bị giữ lại vì không an toàn để xóa, phải hiển thị chính xác và không gọi đó là “đã dọn sạch hoàn toàn”.
 
-Rollback thường gợi ý đưa hệ thống về trạng thái trước thay đổi. Với các dịch vụ bên ngoài, việc đó có thể không khả thi hoặc không an toàn. Compensation là một hành động nghiệp vụ hoặc vận hành nhằm giảm hoặc đảo ngược tác động của bước trước.
+### Sơ đồ chuyển trạng thái
 
-Ví dụ:
+~~~mermaid
+stateDiagram-v2
+    [*] --> RECEIVED
+    RECEIVED --> VALIDATING
+    VALIDATING --> RESERVED
+    RESERVED --> PROVISIONING
+    PROVISIONING --> READY
+    VALIDATING --> FAILED
+    PROVISIONING --> PARTIAL_FAILURE
+    RECEIVED --> CANCEL_REQUESTED
+    VALIDATING --> CANCEL_REQUESTED
+    RESERVED --> CANCEL_REQUESTED
+    PROVISIONING --> CANCEL_REQUESTED
+    PARTIAL_FAILURE --> CANCEL_REQUESTED
+    CANCEL_REQUESTED --> QUIESCING
+    QUIESCING --> COMPENSATING
+    COMPENSATING --> CANCELLED
+    COMPENSATING --> CLEANUP_BLOCKED
+    CLEANUP_BLOCKED --> COMPENSATING: Retry sau khi xử lý blocker
+    READY --> [*]
+    CANCELLED --> [*]
+    FAILED --> [*]
+~~~
 
-| Hành động tạo | Compensation có thể có | Lưu ý |
-|---|---|---|
-| Tạo repository | Archive hoặc xóa repository | Kiểm tra đã có commit hoặc người dùng bắt đầu làm việc chưa |
-| Gán quyền team | Thu hồi quyền vừa cấp | Không thu hồi quyền có từ trước hoặc được cấp bởi nguồn khác |
-| Tạo catalog entity | Đánh dấu abandoned hoặc xóa entity | Có thể giữ lịch sử để kiểm toán |
-| Tạo namespace | Xóa namespace sau khi xác minh rỗng | Cần kiểm tra workload, PVC và tài nguyên liên quan |
-| Tạo secret | Thu hồi hoặc xóa secret version | Kiểm tra consumer và chính sách lưu giữ |
-| Tạo pipeline | Disable rồi xóa pipeline và webhook | Không xóa pipeline đã được chuyển giao cho nhóm |
-| Triển khai workload | Scale về 0 hoặc rollback deployment | Cần cân nhắc traffic và dữ liệu đã phát sinh |
+Một tình huống đặc biệt: worker hoàn thành và commit `READY` ngay lúc API nhận yêu cầu hủy. Cần quyết định nguyên tử ở operation store: **chỉ một nhánh chuyển trạng thái thắng**. Nếu `READY` đã được commit theo hợp đồng, API hủy nên từ chối với mã phù hợp và hướng người dùng tới decommission. Không chuyển trạng thái đơn thuần bằng cách đọc trước rồi ghi sau vì có thể xảy ra race condition.
 
-Compensation phải được thiết kế theo semantics của từng hệ thống. Ví dụ, xóa repository có thể không đảo ngược được việc người dùng đã clone mã nguồn; xóa database có thể làm mất dữ liệu đã được ghi sau khi tạo. Vì vậy, không phải mọi side effect đều nên tự động xóa.
+### Cut-off và điểm không thể quay lại
 
-### 4.2. Quy trình Saga cho tạo dự án
+Có thể định nghĩa một **handoff barrier**: khi repo, catalog, CI và quyền đã bàn giao cho Service Owner, operation không được xóa tài nguyên qua đường cancel. Barrier cần là **trạng thái lưu bền vững kèm kiểm chứng**, không chỉ một timestamp ở client.
 
-Một workflow minh họa:
+Nếu tạo namespace gồm workload có dữ liệu lâu dài, có thể có **barrier nhỏ hơn ở cấp resource**: ngay khi datastore đã có dữ liệu hoặc một người dùng khác phụ thuộc vào nó, bước bù trừ tự động cần dừng, dù operation toàn cục chưa `READY`.
 
-```mermaid
+## 5. Thiết kế saga và thứ tự compensation
+
+**Saga** là mô hình điều phối một chuỗi bước có side effect với các hành động bù trừ tương ứng. Mỗi bước có thể commit độc lập vào hệ thống đích; coordinator ghi log kết quả và lựa chọn chạy compensation khi workflow thất bại hoặc bị hủy.
+
+### Ví dụ một saga tạo dịch vụ
+
+| Bước tạo | Side effect | Hành động bù trừ dự kiến | Rủi ro cần xét |
+| --- | --- | --- | --- |
+| `reserveName` | Giữ khóa `orders-api` theo scope | Giải phóng nếu không còn resource ràng buộc | Đụng tên khi retry |
+| `createRepo` | Tạo Git repository | Xóa **nếu đủ điều kiện**, hoặc giữ và bàn giao để xử lý | Có commit người dùng, branch, forks |
+| `configureCI` | Branch rules, quyền runner/workflow | Thu hồi quyền tạm/disable workflow nếu policy cho phép | Workflow đang chạy, token đã phát |
+| `registerCatalog` | Tạo entity, location | Hủy đăng ký đúng entity do operation quản lý | Các hệ thống khác đã tham chiếu |
+| `provisionNamespace` | Namespace, quota, service account | Dọn resource được sở hữu rồi namespace rỗng | Resource lạ, PVC, dữ liệu |
+| `configureTelemetry` | Dashboard/alert integration | Gỡ object do operation tạo nếu chưa sử dụng | Dashboard dùng chung hoặc được sửa |
+| `handoff` | Chuyển ownership/permission | **Không tự xóa qua cancel** | Dịch vụ đã thuộc đội sản phẩm |
+
+Các bước trên chỉ là ví dụ; thứ tự thực tế do dependency của template quyết định. Bù trừ thường đi ngược **thứ tự phụ thuộc**: dừng producer/deployment trước khi xóa tài nguyên mà nó dùng, gỡ catalog reference khi appropriate, chỉ giải phóng tên khi không còn resource yêu cầu giữ tên.
+
+Tuy nhiên **không máy móc đảo ngược danh sách tạo**. Nếu credential tạm bị lộ hoặc CI đang chạy, cần ưu tiên thu hồi/quiesce để ngăn side effect mới. Nếu có dữ liệu, phải bảo vệ dữ liệu trước khi xóa hạ tầng. Compensation là một **kế hoạch có điều kiện** theo trạng thái quan sát, không chỉ là chuỗi `undoStepN` cố định.
+
+### Minh họa dependency graph
+
+~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu tạo dự án] --> B[Validate template và policy]
-    B --> C[Tạo repository]
-    C --> D[Gán quyền và owner]
-    D --> E[Đăng ký catalog]
-    E --> F[Cấp môi trường]
-    F --> G[Tạo pipeline và secrets]
-    G --> H[Deploy lần đầu]
-    H --> I[Đánh dấu hoàn tất]
-    C -. lỗi bước sau .-> X[Đánh giá hủy hoặc tiếp tục]
-    D -. lỗi bước sau .-> X
-    E -. lỗi bước sau .-> X
-    F -. lỗi bước sau .-> X
-    G -. lỗi bước sau .-> X
-    X --> Y[Chặn bước mới]
-    Y --> Z[Chạy compensation theo dependency ngược]
-    Z --> K{Đã dọn đủ?}
-    K -->|Có| L[Đóng operation: cancelled/failed]
-    K -->|Không| M[cleanup_pending hoặc cleanup_failed]
-    M --> N[Retry cleanup hoặc chuyển vận hành xử lý]
-```
+    A[Git repository] --> B[CI / workflow settings]
+    A --> C[Catalog registration]
+    D[Namespace] --> E[Workload deployment]
+    E --> F[Telemetry / dashboard]
+    G[Name reservation] --> A
+    G --> D
+    B --> H[Handoff]
+    C --> H
+    F --> H
+~~~
 
-Quy trình thực tế cần xác định lỗi nào cho phép retry, lỗi nào khiến workflow chuyển sang compensation và trường hợp nào cần chờ người dùng quyết định. Không nên tự động hủy toàn bộ dự án khi một dịch vụ phụ thuộc tạm thời không khả dụng nếu có thể retry an toàn.
+Khi cancel trước handoff, coordinator dùng graph để xác định tài nguyên phụ thuộc và những bước cần chặn. Một số cạnh biểu diễn **phụ thuộc logic** chứ không có nghĩa xóa đối tượng đầu phải luôn xóa đối tượng cuối. Đọc lại trạng thái và ownership tại thời điểm dọn là bắt buộc.
 
-### 4.3. Phân loại hành động bù trừ
+## 6. Resource ledger: nền tảng để biết có thể xóa cái gì
 
-Có thể phân loại side effect theo khả năng đảo ngược:
+Một sai lầm nguy hiểm là quyết định “resource này của operation” chỉ bằng tên `orders-api` hoặc label `createdBy=idp`. Tên có thể trùng, nhãn có thể bị sao chép, tài nguyên có thể đã được đổi owner hoặc người khác đã dùng lại.
 
-| Loại | Đặc điểm | Chiến lược |
-|---|---|---|
-| Reversible | Có thể hoàn tác gần như đầy đủ và ít rủi ro | Tự động compensation nếu workflow thất bại |
-| Conditionally reversible | Chỉ an toàn khi chưa có người dùng hoặc dữ liệu phụ thuộc | Kiểm tra điều kiện trước; có thể yêu cầu xác nhận |
-| Irreversible | Không thể khôi phục nguyên trạng hoặc có tác động bên ngoài | Tránh tự động xóa; dùng hành động bù trừ nghiệp vụ hoặc chuyển người xử lý |
-| Unknown outcome | Chưa xác định side effect đã xảy ra hay chưa | Reconcile với hệ thống đích trước khi retry hoặc cleanup |
+IDP cần **resource ledger** (sổ cái tài nguyên) gắn với operation, lưu dữ kiện có thể kiểm tra lại từ provider.
 
-Ví dụ, tạo một branch ban đầu thường dễ xóa nếu chưa có commit của người dùng. Gửi email thông báo hoặc tạo một bản ghi audit không thể “thu hồi” theo nghĩa xóa sự kiện đã xảy ra; thay vào đó, có thể ghi sự kiện đính chính hoặc thông báo hủy.
+### Các trường nên có
 
-## 5. Xác định khi nào cho phép hủy
+| Trường | Ví dụ | Lý do |
+| --- | --- | --- |
+| `operationId` | `op-8127` | Nối resource với yêu cầu khởi tạo |
+| `stepId` | `create-repository` | Biết bước nào thực sự tạo |
+| `provider` / `scope` | Git org, cloud account, cluster ID | Không tìm/xóa nhầm ngoài phạm vi |
+| `resourceType` | Repository, Namespace, Catalog Entity | Chọn handler và policy đúng |
+| `providerResourceId` | ID bất biến của provider khi có | Mạnh hơn chỉ nhìn tên hiển thị |
+| `requestedName` | `orders-api` | Đối chiếu human-readable, không dùng làm bằng chứng duy nhất |
+| `creationEvidence` | Provider request ID, response, timestamp, immutable tags | Chứng minh quan hệ với operation |
+| `ownershipState` | `PROVISIONAL`, `ADOPTED`, `UNKNOWN` | Quyết định được dọn tự động hay không |
+| `lastObservedState` | `EXISTS`, `NOT_FOUND`, `UNKNOWN` | Phân biệt chưa thấy với đã xóa |
+| `cleanupPolicy` | `DELETE_IF_UNTOUCHED`, `RETAIN` | Guardrail |
+| `etag` hoặc revision | Giá trị để kiểm tra thay đổi khi provider hỗ trợ | Tránh xóa resource đã bị sửa |
+| `createdAt` / `observedAt` | Timestamp có timezone | Audit và age-based review |
+| `attemptCount` / `lastError` | Số lần thử, loại lỗi | Retry và escalation |
 
-Không phải mọi bước đều có thể dừng tức thời. Giao diện và API nên cung cấp khả năng hủy dựa trên trạng thái operation và đặc tính của bước đang chạy.
+**Lưu ý:** record trong ledger là bằng chứng nội bộ quan trọng nhưng không tự chứng minh tài nguyên ngoài đời vẫn do operation sở hữu. Trước thao tác phá hủy phải đối chiếu **resource identity và trạng thái thực** ở provider, kiểm tra không được handoff hoặc có người tiếp quản.
 
-### 5.1. Các cửa sổ hủy điển hình
+### Bản ghi mẫu (trung lập provider)
 
-| Giai đoạn | Khả năng hủy | Xử lý cần thiết |
-|---|---|---|
-| Trước khi gửi side effect | Thường an toàn | Đánh dấu cancelled và không chạy bước tiếp |
-| Đang validate | Thường an toàn nếu validation không tạo tài nguyên | Dừng validation hoặc bỏ kết quả khi hoàn tất |
-| Đang gọi provider | Có thể không xác định | Kiểm tra provider operation; không giả định request chưa được nhận |
-| Sau khi tạo một phần tài nguyên | Có thể cần compensation | Dừng bước mới, xác định tài nguyên thuộc operation và dọn theo chính sách |
-| Đang deploy | Có thể cần rollback hoặc scale down | Xác định traffic, migration và dữ liệu đã phát sinh |
-| Đã hoàn tất | Không còn là cancel của operation tạo | Tạo yêu cầu thay đổi hoặc decommission riêng |
-
-### 5.2. Hủy hợp tác với bước đang chạy
-
-Khi nhận cancel, workflow nên:
-
-1. Xác thực actor và quyền hủy.
-2. Kiểm tra operation còn cho phép hủy không.
-3. Ghi `cancel_requested` và event tương ứng.
-4. Ngăn worker bắt đầu bước mới.
-5. Gửi tín hiệu dừng đến bước đang chạy nếu hệ thống đích hỗ trợ.
-6. Xác minh kết quả của lời gọi đang chạy.
-7. Chạy compensation hoặc chuyển trạng thái cleanup cần người xử lý.
-8. Cập nhật trạng thái cuối cùng và liệt kê tài nguyên còn lại.
-
-Không nên chấm dứt worker bằng cách kill process rồi coi operation đã hủy. Worker có thể đã gửi lệnh tạo tài nguyên nhưng chưa lưu response. Hệ thống cần reconcile để xác định side effect trước khi kết luận.
-
-### 5.3. Hủy bởi người dùng và hủy do hệ thống
-
-Hủy bởi người dùng có thể xảy ra vì họ đổi ý hoặc chọn sai template. Hủy do hệ thống có thể do policy từ chối, hết thời gian chờ, quota vượt giới hạn hoặc một dependency không thể phục hồi.
-
-Hai loại này nên có reason code khác nhau để hỗ trợ phân tích. Ví dụ `USER_CANCELLED`, `POLICY_REJECTED`, `PROVISIONING_TIMEOUT` hoặc `DEPENDENCY_UNAVAILABLE`. Giao diện cần giải thích nguyên nhân và hành động tiếp theo; không gộp tất cả thành một thông báo “Tạo dự án thất bại”.
-
-## 6. Thiết kế idempotency và retry an toàn
-
-Retry và cleanup đều có thể được thực hiện nhiều lần do timeout, worker restart hoặc lỗi kết nối. Vì vậy, mỗi thao tác cần có semantics rõ khi nhận lệnh lặp.
-
-### 6.1. Idempotency cho yêu cầu tạo dự án
-
-Client gửi một idempotency key duy nhất cho ý định tạo dự án. Nếu người dùng bấm nút nhiều lần hoặc trình duyệt timeout rồi gửi lại cùng key, backend trả về operation đã tồn tại thay vì tạo dự án thứ hai.
-
-Ví dụ:
-
-```http
-POST /api/v1/project-requests
-Idempotency-Key: 1d6d4d6b-3c76-4f9b-a4c0-7f24f6e4d812
-Content-Type: application/json
-```
-
-```json
+~~~json
 {
-  "projectName": "orders-service",
-  "templateId": "http-service-v3",
-  "ownerTeam": "team-order-platform",
-  "environmentProfile": "development"
+  "operationId": "op-8127",
+  "stepId": "create-repository",
+  "resource": {
+    "type": "git-repository",
+    "providerScope": "example-org",
+    "providerResourceId": "git-repo-id-456",
+    "displayName": "orders-api"
+  },
+  "ownership": {
+    "state": "PROVISIONAL",
+    "adoptedBy": null
+  },
+  "cleanupPolicy": "DELETE_IF_UNTOUCHED",
+  "creationEvidence": {
+    "providerRequestId": "req-create-981",
+    "operationIdTag": "op-8127"
+  },
+  "lastObservedState": "EXISTS"
 }
-```
+~~~
 
-Server cần ràng buộc key với actor, loại thao tác và nội dung request đã chuẩn hóa. Nếu cùng key nhưng payload khác, trả lỗi xung đột thay vì âm thầm thay đổi ý định ban đầu.
+ID và scope chỉ là ví dụ, không phải dữ liệu từ Git provider thật. `operationIdTag` hữu ích nhưng không đủ để chứng minh độc lập: có thể bị chỉnh hoặc được sao chép; cần kết hợp provider ID, API history và quyền thực tế.
 
-### 6.2. Idempotency ở từng bước provider
+### Ghi ledger trước và sau API call
 
-Idempotency của request tổng thể không tự động bảo đảm các bước tích hợp đều an toàn. Mỗi bước cần:
+Quá trình gọi provider có thể timeout **sau khi provider đã tạo tài nguyên nhưng trước khi worker nhận response**. Do đó:
 
-- Một step ID ổn định trong operation.
-- Một idempotency token hoặc external reference nếu provider hỗ trợ.
-- Một quy tắc tìm tài nguyên đã tồn tại trước khi tạo.
-- Một cách lưu resource ID sau khi xác nhận.
-- Một cách xác định side effect chưa rõ kết quả.
+1. Trước call, ghi **intent** gồm step ID, scope, tên chuẩn, idempotency/correlation key và trạng thái `IN_FLIGHT`.
+2. Gọi provider với khóa idempotency nếu provider hỗ trợ.
+3. Khi có response, lưu provider ID cùng kết quả **trước khi** chuyển bước tiếp.
+4. Nếu timeout/worker crash, dùng cơ chế **reconcile** tìm đúng resource theo identity và creation evidence; không suy “timeout = chưa tạo”.
+5. Chỉ sau khi xác minh mới quyết định retry tạo, tiếp tục hoặc compensate.
 
-Ví dụ, tên namespace có thể được tạo theo project ID ổn định và gắn label `managed-by=idp`, `operation-id=...`. Khi retry, workflow truy vấn namespace theo định danh và kiểm tra ownership trước khi tạo mới.
+Không phải API nào cũng có idempotency key. Với các API đó, phải thiết kế khóa tên nguyên tử/lookup và quy tắc xử lý kết quả không chắc chắn; tránh gọi `create` lặp lại khi chưa biết side effect trước.
 
-### 6.3. Retry có giới hạn và backoff
+## 7. Huỷ trong lúc worker đang chạy: dừng việc mới nhưng tôn trọng việc đã gửi đi
 
-Chỉ retry tự động những lỗi có khả năng tạm thời, chẳng hạn HTTP 429 hoặc lỗi dịch vụ tạm thời theo hợp đồng của provider. Lỗi validation, policy, permission hoặc tên tài nguyên không hợp lệ cần được sửa nguyên nhân trước.
+Một request `cancel` thường xảy ra giữa các bước. Trường hợp khó hơn: nó đến **đúng lúc** worker đang gọi Git provider hoặc cloud API. Không thể bảo đảm abort HTTP ở phía client sẽ hủy thao tác server đã nhận.
 
-Một chiến lược retry có thể dùng exponential backoff cùng jitter, số lần thử tối đa và deadline tổng thể. Ví dụ:
+### Quy trình quiesce an toàn
 
-```text
-delay = min(base_delay * 2^attempt, max_delay) + random_jitter
-```
+1. API kiểm tra quyền hủy và ghi `cancelRequestedAt` vào operation store bằng cập nhật có điều kiện.
+2. Worker trước mỗi bước mới kiểm tra cancel flag, state và **lease/fencing token** hợp lệ.
+3. Không phát thêm side effect khi cancellation đã thắng cuộc đua trạng thái.
+4. Các action đang `IN_FLIGHT` được chờ kết quả hoặc đưa vào danh sách reconcile; nếu worker chết, worker khác tiếp nhận dựa trên lease hợp lệ.
+5. Coordinator khóa không cho chuyển `READY` sau khi cancel đã được chấp nhận theo chính sách trạng thái.
+6. Khi ledger đầy đủ, tạo kế hoạch compensation, kiểm tra từng resource rồi dọn hoặc giữ lại an toàn.
 
-Các giá trị cụ thể cần dựa trên giới hạn của hệ thống phụ thuộc. Retry quá nhanh có thể làm tăng tải trong lúc provider đang suy giảm; retry vô hạn có thể giữ tài nguyên và chi phí trong thời gian không kiểm soát.
+### Race giữa create và cancel
 
-### 6.4. Retry cleanup cũng phải idempotent
+~~~mermaid
+sequenceDiagram
+    participant U as Developer
+    participant A as IDP API
+    participant W as Provisioning Worker
+    participant G as Git Provider
+    U->>A: Create orders-api
+    A->>W: Start create-repository
+    W->>G: Create repository
+    U->>A: Cancel operation
+    A->>A: CAS state -> CANCEL_REQUESTED
+    A-->>U: 202 Cancel accepted, not complete
+    G-->>W: Repository created
+    W->>A: Persist provider repo ID
+    W->>A: Observe cancellation
+    A->>A: QUIESCING + compensation assessment
+    A-->>U: CLEANUP in progress or blocked details
+~~~
 
-Lệnh xóa một tài nguyên có thể được gửi nhiều lần. Nếu tài nguyên đã không còn tồn tại, cleanup thường nên xem đó là trạng thái đã đạt được, sau khi xác minh đúng resource ID và phạm vi ownership. Nếu tài nguyên tồn tại nhưng đã được chuyển owner hoặc gắn với một workflow khác, không được xóa chỉ vì tên trùng.
+Trong thực tế, response Git có thể mất do timeout. Khi đó cần query provider và reconciliation. Điều quan trọng là **không để worker cũ tiếp tục create các bước mới sau khi quyền thực thi đã hết hiệu lực**.
 
-Mỗi compensation nên có trạng thái riêng như `pending`, `running`, `succeeded`, `skipped`, `blocked` hoặc `failed`, cùng mã lỗi và số lần thử. Điều này giúp worker khởi động lại có thể tiếp tục cleanup mà không chạy lại mọi bước tạo.
+### CAS, lease và fencing token
 
-## 7. Quản lý quyền sở hữu và phạm vi cleanup
+- **Compare-and-swap (CAS):** chuyển trạng thái chỉ khi trạng thái/version hiện tại còn phù hợp; tránh `READY` và `CANCEL_REQUESTED` cùng được commit theo hai đường khác nhau.
+- **Lease:** worker được quyền xử lý operation trong một khoảng có thể gia hạn; worker khác không chiếm khi lease còn hợp lệ.
+- **Fencing token:** số thế hệ tăng mỗi khi quyền xử lý đổi chủ; side effect handler hoặc gateway phải từ chối thế hệ cũ **nếu hệ thống đích hỗ trợ kiểm tra**.
+- **Cancellation flag:** phải được đọc ở điểm quyết định side effect, không chỉ kiểm tra một lần khi bắt đầu workflow.
 
-Một trong những rủi ro lớn nhất của tự động dọn dẹp là xóa nhầm tài nguyên không thuộc operation hoặc đã được người dùng tiếp quản. Hệ thống cần chứng minh quyền sở hữu trước khi thực hiện hành động phá hủy.
+Một lease chỉ ở database không thể đảm bảo cloud provider từ chối một request đã gửi từ worker cũ. Cần đánh giá mức bảo đảm thực của API/gateway và thiết kế reconciliation cho side effect có thể hoàn thành muộn.
 
-### 7.1. Gắn metadata ownership khi tạo tài nguyên
+## 8. Idempotency cho cả tạo, hủy và dọn
 
-Tài nguyên được tạo bởi IDP nên mang metadata có thể truy vết, ví dụ:
+Một thao tác “Cancel” có thể được bấm nhiều lần, API client retry vì timeout hoặc worker xử lý lại message từ queue. Thiết kế đúng phải bảo đảm các lần lặp **không xóa thêm tài nguyên ngoài phạm vi**.
 
-```yaml
-metadata:
-  labels:
-    managed-by: internal-developer-platform
-    project-id: prj-7a92
-    operation-id: op-41c8
-    owner-team: team-order-platform
-    template-id: http-service-v3
-  annotations:
-    created-at: "2026-12-01T09:30:00+07:00"
-    cleanup-policy: project-bootstrap
-```
+### Ba cấp idempotency
 
-Ví dụ này chỉ minh họa metadata. Cách gắn label hoặc tag cần phù hợp với provider và giới hạn độ dài, ký tự của hệ thống đích.
+| Cấp | Khóa/điều kiện | Kỳ vọng |
+| --- | --- | --- |
+| **Create request** | Caller/scope + idempotency key + fingerprint payload | Retry trả cùng operation, không tạo dự án thứ hai |
+| **Cancel request** | Operation ID + quyền caller + điều kiện trạng thái | Retry trả trạng thái hủy hiện tại, không tạo job dọn trùng |
+| **Compensation step** | Operation ID + resource ID + action/version | Retry delete/unregister an toàn, phân biệt đã xóa và xóa nhầm |
 
-### 7.2. Xác minh trước khi xóa
+Ví dụ khi dọn catalog entry, `404 Not Found` có thể là **kết quả thành công của một bước idempotent** nếu đã chứng minh đúng identity và step delete đã được khởi tạo hợp lệ. Nhưng không được diễn giải mọi 404 là thành công nếu hệ thống có eventual consistency hoặc query sai scope; phải có bằng chứng và chính sách xác minh kết quả.
 
-Trước khi cleanup, kiểm tra:
+### Bảo vệ tên đã reserve
 
-- Resource ID có khớp với kết quả đã lưu trong operation không?
-- Metadata ownership có trỏ đến đúng project ID và operation ID không?
-- Tài nguyên có được tạo trước operation hoặc được chia sẻ với dịch vụ khác không?
-- Owner có thay đổi hoặc tài nguyên đã được chuyển giao chưa?
-- Có dữ liệu, traffic hoặc consumer mới xuất hiện sau khi tạo không?
-- Chính sách retention, backup hoặc legal hold có ngăn xóa không?
+Không giải phóng reservation `orders-api` ngay khi cancel được nhận. Nếu repo vẫn tồn tại do lỗi cleanup, một request mới có thể nhận cùng tên và tạo collision. Chỉ release khi đã chứng minh không còn tài nguyên yêu cầu giữ khóa hoặc ownership đã được xử lý qua quy trình riêng.
 
-Nếu không xác định được quyền sở hữu hoặc có mâu thuẫn giữa metadata, hãy chuyển sang `cleanup_pending` hoặc `blocked` để người có thẩm quyền xem xét. Không dùng wildcard theo tên để xóa hàng loạt tài nguyên.
+Một tên có thể cần khóa theo nhiều phạm vi: Git organization, catalog namespace, cloud account/region hoặc Kubernetes namespace. **Khóa của IDP không thay thế unique constraint hoặc conflict handling của provider.**
 
-### 7.3. Phạm vi cleanup phải được xác định trước
+## 9. Phân loại tài nguyên để quyết định dọn, giữ hay chuyển giao
 
-Một operation có thể tạo cả tài nguyên mới và thay đổi tài nguyên đã tồn tại. Cleanup mặc định chỉ nên bù trừ những side effect thuộc quyền quản lý của operation. Nếu workflow sửa một repository có sẵn hoặc thêm quyền vào một nhóm hiện hữu, compensation cần hoàn nguyên đúng phần thay đổi do operation tạo ra, không xóa toàn bộ đối tượng.
+Không phải mọi resource nên bị xóa khi project creation bị cancel. Nên định nghĩa **cleanup policy theo loại, dữ liệu, trạng thái và mức độ có thể phục hồi**.
 
-Nên lưu snapshot hoặc change record trước/sau với các trường phù hợp. Với quyền truy cập, cần biết quyền nào đã tồn tại trước đó để không thu hồi quyền hợp lệ của người dùng.
+| Loại resource | Có thể dọn tự động khi nào? | Khi nào phải giữ hoặc xem xét thủ công? |
+| --- | --- | --- |
+| Tệp render trong workspace tạm | Khi không chứa dữ liệu cần bàn giao/audit | Nếu chứa bằng chứng điều tra, cần giữ bản đã redacted theo policy |
+| Name reservation nội bộ | Khi không còn tài nguyên hay yêu cầu hợp lệ đang giữ tên | Nếu repo/catalog/resource vẫn tồn tại hoặc ownership không chắc |
+| Repo do IDP tạo | Chưa handoff, ID provider khớp, không có commit/branch của người dùng, policy cho phép | Đã có chỉnh sửa, fork, bảo vệ dữ liệu hoặc quyền khác |
+| CI workflow/rules | Có thể disable/thu hồi quyền tạm của repo chưa bàn giao | Job đang chạy với artifact có hiệu lực, repo đã được tiếp quản |
+| Catalog entity/location | Entity do operation quản lý, không có quan hệ phụ thuộc cần giữ | Entity đã được đội khác tham chiếu hoặc ownership đổi |
+| Namespace dev tạm | Đúng resource ID, không có workload ngoài operation, không có dữ liệu | Có PVC, secret/workload lạ, thay đổi owner hoặc môi trường production |
+| Database/data volume | Thông thường **không tự xóa** trừ sandbox tạm có bằng chứng rõ và chính sách riêng | Có dữ liệu người dùng, backup/retention hoặc rủi ro pháp lý |
+| Dashboard/alert | Object riêng do operation tạo, không có người dùng khác sử dụng | Dashboard dùng chung, đã chỉnh tay hoặc alert liên quan sự cố |
+| Secret/role tạm | Thu hồi quyền/credential đúng scope khi không còn cần | Secret được service khác chia sẻ; thu hồi phải xét dependency |
+| Registry artifact | Artifact tạm không tham chiếu và policy cho phép | Digest đang được deploy hoặc sử dụng bởi consumer khác |
 
-## 8. Xử lý tài nguyên một phần, tài nguyên mồ côi và cleanup thất bại
+**Chính sách an toàn khi không chắc:** không xóa tự động, đánh dấu `CLEANUP_BLOCKED` hoặc `NEEDS_MANUAL_REVIEW` với đầy đủ bằng chứng và hướng dẫn tiếp theo.
 
-Một quy trình tạo dự án có thể bị gián đoạn ở nhiều thời điểm: worker crash, provider timeout, quyền bị thu hồi, mạng lỗi hoặc hệ thống catalog không sẵn sàng. Vì vậy, cleanup cần có cơ chế phát hiện và xử lý trạng thái không nhất quán.
+### Ownership state nên chuyển một chiều qua handoff
 
-### 8.1. Phân biệt partial project và orphan resource
+~~~text
+PROVISIONAL  ->  READY_FOR_HANDOFF  ->  ADOPTED
+      |                  |
+      +--> CLEANUP_ELIGIBLE (nếu chưa có người tiếp quản)
 
-- **Partial project:** một phần dự án đã được tạo và vẫn còn liên kết với operation đang chạy, đang hủy hoặc đang chờ xử lý.
-- **Orphan resource:** tài nguyên do workflow tạo ra nhưng không còn liên kết với một project/operation hợp lệ hoặc không có owner xử lý.
-- **Untracked side effect:** thay đổi có thể đã xảy ra ở hệ thống đích nhưng backend chưa lưu được định danh hoặc kết quả.
+ADOPTED -> Decommission workflow, KHÔNG qua scaffold-cancel
+UNKNOWN -> Manual reconciliation, KHÔNG auto-delete
+~~~
 
-Ba tình huống này cần cách xử lý khác nhau. Partial project có thể tiếp tục hoặc bù trừ theo workflow; orphan resource cần reconcile và xác định owner; untracked side effect cần truy vấn hệ thống đích trước khi tạo hoặc xóa lại.
+Handoff nên là quyết định có điều kiện, gắn với provider resource IDs, group identity và audit. Khi `ADOPTED`, resource không được quay lại `PROVISIONAL` chỉ vì một worker cũ nhận message cancel.
 
-### 8.2. Reconciliation định kỳ
+## 10. Kiểm tra điều kiện trước mỗi hành động phá hủy
 
-Reconciliation là quá trình so sánh trạng thái mong đợi trong IDP với trạng thái thực tế ở các hệ thống đích. Một tác vụ reconciliation có thể:
+Một **deletion guard** cần được thực thi ở cả coordinator và action worker; với tài nguyên rủi ro cao, có thể cần policy/admission/provider constraint độc lập.
 
-1. Tìm operation ở trạng thái `running`, `cancelling` hoặc `cleanup_pending` quá lâu.
-2. Truy vấn provider theo resource ID, operation ID hoặc ownership labels.
-3. So sánh tài nguyên thực tế với step record đã lưu.
-4. Phát hiện tài nguyên tồn tại nhưng không có project hợp lệ, hoặc operation báo chưa tạo nhưng resource đã tồn tại.
-5. Cập nhật trạng thái nếu có đủ bằng chứng.
-6. Tạo cleanup task hoặc chuyển người vận hành xử lý nếu không thể tự quyết định.
+### Tập điều kiện tối thiểu
 
-Không nên tự động xóa mọi tài nguyên không tìm thấy trong catalog. Có thể có tài nguyên được quản lý bởi IaC hoặc hệ thống khác. Reconciliation cần tôn trọng source of truth và ownership của từng hệ thống.
+Trước khi xóa resource do operation tạo, cần xác nhận:
 
-### 8.3. Cleanup queue và dead-letter handling
+1. **Identity:** provider/account/project/cluster cùng scope đã ghi và ID bất biến đúng; không chỉ trùng display name.
+2. **Provenance:** ledger, provider response/correlation và bằng chứng tạo phù hợp operation.
+3. **Ownership:** resource chưa được handoff, chưa có người dùng khác tiếp quản, không có owner ngoại lai.
+4. **State:** không có commit, workload, dữ liệu, attachment hoặc dependency ngoài phạm vi cleanup.
+5. **Policy:** loại/môi trường này được phép tự dọn; không thuộc nhóm retention/legal hold.
+6. **Authorization:** người/hệ thống thực hiện cleanup có quyền theo đúng resource và operation.
+7. **Concurrency:** không có worker/action cũ có thể tiếp tục tạo hoặc mutate resource mà chưa được điều phối.
+8. **Verification plan:** có cách đọc lại trạng thái sau delete, timeout và phục hồi khi không chắc kết quả.
 
-Các hành động cleanup nên được ghi vào hàng đợi hoặc workflow bền vững để có thể retry sau khi worker restart. Nếu một hành động thất bại liên tục, chuyển sang dead-letter hoặc trạng thái cần can thiệp với thông tin:
+Nếu provider hỗ trợ ETag, generation number hoặc conditional delete, nên dùng để tránh xóa phiên bản resource đã thay đổi giữa lúc kiểm tra và lúc xóa. **Read-then-delete riêng lẻ vẫn có TOCTOU**; khi không có conditional operation, phải giảm rủi ro bằng lease/permission, kiểm tra sát thời điểm xóa và bảo thủ nếu có tín hiệu thay đổi.
 
-- Resource ID và provider.
-- Project ID, operation ID và step đã tạo tài nguyên.
-- Compensation dự kiến và số lần đã thử.
-- Mã lỗi, thời điểm lỗi gần nhất và correlation ID.
-- Lý do cleanup bị chặn nếu có.
-- Nhóm owner và hướng dẫn xử lý thủ công.
+### Pseudocode kiểm tra quyền dọn
 
-Hệ thống cần cảnh báo khi cleanup tồn đọng vượt ngưỡng hoặc tài nguyên tiếp tục phát sinh chi phí. Một cleanup task không nên biến mất sau khi hết số lần retry; nó cần trạng thái cuối có thể quan sát và owner tiếp nhận.
+~~~typescript
+// Pseudocode: cần thay các interface bằng triển khai provider và policy thực tế.
+async function compensateResource(op: Operation, entry: ResourceEntry) {
+  await operationStore.assertCancellationOwnsLease(op.id);
 
-### 8.4. Phân biệt cleanup thất bại với tạo dự án thất bại
+  const current = await provider.readByImmutableId(
+    entry.providerScope,
+    entry.providerResourceId
+  );
 
-Ví dụ, tạo repository thành công, cấp namespace thất bại và xóa repository cũng thất bại do Git provider tạm thời không khả dụng. Trạng thái cần thể hiện hai sự kiện: bước tạo môi trường thất bại và compensation xóa repository chưa hoàn tất. Nếu chỉ trả `failed`, người vận hành có thể không biết còn tài nguyên nào cần dọn.
+  if (current === "NOT_FOUND") {
+    return ledger.markVerifiedAbsent(entry);
+  }
 
-Có thể dùng trạng thái tổng hợp như `failed_cleanup_pending`, hoặc giữ trạng thái operation `cancelling` kèm danh sách compensation đang chờ. Dù chọn mô hình nào, API phải cho biết tài nguyên còn tồn tại và hành động tiếp theo.
+  await policy.assertCanCleanup({
+    operation: op,
+    recordedResource: entry,
+    observedResource: current,
+    currentOwnership: await ownership.resolve(current),
+    dependencies: await dependencyScanner.inspect(current)
+  });
 
-## 9. TTL và chính sách dọn tài nguyên tạm thời
+  if (await ownership.isAdopted(current)) {
+    throw new CleanupBlocked("RESOURCE_ADOPTED");
+  }
 
-Một số tài nguyên của quá trình bootstrap chỉ phục vụ thử nghiệm hoặc môi trường phát triển. TTL (time to live) giúp xác định thời điểm cần review hoặc dọn dẹp, nhưng không thay thế kiểm tra ownership và điều kiện an toàn.
+  const result = await provider.deleteConditionally({
+    id: entry.providerResourceId,
+    expectedRevision: current.revision,
+    cleanupOperationId: op.id
+  });
 
-### 9.1. Xác định TTL theo loại tài nguyên
+  await ledger.recordDeleteAttempt(entry, result);
+  await verifier.confirmAbsentOrEscalate(entry);
+}
+~~~
 
-TTL nên dựa trên môi trường, loại tài nguyên, mức quan trọng và nhu cầu sử dụng. Ví dụ, namespace thử nghiệm có thể có thời hạn mặc định; repository dự án có thể không tự xóa vì chứa mã nguồn; tài nguyên production không nên bị dọn chỉ vì hết một khoảng thời gian cố định.
+`deleteConditionally` là interface minh họa: **không phải provider nào cũng hỗ trợ xóa theo revision**. Nếu provider chỉ cho phép delete theo tên, action phải có thêm xác minh identity/scope, ranh giới quyền và chế độ manual khi không đủ bảo đảm.
 
-| Loại tài nguyên | Chính sách tham khảo |
-|---|---|
-| Preview environment | TTL ngắn, cảnh báo trước khi hết hạn, tự dọn nếu không có hoạt động và đủ điều kiện |
-| Development namespace | TTL có thể gia hạn bởi owner; kiểm tra workload và dữ liệu trước khi xóa |
-| Temporary database | Backup/retention theo chính sách; xác minh không còn consumer |
-| Repository khởi tạo chưa dùng | Đánh dấu abandoned hoặc archive trước; xóa theo thời hạn và xác nhận phù hợp |
-| Production resource | Quản lý qua quy trình decommission riêng, không dùng TTL tự động thông thường |
+### Không dùng TTL làm giấy phép xóa
 
-### 9.2. Quy trình hết hạn có thông báo
+Một tag `expiresAt` hoặc reservation hết hạn không chứng minh repo/namespace không có người sử dụng. TTL giúp **đưa resource vào danh sách kiểm tra**, không nên tự quyết định delete khi thiếu chứng cứ ownership và policy.
 
-Một quy trình TTL có thể gồm:
+## 11. Thiết kế API hủy và trải nghiệm trên developer portal
 
-1. Đánh dấu tài nguyên sắp hết hạn và thông báo owner.
-2. Cho phép owner gia hạn nếu có quyền và lý do.
-3. Kiểm tra hoạt động gần đây, consumer, dependency và mức criticality.
-4. Chuyển sang trạng thái `cleanup_pending` hoặc `decommissioning`.
-5. Thực hiện backup, archive hoặc compensation theo chính sách.
-6. Xác minh tài nguyên đã được xử lý và cập nhật catalog.
+Developer cần biết hành động của mình có hậu quả gì. Nút **Cancel** phải khác **Delete repository** hoặc **Decommission service** về ngôn ngữ và phạm vi.
 
-Đối với tài nguyên được tạo dở dang, TTL có thể giúp tìm các tài nguyên không còn được operation theo dõi. Tuy nhiên, trước khi xóa vẫn phải xác minh project ID, operation ID, owner và quyền quản lý.
+### Hợp đồng HTTP minh họa
 
-### 9.3. Archive, soft delete và hard delete
-
-Không phải cleanup nào cũng cần xóa vĩnh viễn. Có thể phân biệt:
-
-- **Archive:** giữ lại đối tượng ở trạng thái không còn hoạt động để tra cứu hoặc kiểm toán.
-- **Soft delete:** đánh dấu đã xóa và ẩn khỏi luồng sử dụng thông thường, có thể phục hồi trong thời hạn nhất định.
-- **Hard delete:** xóa dữ liệu hoặc tài nguyên theo cách không thể khôi phục thông thường.
-
-Repository có thể cần archive; catalog entity có thể chuyển sang `retired`; namespace tạm thời có thể xóa sau khi xác minh rỗng. Việc xóa dữ liệu cần tuân theo retention, backup, legal hold và chính sách tổ chức.
-
-## 10. Bảo vệ dữ liệu và tài nguyên khi cleanup
-
-Cleanup là thao tác có khả năng phá hủy. Cần thiết kế guardrail để ngăn xóa nhầm, xóa quá phạm vi hoặc làm mất dữ liệu mà người dùng đã tạo sau bước bootstrap.
-
-### 10.1. Quyền và xác nhận
-
-Người dùng có thể được phép hủy operation của chính mình hoặc của nhóm, nhưng không mặc nhiên có quyền xóa mọi tài nguyên đã được tạo. Backend cần kiểm tra quyền theo operation, project, resource và chính sách của môi trường.
-
-Với hành động có rủi ro cao, giao diện nên nêu rõ:
-
-- Tài nguyên nào sẽ bị xóa hoặc giữ lại.
-- Dữ liệu nào có thể mất.
-- Hành động có thể phục hồi hay không.
-- Có cần phê duyệt hoặc xác nhận bổ sung không.
-
-Không dùng một nút “Hủy” để âm thầm xóa dữ liệu đã có người dùng sử dụng. Có thể tách “Dừng tạo dự án” khỏi “Xóa dự án và tài nguyên”.
-
-### 10.2. Bảo vệ secrets và quyền truy cập
-
-Nếu workflow đã tạo secret hoặc cấp quyền, compensation cần thu hồi đúng secret version hoặc role binding do operation tạo. Không ghi giá trị secret vào log hoặc event history; chỉ lưu reference và metadata cần thiết.
-
-Khi thu hồi quyền, kiểm tra nguồn cấp quyền. Nếu một người dùng có cùng quyền từ một nhóm khác hoặc chính sách khác, cleanup của operation không được xóa quyền độc lập đó.
-
-### 10.3. Audit trail
-
-Mỗi hành động hủy hoặc cleanup cần ghi:
-
-- Ai yêu cầu hoặc hệ thống nào khởi tạo.
-- Lý do hủy và thời điểm.
-- Operation, project và resource liên quan.
-- Policy và quyền đã được kiểm tra.
-- Compensation nào đã chạy, kết quả và số lần thử.
-- Tài nguyên nào được giữ lại, archive hoặc xóa.
-- Ai xử lý ngoại lệ hoặc xác nhận hoàn tất thủ công.
-
-Audit log nên được bảo vệ khỏi chỉnh sửa trái phép và có thời hạn lưu trữ phù hợp. Lịch sử người dùng có thể hiển thị bản tóm tắt; chi tiết nhạy cảm chỉ dành cho người có quyền.
-
-## 11. Thiết kế API và dữ liệu cho cancellation/cleanup
-
-API cần thể hiện rõ ý định hủy, trạng thái xử lý và tài nguyên còn lại. Ví dụ dưới đây minh họa một thiết kế REST.
-
-### 11.1. Yêu cầu hủy operation
-
-```http
-POST /api/v1/operations/op-41c8/cancel
-Idempotency-Key: 3ab2c1d4-0a73-4d6e-9d4b-4d4d2b4b6a10
+~~~http
+POST /v1/project-operations/op-8127/cancel
+Authorization: Bearer <access-token>
 Content-Type: application/json
-```
+Idempotency-Key: cancel-op-8127
+~~~
 
-```json
+~~~json
 {
-  "reason": "USER_CANCELLED",
-  "cleanupMode": "COMPENSATE_CREATED_RESOURCES"
+  "reason": "No longer needed",
+  "mode": "stop-and-assess"
 }
-```
+~~~
 
-Server có thể trả `202 Accepted` nếu việc hủy cần thời gian:
+Phản hồi phù hợp khi request được nhận nhưng cleanup còn đang chạy:
 
-```http
+~~~http
 HTTP/1.1 202 Accepted
-Location: /api/v1/operations/op-41c8
-```
+Location: /v1/project-operations/op-8127
+~~~
 
-```json
+~~~json
 {
-  "operationId": "op-41c8",
-  "state": "cancelling",
-  "message": "Đã nhận yêu cầu hủy; hệ thống đang dừng các bước và xử lý tài nguyên đã tạo.",
-  "statusUrl": "/api/v1/operations/op-41c8"
+  "operationId": "op-8127",
+  "status": "CANCEL_REQUESTED",
+  "message": "Yêu cầu hủy đã được ghi nhận; các bước đang chạy sẽ được đối chiếu trước khi dọn.",
+  "cleanup": {
+    "mode": "stop-and-assess",
+    "requiresConfirmation": false
+  }
 }
-```
+~~~
 
-`202 Accepted` chỉ xác nhận yêu cầu hủy đã được tiếp nhận. Giao diện cần tiếp tục theo dõi cho đến khi có kết quả cuối.
+**`202 Accepted` không chứng minh đã hủy hoàn tất.** Người dùng theo dõi `GET /v1/project-operations/op-8127` để xem trạng thái cuối, tài nguyên được giữ lại, lý do bị chặn và hành động cần thiết.
 
-### 11.2. Truy vấn trạng thái và tài nguyên còn lại
+Nếu operation đã `READY`, backend có thể trả `409 Conflict` kèm mã `ALREADY_HANDED_OFF` và hướng dẫn decommission. Nếu cancel được gửi nhiều lần trong khi đang xử lý, API nên trả cùng trạng thái đang diễn ra (idempotent) thay vì khởi tạo hai cleanup workflow.
 
-```http
-GET /api/v1/operations/op-41c8
-```
+### Ví dụ response khi cleanup bị chặn
 
-```json
+~~~json
 {
-  "operationId": "op-41c8",
-  "state": "cleanup_pending",
-  "reason": "PIPELINE_PROVIDER_UNAVAILABLE",
-  "steps": [
-    {"id": "repository", "state": "created", "resourceId": "repo-882"},
-    {"id": "catalog", "state": "compensated"},
-    {"id": "namespace", "state": "cleanup_succeeded", "resourceId": "ns-314"},
-    {"id": "pipeline", "state": "not_created"}
-  ],
-  "remainingResources": [
+  "operationId": "op-8127",
+  "status": "CLEANUP_BLOCKED",
+  "completedActions": ["revoke-temporary-credential", "unregister-catalog"],
+  "retainedResources": [
     {
-      "kind": "repository",
-      "resourceId": "repo-882",
-      "action": "archive_pending",
-      "owner": "team-order-platform"
+      "type": "git-repository",
+      "resourceId": "git-repo-id-456",
+      "displayName": "example-org/orders-api",
+      "reasonCode": "USER_CHANGES_DETECTED",
+      "actionRequired": "Service owner xác nhận tiếp quản hoặc yêu cầu decommission"
     }
   ],
-  "nextAction": "RETRY_CLEANUP_OR_REVIEW"
+  "nextAction": "manual-review"
 }
-```
+~~~
 
-Ví dụ thể hiện một dự án đã tạo một phần: catalog entry đã được bù trừ, namespace đã dọn, repository còn chờ archive. Giao diện không nên hiển thị operation là đã hủy hoàn toàn khi vẫn còn tài nguyên cần xử lý.
+Đây là **schema do bài học minh họa**, không phải API có sẵn. Một triển khai thật có thể che provider ID/metadata tùy quyền xem; không đưa secret hoặc internal debug log không được phép lên portal.
 
-### 11.3. Mô hình dữ liệu compensation
+### Các yếu tố UX quan trọng
 
-Một bản ghi step có thể lưu trạng thái tạo và trạng thái bù trừ riêng:
+- Trước cancel, hiển thị **những tài nguyên đã có** và dự báo hành động: sẽ dừng, sẽ giữ, có thể dọn sau khi xác minh.
+- Khi có khả năng xóa dữ liệu hoặc repo có commit, cần **xác nhận tường minh**, policy approval hoặc chuyển sang decommission.
+- Giữ hiển thị progress theo bước, operation ID và thời điểm cập nhật; không chỉ spinner “Cancelling…”.
+- Khi lỗi, đưa ra lý do: provider timeout, resource adopted, policy denied, missing ownership evidence.
+- Không bắt developer tự chạy lệnh cloud admin để sửa trừ khi quy trình phân quyền thực sự yêu cầu người được ủy quyền thực hiện.
+- Cung cấp nút **Resume/Retry** khi giữ lại resource có thể tiếp tục phục hồi, thay vì ép create mới với tên khác.
 
-```yaml
-operationId: op-41c8
-projectId: prj-7a92
-stepId: create-namespace
-provider: kubernetes
-creation:
-  state: succeeded
-  resourceId: namespace-orders-dev
-  completedAt: "2026-12-01T09:32:00+07:00"
-compensation:
-  action: delete-namespace
-  state: pending
-  attempts: 0
-  lastError: null
-ownership:
-  projectId: prj-7a92
-  operationId: op-41c8
-  ownerTeam: team-order-platform
-```
+## 12. Dọn tự động phải có quyền hạn riêng và giới hạn rõ
 
-Schema thực tế cần được version hóa, phân quyền và lưu trữ bền vững. Không nên lưu credential hoặc secret value trong step record.
+Quyền **tạo dự án** khác quyền **xóa repository, namespace hay dữ liệu**. Một IDP sử dụng service identity rất rộng cho cả create và cleanup sẽ làm tăng phạm vi ảnh hưởng nếu bị lỗi hoặc bị lạm dụng.
 
-### 11.4. Mã lỗi và hành động tiếp theo
+### Mô hình quyền
 
-API nên trả mã lỗi ổn định và hướng dẫn an toàn, ví dụ:
+| Vai trò | Có thể làm | Không mặc nhiên được |
+| --- | --- | --- |
+| Requester | Gửi cancel cho operation mà mình được phép quản lý | Xóa resource đã chuyển cho đội khác |
+| Service Owner | Xem tiến trình, quyết định tiếp quản/decommission | Xóa tài nguyên ngoài đội hoặc bỏ retention |
+| Scaffolder Worker | Ngừng phát bước mới, ghi ledger/state | Xóa tùy ý resource provider |
+| Cleanup Worker | Thực thi compensation trên resource ID/scope đã được duyệt | Cluster-admin hoặc Git org-admin toàn cục |
+| Policy/Security Owner | Quyết định luật và ngoại lệ có thẩm quyền | Thực hiện mọi thay đổi mà không audit |
+| Platform Operator | Điều tra, retry, reconcile và hỗ trợ | Tự ý xóa dữ liệu sản phẩm |
 
-| Mã lỗi | Ý nghĩa | Hành động tiếp theo |
-|---|---|---|
-| `CANCEL_NOT_ALLOWED` | Operation đã qua bước không thể hủy theo hợp đồng | Xem trạng thái và tạo yêu cầu decommission riêng nếu cần |
-| `PROVIDER_OUTCOME_UNKNOWN` | Chưa xác định provider đã tạo tài nguyên hay chưa | Reconcile trước khi retry hoặc cleanup |
-| `RESOURCE_OWNERSHIP_MISMATCH` | Metadata không khớp project/operation | Chuyển owner hoặc vận hành xác minh thủ công |
-| `CLEANUP_RETRYABLE` | Cleanup thất bại do lỗi tạm thời | Hệ thống retry theo chính sách |
-| `CLEANUP_BLOCKED` | Cleanup bị chặn bởi dependency, retention hoặc dữ liệu | Yêu cầu owner/approver xử lý |
-| `CLEANUP_PARTIAL` | Một số tài nguyên đã dọn, một số còn tồn tại | Hiển thị danh sách còn lại và trạng thái từng tài nguyên |
+Dùng **credential ngắn hạn, giới hạn phạm vi action** (provider account, org, environment, resource type). Với hệ thống hỗ trợ OIDC/workload identity, mapping trust phải giới hạn đúng worker, audience, workflow và điều kiện phù hợp. Không lưu token vào generated repo, YAML hoặc operation log.
 
-## 12. Ví dụ end-to-end: tạo dự án thất bại ở bước cấu hình pipeline
+### Nguyên tắc thực thi
 
-Giả sử lập trình viên khởi tạo `orders-api` từ template HTTP service. Workflow đã tạo repository, gán quyền, đăng ký catalog và cấp namespace. Khi tạo pipeline, CI/CD provider trả lỗi tạm thời.
+- Mọi lệnh cleanup có **operation ID, policy decision, resource ID, requester/actor và lý do**.
+- Xác thực cả **người yêu cầu** và **execution identity**; không tin một field owner do client gửi.
+- Không cho client truyền raw resource path hoặc shell command để worker xóa tùy ý.
+- Gắn hạn mức concurrency/rate limit để một đợt cancel lớn không gây outage Git/cloud.
+- Với delete không thể phục hồi, thêm yêu cầu phê duyệt và backup/retention theo policy.
+- Audit phải ghi được tài nguyên đã dọn, tài nguyên giữ lại và nguyên nhân.
 
-### 12.1. Đánh giá có nên retry hay compensation
+## 13. Xử lý lỗi: timeout, eventual consistency và cleanup chưa hoàn tất
 
-Trước tiên, workflow kiểm tra lỗi. Nếu provider trả `429` hoặc `503` theo hợp đồng retry, có thể thử lại bước tạo pipeline với cùng step idempotency key. Nếu lỗi do quyền hoặc cấu hình không hợp lệ, retry không giải quyết được nguyên nhân.
+Phần lớn lỗi khó trong cleanup đến từ **trạng thái không chắc chắn**, không phải lệnh delete trả lỗi rõ ràng.
 
-Nếu người dùng chủ động hủy trong lúc chờ, workflow ngăn các bước mới và kiểm tra side effect hiện có. Các tài nguyên đã tạo được phân loại theo chính sách:
+### Ma trận sự cố
 
-| Tài nguyên | Trạng thái | Xử lý dự kiến |
-|---|---|---|
-| Repository | Đã tạo, chưa có commit của người dùng | Archive hoặc xóa theo lựa chọn và chính sách |
-| Team permission | Được cấp trong operation | Thu hồi đúng permission do operation tạo |
-| Catalog entry | Đã đăng ký | Đánh dấu abandoned hoặc xóa theo chính sách |
-| Namespace | Đã tạo, chưa có workload | Xác minh ownership và xóa |
-| Secret reference | Đã tạo | Thu hồi secret/version và role binding nếu chưa được sử dụng |
-| Pipeline | Chưa tạo hoặc kết quả chưa rõ | Reconcile với provider trước khi quyết định |
+| Tình huống | Điều không nên làm | Cách xử lý an toàn |
+| --- | --- | --- |
+| Git create timeout, chưa có response | Giả định repo chưa tạo và thử tạo lại | Reconcile bằng ID/key/scope, tra provider rồi quyết định |
+| Delete trả timeout | Coi resource đã xóa chắc chắn | Readback và retry giới hạn |
+| Catalog index chưa cập nhật | Xóa đi tạo lại ngay | Xét eventual consistency và backoff |
+| Worker restart giữa hai bước | Chạy lại toàn bộ tạo project | Tiếp tục từ state/ledger, bảo vệ idempotency |
+| Token cleanup hết hạn | Dùng token admin cố định thay thế | Lấy credential mới với quyền đúng và ghi audit |
+| Repo có commit mới sau khi cancel | Xóa theo tag operation | Chặn cleanup, kiểm tra ownership/handoff |
+| Namespace có PVC hoặc workload lạ | Force delete namespace | Chặn và phân loại dữ liệu/owner |
+| Name reservation đã hết TTL | Cho request khác giữ tên ngay | Đối chiếu resource còn tồn tại và lease |
+| Provider trả 404 không nhất quán | Luôn coi là delete thành công | Verify đúng scope và điều kiện xác nhận |
+| Compensation thất bại nhiều lần | Vòng lặp retry vô hạn | Backoff/jitter, ngưỡng retry, alert và manual review |
+| Operation đã `READY` khi cancel đến | Bắt đầu xóa như vẫn đang provisioning | Từ chối cancel; hướng decommission |
 
-### 12.2. Chạy compensation theo thứ tự ngược
+### Quy tắc retry
 
-Workflow dọn những thành phần phụ thuộc trước:
+Retry chỉ phù hợp với lỗi có thể phục hồi và **action được chứng minh idempotent**. Sử dụng exponential backoff, jitter, giới hạn số lần/thời gian, timeout hữu hạn và circuit breaker nếu provider đang lỗi diện rộng. Đừng retry ngay lập tức hàng trăm lần một thao tác xóa đối tượng có dữ liệu.
 
-1. Xác minh pipeline chưa tồn tại hoặc đã được xử lý.
-2. Thu hồi webhook và quyền deploy nếu đã tạo.
-3. Thu hồi secrets và role binding do operation tạo.
-4. Xác minh namespace không chứa workload hoặc dữ liệu cần giữ, sau đó xóa.
-5. Gỡ catalog entry hoặc đánh dấu abandoned.
-6. Thu hồi permission riêng đã cấp cho repository.
-7. Archive repository hoặc xóa nếu chính sách cho phép.
-8. Ghi kết quả và tài nguyên còn lại vào operation history.
+Lỗi authorization/policy, ownership không chắc chắn hoặc dữ liệu đã được tiếp quản **không phải lỗi transient**; không giải quyết bằng retry. Chuyển sang `CLEANUP_BLOCKED`, gắn người chịu trách nhiệm và yêu cầu hành động cụ thể.
 
-Thứ tự cụ thể phụ thuộc dependency graph. Nếu một bước cleanup thất bại, workflow có thể tiếp tục những compensation độc lập an toàn, nhưng phải giữ lại các bước phụ thuộc vào tài nguyên chưa dọn.
+## 14. Reconciliation và orphan sweeper: dọn lâu dài không đồng nghĩa xóa tự động
 
-### 12.3. Hiển thị kết quả cho người dùng
+Bất kỳ hệ thống bất đồng bộ nào cũng có thể gặp worker crash, mất log, provider timeout hoặc kết nối mạng gián đoạn. Do đó cần **reconciler** để kiểm tra lại operation dở dang, và có thể có một **orphan inventory/sweeper** để phát hiện tài nguyên được tạo nhưng không còn liên kết hợp lệ.
 
-Nếu mọi compensation thành công, giao diện có thể hiển thị “Yêu cầu tạo dự án đã được hủy; các tài nguyên được tạo trong lần thử này đã được xử lý theo chính sách”. Nếu repository được giữ lại, cần cung cấp liên kết và lý do.
+### Những việc reconciler được phép làm
 
-Nếu namespace đã xóa nhưng repository còn chờ archive, hiển thị `cleanup_pending` với danh sách cụ thể. Người dùng biết dự án chưa hoàn toàn được dọn; đội nền tảng có operation ID để theo dõi và xử lý.
+1. Tìm operation mắc ở trạng thái không cuối quá lâu, dựa trên SLA và `lastProgressAt`.
+2. Kiểm tra lease/worker còn sống và có operation khác đang xử lý không.
+3. Dựa vào ledger và provider readback để xác định side effect đã xảy ra.
+4. Tiếp tục bước tạo, thực hiện bù trừ hoặc chuyển manual review **theo state/policy**, không quyết định tùy tiện.
+5. Báo cáo trạng thái và reason code cho portal; lưu audit của mọi thay đổi.
 
-## 13. Vận hành và giám sát cleanup
+### Orphan sweeper nên có chế độ discovery trước
 
-Cleanup là workflow vận hành quan trọng, cần có chỉ số và cảnh báo riêng. Nếu chỉ đo tỷ lệ tạo dự án thành công mà bỏ qua tài nguyên còn sót, nền tảng có thể trông hoạt động tốt trong khi chi phí và rủi ro tăng dần.
+Ví dụ tài nguyên có tag `idp.operationId=op-8127` nhưng operation store không còn record. Đây là tín hiệu cần điều tra, không phải bằng chứng đủ để xóa. Nó có thể là:
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Cancellation request rate | Tỷ lệ yêu cầu tạo dự án bị người dùng hoặc hệ thống hủy |
-| Cancellation completion rate | Tỷ lệ yêu cầu hủy đạt trạng thái cuối theo chính sách |
-| Cleanup success rate | Tỷ lệ compensation thành công theo loại tài nguyên |
-| Cleanup duration | Thời gian từ cancel request đến khi xử lý xong tài nguyên |
-| Orphan resource count | Số tài nguyên không còn liên kết hợp lệ với project/operation |
-| Cleanup retry count | Số lần thử lại và nhóm lỗi thường gặp |
-| Unknown provider outcomes | Số side effect chưa xác định được kết quả |
-| Residual cost | Chi phí ước tính của tài nguyên còn tồn tại sau workflow thất bại |
-| Manual intervention rate | Tỷ lệ cleanup cần người vận hành can thiệp |
+- Tài nguyên đã được đội ứng dụng tiếp quản nhưng metadata chưa cập nhật.
+- Operation log bị mất hoặc retention hết hạn.
+- Tag được sao chép từ resource khác.
+- Resource được import/migrate từ nơi khác.
+- Tài nguyên dùng chung cho nhiều dịch vụ.
 
-Nên phân tích theo provider, template version, loại tài nguyên và môi trường để tìm điểm lỗi có hệ thống. Ví dụ, nếu nhiều operation dừng ở bước tạo pipeline, nguyên nhân có thể nằm ở credential integration hoặc quota của CI/CD provider.
+**Đề xuất quy trình an toàn:** discover → reconcile inventory/ownership → lập cleanup plan → kiểm tra quyền/approval → dọn theo từng resource → đọc lại provider → ghi nhận. Một số tổ chức có thể cho phép tự dọn hoàn toàn **chỉ với sandbox resource được định nghĩa là ephemeral và có bằng chứng đủ mạnh**.
 
-### 13.1. Cảnh báo và ownership cho cleanup tồn đọng
+### Phân biệt retention và cleanup
 
-Một cleanup task quá hạn cần có owner và escalation. Có thể cảnh báo khi:
+Giữ audit log, cost record hoặc bằng chứng provider theo chính sách không phải là “orphan nguy hiểm”. Ngược lại, giữ một cloud role có quyền rộng chỉ vì muốn điều tra là rủi ro: credential/role tạm nên được thu hồi sớm nếu an toàn, trong khi metadata audit có thể được giữ lâu hơn.
 
-- Operation ở `cancelling` hoặc `cleanup_pending` quá thời hạn.
-- Một compensation vượt số lần retry.
-- Tài nguyên còn tồn tại nhưng không xác định được owner.
-- Resource có chi phí cao hoặc thuộc môi trường nhạy cảm chưa được dọn.
-- Provider outcome ở trạng thái unknown quá lâu.
+## 15. Các nguyên tắc bảo vệ dữ liệu và môi trường production
 
-Alert cần có operation ID, resource ID, provider, nhóm owner và runbook. Không gửi secret hoặc dữ liệu nhạy cảm vào notification.
+Một golden path giúp tạo dịch vụ phát triển không nên mặc định có cơ chế tự xóa production. Cần phân loại theo **environment, data classification, lifecycle và ownership**.
 
-### 13.2. Kiểm thử tình huống lỗi
+### Ba mức chính sách minh họa
 
-Trước khi phát hành template hoặc workflow, cần thử các tình huống:
+| Mức | Phạm vi | Mặc định cleanup |
+| --- | --- | --- |
+| **Ephemeral sandbox** | Repo/namespace tạm, không chứa dữ liệu người dùng, TTL được công bố | Có thể tự dọn sau verification chặt |
+| **Development shared** | Repo của đội, namespace có thể chia sẻ và có persistent volume | Dừng cấp mới; dọn theo resource graph và policy, cần xác minh không có người sử dụng |
+| **Production hoặc dữ liệu nhạy cảm** | Database, PVC, service account, DNS và ingress production | Không tự delete qua cancel; chuyển decommission/change-management |
 
-- Worker dừng ngay sau khi provider tạo tài nguyên nhưng trước khi lưu kết quả.
-- Client timeout và gửi lại cùng idempotency key.
-- Provider trả lỗi tạm thời nhiều lần.
-- Cancel đến đúng lúc một bước đang chạy.
-- Một compensation thành công, compensation tiếp theo thất bại.
-- Tài nguyên đã được người dùng thay đổi hoặc tiếp quản trước cleanup.
-- Quyền bị thu hồi giữa quá trình tạo và dọn.
-- Reconciliation phát hiện resource tồn tại nhưng catalog không có record.
+Định nghĩa “ephemeral” phải được xác nhận bằng **contract trước khi tạo**. Không nên dán nhãn ephemeral sau khi sự cố xảy ra để hợp thức hóa việc xóa.
 
-Kiểm thử cần xác nhận không tạo trùng, không xóa nhầm và mọi tài nguyên còn lại đều có trạng thái, owner cùng hành động tiếp theo.
+### Dữ liệu, backup và pháp lý
 
-## 14. Những sai lầm thường gặp
+Một thao tác xóa database, bucket hoặc volume có thể phá dữ liệu không thể tái tạo. Trước khi dọn phải xét retention, backup, snapshot, legal hold, data classification và dependency. Với tài nguyên production, quy trình cần xác định người duyệt, bằng chứng dừng traffic và phương án roll-forward/restore.
 
-- **Xem cancel là xóa ngay:** workflow có thể đang tạo tài nguyên ở hệ thống bên ngoài. Cần dừng bước mới, xác định side effect và bù trừ theo thứ tự.
-- **Coi timeout là chưa tạo:** provider có thể đã thực hiện yêu cầu. Phải reconcile trước khi retry hoặc xóa.
-- **Dùng một lệnh delete cho mọi tài nguyên:** mỗi loại có semantics, retention và rủi ro dữ liệu khác nhau. Hãy định nghĩa compensation riêng.
-- **Cleanup theo tên hoặc wildcard:** có thể xóa tài nguyên không thuộc operation. Dùng resource ID và ownership metadata đã xác minh.
-- **Retry không giới hạn:** có thể tạo tải, chi phí và vòng lặp lỗi. Cần backoff, deadline và giới hạn.
-- **Xóa repository hoặc database quá sớm:** người dùng có thể đã bắt đầu sử dụng hoặc tạo dữ liệu. Cần kiểm tra hoạt động và chính sách lưu giữ.
-- **Không lưu kết quả từng bước:** worker restart khiến hệ thống không biết đã tạo gì. Lưu checkpoint và external resource ID bền vững.
-- **Coi cleanup_failed là kết thúc:** tài nguyên vẫn tồn tại và có thể phát sinh chi phí. Cần queue, alert và owner xử lý.
-- **Không có audit:** khó xác định ai yêu cầu hủy, hệ thống đã xóa gì và vì sao. Ghi lại actor, lý do và kết quả.
-- **Dùng TTL thay cho ownership:** tài nguyên hết hạn vẫn có thể là tài nguyên quan trọng. Kiểm tra owner, dependency và criticality trước khi dọn.
+**Không tự động xóa theo tiền đề “đã tạo chưa hoàn tất” nếu đã tồn tại dữ liệu hay người dùng.** Phần còn dang dở của provisioning có thể chỉ là catalog registration, trong khi người dùng đã tìm thấy repository và bắt đầu làm việc.
 
-## 15. Checklist thiết kế cancellation và cleanup
+## 16. Đo chất lượng hủy và cleanup
 
-Trước khi phát hành một workflow tạo dự án, hãy xác nhận:
+Đội nền tảng cần biết cancel có **thực sự ngăn được side effect**, dọn có an toàn và người dùng có được hướng dẫn rõ.
 
-- [ ] Các bước tạo được mô tả cùng đầu vào, đầu ra và side effect.
-- [ ] Operation lưu checkpoint và resource ID sau mỗi thay đổi được xác nhận.
-- [ ] Kết quả `unknown` được phân biệt với `not_started` và `created`.
-- [ ] Có dependency graph để xác định thứ tự compensation.
-- [ ] Mỗi side effect có compensation hoặc lý do rõ vì sao không thể tự động hoàn tác.
-- [ ] Hành động cancel kiểm tra quyền và trạng thái cho phép hủy.
-- [ ] Workflow ngăn bước mới sau khi cancel được chấp nhận.
-- [ ] Retry và cleanup có idempotency, backoff và giới hạn.
-- [ ] Ownership metadata gắn với project ID, operation ID và owner team.
-- [ ] Cleanup xác minh resource ID, ownership, dependency và retention trước khi xóa.
-- [ ] Tài nguyên không thể xóa tự động có đường xử lý thủ công và owner.
-- [ ] Reconciliation phát hiện partial project, orphan resource và unknown side effect.
-- [ ] Cleanup queue có retry, dead-letter handling, alert và runbook.
-- [ ] TTL có thông báo, gia hạn và kiểm tra trước khi xóa.
-- [ ] Audit trail ghi actor, lý do, policy, compensation và kết quả.
-- [ ] Giao diện phân biệt cancel requested, cleanup pending, cleanup failed và cancelled.
-- [ ] Có kiểm thử worker crash, timeout, retry, cancel race và provider outage.
-- [ ] Có chỉ số theo dõi tỷ lệ cleanup thành công, thời gian dọn và tài nguyên còn sót.
+| Chỉ số | Cách đo | Ý nghĩa |
+| --- | --- | --- |
+| `cancel_request_rate` | Yêu cầu hủy / số operation theo template version | UX có làm người dùng tạo nhầm? |
+| `cancel_ack_latency` | Từ request tới trạng thái `CANCEL_REQUESTED` được lưu | Tốc độ phản hồi của control plane |
+| `time_to_quiesce` | Từ yêu cầu hủy tới không còn action mới | Mức kiểm soát workflow |
+| `cleanup_completion_time` | Từ `COMPENSATING` tới trạng thái cuối | Hiệu quả bù trừ |
+| `auto_cleanup_success_rate` | Resource hợp lệ được dọn/đối chiếu đúng / tổng resource đủ điều kiện | Chất lượng cơ chế dọn tự động |
+| `cleanup_blocked_count` | Số operation giữ lại resource cần người xử lý | Khó khăn ownership và guardrails |
+| `resources_retained_by_reason` | Đếm theo reason code an toàn | Phát hiện policy quá chặt hoặc trạng thái không chắc |
+| `orphan_inventory_age` | Thời gian resource nghi mồ côi tồn tại chưa xử lý | Vận hành tài nguyên và chi phí |
+| `duplicate_creation_incidents` | Số vụ tạo trùng do retry/cancel race | Tính idempotent của workflow |
+| `unsafe_delete_incidents` | Số sự cố xóa nhầm hoặc mất dữ liệu | Chỉ số an toàn cần ưu tiên |
+| `post_cancel_support_tickets` | Ticket/100 operation cancel | Trải nghiệm và độ rõ của thông báo |
 
-Một quy trình tạo dự án đáng tin cậy cần quản lý cả con đường thành công lẫn những lần khởi tạo dở dang. Khi từng side effect có định danh, ownership và hành động bù trừ rõ ràng, IDP có thể hủy hoặc phục hồi workflow một cách có kiểm soát. Người dùng hiểu dự án đang ở trạng thái nào; đội nền tảng biết tài nguyên nào còn tồn tại và ai cần xử lý; tổ chức giảm nguy cơ tài nguyên mồ côi, quyền dư thừa và chi phí phát sinh ngoài dự kiến.
+Các metric label nên giới hạn ở template ID, version, step ID, provider, environment và reason code; **không gắn resource ID ngẫu nhiên, email người dùng, secret hoặc request body** làm nhãn. Dữ liệu chi tiết có thể nằm trong audit/event logs đã phân quyền và retention phù hợp.
+
+### Diễn giải kết quả
+
+Nếu cancel được xác nhận trong vài trăm mili-giây nhưng 30% operation vẫn cấp tài nguyên sau đó, khả năng cao worker thiếu điểm quiesce hoặc không đối chiếu các API in-flight. Tối ưu giao diện không giải quyết nguyên nhân.
+
+Nếu tự dọn thành công thấp vì nhiều repo có commit người dùng, đây chưa chắc là lỗi: **guardrail đang làm đúng công việc bảo vệ dữ liệu**. Cần cải thiện timing của handoff, rõ ràng của UX và luồng tiếp quản/decommission, không giảm kiểm tra để tăng tỷ lệ “cleanup success”.
+
+## 17. Bộ kiểm thử đặc biệt cho cancel và compensation
+
+Kiểm thử happy path không phát hiện các race condition và trạng thái khó. Đội nền tảng cần **fault injection**, concurrency test và sandbox end-to-end, thực thi trên các template version được hỗ trợ.
+
+### Ma trận test bắt buộc
+
+| Tình huống | Kỳ vọng |
+| --- | --- |
+| Cancel ngay khi `RECEIVED` | Không có side effect, operation kết thúc đúng trạng thái |
+| Cancel sau giữ tên, trước tạo repo | Reservation được giải phóng khi an toàn |
+| Cancel khi Git create đang in-flight | Không tạo bước mới; reconcile repo trả về muộn |
+| Cancel sau repo tạo, trước catalog | Repo được đánh giá theo quyền/ownership, không xóa mù |
+| Cancel sau catalog, trước namespace | Compensation theo dependency, catalog entity được đối chiếu |
+| Worker crash ngay sau provider success trước ledger response | Reconciler tìm lại resource, không tạo trùng |
+| Hai cancel cùng lúc | Chỉ một luồng compensation sở hữu lease |
+| Cancel đến đúng lúc `READY` | CAS quyết định một trạng thái; nếu READY thắng thì không auto-delete |
+| Cùng idempotency key nhưng payload khác | Trả conflict rõ, không sửa operation cũ |
+| Repo bị user commit sau khi tạo | Cleanup bị chặn; không xóa repo |
+| Namespace có PVC hoặc object lạ | Không force delete, chuyển manual review |
+| Provider delete timeout | Readback và retry có giới hạn, không kết luận vội |
+| Retry cleanup sau khi resource đã vắng mặt | Idempotent success khi chứng cứ đúng |
+| Worker cũ xuất hiện sau lease expiry | Không được tạo/xóa ngoài generation được phép |
+| Catalog eventual consistency | Backoff/verify theo nguồn có thẩm quyền, tránh kết luận sai |
+| Approval không đủ quyền hoặc đã hết hạn | Không thực hiện xóa nguy hiểm |
+| Cleanup worker bị thu hồi credential | Dừng an toàn và báo quyền, không fallback admin |
+| Orphan sweeper thấy tài nguyên chỉ trùng tên | Không tự xóa khi thiếu evidence |
+
+### BDD cho tình huống có thay đổi của người dùng
+
+~~~text
+Given: operation op-8127 đã tạo repository example-org/orders-api
+And:   repository provider ID được lưu trong resource ledger
+And:   team-checkout đã push một commit của người dùng
+When:  caller yêu cầu Cancel trước khi catalog đăng ký xong
+Then:  IDP ngừng phát bước provisioning mới
+And:   xác minh repo có thay đổi sau mốc tạo
+And:   KHÔNG tự xóa repository
+And:   giữ reservation/ownership đủ để tránh conflict
+And:   trả CLEANUP_BLOCKED với reason USER_CHANGES_DETECTED
+And:   hướng dẫn owner tiếp quản hoặc làm decommission
+~~~
+
+### Kiểm thử sức chịu lỗi có tác dụng phụ
+
+Với integration test cần tạo/xóa repo hoặc namespace thật, hãy dùng **tenant/sandbox chuyên biệt**, unique prefix, quota, thời hạn và cơ chế thu hồi riêng. Đừng thử logic deletion trên production bằng cách dùng tài nguyên “chắc không ai cần”. Các phép fault injection có thể dùng fake provider trả timeout, delayed success, duplicate callback hoặc 409/404 theo lịch để chứng minh state machine.
+
+## 18. Tình huống thực hành: `orders-api` hủy khi đang tạo dở
+
+**Bối cảnh:** người dùng thuộc `group:default/team-checkout` yêu cầu tạo `orders-api` bằng `node-http-service@2.3.0`. Workflow dự kiến: giữ tên → sinh repo → tạo CI/rules → đăng ký catalog → yêu cầu namespace dev → bàn giao.
+
+### Kịch bản A — Cancel trước khi có tài nguyên
+
+**Diễn biến:** operation đang `VALIDATING`. Developer chọn Cancel, API ghi `CANCEL_REQUESTED` thành công. Không có side effect bên ngoài.
+
+**Xử lý:** worker không chạy `reserveName`; operation xác minh không có resource liên quan và trả `CANCELLED`. Không cần bù trừ provider; audit vẫn lưu requester, thời gian và lý do hủy theo policy.
+
+**Điểm học:** dừng sớm tốt hơn tạo rồi xóa.
+
+### Kịch bản B — Git đã tạo repo, catalog lỗi, chưa ai sửa repo
+
+**Diễn biến:** `createRepository` trả provider ID, mã skeleton có commit ban đầu, CI chưa chạy hoặc không có dấu hiệu user chỉnh sửa. `registerCatalog` timeout. Developer muốn cancel.
+
+**Xử lý:** API nhận cancel, coordinator ngừng bước mới, reconcile catalog (timeout có thể đã tạo entity). Kế hoạch compensation đánh giá đúng repo ID, owner và revision, kiểm tra chỉ có các commit do scaffolder tạo và chưa handoff. Nếu policy cho phép xóa **repo chưa được tiếp quản**, worker dùng credential giới hạn để xóa repo và xác minh absent; catalog entry do operation tạo cũng được gỡ khi an toàn. Reservation chỉ được giải phóng sau khi không còn resource yêu cầu giữ.
+
+**Điểm học:** “catalog timeout” không bằng “catalog không có”; ledger và provider readback quyết định compensation.
+
+### Kịch bản C — Repo đã có commit của developer
+
+**Diễn biến:** cùng thời điểm như B nhưng developer đã tìm được repo URL và push code, trong khi catalog vẫn chưa đăng ký xong.
+
+**Xử lý:** mặc dù operation chưa `READY`, repo có **bằng chứng tiếp quản trên thực tế**. Cleanup guard từ chối xóa; hệ thống có thể giữ repo và đề xuất tiếp tục đăng ký catalog hoặc mở quy trình decommission được owner phê duyệt. Operation báo `CLEANUP_BLOCKED` hoặc trạng thái tương đương, chỉ rõ còn tài nguyên nào.
+
+**Điểm học:** “chưa hoàn tất workflow” không cho phép hủy dữ liệu của người dùng.
+
+### Kịch bản D — Namespace dev có PVC
+
+**Diễn biến:** provisioning đã tạo namespace và một PersistentVolumeClaim. Công cụ cleanup thấy namespace mang label `idp.operationId` nhưng PVC chứa dữ liệu thử nghiệm chưa rõ chủ thể.
+
+**Xử lý:** tạm dừng cleanup namespace, đối chiếu resource IDs, owner và chính sách dữ liệu. Không dùng `kubectl delete namespace --force` như cách mặc định. Nếu không chứng minh được khả năng xóa an toàn, gửi manual review; có thể ưu tiên thu hồi token/service account tạm mà không xóa dữ liệu.
+
+**Điểm học:** chi phí tài nguyên mồ côi phải được giải quyết, nhưng không được đánh đổi bằng xóa nhầm dữ liệu.
+
+### Kịch bản E — Cancel đua với hoàn tất handoff
+
+**Diễn biến:** worker chuẩn bị commit `READY` cùng lúc API nhận Cancel.
+
+**Xử lý:** operation store dùng CAS và version để quyết định chỉ một chuyển trạng thái thắng. Nếu cancel thắng trước điểm handoff, worker phải quiesce/reconcile rồi mới bù trừ. Nếu `READY` đã thắng, Cancel trả conflict và hướng decommission. Không bao giờ vừa trả “dịch vụ đã bàn giao” vừa ngầm xóa tài nguyên của nó.
+
+**Điểm học:** semantics ở điểm cut-off phải được kiểm thử bằng concurrency tests, không dựa thứ tự hiển thị trong portal.
+
+### Checklist nghiệm thu cho `orders-api`
+
+- [ ] Thao tác create có operation ID và idempotency key theo scope.
+- [ ] Mỗi bước tạo tài nguyên ghi intent, provider ID, ownership và kết quả.
+- [ ] Cancel được authorize, lưu bền vững và chặn bước mới bằng trạng thái/lease.
+- [ ] Side effect đang in-flight được reconcile trước khi quyết định dọn.
+- [ ] Compensation chỉ dùng resource ID/scope đã xác minh và kiểm tra handoff.
+- [ ] Repository có user changes, namespace có dữ liệu hoặc resource owner không chắc không bị auto-delete.
+- [ ] Catalog và cloud resource được readback sau mọi thao tác tạo/xóa.
+- [ ] Reservation chỉ được release khi không còn tài nguyên gây xung đột.
+- [ ] Cleanup có timeout, retry hạn chế, idempotency, audit và hướng manual review.
+- [ ] Portal phân biệt “Cancel requested”, “Cleanup running”, “Cancelled”, “Blocked” và “Decommission”.
+- [ ] Có fault injection cho create/delete timeout, worker crash và cancel/READY race.
+
+## 19. Tóm tắt thiết kế và các nguyên tắc không được bỏ qua
+
+Một Internal Developer Platform đáng tin không chỉ giỏi **cấp tài nguyên** mà còn phải giỏi **dừng đúng lúc và thu hồi đúng thứ** khi self-service project creation thất bại hoặc bị hủy.
+
+Các nguyên tắc quyết định:
+
+1. **Cancel là yêu cầu có trạng thái**, không phải đảm bảo mọi side effect biến mất tức thì.
+2. **Saga bù trừ khác rollback giao dịch**; mỗi hành động phải có điều kiện và hậu kiểm.
+3. **Ledger + provider IDs + ownership proof** là cơ sở dọn tài nguyên, không phải tên hoặc TTL đơn lẻ.
+4. **Idempotency, CAS, lease và reconciliation** bảo vệ khỏi retry, worker crash và cạnh tranh.
+5. **Handoff là ranh giới quyền sở hữu**: resource đã được tiếp quản phải dùng decommission thay vì cancel tự động.
+6. **Fail closed với thao tác phá hủy** khi không đủ bằng chứng; giữ tài nguyên có audit và người xử lý tốt hơn xóa nhầm.
+7. **Kiểm tra tài nguyên thực tế sau cleanup**, không chỉ nhận HTTP 200/202.
+8. **Trải nghiệm developer phải minh bạch**: hiện resource còn lại, lý do và cách tiếp tục/khắc phục.
+
+Khi các điều kiện này được thiết kế cùng project template, self-service API và hệ thống vận hành nền tảng, developer có thể thử tạo dịch vụ, hủy yêu cầu chưa hoàn tất hoặc xử lý lỗi một phần **mà không làm mất mã nguồn, dữ liệu hay quyền sở hữu của những hệ thống đã tồn tại**. Đây là một phần thiết yếu của golden path an toàn và khả năng mở rộng IDP như một sản phẩm nội bộ.

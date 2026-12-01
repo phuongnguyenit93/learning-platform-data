@@ -1,367 +1,674 @@
 # Đồng bộ dữ liệu từ Git, hệ thống danh tính và nền tảng triển khai
 
-## 1. Vì sao service catalog cần nhiều nguồn dữ liệu?
+## Mục tiêu học tập
 
-Service catalog là danh mục có cấu trúc về các dịch vụ, nhóm sở hữu, repository, môi trường, dependency và thông tin vận hành. Trong một Internal Developer Platform (IDP), catalog giúp lập trình viên khám phá dịch vụ, tìm đúng owner, hiểu quan hệ phụ thuộc và truy cập các công cụ cần thiết để phát triển hoặc xử lý sự cố.
+Sau bài học, bạn có thể:
 
-Thông tin về một dịch vụ thường nằm ở nhiều hệ thống. Git lưu mã nguồn và các tệp mô tả dự án; hệ thống danh tính quản lý người dùng, nhóm và thành viên; nền tảng triển khai biết workload nào đang chạy, ở môi trường nào và trạng thái ra sao. Nếu catalog chỉ dựa vào một nguồn, nó sẽ thiếu một phần bức tranh. Nếu sao chép dữ liệu từ mọi nơi mà không xác định nguồn có thẩm quyền, thông tin dễ mâu thuẫn và lỗi thời.
+1. Giải thích vì sao **software catalog** trong Internal Developer Platform (IDP) phải tổng hợp dữ liệu từ **Git/SCM**, **hệ thống danh tính** và **nền tảng triển khai**, thay vì yêu cầu developer nhập lại tất cả.
+2. Phân biệt dữ liệu khai báo, dữ liệu quản trị tổ chức và dữ liệu quan sát runtime; chọn **nguồn có thẩm quyền theo từng trường**.
+3. Thiết kế pipeline ingestion, chuẩn hóa, đối chiếu danh tính, giải quyết xung đột, cập nhật và xử lý bản ghi không còn tồn tại.
+4. Mô tả phương án đồng bộ bằng webhook, polling, reconciliation và API; áp dụng idempotency, kiểm soát truy cập, kiểm tra dữ liệu và khả năng khôi phục.
+5. Thiết kế ví dụ tích hợp vào golden path của IDP, đồng thời đặt KPI về độ bao phủ, độ mới, tính chính xác và trải nghiệm nhà phát triển.
 
-Vì vậy, đồng bộ catalog cần hai nguyên tắc: **mỗi loại dữ liệu có nguồn chịu trách nhiệm rõ ràng**, và **catalog kết hợp dữ liệu từ các nguồn thành một mô hình nhất quán có thể truy vết**. Catalog thường là lớp tổng hợp và khám phá; nó không nhất thiết thay thế hệ thống quản lý mã nguồn, directory hay control plane triển khai.
+## 1. Bài toán: một service, nhiều nguồn thông tin
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, service catalog là một capability quan trọng giúp IDP trở thành sản phẩm nội bộ. Catalog cần cung cấp dữ liệu đủ tin cậy để các workflow tự phục vụ, policy và trải nghiệm vận hành có thể dựa vào.
+Một công ty có dịch vụ **checkout-api**. Thông tin liên quan đang nằm ở nhiều nơi:
 
-## 2. Ba nguồn dữ liệu chính và trách nhiệm của chúng
+- Git lưu repository, file mô tả service, mã nguồn, danh sách người review, nhánh chính và lịch sử commit.
+- Hệ thống danh tính doanh nghiệp lưu các nhóm và thành viên, trạng thái còn hiệu lực và định danh tổ chức của nhóm.
+- Công cụ triển khai như CI/CD, GitOps hoặc Kubernetes lưu ứng dụng được triển khai, cluster, namespace, revision và trạng thái vận hành có thời điểm quan sát.
+- Nơi quản lý tài liệu, incident và observability lưu runbook, dashboard, SLO và lịch trực.
 
-### 2.1. Git: mô tả dịch vụ và thông tin phát triển
+Nếu software catalog chỉ nhận dữ liệu một lần bằng tay, sau vài lần đổi owner, chuyển repository hoặc phát hành phiên bản, nó sẽ trở thành một danh bạ lỗi thời. Nếu ngược lại, mọi lần mở trang catalog đều phải gọi tất cả hệ thống nguồn, trải nghiệm có thể chậm, chịu lỗi dây chuyền và gặp vấn đề về phân quyền.
 
-Git hosting là nguồn phù hợp cho những thông tin được quản lý cùng mã nguồn và quy trình review. Một repository có thể chứa tệp metadata như `catalog-info.yaml`, `service.yaml` hoặc tên quy ước của tổ chức.
+**Đồng bộ catalog** là quá trình đưa thông tin từ những nguồn khác nhau về một **mô hình thực thể thống nhất**, có khả năng tìm kiếm, xem quan hệ, kiểm tra nguồn gốc và điều hướng tới công cụ thực thi. Mục đích không phải sao chép toàn bộ dữ liệu gốc, mà là cung cấp **ngữ cảnh đáng tin để developer ra quyết định đúng**.
 
-Thông tin thường lấy từ Git gồm:
+Chủ đề này nằm trong chương **Danh mục dịch vụ** của mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Mô-đun xem Internal Developer Platform là **sản phẩm nội bộ** hỗ trợ developer tự tạo service, cấp tài nguyên, triển khai theo golden path, áp dụng guardrail, vận hành nền tảng và đo trải nghiệm. Một catalog có đồng bộ tốt là điểm kết nối tri thức giữa các hành trình đó.
 
-- Tên định danh và mô tả dịch vụ.
-- Loại component, runtime hoặc ngôn ngữ chính.
-- Repository URL và nhánh mặc định.
-- Owner hoặc nhóm chịu trách nhiệm được khai báo.
-- Liên kết tài liệu, runbook và API specification.
-- Các dependency được khai báo ở mức ứng dụng.
-- Metadata phục vụ build, template hoặc quy trình phát triển.
+### Một tình huống thường gặp
 
-Git cung cấp lịch sử thay đổi, review và quyền kiểm soát phiên bản. Điều này giúp metadata thay đổi theo cùng quy trình quản lý mã nguồn. Tuy nhiên, một khai báo trong Git chỉ thể hiện thông tin mong muốn hoặc được nhóm công bố; nó không chứng minh rằng dịch vụ đang chạy thành công ở production.
+Developer tìm `checkout-api` trên portal và thấy owner là `old-checkout-team`. Git đã được chuyển sang repository mới, hệ thống danh tính báo nhóm cũ đã bị vô hiệu hóa, còn GitOps đang chạy revision khác với commit mới nhất. Ba nguồn này không nhất thiết “sai” như nhau:
 
-### 2.2. Hệ thống danh tính: người dùng, nhóm và quyền sở hữu
+1. **Nhóm cũ không còn hiệu lực** là tín hiệu cần xác minh/chuyển quyền sở hữu.
+2. **Đường dẫn repository** phải được cập nhật theo định danh source chuẩn.
+3. **Revision đang chạy khác commit mới nhất** có thể hoàn toàn bình thường khi production chưa được triển khai commit mới.
 
-Identity provider hoặc directory (ví dụ hệ thống quản lý danh tính doanh nghiệp) là nguồn có thẩm quyền cho danh tính người dùng, nhóm, trạng thái tài khoản và quan hệ thành viên.
+Catalog phải trình bày đúng **ý nghĩa và nguồn** của từng trường, thay vì cố ép chúng thành một giá trị “mới nhất” duy nhất.
 
-Các trường thường đồng bộ gồm:
+## 2. Ba nhóm nguồn dữ liệu và trách nhiệm của chúng
 
-- Định danh ổn định của người dùng và nhóm.
-- Tên hiển thị, email công việc hoặc thông tin liên hệ được phép công bố.
-- Trạng thái hoạt động của tài khoản và nhóm.
-- Quan hệ thành viên, nhóm cha/con hoặc nhóm chức năng.
-- Thông tin cần thiết để xác định owner và quyền truy cập.
+| Nguồn | Dữ liệu thường có | Câu hỏi trả lời tốt | Điều không nên suy diễn |
+|---|---|---|---|
+| **Git/SCM** | Repository, descriptor, đường dẫn module, metadata do owner khai báo, mã nguồn, branch, commit | “Service được thiết kế và phát triển ở đâu?” | Commit mới nhất đã chạy production |
+| **Hệ thống danh tính (IdP/directory)** | Group, user, định danh ổn định, membership, trạng thái tài khoản, đôi khi thuộc tính tổ chức | “Nhóm/người này có tồn tại và còn hiệu lực không?” | Người có quyền Git chắc chắn là owner kỹ thuật |
+| **Nền tảng triển khai** | Environment, workload, target, application, release, desired/observed revision, health, sync | “Điều gì được yêu cầu và đang chạy tại target này?” | Một workload tương ứng với một Component duy nhất |
+| **Nguồn bổ sung** | API registry, docs, telemetry, on-call, provisioning, IaC | “Hợp đồng, phụ thuộc, tài liệu và vận hành ở đâu?” | Một nguồn bổ sung tự đủ làm source of truth cho mọi trường |
 
-Catalog có thể hiển thị tên nhóm thân thiện, nhưng nên liên kết bằng ID ổn định thay vì chỉ dùng tên hiển thị. Tên nhóm có thể đổi, trùng hoặc khác cách viết giữa các hệ thống. Việc một người là thành viên nhóm cũng cần được cập nhật khi membership thay đổi.
+### Ba loại dữ liệu khác nhau
 
-Directory xác nhận nhóm và người dùng có tồn tại, nhưng không nhất thiết là nơi quyết định dịch vụ nào thuộc về nhóm nào. Quan hệ service-to-owner có thể được khai báo trong metadata của repository hoặc trong một hệ thống ownership chuyên dụng; catalog cần xác định nguồn nào có thẩm quyền cho quan hệ đó.
+**Dữ liệu khai báo (declared)** mô tả **ý định**: service thuộc system nào, nhóm nào được chỉ định chịu trách nhiệm, sử dụng API hoặc resource nào. Đây thường là metadata nằm cạnh mã nguồn và được review.
 
-### 2.3. Nền tảng triển khai: trạng thái thực tế và vị trí chạy
+**Dữ liệu tổ chức (organizational)** mô tả định danh và cơ cấu: group có tồn tại không, group ID hiện tại là gì, tài khoản còn hiệu lực không. Nó giúp kiểm tra tham chiếu ownership nhưng không tự định nghĩa trách nhiệm nghiệp vụ của service.
 
-Nền tảng triển khai hoặc runtime platform là nguồn tốt nhất cho thông tin quan sát được về workload. Ví dụ gồm Kubernetes, cloud deployment service, container platform hoặc hệ thống điều phối release.
+**Dữ liệu quan sát (observed)** mô tả **trạng thái ở một thời điểm**: Kubernetes có bao nhiêu replica, GitOps đang Synced hay OutOfSync, artifact digest đang chạy là gì. Nó cần timestamp và độ mới, không nên được ghi cứng trong descriptor.
 
-Thông tin có thể lấy từ nguồn này gồm:
+Ví dụ, `lifecycle: production` trong metadata service là trạng thái **vòng đời**, khác `environment: production` là **đích triển khai**, khác `health: Healthy` là **đo lường runtime**. Gộp ba thứ sẽ khiến người dùng hiểu sai trạng thái hệ thống.
 
-- Workload hoặc deployment đang tồn tại.
-- Môi trường, cluster, namespace hoặc region.
-- Artifact, image hoặc phiên bản đang chạy.
-- Trạng thái rollout, health và số replica.
-- Endpoint hoặc tham chiếu tới tài nguyên được phép hiển thị.
-- Thời điểm triển khai và phiên bản cấu hình.
-- Trạng thái tài nguyên phụ thuộc nếu nền tảng cung cấp.
+## 3. Kiến trúc đồng bộ: từ nguồn dữ liệu tới trang service
 
-Đây là dữ liệu về trạng thái thực tế. Nó có thể khác với mô tả trong Git do deployment chưa chạy, rollout thất bại, thay đổi thủ công hoặc drift. Catalog cần biểu diễn được sự khác biệt giữa thông tin khai báo và thông tin quan sát.
+Một pipeline có thể được hình dung như sau:
 
-## 3. Xác định nguồn có thẩm quyền cho từng trường
+~~~mermaid
+flowchart LR
+    G["Git descriptor / SCM events"] --> IG["Git ingestion"]
+    U["Identity provider / Group directory"] --> IU["Identity ingestion"]
+    P["CI/CD / GitOps / K8s / Cloud"] --> IP["Deployment ingestion"]
+    IG --> N["Normalize ID & schema"]
+    IU --> N
+    IP --> N
+    N --> R["Reconcile fields / provenance"]
+    R --> V["Validate / policy / quarantine"]
+    V --> C["Catalog entities & relations"]
+    C --> X["Search index / API / Portal"]
+    X --> A["Developer: khám phá và self-service"]
+    A -.->|Phát hiện thông tin sai| R
+~~~
 
-Không nên chọn một hệ thống làm nguồn chân lý cho toàn bộ catalog. Hãy phân quyền dữ liệu theo trường hoặc nhóm trường.
+Các khối này là **kiến trúc khái niệm**. Một triển khai có thể dùng catalog processor, provider, plugin, sự kiện nội bộ và cơ sở dữ liệu riêng; không bắt buộc mọi thành phần ở trong một dịch vụ duy nhất.
 
-| Dữ liệu | Nguồn có thẩm quyền thường gặp | Catalog sử dụng để |
+| Tầng | Công việc | Yêu cầu kỹ thuật quan trọng |
 |---|---|---|
-| Mô tả và loại dịch vụ | Metadata được review trong Git hoặc registry dịch vụ được chỉ định | Khám phá và phân loại dịch vụ |
-| Repository URL | Git hosting | Liên kết tới mã nguồn |
-| Owner được khai báo | Metadata trong Git hoặc hệ thống ownership được tổ chức chỉ định | Hiển thị trách nhiệm dịch vụ |
-| ID và trạng thái nhóm/người dùng | Identity provider hoặc directory | Xác minh owner và người dùng |
-| Thành viên nhóm | Identity provider hoặc directory | Kiểm tra quan hệ thành viên và quyền |
-| Môi trường và deployment thực tế | Nền tảng triển khai | Hiển thị nơi dịch vụ đang chạy |
-| Image/version đang chạy | Deployment platform hoặc release system | So sánh trạng thái runtime với bản phát hành mong muốn |
-| Health và rollout status | Runtime platform và hệ thống health check | Theo dõi vận hành |
-| Dependency khai báo | Metadata trong Git hoặc registry có thẩm quyền | Hiểu quan hệ ở mức thiết kế |
-| Dependency quan sát được | Telemetry hoặc runtime platform nếu có khả năng xác định | Hỗ trợ điều tra quan hệ thực tế |
+| **Connector/ingestion** | Đọc thay đổi và snapshot từ nguồn | Credential an toàn, pagination, retry, rate limit |
+| **Normalization** | Biến nguồn thành canonical entity, field và relation | Quy tắc namespace/name, alias, schema |
+| **Reconciliation** | Ghép nhiều nguồn về cùng entity | Chống trùng, field ownership, provenance, conflict |
+| **Validation** | Kiểm tra tham chiếu, policy, độ tin cậy | Lỗi rõ nguyên nhân; không cho dữ liệu lỗi phá toàn catalog |
+| **Catalog store/graph** | Cung cấp entity và quan hệ để duyệt | Truy vấn ổn định, lịch sử hoặc audit khi cần |
+| **Search/index** | Hỗ trợ tìm theo tên, mô tả, team, system | Là dữ liệu dẫn xuất, có độ trễ lập chỉ mục |
+| **Portal/integration** | Hiển thị owner, repo, docs, môi trường | Phân quyền và nhãn nguồn/thời điểm cập nhật |
 
-Một trường có thể có nhiều bản biểu diễn nhưng cần một nguồn chính để giải quyết xung đột. Ví dụ, repository metadata khai báo owner là `team-commerce`; directory xác nhận nhóm đó tồn tại và đang hoạt động. Catalog có thể hiển thị tên nhóm từ directory nhưng vẫn lấy quan hệ ownership từ metadata đã review.
+**Nguyên tắc thiết kế:** catalog cần có danh tính ổn định cho service, còn các nguồn cung cấp từng phần của hồ sơ. Không lấy tên Kubernetes Deployment hoặc URL Git làm ID logic duy nhất cho mọi trường hợp.
 
-Nếu một tổ chức dùng hệ thống ownership riêng, cần ghi rõ hệ thống đó thay thế hay bổ sung vai trò của Git. Tránh để hai nguồn cùng có quyền sửa một trường mà không có quy tắc ưu tiên.
+## 4. Đồng bộ từ Git: nguồn của mô tả service và mã nguồn
 
-## 4. Mô hình dữ liệu hợp nhất trong catalog
+Git thường là nơi developer đã làm việc mỗi ngày, nên rất phù hợp cho **catalog-as-code**: metadata của service được lưu trong repository, cập nhật qua pull request và kiểm tra ở CI.
 
-Catalog cần một mô hình chung để chuẩn hóa dữ liệu đến từ các hệ thống khác nhau. Các thực thể phổ biến gồm:
+### 4.1. Những dữ liệu nên lấy từ Git
 
-- **Component/service:** đơn vị phần mềm có owner và vòng đời.
-- **Group/team:** nhóm chịu trách nhiệm hoặc cung cấp năng lực.
-- **User:** người dùng có định danh và quan hệ thành viên.
-- **Repository:** nơi lưu mã nguồn và metadata.
-- **Deployment:** một lần hoặc một bản triển khai của service vào môi trường.
-- **Environment:** phạm vi như development, staging hoặc production.
-- **Resource:** database, queue, bucket hoặc tài nguyên khác được liên kết với service.
-- **Dependency/relationship:** quan hệ giữa component, group, repository, deployment và resource.
+- File descriptor (ví dụ `catalog-info.yaml`) gồm name, description, tags, owner ref, system, lifecycle, API và dependency.
+- URL canonical của repository, nhánh mặc định và đường dẫn tới thư mục thực tế của component.
+- Đường dẫn tài liệu, API spec, runbook và pipeline được chủ sở hữu khai báo hoặc tìm thấy từ cấu hình hợp lệ.
+- Thông tin commit và PR giúp truy vết **ai, khi nào, thay đổi metadata gì**.
+- Các điểm tích hợp với SCM để quản lý quyền, chính sách review và quy trình đổi tên repository.
 
-Ví dụ cấu trúc metadata khai báo trong Git:
+Một repository có thể chứa nhiều component; một component cũng có thể dùng nhiều repo. Vì vậy quan hệ **repo ↔ component** phải được mô hình hóa rõ, đặc biệt trong monorepo.
 
-```yaml
-apiVersion: platform.example/v1
-kind: Service
+### 4.2. Ví dụ `catalog-info.yaml` theo Backstage
+
+Đoạn sau chỉ là dữ liệu minh họa; các URL và tên nhóm phải được thay bằng giá trị của tổ chức:
+
+~~~yaml
+apiVersion: backstage.io/v1alpha1
+kind: Component
 metadata:
-  name: order-status-api
-  description: API tra cứu trạng thái đơn hàng
-  owner: team-commerce
+  name: checkout-api
+  title: Checkout API
+  description: Xác thực giỏ hàng và tạo đơn đặt hàng
+  tags:
+    - checkout
+    - commerce
+  annotations:
+    github.com/project-slug: example-org/commerce-services
+  links:
+    - url: https://example.org/git/commerce-services/tree/main/services/checkout
+      title: Mã nguồn checkout trong monorepo
+    - url: https://example.org/docs/checkout-api
+      title: Tài liệu kỹ thuật
+    - url: https://example.org/runbooks/checkout-api
+      title: Runbook
 spec:
   type: service
   lifecycle: production
-  repository: https://git.example/commerce/order-status-api
-  runtime: java
+  owner: group:default/checkout-team
+  system: commerce
+  providesApis:
+    - checkout-public-api
   dependsOn:
-    - resource:database-orders
-```
+    - component:default/pricing-api
+    - resource:default/orders-db
+~~~
 
-Catalog có thể chuẩn hóa bản ghi thành mô hình nội bộ như sau:
+Ý nghĩa:
 
-```yaml
-service:
-  id: service:order-status-api
-  name: order-status-api
-  ownerRef: group:team-commerce
-  repositoryRef: repository:commerce/order-status-api
-  runtime: java
-  declaredLifecycle: production
-  dependencies:
-    - resource:database-orders
-  deployments:
-    - environmentRef: environment:development
-      observedStatus: healthy
-      runningVersion: 2.4.1
-    - environmentRef: environment:production
-      observedStatus: progressing
-      runningVersion: 2.4.0
-```
+- `Component` là **dịch vụ logic**, không phải một Pod hay một lần deploy.
+- `spec.owner` trỏ tới group được xác minh riêng qua directory; chuỗi trong Git không tự chứng minh group tồn tại.
+- `github.com/project-slug` là annotation thường được các plugin GitHub sử dụng để nhận diện repository. Đường dẫn module con cần được biểu diễn riêng nếu một repo chứa nhiều service.
+- Các đường dẫn `example.org` chỉ là minh họa. Catalog cần kiểm tra link và quyền phù hợp.
+- Quan hệ tới pricing-api, orders-db và checkout-public-api chỉ đầy đủ khi target được đăng ký hoặc được integration phát hiện.
 
-Đây là ví dụ minh họa, không phải schema bắt buộc. Cần phân biệt `declaredLifecycle` với trạng thái deployment thực tế. Một service có vòng đời sản phẩm là production nhưng có thể chưa có bản triển khai production, hoặc rollout production đang lỗi.
+Với Backstage, cấu hình **location hoặc provider/discovery** quyết định file này có được ingest hay không. **Đặt file vào Git không đồng nghĩa catalog tự động đọc được nó**.
 
-### 4.1. Định danh ổn định và liên kết thực thể
+### 4.3. Hai cách đưa repository vào catalog
 
-Không nên dùng tên hiển thị làm khóa duy nhất. Hãy dùng định danh ổn định cho service, group, user, repository và deployment. Nếu một nhóm đổi tên, catalog cập nhật tên hiển thị mà không làm mất liên kết từ service tới group.
+**Cách A — catalog-as-code với location được đăng ký.** Nguồn catalog biết đường dẫn cụ thể tới descriptor; khi file đổi, ingestion đọc lại theo lịch hoặc cơ chế của provider.
 
-Khi hai nguồn dùng ID khác nhau, cần bảng ánh xạ hoặc quy tắc resolve rõ ràng. Ví dụ, `team-commerce` trong metadata Git có thể được ánh xạ tới group UUID trong directory. Không nên suy ra danh tính chỉ bằng cách so sánh chuỗi tên không chuẩn hóa.
+**Cách B — tổ chức sử dụng SCM discovery.** Provider liệt kê repository phù hợp theo chính sách, tìm descriptor theo quy ước rồi đăng ký/đồng bộ các entity. Cần giới hạn phạm vi project/organization, tránh đọc mọi repo hoặc tự đăng ký dữ liệu không được kiểm soát.
 
-### 4.2. Nguồn gốc và thời điểm cập nhật
+Hai cách có thể kết hợp. Không nên tự tạo Component cho mỗi repository nếu đó chỉ là repo tài liệu, thư viện dùng chung hoặc monorepo nhiều service. Phải xác định tiêu chí “cái gì được đăng ký” qua schema và ownership.
 
-Với mỗi trường được đồng bộ, nên lưu thông tin provenance tối thiểu:
+### 4.4. Luồng thay đổi trong Git
 
-- Nguồn dữ liệu và định danh bản ghi nguồn.
-- Thời điểm nguồn thay đổi hoặc thời điểm catalog lấy dữ liệu.
-- Phiên bản, commit SHA, event ID hoặc resource version nếu có.
-- Trạng thái đồng bộ và lỗi gần nhất.
+Một vòng đời tiêu biểu:
 
-Provenance giúp trả lời vì sao catalog hiển thị một giá trị, dữ liệu có mới không và cần kiểm tra hệ thống nào khi xảy ra sai lệch.
+1. Developer sửa `catalog-info.yaml` trong pull request.
+2. CI kiểm tra YAML/schema, canonical ID, owner ref, system, API refs, liên kết và quy tắc nội bộ.
+3. Reviewer chấp thuận và merge. Nếu cần, chính sách yêu cầu owner tiếp nhận xác nhận khi chuyển team.
+4. Webhook hoặc lần poll tiếp theo đưa thông tin thay đổi tới ingestion.
+5. Connector lấy **nội dung từ nguồn tin cậy ở revision đã xác định**, chuẩn hóa và cập nhật entity.
+6. Search index được làm mới; trang catalog phản ánh thay đổi, kèm nguồn và thời điểm đồng bộ.
 
-## 5. Các cách đồng bộ dữ liệu
+**Webhook thường là tín hiệu có thay đổi, không nhất thiết là toàn bộ dữ liệu chuẩn.** Để tránh sai khi sự kiện đến trễ hoặc không theo thứ tự, worker có thể lấy trạng thái hiện hành từ Git API, hoặc dùng commit SHA/version có thể đối chiếu trước khi áp dụng.
 
-Không có một cơ chế đồng bộ phù hợp cho mọi nguồn. IDP thường kết hợp polling, webhook/event và truy vấn theo yêu cầu.
+### 4.5. Trường hợp Git đổi tên hoặc xóa repo
 
-### 5.1. Pull hoặc polling
+Khi repo đổi tên, không nên đổi entity ref chỉ vì URL mới: giữ `component:default/checkout-api` nếu ranh giới trách nhiệm giữ nguyên, rồi cập nhật repository link và alias cũ.
 
-Catalog chủ động gọi API của nguồn theo chu kỳ để lấy thay đổi. Cách này dễ triển khai khi hệ thống nguồn không hỗ trợ event hoặc khi cần một lượt đồng bộ đầy đủ định kỳ.
+Khi repo biến mất, cần kiểm tra service đã thực sự retire hay chỉ chuyển SCM, bị đổi tên hoặc gặp lỗi phân quyền. Không xóa ngay entity production khỏi catalog nếu nó còn workload đang chạy và owner cần tra cứu. Có thể đặt trạng thái **source_missing/needs_review** trong hệ thống đồng bộ, thực hiện xác minh và áp dụng chính sách retire.
 
-Ưu điểm:
+## 5. Đồng bộ từ hệ thống danh tính: group, user và ownership
 
-- Không phụ thuộc vào khả năng gửi webhook từ hệ thống nguồn.
-- Có thể chạy đồng bộ đầy đủ để sửa sai lệch đã bỏ lỡ.
-- Dễ kiểm soát tốc độ và thời điểm lấy dữ liệu.
+Phần lớn tổ chức có directory hoặc identity provider (IdP) quản lý user và group. Tùy hệ thống, dữ liệu có thể truy xuất qua SCIM, Graph API, LDAP hoặc provider chuyên biệt.
 
-Hạn chế:
+### 5.1. Phân biệt danh tính và trách nhiệm
 
-- Dữ liệu có độ trễ giữa hai lần polling.
-- Poll quá thường xuyên làm tăng tải và có thể gặp rate limit.
-- Phải xử lý phân trang, checkpoint và dữ liệu thay đổi trong lúc quét.
+**Directory cho biết một group có thật và còn hoạt động; catalog cho biết group nào được chỉ định sở hữu service.** Hai thông tin cần được nối bằng định danh ổn định.
 
-Nên dùng cursor, timestamp hoặc resource version để lấy phần thay đổi kể từ lần đồng bộ trước nếu API hỗ trợ. Định kỳ vẫn cần full sync để phát hiện bản ghi bị bỏ sót hoặc trạng thái không còn khớp.
+Ví dụ, Group `checkout-team` có thể đổi display name thành “Order Experience”. Nếu provider có **immutable external ID**, ánh xạ đó nên được duy trì để không tạo nhóm mới chỉ vì đổi tên hiển thị. Trong catalog, canonical ref cần có quy tắc alias/migration nếu chính `metadata.name` thay đổi.
 
-### 5.2. Push qua webhook hoặc event
-
-Hệ thống nguồn gửi thông báo khi repository, membership hoặc deployment thay đổi. Catalog nhận event, xác thực nguồn gửi rồi cập nhật hoặc đánh dấu thực thể cần làm mới.
-
-Ưu điểm:
-
-- Độ trễ thấp hơn polling chu kỳ dài.
-- Chỉ xử lý những thực thể có thay đổi.
-- Có thể phản ánh nhanh sự kiện quan trọng như owner bị vô hiệu hóa hoặc rollout thất bại.
-
-Hạn chế:
-
-- Event có thể bị gửi trùng, đến sai thứ tự hoặc bị mất.
-- Endpoint nhận event cần bảo vệ và chịu được tải đột biến.
-- Payload event có thể chỉ chứa thông tin thay đổi, không đủ để cập nhật toàn bộ thực thể.
-
-Một cách an toàn là dùng event như tín hiệu để đọc lại bản ghi mới nhất từ nguồn có thẩm quyền. Nếu event cũ đến muộn, catalog không nên ghi đè dữ liệu mới bằng payload cũ.
-
-### 5.3. Truy vấn theo yêu cầu
-
-Một số thông tin cần mới tại thời điểm người dùng xem hoặc thực hiện hành động, chẳng hạn quyền hiện tại hoặc trạng thái rollout. Catalog có thể truy vấn nguồn trực tiếp hoặc dùng cache ngắn hạn với thời điểm cập nhật hiển thị rõ.
-
-Không nên biến mọi trang catalog thành một chuỗi request đồng bộ tới nhiều hệ thống. Cần giới hạn timeout, cache, fallback và xử lý lỗi để một hệ thống nguồn chậm không làm trang dịch vụ không thể sử dụng.
-
-### 5.4. Kết hợp các phương thức
-
-Một thiết kế phổ biến:
-
-- Webhook từ Git khi repository metadata thay đổi.
-- Event từ identity provider khi group hoặc membership thay đổi.
-- Event hoặc API watch từ nền tảng triển khai khi rollout thay đổi.
-- Polling định kỳ để kiểm tra đầy đủ và sửa những event bị bỏ lỡ.
-- Truy vấn trực tiếp hoặc cache ngắn hạn cho thông tin cần độ mới cao tại thời điểm thao tác.
-
-```mermaid
-flowchart LR
-    G[Git hosting] -->|Webhook / API| I[Ingestion và xác thực]
-    D[Identity provider] -->|Event / API| I
-    P[Deployment platform] -->|Event / Watch / API| I
-    I --> N[Chuẩn hóa và resolve ID]
-    N --> V[Validate và kiểm tra nguồn có thẩm quyền]
-    V --> C[Catalog store và relationship graph]
-    S[Scheduled full sync] --> I
-    C --> U[Portal / Search / Service detail]
-    C --> W[Workflow và policy]
-```
-
-## 6. Quy trình đồng bộ từ đầu đến cuối
-
-Một pipeline ingestion có thể chia thành các bước sau:
-
-1. **Nhận thay đổi:** lấy webhook, event, API response hoặc bản ghi từ lượt polling.
-2. **Xác thực nguồn:** kiểm tra chữ ký webhook, token, quyền API và định danh tenant hoặc project.
-3. **Chuẩn hóa payload:** chuyển cấu trúc riêng của từng nguồn thành định dạng nội bộ.
-4. **Resolve định danh:** ánh xạ repository, group, user, service và deployment tới thực thể catalog.
-5. **Validate:** kiểm tra schema, trường bắt buộc, quan hệ và quy tắc dữ liệu.
-6. **Áp dụng quy tắc nguồn có thẩm quyền:** chỉ cập nhật những trường mà nguồn gửi có quyền quyết định.
-7. **Upsert có tính lặp an toàn:** tạo hoặc cập nhật thực thể mà không sinh bản ghi trùng.
-8. **Cập nhật quan hệ và chỉ mục:** làm mới dependency, owner, tìm kiếm và liên kết.
-9. **Ghi provenance và trạng thái đồng bộ:** lưu thời điểm, phiên bản nguồn, kết quả và lỗi.
-10. **Phát tín hiệu cho consumer:** thông báo cho portal, workflow hoặc policy khi dữ liệu liên quan thay đổi.
-
-Các bước nên có metric và log riêng để đội nền tảng xác định lỗi do nguồn, xác thực, mapping, validation hay lưu trữ.
-
-## 7. Xử lý xung đột và dữ liệu không nhất quán
-
-Xung đột xảy ra khi hai nguồn cung cấp giá trị khác nhau cho cùng một thông tin, hoặc khi một nguồn thay đổi trong lúc catalog đang đồng bộ.
-
-Ví dụ, metadata Git khai báo owner là `team-commerce`, nhưng catalog hiện lưu `team-platform`. Trước khi ghi đè, hệ thống cần biết nguồn nào có thẩm quyền cho ownership. Nếu Git được chỉ định là nguồn chính, catalog cập nhật owner theo Git sau khi xác minh `team-commerce` tồn tại trong directory. Nếu nhóm không tồn tại, bản ghi có thể chuyển sang trạng thái `ownership_unresolved` và yêu cầu xử lý; không nên âm thầm thay bằng một nhóm khác.
-
-Một số quy tắc cần áp dụng:
-
-- **Một nguồn chính cho mỗi trường:** tránh last-write-wins giữa các nguồn không tương đương.
-- **Event version hoặc timestamp:** bỏ qua event cũ nếu đã có phiên bản mới hơn, nhưng không dựa vào đồng hồ không đồng bộ nếu nguồn cung cấp sequence hoặc resource version đáng tin cậy.
-- **Giữ trạng thái chưa xác định:** khi không resolve được owner hoặc dependency, đánh dấu rõ thay vì tạo liên kết giả.
-- **Không xóa ngay khi mất dữ liệu tạm thời:** một API timeout không có nghĩa repository hoặc user đã bị xóa.
-- **Xử lý xóa có chủ đích:** dùng tombstone hoặc trạng thái retired/deleted để phân biệt xóa thật với bản ghi tạm thời không xuất hiện trong lần quét lỗi.
-- **Audit thay đổi:** ghi lại giá trị trước/sau, nguồn, phiên bản và thời điểm cập nhật theo chính sách lưu trữ.
-
-### 7.1. Xử lý đổi tên và chuyển owner
-
-Đổi tên repository hoặc nhóm không nên tạo thực thể mới nếu định danh ổn định vẫn giữ nguyên. Catalog cần cập nhật tên và các liên kết hiển thị. Nếu service chuyển owner, cần kiểm tra nhóm mới tồn tại, có trạng thái hoạt động và được phép sở hữu loại dịch vụ đó.
-
-### 7.2. Xử lý bản ghi bị xóa
-
-Khi repository bị archive hoặc xóa, catalog cần phân biệt trạng thái đó với lỗi đồng bộ. Một quy trình có thể đánh dấu service là `retired` hoặc `orphaned`, giữ lịch sử và yêu cầu xác nhận trước khi xóa hoàn toàn metadata. Với nhóm bị vô hiệu hóa, các service đang tham chiếu cần được đánh dấu cần chuyển owner.
-
-## 8. Độ mới dữ liệu và chiến lược reconciliation
-
-Không phải mọi trường cần cập nhật với cùng tốc độ. Thông tin mô tả hoặc tài liệu có thể chấp nhận độ trễ vài phút; membership và quyền có thể cần cập nhật nhanh hơn; trạng thái deployment có thể cần gần thời gian thực khi người dùng đang theo dõi rollout.
-
-Hãy đặt mục tiêu freshness theo loại dữ liệu:
-
-| Loại dữ liệu | Độ mới mong muốn | Cách đồng bộ gợi ý |
+| Metadata group/user | Nguồn có thể dùng | Mục đích |
 |---|---|---|
-| Mô tả và metadata repository | Vài phút thường có thể chấp nhận | Webhook cộng full sync định kỳ |
-| Group và membership | Theo thay đổi danh tính, cần cập nhật kịp thời | Event cộng kiểm tra định kỳ |
-| Deployment status | Nhanh khi có rollout, nhưng có thể dùng cache ngắn hạn | Watch/event cộng truy vấn trạng thái |
-| Health và replica count | Phụ thuộc nhu cầu vận hành | Telemetry hoặc runtime API với cache phù hợp |
-| Dependency khai báo | Theo commit hoặc thay đổi metadata | Git webhook và xử lý commit mới nhất |
+| External stable ID | Identity provider | Ghép và phát hiện đổi tên |
+| Group name/display name | Directory | Hiển thị và tìm kiếm |
+| Membership và parent group | Directory | Điều hướng tổ chức, hỗ trợ phân quyền khi thích hợp |
+| Active/disabled state | Directory | Phát hiện owner không còn hiệu lực |
+| Contact/escalation link | Directory hoặc hệ thống vận hành | Chỉ đường liên hệ đúng |
+| `spec.owner` của Component | Service descriptor có kiểm tra | Quy định nhóm chịu trách nhiệm |
+| On-call schedule | Incident management | Người đang trực, có thể khác owner |
 
-**Reconciliation** là lượt so sánh dữ liệu catalog với nguồn có thẩm quyền để phát hiện và sửa sai lệch. Nó có thể chạy định kỳ hoặc theo yêu cầu sau khi nhận event. Reconciliation cần:
+Không nên dùng “người commit cuối”, “người tạo repository” hay “tài khoản có admin trong Git” để tự thay owner. Các dữ kiện này chỉ hỗ trợ điều tra trường hợp thiếu thông tin.
 
-- So sánh theo định danh ổn định và nguồn dữ liệu.
-- Phát hiện bản ghi mới, thay đổi, bị xóa hoặc không còn resolve được.
-- Chỉ cập nhật trường thuộc quyền của nguồn tương ứng.
-- Có checkpoint để tiếp tục sau lỗi và tránh quét lại không cần thiết.
-- Có full sync định kỳ để phục hồi event bị bỏ lỡ.
-- Đưa lỗi lặp lại vào hàng chờ xử lý hoặc cảnh báo owner thay vì retry vô hạn.
+### 5.2. Quy trình lấy và ánh xạ danh tính
 
-Không nên coi một lượt đồng bộ thành công là bằng chứng catalog luôn mới. Cần theo dõi tuổi của dữ liệu và thời điểm đồng bộ gần nhất cho từng nguồn.
+1. Connector đọc group/user trong phạm vi được phép, sử dụng pagination hoặc incremental token nếu nguồn hỗ trợ.
+2. Chuẩn hóa **external ID**, canonical `Group/User` ref, tên hiển thị, trạng thái và quan hệ membership.
+3. Map group về ID catalog theo quy tắc thống nhất; lưu alias và external ID để xử lý đổi tên.
+4. Kiểm tra các Component có `owner` trỏ tới group không tồn tại, bị vô hiệu hoặc chưa được xác nhận.
+5. Đưa tình huống xung đột vào quy trình xử lý ownership; chỉ sau khi nhóm nhận trách nhiệm chấp thuận mới cập nhật owner có thẩm quyền.
 
-## 9. Bảo mật khi tích hợp nguồn dữ liệu
+Với Backstage, `Group` và `User` có thể được cung cấp qua catalog entity provider và các cơ chế xử lý thích hợp. Cách map chính xác phụ thuộc integration được cài đặt; không giả định SCIM hoặc directory bất kỳ tự động tạo đúng cấu trúc entity trong mọi bản triển khai.
 
-Catalog tập hợp thông tin về cấu trúc tổ chức và hệ thống, nên việc đồng bộ phải bảo vệ cả nguồn lẫn dữ liệu hợp nhất.
+### 5.3. Ví dụ mô hình Group theo Backstage
 
-- Dùng credential riêng cho từng nguồn và cấp quyền đọc tối thiểu cần thiết.
-- Xác thực webhook bằng chữ ký hoặc cơ chế tương đương; kiểm tra timestamp và chống replay khi hệ thống hỗ trợ.
-- Bảo vệ token trong secret manager, xoay vòng và không ghi token vào log.
-- Kiểm tra quyền người dùng khi hiển thị dữ liệu nhạy cảm hoặc liên kết tới hệ thống nguồn.
-- Không công khai email, membership hoặc endpoint nội bộ nếu người xem không có quyền.
-- Giới hạn payload, kích thước batch và tốc độ xử lý để chống lạm dụng.
-- Làm sạch dữ liệu nguồn trước khi hiển thị; metadata từ repository không được xem là chỉ thị cho hệ thống thực thi.
-- Ghi audit cho thay đổi owner, quyền, trạng thái retired và các hành động đồng bộ nhạy cảm.
+~~~yaml
+apiVersion: backstage.io/v1alpha1
+kind: Group
+metadata:
+  name: checkout-team
+  description: Nhóm sở hữu kỹ thuật checkout
+spec:
+  type: team
+  children: []
+~~~
 
-Đặc biệt, metadata trong Git là dữ liệu đầu vào. Pipeline ingestion cần kiểm tra schema và policy; không thực thi nội dung tùy ý từ metadata như shell command hoặc script chỉ vì tệp nằm trong repository.
+Đây là **hình dạng entity minh họa**, không có nghĩa tổ chức phải nhập tay một file Group cho mỗi nhóm. Với directory provider, group thường được xây và đồng bộ từ hệ thống danh tính; cần quy tắc tránh việc vừa khai báo tay vừa ingest provider tạo hai bản ghi trùng hoặc xung đột.
 
-## 10. Quan sát và vận hành pipeline đồng bộ
+### 5.4. Phân quyền và dữ liệu cá nhân
 
-Đội nền tảng cần theo dõi chất lượng đồng bộ ở cấp nguồn, pipeline và thực thể.
+- Connector phải dùng quyền tối thiểu; chỉ lấy những trường thực sự cần cho tra cứu owner hoặc vận hành.
+- Không sao chép mật khẩu, token, thông tin xác thực hay thuộc tính nhân sự nhạy cảm vào catalog.
+- Định nghĩa rõ nhóm nào được xem danh sách thành viên, email cá nhân, cơ cấu tổ chức hoặc lịch trực.
+- Quyền xem group và membership không tự cấp quyền deploy hoặc truy cập database.
+- Khi người dùng nghỉ việc hoặc bị khóa tài khoản, đồng bộ phải xử lý phù hợp chính sách dữ liệu, nhưng không xóa lịch sử ownership/audit cần thiết mà không xét yêu cầu lưu giữ.
 
-| Nhóm | Chỉ số gợi ý | Ý nghĩa |
+Một **group được đồng bộ thành công** vẫn chưa bảo đảm rằng nó có người trực hỗ trợ service. Cần phân biệt owner ref, contact link và on-call integration.
+
+## 6. Đồng bộ từ nền tảng triển khai: desired state và observed state
+
+Đối với developer, thông tin triển khai trả lời: service có môi trường nào, phiên bản nào đang được điều phối, có lỗi sync hoặc health không và mở dashboard ở đâu.
+
+### 6.1. Không đồng nhất các định danh
+
+| Đối tượng | Ví dụ | Vai trò |
 |---|---|---|
-| Độ mới | Tuổi dữ liệu lớn nhất, thời gian từ source change đến catalog update | Catalog có phản ánh thay đổi đủ nhanh không? |
-| Độ đầy đủ | Số service thiếu owner, repository hoặc environment; tỷ lệ record được resolve | Dữ liệu có đủ để hỗ trợ workflow không? |
-| Độ chính xác | Số xung đột, mapping lỗi, quan hệ mồ côi và bản ghi trùng | Mô hình hợp nhất có đáng tin cậy không? |
-| Độ tin cậy | Tỷ lệ webhook/API thành công, số lần retry, queue lag | Pipeline có xử lý ổn định không? |
-| Hiệu năng | Thời gian ingest, kích thước batch, API rate limit | Đồng bộ có gây tải quá mức cho nguồn không? |
-| Khả năng xử lý | Số lỗi chưa giải quyết, thời gian khắc phục, số tombstone chờ xử lý | Có dữ liệu lỗi tồn đọng không? |
+| **Component logic** | `component:default/checkout-api` | Một thành phần có trách nhiệm và owner rõ |
+| **Environment** | `dev`, `staging`, `production` | Phân biệt mục đích và chính sách sử dụng |
+| **Deployment target** | cluster, namespace, cloud account, region | Nơi triển khai cụ thể |
+| **Application/workload** | Argo CD Application, Kubernetes Deployment | Đối tượng được controller quản lý |
+| **Build/release** | commit SHA, artifact digest, release ID | Định danh nội dung và lịch sử phát hành |
+| **Desired revision** | Revision GitOps mong muốn | Trạng thái mục tiêu |
+| **Observed revision/health** | Revision đang quan sát, health theo thời gian | Trạng thái thực tế của hệ thống |
 
-Mỗi record hoặc event nên có correlation ID, source identifier và phiên bản nguồn để điều tra. Dashboard cần phân biệt lỗi xác thực, lỗi schema, lỗi resolve, lỗi lưu trữ và nguồn không sẵn sàng. Cảnh báo nên tập trung vào tác động, ví dụ tỷ lệ service không có owner tăng hoặc deployment status đã quá cũ.
+Một Component có thể triển khai ở nhiều environment/region; một repo có thể build nhiều Component; một môi trường production có thể nằm trên nhiều cluster. Vì thế connector cần **mapping tường minh** từ workload hoặc ứng dụng triển khai tới canonical Component.
 
-## 11. Ví dụ xuyên suốt: đồng bộ một service từ ba nguồn
+### 6.2. Nguồn triển khai phổ biến
 
-Nhóm Commerce duy trì repository `order-status-api` trên Git. Tệp metadata khai báo owner `team-commerce`, runtime Java và dependency tới `database-orders`. Directory chứa nhóm `team-commerce` cùng các thành viên. Nền tảng triển khai có workload `order-status-api` ở development và production.
+**CI/CD** thường biết lần build, artifact, kết quả test và release job. Một record “deploy job thành công” **chưa đủ kết luận workload hiện vẫn Healthy**.
 
-**Từ Git:** catalog nhận webhook sau commit thay đổi metadata, tải tệp mới, kiểm tra schema và đọc khai báo service. Nó lấy repository URL, tên, runtime, owner và dependency.
+**GitOps controller** thường biết ứng dụng mong muốn revision nào và trạng thái sync/health mà controller ghi nhận. Trường đó có ngữ nghĩa riêng theo công cụ và phải kèm thời điểm quan sát.
 
-**Từ directory:** catalog resolve `team-commerce` thành group ID ổn định, lấy tên hiển thị và trạng thái nhóm. Nếu nhóm không tồn tại hoặc bị vô hiệu hóa, catalog đánh dấu ownership chưa được xác minh và phát cảnh báo cho quy trình quản trị phù hợp.
+**Kubernetes/cloud inventory** có thể cung cấp namespace, workload, replicas, image, labels, annotations, endpoint và trạng thái runtime. Những trạng thái có thể thay đổi nhanh hơn metadata trong Git.
 
-**Từ deployment platform:** catalog nhận event rollout hoặc truy vấn API để xác định môi trường, image version, trạng thái và thời điểm triển khai. Production có thể đang chạy phiên bản `2.4.0`, trong khi development đã chạy `2.4.1`.
+**Infrastructure as Code/provisioning** có thể cho biết component nào được cấp database, queue, storage hoặc permission; quyền được cấp không tự chứng minh ứng dụng đang dùng tài nguyên đó.
 
-**Hợp nhất:** trang service hiển thị một thực thể `order-status-api` với liên kết repository, owner đã resolve, dependency khai báo và các deployment quan sát được. Khi Git đổi owner, directory đổi tên nhóm hoặc production rollout thất bại, pipeline cập nhật phần dữ liệu tương ứng và giữ lại nguồn gốc của thay đổi.
+### 6.3. Cách nối workload tới Component
 
-```mermaid
+Có thể ưu tiên theo thứ tự:
+
+1. **Explicit canonical ref:** workload được gắn annotation/label hoặc registration record trỏ tới entity catalog đã biết.
+2. **ID từ quy trình provisioning:** workflow tạo service lưu tương quan giữa component, application ID và target.
+3. **Quy tắc mapping có quản trị:** ví dụ namespace + application name + team; chỉ dùng khi tránh được va chạm.
+4. **Heuristic/guess:** dựa vào tên repository, chart hoặc deployment. Đánh dấu `unverified` và yêu cầu xác nhận, không tự khẳng định mapping chính xác.
+
+Không cho phép tự động gắn nhầm workload production của Team A vào Component của Team B chỉ vì tên giống nhau. Khi có hai ứng viên khớp, ghi **conflict** và giữ liên kết cũ đã xác minh nếu chính sách cho phép.
+
+### 6.4. Ví dụ dữ liệu deployment động
+
+Giả sử một integration nội bộ trả về JSON sau. Đây là **hợp đồng minh họa**, không phải schema mặc định của Backstage:
+
+~~~json
+{
+  "componentRef": "component:default/checkout-api",
+  "deployments": [
+    {
+      "environment": "staging",
+      "targetId": "staging-cluster-a/commerce",
+      "applicationId": "checkout-api",
+      "desiredRevision": "commit-abc123",
+      "observedRevision": "commit-abc123",
+      "syncStatus": "Synced",
+      "healthStatus": "Healthy",
+      "source": "gitops-controller",
+      "observedAt": "2026-12-01T08:00:00Z"
+    },
+    {
+      "environment": "production",
+      "targetId": "prod-cluster-b/commerce",
+      "applicationId": "checkout-api",
+      "desiredRevision": "commit-abc123",
+      "observedRevision": "commit-98f765",
+      "syncStatus": "OutOfSync",
+      "healthStatus": "Healthy",
+      "source": "gitops-controller",
+      "observedAt": "2026-12-01T08:00:00Z"
+    }
+  ]
+}
+~~~
+
+Kết quả này **không chứng minh production đang gặp lỗi**. Nó chỉ cho biết controller tại thời điểm ghi nhận quan sát một revision khác desired revision trong khi health được báo Healthy. Portal nên hiển thị hai trạng thái riêng, timestamp và liên kết tới nguồn điều phối để người dùng kiểm chứng.
+
+### 6.5. Trạng thái bị lỗi thời
+
+Nếu connector không lấy được dữ liệu runtime trong khoảng thời gian vượt ngưỡng quy định, giao diện nên hiện **“Không rõ / dữ liệu cũ”** kèm `lastObservedAt`; không tiếp tục khẳng định “Healthy hiện tại” bằng bản ghi quá hạn.
+
+Ngưỡng phù hợp tùy nguồn: metadata Git có thể chỉ cần cập nhật sau merge, trong khi trạng thái sync/health để xử lý sự cố cần nhịp ngắn hơn. Đừng đặt một mức freshness chung cho mọi trường.
+
+## 7. Canonical identity và provenance: chìa khóa ghép ba nguồn
+
+Nếu mỗi nguồn dùng một tên khác, ingestion phải giải bài toán **entity resolution**. Ví dụ:
+
+| Nguồn | Giá trị gốc | Cần ánh xạ về |
+|---|---|---|
+| Git | repo `example-org/commerce-services`, path `services/checkout` | `component:default/checkout-api` |
+| Group directory | external group ID `grp-001`, display name “Checkout Team” | `group:default/checkout-team` |
+| GitOps | application `checkout-prod` ở cluster `prod-a` | Component `checkout-api` + target production |
+| Kubernetes | `Deployment/checkout` trong namespace `commerce` | Deployment record thuộc Component đã xác minh |
+| Catalog YAML | `spec.owner: group:default/checkout-team` | Quan hệ owner có thể resolve tới group |
+
+Không phải lúc nào tên nguồn cũng trùng name catalog. Cần một tập quy tắc mapping bền vững, với **external stable ID** hoặc record kết nối được xác nhận khi có thể.
+
+### 7.1. Quy định nguồn có thẩm quyền theo từng trường
+
+| Field/thông tin | Nguồn ưu tiên thường hợp lý | Nguồn dùng đối soát |
+|---|---|---|
+| Component name, description, tags | Descriptor do service owner review | SCM/repo metadata |
+| System/domain và lifecycle logic | Descriptor + taxonomy của tổ chức | Inventory, người sở hữu system |
+| Owner được chỉ định | Descriptor + quy trình xác nhận ownership | Directory xác nhận group còn tồn tại |
+| Group name, membership, active status | Directory provider | Contact/on-call integration |
+| Repository URL/default branch | SCM provider | Descriptor link |
+| Component ↔ deployment mapping | Registration/provisioning record hoặc mapping đã duyệt | Labels/annotations, GitOps, inventory |
+| Desired revision | GitOps controller/deployment configuration | CI/CD release records |
+| Observed revision, health/sync | Runtime/controller có timestamp | Telemetry và job history |
+| Runbook, API spec | Docs-as-code hoặc registry chính thức | Link check, service owner |
+
+**Không có “source of truth chung cho mọi metadata”.** Khi hai nguồn khác nhau, câu trả lời phụ thuộc vào ý nghĩa field: Git có thể đúng về desired config còn controller đúng về observed state.
+
+### 7.2. Provenance theo field
+
+Một mô hình minh họa cho dữ liệu đã chuẩn hóa:
+
+~~~json
+{
+  "entityRef": "component:default/checkout-api",
+  "field": "repositoryUrl",
+  "value": "https://example.org/git/commerce-services",
+  "source": "scm-provider",
+  "sourceRecordId": "repository-415",
+  "sourceRevision": "2026-12-01T08:10:00Z",
+  "syncedAt": "2026-12-01T08:10:20Z",
+  "verification": "authoritative"
+}
+~~~
+
+Đây là cấu trúc **tùy biến để giải thích provenance**, không phải entity schema hay API mặc định của Backstage. Tổ chức có thể lưu riêng trong database đồng bộ hoặc trường metadata mở rộng. `sourceRevision` chỉ minh họa định danh phiên bản; Git thường dùng commit SHA, directory có thể dùng version/cursor và một nguồn khác có timestamp.
+
+Nếu cần hòa giải, lưu thêm **trạng thái conflict, nguồn xung đột, người chịu trách nhiệm review và thời điểm xác nhận**. Không chỉ lưu `updatedAt` chung cho toàn entity, vì các field có tốc độ và nguồn đồng bộ khác nhau.
+
+## 8. Chiến lược đồng bộ: sự kiện, polling, snapshot và reconcile
+
+Các nguồn có khả năng thông báo thay đổi khác nhau. Nên kết hợp nhiều cơ chế:
+
+| Cơ chế | Ưu điểm | Hạn chế / lưu ý | Khi dùng |
+|---|---|---|---|
+| **Webhook/event** | Phản ứng nhanh với thay đổi | Có thể mất, trùng, đến trễ hoặc sai thứ tự | Git push/merge, release, nhóm thay đổi nếu provider hỗ trợ |
+| **Polling có cursor** | Dễ kiểm soát nhịp và retry | Tạo độ trễ, tốn API quota | Directory, SCM, deployment API |
+| **Snapshot/full scan** | Phát hiện sự kiện bị bỏ sót | Tốn tài nguyên; dễ gây xóa nhầm nếu snapshot không đầy đủ | Reconciliation định kỳ |
+| **Watch/stream** | Theo dõi biến động runtime | Phải xử lý reconnect, compaction, cursor lỗi | Kubernetes và nguồn thay đổi liên tục |
+| **On-demand fetch** | Thông tin mới khi xem trang | Độ trễ và phụ thuộc nguồn khi truy vấn | Health, release status hoặc dữ liệu rất động |
+
+Không có cơ chế nào lý tưởng cho mọi nguồn. Webhook có thể đánh thức pipeline; một lần snapshot định kỳ giúp kiểm tra dữ liệu có bị bỏ sót. Với runtime, hiển thị dữ liệu quan sát gần nhất và cho phép truy vấn trực tiếp nguồn khi người dùng cần mức cập nhật cao.
+
+### 8.1. Ít nhất một lần, idempotency và thứ tự cập nhật
+
+Trong hệ thống sự kiện, cùng một event có thể tới nhiều lần. Connector nên:
+
+1. Xác định **event ID** và nguồn; chống xử lý trùng nếu provider có ID ổn định.
+2. Dùng `sourceRecordId` và version/revision để **upsert idempotent**.
+3. Không ghi đè dữ liệu mới bằng event cũ; khi không chắc thứ tự, lấy lại snapshot hiện tại từ nguồn.
+4. Ghi checkpoint/cursor sau khi cập nhật thành công theo giao thức của nguồn, tránh mất sự kiện.
+5. Retry có backoff và jitter cho lỗi tạm thời; tôn trọng rate limit.
+6. Cách ly bản ghi lỗi schema để các entity hợp lệ khác vẫn được đồng bộ.
+
+**Idempotency không đồng nghĩa một lần xử lý đúng nghĩa tuyệt đối.** Mục tiêu thực dụng là khi event được chạy lại, trạng thái cuối giống nhau và không tạo duplicate entity/relation.
+
+### 8.2. Snapshot và phát hiện xóa
+
+Nếu một connector full-scan trả thiếu 30% dữ liệu vì token hết hạn hoặc lỗi phân trang, **không được coi 30% entity bị thiếu là đã xóa**. Cần:
+
+- Xác định scan hoàn tất mới được xử lý việc thực thể vắng mặt.
+- Phân biệt `source_missing`, `source_unreachable`, `permission_denied` và `confirmed_deleted`.
+- Dùng thời gian chờ/quy trình xác nhận trước khi retire một entity quan trọng.
+- Đối chiếu tồn tại ở các nguồn khác: một service có thể vẫn chạy dù Git repo đã chuyển đi.
+- Giữ audit và dữ liệu cần thiết theo chính sách lưu giữ trước khi xóa hẳn.
+
+Khi group bị xóa khỏi directory, catalog cần cảnh báo **dangling owner reference** và kích hoạt chuyển ownership, không xóa toàn bộ Component do group đó từng sở hữu.
+
+### 8.3. Version và tính nhất quán cuối cùng
+
+Quy trình `Git merge → catalog ingestion → search indexing → trang hiển thị` thường **bất đồng bộ**. Một service mới có thể đăng ký descriptor thành công nhưng chưa tìm thấy trên UI.
+
+Workflow self-service nên theo dõi các trạng thái có nghĩa như:
+
+~~~text
+REQUESTED -> SOURCE_CREATED -> DISCOVERING -> INGESTED
+          -> REFERENCES_VALIDATED -> INDEXED -> READY
+
+FAILED / NEEDS_REVIEW: kèm lỗi, bước có thể retry, chủ sở hữu xử lý
+~~~
+
+Đây là **state machine minh họa cho workflow IDP**, không phải trạng thái chuẩn của mọi catalog. Nên chỉ báo READY sau khi entity đã truy vấn được và những ref quan trọng giải quyết được, thay vì ngay khi Git trả kết quả thành công.
+
+## 9. Ví dụ logic reconciliation cho ba nguồn
+
+Giả sử pipeline nhận:
+
+1. Git descriptor: component ref `checkout-api`, owner `checkout-team`, lifecycle `production`.
+2. Directory: external ID của checkout-team tồn tại, group đang active.
+3. GitOps: deployment `checkout-prod` ở production đang phục vụ image digest `sha256:abc...` và báo `OutOfSync`.
+
+Đích đồng bộ có thể gồm một **Component**, một **Group** và một hoặc nhiều **deployment record**, với relation owner và mapping workload. Quá trình này không nên xóa owner từ Git để thay bằng tên đội on-call từ GitOps.
+
+Pseudocode minh họa cách xử lý bản cập nhật; đây là thuật toán khái niệm, không phải implementation production:
+
+~~~python
+def reconcile_component(git_record, directory, deployments, catalog):
+    component_id = resolve_canonical_component(git_record)
+    validate_descriptor(git_record)
+
+    # Owner được khai báo; directory xác minh nhóm còn tồn tại.
+    owner_ref = normalize_group_ref(git_record["owner"])
+    owner_state = directory.lookup(owner_ref)
+    if owner_state is None or not owner_state["active"]:
+        report_issue(component_id, "OWNER_NOT_VALID", owner_ref)
+
+    # Chỉ ghi các field mà Git descriptor được xác định là nguồn chuẩn.
+    catalog.upsert_fields(
+        component_id,
+        git_record["metadata"],
+        source="git-descriptor",
+        revision=git_record["commit"]
+    )
+
+    # Deployment được nối bằng mapping explicit đã xác minh.
+    for deployment in deployments:
+        if verified_component_mapping(deployment) != component_id:
+            report_issue(component_id, "UNVERIFIED_DEPLOYMENT_MAPPING")
+            continue
+        catalog.upsert_deployment(
+            component_id,
+            deployment,
+            source="deployment-controller",
+            observed_at=deployment["observedAt"]
+        )
+
+    catalog.record_sync_result(component_id)
+~~~
+
+Đoạn code cho thấy **tách quyền sở hữu field**: Git cập nhật metadata thiết kế, directory xác minh group, deployment source ghi dữ liệu runtime. Phần triển khai thật cần xử lý giao dịch/upsert đồng thời, concurrency, idempotency, thứ tự version, authorization, rollback và lỗi nguồn độc lập.
+
+### Tình huống xung đột đáng chú ý
+
+| Tình huống | Không nên làm | Cách xử lý phù hợp |
+|---|---|---|
+| Git owner trỏ group đã disabled | Tự chuyển owner sang người commit cuối | Gắn trạng thái cần xác minh, tìm group nhận trách nhiệm và audit chuyển quyền |
+| Git repo đổi tên | Tạo Component mới theo tên repo | Giữ canonical component ID, cập nhật URL và alias |
+| GitOps báo revision cũ hơn Git HEAD | Tuyên bố deployment lỗi | Hiển thị desired/observed và thời điểm; kiểm tra chính sách release |
+| Một workload khớp hai Component | Chọn ngẫu nhiên theo tên gần nhất | Cách ly mapping, yêu cầu owner xác minh |
+| API Git lỗi tạm thời | Xóa các entity không đọc được | Giữ dữ liệu trước kèm stale warning, retry |
+| Directory chỉ trả một phần group | Xóa toàn bộ group không thấy | Kiểm tra snapshot hoàn tất, permission và cursor |
+| Workload biến mất nhưng repo vẫn còn | Tự đánh dấu Component deprecated | Phân biệt trạng thái triển khai với vòng đời service |
+
+## 10. Chèn đồng bộ vào hành trình developer và golden path
+
+### 10.1. Khi tạo service mới
+
+Một golden path trong IDP có thể:
+
+1. Developer chọn template `rest-api`, tên component, system và group owner từ directory.
+2. Backend kiểm tra quyền yêu cầu, canonical ID trùng, quy tắc đặt tên, quota và policy tài nguyên.
+3. Scaffolder tạo repository/module, pipeline CI/CD, tài liệu khởi đầu và `catalog-info.yaml`.
+4. Git ingestion phát hiện descriptor; directory xác nhận owner; catalog tạo Component và relation.
+5. Khi có deployment, controller integration kết nối workload tới Component qua mapping đã tạo.
+6. Portal hiện URL entity, repo, docs, pipeline, các môi trường cùng trạng thái nguồn/độ mới.
+7. Nếu registration hoặc indexing lỗi, workflow trả lỗi cụ thể và hỗ trợ retry idempotent.
+
+**Tạo repository**, **đăng ký vào catalog** và **triển khai** là các bước riêng. Một bước thành công chưa chứng minh toàn bộ hành trình đã hoàn tất.
+
+~~~mermaid
 sequenceDiagram
-    participant Git as Git hosting
-    participant IdP as Identity directory
-    participant Run as Deployment platform
-    participant Cat as Catalog ingestion
-    participant DB as Catalog store
-    Git->>Cat: Webhook commit metadata
-    Cat->>Git: Đọc metadata mới nhất
-    Cat->>IdP: Resolve group owner
-    IdP-->>Cat: Group ID, display name, status
-    Cat->>Run: Lấy deployment status
-    Run-->>Cat: Environment, version, health
-    Cat->>Cat: Normalize, validate, resolve relationships
-    Cat->>DB: Upsert service và deployments
-    DB-->>Cat: Ghi nhận phiên bản catalog
-```
+    participant Dev as Developer
+    participant Portal as IDP Portal
+    participant Git as Git/SCM
+    participant IdP as Directory
+    participant Cat as Catalog
+    participant Deploy as Deployment Platform
+    Dev->>Portal: Chọn template và owner group
+    Portal->>IdP: Xác minh group/quyền theo policy
+    IdP-->>Portal: Group hợp lệ
+    Portal->>Git: Tạo repo + catalog descriptor
+    Git-->>Portal: Source/revision
+    Git-->>Cat: Event hoặc discovery
+    Cat->>Git: Đọc descriptor hiện hành
+    Cat->>IdP: Resolve owner reference
+    Cat-->>Portal: Entity đã ingest/index
+    Portal->>Deploy: Thực hiện workflow deploy được ủy quyền
+    Deploy-->>Cat: Mapping, revision, trạng thái quan sát
+    Portal-->>Dev: Liên kết catalog, repo, môi trường
+~~~
 
-Khi người dùng mở catalog, họ có thể xem ai sở hữu dịch vụ, mã nguồn ở đâu, dependency nào được khai báo và phiên bản nào đang chạy ở từng môi trường. Các thông tin này được tổng hợp từ nguồn phù hợp thay vì yêu cầu nhóm phát triển nhập lại cùng một dữ liệu ở nhiều nơi.
+Sơ đồ thể hiện **luồng ý tưởng**, không mô tả API sẵn có của một sản phẩm. Trong thực tế, directory entity có thể đã được ingest trước và catalog không cần gọi IdP theo thời gian thực khi đọc owner.
 
-## 12. Những sai lầm thường gặp
+### 10.2. Khi tiếp nhận service có sẵn
 
-- **Coi một nguồn là chân lý cho mọi trường:** Git không biết chắc trạng thái runtime, còn deployment platform không nhất thiết biết owner chính thức. Hãy xác định nguồn theo từng trường.
-- **Dùng tên hiển thị làm khóa:** đổi tên nhóm có thể làm đứt quan hệ. Hãy dùng ID ổn định và ánh xạ rõ ràng.
-- **Tin event luôn đến đúng một lần và đúng thứ tự:** event trùng hoặc đến muộn có thể ghi đè dữ liệu mới. Hãy kiểm tra version và đọc lại nguồn khi cần.
-- **Xóa bản ghi khi một lượt sync thất bại:** lỗi API tạm thời có thể làm catalog mất hàng loạt service. Chỉ đánh dấu xóa khi có bằng chứng từ nguồn có thẩm quyền.
-- **Không có full sync:** event bị bỏ lỡ khiến dữ liệu sai lệch kéo dài. Hãy chạy reconciliation định kỳ.
-- **Không phân biệt khai báo với trạng thái thực tế:** service được mô tả là production không có nghĩa deployment đang khỏe. Hãy lưu hai góc nhìn riêng.
-- **Đồng bộ mọi dữ liệu mà không xét quyền:** catalog có thể làm lộ membership hoặc endpoint nội bộ. Hãy áp dụng quyền ở lớp hiển thị và API.
-- **Không lưu provenance:** khó biết giá trị đến từ đâu và đã cũ bao lâu. Hãy ghi nguồn, phiên bản và thời điểm đồng bộ.
-- **Retry vô hạn:** một bản ghi lỗi có thể làm nghẽn pipeline. Hãy giới hạn retry và đưa lỗi kéo dài vào hàng chờ xử lý.
+Đối với một dịch vụ đã chạy trên Kubernetes trước khi IDP ra đời:
 
-## 13. Kết luận
+1. Discovery tìm workload, repo liên quan và pipeline; kiểm tra có phải cùng một Component logic không.
+2. Đối chiếu với entity hiện có bằng ID, owner, alias và mapping để tránh đăng ký trùng.
+3. Owner xác nhận tên, mô tả, Group, system và tài liệu.
+4. Thêm descriptor hoặc nguồn đăng ký mà catalog hỗ trợ, không bắt buộc chuyển ngay sang pipeline chuẩn.
+5. Xác minh relation, source freshness, deployment target và quyền truy cập.
+6. Đưa các thiếu sót runbook, SLO, CI/security scan vào backlog nâng cấp theo guardrail; không tuyên bố đã đạt production readiness khi chưa có chứng cứ.
 
-Service catalog cần hợp nhất dữ liệu từ Git, hệ thống danh tính và nền tảng triển khai để mô tả dịch vụ từ mã nguồn, ownership đến trạng thái runtime. Git thường cung cấp metadata được review cùng mã nguồn; directory cung cấp danh tính và quan hệ nhóm; deployment platform cung cấp trạng thái triển khai quan sát được.
+Catalog giúp **đưa hệ thống cũ vào khả năng quan sát và tìm kiếm trước**, rồi áp dụng từng phần golden path theo rủi ro và ưu tiên thực tế.
 
-Để đồng bộ tin cậy, IDP cần xác định nguồn có thẩm quyền theo từng trường, dùng định danh ổn định, chuẩn hóa dữ liệu, bảo vệ webhook/API, xử lý event trùng hoặc đến muộn, chạy reconciliation định kỳ và lưu provenance. Khi catalog thể hiện rõ dữ liệu khai báo, dữ liệu đã resolve và trạng thái quan sát, nó trở thành nền tảng đáng tin cậy cho khám phá dịch vụ, workflow tự phục vụ và vận hành nội bộ.
+## 11. Bảo mật, quyền truy cập và chính sách dữ liệu
+
+Đồng bộ nhiều nguồn làm tăng lượng metadata kỹ thuật có thể nhìn thấy trên portal. Cần thiết kế bảo vệ dữ liệu ngay từ đầu:
+
+- **Credential connector:** dùng service account/token scope tối thiểu; lưu trong secret manager; có cơ chế rotate và audit, không lưu token trong descriptor hay tài liệu.
+- **Webhook:** xác minh chữ ký hoặc cơ chế xác thực do provider hỗ trợ; chống replay và kiểm tra nguồn. Không tin mù quáng payload chưa xác thực.
+- **API sync:** giới hạn tổ chức/repository/tenant/cluster được phép đọc; tôn trọng rate limit và kiểm soát egress.
+- **Metadata nhạy cảm:** không ingest password, private key, database connection string, token, dữ liệu nhân sự riêng tư hoặc toàn bộ nội dung cấu hình chứa secret.
+- **Quyền đọc catalog:** nếu dữ liệu từ nguồn phân quyền, cần thiết kế chính sách quyền cho search, trang entity, graph, facets và API; không chỉ ẩn field trong giao diện.
+- **Quyền thực thi:** nhìn thấy nút `Deploy` hoặc một mapping production không cấp phép thao tác. CI/CD, IAM, provisioning và controller vẫn kiểm tra ủy quyền.
+- **Chính sách lưu giữ:** định nghĩa thời gian lưu snapshot, audit và thông tin người dùng; hạn chế sao chép dữ liệu cá nhân không cần thiết.
+- **Quarantine:** bản ghi không hợp lệ hoặc bị nghi giả mạo không được tự cập nhật vào các field quan trọng như owner và deployment target.
+
+### Ranh giới tin cậy của webhook
+
+Ngay cả khi một sự kiện Git được xác thực, nội dung thay đổi vẫn cần **schema validation và policy**. Người có quyền sửa một repository chưa chắc có quyền khai báo owner là một team khác hoặc yêu cầu kết nối tới resource production nhạy cảm. Kiểm tra quan trọng phải đặt ở hệ thống có thẩm quyền, không chỉ ở giao diện.
+
+## 12. Vận hành pipeline đồng bộ và xử lý lỗi
+
+Một đồng bộ đáng tin cần quan sát được **nguồn nào đang hoạt động, lần cuối thành công, bao nhiêu entity bị lỗi và vì sao**.
+
+### 12.1. Thiết kế trạng thái connector
+
+Có thể theo dõi các trạng thái riêng:
+
+- `HEALTHY`: connector đồng bộ thành công trong ngưỡng phù hợp.
+- `DEGRADED`: có lỗi nhưng vẫn xử lý được một phần dữ liệu.
+- `STALE`: lần đồng bộ thành công cuối đã quá ngưỡng.
+- `AUTH_FAILED`: credential hoặc permission không hợp lệ.
+- `RATE_LIMITED`: vượt hạn mức provider, cần backoff.
+- `SCHEMA_ERROR`: một số record không hợp lệ.
+- `NEEDS_RECONCILIATION`: phát hiện xung đột hoặc sự kiện mất đồng bộ.
+
+Các tên trên là **trạng thái minh họa cho hệ thống quản trị connector**, không phải enum chuẩn của Backstage. Trên trang service, có thể hiển thị nguồn và `lastSyncedAt` để người dùng biết metadata đã mới hay chưa.
+
+### 12.2. Sổ tay chẩn đoán
+
+| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra và hành động |
+|---|---|---|
+| Service mới không xuất hiện | Descriptor chưa được discovery, schema lỗi, index lag | Kiểm tra location/provider, validation, ingestion rồi search index |
+| Owner hiện “unknown” | Group ref sai, directory chưa đồng bộ, tài khoản hết hiệu lực | Kiểm tra canonical group ref, connector và quy trình nhận owner |
+| Một service xuất hiện hai lần | Repo đổi tên, provider trùng, namespace khác, mapping sai | Reconcile canonical ID, alias, nguồn ưu tiên; tránh xóa mù |
+| Trạng thái deploy không đổi nhiều giờ | Kết nối GitOps/K8s lỗi, mapping thiếu, auth hết hạn | Xem connector health, lastObservedAt, target mapping |
+| Link repository lỗi | Repo chuyển tổ chức hoặc quyền xem đổi | Đồng bộ SCM identity, cập nhật link/redirect, kiểm tra ACL |
+| Nhiều entity đồng loạt “biến mất” | Snapshot không hoàn chỉnh hoặc thiếu quyền | Dừng tác vụ xóa, xác minh pagination/credential/snapshot |
+| Webhook đến nhiều lần | Provider retry hoặc consumer mất ACK | Dùng event ID, source revision và upsert idempotent |
+| Owner Git khác group on-call | Hai khái niệm khác nhau hoặc dữ liệu stale | Phân biệt owner chính và on-call, xác minh trách nhiệm |
+| Runtime cho thấy service khác với Git | Desired/observed chưa khớp hoặc release chưa triển khai | Hiển thị riêng state với timestamp và link nguồn |
+
+### 12.3. Quy trình sửa dữ liệu sai
+
+Developer phát hiện owner không còn đúng và bấm **“Báo thông tin sai”** từ trang service. Portal nên tạo issue có entity ref, field, nguồn và mô tả lỗi, chỉ định nơi sửa:
+
+1. Nếu `description`/owner declaration sai: owner mở PR chỉnh descriptor hoặc quy trình chuyển quyền.
+2. Nếu Group record sai: người quản lý danh tính sửa ở directory và chờ sync có xác nhận.
+3. Nếu mapping deployment sai: platform/SRE sửa quy tắc ánh xạ ở provisioning hoặc integration.
+4. Sau khi nguồn chuẩn thay đổi, ingestion cập nhật, hệ thống đánh dấu issue resolved và xác minh UI.
+
+Không nên cho phép người dùng sửa bản copy trong search index rồi coi đó là nguồn chuẩn; lần reindex tiếp theo sẽ ghi đè bản sửa tạm.
+
+## 13. Đo hiệu quả đồng bộ dưới góc nhìn sản phẩm IDP
+
+Các chỉ số nên phản ánh **độ tin cậy dữ liệu** lẫn **khả năng developer tìm đúng thông tin và hoàn thành công việc**.
+
+| Chỉ số | Công thức/định nghĩa | Điều cần biết |
+|---|---|---|
+| **Catalog coverage** | Service hợp lệ có canonical Component / service thuộc inventory độc lập | Có bỏ sót service đang hoạt động không? |
+| **Owner resolution rate** | Component có group owner resolve được và active / Component cần owner | Đầu mối trách nhiệm có dùng được không? |
+| **Deployment mapping coverage** | Workload thuộc phạm vi ánh xạ đúng Component / tổng workload hợp lệ | Runtime có được kết nối với catalog không? |
+| **Connector freshness** | Tỷ lệ source hoặc entity được đồng bộ trong ngưỡng theo loại dữ liệu | Dữ liệu có đủ mới để sử dụng không? |
+| **Sync success/error rate** | Lần đồng bộ thành công hoặc lỗi / tổng lần thực thi | Ingestion có đáng tin không? |
+| **Reconciliation backlog** | Số conflict/unresolved ref quá hạn | Bao nhiêu vấn đề metadata còn tồn đọng? |
+| **Duplicate entity rate** | Entity trùng logic sau reconcile / tổng entity được kiểm tra | Identity mapping có tốt không? |
+| **Time to visible** | Trung vị từ khi descriptor merge đến khi entity tìm được | Golden path có phản hồi kịp thời? |
+| **Time to find owner** | Thời gian developer xác định đúng owner từ catalog | Đồng bộ tạo giá trị cho công việc không? |
+| **Task success** | Tỷ lệ tác vụ tìm service/repo/deploy hoàn thành đúng trong bài thử | Trải nghiệm developer có cải thiện không? |
+
+**Ví dụ:** inventory runtime đã loại trừ các job tạm thời và xác định **120 workload ứng dụng** trong phạm vi. Catalog ánh xạ đúng **102 workload** về canonical Component. Deployment mapping coverage bằng **102 / 120 = 85%**. Số phần tử trong mẫu số phải được định nghĩa độc lập với bản ghi đã đồng bộ, nếu không số liệu có thể bị thổi phồng.
+
+Ngoài tỷ lệ, nên đo **độ trễ theo phân vị** (P50/P95), tỷ lệ auth failure, rate limiting, event backlog và thời gian phát hiện stale. Dữ liệu phục vụ dashboard vận hành nên phân biệt lỗi toàn connector với lỗi một entity riêng lẻ.
+
+### Cần tránh KPI dễ gây ngộ nhận
+
+- **Số lượng entity cao** có thể là kết quả duplicate hoặc import dữ liệu rác.
+- **Tỷ lệ sync success 100%** có thể chỉ cho biết mọi request thành công, trong khi connector đang bỏ sót nhiều repository vì cấu hình scope sai.
+- **Owner string đầy đủ** không đồng nghĩa owner group còn hoạt động.
+- **Không có lỗi deployment** chưa chứng minh workload đang Healthy nếu nguồn quan sát đã stale.
+
+KPI tốt cần gắn với **định nghĩa phạm vi, dữ liệu gốc độc lập và hành động cải thiện khi chỉ số xuống thấp**.
+
+## 14. Lộ trình triển khai theo từng giai đoạn
+
+Một platform team có thể triển khai theo hướng giảm rủi ro:
+
+1. **Chọn use case ưu tiên:** developer cần tìm owner, repo và môi trường deploy của service production; SRE cần xem bản ghi runtime đúng target.
+2. **Định nghĩa canonical entity model:** Component, Group, System, API, Resource và mapping deployment; quy định namespace, alias, lifecycle và relation.
+3. **Chọn nguồn chuẩn cho từng field:** không gộp dữ liệu thiết kế, tổ chức và runtime vào một owner “mặc định”.
+4. **Triển khai Git ingestion đầu tiên:** descriptor được kiểm tra qua PR, auto-discovery hoặc registration có kiểm soát, theo dõi ingestion/indexing.
+5. **Tích hợp directory:** đồng bộ Group/User trong phạm vi cần thiết, xác minh owner ref, xử lý disabled group và chuyển ownership.
+6. **Tích hợp một nền tảng triển khai:** ví dụ GitOps và Kubernetes ở một system pilot; chỉ map các workload có định danh đủ tin cậy.
+7. **Bổ sung reconciliation và observability:** provenance, timestamp, stale warning, retry, snapshot scan, conflict queue, audit.
+8. **Đưa vào golden path và onboarding legacy:** service mới tự đăng ký; service cũ có cơ chế đối chiếu identity, owner review và liên kết deployment.
+9. **Kiểm thử theo tác vụ thật, rồi mở rộng:** tìm owner, repo, trạng thái production, xử lý repo đổi tên, directory đổi group; đo thời gian và độ đúng.
+
+Không nên nhập khẩu toàn bộ tất cả repo, group, cluster trong một lần rồi mới nghĩ đến quy tắc định danh. Một pilot có metadata đúng, nguồn rõ và sửa được lỗi sẽ đem lại cơ sở vững hơn để mở rộng.
+
+## 15. Bài tập tình huống
+
+**Bối cảnh:** Công ty có 90 repository Git, 18 nhóm trong directory và 140 workload ở Kubernetes. Một monorepo `commerce-services` chứa ba Component. Dịch vụ `checkout-api` đã đổi team từ `old-checkout-team` sang `checkout-team`. Group cũ bị disabled, nhưng descriptor vẫn trỏ tới group cũ. Tên application GitOps là `checkout-prod`, không trùng Component name. Một webhook Git bị gửi lại hai lần; trong lần full scan gần đây, SCM API chỉ trả được 70% repository vì hết token.
+
+**Yêu cầu:**
+
+1. Thiết kế canonical ID và mapping để monorepo có ba Component mà không tạo bản ghi trùng.
+2. Chỉ ra nguồn có thẩm quyền cho description, group active state, repo URL, owner declaration, desired revision và observed health.
+3. Mô tả quy trình chuyển owner an toàn, tránh tự suy owner từ người commit mới nhất.
+4. Đề xuất cách xử lý webhook trùng, API lỗi và snapshot 70% để không làm mất entity đang sử dụng.
+5. Nêu cách xác minh `checkout-prod` thực sự đại diện cho `checkout-api`, không chỉ dựa vào tên.
+6. Thiết kế cách hiển thị khi GitOps vẫn Healthy nhưng dữ liệu quan sát đã quá ngưỡng mới.
+7. Chọn tối thiểu bốn chỉ số theo dõi đồng bộ và hai chỉ số phản ánh trải nghiệm developer.
+
+**Gợi ý lời giải:** Ba Component có entity ref riêng, dùng chung repository ref nhưng có module path khác nhau. Description và owner declaration được owner kiểm soát trong descriptor; directory là nguồn chuẩn cho group active state; SCM provider cho repo URL; GitOps/controller cho desired/observed revision/health theo timestamp. Việc chuyển owner cần xác nhận của team nhận, cập nhật descriptor và quyền vận hành, lưu audit. Dùng event ID hoặc source revision để upsert idempotent. Không thực hiện xóa từ snapshot không đầy đủ; xác minh credential, pagination và scan completeness rồi reconcile lại. `checkout-prod` nên được gắn bằng annotation/registration mapping đã xác minh. Nếu dữ liệu quá cũ, hiện “stale/unknown” cùng `lastObservedAt`. Theo dõi coverage, owner resolution, deployment mapping, freshness, duplicate/conflict và time-to-visible, time-to-find-owner hoặc task success.
+
+## 16. Câu hỏi tự kiểm tra
+
+1. Vì sao một repository Git không luôn tương ứng một Component catalog?
+2. Khác biệt giữa `spec.lifecycle: production`, `environment=production` và `health=Healthy` là gì?
+3. Khi descriptor owner trỏ tới group không còn active, directory có thể xác nhận điều gì và phần nào vẫn phải do con người/quy trình quyết định?
+4. Tại sao webhook Git không nên được coi mặc định là nguồn trạng thái cuối cùng khi event có thể đến trễ?
+5. Nếu Git HEAD là commit A còn GitOps production chạy commit B, có nhất thiết là lỗi không?
+6. Làm thế nào ngăn một snapshot bị lỗi làm biến mất hàng trăm entity khỏi catalog?
+7. Vì sao cần provenance và timestamp **theo field**, thay vì một `updatedAt` chung?
+8. Nếu một workload khớp hai Component, lý do gì không được chọn tự động Component đầu tiên?
+9. Vì sao dữ liệu search index không phải là nơi sửa metadata gốc?
+10. Trong workflow golden path, khi nào có thể xác nhận service đã thực sự tìm được trên catalog?
+11. Những permission nào cần tách riêng khi đồng bộ group membership và hiển thị thông tin triển khai?
+12. Nếu connector báo không lỗi nhưng coverage giảm, bạn nên kiểm tra thêm những gì?
+
+## Kết luận
+
+Đồng bộ từ **Git, hệ thống danh tính và nền tảng triển khai** giúp software catalog trở thành điểm tra cứu đáng tin về **service, owner, mã nguồn và thực tế vận hành**. Muốn vậy cần canonical identity rõ ràng, nguồn chuẩn theo từng trường, provenance, timestamp, cơ chế xử lý xung đột và hành vi an toàn khi nguồn thiếu dữ liệu hoặc mất kết nối.
+
+Trong **Internal Developer Platform**, các luồng đồng bộ nối **service catalog với template, self-service API, golden path, guardrail, cấp tài nguyên và triển khai**. Chất lượng không được đo chỉ bằng số bản ghi đã nhập, mà bằng việc developer tìm đúng thông tin, biết thông tin có đáng tin hay không và hoàn thành công việc với ít thao tác hơn.

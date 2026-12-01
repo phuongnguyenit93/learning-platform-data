@@ -1,575 +1,942 @@
 # Thiết kế dự phòng cho dữ liệu trạng thái, hàng đợi và dịch vụ điều khiển
 
-Internal Developer Platform (IDP) có thể cung cấp portal, service catalog, API tự phục vụ, provisioning workflow, deployment integration và các controller điều phối tài nguyên. Những thành phần này tạo ra một control plane có trạng thái: nó lưu service ownership, resource references, operation progress, policy decisions và các yêu cầu đang chờ xử lý. Nếu database mất dữ liệu, queue mất message hoặc controller ngừng hoạt động, developer có thể không tạo được dịch vụ, không biết operation đã hoàn tất hay chưa, hoặc vô tình tạo tài nguyên trùng khi thử lại.
+Một developer gửi yêu cầu cấp PostgreSQL qua Internal Developer Platform (IDP). Portal trả về request ID và workflow chuyển sang QUEUED. Cloud provider tạo database thành công, nhưng workflow engine khởi động lại trước khi ghi nhận provider resource ID vào kho trạng thái. Khi worker chạy lại, nó không biết database đã tồn tại nên gửi lệnh tạo lần nữa. Kết quả là hai database được cấp, một database không được catalog quản lý và chi phí bắt đầu tăng. Trong một sự cố khác, portal và API vẫn hoạt động nhưng queue broker mất dữ liệu đã xác nhận, khiến hàng trăm yêu cầu provisioning biến mất khỏi trạng thái theo dõi.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Vì vậy, độ tin cậy của nền tảng phụ thuộc vào khả năng duy trì dữ liệu trạng thái, tiếp tục xử lý công việc đang dở và khôi phục control services sau lỗi. Bài viết tập trung vào cách thiết kế dự phòng cho state stores, hàng đợi và dịch vụ điều khiển; cách đặt mục tiêu RPO/RTO, kiểm soát failover, phục hồi dữ liệu và kiểm thử các tình huống lỗi.
+Những tình huống này cho thấy độ sẵn sàng của IDP không chỉ phụ thuộc vào số replica của API. Nền tảng còn phải bảo vệ **dữ liệu trạng thái**, **hàng đợi công việc** và **dịch vụ điều khiển**. Nếu API sống nhưng trạng thái workflow mất, hệ thống có thể tạo tài nguyên trùng hoặc bỏ sót cleanup. Nếu queue còn dữ liệu nhưng không có worker điều phối, backlog có thể không được xử lý. Nếu control service phục hồi nhưng không xác định được thao tác nào đã hoàn tất, retry có thể làm hỏng trạng thái thực tế.
 
-## 1. Hiểu control plane và các thành phần cần dự phòng
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Service catalog, workflow orchestrator, policy engine, template registry, provisioning controllers và deployment services đều duy trì trạng thái cần được bảo vệ. Bài học này trình bày cách phân loại dữ liệu, thiết kế high availability (HA) và disaster recovery (DR), bảo vệ queue, tránh split brain, phục hồi control services, xác định RPO/RTO, kiểm thử restore và điều phối recovery an toàn.
 
-Control plane là tập hợp các thành phần nhận yêu cầu, lưu ý định, điều phối thao tác và quan sát trạng thái của nền tảng. Data plane là nơi tài nguyên hoặc workload thực sự chạy. Hai phần có liên hệ nhưng có thể có khả năng chịu lỗi khác nhau.
+Các sơ đồ, cấu hình, số liệu và ngưỡng trong bài là ví dụ học tập. Thiết kế thực tế cần dựa trên datastore/broker cụ thể, topology, consistency model, provider contract, security requirements, chi phí và khả năng vận hành của tổ chức. HA không thay thế backup; replication không tự bảo đảm dữ liệu có thể restore; retry không tự bảo đảm thao tác an toàn.
 
-Ví dụ, nếu IDP portal tạm thời không truy cập được, ứng dụng đang chạy trên Kubernetes có thể tiếp tục phục vụ traffic. Nhưng developer có thể không tạo được service mới, không deploy được release hoặc không xem được trạng thái provisioning. Nếu một controller quan trọng bị lỗi, runtime hiện hữu có thể vẫn chạy nhưng các thay đổi mong muốn không được reconcile.
+## 1. Ba lớp cần dự phòng
 
-### 1.1. Những thành phần thường có trong control plane
+IDP có thể chia thành ba lớp reliability liên quan chặt chẽ:
 
-- **API gateway và identity integration:** xác thực request, kiểm tra entitlement và định tuyến API.
-- **Service catalog:** lưu service metadata, owner, resource reference và dependency.
-- **State database:** lưu operation, provisioning state, configuration metadata và quan hệ tài nguyên.
-- **Message broker/queue:** truyền yêu cầu bất đồng bộ giữa API, worker và adapter.
-- **Workflow/orchestration service:** quản lý các bước tạo resource, approval, retry và compensation.
-- **Controllers/operators:** liên tục so sánh desired state với actual state và reconcile.
-- **Scheduler/worker pool:** thực hiện operation, job nền và các tác vụ định kỳ.
-- **Policy service:** đánh giá quyền, quota, guardrail và điều kiện phát hành.
-- **Secrets/certificate integration:** quản lý reference và policy truy cập tới hệ thống bí mật.
-- **Observability/notification:** ghi nhận health, operation status, alert và incident context.
+1. **State data:** dữ liệu mô tả service, resource, workflow, policy, ownership, deployment và kết quả thực thi.
+2. **Queues and event transport:** nơi lưu và chuyển các yêu cầu, sự kiện, retry, reconciliation và notification giữa các thành phần.
+3. **Control services:** API, orchestrator, controllers, policy evaluators, catalog services, schedulers và workers điều phối thay đổi.
 
-### 1.2. Sự cố control plane ảnh hưởng thế nào?
-
-| Thành phần lỗi | Ảnh hưởng có thể xảy ra | Dữ liệu cần bảo vệ |
-|---|---|---|
-| State database | Mất catalog update, operation status hoặc resource mapping | Metadata có thẩm quyền, transaction và history |
-| Queue/broker | Công việc bị mất, xử lý trùng hoặc backlog tăng | Message chưa ack, ordering key và retry state |
-| Workflow engine | Operation bị treo giữa các bước hoặc chạy lại sai | Workflow state, step result và compensation status |
-| Controller | Desired state không được áp dụng hoặc drift không được xử lý | Resource ownership, revision và reconcile checkpoint |
-| API gateway/identity | Không nhận được request hoặc không xác thực được actor | Policy/configuration và audit events |
-| Scheduler/workers | Job không chạy, chạy trùng hoặc thiếu capacity | Job lease, attempt count và idempotency key |
-| Policy service | Request không được đánh giá hoặc dùng policy cũ | Policy version, decision và cache freshness |
-
-### 1.3. Phân biệt availability của control plane và data plane
-
-Không phải mọi control plane outage đều làm workload hiện hữu dừng ngay. Tuy nhiên, nếu workload phụ thuộc trực tiếp vào control plane để lấy credential, refresh certificate, resolve configuration hoặc nhận traffic policy, sự cố có thể lan sang data plane. Cần lập dependency map để biết phần nào tiếp tục chạy độc lập và phần nào cần control plane liên tục.
-
-## 2. Phân loại dữ liệu trạng thái trước khi thiết kế dự phòng
-
-Không phải mọi dữ liệu đều cần cùng mức durability hoặc cùng cách replicate. Trước tiên, hãy xác định nguồn có thẩm quyền, mức độ có thể tái tạo và hậu quả khi mất dữ liệu.
-
-### 2.1. Các lớp state
-
-| Loại state | Ví dụ | Đặc tính và yêu cầu |
-|---|---|---|
-| Authoritative metadata | Service ID, owner, resource binding, policy assignment | Không nên mất; cần backup, audit và consistency rõ |
-| Desired state reference | Git revision, IaC module/version, deployment profile | Có thể lấy lại từ nguồn ngoài nhưng cần giữ reference chính xác |
-| Operation state | Provisioning step, deployment status, approval result | Phải phục hồi được để tránh chạy lại hoặc bỏ sót bước |
-| Queue/work item state | Message chưa xử lý, retry count, schedule | Cần durability, acknowledgement và deduplication |
-| Derived/read model | Search index, dashboard projection, cache | Có thể tái tạo từ nguồn có thẩm quyền; cần rebuild path |
-| Ephemeral state | Cache, short-lived lock, temporary token metadata | Có thể mất nếu hệ thống có cơ chế refresh/reacquire an toàn |
-| Audit/evidence | Ai yêu cầu, ai duyệt, thao tác và kết quả | Cần integrity, retention và khả năng truy vết |
-
-### 2.2. Source of truth và read model
-
-Một service catalog có thể lưu metadata có thẩm quyền trong database, đồng thời đẩy dữ liệu sang search index để tìm kiếm nhanh. Search index là read model; nếu nó mất, hệ thống có thể rebuild từ database. Ngược lại, nếu database có thẩm quyền mất mà không có backup phù hợp, rebuild index không thể phục hồi thông tin đã mất.
-
-Hãy đánh dấu rõ dữ liệu nào là authoritative, dữ liệu nào là projection và cách tái tạo từng projection. Không dùng cache hoặc index làm nguồn quyết định cho provisioning nếu chúng có thể stale.
-
-### 2.3. State phải liên kết với external resource
-
-IDP có thể lưu `operationId`, provider resource ID, service ID và desired revision. Nếu database được restore về thời điểm trước khi resource cloud đã được tạo, provider resource vẫn tồn tại nhưng catalog có thể không biết nó. Đây là lý do recovery cần reconciliation với external systems, không chỉ restore database.
-
-### 2.4. Không nhân bản secret value vào state store
-
-State database nên lưu secret reference, key ID hoặc version metadata theo policy. Secret value và private key cần ở secret manager/HSM/KMS phù hợp. Backup database không nên vô tình tạo thêm một kho secret plaintext.
-
-## 3. Đặt mục tiêu RPO, RTO và service tier
-
-Thiết kế dự phòng phải bắt đầu từ mục tiêu kinh doanh và vận hành. RPO và RTO giúp chuyển kỳ vọng thành tiêu chí có thể kiểm thử.
-
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, thường biểu diễn bằng khoảng thời gian.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ sau sự cố.
-- **MTTR:** thời gian khôi phục thực tế được đo qua các sự cố; không thay thế RTO.
-- **Availability SLO:** tỷ lệ thời gian hoặc request mà capability đáp ứng điều kiện đã định.
-
-### 3.1. Phân loại theo criticality
-
-| Capability | Criticality tham khảo | Điều cần ưu tiên |
-|---|---|---|
-| Service catalog read | Medium/High | Read availability, metadata integrity và cache freshness |
-| Provisioning API | High | Không mất request, idempotency và operation recovery |
-| Deployment control | High/Critical | Audit, approval state, safe retry và no duplicate deployment |
-| Policy/authorization | Critical | Không fail-open ngoài policy; policy version nhất quán |
-| Background reconciliation | High | Tiếp tục reconcile an toàn sau restart/failover |
-| Search index | Medium | Có thể rebuild và phục hồi trong thời gian xác định |
-| Analytics/reporting | Low/Medium | Có thể chấp nhận lag và rebuild từ event/source data |
-
-### 3.2. Ví dụ mục tiêu phục hồi
-
-Các con số dưới đây chỉ minh họa cách lập mục tiêu; tổ chức cần chọn theo impact, chi phí và khả năng kỹ thuật:
-
-| Data/service | RPO mục tiêu ví dụ | RTO mục tiêu ví dụ |
-|---|---:|---:|
-| Authoritative catalog metadata | 5 phút | 60 phút |
-| Provisioning operation state | 1 phút | 30 phút |
-| Durable queue messages | 0-1 phút tùy broker/replication | 30 phút |
-| Search/read model | 24 giờ nếu rebuild được | 4 giờ |
-| Audit events | Theo retention/compliance policy; ưu tiên không mất | 4 giờ để truy cập lại |
-
-RPO bằng 0 thường đòi hỏi đồng bộ và topology có trade-off về latency, availability và chi phí. Không hứa RPO=0 nếu chưa có cơ chế đảm bảo và kiểm thử.
-
-### 3.3. Xác định failure scope
-
-Mục tiêu có thể khác nhau giữa lỗi process, node, availability zone, region, provider account hoặc mất toàn bộ credential. Một database có HA trong cùng region không bảo vệ được khỏi sự cố region-wide. Cần xác định rõ từng failure domain và chiến lược tương ứng.
-
-## 4. Thiết kế dự phòng cho state database
-
-State database thường là thành phần có thẩm quyền cho service metadata, operation state và resource mapping. Cần kết hợp high availability, backup và recovery; replication đơn thuần không thay thế backup.
-
-### 4.1. High availability trong một region
-
-Một topology phổ biến có primary và replica ở các failure domain khác nhau, kèm health monitoring và failover orchestration. Với database hỗ trợ synchronous replication/quorum, commit có thể chỉ được xác nhận khi đủ replica đã ghi nhận. Điều này giảm nguy cơ mất dữ liệu khi failover nhưng có thể tăng latency hoặc làm write unavailable khi không đủ quorum.
-
-Asynchronous replication giảm độ trễ nhưng có thể mất những transaction chưa kịp replicate khi primary bị lỗi. Cần xác định RPO thực tế và cách xử lý transaction đã được client nhìn thấy nhưng chưa có ở replica promoted.
-
-### 4.2. Split-brain và fencing
-
-Split-brain xảy ra khi hai node cùng tin mình là primary và nhận write. Có thể gây divergence, mất transaction hoặc overwrite state. Cần cơ chế quorum, lease, fencing token hoặc managed failover control để bảo đảm chỉ một writer có thẩm quyền.
-
-Không chỉ dựa vào DNS đổi endpoint để ngăn primary cũ tiếp tục nhận write. Fencing phải chặn writer cũ ở lớp database/network/lease hoặc provider control plane.
-
-### 4.3. Connection pooling và failover behavior
-
-Sau failover, connection pool có thể giữ connection tới primary cũ. Client cần phát hiện connection invalid, reconnect với backoff và xử lý transaction thất bại theo semantics an toàn. Không retry transaction ghi một cách mù quáng nếu chưa biết commit đã xảy ra hay chưa.
-
-### 4.4. Multi-region database
-
-Multi-region có thể dùng primary region với standby region hoặc distributed database. Active-active write cần conflict resolution, consistency model và ownership theo partition/key. Không nên chọn active-active chỉ vì muốn tăng availability; nếu hai region cùng ghi một operation state, cần semantics giải quyết xung đột rõ ràng.
-
-### 4.5. Migration và schema compatibility
-
-Failover/restore có thể đưa database lên version schema khác với application instance. Dùng migration tương thích ngược theo expand-migrate-contract khi cần rolling upgrade. Không để một instance mới ghi schema mà instance cũ không đọc được trong quá trình failover hoặc rollback.
-
-## 5. Backup, point-in-time recovery và kiểm thử restore
-
-HA giúp tiếp tục phục vụ khi node lỗi. Backup bảo vệ trước xóa nhầm, corruption, ransomware hoặc lỗi logic được replicate sang replica. Cần có cả hai.
-
-### 5.1. Các lớp backup
-
-- Full backup theo lịch phù hợp.
-- Incremental/differential backup nếu hệ thống hỗ trợ.
-- Transaction log/WAL/binlog archive để point-in-time recovery.
-- Snapshot nhất quán cho volume hoặc database.
-- Backup cấu hình, schema migration metadata và encryption key reference cần thiết.
-- Bản sao ở failure domain hoặc account riêng theo threat model.
-
-### 5.2. Immutable và isolated backup
-
-Backup nên có quyền xóa riêng, retention lock hoặc cơ chế immutable phù hợp để tài khoản vận hành thường ngày không thể xóa tất cả bản backup. Credential backup cần tách khỏi credential của production workload. Kiểm tra encryption, key recovery và quyền restore.
-
-### 5.3. Point-in-time recovery
-
-PITR giúp phục hồi database về một thời điểm trước khi dữ liệu bị xóa hoặc hỏng. Cần biết độ trễ log archive, thời gian lưu log, granularity và cách xác định recovery timestamp. PITR có thể khôi phục database nhưng không tự phục hồi external resource đã được tạo hoặc xóa sau thời điểm đó.
-
-### 5.4. Restore test
-
-Backup chưa được restore thử thì chưa có bằng chứng đủ mạnh về khả năng khôi phục. Restore test cần kiểm tra:
-
-- Backup có thể đọc và giải mã.
-- Database mở được và schema hợp lệ.
-- Record count/consistency checks phù hợp.
-- Service ID và resource mapping được giữ.
-- Operation state không bị cắt ở trạng thái gây lặp side effect.
-- Audit data và policy references có thể truy cập.
-- Ứng dụng tương thích schema sau restore.
-- Thời gian thực tế đáp ứng RTO.
-
-### 5.5. Backup không thay thế reconciliation
-
-Sau restore, IDP cần đối chiếu resource references với cloud provider, Git provider, Kubernetes và hệ thống ngoài khác. Có thể có resource tồn tại nhưng catalog không ghi nhận, hoặc catalog ghi resource đã bị xóa. Cần quy trình orphan detection và reconciliation trước khi mở lại toàn bộ write operations.
-
-## 6. Thiết kế durability cho message queue
-
-Queue giúp tách request khỏi worker và hấp thụ tải. Nhưng nếu message mất hoặc xử lý trùng, provisioning có thể không hoàn tất hoặc tạo resource lặp.
-
-### 6.1. Durability và replication
-
-Broker cần cấu hình persistence, replication và acknowledgement phù hợp với mức quan trọng của message. Với replicated partition, cần hiểu replica nào được tính là in-sync, khi nào producer được xác nhận và điều gì xảy ra khi quorum thiếu.
-
-Không dùng một queue ephemeral cho các command quan trọng như tạo database, deploy production hoặc revoke identity nếu không có nguồn state khác để khôi phục và phát lại công việc.
-
-### 6.2. Acknowledgement semantics
-
-Với at-least-once delivery, message có thể được giao lại khi consumer chết trước ack hoặc ack bị mất. Handler phải idempotent để một operation được xử lý lặp không tạo side effect trùng.
-
-At-most-once có thể bỏ message nếu lỗi xảy ra ở thời điểm không phù hợp. Exactly-once semantics thường chỉ áp dụng trong phạm vi cụ thể của broker/transaction; không tự động bảo đảm một cloud API side effect chỉ xảy ra đúng một lần. Thiết kế end-to-end vẫn cần idempotency và reconciliation.
-
-### 6.3. Message key và ordering
-
-Nếu các command của cùng một service/resource cần thứ tự, chọn partition key hoặc ordering key phù hợp. Ví dụ, `create database`, `rotate credential` và `delete database` của cùng resource không nên chạy sai thứ tự. Tuy nhiên, giữ ordering toàn cục có thể giảm throughput; chỉ áp dụng thứ tự nơi nghiệp vụ cần.
-
-### 6.4. Retry và dead-letter queue
-
-Retry cần exponential backoff, jitter, giới hạn attempt và phân loại lỗi transient/permanent. Message lỗi do input invalid hoặc permission denied không nên retry vô hạn. Dead-letter queue (DLQ) giữ message không xử lý được để điều tra, sửa lỗi hoặc replay có kiểm soát.
-
-DLQ cần owner, alert, retention và quy trình replay. Replay phải kiểm tra operation state hiện tại để không lặp side effect đã hoàn tất.
-
-### 6.5. Backpressure và queue capacity
-
-Queue hấp thụ burst nhưng không tạo thêm capacity vô hạn. Theo dõi queue depth, oldest message age, consumer lag, processing rate và DLQ count. Khi backlog vượt ngưỡng, IDP có thể throttle request mới, áp dụng quota hoặc ưu tiên operation critical.
-
-## 7. Transactional outbox, inbox và idempotency
-
-Một lỗi phổ biến là API ghi operation vào database rồi publish message riêng. Nếu database commit thành công nhưng publish thất bại, operation tồn tại nhưng không có worker xử lý. Nếu publish thành công nhưng transaction database rollback, worker nhận message không có state tương ứng.
-
-### 7.1. Transactional outbox
-
-Transactional outbox ghi business state và event cần publish trong cùng một database transaction. Một publisher đọc outbox và gửi event đến broker. Nếu publisher gửi thành công nhưng chưa đánh dấu published trước khi chết, event có thể được gửi lại; consumer vẫn cần idempotency.
-
-```mermaid
-flowchart TD
-    A[API receives provisioning request] --> B[Single DB transaction]
-    B --> C[Insert operation state]
-    B --> D[Insert outbox event]
-    C --> E[Commit]
-    D --> E
-    E --> F[Outbox publisher]
-    F --> G[Durable message broker]
-    G --> H[Worker consumes event]
-    H --> I[Check idempotency/inbox]
-    I --> J[Execute provider operation]
-    J --> K[Persist result and acknowledge]
-```
-
-### 7.2. Inbox/deduplication
-
-Consumer có thể lưu event ID hoặc idempotency key đã xử lý trong transaction cùng với kết quả nghiệp vụ. Khi message lặp, consumer nhận ra operation đã hoàn tất và trả kết quả đã lưu thay vì gọi provider lần nữa.
-
-### 7.3. Idempotency ở provider boundary
-
-Nếu target API hỗ trợ idempotency key, truyền một key ổn định cho cùng operation. Nếu không hỗ trợ, cần tìm cách reconcile trước khi retry: truy vấn resource theo deterministic name/tag hoặc provider request ID để xác định side effect đã xảy ra chưa.
-
-### 7.4. State machine cho operation
-
-Operation nên có state rõ như `accepted`, `queued`, `running`, `waiting_for_provider`, `succeeded`, `failed`, `compensating` và `cancelled`. Chuyển trạng thái cần điều kiện và version/optimistic lock để hai worker không cùng cập nhật không nhất quán.
-
-### 7.5. Không giả định distributed transaction
-
-Database, broker và cloud provider thường không cùng tham gia một distributed transaction. Outbox giúp đảm bảo database state và event publication được liên kết; idempotency và reconciliation xử lý side effect bên ngoài. Với workflow nhiều bước, cần saga/compensation thay vì giả định có thể rollback mọi hệ thống như một transaction duy nhất.
-
-## 8. Dự phòng cho workflow engine và worker pool
-
-Workflow engine điều phối các bước có thể kéo dài: tạo resource, chờ approval, cấu hình secret, cập nhật catalog và kiểm tra health. Workflow state cần được lưu bền vững để worker có thể tiếp tục sau restart.
-
-### 8.1. Stateless worker, durable state
-
-Worker nên có thể restart hoặc thay thế mà không mất operation progress. Trạng thái bước, attempt count, lease và kết quả provider được lưu ở durable store. Worker lấy việc bằng lease hoặc visibility timeout; khi worker chết, lease hết hạn để worker khác tiếp tục.
-
-### 8.2. Lease và fencing token
-
-Lease cho biết worker nào đang giữ quyền xử lý operation trong một khoảng thời gian. Fencing token tăng theo lần cấp lease; downstream state update chỉ chấp nhận token mới nhất. Điều này ngăn worker cũ tiếp tục ghi sau khi lease đã hết và operation được giao cho worker khác.
-
-### 8.3. Timeout và heartbeat
-
-Operation dài cần heartbeat hoặc progress checkpoint. Timeout phải phân biệt:
-
-- Worker process không phản hồi.
-- Target API request đang pending.
-- Operation đã tạo resource nhưng response bị mất.
-- Approval đang chờ người.
-- Dependency outage tạm thời.
-
-Không đánh dấu failed chỉ vì client HTTP timeout nếu provider có thể đã thực hiện side effect. Hãy query provider bằng request ID/resource identity trước khi retry.
-
-### 8.4. Compensation và cleanup
-
-Nếu provisioning tạo database thành công nhưng bước tạo secret policy thất bại, workflow cần quyết định retry bước policy, giữ resource ở trạng thái partial, hoặc chạy compensation để xóa resource. Compensation phải idempotent và cần kiểm tra ownership để không xóa nhầm tài nguyên consumer đã bắt đầu sử dụng.
-
-### 8.5. Worker capacity và isolation
-
-Tách queue/worker pool theo loại operation hoặc criticality khi một loại job có thể chiếm hết capacity. Ví dụ, báo cáo analytics không nên làm nghẽn queue provisioning production. Giới hạn concurrency theo provider để không vượt rate limit hoặc quota.
-
-## 9. Dự phòng cho control services và controllers
-
-Control services nên có nhiều instance stateless phía sau load balancer khi workload cho phép. Nhưng controller có thể cần một leader hoặc cơ chế coordination để tránh nhiều replica cùng reconcile một resource.
-
-### 9.1. Stateless API replicas
-
-API replicas có thể scale ngang nếu session và operation state được lưu bên ngoài process. Tránh giữ state quan trọng chỉ trong memory của một instance. Health check cần phân biệt process sống với dependency sẵn sàng; không để một database outage khiến load balancer liên tục restart tất cả API replicas.
-
-### 9.2. Leader election
-
-Controller có thể dùng leader election để một replica thực hiện một số tác vụ tại một thời điểm. Leader lease cần có expiry, renewal và fencing hoặc cơ chế bảo đảm leader cũ không tiếp tục ghi khi đã mất quyền.
-
-Không phải mọi controller cần một leader toàn cục. Có thể shard theo cluster, namespace, tenant hoặc resource partition để giảm blast radius và tăng throughput.
-
-### 9.3. Reconciliation phải idempotent
-
-Controller có thể nhận cùng event hoặc reconcile một resource nhiều lần. Handler cần so sánh desired/actual state, chỉ thực hiện thay đổi cần thiết và lưu kết quả có thể quan sát. Reconcile lặp không được tạo resource mới mỗi lần.
-
-### 9.4. Controller outage và runtime hiện hữu
-
-Khi controller dừng, workload hiện hữu có thể tiếp tục chạy nhưng drift không được sửa và resource mới không được provision. IDP cần hiển thị trạng thái degraded, queue backlog và khả năng bị trì hoãn. Không nên tự động xóa resource hoặc reset desired state chỉ vì controller không hoạt động.
-
-### 9.5. Admission và policy services
-
-Policy/authorization là control service nhạy cảm. Nếu policy service unavailable, hành vi fail-open có thể cho phép thao tác không được kiểm soát; fail-closed có thể làm provisioning/deployment dừng. Cần phân loại operation và cache policy đã ký/versioned nếu phù hợp, đồng thời quy định rõ freshness tối đa. Không dùng cache stale vô thời hạn cho quyết định quyền nhạy cảm.
-
-## 10. Chọn active-passive, active-active hay warm standby
-
-Topology dự phòng cần phù hợp với consistency model, workload và chi phí. Nhiều replica không tự động có nghĩa hệ thống có thể failover an toàn.
-
-| Mô hình | Đặc điểm | Ưu điểm | Trade-off |
+| Lớp | Ví dụ | Rủi ro khi mất | Kết quả cần bảo vệ |
 |---|---|---|---|
-| Active-passive | Một site/region nhận write; standby chờ failover | Ownership write đơn giản hơn | Failover cần thời gian và có thể mất dữ liệu nếu replication async |
-| Warm standby | Standby chạy một phần capacity và state được replicate | RTO thường thấp hơn cold restore | Tốn chi phí duy trì và cần kiểm thử promote |
-| Active-active | Nhiều site cùng phục vụ request | Có thể giảm latency và tăng khả năng chịu lỗi | Conflict, consistency, routing và split-brain phức tạp |
-| Single region multi-zone | Nhiều instance/replica trong một region | Bảo vệ lỗi zone/node | Không bảo vệ mất region hoặc provider account |
+| State data | Service catalog, workflow DB, resource inventory | Mất nguồn sự thật hoặc trạng thái tiến trình | Khôi phục được state đúng và có thể đối soát |
+| Queue/event | Provisioning queue, deployment events, cleanup jobs | Job biến mất, trùng, sai thứ tự hoặc bị kẹt | Delivery semantics rõ và replay an toàn |
+| Control services | IDP API, orchestrator, controllers, policy service | Developer không thể thay đổi hoặc reconcile | Có thể failover, khởi động lại và tiếp tục công việc |
+| Runtime dependencies | Database, Kubernetes, secrets, Git/provider APIs | Workflow không thể hoàn tất | Bảo vệ serving và có recovery path |
+| Recovery evidence | Backups, snapshots, audit, manifests | Không biết phải khôi phục gì và tới thời điểm nào | Restore có kiểm chứng và có thể giải trình |
 
-### 10.1. Active-passive cho stateful control plane
+### 1.1. Phân biệt HA, backup và DR
 
-Đây thường là lựa chọn dễ quản lý hơn khi state database có một writer. Cần quy trình promote replica, fence primary cũ, chuyển endpoint, kiểm tra replication lag và mở write traffic sau khi xác minh.
+- **High availability (HA):** giảm gián đoạn khi một instance, node hoặc zone lỗi; thường dựa trên replica, failover và health detection.
+- **Backup:** tạo bản sao có thể khôi phục từ xóa nhầm, corruption, ransomware hoặc lỗi logic.
+- **Disaster recovery (DR):** khôi phục dịch vụ và dữ liệu sau sự cố lớn như mất region, tài khoản cloud hoặc control environment.
+- **Business continuity:** duy trì các chức năng quan trọng trong khi phục hồi đầy đủ.
 
-### 10.2. Active-active cho stateless API
+Replica có thể sao chép cả thao tác xóa nhầm hoặc dữ liệu bị mã hóa bởi attacker. Vì vậy, HA không thay backup. Snapshot không bảo đảm ứng dụng có thể khởi động từ snapshot; cần restore test. DR không chỉ là có một region dự phòng mà còn cần identity, keys, network, DNS, artifact, secrets và quy trình chuyển đổi.
 
-API stateless có thể chạy active-active ở nhiều zone/region nếu state store và dependency hỗ trợ. Tuy nhiên, cùng một request có thể được retry qua region khác. Idempotency key và shared operation state cần tồn tại ở nơi mà cả hai region có thể kiểm tra nhất quán.
+### 1.2. Xác định điều gì phải tiếp tục
 
-### 10.3. Active-active cho queue và workflow
+Trong outage, có thể ưu tiên:
+- Đọc catalog và trạng thái service.
+- Duy trì workflow đã accepted.
+- Ngăn tạo resource trùng.
+- Tiếp tục cleanup an toàn.
+- Cho phép rollback hoặc emergency action đã được kiểm soát.
+- Tạm dừng request thay đổi mới nếu state không đủ tin cậy.
 
-Queue multi-region cần xác định ownership partition, replication semantics, consumer group và replay behavior. Tránh hai region cùng xử lý một message hoặc cùng khởi tạo side effect nếu không có coordination.
+Không phải mọi capability đều phải hoạt động đầy đủ trong disaster. Quan trọng là không mất dữ liệu đã cam kết, không tạo side effect không kiểm soát và thông báo rõ phần nào đang degraded.
 
-### 10.4. Không quảng bá active-active nếu write vẫn tập trung
+## 2. Phân loại dữ liệu trạng thái trước khi chọn datastore
 
-Một kiến trúc có API ở hai region nhưng chỉ có một database primary ở region chính vẫn có failure dependency tập trung. Cần mô tả chính xác capability nào active-active và capability nào phụ thuộc primary region.
+Không phải mọi state đều có cùng mức độ quan trọng hoặc cách phục hồi.
 
-## 11. Failure domains và dependency mapping
+| Data class | Ví dụ | Nguồn sự thật | Có thể tái tạo? | Yêu cầu dự phòng |
+|---|---|---|---|---|
+| Identity/ownership | Service ID, team owner, tenant mapping | Catalog/IAM source | Một phần | Backup, audit, strict access |
+| Resource inventory | Provider resource IDs, environment, bindings | Catalog + provider reconciliation | Có thể đối soát nhưng không suy đoán | Durable state và reconciliation |
+| Workflow state | Current step, attempts, terminal status | Workflow store | Không luôn tái tạo chính xác | Durable transaction/state history |
+| Queue state | Pending commands/events | Broker + outbox/inbox | Có thể tái phát từ source nếu có | Replication, retention, replay |
+| Policy/config | Version, approval, policy epoch | Policy/config registry | Có thể lấy từ version control nhưng cần integrity | Signed version, backup, rollback |
+| Deployment state | Desired version, artifact digest, rollout | Git/deployment controller/runtime | Một phần | Versioned desired state và actual-state reconciliation |
+| Secrets/keys | Credential material, encryption keys | Secret manager/KMS | Không thể tự tái tạo giá trị cũ | Encrypted backup, access separation, rotation |
+| Audit history | Actor, action, decision, timestamp | Immutable audit store | Không dễ tái tạo | Retention, integrity, isolated backup |
+| Derived view/cache | Search index, dashboard projection | Primary catalog/event source | Thường có | Rebuild procedure và freshness marker |
+| Temporary state | Locks, leases, short-lived tokens | Coordination service | Thường tái cấp được | TTL, fencing và safe expiry |
 
-Dự phòng hiệu quả cần tránh các bản sao cùng phụ thuộc một failure domain. Hai database replica ở cùng rack hoặc cùng zone có thể cùng mất khi một sự cố hạ tầng xảy ra.
+### 2.1. Source of truth và derived projection
 
-### 11.1. Các failure domain cần xem xét
+Một service catalog có thể lưu dữ liệu chính trong relational database và đẩy event sang search index. Search index là projection để truy vấn nhanh, không nhất thiết là nguồn sự thật. Khi index bị mất, có thể rebuild từ primary store và event log. Nếu cả primary store lẫn event history đều mất, projection không đủ để phục hồi owner, dependency hoặc resource identity một cách đáng tin cậy.
 
-- Process/container.
-- Node/host.
-- Rack hoặc availability zone.
-- Region.
-- Cloud account/project/subscription.
-- Network, DNS, load balancer và identity provider.
-- External SaaS/vendor.
-- Credential, KMS/HSM và certificate authority.
-- Operator error hoặc policy rollout lỗi.
+Mỗi dataset cần ghi rõ:
+- Authoritative source.
+- Consumer/projection.
+- Version/schema.
+- Rebuild procedure.
+- Retention và backup policy.
+- Owner chịu trách nhiệm.
+- Cách xác định freshness/completeness.
 
-### 11.2. Dependency graph
+### 2.2. Phân biệt dữ liệu có thể tái tạo và không thể tái tạo
 
-Vẽ dependency graph từ API đến database, queue, identity, secret manager, provider API và notification. Với mỗi dependency, ghi:
+Ví dụ:
+- Dashboard cache có thể rebuild từ metrics backend.
+- Catalog search index có thể rebuild từ catalog database.
+- Workflow step history có thể cần audit/event store để biết thao tác nào đã chạy.
+- Secret plaintext thường không thể suy ra từ hash hoặc reference.
+- Provider resource ID cần lưu hoặc có khả năng discover/ reconcile từ provider.
+- Approval record cần giữ actor, policy version và thời điểm để audit.
 
-- Criticality và failure mode.
-- Timeout/retry behavior.
-- Fallback hoặc degraded mode.
-- RPO/RTO và support owner.
-- Cách quan sát và runbook.
-- Khả năng restore độc lập.
+Đừng gọi dữ liệu là “rebuildable” chỉ vì có thể chạy lại một script. Rebuild phải bảo toàn identity, ownership, side effects, audit và security semantics.
 
-### 11.3. Tránh common-mode failure
+## 3. Đặt RPO và RTO theo từng data/service class
 
-Nếu primary và backup dùng chung một credential admin, cùng account hoặc cùng automation pipeline, một lỗi bảo mật hoặc thao tác nhầm có thể xóa cả hai. Backup, failover control và audit cần có ranh giới quyền độc lập phù hợp.
+**Recovery Point Objective (RPO)** là lượng dữ liệu tối đa có thể chấp nhận mất, biểu diễn bằng thời gian. **Recovery Time Objective (RTO)** là thời gian tối đa mục tiêu để khôi phục capability sau outage. Hai mục tiêu khác nhau và cần gắn với service/data class.
 
-### 11.4. Capacity của standby
+| Capability | RPO ví dụ | RTO ví dụ | Lý do |
+|---|---:|---:|---|
+| Service catalog primary | 5 phút | 30 phút | Mất owner/resource metadata ảnh hưởng nhiều service |
+| Workflow state | 0–1 phút hoặc durable commit | 15 phút | Tránh mất side effect đang chạy |
+| Provisioning queue | 0 cho acknowledged durable messages theo contract | 15 phút | Không làm mất request đã accepted |
+| Search projection | 1 giờ | 2 giờ | Có thể rebuild từ primary |
+| Template registry | 1 giờ | 1 giờ | Có thể khôi phục từ versioned source |
+| Audit history | Theo compliance contract, có thể gần 0 | Theo incident process | Cần integrity và truy vết |
+| Secret metadata/keys | Theo KMS recovery contract | Theo security tier | Mất key có thể khiến backup không đọc được |
+| Dashboard cache | 1 ngày | 4 giờ | Có thể tái tạo từ nguồn khác |
 
-Standby cần đủ capacity để gánh tải cần thiết trong failure mode. Nếu chỉ có 10% capacity, failover có thể thành công về kỹ thuật nhưng API timeout dưới tải. Cần kiểm tra throughput, queue backlog catch-up và database connection limits sau khi chuyển tải.
+Các giá trị chỉ minh họa. RPO=0 không thể chỉ ghi trong tài liệu; phải xác định durability acknowledgement, replication mode, failure scope và semantics của commit. RTO phải tính cả detection, decision, restore, validation, DNS/traffic switch và reconciliation, không chỉ thời gian database process khởi động.
 
-## 12. Degraded mode và thứ tự ưu tiên khi dependency lỗi
+### 3.1. Chọn mục tiêu theo business impact
 
-Khi một dependency mất, IDP không nhất thiết phải dừng mọi capability. Cần xác định thao tác nào có thể tiếp tục an toàn và thao tác nào phải tạm dừng.
+Câu hỏi:
+- Nếu mất 5 phút workflow events, có thể tạo resource trùng không?
+- Nếu catalog mất 30 phút thay đổi gần nhất, service owner hoặc tenant mapping có sai không?
+- Nếu queue mất job cleanup, tài nguyên có phát sinh chi phí hoặc rủi ro bảo mật?
+- Nếu audit mất event, có vi phạm điều tra hoặc compliance?
+- Nếu search index mất, developer có thể truy vấn primary store tạm thời không?
 
-### 12.1. Ví dụ degraded mode
+Một RPO/RTO chung cho toàn IDP thường không phản ánh đúng mức criticality.
 
-| Dependency lỗi | Có thể tiếp tục | Nên tạm dừng hoặc giới hạn |
+### 3.2. RTO thực tế là tổng nhiều giai đoạn
+
+\[
+T_{\text{recovery}} =
+T_{\text{detect}} +
+T_{\text{decide}} +
+T_{\text{restore}} +
+T_{\text{validate}} +
+T_{\text{reconcile}} +
+T_{\text{switch}}
+\]
+
+Nếu restore database mất 10 phút nhưng đối soát provider resource mất 2 giờ, RTO của provisioning capability không phải 10 phút.
+
+## 4. Thiết kế HA cho state stores
+
+Chọn datastore theo consistency, transaction, write pattern, query, durability và operational skills. Không chọn chỉ vì có nút “multi-AZ”.
+
+### 4.1. Các pattern phổ biến
+
+| Pattern | Ưu điểm | Rủi ro/đánh đổi |
 |---|---|---|
-| Search index | Xem service detail từ authoritative store nếu còn khả dụng | Tìm kiếm nâng cao hoặc query đắt tiền |
-| Notification provider | Lưu operation state và retry notification | Không được giả định user đã nhận approval/page |
-| Cloud provider API | Đọc catalog/cache và xem operation history | Provisioning resource mới tới provider đó |
-| Queue broker | Read-only catalog nếu database khỏe | Nhận write operation cần async processing, trừ khi có durable fallback |
-| Policy service | Dùng policy cache đã xác minh trong giới hạn cho phép | Operation nhạy cảm khi policy freshness không đảm bảo |
-| Secrets manager | Xử lý operation không cần secret access | Tạo/deploy workload cần credential mới |
+| Single primary + synchronous standby | Failover với RPO thấp | Write latency, quorum/availability trade-off |
+| Multi-node quorum cluster | Chịu lỗi node theo quorum | Cần hiểu majority, split brain và topology |
+| Multi-region active-passive | DR rõ, có thể cô lập region | Replication lag và failover complexity |
+| Multi-region active-active | Local write/read và geographic availability | Conflict resolution, consistency và fencing khó |
+| Managed database HA | Giảm toil vận hành | Phải hiểu provider SLA, failover behavior và export |
+| Append-only event store + projection | Replay/rebuild projection | Schema evolution và retention/cost |
 
-### 12.2. Read-only mode
+### 4.2. Synchronous và asynchronous replication
 
-Read-only mode có thể giữ khả năng xem service metadata, deployment history hoặc tài liệu trong lúc write path được khôi phục. Cần bảo đảm UI và API trả lỗi rõ cho write operations, không âm thầm xếp request vào nơi không bền vững.
+- **Synchronous replication:** commit thường chờ replica xác nhận theo durability contract. Giảm data loss nhưng có thể tăng latency hoặc mất write availability khi quorum/replica không đủ.
+- **Asynchronous replication:** primary có thể commit trước khi replica nhận dữ liệu. Latency thấp hơn, nhưng failover có thể mất các commit gần nhất.
 
-### 12.3. Admission control và priority
+Cần xác minh semantics của datastore: “replica acknowledged” có nghĩa đã flush disk, ghi vào WAL, hay chỉ nhận vào memory? Managed service có thể có nhiều mức durability. Hãy dùng tài liệu và failure test của đúng sản phẩm.
 
-Khi backlog tăng, IDP có thể giới hạn request mới, áp quota hoặc ưu tiên operation phục hồi/critical. Không nên để retry storm làm tăng tải lên dependency đang lỗi. Thông báo cho developer cần nêu operation nào bị trì hoãn và cách theo dõi.
+### 4.3. Quorum và failure domains
 
-### 12.4. Cache và stale data
+Trong hệ thống quorum, cần majority để tiến hành một số thao tác. Ba node đặt cùng một rack không bảo vệ trước mất rack. Phân bố node theo AZ/zone và network path; đảm bảo failure domain thực sự độc lập.
 
-Cache có thể giúp đọc catalog trong thời gian ngắn, nhưng cần hiển thị thời điểm cập nhật và giới hạn freshness. Không dùng cache stale để quyết định owner, entitlement hoặc policy nhạy cảm nếu có nguy cơ cấp quyền sai.
+Không ép cluster tiếp tục ghi khi không còn quorum bằng cách tạo primary thứ hai. Điều đó có thể dẫn tới split brain và divergent writes.
 
-## 13. Quy trình failover và phục hồi
+### 4.4. Transaction boundary
 
-Failover là chuyển workload sang thành phần/replica dự phòng. Recovery bao gồm đưa state và workflow về trạng thái an toàn, xác minh dữ liệu và khôi phục đầy đủ chức năng.
+Một workflow update có thể cần ghi:
+1. Workflow state.
+2. Resource operation intent.
+3. Outbox event.
 
-### 13.1. Quy trình failover database
+Nếu ba thao tác không atomic, process crash có thể tạo state “RUNNING” nhưng không có event để worker xử lý. Dùng transaction phù hợp, outbox pattern hoặc reconciliation để bảo đảm state và event có thể được đối soát.
 
-1. Xác nhận primary thực sự lỗi và không thể tiếp tục phục vụ.
-2. Xác định replica candidate và replication lag.
-3. Fence hoặc ngăn primary cũ nhận write.
-4. Promote replica theo cơ chế được hỗ trợ.
-5. Chuyển connection endpoint/secret/config nếu cần.
-6. Kiểm tra database health, schema và consistency.
-7. Mở write traffic theo từng bước.
-8. Theo dõi error rate, connection pool và operation state.
-9. Ghi nhận transaction có thể mất theo RPO và thực hiện reconciliation.
+## 5. Backup: bảo vệ trước corruption và thao tác sai
 
-### 13.2. Khôi phục queue
+Một backup tốt cần có:
+- Full/incremental snapshot hoặc base backup.
+- Transaction log/WAL/binlog archive nếu cần point-in-time recovery.
+- Encryption at rest và in transit.
+- Key recovery plan độc lập.
+- Retention/immutability phù hợp.
+- Access tách biệt với production administrator.
+- Cross-account hoặc cross-region copy khi cần.
+- Backup catalog, timestamps, checksums và restore instructions.
 
-- Xác minh broker cluster và replica state.
-- Kiểm tra message chưa ack, offset/consumer position và retention.
-- Khởi động consumer theo concurrency có giới hạn.
-- Theo dõi oldest message age, duplicate rate và DLQ.
-- Replay DLQ theo batch sau khi xác minh idempotency.
-- Đối chiếu operation database với provider side effects.
+### 5.1. Snapshot không phải restore proof
 
-### 13.3. Khôi phục workflow/controller
+Một snapshot có thể thành công nhưng:
+- Thiếu transaction log để restore tới thời điểm cần.
+- Key encryption không còn truy cập.
+- Schema/version không tương thích.
+- Restore tạo database nhưng application không khởi động.
+- Data corruption đã tồn tại trước snapshot.
+- Replica đã sao chép nhầm thao tác xóa.
+- Backup account có quyền bị compromise cùng production.
 
-Worker mới lấy lease của operation hết hạn, đọc checkpoint và xác minh provider state trước khi tiếp tục. Controller khởi động lại cần load desired revision và reconcile idempotently. Không reset tất cả operation về `pending` vì điều đó có thể tạo side effect trùng.
+Vì vậy, phải kiểm thử restore định kỳ, đo RTO thực tế và xác minh data integrity.
 
-### 13.4. Restore database từ backup
+### 5.2. Point-in-time recovery
 
-1. Chọn recovery point phù hợp với incident timeline.
-2. Restore vào môi trường cô lập.
-3. Kiểm tra schema, record integrity và audit.
-4. Xác định transaction/operation sau recovery point.
-5. Đối chiếu provider resource và queue event.
-6. Rebuild derived indexes/read models.
-7. Reconcile catalog với external systems.
-8. Chỉ mở write traffic khi consistency và ownership được xác nhận.
+Với datastore hỗ trợ log-based recovery:
+1. Chọn base backup hợp lệ.
+2. Xác minh log chain liên tục.
+3. Chọn target timestamp trước khi corruption/deletion xảy ra.
+4. Restore vào isolated environment.
+5. Kiểm tra schema, counts, checksums và referential integrity.
+6. Chạy application compatibility checks.
+7. Quyết định cutover theo incident plan.
 
-### 13.5. Failback
+Không restore trực tiếp đè production trước khi hiểu blast radius và có bản bảo toàn hiện trạng để điều tra.
 
-Sau khi primary cũ phục hồi, không tự động chuyển traffic về ngay. Cần đồng bộ dữ liệu từ active site hiện tại, kiểm tra fencing, replication và consistency; sau đó lên kế hoạch failback có thể quan sát và có rollback path.
+### 5.3. Backup của state không chỉ là database
 
-## 14. Ví dụ end-to-end: provisioning database khi queue và control service gặp lỗi
+IDP có thể cần backup:
+- Database/catalog/workflow stores.
+- Queue/event logs và dead-letter stores.
+- Object storage chứa artifacts/config.
+- Policy/template registry.
+- KMS/secret metadata và recovery materials theo quy trình bảo mật.
+- Audit logs.
+- DNS/network/identity configuration.
+- IaC và deployment manifests.
 
-Giả sử developer yêu cầu tạo PostgreSQL cho `orders-api`. API tạo operation record và outbox event, sau đó publisher gửi event vào durable queue. Worker gọi cloud provider, tạo database, lưu resource ID, tạo secret reference và cập nhật catalog.
+Không lưu secret plaintext vào cùng backup không bảo vệ; cần encryption, key custody và access separation.
 
-### 14.1. Trường hợp worker chết sau khi provider tạo database
+## 6. Disaster recovery: region, account và identity
 
-Provider đã tạo database nhưng worker chết trước khi cập nhật operation state. Khi message được giao lại, worker không được gọi create lần nữa một cách mù quáng. Nó dùng idempotency key hoặc deterministic resource tag để query provider, tìm database đã tạo, sau đó ghi resource ID và tiếp tục bước còn thiếu.
+DR lớn hơn database replication. Một region có thể mất cùng lúc compute, network, KMS endpoint, private DNS và provider API access.
 
-### 14.2. Trường hợp queue broker outage
+### 6.1. DR topology
 
-API có thể ghi request vào database/outbox nếu transaction store còn khỏe, nhưng không nên trả trạng thái `queued` nếu event chưa được publish theo semantics đã định nghĩa. Outbox publisher retry khi broker phục hồi. UI hiển thị `accepted/pending_dispatch` và operation ID để developer theo dõi.
+| Topology | Mô tả | Phù hợp khi |
+|---|---|---|
+| Backup/restore | Khôi phục tại region khác sau disaster | RTO dài hơn, chi phí thấp |
+| Pilot light | Một phần hạ tầng/identity/network đã sẵn sàng | Muốn giảm thời gian khởi động |
+| Warm standby | Control services và datastore replica chạy ở quy mô nhỏ | RTO trung bình/thấp |
+| Hot standby | Stack dự phòng sẵn sàng nhận traffic | Critical capability, chi phí cao |
+| Active-active | Nhiều region cùng phục vụ | Cần latency/availability cao và có conflict model |
 
-Nếu không có durable outbox hoặc broker fallback, API cần từ chối write operation với lỗi retryable rõ ràng thay vì trả thành công giả.
+Không chọn topology theo nhãn. Đo thời gian thực tế để phục hồi DNS, secrets, identity, certificates, queue, worker, provider access và data consistency.
 
-### 14.3. Trường hợp database primary failover
+### 6.2. Tách blast radius của backup và recovery
 
-API replicas có thể tiếp tục phục vụ read nếu routing hỗ trợ, nhưng write operations cần chờ database failover và fencing hoàn tất. Sau khi replica được promote, connection pool reconnect. Publisher đọc lại outbox theo checkpoint; consumer dùng inbox/idempotency để tránh event lặp tạo database trùng.
+- Dùng backup account/project có quyền riêng.
+- Hạn chế production workload sửa/xóa backup.
+- Bảo vệ encryption keys và recovery credentials.
+- Immutable/WORM retention khi phù hợp.
+- Alert khi backup bị xóa, policy thay đổi hoặc job không chạy.
+- Có break-glass access được diễn tập và audit.
+- Kiểm tra khả năng restore khi identity provider chính không sẵn sàng.
 
-### 14.4. Trường hợp catalog restore bị lùi thời gian
+### 6.3. Active-active không tự động tốt hơn
 
-Nếu database restore về trước thời điểm database cloud được tạo, catalog có thể không có resource mapping. Reconciliation job tìm resource theo operation tag/service ID, xác minh owner và tạo lại mapping. Resource không rõ owner được đưa vào orphan review queue, không tự động xóa.
+Active-active có thể cần xử lý:
+- Hai region cùng tạo resource cho một request.
+- Catalog write conflict.
+- Workflow lease bị cấp đồng thời.
+- Sequence/event ordering khác nhau.
+- Duplicate provisioning.
+- Policy version không đồng bộ.
+- Region partition nhưng cả hai phía vẫn nhận write.
 
-### 14.5. Điều kiện đóng operation
+Nếu domain không có conflict-resolution semantics rõ, active-passive có thể an toàn hơn.
 
-Operation chỉ `succeeded` khi database tồn tại và đạt health criteria, secret reference/policy được tạo, catalog mapping được lưu và các bước cần thiết hoàn tất. Queue ack sau khi kết quả bền vững được ghi nhận. Nếu một bước chưa hoàn tất, operation phải giữ trạng thái partial/retryable hoặc cần manual intervention.
+## 7. Split brain, leader election và fencing
 
-## 15. Observability cho state, queue và control services
+Split brain xảy ra khi hai node/region cùng tin mình là leader và cùng ghi vào state hoặc thực hiện side effects.
 
-Không thể vận hành dự phòng nếu không biết state đang stale, queue đang backlog hoặc controller không reconcile.
+### 7.1. Vì sao leader lease thôi chưa đủ?
 
-### 15.1. Database indicators
+Một worker có thể mất kết nối tới coordinator, lease hết hạn, worker khác được bầu làm leader. Worker cũ có thể vẫn đang chạy và tiếp tục gọi provider. Nếu không có fencing, cả hai có thể thực hiện cùng một thao tác.
 
-- Replication lag và replica health.
-- Primary role, failover event và quorum status.
-- Connection pool saturation và transaction latency.
-- Error/timeout rate và deadlock.
-- Backup age, last successful backup và WAL/binlog archive lag.
-- Restore test result và measured recovery duration.
-- Storage utilization và growth forecast.
+### 7.2. Fencing token
 
-### 15.2. Queue indicators
+Mỗi lần cấp lease/leadership có một epoch hoặc fencing token tăng đơn điệu. Downstream state store/provider adapter kiểm tra token và từ chối token cũ hơn. Chỉ kiểm tra lease ở client là chưa đủ nếu client cũ bị partition nhưng vẫn gửi side effect.
 
-- Queue depth và oldest message age.
-- Consumer lag và processing throughput.
-- Retry count, redelivery rate và DLQ size.
-- Publish/ack latency và broker replica health.
-- Message retention headroom.
-- Backpressure/throttle event.
+~~~text
+Leader A receives fencing token 41
+Leader A pauses / network partition
+Lease expires
+Leader B receives fencing token 42
+Leader B executes operation with token 42
+Leader A resumes and sends operation with token 41
+State boundary rejects token 41 as stale
+~~~
 
-### 15.3. Workflow/controller indicators
+Không phải mọi cloud provider API đều hỗ trợ fencing token. Khi không thể truyền fencing tới downstream, cần dùng idempotency keys, single-writer ownership, provider-side conditional operations và reconciliation.
 
-- Operation count theo state và age.
-- Workflow stuck/expired lease count.
-- Reconcile latency và error rate.
-- Controller leader changes và lease renewal failures.
-- Duplicate operation detection.
-- Orphan resource count và reconciliation drift.
-- Worker saturation, restart và queue wait time.
+### 7.3. Lock/lease semantics
 
-### 15.4. SLO theo capability
+- Lease duration lớn hơn heartbeat jitter nhưng đủ ngắn để failover.
+- Renewal có timeout và monotonic clock phù hợp.
+- Lease owner có identity duy nhất.
+- Epoch không bị reset khi failover.
+- Side effect kiểm tra fencing/ownership.
+- Stale leader không được tự gia hạn sau partition.
+- Recovery ghi audit và phát hiện duplicate attempts.
 
-Đo provisioning API acceptance, operation completion, catalog read availability và deployment control riêng. Một request được `202 Accepted` không có nghĩa operation đã hoàn tất. SLO nên xác định rõ điểm bắt đầu/kết thúc và loại failure được tính.
+## 8. Dự phòng durable queues
 
-### 15.5. Alert phải có hành động
+Queue trong IDP có thể chứa provisioning, deployment, cleanup, approval notification, catalog reconciliation và scheduled jobs. Mất queue có thể làm mất intent; duplicate hoặc sai thứ tự có thể tạo side effect nguy hiểm.
 
-Alert như “queue depth cao” nên liên kết dashboard, oldest message age, consumer health, DLQ, runbook throttle/replay và owner. Alert “replication lag cao” cần chỉ rõ primary/replica, RPO risk và runbook failover. Không chỉ page theo CPU khi tín hiệu thực sự là operation backlog hoặc consistency risk.
+### 8.1. Delivery semantics
 
-## 16. Kiểm thử resilience và disaster recovery
+| Semantics | Ý nghĩa | Hệ quả |
+|---|---|---|
+| At-most-once | Message tối đa một lần, có thể mất | Không phù hợp cho intent quan trọng nếu không có source khác |
+| At-least-once | Có thể delivery nhiều lần | Consumer phải idempotent |
+| Effectively-once | Hệ thống phối hợp dedup/idempotency để đạt hiệu ứng một lần | Cần state và key bền vững |
+| Exactly-once | Guarantee trong phạm vi được định nghĩa cụ thể | Không suy rộng qua mọi external side effect |
 
-Kiểm thử cần xác minh hệ thống phục hồi đúng, không chỉ chứng minh một replica có thể khởi động.
+Không hứa “exactly once” cho workflow gọi nhiều provider nếu provider không tham gia transaction. Thực tế thường dùng at-least-once delivery cộng idempotent operations và reconciliation.
 
-### 16.1. Failure scenarios
+### 8.2. Acknowledgement và durability
 
-- Kill API instance trong lúc nhận request.
-- Kill worker sau provider side effect nhưng trước khi persist result.
-- Dừng broker leader hoặc làm replica mất quorum.
-- Tăng latency và packet loss giữa service và database.
-- Failover database primary và kiểm tra fencing.
-- Làm policy/identity/secret provider unavailable.
-- Restart controller khi đang reconcile resource.
-- Restore database về recovery point trước một operation.
-- Làm search index mất dữ liệu và rebuild từ source.
-- Tạo duplicate/out-of-order message.
-- Làm một region mất kết nối với region còn lại.
+Một message chỉ nên được ACK khi:
+- Consumer đã xử lý và persist outcome phù hợp; hoặc
+- Work đã được chuyển an toàn sang durable state khác.
 
-### 16.2. Chaos engineering có phạm vi
+Nếu ACK ngay khi nhận vào memory rồi process crash, message có thể mất. Nếu ACK sau side effect nhưng trước khi persist state, retry có thể tạo duplicate. Cần thiết kế transaction boundary hoặc outbox/inbox.
 
-Thử nghiệm cần có hypothesis, blast radius, stop condition, owner và rollback. Bắt đầu ở staging hoặc một nhóm consumer nhỏ. Không gây lỗi production diện rộng chỉ để xác nhận dashboard có alert.
+### 8.3. Queue replication và retention
 
-### 16.3. Disaster recovery exercise
+Xác định:
+- Replication factor/quorum.
+- Durable publish acknowledgement.
+- Message retention/TTL.
+- Maximum message size.
+- Disk capacity and alert thresholds.
+- Consumer offset/checkpoint durability.
+- Replication lag and failover semantics.
+- Cross-zone/region replication.
+- Backup/export và replay window.
 
-Định kỳ thực hiện bài tập restore database, promote standby, replay queue, rebuild index và reconcile external resources. Ghi thời gian thực tế, dữ liệu mất/khôi phục, bước thủ công và điểm chưa đạt RPO/RTO.
+Queue replicated vẫn có thể mất message nếu retention hết, operator xóa topic hoặc producer không kiểm tra publish result.
 
-### 16.4. Kiểm thử sau thay đổi kiến trúc
+## 9. Outbox, inbox và idempotency để không mất hoặc nhân đôi workflow
 
-Thay đổi broker topology, database version, queue retention, workflow schema hoặc controller leader election có thể làm thay đổi semantics recovery. Cần chạy lại test liên quan sau các thay đổi này.
+### 9.1. Transactional outbox
 
-## 17. Những sai lầm thường gặp
+Khi API nhận request, ghi workflow state và outbox record trong cùng transaction. Một relay đọc outbox và publish message. Nếu relay crash sau publish nhưng trước khi đánh dấu sent, nó có thể publish lại; consumer phải deduplicate.
 
-- **Coi replica là backup:** thao tác xóa nhầm hoặc corruption được replicate sang replica. Cần backup độc lập và PITR.
-- **Không phân biệt authoritative state với cache:** restore sai nguồn hoặc dùng stale projection để cấp resource. Gắn ownership và rebuild path.
-- **Retry mọi message vô hạn:** tạo retry storm và làm provider quá tải. Phân loại lỗi, backoff, giới hạn attempt và DLQ.
-- **Giả định exactly-once end-to-end:** external API có thể thực hiện side effect trước khi response mất. Dùng idempotency và reconciliation.
-- **Ghi database rồi publish queue riêng:** crash ở giữa làm mất event. Dùng transactional outbox.
-- **Không fencing primary cũ:** split-brain và hai writer cùng hoạt động. Dùng quorum/lease/fencing phù hợp.
-- **Reset workflow về pending sau restart:** operation đã tạo resource có thể chạy lại. Lưu checkpoint và query provider state.
-- **Scale mọi worker chung một pool:** job không critical chiếm hết capacity. Tách queue/pool theo capability và priority.
-- **Fail-open khi policy service lỗi:** thao tác không được authorize có thể đi qua. Định nghĩa degraded policy behavior rõ.
-- **Restore database mà không reconcile provider:** resource tồn tại nhưng catalog không biết hoặc ngược lại. Reconcile trước khi mở write path.
-- **Chọn active-active mà không có conflict model:** state divergence và duplicate operation. Xác định writer/partition/consistency trước.
-- **Không kiểm thử restore:** backup có thể hỏng hoặc thiếu key/config. Restore định kỳ và đo RTO thực tế.
-- **Chỉ theo dõi CPU và memory:** bỏ qua queue age, replication lag và operation stuck. Dùng chỉ số theo capability.
+~~~mermaid
+sequenceDiagram
+    participant API as IDP API
+    participant DB as State DB
+    participant Relay as Outbox Relay
+    participant Q as Durable Queue
+    participant Worker as Workflow Worker
+    API->>DB: Transaction: workflow + outbox
+    DB-->>API: Commit accepted request
+    Relay->>DB: Read unsent outbox rows
+    Relay->>Q: Publish event with event ID
+    Q-->>Relay: Durable acknowledgement
+    Relay->>DB: Mark outbox delivered
+    Q->>Worker: Deliver message (at least once)
+    Worker->>DB: Inbox/dedup + state transition
+    Worker->>Worker: Execute idempotent step
+~~~
 
-## 18. Checklist thiết kế dự phòng cho IDP control plane
+### 9.2. Consumer inbox/dedup
 
-Trước khi đưa một control-plane capability vào production, hãy xác nhận:
+Consumer có thể lưu event ID đã xử lý cùng transaction với state transition. Nếu event đến lần nữa, consumer nhận ra duplicate và không thực hiện side effect lại. Dedup record cần retention dài hơn maximum replay/retry horizon.
 
-- [ ] Đã lập bản đồ API, database, queue, workflow, controller, identity và external dependencies.
-- [ ] State được phân loại thành authoritative, derived, ephemeral, operation, queue và audit data.
-- [ ] Có source of truth và rebuild path rõ cho từng read model/cache.
-- [ ] RPO/RTO/SLO được xác định theo capability và criticality.
-- [ ] Database có HA topology, quorum/fencing và connection failover behavior.
-- [ ] Có backup độc lập, PITR, immutable/isolated copy và restore test.
-- [ ] Backup/restore có quyền và key recovery được kiểm soát.
-- [ ] Queue có durability, replication, ack semantics, retention và capacity headroom.
-- [ ] Consumer idempotent; có retry/backoff, DLQ và replay procedure.
-- [ ] Transactional outbox/inbox được dùng khi cần đảm bảo state-event consistency.
-- [ ] Operation state machine có checkpoint, lease, timeout và compensation.
-- [ ] Worker restart không tạo side effect trùng; provider state được reconcile trước retry.
-- [ ] Controller có leader/fencing hoặc sharding strategy phù hợp.
-- [ ] Reconcile loop idempotent và không reset desired state khi lỗi tạm thời.
-- [ ] Degraded mode/read-only behavior được định nghĩa theo dependency failure.
-- [ ] Failover có quy trình fence, promote, verify, traffic switch và failback.
-- [ ] External resource reconciliation được thực hiện sau database restore.
-- [ ] Metrics theo dõi replication lag, backup age, queue age, DLQ, stuck operation và reconcile latency.
-- [ ] Có failure injection, chaos test và disaster recovery exercise định kỳ.
-- [ ] Runbook, owner, escalation và communication path được duy trì.
+### 9.3. Idempotency key theo logical operation
 
-Thiết kế dự phòng cho dữ liệu trạng thái, hàng đợi và dịch vụ điều khiển giúp IDP tiếp tục điều phối an toàn khi một thành phần bị lỗi. Database HA bảo vệ khả năng phục vụ nhưng cần backup và restore test để chống mất dữ liệu; queue bền vững cần idempotency và reconciliation để xử lý message lặp hoặc side effect không rõ; controller và worker cần state machine, lease và fencing để tiếp tục công việc mà không tạo thay đổi trùng. Khi RPO/RTO, failure domains, degraded mode và recovery runbook được xác định theo từng capability, đội nền tảng có thể khôi phục control plane có kiểm chứng và giữ cho tài nguyên thực tế nhất quán với trạng thái mà IDP quản lý.
+Một provisioning request nên có stable idempotency key, ví dụ theo tenant + request ID + operation type. Không dùng timestamp ngẫu nhiên mỗi lần retry. Provider resource name/tag có thể mang correlation reference để reconciliation tìm resource đã tạo.
+
+### 9.4. External side effects
+
+Nếu provider không hỗ trợ idempotency:
+- Kiểm tra resource tồn tại trước khi tạo.
+- Dùng deterministic resource name/tag nếu policy cho phép.
+- Lưu provider operation ID.
+- Dùng conditional create/update.
+- Reconcile trước khi retry.
+- Đưa vào NEEDS_ATTENTION nếu không thể xác định kết quả.
+
+## 10. Ordering, partitioning và workflow dependencies
+
+Không phải mọi message cần global ordering. Global order có thể giảm throughput và tăng blast radius. Thường chỉ cần ordering theo logical entity/resource.
+
+| Ordering scope | Ví dụ | Rủi ro nếu sai thứ tự |
+|---|---|---|
+| Per service | Register → deploy → retire | Deploy trước register hoặc update sau retire |
+| Per resource | Create → bind secret → delete | Bind vào resource đã xóa |
+| Per environment | Promote version 8 → version 9 | Version cũ ghi đè version mới |
+| Per workflow | Step A → Step B → verify | B chạy trước A |
+| Global | Ít khi cần | Head-of-line blocking |
+
+Partition key cần chọn để giữ ordering trong scope cần thiết và phân bố tải hợp lý. Một key quá tập trung có thể tạo hot partition; key quá phân tán có thể làm mất ordering.
+
+### 10.1. Version và compare-and-set
+
+State transition nên kiểm tra version/expected state. Ví dụ worker chỉ chuyển workflow từ QUEUED sang RUNNING nếu version còn khớp; stale message không thể ghi đè terminal state. Dùng optimistic concurrency, compare-and-set hoặc transaction tùy datastore.
+
+### 10.2. Delayed và scheduled messages
+
+Một scheduled cleanup job có thể được gửi lại sau khi worker failover. Message nên mang due time, resource lifecycle version và idempotency key. Trước khi xóa, consumer kiểm tra resource còn thuộc preview đã hết TTL hay đã được gia hạn.
+
+## 11. Retry, backpressure, dead-letter và replay
+
+Retry có thể giúp vượt qua lỗi tạm thời, nhưng retry không giới hạn làm queue và provider sụp đổ nặng hơn.
+
+### 11.1. Retry policy
+
+- Phân loại retryable vs terminal errors.
+- Exponential backoff với jitter.
+- Maximum attempts và total retry duration.
+- Deadline theo journey.
+- Per-provider concurrency/rate limit.
+- Circuit breaker khi dependency degraded.
+- Không retry authorization deny hoặc invalid input vô hạn.
+- Không retry side effect không idempotent khi outcome chưa rõ.
+
+### 11.2. Backpressure
+
+Khi worker không xử lý kịp:
+- Giới hạn producer admission/concurrency.
+- Giữ queue bounded theo storage budget.
+- Ưu tiên critical recovery/cleanup theo policy.
+- Trả trạng thái QUEUED với age/estimate nếu chấp nhận.
+- Từ chối sớm request mới nếu không thể bảo đảm deadline.
+- Bảo vệ provider rate limit.
+- Cảnh báo oldest age, backlog growth và disk usage.
+
+Queue depth không đủ; đo oldest message age và deadline breach.
+
+### 11.3. Dead-letter queue (DLQ)
+
+Đưa message vào DLQ khi:
+- Retry budget hết.
+- Payload/schema không hợp lệ.
+- Consumer gặp lỗi terminal.
+- Không thể xử lý an toàn sau nhiều lần.
+- Message hết hạn theo contract.
+
+DLQ cần:
+- Owner và reason code.
+- Original message ID và workflow correlation.
+- Timestamp, attempt count và failure context đã được redact.
+- Retention và access policy.
+- Replay authorization và audit.
+- Dashboard về age/volume.
+- Quy trình sửa nguyên nhân trước replay.
+
+Không replay hàng loạt DLQ khi chưa hiểu side effect; có thể tạo lại resource, gửi notification trùng hoặc ghi đè state mới.
+
+## 12. Backup và DR cho queue/event data
+
+Queue durability không tự giải quyết mọi disaster. Cần quyết định event nào là nguồn sự thật và event nào chỉ là transport.
+
+- Nếu workflow state + outbox là source of truth, queue có thể được rebuild từ outbox chưa delivered.
+- Nếu queue là nơi duy nhất lưu message đã ACK, cần replication/backup phù hợp với RPO.
+- Nếu event log là audit source, cần retention/integrity và backup độc lập.
+- Nếu consumer offsets mất, replay có thể tạo duplicate; dedup store phải còn.
+- Nếu queue được restore từ snapshot, cần biết snapshot thời điểm nào và consumer offset tương ứng.
+
+### 12.1. Recovery sequence cho queue
+
+1. Xác minh broker cluster và storage.
+2. Xác định committed/durable offsets.
+3. Khôi phục topic/partition metadata.
+4. Khôi phục consumer groups/checkpoints nếu phù hợp.
+5. Đối soát outbox/inbox và workflow state.
+6. Rebuild hoặc replay message theo batch nhỏ.
+7. Giới hạn concurrency để tránh provider overload.
+8. Theo dõi duplicate, DLQ, oldest age và side effects.
+9. Xác minh terminal outcomes và catalog consistency.
+
+Không khôi phục queue và consumer offsets độc lập mà không kiểm tra mối quan hệ; có thể skip hoặc replay message.
+
+## 13. Control services: stateless replicas và stateful coordination
+
+API service nên stateless khi có thể: request state bền vững ở datastore, session/identity được quản lý phù hợp, instance có thể thay thế. Điều này giúp scale và failover dễ hơn.
+
+| Component | Pattern dự phòng | State cần bảo vệ |
+|---|---|---|
+| Portal/API gateway | Multi-replica, health-based routing | Session/config externalized |
+| Catalog API | Multi-replica + HA datastore | Service/resource records |
+| Workflow orchestrator | Multiple replicas + leader/partition ownership | Workflow DB, leases, event state |
+| Worker pool | Horizontal replicas + durable queue | Attempt/idempotency state |
+| Policy service | Replicas + signed policy bundle/cache | Policy version/epoch |
+| Template registry | Replicas/read cache | Immutable versioned templates |
+| Scheduler | Leader election/partitioned schedule | Schedule cursor/last-run state |
+| Reconciliation controller | Multiple workers with leases/fencing | Desired/actual resource inventory |
+| Secret broker | HA service + KMS dependency | Key metadata, audit and rotation state |
+
+### 13.1. Stateless không có nghĩa không có state
+
+Một API replica có thể không lưu session local nhưng vẫn cần:
+- Request idempotency.
+- Workflow state transaction.
+- Rate limit/quota counters.
+- Authorization context.
+- Correlation metadata.
+
+Đưa state ra ngoài chỉ chuyển bài toán reliability sang datastore/queue/cache. Các dependency đó phải có HA, timeout và failure semantics.
+
+### 13.2. Leader election
+
+Các component cần singleton behavior như scheduler hoặc controller có thể dùng leader election. Cần lease, fencing, durable checkpoint và safe takeover. Nhiều replica chạy cùng lúc không nhất thiết xấu nếu operations idempotent và partitioned; một leader duy nhất cũng không tự đảm bảo không split brain.
+
+### 13.3. Health checks và readiness
+
+- Liveness chỉ xác nhận process có thể tiến triển.
+- Readiness xác nhận instance có thể nhận loại traffic tương ứng.
+- Dependency health được đo riêng.
+- Không đánh dấu tất cả replicas unready chỉ vì một optional backend lỗi.
+- Không cho replica nhận write nếu chưa xác định ownership/lease.
+- Startup cần load state/config và validate schema trước khi nhận traffic.
+
+## 14. Reconciliation: khôi phục desired state và actual state
+
+IDP điều khiển cloud/Kubernetes providers, nhưng provider có thể thực hiện side effect trước khi workflow state được ghi. Reconciliation giúp phát hiện và sửa chênh lệch.
+
+### 14.1. Desired vs actual state
+
+- **Desired state:** catalog/workflow nói resource cần tồn tại với config/version nào.
+- **Actual state:** provider đang có resource nào, trạng thái và metadata nào.
+- **Observed state:** lần cuối controller đọc provider state.
+- **Reconciled state:** kết quả so sánh và action đã được xác minh.
+
+Một controller nên:
+1. Đọc desired state/version.
+2. Đọc actual state từ provider.
+3. Tính diff.
+4. Kiểm tra policy và ownership.
+5. Thực hiện một action idempotent.
+6. Xác minh postcondition.
+7. Persist outcome và next reconcile time.
+
+### 14.2. Không tự động xóa orphan khi thiếu bằng chứng
+
+Một resource không có catalog record có thể là orphan, nhưng cũng có thể là resource vừa được tạo và workflow chưa kịp commit. Cleanup phải dùng grace period, owner/tenant tags, audit và safe discovery. Với resource nhạy cảm, chuyển NEEDS_ATTENTION để review thay vì xóa ngay.
+
+### 14.3. Drift và duplicate detection
+
+Phát hiện:
+- Provider resource không có catalog mapping.
+- Catalog record trỏ tới resource không tồn tại.
+- Hai resources cùng idempotency/correlation reference.
+- Desired config khác actual config.
+- Workflow terminal nhưng provider operation còn pending.
+- Secret binding không khớp resource lifecycle.
+
+Reconciliation phải tạo finding có owner và audit, không âm thầm ghi đè dữ liệu nguồn.
+
+## 15. HA cho policy, template, catalog và scheduler
+
+Mỗi control service có pattern dự phòng riêng.
+
+### 15.1. Policy service
+
+- Replicate policy bundle theo version.
+- Ký hoặc verify integrity.
+- Cache local có TTL và policy epoch.
+- Fail behavior theo action/data class.
+- Có emergency revocation path.
+- Không cho replica stale trở thành authority khi epoch đã bị thu hồi.
+
+### 15.2. Template registry
+
+- Template immutable/versioned.
+- Cache read-only ở region/runner.
+- Artifact digest/signature.
+- Deprecation window.
+- Không tải template mutable mới nhất trong lúc create workflow nếu cần reproducibility.
+- Giữ bản version dùng khi workflow bắt đầu.
+
+### 15.3. Service catalog
+
+- Primary database HA và backup.
+- Read replicas/cache với freshness indicator.
+- Transactional outbox cho catalog events.
+- Search projection rebuildable.
+- Optimistic concurrency cho owner/lifecycle updates.
+- Audit cho destructive changes.
+
+### 15.4. Scheduler
+
+- Persist schedule definitions và next-run cursor.
+- Leader/partition ownership có fencing.
+- Idempotent run IDs theo schedule + scheduled time.
+- Misfire policy: skip, catch-up hoặc coalesce.
+- Catch-up rate limit sau outage.
+- Không chạy hàng nghìn job cũ cùng lúc khi scheduler phục hồi.
+
+## 16. Multi-AZ và multi-region: thiết kế theo failure domain
+
+Một kiến trúc có thể có:
+- API replicas ở nhiều AZ.
+- Database quorum hoặc managed HA across AZ.
+- Queue partitions/replicas across AZ.
+- Workers phân bố theo zone.
+- Object storage có versioning/replication.
+- Backup ở account/region độc lập.
+- DR control services ở region khác.
+
+~~~mermaid
+flowchart TB
+    subgraph REGION_A["Primary region"]
+      LB["Global / regional routing"]
+      subgraph AZ_A["Zone A"]
+        API_A["IDP API replica"]
+        W_A["Workflow worker"]
+        Q_A["Queue replica"]
+      end
+      subgraph AZ_B["Zone B"]
+        API_B["IDP API replica"]
+        W_B["Workflow worker"]
+        Q_B["Queue replica"]
+      end
+      DB_A["State DB primary/quorum"]
+      LB --> API_A
+      LB --> API_B
+      API_A --> DB_A
+      API_B --> DB_A
+      W_A --> Q_A
+      W_B --> Q_B
+    end
+    subgraph REGION_B["Recovery region"]
+      API_DR["Warm standby control services"]
+      DB_DR["Replicated / restorable state"]
+      Q_DR["Queue recovery / replay"]
+    end
+    DB_A -. "replication / backup" .-> DB_DR
+    Q_A -. "replication / event recovery" .-> Q_DR
+    API_DR --> DB_DR
+~~~
+
+Sơ đồ đơn giản hóa. Thực tế cần thể hiện quorum members, broker replication, KMS, identity, network, DNS, artifact registry và ownership. Không giả định mọi dữ liệu có thể multi-write an toàn giữa hai region.
+
+### 16.1. AZ failover
+
+- Health detection không nên quá nhạy gây flapping.
+- Traffic routing cần drain connection và preserve session semantics.
+- Datastore failover cần fencing old primary.
+- Queue leadership/partition ownership cần chuyển an toàn.
+- Workers cần resume từ durable checkpoint.
+- Capacity còn lại phải chịu được load sau failover.
+
+### 16.2. Region failover
+
+- Quyết định failover có owner/incident commander.
+- Xác định replication lag và RPO thực tế.
+- Fence primary region nếu có thể còn hoạt động.
+- Promote datastore/broker theo runbook.
+- Khôi phục KMS/identity/secrets/network.
+- Khởi động control services theo dependency order.
+- Reconcile provider resources và workflow state.
+- Switch DNS/traffic.
+- Monitor duplicate/conflict và serving SLI.
+- Không tự động failback ngay khi region cũ trở lại.
+
+## 17. Recovery ordering và dependency map
+
+Một thứ tự khôi phục tham khảo:
+
+1. Network, DNS, time synchronization và emergency identity.
+2. KMS/encryption keys, secret access và certificate trust.
+3. Primary state stores và schema compatibility.
+4. Durable queues/event logs và offsets.
+5. Catalog/policy/config services.
+6. Workflow orchestrator, scheduler và controller.
+7. Worker pools và provider integrations.
+8. Portal/API read/write traffic.
+9. Search projections, dashboards và convenience services.
+10. Queue replay, reconciliation và routine operations.
+
+Thứ tự có thể khác theo kiến trúc. Ví dụ worker không nên khởi động trước khi state store và dedup records sẵn sàng; nếu không, nó có thể replay side effect không an toàn. Secret service có thể phải phục hồi trước control services cần credential. Hãy biểu diễn dependency order bằng runbook và test thực tế.
+
+## 18. Capacity, quota và recovery storm
+
+Sau outage, không chỉ cần phục hồi service mà còn cần xử lý backlog. Nếu 100.000 jobs cùng retry, provider API có thể bị throttled; database connection pool có thể cạn; queue disk có thể đầy.
+
+Cần:
+- Capacity headroom cho failover.
+- Admission control.
+- Per-tenant fairness và priority.
+- Queue replay rate limit.
+- Worker concurrency caps.
+- Provider rate budget.
+- Jittered retry schedule.
+- Separate capacity cho emergency cleanup/revocation.
+- Monitoring disk, replication lag và connection pools.
+
+Không tăng worker replicas vô hạn để drain queue. Xác định bottleneck thực tế: broker throughput, provider quota, state DB, CPU, network hay lock contention.
+
+## 19. Security và integrity của state/queue
+
+State và queue có thể chứa dữ liệu nhạy cảm, tenant IDs, resource references, policy decisions và command payloads.
+
+- Encryption at rest/in transit.
+- Least-privilege producer/consumer identity.
+- Tenant-scoped authorization.
+- Schema validation và payload size limits.
+- Secret/PII redaction trong DLQ và logs.
+- Immutable audit cho destructive/replay actions.
+- Message signature/integrity nếu threat model yêu cầu.
+- Backup access separation và key rotation.
+- Replay approval cho destructive workflow.
+- Retention/deletion theo data class.
+
+Một DLQ thường bị bỏ quên nhưng có thể chứa raw request payload. Áp dụng cùng data classification, access, retention và redaction như nguồn ban đầu.
+
+## 20. SLI/SLO cho state stores, queues và control services
+
+Đo availability riêng cho từng layer và end-to-end outcome.
+
+| Capability | SLI | Diagnostic signals |
+|---|---|---|
+| State store | Successful durable reads/writes theo contract | Replication lag, quorum, disk, connections |
+| Backup | Backup success và restore verification | Backup age, log-chain continuity |
+| Queue publish | Durable publish acknowledgement | Broker availability, replication, disk |
+| Queue processing | Logical jobs hoàn tất đúng hạn | Oldest age, backlog, retries, DLQ |
+| Control API | Good authorized requests và latency | 5xx, p95/p99, saturation |
+| Orchestrator | Workflow state transitions đúng | Lease, leader changes, transition conflicts |
+| Scheduler | Scheduled runs được tạo đúng hạn | Last evaluation, misfires, duplicate runs |
+| Reconciliation | Desired/actual drift xử lý trong deadline | Orphan count, drift age |
+| DR | Restore/failover đạt RPO/RTO | Drill results, recovery duration |
+
+Không dùng “database process up” làm SLI duy nhất cho state store. Một database có thể accept connections nhưng write latency quá cao, quorum mất hoặc commit không durable.
+
+### 20.1. SLI cho durable queue
+
+Ví dụ:
+- Tỷ lệ publish được broker xác nhận durable.
+- Tỷ lệ logical jobs hoàn tất trong deadline.
+- Tỷ lệ message không bị mất qua failover test.
+- p95 oldest queued age.
+- DLQ rate và retry exhaustion.
+
+Publish success không chứng minh job đã hoàn tất. Completion SLI phải nối message với workflow outcome.
+
+### 20.2. SLI cho backup/restore
+
+Đo:
+- Backup age.
+- Backup job success.
+- Log archive continuity.
+- Restore test success.
+- Restore duration.
+- Data validation result.
+- RPO/RTO achieved trong drill.
+
+Một backup job xanh nhưng chưa từng restore không đủ bằng chứng về DR readiness.
+
+## 21. Alerting cho state, queue và control plane
+
+| Alert | Trigger gợi ý | Owner |
+|---|---|---|
+| State store quorum degraded | Mất member/quorum margin | Database/platform on-call |
+| Replication lag | Vượt RPO budget | Datastore owner |
+| Backup stale/failed | Backup age vượt policy | Backup/DR owner |
+| Restore drill failed | Integrity hoặc RTO không đạt | Data/platform owner |
+| Queue disk pressure | Disk/replica capacity gần đầy | Messaging platform |
+| Durable publish failures | Publish ack error tăng | Queue owner |
+| Oldest message age | Vượt workflow deadline | Journey/workflow owner |
+| DLQ growth | Tăng hoặc có critical job | Consumer owner |
+| Consumer lag | Không bắt kịp arrival | Queue/worker owner |
+| Leader churn | Election liên tục | Control service owner |
+| Stale lease/fencing rejection | Worker cũ vẫn thực hiện action | Orchestrator owner |
+| Reconciliation drift | Drift age/volume vượt policy | Resource/catalog owner |
+| Scheduler misfire | Scheduled run bị bỏ lỡ | Scheduler owner |
+| Recovery backlog | Queue replay vượt capacity budget | Incident commander/platform |
+| Key/backup access failure | Không thể giải mã/restore | Security/KMS owner |
+
+Alert cần có severity, primary/fallback owner, runbook, scope, last successful state, RPO/RTO impact và safe first action. Tránh page theo mọi retry nếu retry đang xử lý lỗi transient trong budget.
+
+## 22. Runbook: khôi phục state store và workflow an toàn
+
+Một runbook state recovery nên thực hiện theo thứ tự:
+
+1. Declare incident và xác định datastore/tenant/region bị ảnh hưởng.
+2. Stop hoặc pause destructive consumers nếu state consistency chưa rõ.
+3. Preserve logs, snapshots và current state để điều tra.
+4. Xác định primary/quorum và fence stale writers.
+5. Chọn recovery point theo RPO và incident timeline.
+6. Restore vào isolated environment hoặc standby.
+7. Validate schema, checksums, constraints và encryption keys.
+8. Kiểm tra workflow state transitions và provider resource IDs.
+9. Đối soát state với actual resources trước khi mở workers.
+10. Resume consumers với concurrency thấp và monitor duplicates.
+11. Rebuild derived projections.
+12. Xác minh catalog, ownership, deployment và audit.
+13. Mở lại write traffic theo từng cohort.
+14. Ghi lại RPO/RTO thực tế và follow-up.
+
+Không mở worker toàn bộ ngay sau restore; một state store cũ có thể làm worker lặp lại side effects đã xảy ra sau backup time.
+
+## 23. Runbook: queue outage, replay và DLQ
+
+1. Xác định broker/partition/region và last durable offset.
+2. Kiểm tra producer acknowledgement, outbox backlog và retention.
+3. Fence consumer cũ nếu có failover.
+4. Restore broker metadata/replicas/offsets theo đúng procedure.
+5. Đối soát queue với outbox/workflow DB.
+6. Kiểm tra inbox/dedup retention và provider operation IDs.
+7. Phân loại message replayable, expired, duplicate, terminal và needs-review.
+8. Replay theo batch nhỏ với rate limit.
+9. Monitor provider 429, queue age, DLQ và duplicate resource findings.
+10. Xác minh logical jobs đạt terminal outcomes.
+11. Resolve/requeue DLQ chỉ sau khi sửa nguyên nhân và có approval.
+12. Đóng incident khi queue state và business outcomes đã reconcile.
+
+Không xóa DLQ chỉ để dashboard sạch. Giữ forensic evidence theo retention và privacy policy.
+
+## 24. Kiểm thử HA, backup, DR và consistency
+
+Một kế hoạch test nên bao gồm cả component failover và end-to-end state correctness.
+
+| Test | Kịch bản | Kết quả mong đợi |
+|---|---|---|
+| DB node failure | Dừng primary/member trong staging | Failover trong RTO, không split brain |
+| AZ loss | Mất một zone | Quorum và capacity còn lại đáp ứng mục tiêu |
+| Async replication lag | Tăng lag có kiểm soát | Failover decision phản ánh RPO |
+| Backup restore | Restore snapshot/log chain | Data validation pass |
+| Point-in-time recovery | Khôi phục trước thao tác xóa/corruption | State đúng tại target time |
+| Encryption key unavailable | Mô phỏng KMS dependency lỗi | Restore fail rõ, alert đúng owner |
+| Queue broker failure | Dừng broker/leader | Durable messages không mất ngoài contract |
+| Consumer crash after side effect | Kill worker trước khi ACK | Retry không tạo duplicate |
+| Outbox relay crash | Crash sau publish trước mark-sent | Consumer dedup thành công |
+| Duplicate message | Replay cùng event ID | Một logical side effect |
+| Out-of-order event | Gửi event version cũ sau version mới | State transition từ chối stale update |
+| DLQ replay | Replay message sau khi sửa lỗi | Owner approval và audit đầy đủ |
+| Leader partition | Stale leader tiếp tục gửi lệnh | Fencing/idempotency chặn side effect |
+| Catalog projection loss | Xóa search index | Rebuild từ source of truth |
+| Provider partial success | Provider tạo resource, DB commit lỗi | Reconciliation tìm resource, không tạo trùng |
+| Scheduler failover | Hai scheduler cùng hoạt động ngắn hạn | Một logical run theo idempotency key |
+| Region disaster | Mất primary region | DR đạt RPO/RTO và dependency order |
+| Recovery storm | Replay backlog lớn | Admission/concurrency giữ provider ổn định |
+| Backup tampering | Giả lập quyền xóa backup | Access separation/immutable policy phát hiện |
+| Secret rotation during outage | Secret service gián đoạn | Workload dùng credential trong policy window |
+| Restore stale workflow | Restore trước side effect đã xảy ra | Reconcile actual state trước replay |
+| Audit integrity | Sửa/xóa record thử nghiệm | Integrity control phát hiện |
+
+### 24.1. Restore drill phải có application validation
+
+Không dừng ở việc database process báo Ready. Chạy:
+- Catalog read/write test.
+- Workflow state transition test.
+- Resource ownership query.
+- Outbox/inbox consistency check.
+- Queue publish/consume canary.
+- Policy evaluation.
+- Secret access và signature verification.
+- Audit append/read.
+- Provider reconciliation sample.
+- End-to-end create/cleanup trên sandbox.
+
+### 24.2. Chaos engineering có giới hạn
+
+- Bắt đầu ở staging hoặc isolated environment.
+- Chọn blast radius nhỏ và thời lượng giới hạn.
+- Có abort condition và rollback.
+- Bảo vệ production keys và tenant data.
+- Không xóa backup thật hoặc phá quorum production tùy tiện.
+- Có owner, incident communication và evidence.
+- Chỉ mở rộng test sau khi lần trước đã hiểu kết quả.
+
+## 25. Những sai lầm thường gặp
+
+| Sai lầm | Hậu quả | Cách sửa |
+|---|---|---|
+| Coi replica là backup | Xóa nhầm/corruption được replicate | Backup immutable và restore test |
+| Chỉ backup database chính | Queue, audit, keys, artifacts không khôi phục được | Inventory toàn bộ state |
+| RPO/RTO chỉ là con số trên tài liệu | Không đạt khi disaster thật | Drill và đo thực tế |
+| ACK message trước durable state | Message mất khi consumer crash | Transaction/outbox/inbox |
+| Retry không idempotent | Tạo resource trùng | Stable key và reconciliation |
+| Hứa exactly-once xuyên provider | Guarantee không thực tế | At-least-once + idempotent effect |
+| Không lưu provider operation ID | Không biết side effect đã xảy ra | Persist IDs và discover tags |
+| Leader election không fencing | Stale leader vẫn thực hiện write | Epoch/fencing downstream |
+| Multi-region active-active không conflict model | Split brain và divergent state | Single-writer hoặc conflict semantics |
+| Restore queue và offset độc lập | Skip/replay sai | Restore/reconcile as a unit |
+| Replay DLQ hàng loạt | Duplicate/unsafe operations | Triage, approval, rate limit |
+| Drain queue không giới hạn | Recovery storm | Controlled replay |
+| Derived index được coi là source of truth | Rebuild không chính xác | Authoritative source rõ ràng |
+| Orphan cleanup quá sớm | Xóa resource vừa tạo | Grace period và reconciliation |
+| Secret backup không có key recovery | Backup không giải mã được | KMS/escrow recovery plan |
+| Scheduler failover không dedup | Chạy job hai lần | Logical run ID và idempotency |
+| Chỉ test failover, không test restore | Không biết dữ liệu có dùng được | Restore drill định kỳ |
+| Workers chạy trước state recovery | Side effects lặp | Recovery ordering |
+| Không theo dõi replication lag | Failover mất nhiều dữ liệu hơn RPO | Alert theo RPO budget |
+| Backup access chung production admin | Attacker xóa cả production và backup | Separate account/role/immutability |
+
+## 26. Checklist thiết kế dự phòng cho IDP
+
+Trước khi đưa stateful capability vào production, hãy xác nhận:
+
+1. **State inventory:** dataset nào là source of truth, projection, cache, secret, audit hoặc temporary state?
+2. **Ownership:** mỗi dataset, queue, controller và recovery procedure có owner?
+3. **RPO/RTO:** mục tiêu riêng theo data/service class và đã đo qua drill?
+4. **HA topology:** node/AZ/region failure domains có thực sự độc lập?
+5. **Consistency:** synchronous/asynchronous replication và quorum semantics rõ?
+6. **Backup:** immutable/encrypted, log chain, retention, key recovery và access separation?
+7. **Restore:** có point-in-time restore, checksum, schema và application validation?
+8. **Queue durability:** publish ack, replication, retention, offsets và replay semantics?
+9. **Delivery:** at-least-once/at-most-once semantics được công bố; idempotency/inbox/outbox có?
+10. **Ordering:** partition key và state version bảo vệ thứ tự cần thiết?
+11. **Leader/fencing:** stale leader có bị chặn tại state/side-effect boundary?
+12. **Retry/DLQ:** retry budget, backpressure, DLQ owner, replay approval?
+13. **Control services:** replicas stateless, readiness, leader election và dependency health?
+14. **Reconciliation:** desired/actual state, orphan/duplicate/drift được phát hiện an toàn?
+15. **DR:** identity, KMS, network, DNS, artifacts, secrets và provider access có recovery plan?
+16. **Capacity:** failover headroom, replay rate và provider quotas đủ?
+17. **Security:** tenant isolation, encryption, audit, backup access và payload redaction?
+18. **Observability:** replication lag, backup age, queue age, DLQ, leader churn và recovery progress có dashboard/alert?
+19. **Testing:** failover, restore, replay, duplicate, split brain và region loss được diễn tập?
+20. **Evidence:** RPO/RTO thực tế, restore proof và action items được ghi nhận?
+
+### Bài tập thực hành: phục hồi workflow provisioning sau khi mất broker và state database
+
+IDP có các thành phần:
+- Service Catalog dùng PostgreSQL HA.
+- Workflow orchestrator ghi trạng thái provisioning.
+- Message broker lưu các job provision database, bind secret và cleanup preview.
+- Worker gọi cloud provider và Kubernetes API.
+- Search index là projection từ catalog.
+- Audit store lưu actor và approval.
+- Backup database mỗi giờ, WAL archive mỗi 5 phút; broker replicate across AZ.
+- Region DR là warm standby.
+
+Lúc 14:00, primary region mất kết nối. Broker đã ACK một số message nhưng consumer offset bị lỗi; PostgreSQL replica có replication lag 90 giây. Một worker có thể đã tạo database nhưng chưa commit provider resource ID vào workflow DB. Một batch cleanup preview đang chạy. Portal báo request accepted nhưng trạng thái workflow không cập nhật.
+
+Hãy thiết kế:
+
+**A — State inventory:** xác định source of truth, derived projection, queue transport, audit, secret và temporary state; chọn RPO/RTO cho từng loại.
+
+**B — Recovery decision:** xác định khi nào promote PostgreSQL replica, cách xử lý 90 giây lag và ai phê duyệt RPO trade-off.
+
+**C — Queue recovery:** xác định durable offsets, outbox/inbox, replay range, dedup retention và cách tránh skip/duplicate message.
+
+**D — Partial side effect:** tìm database có thể đã tạo nhưng chưa commit ID; dùng provider tags/idempotency/reconciliation trước khi retry.
+
+**E — Leader safety:** fencing orchestrator/worker cũ và ngăn stale leader tiếp tục provisioning hoặc cleanup.
+
+**F — Recovery ordering:** khôi phục KMS/identity, state store, broker, catalog, orchestrator, worker, search projection và portal theo dependency.
+
+**G — Backpressure:** giới hạn replay concurrency, provider rate, queue drain và ưu tiên cleanup/recovery.
+
+**H — Validation:** lập ít nhất mười lăm test cho DB failover, PITR, queue ack, consumer crash, duplicate, out-of-order, DLQ, split brain, scheduler failover, orphan detection, search rebuild, audit integrity, key recovery, region DR và restore stale workflow.
+
+Đầu ra cần có data inventory, RPO/RTO matrix, HA/DR diagram, queue delivery contract, outbox/inbox flow, fencing model, recovery runbook, alert matrix và test plan. Đánh giá thành công khi IDP khôi phục được **trạng thái có thể tin cậy**, biết side effect nào đã xảy ra, không tạo tài nguyên trùng, không làm mất audit và có thể tiếp tục xử lý backlog trong giới hạn provider.
+
+**Dự phòng cho dữ liệu trạng thái, hàng đợi và dịch vụ điều khiển là nền tảng để IDP phục hồi an toàn sau sự cố.** State store phải có consistency, backup và restore proof; queue phải có durability, idempotency, ordering và replay policy; control services phải có HA, fencing, reconciliation và recovery ordering. Khi ba lớp này được thiết kế cùng nhau, nền tảng có thể khôi phục không chỉ tiến trình đang chạy mà cả sự thật về những thay đổi đã và chưa xảy ra.
+

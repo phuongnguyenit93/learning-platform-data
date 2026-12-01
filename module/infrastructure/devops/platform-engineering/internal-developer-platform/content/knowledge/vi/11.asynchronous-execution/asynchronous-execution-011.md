@@ -1,486 +1,1018 @@
 # Đối chiếu kết quả công việc với trạng thái thực của tài nguyên đã tạo
 
-Trong module `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, Internal Developer Platform (IDP) cho phép lập trình viên gửi yêu cầu tự phục vụ để tạo dịch vụ, cấp môi trường, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Nhiều thao tác được thực hiện bất đồng bộ vì cần phối hợp với cloud provider, Kubernetes, hệ thống mạng, kho secret, CI/CD hoặc quy trình phê duyệt. API có thể xác nhận đã tiếp nhận công việc trước khi tài nguyên thực sự sẵn sàng.
+Trong **Internal Developer Platform (IDP)**, một developer có thể bấm **Create service**, **Provision database**, **Deploy** hoặc **Create preview environment** trên portal. API tiếp nhận yêu cầu rồi chuyển qua queue, worker, workflow engine, service catalog, Kubernetes, Git provider và cloud API. Khi worker nhận HTTP `200` hoặc `202` từ một provider, rất dễ ghi `job.status = SUCCEEDED`. Tuy nhiên, phản hồi đó có thể mới chứng minh **yêu cầu đã được nhận**, chưa chứng minh **tài nguyên đã được tạo đúng, đạt trạng thái sẵn sàng hoặc còn thuộc quyền quản lý của job**.
 
-Khi workflow báo thành công, điều đó chỉ chứng minh các bước công việc đã đạt điều kiện kết thúc theo cách workflow định nghĩa. Nó chưa luôn chứng minh tài nguyên được tạo đang tồn tại, có cấu hình đúng, sẵn sàng phục vụ hoặc vẫn giữ trạng thái mong muốn. Một request có thể tạo được namespace nhưng workload chưa chạy; một database có thể đã được cấp nhưng chưa kết nối được; một deployment có thể hoàn tất rollout nhưng health check của ứng dụng vẫn thất bại.
+Chẳng hạn worker gọi `CreateDatabase`, provider trả ID của operation bất đồng bộ. Job được đánh dấu thành công, nhưng database vẫn ở trạng thái `CREATING`, sau đó `FAILED` vì thiếu quota. Hoặc worker patch Kubernetes Deployment thành công, nhưng Pod không `Ready` vì image không tồn tại. Một trường hợp khác: repository đã tạo đúng, nhưng service catalog trỏ đến repository cũ nên developer nhìn thấy một dịch vụ “đã tạo” nhưng không biết quản lý ở đâu.
 
-Vì vậy, IDP cần đối chiếu kết quả của operation với trạng thái quan sát được từ hệ thống quản lý tài nguyên. Việc xác minh này giúp giao diện hiển thị trạng thái trung thực, tránh thông báo thành công quá sớm và phát hiện trường hợp workflow kết thúc nhưng tài nguyên chưa đạt mục tiêu. Đây là một phần quan trọng của thực thi bất đồng bộ và vận hành nền tảng như một sản phẩm đáng tin cậy.
+Muốn self-service đáng tin cậy, **kết quả công việc phải được đối chiếu với trạng thái thực tế tại nguồn chân lý**. Nền tảng phải xác minh đủ điều kiện mà hợp đồng sản phẩm đã hứa: tài nguyên đúng danh tính, đúng chủ sở hữu, đúng cấu hình/phiên bản, có các dependency cần thiết và sẵn sàng ở mức tương ứng.
 
-## 1. Phân biệt trạng thái công việc và trạng thái tài nguyên
+Bài thuộc chương **Thực thi bất đồng bộ** của mô-đun `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`. Mục tiêu là thiết kế **Internal Developer Platform như một sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai theo lộ trình chuẩn, với service catalog, template, self-service API, guardrail, quy trình vận hành và phép đo trải nghiệm developer luôn dựa trên **bằng chứng trạng thái có thể kiểm tra**.
 
-Một yêu cầu tự phục vụ thường tạo ra một operation hoặc job. Operation mô tả tiến trình xử lý yêu cầu: đã tiếp nhận, đang chạy, đang chờ, hoàn tất hay thất bại. Tài nguyên được tạo là đối tượng khác, có vòng đời và trạng thái riêng do hệ thống đích quản lý.
+## 1. Ba lớp sự thật: ý định, kết quả thao tác và trạng thái tài nguyên
 
-Ví dụ, người dùng yêu cầu tạo môi trường development cho dịch vụ `orders-api`. IDP gửi yêu cầu tới workflow engine. Workflow tạo namespace, cấu hình quyền, tạo secret reference và triển khai workload. Khi workflow hoàn tất, trạng thái operation có thể là `SUCCEEDED`. Nhưng Kubernetes có thể vẫn báo một pod đang `Pending`, image pull thất bại hoặc service chưa có endpoint sẵn sàng.
+Một operation có ít nhất ba lớp thông tin; gộp tất cả vào một cờ `success` sẽ làm mất khả năng điều tra.
 
-Cần phân biệt ít nhất ba lớp:
+| Lớp | Câu hỏi | Ví dụ deploy `orders-api` |
+| --- | --- | --- |
+| **Desired state / intent** | Developer đã yêu cầu và được phê duyệt điều gì? | `orders-api/dev` phải dùng image digest `sha256:...`, 3 replicas |
+| **Execution outcome** | Worker/engine đã thực hiện lệnh nào và nhận kết quả gì? | Kubernetes API đã chấp nhận update Deployment |
+| **Observed resource state** | Hệ thống thực tế hiện có gì và điều kiện nghiệp vụ đã đạt chưa? | Deployment quan sát generation mới; Pod của revision đó Ready |
+| **Inventory/catalog projection** | IDP đang ghi nhận tài nguyên, owner và quan hệ nào? | Catalog trỏ đúng cluster/namespace/Deployment và URL |
+| **Developer-visible result** | Người dùng đã có khả năng sử dụng dịch vụ theo cam kết chưa? | Endpoint có thể truy cập theo tiêu chí readiness của lộ trình |
 
-- **Request state:** trạng thái yêu cầu từ góc nhìn người dùng, ví dụ submitted, accepted, cancelled hoặc expired.
-- **Operation/job state:** trạng thái thực thi các bước điều phối, ví dụ queued, running, waiting, succeeded hoặc failed.
-- **Resource state:** trạng thái thực tế của tài nguyên trong hệ thống đích, ví dụ provisioning, ready, degraded, deleting hoặc missing.
+Lệnh `kubectl apply` hoặc một SDK call trả thành công thường chỉ là tín hiệu rằng **hệ thống đích chấp nhận thao tác**. Nó không đồng nghĩa mọi controller đã hội tụ và ứng dụng đã sẵn sàng. Ngược lại, một worker nhận timeout có thể không biết provider đã tạo tài nguyên thành công; trạng thái `UNKNOWN_OUTCOME` cần được xác minh, không mặc định thất bại.
 
-Có thể bổ sung lớp **service health** để phản ánh ứng dụng có đáp ứng yêu cầu vận hành hay không. Tài nguyên có thể tồn tại và được provider báo ready nhưng ứng dụng vẫn không khỏe vì lỗi cấu hình hoặc phụ thuộc.
+**Bất biến:** chỉ chuyển operation/step sang `SUCCEEDED` khi đạt **điều kiện hoàn thành đã công bố**. Nếu contract chỉ hứa “yêu cầu được gửi tới provider”, có thể hoàn thành ở mốc `SUBMITTED`; nếu contract hứa “database sẵn sàng kết nối”, phải kiểm tra readiness thực sự.
 
-| Lớp trạng thái | Câu hỏi trả lời | Nguồn dữ liệu thường dùng |
-|---|---|---|
-| Request | Yêu cầu của người dùng đang ở đâu? | Request API hoặc workflow record |
-| Operation | Các bước tự động đã thực hiện tới đâu? | Workflow engine/job store |
-| Resource | Tài nguyên có tồn tại và đạt trạng thái mong muốn không? | Cloud API, Kubernetes API, database control plane |
-| Service health | Dịch vụ có hoạt động đúng theo kiểm tra vận hành không? | Health check, telemetry, synthetic test |
+### Ba cấp độ hoàn thành không được đánh đồng
 
-Không nên gộp tất cả vào một trường `status`. Nếu giao diện chỉ hiển thị `Succeeded`, người dùng có thể hiểu nhầm rằng môi trường đã sẵn sàng. Tốt hơn là hiển thị kết quả operation cùng trạng thái tài nguyên và thời điểm xác minh gần nhất.
+- **Accepted:** IDP hoặc provider ghi nhận yêu cầu.
+- **Applied/Provisioned:** cấu hình/tài nguyên đã tồn tại với danh tính và thuộc tính mong muốn.
+- **Ready/Usable:** tài nguyên vượt qua điều kiện sử dụng mà lộ trình công bố.
 
-## 2. Định nghĩa rõ điều kiện hoàn tất của operation
+Một preview environment có thể `Applied` nhưng chưa `Ready` do DNS hoặc certificate chưa phát hành. API và UI phải nói rõ cấp độ nào đã đạt, thay vì dùng cùng một từ “Done” cho mọi trường hợp.
 
-Trước khi thực thi, mỗi loại workflow cần định nghĩa điều kiện nào đủ để xem operation là thành công. Một operation có thể kết thúc khi:
+## 2. Tình huống xuyên suốt: tạo dịch vụ qua nhiều nguồn chân lý
 
-- Hệ thống đích xác nhận đã tạo tài nguyên.
-- Tài nguyên có định danh ổn định và có thể truy vấn.
-- Các cấu hình bắt buộc đã được áp dụng.
-- Trạng thái quan sát đạt điều kiện readiness đã định nghĩa.
-- Các kiểm tra sau cấp phát đạt.
-- Metadata và liên kết cần thiết đã được ghi nhận vào service catalog.
+Giả sử developer tạo service `billing-api` từ template chuẩn:
 
-Không phải tác vụ nào cũng cần đợi ứng dụng đạt health hoàn chỉnh. Ví dụ, một request chỉ tạo repository có thể được xem là thành công khi repository tồn tại, quyền truy cập đúng và metadata đã được đăng ký. Một request cấp cluster namespace có thể kết thúc ở mức namespace sẵn sàng, trong khi việc triển khai ứng dụng là operation riêng.
-
-Do đó, điều kiện hoàn tất phải gắn với loại tài nguyên và mục tiêu của request. Cần phân biệt:
-
-- **Provisioned:** provider đã tạo đối tượng.
-- **Configured:** cấu hình bắt buộc đã được áp dụng.
-- **Ready:** tài nguyên đáp ứng điều kiện sẵn sàng theo hệ thống đích.
-- **Healthy:** kiểm tra sức khỏe của dịch vụ đạt.
-- **Available to requester:** người dùng có thể truy cập hoặc sử dụng theo quyền được cấp.
-
-Các mức này không đồng nghĩa. Một VM có thể provisioned nhưng chưa configured; một database có thể ready nhưng tài khoản ứng dụng chưa kết nối được; một endpoint có thể healthy nhưng requester chưa có quyền truy cập.
-
-### Postcondition cần đo được
-
-Postcondition là điều kiện phải đúng sau khi operation hoàn tất. Ví dụ với request tạo môi trường:
-
-- Namespace có tồn tại với đúng tên và cluster.
-- Resource quota và network policy được áp dụng.
-- Service account có đúng quyền tối thiểu.
-- Workload được triển khai với image digest đã yêu cầu.
-- Readiness probe đạt trong thời gian quy định.
-- Catalog có liên kết tới môi trường và owner.
-
-Postcondition cần được kiểm tra bằng dữ liệu có thẩm quyền, không chỉ dựa trên thông báo thành công của bước trước. Nếu một điều kiện chưa đạt, workflow cần nêu rõ trạng thái đang chờ, lỗi hay cần can thiệp.
-
-## 3. Theo dõi operation bằng định danh ổn định
-
-Khi API tiếp nhận một tác vụ dài, nên trả về request ID hoặc operation ID để người dùng có thể truy vấn tiến độ sau khi kết nối ban đầu kết thúc.
-
-Ví dụ:
-
-~~~http
-POST /platform/v1/environment-requests
-Content-Type: application/json
-Idempotency-Key: env-orders-dev-20261201
-
-{
-  "serviceId": "orders-api",
-  "environment": "development",
-  "profile": "standard"
-}
-~~~
-
-Phản hồi:
-
-~~~http
-HTTP/1.1 202 Accepted
-Content-Type: application/json
-
-{
-  "requestId": "req-4821",
-  "operationId": "op-7392",
-  "status": "ACCEPTED",
-  "statusUrl": "/platform/v1/operations/op-7392"
-}
-~~~
-
-Mã `202 Accepted` cho biết hệ thống đã nhận yêu cầu để xử lý; nó không xác nhận tài nguyên đã được tạo. Client có thể truy vấn operation:
-
-~~~http
-GET /platform/v1/operations/op-7392
-~~~
-
-Phản hồi có thể chứa trạng thái công việc, các bước đã thực hiện, resource reference và kết quả xác minh. Cần giữ định danh operation ổn định xuyên suốt các lần retry hoặc cập nhật trạng thái để portal, CLI và pipeline cùng theo dõi một công việc.
-
-Operation ID không nên bị dùng thay resource ID. Operation mô tả lần thực thi; resource ID xác định tài nguyên tồn tại sau đó. Một operation có thể tạo nhiều tài nguyên, và một tài nguyên có thể được cập nhật bởi nhiều operation khác nhau trong vòng đời.
-
-## 4. Gắn operation với tài nguyên được tạo
-
-Ngay khi hệ thống đích trả về định danh tài nguyên, workflow cần ghi lại mối liên hệ giữa operation và resource. Nếu chỉ lưu tên hiển thị, việc đối chiếu có thể sai khi tên bị đổi, trùng giữa namespace hoặc tái sử dụng sau khi xóa.
-
-Resource reference nên có các trường phù hợp:
-
-- Provider hoặc hệ thống quản lý tài nguyên.
-- Loại tài nguyên.
-- Định danh ổn định trong hệ thống đích.
-- Scope như account, project, region, cluster hoặc namespace.
-- Tên hiển thị.
-- Service hoặc owner liên quan.
-- Operation đã tạo hoặc cập nhật tài nguyên.
-- Thời điểm phát hiện và thời điểm xác minh gần nhất.
-
-Ví dụ:
-
-~~~yaml
-operation:
-  id: op-7392
-  requestId: req-4821
-  state: SUCCEEDED
-  completedAt: "2026-12-01T10:15:00Z"
-resources:
-  - provider: kubernetes
-    kind: Namespace
-    id: cluster-a/commerce-dev
-    name: commerce-dev
-    observedState: ACTIVE
-    verifiedAt: "2026-12-01T10:15:04Z"
-  - provider: kubernetes
-    kind: Deployment
-    id: cluster-a/commerce-dev/orders-api
-    name: orders-api
-    observedState: READY
-    verifiedAt: "2026-12-01T10:15:20Z"
-~~~
-
-Đây là ví dụ minh họa. Schema thực tế cần phân biệt ID của provider với tên resource, đồng thời không lưu credential hoặc dữ liệu nhạy cảm trong record. Nếu provider trả về ARN, UID hoặc resource URI, nên lưu giá trị ổn định đó và các trường scope cần thiết để truy vấn.
-
-### Một operation có thể tạo nhiều resource
-
-Ví dụ một môi trường có thể bao gồm namespace, quota, service account, secret reference, network policy, deployment và service endpoint. Không nên đánh dấu toàn bộ request thành công chỉ vì một tài nguyên đầu tiên đã tồn tại.
-
-Cần xác định tập tài nguyên bắt buộc và tùy chọn. Nếu một thành phần tùy chọn thất bại, workflow có thể hoàn tất với cảnh báo; nếu một thành phần bắt buộc chưa sẵn sàng, kết quả cần phản ánh chưa hoàn tất hoặc degraded. Cách phân loại phải được công bố theo loại request.
-
-## 5. Đối chiếu desired state với observed state
-
-Trong hệ thống điều phối, cần phân biệt trạng thái mong muốn (desired state) với trạng thái quan sát được (observed state).
-
-- **Desired state:** người dùng hoặc workflow khai báo tài nguyên cần có và cấu hình cần đạt.
-- **Observed state:** trạng thái mà provider hoặc controller báo cáo tại thời điểm truy vấn.
-- **Reconciliation:** quá trình so sánh hai trạng thái và thực hiện hành động để đưa observed state về desired state khi được phép.
-
-Ví dụ, desired state yêu cầu deployment có ba replica, dùng image digest cụ thể và có resource limit. Observed state có thể chỉ có hai replica ready do thiếu capacity. Operation tạo deployment đã hoàn tất, nhưng resource chưa đạt desired state.
-
-Có thể biểu diễn:
+| Bước | Hệ thống | Điều kiện không đủ | Bằng chứng cần có |
+| --- | --- | --- | --- |
+| `CreateRepository` | Git provider | HTTP create trả 201 nhưng repo owner sai | Repo ID, owner/team, template commit và URL thật |
+| `ConfigurePipeline` | CI provider | API trả thành công nhưng pipeline disabled | Pipeline ID, config revision, trigger/trạng thái |
+| `RegisterService` | Service catalog | Bản ghi đã insert nhưng trỏ nhầm repo | Catalog entity ID, owner, repository association đúng |
+| `EnsureNamespace` | Kubernetes | Request gửi thành công nhưng namespace đang `Terminating` | Namespace UID, status, labels/owner, quota và mapping |
+| `ProvisionDatabase` | Cloud provider | Provider nhận request nhưng DB đang `CREATING` | Resource ID, account/region/tier, state `AVAILABLE`, owner |
+| `DeployApplication` | GitOps/Kubernetes | Patch thành công nhưng rollout chưa hoàn tất | Desired revision/image, observed generation, rollout readiness |
+| `PublishEndpoint` | DNS/Ingress | DNS record đã cập nhật nhưng route chưa dùng được | Đích tuyến, TLS/health check theo hợp đồng |
+| `CompleteOnboarding` | IDP API/portal | Các callback báo xong nhưng resource inventory chưa thống nhất | Tập điều kiện bắt buộc đạt và snapshot evidence |
 
 ~~~mermaid
 flowchart TD
-    A[Desired state from request] --> C[Reconciliation and verification]
-    B[Observed state from provider] --> C
-    C --> D{Matches required postconditions?}
-    D -->|Yes| E[Mark resource condition satisfied]
-    D -->|Not yet| F[Wait and observe again]
-    D -->|Drift or failure| G[Repair, retry or report degraded]
-    F --> C
-    G --> C
+    A["Developer gửi Create service"] --> B[("Desired intent / job store")]
+    B --> C["Git repository + CI"]
+    B --> D["Service catalog"]
+    B --> E["Namespace + quota"]
+    C --> F["Cloud database + deploy"]
+    D --> F
+    E --> F
+    F --> G["Endpoint và readiness"]
+    C --> OBS["Observe resource facts"]
+    D --> OBS
+    E --> OBS
+    F --> OBS
+    G --> OBS
+    OBS --> V{"Đủ điều kiện completion?"}
+    V -->|Có| S["SUCCEEDED + evidence"]
+    V -->|Chưa| W["WAITING / VERIFYING / DEGRADED"]
+    W --> R["Reconcile bằng nguồn chân lý"]
+    R --> OBS
 ~~~
 
-Không phải mọi khác biệt đều cần tự động sửa. Một số thay đổi có thể do người dùng thực hiện có chủ đích hoặc do policy. Hệ thống cần phân biệt drift được phép, drift cần cảnh báo và drift bắt buộc phải sửa. Nếu không có quyền hoặc không thể tự động sửa an toàn, cần báo owner thay vì liên tục áp đặt cấu hình.
+Một operation có thể đã tạo đủ repository, pipeline và database nhưng Deployment chưa Ready. **Kết quả từng bước** cần được giữ, để recovery không tạo lại tài nguyên và portal có thể thông báo “Dịch vụ đang chờ rollout” thay vì “Không có gì được tạo”.
 
-### Desired state phải được phiên bản hóa
+## 3. Xác định nguồn chân lý cho từng trường dữ liệu
 
-Khi request thay đổi, desired state cũng thay đổi. Cần lưu revision hoặc hash của cấu hình mong muốn để biết observed state đang được so sánh với phiên bản nào.
+Không phải mọi hệ thống đều đáng tin như nhau với mọi câu hỏi. Service catalog có thể là nguồn chân lý cho **owner và định danh service**, nhưng không phải nguồn chân lý cho trạng thái Pod đang chạy. Provider cloud biết database hiện ở trạng thái gì, nhưng không tự biết database có thuộc workflow IDP hợp lệ hay không nếu không có mapping/ownership của nền tảng.
 
-Ví dụ, người dùng đổi profile từ `standard` sang `large` trong lúc workflow chờ capacity. Kết quả kiểm tra của revision trước không chứng minh revision mới đã được áp dụng. Operation cần đánh giá lại điều kiện, cập nhật desired state và chạy lại các postcondition liên quan.
+| Câu hỏi | Nguồn xác minh ưu tiên | Điều nên tránh |
+| --- | --- | --- |
+| Ai sở hữu service? | Identity và service catalog được quản trị | Tin owner do callback tự khai |
+| Intent deploy hiện hành? | Desired state/Git/CRD/IDP state có version | Lấy image từ kết quả job cũ |
+| Deployment đã áp revision nào? | Kubernetes API/status và revision/UID | Chỉ nhìn log “kubectl apply succeeded” |
+| Pod có Ready? | Kubernetes Pods/ReplicaSets và conditions tương ứng | Chỉ nhìn HTTP 200 của lệnh patch |
+| Database tồn tại và thuộc account/region nào? | Cloud provider resource API + IDP inventory | Tin chuỗi `databaseId` trong queue payload |
+| Repo đã được tạo đúng template và owner? | Git provider API và metadata đáng tin | Tin callback không xác thực |
+| Approval còn hiệu lực? | Policy/approval system hiện hành | Tin quyết định cũ mãi mãi |
+| Endpoint có thể sử dụng? | DNS/Ingress/TLS/health probe theo contract | Chỉ thấy Deployment Available |
+| Resource còn được phép dọn? | Ownership, policy, retention và trạng thái provider | Dựa vào TTL hoặc nhãn tên đơn thuần |
 
-## 6. Hiểu độ trễ nhất quán của hệ thống đích
+**Quy tắc:** mỗi loại thông tin có một **authoritative source** hoặc một quan hệ đối chiếu được định nghĩa. IDP có thể lưu projection/cached inventory để truy vấn nhanh, nhưng projection phải kèm **thời điểm quan sát, phiên bản và khả năng truy nguyên**. Khi nguồn không thể truy cập, không biến cache cũ thành bằng chứng mới.
 
-Nhiều API cấp phát tài nguyên hoạt động theo mô hình eventual consistency. Sau khi API trả về thành công, một lần truy vấn ngay lập tức có thể chưa thấy tài nguyên hoặc vẫn nhận trạng thái cũ.
+### Đừng nhầm “desired” là “observed”
 
-Các nguyên nhân phổ biến:
+Trong GitOps, Git manifest thường là nguồn chân lý cho **điều cần có**, không cho **điều đang chạy**. Kubernetes API mô tả tài nguyên đã được lưu và trạng thái controller quan sát; để hứa endpoint truy cập được còn cần health/ingress phù hợp.
 
-- API gateway và control plane cập nhật ở các thời điểm khác nhau.
-- Resource controller cần thời gian reconcile.
-- Cache hoặc index chưa được cập nhật.
-- Sự kiện được truyền qua queue và xử lý trễ.
-- Hệ thống đích trả về trạng thái accepted trước khi hoàn tất provisioning.
-- Các thành phần phụ thuộc được tạo theo thứ tự và chưa đồng bộ.
+~~~mermaid
+flowchart LR
+    USER["Developer / API"] --> DS[("Desired state + version")]
+    DS --> CTRL["Controller/GitOps"]
+    CTRL --> INF["Kubernetes/Cloud/Git"]
+    INF --> OBS[("Observed facts + timestamps")]
+    OBS --> REC["Reconciler"]
+    DS --> REC
+    REC --> DEC{"Đã hội tụ?"}
+    DEC -->|Có| DONE["Verified result"]
+    DEC -->|Không| ACTION["Wait / repair / escalate"]
+    ACTION --> CTRL
+~~~
 
-Vì vậy, một lần GET trả về `NotFound` ngay sau POST không nhất thiết có nghĩa thao tác tạo thất bại. Nhưng cũng không thể chờ vô hạn hoặc coi mọi lỗi truy vấn là eventual consistency.
+Reconciliation là quá trình **so sánh desired state với observed state và quyết định bước tiếp theo**, chứ không phải chạy lại command cũ mỗi lần polling.
 
-Cần phân biệt các phản hồi:
+## 4. Định danh tài nguyên và ràng buộc quyền trước khi tin kết quả
 
-| Kết quả truy vấn | Cách diễn giải | Hành động |
-|---|---|---|
-| Resource chưa xuất hiện trong khoảng hội tụ cho phép | Có thể đang được tạo | Tiếp tục quan sát theo backoff |
-| Resource xuất hiện ở trạng thái provisioning | Đã được tạo một phần hoặc đang tiến hành | Chờ điều kiện tiếp theo |
-| Resource đạt trạng thái ready | Provider báo sẵn sàng | Chạy postcondition bổ sung nếu cần |
-| Resource ở trạng thái failed/degraded | Có lỗi thực tế | Thu thập reason và xử lý |
-| Provider trả lỗi xác thực/phân quyền | Không thể truy vấn đúng | Dừng xác minh và báo lỗi tích hợp |
-| Provider không phản hồi | Chưa biết trạng thái thực | Retry có giới hạn, không suy diễn thành thất bại |
-| Quá thời gian hội tụ tối đa | Không đạt điều kiện trong thời hạn | Chuyển timeout/degraded và điều tra |
+Tên có thể trùng hoặc được tái sử dụng. Một namespace `billing-dev` tồn tại không chứng minh đó là namespace do operation `op-71` tạo; một database cùng tên có thể thuộc team khác. Để đối chiếu an toàn, cần mang theo những định danh sau:
 
-Đội nền tảng nên xác định consistency window hoặc timeout xác minh dựa trên hành vi của provider và loại tài nguyên. Không nên hard-code một khoảng chờ giống nhau cho database, namespace, DNS và workload.
+| Trường | Vai trò |
+| --- | --- |
+| `operationId` và `stepKey` | Gắn hành động với công việc và bước |
+| `tenantId` / `serviceId` / `environment` | Giới hạn phạm vi sở hữu |
+| `resourceKey` | Định danh logic ổn định trong IDP |
+| `providerRequestId` | Tra request bất đồng bộ của provider |
+| `resourceUid` / resource ARN/ID | Nhận dạng tài nguyên cụ thể, tránh nhầm tên tái sử dụng |
+| `desiredGeneration` / `expectedVersion` | Tránh so kết quả của phiên bản cũ với ý định mới |
+| `operationKey` | Idempotency key dùng qua các attempts của cùng side effect |
+| `createdByOperation` / managed owner marker | Dữ kiện tham chiếu khi quyết định retention/cleanup |
+| `lastObservedAt` và `sourceVersion` | Đánh giá độ mới, khả năng kiểm tra lại |
+| `policyDecisionRef` | Giải thích vì sao tác động được phép tại một thời điểm |
 
-## 7. Xác minh bằng polling, event hoặc kết hợp
+Ví dụ resource record minh họa:
 
-Có ba cách phổ biến để biết trạng thái tài nguyên đã thay đổi.
+~~~json
+{
+  "resourceKey": "tenant-a/billing-api/dev/database",
+  "provider": "cloud-provider",
+  "providerAccount": "dev-account-a",
+  "region": "region-1",
+  "resourceId": "db-13",
+  "operationId": "op-71",
+  "stepKey": "provision_database",
+  "providerRequestId": "req-8a",
+  "ownerTenant": "tenant-a",
+  "desired": {
+    "engine": "postgres",
+    "tier": "small",
+    "generation": 4
+  },
+  "observed": {
+    "state": "CREATING",
+    "generation": 4,
+    "observedAt": "2026-12-01T09:10:00Z"
+  },
+  "verification": {
+    "state": "PENDING",
+    "reasonCode": "RESOURCE_NOT_READY"
+  }
+}
+~~~
 
-### Polling
+Schema này mang tính giáo dục. Không phải mọi cloud provider có trường `generation`; nếu API không hỗ trợ version, IDP cần quản lý desired generation tại nguồn chân lý của mình và đối chiếu bằng các thuộc tính/provider request ID đủ mạnh.
 
-Workflow định kỳ gọi API hệ thống đích để đọc trạng thái. Cách này đơn giản, dễ triển khai và không phụ thuộc webhook. Tuy nhiên, polling quá thường xuyên có thể tạo tải, còn polling quá thưa làm chậm phát hiện trạng thái sẵn sàng.
+**Không dùng cùng tên resource làm bằng chứng duy nhất**, đặc biệt trước thao tác xóa hoặc nhận ownership. Việc resource hiện có đúng tên nhưng UID/owner khác phải được xem là conflict/needs investigation, không là thành công.
 
-Nên sử dụng:
+## 5. Định nghĩa một “verification contract” cho từng bước
 
-- Backoff tăng dần giữa các lần truy vấn.
-- Jitter để tránh nhiều workflow gọi cùng lúc.
-- Timeout và giới hạn số lần thử.
-- Chỉ truy vấn các resource còn cần xác minh.
-- Dừng polling khi đạt trạng thái terminal hoặc khi request bị hủy.
+Một bước chỉ có thể được xác minh nếu từ đầu đã biết **điều kiện thành công**. Đừng để mỗi worker tự suy diễn từ HTTP status hoặc một chuỗi log.
+
+| Step type | Điều kiện tối thiểu | Điều kiện nghiệp vụ bổ sung |
+| --- | --- | --- |
+| `EnsureRepository` | Repo đúng ID/owner và template | Branch, protection, permission/team mapping |
+| `RegisterCatalogEntity` | Entity tồn tại đúng revision/owner | Liên kết repo, component type và lifecycle hợp lệ |
+| `EnsureNamespace` | Namespace đúng UID/owner, không đang terminating | Quota/RoleBinding theo policy |
+| `ProvisionDatabase` | Provider resource ID đúng account/region/tier, state khả dụng | Connectivity/secret binding nếu lộ trình hứa sử dụng được |
+| `ApplyDeployment` | Desired image/manifest đã commit | Controller đã nhận generation được yêu cầu |
+| `AwaitDeploymentReady` | Observed generation phù hợp; replicas/conditions đạt | Readiness của đúng revision, endpoint nếu contract yêu cầu |
+| `PublishEndpoint` | DNS/Ingress/certificate cấu hình đúng | Probe từ đường truy cập được công bố, TLS và health |
+| `ArchiveResource` | Resource archived/disabled như policy định nghĩa | Không còn consumer hoạt động hoặc approval cần thiết |
+| `DeleteResource` | Resource ID/UID tương ứng không còn theo contract | Backup/retention/cost cleanup được xử lý |
+
+Một contract có thể được lưu cùng workflow/template version:
+
+~~~yaml
+# Cấu hình minh họa, không phải định dạng chuẩn của framework cụ thể.
+step:
+  key: provision_database
+  sideEffect: ENSURE_DATABASE
+  provider: cloud-db
+  completionPolicy: READY_FOR_CONNECTION
+  requiredEvidence:
+    - providerResourceId
+    - expectedAccountAndRegion
+    - expectedOwner
+    - expectedTier
+    - providerStateAvailable
+    - credentialBindingReady
+  verification:
+    interval: 10s
+    backoff: capped_exponential_with_jitter
+    deadline: 12m
+    maxTransientReadFailures: 8
+  onMismatch: NEEDS_PLATFORM_ACTION
+  onUnknownOutcome: VERIFY_BEFORE_RETRY
+~~~
+
+**Điều kiện tùy lộ trình:** một bước chỉ yêu cầu database đã `AVAILABLE` có thể hoàn thành ở trạng thái provider; bước khác hứa “ứng dụng kết nối DB thành công” phải cần test theo cách bảo mật và có quyền thích hợp. Không thêm health probe đặc quyền hoặc truy cập dữ liệu người dùng chỉ vì muốn xác minh nhiều hơn.
+
+## 6. State machine: tách gửi lệnh, xác minh và hoàn tất
+
+Một job không nên chuyển trực tiếp `RUNNING → SUCCEEDED` chỉ vì lệnh external API trả 2xx. Nên có các trạng thái thể hiện rõ tiến trình quan sát:
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> READY
+    READY --> RUNNING: Worker claim hợp lệ
+    RUNNING --> SUBMITTED: Provider nhận thao tác
+    RUNNING --> VERIFYING: Timeout, kết quả chưa chắc chắn
+    SUBMITTED --> VERIFYING: Cần quan sát điều kiện
+    VERIFYING --> WAITING_CONVERGENCE: Đã thấy resource, chưa Ready
+    WAITING_CONVERGENCE --> VERIFYING: Đến lịch poll/event
+    VERIFYING --> SUCCEEDED: Evidence đúng và đủ
+    WAITING_CONVERGENCE --> SUCCEEDED: Đạt điều kiện đã định
+    VERIFYING --> RETRY_WAIT: Chắc chắn chưa áp, thử lại an toàn
+    RETRY_WAIT --> READY: Đến thời điểm retry
+    VERIFYING --> NEEDS_PLATFORM_ACTION: Owner/UID/config mismatch
+    WAITING_CONVERGENCE --> FAILED: Hết deadline hoặc lỗi cuối
+    RUNNING --> BLOCKED_POLICY: Guardrail không cho thực thi
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+    NEEDS_PLATFORM_ACTION --> [*]
+    BLOCKED_POLICY --> [*]
+~~~
+
+Đây là một state machine minh họa; khi áp vào product phải định nghĩa rõ đâu là **state của step**, đâu là **state của operation**, trạng thái nào terminal và trạng thái nào có thể tiếp tục bằng revision. Một bước `SUCCEEDED` trong workflow tạo dịch vụ không bắt buộc toàn operation cũng `SUCCEEDED`.
+
+### Những điều cần lưu riêng
+
+- **Execution attempt:** đã bắt đầu lúc nào, với lease/fence nào, lệnh gì đã gửi.
+- **Effect status:** `NOT_SUBMITTED`, `SUBMITTED`, `UNKNOWN`, `CONFIRMED`.
+- **Verification status:** `NOT_STARTED`, `PENDING`, `MATCHED`, `MISMATCHED`, `TIMED_OUT`.
+- **Resource lifecycle:** `CREATING`, `READY`, `DEGRADED`, `DELETING`, `REMOVED`.
+- **Operation status:** tình trạng chung của request, gồm các bước và phụ thuộc.
+
+Không dùng một enum “FAILED” chung để biểu diễn đồng thời input sai, policy từ chối, tài nguyên không Ready và provider không trả kết quả. Các tình huống có **owner và hành động tiếp theo khác nhau**.
+
+## 7. Read-after-write và eventual consistency
+
+Sau khi lệnh tạo resource được chấp nhận, thao tác đọc ngay lập tức có thể trả `404` hoặc trạng thái cũ. Một số provider có **eventual consistency**, cache, asynchronous reconciler hoặc nhiều control plane; việc chưa nhìn thấy resource ngay không đủ kết luận lệnh trước đã thất bại.
 
 Ví dụ:
 
 ~~~text
-Lần 1: sau 2 giây
-Lần 2: sau 4 giây
-Lần 3: sau 8 giây
-Lần 4: sau 16 giây
-Các lần tiếp theo: theo giới hạn đã cấu hình
+09:00:00 Worker gửi CreateDatabase(opKey=op71:db)
+09:00:01 Provider trả requestId=req-8a, trạng thái accepted
+09:00:02 GET /databases/db-13 -> 404 (chưa có trong read view)
+09:00:10 GET /operations/req-8a -> RUNNING
+09:00:30 GET /databases/db-13 -> CREATING
+09:01:20 GET /databases/db-13 -> AVAILABLE
+09:01:25 IDP kiểm owner/account/tier/secret binding -> MATCHED
 ~~~
 
-Đây là lịch minh họa; cần điều chỉnh theo provider, loại tài nguyên và mục tiêu thời gian.
+Nếu IDP coi `404` lúc 09:00:02 là “chưa tạo” rồi gửi `CreateDatabase` mới với resource name khác, có thể tạo **hai DB**. Phải dựa vào contract provider: có API truy vấn request/status không, khoảng trễ quan sát có giới hạn không, idempotency key tồn tại bao lâu và trạng thái nào là terminal.
 
-### Event hoặc webhook
+Một chính sách xác minh nên bao gồm:
 
-Hệ thống đích gửi sự kiện khi resource thay đổi trạng thái. Workflow có thể phản ứng nhanh hơn mà không cần truy vấn liên tục. Tuy nhiên, event có thể bị trễ, trùng, đến sai thứ tự hoặc bị mất do lỗi truyền nhận.
+1. **Read retry có giới hạn:** đọc lại theo interval/backoff/jitter, không polling liên tục.
+2. **Deadline xác minh:** một bước không chờ vô thời hạn.
+3. **Thứ tự nguồn thông tin:** request-status API, resource API, event/callback, audit/inventory.
+4. **Bằng chứng âm tính đáng tin:** chưa thấy resource không luôn có nghĩa resource không tồn tại; chỉ xác nhận không áp khi provider contract cho phép.
+5. **Phân biệt lỗi đọc:** `503` khi đọc là lỗi dependency tạm thời, không phải lỗi của resource.
+6. **Tôn trọng rate/permission:** verification không được chiếm hết quota provider hoặc tự nâng quyền để đọc.
+7. **Lưu lần quan sát cuối:** timestamp, source, version, trạng thái và lý do, để restart có thể tiếp tục.
 
-Event nên có resource ID, event ID, thời điểm phát sinh, sequence/version nếu có và trạng thái quan sát. Consumer cần xác thực nguồn, xử lý trùng và kiểm tra trạng thái hiện tại khi event có vẻ cũ hoặc mâu thuẫn.
+### Đừng biến monitoring thành mutation loop
 
-### Mô hình kết hợp
+Một reconciler nên **quan sát trước**, rồi mới quyết định có cần đảm bảo desired state. Đọc `NOT_READY` không phải lý do liên tục gửi lại `Create` hoặc `Patch`. Với deployment đang rollout đúng generation, điều hợp lý thường là **tiếp tục chờ** hoặc báo điều kiện lỗi, không gửi lại manifest mỗi lần poll.
 
-Một mô hình thực tế là dùng event để đánh thức workflow, sau đó gọi API hệ thống đích để xác minh trạng thái hiện tại. Polling có thể làm cơ chế dự phòng khi event không tới.
+## 8. Thiết kế vòng đối soát có thể phục hồi sau restart
 
-Cách này kết hợp tốc độ phản ứng với độ tin cậy của truy vấn trực tiếp. Event được xem là tín hiệu thay đổi; trạng thái đọc từ nguồn có thẩm quyền là cơ sở xác minh cuối cùng.
+Một bước xác minh nên được điều phối bền vững thay vì worker `sleep` trong RAM:
 
-## 8. Thiết kế vòng xác minh có giới hạn
+~~~mermaid
+sequenceDiagram
+    participant W as Execution worker
+    participant DB as Durable job/effect store
+    participant P as Provider / Kubernetes
+    participant S as Verification scheduler
+    participant V as Verifier
 
-Một workflow không nên lặp vô hạn khi resource chưa đạt trạng thái mong muốn. Cần định nghĩa vòng xác minh:
+    W->>DB: Commit intent + operationKey
+    W->>P: Ensure resource
+    P-->>W: Accepted/requestId
+    W->>DB: SUBMITTED/VERIFYING + nextVerifyAt
+    Note over W: Worker có thể restart
+    S->>DB: Scan bước đến hạn
+    S->>V: Claim verification attempt
+    V->>P: Describe resource + request status
+    P-->>V: CREATING
+    V->>DB: Evidence + WAITING_CONVERGENCE + nextVerifyAt
+    S->>V: Claim verification tiếp
+    V->>P: Describe resource
+    P-->>V: AVAILABLE
+    V->>DB: Commit MATCHED + SUCCEEDED + outbox
+~~~
 
-1. Nhận resource reference từ bước tạo.
-2. Truy vấn hệ thống đích bằng định danh ổn định.
-3. Chuẩn hóa trạng thái provider về mô hình chung.
-4. Đánh giá các postcondition bắt buộc.
-5. Nếu đạt, ghi nhận thời điểm xác minh và kết thúc bước.
-6. Nếu còn đang provisioning, chờ theo backoff rồi kiểm tra lại.
-7. Nếu thất bại rõ ràng, chuyển sang xử lý lỗi hoặc compensation.
-8. Nếu hết thời gian, chuyển operation sang timeout/degraded và thông báo owner.
+Khi scheduler khởi động lại, nó đọc `nextVerifyAt` và trạng thái từ database. Outbox relay có thể phát trùng, worker phải claim theo lease/fence và version. **Việc xác minh cũng là một activity bất đồng bộ** với deadline, retry policy và quotas riêng.
 
-Cần giới hạn cả thời gian tổng, số lần retry và thời gian của từng lần truy vấn. Retry chỉ phù hợp với lỗi tạm thời như timeout mạng, throttling hoặc trạng thái chưa hội tụ. Lỗi cấu hình, quyền hoặc policy thường cần can thiệp thay vì retry liên tục.
+### Bảng SQL minh họa cho verification ledger
 
-Không nên đánh dấu `SUCCEEDED` chỉ vì hết số lần polling mà không nhận được lỗi rõ ràng. Nếu trạng thái vẫn chưa biết, kết quả phải thể hiện `UNKNOWN`, `TIMED_OUT` hoặc `VERIFYING` theo mô hình của sản phẩm. Không biết không đồng nghĩa thành công.
+~~~sql
+CREATE TABLE resource_verifications (
+    operation_id       UUID NOT NULL,
+    step_key           TEXT NOT NULL,
+    resource_key       TEXT NOT NULL,
+    provider           TEXT NOT NULL,
+    provider_resource_id TEXT,
+    provider_request_id TEXT,
+    expected_generation BIGINT,
+    expected_owner     TEXT NOT NULL,
+    desired_hash       TEXT NOT NULL,
+    status             TEXT NOT NULL,
+    attempt_no         INTEGER NOT NULL DEFAULT 0,
+    next_verify_at     TIMESTAMPTZ,
+    deadline_at        TIMESTAMPTZ,
+    observed_at        TIMESTAMPTZ,
+    observed_version   TEXT,
+    evidence_ref       TEXT,
+    reason_code        TEXT,
+    fence              BIGINT NOT NULL DEFAULT 0,
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (operation_id, step_key)
+);
 
-## 9. Chuẩn hóa trạng thái resource và điều kiện readiness
+CREATE INDEX resource_verifications_due
+ON resource_verifications(status, next_verify_at);
+~~~
 
-Mỗi provider có cách biểu diễn trạng thái khác nhau. Kubernetes dùng điều kiện của object và workload; cloud provider có state riêng cho VM, database hoặc network; hệ thống DNS có trạng thái propagation khác. IDP cần chuẩn hóa thành mô hình dễ hiểu mà vẫn giữ lại thông tin nguồn.
+Đây là schema rút gọn, cần bổ sung tenant isolation, audit, unique resource ownership constraints, historical observations, hạn chế JSON/secrets và transaction controls. Không dùng `observed_at` do client tự khai làm bằng chứng tin cậy. Với tài nguyên có nhiều revisions, `expected_generation` phải là số/định danh thật được nguồn điều phối cấp, không phải tự lấy từ đồng hồ.
 
-Một mô hình resource condition có thể gồm:
+### Pseudocode cho verification worker
 
-- `observedState`: trạng thái tổng quát như pending, provisioning, ready, degraded, failed, deleting, deleted hoặc unknown.
-- `conditions`: các điều kiện cụ thể như Available, Ready, Configured hoặc Bound.
-- `reason`: mã lý do từ provider hoặc controller.
-- `message`: thông tin giải thích đã được làm sạch.
-- `observedAt`: thời điểm trạng thái được quan sát.
-- `sourceVersion`: generation, resourceVersion hoặc revision của provider nếu có.
+~~~python
+async def verify_step(message):
+    claim = await store.claim_verification_if_due(message)
+    if claim is None:
+        return  # duplicate, chưa đến hạn, hoặc state đã đổi
 
-Ví dụ:
+    intent = claim.intent
+    try:
+        # Truy vấn chỉ những resource được phép, theo tenant/account đã lưu.
+        observation = await adapter.observe(
+            provider_request_id=intent.provider_request_id,
+            resource_id=intent.provider_resource_id,
+            resource_key=intent.resource_key,
+            timeout=claim.read_timeout,
+        )
+
+        decision = evaluate_contract(
+            desired=intent.desired,
+            observed=observation,
+            required_evidence=intent.completion_policy,
+        )
+
+        if decision.kind == "MATCHED":
+            await store.complete_if_current(
+                claim, evidence=decision.evidence
+            )
+        elif decision.kind == "NOT_YET_READY":
+            await store.schedule_next_verification_if_current(
+                claim, observation, bounded_backoff(claim)
+            )
+        elif decision.kind == "UNKNOWN_OUTCOME":
+            await store.keep_verifying_if_current(
+                claim, reason=decision.reason
+            )
+        else:
+            await store.raise_reconciliation_issue_if_current(
+                claim, decision.safe_code
+            )
+
+    except TemporaryReadFailure as error:
+        await store.schedule_bounded_read_retry_if_current(
+            claim, safe_code=error.code
+        )
+~~~
+
+Mã giả này **không phải API thư viện cụ thể**. Trong production, cần kiểm deadline, cancellation, policy/authorization, lease/fencing, retries và việc ghi evidence cùng transition/outbox một cách nguyên tử. Các cuộc gọi provider nên ở **ngoài DB transaction**; sau đó dùng compare-and-set với attempt/version hiện hành để commit kết quả.
+
+## 9. Mã kết quả chuẩn hóa và quyết định tiếp theo
+
+Một lần quan sát có thể đưa ra các kết quả khác nhau:
+
+| Verification outcome | Ý nghĩa | Hành động |
+| --- | --- | --- |
+| `MATCHED_READY` | Resource đúng owner/spec và đạt tiêu chí sử dụng | Hoàn thành step, ghi evidence |
+| `MATCHED_NOT_READY` | Resource đúng nhưng còn `CREATING`/rollout | Chờ có giới hạn, nhận event hoặc poll |
+| `NOT_FOUND_PENDING` | Chưa thấy, nhưng provider có thể đồng bộ chậm | Tiếp tục xác minh trong deadline |
+| `CONFIRMED_NOT_APPLIED` | Provider xác nhận lệnh chưa áp và retry an toàn | Cho phép retry activity theo budget/policy |
+| `OWNERSHIP_MISMATCH` | Cùng tên nhưng owner/UID khác | Chặn nhận nhầm; điều tra, không overwrite |
+| `CONFIG_MISMATCH` | Tồn tại nhưng spec/image/tier khác intent | Kiểm drift/version, policy và khả năng reconcile |
+| `STALE_GENERATION` | Evidence thuộc desired revision cũ | Không hoàn tất revision mới; theo dõi revision hiện hành |
+| `PROVIDER_FAILED` | Provider báo trạng thái cuối lỗi | Ghi nguyên nhân, forward recovery hoặc compensation |
+| `OBSERVATION_UNAVAILABLE` | Lỗi đọc tạm thời, không biết resource thật | Retry chỉ thao tác đọc, không tạo resource mới |
+| `VERIFICATION_DEADLINE_EXCEEDED` | Không xác minh được trong thời gian cho phép | Dừng tự chờ, giữ inventory và owner xử lý |
+| `POLICY_BLOCKED` | Không có quyền quan sát/chỉnh trong phạm vi hiện tại | Báo owner phù hợp; không bypass policy |
+
+**Không coi `NOT_FOUND_PENDING` và `CONFIRMED_NOT_APPLIED` là một.** Lỗi thiếu bằng chứng hiện tại không phải bằng chứng provider chưa tạo tài nguyên. Đây là khác biệt quan trọng nhất để tránh tạo duplicate sau timeout.
+
+### Retry đọc khác retry ghi
+
+- **Đọc lại trạng thái** thường có thể retry khi `429/503` trong giới hạn rate, deadline và quyền.
+- **Gửi lại lệnh tạo/sửa/xóa** cần idempotency, expected version/owner và xác minh side effect cũ trước.
+- **Sửa desired state** là một quyết định nghiệp vụ mới, có thể cần approval và generation mới; không tự “tối ưu” bằng cách patch mọi khác biệt quan sát được.
+
+## 10. Đối chiếu Kubernetes: generation, revision và readiness
+
+Kubernetes là ví dụ dễ thấy về khác biệt giữa một lệnh được chấp nhận và trạng thái runtime.
+
+Giả sử IDP muốn deploy image `sha256:abc...` cho Deployment `orders-api`. Sau khi update, cần xác minh:
+
+1. Deployment tồn tại trong đúng cluster và namespace đã được catalog/policy ánh xạ.
+2. UID/owner labels hoặc cơ chế ownership phù hợp; không nhận nhầm resource cùng tên vừa được tái tạo.
+3. `spec.template` chứa đúng image digest và cấu hình được duyệt.
+4. Controller đã quan sát phiên bản mới: `status.observedGeneration >= metadata.generation` của bản mong muốn, với điều kiện không có một intent mới hơn chiếm quyền.
+5. Các chỉ số rollout như `updatedReplicas`, `readyReplicas`, `availableReplicas` và conditions phản ánh revision mong muốn theo tiêu chí sử dụng; kiểm tra đúng semantics của Deployment strategy.
+6. Nếu có Service/Ingress, xác minh selector/endpoints/TLS hoặc health probe bổ sung khi contract công bố URL dùng được.
+7. Trong trường hợp IDP dùng GitOps, đối chiếu cả **Git revision/desired version** với trạng thái đồng bộ của controller và resource runtime.
 
 ~~~yaml
-resource:
-  id: cluster-a/commerce-dev/orders-api
-  kind: Deployment
-  observedState: DEGRADED
-  conditions:
-    - type: Available
-      status: "False"
-      reason: MinimumReplicasUnavailable
-    - type: Progressing
-      status: "True"
-      reason: ReplicaSetUpdated
-  observedAt: "2026-12-01T10:16:30Z"
+# Minh họa các trường thường gặp, không phải output đầy đủ của Kubernetes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+  namespace: team-orders-dev
+  generation: 12
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+        - name: app
+          image: registry.example.internal/orders@sha256:<digest>
+status:
+  observedGeneration: 12
+  updatedReplicas: 3
+  readyReplicas: 3
+  availableReplicas: 3
 ~~~
 
-Không nên ánh xạ máy móc một trạng thái provider thành `READY`. Ví dụ, Kubernetes Deployment có thể tồn tại nhưng chưa đủ available replicas. Một database instance có thể ở trạng thái available nhưng chưa vượt qua kiểm tra kết nối từ workload. Readiness cần dựa trên mục tiêu của loại resource.
+Các chỉ số trên chỉ đủ khi đúng bối cảnh: có thể còn replica cũ đang chạy, Service selector sai, Pod chưa sử dụng secret mới hoặc ứng dụng không thể phục vụ request thật. **`readyReplicas=3` không tự chứng minh endpoint công khai hoạt động.** Điều kiện hoàn thành phải phản ánh lời hứa của lộ trình; không thêm probe làm lộ dữ liệu hoặc tiêu tốn tải không cần thiết.
 
-### Readiness theo tầng
+### Kiểm tra đúng revision của request
 
-Có thể xác minh theo nhiều tầng:
+Khi op-A yêu cầu image A rồi op-B đổi desired image thành B, callback `Ready` của A đến muộn không được hoàn tất B. IDP cần mapping `operationId → desiredGeneration/revision` và so với **desired hiện hành**. Nếu A đã bị supersede, portal phải hiển thị như vậy, không ghi “deploy A hiện là phiên bản đang chạy”.
 
-1. **Existence:** resource có tồn tại và định danh đúng không?
-2. **Configuration:** cấu hình bắt buộc có được áp dụng không?
-3. **Provider readiness:** provider báo resource sẵn sàng không?
-4. **Connectivity:** thành phần liên quan có kết nối được không?
-5. **Application health:** health check hoặc synthetic test có đạt không?
-6. **Access:** requester hoặc workload có thể truy cập theo quyền được cấp không?
+### Ví dụ pseudocode
 
-Một request chỉ nên tuyên bố hoàn tất ở mức đã cam kết. Nếu sản phẩm chỉ hứa tạo resource, không nên ngụ ý đã kiểm thử toàn bộ hành vi nghiệp vụ. Giao diện có thể hiển thị rõ “Đã cấp phát, đang kiểm tra ứng dụng” để người dùng hiểu phần nào đã đạt.
+~~~python
+def evaluate_deployment(deployment, expected):
+    if deployment is None:
+        return "NOT_FOUND_PENDING"
 
-## 10. Xử lý kết quả một phần và nhiều tài nguyên
+    if deployment.metadata.uid != expected.resource_uid:
+        return "OWNERSHIP_MISMATCH"
 
-Một workflow tạo nhiều tài nguyên có thể thành công một phần. Ví dụ namespace và quota đã tạo, nhưng network policy bị từ chối; hoặc database đã provision nhưng secret reference không được tạo.
+    if not expected_owner_matches(deployment, expected):
+        return "OWNERSHIP_MISMATCH"
 
-Không nên chỉ dùng một boolean `success` cho cả workflow. Cần lưu kết quả từng resource và từng bước:
+    if observed_image(deployment.spec, expected.container) != expected.image:
+        return "CONFIG_MISMATCH"
 
-| Thành phần | Kết quả | Ảnh hưởng |
-|---|---|---|
-| Namespace | Ready | Có thể tiếp tục |
-| Resource quota | Applied | Đạt điều kiện |
-| Service account | Ready | Đạt điều kiện |
-| Network policy | Failed | Điều kiện bảo vệ chưa đạt |
-| Deployment | Not started | Phụ thuộc network policy |
+    if deployment.metadata.generation != expected.generation:
+        return "STALE_OR_SUPERSEDED_INTENT"
 
-Sau khi xảy ra lỗi một phần, workflow cần chọn hành động:
+    if deployment.status.observed_generation < expected.generation:
+        return "MATCHED_NOT_READY"
 
-- **Retry:** thử lại bước có lỗi tạm thời.
-- **Compensation:** hoàn tác những thay đổi đã thực hiện nếu an toàn.
-- **Continue with warning:** tiếp tục nếu thành phần lỗi không bắt buộc và policy cho phép.
-- **Manual intervention:** giữ trạng thái degraded và yêu cầu owner xử lý.
-- **Cleanup:** xóa tài nguyên tạm hoặc giải phóng reservation không còn cần thiết.
+    if not rollout_conditions_satisfied(deployment, expected):
+        return "MATCHED_NOT_READY"
 
-Compensation không luôn tương đương rollback hoàn hảo. Nếu resource đã chứa dữ liệu hoặc được hệ thống khác sử dụng, xóa nó có thể gây mất dữ liệu. Hành động bù cần được thiết kế theo loại tài nguyên và điều kiện an toàn.
+    return "MATCHED_READY"
+~~~
 
-## 11. Đảm bảo idempotency và tránh tạo trùng tài nguyên
+Đây là **mã giả**; thư viện Kubernetes thực tế có cách truy cập đối tượng và điều kiện cụ thể. Với các update/rollout liên tiếp, có thể cần kiểm ReplicaSet hoặc revision annotation để tránh ghép điều kiện của bản triển khai không cùng ý định. Bất kỳ quyết định sửa spec nào sau quan sát cũng phải kiểm expected generation, quyền và field ownership.
 
-Khi workflow bị timeout, hệ thống có thể không biết lệnh tạo đã tới provider hay chưa. Retry mù có thể tạo thêm tài nguyên trùng hoặc làm phát sinh chi phí.
+## 11. Đối chiếu cloud database: trạng thái provider và khả năng sử dụng
 
-Cần sử dụng idempotency key hoặc một định danh tài nguyên xác định từ request. Trước khi tạo lại, workflow nên kiểm tra resource đã tồn tại chưa và có thuộc operation hiện tại không.
+Nhiều cloud database API hoạt động bất đồng bộ:
 
-Các nguyên tắc:
+~~~text
+CreateDatabase -> HTTP 202 + providerRequestId
+Provider request -> PENDING -> RUNNING -> COMPLETED
+Database resource -> CREATING -> AVAILABLE
+Network/secret binding -> PENDING -> READY
+Ứng dụng thử kết nối -> có thể thất bại vì routing/ACL
+~~~
 
-- Một request ID liên kết với một operation logic.
-- Mỗi bước tạo resource có idempotency key riêng hoặc resource name có quy tắc duy nhất.
-- Lưu provider resource ID ngay khi nhận được.
-- Trước khi retry, truy vấn trạng thái thực tế của resource.
-- Không xóa resource chỉ vì không tìm thấy operation record trong một lần đọc.
-- Phân biệt resource được tạo bởi request hiện tại với resource có cùng tên do người khác sở hữu.
+Trong hợp đồng `PROVISION_DATABASE_READY`, việc provider request hoàn tất **chưa đủ** nếu database chưa có state/endpoint như yêu cầu. IDP cần quyết định những thành phần nào thuộc trách nhiệm của lộ trình:
 
-Ví dụ, nếu lần gọi tạo namespace timeout nhưng provider đã tạo thành công, retry phải tìm namespace theo định danh và xác minh ownership trước khi gửi yêu cầu tạo mới. Nếu namespace tồn tại nhưng owner hoặc metadata không khớp, cần báo conflict thay vì nhận quyền sở hữu một cách tự động.
+| Điều kiện | Nguồn đọc | Ghi chú |
+| --- | --- | --- |
+| Provider request được hoàn tất | Operation/status API | Có thể trả resource ID |
+| DB đúng account, region và tier | Resource describe API | Đối chiếu intent và scope |
+| DB có state khả dụng | Provider resource status | Không nhất thiết đồng nghĩa app kết nối được |
+| Credential secret đã tạo/binding đúng | Secret manager/reference metadata | Không log hoặc trả raw secret |
+| Network access đã được policy cho phép | Network/security config | Không tự mở firewall rộng để “test thành công” |
+| Connectivity từ workload được duyệt | Probe tối thiểu/health endpoint | Chỉ nếu contract có yêu cầu; tôn trọng bảo mật |
+| Backup/retention được cấu hình | Provider config | Có thể là điều kiện bắt buộc với production |
 
-## 12. Xử lý event trùng, sai thứ tự và trạng thái cũ
+### Timeouts và xử lý mơ hồ
 
-Trong hệ thống event-driven, một resource có thể phát nhiều sự kiện. Event `Ready` có thể tới sau event `Failed` dù trạng thái thực đã thay đổi; event cũ có thể tới muộn sau khi resource đã bị xóa.
+Nếu worker gửi `CreateDatabase` rồi timeout, đánh dấu `UNKNOWN_OUTCOME` và truy theo request ID hoặc định danh tài nguyên ổn định. Không tạo database thứ hai để “chắc ăn”. Nếu provider trả `AlreadyExists`, không tự coi là hoàn thành: phải đối chiếu account, owner, tier và intent. Nếu conflict, đưa job sang `NEEDS_PLATFORM_ACTION` hoặc sửa theo quy trình, không nhận resource của tenant khác.
 
-Để tránh trạng thái bị lùi hoặc sai:
+## 12. Đối chiếu Git, CI và service catalog
 
-- Dùng event ID để phát hiện sự kiện trùng.
-- Dùng sequence number, generation hoặc resourceVersion nếu provider hỗ trợ.
-- So sánh thời điểm và phiên bản trước khi cập nhật trạng thái đã lưu.
-- Không cho event cũ ghi đè trạng thái mới hơn.
-- Khi có mâu thuẫn hoặc thiếu sequence, truy vấn lại provider.
-- Lưu event thô hoặc metadata đủ để điều tra theo chính sách audit.
+Một onboarding service thành công không chỉ có hạ tầng. Developer cần repository, pipeline và entity catalog được ánh xạ chính xác.
 
-Thời điểm phát sinh event và thời điểm consumer nhận event là hai giá trị khác nhau. Dashboard nên thể hiện `observedAt` hoặc thời điểm đồng bộ gần nhất để người dùng biết dữ liệu có thể trễ.
+### Repository và template
 
-Nếu provider không cung cấp sequence đáng tin cậy, không nên tự suy ra thứ tự chỉ từ timestamp nếu đồng hồ các hệ thống có thể lệch. Truy vấn trạng thái hiện tại là cách xác nhận phù hợp khi có mâu thuẫn.
+Cần xác nhận repository được tạo đúng organization/project, owner/team, template revision, default branch, quyền truy cập và thuộc tính bắt buộc. Tạo repo đúng tên nhưng từ **template version khác** có thể gây sai lộ trình chuẩn. Repo có commit của người dùng sau khi tạo thì **không** được tùy ý reset về template cũ khi reconcile.
 
-## 13. Đối chiếu liên tục sau khi operation kết thúc
+### CI pipeline
 
-Xác minh sau khi tạo không phải điểm kết thúc vĩnh viễn. Resource có thể thay đổi sau đó do người dùng chỉnh sửa, controller khác tác động, autoscaler thay đổi replica, policy cập nhật hoặc provider gặp sự cố.
+Một pipeline entity tồn tại nhưng không được trigger vì thiếu permission/webhook là tài nguyên chưa đạt công dụng được hứa. Nếu contract yêu cầu pipeline **đã cấu hình**, kiểm settings và triggers; nếu hứa “build đầu tiên thành công”, phải theo dõi build/job cụ thể và artifact digest.
 
-IDP có thể duy trì reconciliation định kỳ hoặc dựa trên event để phát hiện drift giữa desired state và observed state. Tuy nhiên, cần xác định rõ ai sở hữu trạng thái mong muốn và hành động nào được phép tự động sửa.
+### Service catalog
 
-Có thể phân loại kết quả đối chiếu:
+Catalog projection nên có liên kết tới repository ID/URL, CI pipeline, namespace/resource, owner, lifecycle và operation ID. Nếu một provider callback đến muộn và ghi URL cũ, projection có thể bị lùi phiên bản. Dùng version/revision hoặc đọc lại nguồn chân lý trước update. Nếu resource thật tồn tại nhưng catalog chưa đồng bộ, đây là **partial success**: không xóa tài nguyên chỉ vì catalog chưa phản ánh kịp.
 
-- **In sync:** trạng thái quan sát phù hợp với desired state.
-- **Pending convergence:** thay đổi đã gửi nhưng hệ thống đích chưa hội tụ.
-- **Drift detected:** trạng thái thực khác mong muốn.
-- **Degraded:** tài nguyên tồn tại nhưng một số điều kiện không đạt.
-- **Unknown:** không thể xác minh do hệ thống đích không phản hồi.
-- **Orphaned:** tài nguyên còn tồn tại nhưng không tìm thấy owner hoặc operation liên quan.
-- **Deleted externally:** tài nguyên bị xóa ngoài workflow quản lý.
+Ví dụ điều kiện hoàn thành:
 
-Không nên tự động sửa mọi drift. Ví dụ, autoscaler có thể thay đổi số replica trong phạm vi được phép; việc ép số replica trở lại một giá trị cũ sẽ gây xung đột. Với thay đổi ngoài policy hoặc rủi ro bảo mật, có thể cần sửa tự động hoặc cảnh báo owner tùy quy tắc.
+~~~yaml
+onboardingCompletion:
+  repository:
+    ownerMatchesCatalog: true
+    templateRevisionVerified: true
+  pipeline:
+    configured: true
+    enabled: true
+  catalog:
+    entityExists: true
+    repositoryLinked: true
+    resourceInventoryLinked: true
+  infrastructure:
+    namespaceOwnerVerified: true
+    databaseReady: true
+    deploymentReady: true
+  endpoint:
+    requiredForThisTemplate: true
+    healthCheckPassed: true
+~~~
 
-## 14. Cập nhật trạng thái cho portal và service catalog
+Lược đồ chỉ minh họa. Một template dành cho library hoặc batch job có thể không cần HTTP endpoint; tiêu chí thành công phải theo **loại sản phẩm/lộ trình**, không áp một checklist web service cho mọi service.
 
-Portal cần hiển thị thông tin phù hợp với người dùng. Không nên để người dùng phải đọc log workflow để biết tài nguyên đã sẵn sàng hay chưa.
+## 13. Drift: khi trạng thái thực lệch với trạng thái mong muốn
 
-Một trang request có thể trình bày:
+**Drift** là chênh lệch giữa desired state mà IDP quản lý và observed state của tài nguyên. Drift có thể xuất hiện vì:
 
-- Trạng thái operation và bước hiện tại.
-- Danh sách resource được tạo.
-- Trạng thái observed của từng resource.
-- Các điều kiện readiness đã đạt/chưa đạt.
-- Thời điểm kiểm tra gần nhất.
-- Lỗi hoặc cảnh báo và hướng xử lý.
-- Liên kết tới tài nguyên, log, dashboard và runbook.
-- Owner và kênh hỗ trợ khi cần can thiệp.
+- Ai đó sửa trực tiếp trên console cloud hoặc `kubectl edit`.
+- GitOps controller và một worker cùng ghi một trường.
+- Provider tự thay đổi thuộc tính hoặc thay resource trong quá trình bảo trì.
+- Resource bị xóa ngoài IDP.
+- Callback cũ áp vào catalog projection sau khi phiên bản mới được chấp nhận.
+- Một workflow khác hợp lệ cập nhật desired state và job cũ vẫn dùng snapshot trước đó.
+- Secret, network policy, quota hoặc resource ownership đã thay đổi.
 
-Service catalog có thể lưu resource reference, môi trường, deployment và trạng thái tổng hợp. Nhưng catalog không nên trở thành nguồn sự thật thay thế provider. Nó nên ghi nhận dữ liệu đồng bộ, thời điểm quan sát và nguồn cung cấp.
+Không phải mọi drift đều là sự cố. Có những thành phần **được phép tự điều chỉnh** (ví dụ autoscaler sở hữu số replicas) hoặc được quản lý bởi một hệ thống khác. Verification phải biết **field ownership** và phạm vi mà IDP chịu trách nhiệm, không gọi mọi khác biệt là lỗi.
 
-Nếu lần đồng bộ cuối đã quá cũ, giao diện cần biểu thị trạng thái stale thay vì hiển thị như trạng thái trực tiếp. Khi provider không phản hồi, có thể hiển thị “Chưa xác minh được trạng thái” cùng thời điểm truy vấn cuối.
+### Phân loại drift và phản ứng
 
-## 15. Ví dụ: cấp môi trường cho orders-api
+| Loại drift | Ví dụ | Hành động |
+| --- | --- | --- |
+| **Expected transient drift** | Controller đang rollout generation mới | Chờ convergence trong deadline |
+| **Managed drift có thể sửa an toàn** | Một annotation do IDP sở hữu bị mất | Reconcile theo policy/version |
+| **Foreign-owned change** | HPA thay replicas, một công cụ khác sở hữu field | Tôn trọng ownership, không giằng co |
+| **Conflicting intent** | Job cũ cố deploy A trong khi desired B | Chặn stale writer, đánh dấu superseded |
+| **Security drift** | Firewall mở rộng ngoài policy | Cảnh báo/khắc phục theo policy có quyền và audit |
+| **Unknown resource/orphan** | DB tồn tại nhưng không còn owner trong inventory | Quarantine/triage, không tự xóa |
+| **Destructive/resource loss** | Resource bị xóa ngoài dự kiến | Đánh giá có nên khôi phục hay cần can thiệp; không tự tạo lại dữ liệu quan trọng mà không hiểu hậu quả |
 
-Một lập trình viên yêu cầu tạo môi trường development cho `orders-api`. Request được tiếp nhận và operation `op-7392` bắt đầu.
+### Phát hiện không đồng nghĩa được phép sửa
 
-**Bước 1: Tiếp nhận.** IDP xác thực người gửi, kiểm tra policy và tạo operation record. API trả về `202 Accepted` cùng operation ID.
+Một verifier có thể có quyền **read-only**. Khi phát hiện drift, nó phát event hoặc tạo reconciliation plan. Worker thực thi sửa đổi phải có quyền, admission và precondition riêng. Với production và thao tác phá hủy, có thể cần phê duyệt. Không dùng quyền của một reconciler toàn cục để tự sửa mọi resource mà không kiểm tenant/owner.
 
-**Bước 2: Provision.** Workflow tạo namespace, quota, service account và network policy. Mỗi tài nguyên được lưu reference ngay khi provider trả về định danh.
+## 14. Reconciliation loop idempotent và có backoff
 
-**Bước 3: Deploy.** Workflow triển khai ứng dụng với image digest được yêu cầu và cấu hình môi trường. Provider xác nhận Deployment đã được tạo.
+Một reconciler lý tưởng có tính chất: chạy lại với cùng desired và observed state **không sinh thêm tác động không cần thiết**. Nó tìm delta cần áp, không phát lệnh create/patch/delete theo một lịch cố định bất kể trạng thái.
 
-**Bước 4: Verify.** Workflow truy vấn Kubernetes để kiểm tra namespace, quota, policy và Deployment. Ban đầu chỉ có hai trong ba replica ready, nên resource condition là `Progressing`, chưa đạt postcondition.
+~~~mermaid
+flowchart TD
+    A["Reconcile(resourceKey)"] --> D["Đọc desired state + version"]
+    D --> O["Observe provider resource + owner"]
+    O --> C{"Đối chiếu theo contract"}
+    C -->|Matched & Ready| S["Ghi verified evidence, không mutate"]
+    C -->|Đang hội tụ| W["Schedule verify sau"]
+    C -->|Drift sửa được và policy cho phép| P["Prepare guarded change"]
+    P --> M["Apply với expected version/idempotency"]
+    M --> W
+    C -->|Không rõ kết quả hoặc owner| V["VERIFYING / NEEDS_PLATFORM_ACTION"]
+    C -->|Policy từ chối| B["BLOCKED_POLICY"]
+    W --> A
+~~~
 
-**Bước 5: Observe again.** Workflow chờ theo backoff rồi truy vấn lại. Khi đủ replica ready, service endpoint tồn tại và health check đạt, operation đánh dấu các postcondition bắt buộc đã thỏa mãn.
+### Mã giả reconciliation
 
-**Bước 6: Publish result.** IDP cập nhật catalog với environment ID, namespace, deployment ID, image digest và thời điểm xác minh. Portal hiển thị môi trường đã sẵn sàng cùng liên kết tới log và dashboard.
+~~~python
+async def reconcile_service_resource(resource_key):
+    desired = await desired_store.get_latest(resource_key)
+    if desired is None:
+        return "NO_MANAGED_INTENT"
 
-Nếu sau thời gian tối đa vẫn chỉ có hai replica ready, operation có thể kết thúc ở trạng thái degraded hoặc timed out tùy contract. Người dùng thấy nguyên nhân, resource nào đã tạo thành công và bước nào cần xử lý. Hệ thống không báo môi trường hoàn tất chỉ vì lệnh tạo Deployment đã trả về thành công.
+    observed = await provider.observe(
+        resource_id=desired.provider_resource_id,
+        resource_key=resource_key,
+    )
+    diff = compare_owned_fields(desired, observed)
 
-## 16. Những sai lầm cần tránh
+    if diff.owner_mismatch:
+        return await report_issue("OWNERSHIP_MISMATCH", desired, observed)
 
-- **Đồng nhất operation succeeded với resource ready:** workflow có thể xong nhưng tài nguyên chưa hội tụ.
-- **Dùng tên resource thay định danh ổn định:** dễ đối chiếu nhầm khi tên trùng hoặc được tái sử dụng.
-- **Chỉ kiểm tra một lần ngay sau khi tạo:** eventual consistency có thể khiến trạng thái chưa cập nhật.
-- **Polling không giới hạn:** tạo tải và workflow treo vô hạn.
-- **Tin event mà không kiểm tra nguồn và thứ tự:** event trùng hoặc cũ có thể làm trạng thái bị lùi.
-- **Gộp nhiều resource thành một boolean:** không thể giải thích thành công một phần hoặc cleanup.
-- **Retry thao tác tạo mà không idempotency:** có thể tạo tài nguyên trùng.
-- **Đánh dấu thành công khi trạng thái không xác định:** không phản hồi không đồng nghĩa tài nguyên sẵn sàng.
-- **Không phân biệt ready với healthy:** provider có thể báo sẵn sàng nhưng ứng dụng không hoạt động.
-- **Tự sửa mọi drift:** có thể xung đột với autoscaler hoặc thay đổi hợp lệ do owner quản lý.
-- **Không lưu thời điểm xác minh:** người dùng không biết dữ liệu trạng thái đã cũ hay mới.
-- **Xóa tài nguyên một phần mà không kiểm tra ownership:** có thể gây mất dữ liệu hoặc ảnh hưởng hệ thống khác.
+    if diff.is_ready_match:
+        return await record_verified_if_generation_current(
+            desired, observed
+        )
 
-## 17. Đo lường chất lượng xác minh tài nguyên
+    if diff.is_expected_convergence:
+        return await schedule_verification(desired, observed)
 
-Đội nền tảng cần đo cả độ tin cậy của workflow và độ chính xác của trạng thái được hiển thị. Một quy trình hoàn tất nhanh nhưng thường báo thành công khi tài nguyên chưa sẵn sàng sẽ làm giảm niềm tin của người dùng.
+    if not diff.mutation_is_allowed:
+        return await report_issue("MANUAL_OR_POLICY_ACTION", desired, observed)
 
-| Nhóm đo lường | Chỉ số gợi ý | Ý nghĩa |
-|---|---|---|
-| Provisioning | Thời gian từ accepted đến resource created | Đo tốc độ cấp phát |
-| Readiness | Thời gian từ resource created đến ready | Đo thời gian hội tụ |
-| Verification | Tỷ lệ operation có postcondition được xác minh | Đo mức độ kiểm chứng |
-| Accuracy | Tỷ lệ operation succeeded nhưng resource chưa đạt điều kiện | Phát hiện báo thành công sai |
-| Consistency | Thời gian từ provider state change đến IDP observed state update | Đo độ trễ đồng bộ |
-| Retry | Số lần retry và tỷ lệ retry thành công | Đánh giá độ ổn định provider |
-| Partial failure | Tỷ lệ operation tạo được một phần tài nguyên | Tìm điểm lỗi trong chuỗi |
-| Drift | Số resource không còn khớp desired state | Theo dõi trạng thái sau cấp phát |
-| Cleanup | Tỷ lệ compensation/cleanup thành công | Đo khả năng xử lý lỗi một phần |
-| Experience | Số yêu cầu hỗ trợ vì trạng thái không rõ hoặc sai | Đánh giá trải nghiệm người dùng |
+    # Không áp một kế hoạch stale: kiểm lại policy/version ngay trước ghi.
+    if not await policy.can_apply(desired, diff):
+        return await report_issue("POLICY_DENIED", desired, observed)
 
-Cần xác định mẫu số và điều kiện áp dụng. Ví dụ, chỉ số thời gian readiness cần phân biệt loại resource; database có thể hội tụ lâu hơn namespace. Tỷ lệ operation succeeded nhưng resource chưa ready cần xác định cửa sổ đo sau khi operation kết thúc và điều kiện readiness tương ứng.
+    return await guarded_ensure_effect(
+        resource_key=resource_key,
+        desired_version=desired.version,
+        expected_resource_version=observed.resource_version,
+        operation_key=desired.operation_key,
+        change=diff.safe_mutation,
+    )
+~~~
 
-Nên theo dõi cả p50, p90 và p95 để nhận diện nhóm tài nguyên chậm. Có thể phân đoạn theo provider, region, loại môi trường, profile tài nguyên và golden path để xác định nơi cần cải thiện.
+Đây là **mã giả**. Để tránh race, so version lần cuối và điều kiện tại hệ thống đích phải nhất quán; một kiểm tra trước API call không đủ nếu desired state thay đổi giữa lúc gửi và lúc provider áp dụng. Với Kubernetes có thể dùng compare-and-set qua `resourceVersion`/field ownership, hoặc một controller duy nhất giữ quyền ghi trạng thái mong muốn.
 
-## 18. Tiêu chí của một quy trình đối chiếu đáng tin cậy
+### Giới hạn vòng đối soát
 
-Một quy trình thực thi bất đồng bộ tốt thường đáp ứng các tiêu chí sau:
+- Rate limit cho provider, backoff + jitter và retry budget.
+- Giới hạn concurrency theo tenant/account/resource.
+- Chỉ quét tài nguyên thuộc phạm vi quản lý; có pagination và checkpoint.
+- Một lỗi provider kéo dài không được gây retry storm.
+- Đến deadline, chuyển sang trạng thái cần can thiệp/điều tra thay vì loop vô hạn.
+- Drift nghiêm trọng hoặc dữ liệu nhạy cảm có thể yêu cầu human gate.
+- Event chỉ là tín hiệu đánh thức; resync định kỳ giúp phát hiện event bị mất.
 
-- Request, operation và resource có định danh riêng nhưng được liên kết rõ.
-- Điều kiện hoàn tất và postcondition được định nghĩa theo loại tài nguyên.
-- Workflow ghi resource reference ngay khi provider tạo đối tượng.
-- Desired state và observed state được lưu riêng, có revision và thời điểm quan sát.
-- Xác minh có xử lý eventual consistency, polling/event và timeout.
-- Trạng thái provider được chuẩn hóa nhưng vẫn giữ reason và nguồn gốc.
-- Nhiều resource được theo dõi riêng để thể hiện kết quả một phần.
-- Retry có giới hạn, idempotency và ownership check.
-- Event trùng, cũ hoặc sai thứ tự không làm trạng thái bị lùi.
-- Drift sau khi operation kết thúc được phát hiện theo chính sách.
-- Portal và catalog hiển thị trạng thái cùng thời điểm xác minh.
-- Dashboard đo readiness, accuracy, consistency, retry và cleanup.
+## 15. Event-driven và polling: phối hợp thay vì chọn một cực đoan
 
-Khi đối chiếu kết quả công việc với trạng thái thực của tài nguyên, IDP có thể đưa ra xác nhận dựa trên bằng chứng từ hệ thống đích. Người dùng biết công việc đã hoàn tất tới đâu và tài nguyên có thật sự sẵn sàng hay chưa. Đội nền tảng có thể phát hiện lỗi hội tụ, trạng thái không nhất quán và tài nguyên bị bỏ lại. Nhờ đó, thực thi bất đồng bộ trở nên minh bạch, có thể truy vết và đáng tin cậy hơn.
+Event/callback giúp cập nhật nhanh nhưng có thể bị giao lặp, đến sai thứ tự hoặc mất. Polling có thể phát hiện thiếu event nhưng nếu tần suất quá cao sẽ vượt rate limit. Một thiết kế thực tế kết hợp:
 
+| Cơ chế | Vai trò | Rủi ro |
+| --- | --- | --- |
+| Provider webhook | Báo tiến trình gần thời gian thực | Signature/replay, callback muộn hoặc duplicate |
+| Kubernetes watch | Nhận thay đổi resource hiệu quả | Watch bị ngắt, cần relist/resync theo resourceVersion |
+| Durable timer | Đánh thức verification vào mốc đã lưu | Phải khôi phục sau scheduler restart |
+| Periodic resync | Kiểm tra drift và sự kiện bị bỏ lỡ | Tải provider, eventual consistency |
+| Manual resync | Operator yêu cầu kiểm chứng có audit | Không được bypass authorization |
+| Full inventory reconciliation | Phát hiện orphan/cost ngoài job store | Phải phân trang, phân quyền và tránh action phá hủy mù |
+
+**Event không phải nguồn chân lý chỉ vì nó đến gần thời điểm thực.** Callback `ResourceReady` phải gắn với provider request, resource UID, attempt/generation và nguồn được xác thực; khi mâu thuẫn cần đọc lại trạng thái authoritative trước khi ghi terminal state.
+
+### Idempotency khi event lặp
+
+Nếu callback gửi hai lần, verifier không được mở successor hai lần hoặc gửi thêm lệnh tạo. Dùng event ID/inbox, step transition có điều kiện và outbox cho event tiếp theo. Nếu callback của generation cũ đến sau callback mới, không ghi projection trở lại phiên bản cũ.
+
+## 16. Bằng chứng xác minh: lưu gì để điều tra và audit?
+
+Một job báo `SUCCEEDED` mà không ghi bằng chứng có thể khó giải thích khi resource sau đó bị xóa hoặc thay đổi. Nên lưu **verification evidence** mức tối thiểu, đủ để biết đã quan sát điều gì, ở đâu và khi nào.
+
+~~~json
+{
+  "operationId": "op-71",
+  "stepKey": "await_deployment_ready",
+  "verificationId": "ver-29",
+  "completionPolicy": "DEPLOYMENT_READY_V2",
+  "resource": {
+    "cluster": "dev-cluster-a",
+    "namespace": "team-billing-dev",
+    "name": "billing-api",
+    "uid": "deployment-uid-1"
+  },
+  "expected": {
+    "generation": 12,
+    "imageDigest": "sha256:<digest>"
+  },
+  "observed": {
+    "generation": 12,
+    "updatedReplicas": 3,
+    "readyReplicas": 3,
+    "availableReplicas": 3
+  },
+  "source": "kubernetes-api",
+  "observedAt": "2026-12-01T09:12:30Z",
+  "verifiedAt": "2026-12-01T09:12:31Z",
+  "decision": "MATCHED_READY",
+  "correlationId": "corr-71"
+}
+~~~
+
+Những gì **không** nên lưu trong evidence công khai: raw token, kubeconfig, secret values, database password, toàn bộ manifest có secret hoặc response chứa thông tin nhạy cảm. Nếu phải lưu artifact phục vụ điều tra, dùng secret-safe storage với retention/access control và reference từ job.
+
+### Evidence là snapshot, không phải lời hứa vĩnh viễn
+
+Một bước được xác minh lúc 09:12 có thể bị drift hoặc resource xóa lúc 09:30. Khi đó **operation đã hoàn tất lúc 09:12** và **trạng thái resource hiện tại lúc 09:30** là hai sự thật khác nhau. Đừng sửa lịch sử kết quả thành “chưa từng thành công”; hãy ghi thêm sự kiện lifecycle/degraded/drift với mốc thời gian. UI nên phân biệt **last verified** và **current observed**.
+
+## 17. Transactional update: không phát successor trước khi evidence được commit
+
+Khi verification thành công, cần cập nhật step và phát sự kiện cho bước phụ thuộc trong cùng một ranh giới commit:
+
+~~~sql
+BEGIN;
+
+-- Commit chỉ nếu bước, attempt và phiên bản đang đúng.
+UPDATE platform_steps
+SET status = 'SUCCEEDED',
+    verified_at = now(),
+    evidence_ref = :evidence_ref,
+    version = version + 1
+WHERE operation_id = :operation_id
+  AND step_key = :step_key
+  AND status IN ('VERIFYING', 'WAITING_CONVERGENCE')
+  AND current_attempt = :attempt_id
+  AND version = :expected_version
+RETURNING id;
+
+-- Chỉ nếu UPDATE trả về đúng một dòng:
+-- ghi verification record, audit và mở successor
+-- khi tất cả dependencies của successor đã SUCCEEDED.
+-- Ghi outbox StepReady trong CÙNG transaction.
+
+COMMIT;
+~~~
+
+Đây là **SQL minh họa**, không phải transaction production hoàn chỉnh: cần constraints, transaction isolation/locking thích hợp, checks đúng generation hiện hành, tránh duplicate outbox và xử lý lỗi lưu evidence. Nếu update trả 0 dòng, cần xác định event trùng, attempt cũ, canceled job hay revision đã bị superseded trước khi ACK.
+
+**Ghi kết quả xác minh và phát successor là một quyết định nguyên tử tại DB IDP**, còn provider vẫn nằm ngoài transaction. Điều này giúp khôi phục sau crash mà không chạy tiếp workflow khi evidence chưa tồn tại.
+
+## 18. Trạng thái thực mâu thuẫn với trạng thái job đã lưu
+
+Một job `SUCCEEDED` nhưng provider hiện báo resource `FAILED` có thể đến từ nhiều nguyên nhân:
+
+1. Đã xác minh đúng tại thời điểm hoàn tất, nhưng resource suy giảm về sau.
+2. Đã chỉ ghi `SUCCEEDED` từ HTTP 2xx mà chưa quan sát readiness.
+3. Evidence thuộc generation/UID cũ, resource đã được thay thế.
+4. Provider callback đến sai thứ tự hoặc projection cập nhật trễ.
+5. Resource bị sửa thủ công hoặc automation khác ghi đè.
+6. Catalog mapping/owner sai khiến IDP đang kiểm một resource khác.
+7. Đã có yêu cầu xóa/cancel hợp lệ sau khi job hoàn tất.
+
+Phải phân biệt **historical job outcome** với **current resource health**. Một quy trình điều tra:
+
+~~~mermaid
+flowchart TD
+    A["Job SUCCEEDED nhưng resource không khớp"] --> B["Đọc evidence và mốc verifiedAt"]
+    B --> C["Đối chiếu UID/owner/generation"]
+    C --> D{"Cùng resource và cùng version?"}
+    D -->|Không| M["STALE_PROJECTION / SUPERSEDED / OWNERSHIP_MISMATCH"]
+    D -->|Có| E{"Đã Ready rồi mới suy giảm?"}
+    E -->|Có| DR["LIFECYCLE_DEGRADED + incident/reconcile"]
+    E -->|Không / chưa có evidence| Q["INVALID_COMPLETION / cần điều tra"]
+    M --> R["Sửa projection hoặc điều tra mapping"]
+    DR --> F["Đánh giá repair policy và bảo vệ dữ liệu"]
+    Q --> F
+    F --> V["Quan sát lại + commit kết quả mới có audit"]
+~~~
+
+Nếu hợp đồng sản phẩm chỉ kết thúc provisioning rồi bàn giao tài nguyên cho team, sự cố runtime sau đó có thể thuộc hệ thống vận hành và không phải “job ban đầu thất bại”. Nếu IDP hứa managed lifecycle, reconciler phải tiếp tục theo dõi và xử lý drift theo policy. Cần nói rõ trách nhiệm này trên portal.
+
+## 19. Phát hiện tài nguyên mồ côi và inventory reconciliation
+
+Thao tác ghi có thể thành công ở provider nhưng worker chết trước commit. Sau một sự cố database hoặc thay đổi workflow, IDP có thể có resource tồn tại ngoài inventory, gây chi phí và rủi ro quyền.
+
+Một **full inventory reconciliation** đối chiếu hai tập:
+
+- **Expected managed resources:** desired state, resource registry, operation/effect journal.
+- **Observed provider resources:** liệt kê theo account/region/cluster/tenant scope và owner marker có kiểm tra.
+
+Có thể chia kết quả:
+
+| Trạng thái | Ý nghĩa | Hành động |
+| --- | --- | --- |
+| `MATCHED` | Resource mong đợi tồn tại đúng owner/spec | Cập nhật last observed |
+| `MISSING_EXPECTED` | Inventory có nhưng provider không còn resource | Kiểm eventual consistency/deletion; khôi phục hay báo lỗi |
+| `UNTRACKED_OBSERVED` | Provider có resource chưa ánh xạ inventory | Tìm operation key/owner, quarantine/triage |
+| `DUPLICATE_BUSINESS_KEY` | Nhiều resource cho cùng ý định nghiệp vụ | Điều tra, không xóa tự động nếu có dữ liệu |
+| `OWNERSHIP_CONFLICT` | Resource trùng name nhưng owner khác | Chặn adoption, security review |
+| `DRIFTED_CONFIG` | Có resource nhưng khác desired fields | Phân loại trước sửa |
+| `PENDING_DELETION` | Đã yêu cầu delete nhưng chưa hoàn tất | Theo dõi finalizer/retention/provider state |
+
+**Untracked không đồng nghĩa được phép xóa.** Một database không có inventory có thể đã có dữ liệu quan trọng hoặc thuộc workflow khác. Automation cleanup phải có giới hạn phạm vi, kiểm owner/UID, dữ liệu/retention, approval và audit trước bất kỳ thao tác phá hủy nào.
+
+### Quy tắc ownership của nguồn inventory
+
+- Không nhận một resource vào tenant A chỉ vì nó có tag `team=A` do client có thể tự sửa.
+- So sánh account/project, resource UID, operation key, creator identity và catalog owner khi có.
+- Resource được bàn giao hoặc nhập vào quản lý cần quy trình **adoption/transfer ownership** rõ, không chỉ thay một nhãn.
+- Lịch sử resource đã xóa có thể cần tombstone để callback muộn không nhận tên mới làm resource cũ.
+
+## 20. Giới hạn phạm vi ảnh hưởng của reconciliation
+
+Một reconciler có quyền sửa drift thường nguy hiểm hơn một verifier read-only. Nếu nó dùng quyền cluster-admin hoặc cloud admin và sửa mọi resource có tên gần giống, một bug có thể ảnh hưởng diện rộng.
+
+Các lớp bảo vệ:
+
+1. **Phân tách quyền:** verifier chỉ đọc; mutating reconciler sử dụng workload identity theo tenant/environment/provider.
+2. **Resource scope:** kiểm cluster/account/namespace, resource UID và owner từ nguồn tin cậy.
+3. **Expected version:** CAS/ETag/resourceVersion khi provider hỗ trợ; dùng single-writer desired state khi phù hợp.
+4. **Allowed mutation:** chỉ sửa trường/loại tài nguyên mà IDP sở hữu.
+5. **Policy check:** production, secrets, quota, network và deletes có quyết định riêng.
+6. **Max affected resources:** mỗi run hoặc batch có giới hạn và dry-run khi cần.
+7. **Rate/concurrency:** per-tenant/provider/cluster limits, retry budget và circuit breaker.
+8. **Escalation:** mismatch owner, resource chứa dữ liệu hoặc side effect không rõ thì dừng.
+9. **Audit:** ghi before/after evidence, quyết định policy và chủ thể thực thi.
+10. **Kill switch:** có thể tạm dừng mutation mà vẫn cho phép quan sát và kiểm kê.
+
+Một **vòng đối soát** không có giới hạn cũng có thể gây retry storm vào provider đang quá tải. Tách polling/read budget khỏi mutate/write budget; chỉ tăng số worker khi có bằng chứng dependency và quota đáp ứng.
+
+## 21. API và UX: hiển thị “đã gửi”, “đang xác minh” và “sẵn sàng”
+
+Một self-service API có thể trả `202 Accepted` khi đã commit operation:
+
+~~~http
+POST /v1/services HTTP/1.1
+Authorization: Bearer <user-access-token>
+Idempotency-Key: create-billing-71
+Content-Type: application/json
+
+{"serviceName":"billing-api","template":"http-service","environment":"dev"}
+~~~
+
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/operations/op-71
+Content-Type: application/json
+
+{"operationId":"op-71","status":"ACCEPTED"}
+~~~
+
+Sau khi tạo resource nhưng chưa Ready:
+
+~~~json
+{
+  "operationId": "op-71",
+  "status": "VERIFYING",
+  "currentStep": "provision_database",
+  "message": "Database đã được nhà cung cấp nhận yêu cầu; đang xác minh khả năng sử dụng.",
+  "resource": {
+    "kind": "Database",
+    "displayName": "billing-api-dev-db",
+    "observedState": "CREATING",
+    "lastObservedAt": "2026-12-01T09:10:00Z"
+  },
+  "verification": {
+    "result": "MATCHED_NOT_READY",
+    "nextCheckAt": "2026-12-01T09:10:15Z",
+    "deadlineAt": "2026-12-01T09:20:00Z"
+  },
+  "actionRequired": false,
+  "links": {"self": "/v1/operations/op-71"}
+}
+~~~
+
+Đây là contract minh họa. UI cần giải thích vì sao đang chờ, thời điểm quan sát và hành động tiếp theo. Không hiển thị raw credentials/provider exception hoặc resource của tenant khác. Một resource đã được tạo nhưng chưa Ready không nên bị ẩn; developer cần thấy inventory phù hợp quyền, để không gửi lại yêu cầu tạo trùng.
+
+### Tách trạng thái operation và resource
+
+| Operation status | Resource status | Ý nghĩa người dùng |
+| --- | --- | --- |
+| `ACCEPTED` | Chưa có | Yêu cầu đã ghi nhận, chưa thực thi |
+| `SUBMITTED` | `CREATING` | Provider đã nhận, chưa sẵn sàng |
+| `VERIFYING` | `CREATING/UNKNOWN` | IDP đang đối chiếu, không nên tạo lại |
+| `WAITING_CONVERGENCE` | Có resource nhưng chưa Ready | Đang rollout/provision |
+| `SUCCEEDED` | `READY` tại mốc hoàn tất | Đã đạt contract tại thời điểm xác minh |
+| `SUCCEEDED` | `DEGRADED` về sau | Job lịch sử thành công; tài nguyên đang suy giảm |
+| `PARTIAL_ACTION_REQUIRED` | Một số resource READY, một số lỗi | Cần sửa và tiếp tục hoặc cleanup có kiểm soát |
+| `NEEDS_PLATFORM_ACTION` | Mismatch owner/unknown outcome | Đội platform điều tra, không tự mutate |
+
+**Không đồng nhất “status hiện tại của tài nguyên” với “kết quả một lần onboarding trong lịch sử”.** Portal có thể hiển thị hai trường cạnh nhau, kèm `lastVerifiedAt`.
+
+## 22. SLO, metrics và cảnh báo theo mức độ hội tụ
+
+Muốn đo developer experience, cần biết thời gian từ lúc gửi yêu cầu đến khi **thật sự có resource dùng được**, không chỉ latency của HTTP API.
+
+| Metric | Điều đo | Ý nghĩa |
+| --- | --- | --- |
+| `idp_operation_accepted_total` | Số yêu cầu đã commit | Nhu cầu self-service |
+| `idp_resource_verification_total{result,kind}` | Outcome của các lần verify | Tỷ lệ mismatch/not-ready |
+| `idp_time_to_verified_ready_seconds{template}` | Thời gian tới khi đạt contract | Giá trị thực cho developer |
+| `idp_verification_wait_seconds{kind}` | Thời gian chờ provider hội tụ | Tối ưu polling/deadline |
+| `idp_unknown_outcome_steps` | Side effect chưa rõ | Rủi ro duplicate/orphan |
+| `idp_resource_drift_detected_total{kind,reason}` | Mismatch sau khi tạo | Chất lượng quản trị/lifecycle |
+| `idp_reconciliation_repairs_total{action}` | Số sửa drift được phép | Hiệu quả controller |
+| `idp_reconciliation_blocked_total{reason}` | Lỗi owner/policy/data | Guardrail và runbook |
+| `idp_inventory_orphan_resources` | Resource provider chưa ánh xạ | Chi phí và bảo mật |
+| `idp_resource_observation_age_seconds` | Độ cũ của quan sát | Cache/projection stale |
+| `idp_provider_observation_errors_total{provider}` | Lỗi đọc provider | Dependency health |
+| `idp_verification_deadline_exceeded_total` | Không xác minh kịp | Tác động SLO |
+| `idp_catalog_link_mismatches_total` | Liên kết catalog/resource sai | Self-service discoverability |
+
+Dùng labels cardinality thấp như `kind`, `environment`, `reason`. Không đưa `operationId`, resource UID hoặc tên người dùng làm metric label. Các ID chi tiết nên ở log/trace/audit có phân quyền. Đừng ghi raw secret, kubeconfig hoặc database password trong evidence.
+
+### SLO ví dụ
+
+Một lộ trình deploy dev có thể đặt **mục tiêu** “95% deploy hợp lệ đạt điều kiện Ready của revision mong muốn trong 5 phút, khi hệ thống phụ thuộc nằm trong điều kiện hoạt động được xác định”. Đây chỉ là ví dụ; cần xác định scope và thời gian dừng/chờ approval có được tính hay không, rồi đo từ sự kiện `acceptedAt` đến `verifiedReadyAt`.
+
+SLO phải mô tả kết quả **có ý nghĩa với developer**, không phải “95% worker đã gửi xong lệnh patch”.
+
+## 23. Runbook khi job và resource không khớp
+
+Khi portal báo tạo DB thành công nhưng provider hiện không có DB, hoặc Deployment báo Ready nhưng endpoint 502, cần điều tra theo một thứ tự giảm rủi ro:
+
+1. **Xác nhận operation**: lấy operation ID, request snapshot, người yêu cầu/tenant, template/workflow version.
+2. **Đọc evidence**: provider request ID, resource UID, desired generation, verifiedAt, source và completion policy đã dùng.
+3. **Tra nguồn chân lý**: kiểm resource thực ở account/cluster/namespace đúng, không tin cache/catalog projection cũ.
+4. **So sánh version và ownership**: resource có được thay thế, chuyển owner, xóa hoặc có desired revision mới hơn không?
+5. **Xác định thời điểm**: đã từng đúng rồi suy giảm, hay chưa bao giờ có evidence đạt điều kiện?
+6. **Phân loại sai lệch**: eventual consistency, not-ready, config mismatch, owner conflict, provider outage, lost event, stale callback hoặc resource deletion.
+7. **Chọn đường xử lý**: chờ có giới hạn, re-read/reconcile, forward recovery, sửa desired state có version, compensation hoặc manual review.
+8. **Kiểm policy và blast radius** trước mutation, đặc biệt với prod, secrets, network và deletes.
+9. **Ghi audit/evidence mới** và cập nhật portal; không xóa lịch sử đã được xác minh tại thời điểm trước.
+10. **Đánh giá lỗ hổng completion contract**: vì sao IDP báo thành công khi điều kiện thực tế chưa đạt?
+
+Không dùng lệnh kiểu “delete và tạo lại tất cả” để sửa mismatch chưa rõ. Với resource có dữ liệu, cần bảo vệ retention, backup, ownership và phê duyệt phù hợp.
+
+## 24. Kiểm thử hỏng hóc và đối chiếu trạng thái thực tế
+
+Các bài test cần kiểm tra **provider state thực hoặc mock có mô hình bất đồng bộ đáng tin**, không chỉ kết quả hàm worker.
+
+| Tình huống | Kết quả kỳ vọng |
+| --- | --- |
+| Provider trả `202` nhưng resource vẫn `CREATING` | Job/step không báo Ready sớm |
+| Database được tạo rồi provider báo `FAILED` | IDP ghi nguyên nhân, inventory và partial state đúng |
+| CreateDB timeout sau khi provider đã tạo | `VERIFYING`, tra operation/resource ID, không tạo trùng |
+| Read-after-write trả `404` do eventual consistency | Không coi ngay là `CONFIRMED_NOT_APPLIED` |
+| Provider status API trả `503` | Retry đọc có giới hạn, không tạo DB mới |
+| Repo đúng tên nhưng owner khác | `OWNERSHIP_MISMATCH`, chặn adoption |
+| Resource cùng tên bị xóa/tạo lại với UID khác | Không nhận UID mới như kết quả của job cũ |
+| Pipeline tồn tại nhưng disabled | Không báo pipeline Ready nếu contract yêu cầu enabled |
+| Catalog trỏ đến repo revision cũ | Phát hiện mismatch và sửa projection có version |
+| Kubernetes patch thành công nhưng Pod CrashLoopBackOff | Step deploy không đạt Ready, cung cấp lý do |
+| Deployment Ready cho generation cũ | Không hoàn tất generation mới |
+| Image desired đổi trong lúc worker đang verify | CAS/version chặn ghi kết quả stale |
+| Controller GitOps và workflow cùng patch một field | Phát hiện ownership conflict, chọn nguồn chân lý |
+| Hai verifier cùng xử lý callback Ready | Chỉ một transition/outbox có hiệu lực |
+| Callback Ready đến muộn sau operation bị cancel | Không hồi sinh job; ghi evidence và đối soát |
+| Event Ready mất nhưng provider đã hội tụ | Periodic resync phát hiện và hoàn tất |
+| Scheduler/worker restart giữa hai lần poll | `nextVerifyAt` và evidence được phục hồi |
+| Full inventory thấy DB không có operation trong ledger | Quarantine/triage, không auto-delete |
+| Cleanup resource nhận HTTP thành công nhưng finalizer còn | Không báo resource removed sớm |
+| Policy revoke trước khi reconciler sửa drift | Không mutate vượt quyền |
+| Resource `READY` lúc 09:00 nhưng `DEGRADED` lúc 09:30 | Lịch sử success giữ nguyên, lifecycle health cập nhật |
+| Hệ thống quan sát quá tải do polling | Backoff/rate limits giữ provider ổn định |
+| Resource có dữ liệu nhưng mismatch cấu hình | Không reset/xóa mù; yêu cầu review hợp lệ |
+| Tenant A đoán operation ID tenant B | Không xem evidence/resource hoặc kích hoạt reconcile của tenant khác |
+
+### Bài tập 1: Job thành công, tài nguyên chưa sẵn sàng
+
+Worker tạo database và nhận `HTTP 202`. Portal ngay lập tức hiển thị `SUCCEEDED`, nhưng developer không kết nối được. Thiết kế nào sai?
+
+**Gợi ý:** hệ thống đã coi `Accepted` là `Ready`. Cần verification contract, theo dõi resource state đến `AVAILABLE` và các điều kiện kết nối mà lộ trình đã hứa, deadline và evidence.
+
+### Bài tập 2: `404` ngay sau lệnh tạo
+
+Provider đã chấp nhận request nhưng GET resource trả `404` trong 10 giây đầu. Có nên gọi Create lần nữa?
+
+**Gợi ý:** chưa đủ bằng chứng. Tra provider request ID/idempotency key, tôn trọng eventual consistency, retry **đọc** trong deadline và chỉ gửi lại lệnh tạo khi an toàn.
+
+### Bài tập 3: Callback của phiên bản cũ
+
+Op-A deploy image A; op-B deploy image B rồi đạt Ready. Callback của op-A đến muộn. Kết quả nào phải ghi?
+
+**Gợi ý:** callback A là evidence thuộc generation cũ. Không ghi image A thành current desired hoặc hoàn tất B; giữ lịch sử A và đối chiếu thế hệ đang quản lý.
+
+### Bài tập 4: Resource mồ côi có dữ liệu
+
+Full inventory phát hiện một DB không được ghi trong job store nhưng có dữ liệu. Nên tự động xóa vì “không nằm trong desired state” không?
+
+**Gợi ý:** không. Xác minh account/owner, operation key, retention, backup và mức độ sử dụng; quarantine/manual triage trước bất kỳ quyết định phá hủy.
+
+### Bài tập 5: Kiểm tra Ready có đủ không?
+
+Deployment báo ba replicas Ready, nhưng Ingress 502. Lộ trình deploy của IDP đã hứa “URL có thể dùng được”. Có được báo operation thành công?
+
+**Gợi ý:** chưa đạt completion contract. Cần xác minh route/TLS/health từ điểm quan sát thích hợp, tách readiness của Deployment khỏi khả năng truy cập endpoint.
+
+## 25. Checklist triển khai verified outcomes trong IDP
+
+1. **Định nghĩa completion contract theo từng step/template:** accepted, applied hay ready/usable, không dùng HTTP 2xx làm chuẩn chung.
+2. **Định nghĩa nguồn chân lý:** desired state, provider observed state, catalog ownership và policy có phạm vi riêng.
+3. **Mang theo danh tính đủ mạnh:** operation ID, provider request ID, resource UID, owner/tenant, desired version, stable operation key.
+4. **Lưu evidence bền vững:** observedAt, source, version, condition, verification result và lý do; không lưu secret.
+5. **Tách execution và verification states:** `SUBMITTED`, `VERIFYING`, `WAITING_CONVERGENCE`, `MATCHED`, `MISMATCHED`.
+6. **Chịu được eventual consistency:** `NOT_FOUND_PENDING` khác `CONFIRMED_NOT_APPLIED`; không retry write mù.
+7. **Có scheduler và timer bền vững:** `nextVerifyAt`, deadline, retry budget, crash recovery và resync.
+8. **Chống event lặp/muộn:** inbox, attempt/version checks và transactional outbox cho successor.
+9. **Kiểm đúng Kubernetes/cloud semantics:** generation, revision, readiness/availability, provider status và owner.
+10. **Đối soát catalog và inventory:** đúng link giữa service/repo/pipeline/namespace/database, phát hiện orphan.
+11. **Phân loại drift:** transient vs managed vs foreign-owned; không sửa field không thuộc IDP.
+12. **Giảm blast radius:** read-only verifier khi có thể, mutation riêng với RBAC/policy, UID/version và giới hạn batch.
+13. **Tách historical outcome với current health:** giữ lastVerifiedAt và lifecycle status hiện tại.
+14. **UX minh bạch:** developer thấy resource đã tạo, điều kiện còn thiếu, hành động tiếp theo và thời gian chờ.
+15. **Đo time-to-verified-ready:** SLO và metric phản ánh tài nguyên sử dụng được, không chỉ thời gian worker return.
+16. **Kiểm thử fault injection:** provider 202/404/503, callback lặp/muộn, rollout sai generation, resource thay owner, restart và cleanup chưa hoàn tất.
+
+## Ghi nhớ
+
+**Hoàn tất một lời gọi API không đồng nghĩa hoàn tất một công việc nghiệp vụ.** Trong IDP, mỗi step cần điều kiện thành công có thể kiểm chứng bằng nguồn chân lý và bằng chứng đủ mới: đúng tài nguyên, đúng chủ sở hữu, đúng phiên bản, đúng cấu hình và đạt mức sẵn sàng đã hứa.
+
+Đối soát là cầu nối giữa **ý định được chấp nhận**, **lệnh đã gửi** và **thực tế ở Git, CI, Kubernetes, cloud hoặc service catalog**. Khi kết hợp durable verification, chống lặp, policy guardrails, resource inventory và trải nghiệm trạng thái rõ ràng trên portal, nền tảng có thể phục hồi sau timeout/restart, phát hiện drift và tránh đánh dấu thành công sai. Đó là điều kiện để self-service có thể tin cậy và vận hành lâu dài.

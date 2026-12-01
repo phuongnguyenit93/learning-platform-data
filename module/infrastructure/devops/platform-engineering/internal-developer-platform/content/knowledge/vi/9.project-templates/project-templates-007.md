@@ -1,485 +1,655 @@
 # Phân biệt nâng phiên bản template với nâng các dự án đã sinh trước đó
 
-Trong module `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, khuôn mẫu dự án (project template) giúp lập trình viên khởi tạo dịch vụ theo những lộ trình chuẩn của tổ chức. Một template có thể sinh repository, cấu trúc thư mục, mã khởi đầu, pipeline, cấu hình triển khai, kiểm tra bảo mật, tài liệu và metadata để đăng ký vào service catalog. Đội nền tảng liên tục cải tiến những thành phần này khi runtime thay đổi, phát hiện lỗ hổng, bổ sung năng lực hoặc điều chỉnh tiêu chuẩn vận hành.
+## 1. Hai hoạt động khác nhau trong vòng đời Internal Developer Platform
 
-Khi template được nâng từ phiên bản này lên phiên bản khác, những repository đã được tạo từ template trước đó thường không tự thay đổi. Lý do là quá trình khởi tạo thường sao chép các file vào repository thuộc quyền sở hữu của nhóm phát triển. Sau thời điểm khởi tạo, nhóm có thể sửa mã nguồn, cấu hình và tài liệu theo nhu cầu riêng. Template nguồn và dự án đã sinh ra vì thế có vòng đời khác nhau.
+Trong **Internal Developer Platform (IDP)**, project template là một phần của lộ trình chuẩn giúp lập trình viên tự tạo repository, ứng dụng, pipeline, cấu hình triển khai, thông tin service catalog và khả năng quan sát. Khi đội nền tảng cải tiến template, một câu hỏi thường xuất hiện: **những dự án đã tạo trước đó có tự được nâng cấp hay không?**
 
-Đội nền tảng cần quản lý hai việc riêng biệt: phát hành phiên bản mới của template để tạo dự án mới, và cung cấp cách nâng cấp những dự án hiện hữu đã được tạo từ các phiên bản cũ. Phân biệt rõ hai việc này giúp tránh kỳ vọng sai, hạn chế ghi đè thay đổi của nhóm và tạo lộ trình cập nhật có thể kiểm soát.
+Câu trả lời phụ thuộc vào cách thành phần được phân phối:
 
-## 1. Template và dự án được sinh ra là hai đối tượng khác nhau
+- **Nâng phiên bản template** là cập nhật bản thiết kế và công cụ khởi tạo để các lần tạo dự án tiếp theo nhận bộ khung, mặc định và hợp đồng mới.
+- **Nâng dự án đã sinh** là thay đổi một repository hoặc workload cụ thể đã có chủ sở hữu, lịch sử commit, dữ liệu, dependency và trạng thái runtime riêng.
+- **Nâng thành phần chung** là phát hành reusable workflow, SDK, Terraform module, Helm chart hoặc dịch vụ nền tảng được nhiều dự án tham chiếu. Tác động của nó phụ thuộc vào cách pin phiên bản hoặc cơ chế rollout.
 
-Template là bộ khung có thể tái sử dụng. Nó mô tả đầu vào, các file sẽ tạo, giá trị mặc định, quy tắc cấu hình và các tích hợp cần thiết để khởi tạo một loại dự án. Dự án được sinh ra là repository hoặc tập hợp tài nguyên cụ thể được tạo từ template tại một thời điểm.
+Ba hoạt động này liên quan nhưng **không tự động xảy ra cùng nhau**. Đặc biệt, một template hoạt động giống “bản thiết kế tạo một lần” đối với các file được render thành mã nguồn; thay đổi bản thiết kế ngày mai không tự viết lại mã nguồn đã tạo hôm qua.
 
-Ví dụ, đội nền tảng phát hành template `web-service@2.4.0`. Một nhóm dùng phiên bản này để tạo repository `orders-api`. Template sinh ra cấu trúc mã nguồn, pipeline, Dockerfile, cấu hình deployment và tài liệu. Sau đó nhóm sửa mã nghiệp vụ, thêm thư viện, thay đổi cách kiểm thử và cập nhật cấu hình riêng. Repository `orders-api` hiện là sản phẩm do nhóm sở hữu, có lịch sử thay đổi riêng.
+Ví dụ: ngày đầu, đội Checkout tạo `orders-api` bằng `node-http-service@2.1.0`. Sáu tháng sau, Platform Team phát hành `node-http-service@2.2.0` thêm kiểm tra dependency, cải thiện `Dockerfile` và đổi cấu hình telemetry. Dự án `orders-api` vẫn chứa các file, version dependency và workflow hiện có, trừ khi có một **quy trình cập nhật riêng** thay đổi repo hoặc thành phần runtime mà nó sử dụng.
 
-Khi đội nền tảng phát hành `web-service@2.5.0`, template mới có thể bổ sung kiểm tra bảo mật và cập nhật base image. Những thay đổi đó có mặt trong dự án mới được tạo từ 2.5.0. Repository `orders-api` vẫn giữ nội dung đã sinh từ 2.4.0 cho tới khi nhóm thực hiện một quy trình nâng cấp phù hợp.
+### Kết quả học tập
 
-Có thể phân biệt:
+Sau bài học, bạn có thể:
 
-| Đối tượng | Vai trò | Ai thường sở hữu? | Cách thay đổi |
-|---|---|---|---|
-| Template nguồn | Định nghĩa cách tạo dự án mới | Đội nền tảng hoặc nhóm duy trì template | Phát hành phiên bản template mới |
-| Repository đã sinh | Chứa mã nguồn và cấu hình của một dự án cụ thể | Nhóm phát triển/service owner | Commit, pull request và release của dự án |
-| Migration | Quy tắc chuyển repository từ cấu trúc cũ sang mới | Đội nền tảng phối hợp với nhóm phát triển | Script, codemod, hướng dẫn hoặc pull request |
-| Thành phần dùng chung | Logic có thể được tham chiếu từ nhiều dự án | Đội sở hữu package/action/workflow | Nâng dependency hoặc phiên bản tham chiếu |
+1. Phân biệt phiên bản template nguồn, snapshot được sinh, thành phần dùng chung và artifact đang triển khai.
+2. Xác định thay đổi nào chỉ áp dụng cho dự án mới, thay đổi nào cần migration cho dự án cũ và thay đổi nào có thể ảnh hưởng trực tiếp tới runtime.
+3. Thiết kế cách ghi nguồn gốc template và quản lý inventory các repository đang sử dụng golden path.
+4. Chọn chiến lược nâng cấp phù hợp: PR, codemod, nâng dependency, thay module, thay policy hoặc rollout dịch vụ chung.
+5. Thiết kế kiểm thử tương thích, canary, rollback, xử lý lỗi và phân chia trách nhiệm.
+6. Đo mức cập nhật thực tế thay vì chỉ đếm số bản template đã phát hành.
 
-Template là nguồn tạo ra dự án tại thời điểm khởi tạo. Repository đã sinh có thể tiếp tục phát triển độc lập. Migration là cơ chế nối hai vòng đời đó khi đội nền tảng muốn chuyển dự án cũ sang tiêu chuẩn mới.
+## 2. Mô hình bốn lớp phiên bản cần phân biệt
 
-## 2. Điều gì thay đổi khi nâng phiên bản template?
+Một dịch vụ trong IDP có thể mang nhiều phiên bản độc lập. Nếu chỉ lưu trường `templateVersion` rồi xem nó là “phiên bản của cả dịch vụ”, hệ thống sẽ đưa ra kết luận sai.
 
-Một phiên bản template mới có thể thay đổi nhiều loại nội dung. Trước khi công bố, đội nền tảng nên phân loại thay đổi để biết dự án mới sẽ được tạo khác đi ở điểm nào và dự án cũ có cần migration hay không.
+| Lớp | Ví dụ | Ai thay đổi? | Nó nói lên điều gì? |
+| --- | --- | --- | --- |
+| **Template nguồn** | `node-http-service@2.2.0` | Platform/template owner | Bộ khung và hợp đồng dành cho những lần tạo mới |
+| **Repository đã sinh** | Repo `orders-api` tạo từ template `2.1.0` | Service owner | Lịch sử mã nguồn cụ thể, có thể đã tùy chỉnh |
+| **Thành phần dùng chung được tham chiếu** | `node-ci@3.4.0`, SDK `1.5.0`, module IaC `4.2.0` | Component owner phát hành; repo owner nâng ref | Các dependency và quy trình đang được mã nguồn repo khai báo |
+| **Artifact/runtime thực tế** | Container image digest, release revision, cluster resource | Deployment controller và người có quyền phát hành | Phiên bản thực sự đang chạy tại một môi trường |
 
-Các thay đổi thường gặp:
+Các thông tin trên có thể lệch nhau **một cách hợp lệ**. Một repo sinh từ template `2.1.0` có thể đang chạy SDK telemetry `1.7.0` dù phiên bản template hiện tại là `2.4.0`. Nó cũng có thể có commit thay đổi cấu trúc project vượt xa skeleton gốc.
 
-- **Cấu trúc repository:** thêm thư mục, đổi tên file, chuẩn hóa vị trí cấu hình hoặc tách mã nguồn thành module.
-- **Mã khởi đầu:** cập nhật entry point, health check, xử lý lỗi, logging hoặc ví dụ API.
-- **Dependency:** thay phiên bản framework, thư viện, package manager hoặc công cụ build.
-- **Pipeline:** đổi runner, action, bước kiểm thử, build, scan hoặc release.
-- **Container và runtime:** cập nhật base image, phiên bản runtime, cách tạo image hoặc cấu hình tài nguyên.
-- **Triển khai:** thay manifest, Helm chart, Kustomize overlay, Terraform module hoặc profile môi trường.
-- **Bảo mật:** bổ sung quyền tối thiểu, quản lý secret, ký artifact, scan dependency hoặc policy.
-- **Quan sát:** chuẩn hóa log, metric, trace, health endpoint và dashboard.
-- **Metadata:** bổ sung owner, service ID, phân loại dữ liệu, liên kết tài liệu hoặc thông tin catalog.
-- **Tài liệu:** sửa hướng dẫn khởi tạo, vận hành, migration và xử lý lỗi.
+Một hệ thống kiểm kê tốt không ép mọi phiên bản về cùng một số, mà ghi **mỗi phiên bản với nguồn chứng cứ và thời điểm quan sát**.
 
-Không phải mọi thay đổi đều đòi hỏi cập nhật repository cũ. Ví dụ, sửa lỗi chính tả trong README template chỉ ảnh hưởng dự án mới nếu tài liệu đã được sao chép. Ngược lại, cập nhật một action dùng chung được pipeline tham chiếu có thể ảnh hưởng ngay cả các repository cũ, tùy cách chúng pin phiên bản action.
-
-Do đó, release note cần nói rõ phạm vi ảnh hưởng: chỉ áp dụng cho dự án mới, cần migration trong repository hiện hữu, hay được truyền qua dependency dùng chung.
-
-## 3. Phân biệt nâng template và nâng dự án đã sinh
-
-Hai quy trình có mục tiêu và đối tượng khác nhau.
-
-**Nâng template** là thay đổi bộ khung nguồn. Đội nền tảng cập nhật template, kiểm thử các đầu vào, phát hành phiên bản và công bố cách sử dụng. Việc này tác động tới các lần khởi tạo tiếp theo.
-
-**Nâng dự án đã sinh** là thay đổi một repository cụ thể để đưa nó từ cấu trúc hoặc contract cũ sang cấu trúc mới. Việc này phải xét tới các tùy chỉnh, dependency, quy trình phát hành và ràng buộc của chính dự án.
-
-| Khía cạnh | Nâng phiên bản template | Nâng dự án đã sinh |
-|---|---|---|
-| Đối tượng thay đổi | Template nguồn | Repository hoặc cấu hình của từng dự án |
-| Mục tiêu | Cải thiện đầu vào cho dự án mới | Đưa dự án hiện hữu sang tiêu chuẩn mới |
-| Phạm vi | Một phiên bản template và các biến thể | Mỗi repository có trạng thái và tùy chỉnh riêng |
-| Kiểm thử | Kiểm thử sinh dự án từ template | Kiểm thử migration trên mã nguồn thực tế |
-| Phê duyệt | Đội sở hữu template theo quy trình release | Nhóm sở hữu repository review thay đổi |
-| Thời điểm có hiệu lực | Khi tạo dự án mới bằng phiên bản mới | Khi migration được áp dụng và merge |
-| Rủi ro chính | Template mới không tương thích với công cụ hoặc đầu vào | Ghi đè tùy chỉnh, làm hỏng build hoặc hành vi ứng dụng |
-| Bằng chứng hoàn tất | Template được phát hành và tài liệu cập nhật | Repository đã nâng cấp, kiểm thử đạt và metadata được cập nhật |
-
-Một template có thể được phát hành thành công trong khi nhiều dự án cũ vẫn dùng phiên bản trước. Điều đó không tự động là lỗi. Vấn đề nằm ở việc tổ chức có biết những dự án nào bị ảnh hưởng, có thời hạn hỗ trợ và có cách migration phù hợp hay không.
-
-## 4. Hiểu mô hình tạo dự án để chọn chiến lược cập nhật
-
-Không phải mọi hệ thống template đều hoạt động giống nhau. Cách cập nhật dự án cũ phụ thuộc vào việc nội dung được sao chép, tham chiếu hay quản lý tập trung.
-
-### Mô hình sao chép (snapshot)
-
-Khi tạo dự án, công cụ sao chép các file từ template vào repository mới. Sau đó repository có lịch sử và quyền sở hữu riêng. Đây là mô hình phổ biến với project scaffolding.
-
-- Template nguồn được nâng độc lập.
-- Repository cũ không tự nhận thay đổi.
-- Muốn cập nhật cần migration, pull request hoặc thao tác thủ công.
-- Nhóm phát triển có thể tùy chỉnh file đã sinh mà không làm thay đổi template nguồn.
-
-Trong mô hình này, cần lưu template ID và version tại thời điểm khởi tạo để biết nguồn gốc dự án.
-
-### Mô hình tham chiếu thành phần dùng chung
-
-Một số file hoặc quy trình không được sao chép hoàn toàn. Repository tham chiếu workflow, action, package, module hoặc pipeline template được quản lý tập trung.
-
-Ví dụ, repository gọi một workflow dùng chung theo phiên bản:
-
-~~~yaml
-jobs:
-  build:
-    uses: platform/workflows/.github/workflows/service-build.yml@v3
-~~~
-
-Khi nâng tham chiếu từ v2 lên v3, repository có thể nhận hành vi mới mà không cần sao chép toàn bộ workflow. Tuy nhiên, dự án vẫn phải thay đổi tham chiếu hoặc được cập nhật bởi một cơ chế quản lý phù hợp. Nếu tham chiếu tới một nhánh di động thay vì tag hoặc digest bất biến, hành vi có thể thay đổi ngoài thời điểm nhóm dự định nâng cấp.
-
-### Mô hình cấu hình khai báo và đồng bộ
-
-Một số nền tảng lưu cấu hình dự án dưới dạng khai báo và dùng controller để so sánh trạng thái thực tế với trạng thái mong muốn. Khi template hoặc profile thay đổi, controller có thể đề xuất hoặc áp dụng thay đổi tùy chính sách.
-
-Mô hình này phù hợp với những thành phần cần quản lý tập trung, nhưng cần ranh giới sở hữu rõ. Không nên để controller ghi đè mã nguồn nghiệp vụ hoặc cấu hình mà nhóm phát triển được quyền quản lý.
-
-### Mô hình kết hợp
-
-Một dự án thực tế thường kết hợp nhiều mô hình:
-
-- Mã khởi đầu được sao chép từ template.
-- Pipeline tham chiếu workflow dùng chung.
-- Dependency được quản lý qua package manager.
-- Cấu hình hạ tầng được khai báo trong repository GitOps.
-- Policy được áp dụng tập trung tại API hoặc admission controller.
-
-Vì vậy, trước khi xây dựng quy trình nâng cấp, đội nền tảng cần lập bản đồ thành phần nào là snapshot, thành phần nào là dependency tham chiếu và thành phần nào được quản lý tập trung.
-
-## 5. Lưu dấu vết nguồn gốc template trong dự án
-
-Muốn nâng cấp an toàn, đội nền tảng phải biết dự án được tạo từ template nào và phiên bản nào. Nếu không có metadata nguồn gốc, việc xác định migration phù hợp sẽ phải dựa vào suy đoán từ tên file hoặc cấu trúc repository.
-
-Có thể lưu metadata trong một file riêng do công cụ bootstrap tạo:
-
-~~~yaml
-platform:
-  projectTemplate:
-    id: web-service
-    version: 2.4.0
-    generatedAt: "2026-09-10T09:30:00Z"
-    templateRevision: "a1b2c3d4"
-  migration:
-    lastApplied: null
-    history: []
-~~~
-
-Đây là ví dụ minh họa. Schema thực tế cần quy định trường nào là bắt buộc, nơi lưu file và cách cập nhật khi migration hoàn tất.
-
-Metadata nên phân biệt:
-
-- **Template ID:** loại template đã dùng, chẳng hạn `web-service`.
-- **Template version:** phiên bản phát hành, chẳng hạn `2.4.0`.
-- **Template revision:** commit hoặc digest xác định chính xác nội dung nguồn.
-- **Generated at:** thời điểm tạo repository.
-- **Last migration:** migration gần nhất đã áp dụng.
-- **Migration history:** các thay đổi đã thực hiện, kết quả và thời điểm.
-
-Không nên suy ra phiên bản chỉ từ branch name hoặc một comment có thể bị sửa. Nếu dự án đã được nâng cấp thủ công, metadata cần phản ánh trạng thái thực tế và lưu lịch sử thay đổi.
-
-Có thể dùng Git history để bổ sung bằng chứng về nguồn gốc, nhưng không nên phụ thuộc hoàn toàn vào lịch sử commit. Repository có thể được import, squash hoặc chuyển hệ thống quản lý mã nguồn. Metadata rõ ràng giúp quy trình vẫn hoạt động trong những trường hợp đó.
-
-## 6. Thiết kế migration giữa các phiên bản template
-
-Migration là quy trình biến đổi dự án hiện hữu để phù hợp với phiên bản template mới. Một migration tốt có đầu vào, điều kiện áp dụng, thay đổi dự kiến, kết quả kiểm tra và cách phục hồi rõ ràng.
-
-Ví dụ, `web-service@2.4.0` sử dụng Dockerfile cũ và pipeline runner v2. Phiên bản `3.0.0` chuyển sang base image mới, bổ sung health endpoint và thay cấu trúc pipeline. Migration cần xác định những thay đổi nào có thể tự động hóa và những thay đổi nào cần quyết định của nhóm.
-
-Một migration có thể gồm:
-
-1. Xác định template và phiên bản hiện tại từ metadata.
-2. Kiểm tra repository có ở trạng thái sạch hoặc có thay đổi chưa commit không.
-3. Kiểm tra dependency, cấu trúc file và các điều kiện tương thích.
-4. Tạo bản diff hoặc pull request từ migration.
-5. Thực hiện thay đổi có thể tự động hóa.
-6. Đánh dấu các bước cần người dùng bổ sung hoặc xác nhận.
-7. Chạy kiểm thử build, test, security và deployment.
-8. Cập nhật metadata migration sau khi thay đổi được chấp nhận.
-
-Migration không nên chỉ dựa trên việc so sánh hai thư mục template rồi sao chép file mới. Repository thực tế đã có những thay đổi riêng. Cần hiểu ý nghĩa của thay đổi và tác động tới nội dung do nhóm sở hữu.
-
-### Migration phải có thể lặp lại an toàn
-
-Một script migration có thể được chạy lại do timeout hoặc do người dùng thử lại. Vì vậy, cần thiết kế thao tác idempotent hoặc ghi nhận rõ migration đã áp dụng. Nếu script thêm một block cấu hình, lần chạy thứ hai không nên thêm block trùng.
-
-Có thể lưu migration ID và version:
-
-~~~yaml
-migration:
-  history:
-    - id: web-service-2-to-3
-      from: 2.4.0
-      to: 3.0.0
-      appliedAt: "2026-12-01T10:00:00Z"
-      result: completed
-~~~
-
-Nếu migration thất bại giữa chừng, công cụ cần báo bước đã hoàn thành và bước chưa hoàn thành. Không nên đánh dấu phiên bản mới chỉ vì một phần file đã được thay đổi.
-
-## 7. Phân loại thay đổi trước khi tự động hóa
-
-Không phải mọi thay đổi trong template đều có thể áp dụng giống nhau. Nên phân loại theo mức độ ảnh hưởng và quyền sở hữu của file.
-
-| Loại thay đổi | Ví dụ | Cách xử lý phù hợp |
-|---|---|---|
-| Tài liệu thuần túy | Sửa hướng dẫn, thêm liên kết | Tạo PR cập nhật tài liệu |
-| File cấu hình do template quản lý | Thêm metadata bắt buộc | Migration có kiểm tra và diff |
-| Dependency | Nâng framework hoặc package | Cập nhật manifest/lockfile và chạy test |
-| Pipeline dùng chung | Chuyển action hoặc runner | Nâng tham chiếu, kiểm thử workflow |
-| Cấu hình triển khai | Thêm resource hoặc đổi API | Migration theo môi trường, review kỹ |
-| Mã nguồn khởi đầu | Thay entry point hoặc health check | Codemod có điều kiện hoặc hướng dẫn thủ công |
-| Policy bảo mật | Bắt buộc quyền hoặc kiểm tra mới | Áp dụng policy tại điểm thực thi, phối hợp migration nếu cần |
-| File tùy chỉnh của nhóm | Logic nghiệp vụ hoặc cấu hình riêng | Không tự ghi đè; yêu cầu owner review |
-
-Một cách hữu ích là đánh dấu file hoặc trường theo quyền sở hữu:
-
-- **Managed:** được tạo và quản lý bởi nền tảng; thay đổi có thể được cập nhật theo contract.
-- **Generated but editable:** được tạo từ template nhưng nhóm có thể tùy chỉnh; migration cần diff và review.
-- **Project-owned:** do nhóm phát triển sở hữu; migration không được ghi đè tự động.
-- **Shared reference:** tham chiếu tới thành phần dùng chung, nâng bằng cách đổi version hoặc dependency.
-
-Cách phân loại này có thể được ghi trong metadata hoặc tài liệu của template. Khi công cụ migration biết ranh giới sở hữu, nó có thể quyết định file nào được sửa tự động và file nào chỉ nên đề xuất.
-
-## 8. Chọn phương thức nâng cấp phù hợp
-
-Đội nền tảng có thể cung cấp nhiều phương thức, tùy mức độ tự động hóa và rủi ro.
-
-### Hướng dẫn nâng cấp thủ công
-
-Phù hợp với thay đổi ít gặp, có nhiều quyết định kiến trúc hoặc tác động lớn. Migration guide nêu từng bước, điều kiện, ví dụ trước/sau và cách xác minh.
-
-Ưu điểm là nhóm kiểm soát toàn bộ thay đổi. Nhược điểm là tốn thời gian và dễ bỏ sót bước nếu hướng dẫn dài hoặc không rõ.
-
-### Công cụ migration có chế độ xem trước
-
-CLI có thể đọc metadata, xác định phiên bản và đề xuất thay đổi. Chế độ dry-run tạo diff mà không sửa repository.
-
-Ví dụ:
-
-~~~bash
-idp template upgrade \
-  --template web-service \
-  --target 3.0.0 \
-  --dry-run
-~~~
-
-Kết quả nên chỉ ra:
-
-- Phiên bản nguồn và phiên bản đích.
-- Các file sẽ thêm, sửa hoặc xóa.
-- Thay đổi tự động và thay đổi cần người dùng quyết định.
-- Các xung đột hoặc điều kiện chưa đạt.
-- Các kiểm thử cần chạy sau migration.
-
-Chỉ sau khi người dùng review diff và chọn thực hiện, công cụ mới ghi thay đổi. Không nên có hành vi âm thầm ghi đè file.
-
-### Pull request tự động
-
-Bot có thể phát hiện repository đang dùng phiên bản cũ và mở pull request chứa migration. PR nên bao gồm lý do, diff, migration ID, kiểm tra đã chạy, rủi ro và thời hạn hỗ trợ phiên bản cũ.
-
-Cách này giúp nhóm review trong quy trình Git quen thuộc. Tuy nhiên, bot cần giới hạn phạm vi, tránh mở quá nhiều PR cùng lúc và có cơ chế xử lý conflict hoặc repository không còn hoạt động.
-
-### Cập nhật thành phần dùng chung
-
-Nếu pipeline hoặc thư viện được tham chiếu tập trung, nâng dependency có thể giảm số thay đổi phải sao chép. Ví dụ, thay vì sinh toàn bộ pipeline vào từng repository, template có thể tạo file gọi workflow dùng chung theo một phiên bản được pin.
-
-Cách này giảm công việc migration nhưng tạo dependency vận hành vào thành phần dùng chung. Đội nền tảng cần versioning, compatibility, availability và thời hạn hỗ trợ cho workflow/package đó.
-
-### Tái tạo dự án
-
-Với dự án thử nghiệm chưa có nhiều tùy chỉnh hoặc chưa có dữ liệu quan trọng, tạo repository mới từ template mới rồi chuyển mã nguồn có thể đơn giản hơn migration từng file. Tuy nhiên, đây không phải phương án phù hợp mặc định cho dịch vụ production. Cần tính tới lịch sử Git, quyền, pipeline, secret, endpoint, dữ liệu và phụ thuộc.
-
-## 9. Xử lý khác biệt giữa template và repository thực tế
-
-Theo thời gian, dự án có thể lệch khỏi template vì nhóm sửa cấu hình, thêm dependency hoặc bỏ một phần pipeline. Đây là drift giữa trạng thái nguồn và dự án đã sinh.
-
-Drift không phải lúc nào cũng xấu. Một số thay đổi là nhu cầu nghiệp vụ hợp lệ. Vấn đề là đội nền tảng không biết khác biệt nào có chủ đích và khác biệt nào làm dự án bỏ lỡ bản vá hoặc tiêu chuẩn mới.
-
-Có thể phân loại:
-
-- **Expected customization:** thay đổi được cho phép và có lý do.
-- **Outdated generated content:** file được sinh từ template cũ nhưng chưa được nâng cấp.
-- **Policy drift:** cấu hình hiện tại không còn đáp ứng chính sách bắt buộc.
-- **Dependency drift:** dự án dùng phiên bản thư viện hoặc công cụ khác với dải tương thích.
-- **Unknown drift:** khác biệt chưa được giải thích hoặc chưa có owner xác nhận.
-
-Một công cụ phát hiện drift nên so sánh theo file hoặc theo trường có ý nghĩa, không chỉ so sánh toàn bộ nội dung. Ví dụ, file pipeline có thể chứa phần do template quản lý và phần do nhóm thêm. Nếu chỉ so sánh hash file, công cụ có thể báo xung đột dù thay đổi riêng của nhóm là hợp lệ.
-
-### Không đồng nhất drift với lỗi
-
-Một repository có thể khác template nhưng vẫn tuân thủ contract và chính sách. Ngược lại, repository gần giống template vẫn có thể dùng dependency dễ bị tổn thương hoặc quyền quá rộng. Vì vậy, cần đánh giá drift theo tác động và tiêu chuẩn, không ép mọi dự án giống hệt bộ khung nguồn.
-
-Có thể dùng kiểm tra định kỳ để phát hiện:
-
-- Trường metadata bắt buộc bị thiếu.
-- Pipeline tham chiếu action đã hết hỗ trợ.
-- Base image không còn được phép.
-- Policy hoặc quyền không đáp ứng chuẩn.
-- File cấu hình được template quản lý đã thay đổi ngoài phạm vi cho phép.
-- Repository chưa ghi nhận phiên bản template hoặc migration.
-
-## 10. Bảo vệ tùy chỉnh của nhóm phát triển
-
-Repository được sinh ra sẽ nhanh chóng chứa mã nghiệp vụ và cấu hình riêng. Nhóm phát triển phải có quyền sở hữu những phần đó. Migration cần tránh ghi đè thay đổi của người dùng, kể cả khi thay đổi nguồn template có vẻ hợp lý.
-
-Một số nguyên tắc bảo vệ:
-
-- Không tự động thay thế file project-owned.
-- Tạo diff trước khi thay đổi file generated-but-editable.
-- Giữ nguyên thay đổi chưa commit và yêu cầu working tree sạch nếu công cụ cần ghi file.
-- Phát hiện conflict khi cùng một vùng được template và nhóm cùng sửa.
-- Cung cấp backup hoặc branch riêng trước migration.
-- Ghi migration ID, version nguồn/đích và kết quả.
-- Cho phép nhóm hoãn hoặc yêu cầu hỗ trợ khi có lý do chính đáng.
-- Không xóa file hoặc dependency mà chưa nêu tác động và phương án thay thế.
-
-Một công cụ migration nên hoạt động như một thay đổi mã nguồn có thể review. Người dùng cần thấy file nào thay đổi, tại sao thay đổi và điều gì cần kiểm tra. Với thay đổi lớn, nên tạo pull request thay vì commit trực tiếp vào nhánh chính.
-
-## 11. Xử lý thay đổi bảo mật và chính sách bắt buộc
-
-Có những cập nhật không thể chỉ chờ nhóm phát triển nâng template khi thuận tiện. Ví dụ, base image có lỗ hổng nghiêm trọng, action pipeline bị xâm phạm hoặc chính sách quyền production thay đổi.
-
-Cần phân biệt hai loại kiểm soát:
-
-- **Nội dung được sao chép từ template:** ví dụ Dockerfile hoặc workflow file đã được tạo vào repository. Cập nhật template không tự sửa các bản sao cũ; cần migration hoặc cập nhật tham chiếu.
-- **Policy được thực thi tập trung:** ví dụ admission policy, API authorization hoặc kiểm soát tại runner. Những quy tắc này có thể áp dụng cho cả dự án cũ mà không cần thay file template, nếu kiến trúc đã thiết kế như vậy.
-
-Với rủi ro bảo mật, đội nền tảng cần đánh giá phạm vi ảnh hưởng, xác định dự án đang dùng thành phần liên quan và chọn biện pháp phù hợp: cập nhật tập trung, migration khẩn cấp, giới hạn quyền, cô lập hoặc ngừng sử dụng. Thời hạn và trách nhiệm cần được thông báo rõ.
-
-Không nên giả định rằng phát hành template mới đã khắc phục mọi dự án cũ. Cần có bằng chứng rằng repository, pipeline hoặc runtime thực tế đã được cập nhật và kiểm tra.
-
-## 12. Xác minh migration trước và sau khi áp dụng
-
-Migration chỉ hoàn tất khi dự án đạt contract và hành vi mong đợi, không phải khi script chạy xong.
-
-Trước khi migration, nên kiểm tra:
-
-- Template ID và phiên bản hiện tại.
-- Phiên bản đích và các điều kiện tương thích.
-- Working tree, branch và thay đổi chưa commit.
-- Runtime, dependency và cấu trúc pipeline.
-- Các tùy chỉnh nằm trong vùng file sẽ bị tác động.
-- Môi trường và phương án rollback.
-
-Sau migration, nên kiểm tra:
-
-- Schema metadata và phiên bản template đã cập nhật.
-- Build và unit/integration tests.
-- Static analysis, dependency scan và security checks.
-- Pipeline chạy thành công với runner được hỗ trợ.
-- Image hoặc artifact được tạo đúng.
-- Triển khai thử ở môi trường phù hợp.
-- Health check, log, metric và trace vẫn hoạt động.
-- Rollback hoặc phục hồi có thể thực hiện nếu migration ảnh hưởng runtime.
-
-Có thể mô hình hóa quy trình:
+### Sơ đồ phụ thuộc phiên bản
 
 ~~~mermaid
-flowchart TD
-    A[Phát hành template mới] --> B[Liệt kê dự án dùng phiên bản cũ]
-    B --> C[Đọc metadata và kiểm tra tương thích]
-    C --> D[Dry-run và tạo diff]
-    D --> E{Có xung đột hoặc rủi ro?}
-    E -->|Có| F[Owner xem xét hoặc lập kế hoạch thủ công]
-    E -->|Không| G[Tạo pull request migration]
-    F --> G
-    G --> H[Review và chạy kiểm thử]
-    H --> I{Kiểm thử đạt?}
-    I -->|Không| J[Sửa lỗi hoặc quay lại]
-    I -->|Có| K[Merge và cập nhật metadata]
-    K --> L[Theo dõi vận hành và đóng migration]
+flowchart LR
+    T1[Template v2.1] -->|Scaffold lúc t0| R1[Repo orders-api]
+    T2[Template v2.2] -->|Scaffold lúc t1| R2[Repo billing-api]
+    T2 -.->|Chỉ tạo PR migration nếu cần| R1
+    R1 -->|Tham chiếu revision đã pin| W1[Reusable CI v3.2]
+    R2 -->|Tham chiếu revision đã pin| W2[Reusable CI v3.4]
+    R1 -->|Build image digest D1| A1[Artifact D1]
+    A1 -->|Deploy| P1[Production đang chạy D1]
+    R1 -.->|Merge PR + build + deploy| A2[Artifact D2]
 ~~~
 
-Đối với service production, cần kiểm thử trong môi trường staging hoặc môi trường đại diện trước khi phát hành. Với thay đổi chỉ tác động tài liệu, có thể dùng kiểm tra liên kết và review nội dung thay cho một quy trình triển khai đầy đủ.
+Mũi tên từ template mới đến repo cũ là **hành động migration có điều kiện**. Không có cơ chế đồng bộ mặc định giữa hai bản nếu dữ liệu đã được sinh thành các file riêng.
 
-## 13. Ví dụ: nâng template web-service từ 2.4 lên 3.0
+## 3. Dòng thời gian minh họa: trước và sau khi template thay đổi
 
-Giả sử template `web-service@2.4.0` tạo các file:
+Giả sử template ban đầu tạo ứng dụng Node.js:
+
+| Thời điểm | Template Registry | Repo `orders-api` | Repo mới `billing-api` |
+| --- | --- | --- | --- |
+| **t0** | `node-http-service@2.1.0` đang dùng | Được tạo với CI v3.2, SDK v1.4, Dockerfile A | Chưa tồn tại |
+| **t1** | Phát hành `2.2.0` với CI v3.4, SDK v1.5, Dockerfile B | Vẫn có CI v3.2, SDK v1.4, Dockerfile A | Nếu tạo lúc này, nhận mặc định mới |
+| **t2** | `2.2.0` tiếp tục được hỗ trợ | Bot mở PR nâng CI/SDK, owner đang review | Đã có CI v3.4 và SDK v1.5 |
+| **t3** | Không bắt buộc phát hành template thêm | PR được merge, CI xanh, build artifact mới | Không thay đổi |
+| **t4** | Không thay đổi | Production được deploy artifact mới và xác minh | Không thay đổi |
+
+Ở `t1`, **nâng template thành công nhưng chưa có dự án cũ nào được nâng**. Ở `t3`, repo `orders-api` đã cập nhật code; nếu production vẫn chạy image cũ thì bản nâng cấp **chưa có hiệu lực ở môi trường production**. Chỉ sau `t4` mới có bằng chứng runtime dùng artifact đã sửa.
+
+### Một ma trận tác động khi template đổi
+
+| Thay đổi trong template mới | Dự án mới | Dự án cũ đã sinh | Cần làm gì nếu muốn áp dụng cho dự án cũ? |
+| --- | --- | --- | --- |
+| Thêm file `.editorconfig` | Có mặc định mới | Không tự xuất hiện | PR thêm file nếu có giá trị |
+| Sửa `Dockerfile` lỗi thời | Nhận bản sửa | Vẫn dùng file riêng | PR/codemod và build lại image |
+| Đổi `README.md` mẫu | Nhận hướng dẫn mới | Không đổi runbook | PR chỉnh hướng dẫn, giữ phần viết riêng |
+| Nâng package SDK | Nhận version mặc định mới | Lockfile và image cũ | PR dependency, test, build, deploy |
+| Nâng reusable CI workflow | Nhận ref mới | Ref pin cũ vẫn tồn tại | PR nâng ref; CI chạy lại |
+| Đổi policy trên self-service API | Yêu cầu tạo mới chịu policy mới | Repo cũ không đổi trực tiếp | Xác định phạm vi enforcement, xử lý ngoại lệ nếu policy áp cho resource cũ |
+| Rollout backend secret manager | Sử dụng backend mới | Có thể ảnh hưởng client đang chạy | Kiểm thử tương thích, canary, SLO và rollback phía platform |
+
+Bảng này giúp tránh phát biểu mơ hồ như “đã fix trong template nên toàn bộ dịch vụ đã an toàn”. Chỉ khi biết nơi lưu và cách thực thi của thay đổi mới kết luận được phạm vi hiệu lực.
+
+## 4. Template là sản phẩm có phiên bản, nhưng repository có vòng đời riêng
+
+Template nên có **owner, hợp đồng input/output, phiên bản phát hành, changelog, trạng thái hỗ trợ và bộ kiểm thử**. Repository đã được sinh cũng có owner, lịch sử Git, pull request, dependency, môi trường triển khai và lịch phát hành độc lập.
+
+### Ba nhóm nội dung trong repo
+
+1. **Nội dung khởi tạo một lần:** `src/`, `test/`, `README.md`, `catalog-info.yaml` hoặc file cấu hình được render. Khi tạo xong, đây là mã của dịch vụ và có thể đã được chỉnh theo nhu cầu nghiệp vụ.
+2. **Tham chiếu có version:** reusable workflow, module Terraform/Helm, package SDK, container base image. Repo giữ khai báo phiên bản; thành phần thực được lấy từ nguồn khác.
+3. **Tích hợp được quản lý tập trung:** quyền truy cập, chính sách admission, secret manager, service catalog backend, registry hoặc self-service API. Một số thay đổi có thể được thực thi trực tiếp từ hệ thống trung tâm mà không sửa repo.
+
+**Quyền sở hữu không chuyển toàn bộ theo template.** Platform Team nên chịu trách nhiệm chất lượng bộ khung và shared components; Service Owner chịu trách nhiệm tính đúng đắn, việc áp dụng cập nhật vào repo, phát hành và vận hành ứng dụng; Security/Policy Owner chịu trách nhiệm đối với các quy định bắt buộc.
+
+### Vì sao không nên “scaffold lại” trực tiếp lên repo cũ?
+
+Giả sử `orders-api` đã thêm hàng chục module nghiệp vụ và chỉnh `Dockerfile` cho nhu cầu riêng. Nếu chạy template `2.2.0` rồi chép đè toàn bộ file, hệ thống có thể xóa business logic, thay script, phá đường dẫn, thay owner catalog và gây mất cấu hình bí mật. Ngay cả khi Git cho phép revert, thao tác đó có thể tạo các thay đổi ngoài ý muốn đã triển khai.
+
+Muốn nâng repo cũ cần **phân tích thay đổi và migration theo hợp đồng**, có diff và kiểm thử, không coi repository như một thư mục rỗng.
+
+## 5. Đặt chính sách phiên bản cho template
+
+Không có một quy ước versioning duy nhất phù hợp mọi tổ chức. **Semantic Versioning** có thể hữu ích nếu đội nền tảng định nghĩa rõ điều gì được xem là phá vỡ tương thích.
+
+| Loại thay đổi | Ví dụ | Cách đối xử trong hợp đồng version |
+| --- | --- | --- |
+| Sửa lỗi nhỏ, không đổi input/output | Sửa lỗi escape trong README | Có thể là patch, vẫn cần test render |
+| Thêm chức năng tùy chọn tương thích | Thêm tùy chọn telemetry được hỗ trợ | Có thể là minor nếu không phá điều kiện cũ |
+| Đổi tham số bắt buộc | Thêm `ownerCostCenter` bắt buộc | Cần xét breaking change, migration hoặc API version mới |
+| Đổi layout quan trọng | Đổi `src/`, scripts CI và đường dẫn build | Có thể là major, cần release note |
+| Bỏ runtime cũ | Ngừng hỗ trợ Node version cũ | Breaking đối với consumers đang phụ thuộc |
+| Tăng chuẩn bảo mật bắt buộc | Không cho repo công khai chứa dữ liệu nội bộ | Quyết định policy có vòng đời và ngày hiệu lực riêng |
+
+**SemVer không thay thế hợp đồng hỗ trợ.** Một patch có thể thay hành vi logging hoặc hiệu năng; một minor của Terraform module có thể tạo resource diff đáng kể. Phải nêu rõ version nào được test, version nào hết hỗ trợ và quy trình xử lý các trường hợp không tương thích.
+
+### Một bộ metadata template minh họa
+
+~~~yaml
+# template-release.yaml - schema nội bộ minh họa
+id: node-http-service
+version: 2.2.0
+owner: group:default/platform-team
+lifecycle: active
+contract:
+  apiVersion: v2
+  supportedWorkloads: [http-service]
+  supportedRuntimeMajors: [22, 24]
+migration:
+  from:
+    - "2.1.x"
+  guide: "catalog://templates/node-http-service/migration-2.2"
+~~~
+
+Đây là **đặc tả minh họa do tổ chức tự định nghĩa**, không phải schema chuẩn của một Scaffolder, Git provider hoặc service catalog cụ thể. Trước khi triển khai, phải chọn format thật, nguồn registry và cách kiểm tra metadata.
+
+### Không coi số version là khả năng tự động di chuyển
+
+Một tag `v2.2.0` chỉ mô tả **một bản được phát hành**. Nó không chứa sẵn phép biến đổi mã của mọi repository đã từng sinh ra. Nếu muốn hỗ trợ nâng từ `2.1.x` sang `2.2.0`, cần một kế hoạch migration hoặc bộ công cụ có khả năng xét từng cấu trúc, version dependency và customization của consumer.
+
+## 6. Lưu dấu vết nguồn khởi tạo và trạng thái hiện hành
+
+Để biết dự án cũ nào cần hành động, IDP phải kết nối **template lineage** với inventory các repo và tài nguyên đang chạy.
+
+### Dấu vết nguồn của repo
+
+Sau khi tạo dự án, có thể sinh file:
+
+~~~yaml
+# template.lock.yaml - dữ liệu không nhạy cảm
+template:
+  id: node-http-service
+  version: 2.1.0
+  source: internal-developer-platform
+service:
+  name: orders-api
+  ownerRef: group:default/team-checkout
+~~~
+
+File chỉ ghi **nguồn gốc tại thời điểm scaffold**. Không nên sửa `template.version` thành `2.2.0` sau khi chỉ nâng một package: repo vẫn được tạo từ `2.1.0`. Nếu cần ghi trạng thái migration, có thể có trường **migration history** riêng và nguồn chứng cứ cho từng bước, không thay lịch sử khởi tạo.
+
+### Dữ liệu inventory cần theo dõi
+
+| Trường | Nguồn đáng tin cậy | Mục đích |
+| --- | --- | --- |
+| `catalogRef`, owner, lifecycle | Catalog/identity | Tìm đội chịu trách nhiệm |
+| Repo URL, branch/revision | Git host thực tế | Xác định kho và commit hiện hành |
+| Template gốc/version | Audit scaffolder + metadata | Xác định nhóm repo có thể cần migration |
+| CI workflow ref | File workflow trong repo | Biết version thực đang gọi |
+| Package dependency | Manifest + lockfile | Biết cây phụ thuộc được resolve |
+| IaC module/chart ref | File IaC/lock được duyệt | Biết version mong muốn của hạ tầng |
+| Image digest/release revision | Registry + deployment controller | Biết artifact thực đang chạy |
+| `observedAt`, source | Collector/inventory | Đánh giá tính mới của dữ liệu |
+
+Inventory cần phân biệt **desired state** trong Git và **observed state** trong runtime. Nếu `main` đã nâng dependency nhưng production chưa rollout, báo cáo “đã vá toàn bộ” sẽ sai.
+
+### Mẫu bản ghi inventory
+
+~~~json
+{
+  "catalogRef": "component:default/orders-api",
+  "owner": "group:default/team-checkout",
+  "repository": "example-org/orders-api",
+  "createdFromTemplate": {
+    "id": "node-http-service",
+    "version": "2.1.0"
+  },
+  "currentReferences": {
+    "ciWorkflow": "node-ci@3.2.0",
+    "telemetrySdk": "1.4.2",
+    "infrastructureModule": "4.1.0"
+  },
+  "deployment": {
+    "environment": "production",
+    "artifactDigest": "sha256:<digest-from-provider>"
+  },
+  "observedAt": "2026-12-01T09:00:00Z"
+}
+~~~
+
+Đây là JSON **minh họa**, trong đó chuỗi digest chỉ là placeholder giải thích định dạng. Khi triển khai thật, lấy digest/URL từ provider và không tuyên bố đó là bản thực khi chưa được đọc lại. Nếu nguồn inventory đã cũ hoặc component chưa định danh được, hiển thị `UNKNOWN` hoặc “chưa xác minh”, không đoán phiên bản dựa trên tên folder.
+
+## 7. Quy trình phát hành phiên bản template mới
+
+Nâng template chính là **phát hành một sản phẩm platform**. Đội nền tảng phải chứng minh bản phát hành mới tạo ra dự án dùng được, không phá contract và tuân thủ tiêu chuẩn tổ chức.
+
+### Quy trình đề xuất
+
+1. **Định nghĩa thay đổi:** ghi rõ bug/feature/policy cần giải quyết, nhóm người dùng, affected files và thay đổi hợp đồng.
+2. **Chọn version và compatibility:** xác định patch/minor/major theo tiêu chí nội bộ, runtime/stack còn hỗ trợ và kế hoạch deprecation.
+3. **Render fixture:** sinh dự án với input chuẩn, input biên, loại workload và điều kiện có/không có deployment được hỗ trợ.
+4. **Kiểm tra artifact:** parse YAML/JSON, xác nhận placeholder, catalog owner, CI workflow, quyền và cấu hình hạ tầng.
+5. **Build/test dự án được sinh:** install qua lockfile, lint, unit/integration test, build và runtime smoke trong sandbox khi phù hợp.
+6. **Chạy security/policy gate:** secret scan, dependency, CI permission, IaC/admission policy và supply-chain checks.
+7. **Canary tạo dự án mới:** thử trong sandbox Git/catalog/provisioning; xác minh repository, pipeline, catalog và các đường dẫn thực.
+8. **Review và publish:** phát hành vào template registry, ghi changelog, owner, hỗ trợ và cách nâng.
+9. **Theo dõi:** tỷ lệ tạo thành công, first green build, ticket phát sinh và lỗi theo template version.
+
+~~~mermaid
+flowchart LR
+    A[PR sửa template] --> B[Render matrix]
+    B --> C[Build, test, policy]
+    C --> D[Sandbox creation]
+    D --> E{Đạt output contract?}
+    E -->|Không| F[Sửa và kiểm tra lại]
+    F --> B
+    E -->|Có| G[Publish template version]
+    G --> H[Nhóm tạo dự án mới dùng version mới]
+    G --> I[Đánh giá cần migration các repo cũ]
+~~~
+
+Bước cuối cùng **đánh giá** tác động đối với repo cũ, không đồng nghĩa tự động nâng cấp chúng. Nếu bản phát hành sửa một lỗ hổng trong file mà 200 repo cũ đã copy, công việc của nền tảng chưa xong chỉ vì template release xanh.
+
+### Release note cần trả lời
+
+Release note tốt cho `node-http-service@2.2.0` nên nêu: tập thay đổi, mức tương thích, runtime/toolchain, các lỗi đã sửa, policy mới, khác biệt trong repo sinh ra, repo cũ có bị ảnh hưởng không, thành phần nào nên nâng, test/rollback và nơi hỗ trợ. Nhờ đó service owners có thể đánh giá việc migration dựa trên tác động thay vì chỉ nhìn số version.
+
+## 8. Khi nào cần nâng các dự án cũ?
+
+Không phải mọi chỉnh sửa template đều đáng để backport sang repo cũ. Ưu tiên dựa trên **rủi ro và lợi ích của thay đổi**, không dựa vào chênh lệch số version.
+
+| Thay đổi | Có nên áp dụng cho repo cũ? | Tiêu chí quyết định |
+| --- | --- | --- |
+| Sửa lỗi security trong Dockerfile hoặc dependency | Thường có, theo mức độ ảnh hưởng | CVE, runtime exposure, bản vá khả dụng |
+| Đổi quyền CI từ rộng sang tối thiểu | Thường nên | Kiểm tra job có thực sự cần quyền cũ không |
+| Sửa quy trình rollback hoặc cảnh báo quan trọng | Nên đánh giá | Yêu cầu độ tin cậy và môi trường sử dụng |
+| Cập nhật mẫu README giới thiệu | Tùy nhu cầu | Repo cũ đã có tài liệu tốt chưa? |
+| Thêm template mới cho ngôn ngữ khác | Không liên quan | Không thay đổi nhu cầu repo hiện tại |
+| Thay bộ khung thư mục vì sở thích | Thường không bắt buộc | Chi phí migration, tác động developer |
+| Nâng runtime đã hết hỗ trợ | Cần kế hoạch | Support window, dependency compatibility, security |
+| Đổi schema catalog bắt buộc | Có, theo thời hạn chuyển đổi | Hiệu lực schema, backward compatibility, owner |
+| Thêm module telemetry chung | Tùy hợp đồng observability | Giá trị vận hành, overhead, thời hạn hỗ trợ |
+
+Một cách ưu tiên thực tế là dùng ba mức: **bắt buộc theo policy/security**, **khuyến nghị theo reliability/support**, và **tùy chọn để cải thiện DX**. Mỗi mức có deadline/luồng hỗ trợ khác nhau; không đánh đồng mọi cập nhật minor thành việc production phải làm ngay.
+
+### Một phép kiểm tra khi ra quyết định
+
+Hãy trả lời bốn câu:
+
+- **Lỗ hổng hoặc vấn đề có hiện diện trong repo/runtime cũ không?** Không có thì không cần PR chỉ vì template mới hơn.
+- **Phần thay đổi là snapshot hay dependency được tham chiếu?** Snapshot cần diff/migration; dependency có thể nâng ref/lockfile.
+- **Nó có phá contract hoặc dữ liệu hiện có không?** Nếu có, cần migration theo bước và kiểm thử tích hợp sâu.
+- **Ai có quyền merge/deploy và chấp nhận rủi ro?** Bản vá bắt buộc vẫn phải qua cơ chế được phê duyệt, có audit.
+
+## 9. Những cách nâng dự án đã sinh
+
+Nên chọn **cơ chế phân phối nâng cấp nhỏ nhất phù hợp**, thay vì luôn tạo lại repository.
+
+### 9.1. Nâng dependency bằng pull request
+
+Dùng cho SDK logging, client library, base image hoặc reusable workflow được pin. Bot hoặc đội nền tảng sửa version/ref và lockfile, tạo PR, gắn reviewer thuộc service owner. CI kiểm tra unit/integration, compatibility và policy trước khi merge.
+
+~~~diff
+- "@example/telemetry-node": "1.4.2"
++ "@example/telemetry-node": "1.5.0"
+~~~
+
+Đây chỉ là diff minh họa trong `package.json`. Khi nâng package thật phải cập nhật lockfile, kiểm tra dependency tree và xây image/release mới; thay manifest không tự thay production.
+
+### 9.2. Nâng reusable workflow
+
+Repo gọi workflow nền tảng bằng ref bất biến. Một PR thay SHA/tag được kiểm soát; những bước khác và quyền token vẫn được test ở repo consumer. Có thể rollout theo cohort để giảm tác động đồng thời.
+
+~~~yaml
+# .github/workflows/ci.yml - ví dụ gọi reusable workflow
+name: Service CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: example-org/platform-workflows/.github/workflows/node-ci.yml@0123456789abcdef0123456789abcdef01234567
+    permissions:
+      contents: read
+~~~
+
+SHA trên là **giá trị giả minh họa cú pháp**; version thực phải tham chiếu commit đã phê duyệt, với quyền chia sẻ workflow/registry chính xác. Đội nền tảng phát hành workflow mới **không tự đổi** commit trong file này.
+
+### 9.3. Migration bằng codemod
+
+Dùng khi đổi API, cấu trúc source hoặc tên cấu hình. Codemod nên xác định phạm vi bằng AST/parser khi có thể, không thay chuỗi toàn repo. Nó phải idempotent, không phá mã đã tùy chỉnh, cung cấp diff xem trước và báo trường hợp chưa xử lý.
+
+Ví dụ migration từ cấu hình cũ `telemetry.init()` sang factory mới có thể phải chỉnh import và cách khởi tạo; đây là thay đổi hành vi cần unit/integration test. Không được gọi một regex replace đơn giản là migration “an toàn cho mọi repo”.
+
+### 9.4. Nâng module hạ tầng
+
+Terraform module hoặc Helm chart có version. PR đổi ref/chart version và chạy validate, plan/diff, policy-as-code; owner được ủy quyền duyệt các thay đổi resource. Nếu module có thể xóa hoặc thay thế database, plan phải được xem kỹ và có kế hoạch bảo vệ dữ liệu.
+
+### 9.5. Enforce chính sách tập trung
+
+Một số rule bắt buộc như quyền tạo resource, registry allowlist, quota hay admission cần được thực thi ở control plane/provider. Thay policy có thể ảnh hưởng các dịch vụ cũ **mà không cần sửa template**, nhưng rollout cần phân loại đối tượng, gửi thông báo, đo vi phạm và cho phép ngoại lệ có thời hạn theo quyền.
+
+### 9.6. Nâng runtime platform service
+
+Nếu các ứng dụng gọi API secret manager hoặc service discovery chung, đội platform có thể triển khai backend mới trực tiếp. Khi đó trách nhiệm là duy trì backward compatibility, contract test với consumers, canary và rollback, vì từng repo không thể pin commit backend như pin workflow.
+
+## 10. Migration có kiểm soát thay vì “ép repo cũ giống template mới”
+
+Một migration nên diễn đạt rõ **từ trạng thái nào sang trạng thái nào**, và điều kiện an toàn. Không nhất thiết repo cũ phải có cây thư mục y hệt template mới.
+
+### Phân loại khác biệt
+
+| Trường hợp | Ví dụ | Cách ứng xử |
+| --- | --- | --- |
+| **Outdated dependency** | SDK đang ở bản có lỗ hổng | PR nâng package + lockfile, kiểm tra runtime |
+| **Missing policy** | CI thiếu bước scan bắt buộc | Sửa workflow và kiểm tra enforcement thực tế |
+| **Intentional customization** | Ứng dụng có Dockerfile riêng hợp lệ | Giữ tùy chỉnh, chỉ thay phần bắt buộc |
+| **Unsupported template generation** | Repo cũ dùng runtime hết hỗ trợ | Đề xuất migration theo support window |
+| **Runtime drift** | Git có chart mới nhưng cluster chạy chart cũ | Xử lý rollout/GitOps reconciliation |
+| **Legacy metadata** | Catalog owner ref dùng schema cũ | Migration catalog có đối chiếu quyền |
+| **Unmanaged repo** | Repo không còn owner hoặc thiếu audit | Xác minh ownership trước khi tự sửa |
+
+### Phương pháp ba chiều để tránh ghi đè
+
+Khi có thể, so sánh:
+
+1. **Base:** file trong template version đã dùng ở lần tạo ban đầu.
+2. **Current:** file hiện tại trong repo sau các tùy chỉnh hợp lệ.
+3. **Target:** nội dung mong muốn từ migration hoặc thành phần mới.
+
+Một công cụ migration có thể tạo **three-way diff**, giữ phần sửa của developer và đánh dấu conflict. Nhưng với YAML, code hoặc IaC, so text thuần không luôn giữ được ngữ nghĩa; khi cần hãy dùng parser/AST, schema và test thực.
+
+~~~mermaid
+flowchart TB
+    A[Inventory xác định repo cũ] --> B[Đọc base, current, target]
+    B --> C{Thay đổi tự động an toàn?}
+    C -->|Có| D[Tạo PR có diff + changelog]
+    C -->|Không| E[Flag conflict, hướng dẫn thủ công]
+    D --> F[Build, test, policy, migration checks]
+    E --> F
+    F --> G{Owner phê duyệt?}
+    G -->|Có| H[Merge và release theo môi trường]
+    G -->|Không| I[Điều chỉnh, ngoại lệ hoặc hoãn]
+    H --> J[Readback runtime + đóng inventory]
+~~~
+
+Nếu phát hiện các file nghiệp vụ bị đổi trái phạm vi, automation nên **dừng và yêu cầu review**. Mục tiêu không phải làm mọi repo trông giống snapshot mới mà là nâng những năng lực cần thiết, giữ trách nhiệm của service owner.
+
+## 11. Một công việc migration nên có hợp đồng riêng
+
+Tương tự project creation, **upgrade operation** phải có hợp đồng đầu vào/đầu ra, trạng thái và bằng chứng. Một API minh họa:
+
+~~~json
+{
+  "operationId": "upgrade-2048",
+  "target": {
+    "catalogRef": "component:default/orders-api",
+    "repository": "example-org/orders-api"
+  },
+  "change": {
+    "kind": "workflow-update",
+    "componentId": "node-ci",
+    "from": "3.2.0",
+    "to": "3.4.0"
+  },
+  "strategy": "pull-request",
+  "status": "PR_OPEN",
+  "pullRequestUrl": "https://github.com/example-org/orders-api/pull/123"
+}
+~~~
+
+Tất cả giá trị là **ví dụ**, không phải operation thực. Các trạng thái có thể là `DISCOVERED`, `PR_PREPARED`, `PR_OPEN`, `VALIDATING`, `MERGED`, `DEPLOYED`, `VERIFIED`, `BLOCKED` hoặc `FAILED`. Không trả `VERIFIED` khi chỉ mới mở PR.
+
+### Idempotency và trạng thái thay đổi theo thời gian
+
+Nếu bot nhận thông báo cùng một advisory hai lần, nó không nên tạo hai PR trùng. Khóa idempotency có thể gắn với **repo + component + targetVersion + campaignId**, đồng thời kiểm tra PR còn tồn tại và source revision trước khi cập nhật. Nếu source repo đã thay đổi, bot nên rebase/recompute diff an toàn, không âm thầm áp patch cũ.
+
+Nếu bước tạo PR thất bại sau khi commit trên nhánh tạm, phải lưu lại branch/commit và có đường retry hoặc dọn theo phạm vi kiểm soát. Nếu PR đã merge nhưng deploy lỗi, không được đánh dấu nâng cấp “thất bại hoàn toàn” và quên những thay đổi đã tồn tại; cần tách **source updated** và **runtime pending/failed**.
+
+## 12. Quản lý tương thích và thay đổi phá vỡ hợp đồng
+
+Một template release có thể thay schema input, output, runtime hoặc cách tổ chức mã. **Breaking change** cần kế hoạch rõ, nhất là khi nâng repo cũ.
+
+| Loại thay đổi | Trước | Sau | Rủi ro khi migration |
+| --- | --- | --- | --- |
+| Input template | `deploymentTarget` tùy chọn | Bắt buộc chọn target | Automation tạo project cũ có thể fail |
+| CI scripts | `npm run verify` | `npm run lint` + `npm test` | Repo cũ thiếu script |
+| Node/runtime | Node major cũ | Node major mới | Phụ thuộc native, build và production runtime |
+| Package telemetry | API `init()` | API `createTelemetry()` | Code ứng dụng phải đổi |
+| Catalog schema | Owner string cũ | Entity reference có namespace | Metadata và quyền có thể mất liên kết |
+| IaC module | Resource layout A | Resource layout B | Plan có thể thay resource đang giữ dữ liệu |
+| API platform | `/v1` | `/v2` | Consumer cần migration trước khi v1 ngừng |
+| Naming convention | Slug cho phép dấu gạch dưới | Slug mới chỉ có dấu gạch nối | Không thể đổi tên repo/catalog/DNS ngầm |
+
+Với các thay đổi này, đội nền tảng cần cung cấp compatibility matrix, hướng dẫn migration, công cụ chuyển đổi khi khả thi, bài test đại diện và lịch deprecation. Đội sở hữu ứng dụng phải xác nhận behavior và rollout theo môi trường.
+
+### Không nhất thiết rename dự án cũ vì naming policy mới
+
+Một IDP có thể siết quy tắc tên để các dự án **mới** không dùng dấu gạch dưới. Nhưng rename `legacy_orders_api` đã chạy có thể ảnh hưởng URL repository, catalog ref, Docker image, DNS, dashboards, scripts và consumers. Nên cho phép identity cũ tồn tại trong một giai đoạn có kiểm soát, rồi thực hiện migration tường minh khi có nhu cầu và đánh giá đầy đủ tác động.
+
+### Database và dữ liệu có trạng thái
+
+Nếu template mới thay ORM hoặc cơ chế migration database, không thể áp vào dự án cũ bằng cách chép file. Cần kế hoạch schema evolution tương thích, backup, môi trường thử nghiệm, thứ tự thay đổi và rollback/roll-forward theo khả năng thực tế. **Rollback application không đảm bảo tự rollback dữ liệu**.
+
+## 13. Kiểm thử migration khác kiểm thử template mới
+
+Hai hoạt động phải có pipeline kiểm thử riêng.
+
+| Loại kiểm thử | Template release | Nâng repo đã có |
+| --- | --- | --- |
+| Fixture đầu vào hợp lệ | Render dự án mới từ đầu | Xác định version/shape repo hiện tại |
+| Generated structure | Kiểm tra file từ skeleton | Đảm bảo patch giữ tùy chỉnh hợp lệ |
+| Build/test | Repository mới được sinh chạy xanh | Repository **đang có** sau migration chạy xanh |
+| Policy/security | Artifact mẫu tuân thủ chuẩn | Repo sau nâng và target resource tuân thủ chuẩn |
+| Contract | Hợp đồng input/output template | Hợp đồng cũ/mới, API consumers, CI và runtime |
+| Data/IaC state | Sandbox mới, tài nguyên sạch | Plan trên state hiện tại, bảo vệ dữ liệu |
+| Rollout | Canary tạo project mới | Canary repo/môi trường đã chạy |
+| Rollback | Trở về bản template được hỗ trợ | Revert PR/deploy/roll-forward dữ liệu tùy loại |
+| Ownership | Template owner review release | Service owner phê duyệt ảnh hưởng đến app |
+
+Một bộ template test xanh **không chứng minh** migration lên mọi repository cũ an toàn, vì những repo đó đã có lịch sử và customization khác nhau.
+
+### Kiểm thử migration theo trạng thái đầu vào
+
+Nên có fixture của repo theo các nhóm:
+
+- Repo mới sinh chưa có custom code.
+- Repo có thay đổi README và CI riêng hợp lệ.
+- Repo dùng phiên bản dependency quá cũ.
+- Repo có ref được nâng thủ công từ trước.
+- Repo không có file dự kiến vì đã migrate theo cách khác.
+- Repo có manifest bị sửa lớn, đòi hướng dẫn thủ công.
+- Repo có nguồn dữ liệu/infra state cần bảo vệ.
+
+Đối với codemod, kiểm thử **idempotency**: chạy lần hai không tạo thêm thay đổi. Kiểm tra migration có xử lý thiếu file, nguồn version không hỗ trợ và conflict an toàn. Với infra, kiểm tra plan/diff và approval; không lấy test trên sandbox sạch làm bằng chứng rằng state production sẽ giữ nguyên.
+
+### Ví dụ BDD
 
 ~~~text
-orders-api/
-  src/
-  Dockerfile
-  pipeline.yml
-  deploy/
-    deployment.yaml
-  catalog-info.yaml
+Given: orders-api sinh từ node-http-service@2.1.0
+And:   repo đã thêm script test:integration riêng của team-checkout
+And:   CI dùng node-ci@3.2.0
+When:  chạy migration nâng node-ci lên 3.4.0
+Then:  chỉ ref và cấu hình liên quan được đề xuất thay đổi
+And:   script test:integration của ứng dụng được giữ nguyên
+And:   pull request có diff và migration notes
+And:   CI của repository vượt qua checks bắt buộc
+And:   không có auto-deploy nếu chính sách yêu cầu phê duyệt
 ~~~
 
-Phiên bản `3.0.0` thay đổi:
+## 14. Rollout, rollback và nâng cấp trong điều kiện có rủi ro
 
-- Chuyển pipeline sang workflow dùng chung.
-- Cập nhật base image và runtime.
-- Bổ sung health endpoint bắt buộc.
-- Thêm metadata owner và phân loại dữ liệu.
-- Chuẩn hóa cấu hình triển khai theo môi trường.
-- Bổ sung bước kiểm tra dependency và artifact.
+Phạm vi lỗi của **template release** thường ảnh hưởng những dự án tạo mới trong khoảng version đó. Phạm vi lỗi của **shared workflow trôi theo branch**, **policy trung tâm**, hoặc **runtime service** có thể lớn hơn nhiều.
 
-Đội nền tảng phát hành template 3.0.0. Dự án mới tạo từ phiên bản này nhận cấu trúc và cấu hình mới ngay từ đầu. Repository `orders-api` được tạo từ 2.4.0 vẫn giữ file cũ cho tới khi nhóm áp dụng migration.
+### Một chiến lược rollout theo nhóm
 
-Một quy trình nâng cấp có thể như sau:
+1. **Đánh giá phạm vi:** inventory xác định chính xác repo và runtime liên quan.
+2. **Canary:** chọn vài ứng dụng đại diện có owner hợp tác, môi trường và dependency khác nhau.
+3. **Theo dõi:** CI success, runtime error, latency, tài nguyên, telemetry và yêu cầu hỗ trợ.
+4. **Mở rộng:** nâng theo cohort với giới hạn số lượng, cảnh báo và tiêu chí dừng.
+5. **Hoàn tất:** xác minh trạng thái source và runtime theo phạm vi đã cam kết.
+6. **Phản hồi:** cập nhật migration tooling và template release nếu phát hiện lỗi hệ thống.
 
-1. Catalog xác định `orders-api` đang dùng `web-service@2.4.0` và owner là `team-commerce`.
-2. Công cụ migration kiểm tra repository, runtime, pipeline và các thay đổi tùy chỉnh.
-3. Dry-run cho biết `pipeline.yml`, `Dockerfile` và `catalog-info.yaml` cần thay đổi; file mã nghiệp vụ không bị tác động.
-4. Bot tạo PR nâng workflow, base image và metadata; health endpoint được đánh dấu cần nhóm xác nhận vì ứng dụng chưa có.
-5. Nhóm review, bổ sung health endpoint và cập nhật test.
-6. CI chạy build, test, scan và kiểm tra pipeline.
-7. Nhóm triển khai staging, xác minh health check và khả năng rollback.
-8. Sau khi merge và xác nhận, catalog cập nhật phiên bản template cùng lịch sử migration.
+### Rollback phụ thuộc loại cập nhật
 
-Nếu nhóm đã tùy chỉnh pipeline, công cụ phải chỉ ra conflict thay vì ghi đè. Nếu runtime của ứng dụng chưa tương thích với 3.0.0, nhóm có thể cần nâng dependency trước hoặc dùng một phiên bản trung gian được hỗ trợ.
+| Đối tượng | Cách phục hồi thường gặp | Giới hạn cần lưu ý |
+| --- | --- | --- |
+| Template registry | Ngừng chọn version mới, quay về version được hỗ trợ | Không sửa những repo đã tạo bằng version lỗi |
+| CI workflow ref | Revert PR/pin ref trước | Nếu policy security yêu cầu ref mới, cần biện pháp thay thế |
+| SDK/package | Revert dependency và build/deploy lại | Data format và side effects có thể không tương thích |
+| Docker base image | Build lại từ base đã kiểm chứng hoặc rollback image digest | Không duy trì bản có lỗ hổng nếu còn cách khắc phục |
+| Terraform/Helm | Phân tích plan/diff và state, rollback hoặc roll-forward | Không tự xóa/khôi phục được dữ liệu có trạng thái |
+| Platform API | Rollback backend hoặc bật compatibility path | Consumers có thể đã sử dụng capability mới |
+| Central policy | Sửa rule/ngoại lệ theo quyền và audit | Không nới bảo vệ bắt buộc thiếu phê duyệt |
 
-## 14. Quản lý nhiều phiên bản và thời hạn migration
+Một “rollback” chỉ được coi hoàn tất sau khi kiểm tra **trạng thái thực tế**: CI, registry, deployment hoặc hệ thống policy. Việc revert commit chưa đủ nếu workload vẫn chạy artifact cũ/mới chưa đúng kỳ vọng.
 
-Khi template phát hành phiên bản mới, không phải tất cả dự án đều có thể nâng cấp cùng lúc. Đội nền tảng cần quản lý ma trận phiên bản và thời hạn hỗ trợ.
+## 15. Bảo mật và các cập nhật bắt buộc
 
-Metadata của template nên nêu:
+Khi phát hiện lỗ hổng ở dependency hoặc cấu hình mà template cũ đã sinh, tổ chức có hai việc song song:
 
-- Phiên bản stable được khuyến nghị cho dự án mới.
-- Phiên bản còn nhận bản vá và hỗ trợ.
-- Phiên bản deprecated và ngày EOS.
-- Phiên bản đích được khuyến nghị.
-- Điều kiện tương thích và migration guide.
-- Những thay đổi bắt buộc do bảo mật hoặc tuân thủ.
+- Sửa **template nguồn** để không tạo thêm dự án mới có lỗi.
+- Xác định **tất cả consumers bị ảnh hưởng** và triển khai bản sửa vào repository/runtime tương ứng.
 
-Metadata của dự án cần nêu phiên bản đã dùng và trạng thái migration. Nhờ đó, đội nền tảng có thể xác định số repository còn dùng phiên bản cũ, nhóm owner và mức độ quan trọng của chúng.
+Đội nền tảng không thể tuyên bố hoàn tất remediation sau khi chỉ làm việc đầu tiên. Ví dụ CVE trong base image cần xây base image an toàn, PR/rebuild các service liên quan và xác minh deployment đã dùng image digest mới.
 
-Không nên giữ vô hạn mọi phiên bản template ở trạng thái hỗ trợ đầy đủ. Việc duy trì nhiều nhánh làm tăng chi phí kiểm thử, vá lỗi và hỗ trợ. Nhưng cũng không nên ngừng hỗ trợ đột ngột mà không có thời gian chuyển đổi. Chính sách cần cân bằng rủi ro, khả năng tương thích và năng lực của đội nền tảng.
+### Quy trình xử lý advisory
 
-## 15. Trách nhiệm giữa đội nền tảng và đội phát triển
+| Giai đoạn | Bằng chứng |
+| --- | --- |
+| Xác định rủi ro | Advisory, version chịu ảnh hưởng, ngữ cảnh khai thác |
+| Sửa nguồn | Template/shared component release và test đạt |
+| Phát hiện consumers | Inventory repo/ref/runtime thực sự bị ảnh hưởng |
+| Đề xuất nâng | PR, migration tool hoặc kế hoạch policy rollout |
+| Xác minh mã nguồn | Merge và CI/build artifact thành công |
+| Xác minh runtime | Môi trường liên quan đã deploy component được sửa |
+| Đóng sự việc | Đánh giá rủi ro còn lại, ngoại lệ có hạn và audit |
 
-Đội nền tảng sở hữu chất lượng template và cơ chế migration. Đội phát triển sở hữu repository, mã nghiệp vụ và quyết định áp dụng thay đổi trong phạm vi trách nhiệm của mình. Hai bên cần phối hợp rõ ràng.
+Nếu thay đổi có deadline, cần công bố owner, độ ưu tiên, biện pháp giảm nhẹ tạm thời và quy trình escalation. Có thể áp enforcement trung tâm để ngăn triển khai artifact lỗi thời, nhưng việc làm đó cần kiểm soát tác động và quyền ra quyết định. **PR đã mở** hoặc **PR đã merge** chưa chứng minh mọi môi trường đang chạy bản an toàn.
 
-| Hoạt động | Đội nền tảng | Đội phát triển |
-|---|---|---|
-| Thiết kế template | Định nghĩa contract, mặc định và thành phần dùng chung | Phản hồi nhu cầu và thử nghiệm |
-| Phát hành template | Kiểm thử, versioning, release notes và support window | Chọn phiên bản phù hợp cho dự án mới |
-| Phát hiện dự án cũ | Duy trì metadata và báo cáo adoption/drift | Giữ owner và metadata chính xác |
-| Migration | Cung cấp guide, công cụ, diff và hỗ trợ | Review, bổ sung thay đổi riêng và merge |
-| Kiểm thử | Cung cấp kiểm tra chuẩn và môi trường thử nghiệm | Chạy test ứng dụng và xác nhận hành vi |
-| Ngoại lệ | Đánh giá chính sách, thời hạn và biện pháp giảm thiểu | Nêu lý do, owner và kế hoạch xử lý |
-| Sau nâng cấp | Theo dõi lỗi của template và dependency dùng chung | Theo dõi ứng dụng và báo regression |
+### Quy tắc supply chain khi nâng
 
-Một nhóm phát triển không nên phải tự tìm hiểu toàn bộ thay đổi nội bộ của template. Đội nền tảng cần giải thích tác động bằng ngôn ngữ gắn với repository và quy trình của người dùng. Ngược lại, đội phát triển cần thông báo những tùy chỉnh quan trọng để migration không phá vỡ hành vi riêng.
+Pin dependency bằng lockfile, commit SHA hoặc digest phù hợp, chọn nguồn registry đã phê duyệt và kiểm tra provenance khi tổ chức yêu cầu. Tách job verify từ job deploy, hạn chế quyền token/secret, và thực thi policy ở cả bước CI lẫn provider/admission. Migration bot không được chạy mã tùy ý từ repository chưa được tin cậy bằng credential có quyền cao.
 
-## 16. Đo hiệu quả của việc nâng cấp dự án đã sinh
+## 16. Phân chia trách nhiệm: ai làm bước nào?
 
-Đếm số phiên bản template được phát hành chỉ đo hoạt động của đội nền tảng. Cần theo dõi cả việc các dự án hiện hữu có nâng cấp thành công và giảm rủi ro hay không.
+Một quy trình nâng cấp hiệu quả cần **một người chịu trách nhiệm cuối cùng cho mỗi quyết định**, dù có nhiều nhóm cùng tham gia.
 
-| Nhóm đo lường | Chỉ số gợi ý | Ý nghĩa |
-|---|---|---|
-| Adoption | Số dự án theo template version | Biết dự án nào đang sử dụng phiên bản nào |
-| Migration coverage | Tỷ lệ dự án đủ điều kiện đã nâng cấp | Đo mức hoàn tất chuyển đổi |
-| Migration success | Tỷ lệ PR migration được merge và kiểm thử đạt | Đánh giá chất lượng công cụ và hướng dẫn |
-| Migration effort | Thời gian từ PR đến merge; số bước thủ công | Đo nỗ lực mà nhóm phải bỏ ra |
-| Conflict rate | Tỷ lệ migration gặp conflict hoặc cần xử lý thủ công | Phát hiện template gây xung đột với tùy chỉnh |
-| Drift | Số dự án thiếu metadata hoặc dùng thành phần hết hỗ trợ | Nhận diện rủi ro tích lũy |
-| Reliability | Tỷ lệ build/deploy thành công trước và sau migration | Phát hiện regression |
-| Security | Số dự án còn dùng base image/action/dependency không được hỗ trợ | Đo mức giảm phơi nhiễm rủi ro |
-| Support load | Ticket theo template version và migration | Xác định nơi cần cải tiến |
+| Công việc | Template/Platform Team | Service Owner | Security/Policy Owner | SRE/Vận hành (nếu có) |
+| --- | --- | --- | --- | --- |
+| Phát hành template version mới | Chịu trách nhiệm chính | Góp yêu cầu/kiểm thử | Review các thay đổi liên quan | Tham vấn |
+| Bảo trì reusable CI/SDK/module | Chịu trách nhiệm chính | Test và nêu nhu cầu | Review policy/security | Tham vấn |
+| Kiểm kê consumers và đề xuất migration | Xây công cụ, mở PR, cập nhật inventory | Xác thực đúng ứng dụng | Đặt ưu tiên khi có rủi ro | Tham vấn |
+| Merge thay đổi vào repo ứng dụng | Hỗ trợ kỹ thuật | Chịu trách nhiệm theo quyền repo | Phê duyệt ngoại lệ khi cần | Theo chính sách thay đổi |
+| Phát hành ứng dụng sau nâng | Hỗ trợ component | Chịu trách nhiệm chính | Giám sát compliance | Phối hợp rollout/incident |
+| Đặt chính sách bắt buộc | Triển khai enforcement | Cung cấp ảnh hưởng | Chịu trách nhiệm quyết định chính sách | Tham vấn |
+| Incident do template/shared component | Điều tra và sửa nguồn | Mitigate ở dịch vụ của mình | Hỗ trợ nếu liên quan bảo mật | Phối hợp phục hồi |
+| Migration có dữ liệu/infra state | Cung cấp module/tooling và kế hoạch kỹ thuật | Xác nhận tác động ứng dụng | Review rủi ro | Phê duyệt thao tác theo vận hành |
 
-Mỗi chỉ số cần có mẫu số và phạm vi. Ví dụ, migration coverage chỉ nên tính các repository đang hoạt động và đủ điều kiện nâng cấp. Dự án đã retired không nên làm giảm tỷ lệ hoàn thành. Với migration bắt buộc vì lỗ hổng, nên theo dõi cả thời gian từ thông báo tới khi rủi ro được xử lý.
+Đây là bảng phân công gợi ý. Một tổ chức nhỏ có thể hợp nhất vai trò. Điều quan trọng là ai chịu trách nhiệm **nguồn lỗi**, ai có **quyền sửa repository** và ai có **quyền triển khai vào môi trường** phải được ghi rõ trước khi chiến dịch cập nhật bắt đầu.
 
-Phản hồi của nhóm phát triển cũng quan trọng. Họ có hiểu diff không? Công cụ có bảo vệ tùy chỉnh không? Có thể hoàn thành migration trong một pull request không? Những câu trả lời này giúp đội nền tảng cải thiện cả template lẫn quy trình nâng cấp.
+### Hợp đồng chuyển giao sau scaffold
 
-## 17. Những sai lầm cần tránh
+Khi IDP trả về repo mới, nên công bố thêm: template ID/version đã dùng; bộ component refs ban đầu; service owner và support route; chính sách nâng cấp được áp dụng; cách nhận PR cập nhật; nơi xem trạng thái phiên bản đã hỗ trợ và ngoại lệ. Nếu các dữ liệu này chỉ nằm trong đầu người tạo template, việc duy trì dài hạn sẽ thất bại.
 
-- **Cho rằng template mới tự cập nhật repository cũ:** trong mô hình sao chép, dự án cũ giữ nguyên cho tới khi có migration.
-- **Chỉ thay số version trong metadata:** metadata mới không chứng minh file, dependency và pipeline đã được nâng cấp.
-- **Sao chép toàn bộ file template mới vào dự án cũ:** có thể ghi đè mã nghiệp vụ và cấu hình riêng.
-- **Không lưu template version khi khởi tạo:** khó xác định nguồn gốc và chọn migration phù hợp.
-- **So sánh file thô mà không xét quyền sở hữu:** thay đổi hợp lệ của nhóm có thể bị xem là conflict.
-- **Migration không có dry-run hoặc diff:** người dùng không thể đánh giá tác động trước khi ghi.
-- **Không kiểm thử dự án thực tế:** template mới chạy tốt trên repository mẫu nhưng có thể thất bại với dependency và tùy chỉnh của dự án cũ.
-- **Cập nhật tập trung nhưng không có version pin:** thay đổi workflow dùng chung có thể ảnh hưởng ngoài dự kiến.
-- **Không phân biệt policy tập trung với file được sao chép:** dễ đánh giá sai phạm vi của bản vá bảo mật.
-- **Không quản lý thời hạn hỗ trợ:** repository cũ tiếp tục dùng phiên bản hết hỗ trợ mà không ai theo dõi.
-- **Đánh dấu migration hoàn tất trước khi kiểm thử:** trạng thái catalog không phản ánh tình trạng thực tế.
+## 17. Trình bày trạng thái trong service catalog và developer portal
 
-## 18. Tiêu chí của một quy trình nâng cấp template đáng tin cậy
+Developer portal nên giúp người dùng hiểu khác biệt giữa “template hiện có bản mới” và “dịch vụ này cần hành động”. Có thể phân biệt các trạng thái:
 
-Một quy trình tốt thường có những đặc điểm sau:
+| Trạng thái hiển thị | Ý nghĩa | Việc developer cần làm |
+| --- | --- | --- |
+| **Template updated** | Nền tảng đã phát hành bản template mới cho dự án tạo tiếp theo | Đọc release note; repo cũ chưa nhất thiết cần thay |
+| **Upgrade available** | Repo đang dùng component cũ hơn bản được hỗ trợ | Review PR/guide và lên lịch nâng |
+| **Upgrade recommended** | Có lợi ích reliability/DX đáng kể | Ưu tiên theo nhu cầu đội và support window |
+| **Action required** | Policy/security/support deadline yêu cầu remediation | Xử lý đúng hạn hoặc xin ngoại lệ được phê duyệt |
+| **PR pending** | Đã có đề xuất nhưng chưa merge | Review CI, diff và ownership |
+| **Source updated** | Repo đã merge version/ref mới | Xác minh build và deployment liên quan |
+| **Runtime verified** | Môi trường đã được đọc lại và xác nhận dùng bản mong muốn | Đóng việc theo phạm vi môi trường |
+| **Unknown** | Inventory thiếu hoặc đã cũ | Cập nhật inventory, không suy đoán đã đạt |
 
-- Template có ID, phiên bản, contract và release notes rõ ràng.
-- Dự án lưu metadata về template nguồn và lịch sử migration.
-- Đội nền tảng phân biệt thành phần được sao chép, tham chiếu và quản lý tập trung.
-- Mỗi phiên bản mới nêu rõ tác động tới dự án mới và dự án hiện hữu.
-- Migration có điều kiện áp dụng, dry-run, diff và cách xử lý conflict.
-- File do nhóm phát triển sở hữu được bảo vệ khỏi ghi đè ngoài ý muốn.
-- Thay đổi có thể tự động hóa được kiểm thử và có tính idempotent.
-- Pull request migration nêu lý do, tác động, kiểm tra và thời hạn hỗ trợ.
-- Chính sách bảo mật bắt buộc được xử lý theo đúng điểm thực thi.
-- Catalog theo dõi template version, owner và trạng thái migration.
-- Đội nền tảng đo tỷ lệ nâng cấp, conflict, effort, regression và rủi ro còn tồn tại.
+**Không nên dùng badge “up to date” dựa duy nhất vào `template.lock.yaml`.** Nó thể hiện nguồn scaffold, còn tình trạng bảo mật và support phụ thuộc các ref hiện tại và artifact đang chạy.
 
-Khi phân biệt rõ nâng phiên bản template với nâng các dự án đã sinh, đội nền tảng có thể cải tiến bộ khung mà vẫn tôn trọng quyền sở hữu repository của từng nhóm. Dự án mới nhận tiêu chuẩn mới ngay từ đầu; dự án hiện hữu có lộ trình migration phù hợp với cấu trúc và tùy chỉnh thực tế. Nhờ đó, IDP duy trì được tính nhất quán và an toàn mà không biến việc nâng cấp thành thao tác ghi đè khó kiểm soát.
+Một trang service catalog có thể hiển thị:
 
+~~~text
+Service: orders-api
+Owner: group:default/team-checkout
+Created from: node-http-service@2.1.0
+Latest template for new services: 2.2.0
+
+CI workflow: node-ci@3.2.0
+Recommended CI: node-ci@3.4.0
+Upgrade: PR #123, waiting for service-owner review
+
+Production artifact: digest D1 (observed 2026-12-01)
+Security remediation: pending runtime verification
+
+Next action:
+Review CI upgrade, merge after tests, deploy and verify runtime.
+~~~
+
+Mọi phiên bản, số PR và digest trong ví dụ đều giả lập. Trong hệ thống thật, portal phải link tới nguồn dữ liệu đáng tin cậy, hiển thị thời điểm quan sát và có cơ chế refresh khi trạng thái thay đổi.
+
+## 18. Đo chất lượng hai vòng đời bằng các chỉ số khác nhau
+
+Đội nền tảng cần đo **chất lượng dự án mới sinh** và **khả năng cập nhật đội dự án cũ** riêng biệt.
+
+| Chỉ số | Phản ánh điều gì | Gợi ý phân đoạn |
+| --- | --- | --- |
+| Template create success rate | Khả năng scaffold đúng hợp đồng | Template version, workload |
+| Time to first green build | Dự án mới có sẵn sàng phát triển không? | Runtime, CI version |
+| New-template adoption | Bao nhiêu repo mới dùng version mới | Tổ chức/đội, thời gian |
+| Consumer coverage | Bao nhiêu repo có thể xác định component refs | Catalog owner, workload |
+| Upgrade PR success rate | Đề xuất nâng có chạy xanh không | Component/version, migration type |
+| Median upgrade lead time | Từ release/advisory đến bản nâng được áp dụng | Độ ưu tiên, môi trường |
+| Production remediation time | Từ advisory đến runtime liên quan xác minh an toàn | CVE/risk class, service |
+| Unsupported version count | Có bao nhiêu consumers dùng version hết hỗ trợ | Component, owner, deadline |
+| Post-upgrade incident rate | Nâng có gây lỗi hoặc rollback không? | Release cohort, runtime |
+| Developer support tickets | Ma sát khi tạo mới và khi nâng cấp | Tách ticket create/upgrade |
+
+Một template mới có thể đạt tỷ lệ tạo thành công rất cao, nhưng hàng trăm repo cũ vẫn dùng component lỗi thời. Hai chỉ số này đều quan trọng nhưng giải quyết các vấn đề khác nhau.
+
+Nếu upgrade bot tạo PR cho 95% repo mà chỉ 30% được merge, cần xem conflict, CI flakiness, migration complexity hoặc quyền owner, thay vì chỉ tăng tần suất nhắc. Nếu PR merge nhanh nhưng runtime remediation chậm, cần cải thiện release orchestration và tracking trạng thái deployment.
+
+## 19. Tình huống tổng hợp: từ template v2.1 lên v2.2 và cập nhật `orders-api`
+
+**Bối cảnh:** đội Checkout tạo `orders-api` từ template `node-http-service@2.1.0`. Repo đang dùng `node-ci@3.2.0` và `@example/telemetry-node@1.4.2`; production chạy image digest `D1`. Platform phát hành template `2.2.0`, đồng thời cung cấp CI `3.4.0`, SDK telemetry `1.5.0` và Dockerfile mới sửa vấn đề quyền container.
+
+### Phân tích từng thay đổi
+
+**Bước 1 — Nâng template nguồn.** Platform kiểm tra fixture, build/test repo mới, policy và sandbox; phát hành `2.2.0` vào template registry. Những lần tạo project mới nhận CI/SDK/Dockerfile được cập nhật. **Repo `orders-api` vẫn như trước.**
+
+**Bước 2 — Kiểm kê repo cũ.** Inventory xác nhận `orders-api` đang khai báo CI `3.2.0`, SDK `1.4.2` và Dockerfile cũ. Đội nền tảng không suy đoán tình trạng production chỉ dựa vào template gốc; đọc dữ liệu từ source và deployment.
+
+**Bước 3 — Ưu tiên rủi ro.** Policy mới cấm container chạy root theo điều kiện môi trường. Đây là hạng mục cần xử lý trong phạm vi bắt buộc. Việc cải tiến README chỉ là khuyến nghị. Nâng SDK có thể là khuyến nghị hoặc bắt buộc tùy ảnh hưởng thực tế.
+
+**Bước 4 — Tạo PR.** Bot mở PR cập nhật Dockerfile và CI ref; PR dependency nâng SDK/lockfile được tách hoặc gom theo chiến lược kiểm thử có kiểm soát. Mỗi PR nêu lý do, diff, ảnh hưởng, plan và cách revert.
+
+**Bước 5 — Kiểm định repo thực.** CI chạy build/test, kiểm tra chính sách, container smoke, telemetry compatibility. CODEOWNERS gửi PR tới `team-checkout`. Nếu Dockerfile đã có customization, bot trình bày conflict và không ghi đè bằng bản template.
+
+**Bước 6 — Merge và triển khai.** Đội Checkout review, merge theo quyền và release image mới `D2`; production rollout canary và kiểm tra health/latency/error. Việc merge PR **chưa đủ** để xác nhận bản image production đã thay.
+
+**Bước 7 — Đọc lại runtime.** Inventory xác nhận môi trường production chạy image `D2`, không dùng quyền bị cấm và đã qua kiểm tra. Chỉ đến đây việc remediation cho production được đóng.
+
+**Bước 8 — Bảo trì tiếp.** `template.lock.yaml` vẫn có thể ghi `2.1.0` là nguồn khởi tạo. CI/SDK/Dockerfile hiện hành được theo dõi qua repository và deployment. Khi có `2.3.0`, quy trình đánh giá tác động lại được chạy từ trạng thái thực tế của repo.
+
+### Câu hỏi tự kiểm tra
+
+1. Platform phát hành `2.2.0` nhưng `orders-api` vẫn pin CI `3.2.0`. Có thể báo dự án đã nâng template chưa? Phải mô tả trạng thái ra sao?
+2. Một service sinh từ `2.1.0` đã tự nâng SDK mới hơn cả bản mặc định của `2.2.0`. Nên đề xuất PR dựa vào `templateVersion` hay lockfile hiện hành?
+3. Workflow CI chung dùng nhánh `main` thay vì commit SHA. Khi platform sửa workflow, repo cũ có thể bị ảnh hưởng lúc nào?
+4. Một PR đã merge Dockerfile an toàn hơn nhưng production vẫn chạy image cũ. Việc khắc phục security đã hoàn thành ở mức nào?
+5. Tại sao nâng Terraform module có thể cần plan/diff và phê duyệt riêng, kể cả khi template release CI xanh?
+6. Ai chịu trách nhiệm hỗ trợ codemod, ai review business behavior và ai có quyền deploy production?
+
+## 20. Checklist thực hành cho Platform Team và Service Owner
+
+### Trước khi phát hành template version mới
+
+- [ ] Định nghĩa rõ nội dung, output contract, compatibility và versioning của template.
+- [ ] Có fixture, kiểm thử render, build/test dự án sinh, policy và sandbox end-to-end phù hợp.
+- [ ] Changelog nói rõ thay đổi áp dụng cho dự án mới và khuyến nghị cho repo cũ.
+- [ ] Reusable workflow, SDK, chart/module được pin và phát hành có owner.
+- [ ] Đã đánh giá có lỗi security/reliability cần backport hoặc migration hay không.
+
+### Khi nâng repository đã sinh trước đó
+
+- [ ] Có inventory nguồn template, ref dependency hiện hành, owner và trạng thái runtime.
+- [ ] Thay đổi được phân loại bắt buộc, khuyến nghị hoặc tùy chọn theo tiêu chí có thể giải thích.
+- [ ] PR/codemod giữ customization hợp lệ, xử lý conflict thay vì tự ghi đè.
+- [ ] Repo thật chạy build, test, security/policy và integration checks sau thay đổi.
+- [ ] Với IaC hoặc dữ liệu có trạng thái, đã đánh giá plan/diff, backup và thứ tự triển khai.
+- [ ] Người có quyền đã review và phê duyệt; có canary, rollback/roll-forward phù hợp.
+- [ ] Tình trạng source, artifact và runtime được theo dõi riêng; có bằng chứng cho kết luận hoàn tất.
+- [ ] Ngoại lệ, deadline, owner và hỗ trợ được ghi trong hệ thống có thể truy vết.
+
+**Điểm cốt lõi:** nâng phiên bản project template là **thay đổi cách tạo dự án tiếp theo**; nâng dự án đã sinh là **một công việc migration và phát hành riêng trên sản phẩm đang có chủ sở hữu**. Internal Developer Platform cần phục vụ cả hai vòng đời bằng hợp đồng minh bạch, công cụ cập nhật có kiểm chứng và trải nghiệm developer dễ hiểu. Chỉ khi kiểm kê đúng trạng thái nguồn và runtime, tổ chức mới có thể cải thiện golden path mà không làm gián đoạn các đội đang vận hành dịch vụ.

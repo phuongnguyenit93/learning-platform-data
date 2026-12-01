@@ -1,443 +1,807 @@
 # Thiết kế cách rời lộ trình chuẩn khi nhu cầu ứng dụng vượt phạm vi
 
-Golden path là lộ trình được Internal Developer Platform (IDP) thiết kế và hỗ trợ để một nhóm ứng dụng hoàn thành công việc phổ biến với ít quyết định lặp lại hơn. Một lộ trình tốt cung cấp template, cấu hình mặc định, quy trình provisioning, triển khai, bảo mật và vận hành đã được kiểm chứng. Tuy nhiên, không phải mọi ứng dụng đều có cùng kiến trúc, tải, yêu cầu tuân thủ hoặc vòng đời. Sẽ có lúc một nhóm cần giao thức mạng đặc thù, mô hình dữ liệu khác, runtime chưa được hỗ trợ, yêu cầu độ trễ thấp, thiết bị chuyên dụng hoặc một bước vận hành mà golden path hiện tại chưa đáp ứng.
+## Mục tiêu bài học
 
-Khi điều đó xảy ra, nền tảng cần cho phép ứng dụng rời lộ trình chuẩn một cách có chủ đích. Mục tiêu là giữ được quyền lựa chọn kỹ thuật của nhóm ứng dụng, đồng thời làm rõ trách nhiệm, rủi ro, mức hỗ trợ và chi phí vận hành phát sinh. Một lối thoát được thiết kế tốt giúp developer giải quyết nhu cầu thật, giữ lại những kiểm soát quan trọng và tạo bằng chứng để platform team quyết định có nên mở rộng golden path hay không.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, chúng ta xây dựng **Internal Developer Platform (IDP)** như một sản phẩm nội bộ. Nền tảng cung cấp **service catalog**, template, self-service API, cơ chế cấp tài nguyên, triển khai, chính sách bảo vệ và công cụ vận hành để lập trình viên đi theo các **lộ trình chuẩn (golden paths)**.
 
-Rời golden path không đồng nghĩa với bỏ qua mọi tiêu chuẩn. Ứng dụng có thể thay đổi một số bước hoặc dùng một kiến trúc riêng, nhưng vẫn cần đáp ứng các yêu cầu nền tảng bắt buộc như danh tính, bảo vệ secret, audit, phân loại dữ liệu, kiểm soát truy cập và khả năng xử lý sự cố. Phạm vi nào có thể tùy biến, phạm vi nào cần ngoại lệ và ai chịu trách nhiệm phải được xác định trước khi triển khai.
+Golden path phù hợp cho nhu cầu lặp lại và đã được tổ chức kiểm chứng. Nhưng sẽ có ứng dụng không phù hợp hoàn toàn: workload cần GPU, dữ liệu buộc nằm trong một vùng riêng, hệ thống cũ phải dùng middleware đặc biệt, batch cần lịch chạy khác, hoặc dịch vụ có yêu cầu độ trễ vượt cấu hình runtime hiện có. Nếu IDP không có **đường rời lộ trình chuẩn (off-ramp/escape hatch)**, đội phát triển có thể trì hoãn công việc, tự dựng hạ tầng không được quản lý hoặc cố sửa các thành phần của platform ngoài hợp đồng.
 
-## Hiểu đúng vai trò của golden path
+Bài học này giải thích **cách thiết kế một con đường ra khỏi golden path có chủ đích, an toàn, được ghi nhận và vẫn có đường quay lại**.
 
-Golden path là một sản phẩm tự phục vụ có quan điểm kỹ thuật và phạm vi hỗ trợ rõ ràng. Nó không phải khuôn mẫu bắt buộc cho mọi loại workload. Giá trị của nó đến từ việc cung cấp một con đường dễ tìm, dễ dùng và được duy trì, giúp các nhóm không phải tự ghép lại những năng lực phổ biến như repository, CI/CD, runtime, secrets, telemetry và deployment.
+Sau bài học, bạn có thể:
 
-Một golden path thường định nghĩa:
+1. Xác định khi nào nhu cầu ứng dụng thật sự vượt phạm vi golden path, thay vì chỉ là thiếu tài liệu hoặc chưa biết dùng một tính năng sẵn có.
+2. Phân biệt tùy chọn được hỗ trợ, điểm mở rộng, off-ramp có kiểm soát, ngoại lệ chính sách và cấu hình bị cấm.
+3. Thiết kế quy trình off-ramp với điểm vào, xét duyệt, trạng thái, đầu ra, trách nhiệm và bằng chứng rõ ràng.
+4. Duy trì các **invariant** về bảo mật, sở hữu, truy vết, triển khai và quan sát ngay cả khi đội sản phẩm vận hành công nghệ riêng.
+5. Công bố **support boundary** để đội nền tảng và đội ứng dụng biết ai hỗ trợ phần nào.
+6. Lập phương án đánh giá rủi ro, kiểm thử, kiểm toán, ngừng hoạt động và quay về golden path khi điều kiện thay đổi.
+7. Dùng dữ liệu từ các yêu cầu off-ramp để cải tiến sản phẩm nền tảng.
 
-- loại workload và trường hợp sử dụng được hỗ trợ;
-- template, runtime, phiên bản và cấu hình mặc định;
-- các điểm mở rộng được phép;
-- quy trình tạo resource, build, test, deploy và rollback;
-- policy, identity, network và security baseline;
-- telemetry, alert, backup và hướng dẫn vận hành;
-- mức hỗ trợ, SLO và trách nhiệm của platform team cùng application team.
+**Tình huống xuyên suốt:** Đội **team-analytics** phát triển **event-enrichment-worker**, một dịch vụ làm giàu sự kiện tốc độ cao. Golden path phổ biến của công ty hỗ trợ HTTP API và worker thông thường, nhưng workload này cần thư viện xử lý chuyên dụng, runtime đặc thù, khả năng giữ trạng thái cục bộ và cách triển khai không có sẵn. Đội muốn đi ngoài đường chuẩn mà vẫn giữ identity, quản lý bí mật, audit và giám sát.
 
-Phạm vi hỗ trợ cần được công bố cùng golden path. Ví dụ, template `http-service` có thể hỗ trợ Java và Go, triển khai trên Kubernetes, dùng HTTP ingress chuẩn và cung cấp OpenTelemetry. Nó có thể không hỗ trợ workload GPU, giao thức layer 4 tùy biến hoặc yêu cầu lưu dữ liệu trên thiết bị chuyên dụng. Nếu những giới hạn này không được mô tả, developer chỉ phát hiện ra chúng sau khi đã đầu tư vào một hướng triển khai.
+## 1. Golden path có phạm vi, không phải lời hứa đáp ứng mọi workload
 
-### Phân biệt mặc định, điểm mở rộng và yêu cầu bắt buộc
+Một golden path tốt là **con đường được khuyến nghị và được hỗ trợ đầy đủ cho một nhóm use case đã xác định**. Nó gom những quyết định lặp lại thành mặc định an toàn: tạo repository, cấp namespace/quota, CI/CD, service catalog, logs, metrics, trace, health check và runbook.
 
-Không phải mọi thành phần của golden path đều có cùng mức linh hoạt.
+Ví dụ golden path **Managed HTTP API** có thể tuyên bố hỗ trợ:
 
-| Loại | Ý nghĩa | Ví dụ | Cách xử lý |
-| --- | --- | --- | --- |
-| Default | Cấu hình khuyến nghị, có thể điều chỉnh trong giới hạn | Số replica mặc định, mức log, tên pipeline stage | Cho phép cấu hình qua tham số có schema |
-| Supported extension | Điểm mở rộng đã được platform team thiết kế và kiểm thử | Thêm build step, chọn runtime profile, khai báo dependency | Cung cấp interface, tài liệu và compatibility contract |
-| Supported variant | Một biến thể khác đã được duy trì như sản phẩm | Worker, batch job hoặc service stateful | Cho phép chọn từ catalog với mức hỗ trợ rõ |
-| Guardrail | Điều kiện bảo vệ không được tùy tiện vô hiệu hóa | Workload identity, secret scanning, audit, network boundary | Thực thi bằng policy và kiểm tra ở runtime |
-| Exception | Sai khác ngoài phạm vi hỗ trợ đã công bố | Runtime chưa được hỗ trợ hoặc yêu cầu network đặc thù | Đánh giá rủi ro, phê duyệt, ghi nhận owner và thời hạn |
+- HTTP API stateless.
+- Một danh sách runtime/language version đã thử nghiệm.
+- Profile CPU và bộ nhớ nhất định.
+- Môi trường dev, staging, production trong các cụm được quản lý.
+- Rolling deployment và một số strategy khác nếu được hỗ trợ.
+- Database/queue thông qua capability của nền tảng.
+- Observability, quyền, policy và support theo hợp đồng đã công bố.
 
-Việc phân loại này giúp tránh hai thái cực: biến mọi mặc định thành luật cứng khiến nền tảng không đáp ứng được workload thật, hoặc cho phép mọi tham số tùy ý khiến golden path mất ý nghĩa và khó hỗ trợ.
+Một ứng dụng cần GPU scheduling, stateful runtime đặc thù hoặc xử lý realtime trên hệ thống khác có thể **không phù hợp**. Đây là giới hạn sản phẩm, không mặc nhiên là lỗi của đội ứng dụng.
 
-## Khi nào cần rời lộ trình chuẩn?
+### 1.1. Dấu hiệu một nhu cầu vượt phạm vi
 
-Một yêu cầu vượt phạm vi nên được nhận diện từ nhu cầu và bằng chứng kỹ thuật, không chỉ từ sở thích của developer. Trước tiên, hãy làm rõ công việc cần hoàn thành, ràng buộc không thể thay đổi và hậu quả nếu tiếp tục dùng golden path hiện tại.
+| Tín hiệu | Ví dụ | Cần xác minh trước khi quyết định |
+|---|---|---|
+| **Năng lực runtime thiếu** | Batch đòi GPU hoặc kernel module đặc biệt | Nền tảng có capability được hỗ trợ khác không? |
+| **Yêu cầu hiệu năng đặc thù** | Latency, throughput hay locality vượt profile | Đã đo tải thực và thử điều chỉnh profile chưa? |
+| **Ràng buộc dữ liệu** | Dữ liệu không được ra khỏi vùng/tenancy cụ thể | Policy yêu cầu gì, nền tảng có môi trường tuân thủ không? |
+| **Phụ thuộc hệ thống cũ** | Giao thức/driver không hỗ trợ trong template | Có adapter/gateway hoặc dịch vụ quản lý hiện có không? |
+| **Đặc điểm vận hành khác** | Stateful workload cần backup/failover riêng | Có golden path stateful/managed capability chưa? |
+| **Yêu cầu công cụ triển khai** | Controller chuyên biệt không dùng CD mặc định | Có thể giữ CD contract qua extension/plugin không? |
+| **Nhu cầu nghiên cứu** | Thử engine xử lý dữ liệu mới có thời hạn | Có sandbox cô lập, quota và kết quả đánh giá rõ không? |
 
-Các tình huống thường gặp:
+Một tuyên bố như “chúng tôi muốn dùng công cụ quen thuộc” chưa đủ để rời chuẩn. Cần phân tích tác động thực tế: công cụ mới giải quyết điểm nào không thể đáp ứng bằng API, profile hoặc extension hiện có?
 
-| Nhóm nhu cầu | Ví dụ | Câu hỏi cần xác minh |
-| --- | --- | --- |
-| Hiệu năng và quy mô | Workload cần GPU, memory lớn, low-latency hoặc throughput cao | Có benchmark chứng minh giới hạn hiện tại không? Có thể tối ưu cấu hình trước không? |
-| Giao thức và network | TCP tùy biến, multicast, kết nối thiết bị hoặc egress đặc thù | Giao thức có thể đi qua gateway chuẩn không? Phạm vi network cần mở tới đâu? |
-| Runtime và compute | Runtime mới, kernel module, accelerator hoặc workload đặc biệt | Có image, node pool và cơ chế patch được hỗ trợ không? |
-| Dữ liệu và lưu trữ | Database engine, storage class, locality hoặc retention đặc thù | Yêu cầu về durability, backup, encryption và recovery là gì? |
-| Tuân thủ và vị trí dữ liệu | Data residency, phân vùng, audit hoặc kiểm soát truy cập bổ sung | Đây là yêu cầu bắt buộc nào và ai xác nhận? |
-| Tích hợp hệ thống cũ | Legacy protocol, mainframe, broker hoặc identity provider riêng | Có adapter hoặc integration pattern dùng chung không? |
-| Vòng đời và vận hành | Job dài hạn, xử lý batch, stateful service hoặc lịch chạy đặc biệt | Ai trực, cập nhật, backup và xử lý sự cố? |
-| Quy trình delivery | Build cần toolchain riêng hoặc release cần approval bổ sung | Có thể mở rộng pipeline chuẩn bằng hook được quản lý không? |
+### 1.2. Nguyên tắc sản phẩm: không ép, không bỏ rơi
 
-Không nên coi việc một nhóm “muốn dùng công nghệ khác” là lý do đủ để cấp ngoại lệ. Hãy hỏi họ đang giải quyết vấn đề nào, tiêu chí thành công là gì, vì sao điểm mở rộng hiện tại không đáp ứng và phương án ít sai khác nhất là gì. Ngược lại, cũng không nên buộc nhóm chứng minh một công nghệ mới là cần thiết bằng những thủ tục không tương xứng với rủi ro của workload.
+Đội nền tảng nên tạo **paved road** cho phần lớn nhu cầu và một **off-ramp có biển chỉ dẫn** cho nhu cầu khác biệt. Người dùng cần biết:
 
-## Quy trình quyết định: cấu hình, mở rộng hay ngoại lệ
+- Golden path hỗ trợ tới đâu.
+- Có lựa chọn cùng hệ sinh thái được hỗ trợ hay không.
+- Nếu cần rời path, những chính sách nào vẫn bắt buộc.
+- Những trách nhiệm nào chuyển sang đội ứng dụng.
+- Làm sao đăng ký, xin quyền, theo dõi và hỗ trợ.
+- Lúc nào có thể trở lại đường chuẩn.
 
-Trước khi tạo một lộ trình riêng, hãy đánh giá các lựa chọn theo thứ tự từ ít sai khác đến nhiều sai khác. Một nhu cầu ban đầu có thể được giải quyết bằng cách điều chỉnh tham số hoặc dùng một variant có sẵn; nếu không, có thể bổ sung extension point; chỉ khi các phương án đó không đáp ứng mới xem xét ngoại lệ hoặc một golden path mới.
+Off-ramp là **một trải nghiệm được thiết kế trong IDP**, không phải nút “bỏ qua mọi kiểm tra”. Càng rời xa các năng lực được quản lý, đội ứng dụng càng phải nhận rõ trách nhiệm kỹ thuật và vận hành.
 
-```mermaid
+## 2. Phân biệt các loại đường ra ngoài chuẩn
+
+**Không phải mọi thay đổi đều là off-ramp.** Nên ưu tiên dùng các mức thay đổi ít phá vỡ hợp đồng nhất.
+
+| Cách xử lý | Khi nào chọn | Ví dụ | Cam kết hỗ trợ |
+|---|---|---|---|
+| **Giữ nguyên golden path** | Nhu cầu đã nằm trong phạm vi | HTTP API với resource profile mặc định | Hỗ trợ đầy đủ theo công bố |
+| **Tham số được hỗ trợ** | Chỉ khác giá trị có schema/policy | Tăng replica, đổi resource profile | Hỗ trợ đầy đủ trong giới hạn |
+| **Extension point** | Cần thêm hành vi nhưng giữ lõi | Custom integration test, custom metric | Platform hỗ trợ interface; team sở hữu logic |
+| **Alternative supported path** | Use case thuộc một đường chuẩn khác | Chuyển từ HTTP API sang worker path | Hỗ trợ theo hợp đồng của path được chọn |
+| **Managed off-ramp** | Công nghệ khác nhưng vẫn tích hợp các capability nền tảng | Tự quản lý workload runtime đặc thù, dùng IAM và telemetry chung | Hỗ trợ có điều kiện, phân định từng lớp |
+| **Exception/timebox** | Cần thay đổi tạm thời ngoài hợp đồng | Mở một quyền bổ sung có hạn theo đánh giá | Theo phạm vi và điều kiện ngoại lệ |
+| **Self-managed outside path** | Nhóm tự vận hành stack khác được cho phép | Controller riêng, cluster riêng, vẫn đăng ký dịch vụ | Platform chỉ hỗ trợ các giao diện tích hợp đã nhận |
+| **Bị cấm bởi policy** | Vi phạm quy tắc bắt buộc | Commit secret, sử dụng quyền bị cấm | Không được cấp ngoại lệ tùy tiện |
+
+**Unsupported khác prohibited:** một runtime có thể *chưa được nền tảng hỗ trợ* nhưng vẫn hợp lệ nếu đội sản phẩm tự vận hành trong ranh giới cho phép; còn hành vi bị quy tắc bảo mật hoặc pháp lý bắt buộc cấm thì không thể hợp thức hóa bằng cách đổi nhãn.
+
+**Off-ramp khác policy exception:** off-ramp là **một hành trình để dùng cách triển khai khác**; exception là **quyết định cho một khác biệt cụ thể khỏi quy tắc hoặc chuẩn**. Off-ramp đôi khi cần exception, nhưng nhiều off-ramp vẫn tuân thủ toàn bộ policy bắt buộc.
+
+### 2.1. Ví dụ phân loại đúng
+
+Nhóm cần tăng CPU từ small lên medium: đây là **supported option**, không cần off-ramp. Nhóm muốn thêm custom metric: thường là **extension** nếu theo telemetry contract. Nhóm cần sử dụng engine xử lý stateful không có trong runtime: có thể cần **managed off-ramp**. Nhóm muốn bỏ quét secret vì CI chậm: không phải lý do hợp lệ để đi ngoài chính sách bắt buộc; cần tối ưu quét hoặc xử lý ngoại lệ theo đúng quy định khi được phép.
+
+### 2.2. Vì sao chỉ có nút “custom” là chưa đủ?
+
+Một form cho phép chọn “custom” rồi trả quyền quản trị hạ tầng sẽ khiến người dùng phải tự quyết định topology, bảo mật, quotas, rollback, audit và on-call. Dịch vụ vẫn có thể xuất hiện trong portal nhưng nền tảng không biết nó được tạo hay vận hành thế nào.
+
+Do đó, mỗi off-ramp nên **xác định đích đến**: phần nào được giữ lại từ IDP, phần nào chuyển cho team và bằng chứng nào phải cung cấp. Không nên công bố “custom deployment được hỗ trợ” khi chỉ có một ô nhập YAML tùy ý.
+
+## 3. Thiết kế kiến trúc off-ramp theo lớp
+
+Một off-ramp đáng tin không nhất thiết phải bỏ toàn bộ nền tảng. Ta có thể giữ các **shared capabilities** và thay thế một lớp cụ thể.
+
+~~~mermaid
 flowchart TD
-    A[Nhu cầu ứng dụng vượt phạm vi hiện tại] --> B[Làm rõ outcome và ràng buộc]
-    B --> C{Có cấu hình được hỗ trợ?}
-    C -->|Có| D[Dùng cấu hình chuẩn]
-    C -->|Không| E{Có variant hoặc extension phù hợp?}
-    E -->|Có| F[Dùng variant hoặc extension]
-    E -->|Không| G{Nhu cầu có thể dùng chung?}
-    G -->|Có| H[Đề xuất mở rộng golden path]
-    G -->|Chưa / không| I[Thiết kế exception có kiểm soát]
-    H --> J[Thiết kế, review và phát hành]
-    I --> K[Đánh giá rủi ro và phê duyệt]
-    K --> L[Triển khai với owner và thời hạn]
-    J --> M[Đo kết quả và cập nhật phạm vi hỗ trợ]
-    L --> M
-    M --> N[Giữ, chuẩn hóa, thay thế hoặc kết thúc exception]
-```
+    User["Developer: nhu cầu đặc thù"] --> Discover["Service catalog / Portal: khám phá các path"]
+    Discover --> Decide{"Golden path hiện tại đáp ứng?"}
+    Decide -- "Có" --> Standard["Dùng path và tham số được hỗ trợ"]
+    Decide -- "Không" --> Alternatives{"Có alternative path / extension?"}
+    Alternatives -- "Có" --> Supported["Dùng capability được hỗ trợ"]
+    Alternatives -- "Không" --> Review["Off-ramp request + đánh giá"]
+    Review --> Gate{"Đáp ứng policy, owner, ranh giới rủi ro?"}
+    Gate -- "Không" --> Reject["Từ chối / đề xuất phương án khác"]
+    Gate -- "Có" --> Contract["Off-ramp contract + trách nhiệm"]
+    Contract --> Integrate["Giữ shared capabilities của IDP"]
+    Integrate --> Custom["Runtime / delivery riêng do team quản lý"]
+    Custom --> Register["Catalog + audit + telemetry + runbook"]
+    Register --> Reassess["Review định kỳ; migration hoặc chuẩn hóa capability"]
+    Reassess --> Discover
+~~~
 
-### Lựa chọn theo mức độ sai khác
+Một yêu cầu được chấp thuận vẫn cần **implementation plan**, không chỉ tạo ticket. Cần ghi rõ môi trường, cấp tài nguyên, danh tính, phương thức deploy, quan sát, dữ liệu, hỗ trợ và vòng đời.
 
-| Lựa chọn | Khi phù hợp | Ví dụ | Chi phí duy trì |
-| --- | --- | --- | --- |
-| Cấu hình | Golden path đã có tham số và policy hỗ trợ | Tăng memory trong quota, chọn region được phép | Thấp nếu nằm trong giới hạn |
-| Variant | Nền tảng đã hỗ trợ loại workload khác | Chọn worker thay vì HTTP service | Trung bình, được quản lý tập trung |
-| Extension | Nhu cầu cần bổ sung hành vi nhưng vẫn giữ hợp đồng chính | Thêm build hook đã được sandbox và kiểm thử | Trung bình, phụ thuộc interface ổn định |
-| Platform capability mới | Nhiều nhóm có nhu cầu tương tự | Thêm GPU profile hoặc managed streaming | Đầu tư ban đầu lớn, có thể giảm chi phí lặp lại |
-| Exception riêng | Nhu cầu hẹp, đặc thù hoặc có thời hạn | Adapter cho hệ thống cũ trong giai đoạn chuyển đổi | Cao hơn trên mỗi workload, cần owner rõ |
+### 3.1. Bản đồ các lớp có thể giữ lại
 
-Quyết định không nhất thiết phải theo một đường thẳng. Nếu một ngoại lệ riêng trở nên phổ biến, platform team có thể biến nó thành variant hoặc capability dùng chung. Nếu một variant không còn người dùng, có thể ngừng hỗ trợ theo quy trình deprecation.
+| Lớp | Giữ qua IDP nếu khả thi | Có thể thay ở off-ramp |
+|---|---|---|
+| **Identity và access** | SSO, team ownership, workload identity, audit | Adapter truy cập runtime riêng, theo policy |
+| **Catalog** | Service ID, owner, repository, dependencies, contacts | Trường mở rộng mô tả engine/runtime đặc biệt |
+| **Source & artifact** | Repository, commit, registry được tin cậy, provenance | Toolchain build đặc thù theo kiểm tra được chấp thuận |
+| **Provisioning** | Quota, cost attribution, policy, resource request record | IaC/provider riêng, nếu interface và owner rõ |
+| **Deployment** | Release metadata, environment, artifact link, gate | Controller/rollout engine riêng có hợp đồng |
+| **Security** | Phân loại dữ liệu, secret store, kiểm soát quyền, policy | Cách thực thi khác nhưng phải đạt yêu cầu bắt buộc |
+| **Observability** | Log/metric/trace contract, service metadata, alert routing | Collector/agent hoặc custom instrumentation |
+| **Operations** | Runbook link, incident/escalation integration | Backup, scaling, recovery theo tính chất workload |
 
-## Khám phá nguyên nhân trước khi fork
+Có thể chọn mô hình **bring your own runtime** nhưng vẫn sử dụng identity, registry, policy và observability của platform. Đây thường là bước hợp lý hơn việc cho toàn bộ team tự làm mọi thứ từ đầu.
 
-Fork template hoặc tự triển khai pipeline có vẻ nhanh trong ngắn hạn, nhưng thường tạo thêm gánh nặng nâng cấp và vận hành. Trước khi rẽ nhánh, nhóm ứng dụng và platform team nên cùng kiểm tra:
+### 3.2. Quyền tự chủ đi kèm nghĩa vụ hỗ trợ
 
-1. **Outcome:** ứng dụng cần đạt kết quả gì? Ví dụ, xử lý 50.000 sự kiện/giây với p99 dưới 20 ms.
-2. **Ràng buộc:** yêu cầu nào bắt buộc do nghiệp vụ, bảo mật, pháp lý hoặc hợp đồng hệ thống?
-3. **Bằng chứng:** có benchmark, trace, log, threat model hoặc tài liệu kiến trúc hỗ trợ không?
-4. **Giới hạn hiện tại:** điểm nào của golden path thực sự không đáp ứng? Có phải chỉ do cấu hình mặc định quá thấp hoặc tài liệu chưa rõ?
-5. **Phương án:** cấu hình, extension, variant, capability dùng chung hay exception?
-6. **Tác động vòng đời:** ai build, deploy, patch, monitor, backup, upgrade và xử lý sự cố?
-7. **Đường quay lại:** điều kiện nào cho phép chuyển về golden path hoặc một variant được hỗ trợ trong tương lai?
+Khi team được phép dùng controller riêng, nền tảng có thể vẫn cam kết identity/API/telemetry adapter hoạt động đúng. Nhưng **team tự chịu trách nhiệm** sửa logic của controller, cấu hình rollout đặc thù, giữ toolchain cập nhật và thực hiện recovery cho thành phần họ sở hữu.
 
-Ví dụ, một service cần memory lớn hơn cấu hình mặc định. Nếu platform template đã hỗ trợ resource profile và quota phù hợp, đây là thay đổi cấu hình, không cần fork. Nếu workload cần GPU và node pool hiện chưa được hỗ trợ, đó có thể là một capability mới hoặc exception tùy số nhóm có nhu cầu và mức độ đầu tư. Nếu ứng dụng cần kernel module tùy biến trên production node, đây là sai khác có rủi ro cao, cần đánh giá bảo mật và vận hành kỹ hơn.
+Ranh giới này cần hiện trong portal, catalog và runbook để khi sự cố phát sinh, mọi người biết cần bắt đầu điều tra ở đâu.
 
-### Kiểm tra nhu cầu có thể tái sử dụng
+## 4. Những invariant không được đánh mất
 
-Platform team nên tìm hiểu xem nhu cầu xuất hiện ở một ứng dụng hay nhiều nhóm. Một cuộc trao đổi ngắn với các team có workload tương tự có thể cho thấy một exception thực chất là một thiếu sót của golden path. Ngược lại, một yêu cầu chỉ xuất hiện trong một hệ thống legacy có thể không đáng để đưa thành tính năng dùng chung.
+Một off-ramp được phép khác runtime hoặc cách deploy nhưng vẫn nên duy trì **điều kiện tối thiểu để dịch vụ có thể quản trị và truy vết**. Các invariant cụ thể do chính sách tổ chức quyết định; bảng sau là baseline gợi ý.
 
-Có thể dùng các tiêu chí sau:
+| Nhóm invariant | Yêu cầu tối thiểu | Bằng chứng |
+|---|---|---|
+| **Ownership** | Service có owner, môi trường, mô tả và kênh hỗ trợ | Catalog entry, team registry |
+| **Định danh và quyền** | Người và workload được xác thực; quyền tối thiểu trong phạm vi | IAM/RBAC policy, audit log |
+| **Secrets** | Không lưu plaintext trong Git, pipeline log, catalog | Secret reference, scan và kiểm soát truy cập |
+| **Network & data** | Phân loại dữ liệu, network exposure và residency tuân thủ policy | Architecture review, network test, access policy |
+| **Artifact provenance** | Biết bản chạy được tạo từ đâu, bằng quy trình nào | Build metadata, artifact digest, repository/commit |
+| **Change tracking** | Triển khai và thay đổi quan trọng có log, người chịu trách nhiệm | Release/deployment record, audit |
+| **Operations** | Có health/telemetry phù hợp, alert owner và runbook | Dashboard, smoke test, alert routing |
+| **Resilience** | Có cách rollback hoặc recovery hợp lý với dữ liệu và workload | Recovery plan, kết quả diễn tập |
+| **Cost & lifecycle** | Tài nguyên gắn owner, quota hoặc cơ chế theo dõi chi phí, đường hủy | Resource labels, cost allocation, lifecycle record |
+| **Support boundary** | Công bố ai xử lý lỗi từng lớp | Off-ramp agreement, RACI, contacts |
 
-| Tiêu chí | Nghiêng về capability dùng chung | Nghiêng về exception riêng |
-| --- | --- | --- |
-| Số nhóm có nhu cầu | Nhiều nhóm hoặc roadmap có nhu cầu lặp lại | Một ứng dụng đặc thù |
-| Mức độ ổn định | Yêu cầu có semantics rõ và ít thay đổi | Phụ thuộc hệ thống cũ hoặc điều kiện tạm thời |
-| Khả năng chuẩn hóa | Có thể tạo interface và policy dùng chung | Mỗi lần cần xử lý riêng biệt |
-| Chi phí hỗ trợ | Chi phí chung thấp hơn tổng chi phí tự làm | Chi phí sản phẩm hóa vượt lợi ích dự kiến |
-| Rủi ro | Có thể kiểm soát qua guardrail chung | Cần chấp nhận rủi ro và ownership riêng |
-| Thời hạn | Nhu cầu dài hạn | Chỉ cần trong giai đoạn chuyển đổi |
+Mức tối thiểu có thể nghiêm ngặt hơn với production hoặc dữ liệu nhạy cảm. Một số ứng dụng thử nghiệm được cho phép phạm vi nhỏ hơn, nhưng vẫn không được vượt policy bắt buộc.
 
-## Thiết kế escape hatch có kiểm soát
+### 4.1. Không được vượt policy bằng cách rời platform
 
-Escape hatch là cơ chế để ứng dụng rời một phần hoặc toàn bộ bước chuẩn khi có lý do hợp lệ. Cơ chế này cần dễ hiểu, có giới hạn và có thể quan sát. Một escape hatch tốt trả lời được: ai có thể dùng, được thay đổi điều gì, điều gì vẫn bắt buộc, ai phê duyệt, ai vận hành và khi nào phải xem xét lại.
+Nếu production cấm workload privileged hoặc bắt buộc dùng identity được quản lý, việc chuyển sang cluster riêng **không tự biến yêu cầu đó thành hợp lệ**. Chính sách cần được thực thi bởi các quyền kiểm soát thích hợp: quyền cloud/account, policy-as-code, admission, pipeline gate và audit.
 
-### Xác định phạm vi được phép thay đổi
+Portal có thể cảnh báo sớm nhưng không phải biên giới bảo mật cuối cùng. Nếu nhóm dùng công cụ riêng, cần nêu **điểm enforcement thay thế** hoặc yêu cầu bằng chứng tương đương. Không nên chấp thuận một hệ thống mà không ai có thể xác minh chính sách.
 
-Hãy mô tả sai khác theo từng lớp thay vì gắn nhãn chung “custom deployment”. Ví dụ:
+### 4.2. Tránh giả định một công nghệ quan sát cho mọi ứng dụng
 
-| Lớp | Sai khác có thể cho phép | Kiểm soát cần giữ |
-| --- | --- | --- |
-| Build | Dùng builder image hoặc build step riêng | Image provenance, scan, pin dependency và log build |
-| Runtime | Chọn runtime profile hoặc resource class riêng | Patch policy, resource quota, image trust và workload identity |
-| Network | Mở một luồng kết nối đặc thù | Egress allowlist, network segmentation và owner của endpoint |
-| Storage | Chọn storage class hoặc database engine khác | Encryption, backup, retention, access control và recovery test |
-| Deployment | Dùng controller hoặc rollout strategy khác | Approval, health check, rollback plan và audit |
-| Observability | Dùng collector hoặc backend riêng | Tín hiệu tối thiểu, retention, alert ownership và incident routing |
-| Security | Thêm cơ chế kiểm soát đặc thù | Không vô hiệu hóa baseline; ghi rõ control thay thế và người chấp nhận rủi ro |
+Một worker xử lý message không nhất thiết có readiness endpoint HTTP. Tuy nhiên vẫn phải xác minh khả năng xử lý một message, độ trễ hàng đợi, retries/dead-letter và lỗi dependency. Một batch job cần tín hiệu hoàn tất job; một stream processor cần watermark/lag và khả năng khôi phục state.
 
-Không nên cấp một quyền “bỏ qua golden path” chung cho toàn bộ pipeline. Hãy cấp quyền thay đổi theo capability hoặc trường cụ thể. Một team có thể được phép dùng custom build image nhưng vẫn phải dùng workload identity và audit chuẩn.
+Invariant nên mô tả **mục tiêu vận hành** hơn là bắt mọi workload dùng cùng một lệnh hoặc một endpoint.
 
-### Cung cấp extension point ổn định
+## 5. Quy trình quyết định trước khi đi off-ramp
 
-Nếu nhiều nhu cầu tương tự, platform team nên tạo extension point có hợp đồng thay vì yêu cầu từng team fork. Extension point cần xác định input/output, quyền, timeout, version, sandbox, logging, failure behavior và cách kiểm thử.
+Một quy trình tốt phải đủ nhanh để không biến off-ramp thành hàng tuần xin phép vô nghĩa, nhưng đủ bằng chứng để kiểm soát rủi ro thực sự.
 
-Ví dụ, pipeline chuẩn có thể cung cấp các hook đã định nghĩa:
+### 5.1. Sáu câu hỏi triage
 
-```yaml
-pipeline:
-  template: service-delivery
-  version: "4"
-  extensions:
-    beforeBuild:
-      type: approved-task
-      ref: security/custom-codegen-check@2.1
-    afterTest:
-      type: approved-task
-      ref: quality/contract-verification@1.4
-```
+1. **Vấn đề thực:** workload không đạt điều kiện nào của golden path? Có metric, trace, benchmark hoặc yêu cầu nghiệp vụ làm bằng chứng không?
+2. **Phương án trong chuẩn:** có profile khác, capability mới, extension point hoặc golden path khác giải quyết được không?
+3. **Khác biệt cụ thể:** cần thay runtime, provider, delivery, network, storage, telemetry hay support process?
+4. **Rủi ro:** dữ liệu, quyền, chi phí, availability, compliance và khả năng vận hành bị ảnh hưởng thế nào?
+5. **Trách nhiệm:** team có người duy trì hệ riêng, trực sự cố, backup/recovery và ngân sách nâng cấp không?
+6. **Đường quay lại:** có sự kiện hoặc thời hạn xem lại, và cách di chuyển sang đường chuẩn/capability mới không?
 
-Đây là ví dụ mô tả ý tưởng. Hợp đồng thực tế cần giới hạn nguồn extension, credential, network, resource và dữ liệu được truyền. Không nên cho hook tùy ý truy cập token của pipeline hoặc quyền quản trị cluster.
+Không cần một hội đồng lớn cho mọi yêu cầu. Ví dụ, dùng runtime thử nghiệm trong sandbox có thể qua approval đơn giản; triển khai production chứa dữ liệu nhạy cảm trên hệ thống không được hỗ trợ có thể cần đánh giá sâu hơn.
 
-### Tách cấu hình riêng khỏi mã nguồn nền tảng
+### 5.2. Quy tắc chọn nhánh
 
-Một cấu hình riêng nên được biểu diễn bằng file khai báo có schema và validation, được version hóa cùng ứng dụng. Tránh sao chép toàn bộ template gốc rồi sửa tùy ý vì các bản fork sẽ khó nhận cập nhật bảo mật và cải tiến.
+~~~mermaid
+flowchart TD
+    A["Bắt đầu: ứng dụng ngoài phạm vi?"] --> B{"Có bằng chứng nhu cầu đặc thù?"}
+    B -- "Chưa" --> C["Đo, thử profile/capability hiện có"]
+    B -- "Có" --> D{"Có phương án được hỗ trợ?"}
+    D -- "Có" --> E["Hướng tới supported path/extension"]
+    D -- "Không" --> F{"Có vi phạm chính sách bắt buộc?"}
+    F -- "Có" --> G["Không chấp thuận; đề xuất thiết kế khác"]
+    F -- "Không" --> H{"Tác động và phạm vi rủi ro?"}
+    H -- "Thấp, thử nghiệm cô lập" --> I["Timeboxed sandbox off-ramp"]
+    H -- "Đáng kể hoặc production" --> J["Architecture/security/ops review phù hợp"]
+    I --> K["Ký nhận phạm vi hỗ trợ và điều kiện kiểm chứng"]
+    J --> K
+    K --> L["Triển khai + đăng ký catalog + verify"]
+    L --> M["Review định kỳ; migrate / productize / retire"]
+~~~
 
-Ưu tiên theo thứ tự:
+Đường quyết định phải giải thích được **vì sao nhánh được chọn**. Không quyết định dựa trên sở thích công cụ hoặc chức danh nhóm yêu cầu.
 
-- tham số có schema;
-- profile hoặc variant được hỗ trợ;
-- extension point có version;
-- module riêng gọi qua contract công khai;
-- fork có owner, changelog và kế hoạch đồng bộ khi thực sự không còn cách khác.
+### 5.3. Hồ sơ off-ramp nên chứa gì?
 
-Nếu cần fork, hãy ghi rõ upstream version, thay đổi riêng, patch đã bỏ qua, cách nhận security fix và người chịu trách nhiệm merge. Fork không có owner hoặc không theo dõi upstream sẽ nhanh trở thành một nền tảng không được hỗ trợ.
+Một mẫu yêu cầu có thể có:
 
-## Đánh giá rủi ro và giữ các guardrail bắt buộc
-
-Sai khác có thể làm thay đổi attack surface, reliability, chi phí và khả năng phục hồi. Mức phê duyệt nên tương xứng với tác động, không chỉ với số lượng trường bị thay đổi.
-
-### Đánh giá theo miền rủi ro
-
-| Miền | Câu hỏi đánh giá | Bằng chứng hoặc biện pháp |
-| --- | --- | --- |
-| Security | Có thêm quyền, image, code, endpoint hoặc secret path nào không? | Threat model, image scan, identity scope, egress policy |
-| Data protection | Dữ liệu nào được xử lý, lưu và truyền? | Classification, encryption, retention, backup và deletion policy |
-| Reliability | Có thay đổi failure domain, dependency hoặc recovery path không? | SLO, load test, health check, rollback và recovery test |
-| Operability | Ai trực, cập nhật, quan sát và xử lý sự cố? | Runbook, alert owner, on-call và patch schedule |
-| Compliance | Có ảnh hưởng tới residency, audit hoặc kiểm soát bắt buộc không? | Policy mapping, evidence và phê duyệt của control owner |
-| Cost | Chi phí compute, license, support và data transfer tăng bao nhiêu? | Estimate, quota, budget owner và cost allocation |
-| Compatibility | Sai khác có phá vỡ API, template hoặc toolchain chung không? | Contract test, version pinning và migration plan |
-
-Các guardrail thường cần giữ gồm:
-
-- danh tính workload có thể xác minh và quyền theo least privilege;
-- secret được lưu và cấp qua hệ thống quản lý secret được phê duyệt;
-- mã nguồn và artifact có nguồn gốc, scan và quy trình phát hành phù hợp;
-- audit cho hành động nhạy cảm và thay đổi production;
-- mã hóa, phân loại dữ liệu và retention theo chính sách;
-- network boundary, egress control và segmentation;
-- telemetry tối thiểu để phát hiện sự cố và điều tra;
-- owner chịu trách nhiệm, runbook và quy trình ứng phó.
-
-Nếu một yêu cầu không thể đáp ứng guardrail hiện hành, cần xác định control thay thế có hiệu lực tương đương và người có thẩm quyền chấp nhận rủi ro. Một developer hoặc platform engineer không nên tự miễn trừ yêu cầu bảo mật, pháp lý hoặc compliance chỉ vì ứng dụng khó tích hợp.
-
-### Phân loại mức rủi ro
-
-Có thể dùng ba mức ban đầu để định hướng review:
-
-| Mức | Đặc điểm | Ví dụ | Cách review |
-| --- | --- | --- | --- |
-| Thấp | Sai khác cấu hình trong giới hạn đã kiểm chứng | Tăng memory trong quota, thêm dashboard | Tự phục vụ, policy validation tự động |
-| Trung bình | Thêm dependency hoặc extension có ảnh hưởng vận hành | Custom build task, storage class mới | Review platform owner và owner của control liên quan |
-| Cao | Thay đổi quyền, network boundary, dữ liệu nhạy cảm hoặc production runtime | Kernel module, egress rộng, data residency riêng | Threat model, security/compliance review và risk acceptance có thẩm quyền |
-
-Mức này chỉ là khung tham khảo. Tổ chức cần ánh xạ vào policy và quy trình phê duyệt thực tế. Nếu có rủi ro cao, thời hạn ngoại lệ và kế hoạch khôi phục cần được xác định trước khi triển khai.
-
-## Hồ sơ ngoại lệ và trách nhiệm sở hữu
-
-Một exception không nên chỉ tồn tại trong email, chat hoặc một ticket không có liên kết tới service. Nó cần được lưu cùng metadata của workload hoặc tham chiếu từ service catalog để người vận hành biết ứng dụng đang lệch khỏi chuẩn ở điểm nào.
-
-Hồ sơ exception có thể gồm:
-
-| Trường | Mục đích |
-| --- | --- |
-| `exception_id` | Định danh duy nhất để tham chiếu trong ticket, audit và catalog |
-| `service_id` / `project_id` | Ứng dụng và phạm vi áp dụng |
-| `requested_by` | Người hoặc workload yêu cầu |
-| `owner_team` | Nhóm chịu trách nhiệm vận hành sai khác |
-| `golden_path` và `version` | Lộ trình chuẩn đang được dùng làm baseline |
-| `deviation` | Thành phần hoặc bước bị thay đổi |
-| `business_reason` | Outcome và lý do kỹ thuật/nghiệp vụ |
-| `risk_level` và `controls` | Rủi ro, guardrail giữ lại và control thay thế |
-| `approvals` | Người hoặc vai trò đã review theo policy |
-| `support_model` | Mức hỗ trợ của platform team và application team |
-| `created_at`, `review_by`, `expires_at` | Ngày tạo, ngày xem xét và thời điểm hết hạn |
-| `rollback_or_exit_plan` | Cách thu hồi sai khác hoặc chuyển về đường chuẩn |
-| `status` | Requested, approved, active, review-due, expired hoặc closed |
-
-Ví dụ record minh họa:
-
-```yaml
+~~~yaml
+# Ví dụ hồ sơ ý định do IDP định nghĩa, không phải schema vendor.
 apiVersion: platform.example/v1
-kind: GoldenPathException
+kind: OffRampRequest
 metadata:
-  id: gpe-2026-0042
-  serviceId: payments-event-worker
+  id: off-ramp-2026-021
+  service: event-enrichment-worker
 spec:
-  goldenPath:
-    id: container-worker
-    version: "3.1"
-  ownerTeam: payments-platform
-  requestedBy: team:payments
-  deviation:
-    area: compute
-    description: Use an approved GPU node pool for model inference
-  businessReason:
-    outcome: Meet inference latency target for payment risk scoring
-    evidence: benchmark://payments/risk-model/run-2026-11
+  owner: team-analytics
+  currentPath: managed-worker
+  targetEnvironment: staging
+  reason:
+    category: unsupported-runtime
+    description: "Needs a specialized stateful stream processing engine"
+    evidence:
+      - "Load-test report in internal artifact repository"
+      - "Compatibility analysis of managed-worker runtime"
+  proposedArchitecture:
+    runtime: team-managed-stream-processor
+    deployment: custom-controller
+    artifactSource: approved-registry
+    identity: managed-workload-identity
+    observability: platform-telemetry-contract
+  sharedCapabilities:
+    - service-catalog
+    - identity
+    - secret-management
+    - artifact-registry
+    - centralized-telemetry
   risk:
-    level: medium
-    controls:
-      - approved-image-only
-      - workload-identity
-      - namespace-isolation
-      - gpu-quota
-      - production-audit
-  approvals:
-    - role: platform-owner
-      decision: approved
-    - role: security-reviewer
-      decision: approved
-  supportModel: shared-with-explicit-ownership
-  reviewBy: "2027-02-01"
-  expiresAt: "2027-05-01"
-  exitPlan: migrate-to-supported-gpu-worker-profile
-  status: active
-```
+    dataClassification: internal
+    networkExposure: internal
+    recoveryOwner: team-analytics
+  lifecycle:
+    reviewAfterDays: 90
+    returnToPathWhen: "Supported streaming capability meets requirements"
+  evidencePlan:
+    - policy-checks
+    - deployment-audit
+    - health-and-recovery-test
+    - runbook-review
+~~~
 
-Record này chỉ minh họa cấu trúc thông tin, không phải schema chuẩn cho mọi tổ chức. Quyết định phê duyệt cần được lưu bằng identity có thể xác minh và audit trail. `expiresAt` không nên chỉ là ngày ghi chú; hệ thống cần có cơ chế nhắc, cảnh báo và xử lý khi quá hạn.
+Các mục có dạng tài liệu minh họa, không phải lời khuyên tự động chấp thuận. Hồ sơ thực tế còn cần dữ liệu chi tiết phù hợp chính sách, reviewer, version và record phê duyệt. Không đưa credentials hoặc dữ liệu nhạy cảm vào biểu mẫu.
 
-### Ranh giới trách nhiệm
+### 5.4. Tránh phê duyệt trừu tượng
 
-| Hoạt động | Application team | Platform team | Security / control owner |
-| --- | --- | --- | --- |
-| Nêu nhu cầu và bằng chứng | Chịu trách nhiệm | Hỗ trợ phân tích | Tham vấn khi có ràng buộc |
-| Đề xuất thiết kế sai khác | Chịu trách nhiệm | Đánh giá khả năng tái sử dụng và hỗ trợ | Review control liên quan |
-| Duy trì extension hoặc fork riêng | Chịu trách nhiệm nếu đã nhận ownership | Cung cấp contract và hỗ trợ trong phạm vi đã công bố | Kiểm tra guardrail khi cần |
-| Phê duyệt policy exception | Cung cấp thông tin và chấp nhận trách nhiệm ứng dụng | Không tự miễn trừ control ngoài thẩm quyền | Người có thẩm quyền quyết định |
-| Vận hành và incident | Theo support model đã thống nhất | Hỗ trợ phần platform-owned | Tham gia theo loại sự cố |
-| Review và kết thúc exception | Cập nhật tình trạng và kế hoạch chuyển đổi | Theo dõi catalog và khả năng chuẩn hóa | Xác nhận control được khôi phục hoặc thay thế |
+Kết quả review phải nêu rõ: **được làm gì**, **ở môi trường nào**, **cho tới khi nào**, **cần cung cấp bằng chứng gì**, **ai chịu trách nhiệm**, và **khi nào phải dừng/review**. Một phiếu chỉ ghi “OK to use custom tech” không đủ để thực thi và hỗ trợ.
 
-Support model phải nói rõ platform team hỗ trợ tới đâu. Nếu application team tự vận hành một database engine riêng, họ cần chịu trách nhiệm patch, backup, recovery và on-call tương ứng. Nếu platform team vẫn vận hành control plane hoặc network, ranh giới đó cần được ghi rõ để tránh khoảng trống khi có sự cố.
+Một quyết định có thể là:
 
-## Quản lý vòng đời của sai khác
+- **Approved with conditions:** cho phép engine riêng ở staging, phải dùng registry/identity/telemetry chung và có kiểm tra recovery.
+- **Pilot only:** cho thử trên sandbox với dữ liệu giả, chưa cho production.
+- **More evidence required:** yêu cầu benchmark hoặc đánh giá bảo mật bổ sung trước khi triển khai.
+- **Redirected:** chuyển sang một capability/extension đã hỗ trợ.
+- **Rejected:** không thể đáp ứng policy bắt buộc hoặc rủi ro chưa được giảm thiểu.
 
-Exception nên có vòng đời, không phải một quyết định vĩnh viễn không được xem xét. Nhu cầu ứng dụng, công nghệ và golden path đều thay đổi. Một sai khác hợp lý hôm nay có thể trở thành capability dùng chung vào quý sau, hoặc trở nên không cần thiết khi hệ thống legacy được thay thế.
+Quyết định nên truy xuất được trong portal và liên kết với service catalog để người vận hành biết dịch vụ đang đi qua cơ chế nào.
 
-Một vòng đời điển hình:
+## 6. Thiết kế self-service API và trạng thái off-ramp
 
-```mermaid
+Quy trình ngoài chuẩn có thể bao gồm đánh giá con người và công việc cấp phát dài. Platform API nên trả **operation ID**, trạng thái và liên kết, thay vì đưa người dùng vào một luồng email không thể theo dõi.
+
+### 6.1. Các trạng thái minh họa
+
+~~~mermaid
 stateDiagram-v2
-    [*] --> Requested
-    Requested --> UnderReview
-    UnderReview --> Rejected
-    UnderReview --> Approved
-    Approved --> Active
-    Active --> ReviewDue
-    ReviewDue --> Active: renew with evidence
-    ReviewDue --> Standardized: add supported capability
-    ReviewDue --> Migration: golden path now covers need
-    ReviewDue --> Expired: no valid renewal
-    Migration --> Closed
-    Standardized --> Closed
-    Expired --> Closed: controls restored or service retired
-    Rejected --> [*]
-    Closed --> [*]
-```
+    [*] --> SUBMITTED
+    SUBMITTED --> TRIAGING
+    TRIAGING --> REDIRECTED: Có supported alternative
+    TRIAGING --> REJECTED: Vi phạm policy hoặc thiếu căn cứ
+    TRIAGING --> REVIEWING: Cần đánh giá thêm
+    REVIEWING --> CHANGES_REQUESTED: Cần sửa đề xuất
+    CHANGES_REQUESTED --> REVIEWING
+    REVIEWING --> APPROVED_CONDITIONALLY: Đủ điều kiện
+    REVIEWING --> REJECTED
+    APPROVED_CONDITIONALLY --> IMPLEMENTING: Bắt đầu thực hiện
+    IMPLEMENTING --> VALIDATING: Hoàn tất tích hợp sơ bộ
+    VALIDATING --> ACTIVE: Các bằng chứng đạt yêu cầu
+    VALIDATING --> REMEDIATION_REQUIRED: Chưa đạt điều kiện
+    REMEDIATION_REQUIRED --> VALIDATING
+    ACTIVE --> REVIEW_DUE: Đến kỳ xem lại
+    REVIEW_DUE --> ACTIVE: Gia hạn có căn cứ
+    REVIEW_DUE --> MIGRATING_BACK: Có phương án quay lại
+    REVIEW_DUE --> DECOMMISSIONING: Không còn nhu cầu
+    MIGRATING_BACK --> CLOSED
+    DECOMMISSIONING --> CLOSED
+    REDIRECTED --> [*]
+    REJECTED --> [*]
+    CLOSED --> [*]
+~~~
 
-Các bước vận hành:
+Các trạng thái chỉ là thiết kế gợi ý. Quan trọng hơn tên enum là **mỗi trạng thái có ý nghĩa, người chịu trách nhiệm, điều kiện chuyển và hành động tiếp theo**.
 
-1. **Request:** nhóm ứng dụng mô tả outcome, phạm vi, sai khác và thời hạn cần thiết.
-2. **Triage:** platform team kiểm tra cấu hình, variant và extension hiện có; xác định có thể xử lý như nhu cầu dùng chung không.
-3. **Review:** owner đánh giá rủi ro, support model, chi phí, guardrail và kế hoạch thoát.
-4. **Approve:** người có thẩm quyền phê duyệt đúng phạm vi; ghi lại quyết định và điều kiện.
-5. **Activate:** catalog và pipeline ghi nhận exception; policy thực thi các giới hạn đã thống nhất.
-6. **Operate:** theo dõi SLO, chi phí, incident, drift và tình trạng control.
-7. **Review:** trước ngày review, xác minh nhu cầu còn tồn tại, rủi ro và bằng chứng vận hành.
-8. **Close:** chuẩn hóa, migrate về golden path, thay thế bằng variant hoặc kết thúc workload.
+- **APPROVED_CONDITIONALLY** không có nghĩa workload đã sẵn sàng.
+- **ACTIVE** chỉ đạt khi điều kiện phê duyệt và kiểm chứng thực tế đã hoàn tất.
+- **REVIEW_DUE** không nên tự cho phép vượt policy chỉ vì chưa có người xử lý.
+- **CLOSED** phải phản ánh đã migration hoặc decommission đúng cách và lưu bằng chứng.
 
-### Gia hạn cần có bằng chứng
+### 6.2. Hợp đồng API tham khảo
 
-Không nên tự động gia hạn chỉ vì exception vẫn đang hoạt động. Hồ sơ review cần trả lời:
+~~~http
+POST /platform/v1/off-ramp-requests
+Idempotency-Key: team-analytics-event-worker-2026-021
+Content-Type: application/json
 
-- nhu cầu ban đầu còn tồn tại không;
-- có golden path hoặc extension mới đáp ứng được chưa;
-- có incident, policy violation hoặc thay đổi rủi ro nào không;
-- chi phí vận hành và support có còn hợp lý không;
-- owner và on-call còn đúng không;
-- control có được thực hiện đầy đủ không;
-- thời hạn mới và điều kiện đóng exception là gì.
+{
+  "service": "event-enrichment-worker",
+  "owner": "team-analytics",
+  "environment": "staging",
+  "reasonCategory": "unsupported-runtime"
+}
 
-Nếu exception quá hạn, hành động phù hợp tùy mức rủi ro và policy: chặn tạo mới, yêu cầu review khẩn, giới hạn môi trường hoặc lập kế hoạch migrate. Không nên xóa tài nguyên production tự động chỉ vì metadata hết hạn nếu việc đó có thể gây gián đoạn; cần quy trình xử lý an toàn và owner chịu trách nhiệm.
+HTTP/1.1 202 Accepted
+Location: /platform/v1/off-ramp-requests/off-021
+Content-Type: application/json
 
-## Giữ khả năng quay lại golden path
+{
+  "requestId": "off-021",
+  "state": "SUBMITTED",
+  "nextAction": "Complete architecture and evidence sections"
+}
+~~~
 
-Ngay từ lúc thiết kế sai khác, hãy xác định điều kiện để chuyển về lộ trình chuẩn. Một exit plan tốt có thể gồm:
+API có thể còn các endpoint để tải bản phân tích, ghi quyết định, duyệt condition và cập nhật review date. Phải áp **authentication, authorization theo team/role, idempotency và audit**, bao gồm ai có quyền duyệt và người đề xuất không được tự phê duyệt nếu quy định yêu cầu tách vai.
 
-- chuẩn hóa interface để ứng dụng không phụ thuộc trực tiếp vào chi tiết của provider riêng;
-- tách cấu hình đặc thù khỏi logic nghiệp vụ;
-- pin version của template, runtime và dependency;
-- duy trì migration script hoặc adapter nếu cần chuyển dữ liệu;
-- xác định thời gian downtime và kế hoạch rollback;
-- kiểm thử compatibility và khôi phục trước khi cutover;
-- ghi nhận owner, milestone và điều kiện hoàn tất.
+**Không gọi API này là thực thi ngoại lệ bảo mật.** Một quyết định workflow cần được liên kết với cơ chế enforcement tại provisioning, deployment và runtime. Nếu người dùng chưa được phép, hệ thống không tự cấp quyền cao chỉ vì có request.
 
-Ví dụ, một ứng dụng dùng database engine riêng vì golden path chưa hỗ trợ một tính năng. Nếu platform team phát hành managed database profile đáp ứng yêu cầu, nhóm ứng dụng có thể migrate theo từng môi trường: development, staging rồi production. Trước khi chuyển, cần kiểm tra semantics transaction, backup, replication, performance và khả năng rollback. Sau khi hoàn tất, exception được đóng và metadata catalog được cập nhật.
+### 6.3. Dữ liệu hiển thị trong catalog
 
-Đừng yêu cầu mọi sai khác phải quay về một golden path duy nhất. Có những workload đặc thù sẽ luôn cần một variant riêng. Điều cần thiết là variant đó có owner, contract, mức hỗ trợ và guardrail rõ, thay vì tồn tại như một fork không được quản lý.
+Một service catalog entry có off-ramp nên biểu thị:
 
-## Quan sát sai khác và đưa dữ liệu trở lại sản phẩm nền tảng
+| Trường | Ý nghĩa |
+|---|---|
+| Service ID, owner, contacts | Ai sở hữu và ai trực |
+| Runtime mode | managed path, managed off-ramp hoặc self-managed |
+| Off-ramp request/reference | Liên kết tới quyết định và điều kiện |
+| Approved scope | Environment/capability/tài nguyên được phép |
+| Support boundary | Platform hỗ trợ phần nào; team tự chịu trách nhiệm phần nào |
+| Data classification & network | Tác động bảo mật và quyền |
+| Deployment/audit links | Phiên bản nào, ai triển khai, thay đổi gần nhất |
+| Observability & runbook | Dashboard, logs, alert, cách khôi phục |
+| Review date / lifecycle | Khi nào cần xem lại, migration hoặc retire |
+| Compliance evidence | Kết quả những kiểm tra bắt buộc; truy cập có phân quyền |
 
-Exception là nguồn dữ liệu về những gì golden path chưa đáp ứng. Nếu nhiều nhóm cùng yêu cầu một runtime, network pattern hoặc bước pipeline, platform team có thể xem đó là tín hiệu để cải tiến sản phẩm.
+Đội nền tảng không nên để off-ramp đồng nghĩa **dịch vụ vô hình** trong catalog. Nếu một workload đặc thù cần khôi phục khi production gặp sự cố, khả năng tìm owner và runbook còn quan trọng hơn nhiều dịch vụ thông thường.
 
-Các chỉ số nên theo dõi:
+## 7. Support contract và phân định trách nhiệm khi rời chuẩn
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
-| --- | --- | --- |
-| Exception rate | Tỷ lệ workload đủ điều kiện cần sai khác | Xác định phạm vi golden path còn thiếu |
-| Exception category | Nhóm lý do như runtime, network, data, performance | Nhận diện nhu cầu lặp lại |
-| Time to decision | Thời gian từ request tới quyết định | Đánh giá độ rõ của quy trình và khả năng phản hồi |
-| Exception age | Tuổi của exception đang active | Tìm sai khác tồn tại quá lâu |
-| Overdue rate | Tỷ lệ exception quá hạn review | Đo chất lượng governance |
-| Control compliance | Tỷ lệ exception duy trì guardrail bắt buộc | Phát hiện rủi ro vận hành và bảo mật |
-| Cost per exception | Chi phí hỗ trợ và vận hành bổ sung | So sánh capability dùng chung với ngoại lệ riêng |
-| Rejoin rate | Tỷ lệ exception được đóng sau khi migrate hoặc chuẩn hóa | Đo hiệu quả của lộ trình quay lại |
-| Repeat request | Số nhóm yêu cầu cùng một sai khác | Ưu tiên đầu tư vào golden path mới |
+Đội ứng dụng thường nghĩ: “Nếu nền tảng cho phép dùng công nghệ này, đội nền tảng phải hỗ trợ tất cả”. Ngược lại, đội nền tảng có thể nghĩ: “Dùng ngoài chuẩn thì mọi sự cố đều do ứng dụng”. Cả hai kỳ vọng đều gây rủi ro khi không có thỏa thuận.
 
-Không nên đặt mục tiêu exception rate bằng zero. Một tỷ lệ thấp có thể là dấu hiệu golden path phù hợp, nhưng cũng có thể do quy trình xin ngoại lệ quá khó hoặc developer không báo cáo và tự xây giải pháp ngoài kiểm soát. Cần đọc số liệu cùng khảo sát, ticket, audit và quan sát repository/pipeline theo chính sách tổ chức.
+**Support contract** là tài liệu có phiên bản nêu **năng lực nào được hỗ trợ, phạm vi nào do đội ứng dụng tự quản lý, tiêu chí vận hành, kênh hỗ trợ và điều kiện kết thúc**. Tài liệu cần đủ ngắn để đọc khi tạo off-ramp, nhưng đủ cụ thể để dùng khi có sự cố.
 
-### Biến ngoại lệ lặp lại thành năng lực dùng chung
+### 7.1. Mẫu ma trận hỗ trợ
 
-Khi có nhiều request tương tự, platform team có thể:
+Ví dụ cho event-enrichment-worker chạy stream engine riêng nhưng dùng dịch vụ chung của IDP:
 
-1. Nhóm các exception theo nhu cầu và loại workload.
-2. Xác minh các nhóm có cùng semantics hay chỉ giống tên.
-3. Ước lượng tổng chi phí hiện tại của các giải pháp riêng.
-4. Thiết kế capability hoặc variant có contract ổn định.
-5. Xác định guardrail, quota, SLO, support tier và owner.
-6. Thử nghiệm với một số nhóm đang có exception.
-7. Công bố lộ trình migrate và deprecate giải pháp riêng khi phù hợp.
+| Thành phần | Đội nền tảng cam kết | Team analytics cam kết |
+|---|---|---|
+| Developer portal và workflow | Yêu cầu, trạng thái, audit và liên kết hoạt động theo API | Cập nhật hồ sơ, theo dõi review date |
+| Service catalog | Cung cấp schema và tích hợp, khả năng tra cứu | Cập nhật owner, dependency, runbook và mode |
+| IAM/secrets tích hợp | Cung cấp giao diện identity/secret hợp lệ | Dùng đúng quyền, xoay vòng credential bên họ sở hữu |
+| Registry/CI gates chung | Registry và policy/provenance interface hoạt động | Toolchain build riêng, kiểm thử nghiệp vụ, bảo vệ artifact |
+| Runtime tùy biến | Quota/cấp phát hoặc adapter đã thỏa thuận | Engine, version, scheduler, cấu hình và patch |
+| Custom controller | Hỗ trợ contract tích hợp nếu có | Vận hành controller, rollback và sửa lỗi triển khai của nó |
+| Telemetry platform | Ingestion, retention và quyền đọc theo hợp đồng | Export signal đúng schema, metric/trace nghiệp vụ |
+| Alert và runbook | Alert routing và công cụ ứng cứu | Định nghĩa SLI, nhận cảnh báo, diễn tập recovery |
+| Data/backup | Capability quản lý được công bố nếu được sử dụng | Backup/restore phần stateful do team tự quản lý |
+| Security policy | Chính sách, enforcement/validation interface | Chứng minh hệ riêng đáp ứng yêu cầu và sửa vi phạm |
 
-Việc chuẩn hóa không nên chỉ chuyển code riêng vào một template chung. Cần kiểm tra xem capability mới có thực sự làm giảm gánh nặng cho developer và platform team hay chỉ chuyển độ phức tạp sang một lớp khác.
+Ranh giới thay đổi theo từng yêu cầu. Nếu đội nền tảng cung cấp một adapter runtime được hỗ trợ, họ có thể chịu trách nhiệm adapter; nếu đội ứng dụng tự viết adapter, trách nhiệm thuộc đội đó. Cần ghi rõ ở phiên bản support contract đang có hiệu lực.
 
-## Ví dụ: workload cần GPU ngoài golden path container worker
+### 7.2. Các nội dung phải được công bố
 
-Một team xây dựng worker xử lý sự kiện rủi ro thanh toán. Golden path `container-worker` hiện hỗ trợ CPU workload trên node pool chuẩn, nhưng mô hình suy luận mới cần GPU để đạt latency mục tiêu. Team đã benchmark và xác nhận tăng CPU hoặc tối ưu batch không đáp ứng yêu cầu.
+Một thỏa thuận tối thiểu gồm:
 
-Quy trình xử lý có thể như sau:
+- **Mô tả phạm vi:** dịch vụ, environment, runtime, controller, phiên bản/giới hạn.
+- **Shared capability:** những API/công cụ platform vẫn cung cấp.
+- **Excluded capability:** tính năng golden path không còn được bảo đảm (ví dụ CD rollback tự động).
+- **Trách nhiệm sự cố:** kênh nhận sự cố, escalation, quyền truy cập chẩn đoán và cách phối hợp.
+- **Cam kết mức phục vụ:** SLO/SLI, thời gian phản hồi hỗ trợ nếu tổ chức có công bố; không tự suy đoán SLA.
+- **Cơ chế thay đổi:** review khi đổi engine, môi trường, data classification hoặc network exposure.
+- **Vòng đời:** người chấp thuận, ngày xem lại, điều kiện chuyển về chuẩn hoặc giải thể.
+- **Bằng chứng:** dashboard, deployment log, audit, recovery drill, policy result.
 
-1. **Làm rõ outcome:** p99 inference latency, throughput, độ sẵn sàng và chi phí trên mỗi nghìn request.
-2. **Kiểm tra lựa chọn chuẩn:** xác nhận template đã có resource profile, quota và runtime phù hợp chưa; kiểm tra có GPU profile được quản lý không.
-3. **Xác định sai khác:** cần node pool GPU, image đã kiểm chứng và scheduling constraint riêng.
-4. **Đánh giá rủi ro:** image provenance, workload identity, namespace isolation, network egress, quota, patching driver và khả năng khôi phục.
-5. **Chọn phương án:** nếu nhiều team có nhu cầu inference, đề xuất capability `gpu-worker`; trong giai đoạn thử nghiệm có thể cấp exception giới hạn cho project và môi trường development/staging.
-6. **Phê duyệt:** platform owner và security reviewer xác nhận phạm vi, control và thời hạn; owner ứng dụng nhận trách nhiệm vận hành model và on-call theo support model.
-7. **Triển khai:** policy chỉ cho phép image đã duyệt, node pool cụ thể, quota GPU và workload identity giới hạn; audit ghi nhận các thay đổi.
-8. **Theo dõi:** đo latency, GPU utilization, cost, failure, incident và exception age.
-9. **Chuẩn hóa:** nếu capability có giá trị cho nhiều team, platform team phát hành GPU worker profile có tài liệu, quota, SLO và support tier; ứng dụng migrate khỏi exception tạm thời.
+Điểm then chốt: **nền tảng không thể cam kết SLO nghiệp vụ cho engine mà đội khác tự quản lý**, nhưng vẫn có thể cam kết API identity, registry hoặc telemetry ingestion do mình vận hành theo phạm vi xác định.
 
-Nếu chỉ một workload có yêu cầu này và chi phí duy trì profile chung quá lớn, exception riêng có thể tiếp tục tồn tại với owner và review date. Quyết định cần dựa trên giá trị, rủi ro và chi phí vòng đời, không chỉ dựa vào việc công nghệ đó mới hay khác biệt.
+### 7.3. Quy tắc nhận và phân loại sự cố
 
-## Những sai lầm thường gặp
+Không được yêu cầu developer tự tìm chính xác lớp lỗi trước khi được hỗ trợ. Hãy có một entry point chung và các dấu hiệu phân loại:
 
-| Sai lầm | Hệ quả | Cách xử lý |
-| --- | --- | --- |
-| Coi golden path là bắt buộc cho mọi workload | Nhóm ứng dụng bị ép vào thiết kế không phù hợp hoặc tìm đường vòng | Công bố phạm vi và hỗ trợ các variant hợp lý |
-| Fork ngay khi gặp giới hạn đầu tiên | Tạo thêm pipeline và template khó nâng cấp | Kiểm tra cấu hình, extension và capability dùng chung trước |
-| Dùng một cờ `skip_policy` hoặc `custom=true` | Mất khả năng kiểm soát phạm vi sai khác | Khai báo deviation theo capability và policy cụ thể |
-| Chỉ ghi exception trong chat hoặc ticket | Mất ownership, thời hạn và lịch sử review | Liên kết hồ sơ exception với service catalog và audit |
-| Không có ngày review hoặc exit plan | Sai khác tạm thời trở thành mặc định vĩnh viễn | Bắt buộc owner, review date và điều kiện kết thúc |
-| Platform team phê duyệt mọi rủi ro thay cho control owner | Quyết định vượt thẩm quyền và trách nhiệm không rõ | Định tuyến review tới người có thẩm quyền theo loại rủi ro |
-| Không xác định ai trực và patch | Sự cố xảy ra nhưng không có nhóm chịu trách nhiệm | Công bố support model và RACI trước khi active |
-| Đếm exception rate thấp là thành công tuyệt đối | Che giấu nhu cầu chưa được đáp ứng và shadow platform | Kết hợp telemetry, khảo sát, ticket và audit |
-| Chuẩn hóa mà không có migration plan | Ứng dụng bị gián đoạn hoặc không thể quay lại | Có adapter, rollout theo môi trường và rollback |
-| Gia hạn tự động không review | Rủi ro và chi phí tích lũy mà không được đánh giá | Gia hạn dựa trên bằng chứng và phê duyệt lại khi cần |
+- Không lấy được workload identity hoặc secret reference dù request hợp lệ → kiểm tra adapter/platform identity.
+- Controller riêng không tạo workload mặc dù credential còn hiệu lực → team sở hữu controller.
+- Collector trung tâm ngừng nhận telemetry của nhiều dịch vụ → team nền tảng quan sát.
+- Một dịch vụ riêng không export metric vì SDK/config sai → team ứng dụng.
+- Kết nối bị chặn do network policy cần thiết → cùng kiểm tra network contract, policy và request đã phê duyệt.
+- Lỗi dữ liệu xảy ra sau migration của stateful engine → team chủ trì migration, đội nền tảng hỗ trợ capability dữ liệu nếu có phạm vi.
 
-## Checklist trước khi cho phép rời golden path
+Khi có nhiều nguyên nhân, các bên cần chia sẻ **operation ID, deployment ID, service ID, trace/log correlation và mốc thay đổi** để phối hợp. Tránh thông báo lỗi chung chung dẫn tới “đội kia phụ trách”.
 
-Trước khi đưa một sai khác vào production, nhóm ứng dụng và platform team nên xác nhận:
+## 8. Cách triển khai một off-ramp mà vẫn giữ các điểm nối IDP
 
-- outcome và ràng buộc kỹ thuật/nghiệp vụ được mô tả rõ;
-- cấu hình, variant và extension hiện có đã được đánh giá;
-- sai khác được giới hạn theo resource, environment, operation và thời gian;
-- có owner chịu trách nhiệm vận hành, support và incident;
-- security, data, reliability, compliance và cost đã được đánh giá phù hợp;
-- guardrail bắt buộc được giữ hoặc có control thay thế được người có thẩm quyền chấp nhận;
-- hồ sơ exception có lý do, bằng chứng, approval, review date và expiry;
-- pipeline/policy có thể kiểm tra sai khác và ngăn mở rộng ngoài phạm vi;
-- telemetry, runbook, rollback và recovery đã được chuẩn bị;
-- có điều kiện để chuẩn hóa, migrate hoặc đóng exception;
-- kết quả được đưa trở lại roadmap golden path khi nhu cầu có tính lặp lại.
+Một off-ramp không nhất thiết dùng cùng template hay bộ deployer. Tuy nhiên, nên có **bộ adapter tối thiểu** giúp nền tảng hiểu được dịch vụ.
 
-Golden path có giá trị khi nó giúp phần lớn ứng dụng đi nhanh trên một con đường được hỗ trợ, đồng thời cho phép những nhu cầu đặc thù có cách rẽ hợp lý. Cơ chế rời lộ trình chuẩn cần làm rõ phạm vi sai khác, trách nhiệm, guardrail và vòng đời. Khi exception được ghi nhận và quan sát có hệ thống, mỗi trường hợp trở thành bằng chứng để tổ chức quyết định nên giữ một giải pháp riêng hay đầu tư mở rộng nền tảng cho nhiều nhóm hơn.
+### 8.1. Điểm nối danh mục dịch vụ
+
+Ngay cả khi đội ứng dụng tự quản lý engine, catalog cần mô tả được dịch vụ, owner và cách vận hành. Có thể sử dụng descriptor mang thông tin chung như sau (cấu trúc **mang tính minh họa**, không phải schema Backstage mặc định):
+
+~~~yaml
+service:
+  name: event-enrichment-worker
+  owner: team-analytics
+  lifecycle: production
+  operatingMode: managed-off-ramp
+  architecture:
+    runtime: team-managed-stream-processor
+    workloadType: stateful-streaming
+  links:
+    repository: "https://git.example/platform/event-enrichment-worker"
+    builds: "https://ci.example/jobs/event-enrichment-worker"
+    deployments: "https://ops.example/deployments/event-enrichment-worker"
+    dashboard: "https://observe.example/d/event-enrichment-worker"
+    runbook: "https://docs.example/runbooks/event-enrichment-worker"
+  support:
+    boundaryRef: "off-ramp-contract/off-021"
+    platformContact: team-platform
+    applicationContact: team-analytics
+    nextReview: "2027-03-01"
+~~~
+
+Các URL có đuôi **example** chỉ là chỗ giữ chỗ. Catalog thực tế nên dùng metadata và những schema đã được tổ chức phê duyệt; dữ liệu runtime có thể được đồng bộ từ hệ vận hành thay vì để người dùng cập nhật bằng tay.
+
+### 8.2. Contract cho deployment events
+
+Nếu không dùng CD mặc định, controller riêng vẫn có thể phát **deployment events** về một API chung. Mục tiêu là biết phiên bản nào đang chạy, deploy thành công hay lỗi và ai thực hiện.
+
+~~~json
+{
+  "eventType": "deployment.completed",
+  "serviceId": "event-enrichment-worker",
+  "environment": "staging",
+  "deploymentId": "dep-915",
+  "artifactDigest": "sha256:EXAMPLE_REAL_DIGEST_REQUIRED",
+  "commitSha": "EXAMPLE_COMMIT_SHA",
+  "status": "HEALTHY",
+  "runtime": "team-managed-stream-processor",
+  "actor": "team-analytics-cd",
+  "observedAt": "2026-12-01T10:30:00Z"
+}
+~~~
+
+Đây là **event schema minh họa**, không phải chuẩn của nhà cung cấp nào. Event phải có xác thực, quyền gửi theo service/môi trường, idempotency hoặc deduplication và kiểm tra dữ liệu. Không được tự báo **HEALTHY** chỉ vì lệnh tạo tài nguyên hoàn tất; cần health criterion phù hợp workload.
+
+### 8.3. Contract về telemetry
+
+Tối thiểu, tín hiệu từ off-ramp cần thống nhất được:
+
+- Service name / service ID.
+- Environment và phiên bản artifact/workload.
+- Owner hoặc quan hệ tới catalog owner.
+- Deployment ID hoặc thời gian release để tương quan sự cố.
+- Logs, metrics, traces hoặc các signal thay thế phù hợp.
+- Error/latency/lag/saturation và thông tin hữu ích cho recovery.
+
+Ví dụ với stream processor, có thể theo dõi **input event rate, event processing lag, processing duration, failure/retry rate, state recovery duration, checkpoint success và storage saturation**. SLI/SLO nên gắn với trải nghiệm nghiệp vụ, ví dụ thời gian một sự kiện hoàn thành làm giàu, không ép vào HTTP request latency.
+
+### 8.4. Contract IAM, network và secrets
+
+Các adapter phải bảo đảm:
+
+1. Nguồn identity được quản lý; tránh tài khoản chia sẻ tồn tại vô hạn.
+2. Quyền ở phạm vi nhỏ nhất cần thiết, có vòng đời và audit.
+3. Secret reference và cơ chế truy cập bí mật theo chính sách.
+4. Network policy/exposure phù hợp nhu cầu thực đã duyệt.
+5. Việc mở rộng quyền hoặc kết nối dữ liệu nhạy cảm phải quay lại workflow review.
+
+**Không biến quyền tạm thời thành quyền thường trực.** Nếu một thử nghiệm cần mở kết nối trong sandbox, môi trường production vẫn phải được kiểm tra và cấp quyền riêng.
+
+### 8.5. Resource và cost tracking
+
+Những tài nguyên do off-ramp tạo ra nên gắn tag/label theo **service ID, owner, environment, cost center hoặc mapping phù hợp**, dù chúng nằm trong cluster khác. Khi tài nguyên không nhận được tag tự động, cần cơ chế kiểm kê thay thế. Nếu nền tảng không có khả năng thu thập chi phí từ provider riêng, contract phải nêu ai báo cáo ngân sách và dự báo tăng trưởng.
+
+Một “đường ra” chỉ có workflow khởi tạo mà không có đường **xem, cập nhật và hủy** tài nguyên sẽ nhanh chóng trở thành nơi tích tụ cấu hình mồ côi.
+
+## 9. Đánh giá rủi ro và bảo đảm chất lượng trước khi kích hoạt
+
+Off-ramp ít được kiểm thử tập trung hơn golden path chính, vì vậy cần kế hoạch kiểm chứng dựa trên **rủi ro thực tế**, không phải dùng checklist cứng cho mọi dự án.
+
+### 9.1. Ma trận rủi ro đơn giản
+
+| Yếu tố | Rủi ro thấp hơn | Rủi ro cao hơn | Hướng kiểm tra |
+|---|---|---|---|
+| Environment | Sandbox có TTL và dữ liệu giả | Production phục vụ người dùng | Policy, phê duyệt theo môi trường |
+| Dữ liệu | Thử nghiệm không chứa thông tin nhạy cảm | Dữ liệu cá nhân, bí mật, regulated | Data classification, residency, encryption |
+| Quyền | Chỉ read một namespace | Cross-account, admin, wildcard | Authorization review, least privilege |
+| Network | Chỉ nội bộ, kết nối giới hạn | Internet-facing, cross-region | Attack surface và connectivity tests |
+| Phạm vi ảnh hưởng | Một job không critical | Nhiều dịch vụ phụ thuộc | Reliability/recovery drill, blast radius |
+| Khả năng phục hồi | Stateless, tái tạo dễ | Stateful, yêu cầu RPO/RTO nghiêm | Backup/restore, checkpoint, consistency |
+| Công nghệ | Sử dụng công cụ có kinh nghiệm | Engine mới, thiếu owner | Support plan, version lifecycle |
+
+Điểm số rủi ro nếu sử dụng cần giải thích cách tính và người quyết định. Ma trận trên giúp **định hướng review**, không tự thay quy định của tổ chức.
+
+### 9.2. Test dương tính và âm tính
+
+Một plan kiểm thử nên bao gồm ít nhất:
+
+| Tình huống | Bằng chứng đạt |
+|---|---|
+| Đăng ký dịch vụ hợp lệ | Catalog có owner và mode off-ramp đúng |
+| Xin cấp resource đúng quyền | Tài nguyên được tạo đúng phạm vi/quota; audit tồn tại |
+| Build/publish artifact | Digest, commit và nguồn build được lưu |
+| Triển khai trên runtime riêng | Deployment event phản ánh trạng thái thực |
+| Khởi động và xử lý dữ liệu thử | Health, processing result và telemetry đúng |
+| Quyền không đủ | Request bị từ chối; không cấp tài nguyên vượt quyền |
+| Secret invalid hoặc hết hạn | Workload lỗi an toàn, không lộ secret trong log |
+| Artifact không đáng tin | Policy/gate ngăn triển khai nếu bắt buộc |
+| Controller lỗi giữa chừng | Có trạng thái từng bước, retry/bù trừ được kiểm soát |
+| Collector/telemetry lỗi | Cảnh báo mất khả năng quan sát; không xác nhận release khỏe một cách mù quáng |
+| State restore sau lỗi | Dữ liệu/offset/checkpoint phục hồi theo tiêu chí đã công bố |
+| Hết hạn ngoại lệ | Có review/escalation; không âm thầm gia hạn quyền |
+
+Đối với production, test hành vi lỗi nên chạy trước trên môi trường thử đại diện. Không cố ý gây lỗi nghiêm trọng trong hệ đang phục vụ chỉ để kiểm tra.
+
+### 9.3. Điều kiện kích hoạt ACTIVE
+
+Một off-ramp không nên chuyển sang **ACTIVE** chỉ vì tài liệu kiến trúc được duyệt. Các điều kiện điển hình:
+
+- Phạm vi và chính sách đã được duyệt, quyền cần thiết được cấp đúng.
+- Repository và artifact có bằng chứng nguồn gốc.
+- Hệ runtime thực tế hoạt động với dữ liệu thử phù hợp.
+- Catalog, dashboard, alert và runbook có owner và liên kết.
+- Quy trình deploy, rollback/recovery đã được kiểm tra.
+- Support boundary được cả hai nhóm hiểu và chấp nhận.
+- Review date, kế hoạch quay về chuẩn hoặc xử lý dài hạn đã ghi nhận.
+
+**Definition of Done cần theo loại workload.** Một worker stream có thể đạt điều kiện khi xử lý và checkpoint một tập sự kiện thử, không cần HTTP health endpoint. Một pipeline dữ liệu batch đạt điều kiện khi chạy xong job thử và xuất kết quả đúng.
+
+## 10. Ví dụ thực hành: event-enrichment-worker rời managed-worker path
+
+### Bối cảnh
+
+Đội team-analytics đang dùng golden path **managed-worker** cho một luồng nhận sự kiện, gọi enrichment service và ghi kết quả. Khi tải tăng, workload cần giữ state nội bộ và xử lý event-time theo cơ chế mà runtime managed-worker hiện tại không hỗ trợ. Benchmark trong staging cho thấy tăng CPU/replica chưa giải quyết đúng yêu cầu stateful processing.
+
+Nhóm đề xuất dùng một **stream processor riêng** nhưng vẫn muốn tận dụng identity, secrets, registry, service catalog và observability của IDP.
+
+### Bước 1 — Chứng minh khoảng trống năng lực
+
+Đội lập một bảng ngắn:
+
+| Nhu cầu | Managed worker hiện tại | Bằng chứng |
+|---|---|---|
+| Event-time window/stateful joins | Không có abstraction được hỗ trợ | Mô tả nghiệp vụ và compatibility review |
+| Checkpoint/recovery có trạng thái | Hạn chế ở runtime hiện tại | Test recovery không đạt điều kiện |
+| Throughput mục tiêu | Profile lớn hơn vẫn chưa đủ theo cách xử lý | Benchmark có cấu hình và bộ dữ liệu thử |
+| Identity, secrets, catalog | Được hỗ trợ tốt | Không có lý do cần thay |
+| Logs, metrics, trace | Đã có interface chung | Có thể tích hợp SDK/exporter thích hợp |
+
+Ở bước này, có thể phát hiện một alternative supported path đáp ứng nhu cầu. Nếu có, đó là lựa chọn ưu tiên và không cần off-ramp.
+
+### Bước 2 — Đề xuất đích kiến trúc
+
+Đội chọn tách rõ phần sẽ đổi và phần giữ lại:
+
+~~~mermaid
+flowchart LR
+    Source["Event source / message broker"] --> Processor["Custom stream engine<br/>team-analytics sở hữu"]
+    Processor --> Sink["Managed datastore / output"]
+    Identity["Platform identity + secrets"] --> Processor
+    Registry["Approved artifact registry"] --> Controller["Team-managed controller"]
+    Controller --> Processor
+    Processor --> Signals["Logs / metrics / traces"]
+    Signals --> Telemetry["Platform telemetry"]
+    Controller --> Events["Deployment events API"]
+    Events --> Catalog["Service catalog"]
+    Telemetry --> Catalog
+~~~
+
+*Trong Mermaid, cụm từ trên node chỉ biểu diễn thành phần; sơ đồ không phải mô hình triển khai chi tiết. Nếu hệ thống hiển thị Mermaid không hỗ trợ xuống dòng trong node, có thể thay bằng nhãn ngắn tương đương.*
+
+**Không cho controller riêng toàn quyền cloud account.** Nó phải dùng identity có phạm vi, cấp phát và deploy vào những tài nguyên được duyệt, đồng thời gửi deployment record về nền tảng.
+
+### Bước 3 — Tạo bản review và cam kết hỗ trợ
+
+- **Phạm vi ban đầu:** staging, dữ liệu thử hoặc dữ liệu đã xử lý phù hợp policy, giới hạn quota.
+- **Support:** nền tảng hỗ trợ IAM/registry/telemetry contract; team-analytics hỗ trợ stream engine/controller/backup.
+- **Guardrails:** không privileged theo quy định, image từ registry tin cậy, secrets qua reference, network theo allowlist.
+- **Bằng chứng:** build provenance, test event processing, checkpoint restore, deployment event, dashboard.
+- **Review:** ngày hẹn rà soát sau giai đoạn thử nghiệm; chỉ cân nhắc production nếu đạt tiêu chí.
+
+### Bước 4 — Tự phục vụ các capability còn phù hợp
+
+Đội sử dụng platform API để yêu cầu resource, identity, secret reference và telemetry namespace trong quota cho phép. Đây vẫn là self-service nhưng **API không phải hứa hỗ trợ stream engine** nếu đội tự quản lý engine đó.
+
+API trả các resource reference, trạng thái operation và links; đội ứng dụng kết nối controller với API và chính sách đã thỏa thuận.
+
+### Bước 5 — Kiểm tra hành trình
+
+Đội tạo artifact được định danh, deploy staging, gửi các sự kiện thử và đo:
+
+1. Dịch vụ nhận và xử lý đúng input có kiểm soát.
+2. State/checkpoint được lưu và có thể phục hồi sau restart thử.
+3. Số event chờ, processing duration, error/retry rate có signal thực tế.
+4. Deployment event có artifact digest và service ID.
+5. Catalog link tới owner, dashboard, runbook và support boundary.
+6. Test từ chối quyền không hợp lệ và network exposure trái policy.
+7. Tài nguyên nằm trong quota, có cách scale và dọn an toàn.
+
+Nếu fail, trạng thái off-ramp vẫn là **REMEDIATION_REQUIRED** hoặc tương đương, chưa được báo ACTIVE.
+
+### Bước 6 — Production readiness và vận hành
+
+Khi đã vượt kiểm tra staging, đội đánh giá:
+
+- Khả năng xử lý thay đổi schema sự kiện và backward compatibility.
+- Kế hoạch sao lưu/checkpoint, phục hồi state, RPO/RTO nếu có yêu cầu.
+- Cách nâng phiên bản stream engine mà không làm mất dữ liệu hoặc xử lý trùng không kiểm soát.
+- Alert actionable và runbook cho lag/failed checkpoints/backpressure.
+- Chính sách quyền, secret rotation, phụ thuộc broker/datastore và cost.
+- Rollback ứng dụng, rollback cấu hình và recovery dữ liệu là các thao tác khác nhau.
+
+Quyền đưa lên production dựa trên **bằng chứng và quyết định phù hợp**; không được tự suy từ việc staging pass.
+
+### Bước 7 — Rà soát lại
+
+Sau một chu kỳ vận hành, đội nền tảng phân tích: có bao nhiêu nhóm cần stream processor, ticket nào lặp lại, phần adapter nào đã ổn định và team nào đủ năng lực vận hành. Có ba kết quả hợp lý:
+
+- Tiếp tục off-ramp với review date mới và lý do cụ thể.
+- Chuyển từ giải pháp riêng thành **managed streaming capability** nếu nhiều team dùng và nền tảng hỗ trợ được.
+- Quay về path khác hoặc decommission nếu nhu cầu không còn.
+
+Một phương án được chấp thuận không nhất thiết phải trở thành dịch vụ được nền tảng quản lý vĩnh viễn.
+
+## 11. Thiết kế đường quay lại (on-ramp) và kế hoạch thoát
+
+**Exit strategy phải được viết từ đầu**, khi team còn hiểu rõ các quyết định đã chọn. Nếu đợi tới lúc runtime hết hỗ trợ hoặc nhân sự chủ chốt chuyển đội, quá trình migration sẽ khó hơn nhiều.
+
+### 11.1. Các điểm cần giữ để không bị khóa vào giải pháp riêng
+
+- **Service ID và owner** ổn định trong catalog dù thay runtime.
+- **Source và artifact metadata** được lưu theo format có thể truy vết.
+- **Mô tả dependency và hợp đồng giao tiếp** rõ ràng, test tương thích được.
+- **Cấu hình hạ tầng** quản lý có version, có kế hoạch chuyển đổi.
+- **Dữ liệu và state** có phương án export/transform/import, kiểm tra tính toàn vẹn.
+- **Monitoring** theo mục tiêu nghiệp vụ, hạn chế gắn chặt vào tên metric nội bộ của engine.
+- **Runbook** nêu rõ từng giai đoạn migration và phương án rollback.
+
+Không thể giả định quay lại path là thao tác đổi một trường trong manifest, nhất là với **stateful workload**. Cần kiểm tra dữ liệu, message offset, ordering, delivery semantics và khả năng chạy song song.
+
+### 11.2. Kịch bản migration có kiểm soát
+
+Một kế hoạch có thể gồm:
+
+1. **Khảo sát:** path mục tiêu đã hỗ trợ các yêu cầu thực sự chưa?
+2. **Thiết kế tương thích:** so sánh behavior, protocol, data schema, SLO và giới hạn.
+3. **Tạo môi trường mục tiêu:** provisioning qua path mới trong phạm vi được duyệt.
+4. **Đồng bộ dữ liệu/state:** snapshot, backfill, CDC hoặc cơ chế thích hợp; đo tính nhất quán.
+5. **Chạy song song hoặc shadow traffic:** nếu phù hợp, đối chiếu output mà không tác động tới người dùng.
+6. **Chuyển traffic/consumer:** chia giai đoạn, theo dõi SLI và tính toàn vẹn.
+7. **Khôi phục khi lỗi:** có điều kiện dừng và phương án quay về nếu dữ liệu/phiên bản cho phép.
+8. **Thu hồi đường cũ:** sau thời gian ổn định, hủy tài nguyên riêng, xóa quyền dư và cập nhật catalog.
+9. **Đóng hồ sơ off-ramp:** lưu bằng chứng, lessons learned, review cost.
+
+Với hệ thống stateful, **rollback dữ liệu thường khó hơn rollback binary**. Kế hoạch cần định nghĩa điểm không thể quay lại, sự tương thích giữa writer/reader cũ và mới, và ai quyết định tại checkpoint đó.
+
+### 11.3. Decommission là một kết quả hợp lệ
+
+Khi workload hết nhu cầu hoặc thử nghiệm không đạt mục tiêu, tắt hệ riêng an toàn là một phần hành trình. Phải xem xét retention, backup, khóa/secret, network rules, service catalog, DNS, alert và chi phí. Không tự động xóa dữ liệu production chỉ vì review date hết hạn.
+
+## 12. Đo hiệu quả của off-ramp như một phần sản phẩm IDP
+
+Một sản phẩm nền tảng cần nhận biết khi đường chuẩn **thiếu khả năng** và khi đường ra **tạo chi phí quá lớn**.
+
+| Chỉ số | Ý nghĩa | Điều cần chú ý |
+|---|---|---|
+| **Off-ramp request rate** | Tỷ lệ nhu cầu mới xin rời golden path | Phân nhóm theo use case, không đếm trùng |
+| **Redirect-to-supported rate** | Bao nhiêu yêu cầu giải quyết bằng profile/path đã hỗ trợ | Có thể cho thấy vấn đề khám phá hoặc tài liệu |
+| **Time to decision** | Từ yêu cầu hợp lệ đến quyết định rõ ràng | Tách chờ thông tin từ người yêu cầu và chờ reviewer |
+| **Time to safe activation** | Từ chấp thuận đến dịch vụ đạt bằng chứng active | Tìm điểm ma sát trong integration/verification |
+| **Exception aging** | Thời gian ngoại lệ hoạt động và tỷ lệ quá ngày review | Nhận biết nợ kỹ thuật và rủi ro tồn đọng |
+| **Support load** | Ticket/sự cố theo runtime/off-ramp mode | So theo mức sử dụng và độ phức tạp |
+| **Policy conformance** | Tỷ lệ off-ramp đạt invariant theo bằng chứng | Đo hiệu quả governance, không chỉ phê duyệt |
+| **Recovery readiness** | Tỷ lệ workload có runbook/backup drill phù hợp | Phân biệt có tài liệu và đã kiểm thử |
+| **Return/productization rate** | Bao nhiêu trường hợp quay về path hoặc thành capability mới | Đo vòng phản hồi sản phẩm |
+| **Developer satisfaction** | Khả năng biết phạm vi, xin hỗ trợ, xử lý lỗi | Khảo sát kết hợp phỏng vấn |
+
+Ví dụ: nhiều request off-ramp xin dùng canary trên runtime vốn đã hỗ trợ có thể là vấn đề **khả năng tìm thấy chức năng**, không cần xây capability mới. Ngược lại, nhiều nhóm cùng dùng engine stream riêng có thể là dấu hiệu đáng đầu tư managed capability.
+
+**Không đặt mục tiêu đơn giản là “giảm mọi off-ramp về 0”.** Nếu có ứng dụng đặc thù hợp lệ, một off-ramp được quản trị tốt là biểu hiện của nền tảng hỗ trợ nhu cầu kinh doanh, không phải thất bại. Chất lượng được đo ở khả năng quyết định, an toàn, tính vận hành và chi phí, cùng trải nghiệm nhà phát triển.
+
+## 13. Những sai lầm thường gặp
+
+| Sai lầm | Hệ quả | Cách phòng tránh |
+|---|---|---|
+| Xem off-ramp như nút bypass policy | Tăng rủi ro bảo mật và mất audit | Giữ invariant và enforcement ở lớp có thẩm quyền |
+| Ép mọi nhu cầu đặc thù vào một template | Workaround và cấu hình ngầm phát sinh | Công bố phạm vi path, alternative path và kênh off-ramp |
+| Cho quyền admin để tự giải quyết | Khó kiểm soát blast radius, credentials tồn tại lâu | Cấp capability với identity/permission giới hạn |
+| Phê duyệt chỉ bằng câu “OK” | Không rõ scope, owner, support, expiry | Hồ sơ quyết định cụ thể và có audit |
+| Không đăng ký off-ramp trong catalog | On-call không biết service/owner và nơi xem log | Giữ metadata và links bắt buộc |
+| Không có deployment/telemetry contract | Không thể truy vết từ sự cố về release | Adapter phát events và export signal nhất quán |
+| Platform hứa hỗ trợ controller riêng | Chuyển trách nhiệm sai và quá tải hỗ trợ | Support contract phân lớp |
+| Team nghĩ platform không hỗ trợ bất kỳ phần nào | Lãng phí capability chung và khó phối hợp | Ghi rõ shared services vẫn được cung cấp |
+| Không đo trạng thái ACTIVE thật | Workload được báo thành công khi chưa chạy | DoD dựa trên health/processing và evidence |
+| Không có review date hoặc return path | Ngoại lệ tồn tại vô hạn, công nghệ lỗi thời | Timebox, re-evaluate, migration/decommission |
+| Coi staging pass là đủ cho production | Bỏ qua dữ liệu, blast radius và recovery | Production readiness review theo rủi ro |
+| Mọi off-ramp đều thành tính năng platform | API phình to và chi phí hỗ trợ tăng | Ưu tiên theo nhu cầu chung, giá trị và khả năng vận hành |
+
+## 14. Checklist công bố một off-ramp đủ tin cậy
+
+### Trước khi chấp thuận
+
+- [ ] Use case và giới hạn của golden path đã được kiểm tra.
+- [ ] Đã đánh giá supported option, extension hoặc alternative path trước khi rời chuẩn.
+- [ ] Có bằng chứng nhu cầu, ràng buộc và tác động thực tế.
+- [ ] Xác định đầy đủ service ID, owner, environment, data classification và network exposure.
+- [ ] Những invariant bảo mật/quản trị bắt buộc đã được nêu.
+- [ ] Có đánh giá rủi ro theo phạm vi môi trường và dữ liệu.
+- [ ] Rõ cơ chế cấp quyền, IAM, secrets và nguồn artifact.
+- [ ] Có support boundary, kênh hỗ trợ và phân công on-call.
+- [ ] Quyết định có phạm vi, điều kiện, người chấp thuận và review date.
+- [ ] Có kế hoạch triển khai và kiểm tra đường thành công lẫn thất bại.
+
+### Trước khi đánh dấu ACTIVE
+
+- [ ] Service catalog có owner, runtime mode, off-ramp reference, links và contacts.
+- [ ] Resource được cấp đúng quyền/quota, có audit và cách thu hồi.
+- [ ] Build/release có metadata artifact/commit/deployment.
+- [ ] Policy check thực tế đạt, không chỉ nhận lời cam kết.
+- [ ] Workload đã xử lý thành công dữ liệu/test traffic theo DoD phù hợp.
+- [ ] Logs/metrics/traces hoặc signal tương đương truy vấn được.
+- [ ] Alert được định tuyến tới team chủ sở hữu và có runbook.
+- [ ] Recovery/rollback/backup được kiểm chứng theo độ quan trọng của workload.
+- [ ] Điều kiện kích hoạt production đã được đánh giá riêng nếu áp dụng.
+- [ ] Người chịu trách nhiệm và ngày đánh giá lại được ghi nhận.
+
+### Trong vòng đời
+
+- [ ] Thay đổi scope/rủi ro dẫn đến review lại.
+- [ ] Có theo dõi policy drift, version, vulnerabilities, chi phí và support load.
+- [ ] Ngoại lệ và thời hạn hỗ trợ được rà soát, không tự gia hạn im lặng.
+- [ ] Cân nhắc productization khi nhu cầu lặp lại nhiều đội.
+- [ ] Có on-ramp/migration hoặc decommission plan với dữ liệu được bảo vệ.
+
+## 15. Bài tập thực hành và câu hỏi tự kiểm tra
+
+### Bài tập A — Chọn con đường thích hợp
+
+Trong một IDP có golden path cho HTTP API, worker queue và batch job, các nhóm gửi yêu cầu:
+
+1. **Team A:** API nội bộ cần profile medium thay vì small.
+2. **Team B:** Worker cần contract test nghiệp vụ không có trong template.
+3. **Team C:** Stream job cần stateful engine và checkpoint riêng mà nền tảng chưa hỗ trợ.
+4. **Team D:** Dịch vụ muốn bỏ kiểm tra secret để pipeline chạy nhanh hơn.
+5. **Team E:** API muốn triển khai canary dù môi trường hiện tại chưa có traffic router phù hợp.
+
+Với từng trường hợp, hãy xác định: giữ path, tham số, extension, alternative path, managed off-ramp, ngoại lệ có điều kiện hay từ chối. Giải thích invariant bị ảnh hưởng, bằng chứng cần bổ sung và ranh giới trách nhiệm. Nêu cách phản hồi để người dùng hiểu quyết định mà không phải tự đoán.
+
+### Bài tập B — Viết hồ sơ off-ramp
+
+Bạn được giao kiến trúc dịch vụ **fraud-scoring-engine** cần accelerator phần cứng và thư viện đặc thù. Hãy lập một hồ sơ có:
+
+- Mục tiêu nghiệp vụ và bằng chứng golden path hiện tại không phù hợp.
+- Cấu hình runtime, môi trường và loại dữ liệu dự kiến.
+- Shared capabilities còn dùng từ IDP.
+- Những quyền/network/secrets phải cấp; nơi policy được thực thi.
+- Service catalog metadata và deployment/telemetry contract.
+- RACI và cam kết hỗ trợ từng thành phần.
+- Positive/negative test, tiêu chí chuyển ACTIVE và yêu cầu production readiness.
+- Cơ chế review và exit strategy khi nền tảng có managed GPU capability.
+
+**Tiêu chí đạt:** người duyệt có thể quyết định từ bằng chứng; đội phát triển có thể thực hiện; người trực có thể biết ai chịu trách nhiệm và điều tra thế nào.
+
+### Bài tập C — Thiết kế đường quay lại
+
+Một nhóm đã vận hành Kafka connector riêng hai năm. IDP nay hỗ trợ managed connector và muốn di chuyển theo từng ứng dụng.
+
+Hãy mô tả kế hoạch: so sánh compatibility, giữ source offsets, xác minh semantics xử lý message, chạy song song khi phù hợp, cutover, xử lý dữ liệu bị lặp/mất, rollback, làm sạch credentials và catalog, kết thúc hợp đồng off-ramp. Phải chỉ rõ **điểm không thể rollback đơn giản** và ai có quyền quyết định chuyển qua điểm đó.
+
+### Câu hỏi tự kiểm tra
+
+1. Vì sao off-ramp nên là một hành trình trong developer portal thay vì một quyền admin dùng chung?
+2. Điều gì khác giữa một workload **unsupported** và một cấu hình bị **policy cấm**?
+3. Làm sao vẫn truy vết artifact và deployment khi đội ứng dụng dùng CD controller riêng?
+4. Khi off-ramp được duyệt, điều gì chứng minh nó đã đạt ACTIVE?
+5. Ai xử lý khi telemetry ingestion hoạt động nhưng custom exporter của ứng dụng gửi sai schema?
+6. Vì sao một ngoại lệ cần phạm vi, owner, review date và phương án thu hồi?
+7. Với stateful streaming, rollback ứng dụng và recovery dữ liệu khác nhau thế nào?
+8. Khi nào nhiều off-ramp giống nhau nên trở thành một managed capability?
+9. Tại sao không nên đặt KPI “số off-ramp bằng 0” cho mọi nền tảng?
+10. Những điều kiện nào cần xuất hiện trong support contract để trực sự cố hiệu quả?
+
+## Kết luận
+
+Khi nhu cầu ứng dụng vượt phạm vi golden path, **cách rời lộ trình chuẩn cần được thiết kế như một khả năng chính thức của IDP**. Một off-ramp tốt giúp lập trình viên chọn phương án phù hợp, giải thích rõ nguyên nhân, giữ những chính sách bắt buộc và tận dụng các capability chung như identity, service catalog, artifact, audit và telemetry. Nó có **hồ sơ, trạng thái, điều kiện kích hoạt, bằng chứng kiểm chứng, support boundary, owner và vòng đời**.
+
+Nhờ vậy, đội phát triển có thể đổi công nghệ khi thật sự cần mà vẫn bảo vệ chất lượng vận hành của tổ chức. Đội nền tảng đồng thời nhận được dữ liệu để cải thiện các lộ trình chuẩn, xây capability mới và hỗ trợ quá trình quay lại đường chuẩn khi điều kiện cho phép. Off-ramp không phải kết thúc quan hệ giữa ứng dụng và nền tảng; đó là một **hợp đồng có chủ đích về sự tự chủ, trách nhiệm và khả năng hợp tác lâu dài**.
+
+

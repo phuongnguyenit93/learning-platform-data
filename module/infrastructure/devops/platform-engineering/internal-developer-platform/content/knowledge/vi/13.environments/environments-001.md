@@ -1,426 +1,798 @@
 # Mô hình hóa môi trường phát triển, kiểm thử, tiền sản xuất và sản xuất
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Một phần quan trọng của trải nghiệm này là cung cấp môi trường phù hợp cho từng giai đoạn của vòng đời phần mềm. Môi trường phát triển, kiểm thử, staging hoặc tiền sản xuất và production cần có mục đích, cấu hình, dữ liệu, quyền truy cập và mức kiểm soát được mô tả rõ.
+Trong một **Internal Developer Platform (IDP)**, thao tác “Deploy orders-api lên staging” tưởng như đơn giản nhưng ẩn chứa nhiều câu hỏi: **staging** là một namespace, một cluster, một tài khoản cloud hay một ngữ cảnh logic? Bản build nào được phép đưa lên? Database nào được sử dụng? Quyền của ai được cấp? Khi thất bại, ai chịu trách nhiệm? Làm sao bảo đảm quy trình thử nghiệm không ảnh hưởng dữ liệu và người dùng production?
 
-Mô hình hóa môi trường không chỉ là tạo nhiều cluster hoặc đặt tên `dev`, `test`, `staging`, `prod`. Nhóm nền tảng cần xác định môi trường dùng để kiểm chứng điều gì, ai được sử dụng, tài nguyên được cô lập đến đâu, cấu hình nào khác nhau, dữ liệu nào được phép xuất hiện và artifact được chuyển qua các môi trường như thế nào. Một mô hình tốt giúp nhóm phát triển tự phục vụ mà vẫn giữ được khả năng tái lập, kiểm soát rủi ro và truy vết thay đổi.
+Nếu mỗi đội định nghĩa **development**, **testing**, **pre-production** và **production** theo một cách riêng, tổ chức dễ gặp cấu hình lệch chuẩn, phát hành thiếu kiểm chứng, rò rỉ dữ liệu, cấp tài nguyên mồ côi và khó truy vết sự cố. Ngược lại, cố ép tất cả môi trường thành bốn cluster giống hệt nhau cũng có thể quá đắt, thiếu linh hoạt và không phù hợp nhiều loại workload.
 
-## 1. Môi trường là gì trong IDP?
+Mục tiêu của bài là **mô hình hóa môi trường như một khái niệm có hợp đồng, quyền sở hữu và vòng đời trong IDP**. Platform Engineering thiết kế các loại môi trường và golden paths; developer tự tạo dịch vụ, cấp tài nguyên, triển khai theo quyền; security và SRE đóng góp các guardrails và yêu cầu độ tin cậy. Cách làm này phù hợp phạm vi module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**: coi nền tảng phát triển nội bộ là sản phẩm giúp lập trình viên tập trung vào logic nghiệp vụ thay vì tự lặp lại mọi thao tác hạ tầng.
 
-Môi trường (environment) là một phạm vi thực thi có cấu hình và quy tắc quản trị xác định, nơi một phiên bản phần mềm cùng các phụ thuộc của nó được triển khai và kiểm chứng. Môi trường có thể bao gồm:
+## 1. Environment là gì? Không chỉ là một cluster
 
-- Compute: máy ảo, container, Kubernetes namespace hoặc serverless runtime.
-- Network: subnet, ingress, egress, DNS, firewall và service connectivity.
-- Data services: database, cache, queue, object storage và search.
-- Identity và secrets: service account, workload identity, role, secret reference và certificate.
-- Configuration: biến cấu hình, feature flags, endpoint và tham số runtime.
-- Delivery: pipeline, deployment controller, artifact registry và release policy.
-- Observability: log, metrics, tracing, dashboard, alert và runbook.
-- Ownership: team, service, cost center, lifecycle và kênh hỗ trợ.
+**Environment (môi trường)** là **ngữ cảnh logic mà một phiên bản phần mềm được xây dựng, kiểm thử, triển khai hoặc chạy trong đó**, gắn với một tập đặc tính: mục đích sử dụng, nhóm người được phép thao tác, mức cô lập, chính sách dữ liệu, tài nguyên, cấu hình, quy tắc phát hành, độ tin cậy và vòng đời.
 
-Trong IDP, môi trường nên là một đối tượng có định danh và metadata trong mô hình tài nguyên. Người dùng có thể yêu cầu tạo hoặc cập nhật môi trường thông qua portal, CLI hay API; workflow thực hiện các bước cấp phát; catalog ghi nhận môi trường, service và quan hệ liên quan.
+Ví dụ, **production** có thể gồm nhiều cluster ở nhiều vùng hoặc nhiều tài khoản cloud; **testing** có thể gồm hàng trăm môi trường tạm theo pull request; **development** có thể là laptop, sandbox chia sẻ hoặc môi trường từ xa. Vì vậy:
 
-### Phân biệt loại môi trường và instance môi trường
+> **Environment là ngữ cảnh và tập quy tắc; cluster, namespace, account và region là những nơi hoặc cơ chế thực thi ngữ cảnh đó.**
 
-**Loại môi trường** mô tả mục đích và profile kiểm soát, ví dụ `development`, `test`, `staging` hoặc `production`. **Instance môi trường** là một môi trường cụ thể thuộc một team hoặc service, ví dụ `orders-api-staging` hoặc `team-commerce-dev`.
+Một định nghĩa môi trường đủ hữu ích phải trả lời:
 
-Phân biệt hai khái niệm này giúp tái sử dụng policy và template. Một profile `staging` có thể quy định network private, dữ liệu tổng hợp, logging đầy đủ và kiểm tra release; mỗi service có thể có một instance staging riêng. Profile xác định các nguyên tắc chung, còn instance lưu định danh, tài nguyên, owner và trạng thái cụ thể.
+1. **Mục đích:** developer làm gì ở đây, loại kiểm chứng nào được hỗ trợ?
+2. **Đối tượng và quyền:** ai được tạo, thay đổi, triển khai, đọc logs hoặc xóa?
+3. **Workload và dữ liệu:** service nào chạy, dùng tài nguyên nào, dữ liệu có nhạy cảm không?
+4. **Cô lập:** ranh giới tác động tới môi trường khác nằm ở đâu?
+5. **Cấu hình và secrets:** giá trị nào được cấp theo môi trường, ai sở hữu nguồn của chúng?
+6. **Phát hành:** artifact đi vào môi trường theo hợp đồng và cổng kiểm tra nào?
+7. **Vận hành:** trạng thái, health, SLO/SLI, backup, hỗ trợ và audit cần có?
+8. **Vòng đời:** tồn tại lâu dài hay tạm thời, bao giờ và bằng cách nào bị thu hồi?
 
-## 2. Mục đích của từng môi trường
+**Môi trường không nên được suy ra chỉ từ tên namespace**. Tên như prod hoặc stage không tự đảm bảo IAM, network, encryption, dữ liệu hay deployment policy đã đúng.
 
-Các tên và ranh giới môi trường có thể khác nhau giữa tổ chức. Điều quan trọng là mỗi môi trường phải có mục đích kiểm chứng và mức kiểm soát được công bố. Một mô hình thường gặp gồm:
+## 2. Bốn loại môi trường và mục tiêu khác nhau
 
-| Môi trường | Mục đích chính | Người dùng thường gặp | Đặc điểm thường thấy |
-|---|---|---|---|
-| Development (dev) | Phát triển tính năng và thử nghiệm nhanh | Lập trình viên, nhóm phát triển | Cấp phát nhanh, dữ liệu giả lập hoặc tổng hợp, chi phí giới hạn, có thể dùng môi trường tạm |
-| Test / QA | Kiểm thử chức năng, tích hợp, hồi quy và chất lượng | QA, developer, automation | Cấu hình kiểm thử ổn định, dữ liệu có thể tái tạo, kết quả test có thể truy vết |
-| Staging | Kiểm chứng ứng dụng trong cấu hình gần production | Developer, QA, SRE, release owner | Tương đồng có chủ đích về runtime, network và delivery; dữ liệu được kiểm soát |
-| Pre-production (pre-prod) | Diễn tập phát hành hoặc kiểm tra cuối trước production khi tổ chức cần một cổng riêng | Release manager, SRE, owner | Quy trình và kiểm soát gần production; có thể dùng cho rehearsal, migration hoặc performance test |
-| Production (prod) | Phục vụ người dùng và xử lý workload thực | Người dùng cuối; nhóm vận hành theo quyền | Kiểm soát truy cập chặt, giám sát, backup, change management và yêu cầu độ tin cậy cao |
+Các thuật ngữ phổ biến không phải chuẩn bắt buộc toàn ngành; tổ chức cần định nghĩa chính thức trong **environment contract**. Bốn loại sau là cách phân nhóm thường gặp.
 
-Không phải tổ chức nào cũng cần cả staging lẫn pre-production. Nhiều nơi dùng staging như môi trường kiểm chứng cuối cùng trước production. Nếu tách hai môi trường, cần nêu rõ pre-production kiểm chứng thêm điều gì, chẳng hạn diễn tập migration, kiểm tra quy trình release hoặc rehearsal khôi phục. Tạo thêm một môi trường mà không có mục đích riêng sẽ làm tăng chi phí và thời gian bảo trì.
+### 2.1. Phát triển — Development (dev)
 
-### Development
+**Mục tiêu:** tạo vòng phản hồi ngắn cho developer khi viết và sửa mã.
 
-Development tối ưu cho tốc độ phản hồi. Lập trình viên cần có thể tạo dịch vụ, chạy thử, thay đổi cấu hình và dọn dẹp tài nguyên nhanh. Môi trường có thể là local, shared development hoặc ephemeral environment theo nhánh/PR.
+- Có thể chạy local, qua container dev, môi trường từ xa của cá nhân hoặc namespace chia sẻ.
+- Ưu tiên khởi động nhanh, debug, hot reload, dữ liệu giả và quyền thay đổi trong phạm vi nhỏ.
+- Có thể dùng mock/stub cho hệ thống bên ngoài; không nhất thiết có cùng quy mô hạ tầng với production.
+- Một số môi trường development tồn tại lâu dài; một số tạm thời và tự xóa.
+- Không được mặc định quyền dev là quyền quản trị cloud hoặc được xem dữ liệu production.
 
-Development vẫn cần guardrail: quota, giới hạn chi phí, identity phù hợp, không dùng secret production và không truy cập dữ liệu nhạy cảm nếu không có cơ sở được phê duyệt. Tự do thử nghiệm không đồng nghĩa với quyền quản trị không giới hạn.
+**Điểm cần làm rõ:** một service có thể có nhiều dev instances cho những developer khác nhau. “Dev” có thể chỉ **loại môi trường** chứ không phải một địa chỉ duy nhất.
 
-### Test / QA
+### 2.2. Kiểm thử — Testing (test/QA/integration)
 
-Test tập trung vào tính đúng đắn và tương tác giữa các thành phần. Dữ liệu kiểm thử nên có thể tái tạo, bộ test có phiên bản và kết quả được liên kết với commit hoặc artifact. Khi cần kiểm thử tích hợp, môi trường phải có các phụ thuộc tương ứng hoặc test double được xác định rõ.
+**Mục tiêu:** kiểm chứng tính đúng của thay đổi một cách có thể lặp lại và đo được.
 
-Test có thể cần nhiều profile: unit/integration test nhẹ trong pipeline, end-to-end test trên môi trường chia sẻ và performance test trong môi trường được cấp riêng. Không nên để một test phá hỏng dữ liệu hoặc tài nguyên mà team khác đang dùng.
+- Có thể phục vụ integration, contract, end-to-end, regression, performance hoặc security tests.
+- Cần bộ dữ liệu có kiểm soát, chuẩn bị trạng thái ban đầu và khả năng reset môi trường.
+- Mức cô lập tùy loại test: unit/contract test có thể chạy hoàn toàn trong CI; integration test cần resource thực.
+- Kiểm thử tải có thể cần đặc tính tài nguyên riêng và hạn chế làm ảnh hưởng các test khác.
+- Nên có khả năng tạo môi trường theo branch/pull request khi chi phí cho phép.
 
-### Staging
+**Điểm cần làm rõ:** “testing” không nhất thiết là một cluster QA duy nhất. Các loại test có thể chạy ở nhiều môi trường độc lập theo mục tiêu.
 
-Staging dùng để kiểm chứng ứng dụng và quy trình triển khai trong điều kiện gần production. Những khác biệt quan trọng như runtime, network path, identity, storage class hoặc cấu hình proxy cần được hiểu và ghi nhận. Staging không nhất thiết phải có cùng quy mô hoặc dữ liệu thật như production, nhưng khác biệt phải được đánh giá để tránh kết quả kiểm thử gây hiểu nhầm.
+### 2.3. Tiền sản xuất — Pre-production (preprod/staging)
 
-### Pre-production
+**Mục tiêu:** kiểm chứng bản phát hành và những đặc tính vận hành quan trọng **gần với production** trước khi phát hành cho người dùng thật.
 
-Pre-production là lựa chọn khi cần một bước diễn tập cuối với kiểm soát tương tự production. Có thể dùng để kiểm tra migration, cutover, rollback, capacity hoặc runbook. Nếu staging đã đáp ứng các mục tiêu này, việc thêm pre-production có thể không đem lại giá trị tương xứng.
+- Ưu tiên độ tương đồng ở những điểm ảnh hưởng rollout: runtime, network policy, identity model, service dependencies, CI/CD, logging, readiness và migration.
+- Thường dùng để chạy smoke tests, release candidate verification, thử rollback và kiểm tra vận hành.
+- Có thể sử dụng quy mô nhỏ hơn production nếu điều đó không làm vô hiệu các kiểm chứng mong muốn.
+- Không nên sao chép secrets production hoặc dữ liệu khách hàng thật mà chưa có xử lý và quyền hợp pháp/phù hợp.
+- Không nên xem việc “đã chạy qua staging” là bảo đảm tuyệt đối rằng production sẽ thành công.
 
-### Production
+**Điểm cần làm rõ:** staging và preprod thường được dùng thay nhau, nhưng một tổ chức có thể tách “staging cho tích hợp” với “preprod cho kiểm chứng bản phát hành”. Hợp đồng phải nói rõ ý nghĩa, không chỉ dựa vào tên.
 
-Production phục vụ người dùng thật và có tác động trực tiếp đến hoạt động của tổ chức. Mọi thay đổi cần tuân theo quy trình release, quyền truy cập, giám sát, backup, bảo vệ dữ liệu và ứng phó sự cố. IDP có thể tự động hóa quy trình production, nhưng cần giữ các checkpoint, approval và audit mà tổ chức yêu cầu.
+### 2.4. Sản xuất — Production (prod)
 
-## 3. Luồng promotion giữa các môi trường
+**Mục tiêu:** phục vụ người dùng hoặc khối lượng công việc nghiệp vụ thật, theo mức tin cậy và kiểm soát được cam kết.
 
-Một luồng phổ biến là đưa thay đổi từ development qua test, staging hoặc pre-production rồi tới production. Đây là luồng promotion, trong đó artifact đã được build và xác minh được chuyển tới môi trường tiếp theo.
+- Yêu cầu danh tính và phân quyền nghiêm ngặt, bảo vệ dữ liệu, khả năng khôi phục, giám sát và audit.
+- Triển khai theo policy về artifact, kiểm thử, phê duyệt theo rủi ro, rollout, rollback và khả năng ứng cứu.
+- Có owner ứng dụng, owner thành phần nền tảng và kênh hỗ trợ được phân định rõ.
+- Có thể trải trên nhiều vùng, cụm, tài khoản hoặc tenant; một service có thể có nhiều deployment production.
+- Tính sẵn sàng, RPO/RTO, SLI/SLO và phương án sự cố cần theo tác động nghiệp vụ, không chỉ theo nhãn prod.
 
-```mermaid
-flowchart LR
-    DEV["Development<br/>Tạo và thử tính năng"] --> TEST["Test / QA<br/>Kiểm thử tự động"]
-    TEST --> STAGE["Staging<br/>Kiểm chứng gần production"]
-    STAGE --> PRE["Pre-production<br/>Rehearsal nếu cần"]
-    PRE --> PROD["Production<br/>Phục vụ người dùng"]
-    TEST -. "lỗi cần sửa" .-> DEV
-    STAGE -. "không đạt" .-> DEV
-    PRE -. "không đạt" .-> DEV
-```
+**Điểm cần làm rõ:** production không đồng nghĩa một cluster duy nhất và cũng không có nghĩa mọi service đều cần cùng một SLO.
 
-Luồng này là mô hình tham khảo, không phải quy trình bắt buộc cho mọi thay đổi. Hotfix, thay đổi cấu hình hoặc tài nguyên có thể có đường đi khác, nhưng vẫn cần policy xác định điều kiện, kiểm tra và dấu vết thực thi.
+## 3. Ma trận so sánh dev, test, preprod và prod
 
-### Build once, promote the same artifact
+| Khía cạnh | Development | Testing | Pre-production | Production |
+| --- | --- | --- | --- | --- |
+| **Mục tiêu chính** | Tạo và debug thay đổi. | Kiểm tra tính đúng, tích hợp và đặc tính cần đo. | Kiểm chứng release candidate và vận hành gần production. | Phục vụ workload/khách hàng thật. |
+| **Người sử dụng** | Developer hoặc nhóm nhỏ. | CI, QA, developer, security/test owners. | Nhóm phát hành, application owner, SRE. | Người dùng, workload thật, on-call và chủ dịch vụ. |
+| **Tốc độ thay đổi** | Rất cao, linh hoạt. | Theo test run/pipeline. | Có kiểm soát theo bản phát hành. | Theo quy tắc rủi ro, quan sát và khôi phục. |
+| **Vòng đời** | Cá nhân, chia sẻ hoặc tạm thời. | Thường có thể reset/tạo lại. | Thường tương đối ổn định. | Dài hạn, thay đổi có kiểm soát. |
+| **Dữ liệu** | Synthetic hoặc dữ liệu được phép dùng. | Fixtures, synthetic, dữ liệu được xử lý phù hợp. | Dữ liệu đại diện cho hành vi cần kiểm chứng nhưng bảo vệ quyền riêng tư. | Dữ liệu nghiệp vụ thật theo chính sách. |
+| **Tài nguyên** | Tiết kiệm và linh hoạt. | Theo loại kiểm thử, có thể tăng tạm thời. | Tương đồng ở khía cạnh cần kiểm chứng. | Theo capacity, availability và risk. |
+| **Quyền** | Self-service trong sandbox. | Service accounts/CI với phạm vi hẹp. | Phân quyền giới hạn, kiểm soát thay đổi. | Least privilege, audit, separation of duties theo chính sách. |
+| **Kiểm soát release** | Build/test cơ bản. | CI gates và kết quả test. | Release validation, smoke, rollback drills thích hợp. | Release policy, kiểm chứng, progressive delivery và monitoring. |
+| **Quan sát** | Logs/debug nhanh. | Test results, traces, resource telemetry. | Health, logs, readiness và hành vi kiểm chứng. | SLI/SLO, alerts, incidents, audit và customer impact. |
+| **Khôi phục** | Tạo lại/reset có thể chấp nhận. | Repeatable fixtures và cleanup. | Recreate hoặc rollback theo kịch bản. | Backup, recovery, failover và xử lý dữ liệu theo yêu cầu. |
 
-Một nguyên tắc hữu ích là build artifact một lần từ source revision đã xác định, sau đó promote cùng artifact qua các môi trường. Không nên build lại image riêng cho staging và production từ cùng một tag có thể thay đổi, vì hai môi trường có thể chạy các nội dung khác nhau dù tên version giống nhau.
+Ma trận là **mẫu khởi đầu**, không phải quyền mặc định. Ví dụ test performance có thể cần tài nguyên lớn, còn một production workload ít quan trọng có thể chấp nhận thời gian ngừng hoạt động đã công bố. Quy tắc thực tế phải được xác định theo workload, dữ liệu, rủi ro và chính sách của tổ chức.
 
-Artifact nên được định danh bất biến, ví dụ bằng digest của container image hoặc checksum của package. Mỗi lần promotion cần ghi nhận:
+## 4. Tách loại môi trường khỏi thực thể môi trường
 
-- Source commit hoặc source revision.
-- Artifact ID và digest.
-- Pipeline run và kết quả kiểm tra.
-- Môi trường đích và phiên bản cấu hình.
-- Người hoặc hệ thống khởi tạo promotion.
-- Approval và policy decision nếu có.
-- Thời điểm triển khai và kết quả xác minh.
+Để mô hình có thể mở rộng, nên phân biệt:
 
-Điều này giúp truy vết chính xác artifact nào đang chạy ở từng môi trường và hỗ trợ điều tra khi có lỗi.
-
-### Cấu hình khác nhau, artifact không đổi
-
-Mỗi môi trường có thể cần endpoint, replica count, resource profile, feature flag hoặc mức logging khác nhau. Những khác biệt đó nên được quản lý như cấu hình môi trường có phiên bản, không nên sửa nội dung artifact sau khi build.
-
-Secret được tham chiếu qua secret manager hoặc workload identity; không nhúng secret vào image hoặc artifact. Cấu hình có ảnh hưởng đến hành vi cần được review và ghi nhận để có thể tái tạo deployment.
-
-## 4. Tính tương đồng và khác biệt giữa các môi trường
-
-Staging và production thường cần tương đồng ở những yếu tố có thể làm thay đổi hành vi ứng dụng. Tuy nhiên, sao chép toàn bộ production sang mọi môi trường thường không khả thi và có thể làm tăng chi phí, rủi ro dữ liệu hoặc độ phức tạp vận hành.
-
-### Những yếu tố nên tương đồng
-
-- Runtime, framework và phiên bản nền tảng.
-- Container base image và cơ chế khởi chạy.
-- Cách quản lý identity và secret reference.
-- Network path, DNS, TLS và proxy ở những điểm ảnh hưởng đến ứng dụng.
-- Database engine/version và cách kết nối nếu đây là yếu tố tương thích.
-- Cơ chế triển khai, health check và rollback.
-- Logging, metrics, tracing và cách thu thập telemetry.
-- Policy quan trọng như encryption, network boundary và image verification.
-
-### Những yếu tố có thể khác nhau
-
-- Quy mô compute và số replica.
-- Dung lượng dữ liệu và thời gian lưu trữ.
-- Mức độ dự phòng hoặc số vùng triển khai.
-- Tải và số lượng người dùng mô phỏng.
-- Endpoint của dịch vụ phụ thuộc.
-- Quyền truy cập và mức approval.
-- Mức chi tiết telemetry hoặc sampling, nếu không làm mất tín hiệu cần kiểm chứng.
-
-Những khác biệt này phải được công bố và đánh giá theo mục tiêu test. Ví dụ, staging có thể ít replica hơn production; điều đó phù hợp để kiểm tra chức năng nhưng không đủ để xác nhận khả năng chịu tải hoặc failover đa vùng.
-
-### Environment parity có mục đích
-
-Environment parity không có nghĩa mọi môi trường phải giống hệt nhau. Nó có nghĩa những khác biệt có thể ảnh hưởng đến kết quả cần được giảm thiểu, đo lường hoặc kiểm tra riêng. Nhóm cần xác định mục tiêu kiểm chứng trước khi quyết định mức tương đồng.
-
-Một bài kiểm tra tương thích database có thể cần cùng engine version nhưng không cần cùng dung lượng production. Một bài performance test có thể cần profile compute gần production nhưng dùng dữ liệu tổng hợp. Một bài kiểm tra quyền có thể cần identity và policy giống production dù chạy trên tài nguyên nhỏ hơn.
-
-## 5. Cô lập môi trường và phạm vi chia sẻ
-
-Mức độ cô lập quyết định một team có thể ảnh hưởng tới team khác hay không. Cô lập có thể được áp dụng ở nhiều lớp:
-
-- **Account/project/subscription:** tách ranh giới quản trị cloud.
-- **Cluster:** tách control plane hoặc phạm vi vận hành Kubernetes.
-- **Namespace:** phân vùng workload, quota và policy trong cùng cluster.
-- **Network:** subnet, security group, network policy và routing.
-- **Identity:** role, service account và workload identity riêng.
-- **Data:** database/schema/bucket riêng, quyền truy cập và encryption.
-- **Pipeline và secret:** tách quyền, credential và biến môi trường.
-
-Không phải môi trường nào cũng cần một cluster riêng. Namespace có thể đủ cho workload development có rủi ro thấp nếu network, RBAC, quota và admission policy được cấu hình đúng. Production hoặc workload có yêu cầu cách ly cao có thể cần account, cluster hoặc network boundary riêng.
-
-### Môi trường dùng chung và môi trường riêng
-
-| Mô hình | Ưu điểm | Rủi ro / giới hạn | Phù hợp khi |
-|---|---|---|---|
-| Shared environment | Tiết kiệm tài nguyên, dễ quản lý tập trung | Test có thể va chạm dữ liệu, quota hoặc lịch triển khai | Dev/test có mức rủi ro thấp và có quy tắc chia sẻ |
-| Per-team environment | Team tự chủ và ít ảnh hưởng chéo | Tốn tài nguyên và cần quản lý vòng đời | Team có nhu cầu phát triển liên tục |
-| Per-service environment | Cô lập cấu hình và dependency của từng service | Số lượng môi trường tăng nhanh | Service có yêu cầu độc lập hoặc criticality khác nhau |
-| Ephemeral environment | Tạo theo nhu cầu, tự thu hồi sau khi dùng | Cần quản lý TTL, chi phí và dữ liệu | Review app, feature branch và kiểm thử ngắn hạn |
-
-### Tránh chia sẻ trạng thái không an toàn
-
-Nếu nhiều test cùng dùng một database hoặc queue, chúng có thể ghi đè dữ liệu và gây lỗi khó tái hiện. Có thể cô lập bằng database/schema riêng, tenant ID, queue prefix hoặc dataset riêng. Cần kiểm tra rằng isolation thực sự được enforce ở lớp dữ liệu, không chỉ dựa vào tên resource.
-
-## 6. Quản lý cấu hình theo môi trường
-
-Cấu hình cần được tách khỏi artifact và quản lý theo nguồn có thẩm quyền. Một mô hình thường dùng gồm:
-
-- Cấu hình chung cho mọi môi trường.
-- Overlay hoặc profile riêng cho từng môi trường.
-- Secret reference và identity binding.
-- Policy kiểm tra giá trị hợp lệ.
-- Version và lịch sử thay đổi.
-
-Ví dụ cấu hình khai báo:
-
-```yaml
-service: orders-api
-environmentProfiles:
-  development:
-    replicas: 1
-    logLevel: debug
-    databaseRef: orders-db-dev
-    publicIngress: false
-  staging:
-    replicas: 2
-    logLevel: info
-    databaseRef: orders-db-staging
-    publicIngress: false
-  production:
-    replicas: 4
-    logLevel: info
-    databaseRef: orders-db-production
-    publicIngress: true
-    backupPolicy: production-standard
-```
-
-Đây là ví dụ minh họa. Cấu hình thật cần xác định schema, giá trị cho phép, nguồn secret và policy cho từng môi trường. Không lưu mật khẩu hoặc token trực tiếp trong file cấu hình; `databaseRef` nên là định danh hoặc tham chiếu tới tài nguyên/secret được quản lý.
-
-### Thay đổi cấu hình cũng là thay đổi cần kiểm soát
-
-Một thay đổi replica, ingress, database endpoint hoặc feature flag có thể làm thay đổi hành vi và chi phí. Cấu hình nên được review, version hóa và liên kết với deployment. Production cần quy tắc approval và audit phù hợp; development có thể cho phép tự phục vụ rộng hơn trong quota.
-
-Không nên dùng cùng một credential ở mọi môi trường. Mỗi môi trường nên có identity và secret scope riêng để sự cố hoặc lộ credential ở development không tự động mở quyền sang production.
-
-## 7. Quản lý dữ liệu giữa các môi trường
-
-Dữ liệu là một trong những khác biệt quan trọng nhất giữa dev/test/staging và production. Dữ liệu production có thể chứa thông tin cá nhân, bí mật kinh doanh hoặc dữ liệu chịu ràng buộc pháp lý. Không nên sao chép dữ liệu production nguyên trạng sang môi trường ít kiểm soát hơn.
-
-Các lựa chọn thường gặp:
-
-- **Synthetic data:** dữ liệu giả lập được tạo theo schema và phân phối phù hợp.
-- **Seed data:** tập dữ liệu nhỏ, cố định để tái tạo test case.
-- **Masked data:** dữ liệu được biến đổi để giảm khả năng nhận diện cá nhân hoặc thông tin nhạy cảm.
-- **Tokenized data:** giá trị nhạy cảm được thay bằng token và chỉ hệ thống được phép mới có thể ánh xạ lại.
-- **Sanitized snapshot:** bản sao đã qua kiểm tra, loại bỏ hoặc biến đổi trường nhạy cảm theo quy trình được phê duyệt.
-
-Chọn phương pháp theo mục tiêu kiểm thử và phân loại dữ liệu. Masking không tự động bảo đảm dữ liệu đã vô danh hoàn toàn; cần đánh giá khả năng tái nhận diện và các trường có thể kết hợp với nhau.
-
-### Quy trình tạo và làm mới dữ liệu test
-
-Một quy trình an toàn có thể gồm:
-
-1. Xác định mục đích test và trường dữ liệu thực sự cần.
-2. Chọn synthetic data hoặc nguồn dữ liệu được phép sử dụng.
-3. Áp dụng masking/tokenization theo policy nếu dữ liệu bắt nguồn từ production.
-4. Kiểm tra dữ liệu sau biến đổi và quyền truy cập.
-5. Gắn nhãn dataset, phiên bản, nguồn và thời hạn sử dụng.
-6. Làm mới hoặc thu hồi dữ liệu theo retention policy.
-
-Không nên đưa production credential hoặc endpoint production vào test chỉ để dữ liệu có vẻ giống thật. Môi trường test cần phụ thuộc và quyền riêng, có thể dùng stub hoặc sandbox cho dịch vụ bên ngoài.
-
-## 8. Ephemeral environments và preview environments
-
-Ephemeral environment là môi trường được tạo trong thời gian ngắn cho một mục đích cụ thể, ví dụ một pull request, feature branch hoặc buổi kiểm thử. Khi mục đích kết thúc, môi trường được thu hồi tự động theo TTL hoặc sự kiện đóng PR.
-
-Một luồng preview environment có thể là:
-
-```mermaid
-flowchart TD
-    PR["Pull request opened"] --> REQUEST["IDP nhận yêu cầu môi trường tạm"]
-    REQUEST --> POLICY["Kiểm tra quota, quyền và TTL"]
-    POLICY --> CREATE["Tạo namespace / dependency tạm"]
-    CREATE --> DEPLOY["Deploy artifact của PR"]
-    DEPLOY --> URL["Trả preview URL và trạng thái"]
-    URL --> REVIEW["Review và kiểm thử"]
-    REVIEW --> CLOSE["PR merged / closed hoặc TTL hết hạn"]
-    CLOSE --> CLEAN["Thu hồi tài nguyên và dữ liệu tạm"]
-    CLEAN --> REPORT["Ghi kết quả cleanup và chi phí"]
-```
-
-Ephemeral environment giúp review giao diện và tích hợp trong bối cảnh gần thực tế, nhưng cần giới hạn:
-
-- TTL mặc định và khả năng gia hạn có kiểm soát.
-- Quota theo team hoặc số lượng PR đồng thời.
-- Không cấp quyền production hoặc dùng dữ liệu nhạy cảm.
-- Giới hạn tài nguyên và network exposure.
-- Tên resource có định danh duy nhất theo PR.
-- Cleanup idempotent và có cơ chế phát hiện tài nguyên mồ côi.
-- Chi phí dự kiến và cảnh báo khi môi trường tồn tại quá lâu.
-
-Không nên giả định sự kiện đóng PR luôn đến được IDP. Reconciliation định kỳ cần tìm môi trường đã hết hạn hoặc không còn owner và thu hồi theo policy.
-
-## 9. Promotion, migration và rollback
-
-Promotion giữa môi trường cần có điều kiện đầu vào và bằng chứng kiểm tra. Một release có thể cần test pass, image scan, approval, thay đổi database tương thích và xác nhận capacity trước khi được promote.
-
-### Promotion theo artifact và cấu hình
-
-Artifact nên giữ nguyên digest qua các môi trường; cấu hình môi trường được cung cấp riêng. Mỗi lần promotion tạo một record gắn artifact, environment, config revision, policy result và người/automation khởi tạo.
-
-Điều này giúp trả lời:
-
-- Artifact nào đang chạy ở staging và production?
-- Hai môi trường đang khác nhau ở cấu hình nào?
-- Test và security scan nào đã chạy trên artifact này?
-- Ai đã phê duyệt promotion production?
-- Có thể quay lại artifact hoặc config revision nào?
-
-### Database migration
-
-Database migration cần được xem xét riêng vì thay đổi schema có thể ảnh hưởng phiên bản ứng dụng cũ và mới. Một chiến lược an toàn thường dùng là expand-and-contract:
-
-1. Thêm cấu trúc mới theo cách vẫn tương thích với ứng dụng hiện tại.
-2. Triển khai ứng dụng có thể đọc/ghi theo cấu trúc mới trong giai đoạn chuyển tiếp.
-3. Chuyển dữ liệu hoặc backfill nếu cần.
-4. Xác minh không còn consumer dùng cấu trúc cũ.
-5. Loại bỏ cấu trúc cũ trong một release sau.
-
-Không phải migration nào cũng có thể rollback đơn giản. Trước khi production migration, cần xác định backup, restore point, thời gian lock, dung lượng, tác động tới traffic và phương án xử lý nếu migration dừng giữa chừng.
-
-### Rollback ứng dụng và cấu hình
-
-Rollback ứng dụng có thể là deploy lại artifact trước đó. Rollback cấu hình có thể khôi phục config revision cũ. Tuy nhiên, rollback chỉ an toàn khi artifact cũ tương thích với trạng thái dữ liệu và API hiện tại. Vì vậy, cần kiểm thử tương thích ngược và xác định rõ điều kiện rollback trước khi phát hành.
-
-## 10. Quyền truy cập và policy theo môi trường
-
-Môi trường khác nhau cần mức quyền khác nhau. Developer có thể tự triển khai development trong quota; staging có thể cần service owner hoặc pipeline identity; production thường giới hạn quyền trực tiếp và ưu tiên deployment qua pipeline được kiểm soát.
-
-| Hành động | Development | Test / Staging | Production |
-|---|---|---|---|
-| Tạo tài nguyên | Self-service trong quota | Theo profile và policy | Qua workflow được phê duyệt |
-| Thay đổi cấu hình | Linh hoạt trong giới hạn | Review theo mức ảnh hưởng | Approval và audit theo change policy |
-| Truy cập dữ liệu | Synthetic hoặc dữ liệu dev | Dataset đã kiểm soát | Theo quyền nghiệp vụ và nguyên tắc tối thiểu |
-| Truy cập shell/console | Có thể cấp cho developer theo policy | Giới hạn theo vai trò | Rất hạn chế, có audit và thời hạn |
-| Secret | Scope riêng cho dev | Secret riêng cho test | Secret production qua secret manager và identity chuyên biệt |
-| Xóa tài nguyên | Có thể tự phục vụ trong quota | Theo owner và retention | Theo change/decommission workflow |
-
-Bảng này là ví dụ; quyền cụ thể phải dựa trên mô hình tổ chức. Không nên dùng tên môi trường làm cơ chế bảo mật duy nhất. Backend cần xác thực principal, resource, action và context; policy phải được thực thi ở API và lớp thực thi.
-
-### Tách biệt identity và secret
-
-Mỗi môi trường nên dùng workload identity hoặc service account riêng. Một service chạy trong development không nên có credential cho database production. Nếu pipeline cần promote artifact, quyền deploy production chỉ nên được cấp cho identity của pipeline hoặc controller theo phạm vi và thời hạn đã định.
-
-Secret cần có scope, rotation và audit riêng. Không tái sử dụng secret giữa môi trường để tiện cấu hình; việc đó làm tăng phạm vi ảnh hưởng khi credential bị lộ.
-
-## 11. Quản lý vòng đời và drift môi trường
-
-Môi trường có thể được tạo, cập nhật, tạm dừng, làm mới và ngừng sử dụng. IDP cần ghi nhận owner, mục đích, profile, thời hạn và trạng thái tài nguyên để tránh môi trường mồ côi hoặc cấu hình không còn được hỗ trợ.
-
-Một mô hình vòng đời có thể gồm:
-
-- `REQUESTED`: đã gửi yêu cầu tạo.
-- `PROVISIONING`: đang cấp phát tài nguyên.
-- `READY`: đạt điều kiện sẵn sàng.
-- `DEGRADED`: một phần phụ thuộc hoặc cấu hình không khỏe.
-- `SUSPENDED`: tạm dừng theo policy hoặc yêu cầu owner.
-- `DECOMMISSIONING`: đang thu hồi tài nguyên.
-- `DECOMMISSIONED`: đã thu hồi và lưu metadata lịch sử.
-
-Trạng thái này mô tả vòng đời môi trường, tách biệt với trạng thái deployment hoặc health của từng service. Một môi trường có thể `READY` nhưng một deployment bên trong đang lỗi; catalog cần biểu diễn hai cấp trạng thái riêng.
-
-### Drift detection
-
-Drift xảy ra khi cấu hình thực tế khác cấu hình mong muốn do thay đổi thủ công, automation khác hoặc provider update. Controller có thể so sánh desired/effective state với observed state và quyết định:
-
-- Tự động reconcile với thay đổi an toàn.
-- Cảnh báo và yêu cầu owner review.
-- Chuyển sang approval khi thay đổi ảnh hưởng production.
-- Ghi nhận ngoại lệ có thời hạn nếu thay đổi được chấp thuận.
-
-Không nên ghi đè mọi thay đổi thủ công mà không xét ownership của field và rủi ro. Cần lưu config revision, thời điểm quan sát và audit để giải thích tại sao môi trường bị thay đổi.
-
-### Decommission an toàn
-
-Trước khi thu hồi môi trường, workflow nên xác minh owner, dependency, dữ liệu, backup, retention và consumer còn hoạt động. Với môi trường tạm, cleanup có thể tự động sau TTL; với staging hoặc production, cần quy trình xác nhận riêng. Nếu cleanup thất bại một phần, IDP cần lưu danh sách tài nguyên còn tồn tại và tiếp tục xử lý thay vì đánh dấu đã xóa toàn bộ.
-
-## 12. Mô hình metadata cho môi trường
-
-Một environment entity có thể lưu metadata như sau:
-
-```yaml
-apiVersion: platform.example/v1
-kind: Environment
+- **Environment class/type:** development, testing, preproduction, production — mô tả mục đích và profile chính sách.
+- **Environment instance:** một ngữ cảnh cụ thể được cấp cho team/workload, ví dụ checkout-test-pr-217 hoặc payments-prod-ap-southeast.
+- **Execution target:** project/account/cluster/namespace/region mà instance sử dụng.
+- **Deployment:** một phiên bản artifact và cấu hình cụ thể được triển khai vào environment instance.
+- **Resource binding:** database, queue, secret reference, identity, bucket và các tài nguyên được gắn với service/environment.
+- **Policy profile:** quyền, quota, network, release gates, retention và tiêu chí vận hành tương ứng.
+
+Không nên dùng một trường duy nhất tên environment để đồng thời chứa class, cluster name, region và tenant. Một mô hình hỗn hợp như vậy khó cho tự phục vụ, phân quyền và truy vết chi phí.
+
+### Ví dụ một tổ chức có nhiều instance
+
+| Environment class | Instance ví dụ | Execution target | Ghi chú |
+| --- | --- | --- | --- |
+| Development | dev-alice-orders | Namespace trong sandbox cluster | Tạm thời, thuộc developer/team. |
+| Development | checkout-dev-shared | Project cloud dành cho nhóm | Chia sẻ, có giới hạn và quyền nhóm. |
+| Testing | orders-pr-217 | Namespace được tạo theo PR | Tự xóa sau khi PR đóng, dữ liệu giả. |
+| Testing | orders-loadtest | Runtime dành cho performance test | Có lịch và giới hạn để không ảnh hưởng prod. |
+| Pre-production | orders-preprod | Account/cluster staging | Có pipeline giống hành trình production ở các điểm quan trọng. |
+| Production | orders-prod-region-a | Cluster production vùng A | Một phần của production footprint. |
+| Production | orders-prod-region-b | Cluster production vùng B | Có thể dùng cho dự phòng hoặc phục vụ lưu lượng. |
+
+Nhiều instance có thể cùng class, và một instance có thể chứa nhiều service nếu chính sách cho phép. **Loại môi trường không phải địa chỉ hạ tầng**.
+
+## 5. Mô hình quan hệ: service, environment, deployment và resource
+
+Trong service catalog và IDP, quan hệ này quan trọng hơn tên folder:
+
+~~~mermaid
+erDiagram
+    TEAM ||--o{ SERVICE : owns
+    SERVICE ||--o{ DEPLOYMENT : has
+    ENVIRONMENT ||--o{ DEPLOYMENT : hosts
+    ENVIRONMENT_CLASS ||--o{ ENVIRONMENT : defines_profile
+    DEPLOYMENT }o--|| ARTIFACT : runs
+    ENVIRONMENT ||--o{ RESOURCE_BINDING : contains
+    SERVICE ||--o{ RESOURCE_BINDING : consumes
+    RESOURCE ||--o{ RESOURCE_BINDING : referenced_by
+    ENVIRONMENT ||--o{ EXECUTION_TARGET : maps_to
+    ENVIRONMENT ||--o{ POLICY_DECISION : evaluated_under
+~~~
+
+Sơ đồ biểu diễn **quan hệ khái niệm**. Trong hệ thống thực, một instance có thể ánh xạ một hoặc nhiều execution targets; một resource dùng chung có thể được tham chiếu bởi nhiều service/instances. Resource binding không có nghĩa mỗi service sở hữu một bản sao database.
+
+### Những bội số cần hiểu
+
+1. **Một service → nhiều deployments:** cùng orders-api có thể có staging, production và các preview instances.
+2. **Một environment → nhiều deployments:** một staging dùng chung có thể chứa API, worker, gateway và các dependency.
+3. **Một artifact → nhiều deployments:** cùng digest đã kiểm thử được promote sang các môi trường khác với cấu hình thích hợp.
+4. **Một resource → nhiều bindings:** một broker, cluster hoặc database instance có thể có nhiều consumer; quyền xóa không thể suy từ service tạo resource đầu tiên.
+5. **Một environment class → nhiều instances:** testing có thể tạo theo branch/PR, production có thể trải nhiều region.
+6. **Một environment → nhiều target thực thi:** khi cần multi-region hoặc migration hạ tầng, không cần đánh đồng environment ID với cluster ID.
+
+**Environment identity cần ổn định** dù cluster được nâng cấp hoặc service được chuyển vùng. Những khóa ánh xạ như serviceId, environmentId, deploymentId, resourceId và artifactDigest giúp truy vết đúng đối tượng.
+
+## 6. Hợp đồng môi trường (environment contract)
+
+Đội Platform Engineering nên công bố một **hợp đồng tạo/sử dụng môi trường**, thay vì yêu cầu developer hiểu tất cả các trường cloud.
+
+| Nhóm trường | Cần mô tả | Vì sao quan trọng |
+| --- | --- | --- |
+| **Identity và owner** | Environment ID, class, team, cost center, request actor. | Truy vết, phân quyền, trách nhiệm và chi phí. |
+| **Purpose và lifecycle** | Dev/test/preprod/prod, shared hay ephemeral, TTL và điều kiện xóa. | Tránh resource mồ côi và xóa nhầm. |
+| **Topology** | Target/profile, region, tenant, network zone và isolation tier. | Không lộ chi tiết hạ tầng không cần thiết nhưng giữ ranh giới tác động. |
+| **Workload** | Loại service, artifact, config profile và deployment strategy. | Đảm bảo cách triển khai được hỗ trợ. |
+| **Data** | Data classification, nguồn dữ liệu, retention, backup và restore policy. | Ngăn sao chép dữ liệu không hợp lệ. |
+| **Access** | RBAC, workload identity, secret references, approval profile. | Quyền theo actor/action/environment. |
+| **Resources** | Plans, quota, limit, resource ownership và dependency. | Kiểm soát capacity và ngân sách. |
+| **Observability** | Logs, metrics, traces, SLI/SLO profile, alert routing, runbook. | Có thể biết trạng thái và xử lý sự cố. |
+| **Release gates** | Test, scan, change approval, progressive rollout và rollback hooks. | Cân bằng tốc độ thay đổi với rủi ro. |
+| **Status** | Accepted, provisioning, ready, degraded, deleting, error và lý do. | Tự phục vụ có thể theo dõi, retry và hỗ trợ. |
+
+### Ví dụ khai báo mang tính minh họa
+
+Đây là một schema **giả định để giải thích thiết kế**, không phải API chuẩn của Kubernetes hay một IDP cụ thể:
+
+~~~yaml
+apiVersion: platform.example.org/v1alpha1
+kind: EnvironmentRequest
 metadata:
-  name: orders-api-staging
-  id: env-73a1
-  owner: team-commerce
-  service: orders-api
+  name: checkout-test-pr-217
 spec:
-  type: staging
-  profile: standard-staging-v2
+  environmentClass: testing
+  ownerTeam: team-checkout
+  purpose: pull-request-integration
+  lifecycle:
+    mode: ephemeral
+    ttlHours: 48
+    cleanupOn: pull-request-closed
+  targetProfile: shared-sandbox
   region: region-a
-  artifactPolicy: immutable-promotion
-  dataProfile: synthetic-or-masked
-  accessProfile: team-and-pipeline
-  ttl: null
-  dependencies:
-    - resource: orders-db-staging
-    - resource: orders-queue-staging
-status:
-  phase: Ready
-  configRevision: 18
-  lastReconciledAt: "2026-12-01T09:30:00Z"
-```
+  data:
+    classification: synthetic
+    fixtureSet: orders-contract-tests-v3
+  access:
+    developerRole: contributor
+    workloadIdentityProfile: test-restricted
+  resources:
+    cpuPlan: small
+    databasePlan: ephemeral-small
+  observability:
+    profile: test-standard
+~~~
 
-Đây là ví dụ mô hình dữ liệu, không phải schema bắt buộc. `type` mô tả mục đích; `profile` tham chiếu cấu hình chuẩn; `dataProfile` cho biết loại dữ liệu; `accessProfile` xác định mô hình truy cập; `dependencies` liên kết tới tài nguyên khác. `status` phản ánh trạng thái môi trường, còn trạng thái deployment của service nên được theo dõi riêng.
+Một request tương tự cho **production** có thể bị từ chối nếu người dùng không có quyền, thiếu owner, region không phù hợp hoặc policy yêu cầu phê duyệt và bảo vệ dữ liệu bổ sung. **Không nên cho phép chỉ đổi environmentClass từ testing sang production để vượt qua các guardrails**.
 
-Metadata nên có source of truth và owner rõ ràng. Khi owner, profile hoặc dependency thay đổi, IDP cần ghi lịch sử và đồng bộ với service catalog. Với ephemeral environment, cần thêm expiry time và liên kết PR hoặc request tạo môi trường.
+### Trả trạng thái như một tác vụ bất đồng bộ
 
-## 13. Đo lường chất lượng môi trường
+~~~json
+{
+  "requestId": "env-req-217",
+  "environmentId": "checkout-test-pr-217",
+  "environmentClass": "testing",
+  "status": "provisioning",
+  "statusUrl": "https://platform.example.org/environments/checkout-test-pr-217",
+  "ownerTeam": "team-checkout"
+}
+~~~
 
-Nhóm nền tảng nên đo cả tốc độ cấp phát, độ tin cậy và chi phí vòng đời.
+Địa chỉ và định danh chỉ phục vụ minh họa. **Provisioning không đồng nghĩa Ready**. Khi tạo xong, phải kiểm tra các điều kiện cần thiết: network/IAM có hiệu lực, database và secrets reference dùng được, runtime target sẵn sàng và policy đã được áp dụng.
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Environment provisioning time | Thời gian từ yêu cầu đến khi môi trường đạt `READY` |
-| Environment availability | Tỷ lệ thời gian môi trường có thể phục vụ mục đích đã định |
-| Configuration drift rate | Tỷ lệ môi trường có sai lệch so với cấu hình mục tiêu |
-| Environment reuse rate | Mức tái sử dụng môi trường dùng chung thay vì tạo mới |
-| Ephemeral cleanup success | Tỷ lệ môi trường tạm được thu hồi đúng hạn |
-| Orphan environment count | Số môi trường không có owner hoặc không còn liên kết hợp lệ |
-| Cost per environment | Chi phí theo team, service, loại và thời gian tồn tại |
-| Promotion success rate | Tỷ lệ promotion hoàn tất qua các checkpoint |
-| Environment-related incident rate | Sự cố do khác biệt cấu hình, dữ liệu hoặc quyền giữa môi trường |
+## 7. Mức cô lập: một phần của hợp đồng chứ không chỉ cấu hình mạng
 
-Metric cần được phân tích theo loại môi trường. Thời gian cấp phát dev có thể là mục tiêu trải nghiệm; availability của production là mục tiêu độ tin cậy; cleanup success quan trọng với ephemeral environment. Gộp mọi môi trường vào một con số có thể che mất vấn đề ở nhóm quan trọng.
+**Isolation** trả lời “lỗi, thay đổi hoặc quyền của môi trường này có thể ảnh hưởng nơi nào?”. Nó cần được đánh giá trên nhiều chiều:
 
-## 14. Những lỗi mô hình hóa thường gặp
+| Chiều cô lập | Câu hỏi thiết kế | Cơ chế tham khảo |
+| --- | --- | --- |
+| **Compute** | Một workload tăng tải có làm cạn tài nguyên của workload khác? | Cluster/pool riêng, quotas, limits, node isolation. |
+| **Network** | Môi trường test có thể gọi hoặc kết nối resource production? | Network policies, accounts/VPC, firewall, private endpoints. |
+| **Identity** | Credential dev có thể ghi production không? | IAM roles tách scope, federation, short-lived credentials. |
+| **Data** | Có thể truy cập hoặc làm thay đổi dữ liệu thật? | Database riêng, data access controls, masking/synthetic data. |
+| **CI/CD control plane** | Một pipeline test có quyền phát hành prod? | Protected environments, separation of duties, scoped tokens. |
+| **Observability** | Logs/metrics giữa tenants có lộ dữ liệu không? | RBAC, tenant isolation, retention và labels chuẩn. |
+| **Cost/capacity** | Test có chiếm hết quota hoặc ngân sách chung? | Budgets, per-team quota, TTL, scheduling, throttling. |
+| **Failure domain** | Sự cố control plane, zone, region có lan rộng? | Phân vùng vùng triển khai, shared vs dedicated infrastructure. |
 
-| Lỗi | Hệ quả | Cách cải thiện |
-|---|---|---|
-| Tạo nhiều môi trường nhưng không có mục đích khác nhau | Tăng chi phí và công việc vận hành | Xác định mục tiêu kiểm chứng cho từng loại |
-| Coi staging phải giống production ở mọi chi tiết | Chi phí cao và khó duy trì | Chọn parity theo yếu tố ảnh hưởng đến kết quả kiểm thử |
-| Build lại artifact ở từng môi trường | Nội dung chạy có thể khác nhau dù cùng release | Build once, promote cùng artifact digest |
-| Dùng chung secret giữa dev và prod | Mở rộng phạm vi ảnh hưởng khi lộ credential | Tách identity và secret scope |
-| Sao chép production data nguyên trạng sang test | Rủi ro riêng tư và tuân thủ | Synthetic, masking hoặc sanitized dataset |
-| Không giới hạn ephemeral environment | Tài nguyên và chi phí tồn đọng | TTL, quota, cleanup và orphan reconciliation |
-| Dùng chung test data không cô lập | Test ảnh hưởng lẫn nhau và khó tái hiện | Dataset/schema/tenant riêng hoặc reset có kiểm soát |
-| Chỉ dựa vào tên `prod` để bảo vệ | Có thể gọi API trực tiếp vượt qua giao diện | Enforce authorization và policy ở backend |
-| Xóa môi trường mà không kiểm tra dependency | Mất dữ liệu hoặc làm hỏng consumer | Dependency review, backup và decommission workflow |
+### Các cấp tách biệt thường gặp
 
-## Câu hỏi tự kiểm tra
+1. **Cùng runtime, khác namespace/project:** chi phí thấp, cấp nhanh, nhưng có thể chia sẻ control plane và failure domain.
+2. **Khác node pool hoặc network segment:** giảm một số tác động tài nguyên/mạng; chưa tách hoàn toàn quản trị.
+3. **Khác cluster hoặc account:** tăng mức cô lập và khả năng kiểm soát, đồng thời tăng chi phí và gánh vận hành.
+4. **Khác region/provider:** phục vụ yêu cầu data locality hoặc disaster recovery, nhưng có rủi ro độ trễ và phức tạp điều phối.
 
-1. Loại môi trường và instance môi trường khác nhau như thế nào?
-2. Mỗi môi trường dev, test, staging, pre-production và production phục vụ mục tiêu kiểm chứng nào?
-3. Khi nào tổ chức cần cả staging và pre-production, và khi nào một môi trường là đủ?
-4. Vì sao nên build artifact một lần và promote cùng digest qua các môi trường?
-5. Những yếu tố nào cần parity và những yếu tố nào có thể khác nhau theo mục đích kiểm thử?
-6. Khi nào namespace isolation đủ và khi nào cần account, cluster hoặc network boundary riêng?
-7. Dữ liệu nào được phép dùng trong test và quy trình masking/synthetic data cần kiểm chứng gì?
-8. Ephemeral environment cần TTL, quota và cleanup như thế nào để tránh tài nguyên mồ côi?
-9. Quyền, identity và secret cần khác nhau ra sao giữa development và production?
-10. Làm thế nào để phát hiện drift, promotion lỗi và môi trường không còn owner?
+Không có quy tắc rằng **mỗi environment class phải có đúng một cluster riêng**. Chọn cấp cô lập theo dữ liệu, tác động sự cố, quyền, compliance, SLO và chi phí. Các môi trường production có rủi ro cao thường cần ranh giới mạnh hơn một sandbox dev, nhưng quyết định phải có cơ sở.
 
-Mô hình môi trường rõ ràng giúp IDP cung cấp đúng phạm vi thực thi cho từng giai đoạn phát triển. Khi mục đích, isolation, cấu hình, dữ liệu, quyền và luồng promotion được chuẩn hóa, lập trình viên có thể tự phục vụ nhanh hơn; nhóm nền tảng có thể quản lý chi phí và trạng thái; còn nhóm vận hành có đủ thông tin để bảo vệ production và duy trì độ tin cậy.
+## 8. Configuration và secrets phải gắn với môi trường, không gắn cứng vào artifact
+
+Một ứng dụng có thể dùng cùng mã nguồn và artifact nhưng cần **endpoint, feature flags, sizing, secret references và chính sách lưu dữ liệu khác nhau** theo environment.
+
+Một thiết kế lành mạnh tách ba phần:
+
+- **Immutable artifact:** bản đã build, kiểm thử, scan và ký/ghi nhận theo digest.
+- **Non-secret configuration:** giá trị được quản lý theo service/environment, có version, validation và quyền thay đổi.
+- **Secrets và workload identity:** được cấp qua hệ thống có thẩm quyền, không nhúng vào image hoặc repository.
+
+### Ví dụ cấu hình theo môi trường
+
+~~~yaml
+# Ví dụ cấu hình minh họa, không chứa secrets.
+serviceId: orders-api
+configProfiles:
+  testing:
+    logLevel: debug
+    upstreamMode: stub
+    replicas: 1
+    maxCheckoutAmountForTest: 1000
+  preproduction:
+    logLevel: info
+    upstreamMode: sandbox-external
+    replicas: 2
+  production:
+    logLevel: info
+    upstreamMode: live
+    replicas: 6
+    featureFlags:
+      newCheckoutFlow: false
+~~~
+
+Các giá trị như maxCheckoutAmountForTest là **tham số của ứng dụng**, không phải policy nền tảng. Platform cung cấp cơ chế phân phối, kiểm tra schema, audit và rollback cấu hình; application owner quyết định ngữ nghĩa nghiệp vụ của từng trường.
+
+### Nguyên tắc thiết kế
+
+1. **Không rebuild cùng mã chỉ để đổi endpoint** nếu có thể cung cấp config theo môi trường. Cùng artifact giúp hạn chế drift do biên dịch/build khác nhau.
+2. **Không nhúng mật khẩu, token hoặc private key vào image, Git hay response API.** Dùng secret references và hệ thống bảo vệ phù hợp.
+3. **Không sao chép identity production sang staging.** Mỗi môi trường cần phạm vi quyền riêng và nguyên tắc ít quyền nhất.
+4. **Có version và audit cho config.** Mọi thay đổi quan trọng phải truy được actor, giá trị thay đổi và thời điểm.
+5. **Xác định cách áp dụng thay đổi:** hot reload hay restart/rollout; cách xử lý khi config mới không tương thích.
+6. **Chặn thay đổi ngoài policy** tại backend/IAM/CI/CD; ẩn tùy chọn trong portal chưa đủ.
+
+**Cần thận trọng:** các environment có thể khác nhau có chủ đích; “parity” không có nghĩa dùng cùng secrets, traffic, data hoặc quyền.
+
+## 9. Quản lý dữ liệu test và preprod an toàn
+
+Phát triển và kiểm thử cần dữ liệu có ý nghĩa để phát hiện lỗi, nhưng **lấy bản sao nguyên vẹn dữ liệu production** là lựa chọn nguy hiểm về bảo mật, quyền riêng tư và tuân thủ.
+
+### Các chiến lược dữ liệu
+
+| Chiến lược | Giá trị | Rủi ro / điều kiện |
+| --- | --- | --- |
+| **Synthetic fixtures** | Dữ liệu giả có thể tái tạo; phù hợp unit/integration/e2e. | Có thể bỏ sót phân bố và trường hợp hiếm. |
+| **Deterministic seeded data** | Lặp lại kết quả test, dễ debug và reset. | Phải version bộ dữ liệu với test/spec. |
+| **Generated representative datasets** | Mô phỏng volume, edge cases, kích thước và quan hệ dữ liệu. | Cần thiết kế để đủ đại diện, tránh sinh dữ liệu vô nghĩa. |
+| **De-identified/masked production-derived data** | Có thể giữ đặc tính phân bố cần kiểm chứng. | Masking đơn thuần có thể vẫn cho phép tái nhận dạng; cần đánh giá bảo mật và pháp lý. |
+| **Isolated external sandbox** | Thử tích hợp với payment/email/partner APIs. | Phải ngăn side effects, chi phí và gửi dữ liệu khách hàng thật. |
+| **Read-only hoặc replay có kiểm soát** | Giúp tái hiện lỗi khó trong phạm vi được duyệt. | Quyền, lưu giữ, rò rỉ dữ liệu và side effects phải được kiểm soát chặt. |
+
+### Những ranh giới dữ liệu phải hỏi
+
+- Đâu là **nguồn dữ liệu** và ai có quyền sao chép/xử lý?
+- Dữ liệu có chứa thông tin nhận dạng, tài chính, bí mật kinh doanh hay thông tin nhạy cảm khác?
+- Mục tiêu kiểm thử có cần độ chính xác như production không, hay synthetic data đã đủ?
+- Cơ chế masking/anonymization có **kiểm chứng rủi ro tái nhận dạng** không?
+- Có cơ chế reset, retention, xóa, TTL và audit khi môi trường hết hạn không?
+- Có nguy cơ gửi email/SMS, tính tiền hoặc cập nhật hệ thống bên ngoài thật từ test không?
+
+Golden path nên mặc định **synthetic data** và tích hợp sandbox; mọi ngoại lệ dùng dữ liệu nguồn production phải đi qua phê duyệt và kiểm soát thực tế thích hợp.
+
+## 10. Preprod parity: giống production ở điều gì?
+
+Tiền sản xuất thường được kỳ vọng “giống production”, nhưng sao chép mọi thứ 1:1 có thể rất đắt, khó khả thi và không an toàn. Câu hỏi tốt hơn: **những khác biệt nào có thể làm bài kiểm tra phát hành mất hiệu lực?**
+
+| Khía cạnh | Nên tương đồng ở preprod | Có thể khác khi đã hiểu rủi ro |
+| --- | --- | --- |
+| **Build artifact** | Cùng digest với candidate sẽ promote. | Không nên rebuild chỉ để đổi môi trường. |
+| **Runtime và phiên bản** | Runtime family, cấu hình networking và cơ chế rollout quan trọng. | Số replicas, cấu hình capacity có thể nhỏ hơn. |
+| **Schema và migration** | Phiên bản schema và đường migration có thể kiểm thử. | Kích thước dữ liệu có thể nhỏ hơn; cần test riêng cho hiệu năng ở scale. |
+| **Auth/IAM model** | Cùng nguyên tắc identity, role, least privilege và enforcement. | Tài khoản/quyền cụ thể phải tách khỏi production. |
+| **External integrations** | Cùng contract/API version và quy trình lỗi quan trọng. | Sandbox endpoints, test accounts, mô phỏng side effects. |
+| **Telemetry** | Logging, tracing, health, alerts cần để kiểm chứng release. | Retention, sampling, alert routing có thể khác có chủ đích. |
+| **Data behavior** | Các edge cases, quan hệ và kích thước quan trọng cho test. | Dữ liệu khách hàng thật, bí mật và retention không nên sao chép bừa bãi. |
+| **Security controls** | Các kiểm tra production liên quan release và IAM. | Mức độ truy cập người dùng có thể khác để cho phép kiểm thử. |
+
+Preprod có thể **phát hiện nhiều lỗi trước production**, nhưng không thay thế kiểm chứng ở production: traffic, dữ liệu, quota, dependency, network và hành vi người dùng có thể khác. Vì vậy deployment production nên có telemetry và rollout có kiểm soát.
+
+### Tránh “staging được dùng như production bí mật”
+
+Nếu staging phục vụ người dùng thật, lưu dữ liệu nhạy cảm hoặc trở thành dependency bắt buộc của production, nó cần được **phân loại và bảo vệ theo rủi ro thực**. Tên staging không làm giảm trách nhiệm bảo mật hoặc độ tin cậy.
+
+## 11. Dòng phát hành: build một lần, promote có kiểm soát
+
+Một nguyên tắc có ích là **build một artifact bất biến**, kiểm tra nó ở các bước phù hợp, rồi promote **cùng artifact digest** qua môi trường trong khi cấu hình được quản lý riêng.
+
+~~~mermaid
+flowchart LR
+    COMMIT["Commit / Pull request"]
+    BUILD["Build + tests + scan"]
+    ART["Immutable artifact + digest"]
+    TEST["Testing environment"]
+    PRE["Pre-production"]
+    GATE{"Production policy gates"}
+    PROD["Production rollout"]
+    OBS["SLI / health / alerts"]
+    COMMIT --> BUILD --> ART
+    ART --> TEST
+    TEST -->|"đạt test / contract"| PRE
+    PRE -->|"smoke / readiness / migration checks"| GATE
+    GATE -->|"đạt quyền, policy, risk"| PROD
+    PROD --> OBS
+    GATE -->|"không đạt"| HOLD["Giữ release, khắc phục"]
+    OBS -->|"degraded"| MIT["Stop rollout / mitigate / rollback"]
+~~~
+
+Đây là **một lộ trình tham khảo**, không phải chuỗi bắt buộc cho mọi ứng dụng. Ví dụ môi trường preview có thể build artifact riêng cho nhánh, còn production candidate phải được xác định và kiểm thử. Cổng phê duyệt theo rủi ro có thể khác nhau, và bản vá khẩn cấp có thể có lộ trình được kiểm soát riêng.
+
+### Điều phải giữ xuyên suốt
+
+1. **Artifact identity:** digest/version được truy vết từ build tới từng deployment.
+2. **Provenance:** commit, pipeline run, kết quả kiểm thử và scan đi kèm release.
+3. **Configuration profile:** mỗi môi trường có config và secrets khác nhau đúng chính sách.
+4. **Authorization:** ai được promote, approve, đổi config hoặc rollback?
+5. **Evidence:** policy version, test reports, change record và đánh giá rủi ro khi cần.
+6. **Observed rollout state:** backend xác nhận deployment thực sự sẵn sàng, không chỉ accepted.
+
+### Tại sao không build lại tại mỗi môi trường?
+
+Nếu cùng commit được build nhiều lần với dependency hay cấu hình khác, artifact đem lên production có thể không còn là artifact đã kiểm thử ở preprod. **Promote digest** hạn chế lớp rủi ro này, dù vẫn phải kiểm chứng khác biệt config, dữ liệu và hạ tầng.
+
+## 12. Cổng bảo vệ và quyền theo môi trường
+
+Một môi trường cần **policy profile** để developer biết điều gì được tự phục vụ và điều gì yêu cầu kiểm tra/ủy quyền bổ sung.
+
+| Hành động | Development | Testing | Pre-production | Production |
+| --- | --- | --- | --- | --- |
+| **Tạo environment** | Thường self-service trong quota. | CI/team tự tạo theo profile đã được duyệt. | Quyền nhóm phù hợp, có kiểm soát. | Quyền hạn hẹp, yêu cầu về risk và ownership. |
+| **Deploy** | Linh hoạt, tối ưu vòng phản hồi. | CI theo test contracts. | Release candidate đã kiểm tra. | Artifact được xác minh, policy và approval theo rủi ro. |
+| **Đọc secrets** | Secrets riêng, quyền tối thiểu. | Workload/test identity được giới hạn. | Tách secrets khỏi prod, audit. | Workload identity/secret access được kiểm soát chặt. |
+| **Xem dữ liệu** | Synthetic hoặc dữ liệu cho phép. | Test fixtures theo phân quyền. | Dữ liệu đại diện đã được phê duyệt/xử lý. | Theo quyền nghiệp vụ và chính sách dữ liệu. |
+| **Thay đổi mạng** | Theo sandbox policy. | Theo test isolation policy. | Review khi tác động lớn. | Chính sách nghiêm ngặt hơn, audit. |
+| **Xóa môi trường** | Có thể tự động sau TTL. | Dọn dẹp theo run/PR. | Theo quy trình và owner. | Kiểm tra dependency, dữ liệu, backup, approval. |
+
+**Bảng không phải chính sách IAM sẵn dùng.** Người có quyền production và phạm vi cụ thể phải được tổ chức quyết định.
+
+### Mô hình authorization
+
+Một quyết định có thể xét:
+
+> **actor × action × environment class/instance × resource × context**
+
+Ví dụ “developer thuộc team-checkout được deploy orders-api lên checkout-dev-shared, nhưng không được trực tiếp xóa database production đang được nhiều service dùng”.
+
+**Quyền phải được thực thi tại API, CI/CD, IAM và runtime** tùy thao tác. Portal có thể ẩn nút không hợp lệ để cải thiện trải nghiệm, nhưng chỉ ẩn nút không tạo ra ranh giới bảo mật.
+
+### Ngoại lệ
+
+Ngoại lệ phải có lý do, owner, phạm vi, thời gian hiệu lực và audit. Không nên dùng một role admin vĩnh viễn để giải quyết mọi yêu cầu lạ; thay vào đó, cấp quyền có giới hạn hoặc một golden path đặc thù được đánh giá.
+
+## 13. Environment lifecycle: tạo, sẵn sàng, sử dụng, thu hồi
+
+Môi trường là một **đối tượng có vòng đời**, không chỉ một bộ tài nguyên được tạo một lần.
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> Requested
+    Requested --> Validating
+    Validating --> Rejected: policy / input invalid
+    Validating --> Provisioning: authorized
+    Provisioning --> Ready: contracts verified
+    Provisioning --> Failed: execution error
+    Failed --> Provisioning: safe retry
+    Ready --> Degraded: health / dependency issue
+    Degraded --> Ready: recovered
+    Ready --> Updating: config / resource change
+    Updating --> Ready: verified
+    Updating --> Failed: error
+    Ready --> Deleting: expiration / approved cleanup
+    Degraded --> Deleting: approved cleanup
+    Deleting --> Deleted: resources reconciled
+    Deleted --> [*]
+    Rejected --> [*]
+~~~
+
+Sơ đồ chỉ là ví dụ. Hệ thống thật cần phân biệt **environment status** với **deployment status**: environment có thể Ready nhưng bản rollout của một service Failed; ngược lại một service healthy không chứng minh mọi resource của environment đều đã được provision đúng.
+
+### Hợp đồng tạo
+
+- Validate actor, owner, class, TTL/quota, target, IAM, data profile trước khi cấp quyền.
+- Có **request ID** và idempotency key để retry không tạo trùng.
+- Theo dõi từng resource đã tạo và lỗi từng bước; hỗ trợ reconcile khi API cloud timeout.
+- Chỉ báo Ready sau khi đạt các tiêu chí kỹ thuật đã công bố.
+
+### Hợp đồng cập nhật
+
+- Quản lý thay đổi config, size, network, policy version, secret reference và target.
+- Cho phép drift detection và biết thay đổi nào cần downtime/restart.
+- Nếu update thất bại một phần, cung cấp trạng thái và đường sửa hoặc rollback phù hợp.
+
+### Hợp đồng thu hồi
+
+- Kiểm tra owner, dependency, dữ liệu/backup và chính sách lưu giữ.
+- Phân biệt xóa **deployment**, **environment** và **resource dùng chung**.
+- Với preview environments, TTL và cleanup tự động có thể là mặc định.
+- Với production, xóa phải có kiểm soát, xác nhận consumer, data retention và audit.
+- Không mặc định việc xóa một namespace sẽ xóa an toàn toàn bộ resource bên ngoài hoặc secrets.
+
+## 14. Preview và ephemeral environments
+
+Môi trường tạm theo branch/pull request có thể rút ngắn thời gian tích hợp và kiểm thử, nhưng dễ tạo tài nguyên mồ côi nếu thiếu vòng đời.
+
+### Ví dụ hành trình một pull request
+
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    participant Git as Git / CI
+    participant API as IDP Environment API
+    participant Pol as IAM / Policy / Quota
+    participant WF as Provisioning workflow
+    participant Run as Runtime / Data fixtures
+
+    Dev->>Git: Mở PR #217
+    Git->>API: Request testing environment cho PR
+    API->>Pol: Kiểm tra owner, quota, TTL, data policy
+    alt Từ chối
+      Pol-->>API: Nguyên nhân
+      API-->>Git: Rejected + cách khắc phục
+    else Hợp lệ
+      Pol-->>API: Authorized
+      API->>WF: Create run với idempotency key
+      API-->>Git: Accepted + request ID
+      WF->>Run: Tạo isolation, database, seed synthetic data
+      Run-->>WF: Ready
+      WF-->>Git: Preview URL + test links
+      Git->>Run: Integration / E2E tests
+      Run-->>Git: Kết quả test
+      Dev->>Git: Merge hoặc close PR
+      Git->>API: Cleanup environment
+      API->>WF: Reconcile & delete theo TTL/policy
+      WF-->>API: Deleted hoặc lỗi cần xử lý
+    end
+~~~
+
+### Cách tránh “rác hạ tầng”
+
+| Cơ chế | Điều cần có |
+| --- | --- |
+| **Stable request identity** | Cùng PR/revision/request không tạo môi trường vô hạn khi CI retry. |
+| **TTL / expiration** | Hạn tồn tại được định nghĩa, có gia hạn hợp lệ khi cần. |
+| **Owner và cost attribution** | Team, project, branch/PR, môi trường và chi phí có thể truy được. |
+| **Quota** | Giới hạn tổng môi trường và tài nguyên đồng thời theo team. |
+| **Cleanup on events** | Merge/close PR kích hoạt cleanup, nhưng có xử lý event bị mất. |
+| **Periodic reconciliation** | Tìm môi trường hết hạn, mồ côi, resource ngoài hạ tầng IDP. |
+| **Data safety** | Synthetic fixtures, sandbox credentials, ngăn gọi payment/email production. |
+| **Observability** | Logs/test results tồn tại đủ lâu cho điều tra nhưng không kéo dài vô hạn. |
+
+Ephemeral environments **không phải lúc nào cần**. Nếu một ứng dụng có chi phí rất cao hoặc nhiều tài nguyên dùng chung khó cô lập, có thể chọn integration test environments chia sẻ với cơ chế reset và phân quyền phù hợp.
+
+## 15. Mapping topology: logic khác vật lý và khác tenant
+
+Mối quan hệ giữa môi trường logic và hạ tầng thực thi thường thay đổi theo thời gian.
+
+~~~mermaid
+flowchart TB
+    subgraph LOGIC["Logical environments"]
+      D["checkout-dev"]
+      T1["orders-test-pr-217"]
+      T2["orders-test-pr-218"]
+      P["orders-preprod"]
+      PROD["orders-production"]
+    end
+    subgraph TARGETS["Execution targets"]
+      SAND["Sandbox cluster / account"]
+      STAGE["Preprod account / cluster"]
+      RA["Production region A"]
+      RB["Production region B"]
+    end
+    D --> SAND
+    T1 --> SAND
+    T2 --> SAND
+    P --> STAGE
+    PROD --> RA
+    PROD --> RB
+~~~
+
+Đây chỉ là **một lựa chọn**. Đối với production multi-region, entity deployment có thể được mô hình hóa theo service + environment + region/target, trong khi environmentId vẫn mô tả mục tiêu production chung. Nếu có nhiều tenant yêu cầu cách ly, cần thêm tenant/scope vào khóa quan hệ và chính sách.
+
+### Anti-pattern: env = cluster name
+
+Giả sử đội vận hành chuyển staging từ cluster-old sang cluster-new. Nếu environment ID đồng thời là cluster name, catalog, IAM, deployment records và dashboards có thể phải đổi đồng loạt. Tách **environment identity** khỏi **execution target mapping** cho phép migration hạ tầng mà không làm thay đổi ý nghĩa của môi trường đối với developer.
+
+### Anti-pattern: environment = branch name
+
+Tên branch có thể đổi, chứa ký tự không hợp lệ hoặc tồn tại lâu ngoài dự kiến. Hệ thống nên có stable instance ID, nhãn nguồn branch/PR và TTL; không dùng branch string làm quyền kiểm soát hoặc resource owner duy nhất.
+
+## 16. Service catalog và quan sát trạng thái theo môi trường
+
+Service catalog giúp developer khám phá service, owner, môi trường nào tồn tại, bản nào đang chạy, logs, dashboards và các tài nguyên liên quan.
+
+Một service entry có thể trả lời:
+
+| Thuộc tính | Ví dụ | Nguồn nên có thẩm quyền |
+| --- | --- | --- |
+| Service identity/owner | orders-api / team-checkout | Team registry và metadata có governance. |
+| Environment class/instance | preproduction / orders-preprod | Environment registry/IDP control plane. |
+| Desired release | Artifact digest được yêu cầu deploy | GitOps desired state hoặc release controller. |
+| Observed release | Artifact digest runtime đang chạy | Runtime/deployment provider. |
+| Resource bindings | Database, queue, secret references | IaC/resource inventory/cloud APIs. |
+| Health/readiness | Deployment ready/degraded | Runtime và monitoring. |
+| SLI/SLO | Latency, availability, error budget | Monitoring/SLI provider. |
+| Policy/assessment | Quota/IAM/backup đạt chuẩn? | Policy evaluator và bằng chứng. |
+| Lifecycle/expiration | Preview hết hạn lúc nào | Environment controller. |
+
+**Không biến catalog thành nguồn sự thật cạnh tranh**: catalog có thể tổng hợp snapshot và deep link, nhưng phải nêu rõ source, observedAt, freshness và scope. Desired release khác observed release; test healthy không chứng minh production healthy.
+
+### Ví dụ trạng thái hai môi trường
+
+~~~json
+{
+  "serviceId": "orders-api",
+  "deployments": [
+    {
+      "environmentId": "orders-preprod",
+      "environmentClass": "preproduction",
+      "desiredArtifact": "sha256:releasecandidate01",
+      "observedArtifact": "sha256:releasecandidate01",
+      "status": "healthy",
+      "source": "runtime-controller",
+      "observedAt": "2026-11-20T09:30:00Z"
+    },
+    {
+      "environmentId": "orders-production",
+      "environmentClass": "production",
+      "desiredArtifact": "sha256:stablebuild02",
+      "observedArtifact": "sha256:stablebuild02",
+      "status": "healthy",
+      "source": "runtime-controller",
+      "observedAt": "2026-11-20T09:29:00Z"
+    }
+  ]
+}
+~~~
+
+Artifact digests và thời điểm ở đây chỉ để minh họa. Hợp đồng thực tế cần định dạng digest hợp lệ cho công cụ mà tổ chức sử dụng. Một service production có nhiều region cũng nên thể hiện trạng thái theo region/target nếu chúng khác nhau.
+
+## 17. Desired state, observed state và configuration drift
+
+Mô hình môi trường phải phân biệt ba thứ:
+
+1. **Desired state:** cấu hình và release mà hệ thống điều khiển muốn có.
+2. **Observed state:** tài nguyên, deployment và hành vi thực tế được các nguồn quan sát.
+3. **Policy state:** điều kiện bắt buộc hoặc đánh giá tuân thủ đối với trạng thái tương ứng.
+
+Ví dụ: GitOps khai báo orders-api production dùng image digest A với 4 replicas. Runtime báo 3 replicas sẵn sàng và một pod liên tục restart. Đây là **drift hoặc trạng thái chưa hội tụ**, không phải chỉ “deploy thành công” hoặc “Git đang đúng”.
+
+### Cần đo và xử lý drift
+
+| Loại drift | Ví dụ | Phản ứng phù hợp |
+| --- | --- | --- |
+| **Release drift** | Desired artifact khác observed artifact. | Truy vết rollout, reconcile và chặn kết luận completed sai. |
+| **Infrastructure drift** | Cloud resource thay đổi ngoài IaC. | Phát hiện, so sánh và review trước khi sửa/xóa. |
+| **Config drift** | Production config đổi trực tiếp nhưng chưa ghi vào nguồn quản lý. | Xác định actor, risk, restore desired hoặc cập nhật có review. |
+| **Policy drift** | Network/IAM/backup không còn đạt kiểm soát. | Phân loại severity, sửa hoặc xin ngoại lệ có audit. |
+| **Metadata drift** | Catalog owner, env target, resource binding cũ. | Đồng bộ từ nguồn có thẩm quyền và báo bản ghi không khớp. |
+
+**Không tự reconcile mù quáng** các thay đổi production có dữ liệu hoặc tác động lớn. Controller nên có policy kiểm soát, cơ chế phát hiện xung đột, audit và đường can thiệp khi cần.
+
+### Không dùng môi trường để “chứa” trạng thái release
+
+Môi trường production tồn tại trước/sau nhiều deployment. Khi rollback từ release B về A, **environment ID không đổi**; deployment/release history thay đổi. Mô hình gộp environment và release thành một đối tượng sẽ gây khó khăn khi truy vết hoặc khôi phục.
+
+## 18. Reliability và vận hành khác nhau theo môi trường
+
+SRE và các nhóm vận hành cần giúp Platform Engineering xác định **thứ gì phải quan sát và mức độ hỗ trợ ra sao** ở từng loại môi trường.
+
+| Chủ đề | Dev/test | Preprod | Prod |
+| --- | --- | --- | --- |
+| **SLO** | Có thể dùng mục tiêu nền tảng/test cụ thể; không mặc định SLO phục vụ khách hàng. | Có mục tiêu cho khả năng kiểm chứng phát hành. | SLI/SLO theo nhu cầu người dùng và mức quan trọng. |
+| **Alerting** | Tập trung lỗi workflow, quota, tài nguyên bị kẹt, test failure. | Tín hiệu lỗi release candidate, readiness và dependency. | Incident/customer impact, SLI burn, saturation và recovery. |
+| **Support** | Có thể theo giờ làm việc, SLA nội bộ tùy thỏa thuận. | Hỗ trợ theo lịch phát hành và mức rủi ro. | On-call và phản ứng theo criticality của service. |
+| **Backup** | Có thể reset dữ liệu giả hoặc lưu trong thời gian ngắn. | Phù hợp kiểm thử restore/migration. | Theo RPO/RTO, retention và chính sách dữ liệu. |
+| **Capacity** | Quota/TTL để bảo vệ tài nguyên dùng chung. | Phù hợp các kiểm tra cần thiết. | Theo tải thật, dự phòng, resilience và kế hoạch mở rộng. |
+| **Audit** | Có log yêu cầu và quyền khi cấp tài nguyên. | Truy vết thử nghiệm release/policy. | Truy vết thay đổi, phân quyền và xử lý sự cố theo chính sách. |
+
+### Hai lớp reliability khác nhau
+
+**SLO của IDP environment capability** có thể đo tỷ lệ yêu cầu tạo môi trường testing hoàn tất đúng contract. **SLO của orders-api production** có thể đo tỷ lệ đặt hàng thành công trong một cửa sổ 30 ngày. Môi trường preprod healthy không thay thế SLO production; workflow platform khỏe không chứng minh ứng dụng không có lỗi nghiệp vụ.
+
+### Tiêu chí “ready” nên rõ
+
+Đối với environment instance: network, identity, resources, config và quyền đã sẵn sàng cho deployment. Đối với deployment: workload đạt health/readiness theo định nghĩa. Đối với end-to-end business flow: test hoặc SLI xác nhận hành vi người dùng. Ba kết luận có liên quan nhưng không đồng nhất.
+
+## 19. Khi có sự cố: tìm đúng environment, artifact và owner
+
+Giả sử orders-api production lỗi 5xx sau một lần rollout. Một mô hình môi trường tốt giúp câu hỏi được trả lời nhanh:
+
+- Sự cố xảy ra ở **environmentId và region nào**, staging có bị ảnh hưởng không?
+- **Desired artifact** và **observed artifact** là gì? Bản trước là gì?
+- Có **config hoặc secret version** nào thay đổi cùng release?
+- Database/queue/network resource nào được gắn với deployment đó?
+- SLI, alerts, incident và log nguồn nào phản ánh tác động?
+- Application team, platform capability owner và on-call có trách nhiệm gì?
+
+### Hợp tác theo nguyên nhân
+
+| Triệu chứng | Chủ thể thường dẫn dắt | Dữ liệu cần truy |
+| --- | --- | --- |
+| Code mới gây lỗi nghiệp vụ | Application owner | Commit/artifact, traces, business metrics và rollback strategy. |
+| Runtime dùng chung không lập lịch được workload | Platform/infra owner | Target, quota, node capacity, controller status. |
+| Quyền production không đủ | Platform/IAM cùng security, application cung cấp nhu cầu | Policy decision, actor, workload identity, denied action. |
+| Database migration phá vỡ tương thích | Application/database owners phối hợp | Schema version, migration history, dữ liệu và recovery constraints. |
+| Monitoring adapter của catalog bị lỗi | Platform/catalog owner | Source, freshness, error logs, mapping và deep link. |
+
+**Không nên mặc định rollback image sẽ rollback cả dữ liệu.** Một database migration không tương thích có thể không đảo ngược an toàn. Golden path nên khuyến khích expand-and-contract, backward-compatible schema changes, backup/recovery phù hợp và kế hoạch giảm tác động.
+
+## 20. Những lựa chọn kiến trúc và đánh đổi thường gặp
+
+### Một cluster chung hay cluster riêng?
+
+Nếu cùng một cluster phục vụ dev/test, lợi ích là chi phí và tốc độ cấp môi trường. Rủi ro là cạnh tranh tài nguyên và chia sẻ failure domain. Tách cluster hoặc account giúp phân quyền và cô lập mạnh hơn nhưng tăng chi phí, vận hành và cập nhật.
+
+**Không chọn topology chỉ theo chữ dev/test/prod.** Hãy căn cứ risk, tenancy, SLO, data classification và capacity.
+
+### Môi trường test dài hạn hay ephemeral?
+
+Một test shared environment có thể phù hợp khi hệ thống phụ thuộc phức tạp và chi phí cao. Ephemeral environments tăng khả năng cô lập kiểm thử theo PR, nhưng cần quản lý quota, dữ liệu và cleanup mạnh. Có thể kết hợp: unit/contract test trong CI, preview cho thay đổi UI, integration shared cho hệ thống đắt đỏ.
+
+### Staging giống production bao nhiêu?
+
+Ưu tiên **tương đồng có mục tiêu kiểm chứng**; không ép copy dữ liệu hoặc scale. Nếu muốn đánh giá hiệu năng và khả năng chịu tải production, cần kế hoạch test phù hợp hơn một staging rất nhỏ.
+
+### Có bắt buộc promote qua từng môi trường?
+
+Một lộ trình test → preprod → prod phù hợp nhiều tổ chức, nhưng không phải pháp luật kỹ thuật. Một số ứng dụng có thể không cần preprod dài hạn, thay vào đó dùng test tự động + canary production có guardrails. Điều quan trọng là **bằng chứng chất lượng, quyền và khả năng khôi phục** đáp ứng rủi ro đã xác định.
+
+## 21. Đo trải nghiệm phát triển và chất lượng environment capability
+
+IDP là sản phẩm nội bộ; điều kiện thành công không phải “đã tạo bốn môi trường có tên đẹp”, mà là developer có thể **tạo, dùng, triển khai và thu hồi** đúng mục tiêu một cách an toàn và đáng tin cậy.
+
+| Chỉ số | Định nghĩa gợi ý | Lưu ý |
+| --- | --- | --- |
+| **Environment provisioning lead time** | Từ request hợp lệ tới khi environment Ready. | Tách queue, approval, provisioning, verification. |
+| **Self-service completion rate** | Tỷ lệ yêu cầu môi trường hợp lệ hoàn tất qua đường tự phục vụ. | Không bỏ qua failed/canceled/abandoned khi thiết kế mẫu số. |
+| **Time to first test/deploy** | Từ tạo môi trường tới lần chạy test hoặc deploy đầu tiên thành công. | Đo theo class/workload để so sánh đúng. |
+| **Provisioning error/stuck rate** | Tỷ lệ lỗi hoặc workflow mắc kẹt theo bước. | Phân biệt policy rejection hợp lệ và lỗi backend. |
+| **Environment drift rate** | Số môi trường có sai lệch cần xử lý trên tổng đối tượng được theo dõi. | Định nghĩa “cần xử lý”, scope và cửa sổ quan sát. |
+| **Isolation violations** | Sự kiện vượt ranh giới IAM/network/data hoặc quota. | Bảo mật quan trọng hơn tăng tốc. |
+| **Ephemeral cleanup effectiveness** | Tỷ lệ môi trường hết hạn được thu hồi đúng hạn và không còn resource rò rỉ. | Tính theo resource/billing, không chỉ namespace đã xóa. |
+| **Metadata/owner coverage** | Tỷ lệ env/deployment/resource có owner và mapping đúng. | Owner có thể thay đổi, cần đối soát định kỳ. |
+| **Promotion fidelity** | Tỷ lệ deployment dùng đúng artifact digest đã được kiểm chứng. | Có ngoại lệ hotfix được định nghĩa rõ. |
+| **Recovery readiness** | Restore/rollback/test drills thành công theo policy. | Với dữ liệu, không đánh đồng rollback image với khôi phục database. |
+| **Developer satisfaction** | Mức dễ sử dụng, tự chủ, rõ quyền và trạng thái, hiệu quả hỗ trợ. | Kết hợp telemetry với phỏng vấn người dùng. |
+
+### Thiết kế baseline và phân nhóm
+
+Nên phân nhóm **development/testing/preproduction/production**, **ephemeral/shared**, **workload type**, **resource plan**, **team** và **mức rủi ro** trước khi so sánh. Không hợp lý khi so thời gian tạo preview namespace với thời gian tạo production isolated account mà không ghi nhận khác biệt policy và nguồn lực.
+
+### Ví dụ đo bằng số liệu giả định
+
+Một pilot tạo preview environment qua ticket mất **5 giờ chờ** và **25 phút thao tác**; sau khi tự phục vụ mất **8 phút chờ backend** và **7 phút khai báo**. Nếu giả định các bước tuần tự, lead time từ **325 phút** xuống **15 phút**. Các con số chỉ để minh họa phương pháp; không phải bằng chứng từ hệ thống thật.
+
+Thời gian chờ không tương đương toàn bộ giờ công tiết kiệm. Để tính tác động kinh tế, cần tách chi phí hỗ trợ thủ công, số lần ngắt quãng và thời gian đưa tính năng vào kiểm thử.
+
+## 22. Lộ trình triển khai mô hình môi trường trong IDP
+
+**Bước 1 — Quan sát hiện trạng.** Chọn một service thật và lập sơ đồ các nơi hiện dùng để phát triển, test, staging, production. Ghi rõ cloud accounts, clusters, namespace, dữ liệu, quyền, owners và thời gian tạo.
+
+**Bước 2 — Định nghĩa taxonomy.** Thống nhất tên và mục đích các class, phân biệt class với instance và execution target. Bắt đầu bằng số class thực sự cần cho workload phổ biến, không ép mọi nhóm đổi tên ngay.
+
+**Bước 3 — Thiết kế contract.** Định nghĩa ID, owner, purpose, policy, quota, region, data, resource, config, release gates, status, lifecycle và support. Chỉ lựa chọn mà developer cần quyết định mới nên lộ ra trong UI/API.
+
+**Bước 4 — Chọn điểm tự phục vụ đầu tiên.** Ví dụ tạo testing preview environment hoặc triển khai service staging. Dùng golden path, template và API/workflow có trạng thái, trước khi mở rộng sang production.
+
+**Bước 5 — Guardrails trước quyền rộng.** Xác thực actor, IAM scopes, quotas, network/data isolation, secret references, audit, TTL, approval exception và quyền xóa. Không sử dụng một credential admin chung cho mọi môi trường.
+
+**Bước 6 — Tích hợp CI/CD và quan sát.** Gắn artifact digest, config version, deployment status, logs, SLI/alerts, resource bindings và owner vào catalog; giữ nguồn có thẩm quyền rõ cho từng thuộc tính.
+
+**Bước 7 — Kiểm thử tình huống lỗi.** Cloud API timeout, resource tạo một phần, request retry, quota exhausted, secret missing, policy reject, PR close event bị mất, production rollback và dữ liệu không thể phục hồi trực tiếp.
+
+**Bước 8 — Đo và mở rộng.** Thu baseline, dẫn một nhóm dùng thử qua hành trình thật, đo lead time, lỗi, độ tin cậy, compliance và DX; cải tiến trước khi nhân rộng nhiều workload/regions.
+
+### Tiêu chí nghiệm thu một golden path môi trường
+
+- Developer được ủy quyền **tạo hoặc sử dụng environment** theo hợp đồng đã tài liệu hóa.
+- Hệ thống trả request ID, trạng thái thật, lỗi dễ hiểu và đường hỗ trợ.
+- Resource có owner, quota, data classification và secret handling đúng policy.
+- Deployment dùng artifact được truy vết; config theo environment, không lộ bí mật.
+- Catalog dẫn đến đúng deployment, resource, runtime health và owner.
+- Có cách cập nhật, rollback phù hợp, dọn resource và quản lý vòng đời.
+- Những giới hạn (ví dụ chỉ hỗ trợ staging, chỉ một region) được công bố minh bạch.
+
+## 23. Các sai lầm thường gặp
+
+| Sai lầm | Hệ quả | Cách xử lý |
+| --- | --- | --- |
+| **Environment = cluster** | Khó đổi topology, không hỗ trợ nhiều instance/region. | Dùng environmentId logic, target mapping riêng. |
+| **Bốn tên dev/test/stage/prod là đủ** | Không biết quyền, dữ liệu, owner hay điều kiện sẵn sàng. | Environment contract và policy profiles. |
+| **Cùng một secret cho tất cả môi trường** | Một lỗ hổng dev có thể ảnh hưởng production. | Identity và secrets tách scope theo môi trường. |
+| **Copy nguyên dữ liệu production vào test** | Rủi ro quyền riêng tư và truy cập trái phép. | Synthetic hoặc xử lý dữ liệu với đánh giá/phê duyệt phù hợp. |
+| **Rebuild image ở mỗi giai đoạn** | Artifact production không còn là bản đã được kiểm thử. | Promote artifact digest và tách config. |
+| **Gọi deployment accepted là healthy** | Trạng thái giả, developer khó debug. | Phân biệt accepted/provisioning/ready và observed readiness. |
+| **Staging nhỏ nhưng tuyên bố production parity hoàn toàn** | Không phát hiện lỗi capacity/performance. | Xác định khía cạnh parity và test bổ sung. |
+| **Tự xóa namespace là cleanup hoàn chỉnh** | Database/cloud resources bên ngoài còn tồn tại. | Resource inventory và reconcile theo lifecycle. |
+| **Preview không có TTL/owner/quota** | Resource mồ côi và vượt ngân sách. | Expiration, governance, cleanup events + reconcile. |
+| **Một tài khoản CI có quyền prod và test vô hạn** | Rủi ro vượt ranh giới, khó audit. | Scoped identities, policy gates và separation phù hợp. |
+| **Mọi production change đều phải ticket dù đã đạt policy** | Tăng hàng đợi, giảm tự phục vụ. | Phân tầng theo rủi ro; phê duyệt ngoại lệ minh bạch. |
+| **Catalog lưu health thủ công** | Nguồn sự thật cạnh tranh, trạng thái lỗi thời. | Dùng runtime/monitoring có provenance và freshness. |
+| **Xem rollback image là rollback dữ liệu** | Migration có thể làm mất hoặc sai dữ liệu. | Schema tương thích, restore/recovery plan, test migration. |
+| **Cấu hình business rule trong core platform** | Platform team trở thành nút thắt domain. | Platform phân phối config; application sở hữu semantics. |
+| **Không có support contract cho environment API** | Khi provisioning lỗi, developer quay lại hỏi nhiều người. | Owner, runbook, status theo bước, retry an toàn. |
+
+## 24. Bài tập tình huống: thiết kế mô hình môi trường cho orders-api
+
+Một công ty có **sáu nhóm backend**. Mỗi nhóm đang dùng namespace dev riêng trong một cluster dùng chung. Test tích hợp chạy thủ công trong cùng cluster; staging có database dùng chung; production chạy ở hai vùng. Khi có pull request, developer thường chờ đội hạ tầng cấp namespace. Một số pipeline test dùng secrets production để kết nối dịch vụ bên ngoài. Có lúc staging báo “healthy” dù một migration chưa hoàn tất.
+
+Ban lãnh đạo muốn xây IDP để người dùng **tự tạo môi trường test và triển khai** mà không làm tăng rủi ro dữ liệu.
+
+### Yêu cầu
+
+1. **Taxonomy:** phân biệt environment classes, instances và execution targets. Hãy đề xuất stable IDs cho dev, PR-217 test, preprod và production đa vùng.
+2. **Mô hình dữ liệu:** liệt kê serviceId, environmentId, deploymentId, artifactDigest, ownerTeam, resource bindings và policy profile, giải thích quan hệ giữa chúng.
+3. **Isolation:** quyết định test dùng chung cluster có đáp ứng policy không; cần bổ sung IAM, network, quota và cô lập dữ liệu như thế nào?
+4. **Data/secrets:** thay kết nối production bằng sandbox và dữ liệu phù hợp; mô tả quy trình nếu cần dữ liệu đại diện cho các trường hợp khó.
+5. **Golden path:** phác thảo workflow tạo preview environment từ PR, chạy test, trả status, tạo dashboard link và cleanup sau khi PR đóng.
+6. **Promotion:** giải thích vì sao nên promote cùng artifact digest và config theo environment, nhưng vẫn cần kiểm chứng ở production.
+7. **Preprod parity:** chỉ ra những yếu tố phải gần production để test migration và rollout; những yếu tố có thể nhỏ hơn hoặc khác có chủ đích.
+8. **Failure handling:** nếu namespace tạo xong nhưng database provisioning lỗi, lần retry phải làm gì để không tạo trùng? Nếu PR close webhook bị mất, cleanup ra sao?
+9. **Responsibility:** ai xử lý lỗi business code, lỗi runtime chia sẻ, policy từ chối và trạng thái catalog sai?
+10. **KPI:** chọn chỉ số lead time, self-service completion, cleanup, policy compliance và mức hài lòng; định nghĩa mẫu số và mốc “Ready”.
+
+### Phác thảo lời giải
+
+Một phương án là dùng **testing class** với các preview instances có stable ID, owner và TTL; các instances ánh xạ tới namespace có network/IAM/quota tách biệt trong sandbox runtime. IDP nhận yêu cầu theo PR, kiểm quyền, cấp database riêng hoặc resource sandbox theo contract, seed synthetic data và trả request ID. CI chạy integration tests, hiển thị kết quả và môi trường được reconcile để xóa khi hết hạn. Preprod dùng artifact và các ràng buộc triển khai quan trọng tương đồng production nhưng giữ data, secrets và access riêng. Production có hai deployment targets theo region, policy gates và rollout/observability độc lập.
+
+**Không có lời giải duy nhất**: nếu rủi ro của shared cluster không thể chấp nhận, có thể cần account/cluster riêng; nếu preview tốn quá nhiều chi phí, có thể kết hợp test environments chia sẻ với reset/cleanup mạnh. Quyết định phải có bằng chứng về workload, dữ liệu, rủi ro và chi phí.
+
+## 25. Ghi nhớ
+
+- **Environment là ngữ cảnh logic**, gắn mục đích, quyền, dữ liệu, policy, tài nguyên và vòng đời; không đồng nghĩa một cluster, namespace hoặc cloud account.
+- **Development, testing, preproduction và production có mục tiêu khác nhau**: phát triển nhanh, kiểm thử lặp lại, xác nhận release gần production và phục vụ người dùng thật.
+- **Tách class, instance, execution target, service, deployment và resource binding** để hỗ trợ preview environments, multi-region và shared resources mà không mất ownership.
+- **Environment contract là nền tảng self-service**: input, output Ready, identity, quota, secrets, data policy, release gates, status, retry, lifecycle và hỗ trợ.
+- **Giữ ranh giới IAM/network/data**, không mặc định production credentials và dữ liệu thật có thể dùng ở test. Guardrails phải thực thi tại backend và hệ thống có thẩm quyền.
+- **Promote artifact bất biến, cấu hình theo môi trường** và kiểm chứng desired/observed state; preprod parity tập trung vào các đặc tính cần kiểm tra, không phải sao chép mọi thứ.
+- **Ephemeral environments cần TTL, quota, owner và reconciliation**; cleanup phải tính cả resources bên ngoài runtime.
+- **Health, deployment, SLO và policy là các loại trạng thái khác nhau**. Catalog liên kết đúng nguồn, thời điểm và phạm vi.
+- **Đo kết quả IDP** qua thời gian tạo/triển khai, tỷ lệ tự phục vụ, chất lượng và độ tin cậy, mức cô lập, cleanup, compliance và trải nghiệm developer.
+
+**Câu hỏi tự ôn tập:** Nếu team muốn chuyển một dịch vụ từ preprod sang production ở hai region, hãy mô tả **những định danh, artifact, config, secret, quyền, policy gate, dữ liệu, trạng thái và cơ chế khôi phục** phải được quản lý; giải thích vì sao chỉ đổi tên namespace từ staging thành production không tạo ra một mô hình môi trường an toàn.

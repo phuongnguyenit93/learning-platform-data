@@ -1,696 +1,890 @@
 # Xử lý thành công một phần và thao tác bù giữa nhiều hệ thống
 
-Một thao tác tự phục vụ trong Internal Developer Platform (IDP) thường chạm đến nhiều hệ thống độc lập. Khi tạo một dịch vụ mới, nền tảng có thể tạo repository trong Git provider, cấp danh tính workload, đăng ký service catalog, cấp môi trường cloud, tạo pipeline CI/CD và cấu hình quan sát. Mỗi hệ thống có API, trạng thái, thời gian phản hồi và cơ chế lỗi riêng. Vì vậy, không thể giả định toàn bộ quy trình sẽ thành công hoặc thất bại cùng một lúc.
+Một nút **Create service** trong **Internal Developer Platform (IDP)** có thể kích hoạt nhiều hệ thống độc lập: tạo repository từ template ở Git provider, cấu hình CI/CD, đăng ký service catalog, cấp namespace và quota trên Kubernetes, tạo database ở cloud provider rồi triển khai ứng dụng. Mỗi hệ thống có trạng thái, quyền truy cập, độ trễ và chính sách retry riêng. **Không có một transaction ACID bao trùm tất cả** để chắc chắn hoặc mọi hệ thống đều thay đổi, hoặc không hệ thống nào thay đổi.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Khi một số bước đã thành công nhưng bước khác thất bại, workflow cần biểu diễn đúng phần việc đã hoàn tất, quyết định tiếp tục khắc phục hay bù trừ các thay đổi đã thực hiện, và theo dõi đến khi đạt trạng thái cuối có thể giải thích. Bài viết trình bày cách thiết kế quy trình này bằng mô hình Saga, compensation, trạng thái bền vững, idempotency, reconciliation và các quy tắc vận hành.
+Giả sử repository và pipeline đã được tạo, namespace đã cấp xong, nhưng database bị chính sách từ chối hoặc Deployment không đạt `Ready`. IDP phải trả lời: *những gì đã tạo còn dùng được không; tiếp tục sửa lỗi hay dọn dẹp; tài nguyên nào được phép xóa; ai chịu trách nhiệm; và người dùng sẽ nhìn thấy trạng thái nào?*
 
-## 1. Vì sao workflow nhiều hệ thống có thể chỉ thành công một phần?
+Đây là bài toán **thành công một phần (partial success)** và **thao tác bù (compensation)** trong thực thi bất đồng bộ. Với mô-đun `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, mục tiêu là thiết kế nền tảng như **một sản phẩm nội bộ**: developer được tự tạo dịch vụ, cấp tài nguyên và triển khai theo lộ trình chuẩn; service catalog, template, self-service API và policy guardrail phải duy trì được tính đúng đắn ngay cả khi một quy trình đa hệ thống chỉ hoàn thành một phần.
 
-Trong một transaction cơ sở dữ liệu, hệ thống có thể dùng cơ chế commit hoặc rollback để giữ tính nguyên tử trong phạm vi transaction đó. Nhưng một workflow IDP thường gọi nhiều hệ thống qua mạng: Git provider, identity provider, cloud API, secrets manager, CI/CD và service catalog. Các hệ thống này không cùng chia sẻ một transaction coordinator và không thể rollback đồng bộ chỉ bằng một lệnh.
+Bài học trình bày cách mô hình hóa kết quả từng bước, chọn giữa **forward recovery** và **compensation**, xây dựng Saga có lưu trạng thái bền vững, bảo vệ dữ liệu/quyền, giải quyết lỗi khi chính thao tác bù thất bại và đưa ra trải nghiệm rõ ràng cho người dùng.
 
-Ví dụ, workflow tạo dịch vụ có các bước:
+## 1. Thành công một phần xảy ra ở đâu?
 
-1. Tạo repository từ template.
-2. Gán nhóm sở hữu và quyền truy cập.
-3. Tạo workload identity.
-4. Cấp namespace và tài nguyên runtime.
-5. Tạo secrets reference và policy truy cập.
-6. Tạo pipeline build/deploy.
-7. Đăng ký endpoint, owner và liên kết vận hành vào service catalog.
+Xét lộ trình tạo dịch vụ `billing-api` cho nhóm `team-billing`:
 
-Giả sử repository, quyền và workload identity đã được tạo; namespace cũng đã cấp thành công. Khi tạo pipeline, CI/CD provider trả lỗi. Lúc này hệ thống đang ở trạng thái thành công một phần: một số side effect đã xảy ra ở hệ thống bên ngoài, trong khi mục tiêu tổng thể chưa đạt.
+| Mã bước | Hệ thống | Tác động | Kết quả trong tình huống |
+| --- | --- | --- | --- |
+| `A` | Self-service API / policy | Kiểm tra người yêu cầu và template | `SUCCEEDED` |
+| `B` | Git provider | Tạo repository từ template | `SUCCEEDED` |
+| `C` | CI provider | Cấu hình pipeline | `SUCCEEDED` |
+| `D` | Service catalog | Đăng ký entity và owner | `SUCCEEDED` |
+| `E` | Kubernetes | Cấp namespace và quota | `SUCCEEDED` |
+| `F` | Cloud database provider | Yêu cầu cấp DB và kiểm tra `Ready` | `FAILED` do region không được phép |
+| `G` | Kubernetes / GitOps | Deploy ứng dụng | `BLOCKED` vì phụ thuộc `F` |
+| `H` | Portal | Công bố kết quả onboarding | Chưa hoàn thành |
 
-Các nguyên nhân phổ biến gồm:
-
-- Provider tạm thời không khả dụng hoặc giới hạn tốc độ request.
-- Timeout xảy ra sau khi hệ thống đích đã thực hiện thay đổi nhưng trước khi client nhận response.
-- Quyền hoặc policy thay đổi trong lúc workflow đang chạy.
-- Một bước phụ thuộc vào tài nguyên chưa sẵn sàng.
-- Dữ liệu đầu vào không tương thích với hệ thống tiếp theo.
-- Worker bị restart hoặc mất lease sau khi gửi lệnh nhưng trước khi lưu kết quả.
-- Người dùng hủy yêu cầu khi một số bước đã hoàn tất.
-
-Nếu chỉ đánh dấu workflow là `failed`, người dùng không biết những tài nguyên nào vẫn tồn tại. Nếu chạy lại toàn bộ từ đầu, hệ thống có thể tạo trùng. Nếu xóa tất cả ngay lập tức, có thể xóa nhầm tài nguyên đã được người dùng tiếp quản hoặc không thể phục hồi dữ liệu. Vì vậy, partial success cần được mô hình hóa như một trạng thái có chủ đích, có lịch sử và có quy trình xử lý.
-
-## 2. Phân biệt trạng thái tổng thể và trạng thái từng bước
-
-Một operation tổng thể có thể chưa hoàn tất trong khi một số step đã thành công. Không nên nén toàn bộ kết quả thành một boolean `success` hoặc `failed`.
-
-### 2.1. Trạng thái operation
-
-Một mô hình tham khảo:
-
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `accepted` | Yêu cầu đã được tiếp nhận và có operation ID |
-| `running` | Workflow đang thực hiện các bước |
-| `waiting` | Đang chờ phê duyệt, đầu vào hoặc dependency |
-| `partially_succeeded` | Một số bước hoặc tài nguyên đã thành công, nhưng mục tiêu tổng thể chưa hoàn tất |
-| `recovering` | Workflow đang tiếp tục tiến về mục tiêu ban đầu sau lỗi |
-| `compensating` | Workflow đang thực hiện các hành động bù cho side effect đã xảy ra |
-| `manual_intervention_required` | Không thể tự tiếp tục hoặc bù trừ an toàn; cần người có trách nhiệm xử lý |
-| `succeeded` | Tất cả điều kiện hoàn tất của operation đã được xác minh |
-| `failed` | Operation kết thúc không thành công theo chính sách, không còn hành động tự động đang chạy |
-| `cancelled` | Yêu cầu đã được hủy và quy trình hủy đạt điều kiện kết thúc đã định nghĩa |
-
-`partially_succeeded` không nhất thiết là trạng thái kết thúc. Operation có thể chuyển sang `recovering`, `compensating` hoặc `manual_intervention_required`. Chỉ khi các điều kiện kết thúc đã rõ, hệ thống mới nên đánh dấu operation là terminal.
-
-### 2.2. Trạng thái từng step
-
-Mỗi step cần có trạng thái riêng, chẳng hạn:
-
-| Trạng thái step | Ý nghĩa |
-|---|---|
-| `not_started` | Chưa bắt đầu thực hiện |
-| `running` | Đang gọi hệ thống đích hoặc xử lý nội bộ |
-| `succeeded` | Side effect đã được xác nhận và kết quả được lưu |
-| `failed` | Step thất bại với kết quả đã xác định |
-| `unknown` | Chưa xác định hệ thống đích đã thực hiện side effect hay chưa |
-| `skipped` | Không cần chạy theo nhánh workflow hoặc policy |
-| `compensation_pending` | Cần chạy hành động bù |
-| `compensating` | Hành động bù đang thực hiện |
-| `compensated` | Hành động bù đã hoàn tất theo tiêu chí xác minh |
-| `compensation_failed` | Hành động bù thất bại hoặc cần can thiệp |
-
-Trạng thái `unknown` rất quan trọng. Ví dụ, cloud API đã nhận lệnh tạo namespace nhưng response bị timeout. Workflow không thể kết luận namespace chưa tồn tại. Trước khi retry hoặc compensation, cần truy vấn provider bằng request ID, resource ID, idempotency token hoặc metadata ownership.
-
-### 2.3. Trạng thái tài nguyên là một chiều riêng
-
-Operation có thể đã thất bại nhưng tài nguyên vẫn ở trạng thái `active`, `provisioning` hoặc `orphaned`. Ngược lại, operation có thể `succeeded` nhưng một tài nguyên sau đó trở thành `degraded`. Do đó cần phân biệt:
-
-- Operation state: quy trình điều phối đã đi đến đâu.
-- Step state: từng hành động đã xảy ra như thế nào.
-- Resource state: tài nguyên thực tế đang tồn tại và hoạt động ra sao.
-
-Giao diện IDP nên hiển thị cả kết quả operation và những resource còn tồn tại khi điều đó ảnh hưởng đến quyết định của người dùng.
-
-## 3. Mô hình hóa workflow như một Saga
-
-Saga là mẫu thiết kế cho một quy trình dài gồm nhiều transaction cục bộ. Mỗi bước có hành động thực hiện (forward action) và, nếu có thể, một hành động bù (compensating action). Khi một bước không thể tiếp tục, workflow có thể thực hiện các hành động bù để giảm hoặc đảo ngược tác động của những bước trước.
-
-Saga không tạo ra một transaction nguyên tử xuyên qua nhiều hệ thống. Trong suốt quá trình, các hệ thống có thể quan sát được trạng thái trung gian. Compensation cũng không bảo đảm khôi phục chính xác trạng thái ban đầu; nó thực hiện một hành động mới nhằm xử lý hậu quả của hành động trước.
-
-### 3.1. Định nghĩa forward action và compensation
-
-Ví dụ cho quy trình bootstrap một dịch vụ:
-
-| Thứ tự | Forward action | Kết quả cần lưu | Compensation có thể có |
-|---|---|---|---|
-| 1 | Tạo repository | Repository ID, URL, template version | Archive hoặc xóa nếu chưa được tiếp quản |
-| 2 | Gán team permission | Permission ID hoặc change record | Thu hồi đúng quyền do operation vừa cấp |
-| 3 | Tạo workload identity | Identity ID và trust policy reference | Thu hồi identity nếu chưa được workload sử dụng |
-| 4 | Tạo namespace | Namespace ID và cluster reference | Xóa namespace sau khi xác minh không còn workload/dữ liệu cần giữ |
-| 5 | Tạo secret reference | Secret ID/version và policy reference | Thu hồi secret version hoặc binding do operation tạo |
-| 6 | Tạo pipeline | Pipeline ID và webhook ID | Disable/xóa pipeline và webhook nếu chưa được sử dụng |
-| 7 | Đăng ký catalog | Entity ID và relationship IDs | Đánh dấu abandoned hoặc gỡ entity theo chính sách |
-
-Không phải mọi forward action đều có compensation hoàn hảo. Gửi email, phát hành thông báo hoặc tạo audit event không thể xóa sự kiện đã xảy ra. Với các hành động đó, compensation có thể là gửi thông báo đính chính hoặc ghi sự kiện bổ sung.
-
-### 3.2. Sơ đồ Saga orchestration
-
-```mermaid
+~~~mermaid
 flowchart TD
-    A[Accept project request] --> B[Create repository]
-    B --> C[Assign permissions]
-    C --> D[Create workload identity]
-    D --> E[Provision namespace]
-    E --> F[Create pipeline]
-    F --> G[Register service catalog]
-    G --> H[Verify all capabilities]
-    H --> I[Operation succeeded]
-    F -->|Failure| J[Mark partial success]
-    J --> K{Recovery policy}
-    K -->|Retry/forward recovery| L[Retry failed step]
-    L --> F
-    K -->|Abort and compensate| M[Compensate completed steps]
-    M --> N[Verify residual resources]
-    N --> O{Cleanup complete?}
-    O -->|Yes| P[Cancelled or failed with cleanup complete]
-    O -->|No| Q[Manual intervention required]
-```
+    A["A. Validate & policy"] --> B["B. Repository"]
+    B --> C["C. CI pipeline"]
+    B --> D["D. Service catalog"]
+    A --> E["E. Namespace & quota"]
+    C --> F["F. Provision DB"]
+    D --> F
+    E --> F
+    F -->|Thành công| G["G. Deploy & await Ready"]
+    G --> H["H. Onboarding complete"]
+    F -->|Thất bại| X{"Quyết định khôi phục?"}
+    X -->|Sửa rồi tiếp tục| R["Giữ tài nguyên hợp lệ, sửa region"]
+    X -->|Dọn phần có thể hoàn tác| K["Chạy kế hoạch compensation"]
+    X -->|Chưa thể tự động quyết định| M["PARTIAL_NEEDS_ACTION"]
+~~~
 
-Sơ đồ minh họa một Saga được điều phối tập trung (orchestration). Một coordinator lưu trạng thái, quyết định step tiếp theo và khởi chạy compensation. Với quy trình đơn giản, có thể dùng event choreography; lựa chọn phụ thuộc độ phức tạp, khả năng quan sát và yêu cầu kiểm soát.
+Nếu IDP chỉ ghi một cờ `job.status=FAILED`, thông tin quan trọng bị mất: repository, pipeline, catalog entry và namespace **đã tồn tại**. Developer có thể bấm Create lần nữa và gây xung đột tên hoặc tạo nhiều tài nguyên. Đội platform cũng khó biết phần nào cần dọn và phần nào phải giữ để sửa tiếp.
 
-### 3.3. Compensation là hành động mới, không phải xóa lịch sử
+**Nguyên tắc:** trạng thái công việc tổng thể và trạng thái tác động từng hệ thống phải được quản lý riêng. `FAILED` của bước cấp DB không biến những tác động đã thành công thành “chưa hề xảy ra”.
 
-Nếu bước tạo repository thành công rồi bước tạo pipeline thất bại, việc archive repository là một sự kiện mới. Lịch sử phải giữ cả hai: repository đã được tạo và sau đó được archive. Không nên sửa event cũ thành “repository chưa từng được tạo”. Audit trail cần phản ánh những gì thực sự xảy ra.
+## 2. Transaction cục bộ khác giao dịch đa hệ thống
 
-## 4. Chọn forward recovery hay backward recovery
+Một transaction trong PostgreSQL có thể cùng lúc cập nhật job state, step state và outbox event. Nhưng nó **không** thể tự động rollback một repository đã tạo trên Git provider hoặc một database do cloud API cấp phát.
 
-Khi một step thất bại, hệ thống thường có hai hướng xử lý chính:
+| Tầng | Có thể có atomic transaction? | Giới hạn |
+| --- | --- | --- |
+| Một database của IDP | Có, với transaction và isolation phù hợp | Chỉ áp dụng dữ liệu thuộc cùng transaction |
+| Job state + outbox cùng database | Có | Relay có thể publish lặp, consumer phải idempotent |
+| Git provider và Kubernetes | Không có một transaction ACID chung trong thiết kế thông thường | Mỗi bên commit độc lập |
+| Cloud database và service catalog | Không có rollback nguyên tử xuyên provider | Xóa DB có thể mất dữ liệu, catalog update có thể đã được đọc |
+| Approval và thao tác cấp quyền | Không phải một transaction đơn giản | Quyền/policy có thể thay đổi theo thời gian |
+| Notification đã gửi | Thường không thể “rút lại” điều người nhận đã thấy | Chỉ có thể gửi thông báo đính chính khi phù hợp |
 
-- **Forward recovery:** khắc phục nguyên nhân và tiếp tục hoàn thành mục tiêu ban đầu.
-- **Backward recovery bằng compensation:** thực hiện hành động bù cho những thay đổi đã xảy ra để đưa quy trình đến một trạng thái kết thúc an toàn.
+Vì thế **compensation không phải database rollback**. Nó là *một hoạt động nghiệp vụ mới* nhằm giảm thiểu hoặc xử lý tác động của một bước đã hoàn tất.
 
-Không có một lựa chọn đúng cho mọi tình huống. Quyết định phụ thuộc loại lỗi, tính lặp an toàn, giá trị của tài nguyên đã tạo, khả năng tiếp tục và chính sách sản phẩm.
+Ví dụ, để “bù” bước tạo repository, có thể:
+- Xóa repository **nếu** chưa có dữ liệu người dùng và chính sách cho phép;
+- Archive hoặc khóa repository nếu đã có commit quan trọng;
+- Giữ repository và đánh dấu `onboarding-incomplete` nếu developer cần sửa rồi tiếp tục.
 
-### 4.1. Khi nên tiếp tục theo hướng forward recovery
+Cả ba đều có thể là lựa chọn hợp lệ. “Đảo ngược chính xác” không phải lúc nào cũng khả thi hoặc an toàn.
 
-Forward recovery phù hợp khi:
+## 3. Phân loại side effect trước khi thiết kế bù
 
-- Lỗi có khả năng tạm thời và có thể retry an toàn.
-- Các bước đã hoàn tất vẫn hữu ích cho mục tiêu ban đầu.
-- Không có policy hoặc dữ liệu đầu vào sai cần hủy toàn bộ.
-- Provider hỗ trợ truy vấn trạng thái và idempotency.
-- Việc compensation có rủi ro hoặc chi phí lớn hơn tiếp tục.
+Không nên mặc định mọi bước đều có hàm `undo()`. Đánh giá rủi ro và ownership của từng hiệu ứng:
 
-Ví dụ, CI/CD provider trả `503` khi tạo pipeline nhưng repository, identity và namespace đều hợp lệ. Workflow có thể retry bước tạo pipeline theo backoff thay vì xóa toàn bộ dự án.
+| Tác động | Có thể bù như thế nào? | Điều kiện an toàn |
+| --- | --- | --- |
+| Tạo repository | Delete hoặc archive/quarantine | Kiểm đúng owner, dấu `createdByOperation`, chưa có dữ liệu phải giữ |
+| Tạo pipeline | Disable/delete pipeline do IDP quản lý | Không vô tình xóa pipeline đã được team tiếp quản |
+| Đăng ký catalog entry | Đánh dấu `ProvisioningFailed` hoặc xóa entity tạm | Không xóa entity của service đã tồn tại trước job |
+| Tạo namespace | Xóa namespace hoặc giữ theo TTL | Phải kiểm owner, PVC, workload và finalizer; dữ liệu cần bảo vệ |
+| Reserve quota | Release đúng reservation ID | Không giải phóng quota của job khác |
+| Cấp database | Deprovision nếu thực sự rỗng và được phép; có thể chọn giữ/quarantine | Data retention, backup, cost, tenant ownership, approval |
+| Tạo secret/credential | Revoke/rotate credential đã cấp | Cần xác minh không làm gián đoạn workload khác |
+| Deploy image | Đặt desired revision mới hoặc rollback có kiểm soát | Dùng expected version, không ghi đè hotfix mới |
+| Gửi email/notification | Gửi đính chính khi cần | Không thể thu hồi thông báo đã đọc |
+| Gọi webhook của hệ thống thứ ba | Có thể gửi sự kiện bù nếu contract hỗ trợ | Không chắc hệ thống nhận sẽ xử lý như rollback |
 
-### 4.2. Khi nên compensation
+Phân nhóm hành động:
 
-Compensation phù hợp khi:
+- **Reversible:** có thao tác đảo hợp lệ và điều kiện kiểm chứng rõ, ví dụ release một quota reservation còn thuộc job.
+- **Conditionally reversible:** có thể dọn **khi chưa phát sinh dữ liệu/chuyển giao ownership**, ví dụ xóa namespace mới và rỗng.
+- **Non-reversible:** không thể hoặc không được phép đảo hoàn toàn, ví dụ email đã gửi hoặc dữ liệu đã bị xóa.
+- **Compensable by another business action:** không trả về trạng thái cũ hoàn toàn, nhưng có hành động thích hợp, ví dụ revoke token, archive repo hoặc tạo một request hoàn tiền hợp lệ.
 
-- Người dùng hủy yêu cầu và chính sách cho phép dọn các tài nguyên đã tạo.
-- Một lỗi không thể phục hồi khiến mục tiêu không còn khả thi.
-- Policy bị vi phạm và tài nguyên không được phép tiếp tục tồn tại.
-- Các tài nguyên đã tạo không còn giá trị độc lập hoặc có thể gây chi phí/rủi ro.
-- Có compensation an toàn, đã được định nghĩa và kiểm tra.
+**Chú ý:** quyền “có API delete” không đồng nghĩa “được phép delete”. Lưu trạng thái kết quả, tính nhạy cảm của dữ liệu và quyết định policy trong mỗi kế hoạch compensation.
 
-Ví dụ, request khai báo sai data classification khiến database được cấp ở vùng không phù hợp. Sau khi xác minh resource ownership, workflow cần dừng bước mới, xử lý dữ liệu theo chính sách và bù trừ tài nguyên đã cấp.
+## 4. Chọn forward recovery, compensation hay giữ nguyên để can thiệp
 
-### 4.3. Khi cần quyết định thủ công
+Khi một bước thất bại, có ba hướng chính:
 
-Chuyển sang manual intervention khi:
+| Hướng | Mô tả | Nên chọn khi |
+| --- | --- | --- |
+| **Forward recovery** | Khắc phục nguyên nhân rồi tiếp tục các bước chưa hoàn thành, tận dụng tài nguyên đã tạo | Đầu ra còn dùng được, idempotency tốt, dữ liệu cần giữ, developer có thể sửa input |
+| **Compensation** | Thực hiện những thao tác bù phù hợp để xử lý tác động đã tạo | Không thể tiếp tục theo policy, tài nguyên tạm không cần giữ, cleanup an toàn và được phép |
+| **Manual decision / partial state** | Giữ nguyên, cô lập/quarantine và yêu cầu chủ thể có quyền quyết định | Kết quả bên ngoài chưa rõ, có dữ liệu nhạy cảm, thiếu quyền cleanup, tác động không thể hoàn tác |
 
-- Kết quả provider không thể xác định sau reconciliation.
-- Tài nguyên đã được người dùng tiếp quản hoặc có dữ liệu mới.
-- Compensation có thể gây mất dữ liệu hoặc gián đoạn dịch vụ.
-- Ownership hoặc quyền xóa không rõ ràng.
-- Hành động bù đã thất bại nhiều lần hoặc provider không hỗ trợ.
-- Có nghĩa vụ pháp lý, retention hoặc phê duyệt đặc biệt.
-
-Không nên tiếp tục retry hoặc xóa tự động chỉ để workflow sớm đạt trạng thái terminal. Một trạng thái chờ xử lý có owner và thông tin đầy đủ an toàn hơn một kết quả “thành công” giả.
-
-### 4.4. Bảng quyết định minh họa
-
-| Tình huống | Hướng xử lý thường phù hợp | Điều cần xác minh |
-|---|---|---|
-| HTTP 429/503 từ provider | Forward recovery với backoff | Retry limit, provider guidance, idempotency |
-| Validation hoặc policy rejection | Dừng bước mới; sửa request hoặc compensation | Tài nguyên nào đã tạo trước khi policy thay đổi? |
-| Timeout sau khi gửi lệnh tạo | Reconcile rồi mới quyết định | Resource có tồn tại không? |
-| Người dùng hủy khi chưa có side effect | Hủy operation | Có step nào đã bắt đầu ở provider không? |
-| Người dùng hủy sau khi tạo một phần | Compensation theo policy hoặc giữ lại phần đã tạo | Ownership, dữ liệu, dependency và confirmation |
-| Provider không hỗ trợ delete | Giữ lại, archive hoặc manual handling | Ai nhận trách nhiệm và chi phí còn lại là gì? |
-
-## 5. Thiết kế dependency graph và thứ tự bù trừ
-
-Các step của Saga có thể phụ thuộc nhau hoặc chạy song song. Compensation phải tôn trọng những phụ thuộc đó.
-
-### 5.1. Biểu diễn dependency graph
-
-Ví dụ, workload chỉ có thể deploy sau khi identity, network và namespace sẵn sàng:
-
-```mermaid
+~~~mermaid
 flowchart TD
-    A[Validate request] --> B[Create repository]
-    A --> C[Create network binding]
-    C --> D[Create namespace]
-    A --> E[Create workload identity]
-    B --> F[Create CI pipeline]
-    D --> G[Deploy workload]
-    E --> G
-    F --> G
-    G --> H[Register operational metadata]
-```
-
-Các nhánh độc lập như tạo repository và tạo network binding có thể chạy song song nếu policy và capacity cho phép. Nếu một nhánh thất bại, workflow cần xác định các nhánh còn lại có tiếp tục hay dừng.
-
-### 5.2. Compensation theo thứ tự ngược dependency
-
-Thông thường, cần gỡ những thành phần phụ thuộc trước khi gỡ thành phần nền tảng. Nếu workload dùng namespace, phải dừng hoặc gỡ workload trước khi xóa namespace. Nếu pipeline dùng repository, phải disable webhook hoặc pipeline trước khi archive repository.
-
-Với dependency graph có nhánh song song, không thể chỉ đảo ngược danh sách step theo thứ tự bắt đầu. Cần tính thứ tự bù dựa trên đồ thị phụ thuộc và trạng thái thực tế của từng nhánh.
-
-### 5.3. Compensation độc lập và compensation bị chặn
-
-Một số hành động bù có thể chạy song song nếu không phụ thuộc nhau. Ví dụ, thu hồi quyền Git và xóa một catalog draft có thể độc lập. Nhưng không nên xóa namespace khi còn workload đang chạy trong đó.
-
-Mỗi compensation cần khai báo:
-
-- Những step hoặc resource nào phải được xử lý trước.
-- Điều kiện bắt đầu và điều kiện hoàn tất.
-- Điều kiện an toàn để bỏ qua (đã được xử lý trước đó).
-- Lỗi nào có thể retry và lỗi nào cần người xử lý.
-- Resource ID và ownership cần kiểm tra.
-
-## 6. Lưu trạng thái bền vững và kết quả từng step
-
-Coordinator không thể chỉ dựa vào bộ nhớ của worker. Nếu process bị restart sau khi provider đã tạo tài nguyên, worker mới cần biết side effect đó đã xảy ra để tránh tạo trùng hoặc bỏ sót compensation.
-
-### 6.1. Operation record
-
-Operation record có thể lưu:
-
-| Trường | Mục đích |
-|---|---|
-| `operationId` | Định danh ổn định của Saga |
-| `requestId` | Liên kết với yêu cầu sản phẩm ban đầu |
-| `state` | Trạng thái tổng thể |
-| `workflowVersion` | Phiên bản định nghĩa workflow |
-| `requestSnapshot` | Dữ liệu đầu vào đã chuẩn hóa, không chứa secret thô |
-| `startedAt`, `updatedAt`, `completedAt` | Mốc thời gian xử lý |
-| `owner` | Actor/team chịu trách nhiệm |
-| `policyVersion` | Phiên bản policy được áp dụng |
-| `correlationId` | Liên kết log, trace và event |
-| `nextAction` | Hành động hoặc điều kiện tiếp theo |
-
-### 6.2. Step execution record
-
-Mỗi step cần ghi nhận ít nhất:
-
-- Step ID và tên capability.
-- Trạng thái forward action.
-- Attempt number và thời điểm thử.
-- Idempotency key hoặc provider request reference.
-- Resource ID/provider operation ID nếu đã biết.
-- Output đã chuẩn hóa và an toàn.
-- Error code và phân loại retryability.
-- Compensation action, trạng thái và kết quả.
-- Quan hệ phụ thuộc.
-
-### 6.3. Không cập nhật state trước khi có bằng chứng
-
-Không nên đánh dấu `succeeded` ngay khi gửi request đến provider. Cần có bằng chứng phù hợp, chẳng hạn response xác nhận, truy vấn trạng thái hoặc quan sát resource tồn tại đúng cấu hình.
-
-Ngược lại, nếu request timeout, không được đánh dấu `failed` theo nghĩa chắc chắn chưa có side effect. Hãy dùng `unknown` và reconcile. Đây là ranh giới quan trọng để tránh tạo trùng hoặc compensation nhầm.
-
-### 6.4. Lưu event và state một cách nhất quán
-
-Nếu operation state được lưu trong database nhưng event được gửi đến message broker riêng, có thể xảy ra trường hợp state đã commit nhưng event không được publish hoặc ngược lại. Transactional outbox là một cách giải quyết: ghi state change và outbox event trong cùng transaction cục bộ, sau đó publisher gửi event và đánh dấu đã phát.
-
-Consumer nên hỗ trợ deduplication vì event có thể được giao nhiều lần. Event cần có event ID, operation ID và sequence hoặc version để xử lý thứ tự và phát hiện sự kiện cũ.
-
-## 7. Idempotency và xử lý kết quả không xác định
-
-Một workflow nhiều hệ thống thường có retry ở cả tầng client, coordinator và provider. Nếu không có idempotency, một lần retry có thể tạo side effect thứ hai.
-
-### 7.1. Idempotency ở request tổng thể
-
-Client gửi idempotency key khi tạo operation. Backend ràng buộc key với actor, loại yêu cầu và payload đã chuẩn hóa. Gửi lại cùng key và cùng payload nên trả về operation hiện có; cùng key nhưng payload khác phải bị từ chối.
-
-### 7.2. Idempotency ở từng step
-
-Idempotency key của operation không tự động bảo đảm các provider call là idempotent. Mỗi step nên có key ổn định dựa trên operation ID và step ID, hoặc external request reference mà provider hỗ trợ.
-
-Ví dụ:
-
-```text
-operation_id = op-82c1
-step_id      = provision_namespace
-idempotency  = op-82c1:provision_namespace
-```
-
-Nếu worker retry, provider hoặc adapter có thể nhận diện cùng ý định. Nếu provider không hỗ trợ idempotency key, adapter cần truy vấn resource theo ownership label hoặc deterministic name trước khi tạo mới.
-
-### 7.3. Xử lý trạng thái unknown
-
-Khi một provider call timeout:
-
-1. Ghi step state là `unknown`.
-2. Lưu request reference, idempotency key và thời điểm gửi.
-3. Truy vấn provider bằng external operation ID hoặc resource metadata.
-4. Nếu resource đã tồn tại và khớp ownership, cập nhật step thành `succeeded`.
-5. Nếu provider xác nhận chưa tạo, retry theo policy.
-6. Nếu không thể xác định, giữ `unknown` và chuyển xử lý theo timeout/escalation policy.
-
-Không được coi việc không tìm thấy resource ngay lập tức là bằng chứng chắc chắn chưa tạo nếu provider có độ trễ eventual consistency. Có thể cần backoff và nhiều lần truy vấn trước khi kết luận.
-
-### 7.4. Phân biệt retry forward và retry compensation
-
-Forward retry thử lại bước tạo hoặc cập nhật để đạt mục tiêu ban đầu. Compensation retry thử lại hành động bù để xử lý side effect đã xảy ra. Hai loại retry cần queue, metrics, error policy và giới hạn riêng; không dùng cùng một trạng thái mơ hồ như `retrying` mà không biết đang retry hướng nào.
-
-## 8. Thiết kế compensation an toàn
-
-Compensation có thể gây thay đổi hoặc xóa dữ liệu. Nó cần được xem là một thao tác có quyền, có policy và có audit riêng.
-
-### 8.1. Compensation phải dựa trên resource identity
-
-Không xóa tài nguyên chỉ dựa trên tên hiển thị. Trước khi bù trừ, xác minh:
-
-- Resource ID có khớp với output đã lưu của step không?
-- Resource có metadata `managed-by`, `operation-id` và `project-id` phù hợp không?
-- Resource có được tạo bởi operation này hay tồn tại trước đó?
-- Owner có thay đổi hoặc resource đã được tiếp quản không?
-- Resource có consumer, dữ liệu hoặc dependency mới không?
-- Policy retention, backup hoặc legal hold có ngăn hành động không?
-
-Nếu thông tin ownership không khớp, compensation phải dừng và chuyển người có trách nhiệm xem xét.
-
-### 8.2. Compensation cần điều kiện trước và sau
-
-Ví dụ với hành động thu hồi permission:
-
-- Precondition: permission được tạo bởi operation hiện tại và chưa được một policy khác yêu cầu giữ.
-- Action: thu hồi đúng binding đã tạo.
-- Postcondition: binding không còn tồn tại; quyền hợp lệ khác vẫn được giữ.
-- Idempotency: nếu binding đã được thu hồi, coi compensation đã đạt trạng thái mong muốn sau khi xác minh.
-
-Với database, postcondition có thể cần xác minh tài nguyên đã được xóa hoặc chuyển sang trạng thái archive theo policy. Nếu database có dữ liệu mới, không được tự động xóa chỉ vì operation bootstrap thất bại.
-
-### 8.3. Compensation có thể là forward action
-
-Một số trường hợp, hành động bù không xóa tài nguyên mà tạo ra một trạng thái mới an toàn hơn. Ví dụ:
-
-- Thu hồi quyền ghi nhưng giữ quyền đọc để điều tra.
-- Scale workload về 0 thay vì xóa deployment.
-- Archive repository thay vì hard delete.
-- Đánh dấu catalog entity là `abandoned` thay vì xóa lịch sử.
-- Tạo một thông báo đính chính thay vì xóa thông báo đã gửi.
-
-Điều này nhắc lại rằng compensation không đồng nghĩa rollback tuyệt đối. Nó nhằm đưa hệ thống đến trạng thái được chấp nhận theo policy và nghiệp vụ.
-
-### 8.4. Không compensation mù quáng những bước đã được tiếp quản
-
-Một operation có thể chạy trong vài phút; người dùng có thể mở repository, thêm commit hoặc kết nối một consumer trước khi bước sau thất bại. Trước khi archive hoặc xóa repository, workflow cần kiểm tra điều kiện tiếp quản. Có thể giữ lại tài nguyên và tạo task cho owner quyết định.
-
-## 9. Xử lý lỗi compensation và manual intervention
-
-Compensation cũng có thể thất bại. Provider có thể không khả dụng, quyền xóa đã bị thu hồi hoặc dependency chưa được dọn. Không được giả định rằng khi bắt đầu compensation thì workflow chắc chắn kết thúc sạch.
-
-### 9.1. Trạng thái của compensation
-
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `pending` | Đang chờ đến lượt bù trừ |
-| `running` | Compensation đang thực hiện |
-| `succeeded` | Hành động bù đã đạt postcondition |
-| `skipped` | Không cần bù hoặc tài nguyên được giữ lại theo quyết định có ghi nhận |
-| `retryable_failed` | Thất bại tạm thời, có thể retry |
-| `blocked` | Bị chặn bởi dependency, policy, ownership hoặc dữ liệu |
-| `permanent_failed` | Không thể tự xử lý tiếp theo policy hiện tại |
-
-Operation tổng thể chỉ nên kết thúc là `cancelled` hoặc `failed` khi mọi compensation bắt buộc đã đạt trạng thái được chấp nhận. Nếu còn tài nguyên cần xử lý, giữ trạng thái như `compensation_pending` hoặc `manual_intervention_required`.
-
-### 9.2. Cleanup queue và retry policy riêng
-
-Compensation có thể được đưa vào durable queue để worker khác tiếp tục sau restart. Mỗi task cần operation ID, step ID, resource ID, action, attempt, deadline và owner. Dùng exponential backoff với jitter cho lỗi tạm thời; giới hạn số lần thử và chuyển sang dead-letter/manual queue khi vượt ngưỡng.
-
-Không nên xóa task khỏi queue chỉ vì hết retry. Cần giữ lại trạng thái, error code, lịch sử và người nhận xử lý. Các tài nguyên còn tồn tại cần được theo dõi chi phí và mức độ rủi ro.
-
-### 9.3. Manual intervention có hợp đồng rõ
-
-Khi cần con người, cung cấp:
-
-- Điều gì đã thành công và điều gì thất bại.
-- Những resource còn tồn tại cùng ID và provider.
-- Compensation nào đã chạy và kết quả.
-- Vì sao tự động xử lý bị chặn.
-- Người hoặc nhóm owner chịu trách nhiệm.
-- Runbook và hành động được phép.
-- Điều kiện để tiếp tục, hoàn tất compensation hoặc chấp nhận giữ lại tài nguyên.
-
-Sau thao tác thủ công, người vận hành cần ghi nhận kết quả vào operation record để workflow không tiếp tục thực hiện một compensation đã hoàn tất hoặc không còn phù hợp.
-
-## 10. Consistency và khả năng quan sát trạng thái trung gian
-
-Saga cho phép các hệ thống có trạng thái trung gian trong một khoảng thời gian. Điều đó có nghĩa consistency thường là eventual consistency ở cấp quy trình, không phải atomic consistency xuyên tất cả provider.
-
-### 10.1. Xác định invariant cần được giữ
-
-Invariant là điều kiện không được vi phạm, kể cả trong thời gian workflow đang chạy. Ví dụ:
-
-- Workload không được nhận quyền truy cập production nếu approval chưa hợp lệ.
-- Resource có dữ liệu nhạy cảm không được cấp ở region bị cấm.
-- Một service không được đánh dấu `ready` khi dependency bắt buộc chưa sẵn sàng.
-- Tài nguyên được tạo phải có owner và operation reference để truy vết.
-- Không được xóa resource khi ownership chưa được xác minh.
-
-Những invariant này cần được bảo vệ ở đúng ranh giới, chẳng hạn policy engine, provider adapter hoặc bước kiểm tra trước deploy. Không nên chỉ dựa vào giao diện để giữ invariant.
-
-### 10.2. Phân biệt trạng thái tạm thời và trạng thái được công bố
-
-Một namespace có thể đã tồn tại nhưng project chưa sẵn sàng cho developer sử dụng. Catalog có thể đăng ký entity ở trạng thái `provisioning` hoặc `pending_validation`, sau đó chuyển sang `active` khi các điều kiện cần thiết hoàn tất.
-
-Nếu người dùng thấy một tài nguyên ở trạng thái một phần, giao diện cần giải thích nó đã được tạo nhưng chưa được hỗ trợ đầy đủ hoặc chưa sẵn sàng sử dụng. Tránh công bố endpoint hoặc secret reference trước khi quyền và policy được xác minh.
-
-### 10.3. Eventual consistency và truy vấn provider
-
-Một số provider cần thời gian để resource xuất hiện trong API đọc sau khi tạo. Reconciliation cần tính đến độ trễ này, không kết luận thất bại ngay khi truy vấn đầu tiên chưa thấy resource. Có thể dùng trạng thái `pending_visibility`, retry có giới hạn và deadline phù hợp.
-
-### 10.4. Outbox, inbox và event deduplication
-
-Khi Saga giao tiếp qua message broker, producer có thể publish lại event nếu không nhận được acknowledgement. Consumer có thể nhận cùng event nhiều lần. Thiết kế nên có:
-
-- Outbox record được ghi cùng transaction state cục bộ.
-- Event ID ổn định để deduplicate.
-- Inbox hoặc processed-event record ở consumer.
-- Operation/step version hoặc sequence để bỏ qua event cũ.
-- Idempotent handler và cập nhật state có điều kiện.
-
-Không giả định broker cung cấp exactly-once end-to-end cho side effect ở provider. Hãy thiết kế theo khả năng giao ít nhất một lần (at-least-once) và làm cho handler an toàn khi nhận lặp.
-
-## 11. Orchestration và choreography
-
-Hai cách tổ chức Saga phổ biến là orchestration và choreography. Chúng khác nhau ở nơi lưu quyết định và điều phối bước tiếp theo.
-
-| Khía cạnh | Orchestration | Choreography |
-|---|---|---|
-| Điều phối | Một coordinator quyết định bước tiếp theo | Các service phản ứng với event của nhau |
-| Trạng thái tổng thể | Thường có operation state tập trung | Có thể phân tán, cần correlation và projection |
-| Luồng xử lý | Dễ nhìn toàn bộ flow trong workflow definition | Flow được hình thành từ quan hệ event giữa service |
-| Compensation | Coordinator có thể lập kế hoạch bù theo lịch sử | Các service phát event và thực hiện compensation theo hợp đồng |
-| Phù hợp | Workflow nhiều bước, cần approval, timeout và kiểm soát rõ | Quy trình event-driven tương đối độc lập, ít điều phối tập trung |
-| Rủi ro | Coordinator có thể thành điểm phức tạp hoặc phụ thuộc trung tâm | Khó theo dõi luồng tổng thể và phát hiện vòng lặp event |
-
-Với quy trình tạo dự án của IDP, orchestration thường dễ quan sát vì cần phối hợp Git, identity, cloud, CI/CD và catalog theo một operation. Choreography có thể phù hợp cho những phản ứng hậu kỳ độc lập, ví dụ phát event resource-created để hệ thống billing và observability cập nhật dữ liệu.
-
-Không nên chọn choreography chỉ để tránh một coordinator, cũng không nên dùng orchestration cho mọi event nhỏ. Có thể kết hợp: coordinator quản lý quy trình provisioning chính; event-driven consumers cập nhật các hệ thống phụ trợ.
-
-## 12. Ví dụ end-to-end: tạo môi trường dịch vụ qua nhiều provider
-
-Giả sử developer gửi yêu cầu tạo môi trường development cho `orders-api`. Workflow cần tạo repository, workload identity, namespace, database, pipeline và catalog metadata.
-
-### 12.1. Forward execution
-
-| Step | Provider | Kết quả |
-|---|---|---|
-| `create_repo` | Git provider | Thành công, `repo-204` |
-| `create_identity` | Identity provider | Thành công, `identity-88` |
-| `create_namespace` | Kubernetes/cloud | Thành công, `ns-orders-dev` |
-| `create_database` | Database service | Thành công, `db-731` |
-| `create_pipeline` | CI/CD provider | Timeout, kết quả chưa rõ |
-| `register_catalog` | Service catalog | Chưa bắt đầu |
-
-Operation chuyển sang `partially_succeeded`. Workflow không được tự kết luận pipeline chưa tồn tại vì timeout có thể xảy ra sau khi provider đã tạo pipeline.
-
-### 12.2. Reconcile kết quả không rõ
-
-Coordinator truy vấn CI/CD provider bằng idempotency key hoặc external request reference. Nếu pipeline đã tồn tại, nó lưu pipeline ID và đánh dấu step `succeeded`. Nếu provider xác nhận chưa tạo, coordinator có thể retry. Nếu không thể xác định sau deadline, operation chuyển sang `manual_intervention_required` hoặc tiếp tục reconcile theo policy.
-
-### 12.3. Quyết định forward recovery
-
-Giả sử provider xác nhận pipeline chưa được tạo và lỗi là tạm thời. Workflow retry `create_pipeline` bằng cùng step identity. Pipeline được tạo thành công; sau đó catalog entity được đăng ký và operation chuyển `succeeded` khi các kiểm tra cần thiết hoàn tất.
-
-Không cần compensation repository, identity, namespace hay database vì chúng vẫn phục vụ mục tiêu ban đầu và không có policy yêu cầu hủy.
-
-### 12.4. Trường hợp người dùng hủy trước khi retry
-
-Nếu người dùng hủy khi operation đang partial success, policy cần xác định có giữ repository hay xóa toàn bộ. Coordinator dừng step mới, xác minh pipeline chưa tồn tại, sau đó chạy compensation theo dependency:
-
-1. Xóa database nếu chưa có dữ liệu cần giữ và policy cho phép.
-2. Xóa namespace sau khi xác minh không còn workload hoặc resource phụ thuộc.
-3. Thu hồi workload identity và trust binding.
-4. Gỡ quyền được cấp trong operation.
-5. Archive repository nếu chưa được tiếp quản; nếu có commit hoặc owner đã bắt đầu sử dụng, chuyển owner quyết định.
-6. Ghi catalog entity là abandoned hoặc gỡ theo policy.
-
-Các compensation có thể chạy song song nếu độc lập. Nếu xóa database thất bại, workflow cần ghi lại resource còn tồn tại và tạo cleanup task; không đánh dấu `cancelled` sạch khi điều kiện cleanup bắt buộc chưa đạt.
-
-### 12.5. Trạng thái cuối có thể có
-
-| Kết quả | Trạng thái operation | Thông tin cần hiển thị |
-|---|---|---|
-| Tất cả step hoàn tất | `succeeded` | Project, resources, endpoint và hướng dẫn tiếp theo |
-| Forward recovery thành công | `succeeded` | Lịch sử lần lỗi, retry và kết quả cuối |
-| Compensation hoàn tất | `cancelled` hoặc `failed` theo nguyên nhân | Những resource đã dọn và những resource được giữ lại |
-| Một compensation còn lỗi | `manual_intervention_required` hoặc `compensation_pending` | Resource còn tồn tại, owner, lỗi và runbook |
-| Provider outcome chưa rõ | `manual_intervention_required` hoặc `recovering` | Provider reference và hành động reconcile tiếp theo |
-
-## 13. Thiết kế API và event contract
-
-API nên phản ánh operation state, step state và resource state riêng biệt. Client không nên phải suy ra partial success từ nhiều thông báo lỗi rời rạc.
-
-### 13.1. Tạo operation bất đồng bộ
-
-```http
-POST /api/v1/project-provisioning
-Idempotency-Key: 4a3b1f9e-6d2a-4f31-a7c2-9e4a1d5f2b30
-Content-Type: application/json
-```
-
-```json
+    F["Một bước thất bại"] --> C{"Lỗi có thể phục hồi với cùng ý định?"}
+    C -->|Có| R["Retry có giới hạn / tiếp tục bước"]
+    C -->|Không| D{"Ý định có thể sửa mà giữ kết quả trước?"}
+    D -->|Có| FR["Forward recovery: revision mới + validate"]
+    D -->|Không| X{"Các side effect còn lại có được phép dọn?"}
+    X -->|Tất cả an toàn theo policy| CP["Compensate theo thứ tự phụ thuộc"]
+    X -->|Một phần hoặc chưa rõ| M["PARTIAL_NEEDS_ACTION"]
+    CP --> V{"Compensation đã xác minh?"}
+    V -->|Có| CC["COMPENSATED / terminal"]
+    V -->|Không| M
+    M --> H["Owner xử lý, audit và runbook"]
+~~~
+
+**Forward recovery** thường là lựa chọn tốt hơn khi thành quả đã tạo có giá trị cho developer và việc xóa có rủi ro. Ví dụ DB production đã được cấp và có dữ liệu, deploy lỗi vì cấu hình image: sửa image và deploy lại thay vì tự động xóa database.
+
+**Compensation** thường phù hợp với tài nguyên tạm/không chứa dữ liệu, như preview environment chưa được bàn giao, nếu chính sách cleanup đã được định nghĩa.
+
+Không để hệ thống tự động chọn “xóa tất cả để sạch” chỉ vì job tổng thể thất bại. Quyết định phải dựa trên **loại tài nguyên, môi trường, dữ liệu, owner, trạng thái chuyển giao và chính sách hiện tại**.
+
+## 5. Saga: chuỗi transaction cục bộ và hành động bù
+
+**Saga** là một cách tổ chức quy trình nhiều bước trong đó mỗi bước thực hiện một thay đổi cục bộ/side effect, và khi cần có thể kích hoạt các **compensating actions** được thiết kế trước. Saga không tạo ra tính nguyên tử toàn cục; nó tạo ra **quy trình xử lý thất bại rõ ràng**.
+
+Ví dụ tuần tự:
+
+~~~text
+T1: EnsureRepository      C1: ArchiveOrDeleteRepositoryIfSafe
+T2: EnsurePipeline        C2: DisableOrDeletePipelineIfSafe
+T3: RegisterCatalog       C3: MarkFailedOrRemoveTransientCatalogEntry
+T4: ReserveNamespace      C4: CleanupNamespaceIfSafe
+T5: ProvisionDatabase     C5: DeprovisionOrQuarantineDatabaseIfAllowed
+T6: DeployService         C6: RestoreSafeDesiredRevision / stop rollout
+~~~
+
+Khi `T5` thất bại, cần xem `T5` đã tạo side effect hay chưa; sau đó đánh giá khả năng bù `T4, T3, T2, T1`. Nếu dependency tuần tự và mỗi compensation phụ thuộc vào kết quả bước sau đã được giải quyết, thường chạy **theo thứ tự ngược**.
+
+Tuy nhiên, đối với DAG có nhánh song song, **không đơn giản đảo danh sách theo thứ tự commit**. Cần quan hệ phụ thuộc, ranh giới ownership và khả năng dọn độc lập: ví dụ catalog entry có thể tham chiếu repo, pipeline tham chiếu repo; phải giải quyết phụ thuộc trước khi xóa repo.
+
+~~~mermaid
+flowchart LR
+    A["Create repo"] --> B["Create CI"]
+    A --> C["Register catalog"]
+    A --> D["Create namespace"]
+    B --> E["Provision DB / deploy"]
+    C --> E
+    D --> E
+    E -->|Không thể tiếp tục| X["Compensation plan"]
+    X --> CB["Disable CI"]
+    X --> CC["Mark catalog failed"]
+    X --> CD["Cleanup namespace khi an toàn"]
+    CB --> CA["Archive repo sau khi kiểm các tham chiếu"]
+    CC --> CA
+    CD --> CA
+~~~
+
+Mỗi bước bù cũng là **một bước bất đồng bộ có thể thất bại**, có retry/deadline/idempotency và có thể phải chờ quyết định từ con người.
+
+## 6. Saga orchestration và choreography
+
+Có hai cách phối hợp Saga thường gặp:
+
+| Phương án | Cách vận hành | Ưu điểm | Hạn chế |
+| --- | --- | --- | --- |
+| **Orchestration** | Một workflow coordinator quyết định bước tiếp theo, lỗi và kế hoạch bù | Dễ theo dõi trạng thái, deadline, approval, thứ tự phụ thuộc | Coordinator/history cần độ bền và versioning |
+| **Choreography** | Các dịch vụ trao đổi sự kiện; mỗi dịch vụ phản ứng và phát sự kiện tiếp | Các hệ thống tương đối độc lập, ít điều phối tập trung | Khó thấy tổng quan, dễ vòng lặp và sai thứ tự, khó bù khi quy trình phức tạp |
+
+Với **IDP có lộ trình chuẩn**, orchestration thường dễ cung cấp trải nghiệm nhất quán hơn: portal có operation ID, từng step, trạng thái compensation, owner và đường xử lý. Choreography vẫn hợp lý cho các hoạt động ít phụ thuộc, chẳng hạn sau khi service tạo xong thì nhiều hệ thống nhận event để cập nhật catalog search, analytics hoặc thông báo.
+
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    participant API as Self-service API
+    participant WF as Saga orchestrator
+    participant Git as Git provider
+    participant K8s as Kubernetes
+    participant Cloud as DB provider
+    participant Store as Durable saga state
+
+    Dev->>API: Create billing-api
+    API->>WF: Start saga (operationId)
+    WF->>Store: Ghi intent/version
+    WF->>Git: Ensure repository
+    Git-->>WF: repoId
+    WF->>Store: Commit T1 SUCCEEDED + output
+    WF->>K8s: Ensure namespace
+    K8s-->>WF: namespace Ready
+    WF->>Store: Commit T2 SUCCEEDED + output
+    WF->>Cloud: Provision database
+    Cloud-->>WF: Region not allowed
+    WF->>Store: T3 FAILED, chọn recovery plan
+    alt Forward recovery
+        WF-->>API: PARTIAL_ACTION_REQUIRED: sửa region
+    else Compensation được duyệt
+        WF->>K8s: Cleanup namespace nếu an toàn
+        WF->>Git: Archive repository nếu an toàn
+        WF->>Store: Ghi kết quả từng compensation
+    end
+    API-->>Dev: Operation status và hành động tiếp theo
+~~~
+
+Nếu chọn workflow engine, engine có thể lưu lịch sử và hỗ trợ retry/timer; **không suy ra** engine bảo đảm side effect đúng một lần hoặc tự biết bù thế nào. Logic compensation vẫn phải được thiết kế rõ cho từng provider và policy.
+
+## 7. Action journal: biết chính xác đã làm gì và có thể bù gì
+
+Trước khi thực hiện từng tác động, IDP nên ghi một bản ghi **ý định và định danh thao tác ổn định**. Sau đó ghi evidence kết quả và quyết định bù. Có thể gọi đây là *action journal*, *step ledger* hoặc *effect registry*.
+
+Một bản ghi bước cần ít nhất:
+
+| Trường | Vai trò |
+| --- | --- |
+| `operationId` / `stepKey` | Biết hành động thuộc job nào |
+| `intentVersion` / `workflowVersion` | Khóa semantics và phiên bản quy trình |
+| `resourceKey` / `tenantId` | Xác định đúng tài nguyên, phạm vi owner |
+| `operationKey` | Idempotency key ổn định cho side effect |
+| `effectStatus` | `NOT_STARTED, SUBMITTED, VERIFYING, CONFIRMED, UNKNOWN` |
+| `resourceRef` / `providerRequestId` | Tra cứu tác động ở hệ thống đích |
+| `createdByOperation` / ownership evidence | Phân biệt resource mới tạo với resource đã tồn tại |
+| `compensationPolicy` / `compensatorType` | Có được phép bù không, và bù bằng gì |
+| `compensationStatus` | `NOT_NEEDED, PLANNED, RUNNING, SUCCEEDED, BLOCKED, FAILED` |
+| `currentAttempt` / `fencingToken` | Tránh worker cũ ghi kết quả lỗi thời |
+| `requestedBy, approvedBy, policyDecisionRef` | Kiểm toán và phân quyền |
+| `lastErrorCode` / `updatedAt` | Điều tra và khôi phục |
+
+Một action journal có thể lưu dưới dạng bảng trong job store:
+
+~~~sql
+-- PostgreSQL minh họa, cần bổ sung constraint/index khi triển khai.
+CREATE TABLE saga_effects (
+    operation_id         UUID NOT NULL,
+    step_key             TEXT NOT NULL,
+    tenant_id            TEXT NOT NULL,
+    resource_key         TEXT NOT NULL,
+    operation_key        TEXT NOT NULL,
+    effect_status        TEXT NOT NULL,
+    resource_ref         TEXT,
+    provider_request_id  TEXT,
+    created_by_operation BOOLEAN,
+    compensation_policy  TEXT NOT NULL,
+    compensation_status  TEXT NOT NULL DEFAULT 'NOT_NEEDED',
+    attempt_no           INTEGER NOT NULL DEFAULT 0,
+    fence                BIGINT NOT NULL DEFAULT 0,
+    last_error_code      TEXT,
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (operation_id, step_key),
+    UNIQUE (tenant_id, operation_key)
+);
+~~~
+
+**Không lưu credential/secret** trong ledger hoặc workflow history. Chỉ lưu tham chiếu không nhạy cảm, thông tin đủ để truy vấn lại và kiểm chứng owner. Trường `created_by_operation` chỉ là một chứng cứ hỗ trợ, không đủ để tự động cho phép xóa: trạng thái ownership có thể thay đổi theo thời gian.
+
+### Tại sao cần ghi trước và sau side effect?
+
+Nếu worker tạo namespace thành công rồi chết trước khi ghi `resource_ref`, lần chạy lại thấy `NOT_STARTED` nếu không có ý định bền vững và có thể tạo namespace khác. Ghi `operation_key` trước khi gọi provider cho phép tra cứu bằng tên/nhãn/idempotency key ổn định sau restart.
+
+Nhưng ngay cả bản ghi `SUBMITTED` cũng chưa chứng minh provider đã thực thi. Cần phân biệt **“đã gửi yêu cầu”** và **“đã xác minh tác động thực sự xảy ra”**.
+
+## 8. Mẫu state machine cho forward step và compensation
+
+Một workflow có thể đi vào nhiều trạng thái trung gian khác nhau; đừng nén tất cả thành `RUNNING/FAILED`.
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> ACCEPTED
+    ACCEPTED --> RUNNING: Start
+    RUNNING --> SUCCEEDED: Tất cả bước bắt buộc hoàn thành
+    RUNNING --> RETRY_WAIT: Lỗi tạm thời còn retry budget
+    RETRY_WAIT --> RUNNING: Retry hợp lệ
+    RUNNING --> VERIFYING: Side effect kết quả chưa rõ
+    VERIFYING --> RUNNING: Đã xác minh, có thể tiếp tục
+    RUNNING --> PARTIAL_ACTION_REQUIRED: Cần sửa/approval/giữ phần đã tạo
+    RUNNING --> COMPENSATION_PLANNING: Không tiếp tục và chọn dọn
+    VERIFYING --> PARTIAL_ACTION_REQUIRED: Không xác minh được an toàn
+    COMPENSATION_PLANNING --> COMPENSATING: Đã có kế hoạch bù hợp lệ
+    COMPENSATING --> COMPENSATED: Các bước bù cần thiết được xác minh
+    COMPENSATING --> COMPENSATION_BLOCKED: Một bước bù lỗi/cần quyết định
+    COMPENSATION_BLOCKED --> COMPENSATING: Can thiệp và resume
+    PARTIAL_ACTION_REQUIRED --> RUNNING: Revision tiếp tục hợp lệ
+    PARTIAL_ACTION_REQUIRED --> COMPENSATION_PLANNING: Chọn dọn theo quyền
+    SUCCEEDED --> [*]
+    COMPENSATED --> [*]
+~~~
+
+Ở đây `COMPENSATED` **không có nghĩa chưa từng tồn tại side effect**. Nó nghĩa là những thao tác bù được yêu cầu theo kế hoạch đã hoàn tất và kết quả được xác minh. Ví dụ một thông báo đã gửi không thể thu hồi; workflow có thể ghi `notificationCorrectionSent` thay vì khẳng định “undo thành công”.
+
+Với những trường hợp không thể phục hồi hoàn toàn, trạng thái cuối có thể là `PARTIALLY_COMPENSATED` hoặc `CLOSED_WITH_RETAINED_RESOURCES`, luôn kèm inventory và quyết định phê duyệt. Tên trạng thái cụ thể tùy hợp đồng sản phẩm; **ngữ nghĩa phải nhất quán và kiểm chứng được**.
+
+### State machine của từng compensating action
+
+~~~text
+NOT_NEEDED
+   -> PLANNED
+   -> READY
+   -> RUNNING
+   -> SUCCEEDED       (đã xác minh kết quả bù)
+   -> RETRY_WAIT      (lỗi tạm thời)
+   -> VERIFYING       (kết quả bù chưa rõ sau timeout)
+   -> BLOCKED_POLICY  (quyền, dữ liệu hoặc policy không còn cho phép)
+   -> FAILED_FINAL    (hết retry hoặc lỗi vĩnh viễn)
+   -> SKIPPED_SAFE    (bằng chứng cho thấy không cần bù)
+~~~
+
+Không cho một retry cũ chuyển `SUCCEEDED` về `RUNNING`. Nếu kết quả mới mâu thuẫn với trạng thái đã lưu, ghi evidence và mở reconciliation, không “last response wins”.
+
+## 9. Xây kế hoạch bù dựa trên dependency và ownership
+
+Bước tạo một resource có thể được nhiều bước khác tham chiếu. Chỉ nên xóa tài nguyên sau khi xác minh các dependency không còn cần nó.
+
+Một kế hoạch bù cần:
+
+1. **Inventory:** liệt kê chính xác resource đã tạo, cập nhật hoặc dùng lại; phân biệt `created` và `adopted/existing`.
+2. **Dependency graph:** xác định thứ tự an toàn; pipeline có thể tham chiếu repo, workload có thể dùng secret/database.
+3. **Data classification:** resource có dữ liệu người dùng, backup, retention, legal hold hay trạng thái bàn giao chưa?
+4. **Compensation policy:** delete, archive, disable, revoke, release, retain/quarantine hay manual approval.
+5. **Preconditions:** expected generation/version, owner/tag, operation key, resource status.
+6. **Execution and verification:** ghi planned action, gọi thao tác idempotent, quan sát kết quả cuối, cập nhật ledger.
+7. **Handoff:** nếu không thể bù, giữ inventory, owner và hành động còn lại trên portal/runbook.
+
+Ví dụ kế hoạch bù được ghi bền vững:
+
+~~~json
 {
-  "serviceId": "orders-api",
-  "ownerTeam": "team-order-platform",
-  "environment": "development",
-  "capabilities": [
-    "git.repository",
-    "identity.workload",
-    "compute.namespace",
-    "data.postgresql",
-    "delivery.pipeline"
+  "operationId": "op_create_billing_71",
+  "reason": "DATABASE_REGION_NOT_ALLOWED",
+  "planVersion": 3,
+  "mode": "COMPENSATE_WHEN_SAFE",
+  "actions": [
+    {
+      "step": "disable_pipeline",
+      "resourceRef": "ci/pipeline-204",
+      "dependsOn": [],
+      "policy": "AUTO_IF_OWNED",
+      "status": "PLANNED"
+    },
+    {
+      "step": "mark_catalog_incomplete",
+      "resourceRef": "catalog/billing-api",
+      "dependsOn": [],
+      "policy": "SAFE_STATUS_UPDATE",
+      "status": "PLANNED"
+    },
+    {
+      "step": "cleanup_namespace",
+      "resourceRef": "k8s/team-billing-dev",
+      "dependsOn": ["disable_pipeline"],
+      "policy": "ONLY_IF_EMPTY_AND_OWNED",
+      "status": "PLANNED"
+    },
+    {
+      "step": "archive_repository",
+      "resourceRef": "git/billing-api",
+      "dependsOn": ["disable_pipeline", "mark_catalog_incomplete"],
+      "policy": "MANUAL_IF_USER_COMMITS",
+      "status": "PLANNED"
+    }
   ]
 }
-```
+~~~
 
-Server có thể trả `202 Accepted` cùng operation ID. `202` chỉ xác nhận request được tiếp nhận để xử lý, không có nghĩa toàn bộ tài nguyên đã sẵn sàng.
+Các định danh và policy trong JSON là **ví dụ**, không phải cấu hình sẵn của một công cụ. Kế hoạch thực tế phải xét liệu catalog update, CI và namespace còn được tài nguyên khác dùng hay không. Nếu `archive_repository` bị chặn vì có commit mới, các bước bù trước đó vẫn có thể được ghi `SUCCEEDED`; toàn bộ operation phải phản ánh tình trạng **bù một phần**.
 
-### 13.2. Truy vấn operation và step outcomes
+## 10. Đừng xóa tài nguyên đã tồn tại từ trước hoặc đã được tiếp quản
 
-```http
-GET /api/v1/operations/op-82c1
-```
+Ví dụ `EnsureRepository` có thể gặp repository `billing-api` đã tồn tại do một operation trước tạo. Bước này trả `SUCCEEDED` vì repository đúng owner, nhưng **không có nghĩa operation hiện tại sở hữu quyền xóa nó** khi các bước sau thất bại.
 
-```json
+Tương tự, namespace có thể ban đầu được tạo để dùng chung cho nhiều service, rồi job mới chỉ cấu hình thêm quota. Khi job thất bại, bù đúng có thể là **khôi phục phần quota reservation** của job, không xóa cả namespace.
+
+~~~python
+async def compensate_repository(effect, policy):
+    repo = await git_provider.get(effect.resource_ref)
+
+    if repo is None:
+        return "SUCCEEDED_ALREADY_ABSENT"
+
+    if not await policy.can_compensate(
+        tenant=effect.tenant,
+        requester=effect.requester,
+        resource=repo,
+        action="ARCHIVE_OR_DELETE",
+    ):
+        return "BLOCKED_POLICY"
+
+    if not ownership_matches(repo, effect.operation_id):
+        return "SKIPPED_NOT_OWNED"
+
+    if has_user_commits_or_external_consumers(repo):
+        await git_provider.disable_auto_changes_if_allowed(repo)
+        return "MANUAL_DECISION_REQUIRED"
+
+    await git_provider.archive_if_version_matches(
+        repo, expected_version=effect.expected_resource_version
+    )
+    return await verify_repository_archived(repo.id)
+~~~
+
+Đây là **mã giả**. Trong thực tế cần kiểm tra tính nguyên tử của phiên bản/owner tại API đích, xử lý race và dùng thao tác được provider hỗ trợ. Lưu owner tag khi tạo tài nguyên là cần thiết nhưng có thể chưa đủ nếu tài nguyên đã được bàn giao cho nhóm hoặc thay đổi mục đích sau đó.
+
+**Bất biến quan trọng:** compensation chỉ được phép làm giảm tác động của **đúng operation và đúng tài nguyên được kiểm soát**, không được xóa dữ liệu hay thay đổi cấu hình ngoài phạm vi vì muốn “dọn nhanh”.
+
+## 11. Độ bền: ghi bước và quyết định bù theo transaction
+
+Giả sử worker đang thực hiện bù `DisablePipeline`. Nó gọi CI provider thành công rồi chết trước khi ghi trạng thái. Khi khởi động lại, bộ điều phối phải biết **đang bù cái gì và bằng operation key nào**, không bắt đầu lại toàn bộ Saga từ đầu.
+
+Một transaction cục bộ có thể ghi trạng thái bước bù và outbox event cho bước tiếp theo:
+
+~~~sql
+BEGIN;
+
+UPDATE saga_compensation_actions
+SET status = 'SUCCEEDED',
+    evidence_ref = :verified_resource_ref,
+    updated_at = now()
+WHERE operation_id = :operation_id
+  AND action_key = :action_key
+  AND status = 'RUNNING'
+  AND current_attempt = :attempt_id
+  AND fencing_token = :fence;
+
+-- Chỉ sau khi UPDATE được xác nhận đã đổi đúng một dòng:
+-- kiểm tra dependency của các action tiếp theo, chuyển PLANNED -> READY.
+-- Ghi các event CompensationActionReady trong outbox cùng transaction.
+
+COMMIT;
+~~~
+
+Đây là SQL phác thảo. Triển khai thật cần kiểm tra số dòng cập nhật, transaction isolation và bảo đảm mở khóa các action kế tiếp nguyên tử. Outbox relay có thể publish lại; consumer phải claim theo trạng thái, attempt và fence.
+
+Quy trình khôi phục phải quét:
+- `RUNNING` với lease hết hạn;
+- `RETRY_WAIT` đến `nextRunAt`;
+- `VERIFYING` quá deadline kiểm tra;
+- `READY` nhưng tín hiệu queue bị mất;
+- `BLOCKED_POLICY` đã có quyết định mới hoặc cần nhắc người xử lý;
+- operation có status `COMPENSATING` nhưng không còn bước chạy/chờ hợp lệ.
+
+**Không** tạo một cron dọn tài nguyên bằng quyền admin bỏ qua action journal/policy. Recovery phải đi qua cùng state machine, quyền tối thiểu và audit với luồng bình thường.
+
+## 12. Thao tác bù phải idempotent, nhưng “delete lại” không luôn an toàn
+
+Do broker có thể giao message lại và worker có thể chết sau side effect, một compensator cần chạy lại an toàn theo **ngữ nghĩa của chính nó**.
+
+Ví dụ `ReleaseQuotaReservation(reservationId)`:
+
+~~~python
+async def release_quota_reservation(reservation_id, operation_id):
+    reservation = await quota_store.get(reservation_id)
+
+    if reservation is None:
+        return "SUCCEEDED_ALREADY_RELEASED"
+
+    if reservation.operation_id != operation_id:
+        return "BLOCKED_WRONG_OWNER"
+
+    return await quota_store.release_once(
+        reservation_id=reservation_id,
+        expected_status="ACTIVE",
+    )
+~~~
+
+Với quota, thao tác release theo **reservation ID** tốt hơn “trừ 2 CPU khỏi tổng đã sử dụng” không có khóa, vì callback trùng có thể trừ hai lần.
+
+Với database, `DeleteDatabase(dbName)` chạy lại có thể nguy hiểm nếu giữa hai lần, tên database đã được tái sử dụng cho tài nguyên **khác UID/owner**. Vì vậy kiểm tra cả **resource UID, owner, expected generation** và dữ liệu hiện tại. Không lấy “trả `404`” làm chứng cứ duy nhất rằng tất cả backup/snapshot/billing đã được dọn đúng policy.
+
+### Idempotency keys của forward và compensation khác nhau
+
+Một forward step có key `op71:provision-db`. Compensation tương ứng cần key riêng, ví dụ `op71:compensate-db`, được giữ ổn định qua retry. **Không** thay key theo attempt; nhưng cũng không tái dùng forward key cho lệnh đảo hành động khác loại.
+
+Nếu provider hỗ trợ idempotency key, hiểu phạm vi, TTL và quy tắc payload không đổi. Nếu không, dùng resource identity, lookup và preconditions phù hợp.
+
+## 13. Timeout, kết quả không rõ và nguy cơ “bù nhầm”
+
+Một trường hợp đặc biệt nguy hiểm:
+
+1. Worker gửi `CreateDatabase`.
+2. Provider chấp nhận và bắt đầu provision.
+3. Client timeout; worker không nhận `databaseId`.
+4. Saga coi bước này thất bại, định compensating những tài nguyên trước đó.
+5. Provider hoàn tất tạo DB **sau khi** IDP đã dọn namespace và pipeline.
+
+Kết quả có thể là **database mồ côi** có chi phí phát sinh, hoặc một quy trình mới dùng lại tên và bị thao tác cleanup cũ xóa nhầm.
+
+~~~mermaid
+flowchart TD
+    S["CreateDB đã gửi, response timeout"] --> U["EFFECT_UNKNOWN / VERIFYING"]
+    U --> Q["Tra provider theo operation key và owner"]
+    Q --> R{"Kết quả đã được xác minh?"}
+    R -->|DB tồn tại đúng intent| C["CONFIRMED: ghi resourceRef"]
+    R -->|Provider xác nhận không có side effect| N["NOT_APPLIED: có thể chọn forward retry hoặc bù bước trước"]
+    R -->|Chưa rõ| W["Chờ có giới hạn, callback/resync"]
+    W --> D{"Hết deadline xác minh?"}
+    D -->|Chưa| Q
+    D -->|Có| M["PARTIAL_NEEDS_ACTION; bảo toàn inventory"]
+    C --> P{"Policy hiện tại cho phép giữ hay deprovision?"}
+    P -->|Giữ| K["Retain/quarantine, tiếp tục hoặc can thiệp"]
+    P -->|Được phép dọn| X["Chạy compensator với UID/version/owner"]
+~~~
+
+**Không suy diễn timeout là “chưa thực hiện”.** Cần operation key ổn định, tra cứu provider, webhook correlation, idempotency và thời hạn xác minh. Kết quả không rõ có thể buộc nền tảng giữ trạng thái `PARTIAL_NEEDS_ACTION`, thay vì bù tự động một chuỗi có rủi ro.
+
+### Late success sau khi compensation bắt đầu
+
+Nếu callback `ProvisionSucceeded` đến muộn, callback handler cần:
+
+- Xác thực nguồn và provider request ID.
+- Liên kết đến đúng operation, step và attempt.
+- Không tự ý chuyển operation `COMPENSATING` trở lại `SUCCEEDED`.
+- Ghi evidence resource đã tạo, kiểm tra owner và reconcile inventory.
+- Đánh giá xem có cần **thêm một compensation action** mới cho side effect xuất hiện muộn hoặc giữ tài nguyên để xử lý thủ công.
+- Không gọi lệnh xóa dựa trên callback nếu thiếu policy/ownership/generation hiện hành.
+
+Mỗi kết quả đến muộn phải được đối chiếu với **trạng thái hiện tại**, không lấy thời điểm nhận callback làm thứ tự nghiệp vụ.
+
+## 14. Bù cũng có thể thất bại: xử lý “lỗi khi khắc phục lỗi”
+
+Giả sử `DisablePipeline` thành công, nhưng `DeleteNamespace` bị lỗi vì PVC còn gắn với dữ liệu hoặc Kubernetes finalizer chưa hoàn tất. Saga không thể tuyên bố đã rollback sạch.
+
+| Lỗi compensator | Phân loại | Hành động phù hợp |
+| --- | --- | --- |
+| Kubernetes API `503` ngắn hạn | `TRANSIENT` | Retry có backoff, jitter, deadline |
+| RBAC worker không có quyền delete trong namespace được giao | `PLATFORM_DEFECT` hoặc policy chặn đúng | Kiểm tra quyền dự kiến; không tự nâng thành cluster-admin |
+| Namespace có PVC còn dữ liệu | `UNSAFE_TO_DELETE` | Giữ, báo chủ sở hữu và runbook |
+| Repository đã được developer push commit | `OWNERSHIP_CHANGED` | Archive/disable hoặc yêu cầu quyết định, không xóa tự động |
+| Delete request timeout | `UNKNOWN_OUTCOME` | Observe resource UID, trạng thái deletion/finalizer |
+| Provider rate limit | `TRANSIENT` | Tôn trọng `Retry-After`, quota và retry budget |
+| Backup/retention yêu cầu giữ DB | `POLICY_DENIED` cho delete | Quarantine/retain theo chính sách |
+| Callback đối nghịch với dữ liệu đã lưu | `CONFLICTING_EVIDENCE` | Tạm dừng, đối soát provider và audit |
+
+**Đừng rollback compensation bằng cách chạy lại forward step một cách mù quáng.** Nếu thao tác bù thất bại, ưu tiên hoàn tất đúng action đang bù, chuyển can thiệp hoặc ghi trạng thái bù một phần. Tạo lại những gì đã xóa có thể sinh resource mới, mất dữ liệu hay phá ownership.
+
+### Tiêu chí hoàn tất một compensation
+
+Có hai mốc khác nhau:
+
+- **Submitted:** lệnh xóa/disable/revoke đã được provider chấp nhận.
+- **Verified:** hệ thống đích đã đạt điều kiện bù được định nghĩa; ví dụ pipeline đã disabled, quota reservation đã release, resource UID đã biến mất hoặc được archive đúng version.
+
+Với Kubernetes, delete có thể kéo dài vì finalizer hoặc garbage collection. HTTP `200/202` từ thao tác delete không nhất thiết là bằng chứng resource và phụ thuộc đã bị dọn hoàn toàn. Nếu policy cho phép **best-effort cleanup**, hợp đồng phải ghi rõ những gì vẫn tồn tại.
+
+## 15. Bảo vệ dữ liệu, quyền và chính sách khi compensation
+
+Thao tác bù thường đòi quyền **nguy hiểm hơn** thao tác forward: một worker tạo namespace có thể bị cấm xóa PVC; một workflow tạo credential có thể cần quyền revoke. Không vì khó dọn mà trao cluster-admin hoặc cloud admin cho toàn bộ worker.
+
+Các kiểm soát cần có:
+
+1. **Danh tính workload riêng hoặc quyền tối thiểu:** worker cấp resource và worker cleanup có thể dùng vai trò khác nhau; mỗi vai trò được giới hạn namespace/account và loại thao tác.
+2. **Recheck policy ngay trước khi bù:** một resource từng là tạm thời có thể đã được bàn giao; quyền hiện tại quyết định khả năng xóa.
+3. **Kiểm tenant/owner bằng nguồn tin cậy:** không tin resourceRef hoặc `createdByOperation=true` do client tự khai.
+4. **Data classification và retention:** DB, PVC, backup, log hoặc artifact có thể yêu cầu giữ theo chính sách.
+5. **Human approval khi nguy cơ mất dữ liệu:** chọn giữ/quarantine hoặc xin phê duyệt phá hủy, thay vì mặc định xóa.
+6. **Expected version/UID:** ngăn compensator cũ thay đổi tài nguyên đã được operation khác tiếp quản.
+7. **Audit tách biệt:** ai yêu cầu, ai phê duyệt, tại sao bù, policy version, resource/evidence và thời gian.
+8. **Không lộ secret:** ledger/log/status chỉ chứa tham chiếu an toàn và mã lỗi đã chuẩn hóa.
+
+### Không biến compensation thành lối tắt vượt guardrail
+
+Nếu tạo production DB bị từ chối vì policy, Saga có thể dọn các tài nguyên tạm đã tạo. Nhưng nó **không** được dùng quyền cleanup để xóa một production database thuộc tenant khác hoặc sửa chính sách để tiếp tục provisioning.
+
+Nếu tài nguyên đã được một workflow khác dùng, cần kiểm tra active references và trạng thái ownership; không chỉ dựa vào tuổi tài nguyên hay tên có tiền tố giống nhau.
+
+## 16. Cạnh tranh giữa workflow mới và compensation cũ
+
+Giả sử:
+
+- `op-A` tạo `billing-api/dev` rồi thất bại, bắt đầu bù.
+- Developer sửa cấu hình và tạo `op-B` để tiếp tục.
+- `op-B` đã provision thành công namespace cùng tên.
+- Compensator của `op-A` chạy muộn và định xóa namespace đó.
+
+Đây là **race giữa forward recovery và cleanup**. Cần tránh bằng:
+
+- Resource key/UID và desired generation tăng đơn điệu.
+- Quyền owner/lease/fencing của từng compensation action.
+- Policy “đã chuyển giao ownership thì không tự động xóa”.
+- Điều kiện tại API đích, ví dụ resourceVersion/precondition, hoặc single-writer reconciler.
+- Không để hai workflow vừa provision vừa cleanup cùng tài nguyên khi chưa có quyết định handoff.
+- Tài nguyên có tên có thể tái sử dụng phải được nhận diện theo **UID ổn định**, không chỉ `namespace/name`.
+
+~~~mermaid
+sequenceDiagram
+    participant A as Saga A compensator
+    participant Store as Resource/operation store
+    participant B as Saga B
+    participant K as Kubernetes
+
+    A->>Store: Planned cleanup namespace UID-1
+    B->>Store: Nhận quyền tiếp quản, generation 12
+    B->>K: Ensure namespace/desired generation12
+    A->>Store: Kiểm tra owner + expected UID/generation
+    Store-->>A: Ownership/generation changed
+    A->>Store: SKIPPED_TRANSFERRED / NEEDS_REVIEW
+    Note over A,K: A không xóa resource của B
+~~~
+
+Một lock trong job store có thể giảm tranh chấp, nhưng **không tự bảo đảm** lệnh delete đã gửi trước khi lock hết hạn sẽ không tác động sau đó. Khi thao tác phá hủy không có precondition/transaction phù hợp, ưu tiên manual gate, serialization rõ và chính sách không tái sử dụng tên/UID quá sớm.
+
+## 17. Chọn giữa workflow và reconciliation cho tài nguyên sống lâu
+
+Saga giỏi quản lý **trình tự cấp phát** và quyết định nghiệp vụ. Reconciliation controller giỏi **duy trì trạng thái mong muốn** của tài nguyên sống lâu. Kết hợp hai mô hình cần ranh giới ownership:
+
+~~~mermaid
+flowchart LR
+    DEV["Developer/Portal"] --> WF["Onboarding Saga"]
+    WF --> P["Approval + policy"]
+    P --> DS[("Desired state / CRD / Git")]
+    DS --> CTRL["Controller / GitOps reconciler"]
+    CTRL --> INF["Kubernetes / Cloud"]
+    INF --> OBS["Observed state"]
+    OBS --> CTRL
+    OBS --> WF
+    WF -->|Onboarding thất bại| PLAN["Recovery decision"]
+    PLAN -->|Giữ / sửa| DS
+    PLAN -->|Dọn được duyệt| DEL["Thay desired state / deletion intent"]
+    DEL --> CTRL
+~~~
+
+Nếu controller sở hữu Deployment/namespace, Saga **không nên patch/xóa trực tiếp trường thuộc controller** trong lúc controller vẫn duy trì desired state đối nghịch. Thay vào đó, Saga ghi **ý định thay đổi hoặc xóa đã được duyệt** vào nguồn chân lý rồi chờ controller xác minh cleanup.
+
+Khi xóa CRD có finalizer, controller có thể thực hiện cleanup theo policy. Saga quan sát trạng thái `Deleting/Removed` hoặc condition tương đương; không coi việc gửi lệnh xóa là cleanup hoàn tất.
+
+### Phân biệt xóa tài nguyên với bỏ quản lý tài nguyên
+
+- **Delete:** yêu cầu xóa resource và dữ liệu theo policy.
+- **Orphan/retain:** giữ resource nhưng ngừng quản lý bằng một workflow cụ thể.
+- **Transfer ownership:** tài nguyên được service/team khác tiếp quản một cách chính thức.
+- **Quarantine:** cô lập network/access và chờ quyết định, có thể vẫn phát sinh chi phí.
+
+Các trạng thái này phải hiển thị rõ trong inventory và service catalog. Xóa catalog entry trong khi database vẫn tồn tại có thể làm mất đường quản lý/billing; thay vì xóa sạch metadata, nên giữ tombstone hoặc resource record đủ để truy tìm.
+
+## 18. Thiết kế hợp đồng API và UX cho partial success
+
+Developer không cần biết thuật toán Saga bên trong, nhưng phải hiểu những gì đã tạo ra và điều gì cần hành động.
+
+Ví dụ nhận yêu cầu:
+
+~~~http
+POST /v1/services HTTP/1.1
+Authorization: Bearer <user-token>
+Idempotency-Key: create-billing-dev-71
+Content-Type: application/json
+
+{"serviceName":"billing-api","template":"http-service","environment":"dev"}
+~~~
+
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/operations/op_create_billing_71
+Content-Type: application/json
+
+{"operationId":"op_create_billing_71","status":"ACCEPTED"}
+~~~
+
+`202 Accepted` chỉ có nghĩa **đã ghi nhận yêu cầu bền vững**, chưa phải tất cả resource đã tồn tại. Nếu HTTP response mất, cùng idempotency key và cùng payload trong phạm vi đã định phải trả về operation cũ, không tạo Saga mới.
+
+Khi thành công một phần, trả trạng thái rõ ràng:
+
+~~~json
 {
-  "operationId": "op-82c1",
-  "state": "partially_succeeded",
-  "recoveryMode": "forward_recovery",
-  "steps": [
-    {"id": "create_repo", "state": "succeeded", "resourceId": "repo-204"},
-    {"id": "create_identity", "state": "succeeded", "resourceId": "identity-88"},
-    {"id": "create_namespace", "state": "succeeded", "resourceId": "ns-orders-dev"},
-    {"id": "create_database", "state": "succeeded", "resourceId": "db-731"},
-    {"id": "create_pipeline", "state": "unknown", "providerRequestId": "ci-req-992"},
-    {"id": "register_catalog", "state": "not_started"}
-  ],
-  "nextAction": "RECONCILE_PROVIDER_OUTCOME",
-  "updatedAt": "2026-12-01T10:15:00+07:00"
-}
-```
-
-API có thể cung cấp resource references và compensation status ở endpoint chi tiết riêng. Chỉ trả trường mà actor được phép xem; không đưa secret value hoặc nội dung policy nhạy cảm vào response.
-
-### 13.3. Event contract
-
-Event có thể có cấu trúc:
-
-```json
-{
-  "eventId": "evt-00821",
-  "eventType": "step.compensation.started",
-  "operationId": "op-82c1",
-  "stepId": "create_namespace",
-  "sequence": 18,
-  "occurredAt": "2026-12-01T10:18:00+07:00",
-  "actor": "workflow-coordinator",
-  "resource": {
-    "kind": "namespace",
-    "id": "ns-orders-dev"
+  "operationId": "op_create_billing_71",
+  "type": "CREATE_SERVICE",
+  "status": "PARTIAL_ACTION_REQUIRED",
+  "phase": "Database provisioning",
+  "failure": {
+    "code": "DATABASE_REGION_NOT_ALLOWED",
+    "category": "POLICY_DENIED",
+    "message": "Vùng triển khai database không được phép cho môi trường này.",
+    "action": "EDIT_REQUEST"
   },
-  "reasonCode": "USER_CANCELLED"
+  "resources": [
+    {
+      "kind": "Repository",
+      "ref": "git/billing-api",
+      "state": "RETAINED",
+      "ownership": "CREATED_BY_OPERATION"
+    },
+    {
+      "kind": "Pipeline",
+      "ref": "ci/pipeline-204",
+      "state": "READY",
+      "ownership": "CREATED_BY_OPERATION"
+    },
+    {
+      "kind": "Namespace",
+      "ref": "k8s/team-billing-dev",
+      "state": "READY",
+      "ownership": "CREATED_BY_OPERATION"
+    }
+  ],
+  "availableActions": [
+    "EDIT_AND_CONTINUE",
+    "REQUEST_SAFE_CLEANUP"
+  ],
+  "links": {
+    "self": "/v1/operations/op_create_billing_71"
+  }
 }
-```
+~~~
 
-Event contract nên version hóa. Consumer phải xử lý event trùng, event đến muộn và event không đúng thứ tự. `eventId` hỗ trợ deduplication; `sequence` hoặc operation version hỗ trợ kiểm tra thứ tự; `correlationId` liên kết log và trace.
+Đây là schema minh họa, không phải contract chung của một sản phẩm. API phải kiểm tra quyền theo tenant/team/resource, không tiết lộ resourceRef của tenant khác. Những action hiển thị phải dựa trên chính sách thật: `REQUEST_SAFE_CLEANUP` không có nghĩa thao tác xóa luôn được chấp thuận.
 
-### 13.4. Hành động của client
+### Các trạng thái nên phân biệt trên portal
 
-Client có thể gửi `cancel`, `retry` hoặc `resume` nếu API công bố hành động đó trong trạng thái hiện tại. Tuy nhiên, server vẫn phải kiểm tra state, quyền và precondition tại thời điểm thực thi. Không dựa vào nút giao diện để bảo đảm tính hợp lệ.
+| Trạng thái | Ý nghĩa cho developer | Hành động |
+| --- | --- | --- |
+| `RUNNING` | Đang thực thi các bước chuẩn | Xem tiến trình |
+| `RETRY_WAIT` | Lỗi tạm thời, hệ thống lên lịch thử lại | Theo dõi, không tạo request trùng |
+| `VERIFYING` | Đang xác minh side effect có thể đã xảy ra | Không gửi lại lệnh tạo tài nguyên |
+| `PARTIAL_ACTION_REQUIRED` | Đã tạo một phần; cần sửa input/phê duyệt/quyết định giữ | Xem inventory và hành động hợp lệ |
+| `COMPENSATION_PLANNING` | Đang kiểm tra chính sách và lập kế hoạch dọn | Xem kế hoạch, phê duyệt nếu cần |
+| `COMPENSATING` | Đang chạy các thao tác bù | Xem action và trạng thái xác minh |
+| `COMPENSATION_BLOCKED` | Bù chưa xong vì dữ liệu/quyền/lỗi hạ tầng | Chuyển owner phù hợp, không tuyên bố sạch |
+| `COMPENSATED` | Những hành động bù bắt buộc đã xác minh | Xem audit và tài nguyên được giữ lại hợp lệ |
+| `SUCCEEDED` | Lộ trình đạt tiêu chí hoàn tất | Sử dụng service |
 
-## 14. Bảo mật, quyền và audit trong compensation
+Nếu policy chọn **forward recovery**, nên có nút `Continue with corrected configuration` và giữ liên kết operation/revision. Nếu cleanup bị chặn do có dữ liệu, thông điệp phải nói rõ **tài nguyên nào vẫn tồn tại**, vì sao không xóa được và ai có quyền quyết định.
 
-Compensation có thể thu hồi quyền, xóa tài nguyên hoặc thay đổi cấu hình. Vì vậy, nó cần cùng mức kiểm soát như forward action, thậm chí chặt hơn với thao tác phá hủy.
+Không nên hiển thị “Rollback complete” chỉ vì scheduler đã enqueue 4 tác vụ cleanup.
 
-- Dùng workload identity riêng cho coordinator và giới hạn quyền theo provider/resource scope.
-- Không dùng credential người dùng để worker chạy nền sau khi phiên đăng nhập kết thúc.
-- Kiểm tra operation ownership và resource ownership trước mỗi compensation.
-- Phân biệt quyền yêu cầu hủy, quyền phê duyệt và quyền thực hiện cleanup.
-- Với resource có dữ liệu hoặc criticality cao, yêu cầu approval hoặc manual confirmation theo policy.
-- Ghi actor, reason, policy version, resource ID, action, result và timestamp.
-- Không ghi secret, token hoặc dữ liệu nhạy cảm vào event/log.
-- Bảo vệ operation record, event history và compensation queue khỏi sửa trái phép.
+## 19. Retry, deadline và khả năng khôi phục của compensation
 
-Nếu một tài nguyên đã được chuyển giao cho team khác, coordinator không nên dùng quyền hệ thống để xóa chỉ vì resource được tạo trong operation ban đầu. Ownership hiện tại và policy decommission phải được kiểm tra.
+Compensation là một workload bất đồng bộ. Nó cũng cần:
 
-## 15. Kiểm thử Saga và các tình huống partial success
+- Retry **chỉ lỗi tạm thời**; không retry vô hạn policy denial, dữ liệu cần retention hoặc owner mismatch.
+- Exponential backoff, jitter, `Retry-After` và concurrency limit của provider.
+- Attempt timeout, action deadline, toàn bộ compensation deadline và giới hạn tuổi operation.
+- `nextRunAt` bền vững để worker không phải giữ slot trong lúc chờ.
+- Claim có điều kiện, lease/fencing và idempotency để không xử lý trùng.
+- Trạng thái `VERIFYING` sau timeout của lệnh delete/revoke.
+- Cảnh báo và runbook khi vượt deadline mà tài nguyên vẫn tồn tại.
 
-Kiểm thử chỉ happy path không đủ cho workflow nhiều hệ thống. Cần kiểm tra lỗi ở từng ranh giới và xác minh cả kết quả forward lẫn compensation.
+Mã giả điều phối:
 
-### 15.1. Failure injection
+~~~python
+async def run_compensation_action(message):
+    claim = await store.claim_compensation_if_ready(
+        message.operation_id, message.action_key
+    )
+    if claim is None:
+        return  # Message trùng hoặc action đã chuyển trạng thái.
 
-Một bộ tình huống hữu ích:
+    action = claim.action
+    try:
+        # Không tin policy/owner từng hợp lệ ở thời điểm forward step.
+        ownership = await inventory.resolve_current_owner(action.resource_ref)
+        decision = await policy.authorize_compensation(
+            operation=claim.operation,
+            action=action,
+            current_owner=ownership,
+        )
 
-- Provider trả lỗi trước khi tạo tài nguyên.
-- Provider tạo tài nguyên nhưng response timeout.
-- Worker crash sau provider success nhưng trước khi lưu step result.
-- Worker restart trong lúc compensation đang chạy.
-- Hai event giống nhau được giao đến consumer.
-- Event đến sai thứ tự hoặc đến muộn sau khi operation đã đổi trạng thái.
-- Một compensation thất bại trong khi các compensation độc lập khác thành công.
-- Resource đã được người dùng thay đổi hoặc tiếp quản trước khi bù trừ.
-- Policy hoặc quyền thay đổi giữa forward action và compensation.
-- Provider eventual consistency khiến resource chưa xuất hiện ngay trong truy vấn.
+        if not decision.allowed:
+            await store.block_compensation_if_fenced(
+                claim, "CURRENT_POLICY_OR_OWNERSHIP_DENIED"
+            )
+            return
 
-### 15.2. Invariant cần kiểm tra
+        effect = await provider.ensure_compensated(
+            action=action.kind,
+            resource_ref=action.resource_ref,
+            expected_uid=action.expected_uid,
+            operation_key=action.compensation_key,
+            timeout=action.attempt_timeout,
+        )
+        verified = await provider.verify_compensation(effect, action)
+        if not verified:
+            await store.mark_verifying_if_fenced(claim)
+            return
 
-- Không tạo duplicate resource khi retry cùng operation/step.
-- Không đánh dấu step `succeeded` khi chưa có bằng chứng.
-- Không coi timeout là chắc chắn chưa tạo side effect.
-- Không chạy compensation cho resource không thuộc operation hoặc đã chuyển owner.
-- Không xóa resource khi dependency hoặc retention policy chưa được đáp ứng.
-- Không đánh dấu operation terminal khi compensation bắt buộc còn pending.
-- Mọi resource còn tồn tại đều có ID, owner và hành động tiếp theo.
-- Event history phản ánh đầy đủ forward action và compensation.
+        await store.complete_compensation_if_fenced(claim, effect.evidence)
+    except AmbiguousWriteTimeout:
+        await store.mark_verifying_if_fenced(claim)
+    except TransientDependencyFailure as exc:
+        await store.schedule_bounded_retry_if_fenced(
+            claim, safe_error_code=exc.code
+        )
+    except UnsafeToCompensate as exc:
+        await store.block_compensation_if_fenced(
+            claim, safe_error_code=exc.code
+        )
+~~~
 
-### 15.3. Kiểm thử contract và mô phỏng provider
+Các hàm trên là **mã giả**. Tên `ensure_compensated` không bảo đảm thật sự idempotent; adapter phải tuân thủ precondition và contract API đích. Hàm `verify_compensation` chỉ xác nhận điều kiện do policy định nghĩa, không suy ra toàn hệ thống đã về nguyên trạng trước Saga.
 
-Adapter provider có thể được kiểm thử với mock hoặc sandbox để mô phỏng timeout, rate limit, eventual consistency và response không xác định. Tuy nhiên, cần có integration test định kỳ với provider thật ở môi trường phù hợp để phát hiện khác biệt về semantics, permission và API behavior.
+**Không giữ transaction database trong lúc chờ HTTP/provider chậm.** Lưu intent và attempt/lease trước, thực hiện external call, rồi commit kết quả bằng compare-and-set/fencing. Nếu process chết giữa hai giai đoạn, recovery lấy dữ liệu bền vững và đối soát.
 
-## 16. Quan sát và đo lường chất lượng xử lý partial success
+## 20. Metrics, audit và trách nhiệm vận hành
 
-Một workflow có thể có tỷ lệ tạo thành công cao nhưng vẫn để lại nhiều tài nguyên mồ côi hoặc compensation tồn đọng. Vì vậy, cần đo cả forward path và recovery path.
+Một tỷ lệ “Create service success” có thể che giấu chi phí partial success: có nhiều namespace rác, DB bị cấp trùng hoặc ticket cleanup tăng. Nên quan sát cả **quá trình tiến về phía trước** và **quá trình khắc phục**.
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Partial success rate | Tỷ lệ operation có ít nhất một step thành công và một step chưa hoàn tất/thất bại |
-| Forward recovery rate | Tỷ lệ partial operation được tiếp tục thành công mà không cần compensation |
-| Compensation success rate | Tỷ lệ compensation đạt postcondition |
-| Compensation duration | Thời gian từ quyết định bù đến khi xử lý xong |
-| Unknown outcome count | Số step có kết quả provider chưa xác định |
-| Manual intervention rate | Tỷ lệ operation cần người vận hành can thiệp |
-| Orphan resource count | Số resource không còn liên kết hợp lệ với operation/project |
-| Duplicate side-effect rate | Tỷ lệ tạo trùng do retry hoặc event lặp |
-| Residual cost | Chi phí tài nguyên còn tồn tại sau operation thất bại/hủy |
-| Compensation retry count | Số lần thử bù trừ theo provider và loại resource |
+| Chỉ số | Câu hỏi | Hướng phân tích |
+| --- | --- | --- |
+| `idp_saga_partial_success_total{operation}` | Bao nhiêu quy trình không hoàn tất nhưng đã có side effect? | Chất lượng template/dependency |
+| `idp_compensation_started_total{resource_type}` | Bao nhiêu lần phải bù? | Các bước dễ lỗi |
+| `idp_compensation_succeeded_total` | Tỷ lệ action bù được xác minh? | Độ tin cậy cleanup |
+| `idp_compensation_blocked_total{reason}` | Bao nhiêu action bị chặn bởi policy/data/owner? | Cải thiện guardrail và runbook |
+| `idp_compensation_age_seconds` | Tài nguyên chờ dọn bao lâu? | Nguy cơ chi phí và bảo mật |
+| `idp_orphan_resources_detected` | Bao nhiêu tài nguyên provider không còn operation owner hợp lệ? | Reconciliation/inventory |
+| `idp_recovery_forward_total` | Bao nhiêu case sửa rồi tiếp tục thay vì dọn? | Trải nghiệm developer |
+| `idp_unknown_effect_jobs` | Side effect còn chưa xác minh bao nhiêu? | Nguy cơ duplicate/cleanup nhầm |
+| `idp_manual_intervention_total{reason}` | Bao nhiêu lần cần người có quyền quyết định? | Ma sát vận hành |
+| `idp_time_to_first_service_seconds` | Developer mất bao lâu để có service dùng được? | Chỉ số giá trị sản phẩm |
 
-Nên phân tích theo template version, provider, capability, môi trường và criticality. Khi partial success tăng ở một provider cụ thể, có thể cần xem lại adapter, timeout, idempotency hoặc quota. Khi compensation duration tăng, có thể queue hoặc quyền cleanup đang là điểm nghẽn.
+Không dùng `operationId`, resource UID hoặc user ID làm metric label cardinality cao; đưa chúng vào log/trace với phân quyền thích hợp. Audit phải gắn với `correlationId` và ghi **decision**, **precondition**, **kết quả xác minh**, **người phê duyệt** và **resourceRef**.
 
-## 17. Những sai lầm thường gặp
+### Runbook khi compensation kẹt
 
-- **Xem workflow nhiều hệ thống như một transaction nguyên tử:** không có rollback đồng bộ giữa các provider. Hãy mô hình hóa từng step và side effect.
-- **Chỉ lưu trạng thái tổng thể:** không biết tài nguyên nào đã tạo hoặc cần bù. Hãy lưu step execution record.
-- **Coi timeout là thất bại chắc chắn:** provider có thể đã thực hiện side effect. Hãy dùng trạng thái `unknown` và reconciliation.
-- **Retry toàn bộ workflow:** có thể tạo trùng hoặc lặp tác động. Hãy retry từ step an toàn dựa trên checkpoint.
-- **Cho rằng compensation luôn hoàn tác hoàn hảo:** một số side effect không thể đảo ngược. Hãy định nghĩa postcondition và trạng thái giữ lại.
-- **Bù trừ theo thứ tự danh sách:** có thể xóa dependency trước consumer. Hãy dùng dependency graph.
-- **Không kiểm tra ownership:** có thể xóa tài nguyên đã được tiếp quản hoặc thuộc hệ thống khác.
-- **Đánh dấu cancelled khi cleanup còn lỗi:** che giấu tài nguyên và chi phí còn tồn tại. Hãy giữ trạng thái pending/manual.
-- **Không tách forward retry và compensation retry:** khó hiểu operation đang tiến đến mục tiêu hay đang dọn hậu quả.
-- **Bỏ qua event trùng và event sai thứ tự:** state có thể lùi hoặc compensation chạy lặp. Hãy dùng event ID, sequence và conditional update.
-- **Không giữ lịch sử sau compensation:** khó điều tra và kiểm toán. Compensation phải được ghi như một sự kiện mới.
+1. Xác minh operation và resource inventory; không bắt đầu bằng lệnh xóa thủ công.
+2. Kiểm tra Saga hiện ở forward, verifying, compensating hay manual state.
+3. Đọc action journal và evidence/provider request; tránh thực thi lại side effect đã xảy ra.
+4. Kiểm owner, dữ liệu, retention, generation và policy.
+5. Xác định đường hợp lệ: retry có giới hạn, sửa input và forward recovery, archive/quarantine, approval để cleanup hoặc bàn giao owner.
+6. Ghi hành động can thiệp và kết quả vào cùng operation/audit.
+7. Xác minh trạng thái cuối ở provider; không đóng ticket chỉ vì delete request đã gửi.
 
-## 18. Checklist thiết kế xử lý partial success và compensation
+## 21. Kiểm thử hỏng hóc ở ranh giới hệ thống
 
-Trước khi phát hành workflow điều phối nhiều hệ thống, hãy xác nhận:
+Không thể chứng minh Saga an toàn chỉ bằng bài test “mọi bước đều thành công”. Cần thử **một bước thành công, bước sau thất bại** và các thời điểm crash quanh side effect.
 
-- [ ] Operation state, step state và resource state được mô hình hóa riêng.
-- [ ] Mỗi step có forward action, output, side effect và điều kiện hoàn tất.
-- [ ] Kết quả `unknown` được xử lý riêng với `not_started` và `failed`.
-- [ ] Dependency graph thể hiện được nhánh song song và thứ tự phụ thuộc.
-- [ ] Mỗi side effect có compensation hoặc lý do rõ vì sao không thể bù tự động.
-- [ ] Quy tắc chọn forward recovery, compensation hoặc manual intervention được định nghĩa.
-- [ ] Compensation có precondition, postcondition, ownership check và idempotency.
-- [ ] Trạng thái và checkpoint được lưu bền vững trước khi worker tiếp tục step tiếp theo.
-- [ ] Request, provider call và event có định danh để deduplicate.
-- [ ] Retry forward và retry compensation có policy, deadline và metrics riêng.
-- [ ] Event history ghi cả forward action lẫn compensation, không sửa lịch sử cũ.
-- [ ] Reconciliation xử lý provider timeout và eventual consistency.
-- [ ] Cleanup queue có retry, dead-letter handling, owner và escalation.
-- [ ] Operation không terminal khi compensation bắt buộc còn pending hoặc blocked.
-- [ ] API và giao diện cho biết phần đã thành công, resource còn tồn tại và hành động tiếp theo.
-- [ ] Quyền cleanup, approval, audit và retention được kiểm tra.
-- [ ] Có failure injection cho worker crash, provider timeout, duplicate event và compensation failure.
-- [ ] Có metrics cho partial success, recovery, compensation, orphan resource và residual cost.
+| Kịch bản | Kết quả phải đạt |
+| --- | --- |
+| Tạo repo và pipeline thành công, DB bị policy từ chối | Operation báo `PARTIAL`, giữ inventory và hành động sửa/dọn hợp lệ |
+| Repo tồn tại từ trước khi job bắt đầu | Compensator không xóa repo không do job sở hữu |
+| Developer push commit sau khi repo được tạo | Delete bị chặn hoặc chuyển archive/manual theo policy |
+| Namespace có PVC chứa dữ liệu | Không auto-delete; hiển thị lý do giữ |
+| Reservation quota được release rồi callback duplicate | Không release lần hai hoặc làm quota âm |
+| Worker tạo DB thành công rồi chết trước khi lưu result | Recovery tra theo key/owner; không tạo thêm DB |
+| Lệnh DeleteNamespace timeout | Trạng thái `VERIFYING`; không suy đoán đã xóa |
+| Provider tạo DB sau khi Saga chuyển sang bù | Callback muộn ghi inventory và có lộ trình bù/giữ riêng |
+| Worker bù cũ hết lease, worker mới takeover | Fencing chặn ghi state cũ, side effect có precondition |
+| Job B đã tiếp quản resource của job A | Compensator A không xóa resource B |
+| Outbox compensation event bị publish hai lần | Consumer claim/idempotency chặn bù trùng |
+| Queue mất message bù | Scheduler khôi phục từ ledger và `nextRunAt` |
+| Cleanup cần phê duyệt nhưng approval hết hạn | Worker recheck và chặn thao tác phá hủy |
+| Compensation thành công một phần rồi lỗi vĩnh viễn | Operation phản ánh `COMPENSATION_BLOCKED`, không báo rollback hoàn tất |
+| Rollback image cũ đến sau hotfix mới | Expected generation chặn ghi đè hotfix |
+| GitOps controller và Saga cùng quản lý namespace | Một nguồn desired state/owner; không giằng co |
+| Worker thiếu RBAC delete | Báo lỗi platform/policy tương ứng, không tự nâng quyền |
+| Hết thời hạn cleanup nhưng còn resource | Alert/runbook có owner và inventory |
+| Người dùng tạo lại operation bằng idempotency key cũ | Không tạo Saga mới âm thầm |
+| Tenant A biết operation ID của tenant B | Không đọc/xóa/compensate tài nguyên khác tenant |
 
-Xử lý thành công một phần và thao tác bù là năng lực cốt lõi của một IDP điều phối nhiều hệ thống. Khi workflow lưu được trạng thái từng bước, phân biệt rõ kết quả chưa xác định, lựa chọn có căn cứ giữa forward recovery và compensation, và theo dõi mọi tài nguyên còn lại, nền tảng có thể phục hồi an toàn sau lỗi. Người dùng nhận được kết quả minh bạch; đội vận hành có đủ bằng chứng để xử lý ngoại lệ; tổ chức tránh được tài nguyên trùng, quyền dư thừa và trạng thái không nhất quán kéo dài.
+### Bài tập tình huống
+
+**Bài tập 1 — Repository có dữ liệu mới.** IDP tạo repo và CI xong rồi provisioning database thất bại. Trong lúc đó developer đã push code lên repo. Có nên tự động xóa repo để “rollback toàn bộ”?
+
+**Gợi ý:** Không. Đây là side effect đã được người dùng tiếp quản. Chọn giữ/archive/disable nếu được phép; báo partial success và cho phép sửa cấu hình DB để forward recovery, hoặc yêu cầu quyết định có quyền trước khi xóa.
+
+**Bài tập 2 — Timeout cấp DB.** Cloud API trả timeout khi `CreateDatabase`, sau đó Saga bắt đầu bù các bước trước. Một phút sau provider gửi `DatabaseReady`. Thiết kế nào tránh DB mồ côi?
+
+**Gợi ý:** Lưu operation key trước khi gọi provider; đánh dấu `VERIFYING` thay vì coi timeout là fail xác định; callback gắn với operation/attempt, cập nhật inventory, tra owner và chọn giữ/deprovision theo chính sách.
+
+**Bài tập 3 — Release quota lặp.** Broker giao `ReleaseReservation` ba lần. Nếu handler thực hiện `usedCpu -= 2` mỗi lần thì điều gì xảy ra?
+
+**Gợi ý:** Quota bị giảm ba lần, vượt giới hạn logic. Dùng reservation ID, transaction với status `ACTIVE → RELEASED` có điều kiện và inbox/idempotency.
+
+**Bài tập 4 — Compensation lỗi vì retention.** DB được tạo nhưng có yêu cầu lưu backup. Khi deploy fail, worker cleanup nhận `POLICY_DENIED`. Nên retry không?
+
+**Gợi ý:** Không retry tự động cùng thao tác phá hủy. Giữ/quarantine resource, đánh dấu `COMPENSATION_BLOCKED` hoặc `PARTIAL_NEEDS_ACTION`, chuyển owner và audit; chỉ thực hiện cleanup khi có phê duyệt/phạm vi mới hợp lệ.
+
+**Bài tập 5 — Song song và thứ tự bù.** Repo được tạo trước; CI và catalog đăng ký song song; sau đó cấp namespace. Deploy fail. Có thể xóa repo ngay vì repo được tạo đầu tiên không?
+
+**Gợi ý:** Không. Cần kiểm tra CI/catalog còn tham chiếu repo, action dependencies và ownership. Khi các tham chiếu được xử lý an toàn, mới archive/delete repo nếu policy cho phép.
+
+## 22. Checklist thiết kế Saga cho Internal Developer Platform
+
+1. **Định nghĩa success của mỗi bước:** `submitted`, `created` và `Ready` không đồng nghĩa.
+2. **Lưu từng side effect bền vững:** intent, operation key, result/evidence, owner, status và compensation policy.
+3. **Phân biệt retry, forward recovery và compensation:** retry cùng ý định khi an toàn; sửa request bằng revision được audit; bù chỉ khi hợp lệ.
+4. **Có bảng phân loại reversibility:** tài nguyên có thể xóa, chỉ xóa có điều kiện, phải giữ hoặc không thể đảo.
+5. **Lập compensation DAG:** thứ tự theo phụ thuộc/ownership, không giả định chỉ cần đảo thứ tự callback.
+6. **Idempotent cả hai chiều:** forward và compensator có key riêng ổn định, state transition có điều kiện.
+7. **Đối soát kết quả không rõ:** timeout sau side effect phải vào `VERIFYING` trước khi retry hay bù.
+8. **Kiểm quyền ở thời điểm thực thi bù:** không dùng approval cũ như quyền xóa vô hạn.
+9. **Bảo vệ dữ liệu và resource đã tiếp quản:** UID/version/owner check, retention/backup/secret policies.
+10. **Một owner cho desired state:** workflow quản lý nghiệp vụ, controller/GitOps duy trì/xóa tài nguyên theo intent.
+11. **Bù có deadline và đường thoát:** retry có giới hạn, `COMPENSATION_BLOCKED`, operator/approver và runbook.
+12. **UX thể hiện thành công một phần:** resource inventory, điều kiện giữ/dọn, action hợp lệ, trạng thái từng compensator.
+13. **Chống cạnh tranh và callback muộn:** generation, fencing, idempotency, reconciliation và audit.
+14. **Đo chi phí phục hồi:** số orphan, thời gian bù, tỷ lệ can thiệp thủ công, time-to-ready.
+15. **Thử lỗi ở mọi ranh giới:** provider thành công rồi worker chết, retry trùng, policy thay đổi, cleanup timeout và resource đổi owner.
+
+## Ghi nhớ
+
+**Thành công một phần không phải là trạng thái có thể xóa đi bằng một lệnh rollback.** Trong IDP, nhiều hệ thống commit độc lập nên cần nhận diện chính xác từng side effect, chọn **tiếp tục tiến lên (forward recovery)**, **thực hiện thao tác bù (compensation)** hoặc **giữ tài nguyên để quyết định có kiểm soát**.
+
+Saga giúp điều phối những quyết định đó, nhưng không thay thế **idempotency, durable state, policy, owner checks, expected version, reconciliation và bảo vệ dữ liệu**. Một thiết kế tốt luôn trả lời được: *đã làm gì, còn tài nguyên nào, bù được đến đâu, ai cần hành động và điều kiện nào chứng minh đã hoàn tất*. Đó là nền tảng để self-service vừa thuận tiện cho developer, vừa an toàn và có thể vận hành ở quy mô lớn.

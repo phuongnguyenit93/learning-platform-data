@@ -1,538 +1,736 @@
 # Biểu diễn chủ sở hữu, vòng đời, mức quan trọng và thông tin hỗ trợ
 
-Một resource catalog chỉ hữu ích khi người dùng có thể hiểu tài nguyên là gì, ai chịu trách nhiệm, tài nguyên đang ở giai đoạn nào, mức độ ảnh hưởng nếu xảy ra sự cố và cần liên hệ ở đâu để được hỗ trợ. Nếu catalog chỉ lưu tên, loại tài nguyên và đường dẫn kỹ thuật, lập trình viên vẫn phải tìm thông tin qua nhiều hệ thống khi muốn sử dụng hoặc xử lý một dịch vụ.
+Một **Internal Developer Platform (IDP)** không dừng ở việc cho phép lập trình viên tạo repository, cấp database hoặc triển khai container. Khi một dịch vụ gặp sự cố lúc nửa đêm, nền tảng phải biết **ai chịu trách nhiệm**, dịch vụ đó **đang ở giai đoạn nào**, ảnh hưởng của sự cố **nghiêm trọng đến đâu**, và người xử lý phải **liên hệ, tra cứu, khôi phục** ở đâu. Nếu chỉ có tên dịch vụ và một liên kết tới source code, service catalog chưa thực sự hỗ trợ vận hành.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Mô hình tài nguyên cần cung cấp metadata nhất quán để service catalog, self-service API, chính sách bảo vệ và công cụ vận hành cùng hiểu một đối tượng theo cách tương thích. Bài này tập trung vào bốn nhóm thông tin quan trọng: chủ sở hữu (ownership), vòng đời (lifecycle), mức quan trọng (criticality) và thông tin hỗ trợ (support information).
+Trong chương **Mô hình tài nguyên**, bài này tập trung thiết kế bốn nhóm metadata cho hệ thống, dịch vụ, thành phần, tài nguyên và môi trường:
 
-## 1. Vì sao resource model cần metadata vận hành?
+- **Chủ sở hữu (ownership):** ai chịu trách nhiệm chính, ai vận hành, ai được phép thay đổi.
+- **Vòng đời (lifecycle):** đối tượng đang được đề xuất, sử dụng, ngừng hỗ trợ hay đã dừng hoạt động.
+- **Mức quan trọng (criticality):** mức độ tác động đến hoạt động kinh doanh hoặc người sử dụng khi đối tượng bị lỗi.
+- **Thông tin hỗ trợ (support information):** kênh tiếp nhận, lịch trực, quy trình leo thang, runbook và bằng chứng vận hành.
 
-Một tài nguyên kỹ thuật không tồn tại độc lập. Nó thường thuộc về một dịch vụ, được một nhóm quản lý, phụ thuộc vào các thành phần khác và có người dùng hoặc quy trình nghiệp vụ chịu ảnh hưởng khi nó ngừng hoạt động.
+Đây là các thành phần cốt lõi khi thiết kế **DEVOPS_INTERNAL_DEVELOPER_PLATFORM** như một sản phẩm nội bộ: lập trình viên có thể tự tạo dịch vụ, cấp tài nguyên và triển khai theo golden path; đội platform kiểm soát chính sách và vận hành; tổ chức có dữ liệu để đánh giá trải nghiệm nhà phát triển. Các ví dụ là **quy ước tham khảo**, không phải schema bắt buộc của một sản phẩm cụ thể.
 
-Ví dụ, một database có thể được tạo tự động từ self-service API. Để vận hành database đó an toàn, tổ chức cần biết:
+## 1. Mục tiêu học tập
 
-- Database phục vụ dịch vụ hoặc sản phẩm nào?
-- Nhóm nào chịu trách nhiệm về cấu hình, dữ liệu và thay đổi?
-- Ai tiếp nhận cảnh báo và yêu cầu hỗ trợ?
-- Database đang hoạt động, được nâng cấp, sắp ngừng sử dụng hay đã retired?
-- Nếu database mất khả năng phục vụ, mức độ ảnh hưởng đến nghiệp vụ là gì?
-- Runbook, dashboard và quy trình khôi phục nằm ở đâu?
+Sau bài học, bạn có thể:
 
-Những câu trả lời này không thể chỉ nằm trong trí nhớ của một kỹ sư hoặc một ticket cũ. Chúng cần được biểu diễn thành metadata có cấu trúc, có quy tắc kiểm tra và có người chịu trách nhiệm cập nhật.
+1. Phân biệt **owner chịu trách nhiệm**, **đội vận hành**, **người duy trì mã nguồn**, **người phụ trách dữ liệu** và **đầu mối hỗ trợ**.
+2. Biểu diễn ownership bằng tham chiếu tới thực thể Team/Group ổn định, tránh dùng tên người hoặc địa chỉ email làm khóa quan hệ.
+3. Thiết kế trạng thái vòng đời, chuyển trạng thái hợp lệ và các điều kiện để kích hoạt, ngừng hỗ trợ hoặc loại bỏ đối tượng.
+4. Xây dựng tiêu chí xếp hạng mức quan trọng theo tác động, dữ liệu, thời gian gián đoạn và phạm vi phụ thuộc.
+5. Biết khi nào phân loại ở cấp system/service, khi nào cần ghi đè theo môi trường hoặc tài nguyên thực tế.
+6. Tạo mẫu metadata có thể phục vụ catalog, self-service API, kiểm soát triển khai, quản lý sự cố và tự động phát hiện dữ liệu không còn đúng.
+7. Đánh giá chất lượng metadata qua kịch bản bàn giao ownership, service mất người phụ trách và sự cố production.
 
-Metadata vận hành đem lại một số giá trị trực tiếp:
+## 2. Ví dụ xuyên suốt: dịch vụ đặt chỗ
 
-| Giá trị | Cách metadata hỗ trợ |
-|---|---|
-| Tìm đúng người | Liên kết tài nguyên với owning team và kênh hỗ trợ |
-| Điều phối sự cố | Xác định mức quan trọng, nhóm trực, runbook và đường escalation |
-| Quản lý thay đổi | Biết trạng thái vòng đời và các mốc cần phê duyệt |
-| Áp dụng chính sách | Chọn quy tắc phù hợp theo loại tài nguyên, môi trường và criticality |
-| Quản lý chi phí | Gắn tài nguyên với nhóm, sản phẩm hoặc cost center chịu trách nhiệm |
-| Lập kế hoạch nâng cấp | Tìm tài nguyên dùng phiên bản cũ hoặc sắp hết hỗ trợ |
-| Kiểm tra phụ thuộc | Hiểu dịch vụ nào có thể bị ảnh hưởng khi tài nguyên thay đổi |
+Giả sử một nền tảng cho thuê có **System** <code>rental-core</code> và **Service** <code>booking</code>. Service này gồm hai **Component** là <code>booking-api</code> và <code>booking-worker</code>, phụ thuộc **Resource** PostgreSQL và hàng đợi thông điệp, và được triển khai ở **Environment** <code>staging</code> và <code>production</code>.
 
-## 2. Phân biệt đối tượng, quan hệ và metadata
-
-Trước khi thiết kế các trường dữ liệu, cần phân biệt ba khái niệm.
-
-- **Đối tượng (entity):** thực thể cần quản lý, chẳng hạn service, database, queue, cluster, namespace, repository hoặc môi trường.
-- **Quan hệ (relationship):** cách các đối tượng liên kết với nhau, ví dụ database được service `orders-api` sử dụng, service thuộc sản phẩm đặt hàng hoặc chạy trên cluster `prod-vn-01`.
-- **Metadata:** thuộc tính mô tả đối tượng hoặc quan hệ, ví dụ tên, owner, lifecycle, criticality, môi trường và đường dẫn runbook.
-
-Không nên nhồi tất cả thông tin vào một trường văn bản tự do. Ví dụ, trường `description` ghi “database của team order, quan trọng, liên hệ qua chat” không thể dùng đáng tin cậy để lọc tài nguyên, tự động định tuyến sự cố hay kiểm tra chính sách.
-
-Một resource model tốt dùng các trường có ý nghĩa rõ, kiểu dữ liệu xác định và tham chiếu đến những thực thể dùng chung. Tên nhóm nên là một định danh ổn định, không phải tên hiển thị có thể thay đổi. Đường dẫn hỗ trợ nên trỏ đến tài liệu hoặc kênh có quyền truy cập phù hợp.
-
-### 2.1. Các lớp thông tin cơ bản
-
-Có thể tổ chức metadata theo các lớp sau:
-
-| Lớp | Ví dụ trường | Mục đích |
-|---|---|---|
-| Định danh | `id`, `name`, `kind`, `environment` | Nhận diện duy nhất và phân loại đối tượng |
-| Mô tả | `description`, `system`, `domain`, `tags` | Giải thích chức năng và ngữ cảnh |
-| Sở hữu | `owner`, `technicalOwner`, `supportGroup` | Xác định trách nhiệm quản lý và hỗ trợ |
-| Vòng đời | `lifecycle`, `createdAt`, `reviewAt`, `retirementDate` | Theo dõi giai đoạn và mốc quản lý |
-| Mức quan trọng | `criticality`, `availabilityTarget`, `recoveryTier` | Hỗ trợ quyết định vận hành và khôi phục |
-| Hỗ trợ | `supportChannel`, `onCall`, `runbook`, `dashboard` | Giúp người dùng tìm trợ giúp và xử lý vấn đề |
-| Quan hệ | `dependsOn`, `partOf`, `consumes`, `provides` | Mô tả phụ thuộc và phạm vi ảnh hưởng |
-| Quản trị dữ liệu | `sourceOfTruth`, `lastVerifiedAt`, `metadataVersion` | Đánh giá nguồn và độ mới của thông tin |
-
-Đây là cách nhóm khái niệm. Tên trường cụ thể cần tuân theo schema của nền tảng và quy ước của tổ chức. Tránh tạo nhiều trường có nghĩa gần giống nhau nếu chưa định nghĩa rõ cách sử dụng.
-
-## 3. Biểu diễn chủ sở hữu và trách nhiệm
-
-Ownership cho biết ai chịu trách nhiệm về một tài nguyên hoặc dịch vụ trong suốt vòng đời. Đây là thông tin quan trọng khi cần phê duyệt thay đổi, xử lý cảnh báo, rà soát quyền và quyết định nâng cấp hoặc ngừng sử dụng.
-
-### 3.1. Phân biệt owner với người liên hệ
-
-Một nhóm có thể có nhiều người tham gia, nhưng cần xác định rõ trách nhiệm chính:
-
-| Vai trò | Trách nhiệm điển hình |
-|---|---|
-| Owning team | Chịu trách nhiệm tổng thể về tài nguyên hoặc dịch vụ; quyết định thay đổi và duy trì metadata |
-| Technical owner | Điều phối các quyết định kỹ thuật, cấu hình, nâng cấp và xử lý vấn đề kỹ thuật |
-| Product owner hoặc business owner | Xác định mục đích, giá trị nghiệp vụ và chấp nhận tác động đến người dùng |
-| Support group | Tiếp nhận yêu cầu và hỗ trợ theo phạm vi dịch vụ đã công bố |
-| On-call rotation | Tiếp nhận cảnh báo và sự cố theo lịch trực |
-| Approver | Phê duyệt một số thay đổi hoặc ngoại lệ theo chính sách |
-
-Trong tổ chức nhỏ, một nhóm hoặc một người có thể đảm nhiệm nhiều vai trò. Resource model vẫn nên phân biệt ý nghĩa của vai trò để khi tổ chức phát triển, trách nhiệm không bị nhập nhằng.
-
-`owner` nên tham chiếu đến một team ID ổn định, ví dụ `team-order-platform`, thay vì lưu tên một cá nhân. Cá nhân có thể chuyển nhóm hoặc nghỉ việc; định danh nhóm và kênh hỗ trợ có vòng đời ổn định hơn. Nếu cần người liên hệ trực tiếp, hãy lưu qua hệ thống danh bạ hoặc lịch trực có quyền kiểm soát và quy trình cập nhật.
-
-### 3.2. Chỉ định owner có trách nhiệm thực tế
-
-Một trường owner không có ý nghĩa nếu nhóm được ghi tên không biết mình chịu trách nhiệm hoặc không có quyền thực hiện công việc. Khi gán ownership, cần xác định:
-
-- Nhóm có hiểu phạm vi tài nguyên mà họ sở hữu không?
-- Nhóm có quyền truy cập và công cụ cần thiết để hỗ trợ không?
-- Nhóm có nhận được cảnh báo và yêu cầu phù hợp không?
-- Có quy trình bàn giao khi nhóm thay đổi hoặc giải thể không?
-- Có nhóm dự phòng hoặc đường escalation khi owner không phản hồi không?
-
-Không nên gán owner chung chung như `platform-team` cho mọi tài nguyên chỉ để trường dữ liệu không bị trống. Nhóm nền tảng có thể sở hữu dịch vụ cung cấp năng lực dùng chung, nhưng nhóm ứng dụng vẫn cần sở hữu dịch vụ và dữ liệu nghiệp vụ của mình.
-
-### 3.3. Mô hình ownership nhiều lớp
-
-Với một ứng dụng sử dụng nhiều tài nguyên, trách nhiệm có thể được phân chia:
-
-```mermaid
+~~~mermaid
 flowchart TD
-    P[Product: Order Management] --> S[Service: orders-api]
-    S --> DB[Resource: orders-db]
-    S --> Q[Resource: orders-events]
-    S --> C[Resource: orders-cache]
-    P -. business owner .-> PO[Product owner]
-    S -. service owner .-> ST[Application team]
-    DB -. database operation .-> DT[Data platform team]
-    Q -. messaging operation .-> MT[Messaging platform team]
-    C -. platform operation .-> CT[Infrastructure team]
-```
+    SYS["System: rental-core"] --> SVC["Service: booking"]
+    SVC --> API["Component: booking-api"]
+    SVC --> WORKER["Component: booking-worker"]
+    SVC --> DB["Resource: booking-db"]
+    SVC --> QUEUE["Resource: booking-queue"]
+    API --> PROD["Deployment: booking-api / production"]
+    DB --> DBI["Resource instance: booking-db / production"]
+    PROD --> DBI
+~~~
 
-Trong ví dụ này, application team chịu trách nhiệm về hành vi và cách sử dụng database của dịch vụ; data platform team chịu trách nhiệm về năng lực database dùng chung và hạ tầng quản lý nó. Hai trách nhiệm liên quan nhưng không đồng nhất. Mô hình cần thể hiện ranh giới đó để tránh tình trạng mỗi bên nghĩ bên kia sẽ xử lý.
+Một ngày, API trả lỗi khiến khách hàng không thể hoàn thành đặt chỗ. Hãy xem bốn câu hỏi phát sinh:
 
-### 3.4. Quy tắc chất lượng cho ownership
+1. **Ai xử lý?** Team sản phẩm đặt chỗ hay team platform đang quản trị PostgreSQL? Ai chỉ đạo xử lý sự cố?
+2. **Có nên tiếp tục nhận tính năng mới?** Service đang hoạt động chính thức, hay đã thông báo ngừng dùng và có kế hoạch di chuyển?
+3. **Có cần ưu tiên khôi phục ngay?** Đây có phải luồng kinh doanh quan trọng, và production có mức ảnh hưởng khác staging không?
+4. **Tìm thông tin ở đâu?** Dashboard, alert, runbook, kênh trực, người liên hệ dự phòng và tài liệu khôi phục nào đáng tin?
 
-Một số kiểm tra nên được áp dụng khi tạo hoặc cập nhật metadata:
+Bốn câu trả lời phải được nối bằng **ID thực thể** và được cập nhật theo nguồn có thẩm quyền. Một biểu mẫu yêu cầu nhập “tên người phụ trách” và “độ ưu tiên: cao” không đủ để tự động ra quyết định an toàn.
 
-- `owner` phải tham chiếu đến team tồn tại trong danh mục nhóm.
-- Nhóm owner phải có kênh liên hệ hoặc support route hợp lệ.
-- Tài nguyên production hoặc có criticality cao cần owner rõ ràng và cơ chế trực phù hợp.
-- Không dùng email cá nhân làm định danh duy nhất nếu tổ chức có alias hoặc group mailbox.
-- Khi chuyển owner, phải cập nhật cả tài nguyên liên quan và trách nhiệm đang mở.
-- Định kỳ phát hiện tài nguyên có owner không tồn tại, không phản hồi hoặc không còn phù hợp.
+## 3. Ownership: phân biệt trách nhiệm và quyền thao tác
 
-## 4. Biểu diễn vòng đời tài nguyên
+**Ownership** cho biết đơn vị chịu trách nhiệm giải trình cho một đối tượng trong suốt vòng đời. Trong môi trường có nhiều team, người **sử dụng dịch vụ**, người **xây dựng mã nguồn**, người **vận hành hạ tầng** và người **tiếp nhận sự cố** có thể khác nhau.
 
-Lifecycle mô tả tài nguyên đang ở giai đoạn nào trong quá trình được đề xuất, tạo, sử dụng, thay đổi và ngừng hoạt động. Nó giúp người dùng hiểu tài nguyên có còn được hỗ trợ hay không và giúp nền tảng thực hiện quy trình quản lý phù hợp.
+### 3.1. Những vai trò thường gặp
 
-### 4.1. Một vòng đời tham khảo
+| Vai trò | Trách nhiệm tiêu biểu | Ví dụ đối với booking |
+| --- | --- | --- |
+| **Accountable owner** | Chịu trách nhiệm cuối cùng về mục tiêu, chất lượng, quyết định thay đổi và phối hợp | <code>team-rentals</code> |
+| **Maintainer** | Duy trì mã nguồn, pipeline, dependency và thay đổi component | Nhóm phát triển booking |
+| **Operator** | Vận hành runtime/hạ tầng, đối soát, backup, nâng cấp nền tảng | Platform team cho PostgreSQL managed |
+| **Data owner** | Quyết định cách dùng, lưu giữ, phân loại và bảo vệ dữ liệu | Đơn vị nghiệp vụ quản lý dữ liệu đặt chỗ |
+| **Support team** | Nhận câu hỏi, xử lý yêu cầu và điều phối sự cố | Nhóm trực hỗ trợ booking |
+| **Security/policy authority** | Xác định các quy tắc quyền, chính sách và ngoại lệ | Nhóm quản trị bảo mật theo tổ chức |
 
-Tùy loại tài nguyên, có thể sử dụng các giai đoạn sau:
+Một team có thể kiêm nhiều vai trò. Ngược lại, **operator không tự động là accountable owner**. Platform team cung cấp dịch vụ PostgreSQL có thể chịu trách nhiệm tình trạng hạ tầng, còn team booking chịu trách nhiệm truy vấn, migration schema, ngưỡng tải và tính đúng đắn của đơn đặt chỗ.
 
-| Giai đoạn | Ý nghĩa | Hành động quản lý |
-|---|---|---|
-| `proposed` | Đang được đề xuất hoặc chờ xem xét | Xác định owner, mục đích, chi phí và yêu cầu bảo vệ |
-| `provisioning` | Đang được tạo hoặc cấu hình | Theo dõi workflow, kiểm tra policy và ghi nhận kết quả |
-| `active` | Đang được sử dụng và hỗ trợ | Theo dõi sức khỏe, quyền, chi phí và thay đổi |
-| `deprecated` | Đã thông báo sẽ ngừng khuyến nghị hoặc hỗ trợ theo lộ trình | Thông báo owner, đề xuất thay thế và thời hạn di chuyển |
-| `decommissioning` | Đang thực hiện quy trình ngừng hoạt động | Kiểm tra phụ thuộc, backup, phê duyệt và xử lý dữ liệu |
-| `retired` | Đã ngừng hoạt động và đóng vòng đời | Lưu bằng chứng cần thiết, thu hồi quyền và cập nhật catalog |
+Cần phân định theo mô hình trách nhiệm mà tổ chức thực sự sử dụng, tránh lập danh sách quá nhiều vai trò nhưng không ai có quyền quyết định.
 
-Không phải mọi tài nguyên đều cần tất cả trạng thái. Ví dụ, một tài nguyên thử nghiệm ngắn hạn có thể chuyển từ `provisioning` sang `active`, rồi đến `decommissioning` và `retired`. Một dịch vụ lâu dài có thể cần giai đoạn `deprecated` đủ dài để các nhóm chuyển đổi.
+### 3.2. Mỗi đối tượng nên có owner nào?
 
-### 4.2. Phân biệt lifecycle với trạng thái kỹ thuật
+| Đối tượng trong IDP | Owner khuyến nghị | Vai trò bổ sung thường có |
+| --- | --- | --- |
+| **System** | Team chịu trách nhiệm năng lực sản phẩm | Nhóm kiến trúc, các owner service thành viên |
+| **Service** | Một accountable team chính | Maintainers, support team, on-call routing |
+| **Component** | Team chịu trách nhiệm phát hành/duy trì | Service owner, code owners |
+| **Resource logic** | Team yêu cầu và chịu trách nhiệm mục đích sử dụng | Data owner, platform operator |
+| **Resource instance** | Có liên kết truy vết về owner tài nguyên logic | Operator của provider, custodian, cost center |
+| **Environment** | Team chịu trách nhiệm chính sách và phạm vi sử dụng | Operator hạ tầng, nhóm kiểm soát truy cập |
 
-Đây là hai khái niệm dễ bị trộn lẫn:
+Bảng này là điểm khởi đầu. Với resource dùng chung, ví dụ hệ thống message broker của cả công ty, nên có **owner của sản phẩm nền tảng**, **các team tiêu thụ** và quy tắc xử lý sự cố rõ ràng. Không gán toàn bộ consumer thành những “primary owner” ngang nhau vì sẽ khó xác định ai phê duyệt thay đổi hoặc chi phí dùng chung.
 
-- **Lifecycle** mô tả vị trí của tài nguyên trong chính sách và vòng đời quản lý. `deprecated` nghĩa là tổ chức đang hướng người dùng rời khỏi tài nguyên đó.
-- **Operational state** mô tả tình trạng hiện tại của hệ thống. Ví dụ `healthy`, `degraded`, `unavailable` hoặc `unknown`.
+### 3.3. Dùng Team ID thay vì tên người
 
-Một dịch vụ có thể vẫn `active` nhưng operational state là `unavailable` trong lúc xảy ra sự cố. Một dịch vụ có thể `deprecated` nhưng vẫn `healthy` và tiếp tục phục vụ người dùng trong thời gian di chuyển. Nếu dùng chung một trường `status`, các quyết định vận hành và quản lý vòng đời sẽ dễ bị nhầm lẫn.
+Owner nên là một thực thể có ID ổn định, chẳng hạn <code>team:org-rental/team-rentals</code> hoặc UUID trong directory. Những dữ liệu thay đổi theo thời gian như tên hiển thị, email nhóm, thành viên và lịch trực được tra cứu qua identity/team directory.
 
-### 4.3. Mô hình chuyển trạng thái
+Ví dụ biểu diễn **mang tính minh họa**:
 
-```mermaid
-stateDiagram-v2
-    [*] --> proposed
-    proposed --> provisioning: approved
-    provisioning --> active: provisioned and verified
-    provisioning --> proposed: rejected or retry required
-    active --> deprecated: replacement announced
-    deprecated --> active: deprecation cancelled
-    deprecated --> decommissioning: migration approved
-    active --> decommissioning: retirement approved
-    decommissioning --> retired: dependencies removed and data handled
-    retired --> [*]
-```
-
-Các chuyển trạng thái cần có điều kiện và người chịu trách nhiệm. Không nên cho phép một tài nguyên production chuyển thẳng sang `retired` chỉ vì một người dùng nhấn nút xóa. Trước khi ngừng, cần kiểm tra phụ thuộc, dữ liệu, nghĩa vụ lưu giữ, backup, quyền và tác động nghiệp vụ.
-
-### 4.4. Các mốc thời gian vòng đời
-
-Ngoài trường `lifecycle`, có thể lưu các mốc:
-
-- `createdAt`: thời điểm tài nguyên được tạo.
-- `activatedAt`: thời điểm bắt đầu được sử dụng chính thức.
-- `lastReviewedAt`: lần gần nhất owner xác nhận metadata và trạng thái.
-- `deprecationAnnouncedAt`: thời điểm thông báo ngừng khuyến nghị hoặc hỗ trợ.
-- `retirementDate`: ngày dự kiến ngừng hoạt động.
-- `retiredAt`: thời điểm đã hoàn tất ngừng hoạt động.
-
-Ngày dự kiến và ngày thực tế cần được phân biệt. Một tài nguyên có thể trễ kế hoạch retirement vì còn phụ thuộc hoặc chưa hoàn tất di chuyển. Việc cập nhật ngày không nên xóa lịch sử quyết định và lý do trì hoãn.
-
-### 4.5. Quản lý tài nguyên hết hạn và tài nguyên tạm thời
-
-Tài nguyên phát triển và thử nghiệm thường có vòng đời ngắn hơn production. Có thể dùng `expiresAt`, `ttl` hoặc chính sách thời hạn theo môi trường để phát hiện tài nguyên không còn cần thiết.
-
-Quy trình hết hạn nên có các bước:
-
-1. Thông báo cho owner trước thời điểm hết hạn.
-2. Cho phép gia hạn nếu có lý do và quyền phù hợp.
-3. Kiểm tra tài nguyên còn được sử dụng hoặc có phụ thuộc không.
-4. Xử lý dữ liệu theo chính sách lưu giữ và backup.
-5. Thu hồi tài nguyên và cập nhật catalog sau khi xác minh.
-
-Không nên tự động xóa tài nguyên chỉ dựa trên tuổi đời nếu chưa kiểm tra môi trường, criticality, dữ liệu và phụ thuộc. TTL là cơ chế quản lý có kiểm soát, không phải lý do để bỏ qua trách nhiệm vận hành.
-
-## 5. Biểu diễn mức quan trọng (criticality)
-
-Criticality thể hiện mức độ ảnh hưởng đến nghiệp vụ và người dùng nếu một dịch vụ hoặc tài nguyên bị suy giảm hay ngừng hoạt động. Nó giúp tổ chức xác định mức đầu tư cho độ tin cậy, giám sát, hỗ trợ, bảo vệ và khôi phục.
-
-### 5.1. Criticality không đồng nghĩa với môi trường hoặc phân loại dữ liệu
-
-Một số thuộc tính liên quan nhưng cần tách riêng:
-
-- **Environment:** nơi tài nguyên chạy, ví dụ development, staging hoặc production.
-- **Criticality:** mức độ ảnh hưởng nếu tài nguyên không đáp ứng chức năng.
-- **Data classification:** mức nhạy cảm và yêu cầu bảo vệ của dữ liệu.
-- **Availability target/SLO:** mục tiêu chất lượng dịch vụ đã cam kết hoặc thống nhất.
-- **Recovery objectives:** yêu cầu về thời gian và mức mất dữ liệu chấp nhận được khi khôi phục.
-
-Một hệ thống production không nhất thiết có cùng criticality với mọi hệ thống production khác. Một môi trường staging dùng dữ liệu nhạy cảm vẫn cần kiểm soát dữ liệu phù hợp. Criticality cao cũng không tự động có nghĩa dữ liệu thuộc loại bí mật. Các chiều này có thể ảnh hưởng lẫn nhau nhưng không nên thay thế cho nhau.
-
-### 5.2. Xây dựng thang criticality có định nghĩa
-
-Tổ chức có thể dùng bốn mức tham khảo. Tên mức và tiêu chí phải được thống nhất trong chính sách nội bộ; ví dụ sau không phải chuẩn bắt buộc chung:
-
-| Mức | Mô tả tác động | Ví dụ minh họa | Kỳ vọng vận hành thường gặp |
-|---|---|---|---|
-| `C1 - Critical` | Gián đoạn gây ảnh hưởng nghiêm trọng đến hoạt động cốt lõi, an toàn, nghĩa vụ hoặc doanh thu lớn | Hệ thống xử lý giao dịch cốt lõi | Giám sát liên tục, on-call rõ ràng, kế hoạch khôi phục được kiểm thử và escalation ưu tiên |
-| `C2 - High` | Gián đoạn ảnh hưởng lớn đến một sản phẩm hoặc nhiều nhóm người dùng | API phục vụ luồng nghiệp vụ quan trọng | Cảnh báo có người nhận, runbook, mục tiêu phục hồi và quy trình sự cố được xác định |
-| `C3 - Standard` | Gián đoạn gây ảnh hưởng giới hạn, có cách làm việc thay thế hoặc có thể chờ khắc phục | Dịch vụ nội bộ không chặn luồng cốt lõi | Giám sát phù hợp, hỗ trợ trong giờ làm việc hoặc theo thỏa thuận |
-| `C4 - Low` | Ảnh hưởng thấp, thường là công cụ thử nghiệm hoặc tài nguyên không trọng yếu | Môi trường sandbox dùng dữ liệu giả | Hỗ trợ theo nỗ lực hợp lý, thời hạn tồn tại và chính sách dọn dẹp rõ |
-
-Không nên gán criticality chỉ dựa trên tên ứng dụng hoặc ý kiến của một người. Cần xem xét:
-
-- Mức độ ảnh hưởng đến người dùng và quy trình nghiệp vụ.
-- Số lượng người dùng, dịch vụ hoặc khu vực bị tác động.
-- Thời gian gián đoạn có thể chấp nhận.
-- Khả năng có giải pháp thay thế hoặc quy trình thủ công.
-- Nghĩa vụ pháp lý, hợp đồng hoặc cam kết dịch vụ.
-- Phạm vi lan truyền khi tài nguyên phụ thuộc bị lỗi.
-- Tác động đến an toàn, dữ liệu, tài chính và uy tín.
-
-### 5.3. Liên kết criticality với yêu cầu vận hành
-
-Criticality chỉ hữu ích khi nó dẫn đến hành động cụ thể. Có thể dùng nó làm đầu vào để xác định:
-
-| Khía cạnh | Điều cần xác định theo criticality |
-|---|---|
-| Monitoring | Tập tín hiệu, độ trễ cảnh báo và mức độ bao phủ giám sát |
-| On-call | Có trực 24/7 hay hỗ trợ theo giờ, nhóm nào nhận cảnh báo |
-| Incident response | Mức ưu tiên, đường escalation và vai trò chỉ huy sự cố |
-| Backup và recovery | Tần suất backup, kiểm thử restore, RTO/RPO phù hợp |
-| Change management | Mức kiểm tra, phê duyệt và kế hoạch rollback |
-| Capacity | Dự phòng, giới hạn tài nguyên và kiểm tra tải |
-| Documentation | Runbook, sơ đồ phụ thuộc, liên hệ và quy trình khôi phục |
-| Review | Tần suất đánh giá owner, criticality, SLO và metadata |
-
-Không nên tự động gán một RTO, RPO hoặc SLO cụ thể chỉ từ nhãn `C1` hay `C2` nếu tổ chức chưa định nghĩa ma trận chính sách tương ứng. Criticality là đầu vào để thỏa thuận yêu cầu, còn các mục tiêu cần được chủ sở hữu nghiệp vụ và kỹ thuật xác nhận.
-
-### 5.4. Đánh giá criticality ở đúng cấp
-
-Một database có thể phục vụ nhiều dịch vụ với mức độ quan trọng khác nhau. Khi đó, cần xác định criticality của database dựa trên tác động của các consumer và cách kiến trúc xử lý sự cố. Không nên chỉ sao chép nhãn của một dịch vụ sang mọi tài nguyên phụ thuộc.
-
-Nếu một tài nguyên dùng chung phục vụ nhiều consumer, có thể xác định mức quan trọng theo tác động lớn nhất đã được xác minh, hoặc lưu quan hệ consumer để đánh giá theo kịch bản. Quy tắc phải rõ để tránh một tài nguyên bị nâng mức tùy tiện hoặc bị đánh giá thấp vì chỉ nhìn một consumer.
-
-## 6. Biểu diễn thông tin hỗ trợ
-
-Thông tin hỗ trợ giúp người dùng và người vận hành biết cách tìm trợ giúp, xử lý sự cố và hiểu giới hạn hỗ trợ. Đây là phần metadata cần thiết để self-service không kết thúc ở thời điểm tài nguyên được cấp phát.
-
-### 6.1. Những trường hỗ trợ nên có
-
-| Trường | Nội dung và mục đích |
-|---|---|
-| `supportGroup` | Nhóm tiếp nhận yêu cầu hoặc sự cố theo phạm vi đã thống nhất |
-| `supportChannel` | Kênh hỗ trợ chính thức, ví dụ portal hoặc group alias |
-| `onCall` | Liên kết đến lịch trực hoặc hệ thống paging có kiểm soát truy cập |
-| `supportHours` | Khung giờ hỗ trợ và múi giờ áp dụng |
-| `escalationPolicy` | Hướng dẫn chuyển cấp khi không nhận được phản hồi hoặc mức độ ảnh hưởng tăng |
-| `runbook` | Tài liệu hướng dẫn chẩn đoán và xử lý tình huống thường gặp |
-| `dashboard` | Bảng điều khiển theo dõi sức khỏe và hiệu năng |
-| `logs` hoặc `tracing` | Liên kết đến hệ thống log và trace nếu người dùng được phép truy cập |
-| `serviceLevel` | Tham chiếu đến SLO hoặc thỏa thuận hỗ trợ đã công bố |
-| `knownLimitations` | Giới hạn, hành vi đặc biệt và trường hợp không được hỗ trợ |
-
-Không phải mọi tài nguyên đều cần mọi trường. Một queue dùng chung có thể liên kết đến runbook và dashboard của nền tảng; một dịch vụ ứng dụng cần thêm tài liệu nghiệp vụ, on-call của application team và hướng dẫn rollback.
-
-### 6.2. Liên kết thay vì sao chép thông tin thay đổi thường xuyên
-
-Lịch trực, thành viên nhóm, dashboard và runbook có thể thay đổi thường xuyên. Nếu sao chép danh sách người trực hoặc số điện thoại vào từng tài nguyên, dữ liệu sẽ nhanh chóng lỗi thời.
-
-Nên lưu tham chiếu ổn định đến nguồn có thẩm quyền, ví dụ team ID, group alias, URL lịch trực hoặc URL runbook. Hệ thống tiêu thụ metadata có thể hiển thị tên nhóm và trạng thái liên hệ hiện tại khi người dùng xem catalog.
-
-Đường dẫn phải được kiểm tra định kỳ. Một URL tồn tại nhưng người dùng không có quyền truy cập vẫn không phải thông tin hỗ trợ hữu ích. Có thể kiểm tra liên kết, quyền truy cập và thời điểm xác minh tự động trong pipeline metadata.
-
-### 6.3. Phân biệt hỗ trợ người dùng với hỗ trợ vận hành
-
-Một tài nguyên có thể có nhiều kênh hỗ trợ:
-
-- **Developer support:** câu hỏi về cách sử dụng API, template, quota hoặc workflow.
-- **Service support:** vấn đề về hành vi của ứng dụng và nghiệp vụ do owning team xử lý.
-- **Platform operations:** lỗi hạ tầng dùng chung, control plane hoặc hệ thống cấp phát do đội nền tảng xử lý.
-- **Security support:** sự cố hoặc câu hỏi về quyền, secrets và chính sách bảo mật.
-
-Nếu chỉ có một kênh chung, yêu cầu dễ bị chuyển vòng. Resource model nên làm rõ loại hỗ trợ và nhóm tiếp nhận đầu tiên, đồng thời cung cấp đường chuyển tiếp khi vấn đề thuộc trách nhiệm của nhóm khác.
-
-## 7. Kết hợp bốn nhóm thông tin trong một resource descriptor
-
-Một resource descriptor là bản mô tả có cấu trúc cho một đối tượng. Ví dụ dưới đây minh họa cách biểu diễn dịch vụ `orders-api` cùng owner, lifecycle, criticality và thông tin hỗ trợ:
-
-```yaml
-apiVersion: platform.example.io/v1
+~~~yaml
+apiVersion: idp.example/v1
 kind: Service
 metadata:
-  id: orders-api
-  name: Orders API
-  description: API xử lý vòng đời đơn hàng
-  environment: production
-  tags:
-    - commerce
-    - customer-facing
+  id: 8e03b2d6-a452-4c5a-951b-b25a4b7e10af
+  slug: booking
+  displayName: Booking Service
+  tenant: org-rental
 spec:
+  systemRef: system:org-rental/rental-core
   ownership:
-    owner: team-order-platform
-    technicalOwner: team-order-platform
-    businessOwner: product-order-management
-  lifecycle:
-    stage: active
-    createdAt: "2025-04-12"
-    lastReviewedAt: "2026-11-15"
-  reliability:
-    criticality: C2
-    availabilityTarget: "99.9%"
-    recoveryProfile: business-critical
-  support:
-    supportGroup: team-order-platform
-    supportChannel: "https://support.example.internal/orders"
-    onCall: "https://oncall.example.internal/schedules/orders"
-    runbook: "https://docs.example.internal/runbooks/orders-api"
-    dashboard: "https://observe.example.internal/d/orders-api"
-    supportHours: "24x7 for production incidents"
-  relations:
-    dependsOn:
-      - resource: orders-db
-      - resource: orders-events
-```
+    accountableTeamRef: team:org-rental/team-rentals
+    maintainerTeamRefs:
+      - team:org-rental/team-rentals
+    supportTeamRef: team:org-rental/team-booking-operations
+    platformOperatorRefs:
+      - team:org-rental/team-platform
+~~~
 
-Các domain `platform.example.io` và URL ở trên chỉ là ví dụ. Schema thực tế cần được version hóa và kiểm tra theo hệ thống của tổ chức. Ví dụ cũng không thay thế tài liệu cấu hình thực thi của từng công cụ.
+Đây không phải CRD Kubernetes hay schema Backstage có sẵn. Một IDP cụ thể cần định nghĩa cách phân giải ref và ràng buộc trường.
 
-### 7.1. Đọc descriptor theo mục đích
+**Bất biến tối thiểu cho service đang hoạt động:** accountable owner phải tồn tại, thuộc phạm vi được phép, không ở trạng thái vô hiệu; người dùng phải tra cứu được kênh liên hệ và điểm leo thang khi owner không phản hồi. Với đối tượng nháp, platform có thể cho phép thiếu owner tạm thời, nhưng trước khi triển khai production cần kiểm tra đủ điều kiện.
 
-- `metadata` nhận diện dịch vụ và cung cấp ngữ cảnh để tìm kiếm.
-- `ownership` xác định nhóm chịu trách nhiệm ở góc nhìn kỹ thuật và nghiệp vụ.
-- `lifecycle` cho biết dịch vụ đang được hỗ trợ và sử dụng ở giai đoạn nào.
-- `reliability` lưu criticality và tham chiếu đến mục tiêu độ tin cậy đã thống nhất.
-- `support` cung cấp đường liên hệ, lịch trực, runbook và dashboard.
-- `relations` liên kết các tài nguyên phụ thuộc để đánh giá phạm vi ảnh hưởng.
+### 3.4. Khác biệt giữa ownership và quyền truy cập
 
-Trong triển khai thực tế, có thể tách các phần này thành entity riêng hoặc tham chiếu đến catalog khác. Điều quan trọng là định nghĩa có thẩm quyền, không tạo bản sao mâu thuẫn.
+Quan hệ <code>Service → ownedBy → Team</code> không tự động có nghĩa mọi thành viên team đều được xóa dữ liệu production. **Authorization** vẫn cần đánh giá hành động, vai trò, môi trường và chính sách.
 
-### 7.2. Ví dụ descriptor cho một database
+Ví dụ:
 
-```yaml
-apiVersion: platform.example.io/v1
-kind: Database
+- Thành viên team booking có thể xem service và yêu cầu deploy lên staging.
+- Người chịu trách nhiệm phát hành mới được phê duyệt deploy production theo chính sách.
+- Operator database có thể điều chỉnh thông số hạ tầng, nhưng không vì thế được tự ý đọc dữ liệu khách hàng.
+- Nhóm security có thể chặn một release không đáp ứng chính sách, dù không phải owner dịch vụ.
+
+Tài khoản cá nhân chỉ nên xuất hiện dưới dạng **người thực hiện thao tác** trong audit, không phải duy nhất một khóa owner của service lâu dài. Một người chuyển nhóm hoặc nghỉ việc không được làm biến mất trách nhiệm của đối tượng.
+
+## 4. Quy trình bàn giao ownership
+
+Owner có thể thay đổi khi tổ chức điều chỉnh đội ngũ hoặc chuyển một sản phẩm sang team khác. Khi bàn giao, **service ID, system ID và lịch sử deployment phải được giữ nguyên**; thay đổi là quan hệ quản trị và thông tin liên hệ.
+
+Một quy trình thực tế:
+
+1. **Yêu cầu chuyển giao:** owner hiện tại hoặc người có quyền quản trị chọn team nhận trách nhiệm.
+2. **Xác nhận bên nhận:** team mới được xác thực còn hoạt động, có quyền với service và chấp nhận trách nhiệm theo quy trình.
+3. **Bàn giao tài liệu:** cập nhật runbook, lịch trực, dashboard, repository, cảnh báo, lịch release và quyền sử dụng tài nguyên.
+4. **Chuyển quan hệ owner:** ghi sự kiện với old owner, new owner, người phê duyệt, thời điểm hiệu lực và lý do.
+5. **Đối soát:** kiểm tra routing alert và quyền trên CI/CD, cloud, catalog; theo dõi các liên kết cũ chưa chuyển.
+6. **Hoàn tất:** xóa quyền không còn cần, đảm bảo vẫn có người xử lý và một kênh fallback trong giai đoạn chuyển tiếp.
+
+~~~mermaid
+sequenceDiagram
+    actor A as Owner cũ
+    participant Portal as IDP Portal/API
+    participant Directory as Team Directory
+    actor B as Owner mới
+    participant Policy as Policy Engine
+    participant Catalog as Service Catalog
+    A->>Portal: Yêu cầu chuyển ownership
+    Portal->>Directory: Kiểm tra team nhận
+    Directory-->>Portal: Team còn hoạt động
+    Portal->>B: Yêu cầu chấp nhận bàn giao
+    B-->>Portal: Đồng ý
+    Portal->>Policy: Kiểm tra quyền và điều kiện
+    Policy-->>Portal: Cho phép
+    Portal->>Catalog: Cập nhật ownerRef + audit
+    Portal-->>A: Kết quả và việc cần đối soát
+~~~
+
+Nếu team cũ đã giải thể, quy trình có thể cho phép **admin/đơn vị quản trị** thực hiện chuyển giao với audit và phê duyệt phù hợp. Không nên khóa hệ thống trong trạng thái vô chủ chỉ vì owner cũ không còn đăng nhập.
+
+**Một quy tắc tốt:** trước và sau thời điểm chuyển giao, service production luôn có ít nhất một **đường hỗ trợ hợp lệ**. Trong giai đoạn giao trách nhiệm, có thể giữ cả tuyến tiếp nhận cũ và mới nhưng chỉ rõ primary.
+
+## 5. Vòng đời (lifecycle): trạng thái của đối tượng logic
+
+**Lifecycle** mô tả mức độ trưởng thành hoặc trạng thái được tổ chức hỗ trợ của một đối tượng: sắp hình thành, đang phục vụ, chuẩn bị ngừng dùng hay đã dừng hoạt động. Nó khác với **runtime status**: một service đang <code>active</code> có thể <code>Unhealthy</code> trong sự cố; một database ở trạng thái <code>Provisioning</code> chưa chắc làm thay đổi lifecycle của service logic.
+
+### 5.1. Các trạng thái ví dụ cho System/Service
+
+| Trạng thái | Ý nghĩa | Thao tác được phép, ví dụ |
+| --- | --- | --- |
+| **proposed** | Có ý tưởng và mô tả ban đầu, chưa được chấp nhận phục vụ | Bổ sung owner, phạm vi, tài liệu |
+| **building** | Đang phát triển, tích hợp và kiểm chứng | Tạo component, tài nguyên dev/staging |
+| **active** | Đang được tổ chức hỗ trợ, có người dùng hoặc consumer | Cho phép thay đổi, deploy và vận hành theo policy |
+| **deprecated** | Không khuyến khích mở rộng, có đường chuyển đổi | Sửa lỗi, hỗ trợ theo cam kết; giới hạn consumer mới |
+| **retired** | Không còn phục vụ traffic/chức năng mới | Chỉ cho phép truy xuất lịch sử, deprovision còn lại |
+| **archived** | Giữ bản ghi tối thiểu cho audit và truy vết | Thao tác đọc hạn chế; không deploy/cấp phát mới |
+
+Tên trạng thái và số lượng trạng thái là **quy ước nghiệp vụ**, không phải trạng thái cố định của mọi IDP. Một tổ chức nhỏ có thể bắt đầu bằng <code>draft</code>, <code>active</code>, <code>deprecated</code>, <code>retired</code> nếu quy tắc quản trị vẫn rõ.
+
+### 5.2. Sơ đồ chuyển trạng thái
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> proposed
+    proposed --> building: Đề xuất được duyệt
+    building --> active: Đạt readiness gate
+    active --> deprecated: Công bố lộ trình ngừng dùng
+    deprecated --> active: Hủy deprecation có phê duyệt
+    deprecated --> retired: Dừng consumer và xử lý dữ liệu
+    retired --> archived: Kết thúc thời gian giữ dữ liệu hoạt động
+    proposed --> archived: Hủy đề xuất
+    building --> archived: Dừng phát triển
+~~~
+
+Không nên cho phép client tự sửa trực tiếp <code>status: retired</code> mà không đi qua các điều kiện bắt buộc. Chuyển trạng thái phải có người/role thực hiện, điều kiện tiền đề, hành động phụ thuộc và nhật ký.
+
+### 5.3. Điều kiện chuyển lifecycle (transition guard)
+
+| Chuyển trạng thái | Điều kiện kiểm tra quan trọng |
+| --- | --- |
+| <code>proposed → building</code> | Có owner hợp lệ, phạm vi, mục đích, công cụ liên quan và quy tắc tên |
+| <code>building → active</code> | Có runbook tối thiểu, support route, alert phù hợp, kiểm tra quyền, tài liệu, chính sách release |
+| <code>active → deprecated</code> | Có lý do, ngày thông báo, người phụ trách, thay thế hoặc hướng xử lý consumer |
+| <code>deprecated → retired</code> | Không còn traffic/consumer cần thiết; dữ liệu đã xử lý; dependency/binding được tháo đúng quy trình |
+| <code>retired → archived</code> | Hoàn thành retention và kiểm toán; đánh dấu tombstone nếu cần chống tái sử dụng ID |
+
+Với đối tượng có tác động lớn, policy có thể thêm xác nhận phê duyệt, change window, kế hoạch rollback. Không nên lấy việc file manifest bị xóa khỏi Git làm bằng chứng duy nhất rằng resource production đã được hủy an toàn.
+
+### 5.4. Lifecycle của Resource và Environment không hoàn toàn giống Service
+
+**Resource logic** có vòng đời của **yêu cầu sử dụng**; **ResourceInstance** có vòng đời **cấp phát thực tế** như <code>Requested → Provisioning → Ready → Updating → Deleting → Deleted</code>, đồng thời có trạng thái lỗi hoặc điều kiện vận hành. Hai lớp khác nhau.
+
+**Environment** có thể là <code>requested</code>, <code>active</code>, <code>draining</code>, <code>retired</code>, tùy cách platform tạo và dọn môi trường. Khi môi trường chuyển cluster, environment logic có thể vẫn <code>active</code> trong khi workload đang được di chuyển.
+
+**Component** có vòng đời liên quan đến khả năng build, duy trì và hỗ trợ, nhưng version/deployment của component là các đối tượng khác. Một component <code>active</code> không có nghĩa mọi deployment của nó đều khỏe.
+
+Nên ghi ít nhất hai nhóm thông tin:
+
+~~~text
+Lifecycle logic:    service booking = active
+Deployment status:  booking-api @ production = Degraded
+Resource status:    postgres @ production = Ready
+Support route:      booking production -> tuyến trực hiện hành
+~~~
+
+Trộn lẫn lifecycle và health thành một trường “status” sẽ khiến catalog khó dùng: sau một sự cố ngắn, service có thể bị đánh dấu nhầm là đã ngừng hỗ trợ.
+
+## 6. Mức quan trọng (criticality): tác động nếu đối tượng không hoạt động
+
+**Criticality** là phân loại tác động dự kiến khi một dịch vụ hoặc tài nguyên không sẵn sàng hoặc mất tính toàn vẹn. Nó giúp ưu tiên đầu tư vào độ tin cậy, lựa chọn mức bảo vệ và thiết kế cơ chế hỗ trợ.
+
+Criticality không đồng nghĩa:
+
+- **Severity** của một sự cố cụ thể: severity phụ thuộc tác động *đang xảy ra* và hoàn cảnh tại thời điểm đó.
+- **Priority** của backlog: việc nào cần làm trước còn phụ thuộc chi phí, thời hạn và mục tiêu.
+- **Mức độ bảo mật dữ liệu:** dữ liệu nhạy cảm có thể yêu cầu kiểm soát nghiêm ngặt dù khối lượng traffic thấp.
+- **Độ lớn hệ thống:** service nhỏ có thể nằm trên luồng thanh toán/đặt chỗ cực kỳ quan trọng.
+
+### 6.1. Các yếu tố để đánh giá
+
+1. **Tác động nghiệp vụ:** sự cố chặn đặt chỗ, thanh toán, quản lý hợp đồng hay chỉ ảnh hưởng công cụ nội bộ?
+2. **Số lượng và loại consumer:** bao nhiêu người dùng/hệ thống phụ thuộc; có đường xử lý thay thế không?
+3. **Khả năng hồi phục:** tổ chức chịu được gián đoạn bao lâu và mất dữ liệu tới mức nào?
+4. **Tính nhạy cảm và tính toàn vẹn dữ liệu:** hệ quả khi dữ liệu sai, bị lộ hoặc mất.
+5. **Phạm vi lan truyền:** một tài nguyên dùng chung lỗi có ảnh hưởng nhiều system không?
+6. **Đặc thù thời gian:** tác động có tăng trong giờ cao điểm, thời điểm chốt giao dịch hoặc mùa kinh doanh không?
+7. **Ràng buộc hợp đồng/pháp lý:** có cam kết phục vụ hoặc yêu cầu phục hồi phải đáp ứng không?
+
+Nên ghi **lý do phân loại và người phê duyệt**, tránh để <code>criticality: high</code> thành một nhãn tùy ý không thể giải thích.
+
+### 6.2. Ví dụ hệ phân tầng
+
+Dưới đây là **mẫu bốn tier giả định**; các ngưỡng và tên tier phải được tổ chức thống nhất.
+
+| Tier | Mô tả tác động | Ví dụ | Hệ quả vận hành có thể áp dụng |
+| --- | --- | --- | --- |
+| **Tier 0 – tối quan trọng** | Gián đoạn làm dừng năng lực kinh doanh cốt lõi trên diện rộng | Luồng đặt chỗ/thu tiền trọng yếu ở production | On-call rõ ràng, diễn tập khôi phục, kiểm soát thay đổi chặt |
+| **Tier 1 – quan trọng** | Ảnh hưởng đáng kể người dùng hoặc quy trình chính | Quản lý lịch cho thuê có nhiều consumer | Monitoring, runbook, kế hoạch phục hồi được kiểm tra |
+| **Tier 2 – hỗ trợ** | Có ảnh hưởng nhưng có thể trì hoãn hoặc có phương án thay thế | Dịch vụ báo cáo nội bộ định kỳ | Hỗ trợ theo khung giờ xác định, kế hoạch backup phù hợp |
+| **Tier 3 – thấp** | Tác động hạn chế, thử nghiệm hoặc không trọng yếu | Sandbox dùng học tập | Cơ chế hỗ trợ nhẹ, quota và TTL rõ ràng |
+
+**Không suy ra SLA/SLO cụ thể chỉ từ tên tier.** Chẳng hạn, Tier 0 không tự động có nghĩa “99,99%”, phản hồi trong năm phút hoặc RTO bằng một giờ. Những giá trị đó phải được phê duyệt theo yêu cầu thực tế và khả năng cung cấp.
+
+### 6.3. Kết nối với SLO, RTO và RPO
+
+- **SLO (Service Level Objective):** mục tiêu đo lường chất lượng cung cấp dịch vụ, ví dụ tỷ lệ thành công của yêu cầu đặt chỗ trong một khoảng thời gian.
+- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục khả năng phục vụ sau sự cố gây gián đoạn.
+- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận theo thời gian, ví dụ phục hồi tới điểm cách thời điểm sự cố không quá 15 phút.
+
+Ví dụ **minh họa** sau là lựa chọn của một tổ chức giả định, không phải khuyến nghị mặc định:
+
+~~~yaml
+criticality:
+  tier: tier-0
+  rationale: "Neu booking production ngung, khach hang khong the tao don"
+  approvedBy: team:org-rental/team-reliability
+reliabilityObjectives:
+  availabilitySLO:
+    target: 0.999
+    window: 30d
+  rto: 2h
+  rpo: 15m
+~~~
+
+RTO/RPO có thể gắn ở cấp service hoặc tập dữ liệu/resource tùy tổ chức. Với PostgreSQL, RPO liên quan đến chiến lược backup/replication; với API không lưu trạng thái, phương án khôi phục lại khác. Cần kiểm chứng thực tế qua diễn tập thay vì chỉ nhập thông số vào YAML.
+
+### 6.4. Criticality có thể phụ thuộc môi trường
+
+Một **Service** có criticality logic gắn với chức năng kinh doanh. Tác động triển khai có thể khác nhau:
+
+| Đối tượng | Criticality/impact giả định | Lý do |
+| --- | --- | --- |
+| <code>booking</code> (logic) | Tier 0 | Luồng đặt chỗ là chức năng cốt lõi |
+| <code>booking@production</code> | Tier 0 | Phục vụ người dùng thực |
+| <code>booking@staging</code> | Tier 2 cho mục đích vận hành môi trường | Dùng kiểm thử; sự cố không trực tiếp chặn khách hàng |
+| <code>booking-db@production</code> | Tác động tương ứng luồng đặt chỗ | Dữ liệu vận hành quan trọng |
+| <code>demo-booking@preview</code> | Tier 3 | Môi trường thử nghiệm ngắn hạn |
+
+Không nhất thiết ghi đè tier ở mọi nơi. Có thể lưu **criticality khai báo ở service** và **operational impact theo environment** riêng, với quy tắc kế thừa minh bạch. Điều quan trọng là người trực biết sự cố trên staging không tự động được đối xử như sự cố production.
+
+### 6.5. Không lấy mức quan trọng của dependency một cách máy móc
+
+Nếu service Tier 0 phụ thuộc một hàng đợi dùng chung, hàng đợi đó có thể cần mức bảo vệ tương ứng, nhưng cách đánh giá cần xem:
+
+- Queue có thực sự nằm trên đường quan trọng của giao dịch hay chỉ xử lý thông báo chậm?
+- Có retry, buffer, circuit breaker hoặc khả năng suy giảm chức năng an toàn không?
+- Queue dùng chung cho những service/tổ chức nào?
+- Khi queue lỗi, giao dịch mới có bị chặn hoàn toàn hay chỉ chậm gửi email?
+
+Nên dùng **đồ thị dependency + phân tích tác động**, không tự động tăng tier mọi thành phần lên mức cao nhất của mọi consumer. Việc tăng tier tự động có thể làm tăng chi phí, gây alert quá mức và che khuất nơi thực sự cần đầu tư.
+
+## 7. Thông tin hỗ trợ: từ catalog tới người xử lý thực tế
+
+**Support information** là tập thông tin giúp developer, người vận hành hoặc nhân viên hỗ trợ tìm đúng đầu mối và tài liệu để giải quyết vấn đề. Nó phải dùng được khi sản phẩm đang có sự cố, không chỉ khi mọi hệ thống đều khỏe.
+
+### 7.1. Bộ trường thông tin hỗ trợ
+
+| Trường | Ý nghĩa | Khuyến nghị |
+| --- | --- | --- |
+| <code>supportTeamRef</code> | Team tiếp nhận ban đầu | Dùng ID team ổn định |
+| <code>supportChannelRef</code> | Kênh đặt câu hỏi/yêu cầu | Tham chiếu kênh được duy trì, không gán duy nhất cho một cá nhân |
+| <code>onCallScheduleRef</code> | Lịch trực có người phụ trách theo thời điểm | Liên kết tới hệ thống trực hiện hành |
+| <code>escalationPolicyRef</code> | Quy tắc chuyển tới người/nhóm tiếp theo | Cần tuyến dự phòng khi không xác nhận sự cố |
+| <code>runbookRef</code> | Hướng dẫn chẩn đoán và khôi phục | Đủ cụ thể để thực hiện trong sự cố |
+| <code>dashboardRefs</code> | Bảng đo health, latency, throughput, lỗi | Gắn đúng service và environment |
+| <code>logTraceRefs</code> | Liên kết log/trace hoặc cách tìm | Tránh lưu dữ liệu nhạy cảm trực tiếp |
+| <code>docsRef</code> | Mô tả API, kiến trúc, cách sử dụng | Phù hợp với revision/hợp đồng hiện hành |
+| <code>supportHours</code> | Khung giờ tiếp nhận yêu cầu thường | Tách khỏi quy tắc phản hồi sự cố nghiêm trọng |
+| <code>lastVerifiedAt</code> | Lần xác minh kênh/tài liệu gần nhất | Dùng để cảnh báo metadata lỗi thời |
+
+**Owner** xác định ai chịu trách nhiệm lâu dài; **support route** xác định cách tiếp cận người xử lý **ở thời điểm hiện tại**. Một người trực có thể thay đổi theo ca, nên không nhập tên cá nhân đang trực làm owner cố định của service.
+
+### 7.2. Hai tuyến hỗ trợ khác nhau
+
+**Hỗ trợ thông thường:** hỏi cách dùng API, yêu cầu cấp quota, lỗi cấu hình môi trường dev, đề xuất thay đổi. Có thể tiếp nhận qua ticket hoặc kênh nhóm với khung giờ làm việc rõ.
+
+**Ứng phó sự cố:** hệ thống production suy giảm hoặc mất dữ liệu. Cần alerting, on-call, escalation, incident commander và cơ chế liên lạc cho người liên quan. Quy tắc này gắn với mức độ ảnh hưởng thực tế và chính sách phân loại sự cố.
+
+Một service Tier 0 có thể có kênh hỏi đáp thông thường theo giờ hành chính nhưng vẫn cần tuyến trực khi có sự cố production. Không gộp hai nhu cầu này vào một trường <code>contact</code> mơ hồ.
+
+### 7.3. Mẫu metadata hỗ trợ
+
+~~~yaml
+# Gia lap schema IDP noi bo; khong phai cau hinh cua mot cong cu cu the
+apiVersion: idp.example/v1
+kind: Service
 metadata:
-  id: orders-db
-  name: Orders PostgreSQL
-  environment: production
+  id: 8e03b2d6-a452-4c5a-951b-b25a4b7e10af
+  slug: booking
+  tenant: org-rental
 spec:
   ownership:
-    owner: team-order-platform
-    platformOperator: team-data-platform
+    accountableTeamRef: team:org-rental/team-rentals
+    maintainerTeamRefs:
+      - team:org-rental/team-rentals
+    supportTeamRef: team:org-rental/team-booking-operations
   lifecycle:
-    stage: active
-    lastReviewedAt: "2026-11-15"
-  reliability:
-    criticality: C2
-    backupProfile: standard-prod
-    recoveryProfile: business-critical
+    phase: active
+    effectiveAt: "2026-10-01T00:00:00Z"
+  criticality:
+    tier: tier-0
+    rationale: "Dong dat cho production la luong nghiep vu cot loi"
+    lastReviewedAt: "2026-11-01T00:00:00Z"
   support:
-    supportGroup: team-data-platform
-    supportChannel: "https://support.example.internal/data-platform"
-    runbook: "https://docs.example.internal/runbooks/postgres"
-    dashboard: "https://observe.example.internal/d/orders-db"
-  relations:
-    consumedBy:
-      - service: orders-api
-```
+    general:
+      channelRef: support-channel:booking-help
+      supportHours: "Mon-Fri 09:00-18:00 Asia/Ho_Chi_Minh"
+    incident:
+      onCallScheduleRef: oncall:booking-primary
+      escalationPolicyRef: escalation:booking-prod
+    runbookRef: docs:booking-operations
+    dashboardRefs:
+      - dashboard:booking-production-overview
+    observabilityRef: observability:booking-production
+    lastVerifiedAt: "2026-11-20T00:00:00Z"
+~~~
 
-Ở đây, `team-order-platform` chịu trách nhiệm về cách dịch vụ sử dụng và quản lý dữ liệu của mình; `team-data-platform` vận hành nền tảng database. Nếu xảy ra lỗi truy vấn do ứng dụng, application team điều tra; nếu cluster database gặp sự cố, data platform team tiếp nhận theo runbook. Cả hai nhóm cần có cơ chế phối hợp rõ.
+Các giá trị <code>support-channel:...</code> và <code>docs:...</code> là **reference nội bộ giả định**, không phải URL có thật. Trong triển khai thực tế, registry cần phân giải ref thành địa chỉ đúng và kiểm tra quyền truy cập.
 
-## 8. Quy tắc kiểm tra và duy trì chất lượng metadata
+**Không lưu** password, token on-call, số điện thoại cá nhân không có lý do chính đáng, thông tin liên hệ bí mật hoặc khóa API trong manifest catalog. Liên kết tới secret manager, IAM hay công cụ trực nên tuân thủ phân quyền và chính sách dữ liệu của tổ chức.
 
-Metadata chỉ đáng tin khi có quy tắc xác thực, nguồn dữ liệu và quy trình duy trì. Không nên xem việc điền đủ trường lúc tạo tài nguyên là bảo đảm rằng thông tin sẽ đúng mãi.
+## 8. Mô hình kết hợp bốn nhóm metadata trong service catalog
 
-### 8.1. Quy tắc schema
+Một cách tiếp cận là lưu thông tin khai báo ổn định trong phần <code>spec</code> và đưa dữ liệu quan sát/đối soát vào phần <code>status</code> do hệ thống có thẩm quyền cập nhật.
 
-Một schema có thể kiểm tra:
+~~~yaml
+apiVersion: idp.example/v1
+kind: Service
+metadata:
+  id: 8e03b2d6-a452-4c5a-951b-b25a4b7e10af
+  tenant: org-rental
+  slug: booking
+  displayName: Booking Service
+  generation: 12
+spec:
+  systemRef: system:org-rental/rental-core
+  ownership:
+    accountableTeamRef: team:org-rental/team-rentals
+    maintainerTeamRefs:
+      - team:org-rental/team-rentals
+    operatorTeamRefs:
+      - team:org-rental/team-platform
+    supportTeamRef: team:org-rental/team-booking-operations
+  lifecycle:
+    phase: active
+  criticality:
+    tier: tier-0
+    rationale: "Chan dat cho => giam doanh thu va trai nghiem khach hang"
+  support:
+    generalChannelRef: support-channel:booking-help
+    onCallScheduleRef: oncall:booking-primary
+    escalationPolicyRef: escalation:booking-prod
+    runbookRef: docs:booking-operations
+status:
+  observedGeneration: 12
+  conditions:
+    - type: OwnershipValid
+      status: "True"
+      checkedAt: "2026-11-20T00:00:00Z"
+    - type: SupportRouteVerified
+      status: "True"
+      checkedAt: "2026-11-20T00:00:00Z"
+~~~
 
-- Các trường bắt buộc theo loại tài nguyên và môi trường.
-- Kiểu dữ liệu, định dạng ngày, enum và quy tắc đặt tên.
-- `owner` và `supportGroup` tham chiếu đến nhóm tồn tại.
-- `criticality` nằm trong tập giá trị được định nghĩa.
-- `lifecycle.stage` là trạng thái hợp lệ và chuyển đổi được cho phép.
-- URL hỗ trợ có định dạng đúng và có thể truy cập bởi đối tượng phù hợp.
-- Các mốc thời gian hợp lý, ví dụ ngày retirement không sớm hơn ngày tạo.
-- Quan hệ phụ thuộc trỏ đến entity tồn tại và không tạo vòng lặp trái với mô hình.
+**Diễn giải:**
 
-Trường bắt buộc có thể thay đổi theo môi trường. Một sandbox không nhất thiết cần lịch trực 24/7; một production service mức `C1` cần owner, escalation, runbook và yêu cầu khôi phục rõ ràng.
+- <code>metadata.id</code> là ID bất biến; đổi slug hoặc team không thay ID.
+- <code>spec.ownership</code> gồm các ref đến team; quyền thay đổi phụ thuộc vai trò.
+- <code>spec.lifecycle</code> biểu diễn ý định/quyết định quản trị; thay phase cần qua API kiểm soát.
+- <code>spec.criticality</code> được đề xuất và phê duyệt theo quy định, không suy ra duy nhất từ lượng CPU hay số pod.
+- <code>spec.support</code> liên kết tới hệ thống trực/tài liệu có nguồn riêng.
+- <code>status.conditions</code> phản ánh **kết quả kiểm tra** của bộ đối soát; không phải trường cho developer tự tuyên bố mọi điều kiện đã đạt.
 
-### 8.2. Quy tắc theo criticality và lifecycle
+Bản ghi ví dụ **không bao gồm runtime health** vì sức khỏe nên lấy từ triển khai và observability tương ứng theo môi trường. Catalog có thể tổng hợp các chỉ số đó thành một trang truy vấn mà không nhân bản nguồn dữ liệu.
 
-Ví dụ về policy:
+### 8.1. Ai được sửa trường nào?
 
-| Điều kiện | Kiểm tra hoặc hành động |
-|---|---|
-| `environment=production` | Phải có owner, support route và thông tin vận hành tối thiểu |
-| `criticality=C1` | Phải có on-call, runbook, dashboard và recovery profile đã được xác nhận |
-| `lifecycle=deprecated` | Phải có ngày retirement dự kiến, thông tin thay thế và owner chịu trách nhiệm di chuyển |
-| `lifecycle=decommissioning` | Phải có phê duyệt, kiểm tra phụ thuộc và kế hoạch xử lý dữ liệu |
-| `lifecycle=retired` | Không được nhận yêu cầu cấp phát mới; quyền và liên kết vận hành cần được đóng theo chính sách |
-| Owner không còn tồn tại | Tạo cảnh báo metadata và yêu cầu gán lại ownership |
+| Nhóm thông tin | Người hoặc hệ thống cập nhật | Kiểm tra thường cần |
+| --- | --- | --- |
+| Display name, mô tả, tài liệu | Owner/maintainer được phân quyền | Schema, nội dung bắt buộc |
+| Accountable owner | Workflow chuyển ownership | Bên nhận hợp lệ, audit, kiểm tra quyền |
+| Lifecycle | Owner hoặc quản trị qua transition API | Điều kiện chuyển pha, dependency và retention |
+| Criticality | Owner đề xuất, vai trò được phép phê duyệt | Tác động, lý do và chu kỳ rà soát |
+| Support route | Owner hoặc tích hợp công cụ trực | Resolve được, tuyến fallback, thời gian xác minh |
+| Conditions/observed status | Registry validator/controller | Có nguồn tin, timestamp, generation |
 
-Các hành động tự động cần có giới hạn an toàn. Ví dụ, phát hiện `owner` không hợp lệ nên tạo cảnh báo hoặc chặn một thay đổi có rủi ro phù hợp; không tự động xóa một dịch vụ production.
+Mọi thay đổi cần có dấu vết người/hệ thống tạo, thời điểm, giá trị trước/sau và lý do khi dữ liệu có ảnh hưởng vận hành. Nhật ký giúp điều tra sự cố và xử lý xung đột khi nhiều công cụ cùng đồng bộ.
 
-### 8.3. Nguồn dữ liệu có thẩm quyền
+## 9. Kiểm tra điều kiện trước khi cho tự phục vụ
 
-Không phải mọi trường đều nên được cập nhật từ cùng một nơi. Có thể xác định nguồn chính theo từng nhóm dữ liệu:
+Một IDP cung cấp self-service API cần quyết định **khi nào được phép tạo resource hoặc deploy**, dựa trên metadata và môi trường.
 
-| Dữ liệu | Nguồn có thể là nguồn chính |
-|---|---|
-| Team ID và group alias | Hệ thống danh tính hoặc danh mục tổ chức |
-| Repository và template version | Hệ thống quản lý mã nguồn |
-| Resource configuration | Cloud API, IaC state hoặc hệ thống provisioning |
-| Lifecycle decision | Quy trình quản lý sản phẩm hoặc change management |
-| Criticality và mục tiêu nghiệp vụ | Chủ sở hữu nghiệp vụ phối hợp với kiến trúc/vận hành |
-| On-call và support route | Hệ thống lịch trực và hỗ trợ |
-| Dashboard và runbook | Hệ thống observability và tài liệu vận hành |
+Ví dụ chính sách giả định cho deploy production:
 
-Catalog có thể tổng hợp các nguồn này, nhưng cần biết trường nào do ai quản lý và khi nào dữ liệu được đồng bộ. Tránh cho phép nhiều hệ thống cùng ghi một trường mà không có quy tắc phân xử.
+~~~text
+ALLOW deploy(component, production) khi:
+  1. service của component tồn tại và lifecycle = active;
+  2. accountableTeamRef phân giải thành team đang hoạt động;
+  3. người gọi có quyền deploy production theo policy;
+  4. criticality được khai báo và đã được phê duyệt nếu bắt buộc;
+  5. kênh on-call, escalation và runbook production hợp lệ;
+  6. có kiểm tra bảo mật, thay đổi và tạo tác theo golden path;
+  7. resource binding đáp ứng ranh giới environment và data policy.
+Nếu thiếu:
+  trả mã lỗi rõ, nêu trường cần hoàn thiện và đường dẫn tự phục vụ.
+~~~
 
-### 8.4. Theo dõi độ mới và xác nhận định kỳ
+Với staging, nền tảng có thể cho phép service đang <code>building</code> và thiếu một số điều kiện vận hành nghiêm ngặt, miễn không vi phạm kiểm soát bảo mật chung. Sự khác biệt nên thể hiện trong **policy theo môi trường**, thay vì hardcode trực tiếp trong từng template.
 
-Một số trường như owner, lifecycle và criticality có thể thay đổi khi nhóm tái tổ chức, sản phẩm thay đổi hoặc kiến trúc được cập nhật. Có thể lưu:
+### 9.1. Không biến catalog thành nút thắt thủ công
 
-- `lastVerifiedAt`: thời điểm dữ liệu được xác nhận.
-- `verifiedBy`: team hoặc quy trình đã xác nhận.
-- `sourceOfTruth`: hệ thống nguồn của trường dữ liệu.
-- `reviewDueAt`: thời điểm cần xem xét lại.
+Nếu developer phải tạo ticket cho mọi thay đổi mô tả, owner hay support route, IDP sẽ mất tính tự phục vụ. Nên tự động hóa ở mức phù hợp:
 
-Tần suất review có thể khác nhau theo criticality. Tài nguyên `C1` cần được rà soát thường xuyên hơn sandbox. Khi metadata quá hạn, hệ thống có thể nhắc owner hoặc tạo tác vụ xác minh; không nên âm thầm coi dữ liệu cũ là chính xác.
+- Manifest mới sinh từ template mang sẵn owner của team tạo, đường dẫn tài liệu và các trường tối thiểu.
+- IDP kiểm tra team, support route và criticality theo schema.
+- Developer sửa metadata được phân quyền bằng GitOps hoặc API có audit.
+- Những thay đổi tác động cao (chuyển owner, retired production, hạ criticality, xóa resource quan trọng) có workflow phê duyệt tương ứng.
+- Thông báo lỗi chỉ rõ lý do và thao tác khắc phục; không yêu cầu người dùng tìm một nhóm bí ẩn để hỏi.
 
-### 8.5. Tránh metadata tự do và dữ liệu nhạy cảm
+Metadata là **cơ chế tạo điều kiện cho vận hành tự động**, không chỉ là biểu mẫu để điền cho đủ.
 
-Không lưu password, API token, private key, secret hoặc dữ liệu cá nhân không cần thiết trong resource descriptor. Metadata có thể hiển thị trên catalog và được đồng bộ sang nhiều hệ thống, vì vậy cần xem nó như dữ liệu có phạm vi chia sẻ rộng hơn cấu hình bí mật.
+### 9.2. Ví dụ phản hồi API khi còn thiếu điều kiện
 
-Với thông tin hỗ trợ nhạy cảm, chỉ lưu tham chiếu có kiểm soát truy cập. Không đưa số điện thoại cá nhân hoặc lịch trực chi tiết vào trường công khai nếu hệ thống danh bạ hoặc paging đã cung cấp endpoint phù hợp.
+~~~http
+HTTP/1.1 422 Unprocessable Content
+Content-Type: application/json
 
-## 9. Quy trình cập nhật metadata trong vòng đời tài nguyên
+{
+  "code": "SERVICE_NOT_READY_FOR_PRODUCTION",
+  "serviceId": "8e03b2d6-a452-4c5a-951b-b25a4b7e10af",
+  "violations": [
+    {
+      "field": "spec.support.onCallScheduleRef",
+      "reason": "UNRESOLVED_REFERENCE"
+    },
+    {
+      "field": "spec.criticality",
+      "reason": "APPROVAL_REQUIRED"
+    }
+  ]
+}
+~~~
 
-Metadata cần được cập nhật cùng với những sự kiện làm thay đổi trách nhiệm hoặc trạng thái của tài nguyên.
+Đây là hợp đồng minh họa. Với API thực, cần chọn mã HTTP phù hợp semantics, chuẩn hóa mã lỗi, kiểm tra quyền trước khi tiết lộ dữ liệu, hỗ trợ correlation ID và chỉ trả nội dung mà caller được phép xem.
 
-```mermaid
+## 10. Kịch bản vận hành: service booking gặp sự cố
+
+Giả sử <code>booking-api@production</code> có tỷ lệ lỗi tăng mạnh. Dữ liệu catalog và runtime kết hợp như sau:
+
+~~~mermaid
+sequenceDiagram
+    participant Obs as Observability
+    participant Route as Incident Routing
+    participant Catalog as IDP Catalog
+    participant OnCall as On-call Booking
+    participant Platform as Platform Operator
+    Obs->>Route: Alert: error rate vượt ngưỡng
+    Route->>Catalog: Tra serviceId, env và criticality
+    Catalog-->>Route: Tier 0, owner, on-call, runbook
+    Route->>OnCall: Kích hoạt tuyến trực
+    OnCall->>Catalog: Truy vấn dependency và resource binding
+    Catalog-->>OnCall: booking-db production, runbook, dashboard
+    OnCall->>Platform: Yêu cầu hỗ trợ nếu DB bị lỗi
+    Platform-->>OnCall: Trạng thái hạ tầng và hành động khôi phục
+    OnCall->>Route: Cập nhật tình trạng và hướng xử lý
+~~~
+
+**Các điểm cần hiểu:**
+
+1. Alert đến từ **observability** và triển khai thực tế. Catalog cung cấp **ngữ cảnh** chứ không tự quyết định service đang khỏe chỉ bằng lifecycle.
+2. Criticality giúp chọn tuyến xử lý theo chính sách; **severity incident** vẫn phải tính từ mức ảnh hưởng thực tế tại thời điểm sự cố.
+3. Nếu lỗi do PostgreSQL managed service, platform operator hỗ trợ xử lý hạ tầng; booking owner vẫn điều phối tác động lên chức năng đặt chỗ theo phân công.
+4. Runbook cần mô tả cách khoanh vùng, kiểm tra phụ thuộc, rollback hoặc suy giảm chức năng an toàn; không nên chỉ là link tới trang mô tả chung.
+5. Sau sự cố, thay đổi ownership, runbook hoặc mức quan trọng nếu phát hiện đánh giá chưa đúng; lưu audit để tra cứu về sau.
+
+### 10.1. Khi kênh hỗ trợ bị lỗi hoặc không có người trực
+
+Metadata có đầy đủ ref nhưng **không phân giải được** hoặc lịch trực không có người nhận thì về vận hành vẫn là thiếu thông tin. Nên kiểm tra:
+
+- Kênh hỗ trợ còn tồn tại và nhóm có quyền truy cập.
+- Lịch trực có người được phân công cho khung thời gian cần thiết.
+- Escalation policy có đích hợp lệ và nhánh fallback.
+- Runbook có thể mở bằng tài khoản của người trực và đủ bước áp dụng.
+- Dashboard/alert trỏ đúng service và environment.
+
+Nếu tuyến chính không hoạt động, platform có thể báo lỗi validation, cảnh báo owner và chuyển tiếp theo tuyến dự phòng được cấu hình. Không nên dùng danh sách số điện thoại cá nhân hardcode trong repository làm phương án dự phòng lâu dài.
+
+## 11. Quản lý mức quan trọng và vòng đời theo quan hệ phụ thuộc
+
+Lúc retire một service hoặc hạ criticality, IDP phải biết các đối tượng nào bị ảnh hưởng. Ví dụ <code>booking</code> được dự định thay bằng <code>reservation-v2</code>.
+
+Luồng kiểm tra trước khi retire:
+
+1. Truy vấn các service hoặc consumer đang gọi booking.
+2. Tìm các component và deployment còn hoạt động trong các environment.
+3. Kiểm tra resource logic, resource instance và binding liên quan.
+4. Rà soát dữ liệu, retention, backup, hợp đồng và phương án chuyển đổi.
+5. Thông báo owner/consumer có liên quan, công bố ngày kết thúc hỗ trợ.
+6. Xác nhận không còn traffic quan trọng hoặc có phương án chuyển hướng đã kiểm chứng.
+7. Dừng deployment và deprovision tài nguyên theo quy trình riêng, sau đó cập nhật lifecycle.
+
+~~~mermaid
 flowchart TD
-    A[Khởi tạo yêu cầu tài nguyên] --> B[Thu thập owner, mục đích và criticality]
-    B --> C[Validate schema và policy]
-    C --> D{Đạt yêu cầu?}
-    D -->|Không| E[Trả lỗi và hướng dẫn bổ sung]
-    E --> B
-    D -->|Có| F[Provision tài nguyên]
-    F --> G[Đăng ký descriptor vào catalog]
-    G --> H[Kiểm tra support links và quan hệ]
-    H --> I[Theo dõi và review định kỳ]
-    I --> J{Có thay đổi vòng đời hoặc owner?}
-    J -->|Có| K[Cập nhật metadata và xác minh]
-    K --> I
-    J -->|Ngừng sử dụng| L[Kiểm tra phụ thuộc, dữ liệu và phê duyệt]
-    L --> M[Decommission và xác nhận retired]
-```
+    START["Yêu cầu retire service"] --> OWN["Xác thực owner và quyền"]
+    OWN --> DEPS["Truy vấn consumer, deployment, resource binding"]
+    DEPS --> SAFE{"Còn consumer hoặc dữ liệu cần xử lý?"}
+    SAFE -->|"Có"| PLAN["Lập kế hoạch migration, retention và thông báo"]
+    PLAN --> VERIFY["Kiểm chứng hoàn tất chuyển đổi"]
+    SAFE -->|"Không"| VERIFY
+    VERIFY --> GATE{"Đạt điều kiện retire?"}
+    GATE -->|"Không"| HOLD["Giữ deprecated; trả blockers cụ thể"]
+    GATE -->|"Có"| STOP["Dừng phục vụ và xử lý hạ tầng có kiểm soát"]
+    STOP --> AUDIT["Ghi retired, audit và giữ tombstone"]
+~~~
 
-Các điểm kích hoạt cập nhật thường gồm:
+**Không xóa dây chuyền mọi resource ngay khi service đổi <code>lifecycle</code>**. Một database có thể chứa dữ liệu cần giữ hoặc đang được service khác sử dụng; tài nguyên dùng chung phải được kiểm tra tất cả consumer và quy tắc sở hữu.
 
-- Tạo dịch vụ hoặc tài nguyên mới.
-- Thay đổi owning team hoặc support group.
-- Chuyển môi trường hoặc thay đổi criticality.
-- Bắt đầu deprecation hoặc thay thế tài nguyên.
-- Thay đổi SLO, recovery profile hoặc lịch trực.
-- Hoàn tất migration hoặc decommission.
-- Review định kỳ phát hiện thông tin không còn đúng.
+### 11.1. Khi team sở hữu bị giải thể
 
-Nên tự động cập nhật các trường có nguồn dữ liệu đáng tin cậy và yêu cầu owner xác nhận các quyết định cần con người. Ví dụ, hệ thống có thể đồng bộ group alias từ identity provider, nhưng thay đổi criticality cần đánh giá tác động và xác nhận của người có thẩm quyền.
+Nếu directory báo một owner không còn hoạt động, IDP nên đánh dấu <code>OwnershipValid=False</code> (hoặc condition tương đương), phát hiện service bị ảnh hưởng và mở workflow tái phân công. Với production, cần tuyến hỗ trợ dự phòng có thẩm quyền cho tới khi tìm được owner mới.
 
-## 10. Sử dụng metadata trong các năng lực của IDP
+Việc một team đã giải thể không có nghĩa service đã <code>retired</code>. Đây là **vấn đề quản trị ownership** cần giải quyết, không phải một transition lifecycle tự động.
 
-### 10.1. Service catalog và khám phá
+### 11.2. Khi phụ thuộc dùng chung có độ quan trọng cao
 
-Catalog có thể dùng owner, lifecycle, criticality và support information để lọc, hiển thị và điều hướng. Người dùng có thể tìm các dịch vụ đang active, xem nhóm sở hữu, mở runbook hoặc biết dịch vụ đã deprecated để chọn giải pháp thay thế.
+Ví dụ một hệ thống queue dùng cho booking và một dịch vụ báo cáo. Chính sách bảo vệ queue nên dựa trên tổng tác động của các consumer, khả năng xử lý khi queue gián đoạn và quyền sở hữu của nền tảng queue. Độ quan trọng cần có lý do, chứ không chỉ là phép <code>max()</code> từ tier của consumer.
 
-### 10.2. Self-service API và template
+Thông tin hỗ trợ của queue nên hướng đến **operator của hệ thống queue**; runbook booking vẫn cần mô tả cách xử lý khi queue chậm hoặc không khả dụng.
 
-Khi tạo tài nguyên, API có thể yêu cầu owner, môi trường và mục đích; template có thể điền các giá trị mặc định hợp lệ. Workflow kiểm tra policy dựa trên criticality, môi trường và loại tài nguyên. Khi hoàn tất, descriptor được đăng ký hoặc cập nhật trong catalog.
+## 12. Kiểm tra dữ liệu không còn đúng và tự động đối soát
 
-### 10.3. Guardrail và policy-as-code
+Metadata catalog nhanh chóng lỗi thời nếu chỉ được nhập khi tạo dịch vụ. IDP cần cơ chế kiểm tra định kỳ hoặc theo sự kiện với các nguồn liên quan.
 
-Policy có thể ngăn tạo tài nguyên production không có owner, yêu cầu thông tin hỗ trợ cho criticality cao hoặc không cho phép cấp phát mới từ một resource đã retired. Điều kiện phải được giải thích rõ và cung cấp cách khắc phục.
+| Điều cần kiểm tra | Nguồn có thẩm quyền | Biểu hiện lỗi |
+| --- | --- | --- |
+| Owner còn hoạt động | Team/identity directory | Owner ref không phân giải hoặc team đã đóng |
+| Support route hoạt động | Công cụ hỗ trợ/on-call | Kênh bị xóa, lịch trực trống |
+| Runbook tồn tại | Tài liệu kỹ thuật | Link hỏng, bị hạn chế quyền truy cập |
+| Lifecycle khớp thực tế | Registry + deployment/traffic | Service <code>retired</code> vẫn có traffic production |
+| Criticality còn phù hợp | Quy trình rà soát của owner | Không được review lâu, thêm consumer mới nhưng chưa phân tích |
+| Resource ownership hợp lệ | Resource registry + cloud inventory | Instance không truy được resource logic hoặc owner |
+| Environment policy đúng | Environment registry + runtime | Production được ánh xạ sai phạm vi hoặc thiếu operator |
 
-### 10.4. Incident response và observability
+### 12.1. Tách chất lượng metadata và tình trạng sức khỏe
 
-Khi có cảnh báo, hệ thống có thể dùng resource ID để tìm owner, on-call, criticality, dashboard và runbook. Quan hệ phụ thuộc giúp xác định dịch vụ chịu ảnh hưởng. Điều này rút ngắn thời gian tìm người và thu thập ngữ cảnh ban đầu.
+Một service có thể:
 
-### 10.5. Quản lý chi phí và vòng đời
+- **Metadata hợp lệ, runtime lỗi:** đầy đủ owner/on-call/runbook nhưng API đang trả 500.
+- **Metadata thiếu, runtime khỏe:** API hoạt động nhưng không ai biết nên gọi ai khi gặp vấn đề.
+- **Cả hai lỗi:** hệ thống vừa không hoạt động vừa thiếu thông tin hỗ trợ.
+- **Cả hai đạt:** có đường vận hành đáng tin, nhưng vẫn cần rà soát liên tục.
 
-Owner và product metadata giúp phân bổ chi phí, yêu cầu xác nhận tài nguyên chưa sử dụng và tìm những thành phần đã hết vòng đời. Lifecycle cho phép lập kế hoạch deprecation, migration và decommission theo nhóm chịu trách nhiệm.
+Do đó nên có các condition **OwnershipValid**, **SupportRouteVerified**, **CriticalityReviewed**, **LifecycleConsistent** riêng, thay vì một cờ <code>Healthy</code> trộn mọi khía cạnh.
 
-## 11. Những sai lầm thường gặp
+### 12.2. Đo chất lượng metadata và trải nghiệm nhà phát triển
 
-- **Dùng tên cá nhân làm owner duy nhất:** thông tin nhanh lỗi thời khi nhân sự thay đổi. Hãy dùng team ID ổn định và liên kết danh bạ khi cần.
-- **Gán một owner chung cho mọi tài nguyên:** trách nhiệm thực tế bị che khuất và cảnh báo chuyển sai nhóm. Hãy phân biệt owner dịch vụ với nhóm vận hành hạ tầng.
-- **Trộn lifecycle với trạng thái sức khỏe:** tài nguyên `active` có thể đang `unavailable`; tài nguyên `deprecated` vẫn có thể `healthy`. Hãy dùng các trường riêng.
-- **Dùng criticality thay cho data classification:** mức tác động nghiệp vụ và độ nhạy cảm dữ liệu là hai chiều khác nhau. Cần mô hình hóa riêng.
-- **Gán criticality theo môi trường:** không phải mọi dịch vụ production có cùng tác động. Hãy đánh giá theo kịch bản nghiệp vụ và phụ thuộc.
-- **Chỉ lưu link mà không kiểm tra:** runbook hoặc dashboard không truy cập được sẽ không giúp khi xảy ra sự cố. Cần kiểm tra liên kết và quyền định kỳ.
-- **Cho phép metadata tự do:** giá trị không thống nhất khiến lọc và policy thất bại. Hãy dùng enum, ID tham chiếu và schema có version.
-- **Không cập nhật khi chuyển owner hoặc ngừng dịch vụ:** catalog nhanh chóng mất độ tin cậy. Hãy gắn cập nhật metadata với workflow thay đổi.
-- **Lưu bí mật trong descriptor:** dữ liệu có thể bị đồng bộ rộng. Hãy lưu secret trong hệ thống chuyên dụng và chỉ tham chiếu khi cần.
-- **Bắt mọi tài nguyên điền cùng một bộ trường:** tạo gánh nặng cho tài nguyên đơn giản và dữ liệu giả. Hãy áp dụng yêu cầu theo loại tài nguyên, môi trường và criticality.
+Các chỉ số có thể giúp đội platform cải thiện sản phẩm nội bộ:
 
-## 12. Checklist cho một resource descriptor sẵn sàng vận hành
+| Chỉ số | Cách đo tham khảo | Ý nghĩa |
+| --- | --- | --- |
+| **Owner coverage** | % service active có owner hợp lệ | Tỷ lệ service không bị vô chủ |
+| **Support coverage** | % service production có tuyến trực và runbook hợp lệ | Mức sẵn sàng hỗ trợ |
+| **Stale metadata rate** | % bản ghi chưa xác minh quá ngưỡng quy định | Rủi ro thông tin lỗi thời |
+| **Criticality review coverage** | % service thuộc nhóm yêu cầu review đã được phê duyệt đúng hạn | Độ tin cậy của phân loại |
+| **Ownership handover lead time** | Thời gian từ yêu cầu tới bàn giao hoàn tất | Mức thuận tiện khi thay đổi tổ chức |
+| **Self-service block rate** | % yêu cầu deploy bị chặn vì thiếu metadata | Ma sát developer gặp khi triển khai |
+| **Time to find responder** | Thời gian từ alert tới tìm được tuyến xử lý hợp lệ | Giá trị thực tế của support metadata |
+| **Successful guided resolution** | % lỗi metadata có hướng dẫn và được sửa thành công | Khả năng tự phục vụ của portal |
 
-Trước khi đưa một tài nguyên vào catalog hoặc cho phép sử dụng qua self-service, hãy kiểm tra:
+Đừng chỉ chạy chiến dịch “điền đủ 100% trường” nếu các giá trị không thực sự dùng được. Ví dụ <code>runbookRef</code> có nội dung nhưng người trực không mở được vẫn không đạt mục tiêu. Cần kết hợp tỷ lệ đầy đủ với **khả năng phân giải được**, độ mới và kết quả thực tế.
 
-- [ ] Tài nguyên có ID ổn định, loại và môi trường rõ ràng.
-- [ ] Owner tham chiếu đến nhóm tồn tại và đã nhận trách nhiệm.
-- [ ] Vai trò owner, technical owner, business owner và support group được phân biệt khi cần.
-- [ ] Lifecycle phản ánh đúng giai đoạn quản lý; operational state được lưu riêng.
-- [ ] Criticality có định nghĩa và được xác nhận theo tác động nghiệp vụ.
-- [ ] Yêu cầu về availability, recovery và data classification được quản lý ở các trường phù hợp.
-- [ ] Kênh hỗ trợ, lịch trực, runbook và dashboard có liên kết hợp lệ.
-- [ ] Quan hệ phụ thuộc và consumer quan trọng được khai báo.
-- [ ] Schema, policy và quy tắc chuyển trạng thái được kiểm tra tự động.
-- [ ] Nguồn dữ liệu có thẩm quyền và thời điểm xác minh được ghi nhận.
-- [ ] Có quy trình review, chuyển owner, deprecation và retirement.
-- [ ] Descriptor không chứa secret hoặc dữ liệu nhạy cảm không cần thiết.
+## 13. Thiết kế trải nghiệm portal và API
 
-Biểu diễn đúng ownership, lifecycle, criticality và support information giúp resource model trở thành nền tảng chung cho khám phá, tự phục vụ, quản trị và vận hành. Khi metadata có định nghĩa rõ, nguồn đáng tin cậy và quy trình cập nhật, lập trình viên biết mình đang sử dụng tài nguyên nào, ai chịu trách nhiệm và cần làm gì tiếp theo; đội nền tảng cũng có cơ sở để áp dụng chính sách và cải tiến dịch vụ một cách nhất quán.
+Developer thường cần thấy các thông tin này trong cùng trang service:
+
+- **Thông tin đầu trang:** tên, system, owner chính, lifecycle và criticality.
+- **Hỗ trợ:** kênh hỏi đáp, người trực hiện hành, escalation và runbook theo environment.
+- **Vận hành:** deployment đang chạy, health, incident gần đây, alert và dashboard.
+- **Phụ thuộc:** resource/service liên quan, owner của phụ thuộc và mức ảnh hưởng.
+- **Thao tác:** cập nhật metadata, xin tài nguyên, deploy, yêu cầu chuyển owner hoặc chuyển lifecycle theo quyền.
+
+Không nên buộc developer phân biệt toàn bộ chi tiết về <code>accountableTeamRef</code> hay <code>observedGeneration</code> để thực hiện công việc thường nhật. Giao diện dùng ngôn ngữ dễ hiểu: “Nhóm chịu trách nhiệm”, “Tình trạng vòng đời”, “Liên hệ hỗ trợ”, “Điều kiện cần hoàn tất trước khi triển khai production”.
+
+### 13.1. Các thao tác API cần tách biệt
+
+Một vài API minh họa:
+
+~~~http
+GET  /api/v1/services/{serviceId}
+GET  /api/v1/services/{serviceId}/support
+POST /api/v1/services/{serviceId}/ownership-transfers
+POST /api/v1/services/{serviceId}/lifecycle-transitions
+POST /api/v1/services/{serviceId}/criticality-reviews
+GET  /api/v1/services/{serviceId}/readiness?environment=production
+~~~
+
+Các endpoint trên chỉ là **thiết kế tham khảo**, không phải API chuẩn của công cụ nào. Tách thao tác nhạy cảm thành workflow riêng giúp kiểm tra quyền, approval, audit và điều kiện transition tốt hơn so với việc cho mọi caller sửa trực tiếp một document JSON.
+
+Khi ghi dữ liệu có thể bị nhiều người sửa đồng thời, nên dùng **optimistic concurrency** (ví dụ ETag hoặc generation). Với hành động bất đồng bộ, trả **operation ID** để theo dõi, dùng idempotency key nếu client có thể retry. Khi phản hồi lỗi, nêu rõ trường sai, điều kiện chưa đạt và bước khắc phục; tránh tiết lộ thông tin về các đối tượng mà người gọi không có quyền xem.
+
+## 14. Chất lượng vận hành: quy tắc kiểm soát tối thiểu
+
+Một bộ ràng buộc ban đầu có thể gồm:
+
+1. Mỗi **service active** có đúng một accountable owner chính, được phân giải qua Team directory.
+2. Service **production** phải có support route và cơ chế leo thang tương ứng với chính sách tác động.
+3. Mỗi criticality tier có định nghĩa tác động, người phê duyệt và chu kỳ rà soát.
+4. Thay đổi owner và chuyển sang <code>retired</code> phải có audit; thay đổi mang rủi ro cao cần phê duyệt.
+5. Không dùng lifecycle để thay thế health của deployment/resource instance.
+6. Khi retire, nền tảng phải kiểm tra consumer, deployment, binding, dữ liệu và retention.
+7. Metadata khai báo và observed condition được ghi bởi hệ thống/người có thẩm quyền riêng.
+8. Ref owner, runbook, on-call và escalation phải được kiểm tra **có thể phân giải và truy cập phù hợp**.
+9. Việc thiếu một điều kiện không nên trả lỗi chung chung; phải nêu được đường sửa qua portal/API.
+10. Khi owner hoặc route mất hiệu lực, nền tảng có cách phát hiện và cơ chế điều phối chịu trách nhiệm khắc phục.
+
+Những quy tắc này cần **được điều chỉnh theo quy mô tổ chức**. Dự án thử nghiệm có thể không cần on-call 24/7, nhưng vẫn nên biết ai sở hữu và cách hỏi đáp; dịch vụ production quan trọng cần chính sách nghiêm ngặt hơn.
+
+## 15. Bài thực hành: thiết kế metadata và policy cho hệ thống cho thuê
+
+**Bối cảnh:** một tổ chức có ba dịch vụ trong hệ thống <code>rental-core</code>:
+
+| Service | Chức năng | Môi trường | Chủ sở hữu hiện tại |
+| --- | --- | --- | --- |
+| <code>booking</code> | Tạo và quản lý đơn đặt chỗ | staging, production | <code>team-rentals</code> |
+| <code>notification</code> | Gửi email thông báo | staging, production | <code>team-messaging</code> |
+| <code>reporting</code> | Tổng hợp báo cáo nội bộ | dev, production | Chưa gán owner hợp lệ |
+
+Nhóm platform muốn cho developer tự tạo database, hàng đợi và triển khai từ template. Đồng thời, <code>notification</code> dự kiến được thay bằng dịch vụ mới trong ba tháng tới; <code>reporting</code> hiện đang phục vụ báo cáo nội bộ nhưng không có kênh hỗ trợ rõ ràng.
+
+### 15.1. Bài tập
+
+1. Chọn **accountable owner**, **operator** và **support team** cho từng service và tài nguyên quan trọng. Với <code>reporting</code> đang thiếu owner, xác định trạng thái metadata cần báo và cách xử lý.
+2. Xếp **criticality** cho ba dịch vụ, trình bày bằng chứng và giả định. Có thể chọn Tier 0–3 theo rubric ở phần 6; không có đáp án tier duy nhất nếu thiếu dữ liệu tác động.
+3. Đề xuất lifecycle của từng service. Với <code>notification</code>, xác định khi nào nên chuyển <code>active → deprecated</code> và những điều kiện trước <code>retired</code>.
+4. Viết một bản ghi YAML cho <code>booking</code> có ownership, lifecycle, criticality, kênh hỗ trợ, on-call, escalation và runbook.
+5. Định nghĩa readiness gate cho deploy <code>booking</code> lên production; giải thích vì sao staging có thể dùng gate khác.
+6. Viết quy trình bàn giao ownership của <code>reporting</code> để vừa giữ nguyên ID service, vừa bảo đảm có kênh hỗ trợ.
+7. Chỉ ra các truy vấn dependency và runtime cần thực hiện trước khi retire <code>notification</code> hoặc xóa queue dùng chung.
+8. Chọn ba metric để biết quy trình self-service có đang làm developer thuận tiện hơn hay không.
+
+### 15.2. Một hướng giải tham khảo
+
+**Booking:** owner <code>team-rentals</code>, operator PostgreSQL có thể là <code>team-platform</code> theo hợp đồng vận hành, support route do tổ chức phân công; có thể đề xuất criticality cao vì ảnh hưởng trực tiếp khả năng tạo đơn. Production cần on-call, runbook, readiness gate và dashboard phù hợp. Staging có thể có support hours khác vì tác động trực tiếp thấp hơn.
+
+**Notification:** owner <code>team-messaging</code>; criticality phụ thuộc việc email chậm có chặn giao dịch hay không. Trước khi deprecated cần thông báo consumer và chuẩn bị dịch vụ thay thế. Chỉ retired sau khi các consumer đã chuyển, dữ liệu/queue được xử lý và các deployment được dừng theo quy trình.
+
+**Reporting:** owner thiếu là **lỗi metadata**. Không tự gán platform team làm accountable owner nếu platform chỉ cung cấp hạ tầng. Cần xác định đơn vị nghiệp vụ nhận trách nhiệm, cập nhật owner qua workflow và bổ sung kênh hỗ trợ; có thể chặn thay đổi production mới cho tới khi đạt yêu cầu theo policy.
+
+**Metrics:** owner coverage, support coverage và self-service block rate là ba chỉ số dễ bắt đầu; kết hợp thêm thời gian tìm người xử lý nếu muốn đo hiệu quả vận hành.
+
+### 15.3. Câu hỏi tự kiểm tra
+
+**Câu 1.** Một service đang <code>active</code> nhưng deployment production lỗi. Có nên chuyển lifecycle sang <code>retired</code>?  
+**Đáp án:** Không. Lỗi runtime được thể hiện ở health/status triển khai và incident. <code>Retired</code> là quyết định ngừng sử dụng dịch vụ.
+
+**Câu 2.** Database do platform team quản lý thì platform team có luôn là owner nghiệp vụ của dữ liệu không?  
+**Đáp án:** Không. Cần tách operator hạ tầng, owner của resource logic và trách nhiệm quản trị dữ liệu.
+
+**Câu 3.** Tại sao không lưu số điện thoại cá nhân đang trực làm thông tin hỗ trợ duy nhất?  
+**Đáp án:** Ca trực thay đổi, người có thể nghỉ/chuyển nhóm và dữ liệu liên hệ cá nhân cần bảo vệ. Nên dùng on-call schedule/escalation reference có nguồn riêng.
+
+**Câu 4.** Tier 0 của service có tự động quyết định severity của mọi alert staging không?  
+**Đáp án:** Không. Criticality mô tả tác động tiềm năng; severity dựa trên tác động sự cố hiện tại và ngữ cảnh environment.
+
+**Câu 5.** Một service muốn retired nhưng có hai consumer chưa chuyển đổi. Nền tảng nên làm gì?  
+**Đáp án:** Giữ trạng thái hỗ trợ theo policy, nêu blockers, yêu cầu kế hoạch migration và xác nhận consumer trước khi retire.
+
+**Câu 6.** Tại sao “có runbookRef” chưa đồng nghĩa “sẵn sàng hỗ trợ”?  
+**Đáp án:** Runbook có thể không tồn tại, thiếu quyền truy cập, lỗi thời hoặc không mô tả cách xử lý thực tế; cần kiểm tra khả năng sử dụng.
+
+**Câu 7.** Team sở hữu đổi tên; có cần cấp service ID mới không?  
+**Đáp án:** Không. Quan hệ ownership nên tham chiếu Team ID ổn định; đổi tên hiển thị không làm thay danh tính service.
+
+## 16. Tổng kết và hướng áp dụng
+
+Bốn nhóm metadata trả lời bốn nhu cầu khác nhau nhưng liên kết chặt chẽ: **ownership** cho biết trách nhiệm; **lifecycle** cho biết đối tượng đang được hỗ trợ ở giai đoạn nào; **criticality** cho biết tác động nếu đối tượng suy giảm; **support information** cho biết cách tìm người và tài liệu để hành động. Không nên nén tất cả thành một trường <code>status</code> hoặc một nhãn <code>owner</code> không kiểm chứng.
+
+Khi những trường này gắn với **ID ổn định**, **quan hệ giữa System, Service, Component, Resource và Environment**, **policy theo môi trường**, cùng cơ chế **đối soát dữ liệu có thẩm quyền**, service catalog trở thành công cụ vận hành có ích. Self-service API và golden path có thể tự cấp tài nguyên, triển khai trong ranh giới chính sách và trả hướng dẫn rõ khi còn thiếu điều kiện. Đội platform đồng thời có cơ sở để đo độ đầy đủ, chất lượng hỗ trợ, thời gian xử lý và ma sát mà developer gặp trong toàn bộ vòng đời phát triển dịch vụ.

@@ -1,413 +1,708 @@
-# Thực hành: Đo thời gian hoàn thành, nhu cầu hỗ trợ và phản hồi người dùng thử
+# Đo thời gian hoàn thành, nhu cầu hỗ trợ và phản hồi người dùng thử
 
-Một Internal Developer Platform (IDP) chỉ có giá trị khi lập trình viên có thể tự hoàn thành công việc thường ngày qua các lộ trình chuẩn. Một luồng tạo dịch vụ có thể trông hợp lý trong bản demo nhưng vẫn gây khó khăn khi người mới sử dụng: họ mất nhiều thời gian tìm template, không hiểu trường cấu hình, phải nhờ đội nền tảng cấp quyền hoặc không biết một lần triển khai đang chờ ở đâu.
+> **Chương:** Thực hành  
+> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM  
+> **Mục tiêu module:** Thiết kế Internal Developer Platform như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Lab này đo trải nghiệm của một golden path từ lúc developer bắt đầu tới khi đạt outcome có thể xác minh, đồng thời đo nhu cầu hỗ trợ và phản hồi để tìm điểm cần cải thiện.
 
-Trong bài thực hành này, bạn tổ chức một buổi thử nghiệm có kiểm soát để đo ba khía cạnh của một golden path: **thời gian hoàn thành**, **nhu cầu hỗ trợ** và **phản hồi của người dùng**. Kết quả là một bộ bằng chứng đủ rõ để xác định bước nào đang gây cản trở và chọn cải tiến tiếp theo cho IDP.
+## 1. Bối cảnh và bài toán thực hành
 
-## 1. Kết quả cần đạt
+Bạn đang phụ trách một pilot của Internal Developer Platform. Platform đã có service catalog, template tạo repository, self-service API, provisioning workflow và pipeline deploy staging. Một nhóm developer được mời thử journey “Tạo HTTP service và deploy staging lần đầu”.
 
-Sau bài thực hành, bạn có thể:
+Sau pilot, platform team báo cáo rằng có nhiều lượt truy cập portal và nhiều repository được tạo. Developer lại phản ánh rằng họ phải hỏi platform team về quyền, không hiểu trạng thái provisioning và mất nhiều thời gian tìm hướng dẫn. Bạn cần trả lời bằng dữ liệu:
 
-- Thiết kế một nhiệm vụ thử nghiệm đại diện cho hành trình tự phục vụ của lập trình viên.
-- Đo thời gian thực hiện, thời gian chờ và tỷ lệ hoàn thành theo cùng một quy tắc.
-- Ghi nhận số lần và mức độ hỗ trợ mà người thử cần từ người hướng dẫn hoặc đội nền tảng.
-- Thu thập phản hồi định lượng và ý kiến mở mà không dẫn dắt câu trả lời.
-- Tổng hợp dữ liệu thành nhận định có bằng chứng, xác định điểm nghẽn và đề xuất một thay đổi có thể kiểm chứng.
-- Bảo vệ thông tin người tham gia và dọn dẹp tài nguyên thử nghiệm sau buổi đo.
+- Bao nhiêu người bắt đầu và bao nhiêu người hoàn thành journey?
+- Từ lúc bắt đầu đến khi có service staging-ready mất bao lâu?
+- Họ thường mắc ở bước nào và chờ điều gì?
+- Bao nhiêu journey cần hỗ trợ, hỗ trợ qua kênh nào và vì lý do gì?
+- Người dùng đánh giá trải nghiệm ra sao, vì sao họ cho điểm đó?
+- Nên cải thiện bước nào trước và làm sao biết thay đổi có hiệu quả?
 
-**Sản phẩm bàn giao:** một kế hoạch thử nghiệm, nhật ký phiên thử đã ẩn danh, kết quả khảo sát, bảng tổng hợp chỉ số và danh sách cải tiến có dẫn chứng.
+Lab sử dụng một dataset giả lập để luyện cách thiết kế đo lường và phân tích. Khi áp dụng vào pilot thật, thay dữ liệu giả bằng event, ticket và feedback đã thu thập theo chính sách nội bộ.
 
-## 2. Bối cảnh và nhiệm vụ thử nghiệm
+## 2. Kết quả cần đạt
 
-Giả sử nhóm nền tảng vừa cung cấp golden path cho một dịch vụ API. Luồng này cho phép lập trình viên tìm template đã được phê duyệt, tạo repository, khai báo chủ sở hữu, cấp môi trường phát triển và triển khai phiên bản đầu tiên.
+Sau lab, bạn có thể:
 
-Người tham gia nhận nhiệm vụ sau:
+1. Định nghĩa một developer journey và điểm bắt đầu/kết thúc có thể kiểm chứng.
+2. Thiết kế event instrumentation tối thiểu để đo funnel và thời gian.
+3. Tính completion rate, time-to-completion, support demand và feedback.
+4. Phân tích điểm nghẽn theo step, archetype, experience level và template version.
+5. Kết hợp dữ liệu định lượng với phỏng vấn để giải thích nguyên nhân.
+6. Đề xuất một cải tiến có hypothesis, metric, guardrail và kế hoạch đánh giá.
+7. Viết báo cáo pilot ngắn có insight và hành động ưu tiên.
 
-> Bạn cần bắt đầu một dịch vụ API mới cho nhóm của mình. Hãy sử dụng cổng IDP để chọn template phù hợp, tạo dịch vụ với thông tin sở hữu chính xác, chuẩn bị môi trường phát triển và triển khai phiên bản đầu tiên. Khi hoàn tất, hãy chỉ ra nơi bạn kiểm tra trạng thái triển khai và tình trạng hoạt động của dịch vụ.
+## 3. Phạm vi journey của lab
 
-Điều chỉnh tên trường và bước thao tác theo IDP đang thử nghiệm, nhưng giữ nguyên mục tiêu và độ khó cho tất cả người tham gia.
+Chọn một journey đủ cụ thể để quan sát từ đầu tới cuối:
 
-Một phiên được xem là **hoàn thành** khi người tham gia đạt được các kết quả sau, có thể với mức hỗ trợ được ghi nhận:
+**“Tạo HTTP service theo golden path và deploy staging thành công lần đầu.”**
 
-1. Chọn đúng template hoặc golden path dành cho dịch vụ API.
-2. Tạo được dịch vụ/repository và gắn đúng nhóm sở hữu.
-3. Cấp phát hoặc kết nối được môi trường phát triển được chỉ định.
-4. Khởi chạy triển khai đầu tiên và nhận được trạng thái thành công.
-5. Tìm được màn hình, URL hoặc tín hiệu kiểm tra sức khỏe mà nhóm thống nhất dùng để xác nhận dịch vụ đã sẵn sàng.
+Journey bao gồm:
 
-Nếu IDP của bạn không hỗ trợ một bước trong danh sách, thay bằng kết quả tương đương có thể quan sát được, ghi rõ thay đổi trong kế hoạch và dùng cùng một phiên bản nhiệm vụ trong toàn bộ đợt thử.
+1. Tìm và chọn template HTTP service.
+2. Khai báo tên service, owner team và environment.
+3. Chạy preflight kiểm tra quyền, quota và policy.
+4. Tạo repository và catalog record.
+5. Provision runtime, identity và dependency profile cần thiết.
+6. Build và deploy lên staging.
+7. Xác minh health/readiness và truy cập endpoint.
+8. Xem dashboard/runbook và xác nhận bàn giao vận hành cơ bản.
 
-Với phiên completed, ghi chế độ hoàn thành là **independent** nếu không có can thiệp H1–H3 hoặc **with_support** nếu người điều phối đã can thiệp ít nhất một lần. Phiên hoàn thành có hỗ trợ vẫn được tính là hoàn thành nhiệm vụ, nhưng không được tính là hoàn thành độc lập. Với phiên not_completed hoặc invalidated, dùng completion_mode là not_applicable; support_count vẫn ghi mọi lần hỗ trợ đã xảy ra trước khi phiên dừng.
+Không coi việc mở portal, tạo repository hoặc nhận HTTP 202 là hoàn thành. Completion chỉ xảy ra khi deployment staging và các postconditions đã được xác minh.
 
-## 3. Chuẩn bị
+## 4. Định nghĩa start, completion và abandonment
 
-### 3.1. Người tham gia và vai trò
+Đo thời gian chỉ có ý nghĩa khi mọi người dùng cùng định nghĩa.
 
-Mời khoảng 5–8 lập trình viên có mức độ quen thuộc khác nhau với nền tảng. Nên có người mới với IDP, người đã từng tạo dịch vụ và người thuộc nhóm phát triển thường xuyên sử dụng quy trình triển khai. Đây là số lượng phù hợp để tìm vấn đề về khả năng sử dụng trong một vòng thử nhỏ; không xem mẫu này là đại diện thống kê cho toàn bộ tổ chức.
-
-Phân công vai trò:
-
-- **Người tham gia:** thực hiện nhiệm vụ như trong công việc thật và nói thành lời điều họ đang tìm kiếm hoặc điều họ chưa hiểu.
-- **Người điều phối:** đọc cùng một lời giao nhiệm vụ, theo dõi thời gian và ghi nhận sự kiện; chỉ hỗ trợ theo quy tắc đã định.
-- **Người quan sát/ghi chép:** ghi lại bước người dùng dừng, thông báo gây nhầm lẫn, yêu cầu trợ giúp và phản hồi. Với nhóm nhỏ, người điều phối có thể kiêm vai trò này.
-
-Không để người thiết kế golden path trực tiếp hướng dẫn thao tác trong lúc đo nếu có thể bố trí người điều phối độc lập. Người tham gia cần có không gian để bộc lộ những điểm chưa rõ của giao diện và quy trình.
-
-### 3.2. Môi trường và dữ liệu thử
-
-Chuẩn bị trước:
-
-- Một môi trường sandbox hoặc staging có thể khôi phục sau mỗi phiên.
-- Một tài khoản thử riêng cho mỗi người tham gia, có quyền tương đương với vai trò lập trình viên mục tiêu.
-- Template, catalog entry, chính sách và pipeline ở trạng thái ổn định.
-- Một dịch vụ mẫu hoặc namespace riêng để không ảnh hưởng workload đang chạy.
-- Đồng hồ đo thời gian và biểu mẫu ghi nhận ở mục 6.
-- Khảo sát phản hồi ngắn ở mục 7.
-- Một giới hạn thời gian cho phiên, ví dụ 30 phút; công bố giới hạn này trước khi bắt đầu.
-
-Kiểm tra trước một lần bằng tài khoản thử của người điều phối. Xác nhận các quyền, quota, secret giả lập và dependency đều hoạt động. Nếu có sự cố hạ tầng trong phiên, ghi lại thời điểm và ảnh hưởng; không quy lỗi hạ tầng cho người tham gia.
-
-### 3.3. Quy tắc an toàn và riêng tư
-
-- Chỉ dùng dữ liệu giả lập và tài nguyên không thuộc production. Không yêu cầu người tham gia nhập token, mật khẩu hoặc secret thật vào biểu mẫu ghi nhận.
-- Thông báo mục đích thử nghiệm, dữ liệu sẽ thu thập, người được xem dữ liệu và thời hạn lưu giữ. Xin sự đồng ý trước khi ghi âm hoặc quay màn hình.
-- Dùng mã như U01, U02 thay cho tên trong nhật ký và báo cáo. Không ghi nội dung cá nhân không liên quan đến nhiệm vụ.
-- Đánh giá quy trình và trải nghiệm của IDP, không xếp hạng năng lực cá nhân. Nhắc người tham gia rằng họ có thể dừng phiên.
-- Cấp quyền tối thiểu cần thiết; đặt hạn mức tài nguyên và thời hạn tự hủy cho môi trường thử.
-- Nếu phải ghi hình, tránh hiển thị thông tin đăng nhập, dữ liệu khách hàng, thông báo riêng tư hoặc các tab không liên quan.
-
-## 4. Hoạt động 1 — Chốt quy tắc đo trước khi thử
-
-Trước khi mời người tham gia, cả nhóm thống nhất điểm bắt đầu, điểm kết thúc, cách tính thời gian chờ và định nghĩa một lần hỗ trợ. Việc này giúp các phiên có thể so sánh được.
-
-### 4.1. Thời gian hoàn thành
-
-Ghi ít nhất hai giá trị:
-
-- **Thời gian trải nghiệm (elapsed time):** từ lúc người tham gia bắt đầu đọc nhiệm vụ và được phép thao tác đến khi hoàn thành hoặc chạm giới hạn thời gian. Giá trị này bao gồm cả thời gian chờ hệ thống, vì tốc độ cấp phát và triển khai cũng ảnh hưởng đến trải nghiệm.
-- **Thời gian thao tác chủ động (active time):** thời gian người tham gia thực sự đọc, quyết định hoặc thao tác. Ghi riêng thời gian chờ không thể thao tác, chẳng hạn pipeline đang chạy hoặc môi trường đang được cấp phát.
-
-Công thức:
-
-~~~text
-elapsed_minutes = (finished_at - started_at) tính theo phút
-active_minutes  = elapsed_minutes - wait_minutes
-~~~
-
-Không trừ thời gian chờ khỏi elapsed time khi báo cáo trải nghiệm tổng thể. Hãy trình bày cả hai để phân biệt quy trình khó hiểu với nền tảng phản hồi chậm.
-
-Điểm bắt đầu nên được đặt sau khi tài khoản và môi trường đã sẵn sàng nếu mục tiêu là đo riêng golden path. Nếu mục tiêu bao gồm cả đăng nhập và xin quyền, hãy bắt đầu từ bước đó và áp dụng thống nhất cho mọi người. Ghi rõ lựa chọn trong kế hoạch thử nghiệm.
-
-Kết thúc phiên khi đủ tiêu chí hoàn thành hoặc đạt giới hạn thời gian. Nếu người tham gia dừng giữa chừng, ghi kết quả là chưa hoàn thành cùng nguyên nhân quan sát được; không tự suy diễn thời gian hoàn thành.
-
-### 4.2. Nhu cầu hỗ trợ
-
-Đếm mỗi lần người điều phối phải can thiệp để người tham gia tiếp tục. Ghi cả số lần và mức hỗ trợ cao nhất trong phiên.
-
-| Mức | Loại hỗ trợ | Ví dụ |
+| Mốc | Event | Quy tắc |
 |---|---|---|
-| H0 | Không cần hỗ trợ | Người tham gia tự tìm và hoàn thành bước |
-| H1 | Gợi mở trung lập | “Bạn mong đợi tìm thông tin này ở đâu?” |
-| H2 | Chỉ dẫn cụ thể | “Hãy mở mục Environments trong trang dịch vụ” |
-| H3 | Can thiệp/thực hiện thay | Người điều phối phải thao tác hoặc sửa cấu hình thay người tham gia |
+| Bắt đầu | `journey_started` | Người dùng chủ động bắt đầu journey với intent hợp lệ |
+| Preflight | `preflight_completed` | Có kết quả pass/fail và timestamp |
+| Provision | `provisioning_completed` | Required resources đạt điều kiện tạo/cấu hình |
+| First deploy | `deployment_verified` | Artifact đã deploy vào staging và smoke test đạt |
+| Hoàn thành | `journey_completed` | Tất cả postconditions của journey đạt |
+| Bỏ dở | `journey_abandoned` | Người dùng chủ động dừng hoặc journey hết hạn theo quy tắc đã định |
 
-Ghi riêng câu hỏi do người tham gia chủ động yêu cầu và lần người điều phối chủ động gợi ý. Không tính lời nhắc thủ tục đã được công bố trước buổi thử, ví dụ thông báo còn 5 phút. Không cung cấp H2/H3 ngay khi người tham gia tạm dừng; cho họ thời gian suy nghĩ theo quy tắc thống nhất.
+### Quy tắc quan trọng
 
-### 4.3. Phản hồi của người dùng
+- Một người có thể tạo nhiều journey; mỗi lần có `journey_id` riêng.
+- Retry của cùng ý định giữ cùng journey/operation identity.
+- Journey chưa hoàn tất tại thời điểm chốt dữ liệu là `in_progress` hoặc `expired`, không tự gán `abandoned` nếu chưa có quy tắc.
+- Pause được định nghĩa riêng; không tính thời gian chờ người dùng vào active time nếu đang đo touch time.
+- Không xóa journey lỗi khỏi denominator; nếu loại trừ, phải ghi rõ lý do và báo cả số bị loại.
 
-Thu thập phản hồi ngay sau nhiệm vụ, trước khi người tham gia trao đổi với nhóm thiết kế. Dùng cùng một thang đo 1–5 cho tất cả phiên:
+## 5. Chọn bộ metric tối thiểu
 
-- 1 — Hoàn toàn không đồng ý
-- 2 — Không đồng ý
-- 3 — Không ý kiến/khó đánh giá
-- 4 — Đồng ý
-- 5 — Hoàn toàn đồng ý
+Đo ba lớp kết quả: hoàn thành công việc, công sức cần bỏ ra và cảm nhận của developer.
 
-Không gộp mọi câu trả lời thành một điểm hài lòng duy nhất nếu các câu hỏi đang đo những khía cạnh khác nhau. Báo cáo phân bố hoặc trung vị theo từng câu hỏi, sau đó dùng ý kiến mở để giải thích nguyên nhân.
-
-## 5. Hoạt động 2 — Chạy phiên thử nghiệm
-
-### Bước 1: Giới thiệu thống nhất
-
-Người điều phối nói ngắn gọn:
-
-> Chúng tôi đang đánh giá quy trình và nền tảng. Không có câu trả lời đúng sai về năng lực của bạn. Hãy làm theo cách bạn thường làm và nói ra điều bạn đang tìm kiếm, điều bạn mong đợi hoặc điểm khiến bạn phân vân. Tôi sẽ chỉ hỗ trợ theo quy tắc đã thống nhất.
-
-Xác nhận người tham gia đã hiểu cách dừng phiên và đồng ý với hình thức ghi nhận. Không giải thích trước vị trí của nút hoặc cấu trúc catalog vì điều đó sẽ làm sai lệch kết quả.
-
-### Bước 2: Đọc nhiệm vụ và bắt đầu đồng hồ
-
-Đọc nguyên văn nhiệm vụ ở mục 2. Bắt đầu đồng hồ tại mốc đã thống nhất trong kế hoạch. Ghi mã người tham gia, phiên bản golden path, ngày thử và môi trường. Không ghi tên thật vào nhật ký phân tích.
-
-### Bước 3: Quan sát và ghi mốc sự kiện
-
-Ghi thời điểm người tham gia đi qua các mốc dưới đây. Nếu một mốc không áp dụng, để trống và ghi lý do.
-
-| Mốc | Sự kiện cần ghi | Điều cần quan sát |
+| Nhóm | Metric | Câu hỏi |
 |---|---|---|
-| T0 | Bắt đầu nhiệm vụ | Người tham gia hiểu yêu cầu và bắt đầu tìm lộ trình |
-| T1 | Chọn template | Có tìm thấy catalog entry phù hợp không? |
-| T2 | Tạo dịch vụ/repository | Có hiểu trường tên, owner, nhóm và mặc định không? |
-| T3 | Môi trường sẵn sàng | Có hiểu quyền, quota và trạng thái cấp phát không? |
-| T4 | Bắt đầu triển khai | Có biết hành động tiếp theo và điều kiện triển khai không? |
-| T5 | Triển khai thành công | Có nhận ra trạng thái thành công và lỗi nếu có không? |
-| T6 | Xác nhận dịch vụ | Có tìm được URL, health check hoặc tín hiệu sẵn sàng không? |
-| T7 | Kết thúc phiên | Hoàn thành, chưa hoàn thành hay hết thời gian? |
+| Outcome | Journey completion rate | Có bao nhiêu journey đạt outcome? |
+| Speed | Time-to-completion | Mất bao lâu từ start tới verified Ready? |
+| Effort | Support incidence/contact count | Cần nhờ ai và bao nhiêu lần? |
+| Friction | Abandonment by step | Người dùng dừng ở đâu? |
+| Quality | First-pass success/rework | Có phải sửa hoặc thử lại? |
+| Experience | CSAT/free-text feedback | Người dùng cảm nhận thế nào? |
 
-Khi người tham gia dừng lâu, ghi lại trang/màn hình đang mở, thông tin họ tìm kiếm và điều họ nói. Mô tả hành vi có thể quan sát, ví dụ “mở catalog rồi quay lại trang chủ ba lần”; tránh ghi nhận xét phán đoán như “người dùng không hiểu”.
+Không dùng page views, số lần click hoặc số repository tạo được làm metric thành công chính. Các số đó hữu ích để giải thích funnel nhưng không chứng minh developer đã hoàn thành công việc.
 
-### Bước 4: Áp dụng quy tắc hỗ trợ
+## 6. Thiết kế pilot và cohort
 
-Khi người tham gia yêu cầu trợ giúp, ghi thời điểm, câu hỏi, mức H0–H3 và thời lượng hỗ trợ. Nếu người điều phối cần can thiệp vì phiên có nguy cơ bị kẹt, dùng mức hỗ trợ thấp nhất đủ để tiếp tục. Ghi nguyên văn gợi ý đã đưa ra để người phân tích biết kết quả có được tạo ra sau một chỉ dẫn hay không.
+Một pilot nhỏ giúp kiểm tra instrumentation và tìm friction trước khi rollout rộng.
 
-Nếu người tham gia gặp lỗi có vẻ do nền tảng, không sửa ngay trong im lặng. Ghi thông báo lỗi, thời điểm, thao tác trước lỗi và mã tương quan nếu có thể lấy an toàn. Sau đó quyết định tiếp tục, tạm dừng hay đánh dấu phiên bị ảnh hưởng bởi sự cố hạ tầng.
+### Cohort mẫu
 
-### Bước 5: Kết thúc và khảo sát
+- 10 developer được mời thử trong một tuần.
+- Có cả người đã dùng IDP và người mới.
+- Cùng một journey và cùng một template version trong dataset minh họa.
+- Mỗi người có thể có một journey chính trong bài tập.
+- Hỗ trợ được phép qua portal support, chat hoặc ticket; mọi contact cần được ghi nhận.
 
-Dừng đồng hồ khi nhiệm vụ hoàn thành hoặc hết giới hạn. Ghi kết quả Có/Không và tiêu chí cuối cùng đã đạt. Đưa khảo sát cho người tham gia tự trả lời. Sau đó hỏi thêm tối đa ba câu mở:
+### Ghi rõ điều kiện thử nghiệm
 
-1. Bước nào làm bạn mất nhiều thời gian hoặc phải dừng lại lâu nhất?
-2. Bạn đã cần trợ giúp ở đâu, và điều gì khiến bạn cần trợ giúp?
-3. Nếu chỉ có thể thay đổi một điều trong luồng này, bạn muốn thay đổi điều gì?
+Ghi template version, portal/API version, environment, service archetype, ngày thử, nhóm kinh nghiệm và điều kiện quota/permission. Nếu platform thay đổi giữa pilot, đánh dấu version hoặc cohort riêng.
 
-Không tranh luận hoặc giải thích vì sao giao diện đang hoạt động như vậy trong lúc thu thập phản hồi. Có thể hỏi “Bạn có thể kể lại điều gì khiến bạn chọn như vậy?” để làm rõ, nhưng không gợi ý đáp án.
+### Không suy rộng từ mẫu nhỏ
 
-## 6. Hoạt động 3 — Ghi dữ liệu và tính chỉ số
+10 người đủ để thực hành tính toán và phát hiện vấn đề rõ rệt, nhưng không đại diện cho toàn tổ chức. Khi ra quyết định rollout, cần pilot lớn hơn hoặc lặp nhiều cohort và báo độ bất định.
 
-### 6.1. Mẫu nhật ký phiên
+## 7. Event instrumentation: thu thập đúng điểm đo
 
-Tạo một dòng cho mỗi người tham gia. Có thể dùng bảng tính hoặc CSV với các cột sau:
+Event nên được phát từ hệ thống có thể xác minh sự kiện, không chỉ từ frontend click.
 
-~~~csv
-participant_id,flow_version,started_at,finished_at,elapsed_minutes,wait_minutes,active_minutes,support_count,max_support_level,outcome,completion_mode,feedback_f6,stuck_step,incident_id,observation
-U01,golden-path-v1,2026-12-01T09:00:00+07:00,2026-12-01T09:14:00+07:00,14,3,11,0,H0,completed,independent,4,,,
-~~~
+### Event tối thiểu
 
-Dòng trên chỉ minh họa cấu trúc. Hãy thay bằng dữ liệu thực của phiên thử. Lưu các mốc T1–T6 trong một bảng sự kiện riêng nếu cần phân tích chi tiết thời gian từng bước.
-
-Các trường tối thiểu:
-
-- **participant_id:** mã ẩn danh.
-- **flow_version:** phiên bản template, catalog và pipeline được thử.
-- **started_at**, **finished_at:** thời điểm bắt đầu và kết thúc theo cùng múi giờ.
-- **elapsed_minutes**, **wait_minutes**, **active_minutes:** thời gian theo định nghĩa ở mục 4.
-- **support_count**, **max_support_level:** số lần hỗ trợ và mức cao nhất.
-- **outcome:** completed, not_completed hoặc invalidated.
-- **completion_mode:** independent, with_support hoặc not_applicable. Chỉ dùng independent/with_support cho phiên completed; phiên not_completed hoặc invalidated dùng not_applicable.
-- **feedback_f6:** điểm của câu F6 nếu cần một trường tóm tắt; lưu riêng câu trả lời F1–F6 trong feedback.csv.
-- **stuck_step**, **incident_id**, **observation:** bước bị kẹt, mã sự cố và ghi chú đã ẩn danh.
-
-Không điền 0 cho dữ liệu chưa đo; dùng ô trống và ghi lý do. Một phiên invalidated do môi trường thử bị lỗi cần được tách khỏi mẫu tính thời gian sử dụng, đồng thời vẫn xuất hiện trong báo cáo vận hành như một sự cố.
-
-### 6.2. Chỉ số và cách tính
-
-| Chỉ số | Cách tính | Câu hỏi được trả lời |
+| Event | Producer phù hợp | Thuộc tính cần có |
 |---|---|---|
-| Tỷ lệ hoàn thành | Số phiên completed / tổng phiên hợp lệ × 100% | Bao nhiêu người đạt kết quả yêu cầu? |
-| Tỷ lệ hoàn thành độc lập | Số phiên completed với completion_mode=independent / tổng phiên hợp lệ × 100% | Bao nhiêu người hoàn thành mà không cần can thiệp? |
-| Trung vị thời gian hoàn thành | Trung vị elapsed_minutes của các phiên hoàn thành | Một phiên điển hình mất bao lâu? |
-| P75 thời gian hoàn thành | Phân vị 75 của elapsed_minutes ở các phiên hoàn thành | Nhóm mất nhiều thời gian hơn thường cần bao lâu? |
-| Thời gian chờ | Tổng hoặc trung vị wait_minutes | Bao nhiêu thời gian bị chi phối bởi phản hồi hệ thống? |
-| Tỷ lệ cần hỗ trợ | Số phiên có support_count lớn hơn 0 / tổng phiên hợp lệ × 100% | Bao nhiêu người không thể tự đi hết luồng? |
-| Cường độ hỗ trợ | Tổng support_count / tổng phiên hợp lệ | Trung bình mỗi phiên cần bao nhiêu lần can thiệp? |
-| Mức hỗ trợ cao nhất | Phân bố H0, H1, H2, H3 | Người dùng cần gợi mở hay cần người khác làm thay? |
-| Phản hồi | Trung vị và phân bố từng câu hỏi 1–5 | Bước nào được đánh giá tốt hoặc gây khó chịu? |
+| `journey_started` | Portal/API | journey_id, actor pseudonym, journey_type |
+| `step_started` | Orchestrator | journey_id, step_id, timestamp |
+| `step_completed` | Orchestrator/provider observer | step_id, result, duration |
+| `step_failed` | Orchestrator | step_id, error_category, retryable |
+| `support_requested` | Support integration | support_id, channel, category |
+| `support_resolved` | Support system | support_id, resolution, duration |
+| `deployment_verified` | Deployment/health observer | environment, artifact, verification |
+| `journey_completed` | Journey orchestrator | completion_evidence, duration |
+| `journey_abandoned` | Journey service/rule engine | last_step, reason if known |
+| `feedback_submitted` | Survey/portal | rating, comment reference, submitted_at |
 
-Phiên hợp lệ gồm completed và not_completed; loại invalidated khỏi mẫu số và báo cáo riêng số phiên bị loại. Chỉ tính trung vị và P75 thời gian trong nhóm phiên hoàn thành, nhưng luôn báo cáo số phiên không hoàn thành và lý do. Nếu chỉ báo cáo thời gian của người hoàn thành, một luồng có nhiều người bỏ cuộc có thể trông nhanh hơn thực tế. Báo cáo tỷ lệ hoàn thành nhiệm vụ và tỷ lệ hoàn thành độc lập riêng để không che khuất nhu cầu hỗ trợ.
+### Event contract
 
-Nếu dùng bảng tính, giả sử cột A là mã người tham gia, B là elapsed minutes, C là support count, D là outcome và E là completion_mode:
+Mỗi event nên có `event_id`, `event_type`, `occurred_at`, `ingested_at`, `journey_id`, `service_id` nếu đã có, `actor_key` dạng giả danh, `team_segment`, `template_version`, `environment`, `step_id`, `result` và `correlation_id`.
 
-~~~text
-Tỷ lệ hoàn thành:
-=COUNTIF(D2:D100,"completed")/(COUNTIF(D2:D100,"completed")+COUNTIF(D2:D100,"not_completed"))
+Event cần idempotent ingestion. `occurred_at` phản ánh lúc sự kiện xảy ra; `ingested_at` giúp đo độ trễ telemetry. Không dùng thời gian ingest thay thời gian thực hiện journey.
 
-Tỷ lệ hoàn thành độc lập:
-=COUNTIFS(D2:D100,"completed",E2:E100,"independent")/(COUNTIF(D2:D100,"completed")+COUNTIF(D2:D100,"not_completed"))
+## 8. Đo thời gian: elapsed time và active time
 
-Trung vị thời gian của phiên hoàn thành:
-=MEDIAN(FILTER(B2:B100,D2:D100="completed"))
+Một journey có thể mất 2 ngày theo lịch nhưng chỉ cần 45 phút thao tác. Hai số trả lời hai câu hỏi khác nhau.
 
-Tỷ lệ cần hỗ trợ:
-=(COUNTIFS(C2:C100,">0",D2:D100,"completed")+COUNTIFS(C2:C100,">0",D2:D100,"not_completed"))/(COUNTIF(D2:D100,"completed")+COUNTIF(D2:D100,"not_completed"))
+- **Elapsed time:** từ `journey_started` tới `journey_completed`; bao gồm cả queue, approval và chờ provider.
+- **Active time:** tổng thời gian người dùng hoặc hệ thống thực sự thực hiện step, theo định nghĩa instrumentation.
+- **Wait time:** thời gian chờ approval, queue, provider, quota hoặc người khác.
+- **Rework time:** thời gian lặp lại bước do lỗi hoặc thiếu thông tin.
+- **Support wait:** thời gian từ khi yêu cầu hỗ trợ tới khi được phản hồi/giải quyết.
 
-Số lần hỗ trợ trung bình mỗi phiên:
-=(SUMIFS(C2:C100,D2:D100,"completed")+SUMIFS(C2:C100,D2:D100,"not_completed"))/(COUNTIF(D2:D100,"completed")+COUNTIF(D2:D100,"not_completed"))
+Báo elapsed time là metric chính của time-to-value. Dùng active/wait/rework để giải thích tại sao journey chậm. Không trừ thời gian chờ khỏi metric chính nếu mục tiêu là đo trải nghiệm thực tế từ góc nhìn developer.
+
+## 9. Đo nhu cầu hỗ trợ
+
+Một ticket không phải lúc nào cũng tương đương một lần hỗ trợ. Một ticket có thể có nhiều lần trao đổi; một câu hỏi chat có thể không tạo ticket.
+
+### Định nghĩa support contact
+
+Một contact là một yêu cầu trợ giúp riêng có liên quan tới journey, được gắn một `support_id` hoặc một record đã deduplicate. Ghi:
+- Journey/service liên quan.
+- Kênh: portal, chat, ticket, office hours.
+- Category: permission, template, provisioning, pipeline, policy, docs, runtime.
+- Mức độ/blocking.
+- Thời điểm mở, phản hồi đầu tiên và giải quyết.
+- Team xử lý và resolution code.
+
+### Hai metric khác nhau
+
+- Support incidence: tỷ lệ journey có ít nhất một support contact.
+- Support contacts per journey: tổng contact chia cho số journey trong cohort.
+
+Báo thêm contact theo category và blocking status. Không dùng số ticket đơn thuần nếu quy trình ticketing giữa các team không nhất quán.
+
+## 10. Thu thập phản hồi người dùng thử
+
+Kết hợp câu hỏi định lượng ngắn với câu hỏi mở để hiểu vì sao người dùng gặp khó.
+
+### Survey ngay sau journey
+
+Dùng thang điểm 1–5:
+- Tôi biết bước tiếp theo cần làm.
+- Trạng thái và thông báo của platform dễ hiểu.
+- Tôi có thể hoàn thành công việc mà không cần nhờ người khác.
+- Tôi tin rằng service đã sẵn sàng cho staging.
+- Nhìn chung, trải nghiệm này hữu ích.
+
+Câu hỏi mở:
+- Bước nào mất thời gian hoặc khó hiểu nhất?
+- Bạn đã phải nhờ ai hỗ trợ và vì sao?
+- Có điều gì khiến bạn không tin trạng thái hiển thị?
+- Nếu chỉ sửa một điều, bạn muốn sửa điều gì?
+
+### Survey cho người bỏ dở
+
+Không chỉ hỏi người hoàn thành. Với người abandon, hỏi họ dừng ở đâu, lý do chính, có chuyển sang workaround không và có muốn tiếp tục khi vấn đề được xử lý không.
+
+### Không dẫn dắt câu trả lời
+
+Tránh hỏi “Bạn có thấy portal mới nhanh và tiện không?”. Hỏi trung lập về hành vi và sự kiện cụ thể để không ép người dùng khen sản phẩm.
+
+## 11. Dataset thực hành
+
+Bảng dưới đây là dữ liệu giả lập của 10 lượt thử. `elapsed_min` của journey chưa hoàn thành là thời gian quan sát tới lúc người dùng dừng/chốt pilot, không phải time-to-completion.
+
+| ID | Kết quả | Elapsed (phút) | Support contacts | Rating (1–5) | Bước cuối/điểm vướng | Nhóm hỗ trợ |
+|---|---|---:|---:|---:|---|---|
+| D01 | Completed | 42 | 0 | 5 | Ready | — |
+| D02 | Completed | 55 | 1 | 4 | Deploy | Pipeline |
+| D03 | Completed | 38 | 0 | 5 | Ready | — |
+| D04 | Completed | 95 | 2 | 3 | Provision | Permission |
+| D05 | Abandoned | 120 | 3 | 2 | Provision | Quota |
+| D06 | Completed | 64 | 1 | 4 | Deploy | Runtime |
+| D07 | Completed | 48 | 0 | 4 | Ready | — |
+| D08 | Abandoned | 90 | 2 | 2 | Approval | Approval |
+| D09 | Completed | 72 | 1 | 3 | Verify | Docs |
+| D10 | Completed | 50 | 0 | 5 | Ready | — |
+
+### Giả định cho bài tập
+
+- Có 10 journey bắt đầu và mỗi ID đại diện một journey.
+- 8 journey hoàn thành; 2 journey abandon theo quy tắc pilot.
+- Support contacts đã deduplicate theo yêu cầu trợ giúp riêng.
+- Rating là câu hỏi CSAT tổng thể sau phiên thử; người bỏ dở cũng được mời trả lời.
+- Dữ liệu không có missing value để người học tập trung vào cách tính. Trong pilot thật, phải xử lý missing/unknown riêng.
+
+## 12. Tính completion rate và time-to-completion
+
+### Completion rate
+
+\[
+\text{Completion rate} =
+\frac{\text{Completed journeys}}{\text{Started journeys}}\times 100\%
+\]
+
+Với dataset:
+
+\[
+\frac{8}{10}\times 100\%=80\%
+\]
+
+Hai trong mười journey không đạt outcome. Hãy giữ cả hai trong denominator vì họ đã bắt đầu journey và việc bỏ dở là một phần trải nghiệm.
+
+### Time-to-completion
+
+Chỉ dùng các journey completed:
+
+- Thời gian: 42, 55, 38, 95, 64, 48, 72, 50 phút.
+- Sắp xếp: 38, 42, 48, 50, 55, 64, 72, 95.
+- Median: \((50+55)/2=52.5\) phút.
+- Mean: \(464/8=58\) phút.
+- Min/max: 38/95 phút.
+
+Báo median là số chính vì ít bị kéo bởi journey 95 phút. Mean vẫn hữu ích để thấy tổng effort và so sánh khi phân phối ổn định. Luôn báo số journey hoàn thành đi kèm; không được lặng lẽ bỏ các journey abandon rồi gọi median là trải nghiệm của toàn cohort.
+
+### Censoring
+
+Hai journey abandon có 120 và 90 phút quan sát nhưng không có completion time. Không đưa chúng vào median completed time. Báo riêng abandonment và thời điểm cuối quan sát; với phân tích thống kê nâng cao, có thể dùng survival analysis để xử lý dữ liệu censored.
+
+## 13. Tính nhu cầu hỗ trợ
+
+Tổng support contacts:
+
+\[
+0+1+0+2+3+1+0+2+1+0=10
+\]
+
+Có 6/10 journey phát sinh ít nhất một contact.
+
+- **Support incidence:** \(6/10=60\%\).
+- **Contacts per started journey:** \(10/10=1.0\).
+- **Contacts trên journey completed:** \(5/8=0.625\), vì D02, D04, D06 và D09 là bốn journey completed có tổng cộng năm contact.
+- **Contacts trên journey abandoned:** \(5/2=2.5\), vì D05 và D08 có tổng cộng năm contact.
+
+### Cách đọc
+
+Hai journey abandon có trung bình 2.5 contact, cao hơn nhóm completed. Đây là tín hiệu đáng điều tra: người dùng có thể phải hỏi nhiều lần mà vẫn không vượt qua được blocker. Dataset nhỏ không chứng minh support gây abandonment; có thể journey khó hơn khiến cả support và abandonment cùng tăng.
+
+### Phân loại support
+
+Trong ví dụ, các nhóm gồm pipeline, permission, quota, runtime, approval và docs. Khi thu dữ liệu thật, chuẩn hóa category và cho phép `other/unknown`; đừng ép support agent chọn category sai chỉ để lấp đủ trường.
+
+## 14. Phân tích feedback
+
+Tổng rating là 37 điểm trên 10 phản hồi:
+
+\[
+\text{Mean CSAT} = 37/10 = 3.7 \text{ trên 5}
+\]
+
+Nhóm completed có điểm trung bình \(33/8=4.125\). Nhóm abandoned có \(4/2=2.0\).
+
+### Không dừng ở điểm trung bình
+
+Đọc comment theo chủ đề:
+- Clarity: người dùng có biết bước tiếp theo không?
+- Trust: trạng thái hiển thị có đáng tin không?
+- Effort: có phải nhập lại hoặc chuyển nhiều công cụ không?
+- Support: có nhận được trợ giúp đúng lúc không?
+- Outcome: service có thực sự deploy và sử dụng được không?
+
+### Feedback không đại diện cho tất cả người dùng
+
+Báo số người được mời, số phản hồi và response rate. Người có trải nghiệm rất tốt hoặc rất xấu thường dễ phản hồi hơn. Không diễn giải điểm trung bình như ý kiến của toàn bộ developer nếu tỷ lệ trả lời thấp.
+
+## 15. Phân tích funnel và abandonment theo bước
+
+Funnel minh họa cho journey:
+
+| Bước | Số journey tới bước | Conversion từ bước trước |
+|---|---:|---:|
+| Started | 10 | — |
+| Preflight passed | 9 | 90% |
+| Repository scaffolded | 9 | 100% |
+| Provisioning ready | 7 | 77.8% |
+| First deploy verified | 8 | 114.3%* |
+| Operational handoff | 8 | 100% |
+
+\* Ví dụ funnel trên cố ý cho thấy một vấn đề định nghĩa: first deploy verified nhiều hơn provisioning-ready vì một journey được ghi nhận ở provisioning bằng event thiếu/đến muộn. Không nên chấp nhận funnel không đơn điệu mà không điều tra event loss, event ordering hoặc cohort logic.
+
+### Cách làm đúng
+
+- Dùng cùng cohort và cùng journey identity xuyên suốt.
+- Xác định step bắt buộc và step tùy chọn.
+- Đếm distinct journey ID đã đạt step, không đếm event rows.
+- Xác định event time window và late-arriving events.
+- Kiểm tra thứ tự step theo timestamp/source version.
+- Nếu một bước có thể chạy song song, dùng dependency graph thay cho giả định tuyến tính.
+
+Với dataset 10 người, `last_step` cho biết D05 dừng ở Provision và D08 dừng ở Approval. Đây là hai điểm cần xem log và phỏng vấn trước khi kết luận.
+
+## 16. Phân đoạn kết quả để tìm nhóm gặp khó
+
+Tỷ lệ toàn cohort có thể che khác biệt theo experience level, archetype, team, environment hoặc template version.
+
+### Segment nên thu thập
+
+- Developer mới với IDP và developer đã dùng thường xuyên.
+- Service archetype: HTTP API, worker, batch job, data pipeline.
+- Template/profile version.
+- Team/domain và environment.
+- First-time journey so với repeat journey.
+- Có/không có quyền sẵn, quota sẵn và approval cần thiết.
+
+### Ví dụ câu hỏi phân đoạn
+
+- Người mới có time-to-first-value dài hơn người đã quen không?
+- Template version nào có first-pass success cao hơn?
+- Journey cần production approval có support wait dài hơn không?
+- Một team có nhiều abandon do quyền/quota vì onboarding thiếu bước?
+- Journey có dependency database có nhiều rework hơn stateless service không?
+
+Không phân đoạn quá nhỏ khi mẫu ít. Nếu một segment chỉ có một hoặc hai người, mô tả case cụ thể thay vì so sánh tỷ lệ như kết luận chắc chắn.
+
+## 17. SQL mẫu để tính metric
+
+Ví dụ dưới đây dùng cú pháp PostgreSQL. Dữ liệu được đưa vào CTE để có thể chạy trong SQL editor; khi dùng thật, thay CTE bằng bảng đã chuẩn hóa.
+
+~~~sql
+WITH trials (
+  participant_id, outcome, elapsed_min,
+  support_contacts, rating, last_step
+) AS (
+  VALUES
+    ('D01', 'completed', 42, 0, 5, 'ready'),
+    ('D02', 'completed', 55, 1, 4, 'deploy'),
+    ('D03', 'completed', 38, 0, 5, 'ready'),
+    ('D04', 'completed', 95, 2, 3, 'provision'),
+    ('D05', 'abandoned', 120, 3, 2, 'provision'),
+    ('D06', 'completed', 64, 1, 4, 'deploy'),
+    ('D07', 'completed', 48, 0, 4, 'ready'),
+    ('D08', 'abandoned', 90, 2, 2, 'approval'),
+    ('D09', 'completed', 72, 1, 3, 'verify'),
+    ('D10', 'completed', 50, 0, 5, 'ready')
+)
+SELECT
+  COUNT(*) AS started,
+  COUNT(*) FILTER (WHERE outcome = 'completed') AS completed,
+  ROUND(
+    100.0 * COUNT(*) FILTER (WHERE outcome = 'completed')
+    / NULLIF(COUNT(*), 0), 1
+  ) AS completion_rate_pct,
+  ROUND(AVG(elapsed_min) FILTER (WHERE outcome = 'completed'), 1)
+    AS mean_completion_min,
+  percentile_cont(0.5) WITHIN GROUP (ORDER BY elapsed_min)
+    FILTER (WHERE outcome = 'completed') AS median_completion_min,
+  SUM(support_contacts) AS total_support_contacts,
+  COUNT(*) FILTER (WHERE support_contacts > 0) AS journeys_with_support,
+  ROUND(AVG(rating::numeric), 2) AS mean_rating
+FROM trials;
 ~~~
 
-Tên hàm và dấu phân cách có thể khác theo ngôn ngữ/cấu hình bảng tính. Loại các dòng invalidated khỏi mẫu tính chỉ số người dùng và báo cáo số lượng phiên bị loại riêng.
+### Kết quả cần đối chiếu
 
-### 6.3. Ví dụ đọc kết quả
-
-Bảng sau là **dữ liệu giả lập để minh họa cách tính**, không phải kết quả đo của một IDP thực tế.
-
-| Người thử | Thời gian elapsed | Số lần hỗ trợ | Kết quả | Điểm F6 (1–5) |
-|---|---:|---:|---|---:|
-| U01 | 14 phút | 0 | Hoàn thành | 4 |
-| U02 | 18 phút | 1 | Hoàn thành | 4 |
-| U03 | 22 phút | 2 | Hoàn thành | 3 |
-| U04 | 16 phút | 0 | Hoàn thành | 5 |
-| U05 | 30 phút | 3 | Chưa hoàn thành | 2 |
-| U06 | 20 phút | 1 | Hoàn thành | 4 |
-
-Từ dữ liệu giả lập:
-
-- Tỷ lệ hoàn thành là 5/6 = **83,3%**.
-- Thời gian của năm phiên hoàn thành sau khi sắp xếp là 14, 16, 18, 20 và 22 phút; trung vị là **18 phút**, P75 theo phương pháp nearest-rank là **20 phút**.
-- Có 7 lần hỗ trợ trong 6 phiên, tương đương **1,17 lần/phiên**; 4/6 người cần ít nhất một lần hỗ trợ (**66,7%**).
-- Có 2/6 phiên hoàn thành độc lập (U01, U04); 3/6 phiên hoàn thành có hỗ trợ (U02, U03, U06). U05 chưa hoàn thành.
-- Trung vị F6 trong ví dụ là **4/5**. Khi báo cáo thực tế, vẫn cần xem điểm của từng câu hỏi để biết người tham gia đang đánh giá khía cạnh nào.
-
-Nhận định có thể viết: “Năm trong sáu người hoàn thành nhiệm vụ. Bốn người cần hỗ trợ và tổng cộng có bảy lần can thiệp. U05 không hoàn thành trong giới hạn 30 phút, cần ba lần hỗ trợ và chấm điểm thấp. Nhóm cần xem lại ghi chú của U05 và mốc sự kiện nơi phiên bị dừng trước khi kết luận nguyên nhân.”
-
-Không kết luận “người dùng không thích IDP” chỉ từ một điểm số hoặc một phiên thất bại. Đối chiếu thời gian, hành vi quan sát, loại hỗ trợ và ý kiến mở để xác định vấn đề.
-
-## 7. Hoạt động 4 — Thu thập và phân tích phản hồi
-
-Dùng cùng một bảng câu hỏi cho tất cả người tham gia. Mỗi phát biểu được chấm từ 1 đến 5 theo thang ở mục 4.3.
-
-| Mã | Phát biểu |
-|---|---|
-| F1 | Tôi biết bắt đầu tìm lộ trình tạo dịch vụ ở đâu. |
-| F2 | Tôi hiểu sự khác nhau giữa các template được hiển thị. |
-| F3 | Tôi hiểu các thông tin cần điền khi tạo dịch vụ. |
-| F4 | Tôi biết hệ thống đang xử lý ở bước nào và cần chờ điều gì. |
-| F5 | Khi gặp lỗi hoặc bị từ chối, tôi biết cần làm gì tiếp theo. |
-| F6 | Tôi có thể tự hoàn thành luồng này trong công việc thực tế. |
-
-Giữ nguyên câu trả lời F1–F6. Có thể tính trung vị cho từng câu và đếm số người chấm 1 hoặc 2. Với ý kiến mở, nhóm các câu trả lời theo chủ đề, ví dụ:
-
-- Khó tìm: catalog, tên template, bộ lọc hoặc phân loại.
-- Khó hiểu: tên trường, mô tả, mặc định, yêu cầu owner.
-- Khó theo dõi: trạng thái cấp phát, pipeline, thời gian chờ, thông báo lỗi.
-- Thiếu quyền: policy, role, quota hoặc quy trình xin quyền.
-- Thiếu phản hồi: không biết thao tác đã được lưu hay chưa, không biết bước tiếp theo.
-- Tích cực: mặc định hữu ích, hướng dẫn rõ, trạng thái dễ theo dõi.
-
-Mỗi chủ đề cần có bằng chứng: mã người tham gia, bước xảy ra, số phiên có cùng biểu hiện và trích dẫn ngắn đã ẩn danh nếu người tham gia đồng ý. Một ý kiến đơn lẻ vẫn có thể chỉ ra vấn đề nghiêm trọng, nhưng cần ghi rõ đó là một trường hợp đơn lẻ.
-
-## 8. Hoạt động 5 — Chuyển kết quả thành quyết định cải tiến
-
-Tổ chức buổi tổng hợp ngắn sau khi hoàn tất các phiên. Đi theo trình tự:
-
-1. **Kiểm tra chất lượng dữ liệu:** xác nhận các phiên dùng cùng phiên bản luồng, quy tắc bắt đầu/kết thúc và điều kiện môi trường. Đánh dấu phiên bị sự cố hoặc thiếu dữ liệu.
-2. **Tìm bước gây chậm:** so sánh các mốc T1–T6 để thấy thời gian tập trung ở catalog, form tạo dịch vụ, cấp phát hay triển khai.
-3. **Tìm điểm cần hỗ trợ:** xem H2/H3 xuất hiện ở bước nào và câu hỏi nào lặp lại. Nhiều H1 có thể cho thấy thông tin chưa dễ tìm; H3 thường chỉ ra người dùng không thể tự khôi phục.
-4. **Đối chiếu phản hồi:** xem các câu F1–F6 thấp có trùng với bước mất thời gian hoặc cần trợ giúp không.
-5. **Viết phát hiện theo bằng chứng:** nêu hành vi, mức độ phổ biến trong mẫu, tác động và dữ liệu hỗ trợ.
-6. **Chọn cải tiến:** ưu tiên vấn đề làm người dùng không hoàn thành, cần H3, hoặc lặp lại ở nhiều phiên. Giao một người phụ trách và xác định phép đo sẽ dùng để kiểm tra sau thay đổi.
-
-Mẫu phát hiện:
-
-~~~text
-Phát hiện:
-Người tham gia khó xác định template API phù hợp.
-
-Bằng chứng:
-- 3/6 phiên mở nhiều catalog entry trước khi chọn.
-- 2/6 phiên cần gợi ý H1 tại bước chọn template.
-- Điểm F1 có trung vị 2/5.
-- Ghi chú U02, U03 và U06 cho thấy tên template chưa nêu rõ runtime.
-
-Tác động:
-Người mới mất thời gian trước khi tạo dịch vụ và không chắc lựa chọn có được hỗ trợ hay không.
-
-Thay đổi đề xuất:
-Bổ sung mô tả ngắn về runtime, owner và trường hợp sử dụng ngay trên catalog entry.
-
-Cách kiểm chứng:
-Chạy lại cùng nhiệm vụ với phiên bản catalog mới; so sánh thời gian T0–T1,
-tỷ lệ cần hỗ trợ tại bước này và điểm F1.
-~~~
-
-Tránh đưa ra nhiều thay đổi cùng lúc nếu mục tiêu là biết thay đổi nào tạo ra kết quả. Ghi lại phiên bản trước/sau, ngày thử, thành phần đã đổi và điều kiện thử. Nếu thay đổi đồng thời template, quyền và pipeline, bạn sẽ khó xác định nguyên nhân của cải thiện hoặc suy giảm.
-
-### 8.1. Đặt ngưỡng đánh giá
-
-Không có một ngưỡng thời gian hay tỷ lệ hỗ trợ phù hợp cho mọi IDP. Nhóm nền tảng nên đặt mục tiêu trước buổi thử dựa trên mức độ phức tạp của nhiệm vụ và cam kết trải nghiệm nội bộ. Ví dụ, một đợt pilot có thể đặt mục tiêu:
-
-| Tiêu chí minh họa | Mục tiêu pilot |
+| Output | Kết quả |
 |---|---:|
-| Tỷ lệ hoàn thành | Ít nhất 90% |
-| Trung vị thời gian hoàn thành | Không quá 20 phút |
-| Phiên cần H2 hoặc H3 | Không quá 10% |
-| Trung vị F1–F6 | Ít nhất 4/5 |
+| started | 10 |
+| completed | 8 |
+| completion_rate_pct | 80.0 |
+| mean_completion_min | 58.0 |
+| median_completion_min | 52.5 |
+| total_support_contacts | 10 |
+| journeys_with_support | 6 |
+| mean_rating | 3.70 |
 
-Đây là ngưỡng minh họa để nhóm thảo luận, không phải chuẩn ngành. Với sáu người, một người tương ứng khoảng 16,7 điểm phần trăm; vì vậy hãy trình bày cả số đếm tuyệt đối, mẫu số và ghi chú định tính. Không tuyên bố một thay đổi đã tạo ra cải thiện có ý nghĩa thống kê từ một mẫu thử nhỏ.
+Nếu kết quả khác, kiểm tra filter outcome, NULL handling, duplicate journey và việc tính thời gian cho người abandon.
 
-## 9. Kiểm tra chất lượng kết quả
+## 18. Phân tích support theo category và journey outcome
 
-Trước khi kết thúc bài thực hành, kiểm tra các điều sau:
+Với bảng support đã chuẩn hóa, nhóm contact theo category để biết platform cần cải thiện capability nào.
 
-- [ ] Nhiệm vụ, tiêu chí hoàn thành và phiên bản golden path được ghi rõ.
-- [ ] Tất cả phiên dùng cùng quy tắc bắt đầu, kết thúc và giới hạn thời gian.
-- [ ] Elapsed time và wait time được ghi riêng; không loại thời gian chờ khỏi chỉ số trải nghiệm tổng thể.
-- [ ] Mỗi lần hỗ trợ có mức H0–H3 và nội dung can thiệp.
-- [ ] Phiên chưa hoàn thành và phiên bị sự cố được phân loại rõ.
-- [ ] Tỷ lệ hoàn thành nhiệm vụ và tỷ lệ hoàn thành độc lập được báo cáo riêng.
-- [ ] Khảo sát dùng cùng câu hỏi và cùng thang điểm.
-- [ ] Các phát hiện có mã phiên, bước xảy ra và số lượng bằng chứng.
-- [ ] Báo cáo có mẫu số, số phiên hợp lệ và giới hạn của mẫu thử.
-- [ ] Đề xuất cải tiến có người phụ trách và cách đo lại.
-- [ ] Dữ liệu cá nhân, thông tin xác thực và dữ liệu production không xuất hiện trong tài liệu phân tích.
+~~~sql
+SELECT
+  category,
+  COUNT(*) AS contacts,
+  COUNT(DISTINCT journey_id) AS affected_journeys,
+  COUNT(*) FILTER (WHERE blocking) AS blocking_contacts,
+  percentile_cont(0.5) WITHIN GROUP (
+    ORDER BY resolved_at - opened_at
+  ) AS median_resolution_time
+FROM support_contacts
+WHERE opened_at >= :pilot_start
+  AND opened_at < :pilot_end
+GROUP BY category
+ORDER BY contacts DESC;
+~~~
 
-Một báo cáo đạt yêu cầu phải giúp người đọc trả lời được: người dùng có hoàn thành không, mất bao lâu, cần hỗ trợ ở đâu, họ đánh giá bước nào thấp và nhóm sẽ kiểm chứng cải tiến nào tiếp theo.
+### Cần diễn giải cùng denominator
 
-## 10. Xử lý tình huống thường gặp
+Một category có nhiều contact có thể chỉ vì nó được dùng trong nhiều journey. Hãy báo:
+- Contact count.
+- Distinct journeys affected.
+- Contacts per journey ở nhóm liên quan.
+- Blocking contacts.
+- Resolution time.
+- Tỷ lệ journey hoàn thành sau khi nhận hỗ trợ.
 
-| Tình huống | Cách xử lý |
+Không so sánh category nếu một nhóm ghi chat contact còn nhóm kia chỉ ghi ticket. Chuẩn hóa định nghĩa và coverage trước khi xếp hạng.
+
+## 19. Phỏng vấn ngắn để tìm nguyên nhân
+
+Sau khi xem số liệu, phỏng vấn có mục tiêu 4–6 người: một số người hoàn thành nhanh, người cần nhiều hỗ trợ và người abandon. Với mẫu nhỏ, chọn case tương phản để tìm giả thuyết.
+
+### Kịch bản 15–20 phút
+
+1. “Hãy kể lại lần thử gần nhất từ lúc bắt đầu.”
+2. “Bạn mong đợi điều gì ở bước này?”
+3. “Điều gì xảy ra trên màn hình/hệ thống?”
+4. “Bạn đã làm gì tiếp theo hoặc tìm trợ giúp ở đâu?”
+5. “Bạn có workaround nào không?”
+6. “Điều gì khiến bạn tin hoặc không tin trạng thái?”
+7. “Nếu sửa một điều, thay đổi nào giúp bạn hoàn thành dễ hơn?”
+
+### Phỏng vấn không phải bài kiểm tra người dùng
+
+Không gợi ý đáp án, không đổ lỗi vì họ không hiểu thuật ngữ. Quan sát cách họ tìm kiếm, đọc thông báo, chọn template và phản ứng với lỗi. Ghi quote đã ẩn danh và phân biệt quote với diễn giải của người nghiên cứu.
+
+## 20. Kết hợp định lượng và định tính
+
+Metrics cho biết điều gì đang xảy ra; phỏng vấn, ticket và event timeline giúp giải thích tại sao.
+
+| Quan sát định lượng | Bằng chứng cần tìm thêm |
 |---|---|
-| Người tham gia hỏi “Tôi nên bấm gì?” | Hỏi lại trung lập họ đang mong đợi điều gì; ghi nhận yêu cầu trợ giúp. Chỉ đưa chỉ dẫn theo mức hỗ trợ đã quy định. |
-| Pipeline hoặc cấp phát chạy quá lâu | Ghi thời gian chờ và trạng thái hệ thống. Nếu vượt ngưỡng môi trường đã thống nhất, đánh dấu ảnh hưởng hạ tầng và quyết định tiếp tục hay vô hiệu phiên. |
-| Tài khoản thiếu quyền do cấu hình thử nghiệm sai | Dừng đồng hồ nếu đây là lỗi chuẩn bị ngoài phạm vi nhiệm vụ, ghi sự cố và chạy lại sau khi sửa. Nếu kiểm tra quyền là mục tiêu của nhiệm vụ, giữ nguyên như một kết quả quan sát. |
-| Người tham gia làm sai nhưng tự sửa được | Không can thiệp. Ghi lỗi, thời gian tự khôi phục và kết quả cuối. Khả năng tự phục hồi là một phần của trải nghiệm. |
-| Người tham gia im lặng hoặc không nói thành lời | Nhắc một lần rằng họ có thể nói điều đang tìm kiếm; không yêu cầu giải thích liên tục nếu điều đó làm thay đổi hành vi tự nhiên. |
-| Điểm khảo sát cao nhưng thời gian và hỗ trợ đều cao | Xem từng câu hỏi và ý kiến mở. Người dùng có thể thích ý tưởng IDP nhưng vẫn gặp khó ở một bước cụ thể. |
-| Một phiên có thời gian rất khác các phiên còn lại | Kiểm tra điều kiện môi trường, mức kinh nghiệm, sự cố và ghi chú. Giữ dữ liệu nếu phiên hợp lệ; giải thích khác biệt thay vì tự ý xóa ngoại lệ. |
-| Người tham gia vô tình tạo tài nguyên ngoài phạm vi | Dừng thao tác, thu hồi quyền/tài nguyên theo quy trình sandbox và ghi sự cố. Không tiếp tục nếu có nguy cơ ảnh hưởng hệ thống thật. |
+| Time-to-completion cao | Wait time, step latency, approval/provider dependency |
+| Support incidence cao | Ticket category, chat context, repeated question |
+| Abandonment ở Provision | Quota, permission, provider error, status clarity |
+| Rating thấp dù hoàn thành | Rework, workaround, trust, handoff effort |
+| First-pass success thấp | Validation gaps, template defaults, retries |
+| Người mới gặp khó hơn | Discoverability, terminology, onboarding, docs |
 
-## 11. Dọn dẹp sau thử nghiệm
+### Triangulation
 
-Sau mỗi phiên hoặc khi kết thúc đợt thử:
+Chỉ coi một nguyên nhân là giả thuyết mạnh khi nhiều nguồn độc lập hỗ trợ: event cho thấy step bị chậm, ticket cho thấy category tương ứng và phỏng vấn mô tả cùng friction. Nếu nguồn mâu thuẫn, ghi nhận uncertainty và thu thập thêm dữ liệu.
 
-1. Xóa repository, dịch vụ, namespace và tài nguyên tạm theo quy trình của môi trường sandbox.
-2. Thu hồi tài khoản, role, token và quyền tạm; xác nhận không còn secret thử nghiệm có hiệu lực.
-3. Kiểm tra quota, pipeline runner và tài nguyên dùng chung đã trở về trạng thái bình thường.
-4. Giữ lại nhật ký đã ẩn danh, bảng tổng hợp và ghi chú sự cố theo thời hạn lưu trữ đã thông báo.
-5. Xóa bản ghi âm hoặc video khi hết thời hạn được đồng ý; hạn chế quyền truy cập vào dữ liệu còn giữ.
-6. Ghi lại phiên bản golden path và thay đổi cấu hình cần thiết để có thể tái tạo lần đo tiếp theo.
+## 21. Chọn bottleneck cần cải thiện
 
-Không xóa log vận hành cần thiết để điều tra sự cố theo chính sách của tổ chức. Nếu cần giữ log kỹ thuật, loại bỏ hoặc che thông tin định danh và secret theo quy trình bảo mật hiện hành.
+Không chọn cải tiến chỉ vì một team yêu cầu hoặc một metric đang thấp. Kết hợp mức độ ảnh hưởng, tần suất, khả năng giải quyết và rủi ro.
 
-## 12. Bài nộp và tiêu chí hoàn thành
+### Ma trận ưu tiên
 
-Nộp một thư mục hoặc bộ tài liệu gồm:
+| Tiêu chí | Câu hỏi | Điểm gợi ý |
+|---|---|---|
+| Impact | Blocker có ngăn developer đạt outcome không? | 1–5 |
+| Frequency | Bao nhiêu journey/team gặp? | 1–5 |
+| Effort | Có thể giảm bao nhiêu thời gian/toil? | 1–5 |
+| Confidence | Có nhiều nguồn evidence hỗ trợ? | 1–5 |
+| Risk | Thay đổi có nguy cơ làm yếu guardrail? | 1–5, điểm cao là rủi ro cao |
 
-| Tệp/bằng chứng | Nội dung bắt buộc |
+Có thể dùng score sơ bộ:
+
+\[
+\text{Priority score} =
+\frac{Impact \times Frequency \times Effort \times Confidence}{Risk}
+\]
+
+Đây là công cụ thảo luận, không phải công thức khách quan. Ghi rõ giả định và không dùng điểm số thay cho review kỹ thuật/security.
+
+### Áp dụng vào dataset
+
+D05 dừng ở Provision do quota và có ba support contacts; D04 gặp permission ở Provision; D08 dừng ở Approval. Đây là tín hiệu có thể ưu tiên preflight quyền/quota và làm rõ approval status. Trước khi kết luận, kiểm tra event/ticket và hỏi người dùng để xác định đây là một bottleneck chung hay ba nguyên nhân khác nhau.
+
+## 22. Viết hypothesis cho một cải tiến cụ thể
+
+Hypothesis cần nối thay đổi với hành vi và outcome có thể đo.
+
+### Ví dụ hypothesis
+
+“Với developer lần đầu tạo HTTP service, nếu portal chạy preflight quyền/quota trước khi tạo repository và hiển thị owner/next action cho approval, thì tỷ lệ journey hoàn thành tăng và support contact về permission/quota giảm, vì người dùng biết blocker trước khi bắt đầu provisioning.”
+
+### Metric cho hypothesis
+
+- **Primary:** journey completion rate.
+- **Secondary:** time-to-first-deploy, support incidence, support contacts per journey, abandonment ở Provision/Approval, CSAT.
+- **Guardrails:** policy violation, unauthorized action, false Ready, duplicate resource, production approval bypass và provider error rate.
+
+### Tiêu chí thành công
+
+Định nghĩa trước ngưỡng cải thiện có ý nghĩa cho pilot và thời gian quan sát. Ví dụ, đặt mục tiêu directional là completion tăng ít nhất 10 điểm phần trăm và support incidence giảm ít nhất 15% tương đối, đồng thời không tăng policy/security incidents. Đây là ngưỡng minh họa; team phải chọn theo baseline, sample size và risk appetite.
+
+## 23. Thiết kế experiment hoặc pilot tiếp theo
+
+Một thử nghiệm hữu ích cần có cohort, baseline, change, duration, primary metric và guardrails.
+
+### Thiết kế gợi ý
+
+- Cohort: developer lần đầu tạo HTTP service staging.
+- Control: journey hiện tại.
+- Variant: preflight quyền/quota, approval owner và status/next action rõ.
+- Phân bổ: ngẫu nhiên nếu có đủ mẫu và không ảnh hưởng vận hành; nếu không, dùng rollout theo nhóm tương đồng hoặc before/after có ghi nhận khác biệt.
+- Thời gian: đủ để bao phủ nhiều ngày làm việc và các bước có approval/provider wait.
+- Primary metric: verified journey completion rate.
+- Secondary: median time-to-ready, support incidence, abandonment by step, CSAT.
+- Guardrails: policy compliance, unauthorized access, false Ready, duplicate resources, production incident.
+
+### Kiểm soát biến nhiễu
+
+Giữ template/API version ổn định trong cohort nếu có thể. Ghi thay đổi provider capacity, quota, team staffing, holiday và incident trong thời gian thử. Nếu có thay đổi lớn giữa hai cohort, báo cáo như limitation thay vì quy toàn bộ khác biệt cho UI.
+
+### Không rollout chỉ dựa trên một metric
+
+Completion có thể tăng vì người dùng bỏ qua bước kiểm tra; time có thể giảm vì hệ thống đánh dấu Ready sớm. Chỉ chấp nhận cải tiến khi primary metric tốt lên và guardrails vẫn đạt.
+
+## 24. Theo dõi experiment theo tuần
+
+Review dữ liệu trong khi thử nghiệm để phát hiện lỗi instrumentation và rủi ro sớm. Tránh thay đổi hypothesis liên tục sau khi đã thấy kết quả.
+
+### Nhịp review
+
+- Hằng ngày: kiểm tra event loss, operation stuck, support blocker và guardrail incidents.
+- Hằng tuần: xem funnel, time-to-ready, support categories, feedback và segment.
+- Cuối pilot: khóa dataset, ghi exclusions, phân tích cohort và quyết định tiếp tục/sửa/dừng.
+
+### Khi nào dừng sớm
+
+Dừng hoặc pause variant nếu xuất hiện unauthorized access, policy bypass, false Ready nghiêm trọng, duplicate resource hoặc impact production. Việc dừng phải được ghi lại; không xóa kết quả khỏi báo cáo.
+
+## 25. Privacy và data minimization
+
+Đo trải nghiệm không cần thu thập nội dung source code, secret, token hoặc toàn bộ hội thoại hỗ trợ.
+
+### Nguyên tắc dữ liệu
+
+- Dùng actor pseudonym thay user email/name trong analytics.
+- Chỉ lưu team segment nếu cần phân tích và được phép.
+- Không ghi secret, request body nhạy cảm hoặc provider credentials.
+- Nội dung feedback tự do có thể chứa thông tin cá nhân; phân quyền, redact và đặt retention.
+- Chỉ liên kết ticket với journey bằng ID/reference được phép.
+- Thông báo mục đích đo lường và tuân theo chính sách nội bộ.
+- Giới hạn truy cập raw events; dashboard chỉ hiển thị dữ liệu tổng hợp khi phù hợp.
+- Xóa hoặc aggregate dữ liệu khi hết retention period.
+
+### Tránh giám sát cá nhân
+
+Mục tiêu là cải thiện journey và platform, không xếp hạng năng suất từng developer. Báo cáo nên tập trung vào cohort, step và friction. Nếu cần phân tích case cụ thể để hỗ trợ, giới hạn người xem và thời gian lưu theo policy.
+
+## 26. Mẫu báo cáo kết quả pilot
+
+Báo cáo nên ngắn, có denominator và phân biệt fact với interpretation.
+
+### Pilot summary
+
+| Trường | Giá trị mẫu |
 |---|---|
-| test-plan.md | Mục tiêu, nhiệm vụ, tiêu chí hoàn thành, người tham gia mục tiêu, môi trường, quy tắc đo và giới hạn phiên |
-| session-log.csv | Nhật ký ẩn danh, thời gian, hỗ trợ, kết quả và mã sự cố |
-| event-log.csv hoặc bảng mốc | Thời điểm T0–T7 và bước người tham gia bị dừng |
-| feedback.csv | Điểm F1–F6 và ý kiến mở đã ẩn danh |
-| findings.md | Chỉ số, phát hiện, bằng chứng, giới hạn dữ liệu và cải tiến ưu tiên |
-| cleanup-checklist.md | Tài nguyên đã xóa, quyền đã thu hồi và dữ liệu được lưu giữ |
+| Journey | Create HTTP service → first staging deploy |
+| Cohort | 10 developer thử nghiệm |
+| Window | 1 tuần |
+| Started | 10 |
+| Completed | 8 |
+| Completion rate | 80% |
+| Median completion time | 52.5 phút (n=8 completed) |
+| Mean completion time | 58 phút (n=8 completed) |
+| Support incidence | 60% (6/10 journeys) |
+| Support contacts | 10 (1.0/journey started) |
+| Mean CSAT | 3.7/5 (n=10 responses) |
+| Abandoned | 2/10 |
+| Top observed blockers | Provision quota/permission; approval clarity |
 
-Bài thực hành được xem là đạt khi:
+### Cấu trúc báo cáo
 
-- Kế hoạch cho phép một người khác chạy lại cùng nhiệm vụ.
-- Nhật ký có thể dùng để tính tỷ lệ hoàn thành, trung vị/P75 thời gian và nhu cầu hỗ trợ.
-- Phản hồi được giữ theo từng câu hỏi và có ý kiến mở.
-- Ít nhất một phát hiện liên kết được hành vi quan sát với chỉ số và phản hồi.
-- Đề xuất cải tiến có cách kiểm chứng sau thay đổi.
-- Tài nguyên thử và quyền tạm đã được dọn dẹp, dữ liệu được ẩn danh.
+1. **Decision question:** cần quyết định điều gì?
+2. **Scope/cohort:** ai thử, journey nào, version nào, thời gian nào?
+3. **Definitions:** start, completion, abandonment, support contact.
+4. **Results:** funnel, completion, time, support và feedback kèm denominator.
+5. **Findings:** evidence định lượng và quote/observation đã ẩn danh.
+6. **Limitations:** sample size, missing events, selection bias, version changes.
+7. **Recommendation:** cải tiến nào, owner nào, metric/guardrail nào?
+8. **Next review:** ngày/cohort tiếp theo và điều kiện rollout.
 
-## 13. Câu hỏi suy ngẫm
+### Tách fact và interpretation
 
-1. Nếu elapsed time cao nhưng active time thấp, bạn sẽ kiểm tra thành phần nào của IDP trước? Vì sao?
-2. Một người hoàn thành nhanh sau khi nhận H3 có nên được tính là hoàn thành tự phục vụ không? Bạn sẽ báo cáo trường hợp đó như thế nào?
-3. Nếu tỷ lệ hoàn thành cao nhưng F5 thấp, điều đó gợi ý điều gì về khả năng xử lý lỗi và thông báo trạng thái?
-4. Bạn sẽ làm gì để phân biệt một vấn đề trong thiết kế golden path với lỗi quyền hoặc cấu hình môi trường thử?
-5. Sau khi thay đổi catalog hoặc template, bạn sẽ giữ những điều kiện nào giống vòng thử trước để kết quả có thể so sánh?
-6. Dữ liệu nào cần được giữ để cải tiến IDP, và dữ liệu nào nên được loại bỏ vì không cần thiết hoặc có thể nhận diện người tham gia?
+Fact: “2/10 journey abandon; một ở Provision do quota, một ở Approval.”  
+Interpretation: “Preflight và approval visibility có thể giảm abandonment.”  
+Action: “Thử preflight quota và hiển thị reviewer/next action trong cohort tiếp theo.”
 
-Khi hoàn thành, nhóm nền tảng có một đường cơ sở về thời gian, mức tự phục vụ và cảm nhận của lập trình viên. Lặp lại cùng phương pháp sau mỗi thay đổi quan trọng sẽ giúp xác định liệu golden path có ngày càng dễ tìm, dễ dùng và dễ tự khôi phục khi gặp lỗi hay không.
+Không trình bày interpretation như nguyên nhân đã được chứng minh.
+
+## 27. Bài tập thực hành cho người học
+
+Dùng dataset và định nghĩa ở các phần trước, tự hoàn thành các nhiệm vụ:
+
+1. Tính completion rate và số journey abandon.
+2. Tính median/mean time-to-completion chỉ trên completed journeys.
+3. Tính support incidence, contacts per started journey và support rate theo outcome.
+4. Tính mean CSAT chung, completed và abandoned.
+5. Xác định hai điểm vướng cần điều tra trước.
+6. Nêu ít nhất ba rủi ro về chất lượng dữ liệu trong funnel minh họa.
+7. Viết một hypothesis có primary metric và hai guardrails.
+8. Đề xuất cohort/experiment tiếp theo.
+9. Viết một đoạn kết luận 5–7 câu, phân biệt fact, interpretation và action.
+
+### Câu hỏi suy nghĩ
+
+- Nếu completion rate tăng nhưng support incidence cũng tăng, bạn sẽ điều tra gì?
+- Nếu median time giảm nhưng abandoned tăng, có thể xảy ra điều gì?
+- Nếu chỉ người hoàn thành trả lời survey, điểm CSAT có thiên lệch thế nào?
+- Nếu ticketing không ghi nhận chat hỗ trợ, support demand bị đánh giá sai ra sao?
+- Nếu provider có incident trong tuần pilot, bạn xử lý so sánh cohort thế nào?
+
+## 28. Kết quả tham khảo và cách diễn giải
+
+### Kết quả định lượng
+
+- Completion: 8/10 = 80%.
+- Abandonment: 2/10 = 20%.
+- Completed time: median 52.5 phút, mean 58 phút, n=8.
+- Support incidence: 6/10 = 60%.
+- Total support contacts: 10; trung bình 1.0 contact trên mỗi journey bắt đầu.
+- Support contacts trên completed journeys: 5/8 = 0.625.
+- Support contacts trên abandoned journeys: 5/2 = 2.5.
+- CSAT trung bình: 3.7/5; completed 4.125, abandoned 2.0.
+
+### Diễn giải hợp lý
+
+Journey có completion rate 80%, nhưng 60% journey cần ít nhất một contact hỗ trợ. Hai journey abandon tập trung ở Provision và Approval, đồng thời có support demand cao. Điều này gợi ý nên kiểm tra preflight quota/permission và visibility của approval. Người hoàn thành có rating trung bình cao hơn người abandon, nhưng mẫu nhỏ và feedback tự chọn nên không thể kết luận quan hệ nhân quả.
+
+### Những điều chưa thể kết luận
+
+- Chưa chứng minh preflight sẽ tăng completion.
+- Chưa chứng minh support gây ra abandonment.
+- Chưa đủ mẫu để khẳng định trải nghiệm của toàn tổ chức.
+- Chưa thể so sánh team/template version vì dataset chưa có segment.
+- Funnel có conversion lớn hơn 100% ở một bước, cần sửa instrumentation trước khi dùng để ra quyết định.
+
+## 29. Sai lầm thường gặp khi đo pilot
+
+| Sai lầm | Hệ quả | Cách sửa |
+|---|---|---|
+| Đếm page view thay completion | Báo adoption cao giả tạo | Định nghĩa verified outcome |
+| Chỉ hỏi người hoàn thành | Bỏ qua người gặp friction nặng | Survey abandon |
+| Dùng mean duy nhất | Outlier che trải nghiệm điển hình | Báo median, mean và distribution |
+| Loại journey lỗi khỏi denominator | Completion bị thổi phồng | Giữ eligible starts, ghi exclusions |
+| Gộp elapsed với active time | Không biết chậm do thao tác hay chờ | Tách touch/wait/rework |
+| Đếm ticket thiếu chat | Support demand thấp giả | Chuẩn hóa contact across channels |
+| Không deduplicate support | Support demand cao giả | Stable support ID |
+| So sánh cohort khác version | Gán nhầm tác động | Ghi version và confounders |
+| Suy nguyên nhân từ tương quan | Đưa ra cải tiến sai | Triangulate logs/tickets/interviews |
+| Mẫu nhỏ nhưng kết luận rộng | Overclaim | Báo n, uncertainty và lặp cohort |
+| Không đo guardrails | Tăng tốc bằng cách giảm an toàn | Policy/security/reliability counter-metrics |
+| Không có owner cho action | Insight không thành cải tiến | Gán owner, deadline và review |
+
+## 30. Checklist nghiệm thu và bàn giao lab
+
+### Trước pilot
+
+- [ ] Journey có job statement, archetype và outcome rõ.
+- [ ] Start/completion/abandonment/pause có định nghĩa.
+- [ ] Cohort, template/API version và time window được ghi.
+- [ ] Metric có công thức, denominator và nguồn dữ liệu.
+- [ ] Event schema có journey ID, event ID, timestamp và step.
+- [ ] Event được phát từ nguồn có thể xác minh.
+- [ ] Support contact được deduplicate và phân loại.
+- [ ] Survey có câu hỏi trung lập cho cả completed và abandoned.
+- [ ] Privacy, access và retention được review.
+
+### Sau pilot
+
+- [ ] Completion và abandonment được tính trên đúng cohort.
+- [ ] Time-to-completion chỉ tính journey hoàn thành; censored cases báo riêng.
+- [ ] Median/mean và sample size được công bố.
+- [ ] Support incidence và contacts per journey được tách.
+- [ ] CSAT có response count và response rate.
+- [ ] Funnel được kiểm tra event loss, duplicate và ordering.
+- [ ] Segment nhỏ được diễn giải thận trọng.
+- [ ] Định lượng được đối chiếu với ticket/interview.
+- [ ] Fact, interpretation và hypothesis được phân biệt.
+- [ ] Có ít nhất một cải tiến với owner, primary metric và guardrails.
+- [ ] Có kế hoạch pilot tiếp theo và điều kiện rollout/stop.
+
+### Kết luận
+
+Lab này giúp đo IDP như một sản phẩm dựa trên công việc developer hoàn thành: từ ý định tạo service tới first staging deploy đã được xác minh. Ba nhóm dữ liệu cần được đọc cùng nhau là **thời gian hoàn thành**, **nhu cầu hỗ trợ** và **phản hồi người dùng thử**. Completion rate cho biết outcome đạt tới đâu; elapsed/active/wait time chỉ ra công sức và điểm chờ; support contacts và feedback giúp tìm friction mà event đơn thuần không giải thích được.
+
+Dữ liệu pilot không tự động nói nguyên nhân. Hãy kết hợp event timeline, ticket, quan sát và phỏng vấn; báo denominator, sample size, limitation và guardrails. Chọn một bottleneck có evidence, thử một thay đổi có hypothesis, đo lại trên cohort phù hợp và chỉ mở rộng khi completion/time-to-value cải thiện mà security, policy và reliability vẫn được giữ vững.
+
+
 

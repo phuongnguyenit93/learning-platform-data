@@ -1,486 +1,869 @@
 # Liên kết tín hiệu quan sát với dịch vụ, chủ sở hữu và môi trường
 
-## Tín hiệu chỉ hữu ích khi biết chúng thuộc về đâu
+Một Internal Developer Platform (IDP) tạo dịch vụ `billing-api` từ template chuẩn, triển khai lên `staging` và tự bật logs, metrics, distributed traces. Đội phát triển mở dashboard thấy độ trễ tăng, nhưng phát hiện một vấn đề: cả `billing-api` ở `dev` và `production` cùng xuất hiện trong một biểu đồ; alert không biết gửi cho đội nào; các logs chỉ có tên pod tạm thời, còn service catalog lưu owner bằng một định danh khác. Dữ liệu quan sát **có tồn tại**, nhưng chưa được gắn đúng với **dịch vụ, chủ sở hữu và môi trường**.
 
-Một hệ thống quan sát có thể thu thập hàng triệu log record, metric và trace mỗi ngày. Khi một request chậm hoặc một service bắt đầu trả lỗi, đội phát triển cần nhanh chóng biết tín hiệu đó thuộc ứng dụng nào, đang xảy ra ở môi trường nào và nhóm nào chịu trách nhiệm xử lý. Nếu mỗi nhóm đặt tên service, environment và owner theo cách riêng, người vận hành phải ghép thông tin thủ công giữa dashboard, log search, hệ thống triển khai và service catalog.
+Với `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, IDP được thiết kế như **một sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua **golden paths**. Service catalog mô tả dịch vụ, owner và tài nguyên; template cung cấp cấu hình mặc định; self-service API và policy kiểm soát các hành động; lớp observability phải giúp người dùng **tìm đúng tín hiệu thuộc đúng dịch vụ trong đúng bối cảnh**. Vì vậy, bài học thuộc chương **Quan sát ứng dụng** này tập trung vào một hợp đồng liên kết: **telemetry phát ra từ runtime → danh tính dịch vụ được quản lý → môi trường triển khai → owner có trách nhiệm → dashboard, alert, triage và chi phí**.
 
-Trong Internal Developer Platform (IDP), việc liên kết tín hiệu quan sát với dịch vụ, chủ sở hữu và môi trường là một phần của hợp đồng vận hành. Service catalog cung cấp định danh và quan hệ ownership; ứng dụng cùng hạ tầng phát telemetry; collector chuẩn hóa và bổ sung metadata; observability backend lưu trữ, truy vấn và cảnh báo; Developer Portal kết hợp các nguồn này để hiển thị đúng ngữ cảnh.
+Các schema, lệnh, nhãn nội bộ và địa chỉ trong bài chỉ là **minh họa thiết kế**. Chúng cần được điều chỉnh theo stack OpenTelemetry, Kubernetes, backend và catalog đang dùng, không được hiểu là một cấu hình có thể triển khai nguyên xi.
 
-Một tín hiệu quan sát có ngữ cảnh cần giúp trả lời:
+## 1. Vấn đề cốt lõi: telemetry thiếu ngữ cảnh thì khó hành động
 
-- Tín hiệu đến từ service hoặc workload nào?
-- Nó thuộc môi trường development, staging hay production?
-- Phiên bản ứng dụng và deployment nào đang tạo ra tín hiệu?
-- Nhóm nào đang sở hữu service và nhận cảnh báo?
-- Tín hiệu liên quan tới dependency hoặc thành phần hạ tầng nào?
-- Có thể đi từ cảnh báo tới log, trace, deployment event, dashboard và runbook hay không?
+Logs cho biết sự kiện nào xảy ra; metrics cho biết quy mô và xu hướng; traces cho biết đường đi và độ trễ của một yêu cầu. Nhưng khi tín hiệu không có danh tính thống nhất, người vận hành không thể trả lời đáng tin:
 
-Nếu thiếu những liên kết này, telemetry vẫn có thể được thu thập nhưng khó chuyển thành hành động. Nếu metadata sai, hệ thống có thể định tuyến cảnh báo tới nhầm nhóm hoặc khiến người dùng điều tra nhầm môi trường.
+- **Dịch vụ nào bị ảnh hưởng?** Là `billing-api` hay một background worker có tên gần giống?
+- **Môi trường nào?** Production có lỗi hay chỉ preview environment của một pull request?
+- **Ai sở hữu việc xử lý?** Platform Team, Payments Team hay đội vừa nhận chuyển giao service?
+- **Tác động người dùng đến đâu?** Latency, lỗi và saturation đang xảy ra ở workload nào, trong namespace/cluster nào?
+- **Làm sao mở dữ liệu liên quan?** Từ service catalog có nhảy đúng vào dashboard, logs và trace của service không?
+- **Có thể tin metadata không?** Owner trong log được lấy từ catalog hay do ứng dụng tự gửi, có thể giả mạo?
+- **Sau khi đổi chủ sở hữu thì sao?** Dữ liệu lịch sử nên được giải thích như thế nào?
 
-## Mô hình định danh chung cho service và telemetry
+| Thiếu liên kết | Có liên kết theo hợp đồng |
+|---|---|
+| Biểu đồ gộp `dev` và `production` | Truy vấn lọc đúng môi trường và service |
+| Log chỉ ghi pod name, mất khi pod bị thay | Log có identity bền vững của service và ngữ cảnh workload |
+| Tracing backend dùng `unknown_service` | Trace có `service.name`/namespace đúng từ golden path |
+| Alert gửi kênh chung, không rõ người trực | Alert được đối chiếu owner/on-call hiện hành |
+| Service rename làm dashboard biến mất | Catalog ID ổn định, có quy trình chuyển đổi tên/alias |
+| Một người xem được log của tenant khác | Backend phân quyền theo tenant/object, không dựa vào nhãn tự khai |
+| Không phân bổ được ingest cost | Telemetry có nguồn gắn service/team đáng tin hoặc join qua catalog |
 
-### Phân biệt service, workload, instance và environment
+**Nguyên tắc:** service catalog quản lý **ai sở hữu và vận hành**; telemetry mô tả **điều gì đã xảy ra**; hợp đồng liên kết cho phép kết hợp hai nguồn mà không coi log/metric attributes tự động là bằng chứng quyền.
 
-Một service logic có thể chạy nhiều workload và instance trong nhiều môi trường. Ví dụ, orders-api là một service; Kubernetes Deployment của nó là workload; mỗi Pod là một instance; staging và production là hai environment khác nhau.
+## 2. Chọn một danh tính dịch vụ chuẩn (*canonical service identity*)
 
-| Đối tượng | Ý nghĩa | Ví dụ |
+Tên hiển thị hữu ích nhưng dễ đổi: `billing-api` có thể được đổi thành `invoice-api`, hoặc một tên giống nhau được dùng ở hai namespace. Vì vậy nên phân biệt **identity bất biến** với **tên kỹ thuật dễ đọc**.
+
+| Thuộc tính | Ví dụ | Mục đích |
 |---|---|---|
-| Service | Thành phần phần mềm có owner và vòng đời trong catalog | orders-api |
-| Workload | Đơn vị được triển khai hoặc lập lịch trên runtime | Kubernetes Deployment orders-api |
-| Instance | Một bản chạy cụ thể của workload | Pod orders-api-7d9c |
-| Environment | Ngữ cảnh triển khai có mục đích và chính sách riêng | staging, production |
-| Deployment | Một lần triển khai artifact và cấu hình vào environment | dep-921 |
-| Release | Tập hợp thay đổi hoặc artifact được phát hành | orders-api 2.8.0 |
-| Owner | Nhóm chịu trách nhiệm về service | team-commerce |
-| Dependency | Service hoặc tài nguyên mà service sử dụng | orders-db, catalog-api |
+| `catalogEntityId` | `svc_02ac9` | ID ổn định của dịch vụ trong catalog; không dựa hoàn toàn vào tên |
+| `service.name` | `billing-api` | Tên hiển thị/kỹ thuật dùng trong OTel resource và truy vấn |
+| `service.namespace` | `payments` | Nhóm không gian tên logic để giảm trùng tên |
+| `deployment.environment.name` | `staging` | Môi trường phát sinh telemetry |
+| `service.version` | `2.4.1` | Liên hệ release và thay đổi chất lượng |
+| `clusterId` / `cluster.name` | `cluster-east-2` | Phân biệt các cluster/region khi cần |
+| `tenantId` / `organizationId` | `org-retail-01` | Biên quản trị và phân quyền multi-tenant |
+| `ownerTeamId` | `team-payments` | Đội chịu trách nhiệm; nguồn quản lý nằm ở catalog/directory |
+| `workloadId` | `deployment/billing-api` | Phân biệt deployment, worker hoặc CronJob của service |
 
-Không nên dùng hostname hoặc Pod name làm định danh service. Instance có thể bị thay thế liên tục trong khi service logic và owner vẫn giữ nguyên. Tương tự, một service có thể có nhiều deployment cùng lúc trong quá trình rolling update hoặc canary.
+Các trường `catalogEntityId`, `ownerTeamId` và `tenantId` là **thuộc tính nghiệp vụ nội bộ minh họa**. Nếu đưa vào OpenTelemetry, hãy định nghĩa tên custom tránh xung đột (ví dụ `internal.catalog.entity.id`) và công bố schema. Không gọi chúng là semantic conventions chuẩn của OpenTelemetry.
 
-Nên có một service identifier ổn định trong catalog, một quy ước environment thống nhất và định danh deployment/runtime đủ để truy ngược tới lần phát hành. Tên hiển thị có thể thay đổi; định danh máy đọc được cần ổn định hoặc có cơ chế alias khi đổi tên.
+### 2.1. Vì sao không lấy `service.name` làm khóa duy nhất?
 
-### Các thuộc tính telemetry quan trọng
+Có thể có `payments/billing-api` ở `staging` và `production`. Cũng có thể cùng một tên `worker` xuất hiện trong nhiều team. Một khóa quan sát cần được hiểu trong **scope**, chẳng hạn:
 
-OpenTelemetry Semantic Conventions cung cấp tên thuộc tính chuẩn để mô tả service, deployment và tài nguyên runtime. Một tập thuộc tính thường hữu ích gồm:
-
-| Thuộc tính | Ý nghĩa | Ví dụ |
-|---|---|---|
-| service.name | Tên service logic đang phát telemetry | orders-api |
-| service.namespace | Nhóm hoặc miền chứa service | commerce |
-| service.version | Phiên bản ứng dụng | 2.8.0 |
-| service.instance.id | Định danh instance cụ thể | orders-api-stg-7d9c |
-| deployment.environment.name | Tên environment | staging |
-| service.id | ID ổn định trong catalog nếu tổ chức định nghĩa thêm | svc-commerce-orders-api |
-| deployment.id | ID lần triển khai nếu có thể bổ sung | dep-921 |
-| k8s.namespace.name | Namespace Kubernetes | commerce-staging |
-| k8s.cluster.name | Tên cluster | dev-cluster-01 |
-| cloud.region | Region của tài nguyên cloud | ap-southeast-1 |
-
-Các thuộc tính như service.name, service.namespace, service.version, service.instance.id và deployment.environment.name có thể được gắn vào resource metadata của telemetry. Resource mô tả nguồn phát ra telemetry và được kế thừa bởi các log, metric hoặc span thuộc resource đó.
-
-service.id và deployment.id có thể là thuộc tính bổ sung theo quy ước nội bộ để liên kết trực tiếp với catalog và hệ thống delivery. Hãy định nghĩa rõ ý nghĩa, nguồn cấp và tính ổn định của chúng; không nên tạo nhiều tên trường khác nhau cho cùng một khái niệm ở các nhóm.
-
-Ví dụ cấu hình thuộc tính resource qua biến môi trường:
-
-~~~bash
-OTEL_SERVICE_NAME=orders-api
-OTEL_RESOURCE_ATTRIBUTES=service.namespace=commerce,service.version=2.8.0,deployment.environment.name=staging,service.instance.id=orders-api-stg-7d9c,service.id=svc-commerce-orders-api
+~~~text
+tenantId + catalogEntityId + environmentId + deploymentId
+                    |
+                    +-> Resource/OTel attributes
+                    +-> backend query scope
+                    +-> service catalog links
+                    +-> owner/on-call resolution
 ~~~
 
-Giá trị cụ thể cần được cung cấp bởi pipeline, deployment manifest hoặc runtime platform. Không nên để lập trình viên tự điền environment production vào cấu hình local rồi tin rằng giá trị đó phản ánh nơi ứng dụng đang chạy.
+**Catalog ID ổn định** nối các lần rename và nhiều deployment; **environment** và **deployment/cluster** phân biệt nơi phát sinh tín hiệu. Tùy nền tảng, có thể dùng `service.namespace + service.name + environment` làm khóa tìm kiếm, nhưng catalog ID/tenant scope vẫn cần để loại bỏ nhập nhằng và bảo vệ truy cập.
 
-### Resource attribute khác với span attribute
+Không nên gộp toàn bộ thuộc tính vào một chuỗi tên như `production-payments-billing-api-v2-pod123` rồi gọi đó là `service.name`. Tên thay đổi theo pod hoặc version gây phân mảnh dashboard và che giấu lịch sử.
 
-Resource attribute mô tả nguồn phát telemetry tương đối ổn định, chẳng hạn service, version, environment, container hoặc cluster. Span attribute mô tả một thao tác hoặc request cụ thể, chẳng hạn HTTP method, route, status code hoặc loại truy vấn.
+### 2.2. Service, component và deployment khác nhau
 
-Ví dụ, service.name và deployment.environment.name phù hợp ở cấp resource. http.request.method và http.response.status_code phù hợp ở cấp span hoặc log liên quan tới request. Không nên đặt request ID hoặc user ID thành resource attribute vì chúng thay đổi theo từng request và có thể làm sai ngữ nghĩa của toàn bộ telemetry từ instance.
+Một catalog entity `billing-api` có thể gồm HTTP API và background worker. Hai mô hình hợp lý:
 
-## Lấy ownership từ service catalog
+1. **Một service logical với component attribute**: dùng khi API và worker có cùng lifecycle/SLO/owner, nhưng cần bảng lọc component.
+2. **Hai service telemetry riêng cùng liên kết tới một system/catalog parent**: dùng khi API và worker vận hành, scaling và on-call khác nhau.
 
-### Catalog là nguồn sự thật cho owner
+Không có lựa chọn chung cho mọi tổ chức; **phải định nghĩa quan hệ rõ ràng**. Nếu hai workload đều dùng `service.name=billing-api` nhưng có logic metrics khác, dashboard có thể gộp sai. Nếu tách thành `billing-api` và `billing-worker`, catalog cần biết cả hai thuộc cùng sản phẩm/service system nào.
 
-Owner thường thay đổi theo cơ cấu nhóm, bàn giao sản phẩm hoặc tổ chức lại hệ thống. Nếu mỗi ứng dụng tự hard-code tên team trong cấu hình telemetry, dữ liệu ownership sẽ nhanh chóng lỗi thời. Service catalog nên là nguồn sự thật cho quan hệ service-to-team, system, tier, lifecycle và dependency.
+## 3. Service catalog là nguồn quản trị, không phải bản sao của log
 
-Ví dụ bản ghi catalog có thể mô tả:
+Catalog nên lưu thông tin đủ để trả lời: “Dịch vụ này thuộc nhóm nào, đang chạy ở đâu và khi nào có vấn đề phải liên hệ ai?”.
+
+Một bản ghi minh họa:
 
 ~~~yaml
-apiVersion: catalog.example.io/v1
-kind: Service
-metadata:
-  name: orders-api
-  id: svc-commerce-orders-api
-  owner: team-commerce
-  system: commerce
-spec:
+# Ví dụ dữ liệu catalog nội bộ, không phải schema của một sản phẩm cụ thể.
+entity:
+  id: svc_02ac9
+  kind: service
+  name: billing-api
+  namespace: payments
+  system: revenue
   lifecycle: production
-  tier: critical
-  repository: commerce/orders-api
+  ownerTeamId: team-payments
+  onCallPolicyRef: oncall://teams/payments-primary
+  sourceRepoRef: repo://payments/billing-api
+  runtimeProfiles:
+    - type: http-api
+      environment: staging
+      clusterId: cluster-east-2
+      workloadRef: k8s://payments-staging/deployment/billing-api
+    - type: http-api
+      environment: production
+      clusterId: cluster-east-1
+      workloadRef: k8s://payments-prod/deployment/billing-api
+  observability:
+    telemetryProfile: http-service-v2
+    dashboardRef: dashboard://svc_02ac9
+    logSearchRef: logs://svc_02ac9
+    traceSearchRef: traces://svc_02ac9
 ~~~
 
-Khi nhận telemetry có service.id hoặc cặp service.namespace và service.name, lớp Portal, alert router hoặc metadata enrichment có thể tra catalog để xác định owner hiện tại. Cách này tránh phải gửi team name trong mọi metric hoặc log.
+Những `Ref` chỉ là tham chiếu logic minh họa. Một đường dẫn dashboard được tạo từ catalog **không phải bằng chứng rằng người mở có quyền đọc dữ liệu**. Backend observability vẫn phải kiểm tra quyền truy cập theo team, tenant, môi trường và độ nhạy.
 
-Không phải hệ thống nào cũng có thể truy vấn catalog trực tiếp ở thời điểm ingest. Có thể đồng bộ một bản đồ service-to-owner vào alert routing hoặc metadata store. Bản đồ đó cần được cập nhật khi ownership thay đổi và có timestamp hoặc version để điều tra lịch sử.
+### 3.1. Các quan hệ catalog nên rõ ràng
 
-### Không suy owner từ hostname hoặc namespace một cách tùy tiện
+| Quan hệ | Ví dụ | Giá trị |
+|---|---|---|
+| `ownedBy` | `svc_02ac9 → team-payments` | Định tuyến alert và quyền quản trị |
+| `runsIn` | `svc_02ac9 → staging/production` | Tạo view theo environment |
+| `deployedAs` | Service → Deployment/StatefulSet/CronJob | Nối workload runtime với service |
+| `dependsOn` | `billing-api → PostgreSQL/queue` | Điều tra dependency và blast radius |
+| `providesApi` / `consumesApi` | Service → API khác | Truy vết phụ thuộc |
+| `hasTelemetryProfile` | `svc_02ac9 → http-service-v2` | Kiểm tra việc áp dụng default |
+| `hasRunbook` | Service → tài liệu xử lý sự cố | Người trực biết hành động nào cần làm |
 
-Hostname, Kubernetes namespace hoặc cloud account có thể gợi ý nơi chạy nhưng không luôn đại diện cho owner. Một namespace có thể chứa nhiều service của nhiều nhóm; một team có thể vận hành nhiều namespace. Dùng các quy tắc suy đoán như tên namespace bắt đầu bằng tên team có thể dẫn tới định tuyến sai khi quy ước thay đổi.
+Nếu catalog hỗ trợ nhiều owner (nghiệp vụ, vận hành, bảo mật), cần nói rõ **vai trò của từng owner**. Người chịu trách nhiệm phê duyệt chi phí không mặc nhiên là người trực xử lý latency production.
 
-Ưu tiên ánh xạ qua service ID hoặc catalog entity. Nếu metadata thiếu hoặc không khớp, hãy hiển thị owner là unknown/unmapped và tạo cảnh báo chất lượng dữ liệu để sửa nguồn. Không nên âm thầm gán tín hiệu cho một nhóm mặc định vì điều đó che giấu lỗi định danh.
+## 4. Metadata nào phải có trong logs, metrics và traces?
 
-### Ownership tại thời điểm hiện tại và lịch sử
+OpenTelemetry gắn các **resource attributes** với thực thể phát telemetry. Một tập hữu ích cho hầu hết service gồm:
 
-Khi một service được chuyển từ team-commerce sang team-orders, tín hiệu mới nên được định tuyến tới owner mới sau khi thay đổi có hiệu lực. Tuy nhiên, điều tra một sự cố cũ cần biết owner hoặc nhóm trực tại thời điểm đó.
+| Thuộc tính OTel hoặc custom | Nguồn đề xuất | Đặc điểm |
+|---|---|---|
+| `service.name` | Template/deployment đã đối chiếu catalog | Tên dịch vụ nhất quán |
+| `service.namespace` | Catalog/tenant namespace | Logic grouping |
+| `service.version` | Build/release metadata đã xác minh | Hỗ trợ so sánh triển khai |
+| `deployment.environment.name` | Deployment target được nền tảng cấp | Phân tách staging/production |
+| `k8s.namespace.name` | Kubernetes metadata đáng tin | Runtime context |
+| `k8s.deployment.name` / `k8s.pod.name` | Collector/agent gắn từ cluster | Drill-down cấp workload |
+| `internal.catalog.entity.id` | Catalog ID do nền tảng cấp | Join metadata bền vững |
+| `internal.platform.tenant.id` | Boundary được xác thực | Phân quyền/routing, không tin client khai |
+| `internal.platform.component` | Registry của workload | Phân biệt API/worker |
+| `internal.platform.owner.team.id` | Catalog resolution (khi cần) | Hiển thị/định tuyến; có thể đổi theo thời gian |
 
-Có thể lưu lịch sử ownership trong catalog hoặc hệ thống audit, với effective time và actor thay đổi. Alert event nên lưu team nhận cảnh báo tại thời điểm phát sinh hoặc tham chiếu tới routing decision. Không nên chỉ tra owner hiện tại rồi kết luận nhóm nào đã chịu trách nhiệm cho sự cố trong quá khứ.
+**Danh sách không phải yêu cầu phải copy mọi attribute vào mọi metric label.** Metadata ở resource, log body, span attribute và labels có cách dùng/chi phí khác nhau. Backend có thể dịch tên thuộc tính OTel sang label khác; cần kiểm tra ánh xạ của exporter/storage đang dùng.
 
-### Owner không đồng nghĩa với người nhận mọi cảnh báo
+### 4.1. Trường đáng tin và trường do ứng dụng cung cấp
 
-Owner chịu trách nhiệm về service, nhưng không phải mọi tín hiệu đều cần paging. Cảnh báo production nghiêm trọng có thể được định tuyến tới on-call rotation; cảnh báo chất lượng dữ liệu có thể tới đội Platform; cảnh báo build hoặc test có thể hiển thị cho nhóm phát triển mà không đánh thức người trực.
+- **Đáng tin hơn cho quyết định quản trị:** tenant ID do gateway/identity cấp, catalog ID do deployment pipeline chứng thực, namespace/cluster do orchestrator biết, owner từ catalog có kiểm soát.
+- **Dữ liệu tham khảo:** tên service hoặc owner do ứng dụng tự gửi trong OTLP, annotation/label mà đội phát triển có thể sửa, HTTP baggage nhận từ Internet.
 
-Nên tách các thông tin:
+Không dùng `owner.team=payments` được gửi trong telemetry làm lý do **cấp quyền đọc** logs cho một người. Nếu dựa vào nhãn tự khai để quyết định bảo mật, một ứng dụng cấu hình sai hoặc bị chiếm có thể đẩy dữ liệu sang tenant khác.
 
-- Service owner: nhóm chịu trách nhiệm sản phẩm và kỹ thuật.
-- On-call destination: lịch trực hoặc kênh nhận cảnh báo theo thời gian.
-- Platform owner: nhóm chịu trách nhiệm thành phần nền tảng dùng chung.
-- Escalation policy: quy tắc chuyển cấp khi cảnh báo không được xử lý.
+### 4.2. Quan hệ môi trường cần nhất quán
 
-Service catalog có thể lưu owner và liên kết tới on-call configuration thay vì hard-code một email hoặc Slack channel trong ứng dụng.
+Nhiều tổ chức có `dev`, `staging`, `production`, preview và sandbox. Hãy có **danh mục environment ID được quản lý**, thay vì để mỗi team gửi `prod`, `production`, `prd` theo sở thích.
 
-## Chuẩn hóa tên môi trường
+Ví dụ mapping:
 
-### Dùng một vocabulary nhất quán
-
-Environment cần có tên canonical để dashboard, metric, log, trace, deployment và alert dùng cùng một giá trị. Ví dụ:
-
-- development
-- test
-- staging
-- production
-- preview
-
-Tổ chức có thể có thêm sandbox, performance hoặc disaster-recovery. Điều quan trọng là định nghĩa rõ ý nghĩa và tránh các biến thể như prod, production, prd, live cùng xuất hiện cho một môi trường.
-
-Nếu các hệ thống cũ dùng tên khác nhau, collector hoặc lớp chuẩn hóa có thể ánh xạ về tên canonical. Không nên đổi giá trị một cách tùy tiện trong dashboard vì truy vấn lịch sử có thể bị phân mảnh.
-
-### Environment khác với region, cluster và tenant
-
-Environment trả lời “đây là môi trường nào?”. Region trả lời “tài nguyên nằm ở đâu?”. Cluster trả lời “workload chạy trên runtime nào?”. Tenant hoặc customer context trả lời “dữ liệu hoặc request thuộc phạm vi nào?”.
-
-Không nên dùng region hoặc cluster làm thay thế environment. Production có thể chạy ở nhiều region và cluster; staging cũng có thể có nhiều bản triển khai. Nếu chỉ có trường cluster, người dùng khó phân biệt staging và production khi chúng cùng nằm trong một cluster.
-
-### Preview environment có định danh riêng
-
-Preview có thể được tạo cho từng PR hoặc change request. Không nên tạo một environment name mới tùy tiện trong mọi metric label nếu số lượng preview rất lớn. Có thể dùng deployment.environment.name=preview và lưu preview ID hoặc change ID ở resource, log hoặc trace metadata theo chính sách cardinality.
-
-Nếu cần phân biệt từng preview trong dashboard, có thể dùng deployment.id hoặc preview.id trong log/trace và truy vấn chi tiết; với metric, chỉ thêm nhãn có giới hạn khi số lượng preview được kiểm soát. Khi preview bị xóa, metadata cần giúp truy vết lịch sử mà không làm tăng cardinality vô hạn.
-
-## Gắn metadata ở đâu trong pipeline telemetry
-
-### Instrumentation tại ứng dụng
-
-Ứng dụng có thể khai báo service name và version khi khởi tạo OpenTelemetry SDK. Ưu điểm là mã ứng dụng biết phiên bản và tên logic. Tuy nhiên, environment và runtime metadata nên được cung cấp bởi deployment platform để tránh cấu hình sai hoặc khác nhau giữa các nhóm.
-
-Nên xác định rõ nguồn của từng thuộc tính:
-
-| Thuộc tính | Nguồn phù hợp |
-|---|---|
-| service.name | Service metadata hoặc cấu hình ứng dụng theo contract |
-| service.namespace | Service catalog hoặc quy ước domain |
-| service.version | Build/release metadata |
-| deployment.environment.name | Deployment manifest hoặc runtime environment |
-| service.instance.id | Runtime platform hoặc process identity |
-| k8s.namespace.name | Kubernetes metadata |
-| cloud.region | Cloud resource metadata |
-| service.id | Platform/catalog binding |
-
-Nếu cả ứng dụng và collector cùng gán một thuộc tính nhưng giá trị khác nhau, cần có quy tắc ưu tiên. Không nên âm thầm giữ giá trị tùy thuộc thứ tự processor.
-
-### Enrichment tại OpenTelemetry Collector
-
-Collector có thể nhận telemetry, xử lý và chuyển tiếp tới backend. Các processor có thể chuẩn hóa resource attributes, thêm Kubernetes metadata, lọc dữ liệu nhạy cảm, batch hoặc điều chỉnh sampling.
-
-Một pipeline khái niệm:
-
-~~~mermaid
-flowchart LR
-    A[Application SDK] --> C[OpenTelemetry Collector]
-    K[Kubernetes metadata] --> C
-    D[Deployment metadata] --> C
-    C --> N[Normalize attributes]
-    N --> E[Enrich resource context]
-    E --> F[Filter and redact]
-    F --> B[Observability backend]
-    B --> P[Portal and service dashboards]
-    B --> R[Alert routing]
-    R --> O[Owner / on-call]
+~~~yaml
+environments:
+  - id: dev
+    displayName: Development
+    tier: non-production
+  - id: staging
+    displayName: Staging
+    tier: non-production
+  - id: production
+    displayName: Production
+    tier: production
+  - id: preview
+    displayName: Preview
+    tier: ephemeral
 ~~~
 
-Collector có thể bổ sung metadata từ runtime như namespace, Pod, node hoặc cluster. Với Kubernetes, processor phù hợp có thể liên kết telemetry với metadata của Pod dựa trên connection hoặc resource attributes. Cần kiểm tra quyền truy cập API Kubernetes và chỉ thu thập các thuộc tính cần thiết.
+Nếu preview cần phân biệt từng pull request, giữ `environment=preview` như **một lớp môi trường**, còn `previewInstanceId` hoặc `deploymentId` là thuộc tính riêng. Không biến mỗi preview ID thành một giá trị môi trường mới nếu làm vỡ truy vấn/chi phí/cardinality.
 
-Owner thường phù hợp hơn khi được tra từ catalog hoặc routing service thay vì cố nhúng vào mọi metric. Nếu enrichment thực hiện ở ingest, cần kiểm soát cache và cập nhật owner khi catalog thay đổi. Nếu enrichment thực hiện lúc query hoặc alert routing, cần bảo đảm lookup nhanh và có fallback rõ.
-
-### Tránh làm sai nguồn gốc telemetry
-
-Collector có thể bổ sung metadata nhưng không nên ghi đè service identity do nguồn tin cậy cung cấp bằng một giá trị suy đoán. Nếu service.name thiếu, có thể đưa telemetry vào nhóm unmapped để xử lý. Nếu service.name không khớp catalog, cần phát hiện và thông báo owner của pipeline hoặc nhóm Platform.
-
-Mọi bước enrichment cần có quy tắc kiểm tra, ghi nhận lỗi và version cấu hình. Khi một processor thay đổi cách ánh xạ environment, cần biết từ thời điểm nào dữ liệu mới dùng quy tắc mới.
-
-## Liên kết log, metric và trace
-
-### Logs: sự kiện chi tiết có ngữ cảnh
-
-Log nên có timestamp, severity, message và các trường giúp xác định service, environment, version cùng request hoặc trace liên quan. Với log có cấu trúc, nên dùng tên trường nhất quán và tránh nhúng mọi metadata vào chuỗi tự do.
-
-Ví dụ JSON log:
-
-~~~json
-{
-  "timestamp": "2026-12-01T03:04:22Z",
-  "severity": "ERROR",
-  "service.name": "orders-api",
-  "service.namespace": "commerce",
-  "service.version": "2.8.0",
-  "deployment.environment.name": "production",
-  "service.id": "svc-commerce-orders-api",
-  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
-  "span_id": "00f067aa0ba902b7",
-  "message": "Database connection timed out"
-}
-~~~
-
-Tên trường log thực tế phụ thuộc logger và backend. Nếu sử dụng OpenTelemetry Logs, trace context có thể được lưu trong các trường chuẩn của log record; nếu xuất JSON, cần quy định mapping nhất quán.
-
-Không ghi password, token, connection string đầy đủ, dữ liệu cá nhân hoặc payload nhạy cảm chỉ để tăng khả năng tìm kiếm. Log cần được lọc và phân quyền theo độ nhạy.
-
-### Metrics: số liệu tổng hợp theo service và environment
-
-Metric giúp theo dõi xu hướng và ngưỡng vận hành. Những chiều dữ liệu thường hữu ích gồm service, environment, region và một số thuộc tính workload có cardinality giới hạn.
-
-Ví dụ, metric request count có thể được nhóm theo service.name, deployment.environment.name và HTTP status class. Nhờ đó, dashboard có thể so sánh tỷ lệ lỗi của orders-api ở staging và production.
-
-Không nên đưa các giá trị thay đổi liên tục như request ID, user ID, raw URL chứa ID đơn hàng hoặc commit SHA vào metric labels. Mỗi tổ hợp label tạo một time series; cardinality cao có thể làm tăng chi phí lưu trữ và làm query chậm. Dữ liệu chi tiết nên nằm trong log hoặc trace. Exemplars có thể cung cấp liên kết từ một điểm metric tới trace tương ứng mà không cần biến trace ID thành label của mọi time series.
-
-### Traces: đường đi của một request qua nhiều service
-
-Trace phân rã một request thành các span qua service và dependency. Để trace có ý nghĩa, các service cần truyền trace context qua ranh giới HTTP, gRPC hoặc message. W3C Trace Context với traceparent là một cơ chế phổ biến để truyền ngữ cảnh.
-
-Mỗi span nên mang resource metadata của service phát ra nó và các span attributes phù hợp với thao tác. Khi trace đi qua orders-api, catalog-api và database adapter, người điều tra có thể xác định service nào tạo độ trễ và environment nào bị ảnh hưởng.
-
-Không phải mọi request đều được lấy mẫu. Sampling có thể làm trace không đầy đủ, vì vậy dashboard và hướng dẫn điều tra cần giải thích sampling policy. Với lỗi nghiêm trọng, tail-based sampling có thể ưu tiên giữ trace có lỗi hoặc latency cao nếu kiến trúc collector hỗ trợ.
-
-### Tương quan ba tín hiệu
-
-Một quy trình điều tra phổ biến:
-
-1. Alert cho biết error rate của orders-api trong production vượt ngưỡng.
-2. Dashboard hiển thị khoảng thời gian và deployment version liên quan.
-3. Người vận hành mở log đã lọc theo service, environment và thời gian.
-4. Một log record có trace ID dẫn tới trace phân tán.
-5. Trace chỉ ra span gọi database bị timeout.
-6. Service catalog cho biết owner của orders-api và owner của database dependency.
-7. Deployment view cho biết cấu hình connection pool vừa thay đổi ở release gần nhất.
-
-Các liên kết này giảm thời gian chuyển giữa nhiều công cụ và giúp nhóm đi từ triệu chứng tới phạm vi nguyên nhân khả dĩ.
-
-## Thiết kế dashboard theo service và environment
-
-### Trang tổng quan service
-
-Một trang service trong Developer Portal nên là điểm vào chung cho thông tin vận hành. Có thể hiển thị:
-
-- Tên, mô tả, owner, system và tier.
-- Các environment đang có deployment.
-- Phiên bản, commit và deployment ID theo từng environment.
-- Health summary và thời điểm cập nhật cuối.
-- Request rate, error rate, latency và saturation.
-- Dependency cùng trạng thái liên quan.
-- Cảnh báo đang mở và lịch sử incident.
-- Liên kết tới log, trace, dashboard chi tiết và runbook.
-
-Thông tin owner nên lấy từ catalog. Nếu service chưa có owner hoặc mapping telemetry không hợp lệ, trang cần hiển thị rõ trạng thái cần bổ sung metadata thay vì gán mặc định.
-
-### Dashboard so sánh môi trường
-
-Dashboard so sánh giúp phát hiện lỗi chỉ xuất hiện ở một environment. Ví dụ, cùng một service version có error rate thấp ở staging nhưng cao ở production. Có thể xem thêm traffic volume, dependency endpoint, config revision, region và deployment time.
-
-Không nên so sánh hai môi trường mà không xét khác biệt về traffic, dữ liệu và cấu hình. Một môi trường staging có ít traffic không chứng minh service chịu được tải production. Dashboard nên hiển thị những khác biệt quan trọng để người xem diễn giải đúng.
-
-### Service map và dependency view
-
-Service map có thể dựng từ quan hệ trong catalog, trace hoặc service mesh. Catalog thể hiện dependency đã khai báo; trace thể hiện đường đi quan sát được trong một khoảng thời gian; service mesh có thể cung cấp thông tin kết nối ở runtime.
-
-Ba nguồn có thể khác nhau. Một dependency được khai báo có thể chưa có traffic trong khoảng quan sát; một kết nối quan sát được có thể là health check hoặc telemetry chứ không phải dependency nghiệp vụ. Portal nên phân biệt declared và observed relationship, kèm thời điểm dữ liệu.
-
-Khi có sự cố, service map giúp xác định dependency phía sau hoặc consumer phía trước. Quyền xem topology cần được kiểm soát vì nó có thể tiết lộ cấu trúc nội bộ.
-
-## Định tuyến cảnh báo theo service owner và environment
-
-### Alert cần có nhãn định danh
-
-Một alert có thể mang các thuộc tính:
-
-- service ID hoặc service name.
-- environment.
-- severity.
-- alert rule hoặc SLI liên quan.
-- deployment/release ID nếu có.
-- owner hoặc routing key.
-- runbook reference.
-
-Owner có thể được bổ sung từ catalog hoặc alert routing service. Nên dùng service ID ổn định làm khóa ánh xạ. Không nên định tuyến chỉ dựa vào tên hiển thị hoặc chuỗi hostname.
-
-### Phân biệt cảnh báo theo môi trường
-
-Một lỗi ở development thường không cần paging như lỗi production. Có thể áp dụng chính sách:
-
-| Environment | Cách xử lý tham khảo |
-|---|---|
-| development | Hiển thị trên dashboard hoặc thông báo cho người tạo workspace |
-| test | Gắn với pipeline/test result, thường không paging on-call |
-| preview | Gửi trạng thái tới PR hoặc owner của change, có TTL |
-| staging | Thông báo cho nhóm release/QA khi ảnh hưởng release gate |
-| production | Định tuyến theo severity, service owner và on-call policy |
-
-Đây là quy ước tham khảo. Tổ chức cần định nghĩa severity, thời gian phản hồi và escalation phù hợp với dịch vụ. Không nên chỉ dựa vào environment để quyết định mức nghiêm trọng; một hệ thống test dùng chung có thể ảnh hưởng nhiều nhóm và cần cảnh báo nhanh.
-
-### Routing và escalation
-
-Alert router có thể thực hiện:
-
-1. Đọc service ID và environment từ alert labels.
-2. Tra owner và on-call destination từ catalog hoặc routing directory.
-3. Áp dụng severity và thời gian hoạt động.
-4. Gửi tới kênh phù hợp.
-5. Chuyển cấp nếu alert không được acknowledge theo chính sách.
-6. Ghi lại routing decision và destination đã chọn.
-
-Nếu không tìm được owner, alert không nên bị loại bỏ. Có thể chuyển tới nhóm Platform hoặc hàng đợi ownership-unmapped để xử lý. Cần theo dõi số lượng alert không có owner vì đây là dấu hiệu chất lượng metadata kém.
-
-### Tránh alert fatigue
-
-Nhiều alert trùng lặp hoặc không có hành động rõ sẽ khiến người trực bỏ qua cảnh báo. Nên dùng alert dựa trên triệu chứng ảnh hưởng người dùng hoặc SLO, gom nhóm theo service/environment và liên kết với runbook.
-
-Không nên tạo một alert cho mọi metric. Metric có thể dùng để phân tích; alert cần biểu thị điều kiện cần hành động. Alert rule cũng cần owner, mô tả, severity, cửa sổ đánh giá và điều kiện resolve rõ ràng.
-
-## Đảm bảo chất lượng metadata và phát hiện telemetry không được ánh xạ
-
-### Kiểm tra metadata khi deploy
-
-Platform có thể kiểm tra các trường bắt buộc trước khi cho phép deployment:
-
-- Service ID tồn tại trong catalog.
-- Owner hợp lệ và còn hoạt động.
-- Environment nằm trong vocabulary được hỗ trợ.
-- Service name khớp với catalog binding.
-- Version hoặc artifact digest được cung cấp.
-- Deployment ID được tạo và liên kết với release.
-
-Không phải mọi workload tạm thời đều cần đăng ký như service độc lập, nhưng chúng cần có parent service hoặc owner reference để định tuyến và quản lý vòng đời.
-
-### Theo dõi unmapped telemetry
-
-Collector hoặc backend có thể phát hiện telemetry thiếu service.name, environment không hợp lệ hoặc service ID không tìm thấy trong catalog. Nên đưa các bản ghi này vào một nhóm riêng và tạo báo cáo theo source, repository, namespace hoặc deployment.
-
-Một quy trình khắc phục:
-
-1. Xác định nguồn telemetry và workload phát ra.
-2. Kiểm tra instrumentation và deployment metadata.
-3. Đối chiếu service identity với catalog.
-4. Sửa pipeline/template hoặc collector mapping ở nguồn.
-5. Xác minh telemetry mới được gắn đúng.
-6. Theo dõi tỷ lệ unmapped giảm sau thay đổi.
-
-Không nên âm thầm gán mọi telemetry thiếu metadata vào một service mặc định. Cách đó khiến dashboard có vẻ đầy đủ nhưng dữ liệu không còn đáng tin.
-
-### Quản lý thay đổi tên và chuyển ownership
-
-Khi service đổi tên, cần giữ alias hoặc mapping từ ID cũ tới ID mới trong thời gian chuyển đổi. Khi owner thay đổi, catalog và routing directory cần cập nhật theo effective time. Dashboard lịch sử nên giữ service identity và owner context phù hợp với thời điểm phát sinh.
-
-Nếu thay đổi environment naming, cần migration truy vấn và dashboard. Nếu không, metric lịch sử có thể bị chia thành nhiều nhóm như prod và production, làm sai biểu đồ xu hướng.
-
-## Bảo mật và quyền riêng tư của telemetry
-
-Telemetry có thể chứa URL, user identifiers, payload, stack trace, database statement hoặc thông tin topology. Liên kết metadata không có nghĩa mọi người dùng đều được xem mọi dữ liệu.
-
-Các nguyên tắc nên áp dụng:
-
-- Phân quyền theo service, team, environment và loại dữ liệu.
-- Tách quyền xem dashboard tổng quan khỏi quyền đọc log/trace chi tiết.
-- Không thu thập secret, access token, password hoặc payload nhạy cảm.
-- Mask hoặc loại bỏ dữ liệu cá nhân trước khi lưu nếu không cần cho mục đích vận hành.
-- Mã hóa telemetry khi truyền và khi lưu.
-- Giới hạn retention theo loại dữ liệu và yêu cầu tổ chức.
-- Audit việc truy cập log, trace và dashboard nhạy cảm khi cần.
-- Bảo vệ collector credentials và quyền truy cập metadata API.
-- Giới hạn cardinality và tránh đưa thông tin nhạy cảm vào metric labels.
-
-Một developer có thể xem error rate production của service mình nhưng không nhất thiết có quyền đọc request payload chứa dữ liệu khách hàng. Portal phải truyền quyền truy cập nhất quán tới backend observability, không chỉ ẩn liên kết ở giao diện.
-
-## Ví dụ xuyên suốt: liên kết telemetry của orders-api
-
-Giả sử orders-api chạy trên Kubernetes ở staging và production, do team-commerce sở hữu. Ứng dụng phát log, metric và trace qua OpenTelemetry Collector.
-
-**1. Định danh service:** Catalog có service ID svc-commerce-orders-api, service name orders-api, namespace commerce và owner team-commerce. Deployment pipeline cung cấp version 2.8.0, commit SHA và deployment ID cho từng environment.
-
-**2. Gắn resource metadata:** Ứng dụng khai báo service.name, service.namespace và service.version. Deployment manifest cung cấp deployment.environment.name cùng service.id. Kubernetes metadata processor bổ sung namespace, cluster và Pod identity.
-
-**3. Thu thập telemetry:** Collector nhận OTLP, chuẩn hóa thuộc tính, bổ sung runtime metadata và lọc trường nhạy cảm. Log record giữ trace ID/span ID; metric dùng nhãn service và environment có cardinality giới hạn; trace truyền context qua catalog-api và database adapter.
-
-**4. Ánh xạ owner:** Portal và alert router tra service ID trong catalog để tìm team-commerce và on-call destination. Owner không cần được lặp lại trong mọi metric series.
-
-**5. Hiển thị:** Trang orders-api cho thấy staging và production riêng biệt, cùng version, deployment ID, health summary, dependency và liên kết dashboard. Người xem có thể lọc log/trace theo quyền.
-
-**6. Cảnh báo:** Error rate production vượt ngưỡng SLO. Alert mang service ID, environment và severity. Router gửi tới on-call của team-commerce, kèm runbook và dashboard. Một cảnh báo test không paging production on-call.
-
-**7. Khắc phục metadata:** Một Pod mới phát telemetry thiếu environment. Collector đưa dữ liệu vào nhóm unmapped; Platform phát hiện deployment template thiếu binding, sửa template và xác minh telemetry sau đó được gắn đúng.
-
-Sơ đồ dưới đây thể hiện mối liên kết giữa catalog, runtime metadata và observability:
+## 5. Luồng liên kết: từ service catalog qua runtime đến hệ thống quan sát
 
 ~~~mermaid
 flowchart TD
-    Catalog[Service Catalog: service ID and owner] --> Map[Identity and ownership mapping]
-    Deploy[Deployment pipeline: version and environment] --> Runtime[Application runtime]
-    Runtime --> SDK[OpenTelemetry SDK]
-    K8s[Kubernetes metadata] --> Collector[OpenTelemetry Collector]
-    SDK --> Collector
-    Collector --> Backend[Logs, metrics and traces backend]
-    Map --> Portal[Developer Portal]
-    Backend --> Portal
-    Backend --> Alerts[Alert router]
-    Map --> Alerts
-    Alerts --> OnCall[Service owner / on-call]
+    A["Service catalog: ID, owner, environment policy"] --> B["Golden-path template + deployment pipeline"]
+    B --> C["Inject verified resource attributes"]
+    C --> D["Application emits logs / metrics / traces"]
+    D --> E["Node agent / OpenTelemetry Collector"]
+    E --> F["Normalize and enrich workload metadata"]
+    F --> G["Logs / metrics / traces backends"]
+    A --> H["Owner/on-call resolver and access policy"]
+    G --> I["Catalog observability links / dashboards"]
+    H --> I
+    G --> J["Alerts with stable service identity"]
+    H --> K["Route alert to current owner/on-call"]
+    J --> K
+    L["Reconciliation job"] --> A
+    L --> G
+    L --> F
 ~~~
 
-## Đo lường chất lượng liên kết telemetry
+Giải pháp vận hành cần ít nhất ba tuyến:
 
-Đội Platform cần theo dõi chất lượng metadata, khả năng truy vấn và hiệu quả định tuyến, không chỉ tổng số telemetry đã ingest.
+1. **Control plane:** catalog, IAM, service registry, deployment records, ownership/on-call và telemetry profile.
+2. **Data plane:** application logs/metrics/traces, agent, Collector, exporter, backend.
+3. **Query/operation plane:** dashboard, search, SLO, alert routing, runbook và kiểm tra chất lượng metadata.
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+**Không đưa API catalog vào đường xử lý nóng của từng request ứng dụng** chỉ để truy owner. Mapping nên được cung cấp qua deployment metadata, cache có TTL hoặc enrich tại ingest/query với cơ chế chịu lỗi. Nếu catalog tạm không khả dụng, service vẫn cần phát telemetry với identity đã được cấp; quá trình gắn owner/alert có thể retry hoặc phát cảnh báo missing metadata.
+
+### 5.1. Một kiến trúc hợp lý cho self-service
+
+Khi người dùng tạo service từ template:
+
+1. API tạo `catalogEntityId`, xác định `ownerTeamId` và namespace.
+2. Template nhận service identity được cấp; repository có instrumentation/bootstrap mặc định.
+3. Pipeline build gắn `service.version`; pipeline deploy gắn môi trường và runtime mapping.
+4. Workload nhận cấu hình OTel hợp lệ; agent/Collector lấy Kubernetes metadata và chuyển telemetry.
+5. Backend có cách lọc theo `catalogEntityId` hoặc bộ khóa được chuẩn hóa.
+6. Portal lấy owner/links từ catalog, tạo dashboard đúng service/environment.
+7. Alert mang **stable service identity** để resolver định tuyến tới on-call hiện hành.
+8. Reconciler tìm sai khác giữa catalog, deployment và telemetry thật.
+
+Phần khó nhất là **bảo đảm metadata ở từng bước có cùng nguồn thẩm quyền**, không phải việc thêm một cột owner vào dashboard.
+
+## 6. Sinh cấu hình qua golden path và deployment
+
+Template có thể gắn các biến môi trường cho OTel SDK/agent. Ví dụ service đã được catalog và pipeline xác minh:
+
+~~~yaml
+# Trích đoạn Kubernetes Deployment minh họa; không phải manifest hoàn chỉnh.
+containers:
+  - name: billing-api
+    image: registry.example.internal/billing-api:2.4.1
+    env:
+      - name: OTEL_SERVICE_NAME
+        value: "billing-api"
+      - name: OTEL_RESOURCE_ATTRIBUTES
+        value: "service.namespace=payments,service.version=2.4.1,deployment.environment.name=staging,internal.catalog.entity.id=svc_02ac9,internal.platform.component=http-api"
+      - name: OTEL_EXPORTER_OTLP_PROTOCOL
+        value: "http/protobuf"
+      - name: OTEL_EXPORTER_OTLP_ENDPOINT
+        value: "http://127.0.0.1:4318"
+      - name: OTEL_TRACES_EXPORTER
+        value: "otlp"
+      - name: OTEL_METRICS_EXPORTER
+        value: "otlp"
+~~~
+
+`127.0.0.1:4318` chỉ đúng khi có **Collector sidecar trong cùng pod** hoặc endpoint local tương đương. Nếu runtime dùng Collector service trong cluster, phải cấu hình endpoint và authentication/routing thích hợp. Tên biến OTel và cách SDK đọc chúng phụ thuộc ngôn ngữ/phiên bản đã pin; template phải có integration test.
+
+**Không đặt secret hay access token vào `OTEL_RESOURCE_ATTRIBUTES`.** Không đưa `ownerTeamId` vào biến môi trường tự do rồi coi đó là bằng chứng phân quyền; nếu sử dụng để hiển thị, cần xác minh bằng nguồn catalog hiện hành.
+
+### 6.1. Admission/deployment guardrails
+
+Pipeline nên kiểm tra:
+
+- Catalog ID có tồn tại, thuộc đúng tenant/service và người deploy có quyền.
+- Môi trường deploy được chọn từ danh mục hợp lệ, không nhận `production` chỉ vì một biến client.
+- Tên service và namespace tuân quy ước, không xung đột với service đã đăng ký.
+- Phiên bản image/release gắn được với commit hoặc artifact.
+- Telemetry profile phù hợp workload type (HTTP, worker, batch, cron).
+- Pod labels/annotations phục vụ enrichment được **policy kiểm soát**, không cho workload giả mạo identity của team khác.
+- Tất cả env/namespace có đường tới telemetry Collector an toàn, không lộ token backend.
+
+Một preflight chỉ giúp báo lỗi sớm; admission/deployment controller và backend vẫn phải thực thi guardrail.
+
+## 7. Enrich metadata bằng Kubernetes và OpenTelemetry Collector
+
+Ứng dụng không nhất thiết biết `k8s.pod.name`, node ID hay workload owner. Collector/agent có thể gắn metadata này từ nguồn orchestration đáng tin.
+
+Ví dụ cấu hình rút gọn với `k8sattributes` processor và OTLP receiver:
+
+~~~yaml
+# Ví dụ ý tưởng cho OpenTelemetry Collector distribution có k8sattributes.
+# Cần RBAC Kubernetes, version compatibility, network policy và exporter auth.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: "0.0.0.0:4317"
+      http:
+        endpoint: "0.0.0.0:4318"
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+  k8sattributes:
+    auth_type: serviceAccount
+    passthrough: false
+    extract:
+      metadata:
+        - k8s.namespace.name
+        - k8s.pod.name
+        - k8s.deployment.name
+        - k8s.node.name
+  batch:
+    timeout: 5s
+
+exporters:
+  otlp/central:
+    endpoint: "telemetry-gateway.platform.svc.cluster.local:4317"
+    tls:
+      insecure: false
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, k8sattributes, batch]
+      exporters: [otlp/central]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, k8sattributes, batch]
+      exporters: [otlp/central]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, k8sattributes, batch]
+      exporters: [otlp/central]
+~~~
+
+Đây **không phải cấu hình production hoàn chỉnh**: Collector lắng nghe trên `0.0.0.0` phải được bảo vệ bằng network policy và xác thực phù hợp; RBAC `k8sattributes` cần quyền đọc pod/namespace/metadata được giới hạn; exporter cần CA và xác thực với gateway. Nếu Collector nhận dữ liệu qua proxy/gateway, việc ghép pod theo IP nguồn có thể không chính xác: cần thiết kế **pod association** đáng tin theo mô hình triển khai và kiểm thử.
+
+`k8sattributes` thêm metadata Kubernetes; nó **không tự biết owner nghiệp vụ trong service catalog**. Owner nên được resolve tại tầng quản lý hoặc join query/alert routing. Nếu cần copy metadata catalog vào telemetry, nên dùng ánh xạ được cấp từ nguồn đáng tin, không đọc tùy ý nhãn pod rồi coi là chủ sở hữu có thẩm quyền.
+
+### 7.1. Logs từ stdout không tự xuất hiện trong OTLP logs
+
+Một service ghi JSON vào `stdout/stderr` cần **node log agent hoặc receiver đọc container logs**. Pipeline `logs` ở ví dụ chỉ tiếp nhận OTLP logs; nó **không tự đọc stdout**. Nếu ứng dụng vừa gửi OTLP logs trực tiếp vừa được node agent thu lại cùng bản ghi, phải tránh duplicate ingestion.
+
+### 7.2. Quy tắc ưu tiên khi metadata mâu thuẫn
+
+Ví dụ ứng dụng phát `service.name=payment-api` nhưng deployment mapping chỉ ra catalog `svc_02ac9=billing-api`.
+
+Một chiến lược an toàn là:
+
+1. Giữ **raw reported value** trong khu vực diagnostic được kiểm soát nếu cần điều tra.
+2. Gắn **verified service identity** từ nguồn admission/deployment cho indexing/authorization.
+3. Ghi sự kiện `TELEMETRY_IDENTITY_MISMATCH` và cảnh báo người sở hữu template/deployment.
+4. Không trộn data vào `payment-api` chỉ vì ứng dụng gửi nhãn đó.
+5. Tránh tự động xóa toàn bộ telemetry nếu có thể **quarantine/routing theo identity đáng tin**, đồng thời không để dữ liệu rò giữa tenant.
+
+Cơ chế cụ thể tùy mô hình backend, nhưng **thứ tự tin cậy** phải được công bố và kiểm thử. Không có một processor OTel nào tự giải quyết toàn bộ bài toán identity và quyền.
+
+## 8. Liên kết logs: từ một sự kiện đến owner và môi trường
+
+Một log có cấu trúc sau khi enrich có thể trông như:
+
+~~~json
+{
+  "timestamp": "2026-12-01T09:25:30.100Z",
+  "severity": "ERROR",
+  "message": "database_query_timed_out",
+  "error": {
+    "code": "DB_TIMEOUT",
+    "type": "TimeoutError"
+  },
+  "resource": {
+    "service.name": "billing-api",
+    "service.namespace": "payments",
+    "deployment.environment.name": "staging",
+    "service.version": "2.4.1",
+    "internal.catalog.entity.id": "svc_02ac9",
+    "k8s.namespace.name": "payments-staging",
+    "k8s.pod.name": "billing-api-7d9f-abc"
+  },
+  "trace_id": "4c7a1d94a71b4b3097157ca6d946aa31",
+  "span_id": "e44f1dc403a1b2d3"
+}
+~~~
+
+Schema này minh họa **dữ liệu đã được backend/Collector chuẩn hóa**; OpenTelemetry native log record không nhất thiết có object JSON `resource` theo đúng hình này.
+
+### 8.1. Những truy vấn cần hỗ trợ
+
+Một người dùng mở service catalog, chọn `billing-api` và `staging`. Log search nên lọc ít nhất:
+
+~~~text
+tenant = org-retail-01          # nếu backend dùng tenant scope riêng
+catalog.entity.id = svc_02ac9
+deployment.environment.name = staging
+timestamp in [start, end]
+severity >= WARN
+~~~
+
+Các field/query syntax là **khái niệm**, không thuộc một log backend cụ thể. Bước quan trọng là scope theo tenant/object được **server xác minh**, chứ không chỉ là URL có chuỗi query dễ thay.
+
+### 8.2. Trace correlation mà không lộ dữ liệu nhạy cảm
+
+- Log thêm `trace_id`/`span_id` khi có active context để nhảy sang trace tương ứng.
+- Không thêm `userId` hoặc `fullRequestBody` chỉ để log “dễ tìm”; có thể tạo error code và correlation ID an toàn.
+- Không dùng `trace_id` làm metric label.
+- Client ngoài Internet có thể tự gửi `traceparent`; header trace **không cấp quyền** xem log/trace.
+- Debug log và trace chi tiết phải chịu retention, redaction và phân quyền riêng.
+
+Khi log thiếu trace ID (ví dụ startup task), log vẫn phải có service/environment; không mặc định log đó “vô chủ”.
+
+## 9. Liên kết metrics: query đúng service, không bùng nổ cardinality
+
+Metrics thường được truy vấn tổng hợp. Để dashboard đáng tin, cần chuẩn hóa service identity và environment ở resource/labels với quy tắc cardinality rõ ràng.
+
+| Nhãn hoặc thuộc tính | Có nên dùng làm dimension mặc định? | Lý do |
 |---|---|---|
-| Service identity coverage | Tỷ lệ telemetry có service identity hợp lệ | Phát hiện service thiếu metadata |
-| Environment coverage | Tỷ lệ telemetry có environment canonical | Phát hiện dữ liệu không phân biệt được môi trường |
-| Catalog mapping success | Tỷ lệ service ID ánh xạ được tới entity | Đo chất lượng tích hợp catalog |
-| Ownership coverage | Tỷ lệ service có owner hợp lệ | Phát hiện service chưa có nhóm chịu trách nhiệm |
-| Unmapped telemetry rate | Tỷ lệ tín hiệu thiếu hoặc sai mapping | Theo dõi lỗi instrumentation và collector |
-| Telemetry freshness | Độ trễ từ lúc phát sinh tới lúc hiển thị | Đánh giá khả năng quan sát gần thời gian thực |
-| Alert routing success | Tỷ lệ alert được định tuyến tới destination hợp lệ | Phát hiện routing rule hoặc ownership lỗi |
-| Trace-log correlation rate | Tỷ lệ log/trace có thể liên kết khi cần | Đánh giá khả năng điều tra request |
-| Metric cardinality | Số time series và tốc độ tăng | Kiểm soát chi phí và hiệu năng backend |
-| Time to identify owner | Thời gian xác định nhóm chịu trách nhiệm | Đo hiệu quả của catalog integration |
+| `service.name`, `service.namespace` | Có | Nhóm theo service |
+| `deployment.environment.name` | Có | Phân biệt staging/production |
+| `http.request.method`, route template, status class | Có, với allowlist | So sánh traffic/lỗi/latency |
+| `internal.catalog.entity.id` | Có thể, nếu backend/chi phí cho phép | Nối đến catalog identity ổn định |
+| `ownerTeamId` | Cân nhắc join ở query/alert | Owner thay đổi; label lặp hoặc gây churn |
+| `service.version` | Có chọn lọc | Phân tích rollout, tăng series theo release |
+| `pod.name` / pod UID | Chỉ dashboard cấp workload cần thiết | Số pod churn và cardinality |
+| `requestId` / `traceId` / `userId` | **Không** làm nhãn metrics mặc định | Cardinality cao, nguy cơ lộ dữ liệu |
+| Full URL, raw SQL, raw error message | **Không** | Không giới hạn giá trị và thường nhạy cảm |
 
-Không nên tối ưu coverage bằng cách gán metadata giả hoặc owner mặc định. Một tỷ lệ mapping cao nhưng sai có thể nguy hiểm hơn việc đánh dấu rõ dữ liệu chưa được ánh xạ. Nên đo cả độ chính xác, freshness và khả năng xử lý các trường hợp unmapped.
+### 9.1. Truy vấn ví dụ cho dashboard service
 
-## Những sai lầm thường gặp
+Sau khi exporter ánh xạ OpenTelemetry HTTP duration histogram sang một schema Prometheus-compatible, có thể có series minh họa `http_server_request_duration_seconds_bucket` và labels `service_name`, `deployment_environment_name`. Tên thực tế **phụ thuộc semantic convention, exporter và backend**, không phải tên bảo đảm tồn tại ở mọi cluster.
 
-- **Dùng Pod name làm service identity**: Pod thay đổi liên tục và làm dữ liệu phân mảnh. Hãy dùng service name ổn định, tách instance ID.
-- **Mỗi nhóm tự đặt tên environment**: dashboard bị chia thành prod, prd, production và live. Hãy chuẩn hóa vocabulary.
-- **Hard-code owner trong ứng dụng**: ownership lỗi thời sau khi bàn giao. Hãy lấy owner từ catalog hoặc routing directory.
-- **Suy owner từ namespace hoặc hostname**: quan hệ không luôn một-một. Hãy dùng service ID và mapping có kiểm tra.
-- **Gộp environment với region hoặc cluster**: không phân biệt được production ở nhiều vùng. Hãy lưu từng chiều riêng.
-- **Đưa request ID hoặc user ID vào metric labels**: cardinality tăng nhanh. Hãy dùng log/trace và exemplars cho liên kết chi tiết.
-- **Dùng cùng một status cho deployment và health**: deploy hoàn tất có thể bị hiểu nhầm là service khỏe. Hãy tách trạng thái rollout và sức khỏe runtime.
-- **Không truyền trace context qua service boundary**: trace bị đứt khi đi qua dependency. Hãy chuẩn hóa propagation.
-- **Định tuyến mọi cảnh báo tới service owner**: cảnh báo test có thể làm nhiễu on-call production. Hãy xét environment, severity và alert purpose.
-- **Gán owner mặc định cho telemetry unmapped**: che giấu lỗi metadata. Hãy đưa vào hàng đợi unmapped và xử lý tại nguồn.
-- **Không lưu lịch sử ownership**: điều tra sự cố cũ có thể quy trách nhiệm sai. Hãy lưu effective time hoặc routing decision.
-- **Mở quyền đọc toàn bộ log/trace qua Portal**: có thể lộ dữ liệu nhạy cảm. Hãy áp dụng quyền ở backend observability.
+Ví dụ p95 trong 5 phút:
 
-## Checklist liên kết tín hiệu quan sát
+~~~promql
+histogram_quantile(
+  0.95,
+  sum by (le, service_name, deployment_environment_name) (
+    rate(http_server_request_duration_seconds_bucket{
+      service_name="billing-api",
+      deployment_environment_name="staging"
+    }[5m])
+  )
+)
+~~~
 
-- [ ] Service có định danh ổn định trong catalog.
-- [ ] service.name và service.namespace theo quy ước chung.
-- [ ] service.version gắn với release hoặc artifact đã triển khai.
-- [ ] deployment.environment.name dùng vocabulary canonical.
-- [ ] Service instance, workload, deployment, cluster và region được phân biệt.
-- [ ] service.id hoặc khóa mapping liên kết telemetry với catalog.
-- [ ] Owner được lấy từ nguồn sự thật và có lịch sử thay đổi khi cần.
-- [ ] On-call destination được quản lý riêng với service owner.
-- [ ] Resource attributes và span attributes được dùng đúng ngữ nghĩa.
-- [ ] Collector enrichment có quy tắc ưu tiên, quyền và xử lý unmapped.
-- [ ] Logs, metrics và traces có thể tương quan bằng trace context.
-- [ ] Metric labels có cardinality giới hạn.
-- [ ] Dashboard cho phép lọc theo service và environment, có version/deployment context.
-- [ ] Alert routing xét service, environment, severity và owner.
-- [ ] Có quy trình phát hiện và khắc phục telemetry thiếu hoặc sai metadata.
-- [ ] Quyền đọc telemetry, masking và retention phù hợp với độ nhạy dữ liệu.
+Ví dụ rate request:
 
-Liên kết tín hiệu quan sát với dịch vụ, chủ sở hữu và môi trường giúp telemetry trở thành ngữ cảnh vận hành có thể hành động. Khi service identity ổn định, environment được chuẩn hóa, ownership lấy từ catalog và log/metric/trace được tương quan, lập trình viên có thể tìm đúng thông tin còn đội Platform định tuyến cảnh báo và cải thiện chất lượng dữ liệu trên toàn nền tảng.
+~~~promql
+sum(
+  rate(http_server_request_duration_seconds_count{
+    service_name="billing-api",
+    deployment_environment_name="staging"
+  }[5m])
+)
+~~~
+
+Các biểu thức giả định metrics classic histogram với `_bucket` và `_count` theo schema đã chọn. Nếu backend dùng native histogram hoặc tên/nhãn khác, query phải đổi tương ứng. Đặc biệt, một tên service không duy nhất giữa các tenant/namespace: trong hệ thống thật, **query phải thêm scope được backend xác thực**, chẳng hạn catalog entity ID/tenant hoặc một selector đáng tin khác.
+
+### 9.2. Query owner ở thời điểm hiện tại hay tại thời điểm phát sinh?
+
+Hai câu hỏi khác nhau:
+
+- “**Ai đang chịu trách nhiệm xử lý alert ngay bây giờ?**” → dùng owner/on-call **hiện hành** từ catalog.
+- “**Đội nào sở hữu service lúc sự cố xảy ra tháng trước?**” → cần lịch sử owner theo thời gian, không chỉ owner hiện tại.
+
+Nếu đưa `ownerTeamId` vào metrics rồi owner đổi, metric series bị chia theo team cũ/mới. Điều đó có thể đúng cho một số báo cáo lịch sử nhưng gây khó cho dashboard service liên tục. Một giải pháp thường sạch hơn là metrics giữ **catalogEntityId** ổn định và query/alert/cost analytics **join với owner history** theo mục đích.
+
+## 10. Liên kết distributed traces và dependency graph
+
+Distributed tracing có thêm bài toán: một yêu cầu đi qua **nhiều dịch vụ và môi trường**. Mỗi span cần thể hiện đúng thực thể tạo span; không sao chép `service.name` của service đầu vào cho mọi downstream span.
+
+~~~mermaid
+flowchart LR
+    A["billing-api / staging"] --> B["auth-service / staging"]
+    A --> C["PostgreSQL / staging"]
+    A --> D["billing-worker / staging"]
+    D --> E["notification-api / staging"]
+~~~
+
+Mỗi service/worker có `service.name`, namespace và deployment environment của **chính nó**; trace ID liên kết các thao tác. Catalog dependency graph có thể được bổ sung bằng topology quan sát từ traces, nhưng một dependency chỉ xuất hiện trong traffic **không tự động chứng minh quan hệ sở hữu hay contract chính thức**.
+
+### 10.1. Async traces và identity ổn định
+
+Khi request HTTP tạo job và worker chạy sau nhiều phút:
+
+~~~text
+trace A (request handling)
+  requestId = req_02ac9
+  billing-api server span
+  queue producer span
+          |
+          v message + trusted context
+trace B (worker execution)
+  span link / propagated context
+  billing-worker consumer span
+  database/client spans
+~~~
+
+Không cần duy trì một root span mở hàng giờ. Có thể liên kết trace mới bằng **span links** hoặc propagation theo library/queue, kèm `requestId`/`jobId` trong logs và audit để tìm lại khi trace cũ hết retention.
+
+**Trace context không phải authorization context.** Downstream không được dùng baggage hoặc traceparent do client gửi để tự chọn tenant, owner hoặc quyền truy cập.
+
+### 10.2. Từ trace sang catalog
+
+Khi người dùng mở một trace:
+
+1. Từng span thuộc service/resource nào?
+2. Service nào nằm trong tenant và environment của người xem?
+3. Ai là owner hiện tại cho dịch vụ bị chậm?
+4. Có deployment hoặc config change nào gần thời điểm xảy ra vấn đề?
+5. Từ span có mở trang catalog/runbook đúng quyền hay không?
+
+Với trace liên quan tới nhiều tenant, một người dùng **không đương nhiên có quyền đọc tất cả spans**. Backend phải xử lý cross-tenant visibility theo policy, có thể redaction/partial trace hoặc chặn view; không coi cùng trace ID là giấy phép chia sẻ dữ liệu.
+
+## 11. Chuyển owner, đổi tên service và thay đổi môi trường
+
+Metadata có vòng đời. Nếu coi owner và tên là thuộc tính vĩnh viễn, dashboard và cảnh báo sẽ nhanh chóng bị sai khi tổ chức phát triển.
+
+### 11.1. Đổi owner: giữ lịch sử, định tuyến theo hiện tại
+
+Ví dụ:
+
+~~~text
+2026-11-01 đến 2026-11-30:
+    svc_02ac9 ownedBy team-payments
+
+Từ 2026-12-01:
+    svc_02ac9 ownedBy team-revenue-platform
+~~~
+
+Nên giữ `catalogEntityId=svc_02ac9` xuyên chuyển giao. Resolver khi gửi alert ngày 01/12 dùng **owner/on-call hiện hành**; báo cáo sự cố ngày 20/11 có thể tra lịch sử `ownedBy` để biết team chịu trách nhiệm khi ấy.
+
+Không viết lại tất cả logs/traces cũ thành team mới; việc đó làm sai audit lịch sử. Nếu backend lưu owner snapshot như telemetry attribute, phải phân biệt `ownerAtEventTime` với `currentOwner` ở view, và không dùng snapshot cũ để cấp quyền truy cập hiện tại.
+
+### 11.2. Đổi tên service
+
+Nếu `billing-api` đổi thành `invoice-api`:
+
+- Catalog ID giữ nguyên, ghi tên mới và alias nếu chính sách cho phép.
+- Release mới phát `service.name=invoice-api`; dữ liệu cũ còn `billing-api`.
+- Dashboard theo **catalog ID** có thể tiếp tục tìm cả hai tên qua mapping/alias.
+- Alert/SLO và lookup runbook cần migration kiểm soát, không đột ngột rơi vào trạng thái `No Data`.
+- Không dùng một tên alias cho hai service không liên quan cùng lúc.
+
+Một hệ thống backend không hỗ trợ catalog ID trực tiếp có thể dùng mapping phiên bản hóa và query selector nhiều tên; cần test để tránh gộp telemetry của service khác.
+
+### 11.3. Chuyển workload giữa cluster/namespace
+
+Khi app move từ `cluster-east-1` sang `cluster-east-2`, nếu service và environment vẫn như cũ, dashboard service-level vẫn cần liên tục; workload-level drill-down nên thể hiện cluster cũ/mới. Tránh coi namespace Kubernetes là **định danh nghiệp vụ duy nhất**, vì một service có thể triển khai nhiều cluster hoặc tên namespace được tái sử dụng.
+
+### 11.4. Service chưa có owner hoặc owner bị xóa
+
+Không tự gán toàn bộ `owner=platform` để cho dashboard “đầy đủ”. Đặt trạng thái **UNOWNED/OWNER_UNRESOLVED** hoặc danh sách lỗi metadata có người xử lý rõ, chặn một số hành động triển khai production theo policy, và cảnh báo catalog governance. Đường escalation dự phòng có thể do Platform Team vận hành, nhưng không được che giấu rằng owner gốc chưa hợp lệ.
+
+## 12. Phân quyền: nhãn owner không phải giấy phép xem telemetry
+
+Liên kết owner với service rất hữu ích cho alert và catalog, nhưng **authorization cần tách khỏi telemetry self-reported attributes**.
+
+### 12.1. Quy tắc kiểm soát truy cập
+
+- Xác thực người truy cập log/metric/trace backend hoặc API thông qua IdP.
+- Kiểm tra tenant và quyền đọc đối với service/catalog entity, environment và loại dữ liệu.
+- Phân biệt **được quản trị service** với **được xem logs chứa dữ liệu nhạy cảm**; production traces có thể hạn chế hơn dashboard metrics.
+- Liên kết service ID và tenant ở ingest bằng nguồn đáng tin, không tin `team`/`tenantId` trong SDK payload.
+- Portal chỉ tạo link có scope phù hợp; backend vẫn phân quyền khi mở hoặc truy vấn.
+- Alert routing dùng catalog owner/on-call; không cho emitter tự chọn nhóm nhận secret-bearing alert.
+- Audit việc truy cập/export dữ liệu quan sát nhạy cảm, giới hạn retention và áp dụng redaction thích hợp.
+
+### 12.2. Ví dụ ma trận quyền
+
+| Chủ thể | Dashboard metrics | Logs ứng dụng | Traces chi tiết | Thay đổi alert routing |
+|---|---|---|---|---|
+| Developer thuộc service team | Thường được theo policy | Theo môi trường và độ nhạy | Theo role/môi trường | Không mặc định |
+| On-call của service | Được xem để xử lý | Được xem phần cần thiết | Được xem phần cần thiết | Theo quyền vận hành |
+| Nhóm khác cùng tổ chức | Có thể xem dashboard chia sẻ | Không mặc định | Không mặc định | Không |
+| Platform operator | Xem theo nhiệm vụ, có audit | Không tự động được xem mọi dữ liệu nhạy cảm | Theo phân quyền riêng | Theo vai trò quản lý |
+| Actor ngoài tenant | Không | Không | Không | Không |
+
+**Một user từng có quyền hôm qua không mặc nhiên còn quyền hôm nay** sau khi service đổi owner. Đồng thời, policy có thể cho phép người tham gia điều tra sự cố cũ tiếp tục xem một phần dữ liệu theo ủy quyền có thời hạn. Quy tắc này phải được xác định ở tầng access control, không suy từ metric label.
+
+## 13. Dashboard, alert và runbook nên giải quyết đúng trách nhiệm
+
+Một dashboard tạo theo tên pod chỉ hữu ích ngắn hạn. Một dashboard mở từ trang service nên có **bộ lọc mặc định theo catalog entity, environment và workload profile**.
+
+### 13.1. Dashboard tối thiểu cho HTTP service
+
+| Panel | Filter/aggregation gợi ý | Hành động |
+|---|---|---|
+| Request rate | Service/environment, có thể theo route | Xem lượng traffic |
+| Error rate | HTTP 5xx/status class và route template | Tìm endpoint lỗi |
+| p50/p95/p99 latency | Histogram đúng unit, chọn khoảng thời gian | Tìm request chậm |
+| Saturation | CPU, memory, connection pool theo workload | Điều tra năng lực |
+| Dependency duration/errors | Client spans/metrics theo dependency đã chuẩn hóa | Tìm upstream/downstream gây lỗi |
+| Deployment annotations | Release/version và thời điểm deploy | Liên hệ regression |
+| Logs/traces links | Đúng service/environment/time range | Drill-down từ triệu chứng |
+| SLO/error budget | SLI được service team phê duyệt | Đánh giá ảnh hưởng người dùng |
+
+Đối với worker/batch, cần queue age, job failure, retry, backlog, processing duration và freshness. **Không ép SLO HTTP latency lên background job** nếu người dùng thực sự quan tâm thời gian hoàn thành tác vụ.
+
+### 13.2. Định tuyến alert theo catalog
+
+Một alert nên mang các nhãn **ổn định, được xác minh** như:
+
+~~~yaml
+# Đối tượng alert nội bộ minh họa, không phải quy tắc Alertmanager hoàn chỉnh.
+alert:
+  name: HighServerErrorRate
+  serviceId: svc_02ac9
+  environment: production
+  severity: page
+  symptom: http_5xx_error_budget_burn
+  ownerResolution: current-catalog-oncall
+  runbookRef: docs://services/billing-api/operations
+  dashboardRef: dashboard://svc_02ac9/production
+~~~
+
+Resolver dùng `serviceId + environment` tìm on-call thích hợp. Nếu service đổi owner, bản thân metric query không cần viết lại chỉ vì on-call mới. Với trường hợp owner resolution lỗi, có **fallback/escalation** rõ, không âm thầm bỏ alert hoặc gửi đại tới mọi team.
+
+### 13.3. Không gắn “owner” vào mọi series chỉ vì alert routing
+
+Đưa `ownerTeamId` vào mọi time series có thể làm tăng ingest/cardinality và làm chuỗi bị ngắt khi đổi team. Thay vào đó, **alert rule có thể gắn service ID**, rồi routing layer join catalog owner. Nếu backend bắt buộc dùng owner label, cần giới hạn các giá trị, định nghĩa nguồn đáng tin và có kế hoạch khi chuyển giao.
+
+## 14. Chi phí telemetry cũng cần gắn đúng chủ thể
+
+Khi nhiều đội dùng chung backend quan sát, **chi phí ingestion và retention** có thể là nguồn tranh chấp. Catalog identity giúp đo tiêu thụ theo service/team mà không phải nhìn một tổng chi phí của Platform Team.
+
+| Dữ liệu | Đơn vị đo minh họa | Gắn trách nhiệm ra sao? |
+|---|---|---|
+| Logs ingest | Bytes/ngày, events/giây | Theo tenant + service ID/environment |
+| Metrics | Active series, samples/giây, storage | Theo service/profile, có cardinality budget |
+| Traces | Spans/giây, sampled bytes, retention | Theo service/cluster và sampling policy |
+| Query tải cao | Query count/CPU hoặc backend units | Theo actor/tenant, dựa trên audit đáng tin |
+| Collector resources | CPU/memory/egress | Theo pool, cluster hoặc cách phân bổ chung |
+
+Không dùng `ownerTeam` do ứng dụng tự khai để quyết định billback. Tính toán nên dựa vào routing/identity đã được xác minh và lịch sử owner có hiệu lực.
+
+### 14.1. Budget và kiểm soát tăng trưởng
+
+- Catalog hoặc telemetry profile công bố ngân sách dữ liệu mặc định cho từng workload.
+- Phát hiện service tăng cardinality vì thêm `customerId`, `requestId`, raw URL vào label.
+- Cân nhắc sampling traces, log levels và metric aggregation theo môi trường/SLO.
+- Quy định cơ chế cảnh báo trước khi throttle/drop; đừng để chi phí telemetry làm sập ứng dụng.
+- Khi giới hạn telemetry, vẫn cần cảnh báo **mất khả năng quan sát** và không coi sampling/drop là thay thế cho audit bắt buộc.
+
+**Tối ưu chi phí không đồng nghĩa xóa metadata service/env**: mất identity khiến dữ liệu rẻ hơn nhưng gần như không còn sử dụng được.
+
+## 15. Phát hiện drift giữa catalog, deployment và telemetry
+
+Một hợp đồng dù thiết kế tốt vẫn có thể hỏng khi service đổi tên, job chạy ở cluster mới hoặc template version cũ còn được dùng. IDP nên có **reconciliation** định kỳ và kiểm tra sau deploy.
+
+### 15.1. Các phép so khớp cốt lõi
+
+| Nguồn | Điều cần so với catalog | Khi lệch nên làm gì? |
+|---|---|---|
+| Deployment metadata | Catalog ID, tenant, service.name, environment, version | Chặn deploy hoặc cảnh báo theo policy |
+| OTLP resource attributes | Service ID/name/namespace/env | Normalize/quarantine, không tin spoofed identity |
+| Kubernetes metadata | Pod/namespace/deployment thực tế | Phát hiện workload chưa đăng ký |
+| Logs index | Có tín hiệu và metadata đúng sau deploy | Điều tra collector/agent hoặc emitter |
+| Metrics series | Có traffic/latency hoặc telemetry health dự kiến | Phân biệt thiếu traffic với thiếu ingest |
+| Traces | `service.name` đúng, context nối được | Kiểm tra bootstrap/progagation |
+| Alert rules | Service IDs hợp lệ, môi trường và owner/on-call resolution | Sửa routing trước khi phát sinh incident |
+| Catalog links | Deep link mở đúng dữ liệu và phân quyền | Sửa mapping/query/permission |
+
+### 15.2. Một vòng reconciliation thực tế
+
+~~~text
+for each active catalog service:
+    expected = catalogIdentityAndDeploymentMap(service)
+    actualDeployments = discoverTrustedRuntimeWorkloads(expected)
+    actualTelemetry = queryAuthorizedTelemetryIndex(expected)
+
+    if missingTrustedDeploymentIdentity:
+        raiseFinding("UNREGISTERED_OR_UNMAPPED_WORKLOAD")
+
+    if actualTelemetry.serviceId conflicts with expected.serviceId:
+        quarantineOrCorrectThroughTrustedMapping()
+        raiseFinding("TELEMETRY_IDENTITY_MISMATCH")
+
+    if deployedRecently and syntheticProbeEmitted:
+        verifyLogMetricTraceWithinDefinedWindow()
+
+    currentOwner = resolveOwnerWithHistory(service)
+    if currentOwner is missing or oncallRouteInvalid:
+        raiseFinding("OWNER_OR_ONCALL_UNRESOLVED")
+
+    publishFindingsToServiceCatalogAndPlatformDashboard()
+~~~
+
+Đây là **pseudocode**, không phải script triển khai. Nó không giải quyết hết sampling/retention: không tìm thấy một trace sau một request chưa chắc là lỗi nếu trace được sample; cần phép kiểm tra phù hợp profile test.
+
+### 15.3. Xử lý thiếu telemetry mà không phá service
+
+- **Không có logs:** kiểm tra stdout agent/OTLP logs pipeline, quyền và mapping service.
+- **Không có metrics:** xác định service có traffic hay không; synthetic request và SDK export health.
+- **Không có traces:** kiểm tra sampling, exporter, context propagation, attributes.
+- **Metadata sai:** so sánh catalog và deployment; không chỉ sửa dashboard query để che vấn đề.
+- **Không tìm owner:** đánh dấu cần remediation, đặt owner điều tra và cơ chế alert fallback.
+- **Log/traces thuộc tenant khác:** coi là sự cố dữ liệu/cấu hình bảo mật, không đơn thuần là sai nhãn mỹ thuật.
+
+## 16. Hợp đồng liên kết metadata dưới dạng cấu hình minh họa
+
+Một telemetry profile của nền tảng có thể công bố danh sách trường bắt buộc và nguồn dữ liệu cho từng trường. Ví dụ:
+
+~~~yaml
+# Schema khái niệm phục vụ học tập, không phải config chạy trực tiếp.
+telemetryIdentityProfile:
+  id: service-identity-v2
+  scope:
+    catalogEntityKind: service
+    allowedEnvironments: [dev, staging, production, preview]
+
+  canonical:
+    catalogEntityId:
+      source: serviceCatalog
+      immutable: true
+      required: true
+    tenantId:
+      source: trustedAdmissionContext
+      required: true
+    serviceName:
+      otelAttribute: service.name
+      source: catalogName
+      required: true
+    serviceNamespace:
+      otelAttribute: service.namespace
+      source: catalogNamespace
+      required: true
+    environment:
+      otelAttribute: deployment.environment.name
+      source: deploymentTarget
+      required: true
+    serviceVersion:
+      otelAttribute: service.version
+      source: verifiedBuildArtifact
+    ownerTeamId:
+      source: serviceCatalog
+      storage: queryTimeOwnerResolution
+    clusterId:
+      source: orchestrator
+
+  validation:
+    rejectCrossTenantSpoofing: true
+    resourceIdentityConflict: quarantine-and-alert
+    requireCatalogLink: true
+    postDeployTelemetrySmokeTest: true
+    metadataDriftDetection: true
+
+  metrics:
+    requiredDimensions:
+      - verifiedServiceIdentity
+      - environment
+    allowedDimensions:
+      - method
+      - routeTemplate
+      - statusClass
+      - releaseVersion
+    forbiddenDimensions:
+      - userId
+      - requestId
+      - traceId
+      - rawUrl
+
+  ownership:
+    alertRouting: currentOnCallFromCatalog
+    historicalReporting: ownerHistoryAtEventTime
+    unresolvedFallback: platformTriageQueue
+
+  access:
+    enforceTenantIsolationAtBackend: true
+    useTrustedServiceMapping: true
+    allowCrossTeamSharingOnlyByPolicy: true
+~~~
+
+Cấu hình phân biệt **nguồn tên resource**, **nguồn quyền và owner**, **label được phép ở metrics** và **cách xử lý khi metadata sai**. Nó không thay thế RBAC của backend; `rejectCrossTenantSpoofing` chỉ có giá trị nếu triển khai được tại gateway/Collector/ingest theo dữ liệu đáng tin.
+
+### 16.1. Hợp đồng cho golden-path template
+
+Template tạo service mới cần bảo đảm:
+
+1. Có catalog entity ID được cấp, không phải người dùng tự đặt ID bất kỳ.
+2. Service name/namespace/environment lấy từ context deployment có kiểm chứng.
+3. Logs, metrics, traces có resource identity nhất quán.
+4. Runtime metadata bổ sung qua Collector/agent an toàn.
+5. Dashboard và link search được tạo với scope mặc định đúng.
+6. Owner/on-call resolution hoạt động, có fallback nếu thiếu.
+7. Đổi tên, chuyển owner và đổi cluster không làm mất lịch sử hoặc lẫn tenant.
+8. Có contract tests và telemetry smoke test sau deploy.
+
+## 17. Kiểm thử liên kết tín hiệu end-to-end
+
+Một service có OpenTelemetry SDK chưa chắc đã được liên kết đúng. **Kiểm thử phải truy vấn dữ liệu sau khi ingest**, từ góc nhìn actor có quyền và không có quyền.
+
+| Tình huống | Kết quả mong đợi | Điều cần kiểm chứng |
+|---|---|---|
+| Tạo service mới từ template | Có catalog ID, owner và môi trường hợp lệ | Catalog record và manifest |
+| Deploy service staging | Resource attributes đúng `service.name`, env, version | Query backend logs/metrics/traces |
+| Deploy cùng service lên production | Hai môi trường không lẫn | Query filter đúng |
+| Tạo log lỗi và synthetic HTTP request | Log/metric/trace gắn cùng service identity | Drill-down theo trace ID |
+| Worker cùng service nhưng workload khác | Phân biệt đúng component/job | Dashboard phù hợp profile |
+| Hai tenant dùng cùng `service.name` | Không trộn dữ liệu | Scope backend và phân quyền |
+| Ứng dụng gửi giả `tenantId` khác | Bị chặn/quarantine hoặc normalize theo identity đáng tin | Ingest trust boundary |
+| Pod đổi tên sau rollout | Service-level dashboard vẫn liên tục | Resource service ID không đổi |
+| Service đổi owner | Alert mới tới owner hiện hành | Owner resolver và audit lịch sử |
+| Service đổi tên | Dashboard/log search còn truy được dữ liệu cũ | Catalog alias/mapping có version |
+| Move cluster | View service vẫn hiện cả cluster theo scope hợp lệ | Mapped cluster attributes |
+| Kubernetes enrichment thiếu RBAC | Có lỗi/cảnh báo cho pipeline | Không âm thầm gắn sai pod |
+| Collector qua proxy làm pod association sai | Phát hiện identity mismatch | Association method được kiểm thử |
+| Thêm `requestId` vào metric label | Contract test từ chối | Cardinality budget giữ nguyên |
+| Trace không được sampling giữ lại | Không kết luận mất service | Kiểm tra SDK/exporter và profile sampling |
+| Log chứa credential giả | Không xuất hiện trong telemetry được lưu | Secret leak test qua pipeline |
+| User ngoài team mở dashboard link | Bị từ chối đúng scope | Backend authorization |
+| Owner bị xóa khỏi catalog | Có finding và alert fallback | Không âm thầm gán owner bất kỳ |
+| Alert gắn nhầm service ID | Chặn/lỗi cấu hình và audit | Routing theo service ID đã xác minh |
+| Mất kết nối catalog tạm thời | Data plane vẫn phát telemetry | Cache/retry/báo thiếu owner phù hợp |
+| Event metadata update đến muộn | Không làm owner/alias lùi phiên bản | Version và reconciliation |
+| Preview environment hết TTL | Telemetry retention và resource TTL độc lập | Không xóa nhầm tài nguyên/log |
+
+### 17.1. Test fixture nên giữ tính an toàn
+
+- Sử dụng catalog service và workload thử nghiệm, không cần credentials thật.
+- Phát synthetic request/log với **error code giả**, không có PII.
+- Kiểm tra đúng tenant/service/env ID ở backend sau ingest.
+- Khi kiểm tra tracing, điều chỉnh sampling profile trong test hoặc kiểm tra đường export đáng tin; không yêu cầu mọi request production đều có trace.
+- Khi test quyền, dùng tối thiểu hai actor/team hoặc tenant khác nhau.
+- Với test rename/ownership, tạo sự kiện thay đổi có thời điểm cụ thể và kiểm tra cả truy vấn hiện tại lẫn lịch sử.
+
+## 18. Những sai lầm thiết kế thường gặp
+
+| Sai lầm | Hậu quả | Cách sửa |
+|---|---|---|
+| Chỉ gắn `pod.name`, không có service identity | Pod thay làm mất lịch sử service | Catalog ID + resource attributes |
+| Gộp mọi `billing-api` ở mọi môi trường | SLO và dashboard sai | Filter environment/tenant |
+| Tự đặt `ownerTeam` trong ứng dụng và dùng để cấp quyền | Có thể spoofing/cross-tenant data leak | Owner/tenant từ nguồn đáng tin |
+| Dùng `service.name` làm unique key toàn tổ chức | Trùng tên giữa namespace/team | ID bất biến + scope |
+| Đổi owner là viết lại log lịch sử | Sai audit và điều tra sự cố | Owner history và query-time join |
+| Đổi tên service khiến dashboard mất dữ liệu | Đứt chuỗi telemetry | Alias/migration theo catalog ID |
+| Mọi metric đều có pod UID, trace ID, user ID | Cardinality và chi phí lớn | Label allowlist theo tín hiệu |
+| Nhận OTel attributes nhưng không gắn vào log stdout | Log search không biết service | Node agent/Collector enrich |
+| Collector qua proxy gắn sai pod | Metadata nhầm service | Association method đáng tin |
+| Tạo link dashboard rồi coi link là quyền | Rò dữ liệu giữa team | Backend authz, không dùng URL secret |
+| Alert gửi theo team label do client tự khai | Sai người nhận, dễ bị thao túng | Join catalog owner/on-call |
+| Service chưa có owner tự gán Platform Team | Che nợ quản trị | Finding + fallback minh bạch |
+| Sampling trace thấp rồi kết luận không có request | Điều tra sai | Kết hợp metrics/logs, hiểu sampling |
+| Cho mọi team query full logs của tenant | Lộ PII/secret | Field-/object-level authorization |
+| Chỉ kiểm tra file config mà không kiểm tra ingest | Có metadata trên giấy nhưng thiếu dữ liệu | Post-deploy E2E validation |
+| Không đo chi phí theo service | Ingest tăng, không biết ai gây | Identity mapping + budgets |
+| Dùng telemetry tự khai để cập nhật catalog owner | Metadata governance bị thao túng | Catalog là nguồn thẩm quyền |
+| Không cảnh báo metadata drift | Dashboard âm thầm sai theo thời gian | Reconciler và quality metrics |
+
+## 19. Đo trải nghiệm nhà phát triển và chất lượng metadata
+
+Để IDP thực sự là sản phẩm nội bộ, cần đo xem khả năng liên kết giúp người dùng **tìm tín hiệu và xử lý sự cố** nhanh hơn hay không.
+
+| Chỉ số | Câu hỏi |
+|---|---|
+| % active services có catalog identity hợp lệ trong telemetry | Có service nào thiếu danh tính? |
+| % service/environment có logs, metrics và traces theo profile | Mặc định có hoạt động sau deploy? |
+| % telemetry records có service/env mapping tin cậy | Có bao nhiêu dữ liệu “unknown service”? |
+| Số mismatch giữa deployment và telemetry | Template/collector có drift? |
+| % alert phân giải được owner/on-call | Có bao nhiêu cảnh báo bị bỏ rơi? |
+| Thời gian từ alert đến xác định owner | Có giảm thời gian điều phối incident? |
+| % catalog dashboard links mở đúng view và có quyền | Người dùng tự tìm dữ liệu được không? |
+| Số vụ data leakage/cross-tenant mapping | Trust boundary có an toàn? |
+| Ingest cost/cardinality theo service/profile | Chi phí có nằm trong budget? |
+| Thời gian tìm log/trace từ service catalog | Developer experience có cải thiện? |
+| % service rename/owner transfer không làm hỏng dashboard | Metadata lifecycle có ổn định? |
+
+Không dùng chỉ số “100% có owner label” thay cho kiểm tra thực chất. Label có thể hiện diện nhưng **sai nguồn, sai team hoặc hết hiệu lực**. Chất lượng phải bao gồm **độ chính xác, nguồn gốc, độ mới và quyền truy cập**.
+
+### Bài tập thực hành: liên kết preview environment với catalog
+
+Một golden path tạo **preview environment cho pull request** gồm HTTP API, background worker và database dùng dữ liệu giả. Mỗi preview có TTL 48 giờ. Service gốc `billing-api` thuộc `team-payments`, chạy cả `staging` và `preview`.
+
+Hãy giải quyết năm tình huống:
+
+**A. Hai pull request tạo hai preview:** cùng `service.name=billing-api` và `environment=preview`. Thiết kế thêm `previewInstanceId`/deployment identifier cho drill-down, nhưng **không biến mỗi preview ID thành metric label bắt buộc trên mọi series**. Giữ catalog service ID chung nếu đó là một logical service, hoặc tạo instance catalog entity riêng nếu sản phẩm yêu cầu ownership/lifecycle riêng.
+
+**B. Dịch vụ đổi owner trong khi preview còn sống:** routing alert dùng owner hiện hành, còn báo cáo lịch sử cần thời điểm chuyển giao. Không sửa log cũ thành team mới.
+
+**C. Ứng dụng gửi `ownerTeam=other-team` trong OTel resource:** không cập nhật catalog hoặc quyền đọc theo field này; đối chiếu context triển khai và phát finding identity mismatch.
+
+**D. Một user ngoài team có URL tới trace:** observability backend phải từ chối hoặc lọc theo chính sách tenant/service. Trace ID không phải access token.
+
+**E. Collector không gắn Kubernetes metadata cho worker:** logs của worker vẫn phải có service/environment logic từ template; nền tảng tìm nguyên nhân enrichment (RBAC, association), không tự gán nhầm owner.
+
+Hãy viết một bảng **catalog field → runtime metadata → OTel attribute → backend query key → quyền xem → owner resolution**, tạo một telemetry identity profile và tối thiểu mười kiểm thử chứng minh từ service catalog có thể mở đúng dashboard/log/trace của **đúng dịch vụ, đúng môi trường và đúng chủ thể được phép**.
+
+**Liên kết logs, metrics và traces với dịch vụ, chủ sở hữu và môi trường là phần kết nối giữa data plane quan sát và control plane của IDP.** Khi có danh tính service ổn định, metadata nguồn tin cậy, chính sách phân quyền tách biệt, owner history và đối soát tự động, lập trình viên tìm được đúng dữ liệu để tự chẩn đoán; Platform Team cũng có thể định tuyến cảnh báo, kiểm soát chi phí và vận hành golden paths một cách nhất quán.

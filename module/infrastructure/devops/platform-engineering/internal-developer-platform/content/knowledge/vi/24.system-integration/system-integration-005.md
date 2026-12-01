@@ -1,859 +1,860 @@
 # Xử lý phân trang, giới hạn tốc độ và lỗi tạm thời của nhà cung cấp
 
-Internal Developer Platform (IDP) thường tích hợp với nhiều hệ thống bên ngoài như cloud provider, source control, artifact registry, ticketing, identity provider, monitoring backend và dịch vụ dữ liệu. API của các nhà cung cấp có thể trả về hàng nghìn bản ghi qua nhiều trang, giới hạn số request trong một khoảng thời gian và tạm thời không khả dụng do bảo trì, quá tải hoặc lỗi mạng. Nếu integration gọi API theo cách đơn giản rồi lặp lại khi thất bại, nó có thể bỏ sót dữ liệu, tạo bản ghi trùng, vượt quota hoặc làm sự cố của nhà cung cấp lan sang các service nội bộ.
+Một **Internal Developer Platform (IDP)** không chỉ gọi một API để tạo dịch vụ. Nó phải đồng bộ hàng nghìn repository vào service catalog, đọc trạng thái pipeline, liệt kê tài nguyên cloud, theo dõi Kubernetes và cấp database qua các provider có giới hạn riêng. Một lần gọi API có thể chỉ trả vài chục bản ghi; một đợt onboarding có thể cần hàng nghìn trang; provider có thể trả HTTP 429 vào giờ cao điểm; một lệnh tạo tài nguyên có thể timeout dù side effect đã xảy ra.
 
-Một integration đáng tin cậy cần xử lý ba vấn đề như một phần của cùng một workflow. **Pagination** giúp đọc hết tập dữ liệu lớn theo các trang có thể tiếp tục. **Rate limiting** điều tiết request theo quota và chính sách của provider. **Transient error handling** giúp phục hồi khi lỗi chỉ tồn tại trong thời gian ngắn, đồng thời ngăn retry vô hạn hoặc retry đồng loạt.
+Nếu xử lý những tình huống này bằng vòng lặp gọi API không giới hạn, IDP có thể gây **retry storm**, vượt quota của tenant khác, bỏ sót bản ghi khi phân trang, tạo tài nguyên trùng sau timeout hoặc làm worker backlog tăng không kiểm soát. Một thao tác self-service tưởng đơn giản khi đó lại ảnh hưởng nhiều team và hệ thống dùng chung.
 
-Trong IDP, mỗi provider adapter nên chuẩn hóa các khác biệt về pagination, quota headers, error codes và retry semantics thành một contract nội bộ. Workflow cần lưu checkpoint, xử lý dữ liệu idempotent, áp dụng deadline và concurrency limit, ghi telemetry đủ để theo dõi độ trễ đồng bộ và có cơ chế tiếp tục sau khi process hoặc provider bị gián đoạn.
+Bài thuộc chương **Tích hợp hệ thống**, mô-đun `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`. Mục tiêu là thiết kế IDP **như một sản phẩm nội bộ**: service catalog, template, self-service API, policy guardrails, vận hành nền tảng và đo trải nghiệm developer. Adapter phải biết đọc dữ liệu theo trang, tôn trọng rate limits, phân loại lỗi tạm thời, retry trong ngân sách và giữ tiến trình bền vững qua restart.
 
-## 1. Vì sao ba vấn đề cần được thiết kế cùng nhau
+**Nguyên tắc chính:** pagination kiểm soát lượng dữ liệu mỗi lần đọc; rate limiting kiểm soát tốc độ và mức cạnh tranh; retry xử lý lỗi có khả năng hồi phục. Ba cơ chế phải được thiết kế cùng nhau theo **quota thực tế của provider, mức độ an toàn của thao tác và deadline của workflow**.
 
-Pagination, rate limit và transient errors có quan hệ trực tiếp:
+## 1. Vì sao pagination, rate limit và transient errors liên quan nhau?
 
-- Một lần đồng bộ có nhiều trang tạo ra nhiều API requests và có thể chạm quota.
-- Khi provider trả 429, workflow phải chờ trước khi lấy trang tiếp theo.
-- Nếu request trang hiện tại timeout, client phải biết có thể retry hay cần làm mới cursor.
-- Nếu xử lý trang thành công nhưng lưu checkpoint thất bại, lần chạy sau có thể đọc lại trang đó.
-- Nếu retry nhiều trang đồng thời, một lỗi tạm thời có thể tạo retry storm.
-- Nếu cursor hết hạn trong lúc chờ rate limit reset, workflow cần resume theo chiến lược khác.
+Giả sử IDP cần đồng bộ 12.000 repository từ Git provider:
+- API chỉ trả tối đa 100 repository mỗi trang.
+- Provider giới hạn 600 request/phút cho một installation.
+- Một số trang trả 429 khi các workflow khác cũng gọi API.
+- Kết nối timeout ở trang thứ 37.
+- Repository mới hoặc bị xóa trong lúc scan.
+- Worker restart sau khi đọc một trang nhưng trước khi lưu checkpoint.
 
-Thiết kế từng phần riêng biệt dễ dẫn tới các lỗi như tăng page size để giảm request nhưng làm payload quá lớn, retry mọi lỗi 4xx, lưu cursor trước khi ghi dữ liệu hoặc tăng concurrency khi thấy throughput giảm vì 429.
+Nếu chỉ lặp cho đến khi hết next token, retry tức thì khi gặp lỗi và chỉ lưu kết quả cuối, hệ thống có thể:
+- Gửi quá nhiều request và kéo dài outage.
+- Đọc trùng hoặc bỏ sót repository do dữ liệu thay đổi giữa các trang.
+- Đọc lại từ trang đầu sau restart, tiêu tốn quota.
+- Lưu checkpoint trước khi ghi dữ liệu, làm mất một trang.
+- Cập nhật catalog bằng snapshot không nhất quán.
 
-Một luồng xử lý nên có các thành phần:
+| Cơ chế | Câu hỏi giải quyết | Điều không tự bảo đảm |
+| --- | --- | --- |
+| Pagination | Đọc tập dữ liệu lớn thành phần nhỏ thế nào? | Không tự bảo đảm snapshot nhất quán hoặc không bỏ sót |
+| Rate limiting | Gửi bao nhiêu request trong một khoảng thời gian? | Không bảo đảm request thành công hoặc dữ liệu đầy đủ |
+| Retry | Khi request lỗi, có nên thử lại và khi nào? | Không làm side effect trở nên idempotent |
+| Checkpoint/resume | Restart ở đâu mà không mất tiến trình? | Không sửa được lỗi logic hoặc nguồn thiếu snapshot |
+| Reconciliation | Có bỏ sót/đọc lệch so với nguồn thật không? | Không tự cho phép sửa/xóa tài nguyên |
 
-1. Provider adapter chuyển request/response thành mô hình nội bộ.
-2. Pagination iterator lấy trang kế tiếp và quản lý continuation token.
-3. Rate limiter điều tiết tốc độ và concurrency.
-4. Retry controller phân loại lỗi và quyết định có thử lại không.
-5. Page processor xử lý record theo cách idempotent.
-6. Checkpoint store lưu tiến độ sau khi page được xử lý bền vững.
-7. Reconciliation kiểm tra dữ liệu thiếu, trùng hoặc lệch.
-8. Observability ghi request, page, retry, quota và sync freshness.
+Thiết kế đúng cần kiểm soát **page size, request rate, concurrency, retry budget, deadline, checkpoint và nguồn thẩm quyền** trong cùng một workflow.
 
-~~~mermaid
-flowchart TD
-    A["Scheduled or event-triggered sync"] --> B["Provider adapter"]
-    B --> C["Pagination iterator"]
-    C --> D["Rate limiter and concurrency control"]
-    D --> E["Provider API"]
-    E --> F{"Response"}
-    F -- "Success page" --> G["Validate and process records"]
-    G --> H["Commit data idempotently"]
-    H --> I["Persist checkpoint"]
-    I --> C
-    F -- "429 / transient failure" --> J["Retry controller"]
-    J --> D
-    F -- "Permanent failure" --> K["Fail with normalized error"]
-    I --> L["Sync completion and metrics"]
-~~~
+## 2. Phân biệt các loại giới hạn của provider
 
-## 2. Hiểu các kiểu pagination
+Không phải mọi giới hạn đều là “số request mỗi phút”. Provider có thể áp dụng nhiều tầng:
 
-Provider có thể dùng nhiều cơ chế phân trang. Client phải tuân theo contract của API thay vì tự suy ra cách tính trang từ một ví dụ.
+| Loại giới hạn | Ví dụ | Cách quản lý |
+| --- | --- | --- |
+| Per user/principal | Mỗi người dùng có quota riêng | Theo subject/credential scope |
+| Per application/client | Một OAuth app có giới hạn chung | Token bucket theo client |
+| Per installation/organization | Git installation hoặc organization | Bucket theo installation/org |
+| Per account/project | Cloud account/project quota | Bucket và concurrency theo account |
+| Per endpoint/operation | Create DB có quota khác Describe DB | Bucket theo operation class |
+| Per resource | Một repository/database bị giới hạn update | Serialize hoặc per-resource lock |
+| Concurrent requests | Tối đa N lệnh đang xử lý | Semaphore/bulkhead |
+| Weighted quota | Query nặng tiêu nhiều điểm quota | Token cost theo request weight |
+| Daily/monthly quota | Tổng mức dùng theo kỳ | Budget ledger/admission control |
+| Data transfer/page cap | Giới hạn số bản ghi hoặc byte | Page size và payload cap |
 
-| Kiểu | Cách hoạt động | Ưu điểm | Hạn chế |
-|---|---|---|---|
-| Offset/limit | Gửi offset và page size | Dễ hiểu, dễ nhảy tới trang | Dễ bỏ sót/trùng khi dữ liệu thay đổi |
-| Page number | Gửi số trang và page size | Phù hợp API đơn giản | Không ổn định khi thêm/xóa record trước trang hiện tại |
-| Cursor-based | Gửi cursor lấy từ response trước | Tốt hơn với tập dữ liệu thay đổi | Cursor opaque, có thể hết hạn |
-| Keyset pagination | Dùng khóa sắp xếp cuối cùng làm mốc | Hiệu quả với tập dữ liệu lớn | Cần thứ tự ổn định và khóa duy nhất |
-| Link/continuation URL | Provider trả URL hoặc token trang kế | Client không cần tự tạo tham số | Cần kiểm tra host, auth forwarding và URL an toàn |
-| Snapshot pagination | Duyệt trên một snapshot hoặc export job | Tính nhất quán tốt cho bulk sync | Có thể cần tạo job và chờ hoàn tất |
+Một integration có thể đồng thời chịu quota app, tenant, provider account và endpoint. Vì vậy không dùng một biến toàn cục requests/second cho tất cả.
 
-### 2.1. Offset và limit
+### Phân biệt rate limit, quota và concurrency
 
-Client gửi offset và limit, ví dụ offset 0, 100, 200. Cách này đơn giản nhưng có thể gây thiếu hoặc trùng khi dữ liệu thay đổi trong lúc đồng bộ.
+- **Rate limit:** giới hạn số lượng hoặc trọng số request trong một cửa sổ thời gian.
+- **Quota:** ngân sách tổng theo ngày/tháng, số tài nguyên hoặc mức dùng.
+- **Concurrency limit:** giới hạn số request/operation đang hoạt động cùng lúc.
+- **Page-size limit:** giới hạn lượng dữ liệu trong một response.
+- **Deadline:** thời gian tối đa workflow được phép chờ.
 
-Giả sử trang đầu lấy bản ghi A đến J. Trước khi client lấy offset 10, một bản ghi mới được chèn vào đầu danh sách. Khi đó offset 10 có thể trả lại J và đẩy một bản ghi khác sang trang tiếp theo. Nếu một bản ghi bị xóa, client có thể bỏ qua một bản ghi vì vị trí các phần tử dịch chuyển.
+Một request có thể nằm dưới rate limit nhưng vượt concurrency; một lần provision có thể nằm dưới concurrency nhưng vượt quota tài nguyên. Adapter/scheduler cần biết **loại giới hạn nào bị chạm** để trả lỗi đúng và chọn hành động phù hợp.
 
-Offset phù hợp với tập dữ liệu ít thay đổi, truy vấn báo cáo hoặc API có snapshot semantics. Với đồng bộ incremental lớn, cursor hoặc keyset thường an toàn hơn.
+## 3. Pagination: đừng giả định một API trả toàn bộ tập dữ liệu
 
-### 2.2. Page number
-
-Page number tương tự offset nhưng API nhận page=1, page=2. Client không nên giả định page bắt đầu từ 0 hay 1; phải đọc contract. Cần xác định response báo total pages, total count hay chỉ trả next link.
-
-Page number vẫn chịu vấn đề dịch chuyển dữ liệu nếu provider không cung cấp snapshot hoặc ordering ổn định.
-
-### 2.3. Cursor-based pagination
-
-Response trả một cursor hoặc continuation token để lấy trang kế tiếp. Token thường là giá trị opaque; client không được parse, sửa hoặc tự tạo cursor nếu provider không công bố định dạng.
-
-Ví dụ:
+Một API list thường trả một phần dữ liệu:
 
 ~~~json
 {
   "items": [
-    {"id": "rec-101", "updatedAt": "2026-12-01T08:00:00Z"},
-    {"id": "rec-102", "updatedAt": "2026-12-01T08:01:00Z"}
+    {"id":"repo-101","name":"orders-api"},
+    {"id":"repo-102","name":"billing-api"}
   ],
-  "nextCursor": "eyJwYWdlIjoyLCJzbmFwc2hvdCI6Ijc4OSJ9",
-  "hasMore": true
+  "nextPageToken": "opaque-token-2"
 }
 ~~~
 
-Client truyền nguyên cursor ở request kế tiếp. Cursor có thể chứa trạng thái snapshot hoặc vị trí đọc, có thể gắn với user/token, và có thể hết hạn. Không log raw cursor nếu nó có khả năng hoạt động như bearer token hoặc tiết lộ dữ liệu nội bộ.
-
-### 2.4. Keyset pagination
-
-Keyset dùng khóa sắp xếp để lấy record sau mốc cuối. Ví dụ sắp xếp theo updated_at và id:
-
-~~~sql
-SELECT id, updated_at, payload
-FROM provider_records
-WHERE (updated_at, id) > (:last_updated_at, :last_id)
-ORDER BY updated_at, id
-LIMIT :page_size;
-~~~
-
-Khóa phụ id giúp thứ tự xác định khi nhiều record có cùng timestamp. Nếu chỉ dùng updated_at, client có thể bỏ sót record có timestamp trùng mốc.
-
-Keyset cần index phù hợp và ordering không thay đổi giữa các trang. Nếu provider cho phép record đổi khóa sắp xếp trong lúc đọc, cần snapshot, overlap window hoặc reconciliation.
-
-### 2.5. Link và continuation URL
-
-Một số API trả next URL trong Link header hoặc response body. Client nên dùng URL được provider trả về theo contract, nhưng vẫn phải kiểm tra scheme, host và path thuộc allow-list. Không chuyển Authorization header hoặc client credential sang host không tin cậy.
-
-Nếu provider trả URL absolute, không được mặc định rằng mọi URL trong response đều có thể nhận credential của integration. Điều này đặc biệt quan trọng khi response hoặc dữ liệu có thể bị thao túng.
-
-## 3. Chọn page size phù hợp
-
-Page size ảnh hưởng số request, độ trễ, bộ nhớ và khả năng retry.
-
-- Trang nhỏ giảm kích thước response và thời gian xử lý mỗi trang, nhưng tạo nhiều request hơn.
-- Trang lớn giảm số round trip, nhưng tăng payload, memory, timeout risk và chi phí retry nếu thất bại.
-- Page size quá lớn có thể vượt giới hạn provider hoặc proxy.
-- Page size quá nhỏ có thể làm quota bị tiêu hao cho overhead.
-
-Nên chọn page size mặc định dựa trên provider contract, sau đó điều chỉnh theo payload size, latency, record processing time và rate limit.
-
-### 3.1. Giới hạn trên do provider đặt
-
-Nếu client yêu cầu page size 500 nhưng provider chỉ cho tối đa 100, provider có thể giảm xuống, trả lỗi hoặc bỏ qua tham số. Client phải đọc page size thực tế nếu response cung cấp và không giả định đã nhận đủ số record yêu cầu.
-
-### 3.2. Xử lý response lớn
-
-Với trang lớn, nên stream hoặc xử lý từng batch thay vì load toàn bộ dữ liệu vào memory. Đặt giới hạn response bytes, số record, thời gian xử lý và queue capacity.
-
-Nếu một trang có record lỗi riêng lẻ, quyết định cần rõ:
-
-- Fail toàn trang nếu record bắt buộc phải nhất quán.
-- Ghi record lỗi vào dead-letter queue và tiếp tục nếu contract cho phép.
-- Lưu partial result cùng trạng thái để retry riêng record.
-
-Không checkpoint toàn trang là hoàn tất nếu một phần record chưa được lưu hoặc đưa vào trạng thái xử lý lại có thể khôi phục.
-
-## 4. Tính nhất quán khi duyệt nhiều trang
-
-Pagination không tự bảo đảm snapshot consistency. Khi dữ liệu thay đổi giữa các request, tập record trả về có thể thay đổi.
-
-Các chiến lược:
-
-- Snapshot token: provider đảm bảo các trang thuộc cùng một snapshot.
-- Stable ordering: sắp xếp theo khóa ổn định và có tie-breaker duy nhất.
-- Watermark: đồng bộ theo updated_at hoặc sequence đã xác định.
-- Overlap window: đọc lặp lại một khoảng thời gian trước watermark để bắt thay đổi đến muộn.
-- Deduplication: upsert theo provider record ID hoặc version.
-- Reconciliation: định kỳ so sánh số lượng, trạng thái hoặc checksum để tìm thiếu lệch.
-
-### 4.1. Incremental sync bằng watermark
-
-Nếu API hỗ trợ lọc updated_since, integration có thể lưu watermark thời gian. Lần sau đọc từ watermark trừ đi overlap window, ví dụ 2 phút, rồi deduplicate theo record ID và source version.
-
-Không đặt watermark bằng thời gian bắt đầu job. Chỉ cập nhật watermark tới điểm mà mọi trang trước đó đã được xử lý bền vững. Nếu provider có eventual consistency, cần overlap để bắt record xuất hiện muộn.
-
-### 4.2. Xóa và tombstone
-
-Một số API không trả record đã bị xóa trong danh sách thông thường. Nếu cần đồng bộ trạng thái xóa, dùng deletion feed, tombstone hoặc change log của provider. Nếu không có, cần reconciliation định kỳ hoặc đánh dấu record stale theo chính sách.
-
-Không tự xóa local record chỉ vì nó không xuất hiện trong một lần pagination bị gián đoạn hoặc một response thiếu dữ liệu.
-
-## 5. Checkpoint và khả năng tiếp tục
-
-Checkpoint lưu vị trí đã xử lý để job có thể tiếp tục sau crash, timeout hoặc deploy.
-
-Một checkpoint nên gồm:
-
-- Provider và resource/collection.
-- Tenant/account hoặc integration identity.
-- Cursor/page token hoặc watermark.
-- Snapshot ID nếu có.
-- Trang hoặc sequence cuối đã commit.
-- Thời điểm cập nhật.
-- Sync run ID.
-- Schema/adapter version nếu ảnh hưởng semantics.
-
-### 5.1. Commit dữ liệu trước, checkpoint sau
-
-Thứ tự an toàn:
-
-1. Lấy trang.
-2. Validate response và cursor.
-3. Upsert record theo khóa ổn định.
-4. Commit dữ liệu.
-5. Ghi checkpoint tương ứng.
-
-Nếu checkpoint được ghi trước dữ liệu, crash có thể khiến lần chạy sau bỏ qua trang chưa được lưu. Nếu dữ liệu được commit nhưng checkpoint chưa ghi, lần chạy sau có thể đọc lại trang; upsert idempotent và dedup sẽ xử lý trường hợp này.
-
-### 5.2. Atomicity
-
-Nếu data store hỗ trợ transaction, commit page records và checkpoint trong cùng transaction. Nếu không, thiết kế at-least-once delivery với idempotent writes và deduplication. Không giả định một request API và một lần ghi local database tạo thành distributed transaction.
-
-### 5.3. Cursor hết hạn
-
-Khi cursor hết hạn, không lặp vô hạn với cursor cũ. Provider adapter cần nhận diện error code, sau đó:
-
-- Resume từ watermark hoặc snapshot mới nếu có.
-- Khởi động lại từ đầu với dedup nếu collection có thể duyệt lại.
-- Yêu cầu tạo export/snapshot job mới.
-- Đánh dấu sync cần reconciliation nếu không thể chứng minh dữ liệu đầy đủ.
-
-Ghi nhận cursor expiration như một loại lỗi riêng để đo lường và cảnh báo.
-
-## 6. Hiểu rate limit và quota của provider
-
-Rate limit giới hạn tốc độ request trong một khoảng thời gian. Quota có thể giới hạn tổng số request, số resource, số thao tác ghi hoặc mức sử dụng theo ngày/tháng.
-
-Provider có thể áp dụng quota theo:
-
-- API token hoặc credential.
-- User hoặc service principal.
-- Tenant/account/project.
-- Endpoint hoặc API family.
-- Resource type hoặc operation.
-- IP address hoặc network client.
-- Organization-wide shared quota.
-
-Một integration có nhiều worker vẫn có thể dùng chung một quota token. Nếu mỗi worker tự giới hạn độc lập, tổng request có thể vượt quota.
-
-### 6.1. Rate limit và quota khác nhau
-
-Rate limit thường điều tiết request trong thời gian ngắn, ví dụ request/second hoặc request/minute. Quota thường tính tổng mức sử dụng trong cửa sổ dài hơn, ví dụ API calls mỗi ngày hoặc units mỗi tháng. Một API có thể áp dụng cả hai.
-
-### 6.2. Thuật toán rate limiting
-
-| Thuật toán | Cách hoạt động | Đặc điểm |
-|---|---|---|
-| Fixed window | Đếm request trong từng cửa sổ cố định | Đơn giản nhưng có burst ở ranh giới cửa sổ |
-| Sliding window | Đếm theo cửa sổ trượt | Mượt hơn nhưng tốn trạng thái hơn |
-| Token bucket | Token được bổ sung theo tốc độ; request tiêu thụ token | Cho phép burst giới hạn |
-| Leaky bucket | Request được xử lý theo tốc độ đều | Làm phẳng burst |
-| Concurrency limit | Giới hạn số request đồng thời | Bảo vệ connection và backend capacity |
-
-Client không cần biết chính xác thuật toán nội bộ của provider nếu contract không công bố. Tuy nhiên, hiểu quota scope và response headers giúp chọn chiến lược phù hợp.
-
-### 6.3. Quota dùng chung
-
-Nếu nhiều integration worker gọi cùng một API bằng một token, limiter cần chia sẻ trạng thái giữa worker. Có thể dùng centralized limiter, distributed token bucket hoặc queue theo provider/account.
-
-Một limiter cục bộ trong mỗi pod chỉ giới hạn pod đó. Khi autoscale từ 2 lên 10 pod, tổng tốc độ có thể tăng gấp năm nếu không có coordination.
-
-## 7. Nhận diện rate limit từ response
-
-Phản hồi phổ biến khi vượt rate limit là HTTP 429 Too Many Requests. Một số provider có thể trả 403, 503 hoặc error code riêng; adapter phải dựa trên tài liệu và contract của provider.
-
-Các header thường gặp:
-
-- Retry-After: thời điểm hoặc khoảng chờ trước khi retry.
-- RateLimit-Limit: giới hạn được công bố.
-- RateLimit-Remaining: số đơn vị còn lại.
-- RateLimit-Reset: thời điểm hoặc khoảng thời gian reset.
-- X-RateLimit-* hoặc header vendor-specific.
-
-Tên header, đơn vị và semantics có thể khác nhau. Không giả định mọi provider dùng cùng format hoặc mọi header luôn có mặt.
-
-### 7.1. Retry-After
-
-Retry-After có thể biểu diễn số giây hoặc HTTP-date. Client cần parse đúng format, xử lý clock skew và đặt giới hạn chờ theo deadline nội bộ.
-
-Nếu provider yêu cầu chờ 60 giây, client không nên retry sau 1 giây chỉ vì exponential backoff của nó đang ở mức thấp. Retry-After là tín hiệu từ server cần được ưu tiên trong giới hạn operation deadline và policy.
-
-### 7.2. Thiếu rate limit headers
-
-Nếu provider không gửi quota headers, client có thể dùng cấu hình bảo thủ, học từ 429 và điều chỉnh concurrency. Không nên suy luận quota còn lại chỉ từ số request đã gửi nếu có client khác dùng chung credential.
-
-### 7.3. Phân biệt rate limit và quota exhausted
-
-429 tạm thời có thể chỉ yêu cầu chờ tới reset. Quota ngày/tháng đã hết có thể không phục hồi trong thời gian retry thông thường. Provider có thể trả error code khác hoặc Retry-After dài. Adapter nên chuẩn hóa thành:
-
-- Throttle: chờ rồi thử lại.
-- Quota exhausted: tạm dừng tới reset hoặc cần tăng quota.
-- Policy limit: request bị giới hạn theo loại operation hoặc plan.
-
-## 8. Điều tiết tốc độ và concurrency phía client
-
-Client cần điều tiết request trước khi provider từ chối. Các thành phần thường dùng:
-
-- Rate limiter theo provider/account/credential.
-- Concurrency semaphore theo endpoint hoặc resource.
-- Queue để làm phẳng burst.
-- Adaptive concurrency dựa trên latency và 429 rate.
-- Per-tenant fairness để một tenant không chiếm hết quota.
-- Priority lane cho request vận hành quan trọng.
-
-### 8.1. Giới hạn tốc độ
-
-Nếu provider cho phép 100 request mỗi phút, client có thể cấu hình tốc độ thấp hơn một khoảng an toàn để dành headroom cho các integration khác và burst cần thiết. Cần xác định quota dùng chung hay riêng trước khi chọn con số.
-
-### 8.2. Giới hạn concurrency
-
-Concurrency limit kiểm soát số request đang bay. Nó hữu ích khi provider chậm hoặc response lớn. Nếu concurrency quá cao, client có thể mở nhiều connection, tăng timeout và khiến retry chồng lấn.
-
-### 8.3. Fairness giữa tenant
-
-IDP có thể có nhiều team hoặc tenant sử dụng cùng provider account. Dùng một queue chung không có fairness có thể để một team đồng bộ dữ liệu lớn chiếm toàn bộ quota.
-
-Có thể áp dụng weighted fair queue, per-tenant token bucket hoặc reserved capacity cho operation quan trọng. Quy tắc phân bổ cần công bố để service owner hiểu vì sao request bị trì hoãn.
-
-## 9. Phân loại lỗi tạm thời và lỗi không thể retry
-
-Không phải lỗi nào cũng nên thử lại. Retry lỗi không thể phục hồi có thể tạo tải thừa, che giấu cấu hình sai và kéo dài sự cố.
-
-| Lỗi | Phân loại thường gặp | Hành động |
-|---|---|---|
-| Network timeout | Transient hoặc kết quả chưa rõ | Retry có giới hạn; kiểm tra idempotency |
-| Connection reset | Transient | Backoff và retry |
-| DNS/network unavailable | Có thể transient | Retry theo deadline, kiểm tra dependency |
-| HTTP 408 | Request timeout | Retry nếu operation an toàn |
-| HTTP 429 | Rate limited | Tôn trọng Retry-After/quota reset |
-| HTTP 500 | Provider error | Retry có giới hạn nếu phù hợp |
-| HTTP 502/503/504 | Gateway/service unavailable/timeout | Backoff, circuit breaker |
-| HTTP 400 | Request invalid | Không retry; sửa payload |
-| HTTP 401 | Authentication invalid/expired | Refresh credential một lần nếu đúng semantics, sau đó fail |
-| HTTP 403 | Forbidden/quota policy tùy provider | Không retry mù; phân loại error code |
-| HTTP 404 | Resource/endpoint không tồn tại | Không retry trừ khi consistency contract cho phép |
-| HTTP 409 | Conflict | Re-read/reconcile hoặc giải quyết version conflict |
-| HTTP 422 | Validation/business rule failure | Không retry nếu input không đổi |
-
-Đây là phân loại khởi đầu. Provider-specific error code và semantics có quyền ưu tiên. Ví dụ 403 có thể biểu diễn quota limit trong một API nhưng permission failure trong API khác.
-
-### 9.1. Lỗi có kết quả chưa rõ
-
-Timeout sau khi gửi request không chứng minh provider chưa thực hiện thao tác. Với POST tạo resource, provider có thể đã tạo resource nhưng response bị mất. Retry ngay có thể tạo resource trùng.
-
-Khi kết quả chưa rõ:
-
-- Dùng idempotency key nếu provider hỗ trợ.
-- Tra cứu operation ID hoặc resource theo client reference.
-- Reconcile trạng thái trước khi gửi lại.
-- Dùng unique external reference để phát hiện duplicate.
-
-### 9.2. Authentication refresh
-
-Nếu access token hết hạn, adapter có thể refresh token theo contract rồi retry request một lần. Nếu token bị revoke, client ID bị disable hoặc scope thiếu, refresh không giải quyết được. Tránh vòng lặp refresh liên tục khi nhận 401/403.
-
-## 10. Retry với exponential backoff và jitter
-
-Retry policy cần xác định số lần thử, khoảng chờ, deadline, error classes và điều kiện dừng.
-
-Một công thức exponential backoff cơ bản:
-
-**delay = min(max_delay, base_delay × 2^attempt)**
-
-Nếu mọi client dùng cùng lịch chờ, chúng có thể retry đồng thời. Jitter thêm độ ngẫu nhiên để phân tán request:
-
-**full_jitter = random(0, min(max_delay, base_delay × 2^attempt))**
-
-Ví dụ base delay 500 ms, max delay 30 giây và tối đa 5 lần retry. Các giá trị thực tế cần dựa vào latency, provider guidance và operation deadline.
-
-### 10.1. Tôn trọng Retry-After
-
-Nếu provider trả Retry-After, client nên chờ ít nhất khoảng đó, sau đó có thể thêm jitter nhỏ để tránh nhiều client thức dậy cùng lúc. Nếu thời gian chờ vượt operation deadline, đưa operation vào queue delayed hoặc trả trạng thái pending thay vì giữ worker chờ vô hạn.
-
-### 10.2. Retry budget
-
-Retry budget giới hạn phần tải phát sinh do retry. Ví dụ, tổng retry không vượt quá một tỷ lệ nhất định của request gốc trong cửa sổ quan sát. Khi budget cạn, client ngừng retry hoặc giảm concurrency để tránh làm provider quá tải hơn.
-
-### 10.3. Không retry ở mọi tầng
-
-Nếu SDK, provider adapter, workflow engine và API gateway đều retry 3 lần, một request có thể tạo nhiều lần gọi hơn dự kiến. Chọn một lớp chịu trách nhiệm retry chính hoặc phối hợp retry budget giữa các lớp.
-
-### 10.4. Deadline và timeout
-
-Đặt:
-
-- Connect timeout.
-- Per-attempt request timeout.
-- Overall operation deadline.
-- Maximum retry elapsed time.
-- Queue wait timeout.
-
-Tổng thời gian retry và backoff không được vượt deadline của workflow. Timeout quá ngắn gây retry không cần thiết; timeout quá dài giữ worker và connection trong thời gian không hiệu quả.
-
-## 11. Idempotency và an toàn khi retry
-
-Idempotency bảo đảm lặp lại cùng một thao tác không tạo thêm tác dụng phụ ngoài dự kiến.
-
-Các thao tác GET thường an toàn để retry. PUT và DELETE được thiết kế idempotent theo HTTP semantics nhưng vẫn cần kiểm tra implementation của provider. POST thường không idempotent nếu provider không hỗ trợ key hoặc operation reference.
-
-### 11.1. Idempotency key
-
-Client gửi một key ổn định cho cùng một logical operation:
+Trang tiếp theo được lấy bằng token:
 
 ~~~http
-POST /v1/resources
-Idempotency-Key: idp-op-01J9CREATE
-Content-Type: application/json
+GET /v1/repositories?pageSize=100&pageToken=opaque-token-2
+Authorization: Bearer <token>
 ~~~
 
-Nếu response timeout, retry với cùng key. Provider có thể trả kết quả của operation ban đầu thay vì tạo resource mới. Không tạo key mới cho mỗi retry.
+Response cuối có thể bỏ nextPageToken hoặc trả token rỗng theo contract của provider. Adapter phải tuân định dạng kết thúc đã document, không tự đoán dựa trên số item nếu API dùng token.
 
-### 11.2. Idempotency phía IDP
+### Nguyên tắc cơ bản
 
-Nếu provider không hỗ trợ idempotency key, IDP có thể:
+1. Chỉ dùng page token/next link do provider trả; không tự tính token từ số trang nếu contract không cho phép.
+2. Giữ nguyên filter, sort và scope giữa các trang.
+3. Xác thực next link/host trước khi gửi credential tới URL tiếp theo.
+4. Lưu checkpoint sau khi dữ liệu trang đã được ghi bền vững.
+5. Xử lý response rỗng nhưng vẫn có next token nếu contract cho phép.
+6. Không giả định trang cuối luôn có ít item hơn page size.
+7. Giới hạn số trang, tổng bản ghi, tổng byte và deadline của scan.
+8. Ghi nhận snapshot/cursor/version nếu provider hỗ trợ.
+9. Chống trùng bằng stable resource ID, không dựa vào tên hiển thị.
+10. Có resync/reconciliation để phát hiện dữ liệu thay đổi trong lúc scan.
 
-- Tạo operation ID nội bộ.
-- Gửi external reference nếu API có trường tương ứng.
-- Lưu trạng thái request trước khi gọi provider.
-- Tra cứu resource theo external reference sau timeout.
-- Dùng unique constraint khi ghi kết quả.
-- Chuyển trạng thái sang unknown và yêu cầu reconciliation nếu không xác định được.
+## 4. Offset, page number, cursor và keyset pagination
 
-Không giả định exactly-once execution qua mạng. Thực tế thường là at-least-once delivery kết hợp idempotent processing.
+| Kiểu | Ví dụ | Ưu điểm | Nhược điểm |
+| --- | --- | --- | --- |
+| Page number | page=4, size=100 | Dễ hiểu, nhảy trang được | Insert/delete có thể dịch chuyển trang |
+| Offset/limit | offset=300, limit=100 | Đơn giản với dữ liệu nhỏ | Offset lớn chậm; dễ bỏ/trùng khi dataset đổi |
+| Cursor/page token | pageToken=opaque | Provider điều khiển tiến trình | Không nhảy tùy ý; token có thể hết hạn |
+| Keyset/seek | afterId=repo-300 | Tốt cho scan lớn theo khóa có thứ tự | Cần sort key ổn định và unique |
+| Snapshot cursor | Token gắn snapshot/revision | Có thể đọc tập nhất quán | Cần provider hỗ trợ và có TTL |
 
-### 11.3. Idempotent page processing
+### Page number và offset
 
-Khi đọc trang, upsert theo provider record ID và source version. Nếu cùng một trang được xử lý lại sau crash, local state không tạo duplicate. Nếu record có version thấp hơn version đã lưu, không ghi đè dữ liệu mới hơn.
+Ví dụ trang đầu lấy 100 records theo createdAt giảm dần. Trong lúc scan, một record mới được chèn lên đầu. Trang hai tiếp tục dùng offset 100, nên một record cũ có thể bị lặp; hoặc khi có record bị xóa, một record có thể bị bỏ qua.
 
-## 12. Circuit breaker, bulkhead và backpressure
+Offset phù hợp với tập dữ liệu nhỏ/ít thay đổi, hoặc API đảm bảo snapshot semantics. Với catalog sync quy mô lớn, cần kiểm provider có cursor/snapshot hay không.
 
-Retry giúp vượt qua lỗi ngắn hạn, nhưng khi provider đang hỏng, retry liên tục làm tăng tải và kéo dài phục hồi. Circuit breaker tạm ngừng request khi lỗi vượt ngưỡng.
+### Cursor/page token
 
-Trạng thái phổ biến:
+Cursor thường là opaque token: client không giải mã, chỉnh sửa hoặc tự tăng. Token có thể ràng buộc:
+- Filter/sort hiện tại.
+- Tenant/account/project.
+- Snapshot revision.
+- Page size.
+- Thời hạn token.
 
-- Closed: request được phép đi qua và lỗi được theo dõi.
-- Open: chặn request mới trong một khoảng thời gian.
-- Half-open: cho một số probe request thử lại; nếu thành công thì đóng circuit, nếu thất bại thì mở lại.
+Không tái sử dụng token cho query khác hoặc credential scope khác. Nếu provider trả INVALID_PAGE_TOKEN hoặc cursor expired, làm theo contract: restart scan từ snapshot mới hoặc dùng checkpoint khác; không thử token ngẫu nhiên.
 
-### 12.1. Bulkhead
+### Keyset pagination
 
-Bulkhead tách pool worker, connection hoặc queue theo provider/tenant. Khi provider A chậm, nó không chiếm hết worker của provider B hoặc các workflow nội bộ khác.
+Nếu API hỗ trợ updatedAt và id làm thứ tự ổn định, truy vấn tiếp theo có thể dùng cặp khóa gồm updatedAt và id. Khóa phụ id giúp phân biệt nhiều bản ghi cùng timestamp. Nhưng nếu record có thể đổi updatedAt trong lúc scan, cần snapshot hoặc overlap window để không bỏ sót.
 
-### 12.2. Backpressure
+## 5. Pagination khi dữ liệu nguồn thay đổi trong lúc đọc
 
-Khi tốc độ xử lý thấp hơn tốc độ nhận request, queue tăng. Backpressure làm chậm producer, giới hạn queue hoặc từ chối request sớm. Cần có queue capacity và policy khi đầy, tránh giữ dữ liệu vô hạn trong memory.
+Một vòng list nhiều trang không nhất thiết là snapshot tại một thời điểm. Ví dụ:
+- Trang 1 đọc repository A/B/C.
+- Một repository D mới được tạo.
+- Repository B bị xóa.
+- Repository C được chuyển owner.
+- Trang 2 tiếp tục đọc tập dữ liệu đã thay đổi.
 
-### 12.3. Kết hợp với retry
+Kết quả có thể thiếu, lặp hoặc kết hợp giá trị từ nhiều thời điểm.
 
-Khi circuit open, không tiếp tục retry từng request. Đưa operation vào delayed queue hoặc báo dependency unavailable. Khi half-open, chỉ gửi số probe có giới hạn.
+| Mức bảo đảm | Ý nghĩa | Cách sử dụng |
+| --- | --- | --- |
+| Snapshot consistent | Mọi trang thuộc cùng snapshot/revision | Tốt nhất cho full inventory scan |
+| Cursor consistent nhưng eventual | Cursor ổn định trong giới hạn provider | Ghi revision và chạy resync |
+| Best-effort list | Trang phản ánh trạng thái tại thời điểm riêng | Dedup, overlap scan, reconciliation |
+| Change feed | Đọc thay đổi sau checkpoint | Cập nhật incremental projection |
+| No ordering guarantee | Không đảm bảo thứ tự/đầy đủ qua pages | Unique IDs và full resync |
 
-## 13. Xử lý pagination khi gặp 429 hoặc lỗi tạm thời
+Nếu provider có snapshotId hoặc asOfRevision, lưu cùng scan. Nếu không, dùng overlap window (đọc lại khoảng cập nhật gần đây), dedup theo resource ID/version và định kỳ full reconciliation. Không tuyên bố catalog đã đồng bộ tuyệt đối chỉ vì đã đọc hết nextPageToken.
 
-Pagination workflow cần duy trì cursor và checkpoint khi có lỗi.
+## 6. Lưu checkpoint đúng thứ tự để resume an toàn
 
-Một quy tắc:
+Giả sử trang 37 đã nhận thành công. Có hai thao tác:
+1. Ghi records trang 37 vào projection/inventory.
+2. Lưu nextPageToken của trang 38.
 
-1. Đọc cursor hiện tại từ checkpoint.
-2. Xin permit từ rate limiter.
-3. Gọi provider.
-4. Nếu 429, đọc Retry-After và chờ qua scheduler/queue.
-5. Nếu transient error, retry cùng cursor theo retry budget.
-6. Nếu response thành công, validate page và next cursor.
-7. Upsert record và xử lý record-level errors.
-8. Commit page result.
-9. Lưu next cursor/checkpoint.
-10. Tiếp tục cho tới khi provider báo hết trang.
+Nếu lưu checkpoint trước khi commit dữ liệu, worker restart có thể bắt đầu trang 38 và **mất toàn bộ trang 37**. Vì vậy dữ liệu trang và checkpoint cần được commit nguyên tử hoặc có cơ chế xử lý lặp an toàn.
 
-### 13.1. Không tiến cursor khi page chưa được xử lý
+~~~mermaid
+sequenceDiagram
+    participant W as Sync worker
+    participant P as Provider API
+    participant DB as Projection + checkpoint
 
-Nếu response trả nextCursor=C2 nhưng xử lý page hiện tại thất bại, không lưu C2 làm checkpoint hoàn tất. Lần chạy sau cần đọc lại page cũ hoặc khôi phục partial processing theo trạng thái đã lưu.
+    W->>DB: Read current checkpoint
+    DB-->>W: pageToken-37
+    W->>P: GET page 37
+    P-->>W: items + nextPageToken-38
+    W->>DB: Transaction: upsert items + checkpoint 38
+    DB-->>W: Commit
+    Note over W,DB: Crash trước commit thì đọc lại trang 37
+    Note over W,DB: Crash sau commit thì tiếp tục trang 38
+~~~
 
-### 13.2. Retry cùng cursor
+Một trang có thể được đọc lại sau crash; điều đó bình thường nếu upsert idempotent. Không cố đảm bảo “mỗi trang chỉ đọc đúng một lần” khi network và database không có transaction chung. Hãy thiết kế **at-least-once page processing + idempotent writes**.
 
-Khi request trang bị timeout hoặc 503, retry cùng cursor nếu cursor còn hợp lệ. Không tăng page number hoặc tự tạo cursor mới vì có thể bỏ qua dữ liệu.
+### Checkpoint nên chứa gì?
 
-### 13.3. Cursor có thể hết hạn trong thời gian chờ
+- Integration/tenant/account scope.
+- Filter/sort/page size và contract version.
+- Cursor/next token hoặc last key.
+- Snapshot ID/revision nếu có.
+- Scan ID, start time và deadline.
+- Số trang, số item, byte đã đọc.
+- Last committed resource key/revision.
+- Trạng thái scan: running, completed, expired, failed.
+- Checkpoint version/lease/fencing token.
+- Lỗi cuối và thời điểm retry.
 
-Nếu Retry-After dài hơn cursor lifetime, lần retry có thể trả cursor expired. Adapter cần chuyển sang resume từ watermark/snapshot mới, hoặc restart với dedup. Ghi rõ trạng thái partial sync và không đánh dấu job hoàn tất.
+Không log token nếu token chứa thông tin nhạy cảm; lưu mã hóa hoặc reference phù hợp. Không dùng checkpoint tenant A cho tenant B.
 
-### 13.4. Page processing kéo dài
+## 7. Ví dụ vòng lặp pagination có giới hạn
 
-Nếu xử lý một trang lâu hơn cursor lifetime, có thể cần persist page payload tạm thời hoặc tách fetch khỏi process. Khi đó storage tạm cần retention, encryption, access control và dedup. Không nên giữ cursor sống bằng cách gọi provider quá nhanh để tránh rate limit.
-
-## 14. Phân loại và chuẩn hóa lỗi theo provider
-
-Mỗi provider có error schema riêng. Adapter nên chuyển lỗi về mô hình nội bộ thống nhất mà vẫn giữ provider code để điều tra.
-
-Một normalized error có thể gồm:
-
-- Provider ID và endpoint.
-- HTTP status.
-- Provider error code.
-- Error category: throttled, transient, auth, permission, validation, not found, conflict, quota exhausted.
-- Retryable flag.
-- Retry-After hoặc reset time nếu có.
-- Request/correlation ID từ provider.
-- Operation ID và pagination cursor reference.
-- Sanitized message.
-
-Không đưa raw response body vào log nếu có thể chứa token, PII hoặc payload nhạy cảm. Giữ response metadata cần thiết và link tới secure diagnostic record nếu cần.
-
-### 14.1. Adapter contract
-
-Ví dụ TypeScript minh họa:
+Pseudocode:
 
 ~~~typescript
-type ProviderErrorCategory =
-  | "throttled"
-  | "transient"
-  | "authentication"
-  | "permission"
-  | "validation"
-  | "not_found"
-  | "conflict"
-  | "quota_exhausted"
-  | "unknown";
+async function syncRepositories(scope: Scope, scanId: string) {
+  let checkpoint = await store.loadCheckpoint(scanId);
 
-type NormalizedProviderError = {
-  provider: string;
-  category: ProviderErrorCategory;
-  httpStatus?: number;
-  providerCode?: string;
-  retryable: boolean;
-  retryAfterMs?: number;
-  requestId?: string;
-  message: string;
+  while (!checkpoint.completed) {
+    await limiter.acquire({
+      provider: "git-main",
+      account: scope.installationId,
+      operation: "list-repositories",
+      weight: 1,
+      deadline: checkpoint.deadlineAt
+    });
+
+    const page = await adapter.listRepositories({
+      scope,
+      pageSize: 100,
+      pageToken: checkpoint.nextPageToken
+    });
+
+    await store.transaction(async tx => {
+      for (const repo of page.items) {
+        await tx.upsertRepository({
+          tenantId: scope.tenantId,
+          providerResourceId: repo.id,
+          observedRevision: repo.revision,
+          value: normalize(repo)
+        });
+      }
+
+      await tx.saveCheckpoint({
+        scanId,
+        nextPageToken: page.nextPageToken ?? null,
+        completed: !page.nextPageToken,
+        pagesRead: checkpoint.pagesRead + 1
+      });
+    });
+
+    checkpoint = await store.loadCheckpoint(scanId);
+  }
+}
+~~~
+
+Đây là **mã giả**, cần thêm timeout, token validation, retry policy, cancellation, scan lease và giới hạn tổng số item/byte. Limiter cấp permit trước mỗi request; projection và checkpoint được commit cùng nhau.
+
+### Phát hiện pagination bị kẹt
+
+Nếu provider trả cùng nextPageToken nhiều lần, vòng lặp có thể đọc một trang mãi mãi. Lưu hash một số token gần nhất hoặc kiểm tiến độ cursor/page key; đặt max pages và deadline. Khi token lặp, dừng scan với lỗi PAGINATION_STALLED, giữ checkpoint để điều tra và không đánh dấu hoàn tất.
+
+## 8. Page size: chọn theo provider, payload và độ ổn định
+
+Page size lớn giảm số request nhưng tăng response payload, thời gian parse, memory, nguy cơ timeout và chi phí lặp lại khi trang lỗi. Page size nhỏ tăng số request, quota tiêu thụ, overhead HTTP và thời gian scan.
+
+| Điều kiện | Hướng chọn |
+| --- | --- |
+| API cho page size cấu hình | Chọn trong min/max provider công bố |
+| Response chứa payload lớn | Giảm page size hoặc dùng field projection |
+| Rate limit thấp nhưng latency ổn | Có thể tăng page size trong giới hạn |
+| Provider hay timeout với page lớn | Giảm page size, giới hạn payload và retry |
+| Dữ liệu thay đổi liên tục | Ưu tiên cursor/snapshot hơn tăng page size |
+| Scan có deadline | Ước tính pages × latency + retry budget |
+| Nhiều tenant cùng sync | Giới hạn tổng page throughput và fairness |
+
+Không gửi pageSize=100000 chỉ vì API không báo lỗi. Provider có thể âm thầm cap về 100 hoặc trả response lớn đến mức worker OOM. Ghi requested page size và effective page size nếu API trả lại.
+
+## 9. Phân trang nhiều tầng và fan-out
+
+Một IDP có thể list organizations, rồi repositories trong mỗi organization, rồi branches/environments cho mỗi repo. Nếu có 200 organizations × 1000 repos, fan-out có thể rất lớn.
+
+Cần:
+- Phân trang ở mỗi tầng theo contract riêng.
+- Không tạo hàng nghìn workers ngay khi đọc xong organizations.
+- Dùng bounded queue và worker pool.
+- Có per-organization/account concurrency cap.
+- Checkpoint theo từng aggregate để resume cục bộ.
+- Fair scheduling để một organization lớn không chiếm hết quota.
+- Đặt tổng budget theo scan: pages, items, bytes, duration.
+- Khi một child scope bị 403, ghi partial result và phân loại permission issue; không coi scan đầy đủ.
+
+### Full scan và incremental scan
+
+| Loại scan | Dùng khi | Cách bảo đảm |
+| --- | --- | --- |
+| Full scan | Bootstrap, audit, recovery sau mất cursor | Snapshot nếu có, checkpoint, inventory reconciliation |
+| Incremental scan | Đồng bộ thường xuyên | updatedSince/change cursor, overlap window, dedup |
+| Targeted refresh | Một service/resource vừa đổi | Stable ID, xác minh owner/version |
+| Repair scan | Phát hiện drift hoặc event gap | Đọc authority, sửa projection có điều kiện |
+
+Incremental scan không thay full scan vĩnh viễn nếu change feed có retention/cursor expiry. Lên lịch full reconciliation để phát hiện record bị bỏ lỡ.
+
+## 10. Rate limiting: tôn trọng quota provider và chia sẻ công bằng
+
+Rate limiter kiểm soát tốc độ request. Các thuật toán phổ biến:
+
+| Thuật toán | Đặc điểm | Đánh đổi |
+| --- | --- | --- |
+| Fixed window | Đếm trong từng cửa sổ | Dễ triển khai, có burst ở ranh giới |
+| Sliding window | Đếm trong cửa sổ trượt | Chính xác hơn, tốn state |
+| Token bucket | Nạp token theo tốc độ, burst có giới hạn | Linh hoạt, cần atomic state |
+| Leaky bucket | Xử lý đều theo tốc độ | Làm phẳng burst, có thể tăng queue delay |
+| Semaphore | Giới hạn request đồng thời | Không thay rate limiter |
+| Weighted limiter | Request nặng tiêu nhiều token | Cần biết quota cost |
+
+### Token bucket minh họa
+
+Giả sử provider cho trung bình 10 request/giây, burst tối đa 20. Bucket nạp 10 token mỗi giây đến tối đa 20. Request thường tiêu 1 token; query nặng có thể tiêu 5 token nếu quota provider được tính theo điểm.
+
+~~~text
+Capacity: 20 tokens
+Refill: 10 tokens/second
+Normal request: 1 token
+Heavy query: 5 tokens
+
+Nếu token không đủ:
+- Chờ token nếu còn deadline;
+- Hoặc trả WAITING_CAPACITY để scheduler hẹn lại;
+- Không bỏ qua limiter.
+~~~
+
+Đây là số minh họa, không phải quota chung của Git/cloud provider.
+
+### Rate limit key phải phản ánh quota thật
+
+Một key có thể gồm provider + credential/app + installation/account + endpoint class. Git list repositories và Git create repository có thể dùng chung app quota nhưng endpoint cost khác nhau. Cloud DescribeDatabase và CreateDatabase có thể có quota/concurrency khác. Dùng limiter theo **quota dimensions** provider công bố, cộng tenant fairness ở tầng IDP.
+
+## 11. Rate limiting phân tán: nhiều worker chia sẻ cùng ngân sách
+
+Nếu mỗi worker giữ token bucket trong RAM, 20 workers có thể mỗi worker nghĩ mình được gửi 10 req/s, tạo tổng 200 req/s trong khi quota chỉ 10. Với horizontal scaling, cần limiter phân tán hoặc scheduler trung tâm:
+- Redis/DB atomic token bucket có TTL.
+- Central rate-limit service.
+- Partition queue theo provider/account với số worker giới hạn.
+- Distributed semaphore/lease có fencing.
+- Quota reservation ở database cho tác vụ có budget tổng.
+
+Thao tác refill/trừ token cần atomic: đọc token/time, refill, trừ và ghi timestamp trong một transaction/script. Không để hai workers cùng đọc một số token rồi cùng cấp permit. Dùng server time hoặc chiến lược thời gian nhất quán, tránh phụ thuộc clock từng container.
+
+Nếu limiter service down, hành vi phụ thuộc risk:
+- Provider quota nghiêm: **fail closed/defer** để không vượt giới hạn.
+- API nội bộ có thể dùng local conservative fallback nếu tổng worker cap đã được tính.
+- Không tự chuyển sang unlimited khi limiter không sẵn sàng.
+
+## 12. Fairness: tenant lớn không được chiếm quota của tenant khác
+
+Một IDP phục vụ nhiều team. Nếu full catalog sync của team A lấy hết Git quota, team B có thể không deploy được. Cần tách:
+- **Global provider budget:** bảo vệ quota tổng.
+- **Per-tenant budget:** tránh tenant độc chiếm.
+- **Per-operation priority:** deploy interactive có thể ưu tiên hơn inventory scan.
+- **Background budget:** scan/reconcile trong phần quota được phân bổ.
+- **Reserved capacity:** giữ một phần cho operation quan trọng nếu provider quota cho phép.
+
+Scheduler có thể dùng weighted fair queueing hoặc round-robin có trọng số. Không ưu tiên vô hạn thao tác interactive; background scan cũng cần tiến triển để inventory không stale mãi.
+
+Priority chỉ quyết định **khi nào** request được chạy, không thay đổi **có được phép** chạy hay không. Authorization, approval, resource scope và quota vẫn phải được kiểm tra.
+
+## 13. Đọc rate-limit headers và Retry-After
+
+Provider có thể trả:
+- Retry-After: thời điểm/độ trễ trước khi thử lại.
+- RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset hoặc header tương đương.
+- X-RateLimit-* theo quy ước riêng.
+- JSON body với quota scope, policy hoặc reset window.
+
+Không giả định mọi provider dùng cùng tên header/đơn vị. Adapter normalize về cấu trúc nội bộ:
+
+~~~typescript
+type RateLimitObservation = {
+  scopeKey: string;
+  limit?: number;
+  remaining?: number;
+  resetAt?: string;
+  retryAfterSeconds?: number;
+  quotaKind?: "RATE" | "CONCURRENCY" | "DAILY" | "UNKNOWN";
+  sourceHeaderNames?: string[];
 };
 ~~~
 
-Mỗi adapter ánh xạ provider-specific errors vào contract này. Retry controller dùng category và retryable flag; portal và logs có thể hiển thị reason code nhất quán.
+### Retry-After có thể là số giây hoặc HTTP-date
 
-### 14.2. Unknown errors
+~~~http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 30
+~~~
 
-Nếu không nhận diện được lỗi, mặc định không retry vô hạn. Có thể cho một số lần retry thận trọng với network/5xx đã xác định, nhưng lỗi unknown cần ghi nhận, mở cảnh báo và có đường điều tra.
+Hoặc:
 
-## 15. Thiết kế retry controller
+~~~http
+HTTP/1.1 503 Service Unavailable
+Retry-After: Wed, 01 Dec 2026 10:15:00 GMT
+~~~
 
-Retry controller cần nhận operation context, attempt count, deadline, provider guidance và idempotency semantics.
+Parser phải tuân format được hỗ trợ, tính delay không âm, giới hạn upper bound theo policy và xử lý clock skew. Nếu thời điểm retry lâu hơn deadline operation, không retry sớm hơn để “cố hoàn tất”; chuyển WAITING_CAPACITY/DEADLINE_EXCEEDED theo contract.
 
-Pseudo-code:
+**Không bỏ qua Retry-After chỉ vì backoff cục bộ ngắn hơn.** Provider đang chỉ định thời gian chưa nên gửi lại; scheduler phải tôn trọng trừ khi contract có semantics cụ thể khác.
+
+## 14. Phân loại lỗi: retryable không đồng nghĩa mọi 5xx
+
+Error mapper cần xét **HTTP status + provider error code + operation type + khả năng side effect**.
+
+| Tín hiệu | Có thể là | Hành động |
+| --- | --- | --- |
+| 400/422 | Input/schema không hợp lệ | Không retry; trả lỗi có hành động |
+| 401 | Token hết hạn/credential lỗi | Refresh nếu được hỗ trợ theo policy; nếu vẫn lỗi thì dừng |
+| 403 | Policy denial hoặc worker thiếu quyền | Không retry mù; phân biệt business denial với platform defect |
+| 404 | Resource không tồn tại hoặc eventual consistency | Theo operation/read context; không kết luận ngay sau create |
+| 409 | Conflict/version/name collision | Đọc lại và xử lý owner/version; không retry ghi vô điều kiện |
+| 408 | Request timeout | Read có thể retry; write cần unknown-outcome verification |
+| 425 | Too early hoặc provider-specific transient | Theo contract; không tự giả semantics |
+| 429 | Rate/quota limit | Retry-After, limiter và budget |
+| 500 | Provider internal error | Có thể transient; xem provider code và side effect |
+| 502/503/504 | Gateway/unavailable/timeout | Bounded retry; write cần idempotency/observe |
+| TLS/certificate/hostname error | Trust/configuration issue | Không retry liên tục hoặc bỏ verify |
+| DNS/connect reset | Có thể transient network | Bounded retry và circuit breaker |
+| Parse/schema error | Contract drift hoặc corrupt payload | Quarantine/alert, không retry vô hạn |
+| Local validation error | Platform defect/input invalid | Không gọi provider hoặc retry |
+
+Một HTTP 403 do user không có quyền Deploy production là POLICY_DENIED; 403 do worker role thiếu quyền đã được thiết kế là PLATFORM_DEFECT. Hai lỗi không nên cùng hiển thị cho developer như nhau.
+
+### Phân loại theo thao tác
+
+| Operation | Khi retry | Cần bảo vệ |
+| --- | --- | --- |
+| GET/list page | Thường không side effect | Giữ token/filter/snapshot |
+| Create resource | Side effect có thể đã xảy ra | UNKNOWN_OUTCOME → observe trước |
+| Update resource | Có thể ghi một phần hoặc stale | ETag/CAS, observe và compare |
+| Delete resource | Có thể đã bắt đầu xóa | DELETING → verify UID/finalizer |
+| Publish event | Có thể đã publish nhưng mất ACK | Stable event ID/outbox + consumer dedup |
+| Rotate secret | Side effect nhạy cảm | Operation tracking; không retry mù |
+
+## 15. Exponential backoff và jitter: giảm retry storm
+
+Retry loop không có delay có thể làm provider đang lỗi càng quá tải. Exponential backoff tăng khoảng cách giữa các lần thử:
+
+~~~text
+delay_n = min(cap, base × 2^n)
+~~~
+
+Nhưng nếu mọi worker cùng retry sau 1, 2, 4, 8 giây, chúng có thể đồng bộ thành burst. **Jitter** thêm ngẫu nhiên để phân tán tải.
+
+### Full jitter
+
+~~~text
+delay_n = random(0, min(cap, base × 2^n))
+~~~
+
+Ví dụ base=1s, cap=30s:
+- Attempt 1: ngẫu nhiên 0–1s.
+- Attempt 2: 0–2s.
+- Attempt 3: 0–4s.
+- Attempt 4: 0–8s.
+- Các attempt tiếp theo tối đa 30s.
+
+Đây là số minh họa; policy cần dựa trên latency, quota, Retry-After và deadline.
+
+### Kết hợp Retry-After với backoff
+
+Nếu provider trả Retry-After, delay không được ngắn hơn chỉ dẫn đó. Có thể thêm positive jitter sau thời điểm cho phép để tránh tất cả clients thức dậy cùng lúc:
+
+~~~text
+effectiveDelay = retryAfter + jitter(0, spread)
+~~~
+
+Nếu provider không trả header, dùng bounded exponential backoff + jitter. Không dùng jitter âm để gửi request sớm hơn Retry-After.
+
+### Giới hạn attempts và elapsed time
+
+Mỗi operation cần:
+- maxAttempts.
+- maxElapsedTime hoặc deadline.
+- maxRetryBudget theo provider/account/tenant.
+- perAttemptTimeout.
+- Retry-After upper bound/validity policy.
+- Error categories được phép retry.
+- Quy tắc escalation khi hết budget.
+
+Nếu deadline hết, job có thể chuyển DEADLINE_EXCEEDED hoặc NEEDS_ATTENTION; giữ resource/operation evidence để điều tra. Không tự xóa resource chỉ vì retry budget đã hết.
+
+## 16. Retry budget nhiều tầng: tránh nhân attempts
+
+Một lỗi phổ biến:
+- Workflow retry 3 lần.
+- Adapter retry 3 lần.
+- HTTP client retry 3 lần.
+- Proxy/service mesh retry 2 lần.
+
+Tổng request có thể lên tới 54 cho một logical call. Điều này khuếch đại tải provider.
+
+**Chọn một tầng sở hữu retry policy chính.**
+- Workflow/scheduler sở hữu retry bền vững theo deadline, operation state và quota.
+- Adapter chuẩn hóa lỗi, trả retryAfter, retryable, provider request ID và evidence.
+- HTTP client chỉ retry rất hạn chế lỗi kết nối an toàn nếu được tính vào ngân sách chung.
+- Proxy/service mesh không được retry side-effect requests ngoài tầm kiểm soát.
+
+Ghi attemptId và providerCallCount thực tế; đừng chỉ đếm số lần workflow chạy.
+
+Ví dụ workflow deadline 10 phút:
+- Provider call timeout tối đa 5 giây.
+- Tổng retry budget cho list/read là 8 attempts.
+- Create chỉ gửi một logical command; retry sau timeout phải qua verify.
+- Rate limiter yêu cầu chờ 60 giây thì thời gian chờ cũng tiêu thụ deadline.
+
+Đây là ngân sách minh họa. Retry, wait-for-capacity và verify đều nằm trong cùng operation deadline.
+
+## 17. Idempotency và unknown outcome: điều kiện retry lệnh ghi an toàn
+
+Retry read thường dễ hơn retry write. Với create/update/delete cần trả lời:
+- Provider có idempotency token không?
+- Token có scope và TTL bao lâu?
+- Cùng token nhưng payload khác trả lỗi gì?
+- Resource có logical key ổn định và unique constraint không?
+- Có API tra operation/request ID không?
+- Có thể đọc resource theo owner, tenant, tag, UID và version không?
+
+Một contract write nên phân biệt:
 
 ~~~typescript
-async function callWithRetry<T>(
-  operation: () => Promise<T>,
-  policy: RetryPolicy,
-  deadline: number
-): Promise<T> {
+type Submission =
+  | { kind: "APPLIED"; resourceRef: ResourceRef }
+  | { kind: "ACCEPTED"; providerRequestId: string }
+  | { kind: "UNKNOWN_OUTCOME"; operationKey: string }
+  | { kind: "REJECTED"; code: string; retryable: false };
+~~~
+
+Nếu timeout sau Create:
+1. Lưu UNKNOWN_OUTCOME và operation key ổn định.
+2. Tra provider operation/resource theo request ID hoặc logical key.
+3. Kiểm tenant, account, owner, resource UID và effective config.
+4. Nếu đã tạo đúng resource, ghi evidence.
+5. Nếu chắc chắn chưa tạo và retry được theo contract, thử lại cùng key.
+6. Nếu owner/resource không rõ hoặc API chưa nhất quán, tiếp tục verify hoặc chuyển manual.
+
+**Không đổi tên rồi tạo lại để né conflict.** Có thể gây duplicate DB, tăng chi phí và tạo orphan resource.
+
+## 18. Concurrency control: rate limit không thay semaphore
+
+Giả sử API cho 10 requests/second nhưng mỗi request mất 30 giây. Không giới hạn concurrency có thể tạo hàng trăm request mở, chiếm socket, memory và quota outstanding.
+
+Cần kết hợp:
+- Rate limiter: request bắt đầu với tốc độ bao nhiêu.
+- Semaphore: tối đa bao nhiêu request cùng chạy.
+- Per-resource lock: ngăn hai mutation xung đột cùng resource.
+- Per-account/tenant pool: cô lập ảnh hưởng.
+- Queue: điều tiết khi chưa có permit.
+- Deadline: tránh giữ task chờ mãi.
+
+~~~mermaid
+flowchart TD
+    Q["Provider operation queue"] --> F["Fair scheduler"]
+    F --> P{"Policy/quota valid?"}
+    P -->|No| D["BLOCKED / WAITING_POLICY"]
+    P -->|Yes| R{"Rate token available?"}
+    R -->|No| W["WAITING_RATE"]
+    R -->|Yes| C{"Concurrency permit available?"}
+    C -->|No| W2["WAITING_CAPACITY"]
+    C -->|Yes| CALL["Call provider"]
+    CALL --> RESULT{"Outcome"}
+    RESULT -->|Success| DONE["Persist result"]
+    RESULT -->|429| RL["Honor Retry-After"]
+    RESULT -->|Transient| RETRY["Bounded backoff"]
+    RESULT -->|Unknown write| VERIFY["Verify side effect"]
+    RL --> W
+    RETRY --> W
+    VERIFY --> DONE
+~~~
+
+Limiter permit cần được release khi request kết thúc, kể cả lỗi. Khi worker chết, lease/semaphore phải tự hết hạn hoặc có fencing; không để permit rò rỉ vĩnh viễn.
+
+## 19. Circuit breaker, bulkhead và adaptive concurrency
+
+### Circuit breaker
+
+Circuit breaker tạm ngăn request tới provider khi lỗi vượt ngưỡng:
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> CLOSED
+    CLOSED --> OPEN: Lỗi vượt ngưỡng
+    OPEN --> HALF_OPEN: Hết cooldown
+    HALF_OPEN --> CLOSED: Probe thành công
+    HALF_OPEN --> OPEN: Probe thất bại
+~~~
+
+- **Closed:** request được phép qua limiter.
+- **Open:** từ chối hoặc hẹn lại ở scheduler; không tiếp tục gọi provider đang lỗi.
+- **Half-open:** chỉ một số probe giới hạn để kiểm provider hồi phục chưa.
+
+Không mở circuit chỉ vì POLICY_DENIED hoặc INVALID_INPUT; đó không phải outage. Tính lỗi theo provider/operation class, tránh để một endpoint hỏng mở circuit của mọi API nếu quota và health độc lập.
+
+### Bulkhead
+
+Tách pool cho Git list scan, cloud create và Kubernetes observe để một workload không chiếm hết threads/connections của nhóm khác. Tách theo provider/account hoặc operation nếu blast radius cần thiết.
+
+### Adaptive concurrency
+
+Có thể giảm concurrency khi latency p95/p99 tăng hoặc provider trả 429/503; tăng dần khi ổn định. Cần min/max và quota caps rõ để tránh dao động mạnh. Đây là tối ưu bổ sung; safe limits và backpressure vẫn cần tồn tại.
+
+## 20. Partial failure và batch operations
+
+Một trang list có 100 records; 98 upsert thành công, 2 record lỗi schema. Một batch API có thể trả một phần thành công. Không nên:
+- Bỏ cả trang nếu 98 records đã commit nhưng checkpoint chưa rõ.
+- Đánh dấu scan hoàn tất khi 2 records chưa xử lý.
+- Retry toàn batch gây side effect trùng nếu provider không idempotent.
+
+Cần quyết định theo contract:
+- Atomic batch: tất cả thành công hoặc rollback.
+- Partial batch: response nêu per-item status.
+- Best-effort import: lưu success, quarantine failed records, scan không được coi fully verified.
+- Dead-letter item: giữ ID, error, source revision và retry policy.
+
+Checkpoint có thể lưu page token cùng trạng thái item lỗi trong transaction; scan có trạng thái COMPLETED_WITH_ERRORS thay vì COMPLETED. Repair job xử lý failed items theo budget. Không giả vờ full success từ lần scan đầu.
+
+## 21. API pagination kết hợp 429 và transient retry
+
+Một scan có thể gặp 429 ở trang 15. Retry phải giữ nguyên page token và query scope. Không quay về trang 1 trừ khi token hết hạn hoặc provider yêu cầu restart.
+
+~~~typescript
+async function fetchPageWithPolicy(scope: Scope, pageToken: string | undefined, deadline: Date) {
   let attempt = 0;
-
   while (true) {
+    await limiter.acquire({
+      provider: scope.provider,
+      quotaKey: scope.quotaKey,
+      operation: "list",
+      weight: 1,
+      deadline
+    });
+
     try {
-      return await operation();
+      return await provider.list({ scope, pageSize: 100, pageToken, timeoutMs: 5000 });
     } catch (error) {
-      const normalized = normalizeProviderError(error);
-      if (!normalized.retryable || attempt >= policy.maxRetries) {
-        throw normalized;
-      }
+      const normalized = classifyProviderError(error, {
+        operation: "READ",
+        hasSideEffect: false
+      });
 
-      const backoff = fullJitterDelay(
-        policy.baseDelayMs,
-        policy.maxDelayMs,
-        attempt
-      );
-      const delay = Math.max(
-        backoff,
-        normalized.retryAfterMs ?? 0
-      );
+      if (!normalized.retryable || attempt >= 6) throw normalized;
 
-      if (Date.now() + delay >= deadline) {
-        throw new RetryDeadlineExceeded(normalized);
-      }
+      const delay = computeBackoff({
+        attempt,
+        retryAfter: normalized.retryAfter,
+        baseMs: 500,
+        capMs: 30000
+      });
 
-      await sleep(delay);
+      if (Date.now() + delay >= deadline.getTime()) throw new DeadlineExceeded();
+
+      await durableScheduler.deferCurrentStep(delay);
       attempt += 1;
     }
   }
 }
 ~~~
 
-Đây là pseudo-code minh họa. Production implementation cần xử lý cancellation, injected clock/random source để test, retry budget, circuit breaker, distributed rate limiter và không dùng retry cho operation không idempotent nếu chưa có bảo vệ.
+Đây là pseudocode; limiter, provider client và scheduler là minh họa. Workflow production không nên ngủ lâu trong worker; lưu nextAttemptAt/nextVerifyAt bền vững. Mỗi retry giữ cùng filter, cursor và scope. Timeout và deadline phải dùng time source phù hợp.
+
+### Khi page token hết hạn giữa lúc retry
+
+Provider có thể trả INVALID_CURSOR hoặc 410 Gone. Cách xử lý:
+1. Kiểm token có thực sự hết hạn theo contract.
+2. Nếu có snapshot/change cursor, khôi phục từ snapshot/checkpoint hỗ trợ.
+3. Nếu không, mở scan generation mới và full resync có kiểm soát.
+4. Dedup theo stable resource ID/revision.
+5. Đánh dấu scan cũ EXPIRED/INCOMPLETE; không trộn trang từ hai snapshot mà không lưu generation.
+6. Giữ audit và freshness của projection.
+
+## 22. Retry pagination khác retry side effect
+
+| Thao tác | Khi retry | Cần bảo vệ |
+| --- | --- | --- |
+| GET page với cursor còn hiệu lực | Thường có thể retry | Giữ token/filter/snapshot |
+| GET page với cursor expired | Không retry token vô hạn | Restart/resync có generation |
+| Upsert projection theo resource ID | Có thể lặp nếu idempotent | Source revision/CAS |
+| Publish page-completed event | Có thể phát trùng | Stable event ID/outbox |
+| Create cloud resource | Không retry mù | Idempotency key + observe |
+| Update resource | Có thể stale | ETag/resourceVersion + compare |
+| Delete resource | Có thể đã bắt đầu | DELETING + verify UID/retention |
+
+**Retryability gắn với operation semantics**, không chỉ HTTP status. Cùng HTTP 504: GET list có thể retry; Create database cần unknown-outcome verification.
+
+## 23. Admission control: không nhận việc vượt năng lực xử lý
+
+Nếu provider đang rate limit, IDP vẫn có thể nhận job đến mức queue tăng không kiểm soát. Admission control cần kiểm:
+- Provider/account còn budget?
+- Tenant còn quota hoạt động?
+- Queue age/size đã vượt SLO?
+- Operation deadline có khả thi?
+- Capacity và concurrency permit dự kiến?
+- Đây là foreground developer request hay background full scan?
+- Có thể trả 429/503 hoặc 202 WAITING_CAPACITY theo contract?
 
-Không nên để một worker sleep lâu trong khi giữ semaphore hoặc connection. Với Retry-After dài, hãy đưa operation vào delayed queue, giải phóng worker và schedule lại vào thời điểm phù hợp.
+**202 Accepted** chỉ hợp lý khi job đã ghi bền vững và hệ thống có kế hoạch xử lý. Nếu queue quá tải, có thể từ chối sớm bằng 429/503 kèm retry guidance thay vì nhận thêm job rồi để developer chờ vô thời hạn.
 
-## 16. Ví dụ cấu hình integration policy
+Per-worker cap phải nhân với số replicas. Ví dụ 10 workers × 5 concurrent requests = 50 outstanding. Nếu provider chỉ cho 20, local setting 5 không an toàn khi scale lên. Distributed quota/scheduler cần tính tổng theo provider/account.
 
-IDP có thể cung cấp profile retry/pagination theo provider và operation:
+## 24. Rate-limit headers và feedback loop
 
-~~~yaml
-apiVersion: integration.platform.example/v1
-kind: ProviderSyncPolicy
-metadata:
-  provider: source-control
-  integration: service-catalog-sync
-spec:
-  pagination:
-    mode: cursor
-    pageSize: 100
-    maxPagesPerRun: 500
-    checkpoint: durable
-    deduplicateBy:
-      - externalId
-      - sourceVersion
-  rateLimit:
-    scope: credential-and-tenant
-    requestsPerSecond: 4
-    maxConcurrency: 3
-    respectRetryAfter: true
-  retry:
-    maxAttempts: 5
-    baseDelay: 500ms
-    maxDelay: 30s
-    jitter: full
-    retryOn:
-      - network-timeout
-      - connection-reset
-      - http-408
-      - http-429
-      - http-500
-      - http-502
-      - http-503
-      - http-504
-  circuitBreaker:
-    failureThreshold: 8
-    openDuration: 45s
-    halfOpenProbes: 1
-  deadline: 20m
-~~~
+Khi provider trả remaining=0, resetAt hoặc quota headers, adapter có thể cập nhật limiter state nếu dữ liệu đáng tin. Nhưng:
+- Header có thể áp cho app token chứ không phải account.
+- Một endpoint có thể dùng chung bucket với endpoint khác.
+- Header có thể thiếu hoặc sai lệch; không dựa duy nhất vào nó.
+- Không cộng remaining từ nhiều responses như thể mỗi response là bucket độc lập.
+- resetAt có thể là epoch, HTTP date hoặc đơn vị riêng; adapter normalize.
+- Không lưu header chứa credential/dữ liệu nhạy cảm.
 
-Các giá trị chỉ là ví dụ. Provider có thể có quota theo phút, theo ngày hoặc shared account; page size, retry và concurrency cần được điều chỉnh theo contract thật. Schema phải phân biệt maxAttempts gồm lần đầu hay chỉ số lần retry để tránh hiểu khác nhau.
+Feedback loop: quan sát response → normalize quota scope/reset → cập nhật limiter → scheduler giảm concurrency/hẹn task → metrics theo dõi → reconcile khi provider hồi phục.
 
-### 16.1. Policy theo operation
+## 25. Observability: đo pagination, quota, retry và chất lượng kết quả
 
-GET collection có thể retry nhiều hơn POST create resource. Export job có thể dùng polling interval riêng. Bulk write có thể có partial failure và cần retry theo batch. Một policy duy nhất cho mọi endpoint thường quá thô.
+| Metric | Câu hỏi |
+| --- | --- |
+| provider_requests_total{provider,operation,result} | Bao nhiêu request thành công/lỗi? |
+| provider_request_duration_seconds{provider,operation} | Latency p95/p99 ra sao? |
+| provider_rate_limited_total{provider,scope,operation} | Bucket nào bị 429? |
+| provider_retry_attempts_total{provider,reason} | Retry do lỗi gì, tăng bao nhiêu? |
+| provider_retry_delay_seconds{provider,reason} | Chờ retry bao lâu? |
+| provider_concurrency_inflight{provider,operation} | Có bao nhiêu request đồng thời? |
+| provider_circuit_state{provider,operation} | Circuit open/half-open? |
+| pagination_pages_total{provider,resource_type} | Bao nhiêu trang đã đọc? |
+| pagination_items_total{provider,resource_type} | Bao nhiêu record đã xử lý? |
+| pagination_scan_duration_seconds{provider} | Full scan mất bao lâu? |
+| pagination_checkpoint_age_seconds{provider} | Checkpoint có bị kẹt? |
+| pagination_cursor_expired_total{provider} | Cursor expiry có tăng? |
+| pagination_stalled_total{provider} | Token/page không tiến triển? |
+| sync_records_failed_total{provider,reason} | Có bao nhiêu item bị quarantine? |
+| unknown_write_outcomes_total{provider,operation} | Side effect chưa xác minh? |
+| idp_time_to_verified_ready_seconds{template} | Developer chờ kết quả dùng được bao lâu? |
 
-### 16.2. Policy theo environment
+Metric labels phải có cardinality thấp; không đưa raw cursor, repository ID, email, operation ID hoặc resource UID vào label. Log/trace có kiểm soát có thể chứa correlation ID, page number, cursor hash, scan ID, provider request ID và quota scope đã redacted.
 
-Development có thể dùng quota thấp và sync chậm; production integration có thể cần reserved capacity. Không để môi trường thử nghiệm tiêu thụ hết quota dùng chung của production.
+### Đừng chỉ đo request success rate
 
-## 17. Đồng bộ incremental và xử lý thay đổi đến muộn
+Một scan có thể có 99,9% request thành công nhưng bỏ sót 20% records vì offset pagination. Cần đo:
+- Số item đọc so với inventory/reconciliation.
+- Scan COMPLETED vs COMPLETED_WITH_ERRORS.
+- Cursor expiry và restart count.
+- Duplicate/owner mismatch.
+- Queue age, retry amplification và time-to-ready.
+- Quota background scan so với foreground operations.
 
-Nhiều integration không cần tải toàn bộ dữ liệu mỗi lần. Incremental sync dùng updated_since, sequence ID, webhook cursor hoặc change token.
+## 26. Runbook: provider trả 429 kéo dài
 
-### 17.1. Watermark và overlap
+1. Xác định provider, endpoint, quota scope (app/account/tenant/installation) và thời điểm bắt đầu.
+2. Đọc Retry-After/rate-limit headers và error body; không giả định một bucket toàn cục.
+3. Kiểm request rate, concurrency, page size, SDK retries và service mesh retries để tìm amplification.
+4. Giảm concurrency/admission cho scope bị ảnh hưởng; giữ capacity cần thiết theo priority/fairness.
+5. Hẹn job bằng durable nextAttemptAt; không giữ worker ngủ hàng phút.
+6. Tách read/list khỏi create/delete; ưu tiên read-only verification nếu cần biết side effect.
+7. Theo dõi queue age, deadline, reset window và tenant fairness.
+8. Khi provider hồi phục, mở circuit bằng half-open probes; tăng tải từ từ.
+9. Reconcile scan dở, cursor expired và operation unknown outcome.
+10. Ghi root cause: quota mapping sai, page size quá lớn, burst fan-out hay retry storm; cập nhật budget/tests.
 
-Giả sử watermark đã commit là 10:00. Lần sync mới có thể truy vấn từ 09:58 để tạo overlap hai phút, rồi deduplicate theo ID và source version. Điều này giúp bắt record đến muộn hoặc provider cập nhật index trễ.
+Không đổi token/credential liên tục để “né” rate limit; điều đó có thể vi phạm quota app/account và làm sự cố khó điều tra.
 
-Overlap làm tăng request và dữ liệu lặp, nhưng giảm nguy cơ bỏ sót. Chọn độ dài overlap theo eventual consistency của provider và tần suất cập nhật.
+## 27. Runbook: pagination scan bị kẹt hoặc thiếu bản ghi
 
-### 17.2. Event ordering
+1. Xác định scan ID, provider scope, filter/sort, page size, cursor hash và checkpoint revision.
+2. Kiểm page token lặp, hết hạn hay gắn với filter/scope khác.
+3. Xác minh checkpoint được commit cùng dữ liệu page; kiểm số records/page và transaction failures.
+4. So resource IDs/revisions trong projection với nguồn có thẩm quyền/inventory.
+5. Nếu snapshot/cursor còn hợp lệ, resume đúng checkpoint.
+6. Nếu token expired, tạo scan generation mới; không nối trang cũ với snapshot mới mà không đánh dấu.
+7. Dedup/upsert bằng provider resource ID + source revision; không dedup chỉ bằng display name.
+8. Quarantine records có owner/tenant ambiguity; không tự gán team.
+9. Khi full scan xong, chạy reconciliation tìm missing/extra resources.
+10. Công bố lastVerifiedAt, scan generation và trạng thái partial/complete cho consumer.
 
-Webhook và polling có thể đến sai thứ tự. Dùng provider version, sequence number hoặc updated timestamp có độ tin cậy để tránh ghi đè state mới bằng event cũ.
+Một scan COMPLETED_WITH_ERRORS không nên hiển thị như “catalog đã đồng bộ hoàn toàn”.
 
-Nếu provider không có version, lưu received_at và source_updated_at riêng, xác định precedence và dùng reconciliation để phát hiện lệch.
+## 28. Bài tập tình huống
 
-### 17.3. Full resync
+### Bài 1 — Offset pagination bị bỏ sót
 
-Khi cursor hoặc checkpoint bị hỏng, có thể cần full resync. Đây là operation tốn quota và cần được điều tiết. Nên chạy theo collection/tenant, có giới hạn concurrency, checkpoint riêng và không xóa dữ liệu local trước khi full snapshot hoàn tất.
+API trả 100 records mỗi trang bằng offset. Trong lúc đọc trang 1 và trang 2, một record ở đầu danh sách bị xóa. Điều gì có thể xảy ra?
 
-## 18. Dead-letter queue và xử lý record lỗi
+**Gợi ý:** offset dịch chuyển, một record có thể lặp hoặc bỏ. Ưu tiên cursor/snapshot hoặc keyset; nếu không có, dedup theo ID, overlap window và periodic full reconciliation.
 
-Không phải mọi lỗi đều ở cấp request. Một record có thể không hợp lệ trong khi các record khác trong trang vẫn xử lý được.
+### Bài 2 — 429 sau trang thứ 15
 
-Dead-letter queue (DLQ) lưu record hoặc operation không thể xử lý tự động, kèm:
+Scan đã đọc 14 trang, trang 15 trả 429 với Retry-After 45 giây. Worker làm gì?
 
-- Provider và resource ID.
-- Sync run/page reference.
-- Error category và code.
-- Attempt count.
-- First/last failure time.
-- Payload reference được bảo vệ.
-- Replay eligibility và owner.
+**Gợi ý:** giữ nguyên page token/filter/scope, hẹn lại ít nhất 45 giây trong deadline, qua limiter và retry budget. Không quay trang đầu hoặc bỏ qua Retry-After.
 
-DLQ không phải nơi lưu raw secret hoặc dữ liệu nhạy cảm không giới hạn. Cần encryption, access control, retention và redaction.
+### Bài 3 — Worker chết sau khi lưu checkpoint
 
-### 18.1. Poison record
+Worker nhận trang 37, ghi checkpoint trang 38 trước khi upsert records rồi crash. Hệ quả?
 
-Một record luôn làm parser hoặc mapper thất bại có thể khiến toàn bộ pagination dừng lại. Nếu contract cho phép partial processing, đưa record đó vào DLQ, tiếp tục các record khác và đánh dấu sync partial. Không bỏ qua âm thầm.
+**Gợi ý:** trang 37 có thể mất. Commit page data và checkpoint trong cùng transaction, hoặc idempotent replay từ checkpoint trước.
 
-### 18.2. Replay
+### Bài 4 — 20 workers có local limiter
 
-Replay cần dùng cùng idempotency key hoặc source record ID, có rate limit và audit. Trước khi replay, kiểm tra schema/adapter đã được sửa và record không còn chứa dữ liệu độc hại.
+Mỗi worker được cấu hình 10 req/s, provider quota 50 req/s. Scale lên 20 workers có thể xảy ra gì?
 
-## 19. Observability cho integration
+**Gợi ý:** tổng tiềm năng 200 req/s. Cần distributed limiter/scheduler chung, quota key đúng scope và concurrency cap.
 
-Cần quan sát cả hiệu năng, độ đầy đủ và trạng thái quota của từng provider.
+### Bài 5 — POST Create timeout, provider trả 504
 
-Metrics gợi ý:
+Có được retry CreateDatabase ngay với tên khác?
 
-| Metric | Ý nghĩa |
-|---|---|
-| provider_requests_total | Số request theo provider/endpoint/status |
-| provider_request_duration_seconds | Latency của request |
-| provider_rate_limit_total | Số lần bị throttled |
-| provider_quota_remaining | Quota còn lại nếu provider công bố |
-| provider_retry_attempts_total | Số lần retry theo error category |
-| provider_retry_delay_seconds | Thời gian chờ retry |
-| provider_circuit_state | Trạng thái circuit breaker |
-| pagination_pages_total | Số trang đã lấy |
-| pagination_records_total | Số record đọc và xử lý |
-| pagination_cursor_expired_total | Số cursor hết hạn |
-| sync_checkpoint_age_seconds | Tuổi checkpoint cuối |
-| sync_lag_seconds | Độ trễ dữ liệu so với provider |
-| sync_duplicate_records_total | Record bị deduplicate |
-| integration_dlq_records | Số record chờ xử lý |
-| integration_queue_lag_seconds | Độ trễ queue |
+**Gợi ý:** không. Giữ UNKNOWN_OUTCOME, tra request ID/stable resource key, kiểm owner/account/UID trước retry.
 
-### 19.1. Không dùng cardinality cao trong metric labels
+### Bài 6 — 403 khi list repositories
 
-Không đưa raw cursor, request ID, resource ID hoặc user ID vào metric labels. Dùng provider, endpoint template, status class, tenant tier hoặc integration ID có giới hạn. Chi tiết từng operation nên nằm trong logs/traces có kiểm soát.
-
-### 19.2. Structured logs và traces
-
-Log nên có provider, operation, attempt, page number hoặc cursor fingerprint, checkpoint ID, status, normalized error category và provider request ID. Không log token, raw cursor nhạy cảm hoặc payload chứa PII.
-
-Trace có thể liên kết sync run, page fetch, retry wait, page processing và checkpoint commit. Dùng trace ID nội bộ để tương quan, nhưng không dùng trace ID làm metric label.
-
-### 19.3. SLO cho integration
-
-Các SLI có thể gồm:
-
-- Sync freshness: thời gian từ provider update tới khi dữ liệu sẵn sàng trong IDP.
-- Sync completeness: tỷ lệ record hoặc collection được đồng bộ đầy đủ.
-- Request success rate sau retry.
-- Tỷ lệ sync run hoàn tất trước deadline.
-- DLQ age và backlog.
-
-Một integration có request success rate cao nhưng checkpoint cũ nhiều giờ vẫn không đáp ứng nhu cầu người dùng. Theo dõi kết quả cuối cùng thay vì chỉ đếm HTTP 200.
-
-## 20. Security và bảo vệ dữ liệu trong pagination/retry
-
-Pagination và retry cũng có rủi ro bảo mật:
-
-- Cursor có thể chứa thông tin nội bộ hoặc hoạt động như bearer token.
-- Next URL có thể bị thao túng để dẫn tới host ngoài.
-- Retry log có thể ghi lại request header hoặc payload chứa secret.
-- DLQ có thể giữ record nhạy cảm lâu hơn backend chính.
-- Checkpoint store có thể cho phép tenant đọc cursor của tenant khác.
-- Retry sau khi credential bị revoke có thể tạo tải hoặc phát tán credential mới.
-
-Biện pháp:
-
-- Mã hóa checkpoint và cursor khi lưu.
-- Phân quyền theo integration/tenant.
-- Không log raw Authorization header, cursor hoặc payload.
-- Allow-list host cho continuation URL.
-- Không forward credential sang host khác.
-- Redact provider error body trước khi log.
-- Đặt retention cho checkpoint, retry queue và DLQ.
-- Ghi audit khi replay hoặc reset checkpoint.
-
-## 21. Ví dụ end-to-end: đồng bộ service catalog từ source control
-
-Giả sử IDP đồng bộ repositories và team metadata từ một source control provider.
-
-**Bước 1: Khởi tạo sync.** Scheduler tạo sync run cho organization, đọc checkpoint đã lưu và xác định collection cần cập nhật.
-
-**Bước 2: Lấy trang.** Adapter gọi API với cursor và page size 100. Rate limiter cấp permit theo credential và organization quota.
-
-**Bước 3: Xử lý response.** Nếu response thành công, adapter validate schema, lấy next cursor và chuyển record cho processor. Processor upsert theo repository ID và source version.
-
-**Bước 4: Commit checkpoint.** Sau khi toàn bộ record trong trang được commit hoặc đưa vào trạng thái DLQ có thể khôi phục, checkpoint được cập nhật sang next cursor.
-
-**Bước 5: Xử lý 429.** Provider trả 429 và Retry-After 20 giây. Adapter đưa operation vào delayed queue, giải phóng worker và không gọi trang kế tiếp trong thời gian chờ.
-
-**Bước 6: Retry timeout.** Một trang tiếp theo timeout sau khi request gửi đi. Vì GET collection an toàn, adapter retry cùng cursor với backoff/jitter. Nếu cursor hết hạn, adapter resume từ watermark hoặc tạo sync run mới có dedup.
-
-**Bước 7: Xử lý record lỗi.** Một repository record có schema không hợp lệ được đưa vào DLQ; các record còn lại được xử lý nếu contract cho phép partial progress. Sync run ghi trạng thái partial và cảnh báo owner.
-
-**Bước 8: Hoàn tất và reconciliation.** Khi hết trang, IDP ghi sync completion, số record đọc/ghi/duplicate/DLQ và thời gian trễ. Reconciliation định kỳ so sánh provider inventory với catalog.
-
-~~~mermaid
-sequenceDiagram
-    participant S as Scheduler
-    participant W as Sync Worker
-    participant R as Rate Limiter
-    participant P as Provider API
-    participant DB as Catalog Store
-    participant CP as Checkpoint Store
-    participant Q as Delayed Queue/DLQ
-    S->>W: Start sync run
-    W->>CP: Load cursor and watermark
-    W->>R: Request permit
-    R-->>W: Permit granted
-    W->>P: Fetch page with cursor
-    P-->>W: Page, next cursor
-    W->>DB: Idempotent upsert records
-    DB-->>W: Page committed
-    W->>CP: Save next cursor
-    W->>R: Request next permit
-    R-->>W: Permit granted
-    W->>P: Fetch next page
-    P-->>W: 429 + Retry-After
-    W->>Q: Schedule delayed retry
-    Q-->>W: Resume after delay
-    W->>R: Request permit
-    R-->>W: Permit granted
-    W->>P: Retry same cursor
-    P-->>W: Page response
-    W->>DB: Process and deduplicate
-    W->>CP: Commit checkpoint
-~~~
-
-## 22. Những sai lầm thường gặp
-
-- **Tăng offset sau timeout:** có thể bỏ qua trang chưa được xử lý.
-- **Lưu next cursor trước khi commit page:** crash có thể làm mất dữ liệu.
-- **Parse hoặc tự sửa opaque cursor:** phá semantics của provider.
-- **Giả định mọi trang có page size yêu cầu:** provider có thể giảm số record trả về.
-- **Dùng offset trên collection thay đổi liên tục:** dễ trùng hoặc thiếu record.
-- **Retry mọi lỗi 4xx:** làm tăng tải và che giấu request sai.
-- **Retry POST không có idempotency:** tạo resource trùng sau timeout.
-- **Bỏ qua Retry-After:** tiếp tục bị throttled và có thể bị block lâu hơn.
-- **Mỗi worker tự rate limit riêng:** tổng request vượt quota dùng chung.
-- **Không có retry budget/deadline:** worker bị giữ vô hạn.
-- **Retry đồng loạt không jitter:** tạo thundering herd.
-- **Retry ở nhiều tầng:** nhân số request ngoài dự kiến.
-- **Giữ worker sleep lâu:** làm cạn worker pool và connection.
-- **Không có circuit breaker:** tiếp tục gửi request khi provider đang outage.
-- **Không có DLQ:** một record poison chặn cả collection.
-- **Đánh dấu sync thành công dù còn record lỗi:** catalog có thể stale mà không ai biết.
-- **Log raw cursor hoặc provider response:** có thể lộ token và dữ liệu nhạy cảm.
-- **Chỉ đo HTTP success:** bỏ qua sync freshness và completeness.
-
-## 23. Checklist thiết kế
-
-Trước khi đưa một provider integration vào production, hãy xác nhận:
-
-- [ ] Pagination mode và semantics được xác định theo API contract.
-- [ ] Page size có giới hạn và có thể cấu hình.
-- [ ] Ordering ổn định hoặc có snapshot/watermark strategy.
-- [ ] Cursor được coi là opaque và có xử lý expiry.
-- [ ] Checkpoint được lưu sau khi page data commit.
-- [ ] Page processing idempotent và có dedup key.
-- [ ] Incremental sync có overlap/reconciliation khi cần.
-- [ ] Rate limit scope theo credential/account/tenant/endpoint đã rõ.
-- [ ] Distributed workers dùng limiter chung khi quota shared.
-- [ ] Client tôn trọng Retry-After và quota reset semantics.
-- [ ] Lỗi transient và permanent được phân loại theo provider.
-- [ ] Retry có exponential backoff, jitter, max attempts và deadline.
-- [ ] Retry budget và cancellation được hỗ trợ.
-- [ ] Non-idempotent operation có idempotency key hoặc reconciliation.
-- [ ] Circuit breaker, bulkhead, concurrency limit và backpressure có cấu hình.
-- [ ] Cursor expiration, partial page và poison record có recovery path.
-- [ ] DLQ có owner, retention, access control và replay policy.
-- [ ] Logs/metrics/traces không chứa token, raw cursor hoặc payload nhạy cảm.
-- [ ] Metrics đo quota, retries, page progress, sync lag và completeness.
-- [ ] Có runbook cho provider outage, quota exhaustion và checkpoint reset.
-
-## 24. Lộ trình triển khai trong IDP
-
-Có thể triển khai theo các giai đoạn:
-
-1. **Kiểm kê provider contract:** ghi pagination mode, page-size cap, quota scope, headers, error codes và idempotency support.
-2. **Chuẩn hóa provider adapter:** ánh xạ response, pagination và errors về contract nội bộ.
-3. **Xây pagination iterator:** hỗ trợ cursor, link, page number hoặc keyset theo provider; có checkpoint.
-4. **Thiết kế idempotent processing:** upsert, deduplication và durable page commit.
-5. **Triển khai rate limiter:** quota theo provider/account/tenant và coordination giữa worker.
-6. **Chuẩn hóa retry controller:** transient classification, Retry-After, exponential backoff, jitter, budget và deadline.
-7. **Bảo vệ dependency:** circuit breaker, bulkhead, queue và backpressure.
-8. **Bổ sung DLQ và reconciliation:** xử lý poison record, cursor expiry và full resync.
-9. **Thiết lập observability:** metrics, logs, traces, sync freshness và alert.
-10. **Diễn tập lỗi:** 429, 503, timeout sau POST, cursor expiry, worker crash và provider outage.
-11. **Tối ưu theo dữ liệu:** điều chỉnh page size, concurrency và sampling theo quota, latency và completeness.
-
-Nên bắt đầu với một provider có API pagination và rate limit rõ ràng. Hoàn thiện adapter, checkpoint, retry và dashboard trước khi nhân rộng. Sau đó dùng cùng contract để các provider khác chỉ cần cung cấp phần mapping riêng, không tự xây lại cơ chế điều tiết và phục hồi.
-
-## 25. Kết luận
-
-Xử lý phân trang, giới hạn tốc độ và lỗi tạm thời là nền tảng để IDP tích hợp ổn định với nhà cung cấp bên ngoài. Pagination cần cursor/checkpoint và ordering rõ để không bỏ sót dữ liệu. Rate limiter cần hiểu quota scope và phối hợp giữa các worker. Retry phải phân loại lỗi, tôn trọng Retry-After, dùng exponential backoff với jitter, deadline và retry budget. Idempotency, circuit breaker, bulkhead, backpressure, DLQ và reconciliation giúp kiểm soát tác dụng phụ và phục hồi sau gián đoạn.
-
-Khi provider adapter chuẩn hóa semantics, page data được commit trước checkpoint, operation có thể retry an toàn và telemetry đo được freshness/completeness, IDP có thể tiếp tục đồng bộ ngay cả khi provider chậm, throttled hoặc tạm thời không khả dụng mà không làm lỗi lan sang các workflow khác.
+Một organization trả 403 nhưng các organization khác vẫn truy cập được. Có nên fail toàn scan?
+
+**Gợi ý:** phụ thuộc completeness contract. Có thể ghi partial scan, quarantine scope 403 và báo rõ; không đánh dấu complete. Phân biệt user permission với adapter configuration defect.
+
+### Bài 7 — Cursor hết hạn sau 10 giờ
+
+Provider trả INVALID_PAGE_TOKEN; checkpoint ở trang 800. Phục hồi ra sao?
+
+**Gợi ý:** kiểm snapshot/change cursor và provider semantics. Nếu hết hạn, mở scan generation mới/full resync; dedup theo ID/revision và đánh dấu scan cũ incomplete.
+
+### Bài 8 — Retry tầng chồng tầng
+
+Workflow retry 3, adapter retry 3, SDK retry 4. Tối đa bao nhiêu provider requests trong trường hợp mọi retry xảy ra?
+
+**Gợi ý:** 36 (3 × 3 × 4). Chọn retry owner chính, kiểm SDK/proxy retries và ghi provider call count.
+
+### Bài 9 — Circuit breaker mở vì 403
+
+Circuit breaker tính mọi 4xx là provider failure nên mở circuit khi nhiều user bị policy deny.
+
+**Gợi ý:** business errors khác dependency health. 403 policy denial không nên mở circuit; chỉ tính lỗi provider/network phù hợp.
+
+### Bài 10 — Background scan chiếm hết quota
+
+Full inventory scan dùng hết Git API quota khiến developer không tạo repository được.
+
+**Gợi ý:** global budget, reserved foreground capacity, tenant fairness, background concurrency cap, adaptive scan và priority không vượt policy.
+
+## 29. Checklist triển khai adapter chịu được pagination và provider failures
+
+1. Xác định quota dimensions: app, installation, account, endpoint, tenant, operation và concurrency.
+2. Chọn pagination strategy theo contract: offset, cursor, keyset, snapshot hoặc change feed.
+3. Giữ filter/sort/scope ổn định giữa các trang.
+4. Giới hạn page size, total pages, records, bytes và scan deadline.
+5. Xử lý snapshot/revision, cursor expiry, duplicate và records thay đổi giữa scan.
+6. Commit page data và checkpoint nguyên tử hoặc dùng idempotent replay.
+7. Phát hiện cursor lặp/stalled và scan incomplete.
+8. Có full scan, incremental scan, targeted refresh và repair scan với mục tiêu riêng.
+9. Dùng distributed rate limiter nếu nhiều workers chia sẻ quota.
+10. Kết hợp rate token bucket và concurrency semaphore; một cái không thay cái kia.
+11. Chia ngân sách global/provider/account/tenant và giữ fairness cho foreground.
+12. Parse Retry-After và rate headers theo semantics từng provider.
+13. Phân loại lỗi theo status, provider code, read/write semantics và side-effect ambiguity.
+14. Exponential backoff có jitter, cap, max attempts, elapsed-time budget và deadline.
+15. Chọn một tầng sở hữu retry chính; tính SDK/proxy retries vào ngân sách.
+16. Với write timeout, UNKNOWN_OUTCOME → observe trước retry.
+17. Dùng stable idempotency key, resource UID, owner và expected version.
+18. Áp circuit breaker, bulkhead, backpressure và admission control.
+19. Durable scheduler lưu nextAttemptAt/nextVerifyAt; không ngủ lâu trong worker.
+20. Partial failures phải được ghi rõ; scan lỗi một phần không được đánh dấu complete.
+21. Metrics gồm request, 429, retry delay, concurrency, page progress, cursor expiry, checkpoint age và time-to-ready.
+22. Runbook biết resume scan, xử lý 429 và đối soát unknown outcome.
+23. Kiểm thử crash/restart, token expiry, offset shift, 429, 503, 403, 504, duplicate và concurrency.
+24. Công bố freshness và completeness cho portal/catalog consumers.
+
+## Ghi nhớ
+
+**Pagination, rate limiting và retry là một hệ thống kiểm soát tải và độ tin cậy chung.** Pagination chia tập dữ liệu lớn thành phần có thể xử lý; rate limiter và concurrency control bảo vệ provider/quota cũng như tenant khác; retry có phân loại, backoff, jitter và deadline giúp vượt lỗi tạm thời mà không tạo bão request. Checkpoint bền vững, idempotency và reconciliation bảo đảm tiến trình tiếp tục mà không mất dữ liệu hoặc nhân side effect.
+
+Với Internal Developer Platform, hãy **đọc theo cursor/snapshot phù hợp → commit dữ liệu và checkpoint an toàn → xin permit theo quota/concurrency → phân loại lỗi theo ngữ nghĩa read/write → retry có ngân sách → xác minh side effect không rõ → reconcile inventory và công bố độ mới**. Khi các cơ chế phối hợp, service catalog và golden paths vẫn hoạt động ổn định ngay cả khi Git, CI, Kubernetes hoặc cloud provider chậm, giới hạn tốc độ hay tạm thời không sẵn sàng.

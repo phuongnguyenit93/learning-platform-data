@@ -1,323 +1,521 @@
 # Kiểm tra quyền và chính sách trước khi tạo công việc
 
-Internal Developer Platform (IDP) cho phép lập trình viên yêu cầu tạo dịch vụ, cấp tài nguyên, khởi chạy pipeline hoặc triển khai phần mềm qua các hành trình tự phục vụ. Mỗi yêu cầu có thể tạo ra thay đổi thật trong repository, cloud account, cluster, network hoặc môi trường production. Vì vậy, trước khi tạo một công việc (job hoặc workflow) để thực hiện yêu cầu, nền tảng phải xác định người gọi là ai, họ có quyền thực hiện hành động đó trên tài nguyên được chọn hay không và yêu cầu có đáp ứng chính sách của tổ chức hay không.
+Trong **Internal Developer Platform (IDP)**, một yêu cầu tự phục vụ thường kích hoạt một **công việc (job/workflow execution)** có khả năng tạo repository, cấp database, thay đổi quyền hoặc triển khai ứng dụng. Công việc đó có thể chạy bằng danh tính kỹ thuật của nền tảng, vốn có quyền hạ tầng rộng hơn người gửi yêu cầu. Vì vậy, hệ thống phải **kiểm tra quyền và chính sách trước khi tạo công việc có thể thực thi**.
 
-Kiểm tra quyền và chính sách là một phần của luồng xử lý ở phía máy chủ. Giao diện có thể ẩn lựa chọn mà người dùng không được phép dùng để giảm nhầm lẫn, nhưng quyết định cuối cùng phải được thực hiện tại API hoặc điểm thực thi có thẩm quyền. Portal, API, CLI và các tích hợp tự động cần đi qua cùng một quy tắc kiểm soát. Nếu chỉ kiểm tra trên giao diện, người dùng có thể gọi trực tiếp API hoặc gửi một payload đã chỉnh sửa để vượt qua giới hạn.
+Trong chương **Quy trình yêu cầu**, bước kiểm tra này là điểm nối giữa **service catalog** (chủ sở hữu, phạm vi dịch vụ), **template** (cấu hình chuẩn), **self-service API** (tiếp nhận yêu cầu), **policy/guardrail** (điều kiện được phép) và hệ thống điều phối. Mục tiêu là để lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua **golden path** mà vẫn bảo đảm danh tính, chi phí, bảo mật và khả năng truy vết.
 
-## 1. Phân biệt xác thực, quyền truy cập và chính sách
+Bài viết làm rõ thứ tự kiểm tra, cách phân biệt request với executable job, mẫu API và chính sách, xử lý phê duyệt, lỗi cạnh tranh và những ca kiểm thử cần có. Các ví dụ là **thiết kế minh họa**, không phải cấu hình chính thức cho một công cụ IDP.
 
-Ba khái niệm thường xuất hiện cùng nhau nhưng trả lời các câu hỏi khác nhau:
+## 1. Vì sao cần cổng kiểm tra trước khi tạo job?
 
-- **Xác thực (authentication):** xác minh danh tính của người hoặc workload đang gửi yêu cầu. Ví dụ: kiểm tra token, issuer, audience, chữ ký và thời hạn.
-- **Ủy quyền (authorization):** quyết định danh tính đó có được phép thực hiện một hành động trên một tài nguyên cụ thể hay không. Ví dụ: thành viên `team-commerce` có quyền tạo dịch vụ trong namespace phát triển.
-- **Đánh giá chính sách (policy evaluation):** áp dụng các quy tắc của tổ chức dựa trên danh tính, hành động, tài nguyên và ngữ cảnh. Ví dụ: chỉ cho phép tạo database production nếu có owner hợp lệ, phân loại dữ liệu phù hợp, cấu hình mã hóa và phê duyệt cần thiết.
+Giả sử portal có nút “Cấp PostgreSQL”. Người dùng chọn `serviceId=billing-api` và môi trường `staging`. Nếu API đưa payload vào queue trước khi xác định ai có quyền gọi và cấu hình nào được phép, worker có thể:
 
-Một người dùng đăng nhập thành công không có nghĩa họ được phép tạo mọi loại tài nguyên. Tương tự, thành viên của một nhóm có thể được tạo dịch vụ trong môi trường `dev` nhưng không được tự triển khai lên `production`. Quyền thường trả lời “ai được làm gì ở đâu”; policy có thể bổ sung điều kiện về cấu hình, thời điểm, mức rủi ro, quota, trạng thái phê duyệt và các yêu cầu tuân thủ.
+- Cấp database cho một dịch vụ mà người gửi không sở hữu.
+- Chạy trong production dù người gửi chỉ được quyền thao tác ở dev.
+- Tạo database public khi chính sách yêu cầu private.
+- Tạo nhiều tài nguyên trùng sau khi client retry.
+- Dùng quá quota hoặc để tài nguyên không gắn owner.
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ |
+Một **admission gate** quyết định liệu một yêu cầu có đủ điều kiện trở thành công việc hay chưa. Điểm kiểm tra này phải nằm ở hệ thống phía server, trên đường đi chung của portal, CLI và API.
+
+**Ba đối tượng cần phân biệt:**
+
+| Đối tượng | Ý nghĩa | Khi nào được tạo? |
 |---|---|---|
-| Authentication | Danh tính có hợp lệ không? | Token còn hạn và được phát hành bởi identity provider tin cậy |
-| Authorization | Danh tính có quyền với hành động và tài nguyên không? | Người dùng thuộc nhóm sở hữu được phép tạo dịch vụ trong môi trường `dev` |
-| Policy | Yêu cầu có đáp ứng tất cả điều kiện bắt buộc không? | Resource profile nằm trong quota, image được phép và secret được tham chiếu từ secret manager |
-| Approval | Có cần người có thẩm quyền phê duyệt không? | Triển khai production cần approval từ owner hoặc người trực |
+| **Request record** | Nội dung yêu cầu, người gửi, trạng thái và lý do | Có thể có khi yêu cầu chờ phê duyệt |
+| **Approval record** | Bằng chứng người có thẩm quyền chấp thuận một nội dung cụ thể | Khi chính sách yêu cầu người duyệt |
+| **Executable job** | Công việc mà worker có thể nhận và gây thay đổi tài nguyên thật | Chỉ sau khi admission và mọi approval cần thiết đã hợp lệ |
 
-Không nên gộp tất cả thành một cờ `allowed` mà không giữ lý do và loại quyết định. Phân loại rõ giúp giao diện giải thích đúng, nhóm vận hành điều tra được và tổ chức kiểm toán được cách quyết định được đưa ra.
+Với `PENDING_APPROVAL`, có thể lưu request và gửi thông báo phê duyệt, nhưng **không tạo job cấp phát**. Nếu cần workflow xử lý thông báo, workflow này phải được tách khỏi quyền thay đổi hạ tầng.
 
-## 2. Xác định đối tượng, hành động, tài nguyên và ngữ cảnh
+## 2. Phân biệt các loại kiểm tra
 
-Một quyết định authorization cần có đủ thông tin để đánh giá. Có thể mô hình hóa yêu cầu bằng bốn nhóm thuộc tính:
+“Kiểm tra quyền và chính sách” không phải một phép so sánh duy nhất.
 
-1. **Subject (chủ thể):** người dùng hoặc workload đã được xác thực, nhóm, vai trò và các thuộc tính danh tính có nguồn đáng tin cậy.
-2. **Action (hành động):** thao tác cụ thể như `service.create`, `database.provision`, `deployment.start` hoặc `secret.read`.
-3. **Resource (tài nguyên):** đối tượng bị tác động, chẳng hạn service, project, namespace, database, environment hoặc cloud account.
-4. **Context (ngữ cảnh):** môi trường, thời điểm, mức độ quan trọng, phân loại dữ liệu, trạng thái phê duyệt, quota và thông tin liên quan khác.
+| Lớp | Câu hỏi | Nguồn dữ liệu | Tình huống minh họa |
+|---|---|---|---|
+| **Authentication** | Ai đang gửi yêu cầu? | IdP, token/session, workload identity | Token của nhân viên hoặc pipeline còn hợp lệ |
+| **Authorization** | Người đó được làm gì trên tài nguyên nào? | IAM, RBAC/ABAC, service catalog | Có quyền tạo DB cho `billing-api` trên dev |
+| **Input validation** | Payload có đúng hợp đồng không? | Schema/version của action | `plan` thuộc `small` hoặc `medium` |
+| **Precondition** | Trạng thái hiện tại cho phép thực hiện không? | Inventory, quota, trạng thái dịch vụ | Chưa trùng tên và còn quota |
+| **Policy/guardrail** | Cấu hình có tuân thủ giới hạn tổ chức không? | Policy engine, baseline bảo mật/chi phí | Database phải private |
+| **Approval** | Trường hợp cần phán đoán đã được người có thẩm quyền duyệt chưa? | Approval service và bằng chứng | Budget owner duyệt gói lớn |
 
-Ví dụ, hai yêu cầu đều có hành động `database.provision` nhưng có thể nhận quyết định khác nhau vì một yêu cầu tạo database phát triển trong sandbox còn yêu cầu kia tạo database production chứa dữ liệu nhạy cảm.
+**Có quyền không đồng nghĩa được chọn mọi cấu hình.** Một người có quyền tạo DB trong dev vẫn có thể bị cấm tạo DB public. Ngược lại, một payload tuân thủ tất cả điều kiện bảo mật vẫn không hợp lệ nếu người gửi không có quyền với dịch vụ.
 
-Một đối tượng quyết định minh họa:
+### 2.1. Phân quyền phải có đối tượng và ngữ cảnh
 
-```json
+Một chính sách quyền đủ chặt thường có bốn phần:
+
+- **Subject:** người hoặc workload đã xác thực, nhóm, vai trò, tenant.
+- **Action:** hành động như `database.create`, `deployment.promote`, `namespace.delete`.
+- **Resource:** service/project, môi trường, cluster hoặc tài nguyên đích.
+- **Context:** loại dữ liệu, thời điểm, mức độ quan trọng, yêu cầu hiện tại.
+
+Ví dụ: “Thành viên được ủy quyền của `billing-api` được tạo database gói chuẩn ở `dev`, nhưng không được thay đổi quyền IAM production”. Một role toàn cục `developer` không chứng minh người dùng có quyền trên mọi service.
+
+**Không tin** các trường do client tự khai như `isAdmin`, `ownerTeam`, `approved`, `estimatedCost`, `quotaRemaining`. Các thuộc tính này phải lấy từ nguồn được quản trị.
+
+### 2.2. Chính sách cần trả quyết định rõ ràng
+
+| Quyết định | Ý nghĩa | Hành động của API |
+|---|---|---|
+| `ALLOW_AUTO` | Đủ quyền, đầu vào và guardrail hợp lệ, không cần duyệt riêng | Tiếp tục kiểm tra cạnh tranh, ghi job |
+| `REQUIRE_APPROVAL` | Được phép xin duyệt nhưng chưa đủ bằng chứng để thực thi | Ghi request đang chờ, chưa tạo executable job |
+| `DENY` | Thiếu quyền hoặc vi phạm điều kiện bắt buộc | Từ chối, ghi reason code và audit thích hợp |
+| `INDETERMINATE` / lỗi đánh giá | Thiếu dữ liệu đáng tin hoặc nguồn chính sách lỗi | Không phát hành job; trả lỗi/trạng thái có thể thử lại |
+
+Quy tắc ưu tiên là **`DENY` thắng `REQUIRE_APPROVAL`, và chỉ `ALLOW_AUTO` mới đi thẳng đến cấp phép job**. Không dùng phê duyệt như một cách bỏ qua hard guardrail. Ngoại lệ bảo mật, nếu được tổ chức cho phép, phải có quy trình riêng, phạm vi và thời hạn riêng.
+
+## 3. Trình tự xử lý tại cổng tiếp nhận
+
+~~~mermaid
+flowchart TD
+    A["Portal / CLI / API: gửi request"] --> B["Xác thực danh tính"]
+    B -->|Không hợp lệ| E1["401: từ chối"]
+    B -->|Hợp lệ| C["Chuẩn hóa payload và kiểm tra schema"]
+    C -->|Sai input| E2["400 / 422: lỗi đầu vào"]
+    C -->|Hợp lệ| D["Lấy ownership, IAM, quota, policy từ nguồn tin cậy"]
+    D -->|Nguồn lỗi| E3["503: chưa thể quyết định"]
+    D -->|Đủ dữ liệu| F["Authorize action + resource + context"]
+    F -->|Thiếu quyền| E4["403: từ chối"]
+    F -->|Có quyền| G["Đánh giá hard guardrail và điều kiện phê duyệt"]
+    G -->|DENY| E5["403 / 422: từ chối theo chính sách"]
+    G -->|REQUIRE_APPROVAL| H["Lưu request PENDING_APPROVAL"]
+    H --> I["Chờ duyệt và kiểm tra lại"]
+    I -->|Không còn hợp lệ| E6["Từ chối, hết hạn hoặc yêu cầu duyệt lại"]
+    I -->|Đủ điều kiện| J["Admission cấp phép thực thi"]
+    G -->|ALLOW_AUTO| J
+    J --> K["Idempotency, quota reservation, uniqueness"]
+    K -->|Không đạt| E7["409 / 429 hoặc lỗi phù hợp"]
+    K -->|Đạt| L["Ghi job bền vững + outbox event"]
+    L --> M["Worker chạy template"]
+    M --> N["Xác minh postconditions, cập nhật catalog/audit"]
+~~~
+
+Thứ tự cụ thể có thể tối ưu theo hệ thống, nhưng invariant quan trọng là: **không được tạo executable job hay phát message khiến worker cấp phát trước khi yêu cầu được chấp thuận đầy đủ**. Form frontend có thể chạy preflight để báo sớm, nhưng backend vẫn phải kiểm tra lại toàn bộ vì CLI và request trực tiếp có thể bỏ qua form.
+
+### 3.1. Bước 1 — Xác thực người hoặc workload gọi
+
+Máy chủ xác minh token/session, issuer, audience, thời hạn, tenant và phạm vi cần thiết. Với CI/CD, cần xác định workload tương ứng repository/service nào và được triển khai đến môi trường nào. Không cho mọi tài khoản tự động hóa dùng quyền quản trị mặc định.
+
+Nếu không xác thực được, trả lỗi phù hợp và không tạo job. Ghi dấu vết an ninh ở mức thích hợp nhưng không lưu access token vào log.
+
+### 3.2. Bước 2 — Chuẩn hóa đầu vào
+
+Một hợp đồng action có phiên bản nên mô tả:
+
+| Trường | Ràng buộc minh họa | Mục đích |
+|---|---|---|
+| `serviceId` | Bắt buộc, ID tồn tại trong catalog và thuộc phạm vi được phép | Xác định đối tượng |
+| `environment` | Thuộc danh sách môi trường hỗ trợ cho action | Tránh nhầm cluster |
+| `resourceName` | Định dạng hợp lệ, duy nhất trong phạm vi | Tránh trùng tên |
+| `plan` | `small` hoặc `medium`, mặc định an toàn | Chuẩn hóa cấu hình |
+| `networkMode` | `private` theo baseline | Hạn chế bề mặt tấn công |
+| `retentionDays` | Số nguyên trong giới hạn cho phép | Dọn dẹp tài nguyên |
+| `idempotencyKey` | Định dạng/độ dài hợp lệ, có phạm vi lưu khóa | Chống tạo trùng khi retry |
+
+Validation kiểm tra kiểu, thiếu trường, tập giá trị, ràng buộc liên trường và phiên bản schema. Nhưng giá trị đúng cú pháp như `environment=production` có thể vẫn bị **authorization hoặc policy** từ chối với một action chỉ cho `dev/staging`.
+
+### 3.3. Bước 3 — Nạp ngữ cảnh đáng tin
+
+- **Service catalog:** service có tồn tại, còn hoạt động, owner/team, độ quan trọng, môi trường hỗ trợ.
+- **IAM/IdP:** nhóm và quyền thực tế của actor đối với resource đã chọn.
+- **Policy engine:** version, hard guardrail, ngưỡng phê duyệt.
+- **Quota/budget:** hạn mức, lượng sử dụng, reservation, dự toán chi phí có nguồn đáng tin.
+- **Template registry:** golden path và các phiên bản đã được duyệt.
+
+Nếu một nguồn dữ liệu thiết yếu không khả dụng, **không mặc định thành được phép**. Hệ thống cần phân biệt lỗi tạm thời `POLICY_UNAVAILABLE` với lỗi xác định `NOT_AUTHORIZED`. Cache quyền/policy phải có giới hạn độ mới, cơ chế vô hiệu hóa hoặc kiểm tra lại khi quyền bị thu hồi.
+
+### 3.4. Bước 4 — Phân quyền theo action, service và môi trường
+
+Một truy vấn quyền minh họa:
+
+~~~text
+canPerform(
+  actor    = verifiedPrincipal,
+  action   = "database.create",
+  resource = "service/billing-api",
+  context  = {
+    tenant: verifiedTenant,
+    environment: "staging",
+    plan: "medium"
+  }
+)
+~~~
+
+Máy chủ lấy `verifiedTenant` từ danh tính đáng tin; không dùng `tenantId` trong request làm bằng chứng rằng actor thuộc tenant đó. Tương tự, `serviceId` là **đối tượng cần xét quyền**, không phải chứng cứ có quyền.
+
+Khi actor không có quyền, không nên trả toàn bộ thông tin nhạy cảm về resource. Tùy chính sách bảo mật, hệ thống có thể che giấu sự tồn tại của service. Audit nội bộ vẫn phải ghi được lý do thật và có quyền truy cập phù hợp.
+
+### 3.5. Bước 5 — Đánh giá chính sách và tiền điều kiện
+
+Ví dụ với hành động tạo PostgreSQL:
+
+| Kiểm tra | Kết quả minh họa |
+|---|---|
+| Owner hợp lệ, `dev/small`, private, quota đủ | `ALLOW_AUTO` |
+| Owner hợp lệ, `staging/medium`, vượt ngưỡng chi phí tự động nhưng được phép xin duyệt | `REQUIRE_APPROVAL` |
+| Cấu hình database public bị policy cấm | `DENY` |
+| Người gửi không được quản lý service | `DENY` |
+| Production chưa được hỗ trợ trong action này | `DENY` và gợi ý golden path production |
+| Policy service không phản hồi | `INDETERMINATE`, dừng phát hành job |
+
+Dùng ngưỡng phê duyệt chỉ cho loại rủi ro đã được phép xét duyệt, chẳng hạn chi phí hoặc thay đổi được quy trình chấp nhận. Điều kiện không thể ngoại lệ bằng approval phải được chặn.
+
+## 4. Khai báo chính sách kiểm tra trước khi tạo job
+
+Một bản đặc tả khái niệm có thể được mô tả như sau.
+
+~~~yaml
+# Ví dụ mang tính giải thích, không phải schema thực thi của công cụ cụ thể.
+action:
+  id: database.postgresql.provision
+  version: 1
+  executionMode: asynchronous
+  ownerTeam: platform-engineering
+
+input:
+  required: [serviceId, environment, resourceName]
+  environment:
+    enum: [dev, staging]
+  plan:
+    enum: [small, medium]
+    default: small
+  networkMode:
+    enum: [private]
+    default: private
+
+admission:
+  requireAuthentication: true
+  authorization:
+    action: database.create
+    target: "service/{serviceId}"
+    scopedBy: [tenant, environment]
+  hardDenies:
+    - when: "caller.canManage(serviceId, environment) == false"
+      code: NOT_AUTHORIZED
+    - when: "networkMode != private"
+      code: NETWORK_MODE_FORBIDDEN
+    - when: "quotaAvailable < requestedQuota"
+      code: QUOTA_INSUFFICIENT
+  requireApproval:
+    - when: "environment == staging && plan == medium"
+      code: STAGING_MEDIUM_APPROVAL
+      approverRole: service-budget-owner
+      noSelfApproval: true
+      expiresAfterHours: 24
+  autoAllowWhen: "allChecksPass && noApprovalRequired"
+
+job:
+  allowedOnlyAfter: admission-authorized
+  enqueue: transactional-outbox
+  idempotencyScope: "tenant+actor+action+idempotencyKey"
+  template: postgresql-standard-v1
+
+audit:
+  fields:
+    - requestId
+    - actor
+    - actionId
+    - target
+    - requestDigest
+    - policyVersion
+    - admissionDecision
+    - reasonCodes
+    - approvalEvidenceId
+    - jobId
+~~~
+
+Các giá trị `caller.canManage` và `quotaAvailable` là **biến khái niệm**. Trong triển khai thật, phải ánh xạ chúng tới dữ liệu IAM, catalog và quota đáng tin. Không cho client cung cấp trực tiếp những giá trị đó hoặc tự xác nhận `approved=true`.
+
+## 5. Khi nào tạo request, khi nào tạo executable job?
+
+Nhiều API hoạt động bất đồng bộ, nên **nhận yêu cầu** và **tạo tài nguyên** là hai mốc khác nhau.
+
+### 5.1. Yêu cầu được phép tự động
+
+~~~http
+POST /v1/actions/database.postgresql.provision/requests
+Authorization: Bearer <access-token>
+Idempotency-Key: billing-dev-db-001
+Content-Type: application/json
+
 {
-  "subject": {
-    "id": "user-1842",
-    "groups": ["team-commerce", "developers"],
-    "role": "developer"
-  },
-  "action": "database.provision",
-  "resource": {
-    "serviceId": "orders-api",
-    "environment": "production",
-    "dataClassification": "confidential"
-  },
-  "context": {
-    "region": "ap-southeast-1",
-    "resourceProfile": "large",
-    "approvalId": null
+  "serviceId": "billing-api",
+  "environment": "dev",
+  "resourceName": "billing-report-db",
+  "plan": "small",
+  "networkMode": "private"
+}
+~~~
+
+Sau khi API đã xác thực, phân quyền, đánh giá policy, giữ quota theo quy tắc và ghi job bền vững, có thể phản hồi:
+
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/requests/req_3001
+Content-Type: application/json
+
+{
+  "requestId": "req_3001",
+  "status": "QUEUED",
+  "jobId": "job_8741",
+  "admission": {
+    "decision": "ALLOW_AUTO",
+    "policyVersion": "2026.12"
   }
 }
-```
+~~~
 
-Đây là cấu trúc minh họa. API thực tế cần xác định schema, trường bắt buộc và nguồn dữ liệu cho từng thuộc tính. Không được tin các thuộc tính nhạy cảm chỉ vì chúng xuất hiện trong payload do trình duyệt gửi lên. Nhóm của người dùng, vai trò hiệu lực, phân loại dữ liệu hoặc trạng thái phê duyệt nên được lấy từ identity provider, service catalog hoặc hệ thống có thẩm quyền tương ứng.
+`202 Accepted` xác nhận đã tiếp nhận để xử lý, **không bảo đảm PostgreSQL đã sẵn sàng**. Chỉ chuyển `SUCCEEDED` khi postconditions đã đạt: database sẵn sàng, owner và network policy đúng, catalog đã cập nhật và tham chiếu credential an toàn.
 
-## 3. Chọn mô hình quyền phù hợp
+### 5.2. Yêu cầu cần phê duyệt
 
-IDP thường cần kết hợp nhiều cách kiểm soát thay vì chỉ dựa vào một role chung.
+Với `staging/medium`, có thể trả:
 
-| Mô hình | Cách quyết định | Khi hữu ích |
-|---|---|---|
-| RBAC (Role-Based Access Control) | Gán quyền theo vai trò như developer, service-owner, platform-admin | Các quyền phổ biến và tương đối ổn định |
-| ABAC (Attribute-Based Access Control) | Đánh giá thuộc tính subject, resource và context | Quyền phụ thuộc nhóm, môi trường, phân loại dữ liệu, region hoặc mức rủi ro |
-| ReBAC (Relationship-Based Access Control) | Đánh giá quan hệ giữa chủ thể và tài nguyên | Quyền phụ thuộc ownership, membership hoặc quan hệ quản lý |
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/requests/req_3002
+Content-Type: application/json
 
-Ví dụ, role `developer` cho phép tạo dịch vụ từ template được hỗ trợ. Quan hệ `memberOf(team-commerce)` xác định người dùng có thể tạo dịch vụ cho nhóm nào. ABAC giới hạn hành động theo môi trường và phân loại dữ liệu. Nếu yêu cầu liên quan đến production hoặc dữ liệu nhạy cảm, policy có thể yêu cầu approval bổ sung.
-
-Nên cấp quyền theo nguyên tắc least privilege: chỉ cấp hành động và phạm vi cần thiết cho công việc. Tránh role `admin` được dùng cho các thao tác thường ngày hoặc cấp quyền rộng ở cấp toàn tổ chức chỉ để một workflow chạy được. Quyền quản trị, quyền phê duyệt và quyền thực thi nên được phân tách khi rủi ro yêu cầu.
-
-## 4. Đặt điểm thực thi và điểm ra quyết định rõ ràng
-
-Trong kiến trúc kiểm soát truy cập, có thể dùng các vai trò sau:
-
-- **PEP (Policy Enforcement Point):** điểm thực thi chính sách. PEP chặn yêu cầu, thu thập ngữ cảnh cần thiết, gọi đánh giá và chỉ cho phép hành động tiếp tục khi quyết định hợp lệ.
-- **PDP (Policy Decision Point):** điểm ra quyết định. PDP đánh giá policy và trả về permit, deny hoặc quyết định cần xử lý bổ sung.
-- **PIP (Policy Information Point):** nguồn cung cấp thuộc tính và dữ liệu ngữ cảnh, ví dụ nhóm người dùng, ownership, phân loại dữ liệu hoặc quota.
-- **PAP (Policy Administration Point):** nơi quản lý, phiên bản hóa và phát hành policy.
-
-Một IDP có thể triển khai các vai trò này trong nhiều dịch vụ hoặc gộp một số thành phần, nhưng ranh giới trách nhiệm cần rõ. API nhận yêu cầu thường đóng vai trò PEP; policy engine là PDP; identity provider, service catalog và quota service là nguồn thuộc tính; repository hoặc pipeline policy là nơi quản lý policy.
-
-```mermaid
-flowchart TD
-    U[Portal / API / CLI] --> A[API xác thực token]
-    A --> PEP[PEP: kiểm tra request]
-    PEP --> PIP[Đọc nhóm, ownership, resource và quota]
-    PIP --> PDP[PDP: đánh giá policy]
-    PDP --> D{Quyết định}
-    D -- Deny --> R[Trả lý do từ chối an toàn]
-    D -- Permit --> V[Kiểm tra approval và điều kiện cuối]
-    V --> J[Tạo request / workflow]
-    J --> L[Ghi audit và trả request ID]
-```
-
-PEP phải nằm trên mọi đường đi có thể tạo thay đổi. Nếu portal gọi API A nhưng CLI có thể gọi thẳng API B để tạo job, cả hai API đều phải thực thi kiểm tra tương đương hoặc dùng chung một điểm thực thi tin cậy. Không nên để một endpoint nội bộ có thể bỏ qua policy chỉ vì nó không được hiển thị trên giao diện.
-
-## 5. Thực hiện kiểm tra trước khi tạo job hoặc workflow
-
-Thứ tự xử lý cần bảo đảm rằng chưa có công việc thực thi nào được tạo trước khi quyết định cho phép được xác lập. Một luồng tham khảo:
-
-1. Nhận request và xác minh token, issuer, audience, thời hạn cùng phạm vi truy cập.
-2. Chuẩn hóa hành động và tài nguyên; xác định `serviceId`, environment và loại công việc từ schema đã được máy chủ kiểm soát.
-3. Lấy thuộc tính subject từ nguồn danh tính tin cậy và thuộc tính resource từ catalog hoặc registry có thẩm quyền.
-4. Kiểm tra authorization cơ bản: chủ thể có quyền yêu cầu hành động trên tài nguyên này không?
-5. Đánh giá policy: cấu hình, môi trường, quota, phân loại dữ liệu, vùng triển khai và các điều kiện bắt buộc có hợp lệ không?
-6. Kiểm tra yêu cầu approval hoặc điều kiện bổ sung nếu policy quy định.
-7. Ghi quyết định và phiên bản policy vào audit log.
-8. Chỉ khi quyết định cho phép và các điều kiện bắt buộc đã đạt, mới tạo request hoặc workflow ở trạng thái phù hợp.
-9. Trả request ID và trạng thái ban đầu để người dùng theo dõi.
-
-Luồng này giúp ngăn yêu cầu không hợp lệ tiêu thụ worker, tạo tài nguyên một phần hoặc để lại job không có chủ sở hữu. Với công việc bất đồng bộ, cần lưu lại quyết định, ngữ cảnh cần thiết và phiên bản policy để có thể giải thích sau này vì sao công việc được phép bắt đầu.
-
-## 6. Kết hợp quyền với điều kiện policy
-
-Một quyết định có thể dựa trên nhiều quy tắc. Ví dụ, tạo một dịch vụ trong môi trường phát triển có thể được phép khi người dùng thuộc nhóm sở hữu, template đang được hỗ trợ và quota còn đủ. Tạo database production có thể cần thêm yêu cầu mã hóa, backup, phân loại dữ liệu và approval.
-
-Ví dụ bảng quy tắc:
-
-| Hành động | Điều kiện quyền | Điều kiện policy bổ sung |
-|---|---|---|
-| Tạo dịch vụ `dev` | Thành viên nhóm sở hữu hoặc được ủy quyền | Template được hỗ trợ, tên hợp lệ, quota còn đủ |
-| Cấp database `staging` | Có quyền yêu cầu tài nguyên trong project | Profile được phép, backup và network policy hợp lệ |
-| Cấp database `production` | Owner hoặc vai trò được ủy quyền | Phân loại dữ liệu, mã hóa, backup, approval và cost center hợp lệ |
-| Triển khai `production` | Có quyền triển khai dịch vụ | Artifact đã qua kiểm tra, policy đạt và approval còn hiệu lực |
-| Đọc secret | Có quyền với đúng secret và workload | Secret được phép dùng trong environment, truy cập có audit |
-
-Policy cần mô tả cả điều kiện bắt buộc lẫn điều kiện khuyến nghị. Không nên coi một khuyến nghị về nhãn hoặc tài liệu như điều kiện chặn nếu tổ chức chưa quyết định đó là yêu cầu bắt buộc. Ngược lại, các điều kiện về quyền, secret, phân vùng mạng hoặc dữ liệu nhạy cảm không nên bị hạ xuống thành cảnh báo không chặn nếu rủi ro yêu cầu phải từ chối.
-
-## 7. Ví dụ policy dưới dạng mã
-
-Policy as Code giúp lưu quy tắc trong hệ thống quản lý phiên bản, review thay đổi, chạy kiểm thử và phát hành có kiểm soát. Ví dụ dưới đây minh họa một policy đơn giản theo cú pháp gần với Rego của Open Policy Agent (OPA):
-
-```rego
-package idp.service
-
-default allow := false
-
-allow if {
-  input.action == "service.create"
-  input.subject.authenticated == true
-  "developer" in input.subject.roles
-  input.subject.team == input.resource.ownerTeam
-  input.resource.environment == "dev"
-  input.resource.templateSupported == true
-  input.context.quotaAvailable == true
-}
-```
-
-Đoạn mã chỉ là ví dụ khái niệm; schema thực tế, cách biểu diễn nhóm và cách gọi policy engine cần được kiểm thử trong môi trường của tổ chức. Quy tắc mặc định từ chối (`default deny`) giúp yêu cầu thiếu thuộc tính hoặc không khớp quy tắc không tự động được cho phép.
-
-Một policy production có thể cần nhiều kết quả hơn `allow` hoặc `deny`, chẳng hạn `require_approval`, `needs_more_information` hoặc `deny_with_reason_code`. Nếu dùng nhiều trạng thái, API phải định nghĩa rõ trạng thái nào cho phép tạo request chờ phê duyệt. Không được coi yêu cầu chờ approval là đã được phép thực thi công việc rủi ro cao.
-
-## 8. Kiểm tra quota, ngân sách và giới hạn tài nguyên
-
-Quyền tạo tài nguyên không có nghĩa người dùng được tiêu thụ tài nguyên không giới hạn. Policy cần xét quota theo nhóm, project, environment, loại tài nguyên hoặc cost center. Một yêu cầu có thể hợp lệ về role nhưng bị từ chối vì vượt hạn mức hoặc không có ngân sách.
-
-Ví dụ, một nhóm có thể được tạo tối đa một số lượng database nhỏ trong `dev`, nhưng cần phê duyệt để tạo profile lớn hoặc tài nguyên production. Khi đánh giá quota, cần xem cả tài nguyên đã cấp, yêu cầu đang chờ và reservation để tránh nhiều yêu cầu đồng thời cùng vượt hạn mức.
-
-Nếu kiểm tra quota và tạo công việc là hai thao tác tách biệt, có thể xảy ra race condition: hai request cùng đọc thấy quota còn đủ rồi đồng thời tạo tài nguyên. Với tài nguyên giới hạn, nên dùng reservation hoặc thao tác cập nhật có điều kiện để kiểm tra và giữ quota một cách nhất quán. Reservation cần có thời hạn và được giải phóng khi yêu cầu bị từ chối, hủy hoặc thất bại theo quy trình.
-
-## 9. Xử lý approval và phân tách nhiệm vụ
-
-Một số hành động có rủi ro cao cần người có thẩm quyền phê duyệt. Ví dụ: triển khai production, cấp quyền quản trị, tạo tài nguyên có chi phí lớn hoặc truy cập dữ liệu nhạy cảm. Approval nên là một trạng thái được quản lý riêng, có người phê duyệt, thời điểm, phạm vi và thời hạn hiệu lực.
-
-Các nguyên tắc cần xác định:
-
-- Ai có thể yêu cầu và ai có thể phê duyệt?
-- Người yêu cầu có được tự phê duyệt yêu cầu của chính mình không?
-- Approval áp dụng cho đúng service, environment, phiên bản và cấu hình nào?
-- Thay đổi payload sau khi phê duyệt có làm mất hiệu lực approval không?
-- Approval hết hạn hoặc policy thay đổi thì cần đánh giá lại điều gì?
-- Ai được phép hủy hoặc thu hồi phê duyệt?
-
-Để bảo đảm separation of duties, một số hành động có thể yêu cầu người phê duyệt khác người yêu cầu. Approval phải gắn với nội dung yêu cầu cụ thể; nếu cấu hình tài nguyên hoặc artifact thay đổi sau khi được duyệt, hệ thống cần xác định có phải phê duyệt lại hay không.
-
-## 10. Ngăn lỗi TOCTOU và thay đổi ngữ cảnh giữa lúc kiểm tra và thực thi
-
-TOCTOU (time-of-check to time-of-use) xảy ra khi điều kiện được kiểm tra tại một thời điểm nhưng thay đổi trước khi hành động thực sự diễn ra. Ví dụ: người dùng có quyền khi gửi yêu cầu, nhưng bị loại khỏi nhóm trước lúc workflow chạy; quota còn đủ lúc kiểm tra nhưng bị request khác sử dụng; approval bị thu hồi sau khi job đã được xếp hàng.
-
-Để giảm rủi ro:
-
-- Gắn quyết định với request ID, subject, action, resource và phiên bản policy.
-- Lưu dấu thời gian và các thuộc tính quan trọng đã dùng để đánh giá.
-- Kiểm tra lại các điều kiện có thể thay đổi ngay trước bước thực thi nhạy cảm.
-- Dùng reservation, transaction hoặc conditional update cho quota và tài nguyên cạnh tranh.
-- Kiểm tra lại approval còn hiệu lực và đúng với payload hiện tại.
-- Giới hạn thời gian sống của quyết định cho phép; không dùng quyết định cũ vô thời hạn.
-
-Không phải mọi thuộc tính đều cần kiểm tra lại ở mọi bước. Hãy xác định rủi ro và điểm thay đổi có thể xảy ra. Với triển khai production hoặc thao tác đặc quyền, kiểm tra lại ngay trước hành động thường phù hợp hơn việc chỉ tin quyết định ở thời điểm gửi request.
-
-## 11. Quyết định khi policy engine hoặc nguồn thuộc tính không sẵn sàng
-
-Policy engine, identity provider, catalog hoặc quota service có thể gặp lỗi. Hành vi khi đó phải được xác định theo rủi ro của hành động.
-
-| Tình huống | Hành vi nên cân nhắc |
-|---|---|
-| Token không hợp lệ hoặc hết hạn | Từ chối xác thực và yêu cầu đăng nhập lại |
-| Không lấy được nhóm hoặc ownership | Không tự suy diễn quyền; từ chối hoặc chuyển sang trạng thái chờ xác minh theo quy trình an toàn |
-| Policy engine không phản hồi | Với hành động nhạy cảm, từ chối an toàn; chỉ dùng cache quyết định nếu có quy tắc freshness và phạm vi rõ ràng |
-| Quota service không sẵn sàng | Không cấp tài nguyên vượt giới hạn khi không thể xác minh quota |
-| Approval service không truy cập được | Không thực thi hành động yêu cầu approval |
-| Log audit tạm thời lỗi | Hành động đặc quyền cần dừng nếu không thể bảo đảm ghi nhận bắt buộc; quy định riêng cho hành động ít rủi ro |
-
-Fail closed là lựa chọn thường phù hợp với hành động nhạy cảm: nếu không thể chứng minh yêu cầu được phép thì không thực thi. Với chức năng ít rủi ro, tổ chức có thể thiết kế chế độ suy giảm có giới hạn, nhưng phải nêu rõ dữ liệu nào được dùng, thời hạn cache, hành động nào bị khóa và cách đối soát sau khi hệ thống phục hồi.
-
-Không nên mặc định “policy engine lỗi thì cho phép để không gián đoạn”. Cách đó biến sự cố phụ thuộc thành đường vòng vượt kiểm soát. Nếu có cache quyết định, cần ràng buộc với subject, action, resource, policy version và thời hạn; không tái sử dụng một quyết định cho tài nguyên hoặc ngữ cảnh khác.
-
-## 12. Trả kết quả và lỗi có thể xử lý
-
-API cần phân biệt lỗi xác thực, lỗi quyền, vi phạm policy, yêu cầu cần approval và lỗi kỹ thuật. Điều này giúp portal hiển thị hướng xử lý phù hợp và người dùng không phải đoán lý do.
-
-| Kết quả | Ý nghĩa | Phản hồi API thường gặp |
-|---|---|---|
-| Chưa xác thực | Không có danh tính hợp lệ | `401 Unauthorized` |
-| Không có quyền | Danh tính hợp lệ nhưng không được phép thực hiện hành động | `403 Forbidden` |
-| Dữ liệu không hợp lệ | Payload không đúng schema hoặc thiếu trường | `400 Bad Request` hoặc `422 Unprocessable Content` |
-| Xung đột trạng thái | Tên đã tồn tại, quota reservation xung đột hoặc trạng thái đã đổi | `409 Conflict` |
-| Cần phê duyệt | Yêu cầu đã qua kiểm tra ban đầu nhưng cần approval trước khi thực thi | Có thể trả `202 Accepted` với trạng thái `pending_approval` nếu request đã được lưu an toàn |
-| Phụ thuộc tạm thời lỗi | Không thể đánh giá policy hoặc nguồn thuộc tính | `503 Service Unavailable` hoặc trạng thái retry phù hợp |
-
-Ví dụ phản hồi khi policy từ chối:
-
-```json
 {
-  "code": "POLICY_DENIED",
-  "message": "Yêu cầu chưa đáp ứng điều kiện triển khai production.",
-  "requestId": "req-01J9ABCD42",
-  "details": [
-    {
-      "field": "approvalId",
-      "reason": "APPROVAL_REQUIRED",
-      "action": "Gửi yêu cầu phê duyệt theo quy trình của nhóm sở hữu."
-    }
-  ]
+  "requestId": "req_3002",
+  "status": "PENDING_APPROVAL",
+  "jobId": null,
+  "admission": {
+    "decision": "REQUIRE_APPROVAL",
+    "reasonCode": "STAGING_MEDIUM_APPROVAL",
+    "approverRole": "service-budget-owner"
+  }
 }
-```
+~~~
 
-Phản hồi cho người dùng chỉ nên chứa thông tin cần để khắc phục. Không tiết lộ policy nội bộ, tên nhóm đặc quyền, biểu thức điều kiện nhạy cảm hoặc dữ liệu của người dùng khác. Chi tiết đầy đủ có thể được lưu trong audit log có phân quyền. Nếu bị từ chối, không tạo workflow thực thi; nếu có tạo một request record để theo dõi approval, phải biểu thị rõ nó đang chờ và chưa được phép thực hiện hành động rủi ro.
+Yêu cầu được lưu nhưng **chưa có executable job**. Sau khi nhận approval, hệ thống phải đối chiếu người duyệt, request digest, phạm vi, thời hạn, policy và điều kiện còn hiệu lực trước khi tạo job. Nếu quyền người gửi bị rút trong thời gian chờ, approval trước đó không được dùng để vượt qua việc mất quyền.
 
-## 13. Ghi audit để giải thích quyết định
+### 5.3. Yêu cầu bị từ chối
 
-Mỗi quyết định quan trọng nên có dấu vết để trả lời: ai yêu cầu, yêu cầu hành động gì, trên tài nguyên nào, policy nào được áp dụng, kết quả ra sao và ai phê duyệt nếu có. Audit log cần đủ thông tin để tái dựng quyết định mà không lưu bí mật hoặc dữ liệu nhạy cảm không cần thiết.
+~~~http
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
 
-Các trường thường hữu ích:
+{
+  "error": {
+    "code": "NETWORK_MODE_FORBIDDEN",
+    "message": "Hành động này chỉ cho phép kết nối database private.",
+    "correlationId": "corr_8192"
+  }
+}
+~~~
 
-- `requestId` và `correlationId` để nối các bước xử lý.
-- Subject ID hoặc workload identity đã xác thực.
-- Action, resource ID và environment.
-- Quyết định `permit`, `deny` hoặc `pending_approval`.
-- Reason code hoặc nhóm lý do.
-- Policy ID, policy version và thời điểm đánh giá.
-- Các nguồn thuộc tính đã sử dụng và phiên bản hoặc thời điểm của chúng.
-- Approval ID, người phê duyệt và thời điểm nếu có.
-- Kết quả tạo workflow hoặc lý do không tạo.
+Nếu `public` đã bị loại ngay ở tầng schema, API có thể trả `422` thay vì `403`. Mã HTTP là lựa chọn thiết kế cần nhất quán; điều kiện cốt lõi là **không phát sinh job cấp phát** khi yêu cầu bị từ chối.
 
-Audit log nên có kiểm soát truy cập, bảo vệ tính toàn vẹn và thời gian lưu giữ phù hợp. Không ghi access token, secret hoặc payload chứa dữ liệu nhạy cảm nguyên vẹn nếu không cần. Khi điều tra, người có thẩm quyền có thể dùng request ID để xem quyết định và bước xử lý liên quan.
+| Tình huống | HTTP minh họa | Tạo executable job? |
+|---|---|---|
+| Không xác thực được | `401 Unauthorized` | Không |
+| Không có quyền đối với service | `403 Forbidden` | Không |
+| Input sai schema | `400 Bad Request` hoặc `422 Unprocessable Content` | Không |
+| Vi phạm policy | `403` hoặc `422` theo hợp đồng | Không |
+| Cùng idempotency key nhưng payload khác | `409 Conflict` | Không tạo job mới |
+| Vượt rate limit | `429 Too Many Requests` | Không |
+| Policy/IAM phụ thuộc lỗi tạm thời | `503 Service Unavailable` | Không |
+| Đủ điều kiện, còn chờ phê duyệt | `202 Accepted` và `PENDING_APPROVAL` | Không |
+| Đủ điều kiện chạy, job lưu thành công | `202 Accepted` và `QUEUED` | Có |
 
-## 14. Kiểm thử policy trước khi phát hành
+Không nên báo `403` khi policy engine tạm thời không khả dụng, vì người dùng sẽ hiểu nhầm thành thiếu quyền.
 
-Policy thay đổi có thể ảnh hưởng hàng loạt hành trình tự phục vụ. Vì vậy, policy cần được quản lý như mã nguồn: review, version control, kiểm thử và triển khai có kiểm soát.
+## 6. Chống race condition giữa kiểm tra và cấp phát
 
-Các lớp kiểm thử hữu ích:
+Một nguy cơ lớn là **time-of-check to time-of-use (TOCTOU)**: người dùng có quyền tại lúc gửi request, nhưng bị thu hồi trước khi worker thực thi; hoặc quota còn đủ tại lúc đọc nhưng đã được request khác sử dụng.
 
-1. **Unit test:** kiểm tra từng quy tắc với đầu vào cho phép, từ chối và thiếu thuộc tính.
-2. **Negative test:** xác nhận người dùng không thể tự nâng quyền, đổi owner trong payload hoặc gọi trực tiếp endpoint khác để bỏ qua PEP.
-3. **Boundary test:** kiểm tra quota đúng ngưỡng, approval hết hạn, environment khác nhau và resource profile đặc biệt.
-4. **Integration test:** xác minh API lấy đúng nhóm, ownership, quota và policy version từ các nguồn.
-5. **Regression test:** bảo đảm thay đổi policy không vô tình mở quyền hoặc chặn hành trình hợp lệ trước đó.
-6. **Canary hoặc staged rollout:** triển khai policy mới cho môi trường hoặc nhóm nhỏ, theo dõi kết quả rồi mới mở rộng.
+| Điểm kiểm tra | Nhiệm vụ | Giới hạn |
+|---|---|---|
+| **Preflight** trước khi gửi | Giúp form báo lỗi/ảnh hưởng sớm | Không phải phê chuẩn cuối |
+| **Admission** trước khi tạo job | Quyết định quyền, policy, quota, approval, idempotency | Cần đồng bộ với bước ghi job |
+| **Execution boundary** trước tác động nhạy cảm | Xem lại các điều kiện động và hiệu lực admission | Cần tránh worker thực thi bằng quyền không còn hợp lệ |
 
-Ví dụ bảng test policy:
+Chỉ “kiểm tra lại hai lần” không thể bảo đảm quota không vượt nếu hai request chạy đồng thời. Với tài nguyên dùng chung, cần **reservation, unique constraint, lock hoặc cập nhật nguyên tử** tại nguồn sở hữu trạng thái.
 
-| Subject | Action | Resource / Context | Kết quả mong đợi |
-|---|---|---|---|
-| Developer thuộc owner team | `service.create` | Môi trường `dev`, template được hỗ trợ, quota đủ | Permit |
-| Developer không thuộc owner team | `service.create` | Cùng dịch vụ và môi trường | Deny |
-| Developer thuộc owner team | `deployment.start` | Môi trường `production`, chưa có approval | Deny hoặc pending approval theo hợp đồng API |
-| Service owner | `deployment.start` | Production, artifact đạt kiểm tra, approval hợp lệ | Permit |
-| Người dùng bất kỳ | `database.provision` | Quota đã hết | Deny |
-| Request thiếu environment | `service.create` | Resource không đầy đủ | Deny hoặc validation error trước policy |
+### 6.1. Idempotency: retry không tạo thêm tài nguyên
 
-Nên theo dõi tỷ lệ permit/deny theo action và reason code sau khi phát hành. Một thay đổi làm tỷ lệ từ chối tăng đột ngột có thể là dấu hiệu policy sai, nguồn thuộc tính lỗi hoặc một thay đổi tổ chức chưa được đồng bộ. Cần có khả năng rollback policy về phiên bản đã biết tốt.
+Client có thể retry vì timeout dù server đã ghi job. Một thiết kế tốt cần:
 
-## 15. Ví dụ luồng tạo dịch vụ từ template
+1. Nhận `Idempotency-Key` trong phạm vi rõ ràng, ví dụ tenant + actor + action.
+2. Ràng buộc khóa với digest của payload chuẩn hóa.
+3. Nếu cùng khóa và cùng payload, trả lại cùng request/job và trạng thái hiện có.
+4. Nếu cùng khóa nhưng payload khác, trả xung đột.
+5. Dùng unique constraint hoặc giao dịch để hai request đồng thời không cùng vượt qua bước tìm khóa.
 
-Một lập trình viên thuộc `team-commerce` muốn tạo `orders-api` từ template `http-service` trong môi trường `dev`. IDP thực hiện các bước:
+**Thời hạn lưu khóa** phải được công bố. Idempotency ở API chưa đủ nếu worker hoặc provider cấp phát có thể xử lý event trùng; những bước gây tác động cũng cần cơ chế chống tạo trùng.
 
-1. Xác thực token và xác định danh tính người yêu cầu.
-2. Lấy nhóm hiệu lực từ identity provider; xác định `team-commerce` là nhóm sở hữu hợp lệ.
-3. Kiểm tra template `http-service` đang được hỗ trợ và người dùng có quyền sử dụng.
-4. Kiểm tra tên dịch vụ chưa tồn tại, quota của nhóm còn đủ và môi trường `dev` được phép.
-5. Đánh giá policy với subject, action `service.create`, resource và context đã chuẩn hóa.
-6. Ghi quyết định permit cùng policy version và request ID.
-7. Tạo workflow khởi tạo repository, pipeline, metadata catalog và tài nguyên phát triển.
-8. Ghi audit kết quả, trả request ID và hiển thị trạng thái để người dùng theo dõi.
+### 6.2. Ghi job và gửi queue an toàn
 
-Nếu người dùng đổi environment thành `production`, policy có thể yêu cầu approval và điều kiện bảo vệ bổ sung. Nếu họ tự sửa payload để khai báo mình thuộc một nhóm khác, API bỏ qua giá trị không đáng tin và lấy nhóm từ nguồn danh tính. Nếu policy engine không sẵn sàng, yêu cầu không được tự động chuyển sang trạng thái cho phép.
+Tránh hai tình huống: đã ghi `QUEUED` nhưng chưa phát được message, hoặc đã phát message nhưng job chưa được lưu đúng.
 
-## 16. Mẫu rà soát kiểm soát trước khi tạo công việc
+**Transactional outbox** là một lựa chọn: cùng một giao dịch cơ sở dữ liệu lưu job record và outbox event, sau commit mới phát sự kiện. Worker có thể nhận event lặp nên phải xử lý idempotent. Nếu quota ở dịch vụ độc lập, không thể tuyên bố có giao dịch nguyên tử xuyên hệ thống chỉ nhờ outbox; cần reservation/lease và cơ chế bù trừ khi ghi job thất bại.
 
-Trước khi đưa một hành động self-service vào sử dụng, nhóm nền tảng, bảo mật và chủ sở hữu dịch vụ có thể rà soát các nội dung sau:
+### 6.3. Quyền và policy có thể thay đổi sau admission
 
-| Thành phần | Câu hỏi cần trả lời |
-|---|---|
-| Danh tính | Người hoặc workload được xác thực bằng cơ chế nào? |
-| Subject | Nhóm, role và thuộc tính được lấy từ nguồn tin cậy nào? |
-| Action | Hành động có tên và phạm vi cụ thể chưa? |
-| Resource | Tài nguyên và môi trường được định danh thế nào? |
-| Authorization | Ai được phép thực hiện hành động trên tài nguyên này? |
-| Policy | Điều kiện bắt buộc, quota và giới hạn rủi ro là gì? |
-| Enforcement | Mọi đường vào đều đi qua PEP ở phía máy chủ chưa? |
-| Approval | Khi nào cần phê duyệt, ai phê duyệt và approval gắn với payload nào? |
-| Thời điểm kiểm tra | Điều kiện nào cần đánh giá lại trước lúc thực thi? |
-| Lỗi phụ thuộc | Policy engine hoặc nguồn thuộc tính lỗi thì hệ thống xử lý ra sao? |
-| Audit | Có thể giải thích ai được phép hoặc bị từ chối theo policy version nào không? |
-| Kiểm thử | Có negative test, boundary test và regression test chưa? |
+Với request chờ phê duyệt hoặc job chờ trong queue lâu:
 
-Kiểm tra quyền và chính sách trước khi tạo công việc giúp IDP chỉ khởi chạy những hành động có danh tính, phạm vi và điều kiện hợp lệ. Khi dùng chung một hợp đồng kiểm soát ở mọi điểm vào, áp dụng least privilege, xử lý rõ approval và lỗi phụ thuộc, nền tảng có thể tự động hóa quy trình mà vẫn giữ được khả năng kiểm soát, truy vết và giải thích quyết định.
+- Kiểm tra lại quyền của actor đối với service và môi trường.
+- Xác minh phê duyệt khớp request bất biến, không hết hạn và đúng approver.
+- Áp dụng quy tắc chuyển phiên bản policy đã được công bố.
+- Kiểm tra lại quota, trạng thái tài nguyên và giới hạn quan trọng ngay trước khi cấp phát.
+- Không cho callback duyệt đến trễ làm sống lại request đã hủy/hết hạn.
+
+Với job đang chạy nhiều bước, cần xác định những **ranh giới nhạy cảm** phải tái kiểm tra và cách xử lý khi điều kiện thay đổi giữa chừng. Không tuyên bố có thể hoàn tác an toàn nếu tài nguyên đã được tạo một phần; phải ghi trạng thái cleanup cụ thể.
+
+## 7. Worker phải xác minh ngữ cảnh admission
+
+Admission gate hữu ích nhưng không nên là lớp phòng vệ duy nhất. Worker thường được cấp quyền thực thi trên cloud/cluster nên cần tránh trở thành **confused deputy**.
+
+Một job an toàn thường mang:
+
+- `requestId`, `jobId`, `actionId`, phiên bản action/template.
+- Actor, tenant, service/resource và các thông số đã chuẩn hóa.
+- `policyVersion`, kết quả admission, thời gian, mã lý do, approval reference/digest nếu có.
+- Quota reservation ID, idempotency key hoặc định danh ổn định tương đương.
+- Correlation ID cho API, worker log, trace và audit.
+
+Worker phải xác nhận job đến từ **kênh đáng tin** và có record admission hợp lệ, không tin message tùy ý do bên ngoài gửi trực tiếp. Danh tính kỹ thuật của worker nên có **quyền tối thiểu và phạm vi hẹp** theo action/môi trường. Tránh để mọi workflow sử dụng một token quản trị chung cho toàn bộ hạ tầng.
+
+Nếu cần secret, worker nhận **tham chiếu** và lấy secret bằng quyền phù hợp; không ghi giá trị bí mật trong job payload, queue, log hay API response.
+
+## 8. Pseudocode admission gate
+
+Pseudocode dưới đây mô tả trách nhiệm logic. Các hàm giao dịch, lưu request và quota reservation cần được hiện thực theo công nghệ cụ thể.
+
+~~~text
+submitRequest(httpRequest):
+    actor = authenticate(httpRequest)
+    if actor == null:
+        return error(401, "UNAUTHENTICATED")
+
+    input = validateAndNormalize(httpRequest.body)
+    if input.invalid:
+        return error(422, "INVALID_INPUT")
+
+    existing = findByIdempotencyKey(
+        actor.tenant, actor.id, input.actionId, httpRequest.idempotencyKey
+    )
+    if existing:
+        if existing.requestDigest != digest(input):
+            return error(409, "IDEMPOTENCY_KEY_REUSED")
+        return existing.currentResponse
+
+    context = loadTrustedContext(actor, input)
+    if context.unavailable:
+        return error(503, "ADMISSION_DEPENDENCY_UNAVAILABLE")
+
+    if not authorize(actor, input.actionId, context.target, context):
+        auditDecision("DENY", "NOT_AUTHORIZED")
+        return error(403, "NOT_AUTHORIZED")
+
+    decision = evaluatePolicy(input, context)
+    if decision == DENY:
+        auditDecision("DENY", decision.reason)
+        return error(403, decision.reason)
+    if decision == INDETERMINATE:
+        return error(503, "POLICY_UNAVAILABLE")
+
+    if decision == REQUIRE_APPROVAL:
+        pending = savePendingRequestWithUniqueIdempotencyKey(
+            actor, input, digest(input), decision
+        )
+        return accepted(pending, "PENDING_APPROVAL")
+
+    reservation = reserveQuotaAndTargetSafely(input, context)
+    if not reservation.success:
+        return conflictOrQuotaError(reservation)
+
+    job = saveJobAndOutboxAtomically(
+        actor, input, context.policyVersion, reservation, digest(input)
+    )
+    return accepted(job.request, "QUEUED")
+~~~
+
+Để production-ready, hàm lưu request/job phải xử lý **race condition** giữa tìm khóa idempotency và chèn dữ liệu bằng unique constraint hoặc giao dịch tương ứng. Nếu reservation thành công mà ghi job thất bại, phải có cơ chế hoàn trả/bù trừ. Pseudocode cũng chưa thể hiện nhánh sau approval: tại đó cần **đánh giá lại toàn bộ điều kiện bắt buộc và bằng chứng phê duyệt** trước khi chạy tiếp.
+
+## 9. Trải nghiệm lập trình viên khi bị từ chối
+
+Một IDP là **sản phẩm nội bộ**. Admission cần đủ chặt nhưng phản hồi phải giúp người dùng tự xử lý.
+
+**Trước khi gửi**, form có thể gọi API preflight để hiển thị quyền, cấu hình chuẩn, hạn mức còn dùng được và lý do cần phê duyệt. Preflight nên công bố rằng kết quả có thể thay đổi khi request được gửi thật.
+
+**Khi từ chối**, trả mã lỗi ổn định và hướng giải quyết phù hợp. Ví dụ:
+
+- `NOT_AUTHORIZED`: kiểm tra owner/quyền của dịch vụ hoặc sử dụng kênh yêu cầu quyền.
+- `QUOTA_INSUFFICIENT`: chọn gói nhỏ hơn, đợi thu hồi hoặc theo đúng quy trình xin tăng quota nếu có.
+- `NETWORK_MODE_FORBIDDEN`: chọn private endpoint theo template.
+- `POLICY_UNAVAILABLE`: có thể thử lại sau; cung cấp correlation ID để báo đội nền tảng nếu lặp lại.
+
+**Khi chờ duyệt**, hiển thị loại phê duyệt, vai trò người duyệt, trạng thái, thời hạn và khả năng hủy. Không đưa nội dung nhạy cảm hoặc chi tiết tài nguyên mà người xem không có quyền truy cập vào thông báo.
+
+**Khi được phép chạy**, trả mã request và đường dẫn theo dõi; sau khi job hoàn thành, cung cấp tài nguyên trong service catalog, owner, cách sử dụng và điều kiện thu hồi.
+
+## 10. Audit và đo lường chất lượng cổng kiểm tra
+
+Cần ghi lại vì sao một công việc được phát hành hoặc bị chặn:
+
+| Dữ liệu audit | Ví dụ | Tác dụng |
+|---|---|---|
+| Danh tính và đối tượng | Actor, tenant, service, môi trường | Xác định trách nhiệm |
+| Nội dung được duyệt | Action/version, request digest, template | Biết chính xác cấu hình đã xét |
+| Chính sách | Policy version, decision, reason codes | Tái dựng quyết định |
+| Phê duyệt | Approval ID, approver, timestamp, thời hạn | Chứng minh thẩm quyền |
+| Thực thi | Job ID, reservation ID, trạng thái, postconditions | Liên kết quyết định với tác động thật |
+| Truy vết | Correlation ID, mốc thời gian | Điều tra sự cố và hỗ trợ |
+
+Không log token, password, giá trị secret hay toàn bộ payload chưa lọc. Hạn chế quyền đọc audit và bảo vệ lịch sử thay đổi.
+
+Các chỉ số giúp đội nền tảng cải thiện golden path gồm **thời gian admission p50/p95**, tỷ lệ `ALLOW_AUTO`/`REQUIRE_APPROVAL`/`DENY`, nguyên nhân bị chặn, tỷ lệ `INDETERMINATE`, số job bị ngăn tạo trùng, số lần tranh quota, thời gian chờ phê duyệt và số sự cố do quyền/policy thay đổi sau khi queue. Đánh giá số liệu cùng phản hồi người dùng để phân biệt một guardrail cần thiết với một rào cản trải nghiệm không chủ đích.
+
+## 11. Kiểm thử những ranh giới quan trọng
+
+Tiêu chí chấp nhận cốt lõi: **request chưa đủ điều kiện không được tạo executable job hay tác động hạ tầng**.
+
+| Tình huống | Mong đợi | Điều cần xác minh |
+|---|---|---|
+| Token không hợp lệ | `401` | Không có job/outbox cấp phát |
+| Actor có role developer nhưng không có quyền với service | `403` | Không phát job, audit đúng đối tượng |
+| Owner hợp lệ, `dev/small`, đủ quota | `ALLOW_AUTO` | Có đúng một job và record admission |
+| `staging/medium` cần duyệt | `PENDING_APPROVAL` | Có request record nhưng job cấp phát chưa tồn tại |
+| Duyệt bởi người không có thẩm quyền | Bác bỏ approval | Không tạo job |
+| Approval hết hạn hoặc payload thay đổi | Từ chối/duyệt lại | Không dùng bằng chứng cũ để chạy |
+| Quyền actor bị rút trong lúc chờ | Chặn khi kiểm tra lại | Không cấp vượt quyền còn hiệu lực |
+| Cấu hình public database bị cấm | `DENY` | Không phát job kể cả có người muốn duyệt |
+| Hai request cùng tên tài nguyên | Xử lý xung đột/trùng | Không có hai tài nguyên cùng định danh |
+| Hai request tranh quota cuối cùng | Reservation nhất quán | Tổng quota cấp không vượt giới hạn |
+| Cùng idempotency key và payload | Cùng request/job | Không queue trùng |
+| Cùng key nhưng payload khác | `409` | Không tạo job khác |
+| Policy engine mất kết nối | `503` | Không mặc định `ALLOW_AUTO` |
+| Worker nhận event lặp | Thực thi idempotent | Không cấp tài nguyên trùng |
+| Job đã enqueue nhưng tài nguyên/quyền thay đổi | Recheck tại boundary nhạy cảm | Không thực hiện hành động không còn hợp lệ |
+
+Khi kiểm thử tích hợp, phải xác minh trạng thái **job store, outbox/queue và tài nguyên thật**, không chỉ mã HTTP. Một API trả `403` nhưng đã lỡ phát sự kiện cấp phát vẫn là lỗi bảo mật và vận hành.
+
+## 12. Áp dụng cho các thao tác khác của IDP
+
+Cùng cơ chế admission phục vụ nhiều golden path, nhưng từng hành động cần bộ điều kiện phù hợp:
+
+- **Tạo service từ template:** phân quyền tạo repository/namespace, kiểm tra tên, chủ sở hữu, template và cấu hình mặc định.
+- **Cấp namespace:** phân quyền service/project, quota CPU/RAM, giới hạn network và TTL.
+- **Tạo preview environment:** quyền repository/PR, dữ liệu thử nghiệm, secret không thuộc production, tự thu hồi đúng hạn.
+- **Triển khai ứng dụng:** quyền trên dịch vụ và môi trường, artifact tin cậy, chính sách release, điều kiện rollback/phê duyệt.
+- **Cấp quyền hoặc secret:** đúng owner, nguyên tắc quyền tối thiểu, phân loại dữ liệu, thời hạn và audit chi tiết.
+
+Service catalog cung cấp thông tin ownership; template và action schema giảm sai số; policy engine quyết định; workflow engine thực thi; audit và telemetry đo hiệu quả của nền tảng.
+
+### Bài tập áp dụng
+
+Hãy thiết kế admission cho hành động **“Tạo namespace preview”** với các điều kiện: actor thuộc nhóm sở hữu service, quota còn ít nhất 2 vCPU và 4 GiB RAM, TTL tối đa 7 ngày, chỉ dùng network private.
+
+1. Owner hợp lệ, private, TTL 2 ngày, quota đủ: **`ALLOW_AUTO`**.
+2. Owner hợp lệ nhưng muốn namespace public khi chính sách cấm: **`DENY`**.
+3. Người không có quyền với service gửi payload hợp lệ: **`DENY`**.
+4. Owner hợp lệ, các thông số đúng nhưng quota/policy service tạm thời không phản hồi: **dừng phát hành job, trả lỗi chưa thể xác định và hỗ trợ retry an toàn**.
+
+Thêm tình huống request được chấp nhận lúc 09:00 nhưng quyền actor bị thu hồi trước khi worker chạy lúc 09:10. Hãy nêu điểm kiểm tra lại, dữ liệu phải xác minh, trạng thái request nếu bị chặn và cách cleanup reservation đã giữ.
+
+Một IDP có self-service đáng tin cậy khi **quyền được xét theo đúng action và tài nguyên**, **chính sách dựa trên dữ liệu đáng tin**, và **chỉ công việc đã vượt admission gate mới được thực thi**. Thiết kế này cho phép lập trình viên dùng lộ trình chuẩn với ít chờ đợi, đồng thời giữ được guardrail, minh bạch và khả năng kiểm toán của nền tảng.

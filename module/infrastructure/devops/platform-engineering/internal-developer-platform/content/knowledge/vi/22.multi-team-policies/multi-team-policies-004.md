@@ -1,876 +1,1402 @@
 # Áp dụng chính sách tại lúc yêu cầu, lúc thực thi và trong quá trình vận hành
 
-Một Internal Developer Platform (IDP) phục vụ nhiều team cần áp dụng chính sách nhất quán từ lúc developer gửi yêu cầu đến khi tài nguyên được tạo và tiếp tục vận hành. Một request có thể hợp lệ khi được gửi nhưng không còn hợp lệ trước khi worker thực thi: quota đã cạn, approver thu hồi quyết định, người yêu cầu đổi team, môi trường chuyển sang freeze hoặc policy mới cấm loại tài nguyên đó. Một tài nguyên được tạo đúng policy cũng có thể trở nên không tuân thủ sau đó vì cấu hình bị sửa, chứng thư hết hạn, owner thay đổi hoặc mức phân loại dữ liệu tăng lên.
+## 1. Bài toán: quyết định đúng hôm nay có còn đúng khi tài nguyên được tạo?
 
-Policy không nên chỉ là một bước kiểm tra trong form self-service. IDP cần đánh giá chính sách tại ba thời điểm liên kết với nhau:
+**Internal Developer Platform (IDP)** giúp các nhóm lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua **golden paths** có kiểm soát. Một thao tác tạo database tưởng như đơn giản có thể đi qua nhiều hệ: developer portal/CLI, self-service API, identity directory, service catalog, policy engine, quota ledger, approval, workflow queue, IaC runner, cloud API, GitOps, Kubernetes và monitoring.
 
-- **Lúc yêu cầu (request time):** xác định người yêu cầu có được phép đề xuất hành động đó trên target cụ thể hay không; request có đáp ứng điều kiện đầu vào, quota và approval không.
-- **Lúc thực thi (execution time):** kiểm tra lại quyền, approval, policy version, trạng thái tài nguyên và các điều kiện có thể đã thay đổi trước khi tạo hoặc sửa resource.
-- **Trong quá trình vận hành (runtime):** phát hiện trạng thái không còn phù hợp, đánh giá lại khi context thay đổi và thực hiện hành động theo policy như cảnh báo, hạn chế, thu hồi quyền hoặc yêu cầu remediation.
+Vấn đề nảy sinh khi **thời điểm gửi yêu cầu** không trùng với **thời điểm gây tác động thật**. Giả sử:
 
-Trong DEVOPS_INTERNAL_DEVELOPER_PLATFORM, các team cần quyền tự chủ để phát triển service theo nhu cầu, trong khi tổ chức vẫn duy trì guardrail về bảo mật, chi phí, độ tin cậy và ownership. Một mô hình tốt kết hợp chính sách cấp tổ chức, platform và team; quyết định được giải thích; quyền được giới hạn theo subject, action, resource và context; mọi side effect đều được kiểm tra lại trước khi thực hiện.
+- Lúc 09:00, developer thuộc team checkout gửi yêu cầu tạo PostgreSQL staging. Policy cho phép profile nhỏ, quota còn một slot.
+- Lúc 09:03, operation đã vào queue nhưng cloud provider chậm; request mới ở trạng thái ACCEPTED, chưa tạo resource.
+- Lúc 09:08, chủ sản phẩm tạm khóa tenant checkout vì một sự cố bảo mật.
+- Lúc 09:10, worker lấy job ra và chuẩn bị gọi cloud API. Nếu worker tin hoàn toàn kết quả permit lúc 09:00, nó có thể tạo tài nguyên trái quyết định hiện hành.
+- Lúc 09:20, giả sử resource cuối cùng được tạo. Một operator ngoài luồng đổi cấu hình để database trở thành public. Chính sách cho phép lúc yêu cầu không giúp phát hiện hay sửa sai lệch vận hành này.
 
-## 1. Ba thời điểm áp dụng chính sách
+Do đó, bài học **“Áp dụng chính sách tại lúc yêu cầu, lúc thực thi và trong quá trình vận hành”**, thuộc chương **Chính sách đa nhóm** của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, tập trung vào **ba thời điểm thực thi chính sách bổ sung cho nhau**:
 
-Policy cần gắn với vòng đời của một request và resource. Ba thời điểm có mục tiêu khác nhau nhưng phải dùng cùng một ngôn ngữ về identity, resource, action và context.
+1. **Request-time/admission policy:** có nên nhận ý định này từ chủ thể này, với tenant/resource/profile đã chọn?
+2. **Execution-time policy:** ngay trước side effect, việc thực thi vẫn hợp lệ không, và worker/provider có bị giới hạn bằng quyền kỹ thuật tương ứng không?
+3. **Runtime/continuous policy:** tài nguyên sau khi tạo có tiếp tục phù hợp chính sách, nguồn mong muốn và những điều kiện vận hành được yêu cầu không?
 
-| Thời điểm | Câu hỏi chính | Ví dụ | Kết quả |
-|---|---|---|---|
-| Request time | Có được gửi yêu cầu này không? | Team Commerce yêu cầu database production | Allow, deny, needs approval hoặc request changes |
-| Execution time | Có còn được phép thực hiện ngay lúc này không? | Worker sắp tạo database sau khi request được duyệt | Permit có giới hạn, defer, re-evaluate hoặc cancel |
-| Runtime | Resource có tiếp tục đáp ứng policy không? | Database bị mở public hoặc owner rời team | Compliant, finding, restrict, remediate hoặc exception |
+Ba pha cần một mô hình **identity, ownership, policy version, resource binding và audit** nhất quán, nhưng mỗi pha xử lý các loại bằng chứng và lỗi khác nhau. Không nên chỉ chạy một rule rồi sao chép kết quả PERMIT mãi mãi.
 
-### 1.1. Request-time evaluation
+**Sau bài này**, người học có thể thiết kế điểm thực thi (Policy Enforcement Points), chính sách theo giai đoạn, quy tắc re-evaluation, quota/approval, hành vi khi authority không khả dụng, đối soát drift, quy trình ngoại lệ và bộ kiểm thử cho một IDP đa nhóm.
 
-Khi developer gửi yêu cầu, IDP đã biết một phần context: identity, team, service, environment, loại resource, cấu hình đề xuất và mục đích. Policy engine có thể kiểm tra quyền, schema, quota, allowed profile, data classification và approval requirement.
+> **Nguyên tắc xuyên suốt:** Một yêu cầu được chấp nhận không có nghĩa side effect đã xảy ra; một tài nguyên đã được cấp không có nghĩa nó luôn tuân thủ; một điều kiện tuân thủ đã đạt hôm qua không chứng minh nó còn đúng hôm nay.
 
-Đánh giá ở thời điểm này giúp người dùng nhận phản hồi nhanh, tránh gửi request chắc chắn bị từ chối và hiển thị các bước cần hoàn tất. Tuy nhiên, quyết định chỉ phản ánh context tại thời điểm đánh giá.
+## 2. “Chính sách” là gì trong một IDP đa nhóm?
 
-### 1.2. Execution-time evaluation
+Chính sách là **quy tắc có thẩm quyền** xác định hành động nào được phép, bị cấm hoặc cần điều kiện bổ sung trên một chủ thể và tài nguyên cụ thể. Nó không chỉ là một file cấu hình hay một quy tắc hiện nút trên portal.
 
-Request có thể nằm trong queue vài giây hoặc vài giờ. Trước khi worker gọi provider API hoặc thực hiện thay đổi, hệ thống phải xác minh lại những điều kiện có thể thay đổi: user còn active, approval còn hiệu lực, request revision không đổi, target vẫn đúng, quota còn đủ và policy hiện hành vẫn cho phép.
+Một quyết định có thể phụ thuộc vào:
 
-Đây là thời điểm quan trọng để ngăn tình huống kiểm tra quyền ở một thời điểm rồi thực hiện side effect ở thời điểm khác với context đã thay đổi (time-of-check to time-of-use, TOCTOU).
+| Nhóm thuộc tính | Ví dụ | Nguồn có thẩm quyền thường dùng |
+| --- | --- | --- |
+| Subject/actor | Developer, CI bot, platform operator | Identity provider, workload identity |
+| Membership và grant | Thuộc team nào, role trong product tenant | Directory + access-grant registry |
+| Tenant hierarchy | Organization → product → team | Tenant registry |
+| Action | service.create, database.resize, deployment.promote | Capability catalog, API contract |
+| Resource ownership | Database thuộc tenant, service, môi trường nào | Resource registry/bindings, catalog write source |
+| Environment | dev, staging, production | Validated service/environment mapping |
+| Template/profile | http-api v2, postgres-small/ha | Versioned template/capability registry |
+| Security obligations | Encryption, private networking, backups | Security/policy registry |
+| Capacity/quota | Số DB, storage GiB, concurrent jobs | Transactional quota ledger |
+| Cost/budget | Dự báo chi phí và hạn mức được phê duyệt | Budget authority, pricing model |
+| Approval | Người duyệt, scope và hiệu lực | Approval system được chỉ định |
+| Observed state | Resource tags, encryption status, workload readiness | Provider/Kubernetes/observer |
 
-### 1.3. Runtime evaluation
+### 2.1. Phân biệt bốn loại quy tắc
 
-Sau khi resource được tạo, policy vẫn cần được kiểm tra theo event hoặc chu kỳ. Ví dụ, một bucket ban đầu private có thể bị đổi thành public; service có thể mất owner; certificate có thể sắp hết hạn; image đang chạy có thể bị đánh dấu vulnerable; budget có thể vượt ngưỡng.
+- **Authorization:** ai có quyền làm gì trên tài nguyên nào.
+- **Admission/governance:** profile, region, template, quota, approval hoặc chi phí có hợp lệ để nhận một thay đổi hay không.
+- **Configuration/compliance:** tài nguyên có được mã hóa, backup, phân đoạn mạng, ghi nhãn và thiết lập đúng tiêu chuẩn không.
+- **Operational safety:** một thay đổi có đủ điều kiện tiếp tục không: health gates, change freeze, circuit breaker, sự cố production, retention trước khi xóa?
 
-Runtime evaluation có thể phát hiện vấn đề, nhưng không phải mọi vi phạm đều nên tự động sửa. Policy phải quy định severity, thời gian khắc phục, hành động được phép và cách xử lý ngoại lệ.
+Các quy tắc thường kết hợp nhưng **không thay thế nhau**. Một người có quyền deploy production vẫn có thể bị chặn vì image không có provenance hợp lệ hoặc deployment đang trong freeze. Một resource mã hóa đúng không chứng minh caller được phép sở hữu nó.
 
-## 2. Những thách thức khi áp dụng policy cho nhiều team
+### 2.2. Quyết định không nhất thiết là nhị phân
 
-Nhiều team có mức độ rủi ro, workload và năng lực vận hành khác nhau. Một policy quá chung có thể không phù hợp với use case; một policy riêng cho từng team lại dễ tạo ra hàng trăm biến thể khó kiểm soát.
+Một API chính sách hữu ích có thể trả:
 
-Các thách thức phổ biến:
+- **PERMIT:** chấp nhận trong phạm vi đã được xác minh.
+- **DENY:** không đáp ứng điều kiện, kèm reason code.
+- **REQUIRES_APPROVAL:** có thể tiếp tục sau một quyết định có thẩm quyền.
+- **PERMIT_WITH_OBLIGATIONS:** được phép nếu quota được reserve, labels được gắn, encryption được bật hoặc verification bắt buộc thành công.
+- **INDETERMINATE/ERROR:** chưa thể xác minh vì dữ liệu thiếu, stale hoặc service policy lỗi; **không đồng nhất với PERMIT**.
 
-- Team sở hữu nhiều service và môi trường với mức độ nhạy cảm khác nhau.
-- Một service có thể phụ thuộc shared database, queue, network hoặc identity do team khác vận hành.
-- Quyền tạo resource và quyền vận hành resource có thể thuộc các team khác nhau.
-- Policy cấp tổ chức có thể nghiêm ngặt hơn nhu cầu của một team.
-- Quota và budget được chia sẻ giữa các team.
-- Team có thể thay đổi owner, cấu trúc hoặc trách nhiệm theo thời gian.
-- Request có thể chờ approval trong lúc policy hoặc context thay đổi.
-- Resource đang chạy có thể không tương thích với policy version mới.
-- Ngoại lệ cần hỗ trợ migration hoặc incident nhưng phải có giới hạn.
-- Một policy engine bị lỗi có thể ảnh hưởng nhiều workflow self-service.
+Một bộ phận có thể đặt các trạng thái nội bộ khác, nhưng cần giữ rõ **kết quả ra quyết định**, **điều kiện phải thực thi** và **lỗi khi không đủ bằng chứng**.
 
-IDP cần phân định rõ policy nào là guardrail bắt buộc, policy nào team được cấu hình trong phạm vi cho phép và policy nào phải được approver chấp thuận.
+## 3. Ba pha thực thi chính sách: bảng so sánh
 
-## 3. Mô hình quyết định: subject, action, resource và context
+| Chiều so sánh | Khi yêu cầu (request/admission) | Khi thực thi (execution) | Khi vận hành (runtime/continuous) |
+| --- | --- | --- | --- |
+| Câu hỏi | Có nên nhận ý định? | Có được gây side effect này ngay bây giờ? | Tài nguyên có tiếp tục phù hợp không? |
+| Điểm thực thi | Self-service API, form submission backend, PR/CI gate | Workflow worker, IaC plan/apply gate, GitOps/CD gate, provider IAM | Kubernetes admission/controller, cloud policy scanner, GitOps reconciler, runtime security/monitoring |
+| Dữ liệu chính | Verified actor, tenant grants, profile, quota, budget, approval | Operation snapshot, resource binding, grants/policy còn hiệu lực, plan, target scope | Desired + observed state, current policy, ownership, drift evidence |
+| Phản hồi chính | Deny, approval, accepted operation | Execute, pause, replan, fail/needs attention | Compliant, violation, unknown, remediation |
+| Tính nhất quán | Authority đủ mới, quota atomic | Chống TOCTOU, idempotency và recheck | Eventual consistency có freshness/lastObservedAt |
+| Lỗi đặc trưng | Stale membership, quota race, policy outage | Permission revoked, plan drift, timeout sau side effect | Config drift, resource ngoài IDP, observer outage |
+| UX | Lý do được/không được tạo | Tiến độ và bước chờ hoặc bị chặn | Sức khỏe và trạng thái tuân thủ hiện tại |
+| Audit | Ai đã xin, policy nào đã cho phép | Ai/worker nào đã làm, quyền và plan gì | Ai/sự kiện nào tạo drift, đã xử lý ra sao |
 
-Một policy decision cần có đủ thông tin để giải thích tại sao một hành động được cho phép hoặc từ chối.
+**Điều kiện thiết kế:** backend có thể gom các vai trò vào một service hoặc phân thành nhiều service, nhưng những **trách nhiệm logic** vẫn phải hiện diện. Thêm một policy engine trung tâm không tự tạo an toàn nếu điểm thực thi ở cloud, GitOps hoặc database bỏ qua kết quả của nó.
 
-### 3.1. Subject
+### 3.1. Phân biệt operation history và compliance hiện tại
 
-Subject là danh tính thực hiện hoặc đại diện cho hành động:
-- User identity và trạng thái tài khoản.
-- Team, role và service ownership.
-- Workload identity hoặc automation principal.
-- Nhóm on-call hoặc incident assignment.
-- Delegated authority và thời hạn ủy quyền.
-- Authentication assurance, MFA và device posture nếu có.
+- **Operation SUCCEEDED:** một yêu cầu đã đạt completion conditions đã cam kết ở thời điểm kết thúc.
+- **Resource COMPLIANT:** resource đang đáp ứng chính sách được đánh giá theo phiên bản/phạm vi và bằng chứng gần nhất.
+- **Runtime HEALTHY:** ứng dụng/tài nguyên hoạt động theo những chỉ số readiness/telemetry.
 
-Không nên tin team hoặc role do client tự gửi. Những thuộc tính này cần lấy từ identity provider, team directory hoặc nguồn có thẩm quyền và có timestamp/version.
+Ba trạng thái này **không đồng nghĩa**. Một database tạo thành công tuần trước có thể bị đổi cấu hình public hôm nay; operation cũ vẫn SUCCEEDED, nhưng compliance hiện tại phải thành VIOLATION.
 
-### 3.2. Action
+## 4. Thiết kế PEP, PDP, PIP và nguồn có thẩm quyền
 
-Action mô tả thao tác cụ thể:
-- Create, update, delete hoặc import resource.
-- Deploy, scale, restart hoặc expose service.
-- Read, write hoặc export data.
-- Grant/revoke access.
-- Open interactive session.
-- Change network policy hoặc secret.
-- Renew hoặc retire environment.
-- Execute migration hoặc cleanup workflow.
+Một mô hình policy architecture thường phân biệt:
 
-Tránh dùng action quá rộng như admin hoặc manage nếu có thể tách thành các thao tác cụ thể.
+- **Policy Enforcement Point (PEP):** nơi chặn, cho phép hoặc áp nghĩa vụ. Ví dụ IDP API, worker trước provider call, IaC plan gate, Kubernetes admission hoặc provider IAM.
+- **Policy Decision Point (PDP):** nơi đánh giá quy tắc và đưa quyết định. Có thể là một policy service, thư viện đánh giá có quản lý phiên bản, hoặc cơ chế chính sách của hệ đích.
+- **Policy Information Point (PIP):** nơi lấy các thuộc tính cần đánh giá, như directory, catalog write model, tenant registry, resource inventory, quota ledger.
+- **Policy Administration/Registry:** nơi policy được định nghĩa, phê duyệt, version, rollout và thu hồi.
 
-### 3.3. Resource
-
-Resource là đối tượng chịu tác động:
-- Organization, team, project hoặc service.
-- Environment, cluster, namespace hoặc VM.
-- Database, bucket, queue hoặc network.
-- Dataset, secret, certificate hoặc identity.
-- Request, deployment hoặc runtime session.
-
-Resource cần stable identity và metadata về owner, environment, data classification, region, criticality và lifecycle state.
-
-### 3.4. Context
-
-Context mô tả điều kiện tại thời điểm quyết định:
-- Thời gian và change window.
-- Request purpose, incident ID hoặc ticket.
-- Approval status và revision.
-- Quota, budget và capacity hiện tại.
-- Source network hoặc device posture.
-- Environment freeze hoặc maintenance state.
-- Policy version và exception còn hiệu lực.
-- Trạng thái provider, dependency và resource.
-- Data residency hoặc compliance boundary.
-
-### 3.5. Ví dụ policy input
-
-~~~yaml
-subject:
-  id: user-1842
-  active: true
-  team: commerce
-  roles:
-    - service-developer
-  mfa_verified: true
-action:
-  name: create
-  type: managed-database
-resource:
-  service: checkout-api
-  environment: staging
-  owner_team: commerce
-  region: ap-southeast
-  data_classification: internal
-context:
-  request_id: req-72a1
-  purpose: integration-testing
-  quota_available: true
-  change_freeze: false
-  policy_version: 12
-~~~
-
-Đây là input minh họa. Trong hệ thống thật, policy input cần được tạo từ nguồn đáng tin cậy; client không được tự quyết định rằng quota còn, MFA đã hoàn tất hoặc resource thuộc team của mình.
-
-## 4. Kiến trúc policy decision và enforcement
-
-Một kiến trúc phổ biến tách nơi đánh giá policy khỏi nơi thực thi quyết định.
-
-- **Policy Decision Point (PDP):** đánh giá input và trả decision cùng lý do, nghĩa vụ hoặc điều kiện.
-- **Policy Enforcement Point (PEP):** chặn hoặc cho phép request/operation dựa trên decision.
-- **Policy Administration Point (PAP):** quản lý policy, version, review và phát hành.
-- **Policy Information Point (PIP):** cung cấp thuộc tính từ identity, catalog, inventory, quota và context.
+Không nhất thiết phải xây mọi thành phần thành một microservice. Quan trọng hơn là **PEP nào tin dữ liệu nào, recheck khi nào, ai được thay đổi policy, và cách audit decision**.
 
 ~~~mermaid
 flowchart TD
-    USER[Developer / automation] --> PEP[API gateway or workflow PEP]
-    PEP --> PIP[Identity, catalog, quota and context]
-    PIP --> PDP[Policy decision point]
-    PAP[Policy administration and versioning] --> PDP
-    PDP -->|Decision + obligations| PEP
-    PEP -->|Allowed operation| ORCH[Workflow orchestrator]
-    ORCH --> W[Execution worker]
-    W --> EP[Provider adapter / runtime PEP]
-    EP --> PDP
-    EP --> CLOUD[Cloud, Kubernetes and shared services]
-    CLOUD --> INV[Inventory and runtime signals]
-    INV --> PIP
-    INV --> MON[Continuous compliance evaluator]
-    MON --> FIND[Findings and remediation workflow]
+    Dev["Portal / CLI / CI bot / Git PR"] --> Gate["Request PEP: IDP API hoặc PR gate"]
+    Gate --> PDP["Versioned policy decision"]
+    Dir["Identity, team grants"] --> PDP
+    Tenant["Tenant + resource ownership"] --> PDP
+    Rules["Policy registry + exceptions"] --> PDP
+    Quota["Quota reservation authority"] --> Gate
+    PDP --> Gate
+    Gate --> Ops["Durable operation + intent + audit"]
+    Ops --> WF["Workflow/orchestrator"]
+    WF --> ExecGate["Execution PEP: plan/step gate"]
+    ExecGate --> PDP
+    ExecGate --> Adapter["Scoped provider adapter / IaC / GitOps"]
+    IAM["Provider IAM / admission controls"] --> Adapter
+    Adapter --> Resource["Cloud / Kubernetes resources"]
+    Resource --> Observer["Observer: actual state + revision"]
+    Rules --> RuntimeGate["Runtime/compliance policy"]
+    Observer --> RuntimeGate
+    RuntimeGate --> Findings["Compliance findings / remediation proposal"]
+    Findings --> Ops
+    Findings --> Query["Authorized catalog + operation status"]
 ~~~
 
-PDP có thể là một dịch vụ tập trung hoặc thư viện được nhúng tại một số enforcement point. PEP có thể nằm ở API gateway, orchestrator, worker, Kubernetes admission controller, cloud adapter hoặc runtime controller.
-
-### 4.1. Không chỉ kiểm tra ở API gateway
-
-Nếu chỉ kiểm tra khi request đi qua portal, một worker hoặc automation path khác có thể gọi adapter trực tiếp và bỏ qua policy. Mọi đường có side effect cần một enforcement point phù hợp.
-
-Một cách thực hiện là chỉ cho provider adapter nhận operation từ orchestrator có identity được xác thực; adapter tự kiểm tra permit hoặc gọi PDP trước side effect. Các đường quản trị trực tiếp cần được inventory, audit và giới hạn riêng.
-
-### 4.2. Decision có thể chứa obligations
-
-Policy decision không chỉ là allow/deny. Nó có thể yêu cầu:
-- Thêm tag owner và cost center.
-- Bật encryption hoặc private endpoint.
-- Đặt TTL tối đa.
-- Gắn approval reference.
-- Ghi audit với retention cụ thể.
-- Dùng image hoặc runtime profile được phê duyệt.
-- Giới hạn region, size hoặc network exposure.
-- Chạy post-provision verification.
-
-PEP phải thực thi obligations trước khi coi operation là hoàn tất. Nếu không thể đáp ứng obligation bắt buộc, operation cần bị từ chối hoặc chuyển sang review.
-
-## 5. Áp dụng policy tại lúc yêu cầu
-
-Request-time là điểm tương tác chính với developer. Portal nên thu thập thông tin đủ để đánh giá, nhưng không buộc người dùng hiểu mọi rule nội bộ.
-
-### 5.1. Validate request schema
-
-Trước policy evaluation, xác thực:
-- Field bắt buộc và kiểu dữ liệu.
-- Resource type/profile có được hỗ trợ.
-- Region và environment hợp lệ.
-- Size nằm trong giới hạn.
-- Owner/service tồn tại.
-- Tham chiếu dependency hợp lệ.
-- Input không chứa field do client không được phép điều khiển.
-
-Schema validation phát hiện request sai định dạng. Nó không thay thế authorization; một request hợp lệ về schema vẫn có thể không được phép.
-
-### 5.2. Evaluate authorization và guardrail
-
-Policy kiểm tra requester có quyền trên service không, resource có thuộc phạm vi team không, profile có được phép trong environment đó không, dữ liệu có được đặt ở region yêu cầu không và action có vượt quota hoặc budget không.
-
-Có thể trả về các trạng thái:
-- **Allow:** đủ điều kiện và có thể tiếp tục.
-- **Deny:** vi phạm hard guardrail hoặc thiếu quyền không thể bổ sung bằng approval thông thường.
-- **NeedsApproval:** request hợp lệ về cấu trúc nhưng cần approver.
-- **NeedsChanges:** có thể tiếp tục sau khi điều chỉnh cấu hình.
-- **Defer:** điều kiện tạm thời chưa đạt, ví dụ quota hoặc capacity đang chờ.
-- **Indeterminate:** không đủ dữ liệu hoặc policy service không thể đưa ra quyết định.
-
-Không nên biến mọi lỗi thành Deny chung chung. Phân loại giúp developer biết cần sửa input, chờ quota, xin approval hay liên hệ owner.
-
-### 5.3. Trả lời có thể giải thích
-
-Một decision response nên gồm:
-- Decision và reason code.
-- Policy ID/version đã đánh giá.
-- Thuộc tính hoặc điều kiện không đạt.
-- Obligations nếu được phép.
-- Approval cần thiết và vai trò approver.
-- Thời điểm decision và thời hạn nếu có.
-- Link tới hướng dẫn hoặc quy trình tiếp theo.
-
-Không tiết lộ toàn bộ rule nhạy cảm hoặc dữ liệu của team khác. Giải thích cần đủ để người dùng hành động mà không làm lộ thông tin không thuộc quyền truy cập.
-
-### 5.4. Request snapshot
-
-Khi request được submit, lưu một snapshot có version của:
-- Request payload đã chuẩn hóa.
-- Subject identity và team context.
-- Resource target và owner.
-- Policy version.
-- Decision result.
-- Approval requirement.
-- Quota/capacity observation.
-- Timestamp và correlation ID.
-
-Snapshot giúp audit vì sao request được cho phép tại thời điểm đó. Nó không phải giấy phép thực thi vô thời hạn; worker vẫn phải revalidate trước side effect.
-
-## 6. Approval là một phần của policy decision
-
-Approval thường cần cho production, dữ liệu nhạy cảm, quyền đặc biệt, public exposure hoặc vượt quota. Policy xác định khi nào cần approval và ai có quyền phê duyệt.
-
-Một approval record cần:
-- Request ID và revision.
-- Scope resource/action cụ thể.
-- Requester và approver identity.
-- Vai trò hoặc authority của approver.
-- Decision, reason và timestamp.
-- Policy version.
-- Expiry và điều kiện.
-- Bằng chứng hoặc ticket liên quan.
-
-### 6.1. Approval không thay thế policy
-
-Một approver không thể hợp thức hóa mọi hành động nếu tổ chức có hard deny, ví dụ region bị cấm hoặc loại dữ liệu không được phép chuyển. Policy có thể cho phép exception workflow riêng với authority cao hơn, nhưng phải được mô tả rõ và audit.
-
-### 6.2. Thay đổi request làm mất hiệu lực approval
-
-Nếu requester thay target, tăng quyền, đổi region, thêm dataset hoặc kéo dài thời gian sau khi được duyệt, request revision tăng. Approval cũ chỉ có hiệu lực với revision đã duyệt. PEP phải từ chối thực thi revision mới cho đến khi policy đánh giá lại.
-
-### 6.3. Approval delegation
-
-Team lead có thể ủy quyền phê duyệt trong một phạm vi và thời hạn. Delegation cần xác định delegate, scope, action, expiry và nguồn authority. Không dùng membership trong team như bằng chứng tự động rằng mọi thành viên đều có quyền approve.
-
-## 7. Áp dụng policy tại lúc thực thi
-
-Giữa request và execution, context có thể thay đổi. Worker cần revalidate trước khi tạo side effect.
-
-### 7.1. Kiểm tra lại các điều kiện động
-
-Ngay trước operation, xác minh:
-- User hoặc automation principal còn active.
-- Team membership và service ownership còn hợp lệ.
-- Approval còn hiệu lực và đúng request revision.
-- Policy version hiện hành có cho phép operation.
-- Quota, budget và capacity còn đủ.
-- Environment chưa vào freeze hoặc maintenance restriction.
-- Resource target vẫn đúng identity và state.
-- Exception chưa hết hạn.
-- Credential và workload identity có scope phù hợp.
-- Request chưa bị cancel hoặc superseded.
-
-Không phải mọi thuộc tính đều cần đọc lại ở mọi step. Thiết kế cần phân biệt thuộc tính bất biến của request với thuộc tính động cần kiểm tra ngay trước side effect.
-
-### 7.2. Permit giới hạn
-
-Sau khi revalidation thành công, hệ thống có thể tạo execution permit hoặc decision token ngắn hạn, gắn với:
-- Request ID và revision.
-- Subject hoặc workload identity.
-- Action và target resource.
-- Policy version.
-- Approval reference.
-- Obligations.
-- Expiry ngắn.
-- Nonce hoặc operation ID chống replay.
-
-Permit không nên là bearer token quyền rộng dùng cho nhiều resource. Nếu worker cần thực hiện nhiều bước, mỗi step có side effect nên có scope riêng hoặc một execution context được giới hạn rõ.
-
-### 7.3. TOCTOU và resource state
-
-Một resource có thể bị thay đổi sau khi policy kiểm tra nhưng trước khi provider nhận lệnh. Dùng optimistic concurrency, generation, etag hoặc version check khi provider hỗ trợ. Nếu resource version đã thay đổi, dừng operation và đánh giá lại.
-
-Với thao tác create, dùng idempotency key và stable external reference để tránh tạo trùng khi retry. Với update/delete, xác minh owner và resource identity trước side effect.
-
-### 7.4. Policy change giữa lúc chờ và thực thi
-
-Có hai lựa chọn thường gặp:
-- **Evaluate-current:** worker luôn dùng policy version hiện hành. Phù hợp guardrail bảo mật và compliance cần hiệu lực ngay.
-- **Pinned-policy:** một số quyết định được gắn với policy version lúc request/approval. Phù hợp workflow đã được duyệt theo hợp đồng ổn định, nhưng cần quy định khi policy mới có hard deny.
-
-Một mô hình thực tế có thể pin request semantics và approval, nhưng vẫn áp dụng hard guardrail hiện hành tại execution. Quy tắc này phải minh bạch; không nên để worker tự chọn version theo tiện lợi.
-
-### 7.5. Không bỏ qua policy khi retry
-
-Retry là một lần thực thi mới. Trước khi lặp side effect, worker cần kiểm tra permit còn hiệu lực, approval và policy vẫn hợp lệ, resource chưa thay đổi và operation trước chưa thành công. Không dùng decision token hết hạn để tiếp tục một operation sau thời gian dài.
-
-## 8. Áp dụng policy trong quá trình vận hành
-
-Runtime policy đánh giá trạng thái thực tế của resource và hoạt động, không chỉ request tạo ban đầu.
-
-### 8.1. Event-driven evaluation
-
-Có thể kích hoạt đánh giá khi:
-- Resource được tạo hoặc thay đổi.
-- Team owner hoặc service ownership thay đổi.
-- Người dùng bị disable hoặc rời team.
-- Policy version được phát hành.
-- Secret/certificate sắp hết hạn hoặc bị revoke.
-- Image bị phát hiện vulnerability mới.
-- Data classification thay đổi.
-- Quota hoặc budget vượt ngưỡng.
-- Environment hết TTL.
-- Một incident hoặc security event được mở.
-
-Event giúp phản ứng nhanh nhưng có thể đến trùng, trễ hoặc sai thứ tự. Consumer cần idempotency, event version và khả năng xử lý event cũ.
-
-### 8.2. Periodic evaluation
-
-Một evaluator định kỳ quét inventory để phát hiện event bị mất hoặc resource không phát event. Chu kỳ có thể khác nhau theo risk:
-- Security boundary và public exposure: đánh giá nhanh.
-- Certificate, image và patch: theo lịch hoặc event từ scanner.
-- Ownership, tag và quota: chu kỳ phù hợp với mức thay đổi.
-- Cost anomaly: theo billing data và threshold.
-- Retention/TTL: dựa trên expiry và lifecycle scheduler.
-
-Không nên quét mọi thuộc tính liên tục nếu provider API có quota giới hạn. Dùng event, cache có freshness rõ ràng và scan theo batch.
-
-### 8.3. Runtime finding và enforcement action
-
-Kết quả runtime có thể là:
-- Compliant: trạng thái đáp ứng policy.
-- Warning: có nguy cơ nhưng chưa vi phạm hard rule.
-- Non-compliant: đã vi phạm policy.
-- Unknown/Stale: không đủ dữ liệu mới để kết luận.
-- Exception: có miễn trừ hợp lệ và còn hạn.
-- Remediating: đang xử lý.
-- Resolved: đã kiểm tra lại và đạt.
-
-Hành động có thể gồm:
-- Notify owner.
-- Create ticket hoặc incident.
-- Block deployment hoặc thay đổi tiếp theo.
-- Restrict access hoặc network.
-- Quarantine workload.
-- Revert cấu hình an toàn.
-- Require owner attestation.
-- Suspend resource hoặc schedule decommission.
-
-Không tự động xóa production resource chỉ vì một finding. Enforcement cần xét impact, data retention, dependency và recovery plan.
-
-## 9. Policy hierarchy cho tổ chức nhiều team
-
-Một mô hình phân cấp thường có các lớp:
-
-1. **Organization policy:** yêu cầu bắt buộc về bảo mật, dữ liệu, region, identity và audit.
-2. **Platform policy:** quy định runtime profile, template, resource limit, network pattern và lifecycle.
-3. **Team policy:** tiêu chuẩn riêng của team trong phạm vi được ủy quyền.
-4. **Service policy:** yêu cầu theo service, data class hoặc criticality.
-5. **Environment policy:** khác biệt giữa dev, test, staging và production.
-6. **Request-specific condition:** điều kiện gắn với một operation cụ thể, approval hoặc incident.
-
-### 9.1. Quy tắc kết hợp policy
-
-Không nên để policy cấp thấp tự ý nới lỏng guardrail cấp cao. Có thể áp dụng:
-- Organization hard constraints không thể bị override bởi team.
-- Platform policy có thể đặt giới hạn kỹ thuật và baseline.
-- Team policy được phép chặt hơn hoặc chọn trong danh mục đã phê duyệt.
-- Service/environment policy bổ sung điều kiện theo risk.
-- Exception chỉ có hiệu lực qua authority được chỉ định và không được vượt hard deny.
-
-Ví dụ, organization cấm public database. Team có thể yêu cầu private database với retention dài hơn, nhưng không thể bật public access bằng team policy. Một service có thể yêu cầu encryption key riêng hoặc backup frequency cao hơn baseline.
-
-### 9.2. Xung đột policy
-
-Khi nhiều policy áp dụng đồng thời, cần quy tắc xác định:
-- Hard deny có ưu tiên cao nhất.
-- Mandatory obligations phải được đáp ứng.
-- Constraints được kết hợp theo giao của các phạm vi cho phép.
-- Approval có thể bổ sung điều kiện nhưng không tự xóa hard constraint.
-- Nếu hai policy không thể đồng thời thỏa mãn, trả Indeterminate/Conflict và yêu cầu owner sửa policy hoặc xin exception đúng authority.
-
-Không dùng “policy mới nhất thắng” như quy tắc tổng quát; điều đó có thể làm policy team vô tình ghi đè guardrail tổ chức.
-
-## 10. Delegation và ownership giữa các team
-
-Team cần quyền quản lý service của mình nhưng không nên được quyền thay đổi resource hoặc policy thuộc team khác.
-
-Một mô hình delegation cần xác định:
-- Principal hoặc group được ủy quyền.
-- Team/service/resource scope.
-- Allowed actions.
-- Policy có thể chỉnh sửa trong phạm vi nào.
-- Approval role và separation of duties.
-- Thời hạn delegation.
-- Audit và review cadence.
-- Cách thu hồi khi owner thay đổi.
-
-Service catalog là nguồn quan trọng để ánh xạ service với owner. Nếu catalog stale, policy có thể cấp quyền sai. Ownership update cần có workflow và kiểm tra resource relationships.
-
-### 10.1. Shared resource
-
-Với database, network, cluster hoặc shared queue, có thể có nhiều consumer nhưng một owner vận hành. Policy cần phân biệt:
-- Resource owner: chịu trách nhiệm lifecycle và reliability.
-- Consumer team: được dùng theo contract.
-- Data owner: quyết định purpose, classification và access.
-- Platform operator: quản lý capability chung.
-
-Một team có quyền deploy service không mặc nhiên có quyền thay đổi shared network hoặc xóa database dùng chung.
-
-## 11. Policy as code và schema
-
-Policy nên được quản lý như code hoặc cấu hình có version:
-- Lưu trong repository được kiểm soát.
-- Có owner và reviewer.
-- Có schema validation.
-- Có unit test và scenario test.
-- Có changelog và policy version.
-- Có staged rollout.
-- Có audit cho publish và rollback.
-- Có compatibility rule cho request đang chạy.
-
-Một policy document nên mô tả metadata, scope, rule, effect, obligations, exception và test cases. Tránh nhúng điều kiện phức tạp rải rác trong nhiều API hoặc worker vì khó biết policy nào thực sự được áp dụng.
-
-### 11.1. Ví dụ policy declaration
-
-~~~yaml
-apiVersion: platform.example.internal/v1
-kind: Policy
-metadata:
-  id: database-production-access
-  version: 8
-  owner: platform-security
-spec:
-  scope:
-    resourceType: managed-database
-    environments:
-      - production
-  rules:
-    - id: require-private-network
-      effect: deny
-      when:
-        publicAccess: true
-      reason: production-database-must-be-private
-    - id: require-encryption
-      effect: deny
-      when:
-        encryptionAtRest: false
-      reason: database-encryption-required
-    - id: require-owner-approval
-      effect: require-approval
-      when:
-        action:
-          - create
-          - modify
-      approver:
-        - service-owner
-        - data-owner
-  obligations:
-    - attach-owner-metadata
-    - enable-audit-logging
-    - register-in-service-catalog
+Đường policy decision trong sơ đồ là **logic chung**. Có thể có PDP gần API, controller riêng và cloud-native guardrails cùng thực thi. Nếu policy engine tập trung bị lỗi, các PEP phải có **hợp đồng fail-safe rõ ràng**, không tự cho phép mọi thao tác.
+
+### 4.1. Phân quyền dữ liệu ở PIP
+
+PDP không nên lấy **ownerTeam** và **userRole** trực tiếp từ payload frontend rồi tin là thật. Người dùng có thể chọn target tenant qua URL, nhưng quyết định dựa trên **định danh chủ thể và quan hệ grant đã được xác minh**. Một catalog search index là bản chiếu tiện cho UI, không thay directory/entitlement/quota authority.
+
+### 4.2. Quyền enforcement tại hệ đích
+
+Nếu workflow API cho phép tạo DB staging nhưng worker có global cloud-admin role, một lỗi lập trình có thể tạo DB production. Cần **defense in depth** bằng provider account, IAM role, region, workspace, namespace, network và admission controls. PEP trên API và quyền cloud phải bổ sung nhau.
+
+## 5. Context của một yêu cầu và chuỗi bằng chứng
+
+Mỗi action có side effect cần một **validated tenant context** kèm nguồn gốc dữ liệu. Ví dụ developer ở team checkout-backend muốn tạo PostgreSQL staging cho service checkout-api:
+
+~~~json
+{
+  "subject": {
+    "principalId": "user-741",
+    "principalType": "human",
+    "authenticatedBy": "organization-oidc"
+  },
+  "target": {
+    "tenantId": "tnt-checkout",
+    "serviceId": "checkout/checkout-api",
+    "ownerTeamId": "team-checkout-backend",
+    "environment": "staging",
+    "logicalResourceId": "tnt-checkout/checkout-api/staging/postgres"
+  },
+  "requestedAction": "managed_postgres.create",
+  "requestedProfile": "postgres-small",
+  "requestedTemplateVersion": "managed-postgres@4.1.0",
+  "expectedDesiredRevision": "db-spec-v7"
+}
 ~~~
 
-Đây là định dạng minh họa, không phải schema chuẩn của một policy engine cụ thể. Engine cần định nghĩa semantics rõ cho effect, điều kiện, precedence và cách xử lý field thiếu.
+Những trường như tenantId/ownerTeamId trong request là **đề nghị về target**, phải được xác minh bằng tenant registry, service metadata authority và grants. Backend không có quyền suy ra user được phép chỉ vì user đã chọn đúng ID.
 
-### 11.2. Unit test và scenario test
+### 5.1. Bằng chứng nên được đóng gói thế nào?
 
-Mỗi policy nên có test case:
-- Allow hợp lệ.
-- Deny do hard constraint.
-- NeedsApproval khi đúng điều kiện.
-- Boundary value như quota đúng ngưỡng.
-- Missing attribute.
-- Stale identity hoặc catalog data.
-- Expired exception.
-- Policy version conflict.
-- Cross-team access.
-- Request revision thay đổi.
-- Runtime drift sau khi resource đã tạo.
+Một operation bền vững có thể lưu:
 
-Test không chỉ xác minh policy trả đúng boolean; cần kiểm tra PEP thực sự chặn side effect khi decision không cho phép.
+- **Actor context:** principal ID, user/bot, team membership reference ở lúc request, on-behalf-of subject nếu có.
+- **Tenant/resource scope:** immutable tenant ID, parent lineage hoặc reference, logical resource ID, environment, provider/account mapping.
+- **Intent:** action, profile, input digest, template/module version, desired revision.
+- **Policy evidence:** decision ID, policy bundle version/hash, reason, obligations, evaluatedAt, expiry nếu có.
+- **Quota/budget:** reservation ID, cost estimate reference, pricing version, approval ID/scope.
+- **Execution:** checkpoint, step ID, run ID, service identity, external resource ID, observed state.
+- **Audit:** correlation ID, timestamps, changes of decision, người duyệt/can thiệp.
 
-## 12. Versioning và phát hành policy
+**Không lưu tokens, passwords hoặc full secret values** vào operation database, event payload, logs hoặc developer portal. Worker lấy credential riêng theo service identity, tốt nhất có scope và tuổi thọ ngắn.
 
-Policy thay đổi có thể ảnh hưởng đồng thời nhiều team và workflow. Cần version hóa và phát hành có kiểm soát.
+### 5.2. Dùng bằng chứng thế nào?
 
-Một quy trình:
-1. Owner tạo thay đổi policy trong repository.
-2. Schema validation và static analysis.
-3. Unit test và scenario test.
-4. Review bởi security/platform/data owner theo phạm vi.
-5. Đánh giá ảnh hưởng lên resource hiện hữu và request đang chờ.
-6. Chạy shadow evaluation để xem decision mới mà chưa enforce nếu phù hợp.
-7. Canary trên một nhóm team hoặc môi trường.
-8. Theo dõi deny rate, false positive và operational impact.
-9. Mở rộng rollout.
-10. Giữ phiên bản trước và rollback plan.
+Policy evidence là **lịch sử quyết định** và giúp replay/audit. Nó **không tự động là chứng chỉ cấp quyền vĩnh viễn**. Worker phải xem rules về expiry và re-evaluation trước bước có side effect; provider cũng kiểm soát scope qua IAM.
 
-### 12.1. Shadow mode
+## 6. Pha 1 — xác thực và admission tại lúc gửi yêu cầu
 
-Shadow mode đánh giá policy mới song song với policy hiện hành, ghi lại decision khác nhau nhưng không thay đổi hành vi. Nó giúp phát hiện rule quá rộng hoặc quá chặt trước khi enforcement.
+Pha request-time cung cấp phản hồi nhanh: request hợp lệ, được phép, cần phê duyệt hay bị từ chối?
 
-Không dùng shadow mode cho mọi hard security fix nếu việc chờ rollout làm tăng rủi ro. Policy có thể cần emergency release có approval và audit.
+### 6.1. Một pipeline admission đề xuất
 
-### 12.2. Backward compatibility
+1. **Authenticate** người dùng/workload bằng nguồn tin cậy; kiểm tra issuer, audience, expiry và scope.
+2. **Resolve tenant** từ target và grants; phân biệt user là thành viên team, owner service hay SRE có delegation.
+3. **Validate request schema:** input types, profile, environment, template version, logical IDs.
+4. **Check entitlement:** tenant được phép dùng capability/profile/region/provider nào?
+5. **Apply organization/product/team guardrails:** encryption, backups, network, retention, data residency và approval.
+6. **Check quota and budget policy:** quota tại các scope, hard/soft limits, estimated cost và requirements.
+7. **Reserve quota atomically** hoặc áp cơ chế admission bảo đảm concurrency.
+8. **Persist intent và policy evidence** vào operation store bền vững, cùng outbox nếu workflow bất đồng bộ.
+9. **Return operation ID hoặc deny có lý do**, không thực hiện side effect dài trong HTTP handler.
 
-Policy schema có thể thay đổi. Request đang chờ hoặc workflow chạy dài cần biết policy version và semantics đã dùng. Nếu schema mới không đọc được request cũ, cần migration hoặc adapter. Không tự diễn giải field thiếu thành giá trị mặc định permissive.
+### 6.2. Hợp đồng API và các loại kết quả
 
-## 13. Cache decision và độ mới của context
+~~~http
+POST /v1/tenants/tnt-checkout/databases HTTP/1.1
+Authorization: Bearer <verified-access-token>
+Idempotency-Key: checkout-db-staging-v7
+Content-Type: application/json
 
-Policy evaluation có thể tốn thời gian nếu phải gọi nhiều hệ thống. Cache giúp giảm latency nhưng tạo rủi ro dùng decision cũ.
+{
+  "serviceId": "checkout/checkout-api",
+  "environment": "staging",
+  "profile": "postgres-small",
+  "region": "approved-region-1",
+  "templateVersion": "managed-postgres@4.1.0"
+}
+~~~
 
-Cache key cần bao gồm các thuộc tính ảnh hưởng đến quyết định:
-- Subject identity và entitlement version.
-- Action.
-- Resource identity và resource version.
-- Team/service ownership version.
-- Environment.
-- Policy version.
-- Relevant context attributes.
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/operations/op-710
+Content-Type: application/json
 
-Không cache allow decision quá lâu cho thao tác privileged hoặc resource nhạy cảm. Khi identity bị disable, approval bị thu hồi hoặc policy hard deny thay đổi, cần invalidation hoặc revalidation.
+{
+  "operationId": "op-710",
+  "status": "PENDING",
+  "target": "tnt-checkout/checkout-api/staging/postgres",
+  "policyDecisionRef": "decision-220",
+  "quotaReservationRef": "reserve-305"
+}
+~~~
 
-Một chiến lược hợp lý:
-- Cache ngắn cho request read-only ít rủi ro.
-- Re-evaluate tại execution cho side effect.
-- Revalidate session/entitlement trong phiên privileged.
-- Invalidate theo event khi team membership, ownership hoặc policy thay đổi.
-- Ghi timestamp/freshness của thuộc tính được cache.
+Đây là endpoint giả định. **202 Accepted** chỉ chứng minh operation đã được nhận theo hợp đồng durability; không chứng minh provider đã tạo resource. Với request cần approval, có thể trả 202 kèm operation WAITING_APPROVAL hoặc một approval-request resource riêng, miễn semantics rõ.
 
-Cache không được trở thành nguồn authority độc lập. Nếu dữ liệu quan trọng quá cũ để đánh giá, trả Indeterminate hoặc yêu cầu refresh.
+### 6.3. Phân loại lỗi admission
 
-## 14. Fail-open, fail-closed và tính sẵn sàng
+| Tình huống | Ví dụ error code | Kết quả hợp lý |
+| --- | --- | --- |
+| Không xác thực | UNAUTHENTICATED | Yêu cầu login/token hợp lệ |
+| Không có grant trên tenant | TENANT_ACCESS_DENIED | Deny, không gọi provider |
+| Profile không được phép | CAPABILITY_NOT_ENTITLED | Deny với danh sách lựa chọn hợp lệ theo quyền |
+| Quota hết | TENANT_QUOTA_EXCEEDED | Không reserve; đề xuất cleanup/increase |
+| Request cần approval | APPROVAL_REQUIRED | Tạo yêu cầu hoặc chờ người phê duyệt |
+| Budget không đủ theo chính sách | BUDGET_ADMISSION_DENIED | Deny request tăng chi phí, giữ đường cleanup |
+| Policy authority unavailable | POLICY_INDETERMINATE | Dừng an toàn cho hành động nhạy cảm |
+| Target resource đang được tạo | RESOURCE_CONFLICT / IN_PROGRESS | Trả operation liên quan hoặc conflict có hướng dẫn |
+| Payload sai | VALIDATION_FAILED | Trả field errors, không giữ quota |
 
-Nếu PDP hoặc PIP không khả dụng, PEP phải quyết định xử lý thế nào. Không có một lựa chọn duy nhất phù hợp mọi action.
+Các mã là ví dụ; HTTP status cần được xác định trong API contract, không phải mọi error đều bắt buộc map về một mã duy nhất.
 
-| Action | Hướng xử lý khi policy service lỗi | Lý do |
-|---|---|---|
-| Đọc tài liệu public hoặc metadata ít nhạy cảm | Có thể dùng cached decision có thời hạn | Impact thấp nếu context đủ mới |
-| Tạo resource mới | Thường defer hoặc fail closed | Side effect và chi phí mới |
-| Truy cập privileged production | Fail closed hoặc dùng emergency path riêng | Rủi ro quyền đặc biệt cao |
-| Thu hồi quyền đã hết hạn | Ưu tiên cơ chế local/independent revocation | Không để quyền tồn tại vì PDP outage |
-| Emergency containment | Có thể dùng runbook break-glass có kiểm soát | Cần bảo vệ hệ thống khi control plane lỗi |
-| Runtime observation | Có thể tiếp tục thu thập, nhưng không tự động sửa | Giữ visibility mà không tạo side effect |
+### 6.4. Portal không phải PEP đáng tin duy nhất
 
-Fail-closed có thể làm giảm availability; fail-open có thể mở quyền không hợp lệ. Quyết định phải dựa trên risk classification và được ghi trong policy. Emergency path cần identity, audit và hậu kiểm riêng, không phải bypass không dấu vết.
+Portal có thể ẩn các profile bị cấm hoặc giải thích approval, nhưng **CLI, CI bot, ChatOps và API client** đều phải đi qua backend checks. Cùng action phải được áp guardrails, quota và error semantics nhất quán, dù cách hiển thị khác nhau.
 
-### 14.1. Local policy bundle
+## 7. Pha 1 cần đúng cả khi nhiều request cạnh tranh quota
 
-Một số PEP có thể giữ policy bundle đã ký và version hóa để đánh giá trong thời gian PDP gián đoạn. Bundle cần:
-- Chữ ký và provenance.
-- Version và expiry.
-- Rule được phép đánh giá offline.
-- Dữ liệu context tối thiểu và freshness.
-- Quy tắc fail behavior khi bundle hết hạn.
-- Cơ chế cập nhật và thu hồi.
+Một rule như “nếu số database hiện tại nhỏ hơn 10 thì cho tạo” không an toàn nếu hai request chạy đồng thời.
 
-Không nên giữ policy cache vô thời hạn hoặc cho phép local bundle tự thay đổi.
+### 7.1. TOCTOU ở quota
 
-## 15. Exception và policy waiver
+**Time-of-check-to-time-of-use (TOCTOU)** xảy ra khi điều kiện được xác minh tại thời điểm A, nhưng trước khi dùng kết quả tại B, dữ liệu đã đổi. Hai request cùng nhìn thấy “còn một slot” và cùng create sẽ vượt giới hạn.
 
-Exception cho phép xử lý một trường hợp không đáp ứng baseline trong thời gian giới hạn. Exception cần được quản lý như một object có scope, owner và expiry.
+**Quota ledger** cần một thao tác **reserve-if-capacity nguyên tử**, trên các scope có liên quan:
 
-Một exception nên chứa:
-- Resource/service/team scope.
-- Policy ID và rule được miễn.
-- Lý do nghiệp vụ/kỹ thuật.
-- Risk owner và approver.
-- Start/end time.
-- Compensating controls.
-- Kế hoạch remediation.
-- Review date.
-- Request/change/incident reference.
+- Organization total.
+- Product tenant.
+- Team hoặc service scope.
+- Environment/resource class.
+- Provider account capacity nếu được quản trị như một pool chung.
 
-Exception không nên:
-- Áp dụng cho toàn organization nếu chỉ một resource cần.
-- Không có thời hạn.
-- Tự động gia hạn.
-- Vượt hard deny mà không có authority rõ.
-- Được requester tự phê duyệt khi policy yêu cầu độc lập.
+Nếu một scope hết quota, transaction không giữ một phần reservation ở scope khác.
 
-Khi hết hạn, policy evaluator tạo finding hoặc chặn operation tiếp theo theo rule. Nếu exception cần gia hạn, phải review lại risk và bằng chứng.
+### 7.2. Reservation state
 
-## 16. Continuous compliance và remediation
+Một mô hình đủ rõ gồm:
 
-Runtime evaluator cần so sánh observed state với policy hiện hành và metadata của resource.
+- **RESERVED:** capacity giữ cho request chưa thực thi xong.
+- **ACTIVE:** resource được xác nhận tồn tại và đang chiếm usage.
+- **RELEASING:** đã yêu cầu xóa; chưa xác nhận vắng mặt.
+- **RELEASED:** đã giải phóng hợp lệ.
+- **UNCERTAIN:** provider có thể đã tạo/xóa nhưng chưa xác minh.
 
-Một finding có thể gồm:
-- Resource identity và owner.
-- Policy/rule ID và version.
-- Observed value và expected condition.
-- Severity và confidence.
-- First seen/last seen.
-- Source và timestamp.
-- Exception hoặc change liên quan.
-- Recommended action.
-- Remediation deadline.
+Nếu operation thất bại sau khi DB đã được tạo, quota **không tự giải phóng** vì trạng thái operation FAILED. Cần cleanup hoặc ownership transfer có bằng chứng.
 
-### 16.1. Chọn hành động theo mức rủi ro
+### 7.3. Quota ledger và operation store là hai nguồn dữ liệu khác nhau?
 
-- Low: notify owner, tạo ticket hoặc yêu cầu sửa trong kỳ tiếp theo.
-- Medium: đặt deadline, chặn thay đổi mới hoặc yêu cầu approval.
-- High: hạn chế exposure, quarantine hoặc remediation khẩn cấp.
-- Critical: incident response và containment theo runbook.
+Nếu cùng database/transaction có thể ghi reservation và operation/outbox nhất quán. Nếu là hai hệ riêng, cần protocol cụ thể:
 
-Không tự động sửa mọi finding. Một thay đổi có thể do controller quản lý hoặc thuộc change window. Trước remediation, kiểm tra owner, dependency, operation đang chạy và resource generation.
+1. Reserve với semantic idempotency key, TTL và operation link.
+2. Persist operation.
+3. Nếu persist thất bại, compensate/release khi có bằng chứng chưa có side effect.
+4. Nếu API crash giữa các bước, reconciler tìm reservation không có operation và giải quyết sau khi đối chiếu.
+5. Nếu operation accepted, worker không được chạy khi reservation không hợp lệ theo rule đã chọn.
 
-### 16.2. Remediation có thể phục hồi
+Một HTTP call Reserve rồi một HTTP call Create không biến hai hệ thành một transaction ACID. Không tuyên bố **exactly once** nếu chỉ có message queue và retry.
 
-Remediation workflow cần:
-- Idempotency key và execution ID.
-- Pre-check và policy re-evaluation.
-- Approval nếu action nhạy cảm.
-- Checkpoint cho từng step.
-- Retry và timeout.
-- Post-check.
-- Audit.
-- Compensation hoặc rollback nếu khả thi.
+## 8. Pha 1 cần quản lý policy version và approval scope
 
-Nếu provider timeout sau khi thực hiện action, cần query trạng thái trước khi retry. Nếu không xác định được kết quả, chuyển NeedsReconciliation thay vì lặp side effect mù quáng.
+Với một golden path chạy lâu, kết quả permission tại request time cần audit được theo policy version.
 
-## 17. Audit và giải thích quyết định
+~~~json
+{
+  "decisionId": "decision-220",
+  "operationId": "op-710",
+  "phase": "REQUEST_ADMISSION",
+  "evaluatedAt": "2026-12-01T09:00:00Z",
+  "policyBundleRef": "org-guardrails@v12",
+  "tenantPolicyRef": "checkout-tenant@v7",
+  "principalGrantRef": "grant-checkout-dev@rev31",
+  "decision": "PERMIT_WITH_OBLIGATIONS",
+  "reason": "STAGING_PROFILE_ALLOWED",
+  "obligations": [
+    "HOLD_ATOMIC_QUOTA_RESERVATION",
+    "ENCRYPT_DATABASE",
+    "PRIVATE_NETWORK_ONLY",
+    "VERIFY_DATABASE_READY"
+  ]
+}
+~~~
 
-Một policy system phải trả lời được:
-- Ai hoặc workload nào yêu cầu?
-- Hành động nào được đánh giá?
-- Resource nào là target?
-- Context nào được sử dụng?
-- Policy version và rule nào áp dụng?
-- Decision là gì và vì sao?
-- Approval nào được dùng?
-- PEP nào thực thi hoặc chặn?
-- Side effect nào đã xảy ra?
-- Runtime finding/remediation nào phát sinh sau đó?
+Ví dụ trên chỉ là schema học thuật. **Policy version** giúp truy vết vì sao request được nhận nhưng không mặc nhiên quyết định policy nào phải áp ở mọi bước tiếp theo.
 
-Audit event nên có decision ID, request ID, execution ID, subject, action, resource, policy version, result, reason code, timestamp và correlation ID.
+### 8.1. Approval là một tài nguyên có scope
 
-Không ghi secret, token hoặc payload nhạy cảm vào audit. Các thuộc tính nhạy cảm cần mask hoặc tham chiếu đến nguồn được bảo vệ. Audit store cần quyền ghi/đọc tách biệt và retention theo policy.
+Approval nên có:
 
-### 17.1. Explainability cho developer và operator
+- Operation/target và action được duyệt.
+- Tenant, environment, resource profile và maximum capacity.
+- Expected revision/input digest.
+- Người phê duyệt, lý do và thời điểm.
+- Expiry, khả năng dùng một lần hoặc giới hạn số lần.
+- Policy version/exception nào được phép.
+- Recheck bắt buộc khi target hoặc policy thay đổi quan trọng.
 
-Developer cần biết tại sao request bị từ chối và cách sửa. Operator cần biết rule nào tạo finding và action nào đang chờ. Auditor cần tái dựng quyết định dựa trên evidence.
+Một approval cho postgres-small staging **không thể tự dùng** để create postgres-ha production bằng cách sửa profile trong message queue.
 
-Có thể cung cấp:
-- Reason code thân thiện.
-- Rule ID và policy version.
-- Thuộc tính đã vi phạm.
-- Owner hoặc approver cần liên hệ.
-- Hướng dẫn khắc phục.
-- Link tới exception workflow.
-- Timeline từ request đến runtime.
+### 8.2. Phân biệt pin version và freeze policy
 
-Không hiển thị thông tin về resource hoặc team khác nếu người xem không có quyền.
+**Pin version** của template, module và intent để workflow chạy đúng cấu hình đã duyệt; **không nên freeze tất cả security guardrails vô thời hạn**. Ví dụ một policy cấm public database được ban hành do lỗ hổng nghiêm trọng có thể phải áp cho cả operation đang chờ.
 
-## 18. Ví dụ end-to-end: tạo database cho service của một team
+## 9. Pha 2 — thực thi chính sách trước side effect
 
-Team Commerce yêu cầu database cho checkout-api trong production.
+Worker nhận một operation PENDING sau vài phút hoặc vài giờ. Ở thời điểm này, môi trường đã có thể thay đổi:
 
-### 18.1. Request time
+- User rời team hoặc token bị thu hồi.
+- Tenant bị suspend hoặc đổi owner.
+- Quota reservation hết hạn.
+- Ngân sách/approval không còn đủ hiệu lực.
+- Profile/region bị ngừng hỗ trợ.
+- Provider account mapping được cập nhật.
+- IaC plan khác với intent.
+- Security policy mới cấm một cấu hình.
 
-Developer gửi request với service, environment, region, size, data classification và purpose. Policy kiểm tra:
-- Người gửi thuộc team Commerce và có quyền tạo resource cho checkout-api.
-- Service catalog xác nhận Commerce là owner.
-- Region nằm trong allowed region.
-- Profile database được phê duyệt.
-- Encryption và private networking bắt buộc.
-- Quota/budget còn đủ.
-- Production database cần approval của service owner và data owner.
+**Một lỗi thiết kế phổ biến** là worker chỉ đọc boolean Permit đã lưu trong operation rồi chạy cloud API bằng credential quyền rộng.
 
-Policy trả NeedsApproval kèm obligations. Portal hiển thị approver và lý do.
+### 9.1. Execution gate
 
-### 18.2. Approval
+Trước bước có tác động thật, worker nên:
 
-Service owner xác nhận workload cần database; data owner xác nhận classification và retention. Approval gắn với request revision 3, region, size và profile cụ thể.
+1. Load operation đã commit và validated context từ source bền vững.
+2. Claim bằng lease/checkpoint/optimistic concurrency để ngăn worker khác thực thi trái phép.
+3. Kiểm tra trạng thái operation, cancel/freeze và idempotency.
+4. Xác minh resource binding, tenant ownership, environment và account mapping.
+5. Kiểm tra quota reservation/approval còn hiệu lực theo policy.
+6. Re-evaluate **những quy tắc cần dữ liệu hiện hành**; kiểm tra security prohibitions mới.
+7. Xác minh input digest, template/module version và expected desired revision không đổi.
+8. Áp provider IAM và target constraints.
+9. Chạy action idempotent hoặc observe-before-retry nếu side effect trước chưa rõ.
+10. Checkpoint kết quả với external ID, effective policy/approval và timestamps.
 
-Nếu developer đổi sang region khác hoặc bật public access, request revision tăng và approval cũ không còn đủ điều kiện.
+Không phải mỗi bước đọc log nhỏ đều cần gọi policy service. Nên phân loại **risk của side effect** để quyết định gate: tạo DB, thay IAM, mở public endpoint hoặc xóa production đòi hỏi kiểm tra mạnh hơn một bước gửi thông báo.
 
-### 18.3. Execution time
+### 9.2. Phân biệt đã được phép tạo operation và được phép chạy bước
 
-Khi worker nhận request, nó kiểm tra lại:
-- User/service ownership còn hợp lệ.
-- Approval revision 3 còn hiệu lực.
-- Policy version hiện tại không có hard deny mới.
-- Quota và capacity vẫn đủ.
-- Target account và region khớp.
-- Encryption/network obligations có thể thực thi.
+Operation có thể còn hợp lệ như **lịch sử yêu cầu**, nhưng step sắp làm bị chặn vì tenant đã suspend. Không xóa operation; chuyển trạng thái như WAITING_POLICY, BLOCKED_POLICY_CHANGED, NEEDS_APPROVAL hoặc NEEDS_ATTENTION theo state machine đã công bố, kèm reason. Developer cần biết không phải “API nhận sai”, mà điều kiện thực thi **đã thay đổi**.
 
-Worker tạo execution permit ngắn hạn cho operation. Provider adapter kiểm tra permit, tạo database với private endpoint và encryption, gắn owner metadata, rồi lưu provider resource ID.
+## 10. Quy tắc re-evaluation: giữ ý định, cập nhật quyền
 
-### 18.4. Runtime
+Không thể áp một đáp án “luôn dùng policy mới nhất” hoặc “luôn dùng policy lúc request” cho mọi rule. Cần chia thành nhóm.
 
-Sau provisioning, inventory evaluator kiểm tra encryption, public exposure, backup retention, owner và tags. Nếu database bị mở public ngoài ý muốn, evaluator tạo high-severity finding và gửi owner. Policy có thể chặn deployment mới hoặc kích hoạt containment theo runbook. Sau khi remediation, evaluator chạy lại và đóng finding khi observed state đạt policy.
+| Loại điều kiện | Chiến lược thường hợp lý | Lý do |
+| --- | --- | --- |
+| Template/module version đã chọn | Pin vào operation, thay qua new revision/approval | Tránh đổi mã thực thi giữa workflow |
+| Input/resource logical ID | Bất biến hoặc thay đổi có optimistic version | Chống lệnh đổi target sau khi permit |
+| Security cấm public DB mới ban hành | Re-evaluate trước side effect, có thể stop | Guardrail khẩn cấp phải có hiệu lực |
+| Tenant suspension | Re-evaluate trước write quan trọng | Tenant hiện không được phép tăng tài nguyên |
+| User membership thu hồi | Quy tắc rõ theo loại action: recheck quyền hiện hành hoặc mandate delegated approval | Không để permit quá hạn thành quyền vĩnh viễn |
+| Quota reservation | Kiểm tra reservation ID/expiry/concurrency và thực trạng usage | Capacity có thể đã thay đổi |
+| Approval | Check scope, TTL, approval revocation và expected input | Tránh dùng approval cho thay đổi mới |
+| Budget forecast | Có thể re-evaluate theo risk/tolerance và kỳ dữ liệu | Chi phí thay đổi; tránh giữ chỗ vô hạn |
+| Resource encryption/region | Recheck ở plan và provider/admission | Bắt buộc khớp cấu hình thực |
+| Service health gate | Dùng observed state đủ mới ngay trước rollout | Trạng thái khi request có thể đã cũ |
+| Cleanup retention | Kiểm tra hiện hành ngay trước delete | Dữ liệu mới có thể xuất hiện sau request |
+
+### 10.1. Giới hạn của re-evaluation đối với operation kéo dài
+
+Một workflow provisioning có thể có nhiều bước: tạo repo, cấp DB, cập nhật Git, triển khai và test. Nếu policy thay đổi sau khi DB đã tạo, không thể “hủy quá khứ”. Cần **phân biệt bước đã hoàn tất, bước chưa thực thi và tài nguyên còn tồn tại**, rồi chọn pause, remediation, compensation hoặc manual review. Không tự xóa DB có dữ liệu chỉ vì rule mới không cho phép tạo DB loại đó nữa.
+
+### 10.2. Quy tắc thực thi nhất quán giữa worker replicas
+
+Worker A và B có thể dùng policy bundle khác nhau khi rollout. Cần lưu **policy bundle hash/version**, dùng canary, consistency strategy và checks tránh hai worker đưa quyết định trái nhau trên cùng operation. Nếu cần exact snapshot, policy registry phải giữ bản versioned đủ lâu; nếu cần current security rule, các worker phải đồng bộ critical revocations đủ nhanh và có cơ chế fail-safe.
+
+### 10.3. Cửa sổ TOCTOU không thể bằng không chỉ nhờ recheck
+
+Sau khi worker kiểm tra “tenant còn quyền”, trước khi cloud API xử lý, quyền có thể tiếp tục thay đổi. Giảm rủi ro bằng:
+
+- Credential ngắn hạn và scope nhỏ.
+- Provider IAM/organization policies cưỡng chế tại điểm ghi.
+- Định danh/phiên bản target được kiểm tra khi dùng.
+- Operation concurrency/lease, quota reservations.
+- Audit và runtime reconciliation phát hiện sai lệch.
+
+Không hứa **kiểm tra một lần ngay trước call sẽ bảo đảm hoàn toàn đúng dưới mọi race**.
+
+## 11. Workflow và policy gates với checkpoint
 
 ~~~mermaid
 sequenceDiagram
-    participant Dev as Commerce developer
-    participant Portal as IDP portal
-    participant PDP as Policy engine
-    participant Owner as Service/data owner
-    participant Worker as Provisioning worker
-    participant Cloud as Managed database provider
-    participant Monitor as Runtime evaluator
+    actor Dev as Developer
+    participant API as Request PEP / IDP API
+    participant PDP as Policy authority
+    participant Store as Operation + quota state
+    participant Queue as Durable queue
+    participant WF as Worker / execution PEP
+    participant IaC as IaC plan / provider adapter
+    participant Cloud as Cloud API / IAM
+    participant Observer as Runtime observer
 
-    Dev->>Portal: Submit production database request
-    Portal->>PDP: Evaluate identity, scope, quota and profile
-    PDP-->>Portal: NeedsApproval + obligations
-    Portal->>Owner: Request approval for revision 3
-    Owner-->>Portal: Approve scoped request
-    Portal->>Worker: Queue approved request
-    Worker->>PDP: Revalidate current context and policy
-    PDP-->>Worker: Short-lived execution permit
-    Worker->>Cloud: Create private encrypted database
-    Cloud-->>Worker: Resource ID and operation result
-    Worker->>Monitor: Register resource and metadata
-    Monitor->>Cloud: Inspect observed configuration
-    Cloud-->>Monitor: Runtime state
-    Monitor->>PDP: Evaluate continuous compliance
-    PDP-->>Monitor: Compliant or finding + action
-    Monitor-->>Portal: Publish status to owner
+    Dev->>API: Create checkout staging DB
+    API->>PDP: Evaluate AuthZ + entitlement + guardrails
+    PDP-->>API: Permit with obligations
+    API->>Store: Reserve quota + persist intent/outbox
+    API-->>Dev: 202 + operation ID
+    Store-->>Queue: Durable work event
+    Queue->>WF: Deliver operation reference
+    WF->>Store: Claim + load policy evidence + resource scope
+    WF->>PDP: Re-evaluate critical rules / current grants
+    PDP-->>WF: Permit or block
+    alt Allowed to execute
+        WF->>IaC: Plan pinned module + expected target
+        IaC-->>WF: Plan diff, resource/profile/account scope
+        WF->>PDP: Evaluate actual plan and approval scope
+        PDP-->>WF: Plan permitted
+        WF->>Cloud: Scoped apply / ensure with idempotency
+        Cloud-->>WF: External resource ID / remote job
+        WF->>Store: Checkpoint + ownership binding
+        WF->>Observer: Verify resource + desired/observed conditions
+        Observer-->>WF: Ready + compliant / pending / violation
+        WF->>Store: Completion status + evidence
+    else Revoked or changed
+        WF->>Store: BLOCKED_POLICY_CHANGED + audit
+    end
+    Dev->>API: Read authorized operation status
+    API->>Store: Query operation
+    Store-->>API: Phase + reasons
+    API-->>Dev: Actionable result
 ~~~
 
-## 19. Các rủi ro thiết kế cần tránh
+### 11.1. Worker phải phân biệt denial và lỗi hạ tầng
 
-### 19.1. Chỉ kiểm tra policy ở portal
+- **Policy DENY:** dừng hoặc chuyển approval theo quy tắc, không retry tự động không giới hạn.
+- **Policy service ERROR/timeout:** xử lý INDETERMINATE theo risk tier, thường không làm side effect nhạy cảm.
+- **Provider 429/5xx:** lỗi hạ tầng có thể retry với budget/backoff, không đổi thành policy DENY.
+- **Approval expired:** cần reapproval hoặc new request, không tiếp tục bằng quyền cũ.
+- **Provider create timeout sau side effect:** chuyển UNKNOWN_OUTCOME, tra resource trước khi create lại.
+- **Operation canceled:** kiểm tra lifecycle side effects, không tự giải phóng quota nếu resource tồn tại.
 
-Worker hoặc adapter có thể bị gọi từ đường khác. Enforcement cần nằm tại mọi điểm có side effect.
+### 11.2. Pseudocode cho execution gate
 
-### 19.2. Dùng approval cũ cho request đã thay đổi
+~~~ts
+// Pseudocode minh họa; không phải SDK hoặc implementation production.
+async function executeProvisioning(operationId: string) {
+  const operation = await operations.claimWithLease(operationId);
+  const target = await resources.verifyBoundTarget(operation.target);
 
-Approval cần gắn với request revision và scope. Thay đổi target, permission hoặc data scope cần đánh giá lại.
+  if (!operation.isExecutable()) {
+    return operations.recordNoop(operationId);
+  }
 
-### 19.3. Tin thuộc tính do client gửi
+  const decision = await policy.evaluate({
+    phase: "EXECUTION",
+    actorRef: operation.actorRef,
+    tenantId: operation.tenantId,
+    action: operation.action,
+    target,
+    intentDigest: operation.intentDigest,
+    policyEvidence: operation.requestDecisionRef
+  });
 
-Client không được tự khai rằng user thuộc team, quota còn hoặc target thuộc service. Lấy thuộc tính từ nguồn có thẩm quyền.
+  if (decision.kind !== "PERMIT") {
+    return operations.blockWithReason(operationId, decision);
+  }
 
-### 19.4. Cache allow decision quá lâu
+  await quota.requireValidReservation(operation.quotaReservationRef);
+  const plan = await provider.plan(operation.pinnedSpec, target);
 
-Identity, ownership, approval và policy có thể thay đổi. Cache cần key đầy đủ, TTL phù hợp và invalidation.
+  await policy.requireApprovedPlan({
+    tenantId: operation.tenantId,
+    plan,
+    approvalRef: operation.approvalRef
+  });
 
-### 19.5. Gộp mọi policy thành một boolean
+  // createOrObserve phải idempotent hoặc observe-before-create.
+  const handle = await provider.createOrObserve(
+    operation.logicalResourceId,
+    operation.idempotencyToken,
+    plan
+  );
 
-Allow/deny không thể biểu đạt needs approval, obligations, defer, exception hoặc indeterminate. Dùng decision model rõ.
+  await resources.storeExternalHandle(operationId, handle);
+  return operations.checkpoint(operationId, "PROVISIONING");
+}
+~~~
 
-### 19.6. Cho team override guardrail tổ chức
+**Cảnh báo:** pseudocode lược bỏ rollback, transaction/outbox, optimistic revision, fencing token, retries và timeout budgets. Lease phải được kiểm tra chống worker cũ tiếp tục làm việc sau khi mất lease; khi provider hỗ trợ, nên dùng fencing/idempotency token. Không có transaction chung với cloud API.
 
-Team policy có thể chặt hơn baseline trong phạm vi được giao; không được tự nới lỏng hard constraint cấp tổ chức.
+## 12. Pha 2 tích hợp IaC, CI/CD và GitOps đúng ranh giới
 
-### 19.7. Fail-open mặc định khi PDP lỗi
+IDP không nên thay thế mọi tool thực thi. Nó nên đặt **policy gates** tại những nơi có đủ thông tin quyết định và đảm bảo owner của desired state.
 
-Một outage policy service không nên tự động mở quyền privileged hoặc tạo resource nhạy cảm. Fail behavior cần theo action risk.
+### 12.1. CI/build gate
 
-### 19.8. Runtime scan chỉ tạo dashboard
+Trước build/release có thể kiểm tra:
 
-Finding cần owner, severity, deadline và remediation workflow. Nếu không có người xử lý, continuous compliance chỉ tạo thêm dữ liệu.
+- Repository/commit được phép, nguồn trigger đáng tin.
+- Bot workload identity gắn với repo/branch/environment.
+- Artifact signature/provenance hoặc vulnerability policy phù hợp.
+- Production approval và change window.
+- Resource quota hoặc concurrent builds nếu cần.
+- Template/build pipeline version đã phê duyệt.
 
-### 19.9. Auto-remediate mọi vi phạm
+Nếu một PR từ fork không đáng tin kích hoạt build, không cho job đó truy cập production deploy token chỉ vì pipeline config được dùng chung.
 
-Một thay đổi tự động có thể gây outage hoặc xóa dữ liệu. Cần phân loại action, kiểm tra dependency, approval và post-check.
+### 12.2. IaC plan gate và apply gate
 
-### 19.10. Exception không có expiry
+Một plan chứa **các resource changes cụ thể** nên được kiểm tra trước apply:
 
-Waiver vô thời hạn làm policy mất hiệu lực. Mọi exception cần owner, approver, compensating control và ngày review.
+| Kết quả plan | Rule thường cần |
+| --- | --- |
+| Tạo DB postgres-small staging | Đúng entitlement, region, tenant/account, encryption |
+| Tạo public ingress | Có domain/approval/network requirements |
+| Đổi DB private thành public | DENY nếu parent guardrail cấm |
+| Tăng storage hoặc compute | Recheck quota/budget; có reservation bổ sung |
+| Destroy database | Kiểm tra ownership, retention, backup, approval |
+| Sửa IAM roles | Kiểm tra privilege escalation, segregation of duties |
+| Thay shared network | Chỉ owner/operator được grant, đánh giá blast radius |
 
-## 20. Chỉ số đo lường hiệu quả policy
+Một **plan được duyệt** phải được gắn với digest/revision/input snapshot. Nếu state hoặc spec thay đổi trước apply, phải **tạo lại plan và đánh giá lại**, không dùng một permit của plan cũ cho một kế hoạch mới.
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Request policy evaluation latency | Thời gian đánh giá request |
-| Execution revalidation failures | Số request hợp lệ lúc gửi nhưng không còn hợp lệ lúc thực thi |
-| Approval latency | Thời gian chờ phê duyệt |
-| Deny/NeedsChanges rate | Tỷ lệ request bị từ chối hoặc yêu cầu sửa |
-| Policy false positive rate | Tỷ lệ finding/deny không đúng |
-| Runtime compliance coverage | Tỷ lệ resource được đánh giá theo policy |
-| Non-compliant resource age | Thời gian resource ở trạng thái vi phạm |
-| Remediation success rate | Tỷ lệ remediation được post-check xác nhận |
-| Expired exception count | Số exception hết hạn chưa xử lý |
-| Stale context rate | Tỷ lệ decision dùng thuộc tính quá cũ |
-| Policy version adoption | Tỷ lệ PEP đã dùng policy version hiện hành |
-| Enforcement coverage | Tỷ lệ đường side effect có PEP |
-| Audit completeness | Tỷ lệ decision/operation có evidence đầy đủ |
-| Policy service availability | Độ sẵn sàng của PDP/PIP |
-| Developer policy friction | Số vòng sửa request và thời gian từ submit đến accepted |
+### 12.3. GitOps giữ quyền sở hữu desired state
 
-Không tối ưu deny rate bằng cách nới policy một cách mù quáng. Mục tiêu là giảm request sai và false positive trong khi vẫn duy trì guardrail, coverage và khả năng giải thích.
+Nếu Git là nguồn có thẩm quyền cho Deployment, portal/CLI nên tạo PR hoặc thay đổi qua API có quyền sở hữu hợp lệ, rồi GitOps controller đối soát. Không để workflow trực tiếp scale một Deployment còn Git lưu replicas cũ, vì controller có thể ghi đè.
 
-## 21. Lộ trình triển khai policy lifecycle
+Các gates có thể xuất hiện tại:
 
-1. **Inventory enforcement points:** liệt kê portal, API, orchestrator, worker, adapter, admission controller và runtime controller.
-2. **Chuẩn hóa policy input:** subject, action, resource, context và nguồn dữ liệu có thẩm quyền.
-3. **Định nghĩa hierarchy:** organization, platform, team, service và environment.
-4. **Tách decision và enforcement:** PDP, PEP, PAP và PIP với contract rõ.
-5. **Bắt đầu request-time:** schema validation, authorization, quota và approval.
-6. **Thêm execution-time revalidation:** kiểm tra policy, approval revision, ownership và live state trước side effect.
-7. **Bổ sung runtime evaluation:** event-driven và periodic scan với finding lifecycle.
-8. **Version hóa policy:** test, review, shadow, canary và rollback.
-9. **Quản lý exception:** scope, authority, expiry và compensating control.
-10. **Bảo vệ audit:** decision trace, operation link và access control.
-11. **Thiết kế fail behavior:** fail-open/closed theo action và risk.
-12. **Pilot theo một nhóm service:** đo latency, false positive, revalidation và remediation.
-13. **Mở rộng enforcement:** loại bỏ direct path không được kiểm soát và bổ sung PEP còn thiếu.
-14. **Cải tiến liên tục:** xem metrics, incident và feedback từ developer.
+1. **Pre-merge:** policy-as-code/approval trên pull request.
+2. **Post-merge/pre-sync:** controller xác minh source/path/namespace/cluster và effective policy.
+3. **Admission:** Kubernetes chặn manifest không hợp lệ tại API server.
+4. **Continuous:** observer phát hiện drift/config vi phạm sau khi apply.
 
-Bắt đầu với một vài workflow self-service có side effect rõ như tạo database hoặc deploy service. Khi request-time, execution-time và runtime evaluation cùng dùng một decision contract, platform có thể mở rộng policy sang các resource khác mà không phải viết lại logic tùy tiện trong từng worker.
+**PR merged** không đồng nghĩa workload đã Ready và compliant. Một controller có thể chưa sync, hoặc admission đã từ chối resource.
 
-## 22. Checklist trước khi đưa policy vào production
+## 13. Pha 2 sử dụng provider IAM và admission để chống bypass
 
-- [ ] Mỗi policy có owner, ID, version và scope.
-- [ ] Subject, action, resource và context lấy từ nguồn có thẩm quyền.
-- [ ] Policy hierarchy và precedence được định nghĩa.
-- [ ] Hard deny, approval, obligations, defer và indeterminate có semantics rõ.
-- [ ] Request-time schema validation tách khỏi authorization.
-- [ ] Decision response có reason code và policy version.
-- [ ] Approval gắn với request revision, scope và expiry.
-- [ ] Worker revalidate trước side effect.
-- [ ] Permit/token có scope và lifetime giới hạn.
-- [ ] Resource version/etag hoặc generation được kiểm tra khi có thể.
-- [ ] Retry không bỏ qua policy hoặc approval expiry.
-- [ ] Runtime evaluator kết hợp event và periodic scan.
-- [ ] Finding có owner, severity, deadline và remediation path.
-- [ ] Exception có approver, expiry và compensating control.
-- [ ] Cache có key đầy đủ, freshness và invalidation.
-- [ ] Fail-open/fail-closed được quyết định theo action risk.
-- [ ] Policy có unit test, scenario test và staged rollout.
-- [ ] Mọi enforcement point có audit và correlation ID.
-- [ ] Direct access path được inventory và kiểm soát.
-- [ ] Có dashboard cho coverage, latency, stale context và remediation.
+Nếu IDP API chặn profile lớn nhưng worker vẫn có cloud role tạo mọi loại database trong mọi account, một script, cấu hình lỗi hoặc queue message bị giả mạo có thể vòng qua PEP cấp API.
 
-## 23. Nguyên tắc thực hành
+### 13.1. Provider-level constraints
 
-- Đánh giá policy ở request time để phản hồi sớm và hướng dẫn developer.
-- Đánh giá lại ở execution time trước side effect để xử lý context đã thay đổi.
-- Đánh giá runtime để phát hiện drift, ownership change và vi phạm mới.
-- Dùng cùng decision contract cho PDP và mọi PEP.
-- Kết hợp organization guardrail với quyền tự chủ có giới hạn của team.
-- Lấy identity, ownership, quota và resource state từ nguồn có thẩm quyền.
-- Gắn approval với request revision, action, target và expiry.
-- Dùng permit ngắn hạn, scope hẹp và chống replay.
-- Version hóa policy, test và rollout theo giai đoạn.
-- Thiết kế cache, fail behavior và exception theo risk.
-- Gắn runtime finding với owner, deadline và remediation có kiểm chứng.
-- Ghi audit đủ để giải thích từ request đến operation và trạng thái runtime.
-- Đo enforcement coverage, revalidation failure, false positive và remediation time.
+- Cloud role/session theo account, region, resource kind và action.
+- Permission boundary/organization guardrails khi provider hỗ trợ.
+- IaC workspace/state/backend access theo tenant và environment.
+- Service account Kubernetes giới hạn namespace/kinds.
+- Kubernetes admission cho schema, security context, labels, image policy.
+- Network egress và endpoint allowlist cho adapters.
+- Short-lived workload credentials, rotation và audit.
 
-Áp dụng chính sách tại lúc yêu cầu, lúc thực thi và trong quá trình vận hành giúp IDP giữ được tính nhất quán giữa ý định của developer và trạng thái thực tế của hạ tầng. Request-time tạo phản hồi sớm; execution-time bảo đảm điều kiện vẫn đúng ngay trước side effect; runtime evaluation phát hiện thay đổi sau khi resource được tạo. Khi các thời điểm này dùng chung identity, resource model, policy version, audit và cơ chế enforcement, nhiều team có thể tự phục vụ trong phạm vi rõ ràng mà vẫn đáp ứng guardrail chung của tổ chức.
+Ví dụ worker dành cho staging không nên có role xóa DB production. Quyền technical được cấp theo **trách nhiệm công việc và phạm vi resource**, không theo việc portal “đã có nút staging”.
 
+### 13.2. Khi provider từ chối sau khi IDP đã Permit
+
+Việc provider trả 403/IAM denied là **điểm bảo vệ cuối**, không phải bằng chứng rằng IDP request policy đã đúng. Cần phân loại:
+
+- Provider policy chặt hơn do security update → operation BLOCKED/NEEDS_ATTENTION, sync policy context.
+- Worker sai account/region → lỗi integration, cần sửa adapter.
+- Token hết hạn → auth infrastructure failure.
+- Resource bị đổi owner → conflict, dừng destructive write.
+- Provider limit hoặc quota hết → capacity failure, không phải authorization.
+
+Không tự “nâng role cho worker” để khắc phục lỗi trước khi xác minh nguyên nhân. Đó có thể là hành vi vô tình xóa mất ranh giới an toàn.
+
+## 14. Pha 3 — áp chính sách trong quá trình vận hành
+
+Sau khi workflow tạo resource và operation báo SUCCEEDED, rủi ro chưa kết thúc. Tài nguyên có thể bị thay đổi bởi:
+
+- Operator dùng cloud console hoặc Kubernetes API.
+- Một pipeline khác không đi qua IDP.
+- GitOps reconciliation sau một merge mới.
+- Provider cập nhật default hoặc thay semantics.
+- Resource owner chuyển team, tenant bị suspend.
+- Security policy được nâng cấp.
+- Resource bị nhân bản, thay vùng, mở public endpoint hoặc mất backup.
+- Service account hết hạn hoặc bị cấp quyền rộng ngoài dự kiến.
+
+Pha **runtime/continuous policy** cần biết tài nguyên **đang ở trạng thái nào**, có **đáp ứng chính sách hiện hành và các nghĩa vụ đã cam kết** không, và nếu vi phạm thì **nên báo cáo, chặn thay đổi tiếp theo hay tự khắc phục**.
+
+### 14.1. Những nơi enforcement có thể diễn ra
+
+| Điểm | Loại kiểm soát | Lưu ý |
+| --- | --- | --- |
+| Kubernetes admission webhook hoặc chính sách admission | Chặn resource config không hợp lệ khi create/update | Không tự phát hiện mọi thay đổi ngoài API hoặc trạng thái runtime |
+| GitOps reconciler | Duy trì desired config đã duyệt | Không tự chứng minh desired config phù hợp policy mới |
+| Cloud organization policy / IAM / config control | Giới hạn quyền/cấu hình trong tài khoản provider | Phụ thuộc khả năng provider và scope thực tế |
+| Cloud/Kubernetes configuration scanner | Kiểm tra drift/vi phạm theo lịch/event | Có độ trễ; cần freshness và owner |
+| Runtime security/observability | Phát hiện hành vi hoặc health bất thường | Không thay thế admission/authorization |
+| Secret/certificate rotation controller | Duy trì expiry/rotation obligations | Cần bảo đảm runtime không bị ngắt nếu có thể |
+| Cost/quota reconciler | Đối soát usage thực với ledger | Có thể cần can thiệp khi resource unknown |
+| IDP compliance reconciler | Liên kết findings tới tenant/service và policy | Không tự ý sửa mọi resource nếu thiếu thẩm quyền |
+
+### 14.2. Không dùng một cờ compliant duy nhất
+
+Một resource có thể:
+
+- **Compliant với encryption:** True.
+- **Compliant với approved region:** True.
+- **Compliant với backup policy:** False.
+- **Quota usage:** Over-limit do migration.
+- **Runtime health:** Degraded.
+- **Policy evaluation:** Unknown vì observer quá hạn.
+
+Trạng thái nên có **conditions theo rule và nguồn bằng chứng**, không gộp vào một success boolean làm mất nguyên nhân và thời điểm.
+
+### 14.3. Kiểm soát runtime không nhất thiết được IDP trực tiếp thực hiện
+
+Một cloud-native controller có thể là nơi enforce network policy; GitOps controller giữ desired state; monitoring system phát cảnh báo; IDP tổng hợp **ownership, workflow remediation và trải nghiệm developer**. Nền tảng không cần tạo một controller mới cho mọi chính sách nếu đã có một hệ đáng tin sở hữu chức năng ấy.
+
+## 15. Phân biệt admission, audit và remediation ở runtime
+
+Có ba chiến lược runtime phổ biến, với mức rủi ro khác nhau.
+
+| Mode | Hành vi | Khi phù hợp | Rủi ro cần quản lý |
+| --- | --- | --- | --- |
+| **Prevent/Enforce** | Chặn thay đổi vi phạm trước khi apply | Guardrail an toàn: public DB, privileged pods, vùng cấm | Policy sai gây outage/deployment block |
+| **Detect/Audit** | Phát hiện, ghi finding, không tự sửa | Quy tắc mới thử nghiệm, chi phí, inventory, legacy migration | Vi phạm tồn tại nếu không có owner xử lý |
+| **Remediate** | Tạo thay đổi để đưa về trạng thái hợp lệ | Cấu hình có thể sửa an toàn, có ownership rõ | Tự sửa sai tạo downtime, ghi đè GitOps/IaC |
+
+### 15.1. Remediation tự động phải xét tác động
+
+Ví dụ phát hiện bucket bị public. Nếu đó là vi phạm an toàn rõ ràng, policy có thể khóa public access tự động theo quyền được duyệt. Nhưng nếu phát hiện một DB không có backup, hành động “xóa DB và tạo lại” rõ ràng không thể là remediation an toàn.
+
+Một remediation plan cần:
+
+1. Ghi finding, resource, tenant, source, policy version và severity.
+2. Xác minh resource binding/owner và observed state đủ mới.
+3. Đánh giá hành động sửa có đảo ngược được không, có làm mất dữ liệu/downtime không.
+4. Chọn **notify**, **require approval**, **quarantine** hoặc **auto-remediate**.
+5. Tạo operation có idempotency, audit, concurrency control và checkpoints.
+6. Thực thi qua owner của desired state (ví dụ PR GitOps) khi phù hợp.
+7. Verify condition sau thay đổi, không coi “đã gửi lệnh” là đã compliant.
+8. Escalate nếu không hội tụ hoặc policy controller xung đột.
+
+### 15.2. Tránh controller đấu nhau
+
+Nếu GitOps giữ replicas=3 nhưng một runtime remediation controller trực tiếp scale xuống 1 theo budget rule, hai controller có thể liên tục ghi đè. Cần **field/resource ownership**: ai sở hữu replicas, encryption flags, secret refs, policy labels, quotas?
+
+Một pattern tốt là remediation mở pull request cập nhật **authoritative desired state**, qua plan/approval và để GitOps reconcile. Chỉ dùng emergency override trực tiếp khi có quy trình khẩn cấp và kế hoạch đưa về source of truth.
+
+## 16. Desired state, observed state và compliance evidence
+
+Một continuous policy engine cần phân biệt:
+
+- **Desired state:** cấu hình mong muốn có thẩm quyền, thường là Git, tenant resource spec hoặc IaC source.
+- **Observed state:** provider/Kubernetes cho biết resource thực tế; có thể trễ.
+- **Policy state:** những quy tắc đang áp dụng cho tenant/resource.
+- **Operation state:** lịch sử một request đã chạy tới đâu.
+- **Compliance finding:** kết quả đánh giá một rule tại thời điểm quan sát và policy version cụ thể.
+
+~~~mermaid
+flowchart TB
+    Desired["Git / desired resource spec"] --> Reconciler["IaC / GitOps reconcile"]
+    Reconciler --> Provider["Kubernetes / Cloud actual resource"]
+    Provider --> Observe["Observer + resource binding"]
+    Policy["Current effective policy bundle"] --> Evaluate["Compliance evaluator"]
+    Desired --> Evaluate
+    Observe --> Evaluate
+    Evaluate --> Conditions["Rule conditions + evidence + observedAt"]
+    Conditions --> Decision{"Compliant / Violation / Unknown"}
+    Decision -->|"Compliant"| Catalog["IDP read model + dashboard"]
+    Decision -->|"Violation"| Remediate["Ticket / approval / remediation workflow"]
+    Decision -->|"Unknown"| Retry["Retry bounded + stale alert"]
+    Remediate --> Reconciler
+    Retry --> Observe
+    Conditions --> Audit["Audit + policy metrics"]
+~~~
+
+### 16.1. Một compliance finding có thể truy vết
+
+~~~json
+{
+  "findingId": "finding-917",
+  "tenantId": "tnt-checkout",
+  "logicalResourceId": "tnt-checkout/checkout-api/production/postgres",
+  "ruleId": "db.encryption.required",
+  "policyBundle": "org-security@v13",
+  "status": "VIOLATION",
+  "severity": "HIGH",
+  "source": "cloud-config-observer",
+  "observedAt": "2026-12-01T10:45:00Z",
+  "desiredRevision": "db-prod-v18",
+  "observedResourceVersion": "cloud-rev-338",
+  "evidenceRef": "protected-evidence-217",
+  "remediation": "REQUIRES_APPROVAL",
+  "ownerTeamId": "team-checkout-backend"
+}
+~~~
+
+Schema minh họa. **EvidenceRef** phải được bảo vệ quyền, không chứa credential hoặc dữ liệu nhạy cảm trong link công khai.
+
+### 16.2. Stale không phải Compliant
+
+Nếu observer ngừng lấy dữ liệu từ cloud, hệ thống không nên giữ COMPLIANT vô hạn. Gắn **lastObservedAt**, policy version, freshness threshold và có thể chuyển trạng thái sang UNKNOWN/STALE nếu không còn bằng chứng mới. “Không phát hiện lỗi” khác “đã xác minh không có lỗi”.
+
+### 16.3. Drift có nhiều loại
+
+| Drift | Ví dụ | Hướng giải quyết |
+| --- | --- | --- |
+| Configuration drift | Git muốn private endpoint, cloud đang public | Xác định owner, khôi phục qua desired state hoặc emergency |
+| Policy drift | Policy hiện hành đòi backup khác policy khi tạo | Đánh giá grandfather/transition/remediation |
+| Ownership drift | Catalog đã chuyển tenant nhưng cloud IAM còn cũ | Migration state machine + grant review |
+| Quota drift | Resource tồn tại nhưng ledger chưa tính | Inventory reconciliation; không tạo trùng |
+| Runtime drift | Deployment desired ready, actual degraded | Điều tra application health/controller |
+| Evidence drift | Snapshot/index quá cũ | Refresh/mark UNKNOWN, không tạo side effect mù quáng |
+
+Một resource không Ready có thể do application bug chứ không phải policy violation. **Policy compliance và health cần được trình bày riêng**.
+
+## 17. Thay đổi chính sách khi operation đang chờ hoặc đã chạy
+
+Đây là điểm cần quy tắc rõ giữa policy owner, platform team và các product tenants.
+
+### 17.1. Ba lựa chọn thời gian hiệu lực
+
+- **Immediate enforcement:** rule có hiệu lực ngay với những thay đổi chưa thực thi và/hoặc resource đang chạy. Phù hợp guardrail an toàn khẩn cấp, nhưng có thể phát sinh remediation.
+- **Prospective enforcement:** rule áp cho operation mới, còn resource/operation cũ tiếp tục theo cam kết đã định. Phù hợp deprecation hoặc policy không khẩn cấp.
+- **Transition/grace period:** rule mới áp theo deadline, có kế hoạch migration và cơ chế exception có hạn. Phù hợp thay backup profile hoặc chuẩn tag/labels diện rộng.
+
+Chính sách phải nêu **effectiveFrom**, **scope**, **transition behavior** và **owner** thay vì chỉ bump version.
+
+### 17.2. Ma trận chính sách đổi giữa các pha
+
+| Sự kiện | Operation chưa có side effect | Resource đã tạo | Runtime hiện hữu |
+| --- | --- | --- | --- |
+| Tenant bị suspend vì security | Block/pause theo policy | Giữ inventory, tránh tạo thêm; đánh giá containment | Không tự xóa production không có quy trình |
+| User rời team | Recheck authorization/delegation | Ownership vẫn theo tenant/service | Thu hồi grants/secrets khi cần |
+| Profile staging bị deprecate | Có thể block hoặc grandfather có hạn | Có kế hoạch resize/migrate | Báo end-of-support/deadline |
+| Phát hiện DB public trái guardrail | Không cho create mới | Chặn expose, remediate theo rủi ro | Continuous alert/lockdown |
+| Product hết quota | Không nhận thêm reservation | Resource hiện hữu vẫn tính usage | Cleanup/scale-down được phép |
+| Billing vượt budget | Chặn request tăng spend theo policy | Không tự hủy DB có dữ liệu | Cost reduction/approval flow |
+| Encryption policy nâng mức | Chặn plan không hợp lệ | Remediation/migration có kiểm soát | Audit và verification liên tục |
+| Approval bị thu hồi | Block step chưa thực thi | Đối soát side effects đã xảy ra | Đánh giá corrective action |
+
+### 17.3. Quy tắc quyết định được ghi trong policy
+
+Ví dụ metadata:
+
+~~~yaml
+# Chính sách minh họa về thời gian hiệu lực.
+policy:
+  id: managed-db-private-endpoint
+  version: 13
+  appliesTo:
+    environments: [staging, production]
+    resourceKinds: [ManagedPostgres]
+  requirement:
+    publicEndpoint: false
+  effectiveness:
+    newOperations: immediate
+    inFlightOperations: recheck-before-provider-write
+    existingResources: remediate-by-deadline
+    deadline: "2027-01-15T00:00:00Z"
+  exception:
+    allowed: true
+    requiresApproval: security-owner
+    maxDurationHours: 48
+  enforcement:
+    request: deny-invalid
+    execution: deny-invalid-plan
+    runtime: detect-and-remediate
+~~~
+
+Ví dụ này là model chính sách logic, không phải manifest trực tiếp chạy được với một sản phẩm. Với các quy định tuyệt đối như không đặt dữ liệu ở vùng cấm, tổ chức có thể không cho phép exception.
+
+### 17.4. Thông báo cho developer
+
+Khi policy mới chặn operation, cần hiển thị:
+
+- Operation nào và bước nào bị chặn.
+- Rule/policy version thay đổi.
+- Có side effect nào đã xảy ra và resource ID nào còn tồn tại.
+- Người duyệt/owner của policy và đường remediation.
+- Có thể sửa input/resume hay phải gửi operation mới.
+- Trạng thái quota/chi phí và liệu request có bị tính phí không.
+
+Đừng trả chung một lỗi “Provisioning failed” cho mọi trường hợp; developer cần biết có nên retry hay không.
+
+## 18. Thứ bậc chính sách đa nhóm: organization, product, team và resource
+
+Một IDP nhiều nhóm có thể dùng **organization → product tenant → team** cho governance, trong khi service/resource có ownership riêng. Chính sách phải kết hợp có thứ tự rõ ràng.
+
+### 18.1. Ví dụ quyền và hạn mức
+
+| Cấp | Rule minh họa |
+| --- | --- |
+| Organization retail | Production chỉ ở region được duyệt, encryption bắt buộc |
+| Product checkout | Tối đa 20 PostgreSQL, production cần approval |
+| Team checkout-backend | Chỉ staging profile small/medium, tối đa 5 preview |
+| Service checkout-api | Maintainer được rollout staging; production qua CD gate |
+| Provider account | IAM chặn tạo public DB, quota physical capacity |
+| Runtime observer | Cảnh báo nếu backup/encryption khác yêu cầu |
+
+**Organization policy và provider IAM không nhất thiết dùng cùng cú pháp**, nhưng phải có mapping semantics. Một permit ở team không thể nới một deny bất khả miễn trừ cấp trên.
+
+### 18.2. Effective policy
+
+Có thể định nghĩa một hàm khái niệm:
+
+**EffectiveConstraints = ParentGuardrails ∩ TenantEntitlements ∩ ActorGrants ∩ ResourceRestrictions ∩ EnvironmentRules**
+
+Ký hiệu giao biểu thị **chỉ được phép trong phần điều kiện chung**; không nhất thiết là phép toán thực hiện trên mọi rule type. Approval, quota reservation và cost obligations cần cơ chế riêng. Cần định nghĩa cách kết hợp **deny, allow, unknown và exception** trong policy engine.
+
+### 18.3. Shared resource và cross-team permission
+
+Một Kafka cluster thuộc data-platform có thể phục vụ checkout và fulfillment. Quyền **topic.create** được cấp cho consumer tenant theo prefix, không tạo quyền **cluster.delete**. Một developer team checkout có quyền dùng cluster không đồng nghĩa được thay policy global hoặc số partitions của tenant khác.
+
+Ở cả ba pha:
+
+- **Request:** kiểm tra sharing grant, namespace/prefix, quota.
+- **Execution:** adapter chạy với identity chỉ được tạo topic trong scope, kiểm tra owner của cluster.
+- **Runtime:** observer phát hiện topic đổi ACL hoặc vượt quota, báo owner và consumer theo scope.
+
+### 18.4. Thu hồi quyền xuyên tenant
+
+Khi một grant hết hạn, các access paths phải được cập nhật: IDP API, CI bot/workload identity, provider IAM, Kubernetes RoleBindings, secret references và resource-specific ACLs. Chỉ xóa role từ catalog projection không đủ.
+
+## 19. Ngoại lệ, approval và break-glass
+
+**Exception** là thay đổi có kiểm soát của một rule; **approval** là quyết định có thẩm quyền cho một action; **break-glass** là tuyến khẩn cấp để thực hiện thao tác thiết yếu khi cơ chế thường gặp sự cố. Chúng không nên bị xem là ba tên cho “bỏ hết guardrails”.
+
+### 19.1. Exception contract
+
+Một ngoại lệ nên có:
+
+- Rule ID và lý do cần ngoại lệ.
+- Principal/tenant/service/resource scope.
+- Action/environment/region cụ thể.
+- Giới hạn capacity hoặc cost khi áp dụng.
+- EffectiveFrom, expiresAt và số lần sử dụng.
+- Người duyệt theo separation-of-duties.
+- Required compensating controls và review date.
+- Audit, khả năng thu hồi và thông báo trước expiry.
+
+~~~json
+{
+  "exceptionId": "exc-511",
+  "ruleId": "staging.db.max_storage",
+  "tenantId": "tnt-checkout",
+  "resourceId": "tnt-checkout/checkout-api/staging/postgres",
+  "allowedOverride": {"storageGiBMax": 400},
+  "approvedBy": "authorized-platform-approver",
+  "expiresAt": "2026-12-15T00:00:00Z",
+  "reason": "Temporary load test",
+  "status": "ACTIVE"
+}
+~~~
+
+Không có exception nào tự cấp quyền nếu actor không có grant trên target. Ví dụ ngoại lệ quota cho checkout không giúp fulfillment tạo resource vào checkout.
+
+### 19.2. Chính sách kiểm tra tại từng pha khi có ngoại lệ
+
+- Admission phải xác minh exception scope và expiry.
+- Execution kiểm tra vẫn còn hiệu lực, input không đổi và approval chưa bị thu hồi.
+- Runtime monitor deadline; trước khi exception hết hạn phải có owner và kế hoạch thu hẹp/migrate, không xóa dữ liệu bất ngờ.
+
+### 19.3. Break-glass có ranh giới
+
+Khi policy service chính lỗi trong một sự cố production, có thể cần rollback khẩn cấp. Tuyến break-glass phải có identity/credential riêng, scope nhỏ, audit, escalation, expiry và hậu kiểm; không phải một admin token nằm sẵn trong portal để ai cũng gọi.
+
+Nếu emergency change tác động trực tiếp Kubernetes/cloud ngoài GitOps/IaC, phải xử lý **desired state drift** và document corrective action sau sự cố.
+
+## 20. Khi policy authority lỗi: fail-safe nhưng không làm IDP vô dụng
+
+Một policy service, directory hoặc quota ledger có thể không truy cập được. Câu hỏi không chỉ là **fail open hay fail closed**; còn là **capability nào bị ảnh hưởng và có thể phục vụ chế độ suy giảm nào**.
+
+| Action/tình huống | Hướng xử lý khi authority không đủ bằng chứng | Tránh |
+| --- | --- | --- |
+| Xem service metadata công khai nội bộ | Cache có ACL/freshness phù hợp hoặc giảm chất lượng | Lộ dữ liệu nhạy của tenant khác |
+| Tạo database staging | Thường block/queue chờ khi không xác thực quyền/quota | Trả 202 và gọi provider dù không có reservation |
+| Cấp IAM production | Dừng an toàn; break-glass có kiểm soát nếu cần | Fail-open quyền mạnh |
+| Deployment production | Dừng hoặc dùng tuyến recovery được ủy quyền | Bypass approval không audit |
+| Xem operation đã được tạo | Đọc nguồn status theo quyền còn hợp lệ | Tin operation ID là quyền đọc |
+| Cleanup sandbox đã hết hạn | Theo retention/ownership và quyền operator phù hợp | Xóa resource không xác minh owner |
+| Giảm profile để tiết kiệm chi phí | Có thể cho phép với safety gates | Chặn mọi cost-reduction vì budget đang vượt |
+| Compliance scan bị gián đoạn | Đánh dấu UNKNOWN/STALE và retry có budget | Tiếp tục hiển thị COMPLIANT vô thời hạn |
+| Provider API outage | Giữ operation và checkpoint, không side effect trùng | Retry create mù quáng |
+| Catalog/search projector outage | Truy vấn authoritative state khi action nhạy cảm | Dùng search index stale làm authority |
+
+### 20.1. Cache policy có giới hạn
+
+Một PEP có thể cache quyết định hoặc policy bundle để tăng availability, nhưng phải quy định **TTL, invalidation, revoked grants và risk tier**. Caching permit cho một hành động production có thể nguy hiểm nếu quyền vừa bị thu hồi. Có thể cache những điều kiện ít rủi ro, nhưng không nên coi cached permit vô hạn là high availability.
+
+### 20.2. Fail closed có thể tạo outage hệ thống
+
+Một policy mới bị lỗi cú pháp hoặc service PDP hỏng có thể chặn mọi CI/CD pipeline. Vì vậy cần:
+
+- Policy validation/contract tests trước rollout.
+- Replica/distribution phù hợp failure domain.
+- Policy bundle last-known-good theo rule có thể cache an toàn.
+- Canary, rollback và cảnh báo denial spike.
+- Runbook phân biệt policy DENY thật với policy evaluation ERROR.
+- Break-glass cho một số chức năng khôi phục, không mở rộng quyền chung.
+
+Không đánh đổi an toàn lấy availability bằng việc trả PERMIT cho mọi request khi PDP mất kết nối.
+
+## 21. Tính nhất quán xuyên hệ và xử lý unknown outcome
+
+Request admission, workflow, provider và runtime controller không nằm trong một transaction ACID. Cần thiết kế hệ thống chịu được **eventual consistency, duplicates, retries và partial failure**.
+
+### 21.1. Ba lớp idempotency
+
+1. **Client API:** idempotency key theo scope tenant/actor/action/target, cùng payload hash.
+2. **Workflow steps:** step ID, checkpoints, lease/fencing và conditional state transitions.
+3. **Provider/resource:** logical resource ID, stable external binding, request token và observe-before-create.
+
+Nếu portal và CI gửi hai idempotency keys khác nhau cho cùng resource, một **logical target uniqueness guard** vẫn phải ngăn tạo trùng.
+
+### 21.2. Phân biệt authority của các trạng thái
+
+| Trạng thái | Nơi có thẩm quyền |
+| --- | --- |
+| Request được chấp nhận | IDP operation store |
+| Policy permit lúc request | Policy decision log/versioned registry |
+| Approval còn hiệu lực | Approval authority |
+| Quota reservation/usage | Quota ledger |
+| IaC plan được duyệt | Plan artifact + policy gate/approval |
+| Cloud resource thật có tồn tại | Provider observed inventory |
+| Kubernetes workload Ready | Kubernetes/controller observed conditions |
+| Runtime policy compliance | Compliance evaluator + source evidence |
+| Search/catalog hiển thị | Projection có nguồn và freshness |
+
+Một catalog không thấy DB chưa chứng minh DB không tồn tại. Ngược lại, operation SUCCEEDED không chứng minh cloud resource chưa bị đổi cấu hình sau đó.
+
+### 21.3. Unknown outcome đòi hỏi dừng hoặc đối soát
+
+Giả sử provider create timeout sau khi có side effect. Worker không thể biết chắc provider chưa tạo DB. Nếu policy bị đổi trong lúc chờ:
+
+1. Ghi UNKNOWN_OUTCOME và remote request/external references đã có.
+2. Truy vấn provider bằng idempotency token/logical ID/account scope.
+3. Xác minh resource owner và trạng thái thực.
+4. Đánh giá current policy trước bước tiếp theo.
+5. Nếu resource đã tồn tại nhưng vi phạm rule mới, tạo finding/remediation workflow.
+6. Chỉ retry create khi biết semantics cho phép, không tạo DB thứ hai.
+7. Cập nhật quota usage theo resource tồn tại và audit đầy đủ.
+
+Không tự trả về một trạng thái SUCCESS/FAILED giả chỉ vì webhook chưa đến hoặc callback bị trùng.
+
+## 22. Tạo status model để developer hiểu ba pha
+
+Portal và CLI cần trả lời **“yêu cầu của tôi được cho phép, đang làm gì và tài nguyên sau đó có đúng tiêu chuẩn không?”**
+
+Một mô hình API có thể tách các nhánh:
+
+~~~json
+{
+  "operationId": "op-710",
+  "tenantId": "tnt-checkout",
+  "requestPolicy": {
+    "status": "PERMITTED",
+    "decisionRef": "decision-220",
+    "policyVersion": "org-guardrails@v12"
+  },
+  "execution": {
+    "phase": "BLOCKED_POLICY_CHANGED",
+    "step": "apply-managed-db",
+    "reason": "TENANT_SUSPENDED",
+    "lastCheckedAt": "2026-12-01T10:10:00Z"
+  },
+  "resource": {
+    "logicalId": "tnt-checkout/checkout-api/staging/postgres",
+    "observedPhase": "NOT_CREATED",
+    "lastObservedAt": "2026-12-01T10:10:30Z"
+  },
+  "compliance": {
+    "status": "NOT_APPLICABLE",
+    "currentPolicyVersion": "org-guardrails@v13"
+  },
+  "nextAction": "CONTACT_TENANT_ADMIN"
+}
+~~~
+
+Các trường chỉ minh họa. **Không tạo mâu thuẫn giả:** requestPolicy PERMITTED và execution BLOCKED_POLICY_CHANGED có thể cùng đúng vì chúng phản ánh hai thời điểm khác nhau.
+
+### 22.1. Tách UX theo loại lỗi
+
+- **Request DENIED:** giải thích quyền/quota/profile, không có side effect.
+- **Execution BLOCKED:** có operation, có thể cần approval/resume, hiển thị resource nào đã tồn tại.
+- **Runtime VIOLATION:** action cũ đã hoàn tất, giờ resource cần khắc phục.
+- **Runtime UNKNOWN:** nguồn quan sát mất hoặc dữ liệu stale; không kết luận compliant.
+- **Provider ERROR:** cần phân biệt lỗi kỹ thuật, rate limit và unknown outcome.
+- **Approval WAITING:** chỉ rõ người duyệt, scope, expiry và deadline.
+
+Không khuyến khích người dùng gửi lại request create khi operation trước chưa rõ outcome. Cung cấp **operation ID, retry semantics và runbook**.
+
+## 23. Audit, metrics và SLO cho việc thực thi chính sách
+
+Một IDP quản lý policy tốt phải vừa **bảo vệ đúng** vừa **giúp developer làm việc được**. Đếm số 403 không đủ; cần đo outcomes theo tenant, phase và policy version.
+
+### 23.1. Audit event contract
+
+Một event có thể chứa:
+
+~~~json
+{
+  "eventType": "POLICY_DECISION",
+  "phase": "EXECUTION",
+  "operationId": "op-710",
+  "stepId": "apply-db",
+  "tenantId": "tnt-checkout",
+  "subjectRef": "user-741",
+  "executorIdentityRef": "worker-staging-account",
+  "action": "managed_postgres.create",
+  "targetLogicalId": "tnt-checkout/checkout-api/staging/postgres",
+  "policyVersion": "org-guardrails@v13",
+  "decision": "DENY",
+  "reasonCode": "TENANT_SUSPENDED",
+  "evaluatedAt": "2026-12-01T10:10:00Z",
+  "correlationId": "corr-880"
+}
+~~~
+
+Audit cần giữ chain: **request decision → approval → quota reservation → step recheck → provider call → observed verification → runtime findings/remediation**. Không log secrets, token hoặc raw customer data.
+
+### 23.2. Chỉ số theo pha
+
+| Pha | Metrics/SLIs | Ý nghĩa |
+| --- | --- | --- |
+| Request | Policy evaluation latency/error rate, valid denial reason, quota races | Có xử lý request hợp lệ nhanh và đúng không? |
+| Request | Entitlement denial, approval-required rate | Golden paths có phù hợp nhu cầu không? |
+| Execution | Policy recheck denial/change rate | Có nhiều operation bị thay policy giữa chừng không? |
+| Execution | Stuck operation age, waiting approval, retry/unknown count | Workflow có khả năng hồi phục không? |
+| Execution | Provider/IaC plan rejection, unauthorized side effects | Gates có hiệu lực end-to-end không? |
+| Runtime | Compliance coverage, violation age/severity, lastObservedAt | Có biết resource hiện tuân thủ hay không? |
+| Runtime | Reconciliation lag, remediation success, exceptions expired | Có sửa đúng/đúng hạn không? |
+| Multi-team | Cross-tenant violations, noisy-neighbor impact | Ranh giới tenant có thực sự được giữ? |
+| DevEx | Time-to-first-deploy, submit-to-ready, policy support tickets | Chính sách có gây ma sát không cần thiết? |
+| Governance | Policy rollout rollback count, canary failures | Change-induced blast radius được kiểm soát? |
+
+### 23.3. Ví dụ SLO minh họa
+
+- Trong điều kiện dependency phù hợp, 99% policy admission evaluations hoàn thành trong ngưỡng latency đã thỏa thuận.
+- Không có action create nào vượt quota hard do race trong quota ledger.
+- 95% high-severity runtime compliance findings được phát hiện trong cửa sổ quan sát theo loại resource.
+- 95% remediation workflow được giải quyết theo SLA đã định, hoặc được gán owner/approval khi cần.
+- Một policy rollout lỗi được phát hiện và dừng trước khi ảnh hưởng toàn bộ tenant fleet theo blast-radius threshold.
+
+Các ngưỡng chỉ là **gợi ý cách đặt mục tiêu**, không phải benchmark chung. Khi đo runtime coverage, cần tách **resource đã quan sát và evaluated** khỏi **resource chưa thể quan sát**; nếu tính unknown là compliant sẽ tạo chỉ số đẹp giả.
+
+### 23.4. Chú ý metric cardinality và quyền truy cập
+
+Có thể gắn tenantId/resource class vào metrics khi tập nhãn được kiểm soát; **không gắn operationId, externalResourceId hoặc raw user ID làm label cardinality vô hạn**. Dùng logs/traces có correlation IDs để điều tra. Dashboard cost, policy violations và provider IDs cần read authorization theo tenant, không chỉ filter ở frontend.
+
+## 24. Quản lý chính sách như mã và rollout có kiểm soát
+
+Một lỗi policy chung có thể chặn mọi golden path hoặc cho phép hành động nguy hiểm diện rộng. Chính sách nên có vòng đời quản trị như code có rủi ro cao.
+
+### 24.1. Vòng đời policy change
+
+1. Viết rule và xác định owner, mục tiêu, environments, resource kinds.
+2. Định nghĩa **policy semantics**: deny precedence, obligations, exemptions, unknown và effective date.
+3. Viết unit tests/contract tests cho principal/tenant/action/resource combinations.
+4. Dùng **historical decision replay/simulation** để ước lượng số operation bị tác động; bảo vệ dữ liệu test.
+5. Review bởi platform/security/owner phù hợp, đặc biệt với production và data protection.
+6. Phát hành immutable version/bundle hash.
+7. Canary theo một số tenants/environments/action classes.
+8. Chạy audit-only hoặc shadow evaluation khi hữu ích, không tự ý để shadow result cấp quyền.
+9. So sánh policy denial, user friction, provisioning completion và runtime findings.
+10. Mở rộng rollout dần nếu đạt thresholds; dừng hoặc rollback khi lỗi.
+11. Ghi migration/exception deadlines và thông báo developer.
+12. Theo dõi hậu triển khai và dọn policy versions cũ có kiểm soát.
+
+### 24.2. Versioning và tính tương thích
+
+Policy input schema, resource metadata và decision output đều có thể thay đổi. Nếu engine mới thêm một attribute bắt buộc, những workers cũ không được tự hiểu missing attribute là PERMIT. Cần **contract testing**, compatibility rules và rollback path.
+
+### 24.3. Shadow mode không tương đương bảo vệ
+
+Shadow evaluation giúp đánh giá tác động, nhưng chỉ ghi logs. Với guardrail bắt buộc, cần PEP thực sự cưỡng chế tại API/plan/admission/provider. Không báo “đã triển khai chính sách mới” nếu nó mới ở trạng thái audit-only.
+
+### 24.4. Canaries cũng có ranh giới
+
+Canary một policy cấm resource profile lỗi có thể ảnh hưởng các operation trong canary tenants. Tránh canary trên resource production nhạy cảm khi chưa có giới hạn, rollback và owner trực. Đối với rule ngăn quyền nguy hiểm, có thể cần áp khẩn cấp đồng thời với kiểm soát change tốt hơn là trì hoãn dài vì canary.
+
+## 25. Bộ kiểm thử: quyền, TOCTOU, drift và recovery
+
+Đánh giá policy ở ba pha đòi hỏi **negative tests** và kiểm chứng rằng side effect trái phép thực sự không xảy ra.
+
+### 25.1. Request admission tests
+
+| Tình huống | Kỳ vọng |
+| --- | --- |
+| User checkout gửi tenantId fulfillment | DENY, không tạo operation có side effect |
+| User không thuộc owner team | DENY hoặc approval theo grant model |
+| CI bot staging xin production resource | DENY ở IDP và provider IAM |
+| Profile không trong entitlement | DENY với lựa chọn hợp lệ |
+| Quota còn một slot, hai requests đồng thời | Chỉ một atomic reservation thành công |
+| Budget unknown cho high-cost action | Không tự động PERMIT |
+| Policy authority timeout | INDETERMINATE, không gọi provider |
+| Cùng idempotency key/payload | Một semantic operation |
+| Cùng key, payload khác | Conflict; không dùng lại approval cũ |
+| Search index stale nhưng membership bị thu hồi | Backend đọc/kiểm tra authority phù hợp |
+| Approval chỉ có scope staging | Không thể dùng cho production |
+| Tenant bị SUSPENDED trước request | Không nhận side-effect mới trái policy |
+
+### 25.2. Execution-time tests
+
+| Tình huống | Kỳ vọng |
+| --- | --- |
+| User rời team sau 202 trước bước create | Recheck theo rule, không dùng permit quá hạn |
+| Policy cấm public DB sau request | Plan gate/provider admission chặn |
+| Quota reservation expiry khi job đang chờ | Renew/reauthorize hoặc BLOCKED; không tạo vượt quota |
+| Approval bị thu hồi trước apply | BLOCKED_APPROVAL_REVOKED |
+| IaC plan đổi giữa approval và apply | Reject/re-plan và policy re-evaluate |
+| Worker nhận event trùng | Không create duplicate |
+| Worker lease hết hạn, worker cũ vẫn chạy | Fencing/conditional checks ngăn side effects sai |
+| Cloud API timeout sau tạo DB | Observe-before-create; giữ unknown outcome |
+| Worker cố gọi account khác | Provider IAM từ chối; có audit |
+| Provider 403 do token hết hạn | Phân loại lỗi xác thực, không đổi thành policy DENY user |
+| Operation canceled sau khi DB tồn tại | Lifecycle/compensation có kiểm soát, quota vẫn đúng |
+| Tenant đổi owner trong lúc workflow | Binding/version check và migration gate |
+
+### 25.3. Runtime/continuous tests
+
+| Tình huống | Kỳ vọng |
+| --- | --- |
+| DB bị đổi thành public qua console | Finding VIOLATION với owner, rule và bằng chứng |
+| GitOps desired policy mới nhưng resource chưa sync | Hiển thị reconciling/drift, không báo compliant |
+| Observer không truy cập cloud | UNKNOWN/STALE, không giữ COMPLIANT giả |
+| Remediator và GitOps cùng sửa một field | Single owner/PR flow, không loop |
+| Rule backup mới áp cho resource cũ | Transition/grandfather/approval theo chính sách |
+| Runtime remediation có thể làm mất dữ liệu | Không auto-delete; yêu cầu review |
+| Shared resource có nhiều consumers | Owner và consumer scopes chính xác |
+| Tenant suspend nhưng DB production đang chạy | Không xóa tự động trái retention |
+| Resource không còn trong catalog nhưng còn trên cloud | Inventory reconciliation, không create trùng |
+| Exception hết hạn | Alert/reevaluate/remediate theo deadline |
+| Search dashboard lọc thiếu tenant | Backend authorization chặn rò rỉ |
+| Policy bundle upgrade bị lỗi | Canary phát hiện, rollback và audit |
+
+### 25.4. Kiểm thử xuyên tầng
+
+Một unit test trả DENY từ policy engine **không đủ**. Cần xác minh:
+
+- Operation store có/không có request đúng hợp đồng.
+- Quota reservation/usage đúng.
+- Provider resource state không thay đổi trái quyền.
+- Git/IaC plan không apply khi bị từ chối.
+- Kubernetes admission thực sự ngăn manifest bị cấm.
+- Runtime observer phát finding và remediation không gây tác động ngoài scope.
+- Audit nối được actor, policy versions và target.
+
+## 26. Tình huống đầy đủ: đổi policy khi database đang provisioning
+
+### 26.1. Bối cảnh
+
+Công ty **Northstar Retail** có tenant checkout và fulfillment. IDP cung cấp golden path **“Tạo HTTP API kèm PostgreSQL staging”**. Product checkout có quota 10 DB, chỉ cho postgres-small/medium trong approved region, và production cần approval riêng.
+
+Một developer checkout yêu cầu tạo database vào 09:00:
+
+- API AuthN/AuthZ: PERMIT, lưu policy version v12.
+- Quota reservation: RESERVED một DB slot.
+- Operation: PENDING, trả 202 và operation ID.
+- Worker chuẩn bị tạo DB nhưng provider đang bị rate limit.
+- 09:05 security team áp policy v13: database mới không được có public endpoint; đồng thời tenant checkout bị SUSPENDED do credentials nghi lộ.
+- 09:10 worker retry và thấy operation được permit theo v12.
+- 09:15 provider callback báo một DB đã tồn tại sau lần gọi timeout trước đó.
+- 09:30 cloud observer thấy DB public; GitOps manifest vẫn chưa apply.
+
+### 26.2. Những bước cần làm
+
+| Thời điểm | Quyết định đúng | Bằng chứng cần lưu |
+| --- | --- | --- |
+| 09:00 Admission | Permit theo v12, giữ quota, persist operation | Decision ID, tenant context, reservation, operation ID |
+| 09:05 Policy v13 + suspend | Đánh dấu policy effective và notify in-flight workers | Policy version/effectiveAt, tenant status |
+| 09:10 Execution recheck | Block mọi **new side effect** trái policy; không dùng v12 như permit vô hạn | Worker recheck decision, step state |
+| 09:15 Provider event | Verify event/resource/owner; không create DB lần nữa | External ID, observed state, callback ID |
+| 09:30 Runtime observation | Finding public endpoint VIOLATION, owner/security response | Rule v13, observedAt, resource binding |
+| Sau đó | Cô lập hoặc khắc phục theo policy/approval, không xóa DB mù quáng | Remediation operation, review, audit |
+| Sau cleanup nếu cần | Release quota khi xác nhận resource vắng mặt | Provider proof, ledger transition |
+
+### 26.3. Những câu hỏi khó phải giải quyết
+
+- Lệnh create đầu tiên đã được provider nhận **trước** khi tenant bị suspend. Không thể giả định chưa có side effect; cần xác minh remote state.
+- Nếu DB public đang tồn tại, security policy có thể yêu cầu **quarantine/disable public access ngay** theo emergency controls, trong khi deletion vẫn phải theo retention/ownership.
+- Operation cần lưu **request permit theo v12** và **execution block theo v13**, không ghi đè lịch sử để trông như chưa từng permit.
+- Quota phải phản ánh DB tồn tại, dù operation cuối cùng BLOCKED hoặc FAILED.
+- Developer được thông báo **không nhấn Tạo lại**, kèm operation ID và hướng hỗ trợ.
+- Fulfillment không nên bị chặn theo tenant-specific suspension của checkout nếu không có common safety reason.
+
+### 26.4. Sơ đồ trạng thái của operation và compliance
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> REQUESTED
+    REQUESTED --> PENDING: Request policy permit + quota reserved
+    REQUESTED --> DENIED: Policy deny
+    PENDING --> EXECUTING: Execution recheck permit
+    PENDING --> BLOCKED_POLICY: Recheck deny or suspend
+    EXECUTING --> WAITING_EXTERNAL: Provider accepted
+    WAITING_EXTERNAL --> READY: Resource + completion verified
+    WAITING_EXTERNAL --> UNKNOWN_OUTCOME: Provider timeout / ambiguous
+    UNKNOWN_OUTCOME --> WAITING_EXTERNAL: Remote job found, still pending
+    UNKNOWN_OUTCOME --> BLOCKED_POLICY: Current policy denies further writes
+    READY --> [*]
+    BLOCKED_POLICY --> NEEDS_ATTENTION: Partial resource / review needed
+    BLOCKED_POLICY --> [*]: No side effect and terminal handling
+    NEEDS_ATTENTION --> [*]: Approved resolution
+~~~
+
+**Runtime compliance là một state machine riêng.** Một resource có thể nhận finding VIOLATION sau READY và sau khi operation đã terminal; không tự sửa lịch sử operation thành FAILED hồi tố.
+
+## 27. Bài tập kiến trúc: chính sách cho ba nhóm và nhiều thời điểm
+
+**Bối cảnh:** IDP phục vụ ba product tenants: **checkout**, **fulfillment** và **analytics**. Developer có thể tự tạo service, preview environment, managed PostgreSQL và object storage. Mỗi tenant có quota, giới hạn ngân sách, entitlement profiles và nguồn IAM riêng. Các resource staging dùng shared cloud account; production tách account. GitOps quản lý workload config, IaC quản lý database và networking.
+
+Các yêu cầu:
+
+1. Chỉ team có grant trên tenant được tạo staging resource.
+2. Preview TTL tối đa 72 giờ, quota ba preview mỗi team.
+3. Production PostgreSQL phải mã hóa, có backup và private endpoint.
+4. Production database delete cần approval, retention và inventory check.
+5. Khi một developer rời team hoặc tenant bị suspend, operation chờ phải xử lý an toàn.
+6. Các resource được tạo trước policy security mới phải được đánh giá theo transition plan.
+7. Các thay đổi manual ở cloud console phải được phát hiện; auto-remediation chỉ khi không có nguy cơ mất dữ liệu.
+8. CI bot chỉ có workload credentials theo repo/environment.
+9. Portal, CLI và Git PR đều phải dùng guardrails phù hợp.
+10. Dữ liệu catalog, runtime compliance và policy decisions có source/freshness rõ.
+
+### 27.1. Nhiệm vụ thực hành
+
+1. Vẽ sơ đồ **Request PEP → PDP/PIP → operation → Execution PEP → provider/admission → Runtime observer/remediator**.
+2. Lập **policy matrix** theo tenant, action, environment, profile và phiên bản.
+3. Thiết kế operation schema lưu policy snapshots, approval, quota reservation, external ID và desired revision.
+4. Viết thuật toán atomic reserve quota để hai request tranh slot cuối không cùng permit.
+5. Phân loại rule **pin** hay **recheck**: template version, membership, encryption, budget, approval, cleanup retention.
+6. Đặt execution gate tại **CI, IaC plan/apply và GitOps sync**; xác định input/bằng chứng cần.
+7. Thiết kế provider IAM để worker checkout không thể thay tài nguyên fulfillment.
+8. Mô tả runtime compliance scanner, sources, freshness, và các condition COMPLIANT/VIOLATION/UNKNOWN.
+9. Chọn chính sách **detect-only, approval remediation hoặc automatic remediation** cho ít nhất ba rule.
+10. Thiết kế một ngoại lệ time-bound cho profile PostgreSQL lớn và cách expiry.
+11. Mô phỏng policy v13 thay v12 khi operation đang WAITING_EXTERNAL.
+12. Xử lý cloud create timeout sau side effect mà không tạo duplicate DB.
+13. Thiết kế read API cho portal/CLI phân biệt admission, execution và runtime compliance.
+14. Lập acceptance tests cross-tenant, provider IAM, TOCTOU, stale observer và conflicting controllers.
+15. Chọn metrics về policy quality, DevEx, time-to-ready và remediation lag.
+
+### 27.2. Hướng giải tham khảo
+
+- Request API xác minh actor, tenant grants, entitlement, guardrails và quota trước khi lưu durable operation.
+- Operation lưu **immutable intent + policy evidence**, không lưu cloud admin secret.
+- Worker recheck current security restrictions/tenant suspension/approval validity trước side effect.
+- IaC plan được đánh giá theo digest, account, resource diff và approved template; apply không dùng plan khác.
+- Cloud IAM và Kubernetes admission đảm bảo một bug ở IDP không cho phép thay tài nguyên ngoài scope.
+- GitOps là owner của desired workload config; remediation thường đi qua PR thay vì sửa trực tiếp.
+- Runtime observer so sánh actual với desired và current policy, có observedAt/policy version, đánh dấu UNKNOWN khi stale.
+- Rule mới áp cho existing resources theo immediate/prospective/grace-period strategy rõ, không tự xóa dữ liệu.
+- Quota giữ resource count đến khi cleanup được xác minh, dù operation bị block giữa đường.
+- Exception và break-glass được scoped/time-bound/audited, không làm mất parent guardrails bất khả miễn trừ.
+
+## 28. Game day: thay chính sách và ngắt policy service khi workflow đang chạy
+
+### 28.1. Giả thuyết
+
+“Nếu tenant policy thay đổi hoặc policy service không khả dụng trong lúc provisioning staging, IDP không tạo tài nguyên trái rule mới, không làm mất operation, không tạo trùng resource sau retry và không ảnh hưởng tenant khác ngoài ngưỡng cho phép.”
+
+### 28.2. Phạm vi và chuẩn bị
+
+- Dùng staging/test accounts, profiles nhỏ và ngân sách thí nghiệm.
+- Có test tenants A/B, identity/role grants riêng, không dùng production data.
+- Bật operation/event audit, provider resource inventory, quota metrics và runtime compliance dashboard.
+- Chuẩn bị feature flag/policy bundle rollback, kill switch và team on-call.
+- Đặt điểm dừng khi có cross-tenant side effect, duplicate resource, chi phí vượt hạn mức thử nghiệm hoặc runtime production bị ảnh hưởng.
+
+### 28.3. Các bước
+
+1. Tenant A gửi create DB và nhận 202, ghi policy v12/quota reservation.
+2. Tạm dừng worker ở điểm trước provider call.
+3. Cập nhật policy v13 chặn profile hoặc suspend tenant A trong môi trường thử nghiệm.
+4. Resume worker, kiểm tra execution gate chuyển operation BLOCKED_POLICY_CHANGED.
+5. Xác minh không có provider create mới sau điểm block.
+6. Tạo trường hợp thứ hai provider đã nhận create nhưng callback trễ: worker phải observe-before-retry.
+7. Ngắt PDP trong thời gian ngắn, kiểm tra INDETERMINATE/fail-safe cho write nhạy cảm.
+8. Thử read-only catalog/status với degrade UX hợp lệ.
+9. Tạo drift runtime không nguy hiểm trong sandbox, quan sát finding kèm revision/observedAt.
+10. Khôi phục PDP, chạy reconcile và giải quyết resource/quotas, không tạo duplicate.
+11. Đối chiếu kết quả tenant B để chứng minh isolation.
+12. Ghi lessons learned, policy rollout fixes, runbook và owner actions.
+
+### 28.4. Bằng chứng đạt
+
+| Tiêu chí | Bằng chứng |
+| --- | --- |
+| Admission có audit | Decision ID, actor, tenant, version, reservation |
+| Execution recheck | Worker decision v13, step không chạy trái policy |
+| Không duplicate | Logical ID ↔ external ID, provider inventory |
+| Runtime detection | Finding với policy v13, observedAt và resource owner |
+| Không fail-open | PDP outage không cấp phép resource nhạy cảm |
+| Fairness/isolation | Tenant B SLO/queue wait không bị ảnh hưởng đáng kể |
+| Quota correctness | Reservation/active/releasing/cleanup khớp resource thực |
+| Developer guidance | Status có phase, reason và nextAction |
+
+## 29. Những sai lầm thường gặp khi chính sách trải qua ba pha
+
+### 29.1. Permit tại API được coi là giấy phép vĩnh viễn
+
+**Hậu quả:** user rời team hoặc tenant suspend mà worker vẫn cấp resource. **Sửa:** policy version + re-evaluation trước side effect nhạy cảm, provider IAM scope.
+
+### 29.2. Chỉ đưa policy vào portal form
+
+**Hậu quả:** CLI/CI bot bypass bằng API trực tiếp. **Sửa:** backend PEP, source of truth và guards ở provider.
+
+### 29.3. Policy ở worker nhưng không có resource binding
+
+**Hậu quả:** worker dùng external ID do caller gửi để xóa resource khác. **Sửa:** verified tenant context, authoritative resource binding, account/owner checks.
+
+### 29.4. Recheck mọi thứ ở mọi bước nhưng không phân loại rủi ro
+
+**Hậu quả:** workflow chậm và dễ outage vì PDP, trong khi những bước chỉ đọc/log không cần reauth mức cao. **Sửa:** gate theo action risk, TTL, critical revocations và obligations.
+
+### 29.5. Chỉ dùng policy version mới mà không pin intent
+
+**Hậu quả:** module/template đổi khi job đang chạy, approval không còn đúng plan. **Sửa:** immutable intent, template/module digest và expected revision.
+
+### 29.6. Runtime observer mất kết nối mà portal vẫn báo Compliant
+
+**Hậu quả:** trạng thái an toàn giả. **Sửa:** provenance, observedAt, freshness SLA và UNKNOWN/STALE.
+
+### 29.7. Auto-remediation mọi vi phạm
+
+**Hậu quả:** có thể xóa DB hoặc tạo controller conflict. **Sửa:** severity/risk classification, field ownership, approval và verify.
+
+### 29.8. Hết quota/budget là xóa resource
+
+**Hậu quả:** mất dữ liệu và phá ứng dụng. **Sửa:** policy phân biệt new admission, existing usage, cleanup và retention.
+
+### 29.9. Policy error được xử lý như DENY của user
+
+**Hậu quả:** support nhầm, developer bị đổ lỗi. **Sửa:** phân biệt INDETERMINATE/ERROR và DENY, với status/runbook.
+
+### 29.10. Một global service account có quyền mọi tenant
+
+**Hậu quả:** bug hoặc credential compromise lan rộng. **Sửa:** identity theo provider/account/environment và defense in depth.
+
+### 29.11. Chỉ lưu trạng thái cuối mà bỏ lịch sử quyết định
+
+**Hậu quả:** không giải thích vì sao request đã được nhận nhưng job bị chặn. **Sửa:** immutable policy decision events theo từng phase.
+
+### 29.12. Policy thay đổi được rollout đồng thời toàn hệ
+
+**Hậu quả:** một rule sai làm dừng mọi golden path. **Sửa:** versioning, test, canary, rollback, metrics.
+
+## 30. Checklist đưa chính sách đa pha vào production
+
+1. **Capability/action:** đã xác định action nào có side effect, độ nhạy và completion conditions?
+2. **Tenant scope:** immutable tenant ID, service owner và environment được xác minh?
+3. **Authority:** nguồn danh tính, grants, entitlements, quota, approval, resource bindings rõ?
+4. **Request PEP:** backend áp AuthN/AuthZ, profile, guardrails và admission chứ không chỉ UI?
+5. **Policy model:** decision, reason, obligations, unknown/error và policy version có schema?
+6. **Quota:** atomic reservation đa cấp, idempotency và cleanup trạng thái chưa rõ?
+7. **Budget:** actuals, forecast, freshness và exception/approval được diễn giải?
+8. **Operation:** intent, policy evidence, target logical ID, template/plan version được lưu bền vững?
+9. **202 semantics:** chỉ accepted sau commit; workflow async không phụ thuộc browser?
+10. **Execution gate:** recheck đúng critical attributes trước side effect?
+11. **TOCTOU:** lease/fencing, resource version, provider IAM và idempotency được thiết kế?
+12. **Plan validation:** IaC diff đúng account/tenant/region/resource, approval gắn digest?
+13. **CI/CD:** untrusted repo jobs, bot scope và environment protection được thực thi?
+14. **GitOps:** desired state owner rõ; không có controller conflict?
+15. **Kubernetes/provider:** admission/IAM bảo vệ ngay điểm ghi và ngăn cross-tenant?
+16. **Runtime compliance:** observer, policy bundle, conditions và freshness có nguồn bằng chứng?
+17. **Drift:** phân biệt configuration, ownership, quota, policy và application health?
+18. **Remediation:** rule nào audit-only, auto-correct hoặc cần approval? Có runbook?
+19. **Policy changes:** immediate/prospective/grace-period được định nghĩa cho in-flight và existing resource?
+20. **Exceptions:** scope, expiry, reason, approval, compensating controls và audit?
+21. **Break-glass:** đường khẩn cấp hạn chế, có escalation và reconciliation sau đó?
+22. **Fail-safe:** PDP/identity/quota outage không biến thành permit trái quyền?
+23. **Availability:** có last-known-good/cache rules theo risk tier và canary rollback?
+24. **State integrity:** request, execution, runtime compliance không bị trộn thành một cờ?
+25. **Observability:** policy latency, denial reasons, stuck jobs, compliance lag và DevEx metrics?
+26. **Cross-tenant:** read/write tests chứng minh không lộ hoặc thay tài nguyên team khác?
+27. **Recovery:** provider unknown outcome, webhook trùng, restore checkpoint và cleanup đã thử?
+28. **Governance:** policy changes có owner, version, review, tests và gradual rollout?
+29. **Incident response:** trạng thái cho developer có reason và nextAction, không khuyên retry mù quáng?
+30. **Readback:** tài liệu/runbooks và mẫu tests được cập nhật khi thêm golden path mới?
+
+## 31. Tổng kết
+
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, một chính sách bảo vệ đáng tin không kết thúc khi developer bấm “Tạo”. **Chính sách lúc yêu cầu** quyết định ý định nào được nhận và ghi bền vững; **chính sách lúc thực thi** kiểm tra lại quyền/guardrails trước side effect và áp chốt kiểm soát qua IaC, CI/CD, GitOps, Kubernetes và cloud IAM; **chính sách trong quá trình vận hành** liên tục đối chiếu trạng thái thực, phát hiện drift và chọn remediation an toàn.
+
+Khung thiết kế thực dụng là: **verified principal/tenant/target → policy admission + quota reservation → immutable intent và policy evidence → execution recheck + scoped provider IAM → readiness verification → continuous compliance observation → remediation có ownership/audit**. Những policy thay đổi trong khi operation đang chờ phải có hiệu lực và transition semantics rõ; những resource đã tạo phải được xử lý theo retention, data safety và resource ownership, không bị xóa mù quáng.
+
+Một IDP tốt giúp developer **biết vì sao yêu cầu được chấp nhận, vì sao bước thực thi có thể bị chặn sau đó và tài nguyên hiện có tuân thủ chính sách hay không**. Đồng thời, đội platform có thể **giới hạn quyền giữa các nhóm, kiểm soát quota/chi phí, xử lý lỗi nhất quán và đo trải nghiệm developer** mà không biến guardrails thành những bước phê duyệt thủ công không cần thiết.

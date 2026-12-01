@@ -1,513 +1,1335 @@
 # Cô lập dữ liệu, mạng và mã chưa tin cậy trong môi trường phát triển
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Môi trường phát triển cần đủ gần với môi trường chạy thật để kiểm thử có ý nghĩa, nhưng cũng phải giới hạn tác động khi dữ liệu thử nghiệm bị lộ, một dependency độc hại được thực thi hoặc mã từ pull request không đáng tin cậy chạy trong pipeline.
+## Mục tiêu học tập
 
-Cô lập môi trường phát triển là thiết kế nhiều lớp cho **dữ liệu**, **mạng**, **danh tính** và **mã thực thi**. Mỗi lớp giảm một loại rủi ro và giới hạn phạm vi ảnh hưởng nếu lớp khác bị vượt qua. Một namespace riêng không tự bảo vệ dữ liệu nhạy cảm; một container không mặc nhiên là sandbox an toàn; một database staging không an toàn nếu chứa bản sao dữ liệu production và có credential rộng. IDP cần cung cấp profile và guardrail nhất quán để nhóm phát triển có thể tạo môi trường nhanh mà vẫn bảo vệ hệ thống dùng chung.
+Sau bài học, bạn có thể:
 
-## Mục tiêu và mô hình đe dọa
+1. Xây dựng **threat model** cho môi trường lập trình local, Dev Container, remote workspace và CI; chỉ ra các tài sản, điểm vào và **ranh giới tin cậy** cần bảo vệ.
+2. Phân biệt ba trục **cô lập dữ liệu**, **cô lập mạng** và **cô lập thực thi mã**; hiểu vì sao một biện pháp ở trục này không tự giải quyết hai trục còn lại.
+3. Chọn phương án thích hợp cho mã nguồn, package, pull request, script và IDE extension chưa được tin cậy; phân biệt container, VM và các sandbox có mức cô lập khác nhau.
+4. Thiết kế môi trường dev có **quyền tối thiểu, tài khoản/workload identity riêng, egress/ingress giới hạn, dữ liệu thử nghiệm được phép, secrets ngắn hạn và quy tắc cleanup**.
+5. Đọc, giải thích và điều chỉnh các ví dụ **Docker Compose, Dev Container, Kubernetes Pod SecurityContext và NetworkPolicy** mà không coi những đoạn cấu hình đơn lẻ là bảo đảm an ninh hoàn chỉnh.
+6. Kiểm chứng các chính sách tại **service catalog, template, self-service API, workspace provisioning, CI/CD và runtime**, đồng thời thiết kế runbook xử lý vi phạm và phương pháp đo Developer Experience.
 
-Môi trường phát triển thường chạy mã đang thay đổi, dependency mới, công cụ thử nghiệm và dữ liệu giả lập. Người dùng có thể cài package, chạy script, mở port, tạo service account hoặc thử tích hợp. Những hành động này hữu ích cho phát triển nhưng tạo ra các đường tấn công nếu môi trường có thể truy cập dữ liệu thật, mạng nội bộ rộng hoặc credential dùng chung.
+## 1. Bối cảnh: phát triển nhanh không đồng nghĩa chạy mọi thứ trong một vùng tin cậy
 
-Các tình huống cần xem xét:
+Một lập trình viên mở repository `checkout-api` để sửa lỗi tính giá. Họ chạy `pnpm install`, mở một Dev Container, thực thi test và kết nối PostgreSQL sandbox. Một package mới có script `postinstall`, một pull request từ bên ngoài thay đổi cấu hình build, còn một plugin editor yêu cầu đọc file trong workspace. Cùng lúc, máy hoặc remote workspace của developer đang có quyền tải gói từ registry nội bộ, đăng nhập Git và truy cập một vài dịch vụ development.
 
-- Developer vô tình đưa dữ liệu production hoặc secret vào log, fixture hay repository.
-- Mã từ pull request của fork bên ngoài chạy trong CI và đọc được token có quyền ghi repository hoặc deploy.
-- Dependency bị chiếm quyền phát hành thực thi script cài đặt trong runner.
-- Một container bị khai thác và attacker tìm cách truy cập host, socket container runtime hoặc workload khác.
-- Một môi trường staging bị xâm nhập rồi dùng quyền network để dò database, metadata service hoặc control plane nội bộ.
-- Hai nhóm dùng chung cluster hoặc database nhưng thiếu phân vùng quyền, khiến một nhóm đọc hoặc sửa dữ liệu của nhóm khác.
-- Developer mở dịch vụ thử nghiệm ra Internet mà không có xác thực hoặc kiểm soát ingress.
-- Credential tạm thời không bị thu hồi sau khi preview environment hoặc runner kết thúc.
-- Môi trường thử nghiệm bị bỏ quên, giữ dữ liệu và tài nguyên trong thời gian dài mà không còn owner.
+Nếu mọi process có chung quyền và network, mã chưa được review có thể:
 
-Mục tiêu không phải làm mọi môi trường giống production về mọi mặt. Mục tiêu là xác định rõ tài sản cần bảo vệ, mức tin cậy của từng nguồn mã và dữ liệu, các luồng mạng cần thiết, quyền tối thiểu và hậu quả có thể chấp nhận khi một thành phần bị xâm nhập.
+- Đọc token hoặc secret của user/workspace, kể cả trong file cấu hình, biến môi trường hoặc socket có quyền quá rộng.
+- Gửi source, tài liệu hoặc dữ liệu thử nghiệm nhạy cảm ra endpoint ngoài tổ chức.
+- Quét địa chỉ trong mạng nội bộ, gọi metadata endpoint hoặc API điều khiển platform mà ứng dụng không cần.
+- Ghi hoặc xóa dữ liệu trong database dùng chung với developer khác.
+- Lợi dụng quyền của CI hoặc workspace để sửa artifact, image hay tài nguyên ở môi trường có rủi ro cao.
+- Để lại credential và volume sau khi workspace bị xóa.
 
-### Tài sản cần bảo vệ
+Không phải mọi mã bên thứ ba đều độc hại; phần lớn dependency và pull request phục vụ công việc hợp lệ. Tuy nhiên **mã chưa được tin cậy** là mã chưa vượt qua các bước đánh giá/kiểm chứng cần thiết cho **mức đặc quyền** đang được cấp. Một pull request chưa review có thể chạy test, nhưng không vì thế được nhận deployment credential production.
 
-| Tài sản | Rủi ro điển hình | Biện pháp trọng tâm |
-| --- | --- | --- |
-| Dữ liệu khách hàng và dữ liệu nghiệp vụ | Lộ dữ liệu, sao chép trái phép, retention không kiểm soát | Synthetic data, masking, access control, retention |
-| Secret và credential | Token bị đọc từ log, env var, runner hoặc image | Secret manager, short-lived identity, scope hẹp |
-| Source code và artifact | Mã độc, sửa đổi artifact, dependency compromise | Review, protected branch, scanning, provenance, signing |
-| Hạ tầng dùng chung | Lateral movement, sửa cấu hình hoặc gây gián đoạn | Network segmentation, least privilege, policy |
-| CI runner và developer workspace | Mã không tin cậy chiếm host hoặc đọc workspace khác | Ephemeral runner, sandbox, VM isolation |
-| Catalog và metadata | Sai owner, lộ topology, gắn nhầm resource | Authorization, data minimization, audit |
-| Dịch vụ production | Truy cập trái phép hoặc ảnh hưởng availability | Tách môi trường, identity và release gate |
+Bài thuộc chương **Môi trường lập trình** của mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Internal Developer Platform (IDP) được thiết kế như **sản phẩm nội bộ** hỗ trợ lập trình viên tạo service, cấp tài nguyên và triển khai theo **golden path**; kết hợp **service catalog, template, self-service API, guardrail, vận hành nền tảng và đo trải nghiệm developer**. Ở đây, guardrail không phải bước rà soát mang tính hình thức cuối pipeline: đó là một phần của **kiến trúc môi trường phát triển**, giúp developer làm việc nhanh trong phạm vi được phép mà không phải mượn token admin hoặc mở rộng firewall tạm thời.
 
-### Các ranh giới tin cậy
+> **Nguyên tắc:** coi source code và dependency được thực thi là đầu vào có rủi ro; tách chúng khỏi danh tính có đặc quyền, dữ liệu nhạy cảm và control plane.
 
-Nên phân biệt ít nhất các vùng sau:
+## 2. Ngôn ngữ chung: isolation, sandbox, trust boundary và blast radius
 
-- **Developer workstation:** thiết bị người dùng; có thể chứa mã, credential và công cụ cá nhân.
-- **Shared development platform:** cluster, database hoặc dịch vụ dùng chung cho nhiều nhóm.
-- **Ephemeral preview environment:** môi trường ngắn hạn được tạo từ branch hoặc pull request.
-- **CI runner:** nơi thực thi mã build và test, có thể chạy mã từ nguồn chưa tin cậy.
-- **Staging:** môi trường tích hợp gần production, có dữ liệu và quyền được kiểm soát.
-- **Production:** vùng vận hành dịch vụ và dữ liệu thật, có yêu cầu bảo vệ cao hơn.
-- **Control plane:** IDP, service catalog, provisioning controller, secret broker và hệ thống quản lý quyền.
+| Khái niệm | Ý nghĩa trong bài | Ví dụ |
+|---|---|---|
+| **Asset** | Tài sản cần bảo vệ | Source private, token, dữ liệu, artifact, registry, control plane |
+| **Trust boundary** | Ranh giới nơi mức tin cậy/quyền thay đổi | Browser IDE → gateway → workspace; workspace → broker |
+| **Attack surface** | Đường tiếp xúc có thể nhận dữ liệu/mã không tin cậy | Dependency install, PR, dev server, IDE extension |
+| **Sandbox** | Môi trường hạn chế những gì code có thể nhìn thấy và tác động | Test runner không network và không secret |
+| **Tenant isolation** | Cách ngăn workload/người dùng này truy cập dữ liệu/quyền của người khác | Volume, UID, namespace, role, network |
+| **Least privilege** | Chỉ cấp quyền cần cho tác vụ, trong phạm vi cần và thời hạn phù hợp | Read registry theo repo, DB writer chỉ cho sandbox |
+| **Ingress control** | Hạn chế kết nối đi vào một process/service | IDE gateway đã xác thực, preview URL private |
+| **Egress control** | Hạn chế kết nối từ process đi tới mạng/dịch vụ khác | Chỉ DNS, registry, Git, DB test theo policy |
+| **Data boundary** | Quy định dữ liệu nào được vào/ra môi trường | Không sao chép PII production về laptop |
+| **Runtime boundary** | Cơ chế tách process và quyền thực thi | Container với hardening, sandboxed runtime, VM |
+| **Blast radius** | Phạm vi bị ảnh hưởng nếu code/credential bị lạm dụng | Một workspace thay vì toàn cluster |
+| **Defense in depth** | Nhiều lớp kiểm soát độc lập, giảm rủi ro khi một lớp thất bại | IAM + network policy + scoped DB role + audit |
 
-Ranh giới phải được thực thi bằng identity, policy, network và hạ tầng. Chỉ đặt tên namespace là dev hoặc staging không tạo ra một ranh giới bảo mật nếu các workload vẫn dùng cùng credential và có thể truy cập mọi network.
+**Một Kubernetes namespace không tự là ranh giới bảo mật đầy đủ.** **Một container không tự là VM.** **Một môi trường remote không tự an toàn chỉ vì nó nằm trong cloud riêng.** Tất cả đều cần cấu hình identity, network, storage, runtime và policy tương ứng.
 
-## Phân loại môi trường theo mức độ tin cậy
+### 2.1. “Chưa tin cậy” là thuộc tính ngữ cảnh
 
-Một cách thực tế là phân loại môi trường dựa trên nguồn mã, loại dữ liệu, quyền và thời gian tồn tại.
+Cùng một commit có thể được xem như:
 
-| Loại môi trường | Mã được chạy | Dữ liệu | Quyền và kết nối |
-| --- | --- | --- | --- |
-| Local development | Mã do developer đang chỉnh sửa | Synthetic hoặc dữ liệu đã làm sạch | Credential cá nhân ngắn hạn; không có quyền production mặc định |
-| Shared development | Mã từ branch đã được kiểm soát theo quy tắc nhóm | Synthetic hoặc dataset đã masking | Network và identity phân vùng theo team/service |
-| Preview từ pull request nội bộ | Mã thay đổi, chưa nhất thiết được merge | Dữ liệu giả lập hoặc fixture giới hạn | Môi trường ngắn hạn, không secret production |
-| Preview từ fork bên ngoài | Mã chưa tin cậy | Không có dữ liệu nội bộ | Runner/sandbox cô lập, không secret và không truy cập mạng nội bộ |
-| CI build/test | Mã commit hoặc pull request | Fixture, test database riêng | Token ngắn hạn, quyền tối thiểu, runner ephemeral |
-| Staging | Mã đã qua gate và artifact đã xác minh | Dữ liệu synthetic/masked hoặc dữ liệu kiểm thử được phê duyệt | Dependency có allowlist, credential riêng |
-| Production | Artifact được promotion | Dữ liệu thật theo phân loại | Quyền tách biệt, approval và audit đầy đủ |
+- **Untrusted input** khi gửi từ fork PR chưa review.
+- **Candidate** khi đã có review nhưng chưa qua security/build checks.
+- **Approved project code** khi đã merge vào nhánh được bảo vệ và đạt policy.
+- **Trusted platform image** chỉ nếu image được build và xác minh theo quy trình riêng.
 
-Không phải mọi pull request đều có cùng mức tin cậy. Mã từ branch của nhân viên có thể được xử lý khác mã từ fork công khai, nhưng vẫn cần bảo vệ token và runner. Mức tin cậy cần dựa trên nguồn, review status, danh tính workflow và policy, không chỉ dựa vào tên branch.
+Ngay cả mã đã merge cũng không hoàn toàn miễn rủi ro: package có thể bị chiếm quyền, script có thể có lỗ hổng, hoặc người có quyền vô tình chạy một lệnh phá hủy. Vì vậy tăng mức tin cậy chỉ **điều chỉnh policy được phép**, không tắt mọi guardrail.
 
-## Cô lập dữ liệu
+### 2.2. Cô lập không đồng nghĩa không kết nối
 
-Dữ liệu thường là tài sản có giá trị cao nhất trong môi trường phát triển. Một môi trường có thể bị xâm nhập mà không gây hậu quả lớn nếu chỉ chứa dữ liệu tổng hợp; ngược lại, một staging cluster có thể trở thành đường rò rỉ nghiêm trọng nếu chứa bản sao đầy đủ của database production.
+Một môi trường phát triển vẫn cần truy cập Git, registry, dependency services và IDE gateway. Mục tiêu là **kết nối đủ cho nhiệm vụ** nhưng có định danh, đích, giao thức, quyền và thời hạn rõ ràng. Ví dụ một test cần PostgreSQL sandbox có thể được phép kết nối `orders-db-dev`, nhưng không được phép truy cập SQL endpoint production hoặc toàn bộ mạng nội bộ.
 
-### Ưu tiên dữ liệu tổng hợp
+## 3. Threat modeling theo hành trình developer
 
-Synthetic data được tạo để phục vụ test và không sao chép bản ghi người dùng thật. Nó có thể mô phỏng quan hệ, phân bố, trạng thái và edge case cần thiết cho ứng dụng. Dữ liệu tổng hợp giúp developer tái tạo tình huống mà không cần truy cập dữ liệu khách hàng.
+Trước khi chọn công nghệ, cần xác định:
 
-Một bộ dữ liệu tốt nên:
+1. **Người và workload nào tham gia?** Developer, IDE server, test process, CI job, template engine, provisioner, package manager.
+2. **Tài sản nào có giá trị?** Code private, token, dữ liệu có phân loại, registry artifacts, mạng nội bộ, secrets, volume, cluster control plane.
+3. **Mã không tin cậy vào ở đâu?** Git pull/fork, package install, plugin editor, post-create script, test fixture, build container, AI-generated command.
+4. **Mã có quyền gì khi chạy?** UID/root, filesystem mounts, network, credentials, API socket, cloud role.
+5. **Có thể vượt ranh giới bằng đường nào?** Read files, network egress, service metadata, shared cache, cross-tenant storage, privileged socket.
+6. **Hậu quả lớn nhất của lỗi là gì?** Mất dữ liệu dev, lộ source, credential production, supply-chain artifact bị sửa, truy cập tenant khác.
+7. **Làm sao phát hiện và giới hạn?** Policy, runtime isolation, egress allowlist, credential leases, audit, quota và cleanup.
 
-- Có schema và quan hệ tương tự dữ liệu ứng dụng cần xử lý.
-- Bao gồm trường hợp bình thường, biên, lỗi và dữ liệu thiếu.
-- Có kích thước phù hợp để test hiệu năng mà không mang dữ liệu thật.
-- Có seed cố định hoặc cơ chế tạo dữ liệu tái lập để test ổn định.
-- Không chứa thông tin có thể liên kết ngược đến cá nhân hoặc khách hàng.
+### 3.1. Bảng tình huống đe dọa
 
-### Masking và tokenization khi cần dữ liệu gần thực tế
+| Điểm vào | Mã/thành phần rủi ro | Tài sản có thể bị ảnh hưởng | Guardrail chủ đạo |
+|---|---|---|---|
+| `npm/pnpm install` | Post-install script từ dependency | File, token, network của installer | Registry policy, review, install không đặc quyền, sandbox |
+| Fork PR chạy CI | Build/test script chưa review | Cloud role, runner host, artifacts | Untrusted job riêng, không privileged secret, token tối thiểu |
+| Dev Container build | Dockerfile/feature script | Build context, host socket, build cache | Review, build isolation, không mount admin token |
+| IDE extension | Plugin có quyền đọc workspace | Source, terminal, credential store | Quản trị extension, quyền và storage tối thiểu |
+| Local debug server | Port mở trên mọi interface | API/test data hoặc remote code endpoint | Bind loopback, gateway xác thực, port TTL |
+| Remote workspace process | Code thực thi trong Pod/VM | Hạ tầng và workspace lân cận | Non-root, isolation boundary, RBAC/network/volume policies |
+| Shared cache/DB | Data collision hoặc quyền chung | Kết quả test và dữ liệu tenant khác | Per-tenant ACL, namespace, quota, kiểm tra isolation |
+| Workspace delete | Cleanup không đầy đủ | Token/volume hoặc cloud resource mồ côi | Resource ID mapping, revoke, reconciliation |
+| Dev gọi API nội bộ | SSRF/tuyến mạng quá rộng | Metadata service/control plane | Network isolation, resource allowlist, token scope |
 
-Trong một số trường hợp, dữ liệu tổng hợp không tái hiện đủ đặc tính production. Khi đó, dữ liệu có thể được masking hoặc tokenization theo quy trình được phê duyệt. Cần chú ý rằng che một vài trường như tên hoặc email chưa chắc làm dữ liệu vô danh. Các trường kết hợp, timestamp, địa chỉ, ID và thuộc tính hiếm có thể cho phép tái nhận diện.
+### 3.2. Ranh giới quan trọng trong kiến trúc
 
-Quy trình đưa dữ liệu vào môi trường phát triển cần:
+~~~mermaid
+flowchart LR
+    U["Developer / SSO"] --> P["IDP Portal & Access API"]
+    P --> POL["Policy / Quota / Approval"]
+    POL --> CP["Trusted workspace control plane"]
+    CP --> W["Workspace: code chưa tin cậy"]
+    W --> G["Approved egress gateway / DNS"]
+    G --> SCM["Source & package registry"]
+    G --> SB["Dev sandbox services"]
+    CP --> IAM["Identity / secret broker"]
+    IAM --> W
+    W --> OBS["Sanitized logs, metrics, audit"]
+    CP --> OBS
+~~~
 
-1. Xác định mục đích và trường dữ liệu thực sự cần dùng.
-2. Phân loại dữ liệu và xác định cơ sở cho phép sử dụng.
-3. Giảm thiểu trường và bản ghi trước khi sao chép.
-4. Mask hoặc token hóa bằng cơ chế được kiểm soát.
-5. Kiểm tra khả năng tái nhận diện và tính toàn vẹn quan hệ.
-6. Giới hạn người dùng, thời gian lưu giữ và khả năng export.
-7. Ghi nhận nguồn dữ liệu, policy version và người phê duyệt.
-8. Xóa hoặc làm mới dataset khi hết mục đích sử dụng.
+Sơ đồ là **kiến trúc tham khảo**, không phải yêu cầu network topology cụ thể. Đường broker → workspace thể hiện việc cấp danh tính hoặc credential có phạm vi qua cơ chế được bảo vệ; **không** có nghĩa broker nên mount admin secret vào môi trường chạy code. Control plane phải thực thi các thao tác đặc quyền bằng principal riêng; workspace chỉ nhận phần capability tối thiểu cho dự án.
 
-Masking phải diễn ra trước khi dữ liệu đi vào môi trường có độ tin cậy thấp. Không dựa vào việc developer tự che dữ liệu sau khi đã tải bản sao production về máy.
+## 4. Ba trục cô lập độc lập nhưng bổ sung nhau
 
-### Tách database và quyền truy cập
+| Trục | Điều cần ngăn | Kiểm soát thường dùng | Ví dụ kiểm chứng |
+|---|---|---|---|
+| **Dữ liệu** | Truy cập/copy/sửa dữ liệu khác scope | Dataset classification, per-tenant ACL, volumes, IAM, encryption, retention | Workspace A không đọc dataset của B |
+| **Mạng** | Truy cập endpoint không cần hoặc phơi dev service | Ingress/egress policy, private DNS, gateway, proxy, firewall, TLS | Pod không đến DB production |
+| **Mã thực thi** | Code chiếm host/cluster hoặc nhận quyền cao | Sandboxed runtime, non-root, no privilege escalation, VM isolation, trusted build | PR job không chạm docker.sock hoặc cloud admin role |
 
-Mỗi môi trường hoặc nhóm nên có database/schema, role và credential riêng theo mức độ cần thiết. Một database dùng chung có thể tiết kiệm chi phí nhưng cần row-level/tenant isolation, schema ownership và giới hạn quyền rõ ràng. Với dữ liệu nhạy cảm hoặc test không tin cậy, database riêng thường dễ chứng minh ranh giới hơn.
+Các lớp kiểm soát hỗ trợ nhưng **không thay nhau**:
 
-Không nên dùng một tài khoản database quản trị cho mọi service và môi trường. Mỗi workload chỉ nên có quyền cần thiết trên schema hoặc database của nó. Credential phải được cấp động hoặc luân chuyển, không commit vào file cấu hình.
+- Chặn egress không ngăn mã đọc file secret đã mount vào container.
+- Container không ngăn việc app sử dụng hợp lệ một credential có quyền xóa database nếu credential đó được cấp quá rộng.
+- Tách database theo schema không bảo vệ khi user SQL có quyền đọc mọi schema.
+- SSO cho IDE không ngăn process bên trong workspace gửi dữ liệu qua mạng nếu egress quá rộng.
+- Mã nguồn chỉ nằm trên VM không bảo đảm bộ backup, logs hoặc artifacts cùng tuân thủ data residency.
 
-### Bảo vệ snapshot, backup và export
+### 4.1. Quyết định theo mức rủi ro
 
-Snapshot production không tự động trở thành dataset phát triển an toàn. Snapshot giữ nguyên dữ liệu, index, metadata và có thể chứa secret hoặc thông tin nhạy cảm. Trước khi restore vào dev/staging cần chạy quy trình masking, kiểm tra quyền và giới hạn truy cập. Backup cần mã hóa, quyền restore riêng và retention rõ.
+Có thể định nghĩa các mức **đề xuất**, rồi ánh xạ vào policy thực tế:
 
-Export dữ liệu từ môi trường phát triển cũng cần được kiểm soát. Một developer có thể vô tình đưa dump database vào artifact hoặc tải lên dịch vụ bên ngoài. Policy nên giới hạn export, kiểm tra kích thước và loại dữ liệu, đồng thời phát hiện secret hoặc dữ liệu nhạy cảm trong repository và artifact.
+| Trust level | Ví dụ | Tài nguyên/credential nên cấp | Đường chạy |
+|---|---|---|---|
+| **Untrusted** | Fork PR, package script chưa qua review, repo ngoài tổ chức | Không secret nhạy cảm, network hạn chế, resource quota chặt | Ephemeral sandbox tách biệt, VM/runtime isolation khi phù hợp |
+| **Internal candidate** | PR nội bộ chưa merge | Test fixtures, registry read nếu cần, không deploy production | Container/CI runner có giới hạn |
+| **Approved dev** | Branch đã review, developer/team được xác minh | Scoped dev resource lease, private registry, dev data | Local container hoặc remote workspace theo policy |
+| **Privileged platform operation** | Provisioning IAM/cloud hoặc production release | Quyền chuyên trách, approval, audit và thời hạn | Backend/workflow đáng tin tách khỏi workspace |
 
-## Quản lý secret và danh tính
+Không được coi những nhãn này là tính năng mặc định của Kubernetes, Git provider hay Backstage. IDP phải xây chính sách nguồn đáng tin, **không cho client tự gửi `trustLevel=approved` để xin đặc quyền**.
 
-Secret thường xuất hiện dưới dạng API token, password database, signing key, certificate hoặc credential cloud. Đặt secret trong file .env, image, command line, log hoặc biến pipeline có thể khiến nó bị đọc bởi người hoặc tiến trình không cần quyền.
+## 5. Cô lập dữ liệu: từ chính sách đến bản ghi và bản sao
 
-Các nguyên tắc:
+### 5.1. Nhận diện dữ liệu trước khi chọn nơi phát triển
 
-- Không commit secret vào repository, kể cả repository private.
-- Dùng secret manager hoặc broker được tổ chức quản lý.
-- Ưu tiên workload identity và credential ngắn hạn thay vì token tĩnh.
-- Tách credential giữa local, preview, CI, staging và production.
-- Cấp scope hẹp theo service, environment và thao tác.
-- Chỉ cấp secret cho job hoặc container cần dùng, trong thời gian cần thiết.
-- Redact secret khỏi log, test report, crash dump và artifact.
-- Thu hồi credential khi runner hoặc environment kết thúc.
-- Audit việc cấp, đọc, rotate và revoke secret.
+| Phân loại ví dụ | Nội dung | Môi trường phát triển phù hợp |
+|---|---|---|
+| **Synthetic/public** | Fixture tự tạo, code public và test data không nhạy cảm | Local/remote có kiểm soát cơ bản |
+| **Internal** | Repository private, tài liệu nội bộ, package nội bộ | Thiết bị/remote được quản lý, quyền team và egress |
+| **Restricted** | Dữ liệu kinh doanh nhạy cảm, hợp đồng, dữ liệu có định danh | Sandbox/region được duyệt, chính sách access/egress chặt |
+| **Highly restricted** | Secrets production, khóa ký, dữ liệu đặc biệt bị ràng buộc | Thường không đưa vào dev workspace; dùng môi trường/chủ thể chuyên biệt nếu được phép |
 
-Đối với pull request từ fork không tin cậy, không cung cấp secret repository hoặc token có quyền ghi. Nếu test cần gọi dependency, hãy dùng mock hoặc dịch vụ test không chứa dữ liệu nội bộ. Không dùng một runner có quyền deploy production để chạy mã chưa được review.
+Đây là **taxonomy minh họa**. Tổ chức phải áp dụng chính sách phân loại dữ liệu và các nghĩa vụ pháp lý thực tế. Không thể xác định một dataset được phép đưa về laptop chỉ vì đã đổi tên file thành `sample.csv`.
 
-## Cô lập mạng
+### 5.2. Ưu tiên dữ liệu tổng hợp có phiên bản
 
-Network isolation giới hạn workload có thể kết nối đến đâu và ai có thể gọi workload. Một môi trường phát triển thường cần truy cập source control, artifact registry, package repository, telemetry và một số dependency. Nó hiếm khi cần truy cập toàn bộ mạng nội bộ hoặc production.
+Một golden path nên dùng:
 
-### Phân đoạn theo môi trường và nhóm
+- **Synthetic fixtures**: bản ghi giả, ID ổn định và tình huống nghiệp vụ đủ đại diện.
+- **Factories/generators**: tạo dữ liệu theo seed đã kiểm soát.
+- **Contract examples**: payload đã loại dữ liệu nhạy cảm, có schema/version.
+- **Mock APIs**: mô phỏng kết quả và trường hợp lỗi quan trọng, không gửi giao dịch thật.
+- **Sandbox-only datasets**: dữ liệu đã được đánh giá classification, owner, TTL và vùng lưu trữ.
 
-Có thể tách network theo:
+**Ẩn danh hóa không phải việc thay một vài tên bằng chuỗi giả.** Dữ liệu có thể bị tái định danh từ thông tin kết hợp hoặc định danh gián tiếp. Nếu cần dữ liệu xuất phát từ production, phải có quy trình đánh giá, biến đổi, kiểm chứng rủi ro, phê duyệt và giám sát phù hợp; không mặc định cho phép copy production database về môi trường phát triển.
 
-- Môi trường: dev, preview, staging, production.
-- Team hoặc tenant: namespace, subnet, project hoặc network segment riêng.
-- Mức tin cậy: PR nội bộ, PR từ fork, CI, runtime.
-- Loại dữ liệu: public, internal, confidential.
-- Vai trò workload: ingress, application, database, management plane.
+### 5.3. Những ranh giới dữ liệu dễ bị bỏ quên
 
-Network policy cần xác định cả ingress và egress. Chặn ingress nhưng để egress mở toàn bộ vẫn cho phép mã độc gọi ra Internet, tải payload hoặc gửi dữ liệu ra ngoài. Chặn egress quá mạnh có thể làm pipeline không cài được dependency. Vì vậy cần allowlist theo domain/service, proxy có kiểm soát hoặc registry nội bộ.
+1. **Git worktree và file chưa push** trong persistent volume.
+2. **Build/cache artifacts** chứa private source hoặc package registry metadata.
+3. **IDE server history, extensions và terminal scrollback**.
+4. **Container volumes, snapshots và backup**.
+5. **Logs/traces** có request body, connection string hoặc PII.
+6. **Object-storage test buckets** và pre-signed URLs.
+7. **Database exports/dumps**, migration backups và shared integration DB.
+8. **Clipboard, download, port forwarding và remote IDE file sync**.
+9. **CI logs, retained artifacts và pipeline cache**.
+10. **Công cụ hỗ trợ/AI coding integration** có thể gửi file, prompt hoặc stack trace ra hệ thống ngoài vùng chính sách.
 
-### Nguyên tắc ingress
+Không đủ để đặt source ở đúng region nếu build cache, logs, backup hoặc artifact mirror lại sao chép dữ liệu sang nơi khác.
 
-- Không công khai endpoint preview nếu không cần thiết.
-- Dùng authentication hoặc access proxy cho môi trường có thể truy cập từ Internet.
-- Chỉ mở port cần thiết và giới hạn nguồn truy cập.
-- Tách ingress nội bộ và công khai.
-- Dùng TLS và certificate lifecycle chuẩn.
-- Tránh cho developer workspace truy cập trực tiếp control plane hoặc management port.
+### 5.4. Chọn cơ chế cô lập dữ liệu
 
-### Nguyên tắc egress
+| Kịch bản | Kiểm soát khuyến nghị | Giới hạn phải biết |
+|---|---|---|
+| DB riêng cho workspace | Instance/user/role riêng, binding và TTL theo workspace ID | Instance vẫn cần backup/cleanup chính xác |
+| DB dùng chung theo schema | Role/ACL per-tenant, test row-level policy nếu cần | Schema name không phải rào bảo mật nếu role quá rộng |
+| Bucket/prefix per-tenant | IAM/ACL theo bucket/prefix, encryption và object lifecycle | Prefix đơn thuần không bảo vệ nếu token có quyền bucket-wide |
+| Persistent workspace volume | Ownership riêng, encryption, access policy, quota | Persistent không có nghĩa được backup |
+| Dependency cache chia sẻ | Read-only/immutable, signed/integrity check, tách trust levels | Writable cache có nguy cơ cache poisoning |
+| CI ephemeral test DB | Scope theo job, synthetic fixtures, dọn sau test | Cleanup thất bại cần reconciliation |
+| Dev logs/trace store | Redaction, per-team access, retention | Metadata nhạy cảm vẫn có thể nằm trong trace labels |
 
-- Chỉ cho phép các dependency cần thiết như source control, package mirror, registry và telemetry endpoint.
-- Chặn truy cập metadata endpoint của cloud từ workload không cần quyền.
-- Hạn chế kết nối đến dải IP nội bộ, control plane, production database và management network.
-- Dùng egress proxy hoặc firewall policy để ghi nhận domain, destination và volume.
-- Giới hạn DNS resolver và ngăn DNS tunneling theo khả năng phát hiện của tổ chức.
-- Kiểm soát truy cập Internet trực tiếp từ CI runner và preview workload.
+### 5.5. Không dùng dữ liệu của một developer làm fixture chung
 
-### NetworkPolicy minh họa
+Trong sandbox nhiều người dùng, một developer có thể reset bảng hoặc chạy migration làm hỏng test người khác. **Quyền và consistency là hai vấn đề riêng**: kể cả mọi người có quyền truy cập, shared state vẫn có thể khiến test flake.
 
-Ví dụ dưới đây mô tả một namespace chỉ nhận traffic từ ingress gateway và chỉ cho phép ứng dụng truy cập database cùng telemetry trong namespace được chỉ định:
+Ưu tiên **per-test schema/tenant**, synthetic fixture có thể tái tạo và quy tắc dọn dẹp bằng resource ID. Nếu phải dùng shared integration environment, cần lịch thay đổi schema, isolation keys, traffic quota, owner và cơ chế khôi phục.
+
+### 5.6. Vòng đời dữ liệu khi suspend, rebuild và delete
+
+- **Suspend workspace:** dừng compute theo policy, nhưng volume, bucket và lease có thể còn tồn tại.
+- **Rebuild:** thay runtime/image; cần xác minh source chưa push, volume mount và phần dữ liệu nào giữ lại.
+- **Delete:** dọn compute, IAM, network, volumes và sandbox resources theo mapping; kiểm tra retention/legal hold.
+- **Restore:** chỉ khi policy và backup thực tế hỗ trợ; không được hứa có backup nếu chưa thiết kế.
+- **Offboarding:** thu hồi quyền, giữ/xóa dữ liệu theo chính sách chứ không tùy tiện xóa lịch sử phục vụ audit.
+
+Một lệnh `Delete workspace` **không phải `Delete service/repository/database production`**. IDP cần hiển thị phạm vi tác động và cảnh báo dữ liệu chưa push khi cần.
+
+## 6. Cô lập mạng: private by default, mở kết nối có chủ đích
+
+### 6.1. Bốn kiểu lưu lượng cần quản lý
+
+| Luồng | Ví dụ | Rủi ro nếu không kiểm soát |
+|---|---|---|
+| **Inbound to workspace** | Developer truy cập browser IDE/SSH, preview port | Người lạ truy cập terminal, dev server hoặc dữ liệu |
+| **Workspace outbound** | Git, registry, package index, DNS, API | Data exfiltration, SSRF, lateral movement |
+| **Workspace → dev resources** | DB/queue/Redis/IdP test, log collector | Đụng nhầm production, tenant khác, quyền quá rộng |
+| **Platform → workspace** | Provisioning, bootstrap, health checks | Control plane truyền secret quá rộng, workspace có thể tấn công ngược |
+
+**Private by default** không có nghĩa chặn tất cả rồi yêu cầu developer mở firewall bằng tay. Golden path nên công bố các **đích đã được hỗ trợ** và tự tạo rule tối thiểu cho project profile hoặc service binding đã được phê duyệt.
+
+### 6.2. Egress policy cần xét cả danh tính và đích
+
+Ví dụ checkout-api local integration cần:
+
+- DNS resolver được phép.
+- Source control/package registry nội bộ.
+- PostgreSQL sandbox `sandbox-db-273` qua TLS nếu profile yêu cầu.
+- Broker queue dev theo binding.
+- Collector telemetry của dev nếu cần.
+
+Nó **không cần**:
+
+- Metadata service của cloud host hoặc control plane.
+- Kubernetes API với service-account admin token.
+- Toàn bộ mạng RFC1918 chỉ vì các dịch vụ dev có địa chỉ private.
+- Bất kỳ cloud account/production endpoint.
+- Internet egress không giới hạn khi chạy mã PR chưa tin cậy.
+
+Kubernetes `NetworkPolicy` tiêu chuẩn chủ yếu kiểm soát **IP/port và selectors**; nó **không tự cung cấp domain/FQDN filtering, HTTP method policy hoặc chặn DNS exfiltration**. Nếu cần kiểm soát theo hostname, HTTP và DLP, phải dùng proxy, egress gateway hoặc giải pháp có khả năng tương ứng, đồng thời xác minh CNI/implementation và tất cả đường egress.
+
+### 6.3. Ingress: IDE và preview URL là những cổng nhạy cảm
+
+Một remote IDE có terminal và filesystem của user. Cần:
+
+- Gateway/SSO có xác thực, authorization theo workspace ID, session timeout và revoke.
+- TLS/hostname validation và chống CSRF/origin abuse phù hợp ứng dụng web.
+- Preview port **private by default**, hạn thời gian và chỉ public khi policy chấp thuận.
+- Không tự publish container ports lên mọi interface.
+- Hạn chế remote debugging endpoints, Java debug, Node inspector và dashboard quản trị.
+- Kiểm tra kết nối từ user đã bị vô hiệu hóa thực sự bị từ chối ở gateway.
+
+Với local Compose, bind service dành riêng cho host vào `127.0.0.1` khi có thể. Với remote, `localhost` là địa chỉ trong workspace, không tự là laptop; dùng gateway/tunnel đã được quản lý thay vì mở cổng IDE công khai để “sửa lỗi”.
+
+### 6.4. DNS, proxy và metadata service
+
+DNS cần được phép để resolve dịch vụ hợp lệ, nhưng DNS cũng có thể là kênh truyền dữ liệu hoặc điểm định tuyến sai. Quy trình bảo vệ có thể bao gồm:
+
+1. Cho phép DNS tới resolver được duyệt, quản lý query/log theo chính sách.
+2. Không cấp arbitrary outbound UDP/TCP chỉ vì cần DNS.
+3. Giới hạn egress tới registry/API bằng gateway có chính sách rõ.
+4. Chặn hoặc hạn chế đường tới metadata API của cloud và các endpoint điều khiển không cần cho workspace.
+5. Áp network + IAM: chặn một route không thay việc thu hồi credential.
+6. Kiểm tra policy cả IPv4/IPv6 và các đường mạng do CNI/host xử lý.
+
+**Chính sách mạng phải được thử theo góc nhìn process thực tế.** Rule được áp vào namespace nào, CNI có enforce không, DNS qua NodeLocal DNSCache hay kube-dns, gateway có bypass được không? Không được khẳng định an toàn chỉ vì YAML tồn tại trong Git.
+
+## 7. Cô lập mã chưa tin cậy: chọn ranh giới thực thi phù hợp
+
+### 7.1. Những nơi mã tự chạy
+
+Khi developer mở một repository, không chỉ file `src/main.ts` được chạy. Mã có thể thực thi qua:
+
+- Package post-install scripts.
+- Dev Container `postCreateCommand`, features hoặc Dockerfile `RUN`.
+- Shell aliases, project tasks, Makefile, build plugins.
+- Unit/integration tests.
+- IDE extensions, language server, debugger hooks.
+- Lệnh do tài liệu README, issue hoặc AI coding agent đề xuất.
+- CI workflows, code generation, migrations và IaC scripts.
+
+**Một file hướng dẫn có thể chứa lệnh nguy hiểm**; không tự chạy command từ nguồn chưa đánh giá chỉ vì nó nằm trong tài liệu của repository. Với agent hỗ trợ lập trình, nội dung source/docs và output của tool là dữ liệu cần xử lý theo mức tin cậy phù hợp, không được trở thành chỉ thị tự nâng quyền hoặc xuất secret.
+
+### 7.2. Phân biệt container, sandboxed runtime và VM
+
+| Phương án | Ranh giới chính | Lợi ích | Giới hạn |
+|---|---|---|---|
+| Process native trên laptop | User account, OS permissions | Nhanh, debugger dễ dùng | Code cùng user có thể thấy nhiều file/token |
+| Container thường | Linux namespaces, cgroups, capabilities, seccomp theo cấu hình | Đóng gói toolchain, cô lập tương đối | Chia sẻ host kernel; mount/socket/privilege có thể phá ranh giới |
+| Hardened/sandboxed container runtime | Boundary tăng cường theo runtime | Giảm tác động một số lỗi kernel/syscall | Tương thích, hiệu năng, cấu hình và threat model tùy runtime |
+| VM/microVM theo workspace/job | Kernel/VM riêng | Cô lập mạnh hơn cho multi-tenant code có rủi ro | Chi phí, startup, patching và storage |
+| Remote service được quản lý | Phụ thuộc cơ chế của provider | Giảm công vận hành một số lớp | Phải kiểm chứng trách nhiệm shared responsibility |
+
+Không có công cụ nào tự bảo đảm “chạy mã độc an toàn tuyệt đối”. Với fork PR công khai hoặc multi-tenant không tin cậy, nhiều tổ chức cần **VM/microVM hoặc sandbox có ranh giới mạnh hơn container mặc định**. Với dev repo nội bộ và sandbox không có secret nhạy cảm, một container được harden có thể đủ theo policy.
+
+### 7.3. Các thuộc tính hardening thường gặp
+
+- Chạy **non-root** khi image và workflow hỗ trợ.
+- Không dùng `privileged: true` hoặc `--privileged` theo mặc định.
+- Không cho container `allowPrivilegeEscalation` khi không cần.
+- Hạn Linux capabilities, seccomp/AppArmor/SELinux phù hợp runtime.
+- Read-only root filesystem cho các phần có thể bất biến; workspace/tmp writable trên mount có quota.
+- Hạn process/file descriptors, CPU/RAM/PID/IO và disk quotas.
+- Không mount `/var/run/docker.sock` hoặc host filesystem nhạy cảm nếu không có yêu cầu/phương án được quản trị.
+- Không cung cấp kubeconfig/cloud admin credential/control-plane token cho code của dự án.
+- Cập nhật kernel, runtime, base images và IDE server theo lịch bảo mật.
+- Cách ly registry cache và network giữa các cấp độ tin cậy.
+
+**Hạn chế thực tế:** Development cần debugger, hot reload, package installation, filesystem write và đôi khi containerized tests. Khi một workload cần quyền đặc biệt, hãy dùng **profile riêng có rủi ro được chấp thuận**, thay vì nới cấu hình chung cho mọi workspace.
+
+### 7.4. Repository đáng tin và artifact đáng tin là hai khái niệm khác nhau
+
+Một dependency có source mở hoặc được dùng phổ biến không tự chứng minh package release tương ứng đáng tin. Security baseline nên xét:
+
+1. Approved source/registry.
+2. Lockfile và integrity hashes.
+3. Signature/provenance/attestation khi có hỗ trợ và policy yêu cầu.
+4. Scan dependency/container, ưu tiên mức độ rủi ro thực tế.
+5. Review thay đổi script, binary, build plugin và transitive dependencies.
+6. Quy trình update có kiểm thử; không “pin mãi một image cũ” rồi coi là an toàn.
+
+Không buộc developer chạy cài package bằng quyền root chỉ để tránh lỗi permission; cần thiết kế image/volume ownership đúng.
+
+## 8. Thiết kế local development với giới hạn rõ ràng
+
+Một local environment có thể dùng toolchain native hoặc Dev Container + Compose. Lựa chọn phụ thuộc vào OS, kiến trúc CPU, offline, performance và data policy.
+
+### 8.1. Phân biệt các vùng trên laptop
+
+| Vùng | Nội dung | Rủi ro cần giảm |
+|---|---|---|
+| Host user home | SSH key, browser session, cloud credential helper, tài liệu | Mã trong container không nên đọc toàn bộ |
+| Project workspace | Source, lockfile, build cache, tests | Chỉ mount repo cần thiết và đúng quyền |
+| Dev container filesystem | Runtime/toolchain và file tạm | Không embed secret trong image/layer |
+| Docker engine/socket | Khả năng quản lý container, volumes, mounts | Socket thường có đặc quyền host rất lớn |
+| Local DB volume | Synthetic test data và schema | Không dùng dữ liệu production hoặc auto-delete bừa bãi |
+| Network ports | DB, dev server, debugger | Bind loopback; không public theo mặc định |
+
+### 8.2. Compose development-only minh họa
 
 ~~~yaml
+# compose.dev.yaml - ví dụ local, không dùng cho production
+services:
+  postgres:
+    image: postgres:16.6
+    environment:
+      POSTGRES_DB: checkout_local
+      POSTGRES_USER: checkout_dev
+      POSTGRES_PASSWORD: local-example-only
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - checkout_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U checkout_dev -d checkout_local"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - dev_internal
+
+networks:
+  dev_internal:
+    internal: true
+
+volumes:
+  checkout_db:
+~~~
+
+Các image tag và giá trị là **minh họa**, cần kiểm tra version/kiến trúc/lỗ hổng trước khi triển khai thực tế. Mật khẩu trên chỉ phù hợp **database local cô lập với dữ liệu tổng hợp**, không phù hợp remote, CI dùng chung, staging hoặc production. Một Compose network với `internal: true` giúp hạn một số đường tới mạng ngoài, nhưng **không phải ranh giới bảo mật độc lập** nếu host, port publish, container có quyền hoặc network ngoài được cấu hình khác.
+
+Ngoài ra:
+
+- `pg_isready` kiểm tra server sẵn sàng kết nối, không chứng minh migration/fixture đầy đủ.
+- `docker compose down` thường không xóa named volume; reset dữ liệu phải có xác nhận và scope rõ.
+- Docker socket hoặc quyền quản trị container của host có thể cho phép tác động lớn ngoài riêng database.
+- Nếu ứng dụng chạy trong container cùng network, dùng DNS tên service `postgres:5432`, không dùng `127.0.0.1:55432` của host.
+- Có thể bổ sung các giới hạn resources, user và filesystem theo engine/profile thực tế; không áp cứng một cấu hình khi image database cần ghi nhiều thư mục hoặc cần UID cụ thể.
+
+### 8.3. Dev Container không nên được nhận quyền host mặc định
+
+~~~json
+{
+  "name": "checkout-api-dev",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
+  "remoteUser": "node",
+  "postCreateCommand": "corepack enable && pnpm install --frozen-lockfile",
+  "forwardPorts": [3000],
+  "customizations": {
+    "vscode": {
+      "extensions": ["dbaeumer.vscode-eslint"]
+    }
+  }
+}
+~~~
+
+Đây là **ví dụ cú pháp Dev Containers**, không phải một môi trường bảo mật hoàn chỉnh. Cần xác minh image thực sự có user `node`, runtime/package manager tương thích với project, quyền workspace, architecture và source image đáng tin. `remoteUser` **không bảo đảm mọi process trong container đều chạy non-root**, đặc biệt trong build/setup steps, và không thay thế runtime security policy.
+
+Với một Dev Container:
+
+- Không mount host credential directory, home hoặc socket container engine chỉ để tiện.
+- Không đặt secret vào `postCreateCommand`, Dockerfile `ARG` hoặc build cache.
+- Nếu phải chạy Docker-in-Docker hay Testcontainers, dùng profile riêng có đánh giá quyền và phương án cô lập.
+- Các forwarded ports nên private, có ACL/timeout khi làm việc từ xa.
+- Không coi extensions hoặc post-create scripts từ repo là mã đã tin cậy trước khi review.
+
+### 8.4. Local chỉ là một lựa chọn khi policy cho phép
+
+Nếu dự án dùng dataset bị hạn chế sao chép, **không được thay việc cấp remote sandbox bằng cách tải bản sao production về laptop**. Portal nên giải thích vì sao local bị hạn chế và hướng tới workspace trong region được duyệt, có cấu hình egress và identity phù hợp. Nếu developer cần offline, có thể cung cấp synthetic fixtures/contract tests để chạy local mà không đưa dữ liệu nhạy cảm ra khỏi vùng kiểm soát.
+
+## 9. Remote workspace: tách control plane, identity và quá trình chạy code
+
+Remote workspace thường giúp chuẩn hóa toolchain, cấp máy mạnh và giữ dữ liệu trong vùng được phép. Nhưng vì nó thực thi mã do developer, build tool hoặc package cung cấp, **workspace phải được xem là một vùng thực thi có rủi ro thấp hơn control plane**.
+
+### 9.1. Thiết kế những lớp cô lập
+
+| Lớp | Trách nhiệm | Ranh giới bảo vệ |
+|---|---|---|
+| **IDP Portal / Workspace API** | Xác thực, chọn profile, quota, tạo/yêu cầu xóa | Không chạy shell scripts của repository |
+| **Provisioner/scheduler** | Chọn cluster/VM, tạo volume/network/workspace | Identity quản trị không được đưa vào workspace |
+| **IDE gateway** | Phiên kết nối user, port forwarding | Chỉ user có quyền truy cập đúng workspace |
+| **Workspace runtime** | Chạy editor, compiler, tests, app dev | Non-root, sandbox isolation, resource limits |
+| **Secret/credential broker** | Cấp token có hạn theo user/workload/scope | Không xuất master credential trong Pod/image |
+| **Data sandbox** | DB, queue, bucket thử nghiệm theo tenant | IAM/ACL, network, data classification |
+| **Observability/audit** | Theo dõi provision/access/denial/cleanup | Không log raw tokens hoặc source nhạy cảm không cần |
+
+Không để workspace gọi trực tiếp cloud provisioning API bằng role admin có quyền tạo/xóa mọi resource. Developer có thể yêu cầu self-service API tạo database sandbox, nhưng **backend đáng tin** mới thực thi thao tác với policy, approval và audit phù hợp.
+
+### 9.2. Scope identity theo workspace và dự án
+
+Một model hợp lý:
+
+1. Người dùng đăng nhập SSO để mở portal/IDE.
+2. Workspace được cấp **workload identity riêng**, không dùng chung giữa mọi người.
+3. Principal đó chỉ được đổi lấy credential ngắn hạn cho những dev resources đã được cấp quyền.
+4. Workspace không có credential của provisioning control plane.
+5. Khi user chuyển team, workspace hết hạn hoặc bị xóa, broker và resource kiểm tra lại quyền, thu hồi khi có thể.
+6. CI job, preview environment và developer workspace **không chia sẻ** cùng principal chỉ vì cùng repository.
+
+Nếu runtime cho phép process tự đọc mọi token của workspace, mã chưa tin cậy chạy trong workspace có thể **sử dụng quyền của chính workspace**. Do đó identity cần scope đủ thấp cho mã đó; nếu phải xử lý công việc có đặc quyền, chạy qua trusted backend hoặc môi trường thực thi tách biệt, không chỉ đặt secret trong file ẩn.
+
+### 9.3. Remote workspace phải có vòng đời an toàn
+
+| Trạng thái | Việc cần bảo đảm |
+|---|---|
+| **REQUESTED/VALIDATING** | Repo/profile/region/user/quota/trust level được xác minh |
+| **PROVISIONING** | Tạo runtime, volume, network và identity có owner/ID |
+| **BOOTSTRAPPING** | Chạy setup dưới quyền bị giới hạn; không nhận production secrets |
+| **READY** | IDE kết nối được, task smoke checks đạt, guardrails đang enforce |
+| **SUSPENDING** | Xử lý process, leases, dữ liệu cần giữ theo policy |
+| **SUSPENDED** | Không mặc nhiên còn quyền network/token; volume có retention rõ |
+| **RESUMING/REBUILDING** | Re-evaluate policy, quyền, source chưa push và image version |
+| **DELETING** | Revoke identities, đóng tunnel, xử lý volume, sandbox, cache |
+| **DELETED** | Cleanup đã được xác minh, ngoại lệ retention có ghi nhận |
+
+Một lần tạo Pod thành công chưa chứng minh network policy áp đúng hoặc IDE chỉ nhận kết nối đã xác thực. Một lần xóa Pod thành công chưa chứng minh token, volume, load balancer và managed sandbox đã biến mất.
+
+### 9.4. Multi-tenant: chia sẻ cluster không có nghĩa chia sẻ mọi quyền
+
+Nếu nhiều team dùng chung cluster, cần xét:
+
+- Workspace/tenant identity và Kubernetes service account khác nhau trong phạm vi policy.
+- Không tự mount API token; chỉ workload có nhu cầu thực mới nhận.
+- NetworkPolicy/egress gateway bảo vệ đường tới service khác và control plane.
+- Volume/PVC ownership và access mode phù hợp; không gắn PVC của team khác.
+- Pod Security Admission/admission policies cho các trường hợp privileged, hostPath, hostNetwork, capabilities.
+- Resource requests/limits, namespace quota, node isolation hoặc VM boundary khi rủi ro cao.
+- Node/pod runtime, kernel patch, storage/backup và các đường host-level access.
+- Quyền xem logs, exec và port-forward tại Kubernetes API.
+
+**Namespace, labels và tên workspace chỉ là metadata nếu policy không thực thi.** Một `workspace_id` trong tên PVC không tự ngăn người có quyền storage admin đọc volume. Cần đo khả năng cô lập bằng thử nghiệm có kiểm soát.
+
+## 10. Ví dụ Kubernetes: hardening Pod thực thi code dự án
+
+Ví dụ dưới đây **minh họa những thuộc tính chính**, không phải manifest deploy được ngay. Nhiều khả năng cần điều chỉnh image, storage, UID, gateway, service account, registry và chính sách của cluster.
+
+### 10.1. Pod SecurityContext và tài nguyên
+
+~~~yaml
+# Pod tối giản minh họa cho remote workspace, không phải cấu hình production.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: checkout-workspace-example
+  namespace: dev-workspaces
+  labels:
+    app: dev-workspace
+    workspace-id: ws-174
+spec:
+  serviceAccountName: workspace-runtime
+  automountServiceAccountToken: false
+  securityContext:
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: workspace
+      image: registry.example.org/dev/node-api:reviewed-example
+      command: ["sleep", "infinity"]
+      resources:
+        requests:
+          cpu: "500m"
+          memory: "1Gi"
+        limits:
+          cpu: "2"
+          memory: "4Gi"
+      securityContext:
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - name: workspace-data
+          mountPath: /workspace
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: workspace-data
+      persistentVolumeClaim:
+        claimName: checkout-workspace-174
+    - name: tmp
+      emptyDir: {}
+~~~
+
+**Giới hạn ví dụ cần hiểu:**
+
+- Image, namespace, service account và PVC phải tồn tại; các chuỗi chỉ là placeholder.
+- `sleep infinity` **không khởi động IDE** hay chứng minh Pod READY; trong hệ thống thật cần editor server, probes, gateway và bootstrap đã review.
+- Image phải hoạt động với UID 10001, `readOnlyRootFilesystem` và mount writable đúng đường; một số công cụ cần thêm volume cache/home.
+- `fsGroup` ảnh hưởng quyền volume tùy storage driver và policy; không tự đảm bảo isolation hay encryption.
+- `automountServiceAccountToken: false` giúp tránh mount token Kubernetes mặc định; nếu cần workload identity riêng phải dùng phương thức projection/federation được thiết kế, không mở quyền cluster-admin.
+- `RuntimeDefault` và `drop: ALL` là các lớp hardening, **không thay thế** VM/sandbox isolation khi chạy mã đặc biệt không đáng tin.
+- Giới hạn CPU/RAM chưa giải quyết disk/PID/network quota hoặc tenancy ở tầng host.
+- Image tag có thể mutable; để kiểm soát content cần image digest/provenance và chiến lược update.
+
+### 10.2. Vì sao không dùng đặc quyền để sửa lỗi toolchain?
+
+Một số developer muốn chạy Docker engine bên trong workspace, dùng debugger đặc biệt hoặc mount FUSE. Phản ứng sai là đổi mọi workspace thành `privileged: true`, mount Docker socket của node và cấp role admin.
+
+Lựa chọn cần đánh giá:
+
+1. Cấp **remote build service** tách khỏi workspace, có API và quyền hạn chế.
+2. Dùng **rootless builder/buildkit** hoặc tool phù hợp nếu tính năng được hỗ trợ.
+3. Chạy tests cần container trong **sandbox VM/microVM riêng**.
+4. Dùng ephemeral integration service do provisioner đáng tin cấp.
+5. Nếu bắt buộc privileged profile, tách node/tenant, giới hạn người dùng, tài nguyên, audit và thời hạn.
+
+Không hứa mọi phương án đều tương thích với Testcontainers hay tất cả filesystem drivers; phải thử theo project type và threat model.
+
+## 11. Ví dụ Kubernetes NetworkPolicy: mặc định chặn và chỉ mở đích cần thiết
+
+Một NetworkPolicy nên xuất phát từ **luồng ứng dụng cần**, không phải sao chép một manifest cho mọi project.
+
+### 11.1. Ví dụ ingress deny-all và egress có chọn lọc
+
+~~~yaml
+# Ví dụ để đọc và tùy chỉnh; CNI phải hỗ trợ/enforce NetworkPolicy.
+# Namespace/pod labels phải khớp thực tế, DNS topology có thể khác.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: order-api-default
-  namespace: team-commerce-dev
+  name: checkout-workspace-allow-minimal-egress
+  namespace: dev-workspaces
 spec:
   podSelector:
     matchLabels:
-      app: order-api
+      app: dev-workspace
   policyTypes:
     - Ingress
     - Egress
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              platform.example/role: internal-ingress
-      ports:
-        - protocol: TCP
-          port: 8080
+  ingress: []
   egress:
     - to:
         - namespaceSelector:
             matchLabels:
-              platform.example/role: database
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
       ports:
+        - protocol: UDP
+          port: 53
         - protocol: TCP
-          port: 5432
+          port: 53
     - to:
         - namespaceSelector:
             matchLabels:
-              platform.example/role: telemetry
+              environment: development
+          podSelector:
+            matchLabels:
+              app: postgres-sandbox
       ports:
         - protocol: TCP
-          port: 4317
+          port: 5432
 ~~~
 
-Đây là ví dụ minh họa cho Kubernetes NetworkPolicy. Hành vi thực tế phụ thuộc CNI và policy engine. Cần kiểm tra DNS, egress proxy, health check và các dependency cần thiết; không sao chép manifest mà không xác minh label selector và phạm vi network của cluster.
+Ví dụ **không đủ để workspace hoạt động đầy đủ**: chính sách đang chặn mọi ingress, nên phải có **rule riêng cho IDE gateway được xác thực**. Nó cũng chưa cho Git, registry, broker hoặc API cần cho bootstrap đi ra; các đích này cần được thêm thông qua egress gateway/proxy hoặc quy tắc có kiểm soát khác.
 
-## Cô lập mã chưa tin cậy
+Cẩn thận các điểm kỹ thuật:
 
-Mã chưa tin cậy có thể đến từ pull request, fork, plugin, script build, package install hook, notebook hoặc công cụ do developer tải về. Khi thực thi, mã có thể đọc file, biến môi trường, socket, credential hoặc network mà tiến trình có quyền truy cập.
+- NetworkPolicy là cơ chế **allow hợp nhất**: nhiều policy chọn cùng Pod có thể cộng các luồng được phép; một rule deny-all không phủ định allow từ policy khác.
+- CNI phải thực thi NetworkPolicy; không phải mọi cluster/network path đều có cùng behavior.
+- Label `k8s-app: kube-dns` có thể không đúng với DNS Pod của cluster; NodeLocal DNSCache có đường DNS khác. Test theo triển khai thật.
+- `namespaceSelector` và `podSelector` trong cùng một phần tử `to` biểu thị điều kiện kết hợp; tách thành hai phần tử có thể làm phạm vi rộng hơn dự định.
+- Standard NetworkPolicy không tự chặn lưu lượng qua hostNetwork/metadata API hoặc các đường bypass tùy CNI/configuration.
+- Một rule cho DNS không chống mọi kênh DNS tunneling; cần threat model bổ sung.
+- Không coi NetworkPolicy là lớp AuthN/AuthZ hoặc mTLS. Database vẫn cần role và credential tối thiểu.
 
-### CI runner cần ephemeral và có quyền tối thiểu
+### 11.2. Kiểm chứng bằng phép thử dương và âm
 
-Runner cho mã không tin cậy nên được tạo cho từng job hoặc nhóm job có cùng mức tin cậy, sau đó bị hủy. Runner không nên tái sử dụng workspace, cache nhạy cảm hoặc credential giữa các repository/tenant khác nhau.
+Sau khi cấp workspace, team nên chạy **network acceptance tests** từ chính namespace/pod/process đã áp policy:
 
-Các kiểm soát cần có:
+| Test | Kết quả mong đợi |
+|---|---|
+| Resolve tên DB sandbox được cấp | Thành công qua resolver được duyệt |
+| Kết nối tới DB sandbox với role dev hợp lệ | Thành công và chỉ đúng quyền |
+| Kết nối tới DB của tenant khác | Bị từ chối bởi network hoặc IAM |
+| Kết nối tới production DB | Bị từ chối |
+| Truy cập Kubernetes control plane từ workspace không cần API | Bị từ chối hoặc không có credential/quyền |
+| Truy cập public endpoint không thuộc allowlist | Bị chặn theo policy có hiệu lực |
+| Gateway đã xác thực mở IDE workspace | Được phép |
+| Người dùng khác mở IDE workspace | Bị từ chối tại gateway |
 
-- Runner ephemeral hoặc workspace sạch sau mỗi job.
-- Không mount Docker socket hoặc container runtime socket vào job không tin cậy.
-- Không chạy privileged container trừ trường hợp có đánh giá và ranh giới mạnh hơn.
-- Không mount host path, SSH agent hoặc thư mục credential của worker.
-- Chạy bằng user không phải root khi khả thi.
-- Giới hạn CPU, memory, process count, disk, thời gian và network.
-- Dùng seccomp, AppArmor/SELinux hoặc cơ chế tương đương theo nền tảng.
-- Không cấp token deploy, signing key hoặc secret production cho pull request chưa tin cậy.
-- Tách cache theo trust boundary; không để mã ngoài ghi cache được mã nội bộ sử dụng.
-- Cập nhật runner image và pin toolchain/dependency.
+Nên lưu version policy/CNI, namespace, Pod identity, test result và timestamp. Nếu test **không thể thực hiện**, báo `UNKNOWN` thay vì khẳng định an toàn. Khi một phép thử bị chặn vì sandbox chưa cấp, phân biệt lỗi test setup với một policy denial thật.
 
-### Container không mặc nhiên là sandbox mạnh
+### 11.3. Network policy phải gắn với resource lifecycle
 
-Container chia sẻ kernel host. Namespace và cgroup giúp cô lập process, filesystem view và tài nguyên, nhưng một lỗ hổng kernel hoặc cấu hình privileged có thể vượt ranh giới. Vì vậy, container phù hợp cho nhiều workload tin cậy có kiểm soát, nhưng mã thực sự không tin cậy hoặc có rủi ro cao có thể cần một ranh giới mạnh hơn.
+Quyền mạng có thể được cấp theo binding: workspace `ws-174` chỉ được kết nối database `sandbox-db-273`. Khi binding hết hạn hoặc workspace bị xóa, provisioner phải thu hồi rule/gateway permission tương ứng, tránh để lại egress rộng cho workspace tái sử dụng hoặc bị đổi owner.
 
-Các lựa chọn:
+Không nên dựa chỉ vào selector chung `app: dev-workspace` nếu các tenant cần mạng khác nhau; có thể dùng labels/policies hoặc namespace riêng theo tenant và mapping nguồn đáng tin. Labels không được để code của workspace tự thay đổi để leo thang quyền.
 
-| Cơ chế | Đặc điểm | Khi cân nhắc |
-| --- | --- | --- |
-| Container rootless | Giảm quyền daemon/runtime và user trong container | Build/test thông thường, giảm tác động của lỗi cấu hình |
-| Container với seccomp và MAC | Giới hạn syscall và hành vi truy cập | Workload cần sandbox bổ sung trên host dùng chung |
-| gVisor hoặc sandbox runtime tương tự | Thêm lớp cách ly syscall/kernel interface | Job không tin cậy cần cách ly mạnh hơn container thường |
-| Kata Containers | Container chạy trong lightweight VM boundary | Workload cần kernel boundary riêng nhưng vẫn muốn giao diện container |
-| Ephemeral VM/microVM | Kernel và hệ điều hành guest riêng, hủy sau job | Fork công khai, plugin hoặc build có rủi ro cao |
+## 12. CI và pull request: ranh giới giữa kiểm tra mã và quyền release
 
-Lựa chọn phụ thuộc threat model, hiệu năng, khả năng vận hành và mức độ tin cậy của runtime. Không có công nghệ sandbox nào loại bỏ nhu cầu giới hạn secret, network, resource và quyền truy cập.
+Pipeline là một môi trường phát triển/tự động hóa có khả năng chạy mã từ repository. **Không nên cấp mọi secret chỉ vì job tên là `test`.**
 
-### Không chia sẻ trạng thái giữa job không cùng mức tin cậy
+### 12.1. Phân loại workflow theo mức tin cậy
 
-Cache package, build artifact tạm, workspace và daemon có thể chứa dữ liệu từ job trước. Nếu job không tin cậy ghi vào cache dùng chung cho job tin cậy, nó có thể thay package hoặc file build để thực thi mã độc ở lần sau. Cache key cần gắn với repository, trust level, toolchain và dependency lock; cache từ fork không được tự động dùng như cache có thẩm quyền cho nhánh protected.
+| Workflow | Code được chạy | Quyền nên có |
+|---|---|---|
+| **PR từ fork chưa review** | Untrusted source/scripts/dependencies | Không production secret, artifact test tạm, network hạn chế |
+| **PR nội bộ chưa merge** | Candidate code | Chỉ registry/test scopes cần thiết; không production deploy |
+| **Protected branch CI** | Code qua review và policy | Build/release capabilities tối thiểu, có điều kiện |
+| **Deployment workflow** | Artifact được duyệt | Credential được cấp theo environment và approval |
+| **Infrastructure provisioning** | IaC có tác động môi trường | Principal chuyên trách, policy, kế hoạch/approval, audit |
 
-Tương tự, không tái sử dụng VM/runner giữa tenant nếu chưa xóa sạch disk, process, credential, network namespace và cache. Cách an toàn đơn giản nhất là hủy môi trường sau job và tạo môi trường mới cho job tiếp theo.
+Một workflow có thể có nhiều job cấp độ tin cậy khác nhau. Các job cần truyền **artifact có provenance và policy checks**, không truyền private token hoặc filesystem state chứa secret cho job không đáng tin.
 
-## Cô lập môi trường local và remote development
+### 12.2. Federation không cứu trust policy quá rộng
 
-Local development cần giảm việc sử dụng dữ liệu và credential production. Developer nên dùng:
+OIDC/STS giúp CI đổi danh tính job lấy session credential ngắn hạn, tránh cloud key dùng chung. Nhưng nếu cloud trust policy chấp nhận mọi repository, branch hoặc PR event, mã chưa tin cậy vẫn có thể nhận quyền nguy hiểm.
 
-- Dataset synthetic hoặc fixture đã được phê duyệt.
-- Credential riêng cho dev, có thời hạn và scope giới hạn.
-- Local service/container không chứa secret thật.
-- Proxy hoặc VPN có policy thay vì kết nối tùy ý đến mọi subnet.
-- Secret manager tích hợp với identity người dùng.
-- Toolchain và dependency được pin để tái lập.
+Phải ràng buộc:
 
-Remote development workspace có thể cung cấp môi trường nhất quán trên cloud. Nó cũng tạo ra tài nguyên cần bảo vệ: source code, terminal, SSH session, token và network path. Cần xác thực mạnh, mã hóa kết nối, phân quyền theo repository/team, idle timeout, audit và cleanup khi người dùng rời nhóm. Workspace không nên có quyền production chỉ vì nó chạy trong cloud nội bộ.
+- Trusted issuer và audience.
+- Repository/workflow/environment identity phù hợp với chính sách của provider.
+- Protected ref hoặc release event cho privileged action.
+- Role scope và target resource cụ thể.
+- TTL, approval và audit.
 
-Nếu dùng shared dev cluster, cần phân vùng namespace, quota, network policy, service account, secret và storage. Một namespace riêng không thay thế được kiểm soát cluster-level: quyền tạo privileged pod, hostPath, hostNetwork hoặc cluster-scoped resource phải được giới hạn.
+**Job có quyền xin OIDC token chưa tự có quyền cloud**; role/trust policy mới quyết định. Tương tự, “token chỉ sống 15 phút” chưa đủ nếu role có quyền xóa production trong 15 phút đó.
 
-## Tách môi trường phát triển khỏi production
+### 12.3. Cache và artifact poisoning
 
-Tách biệt cần thể hiện ở nhiều mặt:
+Một đường tấn công hay bị bỏ quên là mã untrusted ghi artifact/cache được job trusted dùng lại:
 
-| Lớp | Development/Preview | Production |
-| --- | --- | --- |
-| Identity | Dev workload identity và user role | Production workload identity riêng |
-| Secret | Secret riêng, ngắn hạn, dữ liệu test | Secret production trong vault/broker với approval và audit |
-| Network | Allowlist dependency; chặn đường vào production | Network policy theo kiến trúc vận hành |
-| Data | Synthetic hoặc masked | Dữ liệu nghiệp vụ theo classification |
-| CI/CD | PR/test job không có quyền production | Promotion job có gate và quyền riêng |
-| Runtime | Quota và giới hạn chi phí; có thể ephemeral | SLO, capacity và change management |
-| Observability | Telemetry test, không lộ dữ liệu nhạy cảm | Retention, access và alert theo policy |
-| Lifecycle | TTL, auto cleanup, owner review | Decommission riêng, có approval |
+1. PR job chạy build script chưa review.
+2. Job ghi binary hoặc dependency cache bằng một key được các job khác đọc.
+3. Trusted release job tái sử dụng cache/artifact mà không xác minh nguồn.
+4. Artifact có thể bị sửa trước khi ký/đưa vào registry.
 
-Không dùng cùng cloud role hoặc service account cho dev và production. Không cho phép dev runner assume role production chỉ bằng cách đổi biến môi trường. Promotion cần một workflow được bảo vệ, xác minh artifact và cấp credential đúng thời điểm.
+Guardrail:
 
-## Thiết kế Golden Path và profile an toàn trong IDP
+- Tách cache giữa untrusted/trusted contexts hoặc dùng cache immutable có kiểm tra integrity.
+- Trusted build tạo artifact từ source/revision được duyệt, không tái dùng output untrusted làm đầu vào có đặc quyền.
+- Kiểm tra provenance/checksum/signature theo policy.
+- Không để job PR chỉnh workflow configuration/release artifacts mà job privileged tự tin dùng.
+- Giới hạn write permissions, runner isolation và lifetime.
 
-IDP có thể cung cấp profile theo mức tin cậy thay vì bắt developer tự cấu hình từng lớp bảo vệ:
+### 12.4. CI runner cũng cần cô lập thực thi
 
-- **Local profile:** synthetic data, local dependencies, không có quyền production.
-- **Shared development profile:** namespace/team riêng, quota, network policy và secret dev.
-- **Preview untrusted profile:** ephemeral sandbox, không secret nội bộ, egress allowlist và TTL ngắn.
-- **CI trusted profile:** runner ephemeral, quyền đọc source và ghi artifact theo scope.
-- **CI untrusted profile:** runner cách ly mạnh, không token có quyền, network hạn chế và cache riêng.
-- **Staging profile:** artifact đã xác minh, data masked/synthetic, identity và network riêng.
+Nếu nhiều job không tin cậy chạy trên cùng runner host hoặc container runtime, phải xem xét **cross-job isolation, credential cleanup, temp files, network, Docker socket, shared caches và kernel vulnerabilities**. Ephemeral runner hoặc VM per-job có thể giảm residual state, nhưng vẫn cần cấu hình host/image và cleanup đúng.
 
-Mỗi profile cần công bố:
+**CI test success không chứng minh code an toàn**, và scan thành công không bảo đảm mã không có hành vi nguy hiểm. Điều quan trọng là giảm quyền của code ở mỗi giai đoạn và kiểm tra trước khi nâng quyền release.
 
-- Mức tin cậy và loại mã được phép chạy.
-- Loại dữ liệu được phép sử dụng.
-- Ingress/egress được phép.
-- Identity và secret có thể nhận.
-- Resource quota, timeout và TTL.
-- Các kiểm tra bắt buộc.
-- Log/audit được thu thập và thời hạn lưu.
-- Owner, cách hỗ trợ và quy trình ngoại lệ.
+## 13. Secrets, credentials và quyền truy cập theo tác vụ
 
-Ví dụ hợp đồng môi trường preview:
+Một môi trường có thể có network isolation tốt nhưng vẫn bị compromise nếu mọi code được phát access key có quyền rộng. Nên áp:
+
+1. **Human SSO/MFA** để đăng nhập IDE/portal.
+2. **Per-workspace/job identity** để lấy credential đúng môi trường.
+3. **Just-in-Time (JIT) grants** cho thao tác cần, có TTL và policy.
+4. **Resource-level authorization** tại DB, registry, queue và cloud API.
+5. **Secret delivery an toàn** qua broker/agent/SDK/credential helper; không hiển thị trong catalog.
+6. **Revocation và offboarding** được xác minh ở resource, không chỉ cập nhật UI.
+7. **Audit** nối principal → scope → lease → resource → outcome.
+
+### 13.1. So sánh ba phương án
+
+| Phương án | Lợi ích | Rủi ro |
+|---|---|---|
+| Shared static credential | Setup ban đầu đơn giản | Không truy vết user, rất khó revoke triệt để |
+| Per-user long-lived token | Truy vết tốt hơn | Rò rỉ lâu dài, credential trên laptop/image |
+| Scoped temporary credential/workload identity | Giảm phạm vi/thời gian, audit rõ hơn | Cần broker/issuer availability, refresh/revocation design |
+
+**Credential tạm không có nghĩa không cần bảo vệ credential.** Token ngắn hạn vẫn có thể bị mã không tin cậy đọc và lạm dụng trong cửa sổ hiệu lực. Nếu code không cần credential, đừng cấp cho process đó.
+
+### 13.2. Các nơi không được để secret rò
+
+- Git history hoặc config được commit.
+- Dockerfile `ARG/ENV`, layer hoặc cache.
+- Process arguments/shell history, terminal tracing, debug dumps.
+- CI logs/artifacts/caches.
+- Kubernetes Pod specs/environment được quyền xem quá rộng.
+- IDE extension logs, browser storage không phù hợp.
+- Support ticket, issue, chat, screenshot, telemetry labels.
+- Persistent volume sau khi workspace đã đổi owner hoặc xóa.
+
+Khi cần đưa secret tới process, cân nhắc thời hạn, scope, file permissions, nơi lưu, người có quyền đọc và cách thu hồi. **Kubernetes Secret** là đối tượng lưu/trao secret, không phải công cụ tự động biến mọi secret thành an toàn nếu RBAC, encryption at rest, audit và mounts chưa được cấu hình đúng.
+
+### 13.3. Offboarding và chuyển team
+
+Khi principal rời team:
+
+1. Chặn cấp credential mới theo quyền cũ.
+2. Liệt kê active leases/grants/jobs/workspaces theo principal.
+3. Revoke tại issuer/broker và resource hoặc áp biện pháp chặn truy cập thích hợp.
+4. Thu hồi IDE sessions, network bindings và quyền vào dữ liệu.
+5. Xử lý source/volume theo retention, không xóa bừa dữ liệu còn cần bàn giao.
+6. Xác minh **resource thực sự từ chối quyền**; nếu token offline chỉ hết hạn sau TTL, công bố mức bảo đảm còn lại và biện pháp giảm rủi ro.
+
+Không coi việc xóa người dùng khỏi một danh sách trên portal là toàn bộ quy trình thu hồi quyền.
+
+## 14. DLP, egress và nguy cơ dữ liệu thoát khỏi remote workspace
+
+Khi dữ liệu bị ràng buộc region, chỉ việc đặt workspace trong region đó chưa đủ. Dữ liệu có thể đi qua:
+
+| Đường | Ví dụ | Kiểm soát cần xem |
+|---|---|---|
+| **HTTP/HTTPS outbound** | API, package upload, webhooks | Proxy/gateway, allowlist, request policy |
+| **DNS** | Queries có dữ liệu mã hóa trong hostname | Resolver policy, anomaly monitoring |
+| **SSH/SCP/Git remote** | Sao chép file/đẩy repo ra ngoài | Authentication, allowed remotes, network policy |
+| **IDE file sync/download** | Tải source/dataset về laptop | Gateway permissions, data classification |
+| **Clipboard/copy-paste** | Sao chép dữ liệu qua browser/IDE | Policy và kiểm soát phù hợp nền tảng |
+| **Logs/telemetry** | Request body/SQL query bị xuất | Redaction, retention, access controls |
+| **Build artifacts/caches** | Chứa compiled private source hoặc dataset | Artifact ACL, registry region, retention |
+| **Snapshots/backups** | Sao chép volume sang region khác | Backup topology, encryption, data residency |
+| **AI coding assistants/tools** | Prompt, file context hoặc command output | Chính sách nguồn dữ liệu, outbound controls, user consent khi cần |
+
+**Network egress control không giải quyết mọi hành vi sao chép**, nhất là khi người dùng có quyền hợp pháp tải dữ liệu hoặc dữ liệu đã đi vào artifact/log. Vì thế cần kết hợp **data minimization, access classification, policy ở công cụ, approval và audit**. Không hứa “DLP tuyệt đối” khi chưa có cơ chế kiểm chứng rõ.
+
+### 14.1. Mẫu thiết kế cho dự án dữ liệu hạn chế
+
+Một project xử lý dữ liệu bị hạn chế có thể yêu cầu:
+
+- Remote workspace trong region đã được phê duyệt.
+- Dataset chỉ mount theo principal/tenant, quyền đọc theo nhiệm vụ.
+- Không tải production dump về laptop; synthetic fixture cho đường local.
+- Egress đến registry/Git qua proxy được quản lý.
+- IDE gateway có SSO và kiểm tra quyền truy cập file/export.
+- Snapshot/log/artifact storage đúng region và retention policy.
+- Không cấp cloud role có quyền copy bucket ra ngoài phạm vi.
+- Kiểm tra định kỳ khả năng export dữ liệu và hiệu quả hạn chế egress.
+
+Ranh giới này phụ thuộc **quy định dữ liệu thực tế của tổ chức**; không tự chọn region hoặc thời hạn lưu giữ tùy tiện.
+
+## 15. Guardrail trong golden path: bảo vệ mặc định, ngoại lệ có trách nhiệm
+
+Nếu nền tảng chỉ đưa ra tài liệu “không được mount Docker socket”, developer có thể vẫn phải tự chỉnh Pod. Guardrail nên là **cấu hình thực thi ở template/provisioner/admission/CI** và có kiểm tra.
+
+### 15.1. Hợp đồng profile môi trường
+
+Một IDP có thể định nghĩa profile:
 
 ~~~yaml
+# Schema giả định của nền tảng, KHÔNG phải API mặc định của Backstage.
 apiVersion: platform.example/v1
-kind: DevelopmentEnvironment
+kind: DevelopmentSecurityProfile
 metadata:
-  name: order-api-pr-184
-  serviceId: svc-7f31
-  ownerTeamId: team-commerce
+  name: node-api-standard
+  version: "2026.12"
 spec:
-  profile: preview-untrusted
-  source:
-    repository: scm.example/team-commerce/order-api
-    trustLevel: pull-request
-  data:
-    mode: synthetic
-    productionCopyAllowed: false
-  network:
-    ingress: authenticated-preview
-    egressProfile: package-mirror-and-test-dependencies
-    productionAccess: denied
+  trustTier: internal-candidate
   execution:
-    isolation: ephemeral-vm
+    mode: remote-sandbox
+    runAsNonRoot: true
     privileged: false
-    rootFilesystem: read-only
-  credentials:
-    productionSecrets: false
-    tokenLifetime: 15m
+    hostSocketMountsAllowed: false
+  network:
+    defaultDenyIngress: true
+    defaultDenyEgress: true
+    approvedDestinations:
+      - git-internal
+      - registry-readonly
+      - postgres-dev-binding
+  data:
+    allowedClassification:
+      - synthetic
+      - internal
+    productionDatasetCopyAllowed: false
+  identity:
+    sharedAdminSecretAllowed: false
+    workspaceScopedCredentials: true
   lifecycle:
-    ttl: 24h
+    ownerRequired: true
+    maxLifetimeHours: 72
+    cleanupVerificationRequired: true
 ~~~
 
-Đây là schema minh họa. Nền tảng phải thực thi các thuộc tính bằng policy và cấu hình hạ tầng; chỉ ghi productionAccess=denied trong manifest không có tác dụng nếu network và identity vẫn cho phép truy cập.
+Đây là **contract minh họa**. Ghi `defaultDenyEgress: true` vào YAML không tự cấu hình CNI hoặc proxy; platform team phải ánh xạ thành policy runtime, đánh giá hiệu lực và từ chối provisioning khi guardrail quan trọng không thể thực thi.
 
-## Luồng cấp phát môi trường an toàn
+### 15.2. Self-service API phải là điểm kiểm soát
 
-Một luồng self-service có thể thực hiện:
+Khi developer chọn `Create workspace`:
 
-1. Developer chọn profile và khai báo service, owner, nguồn mã, mục đích và thời hạn.
-2. IDP xác thực danh tính, kiểm tra quyền, trust level của repository và policy dữ liệu.
-3. Policy engine xác định runner/runtime isolation, network profile, secret scope và quota.
-4. Provisioning tạo workspace/namespace/VM, identity, network policy và dataset phù hợp.
-5. Secret broker cấp credential ngắn hạn đúng scope nếu profile cho phép.
-6. CI hoặc developer chạy mã trong ranh giới được chỉ định.
-7. Observability thu thập audit, metric và log mà không làm lộ secret.
-8. Khi hết TTL hoặc job kết thúc, controller thu hồi credential, hủy runner/workspace và xử lý dữ liệu theo retention.
-9. Catalog cập nhật trạng thái, owner, resource mapping và lịch sử.
+1. Xác minh user và repo/project permissions.
+2. Xác định **trust tier** từ dữ liệu đáng tin: PR source/event, repo policy, branch protection, project classification.
+3. Resolve data classification, region, profile/toolchain và resource dependencies.
+4. Áp policy cho image, runtime class, privilege, network, secrets, quota và TTL.
+5. Provision qua **control plane identity** có quyền riêng, không chuyển admin credential cho workspace.
+6. Tạo/access identity per workspace và rule cần thiết cho binding.
+7. Chạy acceptance tests về isolation, connectivity, login và workload readiness.
+8. Chỉ báo READY khi các điều kiện cốt lõi được kiểm chứng, ghi policy version và audit.
 
-~~~mermaid
-flowchart TD
-    D[Developer / Pull Request] --> I[IDP: identity, service, owner]
-    I --> T{Trust level}
-    T --> P[Policy: data, network, secret, quota]
-    P --> E{Profile}
-    E -->|Untrusted code| S[Ephemeral VM / sandbox]
-    E -->|Trusted development| N[Isolated namespace/workspace]
-    S --> X[Synthetic data + restricted egress]
-    N --> Y[Dev identity + masked/synthetic data]
-    X --> R[Build / test]
-    Y --> R
-    R --> O[Audit and observability]
-    O --> L[TTL / cleanup controller]
-    L --> C[Revoke credentials, destroy workspace, update catalog]
+Nếu profile chưa hỗ trợ network policy trên một cluster, **không im lặng tạo workspace với egress mở rộng rồi báo compliant**. Có thể chuyển sang profile/cluster được hỗ trợ hoặc trả trạng thái bị chặn với hướng xử lý.
+
+### 15.3. Ví dụ yêu cầu và phản hồi API
+
+Đây là **endpoint riêng giả định của IDP**, không phải API Backstage hoặc Kubernetes:
+
+~~~http
+POST /platform/v1/dev-workspaces
+Authorization: Bearer <short-lived-user-token>
+Idempotency-Key: workspace-request-unique
+Content-Type: application/json
+
+{
+  "catalogRef": "component:default/checkout-api",
+  "repositoryId": "scm-repo-415",
+  "ref": "refs/heads/feature/checkout-validation",
+  "profile": "node-api-standard@2026.12",
+  "resourceClass": "medium",
+  "region": "approved-dev-region"
+}
 ~~~
 
-Nếu policy không thể đáp ứng yêu cầu, IDP nên từ chối hoặc đề xuất profile phù hợp. Không tự động hạ cấp isolation hoặc cấp thêm secret để làm cho pipeline chạy thành công.
+Response bất đồng bộ:
 
-## Bảo vệ chuỗi cung ứng phần mềm
+~~~json
+{
+  "operationId": "workspace-op-562",
+  "workspaceId": "ws-174",
+  "state": "VALIDATING",
+  "policyRevision": "dev-sec-policy-2026-12",
+  "statusUrl": "/platform/v1/dev-workspaces/ws-174"
+}
+~~~
 
-Mã chưa tin cậy không chỉ đến từ developer. Dependency, build action, compiler plugin, container base image và script cài đặt đều có thể thực thi trong pipeline.
+**Không nhận `trustTier` hoặc `adminAccess` từ client như quyền đã được xác minh.** Policy phải dựa trên nguồn đáng tin. HTTP 202 chỉ nghĩa là request được chấp nhận xử lý; không chứng minh workspace đã cô lập đúng. Backend phải có idempotency, operation checkpoints, trạng thái lỗi và cleanup khi cấp phát thất bại.
 
-Các biện pháp:
+### 15.4. Ngoại lệ có thời hạn
 
-- Pin dependency bằng lockfile và xác minh nguồn package.
-- Dùng package mirror hoặc registry được kiểm soát.
-- Quét dependency và image trước khi publish.
-- Hạn chế script install khi không cần hoặc chạy trong sandbox.
-- Pin phiên bản action/plugin theo commit hoặc digest đáng tin cậy.
-- Tạo SBOM và provenance cho artifact.
-- Ký artifact bằng danh tính máy được bảo vệ.
-- Promotion chỉ nhận artifact có digest, nguồn gốc và policy result hợp lệ.
-- Tách quyền build, publish và deploy.
-- Không để mã PR chưa review truy cập signing key hoặc token deploy.
+Một dự án legacy cần trình debugger đặc biệt, build privileged hoặc kết nối tới API ngoài allowlist có thể xin exception:
 
-Một image đã được scan không có nghĩa là runtime được an toàn nếu nó có quyền quá rộng hoặc network mở. Supply chain security cần kết hợp kiểm tra artifact với runtime isolation.
+| Trường | Điều kiện tối thiểu |
+|---|---|
+| **Requester/owner** | Principal và team chịu trách nhiệm |
+| **Resource/scope** | Repo, workspace, network destination và quyền cụ thể |
+| **Lý do kỹ thuật** | Vì sao đường mặc định chưa hỗ trợ |
+| **Rủi ro và biện pháp** | Threat assessment, isolation bổ sung, giám sát |
+| **Approver** | Người có thẩm quyền theo rủi ro |
+| **TTL/expiry** | Hạn quyền và ngày review |
+| **Audit** | Operation ID, policy version và logs đã lọc secret |
+| **Kế hoạch bỏ ngoại lệ** | Migration hoặc profile cải tiến |
 
-## Quan sát, phát hiện và phản ứng
+Nếu nhiều team cần cùng ngoại lệ, đó là dữ liệu sản phẩm cho platform team: hãy bổ sung một **supported profile riêng** nếu có thể duy trì an toàn, thay vì để các dự án tự tắt policy.
 
-Môi trường cô lập vẫn cần telemetry để phát hiện hành vi bất thường và chứng minh policy được thực thi. Các tín hiệu có thể gồm:
+## 16. Kiểm tra khả năng cô lập: đo bằng hành vi thực, không chỉ bằng manifest
 
-- Kết nối egress đến domain/IP ngoài allowlist.
-- Truy cập metadata endpoint hoặc management subnet.
-- Đọc file secret hoặc credential path bất thường.
-- Thực thi binary không nằm trong toolchain được phép.
-- Tạo privileged container, host mount hoặc process bất thường.
-- Tải dữ liệu lớn hoặc truyền dữ liệu ra ngoài.
-- Thay đổi network policy, service account hoặc role binding.
-- Runner/job chạy quá TTL hoặc không kết thúc.
-- Resource vẫn tồn tại sau khi operation cleanup báo thành công.
+Một bộ kiểm thử dành cho platform team nên gồm:
 
-Log cần có request ID, operation ID, service ID, environment ID, workload identity, runner/job ID và policy version. Không ghi nội dung secret hoặc payload dữ liệu nhạy cảm. Quyền xem log và trace cũng cần giới hạn vì metadata có thể tiết lộ topology.
+### 16.1. Kiểm tra tĩnh trước khi cấp môi trường
 
-Khi phát hiện vi phạm, quy trình phản ứng có thể:
+- Không có `privileged`, `hostPath` hoặc mount host socket trái policy.
+- Image/extension từ nguồn được phép, phiên bản và provenance phù hợp.
+- Pod SecurityContext, service account và token mounting theo profile.
+- Network defaults, namespace labels và exception mappings chính xác.
+- Không cấp production secrets cho test profile.
+- Dataset classification và region tuân thủ chính sách.
+- Volume/resources có owner, TTL và cleanup mapping.
 
-1. Cô lập workload hoặc runner khỏi network.
-2. Thu hồi token và credential có thể bị lộ.
-3. Giữ evidence cần thiết theo chính sách điều tra.
-4. Xác định dữ liệu, resource và service bị ảnh hưởng.
-5. Kiểm tra artifact, cache và image có thể đã bị sửa.
-6. Rebuild runner từ image sạch và hủy workspace cũ.
-7. Thông báo owner và security/platform team.
-8. Khôi phục môi trường từ cấu hình có thẩm quyền.
-9. Ghi nhận nguyên nhân và cải thiện profile/policy.
+Đây là lớp **configuration/policy validation**. Nó không đủ để kết luận runtime thực sự enforce.
 
-Không nên tự động xóa mọi evidence khi phát hiện mã độc; cần phối hợp với quy trình incident để giữ log hoặc snapshot cần thiết mà vẫn cô lập được nguy cơ.
+### 16.2. Kiểm thử động dương và âm
 
-## Vòng đời và cleanup môi trường phát triển
+| Phép thử | Kết quả cần đạt | Ý nghĩa |
+|---|---|---|
+| Developer đúng quyền mở IDE của mình | PASS | SSO/gateway chính xác |
+| Developer khác mở workspace đó | DENY | Không lộ phiên khác |
+| App truy cập PostgreSQL sandbox được binding | PASS | Golden path vẫn dùng được |
+| App truy cập database tenant khác | DENY | Data/network isolation |
+| Workspace gọi production endpoint | DENY | Không vượt môi trường |
+| Workspace gửi request tới metadata/control-plane endpoint không cần | DENY | Hạn khả năng lấy quyền nền tảng |
+| PR job chưa review xin cloud release role | DENY | Trust policy phân biệt nguồn mã |
+| Job untrusted ghi vào cache trusted | DENY/ISOLATE | Không poison build artifacts |
+| Workspace không được sửa Pod labels để mở network | DENY | Policy không tự bypass |
+| Workspace delete xong vẫn dùng credential cũ | DENY hoặc xác định rõ cửa sổ TTL còn lại | Thu hồi có bằng chứng |
 
-Môi trường dev và preview thường có thời hạn. Nếu không thu hồi, credential và dữ liệu test có thể tồn tại lâu hơn mục đích ban đầu.
+Đây là **kịch bản test có kiểm soát** trên sandbox được phép, không phải chỉ dẫn thử xâm nhập tùy tiện vào mạng công ty. Phép thử âm cần xác nhận đúng mục tiêu; lỗi DNS hoặc service down không tự chứng minh policy đã chặn.
 
-Lifecycle controller cần:
+### 16.3. Khi nào phải báo BLOCKED hoặc UNKNOWN?
 
-- TTL mặc định theo profile và loại workload.
-- Nhắc owner trước khi hết hạn nếu môi trường có dữ liệu cần giữ.
-- Thu hồi workload identity, token và secret lease khi kết thúc.
-- Hủy runner/VM/workspace ephemeral.
-- Xóa hoặc giữ dataset theo retention policy.
-- Dọn volume, snapshot, IP, DNS và resource phụ thuộc theo dependency graph.
-- Cập nhật catalog và provider inventory.
-- Phát hiện orphan resource và cleanup operation thất bại.
+Một workspace không nên được đánh dấu `SECURE/READY` nếu:
 
-Cleanup phải idempotent và có concurrency control. Nếu owner gia hạn cùng lúc với cleanup, version check hoặc lock theo environment ID cần bảo đảm chỉ một thay đổi lifecycle được commit. Không xóa shared resource khi còn consumer.
+- CNI không enforce default-deny mà policy yêu cầu.
+- Workspace pod có quyền `cluster-admin` ngoài thiết kế.
+- Volume của tenant khác bị mount nhầm.
+- Secret broker không xác minh workspace identity.
+- Data region không hợp lệ.
+- Kiểm thử isolation quan trọng thất bại hoặc không thể thực hiện.
 
-## Các lỗi thiết kế thường gặp
+Nếu nguyên nhân là thiếu kết nối tới nguồn xác minh, báo **UNKNOWN/DEGRADED** và theo chính sách quyết định chặn hay hạn tính năng; không tự chuyển sang allow-all.
 
-- **Dùng dữ liệu production chưa masking:** staging trở thành bản sao dữ liệu nhạy cảm.
-- **Một credential cho mọi môi trường:** token dev có thể truy cập production.
-- **Chỉ chặn ingress:** mã độc vẫn có thể gửi dữ liệu ra ngoài qua egress.
-- **Mở egress toàn bộ để cài dependency:** runner trở thành điểm pivot vào mạng nội bộ hoặc Internet.
-- **Chạy fork PR trên runner tin cậy:** mã ngoài đọc được token, cache hoặc workspace nội bộ.
-- **Mount Docker socket:** job có thể điều khiển runtime host và vượt ranh giới container.
-- **Tái sử dụng runner không làm sạch:** job sau đọc file hoặc credential của job trước.
-- **Cho container privileged mặc định:** giảm hiệu quả của namespace/cgroup isolation.
-- **Dùng namespace như ranh giới duy nhất:** quyền cluster-wide hoặc network vẫn cho phép lateral movement.
-- **Để secret trong image hoặc log:** secret tồn tại lâu và khó thu hồi.
-- **Không tách cache theo trust level:** cache poisoning đưa mã độc vào build đáng tin cậy.
-- **Không có TTL và cleanup:** preview environment cùng credential tồn tại vô thời hạn.
-- **Không đo telemetry coverage:** không có log bị hiểu nhầm là không có hoạt động.
+## 17. Quan sát, phát hiện bất thường và phản ứng sự cố
 
-## Đo chất lượng cô lập
+Mục tiêu của observability không phải xem mọi lệnh developer gõ. Nền tảng cần đủ tín hiệu để **xác minh guardrail đang hiệu lực, phát hiện vượt ranh giới và điều tra sự cố**, đồng thời tôn trọng quyền riêng tư và hạn chế lưu source/data không cần thiết.
 
-Đội nền tảng nên đo cả mức độ bảo vệ và ảnh hưởng đến trải nghiệm developer:
+### 17.1. Các nhóm tín hiệu hữu ích
 
-| Chỉ số | Ý nghĩa |
-| --- | --- |
-| Environment policy coverage | Tỷ lệ môi trường có profile, owner, data/network policy và TTL hợp lệ |
-| Synthetic/masked data adoption | Tỷ lệ môi trường phát triển không dùng bản sao dữ liệu production thô |
-| Secret exposure incidents | Số sự cố secret xuất hiện trong repository, log, artifact hoặc runner |
-| Untrusted job isolation coverage | Tỷ lệ job từ nguồn không tin cậy chạy trong runner/sandbox phù hợp |
-| Egress policy violations | Số lần workload thử kết nối ngoài allowlist |
-| Privileged workload count | Số workload dùng privileged mode hoặc quyền host-level |
-| Credential lifetime | Thời gian tồn tại của credential theo profile |
-| Cleanup completion rate | Tỷ lệ môi trường và runner được thu hồi đúng hạn |
-| Orphan resource count | Số tài nguyên không còn owner hoặc environment mapping |
-| Isolation-related build failure | Tỷ lệ job thất bại do policy hoặc sandbox cấu hình sai |
-| Time to create secure environment | Thời gian developer nhận môi trường có guardrail |
-| Policy exception rate | Tỷ lệ yêu cầu cần ngoại lệ và thời gian xử lý |
+| Nhóm | Ví dụ telemetry | Cần bảo vệ |
+|---|---|---|
+| **Workspace lifecycle** | Created/Ready/Suspended/Deleted, owner ID, profile revision, region | Tên repository/branch private và metadata cá nhân |
+| **Policy decisions** | Allow/deny, rule ID, version, trust tier, exception expiry | Không log credentials hoặc dữ liệu mật |
+| **Network enforcement** | Egress denied, endpoint class, flow counts, destination type | Không thu payload tùy tiện hoặc IP cá nhân ngoài mục đích |
+| **Identity/session** | Token issuance, resource scope, revoke outcomes, abnormal auth | Không lưu raw access token, JWT hoặc password |
+| **Container/VM runtime** | Privilege requests, host mount attempts, process anomalies | Không phát tán source trong process arguments |
+| **Storage/data access** | Volume mount authorization, bucket access denied, export audit | Data classification và path nhạy cảm |
+| **Build/CI** | Untrusted vs trusted job context, cache provenance, artifact signature | Không xuất secret qua build logs |
+| **Resource cleanup** | Workspace → PVC/network/role/binding mapping, orphan count | Retention và thông tin tenant |
+| **Developer experience** | Bootstrap failure, time-to-first-test, policy-denied task, support ticket | Tránh giám sát nội dung công việc cá nhân |
 
-Không nên tối ưu bằng cách nới policy để giảm build failure mà không hiểu nguyên nhân. Phân biệt lỗi do policy đúng đang chặn một hành vi nguy hiểm với lỗi do cấu hình allowlist thiếu dependency hợp lệ. Theo dõi cả false positive, security incident và thời gian tạo môi trường để cân bằng an toàn với tốc độ.
+**Tỷ lệ policy denial cao không nhất thiết có nghĩa nền tảng an toàn hoặc developer có ý đồ xấu.** Nó có thể đến từ template cấu hình sai, policy không mô tả đủ registry cần thiết hoặc mạng bị sự cố. Cần kết hợp incident data và hành trình thực tế.
 
-## Lộ trình triển khai trong IDP
+### 17.2. Audit từ yêu cầu đến tác động
 
-Một lộ trình thực tế có thể bắt đầu từ các baseline dễ áp dụng:
+Một sự kiện đáng điều tra nên có thể lần theo:
 
-1. **Chuẩn hóa identity và ownership:** mọi service/environment có ID ổn định, owner team và environment type.
-2. **Phân loại dữ liệu:** cấm dữ liệu production thô trong profile phát triển mặc định; cung cấp synthetic dataset và quy trình masking.
-3. **Tách credential:** tạo identity và secret scope riêng cho dev, CI, staging và production.
-4. **Thiết lập network profile:** ingress/egress mặc định deny hoặc allowlist theo nhu cầu; tách production network.
-5. **Cô lập runner:** runner ephemeral, không mount host socket, cache theo trust level và không secret cho fork PR.
-6. **Bổ sung sandbox mạnh hơn:** dùng VM/microVM hoặc runtime sandbox cho mã có mức tin cậy thấp.
-7. **Tự động hóa lifecycle:** TTL, revoke, cleanup và reconciliation.
-8. **Bổ sung telemetry và incident workflow:** đo vi phạm, policy coverage, cleanup và phản hồi.
-9. **Kiểm thử ranh giới:** mô phỏng truy cập trái phép, egress, cache poisoning, credential leakage và worker escape theo quy trình được phê duyệt.
+~~~text
+request_id / operation_id
+  -> authenticated principal
+  -> canonical repository / component ref
+  -> workspace / CI job identity
+  -> security profile + policy revision
+  -> approved resource bindings
+  -> decision allow/deny + enforcement result
+  -> resource access outcome
+  -> credential expiration/revocation
+  -> cleanup/retention outcome
+~~~
 
-Mỗi profile nên có owner, policy version, tài liệu sử dụng và quy trình ngoại lệ. Thay đổi baseline cần được kiểm thử với các workload đại diện để tránh phá vỡ developer workflow mà không tăng thêm bảo vệ thực tế.
+Các ID phải được kiểm soát theo ACL/tenant. Không dùng raw token làm correlation ID. Một policy quyết định deny ở portal không đủ làm bằng chứng resource đã chặn nếu thực tế còn một kênh truy cập khác.
 
-## Checklist đánh giá một môi trường phát triển
+### 17.3. Triage ưu tiên điều gì?
 
-1. Môi trường có service ID, environment ID, owner team và trust level không?
-2. Loại dữ liệu được phép sử dụng đã được phân loại và công bố chưa?
-3. Dataset là synthetic hoặc đã masking trước khi được đưa vào môi trường chưa?
-4. Database, schema, role và credential có được tách theo service/team/environment không?
-5. Secret có được lấy từ secret manager hoặc workload identity và có thời hạn không?
-6. Mã từ fork hoặc pull request chưa tin cậy có chạy trên runner riêng không?
-7. Runner có ephemeral, không mount host socket và có giới hạn tài nguyên không?
-8. Cache và artifact tạm có tách theo repository và trust level không?
-9. Ingress/egress có allowlist và chặn đường đến production/control plane không?
-10. Cloud metadata endpoint và management network có được bảo vệ không?
-11. Container privilege, hostPath, hostNetwork và cluster-scoped permission có bị giới hạn không?
-12. Có kiểm tra dependency, image, secret và provenance trước promotion không?
-13. Log/trace có correlation ID nhưng không chứa secret hoặc dữ liệu nhạy cảm không?
-14. TTL, revoke credential, cleanup và reconciliation có được tự động hóa không?
-15. Có telemetry cho egress, privileged workload, secret exposure và cleanup failure không?
+Khi phát hiện truy cập ngoài phạm vi:
+
+1. **Giữ bằng chứng vừa đủ và an toàn:** operation IDs, time, policy, sanitized logs, resource IDs.
+2. **Giới hạn đường tác động** theo quyền được ủy quyền: revoke lease, chặn route, suspend workspace hoặc cô lập runner khi cần.
+3. **Xác định scope:** dữ liệu nào có thể bị đọc/sửa, có cross-tenant hay production impact không?
+4. **Đánh giá credential:** token, service account, registry access, SSH/session và secrets có bị lộ không.
+5. **Khắc phục nguồn:** policy sai, mount host socket, untrusted code, shared cache, image cũ hoặc sai data classification.
+6. **Khôi phục có kiểm chứng:** thay token, tạo workspace/image sạch, test negative paths.
+7. **Hậu kiểm:** sự kiện, nguyên nhân, người chịu trách nhiệm, bổ sung kiểm thử regression và hướng cải thiện trải nghiệm.
+
+Quy trình incident phải tuân thủ quyền và bảo toàn chứng cứ phù hợp; không xóa toàn bộ workspace ngay theo phản xạ nếu điều đó làm mất dữ liệu cần thiết để điều tra, trừ khi yêu cầu khẩn cấp và policy cho phép.
+
+## 18. Runbook theo các tình huống thực tế
+
+### 18.1. Dev Container yêu cầu mount Docker socket của host
+
+**Triệu chứng:** project template hoặc README yêu cầu `-v /var/run/docker.sock:/var/run/docker.sock` để chạy integration tests.
+
+**Nguy cơ:** process có thể sử dụng Docker API của host để tạo container, mount volumes và tiếp cận tài nguyên ngoài ranh giới project. Trên nhiều cấu hình, quyền này gần với đặc quyền host.
+
+**Runbook:**
+
+1. Xác minh tác vụ thực sự cần container engine hay chỉ cần một database/queue thử nghiệm.
+2. Nếu chỉ cần dependency, dùng service provisioner/Compose riêng có kiểm soát.
+3. Nếu cần build/test containerized, đánh giá rootless builder hoặc remote/VM sandbox profile được quản trị.
+4. Nếu dùng privileged exception, ràng buộc user/team/project, node/VM, TTL, audit và review.
+5. Không thêm mount host socket vào **golden path mặc định** chỉ để giải quyết một lỗi setup cá biệt.
+
+**Không làm:** bỏ kiểm soát `privileged` hoặc mount host filesystem cho toàn bộ user của portal.
+
+### 18.2. Workspace truy cập được database của tenant khác
+
+**Triệu chứng:** developer A vô tình hoặc qua test đọc được record trong sandbox B.
+
+**Runbook:**
+
+1. Giới hạn phạm vi truy cập theo policy và cân nhắc cô lập workspace/resource liên quan.
+2. Kiểm tra binding scope, DB user/role, schema/prefix/row-level policy và network.
+3. Xác minh không dùng chung credential admin hoặc service account có quyền rộng.
+4. Xác định dữ liệu đã bị truy cập và yêu cầu xử lý theo data classification/incident policy.
+5. Sửa IAM/ACL hoặc cách cấp resource, rotate/revoke credential nếu cần.
+6. Chạy negative test từ principal A tới B và ngược lại; chỉ đóng sự cố khi kết quả xác minh đạt.
+
+**Không làm:** chỉ đổi tên schema hoặc database mà giữ nguyên quyền truy cập chung.
+
+### 18.3. NetworkPolicy có trong Git nhưng workspace vẫn ra Internet
+
+**Triệu chứng:** manifest default-deny được merge, nhưng test egress từ Pod vẫn truy cập một endpoint không được phép.
+
+**Runbook:**
+
+1. Xác minh namespace, Pod labels và các policy khác cùng chọn Pod.
+2. Kiểm tra CNI có hỗ trợ/enforce NetworkPolicy và phiên bản đang chạy.
+3. Kiểm tra hostNetwork, node/metadata paths, IPv6, DNS cache và proxy/gateway routing.
+4. Xem chính sách `to` selectors có rộng bất ngờ do cấu trúc YAML không.
+5. Xác minh bài test từ đúng Pod/namespace, không phải từ laptop hoặc control-plane host.
+6. Nếu guardrail bắt buộc không enforce, **chặn/suspend profile liên quan** theo policy và sửa thay vì báo compliant.
+7. Sau remediation, chạy cả positive test tới registry/dev DB và negative test tới endpoint bị cấm.
+
+**Không làm:** suy ra “bảo mật đúng” chỉ vì Kubernetes API chấp nhận object NetworkPolicy.
+
+### 18.4. CI PR từ fork cố truy cập cloud role
+
+**Triệu chứng:** một job untrusted có thể xin OIDC token hoặc tìm thấy cloud key trong variables.
+
+**Runbook:**
+
+1. Xác định job/event/ref/repo và trust tier được sử dụng thực tế.
+2. Kiểm tra cloud trust policy, issuer, audience, subject và role permissions.
+3. Ngăn job untrusted nhận privileged secret hoặc role session; phân tách workflow.
+4. Rà soát runner, artifacts, caches và logs có thể bị tiếp xúc.
+5. Kiểm tra quyền ghi vào protected branch, release artifacts và deployment workflow.
+6. Thực thi lại test trong sandbox với policy chặt để xác nhận job không xin được quyền vượt scope.
+
+**Không làm:** nới trust policy để mọi PR pass, hoặc chỉ rút ngắn TTL của một cloud admin role quá rộng.
+
+### 18.5. Registry dependency cài được nhưng package script tìm thấy token
+
+**Triệu chứng:** security test phát hiện một post-install script đọc được credential registry/cloud của user.
+
+**Runbook:**
+
+1. Chặn hoặc cô lập package/script nghi vấn, xem độ tin cậy nguồn và integrity.
+2. Xác định credential nào có thể đọc được, scope/TTL và log/artifact có chứa token không.
+3. Revoke/rotate credential theo mức rủi ro; kiểm tra truy cập bất thường.
+4. Chuyển build/install sang sandbox có quyền tối thiểu, không host credential mount.
+5. Review lockfile, package provenance và code changes.
+6. Bổ sung regression test cho package installation và credential isolation.
+
+**Không làm:** tin rằng lockfile đã bảo đảm script không thể chạy mã độc; lockfile giúp xác định dependency, không phải biên quyền runtime.
+
+### 18.6. Workspace chứa dữ liệu nhạy cảm đã bị xuất ra ngoài
+
+**Triệu chứng:** logs/egress telemetry hoặc báo cáo user cho thấy dữ liệu restricted xuất qua IDE download, API hoặc artifact.
+
+**Runbook:**
+
+1. Kích hoạt quy trình xử lý dữ liệu/sự cố theo chính sách tổ chức.
+2. Giới hạn thêm đường egress hoặc cô lập workspace theo phạm vi được ủy quyền.
+3. Xác định nguồn dataset, principal, đường đi, region và nơi nhận dữ liệu.
+4. Đánh giá artifacts, logs, backups, shared links và credential liên quan.
+5. Thực hiện xóa/thu hồi nơi đã nhận nếu quyền và quy định cho phép; không tự xóa chứng cứ cần thiết.
+6. Cập nhật classification, admission checks, egress/DLP controls và quyền data export.
+7. Test lại với dataset synthetic để bảo đảm luồng hợp lệ vẫn hoạt động.
+
+**Không làm:** khẳng định “không thể lộ vì workspace ở private subnet” khi còn đường download, copy hoặc artifact upload.
+
+### 18.7. Workspace đã xóa nhưng volume/credential còn tồn tại
+
+**Triệu chứng:** portal hiển thị `DELETED`, nhưng cloud inventory còn PVC, bucket hoặc service account có quyền cũ.
+
+**Runbook:**
+
+1. Tra workspace ID → volume/secret lease/network binding/provider resource IDs.
+2. Phân biệt dữ liệu được giữ hợp lệ theo retention với tài nguyên mồ côi.
+3. Revoke session/credential hoặc chặn truy cập theo khả năng nguồn.
+4. Dọn resource theo đúng **resource ID và owner mapping**, không xóa theo tiền tố tên.
+5. Xác minh provider/control-plane thực tế và cập nhật operation status.
+6. Tạo alert reconciliation nếu cleanup vượt thời hạn.
+
+**Không làm:** coi trạng thái record trong IDP là bằng chứng xóa thành công ở mọi provider.
+
+### 18.8. Môi trường an toàn nhưng developer không chạy được test
+
+**Triệu chứng:** policy chặn package index hoặc test DB cần thiết và task setup bị fail.
+
+**Runbook:**
+
+1. Xác định project profile, trust tier, network rule và resource binding.
+2. Phân biệt deny **đúng chính sách** với việc profile chưa liệt kê dependency hợp lệ.
+3. Nếu hợp lệ, bổ sung allow rule có phạm vi nhỏ qua review, không mở Internet toàn bộ.
+4. Nếu không hợp lệ, cung cấp mock, mirror hoặc sandbox khác có cùng capability.
+5. Cập nhật doctor, docs và template để developer có remediation cụ thể.
+6. Đo time-to-first-test và số ticket lặp lại sau thay đổi.
+
+**Không làm:** chuyển toàn bộ profile sang `allow-all egress` hoặc cấp admin token để giải quyết một dependency.
+
+## 19. Đo chất lượng cô lập cùng hiệu quả công việc
+
+Một IDP chỉ đo số workspace được tạo sẽ bỏ qua cả độ an toàn lẫn trải nghiệm. Cần đo ba nhóm: **guardrail enforcement, resource hygiene, developer task success**.
+
+| KPI | Định nghĩa đề xuất | Mục đích |
+|---|---|---|
+| **Isolation acceptance pass rate** | Workspace/profile đạt toàn bộ test isolation bắt buộc / tổng lần kiểm tra hợp lệ | Guardrail có enforce thực tế không |
+| **Cross-tenant access test success (deny)** | Số negative tests bị chặn đúng / tổng negative tests hợp lệ | Tách data và network có hiệu quả |
+| **Untrusted job privilege exposure** | Job untrusted có access vượt policy / tổng job được đánh giá | Rủi ro trust boundary |
+| **Privileged exception backlog** | Số ngoại lệ còn active/quá hạn theo risk | Nợ bảo mật và đường migration |
+| **Secret exposure incidents** | Sự cố rò token qua repo/log/image/cache theo kỳ | Chất lượng secret handling |
+| **Egress violation attempts** | Lượt bị chặn/không được chặn theo rule, có phân loại | Phát hiện policy thiếu hoặc hành vi bất thường |
+| **Data classification compliance** | Workspace đúng vùng/dataset policy / tổng workspace thuộc diện đo | Bảo vệ dữ liệu |
+| **Credential revocation latency** | Từ revoke request đến khi resource từ chối quyền theo thiết kế | Cửa sổ quyền tồn dư |
+| **Orphaned resource rate** | PVC/role/network binding còn tồn tại trái policy / resource phải cleanup | Vòng đời và chi phí |
+| **Bootstrap success rate** | Môi trường đạt setup/doctor/smoke checks / tổng lần tạo hợp lệ | Bảo mật không làm gãy golden path |
+| **Time-to-first-productive-task** | Từ chọn profile đến khi chạy test/sửa code thành công | Trải nghiệm thực tế |
+| **Policy-denied task remediation time** | Từ lỗi deny đến khi có giải pháp hợp lệ | Mức ma sát do policy |
+| **Workspace stability** | Phiên không lỗi IDE/network ngoài ý muốn / tổng phiên hợp lệ | Reliability và usability |
+| **Developer task completion** | Tác vụ thực hành hoàn thành không cần can thiệp / tổng tác vụ thử | Sản phẩm có giúp developer làm việc |
+
+### 19.1. Ví dụ đánh giá pilot
+
+Giả sử một pilot có **120 workspace được tạo hợp lệ**. Trong số đó:
+
+- **108 workspace** vượt toàn bộ test isolation bắt buộc và có thể chạy smoke test.
+- **7 workspace** bị chặn đúng vì cấu hình policy/region không phù hợp.
+- **5 workspace** lỗi bootstrap hoặc enforcement, cần sửa platform.
+
+Nếu **chỉ 108 workspace** đạt cả **an toàn và khả dụng**:
+
+~~~text
+Safe-and-usable workspace rate = 108 / 120 × 100% = 90%
+Correctly blocked requests     =   7 / 120 × 100% ≈ 5.8%
+Platform remediation needed    =   5 / 120 × 100% ≈ 4.2%
+~~~
+
+Các số là **ví dụ minh họa**. Khi báo cáo chính thức, cần phân biệt request đã bị policy từ chối trước provisioning với workspace đã tạo; không được đổi mẫu số giữa các kỳ để làm đẹp tỷ lệ. Một yêu cầu bị từ chối đúng policy là **sự kiện bảo vệ hợp lệ**, nhưng Developer Experience vẫn cần có giải thích hoặc đường thay thế.
+
+### 19.2. Chất lượng số đo và quyền riêng tư
+
+- Đo theo project type, region, trust tier, local/remote/CI, OS/architecture và profile version.
+- Phân biệt P50/P95 startup và thời gian developer thực sự hoàn thành nhiệm vụ.
+- Không ghi keypress, clipboard, source code hoặc lịch sử terminal tùy tiện để “đo năng suất”.
+- Các chỉ số incident nhỏ có thể cần số tuyệt đối và đánh giá định tính, không chỉ tỷ lệ.
+- Không suy giảm an toàn dựa trên việc “không thấy alert”; có thể vì test/telemetry chưa bao phủ.
+- Đánh giá biến đổi: policy mới có chặn đường tấn công được chứng minh **và** còn cho workflow hợp lệ chạy không?
+
+### 19.3. Một bảng scorecard mẫu
+
+| Mục | PASS khi | Hướng sửa |
+|---|---|---|
+| **No privileged runtime** | Pod/image phù hợp security profile, enforcement được test | Sửa template/runtime hoặc dùng sandbox profile khác |
+| **No shared admin credential** | Workspace identity có scope/TTL đúng | Chuyển sang broker/workload identity |
+| **Data region approved** | Workspace, volume, logs và sandbox đúng vùng được duyệt | Di chuyển hoặc đổi profile |
+| **Egress minimal** | Negative tests chặn endpoint ngoài policy | Sửa policy/CNI/proxy |
+| **Tenant storage isolated** | Không mount/đọc volume khác tenant | Sửa storage IAM/ACL và mapping |
+| **Untrusted CI isolated** | PR test không nhận privileged role/cache | Phân tách workflow/runner |
+| **Cleanup verified** | Volumes/leases/network resources được xử lý đúng | Bổ sung reconciliation và audit |
+| **Task usable** | Developer chạy setup/test và sửa lỗi qua docs | Cải thiện golden path/doctor |
+
+Scorecard có ích để hướng dẫn cải thiện, **không thay thế kiểm thử runtime**. Một ô PASS trên portal không đủ bằng chứng nếu test đã quá hạn hoặc policy nguồn không còn đồng bộ.
+
+## 20. Lộ trình triển khai cho platform team
+
+### Giai đoạn 1 — Hiểu phạm vi và phân loại rủi ro
+
+1. Khảo sát những project type, thiết bị, workspace và CI workflows được sử dụng nhiều nhất.
+2. Liệt kê các loại dữ liệu: synthetic, internal, restricted; các region/luồng xuất dữ liệu được phép.
+3. Xác định nguồn mã chưa tin cậy: fork PR, package installers, editor extensions, code generation, scripts.
+4. Lập trust boundaries và các đường có thể có privileged credentials.
+5. Đo baseline: setup time, số token dùng chung, policy exceptions, cross-tenant negative tests.
+
+### Giai đoạn 2 — Xây một golden path an toàn theo project type
+
+1. Tạo profile có version, owner và support matrix cho một loại dự án phổ biến.
+2. Cung cấp local Dev Container với toolchain/lockfile và dữ liệu tổng hợp, không mount host credential quá rộng.
+3. Cung cấp remote workspace có per-workspace identity, quota và policy network/storage.
+4. Thêm CI jobs riêng cho untrusted PR và release, không truyền token/caches có đặc quyền.
+5. Chạy positive smoke tests và negative isolation tests trước khi báo READY.
+
+### Giai đoạn 3 — Kết nối với IDP
+
+1. Service catalog chứa Component/owner/docs và dependency logic; **không lưu raw secret**.
+2. Template chọn security profile phù hợp project type và data classification.
+3. Self-service API kiểm tra permissions, trust tier, region, quota và expiry.
+4. Provisioner tạo workspace/sandbox binding có resource IDs, network/identity guardrails.
+5. Portal hiển thị trạng thái enforcement, lỗi cụ thể và hành động hợp lệ.
+6. Vận hành có audit, token revocation, resource cleanup và support runbook.
+
+### Giai đoạn 4 — Vận hành và mở rộng
+
+1. Kiểm tra định kỳ cấu hình và policy enforcement sau nâng CNI, cluster, image hoặc broker.
+2. Theo dõi CVE/base image, cập nhật profile qua PR/rollout có khả năng rollback.
+3. Kiểm tra offboarding, rotate/revoke và workspace deletion.
+4. Đo safe-and-usable rate, time-to-first-test, policy exception age, orphan cost và user feedback.
+5. Mở rộng thêm profile cho Java/Python/Go/IaC, GPU, build containers hoặc dữ liệu hạn chế dựa trên nhu cầu thực.
+
+### 20.1. Một MVP có đủ giá trị
+
+MVP không cần triển khai mọi sản phẩm bảo mật hoặc môi trường VM ngay:
+
+- Một supported project type với **synthetic fixture** và data classification rõ.
+- Local hoặc remote profile có **không privileged, không shared admin token**.
+- Private IDE/preview access và egress hạn chế theo những dependency cần.
+- Resource owner, TTL, workspace-scoped identity và cleanup.
+- CI untrusted/trusted workflows tách biệt.
+- Doctor và phép thử dương/âm, có đường sửa lỗi dễ hiểu.
+- Dashboard tối thiểu về bootstrap success, policy enforcement và ticket phát sinh.
+
+Một MVP làm tốt những ranh giới cơ bản có giá trị hơn dashboard “secure” đẹp mắt nhưng không có ai xác minh egress hoặc credential tại resource.
+
+## 21. Bài tập tình huống: bảo vệ môi trường checkout-api
+
+**Bối cảnh:** một doanh nghiệp có 160 developer trên Linux, macOS ARM64 và Windows/WSL2. Developer xây TypeScript API, Java worker và Python data pipeline. Công ty có:
+
+- **Developer Portal** cho phép tạo local Dev Container hoặc remote Kubernetes workspace.
+- **Source control và package registry private**; CI build từ pull request trong và ngoài tổ chức.
+- **PostgreSQL dev**: một số database per-workspace, một số resource dùng chung.
+- **Production DB và dữ liệu khách hàng** ở region có chính sách hạn chế nghiêm ngặt.
+- **Remote IDE gateway** và build cache chia sẻ.
+- **Cloud role** hiện đang được một vài CI jobs dùng để upload artifacts.
+
+Platform team phát hiện:
+
+1. Một Dev Container template mount host Docker socket để chạy Testcontainers.
+2. Một remote workspace có `privileged: true` và service-account token mặc định.
+3. NetworkPolicy ghi default-deny nhưng workspace vẫn truy cập được một public endpoint chưa được cấp phép.
+4. PR từ fork chạy script `postinstall` và có khả năng ghi cache mà protected release job sử dụng.
+5. Một nhóm sao chép production DB dump về laptop để debug.
+6. Một workspace đã delete nhưng vẫn còn PVC và cloud credential có hiệu lực.
+
+### Yêu cầu
+
+1. **Threat model:** liệt kê tài sản, principal, attack surfaces, trust boundaries và hậu quả lớn nhất cho sáu phát hiện trên.
+2. **Phân loại dữ liệu:** đề xuất synthetic fixtures, data classification, region và policy cho việc debug lỗi dữ liệu nhạy cảm.
+3. **Phân lớp thực thi:** chọn sandbox nào cho untrusted PR, approved internal code và privileged provisioning; giải thích vì sao container thường không nhất thiết đủ.
+4. **Network topology:** vẽ đường IDE gateway, workspace, Git/registry, DB sandbox và control plane; chỉ ra ingress/egress phải có.
+5. **Kubernetes security:** đề xuất tối thiểu năm Pod hardening controls và nêu giới hạn của mỗi nhóm.
+6. **NetworkPolicy:** giải thích vì sao YAML default-deny có thể không chặn Internet, và thiết kế positive/negative verification.
+7. **Credential:** tách human SSO, workspace identity, CI job identity, cloud role và database role; tránh một admin secret chung.
+8. **CI:** phân biệt fork PR validation và protected release workflow, đề xuất cách ngăn cache/artifact poisoning.
+9. **Data storage:** lập quy tắc cho PVC, dev DB, object storage, logs, snapshots và data retention khi workspace suspend/delete.
+10. **Resource lifecycle:** thiết kế mapping workspace ID → PVC/lease/network/binding/provider IDs và runbook cleanup không xóa nhầm.
+11. **Policy exceptions:** một dự án Java thật sự cần containerized integration tests; hãy chọn hướng thay host Docker socket không kiểm soát.
+12. **Measurement:** nêu ba KPI an toàn, ba KPI Developer Experience, định nghĩa mẫu số và cách báo cáo theo project/region/trust tier.
+13. **Acceptance tests:** viết ít nhất bốn test dương để chứng minh dự án chạy được và sáu test âm để chứng minh ranh giới không bị vượt.
+
+### Gợi ý lời giải
+
+**Phát hiện 1:** Docker socket của host có rủi ro quyền cao. Có thể cấp build/test service hoặc VM sandbox riêng thay vì mount socket vào mọi project.
+
+**Phát hiện 2:** Chuyển remote workspace về non-root, hạn privilege/capabilities, không tự mount service-account token, thêm quota và network/volume identity riêng.
+
+**Phát hiện 3:** Kiểm tra CNI, policy selectors và rule khác, NodeLocal DNS/host routes, proxy egress, test từ process thực tế. Không suy từ API object tồn tại.
+
+**Phát hiện 4:** PR từ fork không được nhận release secret/role; cô lập runner/cache và xây artifact đáng tin từ protected source sau kiểm tra.
+
+**Phát hiện 5:** Không copy production dataset về laptop khi policy không cho; dùng synthetic fixture hoặc remote data sandbox trong region được duyệt, kiểm soát export/logs.
+
+**Phát hiện 6:** Dùng workspace/resource IDs, revoke credential, kiểm tra retention, cleanup PVC và network rules, chỉ báo deleted sau verification.
+
+KPI có thể bao gồm negative isolation pass rate, residual privileges, orphaned resource count, bootstrap success, time-to-first-productive-task và policy-denied remediation time. Nên đo cả **khả năng bảo vệ** lẫn **khả năng developer làm việc**, không biến bảo mật thành lý do để mọi thao tác phải chờ ticket thủ công.
+
+### Bảng đánh giá bài làm
+
+| Tiêu chí | Đạt khi |
+|---|---|
+| **Ranh giới rõ** | Phân biệt local, remote, CI, control plane, resource và data boundaries |
+| **Không nhầm kiểm soát** | Không coi container, namespace hoặc NetworkPolicy riêng lẻ là bảo đảm tuyệt đối |
+| **Thực thi quyền đúng** | Human/workload identity và data ACL được kiểm tra ở nguồn |
+| **Phép thử có bằng chứng** | Positive và negative tests từ đúng process/tenant |
+| **Vòng đời an toàn** | Có TTL, cleanup, revoke, retention và xử lý lỗi từng phần |
+| **Đường làm việc hợp lệ** | Có Dev Container/remote/CI golden path cho tác vụ thực |
+| **Vận hành được** | Owner, runbook, policy version, audit, support và KPI rõ |
+
+## 22. Câu hỏi tự kiểm tra
+
+1. Vì sao một repository được mở trong Dev Container vẫn có thể gây rủi ro cho laptop host?
+2. Trong bối cảnh này, “mã chưa tin cậy” có nhất thiết là mã độc đã được chứng minh không?
+3. Ba trục dữ liệu, mạng và mã thực thi khác nhau thế nào? Hãy nêu trường hợp một trục không bảo vệ được trục khác.
+4. Vì sao một namespace Kubernetes không tự là ranh giới security đầy đủ?
+5. Một container chia sẻ host kernel khác VM/microVM ở điểm nào đối với threat model?
+6. Một Pod có `runAsNonRoot` đã đủ để cho chạy fork PR có quyền truy cập dữ liệu nhạy cảm chưa?
+7. Docker socket hoặc privileged container có thể làm thay đổi phạm vi quyền đến đâu?
+8. Vì sao một database riêng theo schema có thể vẫn làm lộ dữ liệu khi SQL role quá rộng?
+9. Synthetic fixture khác một bản production dump chỉ xóa tên khách hàng như thế nào?
+10. Khi workspace suspend, có chắc access token và persistent volumes bị xóa không?
+11. Vì sao private subnet không bảo đảm dữ liệu không bị xuất qua IDE download, logs hoặc artifact?
+12. Cần phân biệt ingress IDE gateway với egress của workspace ở điểm nào?
+13. Kubernetes NetworkPolicy tiêu chuẩn có thể lọc HTTP method/FQDN một cách mặc định không?
+14. Vì sao hai NetworkPolicies cùng chọn một Pod có thể mở rộng lưu lượng được phép thay vì triệt tiêu nhau?
+15. Nếu CNI không enforce policy, việc khai báo default deny mang lại giới hạn gì?
+16. Những test dương và âm nào cần chạy trước khi báo một workspace `READY`?
+17. Làm sao bảo vệ privileged release workflow khỏi mã PR chưa review?
+18. CI OIDC federation có tự bảo đảm không thể cấp cloud admin role cho fork PR không?
+19. Cache poisoning có thể ảnh hưởng trusted build như thế nào?
+20. Vì sao credential ngắn hạn vẫn cần audience, scope, resource ACL và revocation design?
+21. Khi một workspace delete nhưng còn PVC, cần tra cứu và dọn theo định danh nào?
+22. Tại sao secret scanning và image scanning không thay thế runtime isolation?
+23. Khi một profile an toàn nhưng chặn registry cần thiết, làm sao cải thiện DX mà không mở toàn bộ Internet?
+24. Thế nào là một security exception có owner, hạn và phương án thay thế?
+25. Chỉ số “tỷ lệ Pod Running” có thể che giấu những vấn đề gì về bảo mật và trải nghiệm?
+26. Tại sao cần kiểm tra quyền từ hệ thống đích, thay vì chỉ tin trạng thái phê duyệt ở portal?
+
+## Thuật ngữ tham khảo
+
+| Thuật ngữ | Nghĩa |
+|---|---|
+| **Untrusted code** | Mã chưa đáp ứng mức đánh giá đủ để nhận quyền của ngữ cảnh thực thi |
+| **Threat model** | Mô tả tài sản, đối tượng, đường tấn công, ranh giới và cách giảm rủi ro |
+| **Trust boundary** | Nơi dữ liệu/quyền/tính tin cậy thay đổi giữa các thành phần |
+| **Sandbox** | Môi trường hạn chế khả năng của code/process |
+| **Multi-tenant isolation** | Ngăn workload/người dùng này truy cập quyền/dữ liệu của người khác |
+| **Ingress / egress** | Luồng mạng vào / ra khỏi một vùng thực thi |
+| **Default deny** | Chỉ cho phép lưu lượng/hành động được mô tả rõ |
+| **Kubernetes NetworkPolicy** | API diễn đạt chính sách mạng Pod theo selectors/IP/ports khi CNI hỗ trợ |
+| **Pod SecurityContext** | Các thuộc tính của Pod/container ảnh hưởng danh tính process và quyền runtime |
+| **Capability** | Quyền năng cụ thể mà process/principal có thể sử dụng |
+| **Workload identity** | Danh tính cấp cho process/job/workspace |
+| **Scoped credential** | Thông tin xác thực chỉ dùng được trong phạm vi tài nguyên/hành động/TTL |
+| **Data classification** | Phân loại độ nhạy cảm và quy tắc xử lý dữ liệu |
+| **DLP** | Các biện pháp giảm rò rỉ, xuất hoặc truy cập dữ liệu trái policy |
+| **Cache poisoning** | Đưa nội dung không đáng tin vào cache/artifact mà ngữ cảnh đáng tin sẽ sử dụng |
+| **Blast radius** | Quy mô tác động khi một lỗi/credential/process bị lạm dụng |
+| **Golden path** | Quy trình được nền tảng hỗ trợ, có cấu hình và guardrail mặc định |
 
 ## Kết luận
 
-Cô lập dữ liệu, mạng và mã chưa tin cậy là nền tảng để môi trường phát triển vừa thuận tiện vừa an toàn. IDP cần phân loại mức tin cậy của nguồn mã và môi trường; ưu tiên synthetic data hoặc masking có kiểm soát; tách database, identity và secret; giới hạn ingress/egress; và chạy mã chưa tin cậy trên runner ephemeral hoặc sandbox phù hợp với rủi ro.
+**Cô lập dữ liệu, mạng và mã chưa tin cậy trong môi trường phát triển** không phải thao tác “bật Docker” hoặc “đặt Pod vào một namespace”. Cô lập hiệu quả bắt đầu bằng **threat model**, sau đó kết hợp **data classification và per-tenant access, network ingress/egress có chủ đích, runtime sandbox tương xứng rủi ro, workload identity/credential tối thiểu, policy enforcement và kiểm thử dương–âm**. Các vùng local, Dev Container, remote workspace và CI có nhu cầu khác nhau, nên không được tự động cấp chung network, secret hoặc đặc quyền chỉ vì cùng một repository.
 
-Các lớp bảo vệ phải được thực thi bằng policy, identity, network và runtime, không chỉ bằng nhãn hoặc cấu hình mô tả. Khi Golden Path cung cấp profile an toàn, telemetry, TTL và cleanup mặc định, developer có thể tạo môi trường nhanh mà không phải tự giải quyết từng quyết định bảo mật. Đội nền tảng đồng thời giữ được khả năng truy vết, phát hiện vi phạm và giới hạn tác động khi một thành phần phát triển bị xâm nhập.
+Trong **Internal Developer Platform**, những nguyên tắc này phải trở thành **golden path có thể sử dụng thực tế**: service catalog dẫn tới đúng dự án và owner; template chọn profile an toàn; self-service API cấp workspace, dependency và quyền có kiểm soát; platform vận hành vòng đời và phát hiện sai lệch; developer có thông báo lỗi, đường sửa và môi trường đủ để hoàn thành task. Chất lượng được chứng minh bằng cả **ranh giới không bị vượt** và **developer vẫn build, test, debug, tạo PR an toàn với ít ma sát**, chứ không bằng một badge cấu hình hay số lượng policy đã tạo.

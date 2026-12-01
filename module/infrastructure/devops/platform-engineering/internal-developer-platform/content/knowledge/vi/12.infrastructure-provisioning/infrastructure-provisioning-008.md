@@ -1,488 +1,823 @@
 # Cập nhật, thay thế và thu hồi tài nguyên theo vòng đời
 
-Internal Developer Platform (IDP) giúp lập trình viên yêu cầu và sử dụng hạ tầng theo những lộ trình chuẩn. Tuy nhiên, cấp phát tài nguyên chỉ là bước đầu. Trong suốt vòng đời dịch vụ, nhóm phát triển cần thay đổi cấu hình, tăng hoặc giảm năng lực, nâng cấp phiên bản, chuyển sang tài nguyên mới và cuối cùng thu hồi những thành phần không còn cần thiết.
+> **Chương:** Cấp phát hạ tầng  
+> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM  
+> **Định hướng:** Thiết kế Internal Developer Platform (IDP) như một sản phẩm nội bộ để lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua service catalog, template và self-service API. Platform team sở hữu chính sách bảo vệ, khả năng vận hành và chất lượng trải nghiệm nhà phát triển.
 
-Các thao tác này có thể ảnh hưởng tới dữ liệu, kết nối, workload đang chạy, chi phí và các dịch vụ phụ thuộc. Một thay đổi cấu hình nhỏ có thể áp dụng trực tiếp; một thay đổi không tương thích có thể buộc phải tạo tài nguyên mới và chuyển dữ liệu; một tài nguyên đã ngừng sử dụng cần được thu hồi sau khi xác minh không còn consumer và đáp ứng yêu cầu lưu giữ.
+## 1. Vì sao vòng đời tài nguyên quan trọng hơn thao tác Create?
 
-Trong `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, quản lý vòng đời tài nguyên cần kết hợp mô hình khai báo, workflow provisioning, service catalog, policy, kiểm soát quyền và quy trình vận hành. Bài học này phân biệt cập nhật, thay thế và thu hồi; trình bày cách lập kế hoạch thay đổi an toàn và xác minh kết quả ở từng giai đoạn.
+Một nhóm phát triển sử dụng golden path để tạo dịch vụ **invoice-api** với compute, mạng riêng, object storage và database. Ban đầu việc cấp phát hoàn tất, resource được đăng ký trong catalog. Trong các tháng tiếp theo, họ cần tăng compute profile, đổi storage class, chuyển database sang một instance khác và cuối cùng dừng môi trường thử nghiệm.
 
-## 1. Ba loại thao tác trong vòng đời tài nguyên
+Nếu IDP chỉ tự phục vụ **Create**, developer sẽ phải mở ticket hoặc dùng cloud console cho các yêu cầu còn lại. Những hành động ngoài quy trình dễ gây sai lệch giữa IaC, backend và service catalog; đặc biệt nguy hiểm khi đổi quyền truy cập, thay tài nguyên có dữ liệu hoặc xóa nhầm hệ thống dùng chung.
 
-Một tài nguyên hạ tầng thường đi qua nhiều trạng thái: được yêu cầu, cấp phát, đưa vào sử dụng, thay đổi, thay thế hoặc ngừng hoạt động. Ba loại thao tác cần được phân biệt vì chúng có rủi ro và cách xử lý khác nhau.
+**Quản lý vòng đời** là khả năng của nền tảng để một resource được **tạo, sử dụng, cập nhật, thay thế, di chuyển, ngừng sử dụng, giữ lại hoặc thu hồi** theo hợp đồng đã công bố. Các thao tác sau cấp phát cần những điều kiện kiểm soát, trạng thái, quyền và hướng phục hồi không kém gì tạo mới.
 
-| Thao tác | Ý nghĩa | Ví dụ | Rủi ro chính |
+### Mục tiêu học tập
+
+Sau bài này, người học có thể:
+
+1. Phân biệt update in-place, rollout, replace, migrate, scale-down, retire, retain và delete.
+2. Công bố lifecycle contract cho capability với các trường có thể sửa, điều kiện thay thế và chính sách dữ liệu.
+3. Thiết kế workflow từ preview/approval tới apply/reconcile/verify cho nhiều backend.
+4. Bảo vệ quyền truy cập, dữ liệu và các consumer khi resource thay đổi hoặc bị thu hồi.
+5. Xử lý bất đồng bộ, state lock, request lặp, plan lỗi thời, partial failure và compensation.
+6. Theo dõi vòng đời qua inventory, service catalog, audit và số liệu trải nghiệm developer.
+
+## 2. Bảy hành động vòng đời và mức tác động
+
+Một request của developer có thể dẫn đến nhiều thao tác backend. Tên hành động đơn giản như “Update” không đủ để dự báo tác động tới dịch vụ.
+
+| Hành động | Ý nghĩa | Ví dụ | Vấn đề cần kiểm tra |
 |---|---|---|---|
-| Cập nhật (update) | Thay đổi thuộc tính của tài nguyên hiện có | Tăng dung lượng volume, thay đổi cấu hình autoscaling, nâng phiên bản được hỗ trợ tại chỗ | Gián đoạn, cấu hình sai, thay đổi không tương thích |
-| Thay thế (replace) | Tạo tài nguyên mới rồi chuyển workload hoặc phụ thuộc sang tài nguyên mới; sau đó xử lý tài nguyên cũ | Chuyển database sang instance mới, thay load balancer hoặc đổi loại storage | Mất dữ liệu, lỗi cutover, hai tài nguyên cùng tồn tại và phát sinh chi phí |
-| Thu hồi (decommission / destroy) | Ngừng sử dụng và giải phóng tài nguyên khi không còn cần thiết | Xóa môi trường thử nghiệm, thu hồi database của dịch vụ đã retired | Xóa nhầm, bỏ sót consumer, vi phạm retention hoặc để sót quyền và chi phí |
+| **Update in-place** | Thay thuộc tính trên cùng một resource theo hỗ trợ của backend | Tăng dung lượng một volume nếu driver hỗ trợ | Gián đoạn, điều kiện áp dụng, capacity |
+| **Rolling update** | Thay dần instance/replica trong lúc service đang hoạt động | Đổi image hoặc CPU/RAM của Deployment | Readiness, connection draining, tải |
+| **Replace** | Tạo resource mới thay resource cũ, đổi hoặc giữ logical reference | Thay volume type cần resource ID mới | Migration, downtime, data loss |
+| **Migrate** | Chuyển dữ liệu, consumer hoặc endpoint có quy trình | Đổi instance/vùng của database | Data consistency, cutover, RPO/RTO |
+| **Scale down** | Giảm năng lực nhưng chưa thu hồi toàn bộ | Giảm số worker từ 8 xuống 2 | Backlog, graceful termination, SLO |
+| **Retire/retain** | Ngừng phục vụ thường xuyên nhưng giữ resource/dữ liệu có chủ đích | Giữ object storage trong thời gian retention | Access revocation, owner, thời điểm xóa |
+| **Delete/destroy** | Yêu cầu xóa tài nguyên vật lý hoặc logic | Xóa endpoint/volume/database | Quyền xóa, retention, backup, dependencies |
 
-Một thay đổi có thể bắt đầu như update nhưng hệ thống provisioning xác định cần replace. Ví dụ, một thuộc tính của resource provider không thể thay đổi sau khi tạo. Công cụ IaC có thể đề xuất hủy resource cũ và tạo resource mới. Vì vậy, đội nền tảng cần xem kế hoạch thay đổi (plan) và hiểu rõ tác động thực tế trước khi áp dụng.
+**Replace không đồng nghĩa migrate thành công.** Module IaC tạo được một database mới không tự chứng minh dữ liệu, transaction và ứng dụng đã được chuyển sang database đó. Tương tự, một update in-place như mở rộng firewall rule có thể có rủi ro bảo mật lớn hơn việc xóa một pod tạm.
 
-## 2. Quản lý vòng đời bằng desired state và observed state
+### Resource logic khác physical resource
 
-Trong mô hình hạ tầng khai báo (declarative infrastructure), nhóm mô tả trạng thái mong muốn (desired state): loại tài nguyên, kích thước, vùng, phiên bản, quyền và các thuộc tính cần duy trì. Công cụ provisioning hoặc controller so sánh trạng thái mong muốn với trạng thái quan sát được (observed state), sau đó xác định hành động cần thực hiện.
+IDP nên có một **resourceRef** bền vững để đại diện năng lực sản phẩm, ví dụ `storage://billing/invoice-api/staging/invoices`. Resource vật lý của cloud có thể thay đổi trong một migration, nhưng logical reference chỉ được giữ khi khả năng và ngữ nghĩa đã cam kết tiếp tục được đáp ứng. Không được che giấu thay đổi region, residency, backup hay độ trễ bằng cách trả về cùng URI.
 
-- **Desired state:** cấu hình mà chủ sở hữu yêu cầu hệ thống duy trì.
-- **Observed state:** trạng thái thực tế mà provider, orchestrator hoặc inventory đang quan sát.
-- **Drift:** khác biệt giữa trạng thái mong muốn và trạng thái thực tế.
-- **Reconciliation:** quá trình phát hiện và xử lý khác biệt để đưa hệ thống về trạng thái được chấp nhận.
+## 3. Thiết kế hợp đồng vòng đời cho capability
 
-Ví dụ, cấu hình khai báo database có dung lượng 500 GiB nhưng tài nguyên thực tế đang là 300 GiB. Controller có thể đề xuất cập nhật dung lượng. Ngược lại, nếu một người sửa trực tiếp cấu hình trên cloud console, observed state có thể khác desired state. Đây là drift và cần được phát hiện trước khi một lần apply tiếp theo ghi đè thay đổi hoặc tạo ra tác động không mong muốn.
+Service catalog không nên chỉ công bố cách tạo resource. Với mỗi profile, cần mô tả **những thay đổi được hỗ trợ, hành vi tác động dữ liệu và điều kiện xóa**.
 
-### 2.1. Nguồn có thẩm quyền của cấu hình
-
-Với tài nguyên được quản lý bằng IaC hoặc GitOps, repository cấu hình có thể là nơi lưu desired state. Công cụ provisioning và provider phản ánh observed state. Service catalog lưu metadata, owner và quan hệ; nó không nhất thiết là nơi chỉnh sửa mọi thuộc tính hạ tầng.
-
-Hãy xác định rõ nơi được phép thay đổi từng thuộc tính. Nếu nhóm sửa trực tiếp tài nguyên ngoài workflow, cần có quy trình import hoặc cập nhật cấu hình khai báo để tránh drift kéo dài. Với thay đổi khẩn cấp, ghi nhận người thực hiện, lý do và kế hoạch đưa cấu hình về nguồn có thẩm quyền.
-
-### 2.2. Phát hiện drift trước khi thay đổi
-
-Trước khi update hoặc replace, hãy làm mới trạng thái từ provider, kiểm tra thay đổi ngoài luồng và so sánh với cấu hình đang được quản lý. Nếu có drift, cần hiểu ai đã thay đổi, tại sao và liệu thay đổi đó có hợp lệ hay không.
-
-Không nên áp dụng một kế hoạch có hành động phá hủy khi chưa giải thích được drift. Có thể cần import tài nguyên, cập nhật khai báo hoặc khôi phục cấu hình được phê duyệt trước khi tiếp tục.
-
-## 3. Phân loại tài nguyên trước khi lập kế hoạch
-
-Mức độ an toàn của update, replace và decommission phụ thuộc vào đặc tính tài nguyên. Cần xác định ít nhất các thuộc tính sau:
-
-| Thuộc tính | Câu hỏi cần trả lời | Vì sao quan trọng |
+| Trường hợp | Developer cần biết | Platform phải thực thi |
 |---|---|---|
-| Loại tài nguyên | Compute, database, storage, network, secret hay dịch vụ dùng chung? | Xác định cơ chế thay đổi và giới hạn của provider |
-| Tính trạng thái | Stateless hay chứa dữ liệu/trạng thái cần giữ? | Quyết định có cần migration, backup hoặc drain |
-| Mức quan trọng | Development, staging hay production? | Xác định mức kiểm soát và thời điểm thay đổi |
-| Phân loại dữ liệu | Có dữ liệu nhạy cảm hoặc nghĩa vụ lưu giữ không? | Quyết định quyền, backup, retention và phê duyệt |
-| Consumer và dependency | Dịch vụ nào đang sử dụng? | Tránh gây gián đoạn hoặc xóa nhầm |
-| Khả năng thay đổi | Thuộc tính có thể cập nhật tại chỗ không? | Xác định update hay replace |
-| Khả năng khôi phục | Có backup, snapshot hoặc cấu hình cũ không? | Xác định phương án rollback hoặc recovery |
-| Chi phí | Tài nguyên mới và cũ có thể tồn tại đồng thời bao lâu? | Dự báo chi phí trong giai đoạn chuyển đổi |
-| Owner và operator | Ai chịu trách nhiệm sử dụng và ai vận hành? | Định tuyến review, thông báo và xử lý sự cố |
-
-Tài nguyên stateful như database, object storage hoặc queue thường cần kiểm soát dữ liệu và consumer kỹ hơn tài nguyên stateless như một nhóm worker có thể tái tạo. Tuy nhiên, một workload stateless vẫn có thể giữ trạng thái trong volume, session store hoặc queue bên ngoài. Phân loại phải dựa trên kiến trúc thực tế, không chỉ dựa vào tên resource.
-
-## 4. Khi nào nên cập nhật tại chỗ?
-
-Update tại chỗ phù hợp khi provider hỗ trợ thay đổi thuộc tính mà không cần thay thế định danh tài nguyên, và tác động có thể được kiểm soát. Ví dụ:
-
-- Tăng kích thước một số loại volume hoặc database storage được hỗ trợ.
-- Điều chỉnh CPU, memory hoặc autoscaling threshold.
-- Thay đổi tag, metadata hoặc nhãn phân bổ chi phí.
-- Cập nhật cấu hình backup, retention hoặc lịch bảo trì.
-- Điều chỉnh số replica hoặc giới hạn tài nguyên trong workload.
-- Thay đổi rule có phạm vi nhỏ mà không làm gián đoạn consumer.
-
-Không phải mọi update đều không gián đoạn. Một thay đổi có thể yêu cầu restart, failover, reconfiguration hoặc thời gian bảo trì. Trước khi thực hiện, hãy kiểm tra tài liệu và hành vi của provider đối với đúng loại resource và thuộc tính đang thay đổi.
-
-### 4.1. Lập plan và xem diff
-
-Một workflow update nên tạo bản kế hoạch thể hiện:
-
-- Thuộc tính hiện tại và giá trị mong muốn.
-- Những resource sẽ được cập nhật.
-- Những resource phụ thuộc bị ảnh hưởng.
-- Hành động có thể gây restart, recreate hoặc downtime.
-- Thay đổi về quyền, mạng, backup và chi phí.
-- Điều kiện tiên quyết và bước xác minh sau khi áp dụng.
-
-Nếu công cụ IaC báo `replace` hoặc `destroy/create` thay vì `update`, hãy xử lý như một kế hoạch thay thế. Không dựa vào tên lệnh hoặc ý định người dùng để kết luận thao tác là an toàn.
-
-### 4.2. Thứ tự thay đổi
-
-Thay đổi các thành phần theo dependency graph. Ví dụ, nếu ứng dụng cần một schema mới trước khi dùng cột mới, database migration phải được triển khai theo thứ tự tương thích với phiên bản ứng dụng. Nếu đổi endpoint database, cần bảo đảm secret hoặc cấu hình kết nối mới được cập nhật trước khi workload chuyển sang endpoint đó.
-
-### 4.3. Cập nhật theo từng giai đoạn
-
-Với thay đổi ảnh hưởng nhiều workload, có thể triển khai theo canary hoặc từng nhóm. Theo dõi health check, error rate, latency và tài nguyên sau mỗi giai đoạn. Chỉ mở rộng phạm vi khi các điều kiện xác minh đạt.
-
-## 5. Khi nào cần thay thế tài nguyên?
-
-Replace phù hợp khi tài nguyên hiện tại không thể cập nhật thuộc tính cần thiết, cần chuyển sang loại hoặc vùng khác, đã hết thời gian hỗ trợ, có vấn đề về bảo mật hoặc cần tách biệt lại ranh giới vận hành.
-
-Ví dụ:
-
-- Chuyển database sang engine hoặc major version mới không hỗ trợ nâng cấp tại chỗ.
-- Chuyển volume sang loại storage mới với đặc tính hiệu năng khác.
-- Thay load balancer hoặc gateway do thay đổi kiến trúc mạng.
-- Chuyển workload sang node pool mới để đáp ứng yêu cầu cách ly.
-- Thay một dịch vụ dùng chung đã hết hỗ trợ bằng dịch vụ mới.
-- Tạo lại credential hoặc certificate khi cần thay đổi cơ chế tin cậy.
-
-Thay thế thường bao gồm tạo mới, cấu hình, đồng bộ dữ liệu hoặc trạng thái, chuyển traffic/consumer, xác minh và thu hồi tài nguyên cũ. Với tài nguyên stateful, bước migration và cutover là phần trọng yếu.
-
-## 6. Chiến lược thay thế: create-before-destroy và destroy-before-create
-
-### 6.1. Create-before-destroy
-
-Tạo tài nguyên mới trước, xác minh nó sẵn sàng, chuyển consumer sang tài nguyên mới rồi mới thu hồi tài nguyên cũ. Đây thường là cách phù hợp khi cần giảm downtime và có thể chạy song song hai tài nguyên trong một khoảng thời gian.
-
-Ưu điểm:
-
-- Có thể kiểm tra tài nguyên mới trước khi chuyển traffic.
-- Giảm thời gian gián đoạn khi cutover được chuẩn bị tốt.
-- Có cơ hội quay lại tài nguyên cũ nếu điều kiện rollback còn đáp ứng.
-
-Hạn chế:
-
-- Tốn thêm chi phí trong thời gian hai tài nguyên cùng tồn tại.
-- Có thể cần đồng bộ dữ liệu hoặc trạng thái giữa hai bên.
-- Không phải mọi tài nguyên đều cho phép chạy song song hoặc dùng cùng một định danh.
-
-### 6.2. Destroy-before-create
-
-Thu hồi tài nguyên cũ trước rồi mới tạo tài nguyên mới. Cách này có thể cần thiết khi provider không cho phép hai tài nguyên cùng tồn tại do tên duy nhất, giới hạn quota hoặc ràng buộc kỹ thuật.
-
-Rủi ro là downtime dài hơn và không còn đường quay lại nhanh nếu tạo mới thất bại. Chỉ dùng khi đã có backup/restore được kiểm chứng, cửa sổ thay đổi phù hợp, phương án phục hồi và sự chấp thuận cần thiết.
-
-### 6.3. Chọn chiến lược
-
-| Yếu tố | Create-before-destroy | Destroy-before-create |
-|---|---|---|
-| Downtime | Có thể thấp hơn nếu cutover chuẩn bị tốt | Thường cao hơn |
-| Chi phí tạm thời | Cao hơn do chạy song song | Có thể thấp hơn |
-| Khả năng kiểm thử trước | Có thể kiểm thử resource mới trước cutover | Hạn chế hơn |
-| Khả năng rollback | Có thể giữ resource cũ trong thời gian chuyển đổi | Phụ thuộc backup/restore hoặc khả năng tạo lại |
-| Ràng buộc tên/quota | Cần đủ capacity và tên/định danh mới | Có thể phù hợp khi phải giải phóng định danh hoặc quota trước |
-
-Không có chiến lược đúng cho mọi tài nguyên. Quyết định cần dựa trên downtime cho phép, dữ liệu, khả năng chạy song song, chi phí và giới hạn provider.
-
-## 7. Migration dữ liệu và trạng thái
-
-Với database, storage hoặc queue, thay thế tài nguyên không chỉ là tạo một resource mới. Cần chuyển dữ liệu và đảm bảo ứng dụng có thể tiếp tục hoạt động đúng.
-
-### 7.1. Backup và restore
-
-Trước thay đổi có nguy cơ mất dữ liệu, xác nhận backup gần nhất, phạm vi dữ liệu, thời gian khôi phục (RTO) và điểm khôi phục (RPO). Một backup chỉ có giá trị khi quá trình restore đã được kiểm thử và người vận hành biết cách thực hiện.
-
-Không nên coi việc tạo snapshot là bằng chứng đã có khả năng khôi phục. Cần kiểm tra snapshot hoàn tất, có thể truy cập, đúng encryption key, đúng vùng và phù hợp với yêu cầu retention.
-
-### 7.2. Snapshot hoặc copy một lần
-
-Đối với dữ liệu ít thay đổi hoặc chấp nhận cửa sổ dừng ghi, có thể tạo snapshot hoặc copy dữ liệu sang tài nguyên mới. Sau khi copy, cần xác minh số lượng bản ghi, checksum hoặc các kiểm tra toàn vẹn phù hợp trước cutover.
-
-### 7.3. Replication và đồng bộ liên tục
-
-Với hệ thống cần downtime thấp, có thể dùng replication hoặc đồng bộ thay đổi liên tục. Quy trình thường gồm tải dữ liệu ban đầu, đồng bộ phần thay đổi tiếp theo, kiểm tra replication lag, tạm dừng ghi trong thời gian cutover và xác nhận hai bên đã nhất quán theo điều kiện được định nghĩa.
-
-### 7.4. Schema migration tương thích
-
-Nếu thay đổi database schema cùng lúc với thay đổi ứng dụng, nên ưu tiên chiến lược tương thích ngược và xuôi theo từng giai đoạn. Một mẫu phổ biến:
-
-1. Thêm schema mới theo cách phiên bản ứng dụng cũ vẫn hoạt động.
-2. Triển khai ứng dụng có thể đọc/ghi theo cấu trúc mới nhưng vẫn tương thích trong giai đoạn chuyển tiếp.
-3. Chuyển dữ liệu hoặc backfill.
-4. Xác minh dữ liệu và hành vi ứng dụng.
-5. Chuyển toàn bộ traffic sang phiên bản mới.
-6. Chỉ xóa trường hoặc cấu trúc cũ sau khi không còn consumer và thời gian rollback đã kết thúc.
-
-Không nên xóa cột hoặc đổi kiểu dữ liệu không tương thích trong cùng một bước với việc triển khai ứng dụng nếu các phiên bản cũ vẫn đang chạy.
-
-### 7.5. Queue và message stream
-
-Khi thay broker hoặc queue, cần xác định cách chuyển consumer offset, message đang chờ, retry queue, dead-letter queue và thứ tự xử lý. Nếu publish sang cả hai hệ thống trong thời gian chuyển đổi, cần tránh xử lý trùng hoặc mất message. Cutover chỉ hoàn tất khi producer và consumer đã chuyển đúng, backlog được xử lý và dữ liệu cần thiết đã được xác minh.
-
-## 8. Cutover và xác minh sau thay thế
-
-Cutover là thời điểm chuyển consumer hoặc traffic từ tài nguyên cũ sang tài nguyên mới. Một kế hoạch cutover nên xác định:
-
-- Điều kiện sẵn sàng của resource mới.
-- Cách chuyển endpoint, DNS, secret, connection string hoặc route.
-- Thời gian đồng bộ cuối và thời điểm dừng ghi nếu cần.
-- Người có quyền quyết định tiếp tục hoặc dừng cutover.
-- Health check, smoke test và chỉ số cần quan sát.
-- Cửa sổ giữ tài nguyên cũ trước khi thu hồi.
-- Điều kiện rollback và giới hạn dữ liệu có thể mất.
-
-Sau khi chuyển, xác minh ít nhất:
-
-1. Consumer kết nối tới đúng tài nguyên mới.
-2. Health check và các kiểm thử nghiệp vụ quan trọng đạt.
-3. Dữ liệu, message hoặc trạng thái cần thiết đã được chuyển đầy đủ.
-4. Latency, error rate, throughput và saturation nằm trong ngưỡng chấp nhận.
-5. Backup, monitoring, alert và runbook đã được cập nhật.
-6. Service catalog và resource inventory phản ánh đúng quan hệ mới.
-7. Không còn traffic hoặc consumer ngoài dự kiến trên tài nguyên cũ.
-
-Không nên thu hồi resource cũ ngay khi DNS hoặc cấu hình đã đổi. Hãy giữ một khoảng quan sát phù hợp với rủi ro và xác minh không còn consumer. Thời gian giữ cần được giới hạn để tránh chi phí tồn dư và không được vi phạm yêu cầu bảo mật hoặc retention.
-
-## 9. Thu hồi tài nguyên theo vòng đời
-
-Thu hồi (decommission) là quy trình kết thúc việc sử dụng tài nguyên, bảo đảm dữ liệu, quyền, quan hệ và chi phí được xử lý đúng. Nó khác với việc xóa một resource bằng một lệnh đơn lẻ.
-
-### 9.1. Điều kiện bắt đầu thu hồi
-
-Yêu cầu thu hồi cần xác định:
-
-- Resource ID và owner.
-- Dịch vụ, môi trường và consumer liên quan.
-- Lý do và thời điểm ngừng.
-- Dữ liệu cần backup, archive hoặc xóa.
-- Yêu cầu retention, legal hold hoặc audit.
-- Credential, certificate, network rule và integration cần thu hồi.
-- Chi phí đang phát sinh và bên chịu trách nhiệm.
-- Phê duyệt cần thiết theo loại tài nguyên và mức rủi ro.
-
-Không nên bắt đầu xóa chỉ dựa trên việc tài nguyên không có traffic trong một khoảng thời gian. Tài nguyên có thể phục vụ batch job định kỳ, backup hoặc kịch bản khôi phục.
-
-### 9.2. Xác minh dependency và consumer
-
-Kiểm tra service catalog, resource inventory, cấu hình khai báo, network flow, log truy cập, lịch tác vụ và xác nhận của owner. Các nguồn quan sát có thể không đầy đủ, do đó dependency quan trọng cần được xác minh với nhóm sở hữu.
-
-Với tài nguyên dùng chung, phải xác định tất cả consumer và chuyển họ sang tài nguyên khác trước khi thu hồi. Không để workflow của một dịch vụ xóa resource đang được dịch vụ khác sử dụng.
-
-### 9.3. Ngừng nhận công việc mới và drain
-
-Trước khi xóa, dừng producer hoặc traffic mới, chờ request đang chạy hoàn tất, xử lý backlog và chuyển consumer. Với workload, có thể drain node hoặc giảm replica theo quy trình. Với queue, cần xác minh message còn tồn tại và quyết định xử lý, chuyển hoặc lưu trữ.
-
-### 9.4. Xử lý dữ liệu
-
-Tùy chính sách, dữ liệu có thể được backup, archive, chuyển sang owner mới hoặc xóa. Cần xác định thời hạn lưu giữ, vùng lưu trữ, encryption key, quyền truy cập archive và thời điểm xóa cuối cùng. Nếu có legal hold hoặc yêu cầu điều tra, không được xóa dữ liệu liên quan trước khi được giải phóng khỏi nghĩa vụ đó.
-
-### 9.5. Thu hồi quyền và tích hợp
-
-Thu hồi service account, secret, token, certificate, IAM binding, network rule, DNS record, webhook, scheduled job và quyền truy cập không còn cần thiết. Cần kiểm tra credential dùng chung để không thu hồi nhầm quyền của dịch vụ khác.
-
-### 9.6. Xóa resource và đóng hồ sơ
-
-Sau khi các điều kiện đạt, thực hiện destroy qua workflow có kiểm soát. Xác minh resource không còn tồn tại hoặc đã chuyển sang trạng thái archived theo policy. Cập nhật catalog, inventory, chi phí, trạng thái dịch vụ và audit record. Kiểm tra sau một chu kỳ billing để phát hiện tài nguyên phụ còn sót.
-
-## 10. Workflow cập nhật, thay thế và thu hồi
-
-Mỗi loại thao tác nên có workflow và trạng thái phù hợp. Một luồng tổng quát có thể như sau:
-
-```mermaid
+| Đổi compute profile | Có cần restart/rollout và có thể rollback không? | Kiểm tra quota, capacity, readiness và autoscaling |
+| Đổi network exposure | Caller nào bị ảnh hưởng, có mở public không? | Identity, TLS, network policy, approval |
+| Đổi storage tier | Có phải chuyển dữ liệu hoặc thay endpoint không? | Mutability theo provider, data migration và cutover |
+| Tăng/giảm dung lượng | Có cho phép shrink không, filesystem có cần resize không? | Giới hạn backend, kế hoạch an toàn |
+| Đổi region | Có ràng buộc cư trú dữ liệu hay chi phí chuyển không? | Policy, replication, migration và sự đồng ý |
+| Retire môi trường | Resource nào xóa, resource nào giữ? | Dependency graph, retention, access revocation |
+| Xóa production database | Có thể phục hồi đến thời điểm nào? | Data owner approval, backup/restore evidence, RPO/RTO |
+
+Một số trường có thể sửa khi tạo nhưng không được đổi sau đó. Có trường chỉ sửa theo migration; có trường do platform kiểm soát hoàn toàn. **Mutability** vì vậy nên là một thuộc tính có phiên bản của capability contract.
+
+~~~yaml
+# Mô hình lifecycle contract minh họa; không phải schema chuẩn có sẵn
+apiVersion: platform.example.org/v1
+kind: CapabilityLifecycle
+metadata:
+  capability: object-storage
+  contractVersion: "v1"
+spec:
+  fields:
+    retentionDays:
+      owner: developer
+      mutability: conditional
+      requiredCheck: existing-data-retention
+    region:
+      owner: platform
+      mutability: migration-only
+    publicAccess:
+      owner: platform
+      mutability: policy-controlled
+  operations:
+    update: supported
+    replace: approval-required
+    retire: supported
+    delete: data-policy-gated
+  deletion:
+    defaultBehavior: retain-until-eligible
+    ownerAuthorizationRequired: true
+~~~
+
+Quy tắc `conditional` yêu cầu đánh giá tình trạng dữ liệu và quyền ở thời điểm update. Nó **không** có nghĩa mọi giá trị trong schema đều có thể áp dụng ngay. Những trường như `requiredCheck`, `data-policy-gated` ở đây cần được định nghĩa bởi nền tảng thật; client không được tự gửi hợp đồng khác để vô hiệu hóa bảo vệ.
+
+## 4. Phân biệt trạng thái của tài nguyên và trạng thái operation
+
+Một lần cập nhật có thể thất bại trong khi tài nguyên phiên bản cũ vẫn Ready. Một lần retire có thể hoàn tất đối với compute, nhưng storage vẫn cần giữ dữ liệu. Vì vậy cần **hai state machine tách biệt**.
+
+### Resource lifecycle
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> Requested
+    Requested --> Provisioning
+    Provisioning --> Ready: Conditions đạt
+    Provisioning --> Failed: Không thể tạo
+    Ready --> Updating: Có update
+    Updating --> Ready: Verify thành công
+    Updating --> Degraded: Lỗi một phần
+    Degraded --> Updating: Retry/reconcile
+    Ready --> Replacing: Phải migrate
+    Replacing --> Ready: Cutover thành công
+    Replacing --> Degraded: Chưa đạt điều kiện
+    Ready --> Retiring: Có yêu cầu ngừng dùng
+    Retiring --> Retained: Cần giữ dữ liệu
+    Retiring --> Deleting: Đủ điều kiện xóa
+    Retained --> Deleting: Đủ điều kiện sau retention
+    Deleting --> Deleted: Backend xác nhận
+    Deleted --> [*]
+~~~
+
+### Operation lifecycle
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> Accepted
+    Accepted --> Validating
+    Validating --> Rejected: Không đủ quyền/chính sách
+    Validating --> Planning
+    Planning --> AwaitingApproval: Rủi ro cần duyệt
+    Planning --> Applying: Được phép
+    AwaitingApproval --> Applying: Phê duyệt plan
+    AwaitingApproval --> Cancelled: Từ chối/hủy
+    Applying --> Verifying: Backend đã chạy
+    Applying --> RecoveryRequired: Không rõ kết quả
+    Verifying --> Succeeded: Conditions đạt
+    Verifying --> Failed: Không đạt
+    RecoveryRequired --> Planning: Đối soát và retry
+    RecoveryRequired --> Failed: Cần can thiệp
+    Succeeded --> [*]
+    Rejected --> [*]
+    Cancelled --> [*]
+    Failed --> [*]
+~~~
+
+Ví dụ, một operation `DeleteComputeSucceeded` có thể kết thúc trong khi resource storage vẫn ở `Retained`. Không nên hiển thị toàn bộ environment là `Deleted` nếu vẫn có tài nguyên vật lý được giữ hoặc quyền chưa thu hồi.
+
+### Conditions và bằng chứng
+
+Status nên có `observedGeneration`, `lastObservedAt` và các condition như `DataReplicated`, `TrafficCutover`, `AccessRevoked`, `DeletionEligible`, `ProviderDeletionConfirmed`. Các trường này phải gắn với **quan sát thực tế** và `reason` hữu ích; không đánh dấu Ready chỉ vì lệnh apply hoặc HTTP request được chấp nhận.
+
+## 5. Request self-service và những điều phải validate
+
+Developer nên gửi **ý định sản phẩm**, không gửi lệnh cloud CLI hoặc quyền admin vào IaC runner.
+
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: ServiceEnvironment
+metadata:
+  name: invoice-api-staging
+spec:
+  serviceRef: service://billing/invoice-api
+  environment: staging
+  compute:
+    profile: medium
+    minReplicas: 2
+    maxReplicas: 5
+  storage:
+    logicalName: invoices
+    capability: object-storage
+    profile: standard-private
+    retentionDays: 90
+~~~
+
+Một yêu cầu retire có thể là đối tượng khác:
+
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: LifecycleRequest
+metadata:
+  requestId: req-retire-412
+spec:
+  targetRef: environment://billing/invoice-api/preview-42
+  action: retire
+  reason: Ket thuc thu nghiem pull request
+~~~
+
+Cả hai đều là **schema ví dụ**, không phải API chính thức. API phải kiểm tra identity của người yêu cầu, owner service, quyền với môi trường, chính sách và trạng thái thực. Những trường do client nhập như `ownerTeam` hay `approvedBy` không phải bằng chứng authorization.
+
+Cần validate:
+
+1. Contract có cho phép thay đổi field này sau khi tạo?
+2. Profile/region/size mới có thỏa quota, policy dữ liệu và khả năng backend?
+3. Resource có đang trong operation update, migration hoặc incident không?
+4. Có consumer bên ngoài, dữ liệu đang được ghi hoặc legal hold?
+5. Update có tạo một plan replace/delete gián tiếp hay không?
+6. Ai có quyền phê duyệt rủi ro và hành động còn thiếu điều kiện nào?
+
+**Không dùng `force: true` hoặc `skipValidation: true` trong request thông thường để bỏ qua guardrail.** Emergency change phải có kênh riêng, quyền đặc biệt, thời hạn và audit.
+
+## 6. Luồng xử lý chuẩn cho lifecycle operation
+
+~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu thay đổi] --> B[Xác thực owner và quyền]
-    B --> C[Đọc desired/observed state và drift]
-    C --> D[Phân tích dependency, policy và chi phí]
-    D --> E[Lập plan và đánh giá tác động]
-    E --> F{Update, replace hay decommission?}
-    F -->|Update| G[Áp dụng thay đổi tại chỗ]
-    F -->|Replace| H[Tạo resource mới và migration]
-    H --> I[Cutover và xác minh]
-    F -->|Decommission| J[Drain, xử lý dữ liệu và thu hồi quyền]
-    I --> K[Thu hồi resource cũ khi đủ điều kiện]
-    G --> L[Kiểm tra trạng thái thực tế]
-    K --> L
-    J --> L
-    L --> M[Cập nhật catalog và inventory]
-    M --> N[Đóng yêu cầu và audit]
-```
+    A["Portal / CLI / GitOps"] --> B["AuthN/AuthZ + owner verified"]
+    B --> C["Read desired, state, actual, inventory"]
+    C --> D["Resolve lifecycle contract + adapter"]
+    D --> E["Preview diff, dependencies, cost, risk"]
+    E --> F{"Policy gate"}
+    F -->|Deny| X["Rejected + remediation"]
+    F -->|Approval| G["Review + approve đúng plan"]
+    F -->|Allow| H["Acquire operation lock"]
+    G --> H
+    H --> I["Revalidate request/state/policy"]
+    I --> J{"Hành động"}
+    J -->|Update| K["Update / rolling rollout"]
+    J -->|Replace| L["Provision + sync + cutover"]
+    J -->|Retire| M["Drain + revoke + retain/delete"]
+    K --> N["Observe + verify"]
+    L --> N
+    M --> N
+    N --> O["Update inventory/catalog/audit"]
+    O --> P["Release lock + publish result"]
+~~~
 
-### 10.1. Trạng thái workflow gợi ý
+Không phải mọi backend có giao dịch nguyên tử. Một workflow có thể thành công một phần ở cloud rồi mất kết nối trước khi cập nhật catalog. **Operation store** cần ghi checkpoint, resource IDs, step status, idempotency key và đường phục hồi.
 
-| Trạng thái | Ý nghĩa |
+### Các bất biến xuyên suốt
+
+- Một field/resource có nguồn desired state được xác định; không để hai công cụ đồng thời tranh ownership.
+- Apply một **plan đã được kiểm tra và phê duyệt đúng phiên bản**, không thay bằng một plan mới khác nội dung.
+- Không xóa dữ liệu chỉ để “dọn sạch” sau lỗi.
+- Không tuyên bố thành công trước khi các condition của capability được xác minh.
+- Thao tác theo resourceRef có owner được chứng thực và quyền tối thiểu.
+- Resource dùng chung có consumer graph; yêu cầu của một service không tự xóa dữ liệu chung.
+- Retention, chi phí, audit và liên kết catalog tiếp tục tồn tại khi cần thiết kể cả sau khi compute ngừng.
+
+## 7. Cập nhật compute: rollout an toàn khác cấp phát mới
+
+Một developer đổi profile container từ small sang medium. Kubernetes có thể thay pod template và thực hiện rolling update, nhưng không phải lúc nào cũng không gián đoạn.
+
+**Preflight compute** nên xét quota, CPU/RAM requests, capacity của node, chiến lược rollout, readiness/liveness/startup probes, minimum available replicas, graceful termination và tác động autoscaler.
+
+**Không suy từ `kubectl apply` thành công rằng ứng dụng có thể phục vụ traffic.** Cần quan sát rollout, kiểm tra readiness và có thể sử dụng smoke test/traffic metrics theo hợp đồng.
+
+### Scale-down cũng có rủi ro
+
+Giảm worker từ tám xuống hai replica có thể giúp giảm chi phí nhưng tạo queue backlog; ngừng replica giữa một job chưa xử lý xong có thể gây mất hoặc lặp tác vụ nếu consumer thiếu idempotency. Một lộ trình chuẩn cần hỗ trợ drain, giới hạn thời gian chờ và kiểm tra sức khỏe thích hợp.
+
+### Pseudocode update compute
+
+~~~text
+updateCompute(request):
+    actor = authenticate(request)
+    authorize(actor, request.serviceRef, "update")
+    contract = resolveRuntimeContract(request)
+    validateMutabilityAndQuota(contract, request)
+    plan = generateReviewedChangePlan(request)
+
+    if plan.requiresApproval:
+        awaitApprovalBoundTo(plan.digest)
+
+    revalidateStateAndPolicy(plan)
+    applyIdempotently(plan)
+    observeTargetGenerationAndReadiness()
+    recordOperationResultAndCatalogLinks()
+~~~
+
+Đây là pseudocode minh họa. Chiến lược rollback compute phải xét version ứng dụng và trạng thái dữ liệu; không phải cứ quay image cũ là có thể đảo migration schema.
+
+## 8. Cập nhật mạng, DNS và danh tính truy cập
+
+Vòng đời network có thể ảnh hưởng caller khác ngoài service sở hữu resource.
+
+Một lần chuyển gateway có thể gồm:
+
+1. Tạo gateway/route mới, áp policy TLS, authorization và network.
+2. Cấp quyền cho **đúng workload identity**, không qua thông tin tự khai.
+3. Xác minh caller hợp lệ kết nối được và caller ngoài policy bị từ chối.
+4. Chuyển traffic theo chiến lược được hỗ trợ.
+5. Theo dõi lỗi và latency trong giai đoạn cutover.
+6. Thu hồi gateway/route/policy cũ khi consumer đã chuyển.
+7. Cập nhật resource references và quan hệ trong catalog.
+
+**Đổi network exposure từ internal sang public là thay đổi nhạy cảm kể cả nếu backend chỉ ghi Update.** Trường quyền truy cập không nhất thiết là một resource cần replace, nhưng có thể mở ra bề mặt tấn công lớn hơn.
+
+DNS có cache và client connection pools; không bảo đảm mọi consumer đổi endpoint ngay khi record được cập nhật. Tương tự, thu hồi IAM quá sớm làm workload cũ mất kết nối, nhưng giữ quyền cũ quá lâu tăng rủi ro. Thời điểm thu hồi quyền phải là một phần của lifecycle plan.
+
+## 9. Cập nhật storage: trạng thái dữ liệu thay đổi quyết định
+
+Đối với storage, một field hợp lệ không chứng minh thao tác cập nhật an toàn.
+
+| Yêu cầu | Khả năng thực thi | Vấn đề cần kiểm tra |
+|---|---|---|
+| Tăng volume size | Có backend cho resize tại chỗ | Filesystem, quota, điều kiện restart |
+| Giảm volume size | Thường có giới hạn lớn hoặc cần copy dữ liệu | Nguy cơ mất dữ liệu và chi phí migration |
+| Đổi storage tier | Có thể update hoặc replace tùy provider | Hiệu năng, retrieval, phí chuyển |
+| Đổi region | Thường là migration | Data residency, endpoint, replication, egress |
+| Thay encryption key | Tùy cơ chế, có thể cần re-encrypt | Quyền, key rotation và dữ liệu cũ |
+| Rút ngắn retention | Có thể gây xóa dữ liệu trước thời hạn | Nghĩa vụ giữ, legal hold, data policy |
+| Xóa bucket chứa object | Backend có thể từ chối hoặc phá dữ liệu | Object versions, lock, snapshot, consumer |
+
+### Bốn ngữ nghĩa của retention
+
+- **Lifecycle expiration:** đối tượng bị xóa sau một mốc tuổi theo quy tắc.
+- **Immutable/minimum retention:** đối tượng không được xóa hoặc sửa trước thời hạn.
+- **Backup retention:** bản sao lưu được giữ theo chính sách riêng.
+- **Business record retention:** nghĩa vụ giữ hồ sơ phục vụ nghiệp vụ/tuân thủ.
+
+Chúng **không tương đương**. Một cấu hình tự hết hạn sau 90 ngày không tự chứng minh dữ liệu không thể bị xóa trong 90 ngày. Contract phải đặt tên rõ nghĩa và mapping sang backend đúng chức năng.
+
+### Update storage class có thể là replace
+
+Ngay cả khi IaC chỉ hiển thị một field thay đổi, backend có thể yêu cầu tạo volume mới rồi chuyển dữ liệu. Preview phải giải thích đây là **replace/migrate** và đưa ra điều kiện để giữ nguyên dữ liệu, không âm thầm xóa source.
+
+## 10. Migration database hoặc volume: quy trình dữ liệu độc lập với Replace
+
+Giả sử `invoice-db` cần chuyển sang instance khác vì thay đổi architecture hoặc vùng. Một thao tác create mới không tự chuyển transaction, sequence, schema, permissions, DNS hay kết nối ứng dụng.
+
+~~~mermaid
+flowchart TD
+    A["Preflight: data class, owner, RPO/RTO"] --> B["Backup + kiểm chứng restore"]
+    B --> C["Provision destination + network/identity"]
+    C --> D["Seed / replicate dữ liệu"]
+    D --> E["Verify consistency, lag, performance"]
+    E --> F["Approve cutover + change window"]
+    F --> G["Quiesce writes / đồng bộ cuối"]
+    G --> H["Cutover traffic/endpoint"]
+    H --> I["Observe dữ liệu, SLO, quyền"]
+    I --> J{"Điều kiện đạt?"}
+    J -->|Có| K["Destination primary, source retained"]
+    J -->|Không| R["Recovery theo runbook"]
+    K --> L["Hết retention + kiểm tra lại -> delete source"]
+~~~
+
+**RPO (Recovery Point Objective)** là lượng mất dữ liệu tối đa cho phép nếu phải phục hồi, thường biểu diễn theo độ cũ của dữ liệu. **RTO (Recovery Time Objective)** là thời gian mục tiêu khôi phục chức năng. Hai mục tiêu này phải được đối chiếu với cơ chế replication, backup và cutover, không tự suy ra từ việc snapshot tồn tại.
+
+### Kiểm chứng trước cutover
+
+- Replication lag trong giới hạn phù hợp.
+- Số lượng record/object, checksum hoặc kiểm tra transaction consistency thích hợp.
+- Quyền runtime trên destination đúng, không cần credential đặc quyền tạm thời.
+- Endpoint, firewall, TLS, backup, monitoring và cảnh báo hoạt động.
+- Kế hoạch chuyển hướng traffic có điều kiện rollback và người chịu trách nhiệm.
+
+**Dual-write** có thể dùng trong một số migration nhưng cũng tạo rủi ro ghi một phía thành công, một phía thất bại. Cần thiết kế idempotency, reconciliation và thứ tự dữ liệu; không mặc định dual-write là giải pháp an toàn.
+
+### Điểm không thể đảo ngược
+
+Trước cutover, hủy destination có thể tương đối dễ nếu source chưa đổi. Sau cutover, dữ liệu mới có thể chỉ được ghi vào destination. Quay về source cũ lúc này có thể mất dữ liệu nếu không có cơ chế đồng bộ ngược. Vì vậy, **rollback phải là kế hoạch có điều kiện**, không phải đơn giản chạy lệnh tạo/xóa theo thứ tự đảo.
+
+## 11. Dependency graph và tài nguyên dùng chung
+
+Một environment có thể có nhiều tài nguyên phụ thuộc nhau: workload, DNS, gateway, identity, database và object storage. Một số resource còn được service khác sử dụng.
+
+~~~mermaid
+flowchart TB
+    OWNER["Team: commerce"] --> SVC["checkout-api"]
+    SVC --> ENV["prod environment"]
+    ENV --> WORK["Compute workload"]
+    ENV --> NET["Internal endpoint"]
+    ENV --> DB["Managed database"]
+    ENV --> STORAGE["Object storage"]
+    ENV --> ID["Workload identity"]
+    WORK -->|runs-as| ID
+    ID -->|uses| DB
+    ID -->|uses| STORAGE
+    ANALYTICS["Analytics consumer"] -->|reads| STORAGE
+    NET -->|routes-to| WORK
+~~~
+
+Nếu team xóa `checkout-api`, không thể tự xóa object storage chỉ vì nó nằm trong environment: analytics còn là consumer. Cần phân biệt **owner**, **consumer**, **access grant** và **provisioning dependency**.
+
+### Các quan hệ nên được kiểm tra
+
+| Loại phụ thuộc | Ví dụ | Tác động tới delete/replace |
+|---|---|---|
+| Runtime | API cần database để phục vụ request | Chuyển app trước khi xóa DB |
+| Data | Object phải giữ cho báo cáo/kiểm toán | Chuyển owner hoặc retain |
+| Identity | Workload có quyền với storage | Thu hồi binding sau khi ngừng sử dụng |
+| Network | DNS, load balancer, route | Cutover và drain trước khi thu hồi |
+| Shared ownership | Gateway/VPC phục vụ nhiều service | Chặn delete từ một service đơn lẻ |
+| Provisioner | Binding cần resource ID và principal | Thứ tự tạo/xóa có ràng buộc |
+| Billing | Cost center, subscription, reserved capacity | Theo dõi phí sau retire |
+
+Dependency graph có thể lấy từ catalog, inventory, access bindings và runtime telemetry; **không bao giờ hoàn hảo tuyệt đối**. Nếu thiếu coverage, preview phải chỉ ra vùng chưa biết. Không kết luận “không có consumer” chỉ vì catalog chưa có cạnh quan hệ.
+
+## 12. Preview, tác động chi phí và phê duyệt trước apply
+
+Trước update/replace/retire, IDP cần tạo một bản preview có thể đọc được và đủ ngữ cảnh để quyết định.
+
+| Nhóm thông tin | Điều cần công bố |
 |---|---|
-| `requested` | Yêu cầu được gửi |
-| `validating` | Kiểm tra owner, quyền, policy và dữ liệu |
-| `planning` | Tạo plan và xác định tác động |
-| `pending_approval` | Chờ phê duyệt nếu policy yêu cầu |
-| `ready` | Điều kiện tiên quyết đã đạt |
-| `applying` | Đang update hoặc tạo resource mới |
-| `migrating` | Đang chuyển dữ liệu hoặc trạng thái |
-| `cutover_pending` | Chờ xác nhận chuyển consumer/traffic |
-| `verifying` | Kiểm tra kết quả sau thay đổi |
-| `decommissioning` | Đang drain và thu hồi resource cũ |
-| `completed` | Kết quả đã được xác minh và catalog cập nhật |
-| `failed` | Thao tác thất bại; có thể cần rollback, compensation hoặc xử lý thủ công |
-| `partially_completed` | Một số bước đã thành công, còn bước cần tiếp tục xử lý |
-| `cancelled` | Dừng trước khi có side effect cần xử lý |
+| Resource identity | ResourceRef, service/environment, owner, consumer đã biết |
+| Change classification | Update, rollout, replace, migrate, delete, retain |
+| Data impact | Dữ liệu hiện tại, backup, retention, khả năng restore, legal hold |
+| Service impact | Downtime/rollout, traffic, network, SLO, capacity |
+| Cost | Chi phí định kỳ sau thay đổi, one-time migration, chạy song song, retained storage |
+| Risk | Security, shared dependency, irreversibility, unknowns |
+| Policy | Quyền requester, guardrails, approver, change window |
+| Integrity | Request revision, plan digest, state context, TTL |
+| Recovery | Checkpoints, retry, compensation, rollback condition |
 
-Đừng đánh dấu workflow hoàn tất chỉ vì lệnh IaC trả về thành công. Cần xác minh trạng thái thực tế, quan hệ phụ thuộc và kết quả vận hành. Với replace, trạng thái `completed` chỉ nên đạt khi consumer đã chuyển và resource cũ được xử lý theo kế hoạch.
+**Mức rủi ro không được xác định chỉ bằng action name.** Một update mở public access có thể rủi ro cao; một replace resource stateless ở dev có thể tương đối thấp nếu đã chứng minh khả năng tái tạo.
 
-## 11. Rollback, recovery và forward fix
+### Phê duyệt gắn với plan cụ thể
 
-Rollback đưa hệ thống về một cấu hình hoặc phiên bản trước đó. Recovery khôi phục khả năng hoạt động hoặc dữ liệu sau sự cố. Forward fix áp dụng một thay đổi mới để sửa trạng thái hiện tại mà không quay lại hoàn toàn.
+Người duyệt cần biết **đúng thay đổi** được áp dụng. Nếu một commit mới đổi vùng dữ liệu sau khi preview được duyệt, không được tạo plan mới rồi giữ approval cũ. Cần xem lại diff, policy và quyền theo request/state hiện tại.
 
-| Cách xử lý | Phù hợp khi | Giới hạn |
+### Chi phí
+
+Preview nên tách:
+
+- **Current recurring:** chi phí nếu giữ cấu hình cũ.
+- **Projected recurring:** chi phí sau update.
+- **One-time migration:** sao chép, egress, snapshot, chạy song song.
+- **Retained costs:** dữ liệu, backup, IP/endpoint và resource chưa đủ điều kiện xóa.
+- **Unknown:** hạng mục thiếu giá hoặc usage dự báo.
+
+Không gán unknown cost bằng 0. **Xóa compute không có nghĩa hóa đơn environment lập tức bằng 0** khi storage và backup vẫn tồn tại.
+
+## 13. Triển khai qua Terraform/OpenTofu: plan, state và destroy protection
+
+Trong backend IaC, thay đổi cấu hình có thể khiến công cụ thực hiện `create`, `update`, `delete` hoặc `replace`. IDP cần chuẩn hóa kết quả plan sang contract sản phẩm, nhưng không làm mất thông tin về một thao tác có nguy cơ phá hủy.
+
+### Luồng minh họa trong runner
+
+~~~bash
+# Runner thuộc platform đã cấu hình provider, backend state và danh tính phù hợp.
+terraform init -input=false
+
+# Lưu saved plan trong kho artifact được bảo vệ.
+terraform plan -input=false -lock-timeout=5m -out=reviewed.tfplan
+
+# Kết quả JSON có thể chứa dữ liệu nhạy cảm.
+terraform show -json reviewed.tfplan > restricted-plan.json
+
+# Chỉ thực hiện sau khi plan, policy, authorization và approval còn hợp lệ:
+terraform apply -input=false -lock-timeout=5m reviewed.tfplan
+~~~
+
+Đây là trình tự **minh họa**, không phải script production độc lập. Phải có version pinning, state backend an toàn, quyền provider đúng phạm vi, policy checking, kiểm tra plan stale và việc xác minh sau apply. Saved plan, state và JSON output **có thể chứa secrets hoặc thuộc tính nhạy cảm** ngay cả khi một số output được đánh dấu sensitive.
+
+### Replace có thể biểu diễn bằng hai hành động
+
+Trong JSON plan của Terraform, replacement có thể được thể hiện là `["delete","create"]` hoặc `["create","delete"]`. Adapter không nên rút gọn thành “một thay đổi cấu hình” rồi bỏ qua việc resource cũ bị xóa. Cần kiểm tra dữ liệu, dependencies, tên duy nhất, capacity và chính sách giữ.
+
+### Một số guardrails tại IaC layer
+
+~~~hcl
+# Chỉ là ví dụ cấu trúc, không phải resource provider thực.
+resource "example_resource" "protected_storage" {
+  name = var.resource_name
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+~~~
+
+Trong Terraform, `prevent_destroy` có thể chặn những plan phá hủy khi resource declaration với rule này vẫn nằm trong cấu hình. **Nó không phải bảo vệ toàn diện cho mọi trường hợp**, ví dụ khi toàn bộ block bị bỏ khỏi cấu hình hoặc resource bị xóa bằng công cụ khác. Phải kết hợp policy gate, cloud deletion protection nếu có, RBAC, backup và retention.
+
+`create_before_destroy` có thể giúp một số replacement giảm gián đoạn, nhưng tên duy nhất, quota, capacity hoặc dependency có thể làm thao tác không thực hiện được; nó **không tự chuyển dữ liệu**. `ignore_changes` cần giới hạn theo field ownership, vì dùng rộng có thể che drift và thay đổi không được duyệt.
+
+**Xóa resource khỏi Terraform state không đồng nghĩa xóa resource vật lý.** Ngược lại, `terraform destroy` tác động vào những resource thuộc phạm vi quản lý của cấu hình/state phù hợp và phải đi qua policy; không dùng nó như nút cleanup tổng quát cho environment nhiều owner.
+
+## 14. Managed service APIs và controller: trạng thái bất đồng bộ
+
+Các backend không nhất thiết có saved plan như Terraform. Managed service có thể có API cấp phát hoặc xóa bất đồng bộ; Kubernetes và operator có reconciliation loop, finalizers và status conditions.
+
+### Managed API trả 202 Accepted
+
+~~~http
+DELETE /internal/v2/database-tenants/db-staging-42
+Idempotency-Key: retire-db-staging-42-v1
+
+HTTP/1.1 202 Accepted
+Location: /internal/v2/operations/db-delete-091
+
+{
+  "operationId": "db-delete-091",
+  "state": "Deleting"
+}
+~~~
+
+Đây là **endpoint giả định**. HTTP 202 chỉ xác nhận yêu cầu được nhận, **không chứng minh database đã bị xóa hoặc dữ liệu đã hết retention**. IDP phải theo dõi operation ID, quan sát resource thật, xử lý eventual consistency và cập nhật catalog khi điều kiện hoàn thành được đáp ứng.
+
+Với các dịch vụ có soft delete, snapshots hoặc retention riêng, phải phân biệt `DeletionRequested`, `LogicallyDeleted`, `RetainedBackups` và `ProviderDeletionConfirmed` theo contract. Không hứa billing dừng ngay nếu provider vẫn tính phí cho backup/snapshot.
+
+### Kubernetes và finalizers
+
+Một yêu cầu xóa object có thể bị finalizer trì hoãn cho đến khi controller thực hiện cleanup. Với PVC/PV, reclaim policy và driver ảnh hưởng việc volume thật được xóa hay giữ. Một CRD có thể điều khiển cả tài nguyên ngoài cluster.
+
+**Finalizer kẹt không phải lý do để xóa finalizer mù quáng.** Việc gỡ bỏ cơ chế cleanup có thể bỏ lại database, gateway, quyền cloud hoặc DNS mà platform không quản lý được. Cần runbook xác minh controller, resource bên ngoài, quyền, operation và điều kiện dữ liệu.
+
+### Chuẩn hóa nhưng không che giới hạn backend
+
+| Backend | Cách preview/áp dụng | Cách xác minh |
 |---|---|---|
-| Rollback cấu hình | Thay đổi có thể đảo ngược và trạng thái cũ vẫn tương thích | Có thể không đảo ngược dữ liệu đã ghi hoặc thay đổi bên ngoài |
-| Restore từ backup | Dữ liệu bị mất/hỏng và backup đáp ứng RPO/RTO | Có thể mất các thay đổi sau điểm backup; cần kiểm thử restore |
-| Failover | Có bản sao hoặc vùng dự phòng sẵn sàng | Cần đồng bộ và kiểm tra tính nhất quán |
-| Forward fix | Trạng thái mới không thể quay lại an toàn hoặc schema đã tiến triển | Cần thiết kế và triển khai một thay đổi sửa lỗi khác |
-| Compensation | Một bước trong workflow phân tán đã tạo side effect | Không phải lúc nào cũng khôi phục hoàn toàn trạng thái ban đầu |
+| Terraform/OpenTofu | Plan + state + apply | Provider resource, state version, outputs và policy |
+| Kubernetes | Desired manifest, admission/diff, controller | Observed generation, readiness, finalizers, resource ngoài cluster nếu có |
+| Managed service API | Validation/plan API nếu hỗ trợ; workflow bất đồng bộ | Operation state, resource tồn tại, data/backup và access bindings |
+| Composite platform workflow | Dependency graph qua nhiều adapter | Từng bước migration, consumer cutover và trạng thái cuối |
 
-Trước khi thay đổi, hãy xác định rollback có khả thi không, ai quyết định kích hoạt và giới hạn dữ liệu có thể mất. Với migration database, rollback ứng dụng không đồng nghĩa có thể rollback schema hoặc dữ liệu. Một số thay đổi cần forward-compatible migration và kế hoạch phục hồi riêng.
+Nếu backend không thể dự đoán tác động quan trọng, preview phải ghi **Unknown / ReviewRequired** chứ không mặc định mức rủi ro thấp.
 
-## 12. Bảo vệ an toàn khi thực thi IaC
+## 15. Deletion policy: Delete, Retain, Snapshot và Transfer
 
-Infrastructure as Code giúp thay đổi lặp lại và có thể review, nhưng một lệnh apply hoặc destroy vẫn có thể gây tác động lớn. Nền tảng nên thiết kế guardrail ở cả bước lập plan và bước thực thi.
+Xóa một application environment không nhất thiết cho phép xóa tất cả tài nguyên gắn với nó. Chính sách cần xét **environment, loại dữ liệu, resource owner, consumer, thời gian lưu giữ và các nghĩa vụ khác**.
 
-- **Review plan:** hiển thị rõ resource sẽ được tạo, cập nhật, thay thế hoặc xóa.
-- **Phân quyền:** giới hạn ai được thay đổi production, network, identity, dữ liệu hoặc tài nguyên dùng chung.
-- **Approval theo rủi ro:** yêu cầu phê duyệt cho hành động phá hủy, vượt quota hoặc ảnh hưởng nhiều consumer theo policy.
-- **State locking:** tránh hai workflow cùng sửa một state hoặc resource set đồng thời.
-- **Version control:** lưu cấu hình, module và provider version; review thay đổi trước khi merge.
-- **Secret handling:** không ghi credential vào state hoặc log ở dạng không được bảo vệ; dùng secret backend phù hợp.
-- **Policy as code:** kiểm tra vùng, tag, encryption, network exposure, backup và quota trước apply.
-- **Drift detection:** phát hiện thay đổi ngoài workflow và yêu cầu xử lý trước khi áp dụng kế hoạch nguy hiểm.
-- **Blast-radius limit:** chia thay đổi lớn thành nhiều đợt và giới hạn số resource bị tác động trong một lần.
-- **Audit:** lưu người yêu cầu, người duyệt, plan, phiên bản cấu hình, thời điểm và kết quả.
-
-### 12.1. Bảo vệ thao tác destroy
-
-Destroy cần được kiểm soát chặt hơn update thông thường. Có thể yêu cầu xác nhận resource ID, owner, môi trường, dependency và retention; sử dụng deletion protection hoặc policy deny cho resource quan trọng; yêu cầu phê duyệt độc lập; và đặt khoảng chờ trước khi xóa cuối cùng khi phù hợp.
-
-Không nên dựa vào một hộp thoại “Are you sure?” như kiểm soát duy nhất. Giao diện xác nhận chỉ giúp tránh thao tác nhầm; policy và quyền ở phía server mới thực thi ranh giới bảo vệ.
-
-### 12.2. State file và locking
-
-Với công cụ IaC lưu state, cần bảo vệ tính toàn vẹn, quyền đọc/ghi và cơ chế lock. Hai workflow cùng sửa một state có thể tạo ra plan dựa trên trạng thái cũ hoặc ghi đè kết quả của nhau. Lock cần được giải phóng an toàn khi worker chết, đồng thời có quy trình xử lý lock bị bỏ quên.
-
-## 13. Ví dụ: thay database của `invoice-api`
-
-Giả sử `invoice-api` đang dùng database staging cũ và cần chuyển sang loại instance mới có hiệu năng tốt hơn. Dữ liệu staging có thể được tái tạo nhưng vẫn cần giữ trong thời gian kiểm thử tích hợp.
-
-**Khảo sát và lập plan.** Nhóm xác nhận owner, consumer, kích thước dữ liệu, connection string, backup và giới hạn downtime. Công cụ IaC cho biết thay đổi loại instance yêu cầu replace thay vì update tại chỗ. Catalog được kiểm tra để tìm các dịch vụ và pipeline đang dùng database.
-
-**Tạo database mới.** Workflow cấp database mới, áp dụng encryption, network policy, backup và quyền truy cập. Tài nguyên được đăng ký với trạng thái chuẩn bị, chưa chuyển consumer.
-
-**Đồng bộ dữ liệu.** Nếu chấp nhận downtime, nhóm có thể dừng ghi, snapshot/restore rồi xác minh. Nếu cần giảm downtime, dùng replication hoặc công cụ migration phù hợp, theo dõi lag và kiểm tra toàn vẹn dữ liệu.
-
-**Chuẩn bị cutover.** Tạo secret hoặc cấu hình kết nối mới, kiểm thử từ workload staging, xác nhận database mới có dữ liệu và policy đúng. Chuẩn bị phương án quay lại database cũ trong giới hạn dữ liệu cho phép.
-
-**Chuyển consumer.** Cập nhật cấu hình ứng dụng hoặc secret, triển khai lại workload và chạy smoke test. Theo dõi error rate, latency, connection count và kết quả nghiệp vụ.
-
-**Giữ và thu hồi database cũ.** Sau thời gian quan sát, xác minh không còn consumer, backup hoặc retention cần giữ. Thu hồi database cũ, secret cũ và rule mạng không còn cần. Cập nhật catalog và resource inventory để chỉ ra database mới là dependency hiện hành.
-
-Nếu kiểm thử sau cutover thất bại, nhóm có thể chuyển lại database cũ khi dữ liệu và thay đổi ghi vẫn tương thích. Nếu dữ liệu mới đã nhận các giao dịch không có ở database cũ, rollback đơn giản có thể gây mất dữ liệu. Khi đó cần dừng ghi, đồng bộ ngược hoặc thực hiện recovery theo kế hoạch đã được đánh giá trước.
-
-## 14. Ví dụ: thu hồi môi trường tạm thời
-
-Một nhóm tạo môi trường kiểm thử tải dùng trong ba ngày. Khi kết thúc, workflow thu hồi cần:
-
-1. Xác minh owner và ngày hết hạn.
-2. Kiểm tra namespace, database, bucket, queue, load balancer và secret thuộc môi trường.
-3. Xác nhận không còn job hoặc consumer đang chạy.
-4. Lưu kết quả kiểm thử hoặc dữ liệu cần giữ theo yêu cầu của nhóm.
-5. Dừng workload và drain queue nếu có.
-6. Thu hồi credential, certificate và network rule.
-7. Xóa tài nguyên theo dependency order.
-8. Xác minh không còn resource và chi phí định kỳ.
-9. Cập nhật service catalog, inventory và trạng thái request.
-
-Với môi trường tạm thời, có thể gắn TTL khi tạo và tự động mở yêu cầu decommission khi hết hạn. Tuy nhiên, không nên tự xóa ngay nếu owner chưa xác nhận dữ liệu, consumer hoặc retention. Cơ chế nhắc việc và gia hạn cần có giới hạn để tránh môi trường thử nghiệm tồn tại vô thời hạn.
-
-## 15. Xử lý lỗi và trạng thái một phần
-
-Một workflow nhiều bước có thể hoàn thành một phần. Ví dụ, resource mới đã được tạo nhưng migration thất bại; traffic đã chuyển nhưng catalog chưa cập nhật; resource cũ đã ngừng nhưng xóa thất bại.
-
-Workflow cần lưu trạng thái từng bước, resource ID, kết quả provider và hành động đã thực hiện. Khi lỗi xảy ra:
-
-- Dừng các bước tiếp theo nếu chúng phụ thuộc vào kết quả chưa đạt.
-- Xác định side effect đã xảy ra từ trạng thái thực tế, không chỉ từ response của worker.
-- Quyết định rollback, compensation, retry hoặc forward fix.
-- Giữ tài nguyên cần thiết để bảo toàn dữ liệu hoặc hỗ trợ điều tra.
-- Chuyển xử lý thủ công nếu hành động tiếp theo có rủi ro cao hoặc không thể xác minh.
-- Cập nhật trạng thái một phần và người chịu trách nhiệm cho bước còn lại.
-
-Retry cần idempotent. Nếu provider đã tạo resource nhưng worker timeout, lần chạy lại phải tra cứu resource theo request ID hoặc idempotency key trước khi tạo thêm. Không retry destroy một cách mù quáng nếu tài nguyên có thể đã được tái tạo hoặc đổi owner.
-
-## 16. Quyền, phê duyệt và trách nhiệm
-
-Không phải mọi thay đổi đều cần người duyệt. Update chuẩn trong quota có thể tự động sau khi xác thực quyền và policy. Replace production, migration dữ liệu nhạy cảm, thay đổi network dùng chung hoặc destroy resource quan trọng có thể cần approval theo chính sách.
-
-Một yêu cầu thay đổi nên ghi rõ:
-
-- Người yêu cầu và nhóm sở hữu.
-- Resource ID, service ID, môi trường và hành động.
-- Giá trị hiện tại và giá trị mong muốn.
-- Plan/diff và dependency bị ảnh hưởng.
-- Rủi ro, downtime, chi phí và khả năng rollback.
-- Backup hoặc phương án phục hồi.
-- Người duyệt có thẩm quyền và thời hạn hiệu lực.
-
-Sau khi được duyệt, workflow cần kiểm tra lại quyền, policy, resource state và nội dung plan trước khi thực thi. Nếu nội dung thay đổi đáng kể, cần đánh giá hoặc phê duyệt lại. Audit cần lưu quyết định và kết quả nhưng không chứa secret.
-
-Ranh giới trách nhiệm thường gồm:
-
-- **Đội nền tảng:** duy trì module IaC, workflow provisioning, policy, control plane và dịch vụ dùng chung.
-- **Nhóm sở hữu dịch vụ:** xác nhận mục đích, dependency, dữ liệu, cửa sổ thay đổi và kiểm thử nghiệp vụ.
-- **Đội vận hành/SRE:** phối hợp cutover, giám sát, xử lý sự cố và xác minh SLO.
-- **Đội bảo mật hoặc quản trị dữ liệu:** xem xét thay đổi liên quan quyền, dữ liệu nhạy cảm và retention theo chính sách.
-
-## 17. Đo lường chất lượng quản lý vòng đời
-
-Nên đo cả tốc độ thay đổi, độ tin cậy và mức độ sạch của inventory sau khi hoàn tất.
-
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Kết quả | Khi phù hợp | Bằng chứng cần có |
 |---|---|---|
-| Change lead time | Thời gian từ yêu cầu hợp lệ đến khi thay đổi được xác minh | Đánh giá tốc độ provisioning và change workflow |
-| Change success rate | Tỷ lệ thay đổi hoàn tất mà không cần recovery ngoài kế hoạch | Đánh giá chất lượng plan và thực thi |
-| Replacement downtime | Thời gian consumer bị gián đoạn khi thay resource | Đánh giá chiến lược migration và cutover |
-| Migration validation failure | Tỷ lệ migration không đạt kiểm tra dữ liệu hoặc nghiệp vụ | Phát hiện vấn đề ở quy trình chuyển đổi |
-| Rollback / recovery rate | Tần suất phải quay lại hoặc khôi phục | Theo dõi rủi ro thay đổi |
-| Decommission lead time | Thời gian từ yêu cầu thu hồi hợp lệ đến khi resource được xác minh đã thu hồi | Đo hiệu quả vòng đời và kiểm soát chi phí |
-| Orphaned resource count | Số tài nguyên không có owner hoặc liên kết hợp lệ | Phát hiện tài nguyên tồn dư |
-| Residual cost | Chi phí còn phát sinh sau khi dịch vụ/resource được đánh dấu ngừng | Tìm tài nguyên phụ chưa được thu hồi |
-| Drift detection and resolution time | Thời gian phát hiện và xử lý drift | Đánh giá kỷ luật quản lý cấu hình |
-| Backup restore test success | Tỷ lệ bài kiểm thử restore thành công | Kiểm tra khả năng phục hồi thực tế |
+| **Delete** | Resource không còn dùng và đủ điều kiện thu hồi | Owner, consumer graph, approvals, actual deletion |
+| **Retain** | Dữ liệu còn thời gian giữ hoặc legal hold | Data policy, owner, retention window, access restrictions |
+| **Snapshot then delete** | Có thể khôi phục từ bản sao đáp ứng policy | Backup/restore verification, metadata, expiry |
+| **Archive / cold storage** | Ngừng sử dụng thường xuyên nhưng vẫn cần tra cứu | Retrieval rules, encryption, cost, retention |
+| **Transfer ownership** | Resource còn cần thiết cho team/service khác | Owner mới chấp thuận, quyền, chargeback, audit |
+| **Block deletion** | Thiếu quyền, có consumer, retention/hold chưa đáp ứng | Mã lỗi, điều kiện cần hoàn thành |
 
-Chỉ số cần có định nghĩa và phạm vi đo rõ ràng. Ví dụ, decommission chỉ hoàn tất khi resource được xác minh đã thu hồi hoặc lưu trữ đúng policy, không phải khi lệnh destroy kết thúc. Change success rate cũng cần phân biệt lỗi do provider, do cấu hình và do yêu cầu thay đổi giữa chừng.
+**Snapshot không tự động tương đương backup ứng dụng có thể phục hồi.** Ví dụ, snapshot volume tại thời điểm ứng dụng đang ghi có thể không bảo đảm transaction consistency. Cần kiểm chứng cơ chế chụp và restore theo RPO/RTO đã cam kết.
 
-## 18. Những sai lầm thường gặp
+### Policy minh họa
 
-**Coi mọi thay đổi là update tại chỗ.** Provider có thể buộc replace một resource khi đổi thuộc tính. Hãy đọc plan và xử lý đúng theo hành động thực tế.
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: ResourceDeletionPolicy
+metadata:
+  name: production-financial-data
+spec:
+  matches:
+    environment: production
+    dataClass: financial
+  defaultAction: retain
+  requiredEvidence:
+    - verified-owner
+    - checked-consumers
+    - legal-hold-check
+    - tested-recovery
+    - data-owner-approval
+  eligibleAction: snapshot-then-delete
+  auditRequired: true
+~~~
 
-**Apply mà không review destroy/create.** Một thay đổi tưởng nhỏ có thể xóa resource hoặc làm gián đoạn dịch vụ. Hãy hiển thị diff và yêu cầu kiểm soát phù hợp.
+Đây là **schema ví dụ**, không phải policy engine chuẩn. Developer không được tự gửi một policy đã bỏ trống `requiredEvidence` rồi được miễn điều kiện xóa. Quyền định nghĩa và sửa policy thuộc nguồn cấu hình được platform/security ủy quyền.
 
-**Thay database mà không có kế hoạch dữ liệu.** Tạo instance mới không bảo đảm dữ liệu và consumer đã chuyển. Cần backup, migration, validation và cutover.
+### Xóa compute, giữ storage
 
-**Xóa tài nguyên trước khi kiểm tra dependency.** Resource có thể được dùng bởi nhiều dịch vụ hoặc job định kỳ. Hãy đối soát catalog, inventory, telemetry và xác nhận owner.
+Một kết quả có thể được mô tả:
 
-**Thu hồi ngay sau cutover.** Consumer cũ có thể vẫn hoạt động hoặc cần thời gian quan sát. Giữ resource cũ theo cửa sổ được xác định và có giới hạn.
+~~~yaml
+environmentRef: environment://billing/invoice-api/preview-42
+status:
+  lifecyclePhase: RetiredWithRetainedResources
+  resources:
+    compute: Deleted
+    network: Deleted
+    workloadIdentity: Revoked
+    storage: Retained
+  retained:
+    - resourceRef: storage://billing/invoice-api/preview-42/invoices
+      ownerTeamRef: team://billing
+      deletionEligibility: pending-retention-and-review
+~~~
 
-**Coi backup là đã kiểm chứng khôi phục.** Snapshot có thể lỗi, thiếu key hoặc không đáp ứng RTO/RPO. Cần thử restore.
+Đây là trạng thái **hợp lệ khi contract cho phép**. Service catalog không được biến mất hoàn toàn nếu còn tài nguyên dữ liệu cần owner, trách nhiệm bảo mật và chi phí. Nếu retention mới chỉ là thời hạn tối thiểu, hết hạn đó **chưa tự động chứng minh được phép xóa**: có thể còn legal hold, consumer hoặc policy mới.
 
-**Không xử lý drift.** Apply có thể ghi đè thay đổi hợp lệ ngoài luồng hoặc gây hành động phá hủy. Hãy phát hiện và giải quyết drift trước.
+## 16. Preflight thu hồi: không bỏ sót dữ liệu, quyền và chi phí
 
-**Không lưu trạng thái từng bước.** Khi workflow restart, nền tảng không biết resource nào đã tạo hoặc đã thu hồi. Hãy lưu request ID, resource ID và kết quả sau mỗi side effect.
+Một operation retire/delete tốt cần trả lời tối thiểu mười câu hỏi:
 
-**Đánh dấu hoàn tất khi chưa xác minh.** Lệnh provisioning thành công không chứng minh workload khỏe hoặc consumer đã chuyển. Cần post-change verification.
+1. **Resource nào?** Stable resourceRef, physical locator và source-of-truth đã xác minh?
+2. **Ai yêu cầu?** Principal có quyền quản lý/xóa tài nguyên đó?
+3. **Ai sở hữu?** Service owner, data owner, platform owner có được xác thực?
+4. **Ai còn sử dụng?** Runtime consumers, shared bindings, network dependencies?
+5. **Có dữ liệu cần giữ?** Retention, legal hold, backup và khả năng restore?
+6. **Tác động vận hành?** Traffic, in-flight work, queue backlog, SLO, downtime?
+7. **Kế hoạch thực thi?** Delete trực tiếp hay remove binding, migrate rồi thu hồi?
+8. **Điều kiện phê duyệt?** Ai duyệt và plan nào được duyệt?
+9. **Chi phí còn lại?** Snapshot, archive, địa chỉ IP, backup và data egress?
+10. **Khi nào xem là hoàn tất?** Điều kiện provider, catalog, quyền và billing nào được đối soát?
 
-**Không kiểm tra chi phí tồn dư.** Resource phụ như snapshot, IP, load balancer, log retention hoặc backup có thể tiếp tục tính phí. Cần đối soát sau decommission.
+### Thu hồi workload identity
 
-## 19. Danh sách kiểm tra thiết kế
+Sau khi workload không còn sử dụng resource, cần thu hồi **access bindings**, credential leases, runtime permissions và các route không còn cần thiết. Không nên coi “đã xóa pod” là “đã thu hồi IAM role và quyền truy cập dữ liệu”.
 
-### Trước khi cập nhật hoặc thay thế
+Khi một resource được giữ theo retention, chỉ những principal còn hợp lệ mới được phép truy cập dữ liệu. Không mặc định identity của application đã xóa tiếp tục có quyền chỉ vì storage vẫn tồn tại.
 
-- [ ] Owner, operator, service và môi trường được xác định.
-- [ ] Desired state, observed state và drift đã được kiểm tra.
-- [ ] Plan nêu rõ update, replace, destroy và dependency bị ảnh hưởng.
-- [ ] Đã đánh giá downtime, chi phí, quota và phạm vi ảnh hưởng.
-- [ ] Backup/restore và RTO/RPO được xác minh nếu có dữ liệu.
-- [ ] Migration, cutover, health check và rollback/recovery được chuẩn bị.
-- [ ] Quyền và phê duyệt phù hợp với rủi ro.
+### Chi phí sau thu hồi
 
-### Khi thực hiện
+Xóa compute thường giảm chi phí chạy liên tục nhưng có thể còn volume, object versions, snapshots, backup, địa chỉ IP, network egress và phí migration. Portal nên tách **chi phí ước tính tiết kiệm**, **chi phí còn giữ** và **actual charges** quan sát được. Không ghi “0 USD” khi một cấu phần chưa có price data.
 
-- [ ] State lock và idempotency được áp dụng.
-- [ ] Thay đổi được triển khai theo thứ tự dependency.
-- [ ] Theo dõi health, latency, error rate và trạng thái provider.
-- [ ] Có checkpoint và khả năng dừng an toàn.
-- [ ] Kết quả từng bước và resource ID được lưu lại.
+## 17. Idempotency, concurrency và stale plan
 
-### Trước khi thu hồi
+Cần bảo vệ trước trường hợp hai yêu cầu sửa cùng environment: một người đang tăng compute, người khác lại xin retire.
 
-- [ ] Tất cả consumer và dependency đã được xác minh.
-- [ ] Traffic, job và message đã được drain hoặc chuyển.
-- [ ] Dữ liệu đã được backup, archive, chuyển hoặc xử lý theo retention.
-- [ ] Secret, credential, certificate và network rule không còn cần đã được thu hồi.
-- [ ] Owner hoặc người có thẩm quyền xác nhận khi policy yêu cầu.
-- [ ] Có kế hoạch xử lý trạng thái một phần hoặc thất bại.
+### Ba ranh giới đồng thời
 
-### Sau khi hoàn tất
+- **Operation queue/lock:** điều phối theo resourceRef/environment.
+- **IaC state lock:** bảo vệ thao tác state theo khả năng backend.
+- **Resource ownership guard:** ngăn hai state/controller cùng sửa một shared resource ngoài phạm vi lock thứ nhất.
 
-- [ ] Resource mới hoặc trạng thái thu hồi đã được xác minh ở hệ thống có thẩm quyền.
-- [ ] Workload và consumer hoạt động đúng.
-- [ ] Catalog, inventory, dependency graph và tài liệu được cập nhật.
-- [ ] Audit record có đủ request, plan, approval và kết quả.
-- [ ] Không còn tài nguyên, quyền hoặc chi phí ngoài dự kiến.
+State lock không ngăn hành động trực tiếp trong cloud console, và không tự chứng minh người gọi có quyền apply. Cần authorization và kiểm tra plan ngay trước thao tác.
 
-## 20. Bài tập áp dụng
+### Timeline minh họa
 
-Chọn một tài nguyên đang được một dịch vụ sử dụng, chẳng hạn database, queue hoặc load balancer. Mô tả desired state, observed state, owner, consumer và dependency. Đề xuất một thay đổi cần update tại chỗ, một tình huống cần replace và một tình huống cần decommission.
+~~~text
+09:00  Operation A yêu cầu tăng compute, plan đã duyệt.
+09:01  Operation B yêu cầu retire cùng environment.
+09:02  A bắt đầu apply, B vào trạng thái WaitingForLock.
+09:05  A hoàn thành; observed generation lên 12.
+09:06  B đối soát resource/dependency graph theo thế hệ mới.
+09:07  B lập preview retire mới, gắn với generation 12.
+09:08  Nếu plan khác bản đã duyệt, B xin approval lại.
+09:10  B chỉ apply khi policy, state và quyền vẫn hợp lệ.
+~~~
 
-Với tình huống replace, lập kế hoạch create-before-destroy hoặc destroy-before-create, mô tả cách backup/migration, cutover, validation và điều kiện rollback. Với tình huống decommission, liệt kê các consumer cần kiểm tra, dữ liệu cần lưu giữ, quyền cần thu hồi và cách xác minh chi phí đã dừng. Cuối cùng, xác định những bước cần approval và những bước có thể tự động sau policy checks.
+Không giữ backend state lock hàng giờ trong khi chờ một người duyệt. Hệ thống có thể dùng hàng đợi operation và kiểm tra lại version trước apply; chiến lược chính xác phụ thuộc công cụ backend.
 
-## Kết luận
+### Retry request
 
-Cập nhật, thay thế và thu hồi là ba thao tác khác nhau trong vòng đời tài nguyên. Update thay đổi thuộc tính của resource hiện có; replace tạo resource mới và chuyển consumer hoặc dữ liệu; decommission kết thúc sử dụng, xử lý dữ liệu, thu hồi quyền và giải phóng chi phí. IDP cần dựa trên desired/observed state, dependency, policy và khả năng phục hồi để chọn đúng chiến lược. Khi plan được review, migration và cutover được xác minh, thao tác destroy được bảo vệ và catalog được cập nhật sau mỗi thay đổi, nền tảng có thể duy trì tài nguyên an toàn và có trách nhiệm từ lúc cấp phát đến khi kết thúc vòng đời.
+Nếu HTTP call delete timeout, việc không nhận phản hồi không đồng nghĩa lệnh chưa chạy. API nên nhận idempotency key, lưu operationId và xác minh kết quả đang xử lý; **không tạo operation delete/replace mới độc lập vì client bấm lại**.
+
+### Plan lỗi thời
+
+Approval phải ràng buộc **resourceRef, request revision, state context, implementation version, policy version, plan digest, approver và thời hạn**. Nếu source, owner, consumer hoặc trạng thái thực đã thay đổi đáng kể, phải tạo lại preview và phê duyệt theo quy tắc. Không âm thầm apply một plan khác với bản đã được xem xét.
+
+## 18. Partial failure, compensation và rollback có điều kiện
+
+Một workflow migration có thể cấp destination thành công, sao chép dữ liệu thành công một phần, gắn quyền xong nhưng chuyển endpoint thất bại. Không có một giao dịch ACID xuyên cloud API, DNS, IaC và database để đơn giản đảo tất cả thao tác.
+
+| Điểm lỗi | Hành động khắc phục có thể cân nhắc | Điều kiện bảo vệ |
+|---|---|---|
+| Không tạo được destination | Giữ source hoạt động; dọn resource tạm đã xác minh | Không có dữ liệu/consumer cần giữ tại destination |
+| Sync dữ liệu lỗi | Retry từ checkpoint hoặc tạo snapshot khác | Bảo đảm integrity và kiểm soát replication lag |
+| Cutover traffic lỗi | Trả endpoint về source nếu an toàn | Source vẫn có dữ liệu cần thiết hoặc đã đồng bộ ngược |
+| Runtime access binding lỗi | Retry policy theo scope, chưa Ready | Không cấp temporary admin credential |
+| Xóa source lỗi | Giữ trạng thái DeletionPending/Retained | Không báo Deleted, theo dõi quyền/chi phí |
+| Catalog sync lỗi | Replay event/resync từ inventory | Không tạo resource thứ hai để “sửa” thiếu catalog entry |
+
+**Compensation không phải nghịch đảo máy móc của mọi API call.** Đặc biệt sau cutover có ghi dữ liệu mới, rollback có thể gây mất dữ liệu. Cần công bố điểm không thể đảo ngược, quyền quyết định và cách phục hồi an toàn.
+
+### RecoveryRequired khi backend trả kết quả không rõ
+
+Một runner có thể mất kết nối sau khi provider đã tạo resource nhưng trước khi lưu output/state. Nếu retry “Create” vô điều kiện, có thể tạo trùng bucket/database. Recovery cần stable IDs, idempotency key, provider lookup, state snapshot, inventory và điều kiện ownership. Không được xóa resource đã có dữ liệu chỉ để làm cho state sạch.
+
+## 19. Đồng bộ lifecycle vào inventory, catalog và API
+
+Một IDP tốt công bố cho developer ba góc nhìn riêng:
+
+- **Requested/desired state:** người dùng muốn tài nguyên ở cấu hình và trạng thái nào.
+- **Observed resource state:** backend hiện ghi nhận những gì, với bằng chứng và thời điểm nào.
+- **Lifecycle operation state:** workflow đã đến bước nào, điều kiện nào đang chờ và ai cần hành động.
+
+### Status mẫu khi migration
+
+~~~yaml
+# Status minh họa, các resourceRef/URI không phải endpoint thật
+apiVersion: platform.example.org/v1
+kind: ProvisionedResource
+metadata:
+  resourceRef: database://commerce/checkout-api/prod/orders
+  serviceRef: service://commerce/checkout-api
+spec:
+  capability: managed-database
+  ownerTeamRef: team://commerce
+status:
+  lifecyclePhase: Migrating
+  desiredGeneration: 18
+  observedGeneration: 17
+  operationRef: operation://db-migration-301
+  conditions:
+    - type: DestinationProvisioned
+      status: "True"
+    - type: DataReplicated
+      status: "True"
+    - type: TrafficCutover
+      status: "False"
+      reason: WaitingForApproval
+    - type: SourceDeletionEligible
+      status: "False"
+      reason: RetentionWindow
+  lastObservedAt: "2026-12-01T09:00:00Z"
+~~~
+
+Một resource logic có thể vẫn được tìm trong catalog khi physical resource cũ đang Retained và physical resource mới đã nhận traffic. Cần ghi lịch sử mapping/cutover và **không công bố Done khi conditions quan trọng chưa đạt**.
+
+### Các sự kiện cần audit
+
+- Người yêu cầu, team/service owner, môi trường, resourceRef.
+- Đầu vào contract và các revision, implementation và policy version.
+- Preview, mức tác động, cost estimate, phê duyệt và bằng chứng backup.
+- State lock/operation ID, từng bước apply, retry, compensation và actual outcome.
+- Kết quả kiểm chứng: Ready/Retained/Deleted, retention end, quyền đã thu hồi.
+- Tình trạng inventory/catalog synchronization và các link hỗ trợ.
+
+Raw Terraform state, secret và credential không nên được đưa vào catalog hoặc log chung. Chỉ những resource references và trường có phân quyền mới nên hiển thị cho người sử dụng.
+
+## 20. UX self-service: thông báo điều gì còn tồn tại sau retire?
+
+Developer thường chỉ cần biết **được phép thay/xóa hay không, rủi ro là gì và bước tiếp theo là gì**. Một form ngắn nhưng không nói gì về dữ liệu còn giữ có thể gây hiểu nhầm nghiêm trọng.
+
+Ví dụ thông báo trên trang môi trường:
+
+> **Retire preview-42 — cần xác nhận**  
+> Dự kiến thu hồi: 1 workload, 1 internal endpoint, 1 access binding.  
+> Dự kiến giữ lại: 1 object storage do retention.  
+> Consumer ngoài môi trường: chưa phát hiện trong phạm vi inventory được xác minh.  
+> Chi phí còn lại: storage/backup retained, xem ước tính riêng.  
+> Điều kiện: owner chấp thuận và không có legal hold mới.  
+> Trạng thái: AwaitingApproval. Chưa thực hiện thao tác phá hủy.
+
+Nếu dependency graph chưa đầy đủ, UI phải nói rõ **mức độ bao phủ** thay vì khẳng định “không có consumer”.
+
+Giao diện/API nên hỗ trợ xem preview, yêu cầu approval, hủy operation chưa thực thi, xem logs đã lọc, kiểm tra trạng thái migration, retry theo quyền, xem retained resources và mở runbook. Không nên cung cấp nút “Force Delete” cho mọi developer.
+
+## 21. Kiểm thử lifecycle: chứng minh không làm điều nguy hiểm
+
+Test không nên chỉ xác nhận provider trả thành công. Phải kiểm tra cả khi thiếu quyền, dữ liệu đang được giữ, provider chậm và operation bị gián đoạn.
+
+| Kịch bản | Kết quả cần chứng minh |
+|---|---|
+| Tăng compute trong quota | Update đúng plan, verify rollout và health |
+| Scale-down worker còn jobs | Có graceful drain/queue semantics theo contract |
+| Đổi immutable field | Nhận diện replace/migration, không tự update in-place |
+| Đổi region database | Policy residency, replication/cutover và approval |
+| Thay volume có dữ liệu | Source không bị xóa trước verify/retention |
+| Rút retention trái policy | Reject hoặc chuyển quy trình có quyền phù hợp |
+| Xóa preview env, storage còn retention | Compute/network Deleted; storage Retained có owner |
+| Xóa shared resource đang có consumer | Chặn hoặc yêu cầu chuyển giao/phê duyệt |
+| Developer không có quyền service gửi delete | API chặn trước khi runner dùng đặc quyền |
+| Client gửi skipPolicy/force | Không bypass guardrails |
+| Plan approved nhưng state đã đổi | Apply chặn stale plan, yêu cầu refresh |
+| Hai update và delete đồng thời | Queue/lock ngăn race trên cùng resource |
+| Timeout khi gọi API delete | Retry idempotent, không tạo operation trùng |
+| Provider trả 202 | Không đánh dấu Deleted sớm |
+| Kubernetes finalizer kẹt | Có runbook và điều tra, không xóa mù quáng |
+| Cutover thất bại sau khi ghi dữ liệu mới | Không rollback gây mất dữ liệu |
+| Catalog sync thất bại | Inventory còn đúng, replay/resync được |
+| Backup job thành công nhưng thử restore lỗi | Không cho destroy source theo policy |
+| Retained snapshots phát sinh phí | Billing và owner vẫn theo dõi được |
+| Delete xong nhưng IAM binding còn hiệu lực | Chưa xác nhận lifecycle hoàn tất theo contract |
+
+Phân tầng kiểm thử bao gồm **unit tests** cho state machine/mutability, **policy tests** cho quyền và retention, **contract tests** cho từng adapter, **integration tests** ở sandbox, **migration tests** với dữ liệu thử nghiệm, **failure-injection tests** cho timeout và lỗi một phần, và **security tests** cho cross-team deletion hoặc secret leakage.
+
+Không thực hiện bài test phá hủy trên production chỉ để kiểm tra hệ thống có rollback được hay không.
+
+## 22. Đo chất lượng vòng đời và trải nghiệm developer
+
+| Chỉ số | Ý nghĩa | Câu hỏi cải thiện |
+|---|---|---|
+| **Update success rate** | Tỷ lệ update hợp lệ đạt điều kiện Ready | Preflight và adapter có ổn định không? |
+| **Migration success rate** | Tỷ lệ cutover đạt dữ liệu, quyền, SLO | Runbook, replication và verify cần cải thiện gì? |
+| **Time to Ready p50/p95** | Từ request update đến resource usable | Backend, approval hay capacity đang chậm? |
+| **Time to retire** | Từ retire request đến hoàn thành theo contract | Dependency và cleanup đang gây chậm? |
+| **Deletion verification rate** | Xóa được xác nhận cả backend và inventory | Có resource còn sót hoặc trạng thái giả không? |
+| **Retained resource count/age** | Số lượng và tuổi dữ liệu/resource cần giữ | Có owner, expiry và review không? |
+| **Orphan resource cost** | Chi phí resource không có owner rõ | Có thiếu inventory/cleanup không? |
+| **Partial failure/recovery rate** | Operation phải phục hồi và tỷ lệ khôi phục | Idempotency và checkpoint có đủ tốt? |
+| **Unexpected downtime/data incident** | Sự cố ngoài preview và vi phạm dữ liệu | Guardrails/rollout có thiếu không? |
+| **Approval cycle time** | Thời gian chờ quyết định cho plan | Có thể tự động hóa thay đổi low-risk nào? |
+| **Developer satisfaction** | Mức dễ hiểu tác động, trạng thái và hỗ trợ | UX/capability contract cần cải thiện gì? |
+
+Không tối ưu `time to retire` bằng cách chỉ chuyển trạng thái catalog thành Deleted mà chưa xác minh quyền, provider và retention. Các KPI phải đo cả **độ đúng, tính an toàn và chi phí còn lại**, không chỉ tốc độ.
+
+## 23. Bài tập: xóa môi trường nhưng giữ báo cáo
+
+Giả sử service `payments-report` có một môi trường staging gồm:
+
+- Hai worker replica xử lý queue.
+- Một internal endpoint và workload identity.
+- Object storage chứa báo cáo tài chính của 180 ngày gần đây.
+- Một service analytics ở team khác đang đọc một số báo cáo theo binding đã duyệt.
+- Chính sách phải giữ báo cáo ít nhất 365 ngày.
+- Owner muốn xóa môi trường trong tuần này để giảm chi phí.
+
+### Yêu cầu phân tích
+
+1. Tài nguyên nào có thể ngừng hoạt động và tài nguyên nào phải Retain?
+2. Những gì cần kiểm tra trước khi dừng worker có in-flight jobs?
+3. Binding nào cần thu hồi; quyền của analytics có được giữ không?
+4. Vì sao object storage chưa đủ điều kiện Delete?
+5. Chi phí nào tiếp tục tồn tại sau khi compute bị xóa?
+6. Catalog nên dùng lifecycle status nào cho môi trường đã ngừng nhưng còn storage?
+7. Nếu private endpoint cleanup thất bại, operation báo trạng thái gì?
+8. Khi hết 365 ngày, có thể xóa storage ngay mà không kiểm tra lại consumer/hold không?
+
+### Gợi ý giải
+
+Có thể **drain/stop worker** theo contract để hoàn thành hoặc xử lý lại in-flight jobs, sau đó thu hồi endpoint và quyền runtime của worker. **Storage phải được Retain** vì chưa đạt nghĩa vụ giữ 365 ngày; ngay cả khi đạt thời hạn, vẫn phải kiểm tra legal hold, consumer và owner.
+
+Binding của analytics là một quan hệ khác với quyền của worker đã ngừng; chỉ giữ nó nếu còn hợp lệ theo chính sách dữ liệu và nguồn owner được xác minh. Không tự thu hồi tất cả rồi khiến consumer khác gián đoạn, cũng không giữ quyền quá rộng khi không còn cần.
+
+Portal phải thể hiện `RetiredWithRetainedResources` hoặc trạng thái tương đương, có retained resourceRef, owner, thời điểm đủ điều kiện đánh giá lại và chi phí storage/backup. Nếu endpoint delete lỗi, operation báo `PartiallySucceeded` hoặc `RecoveryRequired` theo contract, ghi rõ những gì còn tồn tại. Không gọi môi trường “đã xóa hoàn toàn” chỉ vì compute biến mất.
+
+## 24. Checklist nghiệm thu
+
+- [ ] Service catalog công bố update, replace, migrate, retire, delete và retain cho từng capability/environment.
+- [ ] Mutability của mỗi field có version, quyền sở hữu và điều kiện áp dụng.
+- [ ] Developer thao tác qua product contract, không qua raw provider admin API.
+- [ ] Resource và operation có state machine/conditions riêng và status theo bằng chứng thực.
+- [ ] Preview phân biệt update in-place, rolling update, replace, migrate, delete và retain.
+- [ ] Tác động dữ liệu, quyền, traffic, SLO, consumer, chi phí và rollback được nêu rõ.
+- [ ] Approval gắn đúng resource, revision, plan digest, state và quyền của approver.
+- [ ] Apply xác minh plan, policy, quota và concurrency ngay trước thao tác.
+- [ ] Update compute có capacity, rollout, readiness và graceful shutdown.
+- [ ] Cập nhật network kiểm tra caller identity, endpoint và revocation sau cutover.
+- [ ] Storage/database migration có backup/restore, consistency, RPO/RTO, cutover và retention source.
+- [ ] Dependency graph xác định owner, consumer và tài nguyên dùng chung.
+- [ ] Deletion preflight kiểm tra retention, legal hold, backup và approval.
+- [ ] Retained resources tiếp tục có owner, status, quyền và chi phí trong catalog.
+- [ ] Access bindings, IAM, credential leases và network paths được thu hồi đúng lúc.
+- [ ] IaC plan/state, operation queue và backend lock được sử dụng an toàn.
+- [ ] Managed API 202 và Kubernetes finalizer có cơ chế observe/verify.
+- [ ] Retry dùng idempotency key và stable IDs; recovery không tự xóa dữ liệu.
+- [ ] Partial failure có checkpoint, compensation và runbook có điều kiện.
+- [ ] Catalog/inventory ghi nhận resource mới/cũ, migration và trạng thái deletion.
+- [ ] Audit có request, owner, plan, approvals, resource, version và actual outcome.
+- [ ] Có policy, integration, migration, security và failure-injection tests.
+- [ ] Có metric về time-to-ready, time-to-retire, retained cost, safety incident và developer satisfaction.
+
+### Kết luận
+
+**Cập nhật, thay thế và thu hồi tài nguyên theo vòng đời** là năng lực cốt lõi để Internal Developer Platform vận hành như một sản phẩm thực thụ. Developer không chỉ cần nút tạo resource mà cần cách thay đổi năng lực, chuyển dữ liệu, ngừng sử dụng và thu hồi tài nguyên mà không phải tự nắm đặc quyền cloud hoặc điều khiển IaC state.
+
+Một lifecycle contract có phiên bản, đi kèm **preview và approval, dependency graph, bảo vệ dữ liệu, idempotency, state machine, quan sát backend và đồng bộ catalog**, cho phép nền tảng vừa tự động hóa thao tác an toàn vừa giữ được khả năng kiểm soát khi có migration, tài nguyên dùng chung hoặc nghĩa vụ retention.

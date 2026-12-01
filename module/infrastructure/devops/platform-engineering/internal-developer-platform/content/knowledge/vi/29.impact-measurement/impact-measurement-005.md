@@ -1,679 +1,1206 @@
 # Kết hợp dữ liệu sử dụng với phản hồi định tính của nhóm phát triển
 
-Một Internal Developer Platform (IDP) có thể ghi nhận số lượng service được tạo, số lần dùng template, thời gian provisioning, tỷ lệ deployment thành công và số thao tác được tự động hóa. Những con số này cho biết developer đang sử dụng nền tảng như thế nào. Nhưng chúng không tự giải thích vì sao một nhóm chọn dùng golden path, vì sao nhóm khác quay lại quy trình thủ công, hoặc vì sao một capability được dùng thường xuyên nhưng vẫn gây nhiều khó khăn.
+Một dashboard cho thấy tỷ lệ service tạo qua Internal Developer Platform (IDP) tăng từ 45% lên 68%. Tỷ lệ deployment thành công cũng tăng, thời gian provisioning p90 giảm. Nhìn vào số liệu, platform có vẻ đang cải thiện. Nhưng trong buổi trao đổi với ba team, developer lại nói họ thường tạo service bằng template rồi phải sửa hàng loạt file, không hiểu thông báo policy, và vẫn nhờ platform engineer xử lý secret binding. Một team khác đánh giá portal dễ dùng hơn vì họ đã có champion hướng dẫn; các team mới onboard chưa biết bắt đầu từ đâu.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP được thiết kế như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Đánh giá tác động của sản phẩm cần kết hợp dữ liệu sử dụng định lượng với phản hồi định tính từ các nhóm phát triển. Dữ liệu định lượng chỉ ra xu hướng, quy mô và nơi xảy ra friction; phản hồi định tính giúp hiểu bối cảnh, động cơ, workaround và tác động đến công việc. Bài viết trình bày cách đặt câu hỏi đo lường, chọn nguồn dữ liệu, thiết kế nghiên cứu hỗn hợp, phân tích và đối chiếu bằng chứng, bảo vệ quyền riêng tư, rồi chuyển insight thành thay đổi có thể kiểm chứng.
+Cả hai nguồn thông tin đều có giá trị. Telemetry cho biết hành vi xảy ra ở quy mô nào, bước nào mất thời gian và xu hướng thay đổi ra sao. Phản hồi định tính giúp hiểu ngữ cảnh, động cơ, kỳ vọng, workaround và lý do phía sau hành vi. Nếu chỉ xem dashboard, platform có thể tối ưu sai vấn đề. Nếu chỉ nghe một vài ý kiến, platform có thể xem trải nghiệm cá biệt là xu hướng chung.
 
-## 1. Vì sao cần kết hợp hai loại bằng chứng?
+Bài này hướng dẫn **kết hợp dữ liệu sử dụng với phản hồi định tính của nhóm phát triển** để đánh giá Internal Developer Platform như một sản phẩm nội bộ. Phương pháp này thường được gọi là mixed-methods research: kết hợp dữ liệu định lượng (quantitative) với dữ liệu định tính (qualitative) trong cùng một câu hỏi nghiên cứu và một vòng lặp ra quyết định.
 
-Dữ liệu định lượng và định tính trả lời những câu hỏi khác nhau. Usage data có thể cho biết 70% service mới được tạo từ template chuẩn, nhưng không cho biết 30% còn lại không dùng template vì thiếu capability, thiếu quyền, không tin tưởng output hay đơn giản là chưa biết tính năng tồn tại. Phỏng vấn có thể tìm ra nguyên nhân, nhưng một vài câu chuyện riêng lẻ không cho biết vấn đề phổ biến đến đâu.
+Một **Internal Developer Platform** là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM** khám phá service catalog, template, self-service API, guardrail, vận hành nền tảng và cách đo trải nghiệm nhà phát triển. Bài thuộc chương **Đo hiệu quả**, giúp platform team đọc số liệu cùng tiếng nói của developer để hiểu adoption, friction, task success và tác động của cải tiến.
 
-### 1.1. Dữ liệu định lượng cho biết điều gì đang xảy ra
+Các số liệu, câu hỏi phỏng vấn, event, dashboard và tình huống trong bài là ví dụ tham khảo. Cần điều chỉnh theo quy mô tổ chức, mục tiêu nghiên cứu, hệ thống telemetry và chính sách privacy hiện hành.
+
+> **Nguyên tắc:** Số liệu định lượng chỉ ra **điều gì, bao nhiêu và ở đâu**; nghiên cứu định tính giúp hiểu **vì sao và trong bối cảnh nào**. Hãy nối hai nguồn quanh cùng một câu hỏi, giữ rõ giới hạn của từng nguồn, tìm cả bằng chứng ủng hộ lẫn phản bác giả thuyết, rồi kiểm tra xem thay đổi có cải thiện công việc thực tế hay không.
+
+## 1. Mục tiêu học tập
+
+Sau bài học, bạn có thể:
+
+1. Phân biệt dữ liệu định lượng và định tính trong nghiên cứu IDP.
+2. Xác định câu hỏi nghiên cứu mà mỗi nguồn dữ liệu có thể trả lời.
+3. Kết hợp telemetry, funnel, cohort, ticket themes, survey, interview và observation.
+4. Thiết kế mixed-methods research theo trình tự exploratory, explanatory hoặc concurrent.
+5. Chọn nhóm developer và team tham gia nghiên cứu có chủ đích.
+6. Tránh suy luận prevalence từ vài cuộc phỏng vấn hoặc suy luận nguyên nhân từ dashboard.
+7. Xây dựng interview guide và survey questions trung lập.
+8. Quan sát journey thực tế và ghi nhận workaround mà không xâm phạm privacy.
+9. Phân tích qualitative data bằng coding, themes và evidence trail.
+10. Triangulate dữ liệu khi các nguồn đồng thuận, bổ sung hoặc mâu thuẫn.
+11. Phân đoạn kết quả theo persona, maturity, capability và platform version.
+12. Bảo vệ dữ liệu người tham gia và tránh biến research thành đánh giá cá nhân.
+13. Chuyển insight thành opportunity, hypothesis, roadmap và experiment.
+14. Đo lại outcome sau cải tiến bằng metric phù hợp.
+15. Thiết lập research repository, metric definitions và governance có thể kiểm chứng.
+
+## 2. Hai loại dữ liệu trả lời hai nhóm câu hỏi khác nhau
+
+### 2.1. Dữ liệu định lượng
+
+Dữ liệu định lượng mô tả những gì có thể đếm hoặc đo theo quy tắc nhất quán:
+- Số developer/team đủ điều kiện và có qualifying use.
+- Adoption theo capability.
+- Journey completion và funnel conversion.
+- Time-to-usable p50/p90.
+- Retry, blocked, failed và manual intervention rate.
+- Support contacts per 100 journeys.
+- Template usage và service coverage.
+- Survey rating hoặc mức độ đồng ý theo thang đo.
+
+Dữ liệu này giúp biết quy mô, tần suất, phân phối, xu hướng và khác biệt giữa các nhóm. Nó thường cho biết **điều gì đang xảy ra**.
+
+### 2.2. Dữ liệu định tính
+
+Dữ liệu định tính mô tả trải nghiệm và ý nghĩa trong ngữ cảnh:
+- Developer nghĩ gì khi thấy một policy error?
+- Vì sao họ chọn template A thay vì B?
+- Họ đang dùng workaround nào mà telemetry không ghi nhận?
+- Khi nào họ cần platform team can thiệp?
+- Họ hiểu “Ready” có nghĩa gì?
+- Điều gì khiến họ tin tưởng hoặc không tin tưởng self-service?
+- Một bước nào làm gián đoạn luồng công việc của họ?
+
+Nguồn có thể là interview, observation, usability session, open-text feedback, support case themes, retrospective hoặc workshop. Nó giúp hiểu **vì sao và như thế nào**.
+
+### 2.3. Không có nguồn nào tự thay thế nguồn kia
+
+| Nguồn | Mạnh ở điểm nào | Giới hạn thường gặp |
+| --- | --- | --- |
+| Product telemetry | Hành vi và xu hướng ở quy mô lớn | Không biết động cơ hoặc ngữ cảnh |
+| Funnel/cohort | Điểm rơi và khác biệt giữa nhóm | Không tự giải thích nguyên nhân |
+| Survey | Ý kiến có cấu trúc từ nhiều người | Response bias, câu hỏi dẫn dắt |
+| Interview | Chiều sâu và câu chuyện cụ thể | Mẫu nhỏ, không đại diện thống kê |
+| Observation | Workaround và hành vi thực tế | Tốn thời gian, ảnh hưởng bởi observer |
+| Support themes | Pain points phát sinh trong công việc | Chỉ thấy người đã tìm support |
+| Workshop | Cùng tạo hiểu biết và ưu tiên | Người có tiếng nói lớn có thể chi phối |
+
+## 3. Vì sao cần kết hợp dữ liệu sử dụng và phản hồi?
+
+IDP có nhiều điểm tương tác giữa developer, portal, API, automation, policy và team vận hành. Một metric thường chỉ nhìn thấy một lát cắt.
+
+### 3.1. Số liệu cho biết điểm bất thường
+
+Ví dụ:
+- 35% journey dừng ở bước template validation.
+- Provisioning p90 tăng từ 18 lên 42 phút.
+- 22% service creation journeys cần manual assistance.
+- Developer satisfaction giảm ở cohort mới onboard.
+
+Những tín hiệu này giúp chọn nơi cần điều tra.
+
+### 3.2. Phản hồi giải thích cơ chế
+
+Interview/observation có thể cho thấy:
+- Field trong template dùng thuật ngữ nội bộ mà developer không hiểu.
+- Error message nói “policy denied” nhưng không nêu field cần sửa.
+- Owner metadata trong catalog cũ nên request được route sai.
+- Người dùng tưởng resource Ready nghĩa là workload đã truy cập được.
+- Team có một champion làm thay những bước mà platform nghĩ là self-service.
+
+### 3.3. Kết hợp giúp kiểm tra giả thuyết
+
+Nếu dashboard cho thấy support demand giảm, interview có thể xác nhận developer tự xử lý tốt hơn. Nhưng cũng có thể họ không biết kênh support. Nếu TTU giảm, observation có thể cho thấy automation thực sự loại bỏ bước chờ; hoặc end condition đã bị thay đổi. Research giúp phân biệt.
+
+### 3.4. Research tốt có thể làm thay đổi câu hỏi ban đầu
+
+Một team có thể yêu cầu “thêm template”. Sau quan sát, vấn đề thật có thể là họ không biết template nào phù hợp hoặc thiếu ví dụ cấu hình. Giải pháp có thể là catalog discovery, template comparison hoặc guided form thay vì thêm template mới.
+
+## 4. Xây dựng câu hỏi nghiên cứu
+
+Bắt đầu bằng một câu hỏi sản phẩm cụ thể, tránh thu thập dữ liệu chỉ vì có thể.
 
 Ví dụ:
 
-- Bao nhiêu team active dùng IDP trong tháng.
-- Tỷ lệ request hoàn tất đến trạng thái ready.
-- Thời gian từ request đến first successful use.
-- Tỷ lệ developer bỏ dở giữa bước cấu hình và provisioning.
-- Số lần phải mở ticket hoặc nhờ platform team can thiệp.
-- Tỷ lệ deployment qua golden path so với quy trình khác.
-- Tỷ lệ resource được tạo nhưng không được sử dụng hoặc bị xóa sớm.
-
-Các số liệu này giúp nhận diện quy mô, tần suất, xu hướng và khác biệt giữa cohort.
-
-### 1.2. Phản hồi định tính giúp giải thích vì sao
-
-Developer có thể mô tả:
-
-- Template thiếu một cấu hình đặc thù nên team phải fork repository.
-- Portal báo request thành công nhưng endpoint chưa dùng được.
-- Permission model khó hiểu nên developer yêu cầu quyền rộng hơn cần thiết.
-- Tài liệu có đủ thông tin nhưng không khớp với phiên bản plugin đang chạy.
-- Golden path nhanh với service mới nhưng migration service cũ quá tốn công.
-- Team không dùng một capability vì không biết ai chịu trách nhiệm khi có sự cố.
-
-Đây là thông tin về bối cảnh, kỳ vọng, niềm tin và công việc thực tế mà event telemetry khó quan sát trực tiếp.
-
-### 1.3. Kết hợp để tránh kết luận sai
-
-| Usage data | Phản hồi định tính | Cách hiểu tốt hơn |
-|---|---|---|
-| Template adoption tăng | Developer nói template giúp bắt đầu nhanh nhưng còn thiếu tùy chọn runtime | Adoption tốt, nhưng cần mở rộng khả năng cấu hình có kiểm soát |
-| Provisioning time giảm | Team vẫn nói phải chờ approval nhiều giờ | Platform execution nhanh hơn, nhưng gross developer wait chưa giảm tương ứng |
-| Portal visits cao | Phỏng vấn cho biết người dùng phải mở portal nhiều lần để tìm thông tin | Traffic cao có thể phản ánh friction, không phải value cao |
-| Ticket volume thấp | Developer nói họ tự xử lý workaround bên ngoài IDP | Ít ticket không nhất thiết có nghĩa trải nghiệm tốt |
-| Self-service rate cao | Service owner nói nhiều resource phải sửa lại sau provisioning | Automation tăng nhưng quality hoặc readiness có thể chưa đạt |
-
-Không nên dùng một nguồn dữ liệu để thay thế nguồn còn lại. Kết luận đáng tin thường đến từ việc các nguồn hỗ trợ, bổ sung hoặc làm rõ giới hạn của nhau.
-
-## 2. Bắt đầu từ câu hỏi về tác động
-
-Trước khi chọn dashboard hoặc công cụ survey, hãy xác định quyết định nào cần được hỗ trợ. Đo lường chỉ có ích khi nó giúp platform team chọn việc cần cải thiện, kiểm tra một thay đổi hoặc giải thích giá trị của IDP.
-
-### 2.1. Phân biệt activity, outcome và impact
-
-| Lớp | Câu hỏi | Ví dụ IDP |
-|---|---|---|
-| Activity | Người dùng hoặc hệ thống đã làm gì? | Số lần mở catalog, số template run, số provisioning request |
-| Output | Hệ thống đã tạo ra kết quả trực tiếp nào? | Repository, database, pipeline hoặc environment được tạo |
-| Outcome | Công việc của developer thay đổi ra sao? | Thời gian đến usable giảm, ít thao tác thủ công, ít lỗi cấu hình |
-| Impact | Điều đó đóng góp gì cho tổ chức? | Team đưa service mới ra production nhanh hơn, giảm toil và cải thiện độ tin cậy |
-
-Activity dễ đo nhưng không tự chứng minh impact. Một capability có thể được dùng nhiều vì người dùng buộc phải dùng, trong khi outcome vẫn kém.
-
-### 2.2. Câu hỏi nghiên cứu mẫu
-
-- Developer có thể tự tạo service mà không cần hỗ trợ thủ công không?
-- Golden path có giảm thời gian đến khả năng sử dụng thực tế không?
-- Những nhóm nào ít dùng IDP và điều gì đang cản trở họ?
-- Developer có tin tưởng resource/configuration do template tạo ra không?
-- Những bước nào khiến developer rời workflow hoặc chuyển sang công cụ ngoài?
-- Sau khi dùng IDP, nhóm có giảm thao tác lặp lại và thời gian xử lý platform toil không?
-- Capability mới có giải quyết vấn đề của nhóm mục tiêu hay chỉ tăng số lần tương tác với portal?
-
-### 2.3. Viết giả thuyết có thể kiểm tra
-
-Ví dụ:
-
-> Nếu golden path bổ sung database provisioning và workload identity tự động, các nhóm tạo service mới sẽ giảm số bước cấu hình thủ công và tăng tỷ lệ journey hoàn tất mà không cần ticket hỗ trợ.
-
-Giả thuyết này có cả chỉ số định lượng (journey completion, ticket rate, manual steps) và câu hỏi định tính (developer có thấy workflow dễ hiểu, đáng tin và phù hợp không?).
-
-### 2.4. Xác định phạm vi và đơn vị phân tích
-
-Đơn vị có thể là developer, team, service, provisioning journey hoặc một lần sử dụng capability. Không trộn chúng tùy tiện. Ví dụ, một team có 40 service nhưng chỉ 5 developer active; adoption theo service và adoption theo developer sẽ cho góc nhìn khác nhau.
-
-## 3. Xây dựng khung chỉ số sử dụng
-
-Usage metrics nên bao phủ discovery, activation, successful use, repeated use và outcome. Chỉ số cần có định nghĩa, mẫu số, cửa sổ thời gian và nguồn dữ liệu.
-
-### 3.1. Discovery và awareness
-
-- Số team/developer truy cập catalog.
-- Tỷ lệ người dùng mục tiêu biết capability tồn tại, nếu có khảo sát.
-- Tỷ lệ lượt xem chuyển thành bắt đầu một journey.
-- Số lần tìm kiếm không có kết quả hoặc truy cập tài liệu liên quan.
-
-Portal traffic chỉ phản ánh lượt truy cập. Một người phải tìm kiếm nhiều lần hoặc mở đi mở lại trang có thể đang gặp khó khăn.
-
-### 3.2. Activation và adoption
-
-- Số team có ít nhất một service được tạo qua IDP.
-- Tỷ lệ service mới dùng golden path được hỗ trợ.
-- Tỷ lệ team mục tiêu kích hoạt capability trong một khoảng thời gian.
-- Thời gian từ onboarding đến lần sử dụng thành công đầu tiên.
-- Tỷ lệ template được dùng lại sau lần đầu.
-
-Nên định nghĩa rõ `active team`, `active developer` và `adopted service`. Ví dụ, một lần đăng nhập không đủ để xem team đã adopt IDP.
-
-### 3.3. Task success và workflow health
-
-- Journey completion rate.
-- Tỷ lệ request đạt readiness contract.
-- Tỷ lệ retry, timeout, cancel và manual intervention.
-- Tỷ lệ resource phải sửa lại sau provisioning.
-- Tỷ lệ deployment rollback hoặc post-ready incident.
-- Thời gian từ request đến first successful use.
-
-### 3.4. Repeated use và retention
-
-- Tỷ lệ team quay lại dùng capability trong kỳ tiếp theo.
-- Số service mới được tạo qua golden path theo cohort.
-- Tỷ lệ service hiện hữu được migrate sang chuẩn IDP.
-- Tỷ lệ template/plugin được duy trì trong phiên bản được hỗ trợ.
-
-Retention cần diễn giải theo chu kỳ công việc. Một team chỉ tạo service vài tháng một lần có thể vẫn hài lòng dù không dùng portal mỗi tuần.
-
-### 3.5. Efficiency và toil
-
-- Thời gian developer tự khai báo tiết kiệm được, có baseline và phương pháp rõ.
-- Số thao tác/ticket thủ công trên mỗi journey.
-- Số lần platform team phải can thiệp.
-- Tỷ lệ request cần copy/paste cấu hình hoặc chuyển qua hệ thống ngoài.
-- Thời gian platform engineer dành cho support lặp lại so với cải tiến sản phẩm.
-
-Không nên quy đổi mọi phút tiết kiệm thành tiền hoặc năng suất thực tế nếu chưa có giả định và cách xác minh phù hợp.
-
-## 4. Chọn nguồn dữ liệu định lượng
-
-Một bức tranh sử dụng thường cần ghép nhiều nguồn. Mỗi nguồn có coverage, độ trễ và sai lệch riêng.
-
-| Nguồn | Dữ liệu hữu ích | Giới hạn cần biết |
-|---|---|---|
-| IDP event telemetry | Request, phase, operation state, readiness, retry | Có thể thiếu event hoặc chỉ đo được phần workflow có instrument |
-| API/access logs | Request volume, response code, latency | Không chứng minh người dùng hoàn thành công việc |
-| Service catalog | Owner, service, template, lifecycle và resource relation | Metadata có thể stale hoặc chưa đồng bộ |
-| CI/CD system | Build, deploy, rollback và pipeline duration | Không bao phủ công việc ngoài pipeline |
-| Cloud/Kubernetes provider | Resource, usage, capacity và cost | Có thể khó ánh xạ về service/team nếu thiếu tags |
-| Ticket/support system | Loại yêu cầu, thời gian xử lý, escalation | Ticket không phản ánh mọi workaround ngoài hệ thống |
-| Documentation/search analytics | Nội dung được tìm, query không có kết quả | Lượt đọc không đồng nghĩa hiểu hoặc áp dụng được |
-| Survey/feedback forms | Satisfaction, perceived effort, confidence | Có non-response và recall bias |
-| Developer research | Bối cảnh và trải nghiệm chi tiết | Mẫu nhỏ, cần thận trọng khi khái quát |
-
-### 4.1. Xác định nguồn có thẩm quyền
-
-Với mỗi chỉ số, ghi nguồn chính và cách đối chiếu. Ví dụ operation readiness lấy từ operation state store; deployment duration lấy từ CI/CD events; team ownership lấy từ catalog có thẩm quyền. Không cộng dữ liệu trùng từ nhiều hệ thống như thể đó là nhiều journey khác nhau.
-
-### 4.2. Dùng định danh liên kết có kiểm soát
-
-`operation_id`, `service_id`, `template_id`, `team_id` và `correlation_id` giúp liên kết event. Các ID này cần ổn định theo semantics và được bảo vệ theo access policy. Không dùng email cá nhân hoặc tên người làm key phân tích nếu không cần.
-
-### 4.3. Ghi nhận version và thời điểm
-
-Usage data cần biết template/plugin version, policy version, event schema version và thời điểm thu thập. Nếu template thay đổi, không nên gộp dữ liệu trước/sau như cùng một trải nghiệm.
-
-## 5. Thu thập phản hồi định tính từ nhóm phát triển
-
-Phản hồi định tính giúp hiểu mục tiêu, quy trình thực tế, điểm khó, niềm tin và workaround. Cần chọn phương pháp theo câu hỏi nghiên cứu.
-
-### 5.1. Phỏng vấn bán cấu trúc
-
-Phỏng vấn 30–60 phút với developer, tech lead, service owner hoặc platform champion. Dùng một bộ câu hỏi lõi nhưng cho phép đào sâu theo trải nghiệm thực tế.
-
-Ví dụ câu hỏi:
-
-- Lần gần nhất bạn tạo service hoặc môi trường mới diễn ra như thế nào?
-- Bạn bắt đầu từ đâu và đã phải chuyển qua những công cụ nào?
-- Bước nào dễ hiểu nhất? Bước nào khiến bạn phải dừng lại hoặc nhờ người khác?
-- Có lúc nào IDP báo hoàn tất nhưng kết quả chưa dùng được không?
-- Bạn đã làm workaround nào ngoài golden path? Vì sao?
-- Bạn cần bằng chứng gì để tin rằng resource đã được cấp đúng?
-- Nếu có thể thay một điều trong workflow, bạn sẽ thay điều gì trước?
-
-### 5.2. Contextual inquiry và quan sát công việc
-
-Quan sát developer thực hiện một task thật trong môi trường được đồng ý. Ghi nhận thời điểm họ tìm tài liệu, đổi tab, hỏi đồng nghiệp, copy command, sửa output hoặc bỏ qua một bước. Hành vi quan sát được có thể khác với điều người tham gia nhớ lại trong phỏng vấn.
-
-Không yêu cầu người tham gia chia sẻ secret, source code nhạy cảm hoặc dữ liệu khách hàng. Có thể dùng môi trường demo và dữ liệu synthetic.
-
-### 5.3. Diary study
-
-Với workflow ít xảy ra hoặc kéo dài nhiều ngày, yêu cầu một nhóm nhỏ ghi lại sự kiện ngay sau khi hoàn thành: mục tiêu, thời gian chờ, công cụ đã dùng, khó khăn và kết quả. Diary giảm phụ thuộc vào trí nhớ nhưng cần hướng dẫn ngắn, dễ thực hiện.
-
-### 5.4. Support ticket và retrospective
-
-Ticket, incident review, platform office hours và retrospective chứa nhiều tín hiệu về friction. Phân tích chúng theo chủ đề và mức độ ảnh hưởng. Tuy nhiên, nhóm ít tạo ticket có thể vẫn gặp vấn đề nhưng giải quyết bằng chat riêng hoặc workaround; cần đối chiếu với nguồn khác.
-
-### 5.5. Open feedback trong sản phẩm
-
-Một câu hỏi ngắn sau khi hoàn tất journey như “Điều gì làm bước này khó hơn mong đợi?” có thể thu được phản hồi đúng thời điểm. Tránh hiện survey quá thường xuyên hoặc chặn luồng công việc.
-
-## 6. Thiết kế khảo sát định lượng kết hợp câu hỏi mở
-
-Survey giúp đo perception trên mẫu lớn hơn phỏng vấn. Nó có thể kết hợp câu hỏi thang đo và câu hỏi mở để biết mức độ cũng như lý do.
-
-### 6.1. Các dạng câu hỏi hữu ích
-
-- **Task success:** “Bạn có hoàn thành mục tiêu mà không cần hỗ trợ ngoài IDP không?”
-- **Ease of use:** “Việc tạo service theo workflow này dễ hay khó?”
-- **Confidence:** “Bạn tin tưởng đến mức nào rằng resource đã được cấu hình đúng?”
-- **Satisfaction:** “Bạn hài lòng thế nào với trải nghiệm vừa rồi?”
-- **Open text:** “Điều gì cần thay đổi để lần sau dễ hơn?”
-
-Có thể dùng thang 1–5 hoặc 1–7 nhưng cần giữ wording và scale nhất quán khi so sánh theo thời gian.
-
-### 6.2. Chọn câu hỏi phù hợp
-
-Không nên dùng NPS như chỉ số duy nhất để đánh giá IDP. Câu hỏi “sẵn sàng giới thiệu nền tảng” có thể hữu ích cho sentiment tổng thể, nhưng không cho biết bước provisioning nào đang gây lỗi. Nên kết hợp task-level ease, confidence, completion và câu hỏi mở.
-
-### 6.3. Giảm leading questions
-
-Tránh câu như “Golden path đã giúp bạn tiết kiệm rất nhiều thời gian chưa?”. Câu này giả định lợi ích đã xảy ra. Dùng wording trung lập: “So với cách bạn thường làm trước đây, thời gian hoàn thành task thay đổi thế nào?” và cho phép chọn `không rõ/không áp dụng`.
-
-### 6.4. Thời điểm gửi survey
-
-- Sau journey: đo ease, success và confidence của lần sử dụng cụ thể.
-- Theo chu kỳ: đo adoption, trust và satisfaction tổng thể.
-- Sau thay đổi lớn: tìm phản ứng với template, portal hoặc policy mới.
-- Sau support incident: tìm hiểu chất lượng khôi phục và tài liệu hỗ trợ.
-
-Không gửi mọi survey cho cùng người sau mọi event. Áp dụng sampling và frequency cap.
-
-### 6.5. Ghi nhận non-response
-
-Người trả lời có thể là nhóm rất hài lòng hoặc rất không hài lòng. Theo dõi response rate theo team, role và journey; so sánh đặc điểm người trả lời với population mục tiêu trong phạm vi dữ liệu được phép. Không coi kết quả survey là đại diện cho mọi developer nếu mẫu bị lệch.
-
-## 7. Chọn mẫu và phân đoạn nhóm phát triển
-
-Một nhóm platform có thể phục vụ nhiều loại team. Nhóm mới onboard, team vận hành hệ thống lâu năm, team có yêu cầu compliance cao và team thử nghiệm sẽ có trải nghiệm khác nhau.
-
-### 7.1. Các chiều phân đoạn
-
-- Team maturity và mức độ quen với cloud/platform.
-- Loại service và criticality.
-- Ngôn ngữ/runtime/framework.
-- Environment: development, staging, production.
-- New service so với migration service hiện hữu.
-- Team size và mức độ tự chủ vận hành.
-- Adoption level: chưa dùng, thử nghiệm, dùng thường xuyên, đã rời bỏ.
-- Khu vực/đơn vị kinh doanh nếu điều đó có ý nghĩa và được phép sử dụng.
-
-### 7.2. Lấy mẫu có chủ đích
-
-Phỏng vấn không nhất thiết phải chọn ngẫu nhiên. Có thể chọn purposeful sample để bao phủ nhóm mới dùng, nhóm dùng nhiều, nhóm bỏ dở và nhóm có workaround. Mục tiêu là khám phá các kiểu trải nghiệm khác nhau.
-
-### 7.3. Không chỉ phỏng vấn champion
-
-Platform champion thường hiểu sản phẩm và có động lực hợp tác, nhưng có thể không đại diện cho developer thông thường. Cần nghe cả người mới, người ít dùng, người đã rời golden path và người phải trực tiếp xử lý incident.
-
-### 7.4. Kết hợp sample định lượng và định tính
-
-Usage data có thể xác định cohort có abandonment cao; từ đó mời một số người trong cohort tham gia phỏng vấn. Ngược lại, phỏng vấn phát hiện một vấn đề mới có thể dẫn đến event instrumentation hoặc survey item để đo độ phổ biến.
-
-### 7.5. Saturation và giới hạn khái quát
-
-Tiếp tục phỏng vấn đến khi các cuộc trao đổi bổ sung ít tạo ra chủ đề mới cho câu hỏi cụ thể. Không có một con số mẫu cố định cho mọi nghiên cứu. Báo cáo cần nêu loại team, role, số người tham gia và giới hạn khả năng khái quát.
-
-## 8. Thiết kế mixed-method research
-
-Mixed-method là cách phối hợp dữ liệu định lượng và định tính trong cùng một câu hỏi nghiên cứu. Có nhiều cách tổ chức tùy mục tiêu.
-
-### 8.1. Explanatory sequential
-
-Đầu tiên phân tích usage data để tìm pattern, sau đó phỏng vấn cohort liên quan để giải thích. Ví dụ, funnel cho thấy nhiều request dừng ở bước workload identity; nhóm nghiên cứu phỏng vấn các team bỏ dở để hiểu permission model hoặc tài liệu đang gây khó.
-
-### 8.2. Exploratory sequential
-
-Đầu tiên phỏng vấn/quan sát để khám phá vấn đề, sau đó chuyển insight thành survey hoặc event metrics để kiểm tra mức độ phổ biến. Ví dụ, nhiều developer nói không biết resource đã ready hay chưa; nhóm tạo metric về readiness uncertainty và câu hỏi confidence.
-
-### 8.3. Convergent design
-
-Thu thập usage data và feedback trong cùng giai đoạn, phân tích riêng rồi đối chiếu. Cách này hữu ích khi cần đánh giá một release hoặc capability trong khoảng thời gian xác định.
-
-### 8.4. Quy trình nghiên cứu mẫu
-
-```mermaid
+| Câu hỏi | Định lượng | Định tính |
+| --- | --- | --- |
+| Vì sao adoption template thấp ở team mới? | Template selection, create rate, activation cohort | Interview về discovery, docs và fit |
+| Vì sao provisioning p90 tăng? | Stage duration, queue, retry, region | Interview/observation về status và handoff |
+| Developer có tự phục vụ được không? | Assisted journey rate, manual steps | Quan sát task và hỏi về workaround |
+| Policy error có dễ hiểu? | Denial rate, repeat attempts, support contacts | Usability session với error examples |
+| Golden path có phù hợp service class? | Completion, exception, template reuse | Interview service owner và developer |
+| Portal mới có cải thiện trải nghiệm? | Task success, TTU, support rate | Interview về mental model và trust |
+
+### 4.1. Viết câu hỏi có phạm vi
+
+Một câu hỏi tốt nêu:
+- Population/persona.
+- Capability/journey.
+- Thời gian hoặc cohort.
+- Outcome cần hiểu.
+- Quyết định có thể thay đổi sau nghiên cứu.
+
+Ví dụ: “Ở các team application mới onboard trong 60 ngày gần đây, bước nào khiến họ không hoàn tất service creation journey qua template chuẩn, và liệu vấn đề chủ yếu nằm ở discovery, validation hay CI bootstrap?”
+
+### 4.2. Tránh câu hỏi quá rộng
+
+“Developer có thích IDP không?” khó dẫn tới hành động. Tách thành:
+- Developer có tìm được capability cần thiết?
+- Họ có hiểu prerequisite?
+- Họ có hoàn thành task?
+- Họ có tin status?
+- Họ có quay lại khi có nhu cầu?
+- Họ có phải nhờ người khác làm hộ?
+
+### 4.3. Gắn câu hỏi với quyết định
+
+Trước khi nghiên cứu, viết rõ quyết định có thể đưa ra:
+- Sửa template?
+- Cải thiện error message?
+- Thay đổi ownership?
+- Tự động hóa bước?
+- Viết lại onboarding?
+- Đầu tư integration?
+- Giữ nguyên vì đây là control cần thiết?
+
+Nếu không có quyết định nào có thể thay đổi, xem lại chi phí nghiên cứu.
+
+## 5. Thiết kế mixed-methods research
+
+Có ba cách tổ chức phổ biến.
+
+### 5.1. Explanatory sequential: số liệu trước, tìm nguyên nhân sau
+
+~~~mermaid
 flowchart TD
-    A[Define impact question] --> B[Collect usage and operational data]
-    A --> C[Collect interviews, survey and observations]
-    B --> D[Analyze adoption, funnel, latency and failure]
-    C --> E[Code themes, friction and workarounds]
-    D --> F[Joint interpretation]
-    E --> F
-    F --> G[Identify evidence gaps and alternative explanations]
-    G --> H[Prioritize product changes]
-    H --> I[Ship and measure again]
-```
+    Q["Research question"] --> DATA["Analyze quantitative data"]
+    DATA --> FIND["Find segment / funnel anomaly"]
+    FIND --> SAMPLE["Select participants and cases"]
+    SAMPLE --> QUAL["Interview / observe"]
+    QUAL --> SYNTH["Explain patterns and exceptions"]
+    SYNTH --> ACTION["Product hypothesis and action"]
+~~~
 
-### 8.5. Chọn thiết kế theo quyết định cần đưa ra
+Dùng khi đã có telemetry và muốn hiểu một pattern. Ví dụ provisioning p90 tăng; chọn các request nhanh/chậm ở cùng service class để tìm khác biệt.
 
-Nếu cần hiểu vì sao funnel giảm, explanatory sequential phù hợp. Nếu chưa biết developer đang gặp vấn đề gì, bắt đầu bằng exploratory research. Nếu cần đánh giá release trong một quý, convergent design có thể giúp đối chiếu nhiều nguồn cùng lúc.
+### 5.2. Exploratory sequential: lắng nghe trước, đo sau
 
-## 9. Instrumentation và taxonomy cho usage data
+~~~mermaid
+flowchart TD
+    Q["Research question"] --> QUAL["Interview / observe early users"]
+    QUAL --> THEMES["Identify needs and vocabulary"]
+    THEMES --> DEFINE["Define events / survey items"]
+    DEFINE --> QUANT["Measure across eligible population"]
+    QUANT --> ACTION["Prioritize and validate"]
+~~~
 
-Telemetry cần phản ánh các hành động có ý nghĩa đối với journey, không chỉ mọi click trên giao diện.
+Dùng khi domain mới, chưa có event taxonomy hoặc chưa hiểu ngôn ngữ developer. Interview giúp tìm category và hypothesis; telemetry sau đó đo mức phổ biến.
 
-### 9.1. Event taxonomy gợi ý
+### 5.3. Concurrent: thu thập song song
 
-| Event | Ý nghĩa |
-|---|---|
-| `catalog.capability.viewed` | Người dùng xem capability/profile |
-| `journey.started` | Bắt đầu một workflow |
-| `request.submitted` | Gửi request |
-| `request.accepted` | IDP tiếp nhận request hợp lệ |
-| `approval.requested/decided` | Approval được gửi và có quyết định |
-| `provisioning.phase.completed` | Một phase cấp phát hoàn tất |
-| `journey.ready` | Readiness contract đạt |
-| `journey.failed/cancelled` | Journey kết thúc không thành công |
-| `manual_intervention.created` | Cần hỗ trợ hoặc thao tác thủ công |
-| `first_successful_use` | Một thao tác đại diện đầu tiên thành công |
-| `feedback.submitted` | Người dùng gửi feedback |
+Có thể chạy telemetry analysis, survey và interview trong cùng giai đoạn. Sau đó ghép kết quả quanh cùng journey/capability. Cách này nhanh khi cần quyết định, nhưng cần kế hoạch integration để không tạo ba báo cáo rời nhau.
 
-### 9.2. Event envelope minh họa
+### 5.4. Chọn design theo mục tiêu
 
-```json
-{
-  "schemaVersion": "1.0",
-  "eventId": "evt-2048-ready",
-  "eventType": "journey.ready",
-  "occurredAt": "2026-12-01T09:20:00Z",
-  "operationId": "op-2048",
-  "serviceId": "catalog-api",
-  "teamId": "team-platform-consumer",
-  "journeyType": "create-service",
-  "templateId": "service-go-standard",
-  "templateVersion": "3.4.1",
-  "environment": "staging",
-  "result": "success"
-}
-```
+| Tình huống | Design phù hợp |
+| --- | --- |
+| Metric bất thường cần giải thích | Explanatory sequential |
+| Capability mới chưa rõ nhu cầu | Exploratory sequential |
+| Đánh giá release đang rollout | Concurrent hoặc staged |
+| Kiểm tra vấn đề có phổ biến không | Qualitative discovery rồi survey/telemetry |
+| Xác nhận trải nghiệm task cụ thể | Observation + task metrics |
+| Nghiên cứu chiến lược dài hạn | Kết hợp cohort, interview và longitudinal follow-up |
 
-Ví dụ chỉ lưu metadata cần cho phân tích. Không ghi source code, secret, token hoặc nội dung request nhạy cảm vào event.
+## 6. Lập kế hoạch nghiên cứu trước khi thu thập
 
-### 9.3. Định nghĩa metric có mẫu số rõ
+Một research brief nên có:
 
-Ví dụ adoption rate có thể là:
+1. Problem statement.
+2. Câu hỏi nghiên cứu chính và phụ.
+3. Quyết định sản phẩm cần hỗ trợ.
+4. Persona/team/capability trong scope.
+5. Định lượng cần truy vấn.
+6. Định tính cần thu thập.
+7. Sampling/recruitment approach.
+8. Privacy, consent và retention.
+9. Phương pháp phân tích.
+10. Giới hạn và rủi ro bias.
+11. Timeline, owner và reviewer.
+12. Expected output: findings, evidence, recommendation và follow-up metric.
 
-\[
-\text{Adoption rate} = \frac{\text{Teams có ít nhất một journey thành công trong kỳ}}{\text{Teams thuộc population mục tiêu}} \times 100\%
-\]
+### 6.1. Phân biệt exploratory và evaluative research
 
-Journey completion rate:
+- **Exploratory:** tìm hiểu nhu cầu, vấn đề, ngôn ngữ và cơ hội.
+- **Evaluative:** kiểm tra một thiết kế, workflow hoặc giải pháp có hoạt động tốt không.
 
-\[
-\text{Completion rate} = \frac{\text{Journeys đạt readiness contract}}{\text{Journeys hợp lệ đã bắt đầu}} \times 100\%
-\]
+Một buổi interview không nên vừa khám phá toàn bộ nhu cầu, vừa đánh giá UI chi tiết, vừa hỏi hài lòng chung nếu thời lượng không đủ.
 
-Phải nêu rõ cách xử lý request trùng, test run, canceled, pending và service migration. Mẫu số thay đổi có thể làm metric thay đổi dù behavior không đổi.
+### 6.2. Định nghĩa “đủ bằng chứng”
 
-### 9.4. Instrumentation phải có version và owner
+Không đặt trước một con số phỏng vấn cứng cho mọi nghiên cứu. Số người tham gia phụ thuộc độ đa dạng persona, mức khác biệt giữa workflow, mức độ lặp lại của themes và rủi ro quyết định. Ghi lý do dừng sampling.
 
-Event schema, semantics, source system và owner cần được quản lý. Khi đổi định nghĩa `journey.ready`, cần version hóa và chú thích dashboard để không so sánh dữ liệu khác semantics như cùng một metric.
+### 6.3. Chỉ thu thập dữ liệu phục vụ câu hỏi
 
-## 10. Phân tích định tính: từ ghi chú đến chủ đề
+Không lấy toàn bộ log, chat hoặc ticket content chỉ vì tiện. Chọn field tối thiểu và khoảng thời gian hợp lý.
 
-Phỏng vấn và câu trả lời mở thường chứa nhiều chi tiết. Cần phương pháp phân tích nhất quán để tránh chỉ chọn những câu trích dẫn phù hợp với giả thuyết ban đầu.
+## 7. Chọn mẫu developer và team
 
-### 10.1. Chuẩn bị dữ liệu
+### 7.1. Purposeful sampling
 
-- Ghi rõ ngày, nhóm/role, journey và bối cảnh.
-- Xin consent trước khi ghi âm hoặc lưu transcript.
-- Loại bỏ thông tin cá nhân không cần thiết.
-- Giữ liên kết giữa trích dẫn và mã participant trong kho có quyền hạn.
-- Tách quan sát trực tiếp khỏi diễn giải của người nghiên cứu.
+Chọn người tham gia theo đặc điểm liên quan câu hỏi:
+- Team mới onboard và team mature.
+- Người tự hoàn tất journey và người cần assistance.
+- Team có adoption cao và thấp.
+- Developer, service owner, SRE, platform operator, approver.
+- Các service class khác nhau.
+- Người dùng template mới và template cũ.
+- Region/environment khác nhau nếu chúng ảnh hưởng workflow.
 
-### 10.2. Coding và thematic analysis
+### 7.2. Maximum variation
 
-Đọc ghi chú/transcript, gán mã cho đoạn liên quan, sau đó nhóm mã thành chủ đề. Codebook ban đầu có thể gồm:
+Nếu chỉ phỏng vấn champion của một team, kết quả có thể bỏ qua người mới hoặc team không dùng IDP. Cố gắng bao phủ các nhóm có trải nghiệm khác nhau, trong phạm vi câu hỏi.
 
-- Discoverability: không tìm thấy capability hoặc tài liệu.
-- Comprehension: không hiểu thuật ngữ, input hoặc trạng thái.
-- Trust: không tin output, permission hoặc readiness.
-- Workflow friction: phải đổi công cụ, nhập lại hoặc chờ lâu.
-- Missing capability: thiếu runtime, provider hoặc customization.
-- Support dependency: phải nhờ platform team hoặc người khác.
-- Migration burden: service cũ khó chuyển sang golden path.
-- Operational fit: output không phù hợp cách team deploy/monitor/secure.
+### 7.3. Negative cases
 
-Cho phép mã mới xuất hiện từ dữ liệu; không ép mọi phản hồi vào codebook ban đầu.
+Chủ động tìm trường hợp không khớp giả thuyết:
+- Team adoption cao nhưng satisfaction thấp.
+- Journey nhanh nhưng nhiều manual work.
+- Team không dùng portal nhưng vẫn hoàn thành qua API.
+- Người dùng mới không gặp lỗi dù metric cho thấy funnel drop.
+- Team có support contacts cao nhưng task success vẫn tốt.
 
-### 10.3. Ghi nhận tần suất và mức độ ảnh hưởng riêng
+Negative cases giúp tránh kết luận một chiều.
 
-Một chủ đề được nhắc nhiều không nhất thiết nghiêm trọng nhất. Ghi cả số người/nhóm đề cập, mức ảnh hưởng đến công việc, tần suất xảy ra và hậu quả nếu không xử lý. Không biến số lần trích dẫn thành tỷ lệ population nếu mẫu phỏng vấn không đại diện.
+### 7.4. Tránh tuyển người chỉ từ dashboard active users
 
-### 10.4. Tìm negative cases
+Nếu chỉ mời người active, nghiên cứu sẽ bỏ qua người đã abandon hoặc chưa từng kích hoạt. Dùng eligibility/cohort data để tuyển cả non-adopters và users có journey chưa hoàn tất, với cách liên hệ tôn trọng privacy.
 
-Nếu đa số người nói template dễ dùng nhưng một nhóm có trải nghiệm rất khác, hãy tìm hiểu điều kiện tạo ra khác biệt. Negative case có thể chỉ ra nhóm service, runtime hoặc policy chưa được thiết kế phù hợp.
+### 7.5. Team là bối cảnh, cá nhân là người trải nghiệm
 
-### 10.5. Dùng quote có ngữ cảnh
+Một team có thể có champion, new joiner và operator với trải nghiệm khác nhau. Ghi rõ vai trò của người tham gia nhưng không suy ra ý kiến cá nhân đại diện cả team.
+
+## 8. Đọc telemetry trước khi phỏng vấn
+
+Trước buổi nghiên cứu, tạo baseline ngắn gọn:
+- Journey volume và eligible denominator.
+- Funnel conversion theo stage.
+- TTU p50/p90.
+- Retry, blocked, failed, pending, unknown.
+- Manual intervention và support contacts.
+- Capability/template/platform version.
+- Cohort maturity.
+- Data freshness/completeness.
 
-Trích dẫn nên ngắn, ẩn danh và gắn với role/journey cần thiết. Không chỉnh sửa quote để thay đổi ý nghĩa. Có thể paraphrase khi cần bảo vệ danh tính, nhưng phải ghi rõ đó là diễn giải.
+### 8.1. Chọn cases có đối chiếu
 
-## 11. Triangulation: đối chiếu bằng chứng giữa các nguồn
+Ví dụ so sánh:
+- Journey hoàn tất nhanh với journey chậm trong cùng service class.
+- Team tự phục vụ với team cần operator.
+- Request có và không có support contact.
+- Template version trước/sau.
+- Policy denial được giải quyết ngay và denial lặp lại.
 
-Triangulation là cách kiểm tra một nhận định bằng nhiều nguồn hoặc phương pháp. Mục tiêu không phải buộc mọi nguồn phải đồng ý, mà hiểu vì sao chúng hội tụ hoặc khác nhau.
+Không chỉ chọn case cực đoan; lấy cả typical cases để hiểu trải nghiệm phổ biến.
 
-### 11.1. Các dạng quan hệ giữa bằng chứng
+### 8.2. Tạo timeline cho từng case
 
-| Quan hệ | Diễn giải | Hành động |
-|---|---|---|
-| Convergent | Usage data và feedback cùng chỉ ra vấn đề | Tăng confidence, ưu tiên xử lý |
-| Complementary | Một nguồn cho biết quy mô, nguồn kia giải thích nguyên nhân | Kết hợp để tạo insight đầy đủ |
-| Divergent | Các nguồn có vẻ mâu thuẫn | Kiểm tra cohort, định nghĩa, sampling và alternative explanations |
-| Missing | Một nguồn không có dữ liệu hoặc coverage yếu | Bổ sung instrumentation/research trước khi kết luận mạnh |
+Một timeline có thể gồm:
+- Request accepted.
+- Validation.
+- Approval.
+- Queue.
+- Provisioning.
+- Access binding.
+- Verification.
+- Support contact.
+- Manual intervention.
+- Completion.
 
-### 11.2. Ví dụ: adoption cao nhưng sentiment thấp
+Timeline giúp người nghiên cứu hỏi về một bước cụ thể mà không phải nhớ toàn bộ quá trình.
 
-Telemetry cho thấy hầu hết service mới dùng template mặc định. Survey cho thấy developer đánh giá ease thấp. Phỏng vấn phát hiện template là đường duy nhất được support, nhưng người dùng phải sửa nhiều file sau khi scaffold.
+### 8.3. Kiểm tra data quality trước khi kể câu chuyện
 
-Kết luận phù hợp không phải “template adoption chứng minh thành công”. Adoption cao phản ánh lựa chọn phổ biến; feedback cho thấy output chưa phù hợp. Hành động có thể là cải thiện template options, giảm post-generation edits và kiểm tra task success sau scaffold.
+Nếu event missing, identity mapping sai hoặc denominator thay đổi, không dùng metric đó làm căn cứ mạnh. Ghi freshness và confidence ngay trong research brief.
 
-### 11.3. Ví dụ: ticket giảm nhưng friction tăng
+## 9. Phỏng vấn developer: hỏi về hành vi và sự kiện cụ thể
 
-Ticket volume giảm, nhưng phỏng vấn cho biết developer ngại mở ticket và tự viết script riêng. Cần kiểm tra tỷ lệ manual workaround, repo fork, direct provider usage và thời gian tự xử lý. Ticket count thấp không đủ chứng minh support burden giảm.
+Interview tốt tập trung vào trải nghiệm đã xảy ra thay vì chỉ hỏi ý kiến chung.
 
-### 11.4. Joint display
+### 9.1. Mở đầu
 
-Một bảng joint display đặt metric và chủ đề cạnh nhau:
+Giải thích:
+- Mục tiêu nghiên cứu là cải thiện IDP.
+- Không có câu trả lời đúng/sai.
+- Người tham gia có thể bỏ qua câu hỏi hoặc dừng.
+- Nội dung được xử lý theo privacy/retention policy.
+- Kết quả được tổng hợp theo nhóm, không dùng để đánh giá cá nhân.
 
-| Journey/segment | Usage evidence | Qualitative theme | Insight/giả thuyết |
-|---|---|---|---|
-| New service, team mới | Abandonment cao ở identity setup | Thuật ngữ permission khó hiểu | Cần giải thích principal/scope và preview quyền trước submit |
-| Database provisioning | p90 thấp nhưng nhiều retry | Developer không biết request đang chờ provider | Cần status rõ, operation timeline và next action |
-| Legacy service migration | Adoption thấp | Chi phí migration lớn, template thiên về greenfield | Cần migration path và import existing metadata |
-| Golden path default | Adoption cao, post-create edits nhiều | Thiếu runtime option | Cần đo edit burden và bổ sung profile được kiểm soát |
+### 9.2. Câu hỏi mở theo hành trình
 
-### 11.5. Giữ lại sự bất đồng
+**Discovery**
+- “Lần gần nhất bạn cần tạo service mới, bạn bắt đầu tìm ở đâu?”
+- “Bạn dựa vào thông tin nào để chọn template?”
+- “Có lựa chọn nào bạn mong đợi nhưng không tìm thấy?”
 
-Không xóa dữ liệu mâu thuẫn để tạo một câu chuyện đơn giản. Có thể một metric cải thiện cho team mới nhưng giảm cho team legacy. Báo cáo cần nêu rõ cohort nào được lợi, cohort nào chưa và dữ liệu nào còn thiếu.
+**Request và provisioning**
+- “Bạn có thể kể lại lần gần nhất gửi resource request?”
+- “Bạn hiểu trạng thái request lúc đó như thế nào?”
+- “Có bước nào bạn phải làm ngoài portal/API không?”
 
-## 12. Phân tích funnel và hành vi sử dụng
+**Delivery**
+- “Khi pipeline hoặc deployment thất bại, bạn tìm nguyên nhân ở đâu?”
+- “Thông báo có giúp bạn biết bước tiếp theo không?”
+- “Bạn đã nhờ ai hỗ trợ và vì sao?”
 
-Funnel giúp nhìn nơi người dùng rời workflow. Kết hợp interview giúp hiểu tại sao họ rời.
+**Outcome**
+- “Làm thế nào bạn biết service đã thực sự dùng được?”
+- “Bạn có phải xác minh thủ công điều gì?”
+- “Nếu làm lại, bước nào bạn muốn thay đổi đầu tiên?”
 
-### 12.1. Funnel mẫu
+### 9.3. Probe trung lập
 
-1. Xem capability.
-2. Bắt đầu journey.
-3. Gửi request.
-4. Request được chấp nhận.
-5. Provisioning hoàn tất.
-6. Deployment hoàn tất.
-7. Readiness đạt.
-8. First successful use.
+Dùng câu hỏi tiếp nối:
+- “Bạn có thể kể ví dụ gần nhất?”
+- “Điều gì xảy ra ngay trước đó?”
+- “Bạn đã thử cách nào?”
+- “Bạn dựa vào dấu hiệu nào để quyết định?”
+- “Có trường hợp nào khác không?”
 
-### 12.2. Tỷ lệ chuyển bước
+Tránh:
+- “Bạn có thấy portal khó dùng không?”
+- “Bạn có đồng ý template này rất tốt không?”
+- “Platform team có làm chậm bạn không?”
 
-Với mỗi bước, tính số journey chuyển sang bước tiếp theo trên số journey đủ điều kiện ở bước hiện tại. Phân biệt abandonment, rejection, cancellation và failure. Một request bị policy từ chối không giống một developer bỏ dở vì UI khó hiểu.
+### 9.4. Hỏi về workaround
 
-### 12.3. Cohort và time window
+Workaround thường quan trọng hơn đánh giá chung:
+- Có spreadsheet riêng?
+- Có script copy từ service cũ?
+- Có nhờ một champion chạy lệnh?
+- Có lưu secret/config ở nơi khác?
+- Có bỏ qua catalog vì dữ liệu không đáng tin?
+- Có deploy ngoài golden path vì workflow chuẩn quá chậm?
 
-So sánh cohort theo tuần onboard, template version hoặc team maturity. Một nhóm vừa được đào tạo có thể adoption tăng tạm thời; cần theo dõi repeated use sau thời gian đầu.
+Không yêu cầu người tham gia tiết lộ secret hoặc dữ liệu khách hàng để chứng minh workaround.
 
-### 12.4. Kết hợp với qualitative follow-up
+## 10. Quan sát task thực tế
 
-Chọn một số participant ở từng điểm rơi: người bắt đầu nhưng không submit, người bị reject, người provisioning thất bại và người đạt ready nhưng không quay lại. Câu hỏi nên bám vào event/step cụ thể để giảm recall bias.
+Interview cho biết người tham gia nhớ và kể lại trải nghiệm. Observation cho thấy họ thực sự làm việc như thế nào.
 
-## 13. Đánh giá thay đổi và tránh suy luận nhân quả sai
+### 10.1. Task-based observation
 
-Nếu usage tăng sau một release, không thể kết luận release là nguyên nhân duy nhất. Cùng thời điểm có thể có onboarding campaign, migration mandate, thay đổi staffing hoặc provider capacity.
+Ví dụ task:
+- Tìm template phù hợp cho một API service.
+- Tạo service development.
+- Request database.
+- Xác định vì sao deployment bị blocked.
+- Tìm owner và support route của component.
 
-### 13.1. Before/after
+Yêu cầu người tham gia nói thành lời những gì họ đang tìm/đang nghĩ, nhưng không biến buổi quan sát thành bài kiểm tra cá nhân.
 
-Đo baseline trước thay đổi và so với giai đoạn sau. Giữ cohort, metric definition và time window tương đồng. Ghi các thay đổi đồng thời và seasonality.
+### 10.2. Ghi lại những gì quan sát được
 
-### 13.2. Comparison cohort
+- Điểm bắt đầu và đường đi.
+- Các lần quay lại/backtrack.
+- Field bị bỏ trống hoặc sửa nhiều lần.
+- Tài liệu/tab/tool bên ngoài được mở.
+- Hành động hỏi teammate.
+- Error message và phản ứng.
+- Thời gian chờ và cách người dùng hiểu status.
+- Kết quả task và mức trợ giúp.
 
-Nếu phù hợp, so sánh nhóm dùng template mới với nhóm tương đồng tiếp tục dùng template cũ trong một khoảng thời gian. Chọn cohort theo đặc điểm liên quan và tránh so team hoàn toàn khác nhau.
+### 10.3. Phân biệt observation và interpretation
 
-### 13.3. Experiment hoặc phased rollout
+| Observation | Interpretation cần kiểm chứng |
+| --- | --- |
+| Developer mở 4 trang docs trước khi chọn template | Catalog discovery có thể chưa rõ |
+| Developer copy file từ service cũ | Template có thể thiếu cấu hình |
+| Developer hỏi owner qua chat | Catalog ownership có thể thiếu hoặc không đáng tin |
+| Developer refresh status liên tục | Progress feedback có thể không đủ |
+| Developer không submit request | Có thể chưa có nhu cầu, hoặc flow chưa rõ |
 
-Có thể rollout theo team/cohort và quan sát adoption, task success, time-to-usable cùng qualitative feedback. Không ép thử nghiệm nếu capability bắt buộc vì security/compliance hoặc nếu việc giữ nhóm đối chứng gây rủi ro.
+Không ghi interpretation như sự thật nếu chưa kiểm chứng.
 
-### 13.4. Dùng định tính để hiểu cơ chế tác động
+### 10.4. Không quan sát nội dung nhạy cảm không cần thiết
 
-Phỏng vấn có thể cho biết thay đổi giảm bước nào, tạo workaround mới nào hoặc vì sao một nhóm không nhận được lợi ích. Nó giúp giải thích cơ chế, nhưng không tự chứng minh quy mô tác động trong toàn population.
+Che secrets, customer data, source code không liên quan và thông tin cá nhân. Không ghi hình/ghi âm nếu chưa có consent và policy cho phép.
 
-### 13.5. Nêu mức độ confidence
+## 11. Survey và phản hồi có cấu trúc
 
-Phân biệt:
+Survey hữu ích khi cần biết một theme xuất hiện ở mức nào trong population lớn hơn hoặc theo dõi trend.
 
-- Quan sát trực tiếp từ telemetry.
-- Kết quả survey từ mẫu trả lời.
-- Chủ đề xuất hiện trong phỏng vấn.
-- Diễn giải/giả thuyết của nhóm nghiên cứu.
-- Quan hệ nhân quả đã được kiểm tra bằng thiết kế phù hợp.
+### 11.1. Câu hỏi rating
 
-Không dùng ngôn ngữ chắc chắn hơn mức bằng chứng cho phép.
+Ví dụ thang 1–5:
+- “Tôi biết bước tiếp theo khi request bị blocked.”
+- “Tôi tìm được template phù hợp với service của mình.”
+- “Tôi tin tưởng trạng thái Ready được hiển thị trong portal.”
+- “Tôi có thể hoàn tất task mà không cần nhờ người khác làm hộ.”
 
-## 14. Dashboard và báo cáo tác động
+Nên có lựa chọn “Không áp dụng/Chưa từng sử dụng”.
 
-Dashboard cần giúp người xem đi từ chỉ số đến câu hỏi tiếp theo. Không nên dồn mọi metric vào một bảng tổng hợp không có ngữ cảnh.
+### 11.2. Câu hỏi open-text
 
-### 14.1. Các lớp dashboard
+- “Bước nào gây khó khăn nhất trong lần dùng gần nhất?”
+- “Bạn đã phải làm điều gì bên ngoài IDP?”
+- “Điều gì sẽ giúp bạn tự hoàn thành task tiếp theo?”
 
-| Lớp | Nội dung |
-|---|---|
-| Adoption | Active teams, activated capabilities, repeat use, cohort retention |
-| Journey health | Completion, failure, retry, time-to-usable, abandonment funnel |
-| Developer experience | Ease, confidence, satisfaction, qualitative themes |
-| Operational impact | Manual intervention, support load, resource quality, post-ready issues |
-| Platform investment | Template/plugin coverage, cost, capacity, roadmap outcomes |
-| Evidence quality | Telemetry coverage, survey response rate, interview sample and recency |
+Giữ số câu hỏi mở ở mức người tham gia có thể trả lời.
 
-### 14.2. Không chỉ hiển thị điểm trung bình
+### 11.3. Tránh leading và double-barrelled questions
 
-Với survey, hiển thị phân phối câu trả lời và sample size. Với time-to-usable, hiển thị percentile. Với interview, tóm tắt theme, số nhóm/role đề cập và quote có ngữ cảnh. Một điểm trung bình 4/5 có thể che một nhóm gặp trải nghiệm rất kém.
+Không hỏi: “Portal nhanh và dễ dùng đến mức nào?” vì “nhanh” và “dễ dùng” là hai khái niệm. Không dùng câu hỏi gợi ý rằng platform tốt hoặc tệ.
 
-### 14.3. Gắn metric với owner và action
+### 11.4. Sampling và response bias
 
-Mỗi chỉ số quan trọng cần owner, threshold hoặc câu hỏi review, nguồn dữ liệu và đường dẫn tới backlog/runbook. Nếu dashboard cho thấy identity setup là bottleneck, người xem cần biết team chịu trách nhiệm và nghiên cứu nào đã giải thích vấn đề.
+Người rất hài lòng hoặc rất không hài lòng có thể phản hồi nhiều hơn. Ghi:
+- Ai được mời.
+- Ai trả lời.
+- Response rate.
+- Kênh gửi survey.
+- Thời điểm sau journey.
+- Population bị bỏ sót.
 
-### 14.4. Báo cáo định kỳ
+Không coi response rate thấp là đại diện toàn bộ developer.
 
-Một báo cáo tháng/quý có thể gồm:
+### 11.5. Trigger survey đúng thời điểm
 
-- Mục tiêu và giả thuyết đã kiểm tra.
-- Thay đổi trong adoption, journey success và time-to-usable.
-- Các chủ đề qualitative nổi bật.
-- Bằng chứng hội tụ và mâu thuẫn.
-- Nhóm được lợi và nhóm còn gặp friction.
-- Hành động đã thực hiện và kết quả kiểm chứng.
-- Giới hạn dữ liệu và câu hỏi cần nghiên cứu tiếp.
+Có thể hỏi ngay sau một journey hoàn tất hoặc bị blocked, nhưng cần giới hạn tần suất để tránh survey fatigue. Không hỏi sau mọi click.
 
-## 15. Bảo vệ quyền riêng tư và tạo niềm tin cho người tham gia
+## 12. Support themes và phản hồi tự phát
 
-Đo lường trải nghiệm developer có thể tạo cảm giác bị giám sát nếu mục đích và cách dùng dữ liệu không rõ. Nền tảng cần minh bạch về dữ liệu thu thập và giới hạn sử dụng.
+Support ticket, office hours, retrospective và chat intake có thể cho thấy friction xuất hiện tự nhiên.
 
-### 15.1. Data minimization
+### 12.1. Phân loại theo theme
 
-Chỉ thu thập dữ liệu cần để trả lời câu hỏi nghiên cứu. Thường không cần ghi nội dung source code, secret, payload khách hàng hoặc toàn bộ command của developer để đo adoption.
+Ví dụ:
+- Access/permission.
+- Template mismatch.
+- Catalog ownership.
+- CI/bootstrap.
+- Provisioning.
+- Policy explanation.
+- Deployment/health.
+- Documentation.
+- Ownership/handoff.
+- Missing capability.
 
-### 15.2. Tách đo lường sản phẩm khỏi giám sát cá nhân
+### 12.2. Ticket không đại diện toàn bộ demand
 
-Ưu tiên phân tích theo journey, team, template và capability. Không dùng usage telemetry để xếp hạng năng suất cá nhân hoặc tạo quyết định nhân sự ngoài mục đích đã công bố.
+Một số developer hỏi qua chat hoặc nhờ đồng nghiệp. Kết hợp ticket themes với manual intervention records, journey events và research interviews.
 
-### 15.3. Consent và tham gia nghiên cứu
+### 12.3. Không ingest raw conversation mặc định
 
-Phỏng vấn, quan sát và ghi âm cần thông báo mục đích, cách lưu, người được truy cập và thời gian giữ dữ liệu. Người tham gia cần biết họ có thể bỏ qua câu hỏi hoặc dừng tham gia.
+Lưu category, reason code, journey reference và outcome cần thiết. Raw text có thể chứa secret, customer data hoặc thông tin cá nhân; giữ ở hệ thống nguồn với quyền hạn chế.
 
-### 15.4. Access, retention và anonymization
+### 12.4. Phân biệt complaint và root cause
 
-Giới hạn người truy cập raw events, transcripts và survey responses. Xóa hoặc ẩn danh dữ liệu nhận dạng khi không còn cần. Khi trích dẫn, loại bỏ tên service/team nếu có thể nhận diện người nói và không cần cho kết luận.
+Một ticket có thể nói “portal chậm”, nhưng telemetry cho thấy queue bình thường và approval wait chiếm phần lớn. Phản hồi là tín hiệu về cảm nhận; cần ghép với timeline để tìm nguyên nhân.
 
-### 15.5. Báo cáo aggregate có ngưỡng
+## 13. Phân tích qualitative data: từ ghi chú tới themes
 
-Không hiển thị kết quả cohort quá nhỏ nếu có thể suy ra người tham gia. Có thể gộp nhóm hoặc ẩn ô dữ liệu theo policy. Team cần hiểu rằng feedback được dùng để cải thiện platform, không phải đánh giá cá nhân.
+### 13.1. Chuẩn bị dữ liệu
 
-## 16. Từ insight đến ưu tiên và hành động
+- Gỡ thông tin nhận dạng không cần thiết.
+- Gắn participant code/pseudonymous reference.
+- Ghi persona/team maturity/capability context.
+- Tách quote, observation và researcher interpretation.
+- Giữ nguồn và ngày thu thập.
+- Không đưa raw transcript vào dashboard rộng.
 
-Nghiên cứu không kết thúc ở dashboard. Insight cần được chuyển thành thay đổi có owner, mức ưu tiên và tiêu chí kiểm chứng.
+### 13.2. Coding
 
-### 16.1. Mô tả insight theo cấu trúc
+Gán nhãn cho đoạn dữ liệu liên quan:
+- “Không biết bắt đầu ở đâu” → discovery.
+- “Không hiểu lý do denied” → policy clarity.
+- “Phải nhờ người khác chạy script” → manual workaround.
+- “Status Ready nhưng app chưa kết nối” → state trust/verification.
+- “Không biết ai sở hữu resource” → ownership.
 
-- **Evidence:** dữ liệu nào cho thấy vấn đề?
-- **Affected cohort:** ai gặp vấn đề và trong bối cảnh nào?
-- **User impact:** công việc bị chậm, lỗi hoặc tăng effort ra sao?
-- **Root cause hypothesis:** nguyên nhân có khả năng là gì?
-- **Confidence/gap:** bằng chứng mạnh đến đâu và còn thiếu gì?
-- **Action:** thay đổi nào có thể kiểm tra?
-- **Success criteria:** metric và feedback nào cho biết thay đổi có hiệu quả?
+Code có thể inductive (xuất hiện từ dữ liệu) hoặc deductive (dựa trên taxonomy có trước).
 
-### 16.2. Ưu tiên theo impact và effort
+### 13.3. Tạo theme
 
-Có thể cân nhắc số team bị ảnh hưởng, mức nghiêm trọng, tần suất, rủi ro, chi phí workaround và effort sửa. Một vấn đề ít gặp nhưng chặn hoàn toàn production onboarding có thể ưu tiên hơn một vấn đề UI nhỏ xuất hiện thường xuyên.
+Một theme nên mô tả pattern và cơ chế, không chỉ lặp lại category.
 
-### 16.3. Chọn action phù hợp với nguyên nhân
+Ví dụ:
+- **“Ready không có nghĩa dùng được”**: developer nhận trạng thái control-plane Ready nhưng thiếu access binding và không biết bước tiếp theo.
+- **“Template có nhưng khó chọn”**: nhiều template tương tự, metadata thiếu service class và ví dụ output.
+- **“Champion trở thành API thủ công”**: team phụ thuộc một cá nhân hiểu quy trình để thực hiện thao tác ngoài portal.
 
-- Discoverability kém: cải thiện catalog/search/docs.
-- Permission khó hiểu: thêm preview quyền và reason code.
-- Provisioning status mơ hồ: timeline, phase và next action.
-- Template thiếu option: mở rộng profile có guardrail.
-- Legacy migration khó: tạo import/migration path.
-- Nhiều manual intervention: sửa workflow hoặc provider adapter.
-- Thiếu niềm tin vào readiness: thêm evidence, smoke test và contract rõ.
+### 13.4. Evidence trail
 
-### 16.4. Đóng vòng phản hồi
+Mỗi theme cần:
+- Mô tả.
+- Bằng chứng quan sát/interview.
+- Số participant/cases liên quan (không suy ra prevalence).
+- Persona/capability context.
+- Counterexamples.
+- Liên kết metric/timeline.
+- Confidence và câu hỏi còn mở.
 
-Thông báo cho nhóm đã góp ý về thay đổi và kết quả. Nếu không xử lý, giải thích lý do hoặc dependency đang chờ. Việc đóng vòng giúp tăng niềm tin và khuyến khích phản hồi chất lượng trong các chu kỳ tiếp theo.
+### 13.5. Inter-rater review
 
-## 17. Ví dụ end-to-end: đánh giá golden path tạo service
+Nếu nhiều researcher cùng code, cùng review một phần dữ liệu để thống nhất codebook. Bất đồng cần được thảo luận và ghi nhận; không ép đồng thuận giả.
 
-Giả sử IDP phát hành golden path mới để tạo một service Go gồm repository, pipeline, runtime namespace, database, secret reference và deployment mẫu.
+## 14. Triangulation: nối metric và phản hồi
 
-### 17.1. Câu hỏi và giả thuyết
+Triangulation là so sánh nhiều nguồn evidence để tăng hiểu biết và kiểm tra cách giải thích.
 
-**Câu hỏi:** Golden path mới có giúp team tạo service mới nhanh và ít cần hỗ trợ hơn không?
+| Telemetry pattern | Qualitative evidence cần tìm | Diễn giải có thể |
+| --- | --- | --- |
+| Template selection cao, completion thấp | Observation form/validation, interview về template fit | Chọn được template nhưng scaffold không phù hợp |
+| TTU p90 tăng | Timeline + interview request chậm | Queue, approval hoặc status/handoff issue |
+| Support tickets giảm, abandonment tăng | Interview non-completers, channel coverage | Unmet support demand |
+| Adoption cao, satisfaction thấp | Observation power users và new users | Dùng vì bắt buộc nhưng còn friction |
+| Retry rate tăng | Error examples và developer workaround | Error unclear hoặc operation không idempotent |
+| Manual intervention thấp, policy exceptions tăng | Review exception cases | Automation có thể đẩy work sang exception path |
+| Portal usage thấp, API usage cao | Interview automation/platform consumers | Portal không phải entry point chính của persona |
+| Completion cao, service health thấp | Runtime outcomes và owner interviews | Completion contract quá nông |
 
-**Giả thuyết:** Team dùng golden path mới sẽ có journey completion cao hơn, time-to-usable thấp hơn và ít manual intervention hơn; developer cũng hiểu rõ hơn trạng thái provisioning và quyền workload identity.
+### 14.1. Đồng thuận
 
-### 17.2. Bằng chứng định lượng
+Nếu telemetry cho thấy bước access chậm và nhiều developer mô tả phải chờ quyền, hai nguồn cùng củng cố giả thuyết access provisioning là bottleneck.
 
-Theo dõi trong một cohort team:
+### 14.2. Bổ sung
 
-- Số team bắt đầu và hoàn tất journey.
-- Tỷ lệ request đạt readiness contract.
-- p50/p90 time-to-usable.
-- Abandonment tại từng bước.
-- Retry, ticket và manual intervention trên mỗi journey.
-- Tỷ lệ resource phải sửa sau scaffold.
-- Tỷ lệ service quay lại dùng pipeline/template chuẩn.
+Telemetry cho thấy support rate cao ở team mới; interview giải thích họ thiếu vocabulary về ownership. Hai nguồn bổ sung nhau mà không nhất thiết đo cùng một thứ.
 
-### 17.3. Bằng chứng định tính
+### 14.3. Mâu thuẫn
 
-Phỏng vấn team mới dùng, team dùng thường xuyên và team bỏ dở. Quan sát một số developer tạo service. Hỏi họ về template fit, permission clarity, status visibility, tài liệu và mức độ tin tưởng vào output.
+Dashboard cho thấy completion tốt nhưng developer nói họ phải nhờ người khác. Có thể:
+- Actor attribution sai.
+- Manual intervention không được instrument.
+- Completion contract quá yếu.
+- Người được phỏng vấn không thuộc population telemetry.
+- Developer nhớ một incident cũ.
+- Dashboard đo capability khác.
 
-### 17.4. Joint findings minh họa
+Mâu thuẫn là lý do điều tra, không phải lý do chọn nguồn mình thích.
 
-| Quantitative finding | Qualitative finding | Diễn giải |
-|---|---|---|
-| Time-to-usable giảm 25% | Developer nói repository/runtime được tạo nhanh hơn | Có bằng chứng cải thiện provisioning path |
-| Manual intervention giảm nhẹ | Team vẫn phải sửa thủ công file pipeline | Cần xem template output và version compatibility |
-| Abandonment cao ở identity step | Developer không hiểu workload identity và scope | Cần cải thiện permission explanation và docs |
-| Adoption cao ở team mới, thấp ở legacy | Team legacy lo ngại migration và ownership | Cần migration path, không chỉ thêm onboarding |
+### 14.4. Không ép mọi insight thành một con số
 
-Các con số là ví dụ giả định để minh họa cách kết hợp bằng chứng, không phải kết quả thực tế của một hệ thống.
+Một số nhu cầu như cảm giác tin tưởng, mental model hoặc khả năng hiểu policy cần qualitative evidence. Không cần biến mọi quote thành sentiment score.
 
-### 17.5. Hành động và đánh giá lại
+## 15. Kết hợp dữ liệu theo cùng journey và cohort
 
-Platform team có thể cải thiện template pipeline, thêm preview permission và tạo migration guide. Sau rollout tiếp theo, đo lại cùng metric/cohort và phỏng vấn một số người dùng để kiểm tra friction đã giảm hay chuyển sang bước khác.
+### 15.1. Journey-level join
 
-### 17.6. Kết luận có giới hạn
+Nếu privacy và data contract cho phép, có thể nối:
+- Journey ID.
+- Capability/service class.
+- Stage/outcome/duration.
+- Support case reference.
+- Intervention category.
+- Feedback response reference.
+- Platform/template version.
 
-Nếu adoption tăng và interview phản ánh trải nghiệm tốt hơn, có thể nói bằng chứng cho thấy golden path đang tạo giá trị cho cohort được khảo sát. Chỉ kết luận tác động nhân quả mạnh khi thiết kế so sánh và kiểm soát các yếu tố gây nhiễu phù hợp.
+Không nhất thiết nối danh tính thật của participant. Có thể dùng pseudonymous journey references.
 
-## 18. Những sai lầm thường gặp
+### 15.2. Cohort-level synthesis
 
-- **Chỉ đo page views và clicks:** traffic không chứng minh task thành công. Đo journey outcome và usability.
-- **Chỉ dùng survey satisfaction:** điểm hài lòng không giải thích bước nào có vấn đề. Kết hợp event/funnel và câu hỏi mở.
-- **Chỉ phỏng vấn champion:** bỏ sót người mới, người ít dùng và nhóm đã rời golden path. Lấy mẫu đa dạng.
-- **Coi ticket volume thấp là friction thấp:** developer có thể workaround ngoài hệ thống. Đối chiếu với phỏng vấn và telemetry.
-- **Coi adoption cao là impact:** người dùng có thể bị bắt buộc dùng nhưng vẫn tốn công sửa output. Đo outcome và post-use effort.
-- **Đặt câu hỏi dẫn dắt:** tạo câu trả lời thiên lệch. Dùng wording trung lập và hỏi về trải nghiệm gần nhất.
-- **Khái quát interview nhỏ thành toàn population:** qualitative sample nhằm hiểu sâu. Nêu rõ giới hạn và kiểm tra mức phổ biến bằng dữ liệu khác.
-- **Chọn quote phù hợp với giả thuyết:** bỏ qua negative cases. Giữ lại bằng chứng trái chiều.
-- **Gộp cohort khác nhau:** so sánh không công bằng giữa team mới và legacy. Phân đoạn theo bối cảnh.
-- **Không version hóa event/metric:** thay đổi semantics làm trend sai. Ghi schema và definition version.
-- **Dùng metric để xếp hạng cá nhân:** làm mất niềm tin và tạo hành vi gaming. Đo sản phẩm và hệ thống.
-- **Đưa ra quan hệ nhân quả từ before/after đơn giản:** bỏ qua seasonality và thay đổi đồng thời. Nêu alternative explanations.
-- **Thu thập quá nhiều dữ liệu:** tăng rủi ro riêng tư. Áp dụng data minimization và retention.
-- **Không đóng vòng phản hồi:** developer không biết góp ý có tác dụng. Chia sẻ action và kết quả.
+Nếu không thể join ở cấp journey, so sánh ở cấp cohort:
+- Team mới onboard trong quý.
+- Team dùng template version cụ thể.
+- Service class.
+- Capability.
+- Region/tenant.
+- Platform release.
 
-## 19. Checklist kết hợp dữ liệu sử dụng với phản hồi định tính
+Ghi rõ đây là correlation ở cấp cohort, không phải bằng chứng nguyên nhân ở từng cá nhân.
 
-Trước khi công bố một đánh giá tác động của IDP, hãy xác nhận:
+### 15.3. Chọn time window tương ứng
 
-- [ ] Câu hỏi nghiên cứu gắn với quyết định hoặc thay đổi sản phẩm cụ thể.
-- [ ] Phân biệt activity, output, outcome và impact.
-- [ ] Metric có định nghĩa, mẫu số, cohort, time window và nguồn dữ liệu.
-- [ ] Có usage data về discovery, adoption, task success, retention, time-to-usable và manual effort.
-- [ ] Nguồn dữ liệu có owner, freshness, version và giới hạn coverage.
-- [ ] Có phương pháp qualitative phù hợp: interview, observation, diary, ticket hoặc open feedback.
-- [ ] Mẫu nghiên cứu bao phủ team mới, team thường xuyên, nhóm ít dùng và nhóm bỏ dở.
-- [ ] Survey dùng wording trung lập, scale nhất quán và ghi nhận non-response.
-- [ ] Event taxonomy phản ánh hành động có ý nghĩa, có operation/service/template IDs phù hợp.
-- [ ] Event được deduplicate và liên kết đúng với service/team/version.
-- [ ] Phân tích định tính có codebook, negative cases và quote có ngữ cảnh.
-- [ ] Có joint display để đối chiếu metric và theme.
-- [ ] Bằng chứng hội tụ, bổ sung, mâu thuẫn và thiếu hụt được nêu rõ.
-- [ ] Cohort được so sánh trong điều kiện tương đồng.
-- [ ] Kết luận nhân quả không vượt quá thiết kế nghiên cứu.
-- [ ] Dashboard hiển thị sample size, phân phối, trend và data quality.
-- [ ] Raw telemetry, survey và transcript có access/retention policy.
-- [ ] Không dùng dữ liệu sản phẩm để xếp hạng năng suất cá nhân ngoài mục đích đã công bố.
-- [ ] Insight có affected cohort, user impact, confidence, owner và action.
-- [ ] Có success criteria để đo lại sau khi thay đổi.
-- [ ] Nhóm phát triển được thông báo về kết quả và hành động từ feedback của họ.
+Interview hôm nay có thể nói về trải nghiệm sáu tháng trước; telemetry đang đo tuần này. Hỏi về journey gần nhất và ghi thời điểm. Không so trực tiếp nếu period khác nhau.
 
-Kết hợp dữ liệu sử dụng với phản hồi định tính giúp đánh giá IDP dựa trên cả hành vi quan sát được và trải nghiệm thực tế của nhóm phát triển. Usage data cho biết adoption, funnel, latency và failure xảy ra ở đâu; phỏng vấn, quan sát, survey và support feedback giải thích bối cảnh, động cơ và workaround. Khi các nguồn được đối chiếu theo cohort, định nghĩa và giới hạn rõ ràng, platform team có thể phân biệt activity với outcome, tránh kết luận vội về impact và chuyển insight thành thay đổi có thể kiểm chứng. Việc đóng vòng phản hồi sau mỗi lần cải tiến giúp IDP phát triển như một sản phẩm nội bộ dựa trên nhu cầu thật của developer.
+### 15.4. Không deanonymize participant qua event IDs
+
+Pseudonymous references phải phục vụ research link có kiểm soát. Không dùng join để xác định danh tính cá nhân ngoài purpose/consent đã thông báo.
+
+## 16. Ví dụ nghiên cứu: template adoption cao nhưng first-service success thấp
+
+**Quantitative signal**
+- 70% eligible developers mở template catalog.
+- 52% chọn một template.
+- 31% hoàn tất service-created contract.
+- 18% journeys cần support contact.
+- p90 từ template selection tới service-created là 55 phút.
+
+**Qualitative research**
+- Quan sát developer chọn template dựa vào tên, không hiểu khác biệt giữa “API standard” và “API with worker”.
+- Form hỏi field runtime mà người dùng chưa biết.
+- Error báo validation failed nhưng không highlight field.
+- Một số team copy repository cũ vì template không tạo sẵn observability config.
+
+**Synthesis**
+- Discovery có reach tốt nhưng template metadata không giúp chọn đúng.
+- Form validation xảy ra quá muộn.
+- Golden path thiếu một cấu hình cần thiết cho một nhóm service class.
+- Support contacts là symptom của discovery và template fit, không chỉ thiếu tài liệu.
+
+**Product hypothesis**
+- Thêm service-class comparison và generated-output preview.
+- Pre-fill metadata từ catalog.
+- Validate field tại thời điểm nhập.
+- Bổ sung observability option vào template có owner.
+
+**Primary metrics**
+- Selection-to-service-created completion.
+- p90 time to service-created.
+- Support contacts per 100 template journeys.
+
+**Guardrails**
+- Wrong-template rate.
+- Missing owner/security metadata.
+- CI/bootstrap failure.
+- Policy violations.
+
+Đây là ví dụ minh họa; các tỷ lệ không phải benchmark của IDP thực tế.
+
+## 17. Ví dụ nghiên cứu: dashboard nói TTU tốt nhưng developer vẫn không tin trạng thái
+
+**Quantitative signal**
+- Request-to-Ready p50 giảm.
+- Request-to-Usable p90 gần như không đổi.
+- Support contacts về access binding tăng.
+- Một số deployment có rollout success nhưng health verification fail.
+
+**Qualitative evidence**
+- Developer hiểu “Ready” là có thể dùng ngay.
+- Portal không phân biệt resource created, access bound và verified.
+- Người dùng refresh portal hoặc hỏi support vì không biết trạng thái.
+- Operator dùng CLI để xác nhận trạng thái cuối.
+
+**Synthesis**
+- Metric Ready không phải outcome developer mong muốn.
+- UI state model và metric contract không cùng semantics.
+- Handoff/verification thiếu visibility.
+
+**Product hypothesis**
+- Hiển thị các milestone riêng và next action.
+- Dùng verified usable event làm end condition.
+- Cung cấp link tới verification evidence đã redacted.
+
+**Primary metrics**
+- Request-to-Usable p90.
+- Time from Ready to Verified.
+- Support contacts per 100 requests.
+- Status-related repeat contacts.
+
+**Guardrails**
+- False usable rate.
+- Verification coverage.
+- Access policy correctness.
+
+## 18. Survey, interview và telemetry có thể lệch nhau như thế nào?
+
+### 18.1. Survey score cao nhưng telemetry yếu
+
+Có thể người trả lời là active champions; người chưa từng sử dụng không được mời; câu hỏi chỉ đo satisfaction chung; hoặc survey hỏi “dễ tìm portal” trong khi metric đo first-service completion.
+
+### 18.2. Telemetry tốt nhưng interview tiêu cực
+
+Có thể platform adoption là bắt buộc; người dùng hoàn tất nhờ workaround; metric chỉ đo backend success; hoặc nhóm được phỏng vấn có use case khác.
+
+### 18.3. Interview tích cực nhưng usage thấp
+
+Có thể người tham gia là early adopters; capability ít phát sinh nhu cầu; team đang dùng API/CLI thay portal; hoặc onboarding chưa phổ biến.
+
+### 18.4. Cách xử lý
+
+1. Kiểm tra định nghĩa metric và population.
+2. Kiểm tra participant sample và response bias.
+3. Đối chiếu capability, persona và time window.
+4. Tìm negative cases.
+5. Thu thập thêm evidence có mục tiêu.
+6. Ghi rõ điều chưa thể kết luận.
+
+## 19. Chuyển insight thành opportunity và roadmap
+
+Một insight hữu ích nên có cấu trúc:
+
+- **Evidence:** điều gì quan sát/đo được?
+- **Context:** ai, capability nào, journey nào?
+- **Problem:** công việc nào bị cản trở?
+- **Impact:** mất thời gian, tăng risk, cần support hay giảm trust?
+- **Cause hypothesis:** nguyên nhân nào có thể giải thích?
+- **Confidence:** bằng chứng mạnh hay còn hạn chế?
+- **Opportunity:** có thể thay đổi điều gì?
+- **Metric:** làm sao biết tốt hơn?
+- **Guardrail:** điều gì không được xấu đi?
+- **Owner:** ai chịu trách nhiệm bước tiếp?
+
+### 19.1. Opportunity tree
+
+~~~mermaid
+flowchart TD
+    OUTCOME["Developer completes service journey independently"]
+    OUTCOME --> O1["Find the right path"]
+    OUTCOME --> O2["Understand requirements"]
+    OUTCOME --> O3["Complete safely"]
+    OUTCOME --> O4["Know what happened"]
+    O1 --> A1["Improve catalog discovery"]
+    O1 --> A2["Template comparison"]
+    O2 --> A3["Preflight validation"]
+    O2 --> A4["Contextual docs"]
+    O3 --> A5["Self-service API coverage"]
+    O3 --> A6["Policy-aware automation"]
+    O4 --> A7["Progress and verification status"]
+    O4 --> A8["Owner and next action"]
+~~~
+
+### 19.2. Prioritization
+
+Có thể cân nhắc:
+- Số journeys/team bị ảnh hưởng.
+- Severity và frequency.
+- Effort/time lost.
+- Risk hoặc operational impact.
+- Confidence của evidence.
+- Feasibility/cost.
+- Strategic fit và dependency.
+
+Không ưu tiên chỉ vì một quote gây ấn tượng hoặc một metric đang nổi bật.
+
+### 19.3. Separate symptom and cause
+
+“Support contacts cao” là symptom. “Catalog owner stale khiến request route sai” là cause hypothesis. Product backlog nên mô tả vấn đề và evidence, không nhảy thẳng sang một feature đã định trước.
+
+## 20. Đo lại sau khi cải tiến
+
+Mỗi change nên có:
+- Baseline period.
+- Target cohort/population.
+- Primary outcome metric.
+- Diagnostic metrics.
+- Guardrails.
+- Qualitative follow-up.
+- Observation window.
+- Decision rule.
+
+### 20.1. Before/after
+
+So sánh trước/sau có thể hữu ích nhưng dễ bị ảnh hưởng bởi seasonality, team mix, release freeze, provider incident và onboarding volume. Ghi các yếu tố đồng thời.
+
+### 20.2. Staged rollout hoặc comparison group
+
+Nếu có thể, rollout theo team/cohort hoặc so sánh với nhóm tương đồng. Chọn unit phù hợp để tránh contamination khi team chia sẻ template.
+
+### 20.3. Repeat qualitative research
+
+Sau thay đổi, quan sát lại cùng task:
+- Developer có chọn template đúng hơn?
+- Có còn copy config từ repo khác?
+- Error message có chỉ ra next action?
+- Người dùng có hiểu status?
+- Có còn cần operator làm hộ?
+
+### 20.4. Đừng dừng ở launch
+
+Một cải tiến có thể tạo adoption ban đầu nhưng gây friction sau vài tuần. Theo dõi cohort và phản hồi tiếp diễn, đặc biệt với capability tần suất thấp.
+
+## 21. Qualitative evidence và confidence
+
+Không phải mọi insight đều có cùng độ chắc chắn.
+
+| Mức evidence | Ví dụ | Cách diễn giải |
+| --- | --- | --- |
+| Single anecdote | Một developer kể một lần lỗi | Tín hiệu để điều tra |
+| Repeated theme | Nhiều người ở nhiều team mô tả cùng vấn đề | Pattern định tính đáng chú ý |
+| Observed behavior | Quan sát task lặp lại cùng friction | Bằng chứng hành vi trong bối cảnh |
+| Triangulated | Theme + telemetry/support pattern cùng hướng | Confidence tăng |
+| Contradicted | Có nhiều negative cases hoặc data mismatch | Cần refine hypothesis |
+| Quantified prevalence | Survey/telemetry trên population phù hợp | Có thể ước lượng tỷ lệ theo phương pháp |
+
+### 21.1. Không đếm quote như votes
+
+Năm quote từ một workshop không phải năm developer độc lập. Ghi số participant, số team và context; tránh dùng “đa số developer” nếu sample không hỗ trợ.
+
+### 21.2. Confidence không phải cảm giác
+
+Ghi:
+- Nguồn evidence.
+- Mức lặp lại.
+- Độ đa dạng participant.
+- Chất lượng telemetry.
+- Counterexamples.
+- Researcher interpretation.
+- Câu hỏi còn mở.
+
+### 21.3. Khi cần nghiên cứu thêm
+
+Nếu một quyết định có risk cao và evidence mâu thuẫn, không ép chọn. Có thể chạy thêm interview có chủ đích, usability test, survey hoặc instrument một event còn thiếu.
+
+## 22. Bias và giới hạn cần nhận diện
+
+### 22.1. Selection bias
+
+Người tham gia tự nguyện có thể khác người không tham gia. Mời đa dạng nhóm, ghi response rate và không giả định sample đại diện.
+
+### 22.2. Survivorship bias
+
+Chỉ hỏi người hoàn tất journey sẽ bỏ qua người abandon hoặc thất bại. Tuyển cả người chưa activation và journey chưa hoàn tất.
+
+### 22.3. Recall bias
+
+Người dùng nhớ không chính xác thời gian hoặc trình tự. Dùng timeline gần nhất và event records làm prompt, nhưng không áp đặt interpretation.
+
+### 22.4. Social desirability bias
+
+Developer có thể ngại phê bình platform hoặc đồng nghiệp. Tạo môi trường không đánh giá cá nhân, tổng hợp feedback và cho phép phản hồi riêng tư.
+
+### 22.5. Observer effect
+
+Người dùng có thể làm khác khi biết đang được quan sát. Giải thích mục tiêu, giữ task tự nhiên và kết hợp telemetry sau buổi.
+
+### 22.6. Researcher confirmation bias
+
+Người nghiên cứu có thể chỉ chọn quote ủng hộ giả thuyết. Chủ động tìm negative cases, peer review codebook và lưu evidence trái chiều.
+
+### 22.7. Metric bias
+
+Event có thể chỉ được phát ở portal, trong khi developer dùng CLI/API. Instrument nhiều entry points hoặc giới hạn kết luận vào population quan sát được.
+
+## 23. Privacy và ethical developer research
+
+Dữ liệu hành vi nội bộ có thể trở thành giám sát cá nhân nếu không có purpose rõ.
+
+### 23.1. Purpose limitation
+
+Thông báo nghiên cứu nhằm cải thiện IDP, workflow và developer experience. Không dùng kết quả để xếp hạng năng suất, đánh giá hiệu suất cá nhân hoặc xác định “developer chậm”.
+
+### 23.2. Informed participation
+
+Người tham gia cần biết:
+- Mục tiêu buổi nghiên cứu.
+- Dữ liệu nào được ghi.
+- Có ghi âm/ghi hình hay không.
+- Ai có thể truy cập.
+- Cách trích dẫn/ẩn danh.
+- Cách từ chối hoặc dừng tham gia.
+
+Làm theo policy và consent requirements của tổ chức.
+
+### 23.3. Data minimization
+
+Không thu thập:
+- Secrets/tokens.
+- Customer/production payload.
+- Source code không liên quan.
+- Raw terminal/chat content nếu không cần.
+- Keystrokes hoặc screen recording ngoài scope.
+- Thông tin nhân sự nhạy cảm không phục vụ nghiên cứu.
+
+### 23.4. Pseudonymization và aggregation
+
+Dùng participant code/pseudonymous references. Dashboard/report mặc định aggregate theo nhóm đủ lớn. Quote cần loại bỏ tên repo, khách hàng, incident và chi tiết có thể nhận diện.
+
+### 23.5. Retention và access
+
+Raw recording/transcript có retention ngắn và quyền hạn chế hơn derived themes. Lưu consent, access audit và deletion policy theo yêu cầu nội bộ.
+
+### 23.6. Không biến interview thành performance review
+
+Quản lý trực tiếp không nên dùng câu trả lời cá nhân để đánh giá nhân viên. Research report nên nói về hệ thống, quy trình và trải nghiệm, không xếp hạng người tham gia.
+
+## 24. Research repository và evidence management
+
+Một repository nghiên cứu có thể lưu:
+- Research brief.
+- Participant criteria và sampling log.
+- Interview guide/survey version.
+- Sanitized notes/transcripts.
+- Codebook và theme summaries.
+- Quantitative query/metric definitions.
+- Triangulation matrix.
+- Findings, counterexamples và confidence.
+- Product hypotheses và decisions.
+- Follow-up measurement.
+
+### 24.1. Link evidence có kiểm soát
+
+Dashboard, ticket reference và research note có thể liên kết bằng IDs. Người xem chỉ truy cập được dữ liệu phù hợp role/purpose. Không đưa raw support content vào tài liệu product-wide.
+
+### 24.2. Findings log
+
+Một finding nên có:
+- Finding ID/title.
+- Date/cohort.
+- Problem statement.
+- Evidence summary.
+- Participant/context count.
+- Related metric.
+- Confidence.
+- Counterevidence.
+- Recommended action.
+- Owner/status.
+
+### 24.3. Decision log
+
+Ghi quyết định:
+- Đã chọn làm gì?
+- Dựa trên evidence nào?
+- Vì sao chưa làm phương án khác?
+- Guardrail nào phải theo dõi?
+- Khi nào xem lại?
+
+Điều này giúp tránh nghiên cứu lặp lại cùng câu hỏi.
+
+## 25. Dashboard kết hợp quantitative và qualitative
+
+Dashboard không nên chứa transcript. Nó nên hiển thị metric và theme summary có kiểm soát.
+
+### 25.1. Product outcome
+
+- Adoption/activation.
+- Journey completion.
+- Time-to-usable.
+- Repeat use/opportunity adoption.
+- Self-service completion.
+- Developer satisfaction/task confidence.
+
+### 25.2. Friction signals
+
+- Funnel drop-off.
+- Retry/blocked/unknown.
+- Manual assistance.
+- Support contacts per 100 journeys.
+- Pending age.
+- Top reason codes.
+
+### 25.3. Qualitative themes
+
+- Theme name and summary.
+- Capability/persona/cohort.
+- Evidence strength/confidence.
+- Representative sanitized quote (nếu được phép).
+- Counterexamples.
+- Open research question.
+
+### 25.4. Action tracking
+
+- Opportunity/initiative.
+- Owner.
+- Hypothesis.
+- Primary metric.
+- Guardrails.
+- Status and next review.
+
+### 25.5. Ví dụ synthesis table
+
+| Signal định lượng | Theme định tính | Cơ hội |
+| --- | --- | --- |
+| Template selection cao, create completion thấp | Người dùng không phân biệt được template | Comparison/preview và recommendation |
+| Access support contacts cao ở team mới | Group ownership không rõ | Team-aware access request và owner routing |
+| Ready-to-usable delay dài | Người dùng không hiểu access binding pending | Milestone status và verification |
+| Retry tăng ở CI bootstrap | Error thiếu remediation | Actionable diagnostics và preflight |
+| API adoption cao, portal usage thấp | Automation consumer dùng API trực tiếp | API-first docs/SDK, không ép portal usage |
+
+## 26. Research cadence và operating model
+
+### 26.1. Continuous signals
+
+Theo dõi telemetry, support themes và feedback định kỳ. Dùng alerts để phát hiện anomaly, không thay research bằng dashboard.
+
+### 26.2. Monthly/quarterly synthesis
+
+Tổng hợp:
+- Metric trends và cohort changes.
+- Top qualitative themes.
+- New/closed opportunities.
+- Changes in support demand.
+- Experiments and results.
+- Unresolved questions.
+
+### 26.3. Research owner và stakeholder
+
+Có thể gồm:
+- Platform product manager: research question/decision.
+- Developer Experience researcher/designer: interview/observation.
+- Analytics/data: metric quality/cohort.
+- Platform engineers: technical root cause.
+- Support/operations: support themes.
+- Security/governance: privacy and guardrails.
+
+Một người có thể đảm nhiệm nhiều vai trò ở team nhỏ, nhưng responsibilities cần rõ.
+
+### 26.4. Feedback loop tới developer
+
+Chia sẻ:
+- Điều đã nghe.
+- Điều đã xác minh.
+- Điều sẽ thay đổi.
+- Điều chưa thể làm và lý do.
+- Khi nào sẽ đo lại.
+
+Không hứa roadmap chỉ dựa trên một interview.
+
+## 27. Anti-pattern thường gặp
+
+| Anti-pattern | Hậu quả | Cách cải thiện |
+| --- | --- | --- |
+| Chỉ xem dashboard | Không hiểu nguyên nhân | Interview/observation có mục tiêu |
+| Chỉ nghe vài champion | Sample bias | Purposeful/maximum variation sampling |
+| Dùng quote làm prevalence | Khái quát quá mức | Survey/telemetry population |
+| Survey thay cho observation | Không thấy workaround | Task-based research |
+| Hỏi leading questions | Câu trả lời bị dẫn dắt | Hỏi về sự kiện cụ thể |
+| Chỉ tuyển active users | Survivorship bias | Bao gồm non-adopters/incomplete journeys |
+| Chỉ chọn case xấu nhất | Không hiểu typical experience | Typical + tail + negative cases |
+| Chỉ tìm evidence ủng hộ | Confirmation bias | Ghi counterexamples |
+| Ghép metric khác population | Kết luận sai | Align cohort/time/capability |
+| Coi sentiment là outcome | Không chứng minh task success | Ghép satisfaction với behavior |
+| Đếm quote như vote | Sai sample size | Count participants and teams |
+| Coi ticket là toàn bộ support | Demand bị thiếu | Multi-channel themes/interventions |
+| Dùng transcript làm dashboard | Privacy risk | Sanitized themes |
+| Join event để deanonymize | Vi phạm purpose | Pseudonymous controlled linkage |
+| Research không có quyết định | Tốn thời gian | Decision-linked research brief |
+| Insight nhảy thẳng thành feature | Fix symptom sai | Problem/opportunity/hypothesis |
+| Launch xong không đo lại | Không biết tác động | Follow-up metric + qualitative check |
+| Before/after khẳng định nhân quả | Overclaim | Control/cohort/triangulation |
+| Không lưu evidence trail | Khó audit/tiếp nối | Findings and decision log |
+| Không phản hồi lại developer | Mất trust | Close feedback loop |
+
+## 28. Bài thực hành: kết hợp telemetry và feedback tại Rental App
+
+**Bối cảnh:** IDP của Rental App có 40 team và 500 developer. Trong quý:
+- Team adoption tăng từ 55% lên 68%.
+- Service creation completion tăng từ 62% lên 70%.
+- Provisioning p90 giảm từ 32 xuống 24 phút.
+- Support contacts per 100 journeys giảm từ 26 xuống 21.
+- Nhưng developer satisfaction về policy clarity giảm từ 3,8 xuống 3,2 trên thang 5.
+- Interview với 8 developer ở 5 team cho thấy một số người không hiểu vì sao request bị blocked.
+- Observation 4 task cho thấy developer thường mở ticket để hỏi owner dù catalog có trường owner.
+- 2 team automation dùng API trực tiếp và hầu như không dùng portal.
+
+### 28.1. Nhiệm vụ A — Xây câu hỏi nghiên cứu
+
+1. Viết một research question về policy clarity.
+2. Xác định population và capability.
+3. Nêu quyết định sản phẩm cần hỗ trợ.
+4. Chọn quantitative signals cần phân tích.
+5. Chọn qualitative method phù hợp.
+
+### 28.2. Nhiệm vụ B — Triangulate
+
+1. Vì sao support contacts giảm nhưng satisfaction policy clarity cũng giảm?
+2. Observation về owner lookup gợi ý vấn đề gì?
+3. Hai team API-first có làm portal adoption trở thành metric không phù hợp cho mọi persona?
+4. Những negative cases nào cần tìm?
+5. Data quality/coverage nào cần kiểm tra trước kết luận?
+
+### 28.3. Nhiệm vụ C — Research design
+
+1. Chọn explanatory, exploratory hay concurrent design.
+2. Lập purposeful sample gồm active, non-adopter, assisted và API-first teams.
+3. Viết 6 câu interview trung lập.
+4. Viết 4 survey items có lựa chọn Not applicable.
+5. Xây codebook sơ bộ cho policy clarity, ownership và support route.
+
+### 28.4. Nhiệm vụ D — Opportunity và evaluation
+
+1. Tạo hai opportunity từ evidence.
+2. Viết hypothesis cho policy error message.
+3. Chọn primary metric và guardrails.
+4. Đề xuất staged rollout/experiment unit.
+5. Thiết kế follow-up interview/observation.
+6. Nêu privacy controls và feedback loop.
+
+### 28.5. Đáp án định hướng
+
+- Một câu hỏi phù hợp: “Trong các service creation và provisioning journeys của developer mới onboard, điều gì khiến policy block khó hiểu và làm họ không biết next action?”
+- Explanatory sequential phù hợp vì telemetry cho thấy satisfaction giảm trong khi support rate giảm; tiếp tục phỏng vấn/quan sát các case blocked và non-contact để giải thích.
+- Support contacts giảm không chứng minh friction giảm: developer có thể tránh support, tự workaround hoặc không biết kênh trợ giúp. Cần kiểm tra abandonment, repeat attempts, pending age và support channel coverage.
+- Owner lookup friction cho thấy catalog owner metadata có thể không hiển thị ở đúng điểm trong journey hoặc không đáng tin/cập nhật.
+- API-first teams cần metric adoption theo API/capability; portal usage không đại diện toàn bộ IDP adoption.
+- Negative cases: team có policy clarity cao dù cùng policy; request bị blocked nhưng developer tự giải quyết; team có owner field đầy đủ nhưng vẫn hỏi support.
+- Opportunity 1: hiển thị policy reason, evidence thiếu và next action ngay tại request. Opportunity 2: surface owner/support route trong context catalog/template.
+- Primary metric có thể là blocked-to-resolved rate hoặc policy-related support contacts per 100 eligible journeys; guardrails gồm policy bypass, incorrect approvals, security findings và abandonment.
+- Đơn vị rollout có thể là team nếu workflow/docs được chia sẻ; follow-up quan sát task và interview để xác nhận mental model.
+- Dùng participant codes, sanitized quotes, aggregate reports, access-limited raw notes và không dùng dữ liệu để xếp hạng cá nhân.
+
+## 29. Câu hỏi tự kiểm tra
+
+**Câu 1.** Telemetry thường trả lời câu hỏi nào?  
+**Đáp án:** Điều gì xảy ra, bao nhiêu, ở đâu và thay đổi ra sao.
+
+**Câu 2.** Interview thường giúp trả lời điều gì?  
+**Đáp án:** Vì sao, như thế nào và trong ngữ cảnh nào hành vi xảy ra.
+
+**Câu 3.** Có thể suy ra prevalence từ 5 interview?  
+**Đáp án:** Không. Interview cho chiều sâu, không tự đại diện thống kê.
+
+**Câu 4.** Funnel drop-off chứng minh nguyên nhân?  
+**Đáp án:** Không. Nó chỉ ra điểm cần điều tra.
+
+**Câu 5.** Explanatory sequential bắt đầu bằng gì?  
+**Đáp án:** Phân tích định lượng rồi nghiên cứu định tính để giải thích pattern.
+
+**Câu 6.** Exploratory sequential bắt đầu bằng gì?  
+**Đáp án:** Nghiên cứu định tính để khám phá themes rồi đo rộng hơn.
+
+**Câu 7.** Vì sao cần tuyển non-adopters?  
+**Đáp án:** Để tránh survivorship bias và hiểu lý do chưa sử dụng.
+
+**Câu 8.** Vì sao hỏi về lần gần nhất thay vì “bạn có thích portal”?  
+**Đáp án:** Hành vi cụ thể ít phụ thuộc vào đánh giá chung và recall mơ hồ.
+
+**Câu 9.** Observation và interpretation khác nhau thế nào?  
+**Đáp án:** Observation là điều nhìn thấy; interpretation là giải thích cần kiểm chứng.
+
+**Câu 10.** Có nên ingest raw chat transcript vào analytics?  
+**Đáp án:** Không mặc định; dùng metadata/reason codes tối thiểu và quyền hạn chế.
+
+**Câu 11.** Triangulation có nghĩa mọi nguồn phải giống nhau?  
+**Đáp án:** Không. Nguồn có thể đồng thuận, bổ sung hoặc mâu thuẫn.
+
+**Câu 12.** Nếu dashboard tốt nhưng interview tiêu cực thì sao?  
+**Đáp án:** Kiểm tra metric contract, population, attribution và workaround.
+
+**Câu 13.** Survey score cao chứng minh task success?  
+**Đáp án:** Không. Cần ghép với hành vi/task completion.
+
+**Câu 14.** Vì sao cần negative cases?  
+**Đáp án:** Để thử thách giả thuyết và tránh confirmation bias.
+
+**Câu 15.** Có nên đếm quote như phiếu bầu?  
+**Đáp án:** Không. Ghi participant/team count và context.
+
+**Câu 16.** Một theme cần evidence trail nào?  
+**Đáp án:** Source, participant/context, metric link, counterexample và confidence.
+
+**Câu 17.** Research insight có nên nhảy thẳng thành feature?  
+**Đáp án:** Không. Xác định problem, opportunity và hypothesis trước.
+
+**Câu 18.** Làm sao đánh giá cải tiến sau launch?  
+**Đáp án:** Baseline, primary metric, guardrails, cohort/experiment và qualitative follow-up.
+
+**Câu 19.** Có nên dùng research để xếp hạng developer?  
+**Đáp án:** Không. Dùng để cải thiện hệ thống và trải nghiệm.
+
+**Câu 20.** Vì sao cần đóng feedback loop?  
+**Đáp án:** Để developer biết phản hồi đã được hiểu, quyết định và xử lý ra sao.
+
+## 30. Checklist kết hợp dữ liệu sử dụng và phản hồi định tính
+
+- [ ] Research question gắn với một quyết định sản phẩm cụ thể.
+- [ ] Quantitative và qualitative methods được chọn theo câu hỏi.
+- [ ] Population, capability, cohort và time window được xác định.
+- [ ] Metric definitions/denominator/data quality đã được kiểm tra.
+- [ ] Có cả active users, non-adopters, incomplete và assisted journeys khi phù hợp.
+- [ ] Sampling có chủ đích và đủ đa dạng persona/team maturity.
+- [ ] Negative cases được tìm kiếm.
+- [ ] Interview guide hỏi về sự kiện gần nhất và dùng probe trung lập.
+- [ ] Survey tránh leading/double-barrelled questions và có Not applicable.
+- [ ] Observation ghi tách fact và interpretation.
+- [ ] Support themes không bị coi là toàn bộ support demand.
+- [ ] Qualitative coding có codebook, theme và evidence trail.
+- [ ] Findings có participant/context count, confidence và counterexamples.
+- [ ] Triangulation ghi rõ đồng thuận, bổ sung và mâu thuẫn.
+- [ ] Journey/cohort linkage dùng pseudonymous IDs và đúng purpose.
+- [ ] Insight được chuyển thành problem/opportunity/hypothesis.
+- [ ] Primary metrics và guardrails được xác định trước experiment.
+- [ ] Follow-up research kiểm tra hành vi sau thay đổi.
+- [ ] Privacy, consent, minimization, access và retention được thực hiện.
+- [ ] Research report không xếp hạng cá nhân hoặc trích dẫn có thể nhận diện.
+- [ ] Findings/decision log có owner và trạng thái.
+- [ ] Feedback loop được đóng với developer/team.
+- [ ] Kết luận phân biệt evidence, interpretation và assumption.
+- [ ] STEP 4/readback không đồng nghĩa research đã triển khai hoặc QA học thuật.
+
+## 31. Tổng kết
+
+**Kết hợp dữ liệu sử dụng với phản hồi định tính của nhóm phát triển** giúp IDP team hiểu đồng thời kết quả và trải nghiệm tạo ra kết quả đó. Telemetry đo adoption, funnel, completion, time-to-usable, retries và support signals. Interview, observation, survey và support themes giải thích mental model, kỳ vọng, workaround, policy clarity và nguyên nhân khiến developer cần trợ giúp.
+
+Phương pháp hiệu quả bắt đầu từ câu hỏi nghiên cứu gắn với quyết định. Chọn design phù hợp: số liệu trước để tìm pattern, lắng nghe trước để khám phá nhu cầu, hoặc thu thập song song để đối chiếu. Tuyển cả active users, non-adopters, assisted journeys và negative cases. Phân tích qualitative data có codebook/evidence trail; triangulate khi các nguồn đồng thuận, bổ sung hoặc mâu thuẫn. Không suy ra prevalence từ vài quote và không xem dashboard là bằng chứng nhân quả.
+
+Insight chỉ có giá trị khi chuyển thành opportunity, hypothesis, owner, primary metric và guardrails. Sau khi cải tiến, đo lại bằng cohort/experiment phù hợp và quay lại với developer để kiểm tra trải nghiệm. Bảo vệ privacy, dùng dữ liệu ở mức cần thiết và không biến research thành công cụ đánh giá cá nhân.
+
+Khi service catalog, template, self-service API và các workflow phát ra telemetry có ý nghĩa; platform team lắng nghe developer trong đúng ngữ cảnh; analytics kiểm tra được cohort và data quality; còn research chuyển themes thành hành động có thể kiểm chứng, **Internal Developer Platform trở thành sản phẩm nội bộ được cải tiến dựa trên cả hành vi thực tế lẫn trải nghiệm của những người sử dụng nó**.

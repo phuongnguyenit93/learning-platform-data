@@ -1,468 +1,723 @@
 # Thiết lập thử lại, thời gian chờ và giãn khoảng cách có giới hạn
 
-Trong Internal Developer Platform (IDP), một yêu cầu tạo dịch vụ có thể đi qua API gateway, workflow engine, queue worker, controller và nhiều hệ thống phụ thuộc như Git provider, cloud API, Kubernetes hoặc secret manager. Một thành phần tạm thời không phản hồi không nhất thiết có nghĩa toàn bộ yêu cầu thất bại. Retry giúp hệ thống vượt qua lỗi thoáng qua, nhưng retry thiếu giới hạn có thể khuếch đại tải, kéo dài hàng đợi và biến một sự cố nhỏ thành sự cố diện rộng.
+Trong **Internal Developer Platform (IDP)**, một developer có thể chọn template, bấm **Create service**, yêu cầu cấp database hoặc triển khai phiên bản mới mà không cần đội vận hành thực hiện thủ công. Những lộ trình tự phục vụ này đi qua nhiều hệ thống như service catalog, policy engine, Git provider, Kubernetes và cloud API. Mỗi hệ thống đều có lúc chậm, quá tải hoặc tạm thời không phản hồi.
 
-Thiết kế đáng tin cậy cần phối hợp ba cơ chế: **timeout** để giới hạn thời gian chờ, **retry có điều kiện và có giới hạn** để thử lại khi còn cơ hội thành công, và **backoff có jitter** để phân tán các lần thử theo thời gian. Các cơ chế này cần nằm trong một ngân sách thời gian và ngân sách retry rõ ràng, đi cùng idempotency, kiểm soát tải và khả năng quan sát.
+Nếu worker dừng ngay khi gặp lỗi mạng ngắn, người dùng phải gửi lại nhiều yêu cầu. Nếu worker thử lại vô hạn, IDP có thể tốn tài nguyên, tăng áp lực lên hệ thống đích, giữ job ở trạng thái chạy mãi và thậm chí tạo tài nguyên trùng. Vì vậy **retry (thử lại), timeout (giới hạn thời gian chờ) và backoff (giãn khoảng cách giữa các lần thử)** phải được thiết kế cùng nhau, với những giới hạn có thể chứng minh và quan sát.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, các chính sách này ảnh hưởng trực tiếp đến trải nghiệm self-service. Developer cần biết yêu cầu đang chờ, đang thử lại, đã hoàn tất hay đã hết thời gian. Đội nền tảng cần bảo vệ dependency khỏi retry storm, đồng thời bảo đảm những thao tác như tạo repository, cấp database hoặc triển khai không bị thực hiện trùng khi response bị mất.
+Bài học thuộc chương **Thực thi bất đồng bộ** của mô-đun `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`. Mục tiêu là thiết kế nền tảng như **một sản phẩm nội bộ**: developer được cung cấp lộ trình tự phục vụ ổn định, lỗi được giải thích rõ, quyền truy cập và chính sách bảo vệ không bị bỏ qua khi retry, đồng thời đội platform đo được thời gian chờ và tác động của chính sách thử lại lên trải nghiệm nhà phát triển.
 
-## Vì sao retry cần được thiết kế có giới hạn?
+## 1. Ba câu hỏi trước khi thêm retry
 
-Một lỗi mạng ngắn hoặc một dịch vụ phụ thuộc đang khởi động lại có thể khiến một request thất bại dù thao tác sẽ thành công nếu được thử lại sau đó. Nếu không có retry, người dùng phải tự gửi lại yêu cầu và có thể tạo nhiều request giống nhau.
+Giả sử developer yêu cầu deploy image mới cho `orders-api` lên môi trường `dev`. Worker có thể gọi registry để xác minh digest, cập nhật Deployment và theo dõi rollout. Khi API đích không phản hồi, phải trả lời:
 
-Tuy nhiên, retry không phải giải pháp cho mọi lỗi. Nếu một request sai schema được gửi lại mười lần, dữ liệu vẫn sai. Nếu caller không có quyền, retry liên tục chỉ tạo thêm tải và log. Nếu database đang quá tải, hàng nghìn client cùng retry ngay lập tức có thể làm tình hình tệ hơn.
+1. **Có nên thực hiện lại không?** Lỗi có thể tự phục hồi hay cùng request sẽ thất bại như cũ? Thao tác đã tạo side effect chưa?
+2. **Nếu có, thử lại khi nào?** Cần giãn thời gian để dependency phục hồi, tôn trọng `Retry-After`, giới hạn concurrency và tránh tất cả worker thử cùng lúc.
+3. **Thử đến khi nào thì dừng?** Cần giới hạn thời gian cho mỗi attempt, số lần thử và deadline tổng; khi hết giới hạn phải ghi trạng thái và chỉ ra người chịu trách nhiệm tiếp theo.
 
-Một chính sách retry cần trả lời:
+Retry là một **quyết định vận hành có điều kiện**, không chỉ là vòng lặp `while True` trong mã nguồn.
 
-- Lỗi nào có thể thử lại?
-- Lỗi nào cần sửa dữ liệu, quyền hoặc cấu hình trước?
-- Một lần thử được phép chờ bao lâu?
-- Toàn bộ operation có deadline nào?
-- Tối đa bao nhiêu lần thử và tổng thời gian retry?
-- Khoảng nghỉ giữa các lần thử tăng như thế nào?
-- Nhiều tầng trong hệ thống có đang cùng retry một request không?
-- Làm sao tránh lặp side effect khi kết quả lần trước chưa rõ?
-- Khi hết ngân sách, operation được báo lỗi, đưa vào DLQ hay chuyển sang xử lý thủ công?
+### Những khái niệm cần phân biệt
 
-Retry là một cơ chế phục hồi có điều kiện. Nó cần có điểm dừng và kết quả cuối rõ ràng.
+| Khái niệm | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| **Attempt** | Một lần thử thực hiện bước cụ thể | Lần gọi Kubernetes API để patch image |
+| **Attempt timeout** | Thời gian tối đa dành cho một lần thử | Tối đa 10 giây cho lần gọi API |
+| **Backoff** | Khoảng nghỉ trước lần thử kế tiếp | 2 giây, rồi 4 giây, rồi 8 giây |
+| **Jitter** | Thành phần ngẫu nhiên phân tán thời điểm retry | Chọn thời gian ngẫu nhiên trong một khoảng |
+| **Max attempts** | Số lần thử tối đa, **tính cả lần đầu** nếu hợp đồng định nghĩa như vậy | `maxAttempts=5` = tối đa 1 lần đầu + 4 retry |
+| **Step deadline** | Thời điểm bước phải kết thúc, kể cả các lần chờ retry | Bước xác minh image không vượt 60 giây |
+| **Operation deadline** | Hạn tổng cho cả quy trình nghiệp vụ | Onboarding service không vượt 30 phút cho phần tự động |
+| **Queue visibility timeout / job lease** | Khoảng worker giữ quyền xử lý message/job; điều phối việc giao lại | Worker phải gia hạn lease khi chạy lâu |
+| **Circuit breaker** | Tạm ngừng gọi dependency đang lỗi nghiêm trọng | Ngừng gọi registry đang `503` hàng loạt |
+| **Retry budget** | Giới hạn lượng retry trên một job, nhóm hoặc dependency | Tối đa một tỷ lệ retry được kiểm soát |
 
-## Phân biệt timeout, deadline và thời gian xử lý
+**Điểm quan trọng:** `request timeout`, `worker lease` và `operation deadline` là ba loại thời hạn khác nhau. Một request HTTP hết hạn không có nghĩa worker đã dừng; lease hết hạn không có nghĩa side effect bị hủy; operation deadline cũng không tự động rollback tài nguyên đã tạo.
 
-Các khái niệm thời gian thường bị dùng thay thế cho nhau, dẫn đến chính sách khó dự đoán.
+## 2. Tại sao retry tức thì và retry vô hạn đều nguy hiểm?
 
-- **Timeout của lần gọi (attempt timeout):** giới hạn thời gian một request hoặc một activity được phép chờ.
-- **Connection timeout:** giới hạn thời gian thiết lập kết nối.
-- **Read/response timeout:** giới hạn thời gian chờ dữ liệu phản hồi sau khi kết nối.
-- **Operation deadline:** thời điểm muộn nhất mà toàn bộ công việc còn được phép tiếp tục.
-- **Queue wait time:** thời gian message chờ trước khi worker nhận xử lý.
-- **Execution time:** thời gian worker thực sự thực hiện một lần xử lý.
-- **Retry delay:** thời gian nghỉ trước lần thử tiếp theo.
+Xét một registry đang quá tải. 200 job đồng thời nhận `503`. Nếu mỗi job lập tức gọi lại 5 lần, registry có thể nhận thêm 1.000 request trong thời gian rất ngắn, kéo dài sự cố. Hiện tượng này thường gọi là **retry storm**. Nếu nhiều client sử dụng chu kỳ chờ cố định giống nhau, chúng có thể đồng loạt đánh thức ở cùng một thời điểm (**thundering herd**).
 
-Ví dụ, một lần gọi cloud API có timeout 5 giây. Operation tạo môi trường có deadline 3 phút. Nếu đã chờ queue 2 phút 50 giây, hệ thống không nên bắt đầu một lần gọi mới với timeout 5 giây rồi tiếp tục chạy thêm nhiều phút. Nó cần tính thời gian còn lại và quyết định có đủ ngân sách cho lần thử hay không.
-
-### Deadline theo ngân sách thời gian còn lại
-
-Deadline nên được xác định ở ranh giới tiếp nhận yêu cầu hoặc workflow, sau đó truyền qua các bước phụ thuộc. Mỗi bước tính thời gian còn lại:
-
-\[
-T_{remaining} = T_{deadline} - T_{now}
-\]
-
-Timeout của một lần thử không được vượt quá thời gian còn lại:
-
-\[
-T_{attempt} = \min(T_{configured}, T_{remaining})
-\]
-
-Nếu thời gian còn lại nhỏ hơn mức tối thiểu cần thiết để thực hiện an toàn, không bắt đầu lần thử mới. Hệ thống nên kết thúc theo deadline hoặc chuyển sang trạng thái chờ/điều tra theo hợp đồng nghiệp vụ.
-
-Dùng monotonic clock để đo khoảng thời gian trong cùng tiến trình, vì đồng hồ hệ thống có thể được điều chỉnh. Khi truyền deadline giữa các dịch vụ, cần dùng định dạng và quy tắc rõ ràng; dịch vụ nhận nên tính lại thời gian còn lại, không giả định đồng hồ các máy đồng bộ tuyệt đối.
-
-Không nên để client tùy ý đặt deadline dài vô hạn. API có thể chấp nhận deadline trong giới hạn policy, áp dụng giá trị mặc định và giới hạn tối đa theo loại operation.
-
-### Chọn timeout theo đặc tính dependency
-
-Timeout quá ngắn làm tăng lỗi giả và retry không cần thiết. Timeout quá dài giữ connection, worker hoặc slot xử lý trong khi dependency có thể đã không còn khả năng phục hồi.
-
-Khi đặt timeout, cần xem:
-
-- Phân bố latency thực tế, đặc biệt các phân vị cao như P95 và P99.
-- Thời gian kết nối, TLS handshake và thời gian xử lý phía server.
-- Loại thao tác: đọc nhanh, tạo tài nguyên, upload artifact hay chờ operation.
-- Giới hạn của client, gateway, broker, load balancer và provider.
-- Deadline của operation cấp trên.
-- Khả năng hủy request ở dependency khi caller timeout.
-
-Timeout nên dựa trên dữ liệu quan sát và mục tiêu trải nghiệm. Không nên chỉ chọn một con số giống nhau cho mọi API.
-
-## Phân loại lỗi trước khi retry
-
-Điều kiện quan trọng nhất là chỉ retry lỗi có khả năng tự phục hồi mà không cần thay đổi đầu vào hoặc quyết định nghiệp vụ.
-
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
-|---|---|---|
-| Lỗi tạm thời | Connection reset, DNS tạm thời, service unavailable | Retry có backoff nếu còn deadline |
-| Quá tải hoặc giới hạn tốc độ | HTTP 429, 503 kèm Retry-After | Tôn trọng thời gian server yêu cầu và giới hạn retry |
-| Timeout với kết quả chưa rõ | Request tạo database timeout sau khi provider có thể đã tạo | Tra cứu trạng thái hoặc dùng idempotency key trước khi retry |
-| Lỗi dữ liệu | HTTP 400, 422, schema không hợp lệ | Dừng; sửa request hoặc template |
-| Lỗi xác thực/phân quyền | HTTP 401, 403 | Làm mới credential một lần nếu phù hợp; kiểm tra quyền, không retry vô hạn |
-| Xung đột trạng thái | HTTP 409, 412 do version thay đổi | Đọc lại trạng thái, hợp nhất hoặc yêu cầu caller quyết định |
-| Tài nguyên không tồn tại | HTTP 404 | Kiểm tra ID, quyền và quan hệ phụ thuộc; không mặc định retry |
-| Lỗi nghiệp vụ không thể tự phục hồi | Quota bị từ chối, policy không cho phép production | Dừng hoặc chuyển approval/quy trình xử lý phù hợp |
-
-Một số status code có thể mang nhiều ý nghĩa tùy API. Ví dụ, 404 có thể chỉ là tài nguyên chưa được tạo xong trong một quy trình eventual consistency, nhưng cũng có thể là ID sai. API cần có mã lỗi nghiệp vụ và contract rõ để client không suy đoán chỉ từ HTTP status.
-
-Với 401, một client có thể làm mới access token rồi thử lại một lần. Nếu vẫn thất bại, cần dừng và xử lý identity. Với 409, retry cùng payload ngay lập tức thường không giải quyết được xung đột; client cần đọc trạng thái hiện tại. Với 429, tôn trọng Retry-After nếu có.
-
-### Kết quả không xác định cần được xử lý riêng
-
-Timeout không chứng minh thao tác chưa xảy ra. Ví dụ, API cloud đã tạo database nhưng response bị mất. Đây là *unknown outcome*.
-
-Không nên lập tức gửi một lệnh tạo mới với định danh mới. Trước tiên cần:
-
-1. Dùng cùng idempotency key nếu provider hỗ trợ.
-2. Truy vấn tài nguyên bằng business key hoặc resource name ổn định.
-3. Kiểm tra operation ID hoặc request ID phía provider nếu có.
-4. Đối soát trạng thái thực tế với trạng thái mong muốn.
-5. Chỉ gửi lệnh mới nếu xác định thao tác trước chưa tạo side effect.
-
-Phân loại này đặc biệt quan trọng với các thao tác tạo repository, database, namespace, cloud resource và deployment.
-
-## Số lần thử tối đa và retry budget
-
-Một policy cần định nghĩa rõ số lần thử. Hãy phân biệt tổng số attempts với số retries bổ sung. Ví dụ, maxAttempts = 4 nghĩa là tối đa một lần ban đầu và ba lần thử lại.
-
-Không nên retry vô hạn. Mỗi lần thử tiêu thụ CPU, connection, worker slot, quota và năng lực của dependency. Khi hệ thống đang quá tải, retry có thể chiếm tài nguyên của các request mới và kéo dài sự cố.
-
-Có thể giới hạn bằng nhiều cách:
-
-- **Max attempts:** số lần thực hiện tối đa cho một operation hoặc một activity.
-- **Max elapsed time:** tổng thời gian từ lần đầu đến khi dừng retry.
-- **Operation deadline:** thời điểm muộn nhất cho toàn bộ hành trình.
-- **Retry budget:** hạn mức retry tổng thể trong một khoảng thời gian cho service hoặc dependency.
-- **Concurrency limit:** số lần thử đồng thời tối đa.
-- **Per-tenant quota:** giới hạn mức sử dụng để một nhóm không chiếm hết năng lực nền tảng.
-
-Retry budget có thể được triển khai như một token bucket. Hệ thống cấp một số token cho các lần retry trong một cửa sổ; mỗi retry tiêu thụ một token. Khi hết token, request mới vẫn có thể được thử lần đầu theo policy, nhưng các lần retry bổ sung bị giới hạn hoặc chuyển sang xử lý khác. Cách cụ thể cần bảo đảm không làm mất công việc đã được tiếp nhận.
-
-Ví dụ policy minh họa:
-
-~~~yaml
-retryPolicy:
-  maxAttempts: 4
-  maxElapsed: 90s
-  perAttemptTimeout: 8s
-  initialBackoff: 500ms
-  maxBackoff: 15s
-  multiplier: 2
-  jitter: full
-  retryable:
-    - CONNECTION_RESET
-    - SERVICE_UNAVAILABLE
-    - RATE_LIMITED
-  stopOn:
-    - INVALID_REQUEST
-    - POLICY_DENIED
-    - AUTHORIZATION_FAILED
+~~~mermaid
+flowchart TD
+    A["200 worker cùng nhận lỗi 503"] --> B{"Chính sách retry"}
+    B -->|Retry ngay, không giới hạn| C["Lượng gọi tăng đột biến"]
+    C --> D["Dependency quá tải lâu hơn"]
+    D --> C
+    B -->|Giới hạn + backoff + jitter| E["Các lần gọi được dàn theo thời gian"]
+    E --> F{"Dependency phục hồi trước deadline?"}
+    F -->|Có| G["Worker thử lại và xác minh kết quả"]
+    F -->|Không| H["Dừng tự động, lưu lỗi và cảnh báo phù hợp"]
 ~~~
 
-Đây là cấu hình minh họa. Tên trường và cách tính maxElapsed cần được chuẩn hóa trong nền tảng. Chính sách thực tế phải tính cả queue wait, deadline cấp trên và thời gian xử lý của dependency.
+Retry quá nhiều còn gây vấn đề khác:
 
-## Exponential backoff và giới hạn khoảng nghỉ
+- **Chiếm worker:** giữ thread hoặc connection trong lúc chờ thay vì trả tài nguyên cho hệ thống điều phối.
+- **Trải nghiệm không rõ ràng:** portal hiển thị `RUNNING` suốt nhiều giờ dù hệ thống không còn khả năng tự phục hồi.
+- **Vượt hạn mức:** các thao tác bị rate limit càng bị gọi lại càng dễ chạm giới hạn, có thể ảnh hưởng tenant khác.
+- **Khuếch đại lỗi:** một yêu cầu có nhiều bước và nhiều SDK cùng tự retry có thể nhân số lần gọi lên rất nhiều.
+- **Lặp side effect:** nếu request ghi đã thành công nhưng response mất, retry mù có thể tạo database, repository hoặc môi trường trùng.
 
-Nếu nhiều client retry theo một khoảng cố định, chúng có thể cùng gửi request lại tại những thời điểm giống nhau. Điều này tạo thành các đợt tải đột biến (thundering herd).
+Mục tiêu không phải tối đa hóa số lần thử, mà là **tăng xác suất khôi phục trong ngân sách thời gian và tài nguyên đã định**.
 
-Exponential backoff tăng thời gian nghỉ theo số lần thử. Một công thức cơ bản:
+## 3. Chỉ retry lỗi có khả năng phục hồi và an toàn để lặp
+
+Một chính sách retry cần hai điều kiện đồng thời:
 
 \[
-d_n = \min(d_{max}, d_0 \times m^{n-1})
+\operatorname{retryAllowed}
+=
+\operatorname{transientOrRecoverable}
+\land
+\operatorname{sideEffectSafe}
+\land
+\operatorname{budgetRemaining}
+\land
+\operatorname{policyStillAllows}
+\]
+
+Trong đó `sideEffectSafe` có thể nghĩa là hoạt động chỉ đọc, thao tác idempotent, hoặc đã xác minh side effect cũ không xảy ra. Đây là **mô hình quyết định**, chưa đủ thay thế việc phân loại chi tiết theo dependency.
+
+| Lỗi/sự kiện | Retry tự động? | Lý do và bước xử lý |
+| --- | --- | --- |
+| `429 Too Many Requests` từ API đích | **Thường có** | Tôn trọng giới hạn tốc độ và `Retry-After`; giảm concurrency |
+| `502/503` hoặc mất kết nối ngắn khi gọi API chỉ đọc | **Thường có** | Backoff + jitter, số attempt và deadline hữu hạn |
+| Kubernetes API tạm gián đoạn khi đọc trạng thái Deployment | **Thường có** | Đọc lại sau khi dependency phục hồi |
+| `400/422` do input sai | **Không** | Người dùng sửa schema/giá trị; chạy lại cùng payload không ích gì |
+| Image digest không tồn tại ở registry đã kiểm chứng | **Không**, trừ khi có độ trễ đồng bộ được tài liệu hóa | Yêu cầu chọn/push artifact hợp lệ |
+| `403` do chính sách cấm deploy production | **Không** | Dừng hoặc chờ phê duyệt mới hợp lệ |
+| `403` do RBAC worker thiếu quyền được thiết kế phải có | **Không retry liên tục** | Đội platform sửa cấu hình worker/Role |
+| Timeout sau thao tác tạo database | **Chưa thể kết luận** | Đưa vào `VERIFYING`, kiểm tra kết quả thực tế trước khi thử |
+| Kubernetes rollout chưa Ready nhưng patch image đã thành công | **Không patch mù** | Tiếp tục quan sát rollout trong deadline riêng |
+| Dependency lỗi kéo dài sau khi hết ngân sách | **Không** | Kết thúc tự động, ghi mã lỗi và chuyển triage |
+
+HTTP status chỉ là một tín hiệu. Cùng mã `403` có thể là policy nghiệp vụ đúng hoặc lỗi RBAC trong execution plane. Cùng `404` có thể là artifact thực sự không có hoặc dữ liệu đọc chưa đồng bộ. IDP nên phân loại theo **loại thao tác, nguồn lỗi, ngữ cảnh quyền, contract của provider và sự chắc chắn về side effect**.
+
+Worker phải kiểm tra lại policy và phê duyệt trước mỗi lần thực hiện side effect đặc quyền khi yêu cầu có thể chờ lâu. Việc request đã được tiếp nhận không có nghĩa quyền người dùng được giữ nguyên vĩnh viễn.
+
+## 4. Thiết kế các lớp timeout từ ngoài vào trong
+
+Một chuỗi tự phục vụ có nhiều lớp thời gian chờ. Nếu không hiểu ranh giới, đội platform có thể cấu hình mỗi lớp 2 phút rồi nhận một job kéo dài 20 phút vì nhiều SDK và bước đều retry độc lập.
+
+~~~mermaid
+flowchart LR
+    A["Developer / CLI"] --> B["API tiếp nhận"]
+    B --> C["Job store + queue"]
+    C --> D["Worker"]
+    D --> E["Kubernetes / Cloud API"]
+    D --> F["Chờ rollout hoặc điều kiện Ready"]
+    G["Operation deadline"] -. bao toàn bộ .-> B
+    G -. bao toàn bộ .-> C
+    G -. bao toàn bộ .-> D
+    H["Step deadline"] -. ràng buộc .-> D
+    I["Attempt timeout"] -. ràng buộc một lần gọi .-> E
+~~~
+
+| Lớp | Quy tắc cấu hình | Ý nghĩa khi hết hạn |
+| --- | --- | --- |
+| **HTTP API tiếp nhận** | Ngắn, đủ xác thực, validate và commit job | Client nhận lỗi/timeout; phải tra cứu bằng idempotency key nếu không rõ đã tiếp nhận chưa |
+| **Queue wait budget** | Giới hạn thời gian chờ trước khi có worker | Có thể đánh dấu `EXPIRED` hoặc ưu tiên lại, theo loại job |
+| **Step deadline** | Bao gồm attempt và backoff cho một bước | Dừng tự retry bước, giữ kết quả đã hoàn thành |
+| **Attempt timeout** | Giới hạn thời gian một lần gọi SDK/HTTP hoặc activity | Cancel local wait nếu hỗ trợ; phải xác minh side effect có thể vẫn đang chạy |
+| **Worker lease / broker visibility** | Đủ để claim, gia hạn phù hợp; có recovery khi lease mất | Worker khác có thể nhận việc; yêu cầu fencing/idempotency |
+| **Operation deadline** | Bao toàn bộ lộ trình có ý nghĩa với developer | Đưa operation vào trạng thái timeout/failure hoặc cần can thiệp; không tự đảm bảo rollback |
+| **External readiness deadline** | Giới hạn chờ tài nguyên đạt điều kiện `Ready` | Báo `NOT_READY` với bằng chứng; side effect tạo tài nguyên có thể vẫn tồn tại |
+
+**Ví dụ thời gian:** API trả `202 Accepted` sau khi commit job, thay vì đợi một Deployment sẵn sàng. Job có thể chờ queue 5 giây, worker patch image trong 3 giây rồi chờ rollout tối đa 10 phút. Thời hạn HTTP tiếp nhận không nên bị biến thành thời hạn rollout.
+
+### Giới hạn phải nhất quán
+
+Một attempt nên nhận thời gian cho phép nhỏ hơn hoặc bằng **thời gian còn lại của bước và operation**. Nếu chỉ còn 4 giây trước deadline tổng, bắt đầu một attempt có timeout 30 giây sẽ phá hợp đồng thời gian.
+
+Ví dụ tính ngân sách:
+
+~~~text
+operation_deadline_at = 09:15:00
+step_deadline_at      = 09:12:00
+now                   = 09:11:57
+
+remaining_operation   = 183 giây
+remaining_step        = 3 giây
+configured_attempt    = 10 giây
+
+attempt_timeout       <= min(183, 3, 10) = 3 giây
+~~~
+
+Trong triển khai production, nên chừa khoảng đệm hợp lý để commit trạng thái và xử lý cancellation; không khởi động attempt mới nếu thời gian còn lại không đủ để thực hiện an toàn. Các timeout cục bộ nên dựa trên đồng hồ **monotonic** trong một tiến trình; thời hạn bền vững lưu dạng UTC và cần tính đến đồng bộ đồng hồ giữa các máy/DB.
+
+### Timeout không phải bảo đảm dừng side effect
+
+Khi client hủy chờ ở mốc 10 giây, cloud provider vẫn có thể tiếp tục tạo database trong 30 giây. Vì vậy một bước **ghi** hết timeout cần điều kiện đặc biệt: trạng thái `UNKNOWN_OUTCOME` hoặc `VERIFYING`, tra cứu theo operation key/resource ID, chỉ retry khi chắc chắn an toàn.
+
+## 5. Exponential backoff: giãn khoảng cách có trần
+
+Một công thức thường dùng cho lần **retry thứ `k`** sau khi một attempt thất bại là:
+
+\[
+b_k=\min\left(b_{\max},\, b_0\cdot 2^{k-1}\right),\qquad k=1,2,\ldots
 \]
 
 Trong đó:
 
-- \(d_n\): khoảng nghỉ cơ sở trước lần retry thứ n.
-- \(d_0\): khoảng nghỉ ban đầu.
-- \(m\): hệ số nhân, thường lớn hơn 1.
-- \(d_{max}\): giới hạn trên của khoảng nghỉ.
+- `b_0`: thời gian chờ cơ sở trước retry đầu tiên.
+- `b_max`: mức trần, để khoảng chờ không tăng vô hạn.
+- `k`: số thứ tự **retry**, không phải số thứ tự attempt từ 1 của toàn công việc.
 
-Ví dụ với d0 = 500 ms, m = 2 và dmax = 8 s, các khoảng nghỉ cơ sở lần lượt là 0,5 giây, 1 giây, 2 giây, 4 giây và 8 giây. Sau đó, khoảng nghỉ không tăng vượt quá 8 giây.
+Giả sử `b_0=2s`, `b_max=16s`, tối đa **5 attempts tính cả lần đầu**, tức có thể có 4 retry:
 
-Giới hạn trên rất quan trọng. Nếu không có cap, thời gian chờ có thể tăng đến mức vượt deadline của operation và giữ message quá lâu.
+| Lần thử | Chờ trước lần thử (không jitter) | Tổng chờ tích lũy |
+| --- | ---: | ---: |
+| Attempt 1 | 0 giây | 0 giây |
+| Attempt 2 | 2 giây | 2 giây |
+| Attempt 3 | 4 giây | 6 giây |
+| Attempt 4 | 8 giây | 14 giây |
+| Attempt 5 | 16 giây | 30 giây |
 
-### Jitter để phân tán thời điểm retry
+Nếu mỗi attempt có timeout tối đa 10 giây, **giới hạn cộng các khoản theo cấu hình** là 50 giây xử lý + 30 giây chờ = **80 giây**, chưa tính thời gian chờ worker/queue hoặc commit. Nếu `stepDeadline=60s`, scheduler **phải dừng trước khi vượt deadline**; không được mặc định sẽ chạy đủ 5 attempts. Bảng số chỉ minh họa phép tính, không phải cấu hình khuyến nghị cho mọi dịch vụ.
 
-Backoff đơn thuần vẫn có thể khiến nhiều client cùng retry sau 1, 2 hoặc 4 giây. Jitter thêm độ ngẫu nhiên vào khoảng nghỉ.
+### Backoff cố định, tuyến tính hay cấp số nhân?
 
-Một số biến thể:
+| Chiến lược | Công thức gợi ý | Phù hợp với | Rủi ro |
+| --- | --- | --- | --- |
+| Không delay | 0 | Hầu như chỉ phù hợp với lỗi cực ngắn, được kiểm soát | Retry storm |
+| Fixed interval | `b_k=b` | Poll nhẹ với tải dự đoán được | Các client dễ đồng bộ thời điểm |
+| Linear | `b_k=min(cap, k×b)` | Tăng giãn vừa phải | Ít giảm tải khi dependency lỗi dài |
+| **Exponential capped** | `min(cap,b×2^(k-1))` | Lỗi mạng, rate limit, dịch vụ quá tải | Cần jitter, deadline và cap |
+| Server-directed | Dựa vào `Retry-After` hoặc cơ chế rate limit | Provider công bố thời điểm cho phép | Cần parse/kiểm tra hợp lệ, tránh vượt deadline |
 
-- **Full jitter:** chọn ngẫu nhiên từ 0 đến khoảng backoff đã tính.
-- **Equal jitter:** giữ một nửa khoảng backoff và chọn ngẫu nhiên trong nửa còn lại.
-- **Decorrelated jitter:** khoảng nghỉ tiếp theo phụ thuộc khoảng nghỉ trước, trong một miền có giới hạn.
+Exponential backoff không thay thế giới hạn tổng số attempt. Nếu chỉ có `cap=16s` nhưng không có `maxAttempts` hoặc deadline, hệ thống vẫn có thể thử lại cứ 16 giây **mãi mãi**.
 
-Ví dụ full jitter:
+## 6. Jitter: tránh hàng nghìn worker thức dậy cùng lúc
 
-\[
-d_{actual} \sim U(0, d_n)
-\]
+Nếu 1.000 job thất bại ở `09:00:00` và cùng chờ chính xác 2 giây, chúng sẽ đồng loạt gọi lại lúc `09:00:02`. **Jitter** phân bố khoảng chờ, giúp dependency phục hồi ổn định hơn.
 
-Nếu khoảng backoff là 4 giây, mỗi client chọn một thời gian nghỉ ngẫu nhiên trong khoảng 0 đến 4 giây. Các request được phân tán thay vì dồn vào một thời điểm.
+Một số lựa chọn:
 
-Nên chọn một biến thể nhất quán cho từng loại client và đo kết quả. Jitter không thay thế giới hạn số lần thử hoặc retry budget; nó chỉ phân tán thời điểm retry.
+| Kiểu | Cách chọn delay với giới hạn `b_k` | Đặc điểm |
+| --- | --- | --- |
+| Không jitter | `delay=b_k` | Đơn giản, dễ đồng bộ |
+| **Full jitter** | `U(0,b_k)` | Phân tán mạnh, trung bình bằng `b_k/2` |
+| Equal jitter | `b_k/2 + U(0,b_k/2)` | Tránh delay quá ngắn, ít phân tán hơn |
+| Decorrelated jitter | Dựa trên delay lần trước và biến ngẫu nhiên, có cap | Có thể phù hợp khi retry nhiều lần; cần định nghĩa công thức cụ thể |
 
-### Tôn trọng Retry-After
+`U(a,b)` là giá trị ngẫu nhiên phân bố đều trong khoảng từ `a` đến `b`. Với full jitter và `b_k=8s`, mỗi worker có thể chọn thời điểm chờ khác nhau trong khoảng 0–8 giây. Đừng hiểu rằng full jitter **bảo đảm** không có hai worker cùng retry; nó chỉ giảm mức độ đồng bộ hóa.
 
-Khi server trả 429 hoặc 503, nó có thể gửi header Retry-After để chỉ định thời điểm client nên thử lại. Giá trị có thể là số giây hoặc HTTP date tùy chuẩn.
+### Kết hợp với Retry-After
 
-Client cần:
+HTTP `Retry-After` có thể là **số giây** hoặc **ngày/giờ HTTP**. Nếu server yêu cầu đợi ít nhất 20 giây, full jitter `U(0,8)` không được dùng để gọi trước mốc đó. Một chiến lược thực tế:
 
-- Đọc và xác thực giá trị header.
-- Không retry sớm hơn thời điểm server yêu cầu.
-- Kết hợp với deadline và retry budget.
-- Thêm jitter nhỏ nếu nhiều client có thể cùng thức dậy ở thời điểm đó, nhưng không được vi phạm thời gian tối thiểu server yêu cầu.
-- Nếu Retry-After vượt deadline, kết thúc theo policy thay vì giữ request chờ vô hạn.
+1. Parse và xác thực `Retry-After`; tính thời gian tối thiểu mà provider yêu cầu.
+2. Tính backoff nội bộ có jitter.
+3. Chọn thời điểm retry **không sớm hơn cả** giới hạn provider lẫn giới hạn nội bộ.
+4. Kiểm tra quota, concurrency và deadline tổng trước khi lên lịch.
+5. Nếu thời điểm sớm nhất hợp lệ vượt deadline, kết thúc tự retry và chuyển trạng thái theo chính sách.
 
-Không nên bỏ qua Retry-After rồi áp dụng backoff riêng ngắn hơn. Điều đó làm mất tín hiệu điều tiết tải từ dependency.
+Có thể thêm jitter **sau** thời điểm tối thiểu do provider chỉ định để tránh đồng loạt gọi lại đúng mốc mở khóa. Cần dùng cùng bộ giới hạn rate chung cho các worker chia sẻ một credential/token hoặc một tenant.
 
-## Phối hợp retry với idempotency
+## 7. Cấu hình retry policy theo từng loại bước IDP
 
-Retry an toàn chỉ khi việc thực hiện lại không tạo side effect ngoài ý muốn. Với các thao tác đọc, điều này thường đơn giản hơn. Với POST tạo tài nguyên hoặc thao tác triển khai, cần idempotency.
+Không nên áp một policy duy nhất cho toàn bộ lộ trình tạo service. Bước đọc dữ liệu, bước tạo tài nguyên và bước đợi điều kiện có cách thất bại khác nhau.
 
-Ví dụ, client gửi yêu cầu tạo database với idempotency key:
+~~~yaml
+# Cấu hình minh họa, không phải cú pháp chuẩn của một workflow engine cụ thể.
+workflow:
+  operationDeadline: 30m
+  maxConcurrentStepsPerTenant: 10
 
-~~~http
-POST /v1/services/orders-api/databases
-Idempotency-Key: create-orders-db-2026-12
-Content-Type: application/json
+steps:
+  - key: resolve_image
+    operation: READ_IMAGE_METADATA
+    attemptTimeout: 5s
+    stepDeadline: 45s
+    retry:
+      maxAttempts: 5        # Bao gồm lần đầu
+      baseDelay: 2s
+      maxDelay: 12s
+      jitter: full
+      retryableCodes:
+        - REGISTRY_RATE_LIMITED
+        - REGISTRY_UNAVAILABLE
+
+  - key: ensure_repository
+    operation: ENSURE_REPOSITORY
+    attemptTimeout: 15s
+    stepDeadline: 2m
+    retry:
+      maxAttempts: 3
+      baseDelay: 3s
+      maxDelay: 15s
+      jitter: full
+      retryableCodes:
+        - GIT_PROVIDER_TEMPORARY_FAILURE
+    idempotencyKeySource: jobId_and_stepKey
+    verifyOutcomeAfterTimeout: true
+
+  - key: await_deployment_ready
+    operation: OBSERVE_DEPLOYMENT
+    stepDeadline: 10m
+    pollInterval: 10s
+    pollJitter: true
+    readinessCondition: DeploymentReady
 ~~~
 
-~~~json
-{
-  "engine": "postgres",
-  "size": "small",
-  "environment": "development"
-}
-~~~
+Cấu hình trên nhấn mạnh ba điểm:
 
-Nếu client timeout và retry cùng ý định, nó gửi lại cùng key. Server lưu kết quả hoặc operation ID gắn với key, và trả lại kết quả đã ghi nhận thay vì tạo database mới.
+- **Đọc metadata image** là hoạt động dễ lặp lại; retry lỗi registry tạm thời trong thời hạn ngắn.
+- **Đảm bảo repository tồn tại** có side effect; cần định danh ổn định, đối soát sau timeout và tránh gọi `create` mù.
+- **Chờ Deployment Ready** là bài toán quan sát điều kiện theo thời gian, không phải liên tục patch image mỗi 10 giây. Có thể dùng watch/event thay cho polling khi phù hợp.
 
-Các quy tắc cần định nghĩa:
+Với lộ trình production, một bước approval có thể chờ nhiều giờ hoặc vài ngày. Khi đó nên dùng **durable timer/signal** và deadline nghiệp vụ riêng; không giữ một worker ngủ suốt thời gian chờ, cũng không dùng retry tốc độ cao để “hỏi phê duyệt đã xong chưa”.
 
-- Key có phạm vi duy nhất theo caller, tenant, endpoint hay operation type?
-- Thời hạn lưu idempotency record là bao lâu?
-- Cùng key nhưng payload khác được xử lý như thế nào?
-- Response ban đầu và response khi replay có cùng semantics không?
-- Provider bên ngoài có hỗ trợ idempotency key không?
-- Nếu provider không hỗ trợ, nền tảng đối soát resource identity ra sao?
+## 8. Scheduler lưu thời điểm retry bền vững
 
-Idempotency key cần ổn định qua các lần retry của cùng một ý định, nhưng phải khác khi người dùng thực sự muốn tạo một tài nguyên mới. Không dùng một key cố định cho mọi lần chạy pipeline.
-
-## Tránh retry storm do nhiều tầng cùng thử lại
-
-Một hệ thống IDP có thể có retry ở nhiều tầng: SDK, API gateway, self-service API, workflow engine, queue worker và client cloud SDK. Nếu tất cả cùng cấu hình ba retries, số lần gọi thực tế có thể tăng theo cấp số nhân.
-
-Ví dụ, bốn tầng độc lập, mỗi tầng cho phép tối đa 3 retries ngoài lần đầu, có thể tạo tối đa:
-
-\[
-(1 + 3)^4 = 256
-\]
-
-lần gọi ở tầng sâu nhất trong tình huống xấu nhất.
-
-Cần xác định tầng nào chịu trách nhiệm retry cho từng dependency. Một số nguyên tắc:
-
-- Chọn một tầng chính điều phối retry cho mỗi thao tác.
-- Tầng thấp hơn chỉ retry các lỗi rất cục bộ và trong ngân sách nhỏ.
-- Truyền deadline và retry context xuống các tầng.
-- Không reset toàn bộ retry budget khi request đi qua service khác.
-- Phân biệt attempt của operation với attempt của từng network call.
-- Ghi lại retry reason để nhận biết retry amplification.
-
-Workflow engine có thể retry activity; khi đó SDK bên trong activity không nên tự retry nhiều lần với timeout dài. Nếu SDK vẫn cần retry cho lỗi kết nối ngắn, số lần và thời gian phải nằm trong deadline của activity.
-
-## Circuit breaker, bulkhead và rate limit
-
-Backoff giảm tốc độ retry, nhưng nếu dependency đã mất khả năng phục vụ, tiếp tục thử lại vẫn tiêu tốn tài nguyên. Cần kết hợp các cơ chế bảo vệ.
-
-### Circuit breaker
-
-Circuit breaker theo dõi lỗi và tạm ngừng gửi request đến dependency khi tỷ lệ lỗi vượt ngưỡng.
-
-Ba trạng thái thường gặp:
-
-- **Closed:** request được phép đi qua; hệ thống theo dõi tỷ lệ lỗi.
-- **Open:** từ chối nhanh hoặc trả lỗi tạm thời mà không gọi dependency.
-- **Half-open:** cho phép một số request thử để kiểm tra dependency đã phục hồi chưa.
-
-Khi circuit đang open, không nên để từng request tiếp tục retry vào dependency. Caller có thể nhận lỗi có thể retry sau hoặc operation được đưa vào hàng đợi chờ theo policy. Half-open cần giới hạn số probe để tránh tạo tải mới quá lớn.
-
-Circuit breaker bảo vệ một dependency khỏi các request khi nó đang lỗi. Nó không thay thế retry policy: khi circuit đóng lại, các thao tác đủ điều kiện vẫn có thể thử lại trong ngân sách.
-
-### Bulkhead
-
-Bulkhead giới hạn số request đồng thời hoặc số worker dành cho từng dependency/tenant. Nếu cloud API chậm, nó không nên chiếm toàn bộ thread pool khiến API catalog hoặc service registration cũng bị treo.
-
-Có thể dùng:
-
-- Thread pool hoặc worker pool riêng.
-- Semaphore giới hạn concurrency.
-- Queue riêng cho nhóm công việc.
-- Quota theo tenant hoặc loại tài nguyên.
-- Timeout khi chờ slot xử lý.
-
-Bulkhead cô lập tác động; nó không tự quyết định request có nên retry hay không.
-
-### Rate limit
-
-Rate limit giới hạn tốc độ request trong một khoảng thời gian. Khi vượt ngưỡng, server trả 429 và có thể cung cấp Retry-After. Cần phối hợp rate limit với retry để client không liên tục tạo tải vượt ngưỡng.
-
-Rate limit thường áp dụng theo caller, token, tenant, API hoặc dependency. Cần tránh một tenant gây cạn năng lực dùng chung.
-
-## Áp dụng policy trong queue, workflow và controller
-
-Retry có giới hạn cần được triển khai phù hợp với mô hình thực thi.
-
-### Queue worker
-
-Với queue, cần kiểm soát số lần delivery, visibility timeout hoặc lease, delayed retry và DLQ.
-
-- Worker chỉ ACK sau khi công việc đã được commit bền vững.
-- Visibility timeout phải đủ dài hoặc có cơ chế gia hạn khi xử lý lâu.
-- Message retry có thể được chuyển sang delay queue hoặc cơ chế scheduling có backoff.
-- Lỗi vĩnh viễn hoặc hết retry budget được chuyển vào DLQ.
-- DLQ giữ nguyên event ID, correlation ID, payload version và lỗi cuối.
-- Redrive cần có policy, audit và idempotency.
-
-Không nên giữ worker thread ngủ trong thời gian backoff dài nếu queue hỗ trợ delayed delivery. Chuyển message sang lịch giao lại giúp giải phóng worker cho công việc khác.
-
-### Workflow activity
-
-Workflow engine nên quản lý retry policy ở cấp activity hoặc step, gồm max attempts, timeout, backoff, jitter và deadline.
-
-- Lưu checkpoint sau khi một bước hoàn thành.
-- Chỉ retry activity có thể chạy lại an toàn.
-- Không retry toàn bộ workflow nếu một bước độc lập đã thành công và không cần chạy lại.
-- Với unknown outcome, truy vấn trạng thái side effect trước.
-- Approval, chờ người dùng và timer không nên bị tính như lỗi retry thông thường.
-- Hết ngân sách cần chuyển workflow sang trạng thái Failed, TimedOut hoặc NeedsIntervention theo contract.
-
-### Reconciliation controller
-
-Controller thường được đánh thức bởi watch event hoặc requeue. Khi dependency lỗi, controller có thể dùng exponential backoff theo từng resource key để tránh reconcile nóng.
-
-- Một resource lỗi không nên làm chậm toàn bộ resource khác.
-- Lỗi tạm thời có thể requeue với delay tăng dần.
-- Lỗi cấu hình hoặc policy cần ghi condition rõ và chờ thay đổi spec hoặc policy.
-- Periodic resync vẫn cần thiết để phát hiện drift, nhưng không nên quá dày.
-- Khi spec thay đổi, controller cần tính lại policy và trạng thái mong muốn.
-- Metrics cần phân biệt reconcile retry do dependency với reconcile do người dùng cập nhật spec.
-
-## Ví dụ: retry khi cấp database cho service
-
-Giả sử developer gửi yêu cầu tạo database development cho orders-api. Self-service API tiếp nhận yêu cầu, tạo operation và workflow gọi cloud provider.
-
-Policy minh họa:
-
-- Deadline của operation: 3 phút kể từ lúc được tiếp nhận.
-- Mỗi lần gọi provider tối đa 8 giây.
-- Tối đa 4 attempts cho activity.
-- Backoff cơ sở 500 ms, nhân đôi mỗi lần, cap 10 giây và full jitter.
-- 429/503 tôn trọng Retry-After.
-- 400/403 dừng ngay.
-- Timeout với kết quả chưa rõ phải tra cứu resource theo business key trước khi tạo lại.
-- Cùng operation dùng một idempotency key.
-- Khi hết deadline hoặc budget, workflow chuyển sang trạng thái cần xử lý hoặc thất bại có lý do.
-
-Luồng:
+Trong hệ thống bất đồng bộ, việc đợi retry **không nên** được thực hiện chỉ bằng `sleep` trong một worker đang chiếm slot. Nếu tiến trình bị restart, đồng hồ trong RAM mất, worker không biết khi nào chạy tiếp. Hãy ghi `nextRunAt` vào job/step store.
 
 ~~~mermaid
 sequenceDiagram
-    participant Dev as Developer
-    participant API as Self-service API
-    participant WF as Workflow
-    participant Cloud as Cloud API
-    participant DB as Operation store
+    participant Worker as Worker
+    participant DB as Job/step store
+    participant Scheduler as Scheduler
+    participant Queue as Queue / broker
+    participant Target as Hệ thống đích
 
-    Dev->>API: Request database
-    API->>DB: Create operation + idempotency record
-    API-->>Dev: 202 Accepted + operationId
-    API->>WF: Start provisioning activity
-    WF->>Cloud: Create DB (stable idempotency key)
-    Cloud--xWF: Timeout / response unknown
-    WF->>Cloud: Query by business key
-    Cloud-->>WF: Resource exists
-    WF->>DB: Record provider resource ID
-    WF->>DB: Mark operation SUCCEEDED
-    Dev->>API: GET operation
-    API-->>Dev: SUCCEEDED + resource reference
+    Queue->>Worker: StepReady(jobId, stepKey)
+    Worker->>DB: Claim step bằng lease/fence
+    Worker->>Target: Gọi thao tác với attempt timeout
+    Target-->>Worker: 503 Service Unavailable
+    Worker->>Worker: Phân loại lỗi + tính backoff
+    Worker->>DB: Transaction: RETRY_WAIT + nextRunAt + outbox nếu cần
+    Worker-->>Queue: Ack sau khi lưu bền vững
+    Scheduler->>DB: Tìm bước RETRY_WAIT đã đến hạn
+    Scheduler->>DB: Chuyển READY có điều kiện + outbox
+    DB-->>Queue: Outbox relay phát StepReady
+    Queue->>Worker: Có thể giao lại cả message trùng
+    Worker->>DB: Claim có điều kiện từ READY
 ~~~
 
-Nếu provider trả 503 và không có kết quả side effect, activity có thể retry sau backoff. Nếu provider trả 403, workflow dừng và báo lỗi quyền. Nếu provider timeout nhưng resource đã tồn tại, workflow ghi nhận resource đó và tiếp tục thay vì gửi lệnh tạo mới.
+Trạng thái tối thiểu của mỗi bước nên lưu:
 
-API có thể trả các trạng thái như PENDING, RUNNING, RETRYING, SUCCEEDED, FAILED, TIMED_OUT hoặc NEEDS_INTERVENTION. Contract cần nêu rõ trạng thái nào là tạm thời, trạng thái nào kết thúc và người dùng có thể làm gì tiếp theo.
+~~~json
+{
+  "jobId": "job_82e",
+  "stepKey": "resolve_image",
+  "status": "RETRY_WAIT",
+  "attemptsStarted": 2,
+  "maxAttempts": 5,
+  "nextRunAt": "2026-12-01T09:03:12Z",
+  "stepDeadlineAt": "2026-12-01T09:03:40Z",
+  "lastError": {
+    "code": "REGISTRY_UNAVAILABLE",
+    "category": "TRANSIENT",
+    "source": "artifact_registry"
+  },
+  "correlationId": "corr_14b"
+}
+~~~
 
-## Quan sát và đo lường retry
+Đây là ví dụ schema, không phải contract bắt buộc. Cần ghi cả thời điểm commit của trạng thái, policy và lịch sử attempt để phục vụ điều tra. Đến `nextRunAt`, scheduler thực hiện chuyển trạng thái có điều kiện sang `READY`. Tín hiệu queue có thể lặp lại hoặc mất; job store quyết định bước nào **thực sự** được phép claim.
 
-Nếu chỉ đếm request thành công, đội nền tảng có thể bỏ qua việc hệ thống đang phải retry rất nhiều để đạt cùng kết quả. Cần đo cả mức độ khuếch đại tải và ngân sách bị tiêu thụ.
+Nếu broker hỗ trợ delayed message, có thể dùng nó để tối ưu thức dậy. Tuy vậy cần xem xét khả năng message bị mất/giao lặp và đối soát từ nguồn chân lý; không nên chỉ lưu lịch retry trong một message khi yêu cầu độ bền cao.
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Attempts per operation | Số lần thử trung bình và phân bố theo operation |
-| Retry rate | Tỷ lệ request hoặc activity phải retry |
-| Retry amplification | Tổng số lần gọi downstream trên mỗi ý định nghiệp vụ |
-| Timeout rate | Tỷ lệ lần gọi vượt timeout |
-| Deadline exceeded | Số operation không hoàn tất trước deadline |
-| Retry budget exhaustion | Số lần dừng retry vì hết budget |
-| Backoff wait time | Tổng thời gian chờ giữa các lần thử |
-| Circuit breaker state | Thời gian circuit ở trạng thái open/half-open |
-| Rate limit response | Số lần nhận 429 và thời gian chờ Retry-After |
-| Queue age and lag | Thời gian message chờ và độ trễ consumer |
-| DLQ count and age | Số message lỗi và thời gian tồn tại trong DLQ |
-| Success after retry | Tỷ lệ operation cuối cùng thành công sau retry |
+### Worker lease khác retry delay
 
-Log cần có operation ID, dependency, attempt number, timeout, deadline còn lại, retry reason, backoff delay, idempotency key reference và kết quả. Không ghi secret hoặc token.
+Lease bảo vệ **quyền sở hữu một attempt**, còn backoff quy định **khi nào tạo attempt tiếp theo**. Khi một attempt đang chạy lâu, worker cần gia hạn lease hoặc chia bước thành các checkpoint. Khi chuyển `RETRY_WAIT`, worker phải nhả quyền claim; scheduler không được coi step đang nghỉ backoff là step vẫn cần lease.
 
-Cần theo dõi theo dependency và tenant để biết một dịch vụ cloud cụ thể đang gây lỗi hay một nhóm người dùng tạo tải bất thường. Retry rate tăng nhưng success-after-retry cao có thể là tín hiệu phục hồi tốt; retry rate tăng đồng thời deadline exceeded và DLQ tăng thường báo hiệu sự cố nghiêm trọng hơn.
+Nếu worker chết sau side effect nhưng trước khi commit, lease sẽ hết hạn và có thể xảy ra giao lại. Dùng **fencing token** để ngăn worker cũ cập nhật job store; ở hệ thống đích vẫn cần idempotency hoặc kiểm soát phiên bản để tránh tác động trùng.
 
-## Kiểm thử timeout và retry policy
+## 9. Thuật toán retry có ngân sách và kiểm tra quyền
 
-Không chỉ kiểm thử trường hợp dependency trả lỗi ngay. Cần mô phỏng nhiều điểm thất bại và kiểm tra tổng ngân sách.
+Một quyết định retry cần đủ ngữ cảnh: trạng thái bước, số attempts đã bắt đầu, deadline, loại lỗi, giới hạn rate và bằng chứng side effect. Mã giả sau diễn đạt những điểm kiểm soát; các đối tượng như `store`, `policy`, `provider` là adapter minh họa:
 
-| Kịch bản | Điều cần xác minh |
-|---|---|
-| Dependency timeout một lần rồi phục hồi | Retry thành công trong deadline |
-| Dependency liên tục trả 503 | Dừng đúng max attempts hoặc deadline |
-| Dependency trả 429 với Retry-After | Không retry sớm hơn thời gian server yêu cầu |
-| Request trả 400 hoặc 403 | Không retry vô ích |
-| Provider đã tạo resource nhưng response bị mất | Tra cứu hoặc idempotency ngăn tạo trùng |
-| Nhiều client lỗi cùng lúc | Jitter phân tán retry, không tạo burst đồng loạt |
-| Retry budget cạn | Hệ thống dừng retry bổ sung và ghi trạng thái rõ |
-| Circuit breaker mở | Request bị fail fast hoặc chờ theo policy |
-| Queue worker xử lý lâu | Lease được gia hạn hoặc message không bị giao đồng thời ngoài ý muốn |
-| Deadline hết trong backoff | Không bắt đầu attempt mới sau deadline |
-| Nhiều tầng cùng có retry | Tổng số downstream attempts vẫn nằm trong giới hạn dự kiến |
-| Workflow restart | Retry count, checkpoint và deadline không bị reset ngoài ý muốn |
+~~~python
+async def execute_step(message):
+    claim = await store.claim_if_ready(message.job_id, message.step_key)
+    if claim is None:
+        return  # Message trùng hoặc job đã chuyển trạng thái.
 
-Có thể dùng fault injection để tạo latency, packet loss, connection reset, 429 và 503. Khi kiểm thử, xác minh cả kết quả nghiệp vụ lẫn số lần side effect thực tế, vì một operation báo thành công vẫn có thể đã tạo tài nguyên trùng.
+    step = claim.step
+    job = claim.job
 
-## Những sai lầm thường gặp
+    # Không dùng quyết định policy cũ như giấy phép vĩnh viễn.
+    if not await policy.still_authorized(job, step):
+        await store.fail_if_fenced(
+            claim, code="POLICY_DENIED", action="REQUEST_ACCESS"
+        )
+        return
 
-- **Retry mọi lỗi:** lỗi dữ liệu, quyền và policy không tự biến mất sau một khoảng nghỉ.
-- **Không có timeout:** connection hoặc worker có thể bị giữ vô hạn.
-- **Timeout mỗi attempt nhưng không có deadline toàn operation:** công việc kéo dài không giới hạn qua nhiều lần retry.
-- **Backoff không có cap:** khoảng nghỉ có thể vượt deadline và làm operation không thể hoàn tất.
-- **Không có jitter:** nhiều client cùng retry theo nhịp và gây thundering herd.
-- **Retry ở mọi tầng:** số lần gọi downstream bị nhân lên nhiều lần.
-- **Không có idempotency:** timeout không rõ kết quả dẫn đến tạo tài nguyên hoặc triển khai trùng.
-- **Bỏ qua Retry-After:** client làm tăng tải khi server đã yêu cầu giảm tốc độ.
-- **Dùng retry thay cho circuit breaker:** dependency đang hỏng vẫn nhận thêm request.
-- **Không giới hạn concurrency:** retry chiếm hết worker và connection pool.
-- **Giữ worker ngủ trong backoff dài:** giảm throughput và làm cạn worker pool.
-- **Không có trạng thái khi hết retry:** người dùng không biết operation thất bại, hết hạn hay cần can thiệp.
-- **Không đo retry amplification:** tải downstream tăng mà dashboard chỉ cho thấy số request nghiệp vụ.
+    remaining = min(
+        seconds_until(step.deadline_at),
+        seconds_until(job.operation_deadline_at),
+    )
+    if remaining <= MIN_SAFE_ATTEMPT_WINDOW:
+        await store.expire_if_fenced(claim, code="DEADLINE_EXCEEDED")
+        return
 
-## Checklist thiết kế timeout và retry
+    attempt_timeout = min(step.configured_attempt_timeout, remaining)
+    try:
+        result = await provider.ensure_effect(
+            step.intent,
+            operation_key=f"{job.id}:{step.key}",
+            timeout=attempt_timeout,
+        )
+        await store.succeed_if_fenced(claim, result)
+        return
 
-| Nhóm | Câu hỏi cần xác nhận |
-|---|---|
-| Timeout | Có connection, response và per-attempt timeout phù hợp không? |
-| Deadline | Toàn operation có deadline và cách truyền qua các dependency không? |
-| Classification | Lỗi retryable, permanent và unknown outcome được phân biệt thế nào? |
-| Attempts | Max attempts có tính rõ lần đầu và số retry bổ sung không? |
-| Backoff | Có exponential backoff, multiplier và cap không? |
-| Jitter | Có jitter để tránh retry đồng loạt không? |
-| Retry-After | Client có tôn trọng tín hiệu điều tiết tải của server không? |
-| Budget | Có max elapsed, retry budget và concurrency limit không? |
-| Idempotency | Side effect có thể chạy lại an toàn hoặc được tra cứu trước khi retry không? |
-| Layering | Đã xác định tầng chịu trách nhiệm retry và tránh nhân retry qua nhiều tầng chưa? |
-| Protection | Có circuit breaker, bulkhead và rate limit khi dependency quá tải không? |
-| Async state | Operation có trạng thái RETRYING, FAILED, TIMED_OUT hoặc NEEDS_INTERVENTION rõ không? |
-| Queue/workflow | Lease, delayed retry, checkpoint và DLQ có được cấu hình phù hợp không? |
-| Observability | Có attempt count, retry reason, budget exhaustion, deadline và retry amplification không? |
-| Testing | Đã kiểm thử timeout, unknown outcome, burst retry, hết deadline và side effect trùng chưa? |
+    except AmbiguousWriteTimeout:
+        # Không xác định side effect đã xảy ra hay chưa.
+        await store.mark_verifying_if_fenced(claim)
+        return
 
-## Kết luận
+    except DependencyError as exc:
+        decision = classify_with_context(exc, step, job)
 
-Retry giúp IDP phục hồi trước lỗi tạm thời, nhưng chỉ hiệu quả khi được giới hạn bởi timeout, deadline, max attempts và retry budget. Exponential backoff cùng jitter phân tán tải; phân loại lỗi ngăn thử lại những request cần sửa dữ liệu hoặc quyền; idempotency bảo vệ side effect khi kết quả lần trước chưa rõ.
+        if decision.kind != "TRANSIENT" or not step.retry_is_safe:
+            await store.fail_if_fenced(claim, decision.safe_code)
+            return
 
-Đội platform engineering cần phối hợp retry với Retry-After, circuit breaker, bulkhead, rate limit và concurrency control. Queue worker, workflow activity và reconciliation controller có thể dùng cùng nguyên tắc nhưng cần policy phù hợp với vòng đời công việc. Khi mỗi operation có deadline, trạng thái và telemetry rõ ràng, developer biết yêu cầu đang được xử lý đến đâu và nền tảng có thể phục hồi mà không khuếch đại sự cố.
+        if step.attempts_started >= step.max_attempts:
+            await store.fail_if_fenced(
+                claim, code="RETRY_ATTEMPTS_EXHAUSTED"
+            )
+            return
 
+        delay = compute_capped_backoff_with_jitter(
+            base=step.retry_base,
+            cap=step.retry_cap,
+            retry_index=step.attempts_started,
+            retry_after=decision.retry_after,
+        )
+        if delay >= seconds_until(step.deadline_at):
+            await store.expire_if_fenced(claim, code="RETRY_DEADLINE")
+            return
+
+        await store.schedule_retry_if_fenced(
+            claim, next_run_at=utc_now() + delay,
+            safe_code=decision.safe_code,
+        )
+~~~
+
+**Các lưu ý khi hiện thực:**
+
+- Mã giả giả định `attempts_started` đã được tăng **nguyên tử khi claim**; chỉ số retry đầu tiên bằng 1 sau lần attempt đầu tiên thất bại. Định nghĩa này cần nhất quán giữa mã nguồn, cấu hình và metric.
+- `seconds_until` phải dùng đúng cách biểu diễn mốc thời gian bền vững và xử lý sai lệch đồng hồ; ngân sách còn lại nên tính lại sau khi attempt kết thúc, thay vì tái sử dụng giá trị ở trước lần gọi.
+- Chính sách retry phải tính **cả deadline của operation**, thời gian bảo vệ cho commit/cleanup và tình trạng cancel; ví dụ rút gọn chỉ kiểm tra một phần ở nhánh lên lịch.
+- `provider.ensure_effect` chỉ được coi là an toàn nếu thực sự có idempotency/đối soát phù hợp; tên hàm không tạo ra đảm bảo.
+- Nếu `retry_after` yêu cầu chờ lâu hơn deadline, scheduler phải kết thúc hoặc chuyển sang trạng thái chờ theo hợp đồng, không âm thầm gọi sớm.
+- Khi bước đã bị hủy, quyền đã bị thu hồi hoặc chính sách thay đổi, không thực hiện attempt mới dù đã đến thời điểm retry.
+
+Đừng đưa quyết định `PolicyDenied` hoặc lỗi schema vào nhánh `DependencyError` chỉ để có cùng một vòng retry. Phân loại phải dựa trên ý nghĩa nghiệp vụ, nguồn lỗi và kết quả thực tế, sau đó mới áp ngân sách.
+
+## 10. Retry theo tầng: tránh nhân số lần gọi vượt kiểm soát
+
+Một hệ thống IDP có thể có nhiều điểm retry: CLI thử gửi lại `POST`, API gateway retry tới backend, queue giao lại message, worker retry activity, SDK HTTP tự retry, và cloud provider tự retry nội bộ. Nếu mỗi tầng cho phép 3 lần thực hiện độc lập, số lời gọi đích tiềm năng có thể tăng theo **tích số lần thử**, ví dụ ba tầng x 3 lần = 27 lần, nếu không có ranh giới và phối hợp.
+
+~~~mermaid
+flowchart LR
+    A["Developer CLI"] --> B["API gateway"]
+    B --> C["Job/API"]
+    C --> D["Queue"]
+    D --> E["Worker"]
+    E --> F["SDK"]
+    F --> G["Provider"]
+    A -. retry POST .-> B
+    B -. proxy retry .-> C
+    D -. redelivery .-> E
+    E -. step retry .-> F
+    F -. SDK retry .-> G
+~~~
+
+Đề xuất các ranh giới:
+
+| Tầng | Quy tắc phù hợp |
+| --- | --- |
+| **CLI / portal → API** | Dùng `Idempotency-Key` và tra cứu operation; client retry khi request thất lạc, không tạo công việc khác |
+| **Gateway → API** | Giới hạn chặt retry, nhất là request có tác động; bảo toàn idempotency key |
+| **API → database/outbox** | Commit trong một transaction; lỗi không rõ trạng thái commit phải tra cứu idempotency thay vì giả định chưa nhận |
+| **Broker → worker** | Cho phép giao lại, worker claim có điều kiện; broker không bảo đảm side effect exactly-once |
+| **Worker → dependency** | Một nơi sở hữu retry policy và end-to-end deadline; kiểm tra cấu hình retry mặc định của SDK |
+| **Dependency/provider** | Tôn trọng hạn mức và dấu hiệu trả về; không giả định provider đã rollback khi HTTP timeout |
+
+Nên **chọn tầng chịu trách nhiệm chính** cho retry nghiệp vụ, thường là job scheduler/workflow engine. SDK chỉ nên có retry rất ngắn và đã được tính vào ngân sách attempt, hoặc tắt retry tự động ở những thao tác ghi dễ trùng để worker chủ động đối soát.
+
+## 11. Idempotency và timeout sau side effect: ranh giới bắt buộc
+
+Giả sử IDP tạo một database `dev` cho `orders-api`:
+
+1. Worker gửi `CreateDatabase`.
+2. Cloud provider đã nhận yêu cầu và bắt đầu tạo database.
+3. Kết nối bị timeout trước khi worker nhận `databaseId`.
+4. Scheduler thấy timeout và chuẩn bị attempt tiếp theo.
+
+Nếu retry bằng một tên tài nguyên mới, IDP có thể tạo hai database. **Timeout ở phía client không chứng minh thao tác ghi đã thất bại.** Với các bước tạo/sửa/xóa tài nguyên, cần có đường đối soát.
+
+~~~mermaid
+flowchart TD
+    A["Gửi lệnh ghi tới provider"] --> B{"Đã có phản hồi chắc chắn?"}
+    B -->|Thành công| S["Lưu resource ID, SUCCEEDED"]
+    B -->|Lỗi dữ liệu/chính sách đã xác định| F["Dừng, ghi ACTION_REQUIRED/POLICY_DENIED"]
+    B -->|Timeout hoặc mất phản hồi| U["UNKNOWN_OUTCOME"]
+    U --> Q["Tra cứu theo operation key, resource ID và owner"]
+    Q --> V{"Có bằng chứng về kết quả?"}
+    V -->|Tài nguyên tồn tại đúng intent| S
+    V -->|Chưa tồn tại và có thể thử lại an toàn| R["Retry có idempotency + budget"]
+    V -->|Không chắc chắn, hết deadline| O["NEEDS_PLATFORM_ACTION"]
+    R --> A
+~~~
+
+Phương pháp kiểm soát:
+
+- **Operation key ổn định:** ví dụ `jobId:stepKey` cho cùng một ý định. Không thay key theo số attempt.
+- **Provider idempotency key:** dùng API chống tạo trùng nếu được hỗ trợ; hiểu phạm vi, TTL và điều kiện payload phải giữ nguyên.
+- **Tên định danh và lookup:** tài nguyên có tên/nhãn từ service ID; tra cứu để xác nhận owner, tenant và cấu hình đích.
+- **Read-after-write và eventual consistency:** một lần đọc `404` ngay sau timeout chưa chắc chứng minh tài nguyên không tồn tại; cần cân nhắc contract nhà cung cấp.
+- **Fencing/version:** worker cũ hết lease không được ghi đè kết quả mới; với Kubernetes có thể dùng `resourceVersion`/field ownership hoặc tuần tự hóa theo service/environment.
+- **Human review khi không chắc chắn:** nếu không thể xác minh mà tác động có rủi ro cao, dừng tự động và yêu cầu operator xử lý theo runbook.
+
+Riêng **retry một thao tác chỉ đọc** thường ít rủi ro side effect hơn, nhưng vẫn cần quota và giới hạn thời gian để không làm nghẽn dependency. Một số thao tác “GET” cũng có chi phí hoặc tạo truy vết ở hệ thống đích; đừng mặc định hoàn toàn miễn phí.
+
+## 12. Polling, readiness và timeout cho trạng thái cuối
+
+Không phải mọi “chưa xong” đều là lỗi. Khi IDP đã gửi cấu hình Deployment thành công nhưng Pod chưa `Ready`, lặp lại lệnh patch mỗi vài giây có thể tạo rollout không cần thiết. Cần tách:
+
+- **Submit timeout:** thời hạn gửi thao tác cấu hình đến Kubernetes/cloud.
+- **Reconciliation/readiness timeout:** thời hạn đợi hệ thống đích phản ánh trạng thái mong muốn.
+- **Polling interval hoặc event subscription:** tần suất kiểm tra trạng thái; có jitter, rate limit và khả năng resume sau restart.
+
+Ví dụ đọc điều kiện Kubernetes:
+
+~~~python
+async def wait_for_deployment_ready(
+    deployment_ref, expected_generation, deadline_at
+):
+    while utc_now() < deadline_at:
+        deployment = await kube.get_deployment(deployment_ref)
+
+        observed = deployment.status.observed_generation
+        ready = readiness_condition_is_true(deployment)
+        if observed >= expected_generation and ready:
+            return "READY"
+
+        if condition_reports_permanent_failure(deployment):
+            return "FAILED_WITH_REASON"
+
+        await durable_scheduler.wait_or_reschedule(
+            interval_seconds=10,
+            jitter=True,
+            deadline_at=deadline_at,
+        )
+
+    return "READINESS_DEADLINE_EXCEEDED"
+~~~
+
+Đây là **mã giả**: `durable_scheduler.wait_or_reschedule` đại diện cơ chế chờ có thể phục hồi, không nhất thiết là `await sleep` trong một tiến trình. Điều kiện `Ready` và `observedGeneration` phải gắn với bản cấu hình mong muốn và chính sách readiness của ứng dụng. Khi deadline hết, worker có thể báo `NOT_READY` hoặc `DEGRADED` với thông tin điều tra; Deployment có thể tiếp tục rollout về sau.
+
+Nếu có watch/event đáng tin cậy, nền tảng có thể giảm polling; vẫn cần resync, timeout và cơ chế phục hồi khi bỏ lỡ sự kiện.
+
+## 13. Retry budget, giới hạn đồng thời và công bằng giữa tenant
+
+Một job có `maxAttempts=5` vẫn có thể gây tải lớn khi hàng chục nghìn job cùng thất bại. Cần giới hạn ở cấp **hệ thống**, không chỉ cấp job:
+
+| Giới hạn | Mục đích | Ví dụ minh họa |
+| --- | --- | --- |
+| Per-job max attempts | Không retry vô tận một công việc | Tối đa 5 attempts cho bước xác minh image |
+| Per-step deadline | Giữ thời gian xử lý bước có hạn | 45 giây cho bước đọc registry |
+| Per-operation deadline | Tránh lộ trình onboarding kéo dài không giới hạn | 30 phút phần tự động |
+| Per-tenant concurrency | Một nhóm không chiếm toàn bộ worker | Tối đa 10 bước cùng chạy/tenant |
+| Per-provider request rate | Tôn trọng giới hạn API bên ngoài | Token bucket cho một cloud account |
+| Retry budget theo nhóm lỗi | Không để retry chiếm phần lớn lưu lượng | Giới hạn retry theo tỷ lệ trên request gốc |
+| Queue-age threshold | Phát hiện job chờ quá lâu | Cảnh báo khi p95 queue wait vượt SLO |
+| Circuit breaker | Bảo vệ dependency đang lỗi đồng loạt | Tạm ngừng các attempt mới với registry |
+
+Các con số chỉ để minh họa. Cần chọn từ năng lực provider, SLO, tải đo được và cam kết với developer; đừng copy cấu hình ví dụ vào production mà không đo thử.
+
+### Circuit breaker và backpressure
+
+Nếu registry lỗi `503` hàng loạt, circuit breaker có thể tạm thời chặn lời gọi mới. Ở trạng thái thử phục hồi (**half-open**), chỉ cho một lượng nhỏ request kiểm tra; khi ổn định mới mở lại. Cần phân biệt:
+
+- **Job retry budget:** giới hạn số lần của một job.
+- **Dependency rate limit/backpressure:** giới hạn tổng lưu lượng đến provider.
+- **Circuit breaker:** ngăn khuếch đại sự cố, không đồng nghĩa mọi job đều thất bại ngay.
+
+Trong IDP nhiều tenant, nên kết hợp phân bổ công bằng và mức ưu tiên có giải thích được. Ví dụ job deploy production khẩn cấp có thể được ưu tiên theo chính sách, nhưng không được bỏ qua quota hoặc quyền hạ tầng.
+
+## 14. Trạng thái job và trải nghiệm developer khi có retry
+
+Một UI có ích cần cho biết **job đang tự hồi phục, đang chờ thao tác từ người dùng hay đã dừng tự động**. Đừng đánh dấu operation `FAILED` mỗi khi một attempt thất bại mà vẫn còn đường retry hợp lệ.
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> ACCEPTED
+    ACCEPTED --> QUEUED
+    QUEUED --> RUNNING: Worker claim
+    RUNNING --> SUCCEEDED: Kết quả đã xác minh
+    RUNNING --> RETRY_WAIT: Lỗi tạm thời, còn budget
+    RETRY_WAIT --> QUEUED: Đến nextRunAt và đủ quyền
+    RUNNING --> VERIFYING: Timeout sau side effect
+    VERIFYING --> SUCCEEDED: Tìm thấy kết quả đúng
+    VERIFYING --> RETRY_WAIT: An toàn thử lại
+    RUNNING --> ACTION_REQUIRED: Input sai
+    RUNNING --> BLOCKED_POLICY: Không có quyền/approval
+    RUNNING --> NEEDS_PLATFORM_ACTION: Hết retry hoặc lỗi platform
+    RETRY_WAIT --> NEEDS_PLATFORM_ACTION: Hết deadline
+    VERIFYING --> NEEDS_PLATFORM_ACTION: Không xác minh được
+    ACTION_REQUIRED --> FAILED: Kết thúc revision
+    BLOCKED_POLICY --> FAILED: Hết hạn hoặc bị từ chối cuối
+    NEEDS_PLATFORM_ACTION --> FAILED: Đóng sau xử lý
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+~~~
+
+Ví dụ API trả trạng thái:
+
+~~~json
+{
+  "operationId": "op_583e",
+  "service": "orders-api",
+  "environment": "dev",
+  "status": "RETRY_WAIT",
+  "step": "resolve_image",
+  "attemptsStarted": 2,
+  "maxAttempts": 5,
+  "nextRetryAt": "2026-12-01T09:03:12Z",
+  "deadlineAt": "2026-12-01T09:03:40Z",
+  "error": {
+    "code": "REGISTRY_UNAVAILABLE",
+    "category": "TRANSIENT",
+    "message": "Registry đang gián đoạn. Nền tảng sẽ tự thử lại.",
+    "userAction": "NONE"
+  },
+  "links": {
+    "self": "/v1/operations/op_583e"
+  }
+}
+~~~
+
+Nếu đang `VERIFYING`, portal nên hiển thị “Đang xác minh kết quả để tránh cấp tài nguyên trùng”, hạn chế nút tạo thêm request giống hệt. Với lỗi dữ liệu, cung cấp link **Edit request**; với lỗi policy, hiển thị đường phê duyệt; với lỗi platform, cung cấp correlation ID và tiến độ điều tra.
+
+Một API chỉ nên trả `202 Accepted` sau khi công việc đã được ghi nhận bền vững theo hợp đồng. Nếu chính request `POST` mất phản hồi, developer nên có idempotency key để tra cứu/trả lại job cũ. API đọc operation phải kiểm tra quyền tenant và từng resource; biết `operationId` chưa đủ quyền xem thông tin nội bộ.
+
+### Ngôn ngữ trạng thái rõ ràng
+
+| Trạng thái | Nội dung developer cần thấy | Hành động |
+| --- | --- | --- |
+| `RUNNING` | Bước đang xử lý, mốc bắt đầu | Xem tiến trình |
+| `RETRY_WAIT` | Lỗi tạm thời, lịch thử lại, lần thử và giới hạn | Theo dõi; không gửi lại request |
+| `VERIFYING` | Đã gửi thao tác, kết quả chưa chắc chắn | Đợi kết quả đối soát, theo dõi mã công việc |
+| `ACTION_REQUIRED` | Trường cấu hình sai và cách sửa | Chỉnh sửa, tạo revision mới có audit |
+| `BLOCKED_POLICY` | Điều kiện quyền/phê duyệt chưa đạt | Chọn phạm vi hợp lệ hoặc yêu cầu phê duyệt |
+| `NEEDS_PLATFORM_ACTION` | Đã hết ngân sách tự phục hồi hoặc lỗi nền tảng | Platform tiếp nhận điều tra theo runbook |
+| `SUCCEEDED` | Kết quả đã xác minh, tài nguyên/URL liên quan | Sử dụng dịch vụ |
+
+Không nên hiển thị phần trăm hoàn thành chỉ từ số lần retry đã chạy. “Attempt 4/5” không đồng nghĩa “80% triển khai đã hoàn tất”.
+
+## 15. Logging, metrics và SLO để tinh chỉnh cấu hình
+
+Cần quan sát retry dưới cả góc độ **năng lực hạ tầng** và **trải nghiệm developer**.
+
+| Chỉ số | Câu hỏi trả lời | Điều cần chú ý |
+| --- | --- | --- |
+| `retry_attempts_total{dependency,reason}` | Mỗi hệ thống đang bị retry bao nhiêu? | Tăng đột biến có thể là retry storm |
+| `retry_recovered_jobs_total` | Bao nhiêu job phục hồi thành công sau retry? | Đo hiệu quả retry thực tế |
+| `retry_exhausted_total{operation}` | Bao nhiêu job phải dừng vì hết budget? | Phân tích cấu hình và độ ổn định dependency |
+| `attempt_duration_seconds` | Một attempt có cần timeout khác không? | So p95/p99, tránh cắt quá ngắn |
+| `backoff_wait_seconds` | User chờ bao lâu chỉ vì lịch retry? | Gắn với time-to-first-deploy |
+| `queue_wait_seconds` | Có thiếu worker hoặc nghẽn scheduler? | Tách với thời gian thực thi |
+| `deadline_exceeded_total{step}` | Bước nào thường hết hạn? | Xem critical path và giới hạn cấu hình |
+| `ambiguous_outcome_jobs` | Bao nhiêu job chưa biết side effect đã xảy ra? | Đánh giá độ an toàn idempotency |
+| `dependency_rate_limited_total` | Rate limit do đâu, tenant nào bị ảnh hưởng? | Cần quota/batching/backpressure |
+| `time_to_ready_seconds` | Developer có dịch vụ dùng được trong bao lâu? | Chỉ số sản phẩm, không chỉ HTTP success |
+
+Tránh đưa `jobId`, user ID hoặc giá trị có cardinality cao vào metric labels. Những định danh đó phù hợp hơn trong log/trace với quyền đọc phù hợp. Trace nên liên kết API tiếp nhận, job, attempt, queue, provider call và reconciliation bằng `correlationId`; không ghi token, kubeconfig hoặc dữ liệu nhạy cảm.
+
+### Từ số liệu đến lựa chọn timeout
+
+Nếu p99 một lời gọi chỉ đọc tới registry là 3 giây trong điều kiện bình thường, đặt timeout 500 ms có thể gây timeout giả và tạo thêm retry không cần thiết. Ngược lại, đặt timeout 5 phút cho một lời gọi ngắn có thể làm chậm phát hiện lỗi. Hãy chọn dựa trên **latency distribution, tỷ lệ lỗi chấp nhận được, tải theo môi trường và deadline cấp trên**, đồng thời đo tác động sau triển khai.
+
+Đánh giá ít nhất ba góc:
+
+1. **Reliability:** retry đã cứu được bao nhiêu job mà không gây thêm sự cố?
+2. **Latency:** backoff, queue wait và timeout ảnh hưởng thời gian developer nhận kết quả ra sao?
+3. **Safety/cost:** có phát sinh tài nguyên trùng, API call vô ích hoặc vượt quota do retry không?
+
+SLO minh họa có thể là “95% yêu cầu deploy `dev` hợp lệ đạt `Ready` trong 5 phút khi dependency bình thường”. Đây không phải tiêu chuẩn mặc định; nền tảng phải chọn ngưỡng từ kỳ vọng sử dụng và dữ liệu thực tế.
+
+## 16. Kịch bản kiểm chứng giới hạn retry và timeout
+
+Các bài kiểm thử nên làm hỏng dependency **ở đúng ranh giới thời gian** và kiểm tra trạng thái bền vững. Chỉ kiểm thử “retry cuối cùng thành công” chưa đủ.
+
+| Kịch bản | Kỳ vọng |
+| --- | --- |
+| Registry trả `503` hai lần rồi thành công | Worker retry với backoff, không tạo operation mới, `SUCCEEDED` |
+| 100 worker cùng nhận `429` | Jitter và giới hạn rate phân tán retry; không dồn toàn bộ request một lúc |
+| Provider trả `Retry-After: 20` | Không gọi trước khoảng chờ tối thiểu, trừ khi deadline yêu cầu kết thúc |
+| Input image sai định dạng | Không retry, hiển thị lỗi trường `image` |
+| Policy production bị từ chối | Không retry để vượt quyền; hiển thị đường phê duyệt hợp lệ |
+| API tạo DB timeout sau khi đã tạo | Đối soát trước retry; không tạo database thứ hai |
+| Worker chết sau khi ghi `RETRY_WAIT` nhưng trước ack | Message giao lại không kích hoạt attempt mới trước `nextRunAt` |
+| Worker chết sau side effect nhưng trước khi lưu `SUCCEEDED` | Attempt sau nhận diện side effect đúng và ghi kết quả |
+| Worker mất lease, worker cũ ghi kết quả muộn | Fence chặn ghi trạng thái stale; kiểm soát side effect bên ngoài |
+| Tổng deadline chỉ còn 2 giây nhưng attempt timeout cấu hình 30 giây | Không bắt đầu attempt không an toàn hoặc cắt timeout theo ngân sách |
+| SDK tự retry 3 lần dưới mỗi attempt worker | Tổng request được đo/giới hạn; không vô ý nhân số lần |
+| Queue mất delayed message | Scheduler khôi phục từ `nextRunAt` bền vững |
+| Hết `maxAttempts` dù dependency vẫn `503` | Dừng, ghi `RETRY_EXHAUSTED`, gửi triage phù hợp |
+| Retry đã đến giờ nhưng quyền vừa bị thu hồi | Worker recheck và từ chối, không gọi hệ thống đích |
+| Cancel trong lúc chờ backoff | Không enqueue attempt mới; trạng thái hủy và resource còn tồn tại được phản ánh đúng |
+| Provider liên tục lỗi, circuit breaker mở | Không có retry storm; job chuyển trạng thái chờ/dừng có deadline và cảnh báo |
+| Replay/re-drive từ dead-letter | Kiểm tra lại input, policy, idempotency và deadline mới trước side effect |
+
+### Bài tập tính toán
+
+Một bước có cấu hình:
+
+~~~yaml
+attemptTimeout: 8s
+maxAttempts: 4
+retry:
+  baseDelay: 3s
+  multiplier: 2
+  maxDelay: 12s
+  jitter: none
+stepDeadline: 35s
+~~~
+
+Giả sử **mọi attempt đều sử dụng hết 8 giây** và không có overhead. Nếu không xét deadline, kế hoạch sẽ là: attempt 1 (8s) → chờ 3s → attempt 2 (8s) → chờ 6s → attempt 3 (8s) → chờ 12s → attempt 4 (8s). Tổng `8×4+3+6+12=53s`.
+
+Tuy nhiên **deadline 35 giây** buộc scheduler dừng sớm. Sau attempt 3 đã dùng `8+3+8+6+8=33s`; chỉ còn 2 giây, không đủ để chờ 12 giây rồi bắt đầu attempt 4. Kết quả đúng là **không lên lịch retry thứ ba** (attempt 4), chuyển sang trạng thái hết thời hạn/không thể thử lại trong ngân sách. Nếu dùng jitter, các mốc cụ thể có thể thay đổi, nhưng không attempt nào được phép phá deadline.
+
+## 17. Checklist trước khi đưa vào IDP thực tế
+
+1. **Định nghĩa chính xác attempts:** `maxAttempts` có bao gồm lần đầu? Số đếm được tăng khi claim hay khi hoàn tất?
+2. **Xếp timeout theo thứ bậc:** HTTP acceptance, queue wait, attempt, step, readiness và operation; tránh tầng trong vượt giới hạn tầng ngoài.
+3. **Chỉ retry lỗi hợp lệ:** phân loại theo dependency, operation và quyền; không retry lỗi schema hoặc policy cố định.
+4. **Đặt backoff có cap và jitter:** kiểm tra `Retry-After`, rate limit và deadline trước khi lên lịch.
+5. **Lưu `nextRunAt` bền vững:** scheduler phục hồi sau crash, message trùng không phá thời điểm retry.
+6. **Chống side effect trùng:** stable operation key, provider idempotency, lookup/reconciliation, lease và fencing.
+7. **Giới hạn ở cấp hệ thống:** retry budget, per-tenant concurrency, provider rate limit và circuit breaker.
+8. **Kiểm tra policy lại trước attempt:** quyền hoặc approval có thể thay đổi trong lúc queue/backoff.
+9. **Định nghĩa trạng thái và UX:** phân biệt `RETRY_WAIT`, `VERIFYING`, `ACTION_REQUIRED`, `BLOCKED_POLICY` và `NEEDS_PLATFORM_ACTION`.
+10. **Có owner cho thất bại cuối:** DLQ/runbook, alert hợp lý, quy tắc re-drive không bỏ qua validation.
+11. **Theo dõi metric và trace:** thời gian chờ, tỷ lệ retry hồi phục, deadline exceeded, unknown outcome và tác động lên time-to-ready.
+12. **Thử nghiệm sự cố thật:** 429/503, lỗi mạng sau side effect, lost ack, worker restart, revoked policy, queue delay và duplicate delivery.
+
+## Tự đánh giá
+
+**Câu hỏi 1.** Với `maxAttempts=5` (tính cả lần đầu), worker được tự retry tối đa bao nhiêu lần sau lần thử đầu?  
+**Đáp án:** Bốn lần retry. Việc có chạy đủ bốn lần hay không còn phụ thuộc deadline, cancellation, quyền và điều kiện an toàn.
+
+**Câu hỏi 2.** Tại sao exponential backoff có trần `16s` vẫn chưa đủ bảo vệ hệ thống?  
+**Đáp án:** Nếu không giới hạn số attempts hoặc deadline, job có thể tiếp tục thử mỗi 16 giây vô thời hạn. Cũng cần jitter, quota, rate limit và khả năng dừng đúng lỗi.
+
+**Câu hỏi 3.** Worker gọi `CreateDatabase` bị timeout sau khi gửi lệnh. Có được retry ngay vì HTTP call không thành công?  
+**Đáp án:** Chưa. Side effect có thể đã xảy ra. Cần `VERIFYING`, tra cứu bằng key/owner ổn định và chỉ thử lại khi có đảm bảo idempotency hoặc bằng chứng an toàn.
+
+**Câu hỏi 4.** Một provider trả `Retry-After: 30` nhưng step deadline chỉ còn 12 giây. Nên làm gì?  
+**Đáp án:** Không gọi lại trước mốc provider cho phép. Vì mốc đó vượt deadline, phải dừng tự retry hoặc chuyển trạng thái theo hợp đồng nghiệp vụ, lưu lý do và hành động tiếp theo.
+
+**Câu hỏi 5.** Developer nhìn thấy `RETRY_WAIT` và bấm `Deploy` lần nữa vì tưởng job đã thất bại. IDP nên thiết kế gì?  
+**Đáp án:** Portal cần hiện lịch retry và operation ID rõ ràng; request lặp cần `Idempotency-Key` theo phạm vi người gọi/payload, trả lại operation đã tiếp nhận, tránh tạo thêm triển khai ngoài ý định.
+
+**Câu hỏi 6.** Vì sao retry do SDK và retry do worker có thể nguy hiểm khi cùng bật mặc định?  
+**Đáp án:** Mỗi tầng có thể nhân số lần gọi. Cần một retry budget tổng và chủ sở hữu retry nghiệp vụ rõ ràng, kiểm soát SDK retry và khả năng idempotency của thao tác.
+
+## Ghi nhớ
+
+Một lộ trình self-service đáng tin cậy không phải lộ trình **“retry đến khi thành công”**. Thiết kế đúng là: **chỉ retry lỗi có thể phục hồi và đủ an toàn, giãn khoảng cách có jitter, tôn trọng hạn mức của hệ thống đích, tính mọi attempt vào ngân sách hữu hạn, và dừng với trạng thái có ý nghĩa khi hết giới hạn**. Với thao tác ghi chưa rõ kết quả, hãy đối soát trước khi lặp. Với quyền hoặc chính sách thay đổi, phải kiểm tra lại trước thực thi. Khi các quy tắc này được lưu bền vững và trình bày rõ trên portal, IDP vừa bảo vệ hạ tầng vừa tạo trải nghiệm tự phục vụ có thể dự đoán cho developer.

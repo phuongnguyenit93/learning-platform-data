@@ -1,539 +1,831 @@
 # Đánh giá lựa chọn công suất, thời hạn sử dụng và gói dịch vụ
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Khi một nhóm yêu cầu môi trường, database, build runner, cluster capacity hoặc capability dùng chung, họ cần chọn mức công suất phù hợp, thời gian sử dụng và gói dịch vụ đi kèm. Những lựa chọn này ảnh hưởng trực tiếp tới hiệu năng, độ sẵn sàng, chi phí và mức độ hỗ trợ mà nền tảng phải cung cấp.
+Một developer cần tạo môi trường staging cho service xử lý đơn hàng. Catalog đưa ra ba lựa chọn: Standard, Performance và Critical. Standard rẻ nhất nhưng có thể không đủ IOPS cho migration; Performance có nhiều CPU và database throughput hơn; Critical có multi-zone, backup retention dài và support ưu tiên. Cùng lúc, developer phải chọn thời hạn: một buổi load test, bảy ngày kiểm thử release hay môi trường staging chạy liên tục. Nếu chỉ chọn cấu hình lớn nhất để tránh rủi ro, chi phí tăng và capacity chung bị lãng phí. Nếu chọn gói rẻ nhất, test có thể kéo dài, SLO không đạt hoặc phải làm lại.
 
-Nếu chọn công suất quá thấp, workload có thể thiếu CPU, memory, storage hoặc worker slot, gây latency cao và operation thất bại. Nếu chọn quá cao, tài nguyên nhàn rỗi làm tăng chi phí và giảm phần capacity dành cho nhóm khác. Thời hạn sử dụng quá dài khiến môi trường thử nghiệm tồn tại và tiếp tục tính phí; quá ngắn có thể làm gián đoạn kiểm thử, dữ liệu hoặc công việc đang diễn ra. Gói dịch vụ không phù hợp có thể cung cấp SLO thấp hơn nhu cầu, thiếu backup hoặc giới hạn quota không đủ.
+Đây là bài toán **đánh giá lựa chọn công suất, thời hạn sử dụng và gói dịch vụ**. Ba quyết định này liên quan trực tiếp tới hiệu năng, độ sẵn sàng, chi phí, khả năng dự phòng và mức hỗ trợ. Một lựa chọn đúng phải phù hợp với workload thực tế, mục tiêu dịch vụ và thời gian cần sử dụng.
 
-Đánh giá lựa chọn cần dựa trên workload, mức độ quan trọng, mô hình sử dụng, SLO, thời gian tồn tại và tổng chi phí trong vòng đời. IDP nên biến các lựa chọn thành profile và package có thông số rõ ràng, hiển thị ước tính chi phí, áp quota và theo dõi mức sử dụng. Người dùng có thể chọn nhanh theo nhu cầu, còn platform team vẫn kiểm soát được capacity, fairness và cam kết vận hành.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) được thiết kế như **một sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những golden paths. Service catalog và templates cần trình bày các profile dễ so sánh; self-service APIs cần tính estimate và kiểm tra quota/capacity; guardrails cần bảo vệ shared pools; vận hành nền tảng cần đo utilization, cost và developer experience.
 
-## 1. Phân biệt công suất, mức sử dụng và giới hạn
+Nguyên tắc cốt lõi:
 
-Các khái niệm thường bị nhầm lẫn:
+> **Chọn công suất theo demand và SLO, chọn thời hạn theo vòng đời workload, chọn gói dịch vụ theo mức reliability/support/security cần thiết. So sánh các phương án trên cùng giả định và kiểm tra cả chi phí trực tiếp lẫn chi phí vận hành.**
 
-- **Capacity (công suất):** khả năng tối đa mà một tài nguyên hoặc hệ thống có thể cung cấp trong điều kiện xác định.
-- **Provisioned capacity:** công suất đã được cấp hoặc đặt trước cho một workload.
-- **Utilization (mức sử dụng):** phần công suất đang được dùng trong một khoảng thời gian.
-- **Limit:** ngưỡng tối đa một workload hoặc tenant được phép sử dụng.
-- **Quota:** ngân sách hoặc lượng tài nguyên được phép tiêu thụ trong một phạm vi/thời kỳ.
-- **Headroom:** phần công suất dự phòng để hấp thụ burst, tăng trưởng hoặc sự cố.
-- **Reservation:** capacity được giữ sẵn cho một workload hoặc nhóm theo cam kết.
-- **Throughput:** lượng công việc hoàn tất trong một đơn vị thời gian.
+## 1. Ba quyết định cần được đánh giá cùng nhau
 
-Ví dụ, một service được cấp 4 vCPU và 8 GiB memory. Đây là provisioned capacity. Nếu CPU trung bình dùng 1,5 vCPU thì utilization theo cách đo tương ứng khoảng 37,5%. Limit có thể quy định service không được dùng quá 4 vCPU; quota của team có thể giới hạn tổng CPU request trên tất cả môi trường. Headroom ở cluster là phần tài nguyên chưa phân bổ để phục vụ pod mới hoặc xử lý node failure.
+Một request provisioning có ít nhất ba chiều:
 
-Một con số utilization thấp không luôn có nghĩa là có thể giảm capacity. Có thể workload có burst ngắn, yêu cầu latency thấp hoặc cần headroom khi một replica/node lỗi. Cần xem percentile, peak, concurrency và SLO trước khi điều chỉnh.
+1. **Công suất (capacity):** CPU, memory, GPU, storage, IOPS, throughput, replicas và headroom.
+2. **Thời hạn (duration):** thời gian chạy, lịch sử dụng, TTL, renewal và retention sau khi workload kết thúc.
+3. **Gói dịch vụ (service tier):** mức SLO, availability, backup, security, support, isolation và capacity guarantee.
 
-## 2. Xác định workload trước khi chọn profile
+Ví dụ cùng một workload có thể có các lựa chọn:
 
-Không nên bắt đầu bằng câu hỏi “cần bao nhiêu CPU?”. Trước hết cần hiểu workload làm gì, tải đến theo cách nào và kết quả nào được coi là đạt.
+| Kịch bản | Công suất | Thời hạn | Gói dịch vụ |
+| --- | --- | --- | --- |
+| PR preview | Small, scale-to-zero | 48 giờ | Preview |
+| Migration rehearsal | Large DB IOPS, compute burst | 6 giờ | Performance test |
+| Staging release | Medium, multi-replica | 7 ngày | Standard |
+| Production checkout | Theo peak demand và SLO | Liên tục | Critical |
 
-Một workload profile nên mô tả:
+Không nên coi tier là tên gọi của một cấu hình CPU/memory. Tier mô tả toàn bộ contract dịch vụ; capacity mô tả lượng tài nguyên được cấp; duration mô tả thời gian và lifecycle.
 
-- Loại workload: API, worker, batch, build, database, cache, queue hoặc môi trường phát triển.
-- Arrival rate: request, job hoặc event đến trong một đơn vị thời gian.
-- Concurrency: số request, job hoặc process chạy đồng thời.
-- Duration: thời gian một tác vụ hoặc môi trường tồn tại.
-- Data volume: dung lượng dữ liệu đầu vào, trạng thái và artifact.
-- Resource intensity: CPU, memory, I/O, network và accelerator nếu có.
-- Traffic pattern: ổn định, theo giờ, theo mùa, burst hoặc không dự đoán được.
-- Criticality: mức ảnh hưởng nếu dịch vụ chậm hoặc ngừng.
-- SLO: availability, latency, completion time và recovery.
-- Growth expectation: dự kiến tăng trưởng và thời gian dự báo.
+## 2. Phân biệt capacity, utilization, throughput và performance
 
-Ví dụ, API nội bộ có tải ổn định và latency thấp cần capacity luôn sẵn sàng. Batch job chạy một lần mỗi đêm cần khả năng xử lý nhanh trong cửa sổ thời gian, sau đó có thể giải phóng worker. Development environment có thể chỉ hoạt động vài giờ mỗi ngày và có thể tự động sleep. Ba loại workload không nên dùng cùng một profile chỉ vì chúng đều chạy container.
+Các chỉ số này trả lời những câu hỏi khác nhau:
 
-## 3. Đánh giá CPU và memory
+| Khái niệm | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| **Capacity** | Năng lực tối đa hoặc được provision/reserve. | 4 vCPU, 8 GiB RAM. |
+| **Utilization** | Mức sử dụng capacity trong một khoảng thời gian. | CPU trung bình 45%. |
+| **Throughput** | Lượng công việc xử lý trong một đơn vị thời gian. | 800 requests/second. |
+| **Latency** | Thời gian xử lý hoặc phản hồi. | p95 120 ms. |
+| **Saturation** | Mức tài nguyên đang gần giới hạn. | CPU throttling, queue backlog. |
+| **Availability** | Khả năng phục vụ theo thời gian. | 99.9% trong tháng. |
+| **Headroom** | Phần capacity dành cho burst/failure/growth. | 20% capacity chưa allocate. |
 
-CPU và memory thường là hai giới hạn đầu tiên khi chọn compute profile.
+CPU utilization thấp không chứng minh service có thể giảm CPU nếu latency đang bị giới hạn bởi database hoặc traffic có burst. Throughput cao không có nghĩa capacity dư nếu queue depth và p99 latency đang tăng.
+
+## 3. Bắt đầu bằng workload profile
+
+Trước khi chọn profile, mô tả workload:
+
+- Request rate trung bình, peak và burst duration.
+- Concurrent users/connections.
+- Payload size và data volume.
+- Read/write ratio.
+- CPU-bound, memory-bound, IO-bound hay network-bound.
+- Batch, streaming, interactive hay scheduled.
+- Statefulness và persistence.
+- Traffic seasonality và growth forecast.
+- Failure/retry behavior.
+- Latency và availability objectives.
+
+### Các kiểu workload phổ biến
+
+| Workload | Đặc điểm | Tài nguyên thường nhạy |
+| --- | --- | --- |
+| API stateless | Traffic biến động, scale ngang. | CPU, network, concurrency. |
+| Background worker | Queue-driven, có thể batch. | CPU, memory, queue throughput. |
+| Database | State, IOPS và connection pressure. | Memory, storage, IOPS, backup. |
+| Cache | Latency thấp, working set quan trọng. | Memory, network, eviction rate. |
+| Data pipeline | Batch/streaming, throughput lớn. | CPU/GPU, memory, disk/network IO. |
+| CI runner | Workload theo job, burst theo giờ. | CPU, memory, ephemeral storage. |
+| Preview environment | Vòng đời ngắn, nhiều bản sao. | Concurrency, TTL, startup time. |
+| Control plane | Ít traffic hơn nhưng cần ổn định. | Availability, memory, latency. |
+
+Workload profile giúp tránh chọn tier chỉ theo tên service hoặc thói quen của team.
+
+## 4. Chọn công suất theo SLO và business objective
+
+SLO nên quyết định mức capacity và resilience cần thiết:
+
+- Latency target: p50/p95/p99.
+- Availability/error budget.
+- Throughput và peak concurrency.
+- Recovery time objective (RTO).
+- Recovery point objective (RPO).
+- Data durability và retention.
+- Degradation behavior khi thiếu capacity.
+
+Một staging environment không nhất thiết cần cùng availability như production. Một migration test có thể cần IOPS cao trong hai giờ nhưng không cần multi-zone. Một production payment service có thể cần redundancy, failover và support ngoài giờ.
+
+### Capacity và tier phải gắn với outcome
+
+Không nên mua thêm CPU chỉ vì p95 latency cao. Trước tiên cần xác định bottleneck nằm ở application code, database, lock contention, network, queue hay resource saturation. Tăng capacity không xử lý được mọi loại latency.
+
+## 5. Đo demand thay vì đoán
+
+Nguồn dữ liệu có thể dùng:
+
+- Production metrics và traces.
+- Load test có workload model đại diện.
+- Historical usage theo ngày/giờ/mùa.
+- Queue depth và processing rate.
+- Database connections, IOPS và query latency.
+- CPU throttling, memory pressure và OOM events.
+- Autoscaler decisions và replica counts.
+- Billing usage và resource requests.
+
+Khi thiếu dữ liệu, dùng profile an toàn có giới hạn, ghi rõ assumptions và đặt lịch đo lại. Không biến một lần load test ngắn thành sizing chính xác cho cả năm.
+
+## 6. Tính baseline, peak và burst
+
+Một workload cần phân biệt:
+
+- **Baseline demand:** mức tải thông thường.
+- **Peak demand:** mức tải cao trong chu kỳ.
+- **Burst demand:** đỉnh ngắn có thể vượt peak bình thường.
+- **Growth reserve:** capacity dự phòng cho tăng trưởng.
+- **Failure reserve:** capacity còn lại khi một node/zone/provider segment lỗi.
+
+Một mô hình planning đơn giản:
+
+\[
+\text{Required capacity}
+=\text{Peak demand}
+\times(1+\text{Growth margin})
++\text{Failure reserve}
+\]
+
+Không áp dụng công thức máy móc nếu autoscaling, redundancy hoặc capacity reservation đã được tính ở phần khác. Tránh cộng headroom hai lần.
+
+### Ví dụ
+
+Service cần 12 vCPU ở peak, dự kiến tăng trưởng 20% và muốn giữ 3 vCPU cho failure reserve:
+
+\[
+12\times1.2+3=17.4\text{ vCPU}
+\]
+
+Có thể chọn capacity class 18 hoặc 20 vCPU tùy bước cấp phát và topology. Đây là planning estimate; cần xác minh qua load test và placement constraints.
+
+## 7. CPU và memory sizing
 
 ### CPU
 
-CPU ảnh hưởng tới tốc độ xử lý request, build, compile, compression, serialization và các tác vụ tính toán. Cần xem:
+Xem:
 
-- CPU utilization trung bình và peak.
-- CPU throttling.
-- Run queue hoặc thời gian chờ CPU.
-- Số thread/process hoạt động.
-- Throughput và latency khi CPU tăng.
-- Hành vi khi scale số replica hoặc worker.
+- CPU usage theo percentile và peak window.
+- Throttling time.
+- Run queue và scheduler pressure.
+- Per-request CPU cost.
+- Replica count và concurrency.
 
-Trong môi trường container, CPU request giúp scheduler đặt workload và CPU limit giới hạn mức sử dụng. Limit quá thấp có thể gây throttling dù node còn CPU. Request quá cao có thể làm scheduler không đặt được workload dù mức sử dụng thực tế thấp. Nên đo và điều chỉnh dựa trên dữ liệu thực tế.
+CPU requests thường ảnh hưởng scheduling/capacity accounting; CPU limits có thể gây throttling nếu đặt quá thấp. Cần theo dõi cả request, limit và actual usage.
 
 ### Memory
 
-Memory thường khó co giãn tức thời hơn CPU. Thiếu memory có thể dẫn đến garbage collection kéo dài, swap, OOM kill hoặc process restart.
+Xem:
 
-Cần theo dõi:
+- Working set và peak resident memory.
+- Heap/native memory.
+- Cache size và memory growth.
+- OOM kills và garbage collection.
+- Memory requests/limits và eviction.
 
-- Working set và heap usage.
-- Peak memory trong lúc khởi động hoặc xử lý burst.
-- Garbage collection pause.
-- Memory leak theo thời gian.
-- Cache size và buffer.
-- OOM/restart count.
-- Memory per request hoặc per job.
+Memory không co giãn mượt như CPU. Khi vượt giới hạn, process có thể bị kill hoặc node chịu memory pressure. Chọn profile cần có margin cho peak và memory fragmentation.
 
-Không nên chọn memory chỉ dựa trên mức trung bình. Cần có khoảng dự phòng cho peak, startup và workload tăng đột biến. Với JVM hoặc runtime có heap riêng, cần tính cả memory ngoài heap, native buffer và overhead của process.
+## 8. Storage, IOPS và throughput
 
-## 4. Đánh giá storage và I/O
+Dung lượng lưu trữ chỉ là một phần:
 
-Dung lượng storage là một phần của capacity nhưng không phản ánh đầy đủ hiệu năng. Một volume đủ dung lượng vẫn có thể không đáp ứng nếu IOPS hoặc throughput quá thấp.
+- Capacity GB/TB.
+- IOPS.
+- Throughput MB/s.
+- Latency.
+- Durability/replication.
+- Snapshot/backup performance.
+- Encryption và access policy.
+- Growth rate và retention.
 
-Cần phân biệt:
+Một database có đủ 500 GB nhưng IOPS thấp có thể không đạt query latency. Một build cache có thể cần throughput cao nhưng không cần durability như database.
 
-- Capacity: tổng dung lượng được cấp.
-- IOPS: số thao tác đọc/ghi mỗi giây.
-- Throughput: lượng dữ liệu truyền mỗi giây.
-- Latency: thời gian hoàn thành một thao tác I/O.
-- Durability: khả năng giữ dữ liệu khi lỗi.
-- Availability: khả năng truy cập dữ liệu.
-- Retention: thời gian dữ liệu được giữ.
+### Storage class
 
-Build runner có thể cần disk throughput cao để unpack dependency và tạo artifact; database cần latency thấp và IOPS ổn định; môi trường thử nghiệm có thể dùng storage tạm thời và được xóa sau TTL.
+| Class | Đặc điểm | Use case |
+| --- | --- | --- |
+| Ephemeral | Vòng đời ngắn, có thể mất khi workload bị thay thế. | CI scratch, temporary cache. |
+| Standard persistent | Cân bằng cost/performance. | Development/staging database. |
+| High IOPS | Latency/throughput cao hơn, giá cao hơn. | OLTP, migration test. |
+| Archive/cold | Chi phí lưu thấp, retrieval chậm hơn. | Retention, audit archive. |
 
-Khi chọn storage package, phải xem backup, snapshot, replication, encryption, restore time và chi phí lưu trữ dài hạn. Không nên chọn loại volume chỉ theo giá mỗi GiB.
+Chọn storage class theo access pattern và RPO, không chỉ theo giá mỗi GB.
 
-## 5. Ước lượng công suất từ lưu lượng và thời gian xử lý
+## 9. Database capacity và service tiers
 
-Có thể dùng định luật Little để ước lượng số công việc trung bình đang tồn tại:
+Database tier thường kết hợp:
 
-`L = λ × W`
+- vCPU/memory.
+- Storage capacity và IOPS.
+- Max connections.
+- Read replicas.
+- HA/zone topology.
+- Backup frequency và retention.
+- PITR/restore capability.
+- Maintenance window và support.
 
-Trong đó L là số công việc trung bình, λ là arrival rate và W là thời gian trung bình trong hệ thống. Nếu một worker nhận 4 job mỗi giây và mỗi job mất trung bình 5 giây, có khoảng 20 job đang được xử lý hoặc chờ trong trạng thái ổn định.
+Một database nhỏ với connection pool không kiểm soát có thể quá tải dù CPU còn. Một DB lớn hơn không tự giải quyết query plan kém hoặc thiếu index.
 
-Để ước lượng số worker slot cần thiết, có thể bắt đầu từ arrival rate nhân thời gian xử lý, sau đó thêm headroom và kiểm tra bằng load test. Tuy nhiên, Little's Law không tự cho biết mức concurrency tối ưu, giới hạn provider hay phân phối tail latency. Cần đo throughput, queue wait, CPU, memory và dependency time.
+### Database choice checklist
 
-Với API, có thể ước lượng số request đồng thời từ RPS và latency. Với batch, nên ước lượng số job cần hoàn tất trong cửa sổ thời gian. Với build farm, nên đo thời lượng build theo loại project và mức tiêu thụ CPU/memory/disk.
+1. Xác định read/write throughput và peak concurrency.
+2. Đo query latency và lock contention.
+3. Ước lượng data growth và index overhead.
+4. Chọn IOPS/throughput phù hợp.
+5. Xác định HA, backup, RPO/RTO.
+6. Kiểm tra connection limits và pooling.
+7. Ước lượng retention và restore test costs.
 
-## 6. Xác định headroom và dự phòng
+## 10. Network và egress capacity
 
-Capacity không nên được cấp sát mức tải bình thường. Headroom giúp hệ thống hấp thụ burst, deploy, node failure, rolling update và tăng trưởng ngắn hạn.
+Network costs/performance có thể bị bỏ sót khi chọn compute profile:
 
-Các yếu tố quyết định headroom:
+- Ingress/egress throughput.
+- Cross-zone/cross-region traffic.
+- NAT gateway/data processing.
+- Connection count và connection churn.
+- Load balancer capacity.
+- TLS termination overhead.
+- Service mesh sidecar overhead.
 
-- Biến động traffic và peak-to-average ratio.
-- Mức tăng trưởng dự kiến.
-- Số replica tối thiểu cần duy trì.
-- Khả năng chịu lỗi node/zone.
-- Thời gian scale-up.
-- Thời gian khởi động workload.
-- Quota và capacity provider.
-- SLO trong giai đoạn tải cao.
+Request count không đủ để dự đoán network cost nếu payload size khác nhau. Một service streaming hoặc file transfer cần profile theo bytes/throughput.
 
-Không có một tỷ lệ headroom phù hợp cho mọi workload. API có autoscaling nhanh có thể cần headroom khác batch job phải hoàn tất trong một cửa sổ cố định. Database stateful có thể cần capacity dự phòng theo topology và failover requirement.
+## 11. Vertical scaling và horizontal scaling
 
-Nên đặt ngưỡng cảnh báo trước khi hết headroom. Nếu cluster còn 5% capacity nhưng autoscaler cần vài phút để thêm node, hệ thống có thể đã ở vùng nguy hiểm.
+**Vertical scaling** tăng tài nguyên cho một instance/pod/database. **Horizontal scaling** tăng số replicas/instances để chia tải.
 
-## 7. Chọn mức công suất theo profile chuẩn
+| Cách scale | Ưu điểm | Giới hạn |
+| --- | --- | --- |
+| Vertical | Đơn giản, ít coordination. | Có trần instance size, có thể cần restart. |
+| Horizontal | Tăng capacity linh hoạt, resilience tốt hơn nếu thiết kế đúng. | Cần statelessness, load balancing và shared state. |
+| Hybrid | Kết hợp nhiều replicas và size phù hợp. | Cần sizing và autoscaling policy. |
 
-IDP có thể cung cấp các resource profile đã được kiểm thử để người dùng không phải tự chọn từng thông số hạ tầng.
+Database có thể không scale ngang giống stateless API. Cần đánh giá read replicas, sharding, connection pools và consistency.
 
-Ví dụ:
+## 12. Autoscaling và tác động chi phí
 
-| Profile | CPU request | Memory request | Trường hợp sử dụng |
-|---|---:|---:|---|
-| XS | 250m | 512 MiB | Công cụ nhỏ, môi trường thử nghiệm |
-| Small | 500m | 1 GiB | API nội bộ tải thấp |
-| Medium | 1 vCPU | 2 GiB | API hoặc worker thông thường |
-| Large | 2 vCPU | 4 GiB | Tải cao hơn hoặc xử lý nền |
-| XL | 4 vCPU | 8 GiB | Workload nặng, cần review capacity |
+Autoscaling có thể theo:
 
-Thông số chỉ là ví dụ để minh họa profile. Profile thực tế cần dựa trên benchmark của runtime, cluster và loại workload. CPU/memory request không phải dự báo chính xác mức sử dụng, và một profile không thay thế load testing.
+- CPU/memory utilization.
+- Requests per second.
+- Queue depth/lag.
+- Custom business metrics.
+- Scheduled windows.
+- Predictive demand.
 
-Nên có profile theo loại workload thay vì chỉ theo kích thước. Ví dụ, build runner cần disk và CPU burst; API cần memory ổn định và latency thấp; worker có thể cần concurrency giới hạn theo provider.
+Autoscaling policy cần min/max replicas, scale-up/down rate, stabilization window và cooldown. Nếu scale-down quá nhanh, service có thể liên tục cold-start; nếu scale-up quá chậm, latency tăng trước khi capacity sẵn sàng.
 
-## 8. Autoscaling và công suất tối thiểu
+### Cost implications
 
-Autoscaling điều chỉnh số instance hoặc worker theo tải. Nó giúp tránh cấp capacity tối đa liên tục, nhưng có độ trễ và không phải workload nào cũng scale ngang được.
+- Minimum replicas tạo baseline cost.
+- Maximum replicas xác định configured exposure.
+- Scale-out có thể tăng database connections và egress.
+- Scale-to-zero giảm compute nhưng storage/backup vẫn tính phí.
+- Aggressive autoscaling có thể tạo churn và cache warm-up costs.
 
-Các kiểu thường gặp:
+Estimate phải phản ánh min/max và expected scale profile, không chỉ số replicas ban đầu.
 
-- Horizontal scaling: tăng/giảm replica.
-- Vertical scaling: tăng/giảm CPU hoặc memory của instance.
-- Queue-based scaling: tăng worker theo queue depth hoặc message age.
-- Scheduled scaling: thay đổi capacity theo lịch.
-- Predictive scaling: dự đoán nhu cầu từ lịch sử hoặc pattern.
-- Scale-to-zero: đưa workload về không khi không có nhu cầu, nếu cold start chấp nhận được.
+## 13. Headroom và failure reserve
 
-Autoscaling cần có min/max, cooldown, stabilization window và metric đúng. Nếu scale theo CPU trong khi bottleneck là provider API quota, tăng replica có thể làm tình hình xấu hơn. Nếu scale theo queue depth mà không giới hạn concurrency tới provider, worker mới có thể tạo request burst.
+Headroom có thể dành cho:
 
-Với API latency-sensitive, thường cần một mức capacity tối thiểu. Với development environment, scale-to-zero hoặc sleep có thể giảm chi phí nếu có thể chấp nhận thời gian khởi động lại.
+- Traffic bursts.
+- Rolling deployment và surge replicas.
+- Node drain/upgrade.
+- Zone failure.
+- Autoscaling delay.
+- Incident mitigation.
+- Platform/system workloads.
 
-## 9. Phân biệt quota, limit và reservation trong lựa chọn capacity
+Không phải toàn bộ headroom đều có thể cấp cho workload mới. Nếu capacity đã được giữ cho SLO hoặc failover, catalog phải đánh dấu reserved/safety capacity và không coi là available.
 
-Các cơ chế này phục vụ mục đích khác nhau:
+### Nhiều loại headroom
 
-| Cơ chế | Ý nghĩa | Ví dụ |
-|---|---|---|
-| Limit | Giới hạn tối đa workload có thể dùng | Một service không vượt 4 vCPU |
-| Quota | Ngân sách tổng trong scope/thời kỳ | Team có 100 vCPU request trong cluster |
-| Reservation | Capacity được giữ cho workload | 8 build slots dành riêng cho release |
-| Priority | Thứ tự được cấp tài nguyên khi thiếu | Production operation ưu tiên hơn sandbox |
-| Budget | Giới hạn chi phí hoặc mức tiêu thụ tiền | Team có ngân sách tháng |
-| Commitment | Cam kết dùng/mua capacity trong thời hạn | Mức sử dụng tối thiểu theo năm |
+| Loại | Mục đích | Owner |
+| --- | --- | --- |
+| Platform safety reserve | Bảo vệ shared pool. | Platform capacity owner. |
+| Service surge reserve | Deploy/scale mà không giảm SLO. | Service owner + platform. |
+| Failure reserve | Tiếp tục phục vụ khi node/zone lỗi. | SRE/platform. |
+| Growth reserve | Dự kiến demand tăng. | Product/engineering owner. |
 
-Quota không bảo đảm tài nguyên thực sự sẵn có. Reservation có thể giữ capacity nhưng làm giảm phần dùng chung. Budget cảnh báo hoặc chặn chi tiêu theo policy, còn limit có thể ngăn một workload tiêu thụ quá nhiều tài nguyên dù budget team còn.
+## 14. Service tier là service contract
 
-IDP cần giải thích rõ cơ chế nào được áp dụng cho mỗi profile và package để người dùng không nhầm quota với guaranteed capacity.
+Gói dịch vụ nên mô tả một tập cam kết và capability:
 
-## 10. Chọn thời hạn sử dụng theo vòng đời workload
+- Availability/SLO.
+- Support hours và response target.
+- Backup/restore và RPO/RTO.
+- Isolation/noisy-neighbor protection.
+- Network/security controls.
+- Observability và alerting.
+- Maintenance windows.
+- Capacity reservation/priority.
+- Data retention và compliance.
 
-Thời hạn sử dụng (duration/TTL) quyết định resource hoặc capability được duy trì bao lâu. Đây là yếu tố quan trọng với môi trường tạm, build runner, preview deployment, test database và sandbox.
+Tier cần có owner, version, eligibility, pricing basis và review date. Tier không chỉ là một nhãn Bronze/Silver/Gold.
 
-Có thể phân loại:
+## 15. Ví dụ service tiers
 
-- **Ephemeral:** tạo cho một tác vụ hoặc phiên làm việc, tự hủy khi hoàn tất.
-- **Short-lived:** tồn tại vài giờ hoặc vài ngày cho kiểm thử, demo hoặc review.
-- **Long-lived:** tồn tại nhiều tuần/tháng cho staging hoặc integration.
-- **Persistent:** phục vụ workload lâu dài như production hoặc shared service.
-- **Scheduled:** hoạt động theo lịch, có thể sleep ngoài giờ.
+| Thuộc tính | Sandbox | Standard | Critical |
+| --- | --- | --- | --- |
+| Mục đích | Dev/preview | Staging/production thông thường | Workload quan trọng |
+| Availability target | Best effort | SLO theo service | SLO cao, redundancy |
+| Isolation | Shared pool | Guarded shared/dedicated option | Strong isolation/reserved |
+| Backup | Theo nhu cầu, có giới hạn | Scheduled backup | Backup/restore policy nghiêm ngặt |
+| Support | Business hours/community | Standard support | Priority/on-call |
+| Capacity | Best effort | Profile quota | Reservation/priority theo contract |
+| Cost | Thấp | Trung bình | Cao hơn |
 
-Thời hạn cần gắn với mục đích và dữ liệu. Môi trường preview có thể TTL 3 ngày; test environment có thể TTL 14 ngày nếu owner gia hạn; production không nên tự xóa chỉ vì hết một TTL thông thường.
+Đây là mô hình minh họa. Availability percentages, support response times và backup retention phải được định nghĩa trong service contract thật, không tự suy ra từ tên tier.
 
-TTL cần có owner, thời điểm hết hạn, cảnh báo trước, quy trình gia hạn, hành vi khi hết hạn và ngoại lệ. Nếu resource chứa dữ liệu quan trọng, phải có chính sách backup/export trước cleanup.
+## 16. Tier không thay thế workload sizing
 
-## 11. Thiết kế TTL và tự động cleanup
+Một service có thể dùng Critical tier nhưng vẫn chọn CPU/memory quá nhỏ. Tier giúp bảo đảm resilience/support contract; capacity profile quyết định workload có đủ tài nguyên hay không.
 
-Một lifecycle policy có thể gồm:
+Ngược lại, một workload có thể cần GPU rất lớn cho một batch job nhưng không cần Critical availability. Chi phí cao không đồng nghĩa service critical.
 
-1. Khi tạo resource, ghi owner, purpose, createdAt và expiresAt.
-2. Gửi thông báo trước thời hạn.
-3. Cho phép owner gia hạn theo quota và policy.
-4. Khi hết hạn, chuyển sang trạng thái Expiring hoặc PendingDeletion.
-5. Kiểm tra dependency, lock và hoạt động đang chạy.
-6. Thực hiện snapshot/export nếu policy yêu cầu.
-7. Xóa resource theo thứ tự dependency.
-8. Xác minh cleanup và giải phóng quota.
-9. Ghi audit và cập nhật catalog.
+Khi chọn, đánh giá hai câu hỏi riêng:
 
-Không nên xóa ngay khi TTL vừa hết mà không kiểm tra trạng thái. Một test job có thể vẫn chạy, một developer có thể đang review hoặc resource có thể chứa dữ liệu cần giữ. Ngược lại, nếu chỉ gửi email nhắc mà không có cleanup tự động, tài nguyên tạm có thể tồn tại vô thời hạn.
+1. **Workload cần bao nhiêu tài nguyên để đạt performance objective?**
+2. **Business cần platform cung cấp mức reliability/support/security nào?**
 
-Nên hỗ trợ grace period và policy khác nhau theo loại resource. Grace period không nên trở thành thời gian gia hạn vô hạn; cần có giới hạn số lần gia hạn và owner rõ ràng.
+## 17. Compute capacity classes
 
-## 12. Chọn gói dịch vụ theo mức độ quan trọng
+Catalog có thể chuẩn hóa:
 
-Gói dịch vụ (service tier/package) gom các mức công suất, SLO, tính năng bảo vệ, support và chính sách vận hành thành lựa chọn dễ hiểu. Một package có thể mô tả:
+| Class | Ví dụ | Phù hợp |
+| --- | --- | --- |
+| General purpose | CPU/RAM cân bằng | API, worker phổ thông |
+| Compute optimized | Nhiều CPU tương đối | Compression, compile, CPU batch |
+| Memory optimized | RAM lớn | Cache, analytics, memory-heavy jobs |
+| GPU/accelerated | GPU/accelerator cụ thể | ML inference/training, specialized compute |
+| Burstable | Có baseline và burst credits | Dev/test, workload thấp không liên tục |
+| Dedicated | Capacity isolation | Workload cần predictable performance |
 
-- Capacity baseline và scaling range.
-- Availability target/SLO.
-- Backup, retention và recovery.
-- Observability và alert.
-- Security controls và isolation.
-- Support hours và incident response.
-- Quota, usage cap và cost model.
-- Thời hạn cam kết hoặc lifecycle.
-- Điều kiện eligibility và approval.
+Profile cần mô tả giới hạn và availability theo region. Không giả định mọi class đều có ở mọi zone.
 
-Ví dụ gói:
+## 18. On-demand, reserved và preemptible capacity
 
-| Gói | Mục tiêu | Năng lực điển hình |
-|---|---|---|
-| Sandbox | Học tập, thử nghiệm, prototype | Capacity giới hạn, TTL ngắn, best-effort |
-| Standard | Dịch vụ nội bộ thông thường | Baseline capacity, monitoring, backup phù hợp |
-| Business Critical | Hành trình nghiệp vụ quan trọng | SLO cao hơn, redundancy, alert/on-call và recovery rõ |
-| Dedicated | Workload cần cô lập hoặc capacity đặt trước | Resource reservation, isolation và support riêng |
+| Mô hình | Cách dùng | Lợi ích | Rủi ro/điều kiện |
+| --- | --- | --- | --- |
+| On-demand | Cấp khi cần, trả theo usage. | Linh hoạt. | Đơn giá có thể cao, capacity có thể thiếu. |
+| Reserved/committed | Cam kết capacity/usage theo kỳ. | Giá/availability có thể tốt hơn. | Có commitment và utilization risk. |
+| Preemptible/spot | Dùng capacity dư có thể bị thu hồi. | Chi phí thấp hơn. | Workload phải chịu interruption/retry. |
+| Scheduled | Đặt trước time window. | Phù hợp batch/load test. | Cần booking và release đúng hạn. |
+| Dedicated | Capacity tách riêng. | Predictability/isolation. | Chi phí cao và có thể utilization thấp. |
 
-Tên và nội dung package phải phản ánh năng lực thực tế. Không nên dùng nhãn “Premium” nếu không có SLO, capacity hoặc support khác biệt được đo và vận hành.
+Chọn theo khả năng chịu interruption, demand predictability, criticality và duration. Không đặt stateful production database lên preemptible tier nếu không có thiết kế phục hồi phù hợp.
 
-## 13. Không đồng nhất service tier với kích thước máy
+## 19. Thời hạn sử dụng: ephemeral, temporary và long-lived
 
-Một package không chỉ là số CPU và memory. Hai service có cùng compute nhưng nhu cầu availability, backup, support và security khác nhau.
+Phân loại duration:
 
-Ví dụ, một API staging có thể cần 2 vCPU nhưng không cần multi-zone hoặc 24/7 on-call. Một API thanh toán có thể chỉ dùng 2 vCPU nhưng cần redundancy, backup, restore test, alert và incident response chặt chẽ.
+- **Ephemeral:** vài phút/giờ, tự xóa sau job.
+- **Temporary:** một vài ngày, có TTL và renewal.
+- **Scheduled:** chạy trong các time windows.
+- **Long-lived:** tồn tại liên tục, cần lifecycle/owner review.
+- **Retained:** workload kết thúc nhưng data/artifact phải giữ.
 
-Vì vậy, package nên tách:
+Thời hạn phải bao gồm cả runtime và phần giữ lại sau runtime. Một environment có thể bị xóa nhưng database snapshot, object artifacts hoặc log archive vẫn tiếp tục tính phí.
 
-- Compute profile.
-- Data/storage profile.
-- Availability/recovery profile.
-- Security profile.
-- Observability/support profile.
-- Duration/lifecycle profile.
+## 20. Chọn duration theo mục đích
 
-Người dùng có thể chọn một bundle đã được kiểm thử hoặc cấu hình các dimension trong phạm vi cho phép. Nếu các dimension được chọn không tương thích, IDP phải báo conflict thay vì âm thầm bỏ qua một yêu cầu.
+| Mục đích | Duration model | Lifecycle control |
+| --- | --- | --- |
+| CI job | Job duration | Cleanup khi job kết thúc |
+| PR preview | TTL gắn PR state | Renew khi PR còn mở |
+| Integration test | Test window | Cleanup sau test |
+| Load test | Booking window | Reserve trước, release sau |
+| Staging release | Release calendar | Owner review/renew |
+| Production | Continuous | Capacity review và change process |
+| Backup/archive | Retention period | Lifecycle policy và legal hold |
 
-## 14. Tính tổng chi phí theo thời gian sử dụng
+Không dùng một TTL cho mọi environment. Duration phải phù hợp với lifecycle thực tế và data retention obligations.
 
-Giá mỗi giờ hoặc mỗi đơn vị tài nguyên chỉ là một phần của tổng chi phí. Cần tính cả phí compute, storage, network, license, backup, observability, support và chi phí nhàn rỗi.
+## 21. Chi phí theo duration và lifecycle
 
-Một mô hình khái niệm:
+Estimate cần tính:
 
-`Total Cost = Compute + Storage + Network + Managed Services + Observability + Support + Idle/Reservation Cost`
+- Provisioning/startup time.
+- Runtime hours.
+- Scale profile theo từng thời điểm.
+- Idle/sleep periods.
+- Storage/backup/snapshot retention.
+- Network/IP/load balancer costs.
+- Cleanup/termination timing.
+- Shared platform allocations.
 
-Với tài nguyên tính theo thời gian:
+### Ví dụ
 
-`Compute Cost = Provisioned Units × Unit Price × Billable Duration`
+Một test environment dùng profile 0.20 USD/giờ trong 8 giờ, sau đó giữ snapshot 0.02 USD/giờ trong 72 giờ:
 
-Với storage:
+\[
+\text{Total}=8\times0.20+72\times0.02=3.04\text{ USD}
+\]
 
-`Storage Cost = Stored Capacity × Unit Price × Retention Duration`
+Nếu chỉ tính runtime, estimate sẽ là 1.60 USD và bỏ sót 1.44 USD retention cost. Số liệu chỉ minh họa; provider billing increments và snapshot pricing cần được xác minh.
 
-Với package có phí cố định:
+## 22. Break-even giữa on-demand và commitment
 
-`Package Cost = Base Fee × Billing Period + Variable Usage Charges`
+Một commitment có thể có đơn giá thấp hơn nhưng yêu cầu thời hạn hoặc minimum usage.
 
-Các công thức là khung ước lượng; provider có thể tính theo giây, giờ, request, IOPS, GB-month, egress hoặc tier. Cần công bố đơn vị, thời điểm bắt đầu tính phí, làm tròn, minimum charge và các khoản không bao gồm.
+Giả sử:
 
-### Ví dụ ước tính
+- On-demand: 0.12 USD/giờ.
+- Committed equivalent: 0.08 USD/giờ.
+- Commitment term: 1.000 giờ.
+- Commitment total: 80 USD.
 
-Một môi trường test có 2 vCPU, 4 GiB memory và 100 GiB storage trong 10 ngày. Nếu đơn giá minh họa là 0,04 đơn vị tiền/vCPU-giờ, 0,006 đơn vị tiền/GiB-giờ và 0,10 đơn vị tiền/GiB-tháng, có thể tính phần compute và storage riêng rồi cộng network, backup và managed service nếu có.
+Chi phí on-demand cho 1.000 giờ là 120 USD; commitment là 80 USD nếu sử dụng đủ. Nhưng nếu chỉ dùng 400 giờ:
 
-Không nên đưa ví dụ giá minh họa thành bảng giá thật. Portal cần lấy rate card hiện hành từ nguồn billing có thẩm quyền và hiển thị thời điểm cập nhật.
+- On-demand: 48 USD.
+- Commitment: vẫn 80 USD.
 
-## 15. Đánh giá thời hạn và cam kết mua capacity
+Break-even usage:
 
-Một số provider hoặc nền tảng nội bộ có mức giá khác nhau tùy thời hạn cam kết. Commitment có thể giảm đơn giá nhưng tạo nghĩa vụ trả phí trong cả thời hạn, kể cả khi mức sử dụng giảm.
+\[
+\text{Break-even hours}
+=\frac{\text{Commitment cost}}{\text{On-demand rate}}
+=\frac{80}{0.12}\approx667\text{ giờ}
+\]
 
-Cần so sánh:
+Giả định trên bỏ qua discount stacking, tax, flexibility và commitment sharing. Chỉ nên commit khi demand đủ dự đoán và có policy quản lý unused commitment.
 
-- On-demand: linh hoạt, giá đơn vị thường cao hơn.
-- Reserved capacity: giữ trước capacity hoặc quyền sử dụng trong một kỳ.
-- Savings/commitment plan: cam kết mức chi tiêu hoặc usage trong kỳ.
-- Spot/preemptible: giá thấp hơn nhưng có thể bị thu hồi.
-- Dedicated capacity: cô lập hoặc đảm bảo capacity theo hợp đồng.
-- Shared pool: tận dụng capacity chung, có thể có quota/fairness.
+## 23. Duration và service tier ảnh hưởng lẫn nhau
 
-Không nên chọn commitment chỉ vì đơn giá thấp. Cần xem utilization ổn định, forecast, khả năng thay đổi workload, portability, cancellation terms và rủi ro trả phí cho capacity không dùng.
+Một tier có thể yêu cầu:
 
-Với workload biến động mạnh hoặc chưa có lịch sử, on-demand/shared pool có thể phù hợp hơn. Với workload nền ổn định, reservation có thể giảm chi phí nếu cam kết không vượt nhu cầu dài hạn.
+- Minimum replica count.
+- Reserved capacity.
+- Backup schedule.
+- Monitoring/retention dài hơn.
+- Support coverage.
+- Maintenance windows.
 
-## 16. So sánh chi phí theo workload profile
+Vì vậy cost theo giờ có thể khác nhau theo tier, và cost theo thời hạn có thể có minimum charges hoặc commitment discount.
 
-Chi phí cần được so sánh trên cùng một workload và cùng mức SLO. Nếu package A rẻ hơn nhưng thiếu backup hoặc có thời gian hoàn tất dài hơn, hai lựa chọn không tương đương.
+Ví dụ Critical database có monthly minimum và backup retention 35 ngày. Tạo nó trong một buổi test vẫn có thể phát sinh phí tối thiểu và retention tail. Estimate phải tính theo contract, không nhân đơn giá giờ đơn giản.
 
-Một bảng so sánh nên gồm:
+## 24. So sánh phương án trên cùng một giả định
 
-| Dimension | Package A | Package B | Ý nghĩa |
-|---|---|---|---|
-| Capacity baseline | Shared small | Dedicated medium | Tốc độ và isolation |
-| Scaling | Giới hạn thấp | Mở rộng theo quota | Burst handling |
-| Availability | Best-effort | Multi-zone | Rủi ro downtime |
-| Backup | Theo ngày | Theo giờ | RPO |
-| Recovery | Best-effort | Có restore target | RTO |
-| Support | Giờ làm việc | On-call | Thời gian phản hồi |
-| Duration | TTL 7 ngày | Persistent | Lifecycle |
-| Billing | Theo usage | Base + usage | Chi phí dự đoán |
+Khi so sánh profiles, cố định:
 
-Nên tính chi phí trên đơn vị kết quả hữu ích: cost per successful build, cost per deployment, cost per active environment-day hoặc cost per request đạt SLO. Cách này giúp so sánh package hiệu quả hơn chi phí tổng đơn thuần.
+- Workload/request volume.
+- Duration và schedule.
+- Region/zone.
+- Cost basis/currency.
+- SLO/performance target.
+- Data/backup retention.
+- Shared cost allocation.
+- Autoscaling assumptions.
 
-## 17. Tối ưu capacity bằng rightsizing
+### Decision matrix
 
-Rightsizing là điều chỉnh tài nguyên theo mức sử dụng và yêu cầu thực tế. Nó có thể giảm chi phí nhưng cần tránh cắt quá sát khiến workload không còn headroom.
+| Tiêu chí | Option A | Option B | Option C |
+| --- | --- | --- | --- |
+| Capacity | Small | Medium | Large |
+| Tier | Sandbox | Standard | Critical |
+| Duration | 72 giờ | 7 ngày | 30 ngày |
+| Estimate | Thấp | Trung bình | Cao |
+| Availability | Best effort | Standard SLO | Redundant |
+| Headroom | Thấp | Vừa | Cao/reserved |
+| Phù hợp | Preview | Staging | Critical workload |
 
-Quy trình:
+Không chọn phương án rẻ nhất nếu nó không đáp ứng objective; cũng không chọn phương án đắt nhất nếu phần cam kết bổ sung không cần thiết.
 
-1. Thu thập metrics đủ dài để bao phủ chu kỳ tải.
-2. Phân tích average, p95, p99 và peak.
-3. Xem CPU throttling, OOM, queue và latency.
-4. Xác định resource request/limit hiện tại.
-5. Mô phỏng profile thấp hơn trong staging hoặc canary.
-6. Theo dõi SLO và error budget.
-7. Thay đổi theo từng bước.
-8. Giữ khả năng rollback.
-9. Đo cost saving và tác động vận hành.
+## 25. Tổng chi phí sở hữu (TCO) và chi phí ẩn
 
-Không nên rightsizing dựa trên một ngày yên tĩnh hoặc một khoảng thời gian không có batch job. Cần xem mùa vụ, lịch release, backup, data import và peak traffic.
+TCO có thể bao gồm:
 
-Với workload có burst, có thể chọn baseline nhỏ cùng autoscaling hoặc queue-based scaling. Với workload stateful, thay đổi memory/storage có thể cần kế hoạch riêng.
+- Compute/storage/network direct cost.
+- Shared platform allocations.
+- Backup/retention/egress.
+- Support/license charges.
+- Idle capacity và reserved commitments.
+- Operational toil và incident recovery.
+- Test reruns do thiếu performance.
+- Developer waiting time và manual provisioning.
 
-## 18. Capacity planning và dự báo tăng trưởng
+Một profile rẻ hơn có thể tạo tổng cost cao hơn nếu test chậm gấp ba hoặc gây nhiều incident. Khi so sánh, cần phân biệt cloud spend trực tiếp với engineering/operational costs và tránh quy đổi thời gian con người thành tiền nếu chưa có phương pháp được thống nhất.
 
-Capacity planning dự báo nhu cầu trong một khoảng thời gian để tránh thiếu tài nguyên hoặc mua dư. Nên kết hợp lịch sử usage với kế hoạch sản phẩm, adoption và thay đổi kiến trúc.
+## 26. Service catalog cần trình bày lựa chọn thế nào?
 
-Các bước:
+Mỗi offering nên có:
 
-- Xác định metric nhu cầu: active service, build minutes, environment count, request rate, storage.
-- Thu thập lịch sử theo ngày/tuần/tháng.
-- Tách trend, seasonality và burst.
-- Xác định growth assumption.
-- Tính capacity theo SLO và headroom.
-- Đánh giá provider quota và lead time cấp thêm capacity.
-- Tạo kịch bản thấp, cơ sở và cao.
-- Review định kỳ với platform owners và service teams.
+- Use cases và workload fit.
+- Capacity profiles và min/max.
+- Tier contract/SLO/support.
+- Region/zone availability.
+- Duration/TTL/renewal.
+- Backup/retention/data handling.
+- Cost estimate theo thời hạn đã chọn.
+- Quota/capacity availability.
+- Assumptions/exclusions và freshness.
+- Owner, documentation và exception route.
 
-Dự báo không phải con số chính xác tuyệt đối. Nên ghi rõ giả định và cập nhật khi adoption, workload mix hoặc provider constraints thay đổi.
+### So sánh theo nhu cầu, không chỉ theo SKU
 
-## 19. Showback và chargeback theo team/service
+Developer nên chọn "preview", "staging" hoặc "performance test" trước; IDP đề xuất profile phù hợp. Advanced users có thể điều chỉnh cấu hình trong guardrails. Catalog phải giải thích vì sao option được khuyến nghị.
 
-Showback cung cấp thông tin chi phí cho owner mà chưa trực tiếp thu tiền nội bộ. Chargeback phân bổ chi phí vào ngân sách hoặc đơn vị chịu trách nhiệm.
-
-Để phân bổ đúng, resource cần có metadata:
-
-- Owner team và service.
-- Environment và cost center.
-- Resource type và region.
-- Project/product hoặc tenant.
-- Tag nhận diện shared resource.
-- Thời điểm tạo và xóa.
-- Usage quantity và rate card version.
-
-Chi phí shared platform cần có quy tắc phân bổ minh bạch, ví dụ theo usage, số service, request volume hoặc tỷ lệ cố định. Không nên phân bổ toàn bộ shared cost theo số lượng service nếu một số service tiêu thụ nhiều hơn đáng kể.
-
-Showback nên giúp nhóm hiểu cost driver và cơ hội tối ưu. Nếu số liệu chỉ hiển thị tổng tiền mà không giải thích compute, storage, egress và idle resource, nhóm khó hành động.
-
-## 20. Thiết kế package catalog trong IDP
-
-Package catalog nên trình bày lựa chọn bằng ngôn ngữ người dùng hiểu, nhưng thông số bên dưới phải có contract rõ.
-
-Một package definition có thể gồm:
+## 27. Ví dụ resource profile
 
 ~~~yaml
-apiVersion: platform.example/v1
-kind: ServicePackage
-metadata:
-  name: standard-api
-  version: 2.1.0
-spec:
-  description: Standard internal API service
-  eligibility:
-    environments:
-      - development
-      - staging
-      - production
-  capacity:
-    cpuRequest: "1"
-    memoryRequest: "2Gi"
+profile:
+  id: staging-standard
+  version: 3
+  environmentClass: staging
+  workloadFit:
+    - integration-testing
+    - release-validation
+  compute:
+    cpuRequest: 2
+    memoryGiB: 4
     minReplicas: 2
-    maxReplicas: 6
-  availability:
-    topology: zone-aware
-    sloTarget: "99.9%"
-  lifecycle:
-    defaultDuration: persistent
-    reviewIntervalDays: 90
-  operations:
-    backupProfile: standard
-    observabilityProfile: default
-    supportTier: business-hours
-  quota:
-    maxStorageGiB: 100
+    maxReplicas: 4
+  database:
+    tier: standard
+    storageGiB: 100
+    backupRetentionDays: 7
+  serviceTier: standard
+  duration:
+    defaultHours: 168
+    maxHours: 720
+    renewal: owner-approval
+  capacityClass: general-purpose
+  costEstimateRequired: true
 ~~~
 
-Đây là schema minh họa. Package thực tế cần xác định semantics cho SLO, backup, support và quota; tránh khai báo một giá trị mà platform không có khả năng thực thi hoặc đo lường.
+Ví dụ minh họa. Profile version phải gắn với pricing snapshot, policy và contract. Không thay đổi profile đang chạy mà không có migration/reconciliation plan.
 
-Catalog cần cho biết package bao gồm gì, giới hạn gì, chi phí ước tính, thời hạn, điều kiện nâng cấp và owner hỗ trợ. Nếu package yêu cầu approval hoặc chỉ áp dụng production, điều đó cần hiển thị trước khi người dùng submit.
+## 28. Estimate API cho capacity-duration-tier scenarios
 
-## 21. Workflow chọn package và capacity
+Một estimate request cần mô tả đủ ba chiều:
 
-Một workflow có thể thực hiện:
+~~~json
+{
+  "serviceId": "orders-api",
+  "environmentClass": "staging",
+  "profileId": "staging-standard",
+  "profileVersion": 3,
+  "capacity": {
+    "cpu": 2,
+    "memoryGiB": 4,
+    "minReplicas": 2,
+    "maxReplicas": 4
+  },
+  "duration": {
+    "expectedHours": 168,
+    "retentionDays": 7
+  },
+  "serviceTier": "standard",
+  "region": "region-a"
+}
+~~~
 
-1. Người dùng chọn loại workload và mục đích.
-2. Portal đề xuất profile phù hợp dựa trên workload type.
-3. Người dùng chọn capacity, duration và package.
-4. IDP tính cost estimate từ rate card và usage assumption.
-5. Policy engine kiểm tra quota, eligibility, environment và SLO.
-6. Nếu vượt quota hoặc cần reservation, yêu cầu approval.
-7. Workflow tạo resource và gắn owner, expiry, package version.
-8. Telemetry theo dõi usage, saturation và cost.
-9. Trước khi hết hạn, portal thông báo gia hạn hoặc cleanup.
-10. Sau một khoảng usage, IDP có thể đề xuất rightsizing hoặc package khác.
+Response nên có:
 
-Đề xuất tự động chỉ nên là gợi ý có giải thích. Không tự ý đổi package production hoặc hạ capacity mà không qua policy và owner approval phù hợp.
+- Estimated cost range và cost basis.
+- Cost breakdown theo compute/database/storage/network/shared.
+- Tier premiums/commitment effects.
+- Expected runtime và retention costs.
+- Quota consumption.
+- Capacity availability và freshness.
+- SLO/support contract summary.
+- Estimate expiry và profile/rule versions.
 
-## 22. Ví dụ: chọn gói cho ba loại workload
+Estimate là đầu vào cho quyết định, không phải bảo đảm giá hoặc capacity nếu chưa có reservation.
 
-Giả sử một team có ba nhu cầu:
+## 29. Guardrails cho profile, duration và tier
 
-**Preview environment cho pull request:** chỉ dùng vài giờ hoặc vài ngày, dữ liệu có thể tạo lại, không cần SLO cao. Có thể chọn sandbox profile, shared capacity, TTL 3 ngày và cleanup tự động. Chi phí được tính theo environment-hour và storage-day.
+IDP có thể áp dụng:
 
-**API staging tích hợp:** hoạt động thường xuyên trong giờ làm việc, cần kết nối với các service khác và dữ liệu test ổn định. Có thể chọn standard package, baseline 2 replica, backup phù hợp và TTL 30 ngày có owner review.
+- Maximum CPU/memory/storage theo environment class.
+- Maximum replicas và autoscaling bounds.
+- TTL mặc định và maximum lifetime.
+- Backup retention theo data classification.
+- Tier eligibility theo service criticality.
+- Approval cho dedicated/GPU/high-IOPS capacity.
+- Booking cho load tests và reserved pools.
+- Cost thresholds theo duration.
+- Quota theo team/service.
 
-**API production quan trọng:** cần availability, backup, alert, support và capacity dự phòng. Có thể chọn business-critical package với topology phù hợp, min replicas, scaling range, recovery target và review định kỳ.
+Guardrail nên có reason code và remediation path. Nếu developer cần profile lớn hơn, họ cần biết cần giảm demand, đổi region, đặt lịch hay xin approval.
 
-Ba workload có thể dùng cùng một runtime nhưng cần package khác nhau do duration, criticality và SLO khác nhau. Nếu team chọn sandbox cho production, policy phải chặn hoặc yêu cầu thay đổi package trước khi deploy.
+## 30. Capacity admission và reservation
 
-## 23. Theo dõi usage và cảnh báo capacity/cost
+Khi submit, backend phải revalidate:
 
-Sau khi provision, IDP cần so sánh capacity đã cấp với usage thực tế.
+1. Actor/team/service ownership.
+2. Profile version và eligibility.
+3. Quota theo mọi dimensions.
+4. Capacity theo region/zone/resource class.
+5. Tier contract và SLO requirements.
+6. Duration/TTL/retention limits.
+7. Budget/estimate threshold.
+8. Pending reservations và concurrent requests.
+9. Approval/exception.
 
-Các tín hiệu:
+Nếu capacity khan hiếm, tạo reservation nguyên tử với owner, request ID, amount, region, start/end và expiry. Không coi UI state Available là một guarantee.
 
-- CPU/memory utilization và throttling.
-- Storage used, IOPS và throughput.
-- Network egress và request volume.
-- Active/idle environment.
-- Build minutes và runner occupancy.
-- Queue depth và worker concurrency.
-- Provider quota consumption.
-- Cost theo service/team/environment.
-- Resource age và thời gian sau lần sử dụng cuối.
-- SLO, error budget và saturation.
+## 31. Thay đổi nhu cầu trong thời gian chạy
 
-Cảnh báo có thể kích hoạt khi quota gần hết, budget vượt ngưỡng, environment sắp hết TTL, storage gần đầy hoặc capacity headroom thấp. Cảnh báo cần hướng dẫn hành động: tăng quota, giảm tài nguyên, gia hạn, chuyển package hoặc cleanup.
+Workload có thể tăng hoặc giảm:
 
-Không nên chỉ gửi cảnh báo sau khi chi phí đã vượt budget. Có thể dùng forecast để cảnh báo sớm khi tốc độ tiêu thụ hiện tại dự kiến vượt ngân sách cuối kỳ.
+- Traffic tăng đột biến.
+- Data volume tăng.
+- Release cần nhiều replicas.
+- Test kết thúc sớm.
+- Service chuyển từ staging sang production.
+- Tier không còn đáp ứng SLO.
 
-## 24. Quy tắc nâng cấp, hạ cấp và gia hạn package
+IDP nên hỗ trợ:
 
-Thay đổi package có thể ảnh hưởng runtime, dữ liệu, SLO và chi phí. Cần có quy trình rõ:
+- Resize/upsize/downsize có preflight.
+- Scale policy change.
+- Extend/shorten duration.
+- Change service tier có migration/approval.
+- Re-estimate và hiển thị delta cost.
+- Rollback hoặc maintenance window khi cần.
 
-- **Upgrade:** tăng capacity hoặc SLO, bổ sung backup/support.
-- **Downgrade:** giảm capacity hoặc chuyển sang tier thấp hơn.
-- **Renewal:** kéo dài thời hạn sử dụng hoặc commitment.
-- **Suspend:** tạm ngừng workload nhưng giữ dữ liệu hoặc metadata.
-- **Expire:** hết hạn theo policy.
-- **Terminate:** thu hồi resource và xử lý dữ liệu theo retention.
+Mỗi change cần ghi actor, old/new profile, reason, effective time và cost delta. Không thay tier âm thầm vì có thể thay đổi contract và billing.
 
-Trước khi downgrade, kiểm tra usage peak, replica, storage, SLO và dependency. Trước khi terminate, kiểm tra backup, owner approval, legal/data retention và resource dependencies. Gia hạn cần kiểm tra quota và budget.
+## 32. Rightsizing bằng feedback loop
 
-Với package có commitment, cần hiển thị ngày bắt đầu/kết thúc, phí tối thiểu, điều kiện hủy và hậu quả nếu giảm usage trước khi người dùng xác nhận.
+Sau khi workload chạy, so sánh:
 
-## 25. Đo hiệu quả capacity và package
+- Requested vs actual CPU/memory.
+- Peak vs average utilization.
+- Throttling/OOM/eviction.
+- p95/p99 latency và throughput.
+- Autoscaler events.
+- Storage growth/IOPS.
+- Cost per request/job/environment-hour.
 
-Đội nền tảng cần đo cả hiệu quả sử dụng, độ tin cậy và trải nghiệm lựa chọn.
+Gợi ý rightsizing nên dựa trên percentile và observation window đủ dài. Không giảm memory chỉ vì average thấp nếu peak có OOM risk. Không tăng replicas nếu bottleneck là database connection pool.
 
-| Nhóm đo lường | Chỉ số gợi ý | Ý nghĩa |
-|---|---|---|
-| Utilization | CPU/memory/storage utilization theo profile | Capacity có bị cấp dư hoặc thiếu không? |
-| Headroom | Capacity còn khả dụng và thời gian scale-up | Có hấp thụ burst/failure được không? |
-| Performance | p95/p99 latency, throughput, completion time | Package có đáp ứng SLO không? |
-| Saturation | Queue wait, worker busy, throttling, pool wait | Điểm nghẽn ở đâu? |
-| Cost efficiency | Cost per active environment-day/build/deployment | Chi phí có tương xứng giá trị không? |
-| Idle waste | Tỷ lệ tài nguyên nhàn rỗi và resource age | Có thể cleanup hoặc sleep không? |
-| Lifecycle | Tỷ lệ resource hết TTL được cleanup đúng hạn | Duration policy có hiệu quả không? |
-| Fairness | Quota/concurrency theo tenant và wait time | Các team có được phân bổ công bằng không? |
-| Package fit | Tỷ lệ upgrade/downgrade sau usage review | Package ban đầu có phù hợp không? |
-| Forecast accuracy | Sai lệch giữa capacity forecast và actual | Kế hoạch có đáng tin cậy không? |
-| Experience | Thời gian chọn package và số lần cần hỗ trợ | Lựa chọn có dễ hiểu không? |
+### Feedback loop
 
-Nên phân đoạn theo workload type, environment, package, tenant và criticality. Utilization trung bình toàn cluster có thể che giấu một node pool hoặc provider quota đã bão hòa.
+~~~mermaid
+flowchart LR
+    CHOOSE["Choose profile, tier and duration"]
+    EST["Estimate cost and capacity"]
+    ADMIT["Policy, quota and capacity admission"]
+    RUN["Run workload"]
+    OBS["Observe performance and spend"]
+    COMPARE["Compare actual with SLO and estimate"]
+    TUNE["Right-size or change duration/tier"]
+    CHOOSE --> EST --> ADMIT --> RUN --> OBS --> COMPARE --> TUNE
+    TUNE -. "new profile decision" .-> CHOOSE
+~~~
 
-## 26. Những sai lầm cần tránh
+## 33. Các metrics để đánh giá lựa chọn
 
-- **Chọn CPU/memory theo cảm tính:** không dựa trên workload và metrics.
-- **Dùng utilization trung bình:** bỏ qua peak, tail latency và burst.
-- **Nhầm quota với guaranteed capacity:** quota cho phép dùng nhưng không giữ tài nguyên sẵn.
-- **Chỉ nhìn giá compute:** bỏ qua storage, egress, backup, observability và support.
-- **Chọn package theo tên:** không kiểm tra SLO và năng lực thực tế.
-- **Dùng một profile cho mọi workload:** API, batch, build và database có đặc điểm khác nhau.
-- **Đặt TTL nhưng không cleanup:** resource vẫn tồn tại và phát sinh chi phí.
-- **Xóa ngay khi hết hạn:** có thể làm mất dữ liệu hoặc gián đoạn công việc.
-- **Cam kết dài hạn khi demand chưa ổn định:** tạo chi phí không sử dụng.
-- **Scale theo metric không liên quan:** tăng replica khi bottleneck là provider quota.
-- **Rightsize theo một khoảng yên tĩnh:** thiếu capacity khi peak hoặc batch chạy.
-- **Không tính chi phí shared platform:** showback thiếu chính xác.
-- **Không có owner hoặc expiry:** resource mồ côi và khó thu hồi.
-- **Tự động downgrade production:** có thể vi phạm SLO hoặc recovery target.
-- **Không theo dõi forecast:** chỉ phát hiện budget vượt khi đã quá muộn.
+| Nhóm | Metric | Dùng để |
+| --- | --- | --- |
+| Capacity fit | Requested/actual ratio | Tìm over-request và under-provision. |
+| Performance | p95/p99 latency, throughput | Kiểm tra objective. |
+| Saturation | CPU throttling, memory pressure, queue depth | Phát hiện bottleneck. |
+| Availability | SLO attainment/error budget | Kiểm tra tier contract. |
+| Efficiency | Cost per request/job | So sánh cost-performance. |
+| Duration | Active hours/TTL utilization | Phát hiện lease quá dài. |
+| Retention | Cost after workload termination | Thấy lifecycle tail. |
+| Reservation | Reserved vs used capacity | Đánh giá commitment/booking. |
+| Tier fit | Incidents/support/backup outcomes | Xem tier có phù hợp. |
+| DX | Time to choose/provision, change success | Đo độ dễ sử dụng. |
 
-## 27. Tiêu chí của một quy trình chọn capacity, duration và package đáng tin cậy
+Không tối ưu CPU utilization bằng cách làm giảm headroom tới mức SLO không còn an toàn. Hiệu quả phải xét cost, performance, resilience và developer productivity cùng nhau.
 
-Một IDP hỗ trợ lựa chọn tốt thường đáp ứng:
+## 34. Tình huống thực tế: chọn profile cho staging và performance test
 
-- Workload profile mô tả traffic, concurrency, duration, data và criticality.
-- Capacity được chọn theo benchmark, SLO và headroom.
-- CPU, memory, storage, I/O và network được đánh giá riêng.
-- Resource profile có thông số, giới hạn và trường hợp sử dụng rõ.
-- Autoscaling có min/max, cooldown và metric phù hợp.
-- Quota, limit, reservation, priority và budget được phân biệt.
-- Duration/TTL gắn với owner, purpose, expiry, grace period và cleanup.
-- Service package mô tả capacity, SLO, backup, support, security và cost.
-- Giá ước tính dùng rate card có nguồn và thời điểm cập nhật.
-- Commitment được đánh giá theo forecast và rủi ro utilization.
-- Rightsizing dựa trên metrics đủ dài và có canary/rollback.
-- Showback/chargeback gắn resource với owner và cost center.
-- Portal hiển thị upgrade, downgrade, renewal và expiry semantics.
-- Usage, saturation, idle waste, cost và package fit được đo liên tục.
+Team checkout cần hai môi trường:
 
-Khi capacity, thời hạn và gói dịch vụ được đánh giá cùng nhau, lập trình viên có thể chọn cấu hình đáp ứng nhu cầu mà hiểu rõ chi phí và giới hạn; platform team có thể phân bổ tài nguyên công bằng, giữ headroom và bảo vệ SLO; tổ chức có thể dự báo ngân sách, giảm tài nguyên nhàn rỗi và thu hồi môi trường tạm đúng lúc. IDP biến quyết định hạ tầng thành lựa chọn có thông tin, có policy và có thể theo dõi trong toàn bộ vòng đời.
+- Staging chạy liên tục trong 14 ngày để kiểm tra release.
+- Performance test chạy 4 giờ vào tối thứ Sáu.
 
+Các lựa chọn:
+
+- Standard staging: 2 vCPU, 4 GiB, hai replicas, database standard, backup 7 ngày.
+- Performance staging: 4 vCPU, 8 GiB, ba replicas, database high-IOPS, backup 7 ngày.
+- Critical tier: multi-zone, reserved capacity, priority support, backup retention 35 ngày.
+- Performance test có thể dùng preemptible workers nhưng database phải giữ ổn định.
+
+Số liệu giả định:
+
+- Standard compute + DB + shared allocation: 0.42 USD/giờ.
+- Performance compute + DB + shared allocation: 0.88 USD/giờ.
+- Critical tier premium: thêm 0.20 USD/giờ.
+- Snapshot retention: 0.03 USD/GB/ngày.
+- Staging data snapshot: 40 GB.
+
+### Nhiệm vụ
+
+1. Chọn tier cho staging dựa trên SLO, backup và support.
+2. Chọn capacity theo workload profile và load-test evidence.
+3. Tính cost runtime cho 14 ngày.
+4. Tính snapshot retention cost sau khi kết thúc.
+5. Đánh giá Critical tier có cần thiết không.
+6. Chọn capacity model cho performance test và worker interruption tolerance.
+7. Quyết định on-demand, scheduled reservation hay preemptible.
+8. Đặt TTL, booking và cleanup policy.
+9. So sánh cost per test run và test duration.
+10. Xác định metrics để rightsizing sau release.
+
+### Một hướng giải quyết tham khảo
+
+Staging nên dùng Standard nếu SLO, backup và support contract đáp ứng release validation; chỉ nâng lên Critical nếu yêu cầu multi-zone, reserved capacity hoặc priority support có căn cứ. Nếu workload evidence cho thấy 2 vCPU/4 GiB đạt p95 target và không có throttling/OOM, không cần chọn Performance chỉ vì tên gói. Runtime 14 ngày ở Standard có 336 giờ, chi phí minh họa là 336 × 0.42 = 141.12 USD, chưa tính retention tail. Snapshot 40 GB giữ 7 ngày có chi phí 40 × 7 × 0.03 = 8.40 USD. Nếu giữ 35 ngày ở Critical, snapshot cost là 42 USD, cộng tier premium và runtime. Performance test 4 giờ có thể dùng scheduled reservation cho database high-IOPS và preemptible workers nếu test runner hỗ trợ retry/checkpoint; không preempt database/stateful components. Sau test, release reservation và resources, giữ report theo retention policy. So sánh throughput, p95/p99, test duration và cost per successful run.
+
+## 35. Lộ trình đưa quyết định capacity-duration-tier vào IDP
+
+### Giai đoạn 1 — Chuẩn hóa workload profiles
+
+- Service/environment classes.
+- Workload characteristics và SLO inputs.
+- CPU/memory/storage/network capacity classes.
+- Owner và profile versions.
+
+### Giai đoạn 2 — Định nghĩa service contracts
+
+- Tier availability/support/backup/security.
+- Eligibility và region constraints.
+- Capacity reservation semantics.
+- Retention và lifecycle obligations.
+
+### Giai đoạn 3 — Estimate và comparison
+
+- Cost by capacity, duration và tier.
+- Runtime/idle/retention breakdown.
+- Scenario comparison với cùng assumptions.
+- Quota/capacity preflight và freshness.
+
+### Giai đoạn 4 — Admission và lifecycle
+
+- Backend revalidation và reservations.
+- TTL/booking/renewal/cleanup.
+- Resize/tier changes với cost delta.
+- Guardrails và exception workflow.
+
+### Giai đoạn 5 — Feedback và rightsizing
+
+- Actual vs estimate.
+- Performance/SLO/cost metrics.
+- Rightsizing recommendations.
+- Review profile/tier catalog theo usage.
+
+~~~mermaid
+flowchart LR
+    WORK["Workload + SLO"]
+    PROFILE["Capacity profile"]
+    TIER["Service tier contract"]
+    TIME["Duration + retention"]
+    EST["Cost/performance comparison"]
+    CHECK["Quota + capacity + policy"]
+    RUN["Provision and operate"]
+    FEEDBACK["Actual usage + SLO + cost"]
+    WORK --> PROFILE --> EST
+    TIER --> EST
+    TIME --> EST
+    EST --> CHECK --> RUN --> FEEDBACK
+    FEEDBACK -. "right-size catalog" .-> PROFILE
+~~~
+
+## 36. Những sai lầm thường gặp
+
+| Anti-pattern | Hậu quả | Cách cải thiện |
+| --- | --- | --- |
+| **Chọn profile lớn nhất cho an toàn.** | Chi phí và shared capacity tăng. | Sizing theo workload/SLO và headroom có chủ đích. |
+| **Chọn tier chỉ theo tên.** | Không biết contract thực sự gồm gì. | So sánh SLO, backup, support, isolation và capacity. |
+| **Tier = CPU/memory size.** | Nhầm reliability contract với resource quantity. | Tách service tier và capacity profile. |
+| **CPU average thấp = over-provision.** | Bỏ qua peak, throttling và latency. | Dùng percentile, saturation và load tests. |
+| **Không tính storage/retention tail.** | Chi phí còn lại sau khi workload dừng. | Estimate toàn lifecycle. |
+| **Dùng preemptible cho stateful workload.** | Interruption gây mất dữ liệu/gián đoạn. | Chỉ dùng cho retryable workers. |
+| **Commit capacity theo một tháng tốt.** | Unused commitment khi demand giảm. | Break-even và utilization forecast. |
+| **Không reserve capacity cho failure.** | Overcommit và SLO degradation. | Tách safety headroom. |
+| **Autoscaling không có max bounds.** | Cost runaway và quota exhaustion. | Min/max, rate limits và budget guardrails. |
+| **Một TTL cho mọi environment.** | Xóa nhầm hoặc giữ resource quá lâu. | Lifecycle theo environment class. |
+| **Không re-estimate khi đổi tier/profile.** | Owner không biết cost delta. | Preflight và approval theo change. |
+| **So sánh options bằng giả định khác nhau.** | Kết luận cost/performance sai. | Cố định workload, duration, region và cost basis. |
+
+## 37. Checklist đánh giá lựa chọn
+
+### Workload và capacity
+
+- [ ] Workload profile có baseline, peak, burst và growth assumptions.
+- [ ] SLO/latency/throughput/availability được xác định.
+- [ ] CPU, memory, GPU, storage, IOPS và network được đánh giá.
+- [ ] Requests, limits, utilization và saturation được xem cùng nhau.
+- [ ] Vertical/horizontal/autoscaling strategy có min/max và headroom.
+- [ ] Failure reserve và shared capacity được tính đúng.
+
+### Duration và tier
+
+- [ ] Duration phù hợp purpose, schedule và lifecycle.
+- [ ] TTL, renewal, booking và cleanup có owner.
+- [ ] Retention, backup và snapshot tail được tính.
+- [ ] Service tier mô tả SLO, support, backup, security và isolation.
+- [ ] Tier eligibility và capacity guarantee được công bố.
+- [ ] On-demand/reserved/preemptible được chọn theo demand và interruption tolerance.
+
+### Cost và operation
+
+- [ ] Options dùng cùng workload, region, duration, currency và cost basis.
+- [ ] Estimate có direct/shared/retention/commitment breakdown.
+- [ ] Quota, budget và capacity được preflight.
+- [ ] Resize/tier changes có cost delta và audit.
+- [ ] Actual vs estimate và SLO được review để rightsizing.
+
+## 38. Ghi nhớ
+
+- **Capacity, duration và service tier là ba quyết định liên quan nhưng khác nhau.**
+- **Workload profile và SLO** là cơ sở chọn CPU, memory, storage, IOPS, network, replicas và headroom.
+- **Utilization trung bình không đủ để sizing.** Cần xem peak, burst, saturation, latency và failure reserve.
+- **Vertical, horizontal và autoscaling** có trade-offs về resilience, complexity và cost.
+- **Service tier là contract về availability, support, backup, security, isolation và capacity priority.** Nó không phải tên khác của CPU size.
+- **Duration phải theo lifecycle của workload.** Tính cả runtime, idle, snapshots, backup và retention tail.
+- **On-demand, reserved, scheduled và preemptible** phù hợp với các demand patterns và interruption tolerance khác nhau.
+- **Commitment cần break-even analysis và utilization forecast.**
+- **So sánh options phải dùng cùng assumptions** về workload, SLO, region, duration, cost basis và retention.
+- **Backend admission phải recheck quota, capacity, policy và reservation** khi submit.
+- **Actual usage, performance và cost cần feedback về catalog** để rightsizing và cải thiện profiles.
+- **IDP là sản phẩm nội bộ:** catalog cần giúp developer chọn đúng capacity, duration và service contract trước khi cấp tài nguyên.
+
+**Câu hỏi tự ôn tập:** Một team cần staging chạy 14 ngày và performance test 4 giờ; các profile có CPU/memory khác nhau, database có standard/high-IOPS tiers, một gói Critical có multi-zone và retention dài, còn workers có thể chạy preemptible. Hãy thiết kế **workload sizing, SLO/tier selection, duration and retention estimate, on-demand/reserved/preemptible choice, break-even analysis, capacity admission, lifecycle controls và post-run rightsizing metrics**. Làm thế nào chứng minh lựa chọn vừa đáp ứng performance/reliability objectives vừa tránh trả tiền cho capacity và contract không cần thiết?

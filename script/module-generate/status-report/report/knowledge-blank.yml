@@ -1,10 +1,4 @@
 blankKnowledge:
-- location: learning-platform-data/module/infrastructure/system/security/authentication/multi-factor-authentication
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION
-  totalFiles: 162
-  blankFiles: 162
-  filledFiles: 0
 - location: learning-platform-data/module/platform/development/software-design/design-pattern/behavioral/observer
   CURRENT_STEP: '3'
   SERVICE_NAME: SOFTWARE_DESIGN_DESIGN_PATTERN_BEHAVIORAL_OBSERVER
@@ -197,12 +191,6 @@ blankKnowledge:
   totalFiles: 217
   blankFiles: 217
   filledFiles: 0
-- location: learning-platform-data/module/platform/development/programming/language/java/version/java24
-  CURRENT_STEP: '3'
-  SERVICE_NAME: JAVA_VERSION_JAVA24
-  totalFiles: 218
-  blankFiles: 218
-  filledFiles: 0
 - location: learning-platform-data/module/infrastructure/devops/platform-engineering/fundamentals
   CURRENT_STEP: '3'
   SERVICE_NAME: DEVOPS_PLATFORM_ENGINEERING_FUNDAMENTALS
@@ -221,12 +209,6 @@ blankKnowledge:
   totalFiles: 220
   blankFiles: 220
   filledFiles: 0
-- location: learning-platform-data/module/platform/development/programming/framework/spring-ai/mcp
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SPRING_AI_MCP
-  totalFiles: 221
-  blankFiles: 221
-  filledFiles: 0
 - location: learning-platform-data/module/platform/development/software-process/development-practices/test-driven-development
   CURRENT_STEP: '3'
   SERVICE_NAME: SOFTWARE_PROCESS_DEVELOPMENT_PRACTICES_TEST_DRIVEN_DEVELOPMENT
@@ -244,12 +226,6 @@ blankKnowledge:
   SERVICE_NAME: SUPPORT_NOTIFICATION_MOBILE_PUSH
   totalFiles: 222
   blankFiles: 222
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/delivery-automation/artifact-management/maven-central
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_MAVEN_CENTRAL
-  totalFiles: 223
-  blankFiles: 223
   filledFiles: 0
 - location: learning-platform-data/module/infrastructure/devops/delivery-automation/delivery-performance
   CURRENT_STEP: '3'
@@ -292,12 +268,6 @@ blankKnowledge:
   SERVICE_NAME: SOFTWARE_DESIGN_ARCHITECTURE_DOMAIN_MODELING_FUNDAMENTALS
   totalFiles: 227
   blankFiles: 227
-  filledFiles: 0
-- location: learning-platform-data/module/platform/development/programming/language/java/version/java23
-  CURRENT_STEP: '3'
-  SERVICE_NAME: JAVA_VERSION_JAVA23
-  totalFiles: 228
-  blankFiles: 228
   filledFiles: 0
 - location: learning-platform-data/module/platform/development/software-design/design-pattern/structural/facade
   CURRENT_STEP: '3'
@@ -1151,12 +1121,6 @@ blankKnowledge:
   totalFiles: 301
   blankFiles: 301
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/delivery-automation/artifact-management/nexus
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
-  totalFiles: 302
-  blankFiles: 302
-  filledFiles: 0
 - location: learning-platform-data/module/infrastructure/devops/delivery-automation/ci-cd/gitlab-ci
   CURRENT_STEP: '3'
   SERVICE_NAME: DEVOPS_DELIVERY_AUTOMATION_CI_CD_GITLAB_CI
@@ -1223,12 +1187,6 @@ blankKnowledge:
   totalFiles: 307
   blankFiles: 307
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/reliability-operations/alerting-strategy
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_ALERTING_STRATEGY
-  totalFiles: 309
-  blankFiles: 309
-  filledFiles: 0
 - location: learning-platform-data/module/integration/data-integration
   CURRENT_STEP: '3'
   SERVICE_NAME: INTEGRATION_DATA_INTEGRATION
@@ -1252,12 +1210,6 @@ blankKnowledge:
   SERVICE_NAME: SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_EVENT_DRIVEN
   totalFiles: 309
   blankFiles: 309
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/reliability-operations/operational-readiness
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_RELIABILITY_OPERATIONS_OPERATIONAL_READINESS
-  totalFiles: 310
-  blankFiles: 310
   filledFiles: 0
 - location: learning-platform-data/module/platform/development/software-design/design-principle/loose-coupling
   CURRENT_STEP: '3'
@@ -1283,12 +1235,6 @@ blankKnowledge:
   totalFiles: 312
   blankFiles: 312
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/runtime-delivery/containerization/fundamentals
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_CONTAINERIZATION_FUNDAMENTALS
-  totalFiles: 313
-  blankFiles: 313
-  filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/observability/logging/fundamentals
   CURRENT_STEP: '3'
   SERVICE_NAME: OBSERVABILITY_LOGGING_FUNDAMENTALS
@@ -1313,12 +1259,6 @@ blankKnowledge:
   totalFiles: 314
   blankFiles: 314
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/platform-engineering/tool/backstage
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_BACKSTAGE
-  totalFiles: 315
-  blankFiles: 315
-  filledFiles: 0
 - location: learning-platform-data/module/platform/development/engineering/validation/testing/execution-and-maintenance
   CURRENT_STEP: '3'
   SERVICE_NAME: VALIDATION_TESTING_EXECUTION_AND_MAINTENANCE
@@ -1336,12 +1276,6 @@ blankKnowledge:
   SERVICE_NAME: RUNTIME_APPLICATION_SERVER
   totalFiles: 317
   blankFiles: 317
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/runtime-delivery/deployment/deployment-strategy
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY
-  totalFiles: 318
-  blankFiles: 318
   filledFiles: 0
 - location: learning-platform-data/module/platform/code-quality/static-analysis/architecture-rules
   CURRENT_STEP: '3'
@@ -1391,12 +1325,6 @@ blankKnowledge:
   totalFiles: 323
   blankFiles: 323
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/runtime-delivery/deployment/gitops/argo-cd
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_ARGO_CD
-  totalFiles: 324
-  blankFiles: 324
-  filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/observability/telemetry-pipeline/tool/grafana-alloy
   CURRENT_STEP: '3'
   SERVICE_NAME: OBSERVABILITY_TELEMETRY_PIPELINE_TOOL_GRAFANA_ALLOY
@@ -1421,35 +1349,17 @@ blankKnowledge:
   totalFiles: 325
   blankFiles: 325
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/platform-engineering/internal-developer-platform
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_INTERNAL_DEVELOPER_PLATFORM
-  totalFiles: 326
-  blankFiles: 326
-  filledFiles: 0
 - location: learning-platform-data/module/platform/development/engineering/validation/testing/testing-type/reliability-test
   CURRENT_STEP: '3'
   SERVICE_NAME: VALIDATION_TESTING_TYPE_RELIABILITY_TEST
   totalFiles: 326
   blankFiles: 326
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/infrastructure-management/configuration-management/ansible
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE
-  totalFiles: 327
-  blankFiles: 327
-  filledFiles: 0
 - location: learning-platform-data/module/platform/development/data/data-quality
   CURRENT_STEP: '3'
   SERVICE_NAME: DATA_QUALITY
   totalFiles: 327
   blankFiles: 327
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/runtime-delivery/containerization/docker-compose
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_DOCKER_COMPOSE
-  totalFiles: 328
-  blankFiles: 328
   filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/observability/telemetry-pipeline/tool/fluentd
   CURRENT_STEP: '3'
@@ -1613,35 +1523,11 @@ blankKnowledge:
   totalFiles: 346
   blankFiles: 346
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/runtime-delivery/containerization/docker
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER
-  totalFiles: 347
-  blankFiles: 347
-  filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/network/proxy/haproxy
   CURRENT_STEP: '3'
   SERVICE_NAME: NETWORK_PROXY_HAPROXY
   totalFiles: 347
   blankFiles: 347
-  filledFiles: 0
-- location: learning-platform-data/module/integration/http/request-response/fundamentals
-  CURRENT_STEP: '3'
-  SERVICE_NAME: INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS
-  totalFiles: 347
-  blankFiles: 347
-  filledFiles: 0
-- location: learning-platform-data/module/platform/development/data/persistence/non-relational-access
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DATA_PERSISTENCE_NON_RELATIONAL_ACCESS
-  totalFiles: 347
-  blankFiles: 347
-  filledFiles: 0
-- location: learning-platform-data/module/platform/development/computer-science/fundamentals
-  CURRENT_STEP: '3'
-  SERVICE_NAME: COMPUTER_SCIENCE_FUNDAMENTALS
-  totalFiles: 348
-  blankFiles: 348
   filledFiles: 0
 - location: learning-platform-data/module/platform/development/software-design/design-technique/refactoring
   CURRENT_STEP: '3'
@@ -1721,12 +1607,6 @@ blankKnowledge:
   totalFiles: 357
   blankFiles: 357
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/reliability-operations/incident-management
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_INCIDENT_MANAGEMENT
-  totalFiles: 358
-  blankFiles: 358
-  filledFiles: 0
 - location: learning-platform-data/module/platform/development/engineering/developer-tooling
   CURRENT_STEP: '3'
   SERVICE_NAME: DEVELOPER_TOOLING
@@ -1799,12 +1679,6 @@ blankKnowledge:
   totalFiles: 365
   blankFiles: 365
   filledFiles: 0
-- location: learning-platform-data/module/platform/development/computer-science/system-foundations
-  CURRENT_STEP: '3'
-  SERVICE_NAME: COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS
-  totalFiles: 366
-  blankFiles: 366
-  filledFiles: 0
 - location: learning-platform-data/module/platform/development/engineering/validation/testing/testing-type/security-test
   CURRENT_STEP: '3'
   SERVICE_NAME: VALIDATION_TESTING_TYPE_SECURITY_TEST
@@ -1834,18 +1708,6 @@ blankKnowledge:
   SERVICE_NAME: RUNTIME_NETWORK_ENGINE_REACTOR_NETTY
   totalFiles: 370
   blankFiles: 370
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/infrastructure-management/infrastructure-as-code/terraform
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM
-  totalFiles: 372
-  blankFiles: 372
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/system/database/engine/search/elasticsearch
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DATABASE_ENGINE_SEARCH_ELASTICSEARCH
-  totalFiles: 374
-  blankFiles: 374
   filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/observability/instrumentation/opentelemetry
   CURRENT_STEP: '3'
@@ -1895,12 +1757,6 @@ blankKnowledge:
   totalFiles: 388
   blankFiles: 388
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/system/security/identity-access-management/keycloak
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK
-  totalFiles: 393
-  blankFiles: 393
-  filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/network/api-gateway/kong
   CURRENT_STEP: '3'
   SERVICE_NAME: NETWORK_API_GATEWAY_KONG
@@ -1949,35 +1805,11 @@ blankKnowledge:
   totalFiles: 400
   blankFiles: 400
   filledFiles: 0
-- location: learning-platform-data/module/platform/development/data/processing
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DATA_PROCESSING
-  totalFiles: 401
-  blankFiles: 401
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/system/database/engine/key-value/redis
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DATABASE_ENGINE_KEY_VALUE_REDIS
-  totalFiles: 402
-  blankFiles: 402
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/system/security/cryptography/password-hashing
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING
-  totalFiles: 402
-  blankFiles: 402
-  filledFiles: 0
 - location: learning-platform-data/module/platform/code-quality/static-analysis/bug-patterns
   CURRENT_STEP: '3'
   SERVICE_NAME: CODE_QUALITY_STATIC_ANALYSIS_BUG_PATTERNS
   totalFiles: 404
   blankFiles: 404
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/devops/runtime-delivery/orchestration/kubernetes
-  CURRENT_STEP: '3'
-  SERVICE_NAME: DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES
-  totalFiles: 406
-  blankFiles: 406
   filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/observability/telemetry-pipeline/tool/logstash
   CURRENT_STEP: '3'
@@ -1997,12 +1829,6 @@ blankKnowledge:
   totalFiles: 410
   blankFiles: 410
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/cloud/providers/alibaba
-  CURRENT_STEP: '3'
-  SERVICE_NAME: CLOUD_PROVIDERS_ALIBABA
-  totalFiles: 411
-  blankFiles: 411
-  filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/operating-system/troubleshooting
   CURRENT_STEP: '3'
   SERVICE_NAME: OPERATING_SYSTEM_TROUBLESHOOTING
@@ -2015,35 +1841,11 @@ blankKnowledge:
   totalFiles: 413
   blankFiles: 413
   filledFiles: 0
-- location: learning-platform-data/module/platform/development/computer-science/data-structures
-  CURRENT_STEP: '3'
-  SERVICE_NAME: COMPUTER_SCIENCE_DATA_STRUCTURES
-  totalFiles: 414
-  blankFiles: 414
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/system/runtime/network-engine/netty
-  CURRENT_STEP: '3'
-  SERVICE_NAME: RUNTIME_NETWORK_ENGINE_NETTY
-  totalFiles: 415
-  blankFiles: 415
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/system/security/data-protection/privacy
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SECURITY_DATA_PROTECTION_PRIVACY
-  totalFiles: 416
-  blankFiles: 416
-  filledFiles: 0
 - location: learning-platform-data/module/platform/development/programming/framework/project-reactor/core
   CURRENT_STEP: '3'
   SERVICE_NAME: PROJECT_REACTOR_CORE
   totalFiles: 419
   blankFiles: 419
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/system/observability/platforms/datadog
-  CURRENT_STEP: '3'
-  SERVICE_NAME: OBSERVABILITY_PLATFORMS_DATADOG
-  totalFiles: 433
-  blankFiles: 433
   filledFiles: 0
 - location: learning-platform-data/module/infrastructure/system/security/cryptography/fundamentals
   CURRENT_STEP: '3'
@@ -2105,18 +1907,6 @@ blankKnowledge:
   totalFiles: 477
   blankFiles: 477
   filledFiles: 0
-- location: learning-platform-data/module/infrastructure/system/security/application-security/injection-prevention
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION
-  totalFiles: 481
-  blankFiles: 481
-  filledFiles: 0
-- location: learning-platform-data/module/infrastructure/system/security/data-protection/classification-minimization
-  CURRENT_STEP: '3'
-  SERVICE_NAME: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-  totalFiles: 481
-  blankFiles: 481
-  filledFiles: 0
 - location: learning-platform-data/module/platform/support/document/pdf
   CURRENT_STEP: '3'
   SERVICE_NAME: SUPPORT_DOCUMENT_PDF
@@ -2126,11 +1916,11 @@ blankKnowledge:
 summary:
   totalModules: 569
   unfinishedModules: 1
-  blankModules: 354
-  finishedModules: 214
+  blankModules: 319
+  finishedModules: 249
   modulesWithoutMarkdown: 0
   missingMetadataModules: 0
-  totalMarkdownFiles: 218760
-  blankMarkdownFiles: 105824
-  filledMarkdownFiles: 112936
-  generatedAt: '2026-11-29T07:56:33+07:00'
+  totalMarkdownFiles: 180564
+  blankMarkdownFiles: 93706
+  filledMarkdownFiles: 86858
+  generatedAt: '2026-12-01T20:22:10+07:00'

@@ -1,471 +1,613 @@
 # Mô hình hóa phụ thuộc giữa ứng dụng, API và tài nguyên hạ tầng
 
-## Service catalog cần thể hiện mối quan hệ, không chỉ liệt kê dịch vụ
+## Mục tiêu học tập
 
-Một service catalog hữu ích giúp lập trình viên trả lời những câu hỏi như: ứng dụng này do nhóm nào sở hữu, đang cung cấp API nào, gọi tới dịch vụ nào, lưu dữ liệu ở đâu và phụ thuộc vào tài nguyên hạ tầng nào? Nếu catalog chỉ lưu tên dịch vụ, mô tả và đường dẫn repository, người dùng vẫn phải mở nhiều hệ thống khác nhau để hiểu bức tranh phụ thuộc.
+Sau bài học, bạn có thể:
 
-Trong một Internal Developer Platform (IDP), catalog nên mô hình hóa các thành phần như ứng dụng, dịch vụ, API, database, message queue, bucket, môi trường chạy, cluster và các tài nguyên dùng chung. Quan trọng hơn, catalog cần ghi nhận **quan hệ có ý nghĩa giữa các thành phần**. Tập hợp thực thể và quan hệ đó tạo thành một đồ thị phụ thuộc (*dependency graph*) có thể dùng để khám phá kiến trúc, phân tích tác động thay đổi, điều tra sự cố và quản lý vòng đời.
+1. Giải thích vì sao software catalog cần một **đồ thị phụ thuộc có hướng**, thay vì chỉ một danh sách ứng dụng hoặc repository.
+2. Phân biệt các thực thể **Component, API, Resource, System, Group** và các quan hệ **dependsOn, providesApi, consumesApi, partOf, ownedBy**.
+3. Thiết kế cách biểu diễn phụ thuộc ứng dụng–ứng dụng, ứng dụng–API, ứng dụng–tài nguyên, bao gồm chiều phụ thuộc và ngữ cảnh môi trường.
+4. Khai báo ví dụ catalog theo mô hình Backstage, phân biệt quan hệ do người dùng khai báo với dữ liệu tự động phát hiện qua integration và telemetry.
+5. Sử dụng đồ thị để tìm owner, phân tích tác động thay đổi, xử lý sự cố, xây guardrail và đo độ tin cậy của Internal Developer Platform (IDP).
 
-Ví dụ, `orders-api` có thể gọi `catalog-api` để đọc thông tin sản phẩm, ghi đơn hàng vào `orders-db`, phát sự kiện tới `orders-events` và chạy trên một cụm Kubernetes. Khi database gặp sự cố, đội vận hành cần biết ứng dụng nào bị ảnh hưởng, nhóm nào sở hữu chúng và dashboard nào cần mở. Khi thay đổi phiên bản API, đội phát triển cần biết client nào đang sử dụng API đó. Catalog có mô hình quan hệ sẽ trả lời được các câu hỏi này.
+## 1. Vấn đề: biết service nào tồn tại chưa đủ để hiểu hệ thống
 
-## Phân biệt thực thể và quan hệ
+Giả sử một hệ thống thương mại điện tử có:
 
-### Thực thể là các nút trong đồ thị
+- **web-checkout**: giao diện khách hàng xác nhận đơn.
+- **checkout-api**: ứng dụng xử lý yêu cầu tạo đơn.
+- **pricing-api**: ứng dụng tính giá và ưu đãi.
+- **checkout-public-api**: hợp đồng HTTP API giữa web-checkout và checkout-api.
+- **orders-db**: cơ sở dữ liệu lưu đơn.
 
-Mỗi đối tượng được quản lý trong catalog là một thực thể (*entity*), tương ứng với một nút trong đồ thị. Các loại thực thể thường gặp gồm:
+Một danh sách các tên trên giúp biết tổ chức có những thành phần nào, nhưng chưa trả lời được: checkout-api gọi pricing-api theo chiều nào? API nào được ứng dụng nào cung cấp? Nếu đổi schema orders-db, dịch vụ nào có nguy cơ ảnh hưởng? Ai xử lý lỗi ở pricing-api và phải báo cho nhóm nào?
 
-| Loại thực thể | Ý nghĩa | Ví dụ |
+**Software catalog có mô hình phụ thuộc** bổ sung các quan hệ được định nghĩa rõ cho mỗi thực thể. Developer có thể lần theo quan hệ để hiểu ranh giới, vận hành có thể xác định phạm vi cần điều tra, còn nền tảng có thể gắn kiểm tra chính sách vào các hành trình tạo service, cấp tài nguyên và triển khai.
+
+Đây là chủ đề thuộc mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**: thiết kế Internal Developer Platform như **sản phẩm nội bộ**, hỗ trợ template, self-service API, golden path, chính sách bảo vệ và trải nghiệm developer. Đồ thị phụ thuộc là lớp tri thức chung giúp các khả năng đó hoạt động trên đúng thành phần và trong đúng ngữ cảnh.
+
+**Giới hạn quan trọng:** catalog mô tả những quan hệ đã được khai báo hoặc phát hiện. Nó không mặc nhiên là bản đồ thời gian thực hoàn chỉnh của mọi lời gọi mạng, luồng dữ liệu hay trạng thái sức khỏe.
+
+## 2. Đồ thị phụ thuộc: node, edge và chiều quan hệ
+
+Có thể mô hình hóa catalog thành đồ thị:
+
+- **Node (đỉnh):** thực thể có định danh ổn định, loại, metadata và liên kết tới nguồn thông tin.
+- **Edge (cạnh):** quan hệ có **loại** và **chiều**, ví dụ component A phụ thuộc component B.
+- **Context:** nguồn bằng chứng, thời điểm ghi nhận, môi trường áp dụng, trạng thái xác minh và thông tin bổ sung khi cần.
+
+Biểu diễn rút gọn:
+
+~~~text
+Component checkout-api --dependsOn--> Component pricing-api
+Component checkout-api --dependsOn--> Resource  orders-db
+Component checkout-api --providesApi--> API checkout-public-api
+Component web-checkout --consumesApi--> API checkout-public-api
+Component checkout-api --ownedBy--> Group checkout-team
+Component checkout-api --partOf--> System commerce
+~~~
+
+Một quy ước phải được thống nhất: **A dependsOn B nghĩa là A cần B để thực hiện một phần hành vi của A**, không phải B cần A. Từ đó:
+
+- Đi **xuôi** theo dependsOn từ A sẽ tìm các phụ thuộc của A.
+- Đi **ngược** theo dependsOn từ B sẽ tìm những đối tượng **được khai báo là phụ thuộc vào B**, tức ứng viên chịu ảnh hưởng khi B có sự cố hoặc thay đổi.
+
+Ví dụ checkout-api → orders-db: lỗi orders-db có thể gây lỗi checkout-api; không thể kết luận mọi lỗi checkout-api đều do orders-db.
+
+~~~mermaid
+flowchart LR
+    W["Component: web-checkout"] -->|consumesApi| A["API: checkout-public-api"]
+    C["Component: checkout-api"] -->|providesApi| A
+    C -->|dependsOn| P["Component: pricing-api"]
+    C -->|dependsOn| D["Resource: orders-db"]
+    C -->|ownedBy| T["Group: checkout-team"]
+    C -->|partOf| S["System: commerce"]
+~~~
+
+Trong sơ đồ trên, **web-checkout tiêu thụ API mà checkout-api cung cấp**. Điều này cho phép **suy luận** một quan hệ consumer–provider thông qua API, nhưng không tự động đồng nghĩa đã tồn tại cạnh dependsOn trực tiếp từ web-checkout tới checkout-api. Nếu cần phân tích phụ thuộc, phải công bố rõ quy tắc suy luận và độ tin cậy.
+
+## 3. Chọn đúng loại thực thể
+
+| Thực thể | Nó đại diện cho điều gì? | Ví dụ | Sai lầm cần tránh |
+|---|---|---|---|
+| **Component** | Đơn vị phần mềm có trách nhiệm phát triển/vận hành rõ | checkout-api, web-checkout, pricing-worker | Đồng nhất mọi Pod với một Component |
+| **API** | Hợp đồng giao tiếp: HTTP, gRPC, event, v.v. | checkout-public-api | Coi API chỉ là hostname đang chạy |
+| **Resource** | Tài nguyên hạ tầng hoặc dữ liệu mà phần mềm sử dụng | orders-db, payment-queue, object-storage | Đưa mật khẩu kết nối vào catalog |
+| **System** | Tập hợp thành phần hợp thành một khả năng kỹ thuật/nghiệp vụ | commerce | Coi system là một deployment |
+| **Domain** | Phạm vi bao gồm một hoặc nhiều system | sales | Gắn quan hệ nghiệp vụ như cạnh gọi runtime |
+| **Group/User** | Chủ sở hữu và đầu mối trách nhiệm | checkout-team | Suy owner từ người commit cuối cùng |
+
+Trong Backstage, đây là các loại entity thường gặp, nhưng một công ty có thể dùng schema riêng. Điều quan trọng là **định nghĩa thực thể đủ ổn định và dễ hiểu với người sử dụng**.
+
+### 3.1. Component là ranh giới trách nhiệm
+
+Một monorepo có thể chứa nhiều Component, vì các phần mềm có vòng đời và trách nhiệm khác nhau. Ngược lại, một Component có thể triển khai dưới nhiều workload hoặc phiên bản ở dev, staging, production. Định danh catalog nên gắn với **component logic**; thông tin runtime là quan sát theo môi trường, không phải lý do để nhân bản component vô hạn.
+
+### 3.2. API là hợp đồng, không chỉ địa chỉ gọi
+
+API mô tả những gì một bên **cam kết cung cấp** và bên khác **được phép tiêu thụ**. Tách API thành thực thể giúp:
+
+- Tìm tất cả consumer được khai báo khi thay đổi endpoint hoặc schema.
+- Dẫn tới OpenAPI/AsyncAPI, tài liệu tương thích phiên bản và quy trình deprecation.
+- Phân biệt **service cung cấp** API với **nhiều client tiêu thụ** API.
+- Diễn đạt phụ thuộc qua hợp đồng ngay cả khi provider thay đổi kiến trúc triển khai.
+
+Một URL có thể đổi theo môi trường trong khi hợp đồng API logic vẫn có tên ổn định. Vì thế, metadata API và endpoint runtime nên được quản lý tách biệt.
+
+### 3.3. Resource là tài nguyên mà các component dùng
+
+Resource có thể là database, queue, topic, bucket, cache hoặc một tài nguyên nền tảng khác. Không cần tạo entity cho mọi object hạ tầng; chọn **độ hạt phù hợp với nhu cầu điều hướng, ownership, phân tích thay đổi và chính sách**.
+
+Ví dụ, một cluster PostgreSQL dùng chung có thể chứa nhiều database logic. Nếu các team quản trị schema độc lập, resource nên chỉ rõ database/schema hoặc ranh giới truy cập liên quan; không gắn mọi service vào một node “PostgreSQL chung” rồi suy ra sai phạm vi ảnh hưởng.
+
+## 4. Phân loại quan hệ để không tạo ra đồ thị mơ hồ
+
+| Quan hệ | Ví dụ | Ý nghĩa | Không nên suy ra |
+|---|---|---|---|
+| **dependsOn** | checkout-api → pricing-api | Checkout khai báo cần dịch vụ pricing | Mọi request đều gọi pricing; lỗi pricing chắc chắn làm checkout ngừng hoàn toàn |
+| **dependsOn** | checkout-api → orders-db | Component dùng cơ sở dữ liệu | Mọi bảng đều được dùng; database có thể bị xóa an toàn |
+| **providesApi** | checkout-api → checkout-public-api | Component cung cấp hợp đồng API | Tất cả instance đều phục vụ mọi phiên bản |
+| **consumesApi** | web-checkout → checkout-public-api | Component dùng hợp đồng API | Đã biết đầy đủ endpoint/traffic ở production |
+| **partOf** | checkout-api → commerce | Component thuộc system | Đây là đường gọi mạng hoặc dependency |
+| **ownedBy** | checkout-api → checkout-team | Nhóm chịu trách nhiệm duy trì | Nhóm đó sở hữu mọi hạ tầng mà component dùng |
+
+Một số câu hỏi cần thuộc tính bổ sung ngoài tên quan hệ:
+
+- **Kiểu phụ thuộc:** đồng bộ HTTP/gRPC, bất đồng bộ event, truy cập database, phụ thuộc build-time, runtime hay vận hành.
+- **Mức bắt buộc:** hard dependency (không hoạt động nếu thiếu) hay optional/degraded dependency (có fallback).
+- **Môi trường:** chỉ staging, chỉ production hoặc mọi môi trường.
+- **Hợp đồng và phiên bản:** API v1/v2, topic schema, database schema.
+- **Đường dữ liệu:** gọi trực tiếp hay qua gateway, queue, proxy; producer hay consumer.
+
+Đây là metadata mở rộng hoặc dữ liệu integration **tùy cách triển khai**; không phải tất cả đều là field chuẩn trong model Backstage. Nên lưu thông tin nào giúp ra quyết định rõ hơn, tránh thêm quá nhiều thuộc tính không ai có thể duy trì.
+
+### 4.1. Phụ thuộc trực tiếp và gián tiếp
+
+Giả sử **web-checkout → checkout API → checkout-api → pricing-api**. Web-checkout có thể chịu ảnh hưởng gián tiếp nếu pricing-api lỗi. Tuy nhiên, mức tác động phụ thuộc cách checkout-api xử lý lỗi, cache, retry, circuit breaker và fallback.
+
+Do đó phân tích tác động cần phân biệt:
+
+1. **Declared direct dependencies:** cạnh được owner khai báo trực tiếp.
+2. **Inferred dependencies:** cạnh suy luận từ API consumer/provider, cấu hình và quan hệ khác.
+3. **Observed dependencies:** cạnh được suy ra từ telemetry hoặc công cụ runtime trong một khoảng thời gian.
+4. **Transitive candidates:** các node có đường đi ngược từ thành phần đang thay đổi, **chỉ là ứng viên cần kiểm tra**, chưa phải danh sách chắc chắn bị lỗi.
+
+### 4.2. Dependency ≠ ownership ≠ tổ chức thư mục
+
+Hai service cùng system hoặc cùng team không nhất thiết gọi nhau. Cùng repository cũng không chứng minh có phụ thuộc runtime. Một database thuộc team hạ tầng không có nghĩa tất cả service sử dụng database đều do team hạ tầng sở hữu.
+
+Khi xây graph, nên giữ các loại quan hệ độc lập để công cụ tìm kiếm, scorecard và impact analysis không hiểu sai.
+
+## 5. Hợp đồng metadata cho quan hệ phụ thuộc
+
+Một cạnh chỉ chứa source và target đủ để vẽ sơ đồ, nhưng chưa đủ tin cậy cho vận hành. Với những quan hệ quan trọng, cần cân nhắc:
+
+| Metadata | Vai trò | Giá trị ví dụ |
 |---|---|---|
-| System hoặc domain | Nhóm chức năng nghiệp vụ lớn | Commerce System |
-| Application | Ứng dụng hoặc sản phẩm phần mềm ở góc nhìn nghiệp vụ | Order Management |
-| Service | Thành phần có thể được phát triển, triển khai hoặc vận hành độc lập | `orders-api` |
-| API | Hợp đồng mà một service cung cấp cho client | `Orders REST API v1` |
-| API endpoint hoặc operation | Một điểm tương tác cụ thể trong API | `POST /orders` |
-| Database | Hệ thống lưu trữ dữ liệu | `orders-db` |
-| Queue hoặc topic | Kênh trao đổi thông điệp | `orders-events` |
-| Object storage | Kho lưu trữ tệp hoặc đối tượng | `order-invoices` |
-| Runtime hoặc workload | Nơi ứng dụng được thực thi | Deployment `orders-api` |
-| Infrastructure resource | Tài nguyên hạ tầng hỗ trợ ứng dụng | Kubernetes cluster, subnet, load balancer |
-| Team hoặc user group | Đơn vị chịu trách nhiệm | `team-commerce` |
+| Source entity ref | Ai phụ thuộc/cung cấp/tiêu thụ | component:default/checkout-api |
+| Relation type | Chiều và ý nghĩa của quan hệ | dependsOn |
+| Target entity ref | Đích của quan hệ | resource:default/orders-db |
+| Scope | Môi trường hoặc phạm vi áp dụng | production / region-a |
+| Dependency mode | Phụ thuộc bắt buộc hay có fallback | hard / optional |
+| Interaction | Kênh tương tác | SQL, HTTP, gRPC, publish event |
+| Contract/version | Hợp đồng liên quan | checkout-public-api v1 |
+| Source of evidence | Quan hệ từ đâu | catalog descriptor, trace, IaC |
+| Verified/observed time | Độ mới | 2026-12-01T08:00:00Z |
+| Owner hoặc verifier | Ai xác nhận | checkout-team |
+| State | Đã xác nhận, suy luận, cần xem xét | verified / inferred / stale |
 
-Không phải mọi tổ chức đều cần tất cả loại thực thể. Hãy bắt đầu với những đối tượng cần thiết để trả lời câu hỏi vận hành và phát triển. Nếu catalog tạo quá nhiều loại entity nhỏ mà không có người duy trì, dữ liệu sẽ nhanh chóng lỗi thời.
+Không phải mọi catalog đều có chỗ lưu các field này trên entity relation. Có thể giữ **schema quan hệ mở rộng trong một kho dữ liệu graph hoặc integration**, và chỉ đồng bộ các quan hệ cốt lõi vào catalog. Phải công bố quy tắc ánh xạ để tránh làm mất ý nghĩa khi chuyển dữ liệu.
 
-Một ứng dụng nghiệp vụ có thể gồm nhiều service. Một service có thể cung cấp nhiều API hoặc tiêu thụ API do service khác cung cấp. API là hợp đồng được công bố; nó không đồng nhất với service triển khai hợp đồng đó. Một database cũng có thể được nhiều service sử dụng, vì vậy quan hệ cần được mô hình hóa riêng thay vì nhúng toàn bộ thông tin vào mô tả của một ứng dụng.
+### Quy tắc đặt tên và định danh
 
-### Quan hệ là các cạnh có kiểu
+Với Backstage, entity reference có thể viết đầy đủ **kind:namespace/name**. Ví dụ:
 
-Quan hệ (*relationship*) biểu diễn cách hai thực thể liên kết với nhau, tương ứng với một cạnh trong đồ thị. Không nên dùng một quan hệ `depends_on` chung cho mọi trường hợp nếu người dùng cần biết bản chất phụ thuộc.
+~~~text
+component:default/checkout-api
+component:default/pricing-api
+api:default/checkout-public-api
+resource:default/orders-db
+group:default/checkout-team
+system:default/commerce
+~~~
 
-Một số quan hệ thường gặp:
+Các entity được tham chiếu phải được đăng ký hoặc được integration phát hiện. Nếu target chưa có, catalog nên hiện **unresolved reference** để owner bổ sung hoặc sửa, không âm thầm xóa cạnh.
 
-| Quan hệ | Hướng đọc | Ý nghĩa |
+**Chú ý về namespace và đổi tên:** thay tên hiển thị không nhất thiết đổi canonical ID. Khi đổi ID, phải xử lý các ref đang trỏ vào nó; có thể dùng alias, redirect hoặc migration được kiểm soát tùy khả năng công cụ.
+
+## 6. Ví dụ khai báo với Backstage
+
+Sau đây là một **ví dụ minh họa** theo định dạng catalog YAML của Backstage, khai báo các thực thể có quan hệ rõ. Thông tin **example.org** và tên nhóm là giả định; khi áp dụng phải thay bằng giá trị của tổ chức.
+
+~~~yaml
+apiVersion: backstage.io/v1alpha1
+kind: Group
+metadata:
+  name: checkout-team
+  description: Nhóm phụ trách luồng checkout
+spec:
+  type: team
+  children: []
+---
+apiVersion: backstage.io/v1alpha1
+kind: System
+metadata:
+  name: commerce
+  description: Các ứng dụng phục vụ giao dịch thương mại
+spec:
+  owner: group:default/checkout-team
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: web-checkout
+  description: Giao diện xác nhận đơn hàng
+  tags: [frontend, checkout]
+spec:
+  type: website
+  lifecycle: production
+  owner: group:default/checkout-team
+  system: commerce
+  consumesApis:
+    - checkout-public-api
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: checkout-api
+  description: Tạo đơn hàng và điều phối bước thanh toán
+  annotations:
+    github.com/project-slug: example-org/checkout-api
+  links:
+    - url: https://example.org/runbooks/checkout-api
+      title: Runbook checkout-api
+spec:
+  type: service
+  lifecycle: production
+  owner: group:default/checkout-team
+  system: commerce
+  providesApis:
+    - checkout-public-api
+  dependsOn:
+    - component:default/pricing-api
+    - resource:default/orders-db
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: pricing-api
+  description: Tính giá và áp dụng ưu đãi
+spec:
+  type: service
+  lifecycle: production
+  owner: group:default/checkout-team
+  system: commerce
+---
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: orders-db
+  description: Cơ sở dữ liệu đơn hàng
+spec:
+  type: database
+  owner: group:default/checkout-team
+  system: commerce
+---
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: checkout-public-api
+  description: Hợp đồng HTTP API cho việc đặt hàng
+spec:
+  type: openapi
+  lifecycle: production
+  owner: group:default/checkout-team
+  system: commerce
+  definition: |
+    openapi: 3.0.3
+    info:
+      title: Checkout API
+      version: 1.0.0
+    paths:
+      /checkout:
+        post:
+          responses:
+            '202':
+              description: Yêu cầu tạo đơn đã được tiếp nhận
+~~~
+
+Trong ví dụ trên:
+
+- **web-checkout** khai báo `consumesApis` và **checkout-api** khai báo `providesApis` tới **cùng** API entity.
+- **checkout-api** khai báo `dependsOn` hai target khác loại: **Component pricing-api** và **Resource orders-db**.
+- Các Component và Resource có thể thuộc System commerce; owner đang được đơn giản hóa là một team, nhưng sản phẩm thật có thể có owner khác nhau cho pricing và database.
+- Các ref owner, API, Component, Resource cần giải quyết thành entity tồn tại trong catalog thì trang quan hệ mới đầy đủ.
+
+Các thuộc tính `providesApis`, `consumesApis`, `dependsOn` ở Component có ý nghĩa **khai báo topology logic**, không phản ánh tỷ lệ request thực tế, trạng thái database hoặc chính sách truy cập. Hệ thống cũng cần cấu hình catalog ingestion để đọc các tài liệu trên; chỉ lưu file YAML chưa bảo đảm các entity xuất hiện trong portal.
+
+### 6.1. Chọn nơi lưu source of truth
+
+Một cách thông dụng là lưu descriptor trong repository của service và review qua pull request (**catalog-as-code**). Nhưng không phải mọi quan hệ đều nên nhập tay:
+
+| Thông tin | Nguồn có thể tin cậy | Tần suất/thời điểm cập nhật |
 |---|---|---|
-| `belongs_to` | Service → System | Service thuộc hệ thống hoặc domain nào |
-| `owned_by` | Service → Team | Nhóm nào chịu trách nhiệm về service |
-| `provides_api` | Service → API | Service cung cấp hợp đồng API nào |
-| `consumes_api` | Service → API | Service gọi hoặc sử dụng API nào |
-| `calls` | Service → Service | Service gọi trực tiếp service khác khi chạy |
-| `publishes_to` | Service → Queue/Topic | Service phát thông điệp tới kênh nào |
-| `subscribes_to` | Service → Queue/Topic | Service nhận thông điệp từ kênh nào |
-| `reads_from` | Service → Data store | Service đọc dữ liệu từ kho nào |
-| `writes_to` | Service → Data store | Service ghi dữ liệu vào kho nào |
-| `runs_on` | Workload → Runtime/Cluster | Workload được chạy trên nền tảng nào |
-| `deployed_to` | Service → Environment | Service được triển khai ở môi trường nào |
-| `exposed_through` | Service → Gateway/Load balancer | Service được đưa ra ngoài qua thành phần nào |
-| `secured_by` | Resource/Service → Policy hoặc Identity | Cơ chế bảo vệ nào được áp dụng |
+| Owner, system, mô tả và phụ thuộc kiến trúc có chủ đích | Descriptor được service owner duyệt | Khi thay đổi thiết kế hoặc trách nhiệm |
+| Hợp đồng REST/event và phiên bản | OpenAPI/AsyncAPI, API registry | Khi phát hành hợp đồng |
+| Database, queue, tài nguyên được provision | IaC/state, cloud inventory, platform provisioning | Khi thêm/đổi tài nguyên |
+| Ứng dụng, workload, đích triển khai | Kubernetes/cloud/GitOps provider | Theo nhịp đồng bộ runtime |
+| Lời gọi quan sát giữa dịch vụ | Distributed tracing, service mesh, logs | Theo cửa sổ thời gian và độ phủ telemetry |
+| Định danh nhóm, quyền sở hữu | Group directory và owner review | Khi tổ chức/thành viên thay đổi |
 
-Tên quan hệ cần có hướng và ngữ nghĩa rõ ràng. Nếu `orders-api` tiêu thụ `Catalog API`, quan hệ nên được đọc là `orders-api consumes_api Catalog API`. Quan hệ nghịch đảo có thể được truy vấn hoặc suy ra, nhưng không nên tạo hai bản ghi độc lập có nguy cơ mâu thuẫn nếu hệ thống đã có quy tắc suy diễn.
+Một nguồn chuẩn có thể được chọn **theo từng trường**; không cần tuyên bố một hệ thống duy nhất là nguồn sự thật cho toàn bộ graph.
 
-### Quan hệ cấu trúc khác với quan hệ phụ thuộc runtime
+## 7. Phụ thuộc ở các môi trường khác nhau
 
-Một service có thể thuộc một system hoặc do một team sở hữu. Đây là quan hệ cấu trúc và trách nhiệm. Service cũng có thể gọi API, đọc database hoặc chạy trên cluster. Đây là quan hệ phụ thuộc hoặc thực thi.
-
-Phân biệt hai nhóm giúp tránh suy luận sai. Ví dụ, `orders-api` thuộc `Commerce System` không có nghĩa nó cần `Commerce System` như một dịch vụ runtime. Tương tự, service do `team-commerce` sở hữu không có nghĩa team đó là một dependency kỹ thuật.
-
-## Xác định phạm vi và loại phụ thuộc
-
-### Phụ thuộc trực tiếp và phụ thuộc bắc cầu
-
-Phụ thuộc trực tiếp (*direct dependency*) là kết nối hoặc yêu cầu được khai báo trực tiếp giữa hai thành phần. Phụ thuộc bắc cầu (*transitive dependency*) xuất hiện thông qua một hoặc nhiều thành phần trung gian.
+Graph logic trả lời **“phần mềm được thiết kế để phụ thuộc vào đâu?”**. Graph theo môi trường trả lời **“deployment này đang dùng target nào?”**. Hai câu hỏi thường có câu trả lời khác nhau.
 
 Ví dụ:
 
-- `orders-api` gọi `catalog-api`.
-- `catalog-api` đọc `product-db`.
-- Vì vậy, `orders-api` phụ thuộc bắc cầu vào `product-db` qua `catalog-api`.
+- Ở **dev**, checkout-api dùng database riêng và pricing mock.
+- Ở **staging**, checkout-api dùng pricing-api staging và orders-db staging.
+- Ở **production**, checkout-api gọi pricing-api qua gateway nội bộ và kết nối tới primary/replica của database theo chính sách.
 
-Phân biệt hai loại giúp điều tra sự cố và đánh giá tác động chính xác. Nếu `product-db` ngừng hoạt động, `orders-api` có thể bị ảnh hưởng dù nó không kết nối trực tiếp tới database. Catalog nên giữ quan hệ trực tiếp làm dữ liệu gốc và tính toán đường đi bắc cầu khi truy vấn, thay vì ghi mọi đường đi suy ra thành quan hệ độc lập.
+Nếu chỉ có một cạnh `checkout-api dependsOn orders-db` mà không có scope, thông tin vẫn hữu ích cho hiểu kiến trúc nhưng chưa đủ để xác định **database production cụ thể**.
 
-### Phụ thuộc thiết kế, build-time và runtime
+Một bản ghi deployment relation mở rộng có thể có:
 
-Không phải mọi quan hệ đều có cùng thời điểm và ý nghĩa:
+~~~json
+{
+  "source": "component:default/checkout-api",
+  "relation": "dependsOn",
+  "target": "resource:default/orders-db",
+  "scope": {
+    "environment": "production",
+    "region": "ap-southeast-1",
+    "deploymentId": "checkout-prod-a"
+  },
+  "evidence": {
+    "source": "platform-iac-inventory",
+    "type": "declared",
+    "observedAt": "2026-12-01T08:00:00Z"
+  }
+}
+~~~
 
-- **Design-time**: service dùng thư viện, schema hoặc hợp đồng API nào trong quá trình phát triển.
-- **Build-time**: pipeline cần artifact, package registry hoặc hệ thống build nào để tạo phiên bản.
-- **Deploy-time**: việc triển khai cần cluster, registry, secret hoặc cấu hình nào.
-- **Runtime**: ứng dụng cần gọi service, đọc database, gửi message hoặc truy cập tài nguyên nào khi đang chạy.
-- **Operational**: service được giám sát bởi dashboard, cảnh báo, runbook hoặc quy trình hỗ trợ nào.
+**Đây là hợp đồng JSON minh họa do một IDP có thể tự thiết kế**, không phải REST API hoặc schema entity mặc định của Backstage. Tổ chức cần định nghĩa cách ánh xạ deployment ID, environment, region, account/project và nguồn chứng cứ. Tuyệt đối không lưu giá trị connection string hay secret trong graph.
 
-Ví dụ, `orders-api` có thể dùng `catalog-api` ở runtime, dùng một thư viện nội bộ ở build-time và triển khai trên cluster ở deploy-time. Nếu tất cả đều được ghi thành `depends_on`, người dùng không thể biết một dependency bị lỗi có ảnh hưởng trực tiếp tới hoạt động đang chạy hay chỉ ảnh hưởng lần build tiếp theo.
+Với hạ tầng nhiều vùng, nên định nghĩa **độ hạt của target**: logical database, database instance, replication group hay cluster. Nếu chưa xác định ranh giới, một graph rất chi tiết vẫn có thể dẫn tới kết luận sai khi phân tích tác động.
 
-Nên lưu loại phụ thuộc hoặc ngữ cảnh của quan hệ. Khi cần, có thể gắn thuộc tính như `phase`, `criticality`, `optional`, `protocol` hoặc `environment`.
+### 7.1. Phụ thuộc chỉ tồn tại một thời điểm
 
-### Phụ thuộc đồng bộ và bất đồng bộ
+Ví dụ một hệ thống bắt đầu migration từ **orders-db-v1** sang **orders-db-v2**. Trong thời gian chạy song song, cả hai quan hệ có thể tồn tại. Khi migration hoàn tất, phụ thuộc v1 phải được retire theo quy trình; không nên chỉ ghi đè mà mất dấu lịch sử nếu doanh nghiệp cần audit.
 
-Quan hệ giữa các service cũng cần thể hiện cách trao đổi:
+Với nhu cầu truy vết, cần **snapshot hoặc thời hạn hiệu lực** của quan hệ, và định nghĩa “đang dùng” dựa trên **nguồn quan sát** cùng timestamp cụ thể. Không sử dụng ngày hết hạn tự động như bằng chứng chắc chắn rằng các client đã chuyển hết sang v2.
 
-- **Đồng bộ**: service gọi HTTP/gRPC và thường cần phản hồi trong thời gian request.
-- **Bất đồng bộ**: service phát hoặc nhận message qua queue/topic; bên gửi và bên nhận không cần cùng hoạt động trong một request.
+## 8. Kết hợp khai báo, phát hiện và quan sát thực tế
 
-Một sự cố ở service đồng bộ có thể trực tiếp làm request thất bại hoặc tăng độ trễ của caller. Với message queue, producer có thể tiếp tục gửi trong khi consumer tạm ngừng, nhưng backlog tăng và thời gian xử lý kéo dài. Mô hình quan hệ nên ghi rõ loại tương tác để phân tích tác động phù hợp.
+Một đồ thị tốt thường kết hợp nhiều luồng dữ liệu:
 
-### Quan hệ bắt buộc, tùy chọn và dự phòng
-
-Một service có thể phụ thuộc cứng vào database chính, nhưng chỉ sử dụng một dịch vụ gợi ý hoặc cache như một tối ưu tùy chọn. Một hệ thống cũng có thể có nhiều backend dự phòng.
-
-Thuộc tính quan hệ nên cho biết:
-
-- `required`: dependency có bắt buộc để service hoạt động hay không.
-- `criticality`: mức độ quan trọng đối với chức năng chính.
-- `fallback`: có cơ chế thay thế khi dependency không khả dụng hay không.
-- `timeout` hoặc `delivery_semantics`: các giới hạn vận hành liên quan nếu cần.
-- `environment`: quan hệ áp dụng cho development, staging hay production.
-
-Không phải thuộc tính nào cũng cần xuất hiện trong catalog ban đầu. Chỉ bổ sung dữ liệu có nguồn xác thực và được dùng trong truy vấn, vận hành hoặc quyết định thiết kế.
-
-## Mô hình hóa API như một thực thể độc lập
-
-API thường là điểm giao tiếp giữa các service và là đối tượng quan trọng trong phân tích tác động. Vì vậy, nên mô hình hóa API như một thực thể có định danh, phiên bản, chủ sở hữu và tài liệu hợp đồng.
-
-Một API entity có thể chứa:
-
-- Tên và định danh ổn định.
-- Service cung cấp API.
-- Phiên bản hợp đồng và trạng thái vòng đời.
-- Kiểu giao tiếp: REST, gRPC, GraphQL, event schema hoặc giao thức khác.
-- Đường dẫn tài liệu hoặc schema.
-- Phạm vi môi trường và endpoint công bố.
-- Chính sách xác thực, phân quyền và giới hạn sử dụng ở mức metadata phù hợp.
-- Nhóm owner và kênh hỗ trợ.
-
-Không nên đồng nhất API với từng endpoint. Một API như `Orders REST API v1` có thể gồm nhiều operation như `POST /orders`, `GET /orders/{id}` và `POST /orders/{id}/cancel`. Nếu catalog cần phân tích chi tiết operation, có thể mô hình hóa endpoint hoặc operation thành thực thể con hay metadata của API. Chọn mức chi tiết phù hợp với câu hỏi cần trả lời và chi phí duy trì.
-
-Quan hệ giữa consumer và API cho biết ai đang sử dụng hợp đồng. Quan hệ giữa API và provider cho biết service nào chịu trách nhiệm cung cấp. Nhờ đó, khi API có kế hoạch ngừng phiên bản, đội nền tảng có thể tìm các consumer cần chuyển đổi.
-
-## Mô hình hóa tài nguyên hạ tầng và runtime
-
-Service catalog nên liên kết dịch vụ logic với những tài nguyên thực tế mà nó sử dụng hoặc chạy trên đó. Ví dụ:
-
-- Workload chạy trên Kubernetes cluster hoặc compute platform.
-- Service được đưa ra ngoài qua ingress, gateway hoặc load balancer.
-- Database được triển khai trên một managed database instance hoặc storage service.
-- Queue/topic nằm trong một message broker.
-- Secret được tham chiếu từ secret manager.
-- Network policy, subnet hoặc security group kiểm soát luồng truy cập.
-
-Không cần đưa mọi chi tiết hạ tầng cấp thấp vào catalog. Hãy ưu tiên tài nguyên có ý nghĩa đối với ownership, tác động, vận hành, bảo mật hoặc chi phí. Một pod tạm thời có thể không cần là entity độc lập nếu vòng đời ngắn và thông tin đã có trong hệ thống quan sát. Cluster, database instance hoặc load balancer có vòng đời dài và ảnh hưởng nhiều service thường đáng được liên kết.
-
-### Phân biệt service logic và instance triển khai
-
-Một service logic có thể có nhiều instance hoặc workload ở các môi trường khác nhau. `orders-api` là thành phần phần mềm; deployment staging và deployment production là các đối tượng triển khai cụ thể. Nếu gộp chúng thành một entity, catalog khó biểu diễn trạng thái, cấu hình và tài nguyên theo môi trường.
-
-Có thể dùng mô hình:
-
-- Service: `orders-api`.
-- Environment: `staging`, `production`.
-- Deployment/workload: phiên bản `orders-api` đang chạy trong từng environment.
-- Runtime resource: cluster, namespace, database hoặc gateway mà workload sử dụng.
-
-Quan hệ `deployed_to` liên kết service hoặc deployment tới environment. Quan hệ `runs_on` liên kết workload tới runtime. Quan hệ `writes_to` liên kết service tới database logic hoặc instance tương ứng. Nhờ đó, thay đổi một cluster staging không bị nhầm thành thay đổi toàn bộ service ở mọi môi trường.
-
-## Ví dụ: mô hình đồ thị cho hệ thống đặt hàng
-
-Giả sử một hệ thống thương mại điện tử có các thành phần:
-
-- `orders-api`: tiếp nhận và quản lý đơn hàng.
-- `catalog-api`: cung cấp thông tin sản phẩm.
-- `Orders REST API v1`: API do `orders-api` cung cấp.
-- `Catalog REST API v2`: API do `catalog-api` cung cấp.
-- `orders-db`: lưu dữ liệu đơn hàng.
-- `orders-events`: topic phát sự kiện đơn hàng.
-- `shipping-worker`: nhận sự kiện để xử lý giao vận.
-- `commerce-prod-cluster`: cluster chạy các workload production.
-- `team-commerce` và `team-platform`: các nhóm sở hữu thành phần.
-
-Một phần đồ thị có thể được biểu diễn như sau:
-
-```mermaid
+~~~mermaid
 flowchart TD
-    O[orders-api] -->|consumes API| CA[Catalog REST API v2]
-    C[catalog-api] -->|provides| CA
-    O -->|provides| OA[Orders REST API v1]
-    O -->|writes to| DB[(orders-db)]
-    O -->|publishes to| Q[(orders-events)]
-    SW[shipping-worker] -->|subscribes to| Q
-    O -->|runs on| K[commerce-prod-cluster]
-    C -->|runs on| K
-    SW -->|runs on| K
-    O -. owned by .-> TO[team-commerce]
-    C -. owned by .-> TO
-    SW -. owned by .-> TO
-    K -. operated by .-> TP[team-platform]
-```
+    G["Catalog descriptor / Git"] --> N["Chuẩn hóa entity reference"]
+    A["OpenAPI / AsyncAPI / API gateway"] --> N
+    I["IaC / Cloud / Kubernetes"] --> N
+    T["Tracing / Service mesh / Logs"] --> N
+    N --> R["Phân loại relation và provenance"]
+    R --> V["Validation / conflict reconciliation"]
+    V --> C["Software catalog & dependency graph"]
+    C --> D["Search / Impact / Incident / Self-service"]
+    D -.->|Báo quan hệ sai hoặc thiếu| V
+~~~
 
-Đồ thị này thể hiện cả luồng gọi API, luồng message, lưu trữ dữ liệu, runtime và ownership. Khi `orders-db` gặp sự cố, truy vấn dependency ngược có thể tìm `orders-api` và các consumer phía sau. Khi `Catalog REST API v2` thay đổi, catalog có thể liệt kê `orders-api` là consumer cần đánh giá.
+### 8.1. Khai báo (declared)
 
-### Ví dụ khai báo metadata và quan hệ
+Service owner hoặc template chuẩn khai báo quan hệ dự kiến. Ưu điểm là phản ánh **ý định thiết kế**, bao gồm phụ thuộc hiếm khi được gọi. Hạn chế là có thể bị quên cập nhật.
 
-Một mô hình khai báo đơn giản có thể dùng YAML. Cấu trúc cụ thể phụ thuộc catalog engine của tổ chức; ví dụ dưới đây nhằm minh họa các loại entity và relation:
+### 8.2. Phát hiện từ hạ tầng (discovered)
 
-```yaml
-apiVersion: catalog.example.io/v1
-kind: Service
-metadata:
-  name: orders-api
-  title: Orders API
-  owner: team-commerce
-  system: commerce
-spec:
-  lifecycle: production
-  tier: critical
-  providesApis:
-    - orders-rest-v1
-  consumesApis:
-    - catalog-rest-v2
-  dependencies:
-    - target: orders-db
-      type: writes_to
-      phase: runtime
-      required: true
-      environment: production
-    - target: orders-events
-      type: publishes_to
-      phase: runtime
-      required: true
-      environment: production
-  deployments:
-    - target: commerce-prod-cluster
-      type: runs_on
-      environment: production
-```
+IaC, provisioning API và cloud inventory có thể cho biết service nào được cấp database, queue, topic hoặc quyền truy cập. Tuy vậy, **được cấp quyền** hoặc **được provision tài nguyên** không tự động đồng nghĩa ứng dụng còn dùng tài nguyên đó.
 
-API có thể được khai báo riêng:
+### 8.3. Quan sát runtime (observed)
 
-```yaml
-apiVersion: catalog.example.io/v1
-kind: API
-metadata:
-  name: orders-rest-v1
-  title: Orders REST API v1
-  owner: team-commerce
-spec:
-  type: openapi
-  lifecycle: active
-  definition: ./openapi/orders-v1.yaml
-  provider: orders-api
-  protocol: https
-```
+Distributed tracing, service mesh hoặc metric theo client/server có thể chỉ ra lời gọi thực tế trong một cửa sổ quan sát. Điều này hữu ích để phát hiện edge thiếu trong descriptor hoặc để kiểm tra luồng gọi tại production.
 
-Khai báo consumer cho API khác có thể tham chiếu `catalog-rest-v2`. Catalog cần kiểm tra target có tồn tại, loại entity có phù hợp và provider đã công bố API đó. Nếu target không tồn tại hoặc sai loại, quan hệ không nên được âm thầm bỏ qua.
+Nhưng telemetry cũng có giới hạn:
 
-## Xây dựng và duy trì đồ thị từ nhiều nguồn dữ liệu
+- Sampling có thể bỏ sót luồng ít xuất hiện.
+- Batch, job định kỳ hoặc code path xử lý lỗi chỉ hoạt động theo mùa có thể không hiện ra.
+- Tracing không luôn biểu diễn được tương tác qua database, topic hoặc giao tiếp bên thứ ba.
+- Proxy/gateway có thể che giấu định danh provider thực sự.
+- Lời gọi một lần không chứng minh đó là phụ thuộc kiến trúc bền vững.
 
-### Không phải mọi dữ liệu đều có cùng nguồn sự thật
+Vì vậy, **không tự động xóa quan hệ khai báo chỉ vì không có trace trong khoảng quan sát ngắn**. Thay vào đó, so sánh declared và observed, đánh dấu nghi vấn rồi yêu cầu owner xác nhận hoặc đối chiếu bằng chứng bổ sung.
 
-Catalog thường tổng hợp thông tin từ nhiều hệ thống:
+### 8.4. Reconciliation: khi hai nguồn mâu thuẫn
 
-| Nguồn | Dữ liệu có thể cung cấp | Điểm cần lưu ý |
+Một quy trình hòa giải thực dụng:
+
+1. Chuẩn hóa danh tính `kind:namespace/name` cùng alias repo, DNS name, workload và API.
+2. Gắn provenance cho mỗi quan hệ: nguồn, observedAt, owner/verifier, mức tin cậy.
+3. Áp quy tắc ưu tiên theo từng loại: ví dụ owner duyệt **ý định kiến trúc**; controller nắm **deployment hiện hành**.
+4. Với quan hệ thiếu hoặc xung đột, hiển thị `unverified` hoặc `needs-review`, kèm đường dẫn tới nơi sửa.
+5. Định kỳ đối chiếu và ghi audit khi quan hệ thay đổi.
+
+Ví dụ, tracing cho thấy checkout-api gọi **fraud-api** nhưng descriptor không khai báo. Nên tạo phát hiện để đội checkout xác minh; có thể do một luồng mới, một gateway không được ánh xạ đúng hoặc lỗi instrument. Chỉ sau khi xác minh mới chuyển thành quan hệ được chấp nhận cho việc áp policy quan trọng.
+
+## 9. Phân tích tác động thay đổi trên đồ thị
+
+Một trong những giá trị lớn nhất của dependency graph là trả lời: **“Nếu thay đổi thành phần X, những ai cần kiểm tra?”**
+
+### 9.1. Đi xuôi để hiểu phụ thuộc, đi ngược để tìm đối tượng có thể bị ảnh hưởng
+
+Với cạnh **A dependsOn B**:
+
+- Xem **dependencies(A)**: các đối tượng mà A cần.
+- Xem **dependents(B)**: các đối tượng khai báo cần B.
+- Duyệt nhiều bước theo chiều **ngược** để tìm các ứng viên ảnh hưởng gián tiếp.
+
+Ví dụ thay đổi breaking change trên **pricing-api**:
+
+1. Tìm các component có **dependsOn pricing-api**: trong ví dụ có **checkout-api**.
+2. Xem API mà checkout-api cung cấp (**checkout-public-api**) và các consumer đã đăng ký (**web-checkout**).
+3. Xem có gateway, feature flag, cache hoặc fallback nào ngăn tác động lan truyền hay không.
+4. Xác minh các edge có áp dụng ở **production** và ở đúng phiên bản đang triển khai không.
+5. Liên hệ owner của các ứng viên ảnh hưởng, kiểm thử hợp đồng và triển khai có kiểm soát.
+
+Một kết quả dạng “checkout-api và web-checkout **có thể** bị ảnh hưởng” là hợp lý. Không nên tuyên bố cả hai chắc chắn bị gián đoạn chỉ vì có đường đi trong graph.
+
+### 9.2. Thuật toán đơn giản cho các cạnh dependsOn trực tiếp
+
+Để tìm các đối tượng phụ thuộc trực tiếp hoặc gián tiếp vào một target, có thể duyệt đồ thị theo **cạnh đảo**. Đoạn pseudocode minh họa chỉ xử lý dependsOn; khi tính đến API consumer/provider, phải bổ sung quy tắc suy luận có chủ đích.
+
+~~~python
+from collections import defaultdict, deque
+
+# Quan hệ có hướng A -> B nghĩa là A dependsOn B
+edges = [
+    ("checkout-api", "pricing-api"),
+    ("checkout-api", "orders-db"),
+    ("order-worker", "orders-db"),
+]
+
+reverse = defaultdict(set)
+for consumer, dependency in edges:
+    reverse[dependency].add(consumer)
+
+def candidate_dependents(target):
+    visited = set()
+    queue = deque([target])
+    while queue:
+        node = queue.popleft()
+        for dependent in reverse[node]:
+            if dependent not in visited:
+                visited.add(dependent)
+                queue.append(dependent)
+    return visited
+
+print(candidate_dependents("orders-db"))
+# {'checkout-api', 'order-worker'}
+~~~
+
+Đây là danh sách **ứng viên tác động theo quan hệ khai báo**, không phải dự đoán chắc chắn về sự cố. Trong hệ thống thực, thuật toán nên lọc theo môi trường, thời gian hiệu lực, loại quan hệ, mức tin cậy và tránh để chu trình khiến thuật toán lặp vô hạn.
+
+### 9.3. Phân tích thay đổi API
+
+Với API, không chỉ tìm component dependsOn. Cần:
+
+1. Xác định **API entity và phiên bản hợp đồng** cần thay đổi.
+2. Tìm **provider(s)** và **consumer(s)** đã khai báo.
+3. So sánh thay đổi với OpenAPI/AsyncAPI hoặc kiểm tra contract compatibility.
+4. Phân loại breaking/nonbreaking, kế hoạch versioning và deprecation.
+5. Liên hệ nhóm sở hữu consumer và theo dõi migration; có thể hỗ trợ nhiều phiên bản trong giai đoạn chuyển tiếp.
+
+Một service cung cấp API v1 và v2 ở các môi trường khác nhau cần metadata phù hợp để tránh kết luận rằng mọi consumer đang dùng phiên bản sắp bị loại bỏ.
+
+### 9.4. Phân tích thay đổi hạ tầng
+
+Với một database, queue hoặc bucket:
+
+- Tìm component khai báo dependsOn resource.
+- Kiểm tra quyền truy cập thực, IaC binding và runtime usage theo **đúng môi trường**.
+- Xác định những luồng quan trọng và yêu cầu tính sẵn sàng.
+- Chuẩn bị kế hoạch thay đổi có rollback, backup hoặc migration phù hợp.
+
+Đồ thị giúp tạo **danh sách cần rà soát**, còn quyền xóa tài nguyên hay quyết định triển khai phải được kiểm soát bởi hệ thống quản lý hạ tầng và quy trình phê duyệt liên quan.
+
+## 10. Chu trình phụ thuộc và độ sâu của graph
+
+Đồ thị có thể chứa chu trình: service A gọi B, B gọi C và C lại gọi A. Đối với runtime, chu trình có thể gây khó debug, coupling cao hoặc rủi ro khuếch đại sự cố. Với quan hệ mềm hoặc bất đồng bộ, một chu trình đôi khi được thiết kế có chủ đích.
+
+Các kiểm tra hữu ích:
+
+- **Phát hiện strongly connected components** để tìm nhóm node có vòng phụ thuộc.
+- **Độ sâu dependency**: số bước từ component tới resource hoặc service nền.
+- **Fan-in**: số consumer/phụ thuộc vào một node; fan-in cao gợi ý cần ưu tiên đánh giá thay đổi.
+- **Fan-out**: số dependency một component cần; fan-out cao có thể làm tăng độ phức tạp vận hành.
+- **Single point of failure tiềm năng**: node dùng chung mà nhiều luồng nghiệp vụ phụ thuộc, nhưng phải xác minh kiến trúc HA/fallback trước khi kết luận.
+
+Không nên áp dụng một giới hạn số cạnh cứng cho mọi service. Một API gateway, orchestration component hoặc data processor có thể có nhiều quan hệ hợp lệ. Chỉ số graph là **tín hiệu cho review**, cần đối chiếu hành vi thực tế và mức quan trọng nghiệp vụ.
+
+## 11. Dependency graph trong hành trình self-service và vận hành IDP
+
+| Hành trình | Cách dùng graph | Guardrail đi kèm |
 |---|---|---|
-| Repository và file khai báo | Owner, system, API, quan hệ dự kiến, tài liệu | Có thể thiếu hoặc không còn khớp triển khai thực tế |
-| CI/CD | Build, artifact, deployment và phiên bản | Cần liên kết pipeline với service ổn định |
-| Kubernetes hoặc cloud inventory | Workload, cluster, database, network và trạng thái tài nguyên | Có thể chứa nhiều tài nguyên tạm hoặc không thuộc phạm vi catalog |
-| API gateway hoặc service mesh | Provider, consumer và luồng giao tiếp quan sát được | Quan sát được traffic không luôn chứng minh quan hệ nghiệp vụ mong muốn |
-| Observability | Trace, log, metric, dependency runtime | Dữ liệu phụ thuộc thời gian quan sát và sampling |
-| Hệ thống quản lý nhóm | Owner, team, quyền và kênh liên hệ | Thông tin thành viên và quyền có thể thay đổi |
-| Khai báo thủ công có kiểm duyệt | Quan hệ đặc thù hoặc phụ thuộc chưa tự phát hiện được | Cần người chịu trách nhiệm và ngày rà soát |
+| **Tạo service từ template** | Sinh Component, owner, System, API cung cấp/tiêu thụ, resource khởi đầu | Kiểm tra entity ref, owner hợp lệ, không trùng ID |
+| **Cấp database/queue** | Gắn resource mới hoặc hiện có vào component yêu cầu | Kiểm tra quota, quyền, phân loại dữ liệu, môi trường |
+| **Triển khai** | Hiển thị dependency thiết yếu và dịch vụ liên quan theo môi trường | Kiểm tra quyền deploy, policy readiness và điều kiện cần |
+| **Thay đổi API** | Tìm consumer, owner và phiên bản hợp đồng | Contract testing, deprecation window, thông báo thích hợp |
+| **Xử lý sự cố** | Điều hướng từ node lỗi sang dependencies, owner, runbook và telemetry | Kiểm tra timestamp, nguồn runtime và quyền truy cập |
+| **Ngừng một resource** | Tạo danh sách service/ứng dụng có thể chịu ảnh hưởng | Xác minh usage, xác nhận owner và approval trước khi xóa |
+| **Onboarding service cũ** | Phát hiện dependency và owner còn thiếu | Reconcile với dữ liệu khai báo, đánh dấu edge chưa xác minh |
 
-Nên xác định nguồn sự thật theo từng trường. Ví dụ, repository có thể là nguồn khai báo owner và API contract; hệ thống quản lý nhóm là nguồn chuẩn cho tên team; cloud inventory là nguồn xác minh tài nguyên thực tế; service mesh là nguồn quan sát kết nối runtime. Một nguồn duy nhất hiếm khi đúng nhất cho mọi thuộc tính.
+### Tích hợp vào golden path
 
-### Kết hợp quan hệ khai báo và quan hệ quan sát
+Khi developer tạo **checkout-api** từ template chuẩn, workflow có thể yêu cầu chọn **system**, **owner**, danh sách **API dự định tiêu thụ** và **loại resource cần cấp**. Bộ máy provisioning tạo resource qua self-service API, lưu định danh resource vào metadata catalog, và tạo liên kết từ component tới resource.
 
-Quan hệ khai báo (*declared dependency*) thể hiện ý định hoặc kiến trúc được nhóm phát triển công bố. Quan hệ quan sát (*observed dependency*) được suy ra từ traffic, trace, cấu hình runtime hoặc hệ thống hạ tầng.
+Những điều kiện quan trọng cần kiểm tra ở backend: người yêu cầu có quyền dùng resource không, resource có thuộc đúng môi trường không, dữ liệu có phù hợp phân loại bảo mật không, và thao tác có idempotent để retry không gây tạo trùng không.
 
-Hai loại dữ liệu bổ sung cho nhau:
+Catalog **không tự thực thi cấp quyền**. Nó lưu và hiển thị quan hệ để portal điều hướng hoặc hỗ trợ policy; IAM, CI/CD, provisioning controller và deployment engine vẫn phải tự kiểm tra ủy quyền tại thời điểm hành động.
 
-- Quan hệ khai báo có thể mô tả dependency bắt buộc nhưng chưa có traffic trong khoảng thời gian quan sát.
-- Quan hệ quan sát có thể phát hiện một kết nối thực tế chưa được đăng ký trong catalog.
-- Một kết nối quan sát được có thể chỉ là health check, telemetry hoặc traffic quản trị, không phải dependency nghiệp vụ.
-- Một quan hệ khai báo có thể đã lỗi thời sau khi service được tái cấu trúc.
+### Tích hợp vào xử lý sự cố
 
-Vì vậy, không nên tự động biến mọi kết nối quan sát được thành quan hệ chính thức. Hãy lưu nguồn, thời điểm quan sát, độ tin cậy và trạng thái xác nhận. Khi có sai khác, catalog có thể tạo cảnh báo để owner xác minh.
+Khi **orders-db** có độ trễ tăng, SRE có thể tìm các service khai báo dependsOn hoặc được quan sát kết nối đến database, rồi truy cập owner, dashboard, logs, traces và runbook. Các tuyến điều tra nên có:
 
-### Đồng bộ và đối soát dữ liệu
+- Tên resource và môi trường đang ảnh hưởng.
+- Độ mới của trạng thái/graph và bằng chứng quan hệ.
+- Danh sách consumer được khai báo, consumer quan sát và phần giao nhau.
+- Kênh liên hệ đội chịu trách nhiệm, mức ưu tiên và SLO liên quan.
 
-Một quy trình đồng bộ thường gồm:
+Điều này giảm thời gian định vị thông tin; không thay thế chẩn đoán thực tế hay quan sát hệ thống.
 
-1. Thu thập entity và relation từ các nguồn được cho phép.
-2. Chuẩn hóa định danh, loại entity, tên trường và cách biểu diễn quan hệ.
-3. Ghép các bản ghi về cùng một đối tượng bằng ID ổn định.
-4. Kiểm tra tham chiếu, quyền sở hữu, schema và trạng thái vòng đời.
-5. Đối soát dữ liệu mới với catalog hiện có.
-6. Cập nhật thay đổi có nguồn gốc và lưu dấu thời gian.
-7. Đánh dấu bản ghi cần xác minh hoặc hết hạn khi không còn được đồng bộ.
+## 12. Những lỗi thiết kế thường gặp
 
-Không nên xóa ngay entity chỉ vì một lần đồng bộ không tìm thấy nó. Có thể nguồn dữ liệu đang lỗi, quyền truy cập bị thay đổi hoặc pipeline chưa hoàn tất. Cần phân biệt “không còn tồn tại”, “chưa quan sát được” và “không đồng bộ được”.
-
-## Chất lượng dữ liệu và tính đúng của đồ thị
-
-### Định danh ổn định và tham chiếu hợp lệ
-
-Tên hiển thị có thể đổi, vì vậy entity cần một định danh ổn định. Ví dụ, `orders-api` có thể giữ ID `service:commerce/orders-api` ngay cả khi title thay đổi từ “Orders API” thành “Order Management API”. Các quan hệ nên tham chiếu ID thay vì dựa vào tên hiển thị hoặc URL dễ thay đổi.
-
-Mỗi entity nên có tối thiểu:
-
-- ID duy nhất và loại entity.
-- Tên hiển thị, mô tả và system/domain liên quan.
-- Owner có thể tra cứu được.
-- Lifecycle và trạng thái catalog.
-- Nguồn dữ liệu, thời điểm cập nhật và liên kết tài liệu phù hợp.
-
-Mỗi relation nên có:
-
-- Entity nguồn và entity đích.
-- Loại quan hệ và hướng đọc.
-- Ngữ cảnh áp dụng như runtime/build-time hoặc environment.
-- Nguồn khai báo hoặc quan sát.
-- Thời điểm cập nhật, trạng thái xác nhận và mức tin cậy nếu phù hợp.
-
-### Kiểm tra quan hệ mồ côi và sai loại
-
-Quan hệ mồ côi (*dangling reference*) xảy ra khi một relation trỏ tới entity không tồn tại hoặc đã bị xóa. Quan hệ sai loại xảy ra khi một relation như `provides_api` trỏ tới một database thay vì API.
-
-Catalog cần kiểm tra tham chiếu khi nhập dữ liệu và định kỳ sau đó. Khi entity đích bị ngừng cung cấp, relation cần được rà soát và cập nhật theo vòng đời thay vì giữ một liên kết không còn ý nghĩa.
-
-### Phát hiện chu trình phụ thuộc
-
-Một chu trình trong đồ thị xuất hiện khi có thể đi theo các cạnh và quay lại nút ban đầu. Chu trình không phải lúc nào cũng sai. Hai service có thể gọi lẫn nhau trong một kiến trúc hợp lệ, dù điều đó có thể làm tăng độ phức tạp. Tuy nhiên, chu trình trong quan hệ triển khai hoặc khởi tạo có thể khiến thứ tự provision không xác định.
-
-Do đó, việc kiểm tra chu trình phải xét loại quan hệ. Ví dụ:
-
-- Chu trình `calls` có thể được cho phép nhưng cần đánh giá độ trễ, độ tin cậy và khả năng xử lý lỗi dây chuyền.
-- Chu trình `provisioned_before` hoặc dependency dùng để xác định thứ tự tạo tài nguyên có thể là lỗi cần chặn.
-- Chu trình `belongs_to` thường cho thấy mô hình phân cấp không hợp lệ nếu tổ chức yêu cầu cây phân cấp.
-
-Không nên áp dụng một quy tắc “không có chu trình” cho mọi loại cạnh. Hãy xác định invariant riêng cho từng relation type.
-
-### Theo dõi độ mới của dữ liệu
-
-Một quan hệ phụ thuộc chỉ hữu ích khi còn đúng. Catalog nên theo dõi thời điểm cập nhật cuối, nguồn đồng bộ, thời gian hiệu lực hoặc hạn rà soát. Với quan hệ quan trọng được khai báo thủ công, owner có thể cần xác nhận định kỳ.
-
-Khi dữ liệu quá cũ, hiển thị trạng thái như `stale` hoặc `needs_review` để người dùng hiểu độ tin cậy. Không nên âm thầm coi dữ liệu cũ là sự thật hiện tại.
-
-## Truy vấn đồ thị để hỗ trợ công việc
-
-Khi đã có entity và relation đáng tin cậy, catalog có thể hỗ trợ các truy vấn vượt ra ngoài việc tìm kiếm theo tên.
-
-### Khám phá service và owner
-
-Người dùng có thể tìm các service thuộc một system, các service do một team sở hữu hoặc các API mà một service cung cấp. Điều này giúp người mới hiểu cấu trúc hệ thống và tìm đúng nhóm để trao đổi.
-
-### Tìm consumer khi API thay đổi
-
-Khi `Catalog REST API v2` thay đổi schema hoặc chuẩn bị ngừng hỗ trợ, truy vấn các quan hệ `consumes_api` giúp xác định service đang dùng API đó. Có thể kết hợp thêm owner, môi trường triển khai và lifecycle để xác định nhóm cần thông báo và mức độ ưu tiên.
-
-Không nên chỉ dựa vào traffic gần đây để kết luận không còn consumer. Một consumer có thể chỉ chạy theo lịch hoặc chỉ hoạt động khi có sự kiện hiếm. Quan hệ khai báo và dữ liệu quan sát cần được xem cùng nhau.
-
-### Phân tích tác động sự cố
-
-Nếu `orders-db` gặp sự cố, truy vấn ngược các quan hệ `reads_from` và `writes_to` tìm service phụ thuộc trực tiếp. Sau đó mở rộng bắc cầu để xác định API hoặc ứng dụng phía trên có thể bị ảnh hưởng. Đồ thị cũng cho biết owner, dashboard, runbook và kênh hỗ trợ liên quan.
-
-Phạm vi ảnh hưởng kỹ thuật không đồng nghĩa với tác động kinh doanh. Một service có thể phụ thuộc vào database nhưng có cache hoặc chế độ suy giảm chức năng. Cần kết hợp quan hệ, criticality, fallback và dữ liệu vận hành để đánh giá mức ảnh hưởng.
-
-### Hỗ trợ thay đổi hạ tầng
-
-Trước khi bảo trì `commerce-prod-cluster`, đội nền tảng có thể truy vấn các workload và service đang chạy trên cluster, sau đó tìm API và ứng dụng liên quan. Điều này giúp xác định owner cần phối hợp, lịch triển khai phù hợp và thứ tự chuyển workload.
-
-### Phân tích bảo mật và dữ liệu
-
-Đồ thị có thể cho biết service nào truy cập database nhạy cảm, dùng secret manager nào, đi qua gateway nào và thuộc vùng triển khai nào. Kết hợp với metadata về data classification và policy, đội bảo mật có thể xác định các đường đi cần kiểm soát.
-
-Không nên công bố mọi chi tiết topology cho mọi người dùng. Quan hệ nhạy cảm như network boundary, vị trí dữ liệu hoặc dependency bảo mật cần được lọc theo quyền. Catalog nên cung cấp đủ ngữ cảnh cho công việc hợp lệ mà không làm lộ thông tin có thể bị khai thác.
-
-## Vòng đời entity và relation
-
-Service và tài nguyên có thể được tạo, đổi owner, chuyển môi trường, ngừng triển khai hoặc xóa. Quan hệ cũng thay đổi khi service được tái cấu trúc hoặc API được thay phiên bản.
-
-Một vòng đời catalog có thể gồm:
-
-- **Proposed**: entity hoặc relation được đề xuất, chưa xác minh.
-- **Active**: được công nhận và đang sử dụng.
-- **Deprecated**: còn tồn tại nhưng không nên dùng cho tích hợp mới.
-- **Retiring**: đang chuyển đổi hoặc chuẩn bị ngừng.
-- **Retired**: không còn được cung cấp; giữ metadata cần thiết cho lịch sử và truy vết.
-
-Khi một API bị retire, cần xác định consumer còn lại, công bố thời hạn chuyển đổi và cập nhật relation sau khi consumer di chuyển. Khi một service bị xóa, cần kiểm tra các resource hoặc API vẫn tham chiếu tới nó. Không nên xóa lịch sử quan hệ quan trọng nếu tổ chức cần truy vết sự cố hoặc thay đổi trước đây.
-
-Owner là một phần thiết yếu của vòng đời. Khi nhóm giải thể hoặc chuyển giao dịch vụ, catalog cần yêu cầu owner mới hoặc đưa entity vào trạng thái cần tiếp nhận. Một entity không có owner khiến cảnh báo, yêu cầu thay đổi và sự cố khó được xử lý.
-
-## Quyền truy cập và bảo vệ dữ liệu catalog
-
-Catalog thường chứa thông tin kiến trúc, quan hệ giữa hệ thống, owner và tài nguyên. Đây là dữ liệu có giá trị cho vận hành nhưng cũng có thể nhạy cảm.
-
-Một thiết kế phù hợp nên:
-
-- Phân biệt quyền đọc metadata chung với quyền đọc chi tiết hạ tầng hoặc topology nhạy cảm.
-- Kiểm tra quyền ở API truy vấn đồ thị, không chỉ ẩn thông tin ở giao diện.
-- Giới hạn ai có thể tạo hoặc sửa relation, đặc biệt với quan hệ ownership, data access và production.
-- Ghi audit khi thay đổi owner, dependency quan trọng, trạng thái API hoặc lifecycle.
-- Không lưu credential, secret value hoặc dữ liệu cá nhân không cần thiết trong entity metadata.
-- Áp dụng phân loại dữ liệu và quyền truy cập theo team, system hoặc environment khi cần.
-- Kiểm tra dữ liệu đồng bộ từ nguồn ngoài trước khi đưa vào catalog.
-
-Nếu catalog hỗ trợ tìm kiếm và duyệt quan hệ, quyền cần được áp dụng nhất quán cho cả entity và cạnh. Người dùng không có quyền đọc một entity không nên có thể suy ra chi tiết nhạy cảm của entity đó chỉ bằng cách truy vấn các quan hệ lân cận.
-
-## Kiến trúc triển khai service catalog dạng đồ thị
-
-Một kiến trúc tham khảo gồm các lớp sau:
-
-```mermaid
-flowchart TD
-    S1[Repository và khai báo metadata] --> C[Collectors và connectors]
-    S2[CI/CD và deployment] --> C
-    S3[Cloud và Kubernetes inventory] --> C
-    S4[API gateway và service mesh] --> C
-    S5[Team và ownership directory] --> C
-    C --> N[Chuẩn hóa và đối soát]
-    N --> V[Schema, reference và policy validation]
-    V --> G[(Catalog entity/relation store)]
-    G --> Q[Graph query và impact analysis]
-    Q --> P[Portal, API và công cụ vận hành]
-    G --> A[Audit và freshness monitoring]
-```
-
-Collectors lấy dữ liệu từ các nguồn được cấp quyền. Lớp chuẩn hóa ánh xạ chúng về mô hình entity và relation chung. Validation kiểm tra schema, tham chiếu và quyền sở hữu. Catalog store lưu trạng thái đã đối soát. API truy vấn cung cấp các thao tác tìm kiếm, duyệt quan hệ và phân tích tác động cho Portal hoặc công cụ vận hành.
-
-Không nhất thiết phải dùng một graph database chuyên dụng ngay từ đầu. Với quy mô nhỏ và số loại truy vấn giới hạn, cơ sở dữ liệu quan hệ cùng bảng entity/relation có thể đáp ứng tốt. Graph database hoặc graph engine chuyên biệt có thể phù hợp khi cần truy vấn nhiều bước, phân tích đường đi phức tạp hoặc xử lý lượng quan hệ lớn. Hãy lựa chọn theo mẫu truy vấn, quy mô dữ liệu, yêu cầu nhất quán và kỹ năng vận hành của đội ngũ.
-
-Điều quan trọng là mô hình quan hệ có kiểu, định danh ổn định và quy tắc kiểm tra rõ ràng. Công nghệ lưu trữ có thể thay đổi khi nhu cầu truy vấn tăng lên.
-
-## Các chỉ số chất lượng cho dependency catalog
-
-Để biết đồ thị có đáng tin cậy và hữu ích hay không, có thể theo dõi:
-
-| Chỉ số | Cách hiểu | Giá trị |
+| Lỗi | Vì sao gây hại? | Hướng khắc phục |
 |---|---|---|
-| Entity coverage | Tỷ lệ service hoặc resource thuộc phạm vi đã có trong catalog | Phát hiện vùng kiến trúc chưa được mô hình hóa |
-| Ownership coverage | Tỷ lệ entity có owner hợp lệ | Biết ai chịu trách nhiệm khi cần hỗ trợ |
-| Relationship coverage | Tỷ lệ service quan trọng có các dependency cần thiết được khai báo | Đánh giá mức đầy đủ của đồ thị |
-| Reference validity | Tỷ lệ relation trỏ tới entity tồn tại và đúng loại | Phát hiện tham chiếu hỏng |
-| Freshness | Tuổi dữ liệu kể từ lần xác minh hoặc đồng bộ gần nhất | Phát hiện dependency có nguy cơ lỗi thời |
-| Declared/observed drift | Chênh lệch giữa quan hệ khai báo và quan sát | Tìm kết nối chưa đăng ký hoặc khai báo cũ |
-| Query usefulness | Tỷ lệ truy vấn tác động hoặc khám phá trả về kết quả hữu ích | Đo giá trị thực tế cho người dùng |
+| Đảo chiều dependsOn | Truy vấn blast radius trả ngược kết quả | Định nghĩa ví dụ A → B và kiểm tra hướng bằng test dữ liệu |
+| Trộn partOf, ownedBy với dependency runtime | Graph hiển thị quá nhiều tác động giả | Giữ relation có kiểu và rule traversal tách biệt |
+| Gắn mọi service cùng một database chung | Mất độ chính xác về schema, region hoặc tenancy | Xác định ranh giới Resource hợp lý |
+| Một Component cho từng replica | Trùng danh tính, graph lớn không cần thiết | Tách component logic và deployment instances |
+| Một API được coi là mọi endpoint đang chạy | Không xác định đúng consumer hoặc phiên bản | Gắn API contract và môi trường/phiên bản khi cần |
+| Chỉ dựa vào dữ liệu khai báo | Dễ quên dependency mới | Đối chiếu tracing, IaC và inventory |
+| Chỉ dựa vào tracing | Không thấy dependency hiếm khi hoạt động | Giữ declared relations và provenance |
+| Tự xóa edge khi không có traffic | Có thể bỏ sót đường dự phòng hoặc batch jobs | Đánh dấu stale, yêu cầu xác minh trước retire |
+| Không có owner cho quan hệ | Không ai giải quyết xung đột dữ liệu | Gắn trách nhiệm xác minh với service owner |
+| Coi graph là nguồn quyền thực thi | Có thể cho phép thao tác vượt quyền | Tách metadata visibility và authorization |
+| Hiển thị mọi sơ đồ không lọc | Người dùng khó thấy quan hệ cần thiết | Filter theo relation type, environment, depth và search |
 
-Không nên tối ưu chỉ số bằng cách tạo nhiều relation hơn. Một đồ thị lớn nhưng nhiều cạnh sai hoặc không còn hiệu lực có thể làm phân tích tác động kém chính xác. Chất lượng, nguồn gốc và độ mới quan trọng hơn số lượng bản ghi.
+## 13. Chất lượng dữ liệu, kiểm tra tự động và đo trải nghiệm
 
-## Những sai lầm thường gặp
+Không phải graph có nhiều edge là graph tốt. Một số chỉ số chất lượng:
 
-- **Chỉ lưu danh sách service**: không thể biết service gọi API nào, lưu dữ liệu ở đâu hoặc chạy trên tài nguyên nào. Hãy bổ sung quan hệ có kiểu và hướng rõ ràng.
-- **Dùng một quan hệ `depends_on` cho mọi thứ**: không phân biệt gọi API, đọc dữ liệu, chạy trên cluster hay thuộc system. Hãy định nghĩa relation type theo câu hỏi cần trả lời.
-- **Gộp service với deployment**: mất khả năng biểu diễn nhiều môi trường và phiên bản đang chạy. Hãy tách service logic, deployment và runtime resource khi cần.
-- **Coi traffic quan sát được là kiến trúc chính thức**: health check hoặc traffic quản trị có thể bị hiểu nhầm là dependency nghiệp vụ. Hãy giữ nguồn gốc và trạng thái xác nhận của quan hệ.
-- **Chỉ dùng quan hệ khai báo**: dữ liệu có thể không theo kịp thay đổi runtime. Hãy đối chiếu với nguồn triển khai và observability phù hợp.
-- **Không kiểm tra tham chiếu**: entity bị xóa hoặc đổi tên để lại quan hệ mồ côi. Hãy xác minh ID và lifecycle trước khi công bố.
-- **Coi mọi chu trình là lỗi**: một số call graph có chu trình hợp lệ. Hãy áp dụng quy tắc theo loại quan hệ và mục đích sử dụng.
-- **Không quản lý owner và freshness**: catalog nhanh chóng mất giá trị khi người chịu trách nhiệm hoặc dependency thay đổi. Hãy gắn owner, nguồn và thời điểm xác minh.
-- **Công bố toàn bộ topology cho mọi người**: dữ liệu có thể làm lộ ranh giới bảo mật và hệ thống nhạy cảm. Hãy áp dụng quyền ở cả entity lẫn relation.
-- **Đưa quá nhiều tài nguyên tạm vào catalog**: dữ liệu nhiễu làm người dùng khó tìm thành phần quan trọng. Hãy chọn phạm vi theo vòng đời và giá trị vận hành.
+| Chỉ số | Định nghĩa đề xuất | Ý nghĩa |
+|---|---|---|
+| **Tỷ lệ ref hợp lệ** | Số relation có source/target resolve được / tổng relation trong phạm vi | Có thể điều hướng graph không? |
+| **Tỷ lệ xác minh dependency** | Quan hệ quan trọng được owner xác nhận trong chu kỳ / tổng quan hệ quan trọng | Graph có được duy trì? |
+| **Độ bao phủ runtime** | Workload/tài nguyên trong inventory có mapping catalog hợp lệ / tổng đối tượng thuộc phạm vi | Bản đồ có bỏ sót thực thể? |
+| **Tỷ lệ edge chưa đối soát** | Relation có mâu thuẫn declared–observed hoặc quá hạn / tổng relation có thể đối soát | Có bao nhiêu quan hệ cần kiểm tra? |
+| **Độ mới nguồn quan sát** | Số edge runtime trong ngưỡng freshness / số edge runtime thuộc phạm vi | Có thể tin trạng thái theo thời gian? |
+| **Thời gian tìm phạm vi ảnh hưởng** | Trung vị từ lúc nhập node thay đổi đến khi có danh sách owner/candidate cần kiểm tra | Trải nghiệm impact analysis |
+| **Tỷ lệ hoàn thành tác vụ** | Tỷ lệ developer/SRE tìm đúng dependency và đầu mối trong bài thử thực tế | Giá trị thực cho người dùng |
 
-## Quy trình thực hành để mô hình hóa một dependency
+Ví dụ, hệ thống có **250 quan hệ dependsOn thuộc phạm vi production**, trong đó **225 relation có source và target đều giải quyết được**. Tỷ lệ ref hợp lệ là **225 / 250 = 90%**. Cần phân loại 25 quan hệ còn lại theo thiếu entity, sai namespace, đổi tên hoặc thiếu quyền hiển thị trước khi sửa.
 
-Khi bổ sung một quan hệ mới, hãy làm theo trình tự:
+**Cẩn trọng với mẫu số:** inventory độc lập giúp đo coverage; dùng riêng dữ liệu đã vào catalog làm mẫu số có thể che giấu các service và resource chưa được phát hiện.
 
-1. **Xác định câu hỏi cần trả lời**: khám phá kiến trúc, phân tích sự cố, đánh giá thay đổi API hay bảo trì hạ tầng?
-2. **Xác định hai đầu quan hệ**: entity nguồn và entity đích đã có ID ổn định chưa?
-3. **Chọn relation type**: service gọi API, đọc database, phát message, chạy trên cluster hay thuộc system?
-4. **Ghi ngữ cảnh**: runtime/build-time, môi trường, tính bắt buộc, criticality và fallback nếu có bằng chứng.
-5. **Xác định nguồn dữ liệu**: khai báo từ repository, quan sát từ runtime hay xác nhận thủ công?
-6. **Kiểm tra hợp lệ**: target tồn tại, đúng loại, owner hợp lệ và quan hệ không vi phạm invariant.
-7. **Cập nhật và theo dõi**: lưu thời điểm, nguồn, trạng thái xác minh và quy trình rà soát.
-8. **Kiểm chứng truy vấn**: thử dùng quan hệ trong một câu hỏi thực tế như “API này có consumer nào?” hoặc “Cluster này ảnh hưởng tới service nào?”.
+### Kiểm tra tự động có ích
 
-Một dependency catalog có giá trị khi mô tả được cách các ứng dụng, API và tài nguyên hạ tầng liên kết với nhau bằng dữ liệu đáng tin cậy. Mô hình entity và relation rõ ràng giúp lập trình viên khám phá kiến trúc, đội nền tảng quản lý thay đổi và đội vận hành đánh giá tác động sự cố. Khi catalog có owner, nguồn gốc và vòng đời cho từng quan hệ, nó trở thành một bản đồ kiến trúc có thể sử dụng trong công việc hằng ngày thay vì một danh sách dịch vụ tĩnh.
+Trong CI hoặc ingestion pipeline có thể:
+
+1. Validate YAML, kind, schema, namespace/name và các quan hệ tham chiếu.
+2. Phát hiện relation trùng, tự phụ thuộc bất thường hoặc target chưa tồn tại.
+3. Kiểm tra owner, lifecycle và system liên quan.
+4. Phân biệt lỗi chặn (identity sai, policy vi phạm) và cảnh báo (edge chưa xác minh).
+5. Phát hiện thay đổi API hoặc resource quan trọng cần review của các owner liên quan.
+6. Báo cáo ingestion lỗi, telemetry thiếu và xung đột khai báo–quan sát.
+
+Không nên **tự động chặn mọi lần deploy** chỉ vì catalog thiếu một relation có độ tin cậy thấp. Đặt chính sách dựa trên độ quan trọng, bằng chứng, mức độ ảnh hưởng và đường xử lý exception rõ ràng.
+
+## 14. Lộ trình triển khai dependency modeling cho một platform team
+
+1. **Chọn use case ưu tiên.** Ví dụ: xác định owner và consumer khi thay đổi API checkout; tìm service có thể bị ảnh hưởng khi database production lỗi.
+2. **Chốt entity taxonomy.** Bắt đầu với Component, API, Resource, System và Group; quy ước canonical ID và namespace.
+3. **Chốt nghĩa của relation và chiều.** Công bố examples cho dependsOn, providesApis, consumesApis, partOf và ownedBy. Phân biệt cạnh khai báo, suy luận và quan sát.
+4. **Xây một graph nhỏ nhưng đầy đủ.** Chọn một system thật, đăng ký service, API và tài nguyên liên quan; xác minh owner và reference.
+5. **Tích hợp một nguồn tự động trước.** Ví dụ IaC cho database hoặc API registry cho hợp đồng; kèm provenance và timestamp.
+6. **Bổ sung runtime khi có nhu cầu.** Ghép tracing và inventory theo canonical ID, kiểm tra false positive/false negative trước khi dùng quyết định nhạy cảm.
+7. **Đưa vào golden path và workflow thay đổi.** Template sinh các relation đúng chuẩn; cập nhật relation khi cấp tài nguyên hoặc đổi API.
+8. **Đo task success.** Cho developer mới và SRE thực hiện tình huống thực tế: tìm provider, tìm consumer, xác định phạm vi ảnh hưởng; dùng phản hồi để cải thiện mô hình.
+
+Trong cấu trúc trách nhiệm, **platform team** sở hữu schema, ingestion, traversal, guardrail và trải nghiệm portal; **service owner** xác nhận phụ thuộc logic và hợp đồng; **nhóm vận hành** giúp đối chiếu dữ liệu runtime. Đồ thị có giá trị lâu dài khi quy trình cập nhật quan hệ là một phần tự nhiên của phát triển và triển khai.
+
+## 15. Bài tập thực hành
+
+**Bối cảnh:** Một tổ chức có web-checkout, checkout-api, pricing-api, fraud-api và order-worker. Web-checkout sử dụng checkout-public-api do checkout-api cung cấp. Checkout-api gọi pricing-api đồng bộ, ghi orders-db và phát sự kiện order-created lên event bus; order-worker đọc sự kiện rồi ghi reporting-db. Ở staging, fraud-api được bật để thử nghiệm; production chưa bật. Một số event consumer chưa có trace.
+
+**Yêu cầu:**
+
+1. Chọn Component, API và Resource cho mô hình, đưa ra canonical reference của từng entity quan trọng.
+2. Vẽ chiều của cạnh dependsOn, providesApi, consumesApi và cho biết quan hệ nào chỉ áp dụng staging.
+3. Xác định tại sao web-checkout không nhất thiết phải có dependsOn trực tiếp tới checkout-api khi đã có API contract.
+4. Nếu orders-db gặp sự cố ở production, liệt kê **ứng viên cần kiểm tra** và phân biệt phụ thuộc trực tiếp với gián tiếp.
+5. Thiết kế hai cách xác minh quan hệ tới event bus khi tracing không hiển thị mọi consumer.
+6. Đề xuất hai quy tắc CI và ba chỉ số để đánh giá chất lượng graph.
+
+**Gợi ý lời giải:** web-checkout consumesApi checkout-public-api; checkout-api providesApi cùng API; checkout-api dependsOn pricing-api, orders-db và event bus nếu luồng publish yêu cầu. Order-worker phụ thuộc vào event bus và reporting-db; nên phân biệt producer–consumer bằng API/event contract hoặc metadata mở rộng nếu cần phân tích propagation chính xác. Quan hệ với fraud-api cần scope **staging**, không đưa mặc định vào production. Khi orders-db lỗi, checkout-api là consumer trực tiếp; web-checkout có thể chịu ảnh hưởng gián tiếp thông qua API. Không xem order-worker chắc chắn bị ảnh hưởng nếu nó chỉ tiêu thụ sự kiện không cần orders-db trực tiếp. Có thể dùng IaC, cấu hình topic/subscription, broker metrics và owner review để bù cho tracing. Kiểm tra ref hợp lệ, owner và environment scope; đo ref validity, edge freshness và task success.
+
+## 16. Câu hỏi tự kiểm tra
+
+1. Với A dependsOn B, khi B ngừng hoạt động, cần duyệt theo chiều nào để tìm candidate dependents?
+2. Cùng thuộc System commerce có đủ kết luận hai Component gọi nhau không? Vì sao?
+3. Vì sao nên mô hình hóa API như thực thể riêng thay vì chỉ dùng URL endpoint?
+4. Khi nào cần phân biệt resource logic và database instance theo vùng/môi trường?
+5. Tại sao một dependency không xuất hiện trong tracing không chứng minh dependency đó không tồn tại?
+6. Quan hệ được phát hiện từ IaC có chứng minh ứng dụng thực sự đang sử dụng resource không?
+7. Thay đổi API có thể tác động tới nhóm nào, và metadata nào giúp liên lạc đúng người?
+8. Khi phát hiện chu trình A → B → C → A, cần kiểm tra những yếu tố nào trước khi kết luận đó là lỗi kiến trúc?
+9. Vì sao catalog không đủ cơ sở để tự động cho phép deploy hoặc xóa database?
+10. Nếu tỷ lệ relation hợp lệ 100% nhưng developer vẫn không tìm đúng dependency production, bạn sẽ xem lại khía cạnh nào?
+
+## Kết luận
+
+Mô hình hóa phụ thuộc giúp software catalog trở thành **bản đồ kiến trúc có ngữ nghĩa** thay vì một danh bạ tên service. Tách rõ Component, API, Resource, System và Group; ghi đúng **loại, chiều, phạm vi và nguồn bằng chứng của quan hệ** là nền tảng cho tìm kiếm, thay đổi an toàn và xử lý sự cố hiệu quả.
+
+Trong **Internal Developer Platform**, dependency graph kết nối **service catalog với template, self-service API, cấp tài nguyên, guardrail và vận hành nền tảng**. Một graph có giá trị cần vừa dễ tra cứu vừa có quy trình cập nhật và xác minh bền vững; mọi phân tích tác động phải nói rõ mức độ tin cậy và ngữ cảnh runtime trước khi được dùng làm cơ sở ra quyết định.

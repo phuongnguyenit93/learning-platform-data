@@ -1,470 +1,631 @@
 # Thiết kế trải nghiệm nhất quán giữa các kênh sử dụng
 
-Developer có thể tương tác với Internal Developer Platform (IDP) qua nhiều kênh: developer portal, command-line interface (CLI), IDE, API, pipeline CI/CD hoặc workflow GitOps. Mỗi kênh xuất hiện ở một thời điểm khác nhau trong công việc. Portal phù hợp để khám phá năng lực và xem tổng quan; CLI hữu ích khi cần thao tác nhanh hoặc tự động hóa; IDE đưa hướng dẫn và hành động tới gần mã nguồn; API cho phép tích hợp vào hệ thống khác; CI/CD và GitOps hỗ trợ các quy trình lặp lại.
+## 1. Vì sao tính nhất quán là yêu cầu sản phẩm của Internal Developer Platform?
 
-Nếu mỗi kênh được xây dựng như một sản phẩm độc lập, developer sẽ gặp những khác biệt khó hiểu: cùng một yêu cầu nhưng tên trường khác nhau, trạng thái không đồng nhất, quyền truy cập khác nhau, thông báo lỗi không thể đối chiếu hoặc kết quả hiển thị ở kênh này nhưng không tìm thấy ở kênh khác. Nhóm nền tảng cũng phải duy trì nhiều cách thực thi cùng một nghiệp vụ, làm tăng chi phí và rủi ro.
+Trong một **Internal Developer Platform (IDP)**, developer có thể khám phá dịch vụ từ portal, tạo resource qua CLI, tích hợp provisioning vào pipeline qua API và đề xuất thay đổi cấu hình qua Git. Nếu mỗi kênh dùng một tập thuật ngữ, giá trị mặc định, quyền truy cập và trạng thái khác nhau, người dùng phải học lại nền tảng mỗi lần đổi công cụ. Kết quả là tăng thời gian chờ, tăng ticket hỗ trợ và làm giảm niềm tin vào lộ trình chuẩn (*golden path*).
 
-Thiết kế trải nghiệm nhất quán nghĩa là developer nhận được cùng một mô hình năng lực, quy tắc, trạng thái và kết quả khi sử dụng các kênh khác nhau. Mỗi kênh vẫn có thể trình bày và tương tác theo cách phù hợp với ngữ cảnh của nó. Portal có thể hướng dẫn từng bước, CLI có thể hỗ trợ lệnh ngắn gọn, API có thể cung cấp hợp đồng máy đọc được và IDE có thể gợi ý ngay trong lúc viết mã. Sự nhất quán nằm ở hành vi của nền tảng và cách người dùng hiểu kết quả, không nằm ở việc mọi giao diện phải giống hệt nhau.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, mục tiêu là thiết kế IDP như **sản phẩm nội bộ**: giúp lập trình viên tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn; vận hành service catalog, template, self-service API, guardrail và đo trải nghiệm nhà phát triển. Bởi vậy, "giao diện tự phục vụ" phải thể hiện một sản phẩm thống nhất dù người dùng tương tác bằng nhiều công cụ.
 
-## Mục tiêu và nguyên tắc thiết kế
+**Tính nhất quán không có nghĩa là bốn giao diện phải giống nhau về hình thức.** Một terminal không nên bị ép mô phỏng biểu mẫu portal; một API không nên trả về đoạn văn dành cho người đọc. Điều cần đồng nhất là **ý nghĩa và hệ quả của thao tác**.
 
-Một trải nghiệm self-service đa kênh cần giúp developer:
+Ba lớp nhất quán cần phân biệt:
 
-- khám phá được năng lực và điều kiện sử dụng ở nơi họ đang làm việc;
-- thực hiện cùng một nghiệp vụ với tham số, quy tắc và kết quả nhất quán;
-- biết danh tính nào đang được dùng và hành động có được phép hay không;
-- theo dõi tiến trình của công việc dài hạn dù bắt đầu từ kênh nào;
-- hiểu lỗi, biết bước khắc phục và có thể tiếp tục mà không tạo thao tác trùng;
-- chuyển kênh khi cần mà không mất ngữ cảnh, định danh hoặc lịch sử công việc.
+1. **Nhất quán ngữ nghĩa:** cùng định nghĩa service, environment, owner, template, policy, quota, hành động và trạng thái.
+2. **Nhất quán hành vi:** cùng yêu cầu, cùng quyền và cùng điều kiện hệ thống sẽ được kiểm tra theo cùng quy tắc, tạo cùng loại kết quả và cùng dấu vết.
+3. **Nhất quán thông tin:** người dùng có thể tìm lại một service, request hoặc deployment từ bất kỳ kênh nào; thấy trạng thái và bước tiếp theo tương thích nhau, dù cách trình bày khác nhau.
 
-Các nguyên tắc cốt lõi:
+Ví dụ, một developer tạo service từ portal, sau đó theo dõi provisioning bằng CLI và xem PR do hệ thống tạo. Cả ba điểm chạm phải đề cập **cùng service ID và operation ID**, tránh gây cảm giác có ba yêu cầu khác nhau.
 
-1. **Một năng lực nền tảng, nhiều cách tiếp cận.** Các kênh gọi cùng một hợp đồng nghiệp vụ và cùng quy tắc xử lý.
-2. **Ngôn ngữ và trạng thái thống nhất.** Tên operation, resource, trạng thái, lỗi và kết quả có cùng ý nghĩa ở mọi kênh.
-3. **Thiết kế theo ngữ cảnh.** Mỗi kênh tối ưu cho công việc và mức độ tự động hóa khác nhau.
-4. **Danh tính và policy nhất quán.** Quyền được quyết định ở lớp nền tảng theo principal, resource và action; không phụ thuộc vào việc người dùng bấm nút hay chạy lệnh.
-5. **Theo dõi xuyên suốt.** Một job hoặc resource có định danh ổn định, liên kết được log, event và kết quả giữa các kênh.
-6. **Tương thích và có thể tiến hóa.** Thay đổi API, CLI và schema có phiên bản, thời gian chuyển đổi và hướng dẫn rõ.
+### Kết quả cần đạt sau bài học
 
-## Các kênh sử dụng và ngữ cảnh phù hợp
+- Mô hình hóa một thao tác tự phục vụ dùng chung cho portal, CLI, API và Git.
+- Thiết kế các quy ước thống nhất về tên, mặc định, validation, quyền, lỗi, trạng thái và điều hướng liên kênh.
+- Phân biệt **trạng thái mong muốn**, **trạng thái vận hành** và **trạng thái của một yêu cầu**.
+- Thiết kế hành trình chuyển kênh mà vẫn giữ ngữ cảnh và lịch sử.
+- Đo, kiểm thử và cải tiến trải nghiệm như một sản phẩm nội bộ.
 
-Không phải mọi thao tác đều cần xuất hiện ở mọi kênh. Hãy bắt đầu từ nhiệm vụ của developer, sau đó chọn kênh làm nhiệm vụ đó thuận tiện và an toàn nhất.
+## 2. Xác định "lời hứa" nhất quán cho người dùng
 
-| Kênh | Công việc phù hợp | Trải nghiệm cần ưu tiên |
+Một IDP nên công bố các kỳ vọng dễ kiểm chứng, thay vì chỉ nói "hỗ trợ cả portal lẫn CLI".
+
+| Lời hứa với developer | Hành vi có thể kiểm chứng |
+| --- | --- |
+| **Một danh tính tài nguyên** | Service `team-payments/payments-api` giữ nguyên ID trong catalog, API, CLI, deployment và liên kết PR |
+| **Một ngôn ngữ chung** | `owner`, `environment`, `templateVersion`, `READY` và `FAILED` có cùng định nghĩa, không đổi nghĩa theo kênh |
+| **Một tập chính sách** | User bị từ chối tạo resource production ở portal cũng bị từ chối khi dùng CLI/API với cùng danh tính và phạm vi |
+| **Một cách biết kết quả** | Tất cả kênh đều có thể truy vấn operation ID, xem nguyên nhân lỗi và bước cần làm |
+| **Không đánh mất hành trình** | Người dùng có thể khởi tạo yêu cầu ở portal, mở PR, chuyển sang CLI và quay lại portal mà vẫn tìm được cùng yêu cầu |
+| **Hành động dự đoán được** | Lệnh gửi lại khi timeout không vô tình cấp hai database; thay đổi có preview và quy tắc retry rõ ràng |
+| **Tài liệu có thể áp dụng** | Ví dụ từ catalog, hướng dẫn CLI và API dùng cùng schema, template và điều kiện tiên quyết |
+| **Thay đổi được truy vết** | Có thể trả lời ai yêu cầu, dùng kênh nào, policy nào được áp dụng, kết quả nào đã tạo và thay đổi nào đã triển khai |
+
+Mục tiêu thiết kế nên dựa vào **kết quả người dùng đạt được**. Số bước hay cách hiển thị có thể khác nhau vì mỗi kênh có ưu thế riêng.
+
+## 3. Mô hình miền chung: điều kiện tiên quyết cho trải nghiệm đa kênh
+
+Trước khi làm giao diện, nhóm platform cần thống nhất một số đối tượng cốt lõi:
+
+| Đối tượng | Ý nghĩa | Thuộc tính tối thiểu nên có |
 | --- | --- | --- |
-| Developer portal | Khám phá service catalog, template, tài liệu, quyền và trạng thái tổng quan | Tìm kiếm, hướng dẫn, biểu mẫu rõ ràng, giải thích policy, liên kết tới resource |
-| CLI | Tạo resource, kiểm tra trạng thái, xem log và tự động hóa thao tác lặp lại | Cú pháp dự đoán được, trợ giúp, output dễ đọc và chế độ JSON cho script |
-| IDE extension | Tạo hoặc liên kết service trong lúc phát triển, xem thông tin owner và template | Ngữ cảnh repository, gợi ý phù hợp, thao tác ít gián đoạn và phản hồi tại chỗ |
-| Platform API | Tích hợp portal, CLI, IDE, automation và hệ thống nội bộ | Schema ổn định, xác thực rõ ràng, error model nhất quán và tài liệu máy đọc được |
-| CI/CD | Thực hiện kiểm tra, build, deploy và tạo môi trường theo pipeline | Kết quả có cấu trúc, credential theo workload, retry an toàn và trace liên kết |
-| GitOps | Khai báo desired state, review thay đổi và đồng bộ tài nguyên | Diff rõ, trạng thái reconciliation, policy feedback và lịch sử thay đổi |
-| Chat hoặc workflow assistant | Tra cứu hướng dẫn, giải thích trạng thái hoặc khởi tạo yêu cầu có kiểm soát | Xác nhận rõ hành động, hiển thị nguồn dữ liệu, quyền và liên kết tới job/resource |
+| **Service** | Sản phẩm phần mềm mà một team sở hữu | `serviceId`, owner, repository, runtime, lifecycle, environments |
+| **Template/Golden Path** | Bộ mẫu và quy tắc tạo/cập nhật service theo chuẩn | `templateId`, `templateVersion`, inputs, defaults, compatibility, outputs |
+| **Environment** | Môi trường triển khai hoặc thử nghiệm | `environmentId`, service, policy tier, quota, TTL nếu có |
+| **Resource** | Tài nguyên platform cấp cho service | kind, ID, owner, environment, desired state, observed state |
+| **Change Request** | Ý định tạo, sửa, xóa hoặc triển khai | request ID, actor, target, input, policy evaluation, approval |
+| **Operation** | Tiến trình thực thi bất đồng bộ của một yêu cầu | operation ID, trạng thái, timestamps, log/event, lỗi, output |
+| **Approval/Review** | Quyết định cho phép một thay đổi có rủi ro | người/nhóm duyệt, lý do, trạng thái, scope, audit |
+| **Deployment** | Phiên bản thực sự triển khai tới môi trường | version/commit, target, rollout status, health, link quan sát |
 
-Chat hoặc assistant có thể giúp khám phá và điều hướng, nhưng không nên trở thành một kênh bí mật có quyền rộng hơn các kênh khác. Nếu một hành động tạo tài nguyên cần xác nhận, kiểm tra policy hoặc approval, yêu cầu đó vẫn áp dụng khi được khởi tạo từ chat.
+Đừng dùng cùng một từ "status" để chỉ ba khái niệm khác nhau:
 
-### Bản đồ nhiệm vụ theo kênh
+- **Trạng thái yêu cầu:** `WAITING_APPROVAL`, `QUEUED`, `RUNNING`, `SUCCEEDED` hoặc `FAILED`.
+- **Trạng thái mong muốn:** giá trị đã được duyệt trong repository cấu hình, ví dụ 3 replicas.
+- **Trạng thái thực tế:** số replicas và tình trạng sức khỏe đang được báo cáo bởi runtime, có thể chưa đồng bộ.
 
-Ví dụ, một developer cần tạo service HTTP mới:
+Một thao tác có thể `SUCCEEDED` vì manifest đã được cập nhật nhưng rollout vẫn `DEGRADED`. Nếu UX không nói rõ tiêu chí thành công, người dùng sẽ đưa ra quyết định sai. Vì thế, mỗi loại operation cần quy định chính xác điều kiện hoàn thành.
 
-| Bước | Portal | CLI | IDE | API / CI/CD |
-| --- | --- | --- | --- | --- |
-| Khám phá | Tìm template và đọc yêu cầu | `platform template list` | Gợi ý template theo loại project | Catalog API hoặc pipeline đọc metadata |
-| Cấu hình | Form có mô tả và validation | Flags hoặc file cấu hình | Wizard trong workspace | JSON/YAML theo schema |
-| Gửi yêu cầu | Nút tạo service | `platform service create` | Action tạo service | `POST /services` |
-| Theo dõi | Trang job và timeline | `platform job get` / `watch` | Panel trạng thái | `GET /jobs/{id}` hoặc event |
-| Nhận kết quả | Liên kết repository và môi trường | URL hoặc JSON output | Mở repository hoặc dashboard | Artifact và output có cấu trúc |
+### Quy tắc định danh
 
-Người dùng có thể bắt đầu trên portal, tiếp tục theo dõi bằng CLI hoặc nhận liên kết kết quả trong IDE. Các bước không cần lặp lại chỉ vì họ đổi kênh.
+Dùng **ID ổn định, không phụ thuộc kênh**. Tên hiển thị có thể thay đổi, ID kỹ thuật nên ổn định trong phạm vi được định nghĩa; ví dụ:
 
-## Tách trải nghiệm kênh khỏi logic nghiệp vụ
+~~~yaml
+service:
+  id: team-payments/payments-api
+  displayName: Payments API
+  owner: team-payments
+  repository: payments-api
+environment:
+  id: staging
+operation:
+  id: op-01JXYZ
+  action: resource.provision
+~~~
 
-Kiến trúc đa kênh nên đặt hợp đồng nền tảng và logic nghiệp vụ ở lớp dùng chung. Mỗi kênh chịu trách nhiệm trình bày, thu thập đầu vào và hiển thị kết quả theo ngữ cảnh. Nền tảng chịu trách nhiệm xác thực, phân quyền, validation, policy, orchestration, trạng thái và gọi hệ thống đích.
+Đường dẫn UI, câu lệnh CLI, API và commit/PR cần có cơ chế tra cứu theo những ID đó. Khi đổi tên service, duy trì chuyển hướng/alias trong phạm vi chính sách và tránh âm thầm tạo một đối tượng mới.
 
-```mermaid
-flowchart TB
-    subgraph Channels[Kenh tuong tac]
-      P[Developer Portal]
-      C[CLI]
-      I[IDE Extension]
-      A[Automation / CI-CD]
-      G[GitOps Controller]
-    end
-    subgraph Platform[Hop dong va logic dung chung]
-      API[Platform API]
-      ID[Identity and Authorization]
-      POL[Validation and Policy]
-      WF[Workflow and Job Service]
-      CAT[Catalog and Resource Model]
-      EVT[Events and Audit]
-    end
-    subgraph Targets[He thong dich]
-      SCM[Source Control]
-      K8S[Compute and Kubernetes]
-      DB[Database and Storage]
-      OBS[Observability]
-    end
-    P --> API
-    C --> API
-    I --> API
-    A --> API
-    G --> API
-    API --> ID
-    API --> POL
-    API --> CAT
-    API --> WF
-    WF --> SCM
-    WF --> K8S
-    WF --> DB
-    WF --> OBS
-    ID --> EVT
-    POL --> EVT
-    WF --> EVT
-```
+## 4. Kiến trúc tham chiếu: một lõi nghiệp vụ, nhiều cách sử dụng
 
-Các kênh không nên tự triển khai một bản sao của business rule. Ví dụ, nếu portal tự kiểm tra quota nhưng CLI không kiểm tra, hai người dùng có thể nhận kết quả khác nhau. Quy tắc quota cần được thực thi ở lớp API hoặc service nghiệp vụ; kênh có thể hiển thị quota còn lại trước khi gửi để cải thiện trải nghiệm.
+~~~mermaid
+flowchart TD
+    Portal["Developer Portal"] --> BFF["Portal adapter / BFF"]
+    CLI["CLI"] --> API["Platform API"]
+    Autom["Automation / CI"] --> API
+    BFF --> API
+    Git["Git + PR"] --> Checks["PR checks / GitOps adapter"]
+    Checks --> API
+    API --> Schema["Shared schema & validation"]
+    API --> Auth["Identity, permission & policy"]
+    API --> Workflow["Workflow / request orchestration"]
+    Workflow --> Provision["Provisioner / deployment adapter"]
+    Workflow --> Audit["Operation log / events / audit"]
+    Provision --> Runtime["Infrastructure / Runtime"]
+    Runtime --> Observed["Observed state"]
+    Audit --> Query["Status & discovery API"]
+    Observed --> Query
+    Query --> Portal
+    Query --> CLI
+    Query --> Autom
+    Query --> Checks
+~~~
 
-Tương tự, không để mỗi kênh tự quyết định trạng thái job. Job service là nguồn dữ liệu chuẩn. Portal, CLI và IDE chỉ chuyển trạng thái chuẩn thành cách trình bày phù hợp.
+Sơ đồ mô tả **trách nhiệm logic**, không quy định phải triển khai đúng từng khối thành một microservice. Các điểm quan trọng:
 
-## Xây dựng hợp đồng nghiệp vụ chung
+1. **Schema và validation chung:** frontend có thể kiểm tra sớm để người dùng sửa thuận tiện, nhưng backend vẫn quyết định tính hợp lệ.
+2. **Policy tại ranh giới tin cậy:** portal, CLI, CI và Git adapter đều gọi cùng lớp phân quyền; không được mặc định một kênh là "đáng tin" và bỏ kiểm soát.
+3. **Workflow thống nhất:** cùng kiểu yêu cầu đi vào cùng hệ thống điều phối, tạo operation có thể truy vấn được.
+4. **Nguồn trạng thái chung:** mọi kênh tra cùng nguồn dữ liệu hoặc projection đồng bộ có thông báo độ trễ.
+5. **Adapters giữ trách nhiệm trình bày:** portal có form/hướng dẫn, CLI có cờ và exit code, API có JSON, Git có diff và status check. Adapter không tự phát minh quy tắc nghiệp vụ.
 
-Hợp đồng nền tảng cần mô tả operation, resource, input, output, trạng thái, lỗi, quyền và các cam kết tương thích. Nó là nền tảng để portal, CLI, IDE và automation hoạt động giống nhau.
+Nếu một hành động buộc phải đi qua PR, backend có thể tiếp nhận "ý định thay đổi" rồi tạo PR thay vì áp dụng trực tiếp. UX cần công bố rõ điểm chuyển này.
 
-### Dùng tên và khái niệm ổn định
+## 5. Thiết kế một hợp đồng yêu cầu xuyên kênh
 
-Một khái niệm nên có một tên chuẩn trong API và tài liệu. Ví dụ, nếu nền tảng dùng `service`, không nên để portal gọi là “application”, CLI gọi là “component” và API gọi là “workload” khi cả ba cùng chỉ một thực thể. Nếu các khái niệm thực sự khác nhau, hãy định nghĩa mối quan hệ rõ ràng.
+Giả sử developer muốn cấp một PostgreSQL database cho `payments-api` ở staging. Hợp đồng yêu cầu minh họa:
 
-Nên thống nhất:
+~~~yaml
+apiVersion: platform.example.internal/v1
+kind: ResourceRequest
+metadata:
+  name: payments-db
+  serviceId: team-payments/payments-api
+spec:
+  action: create
+  environment: staging
+  resource:
+    kind: postgres
+    plan: small
+    storageGiB: 20
+  lifecycle:
+    managedBy: gitops
+~~~
 
-- tên resource và operation;
-- trường bắt buộc, trường tùy chọn, giá trị mặc định và đơn vị đo;
-- quy tắc đặt tên và định danh;
-- mô hình owner, project, environment và resource scope;
-- trạng thái và điều kiện chuyển trạng thái;
-- mã lỗi và hướng dẫn khắc phục;
-- quyền cần có và cách yêu cầu quyền;
-- thời hạn, giới hạn quota và hành vi retry.
+Tất cả tên miền, endpoint, cú pháp lệnh dưới đây chỉ dùng để minh họa thiết kế; chúng không đại diện cho hệ thống IDP đang chạy.
 
-### Ví dụ hợp đồng tạo service
+### Cùng tác vụ ở portal
 
-Một API minh họa có thể nhận cùng schema đầu vào bất kể request đến từ portal, CLI hay pipeline:
+Portal có thể mở theo đường **Service Catalog → Payments API → Resources → Add database**. Biểu mẫu sinh cùng mô hình yêu cầu; các lựa chọn plan và quota được đọc từ schema/template, không tự hardcode một tập khác. Trước khi gửi, portal hiển thị tài nguyên, environment, owner, thay đổi dự kiến và yêu cầu review nếu có.
 
-```http
-POST /v1/services
-Authorization: Bearer <access-token>
-Idempotency-Key: 2d5a8b4e-...
+Kết quả hiển thị:
+
+> Yêu cầu `op-01JXYZ` đã được ghi nhận. Vì tài nguyên staging được quản lý qua Git, nền tảng đã tạo PR để review. Mở trang trạng thái hoặc PR để theo dõi bước tiếp theo.
+
+Không hiển thị "Database đã sẵn sàng" chỉ vì API trả lời nhận yêu cầu.
+
+### Cùng tác vụ ở CLI
+
+~~~bash
+# Cú pháp minh họa
+idp resources plan --file payments-db.yaml
+idp resources create --file payments-db.yaml --output json
+idp operations get op-01JXYZ --output json
+~~~
+
+CLI cần truyền đúng dữ liệu như portal, trả về operation ID có thể dùng trong các kênh khác và có mã thoát nhất quán. Một CLI có thể cung cấp tùy chọn đợi tới trạng thái cuối, nhưng phải phân biệt timeout chờ của **client** với thất bại của **operation**: lệnh hết thời gian chờ không đồng nghĩa yêu cầu đã bị hủy.
+
+### Cùng tác vụ qua API
+
+~~~http
+POST /v1/resource-requests
+Authorization: Bearer <token>
+Idempotency-Key: team-payments-payments-db-staging-001
 Content-Type: application/json
-```
 
-```json
 {
-  "name": "ledger-api",
-  "project": "payments",
-  "template": {
-    "id": "http-service",
-    "version": "3.2.1"
+  "serviceId": "team-payments/payments-api",
+  "environment": "staging",
+  "resource": {
+    "kind": "postgres",
+    "plan": "small",
+    "storageGiB": 20
   },
-  "environment": "development",
-  "parameters": {
-    "runtime": "java",
-    "owner_team": "payments-platform"
-  }
+  "lifecycle": {"managedBy": "gitops"}
 }
-```
+~~~
 
-Nếu yêu cầu được ghi nhận bền vững, API có thể trả `202 Accepted` cùng định danh job:
+Phản hồi minh họa khi operation bất đồng bộ:
 
-```http
+~~~http
 HTTP/1.1 202 Accepted
-Location: /v1/jobs/job_01JABCDEF
-```
+Location: /v1/operations/op-01JXYZ
+Content-Type: application/json
 
-```json
 {
-  "job_id": "job_01JABCDEF",
-  "status": "QUEUED",
-  "status_url": "/v1/jobs/job_01JABCDEF",
-  "resource_url": null
-}
-```
-
-Đây là hợp đồng minh họa, không phải endpoint bắt buộc của mọi IDP. Điều quan trọng là các kênh hiểu cùng một ý nghĩa: `202` xác nhận nền tảng đã nhận yêu cầu để xử lý; nó chưa khẳng định service đã được tạo xong.
-
-### Ví dụ cùng operation qua ba kênh
-
-Portal gửi payload tương đương khi người dùng hoàn tất form. CLI có thể cung cấp lệnh:
-
-```bash
-platform service create \
-  --name ledger-api \
-  --project payments \
-  --template http-service@3.2.1 \
-  --environment development
-```
-
-Để automation sử dụng an toàn, CLI nên hỗ trợ output JSON:
-
-```bash
-platform service create \
-  --name ledger-api \
-  --project payments \
-  --template http-service@3.2.1 \
-  --environment development \
-  --output json
-```
-
-```json
-{
-  "job_id": "job_01JABCDEF",
-  "status": "QUEUED",
-  "status_url": "/v1/jobs/job_01JABCDEF"
-}
-```
-
-CLI có thể hỏi xác nhận trước khi tạo resource production hoặc khi tham số có chi phí. Trong chế độ automation, hành vi xác nhận cần được kiểm soát rõ bằng flags và policy; không được tự bỏ qua guardrail chỉ vì lệnh chạy trong pipeline.
-
-## Trạng thái, tiến trình và kết quả nhất quán
-
-Các thao tác provisioning và deployment thường kéo dài hơn một request HTTP. Vì vậy, các kênh cần chia sẻ cùng mô hình job và resource lifecycle.
-
-Một state model minh họa:
-
-| Trạng thái chuẩn | Ý nghĩa | Gợi ý hiển thị |
-| --- | --- | --- |
-| `QUEUED` | Đã nhận và đang chờ xử lý | Đã tiếp nhận, đang chờ worker |
-| `RUNNING` | Worker đang thực hiện | Đang tạo repository / cấp tài nguyên / triển khai |
-| `RETRY_WAIT` | Đang chờ thử lại sau lỗi tạm thời | Đang thử lại; hiển thị lý do đã chuẩn hóa |
-| `CANCEL_REQUESTED` | Đã nhận yêu cầu hủy, chưa xác nhận dừng | Đang xử lý yêu cầu hủy |
-| `SUCCEEDED` | Các bước bắt buộc đã hoàn tất | Hoàn tất, kèm resource URL và kết quả |
-| `FAILED` | Không thể hoàn tất theo chính sách retry | Thất bại, mã lỗi và hướng xử lý |
-| `CANCELLED` | Công việc đã dừng | Đã hủy, nêu tác động còn lại nếu có |
-| `EXPIRED` | Job đã quá hạn | Hết hạn, chỉ rõ cần gửi yêu cầu mới hay liên hệ hỗ trợ |
-
-Portal có thể hiển thị timeline trực quan. CLI có thể in trạng thái từng dòng hoặc dùng `--watch`. API trả trạng thái có cấu trúc. IDE có thể hiển thị notification và liên kết đến job. Dù cách trình bày khác nhau, trạng thái và thời điểm chuyển tiếp phải đến từ cùng nguồn dữ liệu.
-
-Không nên để mỗi kênh tự đặt thêm trạng thái riêng có vẻ giống trạng thái nghiệp vụ. Nếu cần trạng thái giao diện như “đang tải”, “đang đồng bộ dữ liệu” hoặc “đã đọc kết quả”, hãy phân biệt rõ đó là trạng thái trình bày, không phải trạng thái job chuẩn.
-
-### Theo dõi job và chuyển kênh
-
-Một job cần có ID ổn định, `status_url`, thời gian tạo, operation, resource scope, trạng thái hiện tại và kết quả được phép xem. Developer bắt đầu trên portal có thể sao chép job ID và dùng CLI:
-
-```bash
-platform job get job_01JABCDEF
-platform job watch job_01JABCDEF
-platform job logs job_01JABCDEF --follow
-```
-
-CLI không cần biết portal đã hiển thị trang nào. Nó chỉ cần định danh và hợp đồng job chuẩn. Ngược lại, portal có thể mở trực tiếp trang job từ một liên kết được tạo trong output của CLI hoặc pipeline.
-
-Các kênh cần xử lý timeout và mất kết nối hợp lý. Nếu lệnh CLI bị ngắt, job có thể vẫn chạy; lần tiếp theo người dùng phải tra cứu lại bằng job ID thay vì tạo job mới. Nếu client gửi lại request do không nhận được response, `Idempotency-Key` giúp tránh tạo service trùng.
-
-## Thiết kế lỗi và khả năng khôi phục thống nhất
-
-Một lỗi cần được biểu diễn sao cho người dùng hiểu điều gì đã xảy ra, hành động có thể tiếp tục hay không và cần làm gì tiếp theo. Mỗi kênh có thể trình bày khác nhau nhưng phải dùng cùng mã lỗi, phân loại và thông tin khắc phục.
-
-| Nhóm lỗi | Ví dụ | Hành vi chung |
-| --- | --- | --- |
-| Đầu vào không hợp lệ | Tên service sai, thiếu trường bắt buộc | Chỉ rõ trường và quy tắc; không tạo job |
-| Không được phép | Người dùng không có quyền trên project | Báo thiếu quyền và hướng dẫn yêu cầu quyền phù hợp |
-| Policy hoặc quota | Vượt quota hoặc vi phạm policy | Nêu policy/quota liên quan ở mức được phép tiết lộ |
-| Xung đột | Tên service đã tồn tại hoặc idempotency key dùng với payload khác | Trả resource hiện có hoặc chỉ rõ xung đột |
-| Tạm thời | API đích timeout, `429` hoặc `5xx` | Retry có giới hạn; hiển thị trạng thái chờ thử lại |
-| Hệ thống | Nền tảng không khả dụng hoặc lỗi nội bộ | Có correlation ID, thông tin trạng thái và hướng hỗ trợ |
-
-API có thể trả error envelope chuẩn:
-
-```json
-{
-  "error": {
-    "code": "QUOTA_EXCEEDED",
-    "message": "Project đã dùng hết quota cho loại tài nguyên này.",
-    "retryable": false,
-    "correlation_id": "corr_7f31...",
-    "details": {
-      "resource_type": "database",
-      "requested": 2,
-      "available": 0
-    },
-    "remediation_url": "/docs/platform/quotas"
+  "operationId": "op-01JXYZ",
+  "state": "WAITING_APPROVAL",
+  "target": "team-payments/payments-api",
+  "links": {
+    "self": "/v1/operations/op-01JXYZ",
+    "portal": "/services/team-payments/payments-api/operations/op-01JXYZ",
+    "review": "/reviews/review-123"
   }
 }
-```
+~~~
 
-Không đưa stack trace, token, tên secret hoặc thông tin nội bộ nhạy cảm vào lỗi công khai. Kênh trình bày thông báo thân thiện nhưng không được làm thay đổi ý nghĩa lỗi. Ví dụ, lỗi `QUOTA_EXCEEDED` không nên bị portal diễn giải thành lỗi mạng và hướng người dùng retry liên tục.
+Các đường dẫn là ví dụ tương đối để làm rõ mối liên hệ; khi triển khai thực tế, adapter cần trả URL hợp lệ theo cấu hình hệ thống và quyền người xem.
 
-### Hướng dẫn khắc phục theo ngữ cảnh
+### Cùng tác vụ qua Git
 
-Một thông báo hữu ích thường trả lời bốn câu hỏi:
+Đối với resource có trạng thái mong muốn được quản lý qua Git, người dùng có thể thêm manifest vào repository cấu hình và tạo PR. CI kiểm tra schema, quota và policy; sau merge, reconciler áp dụng. Nếu portal hay CLI tạo PR thay người dùng, PR cần mang liên kết ngược tới operation ID và service ID.
 
-1. Điều gì đã xảy ra?
-2. Công việc có được tạo hoặc thực thi một phần không?
-3. Người dùng có thể tự sửa, retry, hủy hay cần approval?
-4. Nếu cần hỗ trợ, cần cung cấp correlation ID nào?
+**Bất biến phải giữ:** một request hợp lệ có cùng đầu vào chuẩn hóa, cùng phiên bản policy và cùng trạng thái ban đầu sẽ dẫn đến cùng loại kiểm tra và kết quả, bất kể đường vào. Các khác biệt hợp lệ do thời điểm, phiên bản policy, danh tính hoặc trạng thái tài nguyên đã thay đổi phải được giải thích.
 
-Khi một workflow thất bại sau khi đã tạo một phần tài nguyên, các kênh phải thể hiện đúng trạng thái và kết quả từng phần. Không khuyến khích người dùng bấm tạo lại ngay nếu có nguy cơ tạo trùng. Hãy cung cấp job ID, trạng thái và hành động an toàn tiếp theo.
+## 6. Bộ quy ước thiết kế chung cho mọi kênh
 
-## Nhất quán về danh tính, quyền và policy
+Nên lập một **interaction contract** như hợp đồng sản phẩm, có chủ sở hữu và phiên bản. Những quy ước sau thường tạo ra phần lớn cảm nhận nhất quán:
 
-Portal, CLI, IDE và pipeline có thể dùng các cơ chế xác thực khác nhau, nhưng lớp nền tảng phải xác định được principal và workload identity đáng tin cậy. Không lấy tên người dùng, project hoặc role từ tham số client rồi mặc định rằng đó là danh tính đã xác thực.
-
-Các nguyên tắc:
-
-- Dùng OIDC, OAuth 2.0 hoặc cơ chế workload identity phù hợp với từng loại client; ưu tiên credential ngắn hạn.
-- Phân biệt user identity với workload identity của CI/CD hoặc GitOps controller.
-- Kiểm tra quyền trên từng action và resource ở lớp API/service nghiệp vụ.
-- Áp dụng cùng policy, quota và approval cho cùng một operation, bất kể kênh khởi tạo.
-- Hỗ trợ delegation hoặc on-behalf-of chỉ khi có mô hình rõ về người yêu cầu, workload thực thi và phạm vi được ủy quyền.
-- Ghi audit event gồm principal, channel, operation, resource, policy decision, thời điểm và correlation ID.
-- Không để CLI lưu token lâu dài không được bảo vệ hoặc ghi credential vào shell history, log và output pipeline.
-
-Việc biết kênh khởi tạo vẫn hữu ích cho audit và trải nghiệm, nhưng channel không thay thế quyền. Một request từ portal không mặc nhiên an toàn hơn request từ CLI; một pipeline không tự động có quyền production nếu workload identity chưa được cấp quyền đó.
-
-## Khám phá, tài liệu và hỗ trợ nhất quán
-
-Developer cần tìm thấy cùng một thông tin về service, template và năng lực dù đang ở portal, IDE hay terminal. Service catalog và metadata nên là nguồn chuẩn cho tên, owner, mô tả, trạng thái hỗ trợ, dependency, tài liệu, version và các liên kết liên quan.
-
-Một trang service detail trên portal có thể hiển thị:
-
-- mô tả và owner team;
-- loại service và template được khuyến nghị;
-- môi trường, dependency và trạng thái lifecycle;
-- tài liệu vận hành, dashboard và repository;
-- cách tạo, triển khai, nâng cấp hoặc yêu cầu hỗ trợ;
-- giới hạn, policy và điều kiện sử dụng.
-
-CLI có thể cung cấp `platform service describe ledger-api` với cùng thông tin dưới dạng bảng hoặc JSON. IDE có thể hiển thị owner và tài liệu trong workspace. Các kênh không cần sao chép toàn bộ nội dung portal; chúng cần liên kết tới nguồn chuẩn và thể hiện các thông tin thiết yếu cho nhiệm vụ hiện tại.
-
-Tài liệu hướng dẫn nên có một nội dung gốc có thể tái sử dụng, ví dụ OpenAPI cho API, schema cho template, tài liệu Markdown hoặc docs site. Tránh duy trì ba hướng dẫn độc lập cho portal, CLI và pipeline nếu chúng mô tả cùng một quy trình. Khi một API hoặc template thay đổi, các ví dụ và tài liệu ở mọi kênh cần được cập nhật cùng vòng phát hành.
-
-## Thiết kế khả năng tương thích và vòng đời API
-
-Khi nhiều kênh phụ thuộc cùng một API, thay đổi hợp đồng có thể ảnh hưởng tới portal, script của developer, IDE extension và pipeline đang chạy. Vì vậy, cần quản lý version và compatibility như một phần của trải nghiệm.
-
-Nên xác định:
-
-- quy tắc version cho API, CLI, template và event schema;
-- thay đổi nào là backward-compatible và thay đổi nào cần version mới;
-- thời gian hỗ trợ phiên bản cũ và chính sách deprecation;
-- cách thông báo breaking change và migration guide;
-- cách phát hiện client cũ qua telemetry mà không thu thập dữ liệu quá mức;
-- cách kiểm thử contract giữa server và các client được hỗ trợ.
-
-Thêm trường tùy chọn thường ít gây ảnh hưởng hơn đổi kiểu dữ liệu hoặc đổi nghĩa trường hiện có. Nếu đổi tên operation, cần có giai đoạn hỗ trợ tên cũ và cảnh báo deprecation. Không nên âm thầm đổi default vì CLI automation có thể phụ thuộc vào hành vi cũ.
-
-### Hỗ trợ cả người và máy
-
-API cần output có cấu trúc để máy xử lý. CLI nên có chế độ human-readable mặc định và `--output json` cho automation. Tránh yêu cầu script phải parse câu văn, màu sắc hoặc spinner trên terminal.
-
-Ví dụ:
-
-```bash
-# Dành cho developer đọc trực tiếp
-platform job get job_01JABCDEF
-
-# Dành cho pipeline xử lý bằng máy
-platform job get job_01JABCDEF --output json
-```
-
-Exit code cũng cần ổn định và được tài liệu hóa. Không dùng exit code `0` cho một job đã được tiếp nhận nhưng sau đó thất bại nếu command được thiết kế để chờ kết quả cuối cùng. Nếu command chỉ gửi job và trả về, hãy mô tả rõ rằng exit code `0` có nghĩa request đã được chấp nhận; người dùng phải kiểm tra job state để biết kết quả thực thi.
-
-## Khả năng tiếp cận và chất lượng tương tác
-
-Tính nhất quán cũng bao gồm khả năng sử dụng được với nhiều cách tương tác. Portal cần hỗ trợ bàn phím, focus rõ ràng, nhãn form dễ hiểu, thông báo lỗi gắn với trường và tương phản đủ. CLI cần trợ giúp, ví dụ, output có thể đọc bằng screen reader và không phụ thuộc vào màu để truyền đạt trạng thái. IDE extension cần tránh chiếm quyền điều khiển workspace hoặc tạo thông báo quá mức.
-
-Một số thực hành:
-
-- Dùng cùng thuật ngữ và cách giải thích giữa tài liệu, form, CLI help và lỗi API.
-- Phân biệt hành động chính, hành động nguy hiểm và hành động không thể hoàn tác.
-- Cho phép xem trước tham số hoặc diff trước khi áp dụng thay đổi có ảnh hưởng lớn.
-- Nêu rõ environment và resource scope trước khi chạy lệnh hoặc xác nhận.
-- Không chỉ dùng màu xanh/đỏ để thể hiện thành công/thất bại; kèm nhãn và mô tả.
-- Hiển thị tiến trình dài hạn và cho phép rời kênh mà job vẫn có thể được tra cứu.
-- Cung cấp đường dẫn tới tài liệu, hướng dẫn khắc phục và kênh hỗ trợ phù hợp.
-
-Với thao tác có tác động cao như xóa resource, thay đổi production hoặc cấp quyền, cần xác nhận theo mức rủi ro và policy. Xác nhận không nên là một hộp thoại hình thức; nó cần nêu rõ resource, environment, tác động và khả năng khôi phục.
-
-## Theo dõi trải nghiệm xuyên kênh
-
-Muốn biết trải nghiệm có nhất quán hay không, cần liên kết hành trình giữa các kênh. Dùng `job_id`, `resource_id`, `principal_id` ở dạng phù hợp, `channel`, `operation` và `correlation_id` để nối event, log và trace. Không dùng email hoặc thông tin cá nhân trực tiếp làm khóa analytics nếu một định danh giả danh có thể đáp ứng nhu cầu.
-
-Các chỉ số có thể theo dõi:
-
-| Nhóm | Chỉ số | Câu hỏi |
+| Thành phần | Quy ước chung | Cách thể hiện theo kênh |
 | --- | --- | --- |
-| Khả năng tiếp cận | Tỷ lệ operation có thể thực hiện ở các kênh được hỗ trợ | Developer có thể dùng kênh phù hợp với công việc không? |
-| Tính nhất quán | Chênh lệch success rate và error rate theo channel cho cùng operation | Cùng yêu cầu có cho kết quả tương đương không? |
-| Chuyển kênh | Tỷ lệ job được bắt đầu ở một kênh và tra cứu ở kênh khác | Người dùng có giữ được ngữ cảnh khi đổi kênh không? |
-| Hoàn thành | Tỷ lệ workflow hoàn tất, tỷ lệ abandon và retry | Người dùng có đạt kết quả không? |
-| Thời gian | p50/p95 từ submit tới hoàn tất theo operation và channel | Kênh hoặc bước nào tạo thêm độ trễ? |
-| Hỗ trợ | Ticket và manual intervention theo channel | Kênh nào khiến người dùng cần trợ giúp nhiều hơn? |
-| Chất lượng API | Tỷ lệ lỗi contract, client version và deprecation usage | Các client có tương thích với nền tảng không? |
+| **Tên và ID** | Một canonical ID, display name, owner, environment | Portal dùng nhãn dễ hiểu; CLI/API dùng ID ổn định; Git giữ ID trong manifest |
+| **Action** | Động từ domain: create, update, deploy, decommission | Nút portal, subcommand CLI, method API hoặc PR action |
+| **Input và defaults** | Một schema, enum, validation, default theo template version | Form được gợi ý, CLI có flags, API có JSON, Git có manifest |
+| **Plan/preview** | Cùng dữ liệu về diff, quota, tác động và policy | Bảng xem trước, stdout, response JSON hoặc PR check |
+| **Permissions** | Cùng identity, scope, RBAC/ABAC policy | Điều khiển hiển thị phù hợp nhưng backend luôn kiểm tra |
+| **Approval** | Cùng yêu cầu xét duyệt và trạng thái | Link review trong portal/CLI/API hoặc PR required checks |
+| **Operations** | Cùng mã, state machine, timestamps và outputs | Timeline, status command, polling/webhook hoặc PR status |
+| **Errors** | Cùng error code và hướng xử lý | Inline feedback, stderr/exit code, HTTP error, check/comment |
+| **Audit** | Cùng actor, hành động, target và correlation ID | Activity view, history command, API endpoint, commit/PR links |
+| **Help** | Cùng khái niệm và ví dụ được duy trì | Tooltips, `--help`, reference API hoặc README trong repo |
 
-Không nên kỳ vọng success rate giữa các kênh luôn bằng nhau nếu ngữ cảnh khác nhau. Một portal form có thể chặn lỗi đầu vào sớm; CLI automation có thể gửi nhiều request hơn và gặp nhiều lỗi quota. Cần so sánh cùng operation, cùng điều kiện và cùng loại người dùng, sau đó điều tra nguyên nhân chênh lệch.
+Không nhất thiết mọi kênh hỗ trợ mọi thao tác. Nếu Git không phù hợp cho xem log hoặc CLI chưa hỗ trợ một tác vụ cần nhiều lựa chọn, hệ thống có thể **dẫn sang kênh phù hợp** và truyền theo ID, đồng thời nói rõ giới hạn.
 
-### Phân tích hành trình chuyển kênh
+### Quy ước hiển thị dữ liệu
 
-Ví dụ, developer tìm template trên portal, tạo service bằng CLI và theo dõi job trong IDE. Nếu event có cùng job ID, nhóm platform có thể tái dựng hành trình:
+Cùng một giá trị cần có cùng **đơn vị và ý nghĩa**. Ví dụ memory `512Mi` là 512 mebibyte, không tự đổi sang `512MB` mà không làm rõ; thời gian hiển thị nên có múi giờ trong portal/CLI và timestamp chuẩn máy đọc được trong API. Một môi trường `production` không được đồng thời được gọi `prod` và `live` mà thiếu ánh xạ chính thức.
 
-```mermaid
+Mô tả quota, chi phí ước tính và trạng thái sức khỏe phải có nguồn và thời điểm cập nhật. Không dùng chữ "available" để mô tả quota còn lại ở một nơi nhưng lại có nghĩa resource đang chạy ở nơi khác.
+
+## 7. Trạng thái bất đồng bộ và thời gian: cùng sự thật, khác cách trình bày
+
+Provisioning có thể cần tạo repository, gọi cloud API, đợi approval, rollout ứng dụng và kiểm tra health. Những công việc này không hoàn thành trong một request HTTP hay một click.
+
+Một state machine tham chiếu:
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> RECEIVED
+    RECEIVED --> VALIDATING
+    VALIDATING --> REJECTED: Invalid / forbidden
+    VALIDATING --> WAITING_APPROVAL: Requires review
+    VALIDATING --> QUEUED: Allowed
+    WAITING_APPROVAL --> QUEUED: Approved
+    WAITING_APPROVAL --> REJECTED: Denied
+    QUEUED --> RUNNING
+    RUNNING --> SUCCEEDED: Completion criteria met
+    RUNNING --> FAILED: Operation failed
+    QUEUED --> CANCELLED: Cancelled when allowed
+    WAITING_APPROVAL --> CANCELLED: Cancelled when allowed
+    FAILED --> [*]
+    SUCCEEDED --> [*]
+    REJECTED --> [*]
+    CANCELLED --> [*]
+~~~
+
+Đây là mô hình mẫu; state machine thực cần chỉ rõ khả năng retry, rollback, partial failure, trạng thái chờ phụ thuộc và transition nào được phép.
+
+### Cấu trúc operation trả về
+
+~~~json
+{
+  "operationId": "op-01JXYZ",
+  "action": "resource.provision",
+  "target": "team-payments/payments-api",
+  "initiatedVia": "portal",
+  "initiatedBy": "developer@example.internal",
+  "state": "RUNNING",
+  "step": "waiting-for-database",
+  "createdAt": "2026-12-01T08:00:00Z",
+  "updatedAt": "2026-12-01T08:02:13Z",
+  "correlationId": "trace-xyz",
+  "links": {
+    "service": "/v1/services/team-payments/payments-api",
+    "review": "/reviews/review-123"
+  }
+}
+~~~
+
+Các giá trị trên chỉ là dữ liệu ví dụ. API nên công bố schema và tính ổn định của từng trường. Thông tin nội bộ như token, thông số bí mật hoặc stack trace nhạy cảm phải được lọc khỏi response và log hiển thị cho người dùng.
+
+### Ba mốc thành công khác nhau
+
+1. **Yêu cầu được tiếp nhận:** có operation ID, chưa bảo đảm có resource.
+2. **Thay đổi mong muốn được chấp nhận:** PR được merge hoặc request được phê duyệt; chưa bảo đảm hệ thống đã áp dụng.
+3. **Kết quả sẵn sàng sử dụng:** provisioner, reconciler và kiểm tra sức khỏe đạt tiêu chí đã công bố.
+
+Một operation nên có **completion contract** rõ ràng: `SUCCEEDED` chỉ khi đạt đúng mốc hứa với người dùng. Nếu operation chỉ đảm nhận tạo PR, phải gọi là "PR created" thay vì dùng từ "resource ready".
+
+### Dữ liệu đến chậm
+
+Trong hệ thống phân tán, portal, API status và Git check có thể cập nhật lệch nhau vài giây. Có thể chấp nhận **eventual consistency** nhưng không nên im lặng về độ trễ:
+
+- Trả `updatedAt` hoặc `observedAt` cho trạng thái, ghi rõ dữ liệu lần cuối được cập nhật khi nào.
+- Nêu nguồn trạng thái: "trạng thái thực từ Kubernetes" hoặc "trạng thái approval từ workflow".
+- Dùng cùng operation ID/correlation ID để đối chiếu.
+- Không cho người dùng dựa vào bản cache cũ để thực hiện hành động phá hủy; các thao tác phải kiểm tra lại điều kiện trên backend.
+- Thiết kế thông báo "đang đồng bộ", "chưa quan sát được trạng thái mới" khi cần.
+
+Đừng cố đảm bảo tính nhất quán tức thời ở nơi kiến trúc không hỗ trợ. Điều quan trọng là minh bạch và có cách truy vấn lại.
+
+## 8. Thiết kế lỗi, validation và hướng phục hồi dùng chung
+
+Một lỗi ở kênh nào cũng nên trả lời: **lỗi gì**, **vì sao xảy ra trong ngữ cảnh này**, **người dùng nên làm gì** và **cách tìm hỗ trợ nếu không tự giải quyết được**.
+
+Ví dụ backend dùng mã lỗi domain ổn định:
+
+~~~json
+{
+  "code": "RESOURCE_QUOTA_EXCEEDED",
+  "message": "Storage quota for team-payments in staging was exceeded.",
+  "target": "team-payments/payments-api",
+  "field": "resource.storageGiB",
+  "retryable": false,
+  "operationId": "op-01JXYZ",
+  "remediation": {
+    "type": "reduce-resource-or-request-quota",
+    "documentation": "/docs/quotas"
+  }
+}
+~~~
+
+Cách thể hiện không cần giống hệt:
+
+- **Portal:** làm nổi bật trường storage, hiển thị mức còn lại nếu người dùng được quyền xem, đưa liên kết xin quota.
+- **CLI:** in mã lỗi và hướng khắc phục ra stderr; trả mã thoát khác 0; có tùy chọn JSON để script phân tích.
+- **API:** dùng HTTP status phù hợp cùng JSON code ổn định, ví dụ lỗi validation, quota hoặc xung đột.
+- **Git/PR:** status check báo rule bị vi phạm và vị trí manifest liên quan; không để reviewer phải đọc log CI dài mới thấy nguyên nhân.
+
+| Loại lỗi | Ví dụ | Hành động gợi ý |
+| --- | --- | --- |
+| **Không hợp lệ** | Tên service không đúng quy tắc; storage ngoài khoảng | Sửa trực tiếp giá trị được chỉ ra |
+| **Không đủ quyền** | Service khác owner; không được cập nhật production | Xem policy và đường yêu cầu quyền |
+| **Xung đột** | Service đã tồn tại; version đã thay đổi | Xem trạng thái mới, điều chỉnh hoặc thử lại với version phù hợp |
+| **Thiếu quota** | CPU/storage đã chạm giới hạn | Giảm yêu cầu hoặc xin quota |
+| **Phụ thuộc chưa sẵn sàng** | Cluster chưa đáp ứng hoặc approval đang chờ | Theo dõi operation; không tạo request trùng |
+| **Lỗi tạm thời** | Hệ thống provisioning gián đoạn | Retry có kiểm soát, dùng cùng idempotency key khi phù hợp |
+| **Lỗi một phần** | Repo tạo xong nhưng pipeline thất bại | Xem bước thất bại, tài nguyên đã tạo, retry/cleanup |
+| **Thời gian chờ client** | Lệnh CLI ngừng đợi nhưng backend đang chạy | Tra operation ID trước khi gửi lại |
+
+**Tránh lỗi "vui lòng thử lại" không có ngữ cảnh.** Với tác vụ có thể tạo tiền hoặc resource, retry mù quáng dễ gây trùng lặp. Nên có idempotency key, operation ID và quy tắc thời hạn lưu kết quả cho idempotent request.
+
+## 9. Nhất quán quyền truy cập và chính sách bảo vệ
+
+Một lỗi phổ biến là portal ẩn nút "Deploy production" trong khi API vẫn cho phép cùng người dùng gọi trực tiếp. Điều này làm trải nghiệm vừa khó hiểu vừa mất an toàn.
+
+Cách thiết kế:
+
+1. **Nhận diện actor chính xác:** người dùng đăng nhập SSO; automation dùng workload identity riêng và thông tin ủy quyền có phạm vi.
+2. **Thực thi policy tại backend:** quyền gắn với action, target, owner, environment và dữ liệu yêu cầu.
+3. **Hiển thị lý do được phép hoặc bị từ chối:** không tiết lộ thông tin nhạy cảm; cung cấp hướng khắc phục/đề nghị cấp quyền.
+4. **Áp dụng cùng mức bảo vệ trên mọi lối vào:** lint PR là kiểm tra sớm; controller vẫn xác thực quyền và policy khi thực thi.
+5. **Ghi audit có thể liên kết:** actor, channel, action, target, policy decision, approval, operation và kết quả.
+
+Ví dụ quy tắc: developer thuộc `team-payments` có quyền tạo database nhỏ ở `dev` trong quota. Thay đổi tương tự ở `production` cần PR được duyệt và phải đạt policy kiểm tra sao lưu. Portal có thể hướng dẫn mở PR; CLI/API trả yêu cầu review và review URL; Git hiển thị required checks. **Nội dung policy là một**, dù lộ trình sử dụng khác nhau.
+
+Policy và các giá trị mặc định có thể thay đổi theo thời gian. Nền tảng nên lưu **template version, policy version hoặc dấu vết của quyết định** vào audit để sau này giải thích vì sao hai yêu cầu gần giống nhau có kết quả khác nhau.
+
+## 10. Giữ ngữ cảnh khi chuyển giữa portal, CLI, API và Git
+
+Một hành trình thực tế hiếm khi nằm trong một màn hình. Do đó cần thiết kế các **điểm chuyển tiếp (handoff)** ngay từ đầu.
+
+### Nguyên tắc handoff
+
+- Mang theo **service ID, environment, resource ID và operation ID**, thay vì chỉ truyền tên hiển thị.
+- Cung cấp liên kết mở được bởi người có quyền: trang trạng thái, PR, dashboard, tài liệu, pipeline hoặc API reference.
+- Giữ input đã xác nhận dưới dạng manifest/export khi phù hợp; tránh buộc người dùng nhập lại thông tin.
+- Cung cấp lệnh CLI tương đương nhưng **không nhúng token** vào lệnh sao chép.
+- Hiển thị rõ bước tiếp theo và ai chịu trách nhiệm; ví dụ "đang chờ review của nhóm platform".
+- Nếu người dùng không có quyền xem liên kết đích, báo quyền truy cập cần thiết; không bỏ qua bước phân quyền.
+
+### Hành trình A — Khởi tạo từ portal, theo dõi bằng CLI
+
+~~~mermaid
 sequenceDiagram
-    actor Dev as Developer
+    participant Dev as Developer
     participant Portal
-    participant CLI
     participant API as Platform API
-    participant Job as Job Service
-    participant IDE
+    participant Ops as Workflow
+    participant CLI
+    Dev->>Portal: Create service using template
+    Portal->>API: Submit canonical request
+    API->>Ops: Start operation
+    API-->>Portal: operationId and links
+    Portal-->>Dev: Show pending operation
+    Dev->>CLI: idp operations get <operation-id>
+    CLI->>API: Read operation status
+    API-->>CLI: Same operation and progress
+    CLI-->>Dev: RUNNING / SUCCEEDED or actionable error
+~~~
 
-    Dev->>Portal: Tìm template và xem điều kiện
-    Portal-->>Dev: Template ID và version
-    Dev->>CLI: platform service create
-    CLI->>API: POST /services
-    API->>Job: Tạo job
-    Job-->>API: job_id, QUEUED
-    API-->>CLI: 202 Accepted
-    Dev->>IDE: Mở trạng thái job
-    IDE->>API: GET /jobs/{job_id}
-    API-->>IDE: RUNNING / SUCCEEDED
-    IDE-->>Dev: Trạng thái và resource link
-```
+Tiêu chí thành công: người dùng không phải nhập lại template/owner; trang portal và CLI đồng thuận về operation ID và kết quả.
 
-Phân tích này giúp phát hiện trường hợp portal cung cấp template version cũ, CLI không chuyển đủ tham số hoặc IDE hiển thị trạng thái chậm hơn job service. Nó cũng cho biết nơi developer thường chuyển kênh để nhóm thiết kế luồng liền mạch hơn.
+### Hành trình B — API tạo yêu cầu, portal điều tra lỗi
 
-## Ví dụ triển khai theo từng giai đoạn
+1. CI gửi yêu cầu provisioning qua API với commit SHA, service ID và idempotency key.
+2. Backend trả operation ID; CI lưu ID cùng build.
+3. Nếu workflow thất bại, API báo error code, bước thất bại và link trạng thái.
+4. Developer mở portal từ liên kết trong CI, xem timeline, tài nguyên đã tạo và hướng retry/cleanup.
+5. Người có quyền thực hiện hành động khắc phục; hệ thống ghi liên hệ giữa operation cũ và operation retry.
 
-Một nhóm platform có thể bắt đầu với năng lực tạo service và mở rộng dần:
+Tiêu chí thành công: người điều tra không cần biết request bắt đầu từ API; cùng một bộ dữ liệu giải thích nguyên nhân.
 
-| Giai đoạn | Phạm vi | Kết quả cần xác nhận |
+### Hành trình C — Portal tạo PR, GitOps áp dụng cấu hình
+
+1. Developer yêu cầu tăng memory production trên portal.
+2. Portal hiển thị plan và tạo PR với manifest thay đổi, service ID, actor và operation/request ID.
+3. CI chạy schema/policy checks; reviewer có thẩm quyền phê duyệt.
+4. Sau merge, reconciler thực thi và gửi trạng thái về hệ thống operation.
+5. Portal/CLI cung cấp link tới PR, commit, rollout và observed state.
+
+Tiêu chí thành công: merge PR không bị hiển thị nhầm là "production đã chạy khỏe", và người dùng không cần tự dò commit để tìm trạng thái deployment.
+
+### Hành trình D — CLI khám phá service rồi chuyển portal để học sâu
+
+1. Developer gõ `idp services describe payments-api --team team-payments`.
+2. CLI trả owner, health, environments, repository, dashboard và portal URL.
+3. Developer mở portal từ link để xem sơ đồ dependency, runbook, chính sách và lịch sử.
+4. Sau khi đọc thông tin, developer có thể sao chép lệnh đúng để thực hiện tác vụ.
+
+Tiêu chí thành công: CLI và portal không thể hiện owner, môi trường hay link tài liệu trái nhau.
+
+## 11. Nguồn sự thật và đồng bộ dữ liệu: nhất quán không có nghĩa cùng một database
+
+Không nhất thiết lưu mọi thứ trong một hệ thống. Cần rõ **thực thể nào được sở hữu bởi hệ thống nào** và cách hợp nhất dữ liệu khi hiển thị.
+
+| Loại thông tin | Nguồn sự thật thường phù hợp | Hiển thị ở các kênh |
 | --- | --- | --- |
-| 1. Chuẩn hóa nghiệp vụ | Định nghĩa service, template, create operation, job state và error model | Có hợp đồng được review và ví dụ request/response |
-| 2. Platform API | Xây API, auth, policy, job tracking, audit và idempotency | Một operation hoạt động qua API với trạng thái đáng tin cậy |
-| 3. Portal | Tạo form, catalog discovery, trang job và resource detail | Developer hoàn thành workflow từ đầu tới cuối qua portal |
-| 4. CLI | Bao operation chuẩn vào lệnh, help, JSON output và exit code | Cùng request tạo cùng loại job và kết quả như portal |
-| 5. IDE và CI/CD | Tích hợp context repository, pipeline và status link | Người dùng có thể bắt đầu hoặc theo dõi trong ngữ cảnh làm việc |
-| 6. GitOps và mở rộng | Hỗ trợ khai báo desired state, reconciliation và nhiều loại resource | Các kênh dùng chung identity, policy, trạng thái và audit |
+| Catalog metadata, owner, link tài liệu | Catalog/metadata registry với quy trình cập nhật rõ ràng | Service detail trong portal, CLI/API discovery |
+| Template và schema | Template registry có phiên bản | Wizard, CLI validate, API schema, Git check |
+| Desired state của resource do GitOps quản lý | Git repository được chỉ định | Diff/PR, portal desired state, API resource intent |
+| Actual state và health | Cloud control plane, cluster, deployment/observability | Runtime status, metrics, CLI describe |
+| Request/operation và approval | Workflow/audit store | Timeline, CLI operations, API, Git checks |
+| Danh tính và quyền | Identity provider và policy engine | Quyền thao tác và các thông báo từ chối |
+| Secret | Secret manager | Chỉ hiển thị tham chiếu và trạng thái quyền, không đưa plaintext vào kênh |
 
-Không cần chờ mọi kênh hoàn thiện mới đưa một năng lực vào sử dụng. Tuy nhiên, ngay từ đầu nên xác định hợp đồng và mô hình trạng thái đủ ổn định để kênh tiếp theo có thể tái sử dụng.
+Một portal có thể tổng hợp dữ liệu từ nhiều hệ thống và làm cache. Khi này cần quy định **độ mới, nguồn, xử lý mất kết nối và dấu hiệu không chắc chắn**. Ví dụ, nếu không lấy được runtime health, hiển thị "không truy vấn được trạng thái hiện tại" thay vì coi service khỏe hoặc chết.
 
-## Kiểm thử tính nhất quán
+Với các trường do Git sở hữu, API write có thể tạo PR thay vì ghi trực tiếp vào runtime. Nếu thực hiện thao tác khẩn cấp ngoài Git, phải có cơ chế ghi nhận drift, hợp thức hóa hoặc khôi phục tùy policy. Mọi kênh cần nói rõ cách xử lý đó.
 
-Kiểm thử đa kênh cần xác minh cả hợp đồng lẫn trải nghiệm. Một bộ kiểm tra hữu ích có thể gồm:
+## 12. Service catalog và tài liệu: lớp điều hướng chung
 
-- **Contract tests:** portal, CLI và automation gửi request hợp lệ theo cùng schema; server trả cùng error code và resource/job model.
-- **Policy tests:** cùng principal, action và resource phải nhận cùng quyết định policy dù request đến từ kênh khác nhau.
-- **Lifecycle tests:** trạng thái job và resource được phản ánh nhất quán qua API, portal, CLI và IDE.
-- **Idempotency tests:** gửi lại request sau timeout không tạo resource hoặc job trùng ngoài dự kiến.
-- **Compatibility tests:** client cũ hoạt động trong thời gian hỗ trợ và nhận cảnh báo deprecation phù hợp.
-- **Accessibility tests:** thao tác chính có thể thực hiện bằng bàn phím và output có thể đọc, hiểu mà không phụ thuộc màu sắc.
-- **Journey tests:** developer có thể bắt đầu ở kênh này và tiếp tục ở kênh khác bằng cùng định danh.
+Nhất quán không chỉ xảy ra khi người dùng gửi yêu cầu. Nhiều vấn đề phát sinh trước đó, khi developer không biết service nào có sẵn hoặc template nào được hỗ trợ.
 
-Ví dụ, một scenario end-to-end có thể kiểm tra: tạo service từ portal, lấy job ID, truy vấn cùng job bằng CLI, xem resource link trong IDE và xác nhận audit event ghi nhận đúng principal cùng channel khởi tạo. Scenario cần chạy trên môi trường thử nghiệm với dữ liệu giả, không dùng credential production trong test.
+Một **service detail** nên cho phép tìm nhanh:
 
-## Những lỗi thiết kế thường gặp
+- Tên, canonical ID, mục đích, owner và đầu mối hỗ trợ.
+- Repository, template/version, môi trường và trạng thái vòng đời.
+- Tài nguyên phụ thuộc, deployment/pipeline, dashboard, logs, traces, runbook.
+- Cách tạo, sửa, deploy, rollback và decommission bằng các kênh được hỗ trợ.
+- Giới hạn quota, yêu cầu policy và loại approval có thể phát sinh.
+- Lịch sử thao tác gần đây và đường dẫn tới request đang xử lý.
 
-| Lỗi | Hệ quả | Cách cải thiện |
+Thay vì duy trì bốn bộ hướng dẫn độc lập, có thể quản lý **một nguồn tài liệu domain** rồi xuất các ví dụ riêng cho portal, CLI, API và Git. Ví dụ schema template dùng để sinh field description trong portal, reference JSON trong API, help text cho CLI và validation trong PR.
+
+Tuy nhiên, nội dung hướng dẫn vẫn cần viết theo thói quen từng kênh: CLI cần ví dụ có thể sao chép; API cần request/response, error code và phiên bản; Git cần ví dụ manifest, rule review và ý nghĩa status checks; portal cần giải thích lựa chọn và bước tiếp theo.
+
+### Nhất quán trong từ ngữ và trợ năng
+
+Dùng cùng từ chỉ hành động nhưng diễn đạt phù hợp ngữ cảnh. Ví dụ, **"Yêu cầu triển khai"** là hành động khởi tạo; **"Triển khai thành công"** là kết quả cuối. Tránh gọi cả hai là "Deploy done".
+
+Portal nên hỗ trợ bàn phím, nhãn trường nhập dễ hiểu, thông báo trạng thái cho công nghệ hỗ trợ và độ tương phản thích hợp. CLI nên cung cấp output văn bản có thể đọc và chế độ không màu khi cần; tránh chỉ phân biệt trạng thái bằng màu xanh/đỏ. API có schema máy đọc được để tích hợp có thể xây trải nghiệm tiếp cận phù hợp.
+
+Nếu hỗ trợ nhiều ngôn ngữ, chỉ **thông điệp hiển thị** được dịch; mã lỗi, field names và canonical IDs cần ổn định cho máy và người dùng kỹ thuật.
+
+## 13. Nhất quán vòng đời thay đổi: từ preview tới phục hồi
+
+Đối với các hành động rủi ro cao, "bấm gửi được" chưa phải trải nghiệm hoàn chỉnh. Nên thiết kế cùng một mạch kiểm soát cho mọi kênh:
+
+~~~mermaid
+flowchart LR
+    Intent["Mô tả ý định"] --> Preview["Validate + Plan"]
+    Preview --> Review["Policy + Review nếu cần"]
+    Review --> Execute["Apply / Reconcile"]
+    Execute --> Verify["Verify health + outcome"]
+    Verify --> Record["Audit + Operation links"]
+    Verify --> Recover["Rollback / Repair nếu lỗi"]
+    Recover --> Record
+~~~
+
+### Preview có ý nghĩa
+
+Preview nên cho biết: resource nào bị thêm/sửa/xóa, mức ảnh hưởng, giá trị mặc định đã áp dụng, policy có thể chặn, quota/cost ước tính nếu có, và mức độ chắc chắn của dự báo. Nếu nền tảng không dự báo được tác động ở giai đoạn plan, phải nêu giới hạn đó.
+
+### Retry và idempotency
+
+Khi mạng gián đoạn, người dùng có thể không biết yêu cầu đã được nhận chưa. API nên hỗ trợ cơ chế gửi lại an toàn cho thao tác tạo/sửa tốn tài nguyên; CLI và portal nên tái sử dụng operation nếu cùng submission chưa có kết quả rõ ràng. Git reconciler cũng cần thực thi idempotent và không tạo resource mới chỉ vì cùng một commit được reconcile nhiều lần.
+
+Idempotency key không phải "bùa" giải quyết mọi vấn đề: backend phải định nghĩa phạm vi của key, thời gian lưu, cách phát hiện key bị dùng với payload khác và cách trả lại kết quả trước đó.
+
+### Phục hồi và hủy
+
+Quy tắc "Cancel" phải nói rõ có thể hủy ở bước nào, hủy có dọn tài nguyên đã tạo không, mất bao lâu và kết quả là gì. "Rollback" của deployment khác với việc xóa resource. Một số resource dữ liệu cần yêu cầu sao lưu hoặc giữ lại theo chính sách; không được hứa hoàn nguyên tức thì cho mọi operation.
+
+Trong mọi tình huống, portal, CLI, API và Git cần chỉ về **cùng quy tắc phục hồi** và cùng lịch sử vận hành.
+
+## 14. Thiết kế telemetry và đo trải nghiệm đa kênh
+
+Để biết nền tảng có nhất quán hay không, đừng chỉ đếm lượt truy cập portal hoặc số lệnh CLI. Cần quan sát **cùng một hành trình xuyên kênh**.
+
+Một sự kiện phân tích có thể dùng các trường:
+
+~~~json
+{
+  "event": "platform.operation.completed",
+  "operationId": "op-01JXYZ",
+  "requestType": "resource.provision",
+  "serviceId": "team-payments/payments-api",
+  "environment": "staging",
+  "entryChannel": "portal",
+  "finalChannel": "cli",
+  "templateVersion": "3.2.0",
+  "outcome": "SUCCEEDED",
+  "durationMs": 83000,
+  "approvalWaitMs": 20000
+}
+~~~
+
+Đây là ví dụ đo lường, không phải schema bắt buộc. Không ghi credential, bí mật, dữ liệu cá nhân không cần thiết hoặc nội dung nhạy cảm của payload. Những event phát sinh nhiều lần phải có cách chống đếm trùng theo operation ID và event ID.
+
+| Chỉ số | Định nghĩa đo gợi ý | Điều có thể học được |
 | --- | --- | --- |
-| Mỗi kênh tự viết business rule | Quyền, validation và kết quả không đồng nhất | Đưa rule vào API/service nghiệp vụ dùng chung |
-| Cố làm mọi giao diện giống hệt nhau | Kênh không phù hợp ngữ cảnh, thao tác trở nên cồng kềnh | Giữ semantics chung, tối ưu presentation theo kênh |
-| API chỉ phục vụ portal | CLI, IDE và automation phải reverse-engineer hành vi | Thiết kế API như hợp đồng sản phẩm độc lập |
-| CLI chỉ có output dạng văn bản | Script dễ vỡ khi output thay đổi | Hỗ trợ JSON, exit code và schema ổn định |
-| Mỗi kênh tự quản lý trạng thái job | Người dùng thấy các trạng thái mâu thuẫn | Dùng job service làm nguồn dữ liệu chuẩn |
-| Quyền khác nhau theo kênh mà không có lý do | Tạo đường vòng hoặc đặc quyền ngoài ý muốn | Quyết định theo principal, action, resource và policy |
-| Không có idempotency | Retry từ client tạo resource trùng | Dùng idempotency key và operation an toàn khi chạy lại |
-| Tài liệu bị sao chép ở nhiều nơi | Nội dung nhanh lỗi thời và mâu thuẫn | Duy trì nguồn tài liệu chuẩn và liên kết từ từng kênh |
-| Không có correlation ID xuyên kênh | Khó điều tra job và hỗ trợ người dùng | Dùng job/resource ID và trace context chung |
-| Đo lượt dùng thay cho hoàn thành | Đánh giá sai chất lượng trải nghiệm | Đo completion, error, time, abandon và support |
+| **End-to-end completion rate** | Tỷ lệ hành trình hoàn tất đến tiêu chí READY/SUCCEEDED đã định nghĩa | Golden path có thực sự giúp developer hoàn thành? |
+| **Cross-channel continuation rate** | Tỷ lệ phiên bắt đầu kênh A rồi hoàn tất/điều tra thành công ở kênh B | Handoff có rõ ràng và hữu dụng? |
+| **Cross-channel status mismatch** | Số lần cùng operation được hiển thị trái nghĩa vượt ngưỡng độ trễ đã công bố | Trạng thái/nguồn dữ liệu có nhất quán? |
+| **Error comprehension / recovery** | Tỷ lệ lỗi được giải quyết mà không cần ticket; thời gian sửa lỗi | Thông báo có giúp developer tự phục hồi? |
+| **Duplicate submissions** | Số yêu cầu trùng do retry/click lại, phân theo kênh | Idempotency và phản hồi nhận yêu cầu có đủ tốt? |
+| **Time to first successful deploy** | Từ bắt đầu hành trình tạo service đến deploy đầu thành công | Trải nghiệm onboarding có hiệu quả? |
+| **Approval wait time** | Thời gian yêu cầu chờ review, theo policy/risk tier | Guardrail có gây tắc nghẽn không? |
+| **Developer satisfaction** | Khảo sát ngắn sau hành trình và phỏng vấn định tính | Người dùng hiểu và tin vào nền tảng ở mức nào? |
 
-## Checklist trước khi mở rộng một năng lực sang kênh mới
+Không xem việc chuyển kênh luôn là thành công hoặc thất bại. Có người chủ động dùng CLI sau khi khám phá trên portal; có người bị ép sang portal vì CLI thiếu tính năng. Cần phối hợp dữ liệu hành vi với phản hồi định tính để phân biệt hai trường hợp.
 
-Trước khi công bố operation qua portal, CLI, IDE hoặc automation, nhóm nền tảng nên xác nhận:
+### Đặt mục tiêu vận hành hữu ích
 
-- operation, resource, schema, default và error code đã được định nghĩa;
-- API/service nghiệp vụ là nơi thực thi validation, policy và authorization;
-- mỗi kênh dùng đúng hợp đồng chung và không tự tạo business rule riêng;
-- trạng thái job/resource và kết quả được truy vấn từ nguồn dữ liệu chuẩn;
-- request có idempotency phù hợp và job có thể theo dõi sau khi client ngắt kết nối;
-- identity người dùng và workload được phân biệt, audit có principal và channel;
-- output có cấu trúc cho automation và thông báo dễ hiểu cho người dùng;
-- versioning, deprecation và migration được tài liệu hóa;
-- tài liệu, ví dụ và hướng dẫn khắc phục thống nhất;
-- hành trình chuyển kênh, khả năng tiếp cận và các chỉ số trải nghiệm đã được kiểm tra.
+Có thể đặt SLO nội bộ cho khả năng đọc trạng thái, thời gian phản hồi API, độ trễ đồng bộ event và tỷ lệ workflow hoàn tất. Mốc SLO nên xuất phát từ nhu cầu thực của nhóm developer, không lấy con số tùy ý làm "chuẩn". Công bố tình trạng nền tảng và thay đổi ảnh hưởng tới người dùng như cách vận hành một sản phẩm.
 
-Trải nghiệm đa kênh tốt giúp developer chọn cách tương tác phù hợp mà vẫn nhận được cùng một năng lực nền tảng. Khi portal, CLI, IDE, API và automation chia sẻ hợp đồng, policy, trạng thái và định danh, IDP trở nên dễ học, dễ tích hợp và dễ vận hành hơn. Nhóm nền tảng cũng có thể phát triển từng kênh theo nhu cầu mà không nhân bản logic nghiệp vụ hoặc làm phân mảnh trải nghiệm self-service.
+## 15. Kiểm thử tính nhất quán như một hợp đồng sản phẩm
+
+Ngoài unit test từng UI, cần kiểm tra một luồng ở nhiều kênh theo **cùng bộ tình huống**. Đây là dạng kiểm thử hợp đồng và end-to-end hợp lý cho IDP.
+
+### Ma trận nghiệm thu mẫu
+
+| Tình huống | Portal | CLI | API | Git |
+| --- | --- | --- | --- | --- |
+| Đầu vào hợp lệ, user có quyền | Hiện plan, gửi được | Plan/create được | Request được tiếp nhận | PR/check hợp lệ |
+| Owner hoặc environment không hợp lệ | Chỉ field cần sửa | Lỗi có field, exit code | Mã validation + field | Check chỉ dòng/field lỗi |
+| Không đủ quyền | Không thực hiện, có lý do | Bị chặn bằng cùng policy | Trả lỗi authorization | Required check/reconciler chặn |
+| Quota không đủ | Hiển thị quota và đường yêu cầu tăng | Thông báo khắc phục | Error code quota ổn định | Check nêu policy/quota |
+| Chờ approval | Hiển thị reviewer và link | Trả WAITING_APPROVAL + link | Có operation/review ID | PR cho thấy đang chờ |
+| Tác vụ bất đồng bộ | Theo dõi tiến trình | Query operation | Poll/event | Status check cập nhật |
+| Gửi lại cùng request | Không tạo resource trùng | Retry an toàn | Idempotency xử lý | Reconcile cùng commit an toàn |
+| Workflow thất bại một phần | Timeline và khắc phục | Chi tiết bước lỗi | Trạng thái và lỗi có cấu trúc | Check/PR link tới operation |
+| Kênh không hỗ trợ thao tác | Dẫn sang công cụ hỗ trợ | Help/link rõ ràng | Mô tả capability | README/check nêu hướng thực hiện |
+
+Bảng trên là **kỳ vọng về tính nhất quán ngữ nghĩa**; các trường hợp như Git chỉ đọc cấu hình khai báo hay một kênh không cung cấp thao tác tương tác thời gian thực cần được ghi ngoại lệ rõ ràng.
+
+### Ví dụ tiêu chí nghiệm thu có thể kiểm chứng
+
+**Given** một developer có quyền tạo database staging trong quota, **when** họ gửi cùng yêu cầu chuẩn hóa từ portal hoặc CLI, **then** nền tảng dùng cùng template/policy và trả về operation có thể tra cứu từ cả hai kênh.
+
+**Given** thao tác bị chặn vì quota, **when** gọi từ portal, CLI và API, **then** cả ba trả cùng domain error code `RESOURCE_QUOTA_EXCEEDED`, cùng nguyên nhân và cùng phương án xử lý; mỗi kênh trình bày theo định dạng phù hợp.
+
+**Given** PR production đã merge nhưng rollout đang thất bại, **when** xem ở portal hoặc CLI, **then** kết quả không được mô tả là "production healthy"; có link tới operation và tình trạng runtime.
+
+**Given** một request bị timeout phía client, **when** người dùng gửi lại cùng idempotency key và payload theo chính sách, **then** backend không tạo thêm resource trùng.
+
+Trong quá trình kiểm thử, nên có **contract tests cho schema, error codes, state transitions và permission decisions**, cùng số ít end-to-end tests cho các hành trình giá trị cao. Đồng thời kiểm tra sâu đặc tính riêng mỗi kênh: keyboard accessibility của portal, ổn định JSON/exit code của CLI, version compatibility của API và checks/reconciliation của Git.
+
+## 16. Cách triển khai theo từng bước
+
+Không cần làm lại toàn bộ giao diện trong một lần. Một lộ trình thực tế:
+
+1. **Chọn một hành trình chuẩn có tần suất cao:** ví dụ tạo service từ template hoặc cấp database cho staging. Ghi lại các kênh người dùng đang sử dụng và điểm đánh mất ngữ cảnh.
+2. **Chuẩn hóa domain và ID:** đặt canonical service ID, environment ID, operation ID, loại action và các trạng thái được công bố.
+3. **Định nghĩa hợp đồng schema và policy:** dùng chung validation, mặc định, quyền, quota, lỗi và phiên bản.
+4. **Xây operation/status API đáng tin cậy:** ghi audit, correlation, trạng thái bất đồng bộ và liên kết tới kết quả.
+5. **Làm hoàn chỉnh ít nhất một handoff:** ví dụ portal → PR → status portal, hoặc API → operation → CLI; kiểm tra người dùng có theo dõi được từ đầu tới cuối.
+6. **Mở rộng adapters theo nhu cầu:** thêm chức năng ở portal, CLI hoặc Git dựa trên hành trình thực, giữ nguyên contract.
+7. **Đo, quan sát và sửa khác biệt:** xử lý sai lệch trạng thái, lỗi thiếu hướng dẫn, thuật ngữ không nhất quán, tài liệu lỗi thời và các chỗ phải nhập lại dữ liệu.
+8. **Quản lý thay đổi có phiên bản:** khi schema/template/policy thay đổi, công bố tương thích và kế hoạch nâng cấp cho CLI, automation và manifest hiện có.
+
+Cần có **một nhóm chịu trách nhiệm trải nghiệm đầu cuối**, dù thành phần kỹ thuật do nhiều nhóm vận hành. Nếu portal team chỉ đo số click, API team chỉ đo latency và platform team chỉ đo số resource cấp được, rất dễ bỏ sót việc developer không hoàn thành hành trình.
+
+## 17. Bài tập tình huống: phát hiện và sửa sự không nhất quán
+
+Giả sử developer muốn tăng CPU cho `payments-api` ở production.
+
+- Portal báo request "thành công" ngay sau khi nhấn Submit.
+- CLI `idp services describe` vẫn hiển thị CPU cũ, không có dấu thời gian.
+- API trả `202 Accepted` và operation đang `WAITING_APPROVAL`.
+- PR mới được tạo, chưa có người duyệt.
+
+**Phân tích:** API và PR cho thấy hệ thống mới ghi nhận ý định và đang đợi review. Portal đang dùng nhầm "yêu cầu được tiếp nhận" thành "thay đổi đã áp dụng". CLI hiển thị observed/desired state mà không nêu thời điểm cập nhật nên người dùng không biết dữ liệu nào là đúng.
+
+**Thiết kế lại:**
+
+1. Sau Submit, portal hiển thị "Đã tạo yêu cầu", operation ID, trạng thái `WAITING_APPROVAL` và link PR.
+2. CLI trả CPU hiện tại kèm observed timestamp, desired CPU đang được đề xuất (nếu người dùng có quyền), operation ID liên quan và link PR.
+3. API giữ nguyên state machine và trả link có thể dùng cho portal/CLI.
+4. Sau merge, GitOps/rollout gửi cập nhật trạng thái; chỉ báo thành công khi completion contract được đáp ứng.
+5. Nếu review bị từ chối hoặc rollout lỗi, tất cả kênh hiển thị cùng nguyên nhân và hướng tiếp theo.
+
+Bài tập này minh họa tiêu chí quyết định: **người dùng có thể biết cùng một điều gì đang diễn ra, điều gì chưa diễn ra, và cần làm gì tiếp theo từ bất kỳ điểm chạm nào**.
+
+## 18. Checklist đánh giá trước khi công bố trải nghiệm đa kênh
+
+- [ ] Service, environment, resource, request và operation có canonical ID cùng mô hình domain.
+- [ ] Portal, CLI, API và Git dùng đúng phiên bản schema/template/policy áp dụng hoặc công bố khác biệt tương thích.
+- [ ] Quyền truy cập, quota, guardrail và approval được thực thi ở backend trên mọi đường vào.
+- [ ] Input validation, plan/diff và default có ý nghĩa thống nhất.
+- [ ] Operation có state machine, tiêu chí hoàn thành, idempotency/retry và lịch sử.
+- [ ] Trạng thái request, desired state và observed state được phân biệt rõ.
+- [ ] Mọi kênh có cách tìm lại operation, service, PR, deployment và tài liệu.
+- [ ] Lỗi có domain code, nguyên nhân và hướng khắc phục; không chỉ báo "thử lại".
+- [ ] Dữ liệu bất đồng bộ/cached có nguồn và mốc thời gian cập nhật khi cần.
+- [ ] Thay đổi phá vỡ tương thích có phiên bản, thông báo và lộ trình nâng cấp.
+- [ ] Có kiểm thử hành trình giữa các kênh và telemetry đủ để nhận diện điểm đứt gãy.
+- [ ] Có owner sản phẩm chịu trách nhiệm trải nghiệm từ yêu cầu đến kết quả.
+
+## 19. Tổng kết
+
+Trải nghiệm IDP nhất quán được xây từ **ngôn ngữ nghiệp vụ chung, hợp đồng yêu cầu và trạng thái chung, chính sách bảo vệ chung và khả năng giữ ngữ cảnh xuyên kênh**. Portal có thể tập trung vào khám phá và hướng dẫn; CLI tối ưu tốc độ thao tác; API phục vụ tích hợp; Git phục vụ review và thay đổi khai báo. Mỗi kênh khác nhau về cách tương tác nhưng cùng giải thích một hệ thống.
+
+Khi người dùng có thể bắt đầu ở một kênh, chuyển sang kênh khác, thấy đúng tiến trình, hiểu cùng một lý do lỗi và tiếp tục công việc không phải làm lại từ đầu, IDP mới thực sự hoạt động như **một sản phẩm nội bộ đáng tin cậy**.

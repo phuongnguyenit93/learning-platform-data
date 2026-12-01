@@ -1,702 +1,1036 @@
 # Cấp môi trường theo yêu cầu với mức cô lập và quota phù hợp
 
-Internal Developer Platform (IDP) giúp lập trình viên có môi trường phù hợp để phát triển, kiểm thử, xem trước thay đổi và vận hành dịch vụ. Một môi trường có thể bao gồm namespace, compute, network, database, storage, secret, DNS, quyền truy cập, cấu hình quan sát và những tài nguyên phụ trợ khác. Nếu mỗi lần tạo môi trường đều cần ticket và thao tác thủ công từ nhiều đội, thời gian chờ tăng lên, cấu hình giữa các môi trường dễ lệch nhau và tài nguyên thử nghiệm có thể bị bỏ quên.
-
-Cấp môi trường theo yêu cầu (on-demand environment provisioning) cho phép developer yêu cầu một môi trường từ portal, CLI hoặc API theo profile đã được chuẩn hóa. IDP xác thực người yêu cầu, kiểm tra mục đích, mức cô lập, quota và capacity; sau đó điều phối việc tạo tài nguyên, áp dụng policy, kết nối service catalog và quản lý vòng đời. Người dùng nhận được môi trường sẵn sàng cùng thông tin truy cập và thời hạn sử dụng.
+Một developer muốn kiểm tra pull request mới của **orders-api**. Để có môi trường tích hợp riêng, họ cần namespace, database, quyền truy cập, địa chỉ ứng dụng, dữ liệu kiểm thử và dashboard. Nếu mọi lần tạo môi trường đều phải nhờ nhiều nhóm hạ tầng thực hiện, thời gian chờ có thể dài hơn thời gian chạy kiểm thử. Nhưng nếu IDP cho phép bất kỳ ai tạo môi trường không giới hạn bằng một nút bấm, tổ chức sẽ đối mặt với **chi phí tăng không kiểm soát, tranh chấp tài nguyên, rò rỉ quyền và dữ liệu, cùng những môi trường bị bỏ quên**.
 
-Thiết kế tốt cần cân bằng ba yếu tố. Môi trường phải đủ cô lập để giới hạn ảnh hưởng giữa các nhóm và giữa dữ liệu; quota phải đủ rõ để kiểm soát chi phí và capacity; quy trình cấp phát và thu hồi phải tự động, có thể quan sát và khôi phục khi gặp lỗi. Cùng một nền tảng có thể cung cấp môi trường dùng chung cho phát triển, môi trường preview ngắn hạn, staging có dữ liệu kiểm thử và môi trường production được kiểm soát chặt hơn.
+Giải pháp không nằm ở việc chọn giữa “tất cả đều cần phê duyệt” và “ai cũng được tự tạo mọi thứ”. **Cấp môi trường theo yêu cầu (on-demand environment provisioning)** là khả năng để người dùng đã được ủy quyền khai báo mục đích, chọn một profile được hỗ trợ và tự nhận môi trường có thể sử dụng, trong những **giới hạn cô lập, quota, ngân sách và vòng đời rõ ràng**.
 
-## 1. Môi trường là gì trong IDP?
+Đây là một phần quan trọng của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**: xây Internal Developer Platform (IDP) như **sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai theo golden paths. Service catalog, software templates, self-service API, guardrails, observability và hoạt động vận hành nền tảng kết nối thành một trải nghiệm: từ **yêu cầu môi trường** tới **môi trường thực sự sẵn sàng**, rồi được **thu hồi an toàn** khi không còn cần.
 
-Môi trường là một phạm vi triển khai có cấu hình, tài nguyên, quyền và chính sách riêng để một dịch vụ hoặc một nhóm dịch vụ chạy cho một mục đích nhất định. Môi trường có thể là một namespace Kubernetes, một project cloud, một account riêng, một cluster, một tập tài nguyên dùng chung hoặc tổ hợp các thành phần đó.
+**Thông điệp chính:** self-service phải giảm thao tác phối hợp thủ công **mà không đẩy rủi ro chi phí, an toàn và độ tin cậy sang những nhóm khác**.
 
-Các loại môi trường thường gặp:
+## 1. “Cấp môi trường” nghĩa là cấp những gì?
 
-| Loại môi trường | Mục đích | Đặc điểm điển hình |
-|---|---|---|
-| Local | Phát triển trên máy cá nhân | Nhanh, chi phí thấp, thường dùng mock hoặc dịch vụ local |
-| Shared development | Tích hợp và phát triển chung | Nhiều developer cùng dùng, cần quota và quy tắc tránh xung đột |
-| Personal development | Không gian riêng cho developer hoặc nhóm nhỏ | Cô lập tốt hơn shared dev, vòng đời có thể kéo dài |
-| Preview environment | Kiểm thử thay đổi theo pull request hoặc branch | Tạo tự động, thời hạn ngắn, tự thu hồi khi hoàn tất |
-| Test/QA | Kiểm thử chức năng và tích hợp | Dữ liệu kiểm thử có kiểm soát, cấu hình tương đối ổn định |
-| Staging | Diễn tập gần với production | Cần parity về kiến trúc, policy và quy trình triển khai |
-| Production | Phục vụ người dùng thật | Quyền hạn, phê duyệt, độ tin cậy và kiểm soát thay đổi cao |
+Môi trường không chỉ là một namespace hay máy ảo. Đó là **ngữ cảnh logic** có mục đích, owner, ranh giới và chính sách, trong đó một hoặc nhiều service có thể được triển khai, kiểm thử và vận hành.
 
-Không phải mọi loại môi trường đều cần cùng mức cô lập. Một preview environment có thể chia sẻ cluster nhưng cần namespace, network policy và identity riêng. Production có thể cần cloud account hoặc project riêng, subnet riêng và quyền apply được phê duyệt.
+Ví dụ một **preview environment** cho pull request có thể cần:
 
-### 1.1. Môi trường khác với deployment
+1. Một environment ID ổn định gắn với service, team và pull request.
+2. Target thực thi như namespace, cloud project hoặc sandbox cluster.
+3. Quota CPU, RAM, storage, số workload và giới hạn tạo tài nguyên.
+4. Network policy, identity và permissions theo môi trường.
+5. Database/queue và dữ liệu giả hoặc bộ fixtures được quản lý.
+6. DNS/TLS hoặc endpoint truy cập theo quyền.
+7. Cấu hình và **secret references**, không phải mật khẩu ghi trong response.
+8. Deployment có artifact digest được truy vết, health và kết quả test.
+9. Logs, metrics, resource inventory, owner và liên kết vào service catalog.
+10. TTL và chính sách thu hồi khi PR đóng hoặc môi trường hết hạn.
 
-Deployment là một lần phát hành hoặc chạy phiên bản phần mềm vào một đích triển khai. Environment là phạm vi tồn tại lâu hơn, chứa cấu hình và tài nguyên mà nhiều deployment có thể sử dụng.
+**Cấp thành công** không đồng nghĩa một API đã nhận yêu cầu. Backend phải kiểm chứng các kết quả được cam kết, chẳng hạn network và identity đã áp dụng, database sẵn sàng, endpoint có thể truy cập theo quyền và tài nguyên được ghi inventory.
 
-Ví dụ, một staging environment có thể nhận nhiều deployment của order-service trong ngày. Mỗi deployment thay đổi phiên bản ứng dụng, còn database staging, network policy, DNS và quyền của môi trường vẫn giữ nguyên. Một preview environment có thể được tạo cho pull request cụ thể, nhận một hoặc vài deployment rồi bị thu hồi.
+### Phân biệt các đối tượng
 
-Phân biệt hai khái niệm giúp IDP tránh tạo lại toàn bộ hạ tầng mỗi lần phát hành và giúp quản lý vòng đời môi trường độc lập với vòng đời phiên bản ứng dụng.
+| Đối tượng | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| **Environment class** | Nhóm mục đích và policy chuẩn. | testing, development, preproduction. |
+| **Environment instance** | Môi trường logic cụ thể được cấp cho một yêu cầu. | orders-pr-217. |
+| **Environment profile** | Gói khả năng, mức cô lập, quota và lifecycle được hỗ trợ. | preview-small-shared. |
+| **Execution target** | Nơi tài nguyên thực sự chạy. | sandbox-cluster-a / namespace riêng. |
+| **Deployment** | Artifact và config đang triển khai vào một environment. | orders-api digest A trong orders-pr-217. |
+| **Resource binding** | Quan hệ service/environment với resource. | PostgreSQL test instance và workload identity. |
+| **Policy decision** | Kết quả xét quyền, quota, dữ liệu, chi phí, thời hạn. | Allow, deny hoặc requires approval. |
 
-## 2. Mô hình yêu cầu cấp môi trường
+Không gộp tất cả vào một trường environment = cluster. Một instance có thể chuyển execution target khi hạ tầng thay đổi mà vẫn giữ environment ID; một target có thể chứa nhiều environment instances với ranh giới phù hợp.
 
-Một yêu cầu tốt mô tả ý định và ràng buộc của developer, không buộc họ tự chọn từng tài nguyên hạ tầng. IDP dùng thông tin đó để ánh xạ sang profile, quota, policy và workflow phù hợp.
+## 2. Bắt đầu từ những hành trình có nhu cầu thật
 
-Các trường yêu cầu thường gồm:
+Trước khi thiết kế API, Platform Engineering cần hiểu **vì sao người dùng muốn tạo môi trường**. Các hành trình khác nhau có profile rủi ro và tài nguyên khác nhau.
 
-- Service hoặc system cần môi trường.
-- Người hoặc nhóm yêu cầu và owner chịu trách nhiệm.
-- Mục đích: development, preview, test, QA, staging hoặc production.
-- Branch, pull request hoặc phiên bản ứng dụng liên quan nếu có.
-- Profile môi trường và mức cô lập mong muốn.
-- Region, network zone hoặc yêu cầu vị trí dữ liệu.
-- Dung lượng compute, storage, database và các capability cần thiết.
-- Phân loại dữ liệu và nguồn dữ liệu khởi tạo.
-- Thời hạn sử dụng hoặc ngày hết hạn dự kiến.
-- Người dùng, workload hoặc nhóm cần quyền truy cập.
+| Hành trình | Kết quả người dùng muốn | Mức độ tồn tại và sử dụng |
+| --- | --- | --- |
+| **Developer sandbox** | Chạy và debug tính năng độc lập. | Có thể theo cá nhân, vài giờ hoặc vài ngày. |
+| **PR preview** | Có endpoint và dữ liệu test gắn với một PR cụ thể. | Ephemeral; thường dọn khi PR đóng hoặc TTL hết. |
+| **Integration testing** | Kiểm tra giao tiếp thật giữa service/database/queue. | Có thể tạo theo test run hoặc dùng môi trường chia sẻ được reset. |
+| **Performance/load testing** | Đánh giá hiệu năng và sức chứa. | Tài nguyên cao, cần đặt lịch và tránh noisy neighbor. |
+| **Demo/UAT** | Trình diễn hoặc nghiệm thu với dữ liệu kiểm soát. | Thời hạn và nhóm truy cập được xác định. |
+| **Preproduction** | Xác minh release candidate trong điều kiện quan trọng gần production. | Thường ổn định hơn, quản lý thay đổi và dữ liệu cẩn thận hơn. |
+| **Production footprint** | Phục vụ người dùng thật theo SLO/kiểm soát. | Dài hạn, phê duyệt/risk controls theo chính sách. |
 
-Không nên để người dùng tự do nhập mọi thông số provider. Portal có thể hiển thị profile dễ hiểu như preview-small, team-dev-standard hoặc staging-isolated; IDP quản lý cấu hình chi tiết, giới hạn và phiên bản của từng profile.
+Một platform không cần cung cấp tất cả ngay. **PR preview với gói nhỏ, dữ liệu giả và TTL rõ** thường là ứng viên pilot tốt nếu việc tạo môi trường hiện gây nhiều ticket; ngược lại, nếu nhu cầu cấp isolated production accounts có rủi ro cao, không nên bắt đầu bằng quyền admin tự động vô hạn.
 
-### 2.1. Ví dụ request
+### “Tạo môi trường” và “deploy vào môi trường” là hai hành động
 
-~~~yaml
-apiVersion: platform.example/v1
-kind: EnvironmentRequest
-metadata:
-  requestId: req-01J9ENV204
-spec:
-  serviceId: svc-order
-  ownerTeamId: team-commerce
-  purpose: preview
-  source:
-    repository: commerce/order-service
-    pullRequest: 482
-    revision: 8f31a7c
-  profile: preview-standard
-  isolation:
-    level: namespace
-    networkZone: preview
-  data:
-    classification: synthetic
-    seedProfile: order-test-data-v3
-  capacity:
-    cpu: "2"
-    memory: 4Gi
-    storage: 20Gi
-  lifecycle:
-    ttl: 24h
-    renewAllowed: false
-~~~
+Environment có thể tồn tại độc lập với một bản ứng dụng cụ thể. Cần phân biệt:
 
-Đây là ví dụ minh họa hợp đồng yêu cầu. Schema thực tế cần quy định đơn vị, giá trị hợp lệ, quyền được chọn profile, cách kiểm tra repository và cách xác định owner. Người dùng không được tự nâng isolation level hoặc quota vượt quyền chỉ bằng cách sửa payload.
+- **Provision environment:** tạo ngữ cảnh, quyền, quota, hạ tầng và tài nguyên cần thiết.
+- **Deploy workload:** đưa một artifact và cấu hình ứng dụng vào environment đã đủ điều kiện.
+- **Update environment:** thay đổi profile, quota, tài nguyên hoặc policy theo hợp đồng.
+- **Decommission environment:** kết thúc vòng đời, thu hồi và kiểm tra dữ liệu/phụ thuộc.
 
-## 3. Profile môi trường và mức cô lập
+Với golden path, developer có thể nhìn thấy một thao tác đầu-cuối, nhưng hệ thống cần các trạng thái và ownership riêng cho từng phần.
 
-Environment profile là mẫu cấu hình được nền tảng quản lý. Profile đóng gói lựa chọn về tài nguyên, policy, network, identity, dữ liệu, quan sát và vòng đời. Developer chọn theo mục đích, còn IDP chịu trách nhiệm giữ profile đúng chuẩn và có version.
+## 3. Cấu trúc sản phẩm: lựa chọn profile thay vì hàng chục tham số cloud
 
-Ví dụ profile:
+Nếu self-service yêu cầu developer điền mọi trường về VPC, IAM role, instance class, subnet, scheduler, storage, encryption và monitoring, gánh nặng nhận thức chỉ chuyển từ đội hạ tầng sang người dùng.
 
-| Profile | Đối tượng | Cô lập | Quota tham khảo | Vòng đời |
-|---|---|---|---|---|
-| preview-small | Pull request nhỏ | Namespace, network policy riêng | CPU 2, RAM 4 GiB, storage 20 GiB | 24 giờ |
-| preview-large | Pull request cần integration test | Namespace và resource quota riêng | CPU 8, RAM 16 GiB, storage 100 GiB | 48 giờ |
-| team-dev | Nhóm phát triển | Namespace theo team, service account riêng | Theo quota team | Có thể gia hạn |
-| test-isolated | Kiểm thử dữ liệu nhạy cảm giả lập | Project hoặc cluster boundary riêng | Theo test plan | Theo lịch kiểm thử |
-| staging-isolated | Diễn tập trước production | Network zone và identity riêng | Theo service tier | Dài hạn, có owner |
-| production | Dịch vụ thật | Account/project và network boundary theo policy | Theo capacity plan | Quản lý thay đổi chặt |
+Một **environment profile** là tập mặc định đã được kiểm thử, kết hợp **isolation tier + quota plan + policy + lifecycle** cho một lớp nhu cầu.
 
-Các con số trên chỉ là ví dụ để minh họa cách profile biểu diễn giới hạn. IDP cần đặt quota theo khả năng provider, chi phí, nhu cầu workload và chính sách tổ chức.
+| Profile ví dụ | Đối tượng | Cô lập | Quota/vòng đời đặc trưng |
+| --- | --- | --- | --- |
+| **preview-small** | PR tests tiêu chuẩn | Namespace + network + service identity theo env trong sandbox chia sẻ. | Nhỏ, tối đa một số instance đồng thời; TTL ngắn. |
+| **dev-team** | Nhóm phát triển | Workspace/namespace riêng trong account chia sẻ. | Quota theo team; có thể tồn tại lâu hơn. |
+| **integration-isolated** | Kiểm thử phụ thuộc và dữ liệu nhạy cảm đã được cho phép | Account/cluster hoặc network boundary mạnh hơn theo chính sách. | Ít instance hơn, cost cap và audit chặt. |
+| **loadtest-reserved** | Test tải | Capacity được dành hoặc điều phối theo lịch. | Quota lớn trong khoảng thời gian được duyệt. |
+| **preprod-controlled** | Release validation | Tách quyền, dữ liệu và network theo profile. | Quản lý thay đổi, thời gian tồn tại tương đối ổn định. |
+| **production-managed** | Workload production | Ranh giới và quản trị theo mức quan trọng/dữ liệu. | SLO, backup, quyền, quota, vòng đời nghiêm ngặt. |
 
-### 3.1. Phiên bản profile
+Các tên profile và giới hạn ở đây chỉ **minh họa**. Không có quy tắc toàn ngành rằng environment production bắt buộc một cluster riêng hoặc rằng namespace luôn đủ cô lập cho test. **Chính sách phải xét threat model, dữ liệu, SLO và hạ tầng thực tế**.
 
-Profile có thể thay đổi theo thời gian khi nền tảng cập nhật base image, network policy, quota mặc định hoặc cách cấp secret. Mỗi environment nên ghi lại profile ID và profile version đã dùng để tạo nó.
+### Giảm lựa chọn nhưng không giấu rủi ro
 
-Khi profile mới được phát hành, không nên tự động thay đổi mọi môi trường đang chạy nếu thay đổi có thể ảnh hưởng workload. Có thể:
+Cho developer chọn “preview-small” có thể đơn giản hơn chọn 30 thông số. Tuy nhiên, UI/API vẫn cần cho thấy:
 
-- Dùng profile version cố định cho môi trường hiện hữu.
-- Cho phép owner yêu cầu nâng cấp profile.
-- Tự động cập nhật các thay đổi tương thích và đã được công bố.
-- Lập migration riêng cho thay đổi cần downtime hoặc thay đổi quyền.
+- Mức cô lập và những gì **không** được đảm bảo.
+- Quota sử dụng và phần hạn mức còn lại.
+- Quyền truy cập, dữ liệu được phép dùng và region.
+- Chi phí ước tính hoặc cách tính ngân sách.
+- TTL, sự kiện dọn dẹp và khả năng gia hạn.
+- Mức hỗ trợ và cách xử lý khi provisioning thất bại.
 
-Profile version giúp tái tạo môi trường, điều tra drift và biết vì sao hai môi trường được tạo ở hai thời điểm có cấu hình khác nhau.
+Một profile không phù hợp cần có **đường ngoại lệ** thay vì khuyến khích developer tự vượt guardrails.
 
-## 4. Thiết kế mức cô lập
+## 4. Mức cô lập là một tập thuộc tính, không phải nhãn “isolated”
 
-Cô lập (isolation) là tập hợp cơ chế giới hạn khả năng một môi trường ảnh hưởng tới môi trường khác. Không có một lớp cô lập duy nhất giải quyết mọi rủi ro. IDP cần xem xét compute, network, identity, data, storage, control plane và quan sát.
-
-### 4.1. Các mức cô lập tham khảo
-
-| Mức | Cách triển khai | Phù hợp với | Giới hạn cần hiểu |
-|---|---|---|---|
-| Shared | Nhiều workload dùng chung tài nguyên và policy nền | Công cụ dev không nhạy cảm | Blast radius và tranh chấp tài nguyên cao |
-| Namespace | Namespace/project logic riêng, quota và policy riêng | Preview, team development | Vẫn chia sẻ kernel, cluster control plane và node |
-| Dedicated node pool | Workload chạy trên nhóm node riêng | Workload cần giới hạn noisy neighbor | Control plane hoặc network có thể vẫn dùng chung |
-| Dedicated cluster | Cluster riêng cho nhóm hoặc workload | Test/staging có yêu cầu isolation cao | Tốn chi phí vận hành và capacity |
-| Dedicated account/project | Boundary cloud account/project riêng, IAM và network riêng | Production hoặc tenant có yêu cầu cao | Cần quản lý landing zone, quota và kết nối xuyên account |
-
-Mức cao hơn thường tăng chi phí và độ phức tạp. IDP nên cung cấp một số lựa chọn được hỗ trợ, nêu rõ thuộc tính bảo vệ của từng mức và không quảng bá namespace isolation như một ranh giới bảo mật tương đương account isolation.
-
-### 4.2. Cô lập compute và storage
-
-Các cơ chế có thể gồm:
-
-- Namespace hoặc project riêng cho từng environment.
-- Resource requests/limits và quota để một workload không chiếm toàn bộ node.
-- Node selector, taint/toleration hoặc node pool riêng cho workload đặc thù.
-- Storage class, volume encryption và access policy riêng.
-- Network policy để giới hạn luồng giữa workload.
-- Admission policy chặn privileged container hoặc cấu hình không phù hợp.
-
-Namespace là ranh giới tổ chức và policy trong Kubernetes, nhưng workload vẫn chia sẻ kernel và control plane. Với workload không tin cậy hoặc yêu cầu cách ly mạnh, cần cân nhắc sandbox runtime, dedicated nodes hoặc cluster/account riêng.
-
-### 4.3. Cô lập network
-
-Mỗi environment nên có network zone phù hợp với mục đích:
-
-- Preview chỉ truy cập các dependency được cho phép và endpoint preview cần thiết.
-- Development truy cập dịch vụ dev dùng chung nhưng không truy cập trực tiếp production data.
-- Staging có đường đi được kiểm soát tới các dịch vụ giả lập hoặc hệ thống test.
-- Production chỉ mở ingress/egress theo hợp đồng và policy đã phê duyệt.
-
-Network control có thể gồm subnet, security group, firewall, Kubernetes NetworkPolicy, service mesh authorization và egress gateway. Cần xác định default-deny hay allow-list theo môi trường, cách DNS phân giải và cách quản lý kết nối tới dịch vụ dùng chung.
-
-### 4.4. Cô lập identity và quyền truy cập
-
-Mỗi environment nên có service account hoặc workload identity riêng. Quyền của workload chỉ giới hạn trong tài nguyên mà môi trường cần sử dụng. Không dùng một credential quản trị chung cho mọi preview environment.
-
-Các nguyên tắc:
-
-- Developer access được cấp theo team và thời hạn.
-- Workload identity có subject/audience ràng buộc với service và environment.
-- Secret được cấp qua secret manager, không nhúng vào image hoặc manifest công khai.
-- Quyền cross-environment cần được phê duyệt và audit.
-- Credential của preview bị thu hồi khi môi trường hết hạn.
-
-### 4.5. Cô lập dữ liệu
-
-Môi trường non-production không nên tự động sao chép dữ liệu production. Dữ liệu có thể chứa thông tin cá nhân, bí mật kinh doanh hoặc dữ liệu được bảo vệ theo hợp đồng.
-
-Các lựa chọn:
-
-- Synthetic data được sinh theo schema và quy tắc nghiệp vụ.
-- Masked hoặc tokenized dataset sau khi đánh giá rủi ro.
-- Dataset nhỏ đã được phê duyệt và có thời hạn.
-- Snapshot có kiểm soát, mã hóa và giới hạn người truy cập.
-- Mock service hoặc fixture thay cho dependency chứa dữ liệu nhạy cảm.
-
-Profile cần khai báo loại dữ liệu được phép và cách tạo dữ liệu. Nếu environment yêu cầu dữ liệu production-like, workflow phải kiểm tra quyền, mục đích, masking, retention và nơi lưu trữ trước khi cấp phát.
-
-## 5. Quota, limit, budget và capacity
-
-Quota và capacity liên quan nhưng không giống nhau:
-
-- **Quota:** giới hạn mức sử dụng mà một tenant, team, service hoặc environment được phép tiêu thụ.
-- **Limit:** giới hạn kỹ thuật trên một đối tượng hoặc workload, chẳng hạn CPU limit của container.
-- **Budget:** ngân sách chi phí trong một khoảng thời gian.
-- **Capacity:** tài nguyên thực tế còn có thể cấp phát ở cluster, region, account hoặc provider.
-- **Reservation:** phần quota hoặc capacity được giữ chỗ cho một yêu cầu đã được chấp nhận.
-
-Một team có thể còn quota CPU nhưng cluster đã hết node capacity. Ngược lại, cluster còn capacity nhưng team đã dùng hết quota được cấp. Admission control cần kiểm tra cả hai phía trước khi chấp nhận yêu cầu.
-
-### 5.1. Quota đa chiều
-
-Không nên chỉ giới hạn số lượng environment. Một môi trường nhỏ và một môi trường có database lớn có mức tiêu thụ rất khác nhau.
-
-| Chiều | Đơn vị ví dụ | Lý do kiểm soát |
-|---|---|---|
-| Compute | vCPU, millicore, RAM | Giới hạn tranh chấp và chi phí |
-| Storage | GiB, số volume, IOPS | Tránh cạn dung lượng hoặc hiệu năng |
-| Database | Instance, vCPU, storage, connection | Chi phí và giới hạn provider |
-| Network | Load balancer, IP, egress | Tài nguyên hữu hạn và chi phí truyền dữ liệu |
-| Object storage | GiB, request rate | Kiểm soát dung lượng và request |
-| Environment count | Số môi trường hoạt động | Tránh tạo quá nhiều môi trường bỏ quên |
-| Duration | Giờ hoặc ngày hoạt động | Kiểm soát vòng đời và chi phí tích lũy |
-| Cost | Tiền theo tháng hoặc kỳ | Giữ tiêu thụ trong ngân sách |
-
-Quota cần có đơn vị chuẩn. Ví dụ CPU phải phân biệt core với millicore; storage cần ghi rõ GiB hay GB; cost cần xác định currency, thời điểm quy đổi và cách tính tài nguyên chưa được provider báo giá.
-
-### 5.2. Quota phân cấp
-
-IDP có thể áp dụng quota ở nhiều cấp:
-
-**Tổ chức → domain → team → service → environment**
-
-Quota ở cấp con không được vượt giới hạn của cấp cha. Ví dụ, domain Commerce có 500 vCPU; team Commerce API được cấp 120 vCPU; các service trong team chia sẻ phần quota đó. Một service không thể tự tăng quota chỉ bằng cách sửa manifest.
-
-Quy tắc phân bổ cần làm rõ:
-
-- Quota là hard limit hay soft limit.
-- Phần quota nào được chia sẻ giữa các service.
-- Ai được phép xin tăng quota.
-- Quota có được đặt trước cho production hoặc release window không.
-- Cách xử lý khi owner team đổi hoặc service ngừng hoạt động.
-- Cách giải phóng quota khi resource được thu hồi.
-
-### 5.3. Hard quota và soft quota
-
-- **Hard quota:** yêu cầu vượt giới hạn bị từ chối hoặc đưa vào hàng chờ cho đến khi có capacity/quota.
-- **Soft quota:** yêu cầu có thể vượt ngưỡng trong phạm vi cho phép nhưng cần cảnh báo, phê duyệt hoặc tính phí bổ sung.
-
-Hard quota phù hợp với giới hạn provider, tài nguyên khan hiếm hoặc ranh giới bảo mật. Soft quota hữu ích cho burst workload và nhu cầu ngắn hạn. Không nên để soft quota trở thành quyền vượt giới hạn không có kiểm soát.
-
-### 5.4. Quota và budget
-
-Budget là tín hiệu chi phí, không thay thế quota kỹ thuật. Chi phí có thể đến trễ, giá provider thay đổi và một số tài nguyên tính phí theo mức sử dụng thực tế. IDP có thể ước tính chi phí trước khi cấp phát, theo dõi actual cost sau khi chạy và cảnh báo khi gần ngưỡng.
-
-Một yêu cầu vượt budget có thể cần approval hoặc chọn profile nhỏ hơn. Một yêu cầu nằm trong budget vẫn có thể bị từ chối nếu thiếu capacity hoặc vi phạm policy.
-
-## 6. Admission control trước khi cấp phát
-
-Admission control quyết định một request có được chấp nhận để provisioning hay không. Đây là điểm kết hợp xác thực, authorization, policy, quota và capacity.
-
-Một luồng kiểm tra tham khảo:
-
-1. Xác thực requester và workload context.
-2. Kiểm tra requester có quyền tạo environment cho service và team đã chọn.
-3. Xác minh service owner, repository và purpose.
-4. Kiểm tra profile, profile version và mức cô lập được phép.
-5. Đánh giá data classification và nguồn dữ liệu.
-6. Tính tổng quota hiện dùng, reservation đang chờ và nhu cầu mới.
-7. Kiểm tra capacity ở cluster, region, account và provider.
-8. Đánh giá budget, policy và yêu cầu approval.
-9. Reserve quota/capacity một cách atomic.
-10. Tạo operation và đưa vào workflow provisioning.
-
-Nếu một bước không đạt, response cần nêu lý do cụ thể và hướng xử lý: chọn profile khác, giảm kích thước, giải phóng môi trường cũ, xin quota hoặc chờ capacity.
-
-### 6.1. Reservation và race condition
-
-Hai request có thể cùng nhìn thấy quota còn 10 vCPU rồi cùng yêu cầu 8 vCPU. Nếu cả hai chỉ đọc quota trước khi ghi reservation, tổng yêu cầu có thể thành 16 vCPU.
-
-Vì vậy, việc kiểm tra và giữ quota phải có tính nguyên tử hoặc được điều phối bằng một bộ quản lý quota có concurrency control. Có thể dùng transaction, conditional update, atomic counter hoặc reservation service.
-
-Ví dụ logic:
-
-~~~sql
-UPDATE team_quota
-SET reserved_cpu = reserved_cpu + :requested_cpu
-WHERE team_id = :team_id
-  AND used_cpu + reserved_cpu + :requested_cpu <= cpu_limit;
-~~~
-
-Nếu số hàng được cập nhật là 1, reservation được giữ thành công. Nếu không có hàng nào được cập nhật, quota đã hết hoặc request vượt giới hạn. Triển khai thực tế cần xử lý transaction, nhiều loại quota, retry idempotent và thời hạn reservation.
-
-Reservation phải gắn với operation ID và có TTL. Khi provisioning thành công, hệ thống chuyển reservation thành usage thực tế. Khi request bị hủy hoặc provisioning thất bại và đã xác nhận không còn tài nguyên, reservation được giải phóng. Không giải phóng quota chỉ vì worker timeout nếu provider có thể đã tạo resource.
-
-### 6.2. Kiểm tra capacity
-
-Capacity cần được kiểm tra theo nơi tài nguyên sẽ được tạo:
-
-- Cluster còn đủ CPU, memory và storage allocatable.
-- Node pool phù hợp có đủ capacity và đúng kiến trúc.
-- Region hoặc account còn quota provider.
-- IP, load balancer, database instance class hoặc service endpoint còn khả dụng.
-- Network và dependency dùng chung không bị quá tải.
-- Maintenance window hoặc giới hạn provider không cản trở provisioning.
-
-Capacity có thể thay đổi giữa lúc admission và lúc provider thực hiện. Reservation giúp giảm rủi ro nhưng không bảo đảm provider luôn cấp được tài nguyên. Workflow vẫn cần xử lý lỗi capacity và hoàn lại reservation đúng cách.
-
-## 7. Cấp môi trường theo yêu cầu
-
-Một luồng provisioning chuẩn thường có các bước:
-
-1. Developer chọn service, profile, mục đích và thời hạn.
-2. Portal gửi request tới API với requester identity và idempotency key.
-3. IDP xác thực, phân quyền và validate schema.
-4. Policy engine đánh giá isolation, data, region, quota và approval.
-5. Quota/capacity manager reserve tài nguyên.
-6. Scheduler chọn cluster, account, region hoặc provider phù hợp.
-7. IaC/controller tạo network, compute, storage, identity và dependency.
-8. IDP cấu hình DNS, secret, access, observability và catalog metadata.
-9. Health check xác nhận môi trường sẵn sàng.
-10. Portal trả endpoint, hướng dẫn, owner và expiration time.
+**Isolation** là khả năng giới hạn ảnh hưởng, quyền truy cập và chia sẻ tài nguyên giữa môi trường. Có ít nhất tám chiều cần đánh giá:
+
+| Chiều cô lập | Rủi ro nếu thiếu | Cơ chế gợi ý |
+| --- | --- | --- |
+| **Compute và memory** | Noisy neighbor chiếm CPU/RAM, gây eviction hoặc suy giảm hiệu năng. | Resource requests/limits, quotas, node pools, scheduling isolation. |
+| **Network** | Test environment gọi production hoặc truy cập dịch vụ khác ngoài phạm vi. | Network policies, firewall, VPC/account segmentation, egress controls. |
+| **Identity/authorization** | Credential test được dùng để sửa hoặc đọc tài nguyên prod. | Scoped roles, workload identity riêng, IAM boundaries, short-lived credentials. |
+| **Data** | Lộ dữ liệu thật, ghi nhầm database production hoặc trộn tenant. | Data classification, database riêng, synthetic fixtures, access controls. |
+| **Storage/backup** | Tranh chấp IOPS, dữ liệu còn tồn tại sau khi xóa namespace. | Storage quotas, encryption, resource inventory, retention policies. |
+| **Control plane** | Một nhóm có quyền thay đổi cấu hình của nhóm khác. | RBAC, tách management roles, protected deployment targets. |
+| **Cost/capacity** | Team tự tạo hàng trăm instances, vượt ngân sách hoặc ảnh hưởng người dùng khác. | Quota phân cấp, budgets, concurrency caps, TTL, reservations. |
+| **Failure domain** | Sự cố cluster, zone hoặc provider kéo sập nhiều môi trường. | Account/cluster/region separation, redundancy theo mức tin cậy. |
+
+**Namespace isolation không tự động là bảo mật tuyệt đối.** Nó có thể giúp phân đoạn workload và quota nhưng vẫn chia sẻ kernel nodes, control plane và những thành phần chung. Mức cô lập thực tế phụ thuộc cấu hình RBAC, network, pod security, storage, các controller và dịch vụ được truy cập.
+
+### Các tier có thể công bố cho người dùng
+
+| Tier | Kiến trúc điển hình | Hữu ích khi | Rủi ro còn lại |
+| --- | --- | --- | --- |
+| **Shared sandbox** | Namespace/workspace riêng trong cluster hoặc account dùng chung. | Preview, dev, integration đơn giản. | Chia sẻ failure domain/capacity, cần RBAC và network enforcement đúng. |
+| **Dedicated workload pool** | Node pool/compute pool và quota riêng trong hạ tầng chung. | Tải cao hoặc cần cách ly hiệu năng hơn. | Có thể vẫn chia sẻ control plane, account và networking. |
+| **Dedicated account/cluster** | Account/project/cluster, network và identity riêng theo môi trường/tenant. | Workload có rủi ro dữ liệu, compliance hoặc noise cao. | Chi phí và vận hành tăng; còn các phụ thuộc chung khác. |
+| **Restricted/regulated boundary** | Boundary được thiết kế theo threat model và tiêu chuẩn bắt buộc. | Dữ liệu nhạy cảm, yêu cầu vùng hoặc phân quyền đặc biệt. | Cần đánh giá độc lập; tên tier không thay bằng chứng kiểm soát. |
+
+Không nên tuyên bố tier cao nhất luôn tốt nhất. **Isolation là một quyết định đánh đổi** giữa an toàn, tốc độ cấp, chi phí, khả năng quan sát và độ phức tạp vận hành.
+
+## 5. Chọn isolation tier từ nhu cầu và rủi ro
+
+Một tổ chức có thể dùng **ma trận phân loại** trước khi cho phép cấp môi trường:
+
+1. **Data classification:** synthetic, internal, confidential hay restricted theo quy định nội bộ?
+2. **Connectivity:** môi trường có truy cập production, partner APIs, hệ thống thanh toán hay tài nguyên dùng chung?
+3. **Blast radius:** lỗi môi trường này có ảnh hưởng người dùng hoặc tenant khác?
+4. **Performance sensitivity:** workload có tạo tải cao, job dài, disk IO hoặc noisy-neighbor risk?
+5. **Identity privilege:** cần quyền đặc biệt hay chỉ quyền đọc/ghi tài nguyên test giới hạn?
+6. **Recovery expectations:** có dữ liệu không thể tạo lại, backup hoặc SLO đặc biệt không?
+7. **Compliance/region:** có điều kiện về nơi lưu trữ hoặc chứng cứ audit không?
+
+### Ví dụ quyết định có điều kiện
 
 ~~~mermaid
 flowchart TD
-    A["Developer chọn profile và gửi request"] --> B["Authenticate và authorize"]
-    B --> C["Validate request và policy"]
-    C --> D{"Quota và capacity đạt?"}
-    D -- "Không" --> E["Từ chối, chờ hoặc yêu cầu điều chỉnh"]
-    D -- "Có" --> F["Reserve quota và tạo operation"]
-    F --> G["Chọn placement: cluster, region, account"]
-    G --> H["Provision network, compute và storage"]
-    H --> I["Cấp identity, secret và DNS"]
-    I --> J["Đăng ký catalog và observability"]
-    J --> K["Health check và xác minh policy"]
-    K --> L["Environment Ready"]
-    L --> M["Thông báo endpoint và thời hạn"]
+    R["Environment request"]
+    D{"Dữ liệu nhạy cảm / quyền đặc biệt?"}
+    C{"Có khả năng ảnh hưởng prod hoặc tenant khác?"}
+    L{"Có tải lớn cần bảo đảm hiệu năng?"}
+    SH["Shared sandbox với IAM, network và quota"]
+    POOL["Reserved/dedicated compute pool theo policy"]
+    STRONG["Boundary mạnh hơn / security review"]
+    POL["Policy, budget và capacity admission"]
+    R --> D
+    D -->|"Có"| STRONG
+    D -->|"Không"| C
+    C -->|"Có"| STRONG
+    C -->|"Không"| L
+    L -->|"Có"| POOL
+    L -->|"Không"| SH
+    SH --> POL
+    POOL --> POL
+    STRONG --> POL
 ~~~
 
-Một workflow cần có operation state bền vững để tiếp tục sau khi worker restart. Mỗi bước phải có kết quả và cơ chế retry phù hợp; nếu một phần tài nguyên đã được tạo nhưng bước sau thất bại, controller cần reconcile hoặc cleanup theo chính sách.
+Đây là sơ đồ định hướng, không phải công cụ threat modeling đầy đủ. **Policy cụ thể phải được xác định trước khi vận hành**, không để người dùng tự khai thấp mức phân loại dữ liệu nhằm được quota lớn hoặc thời gian cấp ngắn.
 
-## 8. Quản lý vòng đời môi trường
+### Đừng chỉ hỏi “môi trường này có phải production không?”
 
-Môi trường có vòng đời riêng. Nếu chỉ tập trung vào tạo mới mà không tự động hết hạn và thu hồi, IDP sẽ tích lũy tài nguyên không còn người dùng.
+Một môi trường có tên testing nhưng:
 
-State model tham khảo:
+- Chứa dữ liệu khách hàng chưa được xử lý.
+- Có quyền gọi dịch vụ thanh toán production.
+- Chạy workload nặng trên cụm dùng chung với sản phẩm đang phục vụ người dùng.
 
-| Trạng thái | Ý nghĩa | Hành động |
-|---|---|---|
-| Requested | Đã nhận yêu cầu | Xác thực và kiểm tra |
-| Admitted | Đã qua policy, có reservation | Xếp lịch provisioning |
-| Provisioning | Đang tạo tài nguyên | Theo dõi các bước và retry |
-| Ready | Có thể sử dụng | Hiển thị endpoint và thời hạn |
-| Degraded | Một phần capability không khỏe | Cảnh báo, khắc phục |
-| Expiring | Sắp hết hạn | Nhắc owner, kiểm tra gia hạn |
-| Suspended | Tạm dừng sử dụng | Thu hồi hoặc khóa quyền truy cập |
-| Deleting | Đang thu hồi tài nguyên | Cleanup và đối soát |
-| Deleted | Đã xác nhận thu hồi | Giữ metadata theo retention |
-| Failed | Không thể hoàn tất provisioning | Cleanup hoặc yêu cầu can thiệp |
+... có thể mang **rủi ro production thực tế**. Mức cô lập phải được chọn theo **tác động và dữ liệu**, không chỉ dựa vào tên environment class.
+
+## 6. Quota là gì và khác limit, budget, capacity ra sao?
+
+**Quota** là hạn mức tổng tài nguyên hoặc số hành động mà một đối tượng được phép sử dụng trong phạm vi nhất định. Nó là **quy tắc phân bổ** giúp tổ chức bảo vệ tài nguyên dùng chung và phân phối khả năng tự phục vụ công bằng.
+
+Các thuật ngữ dễ nhầm:
+
+| Khái niệm | Ví dụ | Bảo vệ điều gì? |
+| --- | --- | --- |
+| **Resource quota** | Team A có tổng tối đa 16 vCPU requested và 64 GiB RAM requested cho preview. | Tổng mức phân bổ theo scope. |
+| **Per-workload limit** | Một container có CPU/memory limit theo profile. | Mức tài nguyên một workload có thể dùng, tùy semantics runtime. |
+| **Concurrency quota** | Team chỉ có tối đa 5 preview environments đang hoạt động. | Số phiên đồng thời và áp lực provisioning. |
+| **Rate limit** | Tối đa 10 yêu cầu tạo môi trường mỗi giờ theo actor/team. | Bảo vệ API, workflow và backend khỏi spam/burst. |
+| **Budget/financial guardrail** | Cảnh báo khi forecast chi phí vượt mức được duyệt. | Rủi ro tài chính theo đơn vị tiền tệ và chu kỳ. |
+| **Capacity constraint** | Sandbox cluster còn tài nguyên thực để scheduling. | Khả năng hệ thống hiện có thực sự đáp ứng yêu cầu. |
+| **Policy constraint** | Không được cấp public IP cho preview. | An toàn, compliance hoặc quy định tổ chức. |
+
+**Quota không bảo đảm còn capacity thực.** Một team có hạn mức 8 vCPU còn trống nhưng cluster có thể đã cạn node. Ngược lại, cluster nhiều tài nguyên rảnh không cho phép một team vượt quota hoặc policy.
+
+### CPU request, CPU limit và chi phí
+
+Trong môi trường container:
+
+- **CPU request** thường phục vụ lập lịch và bảo đảm phân bổ tương đối theo runtime/scheduler.
+- **CPU limit** thường giới hạn mức dùng CPU; có thể gây throttling tùy workload và hệ thống.
+- **Memory limit** thường dẫn đến tình huống bị kill khi vượt mức; ứng dụng không được coi đó là dung lượng bảo đảm.
+- **Actual utilization** là mức dùng quan sát được, khác với yêu cầu/limit.
+
+Không thể tính chi phí thực tế chính xác chỉ bằng tổng CPU requests nếu nhà cung cấp tính theo tài nguyên đã cấp, node chạy, storage, network, managed services hoặc các cơ chế khác.
+
+## 7. Quota phân cấp và ranh giới tiêu dùng
+
+Quotas có thể được quản lý theo **tổ chức → business unit → team → environment class → instance → resource**. Cần xác định **cấp nào là hạn mức cứng**, cấp nào là cảnh báo hay phần phân bổ mềm.
+
+~~~mermaid
+flowchart TB
+    ORG["Organization capacity / financial envelope"]
+    BU["Business unit allocation"]
+    TEAM["Team-checkout quota"]
+    PREV["Preview class: max 5 active envs"]
+    SHARED["Team dev shared allocation"]
+    ENV1["orders-pr-217"]
+    ENV2["orders-pr-218"]
+    DB["DB / compute / storage bindings"]
+    ORG --> BU --> TEAM
+    TEAM --> PREV
+    TEAM --> SHARED
+    PREV --> ENV1
+    PREV --> ENV2
+    ENV1 --> DB
+~~~
+
+Quotas phải được kiểm tra ở **mọi phạm vi liên quan**. Một request có thể nằm trong hạn mức riêng của namespace nhưng vẫn vượt tổng quota của team hoặc bị giới hạn bởi tài nguyên shared account.
+
+### Ví dụ quy tắc giả định
+
+Team-checkout có thể:
+
+- Duy trì tối đa **5 preview environments** đồng thời.
+- Mỗi preview dùng profile **small**, tối đa **2 vCPU requested**, **4 GiB RAM requested** và **20 GiB storage**.
+- Tổng preview allocation không vượt **8 vCPU requested**, **16 GiB RAM requested** và **80 GiB storage**.
+- Chỉ được tạo trong sandbox region được cho phép.
+- Mỗi preview có **TTL mặc định 48 giờ**, gia hạn một cách có kiểm soát.
+
+**Chú ý hai tầng:** năm môi trường mỗi cái tối đa 2 vCPU không có nghĩa team được dùng 10 vCPU nếu quota tổng chỉ là 8 vCPU. API phải kiểm tra **cả per-instance và aggregate limits**.
+
+### Minh họa quyết định admission
+
+Giả sử team đã có ba preview environments với requests CPU lần lượt **2, 2 và 1 vCPU**. Tổng đang reserved là **5 vCPU**. Một yêu cầu mới có CPU request **2 vCPU** sẽ đưa tổng lên **7**, vẫn trong quota tổng 8. Một yêu cầu khác **2 vCPU** ngay sau đó, nếu cùng được xét trên trạng thái 5 ban đầu, có thể dẫn đến việc cả hai cùng vượt quota tổng khi chạy đồng thời.
+
+Do đó admission không chỉ là phép so sánh tại UI; cần **reservation/transaction hoặc cơ chế đồng bộ hóa đáng tin** để xử lý các yêu cầu cạnh tranh và release reservation khi provisioning thất bại hoặc resource được thu hồi.
+
+## 8. Quota không thể chỉ kiểm tra ở form
+
+Một hệ thống tự phục vụ có thể gặp các tình huống **TOCTOU** (*time-of-check to time-of-use*): policy hoặc quota hợp lệ lúc kiểm tra nhưng thay đổi trước lúc tài nguyên được cấp.
+
+Ví dụ hai workflow cùng đọc quota còn 2 vCPU, cùng được chấp thuận và cùng cấp 2 vCPU. Nếu không có reservation hoặc enforcement cuối cùng, tổng sử dụng có thể vượt hạn mức.
+
+Thiết kế phòng ngừa:
+
+1. **Identity + authorization:** xác minh actor và team owner tại API.
+2. **Admission:** kiểm yêu cầu so với per-instance quota, team quota, budget và policy.
+3. **Reservation:** giữ phần quota cần dùng bằng thao tác atomic/concurrency-safe, có lease hoặc trạng thái được kiểm soát.
+4. **Provisioning:** cấp tài nguyên có resource IDs và trạng thái bất đồng bộ.
+5. **Enforcement tại backend:** runtime/cloud/namespace vẫn phải có quota/limits; không tin tuyệt đối giá trị từ portal.
+6. **Reconciliation:** đối chiếu reserved, provisioned, consumed và resource thực tế.
+7. **Release quota:** khi môi trường xóa thành công hoặc cấp thất bại, giải phóng reservation đúng điều kiện.
+
+### Luồng admission tham khảo
+
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    participant UI as Portal / CLI
+    participant API as Environment API
+    participant IAM as Identity + Policy
+    participant Q as Quota ledger / reservation
+    participant W as Workflow
+    participant R as Runtime / Cloud
+
+    Dev->>UI: Tạo preview-small cho PR 217
+    UI->>API: Request + idempotency key
+    API->>IAM: Validate actor, team, data, target
+    alt Không đạt policy
+      IAM-->>API: Deny + reason
+      API-->>Dev: Từ chối và hướng xử lý
+    else Đạt policy
+      IAM-->>API: Allowed
+      API->>Q: Reserve quota an toàn khi đồng thời
+      alt Vượt quota hoặc chưa có capacity
+        Q-->>API: Rejected / wait / alternative
+        API-->>Dev: Thông tin quota, lựa chọn và hỗ trợ
+      else Đã giữ quota
+        Q-->>API: Reservation ID
+        API->>W: Start provisioning workflow
+        API-->>Dev: Accepted + request ID
+        W->>R: Cấp namespace, identity, data resources
+        R-->>W: IDs và trạng thái từng bước
+        alt Ready
+          W->>Q: Convert reservation to allocation
+          W-->>API: Environment Ready
+        else Failed
+          W->>Q: Reconcile / release sau cleanup an toàn
+          W-->>API: Failed + recovery action
+        end
+      end
+    end
+~~~
+
+Một hệ thống thật có thể sử dụng quota primitive sẵn có của cloud/Kubernetes cộng với quota ledger để điều phối cấp team. **Không nên xây ledger tùy biến khi cơ chế hiện có đã giải quyết đúng nhu cầu**; nhưng vẫn cần xác định cách chống race giữa các workflow và cách đối soát tài nguyên ngoài hệ thống.
+
+## 9. Hạn mức theo tài nguyên: compute, storage, network và managed services
+
+Chỉ đặt CPU/memory quota là chưa đủ nếu môi trường cũng tạo database, load balancer, IP, disk, log streams hoặc cloud services có chi phí riêng.
+
+| Nhóm quota | Ví dụ định mức | Điều cần lưu ý |
+| --- | --- | --- |
+| **CPU/RAM** | Tổng requests và limits, per-instance plans. | Scheduler capacity, overcommit, noisy neighbor. |
+| **Storage** | PVC count, dung lượng dự trữ, snapshot count. | Storage có thể tiếp tục tồn tại sau khi workload xóa. |
+| **Database** | Số instance, size, connection/IOPS plan. | Backup, migration, credential, billing của managed service. |
+| **Network** | Load balancers, public IP, egress volume. | Rủi ro bảo mật, giá egress và giới hạn nhà cung cấp. |
+| **Objects/queues** | Bucket count, message retention, queue/topic plans. | Data retention và quyền của consumer. |
+| **Build/CI** | Concurrent runners, build minutes, artifact retention. | Cost có thể đến từ pipeline chứ không chỉ runtime. |
+| **Observability** | Log ingestion, metrics cardinality, trace sampling. | Nguồn tăng chi phí đột biến và lộ dữ liệu nhạy cảm. |
+| **Environments** | Số instances active, TTL, creation rate. | Điều phối fairness giữa teams và tránh request storms. |
+
+### Quota cứng, quota mềm và cấp thêm
+
+- **Hard quota:** request vượt ngưỡng sẽ bị từ chối hoặc chờ khả năng được phân bổ.
+- **Soft quota/notification:** ghi nhận và cảnh báo khi đạt một tỷ lệ nhất định, nhưng không tự chặn.
+- **Temporary burst:** cho phép thêm hạn mức có thời hạn theo chính sách.
+- **Priority/capacity reservation:** dành tài nguyên cho những workload quan trọng hoặc test theo lịch.
+
+Không áp dụng một kiểu quota cho tất cả. Batch load test cần burst có kiểm soát, trong khi preview environments có thể cần giới hạn cứng theo team để bảo vệ tài nguyên chia sẻ.
+
+### Khi quota và capacity khác nhau
+
+Một yêu cầu có thể **đạt quota** nhưng vẫn **không cấp được** vì thiếu storage class hoặc node phù hợp. Thông báo lỗi phải phân biệt:
+
+- **Quota exceeded:** người dùng/team đang yêu cầu vượt giới hạn được phân bổ.
+- **Capacity unavailable:** hạ tầng chưa có đủ tài nguyên theo target/profile, dù quota còn.
+- **Policy denied:** yêu cầu vi phạm ràng buộc quyền hoặc dữ liệu.
+- **Provider failure:** API/backend lỗi, timeout hoặc quota bên thứ ba.
+
+Nếu gộp mọi lỗi vào “quota exceeded”, developer có thể cố giảm cấu hình trong khi vấn đề thật là hạ tầng chưa có capacity.
+
+## 10. Công cụ thực thi quota: ví dụ Kubernetes
+
+Kubernetes có các cơ chế như **ResourceQuota**, **LimitRange**, RBAC, NetworkPolicy và scheduling constraints. Chúng giúp thực thi một phần của profile cho namespace, nhưng **không tự giải quyết ownership, cloud budget, quyền IAM ngoài cluster hay vòng đời database managed**.
+
+### ResourceQuota mẫu
+
+~~~yaml
+# Minh họa Kubernetes namespace quota.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: preview-quota
+  namespace: orders-pr-217
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "4"
+    limits.memory: 8Gi
+    pods: "12"
+    persistentvolumeclaims: "3"
+    requests.storage: 20Gi
+    services: "5"
+~~~
+
+### LimitRange mẫu
+
+~~~yaml
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: preview-defaults
+  namespace: orders-pr-217
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: "100m"
+        memory: 128Mi
+      default:
+        cpu: "500m"
+        memory: 512Mi
+      max:
+        cpu: "1"
+        memory: 2Gi
+~~~
+
+Hai manifest trên là **ví dụ kỹ thuật để giải thích**, chưa phải cấu hình production-ready. Giá trị cần được chọn theo workload và runtime thật. ResourceQuota giới hạn tổng ở **namespace**; nếu một team có nhiều namespaces, cần thêm lớp quản trị quota ở team level. LimitRange tạo mặc định/giới hạn cho từng container; nó không tự áp đặt quy tắc network, bảo vệ tenant hay budget.
+
+**Không nên để developer tự tạo hoặc nâng ResourceQuota của namespace bằng quyền admin** nếu điều đó cho phép họ bỏ qua quota đã được phân bổ. Backend cần tạo các cấu hình theo profile và quyền quản lý đã xác định.
+
+### Chính sách mạng và quyền ở đâu?
+
+Một preview profile cần thêm:
+
+- RBAC cho team và workload.
+- Workload identity chỉ truy cập data/resources được cấp.
+- Network isolation, egress restrictions và ingress theo quyền.
+- Secret references có lifecycle và rotation phù hợp.
+- Pod/container security policies và image checks được tổ chức hỗ trợ.
+- Logging/audit về các hành động và resource IDs.
+
+Việc **có NetworkPolicy object** không tự đảm bảo chặn traffic nếu plugin mạng không thực thi theo kỳ vọng. Phải kiểm chứng bằng phép thử từ workload và quan sát thực tế.
+
+## 11. Hợp đồng API tự phục vụ cho môi trường
+
+Một platform API tốt giúp người dùng khai báo **ý định**, không bắt họ ghép các yêu cầu tạo namespace, database, DNS và secret thành nhiều ticket.
+
+### Ví dụ EnvironmentRequest
+
+~~~yaml
+# Schema minh họa cho IDP, không phải CRD được cài sẵn.
+apiVersion: platform.example.org/v1alpha1
+kind: EnvironmentRequest
+metadata:
+  name: orders-pr-217
+spec:
+  serviceId: orders-api
+  ownerTeamId: team-checkout
+  environmentClass: testing
+  purpose: pull-request-preview
+  source:
+    repository: orders-api
+    pullRequest: 217
+    revision: "commit-7f21"
+  profile:
+    name: preview-small
+    isolationTier: shared-sandbox
+    quotaPlan: small
+  target:
+    region: region-a
+  data:
+    classification: synthetic
+    fixtures: orders-integration-v3
+  lifecycle:
+    ttlHours: 48
+    cleanupOnPullRequestClosed: true
+  deployment:
+    artifactRef: "registry.example.org/orders-api:pr-217"
+  observability:
+    profile: testing-standard
+~~~
+
+Các định danh, hostname và trường đều dùng cho bài học. Trong triển khai thật, lựa chọn isolationTier hoặc quotaPlan **phải được platform kiểm tra và áp chính sách**; không tin rằng người dùng tự khai “synthetic” là đủ để xác nhận dữ liệu an toàn.
+
+### Những trường không nên là input tự do
+
+- Cloud admin credentials, service account tokens.
+- Tên IAM role có quyền rộng không được cấp.
+- Tên resource production để nối trực tiếp từ preview.
+- Quota vô hạn hoặc TTL không giới hạn.
+- Giá trị secrets dạng rõ.
+- Network CIDR hoặc firewall rules tùy ý nếu policy không cho phép.
+
+API có thể cho người dùng chọn từ **allowed profiles**; backend chọn và cấp những giá trị an toàn còn lại.
+
+### Response bất đồng bộ
+
+~~~json
+{
+  "requestId": "req-env-217",
+  "environmentId": "orders-pr-217",
+  "status": "accepted",
+  "statusUrl": "https://platform.example.org/requests/req-env-217",
+  "quotaReservationId": "reservation-217",
+  "ownerTeamId": "team-checkout"
+}
+~~~
+
+Không trả “ready” chỉ vì API phản hồi HTTP thành công. Người dùng cần tra cứu theo request ID để biết **validation, reservation, provisioning, deployment, verification** đang ở bước nào và bước nào thất bại.
+
+## 12. Workflow đầu-cuối từ yêu cầu đến môi trường sẵn sàng
+
+Một luồng chuẩn có thể gồm những bước:
+
+1. **Receive:** nhận request và idempotency key, xác thực actor.
+2. **Validate:** kiểm tra schema, owner, profile, mục đích, data classification và region.
+3. **Authorize:** kiểm quyền team, môi trường, tài nguyên và policy ngoại lệ.
+4. **Admit/reserve:** xét per-instance quota, team quota, budget, capacity và reservation.
+5. **Provision boundary:** tạo namespace/project/account, RBAC, network, secrets reference.
+6. **Provision resources:** database/queue/storage và workload identity theo profile.
+7. **Seed/prepare:** dữ liệu test và dependency endpoint được phép.
+8. **Deploy (nếu contract gồm deploy):** đưa artifact vào target, gắn config và chạy checks.
+9. **Verify:** xác nhận network/identity/resource readiness, health và kết quả kiểm thử.
+10. **Publish:** ghi inventory, owner, endpoint, status, logs và catalog links.
+11. **Maintain:** quan sát, refresh policy, manage TTL/quota, thay đổi hoặc gia hạn.
+12. **Decommission:** xóa an toàn, kiểm chứng cleanup và release quota.
+
+~~~mermaid
+flowchart TB
+    A["Request từ CLI / Portal / Git / CI"]
+    B["Validate + AuthZ + Policy"]
+    C{"Quota, budget, capacity và isolation hợp lệ?"}
+    D["Reserve quota + request ID"]
+    E["Provision identity, network và target"]
+    F["Provision data resources"]
+    G["Deploy / seed / verify"]
+    H{"Các tiêu chí Ready đạt?"}
+    I["Publish endpoints, inventory, catalog"]
+    R["Failed / partial state + retry/reconcile"]
+    X["Reject / alternative profile / exception"]
+    L["TTL, update, cleanup, release quota"]
+    A --> B --> C
+    C -->|"Không"| X
+    C -->|"Có"| D --> E --> F --> G --> H
+    H -->|"Có"| I --> L
+    H -->|"Không"| R
+    R -. "khắc phục an toàn" .-> E
+~~~
+
+**Không bắt buộc các bước phải tuần tự tuyệt đối.** Một số resource có thể cấp song song, nhưng phải quản lý dependency, lỗi từng phần và idempotency. Nếu database chưa Ready mà endpoint đã được công bố là usable, developer sẽ lại phải hỏi hỗ trợ thủ công.
+
+## 13. Mô hình trạng thái và điều kiện hoàn tất
+
+Có thể dùng state machine theo workflow, nhưng phải phân biệt **trạng thái cấp môi trường** với **trạng thái ứng dụng đang deploy**.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> Admitted: Policy và quota đạt
-    Requested --> Failed: Bị từ chối hoặc lỗi validation
-    Admitted --> Provisioning
-    Provisioning --> Ready: Health check đạt
-    Provisioning --> Failed: Lỗi cuối cùng
-    Ready --> Degraded: Health check lỗi
-    Degraded --> Ready: Khôi phục
-    Ready --> Expiring: Gần hết TTL
-    Expiring --> Ready: Gia hạn được duyệt
-    Expiring --> Deleting: Hết hạn
-    Ready --> Suspended: Vi phạm policy hoặc yêu cầu tạm dừng
-    Suspended --> Ready: Khôi phục được duyệt
-    Suspended --> Deleting: Thu hồi
-    Failed --> Deleting: Cleanup
-    Deleting --> Deleted: Xác minh thu hồi
+    Requested --> Validating
+    Validating --> Rejected: invalid / unauthorized
+    Validating --> Waiting: quota / approval / capacity
+    Waiting --> Provisioning: admitted
+    Validating --> Provisioning: admitted
+    Provisioning --> Verifying
+    Verifying --> Ready: conditions pass
+    Provisioning --> Failed: backend error
+    Verifying --> Failed: checks fail
+    Failed --> Provisioning: safe resume
+    Ready --> Updating: quota / profile / config update
+    Updating --> Ready: verified
+    Updating --> Failed: error
+    Ready --> Deleting: TTL / owner request
+    Failed --> Deleting: cleanup approved
+    Deleting --> Deleted: resource reconciliation pass
     Deleted --> [*]
+    Rejected --> [*]
 ~~~
 
-State machine cần quy định ai được chuyển trạng thái, điều kiện và event phát ra. Không nên coi Deleted là thành công ngay sau khi gửi lệnh delete tới provider; phải xác minh resource đã được thu hồi hoặc đã được chuyển giao theo kế hoạch.
+### Conditions thay vì một trạng thái chung mơ hồ
 
-## 9. TTL và môi trường tạm thời
+Ví dụ:
 
-Time to live (TTL) xác định thời gian một environment được phép tồn tại trước khi cần gia hạn hoặc thu hồi. TTL đặc biệt quan trọng với preview environment, test branch và sandbox.
+~~~json
+{
+  "environmentId": "orders-pr-217",
+  "status": "provisioning",
+  "conditions": [
+    {"type": "QuotaReserved", "status": "True"},
+    {"type": "IdentityReady", "status": "True"},
+    {"type": "NetworkReady", "status": "True"},
+    {"type": "DatabaseReady", "status": "False", "reason": "ProviderPending"},
+    {"type": "DeploymentHealthy", "status": "Unknown"}
+  ],
+  "lastUpdatedAt": "2026-11-25T09:05:00Z"
+}
+~~~
 
-Một chính sách TTL có thể phân biệt:
+Chỉ khi các **conditions bắt buộc theo contract** đạt yêu cầu mới đánh dấu environment **Ready**. Nếu artifact chưa được yêu cầu deploy, DeploymentHealthy có thể không phải điều kiện cho **environment readiness**; phải nêu rõ sự khác biệt trong hợp đồng.
 
-- Preview environment: 24–72 giờ hoặc đến khi pull request được đóng/merge.
-- Personal development: theo tuần hoặc tháng, có nhắc nhở và gia hạn.
-- Test environment: theo test window hoặc kế hoạch kiểm thử.
-- Staging: dài hạn, gia hạn theo owner và lịch release.
-- Production: không dùng TTL tự động ngắn hạn; quản lý qua change/lifecycle policy.
+Các trạng thái của request, environment, resource và deployment nên có **ID riêng** nhưng liên kết với nhau để điều tra và cleanup.
 
-Thời hạn thực tế cần dựa trên mục đích và yêu cầu của workload. TTL không nên được đặt chỉ theo một giá trị chung cho mọi môi trường.
+## 14. Idempotency, retry và thất bại một phần
 
-### 9.1. Gia hạn có kiểm soát
+Tạo môi trường liên quan nhiều hệ thống: Git, IAM, cloud, IaC, runtime, DNS, secrets và monitoring. Không thể giả định tất cả hoạt động như một giao dịch cơ sở dữ liệu nguyên tử.
 
-Trước khi hết hạn, IDP có thể gửi thông báo tới owner và requester. Yêu cầu gia hạn nên xác định:
+### Các tình huống cần dự liệu
 
-- Môi trường còn được sử dụng cho mục đích gì.
-- Owner có còn chịu trách nhiệm không.
-- Quota và budget có còn phù hợp không.
-- Policy hoặc profile có thay đổi không.
-- Có thể giảm kích thước hoặc chuyển sang profile rẻ hơn không.
-- Thời hạn mới và số lần gia hạn tối đa nếu có.
+| Tình huống | Rủi ro | Hành vi nền tảng nên cung cấp |
+| --- | --- | --- |
+| Gửi cùng yêu cầu hai lần do mạng lỗi. | Tạo hai environments hoặc cấp quota hai lần. | Idempotency key; trả cùng kết quả/trạng thái cho cùng ý định. |
+| Namespace đã tạo, database cấp lỗi. | Resource mồ côi hoặc trạng thái không nhất quán. | Ghi resource IDs theo bước; resume hoặc cleanup có chủ đích. |
+| Cloud API timeout sau lệnh create. | Không biết tài nguyên đã được tạo chưa. | Reconcile bằng stable request/resource identity trước khi retry. |
+| Quota reservation thành công, workflow chết. | Giữ quota mãi dù không có resource. | Reservation lease và reconciliation có kiểm tra thực trạng. |
+| Thất bại khi xóa storage/DB. | Release quota quá sớm, rò rỉ dữ liệu/chi phí. | Trạng thái deleting/cleanup-failed, retry và audit. |
+| Cùng PR được force-push nhiều lần. | Race giữa environment revisions. | Stable environment ID, revision tracking và policy update/replace. |
+| TTL hết lúc có test đang chạy. | Phá test quan trọng, mất logs. | Thông báo, gia hạn có giới hạn hoặc graceful cleanup theo contract. |
 
-Gia hạn không nên tự động vô hạn. Với preview environment, việc đóng pull request có thể là trigger cleanup ngay cả khi TTL chưa hết. Với môi trường có dữ liệu cần giữ, workflow phải yêu cầu backup hoặc xác nhận trước khi thu hồi.
+### Idempotency là hợp đồng, không chỉ retry HTTP
 
-### 9.2. Cleanup tự động
+Một cách là tạo **environment identity** từ service, PR ID và scope đã chuẩn hóa; với một key, backend chỉ cấp **một environment logical instance**. Khi input thay đổi hợp lệ, hãy dùng thao tác **Update** hoặc version mới thay vì lặng lẽ tạo bản thứ hai.
 
-Cleanup nên thực hiện theo thứ tự có thể kiểm soát:
+**Cleanup quota phải đi sau xác minh trạng thái thực.** Nếu tài nguyên vẫn tồn tại nhưng ledger đã release quota, một nhóm có thể tạo thêm trong khi resource cũ vẫn tiêu tiền hoặc mang rủi ro bảo mật.
 
-1. Thông báo owner và consumer liên quan.
-2. Chặn yêu cầu mới hoặc traffic mới nếu cần.
-3. Thu thập metadata, log hoặc artifact cần lưu theo retention.
-4. Backup dữ liệu nếu profile yêu cầu.
-5. Thu hồi secret, credential và identity.
-6. Xóa workload, network rule và tài nguyên theo dependency order.
-7. Xác minh provider không còn resource thuộc environment.
-8. Giải phóng quota/capacity reservation.
-9. Cập nhật service catalog và trạng thái environment.
-10. Lưu audit event và kết quả cleanup.
+## 15. Dữ liệu, secrets và identity cho môi trường tự phục vụ
 
-Nếu cleanup thất bại một phần, environment cần ở Deleting hoặc NeedsAttention với danh sách resource còn tồn tại. Không giải phóng toàn bộ quota nếu tài nguyên tính phí vẫn còn.
+Cô lập hạ tầng không đủ nếu môi trường test dùng chung database production hoặc credentials của môi trường khác.
 
-## 10. Quy tắc cô lập theo loại môi trường
+### Nguyên tắc data boundary
 
-Mức cô lập nên gắn với mục đích, dữ liệu và criticality:
+- **Synthetic data** là mặc định phù hợp cho phần lớn preview/integration tests.
+- Fixtures nên có version và khả năng reset để test có thể tái lập.
+- Nếu cần dữ liệu xuất phát từ production, phải đánh giá phân loại, quyền truy cập, khử nhận dạng, retention và rủi ro tái nhận dạng; không mặc định sao chép.
+- Test environments không được gọi dịch vụ thanh toán, gửi email/SMS hoặc ghi dữ liệu người dùng thật ngoài phạm vi được cho phép.
+- Resource dùng chung phải có quan hệ consumer rõ, không xóa vì environment request đầu tiên đã kết thúc.
 
-| Yêu cầu | Preview | Shared dev | Staging | Production |
-|---|---|---|---|---|
-| Compute | Namespace hoặc sandbox | Namespace/team quota | Node pool hoặc cluster phù hợp | Boundary theo criticality |
-| Network | Egress allow-list, ingress giới hạn | Chia sẻ có policy | Zone riêng và kết nối kiểm soát | Network segmentation chặt |
-| Identity | Service account theo PR | Theo service/team | Theo service và môi trường | Workload identity, least privilege |
-| Data | Synthetic/masked | Synthetic | Masked hoặc dataset được duyệt | Dữ liệu thật theo policy |
-| Secret | Ngắn hạn, tự thu hồi | Secret scope theo service | Secret manager riêng | Rotation, audit và approval |
-| Quota | Hard quota thấp | Quota theo team | Reservation theo test plan | Capacity plan và change control |
-| Lifecycle | TTL ngắn, cleanup tự động | Gia hạn | Theo lịch | Quản lý vận hành lâu dài |
+### Nguyên tắc identity và secrets
 
-Bảng này là mẫu định hướng. Mức cô lập production và staging phải được quyết định theo risk assessment, regulatory requirement và kiến trúc của tổ chức.
+- Actor được phép yêu cầu môi trường **khác** với machine identity thực thi provisioning.
+- Workload identity của môi trường test **khác** production identity.
+- Secrets được cấp qua hệ thống có thẩm quyền và trả **reference**, không ghi giá trị nhạy cảm vào catalog hoặc log.
+- Scope IAM/network được giới hạn theo service/team/environment/resource.
+- Quyền tạm thời có thời hạn; credential và token được thu hồi khi môi trường kết thúc.
+- Có kiểm tra quyền **ở điểm thực thi**, không chỉ ẩn nút trong portal.
 
-### 10.1. Không cho preview truy cập production mặc định
+### Một bài test cô lập đơn giản
 
-Preview environment thường được tạo tự động từ pull request và có thể chạy code chưa được review đầy đủ. Vì vậy, không nên cấp quyền đọc production database, production secret hoặc network nội bộ rộng cho preview.
+Sau khi tạo preview, hãy kiểm tra từ workload:
 
-Nếu cần kiểm thử tích hợp với hệ thống production-like, nên dùng sandbox service, synthetic data và identity riêng. Mọi ngoại lệ cross-environment cần có owner, phạm vi, thời hạn và audit.
+1. Có truy cập đúng service test và database fixtures được cấp không?
+2. Có bị từ chối khi truy cập production resource không?
+3. Một identity của team khác có đọc secrets của preview này được không?
+4. Egress ngoài allowlist có bị chặn đúng như profile mô tả không?
+5. Sau cleanup, credential có còn dùng được hay không?
 
-## 11. Quản lý dữ liệu khởi tạo
+Những test này giúp phát hiện **policy chỉ tồn tại trên giấy** hoặc network plugin không thực thi như kỳ vọng.
 
-Một môi trường mới thường cần dữ liệu để chạy test. Cách cung cấp dữ liệu ảnh hưởng trực tiếp tới bảo mật và tính tái lập.
+## 16. Cost guardrails và trách nhiệm chi phí
 
-Các phương pháp:
+Self-service có thể tăng tốc rất tốt, nhưng nếu môi trường được tạo dễ hơn mà xóa khó hơn, hóa đơn hạ tầng sẽ tăng theo số resource bỏ quên.
 
-- Seed data sinh từ fixture và factory.
-- Snapshot đã masking theo schema.
-- Dataset mẫu được version và kiểm soát.
-- Mock API hoặc service virtualization.
-- Import dữ liệu test từ nguồn đã được phê duyệt.
+Một policy chi phí cần trả lời:
 
-IDP nên quản lý data profile độc lập với environment profile để có thể tái sử dụng và kiểm soát. Data profile cần mô tả classification, nguồn, quy trình masking, thời hạn lưu và quyền truy cập.
+| Câu hỏi | Gợi ý thiết kế |
+| --- | --- |
+| Ai chịu chi phí môi trường? | Bắt buộc owner team, service ID, cost labels và cost center khi phù hợp. |
+| Dự đoán chi phí thế nào? | Ước tính theo profile, provider rates hoặc lịch sử sử dụng; ghi rõ độ không chắc chắn. |
+| Ngưỡng nào cảnh báo? | Soft budget/forecast, thông báo cho owner và người quản lý ngân sách. |
+| Ngưỡng nào chặn? | Hard quota/cost cap theo chính sách; lưu ý chi phí có thể đến chậm. |
+| Khi hết tiền hoặc quota thì sao? | Gợi ý plan nhỏ, chờ capacity, dọn env cũ hoặc xin ngoại lệ. |
+| Môi trường còn sống bao lâu? | TTL và max extension theo class, ngoại lệ có owner. |
+| Khi nào hóa đơn thực sự dừng? | Sau khi đối soát resource ngoài runtime, storage, LB, IP, snapshots, logs. |
 
-Nếu seed data thay đổi theo phiên bản schema, environment cần ghi lại seed profile version để tái tạo lỗi. Khi thu hồi environment, dữ liệu tạm thời cần được xóa theo retention, bao gồm snapshot, volume, object storage và cache.
+**Budget alert không phải ràng buộc tài nguyên tức thời.** Billing data có thể cập nhật chậm; dựa hoàn toàn vào ngân sách tiền tệ để chặn request có thể không bảo vệ được trước một burst lớn. Quota kỹ thuật, TTL và kiểm soát resource types cần phối hợp với budget monitoring.
 
-## 12. Placement và lựa chọn nơi chạy
+### Giá trị của việc “cấp đúng cỡ”
 
-Khi có nhiều cluster, account hoặc region, IDP cần quyết định đặt môi trường ở đâu. Placement có thể xét:
+Một profile quá lớn có thể tăng chi phí mà không cải thiện test; profile quá nhỏ gây timeout và retry, làm giảm DX. Nên dùng utilization và failure data để cải thiện defaults. **Rightsizing** không chỉ cắt tài nguyên; phải giữ headroom và performance theo mục tiêu kiểm thử.
 
-- Region và yêu cầu residency của dữ liệu.
-- Capacity còn lại và quota provider.
-- Mức cô lập của profile.
-- Độ gần của dependency và độ trễ mạng.
-- Chi phí compute, storage và egress.
-- Loại kiến trúc CPU/GPU hoặc accelerator.
-- Maintenance window và tình trạng cluster.
-- Chính sách affinity/anti-affinity của workload.
-
-Placement không chỉ là chọn nơi còn tài nguyên. Một environment có dữ liệu chỉ được lưu trong một region nhất định không thể được đặt vào region khác chỉ vì còn capacity.
-
-### 12.1. Ưu tiên và hàng đợi
-
-Nếu capacity không đủ, IDP có thể xếp request vào hàng đợi. Chính sách cần phân biệt:
-
-- Preview có deadline ngắn.
-- Test window đã được đặt lịch.
-- Staging phục vụ release.
-- Production recovery hoặc capacity mở rộng khẩn cấp.
-- Request thông thường.
-
-Không nên để ưu tiên cao trở thành cách vượt policy hoặc quota. Priority chỉ ảnh hưởng thứ tự cấp phát trong phạm vi đã được phép. Cần có fair share để một team không chiếm toàn bộ capacity bằng nhiều request nhỏ.
-
-## 13. Bảo vệ môi trường dùng chung
-
-Shared development giảm chi phí nhưng tạo nguy cơ noisy neighbor, xung đột cấu hình và truy cập chéo. IDP cần quy định rõ tài nguyên nào được chia sẻ và ranh giới nào vẫn phải riêng.
-
-Biện pháp thường dùng:
-
-- Namespace và quota theo team hoặc service.
-- Resource requests/limits và priority class.
-- Network policy và service identity.
-- Naming convention và label chuẩn.
-- Giới hạn số lượng load balancer, PVC và database.
-- Quy trình đặt trước tài nguyên dùng chung.
-- Cơ chế dọn resource tạm thời.
-- Observability phân tách theo tenant, namespace và service.
-
-Shared database hoặc queue cần phân vùng bằng schema, database, topic, credential hoặc tenant key tùy mức cô lập. Không nên chỉ dựa vào tên bảng hoặc prefix để bảo vệ dữ liệu.
-
-## 14. Policy as Code cho environment provisioning
-
-Policy as Code giúp áp dụng cùng một bộ quy tắc cho request từ portal, CLI, API và pipeline. Policy có thể kiểm tra:
-
-- Profile được phép cho team và service.
-- Isolation level tối thiểu theo data classification.
-- Region và network zone hợp lệ.
-- Quota, budget và capacity.
-- Image registry, base image và workload security.
-- Secret source và identity permissions.
-- TTL tối đa và điều kiện gia hạn.
-- Approval cho production hoặc dữ liệu nhạy cảm.
-- Tag/label bắt buộc để billing và inventory.
-
-Policy cần có phiên bản và kết quả giải thích được. Khi từ chối request, IDP nên nêu rule không đạt và cách khắc phục. Với policy thay đổi, môi trường hiện hữu cần được đánh giá theo quy trình migration hoặc exception, không tự động bị xóa nếu chưa có kế hoạch.
-
-### 14.1. Ngoại lệ có thời hạn
-
-Một số trường hợp cần ngoại lệ, chẳng hạn test cần quota cao hơn trong hai ngày. Exception cần:
-
-- Người yêu cầu và owner chịu trách nhiệm.
-- Lý do và phạm vi cụ thể.
-- Policy được miễn hoặc điều chỉnh.
-- Thời điểm bắt đầu và hết hạn.
-- Người phê duyệt theo mức rủi ro.
-- Audit và hành động khi hết hạn.
-
-Không nên tạo exception vô thời hạn hoặc áp dụng cho toàn team khi nhu cầu chỉ thuộc một environment.
-
-## 15. Drift và thay đổi cấu hình môi trường
-
-Sau khi cấp phát, environment có thể bị thay đổi qua console, kubectl, pipeline hoặc automation khác. Drift là khác biệt giữa cấu hình mong muốn, trạng thái được IDP quản lý và tài nguyên thực tế.
-
-IDP nên:
-
-1. Phát hiện thay đổi ngoài quy trình.
-2. Xác định nguồn và người thực hiện nếu có audit.
-3. Đánh giá mức ảnh hưởng tới policy và quota.
-4. Thông báo owner.
-5. Đề xuất cập nhật cấu hình chuẩn hoặc khôi phục trạng thái.
-6. Chỉ tự động sửa khi policy cho phép và hành động an toàn.
-
-Không nên tự động revert mọi thay đổi. Một hotfix có thể đang được dùng để khắc phục incident. Drift cần được đưa vào workflow quản lý thay đổi, với mức tự động hóa phù hợp.
-
-## 16. Xử lý lỗi trong provisioning và cleanup
-
-Provisioning nhiều bước có thể thất bại sau khi đã tạo một phần tài nguyên. Ví dụ network và namespace đã tồn tại nhưng database provisioning timeout. Workflow cần có trạng thái bền vững, retry idempotent và reconciliation với provider.
-
-Các tình huống thường gặp:
-
-| Tình huống | Xử lý gợi ý |
-|---|---|
-| Policy từ chối trước provisioning | Kết thúc request, giải phóng reservation |
-| Quota hết | Trả hướng dẫn giảm profile, xin quota hoặc chờ |
-| Capacity hết | Xếp hàng hoặc thử placement hợp lệ khác |
-| Provider timeout, kết quả chưa rõ | Reconcile trước khi retry lệnh tạo |
-| Một phần resource đã tạo | Tiếp tục từ checkpoint hoặc cleanup có kiểm soát |
-| Health check không đạt | Giữ môi trường ở trạng thái degraded/provisioning và điều tra |
-| Cleanup một phần thất bại | Giữ trạng thái Deleting, theo dõi resource còn tồn tại |
-| Worker restart | Khôi phục operation từ durable state và tiếp tục an toàn |
-
-Không được giải phóng quota ngay khi workflow báo lỗi nếu provider có thể đã tạo resource. Trước hết phải xác định tài nguyên thực tế và chi phí còn phát sinh.
-
-### 16.1. Compensation và cleanup
-
-Với workflow nhiều bước, có thể dùng Saga để thực hiện hành động bù. Nếu bước sau thất bại, IDP có thể xóa resource tạm đã tạo ở bước trước hoặc giữ lại để owner khắc phục.
-
-Compensation không phải lúc nào cũng là xóa ngay. Nếu database đã chứa dữ liệu test cần điều tra, có thể cần snapshot trước khi cleanup. Nếu resource thuộc shared infrastructure, không được xóa chỉ vì một environment consumer bị lỗi.
-
-## 17. Observability cho môi trường
-
-Mỗi environment cần có định danh và metadata để lọc metric, log, trace và event. Các label có thể gồm:
-
-- environment ID.
-- service ID và system ID.
-- owner team.
-- profile và profile version.
-- purpose và lifecycle state.
-- tenant, region và isolation level.
-- request ID và operation ID.
-
-Tránh đưa thông tin nhạy cảm hoặc dữ liệu cá nhân vào label. Label có cardinality cao cần được kiểm soát để không làm tăng chi phí hệ thống observability.
-
-### 17.1. Chỉ số cần theo dõi
-
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Provisioning lead time | Thời gian từ request đến Ready |
-| Admission rejection rate | Tỷ lệ request bị từ chối theo policy/quota/capacity |
-| Queue wait time | Thời gian chờ placement và capacity |
-| Environment utilization | Tỷ lệ CPU, RAM, storage được dùng |
-| Quota utilization | Mức sử dụng quota theo tenant/team/service |
-| Active environment count | Số môi trường đang hoạt động |
-| Expired environment count | Môi trường đã hết hạn nhưng chưa cleanup |
-| Cleanup success rate | Tỷ lệ thu hồi hoàn tất |
-| Orphan resource count | Resource không còn liên kết environment hợp lệ |
-| Cost per environment-hour | Chi phí theo thời gian sử dụng |
-| Policy violation count | Số lần phát hiện vi phạm policy |
-| Isolation incident count | Sự cố truy cập hoặc ảnh hưởng chéo |
-
-Các chỉ số nên được phân tích theo profile, môi trường và owner. Provisioning nhanh nhưng cleanup chậm có thể làm tổng chi phí tăng; quota utilization thấp kéo dài có thể cho thấy profile cấp quá rộng.
-
-## 18. Ví dụ end-to-end: tạo preview environment cho pull request
-
-Giả sử developer mở pull request 482 cho order-service. IDP được tích hợp với hệ thống quản lý mã nguồn và có thể tạo preview environment tự động.
-
-**Bước 1: Nhận sự kiện.** Hệ thống nguồn phát sự kiện pull request opened, chứa repository ID, PR number, commit SHA và actor.
-
-**Bước 2: Xác minh.** IDP kiểm tra repository thuộc tổ chức, actor có quyền, service đã đăng ký trong catalog và profile preview được phép.
-
-**Bước 3: Tính business identity.** Preview environment được định danh theo repository, pull request và service. Event gửi lại không tạo preview thứ hai cho cùng PR.
-
-**Bước 4: Admission.** Policy xác định namespace isolation, synthetic data, egress allow-list, TTL 24 giờ và quota preview-standard.
-
-**Bước 5: Reserve.** Quota manager giữ CPU, memory, storage và số lượng environment. Nếu quota hoặc capacity không đủ, request được xếp hàng hoặc thông báo lý do.
-
-**Bước 6: Provision.** Controller tạo namespace, service account, network policy, workload, test database và DNS riêng. Secret được lấy từ secret manager với scope preview.
-
-**Bước 7: Verify.** Health check và policy check xác nhận endpoint hoạt động, không truy cập được production data và resource labels đầy đủ.
-
-**Bước 8: Công bố.** Portal trả URL preview, owner, PR link, thời điểm hết hạn và hướng dẫn xem log.
-
-**Bước 9: Cleanup.** Khi PR được merge/close hoặc TTL hết hạn, IDP thông báo, thu hồi credential, xóa workload và resource, xác minh cleanup rồi giải phóng quota.
+## 17. TTL và cleanup là một phần của provisioning
+
+Với ephemeral environments, **thu hồi an toàn** phải được thiết kế ngay từ khi tạo. Nếu chỉ xây đường Create, một thời gian sau sẽ có nhiều namespace không còn PR, cloud databases không có owner và quyền chưa được thu hồi.
+
+### Những trigger có thể dùng
+
+- PR merged/closed.
+- Branch bị xóa hoặc pipeline bị hủy.
+- TTL hết hạn và không có gia hạn hợp lệ.
+- Owner chủ động yêu cầu delete.
+- Policy/review yêu cầu thu hồi resource không được phép.
+- Capacity pressure khiến môi trường có độ ưu tiên thấp phải được dọn theo quy tắc đã công bố.
+
+**Webhook không phải nguồn đảm bảo duy nhất.** Sự kiện PR close có thể bị mất, lặp hoặc đến sai thứ tự. Cần một **reconciler định kỳ** so sánh environment registry, Git source và resource inventory.
+
+### Quy trình thu hồi tham khảo
+
+~~~mermaid
+flowchart TD
+    TR["TTL / PR closed / owner delete"]
+    AUTH["Authorize delete + kiểm tra dependency"]
+    NOTIFY["Thông báo và thời gian gia hạn nếu policy cho phép"]
+    STOP["Dừng workload / đóng ingress / revoke access"]
+    DATA["Đánh giá data retention + backup requirements"]
+    DELETE["Xóa resources theo ownership và dependency"]
+    VERIFY{"Inventory / provider xác nhận đã dọn?"}
+    DONE["Đánh dấu Deleted, release quota, ghi audit"]
+    RETRY["CleanupFailed: retry + alert owner"]
+    TR --> AUTH --> NOTIFY --> STOP --> DATA --> DELETE --> VERIFY
+    VERIFY -->|"Có"| DONE
+    VERIFY -->|"Chưa"| RETRY
+    RETRY -. "reconcile" .-> DELETE
+~~~
+
+Khi có resource **dùng chung với nhiều environment**, không thể xóa chỉ vì một environment hết TTL. Hệ thống cần kiểm tra bindings/consumers và policy giữ dữ liệu trước thao tác hủy.
+
+### Các bẫy cleanup
+
+1. Namespace đã xóa nhưng **cloud load balancer** vẫn tồn tại.
+2. Database chính đã xóa nhưng **backup/snapshot** còn lưu.
+3. DNS record còn trỏ tới endpoint đã ngừng.
+4. CI token hoặc secrets reference vẫn có thể truy cập.
+5. Resource owner thay đổi nhưng metadata chưa đồng bộ.
+6. Monitoring/log retention kéo dài và tiếp tục tạo chi phí.
+7. Quota ledger đã release nhưng tài nguyên thực vẫn tồn tại.
+
+Cleanup nên có **trạng thái riêng** và các checks rõ ràng để không tuyên bố thành công khi mới xóa một phần.
+
+## 18. Từ CI đến PR preview: một golden path cụ thể
+
+Giả sử **team-checkout** mở PR #217 trên orders-api. Golden path mong muốn: tạo preview, seed fixtures, triển khai build từ PR, chạy tests, trả endpoint và dọn khi PR đóng.
 
 ~~~mermaid
 sequenceDiagram
-    participant SCM as Source Control
-    participant IDP as IDP
-    participant Quota as Quota Manager
-    participant Scheduler as Scheduler
-    participant Cluster as Cluster/Provider
-    participant Dev as Developer
-    SCM->>IDP: Pull request opened
-    IDP->>IDP: Validate repository, actor and service
-    IDP->>IDP: Resolve profile and isolation policy
-    IDP->>Quota: Reserve CPU, memory and storage
-    Quota-->>IDP: Reservation granted
-    IDP->>Scheduler: Schedule preview environment
-    Scheduler->>Cluster: Create namespace and resources
-    Cluster-->>IDP: Resource IDs and endpoints
-    IDP->>IDP: Health and policy checks
-    IDP-->>Dev: Preview URL and expiration
-    SCM->>IDP: Pull request merged/closed
-    IDP->>Cluster: Cleanup preview resources
-    Cluster-->>IDP: Cleanup verified
-    IDP->>Quota: Release reservation
+    actor Dev as Developer
+    participant Git as Git / CI
+    participant IDP as Environment Self-service API
+    participant Guard as Identity / Policy / Quota
+    participant WF as Provisioning workflow
+    participant Target as Sandbox runtime + managed services
+    participant Cat as Catalog / Observability
+
+    Dev->>Git: Open PR 217
+    Git->>IDP: CreateOrUpdate preview (PR, revision, owner)
+    IDP->>Guard: Authorize và reserve quota
+    alt Denied hoặc quota exhausted
+      Guard-->>IDP: Reason + allowed alternatives
+      IDP-->>Git: Failed admission / guidance
+    else Admitted
+      Guard-->>IDP: Reservation granted
+      IDP->>WF: Start run (idempotent)
+      IDP-->>Git: Request ID + status link
+      WF->>Target: Provision namespace, IAM, network
+      WF->>Target: Create DB, seed synthetic fixtures
+      WF->>Target: Deploy PR artifact
+      Target-->>WF: Health + resource IDs
+      WF->>Cat: Publish environment and links
+      WF-->>Git: Ready + preview URL
+      Git->>Target: Run integration / smoke tests
+      Target-->>Git: Test results
+      Dev->>Git: Merge / close PR
+      Git->>IDP: Request cleanup
+      IDP->>WF: Delete and reconcile resources
+      WF->>Guard: Release quota after verification
+    end
 ~~~
 
-Ví dụ cho thấy preview environment cần business identity để chống tạo trùng, TTL để tự thu hồi, quota reservation để kiểm soát capacity và policy để bảo vệ dữ liệu cũng như hệ thống dùng chung.
+### Những trạng thái người dùng cần nhìn thấy
 
-## 19. Những sai lầm thường gặp
+| Thời điểm | Thông tin cần có |
+| --- | --- |
+| Ngay sau request | Request ID, owner, profile, quota dự kiến, trạng thái accepted hoặc rejected. |
+| Khi provisioning | Bước hiện tại, tài nguyên đã tạo, bước chờ, thời gian cập nhật. |
+| Khi Ready | Preview URL, artifact, môi trường, database reference, logs, dashboard và expiry. |
+| Khi test fail | Lỗi thuộc ứng dụng, môi trường, dữ liệu fixture hay provider được phân biệt. |
+| Khi PR đóng | Cleanup pending/running/deleted, quota đã release hay còn resource chờ xử lý. |
 
-- **Dùng một profile cho mọi loại môi trường:** staging, preview và production có yêu cầu khác nhau về dữ liệu, quyền và thời hạn.
-- **Coi namespace là cách ly tuyệt đối:** workload vẫn có thể chia sẻ kernel, node và control plane.
-- **Chỉ kiểm tra quota mà không kiểm tra capacity:** request được nhận nhưng không thể cấp phát.
-- **Kiểm tra quota không atomic:** nhiều request đồng thời có thể vượt giới hạn.
-- **Không giữ reservation theo operation:** retry hoặc worker restart làm quota bị tính sai.
-- **Giải phóng quota khi chưa xác minh cleanup:** tài nguyên còn chạy và tiếp tục phát sinh chi phí.
-- **Không đặt TTL cho preview:** môi trường tạm trở thành tài nguyên mồ côi.
-- **Tự động gia hạn vô hạn:** tài nguyên ít dùng vẫn chiếm capacity.
-- **Cho preview truy cập production:** code chưa được kiểm tra có thể tiếp cận dữ liệu hoặc hệ thống nhạy cảm.
-- **Sao chép dữ liệu production không masking:** tạo thêm bản dữ liệu nhạy cảm ở môi trường ít kiểm soát hơn.
-- **Không ghi profile version:** khó tái tạo hoặc điều tra sự khác biệt cấu hình.
-- **Cleanup cascade qua resource dùng chung:** có thể ảnh hưởng môi trường khác.
-- **Tự động revert mọi drift:** có thể ghi đè hotfix đang xử lý incident.
-- **Chỉ đo provisioning time:** bỏ qua cleanup, cost, utilization và isolation incidents.
+Điều này giúp developer **tự phục vụ** mà không phải quay lại chat hỏi từng nhóm hạ tầng. Đồng thời, platform team có dữ liệu để xử lý những lỗi không thể tự động khắc phục.
 
-## 20. Checklist thiết kế năng lực cấp môi trường
+## 19. Môi trường dài hạn và ngoại lệ mức cô lập
 
-Trước khi đưa một profile vào sử dụng, đội nền tảng nên xác nhận:
+Preview không phải loại môi trường duy nhất. **Integration shared, preproduction, loadtest và production** có thể cần chính sách khác:
 
-- [ ] Mục đích, đối tượng và owner của profile đã rõ.
-- [ ] Mức cô lập được mô tả chính xác theo compute, network, identity và data.
-- [ ] Ranh giới namespace/cluster/account phù hợp với threat model.
-- [ ] Quota có đơn vị, scope, hard/soft limit và owner quản lý.
-- [ ] Admission kiểm tra quota và capacity trước provisioning.
-- [ ] Reservation có operation ID, TTL và cơ chế giải phóng an toàn.
-- [ ] Profile và policy có version.
-- [ ] Data profile quy định nguồn, masking, retention và quyền truy cập.
-- [ ] Workload identity và secret được scope theo environment.
-- [ ] Có TTL, gia hạn, thông báo và cleanup workflow.
-- [ ] Cleanup xác minh tài nguyên thực tế trước khi giải phóng quota.
-- [ ] Có reconciliation cho provider timeout và provisioning một phần.
-- [ ] Có audit, metrics và dashboard theo environment ID.
-- [ ] Có quy trình drift detection và xử lý ngoại lệ.
-- [ ] Đã thử nghiệm isolation, quota concurrency và cleanup failure.
+### Integration shared
 
-## 21. Lộ trình triển khai
+Có thể dùng database/service chung để tiết kiệm chi phí, nhưng cần kiểm soát **xung đột dữ liệu test**, khả năng reset, quyền và lịch sử schema. Nếu các test thường xuyên gây ảnh hưởng lẫn nhau, chuyển sang isolated fixtures hoặc tách một phần workload.
 
-IDP có thể triển khai năng lực cấp môi trường theo từng giai đoạn:
+### Load/performance test
 
-1. **Chuẩn hóa environment model:** định nghĩa ID, owner, purpose, profile, lifecycle, tenant và quan hệ với service catalog.
-2. **Xây dựng profile ban đầu:** tạo một số profile development, preview và staging với quota, policy và TTL rõ ràng.
-3. **Thiết lập isolation:** áp dụng namespace, network policy, identity, secret và data boundaries theo từng profile.
-4. **Xây dựng quota manager:** hỗ trợ quota phân cấp, reservation atomic, capacity check và budget signal.
-5. **Tự động hóa provisioning:** tích hợp IaC/controller, scheduler, health check và catalog registration.
-6. **Tự động hóa lifecycle:** TTL, renewal, suspend, cleanup, reconciliation và quota release.
-7. **Tích hợp source control:** tạo preview environment theo pull request và thu hồi khi merge/close.
-8. **Thiết lập observability:** đo lead time, utilization, cost, cleanup và policy violation.
-9. **Thử nghiệm failure scenarios:** quota race, provider timeout, worker restart, partial cleanup và cross-environment access.
-10. **Mở rộng theo nhu cầu:** bổ sung profile và mức cô lập cao hơn khi có bằng chứng về yêu cầu và capacity.
+Thường cần capacity lớn trong khoảng thời gian ngắn. Thay vì cấp quota cứng khổng lồ cho từng team mãi mãi, có thể dùng **reservations theo lịch**, peak windows và riêng node pool nếu cần. Kết quả performance test chỉ có ý nghĩa khi hiểu noisy neighbor và topology thực thi.
 
-Nên bắt đầu với preview hoặc development vì vòng đời ngắn và phạm vi nhỏ hơn production. Sau khi đã kiểm chứng quota reservation, isolation và cleanup, có thể mở rộng sang staging và các môi trường có yêu cầu cao hơn.
+### Preproduction
 
-## 22. Kết luận
+Ưu tiên fidelity về runtime, deployment policy, IAM model, migration và observability cho release validation. Không cần mặc định cùng scale hoặc dùng cùng secrets production; mức tương đồng phải gắn với những rủi ro cần kiểm chứng.
 
-Cấp môi trường theo yêu cầu giúp lập trình viên có không gian phát triển và kiểm thử nhanh chóng theo các profile chuẩn. Để nền tảng vận hành an toàn, IDP cần mô hình hóa môi trường theo mục đích, owner, profile version và lifecycle; áp dụng cô lập ở compute, network, identity và data; đồng thời kiểm tra quota, budget và capacity trước khi provisioning.
+### Production
 
-Quota đa chiều và reservation atomic ngăn nhiều request đồng thời vượt giới hạn. TTL, gia hạn có kiểm soát và cleanup đã xác minh giúp thu hồi tài nguyên khi không còn cần thiết. Khi workflow có state bền vững, reconciliation, policy as code và observability, IDP có thể cung cấp môi trường nhanh, đúng mức cô lập và phù hợp năng lực hạ tầng mà vẫn kiểm soát được chi phí và rủi ro.
+Thường là môi trường tồn tại dài hạn với owner, SLO, back-up/recovery, policy, kiểm soát thay đổi và hỗ trợ. Self-service có thể tạo hoặc điều chỉnh **những resource được phê duyệt theo profile**, nhưng không đồng nghĩa bỏ bảo vệ trước xóa dữ liệu hay thay đổi gây gián đoạn.
+
+**Tính tự phục vụ là khả năng cung cấp kết quả theo hợp đồng, không phải quyền làm mọi thứ không giới hạn.**
+
+## 20. Thay đổi quota hoặc profile sau khi đã cấp
+
+Quyền tạo môi trường không phải điểm kết thúc. Developer có thể cần nâng gói từ small lên medium, gia hạn TTL hoặc thay isolation tier khi phát hiện yêu cầu dữ liệu mới.
+
+### Các thao tác cần contract rõ
+
+| Thao tác | Điều cần kiểm tra | Rủi ro |
+| --- | --- | --- |
+| **Increase quota** | Team aggregate quota, capacity, budget, quyền yêu cầu. | Vượt tổng phân bổ hoặc ảnh hưởng tenant khác. |
+| **Decrease quota** | Mức dùng thực tại thời điểm giảm, khả năng eviction/throttling. | Workload đang chạy bị lỗi. |
+| **Extend TTL** | Owner, max extension, lý do, ngân sách. | Môi trường tạm biến thành lâu dài không có vận hành. |
+| **Change region** | Data locality, dependency, network, trạng thái dịch chuyển. | Không phải mọi resource có thể “đổi region” tại chỗ. |
+| **Upgrade isolation** | Identity/network/data migration và khả năng ngừng dịch vụ. | Rò rỉ hoặc mất dữ liệu nếu di chuyển thiếu kiểm soát. |
+| **Change resource plan** | Quota reservation mới, khả năng thay đổi managed service. | Downtime, cost tăng, giới hạn provider. |
+| **Delete** | Retention, consumer/dependency, quyền và owner. | Hủy nhầm dữ liệu hoặc resource dùng chung. |
+
+### Re-provision hay mutate?
+
+Một số thay đổi có thể cập nhật tại chỗ; một số yêu cầu tạo môi trường mới rồi chuyển workload/dữ liệu. **IDP phải công bố hỗ trợ thao tác nào**, trạng thái ra sao và có mất dữ liệu/gián đoạn không. Không nên hứa “chuyển từ shared sang dedicated chỉ bằng một click” khi kiến trúc hạ tầng không bảo đảm chuyển đổi an toàn.
+
+## 21. Observability, catalog và vận hành environment capability
+
+Platform cần vận hành **dịch vụ cấp môi trường** như một sản phẩm nội bộ có người dùng, thay vì chỉ chạy script IaC và coi như hoàn tất.
+
+### Telemetry cho workflow
+
+- Request ID, environment ID, actor, owner team và profile.
+- Policy decision ID, quota reservation ID và lý do từ chối.
+- Thời gian từng bước: validation, waiting, reservation, provisioning, verification.
+- Provider resource IDs và trạng thái observed.
+- Retry count, partial failures, stuck runs và cleanup failures.
+- Resource allocation, utilization, expiration, cost attribution.
+- Link catalog, dashboard, runbook và incident.
+
+### Nguồn sự thật theo thuộc tính
+
+| Thuộc tính | Nguồn thường có thẩm quyền | IDP/catalog làm gì? |
+| --- | --- | --- |
+| Environment intent, TTL, owner | Environment API/control plane hoặc registry được quy định. | Quản lý contract và metadata logic. |
+| Policy/authorization | IAM và policy engine có quyền thực thi. | Gắn quyết định và hướng xử lý. |
+| Quota reserved/allocated | Quota controller và enforcement layer. | Hiển thị available/reserved/used đúng scope. |
+| Resource thực tế | Cloud/provider/IaC reconciler, runtime. | Liên kết IDs, phát hiện drift và cleanup. |
+| Deployment/health | CI/CD, runtime, monitoring. | Tóm tắt có nguồn và thời điểm, deep link. |
+| Chi phí | Billing/cost platform. | Hiển thị chi phí/ước tính với độ trễ dữ liệu rõ. |
+
+Không đánh dấu môi trường “healthy” khi monitoring chưa có dữ liệu. Nếu backend đang mất kết nối, hiển thị **Unknown/Stale/Unavailable** với source/time, không mặc định green.
+
+### Hai độ tin cậy khác nhau
+
+**Environment capability SLO** có thể đo tỷ lệ yêu cầu preview đủ điều kiện đạt Ready trong một ngưỡng thời gian. **Application SLO** đo chất lượng phục vụ của ứng dụng sử dụng environment đó. API provisioning hoạt động không chứng minh business behavior chính xác, và ứng dụng healthy không chứng minh workflow tạo môi trường mới đang tốt.
+
+## 22. Các chỉ số đo tự phục vụ, cô lập và quota
+
+Khi đưa capability vào IDP, cần đo **giá trị với developer**, **độ tin cậy backend** và **an toàn tài nguyên** cùng lúc.
+
+| Chỉ số | Định nghĩa gợi ý | Điều cần phân biệt |
+| --- | --- | --- |
+| **Time to environment Ready** | Từ request hợp lệ tới khi điều kiện environment Ready đạt. | Tách queue, policy approval, capacity wait và provisioning. |
+| **Self-service completion rate** | Tỷ lệ request thuộc profile được hỗ trợ hoàn tất không cần thao tác thủ công ngoài contract. | Có xử lý failed/canceled/abandoned trong mẫu số. |
+| **First-time-right rate** | Tỷ lệ request đạt kết quả mà không phải sửa input/trạng thái nhiều lần. | Lỗi người dùng khác lỗi provider hoặc platform. |
+| **Quota admission failure** | Tỷ lệ request bị từ chối bởi quota theo team/profile. | Phân biệt quota exhausted với capacity unavailable. |
+| **Capacity utilization** | Requests/reservations so với capacity sẵn có, actual usage và headroom. | Tránh xem quota = khả năng cấp thực. |
+| **Noisy-neighbor incidents** | Sự cố hiệu năng do tranh chấp tài nguyên shared target. | Cần dữ liệu chứng minh, không suy diễn từ việc cluster chung. |
+| **Isolation violations** | Số sự kiện vượt boundary IAM/network/data được xác minh. | Không đánh đổi an toàn để tăng tốc. |
+| **Ephemeral cleanup timeliness** | Tỷ lệ môi trường hết hạn được dọn trong mục tiêu. | Phải đối soát resources ngoài namespace. |
+| **Orphaned resources** | Resource tồn tại nhưng thiếu environment/owner hợp lệ. | Phân biệt retention được duyệt với leak. |
+| **Environment provisioning failure/stuck rate** | Tỷ lệ workflow lỗi hoặc mắc kẹt theo bước. | Policy rejection đúng không phải hệ thống lỗi. |
+| **Developer satisfaction** | Mức dễ dùng, rõ trạng thái và quyền, số lần phải hỏi hỗ trợ. | Kết hợp telemetry với quan sát user. |
+| **Cost per usable environment-hour** | Chi phí quy đổi theo thời gian môi trường usable. | Cần dữ liệu billing và phương pháp phân bổ nhất quán. |
+
+### Ví dụ công thức quota utilization
+
+Nếu một team có quota CPU request tổng **8 vCPU** và đang reserve/allocate **6 vCPU**, tỷ lệ phân bổ là:
+
+\[
+\text{Quota allocation ratio} = \frac{6}{8}\times100\%=75\%
+\]
+
+Đây **không phải CPU utilization thực tế**. Nếu application chỉ dùng trung bình 2 vCPU, thực tế sử dụng so với quota là 25%, nhưng việc giảm requests phải xét peak load, memory, latency và ảnh hưởng scheduling.
+
+### Ví dụ đo cleanup
+
+Giả sử có **100 preview environments** hết TTL trong một tuần và **94 môi trường** đã được xác nhận xóa sạch tất cả tài nguyên thuộc quyền kiểm soát trong thời hạn mục tiêu. **Cleanup timeliness** tương ứng là **94%** với mẫu số và tiêu chí đã nêu. Sáu trường hợp còn lại cần phân tích: shared resource được giữ hợp lệ, lỗi provider, thiếu owner hay quota ledger chưa đối soát?
+
+Không nên báo 100% cleanup chỉ vì 100 namespace đã bị xóa nếu database, IP, snapshots hoặc credentials còn tồn tại.
+
+## 23. Quota fairness, ưu tiên và cơ chế chống lạm dụng
+
+Khi nhiều nhóm tự tạo môi trường đồng thời, nền tảng cần tránh việc một team chiếm toàn bộ tài nguyên trong lúc nhóm khác không thể kiểm thử.
+
+### Các chính sách thường dùng
+
+| Chính sách | Tác dụng | Đánh đổi |
+| --- | --- | --- |
+| **Per-team concurrency cap** | Tránh một team tạo hàng trăm preview. | Có thể làm nghẽn khi nhóm đông hoặc nhiều PR. |
+| **Per-profile size limit** | Giữ từng environment trong gói kiểm soát. | Workload đặc thù cần đường ngoại lệ. |
+| **Priority classes / scheduling** | Tăng khả năng phục vụ test quan trọng. | Phải tránh starvation và chiếm tài nguyên bất công. |
+| **TTL và idle detection** | Thu hồi môi trường không còn giá trị. | Cần không xóa nhầm môi trường đang sử dụng. |
+| **Rate limiting / admission queue** | Giảm burst gọi cloud/API và áp lực worker. | Làm tăng chờ khi nhu cầu tăng đột biến. |
+| **Fair-share reservations** | Phân bổ có chủ đích theo team/project. | Cần số liệu nhu cầu và điều chỉnh định kỳ. |
+
+Chính sách không nên biến thành game mà team cố khai thấp resource requests hoặc giấu resource ngoài IDP. Tạo **profile hợp lý, giải thích quota minh bạch và cung cấp đường xin thêm** thường thúc đẩy adoption tốt hơn chỉ chặn không có hướng dẫn.
+
+### Khi capacity thật không đủ
+
+Hãy trả về nguyên nhân cụ thể, chẳng hạn “quota team còn 2 vCPU nhưng target sandbox hiện không có node capacity phù hợp”. Có thể:
+
+- Cho lựa chọn target khác nằm trong policy.
+- Xếp hàng có trạng thái và cơ chế hủy.
+- Gợi ý profile nhỏ hơn nếu workload chấp nhận.
+- Lập lịch vào capacity window phù hợp.
+- Chuyển tới quy trình tăng capacity có người chịu trách nhiệm.
+
+Không nên hứa thời gian hoàn thành khi chưa có dữ liệu dự đoán đáng tin.
+
+## 24. Khi nào nên tự động phê duyệt, khi nào cần người quyết định?
+
+Một nguyên tắc là **phê duyệt theo rủi ro**, không theo tên công cụ hay cảm giác rằng “tài nguyên cloud luôn phải có ticket”.
+
+| Yêu cầu | Cách xử lý gợi ý |
+| --- | --- |
+| Preview-small, synthetic data, quota còn, target sandbox | Tự động chấp thuận theo guardrails. |
+| Thêm preview thứ sáu khi team limit = 5 | Từ chối có giải thích, gợi ý dọn/gia hạn quota có thời hạn. |
+| Load test cần CPU lớn theo lịch | Kiểm tra capacity reservation, approval theo chính sách nếu cần. |
+| Environment cần kết nối production network | Đánh giá security/network và rủi ro data access. |
+| Environment dùng data production-derived nhạy cảm | Kiểm tra phân loại, quyền, phương pháp xử lý, retention và phê duyệt thích hợp. |
+| Dedicated account với yêu cầu ngân sách cao | Quy trình quyết định chi phí và ownership. |
+| Xóa môi trường chứa dữ liệu quan trọng | Kiểm tra backup, consumer, retention và authorization trước thao tác phá hủy. |
+
+Khi cần approval, hệ thống vẫn nên cung cấp **trạng thái waiting-for-approval, người phụ trách, thông tin yêu cầu và bằng chứng**. Sau quyết định, workflow tiếp tục từ bước thích hợp, không bắt developer nhập lại toàn bộ thông tin.
+
+**Guardrail phải được cưỡng chế ở backend/IAM/runtime**. UI ẩn lựa chọn chưa đủ nếu API hoặc machine identity vẫn có thể vượt chính sách.
+
+## 25. Hành trình triển khai và đánh giá một pilot
+
+Để triển khai mà không ôm quá nhiều rủi ro, một tổ chức có thể đi theo các cổng sau:
+
+### Cổng A — Có nhu cầu đủ rõ
+
+Quan sát một hành trình thật, ví dụ “tạo preview cho PR và chạy integration tests”. Ghi baseline: số ticket, thời gian chờ, lý do lỗi, chi phí và các môi trường bỏ quên.
+
+### Cổng B — Có owner và contract
+
+Chỉ định platform product/technical owner, nhóm dùng thử, người quyết định policy, owner data và kênh hỗ trợ. Định nghĩa profile đầu tiên: input/output, Ready conditions, isolation, quota, TTL, retry, cleanup và quyền.
+
+### Cổng C — Cơ chế bảo vệ có hiệu lực
+
+Thử actor không có quyền, quota exhausted, cross-team secret access, network egress trái phép và data classification không đạt. Phải có bằng chứng rằng backend thực thi ranh giới, không chỉ UI.
+
+### Cổng D — Workflow chống được lỗi
+
+Thử concurrent requests, duplicate events, cloud timeout, partial resource creation, failed cleanup, quota leak, retry và lost PR-close webhook. Đảm bảo ID/observability đủ để điều tra.
+
+### Cổng E — Developer hoàn tất nhiệm vụ
+
+Nhóm pilot tự tạo preview, deploy artifact, chạy tests, xem logs, cập nhật PR, xóa environment mà không cần kỹ sư platform làm hộ mọi bước. Ghi phản hồi về tài liệu, quyền và lỗi.
+
+### Cổng F — Có bằng chứng mở rộng
+
+So sánh lead time, completion, quota fairness, cleanup, support cost, isolation incidents và mức hài lòng. Khi đạt tiêu chí, mở thêm team/profile hoặc tích hợp sâu hơn với catalog và templates.
+
+~~~mermaid
+flowchart LR
+    N["User journey + baseline"]
+    C["Contract + owner + policy"]
+    P["Safe provisioning + quotas"]
+    T["Failure / security tests"]
+    U["Pilot developer usage"]
+    M{"Đạt outcome và guardrails?"}
+    G["Mở rộng profile/teams"]
+    F["Sửa contract hoặc giảm scope"]
+    N --> C --> P --> T --> U --> M
+    M -->|"Có"| G
+    M -->|"Không"| F
+    F -. "học từ feedback" .-> C
+~~~
+
+**Không có yêu cầu phải xây developer portal trước.** API, CLI hoặc Git-based workflow có thể là giao diện phù hợp nếu đáp ứng nhu cầu người dùng. Portal có ích khi việc khám phá profile, quota, status và support trở thành nút thắt.
+
+## 26. Các anti-pattern dễ gặp
+
+| Anti-pattern | Hệ quả | Cách cải thiện |
+| --- | --- | --- |
+| **Self-service nghĩa là quota vô hạn.** | Chi phí và tranh chấp resource tăng không kiểm soát. | Profile, team quota, budget và TTL được công bố. |
+| **Chỉ giới hạn namespace.** | Managed database, LB và IP vượt hạn mức; tài nguyên mồ côi. | Inventory và quota ở cloud/managed-service layer. |
+| **Gọi shared namespace là fully isolated.** | Hiểu sai boundary và đe dọa bảo mật. | Mô tả isolation theo compute/network/IAM/data/failure domain. |
+| **Cho tất cả preview dùng một production credential.** | Lộ dữ liệu và vượt quyền production. | Scoped workload identities, sandbox services và secret references. |
+| **Kiểm quota chỉ ở portal.** | API/CI/direct cloud vẫn vượt giới hạn. | Admission tại backend và enforcement nơi có thẩm quyền. |
+| **Check-then-create không có reservation.** | Race condition làm vượt aggregate quota. | Reservation atomic hoặc enforcement concurrency-safe. |
+| **Quota và capacity gộp thành một lỗi.** | Người dùng điều chỉnh sai, platform khó tìm nguyên nhân. | Phân loại admission, capacity và provider errors. |
+| **Accepted được coi là Ready.** | Developer chạy tests vào tài nguyên chưa sẵn sàng. | Verify conditions và công bố trạng thái theo bước. |
+| **Retry tạo mới vô điều kiện.** | Nhiều resources và chi phí trùng sau timeout. | Stable IDs, idempotency và reconciliation. |
+| **Xóa namespace rồi release quota.** | DB/snapshots/IP còn tồn tại ngoài namespace. | Xác minh cleanup theo resource inventory trước release. |
+| **Không có TTL cho preview.** | Resource tồn tại mãi sau khi PR đóng. | TTL, lost-event reconciliation, gia hạn có giới hạn. |
+| **Một profile cho mọi workload.** | Quá yếu cho performance test hoặc quá đắt cho PR preview. | Các profiles theo mục tiêu, rủi ro và dữ liệu. |
+| **Đồng nhất quota utilization với actual utilization.** | Sai quyết định capacity và chi phí. | Đo cả reserved, allocated, observed và billed usage. |
+| **Không có owner hoặc đường hỗ trợ.** | Khi workflow lỗi, developer bị chuyển giữa các đội. | Catalog ownership, runbooks, request ID và escalation. |
+| **Mọi yêu cầu đều phải ticket dù đạt policy.** | Không giảm được phối hợp thủ công. | Phê duyệt theo rủi ro, tự động với yêu cầu chuẩn. |
+| **Cleanup không có audit/data retention.** | Xóa nhầm dữ liệu hoặc bỏ qua nghĩa vụ lưu giữ. | Lifecycle contract và quyền xóa/khôi phục rõ. |
+
+## 27. Bài tập tình huống: sáu nhóm cùng cần PR previews
+
+Một doanh nghiệp có **sáu nhóm backend** dùng chung một sandbox Kubernetes cluster. Mỗi nhóm chạy trung bình ba PR previews đồng thời. Họ muốn một nút “Create preview” trong IDP. Platform team dự định cho mỗi preview **2 vCPU requests**, **4 GiB memory requests**, **20 GiB PVC** và một PostgreSQL managed instance nhỏ. Cluster hiện có giới hạn capacity; database managed có quota riêng từ cloud provider. Một số previews dùng nhầm secret của production và môi trường cũ thường còn tồn tại nhiều ngày sau khi PR đóng.
+
+### Nhiệm vụ
+
+1. **Mô hình:** xác định serviceId, environmentClass, environmentId, ownerTeam, targetProfile, resource bindings và deployment artifact.
+2. **Isolation:** đề xuất boundary tối thiểu cho compute, network, identity, data, storage và failure domain. Nêu giới hạn của namespace isolation.
+3. **Quota:** thiết kế per-preview max, per-team aggregate, concurrency cap, cloud DB quota và budget alerts. Giải thích vì sao quota không giống capacity.
+4. **Race condition:** hai requests đồng thời khi team chỉ còn một slot phải xử lý reservation như thế nào?
+5. **Security:** xử lý secrets production hiện đang bị dùng ở preview; lập bài test chứng minh không thể truy cập ngoài allowlist.
+6. **Workflow:** phác thảo các bước từ PR creation đến environment Ready, tests và cleanup; nêu status/error message ở mỗi điểm quan trọng.
+7. **Reliability:** nếu cloud database API timeout sau khi tạo tài nguyên, workflow phải làm gì để không tạo trùng?
+8. **Cost/lifecycle:** thiết kế TTL, cleanup-on-PR-close, reconciliation và cách xác nhận không còn database/volume/IP bị bỏ quên.
+9. **Exception:** có nhóm cần load test với 16 vCPU trong hai giờ; nên dùng cùng preview-small hay profile/reservation riêng?
+10. **Measurement:** chọn các chỉ số provisioning lead time, self-service completion, capacity wait, cleanup timeliness, isolation incidents và developer satisfaction.
+
+### Gợi ý phân tích nhu cầu tài nguyên
+
+Nếu trung bình **18 previews đồng thời** (6 team × 3), với mỗi preview **2 vCPU requests**, tổng requests có thể là **36 vCPU** trước khi tính hệ thống nền và headroom. Tổng memory requests tương ứng **72 GiB**, storage requests **360 GiB** nếu mỗi preview giữ tối đa và không chia sẻ. Đây chỉ là **phép tính dự trù ở mức yêu cầu**, không phải cam kết capacity thực, không đại diện actual utilization và chưa bao gồm managed databases, LB, logs, network, CI và chi phí khác.
+
+Nếu giới hạn hạ tầng không đáp ứng, giải pháp có thể gồm **giảm profile khi phù hợp, giới hạn số preview đồng thời, reservations, scale sandbox capacity hoặc thay đổi chiến lược kiểm thử**. Không nên lặng lẽ gỡ quota và hy vọng scheduler giải quyết mọi rủi ro.
+
+### Một phương án khởi đầu
+
+Triển khai **preview-small** trên sandbox được giới hạn với RBAC/network policy, synthetic fixtures, workload identity riêng, team quota và TTL ngắn; backend tự cấp quyền/nguồn lực qua contract, ghi stable resource IDs, có reconciliation và kiểm tra cleanup. Tách **loadtest-reserved** thành profile khác có capacity theo lịch. Đội platform sở hữu API/workflow và runtime capability; application team sở hữu test, artifact và dữ liệu logic của service; security/SRE tham gia guardrails, monitoring và ngoại lệ theo phạm vi đã định.
+
+Không có một topology đúng cho mọi doanh nghiệp: nếu sandbox chia sẻ không đáp ứng threat model hoặc compliance, cần thiết kế boundary mạnh hơn trước khi mở self-service.
+
+## 28. Checklist thiết kế trước khi phát hành capability
+
+### Nhu cầu và hợp đồng
+
+- [ ] Xác định đối tượng, hành trình, environment class và profile hỗ trợ.
+- [ ] Định nghĩa owner, input, output, điều kiện Ready, status/error và đường hỗ trợ.
+- [ ] Phân biệt environment provisioning với application deployment.
+- [ ] Có API/CLI/portal hoặc Git workflow thuận tiện cho developer.
+
+### Cô lập và chính sách
+
+- [ ] Mô tả boundary compute, network, IAM, data, storage, control plane và failure domain.
+- [ ] Có đánh giá data classification, resource access và target region.
+- [ ] Cưỡng chế IAM, network, quota, admission và audit ở backend/nguồn có thẩm quyền.
+- [ ] Có đường ngoại lệ hợp lệ với người chịu trách nhiệm và thời hạn.
+
+### Quota và tài chính
+
+- [ ] Có per-instance plans, per-team aggregates và concurrency/rate controls thích hợp.
+- [ ] Phân biệt quota, actual utilization, capacity và budget.
+- [ ] Admission xử lý race bằng reservation/serialization hoặc enforcement tương đương.
+- [ ] Có quota ở các dịch vụ cloud và resource ngoài namespace.
+
+### Vòng đời và vận hành
+
+- [ ] Có idempotency, partial-failure handling và reconciliation.
+- [ ] Có TTL, cleanup events, lost-event reconciliation và resource inventory.
+- [ ] Release quota sau khi xác minh cleanup; không còn secrets/permissions có thể dùng.
+- [ ] Gắn status, logs, metrics, owner và hỗ trợ vào service catalog.
+- [ ] Đo provisioning time, completion, fairness, cleanup, violations và feedback.
+
+Nếu một yêu cầu chưa đủ bảo đảm an toàn, có thể **giảm phạm vi** xuống môi trường thử nghiệm dữ liệu giả, dùng quota thấp hoặc giữ bước phê duyệt có kiểm soát trong pilot; không nên bỏ guardrails chỉ để tăng adoption.
+
+## 29. Ghi nhớ
+
+- **Cấp môi trường theo yêu cầu** là cung cấp một ngữ cảnh logic có owner, tài nguyên, identity, policy, trạng thái và vòng đời thông qua hợp đồng tự phục vụ, không chỉ chạy lệnh tạo namespace.
+- **Isolation gồm nhiều chiều**: compute, network, IAM, dữ liệu, storage, control plane, chi phí và failure domain. Một label “isolated” hoặc một namespace không tự bảo đảm tất cả.
+- **Environment profiles** giúp developer chọn đúng mức cô lập và quota mà không phải học toàn bộ cấu hình cloud; các rủi ro và giới hạn phải được công bố.
+- **Quota, per-workload limits, capacity và budget khác nhau**. Quota là giới hạn phân bổ; capacity là khả năng thực thi; budget là kiểm soát chi phí có thể có độ trễ.
+- **Admission phải chống race condition** bằng reservation hoặc enforcement an toàn khi đồng thời; quota của team cần xét tổng mọi environment instances.
+- **Self-service phải có status, idempotency và xử lý thất bại một phần**. Accepted chưa phải Ready; retry không được tạo tài nguyên trùng.
+- **TTL, cleanup và reconciliation là phần của provisioning**. Xóa namespace chưa đủ khi còn database, snapshots, IP hoặc credentials; quota chỉ release theo trạng thái được kiểm chứng.
+- **Guardrails bảo vệ quyền và dữ liệu** ở API, IAM, cloud và runtime; approval theo rủi ro, không bắt mọi yêu cầu tiêu chuẩn đi ticket.
+- **Đo cả giá trị và rủi ro**: lead time, tỷ lệ hoàn tất, quota fairness, cleanup, isolation, reliability, chi phí và trải nghiệm developer.
+
+**Câu hỏi tự ôn tập:** Khi một team yêu cầu tạo đồng thời sáu preview environments nhưng quota chỉ cho phép năm, cluster đang thiếu capacity và hai request đến cùng lúc, IDP nên **xác thực quyền, giữ quota, thông báo trạng thái, lựa chọn phương án thay thế và thu hồi tài nguyên** như thế nào để vừa giữ self-service thuận tiện vừa không gây vượt hạn mức hoặc rò rỉ quyền?

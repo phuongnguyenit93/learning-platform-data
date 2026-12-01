@@ -1,662 +1,1124 @@
 # Kiểm thử toàn hành trình từ yêu cầu đến tài nguyên sẵn sàng
 
-Một developer gửi yêu cầu tạo service hoặc database qua Internal Developer Platform (IDP) thường chỉ nhìn thấy một thao tác trên portal. Phía sau thao tác đó có thể là nhiều bước: xác thực danh tính, kiểm tra quyền và quota, tạo operation, đưa message vào queue, gọi cloud/provider API, tạo secret và policy, cập nhật service catalog, cấu hình deployment rồi kiểm tra health. Mỗi bước riêng lẻ có thể chạy đúng nhưng toàn hành trình vẫn thất bại vì contract không khớp, trạng thái bất đồng bộ bị xử lý sai, resource tạo dở hoặc readiness được báo trước khi mọi điều kiện thực sự đạt.
+## Mục tiêu học tập
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Kiểm thử toàn hành trình phải chứng minh developer có thể đi từ request hợp lệ đến một tài nguyên có thể sử dụng, quan sát được, bảo mật và được quản lý đúng ownership. Bài viết trình bày cách xác định journey, xây dựng test strategy theo tầng, quản lý môi trường và dữ liệu kiểm thử, xác minh asynchronous workflow, kiểm thử provider integration, security, readiness, failure recovery và tự động hóa trong pipeline.
+Sau bài học, bạn có thể:
 
-## 1. Xác định journey cần kiểm thử
+1. Mô tả một **end-to-end (E2E) provisioning journey** trong Internal Developer Platform (IDP), từ lúc developer gửi yêu cầu self-service đến khi tài nguyên thực sự sẵn sàng và được workload sử dụng.
+2. Phân biệt E2E testing với unit, component, contract, integration và synthetic monitoring; xác định ranh giới và bằng chứng cần thiết ở mỗi lớp.
+3. Mô hình hóa workflow bằng state machine, operation ID, correlation ID, dependency graph, timeout, idempotency và compensation.
+4. Thiết kế test scenarios cho happy path, validation failure, policy denial, approval, quota/capacity, provider outage, partial provisioning, retry, cancellation và cleanup.
+5. Xác minh readiness nhiều lớp: control plane, resource state, network, identity, data plane, application binding và khả năng thực hiện thao tác thực tế.
+6. Kiểm thử security và isolation xuyên suốt hành trình, bao gồm identity propagation, authorization, tenant boundaries, secret delivery, audit và least privilege.
+7. Xây dựng test harness tạo dữ liệu và tài nguyên cô lập, theo dõi asynchronous operations, thu evidence và dọn resource ngay cả khi runner bị gián đoạn.
+8. Tích hợp E2E tests vào CI/CD, preview environment, scheduled verification và release gates mà vẫn kiểm soát thời gian, quota và chi phí.
+9. Chẩn đoán lỗi theo operation trace, state transition, provider request, resource inventory và event timeline.
+10. Đo chất lượng golden path bằng journey success rate, time-to-ready, readiness correctness, recovery, cleanup và developer task completion.
 
-End-to-end (E2E) journey là chuỗi tương tác mà developer hoặc automation thực hiện để đạt một kết quả có ý nghĩa. Journey nên được mô tả theo mục tiêu người dùng và các trạng thái quan sát được, không chỉ theo danh sách API nội bộ.
+## 1. Bối cảnh: request thành công nhưng developer vẫn chưa dùng được tài nguyên
 
-Ví dụ journey tạo một service mới:
+Một developer mở portal của IDP, chọn template backend service và yêu cầu một workspace kèm PostgreSQL, object storage và secret binding. Portal trả thông báo “Request accepted”. Vài phút sau, database xuất hiện trong cloud console, nhưng ứng dụng không kết nối được. Object storage đã tạo nhưng chưa có policy; secret đã lưu nhưng workload identity không đọc được; catalog hiển thị service là READY dù deployment vẫn đang chờ network rule.
 
-1. Developer đăng nhập vào IDP.
-2. Chọn template hoặc capability cần dùng.
-3. Nhập service name, owner, environment và cấu hình cần thiết.
-4. IDP kiểm tra identity, entitlement, policy, quota và input schema.
-5. IDP tiếp nhận request và trả operation reference.
-6. Workflow tạo repository, pipeline, runtime resource và secret reference.
-7. Service catalog ghi nhận service cùng resource ownership.
-8. Deployment workflow triển khai artifact vào môi trường đích.
-9. Health/readiness checks xác nhận resource và ứng dụng sẵn sàng.
-10. Developer nhận kết quả cùng endpoint, dashboard, runbook và thông tin vận hành.
+Một số tình huống khác:
+- API nhận request và trả HTTP 202, nhưng operation không được worker xử lý do event bị mất.
+- Policy validation pass ở portal nhưng self-service API không kiểm tra lại, dẫn đến tạo tài nguyên ngoài region được phép.
+- Quota được kiểm tra trước khi provisioning, nhưng nhiều request đồng thời cùng tiêu thụ phần quota cuối cùng.
+- Database đã tạo, network binding thất bại; retry tạo database thứ hai.
+- Provider báo operation complete nhưng DNS hoặc TLS chưa sẵn sàng.
+- Resource đã READY nhưng secret binding chưa được cập nhật vào workload.
+- Workload dùng nhầm credential của tenant khác do binding scope sai.
+- Approval được cấp nhưng request thay đổi sau approval; platform vẫn tiếp tục provision payload mới.
+- Resource hết TTL nhưng controller không thu hồi; chi phí tiếp tục phát sinh.
+- Developer hủy request trong khi cloud provider đang tạo resource; tài nguyên hoàn tất nhưng không có owner theo dõi.
+- Portal chỉ hiển thị “Provisioning failed” mà không có operation ID, failed step hay hướng khắc phục.
+- Test E2E chạy xanh vì chỉ kiểm tra response 202 và record trong database, không xác minh ứng dụng kết nối được resource.
 
-### 1.1. Phân biệt request accepted với resource ready
+Những vấn đề này nằm ở **toàn hành trình và sự phối hợp giữa nhiều thành phần**. Một API có thể đúng contract, adapter có thể pass integration test, provider có thể tạo resource thành công, nhưng journey vẫn thất bại nếu state, identity, network, binding hoặc cleanup không đồng bộ.
 
-Một API trả `202 Accepted` chỉ cho biết request đã được tiếp nhận theo contract. Nó không chứng minh database đã được tạo, deployment đã thành công hoặc service đã sẵn sàng nhận traffic.
+Trong mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP được thiết kế như một sản phẩm nội bộ giúp developer tự tạo service, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Service catalog, template, self-service API, policy engine, workflow orchestrator, provider adapters và runtime platform phải phối hợp để đưa yêu cầu tới trạng thái có thể sử dụng. E2E testing kiểm chứng rằng golden path thực sự hoàn thành theo cam kết.
 
-Test phải xác minh từng mốc trạng thái quan trọng:
+> **Nguyên tắc:** “Resource created” là một mốc kỹ thuật. “Developer can use the resource safely” mới là kết quả của hành trình.
 
-- `accepted`: request hợp lệ đã được nhận và có operation ID.
-- `provisioning`: workflow đang thực hiện các bước cấp phát.
-- `configuring`: resource đã có nhưng policy, secret hoặc metadata còn đang được thiết lập.
-- `deploying`: artifact đang được triển khai.
-- `verifying`: các kiểm tra sau triển khai đang chạy.
-- `ready`: mọi điều kiện bắt buộc đã đạt và endpoint có thể sử dụng.
-- `failed` hoặc `degraded`: có lỗi hoặc chỉ một phần capability sẵn sàng; response phải chỉ rõ trạng thái và bước tiếp theo.
+## 2. E2E testing nằm ở đâu trong chiến lược kiểm thử?
 
-Tên trạng thái thực tế có thể khác, nhưng semantics phải rõ và được kiểm tra xuyên suốt.
+E2E testing xác minh một workflow đi qua các ranh giới quan trọng của hệ thống với dữ liệu, identity và dependency đủ thực tế để chứng minh kết quả mong muốn.
 
-### 1.2. Định nghĩa điểm kết thúc của journey
-
-Không dùng việc “API trả 200” hoặc “resource tồn tại trong provider” làm tiêu chí duy nhất. Journey kết thúc khi người dùng có thể thực hiện mục tiêu đã yêu cầu và nền tảng có bằng chứng cho các điều kiện bắt buộc.
-
-Ví dụ database journey có thể kết thúc khi:
-
-- Database tồn tại và có trạng thái hoạt động.
-- Network path và access policy cho phép workload dự kiến kết nối.
-- Secret reference và workload identity policy đã được cấu hình.
-- Catalog có resource ID, owner, endpoint và lifecycle state.
-- Connection check từ đúng workload identity thành công.
-- Developer nhận được thông tin và liên kết vận hành cần thiết.
-
-### 1.3. Journey có nhiều nhánh
-
-Một request có thể chọn template, environment, resource profile hoặc approval path khác nhau. Hãy xác định các nhánh quan trọng và điều kiện chuyển nhánh. Không cần chạy mọi tổ hợp trong một E2E test; các tổ hợp ít rủi ro có thể được bao phủ ở contract/component tests, còn E2E tập trung vào các đường đi đại diện và rủi ro cao.
-
-## 2. Xác định ranh giới hệ thống và trách nhiệm kiểm thử
-
-IDP thường tích hợp nhiều hệ thống do các nhóm khác nhau sở hữu. Trước khi viết test, cần lập sơ đồ ranh giới để biết thành phần nào được kiểm tra trực tiếp, thành phần nào dùng sandbox hoặc test double và ai chịu trách nhiệm khi kết quả sai.
-
-### 2.1. Các thành phần trong journey
-
-| Thành phần | Trách nhiệm | Bằng chứng cần kiểm tra |
+| Lớp kiểm thử | Phạm vi | Bằng chứng chính |
 |---|---|---|
-| Portal/UI | Thu thập request và hiển thị trạng thái | Validation, feedback, operation link |
-| API gateway | Authentication, routing, rate limit | Identity, authorization, request correlation |
-| Policy/quota service | Kiểm tra entitlement và guardrail | Decision, policy version, quota result |
-| Workflow engine | Điều phối operation nhiều bước | State transition, retry, compensation |
-| Queue/broker | Chuyển message đến worker | Durability, acknowledgement, ordering |
-| Provider adapter | Gọi API hệ thống đích | Contract, mapping, idempotency, error handling |
-| Cloud/Git/Kubernetes provider | Tạo resource thực tế | Resource ID, actual state, provider status |
-| Secrets manager/identity | Cấp secret reference và access policy | Least privilege, retrieval, audit |
-| Service catalog | Lưu service và resource metadata | Ownership, reference, lifecycle status |
-| Deployment system | Build/promote/deploy artifact | Digest, environment, rollout result |
-| Observability/readiness | Xác minh trạng thái sử dụng | Health signals, endpoint, dashboard, alert |
+| Unit | Hàm/domain logic nhỏ | Input/output và invariant |
+| Component | Một service hoặc module | Hành vi component với dependency cô lập |
+| Contract | Consumer/provider boundary | Request, response, schema và behavior cam kết |
+| Integration | Hai hay nhiều thành phần | Kết nối và tương tác thực |
+| **End-to-end** | Một hành trình từ actor tới outcome | Developer đạt kết quả qua workflow thật |
+| Synthetic monitoring | Journey định kỳ trên môi trường đang chạy | Khả năng sử dụng theo thời gian |
 
-### 2.2. Phân định trách nhiệm
+### 2.1. E2E không thay thế test tầng thấp
 
-- IDP team chịu trách nhiệm orchestration, API contract, status model và developer experience.
-- Plugin/provider adapter owner chịu trách nhiệm mapping, retry và tương thích API.
-- Target system owner chịu trách nhiệm sandbox, quota và behavior của hệ thống đích.
-- Security team xác nhận policy, identity và test boundary cho dữ liệu nhạy cảm.
-- Consumer/service team xác nhận template, application config và tiêu chí readiness nghiệp vụ.
+Một E2E test fail có thể do portal, API, queue, policy, provider, DNS, secret broker hoặc test harness. Nếu chỉ có E2E, nguyên nhân rất khó định vị. Unit/contract/integration tests giúp khoanh vùng nhanh; E2E xác minh các lớp phối hợp đúng.
 
-Một E2E test có thể phát hiện lỗi ở nhiều lớp nhưng không nên phụ thuộc vào cách triển khai nội bộ cụ thể. Assertion nên tập trung vào contract và kết quả mà consumer được cam kết.
+### 2.2. Không phải mọi bước đều phải dùng production dependency
 
-### 2.3. Xác định dependency và test boundary
+E2E có thể chạy trên sandbox/preview environment với provider thật cho các ranh giới quan trọng, còn một số hệ thống phụ trợ được giả lập nếu chúng không phải mục tiêu kiểm thử. Điều cần rõ là:
+- Thành phần nào thật?
+- Thành phần nào giả lập?
+- Hành vi nào được kiểm chứng?
+- Hành vi nào chưa được kiểm chứng?
+- Test evidence có đủ để kết luận journey đạt không?
 
-Với mỗi dependency, quyết định dùng real service, sandbox, emulator hay mock. Những ranh giới ảnh hưởng đến semantics quan trọng như authentication, provisioning, eventual consistency hoặc provider side effect nên được kiểm tra với sandbox/real implementation ít nhất ở một số test tích hợp. Mock chỉ xác minh hành vi của code khi dependency trả response giả định; nó không chứng minh provider thực tế có cùng semantics.
+Ví dụ, nếu mục tiêu là kiểm chứng database provisioning và connectivity, không nên mock database provider. Nhưng notification email có thể được gửi vào sink test thay vì hệ thống gửi email thật.
 
-## 3. Chiến lược kiểm thử theo tầng
+### 2.3. Chọn số lượng E2E test có chủ đích
 
-E2E test có giá trị cao nhưng thường chậm, tốn tài nguyên và dễ flake. Một chiến lược tốt phân bổ coverage theo tầng để phát hiện lỗi sớm và dùng E2E xác minh các contract xuyên hệ thống.
+E2E thường chậm, dễ phụ thuộc môi trường và tốn quota. Tập trung vào critical golden paths, authorization boundaries, resource lifecycle và các failure modes có hậu quả lớn. Kiểm thử chi tiết từng biến thể input ở unit/contract layers; không nhân bản hàng nghìn E2E cases cho mọi field.
 
-### 3.1. Các tầng kiểm thử
+## 3. Xác định journey và outcome trước khi viết test
 
-| Tầng | Phạm vi | Mục tiêu | Tốc độ tương đối |
+### 3.1. Viết outcome theo góc nhìn developer
+
+Ví dụ outcome:
+
+“Developer thuộc team Commerce tạo được workspace từ service catalog, chọn profile node-medium và database PostgreSQL, nhận được endpoint/secret binding đúng scope, chạy health check và một truy vấn database thành công, thấy service/resource ownership trong catalog, sau đó có thể thu hồi workspace và tài nguyên theo TTL.”
+
+Outcome cụ thể giúp xác định điểm bắt đầu, điểm kết thúc và bằng chứng thành công.
+
+### 3.2. Journey map
+
+| Giai đoạn | Actor/system | Hành động | Bằng chứng |
 |---|---|---|---|
-| Unit | Hàm, validation, state transition | Kiểm tra logic cục bộ | Nhanh |
-| Component | Một service với dependency giả lập | Kiểm tra behavior và error handling | Nhanh/trung bình |
-| Contract | Consumer/provider schema và semantics | Phát hiện incompatibility | Trung bình |
-| Integration | Nhiều thành phần thật trong môi trường cô lập | Kiểm tra kết nối và protocol | Trung bình/chậm |
-| E2E | Toàn bộ journey từ request đến ready | Xác minh outcome người dùng | Chậm |
-| Resilience/chaos | Journey khi dependency hoặc worker lỗi | Xác minh recovery và consistency | Có kiểm soát, thường chậm |
-| Acceptance | Tiêu chí sản phẩm và developer workflow | Xác nhận capability đáp ứng nhu cầu | Theo release |
-
-### 3.2. Dùng test pyramid có chủ đích
-
-Phần lớn validation logic, schema, policy mapping và state machine nên được kiểm tra ở unit/component level. Contract tests kiểm tra adapter và provider compatibility. Integration/E2E test tập trung vào các điểm dễ sai khi ghép hệ thống: identity propagation, asynchronous state, resource ownership, secret delivery và readiness.
-
-Không nên cố làm một test duy nhất xác minh mọi biến thể của mọi provider. Test quá rộng khó chẩn đoán và có thể gây nhiều resource rác khi thất bại.
-
-### 3.3. Chọn journey đại diện
-
-Một bộ journey tối thiểu có thể gồm:
-
-- Tạo service từ golden path mặc định.
-- Tạo resource có approval hoặc quota check.
-- Tạo resource có secret/workload identity.
-- Deploy artifact và xác minh readiness.
-- Retry request sau timeout mà không tạo duplicate.
-- Xử lý provider outage hoặc bước provisioning thất bại.
-- Hủy request hoặc decommission resource.
-- Từ chối request do permission/policy không hợp lệ.
-
-### 3.4. Risk-based coverage
-
-Ưu tiên E2E cho capability có blast radius cao, nhiều dependency, external side effect hoặc ảnh hưởng trực tiếp đến production. Với capability ít rủi ro, contract/component test có thể đủ nếu kết quả và giới hạn được ghi rõ.
-
-## 4. Xây dựng test environment an toàn và có thể tái lập
-
-Test environment cần đủ giống production về contract, identity flow và topology quan trọng, nhưng phải cô lập dữ liệu và quyền truy cập. Một môi trường không ổn định sẽ làm test flake và khiến team mất niềm tin vào kết quả.
-
-### 4.1. Các loại môi trường
-
-- **Local/component environment:** dùng mock hoặc emulator để kiểm tra logic nhanh.
-- **Integration environment:** nhiều service thật, database và broker dùng chung hoặc ephemeral.
-- **Provider sandbox:** tài khoản/project riêng của cloud, Git provider hoặc SaaS.
-- **Preview environment:** tạo theo pull request hoặc branch để kiểm tra thay đổi.
-- **Staging/pre-production:** mô phỏng topology và policy production ở mức phù hợp.
-- **Production canary:** chỉ dùng cho kiểm tra có phạm vi nhỏ và policy cho phép; không thay thế test an toàn ở môi trường thấp hơn.
-
-### 4.2. Cô lập tenant và resource
-
-Mỗi test run nên có namespace/project/account hoặc tenant riêng nếu provider hỗ trợ. Dùng prefix/tag chứa test run ID để nhận diện resource. Không dùng chung tên database, repository hoặc secret path giữa các test chạy song song.
-
-### 4.3. Quản lý cấu hình môi trường
-
-Endpoint, provider version, quota, policy bundle và feature flag cần được version hóa. Test report nên lưu môi trường và cấu hình được dùng để tái hiện lỗi. Không đọc cấu hình production secret để chạy test thông thường.
-
-### 4.4. Không để test phụ thuộc thứ tự chạy
-
-Test phải tự tạo prerequisite và không giả định một test trước đã tạo resource. Nếu cần seed data, dùng fixture có version và cleanup. Test chạy độc lập và có thể chạy lại sau khi thất bại.
-
-### 4.5. Kiểm soát chi phí và quota
-
-Provider sandbox có thể tính phí hoặc giới hạn resource. Đặt budget, quota theo test suite, giới hạn concurrency và TTL cho resource. Dùng mock cho những test không cần resource thật; dành provider integration tests cho các contract quan trọng.
-
-## 5. Quản lý test data và danh tính kiểm thử
-
-Test data phải đủ thực tế để kiểm tra behavior nhưng không chứa dữ liệu cá nhân hoặc secret production. Identity kiểm thử cũng cần được cấp quyền có phạm vi rõ.
-
-### 5.1. Test fixtures
-
-Fixture có thể bao gồm:
-
-- Service metadata: service ID, owner team, environment và tier.
-- Template parameters và resource profile.
-- Policy/quota scenario.
-- Provider responses và failure scenario.
-- Artifact digest, SBOM và provenance test fixture.
-- Expected catalog records và resource relationships.
-- Health/readiness signals.
-
-Fixture cần version hóa cùng test code hoặc test data repository có owner. Khi schema thay đổi, fixture phải được cập nhật qua review.
-
-### 5.2. Synthetic data
-
-Ưu tiên synthetic service names, fake customer records, generated identifiers và test certificates. Nếu phải dùng dữ liệu gần production, cần masking/anonymization và phê duyệt theo policy. Không copy secret, token hoặc database dump production vào test environment.
-
-### 5.3. Identity theo test run
-
-Test runner nên dùng workload identity hoặc service principal riêng, giới hạn vào test tenant/project. Tránh dùng tài khoản developer cá nhân hoặc credential admin toàn cục. Credential ngắn hạn và secret reference cần được thu hồi khi test kết thúc.
-
-### 5.4. Kiểm tra negative authorization
-
-Không chỉ kiểm tra actor hợp lệ tạo được resource. Cần xác minh actor từ team khác, environment khác hoặc role thiếu quyền bị từ chối. Test phải kiểm tra response không tiết lộ secret hoặc resource metadata ngoài phạm vi.
-
-### 5.5. Clock và expiry
-
-Certificate, token, lease và TTL phụ thuộc thời gian. Test nên dùng clock abstraction hoặc fixture có thời điểm xác định khi phù hợp. Nếu test với thời gian thực, đồng bộ clock và tránh assertion quá sát ranh giới expiry gây flake.
-
-## 6. Kiểm thử request validation, identity và policy
-
-Request boundary là lớp đầu tiên bảo vệ nền tảng khỏi dữ liệu sai hoặc actor không được phép.
-
-### 6.1. Positive validation
-
-Kiểm tra request hợp lệ với:
-
-- Service ID theo naming rule.
-- Owner team và environment tồn tại.
-- Template version được hỗ trợ.
-- Resource profile và quota phù hợp.
-- Required fields, enum và format chính xác.
-- Dependency và secret reference hợp lệ.
-- Idempotency key hoặc request ID theo contract.
-
-### 6.2. Negative validation
-
-Kiểm tra request bị từ chối khi:
-
-- Thiếu field bắt buộc hoặc có field không hỗ trợ.
-- Service name trùng trong scope không cho phép.
-- Owner không tồn tại hoặc actor không thuộc owner team.
-- Environment production không được cấp entitlement.
-- Quota vượt ngưỡng.
-- Template version đã retired.
-- Secret reference trỏ sang environment khác.
-- Resource profile vi phạm policy.
-
-### 6.3. Kiểm tra authorization tại server
-
-UI ẩn một nút không đủ để bảo vệ API. Test phải gọi trực tiếp endpoint với identity không đủ quyền và xác nhận server trả lỗi phù hợp. Kiểm tra cả IDOR/BOLA: thay service ID hoặc resource ID trong URL không được phép truy cập dữ liệu của tenant khác.
-
-### 6.4. Policy decision phải giải thích được
-
-Khi request bị từ chối, response nên trả policy decision ID hoặc reason code an toàn, policy version và gợi ý hành động. Không trả rule nội bộ nhạy cảm hoặc thông tin có thể giúp bypass policy.
-
-### 6.5. Test policy drift
-
-Khi policy version thay đổi, test phải xác nhận request được đánh giá theo version mới đúng thời điểm. Cache policy không được giữ decision stale vượt freshness policy. Các operation đang chạy cần có semantics rõ: giữ snapshot policy lúc nhận request hay đánh giá lại trước bước nhạy cảm.
-
-## 7. Kiểm thử asynchronous workflow và operation state
-
-Provisioning thường bất đồng bộ vì provider API có thể mất vài giây đến vài phút. Test cần đợi theo trạng thái có ý nghĩa, không dựa vào sleep cố định.
-
-### 7.1. Operation contract
-
-Một request có thể trả:
-
-```http
-POST /api/v1/services
-Idempotency-Key: e2e-run-1042-create-orders
-Content-Type: application/json
-```
-
-```http
-HTTP/1.1 202 Accepted
-Location: /api/v1/operations/op-1042
-```
-
-```json
-{
-  "operationId": "op-1042",
-  "state": "accepted",
-  "serviceId": "orders-api-e2e-1042",
-  "statusUrl": "/api/v1/operations/op-1042"
-}
-```
-
-Test phải poll hoặc subscribe vào operation status theo cơ chế được hỗ trợ cho đến terminal state hoặc timeout test. `202` không được xem là thành công cuối.
-
-### 7.2. Tránh sleep cố định
-
-Không nên viết `sleep(60)` rồi giả định resource đã sẵn sàng. Dùng polling có deadline, interval tăng dần và điều kiện dừng. Khi timeout, report trạng thái cuối, last transition, operation ID và correlation ID.
-
-### 7.3. State transition hợp lệ
-
-Test cần xác minh operation không nhảy qua trạng thái bắt buộc hoặc chuyển từ terminal state về running ngoài semantics cho phép. Ví dụ `succeeded` không được quay về `provisioning` chỉ vì duplicate message.
-
-### 7.4. Partial failure
-
-Giả lập provider tạo resource thành công nhưng catalog update thất bại; secret policy tạo lỗi sau khi database đã tồn tại; hoặc deployment thành công nhưng readiness check timeout. Test phải xác minh operation ở trạng thái partial/retryable/failed phù hợp và có đường tiếp tục hoặc compensation rõ.
-
-### 7.5. Eventual consistency
-
-Provider API, catalog projection và search index có thể cập nhật ở thời điểm khác nhau. Test cần phân biệt độ trễ được chấp nhận với lỗi. Dùng deadline theo contract và kiểm tra authoritative store khi cần, không giả định mọi read model cập nhật tức thời.
-
-## 8. Kiểm thử provider adapter và contract
-
-Adapter biến contract chung của IDP thành API cụ thể của Git/cloud/Kubernetes/provider. Mapping sai hoặc retry sai có thể tạo resource trùng hoặc làm mất thông tin.
-
-### 8.1. Contract tests
-
-Kiểm tra:
-
-- Request schema và required fields.
-- Response schema và resource identifier.
-- Authentication mechanism và permission scope.
-- Error mapping, retryable/non-retryable classification.
-- Timeout, pagination, rate limit và quota behavior.
-- Idempotency key hoặc deterministic resource naming.
-- Version compatibility của target API.
-- Side effect và eventual consistency.
-
-### 8.2. Sandbox integration
-
-Chạy một số test với provider sandbox hoặc test account thật để xác minh API semantics. Sandbox cần có resource quota, cleanup và credential riêng. Khi provider không có sandbox, cân nhắc contract verification với mock server kết hợp một smoke test có phê duyệt trên resource scope an toàn.
-
-### 8.3. Không mock chính thứ cần chứng minh
-
-Nếu mục tiêu là kiểm tra cloud API thực sự tạo database và trả endpoint đúng, mock provider chỉ kiểm tra adapter logic. Cần ít nhất một integration test gọi sandbox provider. Ngược lại, không cần gọi provider thật cho mọi unit test validation.
-
-### 8.4. Kiểm tra error mapping
-
-Ví dụ provider trả `429` hoặc quota exceeded, IDP cần phân loại retryable và hiển thị trạng thái chờ phù hợp. `400` do input sai thường không nên retry vô hạn. `401/403` có thể là credential hết hạn hoặc thiếu permission; cần phân biệt để chuyển đúng owner.
-
-### 8.5. Idempotency qua provider boundary
-
-Gửi lại cùng request sau timeout phải không tạo resource thứ hai. Nếu provider hỗ trợ idempotency token, xác minh token được truyền ổn định. Nếu không, kiểm tra resource tag/name hoặc query trạng thái trước khi retry.
-
-## 9. Kiểm thử resource provisioning và ownership
-
-Một tài nguyên chỉ được xem là provisioned khi IDP có thể xác định chính xác resource nào được tạo, ai sở hữu và nó nằm trong environment nào.
-
-### 9.1. Assertions sau provisioning
-
-- Provider resource tồn tại và có ID.
-- Resource nằm trong account/project/namespace đúng.
-- Name/tag/labels chứa service ID và owner theo policy.
-- Network, storage, backup và encryption configuration đạt baseline.
-- Quota/cost metadata được gắn đúng.
-- Catalog record trỏ đến đúng provider resource ID.
-- Lifecycle state và dependency graph được cập nhật.
-- Không có resource ngoài dự kiến.
-
-### 9.2. Kiểm tra ownership và tenant isolation
-
-Test nên tạo ít nhất hai service hoặc tenant và xác minh resource mapping không bị lẫn. Service A không được nhìn thấy hoặc xóa resource của service B. Khi transfer ownership, quyền và catalog metadata cần chuyển theo workflow đã định nghĩa.
-
-### 9.3. Kiểm tra desired/actual state
-
-Nếu resource được quản lý qua GitOps hoặc IaC, test cần xác minh desired state đã được ghi nhận và controller reconcile tới actual state. Không chỉ kiểm tra provider resource tồn tại ngay sau API call; cần chờ trạng thái đồng bộ và kiểm tra drift.
-
-### 9.4. Không xóa resource không rõ owner
-
-Cleanup và reconciliation test cần xác minh resource mồ côi được đưa vào review hoặc quarantine theo policy. Không tự động xóa chỉ vì catalog mapping tạm thời bị thiếu.
-
-## 10. Kiểm thử secret, certificate và workload identity
-
-Provisioning thường tạo hoặc tham chiếu credential. Đây là phần cần kiểm thử chặt vì lỗi có thể vừa gây mất kết nối vừa làm lộ bí mật.
-
-### 10.1. Assertions về secret separation
-
-- Catalog lưu secret reference, không lưu secret value.
-- API response và operation history không chứa password/token/private key.
-- Secret manager có version và policy phù hợp.
-- Workload identity chỉ đọc secret của service/environment được phép.
-- Identity từ development không đọc được production secret.
-- Secret access event được audit mà không ghi plaintext.
-
-### 10.2. Kiểm thử rotation
-
-Test tạo version mới, xác minh workload nhận credential mới và kết nối thành công trước khi credential cũ bị revoke theo policy. Nếu workload không reload được, operation phải báo trạng thái rõ và có runbook.
-
-### 10.3. Kiểm thử certificate
-
-Xác minh SAN, issuer, chain, expiry, key usage và trust bundle. Test handshake với certificate hợp lệ và certificate sai/expired/revoked. Không dùng cách tắt TLS verification để làm test pass.
-
-### 10.4. Không để secret lọt vào test report
-
-Test assertion không được in response body đầy đủ khi lỗi nếu body có thể chứa secret. Dùng redaction và chỉ lưu secret reference/version. Test fixture chỉ dùng secret giả hoặc credential ngắn hạn được cấp riêng.
-
-## 11. Kiểm thử deployment và readiness
-
-Resource đã được cấp chưa chắc service đã hoạt động. Journey cần xác minh deployment và ứng dụng thực sự sẵn sàng theo tiêu chí đã công bố.
-
-### 11.1. Các lớp readiness
-
-| Lớp | Ví dụ kiểm tra |
-|---|---|
-| Infrastructure | VM/pod/database instance ở trạng thái running/available |
-| Configuration | ConfigMap, environment và secret reference đã được gắn đúng |
-| Network | DNS, route, firewall, ingress và TLS handshake hoạt động |
-| Application | Readiness endpoint, startup checks và dependency connectivity đạt |
-| Business capability | Một thao tác đại diện như tạo test record hoặc health transaction thành công |
-| Observability | Dashboard, logs, traces và alerts được đăng ký |
-| Governance | Owner, support route, lifecycle metadata và policy status đầy đủ |
-
-### 11.2. Readiness khác liveness
-
-Liveness cho biết process có còn sống hay cần restart. Readiness cho biết instance có nên nhận traffic. Một ứng dụng có thể live nhưng chưa ready vì database connection chưa thiết lập hoặc migration chưa hoàn tất.
-
-### 11.3. Health check cần có timeout và dependency semantics
-
-Không nên để readiness endpoint phụ thuộc vào mọi hệ thống ngoài nếu điều đó khiến một dependency không critical làm toàn service mất readiness. Cần phân biệt critical dependency với optional integration. Test xác minh trạng thái đúng khi dependency chậm hoặc unavailable.
-
-### 11.4. Smoke test sau deploy
-
-Smoke test nên thực hiện một request đại diện với test identity và dữ liệu synthetic. Nó xác minh endpoint, authentication, authorization, dependency và response schema. Không dùng thao tác ghi dữ liệu production thật nếu chưa có cleanup/compensation an toàn.
-
-### 11.5. Readiness phải có bằng chứng
-
-IDP nên lưu kết quả check, timestamp, version/configuration và resource reference. Không đánh dấu `ready` chỉ vì deployment controller báo `synced` hoặc pod đã `Running`.
-
-## 12. Kiểm thử failure, retry và compensation
-
-E2E happy path không đủ chứng minh workflow an toàn. Cần kiểm tra lỗi ở các điểm có thể xảy ra side effect và cách hệ thống phục hồi.
-
-### 12.1. Failure injection theo bước
-
-- Policy service từ chối request.
-- Queue unavailable sau khi operation được ghi.
-- Worker chết trước/sau khi gọi provider.
-- Provider timeout sau khi đã tạo resource.
-- Secret manager không cấp được credential.
-- Catalog update thất bại.
-- Deployment rollout bị kẹt.
-- Readiness check thất bại.
-- Notification provider unavailable.
-- User hủy operation khi workflow đang chạy.
-
-### 12.2. Retry behavior
-
-Retry cần phân loại transient/permanent, dùng backoff và giới hạn attempt. Test xác minh retry không tạo duplicate resource, không vượt provider quota và không che lỗi permission/input.
-
-### 12.3. Compensation
-
-Saga workflow có thể cần bù trừ các bước đã hoàn tất. Ví dụ, nếu tạo database xong nhưng cấu hình secret policy thất bại vĩnh viễn, workflow có thể retry policy, giữ resource ở trạng thái partial để manual recovery hoặc xóa database nếu chưa có consumer.
-
-Compensation phải có điều kiện ownership và idempotency. Không xóa resource đã được consumer sử dụng hoặc có dữ liệu chỉ vì một bước tiếp theo thất bại.
-
-### 12.4. Timeout không chứng minh side effect chưa xảy ra
-
-Nếu provider request timeout, resource có thể đã được tạo nhưng response bị mất. Test cần xác minh hệ thống query provider bằng request ID/tag trước khi retry. Đây là một trong những case quan trọng nhất của provisioning E2E.
-
-### 12.5. Cancel semantics
-
-Hủy operation cần định nghĩa bước nào có thể dừng, bước nào đã commit và cần compensation. API không nên trả `cancelled` ngay khi chỉ mới nhận cancel request. Có thể dùng trạng thái `cancelling` cho đến khi workflow đạt terminal state.
-
-## 13. Kiểm thử concurrency, duplicate request và race condition
-
-Developer có thể double-click, client retry sau timeout hoặc nhiều workflow cùng tác động một service. Test phải xác minh concurrency không phá consistency.
-
-### 13.1. Duplicate submission
-
-Gửi hai request có cùng idempotency key và payload phải trả cùng operation hoặc cùng kết quả theo contract. Cùng key nhưng payload khác phải bị từ chối. Hai key khác nhau cho cùng service/resource có thể cần unique constraint hoặc conflict response.
-
-### 13.2. Concurrent updates
-
-Hai request cùng sửa resource profile hoặc owner cần dùng optimistic concurrency/version check. Test xác minh một update không âm thầm ghi đè update kia. Response conflict cần cung cấp version hiện tại hoặc hướng refresh.
-
-### 13.3. Race giữa create và delete
-
-Nếu delete được yêu cầu khi create đang chạy, workflow cần định nghĩa thứ tự và state transition. Không để create hoàn tất sau delete rồi resource xuất hiện trở lại mà catalog ghi `deleted`.
-
-### 13.4. Lease expiration và stale worker
-
-Giả lập worker giữ lease bị pause lâu, lease hết hạn và worker mới tiếp quản. Worker cũ quay lại không được ghi kết quả bằng fencing token cũ hoặc thực hiện side effect trùng.
-
-### 13.5. Test song song và isolation
-
-Chạy nhiều test cùng lúc để phát hiện tên resource trùng, shared fixture bị mutate hoặc cleanup xóa resource của run khác. Test ID cần được đưa vào resource tags, operation ID và log correlation.
-
-## 14. Kiểm thử cleanup và decommission
-
-Test tạo resource phải có kế hoạch dọn dẹp. Nếu không, sandbox sẽ tích lũy resource tốn phí và làm test sau không còn tái lập được.
-
-### 14.1. Cleanup theo ownership tag
-
-Resource nên có test run ID, service ID, owner và expiry tag. Cleanup chỉ xóa resource được tạo bởi test run hiện tại hoặc resource có ownership xác minh được. Không dùng wildcard theo tên chung.
-
-### 14.2. Cleanup khi test thất bại giữa chừng
-
-Cleanup phải chạy cả khi assertion fail hoặc runner bị timeout nếu nền tảng hỗ trợ teardown hook. Bên cạnh đó, cần một janitor job tìm resource test quá TTL để xử lý các trường hợp runner chết đột ngột.
-
-### 14.3. Decommission journey
-
-Kiểm tra:
-
-- Resource owner xác nhận yêu cầu decommission.
-- Dependency/consumer được phát hiện và xử lý.
-- Traffic hoặc deployment được dừng theo policy.
-- Secret, certificate và workload identity được revoke.
-- Resource được archive/delete theo retention policy.
-- Catalog lifecycle chuyển đúng trạng thái.
-- Audit và cost metadata được giữ theo yêu cầu.
-
-### 14.4. Không giả định xóa resource là hoàn tất ngay
-
-Provider có thể thực hiện deletion bất đồng bộ hoặc giữ snapshot/backup theo retention. IDP cần hiển thị `deleting` hoặc `pending_cleanup` cho đến khi xác minh trạng thái cuối. Test không nên chỉ kiểm tra API delete trả `202`.
-
-## 15. Tự động hóa E2E trong CI/CD
-
-E2E test nên được tích hợp theo nhiều điểm của delivery pipeline để cân bằng tốc độ và mức độ tin cậy.
-
-### 15.1. Khi nào chạy test nào?
-
-| Trigger | Bộ test phù hợp | Mục tiêu |
+| Discover | Developer/Portal | Chọn component/template/profile | Metadata và options hiển thị đúng |
+| Request | Developer/Portal | Gửi yêu cầu self-service | Request accepted, operation ID |
+| Validate | API/Policy | Kiểm tra schema, identity, owner, region, quota | Decision và violations |
+| Approve | Approval workflow | Xin phê duyệt nếu policy yêu cầu | Approval gắn request revision |
+| Orchestrate | Workflow engine | Lập dependency graph và thực thi steps | Operation state/event timeline |
+| Provision | Provider adapters | Tạo compute, DB, storage, network | Provider resource IDs |
+| Configure | Platform controllers | Tạo identity, policy, secret binding | Binding references và permissions |
+| Verify | Readiness checks | Kiểm tra control/data plane | Readiness evidence |
+| Register | Catalog | Cập nhật component/resource metadata | Owner, links, lifecycle |
+| Consume | Workload/Developer | Kết nối và dùng tài nguyên | Smoke operation thành công |
+| Teardown | Developer/TTL controller | Thu hồi resource và binding | Cleanup/reconciliation evidence |
+
+### 3.3. Xác định boundary của journey
+
+Không cần bắt đầu từ mọi hệ thống. Chọn một journey có giá trị và các boundary liên quan. Nếu journey phụ thuộc deployment pipeline thì đưa deployment vào scope; nếu chỉ cấp workspace và database, không cần thêm release production.
+
+Viết rõ:
+- Actor và principal.
+- Request entrypoint.
+- Required inputs.
+- Expected state transitions.
+- External dependencies.
+- Approval conditions.
+- Resource dependencies.
+- Readiness criteria.
+- Terminal outcomes.
+- Teardown expectations.
+- Timeout/SLO.
+- Data classification và security boundary.
+
+## 4. Mô hình hóa workflow bằng state machine
+
+Một journey bất đồng bộ cần state model rõ ràng. Nếu chỉ có một boolean `success`, platform khó phân biệt đang chờ, thất bại một phần hay đã sẵn sàng.
+
+### 4.1. Operation state gợi ý
+
+| State | Ý nghĩa | Terminal? |
 |---|---|---|
-| Pull request | Unit, component, schema, contract, policy tests | Phản hồi nhanh và phát hiện breaking change |
-| Merge vào main | Integration, provider sandbox smoke | Kiểm tra các thành phần đã tích hợp |
-| Nightly/scheduled | Full E2E, concurrency, cleanup, resilience | Phát hiện drift và lỗi phụ thuộc theo thời gian |
-| Release candidate | Golden path E2E trên staging, security/readiness tests | Xác nhận khả năng phát hành |
-| Sau production rollout | Canary smoke/health verification có scope | Xác minh phiên bản đang phục vụ |
+| REQUESTED | Request được ghi nhận | Không |
+| VALIDATING | Đang kiểm tra input, identity và policy | Không |
+| AWAITING_APPROVAL | Chờ approver | Không |
+| REJECTED | Policy/approver từ chối | Có |
+| QUEUED | Đã xếp hàng thực thi | Không |
+| PROVISIONING | Đang tạo resource | Không |
+| CONFIGURING | Đang gắn network, identity, secret, policy | Không |
+| VERIFYING | Đang xác minh readiness | Không |
+| READY | Outcome đủ điều kiện sử dụng | Có theo operation |
+| FAILED | Journey thất bại | Có, có thể cần cleanup |
+| CANCELLING | Đang hủy và thu hồi phần đã tạo | Không |
+| CANCELLED | Hủy hoàn tất theo contract | Có |
+| EXPIRED | Lease/TTL kết thúc | Có |
+| CLEANUP_REQUIRED | Journey kết thúc nhưng còn resource cần xử lý | Không/operational |
+| CLEANED | Tài nguyên thuộc journey đã được xác minh thu hồi | Có |
 
-### 15.2. Pipeline minh họa
+Tổ chức có thể chọn tên khác, nhưng cần phân biệt operation state với từng resource state. Một operation READY không có nghĩa mọi resource đều có cùng provider state; nó có nghĩa mọi điều kiện outcome đã đạt.
 
-```mermaid
+### 4.2. State transition phải được kiểm tra
+
+Ví dụ:
+- REQUESTED → VALIDATING → QUEUED.
+- VALIDATING → REJECTED khi policy deny.
+- VALIDATING → AWAITING_APPROVAL → QUEUED.
+- PROVISIONING → CONFIGURING → VERIFYING → READY.
+- PROVISIONING/CONFIGURING → FAILED → CLEANUP_REQUIRED → CLEANED.
+- READY → CANCELLING → CANCELLED/CLEANED.
+- READY → EXPIRED → CLEANUP_REQUIRED → CLEANED.
+
+Không cho phép transition ngược tùy tiện như READY → PROVISIONING nếu không có một operation update/resize mới. Update operation nên có ID và lifecycle riêng.
+
+### 4.3. State machine test
+
+Test từng transition hợp lệ và không hợp lệ; duplicate event; event đến sai thứ tự; process restart; timeout; retry; cancellation race; terminal state; state persistence; concurrent updates. Khi nhận event lặp, state machine phải idempotent.
+
+### 4.4. Operation state và resource state
+
+Một journey có thể cấp ba resource:
+- Workspace compute: READY.
+- Database: READY.
+- Secret binding: FAILED.
+
+Operation phải là FAILED hoặc DEGRADED/CLEANUP_REQUIRED theo contract, không READY. Cần hiển thị resource-level status để developer biết step nào chưa hoàn tất.
+
+## 5. Kiến trúc orchestration và dependency graph
+
+### 5.1. Một journey thường gồm nhiều bước
+
+Ví dụ workspace + database:
+1. Validate request.
+2. Reserve quota.
+3. Create network namespace/subnet.
+4. Create database.
+5. Create workspace compute.
+6. Configure identity binding.
+7. Create secret reference.
+8. Attach network policy.
+9. Run readiness checks.
+10. Register resource/component in catalog.
+11. Mark operation READY.
+
+Một số bước có thể chạy song song. Những bước phụ thuộc phải chờ predecessor.
+
+### 5.2. Dependency graph
+
+~~~mermaid
 flowchart TD
-    A[Pull request] --> B[Unit and component tests]
-    B --> C[Schema and contract tests]
-    C --> D[Build immutable IDP/plugin artifacts]
-    D --> E[Deploy ephemeral integration environment]
-    E --> F[Provider sandbox tests]
-    F --> G[End-to-end golden path]
-    G --> H[Security, readiness and cleanup assertions]
-    H --> I{Required gates pass?}
-    I -->|No| J[Block promotion and publish diagnostics]
-    I -->|Yes| K[Promote to staging/release candidate]
-    K --> L[Staging acceptance and resilience suite]
-    L --> M[Release approval]
-```
+    Request["Self-service request"] --> Validate["Validate identity / policy / quota"]
+    Validate --> Reserve["Reserve quota"]
+    Reserve --> Network["Create network access"]
+    Reserve --> DB["Provision database"]
+    Reserve --> Compute["Provision workspace"]
+    Network --> Bind["Configure workload identity and secret binding"]
+    DB --> Bind
+    Compute --> Bind
+    Bind --> Verify["Verify DNS / TLS / auth / data plane"]
+    Verify --> Catalog["Register catalog state"]
+    Catalog --> Ready["Mark operation READY"]
+~~~
 
-### 15.3. Test artifact và report
+Sơ đồ là một graph ví dụ; thứ tự thực tế phải phản ánh dependency của provider và platform. Không đánh dấu READY trước khi các predecessor critical hoàn tất.
 
-Lưu test suite version, IDP build, plugin/provider version, environment config, test run ID, operation IDs, artifact digest, timestamps và kết quả assertions. Không lưu secret value hoặc dữ liệu nhạy cảm trong report.
+### 5.3. Orchestrator và saga
 
-### 15.4. Chẩn đoán lỗi nhanh
+Workflow dài có thể dùng durable orchestrator hoặc saga:
+- Ghi intent và operation state.
+- Gọi step idempotent.
+- Lưu kết quả/resource IDs.
+- Retry transient failure.
+- Chạy compensating action nếu workflow không thể tiếp tục.
+- Phát event state transition.
+- Resume sau restart.
 
-Khi test fail, report nên chỉ ra step cuối cùng thành công, operation state, provider request ID, correlation ID, resource IDs đã tạo và cleanup status. Một dòng “E2E failed” không đủ để owner điều tra.
+Compensation không phải lúc nào cũng là rollback hoàn hảo. Nếu database đã chứa dữ liệu hoặc resource có retention, có thể cần giữ resource và chuyển cho operator thay vì xóa mù quáng.
 
-### 15.5. Quản lý flakiness
+### 5.4. Kiểm thử dependency order
 
-Phân loại test flake do timing, environment, dependency outage, race hoặc assertion không ổn định. Retry test chỉ để xác định tính nhất quán; không được biến retry thành cách che lỗi. Theo dõi flake rate và có owner sửa test hoặc môi trường.
+Test rằng:
+- Validation hoàn tất trước side effect.
+- Approval hoàn tất trước resource provisioning khi required.
+- Network/identity dependency có trước workload binding.
+- Secret được tạo/authorize trước khi workload đọc.
+- Readiness check chỉ chạy khi resource có endpoint.
+- Catalog chỉ hiển thị READY sau verification.
+- Cleanup xóa theo dependency order phù hợp.
 
-## 16. Đo lường chất lượng kiểm thử và developer journey
+## 6. Thiết kế E2E test harness
 
-Coverage code không phản ánh đầy đủ việc developer có thể hoàn thành journey hay không. Cần đo outcome và độ tin cậy của test suite.
+### 6.1. Harness phải tạo một journey độc lập
 
-| Mục tiêu | Chỉ số gợi ý | Ý nghĩa |
+Mỗi run nên có:
+- journeyRunId duy nhất.
+- Test actor/principal và team giả.
+- Project/component fixture.
+- Request payload và request hash.
+- Template/profile version.
+- Provider account/region.
+- Resource ownership tags.
+- Operation ID và correlation ID.
+- Time budget/deadline.
+- TTL và cleanup policy.
+- Evidence/report destination.
+
+Không dùng ID cố định hoặc shared mutable fixture khiến test chạy song song va chạm.
+
+### 6.2. Luồng harness
+
+~~~mermaid
+flowchart TD
+    Setup["Create isolated test actor and fixture"] --> Request["Submit request through Portal/API"]
+    Request --> Trace["Capture operation and correlation IDs"]
+    Trace --> Poll["Poll operation state / consume events"]
+    Poll --> Inspect["Inspect resource inventory and policy"]
+    Inspect --> Ready["Verify control plane and data plane"]
+    Ready --> Use["Execute real developer task"]
+    Use --> Teardown["Delete binding and resources"]
+    Teardown --> Reconcile["Verify cleanup and TTL"]
+    Reconcile --> Report["Publish evidence and release test lease"]
+~~~
+
+### 6.3. Test actor và data
+
+Dùng principal tổng hợp có quyền đúng với scenario. Dữ liệu nên có:
+- Team/test project được tạo riêng.
+- Component catalog fixture.
+- Repository fixture nếu cần.
+- Input có deterministic seed.
+- Data classification không nhạy cảm.
+- Test credentials ngắn hạn.
+- Owner tags để cleanup.
+
+Không dùng account cá nhân của developer hoặc production data. Test principal cần được cấp và thu hồi tự động.
+
+### 6.4. Gọi entrypoint thật
+
+Nếu journey nhằm kiểm chứng portal, hãy bắt đầu qua UI/API workflow mà developer dùng. Nếu UI chỉ là lớp hiển thị và API là contract chính, có thể chạy API-level E2E để ổn định; nhưng cần một số browser journeys kiểm chứng UI, session, form validation và status presentation.
+
+Không gọi thẳng provider adapter rồi tuyên bố đã test self-service journey; điều đó bỏ qua API, policy, orchestration và portal.
+
+## 7. Submit request và validate policy
+
+### 7.1. Request contract
+
+Một request nên có:
+- Component/service reference.
+- Template/profile version.
+- Owner/team context.
+- Repository/ref nếu cần.
+- Resource options.
+- Region/environment.
+- Data classification.
+- TTL/expiry.
+- Idempotency key.
+- Correlation/request ID.
+
+Server phải xác định principal từ identity provider, kiểm tra quyền và resolve owner theo catalog. Không tin owner/team hoặc classification do client tự khai nếu không được authorize.
+
+### 7.2. Positive tests
+
+- Developer có quyền tạo resource trong team.
+- Template/profile đang active.
+- Region được phép.
+- Quota còn.
+- Required approvals đã có hoặc không cần.
+- Idempotency key mới hợp lệ.
+- Request được nhận và trả operation ID.
+
+### 7.3. Negative tests
+
+- Unauthenticated/expired identity.
+- Developer thuộc team khác.
+- Component không tồn tại hoặc private.
+- Template/profile deprecated.
+- Region bị cấm.
+- Data classification không phù hợp.
+- Quota không đủ.
+- Missing/invalid field.
+- Idempotency key trùng với payload khác.
+- Caller cố chỉ định owner/role vượt quyền.
+
+Assert rằng request bị từ chối trước side effect. Không chỉ kiểm tra HTTP 403/400; kiểm tra provider inventory không có resource mới và audit record phản ánh decision.
+
+### 7.4. Approval flow
+
+Nếu request cần approval:
+- Operation vào AWAITING_APPROVAL.
+- Approver phải đúng role/scope.
+- Approval gắn request revision/hash.
+- Approval hết hạn hoặc bị thu hồi thì không được tiếp tục.
+- Payload thay đổi sau approval phải yêu cầu review lại.
+- Rejection có reason code.
+- Duplicate approval không chạy provisioning hai lần.
+- Audit ghi actor, approver, timestamp và decision.
+
+## 8. Quota reservation và concurrency
+
+Quota có thể thay đổi giữa validation và provisioning. Một check read-only “quota còn đủ” không bảo vệ khỏi race.
+
+### 8.1. Reservation flow
+
+1. Validate request và estimated resource cost.
+2. Atomically reserve quota/budget.
+3. Gắn reservation ID vào operation.
+4. Provision resources.
+5. Commit reservation khi đạt trạng thái theo policy.
+6. Release reservation khi request reject/cancel/fail.
+7. Reconcile reservation nếu worker crash.
+
+### 8.2. Test concurrency
+
+- Hai request cùng tiêu thụ quota cuối.
+- Retry cùng idempotency key.
+- Hai request khác key nhưng cùng resource name.
+- Request cancel khi reservation vừa commit.
+- Provision fail sau một số resource.
+- Reservation TTL hết khi worker bị dừng.
+
+Chỉ một request được cấp quota khi capacity không đủ. Không được oversubscribe do race. Test phải xác minh reservation không bị leak.
+
+### 8.3. Quota khác capacity
+
+Quota là quyền sử dụng; capacity là khả năng cấp thực tế tại provider/region. Một request có quota nhưng provider hết capacity có thể được queue hoặc trả lỗi theo contract. Portal nên hiển thị nguyên nhân khác nhau để developer chọn profile/region phù hợp.
+
+## 9. Provisioning nhiều tài nguyên và partial failure
+
+### 9.1. Resource graph
+
+Một workflow có thể tạo compute, database, storage, network, DNS, identity và secret binding. Mỗi resource có provider ID, state, owner, dependency và cleanup behavior.
+
+Test cần xác minh:
+- Resource ID được lưu sau mỗi bước.
+- Tag/label chứa journeyRunId và component owner.
+- Dependency graph được giữ.
+- Step retry không tạo duplicate.
+- Failed step có error category và provider request ID.
+- Compensation chỉ tác động resource thuộc operation.
+- Resource retained có cleanup obligation và owner.
+
+### 9.2. Partial failure scenarios
+
+| Failure point | Kết quả có thể xảy ra | Điều cần test |
 |---|---|---|
-| Journey success | Tỷ lệ request hợp lệ đi đến ready | Đo kết quả người dùng |
-| Provisioning latency | p50/p95 từ accepted đến ready | Đo thời gian tự phục vụ |
-| Failure localization | Tỷ lệ lỗi được gán đúng component/owner | Đánh giá diagnostics |
-| Duplicate prevention | Số duplicate resource do retry/concurrency | Đánh giá idempotency |
-| State consistency | Tỷ lệ operation, catalog và provider state khớp | Đánh giá orchestration |
-| Security coverage | Tỷ lệ journey kiểm tra identity, secret và policy | Đánh giá security gates |
-| Readiness correctness | False-ready và false-not-ready rate | Đánh giá health semantics |
-| Cleanup completeness | Resource test còn sót sau TTL | Đánh giá test hygiene |
-| Test reliability | Flake rate, rerun rate và environment failure | Đánh giá chất lượng suite |
-| Recovery | Tỷ lệ failure scenario phục hồi trong RTO test | Đánh giá resilience |
+| Network create fail | Chưa có dependency | Không tạo compute/database nếu chưa thể tiếp tục |
+| DB create fail | Network đã tạo | Cleanup network hoặc giữ theo policy |
+| Compute create fail | DB đã tạo | Compensation hoặc resource handoff |
+| Identity binding fail | Resource tồn tại nhưng chưa dùng được | Không báo READY; retry/cleanup |
+| Secret delivery fail | Workload không có credential | Không log secret; giữ FAILED/DEGRADED |
+| Readiness fail | Provider resource tồn tại nhưng không dùng được | Poll/retry bounded; remediation |
+| Catalog update fail | Resource usable nhưng catalog stale | Reconcile catalog, không provision lại |
+| Cleanup fail | Resource còn tồn tại | CLEANUP_REQUIRED và alert |
 
-### 16.1. Đo false-ready
+### 9.3. Compensation và data retention
 
-False-ready xảy ra khi IDP báo service sẵn sàng nhưng một điều kiện bắt buộc chưa đạt, ví dụ endpoint chưa kết nối được hoặc secret policy chưa cấp. Đây là lỗi nghiêm trọng hơn một status cập nhật chậm vì developer có thể bắt đầu phụ thuộc vào resource chưa usable.
+Không phải lúc nào cũng xóa resource khi một step fail:
+- Database có thể chứa dữ liệu cần giữ.
+- Snapshot/backup có retention policy.
+- Provider delete có thể asynchronous.
+- Resource có thể đang được một operation khác tham chiếu.
+- Policy có thể yêu cầu manual approval để xóa.
 
-### 16.2. Đo provisioning success có điều kiện
+E2E test phải kiểm tra đúng compensation contract, bao gồm khi nào giữ resource, ai là owner và làm sao tiếp tục cleanup.
 
-Không chỉ đếm operation thành công. Phân loại theo template, provider, environment, resource profile và loại failure. Nếu một provider sandbox thường xuyên chậm, cần phân biệt lỗi provider với lỗi IDP để quyết định nơi cải thiện.
+## 10. Kiểm tra asynchronous operation và event delivery
 
-### 16.3. Dùng test feedback để cải thiện golden path
+### 10.1. Polling và event notification
 
-Nếu nhiều test thất bại ở cùng một bước, có thể template thiếu validation, API contract không rõ hoặc provider adapter cần retry tốt hơn. E2E suite nên cung cấp bằng chứng cho product backlog và platform reliability review.
+Operation có thể được theo dõi bằng polling API, event stream, webhook hoặc push notification. Test nên xác minh:
+- Operation ID ổn định.
+- State transitions được persist.
+- Event có sequence/version hoặc timestamp đủ để xử lý.
+- Duplicate/out-of-order events không làm state sai.
+- Poll API và event stream không mâu thuẫn.
+- Retry/backoff không vượt deadline.
+- Client có thể resume sau reload/session restart.
 
-## 17. Ví dụ end-to-end: tạo và triển khai orders-api
+### 10.2. Event delivery tests
 
-Giả sử developer tạo `orders-api` từ golden path production-ready. Journey cần tạo repository, pipeline, runtime namespace, database, secret reference, workload identity, deployment và readiness record.
+- Event READY đến trước event PROVISIONING do delivery reorder.
+- Event duplicate.
+- Event bị delay.
+- Consumer restart.
+- Event schema version mới.
+- Event không có correlation ID.
+- Event cho operation đã cancel.
+- Event đến sau khi TTL cleanup bắt đầu.
 
-### 17.1. Request
+State machine cần bỏ qua hoặc reconcile event cũ theo operation/resource revision. Không để một event READY muộn hồi sinh resource đã bị hủy.
 
-```yaml
-apiVersion: platform.example.io/v1
-kind: ServiceRequest
-metadata:
-  requestId: e2e-orders-1042
-spec:
-  serviceName: orders-api-e2e-1042
-  ownerTeam: team-order-platform
-  environment: staging
-  template:
-    id: service-go-standard
-    version: 3.4.1
-  resources:
-    database: postgresql-small
-    runtime: kubernetes-standard
-```
+### 10.3. Timeout semantics
 
-Test runner dùng identity có quyền tạo resource trong staging sandbox. Request chứa idempotency key duy nhất cho test run.
+Tách:
+- Request acceptance timeout.
+- Approval timeout.
+- Queue wait timeout.
+- Provider create timeout.
+- Readiness timeout.
+- Overall journey deadline.
+- Cleanup timeout.
 
-### 17.2. Các assertion theo từng giai đoạn
+Timeout không tự động có nghĩa provider side effect chưa xảy ra. Sau timeout phải reconcile operation/resource trước khi retry hoặc compensation.
 
-| Giai đoạn | Assertion |
+## 11. Readiness: từ control plane tới data plane
+
+### 11.1. Readiness nhiều lớp
+
+| Lớp | Kiểm tra | Bằng chứng |
+|---|---|---|
+| Control plane | Operation/resource state | API/provider describe |
+| Configuration | Profile, labels, policy, schema | Config inspection |
+| Network | DNS, route, port, security policy | Connection test |
+| TLS | Certificate chain và hostname | TLS handshake |
+| Identity | Workload principal và token | Authenticated identity |
+| Authorization | Principal có quyền cần thiết | Allowed/denied operation |
+| Secret binding | Secret reference được mount/fetch đúng scope | Binding status, secret metadata |
+| Data plane | Có thể query/read/write theo quyền | Smoke operation |
+| Application | Workload chạy với binding mới | Health/readiness + app task |
+| Catalog | Owner, links, lifecycle phản ánh đúng | Catalog readback |
+
+### 11.2. READY là một predicate, không chỉ là một provider state
+
+Một resource được xem là usable khi:
+- Provider state đạt target.
+- Configuration và policy đúng.
+- Endpoint có thể truy cập từ đúng network.
+- Identity được xác thực.
+- Authorization đủ cho workload.
+- Secret binding sẵn sàng.
+- Smoke operation thành công.
+- Ownership/catalog metadata được cập nhật nếu là điều kiện journey.
+
+Không nhất thiết mọi resource cần mọi check. Predicate phải được định nghĩa theo resource profile và outcome.
+
+### 11.3. Readiness checks phải bounded
+
+Dùng polling có deadline, backoff và jitter. Tránh sleep cố định dài vì làm test chậm và không phản ánh latency thật. Log lần check, latency, failure category và endpoint reference đã redacted.
+
+### 11.4. Không dùng liveness thay readiness
+
+Liveness cho biết process còn sống; readiness cho biết có thể nhận traffic hoặc thực hiện task. Một service trả health 200 nhưng database binding chưa hoạt động không nên được đánh dấu journey READY.
+
+## 12. Kiểm tra workload thực sự sử dụng tài nguyên
+
+E2E journey cần một hành động đại diện cho nhu cầu developer:
+- Workspace chạy một command build.
+- Service thực hiện query database.
+- Workload ghi/đọc một object test trong bucket.
+- Service resolve DNS và gọi dependency qua private network.
+- Workload lấy secret bằng identity được cấp.
+- CI job lấy artifact hoặc tạo deployment preview.
+- Application phát một message và consumer xử lý.
+
+### 12.1. Smoke test có ý nghĩa
+
+Smoke test nên:
+- Tạo dữ liệu synthetic có unique run ID.
+- Thực hiện một thao tác đọc/ghi nhỏ.
+- Xác minh kết quả và authorization.
+- Cleanup dữ liệu.
+- Không chạy workload nặng.
+- Không dùng dữ liệu production.
+
+Ví dụ database smoke:
+1. Kết nối bằng workload identity/credential binding.
+2. Xác minh database/schema đúng.
+3. Tạo một record test.
+4. Đọc lại record.
+5. Xóa record.
+6. Đóng connection.
+
+Chỉ kiểm tra TCP port mở không chứng minh app có thể dùng database.
+
+### 12.2. Verify isolation
+
+Test principal A không đọc/ghi resource của tenant B. Secret binding chỉ hiển thị trong workspace được phép. Object storage prefix/bucket không bị cross-tenant. Network policy chặn đường truy cập ngoài scope.
+
+### 12.3. Không để smoke test tạo side effect khó dọn
+
+Mọi test data cần marker, TTL hoặc exact ID. Dùng transaction rollback khi phù hợp; nếu không, cleanup theo resource identity. Tránh test gửi email thật, tạo billing event hoặc trigger production webhook.
+
+## 13. Security và trust boundaries xuyên suốt journey
+
+Security không phải một bước scan ở cuối. Nó phải được kiểm tra ở từng boundary.
+
+### 13.1. Identity propagation
+
+Theo dõi:
+- Developer identity tại portal.
+- Principal/claims tại self-service API.
+- Service identity của orchestrator.
+- Provider workload identity.
+- Workload identity trong workspace.
+- Approval identity.
+- Cleanup identity.
+
+Không chuyển nguyên bearer token của developer tới provider nếu kiến trúc không thiết kế như vậy. Dùng workload identity và delegated authorization theo scope.
+
+### 13.2. Authorization matrix
+
+| Actor | Hành động | Kết quả mong đợi |
+|---|---|---|
+| Developer thuộc team | Tạo resource cho component được phép | Allow |
+| Developer team khác | Tạo resource trong project private | Deny |
+| Approver đúng scope | Approve request | Allow + audit |
+| Approver không liên quan | Approve request | Deny |
+| Orchestrator identity | Provision trong sandbox scope | Allow |
+| Orchestrator identity | Tạo resource production ngoài scope | Deny |
+| Workspace workload | Đọc secret được bind | Allow |
+| Workspace workload | Đọc secret của tenant khác | Deny |
+| Cleanup identity | Delete resource của journey | Allow |
+| Cleanup identity | Delete resource khác | Deny |
+
+### 13.3. Secret lifecycle
+
+Test:
+- Secret được tạo qua secret manager/broker.
+- Secret value không xuất hiện trong API response, logs, traces hoặc artifacts.
+- Binding trỏ đúng workload identity và resource.
+- Rotation cập nhật binding theo policy.
+- Revocation khiến credential cũ không còn dùng được.
+- Cleanup thu hồi binding và credential.
+- Workload restart vẫn nhận credential hợp lệ nếu contract yêu cầu.
+
+Có thể kiểm tra secret metadata/version/lease mà không đọc hoặc in raw value.
+
+### 13.4. Audit trail
+
+Audit event cần actor, action, target, decision, timestamp, request/operation ID và policy reference. Test negative cases phải xác minh deny được audit; approval và cleanup cũng có audit trail.
+
+## 14. Catalog, ownership và developer feedback
+
+### 14.1. Catalog chỉ phản ánh state đã xác minh
+
+Catalog entry nên:
+- Trỏ đúng component/repository.
+- Có owner đã authorize.
+- Có resource references chính xác.
+- Hiển thị lifecycle/health state phù hợp.
+- Liên kết operation status và runbook.
+- Không chứa secret hoặc internal credential.
+- Không báo READY trước readiness predicate.
+
+### 14.2. Portal feedback
+
+Khi journey chạy, developer cần biết:
+- Request/operation ID.
+- Current step/state.
+- Thời gian chờ hoặc estimated phase nếu có cơ sở.
+- Approval required/owner.
+- Resource đã tạo và resource còn pending.
+- Failure category và failed step.
+- Remediation hoặc support route.
+- Hành động retry/cancel an toàn.
+
+Không hiển thị “99% complete” nếu không có tiến độ có thể đo. State chính xác hữu ích hơn phần trăm giả định.
+
+### 14.3. Test UX theo failure path
+
+E2E browser/API tests nên xác minh:
+- Form validation có chỉ rõ field.
+- Policy denial có reason dễ hiểu.
+- Approval request có đúng approver.
+- Operation page cập nhật state.
+- Reload không mất operation.
+- Cancel không tạo side effect mới.
+- Failure hiển thị correlation ID và next step.
+- READY chỉ xuất hiện sau readiness checks.
+- Cleanup status dễ nhận biết.
+
+## 15. Test scenarios cho toàn hành trình
+
+Một suite E2E nên có scenario theo outcome và risk.
+
+| Scenario | Hành vi | Assertion |
+|---|---|---|
+| Happy path | Request, provision, bind, verify, consume | READY và task thành công |
+| Policy denied | Request ngoài region/scope | Reject trước side effect |
+| Approval required | Request cần phê duyệt | Chờ đúng approver rồi tiếp tục |
+| Approval rejected | Approver từ chối | Không provision |
+| Quota exceeded | Capacity/quota không đủ | Error/queue đúng, reservation không leak |
+| Provider throttled | Provider trả 429 | Bounded retry, không duplicate |
+| Provider timeout | Timeout sau create | Reconcile trước retry |
+| Partial failure | Một resource step fail | Compensation/cleanup đúng |
+| Identity failure | Binding/auth denied | Không READY, không lộ secret |
+| DNS/network failure | Data plane chưa kết nối | Readiness pending/fail đúng |
+| Event duplicate | Event được giao nhiều lần | State/side effect idempotent |
+| Event out of order | Event cũ tới muộn | Không hồi sinh state |
+| Cancel during provision | Developer hủy | Dừng/compensate resource |
+| TTL expiry | Lease hết hạn | Cleanup và catalog update |
+| Catalog failure | Catalog update lỗi | Reconcile, không provision lại |
+| Cleanup failure | Provider delete fail | CLEANUP_REQUIRED và alert |
+| Tenant isolation | Principal khác truy cập | Deny |
+| Recovery | Worker restart | Resume operation không duplicate |
+
+### 15.1. Test happy path không đủ
+
+Happy path chứng minh luồng cơ bản. Nhưng provisioning platform có nhiều side effect và dependency nên failure-path tests rất quan trọng. Ưu tiên các lỗi có thể gây:
+- Resource/secret rò rỉ giữa tenant.
+- Chi phí do orphaned resource.
+- Duplicate provisioning.
+- READY giả.
+- Data loss do compensation sai.
+- Privilege escalation.
+- Operation mắc kẹt vô thời hạn.
+
+### 15.2. Test theo criticality
+
+Một template service không cần E2E mọi resource combination mỗi commit. Nhưng create workspace + identity + secret + database là critical journey có thể được chạy trên sandbox thường xuyên; các region/provider combinations khác chạy nightly hoặc release candidate.
+
+## 16. Cancellation, update, expiry và teardown
+
+### 16.1. Cancel là một workflow
+
+Cancel có thể xảy ra trước provision, giữa provision, khi verify hoặc sau READY. Test:
+- Cancel request idempotent.
+- Không nhận side effect mới sau cancellation boundary.
+- In-flight provider operations được theo dõi.
+- Resource đã tạo được cleanup theo policy.
+- Approval/reservation được release.
+- Operation kết thúc ở CANCELLED hoặc CLEANUP_REQUIRED.
+- Event READY đến muộn không đảo ngược cancellation.
+
+### 16.2. Update/resize
+
+Update nên là operation riêng với revision và state. Test:
+- Patch hợp lệ.
+- Immutable fields không đổi.
+- Quota delta được reserve.
+- Concurrent update conflict.
+- Provider partial update.
+- Readiness re-check.
+- Rollback/compensation theo capability.
+- Catalog/resource metadata cập nhật.
+
+### 16.3. TTL expiry
+
+Khi workspace hết hạn:
+1. Đánh dấu EXPIRING/EXPIRED theo policy.
+2. Thông báo owner nếu cần.
+3. Ngừng cấp access mới.
+4. Thu hồi binding/credential.
+5. Cleanup resources theo dependency order.
+6. Xác minh provider inventory.
+7. Cập nhật catalog.
+8. Ghi audit và cost result.
+
+Test clock/TTL bằng time abstraction hoặc sandbox lease ngắn. Không chờ hàng ngày để test expiry.
+
+### 16.4. Teardown không đồng nghĩa delete mọi dữ liệu
+
+Data retention, backup, audit và legal hold có thể tồn tại sau khi runtime resource bị xóa. Contract cần phân biệt resource live, credential, snapshot/backup và retained records. Test xác minh đúng retention policy thay vì xóa hết cho đơn giản.
+
+## 17. Kiểm thử resilience và recovery
+
+### 17.1. Fault injection theo boundary
+
+Có thể mô phỏng:
+- Queue unavailable.
+- Worker restart.
+- Provider API 429/5xx.
+- Network partition.
+- Credential expiry.
+- Secret broker timeout.
+- DNS propagation delay.
+- Database connection refused.
+- Catalog API unavailable.
+- Approval service timeout.
+- Event duplicate/delay.
+- Cleanup provider failure.
+
+Chạy trên sandbox và có scope/TTL. Không gây lỗi vào production hoặc shared critical dependencies chỉ để test E2E.
+
+### 17.2. Recovery assertions
+
+- Operation có thể resume sau restart.
+- Durable state không mất step đã hoàn tất.
+- Retry không duplicate side effect.
+- Failed dependency được phân loại.
+- Compensation được thực thi theo policy.
+- Cleanup obligation không bị mất.
+- Portal hiển thị state chính xác.
+- Audit và correlation chain còn nguyên.
+
+### 17.3. Circuit breaker và backpressure
+
+Test provider outage kéo dài:
+- Circuit mở sau ngưỡng.
+- Request mới được queue/reject có thông báo.
+- Không tạo retry storm.
+- Half-open probe có giới hạn.
+- Circuit đóng lại sau recovery.
+- Operation đang chạy tiếp tục hoặc fail theo deadline.
+
+## 18. E2E test data, environment và isolation
+
+### 18.1. Environment contract
+
+Mỗi E2E environment cần mô tả:
+- Provider/account/region.
+- Catalog fixture/version.
+- Template/profile version.
+- Identity issuer và test principals.
+- Network paths và egress.
+- Quota/concurrency limits.
+- Secret broker.
+- Queue/event transport.
+- TTL/budget.
+- Supported scenarios.
+- Cleanup owner/runbook.
+
+Không gọi environment là “staging-like” nếu không ghi rõ những capability khác production.
+
+### 18.2. Per-run isolation
+
+Dùng:
+- Unique journeyRunId.
+- Dedicated namespace/tenant/project khi có thể.
+- Resource tags/labels.
+- Unique database/schema/queue names.
+- Short-lived credentials.
+- Separate test data.
+- Lease/concurrency controller.
+- TTL janitor.
+
+Tránh shared database hoặc bucket prefix cố định. Parallel runs phải không đọc/xóa dữ liệu của nhau.
+
+### 18.3. Cleanup layers
+
+1. Teardown trong test harness.
+2. CI post-job cleanup.
+3. TTL/lease expiry.
+4. Scheduled janitor.
+5. Reconciliation report.
+6. Manual runbook cho resource không thể tự xóa.
+
+Cleanup phải xác minh exact resource ID, owner và run ID. Không xóa theo prefix mơ hồ.
+
+## 19. CI/CD và lịch chạy E2E
+
+### 19.1. Test pyramid cho provisioning journey
+
+| Suite | Tần suất | Phạm vi |
+|---|---|---|
+| Unit/domain/state machine | Mỗi commit | Rất rộng, nhanh |
+| Contract/adapter | Mỗi PR | Boundary semantics |
+| Component/integration | Mỗi PR | Orchestrator, queue, policy |
+| E2E fast sandbox | Critical PR hoặc pre-merge có giới hạn | Một golden path nhỏ |
+| E2E full journey | Nightly | Positive/negative/resource lifecycle |
+| Multi-provider/region | Scheduled/release candidate | Capability matrix |
+| Resilience/chaos | Scheduled có kiểm soát | Restart, outage, partial failure |
+| Synthetic production-safe | Định kỳ | Health của journey đã chọn, không tạo tài nguyên lớn |
+
+### 19.2. CI pipeline tham khảo
+
+~~~mermaid
+flowchart TD
+    PR["Platform change"] --> Unit["Unit / state machine tests"]
+    Unit --> Contract["API / provider contract tests"]
+    Contract --> Component["Orchestrator and policy integration"]
+    Component --> Lease["Acquire isolated E2E environment"]
+    Lease --> Journey["Run critical provisioning journey"]
+    Journey --> Ready["Verify data-plane task"]
+    Ready --> Cleanup["Teardown and reconcile"]
+    Cleanup --> Evidence["Publish traces, reports and cost"]
+    Evidence --> Gate["Evaluate release criteria"]
+~~~
+
+### 19.3. Không chạy full E2E cho mọi commit nếu không cần
+
+Chạy fast tests thường xuyên, E2E critical path khi thay đổi ảnh hưởng workflow, full matrix theo lịch và release candidate. Tuy nhiên nếu một thay đổi ảnh hưởng authorization, secret binding hoặc resource deletion, E2E security/lifecycle checks cần được nâng thành gate phù hợp.
+
+### 19.4. Test selection theo impact
+
+Map code ownership/dependency graph:
+- Portal form change → browser journey, API validation.
+- Policy engine change → allow/deny journeys.
+- Orchestrator change → state/retry/compensation.
+- Provider adapter change → provider lifecycle and readiness.
+- Secret broker change → identity/binding/security journey.
+- Catalog integration change → metadata and state readback.
+- TTL controller change → expiry/cleanup journey.
+
+Nếu impact không xác định được, chạy suite rộng hơn hoặc giữ scheduled evidence trong release gate.
+
+## 20. Observability và evidence của một E2E run
+
+### 20.1. Correlation chain
+
+Mỗi journey cần liên kết:
+- journeyRunId.
+- User/test principal ID.
+- Request ID và payload hash.
+- Operation ID.
+- Approval ID.
+- Workflow execution ID.
+- Step ID.
+- Provider request/operation IDs.
+- Resource IDs.
+- Event IDs.
+- Trace IDs.
+- Cleanup run ID.
+
+Không lưu raw secrets hoặc payload nhạy cảm. Dùng references và sanitized metadata.
+
+### 20.2. Timeline
+
+Một report hữu ích cho biết:
+- Request accepted at.
+- Validation completed at.
+- Approval granted at.
+- Queue started at.
+- Resource create started/completed.
+- Binding completed.
+- Readiness checks passed.
+- First developer task succeeded.
+- Teardown started/completed.
+- Orphan reconciliation completed.
+
+Từ timeline có thể tính queue time, provisioning duration, readiness latency và cleanup latency.
+
+### 20.3. Distributed tracing
+
+Propagate trace context qua API, queue, orchestrator, adapter và readiness checks. Với async events, lưu trace/correlation context trong message metadata. Không yêu cầu một trace duy nhất sống hàng giờ; có thể tạo linked spans/traces theo operation và dùng operation ID nối chúng.
+
+### 20.4. E2E evidence package
+
+Mỗi run nên chứa:
+- Scenario/fixture version.
+- Environment profile revision.
+- Test actor/role alias.
+- Request/operation IDs.
+- State transition timeline.
+- Provider resource inventory snapshot.
+- Readiness check results.
+- Smoke task result.
+- Security/policy decisions.
+- Logs/traces/report links.
+- Cleanup/reconciliation result.
+- Duration/cost.
+- Overall pass/fail và failure category.
+
+## 21. Failure taxonomy và troubleshooting
+
+| Nhóm lỗi | Dấu hiệu | Hướng điều tra |
+|---|---|---|
+| Request/validation | 400/422, missing field | Schema, parameter, client |
+| Authorization/policy | 401/403, policy deny | Principal, owner, claims, policy revision |
+| Approval | Chờ lâu/rejected | Approver, revision/hash, timeout |
+| Queue/orchestration | Operation mắc QUEUED | Queue lag, worker, durable state |
+| Quota/capacity | Denied/queued | Reservation, region, provider capacity |
+| Provider | 429/5xx/timeout | Provider request ID, SDK, retry |
+| Partial provisioning | Một số resource tồn tại | Step graph, compensation, inventory |
+| Network/readiness | DNS/TLS/connection fail | Route, endpoint, security group |
+| Identity/secret | Token/binding denied | Workload identity, audience, scope, rotation |
+| Catalog | State/owner sai | Catalog sync/reconciliation |
+| Event/state | Duplicate/out-of-order | Event ID, sequence, state revision |
+| Cleanup | Resource còn sau teardown | Exact IDs, TTL, delete operation, janitor |
+| Test harness | Fixture/runner fail | Lease, test data, environment contract |
+
+### 21.1. Tái tạo lỗi theo operation
+
+1. Lấy journeyRunId và operation ID.
+2. Tải timeline/state transitions.
+3. Xác định step cuối cùng hoàn tất.
+4. Xem failed step, normalized error và provider request ID.
+5. Đối chiếu resource inventory.
+6. Kiểm tra identity/policy revision.
+7. Reproduce trong environment cùng profile.
+8. Chạy recovery/cleanup theo runbook.
+
+Không chỉ retry toàn bộ journey khi chưa biết side effect trước đó. Trước tiên phải reconcile resource và operation state.
+
+### 21.2. Phân biệt lỗi product và lỗi môi trường
+
+Ghi riêng:
+- Product/adapter defect.
+- Provider outage.
+- Sandbox quota/capacity.
+- Test identity/policy misconfiguration.
+- Test harness/runner issue.
+- External dependency latency.
+- Flaky assertion.
+
+Nếu sandbox outage khiến E2E blocked, report cần thể hiện evidence và thời điểm; không đánh dấu pass hoặc quy kết sai cho code.
+
+## 22. SLO và KPI của toàn hành trình
+
+| KPI | Định nghĩa gợi ý | Ý nghĩa |
+|---|---|---|
+| **Journey success rate** | Journeys đạt outcome / valid journeys bắt đầu | Golden path reliability |
+| **Time to ready P50/P95** | Request accepted đến readiness predicate pass | Developer waiting time |
+| **Time to first usable task** | Request đến developer task thành công | Outcome thật |
+| **False-ready rate** | Journey báo READY nhưng task/readiness thực tế fail / journeys READY | State correctness |
+| **Approval latency** | Request chờ approval | Governance friction |
+| **Provisioning failure rate** | Provisioning workflows fail / workflows được thực thi | Provider/orchestrator reliability |
+| **Partial failure rate** | Journey cần compensation/reconciliation / provisioning attempts | Workflow resilience |
+| **Recovery success rate** | Failed operations được phục hồi theo policy / operations đủ điều kiện recovery | Resilience |
+| **Cleanup success rate** | Resources được xác minh thu hồi / resources phải cleanup | Cost/security hygiene |
+| **Orphaned resource age** | Thời gian resource tồn tại ngoài owner/lease hợp lệ | Risk/cost |
+| **E2E test flakiness** | Scenario không ổn định cùng điều kiện / executions | Test reliability |
+| **Developer task completion** | Tác vụ developer hoàn tất / tác vụ được thử | DX |
+| **Policy rejection precision** | Rejections đúng policy / total rejections được review | Policy usability |
+| **Cost per successful journey** | Sandbox/provider cost / successful journeys | Efficiency |
+
+### 22.1. Ví dụ journey success rate
+
+Trong một tuần:
+- 200 valid journeys được bắt đầu.
+- 184 đạt readiness predicate và hoàn tất first usable task.
+- 10 bị từ chối đúng policy trước provisioning.
+- 6 thất bại trong provisioning.
+
+Nếu metric chỉ tính journeys đủ điều kiện provisioning, mẫu số phải loại policy denials theo định nghĩa đã công bố. Với ví dụ này:
+- Eligible journeys = 190.
+- Successful journeys = 184.
+
+~~~text
+Journey success rate = 184 / 190 × 100% = 96.8%
+Provisioning failure rate = 6 / 190 × 100% = 3.2%
+~~~
+
+Đây là số liệu giả định. Không trộn policy rejection hợp lệ với provisioning failures. Báo cả tỷ lệ request bị policy từ chối để theo dõi usability/governance.
+
+### 22.2. False-ready rate cần được theo dõi riêng
+
+Nếu portal báo READY nhưng smoke task thất bại, đây là lỗi state/readiness nghiêm trọng. Có thể đo false-ready theo resource profile, provider và readiness check. Không tính một dependency outage sau nhiều giờ như false-ready lúc provision nếu resource ban đầu thực sự usable; cần định nghĩa observation window.
+
+### 22.3. P95 quan trọng hơn chỉ average
+
+Một số region/provider có thể làm phần lớn journeys nhanh nhưng một nhóm developer phải chờ lâu. Xem P50/P95 theo template, resource profile, region, provider, approval path và team cohort.
+
+## 23. Lộ trình triển khai E2E testing cho IDP
+
+1. **Chọn critical journey:** ví dụ tạo workspace + database + secret binding.
+2. **Viết outcome/SLO:** định nghĩa READY và first usable task.
+3. **Inventory dependencies:** portal, API, policy, approval, queue, orchestrator, provider, identity, secret, network, catalog.
+4. **Mô hình state machine:** operation/resource states, terminal conditions và timeout.
+5. **Định nghĩa test environment:** sandbox, identity, quota, region, TTL, cost và supported capabilities.
+6. **Xây harness:** test actor, run ID, request, polling/event tracking, resource inventory.
+7. **Happy path:** request → provision → readiness → consume → cleanup.
+8. **Negative/security paths:** deny, approval, tenant isolation, secret access.
+9. **Failure/recovery:** timeout, duplicate, partial failure, restart, cancellation.
+10. **CI strategy:** fast PR, bounded E2E, nightly matrix, release candidate.
+11. **Observability:** correlation, trace, timeline, reports, cleanup and cost.
+12. **Measure/improve:** journey success, time-to-ready, false-ready, cleanup, task completion.
+
+### 23.1. MVP có ích
+
+MVP có thể gồm:
+- Một developer journey có giá trị cao.
+- Một test actor/team sandbox.
+- Một template/profile cố định.
+- Một resource provider hoặc một database + workspace.
+- Operation ID và correlation chain.
+- Poll operation state.
+- Control-plane và data-plane readiness checks.
+- Một first usable task.
+- Teardown + reconciliation.
+- E2E report có timeline, resource IDs và cleanup result.
+- Dashboard journey success và time-to-ready.
+
+Sau khi MVP ổn định, mở rộng approval, quota concurrency, multi-provider, event replay, cancellation và scheduled synthetic checks.
+
+## 24. Bài tập tình huống: kiểm thử journey tạo workspace cho team Commerce
+
+**Bối cảnh:** Developer Portal cung cấp một golden path tạo workspace Node.js cho team Commerce. Developer chọn component checkout-api, profile node-medium, PostgreSQL sandbox và secret binding. Orchestrator gọi Compute Adapter, Database Adapter, Network Controller, Secret Broker và Catalog API. Provider xử lý create bất đồng bộ. Sandbox có quota nhỏ và TTL 60 phút.
+
+Hiện trạng:
+- Portal trả 202 ngay khi nhận request.
+- Operation đôi khi mắc ở PROVISIONING.
+- Compute và database có thể được tạo song song.
+- Network binding chạy sau khi cả hai resource tồn tại.
+- Secret broker có lúc timeout.
+- Portal đôi khi báo READY trước khi DNS hoạt động.
+- Retry create sau timeout đôi lúc tạo database duplicate.
+- Cancel trong lúc provisioning không dọn hết compute.
+- Catalog cập nhật owner sau khi resource đã READY.
+- Test E2E chỉ assert HTTP 202 và operation record.
+- CI chạy nhiều journey đồng thời trên một sandbox quota nhỏ.
+
+### Yêu cầu thực hành
+
+1. **Journey outcome:** viết tiêu chí developer có thể dùng workspace và query database.
+2. **State model:** xác định operation/resource states, transitions và terminal conditions.
+3. **Dependency graph:** xác định compute, database, network, identity, secret, readiness và catalog dependencies.
+4. **Test harness:** thiết kế testRunId, principal, fixture, lease, TTL và cleanup manifest.
+5. **Happy path:** submit request, poll operation, verify resource IDs, connect database, run task.
+6. **Policy/approval:** kiểm thử user đúng team, team khác, region bị cấm và approval required.
+7. **Quota:** kiểm thử hai request cùng tranh quota cuối và reservation release.
+8. **Async/idempotency:** mô phỏng timeout sau create và retry cùng key.
+9. **Readiness:** kiểm tra provider state, DNS, TLS, workload identity, secret binding và smoke query.
+10. **Partial failure:** secret broker timeout sau khi compute/database đã tạo; thiết kế retry/compensation.
+11. **Cancel:** hủy khi compute đang provision và event READY đến muộn.
+12. **Catalog:** chỉ hiển thị READY sau readiness; owner và resource links đúng.
+13. **Cleanup:** verify compute/database/network/binding đã thu hồi; TTL janitor xử lý runner crash.
+14. **CI:** chọn fast PR path, nightly matrix và release candidate gates.
+15. **Metrics:** định nghĩa journey success, time-to-ready, false-ready, cleanup success và cost per journey.
+
+### Gợi ý hướng giải
+
+Bắt đầu bằng outcome: workspace READY chỉ khi compute chạy được, database có thể kết nối bằng identity của workspace, secret binding hợp lệ và smoke query thành công. API 202 chỉ xác nhận request được nhận. State machine cần có VALIDATING, QUEUED, PROVISIONING, CONFIGURING, VERIFYING, READY, FAILED, CANCELLING và CLEANUP_REQUIRED.
+
+Compute và database có thể provision song song sau quota reservation. Network/identity/secret binding phải hoàn tất trước data-plane smoke. Khi secret broker timeout, retry bounded nếu idempotent; nếu không phục hồi, operation không được READY và orchestrator phải cleanup hoặc giữ resource có owner/cleanup obligation. Timeout sau create phải reconcile theo idempotency key/resource metadata trước khi retry.
+
+CI cần lease để giới hạn concurrency theo quota. E2E report phải có operation/resource/provider IDs, state timeline, readiness evidence, first task result và cleanup status. Portal chỉ hiển thị READY khi predicate đạt, đồng thời có link tới failed step/remediation.
+
+### Tiêu chí đánh giá
+
+| Tiêu chí | Bài làm đạt khi |
 |---|---|
-| Request accepted | HTTP 202, operation ID và correlation ID hợp lệ |
-| Policy validation | Owner, environment, quota và template version được chấp nhận |
-| Repository | Repository tồn tại, branch protection đúng và owner metadata khớp |
-| Pipeline | Pipeline được tạo, artifact build có digest và provenance |
-| Runtime | Namespace/resource tồn tại với label và quota đúng |
-| Database | Provider resource ID hợp lệ, health state available |
-| Secret | Catalog chỉ có reference; workload identity đọc được secret theo scope |
-| Catalog | Service và resource relationships đầy đủ, không duplicate |
-| Deployment | Đúng artifact digest và environment, rollout hoàn tất |
-| Readiness | Health endpoint và business smoke test thành công |
-| Observability | Dashboard/runbook/alert references được đăng ký |
-| Completion | Operation terminal state là ready/succeeded theo contract |
+| **Outcome** | Định nghĩa được “usable”, không dừng ở HTTP 202 |
+| **State machine** | Transition, terminal state và retry rõ |
+| **Orchestration** | Dependency graph và compensation hợp lý |
+| **Readiness** | Control plane, network, identity, data plane được xác minh |
+| **Security** | Tenant isolation, approval và secret scope đúng |
+| **Idempotency** | Timeout/retry không tạo duplicate |
+| **Recovery** | Restart/cancel/partial failure không làm mất cleanup obligation |
+| **Catalog/Portal** | State, owner và remediation chính xác |
+| **CI/Environment** | Lease, TTL, budget và isolation được kiểm soát |
+| **Evidence/KPI** | Traceable report và metric có mẫu số rõ |
 
-### 17.3. Kiểm tra negative path
+## 25. Câu hỏi tự kiểm tra
 
-Chạy lại request với owner không hợp lệ, quota vượt ngưỡng hoặc environment không được cấp quyền. Xác minh request bị từ chối trước khi tạo external resource. Sau đó gửi request hợp lệ hai lần với cùng idempotency key; cả hai phải trỏ đến cùng operation hoặc cùng kết quả, không tạo repository/database thứ hai.
+1. E2E testing khác integration testing ở điểm nào?
+2. Vì sao HTTP 202 không chứng minh provisioning hoàn tất?
+3. Một journey outcome nên được viết theo góc nhìn nào?
+4. Khi nào cần test qua portal UI và khi nào API-level E2E phù hợp?
+5. Operation state khác resource state như thế nào?
+6. Vì sao READY phải là một predicate gồm nhiều điều kiện?
+7. Dependency graph giúp kiểm tra điều gì?
+8. Saga compensation khác database rollback như thế nào?
+9. Làm sao bảo đảm approval gắn với đúng request revision?
+10. Vì sao quota cần reservation thay vì chỉ read-only check?
+11. Khi provider create timeout, làm sao tránh duplicate?
+12. Event duplicate hoặc out-of-order có thể làm sai state ra sao?
+13. Control-plane readiness khác data-plane readiness thế nào?
+14. Vì sao TCP port open chưa đủ để chứng minh workload dùng được database?
+15. Làm sao kiểm tra secret binding mà không in secret value?
+16. Khi một resource trong journey fail, khi nào cleanup và khi nào giữ lại?
+17. Cancellation giữa provisioning cần xử lý event muộn như thế nào?
+18. TTL expiry nên thu hồi identity, binding và resource theo thứ tự nào?
+19. Vì sao E2E test cần testRunId và resource ownership tags?
+20. Cleanup trong finally có đủ khi CI runner bị kill không?
+21. Những bước nào nên chạy mỗi PR và bước nào nightly?
+22. Correlation chain cần những ID nào?
+23. Làm sao phân biệt provider outage với adapter defect?
+24. Journey success rate cần mẫu số nào để không trộn policy denial?
+25. False-ready rate cho biết vấn đề gì mà success rate có thể bỏ qua?
 
-### 17.4. Kiểm tra provider timeout
+## Thuật ngữ tham khảo
 
-Giả lập cloud API tạo database nhưng response timeout. Worker retry phải tìm resource theo idempotency key hoặc tag trước khi tạo mới. Test xác minh chỉ có một database và catalog cuối cùng chứa đúng provider resource ID.
+| Thuật ngữ | Nghĩa |
+|---|---|
+| **End-to-end testing** | Kiểm thử một hành trình từ entrypoint tới outcome sử dụng được |
+| **Journey** | Chuỗi bước và quyết định tạo nên trải nghiệm developer |
+| **Golden path** | Workflow chuẩn được IDP hỗ trợ |
+| **Operation ID** | Định danh một workflow bất đồng bộ |
+| **Correlation ID** | Định danh liên kết logs/events/steps của một request |
+| **State machine** | Mô hình state và transition hợp lệ |
+| **Orchestrator** | Thành phần điều phối workflow nhiều bước |
+| **Saga** | Mẫu điều phối giao dịch dài bằng steps và compensating actions |
+| **Compensation** | Hành động bù khi workflow thất bại một phần |
+| **Readiness predicate** | Tập điều kiện xác định resource có thể sử dụng |
+| **Control plane** | Lớp quản lý, cấu hình và điều phối resource |
+| **Data plane** | Lớp thực hiện kết nối và workload traffic thực tế |
+| **Test harness** | Bộ công cụ tạo, chạy, quan sát và dọn test journey |
+| **Test lease** | Quyền sử dụng môi trường/tài nguyên test trong thời hạn |
+| **Idempotency** | Retry cùng logical operation không tạo side effect trùng |
+| **Reconciliation** | Đối chiếu desired state với trạng thái resource thực tế |
+| **False-ready rate** | Tỷ lệ journey báo READY nhưng outcome chưa sử dụng được |
+| **Time-to-ready** | Thời gian từ request tới readiness predicate pass |
+| **Orphaned resource** | Resource còn tồn tại nhưng không còn owner/lease hợp lệ |
+| **Synthetic monitoring** | Chạy journey đại diện định kỳ để theo dõi khả năng sử dụng |
 
-### 17.5. Kiểm tra readiness failure
+## Kết luận
 
-Giả lập ứng dụng deploy thành công nhưng không kết nối được database. IDP không được báo `ready`; operation cần chuyển sang `verifying`, `degraded` hoặc `failed` theo contract, kèm reason và runbook. Khi policy/secret/network được sửa và workflow retry, service chỉ chuyển ready sau khi smoke test thành công.
+**Kiểm thử toàn hành trình từ yêu cầu đến tài nguyên sẵn sàng** xác minh IDP hoàn thành lời hứa self-service: developer gửi yêu cầu, platform kiểm tra policy/quota, điều phối provisioning, cấu hình identity/network/secret, xác minh readiness và cung cấp tài nguyên có thể sử dụng. Một journey chỉ thành công khi outcome thực tế đạt; response 202, provider resource state hay health endpoint riêng lẻ chưa đủ.
 
-### 17.6. Cleanup
+E2E testing cần state machine, dependency graph, idempotency, bounded retries, compensation, readiness predicate, tenant isolation, correlation chain và cleanup/reconciliation. Kết hợp unit/contract/integration tests với một số critical journeys trong sandbox, nightly matrix và release gates giúp kiểm soát chi phí mà vẫn phát hiện lỗi phối hợp. Trong **Internal Developer Platform**, đo **journey success rate, time-to-ready, first usable task, false-ready rate, recovery và cleanup success** cho thấy golden path có thực sự giúp developer tự phục vụ an toàn, nhất quán và có thể dự đoán hay không.
 
-Sau khi test hoàn tất, decommission service theo workflow. Xác minh repository test, database, namespace, secret policy và identity được xử lý theo retention policy. Kiểm tra catalog lifecycle và xác nhận không còn resource test không có owner.
-
-## 18. Những sai lầm thường gặp
-
-- **Coi HTTP 202 là provisioning thành công:** operation có thể còn đang chạy. Poll trạng thái đến terminal condition và kiểm tra resource thực tế.
-- **Chỉ test happy path:** lỗi thường xuất hiện ở timeout, retry, permission và partial failure. Thêm negative/resilience scenarios.
-- **Mock toàn bộ provider trong E2E:** không xác minh semantics thật của hệ thống đích. Dùng sandbox integration cho các contract quan trọng.
-- **Dùng sleep cố định:** test chậm và flake khi provider latency thay đổi. Poll theo condition với deadline.
-- **Dùng credential cá nhân/admin:** test không tái lập và có quyền quá rộng. Dùng workload identity riêng.
-- **Dùng dữ liệu production:** tăng nguy cơ lộ dữ liệu. Dùng synthetic data và test secrets.
-- **Không kiểm tra resource ownership:** có thể tạo hoặc xóa nhầm resource của test khác. Dùng test run ID và ownership tags.
-- **Retry mà không idempotency:** tạo resource trùng khi response bị mất. Dùng idempotency key và reconciliation.
-- **Bỏ qua partial failure:** resource tạo dở có thể bị bỏ quên. Test compensation và manual recovery path.
-- **Chỉ kiểm tra pod Running:** ứng dụng có thể chưa kết nối dependency. Kiểm tra readiness và business smoke test.
-- **Không kiểm tra secret leakage:** test report hoặc API có thể làm lộ credential. Redact và assert secret separation.
-- **Cleanup chỉ chạy khi test pass:** resource rác tồn tại sau failure. Dùng teardown và TTL janitor.
-- **Retry test flake vô hạn:** che lỗi thật. Theo dõi flake rate và sửa root cause.
-- **Không lưu correlation IDs:** khó điều tra test fail. Đính kèm operation, provider request và trace references.
-- **Test không theo dõi decommission:** provisioning có thể đúng nhưng vòng đời tài nguyên không hoàn chỉnh. Kiểm thử cleanup và ownership release.
-
-## 19. Checklist kiểm thử toàn hành trình
-
-Trước khi đưa một golden path hoặc capability vào production, hãy xác nhận:
-
-- [ ] Journey có mục tiêu người dùng và điều kiện kết thúc rõ.
-- [ ] Phân biệt accepted, provisioning, configuring, deploying, verifying và ready.
-- [ ] Ranh giới hệ thống, dependency và owner được xác định.
-- [ ] Unit/component/contract/integration/E2E tests được phân bổ phù hợp.
-- [ ] Có positive, negative, retry, concurrency và failure scenarios.
-- [ ] Test environment cô lập tenant, account, namespace và quota.
-- [ ] Test data là synthetic hoặc đã được xử lý theo policy.
-- [ ] Test identity riêng, least privilege và credential ngắn hạn.
-- [ ] Request validation, authentication, authorization và policy được kiểm tra phía server.
-- [ ] Async operation có operation ID, correlation ID và state transition rõ.
-- [ ] Test dùng polling/deadline thay cho sleep cố định.
-- [ ] Provider adapter có contract tests và sandbox integration cần thiết.
-- [ ] Retry/idempotency ngăn duplicate external resource.
-- [ ] Resource có owner, tag, provider ID và catalog mapping đúng.
-- [ ] Secret value không xuất hiện trong catalog, API response hoặc test report.
-- [ ] Certificate, identity, rotation và access policy được kiểm tra khi journey sử dụng.
-- [ ] Deployment xác minh đúng artifact digest và environment.
-- [ ] Readiness bao gồm infrastructure, configuration, network, application và business smoke test.
-- [ ] Partial failure, compensation, cancellation và manual recovery có test.
-- [ ] Cleanup chạy cả khi test fail; TTL janitor xử lý resource còn sót.
-- [ ] Pipeline lưu test report, environment, versions và correlation references.
-- [ ] Flakiness, false-ready, provisioning latency và duplicate rate được đo.
-- [ ] Có E2E smoke sau release và resilience suite theo lịch.
-- [ ] Có owner xử lý lỗi test và quy trình cập nhật golden path từ kết quả kiểm thử.
-
-Kiểm thử toàn hành trình từ yêu cầu đến tài nguyên sẵn sàng chứng minh rằng IDP tạo ra kết quả sử dụng được, không chỉ hoàn thành một chuỗi API. Khi request, policy, workflow, provider, secret, catalog, deployment và readiness được kiểm tra bằng bằng chứng xuyên suốt, đội nền tảng có thể phát hiện lỗi tích hợp trước khi developer gặp phải. Một chiến lược phân tầng, môi trường cô lập, identity kiểm thử riêng, idempotency, cleanup và failure testing giúp golden path vừa nhanh để sử dụng vừa đáng tin cậy khi vận hành ở quy mô lớn.

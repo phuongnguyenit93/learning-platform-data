@@ -1,521 +1,1353 @@
 # Cung cấp thao tác đổi cấu hình, mở rộng và khởi động lại có giới hạn
 
-Internal Developer Platform (IDP) không chỉ giúp developer tạo service và triển khai phiên bản mới. Khi workload đã chạy, nhóm phát triển còn cần những thao tác vận hành thường ngày: đổi cấu hình, tăng hoặc giảm dung lượng, khởi động lại process hay rollout một nhóm instance sau khi thay đổi. Nếu các thao tác này chỉ có thể thực hiện bằng ticket hoặc quyền quản trị trực tiếp trên hạ tầng, thời gian xử lý kéo dài và mỗi nhóm dễ áp dụng một quy trình khác nhau.
+## Mục tiêu bài học
 
-**Self-service operations** cho phép nhóm sở hữu thực hiện các thao tác vận hành được nền tảng công bố qua portal, CLI hoặc API. Nền tảng xác thực người yêu cầu, kiểm tra phạm vi và điều kiện an toàn, thực thi thay đổi theo giới hạn, theo dõi kết quả và lưu audit. Mục tiêu là giảm thao tác thủ công nhưng vẫn bảo vệ workload, dependency và các nhóm dùng chung hạ tầng.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, chúng ta thiết kế **Internal Developer Platform (IDP)** như một **sản phẩm nội bộ**. Developer có thể tự tạo dịch vụ bằng template, đăng ký qua service catalog, yêu cầu tài nguyên qua self-service API, triển khai theo golden path và vận hành với các chính sách bảo vệ. Tuy nhiên, dịch vụ không ngừng thay đổi sau lần triển khai đầu tiên. Ngày hôm sau, người dùng phải điều chỉnh cấu hình, tăng hoặc giảm năng lực và đôi khi khởi động lại workload để khôi phục hoạt động.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, các thao tác đổi cấu hình, mở rộng và khởi động lại cần được thiết kế như những operation có hợp đồng rõ ràng. Mỗi operation phải nêu ai được thực hiện, trên tài nguyên nào, giới hạn ra sao, điều kiện nào phải đạt, khi nào cần approval và cách phục hồi nếu chỉ một phần thay đổi thành công.
+Ba việc tưởng như đơn giản này thường là nguồn gốc của sự cố nếu IDP chỉ cung cấp các nút gọi lệnh trực tiếp:
 
-## Self-service operations là một năng lực có guardrails
+- Đổi nhầm cấu hình production có thể gây gián đoạn hoặc làm thay đổi hành vi nghiệp vụ.
+- Tăng replicas không kiểm soát có thể vượt quota, làm quá tải database hoặc xung đột với autoscaler.
+- Restart đồng loạt có thể khiến dịch vụ mất toàn bộ instance khỏe, gián đoạn tác vụ hoặc mất state chưa lưu.
+- Thao tác tạm qua CLI có thể bị GitOps controller ghi đè, gây nhầm lẫn về trạng thái thật.
+- Quyền thực thi quá rộng có thể biến portal thành đường vòng bỏ qua kiểm soát môi trường.
 
-Một thao tác self-service không nên là một lệnh quản trị tổng quát được đưa lên portal. Nó là một hành động có phạm vi, tham số và điều kiện được định nghĩa trước. Ví dụ, developer có thể thay đổi một số giá trị cấu hình trong schema cho phép, yêu cầu tăng replicas trong khoảng được cấp, hoặc khởi động lại workload của nhóm mình với chiến lược rollout có kiểm soát.
+Bài học tập trung vào đề bài **“Cung cấp thao tác đổi cấu hình, mở rộng và khởi động lại có giới hạn”** trong chương **Vận hành tự phục vụ**, không cố biến IDP thành bảng điều khiển quản trị hạ tầng tùy ý.
 
-Một operation contract cần mô tả:
+Sau bài học, bạn có thể:
 
-- Loại tài nguyên và môi trường được phép tác động.
-- Vai trò hoặc danh tính nào được gọi.
-- Tham số đầu vào, kiểu dữ liệu, giá trị mặc định và giới hạn.
-- Điều kiện preflight trước khi thực thi.
-- Có cần dry-run, approval hoặc maintenance window không.
-- Phạm vi tác động tối đa trong một lần chạy.
-- Timeout, retry, concurrency và cooldown.
-- Cách quan sát tiến độ, kết quả và lỗi.
-- Cách rollback hoặc khôi phục khi có sự cố.
-- Audit record và owner chịu trách nhiệm.
+1. Phân biệt chính xác **configuration update**, **horizontal/vertical scaling**, **autoscaling policy change** và **restart** về tác động và cách kiểm chứng.
+2. Định nghĩa **action contract** cho ba loại thao tác với target, tham số, phạm vi hỗ trợ, giới hạn, quyền, điều kiện trước và kết quả cần đạt.
+3. Thiết kế **preview/dry-run, version check, idempotency, locking, audit và workflow bất đồng bộ** an toàn.
+4. Xác định **chủ sở hữu cấu hình** trong GitOps và cách giữ declared state nhất quán với observed state.
+5. Xử lý các đặc thù của API stateless, queue worker, batch job và stateful workload khi scale/restart.
+6. Bổ sung guardrails theo môi trường, quota, reliability, bảo mật, chi phí và tần suất thao tác.
+7. Kiểm thử tình huống thành công, thất bại và thao tác cạnh tranh; đo **outcome người dùng** thay vì số lượt bấm nút.
 
-Guardrails cần được thực thi ở server và controller. Việc ẩn nút trong portal không phải là kiểm soát quyền vì client có thể gọi API trực tiếp. Mọi request phải được xác thực và kiểm tra policy ở ranh giới thực thi.
+**Tình huống xuyên suốt:** Dịch vụ **inventory-api** thuộc **team-inventory**, được tạo từ golden path HTTP API. Đội muốn chỉnh kích thước batch xử lý, tăng giới hạn replicas trước đợt traffic lớn và restart có kiểm soát khi một lỗi cần tái tạo runtime. Bên cạnh đó, một **notification-worker** tiêu thụ hàng đợi cho thấy vì sao các hành động giống tên nhưng có semantics khác với HTTP API.
 
-## Ba nhóm thao tác phổ biến
+Các tên API, cấu hình và con số trong ví dụ đều **giả định để học thiết kế**. Hãy thay bằng profile, policy, cách thực thi và giới hạn đã được kiểm chứng trong tổ chức.
 
-### Đổi cấu hình
+## 1. Từ nút thao tác đến kết quả vận hành người dùng cần đạt
 
-Configuration change thay đổi cách workload hoạt động mà không nhất thiết phải tạo artifact mới. Ví dụ: thay endpoint của dependency, cập nhật feature flag hoặc mức log, thay giới hạn connection pool, thay biến môi trường không nhạy cảm, cập nhật secret reference hoặc thay tham số runtime như timeout và concurrency.
+### 1.1. Ba user jobs và khác biệt căn bản
 
-Cần phân biệt cấu hình có thể reload nóng với cấu hình yêu cầu restart. Một giá trị đổi được trong process đang chạy có thể được áp dụng nhanh; một giá trị chỉ được đọc lúc khởi động cần rollout hoặc restart. Contract phải nói rõ hành vi để developer hiểu tác động.
-
-### Mở rộng hoặc thu hẹp
-
-Scaling thay đổi năng lực runtime để đáp ứng tải hoặc tối ưu chi phí. Có thể thay đổi số replica của service hoặc worker, CPU và memory request/limit, worker concurrency, partition consumer, storage, connection hoặc tham số autoscaling.
-
-Không phải mọi thông số đều có thể thay đổi online. Tăng memory của một managed database có thể cần failover; tăng số replica của worker có thể làm tải lên database phía sau tăng mạnh. IDP cần kiểm tra capacity và dependency trước khi chấp nhận.
-
-### Khởi động lại
-
-Restart có thể xử lý process bị treo, nạp cấu hình mới hoặc phục vụ bảo trì. Nhưng restart cũng làm gián đoạn kết nối và có thể gây mất công việc đang xử lý nếu không drain đúng cách.
-
-Nền tảng nên cung cấp restart theo phạm vi rõ ràng: một instance cụ thể, một nhóm replica theo rolling strategy, một worker pool với drain và giới hạn concurrency, hoặc một job execution theo cơ chế retry/run mới tùy ngữ nghĩa.
-
-Không nên cung cấp một nút restart toàn bộ production workload mà không có xác nhận phạm vi và giới hạn blast radius.
-
-## Phân loại mức rủi ro trước khi thực thi
-
-Không phải mọi thao tác đều có cùng tác động. Đổi log level cho service development thường có rủi ro thấp hơn thay secret production, giảm số replica của một service quan trọng hoặc restart toàn bộ worker pool.
-
-Có thể phân loại theo môi trường, criticality và SLO, số lượng instance hoặc consumer bị tác động, khả năng gián đoạn request/message, mức nhạy cảm của cấu hình và dữ liệu, tính đảo ngược, dependency/capacity còn lại và maintenance window.
-
-| Mức rủi ro | Ví dụ | Kiểm soát phù hợp |
+| Việc người dùng nói | Điều họ thực sự muốn | Không đủ để xem là thành công |
 |---|---|---|
-| Thấp | Đổi log level trong development | Owner permission, schema validation, audit |
-| Trung bình | Tăng replica service nội bộ ở staging | Quota, capacity check, rate limit và health verification |
-| Cao | Thay config kết nối database production | Preflight, change review, approval và rollout từng bước |
-| Rất cao | Restart đồng loạt workload quan trọng hoặc thay identity production | Approval nhiều vai trò, maintenance window, blast-radius cap và giám sát trực tiếp |
+| “Đổi cấu hình” | Áp một giá trị hợp lệ vào đúng dịch vụ/môi trường, hành vi mới hoạt động và còn khả năng quay lại | API lưu giá trị mới nhưng workload vẫn đọc giá trị cũ |
+| “Tăng quy mô” | Có đủ capacity để đáp ứng tải trong quota và giới hạn chi phí, không làm service mất ổn định | Manifest ghi replicas=8 trong khi chỉ có 3 instance khỏe |
+| “Khởi động lại” | Làm mới runtime hoặc khôi phục một lỗi có nguyên nhân xác định, giảm tác động đến người dùng | Controller đã nhận lệnh restart nhưng mọi instance đều unavailable |
 
-Risk classification phải được tính từ metadata đáng tin cậy và policy. Caller không được tự đặt mức rủi ro thấp để bỏ qua approval. Quyền thực thi cũng cần được kiểm tra lại ngay trước lúc operation bắt đầu, vì quyền hoặc trạng thái tài nguyên có thể đã thay đổi sau lúc request được tạo.
+**Thao tác thành công về kỹ thuật** và **vấn đề nghiệp vụ đã được giải quyết** cần được đo riêng. Tăng replica có thể được áp dụng đúng nhưng p95 latency vẫn cao vì bottleneck nằm ở database. Nền tảng có thể xác nhận năng lực được cấp đúng, đồng thời đưa ra tín hiệu ứng dụng chưa cải thiện để người dùng tiếp tục chẩn đoán.
 
-## Operation lifecycle và trạng thái bất đồng bộ
+### 1.2. Những việc nằm ngoài ba thao tác này
 
-Thay đổi cấu hình, scale hoặc restart có thể mất từ vài giây đến nhiều phút. API nên tiếp nhận yêu cầu, tạo operation record và trả về operation ID thay vì giữ kết nối HTTP mở trong toàn bộ quá trình.
+Không được ngầm biến action đổi config/scale/restart thành đường cho các việc khác có rủi ro cao:
 
-| Trạng thái | Ý nghĩa |
-|---|---|
-| Accepted | Request hợp lệ đã được tiếp nhận |
-| Validating | Đang kiểm tra schema, quyền, quota và trạng thái hiện tại |
-| AwaitingApproval | Cần người có thẩm quyền phê duyệt |
-| Scheduled | Đã lên lịch cho maintenance window hoặc cooldown |
-| Running | Đang thực thi |
-| Verifying | Đang kiểm tra health và kết quả sau thay đổi |
-| Succeeded | Đạt điều kiện hoàn thành |
-| PartiallySucceeded | Một phần tác động đã hoàn tất, phần còn lại cần xử lý |
-| Failed | Operation thất bại |
-| TimedOut | Hết deadline trước khi hoàn tất |
-| Cancelled | Đã hủy theo điều kiện cho phép |
-| NeedsIntervention | Cần operator hoặc owner xử lý tiếp |
+- **Secret rotation:** thay credential theo quy trình phát hành, phân phối, kiểm tra consumer và thu hồi riêng.
+- **Database restore:** phục hồi dữ liệu với RPO/RTO, consistency và phê duyệt; không tương đương restart database.
+- **Rollback release:** chuyển về artifact/config version cũ và phải xét tương thích schema dữ liệu.
+- **Mở rộng quyền IAM/network:** là thay đổi kiểm soát truy cập, không phải cấu hình ứng dụng không nhạy cảm.
+- **Nâng version runtime:** có thể cần migration và compatibility test, không chỉ restart.
+- **Chạy command tùy ý trong container:** không phải một self-service action mặc định.
 
-Resource state và operation state phải được phân biệt. Operation scale có thể kết thúc thành công sau khi replicas đạt 4; resource vẫn tiếp tục ở trạng thái Ready và sau đó có thể trở thành Degraded. Operation restart thành công không chứng minh ứng dụng sẽ luôn khỏe mạnh về sau.
+IDP có thể cung cấp những việc trên qua **hợp đồng độc lập** nếu được hỗ trợ, nhưng cần ghi rõ đường chuyển sang action thích hợp thay vì bổ sung trường “custom command” không kiểm soát.
 
-Ví dụ API:
+### 1.3. Trục phân loại theo rủi ro
 
-~~~http
-POST /v1/workloads/orders-api/operations
-Authorization: Bearer <access-token>
-Idempotency-Key: scale-orders-api-2026-12-01
-Content-Type: application/json
+| Chiều | Thường ít rủi ro hơn | Cần kiểm soát mạnh hơn |
+|---|---|---|
+| Môi trường | Sandbox/dev cô lập | Production, hệ thống critical |
+| Loại tài nguyên | Stateless API với nhiều instance khỏe | Singleton, stateful worker, database |
+| Tác động | Config flag không nhạy cảm trong giới hạn | Network exposure, quyền, hành vi giao dịch |
+| Phạm vi | Một service/environment | Nhiều service hoặc dependency dùng chung |
+| Khả năng đảo | Khôi phục một giá trị config cũ | Thao tác sinh side effect hoặc thay đổi dữ liệu |
+| Mức tín hiệu | Có health/metrics rõ, rollback đã thử | Không có telemetry hoặc recovery chưa kiểm chứng |
+| Điều kiện tải | Có capacity dự phòng, traffic bình thường | Cao điểm traffic, incident hoặc quota gần giới hạn |
+
+Phân loại này là **mẫu đánh giá**, không phải quy tắc chấp thuận tự động. Mức rủi ro phải được tính từ actor, action, target, environment, trạng thái thực, dữ liệu và phạm vi thay đổi.
+
+## 2. Các bất biến phải giữ trong mọi thao tác được hỗ trợ
+
+Dù UI gọi là “Quick action”, backend phải duy trì các điều kiện tối thiểu:
+
+1. **Đúng đối tượng:** target được xác minh bằng service ID, environment, resource reference có thẩm quyền; không chọn theo tên hiển thị không duy nhất.
+2. **Đúng quyền:** danh tính người yêu cầu, team owner, action, môi trường và resource được kiểm tra; quyền không suy ra chỉ từ việc mở được catalog.
+3. **Đúng hợp đồng:** chỉ dùng action/version/parameter nằm trong support matrix của runtime/path và môi trường.
+4. **Đúng chính sách:** giới hạn an ninh, quota, phân loại dữ liệu, change control vẫn được thực thi qua API và lớp thực thi.
+5. **Không gây thay đổi kép vô ý:** request có idempotency, target revision và cơ chế xử lý các operation xung đột.
+6. **Có giải thích tác động:** người dùng nhìn thấy cấu hình trước/sau, ảnh hưởng và đường xử lý nếu không đạt.
+7. **Có bằng chứng:** action trả operation ID, audit actor, timestamps, resolved resource, desired/effective state và kết quả.
+8. **Có cách chẩn đoán:** lỗi chỉ rõ mã, điều kiện bị chặn, bước thất bại và người hỗ trợ; không lộ secret.
+9. **Có trạng thái cuối đáng tin:** chỉ ghi SUCCEEDED khi kiểm chứng theo hợp đồng đạt, không chỉ khi lệnh provider được tiếp nhận.
+10. **Không che các side effect:** điều chỉnh capacity hay restart không được quảng bá là hoàn tác được mọi thay đổi dữ liệu, connection hoặc traffic.
+
+**Giới hạn thao tác** không chỉ là giới hạn số replicas. Nó bao gồm quyền, tham số, môi trường, số lần, thời gian, tác động, điều kiện chạy và khả năng hỗ trợ.
+
+## 3. Action catalog và hợp đồng self-service cho ba thao tác
+
+### 3.1. Các action có ngữ nghĩa hẹp
+
+Nên phân biệt các action có tên rõ:
+
+| Action ID minh họa | Intent | Kết quả chính |
+|---|---|---|
+| **app.config.update** | Đổi một nhóm config key được phép trên một scope xác định | Config version/effective value đúng, ứng dụng đã nhận |
+| **app.capacity.adjust** | Đổi resource profile hoặc min/max capacity trong phạm vi | Desired và actual capacity hội tụ, health pass |
+| **app.autoscaling.update** | Đổi chính sách tự mở rộng | Autoscaler spec đúng, metrics có thể quan sát |
+| **app.restart.rolling** | Tái khởi động từng phần một deployment có hỗ trợ | Tất cả instance được làm mới, availability đạt guardrail |
+| **worker.restart.graceful** | Khởi động lại consumer có drain/rebalance | Không mất hoặc xử lý trùng ngoài semantics chấp nhận |
+| **job.retry-run** | Thực thi lại một job theo idempotency/dữ liệu cho phép | Job mới hoàn tất đúng contract |
+
+Hai action cuối được nêu để chỉ rõ **không nên tái sử dụng một nút restart cho mọi workload**. Nền tảng có thể hỗ trợ ít loại hơn nếu chưa có đủ kiểm chứng.
+
+### 3.2. Hợp đồng hành động tối thiểu
+
+Một action definition cần có:
+
+- **actionId + contractVersion**: API và hành vi có phiên bản.
+- **Target kinds + path/runtime versions**: service/worker/managed resource được hỗ trợ; môi trường và điều kiện.
+- **Parameters**: schema kiểu dữ liệu, danh sách, giới hạn, ràng buộc giữa trường.
+- **Eligibility & preconditions**: health/revision/quota/metrics, quy tắc khi incident.
+- **Authorization & approval**: role/owner, phân quyền theo scope, duyệt theo risk.
+- **Preview**: current/effective diff, cảnh báo rủi ro, hướng khôi phục và TTL.
+- **Execution**: idempotency, consistency lock, timeout, retry và cancellation semantics.
+- **Verification**: điều kiện SUCCEEDED, cửa sổ quan sát, error codes.
+- **Recovery**: rollback config khi có thể, trách nhiệm nếu partial failure.
+- **Support**: owner, runbook, tracing/audit và trạng thái vòng đời action.
+
+Ví dụ bản khai báo mang tính minh họa:
+
+~~~yaml
+apiVersion: platform.example/v1
+kind: ActionDefinition
+metadata:
+  id: app.capacity.adjust
+  version: "1.0"
+spec:
+  purpose: "Adjust capacity within approved limits"
+  targets:
+    kinds: [http-service]
+    environments: [dev, staging, production]
+  parameters:
+    profile: [small, medium, large]
+    minReplicas:
+      type: integer
+      minimum: 1
+      maximum: 10
+    maxReplicas:
+      type: integer
+      minimum: 1
+      maximum: 20
+  validation:
+    requireMinLessOrEqualMax: true
+    requireQuotaHeadroom: true
+    requireCompatibleAutoscaler: true
+    requireNoConflictingOperation: true
+  safety:
+    previewRequired: true
+    targetRevisionRequired: true
+    approvalByRiskPolicy: true
+  execution:
+    mode: async
+    idempotency: required
+    verification: runtime-and-health
+  support:
+    owner: team-platform-runtime
+    runbookRef: /docs/day2/adjust-capacity
 ~~~
+
+**Đây không phải schema tiêu chuẩn của một IDP hay Kubernetes.** Validation phụ thuộc loại workload và giá trị thực ở từng môi trường. Cho phép maxReplicas=20 trong schema **không có nghĩa** mọi team đều đủ quota; quota phải được kiểm tra theo target và thời điểm thực hiện.
+
+### 3.3. Shared envelope, action-specific payload
+
+Một self-service API có thể dùng envelope thống nhất:
 
 ~~~json
 {
-  "type": "scale",
-  "target": {
-    "replicas": 4
+  "serviceId": "inventory-api",
+  "environment": "staging",
+  "actionId": "app.config.update",
+  "actionVersion": "1.0",
+  "targetRevision": "cfg-rv-48",
+  "parameters": {
+    "changes": [
+      {"key": "INVENTORY_SYNC_BATCH_SIZE", "value": 200}
+    ]
   },
-  "reason": "Increase capacity for planned traffic",
-  "changeReference": "CHG-2048"
+  "reason": "Improve staging batch throughput"
 }
 ~~~
 
-~~~http
-HTTP/1.1 202 Accepted
-Location: /v1/operations/op-982
+Nhưng mỗi action cần **schema và DoD riêng**, không nên nhận một object bất kỳ rồi chuyển nguyên xuống hạ tầng. Cùng envelope có thể dùng cho CLI, portal và automation để tránh hành vi khác nhau giữa các bề mặt.
+
+## 4. Đổi cấu hình với phạm vi được quản lý
+
+### 4.1. Phân loại cấu hình trước khi cho self-service
+
+| Nhóm | Ví dụ | Hình thức đề xuất |
+|---|---|---|
+| **Config nghiệp vụ không nhạy cảm** | Batch size, timeout trong giới hạn, verbosity an toàn | Typed parameter, preview và validation |
+| **Feature flag** | Bật một luồng thử nghiệm, tỷ lệ traffic tính năng | Flag management với targeting/version và audit |
+| **Runtime resource config** | CPU/memory, pool size có phụ thuộc tài nguyên | Capacity action/profile; kiểm tra cross-constraints |
+| **Environment integration** | Endpoint dependency, routing profile | Capability reference; policy/network/dependency review |
+| **Secret/credential** | API token, password, certificate | Secret reference và rotation workflow riêng |
+| **Security/platform-owned config** | IAM, network policy, scan gate, audit | Không cho sửa bằng config app; action chuyên biệt hoặc bị cấm |
+| **Code/binary behavior** | Framework version, module được build | Release/migration, không coi như sửa một biến |
+
+Một ô **key/value tự do** cho mọi biến có thể trở thành đường né policy hoặc gây drift. Nên dùng **registry cấu hình** với schema, owner, giá trị hợp lệ, default và semantics khi áp.
+
+### 4.2. Schema per key: type, range và relationship
+
+Ví dụ một cấu hình mang ý nghĩa ứng dụng:
+
+~~~yaml
+# Bảng schema do IDP định nghĩa; không phải manifest triển khai.
+service: inventory-api
+configContractVersion: "2"
+allowedKeys:
+  INVENTORY_SYNC_BATCH_SIZE:
+    type: integer
+    minimum: 10
+    maximum: 500
+    default: 100
+    allowedEnvironments: [dev, staging, production]
+    propagation: rolling-redeploy
+    ownedBy: team-inventory
+  REQUEST_TIMEOUT_MS:
+    type: integer
+    minimum: 100
+    maximum: 30000
+    default: 3000
+    propagation: rolling-redeploy
+    crossConstraints:
+      - "must not exceed upstream deadline policy"
+  INVENTORY_DEBUG_LOGGING:
+    type: boolean
+    default: false
+    propagation: dynamic-if-supported
+    maxEnableDurationMinutes: 60
+    restrictedInProduction: true
+denyUnknownKeys: true
 ~~~
 
-~~~json
-{
-  "operationId": "op-982",
-  "status": "VALIDATING",
-  "statusUrl": "/v1/operations/op-982"
-}
+Các con số chỉ minh họa; cần dựa vào hiểu biết về downstream, bộ nhớ, throughput và chính sách. Một timeout 30 giây có thể không phù hợp với API upstream chỉ chờ 5 giây. **Schema đơn trường không thay kiểm tra quan hệ chéo và hiệu năng thực tế**.
+
+**Không nên dùng allowlist của portal làm bảo vệ duy nhất:** CLI và API trực tiếp cũng phải bị từ chối khi key ngoài contract, không đủ quyền hoặc vượt policy.
+
+### 4.3. Cấu hình có hiệu lực khác cấu hình được yêu cầu
+
+IDP cần tách:
+
+- **Requested**: người dùng gửi giá trị gì.
+- **Defaulted**: hệ thống áp giá trị mặc định theo profile nào.
+- **Desired**: cấu hình đã được ghi nhận làm mục tiêu điều khiển.
+- **Observed/effective**: cấu hình runtime đang dùng thật.
+- **Verified**: ứng dụng đã nhận giá trị mới và các bài kiểm tra bắt buộc đạt.
+
+Ví dụ portal không nên báo “config applied” chỉ khi config repository đã merge. Nếu ứng dụng chỉ đọc biến môi trường lúc startup, nó có thể vẫn chạy giá trị cũ. Ngược lại, feature flag có thể cập nhật động nhưng cần xác minh propagation theo capability tương ứng.
+
+### 4.4. Hot reload hay rolling redeploy?
+
+| Cơ chế | Khi nào nên dùng | Điều kiện xác minh |
+|---|---|---|
+| **Dynamic update** | App/SDK hỗ trợ cập nhật runtime, có contract | Effective version/flag đã đổi trên các consumer mong muốn |
+| **Rolling redeploy** | App đọc env/config khi khởi động | Release/config revision mới, các instance healthy |
+| **Canary config rollout** | Config có tác động đáng kể và workload hỗ trợ | Nhóm canary qua health/SLI rồi mới mở rộng |
+| **Scheduled change** | Cần cửa sổ thay đổi/phê duyệt | Scope, thời điểm, timezone và quyền khi thực thi |
+| **Reconcile GitOps** | Repo là source of truth | Commit/version được áp và drift được xử lý |
+
+**Đừng ghi propagation=dynamic nếu ứng dụng chưa hỗ trợ.** Sửa ConfigMap hoặc secret reference không tự bảo đảm process nhận cấu hình mới; phải có loader/watch hoặc restart/redeploy phù hợp và được kiểm tra.
+
+### 4.5. GitOps: một nguồn ghi có thẩm quyền
+
+Nếu Git repository được chọn làm **desired state**, portal không nên sửa trực tiếp workload rồi để GitOps controller ghi đè ngay sau đó. Có hai mô hình cần phân biệt:
+
+1. **PR-based change:** action tạo pull request cập nhật config đã khai báo; policy/test/review theo yêu cầu rồi reconciler áp. Trạng thái action nên tách **PR_CREATED → APPROVED/MERGED → RECONCILING → VERIFIED**.
+2. **Managed configuration API:** nền tảng sở hữu một config store/API được controller tham chiếu; thay đổi qua API có audit và reconciliation rõ. Git không đồng thời quản lý chính các trường đó theo cách xung đột.
+
+Thao tác khẩn cấp tạm thời bên ngoài source of truth chỉ hợp lệ nếu tổ chức có **quy trình override với TTL, audit, người phê duyệt và reconciliation về trạng thái chuẩn**. Không thể dùng “force update runtime” làm con đường self-service thường lệ.
+
+### 4.6. Config rollback không đồng nghĩa đảo ngược side effect
+
+Quay batch size từ 200 về 100 không hoàn tác những message đã xử lý. Bật một flag thay đổi cách ghi database có thể tạo dữ liệu mà version cũ không đọc được. Hợp đồng cần ghi:
+
+- Có thể khôi phục **giá trị cấu hình** trước đó không?
+- Ứng dụng/version nào tương thích với giá trị cũ?
+- Có tác động dữ liệu, cache, queue hoặc traffic nào không thể undo?
+- Cần chờ hết request/job đang xử lý hay có thể apply tức thì?
+- Làm sao kiểm tra hành vi sau khôi phục?
+
+## 5. Mở rộng năng lực có giới hạn: horizontal, vertical và autoscaling
+
+### 5.1. Chọn đúng loại tăng năng lực
+
+**Horizontal scaling:** đổi số replica/worker hoặc khoảng min/max. Thường giúp song song hóa nếu workload stateless hoặc partitionable.
+
+**Vertical scaling:** đổi CPU/memory/profile. Có thể buộc recreate pod/process; phải kiểm tra quota, capacity và startup/shutdown.
+
+**Autoscaling policy:** đổi target metric, min/max, giới hạn tốc độ tăng/giảm. Thao tác này khác yêu cầu “thêm 2 replica tức thì”.
+
+**Managed capability scaling:** database/storage/queue có cơ chế riêng; capacity action của API không tự áp cho database hoặc broker.
+
+| Workload | Đòn bẩy thường gặp | Điều kiện kỹ thuật phải chứng minh |
+|---|---|---|
+| Stateless HTTP API | Replicas, CPU/memory, autoscaling target | Load balancer, readiness, downstream saturation |
+| Queue worker | Consumers/concurrency, partition awareness | Handler idempotency, queue lease/ack, retry/DLQ |
+| Scheduled batch | Memory/CPU, job parallelism, concurrency policy | Output integrity, quota, scheduler capacity |
+| Stateful stream | Operators/parallelism và state rebalance | Checkpoint/recovery/ordering semantics |
+| Managed DB | Provider instance/storage class | Backup, I/O, maintenance window, availability |
+
+### 5.2. Min/max constraints và kiểm tra quota
+
+Ở thời điểm preview và execution, nền tảng cần kiểm tra:
+
+- minReplicas phải không lớn hơn maxReplicas.
+- Mọi giá trị nằm trong giới hạn profile/path và quyền team.
+- Quota CPU/memory và giới hạn ngân sách được quản lý nếu có.
+- Node/region capacity và các constraint scheduling khi có khả năng quan sát.
+- HPA/autoscaler đang sở hữu trường nào; có conflict với manual scaling không.
+- Availability: có đủ instance khỏe trong rollout/resource update không.
+- Dependency constraints: database connections, queue partitions, API rate limits, license.
+- Điều kiện production: change windows, phê duyệt theo rủi ro và tín hiệu health.
+
+**Quota pass không chứng minh có capacity vật lý để schedule ngay.** Vì vậy kết quả phải được xác minh sau khi controller reconcile, và timeout cần trả tình trạng cụ thể.
+
+### 5.3. Autoscaler và thao tác scale thủ công
+
+Trong Kubernetes, khi Horizontal Pod Autoscaler (HPA) đang điều khiển quy mô của một Deployment, sửa thủ công giá trị replicas có thể nhanh chóng bị HPA điều chỉnh lại. IDP không nên tạo ảo giác một nút “Scale to 8” là thay đổi bền vững nếu HPA đang hoạt động.
+
+Những lựa chọn hợp lý hơn:
+
+- **Adjust autoscaling bounds:** đổi min/max trong giới hạn có hiệu lực, qua source of truth.
+- **Temporary capacity floor:** nâng mức sàn với TTL nếu capability hỗ trợ và có cách hoàn nguyên.
+- **Adjust scaling signals:** thay target metric chỉ khi có owner, kiểm chứng và guardrail.
+- **Manual fixed replicas:** chỉ với workload không được autoscaler quản lý hoặc contract cho phép một chế độ riêng rõ ràng.
+
+Không cho đồng thời hai bộ điều khiển ghi một trường mà không có ownership rõ. Khi dùng event-driven autoscaler, có thể thêm ràng buộc queue lag, activation threshold, scale-to-zero hoặc grace period theo capability; các tham số đó **không giống nhau giữa mọi loại workload**.
+
+### 5.4. Ví dụ Kubernetes để hiểu ranh giới
+
+~~~yaml
+# Ví dụ kỹ thuật để minh họa; phải thử trên cụm và phiên bản thực tế.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: inventory-api
+  namespace: inventory-staging
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: inventory-api
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
 ~~~
 
-Đây là API minh họa. Contract thực tế cần quy định schema, quyền, idempotency scope, lỗi, trạng thái cuối và thời gian lưu operation history.
+HPA sử dụng metrics và resource requests thích hợp. **Đừng giả định chỉ tạo HPA là đã có CPU metrics hoạt động**: phải kiểm tra metrics pipeline, CPU requests, quyền controller, điều kiện scale và behavior khi metrics không có.
 
-## Quy trình chung trước khi thay đổi
+Để yêu cầu nâng min/max, IDP nên sửa **giá trị HPA mong muốn qua cơ chế quản lý đã công bố**, không đơn thuần gửi một lệnh scale Deployment trong khi HPA vẫn sở hữu replicas. Các trường resource profile có thể cần cập nhật Deployment và gây rollout; hai hành động cần được phản ánh riêng trong preview.
 
-Một thao tác an toàn cần thực hiện preflight trước khi chạm vào runtime:
+### 5.5. Tăng quy mô không tự giải quyết bottleneck
 
-1. Xác định caller, owner, workload và environment.
-2. Kiểm tra quyền cho đúng operation type và resource scope.
-3. Đọc trạng thái hiện tại, generation/version và các operation đang chạy.
-4. Validate input theo schema và policy.
-5. Kiểm tra quota, capacity, dependency và maintenance window.
-6. Ước tính blast radius và tác động đến SLO.
-7. Xác định có cần approval, dry-run hoặc thông báo consumer không.
-8. Tạo operation record và idempotency key.
-9. Thực hiện theo chiến lược đã chọn.
-10. Kiểm tra health và trạng thái thực tế sau thay đổi.
-11. Ghi kết quả, audit và cập nhật service catalog.
-12. Nếu không đạt điều kiện, dừng rollout hoặc chạy rollback/compensation phù hợp.
+Giả sử inventory-api có 4 replicas, CPU 90%, nhưng database cũng đạt giới hạn connection pool. Tăng lên 10 replicas có thể:
 
-### Dry-run và preview
+- Tăng tổng kết nối tới database và làm quá tải nhanh hơn.
+- Tăng chi phí và cạnh tranh CPU/memory trong cluster.
+- Giúp throughput nếu bottleneck thật nằm ở CPU ứng dụng.
+- Không cải thiện latency nếu downstream/lock là nút thắt.
 
-Dry-run cho developer biết một yêu cầu sẽ thay đổi điều gì mà chưa áp dụng. Preview nên hiển thị giá trị hiện tại và mục tiêu, tài nguyên bị tác động, policy và quota, capacity còn lại, approval cần thiết, khả năng restart/failover/downtime và những điều kiện chưa đạt.
+Một UX tốt hiển thị signal liên quan và cảnh báo **“Giới hạn này cần được đánh giá cùng dependency”**, không tự động khẳng định scale sẽ giảm latency.
 
-Dry-run không thể bảo đảm trạng thái sẽ giữ nguyên đến lúc thực thi. Controller phải kiểm tra lại các điều kiện quan trọng ngay trước khi áp dụng. Nếu version của resource đã thay đổi từ lúc preview, operation cần đánh giá lại hoặc trả conflict.
+### 5.6. Chứng minh scale thành công ở nhiều tầng
 
-## Đổi cấu hình an toàn
+1. **Accepted:** request hợp lệ, có quyền, trong quota.
+2. **Desired updated:** config/autoscaler/profile mới được ghi đúng.
+3. **Observed reconciled:** controller/runtime quan sát giá trị có hiệu lực.
+4. **Healthy:** các instance mới ready, availability không vi phạm điều kiện.
+5. **Workload outcome:** service tiếp tục đáp ứng các metric chính; kết quả kinh doanh có thể cần quan sát lâu hơn.
 
-Configuration có thể ảnh hưởng trực tiếp đến hành vi, bảo mật và tính sẵn sàng của ứng dụng. Nền tảng cần xác định trường nào developer được phép đổi, giá trị hợp lệ và cách áp dụng.
+Tùy action contract, SUCCEEDED có thể yêu cầu ba hoặc bốn điều kiện đầu; phải công bố mức xác minh, tránh ngầm hứa giải quyết mọi vấn đề hiệu năng. Có thể hiển thị thêm trạng thái **POST_CHANGE_OBSERVING** để theo dõi SLI sau thay đổi.
 
-### Schema và validation
+## 6. Khởi động lại có giới hạn: lựa chọn cuối sau chẩn đoán
 
-Không nên cho phép gửi một map key-value tùy ý vào runtime. Mỗi workload hoặc runtime profile nên công bố schema có kiểu dữ liệu, enum, range, default và mức nhạy cảm.
+### 6.1. Restart dùng để làm gì và không dùng để làm gì?
+
+Restart có thể hữu ích khi process cần nạp lại cấu hình chỉ đọc tại startup, runtime cần làm mới kết nối hoặc cần khởi động lại instance sau một tình trạng đã được chẩn đoán. Tuy nhiên, **restart không sửa tận gốc lỗi code, secret sai, thiếu capacity hoặc dependency đang lỗi**.
+
+Trước khi đưa nút restart ra portal, nên hỏi:
+
+1. User đang cố phục hồi triệu chứng nào; có evidence nào cho thấy restart là bước phù hợp?
+2. Workload thuộc loại stateless API, consumer, singleton hay stateful processor?
+3. Hành động cần restart **một instance, toàn bộ deployment hay một nhóm task**?
+4. Có thể giữ bao nhiêu instance phục vụ traffic trong lúc thay thế?
+5. Có request, job, message hay state đang xử lý cần drain/checkpoint không?
+6. Có lịch sử restart quá gần đây cho thấy thao tác đang bị lặp lại không?
+7. Nếu restart không giúp, người dùng có đường quay lại release hoặc runbook điều tra không?
+
+**Outcome** của restart không phải “process có PID mới” mà là workload được làm mới đúng phạm vi, qua health verification và không vượt giới hạn gián đoạn được công bố.
+
+### 6.2. Rolling restart với HTTP API stateless
+
+Với workload có nhiều replicas và controller hỗ trợ rolling update, có thể kích hoạt thay thế instance theo chiến lược triển khai hiện có. Trong Kubernetes, cơ chế như **rollout restart** của Deployment có thể tạo một lần rollout bằng thay đổi trong pod template. Đây là mô hình kỹ thuật cần hiểu, không có nghĩa nên cho developer chạy lệnh trực tiếp lên production.
+
+Những yếu tố cần được kiểm chứng:
+
+| Điều kiện | Vì sao quan trọng |
+|---|---|
+| Readiness/liveness/startup probes phù hợp | Instance mới chỉ nhận traffic khi thật sự sẵn sàng |
+| RollingUpdate maxUnavailable/maxSurge | Giới hạn số pod có thể không sẵn sàng và số pod được tạo thêm |
+| Capacity/quota headroom | Có thể schedule instance thay thế nếu cần surge |
+| Graceful termination và drain | Hạn chế gián đoạn request đang xử lý |
+| Health của dependency | Restart không sửa lỗi database hoặc queue |
+| Replica count và vùng lỗi | Singleton/ít replicas không có cùng bảo đảm availability |
+| Current rollout state | Không restart đè một rollout đang thực hiện |
+| Error budget và incident policy | Có thể phải hoãn hoặc yêu cầu approval |
+| Audit + cooldown | Tránh nhiều người lặp restart khi không có cải thiện |
+
+**Lưu ý kỹ thuật:** PodDisruptionBudget (PDB) áp dụng cho những loại gián đoạn tự nguyện sử dụng Eviction API, nhưng không nên xem PDB là cơ chế đảm bảo các rolling update của workload controller không vượt ngưỡng mong muốn. Với Deployment rollout/restart, phải kiểm soát chính chiến lược rollout, probes, capacity và tình trạng thực; PDB có thể bổ trợ cho những trường hợp eviction thích hợp.
+
+### 6.3. Ví dụ manifest liên quan tới restart
+
+~~~yaml
+# Rút gọn để giải thích; không phải manifest production hoàn chỉnh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-api
+  namespace: inventory-staging
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: inventory-api
+  template:
+    metadata:
+      labels:
+        app: inventory-api
+    spec:
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: api
+          image: registry.example/inventory-api@sha256:EXAMPLE_DIGEST
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8080
+            periodSeconds: 5
+          startupProbe:
+            httpGet:
+              path: /startup
+              port: 8080
+            failureThreshold: 24
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+~~~
+
+Image digest và resource values là placeholder, không thể triển khai nguyên văn. **maxUnavailable: 0 không bảo đảm zero downtime** nếu chưa có capacity, readiness đúng, load balancer propagation và cơ chế graceful handling. Một Deployment có 1 replica và không có đủ quota cho pod mới vẫn có thể không thực hiện được thay thế như dự kiến.
+
+Nếu GitOps sở hữu Deployment, action restart phải có đường thực thi **không gây drift kéo dài**, chẳng hạn controller tích hợp action được chấp thuận với cơ chế reconciliation, hoặc một thay đổi revision trong cấu hình mà GitOps quản lý.
+
+### 6.4. Khởi động lại queue worker khác HTTP API
+
+Một consumer có thể đang giữ message lease, xử lý một tác vụ kéo dài hoặc ghi kết quả sang downstream. Restart không có cơ chế drain có thể khiến:
+
+- Message chưa ack được giao lại, dẫn đến xử lý trùng.
+- Kết quả downstream đã ghi nhưng offset chưa commit, cần idempotency.
+- Số consumer thay đổi làm rebalance partition, gây ngắt quãng.
+- Job dở dang mất tiến độ nếu checkpoint không đủ bền.
+- DLQ/retry tăng do lỗi tạm thời và kích hoạt thêm tải.
+
+Do đó, action restart worker nên có điều kiện:
+
+1. Runtime hỗ trợ **graceful stop** và không nhận message mới khi đang drain.
+2. Handler có hợp đồng về idempotency, retry và ack/commit.
+3. Có giới hạn **max concurrent disruptions** hoặc cơ chế tuần tự theo partition/instance.
+4. Có health signal cho queue lag, processing error, message throughput và restart completion.
+5. Có timeout nếu task không drain được, kèm hướng bù trừ hoặc xử lý thủ công.
+6. Không dùng restart hàng loạt để che một poison message hoặc dependency bị lỗi.
+
+**Không hứa exactly-once processing chỉ vì restart được kiểm soát.** Semantics thật phụ thuộc broker, transaction boundary, handler và downstream.
+
+### 6.5. Với batch job và stateful workload
+
+Một **scheduled job** không giống deployment chạy liên tục. “Restart” có thể là **retry-run**, tạo lượt chạy mới hoặc resume từ checkpoint. Nếu job ghi dữ liệu, phải biết liệu chạy lại có gây double-write hay không và dữ liệu nào đã được commit.
+
+Một **stateful stream processor** có thể cần checkpoint/savepoint, rebalance state, compatibility của state schema và đúng thứ tự dừng/bắt đầu. Nếu nền tảng chưa có adapter và runbook được kiểm chứng, nút restart production cho loại workload này nên **không có trong danh mục supported actions**, thay vì đưa ra một cảnh báo nhỏ rồi cho chạy.
+
+### 6.6. Cooldown và rate limits
+
+Restart lặp liên tục có thể làm incident xấu đi và che bằng chứng. Có thể dùng:
+
+- **Cooldown theo service/environment** sau một restart.
+- **Số lần restart tối đa** trong một khoảng thời gian.
+- **Khóa thao tác** khi rollout/restore/migration đang chạy.
+- **Health precheck** để không restart khi không có đủ instance phục vụ.
+- **Incident context và escalation** nếu người dùng yêu cầu vượt giới hạn thường lệ.
+
+Ví dụ quy tắc minh họa: trên production, mỗi dịch vụ không được tự restart rolling quá **một lần trong 30 phút**, trừ workflow sự cố có phê duyệt theo chính sách. Đây chỉ là ví dụ về cơ chế hạn chế tần suất, không phải ngưỡng đúng với mọi hệ thống.
+
+## 7. Thiết kế guardrails theo actor, môi trường, thời điểm và độ rủi ro
+
+### 7.1. Ma trận quyền theo hành động
+
+| Hành động | Dev | Staging | Production |
+|---|---|---|---|
+| Xem config đã được che secret | Team owner hoặc role đọc phù hợp | Theo policy | Theo policy dữ liệu |
+| Sửa config allowlisted | Team owner trong phạm vi | Owner + validation | Change policy và approval theo risk |
+| Đổi capacity profile | Owner trong quota | Owner trong quota | Owner/on-call trong giới hạn và điều kiện |
+| Đổi HPA min/max | Owner nếu capability hỗ trợ | Owner và metric health | Approval tùy rủi ro, quota và SLO |
+| Restart HTTP API rolling | Có thể self-service với guardrail | Phải pass preflight | On-call hoặc role được ủy quyền, giới hạn tần suất |
+| Restart singleton/stateful | Không mặc nhiên có nút chung | Qua runbook/capability | Không mở nếu chưa có recovery contract |
+| Sửa secret/IAM/network | Workflow chuyên biệt | Policy riêng | Chính sách bắt buộc và phê duyệt theo scope |
+
+Bảng chỉ là **mẫu tư duy**, không phải RBAC của một tổ chức cụ thể. Policy thực tế có thể nghiêm hơn. Cấp quyền phải dựa trên identity đã xác minh và resource owner hiện tại, không dựa vào trường owner client gửi.
+
+### 7.2. Policy decision cần xét những gì?
+
+Một phép đánh giá có thể mô hình hóa như sau:
+
+~~~text
+authorize_operation(
+  actor_identity,
+  verified_team_membership,
+  action_id_and_version,
+  service_id,
+  resolved_resource_id,
+  environment,
+  current_resource_revision,
+  requested_change,
+  data_classification,
+  service_criticality,
+  active_incident_or_change_context
+)
+~~~
+
+Đây là **pseudocode**, không phải một hàm bảo mật chuẩn. RBAC/ABAC và policy-as-code có thể phối hợp, nhưng **quyết định cuối phải được thực thi tại nơi có quyền thay đổi tài nguyên**. Portal chặn nút không đủ để bảo vệ API/CLI trực tiếp.
+
+### 7.3. Hard constraints và soft guidance
+
+**Hard constraints** phải được chặn: truy cập ngoài quyền, giá trị sai schema, vượt hạn mức bắt buộc, policy bảo mật, target không thuộc service, thiếu approval hoặc xung đột revision.
+
+**Soft guidance** có thể cảnh báo người dùng: CPU app không là bottleneck chính, thay đổi có thể tăng chi phí, dữ liệu quan sát chưa đủ, thời điểm cao điểm tải, cần thử staging trước.
+
+Không cho người dùng chọn “Ignore warning” để vượt **hard constraints**. Ngoại lệ hợp lệ cần đi qua cơ chế quản trị riêng có phạm vi, owner, thời hạn và audit, chứ không phải tham số skipValidation.
+
+### 7.4. Maintenance window, incident và thao tác khẩn cấp
+
+Đối với production, một số thay đổi có thể:
+
+- Chỉ được thực hiện trong cửa sổ thay đổi đã công bố.
+- Được cho phép tức thì nếu là recovery action của incident có ID và role phù hợp.
+- Bị chặn khi có rollout hoặc database migration đang hoạt động.
+- Cần xác nhận thêm nếu SLO đang suy giảm hoặc error budget gần hết.
+- Không được tự thực thi khi telemetry cần thiết bị mất, trừ workflow phục hồi đã được phê duyệt.
+
+**Break-glass** nếu tổ chức cho phép phải có scope hẹp, TTL, audit, cảnh báo và hậu kiểm; không tự biến yêu cầu bị cấm thành hợp lệ hoặc cấp admin toàn hệ thống.
+
+### 7.5. Quota và ngân sách là hai ranh giới khác nhau
+
+Một request có thể nằm trong quota kỹ thuật nhưng vẫn làm tăng chi phí vượt ngân sách được phân bổ. Nếu IDP có dữ liệu cost allocation, preview nên hiển thị estimate với độ không chắc chắn và policy tương ứng. Nếu không có khả năng tính chi phí đáng tin, cần ghi rõ **không có ước lượng chính xác**, không tạo cảm giác chắc chắn giả.
+
+Quota cũng không bảo đảm tài nguyên sẵn có để cấp. **Accepted**, **reconciled** và **healthy** vẫn là các trạng thái khác nhau.
+
+## 8. Luồng preview → xác nhận → thực thi → kiểm chứng
+
+### 8.1. Một luồng có thể sử dụng từ portal, CLI và API
+
+~~~mermaid
+flowchart TD
+  User["Developer chọn service, môi trường và action"] --> Resolve["Resolve target từ service catalog + inventory"]
+  Resolve --> Validate["Schema, quyền, support matrix, quota, concurrency"]
+  Validate --> Preview["Preview diff, health, tác động, rollback"]
+  Preview --> Decision{"Được phép thực hiện?"}
+  Decision -- "Không" --> Reject["Thông báo lỗi cụ thể và cách xử lý"]
+  Decision -- "Cần duyệt" --> Approval["Approval theo policy"]
+  Decision -- "Đủ điều kiện" --> Accept["Submit với idempotency và revision"]
+  Approval --> Accept
+  Accept --> Revalidate["Kiểm tra lại ngay trước execution"]
+  Revalidate --> Engine["Durable workflow / adapter"]
+  Engine --> Observe["Reconciliation + health verification"]
+  Observe --> Result{"Đạt DoD?"}
+  Result -- "Có" --> Success["SUCCEEDED + evidence + audit"]
+  Result -- "Không" --> Recover["REMEDIATION / rollback khả thi / escalation"]
+~~~
+
+Người dùng phải có thể biết mình đang ở **bước nào**; một spinner kéo dài vài phút mà không có operation ID không đủ cho tác vụ vận hành.
+
+### 8.2. Preview phải gắn với target revision
+
+Một preview an toàn trả:
+
+- Service/environment đã resolve, target resource và quyền.
+- Action ID/version, parameters sau khi chuẩn hóa, default/effective values.
+- Current configuration revision và desired diff.
+- Policy, quota, dependency and health checks.
+- Mức ảnh hưởng, dự đoán thời gian nếu có căn cứ, rollback limitations.
+- Preview ID, TTL và required approvals.
+
+Khi preview hết hạn hoặc target revision đổi, hệ thống phải báo **STALE_PREVIEW** và yêu cầu xem lại, không áp stale plan. Không dùng preview token đoán được hoặc có thể tái sử dụng trên một target khác.
+
+### 8.3. Idempotency khác optimistic concurrency
+
+**Idempotency** bảo vệ khi client timeout và gửi lại **cùng một ý định**: các lần gọi lặp nên nhận cùng operation/result (theo scope và thời hạn công bố), không tạo nhiều thay đổi.
+
+**Optimistic concurrency** bảo vệ khi một người khác đã thay target sau thời điểm xem trước: request với revision cũ bị từ chối hoặc phải rebase/re-preview.
 
 Ví dụ:
 
-~~~yaml
-configurationSchema:
-  logLevel:
-    type: enum
-    values: [debug, info, warn, error]
-    default: info
-    reload: hot
-  requestTimeout:
-    type: duration
-    min: 100ms
-    max: 30s
-    default: 3s
-    reload: restart
-  maxConnections:
-    type: integer
-    min: 1
-    max: 200
-    default: 40
-    reload: restart
-~~~
+- Developer A preview minReplicas=3 → 4 với revision 52.
+- Developer B cập nhật minReplicas=3 → 5, revision thành 53.
+- A gửi apply với revision 52. API phải báo conflict chứ không ghi đè thành 4.
+- Nếu A gửi lại chính request đã được nhận bằng cùng idempotency key do mất mạng, API không thực hiện hành động lần hai.
 
-Đây là schema khái niệm. Nền tảng cần xác định cú pháp duration, đơn vị, kiểu dữ liệu và quy tắc tương thích. Không đưa secret value vào schema hoặc request preview; chỉ tham chiếu đến secret đã được quản lý.
+Cùng key mà payload khác phải trả **IDEMPOTENCY_CONFLICT**, tránh biến khóa idempotency thành lối thay đổi ngầm.
 
-Validation nên bao gồm kiểu và miền giá trị, quan hệ giữa các trường, tương thích runtime version, quyền của caller đối với từng trường, secret reference tồn tại và truy cập được, policy theo environment/data classification và giới hạn ảnh hưởng đến capacity/dependency.
+### 8.4. Durable workflow và thao tác cạnh tranh
 
-### Version hóa cấu hình
+Một workflow cần chịu được process restart, retry provider và network timeout. Với action có side effects, retry **chỉ an toàn khi bước thao tác có cơ chế dedupe hoặc reconciliation**.
 
-Mỗi lần thay đổi nên tạo một config revision bất biến. Workload có thể khai báo revision mong muốn và controller ghi revision đã áp dụng.
+Có thể định nghĩa conflict groups:
 
-~~~yaml
-metadata:
-  workload: orders-api
-  configRevision: 12
-spec:
-  values:
-    logLevel: info
-    requestTimeout: 3s
-status:
-  observedConfigRevision: 12
-  phase: Applied
-~~~
-
-Nếu revision mong muốn là 13 nhưng observed revision vẫn là 12, portal hiển thị Updating thay vì báo thay đổi đã hoàn tất. Revision cũ có thể được giữ để rollback theo policy.
-
-### Hot reload và restart-required
-
-| Kiểu áp dụng | Hành vi | Rủi ro |
+| Action đang thực hiện | Action mới | Cách xử lý gợi ý |
 |---|---|---|
-| Hot reload | Process nhận config mới mà không restart | Có thể chỉ một phần instance cập nhật hoặc reload thất bại |
-| Rolling restart | Thay đổi config rồi restart lần lượt từng instance | Cần capacity dư và readiness gate |
-| Recreate | Dừng phiên bản cũ rồi tạo lại | Có downtime nếu không có instance thay thế |
-| Scheduled apply | Chờ maintenance window | Thay đổi có độ trễ nhưng giảm tác động ngoài giờ |
-
-Không nên gộp mọi thay đổi config thành restart toàn bộ. Nếu một trường chỉ cần reload nóng, restart có thể tạo gián đoạn không cần thiết. Ngược lại, nếu ứng dụng chỉ đọc config khi khởi động, báo Applied ngay sau khi cập nhật ConfigMap là không chính xác; cần xác minh process đã dùng revision mới.
-
-### Rollback cấu hình
-
-Nếu health hoặc business metric suy giảm sau khi áp dụng revision mới, nền tảng có thể khôi phục revision trước nếu tương thích. Tuy nhiên, rollback config không luôn đảo ngược side effect đã xảy ra. Một config mới có thể đã làm ứng dụng ghi dữ liệu theo format khác hoặc gọi API ngoài.
-
-Config change cần có diff trước/sau, revision trước đó, validation và dry-run, điều kiện health để xác nhận, rollback policy/giới hạn thời gian và audit ai thay đổi cùng lý do.
-
-## Mở rộng và thu hẹp có giới hạn
-
-Scaling giúp workload đáp ứng tải nhưng cũng có thể làm dependency phía sau quá tải hoặc tăng chi phí. IDP cần cho developer khả năng yêu cầu scale trong một envelope được cấp, còn policy quyết định thay đổi nào được thực hiện.
-
-### Phân biệt các chiều scaling
-
-- **Horizontal scaling:** tăng hoặc giảm số replica, worker hoặc partition.
-- **Vertical scaling:** thay đổi CPU, memory hoặc resource profile.
-- **Concurrency scaling:** thay đổi số tác vụ xử lý đồng thời trong mỗi worker.
-- **Storage scaling:** tăng dung lượng hoặc throughput storage khi provider hỗ trợ.
-- **Autoscaling policy:** điều chỉnh tự động dựa trên metric trong giới hạn min/max.
-
-Mỗi loại scale giải quyết bottleneck khác nhau. Tăng replica không sửa được database đang bão hòa; tăng CPU không giải quyết queue consumer bị chặn bởi network. Portal nên hiển thị metric và lý do gợi ý scale thay vì chỉ cho nhập một con số.
-
-### Guardrails cho scaling
-
-Một scale operation cần có min/max replicas và resource profile theo service tier, quota theo team/environment, capacity check, giới hạn tốc độ thay đổi, cooldown, concurrency cap, kiểm tra dependency/downstream capacity, budget/cost impact và approval cho production hoặc thay đổi lớn.
-
-Ví dụ, một service development có thể tự scale từ 1 đến 5 replicas. Service production critical có thể cho phép tăng từng bước 2 replicas, yêu cầu approval khi vượt mức thường trực và không cho giảm dưới mức bảo đảm availability.
-
-### Stabilization và scale-down
-
-Scale-up thường cần nhanh để đáp ứng tải, trong khi scale-down cần thận trọng để tránh dao động liên tục. Autoscaler có thể dùng stabilization window để chỉ giảm sau khi metric ổn định trong một khoảng thời gian. Với worker, cần drain công việc trước khi giảm replica. Với service, cần bảo đảm replica còn lại đủ capacity và phân bố qua failure domain.
-
-Không nên đặt cooldown quá dài khiến workload không thể phục hồi khi tải tăng; cũng không nên đặt quá ngắn khiến autoscaler dao động. Giá trị cần dựa trên thời gian khởi động workload, thời gian quan sát metric và khả năng chịu tải của dependency.
-
-Ví dụ policy scale:
-
-~~~yaml
-scalePolicy:
-  workload: orders-api
-  environment: production
-  replicas:
-    min: 3
-    max: 12
-    maxStep: 2
-  controls:
-    cooldown: 5m
-    stabilizationWindow: 10m
-    maxConcurrentOperations: 1
-  approval:
-    requiredWhen:
-      replicasAbove: 8
-  dependencies:
-    database:
-      maxConnectionBudget: 300
-~~~
-
-Các giá trị chỉ minh họa. Policy thực tế cần tính số connection trên mỗi replica, pool size, capacity database và headroom cho rollout. Nếu 12 replicas mỗi replica mở 40 connection, database có thể nhận tới 480 connection; scale policy phải ngăn cấu hình vượt budget này.
-
-## Khởi động lại có kiểm soát
-
-Restart là thao tác gây gián đoạn ở cấp process hoặc instance. Cần xác định rõ restart reason, scope, chiến lược, giới hạn concurrency và điều kiện dừng.
-
-### Restart scope
-
-| Phạm vi | Tác động | Kiểm soát |
-|---|---|---|
-| Một instance | Một replica tạm ngừng | Kiểm tra còn đủ replica khỏe |
-| Rolling restart | Lần lượt thay instance | Max unavailable, readiness và rollout timeout |
-| Worker pool | Worker dừng nhận hoặc trả message | Drain, ACK semantics và concurrency cap |
-| Toàn bộ workload | Có thể gây downtime | Approval cao, maintenance window và outage plan |
-| Scheduled job | Tác động một execution | Checkpoint, idempotency và retry semantics |
-
-### Graceful shutdown và drain
-
-Với service, runtime nên ngừng gửi traffic mới tới instance trước khi process dừng, cho request đang chạy thời gian hoàn tất và đóng connection đúng cách. Với worker, process cần ngừng nhận message mới, hoàn tất công việc đang xử lý hoặc trả message về broker theo contract. Với job, cần checkpoint hoặc cơ chế resume nếu execution dài và hỗ trợ.
-
-Các tham số cần công bố gồm termination grace period, drain timeout, max unavailable, readiness transition trước khi terminate, hành vi với request/message đang chạy, xử lý khi process không dừng đúng hạn và điều kiện xác minh sau restart.
-
-Nếu liveness probe không phù hợp, restart có thể tạo vòng lặp crash. Nền tảng cần phân biệt lỗi process, dependency tạm thời và lỗi cấu hình; không nên tự động restart liên tục chỉ vì một dependency bên ngoài chậm.
-
-### Restart budget và cooldown
-
-Để hạn chế tác động, policy có thể giới hạn số restart được phép trong một cửa sổ thời gian, số instance được restart đồng thời và khoảng cách tối thiểu giữa hai operation.
-
-~~~yaml
-restartPolicy:
-  maxUnavailable: 1
-  maxConcurrentRestarts: 1
-  cooldown: 15m
-  operationWindow: 1h
-  maxRestartsPerWindow: 2
-  requireHealthyQuorum: true
-  drainTimeout: 45s
-~~~
-
-Nếu workload đang Degraded hoặc không còn đủ replica khỏe, nền tảng có thể từ chối restart thêm hoặc yêu cầu approval. Restart budget cần tính cả restart do self-service, rollout và automation để tránh nhiều hệ thống độc lập cùng vượt giới hạn.
-
-## Kiểm soát blast radius
-
-Blast radius là phạm vi tài nguyên và người dùng có thể bị ảnh hưởng bởi một thao tác. Một thao tác scale hoặc restart được phép về mặt quyền vẫn có thể gây sự cố nếu phạm vi quá rộng.
-
-Các biện pháp giới hạn:
-
-- Mặc định chỉ tác động workload hoặc instance cụ thể.
-- Chặn thao tác wildcard trên nhiều service nếu không có quyền chuyên biệt.
-- Chia rollout thành batch nhỏ.
-- Giới hạn số instance unavailable cùng lúc.
-- Yêu cầu health quorum trước mỗi batch.
-- Dừng tự động khi error rate, latency hoặc saturation vượt ngưỡng.
-- Tách tenant và môi trường.
-- Dùng maintenance window cho thay đổi có downtime.
-- Có operation cancel hoặc pause khi trạng thái cho phép.
-- Ghi rõ danh sách resource target trước khi chạy.
-
-Với thao tác hàng loạt, preview cần hiển thị số workload, số replica và nhóm consumer bị ảnh hưởng. Policy có thể yêu cầu phê duyệt theo số lượng hoặc criticality thay vì chỉ theo loại operation.
-
-## Authorization, approval và separation of duties
-
-Quyền self-service cần được thiết kế theo action và resource scope. Vai trò developer có thể được phép đổi một số config, nhưng không có nghĩa được phép sửa mọi trường hoặc restart mọi workload production.
-
-| Vai trò | Thao tác điển hình | Giới hạn |
-|---|---|---|
-| Workload developer | Đọc trạng thái, preview, đổi config được phép | Chỉ workload thuộc team và môi trường được cấp |
-| Service owner | Scale, restart hoặc thay config trong envelope | Chịu trách nhiệm tác động và SLO |
-| Production operator | Thực hiện thay đổi nhạy cảm hoặc can thiệp | Quyền có audit và phạm vi rõ |
-| Approver | Duyệt operation vượt ngưỡng | Không tự phê duyệt thay đổi do chính mình đề xuất nếu policy cấm |
-| Platform controller | Áp dụng thay đổi theo policy | Workload identity và capability tối thiểu |
-
-RBAC xác định vai trò, còn ABAC bổ sung thuộc tính như owner, environment, criticality, operation type, target size và change window. Quyết định cần được kiểm tra ở server và ngay trước lúc thực thi.
-
-Approval thường phù hợp với thay đổi config nhạy cảm hoặc ảnh hưởng production, scale vượt quota/budget, restart nhiều instance hoặc service critical, thao tác ngoài maintenance window, thay đổi không có rollback tự động và hành động có thể ảnh hưởng nhiều consumer.
-
-Approval cần gắn với operation ID, resource version, tham số và target environment. Nếu request thay đổi sau khi phê duyệt, approval phải được đánh giá lại. Với thao tác khẩn cấp, break-glass cần lý do, danh tính riêng, thời hạn và hậu kiểm.
-
-## Concurrency, idempotency và xung đột thay đổi
-
-Hai operation cùng sửa một workload có thể xung đột. Ví dụ, một người scale lên 8 replicas trong khi autoscaler hoặc người khác scale xuống 4. Một operation restart có thể bắt đầu trong lúc rollout mới đang thay instance.
-
-Nền tảng nên sử dụng optimistic concurrency với resource version hoặc ETag, idempotency key cho request retry, giới hạn một operation thay đổi cùng loại trên một resource tại một thời điểm, lock hoặc queue theo resource key khi cần serialize, policy precedence giữa manual scaling và autoscaler, và revalidation trạng thái ngay trước khi apply.
-
-Ví dụ request có If-Match để bảo đảm thay đổi dựa trên revision mà client đã đọc:
-
-~~~http
-PATCH /v1/workloads/orders-api/configuration
-If-Match: "config-revision-12"
-Idempotency-Key: config-orders-api-13
-~~~
-
-Nếu revision hiện tại đã là 13, server trả conflict thay vì âm thầm ghi đè. Client cần đọc lại config, xem diff và gửi request mới nếu thay đổi vẫn phù hợp.
-
-Idempotency bảo vệ việc gửi lại cùng một ý định; optimistic concurrency bảo vệ trước thay đổi đồng thời. Hai cơ chế giải quyết hai vấn đề khác nhau và thường cần kết hợp.
-
-## Health gate sau thay đổi
-
-Operation không nên được đánh dấu thành công chỉ vì API provider trả về 200 hoặc controller đã gửi lệnh. Cần xác minh trạng thái thực tế.
-
-Sau config change, kiểm tra workload đã nhận đúng config revision chưa, process có reload/restart thành công không, error rate và latency có tăng không, dependency connection có hoạt động không.
-
-Sau scale, kiểm tra replica mới đã Ready chưa, capacity và latency có cải thiện không, database/queue/downstream có bị quá tải không, autoscaler có dao động hoặc scale ngược ngay không.
-
-Sau restart, kiểm tra instance mới đã Ready và nhận traffic chưa, worker đã kết nối broker và xử lý message chưa, restart count có tiếp tục tăng không, tổng availability và error budget có bị ảnh hưởng không.
-
-Nếu điều kiện không đạt, operation có thể pause, rollback config, scale về mức an toàn hoặc chuyển NeedsIntervention. Không phải mọi restart đều có thể rollback; trong trường hợp đó, cần hướng dẫn phục hồi thay vì báo thành công giả.
-
-## Rate limit, quota và maintenance window
-
-Self-service có thể làm tăng số thao tác đồng thời, nhất là khi nhiều nhóm cùng phản ứng với một cảnh báo. Nền tảng cần điều tiết để tránh control plane và runtime bị quá tải.
-
-Có thể áp dụng rate limit theo user/team/workload/operation type, quota số operation đang chạy, concurrency limit theo dependency hoặc cluster, cooldown giữa các lần scale/restart, maintenance window theo môi trường, giới hạn operation hàng loạt và priority cho thao tác phục hồi sự cố theo policy.
-
-Rate limit cần trả thông tin có thể hành động, chẳng hạn thời gian có thể thử lại. Quota cần phân biệt giới hạn chính sách với capacity thực tế. Khi hết quota, người dùng cần biết cách yêu cầu tăng hạn mức hoặc chờ cửa sổ tiếp theo.
-
-Maintenance window nên lưu timezone và phạm vi áp dụng. Với thao tác khẩn cấp, policy có thể cho phép bỏ qua window bằng break-glass, nhưng cần audit và hậu kiểm.
-
-## Xử lý lỗi một phần và rollback
-
-Một operation có thể tác động đến một số instance rồi thất bại ở instance khác. Ví dụ, rolling restart đã hoàn tất 2/5 replicas nhưng instance thứ ba không Ready. Hệ thống cần giữ trạng thái partial, dừng batch tiếp theo và cung cấp quyết định rõ.
-
-Nguyên tắc xử lý:
-
-- Lưu checkpoint và danh sách resource đã thay đổi.
-- Phân loại lỗi tạm thời, lỗi policy và unknown outcome.
-- Retry có giới hạn và idempotency.
-- Dừng rollout khi health gate không đạt.
-- Chỉ rollback những thay đổi có thể đảo ngược an toàn.
-- Không tự động xóa hoặc hạ capacity nếu điều đó gây mất dữ liệu hoặc availability.
-- Chuyển NeedsIntervention khi cần quyết định của owner/operator.
-- Ghi lại trạng thái trước và sau từng bước.
-
-Config revision thường có thể quay lại revision cũ nếu tương thích. Scale có thể trả về mức trước nhưng cần kiểm tra capacity và tải hiện tại. Restart không thể undo; phục hồi thường là khởi động instance khỏe, điều chỉnh rollout hoặc roll forward.
-
-## Audit và khả năng truy vết
-
-Mọi thao tác vận hành cần có audit record. Điều này giúp owner biết ai thay đổi cấu hình, operator điều tra sự cố và tổ chức xác minh các thay đổi production.
-
-Một record nên chứa operation ID và idempotency key reference, caller identity/team/role, workload ID/owner/environment, operation type và reason, giá trị trước/sau hoặc config revision, target resources và phạm vi tác động, policy version/approval/change reference, thời điểm tiếp nhận/bắt đầu/kết thúc, kết quả từng bước/lỗi/rollback và correlation ID cùng liên kết logs/traces.
-
-Không ghi secret value, token hoặc dữ liệu nhạy cảm vào audit. Với config có secret reference, chỉ lưu ID tham chiếu và thao tác rotation/binding, không lưu nội dung bí mật.
-
-Audit cần chống sửa đổi trái phép và có retention phù hợp. Service catalog nên liên kết operation history với workload, owner, dashboard và runbook.
-
-## Observability cho self-service operations
-
-Nền tảng cần đo chất lượng của cả operation và kết quả workload.
-
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Operation success rate | Tỷ lệ thao tác hoàn tất theo loại |
-| Operation duration | Thời gian từ request đến trạng thái cuối |
-| Validation rejection rate | Tỷ lệ request bị từ chối và lý do |
-| Approval lead time | Thời gian chờ phê duyệt |
-| Partial failure rate | Tỷ lệ operation chỉ hoàn thành một phần |
-| Rollback/compensation rate | Tần suất phải phục hồi thay đổi |
-| Config apply latency | Thời gian từ revision được yêu cầu đến revision được quan sát |
-| Scale convergence time | Thời gian đạt số replica hoặc capacity mục tiêu |
-| Restart availability impact | Mức ảnh hưởng đến availability trong restart |
-| Restart budget exhaustion | Số request bị chặn do vượt restart budget |
-| Rate-limit response | Tần suất bị giới hạn và thời gian chờ |
-| Manual intervention rate | Tỷ lệ operation cần operator can thiệp |
-
-Log và trace cần mang operation ID xuyên suốt API, workflow, controller và runtime. Metric cần phân biệt lỗi của control plane với lỗi của workload. Ví dụ, operation API thành công nhưng app error rate tăng là một tín hiệu khác với controller không thể kết nối cluster.
-
-Cần có cảnh báo cho operation chạy quá lâu, workload không hội tụ, restart loop, scale vượt budget, config revision không được áp dụng và operation ở NeedsIntervention quá hạn.
-
-## Ví dụ: đổi cấu hình, scale và restart orders-api
-
-Giả sử team-commerce cần tăng maxConnections và replicas cho orders-api trước một đợt traffic dự kiến. Họ cũng muốn restart rolling để các instance nạp config mới.
-
-Một quy trình có kiểm soát:
-
-1. Owner mở portal và xem config revision, replica hiện tại, CPU, latency và connection saturation.
-2. Owner gửi dry-run cho config change và scale target.
-3. IDP kiểm tra schema, resource version, quota, database connection budget và maintenance window.
-4. Policy xác định scale trong envelope cho phép nhưng config production cần approval.
-5. Approver xem diff, tác động và health baseline rồi phê duyệt operation cụ thể.
-6. Controller áp dụng config revision mới; nếu trường yêu cầu restart, operation chuyển sang rolling restart.
-7. Runtime drain từng instance, giữ maxUnavailable bằng 1 và chờ readiness trước batch tiếp theo.
-8. Autoscaler và manual operation phối hợp theo policy precedence để tránh ghi đè nhau.
-9. Sau mỗi batch, health gate kiểm tra error rate, latency, replica count và database connections.
-10. Nếu metric vượt ngưỡng, rollout pause; controller dừng batch tiếp theo và owner/operator quyết định rollback config hoặc roll forward.
-11. Khi hoàn tất, operation và service catalog ghi nhận config revision, replica count, approval và audit.
+| Config rolling redeploy | Restart rolling | Chặn/queue tới khi rollout kết thúc |
+| HPA bounds update | Capacity update cùng trường | Optimistic concurrency hoặc serialize |
+| Restart rolling | Rollback release | Ưu tiên incident/recovery theo policy; tránh chạy song song |
+| Config dynamic không ảnh hưởng runtime rollout | Chỉnh config key khác | Có thể song song nếu contract chứng minh không xung đột |
+| Stateful restore | Restart/scale resource | Chặn do risk và dependency, trừ workflow recovery chuyên biệt |
+| Two read-only actions | Xem metrics và deployment history | Thường có thể chạy song song theo quyền |
+
+**Không thể suy từ tên action rằng chúng tương thích.** Phải xét chúng có ghi cùng desired state, sửa cùng runtime hoặc phụ thuộc thứ tự hay không.
+
+### 8.5. State machine của operation
 
 ~~~mermaid
-sequenceDiagram
-    participant Dev as Service owner
-    participant Portal as IDP portal/API
-    participant Policy as Policy engine
-    participant Approver as Approver
-    participant Ctrl as Runtime controller
-    participant RT as Runtime
-    participant Obs as Observability
-
-    Dev->>Portal: Preview config + scale + restart
-    Portal->>Policy: Validate scope, quota, risk
-    Policy-->>Portal: Preview + approval required
-    Portal->>Approver: Request approval
-    Approver-->>Portal: Approve operation and target revision
-    Portal->>Ctrl: Submit operation
-    Ctrl->>RT: Apply config revision
-    Ctrl->>RT: Rolling restart (bounded batch)
-    RT-->>Ctrl: Instance readiness
-    RT->>Obs: Health and runtime telemetry
-    Obs-->>Ctrl: Gate signals
-    alt Healthy
-        Ctrl-->>Portal: Operation Succeeded
-    else Unhealthy
-        Ctrl-->>Portal: Paused / NeedsIntervention
-    end
+stateDiagram-v2
+    [*] --> RECEIVED
+    RECEIVED --> VALIDATING
+    VALIDATING --> REJECTED: Denied/invalid/conflict
+    VALIDATING --> WAITING_APPROVAL: Approval required
+    VALIDATING --> QUEUED: Eligible
+    WAITING_APPROVAL --> QUEUED: Approved and rechecked
+    WAITING_APPROVAL --> REJECTED: Denied/expired
+    QUEUED --> RUNNING: Acquired lock/lease
+    RUNNING --> VERIFYING: Adapter applied desired state
+    RUNNING --> NEEDS_ATTENTION: Partial failure
+    VERIFYING --> SUCCEEDED: Evidence passes
+    VERIFYING --> NEEDS_ATTENTION: Timeout/failed health
+    NEEDS_ATTENTION --> COMPENSATING: Safe rollback available
+    NEEDS_ATTENTION --> MANUAL_INTERVENTION: Escalate
+    COMPENSATING --> ROLLED_BACK: Recovery verified
+    COMPENSATING --> MANUAL_INTERVENTION: Recovery uncertain
+    REJECTED --> [*]
+    SUCCEEDED --> [*]
+    ROLLED_BACK --> [*]
+    MANUAL_INTERVENTION --> [*]
 ~~~
 
-Trong ví dụ này, config change, scale và restart có thể được gom vào một operation plan nếu chúng có dependency rõ ràng. Tuy nhiên, từng bước vẫn cần trạng thái, giới hạn và health gate riêng. Nếu scale thất bại, không nên tiếp tục restart dựa trên giả định rằng capacity mới đã sẵn sàng.
+Tên trạng thái là ví dụ, không có chuẩn thống nhất giữa mọi platform. Điều quan trọng là **mỗi trạng thái thể hiện sự thật**: “đã áp desired state” khác “đã verified healthy”; “đã rollback config” khác “ứng dụng đã phục hồi hoàn toàn”.
 
-## Những sai lầm thường gặp
+Cancellation chỉ nên được mở tại **những điểm có thể dừng an toàn**. Hủy một operation đang chạy không tự đảo ngược side effects đã tạo ra.
 
-- **Cung cấp quyền quản trị tổng quát qua portal:** một lỗi thao tác có thể tác động nhiều workload.
-- **Chỉ ẩn nút ở giao diện:** API vẫn có thể bị gọi trực tiếp nếu server không kiểm tra authorization.
-- **Không có preview hoặc diff:** developer không biết thay đổi sẽ ảnh hưởng đến tài nguyên nào.
-- **Không version hóa config:** khó xác định instance nào đang dùng giá trị nào và rollback ra sao.
-- **Restart toàn bộ workload:** tạo downtime hoặc làm giảm capacity đột ngột.
-- **Scale không kiểm tra dependency:** tăng replicas có thể làm database hoặc queue quá tải.
-- **Autoscaler và thao tác thủ công ghi đè nhau:** workload dao động hoặc không đạt trạng thái mong muốn.
-- **Không có cooldown hoặc operation concurrency limit:** nhiều request liên tiếp tạo thay đổi liên tục.
-- **Đánh dấu thành công khi chỉ gửi lệnh:** không xác minh trạng thái runtime và health.
-- **Retry thao tác không idempotent:** tạo tài nguyên hoặc thay đổi trùng khi response bị mất.
-- **Không xử lý partial success:** một phần instance đã thay đổi nhưng portal chỉ báo Failed chung chung.
-- **Approval không gắn với tham số cụ thể:** request có thể bị thay đổi sau khi được duyệt.
-- **Không lưu audit:** không thể truy vết ai thay đổi config hoặc restart service.
-- **Không có owner/runbook:** operation thất bại nhưng không có nhóm chịu trách nhiệm.
+## 9. API mẫu cho hành động giới hạn
 
-## Checklist thiết kế self-service operations
+### 9.1. Preview điều chỉnh capacity
 
-| Nhóm | Câu hỏi cần xác nhận |
-|---|---|
-| Contract | Operation type, input schema, scope và kết quả có được công bố không? |
-| Identity | Caller và owner có được xác minh ở server không? |
-| Authorization | Quyền có giới hạn theo action, workload và environment không? |
-| Risk | Có phân loại rủi ro theo criticality và blast radius không? |
-| Preview | Có dry-run, diff và capacity estimate trước khi áp dụng không? |
-| Configuration | Schema, version, hot reload/restart và rollback có rõ không? |
-| Scaling | Min/max, quota, step, cooldown và dependency budget có được kiểm tra không? |
-| Restart | Có drain, maxUnavailable, restart budget và health gate không? |
-| Approval | Approval có gắn với operation, resource version và tham số cụ thể không? |
-| Concurrency | Có idempotency, optimistic concurrency và serialize operation xung đột không? |
-| Safety | Có rate limit, maintenance window và blast-radius cap không? |
-| Recovery | Partial failure, rollback, compensation và NeedsIntervention có được định nghĩa không? |
-| Observability | Có operation ID, status, metrics, logs và traces xuyên suốt không? |
-| Audit | Có caller, before/after, policy, approval và kết quả không? |
-| Experience | Developer biết vì sao bị chặn và cần làm gì tiếp theo không? |
+~~~http
+POST /platform/v1/services/inventory-api/actions/preview
+Content-Type: application/json
+
+{
+  "actionId": "app.capacity.adjust",
+  "actionVersion": "1.0",
+  "environment": "staging",
+  "parameters": {
+    "profile": "medium",
+    "minReplicas": 3,
+    "maxReplicas": 8
+  }
+}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{
+  "previewId": "preview-619",
+  "target": {
+    "serviceId": "inventory-api",
+    "environment": "staging",
+    "resourceId": "managed-deployment-76",
+    "revision": "rv-57"
+  },
+  "expiresAt": "2027-01-15T10:15:00Z",
+  "actionId": "app.capacity.adjust",
+  "validation": "PASS",
+  "requiredApproval": false,
+  "effectiveDiff": {
+    "profile": {"from": "small", "to": "medium"},
+    "minReplicas": {"from": 2, "to": 3},
+    "maxReplicas": {"from": 6, "to": 8}
+  },
+  "warnings": ["Observe database connections during rollout"]
+}
+~~~
+
+Schema và endpoint đều **minh họa cho một IDP tự thiết kế**. Production API cần authentication, quota validation, policy, rate limiting và kiểm soát quyền xem resource trước khi trả chi tiết.
+
+### 9.2. Submit và truy vấn
+
+~~~http
+POST /platform/v1/services/inventory-api/actions
+Idempotency-Key: inventory-staging-scale-req-619
+If-Match: "rv-57"
+Content-Type: application/json
+
+{
+  "previewId": "preview-619",
+  "actionId": "app.capacity.adjust",
+  "actionVersion": "1.0",
+  "environment": "staging",
+  "parameters": {
+    "profile": "medium",
+    "minReplicas": 3,
+    "maxReplicas": 8
+  },
+  "reason": "Prepare for planned load test"
+}
+
+HTTP/1.1 202 Accepted
+Location: /platform/v1/operations/op-619
+Content-Type: application/json
+
+{
+  "operationId": "op-619",
+  "state": "QUEUED",
+  "statusUrl": "/platform/v1/operations/op-619"
+}
+~~~
+
+Nếu server nhận request và client mất kết nối, client nên gọi lại **cùng idempotency key và payload**, hoặc truy vấn operation ID đã biết. Không tạo key mới tự động sau mỗi lần timeout.
+
+~~~http
+GET /platform/v1/operations/op-619
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{
+  "operationId": "op-619",
+  "state": "SUCCEEDED",
+  "actionId": "app.capacity.adjust",
+  "serviceId": "inventory-api",
+  "environment": "staging",
+  "desiredRevision": "rv-58",
+  "verification": {
+    "effectiveProfile": "medium",
+    "minReplicas": 3,
+    "maxReplicas": 8,
+    "runtimeReconciled": true,
+    "healthPassed": true
+  },
+  "evidence": {
+    "deploymentRef": "dep-619",
+    "policyEvaluationRef": "policy-eval-619"
+  }
+}
+~~~
+
+Trạng thái trên **không chứng minh throughput nghiệp vụ tăng**; nó xác nhận scope theo action contract: config có hiệu lực và runtime/health kiểm chứng đạt. Nếu cần đạt SLI sau một khoảng tải thực, hành động phải có tiêu chí quan sát bổ sung hoặc lưu kết quả riêng.
+
+### 9.3. Đổi config và restart cũng phải có version/target
+
+Ví dụ request config update:
+
+~~~json
+{
+  "actionId": "app.config.update",
+  "actionVersion": "1.0",
+  "environment": "staging",
+  "parameters": {
+    "configContractVersion": "2",
+    "changes": [
+      {"key": "INVENTORY_SYNC_BATCH_SIZE", "value": 200}
+    ],
+    "rollout": "controlled"
+  }
+}
+~~~
+
+Ví dụ request restart:
+
+~~~json
+{
+  "actionId": "app.restart.rolling",
+  "actionVersion": "1.0",
+  "environment": "staging",
+  "parameters": {
+    "targetScope": "deployment",
+    "reasonCategory": "reload-static-config",
+    "maxConcurrentDisruptions": 1
+  }
+}
+~~~
+
+Không cho phép client tự chọn arbitrary command, pod name hay maxConcurrentDisruptions vượt giá trị hợp lệ. **Backend phải kiểm tra** workflow được hỗ trợ, nguồn cấu hình và actual revision theo cách độc lập.
+
+## 10. Telemetry và audit: chứng minh tác động thật
+
+### 10.1. Operation history như nhật ký có cấu trúc
+
+Mỗi operation nên tạo một bản ghi bất biến hoặc event history có đủ:
+
+- Operation ID, action ID/version, service ID, environment, resource ref/revision.
+- Actor identity/role, team owner, approval/change/incident context khi cần.
+- Requested parameters (ẩn thông tin nhạy cảm), preview ID/version, idempotency scope.
+- Policy decisions và runtime adapter/version.
+- Desired/effective state trước/sau, timestamp của từng bước.
+- Verification evidence, error code và recovery/escalation owner.
+- Correlation với deployment, config revision, metrics, logs và incident.
+
+**Không ghi plaintext secrets, credentials, token hoặc request body nhạy cảm vào audit.** Lưu reference và metadata tối thiểu; phân quyền truy cập lịch sử theo service/environment và quy định bảo mật.
+
+### 10.2. Mẫu sự kiện kết quả
+
+~~~json
+{
+  "eventType": "platform.operation.verified",
+  "schemaVersion": "1",
+  "operationId": "op-619",
+  "actionId": "app.capacity.adjust",
+  "actionVersion": "1.0",
+  "serviceId": "inventory-api",
+  "environment": "staging",
+  "actorTeamId": "team-inventory",
+  "desiredRevision": "rv-58",
+  "outcome": "SUCCEEDED",
+  "checks": {
+    "effectiveConfigMatches": true,
+    "runtimeReconciled": true,
+    "healthVerified": true
+  },
+  "verificationCompletedAt": "2027-01-15T10:17:05Z"
+}
+~~~
+
+Event schema nội bộ phải có version và xác thực nguồn phát; một event client tự gửi không đủ làm bằng chứng action đã đạt. Khi hệ observability bị mất dữ liệu, cần biểu diễn **UNKNOWN/VERIFICATION_UNAVAILABLE** thay vì báo success giả hoặc tự suy đã fail.
+
+### 10.3. Tín hiệu theo từng thao tác
+
+| Hành động | Tín hiệu hệ thống | Tín hiệu nghiệp vụ nên theo dõi |
+|---|---|---|
+| Đổi config | Config revision, rollout/reload status, instances nhận giá trị mới | Error rate, data correctness, user-facing behavior |
+| Đổi resource profile | CPU/memory requests/limits, scheduling, readiness | Latency, saturation, cost/throughput |
+| Đổi HPA min/max | Desired bounds, current replicas, autoscaler decisions, metric freshness | Latency, backlog, downstream capacity |
+| Restart rolling API | Số instance thay mới, ready/unavailable, rollout status | 5xx, p95 latency, active connections |
+| Restart worker graceful | Drain progress, partition assignment, retries, consumer health | Queue lag, duplicates/idempotency, DLQ |
+| Retry batch | Job start/finish, attempt ID, output location | Output validity, deduplication, freshness |
+
+“Không thấy lỗi” có thể vì hệ quan sát không hoạt động. DoD nên yêu cầu **signal đủ để tin tưởng** hoặc đánh dấu xác minh không đầy đủ; không đồng nhất thiếu telemetry với hệ thống khỏe.
+
+### 10.4. Cách trình bày kết quả cho developer
+
+Một trang operation cuối nên cho thấy:
+
+~~~text
+Service: inventory-api
+Environment: staging
+Action: adjust-capacity / v1
+Operation: op-619
+State: SUCCEEDED
+
+Requested:
+  profile=medium, min=3, max=8
+
+Verified:
+  effective config matches request
+  desired resource revision=rv-58
+  runtime reconciled
+  workload health PASS
+
+Still worth checking:
+  database connection saturation during load test
+  application p95 latency and error rate
+
+Links:
+  operation log, deployment event, metrics, support runbook
+~~~
+
+Nội dung cần **trung thực về phạm vi kết quả**, không dùng huy hiệu thành công để hứa latency hay chi phí đã tối ưu nếu chưa đo.
+
+## 11. Ví dụ thực hành xuyên suốt: ba yêu cầu của team-inventory
+
+### 11.1. Yêu cầu A — Đổi batch size ở staging
+
+**Bối cảnh:** inventory-api xử lý một tác vụ đồng bộ dữ liệu theo batch; team muốn tăng giá trị từ 100 lên 200 để thử giảm backlog.
+
+**Con đường được hỗ trợ:**
+
+1. Mở service catalog, chọn inventory-api/staging; portal resolve đúng resource và config contract.
+2. Chọn action **app.config.update**, tìm key được allowlist và giá trị hiện tại.
+3. Preview kiểm tra type/range, quyền, giới hạn memory/timeouts và việc cập nhật cần rolling redeploy.
+4. Nếu GitOps là source of truth, workflow tạo PR/versioned config change để review hoặc merge theo policy, thay vì chỉnh runtime trực tiếp.
+5. Sau khi desired config đổi, controller reconciles và tiến hành rollout có giới hạn.
+6. Verification xác minh instance mới đã nhận config version, health/smoke pass, không mất telemetry.
+7. Team chạy load test so throughput và dependency saturation, có thể revert config nếu cần.
+
+**Không nên làm:** thay batch size và đồng thời restart mọi replica chỉ để “chắc chắn áp”, không theo dõi traffic; ghi value vào file bí mật ở runtime làm GitOps controller trả về giá trị cũ.
+
+### 11.2. Yêu cầu B — Điều chỉnh giới hạn autoscaling
+
+**Bối cảnh:** team dự báo traffic tăng; HPA hiện có min=2, max=6, dự kiến nâng lên min=3, max=8.
+
+**Con đường được hỗ trợ:**
+
+1. Kiểm tra CPU/memory, database connections, HPA metrics, quota và quyền của team.
+2. Preview diff HPA bounds và resource profile; chỉ rõ việc này khác “ép đúng 8 replicas”.
+3. Kiểm tra operation xung đột: có rollout, config change hoặc thay HPA khác không.
+4. Lưu desired change qua contract/GitOps được hỗ trợ.
+5. Kiểm tra HPA spec mới và runtime reconciliation; theo dõi số replicas khỏe.
+6. Thực hiện load test hoặc theo dõi production trong cửa sổ thích hợp.
+7. Nếu database bị bão hòa, không tiếp tục tăng max vô hạn mà xử lý bottleneck và bảo vệ downstream.
+
+**DoD của action:** min/max mới có hiệu lực đúng, policy/quota pass, workload healthy. **Outcome kinh doanh:** độ trễ/throughput cải thiện trong điều kiện tải — có thể cần phép đo tách biệt và không luôn đạt.
+
+### 11.3. Yêu cầu C — Restart rolling sau khi điều tra
+
+**Bối cảnh:** một số process có tình trạng connection pool kẹt sau lỗi transient đã được khắc phục ở downstream. On-call đã kiểm tra logs, release và dependency trước khi đề xuất restart.
+
+**Con đường được hỗ trợ:**
+
+1. Catalog cho biết version/replica/health, lỗi gần đây và thao tác đang chạy.
+2. Preview yêu cầu lý do; kiểm tra role, incident context nếu production, cooldown và current rollout.
+3. Runtime có nhiều replicas khỏe, readiness đúng, chiến lược rolling và khả năng drain có bằng chứng.
+4. Thực thi một rolling restart qua action controller được phép; không gửi command không giới hạn.
+5. Theo dõi replacement tiến dần, số instance healthy, 5xx, connections và tổng traffic.
+6. Khi hoàn tất, verify workload khỏe và nguyên nhân ban đầu không còn; ghi event/audit.
+7. Nếu lỗi tái phát, ngừng lặp restart và mở hướng điều tra root cause.
+
+**Không nên làm:** restart mọi instance đồng thời, dùng quyền cluster admin chung, hoặc bấm liên tục vì chưa thấy traffic cải thiện.
+
+### 11.4. Đối chiếu với notification-worker
+
+Nếu notification-worker đang xử lý message chưa ack, **restart** không được áp theo điều kiện của inventory-api. Worker cần drain, ack/lease/partition control và idempotency; đội cần đo queue lag, retry, duplicate handling và DLQ. Nếu IDP chưa có adapter được hỗ trợ, portal nên ẩn hoặc disable action đó và dẫn tới runbook/quy trình vận hành được phép, thay vì cho chạy lệnh rồi để user tự chịu rủi ro.
+
+### 11.5. Bảng kết quả mong đợi
+
+| Action | Trạng thái API ban đầu | Bằng chứng SUCCEEDED | Khi nào không được coi thành công |
+|---|---|---|---|
+| Đổi batch size | ACCEPTED/QUEUED | Config revision mới, rollout/reload và health đạt | Repo đổi nhưng process vẫn đọc giá trị cũ |
+| Đổi HPA bounds | ACCEPTED/QUEUED | HPA spec có hiệu lực, runtime healthy | HPA bị controller khác ghi đè hoặc thiếu metrics |
+| Restart rolling | ACCEPTED/QUEUED | Các instance được thay lần lượt, health và SLI phù hợp | Controller nhận lệnh nhưng thiếu capacity, nhiều instance unavailable |
+| Worker graceful restart | ACCEPTED nếu supported | Consumer drain/return, processing và lag hợp lệ | Message side effects không được kiểm soát, DLQ tăng |
+
+Các kết quả phải được ghi kèm **source, thời điểm và phạm vi quan sát**, không chỉ một status string thiếu bằng chứng.
+
+## 12. Kiểm thử các ranh giới, không chỉ đường thành công
+
+Một action có thể chạy đúng với dữ liệu demo nhưng nguy hiểm khi gặp client retry, runtime mất metrics, GitOps drift hoặc một người khác thay cấu hình cùng lúc. Trước khi mở self-service production, đội nền tảng cần bộ **contract/integration/negative/failure tests** theo mức độ rủi ro.
+
+### 12.1. Ma trận kiểm thử cho ba hành động
+
+| Trường hợp | Config update | Scale | Restart |
+|---|---|---|---|
+| Input hợp lệ | Áp đúng giá trị/propagation | Profile/bounds hợp lệ | Scope/strategy được hỗ trợ |
+| Input sai schema | Chặn unknown key, sai kiểu hoặc range | Chặn min lớn hơn max, vượt giới hạn | Chặn target scope tùy ý |
+| Không đủ quyền | Team khác không đổi config production | Không scale service ngoài owner | Không restart production ngoài quyền |
+| Policy/approval | Chặn key bảo mật, thiếu phê duyệt | Chặn vượt quota, data/region rule | Chặn trong maintenance/incident conflict |
+| Stale revision | Không ghi đè config mới của người khác | Không ghi đè HPA bounds mới | Không restart sau thay release chưa review |
+| Idempotent retry | Không tạo hai PR/commit ngoài ý định | Không tạo nhiều capacity operation | Không restart lặp vì client timeout |
+| Conflicting action | Chờ/khóa khi có rollout chung | Tránh nhiều nguồn ghi HPA/replicas | Không restart khi rollback đang chạy |
+| Runtime failure | Desired config chưa tới workload | HPA không reconcile, thiếu capacity | Pod không ready, drain timeout |
+| GitOps drift | Controller không âm thầm ghi đè | Bounds nằm trong source of truth | Action restart tương thích controller |
+| Telemetry missing | Báo verification unknown | Không báo success nếu health không xác minh | Không kết luận restart khỏe khi mất signal |
+| Recovery | Có revert config hợp lệ | Có điều kiện áp lại profile trước | Có runbook nếu không phục hồi |
+| Audit | Actor, revision, key không bí mật | Quota/desired/effective, reason | Target scope, timestamp, health, incident |
+
+### 12.2. Các negative test bắt buộc
+
+1. **Sai quyền:** actor team-A yêu cầu đổi config inventory-api của team-inventory → bị chặn **trước khi adapter nhận lệnh**.
+2. **Sai key:** gửi key quản trị network qua app.config.update → trả lỗi key không được phép, không ghi cấu hình.
+3. **Sai giới hạn:** yêu cầu min=12 và max=8 → validation fail, không tạo operation.
+4. **Vượt quota:** profile được schema cho phép nhưng team hết quota → bị từ chối rõ lý do.
+5. **Autoscaler conflict:** yêu cầu fixed replicas khi HPA sở hữu trường đó → báo action không tương thích hoặc chuyển sang supported HPA action.
+6. **Stale preview:** target revision đổi trước submit → conflict, cần preview mới.
+7. **Idempotency:** gửi hai lần cùng key/payload → một logical operation; key đó với payload khác → conflict.
+8. **Concurrent operations:** config rolling rollout và restart cùng service → bị queue/deny theo conflict matrix.
+9. **Provider timeout:** lệnh đã áp nhưng response mất → workflow tra cứu trạng thái thực trước khi retry side effect.
+10. **Runtime unhealthy:** config applied nhưng readiness fail → action không SUCCEEDED; có thông tin recovery.
+11. **Worker not drained:** yêu cầu restart consumer khi còn state không thể drain → chặn hoặc chuyển sang recovery workflow được hỗ trợ.
+12. **Cooldown:** người dùng restart cùng target nhiều lần trong giới hạn thời gian → áp policy, không tạo thêm disruption.
+13. **Telemetry unavailable:** thiếu metric health cần thiết → không đánh giá workload khỏe bằng suy đoán.
+14. **GitOps overwrite:** mô phỏng reconciler ghi đè thay đổi trực tiếp → test phải phát hiện drift hoặc ngăn đường thao tác không hợp lệ từ đầu.
+15. **Partial rollout:** một replica không lên được vì thiếu tài nguyên → operation báo đúng tình trạng, không ghi “hoàn tất”.
+
+Các test destructive/failure injection nên chạy trên **sandbox hoặc môi trường kiểm thử đại diện**, không tự gây sự cố production.
+
+### 12.3. Bài thử end-to-end cho service tham chiếu
+
+Một reference service được scaffold từ golden path có thể chạy chuỗi:
+
+~~~text
+1. Tạo service + staging environment + owner đã được phân quyền.
+2. Đọc effective config version và deployment revision.
+3. Preview/apply config update với giá trị allowlisted.
+4. Xác minh process thật dùng giá trị mới.
+5. Preview/apply HPA min/max change trong quota.
+6. Xác minh autoscaler spec và workload health.
+7. Đảm bảo không có conflicting rollout rồi preview rolling restart.
+8. Thực hiện restart; theo dõi rollout, health và audit.
+9. Gửi request duplicate, stale revision và unauthorized role.
+10. Xác minh trạng thái cuối, event history và recovery path.
+11. Khôi phục giá trị cấu hình/capacity ban đầu có kiểm chứng.
+12. Dọn môi trường thử qua lifecycle workflow phù hợp.
+~~~
+
+Không coi test đơn giản “HTTP 202, operation ID có tồn tại” là đủ. DoD cần **state sau thay đổi**, telemetry và kiểm tra policy đã thực sự được thực thi.
+
+### 12.4. Kiểm tra chịu lỗi của workflow
+
+Các sự cố hạ tầng cần mô phỏng có kiểm soát:
+
+- Workflow worker crash sau khi provider nhận lệnh nhưng trước khi ghi kết quả.
+- API crash sau khi ghi operation nhưng trước khi trả HTTP response.
+- Resource resolver trả reference cũ; target bị recreate.
+- Approval hết hạn khi operation đang chờ.
+- GitOps controller không reconcile hoặc thiếu quyền.
+- Metrics pipeline gián đoạn làm verification không chắc chắn.
+- Hai người cùng áp thay đổi trái ngược trong khoảng thời gian ngắn.
+
+**Kết quả mong đợi:** workflow có thể tiếp tục/reconcile, không gửi side effect trùng tùy tiện, thông báo trạng thái trung thực và có escalation owner khi không thể kết luận an toàn.
+
+## 13. Tài liệu và UX: hành động phải dễ hiểu và đáng tin
+
+Self-service thất bại khi backend chạy tốt nhưng người dùng không biết nó đã làm gì hoặc sợ gây sự cố. Giao diện cho config/scale/restart nên ưu tiên **sự rõ ràng của phạm vi và tác động**, không chỉ số lượng tính năng.
+
+### 13.1. Thông tin bắt buộc trước khi xác nhận
+
+- **Service/environment/resource:** luôn hiển thị đầy đủ, đánh dấu production rõ ràng.
+- **Current revision/health:** người dùng thấy bản đang chạy và trạng thái trước thao tác.
+- **Diff có hiệu lực:** bao gồm default/profile và các trường bị ảnh hưởng.
+- **Reason & intent:** tại sao người dùng cần action; dùng để audit và hỗ trợ.
+- **Policy/quota/permissions:** pass/fail với mã nguyên nhân và hướng giải quyết.
+- **Blast radius:** số instance, dependency, traffic hoặc dữ liệu có thể bị ảnh hưởng.
+- **Health/rollback limitations:** điều gì được verify, điều gì không thể undo.
+- **Approval/time window:** bước tiếp theo, ai duyệt và thời hạn khi có quy định.
+
+### 13.2. Thiết kế lỗi có thể hành động
+
+Ví dụ một lỗi từ chối capacity:
+
+~~~json
+{
+  "error": {
+    "code": "RESOURCE_QUOTA_EXCEEDED",
+    "actionId": "app.capacity.adjust",
+    "serviceId": "inventory-api",
+    "environment": "staging",
+    "requested": {"maxReplicas": 12},
+    "allowed": {"maxReplicas": 8},
+    "message": "Requested capacity exceeds the team's remaining quota.",
+    "resolution": "Choose a lower bound or request quota review.",
+    "documentationRef": "/docs/day2/capacity"
+  }
+}
+~~~
+
+Error contract nên thống nhất giữa portal, CLI và API. Tránh expose stack trace, secret và tên tài nguyên nội bộ mà người dùng không được phép xem. Nếu lỗi do policy bắt buộc, **không cung cấp một nút Force để lách**.
+
+### 13.3. Tài liệu thực hành ngắn cho action
+
+Một hướng dẫn **Adjust autoscaling bounds** nên mô tả:
+
+1. Khi nào nên dùng, khi nào không nên dùng vì bottleneck downstream.
+2. Quyền và profile/môi trường được hỗ trợ.
+3. Cách mở service, chọn đúng environment, đọc HPA/current capacity.
+4. Cách preview, xác nhận và theo dõi operation ID.
+5. Cách kiểm tra desired bounds, actual replicas, health và tải thật.
+6. Cách quay lại cấu hình cũ khi hợp lệ.
+7. Mã lỗi thường gặp: insufficient quota, unsupported profile, missing metrics, stale preview, conflicting operation.
+8. Link dashboard, runbook và support owner.
+
+**Docs-as-code** có thể giúp gắn tài liệu với action version và kiểm thử quickstart. Một hướng dẫn chỉ còn đúng với version trước nhưng vẫn được portal trỏ tới là lỗi sản phẩm nền tảng.
+
+## 14. Đo mức hiệu quả của ba thao tác bằng outcome
+
+**Đừng chỉ đo số lần đổi config/scale/restart.** Một sản phẩm tự phục vụ tốt có thể làm *giảm* số lần restart nhờ diagnostics tốt, chứ không tăng.
+
+### 14.1. Bộ chỉ số theo action
+
+| Chỉ số | Định nghĩa gợi ý | Điều cần diễn giải |
+|---|---|---|
+| **Verified completion rate** | Hành động hợp lệ đạt DoD / hành động đủ cửa sổ quan sát | Có hoàn tất việc thật không? |
+| **Self-service resolution** | Job đạt kết quả không cần platform operator làm thay / job hợp lệ | Có giảm phụ thuộc thủ công? |
+| **Time to verified outcome** | Từ accepted đến verification success; median/p90 | Ma sát kỹ thuật và chờ approval |
+| **Preview rejection reasons** | Lỗi config schema, quota, auth, conflict theo nhóm | UX/policy có khó hiểu? |
+| **Reconciliation delay** | Desired update đến observed effective/healthy | Controller/capacity có bottleneck? |
+| **Restart effectiveness** | Restart đạt mục tiêu health/incident theo cửa sổ quan sát | Restart có thật sự giúp hay bị dùng như phản xạ? |
+| **Repeat action rate** | Lặp config/scale/restart trong thời gian ngắn | Có lỗi dai dẳng hoặc UX nhầm không? |
+| **Manual intervention** | Tỷ lệ action cần người vận hành xử lý thay | Hợp đồng automation thiếu ở đâu? |
+| **Post-change incidents** | Sự cố/rollback sau action phân theo workload | Guardrails có đủ tốt? |
+| **Quota/cost impact** | Tài nguyên/chi phí trước sau khi điều chỉnh | Có sử dụng capacity có mục đích? |
+| **Policy conformance** | Action được kiểm tra đúng quyền và baseline | Có đang tối ưu tốc độ bằng cách giảm an toàn? |
+| **Developer confidence** | Phản hồi sau task về preview, trạng thái, recovery | Người dùng có dám sử dụng? |
+
+**Không so trực tiếp median restart với thời gian rollout có thay resource** vì mỗi thao tác có duration và health contract khác. Phân nhóm theo action ID/version, môi trường, workload, risk, trạng thái trước đó và nguyên nhân.
+
+### 14.2. Công thức và mẫu số
+
+~~~text
+verified_completion_rate =
+  số action hợp lệ đạt verified outcome
+  / số action hợp lệ đã đủ thời gian quan sát
+
+self_service_resolution_rate =
+  số user jobs đạt outcome không cần platform operator làm thay
+  / tổng user jobs hợp lệ đủ cửa sổ quan sát
+
+repeat_restart_rate =
+  số service-environment có restart lặp trong cửa sổ đã định
+  / số service-environment có restart trong cùng kỳ
+~~~
+
+Một **user job** có thể tạo nhiều HTTP requests và retries. Không được đếm mỗi retry thành một tác vụ hoàn tất. Những operation pending chưa đủ thời gian cần hiển thị riêng; những operation bị từ chối vì policy nên theo dõi như tín hiệu guardrail/UX, không tự đánh đồng với lỗi của runtime.
+
+### 14.3. Ví dụ scorecard giả định
+
+Trong một kỳ có 100 job hợp lệ, đủ thời gian theo dõi cho các action được hỗ trợ:
+
+| Kết quả | Số job |
+|---|---:|
+| Đạt outcome tự phục vụ, không cần operator | 72 |
+| Đạt outcome nhưng phải có operator thao tác thay | 12 |
+| Không đạt outcome | 16 |
+| **Tổng** | **100** |
+
+Tỷ lệ hoàn tất là **84%**; hoàn tất tự phục vụ là **72%**, còn hỗ trợ thủ công thành công là **12%**. Nếu dashboard chỉ hiển thị 96 request được nhận bởi Operations API, con số đó không trả lời người dùng đã giải quyết vấn đề chưa.
+
+Cần điều tra sâu theo action: 16 job không hoàn tất do thiếu quota, rollout unhealthy, stale preview, permission, telemetry mất hay thao tác sai mục tiêu? Số liệu phải dẫn đến **cải tiến cụ thể**, không chỉ thưởng cho số API call lớn.
+
+### 14.4. Gắn signal với hành vi, không suy diễn nhân quả
+
+Nếu sau khi tăng maxReplicas, latency giảm, có thể đó là do scale; cũng có thể traffic giảm hoặc dependency đã hồi phục. Nên quan sát:
+
+- Deployment/config timeline, thời điểm scale và traffic.
+- CPU/memory saturation, database connections, queue lag.
+- SLI trước/sau và môi trường/cohort tương đồng nếu có.
+- Incident hoặc thay đổi cùng thời điểm.
+
+Không khẳng định “nút Scale giúp giảm latency 30%” chỉ từ một tương quan. Đôi khi **hành động đúng nhất là không scale**, và UI giúp user xác định nút thắt.
+
+## 15. Những anti-pattern cần tránh
+
+| Anti-pattern | Hệ quả | Thay thế có trách nhiệm |
+|---|---|---|
+| Nút “Edit any environment variable” | Bypass config schema, secret leak và policy drift | Allowlist theo key/type/version, secret action riêng |
+| Chỉnh runtime trực tiếp khi GitOps quản lý | Bị ghi đè, nguồn sự thật không rõ | PR-based hoặc managed config contract |
+| Một nút Scale cho mọi workload | Bỏ qua autoscaler, state, downstream | Typed capacity actions theo path/capability |
+| Đổi Deployment replicas khi HPA điều khiển | Giá trị bị autoscaler ghi đè | Đổi HPA bounds hoặc temporary floor được hỗ trợ |
+| Dùng maxReplicas=20 như quota tự động | Không đủ tài nguyên hoặc chi phí bất ngờ | Quota và budget checks theo scope |
+| Restart mọi instance cùng lúc | Gián đoạn, mất message hoặc state | Rolling/graceful action với preflight và health gate |
+| Dựa vào PDB để hứa rollout không gián đoạn | Hiểu sai điều kiện disruption | Kiểm tra rollout strategy, probes, drain và capacity |
+| Ẩn nút Restart chỉ bằng frontend RBAC | API trực tiếp vẫn có thể thực thi | Kiểm tra quyền ở API và adapter thực thi |
+| Preview xong không revalidate | Thao tác lên state đã đổi | Revision/TTL và kiểm tra lại trước apply |
+| Không idempotency | Retry tạo nhiều changes/restarts | Scoped idempotency + payload binding |
+| Retry mọi provider command vô điều kiện | Lặp side effects, trạng thái khó biết | Reconcile actual state trước khi retry |
+| Trả SUCCEEDED ngay khi gửi lệnh | Người dùng tin nhầm hệ thống đã khỏe | Verify observed state + health |
+| Bỏ qua unknown/missing telemetry | Dashboard xanh giả | Unknown state và hướng chẩn đoán |
+| “Force” vượt chính sách khi lỗi | Mở đường bypass IAM/quota | Quy trình ngoại lệ có owner/expiry/audit |
+| Không có cooldown hoặc conflict lock | Nhiều restart/scale chồng chéo | Rate limit và operation serialization |
+| Tính mọi thay đổi là hoàn tác được | Data/queue side effects không được khôi phục | Ghi rollback limitations và recovery runbook |
+| Dùng số click làm KPI duy nhất | Action nhiều nhưng người dùng không giải quyết vấn đề | Verified outcome + self-service + quality guardrails |
+
+## 16. Lộ trình triển khai ba action vào IDP
+
+### Giai đoạn 1 — Chọn use case thực và định nghĩa hợp đồng
+
+1. Phân tích ticket/runbook về đổi config, scale, restart của từng golden path.
+2. Chọn workload có thể kiểm chứng, ví dụ HTTP API stateless ở dev/staging.
+3. Ghi rõ supported scope, non-goals, quyền và giới hạn cấu hình.
+4. Thống nhất config ownership: GitOps repository hay managed config API.
+5. Định nghĩa DoD, rollback limitations và error taxonomy.
+6. Chốt action IDs/versions và người chịu trách nhiệm support.
+
+**Kết quả:** ba action definitions có phạm vi nhỏ nhưng rõ, chưa vội bật production.
+
+### Giai đoạn 2 — Xây workflow và preflight
+
+1. Catalog/resource resolver gắn service ID với resource thực và môi trường.
+2. API validation, actor/owner authorization, policy/approval.
+3. Preview effective diff với target revision, TTL và warnings.
+4. Idempotency, concurrency lock/lease, durable operation history.
+5. Typed adapters cho config/HPA/restart; không nhận arbitrary command.
+6. Verification theo action và runtime health, có fallback nếu không thể kiểm chứng.
+
+**Kết quả:** developer có thể dùng cùng hợp đồng qua portal/CLI/API trong sandbox.
+
+### Giai đoạn 3 — Thử lỗi và rà soát an toàn
+
+1. Test schema và permission âm tính, quota, stale preview, duplicate retry.
+2. Test HPA conflict, GitOps drift và restart lúc đang rollout.
+3. Test worker crash/provider timeout và khả năng reconcile.
+4. Test health fail và cách vận hành partial state.
+5. Mời developer thực hiện task study, ghi lại chỗ dễ hiểu nhầm.
+6. Đánh giá support/runbook, release readiness và data privacy.
+
+**Kết quả:** evidence rõ trước khi cấp trạng thái **Supported** cho environment phù hợp.
+
+### Giai đoạn 4 — Mở production theo rủi ro và đo kết quả
+
+1. Chọn cohort nhỏ và dịch vụ đại diện, có monitoring và rollback plan.
+2. Bật action theo môi trường, role, quota và mức rủi ro cụ thể.
+3. Theo dõi completion, assisted actions, errors, repeat restarts và incidents.
+4. Cải thiện message lỗi, tài liệu, guardrail và các adapter.
+5. Version action contracts và công bố deprecation khi hành vi thay đổi.
+6. Chỉ mở thêm workload stateful khi đã có drain/recovery semantics được kiểm chứng.
+
+**Kết quả:** một sản phẩm day-2 self-service có vòng đời hỗ trợ, không phải các script tồn tại ngoài tầm quản lý.
+
+## 17. Checklist đưa config/scale/restart vào trạng thái Supported
+
+### Hợp đồng và quyền
+
+- [ ] Có user goal, target kind, action ID/version và phạm vi môi trường.
+- [ ] Input schema phân biệt config, capacity, autoscaling và restart.
+- [ ] Key/value được allowlist, có type/range/relationship validation.
+- [ ] Secret/IAM/network và data restore không bị biến thành config action chung.
+- [ ] Catalog/resource resolver xác minh đúng service, owner và resource ID.
+- [ ] API và lớp thực thi đều kiểm tra quyền theo actor/environment/target.
+- [ ] Có chính sách quota, mức rủi ro, approvals và scope theo production.
+- [ ] Có cooldown/rate limit cho restart và giới hạn khi trùng operation.
+
+### An toàn khi thực thi
+
+- [ ] Preview có effective diff, TTL và revision, không phải lời hứa kết quả tuyệt đối.
+- [ ] Submit có idempotency và kiểm tra stale preview/conflicting operation.
+- [ ] Desired state được ghi qua đúng owner GitOps hoặc managed API.
+- [ ] Có retry/timeout/recovery semantics và durable operation history.
+- [ ] Scale không xung đột HPA/KEDA hoặc bộ điều khiển khác.
+- [ ] Restart có readiness/graceful drain/availability checks phù hợp workload.
+- [ ] API không cho chạy command hoặc resource ID tùy ý ngoài contract.
+- [ ] Có error codes rõ và không lộ plaintext secret trong logs/audit.
+- [ ] Có phương án xử lý khi không thể rollback hoặc verification fail.
+
+### Kiểm chứng và sản phẩm
+
+- [ ] DoD đo trạng thái thật và health, không chỉ provider accepted.
+- [ ] Có positive, negative, concurrency, failure và integration tests.
+- [ ] Reference service chạy end-to-end trên runtime/version được hỗ trợ.
+- [ ] Tài liệu how-to, troubleshooting và runbook được kiểm tra với action version.
+- [ ] Có support owner và kênh phối hợp khi partial failure.
+- [ ] Có metric completion/self-service/time to outcome, không chỉ số click.
+- [ ] Có lịch kiểm tra version, support window, feedback và deprecation.
+
+## 18. Bài tập thực hành và câu hỏi tự kiểm tra
+
+### Bài tập A — Đổi cấu hình có kiểu và GitOps
+
+Dịch vụ **order-api** dùng config có version trong Git và đọc biến môi trường lúc khởi động. Team muốn đổi **ORDER_RETRY_LIMIT** từ 3 lên 8 ở production.
+
+Hãy thiết kế:
+
+1. Config schema với default, type/range, các ràng buộc theo downstream.
+2. Preview current/effective value và cảnh báo side effects.
+3. Workflow ghi qua GitOps mà không tạo drift và điều kiện review.
+4. Rolling application strategy, health/smoke và kiểm tra process đã đọc giá trị mới.
+5. Cách revert config nếu tác động xấu, nêu điều gì không thể undo.
+6. Ba negative tests về quyền, stale revision và field không được phép.
+
+**Tiêu chí đạt:** không sửa runtime ngoài source of truth; kết quả được verify qua ứng dụng, không chỉ merge PR.
+
+### Bài tập B — Mở rộng API có HPA
+
+Inventory-api staging có HPA min=2, max=6, CPU target 70%. Developer muốn **chạy 10 replicas ngay** trước một load test.
+
+Hãy phân tích:
+
+- Vì sao thay trực tiếp Deployment replicas có thể không bền khi HPA hoạt động?
+- Nên cho phép đổi HPA bounds, temporary capacity floor hay action khác?
+- Cần kiểm tra quota, metrics freshness, scheduling, readiness và downstream như thế nào?
+- Idempotency và expected revision có tác dụng gì nếu hai người submit cùng lúc?
+- Cách xác minh config mới được áp mà không hứa throughput luôn tăng?
+- Nếu không đủ node capacity, operation và thông báo lỗi nên thể hiện trạng thái nào?
+
+### Bài tập C — Restart một worker có state
+
+Một **payment-worker** tiêu thụ message có cơ chế retry và có thể ghi giao dịch xuống database. Nhiều consumer chưa ack đang xử lý message. Người trực đề nghị restart toàn consumer group khi queue lag tăng.
+
+Hãy lập bảng:
+
+1. Những bằng chứng cần đọc trước khi quyết định restart.
+2. Điều kiện drain, ack, idempotency, checkpoint/partition cần kiểm tra.
+3. Giới hạn số instance được restart đồng thời và timeout.
+4. Cách tránh làm tăng duplicate side effects và DLQ.
+5. Những trường hợp phải từ chối restart, cần escalations.
+6. DoD và telemetry cho thao tác, khác gì HTTP API rolling restart?
+
+**Tiêu chí đạt:** không nhầm “process chạy lại” với “giao dịch được xử lý an toàn”.
+
+### Bài tập D — Xây bảng kiểm thử API action
+
+Cho ba hành động **app.config.update**, **app.capacity.adjust** và **app.restart.rolling**, hãy đề xuất ít nhất:
+
+- Bốn positive tests theo path/environment phù hợp.
+- Sáu negative tests về schema/owner/quota/policy/stale revision/duplicate request.
+- Hai fault-injection tests về workflow crash và mất telemetry.
+- Cách đối chiếu catalog, operation history và runtime actual state.
+- Kết quả mong đợi nếu một thao tác không thể verify do thiếu signal.
+- Ba chỉ số outcome và hai chỉ số safety để theo dõi sau GA.
+
+### Bài tập E — Diễn giải dữ liệu vận hành
+
+Một kỳ có **100 user jobs hợp lệ**: 72 hoàn tất tự phục vụ, 12 hoàn tất sau hỗ trợ thủ công, 16 không hoàn tất. Portal lại báo 96 HTTP requests có mã 2xx.
+
+Hãy tính completion rate và self-service resolution rate. Giải thích vì sao 96 responses 2xx không phải 96 người dùng đạt outcome. Đề xuất những thông tin còn thiếu để quyết định nên sửa config validation, HPA adapter hay restart policy.
+
+### Câu hỏi tự kiểm tra
+
+1. Vì sao ba action config/scale/restart không nên dùng cùng một DoD?
+2. Requested, desired, effective và verified config khác nhau ra sao?
+3. Vì sao chỉ sửa ConfigMap chưa đủ chứng minh process đã nhận giá trị mới?
+4. Nguồn sự thật GitOps ảnh hưởng thế nào tới action cập nhật cấu hình?
+5. Tại sao HPA có thể ghi đè một lệnh scale replicas thủ công?
+6. Quota pass có đồng nghĩa cluster chắc chắn schedule đủ pods không?
+7. Khi nào tăng replicas làm vấn đề database tệ hơn?
+8. Restart rolling API cần những điều kiện nào để giảm gián đoạn?
+9. Vì sao PDB không thể được dùng một mình để hứa rolling restart không downtime?
+10. Queue worker cần điều kiện drain và idempotency gì trước khi restart?
+11. Idempotency key khác resource revision ở điểm nào?
+12. Vì sao preview phải có TTL và được kiểm tra lại trước apply?
+13. Một provider trả 202 có đủ để đánh dấu SUCCEEDED không?
+14. Một operation vừa được chấp thuận nhưng thiếu telemetry nên báo trạng thái gì?
+15. Làm sao cân bằng self-service với permission, rate limit và approval theo risk?
+16. Khi config revert, những side effects nào có thể vẫn tồn tại?
+
+**Tiêu chí hoàn thành bài tập:** liên kết rõ **nhu cầu người dùng → hành động có kiểu → quyền và giới hạn → preview/version → execution → outcome có bằng chứng → recovery và trách nhiệm**, không chỉ mô tả câu lệnh kỹ thuật.
 
 ## Kết luận
 
-Self-service operations giúp developer chủ động vận hành workload thông qua các thao tác đổi cấu hình, mở rộng và khởi động lại được nền tảng hỗ trợ. Để an toàn, mỗi operation cần có contract, schema, quyền, giới hạn, preflight, trạng thái, health gate và audit. Thao tác production hoặc có blast radius lớn cần approval phù hợp, còn thay đổi nhỏ có thể tự phục vụ trong envelope đã được kiểm chứng.
+**Cung cấp thao tác đổi cấu hình, mở rộng và khởi động lại có giới hạn** là một phần quan trọng của chương **Vận hành tự phục vụ** trong Internal Developer Platform. Giá trị không nằm ở việc có ba nút bấm trên portal, mà ở khả năng giúp developer **thay đúng trạng thái, trên đúng dịch vụ, trong đúng quyền hạn, với giới hạn rủi ro rõ và kết quả có thể kiểm chứng**.
 
-Đội platform engineering nên cung cấp operation API, policy engine, runtime controller, preview, quota, rate limit, rollout và telemetry như các năng lực dùng chung. Khi config được version hóa, scaling tính đến dependency, restart có drain và giới hạn đồng thời, developer có thể xử lý nhu cầu vận hành nhanh hơn mà vẫn giữ được khả năng kiểm soát, phục hồi và truy vết.
+Đổi config cần schema/ownership/version và quy tắc áp vào runtime; scale cần hiểu profile, autoscaler, quota, dependency và health; restart cần được giới hạn theo workload, availability, graceful drain và tần suất. **Service catalog, self-service API, policy engine, workflow bền vững, GitOps/reconciler và telemetry** phải phối hợp để mỗi action được truy vết và phục hồi phù hợp.
+
+Một IDP hoạt động như sản phẩm nội bộ khi nó không chỉ nhận lệnh, mà còn giúp người dùng hiểu tác động, nhận phản hồi lỗi có ích và **hoàn thành mục tiêu vận hành an toàn mà không cần thao tác admin thủ công ngoài hợp đồng**.
+
+
 

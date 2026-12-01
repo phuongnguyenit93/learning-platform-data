@@ -1,640 +1,842 @@
 # Quản lý trạng thái công cụ IaC, khóa thao tác và quyền truy cập
 
-Internal Developer Platform (IDP) thường dùng Infrastructure as Code (IaC) để tạo và quản lý network, database, cluster, namespace, storage, identity và các tài nguyên phục vụ dịch vụ. Khi một lập trình viên gửi yêu cầu self-service, nền tảng có thể gọi Terraform, OpenTofu hoặc một công cụ IaC khác để so sánh cấu hình mong muốn với hạ tầng hiện tại rồi thực hiện thay đổi. Để quy trình này đáng tin cậy, IDP cần quản lý ba năng lực liên quan: lưu trữ trạng thái IaC, khóa thao tác đồng thời và kiểm soát quyền truy cập.
+> **Chương:** Cấp phát hạ tầng  
+> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM  
+> **Bối cảnh:** Internal Developer Platform (IDP) là sản phẩm nội bộ cho phép lập trình viên tạo dịch vụ, yêu cầu tài nguyên và triển khai qua service catalog, template và self-service API. Platform team sở hữu quy trình cấp phát, chính sách bảo vệ, vận hành và trải nghiệm nhà phát triển.
 
-State giúp công cụ IaC liên hệ các resource trong cấu hình với những đối tượng thực tế ở provider. Locking ngăn nhiều tiến trình cùng sửa một state tại một thời điểm. Access control quyết định ai hoặc workload nào được đọc state, lập kế hoạch, áp dụng thay đổi hay quản trị backend. Ba năng lực này bổ sung cho nhau nhưng không thay thế nhau: khóa không xác thực người dùng; quyền truy cập không ngăn hai lần apply chạy cùng lúc; và state không phải là bản sao lưu đầy đủ của hạ tầng.
+## 1. Bài toán: hai yêu cầu cùng sửa một môi trường
 
-Một IDP có thể phục vụ hàng trăm nhóm và hàng nghìn tài nguyên. Nếu state nằm trên máy cá nhân, mỗi người có một góc nhìn khác nhau và khó phối hợp. Nếu mọi nhóm cùng dùng một state lớn, một thay đổi nhỏ có thể ảnh hưởng phạm vi rộng. Nếu quyền backend quá mở, state có thể làm lộ dữ liệu nhạy cảm hoặc cho phép sửa đổi mapping giữa cấu hình và tài nguyên thực tế. Thiết kế phù hợp cần xác định ranh giới state, nơi lưu trữ, cơ chế lock, danh tính workload, quyền theo vai trò và quy trình phục hồi.
+Nhóm **commerce** tạo môi trường staging cho dịch vụ **checkout-api** qua developer portal. IDP dùng Terraform để cấp phát một kho lưu trữ, quyền truy cập và một số tài nguyên mạng. Sau đó xảy ra chuỗi sự kiện:
 
-## 1. Phân biệt cấu hình IaC, state và hạ tầng thực tế
+1. Pipeline A đang thay đổi network policy và chạy bước apply.
+2. Cùng lúc, pipeline B nhận yêu cầu tăng kích thước một tài nguyên trong cùng tập hạ tầng.
+3. Một platform engineer mở máy cục bộ để sửa lỗi và chuẩn bị chạy lệnh Terraform thủ công.
+4. Một đợt apply bị gián đoạn do runner mất kết nối trước khi trả kết quả đầy đủ.
 
-Ba khái niệm này thường bị nhầm lẫn:
+Nếu cả ba thao tác có thể ghi vào cùng trạng thái IaC mà không phối hợp, **mỗi bên có thể lập kế hoạch trên một bức tranh khác nhau của hạ tầng**. Kết quả có thể là ghi đè trạng thái, tạo trùng tài nguyên, kế hoạch lỗi thời hoặc không còn biết tài nguyên nào thực sự đang được quản lý.
 
-- **IaC configuration:** mô tả trạng thái mong muốn, chẳng hạn một database có engine, kích thước, network và backup policy cụ thể.
-- **State:** ghi nhận ánh xạ giữa địa chỉ resource trong cấu hình và định danh đối tượng do provider quản lý, cùng metadata và thuộc tính mà công cụ cần để lập kế hoạch thay đổi.
-- **Real infrastructure:** những đối tượng thực tế đang tồn tại ở cloud provider, Kubernetes hoặc hệ thống bên ngoài.
+Vấn đề càng nghiêm trọng khi tệp trạng thái chứa định danh cloud, thông số kết nối hoặc dữ liệu nhạy cảm. Một người có quyền xem service catalog không nên đương nhiên có quyền tải toàn bộ trạng thái Terraform hoặc dùng quyền của runner để xóa tài nguyên production.
 
-Configuration diễn tả điều tổ chức muốn có. Provider phản ánh điều đang tồn tại. State giúp công cụ IaC hiểu hai phía liên hệ với nhau như thế nào và cần thay đổi gì. State không phải nguồn duy nhất mô tả hạ tầng, cũng không nên được sửa thủ công để làm cho kết quả plan trông đúng.
+Ba năng lực phải được thiết kế cùng nhau:
 
-Ví dụ, cấu hình khai báo một database có địa chỉ logic là database.order. State ánh xạ địa chỉ đó tới instance ID do cloud provider cấp. Nếu người vận hành xóa database trực tiếp ở cloud, cấu hình và state có thể vẫn cho rằng đối tượng tồn tại. Lần refresh hoặc plan tiếp theo sẽ phát hiện drift và đề xuất hành động phù hợp.
+- **Quản lý trạng thái IaC:** lưu và đối soát thông tin về tài nguyên đã quản lý theo cấu hình, phiên bản và môi trường.
+- **Khóa thao tác:** phối hợp những tác vụ có thể xung đột, ngăn chúng đồng thời thay đổi trạng thái hoặc tài nguyên không an toàn.
+- **Kiểm soát quyền truy cập:** xác định ai có thể yêu cầu, xem, lập kế hoạch, phê duyệt, áp dụng, mở khóa, sao lưu hay phục hồi trạng thái.
 
-### 1.1. State thường chứa những gì?
+Đối với một IDP, đây là phần **hạ tầng điều khiển (control plane)** của sản phẩm tự phục vụ. Developer sử dụng capability từ catalog; nền tảng chịu trách nhiệm cho tính toàn vẹn, đồng thời phải giải thích được vì sao một operation đang chờ khóa hoặc không được cấp quyền.
 
-Tùy công cụ và provider, state có thể chứa:
+### Mục tiêu học tập
 
-- Địa chỉ resource và module trong cấu hình.
-- Provider và phiên bản schema liên quan.
-- ID của tài nguyên thực tế ở hệ thống đích.
-- Thuộc tính được đọc từ provider và giá trị cần cho lần cập nhật tiếp theo.
-- Quan hệ phụ thuộc và metadata của resource.
-- Thông tin về phiên bản state, lineage hoặc serial.
-- Output và dữ liệu có thể bao gồm secret hoặc thông tin nhạy cảm.
+Sau bài này, người học có thể:
 
-Không nên giả định state chỉ chứa tên và ID. Một số provider trả về password, connection string, certificate, endpoint nội bộ hoặc giá trị cấu hình nhạy cảm. Ngay cả khi trường được đánh dấu sensitive trong cấu hình, giá trị vẫn có thể được lưu trong state. Vì vậy, state phải được bảo vệ như dữ liệu có độ nhạy cao.
+- Phân biệt cấu hình mong muốn, trạng thái IaC, trạng thái thực, plan và dữ liệu catalog.
+- Thiết kế remote state backend có phân vùng, sao lưu, mã hóa và kiểm soát truy cập.
+- Giải thích lock scope, lock lifetime, timeout, lỗi đồng thời và quy trình phục hồi khóa bị kẹt.
+- Phân tách quyền developer, automation, runner, backend state, cloud provider và break-glass operator.
+- Xây workflow plan/approval/apply gắn với phiên bản state và request.
+- Đặt quy tắc cho secret, state migration, import, drift, xóa tài nguyên và sự cố một phần.
+- Đo độ tin cậy của IaC operations và trải nghiệm nhà phát triển.
 
-### 1.2. State không thay thế backup
+## 2. Hiểu đúng các loại trạng thái
 
-State lưu mapping và metadata mà công cụ cần để quản lý resource. Nó không chứa đầy đủ dữ liệu ứng dụng trong database, object storage hay filesystem. Sao lưu state không đồng nghĩa sao lưu database; sao lưu database cũng không khôi phục được mapping IaC nếu state bị mất.
+Trong hạ tầng khai báo, từ “state” xuất hiện ở nhiều lớp. Nếu trộn lẫn chúng, hệ thống dễ đưa ra kết luận sai.
 
-Kế hoạch bảo vệ cần có cả hai lớp: backup/versioning cho state và backup riêng cho dữ liệu của workload theo yêu cầu của dịch vụ.
+| Lớp | Nội dung | Nguồn hoặc nơi lưu | Lưu ý |
+|---|---|---|---|
+| **Desired configuration** | Tài nguyên mong muốn theo contract, policy và module IaC | Git, platform API, registry | Là ý định được khai báo |
+| **IaC state** | Quan hệ giữa địa chỉ resource trong IaC và đối tượng đã quản lý, cùng thuộc tính do provider theo dõi | Backend state | Có thể chứa dữ liệu nhạy cảm; không phải bằng chứng mọi thứ đã sẵn sàng |
+| **Observed actual state** | Tài nguyên hiện tại trên cloud, cluster hoặc managed service | API của backend | Có thể thay đổi ngoài IaC |
+| **Plan** | Dự báo các thao tác cần làm từ cấu hình và thông tin state/refresh tại thời điểm lập kế hoạch | IaC runner, artifact có kiểm soát | Có thể lỗi thời; không phải trạng thái đã áp dụng |
+| **Operation state** | Tiến trình của một lần validate, plan, apply, verify | Workflow engine / operation store | Phục vụ retry, audit, hỗ trợ |
+| **Service catalog projection** | Dịch vụ, owner, environment, resource references và tình trạng hiển thị | Catalog/inventory | Có thể đồng bộ chậm so với backend |
 
-## 2. Vì sao cần remote state?
+**Terraform state** giúp công cụ biết một địa chỉ như `module.object_store.bucket` tương ứng với resource nào đã được tạo trong thực tế. State còn lưu metadata và các thuộc tính do provider quyết định. Nó không phải một danh sách “resource tồn tại” độc lập với cấu hình, cũng không phải cơ chế phân quyền cloud.
 
-Local state phù hợp cho thử nghiệm cá nhân hoặc môi trường học tập. Khi nhiều người và pipeline cùng quản lý hạ tầng, state nên được lưu ở backend dùng chung có kiểm soát.
+**Desired state** có thể thay đổi khi developer sửa một manifest. **Actual state** cũng có thể thay đổi vì autoscaling, sự cố backend hoặc sửa trực tiếp ngoài luồng. **Plan** phụ thuộc cách công cụ đối chiếu chúng ở một thời điểm cụ thể.
 
-Remote backend mang lại:
+Không nên tuyên bố rằng “state không đổi” nghĩa là “hạ tầng không đổi”: có thể xuất hiện **drift**. Ngược lại, một lần `terraform apply` kết thúc thành công không tự động chứng minh ứng dụng đã đạt SLO, DNS đã phân giải hoặc IAM policy có hiệu lực ở mọi nơi.
 
-- Một bản state có thẩm quyền cho mỗi phạm vi quản lý.
-- Khả năng phối hợp giữa laptop, CI runner và worker của IDP.
-- Locking tập trung nếu backend hỗ trợ.
-- Quyền đọc/ghi được quản lý qua IAM hoặc cơ chế xác thực tương ứng.
-- Mã hóa, versioning, audit và backup ở tầng lưu trữ.
-- Khả năng khôi phục khi máy chạy IaC bị mất hoặc tiến trình dừng đột ngột.
+### State khác với mã IaC và dependency lock
 
-Remote state không tự động an toàn. Bucket hoặc database backend vẫn cần phân quyền, mã hóa, retention, logging và bảo vệ khỏi xóa nhầm. Nếu mọi developer đều có quyền đọc và ghi mọi state, chuyển từ local sang remote chỉ làm tập trung rủi ro.
+Có ít nhất ba loại “khóa” cần phân biệt:
 
-### 2.1. Ví dụ backend từ xa
+- **State lock:** khóa hoạt động đối với state backend trong một thao tác để giảm nguy cơ ghi đồng thời.
+- **Pipeline/resource lock:** khóa ở workflow/IDP để ngăn những operation xung đột về cùng environment, logical resource hoặc shared dependency.
+- **Provider dependency lock:** tệp như `.terraform.lock.hcl` của Terraform ghim phiên bản/đặc điểm provider dùng khi init; **không** ngăn hai apply chạy đồng thời.
 
-Ví dụ dưới đây minh họa backend S3 của Terraform. Các tùy chọn cụ thể phụ thuộc phiên bản công cụ và backend được tổ chức hỗ trợ; cần kiểm tra tài liệu tương ứng trước khi áp dụng:
+Việc một repository có `.terraform.lock.hcl` không chứng minh hệ thống đã bảo vệ concurrency trên state.
 
-~~~hcl
-terraform {
-  backend "s3" {
-    bucket       = "company-idp-iac-state"
-    key          = "platform/staging/order-service/terraform.tfstate"
-    region       = "ap-southeast-1"
-    encrypt      = true
-    use_lockfile = true
-  }
-}
-~~~
+## 3. State chứa gì và vì sao phải bảo vệ?
 
-Backend key xác định state của một phạm vi cụ thể. Tổ chức nên đặt tên có cấu trúc theo tenant, môi trường, domain hoặc service để dễ cấp quyền và điều tra. Không nên đặt mọi state vào cùng một key hoặc dùng một key động khó kiểm soát.
+State thường bao gồm:
 
-Một backend khác có thể dùng database, dịch vụ quản lý state chuyên dụng hoặc object storage của nền tảng. Những yêu cầu cốt lõi vẫn giống nhau: lưu bền vững, có cơ chế concurrency, có quyền riêng biệt, có mã hóa và có thể khôi phục.
+- Địa chỉ logic của resource trong module, ví dụ `module.storage.some_resource`.
+- Provider resource ID và một số thuộc tính/metadata dùng để theo dõi.
+- Thuộc tính và outputs đã được công cụ ghi nhận, có thể gồm endpoint, tên tài nguyên, cấu hình mạng, chính sách hoặc dữ liệu kết nối.
+- Metadata phục vụ phiên bản hóa và quản lý state, tùy loại backend/công cụ.
 
-### 2.2. Tách state theo ranh giới quản lý
+**Tệp state và saved plan có thể chứa bí mật ở dạng rõ**, dù biến đầu vào hoặc output được đánh dấu `sensitive` trong giao diện. Cờ `sensitive` hỗ trợ hạn chế hiển thị ở một số nơi; nó không biến state thành một secret manager hay bảo đảm dữ liệu được mã hóa độc lập.
 
-State quá lớn làm tăng blast radius và khiến các lần plan/apply chạm tới nhiều tài nguyên không liên quan. State quá nhỏ lại tạo nhiều phụ thuộc giữa các state và làm orchestration phức tạp.
+Do đó, một **state backend** phải được xem là hệ thống dữ liệu đặc quyền cao, với chính sách truy cập tương xứng mức thông tin có thể chứa.
 
-Có thể cân nhắc tách theo:
+### Các đường rò rỉ thường gặp
 
-- Môi trường: development, staging, production.
-- Ranh giới trách nhiệm: network platform, database platform, application service.
-- Tenant hoặc đơn vị quản lý.
-- Vòng đời: tài nguyên dùng chung lâu dài và tài nguyên tạm thời.
-- Mức độ nhạy cảm hoặc yêu cầu phân quyền khác nhau.
-
-Mỗi state nên có một nhóm owner rõ ràng và một quy trình apply xác định. Một đối tượng vật lý không nên đồng thời được quản lý như resource có thẩm quyền trong hai state độc lập. Hai state cùng ghi một tài nguyên có thể tạo ra drift và thay đổi ghi đè lẫn nhau.
-
-## 3. Chọn ranh giới state cho IDP
-
-Ranh giới state quyết định ai có thể thay đổi tài nguyên nào, lock có phạm vi ra sao và sự cố ở một workflow ảnh hưởng tới bao nhiêu dịch vụ.
-
-| Cách phân chia | Điểm mạnh | Rủi ro hoặc chi phí |
+| Đường đi | Tình huống | Biện pháp kiểm soát |
 |---|---|---|
-| Một state cho toàn bộ nền tảng | Dễ nhìn tổng thể và ít backend key | Lock contention, blast radius lớn, quyền khó chia nhỏ |
-| Một state cho mỗi môi trường | Phân biệt production với non-production | Một môi trường vẫn có thể chứa quá nhiều owner và tài nguyên |
-| Một state cho mỗi service | Owner và vòng đời rõ hơn | Nhiều state, cần quản lý dependency và output giữa service |
-| Một state cho mỗi capability nền tảng | Phù hợp đội sở hữu network, database hoặc cluster | Consumer cần contract để yêu cầu thay đổi capability |
-| State theo tenant và service | Cách ly tốt trong IDP đa tenant | Cần chuẩn hóa naming, lifecycle và quota backend |
+| Repository | Commit nhầm `terraform.tfstate` hoặc bản backup | Không lưu state vào Git; có kiểm tra secret và file ignore phù hợp |
+| CI artifacts | Upload toàn bộ plan/state cho mọi thành viên xem | Kho riêng, TTL, encryption và ACL hẹp |
+| Logs | In `terraform output`, `state pull` hoặc full JSON plan | Lọc trường nhạy cảm và hạn chế verbose logging |
+| Chia sẻ debug | Gửi file state qua email/chat khi xử lý sự cố | Kênh hỗ trợ được phê duyệt, trích dữ liệu tối thiểu |
+| Backup | Snapshot không được phân quyền như dữ liệu gốc | Đồng bộ chính sách, rotation và retention bảo vệ |
+| State history | Phiên bản state cũ chứa credential từng bị lộ | Đánh giá lịch sử, thu hồi/rotate secret và xử lý retention phù hợp |
+| Permissions | Cho mọi developer quyền đọc state production | RBAC/ABAC theo môi trường và tác vụ cần làm |
 
-Không có một cách chia duy nhất phù hợp mọi module. Hãy bắt đầu từ ranh giới quyền sở hữu và blast radius, sau đó đánh giá dependency. Ví dụ, network shared của một region có thể thuộc state của đội platform network; database riêng của order-service có thể thuộc state của service đó. Service sử dụng network qua output hoặc API contract, không tự quản lý lại cùng resource network.
+Ngăn rò rỉ từ đầu bằng **workload identity, credential ngắn hạn và secret references** sẽ giảm rủi ro, nhưng không bảo đảm state hoàn toàn không chứa dữ liệu nhạy cảm. Cần kiểm tra module và provider outputs thực tế.
 
-### 3.1. Môi trường và workspace
+## 4. Remote state backend: một khả năng nền tảng được quản lý
 
-Một số công cụ IaC hỗ trợ workspace hoặc không gian làm việc để nhiều state dùng chung một cấu hình. Workspace có thể hữu ích khi các môi trường có cùng cấu trúc và cùng nhóm quản lý.
+Ở máy cá nhân, Terraform có thể dùng local state. Với IDP nhiều người dùng và nhiều automation, state nên đặt ở **remote backend có kiểm soát** hoặc cơ chế lưu trữ tương đương của nền tảng IaC được vận hành.
 
-Workspace không mặc nhiên là ranh giới bảo mật. Nếu mọi workspace dùng chung backend credentials và quyền, người có thể chọn workspace khác có thể truy cập state của môi trường khác. Với production hoặc tenant cần cách ly mạnh, nên cân nhắc backend key, account, project hoặc role riêng.
+Một thiết kế backend cần trả lời được:
 
-Quy tắc thực tế:
+1. **Tính nhất quán:** có đảm bảo phù hợp cho thao tác đọc/ghi state và concurrency không?
+2. **Locking:** backend có hỗ trợ state locking không, thông qua cơ chế nào, có giới hạn gì?
+3. **Durability:** state có versioning/backup và phục hồi khi mất dữ liệu không?
+4. **Confidentiality:** state được mã hóa khi lưu và truyền, ai quản lý khóa?
+5. **Authorization:** ai đọc, ghi, liệt kê, tải snapshot, xóa hoặc phục hồi?
+6. **Audit:** có biết principal nào truy cập state, phiên bản nào bị thay đổi không?
+7. **Isolation:** state dev/staging/prod và team khác nhau có được tách không?
+8. **Recovery:** nếu backend mất kết nối hoặc khóa bị kẹt, ai làm gì và sau bao lâu?
+9. **Retention:** cần giữ phiên bản nào, trong bao lâu, xóa ra sao theo chính sách?
+10. **Ownership:** team nào vận hành backend, hỗ trợ sự cố và thực hiện thay đổi cấu hình?
 
-- Dùng workspace cho biến thể cùng một cấu hình khi owner và policy tương đồng.
-- Dùng state/backend tách biệt khi quyền, vòng đời, blast radius hoặc yêu cầu phê duyệt khác nhau.
-- Không coi tên workspace là cơ chế authorization.
-- Hiển thị rõ workspace và backend target trước khi plan hoặc apply.
+Một vài hệ thống dùng object storage kèm cơ chế lock, một số dùng dịch vụ quản lý state chuyên dụng. **Không phải backend nào cũng hỗ trợ locking giống nhau**, và không thể suy ra chỉ cần đặt state ở remote storage là đã tránh được mọi tranh chấp.
 
-## 4. State locking là gì?
+### Tách backend state theo miền sở hữu
 
-State locking là cơ chế tạm giữ quyền thao tác trên một state để ngăn các tiến trình IaC ghi đè hoặc làm hỏng dữ liệu khi chạy đồng thời.
+Ví dụ quy ước **logic** cho state key, không phải đường dẫn thực bắt buộc:
 
-Giả sử hai pipeline cùng đọc state serial 12. Pipeline A tạo database và ghi state serial 13. Trong khi đó, pipeline B vẫn dùng snapshot cũ và chuẩn bị ghi thay đổi khác. Nếu cả hai cùng ghi mà không có coordination, một cập nhật có thể ghi đè mapping của cập nhật kia. Kết quả có thể là state không còn phản ánh đúng hạ tầng.
-
-Locking giúp một tiến trình giành quyền thao tác trước. Tiến trình khác phải chờ, retry theo chính sách hoặc kết thúc với thông báo state đang được sử dụng.
-
-### 4.1. Lock thường bảo vệ điều gì?
-
-Tùy công cụ và backend, lock có thể được sử dụng cho các thao tác cần đọc/ghi state nhất quán, đặc biệt là thay đổi state trong apply, import hoặc thao tác quản trị. Phạm vi và thời điểm lấy lock do công cụ và backend quy định.
-
-Một lock record có thể chứa:
-
-- Lock ID.
-- Định danh state hoặc backend key.
-- Người dùng hoặc workload đã lấy lock.
-- Host hoặc runner.
-- Operation type.
-- Thời điểm tạo.
-- Thông tin version hoặc metadata chẩn đoán.
-
-Không nên phụ thuộc vào một định dạng lock record cụ thể nếu backend quản lý nó. Điều quan trọng là người vận hành có đủ thông tin để xác định tiến trình nào đang giữ lock và state nào bị khóa.
-
-### 4.2. Lock không phải access control
-
-Lock chỉ điều phối các client tuân thủ cùng cơ chế khóa. Nó không ngăn một người có quyền backend sửa hoặc xóa object state trực tiếp. Nó cũng không ngăn một công cụ khác bỏ qua lock và thay đổi tài nguyên ở provider.
-
-Do đó, cần đồng thời:
-
-- Authorization để xác định ai được đọc hoặc ghi state.
-- Locking để tuần tự hóa thao tác trên cùng state.
-- Provider IAM để giới hạn hành động trên hạ tầng thực tế.
-- Audit để truy vết ai đã thực hiện thay đổi.
-
-## 5. Xử lý thao tác đồng thời
-
-Trong IDP, thao tác IaC có thể được khởi chạy từ portal, CLI, scheduled drift detection và pipeline. Nếu tất cả đều có thể apply cùng một state, cần có một chính sách điều phối rõ.
-
-### 5.1. Backend lock là lớp bảo vệ chính
-
-Khi backend hỗ trợ lock, mọi client được phép thay đổi state phải dùng cùng backend và cùng cơ chế lock. Không được tạo một bản local state khác rồi apply lên cùng tài nguyên trong khi remote state đang được sử dụng.
-
-Nếu backend không hỗ trợ locking, đội nền tảng cần một cơ chế coordination ở lớp orchestration như concurrency group, lease hoặc hàng đợi tuần tự theo state key. Cơ chế này phải bao phủ tất cả writer hợp lệ; chỉ khóa trong một portal không đủ nếu developer vẫn có thể chạy CLI trực tiếp.
-
-### 5.2. Điều phối ở tầng IDP
-
-IDP có thể duy trì một operation queue theo state key:
-
-1. Request được chuẩn hóa thành operation.
-2. Scheduler xác định state key và nhóm tài nguyên bị ảnh hưởng.
-3. Operation được đưa vào hàng đợi tương ứng.
-4. Worker claim operation và lấy lock backend.
-5. Worker chạy plan/apply, lưu kết quả và nhả lock.
-6. Operation tiếp theo mới được phép bắt đầu.
-
-~~~mermaid
-flowchart TD
-    A["Portal, CLI hoặc CI gửi yêu cầu"] --> B["IDP xác thực và xác định state key"]
-    B --> C["Tạo operation"]
-    C --> D["Queue theo state key"]
-    D --> E["Worker claim operation"]
-    E --> F["Lấy backend state lock"]
-    F --> G{"Lock lấy được?"}
-    G -- "Chưa" --> H["Chờ hoặc retry có giới hạn"]
-    H --> D
-    G -- "Rồi" --> I["Plan và kiểm tra policy"]
-    I --> J["Apply nếu được phép"]
-    J --> K["Lưu state và kết quả operation"]
-    K --> L["Nhả lock"]
-    L --> M["Thông báo trạng thái"]
+~~~text
+state/
+  billing/
+    dev/
+      invoice-api/
+        network.tfstate
+        storage.tfstate
+    staging/
+      invoice-api/
+        network.tfstate
+        storage.tfstate
+    prod/
+      invoice-api/
+        network.tfstate
+        storage.tfstate
+  shared/
+    prod/
+      network-gateway.tfstate
 ~~~
 
-Hàng đợi của IDP giúp giảm tranh chấp và cải thiện trải nghiệm, nhưng backend lock vẫn cần thiết để bảo vệ state trước các client khác. Queue và lock là hai lớp bổ sung.
+Ví dụ nhằm diễn tả partition, **không có nghĩa mọi resource nên có một state riêng**. Chia quá nhỏ có thể tạo thêm nhiều đồ thị phụ thuộc và khả năng thiếu nhất quán giữa các state. Gộp quá lớn khiến một lần plan/apply ảnh hưởng nhiều dịch vụ, lock contention tăng và blast radius lớn.
 
-### 5.3. Lock timeout và retry
+Một nguyên tắc thường hữu ích: **ranh giới state nên tương ứng với miền ownership, vòng đời và quyền thay đổi**. Ví dụ, shared gateway có thể được vận hành trong state riêng do platform networking quản lý, không đặt vào state của từng ứng dụng consumer.
 
-Nếu state đang bị khóa, client nên:
+### Workspace không phải ranh giới bảo mật tự đủ
 
-- Hiển thị state key và thông tin operation đang giữ lock nếu có thể.
-- Chờ theo khoảng thời gian có giới hạn.
-- Dùng backoff và jitter để tránh nhiều client retry cùng lúc.
-- Cho phép người dùng truy vấn operation hiện tại.
-- Kết thúc rõ ràng nếu vượt quá timeout thay vì giữ runner vô thời hạn.
+Terraform workspaces hoặc các cơ chế environment tương tự có thể giúp tách state theo ngữ cảnh, nhưng **workspace không tự tạo phân quyền cloud và state backend độc lập**. Nếu cùng một principal có quyền đọc mọi workspace và deploy mọi account, chọn workspace khác không bảo vệ production khỏi staging.
 
-Không nên tự động bỏ qua lock chỉ vì phải chờ lâu. Lock có thể đang bảo vệ một apply quan trọng.
+Cần kiểm soát riêng backend access, cloud provider credentials, account/project/region và policy ở control plane.
 
-## 6. Lock bị treo và quy trình force unlock
+## 5. Chọn kích thước state và quản lý phụ thuộc
 
-Một lock có thể còn tồn tại sau khi runner bị crash, máy bị tắt hoặc kết nối backend bị gián đoạn. Đây là stale lock nếu tiến trình sở hữu lock đã dừng và không còn thao tác nào đang chạy.
+Một state lớn có thể chứa cả VPC, compute, database và storage của nhiều team. Khi một team sửa một field nhỏ, toàn bộ workflow phải chờ state lock và có thể nhìn thấy hoặc tác động tới các resource ngoài phạm vi của họ.
 
-Tuy nhiên, lock tồn tại lâu không tự chứng minh nó đã stale. Một apply lớn có thể chạy lâu; worker có thể bị mất heartbeat nhưng vẫn đang thực hiện lệnh ở provider.
+Ngược lại, chia thành quá nhiều state có thể gây:
 
-### 6.1. Dấu hiệu cần điều tra
+- Nhiều lần apply và trạng thái một phần giữa các hệ thống.
+- Khó quản lý thứ tự phụ thuộc và vòng đời xóa.
+- Nhiều output/reference xuyên state, dễ lộ thông tin hoặc trở nên lỗi thời.
+- Khó bảo đảm hai consumer cùng hiểu trạng thái của shared resource.
 
-- Operation giữ lock vượt quá thời lượng dự kiến.
-- Runner hoặc process owner không còn tồn tại.
-- Không có heartbeat hoặc log tiến triển trong khoảng thời gian đã quy định.
-- CI job đã kết thúc nhưng lock vẫn còn.
-- Operation history không có trạng thái terminal.
-- Backend lock metadata chỉ tới một host hoặc run ID không còn hoạt động.
+### Ma trận lựa chọn ranh giới
 
-Những tín hiệu này cần được kết hợp. Trước khi giải phóng lock, phải xác minh không có tiến trình khác vẫn đang thay đổi state hoặc hạ tầng.
+| Cách chia | Lợi ích | Nguy cơ | Khi cân nhắc |
+|---|---|---|---|
+| Một state cho toàn tổ chức | Đồ thị tài nguyên tập trung | Blast radius, lock contention, quyền rộng | Thường quá lớn cho IDP nhiều team |
+| Một state cho môi trường lớn | Tách dev/staging/prod | Nhiều service vẫn tranh cùng state | Hạ tầng có ownership tập trung |
+| Một state theo service/environment | Quyền, lifecycle và audit gần owner | Shared dependencies cần tham chiếu riêng | Service tự phục vụ tương đối độc lập |
+| State riêng cho shared platform capability | Kiểm soát thành phần dùng chung | Phải quản lý contract giữa các state | Network, identity, shared data platform |
+| State rất nhỏ theo từng resource | Thay đổi cô lập | Quá nhiều state, coordination phức tạp | Khi cần độc lập thật sự về vòng đời/quyền |
 
-### 6.2. Runbook xử lý stale lock
+**Không dùng state output tùy ý làm API sản phẩm lâu dài.** Hãy công bố những output cần thiết qua contract của platform và service catalog, với resource references và authorization rõ ràng. Direct state access để lấy ID tài nguyên khác có thể vô tình cấp quyền đọc dữ liệu state vượt nhu cầu.
 
-1. Xác định chính xác backend, state key và lock ID.
-2. Tra cứu operation ID, CI run, worker, host và người khởi chạy.
-3. Kiểm tra process hoặc job sở hữu lock đã kết thúc thực sự.
-4. Kiểm tra provider có còn operation cấp phát hoặc cập nhật đang chạy không.
-5. Đối chiếu state version và inventory để hiểu trạng thái thực tế.
-6. Thông báo cho owner hoặc người đang điều phối operation nếu cần.
-7. Chỉ dùng lệnh force-unlock của công cụ với đúng lock ID sau khi đã xác nhận lock bị bỏ lại.
-8. Chạy refresh/plan để kiểm tra drift trước khi apply tiếp.
-9. Ghi audit về lý do, người thực hiện và bằng chứng xác minh.
+### Ranh giới state và giới hạn lock khác nhau
 
-Với Terraform, lệnh quản trị thường dùng là:
+Một state lock thường bảo vệ **một state đang được công cụ thao tác**. Hai state khác nhau vẫn có thể cùng sửa **một shared cloud resource** do cấu hình sai ownership, và hai lock độc lập sẽ không ngăn họ tranh chấp.
 
-~~~bash
-terraform force-unlock LOCK_ID
-~~~
+IDP vì vậy cần thêm:
 
-Đây là thao tác có rủi ro. Chỉ chạy khi chắc chắn tiến trình giữ lock đã dừng và không còn side effect đang chạy. Không xóa lock object hoặc lock row trực tiếp trong backend như một cách xử lý mặc định. Không dùng force-unlock để vượt qua một tiến trình đang hoạt động hoặc để giải quyết việc nhiều người cùng muốn apply.
+- Registry về **logical resource owner** và implementation.
+- Quy tắc **một nguồn desired state chính thức** cho từng thuộc tính quản lý.
+- Khóa hoặc hàng đợi operation ở cấp resource/shared dependency khi có yêu cầu.
+- Kiểm tra overlap khi thay đổi mapping hoặc import tài nguyên.
 
-### 6.3. Sau khi giải phóng lock
+## 6. State locking hoạt động thế nào?
 
-Force unlock chỉ giải phóng cơ chế khóa; nó không sửa state và không hoàn tác những thay đổi đã xảy ra ở provider. Sau khi giải phóng:
-
-- Kiểm tra operation trước đó đã dừng ở bước nào.
-- Đối chiếu resource thực tế với state.
-- Chạy refresh hoặc plan để phát hiện drift.
-- Kiểm tra resource mồ côi hoặc thao tác chưa hoàn tất.
-- Chỉ tiếp tục apply sau khi owner hiểu rõ thay đổi dự kiến.
-
-Nếu kết quả provider chưa rõ, chuyển operation sang trạng thái cần đối soát thay vì khởi chạy một lệnh tạo mới.
-
-## 7. Quyền truy cập state và backend
-
-State thường nhạy cảm hơn file cấu hình IaC. Người có quyền đọc state có thể thấy giá trị provider trả về mà không xuất hiện trong code review. Người có quyền ghi state có thể thay đổi mapping resource, gây ra việc công cụ bỏ quản lý hoặc tác động nhầm tài nguyên.
-
-Vì vậy, quyền truy cập cần được chia theo vai trò và phạm vi:
-
-| Vai trò | Quyền backend gợi ý | Trách nhiệm |
-|---|---|---|
-| Developer | Đọc plan hoặc kết quả đã lọc; không mặc định đọc raw state production | Gửi yêu cầu và xem trạng thái |
-| Plan runner | Đọc state và ghi lock metadata theo backend | Tạo plan, không apply nếu policy tách quyền |
-| Apply runner | Đọc/ghi state và lock trong đúng phạm vi | Thực hiện apply được phê duyệt |
-| State administrator | Quản trị backend, backup và migration | Xử lý sự cố đặc quyền |
-| Auditor | Đọc audit log và metadata cần thiết | Kiểm tra lịch sử, không sửa state |
-| Break-glass operator | Quyền tạm thời có phê duyệt | Phục hồi khẩn cấp có kiểm soát |
-
-Quyền thực tế phụ thuộc backend. Một số backend cần quyền ghi object state, tạo/xóa lock object và đọc metadata. Không nên cấp quyền rộng trên toàn bucket nếu runner chỉ quản lý một state key.
-
-### 7.1. Tách quyền backend và quyền provider
-
-Có hai mặt phẳng quyền:
-
-- **Backend permissions:** cho phép đọc, ghi, khóa, mở khóa và quản trị state.
-- **Provider permissions:** cho phép tạo, sửa, xóa hoặc đọc tài nguyên thực tế.
-
-Một runner có quyền đọc state chưa chắc cần quyền xóa resource. Một developer có thể được phép tạo plan nhưng không được apply vào production. Hãy cấp từng nhóm quyền theo đúng hành động cần thiết.
-
-Tách riêng role theo môi trường và state key giúp giới hạn blast radius. Runner staging không nên có credentials để thay đổi production chỉ vì nó dùng chung một pipeline.
-
-## 8. Danh tính workload và xác thực
-
-CI runner hoặc worker của IDP nên dùng danh tính workload riêng thay vì chia sẻ access key tĩnh của một người dùng. Nếu nền tảng hỗ trợ, dùng OIDC hoặc cơ chế federation để đổi token ngắn hạn lấy credentials có scope giới hạn.
-
-Một mô hình tham khảo:
-
-1. Pipeline chạy trong repository hoặc project đã được xác thực.
-2. Identity provider phát token có issuer, subject và audience phù hợp.
-3. Cloud IAM kiểm tra claims và ánh xạ tới role cụ thể.
-4. Runner nhận credentials ngắn hạn cho backend và provider.
-5. Role chỉ cho phép thao tác trên state key và tài nguyên thuộc môi trường được giao.
-6. Audit log ghi lại principal, run ID, operation ID và phạm vi thay đổi.
-
-Không nên cấp một role quản trị chung cho mọi runner. Có thể tách plan role, apply role và state-admin role. Production apply có thể yêu cầu approval trước khi pipeline nhận credentials có quyền ghi provider.
-
-### 8.1. Không dùng danh tính con người cho automation
-
-Credentials của một nhân viên có thể bị thu hồi khi người đó nghỉ việc hoặc đổi vai trò. Nếu pipeline dùng chung credentials cá nhân, hoạt động tự động sẽ bị gián đoạn và audit khó phân biệt người với workload.
-
-Mỗi automation nên có service identity hoặc workload identity riêng. Chủ sở hữu của identity cần được ghi nhận, quyền cần được rà soát định kỳ và credential phải có thời hạn hoặc cơ chế rotation.
-
-## 9. Bảo vệ state chứa secret
-
-State có thể chứa secret ngay cả khi output được đánh dấu sensitive. Đánh dấu sensitive thường kiểm soát cách hiển thị trong CLI hoặc giao diện; nó không bảo đảm giá trị bị loại khỏi state.
-
-Các biện pháp cần áp dụng:
-
-- Mã hóa khi truyền và khi lưu.
-- Dùng KMS hoặc key management phù hợp với backend.
-- Giới hạn quyền đọc raw state.
-- Không tải state về máy developer nếu không cần.
-- Không đính kèm state hoặc plan artifact vào ticket/chat công khai.
-- Hạn chế log payload và output có thể chứa secret.
-- Áp dụng retention cho state versions và backup.
-- Kiểm tra quyền đối với bản sao, cache và artifact CI.
-- Xoay secret nếu phát hiện state hoặc artifact bị lộ.
-
-### 9.1. Remote state output cũng cần bảo vệ
-
-Một module có thể chia sẻ output qua remote state để module khác sử dụng. Nhưng quyền đọc remote state có thể rộng hơn các output mà consumer thực sự cần, tùy backend và cách triển khai.
-
-Nếu consumer chỉ cần endpoint hoặc resource ID, cân nhắc cung cấp contract qua API, catalog hoặc parameter store có phân quyền riêng thay vì cấp quyền đọc toàn bộ state. Chỉ chia sẻ những output cần thiết và không xuất secret nếu không có nhu cầu rõ ràng.
-
-### 9.2. Plan artifact cũng có thể nhạy cảm
-
-Saved plan có thể chứa giá trị và metadata từ state, kể cả dữ liệu nhạy cảm. Cần bảo vệ plan artifact bằng quyền truy cập, encryption và thời hạn lưu giữ tương tự state. Không lưu plan trong nơi mà mọi người có thể tải xuống.
-
-## 10. Drift detection và đồng bộ state
-
-Drift là sự khác biệt giữa cấu hình mong muốn, state mà công cụ đang lưu và hạ tầng thực tế. Drift có thể phát sinh khi:
-
-- Người vận hành sửa resource trực tiếp trên console.
-- Một automation khác thay đổi tài nguyên.
-- Provider cập nhật thuộc tính mặc định.
-- Resource bị xóa ngoài IaC.
-- Một thao tác apply chỉ hoàn tất một phần.
-- State được khôi phục từ bản backup cũ.
-
-Drift detection giúp phát hiện chênh lệch, nhưng không phải mọi drift đều nên tự động sửa. Một thay đổi thủ công có thể là hotfix production đang được điều tra. Nếu IDP tự động apply ngay, nó có thể ghi đè hotfix và làm sự cố nghiêm trọng hơn.
-
-### 10.1. Phân loại drift
-
-| Loại drift | Ví dụ | Hành động phù hợp |
-|---|---|---|
-| Expected provider normalization | Provider chuẩn hóa tag hoặc giá trị mặc định | Xác minh và cập nhật mapping nếu cần |
-| Approved manual change | Hotfix đã được phê duyệt | Ghi nhận, cập nhật IaC hoặc revert theo kế hoạch |
-| Unauthorized change | Mở firewall rule ngoài quy trình | Cảnh báo, đánh giá rủi ro và khôi phục theo policy |
-| Missing resource | Resource bị xóa ngoài IaC | Xác định có cần recreate hoặc retire |
-| Partial apply | Một số resource tạo xong, bước sau thất bại | Reconcile từng resource trước khi retry |
-
-### 10.2. Refresh và plan
-
-Quy trình drift detection nên đọc trạng thái provider, so sánh với state và cấu hình, sau đó tạo báo cáo hoặc plan để owner xem xét. Với Terraform, có thể dùng refresh-only plan để đánh giá thay đổi quan sát được trước khi cập nhật state. Không nên áp dụng refresh hoặc apply tự động cho mọi môi trường nếu chưa có policy rõ.
-
-Một workflow an toàn:
-
-1. Chạy refresh/plan với quyền đọc cần thiết.
-2. Phân loại thay đổi và mức độ ảnh hưởng.
-3. Đối chiếu change request, incident hoặc maintenance window.
-4. Yêu cầu approval nếu thay đổi tác động production hoặc security boundary.
-5. Cập nhật cấu hình hoặc state theo đúng nguyên nhân.
-6. Chạy plan mới và lưu kết quả.
-
-## 11. Thay đổi cấu trúc state và quyền sở hữu resource
-
-Trong vòng đời IDP, resource có thể đổi tên trong cấu hình, chuyển module, được import từ hệ thống hiện hữu hoặc chuyển sang state khác. Những thao tác này cần bảo toàn mapping giữa địa chỉ IaC và tài nguyên vật lý.
-
-### 11.1. Đổi địa chỉ resource
-
-Nếu chỉ đổi tên resource trong cấu hình nhưng không thông báo cho state, công cụ có thể hiểu đó là xóa resource cũ và tạo resource mới. Với tài nguyên có dữ liệu, điều này có thể gây gián đoạn hoặc mất dữ liệu.
-
-Dùng cơ chế move hoặc state migration phù hợp với công cụ để thể hiện rằng cùng một resource logic đã chuyển địa chỉ. Với Terraform, lệnh state mv hoặc moved block có thể được dùng theo tình huống và phiên bản.
-
-~~~hcl
-moved {
-  from = aws_db_instance.order
-  to   = module.database.aws_db_instance.this
-}
-~~~
-
-Ví dụ này minh họa một resource được chuyển từ địa chỉ cũ sang địa chỉ trong module. Cần xác minh plan cho thấy thao tác move trong state, không phải destroy/create ngoài ý muốn.
-
-### 11.2. Import tài nguyên hiện hữu
-
-Khi IDP tiếp nhận một tài nguyên đã tồn tại, import liên kết đối tượng thực tế với địa chỉ resource trong state. Import không tự bảo đảm cấu hình đã đúng. Sau import, cần viết cấu hình khớp với thuộc tính thực tế và xem plan để tránh một lần apply thay đổi ngoài ý muốn.
-
-Một resource không nên được import vào hai state có thẩm quyền khác nhau. Trước khi import, cần kiểm tra inventory và state hiện tại để tránh quản lý trùng.
-
-### 11.3. State rm không phải destroy
-
-Thao tác loại bỏ một resource khỏi state chỉ bỏ mapping quản lý trong IaC. Nó không nhất thiết xóa đối tượng thực tế ở provider. Nếu sau đó một state khác không tiếp nhận resource, đối tượng có thể trở thành tài nguyên không còn được quản lý.
-
-Ngược lại, destroy có thể xóa tài nguyên thật. Người vận hành cần phân biệt rõ hành động thay đổi mapping với hành động thu hồi tài nguyên và kiểm tra plan trước khi thực hiện.
-
-## 12. Di chuyển backend hoặc state
-
-Di chuyển state sang backend mới, tách state hoặc hợp nhất state là thao tác quản trị có rủi ro. Cần có kế hoạch chuyển đổi và cửa sổ ngừng ghi để tránh hai backend cùng được sử dụng.
-
-Quy trình di chuyển backend có thể gồm:
-
-1. Xác định state key, owner, writer và các pipeline đang sử dụng.
-2. Thông báo cửa sổ thay đổi và tạm dừng apply.
-3. Tạo backup mã hóa của state hiện tại.
-4. Cấu hình backend đích, quyền truy cập, mã hóa, versioning và lock.
-5. Dùng cơ chế migrate state được công cụ hỗ trợ.
-6. Xác minh state đích có cùng resource mapping và metadata cần thiết.
-7. Chạy plan chỉ đọc hoặc kiểm tra không tạo thay đổi ngoài ý muốn.
-8. Cập nhật CI, portal và developer tooling sang backend mới.
-9. Chỉ mở lại writer khi xác nhận lock và quyền hoạt động.
-10. Giữ backend cũ ở chế độ read-only trong thời gian rollback đã định, sau đó lưu trữ hoặc xóa theo policy.
-
-Với Terraform, quá trình khởi tạo lại backend có thể hỗ trợ migrate state bằng tùy chọn tương ứng của lệnh init. Cần dùng đúng hướng dẫn cho backend và phiên bản đang chạy; không tự sao chép object state trong lúc có writer hoạt động.
-
-### 12.1. Tách hoặc chuyển resource giữa hai state
-
-Khi chuyển resource từ state A sang state B:
-
-- Xác định owner mới và xác nhận cả hai state.
-- Dừng writer ở cả hai phạm vi.
-- Backup cả hai state.
-- Dùng quy trình move/import được hỗ trợ để chuyển mapping.
-- Xác minh state B quản lý đúng external ID.
-- Chỉ bỏ mapping ở state A sau khi state B đã tiếp nhận thành công.
-- Chạy plan ở cả hai phía để bảo đảm không còn đề xuất destroy/create ngoài ý muốn.
-- Mở lại pipeline và cập nhật dependency contract.
-
-Không để cả hai state cùng quản lý một đối tượng vật lý trong giai đoạn dài hạn. Nếu cần chuyển giao tạm thời, phải có một workflow có coordination và mốc hoàn tất cụ thể.
-
-## 13. Backup và phục hồi state
-
-State cần được bảo vệ khỏi xóa nhầm, hỏng dữ liệu, lỗi migration và thay đổi ngoài ý muốn. Các cơ chế có thể gồm:
-
-- Versioning ở object storage hoặc snapshot ở backend.
-- Backup định kỳ và trước thao tác state administration.
-- Mã hóa backup và giới hạn quyền khôi phục.
-- Retention phù hợp với criticality và chính sách dữ liệu.
-- Kiểm tra tính toàn vẹn và khả năng đọc của backup.
-- Thử nghiệm restore trong môi trường kiểm soát.
-- Audit người tạo, tải xuống và phục hồi state.
-
-### 13.1. Quy trình phục hồi
-
-Nếu state bị mất hoặc hỏng:
-
-1. Dừng các pipeline và runner có thể ghi state.
-2. Xác định state key và thời điểm cuối cùng được xác nhận hợp lệ.
-3. Kiểm tra version history, backup và audit log.
-4. Chọn bản phục hồi phù hợp, cân nhắc những apply đã xảy ra sau thời điểm backup.
-5. Khôi phục vào backend hoặc key tạm thời để kiểm tra trước.
-6. Đối chiếu mapping với inventory của provider.
-7. Xử lý resource được tạo sau backup bằng import hoặc reconciliation.
-8. Chỉ chuyển bản phục hồi thành state chính thức khi owner xác nhận.
-9. Chạy plan để phát hiện drift và xem xét từng đề xuất.
-10. Mở lại writer sau khi có bằng chứng state và hạ tầng đã nhất quán.
-
-Khôi phục state cũ có thể làm mất mapping của resource mới được tạo sau thời điểm backup. Không được ngay lập tức apply một plan lớn sau restore vì công cụ có thể đề xuất tạo lại hoặc xóa nhầm tài nguyên.
-
-### 13.2. State recovery không phải rollback hạ tầng
-
-Khôi phục state chỉ khôi phục dữ liệu quản lý. Nó không tự hoàn tác thay đổi đã xảy ra ở cloud. Nếu một database bị xóa, restore state cũ không làm database xuất hiện lại. Nếu một resource mới được tạo sau backup, state cũ có thể không biết nó tồn tại.
-
-Cần phân biệt:
-
-- Restore state: phục hồi mapping và metadata IaC.
-- Resource recovery: khôi phục hoặc tái tạo tài nguyên thực tế.
-- Data recovery: phục hồi dữ liệu ứng dụng từ backup chuyên biệt.
-
-Ba quy trình có thể liên quan nhưng cần owner, thời hạn và kiểm tra riêng.
-
-## 14. Audit và quan sát hoạt động state
-
-Một IDP nên ghi nhận ai đã truy cập state, ai lấy lock, ai chạy plan/apply, ai force-unlock và ai thực hiện migration hoặc restore.
-
-Audit event nên có:
-
-- Actor identity và workload identity.
-- State key, backend và môi trường.
-- Operation ID, CI run ID và correlation ID.
-- Hành động: read, lock, unlock, plan, apply, import, move, migrate hoặc restore.
-- Thời điểm bắt đầu/kết thúc và kết quả.
-- Approval hoặc change request liên quan.
-- Lock ID khi thao tác quản trị lock.
-- Mã lỗi hoặc lý do thất bại.
-
-Không nên ghi raw state hoặc secret vào audit log. Log chỉ cần đủ thông tin để truy vết thao tác, còn nội dung state phải ở kho bảo vệ riêng.
-
-### 14.1. Metrics cần theo dõi
-
-| Chỉ số | Ý nghĩa |
-|---|---|
-| State backend availability | Đo khả năng truy cập backend |
-| Lock acquisition latency | Đo thời gian chờ lấy lock |
-| Lock contention rate | Phát hiện nhiều operation tranh chấp cùng state |
-| Stale lock count/age | Phát hiện lock tồn tại bất thường |
-| Force-unlock count | Theo dõi thao tác can thiệp thủ công |
-| State size and version growth | Phát hiện state phình to hoặc lưu quá nhiều version |
-| Apply failure rate | Đo độ ổn định của provisioning |
-| Drift detection findings | Theo dõi chênh lệch giữa config, state và provider |
-| State restore test success | Đo khả năng phục hồi thực tế |
-| Unauthorized access attempts | Phát hiện truy cập backend không hợp lệ |
-
-Metrics nên phân tách theo state key, môi trường, owner và runner type. Lock contention cao có thể cho thấy state đang quá rộng hoặc workflow chưa được điều phối theo state key.
-
-## 15. Ví dụ end-to-end: cấp phát database cho một service
-
-Giả sử team Commerce yêu cầu một database PostgreSQL cho order-service ở staging.
-
-**Bước 1: Tiếp nhận yêu cầu.** Portal xác thực người dùng, kiểm tra owner, quota, policy và xác định state key thuộc service order ở staging.
-
-**Bước 2: Tạo operation.** IDP lưu operation và đưa vào queue theo state key. Các yêu cầu khác tác động cùng state được xếp hàng hoặc chờ theo chính sách.
-
-**Bước 3: Lấy danh tính workload.** Worker nhận credentials ngắn hạn thông qua workload identity. Role chỉ cho phép truy cập backend state của order-service staging và tạo các loại resource được phê duyệt.
-
-**Bước 4: Lấy lock.** Worker dùng backend lock để bảo đảm không có runner khác cùng sửa state. Nếu lock đang được giữ, operation chờ và hiển thị thông tin trạng thái.
-
-**Bước 5: Plan.** Công cụ đọc state, refresh dữ liệu provider và tạo plan. Policy engine kiểm tra network, encryption, backup, tagging và quota. Plan artifact được lưu ở nơi có quyền truy cập giới hạn.
-
-**Bước 6: Approval và apply.** Với staging, policy có thể cho phép tự động apply. Với production, workflow có thể yêu cầu approval. Worker apply trong cùng state lock.
-
-**Bước 7: Lưu kết quả.** Backend ghi state mới, worker lưu operation result, resource ID và audit event. Lock được nhả sau khi thao tác kết thúc.
-
-**Bước 8: Cập nhật catalog.** IDP liên kết database với service, environment, owner, dashboard và backup policy. Portal hiển thị resource đã sẵn sàng.
-
-**Bước 9: Drift detection.** Một lịch kiểm tra định kỳ phát hiện nếu database bị thay đổi ngoài IaC. IDP tạo finding để owner đánh giá, không tự động ghi đè mọi thay đổi.
+Một cơ chế lock thích hợp ngăn các operation không tương thích cùng thao tác lên một state đang thay đổi. Khi backend hỗ trợ locking, Terraform có thể tự khóa state trong các lệnh cần thao tác trạng thái; mức độ và cách triển khai phụ thuộc backend.
 
 ~~~mermaid
 sequenceDiagram
-    participant Dev as Developer
-    participant IDP as IDP
-    participant Worker as IaC Worker
-    participant Backend as State Backend
-    participant Cloud as Cloud Provider
-    Dev->>IDP: Yêu cầu database staging
-    IDP->>IDP: Kiểm tra identity, quota và policy
-    IDP->>Worker: Tạo operation theo state key
-    Worker->>Backend: Lấy state lock
-    Backend-->>Worker: Lock granted
-    Worker->>Backend: Đọc state
-    Worker->>Cloud: Refresh và tạo plan
-    Cloud-->>Worker: Trạng thái tài nguyên
-    Worker->>IDP: Gửi plan để policy/approval
-    IDP-->>Worker: Cho phép apply
-    Worker->>Cloud: Tạo database
-    Cloud-->>Worker: Resource ID
-    Worker->>Backend: Ghi state mới
-    Worker->>Backend: Nhả lock
-    Worker->>IDP: Operation succeeded
-    IDP->>Dev: Hiển thị database và trạng thái
+    participant A as Runner A
+    participant B as Runner B
+    participant L as State Backend/Lock
+    participant C as Cloud Provider
+    A->>L: Yêu cầu lock(state=invoice-prod)
+    L-->>A: Lock acquired, lock ID
+    B->>L: Yêu cầu lock cùng state
+    L-->>B: Locked / retry theo timeout
+    A->>C: Apply các thay đổi
+    C-->>A: Resource results
+    A->>L: Ghi state mới
+    A->>L: Release lock
+    B->>L: Thử lock lại
+    L-->>B: Lock acquired
+    B->>L: Refresh/replan theo state mới
+    B->>C: Apply nếu được duyệt và còn hợp lệ
+    B->>L: Release lock
 ~~~
 
-Sơ đồ mô tả một luồng tham khảo. Trong triển khai thực tế, backend có thể tự xử lý lock, provider có thể có bước bất đồng bộ và operation có thể cần reconciliation nếu worker mất kết nối sau khi provider đã tạo resource.
+Diễn giải cần lưu ý:
 
-## 16. Quy trình xử lý sự cố state và lock
+- **Lock không phải kế hoạch:** một plan được tạo trước khi lock được giải phóng có thể lỗi thời sau khi một operation khác cập nhật state.
+- **Lock không bao trùm mọi thứ:** sửa trực tiếp qua cloud console có thể bypass state lock; shared resource thuộc hai state cũng có thể xung đột.
+- **Lock không thay thế IAM:** có được khóa không đồng nghĩa người chạy lệnh có quyền tạo/xóa resource ở provider.
+- **Lock không bảo đảm rollback:** nếu apply đã tạo một phần resource rồi lỗi, khóa chỉ phối hợp thao tác state; việc phục hồi phụ thuộc workflow và provider.
+- **Lock có thể bị mất hoặc kẹt:** lỗi mạng, crash runner hoặc backend outage cần có quy trình xử lý, không tùy tiện bỏ khóa.
 
-Khi một operation bị treo hoặc state backend không truy cập được, cần phân loại nguyên nhân trước khi can thiệp:
+### Cảnh báo về tắt khóa
 
-| Triệu chứng | Khả năng nguyên nhân | Hành động đầu tiên |
+Một số lệnh/tool cung cấp cách tắt state locking. Trong workflow sản xuất, IDP nên **không cho phép bypass lock như một lựa chọn self-service**. Nếu thực sự cần thao tác khẩn cấp, phải có quy trình vận hành được duyệt, xác minh sự vắng mặt của writer đang chạy và khả năng phục hồi.
+
+Trong Terraform, tùy chọn `-lock=false` tồn tại ở một số lệnh nhưng **không nên dùng như cách sửa lỗi lock contention**. Việc “cho nhanh” có thể khiến state bị ghi đồng thời.
+
+## 7. Ba lớp phối hợp concurrency trong IDP
+
+State lock của IaC thường chỉ là lớp bảo vệ cuối cùng. Một IDP nên tổ chức concurrency ở ba mức:
+
+| Lớp | Bảo vệ điều gì? | Ví dụ |
 |---|---|---|
-| Không lấy được lock | Một apply khác đang chạy hoặc stale lock | Tìm operation owner và xác minh trạng thái |
-| Backend access denied | Workload identity hoặc IAM policy sai | Kiểm tra principal, scope và role |
-| State version conflict | Writer khác cập nhật state hoặc plan đã cũ | Đọc lại state và tạo plan mới |
-| Resource tồn tại nhưng state không có | Import thiếu hoặc state phục hồi cũ | Reconcile và xác định owner |
-| State có resource nhưng provider không tìm thấy | Resource bị xóa ngoài IaC hoặc mapping lỗi | Kiểm tra inventory và plan trước khi recreate |
-| Backend unavailable | Sự cố storage, network hoặc KMS | Dừng writer và khôi phục dịch vụ backend |
-| Apply thất bại giữa chừng | Provider error hoặc một bước workflow lỗi | Đọc state, kiểm tra resource thực tế và tiếp tục từ trạng thái đã xác minh |
+| **Workflow/operation lock** | Hai yêu cầu trùng hoặc xung đột cùng service/environment | Không đồng thời scale và delete cùng environment |
+| **IaC backend state lock** | Các writer vào cùng state | Chặn hai Terraform apply tranh nhau ghi state |
+| **Provider/resource ownership guard** | Tranh chấp ngoài một state hoặc thao tác trực tiếp | Chặn hai controller quản lý cùng gateway |
 
-Một runbook tốt không bắt đầu bằng force-unlock hoặc xóa state. Nó bắt đầu bằng việc xác định operation, state key, owner, lock holder và trạng thái thực tế ở provider.
+Một **operation lock** có thể là hàng đợi theo environment/resourceRef, với lease, TTL, heartbeat và fencing token nếu kiến trúc cần bảo vệ trước worker cũ. Không nên gọi chung mọi kiểu “lock” nếu chúng có ngữ nghĩa và bảo đảm khác nhau.
 
-### 16.1. Điều kiện mở lại apply
+### Ví dụ hai yêu cầu đến gần nhau
 
-Chỉ mở lại apply khi:
+~~~text
+09:00  Developer A yêu cầu tăng maxReplicas.
+09:01  Developer B yêu cầu đổi storage class.
+09:02  IDP ghi cả hai request, phát operation IDs riêng.
+09:03  Resolver thấy cả hai thay cùng environment.
+09:04  Operation A lấy quyền xử lý, tạo plan và apply.
+09:05  Operation B ở trạng thái Queued/WaitingForLock.
+09:08  A hoàn tất, state và inventory lên generation mới.
+09:09  B được phép lập plan mới từ state/generation mới.
+09:10  B trình preview hiện tại, xin approval nếu có replace.
+~~~
 
-- Không còn writer cũ hoạt động.
-- State backend có thể đọc/ghi và lock hoạt động.
-- Operation trước đã được xác định là hoàn tất, thất bại hoặc cần reconciliation.
-- Resource thực tế đã được đối chiếu với state.
-- Owner hiểu các thay đổi mà plan tiếp theo đề xuất.
-- Quyền runner và approval phù hợp với môi trường.
+**Không nên áp dụng lại plan B được tạo từ state cũ** nếu A đã thay đổi điều kiện nền. Nếu người dùng B đã phê duyệt một plan trước đó, approval phải gắn với đúng plan và bị invalidate khi thay đổi làm plan không còn tương đương.
 
-Nếu chưa xác định được kết quả của side effect, giữ operation ở trạng thái cần xử lý và không tạo operation mới có thể gây trùng.
+### Khi nào có thể chạy song song?
 
-## 17. Những lỗi thiết kế thường gặp
+Hai operation trên **state và resource ownership độc lập**, không có dependency trực tiếp, có thể chạy song song. Ví dụ, tạo cache dev cho service A và tạo database staging cho service B có thể độc lập nếu quota, provider API rate limits và các tài nguyên chia sẻ vẫn cho phép.
 
-- **Dùng local state cho nhiều người:** các bản state phân nhánh và không có coordination chung.
-- **Dùng một state khổng lồ:** lock contention, plan lâu và blast radius lớn.
-- **Một resource có nhiều state owner:** các lần apply ghi đè và tạo drift.
-- **Coi lock là authorization:** người có quyền backend vẫn có thể sửa state trực tiếp.
-- **Coi workspace là ranh giới bảo mật:** quyền backend dùng chung có thể cho phép truy cập state khác.
-- **Cấp quyền đọc raw state cho mọi developer:** dễ làm lộ secret và thông tin nội bộ.
-- **Dùng credentials cá nhân cho runner:** khó audit, rotation và duy trì khi nhân sự thay đổi.
-- **Không mã hóa backup hoặc plan artifact:** bản sao state vẫn có thể bị lộ.
-- **Force-unlock khi chưa xác minh:** hai tiến trình có thể cùng thay đổi một state.
-- **Xóa lock record thủ công:** bỏ qua quy trình và metadata của công cụ.
-- **Khôi phục state cũ rồi apply ngay:** có thể tạo lại hoặc xóa nhầm tài nguyên.
-- **Dùng state rm như một cách destroy:** resource vật lý vẫn tồn tại nhưng mất mapping quản lý.
-- **Tự động sửa mọi drift:** có thể ghi đè hotfix hoặc thay đổi đã được phê duyệt.
-- **Không kiểm tra khả năng restore:** backup tồn tại nhưng không chắc có thể phục hồi đúng.
+Cần phân biệt **khả năng đồng thời an toàn** với **giới hạn concurrency để bảo vệ hiệu năng**. Provider rate limit hoặc số runner tối đa có thể khiến yêu cầu phải xếp hàng dù hai state độc lập.
 
-## 18. Checklist thiết kế cho IDP
+## 8. Luồng an toàn từ request đến plan và apply
 
-Trước khi đưa một state vào vận hành, đội nền tảng nên xác nhận:
+Một golden path cho IDP có thể thực hiện theo chuỗi sau:
 
-- [ ] State có backend từ xa phù hợp và một owner rõ ràng.
-- [ ] State key thể hiện đúng tenant, môi trường và ranh giới quản lý.
-- [ ] Mỗi tài nguyên vật lý chỉ có một state owner có thẩm quyền.
-- [ ] Backend có locking hoặc orchestration bảo vệ concurrency.
-- [ ] CI, portal và CLI đều tuân thủ cùng cơ chế lock.
-- [ ] Quyền đọc, ghi, lock, admin và audit được tách biệt.
-- [ ] Runner dùng workload identity và credentials ngắn hạn.
-- [ ] Backend permissions và provider permissions được giới hạn riêng.
-- [ ] State, backup và plan artifact được mã hóa và kiểm soát truy cập.
-- [ ] Có chính sách retention và versioning.
-- [ ] Có runbook stale lock, force-unlock và state recovery.
-- [ ] Có quy trình migration backend và chuyển resource giữa state.
-- [ ] Có drift detection và quy tắc phê duyệt thay đổi.
-- [ ] Có audit event và metrics cho lock, apply, restore và truy cập.
-- [ ] Đã thử nghiệm phục hồi state và đối soát với provider.
+~~~mermaid
+flowchart TD
+    A["Request từ Portal / API / Git"] --> B["AuthN/AuthZ + xác định service/owner"]
+    B --> C["Validate schema, policy, quota"]
+    C --> D["Resolve state key + module/implementation version"]
+    D --> E["Đưa operation vào hàng đợi theo scope"]
+    E --> F["Lấy workflow lock"]
+    F --> G["Init và đọc remote state có kiểm soát"]
+    G --> H["Refresh/plan dưới state lock nếu backend hỗ trợ"]
+    H --> I["Phân tích tác động + chi phí + policy"]
+    I -->|Cần duyệt| J["Approval gắn với đúng plan digest"]
+    I -->|Bị từ chối| X["Rejected / Blocked"]
+    I -->|Tự động| K["Kiểm tra điều kiện apply"]
+    J --> K
+    K --> L["Apply đúng artifact đã duyệt"]
+    L --> M["Observe actual state + verify"]
+    M --> N["Cập nhật inventory, catalog, audit"]
+    N --> O["Release workflow lock"]
+~~~
 
-## 19. Lộ trình triển khai năng lực state management
+Sơ đồ trình bày **các bước logic**, không có nghĩa giữ state lock liên tục trong suốt thời gian đợi approval. Thực tế, một workflow có thể:
 
-IDP có thể triển khai theo các giai đoạn:
+1. Lấy operation lock để bảo vệ thứ tự yêu cầu.
+2. Lấy state lock khi tạo plan, rồi release sau plan.
+3. Chờ approval trong khi các yêu cầu khác có thể đến.
+4. Khi apply, kiểm tra lại revision/state/policy, lấy lock cần thiết và xác nhận plan còn hợp lệ.
+5. Áp dụng đúng plan được duyệt hoặc yêu cầu tạo/duyệt lại nếu plan đã stale.
+6. Verify trạng thái thực, cập nhật operation và thả workflow lock.
 
-1. **Chuẩn hóa state boundary:** xác định owner, tenant, môi trường và resource thuộc từng state.
-2. **Chuyển sang remote backend:** cấu hình mã hóa, versioning, backup và naming convention.
-3. **Bật locking:** xác nhận backend hỗ trợ lock và tất cả writer dùng cùng cơ chế.
-4. **Thiết kế IAM:** tách plan, apply, state admin, auditor và break-glass role.
-5. **Chuẩn hóa workload identity:** dùng token ngắn hạn, ràng buộc repository/project và môi trường.
-6. **Tích hợp operation queue:** tuần tự hóa workflow theo state key và hiển thị trạng thái cho developer.
-7. **Bảo vệ dữ liệu nhạy cảm:** hạn chế state download, remote state output và plan artifact.
-8. **Thiết lập drift/recovery:** có lịch đối soát, backup test và runbook xử lý sự cố.
-9. **Đo lường:** theo dõi lock contention, backend availability, stale lock, restore và unauthorized access.
-10. **Mở rộng có kiểm soát:** áp dụng cho các capability và service tiếp theo sau khi thử nghiệm thành công.
+**Không giữ lock backend hàng giờ chỉ để chờ một người phê duyệt.** Làm vậy gây contention và rủi ro khóa bị kẹt. Nếu workflow cần tuần tự hóa thay đổi xuyên giai đoạn duyệt, phải thiết kế hàng đợi và khóa workflow riêng, có TTL và thông báo cho người dùng.
 
-Nên bắt đầu với một state không quá quan trọng ở môi trường staging để kiểm tra backend, lock và IAM. Sau đó thử nghiệm một workflow production có approval, backup và recovery đã được xác minh trước khi mở rộng.
+### Mẫu lệnh Terraform minh họa
 
-## 20. Kết luận
+~~~bash
+# Chạy trong runner đã cấu hình remote backend, provider và danh tính.
+terraform init -input=false
 
-Quản lý state, locking và access control là nền tảng để IDP vận hành IaC an toàn trong môi trường nhiều người và nhiều workflow. Configuration mô tả trạng thái mong muốn; provider giữ tài nguyên thực tế; state liên kết địa chỉ resource với đối tượng thực tế và metadata cần cho quá trình lập kế hoạch. Remote backend giúp nhiều runner dùng chung một nguồn state, còn locking bảo vệ state khỏi các lần ghi đồng thời.
+# Lock timeout chỉ áp dụng nếu backend hỗ trợ locking tương ứng.
+terraform plan -input=false -lock-timeout=5m -out=reviewed.tfplan
 
-Quyền truy cập cần được chia theo state key, môi trường và vai trò; workload nên dùng danh tính riêng cùng credentials ngắn hạn; state, backup và plan artifact phải được bảo vệ như dữ liệu nhạy cảm. Khi có quy trình xử lý stale lock, drift, migration và recovery, IDP có thể cấp phát hạ tầng có kiểm soát, giới hạn blast radius và duy trì khả năng truy vết khi có sự cố.
+# Chỉ lưu ở vùng artifact bảo vệ; JSON plan có thể chứa thông tin nhạy cảm.
+terraform show -json reviewed.tfplan > restricted-plan.json
+
+# Sau khi policy/approval và preconditions đã được kiểm tra:
+terraform apply -input=false -lock-timeout=5m reviewed.tfplan
+~~~
+
+Lệnh là **minh họa trình tự**, không phải script đầy đủ để chạy độc lập. Phải cấu hình state backend, credential, workspace/state key, chính sách artifact, quota, approval và cách xử lý lỗi. Chưa có gì trong ví dụ chứng minh một saved plan có thể được apply an toàn sau khoảng thời gian tùy ý; runner cần xử lý `stale plan` hoặc các điều kiện ứng dụng tương đương.
+
+**Lưu ý quan trọng:** không nên khuyến khích developer tải plan nhạy cảm về máy và chạy apply trực tiếp. IDP có thể xuất bản **bản diff đã lọc** cho review, trong khi raw plan được giữ trong kho riêng của nền tảng.
+
+## 9. Plan integrity: tránh duyệt một kế hoạch và chạy kế hoạch khác
+
+Giả sử một developer xem preview thay đổi **storage class**. Người duyệt đã đọc danh sách 1 update, 0 delete. Sau khi được duyệt, một commit khác đổi region, khiến module dự kiến replace bucket có dữ liệu. Nếu pipeline tự lập kế hoạch mới rồi apply mà không so sánh, approval không còn phản ánh hành động được thực thi.
+
+Cần ràng buộc quyết định với **đúng snapshot**:
+
+| Thành phần | Nội dung cần lưu |
+|---|---|
+| Request identity | Request ID, serviceRef, environment, người yêu cầu |
+| Source revision | Commit SHA hoặc desired-state generation |
+| Contract/mapping | Capability version, baseline/policy version, implementation version |
+| State context | State key, serial/version hoặc thông tin tương đương đủ phát hiện khác biệt |
+| Plan artifact | Plan ID/digest, loại backend, thời điểm tạo, hạn hiệu lực |
+| Approval | Người/phạm vi quyền phê duyệt, lý do, plan digest và thời hạn |
+| Apply result | IaC run ID, trạng thái resource, output references, observed generation |
+
+Hợp đồng ví dụ:
+
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: InfrastructureOperation
+metadata:
+  operationId: op-invoice-staging-184
+  environmentRef: environment://billing/invoice-api/staging
+spec:
+  requestRevision: "git:4a3d2c1"
+  stateRef: state://billing/staging/invoice-api/storage
+  implementationVersion: "object-store@3.2.1"
+status:
+  phase: AwaitingApproval
+  plan:
+    planId: plan-184
+    digest: "sha256:illustrative-only"
+    generatedAt: "2026-12-01T08:00:00Z"
+    expiresAt: "2026-12-01T08:30:00Z"
+    stateVersionAtPlan: "version-37"
+  policy:
+    decision: approval-required
+    reason: STORAGE_REPLACEMENT
+~~~
+
+Đây là schema minh họa, không phải format chính thức của Terraform hay một IDP. `stateVersionAtPlan` là khái niệm so khớp; giá trị thực tùy backend và cơ chế versioning của công cụ.
+
+Nếu trạng thái thay đổi sau khi tạo plan, workflow phải **xem xét tính hợp lệ**. Có thể reject và yêu cầu plan mới. Không được lẳng lặng lấy approval cũ cho một plan có diff khác.
+
+### Bảo vệ against time-of-check/time-of-use
+
+Trước apply, phải tái xác minh những điều có thể đổi:
+
+- Request và người dùng vẫn hợp lệ, quyền apply vẫn tồn tại.
+- Resource không bị chuyển owner, xóa hoặc thay đổi ngoài phạm vi.
+- State version/refresh phù hợp với điều kiện của plan.
+- Chính sách bắt buộc và dữ liệu residency vẫn thỏa.
+- Approval còn hiệu lực và khớp artifact.
+- Không có operation xung đột đang chạy.
+
+**State lock một mình không kiểm tra các điều kiện này.** Nó chỉ bảo vệ thao tác trên state theo bảo đảm của backend.
+
+## 10. Phân tách quyền: người dùng, control plane và runner
+
+Khi developer nhấn “Tạo bucket” trên portal, không nhất thiết họ có cloud permission để tạo bucket trực tiếp. IDP nên sử dụng một **control plane có kiểm soát**, tách quyền sử dụng sản phẩm khỏi quyền vận hành hạ tầng.
+
+### Ma trận quyền mẫu
+
+| Vai trò | Xem catalog | Gửi request | Xem preview đã lọc | Apply theo policy | Đọc raw state | Force-unlock/phục hồi |
+|---|---|---|---|---|---|---|
+| Developer của service | Có | Trong service mình | Trong quyền hạn | Có thể được ủy quyền qua workflow | Không mặc định | Không |
+| Team owner | Có | Trong team | Trong team | Tùy ngưỡng/quy trình | Không mặc định | Không |
+| Platform operator | Có | Theo nhiệm vụ | Theo phạm vi hỗ trợ | Qua workflow kiểm soát | Khi cần và được cấp | Qua runbook đặc quyền |
+| Security/auditor | Có phạm vi | Thường không cần | Có theo quyền audit | Không tự động | Chỉ khi được cấp | Thường không |
+| IaC runner identity | API hạn chế | Không phải người dùng | Dùng plan nội bộ | Quyền thực thi theo scope | Đúng state cần xử lý | Không mặc định |
+| Break-glass identity | Theo incident | Theo kiểm soát khẩn cấp | Theo incident | Chỉ trong thời hạn có lý do | Có thể được cấp tạm | Có thể, với audit và xác nhận |
+
+Ma trận là **mẫu thiết kế**, không phải chính sách chung áp dụng cho mọi tổ chức. Điểm cốt lõi là quyền phải bám **principal, action, resource, environment và ngữ cảnh** thay vì gắn một vai trò `admin` rộng cho mọi trường hợp.
+
+### Năm lớp quyền truy cập khác nhau
+
+1. **Product API authorization:** developer nào được tạo/sửa/xóa tài nguyên nào thông qua self-service.
+2. **State backend permission:** runner nào được đọc/ghi/list state và dùng lock cho key nào.
+3. **Artifact permission:** ai được xem raw plan, JSON plan, logs, snapshots và các bản backup.
+4. **Provider permission:** cloud account/region/resource nào runner được phép tạo, sửa, xóa.
+5. **Emergency operations:** ai được mở khóa, phục hồi state, import hoặc thay ownership khi xảy ra sự cố.
+
+Một principal có quyền trên lớp 1 không tự có quyền trên lớp 2–5. Cũng không được suy ra rằng quyền provider rộng có thể bỏ qua yêu cầu phê duyệt trong control plane.
+
+## 11. Identity và credential cho IaC runner
+
+Lý tưởng là mỗi execution sử dụng **danh tính automation ngắn hạn theo trust boundary**, ví dụ một identity federation flow từ CI/runner đã được xác thực tới cloud provider. Đây là nguyên tắc thiết kế, không có nghĩa mọi nhà cung cấp đều cung cấp cùng một cơ chế.
+
+### Runner nên biết gì?
+
+Một execution request tin cậy có thể gồm:
+
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: IaCExecution
+metadata:
+  operationId: op-invoice-staging-184
+spec:
+  serviceRef: service://billing/invoice-api
+  environment: staging
+  stateRef: state://billing/staging/invoice-api/storage
+  implementationRef: module://platform/object-store/v3.2.1
+  planRef: artifact://restricted/plans/plan-184
+  authorizationRef: approval://op-invoice-staging-184
+  requestedAction: apply
+~~~
+
+Dữ liệu trên phải được tạo và ký/ủy quyền bởi **control plane đáng tin cậy**; không nhận nguyên vẹn từ client rồi cho runner sử dụng quyền admin. Runner tra thông tin từ registry, xác thực approval, kiểm tra policy và chỉ sau đó lấy credentials đúng phạm vi.
+
+Cần bảo đảm:
+
+- Không lưu access key cloud lâu dài trong Git hoặc artifact.
+- Principal cấp phát có tuổi thọ phù hợp và không được dùng lại ngoài operation.
+- Phân vùng tài khoản/project/tenant để tránh một runner staging có thể thay production.
+- Giới hạn quyền state backend theo key/prefix và hành động; bảo vệ riêng quyền xóa backup/version.
+- Không đưa token vào biến môi trường được in ra logs hoặc crash reports.
+- Dùng network egress và executor isolation phù hợp để giảm khả năng lạm dụng credential.
+- Theo dõi phiên bản runner, module và provider plugin để truy vết hành vi.
+
+### Trust boundary giữa service request và cloud authority
+
+Một nguy cơ **confused deputy** xảy ra khi developer của team A dùng platform controller có cloud permission mạnh để thao tác tài nguyên team B. Để ngăn, cần xác thực service ownership và tài nguyên đích **trước** khi runner nhận quyền. `ownerTeam` trong YAML do client gửi không phải bằng chứng quyền.
+
+Với shared infrastructure như VPC gateway, developer nên yêu cầu một **capability** được quản lý, không được phép truyền tùy ý ID để sửa shared resource nếu hợp đồng không ủy quyền hành động đó.
+
+## 12. Quyền đối với state backend và quản trị khóa
+
+Bảo vệ state gồm cả **data-plane access** lẫn **management-plane access**.
+
+### Mẫu phân quyền
+
+| Hành động | Đối tượng hợp lệ thông thường | Kiểm soát bổ sung |
+|---|---|---|
+| Read current state | Runner xử lý đúng state và một số operator được ủy quyền | Scope theo state key, audit |
+| Write current state | Runner apply có lock và approval | Concurrency, versioning, backup |
+| Acquire/release lock | IaC runner qua backend hỗ trợ | Lock timeout, ownership, telemetry |
+| List state keys | Công cụ vận hành cần inventory | Không cấp rộng vì có thể lộ topology |
+| Read old versions/backup | Operator phục hồi hoặc auditor theo yêu cầu | Quyền tách biệt, log truy cập |
+| Delete state/version | Quy trình thu hồi được phê duyệt | Xác nhận retention, protection |
+| Force-unlock | Operator sự cố đã xác minh lock kẹt | Incident ID, double-check, audit |
+| Change backend encryption/permissions | Platform security/infra operator | Change review, test khả năng phục hồi |
+
+Tránh cấp cùng một identity cả quyền apply production, xóa state version history và thay chính sách khóa mã hóa nếu không có lý do bắt buộc. Tách trách nhiệm giúp giảm nguy cơ khi pipeline hoặc người dùng bị xâm nhập.
+
+### Mã hóa không thay thế phân quyền
+
+Mã hóa at rest, TLS và key management bảo vệ một số đường tấn công, nhưng người có quyền hợp lệ đọc state qua API có thể vẫn nhận dữ liệu đã giải mã. Cần kiểm soát cả **ai được đọc, ở đâu, dùng cho mục đích gì và khi nào quyền hết hạn**.
+
+Bản snapshot hoặc replica state ở vùng khác có thể chịu yêu cầu residency và retention tương tự bản chính. Không sao lưu state chứa dữ liệu nhạy cảm sang vị trí không được phép chỉ vì tiện khôi phục.
+
+## 13. Khóa kẹt, sự cố runner và quy trình phục hồi an toàn
+
+Một apply có thể dừng bất thường: runner bị kill, kết nối tới backend mất, provider timeout hoặc nền tảng cấp phát nhận 202 nhưng chưa trả kết quả cuối. Khi đó có thể xuất hiện **lock còn tồn tại** hoặc state chưa phản ánh đầy đủ resource đã tạo.
+
+Phải phân biệt ít nhất bốn tình huống:
+
+| Tình huống | Dấu hiệu | Hành động đúng |
+|---|---|---|
+| Operation khác vẫn chạy | Runner heartbeat và provider activity còn hợp lệ | Xếp hàng/chờ, không force-unlock |
+| Runner chết nhưng lock còn | Không có worker đang chạy, lock metadata thuộc operation cũ | Xác minh độc lập rồi mới cân nhắc unlock |
+| Backend lỗi kết nối | Không xác định được lock/state hiện tại | Chặn writer mới, phục hồi backend/độ quan sát |
+| Apply tạo một phần resource rồi lỗi | Một số tài nguyên thực đã tồn tại, state có thể thiếu/sai | Reconcile provider, bảo vệ dữ liệu, sửa trạng thái có kiểm soát |
+
+### Runbook mở khóa bị kẹt
+
+1. **Đóng băng operation liên quan:** tránh workflow tự retry hoặc worker khác cùng apply.
+2. **Xác minh lock owner:** lock ID, state key, operation ID, runner, timestamp và heartbeat.
+3. **Kiểm tra hoạt động thật:** process/job, IaC run logs, provider operations và công cụ cấp phát bất đồng bộ.
+4. **Xác nhận không còn writer hợp lệ:** không dựa duy nhất vào “chờ đủ lâu”; có thể job chạy mà heartbeat lỗi.
+5. **Đánh giá state và tài nguyên:** phiên bản state mới nhất, thay đổi một phần, backup trước thao tác.
+6. **Phê duyệt hành động đặc quyền:** theo môi trường, mức rủi ro và quyền break-glass.
+7. **Chỉ thực hiện unlock khi đủ bằng chứng:** ghi incident, operator, state key và lock ID.
+8. **Refresh/reconcile sau unlock:** tạo plan mới, kiểm tra drift và resource đã cấp phát một phần.
+9. **Khôi phục workflow bình thường:** theo dõi apply đầu tiên và cập nhật catalog/status.
+10. **Rút kinh nghiệm:** nguyên nhân lock kẹt, TTL/heartbeat/backend và cách ngăn lặp lại.
+
+Terraform có lệnh `terraform force-unlock LOCK_ID` để can thiệp khóa trong các tình huống phù hợp. **Đây không phải lệnh xử lý tự động cho lỗi “state locked”**: chỉ dùng khi đã chứng minh khóa bị bỏ lại và không còn thao tác ghi hợp lệ. Mở khóa đang được writer sử dụng có thể làm mất bảo đảm an toàn của state.
+
+Không khuyến khích đặt TTL cực ngắn cho state lock chỉ để tự giải phóng: một apply dài có thể bị coi nhầm là hết hạn, khiến worker thứ hai bắt đầu khi worker thứ nhất vẫn đang hoạt động. Nếu dùng lease, cần heartbeat/fencing và bảo đảm phù hợp với semantics của backend.
+
+### Trường hợp trạng thái không phản ánh kết quả thực
+
+Nếu provider đã tạo resource nhưng runner mất kết nối trước khi ghi state, việc chạy lại `create` thiếu cơ chế đối soát có thể tạo trùng tài nguyên hoặc lỗi conflict. Workload cần tham chiếu theo **stable resource ID** và có khả năng tra cứu thực tế, xử lý import/adoption theo runbook, sau đó mới tiếp tục apply.
+
+**Không xóa tài nguyên vật lý chỉ để khiến state “sạch”** nếu tài nguyên đã chứa dữ liệu, có consumer hoặc chịu retention. Quy trình phục hồi phải tuân theo hợp đồng sản phẩm và quyền sở hữu dữ liệu.
+
+## 14. Drift: state có thể nhất quán nhưng tài nguyên vẫn sai
+
+**Drift** xuất hiện khi trạng thái thực khác desired configuration hoặc recorded state, ví dụ:
+
+- Operator sửa firewall trực tiếp để xử lý sự cố.
+- Một user xóa bucket ngoài IaC.
+- Autoscaler đổi replica theo runtime behavior đã được cho phép.
+- Controller hoặc managed service tự điều chỉnh thuộc tính do nó sở hữu.
+- Provider trả các thuộc tính mới sau nâng cấp phiên bản.
+
+Không phải mọi sai khác đều là **drift cần tự động sửa**. Cần phân biệt field platform-owned, runtime-generated và field được phép operator thay trong emergency.
+
+### Các kỹ thuật đối soát
+
+| Cơ chế | Khả năng | Giới hạn |
+|---|---|---|
+| Terraform plan có refresh theo ngữ nghĩa công cụ | So sánh recorded state và remote objects theo provider | Chỉ trong scope quản lý; không kiểm tra mọi policy ứng dụng |
+| Plan refresh-only | Xem khác biệt của state cần đồng bộ theo observed remote state | Chỉ xem bằng plan chưa tự sửa config hoặc an toàn hóa drift |
+| Cloud inventory/compliance scan | Phát hiện policy sai hoặc resource ngoài quản lý | Cần mapping ownership và lọc false positive |
+| Runtime controller reconciliation | Giữ desired state của các object thuộc controller | Có thể tranh chấp nếu nhiều controller cùng sở hữu field |
+| Catalog/inventory resync | Đồng bộ resource references, owner và trạng thái | Không tự đảm bảo provider policy được sửa |
+
+**Plan refresh-only** và hành động áp dụng refresh-only có ý nghĩa khác nhau: chỉ xem plan không phải đã cập nhật state; áp dụng cập nhật state cần được kiểm soát vì có thể ảnh hưởng các bước tiếp theo.
+
+Khi phát hiện drift bảo mật như bucket trở thành public, IDP có thể kích hoạt một đường xử lý ưu tiên cao; nhưng vẫn phải cân nhắc thao tác khẩn cấp hợp lệ, quyền ownership và sự ổn định của control plane để tránh hai hệ thống sửa qua lại.
+
+### Gắn drift với service catalog
+
+Một cảnh báo `NETWORK_POLICY_DRIFT` cần liên kết được tới **resourceRef**, **serviceRef**, owner, environment, runbook và operation gần nhất. Nếu không có quan hệ này, đội vận hành rất khó tìm người chịu trách nhiệm hoặc biết có thể tự reconcile không.
+
+## 15. Quản lý vòng đời state: backup, nâng cấp, migration và thu hồi
+
+State là dữ liệu vận hành cần vòng đời rõ ràng, không phải tệp tạm có thể tạo lại tùy ý.
+
+### Backup và versioning
+
+- Tạo backup/version theo cơ chế backend hoặc dịch vụ state quản lý, có mã hóa và quyền phù hợp.
+- Kiểm tra khả năng **phục hồi thực tế** trên môi trường cô lập khi có thể; backup tồn tại không chứng minh restore thành công.
+- Giữ metadata version, operation liên quan, thời điểm, owner và policy retention.
+- Ngăn người chạy IaC thông thường xóa toàn bộ phiên bản state hoặc chỉnh chính sách backup.
+- Theo dõi sai khác giữa state backup và tài nguyên thực trước khi phục hồi.
+
+**Restore state cũ không tương đương rollback hạ tầng.** Nếu cloud đã tạo/xóa tài nguyên sau bản sao lưu, phục hồi state cũ có thể khiến IaC nhầm tưởng resource còn tồn tại hoặc ownership sai, dẫn đến plan nguy hiểm. Phải kiểm tra và reconcile sau restore.
+
+### Thay đổi địa chỉ resource trong code
+
+Khi refactor module, có thể đổi địa chỉ logic của một resource mà không cần tạo lại physical resource. Terraform hỗ trợ những cơ chế quản lý state và refactor nhất định, ví dụ moved blocks hoặc các lệnh state chuyên dụng tùy trường hợp.
+
+Bản chất an toàn là **chuyển mapping logical address** có chủ đích và xác minh plan, thay vì để IaC hiểu việc đổi tên như xóa tài nguyên cũ rồi tạo mới. Cần ghi lại lịch sử để service catalog và resource references không mất quan hệ.
+
+### Import/adoption resource có sẵn
+
+Nếu một resource được tạo thủ công hoặc bởi hệ thống khác và sau đó cần đưa vào IaC:
+
+1. Xác nhận owner, quyền truy cập, dữ liệu và trạng thái compliance.
+2. Xác nhận **không có controller/state khác đang quản lý cùng thuộc tính**.
+3. Chuẩn bị cấu hình mô tả tài nguyên và resource address đúng.
+4. Import/adopt theo công cụ và phiên bản triển khai.
+5. Tạo plan kiểm tra; không vội apply nếu xuất hiện replace/delete ngoài dự tính.
+6. Gắn logical resourceRef, service/environment/owner và audit.
+7. Chuyển trách nhiệm vận hành rõ ràng sang nguồn desired state mới.
+
+**Import không tự động chứng minh tài nguyên đáp ứng policy**, cũng không tự bảo vệ dữ liệu. Mọi bước adoption cần kiểm tra trạng thái thực và ngữ nghĩa của hợp đồng cấp phát.
+
+### State migration giữa backend hoặc phân vùng
+
+Ví dụ, nhóm platform muốn chuyển state từ backend cũ sang dịch vụ state được quản lý mới:
+
+- Chặn writer và chốt phạm vi migration.
+- Kiểm tra snapshot, khả năng rollback và quyền của hai backend.
+- Bảo toàn state lineage/serial hoặc cơ chế tương đương khi công cụ hỗ trợ.
+- Di chuyển theo quy trình của công cụ/backend, không thao tác trực tiếp vào file state tùy tiện.
+- Tạo plan xác nhận không xuất hiện thay đổi resource ngoài ý muốn.
+- Chuyển runner credentials, khóa và đường dẫn state mới cùng lúc.
+- Cập nhật mapping registry, operation metadata, runbook và audit.
+- Thu hồi quyền backend cũ sau thời gian kiểm chứng phù hợp.
+
+Không nên cho phép hai backend cùng nhận ghi như hai nguồn sự thật trong thời gian chuyển đổi trừ khi có thiết kế đồng bộ chính thức với các bảo đảm rõ ràng.
+
+### Xóa state và xóa tài nguyên là hai hành động khác nhau
+
+- **Xóa Terraform state entry:** công cụ có thể ngừng quản lý resource trong state; resource vật lý có thể vẫn tồn tại.
+- **Destroy resource qua IaC:** workflow yêu cầu xóa tài nguyên thực theo plan, subject to policy.
+- **Xóa state object/backend key:** có thể làm mất khả năng quản lý và phục hồi, nhưng không trực tiếp xóa toàn bộ resource cloud.
+- **Xóa môi trường trong IDP:** phải áp dụng lifecycle contract, retention, revocation, inventory và catalog cleanup.
+
+Không dùng thao tác xóa state như lối tắt để làm biến mất một resource mồ côi khỏi dashboard. Cần đối soát trước khi thu hồi quyền hoặc dữ liệu.
+
+## 16. Thiết kế giao diện self-service khi operation đang chờ khóa
+
+Developer thường không cần hiểu từng chi tiết state backend, nhưng cần biết yêu cầu của mình **đang ở đâu, có bị từ chối không và có thể làm gì tiếp**.
+
+Một operation có thể có các trạng thái:
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> Requested
+    Requested --> Validating
+    Validating --> Rejected: Sai schema, quyền hoặc policy
+    Validating --> Queued: Hợp lệ
+    Queued --> WaitingForLock: Scope đang bận
+    Queued --> Planning: Lấy được quyền xử lý
+    WaitingForLock --> Planning: Đến lượt, kiểm tra lại state
+    WaitingForLock --> Cancelled: Hủy yêu cầu chưa apply
+    Planning --> AwaitingApproval: Cần duyệt plan
+    Planning --> Applying: Được tự động duyệt
+    AwaitingApproval --> Applying: Duyệt plan hợp lệ
+    AwaitingApproval --> Rejected: Không được duyệt
+    AwaitingApproval --> Expired: Plan hết hiệu lực
+    Applying --> Verifying: Backend hoàn thành thao tác
+    Applying --> RecoveryRequired: Apply lỗi hoặc không rõ kết quả
+    Verifying --> Ready: Conditions đạt
+    Verifying --> Degraded: Chưa đạt conditions
+    RecoveryRequired --> Planning: Đối soát xong, retry an toàn
+    RecoveryRequired --> Failed: Không thể tự phục hồi
+    Ready --> [*]
+    Rejected --> [*]
+    Failed --> [*]
+    Expired --> [*]
+    Cancelled --> [*]
+~~~
+
+Nếu backend trả **lock contention**, API không nên báo chung “Terraform failed” rồi yêu cầu developer bấm Create liên tục. Có thể hiển thị:
+
+> **Đang chờ thao tác hạ tầng:** Môi trường invoice-api/staging hiện có một operation khác đang cập nhật. Yêu cầu của bạn đã được ghi nhận và sẽ được lập kế hoạch lại trên trạng thái mới khi đến lượt.  
+> **Operation ID:** op-invoice-staging-184  
+> **Hành động:** Xem chi tiết, hủy yêu cầu chưa thực thi hoặc liên hệ platform support nếu vượt ngưỡng chờ.
+
+Không nên công bố tên cá nhân, secrets hoặc chi tiết state của team khác trong thông báo. Nếu operation bị kẹt, đưa ra escalation đúng runbook thay vì cung cấp nút “Force unlock” cho mọi developer.
+
+### Concurrency và idempotency trong API
+
+Hai request giống nhau do retry không nên tạo hai operation tự cấp bucket trùng. API có thể sử dụng idempotency key, stable resourceRef và nguyên tắc `upsert desired state`. Cần định nghĩa rõ thời hạn idempotency key, payload phải khớp với key hay không và cách client truy vấn operation trước đó.
+
+Operation mới chỉ được tiến hành khi **request revision** hiện tại còn phù hợp; hàng đợi chờ khóa không được tự động dùng một yêu cầu đã bị thay thế bởi revision khác.
+
+## 17. Vận hành lock và state như một dịch vụ nền tảng
+
+State backend, IaC runner và lock manager cần có owner, tài liệu, dashboard, cảnh báo và công cụ điều tra có phân quyền.
+
+### Log và audit cần nối được các danh tính
+
+Một yêu cầu `apply` nên có liên kết:
+
+~~~text
+serviceRef
+  -> environmentRef
+  -> requestedBy
+  -> operationId
+  -> requestRevision / contractVersion
+  -> stateRef / stateVersion
+  -> lockId / runnerId
+  -> planDigest / approvalRef
+  -> implementationVersion
+  -> provider operations
+  -> observed resourceRefs / conditions
+  -> catalog update
+~~~
+
+Đối với một operation gặp sự cố, đội platform phải trả lời được:
+
+- Ai tạo request và họ có quyền gì lúc tạo?
+- State key nào được sử dụng; lock do ai giữ; còn hoạt động hay đã mất heartbeat?
+- IaC module/provider version nào đang chạy?
+- Plan nào được phê duyệt; state đã đổi trước apply không?
+- Tài nguyên nào thực sự được tạo, thay đổi, xóa hay còn tồn tại?
+- Cần retry, import, migrate, rollback hay khôi phục dữ liệu?
+- Catalog và quyền workload đang phản ánh trạng thái nào?
+
+Cần kiểm tra **nhật ký không chứa credentials và raw state**. Đôi khi log debug của provider có thể làm lộ dữ liệu nhạy cảm; không bật debug toàn cục cho môi trường production nếu không có kiểm soát.
+
+### SLO và chỉ số
+
+| Chỉ số | Định nghĩa | Tác dụng |
+|---|---|---|
+| **Lock wait p50/p95** | Thời gian từ khi operation hợp lệ chờ đến lúc có lock/slot | Tìm hotspot state quá lớn hoặc runner thiếu capacity |
+| **Lock contention rate** | Tỷ lệ operation phải chờ vì state/resource đang bận | Đánh giá partition và scheduling |
+| **Stale lock incidents** | Số sự cố cần điều tra khóa bị bỏ lại | Cải thiện worker lifecycle và backend |
+| **State backend availability** | Khả năng đọc/ghi/lock theo SLO đã đặt | Đo độ tin cậy control plane |
+| **Plan stale rate** | Tỷ lệ plan không thể apply do state/request đổi | Cải thiện workflow và approval latency |
+| **State recovery time** | Thời gian từ phát hiện lỗi đến khôi phục hoạt động an toàn | Đánh giá runbook và backup |
+| **IaC operation success rate** | Tỷ lệ operation hợp lệ hoàn thành và verify | Phân biệt lỗi provider/policy/lock |
+| **Unauthorized access attempts** | Số lần truy cập state/plan vượt quyền bị chặn | Theo dõi guardrails và điều tra |
+| **Secret exposure findings** | Số lần phát hiện raw secret trong state artifacts/logs | Cải thiện credential design và log filtering |
+| **Developer time to Ready** | Từ yêu cầu được chấp nhận đến khi tài nguyên usable | Đo hiệu quả end-to-end của self-service |
+| **Orphan/unmanaged resource count** | Resource cloud không có owner/state mapping hợp lệ | Cải thiện inventory, import và cleanup |
+| **Developer satisfaction** | Mức dễ hiểu trạng thái chờ khóa, lỗi và đường hỗ trợ | Chất lượng sản phẩm nội bộ |
+
+**Đừng tối ưu lock wait bằng cách tắt lock.** Nếu contention cao, trước hết xem lại state scope, thời gian chạy plan/apply, số operation không cần thiết, cách xếp hàng và mức độ phụ thuộc shared resource.
+
+Một mục tiêu nội bộ như “95% thao tác dev chuẩn hoàn tất chờ khóa trong hai phút” là **ví dụ về cách đặt SLO**, không phải mức chuẩn cho mọi IDP. SLO thực tế nên dựa trên loại tài nguyên, kết quả đo và nhu cầu người dùng.
+
+## 18. Sự cố minh họa: runner chết sau khi tạo bucket
+
+Giả sử IDP xử lý `operationId=op-2981` để tạo bucket cho `invoice-api/staging`. Workflow dùng state riêng cho storage và module IaC đã được duyệt.
+
+### Dòng thời gian
+
+~~~text
+10:00  API nhận request, xác nhận quyền team billing.
+10:01  Runner A lấy operation lock và state lock.
+10:02  IaC plan: create một object storage private.
+10:03  Policy cho phép, runner bắt đầu apply.
+10:04  Cloud provider báo bucket được tạo thành công.
+10:04  Runner A mất kết nối trước khi xác nhận ghi state.
+10:05  Operation chuyển RecoveryRequired.
+10:06  Developer gửi lại request do thấy timeout.
+10:06  API nhận diện cùng resourceRef/idempotency scope, không tạo mới.
+10:07  Runner B không tự force-unlock; điều tra operation và state.
+10:10  Operator xác minh runner A đã dừng, backend đã ổn định.
+10:12  Kiểm tra resource vật lý, metadata owner và tình trạng state.
+10:14  Phục hồi mapping/state theo runbook, tạo plan mới.
+10:17  Verify bucket private, encryption và access binding.
+10:18  Inventory/catalog cập nhật Ready, operation kết thúc.
+~~~
+
+Các thời điểm chỉ là **tình huống học tập**, không phải cam kết độ trễ của Terraform hoặc cloud provider.
+
+### Những lựa chọn sai và hậu quả
+
+**Cách sai 1: tắt lock rồi chạy apply lại.** Nếu runner A thực ra vẫn hoạt động hoặc đã ghi state nhưng thông báo chậm, hai writer có thể tranh nhau và gây hỏng logic quản lý.
+
+**Cách sai 2: xóa bucket vừa tạo để bắt đầu lại.** Bucket có thể đã nhận dữ liệu hoặc có quyền phụ thuộc. Xóa chỉ để làm hệ thống có vẻ “sạch” có thể phá hợp đồng và mất dữ liệu.
+
+**Cách sai 3: sửa state bằng tay theo tên đoán được.** Dễ gắn nhầm resource/owner và gây thay đổi nguy hiểm ở apply sau.
+
+**Cách sai 4: đánh dấu operation Ready vì cloud API trả Created.** Binding workload chưa được kiểm chứng, catalog chưa có resourceRef và policy có thể chưa hiệu lực.
+
+### Hướng khôi phục đúng
+
+- Khóa luồng nhận write mới cho state/resource liên quan, xác minh trạng thái runner.
+- Dựa trên operation ID, stable resourceRef và provider observations để xác định resource đã có.
+- Chụp/kiểm tra bản state hiện tại và backup theo quyền thích hợp.
+- Nếu state thiếu mapping, thực hiện import/adoption theo công cụ/runbook; nếu state đã có, tránh nhập trùng.
+- Tạo plan mới và xác nhận không xuất hiện replace/delete ngoài ý muốn.
+- Verify security baseline, quyền runtime, outputs và catalog relationships.
+- Ghi nguyên nhân, điều kiện giải phóng lock, hành động khôi phục và bằng chứng Ready.
+
+Mục tiêu là **khôi phục tính đúng đắn của state, provider và catalog**, chứ không chỉ khiến command kế tiếp trả exit code 0.
+
+## 19. Kiểm thử về state, lock và quyền truy cập
+
+Nên kiểm thử cả đường thành công lẫn điều kiện tranh chấp. Một số kiểm thử có thể thực hiện bằng unit/contract tests; những kiểm tra về quyền cloud và state locking thực cần chạy trên môi trường thử nghiệm được kiểm soát.
+
+### Ma trận kiểm thử
+
+| Kịch bản | Kết quả mong muốn |
+|---|---|
+| Hai apply cùng state | Chỉ một writer hợp lệ ở thời điểm backend khóa; operation khác đợi/bị từ chối phù hợp |
+| Hai operation độc lập | Chạy song song nếu không đụng state, resource hoặc quota shared |
+| Plan được duyệt nhưng state thay đổi | Apply chặn stale plan, yêu cầu preview lại |
+| Runner crash sau khi provider tạo resource | Retry không tạo resource trùng; recovery theo stable ID |
+| Lock còn nhưng job vẫn chạy | Không force-unlock |
+| Lock kẹt sau crash | Runbook kiểm tra, quyền đặc biệt và audit hoạt động |
+| Developer cố đọc raw state production | Backend/API từ chối theo RBAC |
+| Developer sửa trường stateRef trong request | Không truy cập state ngoài phạm vi service được xác thực |
+| Runner staging dùng identity production | Bị chặn bởi trust/policy boundary |
+| Raw state chứa secret | State/backup được bảo vệ; log, portal, PR không lộ |
+| Restore state version cũ | Có đối soát tài nguyên thực và tránh replace/delete bất ngờ |
+| Import resource có owner khác | Bị chặn hoặc chuyển luồng approval/transfer ownership |
+| IaC module đổi address của resource | Plan thể hiện refactor/migration đúng hợp đồng |
+| Direct console change tạo drift | Phát hiện và xử lý theo field ownership |
+| State backend outage | Operation giữ trạng thái có thể phục hồi, không apply bằng local state ngẫu nhiên |
+| Xóa environment có retention | State và catalog phản ánh resource dữ liệu còn giữ; access bindings được xử lý |
+| Nhiều request retry cùng idempotency key | Không tạo nhiều resource/operation không mong muốn |
+| Catalog hiển thị trạng thái cũ | Operation/inventory và version giúp người dùng nhận biết độ trễ đồng bộ |
+
+### Những bất biến cần chứng minh
+
+1. **Một state quản lý không có hai writer không phối hợp** trong cùng thời điểm.
+2. **Không một developer thông thường nào nhận raw state/plan chứa bí mật** chỉ vì có quyền xem resource trong catalog.
+3. **Không apply kế hoạch có nội dung khác kế hoạch đã được duyệt** khi policy yêu cầu approval.
+4. **Mọi IaC operation có owner, stateRef, requestRevision và audit trace**.
+5. **Mỗi resource có nguồn desired state chính thức**, không bị hai state/công cụ cùng quản lý ngoài thiết kế.
+6. **Không force-unlock khi chưa xác minh writer đã dừng**.
+7. **Không sử dụng state restore như rollback hạ tầng mù quáng**.
+8. **Sau failure, retry và reconcile không xóa dữ liệu ngoài policy**.
+9. **Chỉ công bố Ready khi tài nguyên và điều kiện kết nối/quyền liên quan đã được xác minh**.
+10. **Đường self-service không cung cấp khả năng bypass backend access policy**.
+
+Các bất biến là nền tảng để xây test suite, runbook và điều kiện chấp nhận trước khi đưa provisioning capability vào production.
+
+## 20. Bài tập thực hành: thiết kế lại một pipeline IaC dùng chung state
+
+Một IDP đang dùng **một state backend key cho toàn bộ tài nguyên staging của năm team**. Các pipeline có thể được kích hoạt từ portal, GitOps và máy vận hành. Tất cả runner cùng dùng một cloud credential có quyền rộng. Đôi khi apply bị lỗi `state locked`, engineer thường chạy `force-unlock` ngay để thông pipeline.
+
+Một sự cố đã xảy ra: runner A đã cấp bucket, mất kết nối trước khi hoàn thành; runner B được chạy ngay sau khi unlock và plan cho thấy bucket cần tạo lại. Một số developer cũng có thể tải raw state để xem endpoint.
+
+### Nhiệm vụ
+
+Hãy đề xuất thiết kế mới, trả lời:
+
+1. **State partition:** nên tách theo team/service/environment hoặc shared capability như thế nào? Tài nguyên dùng chung nên có owner nào?
+2. **Locking:** cần state lock và operation queue ở những scope nào? Khi nào được xử lý song song?
+3. **Authorization:** ai có quyền request, plan, apply, read state, restore và force-unlock?
+4. **Identity:** runner lấy cloud credential ngắn hạn đúng scope ra sao? Làm sao chặn staging sửa production?
+5. **Recovery:** khi runner chết sau khi tạo bucket, phải kiểm tra những bằng chứng nào trước retry?
+6. **Catalog:** developer lấy endpoint/resourceRef qua đâu để không cần đọc state?
+7. **Plan integrity:** nếu state đổi trong lúc chờ approval, IDP nên hành động thế nào?
+8. **Metrics:** những chỉ số nào chứng minh mô hình mới vừa an toàn vừa cải thiện thời gian tự phục vụ?
+
+### Gợi ý lời giải
+
+**State partition:** tách state theo ranh giới ownership và vòng đời, chẳng hạn từng service/environment với shared network do platform team quản lý riêng. Tránh sao chép cùng một gateway vào nhiều state.
+
+**Khóa:** remote backend hỗ trợ locking theo state; workflow queue/lock theo resource/environment; dependency graph điều phối các thay đổi chạm shared resources. Lock contention dẫn tới WaitingForLock, không phải nút force-unlock trong portal.
+
+**Quyền:** developer dùng API có RBAC; runner được cấp quyền theo state key và provider scope; chỉ operator được ủy quyền qua runbook mới đọc raw state hoặc xử lý force-unlock. Secret/plan artifacts được quản lý riêng.
+
+**Recovery:** xác minh runner A đã dừng, kiểm tra lock, state version, provider resource, owner tags, operation ID và backup; reconcile/import nếu cần. Không tự tạo lại hoặc xóa resource để xóa lỗi.
+
+**Catalog và DX:** platform xuất typed resource references, connection references, conditions và runbook; developer có thể xem tiến trình và kết quả mà không có quyền raw state. Ghi nhận thời gian chờ khóa, stale plans, partial failures, phục hồi và time-to-Ready.
+
+## 21. Checklist nghiệm thu cho năng lực state, locking và access control
+
+- [ ] Service catalog và self-service API định nghĩa rõ owner, environment, resourceRef và operation ID.
+- [ ] Mỗi provisioning capability có quy tắc chọn state backend/state key theo ranh giới ownership và vòng đời.
+- [ ] Remote state có tính bền vững, mã hóa, versioning/backup và cơ chế khôi phục đã được kiểm tra.
+- [ ] State backend được kiểm tra thực tế về khả năng locking; không giả định mọi backend hỗ trợ giống nhau.
+- [ ] Workflow có operation queue/lock tương ứng với các thay đổi xung đột.
+- [ ] IaC state lock và resource ownership guardrail được quản lý ở đúng scope.
+- [ ] Không tự động tắt locking để né contention; lock errors có trạng thái và hướng xử lý rõ.
+- [ ] Có runbook stale-lock xác minh writer, state và tài nguyên trước force-unlock.
+- [ ] StateRef, stable resourceRef và catalog relationships cho phép truy vết tài nguyên sau sự cố.
+- [ ] Request identity được xác thực và có RBAC/ABAC theo team/resource/environment.
+- [ ] Quyền đọc/ghi state, dùng provider, xem artifact, phục hồi và break-glass được tách phù hợp.
+- [ ] IaC runner dùng credential có phạm vi và thời hạn tối thiểu; không phát tán token vào log.
+- [ ] State, saved plan, JSON plan, snapshots và backups có ACL/retention theo mức dữ liệu nhạy cảm.
+- [ ] Plan/approval có digest, request revision, state context và điều kiện hết hiệu lực.
+- [ ] Apply không chạy một plan khác plan đã duyệt khi có yêu cầu review.
+- [ ] Lock bị giải phóng đúng sau operation; khi crash có cơ chế retry/recovery có kiểm soát.
+- [ ] Drift và resource ngoài IaC được phát hiện qua inventory/compliance với owner rõ ràng.
+- [ ] Import, refactor, state migration và restore đều có plan kiểm tra và runbook phù hợp.
+- [ ] Delete state, destroy resource và delete environment được phân biệt về quyền và hậu quả.
+- [ ] Dữ liệu/backup có retention không bị xóa chỉ để dọn state.
+- [ ] Portal/API/CLI/GitOps hiển thị operation state, WaitingForLock, policy errors và outputs an toàn nhất quán.
+- [ ] Contract/integration/security/failure-injection tests chứng minh concurrency và quyền thực tế.
+- [ ] Có dashboard, audit, alert và metric về contention, stale plans, recovery, backend availability, time to Ready.
+- [ ] Platform team là owner vận hành state backend, runner và locking; kênh escalation được công bố.
+
+### Kết luận
+
+**Quản lý trạng thái IaC, khóa thao tác và quyền truy cập** là nền tảng của khả năng cấp phát hạ tầng an toàn trong Internal Developer Platform. State cho công cụ biết tài nguyên đang được quản lý như thế nào; locking phối hợp những thao tác có thể xung đột; authorization giới hạn ai được xem, thay đổi hay phục hồi dữ liệu có quyền lực lớn đối với hạ tầng.
+
+Một IDP vận hành như sản phẩm nội bộ phải cung cấp **quy trình cấp phát có thể dự đoán và quan sát được**, từ yêu cầu qua plan, approval, apply đến verify và catalog. Khi state được phân vùng hợp lý, khóa đúng phạm vi, plan gắn với phiên bản đã duyệt, quyền runner được giới hạn và recovery có bằng chứng, developer có thể tự phục vụ mà không phải trực tiếp xử lý state hoặc giữ đặc quyền cloud rộng.

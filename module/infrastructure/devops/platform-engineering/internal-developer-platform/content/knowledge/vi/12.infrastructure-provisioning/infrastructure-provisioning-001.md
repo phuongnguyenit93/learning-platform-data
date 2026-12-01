@@ -1,238 +1,468 @@
 # Cung cấp khả năng yêu cầu compute, mạng và lưu trữ theo hợp đồng nền tảng
 
-Trong module `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, Internal Developer Platform (IDP) được xem là một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Một phần quan trọng của sản phẩm đó là khả năng yêu cầu năng lực tính toán (compute), mạng và lưu trữ bằng một hợp đồng nền tảng rõ ràng. Lập trình viên mô tả nhu cầu của dịch vụ; nền tảng kiểm tra yêu cầu, áp dụng chính sách, cấp phát tài nguyên qua các hệ thống hạ tầng và trả lại thông tin để dịch vụ sử dụng.
+> **Chương:** Cấp phát hạ tầng  
+> **Phạm vi:** Internal Developer Platform (IDP) — thiết kế khả năng tự phục vụ tài nguyên hạ tầng bằng các hợp đồng có phiên bản, được kiểm soát và có thể vận hành.
 
-Chương **Cấp phát hạ tầng** tập trung vào cách biến yêu cầu tài nguyên thành một giao diện self-service có thể dự đoán, kiểm soát và vận hành được. Mục tiêu không phải là để mỗi nhóm tự học cách gọi từng API của nhà cung cấp cloud hay tự cấu hình từng cụm máy chủ. Mục tiêu là cung cấp một tập hợp năng lực đã được chuẩn hóa, có giới hạn và có vòng đời rõ ràng.
+## 1. Vấn đề cần giải quyết
 
-## Vì sao cần hợp đồng nền tảng?
+Một nhóm phát triển muốn đưa dịch vụ **invoice-api** vào môi trường thử nghiệm. Dịch vụ cần hai bản sao chạy liên tục, chỉ nhận yêu cầu từ một dịch vụ nội bộ, gọi được một API khác và lưu hóa đơn vào kho đối tượng riêng tư. Nếu lập trình viên phải mở nhiều ticket, hỏi tên subnet, tự chọn loại máy, cấu hình IAM và chờ người vận hành tạo bucket, quá trình cung cấp dịch vụ sẽ phụ thuộc vào kiến thức hạ tầng và lịch làm việc của nhiều nhóm.
 
-Trong một tổ chức, các nhóm phát triển thường cần những tài nguyên giống nhau: CPU và bộ nhớ để chạy ứng dụng, mạng để kết nối các thành phần, lưu trữ để giữ dữ liệu. Nếu mỗi yêu cầu phải đi qua ticket và được xử lý thủ công, thời gian chờ tăng lên, cách cấu hình giữa các nhóm dễ khác nhau và đội vận hành phải lặp lại nhiều thao tác. Nếu trao toàn quyền truy cập hạ tầng cho từng nhóm, tốc độ có thể tăng nhưng rủi ro về bảo mật, chi phí, tuân thủ và độ tin cậy cũng tăng.
+Internal Developer Platform giải quyết bằng cách biến nhu cầu của nhóm phát triển thành một **yêu cầu có cấu trúc**. Người dùng khai báo *điều mình cần*, nền tảng xác thực yêu cầu, áp dụng chính sách, cấp phát tài nguyên, trả về trạng thái và đầu ra cần thiết để triển khai ứng dụng.
 
-Hợp đồng nền tảng tạo ra một ranh giới có chủ đích giữa nhu cầu của ứng dụng và cách hạ tầng được triển khai. Người dùng yêu cầu một năng lực ở mức phù hợp với ứng dụng, chẳng hạn “một dịch vụ nội bộ có hai bản sao, mỗi bản sao có hai vCPU và bốn GiB bộ nhớ”, thay vì phải tự chọn máy ảo, subnet, route, volume, firewall rule và hàng loạt tham số của nhà cung cấp.
+Một yêu cầu hạ tầng tốt trả lời được ba câu hỏi:
 
-Hợp đồng này đem lại bốn lợi ích chính:
+1. **Được yêu cầu gì?** Các cấu hình compute, mạng, lưu trữ nào được nền tảng hỗ trợ?
+2. **Nền tảng cam kết gì?** Những giới hạn, quyền truy cập, cách bảo vệ dữ liệu, thời gian xử lý và trách nhiệm vận hành nào đi kèm?
+3. **Làm sao biết đã sẵn sàng?** Người dùng xem được tiến trình, lý do thất bại, kết quả cấp phát và cách thay đổi hoặc thu hồi tài nguyên ra sao?
 
-- **Dễ sử dụng:** người phát triển làm việc với những khái niệm quen thuộc như cấu hình dịch vụ, môi trường, dung lượng, mức hiệu năng và phạm vi truy cập.
-- **Nhất quán:** các yêu cầu cùng loại nhận được cấu hình mặc định, quy tắc đặt tên, cách gắn nhãn và cách vận hành thống nhất.
-- **Có kiểm soát:** nền tảng áp dụng quyền truy cập, quota, giới hạn chi phí, phân vùng mạng, mã hóa và các chính sách bắt buộc trước khi cấp tài nguyên.
-- **Có thể vận hành:** tài nguyên được ghi nhận, theo dõi, cập nhật và thu hồi theo vòng đời có thể quan sát được.
+Đó là ý nghĩa của **hợp đồng nền tảng** (*platform contract*): giao diện ổn định giữa nhóm xây ứng dụng và nhóm vận hành IDP. Đây là hợp đồng kỹ thuật và vận hành, không nhất thiết là một hợp đồng pháp lý.
 
-Một hợp đồng tốt không che giấu mọi chi tiết. Nó che giấu những khác biệt triển khai không cần thiết đối với người dùng, đồng thời công khai những lựa chọn có ảnh hưởng đến bảo mật, chi phí, hiệu năng hoặc độ tin cậy.
+### Mục tiêu học tập
 
-## Hợp đồng nền tảng gồm những gì?
+Sau bài này, người học có thể:
 
-Hợp đồng nền tảng là thỏa thuận có cấu trúc giữa người yêu cầu và nền tảng. Nó có thể được thể hiện bằng biểu mẫu trong service catalog, manifest YAML, API hoặc template. Dù hình thức khác nhau, một hợp đồng đầy đủ thường mô tả các phần sau:
+- Phân biệt yêu cầu tài nguyên theo năng lực ứng dụng với tham số phụ thuộc nhà cung cấp hạ tầng.
+- Thiết kế một hợp đồng tự phục vụ cho compute, kết nối mạng và lưu trữ.
+- Mô tả luồng từ yêu cầu qua kiểm tra chính sách, cấp phát bất đồng bộ đến công bố trạng thái.
+- Đặt các cơ chế giới hạn, quyền truy cập, kiểm toán, vòng đời và xử lý lỗi vào đúng chỗ.
+- Xây tiêu chí nghiệm thu và chỉ số trải nghiệm nhà phát triển cho tính năng cấp phát hạ tầng.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
-| --- | --- | --- |
-| Ý định và loại tài nguyên | Người dùng đang yêu cầu năng lực nào? | Dịch vụ chạy liên tục, mạng nội bộ, volume dữ liệu |
-| Đầu vào | Người dùng được phép chọn những gì? | Môi trường, số bản sao, CPU, bộ nhớ, dung lượng |
-| Mặc định và giới hạn | Giá trị nào được tự điền và biên nào được chấp nhận? | Hai bản sao mặc định; tối đa theo quota của nhóm |
-| Chính sách | Điều kiện nào phải được thỏa mãn? | Quyền sở hữu, vùng triển khai, mã hóa, phân loại dữ liệu |
-| Kết quả | Nền tảng trả lại thông tin gì? | Endpoint, tên tài nguyên, trạng thái, thông tin tham chiếu |
-| Vòng đời | Có thể tạo, cập nhật, mở rộng và xóa như thế nào? | Tăng dung lượng, đổi profile, thu hồi môi trường thử nghiệm |
-| Cam kết vận hành | Năng lực được hỗ trợ ở mức nào? | Sao lưu, phục hồi, giám sát, thời gian lưu giữ |
+## 2. Hợp đồng nền tảng là gì?
 
-Hợp đồng nên phân biệt rõ **ý định**, **cấu hình người dùng chọn** và **chi tiết do nền tảng quản lý**. Ví dụ, người dùng có thể chọn profile `standard`; nền tảng quyết định profile đó ánh xạ sang loại máy, vùng đặt tài nguyên và cấu hình hệ thống nào. Khi nhà cung cấp thay đổi cách triển khai, nền tảng có thể cập nhật phần ánh xạ mà không buộc mọi nhóm sửa ứng dụng.
+Hợp đồng nền tảng là một giao diện khai báo, thường biểu diễn bằng biểu mẫu, API hoặc tệp YAML/JSON, diễn tả các **khả năng có sẵn trong service catalog**. Hợp đồng che bớt các quyết định hạ tầng lặp lại như subnet, tên tài nguyên cloud, Terraform module hay chi tiết cấu hình Kubernetes; đồng thời phải làm rõ những khác biệt quan trọng đối với ứng dụng.
 
-Hợp đồng cũng cần định nghĩa cách xử lý đầu vào không hợp lệ. Một yêu cầu vượt quota, chọn vùng không được phép hoặc đòi hỏi dung lượng vượt giới hạn phải nhận được lỗi có thể hành động: trường nào sai, giới hạn hiện tại là gì và người dùng có thể làm gì tiếp theo. Thông báo chung chung như “provision failed” không đủ để tạo trải nghiệm self-service tốt.
+Ví dụ, người dùng chọn hồ sơ compute **small**; nền tảng định nghĩa hồ sơ đó cung cấp một mức CPU/bộ nhớ, giới hạn autoscaling và mức hỗ trợ phù hợp. Người dùng chọn **internal** cho truy cập mạng; nền tảng cung cấp DNS nội bộ, định tuyến và chính sách truy cập theo danh tính dịch vụ. Người dùng chọn lớp lưu trữ **standard-private**; nền tảng tạo kho đối tượng không công khai, mã hóa và gắn quyền cho workload identity của dịch vụ.
 
-## Ba nhóm năng lực hạ tầng
+Một hợp đồng đầy đủ gồm nhiều mặt:
 
-### Compute: năng lực tính toán
+| Thành phần hợp đồng | Câu hỏi phải trả lời | Ví dụ |
+|---|---|---|
+| **Đầu vào** | Người dùng chọn và khai báo được những gì? | Hồ sơ compute, số bản sao, nơi được phép kết nối, lớp lưu trữ |
+| **Điều kiện và giới hạn** | Cấu hình nào hợp lệ trong môi trường cụ thể? | Production cần tối thiểu hai bản sao, hạn mức tài nguyên theo nhóm |
+| **Mặc định an toàn** | Điều gì xảy ra khi người dùng không chỉ rõ? | Mạng riêng, từ chối egress chưa khai báo, lưu trữ mã hóa |
+| **Đầu ra** | Tài nguyên đã cấp phát được tham chiếu thế nào? | Service endpoint, tên tham chiếu bucket, danh tính workload |
+| **Vòng đời** | Tạo, thay đổi, nâng cấp, xóa có nghĩa gì? | Thay đổi dung lượng theo chính sách; xóa dữ liệu cần chính sách riêng |
+| **Chất lượng dịch vụ** | Người dùng được kỳ vọng điều gì? | Mục tiêu thời gian cấp phát, phạm vi hỗ trợ, cơ chế khôi phục |
+| **Trạng thái và lỗi** | Làm sao theo dõi và tự xử lý thất bại? | Ready, Rejected, Failed; mã lỗi và cách khắc phục |
+| **Quyền sở hữu và chi phí** | Ai chịu trách nhiệm và tài nguyên được tính cho ai? | Owner, team, môi trường, nhãn tính phí |
 
-Compute cung cấp CPU, bộ nhớ và môi trường thực thi cho tiến trình của ứng dụng. Tùy kiến trúc nền tảng, compute có thể được cung cấp dưới dạng máy ảo, container, workload trên Kubernetes hoặc một dịch vụ runtime được quản lý. Hợp đồng nên mô tả nhu cầu ở mức ổn định qua các lựa chọn như:
+**Ranh giới trách nhiệm** cần rõ ràng: nền tảng chịu trách nhiệm về cơ chế cấp phát, chính sách chung, khả năng quan sát của quy trình và các cam kết đã công bố; nhóm ứng dụng chịu trách nhiệm chọn nhu cầu phù hợp, triển khai mã, kiểm thử và quản lý dữ liệu theo quy định. Nếu nền tảng chỉ cấp bucket mà không quản lý sao lưu hay khôi phục, hợp đồng phải nói rõ điều đó.
 
-- **Profile hoặc class:** chẳng hạn `small`, `standard`, `memory-optimized` hay `batch`. Profile biểu diễn một tập hợp cấu hình và đặc tính vận hành đã được nền tảng kiểm thử.
-- **Quy mô:** số bản sao, số vCPU, giới hạn bộ nhớ, hoặc mức mở rộng tối thiểu và tối đa.
-- **Môi trường chạy:** hệ điều hành hay runtime được hỗ trợ, kiến trúc CPU, image nền và yêu cầu tương thích.
-- **Khả năng phục hồi:** cách phân tán bản sao, chính sách khởi động lại, health check và hành vi khi một instance lỗi.
-- **Khả năng mở rộng:** người dùng có thể khai báo số lượng cố định hay ngưỡng tự động mở rộng dựa trên chỉ số được hỗ trợ.
+### Thiết kế theo khả năng, không theo bảng điều khiển cloud
 
-Nền tảng cần phân biệt **request** và **limit** nếu runtime sử dụng hai khái niệm này. Request giúp bộ lập lịch dự trù tài nguyên; limit giới hạn mức sử dụng tối đa của workload. Cấp phát quá thấp có thể khiến ứng dụng thiếu tài nguyên, còn cấp phát quá cao có thể làm giảm mật độ sử dụng cụm và tăng chi phí. Profile chuẩn giúp người dùng bắt đầu nhanh, nhưng vẫn nên cho phép điều chỉnh có kiểm soát khi có dữ liệu tải thực tế.
+Nhu cầu nên được mô hình hóa dưới dạng sản phẩm nội bộ:
 
-### Network: năng lực kết nối
+- **Compute profile:** small, medium, compute-optimized, memory-optimized; có giới hạn rõ về CPU, bộ nhớ và khả năng scale.
+- **Network exposure:** internal, public qua gateway được quản lý; kèm quyền ingress/egress theo dịch vụ, cổng hoặc đích được phép.
+- **Storage class:** ephemeral, block-persistent, object-private, database-managed; mỗi lớp có đặc tính riêng về độ bền, truy cập và khôi phục.
 
-Network cho phép các thành phần giao tiếp với nhau và với người dùng hoặc hệ thống bên ngoài. Yêu cầu mạng thường bao gồm nhiều quyết định có ảnh hưởng trực tiếp đến an toàn hệ thống:
+Không nên bắt người dùng phổ thông tự cung cấp subnet ID, security group ID hoặc IAM policy tùy ý cho một luồng chuẩn. Các tùy chọn nâng cao có thể tồn tại dưới dạng **đường ngoại lệ được kiểm soát**, với trách nhiệm phê duyệt và hỗ trợ được công bố.
 
-- **Phạm vi kết nối:** nội bộ trong một mạng, giữa các mạng, qua VPN hoặc công khai trên Internet.
-- **Định danh và phân giải tên:** DNS name, service discovery và cách quản lý địa chỉ.
-- **Điểm vào:** ingress, load balancer, cổng và giao thức được hỗ trợ.
-- **Điểm ra:** các đích mà workload được phép kết nối, proxy hoặc chính sách egress.
-- **Phân đoạn và lọc:** subnet, security group, firewall rule hoặc network policy.
-- **Mã hóa đường truyền:** TLS, quản lý chứng chỉ và yêu cầu xác thực giữa các dịch vụ.
+## 3. Mô hình hóa compute, mạng và lưu trữ
 
-Hợp đồng nên cung cấp lựa chọn có ý nghĩa như `internal` và `public`, sau đó ánh xạ chúng sang cấu hình mạng cụ thể. Mặc định nên là phạm vi truy cập hẹp nhất đáp ứng nhu cầu. Một dịch vụ chỉ cần giao tiếp với các dịch vụ nội bộ không nên vô tình nhận endpoint công khai. Khi yêu cầu truy cập công khai, nền tảng có thể yêu cầu chủ sở hữu, phân loại dữ liệu, TLS và chính sách bảo vệ bổ sung.
+Ba nhóm năng lực có tác động qua lại. Chỉ cung cấp biểu mẫu tạo tài nguyên mà không xác định tính tương thích giữa chúng sẽ tạo ra những cấu hình khó chạy hoặc khó bảo vệ.
 
-Không nên coi việc “có địa chỉ IP” là toàn bộ hợp đồng mạng. Người dùng cần biết endpoint nào được cấp, ai có thể truy cập, giao thức nào được phép và cách yêu cầu thay đổi. Nền tảng cần theo dõi cả quan hệ phụ thuộc để khi dịch vụ bị xóa hoặc chuyển môi trường, các cấu hình DNS, route và rule liên quan được xử lý nhất quán.
+### 3.1. Compute: nơi workload thực thi
 
-### Storage: năng lực lưu trữ
+Đối với một dịch vụ API chạy container, một yêu cầu compute thường cần:
 
-Storage giữ dữ liệu trong thời gian dài hơn vòng đời của một tiến trình. Hợp đồng lưu trữ cần phân biệt mục đích sử dụng và đặc tính dữ liệu, bởi mỗi loại lưu trữ có cách truy cập và chi phí khác nhau:
+- **Profile:** mức CPU/bộ nhớ và giới hạn tài nguyên; định nghĩa profile phải có phiên bản hoặc tài liệu công bố rõ.
+- **Replicas và autoscaling:** số bản sao tối thiểu/tối đa, điều kiện scale và giới hạn theo quota.
+- **Runtime:** container, job, worker hoặc nền tảng chạy tương ứng; không giả định mọi workload đều là web service.
+- **Môi trường và vị trí:** dev, staging, prod; vùng triển khai hoặc yêu cầu cư trú dữ liệu nếu có.
+- **Khả năng sẵn sàng:** số vùng lỗi, chính sách đặt pod, cách cập nhật và mục tiêu khôi phục khi thích hợp.
 
-- **Block storage:** cung cấp thiết bị khối cho máy ảo hoặc workload cần filesystem hay cơ chế quản lý dữ liệu riêng.
-- **File storage:** cung cấp filesystem dùng chung qua một giao thức được hỗ trợ, phù hợp với nhiều workload cần truy cập cùng cây thư mục.
-- **Object storage:** lưu đối tượng theo key hoặc bucket, phù hợp với tệp, bản sao lưu và dữ liệu phi cấu trúc có thể truy cập qua API.
+Ví dụ, **small = 1 vCPU và 2 GiB RAM cho mỗi bản sao** chỉ là một định nghĩa minh họa. Giá trị thực phải được chuẩn hóa trong catalog, tính cả overhead của runtime và giới hạn cụm. Hai bản sao giúp tăng khả năng sẵn sàng, nhưng không tự bảo đảm chịu lỗi vùng hoặc dữ liệu nhất quán.
 
-Các tham số thường cần công khai gồm dung lượng, lớp hiệu năng, khả năng mở rộng, chính sách sao lưu, thời gian lưu giữ, mã hóa, quyền truy cập và hành vi khi xóa. Với dữ liệu quan trọng, hợp đồng cần làm rõ mục tiêu phục hồi: **RPO** là lượng dữ liệu tối đa có thể mất tính theo thời gian; **RTO** là thời gian mục tiêu để khôi phục dịch vụ. Có bật sao lưu không đồng nghĩa chắc chắn phục hồi được; quy trình khôi phục phải được kiểm thử và quyền thực hiện phải rõ ràng.
+Phân biệt **request** (tài nguyên dự kiến được đặt chỗ), **limit** (giới hạn tiêu thụ), **quota** (hạn mức của nhóm/môi trường) và **capacity** (khả năng đáp ứng hiện tại). Yêu cầu đúng cú pháp vẫn có thể thất bại nếu cụm không còn đủ capacity.
 
-Hợp đồng cũng cần nói rõ vòng đời của dữ liệu khi tài nguyên compute bị xóa. Volume có thể được giữ lại, chuyển quyền sở hữu hoặc xóa cùng workload tùy loại dữ liệu và chính sách. Không nên để hành vi này phụ thuộc vào một mặc định mà người dùng không nhìn thấy.
+### 3.2. Mạng: ai được truy cập ai?
 
-## Từ yêu cầu đến tài nguyên sẵn sàng
+Một hợp đồng mạng cần biểu diễn được **mục đích kết nối** thay vì chỉ mở cổng tùy ý:
 
-Một quy trình self-service điển hình có thể được chia thành các bước sau:
+| Khả năng | Trường hợp sử dụng | Điều cần ràng buộc |
+|---|---|---|
+| Truy cập nội bộ | Dịch vụ trong cùng hệ thống gọi nhau | Danh tính nguồn, tên dịch vụ đích, cổng được phép |
+| Ingress công khai | API cần phục vụ Internet | Gateway/WAF, TLS, tên miền, xác thực và phê duyệt nếu cần |
+| Egress có kiểm soát | Gọi API đối tác hoặc dịch vụ phụ thuộc | Đích, giao thức, DNS, chính sách kiểm soát truy cập |
+| Khám phá dịch vụ | Dịch vụ tìm endpoint hiện tại | DNS/service discovery, health checks, quy tắc phân giải |
+| Kết nối liên vùng/môi trường | Dịch vụ cần truy cập hệ thống khác | Ranh giới tin cậy, quyền theo môi trường, quy trình ngoại lệ |
 
-1. **Chọn năng lực:** lập trình viên tìm trong service catalog hoặc gọi API để chọn loại compute, network và storage đã được nền tảng hỗ trợ.
-2. **Khai báo ý định:** người dùng cung cấp tên dịch vụ, môi trường, profile, quy mô, phạm vi mạng và yêu cầu dữ liệu.
-3. **Xác thực danh tính và quyền:** nền tảng xác định người yêu cầu, nhóm sở hữu và phạm vi tài nguyên mà danh tính đó được phép tạo hoặc thay đổi.
-4. **Kiểm tra hợp đồng:** kiểm tra kiểu dữ liệu, trường bắt buộc, giá trị mặc định, giới hạn, tương thích giữa các lựa chọn và phiên bản schema.
-5. **Đánh giá chính sách:** kiểm tra quota, ngân sách, vùng triển khai, quy tắc bảo mật, phân loại dữ liệu và các yêu cầu tuân thủ.
-6. **Lập kế hoạch và cấp phát:** bộ điều phối tạo hoặc cập nhật tài nguyên qua adapter đến cloud, cụm máy, hệ thống mạng và hệ thống lưu trữ.
-7. **Xác minh kết quả:** nền tảng kiểm tra các điều kiện sẵn sàng, ghi nhận trạng thái và phát hiện những phần cấp phát chưa hoàn tất.
-8. **Trả thông tin sử dụng:** người dùng nhận endpoint, định danh tài nguyên, thông tin kết nối được phép chia sẻ và liên kết đến hướng dẫn vận hành.
-9. **Quản lý vòng đời:** người dùng theo dõi, thay đổi quy mô, cập nhật cấu hình hoặc yêu cầu thu hồi theo cùng hợp đồng.
+Mặc định thông thường cho luồng chuẩn là **private ingress và deny-by-default đối với kết nối chưa được khai báo**. Có thể thực thi bằng network policy, firewall, service mesh hoặc cloud networking tùy kiến trúc; kết quả bảo vệ mới là điều phải thể hiện trong hợp đồng.
 
-Không phải yêu cầu nào cũng hoàn thành đồng bộ trong một lần gọi API. Cấp phát một mạng, một volume và nhiều instance có thể mất thời gian khác nhau. Vì vậy, API thường trả về mã yêu cầu hoặc định danh operation cùng trạng thái ban đầu; người dùng truy vấn trạng thái hoặc nhận sự kiện khi tiến trình hoàn tất. Giao diện phải phân biệt rõ “đã nhận yêu cầu”, “đang cấp phát” và “đã sẵn sàng”.
+Cần kiểm tra cả quyền mạng và quyền ứng dụng. Một network policy cho phép kết nối không đồng nghĩa người gọi đã được xác thực hoặc có quyền đọc dữ liệu. TLS, workload identity và authorization có thể cần là các lớp bổ sung.
 
-## Ví dụ về một yêu cầu hạ tầng
+### 3.3. Lưu trữ: dữ liệu sống ở đâu và mất đi khi nào?
 
-Ví dụ dưới đây minh họa cách một nhóm yêu cầu tài nguyên cho dịch vụ nội bộ. Đây là schema minh họa để giải thích cấu trúc hợp đồng; tên trường và giá trị thực tế phải tuân theo API hoặc catalog mà tổ chức triển khai.
+Không phải loại lưu trữ nào cũng dùng được cho cùng một nhu cầu:
 
-```yaml
-apiVersion: platform.example/v1
-kind: ServiceInfrastructure
+| Loại | Phù hợp với | Hợp đồng phải nêu |
+|---|---|---|
+| Ephemeral | Cache, tệp tạm có thể tái tạo | Không cam kết giữ dữ liệu khi workload bị thay thế |
+| Block persistent | Dữ liệu gắn với tiến trình có trạng thái | Dung lượng, chế độ gắn volume, khả năng mở rộng, snapshot |
+| Object storage | Ảnh, tài liệu, artifact, hóa đơn | Bucket riêng tư, chính sách truy cập, versioning, lifecycle |
+| Database được quản lý | Dữ liệu giao dịch cần truy vấn và khôi phục | Engine/phiên bản, HA, backup, bảo trì, connection reference |
+
+Đối với **volume ReadWriteOnce**, không được mặc định rằng nhiều bản sao ở các node khác nhau có thể ghi đồng thời vào cùng một volume. Hợp đồng phải giới hạn số người gắn, cung cấp volume riêng cho từng replica, hoặc định hướng người dùng sang loại lưu trữ phù hợp. Tương tự, mở rộng dung lượng volume có thể được hỗ trợ nhưng thu nhỏ chưa chắc khả thi.
+
+Các thông số cần công bố gồm mã hóa, thời gian lưu giữ, backup, snapshot, mục tiêu khôi phục (RPO/RTO nếu có cam kết), hành vi khi xóa môi trường và quyền truy cập. **TTL của môi trường không đồng nghĩa với quyền xóa dữ liệu quan trọng**: cần chính sách dữ liệu tách biệt, đặc biệt ở production.
+
+## 4. Ví dụ hợp đồng khai báo từ góc nhìn developer
+
+Giả sử catalog có template **web-api**, profile compute **small** và lớp object storage **standard-private**. Nhóm billing cần môi trường dev cho **invoice-api**. Manifest sau mô tả một *hợp đồng mẫu để học thiết kế*; cú pháp và tên trường không phải chuẩn có sẵn của một IDP cụ thể.
+
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: ServiceEnvironment
 metadata:
-  name: order-api
-  owner: team-commerce
-  environment: production
+  name: invoice-api-dev
 spec:
+  ownerTeam: billing
+  environment: dev
+  template:
+    name: web-api
+    version: "2.1"
   compute:
-    profile: standard
-    replicas: 2
-    cpu: "2"
-    memory: 4Gi
+    profile: small
+    replicas:
+      min: 2
+      max: 4
   network:
     exposure: internal
-    allowServices:
-      - identity-api
-      - inventory-api
+    ingress:
+      - fromService: checkout-api
+        port: 8080
+    egress:
+      - toService: pricing-api
+        port: 443
   storage:
-    - name: order-data
-      type: block
-      size: 20Gi
-      encrypted: true
-      backupPolicy: daily
-```
+    objects:
+      - name: invoices
+        class: standard-private
+        versioning: true
+        retentionDays: 30
+  observability:
+    profile: standard
+  lifecycle:
+    ttlDays: 30
+~~~
 
-Trong ví dụ này, nhóm khai báo hai bản sao của dịch vụ với profile compute `standard`, yêu cầu kết nối nội bộ đến hai dịch vụ khác và một volume block được mã hóa có chính sách sao lưu hằng ngày. Nền tảng cần xác minh nhóm `team-commerce` có quyền quản lý dịch vụ, các dịch vụ được phép kết nối tồn tại và thuộc phạm vi được chấp nhận, quota còn đủ, lớp lưu trữ hỗ trợ chính sách yêu cầu.
+Đọc manifest theo ngôn ngữ sản phẩm:
 
-Sau khi cấp phát, kết quả có thể được biểu diễn như sau:
+- **ownerTeam, environment:** xác định quyền, quota, chi phí, yêu cầu bảo vệ và vòng đời.
+- **template:** chọn lộ trình chuẩn đã được IDP kiểm thử, có thể bao gồm repository template, pipeline, runtime và giám sát.
+- **compute:** yêu cầu mức tài nguyên và biên autoscaling theo profile; nền tảng kiểm tra quota, chỗ trống và quy tắc cho môi trường.
+- **network:** chỉ cho phép checkout-api gọi cổng 8080, invoice-api gọi pricing-api qua cổng 443; quyền thực tế còn phải ràng buộc danh tính.
+- **storage:** tạo nơi lưu tài liệu nội bộ với versioning và quy tắc giữ dữ liệu 30 ngày; chính sách này chưa đồng nghĩa với backup đầy đủ.
+- **observability:** chuẩn hóa logs, metrics, traces và thông tin liên hệ hỗ trợ.
+- **lifecycle:** đề nghị tự thu hồi môi trường dev sau 30 ngày theo chính sách; nếu dữ liệu cần giữ lâu hơn, nền tảng phải có quy trình gia hạn/chuyển giao.
 
-```yaml
+Điểm quan trọng: **developer không khai báo access key, mật khẩu hoặc tên tài nguyên cloud do hệ thống tạo ra**. Nền tảng có thể trả về một **reference** đến bucket và cấp quyền cho workload identity; ứng dụng dùng cơ chế lấy credential ngắn hạn hoặc secret manager được phê duyệt. Các kết quả nhạy cảm không xuất hiện ở logs hoặc trạng thái công khai.
+
+Hợp đồng trên cũng **không mô tả image đang triển khai**. Phiên bản phần mềm có thể được quản lý bởi luồng CD riêng. Khi IDP gộp cấp hạ tầng và triển khai, cần quy định rõ lĩnh vực nào thuộc hợp đồng môi trường, lĩnh vực nào thuộc hợp đồng phát hành để tránh hai bộ điều khiển cùng tranh chấp trạng thái.
+
+### 4.1. Phản hồi sau cấp phát
+
+Nền tảng nên bổ sung phần **trạng thái do hệ thống quản lý**, độc lập với phần **spec do người dùng khai báo**:
+
+~~~yaml
 status:
   phase: Ready
-  operationId: op-7f31a
-  compute:
-    replicasReady: 2
-  network:
-    endpoint: order-api.internal.example
-  storage:
-    - name: order-data
-      resourceId: storage-42
-      phase: Bound
-```
+  observedGeneration: 3
+  conditions:
+    - type: PolicyAccepted
+      status: "True"
+    - type: ResourcesReady
+      status: "True"
+  outputs:
+    internalEndpoint: invoice-api-dev.svc.internal.example
+    objectStoreRef: objectstore://billing/invoice-api-dev/invoices
+  lastReconciledAt: "2026-12-01T08:00:00Z"
+~~~
 
-Phần `status` là thông tin do nền tảng cập nhật. Người dùng không nên tự sửa trạng thái này để giả lập tài nguyên đã sẵn sàng. Endpoint hoặc `resourceId` chỉ là kết quả minh họa; thông tin xác thực và bí mật kết nối cần được cấp qua cơ chế quản lý secret phù hợp, không nhúng trực tiếp vào manifest hoặc log.
+Tên endpoint và reference ở đây hoàn toàn là ví dụ. **Ready** phải có định nghĩa kiểm chứng được, chẳng hạn hạ tầng đã tạo, quyền cần thiết đã gắn, DNS phân giải được và health check nền tảng đạt. Ready không tự động có nghĩa logic nghiệp vụ của ứng dụng đã hoạt động đúng.
 
-## Kiến trúc phía sau hợp đồng
+**observedGeneration** giúp người dùng phân biệt trạng thái phản ánh phiên bản yêu cầu nào. Khi spec đổi nhưng hệ thống còn đang xử lý phiên bản cũ, giao diện cần thể hiện rõ trạng thái đang tiến hành, tránh báo sẵn sàng sai.
 
-Để cung cấp trải nghiệm thống nhất, IDP thường có một control plane điều phối các hệ thống hạ tầng bên dưới. Một kiến trúc khái quát gồm:
+### 4.2. Cùng một hợp đồng, nhiều giao diện
 
-- **Service catalog và template:** công bố những năng lực được hỗ trợ, mô tả trường đầu vào, mặc định, giới hạn và hướng dẫn sử dụng.
-- **API hoặc cổng self-service:** tiếp nhận yêu cầu từ giao diện, CLI, pipeline CI/CD hoặc công cụ tự động hóa.
-- **Identity và authorization:** xác thực danh tính, nhóm sở hữu và quyền trên từng tài nguyên.
-- **Schema validator và policy engine:** xác thực cấu trúc yêu cầu, kiểm tra quy tắc bảo mật, quota và các điều kiện tổ chức.
-- **Orchestrator/controller:** lập kế hoạch, theo dõi trạng thái mong muốn và phối hợp các bước cấp phát có phụ thuộc.
-- **Provider adapter:** chuyển hợp đồng chung thành thao tác phù hợp với cloud provider, Kubernetes, hệ thống mạng hoặc nền tảng lưu trữ.
-- **State store và audit log:** lưu trạng thái, quan hệ phụ thuộc, lịch sử thay đổi và dấu vết ai đã thực hiện hành động nào.
-- **Telemetry:** thu thập sự kiện, log, metric và thời gian xử lý để đội nền tảng theo dõi chất lượng dịch vụ.
+Có thể cung cấp ba kênh song song:
 
-Control plane quản lý **trạng thái mong muốn**: người dùng yêu cầu tài nguyên nào và cấu hình ra sao. Các hệ thống hạ tầng thực thi trạng thái đó. Controller có thể định kỳ đối chiếu trạng thái thực tế với trạng thái mong muốn rồi điều chỉnh sai lệch. Cách tiếp cận này giúp xử lý trường hợp một bước cấp phát bị gián đoạn hoặc tài nguyên bị thay đổi ngoài nền tảng.
+- **Developer portal:** form có giải thích, giá trị mặc định, ước lượng chi phí và liên kết đến tài liệu.
+- **Self-service API/CLI:** cùng schema và cùng kiểm tra hợp lệ; cho phép tự động hóa và tái sử dụng.
+- **GitOps:** lưu khai báo trong repository, review thay đổi và đồng bộ desired state qua controller.
 
-Provider adapter giúp hợp đồng không phụ thuộc trực tiếp vào một nhà cung cấp. Tuy nhiên, trừu tượng hóa không nên xóa đi khác biệt có ý nghĩa. Nếu một loại storage không hỗ trợ snapshot hoặc một vùng không có loại compute nhất định, nền tảng phải thể hiện giới hạn đó trong catalog và thông báo lỗi. Một lớp API chung chỉ có giá trị khi các cam kết của nó đúng với năng lực thực tế.
+Ba kênh phải gọi chung **cơ chế xác thực, phân quyền, chính sách và reconciler**. Nếu giao diện portal chặn public bucket nhưng API lại cho phép, nền tảng có lỗ hổng chính sách.
 
-## Trạng thái, lỗi và tính lặp an toàn
+## 5. Luồng xử lý yêu cầu end-to-end
 
-Cấp phát hạ tầng là quy trình có nhiều bước và có thể gặp lỗi giữa chừng. Hợp đồng cần mô tả cách người dùng quan sát và tiếp tục xử lý:
+~~~mermaid
+flowchart TD
+    A["Developer: portal / CLI / Git"] --> B["Platform API: xác thực và phân quyền"]
+    B --> C["Kiểm tra schema, catalog, quota và policy"]
+    C -->|Không hợp lệ| X["Rejected: mã lỗi và hướng khắc phục"]
+    C -->|Hợp lệ| D["Ghi desired state và operation ID"]
+    D --> E["Reconciler / workflow engine"]
+    E --> F["Compute provider"]
+    E --> G["Network provider"]
+    E --> H["Storage provider"]
+    F --> I["Quan sát trạng thái thực tế"]
+    G --> I
+    H --> I
+    I -->|Chưa đạt| E
+    I -->|Đạt điều kiện Ready| J["Công bố outputs, status và sự kiện"]
+    J --> K["Service catalog / portal / API / cảnh báo"]
+~~~
 
-- **Trạng thái rõ ràng:** ví dụ `Pending`, `Validating`, `Provisioning`, `Ready`, `Updating`, `Deleting` và `Failed`. Tên trạng thái có thể khác nhau, nhưng ý nghĩa và điều kiện chuyển trạng thái phải được định nghĩa.
-- **Lỗi có nguyên nhân:** lỗi nên chỉ ra bước thất bại, mã lỗi ổn định, thông tin có thể chia sẻ an toàn và hành động khắc phục phù hợp.
-- **Idempotency:** gửi lại cùng một yêu cầu tạo do timeout không nên vô tình tạo thêm tài nguyên trùng lặp. API có thể dùng idempotency key hoặc định danh tài nguyên ổn định để nhận diện lần thử lại.
-- **Retry có kiểm soát:** chỉ tự thử lại các lỗi tạm thời; lỗi do quyền, schema hoặc chính sách cần được sửa ở đầu vào. Backoff giúp tránh tạo tải đột biến lên hệ thống phụ thuộc.
-- **Xử lý cấp phát một phần:** nếu compute đã được tạo nhưng storage thất bại, orchestrator cần tiếp tục từ trạng thái đã ghi nhận, thực hiện thao tác bù hoặc đưa tài nguyên về trạng thái an toàn theo chính sách.
-- **Phát hiện drift:** khi cấu hình thực tế khác trạng thái mong muốn, nền tảng cần xác định có nên tự sửa, cảnh báo hay yêu cầu chủ sở hữu xác nhận.
+Một luồng triển khai điển hình gồm:
 
-Người dùng cần có cách truy vấn một operation lâu dài và biết khi nào an toàn để tiếp tục triển khai ứng dụng. Nếu nền tảng trả `202 Accepted`, điều đó chỉ có nghĩa là yêu cầu đã được tiếp nhận; nó không có nghĩa tài nguyên đã sẵn sàng. Tài liệu API và giao diện cần giải thích rõ sự khác biệt này.
+1. **Discover:** developer tìm khả năng trong catalog, biết mô tả profile, giới hạn, giá ước tính, môi trường cho phép và chủ sở hữu dịch vụ nền tảng.
+2. **Request:** gửi manifest qua portal, API hoặc Git; hệ thống nhận diện người gửi, ownerTeam và environment.
+3. **Validate:** kiểm tra schema/phiên bản, quyền truy cập, template, quota, chính sách network/storage và tương thích giữa các lựa chọn. Lỗi có thể sửa phải được phản hồi sớm.
+4. **Authorize:** áp dụng quy tắc tự động. Yêu cầu trong chính sách đi thẳng đến cấp phát; trường hợp ngoại lệ có thể cần phê duyệt với lý do và thời hạn.
+5. **Provision:** workflow hoặc controller áp dụng IaC/module của nền tảng; tạo resource theo thứ tự phụ thuộc, thiết lập định danh và quyền, đăng ký DNS/service catalog.
+6. **Verify:** kiểm tra những điều kiện cần: compute sẵn sàng, endpoint có thể truy cập từ nguồn được phép, kết nối ngoài quy tắc bị chặn, storage đã cấu hình đúng quyền.
+7. **Publish:** trả trạng thái, outputs, chi phí ước tính, hướng dẫn triển khai và liên kết logs/sự kiện cho yêu cầu.
+8. **Operate:** duy trì đối soát desired/actual state, xử lý drift, scale, sửa đổi, thu hồi, lỗi cấp phát và hỗ trợ.
 
-## Chính sách bảo vệ và kiểm soát chi phí
+### Trạng thái và API bất đồng bộ
 
-Self-service chỉ bền vững khi quyền tự chủ đi cùng các guardrail được thực thi tự động. Những kiểm soát thường gặp gồm:
+Cấp phát tài nguyên có thể kéo dài nhiều bước. API không nên giữ kết nối HTTP chờ đến khi mọi resource hoàn thành. Một mô hình minh họa:
 
-**Danh tính và quyền sở hữu.** Mỗi tài nguyên cần gắn với một nhóm hoặc chủ sở hữu có trách nhiệm. Quyền tạo, đọc, thay đổi và xóa nên được phân tách theo vai trò và phạm vi môi trường. Quyền quản trị production thường cần điều kiện chặt chẽ hơn môi trường thử nghiệm.
+~~~http
+POST /v1/environments
+Idempotency-Key: request-invoice-dev-001
+Content-Type: application/json
 
-**Quota và giới hạn.** Quota có thể áp dụng theo nhóm, môi trường, vùng hoặc loại tài nguyên. Nền tảng cần cho biết mức sử dụng hiện tại, giới hạn và cách yêu cầu tăng quota. Giới hạn bảo vệ năng lực chung của nền tảng và ngăn một nhóm vô tình chiếm hết tài nguyên.
+{ "name": "invoice-api-dev", "specRef": "git://platform-configs/billing/invoice-api-dev" }
 
-**Bảo mật mặc định.** Mạng nội bộ, nguyên tắc quyền tối thiểu, mã hóa khi lưu trữ và truyền tải, image đã được phê duyệt, quản lý secret tập trung và audit log là những lựa chọn thường được đưa vào profile chuẩn. Các ngoại lệ nên có chủ sở hữu, lý do và thời hạn xem xét.
+HTTP/1.1 202 Accepted
+Location: /v1/operations/op-381
+Content-Type: application/json
 
-**Dữ liệu và khôi phục.** Loại dữ liệu quyết định vùng lưu trữ, mã hóa, thời gian lưu giữ, backup và quyền truy cập. Nền tảng phải nêu rõ phạm vi bảo vệ dữ liệu của từng lớp dịch vụ và không được ngụ ý rằng backup đã được kiểm thử phục hồi nếu chưa có bằng chứng.
+{ "operationId": "op-381", "phase": "Validating" }
+~~~
 
-**Chi phí và vòng đời.** Hợp đồng nên công bố các thuộc tính ảnh hưởng lớn đến chi phí, chẳng hạn profile compute, dung lượng, lớp hiệu năng, lưu lượng ra ngoài và thời gian tồn tại. Tag hoặc metadata về nhóm, ứng dụng, môi trường và trung tâm chi phí giúp phân bổ chi phí. Với môi trường tạm thời, có thể áp dụng thời hạn tự hết hiệu lực hoặc nhắc chủ sở hữu xác nhận tiếp tục sử dụng.
+~~~http
+GET /v1/operations/op-381
 
-Guardrail hiệu quả là guardrail có thông điệp dễ hiểu và được đặt ngay trong luồng yêu cầu. Nếu người dùng chỉ biết một yêu cầu bị từ chối sau nhiều phút cấp phát, họ khó tự khắc phục và đội nền tảng lại trở thành nơi nhận ticket.
+HTTP/1.1 200 OK
+Content-Type: application/json
 
-## Quản lý vòng đời và thay đổi hợp đồng
+{
+  "operationId": "op-381",
+  "phase": "Ready",
+  "resourceRef": "environments/invoice-api-dev"
+}
+~~~
 
-Tài nguyên hạ tầng thường sống lâu hơn một lần triển khai ứng dụng. Hợp đồng vì thế cần quy định các thao tác sau khi tạo:
+Đường dẫn, header và mã định danh trong ví dụ chỉ mang tính minh họa. API cần công bố hợp đồng rõ: **khi nào trả 201 hay 202**, thời hạn lưu operation, cách kiểm tra kết quả, trường lỗi có thể xử lý và khả năng thử lại.
 
-- **Cập nhật tại chỗ:** thay đổi cấu hình không cần thay tài nguyên, ví dụ một số metadata hoặc rule được hỗ trợ.
-- **Thay thế tài nguyên:** thay đổi có thể yêu cầu tạo tài nguyên mới rồi chuyển workload hoặc dữ liệu sang tài nguyên đó.
-- **Mở rộng và thu hẹp:** tăng hoặc giảm replica, CPU, bộ nhớ, dung lượng hay giới hạn kết nối trong phạm vi cho phép.
-- **Gia hạn:** xác nhận tiếp tục sử dụng tài nguyên tạm thời hoặc môi trường có thời hạn.
-- **Thu hồi:** xóa tài nguyên và xử lý các phụ thuộc, backup, DNS, địa chỉ IP hoặc dữ liệu còn lại theo chính sách.
+Một vòng đời dễ hiểu có thể là:
 
-Không phải mọi thay đổi đều an toàn hoặc không gián đoạn. Hợp đồng nên chỉ ra thay đổi nào được áp dụng trực tiếp, thay đổi nào cần khởi động lại, thay thế tài nguyên hay có nguy cơ mất dữ liệu. Với thao tác phá hủy như xóa volume, cần yêu cầu xác nhận phù hợp và kiểm tra quyền sở hữu.
+~~~mermaid
+stateDiagram-v2
+    [*] --> Requested
+    Requested --> Validating
+    Validating --> Rejected: Vi phạm hợp đồng
+    Validating --> Provisioning: Đạt policy
+    Provisioning --> Ready: Điều kiện sẵn sàng đạt
+    Provisioning --> Failed: Lỗi không tự phục hồi
+    Provisioning --> Provisioning: Retry / reconcile
+    Ready --> Updating: Thay đổi spec
+    Updating --> Ready: Cập nhật xong
+    Updating --> Failed: Cập nhật lỗi
+    Ready --> Deleting: Yêu cầu thu hồi
+    Failed --> Deleting: Thu hồi
+    Deleting --> Deleted: Đã xử lý dữ liệu và tài nguyên
+    Rejected --> [*]
+    Deleted --> [*]
+~~~
 
-Schema và profile cũng có vòng đời phiên bản. Khi thay đổi tên trường, ý nghĩa tham số hoặc mặc định, nền tảng cần có quy tắc tương thích, thời gian chuyển đổi và thông báo ngừng hỗ trợ. Một manifest hợp lệ hôm nay không nên âm thầm mang ý nghĩa khác sau khi nền tảng cập nhật. Có thể duy trì nhiều phiên bản API trong một giai đoạn, cung cấp công cụ kiểm tra tương thích và hướng dẫn chuyển đổi.
+Các trạng thái không nhất thiết áp dụng nguyên xi cho mọi controller. Điều quan trọng là **ngữ nghĩa**, điều kiện chuyển trạng thái và khả năng quan sát phải nhất quán. Ví dụ, “Failed” phải nêu được tài nguyên nào còn sót, có tự thử lại được không, và người dùng phải làm gì.
 
-## Đo chất lượng trải nghiệm cấp phát
+### Không tạo tài nguyên trùng khi yêu cầu lặp
 
-Đội nền tảng cần đo cả chất lượng kỹ thuật lẫn trải nghiệm của lập trình viên. Một số chỉ số hữu ích là:
+API và reconciler cần **idempotent**. Nếu client gửi lại yêu cầu do mất kết nối, cùng một khóa idempotency hoặc cùng một desired state không được âm thầm tạo thêm môi trường/bucket thứ hai. Controller nên so sánh spec được yêu cầu với trạng thái hiện tại, chỉ thực hiện các thay đổi cần thiết và xử lý trường hợp resource đã tồn tại.
 
-- Thời gian từ lúc gửi yêu cầu đến khi tài nguyên sẵn sàng, phân theo loại tài nguyên và môi trường.
-- Tỷ lệ yêu cầu thành công ngay lần đầu và tỷ lệ thất bại theo mã nguyên nhân.
-- Tỷ lệ yêu cầu cần can thiệp thủ công hoặc phải mở ticket.
-- Số lần thử lại, thời gian chờ ở từng bước và tỷ lệ cấp phát một phần.
-- Mức sử dụng quota, tài nguyên nhàn rỗi, chi phí theo nhóm và tài nguyên quá hạn chưa thu hồi.
-- Mức độ hài lòng của lập trình viên, khả năng tự tìm tài liệu và thời gian để một nhóm mới có được môi trường hoạt động.
+Không thể giả định thao tác đa tài nguyên là một giao dịch nguyên tử. Nếu đã tạo compute nhưng tạo storage thất bại, workflow phải có chính sách **retry, rollback/compensation hoặc giữ trạng thái một phần có thể sửa được**. Không xóa dữ liệu người dùng chỉ để đạt một rollback “sạch” nếu hợp đồng chưa cho phép.
 
-Các chỉ số cần được phân đoạn theo năng lực và loại yêu cầu để xác định nút thắt. Ví dụ, thời gian chờ compute có thể thấp nhưng yêu cầu network thường kéo dài vì cần phê duyệt thủ công. Khi đó, cải thiện chỉ riêng tốc độ API compute sẽ không làm toàn bộ hành trình nhanh hơn. Cần xem xét toàn bộ luồng từ lúc người dùng bắt đầu yêu cầu đến khi họ có thể triển khai và vận hành dịch vụ.
+## 6. Guardrails: tự phục vụ trong giới hạn an toàn
 
-## Nguyên tắc thiết kế một năng lực self-service tốt
+Guardrails là phần của hợp đồng có thể kiểm thử, không phải ghi chú để người dùng tự nhớ. Một số lớp bảo vệ cốt lõi:
 
-Khi thiết kế hoặc đánh giá một hợp đồng cấp phát, hãy kiểm tra các câu hỏi sau:
+| Nhóm | Quy tắc thường gặp | Thời điểm thực thi |
+|---|---|---|
+| Quyền | Chỉ thành viên/automation được ủy quyền mới tạo hoặc sửa môi trường của team | Khi nhận request và mỗi lần thay đổi |
+| Compute | Giới hạn profile, replicas, CPU/memory, vùng triển khai, quota | Trước cấp phát và trong quá trình scale |
+| Mạng | Private-by-default; mở public ingress cần profile phù hợp; deny egress không khai báo | Validate và policy tại runtime |
+| Lưu trữ | Mã hóa, không public, quyền tối thiểu, retention và hành vi xóa dữ liệu | Khi tạo, thay đổi và kiểm tra định kỳ |
+| Bảo mật danh tính | Workload identity, credential ngắn hạn, secrets qua kho chuyên dụng | Provision và runtime |
+| Chi phí | Owner/cost center, ngân sách, cảnh báo vượt ngưỡng, TTL cho tài nguyên thử nghiệm | Trước tạo và liên tục theo dõi |
+| Kiểm toán | Ghi ai yêu cầu gì, phiên bản hợp đồng, kết quả policy, thay đổi và phê duyệt | Xuyên suốt vòng đời |
 
-1. **Người dùng có hiểu lựa chọn không?** Tên profile, phạm vi mạng và lớp lưu trữ cần gắn với đặc tính có thể giải thích, không chỉ là mã nội bộ.
-2. **Mặc định có an toàn và hợp lý không?** Giá trị mặc định nên đáp ứng trường hợp phổ biến, đồng thời giảm rủi ro về bảo mật và chi phí.
-3. **Giới hạn có thể dự đoán không?** Quota, vùng hỗ trợ, kích thước tối đa và điều kiện phê duyệt phải được công bố trước khi gửi yêu cầu.
-4. **Kết quả có thể sử dụng ngay không?** Người dùng cần nhận endpoint, định danh và hướng dẫn kết nối cần thiết mà không phải dò tìm thủ công.
-5. **Lỗi có thể tự khắc phục không?** Thông báo lỗi cần chỉ ra nguyên nhân và bước tiếp theo.
-6. **Vòng đời có đầy đủ không?** Tạo tài nguyên chỉ là bước đầu; cập nhật, mở rộng, backup, phục hồi và thu hồi cũng phải có quy trình.
-7. **Nền tảng có đo được chất lượng không?** Mỗi yêu cầu cần có định danh để truy vết từ API qua orchestrator đến hệ thống hạ tầng.
+Tránh hai cực đoan: mọi yêu cầu đều cần ticket phê duyệt hoặc mọi thao tác đều được quyền chỉnh raw cloud config. **Golden path** nên xử lý phần lớn yêu cầu chuẩn tự động; ngoại lệ được xử lý bằng một đường riêng có owner, lý do, hạn dùng và cách theo dõi.
 
-Một số dấu hiệu cho thấy hợp đồng chưa tốt là: người dùng phải biết tên máy hoặc subnet nội bộ để gửi yêu cầu; mỗi nhóm tự tạo quy tắc bảo mật riêng; không thể biết ai sở hữu tài nguyên; retry có thể tạo tài nguyên trùng; trạng thái `Ready` không phản ánh khả năng sử dụng; hoặc xóa dịch vụ để lại volume và địa chỉ IP không có chủ sở hữu. Những vấn đề này làm tăng gánh nặng vận hành và khiến IDP mất vai trò là sản phẩm self-service.
+### Phân biệt lỗi có thể sửa và lỗi hệ thống
 
-## Kết luận
+Thông báo lỗi tốt giúp developer tự xử lý ngay:
 
-Khả năng yêu cầu compute, mạng và lưu trữ theo hợp đồng nền tảng là nền móng của một Internal Developer Platform hữu ích. Hợp đồng chuyển nhu cầu của ứng dụng thành đầu vào có cấu trúc; catalog giúp người dùng khám phá năng lực; policy engine bảo vệ các giới hạn của tổ chức; orchestrator và provider adapter biến yêu cầu thành tài nguyên; còn trạng thái, telemetry và quy trình vòng đời giúp mọi bên biết tài nguyên đang ở đâu và cần làm gì tiếp theo.
+| Mã lỗi minh họa | Nguyên nhân | Phản hồi hữu ích |
+|---|---|---|
+| PROFILE_NOT_ALLOWED | Profile không được dùng ở dev | Liệt kê profile thay thế được phép |
+| QUOTA_EXCEEDED | Số CPU/bộ nhớ vượt hạn mức team | Cho thấy quota, mức đã dùng và yêu cầu điều chỉnh |
+| EGRESS_DESTINATION_DENIED | Đích ra ngoài chưa được phê duyệt | Chỉ rõ trường vi phạm và kênh xin ngoại lệ |
+| STORAGE_POLICY_CONFLICT | Yêu cầu lưu trữ xung đột retention | Nêu mức giữ dữ liệu tối thiểu được áp dụng |
+| CAPACITY_UNAVAILABLE | Backend chưa có đủ capacity | Ghi trạng thái retry hoặc hướng thay vùng/profile |
+| PROVIDER_TIMEOUT | Nhà cung cấp phản hồi quá hạn | Operation ID, retry policy và liên kết sự kiện hỗ trợ |
 
-Khi ba nhóm năng lực được cung cấp theo cùng một cách nhất quán, lập trình viên có thể tự phục vụ nhanh hơn, còn đội nền tảng giữ được quyền kiểm soát đối với bảo mật, độ tin cậy và chi phí. Chất lượng của năng lực này được đánh giá bằng việc người dùng có thể yêu cầu đúng tài nguyên, hiểu rõ cam kết, sử dụng an toàn và quản lý trọn vòng đời mà không cần hiểu mọi chi tiết của hạ tầng bên dưới.
+Một mã lỗi là **hợp đồng API**, cần tài liệu hóa và tránh thay đổi tùy tiện. Không tiết lộ thông tin nhạy cảm như quyền nội bộ, token, mật khẩu hay cấu trúc mạng không được phép biết trong chi tiết lỗi.
+
+## 7. Vận hành sau khi tạo: thay đổi, drift và thu hồi
+
+Cấp phát thành công là đầu vòng đời, không phải điểm kết thúc. Những hoạt động sau phải được định nghĩa cùng hợp đồng:
+
+**Thay đổi cấu hình.** Tăng replicas có thể được áp dụng trực tiếp; thay profile có thể cần rolling update; thay loại storage hay chuyển vùng có thể yêu cầu migration. Hợp đồng nên phân loại thay đổi nào trực tuyến, thay đổi nào gây gián đoạn, thay đổi nào cần xác nhận từ owner.
+
+**Quản lý phiên bản.** Có thể nâng schema từ v1 sang v2, thay đổi định nghĩa profile hoặc nâng phiên bản template. Nền tảng cần nguyên tắc tương thích ngược, cảnh báo trước khi loại bỏ field, kế hoạch migration và khả năng tra cứu tài nguyên đang dùng phiên bản cũ. Không âm thầm thay CPU/memory của profile đã dùng trong production nếu thay đổi ảnh hưởng hành vi hoặc chi phí.
+
+**Phát hiện drift.** Một quản trị viên sửa network rule trực tiếp trên cloud khiến trạng thái thực khác bản khai báo. Controller cần phát hiện và có chính sách sửa lại, cảnh báo hoặc đưa trường hợp vào review. Cần phân biệt drift tự ý với thay đổi khẩn cấp được phê duyệt để tránh vòng lặp “sửa lại” phá hỏng xử lý sự cố.
+
+**Tài nguyên mồ côi.** Nếu ứng dụng bị xóa trong catalog nhưng bucket vẫn còn, công cụ cần phát hiện và xác minh quyền sở hữu, retention, backup và pháp lý trước khi dọn dẹp.
+
+**Xóa và thu hồi.** Tạo một môi trường dev có TTL không tự động có nghĩa mọi dữ liệu sẽ bị xóa sau TTL. Có thể tách:
+- Compute và routing: thu hồi theo vòng đời môi trường.
+- Object storage chứa dữ liệu: áp dụng retention và quy tắc xóa/giữ độc lập.
+- Backup/snapshot: giữ theo chính sách và thời gian có hiệu lực.
+- Danh tính và quyền: thu hồi ngay khi tài nguyên không còn phục vụ ứng dụng.
+
+Đối với production, xóa thường cần xác minh quyền, đánh giá phụ thuộc và bảo vệ chống xóa nhầm. Trạng thái **Deleted** chỉ được xác nhận khi các hành động đã cam kết hoàn tất hoặc các phần dữ liệu còn lưu giữ được thông báo rõ.
+
+## 8. Kiến trúc triển khai và ranh giới trách nhiệm
+
+Một IDP có thể dùng portal và service catalog làm **mặt sản phẩm**, một API/workflow làm **mặt điều khiển**, và Kubernetes/cloud/IaC làm **mặt thực thi**. Phân chia này giúp thay đổi backend mà vẫn giữ được giao diện developer ở mức hợp lý.
+
+~~~mermaid
+flowchart LR
+    subgraph DX["Trải nghiệm nhà phát triển"]
+        Portal["Developer Portal"]
+        CLI["CLI / GitOps"]
+        Catalog["Service Catalog"]
+    end
+    subgraph CP["Platform Control Plane"]
+        API["Platform API + AuthN/AuthZ"]
+        Policy["Schema + Policy + Quota"]
+        Workflow["Workflow / Reconciler"]
+        State["Desired & Observed State"]
+    end
+    subgraph DP["Execution / Data Plane"]
+        Compute["Compute: cluster / jobs"]
+        Network["Network: gateway / policy / DNS"]
+        Storage["Storage: volume / object / DB"]
+        Telemetry["Telemetry / audit"]
+    end
+    Portal --> API
+    CLI --> API
+    Catalog --> Portal
+    API --> Policy --> Workflow
+    Workflow <--> State
+    Workflow --> Compute
+    Workflow --> Network
+    Workflow --> Storage
+    Compute --> Telemetry
+    Network --> Telemetry
+    Storage --> Telemetry
+    Telemetry --> State
+    State --> API
+~~~
+
+**Service catalog** cần nêu rõ mỗi tài nguyên thuộc service/team nào, môi trường, loại, owner, link dashboard/runbook và trạng thái. Template là điểm bắt đầu để ứng dụng dùng đường chuẩn; API hợp đồng cho phép chỉnh trong các giới hạn; guardrails đảm bảo những đường đi này nhất quán.
+
+Một số quyết định kiến trúc cần chốt trước khi triển khai:
+
+1. **Nguồn sự thật:** Git hay database giữ desired state? Nếu cả hai cùng tồn tại, cơ chế nào ngăn xung đột?
+2. **Nhận diện tài nguyên:** một ID ổn định xuyên portal/API/IaC, cùng owner và nhãn truy vết.
+3. **Chống thao tác trùng:** operation ID, idempotency key, hàng đợi, khóa reconcile và thứ tự phụ thuộc.
+4. **Giới hạn backend:** cấu hình nào nền tảng đảm bảo ngang nhau giữa các cluster/cloud, cấu hình nào phải là capability có điều kiện?
+5. **Quyền sở hữu vận hành:** đội nền tảng xử lý cấp phát và sự cố control plane; đội ứng dụng xử lý hành vi ứng dụng và dữ liệu theo phân công.
+6. **Quan sát và hỗ trợ:** logs của operation, sự kiện thay đổi, độ trễ từng bước, lỗi theo backend, runbook và tuyến escalation.
+
+Một công cụ IaC tự nó chưa thành IDP. IDP bổ sung **sản phẩm có hợp đồng sử dụng**, quy trình tự phục vụ, catalog, tiêu chuẩn an toàn, quản trị vòng đời, hỗ trợ và đo chất lượng trải nghiệm.
+
+## 9. Tình huống minh họa: mở rộng invoice-api
+
+Giả sử invoice-api-dev hiện chạy hai replica profile small, có quyền đọc dữ liệu từ pricing-api và ghi vào object storage riêng tư. Nhóm billing chạy thử tải và muốn tăng tối đa lên sáu replica.
+
+**Yêu cầu mới:** đổi compute.replicas.max từ 4 thành 6, giữ network và storage như cũ.
+
+**Nền tảng kiểm tra:** schema chấp nhận giá trị 6; quyền sửa thuộc billing; tổng tài nguyên dự kiến có vượt quota của team hay không; autoscaler và cụm có hỗ trợ không. Nếu quota chỉ cho tối đa bốn replica, API trả **QUOTA_EXCEEDED** với tài nguyên được phép và cách đề nghị tăng quota.
+
+**Khi yêu cầu hợp lệ:** reconciler cập nhật autoscaling, trả Updating trong khi áp dụng, rồi xác nhận Ready khi điều kiện đã đáp ứng. Catalog ghi nhận bản spec mới, owner vẫn là billing và lịch sử sự kiện cho biết ai thực hiện thay đổi.
+
+**Điều không thay đổi:** không tạo lại bucket, không mở rộng quyền egress, không tạo service mới. Những resource không liên quan được giữ nguyên nhờ đối soát theo desired state.
+
+**Khi gặp lỗi:** nếu cụm thiếu capacity, kết quả có thể là Updating kèm condition Degraded hoặc Failed tùy quy ước của nền tảng; developer thấy trạng thái đang chạy thực tế (ví dụ vẫn có hai replica) và có thể quyết định giảm profile hoặc yêu cầu hỗ trợ. Trạng thái của *request* và trạng thái phục vụ của *workload* phải được biểu diễn riêng khi cần.
+
+Qua tình huống này, có thể thấy tự phục vụ không đồng nghĩa thao tác cấp phát lúc nào cũng thành công; điều cốt yếu là **hợp đồng có thể dự đoán và quan sát được**.
+
+## 10. Đo trải nghiệm developer và chất lượng nền tảng
+
+Một IDP được vận hành như sản phẩm nội bộ cần đo cả **kết quả cho người dùng** và **độ tin cậy của quy trình**. Nên phân tách theo môi trường, loại request và profile để tránh số liệu tổng che mất những luồng có vấn đề.
+
+| Chỉ số | Cách hiểu/đo | Giá trị đối với quyết định |
+|---|---|---|
+| **Time to ready (p50/p95)** | Từ khi request hợp lệ được nhận đến khi đạt Ready | Tìm tắc nghẽn cấp phát |
+| **Success rate** | Tỷ lệ operation hợp lệ hoàn thành đúng hợp đồng | Theo dõi độ tin cậy của control plane |
+| **Self-service completion rate** | Tỷ lệ yêu cầu chuẩn hoàn thành không cần ticket thủ công | Kiểm tra mức giảm phụ thuộc vào đội vận hành |
+| **Time to first successful deployment** | Từ bắt đầu tạo dịch vụ đến khi bản triển khai đầu chạy thành công | Đánh giá trọn vẹn golden path, không chỉ tạo hạ tầng |
+| **Policy rejection rate** | Tỷ lệ request bị từ chối theo từng mã lỗi | Cải thiện form, tài liệu và default |
+| **Unowned/expired resources** | Tài nguyên thiếu owner hoặc quá hạn theo chính sách | Cải thiện vòng đời và chi phí |
+| **Developer satisfaction** | Khảo sát về dễ tìm, dễ hiểu, tự khắc phục lỗi và độ tin cậy | Bổ sung góc nhìn định tính |
+
+Cần phân biệt **Rejected** do yêu cầu sai chính sách với **Failed** do nền tảng hoặc backend hỏng. Nếu gộp chúng thành một tỷ lệ thất bại, chỉ số không chỉ ra được nên cải thiện UX của biểu mẫu hay năng lực kỹ thuật của control plane.
+
+Ví dụ, nhóm nền tảng có thể đặt **mục tiêu nội bộ minh họa** cho request dev chuẩn: 95% operation hợp lệ đạt Ready trong 15 phút. Đây chỉ là ví dụ về cách xác định SLO; giá trị thật cần dựa trên quan sát thực tế, cấu hình backend, loại dịch vụ và nhu cầu doanh nghiệp. Công bố rõ ngoại lệ như thiếu capacity, yêu cầu có phê duyệt hay tạo database dung lượng lớn.
+
+Định kỳ xem lại nơi người dùng bỏ dở form, mã lỗi thường gặp, thời gian chờ phê duyệt, số ticket “xin mở cổng/xin bucket” và phản hồi của các nhóm ứng dụng. Đó là dữ liệu để điều chỉnh profile, template, tài liệu và guardrails.
+
+## 11. Những sai lầm thiết kế thường gặp
+
+- **Đưa quá nhiều tham số cloud vào form:** mỗi developer phải thành chuyên gia hạ tầng. Giải pháp là phân nhóm thành capability/profile có mô tả, giữ cơ chế ngoại lệ có kiểm soát.
+- **Chỉ có nút Create:** không thấy status, lý do lỗi hay cách xóa. Thiết kế operation, điều kiện Ready, outputs và lifecycle như thành phần bắt buộc.
+- **Policy chỉ tồn tại ở giao diện:** người dùng API/Git có thể vượt quy tắc. Áp dụng validation và authorization ở control plane, đối soát cả ở runtime.
+- **Cùng một field nhưng môi trường hiểu khác nhau:** “medium” ở dev và prod mang tài nguyên hoặc mức bảo vệ tùy hứng. Công bố định nghĩa theo phiên bản hoặc capability theo môi trường.
+- **Dùng compute profile để suy ra mức độ an toàn dữ liệu:** profile lớn không có nghĩa backup, HA và khôi phục tốt hơn. Công bố những đặc tính này độc lập.
+- **Cho xóa mọi thứ khi TTL hết:** có thể mất dữ liệu cần giữ. Tách vòng đời hạ tầng, dữ liệu và backup.
+- **Báo Ready ngay khi API cloud trả thành công:** quyền, DNS, policy hoặc workload chưa dùng được. Kiểm tra điều kiện đầu ra mà người dùng thực sự cần.
+- **Không theo dõi chi phí và owner:** tài nguyên mồ côi tăng theo thời gian. Bắt buộc nhãn owner và đưa hết hạn/chi phí vào vòng đời.
+
+## 12. Tiêu chí nghiệm thu cho một năng lực infrastructure provisioning
+
+Có thể dùng checklist sau để review thiết kế trước khi mở rộng cho nhiều team:
+
+- [ ] Catalog mô tả từng capability/profile, trường hợp sử dụng, giới hạn và người chịu trách nhiệm hỗ trợ.
+- [ ] Schema hợp đồng có phiên bản, ví dụ hợp lệ, mặc định, validation và quy tắc tương thích ngược.
+- [ ] Một yêu cầu hợp lệ có thể thực hiện từ portal, API hoặc Git bằng cùng bộ guardrails.
+- [ ] Quyền theo team/môi trường được kiểm tra ở mọi thao tác tạo, sửa, đọc và xóa.
+- [ ] Compute có profile, replicas, giới hạn quota/capacity và điều kiện sẵn sàng.
+- [ ] Network định nghĩa exposure và quyền ingress/egress bằng chính sách kiểm thử được.
+- [ ] Storage định nghĩa độ bền, chế độ truy cập, mã hóa, retention, backup và hành vi khi xóa.
+- [ ] Operation là bất đồng bộ, có idempotency, retry/compensation, trạng thái và mã lỗi hữu ích.
+- [ ] Outputs được trả dưới dạng reference an toàn; thông tin xác thực không lộ qua response hoặc log.
+- [ ] Thay đổi, rollback, drift, hết hạn và thu hồi có quy tắc cùng người chịu trách nhiệm.
+- [ ] Sự kiện, audit, chi phí, telemetry, runbook và tuyến hỗ trợ có thể truy cập từ catalog.
+- [ ] Các chỉ số self-service và thời gian đến Ready/triển khai đầu tiên được đo theo luồng người dùng.
+
+### Bài tập thực hành
+
+Một nhóm cần môi trường **staging** cho ứng dụng xử lý tệp: chạy một worker có thể tăng từ một đến ba replica, đọc từ hàng đợi nội bộ, lưu tệp kết quả trong 90 ngày, không nhận traffic từ Internet.
+
+Hãy thiết kế một manifest hợp đồng gồm compute, network, storage, owner và lifecycle; sau đó giải thích:
+
+1. Capability nào trong catalog đáp ứng đúng nhu cầu, capability nào còn thiếu?
+2. Tại sao object storage phù hợp hơn một volume dùng chung giữa nhiều worker trong tình huống này?
+3. Policy nào phải chặn yêu cầu mở public ingress hoặc bucket công khai?
+4. Condition nào phải đạt trước khi trả Ready, và các lỗi quota/capacity nên được báo thế nào?
+5. Khi staging bị xóa, tệp kết quả 90 ngày và quyền truy cập của worker được xử lý theo quy tắc nào?
+
+Một câu trả lời tốt mô tả rõ *đầu vào người dùng được phép chọn*, *cam kết của nền tảng*, *giới hạn và bảo vệ*, cùng *bằng chứng trạng thái Ready*. Người đọc có thể áp dụng tư duy này cho Kubernetes, cloud VM, serverless hoặc môi trường hỗn hợp mà vẫn giữ giao diện tự phục vụ nhất quán.

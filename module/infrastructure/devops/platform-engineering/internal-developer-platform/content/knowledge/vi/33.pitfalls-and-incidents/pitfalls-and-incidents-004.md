@@ -1,574 +1,873 @@
 # API báo tiếp nhận thành công nhưng tài nguyên không được tạo hoặc chưa sẵn sàng
 
-Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Nhiều thao tác của IDP chạy bất đồng bộ: API nhận yêu cầu, lưu operation, đưa công việc vào hàng đợi, worker gọi cloud hoặc runtime provider, sau đó kiểm tra trạng thái tài nguyên. Vì vậy, API có thể trả `202 Accepted` trong khi database, namespace, bucket hoặc repository vẫn chưa tồn tại.
+> **Chương:** Sai lầm và sự cố  
+> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM  
+> **Bối cảnh:** Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua service catalog, template, self-service API, policy guardrails và golden paths. Nhiều API provisioning hoạt động bất đồng bộ: API nhận request, xếp operation vào queue, worker gọi cloud/Kubernetes/database provider rồi chờ controller hội tụ. HTTP 200/202 hoặc một job được enqueue chỉ chứng minh một bước của quy trình đã xảy ra. Developer cần biết operation đang ở đâu, resource đã tồn tại chưa, điều kiện nào chưa đạt và khi nào có thể sử dụng an toàn.
 
-Đây là hành vi hợp lệ nếu contract quy định rõ `202` chỉ xác nhận yêu cầu đã được tiếp nhận để xử lý. Sự cố xuất hiện khi client hiểu nhầm response đó là tài nguyên đã sẵn sàng, hoặc khi hệ thống trả `202` trước khi lưu request bền vững, không theo dõi được operation, làm mất message, retry sai hoặc không xác minh trạng thái cuối.
+## 1. Dấu hiệu: API trả 202 nhưng resource không xuất hiện
 
-Điểm cốt lõi là phân biệt ba mốc: **request được tiếp nhận**, **operation đã thực thi**, và **tài nguyên đạt trạng thái có thể sử dụng**. API, workflow, portal và runbook phải thể hiện rõ từng mốc để developer biết cần chờ, kiểm tra hay xử lý lỗi ở đâu.
+Developer gửi yêu cầu tạo database qua IDP. API trả `202 Accepted` cùng thông báo “Request submitted successfully”. Portal hiển thị dấu xanh. Nhưng vài phút sau, database chưa xuất hiện trong provider console, connection endpoint không tồn tại và service không thể deploy.
 
-## 1. Hiểu đúng ý nghĩa của HTTP 202 Accepted
+Những biểu hiện thường gặp:
 
-Theo semantics của HTTP, `202 Accepted` cho biết request đã được chấp nhận để xử lý nhưng quá trình xử lý chưa hoàn tất. Kết quả có thể chưa được xác định tại thời điểm response được gửi. Vì vậy, status code này không chứng minh side effect đã xảy ra hoặc resource đã usable.
+- API trả 200/202 nhưng không có operation ID để theo dõi.
+- Portal coi request accepted là resource created.
+- Queue nhận message nhưng worker không xử lý.
+- Worker gọi provider thành công nhưng resource vẫn ở trạng thái Pending/Creating.
+- Provider trả Accepted nhưng controller chưa reconcile.
+- Resource đã tạo nhưng chưa attach network, encryption hoặc identity.
+- Resource tồn tại nhưng health/readiness check chưa đạt.
+- Timeout khiến client submit lại và tạo resource trùng.
+- UI không phân biệt lỗi validation, approval pending, quota, provider failure và eventual consistency.
+- Developer phải kiểm tra nhiều console hoặc mở ticket để hỏi trạng thái.
 
-Ví dụ:
+Vấn đề cốt lõi là API contract không phân biệt **request acceptance, operation progress, provider result và resource readiness**. Người dùng nhận được một tín hiệu thành công quá sớm và không có bằng chứng để biết bước tiếp theo.
 
-```http
-POST /v1/projects/commerce/databases
-Content-Type: application/json
-Idempotency-Key: 7f2d...
+## 2. Phân biệt Accepted, Created, Configured, Healthy và Ready
 
-{
-  "name": "orders-db",
-  "tier": "standard",
-  "region": "region-a"
-}
-```
+Các trạng thái này mô tả những sự kiện khác nhau. Dùng một chữ “Success” cho tất cả sẽ tạo kỳ vọng sai.
 
-Response hợp lệ có thể là:
+| Trạng thái | Ý nghĩa | Evidence cần có |
+|---|---|---|
+| Accepted | API đã xác thực/validate cơ bản và nhận request | Request/operation ID được tạo |
+| Queued | Operation đã được lưu bền vững và chờ worker | Queue/outbox reference |
+| SubmittedToProvider | Provider đã nhận yêu cầu | Provider request/job ID |
+| Created | Resource tồn tại trong provider | Stable resource ID và provider observation |
+| Configured | Thuộc tính bắt buộc đã được áp dụng | Config readback hoặc controller condition |
+| Healthy | Health check hiện tại đạt | Health observation có timestamp |
+| Ready | Toàn bộ postconditions của capability đạt | Readiness evidence và dependency checks |
+| Failed/Partial | Có bước lỗi hoặc side effect một phần | Error, completed steps và recovery plan |
 
-```http
+### HTTP 202 không phải cam kết hoàn tất
+
+HTTP 202 biểu thị request đã được chấp nhận để xử lý. Nó không nói rằng provider đã tạo resource hoặc resource có thể dùng. Client phải nhận được operation reference và có cách xem trạng thái sau đó.
+
+### HTTP 200 cũng không tự chứng minh readiness
+
+Một API đồng bộ có thể trả 200 sau khi hoàn thành logic của chính endpoint. Nếu endpoint chỉ enqueue job hoặc ghi desired state, status code không thể đại diện cho trạng thái provider cuối cùng.
+
+## 3. Vì sao provisioning thường bất đồng bộ?
+
+Tạo tài nguyên trong cloud hoặc cluster có thể mất vài giây tới nhiều phút, phụ thuộc quota, controller, network, encryption, policy và các dependency khác.
+
+### Các nguyên nhân kỹ thuật
+
+- Provider API trả operation/job ID và xử lý ở background.
+- Kubernetes operator/controller cần nhiều reconciliation loops.
+- DNS, certificate, private endpoint hoặc IAM propagation có độ trễ.
+- Database phải allocate storage, replicate và apply configuration.
+- Approval hoặc quota review cần con người/hệ thống khác.
+- Workflow gồm nhiều provider actions không thể thực hiện trong một transaction.
+- Rate limit và capacity buộc worker phải chờ.
+- Provider response có thể timeout trong khi side effect vẫn đang diễn ra.
+
+### Kiến trúc điển hình
+
+~~~mermaid
+sequenceDiagram
+    participant D as Developer
+    participant A as IDP API
+    participant O as Operation Store
+    participant Q as Queue
+    participant W as Worker
+    participant P as Provider
+    participant R as Readiness Observer
+    D->>A: POST create request
+    A->>O: Persist operation
+    A->>Q: Publish operation reference
+    A-->>D: 202 + operation ID
+    Q->>W: Deliver work
+    W->>P: Create resource
+    P-->>W: Accepted + provider job ID
+    W->>O: Update provider submission
+    R->>P: Observe resource/conditions
+    P-->>R: Creating / Configuring / Ready
+    R->>O: Update verified conditions
+    D->>A: GET operation
+    A-->>D: Current state + next action
+~~~
+
+API trả lời nhanh để developer không phải giữ kết nối lâu. Operation store, queue, worker và observer chịu trách nhiệm theo dõi phần việc còn lại.
+
+## 4. API contract phải trả operation reference có thể theo dõi
+
+Một endpoint tạo resource nên trả request/operation ID ổn định, trạng thái ban đầu và cách truy vấn tiến độ.
+
+### Response tham khảo
+
+~~~http
 HTTP/1.1 202 Accepted
-Location: /v1/operations/op-8a31
+Location: /v1/operations/op-271
 Retry-After: 3
 Content-Type: application/json
+~~~
 
+~~~json
 {
-  "operationId": "op-8a31",
-  "status": "accepted",
-  "statusUrl": "/v1/operations/op-8a31"
+  "operationId": "op-271",
+  "status": "QUEUED",
+  "submittedAt": "2026-12-01T10:00:00Z",
+  "statusUrl": "/v1/operations/op-271",
+  "resourceRef": "database://billing/invoice-api/staging/orders",
+  "message": "Request accepted for asynchronous provisioning."
 }
-```
+~~~
 
-Response này nói rằng IDP đã tiếp nhận operation `op-8a31`. Client cần theo dõi operation qua status URL hoặc event subscription. Nó chưa thể dùng endpoint database vì provider có thể chưa bắt đầu tạo resource.
+### Contract cần quy định
 
-Không nên trả `201 Created` nếu resource chưa được tạo theo contract. Nếu API tạo một operation resource ngay lập tức, có thể dùng `201` cho operation representation tùy thiết kế API, nhưng phải làm rõ resource được tạo là operation record, không phải database đích. Dùng `202` thường diễn đạt rõ ý định xử lý bất đồng bộ.
+- Operation ID và resource reference có stable identity.
+- Idempotency key và behavior khi client retry.
+- Status URL hoặc event subscription.
+- State enum và transition semantics.
+- Expected polling interval/Retry-After nếu dùng polling.
+- Error code, retryability và next action.
+- Timeout/deadline và expiration policy.
+- Authorization để xem operation/resource.
+- Correlation ID và support reference.
+- Versioning và compatibility.
 
-## 2. Phân biệt request acceptance, execution và readiness
+`statusUrl` phải được bảo vệ bằng authorization và trả trạng thái thật từ operation store. Không trả link tới provider console như cách thay thế operation tracking, vì developer có thể không có quyền truy cập provider và provider state không giải thích workflow tổng thể.
 
-Một workflow provisioning có thể có nhiều trạng thái trung gian. Cần đặt tên trạng thái phản ánh đúng sự kiện đã xảy ra.
+## 5. Operation và resource là hai thực thể khác nhau
 
-| Mốc | Ý nghĩa | Bằng chứng |
-|---|---|---|
-| Received | API đã nhận bytes/request | Request handler bắt đầu xử lý |
-| Validated | Schema và input cơ bản hợp lệ | Validation result |
-| Authorized | Principal được phép yêu cầu thao tác | Policy decision và scope |
-| Accepted | Operation được lưu bền vững và có thể theo dõi | Durable operation record và queue/outbox intent |
-| Queued | Công việc đã sẵn sàng cho worker | Queue message hoặc scheduler record |
-| Running | Worker đã bắt đầu thực thi | Execution lease/worker event |
-| Provisioned | Provider đã tạo resource hoặc trả resource ID | Provider response/observed resource |
-| Configuring | Các cấu hình sau tạo đang được áp dụng | Controller/operation steps |
-| Verifying | Hệ thống kiểm tra hậu điều kiện | Health/readiness checks |
-| Ready | Resource đáp ứng contract sử dụng | Readiness evidence và connection/config metadata |
-| Failed | Operation không thể hoàn tất theo policy | Terminal failure reason |
+Operation mô tả một lần yêu cầu thực hiện công việc. Resource là thực thể được tạo hoặc thay đổi. Chúng có quan hệ nhưng không có cùng lifecycle.
 
-`Accepted`, `Running`, `Provisioned` và `Ready` không thể dùng thay thế cho nhau. Ví dụ cloud provider trả resource ID chưa chắc database đã nhận connection, hoàn tất initialization hoặc được gắn policy/network đúng.
+### Một operation có thể
 
-## 3. Thiết kế contract bất đồng bộ cho API
+- Tạo một resource.
+- Tạo nhiều resource và access bindings.
+- Cập nhật resource hiện có.
+- Thất bại trước khi có resource.
+- Tạo resource nhưng thất bại ở bước cấu hình.
+- Hoàn tất nhưng resource sau đó bị degraded/deleted.
+- Được retry hoặc tiếp tục qua nhiều execution attempts.
 
-Một API bất đồng bộ cần cho client biết request đã được ghi nhận, operation nào theo dõi và trạng thái cuối được xác định ra sao.
+### Resource có thể tồn tại ngoài operation ban đầu
 
-Contract nên mô tả:
+Resource có thể được cập nhật, import, drift hoặc xóa bởi actor khác. Vì vậy operation `Succeeded` tại thời điểm T không có nghĩa resource vẫn `Ready` tại thời điểm T+1.
 
-- Response status khi operation được tiếp nhận.
-- `operationId` ổn định và duy nhất trong phạm vi cần thiết.
-- URL hoặc phương thức lấy trạng thái.
-- Cách nhận cập nhật qua webhook, event hoặc subscription nếu hỗ trợ.
-- Danh sách trạng thái và chuyển trạng thái hợp lệ.
-- Cách biểu diễn progress và step hiện tại.
-- Error code, reason code và khả năng retry.
-- Timeout/deadline dự kiến và semantics của cancellation.
-- Cách client xử lý duplicate request và idempotency key.
-- Thời gian lưu operation history và quyền truy cập status.
+### Quan hệ nên lưu
 
-Không nên bắt client suy luận trạng thái từ thời gian đã trôi qua hoặc kiểm tra xem resource có xuất hiện trong catalog hay chưa. Operation status phải là nguồn thông tin rõ ràng về tiến trình của request.
-
-## 4. Bảo đảm chỉ trả Accepted sau khi ghi nhận bền vững
-
-Một lỗi nghiêm trọng là API trả `202` trước khi request được lưu bền vững hoặc trước khi có cơ chế bảo đảm công việc sẽ được phát đi. Nếu process restart ngay sau response, client tin rằng request đang chạy nhưng hệ thống không còn dấu vết để xử lý.
-
-Một acceptance flow an toàn thường gồm:
-
-1. Xác thực principal và kiểm tra authorization.
-2. Validate input và policy/quota cần thiết cho acceptance.
-3. Tạo operation record với ID và idempotency key.
-4. Ghi operation cùng intent phát message trong một transaction hoặc cơ chế tương đương.
-5. Commit thành công.
-6. Trả `202` kèm operation reference.
-7. Dispatcher/outbox publisher đưa message đến broker và cập nhật trạng thái delivery.
-
-Nếu không thể commit operation record, API nên trả lỗi phù hợp như `5xx` hoặc lỗi dependency; không được trả `202` giả. Nếu message broker tạm thời lỗi nhưng outbox đã commit bền vững, operation vẫn có thể được tiếp tục khi dispatcher phục hồi.
-
-## 5. Tránh mất việc giữa database và queue bằng Transactional Outbox
-
-Một race condition phổ biến xảy ra khi API ghi operation vào database rồi publish message đến queue bằng hai thao tác độc lập. Nếu database commit thành công nhưng publish thất bại, operation bị kẹt. Nếu publish thành công nhưng database rollback, worker nhận message không có state tương ứng.
-
-Transactional Outbox giải quyết khoảng trống này bằng cách ghi operation và outbox event trong cùng transaction:
-
-```mermaid
-flowchart TD
-    A[API receives request] --> B[Validate and authorize]
-    B --> C[DB transaction]
-    C --> D[Insert operation]
-    C --> E[Insert outbox event]
-    D --> F[Commit]
-    E --> F
-    F --> G[Return 202 with operation ID]
-    F --> H[Outbox dispatcher]
-    H --> I[Publish queue message]
-    I --> J[Mark outbox delivered]
-    I --> K[Worker executes operation]
-```
-
-Dispatcher có thể publish lặp nếu mất acknowledgement sau khi broker đã nhận message. Consumer cần idempotent và deduplicate theo event/operation ID. Outbox không tạo exactly-once end-to-end; nó giúp không mất ý định xử lý giữa transaction và message publication.
-
-## 6. Dùng state machine thay vì một cờ boolean
-
-Một trường `created=true/false` không mô tả đủ vòng đời của operation. Nên dùng state machine với các trạng thái và chuyển trạng thái có điều kiện.
-
-Ví dụ:
-
-```text
-Accepted -> Queued -> Running -> Provisioning -> Configuring -> Verifying -> Ready
-                           |           |             |             |
-                           +-> Retry   +-> Retry     +-> Failed    +-> Failed
-                           |
-                           +-> CancelRequested -> Canceled
-```
-
-State machine cần quy định:
-
-- Trạng thái nào là non-terminal và terminal.
-- Chuyển trạng thái nào được phép.
-- Ai hoặc thành phần nào được quyền chuyển trạng thái.
-- Có cần version/compare-and-swap để tránh ghi đè concurrent update không.
-- Retry giữ nguyên operation hay tạo attempt record riêng.
-- Cancellation có thể dừng ở bước nào.
-- Partial completion được biểu diễn thế nào.
-- Thời điểm nào operation được xem là thành công đối với user journey.
-
-Không nên chuyển `Failed` về `Running` chỉ bằng cách ghi đè trạng thái. Retry thủ công nên tạo attempt hoặc action mới có audit, giữ lại lịch sử lỗi cũ và xác minh side effect trước khi chạy lại.
-
-## 7. Phân biệt resource tồn tại với resource sẵn sàng
-
-Một provider có thể báo đã tạo resource nhưng resource vẫn chưa thể sử dụng. Với database, có thể cần initialization, user/schema creation, network attachment và secret issuance. Với Kubernetes namespace, có thể cần quota, network policy, service account và admission policy. Với repository, có thể cần branch protection, webhook và permission.
-
-Readiness contract cần định nghĩa các điều kiện tối thiểu:
-
-| Resource | Điều kiện tồn tại | Điều kiện sẵn sàng gợi ý |
-|---|---|---|
-| Database | Provider trả resource ID | Endpoint reachable, database initialized, principal có quyền, TLS/config hợp lệ |
-| Kubernetes namespace | Namespace object tồn tại | Quota/network policy/service account được áp dụng, workload có thể tạo theo policy |
-| Object bucket | Bucket được tạo | Encryption, access policy, lifecycle và endpoint access đã xác minh |
-| Repository | Repository ID/URL tồn tại | Default branch, permission, branch protection và webhook đúng |
-| CI pipeline | Pipeline definition tồn tại | Runner/credential hợp lệ và test pipeline có thể khởi chạy |
-| Queue/topic | Queue/topic được tạo | Permission, retention, encryption và producer/consumer access được kiểm tra |
-
-`Ready` phải phản ánh contract mà consumer cần. Không cần đợi mọi tác vụ tùy chọn hoàn tất; nhưng không được báo ready khi điều kiện bắt buộc còn thiếu.
-
-## 8. Thiết kế readiness check theo hậu điều kiện
-
-Readiness check nên kiểm tra kết quả mà client sẽ sử dụng, không chỉ kiểm tra provider API trả success.
-
-Ví dụ database:
-
-1. Provider báo instance state là `available`.
-2. IDP xác minh endpoint và network path.
-3. Kiểm tra TLS và trust chain.
-4. Thử xác thực bằng principal/workload identity dự kiến.
-5. Kiểm tra database/schema hoặc user đã được tạo.
-6. Xác minh secret reference được lưu đúng nơi và không bị lộ.
-7. Ghi resource metadata và connection contract vào catalog.
-8. Chuyển operation sang `Ready`.
-
-Readiness check cần timeout, retry policy và phân loại lỗi. Nếu provider state available nhưng network path chưa thông, operation có thể ở `Verifying` với reason cụ thể thay vì báo success hoặc fail chung chung.
-
-## 9. Không phụ thuộc vào một lần poll hoặc một response của provider
-
-Provisioning API thường trả operation ID của provider hoặc trạng thái `creating`. Client IDP cần theo dõi đến khi trạng thái đạt mục tiêu, nhưng polling quá dày có thể gây rate limit.
-
-Thiết kế polling:
-
-- Dùng backoff tăng dần và jitter.
-- Tôn trọng `Retry-After` hoặc polling interval do provider công bố.
-- Có deadline tổng và timeout riêng cho từng bước.
-- Lưu provider operation ID để tiếp tục sau restart.
-- Giảm tần suất polling khi không có thay đổi.
-- Ưu tiên webhook/event nếu provider hỗ trợ, nhưng vẫn có reconciliation fallback.
-- Phân biệt provider operation complete với resource ready theo contract IDP.
-
-Không nên giữ HTTP request ban đầu mở trong nhiều phút để chờ provider. Client cần nhận operation reference nhanh và theo dõi qua endpoint riêng.
-
-## 10. Xử lý eventual consistency của catalog và provider
-
-Sau khi resource được tạo, catalog hoặc inventory API có thể chưa hiển thị ngay do replication, indexing hoặc webhook delay. Điều này không nhất thiết có nghĩa resource chưa tồn tại.
-
-Nên phân biệt:
-
-- Provider observed state: trạng thái thực tế theo API của provider.
-- IDP operation state: trạng thái điều phối và thực thi yêu cầu.
-- Catalog projection: dữ liệu hiển thị/tra cứu được đồng bộ từ nguồn khác.
-- Consumer readiness: khả năng sử dụng theo contract của workload.
-
-Catalog có thể cập nhật trễ nhưng operation vẫn có thể kiểm tra trực tiếp resource và readiness. Ngược lại, catalog entry có thể tồn tại do request đã ghi metadata dù provisioning thất bại. Không dùng sự xuất hiện của catalog record làm bằng chứng duy nhất rằng resource đã sẵn sàng.
-
-## 11. Dùng idempotency để chống tạo trùng tài nguyên
-
-Client có thể timeout sau khi gửi request và không biết server đã tiếp nhận hay chưa. Nếu gửi lại mà không có idempotency, IDP có thể tạo hai operation và hai resource cùng tên hoặc cùng mục đích.
-
-Một API provisioning nên hỗ trợ idempotency key:
-
-- Client tạo key ổn định cho một ý định nghiệp vụ.
-- Server lưu key cùng principal, scope và request fingerprint.
-- Cùng key và cùng payload trả lại operation/result hiện có.
-- Cùng key nhưng payload khác phải trả conflict.
-- Key có retention đủ dài để bao phủ retry window.
-- Key không được dùng chung giữa các principal hoặc tenant nếu scope không tương thích.
-
-Idempotency key giúp request lặp không tạo operation mới, nhưng worker và provider call cũng cần idempotency hoặc external resource identity. Nếu cloud API không hỗ trợ idempotency key, IDP có thể dùng deterministic resource name, tags và lookup-before-create theo policy.
-
-## 12. Retry đúng lỗi và đúng tầng
-
-Không phải mọi lỗi đều nên retry. Retry không có phân loại có thể làm tăng tải, tạo resource trùng hoặc che giấu lỗi cấu hình.
-
-| Loại lỗi | Hành vi gợi ý |
+| Operation field | Resource field |
 |---|---|
-| Network timeout tạm thời | Retry với backoff/jitter sau khi kiểm tra external operation |
-| Provider `429` | Tôn trọng `Retry-After`, giảm concurrency và áp dụng rate limit |
-| Provider `5xx` | Retry giới hạn nếu thao tác idempotent |
-| Invalid parameter | Không retry; trả reason code và hướng dẫn sửa input |
-| Authorization denied | Không retry; yêu cầu xử lý quyền hoặc policy |
-| Quota exceeded | Có thể retry sau khi quota thay đổi; không lặp liên tục |
-| Resource name conflict | Tra cứu resource hiện có và xác minh ownership; không tạo tên khác âm thầm |
-| Readiness timeout | Kiểm tra provider/consumer state; chuyển failed hoặc manual review theo policy |
-| Worker crash | Lease hết hạn và operation được claim lại an toàn |
+| operationId | resourceId |
+| operationType | resourceType |
+| requester/owner | resource owner |
+| submittedAt/completedAt | createdAt/observedAt |
+| desired plan/version | observed generation/version |
+| step attempts | current conditions |
+| provider request IDs | provider resource ID |
+| final operation outcome | current lifecycle/health |
 
-Retry nên có giới hạn số lần, tổng thời gian và retry budget theo dependency. Sau khi vượt ngưỡng, operation chuyển `Failed` hoặc `NeedsAttention` với thông tin đủ để operator điều tra.
+Không dùng trạng thái operation cũ làm trạng thái runtime hiện tại của resource.
 
-## 13. Tránh đánh dấu thành công khi worker chỉ gửi lệnh tạo
+## 6. State machine cho operation và step
 
-Một lỗi thiết kế thường gặp là worker gọi provider create API thành công rồi lập tức đặt operation `Succeeded`. Response provider có thể chỉ là acknowledgement, không phải trạng thái cuối.
+Một operation tổng hợp nhiều step. Mỗi step cần state riêng để operator biết công việc dừng ở đâu.
 
-Worker cần kiểm tra:
+### Operation state tham khảo
 
-- Provider operation đã hoàn tất chưa.
-- Resource ID có tồn tại và thuộc đúng account/region không.
-- Resource state có đạt trạng thái mong muốn không.
-- Các policy và cấu hình bắt buộc đã được áp dụng chưa.
-- Credential/reference có thể được cấp an toàn không.
-- Consumer có thể sử dụng resource theo contract không.
+~~~mermaid
+stateDiagram-v2
+    [*] --> Submitted
+    Submitted --> Validating
+    Validating --> Rejected
+    Validating --> AwaitingApproval
+    Validating --> Queued
+    AwaitingApproval --> Queued: Approved
+    AwaitingApproval --> Cancelled: Rejected or expired
+    Queued --> Running
+    Running --> WaitingProvider
+    WaitingProvider --> Running
+    Running --> Verifying
+    Verifying --> Succeeded
+    Verifying --> RecoveryRequired
+    Running --> Failed
+    Running --> Partial
+    RecoveryRequired --> Running: Resume
+    Partial --> RecoveryRequired
+    Queued --> Cancelled
+    Succeeded --> [*]
+    Rejected --> [*]
+    Failed --> [*]
+    Cancelled --> [*]
+~~~
 
-Nếu workflow chỉ cam kết “yêu cầu tạo đã được gửi tới provider”, cần đặt tên capability và response phù hợp. Nếu cam kết “resource sẵn sàng cho developer”, `Succeeded/Ready` phải đợi các hậu điều kiện đó.
+### Step state
 
-## 14. Quản lý partial failure và compensation
+Step có thể là Pending, ReadyToRun, Claimed, Running, Submitted, Waiting, Succeeded, RetryableFailure, PermanentFailure, Skipped hoặc Compensating.
 
-Provisioning IDP thường gồm nhiều side effect: tạo resource, cấu hình network, cấp secret, đăng ký catalog và tạo pipeline. Một bước thất bại không có nghĩa các bước trước tự động được rollback.
+### Transition phải có guard
 
-Ví dụ:
+- Chỉ worker có lease hợp lệ được claim/complete step.
+- Client không thể tự set operation Succeeded/Ready.
+- Verifier phải cung cấp evidence trước khi step chuyển Verified.
+- Retry chỉ áp dụng khi error classification cho phép.
+- Step phụ thuộc chỉ chạy khi preconditions đạt.
+- Mỗi transition tăng state version và phát audit event.
 
-```mermaid
+## 7. Provider Accepted khác với provider resource Ready
+
+Nhiều provider API trả Accepted hoặc job reference trước khi resource tồn tại. Một số provider tạo resource object ở trạng thái Creating rồi mới cấu hình network, backup hoặc replication.
+
+### Provider semantics cần biết
+
+- API call synchronous hay asynchronous.
+- Request ID/job ID và cách poll status.
+- Resource ID có ngay hay chỉ sau completion.
+- Status enum và terminal states.
+- Event/webhook delivery guarantee.
+- Retry/idempotency support.
+- Eventual consistency window.
+- Delete/cancel semantics.
+- Rate limit/quota và retry-after behavior.
+
+### Adapter phải chuẩn hóa semantics
+
+IDP không nên để mỗi provider adapter tự diễn giải `success`. Adapter chuyển provider-specific response thành các condition chuẩn: Submitted, Creating, Configuring, Ready, Degraded, Failed hoặc Deleted, đồng thời giữ raw provider reference cho operator.
+
+### Không giả định status enum giống nhau
+
+`ACTIVE`, `AVAILABLE`, `RUNNING`, `SUCCEEDED` có thể mang semantics khác nhau giữa provider. Adapter cần contract mapping và contract tests. Không map mọi terminal provider state thành Ready nếu postconditions còn thiếu.
+
+## 8. Readiness phải được xác định bằng postconditions
+
+Resource xuất hiện trong inventory chưa chắc service có thể dùng. Readiness phải dựa trên điều kiện cần cho capability cụ thể.
+
+### Ví dụ database Ready
+
+- Instance tồn tại với stable provider ID.
+- Engine/version và storage profile đúng.
+- Encryption at rest đã bật.
+- Private endpoint/network attachment đã cấu hình.
+- Firewall/security group giới hạn đúng nguồn.
+- Backup policy đã áp dụng.
+- Workload access binding đúng scope.
+- Credential/identity path hoạt động.
+- Health/connection check thành công.
+- Owner, tags và lifecycle metadata đã đồng bộ.
+
+### Condition record
+
+Một condition nên có type, status, reason, message an toàn, observedAt, source, generation và evidence reference. Ví dụ `NetworkAttached=True` và `BackupConfigured=True`; `Ready=True` chỉ khi tất cả required conditions đạt.
+
+### Readiness theo capability profile
+
+Database dev, staging và production có thể có điều kiện khác nhau. Profile xác định required conditions, freshness và verification method. Không dùng một checklist chung cho mọi resource tier.
+
+## 9. Desired state, provider state và runtime health
+
+Một request có thể tạo desired state trước khi provider hội tụ. Cần tách các khái niệm để UI không báo Ready quá sớm.
+
+- **Desired:** điều người dùng/platform yêu cầu.
+- **Submitted:** yêu cầu đã gửi provider.
+- **Observed:** provider/controller đã quan sát resource.
+- **Configured:** thuộc tính bắt buộc đã được áp dụng.
+- **Healthy:** health check mới nhất đạt.
+- **Ready:** capability postconditions đã đạt.
+- **Drifted:** observed state khác desired state.
+- **Degraded:** resource tồn tại nhưng một hoặc nhiều condition không đạt.
+
+### Không cập nhật desired theo observed một cách mù quáng
+
+Nếu provider từ chối encryption setting, không sửa desired thành `encryption=false` để làm hai bên trùng nhau. Giữ desired, ghi drift/failure và yêu cầu remediation hoặc policy exception hợp lệ.
+
+### Freshness của health
+
+Health observation cần timestamp và TTL. Một resource có health xanh từ hôm qua không thể được hiển thị như đang healthy nếu observer đã ngừng hoạt động. Khi health stale, hiển thị Unknown/Stale thay vì Ready.
+
+## 10. Portal phải trình bày tiến độ và next action
+
+Developer không cần xem raw provider logs, nhưng cần biết operation đã đến bước nào và ai đang giữ việc.
+
+### Operation detail
+
+- Current state và thời gian ở state đó.
+- Timeline step, attempt và dependency.
+- Resource references đã được tạo.
+- Approval đang chờ ai hoặc điều kiện nào chưa đạt.
+- Provider submission/observation ở mức an toàn.
+- Error code, retryability và next action.
+- Owner/on-call của workflow và capability.
+- Last updated và freshness của observation.
+- Link tới runbook/support khi cần.
+
+### Ngôn ngữ trạng thái
+
+Thay vì “Success” chung chung, dùng:
+- “Đã nhận yêu cầu; đang chờ worker.”
+- “Provider đã nhận; resource đang được tạo.”
+- “Resource đã tạo; đang cấu hình private endpoint.”
+- “Đang chờ approval production.”
+- “Quota không đủ; platform capacity team đang xử lý.”
+- “Resource đã sẵn sàng; health check xác minh lúc …”
+
+UI phải phân biệt request accepted với resource usable và cung cấp hành động tiếp theo phù hợp.
+
+## 11. Idempotency: submit lại không được tạo tài nguyên trùng
+
+Client có thể timeout sau khi API đã lưu operation nhưng trước khi nhận response. Developer bấm Submit lần nữa. Nếu server không có idempotency, cùng một ý định có thể tạo hai database hoặc hai namespace.
+
+### Idempotency key
+
+Client gửi một key duy nhất cho một ý định nghiệp vụ. API lưu key cùng principal/tenant, request fingerprint và operation ID.
+
+| Tình huống | Hành vi |
+|---|---|
+| Key mới | Tạo operation |
+| Cùng key, cùng request | Trả lại operation đã có |
+| Cùng key, request khác | Reject conflict |
+| Key hết retention window | Theo contract; không âm thầm giả định request cũ chưa từng xảy ra |
+| Retry sau timeout | Resolve operation hiện có |
+| Worker retry provider call | Dùng provider idempotency token nếu hỗ trợ |
+
+### Scope key
+
+Key nên được scope theo tenant, caller và endpoint/operation type để tránh collision hoặc replay giữa principal khác nhau. Request fingerprint phải canonicalize các field có ý nghĩa; không hash field biến động như timestamp client hoặc request trace.
+
+### Idempotency xuyên provider boundary
+
+API idempotency chỉ ngăn duplicate operation ở IDP. Worker còn cần idempotency cho provider call, deterministic resource naming hoặc lookup-before-create. Nếu provider không hỗ trợ idempotency, adapter phải reconcile trước khi gửi create lần nữa.
+
+## 12. Timeout không chứng minh provider đã thất bại
+
+Timeout có thể xảy ra ở client, gateway, worker, provider hoặc observer. Mỗi timeout có semantics khác nhau.
+
+### Các loại timeout
+
+- Client timeout: client ngừng chờ response; server có thể đã nhận request.
+- API timeout: API không biết transaction persist/enqueue đã hoàn tất chưa.
+- Queue visibility timeout: message được redeliver khi worker chưa ack.
+- Worker timeout: process dừng nhưng provider operation có thể tiếp tục.
+- Provider request timeout: response mất nhưng side effect có thể đã xảy ra.
+- Observation timeout: resource chưa xuất hiện hoặc provider API chưa nhất quán.
+
+### Xử lý an toàn
+
+1. Ghi request/operation ID trước khi bắt đầu side effect.
+2. Dùng bounded timeout theo từng step và provider contract.
+3. Khi provider timeout, tra request/job/resource bằng idempotency reference.
+4. Nếu chưa rõ kết quả, chuyển Unknown/Reconciling thay vì tạo mới.
+5. Chỉ retry sau khi xác định retry safety.
+6. Expose last attempt, timeout class và next action trong operation.
+
+### Không retry mọi timeout
+
+Một timeout sau lệnh create có thể là outcome unknown. Retry ngay có thể tạo duplicate. Đối với action destructive hoặc non-idempotent, cần lookup/reconcile hoặc manual review trước.
+
+## 13. Queue và outbox: request phải được lưu bền vững trước khi trả Accepted
+
+Một lỗi thường gặp là API trả 202 sau khi gửi message vào queue nhưng operation record chưa được commit, hoặc ngược lại operation được tạo nhưng message không được publish.
+
+### Transactional outbox
+
+Nếu operation store và outbox cùng datastore, ghi operation và outbox event trong một transaction. Publisher gửi event và đánh dấu delivered sau broker acknowledgement. Consumer xử lý at-least-once với deduplication.
+
+### Acceptance boundary
+
+API chỉ trả Accepted khi:
+- Request đã validate theo contract.
+- Authorization/approval preconditions đã được xác định.
+- Operation record được persist.
+- Queue/outbox intent được persist cùng transaction hoặc cơ chế tương đương.
+- Client nhận được stable operation ID.
+
+Nếu broker tạm lỗi nhưng outbox đã ghi bền vững, publisher có thể retry. Nếu không thể bảo đảm durable acceptance, trả lỗi phù hợp để client không hiểu nhầm request đã được nhận.
+
+### Dead-letter queue
+
+Message vượt retry policy được chuyển DLQ kèm operation/step reference, failure class và attempt history. DLQ phải có owner, alert và replay procedure; không để message biến mất khỏi workflow.
+
+## 14. Worker lease, concurrency và duplicate delivery
+
+Queue có thể giao cùng message nhiều lần. Worker có thể crash giữa lúc provider side effect đã xảy ra và lúc operation store được cập nhật.
+
+### Claim bằng lease
+
+Worker claim step với lease/visibility timeout, execution ID và state version. Chỉ worker giữ lease hợp lệ mới được cập nhật step. Lease hết hạn cho phép worker khác tiếp tục sau khi reconcile side effect trước.
+
+### Fencing và optimistic concurrency
+
+Dùng monotonically increasing lease token hoặc state version để worker cũ không ghi đè kết quả worker mới. Mọi update cần compare-and-swap hoặc conditional write theo version.
+
+### Không giả định queue exactly-once
+
+Thiết kế theo at-least-once delivery:
+- Stable event ID.
+- Idempotent consumer.
+- Per-operation/step state guard.
+- Provider idempotency token.
+- Lease/heartbeat và fencing.
+- Duplicate delivery metrics.
+- Recovery cho worker crash.
+
+### Giới hạn concurrency
+
+Giới hạn theo provider account, region, tenant, resource class và quota. Không cho một đợt onboarding tạo hàng nghìn resource đồng thời làm cạn quota hoặc rate limit của các service khác.
+
+## 15. Error classification và retry policy
+
+Retry policy phải dựa trên nguyên nhân và semantics của action, không chỉ dựa vào HTTP status.
+
+| Nhóm lỗi | Ví dụ | Hành vi |
+|---|---|---|
+| Validation | Input sai, profile không tồn tại | Permanent failure; yêu cầu sửa request |
+| Authorization | Actor/grant không hợp lệ | Deny/hold; không retry tự động |
+| Approval pending | Chờ reviewer | Wait; không retry provider |
+| Quota/capacity | Hết quota hoặc capacity | Wait/remediate; retry có điều kiện |
+| Rate limit | 429/provider throttling | Backoff theo Retry-After và jitter |
+| Transient network | Connection reset/5xx tạm thời | Retry nếu action idempotent |
+| Provider conflict | Resource name đã tồn tại | Lookup và reconcile |
+| Unknown outcome | Timeout sau side effect | Reconcile trước retry |
+| Permanent provider error | Region/profile không hỗ trợ | Stop và hướng dẫn thay đổi |
+| Verification failure | Postcondition chưa đạt | Retry observer hoặc recovery theo condition |
+
+### Exponential backoff có jitter
+
+Backoff giảm tải khi provider đang lỗi. Jitter tránh nhiều worker retry cùng thời điểm. Cần có maximum attempts, total deadline, retry budget và circuit breaker. Không retry vô hạn một lỗi cấu hình sai.
+
+### Retry-After và provider guidance
+
+Tôn trọng retry-after khi provider cung cấp. Nếu provider có polling interval riêng, adapter cần tuân theo để tránh API polling quá dày và làm tăng throttling.
+
+## 16. Quota, capacity và approval là trạng thái workflow
+
+Resource chưa được tạo có thể do quota, budget hoặc approval chứ không phải lỗi provider. UI phải nói đúng nguyên nhân và route tới owner có thể xử lý.
+
+### Phân biệt các trường hợp
+
+- Quota hard limit: provider từ chối; cần tăng quota hoặc chọn profile khác.
+- Capacity transient: region/zone tạm hết capacity; có thể retry hoặc chọn placement hợp lệ.
+- Budget guardrail: policy giữ operation để review cost.
+- Approval pending: cần người có authority.
+- Policy denied: request không được phép.
+- Provider outage: dependency không sẵn sàng.
+- Platform capacity: worker pool hoặc broker nội bộ quá tải.
+
+### Không tự chuyển sang cấu hình yếu hơn
+
+Nếu production database không đủ quota, không tự tạo instance nhỏ hơn, public endpoint hoặc backup thấp hơn để hoàn tất nhanh. Thay đổi profile/plan phải được người có authority chấp thuận và policy re-evaluate.
+
+### Capacity workflow
+
+Operation cần owner, requested capacity, target region/profile, quota request reference, expiry và next action. Khi quota được cấp, revalidate request/plan trước khi resume.
+
+## 17. Partial failure: resource đã tạo nhưng capability chưa hoàn tất
+
+Một workflow có thể tạo database nhưng lỗi khi attach network hoặc cấu hình backup. Developer cần biết resource đã tồn tại và liệu có thể sử dụng hay không.
+
+### Ví dụ step outcomes
+
+| Step | Outcome | Ý nghĩa |
+|---|---|---|
+| Create database | Succeeded | Instance tồn tại |
+| Enable encryption | Succeeded | Encryption được xác minh |
+| Attach private endpoint | Failed | Chưa được phép dùng theo profile |
+| Configure backup | Pending | Readiness chưa đạt |
+| Create access binding | NotStarted | Runtime chưa có quyền |
+
+Operation nên ở Partial hoặc RecoveryRequired. Resource có thể ở Configuring/Degraded và không được publish connection details cho workload nếu policy yêu cầu private access/backup trước.
+
+### Recovery options
+
+- Resume từ step thất bại sau khi remediation.
+- Retry step nếu action idempotent.
+- Reconcile provider state trước khi lặp.
+- Compensation resource riêng của operation nếu không thể tiếp tục.
+- Escalate manual recovery nếu side effect không thể tự động đảo ngược.
+
+### Giữ lại evidence
+
+Lưu completed step outputs, resource ID, provider request IDs, failed condition, retry history và owner. Không yêu cầu developer submit request mới để tái tạo toàn bộ workflow.
+
+## 18. Cancellation và compensation
+
+Client có thể muốn hủy operation khi chờ quá lâu. Hủy operation không có nghĩa provider resource đã tự biến mất.
+
+### Cancellation semantics
+
+- Trước khi worker claim: có thể hủy an toàn.
+- Khi worker đang chạy: gửi cancel signal và kiểm tra step hỗ trợ cancellation.
+- Sau provider submission: dùng provider cancel API nếu có; nếu không phải chờ/đối chiếu.
+- Sau khi resource tạo: cần cleanup workflow riêng có authorization.
+- Với shared resource: không tự xóa.
+- Khi đã có data: cần retention/backup/approval trước destructive cleanup.
+
+### State rõ ràng
+
+Dùng Cancelling, Cancelled, CancelRequested hoặc CleanupRequired tùy semantics. Không chuyển Cancelled chỉ vì client gửi DELETE operation. Ghi các resource còn tồn tại và action cần xử lý.
+
+### Compensation không phải rollback transaction
+
+Compensation là action mới, có thể thất bại và cần audit/authorization riêng. Ví dụ xóa namespace sau khi tạo repo không có nghĩa repo cũng bị xóa; cleanup phải xét ownership và dependency.
+
+## 19. Reconciliation khi provider outcome chưa rõ
+
+Reconciliation giải quyết trường hợp provider request timeout, event mất hoặc worker crash sau side effect.
+
+### Reconcile loop
+
+1. Đọc operation/step và provider request reference.
+2. Query provider theo job ID, idempotency token hoặc deterministic resource reference.
+3. Xác định resource có tồn tại không.
+4. Đọc observed generation, conditions và configuration.
+5. So sánh với desired plan và step postconditions.
+6. Phân loại NotSubmitted, InProgress, Succeeded, Partial, Failed hoặc Unknown.
+7. Update operation bằng state version guard.
+8. Resume/retry/recover theo error classification.
+9. Ghi audit event và notification.
+10. Đưa conflict không giải quyết được tới operator.
+
+### Không kết luận NotFound quá sớm
+
+Provider inventory có thể eventual consistent. Một lần query không thấy resource chưa chắc resource không tồn tại. Dùng provider contract, retry window, request reference và lookup có backoff. Khi hết deadline vẫn không rõ, chuyển Unknown/ManualReview.
+
+### Reconciliation phải độc lập với worker
+
+Worker có thể crash hoặc queue bị hỏng. Một reconciler định kỳ nên tìm operation stale, lease expired, provider jobs chưa terminal và resources không khớp desired state.
+
+## 20. Dependency readiness và thứ tự thực thi
+
+Resource có thể được tạo thành công nhưng chưa sẵn sàng vì dependency khác chưa hoàn tất. Readiness phải xét cả resource và quan hệ giữa các resource.
+
+### Ví dụ dependency chain
+
+~~~mermaid
 flowchart TD
-    A[Create database] --> B[Configure network]
-    B --> C[Create workload identity]
-    C --> D[Store secret reference]
-    D --> E[Register catalog]
-    E --> F[Verify readiness]
-    F --> G[Ready]
-    C --> X[Step failed]
-    D --> X
-    E --> X
-    X --> H[Reconcile or compensate]
-    H --> I[Retry safely / retain partial state / cleanup]
-```
+    N["Private network Ready"] --> DB["Database Created"]
+    DB --> E["Encryption and backup configured"]
+    E --> A["Access binding created"]
+    A --> C["Connection check"]
+    C --> R["Database Ready"]
+    ID["Workload identity Ready"] --> A
+    R --> S["Service deployable"]
+~~~
 
-Không phải lúc nào cũng nên xóa mọi thứ đã tạo. Nếu database đã chứa dữ liệu hoặc được consumer khác sử dụng, compensation bằng delete có thể gây mất dữ liệu. Workflow cần phân loại side effect có thể đảo ngược, cần giữ lại hoặc cần operator review.
+### Dependency contract
 
-Mỗi step nên ghi external resource ID và kết quả. Khi lỗi, hệ thống biết phần nào đã hoàn thành, phần nào chưa, và hành động phục hồi phù hợp.
+Mỗi dependency cần stable reference, required condition, freshness TTL, owner và timeout. Nếu database Ready nhưng workload identity chưa Ready, capability “application can connect” vẫn chưa Ready.
 
-## 15. Dùng reconciliation để xử lý trạng thái không chắc chắn
+### Không chờ một status chung
 
-Nếu worker mất kết nối sau khi gửi create request, IDP có thể không biết provider đã tạo resource hay chưa. Không nên mặc định thất bại rồi gửi create lần nữa.
+Một resource có thể có nhiều conditions độc lập. UI hiển thị condition chưa đạt và dependency owner. Orchestrator chỉ chạy downstream step khi preconditions được xác minh, không dựa trên một badge tổng quát.
 
-Reconciliation nên:
+## 21. Sự cố 1: API trả Accepted nhưng queue không có message
 
-1. Đọc operation state và external operation ID nếu có.
-2. Query provider theo operation ID, deterministic name hoặc tag.
-3. Xác minh account, region, owner và request fingerprint.
-4. Nếu resource tồn tại và đạt readiness, cập nhật operation.
-5. Nếu resource đang tạo, tiếp tục theo dõi.
-6. Nếu resource chưa tồn tại, quyết định retry theo idempotency policy.
-7. Nếu trạng thái mâu thuẫn hoặc resource không thuộc request, chuyển manual review.
+### Triệu chứng
 
-Reconciliation cần có giới hạn tần suất và audit. Không tự nhận resource chỉ vì tên trùng; cần xác minh ownership và metadata để tránh chiếm nhầm tài nguyên của team khác.
+Developer nhận operation ID và portal hiển thị Queued. Operation không tiến triển; không có worker attempt, queue depth vẫn bằng 0 và không có provider request ID.
 
-## 16. Theo dõi operation bằng status endpoint
+### Nguyên nhân gốc
 
-Status endpoint là hợp đồng giữa client và workflow. Nó nên trả representation ổn định, không để client đọc trực tiếp bảng nội bộ hoặc queue.
+- Operation record được commit nhưng queue publish thất bại.
+- API trả 202 trước khi lưu operation/outbox bền vững.
+- Publisher bị crash sau broker ack nhưng trước khi đánh dấu outbox delivered.
+- Consumer subscription sai hoặc worker pool không hoạt động.
+- Dead-letter queue không có alert/owner.
 
-Ví dụ:
+### Khôi phục
 
-```http
-GET /v1/operations/op-8a31
-```
+1. Tìm operation và outbox event theo operation ID.
+2. Kiểm tra publisher lag, broker acknowledgement và consumer subscription.
+3. Nếu outbox chưa delivered, publish lại cùng event ID.
+4. Nếu message đã vào DLQ, phân loại lỗi trước khi replay.
+5. Xác minh worker claim step và state version.
+6. Cập nhật operation timeline và thông báo requester.
 
-```json
-{
-  "operationId": "op-8a31",
-  "kind": "database.provision",
-  "status": "verifying",
-  "progress": {
-    "completedSteps": 4,
-    "totalSteps": 6,
-    "currentStep": "validate-connectivity"
-  },
-  "resource": {
-    "type": "database",
-    "id": "db-42",
-    "readiness": "pending"
-  },
-  "createdAt": "2026-12-01T04:00:00Z",
-  "updatedAt": "2026-12-01T04:01:20Z",
-  "retryAfterSeconds": 5
-}
-```
+### Phòng ngừa
 
-Response thực tế không nên tiết lộ provider credential, secret, nội dung policy nhạy cảm hoặc internal hostname không cần thiết. `progress` là thông tin hỗ trợ; client không nên phụ thuộc vào số step nếu workflow version có thể thay đổi. `status` và terminal outcome mới là contract chính.
+Persist operation và outbox intent trước acceptance. Dùng idempotent publisher/consumer, queue lag alert, DLQ owner và reconciler tìm operation bị kẹt ở Queued quá SLA.
 
-## 17. Thiết kế failure response có thể hành động
+## 22. Sự cố 2: provider đã tạo resource nhưng worker timeout và retry tạo bản trùng
 
-Khi operation thất bại, client cần biết điều gì xảy ra và bước tiếp theo. Một reason code tốt ổn định hơn việc bắt client phân tích chuỗi thông báo tự do.
+### Triệu chứng
 
-Ví dụ failure representation:
+Worker gọi provider create database. Request timeout trước khi response về. Worker retry với request mới, provider tạo thêm instance thứ hai. Catalog chỉ tham chiếu một instance và chi phí tăng.
 
-```json
-{
-  "operationId": "op-8a31",
-  "status": "failed",
-  "error": {
-    "code": "PROVIDER_QUOTA_EXCEEDED",
-    "category": "dependency_limit",
-    "retryable": false,
-    "message": "Quota database trong region đã hết.",
-    "action": "Yêu cầu owner xem xét quota hoặc chọn offering/region được hỗ trợ."
-  },
-  "supportReference": "op-8a31"
-}
-```
+### Nguyên nhân gốc
 
-Không trả stack trace, raw provider response hoặc secret. Có thể cung cấp correlation ID và link đến support guidance. Nếu lỗi có thể retry sau khi điều kiện thay đổi, nêu rõ điều kiện đó; không khuyến khích người dùng bấm retry liên tục.
+- Provider timeout bị coi là definitive failure.
+- Không dùng idempotency token/deterministic resource name.
+- Worker không lookup provider trước retry.
+- Operation không lưu provider request ID hoặc desired resource key.
+- Queue redelivery tạo execution song song.
 
-## 18. Thiết kế timeout và deadline đầu-cuối
+### Khôi phục
 
-Một operation có thể kẹt ở queue, chờ provider hoặc chờ readiness. Cần có timeout riêng cho từng bước và deadline tổng.
+- Dừng retry và concurrency cho operation.
+- Query provider theo request ID, tags và deterministic name.
+- Xác định resource canonical và owner/consumer.
+- Đánh giá data/traffic trước khi cleanup duplicate.
+- Xóa resource dư theo destructive approval và retention policy.
+- Cập nhật resource mapping và ghi cost/incident evidence.
 
-Timeout policy nên quy định:
+### Phòng ngừa
 
-- Maximum queue wait trước khi cảnh báo hoặc từ chối.
-- Worker execution timeout theo loại job.
-- Provider API connect/read timeout.
-- Provider provisioning deadline.
-- Readiness verification timeout.
-- Overall operation deadline.
-- Thời gian giữ operation history và trạng thái terminal.
+Unknown outcome phải chuyển Reconciling. Retry create chỉ sau lookup và khi action idempotent. Gắn operation/resource tags để tìm side effect chưa được ghi vào catalog.
 
-Timeout không đồng nghĩa resource chắc chắn không tồn tại. Nếu provider operation vẫn chạy sau khi client timeout, IDP cần lưu trạng thái `Unknown`/`Reconciling` hoặc tương đương, kiểm tra provider trước khi retry. Không chuyển thẳng sang `Failed` rồi xóa metadata cần thiết để tìm side effect.
+## 23. Sự cố 3: database tồn tại nhưng service vẫn không kết nối được
 
-## 19. Phân biệt cancel request với hủy side effect
+### Triệu chứng
 
-Client có thể hủy operation khi đã chờ lâu, nhưng cancellation semantics cần được định nghĩa. Hủy việc chờ không nhất thiết hủy được thao tác provider đang chạy.
+Provider console cho thấy database Available. API IDP báo Success. Ứng dụng deploy xong nhưng connection timeout vì private endpoint chưa attach, firewall chưa cho phép workload hoặc identity binding chưa có.
 
-API có thể nhận:
+### Nguyên nhân gốc
 
-```http
-POST /v1/operations/op-8a31/cancel
-```
+- Adapter map provider Available thành Ready.
+- Readiness chỉ kiểm tra resource existence.
+- Dependency graph thiếu network/identity/access binding.
+- Portal công bố connection endpoint trước khi security conditions đạt.
+- Không có end-to-end connection test.
 
-Response có thể xác nhận `cancel_requested`. Worker sau đó kiểm tra step hiện tại và khả năng cancel của provider. Operation chỉ chuyển `canceled` khi hệ thống xác minh được trạng thái cuối phù hợp.
+### Khôi phục
 
-Nếu resource đã được tạo, cancellation có thể cần deprovision hoặc giữ resource ở trạng thái partial theo policy. Không nên báo `Canceled` ngay khi nhận cancel request nếu side effect vẫn tiếp tục.
+1. Đặt capability state là Configuring/Degraded, ngừng downstream release nếu cần.
+2. Kiểm tra network attachment, DNS, route, firewall và workload identity.
+3. Reconcile các access binding và credential.
+4. Chạy connection test từ workload identity/environment thực.
+5. Chỉ chuyển Ready khi tất cả required conditions đạt.
+6. Cập nhật readiness profile và adapter contract.
 
-## 20. Kiểm tra quota và policy trước acceptance
+### Phòng ngừa
 
-Một request có thể được nhận rồi thất bại sau nhiều phút vì quota hoặc policy chỉ được kiểm tra quá muộn. Có thể kiểm tra những điều kiện nhanh và ổn định trước khi trả `202`:
+Readiness theo capability phải kiểm tra cả resource và consumer path. Provider Available chỉ là một condition; connection check và policy conditions là evidence riêng.
 
-- Principal có quyền yêu cầu operation không.
-- Project/environment có được phép dùng offering không.
-- Input có hợp lệ và resource type được hỗ trợ không.
-- Quota/budget hiện tại có đủ theo ước lượng không.
-- Required approval đã có hay cần tạo approval step.
-- Dependency bắt buộc có trạng thái khả dụng cơ bản không.
+## 24. Sự cố 4: quota thiếu nhưng portal báo lỗi chung và developer submit liên tục
 
-Không thể loại bỏ mọi lỗi phát sinh sau acceptance: quota có thể thay đổi, provider có thể outage hoặc resource allocation có thể cạnh tranh. Nhưng preflight giảm các request chắc chắn thất bại và giúp trả lỗi sớm khi có thể.
+### Triệu chứng
 
-## 21. Observability xuyên suốt request, operation và resource
+Provider từ chối tạo cluster/database vì quota. Portal chỉ hiện “Provisioning failed”. Developer thử lại nhiều lần và tạo nhiều operation đang chờ, gây thêm tải và khó kiểm soát capacity.
 
-Để điều tra trường hợp `202` nhưng không có resource, cần liên kết request ban đầu với operation, queue message, worker attempt, provider operation và resource ID.
+### Nguyên nhân gốc
 
-Các định danh nên có:
+- Adapter không chuẩn hóa quota/capacity error.
+- Không route request tới quota owner.
+- Retry policy áp dụng cho permanent/quota failure.
+- UI không hiển thị next action hoặc retry eligibility.
+- Không có rate limit/idempotency ở client/API.
 
-- `requestId`: một lần gọi API.
-- `idempotencyKey`: một ý định nghiệp vụ từ client.
-- `operationId`: workflow được theo dõi.
-- `attemptId`: một lần thực thi/retry.
-- `traceId`/`spanId`: liên kết distributed trace.
-- `providerOperationId`: operation do cloud/Git/CI provider cấp.
-- `resourceId`: tài nguyên cuối cùng.
-- `serviceId`, `projectId`, `tenantId` và `environment`.
+### Khôi phục
 
-Metrics hữu ích:
+- Phân loại error code thành QuotaExceeded/CapacityUnavailable.
+- Dừng retry tự động với lỗi quota hard.
+- Gộp duplicate requests theo idempotency/business key.
+- Route quota request tới platform capacity owner.
+- Khi quota được cấp, revalidate plan và resume operation.
+- Cập nhật requester về profile/region hợp lệ nếu có.
 
-- Accepted rate so với operation started rate.
-- Queue depth và oldest message age.
-- Thời gian từ Accepted đến Running.
-- Provisioning duration và readiness duration.
-- Tỷ lệ operation không có terminal state sau deadline.
-- Retry, duplicate, timeout và provider throttling rate.
-- Số operation có resource tạo một phần nhưng chưa được catalog hóa.
-- Tỷ lệ operation `Ready` nhưng consumer readiness check thất bại.
+### Phòng ngừa
 
-Không đưa request ID, resource ID hoặc tenant ID cardinality cao vào metric label nếu làm tăng chi phí. Giữ định danh chi tiết trong logs/traces có kiểm soát truy cập.
+Error contract phải phân biệt quota, transient capacity, throttling và policy denial. Dashboard theo dõi quota headroom, blocked operations và queue age.
 
-## 22. Xây dashboard theo vòng đời operation
+## 25. Sự cố 5: portal hiển thị Ready dù readiness observer đã ngừng cập nhật
 
-Dashboard nên cho thấy số lượng operation ở từng trạng thái và thời gian chuyển trạng thái.
+### Triệu chứng
 
-Một dashboard có thể gồm:
+Một resource vẫn có badge xanh trong portal dù observer đã lỗi từ nhiều giờ. Provider resource bị degraded và health check không còn chạy.
 
-- Accepted, queued, running, verifying, ready và failed count.
-- Queue age p50/p95/p99 theo operation type.
-- Tỷ lệ operation đạt Ready trong deadline.
-- Operation quá hạn không có terminal state.
-- Provider API latency, 429/5xx và quota errors.
-- Worker concurrency, saturation và restart.
-- Partial resource count và reconciliation backlog.
-- Cleanup/compensation failure.
-- Top reason code và affected service/tenant cohort.
+### Nguyên nhân gốc
 
-Đặc biệt cần cảnh báo khi số operation `Accepted` tăng nhưng số operation `Running` không tăng, hoặc khi `Provisioned` tăng nhưng `Ready` bị kẹt. Đây là các dấu hiệu rõ hơn so với chỉ theo dõi API 2xx rate.
+- UI giữ last-known Ready không kèm observedAt.
+- Observer pipeline lỗi nhưng không có freshness alert.
+- Operation success bị dùng làm runtime status lâu dài.
+- Không có Unknown/Stale state.
+- Readiness conditions không có TTL.
 
-## 23. Thiết kế alert và runbook cho operation bị kẹt
+### Khôi phục
 
-Alert nên phản ánh tác động và có hướng điều tra cụ thể. Ví dụ:
+1. Đánh dấu observation là Stale/Unknown khi quá freshness window.
+2. Khôi phục observer và kiểm tra provider/health sources.
+3. Reconcile current resource state.
+4. Cập nhật portal/API và thông báo owner nếu trạng thái degraded.
+5. Kiểm tra workflow nào đã dựa trên stale Ready.
+6. Đánh giá impact và mở incident nếu production action bị ảnh hưởng.
 
-- Operation ở `Accepted` quá lâu mà chưa được enqueue.
-- Queue message có tuổi vượt SLO.
-- Worker lease hết hạn nhiều lần hoặc consumer lag tăng.
-- Provider operation không có update sau deadline.
-- Resource đã tồn tại nhưng readiness check liên tục thất bại.
-- Operation terminal `Failed` nhưng resource vẫn còn tồn tại.
-- Operation `Ready` nhưng catalog/resource lookup không thể tìm thấy.
-- Outbox backlog hoặc dispatcher error tăng.
+### Phòng ngừa
 
-Runbook cần hướng dẫn kiểm tra operation record, outbox/queue, worker attempt, provider operation, resource inventory và catalog projection. Trước khi retry, phải xác minh side effect và idempotency. Trước khi cleanup, phải xác minh ownership và resource ID.
+Readiness là observation có timestamp, source và TTL. Observer heartbeat, sync lag và stale condition cần SLO/alert. Last-known-good phải được trình bày rõ là dữ liệu cũ.
 
-## 24. Cải thiện trải nghiệm developer khi workflow chưa hoàn tất
+## 26. Runbook xử lý operation không tiến triển
 
-Portal/CLI nên hiển thị rõ request đã được nhận nhưng chưa sẵn sàng. Thông tin tối thiểu:
+### Triage theo operation ID
 
-- Operation ID và trạng thái hiện tại.
-- Thời điểm gửi và cập nhật gần nhất.
-- Bước đang chạy hoặc đang chờ.
-- Hành động người dùng cần làm nếu có.
-- Cách refresh hoặc nhận notification.
-- Link support/reference khi operation vượt thời gian dự kiến.
-- Thông báo khi resource thực sự đạt Ready.
+1. Xác nhận operation tồn tại, requester/tenant và current state.
+2. Xác định state age, deadline và step đầu tiên chưa hoàn tất.
+3. Kiểm tra outbox, queue, worker lease và attempt history.
+4. Tìm provider request/job/resource reference.
+5. Xác minh provider state trực tiếp nếu outcome chưa rõ.
+6. Phân loại lỗi: validation, approval, quota, queue, worker, provider, verification.
+7. Kiểm tra idempotency và duplicate side effects trước retry.
+8. Chọn wait, retry, resume, reconcile, compensate hoặc manual recovery.
+9. Gán owner/ETA và thông báo requester.
+10. Xác minh postconditions và cập nhật resource catalog.
+11. Kiểm tra các operation phụ thuộc.
+12. Đóng incident sau khi operation/resource state nhất quán.
 
-Không nên hiển thị “Database created successfully” ngay sau `202`. Có thể hiển thị “Yêu cầu tạo database đã được tiếp nhận; đang xử lý” và đổi sang “Database sẵn sàng” sau khi readiness contract đạt.
+### Câu hỏi bắt buộc trước retry
 
-Nếu operation chậm hơn bình thường, portal có thể đưa ra trạng thái “đang chờ nhà cung cấp” hoặc “đang xác minh kết nối” mà không tiết lộ chi tiết nhạy cảm. Trạng thái cần cập nhật từ operation source of truth, không tự đoán dựa trên spinner.
+- Side effect có thể đã xảy ra chưa?
+- Provider có idempotency token hoặc request lookup không?
+- Resource có tồn tại dưới tên/reference khác không?
+- Action có destructive hoặc non-idempotent không?
+- Có approval/credential còn hiệu lực không?
+- Dependency và quota đã sẵn sàng chưa?
+- Retry có thể tạo chi phí hoặc ảnh hưởng consumer khác không?
 
-## 25. Phân loại nguyên nhân thường gặp
+Nếu chưa trả lời được, reconcile trước khi retry.
 
-| Nguyên nhân | Triệu chứng | Kiểm tra ưu tiên |
+## 27. Kiểm thử API asynchronous và provisioning
+
+Test cần chứng minh acceptance durable, operation tracking đúng, provider outcome được xác minh và retry không tạo duplicate.
+
+### Ma trận API/operation
+
+| Case | Thử nghiệm | Kết quả mong đợi |
 |---|---|---|
-| Request không được lưu bền vững | `202` trả về nhưng không có operation record | API transaction, response timing, DB commit |
-| Outbox/queue publish thất bại | Operation `Accepted` mãi không `Running` | Outbox backlog, dispatcher logs, broker health |
-| Consumer không chạy | Queue backlog tăng, worker không nhận job | Consumer deployment, subscription, permissions |
-| Worker crash hoặc lease hết hạn | Operation lặp attempt hoặc bị kẹt | Worker logs, lease/heartbeat, resource limits |
-| Provider throttling/quota | Provisioning chậm hoặc fail sau retry | 429, Retry-After, account quota, concurrency |
-| Provider eventual consistency | Resource lookup chưa thấy sau create | Provider operation state, polling interval, inventory lag |
-| Readiness check quá nghiêm hoặc sai | Resource tồn tại nhưng operation không Ready | Readiness contract, network/auth check, timeout |
-| Catalog projection trễ | Resource sẵn sàng nhưng catalog chưa cập nhật | Event consumer, indexing lag, reconciliation |
-| Permission sai ở bước sau | Provider tạo resource nhưng cấu hình access thất bại | IAM/policy binding, identity mapping, audit |
-| Duplicate request | Có nhiều resource hoặc operation trùng | Idempotency storage, client retry, deduplication |
-| Cleanup/compensation thất bại | Operation failed nhưng resource còn tồn tại | Resource registry, compensation state, provider delete |
+| O01 | POST hợp lệ | 202 + operation ID + status URL |
+| O02 | Operation persist lỗi | Không trả Accepted |
+| O03 | Outbox publish chậm | Operation vẫn theo dõi được |
+| O04 | Cùng idempotency key/request | Trả cùng operation |
+| O05 | Cùng key/request khác | Conflict |
+| O06 | Client timeout rồi retry | Không tạo operation/resource trùng |
+| O07 | Unauthorized status lookup | Không lộ operation của tenant khác |
+| O08 | State transition không hợp lệ | Bị reject và audit |
 
-## 26. Ví dụ: API trả 202 nhưng database không được tạo
+### Ma trận worker/provider/readiness
 
-Developer gửi request tạo database. API validate input, ghi operation và trả `202` với `operationId=op-8a31`. Portal hiển thị “đang xử lý”. Sau vài phút, operation vẫn ở `Accepted`.
-
-Nhóm vận hành kiểm tra thấy operation record tồn tại nhưng không có queue message. Outbox record ở trạng thái pending; dispatcher log cho thấy broker từ chối kết nối sau một lần deploy. Vì operation và outbox đã được commit cùng transaction, không mất yêu cầu. Sau khi broker phục hồi, dispatcher publish message, consumer nhận và worker bắt đầu xử lý.
-
-Cloud provider tạo database và trả `providerOperationId`. Worker poll đến khi provider báo available, sau đó kiểm tra network, TLS, principal và schema. Catalog projection cập nhật trễ vài giây nhưng readiness đã được xác minh trực tiếp. Operation chuyển `Ready`, portal thông báo endpoint/secret reference có thể sử dụng. Không cần developer gửi lại request.
-
-## 27. Ví dụ: provider đã tạo resource nhưng worker timeout
-
-Worker gửi create database request. Cloud provider đã tạo resource `db-42`, nhưng kết nối bị timeout trước khi worker nhận response. Operation bị ghi `Unknown` hoặc attempt timeout.
-
-Nếu worker retry create bằng key mới, có thể tạo database thứ hai. Thay vào đó, reconciliation truy vấn provider theo external operation ID hoặc deterministic name/tag gắn với `operationId`. Khi xác minh `db-42` thuộc đúng project và request, workflow tiếp tục readiness check và cập nhật operation. Nếu không tìm thấy resource sau thời hạn xác định, hệ thống mới quyết định retry an toàn.
-
-## 28. Ví dụ: resource tồn tại nhưng chưa sẵn sàng
-
-Cloud API trả trạng thái database `available`, nhưng workload không kết nối được. Readiness check phát hiện security group chưa áp dụng hoặc DNS chưa cập nhật. Operation vẫn ở `Verifying` với reason `NETWORK_NOT_READY`.
-
-Worker kiểm tra cấu hình network và retry bước cấu hình theo idempotency. Nếu vượt deadline, operation chuyển `Failed` hoặc `NeedsAttention` theo policy, giữ lại resource ID và cung cấp hướng dẫn support. Hệ thống không xóa database tự động nếu resource có thể đã chứa dữ liệu hoặc cần operator review.
-
-## 29. Kiểm thử semantics của API và workflow
-
-Test cần chứng minh API không hứa quá mức và workflow xử lý được các tình huống lỗi.
-
-Các trường hợp quan trọng:
-
-- API chỉ trả `202` sau khi operation và intent xử lý được lưu bền vững.
-- Restart API ngay sau response không làm mất operation.
-- Broker unavailable không làm operation biến mất.
-- Duplicate request với cùng idempotency key không tạo resource trùng.
-- Cùng key nhưng payload khác trả conflict.
-- Worker restart giữa các step có thể tiếp tục an toàn.
-- Provider timeout sau side effect được xử lý bằng reconciliation.
-- Provider 429 tôn trọng Retry-After và không tạo retry storm.
-- Resource tồn tại nhưng readiness fail không được đánh dấu Ready.
-- Catalog lag không làm nhầm lẫn provider state và operation state.
-- Cancellation không báo thành công trước khi side effect được xử lý.
-- Compensation không xóa resource ngoài scope hoặc resource đã được dùng.
-- Operation cuối cùng luôn có terminal state hoặc được cảnh báo khi quá hạn.
-
-Test nên dùng sandbox provider/resource, test identity và dữ liệu synthetic. Mỗi resource tạo ra cần owner, operation ID và TTL để cleanup an toàn.
-
-## 30. Mẫu checklist điều tra sự cố 202 nhưng không có resource
-
-| Bước | Câu hỏi cần trả lời | Bằng chứng |
+| Case | Thử nghiệm | Kết quả mong đợi |
 |---|---|---|
-| 1. Request | Client gửi request nào, khi nào và với idempotency key nào? | Request log, principal, payload fingerprint |
-| 2. Acceptance | API có thực sự commit operation không? | Operation record, transaction outcome |
-| 3. Outbox | Có intent phát message không? | Outbox row/state, dispatcher log |
-| 4. Queue | Message đã được broker nhận và consumer ack chưa? | Queue offset, message ID, consumer lag |
-| 5. Worker | Attempt nào chạy, lease có còn hợp lệ không? | Worker log, attempt ID, heartbeat |
-| 6. Provider | External operation/resource có tồn tại không? | Provider operation ID, resource inventory |
-| 7. Readiness | Các hậu điều kiện nào chưa đạt? | Health/network/auth/config checks |
-| 8. Catalog | Projection có cập nhật và trỏ đúng resource không? | Catalog event, sync lag, resource reference |
-| 9. Retry | Có thể retry an toàn hay cần reconcile? | Idempotency record, side-effect history |
-| 10. Recovery | Cần resume, compensate, cleanup hay manual review? | Runbook, ownership, approval và audit |
+| P01 | Duplicate queue delivery | Một logical side effect |
+| P02 | Worker crash sau provider create | Reconciler tìm resource |
+| P03 | Provider timeout outcome unknown | Lookup trước retry |
+| P04 | Provider trả Accepted | Operation ở WaitingProvider |
+| P05 | Resource Created nhưng config thiếu | Không Ready |
+| P06 | Provider status enum unknown | Không map thành Ready |
+| P07 | Quota hard failure | Stop retry, route owner |
+| P08 | Rate limit 429 | Backoff/jitter theo provider |
+| P09 | Readiness observer stale | Unknown/Stale |
+| P10 | Network/identity dependency chưa Ready | Downstream step không chạy |
+| P11 | Cancel sau provider submission | State phản ánh cancellation/cleanup thực |
+| P12 | Partial resource creation | RecoveryRequired và giữ resource refs |
+| P13 | Duplicate resource tồn tại | Conflict/reconcile, không tạo thêm |
+| P14 | Provider delete ngoài operation | Resource status được cập nhật |
+| P15 | Cross-tenant resource reference | Authorization deny |
+| P16 | Ready condition hết TTL | Reverification trước action nhạy cảm |
 
-Khi hoàn tất điều tra, ghi rõ request đã được nhận hay chưa, resource có được tạo hay không, readiness thiếu điều kiện nào, operation sẽ tiếp tục hay kết thúc và ai sở hữu bước tiếp theo.
+### End-to-end test
 
-## 31. Checklist thiết kế API bất đồng bộ cho IDP
+Trong sandbox provider, gửi create request, nhận operation ID, kiểm tra outbox/queue, chạy worker, quan sát provider job, verify resource/config/network/access, xác nhận Ready, sau đó thử duplicate request và provider drift. Test phải chứng minh portal không báo Ready trước khi postconditions đạt.
 
-- `202 Accepted` chỉ được trả sau khi operation được lưu bền vững.
-- Response cung cấp operation ID và status URL rõ ràng.
-- Operation state machine có trạng thái trung gian và terminal.
-- Client không nhầm Accepted với Ready.
-- Outbox hoặc cơ chế tương đương bảo đảm intent không bị mất.
-- Consumer và worker xử lý duplicate idempotent.
-- Provider operation ID và resource ID được lưu để reconciliation.
-- Retry phân loại lỗi, có backoff, jitter và budget.
-- Readiness contract định nghĩa hậu điều kiện sử dụng.
-- Timeout không đồng nghĩa side effect không xảy ra.
-- Cancellation semantics được công bố.
-- Partial failure và compensation có policy rõ.
-- Status endpoint không lộ secret hoặc thông tin nội bộ nhạy cảm.
-- Logs, metrics và traces liên kết request, operation, attempt và resource.
-- Portal/CLI hiển thị trạng thái và hành động tiếp theo dễ hiểu.
-- Runbook có bước kiểm tra trước retry hoặc cleanup.
-- Test bao gồm broker/provider failure, duplicate, timeout và recovery.
+## 28. Metrics và SLO cho asynchronous provisioning
 
-API báo tiếp nhận thành công nhưng tài nguyên không được tạo hoặc chưa sẵn sàng là vấn đề của contract và workflow nếu hệ thống không làm rõ trạng thái, bảo đảm lưu bền vững và xác minh kết quả. Khi `202` được hiểu đúng là acceptance, operation có ID để theo dõi, worker thực thi idempotent và readiness được kiểm tra theo hậu điều kiện, developer có thể tin tưởng vào self-service ngay cả khi provisioning cần thời gian. Nền tảng cũng có đủ bằng chứng để phân biệt request bị mất, job bị kẹt, provider chậm, resource chưa sẵn sàng và catalog cập nhật trễ.
+Đừng đo thành công bằng tỷ lệ HTTP 202. Đo toàn bộ thời gian từ acceptance tới resource Ready và khả năng xử lý operation lỗi.
+
+| Metric | Cách đo | Ý nghĩa |
+|---|---|---|
+| Acceptance durability | Accepted operations có durable operation/outbox | Request không bị mất |
+| Time to first worker | Accepted tới worker claim | Queue/worker health |
+| Queue age p95 | Tuổi message chưa xử lý | Backlog |
+| Provider submission latency | Worker call tới provider ack | Adapter/provider performance |
+| Provisioning duration p50/p95 | Accepted tới provider Created | Tốc độ tạo |
+| Time to Ready p50/p95 | Accepted tới verified Ready | Thời gian nhận giá trị |
+| First-attempt success | Operation Ready không retry | Chất lượng workflow |
+| Retry/duplicate rate | Attempts và duplicate side effects | Idempotency |
+| Unknown outcome count | Provider outcome chưa xác định | Reconciliation gap |
+| Partial failure backlog | Operation Partial/RecoveryRequired theo age | Recovery toil |
+| Readiness verification latency | Created tới Ready | Configuration/dependency bottleneck |
+| False Ready rate | Portal Ready nhưng postcondition fail | Độ tin cậy trạng thái |
+| Queue/DLQ backlog | Message age/count | Delivery health |
+| Quota blocked duration | Thời gian operation chờ quota | Capacity planning |
+| Manual recovery rate | Operation cần operator can thiệp | Automation gap |
+
+### SLO cần phân tầng
+
+Đặt mục tiêu riêng cho acceptance durability, queue dispatch, provider provisioning và readiness theo resource profile. Không cam kết mọi database Ready trong một thời gian nếu provider quota/region không được kiểm soát. Công bố percentile, exclusions và dependency limitations.
+
+### Alert theo triệu chứng
+
+Alert khi operation Queued quá lâu, worker lease stale, DLQ tăng, provider outcome Unknown quá deadline, false Ready xuất hiện, readiness observer stale hoặc RecoveryRequired backlog vượt ngưỡng. Alert cần owner/runbook và correlation reference.
+
+## 29. Lộ trình cải thiện API provisioning
+
+### Giai đoạn A — Sửa semantics và visibility
+
+- Tách Accepted khỏi Created/Ready trong API/UI.
+- Thêm operation ID, status endpoint và timeline.
+- Chuẩn hóa operation/resource references và error codes.
+- Hiển thị last updated, owner và next action.
+- Đo baseline queue age và time-to-ready.
+
+**Đầu ra:** Developer theo dõi được request sau khi API trả response.
+
+### Giai đoạn B — Bảo đảm durable execution
+
+- Persist operation và transactional outbox.
+- Dùng idempotency key và provider request reference.
+- Thêm worker lease, fencing và concurrency limits.
+- Phân loại retryable/permanent/unknown outcomes.
+- Thêm DLQ, backoff, jitter và queue alerts.
+
+**Đầu ra:** Request không mất và retry không tạo side effect trùng.
+
+### Giai đoạn C — Readiness và recovery
+
+- Chuẩn hóa provider status mapping.
+- Định nghĩa postconditions theo capability profile.
+- Tách desired/observed/health/Ready.
+- Thêm observer và periodic reconciler.
+- Xử lý partial failure, cancellation và compensation.
+- Diễn tập provider timeout, quota và worker crash.
+
+**Đầu ra:** Ready dựa trên evidence và operation có recovery path.
+
+### Giai đoạn D — Productize và cải tiến
+
+- Đặt SLO cho queue, provisioning và time-to-ready.
+- Tích hợp quota/capacity workflow và approval.
+- Mở rộng metrics, audit, dashboard và runbooks.
+- Tối ưu theo bottleneck và developer feedback.
+- Version API/adapter contracts và migration.
+
+**Đầu ra:** Provisioning trở thành capability có thể tin cậy và vận hành.
+
+## 30. Checklist nghiệm thu: API accepted không bị nhầm với resource Ready
+
+- [ ] API contract giải thích rõ HTTP 200/202 và semantics acceptance.
+- [ ] Accepted chỉ trả khi operation/outbox intent đã được persist bền vững.
+- [ ] Response có operation ID, status URL, correlation ID và resource reference khi biết.
+- [ ] Operation và resource có identity/lifecycle riêng.
+- [ ] State machine có Submitted, Queued, Running, WaitingProvider, Verifying, Succeeded, Partial, Failed và RecoveryRequired.
+- [ ] Client không thể tự chuyển operation sang Ready/Succeeded.
+- [ ] Provider-specific Accepted/Creating/Available/Failed được map theo contract.
+- [ ] Unknown provider outcome được reconcile trước retry.
+- [ ] Resource Created, Configured, Healthy và Ready được phân biệt.
+- [ ] Readiness conditions có source, observedAt, generation và evidence.
+- [ ] Readiness profile phù hợp dev/staging/production và capability tier.
+- [ ] Desired state tách khỏi observed state và runtime health.
+- [ ] Health/readiness có freshness TTL và stale behavior.
+- [ ] Idempotency key scope theo tenant/caller/operation và request fingerprint.
+- [ ] Provider calls dùng idempotency token hoặc lookup-before-create.
+- [ ] Timeout được phân loại theo client/API/queue/worker/provider/observer.
+- [ ] Queue/outbox có durable delivery, deduplication và DLQ owner.
+- [ ] Worker claim có lease, heartbeat, fencing và state version guard.
+- [ ] Retry có classification, backoff, jitter, maximum attempts và total deadline.
+- [ ] Quota/capacity/approval là workflow state có owner và next action.
+- [ ] Không tự giảm profile/security settings để vượt quota.
+- [ ] Partial failure lưu resource refs và recovery checkpoint.
+- [ ] Cancellation không tuyên bố hoàn tất khi provider side effect còn tồn tại.
+- [ ] Compensation có authorization và kiểm tra shared resource.
+- [ ] Reconciler tìm operation stale, unknown provider outcomes và orphan resources.
+- [ ] Dependency readiness được xác minh trước downstream step.
+- [ ] Portal hiển thị timeline, state age, owner, error và next action.
+- [ ] Metrics đo acceptance durability, queue age, time-to-ready, false Ready và recovery.
+- [ ] Tests bao gồm duplicate, timeout, worker crash, quota, provider lag, partial failure và stale observer.
+- [ ] Có runbook cho stuck operation, unknown outcome, duplicate resource và readiness failure.
+
+### Kết luận
+
+**API báo tiếp nhận thành công nhưng tài nguyên không được tạo hoặc chưa sẵn sàng** thường xuất phát từ việc đồng nhất acceptance với completion. Trong một IDP bất đồng bộ, request có thể đã được lưu, queue đã nhận message hoặc provider đã trả Accepted trong khi resource vẫn chưa tồn tại, chưa cấu hình xong hoặc chưa đáp ứng điều kiện sử dụng.
+
+Một thiết kế đáng tin cậy cần **operation reference, durable queue/outbox, idempotency, worker lease, provider status mapping, retry classification, partial-failure recovery, desired/observed separation, readiness postconditions, reconciliation và time-to-ready SLO**. Khi API nói rõ request đang ở bước nào và chỉ công bố Ready sau khi có evidence, developer có thể tự phục vụ mà vẫn biết chính xác tài nguyên đã được tạo, cấu hình và xác minh tới đâu.
+
+
+

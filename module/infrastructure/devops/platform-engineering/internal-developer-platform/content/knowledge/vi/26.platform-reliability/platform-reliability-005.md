@@ -1,468 +1,909 @@
 # Giới hạn lỗi lan truyền khi một tích hợp hoặc nhà cung cấp ngừng hoạt động
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Để cung cấp các năng lực này, nền tảng thường gọi nhiều hệ thống bên ngoài hoặc dịch vụ dùng chung: cloud provider, source control, CI/CD, artifact registry, secret manager, identity provider, DNS, database, observability backend và hệ thống phê duyệt.
+Một developer yêu cầu IDP cấp database mới. Workflow engine gọi cloud provider, nhưng API của nhà cung cấp bắt đầu trả 503. Worker retry liên tục; hàng đợi tăng nhanh; connection pool của workflow database bị chiếm bởi các request đang chờ; cuối cùng portal, service catalog và những workflow khác cũng phản hồi chậm. Trong khi đó, một lỗi ban đầu chỉ nằm ở tích hợp provisioning đã lan sang toàn bộ nền tảng.
 
-Khi một tích hợp hoặc nhà cung cấp gặp sự cố, lỗi có thể lan qua nhiều thành phần. Một API của cloud provider phản hồi chậm có thể giữ worker, làm queue tăng, khiến request cấp phát môi trường bị tồn đọng và cuối cùng làm cạn connection pool của platform API. Nếu mọi workflow tiếp tục retry, một sự cố cục bộ có thể biến thành outage diện rộng. Nếu một provider dùng chung bị gọi bởi nhiều team, một nhóm có lưu lượng lớn còn có thể chiếm hết năng lực xử lý của nhóm khác.
+Một tình huống khác xảy ra khi Git provider bị rate limit. Nếu mọi thao tác tạo service, đọc catalog, xem dashboard và deploy đều dùng chung một thread pool hoặc connection pool, các request không liên quan cũng có thể bị chặn. Một dependency hỏng không nhất thiết phải làm toàn bộ IDP ngừng hoạt động. Kiến trúc cần giới hạn **blast radius**, giữ tài nguyên cho những chức năng còn khỏe và trả trạng thái suy giảm có thể hiểu được.
 
-Giới hạn lỗi lan truyền (failure containment) là thiết kế hệ thống để sự cố ở một dependency không làm mất khả năng hoạt động của những phần không phụ thuộc vào nó. IDP cần đặt timeout, circuit breaker, retry budget, bulkhead, rate limit, backpressure, queue isolation và graceful degradation ở đúng ranh giới. Nền tảng cũng cần xác định hành động nào có thể tiếp tục, hành động nào phải chờ, cách phục hồi và cách thông báo cho người dùng.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. IDP kết nối với Git, CI/CD, Kubernetes, cloud providers, identity, policy, secrets, databases, observability và nhiều dịch vụ nội bộ. Mỗi tích hợp là một ranh giới lỗi tiềm tàng. Bài học này trình bày cách phân loại dependency, đặt timeout và deadline, retry có giới hạn, circuit breaker, bulkhead, rate limit, admission control, queue buffering, fallback, tenant isolation, quan sát và diễn tập sự cố nhà cung cấp.
 
-## 1. Hiểu failure propagation trong IDP
+Các con số, ngưỡng và cấu hình trong bài là ví dụ thiết kế. Hãy hiệu chỉnh theo provider contract, traffic, latency baseline, quota, criticality và khả năng phục hồi của từng workflow. Không có một giá trị timeout, retry count hay circuit threshold phù hợp cho mọi tích hợp.
 
-Failure propagation xảy ra khi một lỗi ở thành phần này làm thành phần khác chậm, quá tải hoặc thất bại theo dây chuyền. Lỗi ban đầu có thể nhỏ, nhưng cách hệ thống xử lý lỗi khiến tác động mở rộng.
+## 1. Failure containment là gì?
 
-Ví dụ, Git provider bị chậm trong 30 giây:
+Failure containment là thiết kế để lỗi ở một thành phần hoặc dependency không lan rộng vượt quá phạm vi cần thiết. Mục tiêu không phải làm cho mọi dependency luôn khỏe, mà là để hệ thống **suy giảm có kiểm soát**, bảo vệ các chức năng độc lập và phục hồi mà không tạo thêm tải nguy hiểm.
 
-1. Developer gửi yêu cầu tạo repository.
-2. Platform API gọi Git provider và chờ không giới hạn.
-3. Request thread và connection bị giữ lâu.
-4. Nhiều request khác cũng bị giữ theo.
-5. Worker và queue tăng backlog.
-6. Portal hiển thị request timeout, người dùng gửi lại.
-7. Retry tạo thêm request trùng và tăng tải provider.
-8. Platform API, queue và provider cùng bị quá tải.
+Một thiết kế containment tốt cần:
+- Phát hiện dependency đang chậm, lỗi hoặc trả dữ liệu không hợp lệ.
+- Giới hạn thời gian mỗi request chờ dependency.
+- Giới hạn số lần retry và tổng retry time.
+- Cô lập concurrency, connection pool, worker và queue.
+- Ngăn request mới làm quá tải dependency đang phục hồi.
+- Dùng fallback khi có thể giữ đúng semantics và security.
+- Thông báo rõ chức năng nào đang unavailable hoặc degraded.
+- Giữ idempotency và state consistency khi thao tác bị gián đoạn.
+- Gắn từng failure domain với owner, dashboard và runbook.
 
-Một sự cố của dependency đã lan sang các thành phần không nhất thiết phải dừng hoạt động. Service catalog có thể vẫn đọc được; người dùng có thể xem trạng thái các môi trường đang chạy; pipeline không liên quan tới Git provider có thể tiếp tục. Thiết kế tốt cần giữ các khả năng đó hoạt động.
+### 1.1. Availability của dependency không bằng availability của IDP
 
-Các dạng lan truyền thường gặp:
+Một provider có thể ngừng hoạt động trong khi phần còn lại của IDP vẫn dùng được. Ví dụ:
+- Cloud provider provisioning lỗi: developer vẫn xem catalog, đọc docs và mở dashboard.
+- Git provider outage: service đã tạo vẫn có thể được quan sát; deployment mới có thể bị tạm dừng.
+- Observability backend lỗi: workload đang chạy không nên bị chặn chỉ vì telemetry export.
+- Identity provider lỗi: thao tác quản trị có thể bị giới hạn; workload có thể tiếp tục xác minh token hiện hành theo policy.
+- Một region của Kubernetes lỗi: workflow ở region khác có thể tiếp tục nếu được cô lập.
 
-- **Latency propagation:** dependency chậm làm caller giữ thread, connection hoặc worker lâu hơn.
-- **Retry amplification:** nhiều caller retry cùng lúc làm tăng tải lên dependency đang lỗi.
-- **Resource exhaustion:** pool, queue, memory hoặc file descriptor bị chiếm hết.
-- **Failure coupling:** các capability không liên quan dùng chung một pool hoặc worker.
-- **Cascading timeout:** timeout ở tầng ngoài dài hơn hoặc không nhất quán với tầng trong.
-- **Shared quota exhaustion:** một team tiêu thụ hết quota provider dùng chung.
-- **Control-plane dependency:** một dịch vụ quản trị bị lỗi khiến cả thao tác vận hành và trạng thái hiển thị ngừng cập nhật.
+Hãy đo và hiển thị trạng thái theo capability/dependency. Một badge tổng thể “IDP down” không cho biết người dùng còn làm được gì.
 
-## 2. Phân biệt lỗi dependency và lỗi của chính platform
+### 1.2. Containment khác với che giấu lỗi
 
-Trước khi áp dụng cơ chế phục hồi, cần phân biệt lỗi đến từ đâu. Một request thất bại có thể do input sai, policy từ chối, platform bug, network, provider outage hoặc trạng thái resource không hợp lệ.
+Fallback không được biến lỗi thành thành công giả. Nếu database provisioning chưa hoàn tất, portal phải hiển thị QUEUED/DEGRADED/FAILED theo đúng state. Nếu catalog dùng snapshot cũ, cần hiển thị freshness. Nếu provider trả lỗi, không đánh dấu resource READY chỉ để tránh báo đỏ.
 
-| Nhóm lỗi | Ví dụ | Hành vi phù hợp |
-|---|---|---|
-| Validation | Region không được hỗ trợ | Từ chối rõ ràng, không retry |
-| Authorization | Caller thiếu quyền | Từ chối và ghi audit |
-| Business conflict | Resource đã tồn tại hoặc operation không hợp lệ | Trả conflict hoặc yêu cầu xử lý |
-| Transient dependency error | HTTP 503, throttling, network reset | Retry có giới hạn nếu an toàn |
-| Dependency timeout | Provider không phản hồi đúng hạn | Dừng chờ, kiểm tra trạng thái operation |
-| Permanent dependency error | API version không hỗ trợ, credential bị revoke | Chặn và yêu cầu sửa cấu hình |
-| Platform defect | Bug trong adapter hoặc workflow | Ghi nhận, cô lập và xử lý theo incident |
+## 2. Lập dependency inventory và failure domains
 
-Không nên retry mọi lỗi chỉ vì request thất bại. Retry lỗi validation, authorization hoặc lỗi cấu hình thường không giúp ích và có thể che giấu nguyên nhân. Ngược lại, không nên coi mọi timeout là thất bại chắc chắn: provider có thể đã thực hiện thao tác nhưng response bị mất. Trường hợp này cần kiểm tra trạng thái trước khi gửi lại lệnh.
+Bắt đầu bằng cách liệt kê mọi dependency của từng journey và phân loại mức độ cần thiết.
 
-## 3. Lập bản đồ dependency và failure domain
+| Dependency | Journey liên quan | Kiểu phụ thuộc | Failure có thể gây |
+|---|---|---|---|
+| Git provider | Create service, source update | Đồng bộ/async integration | Không tạo repo hoặc commit |
+| CI runner/build service | Build, deploy | Async | Release không tạo được |
+| Kubernetes API | Provision namespace, deploy, scale | Control-plane API | Không schedule/reconcile |
+| Cloud provider API | Database, network, storage provisioning | Async provider call | Resource mới bị chậm/lỗi |
+| Identity provider | Login, token exchange | Sync security dependency | Không xác thực actor mới |
+| Policy engine | Authorization, admission | Sync decision | Request hợp lệ bị chặn |
+| Secret manager/KMS | Issue/bind/rotate secrets | Sync/async security dependency | Credential không được cấp/rotate |
+| Service catalog DB | Register/lookup service | Sync state dependency | Metadata không cập nhật |
+| Message broker | Workflow dispatch/events | Async transport | Job backlog hoặc mất khả năng dispatch |
+| Observability backend | Logs/metrics/traces query/export | Async hoặc query | Blind spot/dashboard degraded |
+| DNS/certificate service | Service discovery/TLS | Runtime/change dependency | Kết nối mới/TLS có thể lỗi |
+| Database platform | Runtime provisioning hoặc app dependency | Sync/async | Workflow hoặc workload bị ảnh hưởng |
 
-Failure containment bắt đầu từ việc biết thành phần nào phụ thuộc vào thành phần nào và chúng chia sẻ tài nguyên gì.
+### 2.1. Phân loại dependency theo criticality
 
-IDP nên lập dependency graph cho từng capability:
+- **Critical synchronous:** nằm trực tiếp trên request path và không thể hoàn tất nếu thiếu, ví dụ authorization cho thao tác nhạy cảm.
+- **Critical asynchronous:** cần cho workflow outcome nhưng có thể queue, ví dụ cloud provisioning.
+- **Optional:** tính năng bổ sung có thể tắt tạm, ví dụ recommendation hoặc analytics.
+- **Recovery-critical:** cần để rollback, revoke credential hoặc khôi phục service.
+- **Runtime-critical:** dependency của workload đang phục vụ; cần SLO và isolation riêng.
+- **Control-only:** chỉ cần cho thao tác thay đổi, không nên nằm trên request path của workload hiện tại.
 
-- Portal phụ thuộc platform API và identity provider.
-- Platform API phụ thuộc service catalog, policy engine và workflow engine.
-- Workflow engine phụ thuộc queue, worker và operation store.
-- Worker phụ thuộc cloud API, Git provider, registry hoặc secret manager.
-- Deployment workflow phụ thuộc artifact registry, cluster API và observability.
-- Các capability có thể cùng dùng database, cache, network hoặc credential service.
+Một dependency có thể thuộc nhiều nhóm tùy journey. Git provider là critical với create-service nhưng không phải dependency của request payment runtime.
 
-Cần xác định failure domain: vùng mà một sự cố có thể tác động đồng thời. Failure domain có thể là process, node, cluster, region, account, provider, queue, database, network hoặc credential boundary.
+### 2.2. Xác định blast radius
+
+Với mỗi dependency, ghi:
+- Số service/tenant/region phụ thuộc.
+- Pool/thread/worker nào được chia sẻ.
+- Những journey nào bị chặn.
+- Có fallback hay alternate provider không.
+- Quota/rate limit dùng chung hay per tenant.
+- Dependency có thể gây lỗi đồng thời cho nhiều region không.
+- Owner và escalation path.
+- Thời gian chịu đựng trước khi cache/credential/capacity cạn.
+
+Không chỉ nhìn dependency graph tĩnh. Cần đánh dấu shared resource như HTTP client, connection pool, queue partition, DNS resolver và credential cache vì chúng thường là đường lan truyền ẩn.
+
+## 3. Vẽ call graph và xác định ranh giới containment
+
+Một journey tạo service có thể đi qua nhiều tích hợp:
 
 ~~~mermaid
-flowchart TD
-    PORTAL[IDP Portal] --> API[Platform API]
-    API --> POLICY[Policy Service]
-    API --> CATALOG[Service Catalog]
-    API --> QUEUE[Workflow Queue]
-    QUEUE --> WORKER[Provisioning Worker]
-    WORKER --> CLOUD[Cloud Provider]
-    WORKER --> GIT[Source Control Provider]
-    WORKER --> SECRETS[Secret Manager]
-    WORKER --> REGISTRY[Artifact Registry]
+flowchart LR
+    U["Developer"] --> P["IDP Portal/API"]
+    P --> I["Identity / Policy"]
+    P --> C["Service Catalog"]
+    P --> W["Workflow Orchestrator"]
+    W --> Q["Durable Queue"]
+    Q --> G["Git Provider"]
+    Q --> K["Kubernetes / Cloud API"]
+    Q --> S["Secret Manager"]
+    W --> O["Observability Onboarding"]
+    K --> R["Runtime Workload"]
+    R --> D["Runtime Database / Queue"]
 ~~~
 
-Nếu cloud provider ngừng hoạt động, workflow tạo hạ tầng có thể bị ảnh hưởng; đọc service catalog hoặc xem trạng thái operation không nhất thiết phải bị ảnh hưởng. Nếu queue chung bị đầy, tất cả workflow có thể bị chậm dù provider vẫn khỏe. Vì vậy, graph cần thể hiện cả dependency logic và shared resource như worker pool, database, queue, rate limit và network egress.
+Mỗi mũi tên cần một contract:
+- Timeout.
+- Retry policy.
+- Concurrency limit.
+- Circuit breaker/fallback.
+- Authentication and authorization.
+- Idempotency/correlation.
+- Metrics/tracing.
+- Owner.
 
-### Quan hệ trực tiếp và gián tiếp
+### 3.1. Không để dependency không liên quan dùng chung tài nguyên vô hạn
 
-Một service có thể không gọi provider trực tiếp nhưng vẫn phụ thuộc vào nó thông qua workflow engine hoặc adapter. Impact analysis cần đi theo cả dependency gián tiếp. Ví dụ, portal gọi Platform API, API tạo operation, worker gọi cloud provider; người dùng nhìn thấy request bị pending dù portal và API vẫn hoạt động.
+Nếu Git provider chậm và chiếm hết worker pool, provisioning database hoặc cleanup preview cũng bị chặn. Nếu catalog read và provider calls dùng cùng connection pool, một external outage có thể làm catalog read timeout dù database catalog vẫn khỏe.
 
-## 4. Phân loại capability theo mức độ phụ thuộc
+Tách pool theo dependency và workload class; dùng bounded queue thay vì để request chờ không giới hạn.
 
-Không phải mọi capability của IDP cần hoạt động giống nhau khi một provider lỗi. Nên phân loại:
+### 3.2. Timeout phải theo toàn bộ call chain
 
-- **Read-only capability:** xem catalog, tài liệu, trạng thái và lịch sử operation.
-- **New write operation:** tạo repository, cấp môi trường hoặc triển khai.
-- **Existing workload operation:** theo dõi, điều khiển hoặc thu hồi tài nguyên đang chạy.
-- **Security-critical operation:** thu hồi credential, khóa truy cập hoặc xử lý incident.
-- **Background maintenance:** đồng bộ catalog, scan artifact hoặc cleanup.
-- **Optional integration:** tính năng nâng cao có thể tạm ngừng mà không ảnh hưởng core platform.
+Nếu portal có deadline 5 giây, nhưng mỗi tầng gọi dependency với timeout 10 giây và retry 3 lần, request vẫn có thể chờ rất lâu. Propagate deadline/cancellation context xuống các tầng; mỗi call chỉ được dùng phần budget còn lại.
 
-| Capability | Dependency | Khi dependency lỗi |
+## 4. Timeout, deadline và cancellation
+
+Timeout giới hạn thời gian một operation chờ; deadline là thời điểm cuối cùng toàn journey cần hoàn tất; cancellation dừng công việc không còn hữu ích.
+
+### 4.1. Đặt timeout theo dependency và operation
+
+| Operation | Timeout minh họa | Lưu ý |
+|---|---:|---|
+| Catalog read | 300–800 ms | Cache/fallback nếu semantics cho phép |
+| Policy decision | 100–500 ms | Fail behavior theo action/security |
+| Git metadata API | 1–3 s | Retry có giới hạn nếu an toàn |
+| Cloud provisioning API call | 5–15 s mỗi call | Workflow tổng thể có deadline dài hơn |
+| Secret binding | 1–3 s | Không log payload/secret |
+| Observability metadata lookup | 300–800 ms | Có thể degrade view |
+| Runtime database query | Theo endpoint budget | Không dùng timeout IDP chung |
+| Queue publish | Theo durability contract | Timeout không chứng minh message chưa được publish |
+
+Các con số chỉ để minh họa cách phân tầng. Dựa trên percentile latency, provider timeout, client deadline và retry budget để chọn giá trị.
+
+### 4.2. Deadline propagation
+
+Ví dụ một API request có tổng budget 2 giây:
+- Gateway dùng 100 ms.
+- Auth/policy dùng tối đa 300 ms.
+- Catalog read dùng tối đa 400 ms.
+- Response serialization và network reserve 200 ms.
+- Phần còn lại dành cho xử lý nội bộ.
+
+Nếu policy call đã dùng 280 ms, catalog không được nhận timeout mới 400 ms vượt quá deadline tổng. Cần truyền deadline còn lại thay vì timeout độc lập không liên hệ.
+
+### 4.3. Cancellation và side effects
+
+Khi client disconnect hoặc deadline hết:
+- Có thể hủy read-only request.
+- Có thể hủy job chưa bắt đầu nếu contract cho phép.
+- Không tự động hủy provider operation đã commit mà không biết side effect.
+- Nếu provider call timeout, kết quả có thể UNKNOWN: provider đã thực hiện nhưng response bị mất.
+- Reconcile trước khi retry create/delete.
+- Persist cancellation intent và state transition.
+
+Timeout không đồng nghĩa thao tác thất bại. Với side effect, cần idempotency key và lookup/reconciliation.
+
+## 5. Retry có giới hạn
+
+Retry giúp xử lý lỗi transient như connection reset, 429 có retry-after hoặc 503 tạm thời. Retry sai có thể làm outage nặng hơn.
+
+### 5.1. Phân loại lỗi
+
+| Lỗi | Retry? | Ghi chú |
 |---|---|---|
-| Xem service catalog | Catalog database/cache | Dùng read replica hoặc cache có giới hạn |
-| Tạo repository | Git provider | Đưa request vào trạng thái chờ hoặc từ chối tạm thời |
-| Cấp môi trường | Cloud provider | Giữ operation pending, không tạo trùng |
-| Xem trạng thái deployment | Runtime API/observability | Hiển thị dữ liệu gần nhất cùng timestamp |
-| Rotate secret khẩn cấp | Secret manager/identity | Ưu tiên quy trình incident và provider recovery |
-| Tạo dashboard | Observability backend | Cho phép deployment nếu policy không yêu cầu dashboard như precondition |
-| Thu hồi quyền | Identity provider | Dùng cơ chế khẩn cấp được phê duyệt hoặc chờ; không giả vờ đã revoke |
+| Connection reset | Có giới hạn | Chỉ khi operation an toàn hoặc idempotent |
+| Timeout | Có điều kiện | Outcome có thể unknown sau side effect |
+| HTTP 429 | Theo Retry-After/quota | Giảm concurrency |
+| HTTP 502/503/504 | Có giới hạn | Backoff và circuit breaker |
+| HTTP 400 invalid request | Không | Sửa input |
+| HTTP 401/403 | Thường không retry ngay | Kiểm tra credential/permission; refresh có policy |
+| Policy deny | Không | Đây là quyết định, không phải transient |
+| Schema/version mismatch | Không retry mù quáng | Cần compatibility fix |
+| Provider quota exhausted | Có thể chờ lâu/queue | Không retry liên tục |
+| DNS temporary failure | Có giới hạn | Phân biệt NXDOMAIN và timeout |
+| TLS certificate invalid | Không retry liên tục | Sửa trust/certificate |
 
-Phân loại giúp tránh việc một tích hợp tùy chọn làm ngừng toàn bộ portal. Đồng thời, những thao tác bảo mật hoặc dữ liệu quan trọng cần fail closed khi không thể xác minh điều kiện bắt buộc.
+### 5.2. Exponential backoff và jitter
 
-## 5. Đặt timeout ở mọi ranh giới mạng
+Một mô hình:
 
-Timeout giới hạn thời gian một thành phần chờ dependency. Nếu không đặt timeout, một request có thể giữ tài nguyên vô thời hạn. Nếu timeout quá dài, nhiều request đồng thời có thể làm cạn pool; nếu quá ngắn, thao tác hợp lệ bị hủy trước khi provider hoàn tất.
+\[
+d_n = \min(d_{\max}, d_0 \times 2^n) + J
+\]
 
-Cần đặt timeout cho DNS resolution, kết nối, TCP/TLS handshake, HTTP connect/response/total request, database query, queue publish/consume, secret manager, identity provider, provider operation polling, worker job và toàn bộ workflow.
+Trong đó \(d_0\) là delay đầu, \(d_{\max}\) là giới hạn và \(J\) là jitter ngẫu nhiên trong phạm vi được chọn. Jitter tránh nhiều worker retry cùng thời điểm sau outage.
 
-Timeout cần được thiết kế theo ngân sách thời gian end-to-end. Ví dụ, nếu API có deadline 10 giây, nó không nên chờ provider 15 giây rồi mới trả lỗi. Các tầng trong nên có timeout ngắn hơn tầng ngoài và dành thời gian cho xử lý lỗi, ghi trạng thái và trả response.
+Nếu provider trả Retry-After, tôn trọng header trong giới hạn deadline/policy. Không retry nhanh hơn quota cho phép.
 
-~~~text
-Portal request deadline:       12 s
-Platform API dependency call:  4 s
-Provider HTTP attempt:         2 s
-Local validation and response: 2 s
-Remaining safety margin:       4 s
-~~~
+### 5.3. Retry budget
 
-Đây là số liệu minh họa. Timeout thực tế cần dựa trên latency distribution, loại operation và SLO. Tác vụ provisioning kéo dài nên được chuyển thành operation bất đồng bộ; API chỉ tiếp nhận request và trả operation ID, không giữ kết nối HTTP mở trong toàn bộ thời gian provider tạo tài nguyên.
+Giới hạn:
+- Số attempts.
+- Tổng thời gian retry.
+- Số request retry trên mỗi tenant/provider.
+- Tổng concurrency.
+- Tỷ lệ retry so với request gốc.
+- Maximum queue age/deadline.
 
-### Phân biệt timeout và cancellation
+Một request có 3 retries không nhất thiết tạo 3 logical jobs. Metrics phải phân biệt **operation_total** và **attempt_total**.
 
-Client timeout không có nghĩa operation ở server đã dừng. Nếu client đóng kết nối, workflow có thể vẫn đang chạy. API cần lưu operation state và cung cấp endpoint tra cứu. Hủy operation phải là hành động riêng có semantics rõ ràng, không suy luận từ việc client hết chờ.
+### 5.4. Không retry mọi lỗi
 
-## 6. Dùng circuit breaker để ngừng gọi dependency đang lỗi
+Retry invalid input, authorization deny hoặc schema incompatibility chỉ tăng tải và che nguyên nhân. Với timeout sau side effect, cần xác minh provider state trước khi thử lại. Nếu không thể xác định, chuyển NEEDS_ATTENTION để xử lý an toàn.
 
-Circuit breaker ngăn caller tiếp tục gửi request tới dependency khi tỷ lệ lỗi hoặc timeout vượt ngưỡng. Nó giúp hệ thống fail fast, giảm tải và dành tài nguyên cho những phần còn hoạt động.
+## 6. Circuit breaker
 
-Circuit breaker thường có ba trạng thái:
+Circuit breaker ngăn hệ thống tiếp tục gọi dependency đang lỗi ở tốc độ gây hại.
 
-- **Closed:** request được phép đi qua; hệ thống theo dõi lỗi và latency.
-- **Open:** request bị chặn ngay hoặc chuyển sang fallback; không gọi dependency trong thời gian chờ.
-- **Half-open:** cho phép một số probe giới hạn để kiểm tra dependency đã phục hồi chưa.
+Ba trạng thái phổ biến:
+- **CLOSED:** call được phép; đo failure/slow-call rate.
+- **OPEN:** call bị chặn nhanh; không tạo thêm tải lên dependency.
+- **HALF_OPEN:** cho một số probe/call thử để xác minh dependency đã phục hồi.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Closed
-    Closed --> Open: Error threshold exceeded
-    Open --> HalfOpen: Cooldown elapsed
-    HalfOpen --> Closed: Probe succeeds
-    HalfOpen --> Open: Probe fails
+    [*] --> CLOSED
+    CLOSED --> OPEN: Failure/slow-call threshold exceeded
+    OPEN --> HALF_OPEN: Cooldown expires
+    HALF_OPEN --> CLOSED: Probe succeeds
+    HALF_OPEN --> OPEN: Probe fails
 ~~~
 
-Cần cấu hình số request/cửa sổ đánh giá, tỷ lệ lỗi kích hoạt, số lỗi tối thiểu, thời gian open, số probe half-open và loại lỗi được tính vào breaker. Không nên tính mọi lỗi nghiệp vụ là lỗi dependency. HTTP 400 do input sai không nên làm mở breaker của provider. HTTP 429 hoặc 503 có thể là tín hiệu quá tải; cần phân biệt theo contract provider.
+### 6.1. Khi nào mở circuit?
 
-Circuit breaker nên có phạm vi đủ hẹp. Một breaker duy nhất cho toàn bộ cloud provider có thể chặn cả những API khỏe khi chỉ một endpoint gặp sự cố. Có thể chia theo provider, region hoặc operation class, nhưng không nên chia quá nhỏ khiến mỗi breaker thiếu dữ liệu đánh giá.
+Có thể dựa trên:
+- Tỷ lệ lỗi trong rolling window.
+- Số lượng tối thiểu request.
+- Slow-call rate.
+- Timeout rate.
+- Dependency-specific signals.
+- Provider health status có xác minh.
 
-## 7. Thiết kế retry có giới hạn và có jitter
+Không mở circuit chỉ vì một request lỗi ở traffic thấp. Dùng minimum sample và hysteresis để tránh flapping.
 
-Retry hữu ích khi lỗi tạm thời có khả năng tự phục hồi. Tuy nhiên, retry làm tăng tải và có thể tạo retry storm nếu nhiều worker cùng thực hiện.
+### 6.2. Circuit scope
 
-Một retry policy cần xác định lỗi nào có thể retry, số lần thử tối đa, tổng thời gian retry, backoff, jitter, retry budget, idempotency requirement và điều kiện dừng khi deadline hoặc cancellation tới hạn.
+Circuit nên được scope theo dependency và failure domain, ví dụ:
+- Provider + region + operation class.
+- Git API endpoint/tenant quota.
+- Cloud provider account/region.
+- Secret manager endpoint.
 
-Exponential backoff thường tăng thời gian chờ sau mỗi lần thất bại:
+Một circuit toàn cục cho mọi operation có thể chặn quá rộng. Nếu provider chỉ lỗi API tạo database, không nhất thiết chặn API đọc metadata hoặc revoke credential.
+
+### 6.3. Half-open probes
+
+Chỉ cho phép số probe nhỏ, có rate limit. Nếu mọi worker cùng probe khi cooldown hết, có thể tạo traffic spike. Probe phải kiểm tra capability cụ thể và không tạo side effect ngoài ý muốn.
+
+### 6.4. Circuit breaker không thay timeout/retry
+
+- Timeout giới hạn thời gian chờ.
+- Retry xử lý lỗi transient có điều kiện.
+- Circuit breaker giảm call tới dependency đang unhealthy.
+- Bulkhead cô lập tài nguyên.
+- Rate limit điều khiển tốc độ.
+
+Các cơ chế bổ sung nhau; không cơ chế nào thay thế tất cả.
+
+## 7. Bulkhead: cô lập tài nguyên và concurrency
+
+Bulkhead chia hệ thống thành các vùng tài nguyên độc lập để lỗi một dependency không chiếm hết năng lực của phần còn lại.
+
+### 7.1. Các loại bulkhead
+
+- Thread pool riêng theo dependency.
+- HTTP connection pool riêng.
+- Worker pool riêng theo job type.
+- Queue/partition riêng cho critical và best-effort workloads.
+- Per-tenant concurrency limit.
+- Per-provider semaphore.
+- CPU/memory/resource quota theo service.
+- Database connection pool tách read/write hoặc workload class.
+
+| Không có bulkhead | Có bulkhead |
+|---|---|
+| Git API chậm chiếm toàn bộ worker | Git worker pool có giới hạn |
+| Cloud provisioning làm nghẽn cleanup | Pool riêng cho cleanup/recovery |
+| Tenant lớn chiếm hết concurrency | Per-tenant fair share |
+| Observability export làm cạn request threads | Async bounded exporter |
+| Một provider làm cạn connection pool | Pool riêng cho từng provider |
+
+### 7.2. Kích thước pool và queue
+
+Pool quá nhỏ làm throughput thấp; pool quá lớn làm dependency bị quá tải và tăng memory/thread contention. Cần load test và đo:
+- Active/idle connections.
+- Queue wait.
+- Rejected tasks.
+- Pool saturation.
+- Provider latency/error.
+- Work per task và deadline.
+
+Queue phải bounded. Queue vô hạn chỉ trì hoãn failure đến khi memory/disk cạn.
+
+### 7.3. Isolation theo tenant
+
+Một tenant gửi hàng nghìn provisioning requests không nên chặn tenant khác. Dùng quota, weighted fair queueing hoặc concurrency cap theo tenant. Đảm bảo fairness không làm emergency rollback/revocation bị xếp sau bulk onboarding.
+
+## 8. Rate limiting, quotas và admission control
+
+Rate limit bảo vệ provider và IDP trước traffic vượt năng lực hoặc quota.
+
+### 8.1. Phân biệt rate limit và concurrency limit
+
+- **Rate limit:** số request trong một khoảng thời gian.
+- **Concurrency limit:** số operation đang chạy đồng thời.
+- **Quota:** tổng lượng tài nguyên/operation được phép trong một kỳ.
+- **Admission control:** quyết định nhận, queue hay reject công việc mới dựa trên capacity/deadline/policy.
+
+Một provider có thể cho 100 request/giây nhưng chỉ xử lý 10 operation provisioning đồng thời. Chỉ rate limit có thể chưa đủ.
+
+### 8.2. Token bucket minh họa
+
+Token bucket có capacity \(B\), refill rate \(r\). Mỗi request tiêu thụ token; nếu không còn token, request được delay/reject theo policy. Dùng bucket theo provider, tenant và operation class khi cần.
 
 ~~~text
-delay_n = min(maxDelay, baseDelay * 2^n) + jitter
+capacity = 100 tokens
+refill = 20 tokens/second
+request cost = 1 token
+burst allowed = up to 100 requests
+sustained rate = 20 requests/second
 ~~~
 
-Jitter ngẫu nhiên giúp tránh việc nhiều worker retry cùng một thời điểm. Có thể dùng full jitter hoặc equal jitter tùy thư viện và yêu cầu.
+Giá trị minh họa. Khi provider có nhiều quota dimension, phải tuân theo quota thực tế thay vì chỉ một bucket đơn giản.
+
+### 8.3. Admission decision
+
+Khi capacity suy giảm:
+- Accept và queue nếu deadline còn đủ.
+- Reject sớm với retry guidance nếu không thể hoàn tất đúng hạn.
+- Ưu tiên critical recovery actions theo policy.
+- Giới hạn per-tenant share.
+- Không nhận request mà không có durable state.
+- Không báo accepted nếu queue publish/durable commit chưa thành công.
 
-| Lần thử | Delay cơ sở | Hành vi |
-|---|---:|---|
-| 1 | 0 | Gửi lần đầu |
-| 2 | 0,5 s | Retry lỗi transient |
-| 3 | 1 s | Retry nếu còn budget |
-| 4 | 2 s | Retry nếu còn deadline |
-| Sau đó | — | Dừng, đánh dấu operation cần xử lý |
+### 8.4. Không retry 429 ngay lập tức
+
+429 thường báo quota/rate limit. Tôn trọng Retry-After, giảm concurrency, áp dụng jitter và có thể mở circuit cho operation cụ thể. Retry tức thời làm provider càng khó phục hồi.
+
+## 9. Queue buffering và asynchronous isolation
+
+Một queue bền vững giúp tách tốc độ nhận request khỏi tốc độ provider xử lý. Nhưng queue không làm provider khỏe hơn; nó chỉ hấp thụ burst trong giới hạn dung lượng và deadline.
+
+### 9.1. Khi nào queue?
+
+Phù hợp với:
+- Provision database/network/storage.
+- Tạo repository và pipeline.
+- Deployment/promote.
+- Cleanup resource.
+- Catalog reconciliation.
+- Scheduled scans và inventory sync.
+
+Không queue mọi request đồng bộ cần kết quả ngay, ví dụ authorization quyết định cho một hành động nhạy cảm.
+
+### 9.2. Queue contract
+
+Cần quy định:
+- Durable acknowledgement.
+- Message schema/version.
+- Idempotency key.
+- Retry/backoff policy.
+- Expiry/deadline.
+- Ordering scope.
+- Priority/fairness.
+- DLQ and replay.
+- Consumer ownership.
+- Tenant isolation.
+- Observability.
+
+### 9.3. Queue age quan trọng hơn depth đơn lẻ
 
-Không nên retry vô hạn. Retry cần dừng khi hết attempt, hết deadline, breaker mở hoặc lỗi được phân loại là permanent.
+Theo dõi:
+- Oldest message age.
+- p95 queue wait.
+- Arrival/completion rate.
+- Retry count.
+- Dead-letter count.
+- Queue storage pressure.
+- Deadline breach prediction.
+
+Queue depth tăng trong một đợt onboarding có thể bình thường nếu worker bắt kịp. Oldest age vượt deadline là tín hiệu tác động trực tiếp.
+
+### 9.4. Backpressure và recovery
+
+Nếu provider phục hồi, không drain queue bằng toàn bộ worker cùng lúc. Ramp concurrency dần, tuân provider quota, ưu tiên workflow còn deadline và kiểm tra duplicate/partial side effects.
+
+## 10. Fallback và degraded mode
+
+Fallback cho phép một journey tiếp tục với khả năng giảm, nhưng chỉ khi dữ liệu hoặc action thay thế vẫn đúng semantics và security.
+
+| Dependency lỗi | Fallback có thể dùng | Điều kiện/giới hạn |
+|---|---|---|
+| Catalog search | Read-only cache/snapshot | Hiển thị timestamp và freshness |
+| Template registry | Cached immutable template version | Chỉ dùng version đã được xác minh |
+| Git provider | Queue create/update workflow | Không báo repo đã tạo khi chưa có |
+| Cloud provisioning | Durable queue + progress status | Deadline, quota và idempotency |
+| Observability query | Cached dashboard hoặc alternate backend | Gắn trạng thái stale/partial |
+| Policy engine | Signed policy bundle/cache | TTL, revocation và fail-safe rõ |
+| Identity provider | Verify token/JWKS cache | Theo token expiry và revocation policy |
+| Secret manager | Existing delivered credential | Không cấp secret mới từ cache cũ nếu không được phép |
+| Recommendation service | Ẩn recommendations | Không ảnh hưởng core journey |
+| Cost analytics | Hiển thị dữ liệu kỳ gần nhất | Nêu thời điểm cập nhật |
+
+### 10.1. Fallback phải có semantics
+
+Ví dụ catalog snapshot:
+- Cho phép đọc service metadata trong phạm vi quyền đã xác minh.
+- Không cho phép sửa owner hoặc lifecycle bằng snapshot cũ.
+- Hiển thị thời điểm đồng bộ gần nhất.
+- Nếu vượt max age, hiển thị STALE/UNKNOWN.
+- Không dùng cache để mở rộng quyền tenant.
+
+### 10.2. Fail open hay fail closed?
+
+Quyết định phụ thuộc loại action:
+- Public metadata read có thể dùng cache.
+- Tenant data access cần giữ isolation.
+- Payment/ledger write thường cần fail-safe theo business/security policy.
+- Resource provisioning có thể queue hoặc reject.
+- Credential revocation cần đường ưu tiên.
+- Recommendation có thể tắt.
+
+Không dùng một chiến lược fallback chung cho tất cả.
+
+## 11. Provider adapter và contract boundary
 
-### Retry budget
+Mỗi tích hợp provider nên có adapter để chuẩn hóa lỗi và hành vi.
 
-Retry budget giới hạn tổng lượng request phát sinh thêm do retry trong một khoảng thời gian. Ví dụ, hệ thống có thể chỉ cho phép một tỷ lệ nhỏ retry so với request gốc. Khi budget cạn, caller fail fast hoặc đưa operation vào trạng thái chờ.
+### 11.1. Adapter responsibilities
 
-Retry budget giúp ngăn một dependency lỗi làm toàn hệ thống gửi thêm nhiều lần request hơn lưu lượng bình thường.
+- Authentication và credential lifecycle.
+- Request/response schema mapping.
+- Timeout và deadline propagation.
+- Retryable/terminal error classification.
+- Rate limit/quota handling.
+- Idempotency/correlation.
+- Circuit breaker và concurrency control.
+- Provider operation polling.
+- Normalized status/reason codes.
+- Metrics, traces và audit.
+- Version/compatibility management.
 
-## 8. Idempotency và xử lý kết quả không xác định
+### 11.2. Normalized error taxonomy
 
-Một timeout có thể xảy ra sau khi provider đã tạo resource nhưng trước khi response quay về. Nếu worker retry create request mà không có idempotency, có thể tạo hai resource.
+| Normalized error | Ví dụ provider | Hành động |
+|---|---|---|
+| TRANSIENT_UNAVAILABLE | 502/503, temporary connection error | Bounded retry/backoff |
+| RATE_LIMITED | 429, quota throttling | Retry-After, lower concurrency |
+| DEADLINE_EXCEEDED | Call vượt timeout | Reconcile nếu side effect unknown |
+| AUTHENTICATION_FAILED | Token/key invalid | Stop retry, rotate/fix credential |
+| AUTHORIZATION_DENIED | Scope thiếu | Terminal/policy review |
+| INVALID_REQUEST | 400/schema validation | Terminal, sửa payload |
+| RESOURCE_CONFLICT | Already exists/version conflict | Read/reconcile then conditional action |
+| RESOURCE_NOT_FOUND | 404 | Theo operation semantics |
+| PROVIDER_OPERATION_PENDING | Async operation chưa terminal | Poll có backoff |
+| UNKNOWN_OUTCOME | Connection lost after submit | Lookup by idempotency/correlation |
+| CAPACITY_EXHAUSTED | Quota/region capacity | Queue/reject and alert |
 
-Các thao tác có side effect cần idempotency key hoặc cơ chế tra cứu trạng thái. Key nên gắn với operation ID và action scope, không chỉ với nội dung request tùy ý.
+Không để raw provider error string làm metric label. Giữ raw detail trong log có redaction và access controls.
 
-Một quy trình an toàn:
+### 11.3. Provider abstraction không được xóa khác biệt quan trọng
 
-1. Tạo operation ID duy nhất khi nhận request.
-2. Ghi intent và idempotency key vào operation store.
-3. Gửi request tới provider kèm key nếu provider hỗ trợ.
-4. Nếu timeout, truy vấn provider theo external request ID hoặc resource identity.
-5. Nếu resource đã được tạo, ghi nhận kết quả thay vì tạo lại.
-6. Nếu không xác định được, chuyển operation sang trạng thái reconciliation.
-7. Chỉ retry khi có bằng chứng thao tác chưa hoàn tất hoặc provider hỗ trợ idempotent retry.
+Một abstraction tốt chuẩn hóa common interface nhưng vẫn giữ provider-specific capabilities như quota dimension, async operation ID, conditional create, region semantics và Retry-After. Nếu abstraction che mất behavior cần thiết, retry/failover có thể không an toàn.
 
-Nếu provider không hỗ trợ idempotency, adapter cần có chiến lược tìm resource theo tag, name, operation ID hoặc external correlation ID. Không nên dựa vào tên đơn lẻ nếu tên có thể được tái sử dụng.
+## 12. Idempotency, compensation và partial failure
 
-## 9. Bulkhead để cô lập tài nguyên và luồng công việc
+Một provider call có thể hoàn tất dù client timeout. Đây là một trong những nguyên nhân phổ biến tạo duplicate resource.
 
-Bulkhead chia tài nguyên thành các pool hoặc quota độc lập để một dependency hoặc nhóm request không chiếm hết năng lực của toàn hệ thống.
+### 12.1. Idempotency contract
 
-Trong IDP, có thể cô lập theo provider, loại operation, environment, tenant/team, region/account, queue và worker pool hoặc connection pool tới database/HTTP client.
+Mỗi logical operation cần:
+- Stable request ID.
+- Idempotency key.
+- Provider operation/resource ID.
+- Desired state/version.
+- Attempt history.
+- Terminal outcome.
+- Reconciliation query.
 
-Ví dụ, Git provider đang chậm không nên chiếm hết worker xử lý secret rotation hoặc xem trạng thái deployment. Có thể dùng queue và worker pool riêng cho Git integration, với concurrency cap và timeout riêng.
+Retry phải dùng cùng key cho cùng logical operation. Không tạo key mới cho mỗi attempt.
 
-Bulkhead có thể triển khai bằng semaphore, bounded thread pool, connection pool riêng, queue riêng hoặc giới hạn concurrency ở workflow engine. Cần theo dõi queue depth và thời gian chờ để phát hiện pool bị nghẽn.
+### 12.2. Unknown outcome
 
-Chia pool quá nhiều có thể gây lãng phí tài nguyên và làm hệ thống khó vận hành. Cần chọn ranh giới dựa trên failure domain, mức criticality và pattern tải.
+Nếu POST create resource timeout:
+1. Không lập tức gửi POST mới.
+2. Query provider theo operation ID, tag hoặc deterministic name.
+3. Kiểm tra owner/tenant/resource attributes.
+4. Nếu resource đã tồn tại và khớp desired state, reconcile workflow.
+5. Nếu không có, retry theo budget.
+6. Nếu không thể xác minh, chuyển NEEDS_ATTENTION.
 
-## 10. Rate limit và quota để bảo vệ provider
+### 12.3. Compensation
 
-Provider thường áp dụng API quota hoặc rate limit theo account, token, project, region hoặc endpoint. Nếu nhiều worker không phối hợp, mỗi worker có thể nằm dưới giới hạn riêng nhưng tổng thể vẫn vượt quota.
+Nếu repository đã tạo nhưng database provisioning thất bại, có thể:
+- Giữ repository và cho developer retry resource step.
+- Hoặc xóa repository nếu transaction contract yêu cầu rollback toàn bộ.
+- Ghi audit và kiểm tra side effects.
+- Không xóa resource đã được developer bắt đầu sử dụng.
 
-IDP nên có rate limiter tập trung hoặc cơ chế chia quota theo provider. Cần xét quota theo provider/account/region, rate limit theo endpoint, burst allowance, Retry-After, phân bổ quota giữa tenant/team, ưu tiên thao tác khẩn cấp và cách giảm concurrency khi provider trả 429.
+Compensation là business decision; không phải mọi partial failure đều nên xóa tất cả.
 
-Rate limit bảo vệ cả provider và nền tảng. Khi quota gần cạn, workflow có thể trì hoãn operation ít ưu tiên và giữ capacity cho thao tác phục hồi hoặc security-critical theo policy.
+## 13. Dependency health và circuit scope
 
-Không nên để một team dùng hết quota chung khiến các team khác không thể triển khai. Có thể dùng per-tenant quota, weighted fair queue hoặc reserved capacity cho các operation quan trọng.
+Health check cần đo capability cụ thể và không gây thêm tải.
 
-## 11. Backpressure và quản lý queue backlog
+| Check | Mục tiêu | Cẩn trọng |
+|---|---|---|
+| Lightweight health endpoint | Process/provider endpoint reachable | Không chứng minh operation thành công |
+| Synthetic read | Kiểm tra quyền và API read | Dùng identity/test data an toàn |
+| Synthetic write | Kiểm tra create/update end-to-end | Có cleanup và quota |
+| Latency/error telemetry | Phát hiện slow/failure trends | Cần sample đủ |
+| Provider status feed | Biết incident provider | Không thay end-to-end evidence |
+| Circuit state | Biết adapter đang open/half-open | Không coi open circuit là root cause |
 
-Backpressure là cơ chế giảm tốc hoặc từ chối nhận thêm công việc khi downstream không đủ năng lực xử lý. Nếu API tiếp tục nhận request vô hạn trong khi provider đang lỗi, queue sẽ tăng và tạo thêm áp lực lên database, broker và worker.
+### 13.1. Health per operation
 
-Các biện pháp gồm queue có giới hạn dung lượng hoặc theo tenant, từ chối/trì hoãn request khi vượt ngưỡng, trả operation ID khi đã nhận, trả 429 hoặc 503 khi không thể tiếp nhận, giảm producer rate khi consumer lag tăng, dead-letter queue cho message lỗi, expiry cho request hết giá trị và ưu tiên operation theo criticality.
+Provider có thể:
+- GET resource vẫn hoạt động.
+- CREATE database bị rate limit.
+- DELETE resource chậm.
+- Secret rotation API bị lỗi.
 
-Queue không phải kho lưu vô hạn. Cần đặt retention, max message size, concurrency và cảnh báo backlog. Khi provider phục hồi, không nên mở toàn bộ queue backlog cùng lúc; cần ramp-up để tránh tạo đợt quá tải thứ hai.
+Một health flag chung cho provider có thể quá thô. Theo dõi capability/operation class, region và account scope.
 
-## 12. Graceful degradation: giữ phần còn hoạt động
+### 13.2. Probe không tạo outage
 
-Graceful degradation cho phép IDP tiếp tục cung cấp một phần chức năng khi dependency không khả dụng. Mục tiêu là giữ trải nghiệm và khả năng vận hành ở mức phù hợp thay vì biến một lỗi cục bộ thành toàn bộ portal unavailable.
+Không chạy synthetic create/delete liên tục trên production nếu có thể tạo chi phí hoặc ảnh hưởng tenant. Dùng sandbox hoặc probe có quota, TTL và cleanup xác minh.
 
-Ví dụ:
+## 14. Cô lập theo tenant, region và workload class
 
-- Catalog có thể hiển thị dữ liệu cache gần nhất cùng timestamp nếu database đọc tạm thời lỗi.
-- Người dùng có thể xem operation history dù provider cấp phát đang ngừng hoạt động.
-- Workflow mới có thể được nhận và xếp hàng nếu chính sách cho phép, nhưng không báo đã tạo resource.
-- Dashboard có thể hiển thị telemetry gần nhất và trạng thái dữ liệu stale.
-- Tích hợp tùy chọn như tạo dashboard có thể tạm ngừng mà không chặn deploy nếu không phải precondition.
-- API read-only có thể tiếp tục trong khi write operation bị giới hạn.
+Một tenant lớn hoặc một region lỗi không nên ảnh hưởng mọi consumer.
 
-Cần phân biệt rõ trạng thái degraded, pending, blocked và failed. Không được hiển thị operation thành công nếu provider chưa xác nhận. UI nên nêu dependency đang ảnh hưởng, thời điểm dữ liệu gần nhất và hành động nào hiện có thể thực hiện.
+### 14.1. Per-tenant isolation
 
-Graceful degradation không được bỏ qua authorization, policy hoặc kiểm tra dữ liệu. Nếu identity provider không khả dụng, thao tác nhạy cảm có thể cần fail closed. Nếu secret manager không thể cấp credential, không nên triển khai workload bằng credential cũ hết hiệu lực chỉ để giữ availability.
+- Rate limit/quota riêng.
+- Concurrency cap.
+- Fair queue scheduling.
+- Storage partition hoặc logical namespace.
+- Per-tenant circuit nếu quota riêng.
+- Tenant-scoped credentials.
+- Dashboard/alert theo cohort có bounded dimensions.
 
-## 13. Fallback và cache có giới hạn
+Tránh tenant noisy-neighbor chiếm worker pool hoặc provider quota chung.
 
-Fallback cung cấp phương án thay thế khi dependency chính lỗi. Cache có thể giúp duy trì một phần chức năng đọc, nhưng dữ liệu cache có thể stale.
+### 14.2. Regional isolation
 
-Cần xác định dữ liệu nào có thể dùng stale, tuổi tối đa, có thể dùng stale cho read-only hay cả quyết định ghi, cách invalidation, timestamp và điều kiện quay lại nguồn chính.
+- Provider endpoint/region có circuit riêng.
+- Queue partition hoặc routing theo region.
+- Worker pools theo region.
+- Không tự động failover sang region khác nếu quota/capacity chưa biết.
+- Kiểm tra data residency và tenant constraints.
+- Giữ region healthy hoạt động nếu dependency graph cho phép.
 
-Ví dụ, service catalog có thể hiển thị snapshot gần nhất để người dùng tra cứu owner và tài liệu. Nhưng không nên dùng dữ liệu cache cũ để quyết định quyền xóa resource hoặc cấp quyền production nếu membership đã thay đổi.
+### 14.3. Workload priority
 
-Fallback sang provider thứ hai chỉ an toàn khi hai provider có contract, identity, data consistency và ownership tương thích. Không nên tự động gửi cùng một lệnh tạo resource tới provider khác chỉ vì provider đầu timeout; có thể tạo hai resource ở hai nơi hoặc vi phạm policy residency.
-
-## 14. Cô lập tích hợp bằng adapter và workflow riêng
-
-Mỗi provider nên được truy cập qua adapter có contract rõ ràng. Adapter chuẩn hóa lỗi, timeout, retry, idempotency và trạng thái operation. Workflow không nên biết quá nhiều chi tiết riêng của provider, nhưng cũng không nên che giấu các khác biệt quan trọng.
-
-Một adapter nên cung cấp operation/resource types được hỗ trợ, timeout và retry policy, error classification, idempotency hoặc reconciliation, rate limit/quota metadata, health status, provider request ID, cách query trạng thái, cancel hoặc compensate nếu được hỗ trợ.
-
-Không nên dùng một client HTTP hoặc connection pool chung cho mọi provider nếu một provider lỗi có thể chiếm hết pool. Có thể tách pool, semaphore và breaker theo integration. Credential cũng nên được tách theo provider và scope.
-
-## 15. Xử lý operation bất đồng bộ và trạng thái không chắc chắn
-
-Các thao tác provisioning hoặc deployment thường kéo dài. API nên nhận request, tạo operation record và trả operation ID; worker xử lý sau. Khi dependency lỗi, trạng thái operation phải phản ánh điều gì đã biết và điều gì chưa chắc chắn.
-
-| Trạng thái | Ý nghĩa |
-|---|---|
-| Accepted | Request hợp lệ và được ghi nhận |
-| Queued | Đang chờ worker/capacity |
-| Running | Đang thực hiện bước hiện tại |
-| WaitingDependency | Dependency tạm thời không khả dụng |
-| RetryScheduled | Đã lên lịch thử lại |
-| ReconciliationRequired | Không rõ provider đã thực hiện side effect chưa |
-| Blocked | Điều kiện policy hoặc dependency chưa đạt |
-| PartiallyCompleted | Một số bước đã xong, bước khác chưa |
-| Succeeded | Postcondition được xác minh |
-| Failed | Không thể tiếp tục theo policy |
-| Cancelled | Đã hủy theo semantics được hỗ trợ |
-
-Không nên chuyển operation sang Failed ngay khi một HTTP request timeout nếu provider có thể đã tạo resource. Trạng thái ReconciliationRequired cho phép worker tra cứu resource và xác định kết quả.
-
-Khi dependency phục hồi, workflow tiếp tục từ checkpoint an toàn thay vì chạy lại toàn bộ từ đầu. Những bước đã hoàn tất cần idempotency hoặc được đánh dấu để không lặp side effect.
-
-## 16. Phục hồi mà không tạo đợt quá tải mới
-
-Khi provider phục hồi, nhiều worker có thể cùng mở retry hoặc breaker chuyển half-open đồng loạt. Điều này tạo recovery storm.
-
-Cần stagger thời điểm probe và retry, giới hạn số request half-open, tăng concurrency từ từ, drain backlog theo rate limit, ưu tiên operation theo deadline và criticality, giữ retry budget sau khi provider vừa phục hồi, theo dõi latency/429/5xx/queue lag và chỉ mở rộng worker khi dependency còn capacity.
-
-Circuit breaker không nên chuyển tất cả instance về closed cùng một thời điểm. Có thể dùng jitter cho cooldown và probe để phân tán tải.
-
-## 17. Công bằng giữa tenant khi dùng chung provider
-
-Một provider có thể được nhiều team sử dụng. Nếu một tenant tạo quá nhiều request hoặc retry, các tenant khác có thể bị ảnh hưởng dù họ không gây ra sự cố.
-
-Nền tảng nên áp dụng quota và concurrency limit theo tenant, weighted fair queue, reserved capacity cho operation quan trọng, per-tenant retry budget, isolation cho workload có mức rủi ro khác nhau và visibility về quota consumption.
-
-Khi provider áp quota theo account dùng chung, cần phân bổ quota nội bộ trước khi provider trả 429. Nếu provider quota thay đổi, limiter cần cập nhật hoặc giảm tải theo response. Không nên để một tenant chiếm hết rate limit chỉ vì họ gửi request sớm hơn.
-
-## 18. Health check và dependency health
-
-Health check cần phản ánh trạng thái phù hợp với mục đích sử dụng. Một API có thể vẫn phục vụ read-only dù provider cấp phát lỗi; nếu readiness phụ thuộc tất cả integration, toàn bộ API có thể bị loại khỏi load balancer không cần thiết.
-
-Nên phân biệt:
-
-- **Liveness:** process có còn hoạt động và cần restart không.
-- **Readiness:** instance có thể nhận loại request được phục vụ không.
-- **Dependency health:** từng integration có đang hoạt động không.
-- **Capability health:** chức năng cụ thể của IDP có degraded hay không.
-- **Synthetic check:** hành trình mẫu từ portal tới provider có hoạt động không.
-
-Không nên đưa mọi dependency vào readiness tổng thể. Một dependency tùy chọn bị lỗi không nên làm API read-only ngừng nhận traffic. Thay vào đó, health endpoint có thể trả trạng thái từng capability để routing và portal quyết định hành vi phù hợp.
-
-## 19. Quan sát failure containment
-
-Cần có telemetry để biết cơ chế bảo vệ đang hoạt động hay chính nó đang gây ra vấn đề.
-
-Các tín hiệu nên theo dõi:
-
-- Dependency request rate, latency và error rate.
-- Timeout count theo provider và operation.
-- Circuit breaker state và transition.
-- Retry count, retry budget usage và exhausted budget.
-- Bulkhead active/rejected/waiting tasks.
-- Connection pool utilization.
-- Rate limit response và quota remaining.
-- Queue depth, oldest message age và consumer lag.
-- Dead-letter count và reconciliation backlog.
-- Operation state theo dependency.
-- Cache age và stale response count.
-- Fallback activation và degraded capability.
-- Worker saturation, CPU, memory và restart.
-
-Các metric nên gắn service identity, provider, operation type, environment và region. Tránh đưa request ID hoặc resource ID có cardinality cao vào metric label; những định danh này phù hợp hơn với log và trace.
-
-Khi một operation bị chậm, trace có thể cho thấy thời gian chờ provider; metric cho thấy breaker mở và retry tăng; log cung cấp provider request ID và lỗi cụ thể. Cả ba cần được liên kết qua trace ID, operation ID và provider correlation ID. Không ghi credential hoặc payload nhạy cảm trong log.
-
-## 20. Định nghĩa SLO cho dependency và capability
-
-SLO nên được xác định ở cả cấp platform capability và dependency. Một provider có thể có SLA riêng, nhưng IDP cần đo trải nghiệm thực tế của người dùng.
-
-Ví dụ SLI:
-
-- Tỷ lệ request catalog read thành công.
-- Tỷ lệ operation được tiếp nhận hợp lệ.
-- Tỷ lệ provisioning hoàn tất trong thời gian mục tiêu.
-- Tỷ lệ operation bị chặn do dependency unavailable.
-- Thời gian queue chờ trước khi worker bắt đầu.
-- Tỷ lệ operation cần reconciliation.
-- Tỷ lệ lỗi do platform so với provider.
-- Thời gian phục hồi capability sau dependency outage.
-
-Không nên đánh giá toàn bộ IDP bằng availability của provider. Nếu Git provider lỗi nhưng catalog và deployment vẫn hoạt động, cần đo riêng các capability. SLO theo capability giúp xác định phạm vi ảnh hưởng và ưu tiên cải thiện.
-
-Error budget có thể dùng để điều chỉnh tốc độ phát hành thay đổi platform hoặc mức chấp nhận rủi ro. Khi capability vượt ngưỡng lỗi, đội nền tảng có thể ưu tiên reliability work thay vì thêm tính năng mới.
-
-## 21. Kiểm thử khả năng cô lập lỗi
-
-Failure containment cần được kiểm tra có chủ đích. Unit test của circuit breaker hoặc retry policy không đủ để chứng minh toàn bộ hệ thống chịu được provider outage.
-
-Các loại kiểm thử:
-
-- **Fault injection:** tạo timeout, connection reset, 429, 5xx và response chậm.
-- **Dependency outage simulation:** làm một provider unavailable trong môi trường kiểm thử.
-- **Latency injection:** tăng latency để quan sát pool và queue.
-- **Quota exhaustion:** mô phỏng provider rate limit.
-- **Queue saturation:** tăng backlog hoặc dừng consumer.
-- **Partial failure:** provider nhận request nhưng response bị mất.
-- **Recovery test:** phục hồi provider và kiểm tra ramp-up.
-- **Noisy neighbor test:** một tenant tạo tải lớn trong khi tenant khác chạy operation.
-- **Failover test:** chuyển provider/region nếu kiến trúc hỗ trợ.
-- **Chaos experiment:** ngắt một dependency trong phạm vi được phê duyệt để kiểm tra blast radius.
-
-Mỗi test cần có hypothesis, blast radius, guardrail, abort condition, owner và kết quả mong đợi. Không nên thử nghiệm trực tiếp trên production nếu chưa có kiểm soát, phê duyệt và kế hoạch dừng.
-
-Một test có thể xác nhận API trả response trong deadline, worker pool không bị cạn, circuit breaker mở đúng điều kiện, retry nằm trong budget, queue không tăng vô hạn, operation không tạo resource trùng, capability không liên quan vẫn hoạt động, portal hiển thị degraded rõ ràng và provider phục hồi không gây recovery storm.
-
-## 22. Quy trình ứng phó khi provider ngừng hoạt động
-
-Khi dependency outage được xác nhận, đội vận hành cần xử lý theo một quy trình rõ ràng:
-
-1. Xác định provider, region, API hoặc operation đang lỗi.
-2. Xác định capability và tenant bị ảnh hưởng.
-3. Kích hoạt incident hoặc trạng thái degraded phù hợp.
-4. Giảm concurrency, mở circuit breaker hoặc áp rate limit.
-5. Dừng retry không an toàn và phân loại operation đang chạy.
-6. Bảo toàn operation state và provider correlation ID.
-7. Thông báo người dùng về chức năng bị ảnh hưởng và cách tiếp tục.
-8. Giữ các capability không liên quan hoạt động.
-9. Theo dõi provider status và điều kiện phục hồi.
-10. Probe có giới hạn khi provider hồi phục.
-11. Drain backlog theo tốc độ an toàn.
-12. Reconcile operation chưa rõ kết quả.
-13. Xác minh postcondition và đóng incident.
-14. Ghi lại nguyên nhân, phạm vi và cải tiến cần thiết.
-
-Không nên thông báo toàn bộ IDP unavailable nếu chỉ một capability bị ảnh hưởng. Status page và portal nên chỉ rõ chức năng nào đang degraded, thao tác nào bị trì hoãn và dữ liệu nào vẫn có thể truy cập.
-
-## 23. Ví dụ: cloud provider API bị throttling khi cấp môi trường
-
-Giả sử workflow tạo môi trường gọi cloud provider để tạo network, compute và storage. Provider bắt đầu trả 429 và 503 trong một region.
-
-Thiết kế có failure containment:
-
-1. Adapter phân loại 429 là throttling và đọc Retry-After nếu có.
-2. Rate limiter giảm tốc các request mới tới provider/region.
-3. Circuit breaker mở khi timeout/5xx vượt ngưỡng, probe bị giới hạn.
-4. Provisioning worker pool riêng cho provider không chiếm worker xử lý catalog hoặc secret rotation.
-5. API vẫn tiếp nhận hoặc từ chối request mới theo queue capacity và policy.
-6. Operation đã được nhận chuyển sang WaitingDependency hoặc RetryScheduled.
-7. Mỗi bước create resource có operation ID và idempotency/reconciliation.
-8. Portal hiển thị trạng thái degraded cùng thời điểm cập nhật.
-9. Khi provider phục hồi, worker ramp-up theo concurrency cap.
-10. Workflow truy vấn trạng thái resource trước khi retry bước timeout.
-11. Operation hoàn tất và xác minh postcondition.
-12. Dashboard ghi lại outage duration, queue delay, retry và số operation cần reconcile.
-
-Trong thời gian đó, người dùng vẫn có thể xem service catalog, đọc runbook và theo dõi workload đang chạy nếu các dependency tương ứng khỏe. Nền tảng không tạo lại resource mù quáng chỉ vì response đầu tiên bị timeout.
-
-## 24. Những sai lầm cần tránh
-
-- **Không đặt timeout:** request giữ worker và connection vô thời hạn.
-- **Retry mọi lỗi:** lỗi vĩnh viễn hoặc authorization không thể tự hết.
-- **Retry vô hạn hoặc đồng loạt:** tạo retry storm và làm provider khó phục hồi.
-- **Không dùng idempotency:** timeout có thể dẫn tới tạo resource trùng.
-- **Dùng pool chung cho mọi integration:** một provider lỗi có thể chiếm toàn bộ capacity.
-- **Không có backpressure:** queue và storage tăng không giới hạn.
-- **Mở circuit breaker quá rộng:** một endpoint lỗi chặn cả provider khỏe.
-- **Đóng breaker đồng loạt:** recovery storm khi provider vừa phục hồi.
-- **Fallback bằng cache stale cho quyết định nhạy cảm:** có thể dùng quyền hoặc trạng thái resource cũ.
-- **Failover provider mà không kiểm tra consistency:** có thể tạo resource trùng hoặc vi phạm policy.
-- **Đưa mọi dependency vào readiness:** lỗi của integration tùy chọn làm toàn bộ API bị loại.
-- **Coi client timeout là operation đã hủy:** worker có thể vẫn thực hiện side effect.
-- **Không phân biệt degraded và failed:** portal báo sai trạng thái và người dùng retry không cần thiết.
-- **Không đo queue age và reconciliation backlog:** sự cố có thể tiếp tục sau khi provider đã hồi phục.
-- **Không kiểm thử recovery:** hệ thống có thể chịu được outage nhưng sụp khi backlog được giải phóng.
-
-## 25. Tiêu chí của một IDP có failure containment đáng tin cậy
-
-Một nền tảng có khả năng giới hạn lỗi lan truyền thường đáp ứng các tiêu chí sau:
-
-- Dependency graph và failure domain được xác định, có owner và trạng thái cập nhật.
-- Capability được phân loại theo mức phụ thuộc và hành vi degraded.
-- Mọi lời gọi mạng có timeout và deadline phù hợp.
-- Circuit breaker có phạm vi, ngưỡng, half-open probe và fallback rõ.
-- Retry có giới hạn, backoff, jitter, budget và điều kiện lỗi được phép.
-- Side effect có idempotency và reconciliation khi kết quả không chắc chắn.
-- Bulkhead cô lập worker, connection pool, queue và tenant.
-- Rate limit/quota bảo vệ provider và phân bổ công bằng.
-- Backpressure ngăn queue và tài nguyên tăng vô hạn.
-- Graceful degradation giữ read-only và capability không liên quan hoạt động.
-- Cache stale chỉ được dùng trong phạm vi an toàn, có timestamp.
-- Provider adapter chuẩn hóa lỗi, quota, timeout và operation state.
-- Workflow bất đồng bộ có checkpoint, pause/resume và trạng thái rõ.
-- Recovery ramp-up có giới hạn, không tạo retry storm.
-- Health check tách liveness, readiness và dependency health.
-- Observability theo dõi breaker, retry, queue, fallback và reconciliation.
-- SLO được xác định theo capability và trải nghiệm người dùng.
-- Fault injection và chaos test có guardrail, owner và abort condition.
-- Incident runbook mô tả containment, communication và recovery.
-
-Khi IDP giới hạn lỗi tại đúng ranh giới, sự cố của một tích hợp hoặc nhà cung cấp không nhất thiết làm toàn bộ nền tảng ngừng hoạt động. Người dùng vẫn có thể truy cập những capability còn khỏe; operation phụ thuộc được giữ ở trạng thái có thể theo dõi và tiếp tục; worker và queue không bị chiếm vô hạn; khi provider phục hồi, hệ thống xử lý backlog và đối chiếu kết quả theo tốc độ an toàn. Điều đó giúp nền tảng duy trì độ tin cậy ngay cả khi các dependency bên ngoài không thể luôn sẵn sàng.
+Có thể phân lớp:
+- Emergency recovery/revocation.
+- Production provisioning/deploy.
+- Standard onboarding.
+- Preview/noncritical cleanup.
+- Analytics/best effort.
+
+Priority phải có policy và fairness để tránh starvation. Cleanup security-critical không nên bị bỏ vô hạn chỉ vì onboarding có traffic cao.
+
+## 15. Bulkhead cho control services và worker pools
+
+Một kiến trúc worker có thể chia:
+- worker-git: Git operations.
+- worker-cloud: provisioning cloud resources.
+- worker-k8s: Kubernetes operations.
+- worker-secrets: secret/certificate actions.
+- worker-cleanup: resource cleanup.
+- worker-reconcile: drift and catalog sync.
+
+Mỗi pool có concurrency, queue, timeout và provider quota riêng. Nếu Git provider lỗi, Git worker pool có thể mở circuit và backlog riêng; cloud worker vẫn xử lý database provisioning.
+
+### 15.1. Shared database và connection pool
+
+Ngay cả khi worker pool tách biệt, chúng có thể dùng chung workflow database. Hãy:
+- Giới hạn connection theo workload class.
+- Bảo vệ pool cho API/read path.
+- Giảm transaction duration.
+- Không giữ DB transaction trong lúc chờ provider HTTP call.
+- Persist step state trước/sau external call.
+- Dùng optimistic concurrency để giảm lock.
+- Theo dõi connection wait và lock contention.
+
+### 15.2. Queue partition và hot key
+
+Một tenant/service có thể tạo hot partition. Dùng partition key phù hợp với ordering scope; không đưa toàn bộ traffic vào một partition chỉ vì dễ quản lý. Theo dõi lag per partition và rebalance effects.
+
+## 16. Error propagation và user-facing status
+
+IDP phải chuyển lỗi kỹ thuật thành trạng thái mà developer có thể hành động.
+
+| Trạng thái nội bộ | Thông điệp user-facing gợi ý | Hành động |
+|---|---|---|
+| Provider rate limited | Nhà cung cấp đang giới hạn tốc độ; yêu cầu đang chờ | Hiển thị retry/progress, không yêu cầu submit lại |
+| Provider unavailable | Tích hợp tạm thời không khả dụng | Queue nếu an toàn, hiển thị owner/status |
+| Circuit open | Tạm dừng gọi dependency để tránh lỗi lặp | Thử lại sau thời gian được công bố |
+| Quota exhausted | Đã chạm quota của resource/provider | Hướng dẫn quota request/owner |
+| Credential invalid | Kết nối provider cần được sửa | Route tới integration owner |
+| Unknown outcome | Chưa xác minh thao tác đã hoàn tất hay chưa | Đang đối soát; không submit duplicate |
+| Partial success | Một số bước đã hoàn tất, một bước cần xử lý | Hiển thị step state và support path |
+| Deadline exceeded | Tác vụ không hoàn tất đúng hạn | Cho xem runbook/status hoặc retry an toàn |
+
+Không hiển thị raw provider stack trace, account IDs, secret details hoặc thông tin nhạy cảm. Cung cấp correlation ID để support tìm evidence.
+
+### 16.1. Retry guidance cho người dùng
+
+Không yêu cầu developer bấm Retry liên tục nếu workflow đã được queue hoặc outcome chưa rõ. Portal nên:
+- Hiển thị request ID.
+- Cho biết trạng thái hiện tại.
+- Nêu lần cập nhật gần nhất.
+- Phân biệt retry safe với resubmit new request.
+- Cung cấp cancel nếu operation còn có thể hủy an toàn.
+- Chỉ mở nút retry khi backend xác nhận điều kiện.
+
+## 17. Observability cho failure containment
+
+Đo cả symptom, mechanism và effect.
+
+### 17.1. Metrics
+
+~~~text
+idp_dependency_requests_total{
+  dependency,
+  operation,
+  region,
+  outcome
+}
+
+idp_dependency_request_duration_seconds_bucket{
+  dependency,
+  operation,
+  region,
+  le
+}
+
+idp_dependency_retries_total{
+  dependency,
+  operation,
+  reason
+}
+
+idp_circuit_state{
+  dependency,
+  operation,
+  region
+}
+
+idp_bulkhead_active{
+  dependency,
+  worker_pool
+}
+
+idp_bulkhead_rejected_total{
+  dependency,
+  worker_pool,
+  reason
+}
+
+idp_queue_oldest_age_seconds{
+  dependency,
+  job_type,
+  region
+}
+
+idp_provider_rate_limited_total{
+  provider,
+  operation,
+  region
+}
+~~~
+
+Labels phải có cardinality hữu hạn. Không dùng request ID, raw URL, resource name hoặc provider error text.
+
+### 17.2. Trace và correlation
+
+Trace nên cho thấy:
+- IDP API request.
+- Workflow/job ID.
+- Dependency call và timeout.
+- Retry attempt.
+- Circuit state.
+- Queue wait.
+- Provider operation ID (được bảo vệ).
+- Reconciliation result.
+
+Không ghi token/secret hoặc raw customer payload. Dùng correlation ID trong log/trace để nối operation; không dùng nó làm metric label.
+
+### 17.3. SLI/SLO cho dependency và journey
+
+Theo dõi:
+- Dependency call success/latency.
+- Circuit open duration.
+- Retry amplification ratio.
+- Bulkhead rejection.
+- Queue age/deadline completion.
+- End-to-end journey completion.
+- Tenant/region impact.
+- Recovery time sau provider outage.
+
+Dependency SLO tốt không đảm bảo journey SLO tốt; ngược lại, journey có thể có fallback và tiếp tục đạt outcome dù dependency phụ bị lỗi. Giữ cả hai góc nhìn.
+
+## 18. Alerting khi dependency suy giảm
+
+| Alert | Trigger gợi ý | Owner |
+|---|---|---|
+| Provider fast failure | Timeout/5xx rate vượt ngưỡng | Provider integration owner |
+| Provider rate limit | 429/Retry-After tăng kéo dài | Integration/capacity owner |
+| Circuit open sustained | Circuit mở quá lâu | Dependency owner |
+| Retry amplification | Attempts/request vượt budget | Workflow owner |
+| Bulkhead saturation | Pool active + queue wait/rejection cao | Platform runtime owner |
+| Queue deadline risk | Oldest age gần/vượt deadline | Journey owner |
+| Fallback usage spike | Cache/degraded path tăng bất thường | Feature/dependency owner |
+| Credential/auth failures | 401/403 integration errors | Identity/secrets owner |
+| Regional isolation breach | Request từ region lỗi ảnh hưởng region khỏe | Platform network owner |
+| Recovery backlog | Queue drain không bắt kịp | Incident commander/platform |
+
+### 18.1. Page theo tác động và thời gian
+
+Một vài lỗi provider đơn lẻ có thể chỉ cần ticket. Page khi:
+- Critical journey SLO burn nhanh.
+- Provider outage ảnh hưởng nhiều tenant/region.
+- Recovery/rollback/revocation bị chặn.
+- Queue deadline sắp vi phạm trên diện rộng.
+- Circuit/bulkhead đang chặn chức năng quan trọng.
+- Fallback sắp hết TTL hoặc cache/cert/credential sắp hết hạn.
+
+### 18.2. Tránh alert storm
+
+Deduplicate/group theo provider + operation + region; gắn related journeys. Một provider outage có thể tạo hàng nghìn job errors, nhưng cần một incident đại diện kèm affected count thay vì page từng job.
+
+## 19. Runbook: nhà cung cấp ngừng hoạt động
+
+1. Xác định provider, operation, region/account và thời điểm bắt đầu.
+2. Xác nhận lỗi bằng telemetry và synthetic probe an toàn.
+3. Xem provider status feed nhưng không dùng nó làm bằng chứng duy nhất.
+4. Mở/duy trì circuit phù hợp với operation scope.
+5. Giảm concurrency và tôn trọng Retry-After.
+6. Dừng retry không an toàn; giữ durable workflow state.
+7. Xác định jobs có unknown outcome hoặc partial side effects.
+8. Hiển thị degraded status và affected journeys cho developer.
+9. Ưu tiên recovery/revocation/cleanup theo policy.
+10. Theo dõi queue age, deadline và provider quota.
+11. Khi provider phục hồi, half-open probes và ramp traffic từ từ.
+12. Reconcile unknown outcomes trước khi replay.
+13. Drain queue theo rate limit và priority.
+14. Xác minh resource/catalog state và journey SLO.
+15. Đóng incident sau verification window và ghi post-incident actions.
+
+## 20. Runbook: circuit breaker mở và backlog tăng
+
+- Kiểm tra circuit scope: dependency/operation/region/tenant.
+- Xác minh failure sample và minimum request count.
+- Xem provider health, 429, latency và authentication errors.
+- Kiểm tra pool/queue có bị exhaustion không.
+- Không ép reset circuit liên tục.
+- Xác định probe nhỏ và an toàn.
+- Điều chỉnh retry/backoff nếu có retry amplification.
+- Giảm hoặc pause admission nếu deadline không còn khả thi.
+- Khi probe thành công, mở HALF_OPEN có kiểm soát.
+- Ramp concurrency theo provider quota.
+- Reconcile jobs có unknown outcome.
+- Theo dõi oldest age và terminal completion.
+- Ghi lại circuit transition và recovery duration.
+
+Không reset circuit chỉ để dashboard xanh. Nếu dependency vẫn lỗi, việc reset có thể tạo thêm traffic và làm hỏng cả hệ thống.
+
+## 21. Kiểm thử failure containment
+
+Kiểm thử phải chứng minh dependency lỗi không chiếm hết tài nguyên và các journey độc lập vẫn hoạt động.
+
+| Test | Fault injection | Kết quả mong đợi |
+|---|---|---|
+| Git provider 503 | Tạo service mới trong khi Git API lỗi | Git queue/circuit riêng; catalog read vẫn hoạt động |
+| Cloud provider timeout | Provision database call timeout | Deadline và idempotency; không tạo duplicate |
+| Provider 429 | Rate limit thấp | Retry-After, backoff, concurrency giảm |
+| Policy engine latency | Tăng response delay | Request timeout theo budget; không giữ thread vô hạn |
+| Secret manager outage | Ngắt secret API | Provisioning degraded; runtime hiện tại không bị block |
+| Observability backend outage | Query/export unavailable | Request path vẫn phục vụ; telemetry loss được báo |
+| Shared pool exhaustion | Làm Git calls chậm | Bulkhead bảo vệ cloud/cleanup pools |
+| Tenant noisy neighbor | Một tenant gửi burst | Tenant khác vẫn có fair share |
+| Queue burst | Tăng arrival rate | Bounded queue/admission; oldest age cảnh báo |
+| Circuit open | Ép failure threshold | Calls fail fast trong đúng scope |
+| Half-open recovery | Provider phục hồi | Probe nhỏ trước khi ramp |
+| Retry storm | Worker cùng retry sau outage | Jitter và budget phân tán tải |
+| DNS timeout | Giả lập resolver chậm | Timeout/circuit phù hợp; không block pool khác |
+| TLS/auth failure | Cert/key không hợp lệ | Không retry vô hạn; alert đúng owner |
+| Unknown provider outcome | Timeout sau create side effect | Lookup/reconcile trước retry |
+| Partial workflow | Git thành công, cloud thất bại | State partial và resume/compensation đúng |
+| Regional provider outage | Một region lỗi | Region khỏe tiếp tục nếu isolation cho phép |
+| Provider recovery | Khôi phục sau backlog lớn | Controlled replay, không recovery storm |
+| Fallback stale | Cache vượt TTL | UNKNOWN/STALE; không báo healthy giả |
+| Critical recovery priority | Queue đầy, có rollback/revoke | Emergency lane còn capacity theo policy |
+| DLQ replay | Replay message lỗi sau khi sửa | Approval, dedup và audit |
+| Cancellation | User cancel khi provider call đang chạy | Không giả định side effect đã dừng; reconcile |
+
+### 21.1. Tiêu chí pass
+
+- Dependency lỗi được phát hiện trong thời gian mục tiêu.
+- Calls không vượt deadline và retry budget.
+- Pool/queue bounded, không làm cạn tài nguyên chung.
+- Journey không liên quan vẫn đạt SLO.
+- Side effects không bị nhân đôi.
+- User-facing status trung thực.
+- Alert tới đúng owner và runbook có thể thực hiện.
+- Khi provider phục hồi, backlog drain không gây outage thứ hai.
+
+### 21.2. Chaos testing có kiểm soát
+
+Bắt đầu ở staging hoặc isolated tenant; đặt duration, blast radius, abort conditions và cleanup. Chỉ mở rộng khi đã hiểu kết quả và có phê duyệt phù hợp. Không gây outage provider production hoặc thao tác destructive trên tenant thật chỉ để tạo demo.
+
+## 22. Những sai lầm thường gặp
+
+| Sai lầm | Hậu quả | Cách sửa |
+|---|---|---|
+| Timeout quá dài | Thread/connection bị giữ, pool cạn | Deadline ngắn theo call chain |
+| Retry không giới hạn | Retry storm và provider overload | Retry budget, backoff, jitter |
+| Retry 4xx/permission errors | Tăng tải, che lỗi cấu hình | Error taxonomy |
+| Circuit breaker toàn cục | Một operation lỗi chặn mọi capability | Scope theo dependency/operation/region |
+| Không có bulkhead | Một provider chiếm hết worker | Pool/queue riêng |
+| Queue vô hạn | Memory/disk cạn và latency không giới hạn | Bounded queue/admission |
+| Chỉ rate limit, không concurrency limit | Quá nhiều operation đang chạy | Cả rate và concurrency control |
+| 429 retry ngay | Vi phạm quota nhiều hơn | Retry-After và giảm concurrency |
+| Fallback không có TTL | Dữ liệu cũ được coi là current | Freshness state và expiry |
+| Fail-open mọi policy | Mất isolation/security | Per-action fail semantics |
+| Timeout được coi là side effect chưa xảy ra | Tạo resource trùng | Unknown outcome reconciliation |
+| Queue depth là alert duy nhất | False positives/negatives | Oldest age/deadline/service rate |
+| Dùng pool chung cho mọi provider | Lỗi lan giữa dependency | Bulkhead theo integration |
+| Provider status page là bằng chứng duy nhất | Bỏ sót tenant/region-specific issue | Synthetic + end-to-end telemetry |
+| Replay toàn bộ backlog cùng lúc | Recovery storm | Ramp có giới hạn |
+| Raw provider error làm metric label | Cardinality bùng nổ | Normalized reason codes |
+| Không có owner/fallback routing | Alert không ai xử lý | Catalog ownership và fallback |
+| Retry user-facing không idempotent | Submit trùng và side effect lặp | Stable idempotency key |
+| Probe tạo resource production liên tục | Chi phí và side effect | Sandbox/TTL/cleanup |
+| Không kiểm tra chức năng độc lập | Một lỗi provider làm outage toàn IDP | Failure containment E2E tests |
+
+## 23. Checklist thiết kế containment cho từng tích hợp
+
+Trước khi đưa một provider integration vào production, hãy xác nhận:
+
+1. **Dependency owner:** team, on-call, escalation và support contract?
+2. **Criticality:** journey nào phụ thuộc, operation nào critical/optional/recovery-critical?
+3. **Failure domain:** provider, region, account, tenant, endpoint và quota scope?
+4. **Timeout:** connect/read/operation timeout và propagated deadline?
+5. **Cancellation:** khi client hết deadline, side effect được xử lý thế nào?
+6. **Retry:** retryable/terminal errors, attempts, backoff, jitter, Retry-After?
+7. **Idempotency:** logical operation key, provider operation ID và unknown outcome lookup?
+8. **Circuit breaker:** scope, thresholds, minimum sample, cooldown và half-open probes?
+9. **Bulkhead:** pool, queue, concurrency, connection và per-tenant limit?
+10. **Rate limit:** request rate, concurrency, quota và admission behavior?
+11. **Queue:** durability, age, expiry, priority, DLQ và replay?
+12. **Fallback:** semantics, TTL, freshness, security và user-facing status?
+13. **Provider adapter:** normalized errors, schema/version và capability differences?
+14. **Observability:** request/attempt metrics, trace, circuit, pool, queue và journey SLI?
+15. **Alerting:** symptom, diagnostic, severity, owner, fallback và runbook?
+16. **Recovery:** half-open, ramp-up, reconciliation, replay và verification?
+17. **Isolation:** tenant, region, workload class và shared resource boundaries?
+18. **Testing:** timeout, 429, 5xx, partial side effect, retry storm, circuit và recovery?
+19. **Security:** credentials, logs, tenant scope, emergency actions và audit?
+20. **Developer experience:** thông báo trạng thái, ETA/age, safe retry và support path?
+
+### Bài tập thực hành: cô lập sự cố cloud provider trong workflow provisioning
+
+IDP phục vụ 40 đội phát triển và tích hợp:
+- Git provider để tạo repository.
+- Cloud provider để cấp PostgreSQL và object storage.
+- Kubernetes API để tạo namespace và deploy.
+- Secret manager để bind credentials.
+- Service catalog để ghi owner/resource mapping.
+- Message broker và workflow workers để thực thi bất đồng bộ.
+
+Trong 20 phút, cloud provider trả 503/429 ở API tạo database. Git provider vẫn khỏe. Queue provisioning tăng; worker pool hiện tại dùng chung cho Git, cloud, cleanup và reconciliation. Một số cloud requests timeout sau khi provider đã tạo resource nhưng response không tới IDP. Đồng thời có một yêu cầu rollback production cần ưu tiên.
+
+Hãy thiết kế:
+
+**A — Dependency map:** phân loại từng provider theo journey, operation, region, tenant quota, failure domain và owner.
+
+**B — Timeout/retry:** đặt deadline cho create database; phân biệt 503, 429, timeout, auth failure và unknown outcome; quy định backoff/jitter/Retry-After.
+
+**C — Containment:** thiết kế circuit breaker theo cloud create operation, bulkhead worker pools, per-provider concurrency và tenant fairness.
+
+**D — Admission/queue:** quyết định accept, queue hay reject request mới; đặt max queue age, priority, DLQ và recovery ramp.
+
+**E — Idempotency/reconciliation:** xử lý database có thể đã tạo nhưng workflow chưa ghi resource ID; dùng correlation tags, provider lookup và safe compensation.
+
+**F — Fallback:** giữ Git/catalog/observability capabilities hoạt động; hiển thị provisioning degraded; bảo vệ secret và policy semantics.
+
+**G — Emergency lane:** bảo đảm rollback production không bị cloud provisioning backlog chiếm hết worker; nêu owner, authorization và audit.
+
+**H — SLI/SLO:** chọn dependency availability/latency, provisioning completion/deadline, queue age, retry amplification và journey SLO.
+
+**I — Runbook/testing:** lập ít nhất mười lăm test cho 503, 429, timeout-after-create, pool exhaustion, circuit open/half-open, tenant burst, queue deadline, DLQ replay, provider recovery và rollback priority.
+
+Đầu ra cần có dependency inventory, call graph, timeout/retry contract, circuit/bulkhead policy, queue/admission rules, normalized error taxonomy, SLI/SLO, alert routing, runbook và test matrix. Đánh giá thành công khi **cloud provider có thể ngừng hoạt động mà không kéo theo Git, catalog, cleanup, observability và các journey độc lập; workflow bị ảnh hưởng có trạng thái rõ, không tạo tài nguyên trùng và phục hồi theo tốc độ provider cho phép**.
+
+**Giới hạn lỗi lan truyền là một thuộc tính kiến trúc của IDP, không phải một thao tác chữa cháy sau khi provider outage.** Khi mỗi tích hợp có timeout, retry budget, circuit, bulkhead, rate limit, queue và fallback phù hợp; khi tenant và region được cô lập; và khi unknown side effects được reconcile trước khi replay, một dependency ngừng hoạt động có thể làm suy giảm đúng phạm vi liên quan mà không biến thành outage toàn nền tảng.
 

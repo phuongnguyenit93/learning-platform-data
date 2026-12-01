@@ -1,947 +1,1432 @@
 # Liên kết commit, kết quả kiểm tra, artifact và cấu hình triển khai
 
-Một quy trình phân phối phần mềm đáng tin cậy cần trả lời được bốn câu hỏi: phần mềm được tạo từ thay đổi mã nguồn nào, thay đổi đó đã vượt qua những kiểm tra nào, artifact nào được tạo ra và artifact đó đang được triển khai với cấu hình nào. Nếu các thông tin này nằm rời rạc trong Git, CI logs, container registry, hệ thống quản lý release và cluster, đội phát triển khó chứng minh một phiên bản đang chạy được tạo ra từ commit đã review và đã qua các kiểm tra cần thiết.
+Một developer của <code>booking-api</code> hỏi: **“Bản đang chạy ở production được tạo từ commit nào, đã qua những bài kiểm tra nào, được đóng gói thành image nào và thực sự đang dùng cấu hình gì?”** Nếu phải mở repository, hệ thống CI, artifact registry, GitOps repository, CD dashboard và cluster rồi tự ghép các timestamp, Internal Developer Platform (IDP) mới chỉ cung cấp nhiều liên kết rời rạc, chưa tạo được **hành trình phân phối phần mềm có thể truy vết**.
 
-Internal Developer Platform (IDP) có thể kết nối các bước này thành một chuỗi truy vết xuyên suốt. Commit là điểm bắt đầu của thay đổi; pull request và kết quả kiểm tra cung cấp bằng chứng review; build tạo artifact có định danh bất biến; metadata và attestation mô tả nguồn gốc; cấu hình triển khai xác định cách artifact được chạy trong từng môi trường; deployment record xác nhận điều gì đã thực sự được đưa vào vận hành. Khi các liên kết này được lưu có cấu trúc, developer có thể biết một service đang chạy phiên bản nào, vì sao phiên bản được phép phát hành và cách quay lại một release đã biết.
+Câu trả lời đáng tin cần một **chuỗi quan hệ có chứng cứ**:
 
-Liên kết commit, kết quả kiểm tra, artifact và cấu hình triển khai không chỉ là thêm một nhãn commit vào image. Cần có định danh ổn định, dữ liệu có thể xác minh, artifact bất biến, quy tắc promotion rõ ràng, phân quyền theo môi trường và cơ chế ghi nhận trạng thái thực tế. Bài học này trình bày cách thiết kế chuỗi đó trong IDP, từ lúc developer tạo commit đến khi release được xác minh ở runtime.
+~~~text
+Source revision
+    → Build run + test evidence
+    → Artifact bất biến
+    → Release/promotion decision
+    → Deployment intent + configuration revision
+    → Observed runtime revision và health
+~~~
 
-## 1. Chuỗi phân phối phần mềm và nhu cầu truy vết
+Chuỗi này giúp phát hành đúng artifact đã được kiểm chứng, debug sự cố nhanh hơn, đánh giá thay đổi cấu hình, rollback có kiểm soát và chứng minh các guardrail đã được thực thi. Nó cũng hỗ trợ một use case quan trọng: **cùng artifact digest ở staging và production có thể chạy khác nhau vì cấu hình, quyền, dependency hoặc runtime**. Do đó phải liên kết cả *code* lẫn *configuration*, không chỉ commit và tag image.
 
-Một luồng phân phối điển hình có các bước:
+Bài thuộc chương **Phân phối phần mềm** của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, nơi Internal Developer Platform được thiết kế như **một sản phẩm nội bộ** giúp developer tự tạo service, cấp tài nguyên và triển khai theo golden path, tích hợp service catalog, template, self-service API, guardrail, vận hành nền tảng và đo trải nghiệm nhà phát triển.
 
-1. Developer thay đổi source code và tạo commit.
-2. Pull request liên kết commit với yêu cầu thay đổi và reviewer.
-3. CI chạy build, unit test, integration test, static analysis và các kiểm tra bảo mật.
-4. Build tạo artifact, ví dụ container image, package hoặc binary.
-5. Hệ thống ghi metadata về source revision, build environment, dependency và kết quả kiểm tra.
-6. Artifact được lưu trong registry hoặc repository có kiểm soát.
-7. Release configuration xác định artifact, môi trường đích và các tham số triển khai.
-8. CD hoặc GitOps controller triển khai artifact vào môi trường.
-9. Runtime verification xác nhận workload đang chạy đúng artifact và cấu hình dự kiến.
-10. Hệ thống lưu deployment record để hỗ trợ audit, troubleshooting và rollback.
+Các thực thể <code>idp.example/v1</code>, endpoint và policy bên dưới là **ví dụ thiết kế**, không phải chuẩn API chính thức của Git, OCI, Kubernetes, GitOps hay công cụ CI/CD cụ thể.
+
+> **Nguyên tắc:** Một tuyên bố như “production đang chạy code đã qua kiểm thử” chỉ đáng tin khi có liên kết không nhập nhằng từ **source cụ thể**, **test subject**, **artifact bytes**, **cấu hình được chọn**, **quyết định triển khai** tới **trạng thái quan sát thực tế**. Việc các nhãn có cùng tên hoặc cùng timestamp không đủ làm bằng chứng.
+
+## 1. Mục tiêu học tập
+
+Sau bài học, bạn có thể:
+
+1. Giải thích khác biệt giữa source revision, build run, test result, artifact, release, deployment intent và observed deployment.
+2. Thiết kế **lineage graph** liên kết commit, test evidence, digest, configuration revision và runtime observation bằng những ID ổn định.
+3. Phân biệt **source commit** với **toàn bộ build inputs**; biết vì sao hai build cùng commit chưa chắc ra cùng artifact.
+4. Liên kết kết quả kiểm thử với **đúng subject**: commit, build run, image digest hoặc environment.
+5. Áp dụng nguyên tắc **build once, promote/deploy the same artifact** và giải thích những ngoại lệ cần ghi rõ.
+6. Theo dõi deployment configuration dưới dạng versioned intent/effective/observed, không lộ plaintext secrets.
+7. Thiết kế release manifest/attestation và API phục vụ truy vấn “cái gì đang chạy, từ đâu mà ra?”.
+8. Kiểm tra policy, trust, provenance, approval, drift và reconciliation xuyên CI, registry, GitOps và runtime.
+9. Xử lý thiếu evidence, sự kiện đến trễ, stale observation, rollback và hotfix.
+10. Đề xuất bộ contract tests, truy vấn debug, audit và các chỉ số đo **traceability coverage** cùng trải nghiệm developer.
+
+## 2. Tình huống: hai bản triển khai trông giống nhau
+
+Giả sử component <code>booking-api</code> thuộc service <code>booking</code>, owner <code>team-rentals</code>. Một commit sửa cách xác nhận đơn được merge lên protected branch.
+
+- CI build từ commit C, chạy unit và contract tests.
+- CI xuất OCI image có digest D vào registry nội bộ.
+- CD deploy D lên staging với cấu hình S.
+- Sau khi kiểm tra staging, release service cho phép D sang production với cấu hình P.
+- Production hiện có hai replica chạy D, nhưng một biến cấu hình runtime vừa đổi do thay secret reference.
+
+Nếu chỉ trả “Commit C, image tag v1.4.2”, sẽ bỏ sót **khác biệt cấu hình** và liệu các replica thực sự đã nhận giá trị hiệu lực mới hay chưa.
+
+| Lớp | Staging | Production | Có thể giống nhau? |
+| --- | --- | --- | --- |
+| Source revision | Commit C | Commit C | Có |
+| Artifact digest | D | D | Nên giống khi build once |
+| Test evidence | Unit, contract của C/D | Dựa trên evidence liên kết D và gate khác | Có bằng chứng chung, nhưng phạm vi test khác |
+| Deployment configuration | S | P | Thường khác |
+| Secret binding | Staging identity/secret refs | Production identity/secret refs | Thường khác |
+| Deployment intent | Release D với S | Release D với P | Hai ý định riêng |
+| Observed runtime | Digest và config S đã áp dụng? | Digest và config P đã áp dụng? | Phải quan sát độc lập |
+| Health | Staging Ready | Production Ready hoặc Degraded | Độc lập |
+
+**Cùng digest không có nghĩa cùng behavior.** Ngược lại, cùng source commit không có nghĩa cùng digest nếu toolchain, dependencies hoặc packaging khác.
+
+## 3. Bảy loại đối tượng không được trộn làm một
+
+| Đối tượng | Danh tính gợi ý | Câu hỏi chính | Nguồn có thẩm quyền |
+| --- | --- | --- | --- |
+| **SourceRevision** | Repository ID + commit/tree ref | Đã chọn trạng thái source nào? | Source provider/Git repository |
+| **BuildRun** | CI native run ID + platform ID | Ai build với inputs/profile nào? | CI execution engine |
+| **TestReport/Evidence** | Report ID + subject refs | Đã kiểm tra cái gì, kết quả gì? | Test runner và evidence store |
+| **ArtifactRecord** | Record ID + OCI digest | Bytes nào đã publish? | Registry và verifier |
+| **ReleaseRecord** | Release ID + policy revision | Digest nào được chấp thuận cho phạm vi nào? | Release policy/approval |
+| **DeploymentIntent** | Deployment ID + desired generation | Environment cần chạy digest/config nào? | GitOps repo hoặc deployment API |
+| **DeploymentObservation** | Runtime revision + observation time | Thực tế đang chạy digest/config gì và có khỏe không? | CD controller/runtime |
+
+Cần phân biệt **đối tượng logic** với **lần thực thi**. Service <code>booking-api</code> tồn tại lâu dài; build run là một lần chạy; artifact có thể dùng cho nhiều release; mỗi environment có deployment intent và observed state riêng.
+
+### 3.1. Những ID liên quan
+
+~~~text
+componentRef       component:org-rental/booking-api
+repositoryRef      repository:org-rental/booking-api
+sourceCommit       2e7b4a8d9350b61e627d0f81b34cfa8d1a24e3cc
+buildRunRef        build-run:org-rental/build-381
+testReportRef      test-report:org-rental/booking-api-381
+artifactRecordRef  artifact:org-rental/booking-api-build-381
+artifactDigest     sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+releaseRef         release:org-rental/booking-api-prod-42
+deploymentRef      deployment:org-rental/booking-api-production
+configRevisionRef  config-revision:org-rental/booking-production-19
+~~~
+
+Tất cả là **dữ liệu giả định**. Không dùng chỉ <code>main</code>, <code>latest</code> hay <code>production</code> làm ID bất biến của chuỗi chứng cứ.
+
+### 3.2. Không gộp result và eligibility
+
+<code>BuildSucceeded</code> không đồng nghĩa <code>ArtifactPublished</code>. <code>ArtifactPublished</code> không đồng nghĩa <code>ReleaseEligible</code>. <code>ReleaseEligible</code> không đồng nghĩa <code>DeploymentReady</code>. Chuỗi lineage phải giữ từng kết luận và nguồn riêng.
+
+## 4. Bản đồ lineage: từ commit đến runtime
 
 ~~~mermaid
-flowchart LR
-    A["Commit"] --> B["Pull request và review"]
-    B --> C["CI checks"]
-    C --> D["Build"]
-    D --> E["Artifact bất biến"]
-    E --> F["SBOM và provenance"]
-    F --> G["Release descriptor"]
-    G --> H["Deployment config"]
-    H --> I["CD hoặc GitOps"]
-    I --> J["Runtime verification"]
-    J --> K["Deployment record"]
+flowchart TD
+    SERVICE["Component booking-api"] --> SOURCE["SourceRevision C"]
+    SOURCE --> BUILD["BuildRun build-381"]
+    PROFILE["BuildProfile go-http-v3"] --> BUILD
+    BUILD --> UNIT["Unit test report"]
+    BUILD --> CONTRACT["Contract test report"]
+    BUILD --> ART["Artifact digest D"]
+    UNIT --> EVID["Evidence bundle for D"]
+    CONTRACT --> EVID
+    ART --> EVID
+    EVID --> RELEASE["ReleaseRecord: D eligible for prod"]
+    ART --> RELEASE
+    RELEASE --> DEP["DeploymentIntent: prod digest D"]
+    CONFIG["ConfigurationRevision P"] --> DEP
+    DEP --> GIT["GitOps desired revision"]
+    GIT --> CD["CD reconciliation"]
+    CD --> OBS["Observed digest D + config P + health"]
 ~~~
 
-Mỗi bước tạo ra dữ liệu khác nhau. Nếu chỉ lưu commit SHA trong container label, hệ thống vẫn chưa biết commit đó đã được review chưa, test nào đã chạy, artifact có bị thay thế không hoặc deployment đang dùng cấu hình nào.
+Đồ thị cần cho phép đi **xuôi** và **ngược**:
 
-### 1.1. Những câu hỏi truy vết cần trả lời
+- Từ commit C: build nào? Artifact nào? Những deployment nào đang dùng?
+- Từ digest D: ai build, từ source nào, evidence nào và environment nào đã deploy?
+- Từ production deployment: desired config revision nào, observed config nào, policy nào chấp thuận?
+- Từ test report: test chạy trên source hay artifact nào, kết quả có áp dụng cho release này không?
+- Từ sự cố: thay đổi gần nhất nằm ở source, image, config, secret reference hay provider runtime?
 
-Một IDP nên hỗ trợ trả lời nhanh:
+### 4.1. Quan hệ một-nhiều là bình thường
 
-- Service đang chạy artifact digest nào ở production?
-- Artifact đó được build từ repository, branch và commit nào?
-- Commit có thuộc pull request đã được review và merge không?
-- Những test và policy check nào đã chạy trên source hoặc artifact?
-- SBOM và provenance của artifact ở đâu?
-- Artifact có chữ ký hợp lệ và được tạo bởi pipeline đáng tin cậy không?
-- Cấu hình triển khai nào đã được áp dụng cho môi trường?
-- Ai phê duyệt release và ai khởi chạy deployment?
-- Deployment bắt đầu và kết thúc lúc nào, kết quả ra sao?
-- Có thể xác định release trước đó để rollback không?
+Một commit có thể tạo nhiều build runs; một build run có thể xuất nhiều artifacts (image, migration bundle); một digest có thể được promote sang nhiều environment; cùng deployment intent có thể trải qua nhiều observed revisions. Không thiết kế mô hình chỉ cho phép quan hệ một-một.
 
-Đây là nền tảng cho audit, incident response, software supply chain security và cải thiện tốc độ phân phối.
+### 4.2. Quan hệ phải có provenance
 
-## 2. Phân biệt các định danh trong chuỗi phân phối
+Một edge “Artifact D được tạo bởi build-381” nên được ghi từ CI/registry có thẩm quyền, không do developer tự nhập tùy ý vào catalog. Mỗi liên kết quan trọng có thể lưu <code>sourceSystem</code>, <code>verifiedAt</code>, <code>evidenceRef</code> và policy version để hỗ trợ kiểm toán.
 
-Nhiều lỗi truy vết xuất phát từ việc dùng một định danh thay cho một định danh khác. Mỗi bước cần ID riêng và liên kết rõ ràng.
+## 5. Source revision: commit không phải toàn bộ build input
 
-| Định danh | Đại diện cho | Ví dụ |
-|---|---|---|
-| Repository ID | Nguồn mã được quản lý | commerce/order-api |
-| Commit SHA | Một trạng thái source cụ thể | 40 ký tự hoặc hash tương ứng |
-| Pull request ID | Một đề xuất thay đổi | PR 482 |
-| Pipeline run ID | Một lần thực thi CI/CD | build-2026-00418 |
-| Build ID | Một lần tạo artifact | order-api-build-981 |
-| Artifact digest | Nội dung bất biến của artifact | sha256:... |
-| Artifact tag | Tên tham chiếu dễ đọc | order-api:1.8.2 |
-| Release ID | Một lần phát hành có chủ đích | rel-order-2026-042 |
-| Config revision | Phiên bản cấu hình triển khai | commit hoặc revision của config repo |
-| Deployment ID | Một lần triển khai vào môi trường | dep-prod-01J... |
-| Environment ID | Môi trường đích | env-order-prod |
+Git commit mô tả một trạng thái tree và metadata trong repository; nó **chưa bao gồm** mọi đầu vào ảnh hưởng output.
 
-Commit SHA nhận diện source revision, còn artifact digest nhận diện chính xác nội dung artifact. Hai artifact có thể được build từ cùng commit nhưng khác digest do dependency, toolchain, timestamp hoặc build process khác nhau. Ngược lại, cùng một artifact digest có thể được triển khai nhiều lần ở các môi trường khác nhau.
+### 5.1. Cần biết ít nhất điều gì?
 
-Artifact tag thuận tiện cho con người nhưng có thể bị di chuyển nếu registry cho phép ghi đè tag. Vì vậy, deployment nên tham chiếu digest thay vì chỉ tham chiếu tag. Tag như 1.8.2 có thể được giữ để tra cứu, còn digest là định danh nội dung được triển khai.
+- Repository canonical ID, commit full ID và ref/branch đã resolve.
+- Source identity/trust: protected branch, review, CI trigger.
+- Submodules, generated source hoặc những repository phụ thuộc nếu có.
+- Build profile, toolchain và runner image version.
+- Dependency lockfile và package nguồn ngoài.
+- Base image digest nếu build container.
+- Build arguments không nhạy cảm, architecture và feature flags build-time.
+- Cách lấy secrets (chỉ tham chiếu/chính sách, không lưu giá trị).
+- Tài liệu/metadata cho những đầu vào không pin được và giới hạn reproducibility.
 
-### 2.1. Commit không phải build
+### 5.2. Vì sao cùng commit ra hai digest?
 
-Một commit có thể được build nhiều lần:
+| Đầu vào thay đổi | Ví dụ | Tác động |
+| --- | --- | --- |
+| Toolchain | Compiler được nâng từ patch A lên B | Có thể đổi binary |
+| Base image | Tag <code>runtime:stable</code> bị đẩy lại | Lớp image khác |
+| Dependency | Range version tự cập nhật | Mã thư viện khác |
+| Timestamp/build metadata | Embed thời gian build | Bytes khác dù source giống |
+| Architecture | amd64 và arm64 | Artifact khác nhau |
+| Build arguments | Feature build-time khác | Hành vi khác |
+| Generated code | Generator/version khác | Output khác |
+| Runner/network state | Tải tài nguyên không pin | Tính tái lập giảm |
 
-- Build thử từ developer workstation.
-- Build CI trên pull request.
-- Build lại sau khi cập nhật runner hoặc dependency.
-- Build release từ commit đã merge.
+Do đó, **source commit là một mắt xích**, không phải khóa định danh artifact. Muốn truy vết đủ, record build inputs/profile và digest đầu ra.
 
-Do đó, không nên chỉ dùng commit SHA làm ID cho mọi build. Pipeline run và build ID giúp phân biệt các lần thực thi. Mỗi build cần ghi lại source revision, builder identity, toolchain, dependency inputs và artifact digest.
+### 5.3. Protected source không tự chứng minh trusted artifact
 
-### 2.2. Artifact không phải release
+Một commit được review vẫn có thể bị build bởi runner không đáng tin hoặc bị publish nhầm. Release policy cần kiểm tra **CI provenance/builder identity** và subject digest, không chỉ branch name.
 
-Artifact là đầu ra được tạo từ source và build process. Release là quyết định đưa một artifact cụ thể cùng cấu hình tương ứng tới một môi trường hoặc nhóm người dùng.
+## 6. BuildRun: bản ghi về một lần thực thi cụ thể
 
-Một artifact có thể có nhiều release: đầu tiên vào staging, sau đó vào production. Mỗi release có thể dùng cùng digest nhưng có approval, deployment config và deployment ID khác nhau.
-
-### 2.3. Config revision không phải artifact version
-
-Cấu hình triển khai có thể thay đổi mà không build lại ứng dụng. Ví dụ, service tăng replica từ 3 lên 5 hoặc đổi timeout. Vì vậy cần ghi nhận cả artifact digest lẫn config revision. Khi điều tra một sự cố, chỉ biết image digest chưa đủ nếu cấu hình runtime đã thay đổi.
-
-## 3. Gắn commit với pull request và review
-
-Commit là đơn vị thay đổi source. Pull request tập hợp một hoặc nhiều commit, mục đích thay đổi, reviewer, discussion và kết quả kiểm tra. IDP nên lưu liên kết từ service catalog tới repository, từ build tới commit và từ commit tới pull request.
-
-Một commit record hữu ích có thể gồm:
-
-- Repository ID và URL chuẩn.
-- Commit SHA đầy đủ.
-- Branch hoặc ref tại thời điểm build.
-- Author và committer identity theo hệ thống nguồn.
-- Commit timestamp.
-- Pull request ID và trạng thái merge.
-- Base revision và target branch.
-- Reviewer và approval evidence.
-- Ticket hoặc change request liên quan nếu có.
-
-Không nên chỉ lưu tên branch. Branch là tham chiếu có thể di chuyển; commit SHA mới là định danh chính xác của source revision.
-
-### 3.1. Chỉ build release từ source revision được chấp thuận
-
-CI có thể chạy cho mọi pull request, nhưng artifact dùng cho release cần tuân thủ chính sách branch và review. Một số chính sách thường gặp:
-
-- Pull request phải được merge vào branch được bảo vệ.
-- Required reviewers đã phê duyệt.
-- Required status checks đều đạt.
-- Commit không thay đổi sau lần kiểm tra cuối cùng trước merge.
-- Build release sử dụng đúng commit đã merge.
-- Không cho phép pipeline dùng source tree chưa được ghi nhận.
-
-Nếu hệ thống nguồn cập nhật commit sau khi check hoàn tất, kết quả check cũ không được tự động coi là bằng chứng cho commit mới. Cần gắn check result với đúng SHA.
-
-### 3.2. Commit metadata trong artifact
-
-Artifact có thể chứa OCI labels hoặc package metadata để giúp tra cứu:
-
-~~~dockerfile
-LABEL org.opencontainers.image.source="https://git.example.internal/commerce/order-api"
-LABEL org.opencontainers.image.revision="8f31a7c..."
-LABEL org.opencontainers.image.version="1.8.2"
-LABEL org.opencontainers.image.created="2026-12-01T08:30:00Z"
+~~~yaml
+apiVersion: idp.example/v1
+kind: BuildRun
+metadata:
+  id: build-381
+  tenant: org-rental
+spec:
+  componentRef: component:org-rental/booking-api
+  source:
+    repositoryRef: repository:org-rental/booking-api
+    commit: "2e7b4a8d9350b61e627d0f81b34cfa8d1a24e3cc"
+  execution:
+    ciBackendRef: ci-backend:org-rental/enterprise-ci
+    nativeRunId: "ci-8742"
+    buildProfileRef: build-profile:go-http-v3
+    builderIdentityRef: builder:org-rental/trusted-pool
+  targets:
+    - oci-image
+status:
+  phase: Succeeded
+  startedAt: "2026-12-01T08:00:00Z"
+  finishedAt: "2026-12-01T08:13:00Z"
+  outputArtifactRefs:
+    - artifact:org-rental/booking-api-build-381
+  testReportRefs:
+    - test-report:org-rental/booking-api-381
 ~~~
 
-Labels hữu ích nhưng không thay thế provenance có thể xác minh. Người có quyền push image có thể ghi bất kỳ label nào. Muốn chứng minh artifact được tạo từ commit nào, cần kết hợp build attestation do builder đáng tin cậy ký và xác minh chữ ký.
+Dữ liệu minh họa. <code>status</code> là observed-only và không được user gửi trong create request để tự gán Succeeded.
 
-## 4. Kết quả kiểm tra và bằng chứng chất lượng
+### 6.1. Một commit có nhiều build
 
-Kết quả kiểm tra phải gắn với đúng source revision hoặc artifact digest mà nó đánh giá. Một dấu tích màu xanh trong giao diện CI không đủ nếu không thể xác định pipeline đã kiểm tra commit nào và bằng tiêu chí nào.
+<code>build-381</code> và <code>build-382</code> có thể dùng cùng commit nhưng builder version, architecture hoặc dependencies khác. Không nên “kế thừa” test report của build-381 cho artifact build-382 trừ khi policy có bằng chứng xác nhận kết quả áp dụng được và kiểm tra subject một cách tường minh.
 
-Các nhóm kiểm tra có thể gồm:
+### 6.2. Không sửa lịch sử build khi runtime lỗi
 
-| Nhóm | Ví dụ | Thời điểm |
-|---|---|---|
-| Source validation | Format, lint, type check | Trước hoặc trong build |
-| Unit tests | Kiểm thử hàm và module | CI |
-| Integration tests | Database, queue, API dependency | CI/test environment |
-| Contract tests | Tương thích giữa producer và consumer | CI hoặc pre-release |
-| Security analysis | SAST, dependency scan, secret scan | CI |
-| Container checks | Image scan, base image policy | Sau build |
-| Infrastructure checks | IaC validation, policy scan | Trước apply |
-| License/compliance | License allow-list, policy kiểm soát | CI hoặc release gate |
-| Performance tests | Load, latency, resource profile | Pre-release hoặc định kỳ |
-| Smoke tests | Kiểm tra chức năng cơ bản sau deploy | Sau deployment |
+Một build đã Succeeded hôm qua vẫn Succeeded nếu hôm nay production bị lỗi kết nối database. Deployment observation hoặc incident record phản ánh sự cố mới. Không biến một đối tượng lịch sử thành trạng thái vận hành hiện tại.
 
-### 4.1. Lưu kết quả kiểm tra có cấu trúc
+### 6.3. Idempotency và native run
 
-Mỗi check result nên có:
+Nếu IDP gọi CI qua adapter, cần liên kết <code>operationId</code> và <code>nativeRunId</code>. Timeout sau dispatch không chứng minh CI chưa chạy; phải đối soát theo correlation token/source inputs trước khi retry để tránh build trùng.
 
-- Check ID và check type.
-- Repository ID, commit SHA hoặc artifact digest được kiểm tra.
-- Pipeline run ID.
-- Tool name và tool version.
-- Policy/rule set version.
-- Thời điểm bắt đầu và kết thúc.
-- Trạng thái: passed, failed, skipped hoặc inconclusive.
-- Summary và link tới report.
-- Actor hoặc workload identity thực hiện.
+## 7. Test evidence: phải biết test thực sự chạy trên cái gì
 
-Ví dụ dữ liệu kết quả:
+Một pipeline có thể chạy nhiều kiểm thử ở những điểm khác nhau:
+
+1. **Source-level tests** trên checkout C, như lint và unit tests.
+2. **Build-level tests** trên output của build run, như test binary hoặc package.
+3. **Artifact-level tests** chạy trực tiếp image digest D.
+4. **Environment tests** trên digest D được triển khai với configuration revision P.
+5. **Operational checks** kiểm tra health/SLO sau rollout.
+
+Không nên nói “digest D được integration-test” khi integration suite chỉ chạy trên local dev binary **khác** với image D mà không có cơ chế liên kết/khẳng định được công bố.
+
+### 7.1. Mô hình test subject
+
+| Test subject | Ví dụ | Phạm vi chứng minh |
+| --- | --- | --- |
+| Commit C | Lint, unit tests từ checkout C | Tính đúng đắn phần source được test |
+| BuildRun B | Compile, package tests trong B | Build cụ thể hoạt động theo điều kiện đã test |
+| Artifact digest D | Smoke tests trực tiếp image D | Artifact D thỏa những điều kiện đã kiểm tra |
+| Deployment revision R | Integration tests sau deploy D+P | Hành vi của bản chạy tại environment |
+| Dependency contract revision | API/schema/message compatibility | Tương thích theo phạm vi contract |
+
+Test result phải ghi **subject type + subject ID**, không chỉ gắn vào chuỗi “booking-api”.
+
+### 7.2. TestReport minh họa
 
 ~~~json
 {
-  "checkId": "check-01J9TEST",
-  "subject": {
-    "repository": "commerce/order-api",
-    "commit": "8f31a7c9d4e1..."
+  "testReportId": "booking-api-tests-381",
+  "buildRunId": "build-381",
+  "source": {
+    "repositoryRef": "repository:org-rental/booking-api",
+    "commit": "2e7b4a8d9350b61e627d0f81b34cfa8d1a24e3cc"
   },
-  "pipelineRunId": "build-2026-00418",
-  "check": {
-    "type": "integration-test",
-    "tool": "platform-test-runner",
-    "toolVersion": "4.6.1",
-    "policyVersion": "test-policy-v3"
-  },
-  "result": "passed",
-  "startedAt": "2026-12-01T08:10:00Z",
-  "completedAt": "2026-12-01T08:17:42Z",
-  "report": "https://ci.example.internal/runs/build-2026-00418/tests"
+  "subjects": [
+    {
+      "type": "BuildRun",
+      "ref": "build-run:org-rental/build-381"
+    }
+  ],
+  "testProfileRef": "test-profile:release-verified-v3",
+  "suites": [
+    {"name": "unit", "status": "Passed", "passed": 216, "failed": 0},
+    {"name": "contract", "status": "Passed", "passed": 18, "failed": 0}
+  ],
+  "overall": "Passed",
+  "issuedAt": "2026-12-01T08:12:00Z",
+  "evidenceLocationRef": "test-report:org-rental/booking-api-381"
 }
 ~~~
 
-Đây là schema minh họa. Hệ thống thực tế cần định nghĩa retention, quyền truy cập report và cách xử lý dữ liệu nhạy cảm trong log.
+Đây là test report **gắn với build run**, chưa tuyên bố chính các test đó đã chạy trên image digest. Nếu policy yêu cầu kiểm tra image D, cần kết quả khác hoặc attestation đáng tin nối test subject với D.
 
-### 4.2. Không gộp mọi kết quả thành một boolean
+### 7.3. Flaky tests và retry
 
-Một pipeline có thể có test pass nhưng security scan bị skipped do scanner unavailable. Nếu chỉ ghi checksPassed=true, người đọc không biết bằng chứng nào còn thiếu.
+Khi retry một test fail rồi pass, cần giữ lịch sử attempts, reason và policy decision. Không xóa attempt fail khỏi evidence để report “toàn xanh”. Quarantine phải có owner, expiry và approval theo rủi ro; không đồng nghĩa suite không còn cần kiểm tra.
 
-Nên phân biệt:
+## 8. Artifact record: từ build output tới nội dung bất biến
 
-- Passed: check đã chạy và đạt.
-- Failed: check đã chạy và không đạt.
-- Skipped: check không chạy theo rule hoặc cấu hình.
-- Inconclusive: không thể kết luận, ví dụ hệ thống kiểm tra bị lỗi.
-- Not required: policy xác định check không áp dụng.
+Một OCI image có thể được tham chiếu bằng tag, nhưng tag có thể thay. **Digest** định danh nội dung manifest/index theo giao thức. Nó là mắt xích cần thiết để đối chiếu artifact được test, ký, lưu, promote và deploy.
 
-Release policy có thể yêu cầu một tập check cụ thể phải Passed; các trạng thái Skipped hoặc Inconclusive cần được xử lý theo rule, không tự động xem như đạt.
-
-### 4.3. Source test và artifact test
-
-Unit test thường kiểm tra source hoặc binary trong build. Image scan cần kiểm tra chính image digest sẽ được triển khai. Smoke test sau deploy kiểm tra hành vi ở môi trường thực tế.
-
-Một check trên commit không tự động chứng minh artifact cuối cùng an toàn nếu build process hoặc image packaging thay đổi. Cần gắn từng bằng chứng với subject chính xác mà nó đánh giá.
-
-## 5. Build artifact bất biến
-
-Build pipeline chuyển source thành artifact mà hệ thống triển khai có thể lấy và chạy. Artifact có thể là OCI container image, package, binary, chart, static bundle hoặc manifest package.
-
-Một artifact tốt cần:
-
-- Được tạo bởi pipeline/builder có danh tính xác định.
-- Có định danh nội dung bất biến như digest hoặc checksum.
-- Được lưu trong registry có quyền truy cập và retention.
-- Có metadata liên kết tới source và build.
-- Có thể được xác minh trước khi triển khai.
-- Không bị thay thế âm thầm sau khi release.
-
-### 5.1. Build once, promote many
-
-Một nguyên tắc quan trọng là build artifact một lần từ source revision đã được chấp thuận, sau đó promote chính artifact đó qua development, staging và production.
-
-Nếu build lại ở mỗi môi trường, artifact production có thể khác artifact đã test ở staging dù cùng commit. Khác biệt có thể đến từ dependency, build argument, toolchain hoặc runner.
-
-Luồng đề xuất:
-
-1. CI build artifact từ commit được chọn.
-2. Tạo digest và metadata.
-3. Chạy kiểm tra trên artifact.
-4. Lưu artifact vào registry.
-5. Promotion workflow tham chiếu digest đó.
-6. Mỗi môi trường chỉ thay đổi deployment configuration và approval.
-
-~~~mermaid
-flowchart TD
-    A["Commit được merge"] --> B["Build một lần"]
-    B --> C["Artifact digest D"]
-    C --> D["Scan, test và attest"]
-    D --> E["Deploy development"]
-    E --> F["Promote cùng digest D tới staging"]
-    F --> G["Approval"]
-    G --> H["Promote cùng digest D tới production"]
-    H --> I["Verify runtime digest"]
-~~~
-
-Không phải mọi hệ thống đều có thể dùng cùng một artifact cho mọi môi trường. Một số frontend build-time values hoặc binary theo kiến trúc cần phân biệt. Khi đó cần ghi rõ biến thể artifact, build inputs và quan hệ giữa các digest; không nên giả định chỉ commit SHA là đủ.
-
-### 5.2. Tag và digest
-
-Tag như latest, stable hoặc 1.8.2 thuận tiện cho người dùng nhưng có thể bị ghi đè. Digest gắn với nội dung chính xác. Deployment nên dùng:
+### 8.1. ArtifactRecord
 
 ~~~yaml
-image: registry.example.internal/commerce/order-api@sha256:0123456789abcdef...
-~~~
-
-Catalog và portal có thể hiển thị cả tag và digest, nhưng digest là tham chiếu có thẩm quyền cho deployment.
-
-### 5.3. Multi-architecture image
-
-OCI image index có thể trỏ tới manifest cho nhiều kiến trúc CPU. Digest của index xác định tập manifest đa kiến trúc, còn runtime sẽ chọn manifest phù hợp node. Deployment record nên lưu digest được khai báo và, nếu cần cho điều tra sâu, platform-specific manifest digest thực tế.
-
-## 6. Build provenance và Software Bill of Materials
-
-Provenance mô tả artifact được tạo ra như thế nào và bởi ai. Nó có thể ghi source repository/revision, builder identity, build invocation, build parameters, dependencies và output digest.
-
-Software Bill of Materials (SBOM) liệt kê các thành phần phần mềm có trong artifact, ví dụ package, library, version và quan hệ dependency. SBOM hỗ trợ vulnerability response, license review và đánh giá tác động khi một dependency có lỗ hổng.
-
-### 6.1. Provenance
-
-Provenance nên liên kết:
-
-- Source repository và commit SHA.
-- Build definition hoặc pipeline revision.
-- Builder identity và execution environment.
-- Build parameters có ảnh hưởng tới output.
-- Dependency inputs và lockfile.
-- Artifact name và digest.
-- Build timestamp và run ID.
-
-Provenance có giá trị khi được tạo bởi builder đáng tin cậy và được ký hoặc attested. Một file JSON tự tạo bởi ứng dụng không đủ để chứng minh nguồn gốc nếu người tạo có thể tự khai báo mọi thông tin.
-
-### 6.2. SBOM
-
-SBOM nên được gắn với artifact digest cụ thể. Khi một image được rebuild từ cùng commit nhưng dependency thay đổi, SBOM cũng có thể khác.
-
-SBOM có thể được tạo theo các định dạng phổ biến như SPDX hoặc CycloneDX. IDP nên lưu SBOM cùng artifact metadata và hỗ trợ tra cứu theo package/version hoặc digest.
-
-### 6.3. Chữ ký và xác minh
-
-Artifact hoặc attestation có thể được ký bằng hệ thống signing phù hợp. Deployment admission hoặc release controller xác minh:
-
-- Chữ ký hợp lệ.
-- Signer identity thuộc danh sách tin cậy.
-- Subject digest trùng với artifact đang được yêu cầu.
-- Provenance đáp ứng policy.
-- SBOM và security evidence có mặt nếu policy yêu cầu.
-
-Không nên chỉ kiểm tra rằng image có chữ ký bất kỳ. Cần kiểm tra ai ký, ký cho digest nào và signer có được phép phát hành service đó hay không.
-
-## 7. Artifact registry và quản lý vòng đời
-
-Registry là nơi lưu artifact và metadata liên quan. IDP cần chuẩn hóa registry theo tổ chức, domain hoặc service, đồng thời áp dụng quyền push/pull và retention.
-
-Các nguyên tắc:
-
-- Chỉ CI identity được phép push release artifact.
-- Developer có thể push artifact thử nghiệm vào namespace riêng nếu policy cho phép.
-- Production runtime chỉ pull từ registry được tin cậy.
-- Artifact đã phát hành không được ghi đè nội dung.
-- Digest được giữ trong deployment history.
-- Retention không xóa artifact còn được deployment hoặc rollback policy tham chiếu.
-- Vulnerability finding có thể được liên kết với digest.
-
-### 7.1. Tách artifact thử nghiệm và artifact phát hành
-
-Artifact từ pull request chưa merge có thể được dùng cho preview environment nhưng không nên tự động có quyền promotion production. Có thể dùng repository namespace hoặc tag convention riêng, nhưng policy vẫn phải dựa trên provenance và source status chứ không chỉ dựa vào tên tag.
-
-### 7.2. Retention và garbage collection
-
-Registry có thể dọn image không được tham chiếu. Tuy nhiên, artifact cần cho rollback, audit hoặc incident response phải được giữ theo thời hạn đã định.
-
-Một artifact có thể được coi là đang được tham chiếu nếu:
-
-- Đang chạy ở một environment.
-- Được giữ trong release history còn hiệu lực.
-- Là bản rollback được phê duyệt.
-- Được legal/security hold.
-- Đang được điều tra incident.
-
-Garbage collection nên dựa trên metadata deployment và release, không chỉ dựa vào tuổi của image.
-
-## 8. Tách artifact khỏi deployment configuration
-
-Artifact chứa phần mềm đã build. Deployment configuration mô tả cách chạy artifact trong một môi trường.
-
-Các thông tin thường thuộc deployment configuration:
-
-- Artifact digest.
-- Namespace, cluster hoặc target environment.
-- Replica count và autoscaling policy.
-- CPU/memory requests và limits.
-- Runtime environment variables không nhạy cảm.
-- Secret references và service bindings.
-- Network route, ingress và service exposure.
-- Probe, timeout, rollout strategy.
-- Feature flags hoặc runtime settings.
-- Policy profile và resource quota reference.
-
-Không nên nhúng secret vào release manifest hoặc Git. Cấu hình nhạy cảm cần được tham chiếu từ secret manager và được cấp cho workload theo identity.
-
-### 8.1. Ví dụ deployment configuration
-
-~~~yaml
-apiVersion: delivery.platform.example/v1
-kind: ApplicationDeployment
+apiVersion: idp.example/v1
+kind: ArtifactRecord
 metadata:
-  serviceId: svc-order
-  environmentId: env-order-staging
+  id: booking-api-artifact-381
+  tenant: org-rental
 spec:
+  componentRef: component:org-rental/booking-api
+  buildRunRef: build-run:org-rental/build-381
+  sourceCommit: "2e7b4a8d9350b61e627d0f81b34cfa8d1a24e3cc"
   artifact:
-    repository: registry.example.internal/commerce/order-api
-    digest: sha256:0123456789abcdef...
-  source:
-    repository: commerce/order-api
-    commit: 8f31a7c9d4e1...
-  config:
-    revision: 4c8d2e1...
-    values:
-      replicas: 3
-      requestTimeout: 2s
-      logLevel: info
-    secretBindings:
-      - name: order-database
-        reference: secret://commerce/staging/order-db
-  rollout:
-    strategy: rolling
-    maxUnavailable: 0
-    maxSurge: 1
-~~~
-
-Ví dụ chỉ minh họa contract. Schema thực tế cần kiểm tra digest format, environment permission, allowed values, secret reference và rollout strategy.
-
-### 8.2. Cấu hình môi trường thay đổi độc lập
-
-Staging và production có thể dùng cùng artifact digest nhưng khác:
-
-- Database endpoint và secret reference.
-- Replica count.
-- Resource sizing.
-- Ingress hostname.
-- Feature flag.
-- Timeout và concurrency.
-- Autoscaling target.
-
-Sự khác biệt cần được review và quản lý như một phần của release. Một cấu hình production sai vẫn có thể gây incident dù artifact đã được test tốt.
-
-## 9. Release descriptor và release manifest
-
-Release descriptor là bản ghi kết hợp artifact, source revision, evidence và deployment configuration để mô tả một release có thể được promote hoặc truy vết.
-
-Một release descriptor có thể gồm:
-
-- Release ID và service ID.
-- Artifact digest.
-- Source repository và commit.
-- Pipeline/build ID.
-- Check results và policy decisions.
-- SBOM/provenance/signature references.
-- Deployment config revision.
-- Target environment.
-- Approval evidence.
-- Change request hoặc ticket.
-- Rollout strategy và rollback reference.
-
-Ví dụ:
-
-~~~yaml
-apiVersion: delivery.platform.example/v1
-kind: Release
-metadata:
-  id: rel-order-2026-042
-  serviceId: svc-order
-spec:
-  source:
-    repository: commerce/order-api
-    commit: 8f31a7c9d4e1...
-    pullRequest: 482
-  build:
-    runId: build-2026-00418
-    artifact: registry.example.internal/commerce/order-api
-    digest: sha256:0123456789abcdef...
+    type: oci-image
+    registryRef: registry:org-rental/internal
+    repository: services/booking-api
+    digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   evidence:
-    unitTests: passed
-    integrationTests: passed
-    imageScan: passed
-    sbom: sbom://artifacts/order-api/sha256-0123
-    provenance: attestation://artifacts/order-api/sha256-0123
-    signature: signature://artifacts/order-api/sha256-0123
-  deployment:
-    configRepository: delivery/order-api-config
-    configRevision: 4c8d2e1...
-    environment: staging
-  approval:
-    policyDecision: allowed
+    testReportRefs:
+      - test-report:org-rental/booking-api-381
+    provenanceRef: provenance:org-rental/booking-api-381
+    sbomRef: sbom:org-rental/booking-api-381
+    signatureRef: signature:org-rental/booking-api-381
+status:
+  phase: Verified
+  lastRegistryVerificationAt: "2026-12-01T08:17:00Z"
 ~~~
 
-Release descriptor không nhất thiết phải là một file duy nhất. Có thể lưu các record liên kết trong database hoặc hệ thống delivery metadata. Điều quan trọng là dữ liệu có định danh ổn định, có thể truy vấn và không bị sửa mà không có audit.
+Đây là schema minh họa. Một catalog record ghi <code>Verified</code> cần dựa trên kết quả kiểm tra registry/evidence thực, không phải Boolean người dùng gửi.
 
-## 10. Pipeline CI/CD và các điểm kiểm soát
-
-Pipeline nên chia rõ giai đoạn kiểm tra source, build, kiểm tra artifact và deploy. Mỗi stage cần xuất kết quả có cấu trúc và liên kết với subject.
-
-~~~mermaid
-flowchart TD
-    A["Push hoặc pull request"] --> B["Checkout đúng commit"]
-    B --> C["Lint, type check, unit test"]
-    C --> D{"Source checks đạt?"}
-    D -- "Không" --> X["Fail và lưu evidence"]
-    D -- "Có" --> E["Build artifact"]
-    E --> F["Tạo digest và SBOM"]
-    F --> G["Scan và ký provenance"]
-    G --> H{"Artifact policy đạt?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Publish registry"]
-    I --> J["Tạo release descriptor"]
-    J --> K["Deploy preview hoặc development"]
-    K --> L["Smoke test và verify"]
-    L --> M["Promote staging/production"]
-    M --> N["Approval và policy gate"]
-    N --> O["Deploy cùng digest"]
-    O --> P["Runtime verification và deployment record"]
-~~~
-
-### 10.1. CI checks
-
-CI cần checkout đúng commit SHA, cài dependency theo lockfile và chạy các check bắt buộc. Nếu pipeline dùng branch name nhưng branch thay đổi trong lúc job chạy, cần xác nhận source revision thực tế được checkout.
-
-Kết quả cần được ghi với:
-
-- Commit SHA.
-- Pipeline run ID.
-- Check definitions và versions.
-- Toolchain versions.
-- Status và report references.
-
-### 10.2. Build
-
-Build cần xác định inputs và builder. Nếu có thể, dùng dependency lockfile, pin action/plugin versions và kiểm soát build environment để tăng tính tái lập.
-
-Build output phải được gắn digest ngay sau khi publish hoặc tính từ nội dung artifact. Không nên sử dụng tag mutable làm khóa chính trong metadata.
-
-### 10.3. Artifact checks
-
-Sau build, chạy scan và kiểm tra policy trên artifact cụ thể. Kết quả scan phải tham chiếu digest. Nếu image được rebuild, scan cũ không tự động áp dụng cho digest mới.
-
-### 10.4. Deployment
-
-Deployment stage lấy artifact theo digest, lấy config revision đã được review và áp dụng vào target environment. Controller cần lưu operation/deployment ID và trạng thái thực tế.
-
-Không nên để deployment pipeline tự build lại image nếu mục tiêu là promote cùng artifact. Nếu có yêu cầu rebuild, phải tạo build mới, digest mới và chạy lại các gate cần thiết.
-
-## 11. Promotion giữa các môi trường
-
-Promotion là quá trình đưa một artifact đã được xác minh sang môi trường có mức rủi ro cao hơn. Promotion không nên chỉ là copy tag hoặc chạy lại build.
-
-Một chuỗi promotion tham khảo:
-
-1. Artifact được build từ commit đã merge.
-2. Source checks và artifact checks đạt.
-3. Artifact được ký và lưu registry.
-4. Deploy development hoặc preview.
-5. Smoke/integration test ở môi trường đó đạt.
-6. Tạo release candidate với digest và evidence.
-7. Promote cùng digest tới staging.
-8. Chạy test phù hợp và kiểm tra cấu hình staging.
-9. Xin approval production nếu policy yêu cầu.
-10. Promote cùng digest tới production và xác minh runtime.
-
-### 11.1. Không promote chỉ bằng tag
-
-Nếu staging dùng tag 1.8.2 và production cũng dùng tag 1.8.2 nhưng registry cho phép tag thay đổi, hai môi trường có thể nhận artifact khác nhau. Promotion phải ghi digest và kiểm tra digest ở đích.
-
-### 11.2. Cấu hình có thể khác nhưng phải được quản lý
-
-Cùng artifact digest không có nghĩa cấu hình phải giống nhau. Production thường có replica, resource, endpoint và secret khác staging. Mỗi config revision cần được review và ghi trong release/deployment record.
-
-### 11.3. Approval theo risk
-
-Không phải mọi release đều cần cùng một số approval. Preview có thể tự động; staging có thể cần test gate; production có thể cần service owner hoặc change approver tùy criticality. Policy cần giải thích rõ điều kiện tự động và điều kiện cần người phê duyệt.
-
-## 12. GitOps và cấu hình triển khai
-
-Trong mô hình GitOps, Git chứa desired state của ứng dụng hoặc môi trường. Controller liên tục so sánh desired state với cluster và reconcile.
-
-Một repository cấu hình triển khai có thể chứa:
+### 8.2. Tag và digest khác nhau
 
 ~~~text
-delivery-config/
-  services/
-    order-api/
-      base/
-        deployment.yaml
-        service.yaml
-      environments/
-        development/
-          kustomization.yaml
-          values.yaml
-        staging/
-          kustomization.yaml
-          values.yaml
-        production/
-          kustomization.yaml
-          values.yaml
+registry.internal.example/services/booking-api:production
+   có thể trỏ D1 hôm nay, D2 ngày mai.
+
+registry.internal.example/services/booking-api@sha256:aaa...
+   xác định một manifest/index có digest cụ thể.
 ~~~
 
-Commit trong delivery config repo là một revision độc lập với commit source repo. Release cần liên kết cả hai:
+Deployment nên lưu digest được chấp thuận; nếu dùng tag ở giao diện, phải resolve tag→digest và audit mapping ở thời điểm quyết định.
 
-- Source commit: code nào được build.
-- Config commit: cách triển khai artifact ở môi trường.
+### 8.3. Image đa kiến trúc
 
-GitOps controller có thể quan sát config commit, tải artifact digest và apply. Deployment record cần ghi cả config revision và artifact digest thực tế.
+OCI image index và từng platform manifest có digest riêng. Nếu phát hành image đa kiến trúc, phải biết deployment reference là index hay manifest; kiểm chứng evidence/trust cho đúng đối tượng và platform. Không lấy test report cho amd64 rồi mặc định mọi arm64 variant đều được test như nhau.
 
-### 12.1. Pull-based deployment
+## 9. Provenance nối source, builder và artifact
 
-GitOps controller thường kéo desired state từ repository thay vì CI push trực tiếp vào cluster. Điều này giúp giới hạn quyền cluster credentials trong CI và tạo audit trail từ Git.
+**Build provenance** nhằm trả lời: artifact digest D được tạo bởi builder nào, từ source nào và với những build inputs/parameters được ghi nhận nào.
 
-Tuy nhiên, cần kiểm soát ai được merge config repo và controller nào được sync vào môi trường nào. Một config commit có thể gây tác động production nếu branch protection hoặc path ownership không đúng.
-
-### 12.2. Promotion qua config change
-
-Promotion có thể được biểu diễn bằng pull request cập nhật digest trong environment overlay. Pull request này liên kết release ID, test evidence và approval. Khi merge, GitOps controller sync cấu hình và tạo deployment operation.
-
-Không nên chỉ ghi tag mới vào config mà thiếu liên kết release descriptor. Nếu thiếu metadata, sau này khó chứng minh vì sao digest đó được chọn.
-
-## 13. Xác minh deployment thực tế
-
-Desired state và deployment request chưa chứng minh runtime đã chạy đúng artifact. Kubernetes rollout có thể thất bại, pod cũ có thể còn chạy hoặc node có thể chưa pull image mới.
-
-Runtime verification nên kiểm tra:
-
-- Deployment controller đã quan sát config revision dự kiến.
-- Workload desired replicas và available replicas.
-- Image digest trong pod status hoặc runtime metadata.
-- Rollout condition và health check.
-- Smoke test hoặc synthetic transaction.
-- Service endpoint và traffic routing.
-- Error rate, latency và saturation sau deploy.
-- Policy/admission result.
-
-Deployment chỉ nên được đánh dấu Succeeded khi các điều kiện cần thiết đã đạt. Nếu request được nhận nhưng rollout chưa xong, trạng thái nên là InProgress hoặc Verifying.
-
-### 13.1. Desired image và image thực tế
-
-Manifest có thể chỉ định digest D1 nhưng pod cũ vẫn đang chạy image D0 trong lúc rollout. IDP cần lấy trạng thái từ runtime API để xác nhận pod mới đã sẵn sàng và digest đúng.
-
-Với workload nhiều replica, cần xác minh toàn bộ replica thuộc rollout hoặc theo tiêu chí rollout đã định. Không nên coi một pod mới chạy là deployment hoàn tất nếu các pod còn lại vẫn chưa cập nhật.
-
-### 13.2. Deployment record
-
-Một deployment record có thể lưu:
-
-- Deployment ID và release ID.
-- Service và environment ID.
-- Artifact digest.
-- Source commit và config revision.
-- Actor, approver và pipeline identity.
-- Start/end time.
-- Rollout strategy.
-- Previous deployment ID.
-- Result, health checks và failure reason.
-- Runtime-observed digest.
-
-Record này tạo lịch sử có thể truy vết và là đầu vào cho change failure analysis, incident response và rollback.
-
-## 14. Rollback và roll-forward
-
-Rollback là đưa service về một release hoặc cấu hình trước đó. Roll-forward là tạo và phát hành một phiên bản mới để sửa lỗi. Cả hai cần dùng dữ liệu release history, không nên đoán tag cũ.
-
-### 14.1. Rollback artifact
-
-Nếu artifact mới gây lỗi, IDP có thể chọn release trước đó đã được xác minh và triển khai lại digest cũ. Cần xác nhận:
-
-- Artifact cũ còn trong registry.
-- Signature và provenance vẫn hợp lệ.
-- Cấu hình tương thích với artifact cũ.
-- Database schema và data migration cho phép quay lại.
-- Dependency hoặc API contract chưa bị thay đổi không tương thích.
-
-### 14.2. Rollback cấu hình
-
-Một deployment có thể lỗi do config revision mới dù artifact không đổi. Khi đó rollback config revision có thể phù hợp hơn rollback image.
-
-Release history cần lưu cả digest và config revision để xác định thành phần nào thay đổi. Nếu cả artifact và config đều thay đổi, cần đánh giá riêng từng phần.
-
-### 14.3. Database migration
-
-Rollback ứng dụng không tự động rollback schema database. Migration phá hủy hoặc không tương thích có thể khiến artifact cũ không chạy được.
-
-Nên dùng chiến lược expand-and-contract:
-
-1. Mở rộng schema theo hướng tương thích với cả phiên bản cũ và mới.
-2. Deploy code mới có thể đọc/ghi schema chuyển tiếp.
-3. Chuyển traffic và xác minh.
-4. Chỉ loại bỏ cột hoặc API cũ sau khi consumer đã chuyển hết.
-
-Release descriptor nên tham chiếu migration version và trạng thái migration. Rollback plan phải xét cả ứng dụng, cấu hình và dữ liệu.
-
-## 15. Bảo mật chuỗi cung ứng phần mềm
-
-Liên kết commit, checks và artifact hỗ trợ supply chain security nhưng không thay thế các biện pháp bảo vệ pipeline.
-
-Các nguyên tắc:
-
-- Bảo vệ branch và review rules.
-- Pin dependency và CI actions/plugins ở phiên bản hoặc digest phù hợp.
-- Hạn chế quyền token của pipeline.
-- Tách identity build và deploy.
-- Không đưa secret vào source, artifact, log hoặc metadata.
-- Ký artifact hoặc attestation bằng identity được quản lý.
-- Xác minh signer và provenance trước khi deploy.
-- Quét dependency, image và IaC.
-- Giữ audit trail của approval và deployment.
-- Bảo vệ registry khỏi ghi đè và xóa trái phép.
-
-### 15.1. Build environment là một phần của trust chain
-
-Nếu runner bị chiếm quyền, attacker có thể tạo artifact độc hại dù source commit hợp lệ. Vì vậy cần kiểm soát runner image, isolation giữa job, quyền network, secret exposure và update process.
-
-Build provenance nên ghi builder identity và các inputs quan trọng. Với yêu cầu bảo đảm cao, dùng builder managed hoặc isolated, workload identity ngắn hạn và attestation được ký.
-
-### 15.2. Policy gate
-
-Policy gate có thể từ chối artifact nếu:
-
-- Source không đến từ repository được phép.
-- Commit chưa merge hoặc thiếu approval.
-- Required checks chưa đạt.
-- Artifact digest không khớp provenance.
-- Chữ ký không hợp lệ hoặc signer không tin cậy.
-- SBOM thiếu hoặc có vulnerability vượt ngưỡng.
-- Artifact được build bởi pipeline không được phê duyệt.
-- Deployment config vi phạm policy của environment.
-
-Kết quả từ chối cần có rule ID, subject, lý do và hướng xử lý. Ngoại lệ phải có người phê duyệt, phạm vi và thời hạn.
-
-## 16. Truy vấn chuỗi liên kết từ service catalog
-
-Service catalog là điểm vào hữu ích để developer xem lịch sử phân phối của service. Một service record có thể liên kết:
-
-- Repository và default branch.
-- Build pipelines và check definitions.
-- Artifact repositories.
-- Release history.
-- Deployment environments.
-- Config repositories.
-- Owner, on-call và runbook.
-- SBOM, provenance và security findings.
-
-Ví dụ, từ trang order-api, developer có thể chọn deployment production để xem digest đang chạy, mở release descriptor, lần theo pipeline run, xem commit và pull request, rồi mở test report và SBOM tương ứng.
-
-Catalog không nên sao chép toàn bộ dữ liệu log hoặc SBOM vào record service. Nó nên lưu ID, URI và metadata cần tìm kiếm, còn nội dung chi tiết được giữ ở hệ thống chuyên trách với quyền phù hợp.
-
-### 16.1. Truy vấn ngược khi có lỗ hổng
-
-Khi một dependency có lỗ hổng, security team cần biết artifact nào chứa package/version đó và đang chạy ở môi trường nào.
-
-Một chuỗi truy vấn:
-
-1. Tìm SBOM chứa package/version bị ảnh hưởng.
-2. Lấy artifact digest tương ứng.
-3. Tìm release và deployment records tham chiếu digest.
-4. Xác định service, environment và owner.
-5. Đánh giá exposure và criticality.
-6. Tạo remediation request và theo dõi release thay thế.
-
-Nếu SBOM không gắn digest hoặc deployment chỉ lưu tag mutable, việc truy vấn ngược sẽ thiếu độ tin cậy.
-
-## 17. API và dữ liệu cho release traceability
-
-IDP có thể cung cấp API thống nhất để CI, registry webhook, GitOps controller và portal ghi/đọc delivery metadata.
-
-Các thao tác tham khảo:
-
-| API operation | Mục đích |
-|---|---|
-| Register build | Ghi build ID, source revision và builder |
-| Attach check result | Liên kết kết quả kiểm tra với commit hoặc digest |
-| Register artifact | Ghi artifact repository, digest và metadata |
-| Attach SBOM/provenance | Lưu tham chiếu evidence |
-| Create release | Kết hợp artifact, checks và deployment config |
-| Request promotion | Yêu cầu đưa release sang môi trường tiếp theo |
-| Record approval | Lưu actor, policy decision và thời điểm |
-| Record deployment | Lưu operation, config revision và runtime digest |
-| Query lineage | Truy vấn từ service, commit, artifact hoặc deployment |
-
-Ví dụ API tạo release:
-
-~~~http
-POST /platform/v1/services/svc-order/releases
-Content-Type: application/json
-Idempotency-Key: release-order-2026-042
+~~~mermaid
+flowchart LR
+    SRC["Source commit C"] --> PROV["Provenance statement"]
+    INPUT["Toolchain + build profile"] --> PROV
+    BUILDER["Trusted builder identity"] --> PROV
+    PROV --> SUB["Subject: artifact digest D"]
+    SUB --> RELEASE["Release verifier"]
 ~~~
+
+Một statement minh họa:
 
 ~~~json
 {
-  "source": {
-    "repository": "commerce/order-api",
-    "commit": "8f31a7c9d4e1...",
-    "pullRequest": 482
+  "subject": {
+    "name": "services/booking-api",
+    "digest": {
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
   },
-  "build": {
-    "runId": "build-2026-00418",
-    "artifactDigest": "sha256:0123456789abcdef..."
-  },
-  "evidence": {
-    "checks": [
-      "check-unit-901",
-      "check-integration-902",
-      "check-image-scan-903"
-    ],
-    "sbom": "sbom://artifacts/order-api/sha256-0123",
-    "provenance": "attestation://artifacts/order-api/sha256-0123"
-  },
-  "deploymentConfig": {
-    "repository": "delivery/order-api-config",
-    "revision": "4c8d2e1..."
+  "predicate": {
+    "sourceRepository": "repository:org-rental/booking-api",
+    "sourceCommit": "2e7b4a8d9350b61e627d0f81b34cfa8d1a24e3cc",
+    "buildRunId": "build-381",
+    "buildProfile": "go-http-v3",
+    "builderIdentity": "builder:org-rental/trusted-pool"
   }
 }
 ~~~
 
-API cần xác thực caller, kiểm tra service ownership và xác minh evidence trước khi chấp nhận release. Idempotency giúp client retry khi timeout mà không tạo release record trùng. Release ID được IDP cấp có thể khác idempotency key của request.
+Đây là mô hình ý tưởng, **không phải statement hoàn chỉnh theo chuẩn cụ thể**. Trong triển khai thật, nên dùng định dạng attestation được công cụ hỗ trợ và xác minh signature, signer identity, trust root, subject digest cùng build-type constraints.
 
-### 17.1. API không thay thế xác minh bằng chứng
+### 9.1. Chữ ký không thay thế xác minh người ký
 
-Một client có thể gửi JSON khai báo checks passed. IDP không nên tin payload chỉ vì nó đến từ pipeline. Cần xác minh caller identity, nguồn evidence, chữ ký hoặc webhook authentication và subject mà evidence tham chiếu.
+Có chữ ký hợp lệ về mật mã nhưng signer không nằm trong trust policy vẫn chưa đủ để promote. Verifier cần biết **ai ký**, **trong ngữ cảnh nào**, **digest nào được ký** và **mức tin cậy nào cho phép**.
 
-Đối với deployment, API cần ghi nhận trạng thái từ controller hoặc runtime observer, không chỉ từ request do client tự báo thành công.
+### 9.2. SBOM là bằng chứng thành phần, không phải chứng chỉ an toàn
 
-## 18. Quyền truy cập và audit
+SBOM giúp điều tra dependencies và vulnerability, nhưng không chứng minh phần mềm không có lỗ hổng. Cần gắn SBOM đúng subject digest và ghi tool/version/phạm vi tạo; kết quả scan có thời điểm và có thể thay khi dữ liệu lỗ hổng cập nhật.
 
-Các vai trò trong chuỗi phân phối có quyền khác nhau:
+### 9.3. Bảo vệ các cạnh của lineage graph
 
-| Vai trò | Quyền điển hình |
-|---|---|
-| Developer | Tạo commit, mở pull request, xem check result |
-| Reviewer | Review và approve source change |
-| CI builder | Đọc source, chạy check, tạo artifact và provenance |
-| Security service | Ghi/đọc scan result, policy decision và SBOM |
-| Release manager/owner | Yêu cầu promotion hoặc approval theo policy |
-| Deployment controller | Đọc release/config, triển khai và ghi runtime status |
-| Auditor | Đọc lineage, approval và deployment history |
-| Platform administrator | Quản trị policy, integration và retention |
+Nếu attacker có thể sửa record “D được build bởi trusted builder”, lineage graph trở thành công cụ tạo bằng chứng giả. Chỉ ingest provenance/evidence từ nguồn đã xác thực, duy trì immutable references, event audit, quyền ghi có scope và kiểm chứng lại khi release.
 
-CI builder không nên có quyền deploy production nếu nhiệm vụ chỉ là build. Application developer không mặc nhiên có quyền sửa deployment record hoặc tự khai báo approval của chính mình.
+## 10. Cấu hình triển khai: tại sao commit của ứng dụng chưa đủ?
 
-Audit record nên ghi actor/workload identity, action, subject digest/commit, environment, approval, timestamp và kết quả. Không ghi secret hoặc toàn bộ payload nhạy cảm vào audit.
+Một deployment có thể đổi behavior **không cần đổi image**:
 
-## 19. Ví dụ end-to-end: từ commit tới production
+- Feature flag thay đổi.
+- Database logical binding hoặc endpoint thay.
+- Workload identity, permission hoặc network policy đổi.
+- Replica/resource limits đổi.
+- Env vars/config map được cập nhật.
+- Runtime secret reference được rotate.
+- Routing, ingress hoặc rollout strategy đổi.
+- Service class, policy baseline hoặc admission rule thay.
+- Downstream dependency trả dữ liệu hoặc hành vi khác.
 
-Giả sử team Commerce thay đổi logic tính phí vận chuyển trong order-api.
+Do đó cần một **ConfigurationRevision** hoặc mô hình tương đương cho deployment configuration, có provenance và boundary rõ.
 
-**Bước 1: Commit.** Developer tạo commit 8f31a7c trên branch feature và mở pull request 482. Pull request liên kết ticket, mô tả thay đổi và reviewer.
+### 10.1. Ba lớp cấu hình
 
-**Bước 2: Review và checks.** Reviewer approve. CI chạy lint, unit test, integration test, dependency scan và secret scan. Mỗi kết quả gắn với commit SHA và pipeline run ID. Nếu commit thay đổi, CI chạy lại trên SHA mới.
+| Lớp | Ví dụ | Chủ thể có quyền |
+| --- | --- | --- |
+| **Application intent** | Feature mode, logical resource refs, required capabilities | Service owner trong quyền |
+| **Platform effective config** | Namespace, IAM binding, placement, policy defaults | Platform control plane/policy |
+| **Observed runtime config** | ConfigMap/secret versions đã mount, active env refs, actual replica spec | CD/runtime/controller |
 
-**Bước 3: Build.** Sau khi merge, release pipeline checkout đúng merge commit, build container image và publish vào registry. Registry trả digest D1.
+Không nên để developer tự gửi resolved cloud admin credentials vào deployment manifest. Họ khai báo **ý định** và **logical refs**; platform resolve vào hạ tầng theo môi trường/policy.
 
-**Bước 4: Evidence.** Pipeline tạo SBOM cho D1, scan image, tạo provenance ghi source SHA, builder identity và build inputs, rồi ký attestation.
+### 10.2. Cấu hình có thể có nhiều nguồn
 
-**Bước 5: Release descriptor.** IDP tạo release rel-order-2026-042, liên kết commit, pull request, build run, digest D1, test evidence, SBOM, provenance và chữ ký.
+Một environment config có thể được tổng hợp từ:
 
-**Bước 6: Development deployment.** GitOps config revision C1 tham chiếu digest D1. Controller triển khai, chạy smoke test và ghi deployment record D-dev.
+- GitOps repository có commit ID.
+- Application config/values file.
+- Environment overlays.
+- Policy defaults với version.
+- Secret manager references/version IDs.
+- Service binding claims.
+- Feature flag service với targeting/version.
+- Rollout profile và runtime admission.
 
-**Bước 7: Staging promotion.** IDP kiểm tra evidence, staging policy và config revision C2. Cùng digest D1 được promote; không build lại. Integration test và performance smoke test đạt.
+Để trả lời “production đang dùng cấu hình gì”, phải biết **nguồn, version, thứ tự ưu tiên và trạng thái áp dụng**, không chỉ đường dẫn tới một file YAML.
 
-**Bước 8: Production approval.** Service owner hoặc change approver xem release descriptor, test results và rollout plan. Policy xác nhận signer, provenance và artifact digest hợp lệ.
+## 11. ConfigurationRevision có version và nguồn gốc
 
-**Bước 9: Production deployment.** Config revision C3 tham chiếu D1. Controller rollout theo chiến lược canary, quan sát error rate và latency, sau đó hoàn tất rollout.
+~~~yaml
+# Model IDP minh hoa, khong chua plaintext secret
+apiVersion: idp.example/v1
+kind: ConfigurationRevision
+metadata:
+  id: booking-production-config-19
+  tenant: org-rental
+spec:
+  componentRef: component:org-rental/booking-api
+  environmentRef: environment:org-rental/production
+  sources:
+    gitops:
+      repositoryRef: repository:org-rental/deployment-config
+      commit: "a7b53f0ad492c4e687fb4ec0eb8b66f2ce5324b6"
+      path: environments/production/booking-api
+    policyRevisionRef: policy:org-rental/workload-prod-v6
+    featureFlagSnapshotRef: feature-snapshot:org-rental/booking-prod-22
+  runtime:
+    replicas: 3
+    resourceClass: production-standard
+    bindings:
+      databaseRef: logical-db:org-rental/booking-production
+    secretRefs:
+      - secret-ref:org-rental/booking-db-credentials
+  policy:
+    dataClassification: confidential
+status:
+  phase: Resolved
+  resolvedAt: "2026-12-01T09:00:00Z"
+~~~
 
-**Bước 10: Runtime verification.** IDP xác nhận các pod chạy digest D1, desired replicas đã available, health checks đạt và deployment record D-prod được tạo.
+Ví dụ chỉ minh họa **tham chiếu**, không định nghĩa định dạng secret manager. Không đưa plaintext secret hoặc giá trị nhạy cảm vào catalog, event log, attestation công khai hay filename sinh tự động.
 
-**Bước 11: Điều tra hoặc rollback.** Nếu có incident, operator có thể tra từ D-prod tới release descriptor, commit, pull request, test evidence và config revision C3. Nếu nguyên nhân là artifact, rollback về digest trước; nếu do cấu hình, rollback config revision phù hợp.
+### 11.1. ConfigurationRevision không nhất thiết bao gồm secret bytes
+
+Có thể lưu secret reference, version ID hoặc metadata an toàn để phục vụ audit, nhưng không log trực tiếp nội dung bí mật. Khi secret tự rotate, cần xác định **cách biết workload đã dùng version mới** mà không làm lộ giá trị: ví dụ rollout revision, mounted secret version metadata được phép truy cập, controller observation hoặc kết quả health check.
+
+### 11.2. Config fingerprint cần được định nghĩa cẩn thận
+
+Một fingerprint có thể được tính trên **cấu hình đã canonical hóa không chứa secret**, kết hợp version identifiers và policy revisions. Cùng fingerprint chỉ có ý nghĩa khi thuật toán, normalization và phạm vi đầu vào giống nhau.
+
+Nếu các secret values thay nhưng fingerprint không tính secret values, đừng tuyên bố hai runtime “cấu hình giống hệt”. Nên phân biệt:
+
+- <code>declaredConfigRevision</code>: source refs của manifest/config.
+- <code>effectiveConfigRevision</code>: policy/default/binding đã resolve.
+- <code>observedConfigRevision</code>: trạng thái runtime thực xác nhận.
+- <code>secretVersionEvidence</code>: metadata được phép lưu, không chứa bí mật.
+
+## 12. DeploymentIntent liên kết artifact và cấu hình
+
+Một deployment release không nên chỉ nói “chạy image v1.4.2”. Nó cần ràng buộc **digest D**, **configuration revision P** và **environment E**.
+
+~~~yaml
+apiVersion: idp.example/v1
+kind: DeploymentIntent
+metadata:
+  id: booking-api-prod-deploy-42
+  tenant: org-rental
+  generation: 4
+spec:
+  componentRef: component:org-rental/booking-api
+  environmentRef: environment:org-rental/production
+  artifact:
+    artifactRecordRef: artifact:org-rental/booking-api-build-381
+    digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  configurationRevisionRef: config-revision:org-rental/booking-production-19
+  releaseRef: release:org-rental/booking-api-prod-42
+  rolloutProfileRef: rollout-profile:org-rental/production-http
+status:
+  phase: Progressing
+  observedGeneration: 3
+  observedArtifactDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  observedConfigRevisionRef: config-revision:org-rental/booking-production-18
+  conditions:
+    - type: DesiredRevisionApplied
+      status: "False"
+      reason: RolloutPending
+~~~
+
+Desired generation 4 muốn chạy D+P19; observed generation 3 vẫn ở B+P18. Hệ thống có thể đang phục vụ người dùng ổn định bằng bản cũ, nhưng **không được báo rollout mới đã Ready**.
+
+### 12.1. Truy vết cả source và cấu hình triển khai
+
+Từ record này, portal có thể dẫn tới:
+
+- ArtifactRecord → source commit C, build run và test evidence.
+- ConfigurationRevision → GitOps config commit G, policy revision và secret refs.
+- ReleaseRecord → approval, risk decision và evidence.
+- Observed CD/runtime → digest/config hiện tại, rollout health và timestamp.
+
+Đây là cơ sở cho câu hỏi “lỗi xảy ra sau deploy do code thay hay config thay?”.
+
+### 12.2. Một environment có thể có nhiều deployment revisions
+
+Giữ lịch sử desired/observed theo revision, không ghi đè chỉ còn bản cuối. Lịch sử giúp xác định lúc nào chuyển từ D1/P18 sang D2/P19, ai phê duyệt và phục hồi về đâu khi lỗi.
+
+## 13. Quy tắc release identity: không chỉ version của ứng dụng
+
+Một release có thể được hiểu là **quyết định dùng artifact**; một deployment revision là **artifact + configuration + runtime target**. Hai identity không nên gộp.
+
+### 13.1. Release manifest minh họa
+
+~~~yaml
+apiVersion: idp.example/v1
+kind: ReleaseManifest
+metadata:
+  id: booking-api-release-42
+spec:
+  componentRef: component:org-rental/booking-api
+  source:
+    repositoryRef: repository:org-rental/booking-api
+    commit: "2e7b4a8d9350b61e627d0f81b34cfa8d1a24e3cc"
+  build:
+    buildRunRef: build-run:org-rental/build-381
+    buildProfileRef: build-profile:go-http-v3
+  artifact:
+    artifactRef: artifact:org-rental/booking-api-build-381
+    digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  evidence:
+    testReportRefs:
+      - test-report:org-rental/booking-api-381
+    provenanceRef: provenance:org-rental/booking-api-381
+    signatureRef: signature:org-rental/booking-api-381
+  authorization:
+    targetEnvironmentClass: production
+    releasePolicyVersion: release-policy-v5
+    approvalRef: approval:org-rental/production-change-42
+status:
+  phase: Eligible
+  evaluatedAt: "2026-12-01T08:48:00Z"
+~~~
+
+Một release đủ điều kiện production **không tự động đã deploy**. Environment-specific config và observed status nằm ở deployment record.
+
+### 13.2. Khi nào đưa config vào release manifest?
+
+Nếu một thay đổi cần **phê duyệt cả artifact và config**, release/change record nên tham chiếu cụ thể tới configuration revision hoặc giới hạn version được phép. Khi đó deployment intent phải đúng phạm vi đã approved. Không lấy approval “D production-eligible” làm quyền triển khai D với bất kỳ config nguy hiểm nào.
+
+### 13.3. Một release có thể có nhiều lần deployment
+
+Cùng artifact D có thể được deploy staging, production region A, production region B ở những thời điểm khác nhau. Mỗi deployment có config, rollout và health riêng; điều đó không cần tạo thêm build/artifact khác.
+
+## 14. Luồng end-to-end tích hợp CI/CD hiện hữu
 
 ~~~mermaid
 sequenceDiagram
-    participant Dev as Developer
-    participant Git as Source Control
-    participant CI as CI Builder
-    participant Reg as Artifact Registry
-    participant IDP as IDP Release Service
-    participant CD as GitOps/Deployment Controller
-    participant Run as Runtime
-    Dev->>Git: Commit và pull request
-    Git->>CI: Trigger checks theo commit SHA
-    CI-->>Git: Review/check status
-    Git->>CI: Merge commit trigger release build
-    CI->>Reg: Publish artifact
-    Reg-->>CI: Artifact digest
-    CI->>IDP: Register digest, SBOM và provenance
-    IDP->>IDP: Verify policy và tạo release descriptor
-    IDP->>CD: Promote release với config revision
-    CD->>Run: Deploy artifact digest
-    Run-->>CD: Rollout và runtime status
-    CD->>IDP: Deployment result và observed digest
-    IDP-->>Dev: Release/deployment lineage
+    actor Dev as Developer
+    participant SRC as Source Repository
+    participant CI as Existing CI
+    participant REG as Artifact Registry
+    participant IDP as IDP Catalog/Release
+    participant GIT as GitOps Configuration
+    participant CD as CD Controller
+    participant RUN as Runtime
+    Dev->>SRC: Merge commit C
+    SRC->>CI: Native build trigger C
+    CI->>CI: Tests + build profile
+    CI->>REG: Publish artifact digest D
+    REG-->>CI: D confirmed
+    CI->>IDP: Build run + test reports + provenance D
+    IDP->>REG: Verify D and evidence
+    Dev->>IDP: Request release D for production
+    IDP->>IDP: Policy + approval + artifact trust
+    Dev->>GIT: Propose config revision P
+    GIT-->>IDP: Approved/merged revision G
+    IDP->>GIT: Record/verify desired deployment D + P
+    GIT->>CD: Desired manifest revision G
+    CD->>RUN: Apply D and P
+    RUN-->>CD: Observed digest/config + health
+    CD-->>IDP: Runtime observation
+    IDP-->>Dev: End-to-end linked delivery view
 ~~~
 
-## 20. Metrics cho software delivery traceability
+Sơ đồ là **minh họa**, không chỉ định thứ tự triển khai ở mọi tổ chức. Một số môi trường dùng CI-driven CD thay vì GitOps; IDP có thể chỉ quan sát native build nếu CI đã được SCM trigger. Trọng tâm là giữ **một nguồn có thẩm quyền thực thi cho từng hành động** và liên kết kết quả.
 
-Ngoài các chỉ số delivery truyền thống, IDP cần đo chất lượng và độ đầy đủ của chuỗi truy vết.
+### 14.1. Không tạo writer cạnh tranh
 
-| Chỉ số | Cách hiểu |
-|---|---|
-| Commit-to-artifact traceability | Tỷ lệ artifact có source repository và commit xác định |
-| Artifact provenance coverage | Tỷ lệ release artifact có provenance hợp lệ |
-| SBOM coverage | Tỷ lệ artifact được phát hành có SBOM |
-| Signed artifact ratio | Tỷ lệ artifact production có chữ ký được tin cậy |
-| Required check completeness | Tỷ lệ release có đủ evidence theo policy |
-| Digest deployment coverage | Tỷ lệ deployment dùng digest thay vì tag mutable |
-| Config revision coverage | Tỷ lệ deployment lưu config revision |
-| Runtime verification success | Tỷ lệ deployment xác nhận digest và health thực tế |
-| Promotion consistency | Tỷ lệ cùng artifact digest được promote qua các môi trường |
-| Release lead time | Thời gian từ commit được merge đến production |
-| Change failure rate | Tỷ lệ deployment dẫn đến rollback hoặc incident |
-| Mean time to restore | Thời gian khôi phục sau deployment failure |
+Nếu GitOps quản lý Deployment, IDP nên đề xuất thay đổi desired source rồi theo dõi reconciliation; không patch cùng image/config trực tiếp ở Kubernetes làm drift ngay sau đó.
 
-Các chỉ số cần phân tách theo service, team và môi trường. Coverage cao không tự động có nghĩa evidence chất lượng cao; cần kiểm tra cả signer trust, tool version, policy version và tính đầy đủ của subject linkage.
+### 14.2. Một điểm cần đặc biệt kiểm tra
 
-## 21. Những sai lầm thường gặp
+Khi GitOps PR merged, điều đó mới chứng minh **desired revision được cập nhật**, chưa chứng minh CD đã áp dụng. Observed runtime digest/config phải từ CD/runtime API, không suy ra từ Git.
 
-- **Chỉ gắn commit SHA vào image label:** không chứng minh commit đã được review hoặc artifact thực sự được build từ commit đó.
-- **Dùng tag mutable trong production:** tag có thể trỏ sang digest khác sau khi release.
-- **Build lại ở từng môi trường:** artifact production có thể khác artifact đã test ở staging.
-- **Gắn test result với branch thay vì commit:** branch di chuyển nên evidence có thể không khớp source thực tế.
-- **Chỉ lưu trạng thái pass/fail:** không biết tool version, policy version hoặc report cụ thể.
-- **Quét source nhưng không quét artifact:** image cuối có thể chứa package hoặc layer không được kiểm tra.
-- **SBOM không gắn digest:** không xác định được inventory thuộc artifact nào.
-- **Tin provenance do client tự khai báo:** metadata có thể bị giả mạo nếu không xác minh builder/signature.
-- **Dùng một credentials cho build và deploy:** pipeline bị xâm nhập có thể vừa tạo artifact vừa phát hành production.
-- **Không lưu config revision:** khó phân biệt lỗi do code hay cấu hình.
-- **Coi request deploy là deployment thành công:** runtime có thể chưa chạy digest mới.
-- **Rollback chỉ image mà quên config/schema:** phiên bản cũ có thể không tương thích với database hoặc runtime config.
-- **Xóa artifact cũ quá sớm:** mất khả năng rollback và điều tra.
-- **Catalog chỉ hiển thị link rời rạc:** không thể truy vấn lineage từ service tới commit và deployment.
+## 15. Định danh một deployment revision chính xác
 
-## 22. Checklist thiết kế chuỗi truy vết
+Một khóa deploy logic có thể dựa trên:
 
-Trước khi đưa một pipeline vào IDP, hãy xác nhận:
+~~~text
+(component ID, environment ID, rollout operation ID)
+    → desired artifact digest D
+    → desired config revision P
+    → desired GitOps revision G
+    → observed workload revision(s)
+    → observed digest(s) + effective config evidence
+~~~
 
-- [ ] Repository và service catalog có định danh liên kết ổn định.
-- [ ] Build checkout đúng commit SHA.
-- [ ] Pull request, reviewer và required checks được ghi nhận.
-- [ ] Mỗi pipeline run và build có ID riêng.
-- [ ] Artifact được nhận diện bằng digest bất biến.
-- [ ] Artifact registry có quyền push/pull và retention phù hợp.
-- [ ] Test result gắn với commit hoặc digest được kiểm tra.
-- [ ] SBOM được tạo và liên kết với artifact digest.
-- [ ] Provenance ghi source, builder, build inputs và output digest.
-- [ ] Chữ ký/attestation được xác minh theo signer identity tin cậy.
-- [ ] Release descriptor liên kết source, evidence, artifact và config revision.
-- [ ] Promotion dùng cùng digest qua các môi trường khi phù hợp.
-- [ ] Deployment config được review, version hóa và không chứa secret.
-- [ ] Deployment record lưu actor, approval, artifact digest và config revision.
-- [ ] Runtime verification xác nhận digest thực tế và health.
-- [ ] Rollback plan xét artifact, config và database migration.
-- [ ] Catalog hỗ trợ truy vấn lineage theo service, commit, digest và deployment.
-- [ ] Audit và retention đáp ứng yêu cầu điều tra, bảo mật và tuân thủ.
+Không dùng chỉ <code>deploymentName=booking-api</code> để xác định bản phát hành. Trong rolling update có thể cùng lúc có nhiều replica/ReplicaSet với digest khác nhau; một Boolean <code>Running</code> không cho biết rollout đã hoàn tất.
 
-## 23. Lộ trình triển khai trong IDP
+### 15.1. Quan sát khi rollout chưa kết thúc
 
-Đội nền tảng có thể triển khai theo từng giai đoạn:
+~~~yaml
+status:
+  phase: Progressing
+  observedGeneration: 4
+  observed:
+    targetDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    readyReplicas: 2
+    desiredReplicas: 3
+    activeRevisions:
+      - digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        replicas: 2
+      - digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        replicas: 1
+  conditions:
+    - type: RolloutComplete
+      status: "False"
+      reason: PreviousRevisionStillServing
+~~~
 
-1. **Chuẩn hóa định danh:** thống nhất service ID, repository ID, commit SHA, pipeline run ID, artifact digest, release ID và deployment ID.
-2. **Kết nối source control:** lấy pull request, reviewer, merge status và commit metadata.
-3. **Chuẩn hóa CI evidence:** yêu cầu pipeline publish check results có cấu trúc gắn với subject.
-4. **Chuẩn hóa artifact registry:** dùng digest bất biến, phân quyền và retention.
-5. **Bổ sung SBOM và provenance:** tạo evidence trong build pipeline và xác minh chữ ký.
-6. **Tạo release descriptor:** kết hợp source, checks, artifact, evidence và deployment config.
-7. **Tách promotion:** promote cùng artifact digest, kiểm soát config revision và approval theo môi trường.
-8. **Tích hợp GitOps:** liên kết config commit với release và deployment operation.
-9. **Runtime verification:** xác nhận digest thực tế, rollout health và deployment status.
-10. **Tích hợp service catalog:** hiển thị lineage và cho phép truy vấn từ service tới commit/artifact/deployment.
-11. **Đo lường và cải tiến:** theo dõi evidence coverage, promotion consistency, delivery lead time và change failure.
+**Cùng desiredGeneration** không chứng minh mọi replica đã cập nhật. Tùy contract, cần điều kiện replicas, traffic routing, health và timeout rõ ràng.
 
-Nên bắt đầu với một service có pipeline ổn định, triển khai đầy đủ chuỗi từ commit tới production rồi dùng nó làm mẫu. Sau khi contract và metadata ổn định, mở rộng integration cho các service khác và đưa policy gate vào các môi trường có mức rủi ro cao.
+### 15.2. Trạng thái config cần bằng chứng runtime
 
-## 24. Kết luận
+Để xác nhận P19 đã được áp dụng, controller có thể dùng rollout revision, deployment spec hash hoặc config version metadata từ một nguồn có thẩm quyền. Với dynamic feature flags hoặc secret rotation không restart workload, cần cơ chế khác. Không tự nhận P19 đã áp dụng chỉ vì P19 được lưu trong catalog.
 
-Liên kết commit, kết quả kiểm tra, artifact và cấu hình triển khai tạo ra một chuỗi truy vết giúp IDP biết phần mềm đến từ đâu, đã được kiểm tra như thế nào, artifact nào được phát hành và môi trường đang chạy cấu hình nào. Commit SHA, pipeline run ID, artifact digest, config revision, release ID và deployment ID cần được giữ riêng nhưng liên kết nhất quán.
+## 16. Desired, effective và observed trong software delivery
 
-Build once, promote many giúp giảm khác biệt artifact giữa các môi trường. SBOM, provenance, chữ ký và policy gate cung cấp bằng chứng về thành phần và nguồn gốc artifact. Release descriptor và deployment record kết nối evidence với cấu hình, approval và trạng thái runtime. Khi service catalog có thể truy vấn toàn bộ lineage, developer và đội vận hành có thể phát hành, điều tra và rollback với bằng chứng rõ ràng hơn.
+| Lớp | Nội dung | Ví dụ |
+| --- | --- | --- |
+| **Requested** | Caller muốn deploy artifact/config nào | Deploy D + P19 tới production |
+| **Admitted desired** | Đã kiểm tra quyền/schema và ghi yêu cầu | Deployment gen4 |
+| **Effective** | Chính sách resolve environment, rollout, quota, workload identity | D + P19 trên target platform hợp lệ |
+| **Last-applied** | CD/controller đã gửi những thay đổi gì | Revision G được apply |
+| **Observed** | Runtime thực xác nhận gì | D đang ở 2/3 replica, P19 trên revision mới |
+| **Ready/health** | Hợp đồng môi trường đã đạt chưa | RolloutComplete=False |
+| **Operation result** | Lần triển khai đã kết thúc ra sao | Rollout operation Running |
+
+Không dùng một trường <code>status=success</code> cho tất cả.
+
+### 16.1. Generation và effective revision
+
+Desired spec đổi thì generation có thể tăng. Nhưng policy/rollout class có thể thay mà user spec không đổi, tạo **effective revision** mới. Muốn kết luận đạt policy mới, cần quan sát đúng effective revision, không chỉ <code>observedGeneration==generation</code>.
+
+### 16.2. Khi observation chưa chắc chắn
+
+Nếu CD API timeout, không đủ chứng cứ kết luận digest nào đang chạy. Trả <code>Unknown/Stale</code> với <code>lastObservedAt</code> thay vì giữ green badge không nguồn. **Không biết** khác với **đã chứng minh không đạt**.
+
+## 17. Cấu hình runtime: không đưa secrets vào artifact hoặc evidence
+
+Artifact có thể tái sử dụng giữa staging và production nếu những phần thay theo môi trường được cấu hình ở runtime.
+
+### 17.1. Những gì nên là runtime configuration
+
+- Connection/resource references, không phải hardcoded provider host nếu có abstraction.
+- Feature flag profile và target rule references.
+- Database/queue binding references.
+- Replica, resource limits, timeouts theo class.
+- External route/domain và policy liên quan.
+- Workload identity.
+- Secret manager references và rotation policy.
+
+### 17.2. Những gì cần tránh
+
+- Bake production password/API keys vào container image.
+- Ghi plaintext secret vào GitOps commit, artifact label hoặc build provenance.
+- Cấp quyền secret production cho PR build chưa tin cậy.
+- Tính fingerprint bằng cách log mọi env var có giá trị nhạy cảm.
+- Dùng một plaintext secret chung cho nhiều environment/tenant.
+
+### 17.3. Secret rotation cũng là thay đổi có thể cần truy vết
+
+Một image D không đổi, config Git commit cũng không đổi nhưng secret version vừa rotate. Trên portal cần hiển thị điều phù hợp như **secret reference/version applied**, timestamp và trạng thái health, trong phạm vi quyền; không tiết lộ secret bytes.
+
+Một số hệ thống runtime cache secret trong process; đổi secret trong manager chưa chứng minh ứng dụng đã reload. Runbook phải biết cơ chế reload/restart của workload.
+
+## 18. Mối quan hệ giữa GitOps config và release
+
+Nếu dùng GitOps, source of truth cho **desired deployment** thường là repository cấu hình, không phải portal database.
+
+### 18.1. Hai commit khác nhau
+
+- **Application source commit C:** thay code của <code>booking-api</code>.
+- **Deployment config commit G:** thay image digest, replica, config/rollout ở environment.
+
+Cả hai phải được lưu; commit G không thay thế commit C. Khi production thay config P18→P19 mà image D giữ nguyên, **application commit vẫn C** nhưng deployment revision mới phải được ghi nhận.
+
+### 18.2. Ví dụ GitOps overlay minh họa
+
+~~~yaml
+# YAML vi du cho deployment config, khong phai mot Kubernetes resource hoan chinh
+componentRef: component:org-rental/booking-api
+environmentRef: environment:org-rental/production
+artifactRef: artifact:org-rental/booking-api-build-381
+artifactDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+configurationRevisionRef: config-revision:org-rental/booking-production-19
+rolloutProfileRef: rollout-profile:org-rental/production-http
+~~~
+
+Một GitOps controller hoặc render engine cụ thể sẽ chuyển manifest/overlay được phê duyệt thành native runtime resources. Không tự nhận snippet này chạy trực tiếp trên Kubernetes.
+
+### 18.3. Branch protection và approval phải còn hiệu lực
+
+IDP có thể tạo PR/commit ở đúng repository theo quyền, nhưng không bypass CODEOWNERS/required checks/environment approvals bằng token admin chỉ để giảm số click. Self-service là **đường chuẩn được kiểm soát**, không phải đường vòng bảo mật.
+
+## 19. Test evidence và deployment config: hai phạm vi chứng minh
+
+Một artifact D có thể đã qua unit tests và image smoke tests; tuy nhiên tính ổn định trên production còn phụ thuộc config P, dữ liệu và network.
+
+### 19.1. Bộ kiểm tra theo tầng
+
+| Giai đoạn | Subject | Tác dụng |
+| --- | --- | --- |
+| PR check | Source commit C | Lint, unit, static/contract checks |
+| Trusted build | Build run B | Compile/package + required suites |
+| Artifact verification | Digest D | Registry integrity, signature/provenance/SBOM |
+| Staging rollout | D + config S + environment E | Smoke/integration tests tại staging |
+| Production release gate | D + approval/policy | Có quyền dùng D tại production |
+| Production rollout | D + config P + environment E | Runtime readiness và canary |
+| Continuous monitoring | Observed deployment | SLO, dependency health, incidents |
+
+### 19.2. Đừng suy rằng staging test bao phủ production config
+
+Staging và production có thể khác replica, IAM, data volume và downstream endpoints. Staging test là bằng chứng hữu ích nhưng không khẳng định production P có mọi điều kiện giống hệt. Release policy nên chỉ rõ những khác biệt được chấp nhận và post-deploy checks cần thiết.
+
+### 19.3. Config-only change vẫn cần verification
+
+Đổi một feature flag, resource limit hoặc secret reference có thể ảnh hưởng lớn dù digest D không đổi. Tạo deployment/change record và test/policy tương ứng với **config revision**, không chỉ bỏ qua vì “không có commit code mới”.
+
+## 20. Release policy: quyết định dựa trên chuỗi evidence
+
+Một release gate có thể yêu cầu:
+
+1. Caller có quyền release component vào environment E.
+2. Artifact digest D tồn tại trong registry được chấp thuận.
+3. D có provenance từ trusted CI và source C hợp lệ.
+4. Bắt buộc test suites phù hợp profile đã Passed và subject liên kết đúng.
+5. SBOM/vulnerability/license/signature policy theo class đã được đánh giá.
+6. Configuration revision P tồn tại, hợp lệ, không chứa plaintext secrets.
+7. P đáp ứng environment policy: workload identity, network, data residency, quota.
+8. Approval/change window hợp lệ nếu production yêu cầu.
+9. Không có security revocation/quarantine đang ngăn D.
+10. CD target có capability pull D và áp dụng P theo policy.
+
+### 20.1. Policy decision minh họa
+
+~~~json
+{
+  "releaseRequestId": "release-request-42",
+  "componentRef": "component:org-rental/booking-api",
+  "environmentRef": "environment:org-rental/production",
+  "artifactDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "configurationRevisionRef": "config-revision:org-rental/booking-production-19",
+  "decision": "Allowed",
+  "policyVersion": "release-policy-v5",
+  "evaluatedEvidence": [
+    "test-report:org-rental/booking-api-381",
+    "provenance:org-rental/booking-api-381",
+    "signature:org-rental/booking-api-381"
+  ],
+  "approvalRef": "approval:org-rental/production-change-42"
+}
+~~~
+
+Chỉ là representation giả định. Giá trị <code>decision</code> phải do policy authority ghi, không phải client tự gửi.
+
+### 20.2. Khi evidence thiếu
+
+Nếu không tìm thấy test report phù hợp D, release service không nên mặc định “CI run xanh tức là đủ”. Trả <code>Blocked</code> hoặc <code>Unknown</code> phù hợp, nêu missing evidence và next action.
+
+### 20.3. Policy có thể thay sau khi release
+
+Artifact đã từng được chấp thuận có thể không còn đạt sau phát hiện vulnerability hoặc signer revocation. Nên lưu policy version quyết định cũ để audit và có cơ chế reevaluation cho deployment mới/đang chạy, với incident workflow phù hợp.
+
+## 21. Hợp đồng API truy vết theo hai chiều
+
+IDP có thể cung cấp API/portal truy vấn lineage mà không thay thế hệ CI/CD/registry/CD làm executor.
+
+### 21.1. Một số endpoint minh họa
+
+~~~http
+GET /api/v1/components/{componentId}/delivery-history
+GET /api/v1/build-runs/{buildRunId}
+GET /api/v1/artifacts/{artifactRecordId}/lineage
+GET /api/v1/artifacts/by-digest/{digest}
+GET /api/v1/deployments/{deploymentId}/revision
+GET /api/v1/environments/{environmentId}/running-artifacts
+POST /api/v1/releases:validate
+POST /api/v1/deployments
+GET /api/v1/operations/{operationId}
+~~~
+
+Endpoint chỉ minh họa mô hình IDP. Các giá trị path có thể cần encode/resolve thay vì đưa thẳng digest chứa dấu hai chấm vào URL, tùy thiết kế API.
+
+### 21.2. Query: “Production đang chạy cái gì?”
+
+~~~http
+GET /api/v1/deployments/booking-api-production/revision HTTP/1.1
+Authorization: Bearer <access-token>
+~~~
+
+~~~json
+{
+  "deploymentId": "booking-api-production",
+  "componentRef": "component:org-rental/booking-api",
+  "environmentRef": "environment:org-rental/production",
+  "desired": {
+    "artifactDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "configurationRevisionRef": "config-revision:org-rental/booking-production-19",
+    "generation": 4
+  },
+  "observed": {
+    "artifactDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "configurationRevisionRef": "config-revision:org-rental/booking-production-19",
+    "generation": 4,
+    "readyReplicas": 3,
+    "desiredReplicas": 3,
+    "observedAt": "2026-12-01T09:16:00Z"
+  },
+  "lineage": {
+    "sourceCommit": "2e7b4a8d9350b61e627d0f81b34cfa8d1a24e3cc",
+    "buildRunRef": "build-run:org-rental/build-381",
+    "artifactRef": "artifact:org-rental/booking-api-build-381",
+    "releaseRef": "release:org-rental/booking-api-prod-42",
+    "testReportRefs": ["test-report:org-rental/booking-api-381"]
+  },
+  "conditions": [
+    {"type": "DesiredRevisionApplied", "status": "True"},
+    {"type": "RolloutReady", "status": "True"}
+  ]
+}
+~~~
+
+Đây là ví dụ khi đủ bằng chứng. Trong thực tế, nếu không thể xác minh observed config revision, **không** được điền bằng desired revision để response trông đẹp.
+
+### 21.3. Query ngược: một digest đang ở đâu?
+
+API có thể liệt kê các deployment/environment hiện dùng D và bản ghi lịch sử tương ứng, nhưng phải tuân thủ tenant/data visibility. Biết digest không tự cấp quyền xem production config hoặc bí mật của team khác.
+
+## 22. Self-service API ghi yêu cầu, không cho giả evidence
+
+Một deployment request có thể:
+
+~~~http
+POST /api/v1/deployments HTTP/1.1
+Content-Type: application/json
+Idempotency-Key: booking-prod-deploy-42
+Authorization: Bearer <access-token>
+
+{
+  "componentRef": "component:org-rental/booking-api",
+  "environmentRef": "environment:org-rental/production",
+  "artifactRef": "artifact:org-rental/booking-api-build-381",
+  "configurationRevisionRef": "config-revision:org-rental/booking-production-19",
+  "rolloutProfileRef": "rollout-profile:org-rental/production-http"
+}
+~~~
+
+~~~http
+HTTP/1.1 202 Accepted
+Content-Type: application/json
+Location: /api/v1/operations/op-deploy-42
+
+{
+  "operationId": "op-deploy-42",
+  "deploymentId": "booking-api-production",
+  "phase": "Accepted",
+  "links": {
+    "operation": "/api/v1/operations/op-deploy-42"
+  }
+}
+~~~
+
+**HTTP 202 không chứng minh rollout đã xảy ra.** API phải kiểm tra quyền, resolve refs và policy; workflow gửi intent vào CI/CD/GitOps theo authority đã chọn; controller quan sát lại runtime.
+
+### 22.1. Những field không được client tự đặt
+
+- <code>testsPassed</code>.
+- <code>artifactVerified</code>.
+- <code>provenanceTrusted</code>.
+- <code>observedGeneration</code>.
+- <code>runtimeReady</code>.
+- <code>approvalGranted</code>.
+- <code>deploymentSucceeded</code>.
+
+Đây là những kết luận của nguồn có thẩm quyền, không phải thông tin đầu vào self-service.
+
+### 22.2. Phòng chống sửa đích giữa kiểm tra và sử dụng
+
+Một release service có thể kiểm tra tag trỏ D nhưng runtime sau đó pull tag đã chuyển sang D2. Nên giữ digest đã resolve và dùng digest trong deployment. Nếu config ref là alias mutable, phải pin revision/ETag hoặc dùng optimistic concurrency để tránh người khác đổi config sau approval.
+
+## 23. Truy vết theo event nhưng không phụ thuộc hoàn toàn vào event
+
+CI, registry và CD có thể gửi webhook/status events. Event hữu ích cho cập nhật nhanh nhưng có thể **mất, trùng hoặc đến lệch thứ tự**.
+
+### 23.1. Event envelope minh họa
+
+~~~json
+{
+  "eventId": "event-delivery-381",
+  "eventType": "ArtifactPublished",
+  "sourceSystem": "enterprise-ci",
+  "occurredAt": "2026-12-01T08:17:00Z",
+  "operationId": "op-build-381",
+  "nativeRunId": "ci-8742",
+  "componentRef": "component:org-rental/booking-api",
+  "artifactDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "evidenceRefs": [
+    "provenance:org-rental/booking-api-381"
+  ]
+}
+~~~
+
+Sự kiện phải được **xác thực sender**, đối chiếu tenant/component mapping, kiểm tra event id/replay và giới hạn payload. Không nhận một event không tin cậy tự gán <code>ProductionReady=True</code> cho environment.
+
+### 23.2. Idempotent ingestion
+
+- Cùng <code>eventId</code> đến nhiều lần không tạo thêm artifact record.
+- Event cũ không ghi đè observed generation mới.
+- Nếu <code>BuildSucceeded</code> đến trước <code>BuildRunning</code>, không chuyển terminal về Running.
+- Khi event không chứa đủ evidence, adapter truy hệ thống nguồn thay vì tự suy diễn.
+- Reconciliation định kỳ đối soát CI runs, registry digests, GitOps desired và CD observed.
+
+### 23.3. Last observed và freshness
+
+Catalog projection phải ghi <code>sourceSystem</code>, <code>lastObservedAt</code> và condition stale/unknown nếu cần. Một deployment “green” trên trang portal nhưng không đọc được CD suốt nhiều giờ không thể được mô tả là realtime.
+
+## 24. Lineage graph và service catalog
+
+Service catalog là nơi developer biết component thuộc ai, nằm trong system nào và được phát hành qua pipeline nào.
+
+~~~mermaid
+erDiagram
+    SYSTEM ||--o{ SERVICE : contains
+    TEAM ||--o{ SERVICE : owns
+    SERVICE ||--o{ COMPONENT : contains
+    COMPONENT ||--o{ SOURCE_REVISION : built_from
+    SOURCE_REVISION ||--o{ BUILD_RUN : triggers
+    BUILD_RUN ||--o{ TEST_REPORT : reports
+    BUILD_RUN ||--o{ ARTIFACT_RECORD : produces
+    ARTIFACT_RECORD ||--o{ RELEASE_RECORD : authorized_by
+    RELEASE_RECORD ||--o{ DEPLOYMENT_INTENT : used_by
+    CONFIG_REVISION ||--o{ DEPLOYMENT_INTENT : configures
+    ENVIRONMENT ||--o{ DEPLOYMENT_INTENT : hosts
+    DEPLOYMENT_INTENT ||--o{ RUNTIME_OBSERVATION : observed_as
+~~~
+
+### 24.1. Stable IDs và ref integrity
+
+Catalog nên dùng canonical IDs cho component, repo, team, environment, artifact và deployment. URL hoặc display name có thể đổi; không dùng tên email cá nhân làm ID ownership.
+
+Nếu một ref không resolve được, không tự tạo owner hoặc chuyển component sang team platform để tiếp tục deploy. Trả lỗi rõ <code>REFERENCE_NOT_RESOLVED</code> hoặc workflow review.
+
+### 24.2. Chủ sở hữu từng edge
+
+| Quan hệ | Nguồn đề xuất |
+| --- | --- |
+| Component → repository | Catalog/repository integration được kiểm chứng |
+| Repository → source commit | Source provider |
+| Commit → BuildRun | CI provider/trigger records |
+| BuildRun → tests | Trusted test runner/evidence store |
+| BuildRun → artifact | CI + registry verification |
+| Artifact → release approval | Release policy authority |
+| Deployment → config revision | GitOps/deployment controller |
+| Deployment → observed digest | Runtime/CD observer |
+
+Khi edge bị stale hoặc contradictory, cần hiển thị trạng thái chẩn đoán; không ghi đè nguồn gốc bằng link do người dùng tự khai không được kiểm chứng.
+
+## 25. Versioning của schema, policy và cấu hình
+
+Có nhiều từ “version” nhưng không cùng nghĩa:
+
+| Version | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| Source commit | Trạng thái mã nguồn ứng dụng | Commit C |
+| Build profile version | Toolchain/test/build workflow contract | go-http-v3 |
+| Artifact digest | Bytes của image/package object | D |
+| API schema version | Cấu trúc request/response IDP | idp.example/v1 |
+| Resource generation | Revision của desired spec | generation 4 |
+| Configuration revision | Nguồn cấu hình được chốt | P19 |
+| GitOps commit | Revision desired deployment repository | G |
+| Policy revision | Guardrails đã dùng để đánh giá | release-policy-v5 |
+| Runtime revision | Bản được CD/runtime quan sát | ReplicaSet/rollout revision |
+| Secret version reference | Phiên bản bí mật theo nguồn có thẩm quyền | Secret version ID, nếu được tiết lộ an toàn |
+
+Không dùng một trường <code>version: 4</code> để đại diện tất cả.
+
+### 25.1. Schema tiến hóa không được làm đứt lineage
+
+Khi <code>BuildRun</code> schema v1 đổi sang v2, canonical run ID và artifact edges phải giữ nguyên nếu vẫn là cùng đối tượng. Converter không được tự đổi sourceCommit hoặc bỏ testReportRefs có ý nghĩa. Nếu v2 không biểu diễn được field v1, phải có migration path hoặc lỗi lossless conversion rõ.
+
+### 25.2. Policy thay nhưng artifact không đổi
+
+Một artifact D có thể từng release-eligible theo policy v4, nhưng policy v5 yêu cầu attestation mới. Cần reevaluate eligibility hoặc grandfathering theo quyết định được công bố; không tự thay đổi lịch sử quyết định cũ. Chuỗi phải giữ **quyết định với policy version tại thời điểm đó**.
+
+## 26. Phân quyền và bảo vệ thông tin truy vết
+
+Lineage là dữ liệu hữu ích nhưng có thể tiết lộ repository, package, environment, topology, secret references và thông tin release chưa công bố.
+
+### 26.1. Quyền theo hành động
+
+| Hành động | Quyền cần xem xét |
+| --- | --- |
+| Xem source commit/build của service | Component/team scope |
+| Xem test reports/logs | Artifact/build owner, secret redaction |
+| Xem artifact metadata/digest | Repository visibility |
+| Pull artifact bytes | Registry read entitlement riêng |
+| Xem production deployment/config | Environment authorization |
+| Xem secret reference metadata | Theo sensitivity; không mặc định public |
+| Request release/deploy | Release/deployment permission |
+| Approve change | Policy authority |
+| Sửa lineage/attestation/status | Chỉ nguồn có thẩm quyền |
+
+### 26.2. Không suy quyền từ việc biết digest
+
+Digest có thể được chia sẻ rộng nhưng việc **tải bytes** vẫn cần registry authorization; xem metadata và xem production configuration có thể là hai quyền khác nhau. Một API lineage không nên trả thông tin sensitive của tenant khác chỉ vì caller đoán được artifact hash.
+
+### 26.3. Không biến thông tin nhạy cảm thành fingerprint có thể đảo ngược
+
+Hash trên một tập bí mật có entropy thấp (chẳng hạn Boolean flag nhạy cảm hoặc một tập token ngắn) có thể để lộ thông tin qua thử đoán. Chỉ lưu metadata và fingerprint khi có lý do và đánh giá bảo mật; không coi “đã hash” là đủ để public mọi config.
+
+## 27. Rollback: về code, artifact hay cấu hình?
+
+Khi production gặp lỗi sau deploy, cần biết **điều gì đã thay đổi**.
+
+| Trường hợp | Hành động khởi đầu | Điều phải kiểm tra |
+| --- | --- | --- |
+| Chỉ đổi image D1→D2 | Re-deploy digest D1 nếu policy cho phép | DB/schema compatibility, feature flags |
+| Chỉ đổi config P18→P19 | Restore approved config revision P18 | Secrets/permissions/rollout behavior |
+| Đổi cả image và config | Chọn cặp D1+P18 đã biết tốt | Tính tương thích của cặp |
+| Đổi secret version | Rotate/restore theo secret lifecycle policy | Credential validity và security incident |
+| Provider/network policy đổi | Platform replan/reconcile theo policy | Không tùy tiện nới security controls |
+| Data migration đã thực hiện | Có thể không rollback ứng dụng đơn giản | Dữ liệu, backward compatibility, restore plan |
+
+### 27.1. Known-good deployment phải là một bộ dữ liệu
+
+Một “known-good” có thể cần:
+
+~~~text
+Component: booking-api
+Environment: production
+Artifact digest: D1
+Configuration revision: P18
+Release policy/approval: R40
+Observed runtime revision: O40
+Health evidence: H40 (với timestamp, phạm vi)
+~~~
+
+Chỉ biết commit C1 không đủ nếu config thay hoặc database đã migrate.
+
+### 27.2. Rollback là một operation mới
+
+Đừng sửa lịch sử DeploymentIntent cũ như chưa từng có release lỗi. Tạo operation mới đưa desired về một artifact/config được phép và ghi actor, reason, approval, observed result. Kiểm tra policy hiện hành và compatibility, đặc biệt với database schema.
+
+### 27.3. Hotfix
+
+Hotfix có thể tạo commit C-hotfix, build B-hotfix, artifact D-hotfix, evidence và release decision mới. Không lấy artifact D-cũ đổi tag thành “hotfix” nếu bytes không đổi và source không tương ứng. Đường khẩn cấp có thể rút ngắn approval trong giới hạn policy, nhưng không giả mạo provenance.
+
+## 28. Incident response: từ một lỗi tìm lại toàn bộ thay đổi
+
+**Tình huống:** production bắt đầu tăng lỗi HTTP sau khi có deployment mới. Portal cho biết image digest không đổi so với bản trước, nhưng config revision vừa tăng.
+
+### 28.1. Các bước chẩn đoán
+
+1. Xác định component, environment và thời điểm incident.
+2. Đọc **observed digest/config revision**, không chỉ desired.
+3. So sánh với known-good deployment gần nhất.
+4. Truy release/generation/operation, GitOps commit và người phê duyệt.
+5. Nếu digest đổi, truy artifact → BuildRun → source commit/test/provenance.
+6. Nếu config đổi, truy config revision → changed fields/policy/secret refs.
+7. Kiểm tra sự khác biệt giữa desired/effective/observed và điều kiện Ready.
+8. Truy dependency/service bindings, rollout/canary traffic và SLO.
+9. Chọn rollback/mitigation theo loại thay đổi, không dựa vào phỏng đoán.
+10. Ghi audit, runbook update và các kiểm thử còn thiếu.
+
+### 28.2. Một bảng phân biệt nhanh
+
+| Dấu hiệu | Giả thuyết cần kiểm tra | Bằng chứng |
+| --- | --- | --- |
+| D không đổi, P đổi | Config-only regression | GitOps config diff + observed config |
+| D đổi, P không đổi | Code/artifact regression | Commit diff + test/provenance |
+| D, P không đổi, runtime lỗi | Infra/dependency/data change | Runtime/observability và dependency history |
+| Desired D mới, observed D cũ | Rollout chưa hội tụ | CD status/conditions |
+| Registry digest không tìm thấy | GC, replication, quyền hoặc reference sai | Registry authoritative query |
+| Test report trỏ commit khác | Evidence mismatch | Report subject và BuildRun |
+| Build pass, production lỗi ngay | Environment config hoặc gaps trong test | Staging/prod differences |
+| Policy revision mới | Guardrail/default thay đổi | Effective revision và policy audit |
+
+### 28.3. Root cause không mặc định nằm ở commit gần nhất
+
+Một sự cố có thể do config, data, external API, IAM hoặc secret rotation; lineage giúp xác định **chính xác cái gì đổi**, nhưng không tự chứng minh causality. Cần telemetry, thí nghiệm và điều tra có kiểm soát.
+
+## 29. Lỗi thường gặp khi xây chuỗi liên kết
+
+| Anti-pattern | Hậu quả | Cách cải thiện |
+| --- | --- | --- |
+| Chỉ hiển thị image tag | Tag mutable, không biết bytes | Pin/record digest |
+| Đồng nhất commit với artifact | Không thấy toolchain/build inputs | BuildRun + provenance |
+| Coi pipeline green là artifact Verified | Registry/evidence có thể thiếu | Verify subject digest |
+| Không ghi test subject | Gắn report sai build/artifact | Subject type + ID |
+| Chạy test trên source rồi nói đã test image | Overclaim evidence | Ghi chính xác phạm vi test |
+| Rebuild lại cho production | Artifact khác staging | Build once, promote digest |
+| Đưa environment config vào image | Mất reuse, lộ secrets | Runtime config references |
+| Log plaintext secrets vào lineage | Rò rỉ thông tin | Ref/version metadata, RBAC/redaction |
+| Không ghi GitOps config commit | Không debug config-only releases | ConfigurationRevision |
+| Đồng nhất GitOps Merged với Running | False green | Observed runtime status |
+| Không lưu old/new config revision | Khó rollback | Immutable revision history |
+| Không xử lý multiple active replicas | Báo Ready khi rollout chưa xong | Per-revision/rollout conditions |
+| Không có source timestamp/freshness | Stale dashboard | lastObservedAt + Unknown |
+| Webhook tự khai status Ready | Event spoofing/false green | Verify source and reconcile |
+| Event đến trễ ghi đè trạng thái | Đảo ngược phase | Generation/sequence guards |
+| Dùng một trường version cho mọi thứ | Nhầm schema/engine/config/release | ID/version riêng theo lớp |
+| Lưu lineage edges do caller tự nhập | Có thể giả provenance | Trusted ingestion/authz |
+| Không đo coverage | Không biết bao nhiêu release thiếu chứng cứ | Traceability metrics |
+| Rollback theo tag cũ | Tag đổi và không biết config | Known-good digest+config |
+| Chỉ kiểm tra artifact, bỏ config policy | Deploy một cấu hình nguy hiểm | Release checks cả D+P |
+| Không giữ audit sau xóa artifact | Điều tra incident khó | Retention/tombstones/forensics |
+| Mọi user thấy production config | Lộ topology/secret refs | Scoped disclosure |
+| Buộc developer mở 6 công cụ | Ma sát dù dữ liệu có đầy đủ | Portal federated trace view |
+
+## 30. Bộ contract tests và các tính chất cần giữ
+
+| Test | Kết quả mong đợi |
+| --- | --- |
+| Một commit tạo hai BuildRuns | Có hai run IDs và output/evidence riêng |
+| Image tag đổi trỏ digest mới | Deployment cũ vẫn lưu digest đã resolve |
+| CI report trỏ source C1, artifact từ C2 | Không dùng report làm evidence cho release D2 |
+| Artifact digest không còn trong registry | Catalog condition Missing/Unknown, không báo Verified |
+| Provenance signer không nằm trust policy | Release blocked |
+| SBOM subject digest sai | Evidence invalid, không pass gate |
+| CI event hoàn tất tới trễ | Không ghi đè terminal state mới bằng trạng thái cũ |
+| Webhook bị lặp | Không nhân đôi build/artifact records |
+| GitOps PR merged, CD chưa sync | Desired updated, observed pending |
+| Rollout 2/3 replicas dùng D mới | Chưa kết luận hoàn tất nếu contract cần 3/3 |
+| D giống nhau, config khác | Lineage phân biệt hai deployment |
+| Config commit giữ nguyên nhưng secret rotate | Có bằng chứng/version về runtime change theo policy |
+| User tự gửi <code>testsPassed=true</code> | API từ chối/không dùng field đó |
+| Caller không có quyền prod đọc config | API lọc/từ chối theo RBAC/ABAC |
+| GitOps và IDP cùng muốn patch runtime | Không tạo hai writers |
+| Artifact đã quarantine | Promotion/deployment mới bị chặn theo policy |
+| Rollback D1/P18 khi DB schema không tương thích | Có guard hoặc approval workflow |
+| Provider runtime API unavailable | Observed Unknown/Stale, không false green |
+| Deployment generation 5, observed generation 4 | Không đánh dấu target gen5 Ready |
+| Policy đổi nhưng desired không đổi | Theo effective revision, không chỉ generation |
+| Multi-arch image thiếu evidence arm64 | Không tuyên bố toàn bộ release profile được kiểm chứng |
+| Artifact đang chạy bị yêu cầu GC | Chặn theo deployment reference |
+| Một tenant đoán digest của tenant khác | Không tự đọc metadata/config vượt quyền |
+| Read lineage từ deployment về commit | Cạnh đủ, nguồn/timestamp rõ |
+
+### 30.1. Những property quan trọng
+
+- **Identity preservation:** canonical component/artifact IDs không tự đổi khi schema/project đổi tên.
+- **Subject consistency:** report/provenance luôn trỏ đúng source/build/artifact.
+- **No silent evidence downgrade:** thiếu required evidence không trở thành Passed.
+- **Digest immutability:** deployment dùng content identity đã chấp thuận.
+- **Config revision fidelity:** desired/effective/observed được theo dõi riêng.
+- **Authorization isolation:** viewer chỉ thấy phạm vi được phép.
+- **Idempotency:** event/API retry không tạo duplicate links hoặc deployment intent.
+- **Audit completeness:** actor, action, time, policy revision và result của các quyết định quan trọng.
+- **Freshness:** source/time cho observation và cảnh báo stale.
+- **No false Ready:** green chỉ khi revision/conditions hiện hành đã hội tụ.
+
+### 30.2. End-to-end trace test
+
+Tạo component từ template, build protected commit C, kiểm chứng test evidence và digest D, chọn config P, xin release/approval, cập nhật desired GitOps, quan sát CD rollout và truy từ runtime về toàn bộ C/B/D/P. Kiểm tra cả **đường ngược**: truy từ D ra environment nào đang chạy và retention có bảo vệ D không.
+
+## 31. Tổ chức API và storage: giữ quan hệ có thể tìm kiếm
+
+Một IDP có thể liên kết dữ liệu từ nguồn ngoài bằng adapter thay vì nhân bản tất cả.
+
+### 31.1. Chọn hệ thống lưu trữ nào?
+
+| Dữ liệu | Nguồn gốc | Catalog có thể lưu |
+| --- | --- | --- |
+| Source commit, branch protection | Source provider | ID + ref + verified timestamp |
+| CI run và step logs | CI engine | Native run ID, phase projection, deep link |
+| Test report bytes | CI/evidence store | Report refs, subject, verification state |
+| Artifact bytes/digest | Registry | Digest, repository ref, verification result |
+| Provenance/signature | Trusted attestation store/registry | Evidence refs, issuer/trust policy result |
+| GitOps desired config | Git repository | Commit ID, path, config revision mapping |
+| Runtime observation | CD/controller/runtime | Observed digest/config/health/time |
+| Ownership | Directory/catalog governance | Stable Team ID và support route |
+| Release policy decision | Policy/approval service | Decision ID, policy version, scope |
+
+Đừng xem catalog projection là nguồn duy nhất cho mọi thứ nếu dữ liệu thực nằm ngoài. Adapter cần **revalidate hoặc reconcile** khi thông tin quan trọng thay đổi.
+
+### 31.2. Referential integrity trong hệ phân tán
+
+Một BuildRun có thể hoàn tất trước khi webhook đưa ArtifactRecord đến catalog. Không nên tạo trạng thái giả “artifact không tồn tại” vĩnh viễn; có thể ghi <code>AwaitingArtifactEvidence</code> và đối soát. Ngược lại, nếu resource ref bị xóa, cần tombstone/audit để còn truy vết release lịch sử.
+
+### 31.3. Pagination và queries có quyền
+
+Query “mọi deployment dùng digest D” có thể trả nhiều trang và đụng nhiều tenant; API cần pagination, lọc scope và giới hạn kết quả. Không trả danh sách toàn bộ môi trường production cho bất kỳ ai biết hash.
+
+## 32. API và UI hỗ trợ developer: giải thích thay vì chỉ vẽ graph
+
+Một trang “Delivery Journey” có thể hiển thị:
+
+~~~text
+Component: booking-api                 Owner: team-rentals
+Source commit: C                       Verified protected branch
+Build: build-381                       Succeeded / trusted profile
+Tests: unit + contract                 Passed (subject build-381)
+Artifact: digest D                     Registry object Verified
+Provenance: trusted builder            Verified for digest D
+Staging: D + config S18                Ready at 08:50
+Production desired: D + config P19      generation 4
+Production observed: D + config P18     Updating / config pending
+Approval: release-42                   Approved for D + P19
+Next action: view CD reconciliation
+~~~
+
+Điểm quan trọng là mô tả *có điều kiện*: source tests gắn B không nên được dán nhãn “image smoke-tested” nếu chưa có bằng chứng. Desired config P19 khác observed P18 cần hiển thị nổi bật.
+
+### 32.1. Các câu hỏi developer cần trả lời nhanh
+
+1. Build nào tạo image đang deploy?
+2. Vì sao image đủ/chưa đủ điều kiện production?
+3. Config source commit nào đang được yêu cầu?
+4. Replica nào chưa cập nhật?
+5. Lỗi đến từ CI, registry, policy, CD hay runtime?
+6. Bản known-good gần nhất có artifact/config nào?
+7. Ai có quyền release và ai hỗ trợ khi lỗi?
+8. Có thể xem logs/evidence ở đâu mà không cần tự dò nhiều dashboard?
+
+### 32.2. Không biến UI thành kho bí mật
+
+Trang delivery có thể hiển thị tên logical secret ref hoặc version metadata được phép, nhưng không nên có nút “Show raw production secret” chỉ vì user là owner service. Quyền cần do policy/secret manager kiểm soát độc lập.
+
+## 33. Đo traceability và trải nghiệm phân phối phần mềm
+
+| Chỉ số | Cách đo tham khảo | Giá trị |
+| --- | --- | --- |
+| **End-to-end trace coverage** | % production deployments truy ngược được source/build/artifact/config | Độ hoàn chỉnh lineage |
+| **Verified artifact coverage** | % deployments dùng digest có provenance/evidence đạt policy | Supply-chain assurance |
+| **Test subject linkage rate** | % release với report subject không nhập nhằng | Chất lượng bằng chứng |
+| **Config revision coverage** | % runtime có desired/observed config revision xác định | Khả năng debug config |
+| **Lineage query latency** | Thời gian trả câu hỏi “what is running?” | UX và federation reliability |
+| **Stale projection rate** | % trạng thái quá ngưỡng freshness | Độ tin cậy portal |
+| **False Ready incidents** | Số lần portal nói Ready sai revision | Độ đúng kết luận |
+| **Time to identify change** | Từ phát hiện sự cố tới xác định D/P thay đổi | Hiệu quả incident response |
+| **Time to verified artifact** | Từ build request tới D có evidence hợp lệ | Tốc độ delivery |
+| **Time to deployment Ready** | Từ approved intent tới revision Ready | Hiệu quả CD |
+| **Rollback success/latency** | Khôi phục known-good D+P trong phạm vi policy | Recovery readiness |
+| **Manual correlation steps** | Số lần phải mở công cụ/nhập IDs thủ công | Ma sát developer |
+| **Support tickets per 100 releases** | Số lần cần nhờ platform | Chất lượng self-service |
+| **Developer satisfaction** | Phản hồi sau release/debug | Giá trị sản phẩm |
+
+### 33.1. Phân nhóm metric
+
+Phân theo build profile, environment, service criticality, CI/CD backend và loại thay đổi (code-only, config-only, both). Không so time-to-Ready production có approval với staging sandbox thiếu bối cảnh.
+
+### 33.2. Chỉ số không được tạo động cơ sai
+
+Coverage 100% nhưng mọi test report chỉ trỏ “service booking” vẫn chưa chứng minh đúng artifact. Định nghĩa metric cần **tính hợp lệ của subject, freshness, source authority**, không chỉ có một link bất kỳ.
+
+## 34. Tình huống thực hành: cập nhật code và config của booking-api
+
+**Bối cảnh:** <code>booking-api</code> thuộc <code>team-rentals</code>. CI dùng pipeline chuẩn, registry lưu OCI image, GitOps quản lý production deployment. Một thay đổi code C2 được build thành D2 sau khi chạy unit và contract tests. Đồng thời, đội vận hành muốn đổi runtime timeout từ giá trị ở config P18 sang P19. Production hiện chạy D1+P18; staging đã thử D2 với config S19.
+
+### 34.1. Dữ liệu đề bài
+
+| Đối tượng | ID ví dụ | Trạng thái |
+| --- | --- | --- |
+| Source | C2 | Đã merge protected branch |
+| BuildRun | B2 | Succeeded |
+| Test report | T2 | Unit/contract Passed, subject B2 |
+| Artifact | D2 | Registry digest Verified |
+| Provenance | V2 | Trusted builder, subject D2 |
+| Release | R2 | Production eligible, approval ghi D2+P19 |
+| Config revision | P19 | GitOps PR approved/merged |
+| Desired deployment | gen4 | D2+P19 |
+| Observed deployment | gen3 | D1+P18, 3/3 ready |
+| CD operation | O4 | Progressing |
+
+### 34.2. Nhiệm vụ A — Mô hình lineage
+
+1. Vẽ graph từ Source C2 → Build B2 → Test T2/Provenance V2 → Artifact D2 → Release R2 → Deployment gen4.
+2. Nối config P19 và GitOps commit vào deployment gen4.
+3. Chỉ định source of truth của từng node/edge.
+4. Phân biệt stable component ID, BuildRun ID, artifact digest và deployment generation.
+5. Thiết kế truy vấn ngược: “D2 đang được dùng ở những environment nào?” với authorization.
+6. Giải thích tại sao test T2 subject B2 không tự chứng minh integration test đã chạy trên D2 ở production.
+
+### 34.3. Nhiệm vụ B — Conditions và hiện trạng
+
+1. Viết trạng thái portal cho production khi desired D2+P19 nhưng observed D1+P18.
+2. Định nghĩa <code>DesiredRevisionApplied</code>, <code>ArtifactVerified</code>, <code>ConfigApplied</code> và <code>RolloutReady</code>.
+3. Xử lý nếu CD webhook nói success nhưng runtime vẫn có 1 replica chạy D1.
+4. Nếu một event cũ của gen3 tới sau event gen4, ngăn status rollback thế nào?
+5. Nếu GitOps API không truy được, nên trả Unknown hay False, và vì sao?
+6. Nếu secret rotate mà config Git commit không đổi, lineage cần ghi thêm chứng cứ gì?
+
+### 34.4. Nhiệm vụ C — Chính sách và rollback
+
+1. Thiết kế release gate cho D2+P19, bao gồm artifact, provenance, test subject, config policy và approval.
+2. Viết response khi T2 gắn sai source commit.
+3. Nêu cơ chế ngăn deploy bằng mutable tag sau khi policy chấp thuận digest.
+4. Giả sử production gặp lỗi sau rollout, hãy nêu cách phân biệt code regression với config regression.
+5. Đề xuất rollback về D1+P18 và các kiểm tra dữ liệu/schema/secret/permission.
+6. Viết ba kiểm thử âm tính cho authorization và tampered lineage.
+
+### 34.5. Nhiệm vụ D — Đo lường
+
+Chọn ít nhất năm metric thể hiện:
+
+- Chuỗi trace từ runtime về source đầy đủ hay không.
+- Test evidence có liên kết đúng subject hay không.
+- Desired/observed config có hội tụ và đủ mới không.
+- Bao lâu phát hiện nguyên nhân sự cố do code hay config.
+- Developer có tự trả lời được câu hỏi “what is running?” mà không chuyển nhiều công cụ không.
+
+### 34.6. Đáp án định hướng
+
+**Lineage:** C2 xác định source; B2 giữ profile/CI run; T2 có subject B2; V2 chứng nhận source/builder và subject D2; ArtifactRecord giữ registry digest D2; R2 ghi policy/approval; Deployment gen4 tham chiếu D2 và P19. Mỗi edge có nguồn thẩm quyền.
+
+**Production status:** vẫn phục vụ D1+P18; **không Ready cho gen4** dù workload cũ khỏe. Hiển thị “Updating: desired D2+P19, observed D1+P18; CD Progressing”.
+
+**Conditions:** artifact D2 Verified có thể True nhưng ConfigApplied/DesiredRevisionApplied/rollout có thể False/Unknown. Chỉ tổng hợp Ready khi những điều kiện bắt buộc đạt theo generation/effective revision hiện hành.
+
+**Tampered evidence:** test subject không khớp hoặc provenance signer không đáng tin → release Blocked với reason và next action; không cho client tự sửa chứng cứ.
+
+**Rollback:** một operation mới chọn known-good D1+P18 (nếu policy hiện tại cho phép), xác minh database migration/secret compatibility rồi quan sát runtime. Không chỉ đổi tag.
+
+**Metrics:** end-to-end trace coverage, valid subject linkage, config revision coverage, false Ready incidents và time to identify change.
+
+## 35. Câu hỏi tự kiểm tra
+
+**Câu 1.** Commit C có đủ xác định image đang deploy không?  
+**Đáp án:** Không. Cần build run, inputs/profile và artifact digest.
+
+**Câu 2.** Hai build cùng commit có luôn cùng digest?  
+**Đáp án:** Không. Toolchain, base image, architecture, dependencies và các đầu vào khác có thể làm bytes khác.
+
+**Câu 3.** Unit tests chạy từ checkout C có nghĩa image D đã được smoke-tested?  
+**Đáp án:** Không. Phải mô tả chính xác test subject và cách nối evidence với D.
+
+**Câu 4.** Image tag <code>production</code> có phải identity bất biến?  
+**Đáp án:** Không. Dùng digest được resolve và audit tag history.
+
+**Câu 5.** Dùng cùng digest ở staging/production có nghĩa config giống nhau?  
+**Đáp án:** Không. Runtime config, secret refs, IAM, data và feature flags thường khác.
+
+**Câu 6.** GitOps PR merged có nghĩa runtime đã chạy digest mới?  
+**Đáp án:** Không. Cần CD reconcile và observed runtime.
+
+**Câu 7.** Deployment đang Running có thể chứa cả D1 và D2?  
+**Đáp án:** Có, trong rolling update. Cần điều kiện rollout và phân bố replica/traffic.
+
+**Câu 8.** Artifact được ký có tự động production-eligible?  
+**Đáp án:** Không. Verifier phải kiểm tra identity, subject digest và policy cùng các điều kiện khác.
+
+**Câu 9.** SBOM có chứng minh image an toàn tuyệt đối?  
+**Đáp án:** Không. Nó hỗ trợ phân tích thành phần, không loại bỏ mọi rủi ro.
+
+**Câu 10.** Deployment D1+P18 thay thành D1+P19 có cần tracking release/change không?  
+**Đáp án:** Có. Config-only changes có thể đổi behavior mà image không đổi.
+
+**Câu 11.** Có nên lưu plaintext production secret trong provenance để tái lập deployment?  
+**Đáp án:** Không. Lưu ref/version metadata được phép và quản lý bí mật riêng.
+
+**Câu 12.** Cùng Git config commit có chứng minh secret runtime chưa đổi?  
+**Đáp án:** Không. Secret rotation hoặc dynamic flags có lifecycle riêng.
+
+**Câu 13.** Test report ghi <code>Passed</code> nhưng subject khác artifact release; có được dùng?  
+**Đáp án:** Không nếu không có chính sách/bằng chứng chứng minh tương đương.
+
+**Câu 14.** BuildSucceeded đồng nghĩa ProductionReady?  
+**Đáp án:** Không. Còn registry, release eligibility, config/deployment, runtime.
+
+**Câu 15.** Khi observed generation nhỏ hơn desired generation, có thể báo target mới Ready?  
+**Đáp án:** Không. Bằng chứng có thể chỉ thuộc phiên bản cũ.
+
+**Câu 16.** Policy revision đổi nhưng desired generation không đổi; chỉ so generation có đủ?  
+**Đáp án:** Không. Cần theo effective revision/observed policy.
+
+**Câu 17.** Timeout khi đọc runtime có nghĩa workload đã Failed?  
+**Đáp án:** Không. Thường cần Unknown/Stale và retry/reconciliation.
+
+**Câu 18.** Rollback là sửa record release cũ cho thành công?  
+**Đáp án:** Không. Tạo operation mới với known-good artifact/config, giữ lịch sử.
+
+**Câu 19.** Biết digest của team khác có tự được xem production config của họ?  
+**Đáp án:** Không. Metadata, artifact pull và config visibility có quyền riêng.
+
+**Câu 20.** Lineage graph có thể chứng minh root cause một mình?  
+**Đáp án:** Không. Nó cung cấp các thay đổi và evidence; vẫn cần telemetry/điều tra.
+
+## 36. Checklist triển khai traceability trong IDP
+
+- [ ] Component/service/repository có canonical ID và owner/support route.
+- [ ] Source revision dùng full commit ID, ghi trust context của source.
+- [ ] BuildRun ghi native CI run ID, profile/toolchain và build inputs cần thiết.
+- [ ] TestReport ghi subject type/ID rõ; không gắn mơ hồ vào service name.
+- [ ] ArtifactRecord giữ registry digest và kiểm tra object thực tồn tại.
+- [ ] Provenance/SBOM/signature/test evidence gắn đúng artifact subject.
+- [ ] ReleaseRecord ghi policy version, approval và scope/environment class.
+- [ ] DeploymentIntent pin digest thay vì mutable tag.
+- [ ] ConfigurationRevision có nguồn GitOps/values/policy/feature refs được version hóa.
+- [ ] Secret values không nằm trong image, Git, logs hoặc lineage; chỉ metadata an toàn.
+- [ ] Desired/effective/observed config và artifact được mô hình hóa riêng.
+- [ ] CD/runtime cung cấp observed digest, conditions và timestamp phù hợp.
+- [ ] Rolling update/partial rollout không bị báo Ready sớm.
+- [ ] Không có hai writer cạnh tranh vào cùng deployment field/environment.
+- [ ] Webhook được xác thực, xử lý duplicate/out-of-order và có reconciliation.
+- [ ] Tất cả quan hệ quan trọng có nguồn/provenance, không do caller tự gán.
+- [ ] Query xuôi/ngược hỗ trợ pagination và tenant-aware authorization.
+- [ ] Artifact retention bảo vệ deployment và rollback references.
+- [ ] Có runbook phân biệt code/config/infra changes và known-good D+P.
+- [ ] Có contract/e2e tests cho evidence mismatch, stale status, rollback và quyền.
+- [ ] Dashboard delivery hiển thị links, source và lastObservedAt, không false green.
+- [ ] Có metric về trace coverage, valid evidence, config revision và time to diagnosis.
+- [ ] Content QA chuyên môn là bước riêng sau STEP 4, không đánh đồng với ghi file thành công.
+
+## 37. Tổng kết
+
+**Liên kết commit, kết quả kiểm tra, artifact và cấu hình triển khai** là xây dựng một **chuỗi bằng chứng xuyên suốt software delivery**, không phải chỉ ghép một số URL vào service catalog. Source commit xác định mã nguồn; BuildRun và profile xác định cách xây dựng; TestReport nói rõ đã kiểm tra *subject nào*; immutable artifact digest xác định bytes; release record ghi policy/approval; configuration revision thể hiện những gì môi trường cần áp dụng; CD/runtime xác nhận **thực tế** đang chạy digest và config nào.
+
+Chuỗi phải giữ **canonical IDs, provenance, immutable references, phân quyền, source of truth và freshness**. Artifact đã kiểm chứng vẫn có thể chạy lỗi với config mới; GitOps PR merged vẫn có thể chưa được reconcile; cùng commit chưa chắc tạo cùng image; và một trạng thái Ready của revision cũ không chứng minh revision mới đã triển khai. Những phân biệt đó ngăn false green và giúp rollback đến một bộ **artifact + configuration** đã được xác nhận.
+
+Khi IDP cung cấp một trang truy vết từ runtime về source/evidence, template và self-service API sinh đúng quan hệ, CI/CD hiện hữu giữ thẩm quyền thực thi, release policy kiểm tra đúng subject, còn platform đo trace coverage và thời gian chẩn đoán, developer có thể **biết chính xác điều gì đã được phát hành và vì sao nó được phép chạy**. Đây là năng lực cốt lõi của **Internal Developer Platform vận hành như sản phẩm nội bộ đáng tin cậy**, nơi tốc độ phân phối phần mềm đi cùng tính nhất quán, bảo mật và khả năng giải thích.

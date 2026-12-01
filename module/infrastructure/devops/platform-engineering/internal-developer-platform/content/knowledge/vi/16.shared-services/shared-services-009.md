@@ -1,378 +1,1627 @@
 # Kiểm tra phụ thuộc trước khi xóa để tránh làm gián đoạn dịch vụ khác
 
-## 1. Vì sao không thể xóa dịch vụ phụ trợ chỉ bằng một thao tác?
+> **Chương:** Dịch vụ phụ trợ  
+> **Ngữ cảnh module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM — thiết kế Internal Developer Platform như một sản phẩm nội bộ giúp developer tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn; tích hợp service catalog, software template, self-service API, guardrails, vận hành nền tảng và đo trải nghiệm nhà phát triển.  
+> **Trọng tâm:** Phát hiện và đánh giá những phụ thuộc trực tiếp, gián tiếp, đồng bộ, bất đồng bộ và tiềm ẩn trước khi thu hồi database, cache, queue/event stream, object storage, network, identity hoặc dịch vụ phụ trợ; thực hiện decommission có phê duyệt và kiểm chứng.  
+> **Quy ước:** Tên resource, API, trạng thái, thời hạn và số liệu trong bài là ví dụ giả định phục vụ học tập, không phải quy trình bắt buộc hay cam kết của một provider cụ thể.
 
-Trong Internal Developer Platform (IDP), nhiều dịch vụ dùng chung một số năng lực nền tảng như database, message broker, cache, object storage, DNS, secret manager, certificate service, API gateway hoặc hệ thống build. Một tài nguyên có thể được tạo cho một nhóm nhưng sau đó được nhiều dịch vụ khác sử dụng. Nếu xóa nó chỉ vì một yêu cầu đã được gửi hoặc một bản ghi catalog không còn owner, các consumer vẫn hoạt động có thể đột ngột mất kết nối.
+## Mục tiêu học tập
 
-Một yêu cầu xóa cần trả lời được các câu hỏi: tài nguyên nào thực sự bị xóa, ai đang sử dụng, dependency nào trực tiếp hoặc gián tiếp bị ảnh hưởng, có traffic hoặc dữ liệu đang hoạt động không, consumer đã có phương án chuyển đổi chưa và ai có quyền xác nhận rủi ro còn lại.
+Sau bài này, bạn có thể:
 
-**Kiểm tra phụ thuộc trước khi xóa** là quy trình thu thập bằng chứng, đánh giá tác động và điều phối việc ngừng sử dụng một shared service an toàn. IDP cần kết hợp metadata trong service catalog, cấu hình khai báo, dữ liệu runtime và xác nhận của owner. Khi chưa đủ bằng chứng, hệ thống phải thể hiện rõ điều chưa biết để người chịu trách nhiệm quyết định.
+1. Giải thích vì sao xóa một resource có thể làm gián đoạn nhiều ứng dụng dù resource đó không có traffic trực tiếp.
+2. Phân biệt dependency trực tiếp/gián tiếp, runtime/deployment, synchronous/asynchronous, active/latent và hard/soft dependency.
+3. Xây resource dependency graph và xác định chiều phụ thuộc, owner, criticality, failure domain và blast radius.
+4. Thu thập bằng chứng từ service catalog, bindings, IAM, network, DNS, telemetry, logs, deployment manifests, scheduled jobs và owner confirmation.
+5. Phát hiện consumer ít hoạt động như cron jobs, batch, DR workflows, replay consumers, analytics và external integrations.
+6. Phân tích tác động xóa theo data, API, identity, network, secrets, certificates, DNS, backup, retention và cost.
+7. Phân biệt resource retirement, decommission, detach, revoke, delete, purge và data erasure.
+8. Thiết kế pre-delete dry-run/plan, policy gates, approval, change record và expiry.
+9. Thực hiện drain, cutover, revoke và deletion theo trình tự có kiểm soát.
+10. Quản lý shared resources, multi-tenant boundaries và dependencies chưa xác định owner.
+11. Thiết kế self-service API/state machine có idempotency, reconciliation, audit và partial-failure handling.
+12. Xác minh sau xóa bằng positive/negative tests, telemetry, owner sign-off và cleanup.
+13. Chuẩn bị rollback/recovery path, retention review và trách nhiệm thông báo.
+14. Đo chất lượng dependency inventory, decommission safety, disruption, residual resources và trải nghiệm developer.
+15. Xây checklist để developer tự thu hồi resource mà không vô tình làm hỏng dịch vụ khác.
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, shared services là những capability được nhiều nhóm sử dụng qua self-service workflow. Vì vậy, vòng đời của chúng phải quản lý cả consumer và provider, từ đăng ký dependency, thay đổi phiên bản, deprecation đến thu hồi tài nguyên.
+## 1. Vì sao xóa một resource có thể gây sự cố ngoài dự kiến?
 
-## 2. Phân biệt các hành động thường bị gọi chung là “xóa”
+Một team thấy database dev không có kết nối trong vài ngày và nhấn Delete. Nhưng database đó vẫn được dùng bởi:
+- Một batch job chạy cuối tuần.
+- Một dashboard nội bộ truy vấn vào đầu tháng.
+- Một service khác dùng read-only view.
+- Một workflow DR định kỳ restore hoặc verify backup.
+- Một pipeline export dữ liệu sang object storage.
+- Một ứng dụng có connection string cũ trong secret.
+- Một consumer chỉ kết nối khi có incident.
+- Một script vận hành chạy từ máy/runner bên ngoài catalog.
 
-Trước khi kiểm tra dependency, cần xác định chính xác phạm vi hành động. Xóa một liên kết catalog khác với thu hồi quyền truy cập hoặc phá hủy tài nguyên vật lý.
+Tương tự, xóa queue có thể làm mất message đang chờ; xóa bucket có thể làm hỏng URL đã phát; xóa DNS record có thể ngắt endpoint của nhiều service; thu hồi certificate hoặc IAM role có thể làm workload khác mất quyền truy cập.
 
-| Hành động | Tác động | Kiểm tra cần thiết |
-|---|---|---|
-| Gỡ liên kết khỏi service catalog | Thay đổi khả năng khám phá và metadata | Xác nhận liên kết đã lỗi thời và nguồn metadata được cập nhật |
-| Ngừng một consumer sử dụng shared service | Một dịch vụ không còn phụ thuộc vào provider | Kiểm tra consumer đã chuyển sang dependency mới và không còn traffic |
-| Thu hồi credential hoặc subscription | Consumer không thể truy cập provider qua quyền đó | Xác minh đúng identity, consumer và thời điểm thu hồi |
-| Xóa một instance hoặc tenant riêng | Có thể ảnh hưởng dữ liệu và workload trong phạm vi instance | Kiểm tra owner, dữ liệu, backup, consumer và quy trình khôi phục |
-| Xóa shared service hoặc hạ tầng provider | Có thể ảnh hưởng nhiều nhóm và dịch vụ | Đánh giá toàn bộ dependency graph, traffic, dữ liệu, hợp đồng và phê duyệt |
+**Không thấy traffic không có nghĩa không còn dependency.** Việc xóa an toàn cần kết hợp inventory, telemetry, ownership và xác nhận theo đúng phạm vi.
 
-Không nên coi việc một tài nguyên biến mất khỏi catalog là bằng chứng nó không còn được sử dụng. Metadata có thể thiếu hoặc đồng bộ chậm trong khi workload vẫn kết nối trực tiếp tới provider.
+### 1.1. Một thao tác delete có nhiều hậu quả
 
-## 3. Xây dựng dependency graph
+| Hành động | Hậu quả trực tiếp | Hậu quả gián tiếp có thể xảy ra |
+| --- | --- | --- |
+| Xóa database | App mất kết nối | Batch/reporting fail, data export dừng, restore path mất |
+| Xóa cache | Cache miss tăng | Source DB quá tải, login/session lỗi nếu cache giữ state |
+| Xóa queue | Producer/consumer lỗi | Job mất, retry storm, downstream không nhận event |
+| Xóa event stream | Consumer không đọc được | Analytics/replay/audit pipeline thiếu dữ liệu |
+| Xóa object bucket | File không còn truy cập | Hóa đơn, ảnh, presigned URLs và batch exports lỗi |
+| Xóa IAM role | Credential không còn quyền | Workload không đọc secret, DB hoặc object |
+| Xóa secret | Consumer không lấy được config | Deployment mới/restart fail |
+| Xóa certificate | TLS handshake thất bại | Nhiều service/API mất kết nối |
+| Xóa DNS record | Tên không resolve | Client, proxy, webhook hoặc job lỗi |
+| Xóa shared network endpoint | Kết nối bị cắt | Nhiều tenant/resource mất route |
+| Xóa service account | Workload identity mất | Automation/controller và runtime đều lỗi |
 
-Dependency graph biểu diễn các quan hệ sử dụng giữa service, resource và shared service. Một cạnh có hướng có thể thể hiện “consumer phụ thuộc vào provider”. Ví dụ, `order-status-api` sử dụng database `orders-db`, worker sử dụng queue `orders-events`, còn nhiều service cùng dùng một API gateway.
+### 1.2. Deletion safety là một năng lực IDP
 
-```mermaid
+Một IDP trưởng thành không chỉ cung cấp Create/Bind/Scale. Nó cần hỗ trợ:
+- Discover dependencies.
+- Explain impact.
+- Identify owners.
+- Check policy/retention.
+- Preview deletion plan.
+- Obtain required approvals.
+- Drain and detach.
+- Execute deletion in safe order.
+- Verify no unintended impact.
+- Reconcile partial failure.
+- Preserve audit and recovery evidence.
+
+Developer cần biết **đang xóa cái gì, ai còn phụ thuộc, điều gì sẽ ngừng hoạt động và ai đã phê duyệt** trước khi hành động có hiệu lực.
+
+## 2. Phân biệt resource lifecycle và dependency lifecycle
+
+| Khái niệm | Ý nghĩa |
+| --- | --- |
+| Provision | Tạo resource |
+| Bind/attach | Cấp reference, identity hoặc kết nối cho consumer |
+| Use | Consumer thực sự sử dụng resource |
+| Detach/unbind | Gỡ kết nối hoặc binding của một consumer |
+| Retire | Đánh dấu không còn dùng mới và bắt đầu quy trình ngừng |
+| Decommission | Ngừng phục vụ, thu hồi vận hành và xử lý dependencies |
+| Delete | Xóa resource khỏi provider/control plane |
+| Purge/erase | Xóa dữ liệu theo semantics và policy |
+| Archive | Chuyển dữ liệu sang nơi giữ dài hạn |
+| Transfer ownership | Chuyển trách nhiệm và quyền quản trị |
+| Orphan | Resource không còn owner/dependency rõ nhưng vẫn tồn tại |
+
+### 2.1. Không đồng nhất delete service với delete database
+
+Một application có thể dùng:
+- Database riêng.
+- Shared database instance nhưng schema riêng.
+- Queue riêng trên shared broker.
+- Bucket riêng trong shared account.
+- IAM role dùng chung cho nhiều workload.
+- Secret do platform quản lý và cấp qua binding.
+
+Khi retire application, chỉ những resources được xác nhận thuộc phạm vi của app mới đủ điều kiện xóa. Một thao tác xóa database instance chung vì một service ngừng hoạt động có thể gây outage diện rộng.
+
+### 2.2. Dependency lifecycle có thể độc lập
+
+Ví dụ service `invoice-api` bị retire:
+- App deployment có thể xóa ngay sau cutover.
+- Database cần giữ read-only trong thời gian đối soát.
+- Bucket phải giữ hóa đơn theo retention.
+- Queue cần drain/DLQ review.
+- IAM role có thể thu hồi sau khi batch export kết thúc.
+- DNS record có thể giữ trong giai đoạn compatibility.
+- Audit evidence có retention riêng.
+
+Một decommission plan cần theo dõi các mốc khác nhau thay vì một nút Delete tổng.
+
+## 3. Mô hình dependency graph
+
+### 3.1. Node và edge
+
+**Node** có thể là:
+- Application/service.
+- Deployment, job, cron hoặc workflow.
+- Resource: DB, cache, queue, stream, bucket.
+- Identity: workload identity, role, service account.
+- Network object: endpoint, subnet, DNS, certificate.
+- Secret/configuration.
+- Provider account/project/region.
+- Backup, snapshot, archive hoặc external integration.
+- Team, owner, support group.
+
+**Edge** mô tả quan hệ:
+- Reads from / writes to.
+- Publishes to / consumes from.
+- Authenticates with / assumes role.
+- Resolves / routes to.
+- Mounts / references.
+- Exports to / imports from.
+- Depends on / managed by.
+- Backed up by / restored from.
+- Owned by / supported by.
+
+Một edge tốt có source, target, type, direction, environment, owner, evidence, last observed time và confidence.
+
+### 3.2. Chiều phụ thuộc phải được đọc đúng
+
+Nếu order-api **depends on** PostgreSQL thì PostgreSQL có inbound dependency từ order-api. Khi chuẩn bị xóa PostgreSQL, cần truy vấn tất cả consumers phụ thuộc vào nó.
+
+Graph có thể được hiển thị theo hai hướng:
+- **Upstream dependencies:** thứ mà resource hiện tại cần để hoạt động.
+- **Downstream dependents:** các consumer sẽ bị ảnh hưởng nếu resource hiện tại mất.
+
+Pre-delete chủ yếu cần tìm **downstream dependents**, nhưng vẫn cần upstream graph để đánh giá liệu resource có thể decommission an toàn hay đang phụ thuộc vào một hệ thống khác.
+
+### 3.3. Sơ đồ ví dụ
+
+~~~mermaid
 flowchart TD
-    A[order-status-api] --> DB[(orders-db)]
-    B[order-event-worker] --> Q[(orders-events)]
-    C[shipment-service] --> Q
-    A --> G[shared-api-gateway]
-    D[customer-portal] --> G
-    E[billing-service] --> DB
-    G --> I[identity-provider]
-```
+    API["order-api"] -->|SQL read/write| DB["orders database"]
+    WORKER["billing-worker"] -->|read view| DB
+    JOB["nightly-report job"] -->|scheduled query| DB
+    DB -->|export| BUCKET["invoice export bucket"]
+    API -->|publish| QUEUE["order-events queue"]
+    WORKER -->|consume| QUEUE
+    QUEUE -->|trigger| NOTIFY["notification service"]
+    API -->|workload identity| ROLE["orders-runtime role"]
+    ROLE -->|read secret| SECRET["db-credentials reference"]
+    API -->|resolve| DNS["orders-db.private DNS"]
+    DNS --> DB
+~~~
 
-Nếu xóa `orders-events`, cả `order-event-worker` và `shipment-service` có thể bị ảnh hưởng. Nếu xóa `shared-api-gateway`, nhiều API và portal có thể mất điểm vào. Nếu chỉ kiểm tra service catalog mà thiếu quan hệ runtime hoặc subscription, một số consumer có thể không xuất hiện trong graph.
+Nếu xóa DB, tác động không chỉ dừng ở order-api. Billing, reporting, export và DNS/binding có thể cần xử lý. Nếu xóa queue, notification pipeline có thể dừng hoặc mất message.
 
-### 3.1. Quan hệ trực tiếp và gián tiếp
+### 3.4. Dependency graph không phải lúc nào cũng đầy đủ
 
-- **Dependency trực tiếp:** consumer gọi provider, đọc/ghi tài nguyên hoặc đăng ký nhận sự kiện trực tiếp.
-- **Dependency gián tiếp:** consumer phụ thuộc vào một service khác, và service đó lại phụ thuộc vào provider đang xem xét.
-- **Dependency dùng chung theo nền tảng:** nhiều workload phụ thuộc vào một capability như DNS, certificate issuance, logging hoặc identity.
-- **Dependency theo thời điểm:** một job chỉ sử dụng tài nguyên trong một cửa sổ chạy hoặc khi xử lý một loại sự kiện nhất định.
+Graph có thể thiếu:
+- External consumer không đăng ký.
+- Manual scripts.
+- Credential được copy ra ngoài IDP.
+- Job chạy rất hiếm.
+- Failover/DR path không hoạt động thường xuyên.
+- Consumer chỉ xuất hiện khi sự cố.
+- Dynamic service discovery không được instrument.
+- Human workflow hoặc downstream vendor integration.
 
-Kiểm tra chỉ một cấp quan hệ là chưa đủ. Một service có thể không gọi database trực tiếp nhưng vẫn phụ thuộc vào API trung gian đang dùng database đó. Khi đánh giá tác động, cần duyệt graph theo cả chiều consumer và provider để xác định phạm vi lan truyền.
+Do đó graph phải đi cùng uncertainty/confidence và owner confirmation. **Không coi “không có edge” là bằng chứng không có dependency** nếu nguồn inventory chưa bao phủ.
 
-### 3.2. Thuộc tính của một dependency edge
+## 4. Các loại dependency cần phát hiện
 
-Một quan hệ hữu ích nên có nhiều thông tin hơn cặp tên service và resource:
+### 4.1. Theo thời điểm sử dụng
 
-| Thuộc tính | Ý nghĩa |
-|---|---|
-| `consumerRef` | Service hoặc workload sử dụng provider |
-| `providerRef` | Shared service hoặc resource được sử dụng |
-| `relationshipType` | Database connection, publish, consume, API call, secret reference hoặc subscription |
-| `environment` | Development, staging, production hoặc phạm vi khác |
-| `ownerRef` | Nhóm chịu trách nhiệm cho consumer hoặc quan hệ |
-| `criticality` | Mức độ quan trọng đối với chức năng nghiệp vụ |
-| `source` | Git metadata, IaC, catalog, runtime telemetry hoặc subscription registry |
-| `lastObservedAt` | Thời điểm gần nhất quan sát được quan hệ |
-| `confidence` | Mức tin cậy của bằng chứng |
+| Loại | Ví dụ | Vì sao dễ bỏ sót |
+| --- | --- | --- |
+| Runtime active | API mở connection liên tục | Dễ thấy trong metrics |
+| Intermittent | App kết nối theo request thưa | Có thể im lặng nhiều ngày |
+| Scheduled | Cron/batch chạy hằng đêm/tuần/tháng | Không có traffic giữa các lần chạy |
+| Event-driven | Consumer chỉ chạy khi có message | Có thể idle lâu |
+| Recovery-only | Backup restore/DR/failover workflow | Chỉ chạy khi test hoặc incident |
+| Administrative | DBA, support script, operator | Không phải app runtime |
+| External | Partner, webhook, vendor hoặc client ngoài | Có thể không nằm trong catalog |
+| Human/manual | Báo cáo tải thủ công, runbook | Không có telemetry tự động |
+| Latent | Secret, URL hoặc config cũ chưa dùng gần đây | Có thể được kích hoạt khi release/incident |
 
-Ví dụ metadata khái niệm:
+### 4.2. Theo kiểu tương tác
 
-```yaml
-dependency:
-  consumerRef: service:order-event-worker
-  providerRef: resource:orders-events
-  relationshipType: message-consumer
-  environment: production
-  ownerRef: group:team-commerce
-  criticality: high
-  source: runtime-registry
-  lastObservedAt: "2026-12-01T03:15:00Z"
-  confidence: observed
-```
+- **Synchronous:** request cần phản hồi ngay; xóa dependency có thể làm request fail.
+- **Asynchronous:** message/event được xử lý sau; xóa resource có thể làm mất backlog hoặc replay path.
+- **Batch:** đọc/ghi theo lịch; phải xem lịch chạy và cửa sổ nghiệp vụ.
+- **Control-plane:** operator/controller/automation cần resource để reconcile.
+- **Data-plane:** workload truy cập resource để phục vụ người dùng.
+- **Recovery dependency:** backup, replica, restore, DR và audit.
+- **Security dependency:** IAM, KMS, secret, certificate, trust relationship.
+- **Network dependency:** DNS, endpoint, route, firewall, private link.
 
-Schema thực tế phụ thuộc catalog và hệ thống quản lý dependency. Điều quan trọng là biết quan hệ đến từ đâu, được cập nhật khi nào và có đủ tin cậy để dùng cho quyết định phá hủy hay không.
+### 4.3. Theo mức độ bắt buộc
 
-## 4. Thu thập bằng chứng từ nhiều nguồn
+| Loại | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| Hard dependency | Không thể hoạt động nếu mất resource | API cần DB để xử lý giao dịch |
+| Soft dependency | Có thể degrade hoặc fallback | Cache có thể rebuild từ DB |
+| Optional | Feature cụ thể bị ảnh hưởng | Analytics export |
+| Replaceable | Có phương án thay thế được kiểm chứng | Endpoint chuyển sang resource mới |
+| Unknown | Chưa đủ evidence | External integration không có owner |
 
-Không có một nguồn dữ liệu duy nhất luôn biết mọi consumer. IDP nên kết hợp các nguồn phù hợp và phân biệt dữ liệu khai báo với dữ liệu quan sát.
+Một cache được khai là soft dependency nhưng thực tế giữ session/token hoặc distributed lock có thể là hard dependency. Phải dựa vào behavior thực, không chỉ tên resource.
 
-| Nguồn | Có thể phát hiện | Giới hạn |
-|---|---|---|
-| Service catalog | Owner, dependency được khai báo, môi trường và quan hệ dịch vụ | Có thể thiếu cập nhật hoặc không phản ánh kết nối thực tế |
-| Git và cấu hình ứng dụng | Connection string reference, endpoint, topic, resource ID | Một số cấu hình được cấp lúc runtime hoặc lưu trong secret manager |
-| Infrastructure as Code | Resource reference, subscription, binding và policy | Có thể có thay đổi ngoài luồng hoặc state chưa cập nhật |
-| Cloud/Kubernetes control plane | Workload, service account, endpoint, volume, binding và resource relationship | Không phải lúc nào cũng biết ý nghĩa nghiệp vụ của consumer |
-| Runtime telemetry | Kết nối, request, message publish/consume và thời điểm hoạt động | Quan sát trong một khoảng thời gian không chứng minh không có consumer theo mùa hoặc chạy hiếm |
-| Access/audit log | Identity, API call, quyền và hoạt động truy cập | Retention có giới hạn; một số truy cập có thể không được ghi đầy đủ |
-| Subscription/lease registry | Consumer đã đăng ký sử dụng shared capability | Chỉ tin cậy nếu consumer được yêu cầu đăng ký đầy đủ và record còn mới |
-| Owner confirmation | Xác nhận của nhóm sở hữu và người vận hành | Có thể chậm hoặc bỏ sót dependency chưa được biết |
+## 5. Nguồn dữ liệu để discovery dependency
 
-### 4.1. Phân biệt declared, observed và registered dependency
+Không có một nguồn duy nhất đủ cho mọi loại phụ thuộc.
 
-- **Declared dependency:** được khai báo trong Git, catalog hoặc IaC. Nó cho biết ý định thiết kế.
-- **Observed dependency:** được nhìn thấy qua traffic, connection, event hoặc runtime telemetry trong một khoảng thời gian.
-- **Registered dependency:** consumer đã đăng ký qua workflow, subscription hoặc API của nền tảng.
+### 5.1. Service catalog và resource metadata
 
-Ba loại bằng chứng bổ sung cho nhau. Một dependency có thể được khai báo nhưng hiện chưa có traffic vì workload đang scale về zero. Một kết nối có thể được quan sát nhưng chưa có metadata owner. Một subscription có thể tồn tại nhưng đã lỗi thời.
+Thu thập:
+- Service owner/team.
+- Resource owner.
+- Environment/criticality/data class.
+- Offering và resource ID.
+- Bindings và consumers đã đăng ký.
+- Dependencies được khai báo.
+- SLO/support tier.
+- Backup/retention policy.
+- Lifecycle/TTL/decommission state.
 
-Không nên kết luận “không có consumer” chỉ vì một nguồn không trả về kết quả. Cần xem độ phủ, thời gian quan sát, lịch chạy và mức độ đầy đủ của từng nguồn.
+Catalog là nguồn khai báo có giá trị nhưng có thể stale; cần đối chiếu bằng runtime evidence.
 
-### 4.2. Độ mới và độ tin cậy của bằng chứng
+### 5.2. Deployment và configuration
 
-Một consumer chạy theo lịch hàng tháng có thể không xuất hiện trong telemetry của bảy ngày gần nhất. Một kết nối chỉ xuất hiện khi có sự cố cũng có thể không được thấy trong thời gian bình thường. Vì vậy, pre-delete assessment cần ghi rõ cửa sổ quan sát và những giới hạn còn lại.
+Kiểm tra:
+- Kubernetes Deployments/StatefulSets/CronJobs.
+- Container environment variables và mounted references.
+- Helm values/Kustomize/IaC state.
+- CI/CD workflows và release manifests.
+- Job scheduler definitions.
+- Service mesh routes và network policies.
+- Application config/connection references.
+- Secret references, certificate mounts và DNS names.
 
-Với mỗi nguồn, lưu thời điểm đồng bộ gần nhất, trạng thái truy vấn, phạm vi đã kiểm tra và lỗi nếu có. Nếu một nguồn quan trọng không truy cập được, kết quả đánh giá phải là chưa đầy đủ hoặc bị chặn, không được coi nguồn đó là không có dependency.
+Không in secret value hoặc copy credentials vào báo cáo. Chỉ ghi reference/identity metadata cần thiết.
 
-## 5. Quy trình pre-delete assessment
+### 5.3. Runtime telemetry
 
-Trước khi xóa shared service, IDP cần tạo một assessment record để tập hợp kết quả kiểm tra và hỗ trợ quyết định.
+Có thể sử dụng:
+- Database connection/client metrics.
+- Query audit và access logs.
+- Broker producer/consumer metrics.
+- Queue depth, lag và DLQ.
+- Object storage access logs/inventory.
+- Cache command/client metrics.
+- DNS query logs.
+- Network flow logs.
+- IAM assume-role/audit events.
+- Service mesh traces.
+- API gateway logs.
+- Scheduler execution history.
 
-### 5.1. Xác định đối tượng và phạm vi
+Telemetry có retention và sampling limits. Một khoảng thời gian không có traffic chỉ là bằng chứng trong cửa sổ quan sát, không phải chứng minh tuyệt đối.
 
-Xác định chính xác resource ID, provider, environment, region, tenant và loại hành động. Kiểm tra yêu cầu là xóa một consumer binding, một instance riêng hay toàn bộ shared service. Xác nhận người gửi có quyền yêu cầu và provider có owner hiện hành.
+### 5.4. Owner confirmation
 
-### 5.2. Tìm consumer trực tiếp và gián tiếp
+Gửi danh sách consumer và yêu cầu owner xác nhận:
+- Còn sử dụng không?
+- Dùng trong runtime hay batch/DR?
+- Có replacement không?
+- Khi nào có thể detach?
+- Ai xác minh sau khi tắt?
+- Có external contract nào không?
+- Có dữ liệu phải giữ không?
 
-Truy vấn catalog, Git/IaC, subscription registry, runtime và audit data. Duyệt dependency graph để tìm consumer trực tiếp, các service trung gian và workload liên quan. Nhóm kết quả theo môi trường, owner, criticality và loại quan hệ.
+Owner confirmation cần gắn vào resource và thời hạn; xác nhận từ người không có quyền quyết định không thay thế approval của data/resource owner.
 
-### 5.3. Kiểm tra hoạt động gần đây và hoạt động theo lịch
+### 5.5. Discovery confidence
 
-Xem traffic, connection, message rate, scheduled job, batch window, backup, replication và các lần truy cập theo chu kỳ. Xác định cửa sổ quan sát đủ dài cho loại workload. Kiểm tra các consumer có thể scale về zero hoặc chỉ hoạt động trong thời điểm đặc biệt.
+| Confidence | Bằng chứng |
+| --- | --- |
+| High | Binding hiện tại + telemetry gần đây + owner xác nhận |
+| Medium | Config/deployment reference hoặc telemetry trong một phần cửa sổ |
+| Low | Chỉ có lịch sử, tài liệu cũ hoặc owner chưa xác nhận |
+| Unknown | Không có nguồn đáng tin hoặc scope ngoài inventory |
 
-### 5.4. Đánh giá dữ liệu và khả năng khôi phục
+Một resource critical không nên được xóa khi downstream dependency ở mức Unknown/Low mà chưa có cách xử lý rủi ro được phê duyệt.
 
-Nếu provider chứa dữ liệu, xác định data owner, retention, backup, snapshot, replication và yêu cầu legal/compliance. Kiểm tra restore có thể thực hiện và dữ liệu có thể phục hồi tới mức nào. Không xem việc có snapshot là bằng chứng đã có phương án khôi phục được kiểm thử.
+## 6. Cửa sổ quan sát phải phù hợp chu kỳ workload
 
-### 5.5. Xác định tác động và kế hoạch thay thế
+Nếu chỉ xem metrics 24 giờ, có thể bỏ qua:
+- Job chạy hàng tuần.
+- Payroll/month-end jobs.
+- Quarterly reports.
+- DR drills theo quý.
+- Certificate renewal.
+- Annual data export.
+- Disaster failover hoặc incident-only scripts.
 
-Với từng consumer, ghi chức năng bị ảnh hưởng, mức độ nghiêm trọng, owner, dependency thay thế, thời gian migration và cách xác minh sau chuyển đổi. Nếu không có phương án thay thế, cần ghi rõ rủi ro và người có quyền chấp nhận.
+### 6.1. Chọn observation window
 
-### 5.6. Xác nhận và tạo quyết định
+Observation window nên dựa trên:
+- Tần suất chạy cao nhất đã biết.
+- Business cycle và batch calendar.
+- Message retention/replay window.
+- DR/restore test schedule.
+- Contract với external consumers.
+- Release/maintenance cadence.
+- Thời gian telemetry còn lưu.
 
-Tổng hợp bằng chứng, khoảng trống, consumer chưa xác nhận, kế hoạch migration, backup và thời điểm dự kiến. Yêu cầu owner của provider và các consumer quan trọng xác nhận theo policy. Assessment nên có thời hạn; nếu dữ liệu thay đổi hoặc quá cũ, phải chạy lại trước khi xóa.
+Ví dụ, nếu job chạy mỗi tháng, quan sát 7 ngày không đủ. Có thể cần owner attestation, scheduler inventory và một lần chạy có kiểm soát thay vì chờ một tháng không làm gì.
 
-## 6. Các điều kiện cần chặn thao tác xóa
+### 6.2. Negative evidence có giới hạn
 
-Một số tình huống nên khiến workflow tự động chuyển sang blocked hoặc require review:
+“Không thấy kết nối” có thể do:
+- Metrics collection tắt.
+- Client dùng endpoint khác.
+- NAT/proxy làm mất attribution.
+- Sampling loại bỏ traffic.
+- Credential còn trong secret nhưng chưa dùng.
+- Job chưa tới lịch.
+- Consumer chỉ chạy khi có incident.
+- Telemetry retention đã hết.
 
-- Còn consumer production đang hoạt động hoặc chưa có kế hoạch chuyển đổi.
-- Không resolve được owner của một consumer quan trọng.
-- Dependency graph có quan hệ chưa rõ hoặc nguồn dữ liệu thiết yếu không truy cập được.
-- Provider còn dữ liệu cần retention, backup hoặc quy trình chuyển giao.
-- Còn subscription, credential hoặc binding chưa được thu hồi đúng cách.
-- Consumer có lịch chạy hiếm và cửa sổ quan sát chưa đủ dài.
-- Có replication, backup, disaster recovery hoặc integration job đang sử dụng provider.
-- Assessment đã hết hạn hoặc provider/consumer thay đổi sau lần kiểm tra.
-- Yêu cầu xóa vượt quyền của người gửi hoặc chưa có phê duyệt bắt buộc.
+Ghi rõ **cái gì đã quan sát, trong khoảng thời gian nào, từ nguồn nào và còn blind spots gì**.
 
-Không nên dùng một con số consumer bằng zero như điều kiện duy nhất. Một quan hệ chưa được phát hiện hoặc một job chạy theo quý có thể quan trọng hơn nhiều consumer thử nghiệm đang hoạt động thường xuyên.
+## 7. Ownership và accountability cho dependencies
 
-## 7. Deprecation trước khi deletion
+Một resource có thể có:
+- Infrastructure owner vận hành backend.
+- Application owner sử dụng.
+- Data owner quyết định dữ liệu.
+- Platform owner cung cấp offering.
+- Security owner kiểm soát quyền/key.
+- Cost owner chịu chi phí.
+- External partner consumer.
 
-Với shared service đang có consumer, cách an toàn thường là thông báo ngừng hỗ trợ trước khi xóa. Deprecation tạo khoảng thời gian để consumer tìm phương án thay thế, chuyển đổi và xác minh.
+### 7.1. Ma trận ownership mẫu
 
-Một quy trình deprecation có thể gồm:
+| Đối tượng | Owner cần xác định | Câu hỏi trước khi xóa |
+| --- | --- | --- |
+| Database/schema | Data owner + app owner | Ai cần dữ liệu, view, backup, restore? |
+| Cache | Service owner | Có state/session/lock không? |
+| Queue/topic | Producer và consumer owners | Backlog/DLQ/replay còn cần không? |
+| Bucket/prefix | Data owner | Có object/versions/retention/URLs? |
+| IAM role | Workload/security owner | Có workload nào assume role? |
+| Secret | Secret consumer owner | Có reference nào còn active? |
+| Certificate | Service/security owner | SAN/chain có phục vụ endpoint khác? |
+| DNS record | Endpoint owner | Consumer nào resolve tên này? |
+| Network endpoint | Network/platform owner | Những route/tenant nào dùng? |
+| Backup/archive | Data governance + platform | Có retention/hold/restore obligation? |
 
-1. **Thông báo:** công bố provider, phiên bản hoặc endpoint sẽ ngừng hỗ trợ, lý do và ngày dự kiến.
-2. **Đóng băng consumer mới:** ngăn đăng ký mới hoặc yêu cầu phê duyệt đặc biệt cho dependency mới.
-3. **Lập danh sách consumer:** gửi thông báo tới owner và tạo ticket/workflow migration nếu cần.
-4. **Cung cấp lựa chọn thay thế:** công bố provider mới, hướng dẫn migration, compatibility và hỗ trợ.
-5. **Theo dõi tiến độ:** ghi consumer đã chuyển, đang chuyển, từ chối hoặc chưa phản hồi.
-6. **Drain:** ngừng nhận traffic hoặc message mới, chờ request và job hiện tại hoàn tất.
-7. **Xác minh không còn sử dụng:** kiểm tra lại dependency, telemetry, subscription và owner confirmation.
-8. **Phê duyệt xóa:** tạo quyết định cuối cùng dựa trên assessment mới.
+### 7.2. Orphaned resource không đồng nghĩa resource an toàn để xóa
 
-Thời hạn deprecation cần dựa trên mức độ quan trọng, lịch phát hành, hợp đồng dịch vụ và thời gian migration. Không nên áp dụng một khoảng thời gian cứng cho database production và một cache thử nghiệm.
+Một resource không có owner rõ có thể đang được nhiều service sử dụng. Đầu tiên cần xác định người chịu trách nhiệm, quarantine hoặc freeze thay đổi theo policy, và điều tra consumer. Không tự xóa chỉ vì không tìm thấy người trả lời.
 
-## 8. Thiết kế workflow xóa có kiểm soát
+### 7.3. Ownership phải được kiểm tra từ nguồn đáng tin
 
-Một workflow deletion nên có trạng thái rõ ràng để người dùng biết yêu cầu đang ở bước nào và vì sao chưa thể tiếp tục.
+Tags như `owner=team-a` có thể cũ hoặc do user tự nhập. Đối chiếu catalog, IAM group, CMDB/resource registry và approval records theo cơ chế của tổ chức.
 
-```mermaid
+## 8. Phân tích impact và blast radius
+
+### 8.1. Impact analysis tối thiểu
+
+Với mỗi downstream dependent, đánh giá:
+- Service/environment và criticality.
+- Loại interaction và tần suất.
+- Business function bị ảnh hưởng.
+- Data loss/downtime risk.
+- Có fallback/replacement không?
+- Có thể detach riêng không?
+- Thời gian chuyển và validation.
+- Owner/support availability.
+- Security/compliance implications.
+- Shared tenants/regions có liên quan.
+
+### 8.2. Impact matrix
+
+| Mức | Tình huống | Hướng xử lý |
+| --- | --- | --- |
+| Critical | Giao dịch production hoặc dữ liệu bắt buộc phụ thuộc | Không delete cho tới khi migration/approval/validation hoàn tất |
+| High | Nhiều consumer hoặc batch nghiệp vụ | Change plan, owner sign-off và controlled cutover |
+| Medium | Một service có fallback nhưng vẫn có degraded mode | Kiểm thử fallback và thông báo |
+| Low | Dev/test resource, dữ liệu tái tạo, owner rõ | Self-service deletion sau policy checks |
+| Unknown | Chưa biết consumer/owner hoặc data scope | Block/hold để discovery hoặc assisted review |
+
+### 8.3. Blast radius không chỉ là số consumers
+
+Một resource có một consumer duy nhất nhưng consumer đó là payment API có thể critical hơn 50 dashboard dev. Xét:
+- Business criticality.
+- Data sensitivity.
+- Failure domain.
+- Recovery capability.
+- External contractual impact.
+- Time of day/business cycle.
+- Consumer fan-out và dependency depth.
+
+### 8.4. Transitive dependencies
+
+Nếu xóa service A, service B có thể mất dữ liệu, từ đó service C không còn xử lý được. Graph traversal cần tìm nhiều hop, nhưng impact ở hop xa phải được giải thích qua đường phụ thuộc cụ thể.
+
+Ví dụ: xóa object bucket -> export job fail -> analytics dataset stale -> executive reporting sai. Đây là tác động gián tiếp, không phải mọi edge đều có cùng severity.
+
+## 9. Phân biệt “unused”, “unbound” và “safe to delete”
+
+| Trạng thái | Ý nghĩa | Kết luận có thể rút ra |
+| --- | --- | --- |
+| No recent traffic | Không quan sát traffic trong cửa sổ | Cần kiểm tra cửa sổ và telemetry |
+| No catalog binding | Không có binding được đăng ký | Có thể còn manual/external consumers |
+| No deployment reference | Không thấy trong deployment inventory | Có thể còn batch/DR/secret refs |
+| Owner says unused | Owner xác nhận không dùng | Cần kiểm tra authority/scope/other owners |
+| Detached from one app | Một consumer đã unbind | Các consumers khác có thể còn |
+| Retired | Không nhận workload mới | Vẫn có thể cần giữ dữ liệu/backup |
+| Decommission-ready | Gates đạt, dependencies xử lý | Có thể bắt đầu deletion theo plan |
+| Deleted | Provider báo resource đã xóa | Chưa chắc data copies/permissions đã cleanup |
+| Verified decommissioned | Resource và dependencies xử lý đúng scope | Có evidence và owner sign-off |
+
+**Safe to delete** là kết luận có thời hạn và gắn với một plan/version/evidence, không phải thuộc tính vĩnh viễn của resource.
+
+## 10. Kiểm tra phụ thuộc theo loại resource
+
+### 10.1. Database
+
+Cần tìm:
+- Applications, read/write consumers, reporting jobs.
+- Schemas, views, functions, triggers, extensions.
+- Foreign keys/cross-database links.
+- CDC/replication subscribers.
+- Backup/restore and DR workflows.
+- Migration jobs, schema registry nếu có.
+- Connection pools, proxies và private DNS.
+- Read replicas và downstream exports.
+- Audit/data retention/legal hold.
+- Service accounts/roles/grants.
+
+Một DB có thể không còn app writes nhưng vẫn là source cho analytics hoặc regulatory reporting.
+
+### 10.2. Cache
+
+Cần xác định:
+- Có thể rebuild hoàn toàn từ source không?
+- Có session, lock, token, idempotency keys hoặc job state?
+- Có shared keyspace nhiều tenant?
+- Có consumer dùng key format trực tiếp?
+- Có failover/cluster clients?
+- Cache warm-up có gây stampede lên DB?
+- TTL/eviction policy có ảnh hưởng business?
+- Có persistence/backup được công bố trong offering không?
+
+Không xóa cache nếu nó đang giữ distributed locks hoặc state mà ứng dụng chưa có recovery path.
+
+### 10.3. Queue và event stream
+
+Kiểm tra:
+- Producer/consumer và consumer groups.
+- Backlog/in-flight messages.
+- DLQ/retry queues.
+- Retention và replay requirements.
+- Offsets/checkpoints.
+- Schema registry references.
+- Connectors/bridges/stream processors.
+- Ordering/partition keys.
+- Audit/analytics subscribers.
+- Idempotency/dedup stores.
+- External webhook/notification consumers.
+
+Không purge queue để “làm sạch” trước delete khi chưa có data owner và message-retention decision.
+
+### 10.4. Object storage
+
+Kiểm tra:
+- Current objects và object versions.
+- Delete markers, multipart uploads.
+- Prefix/bucket consumers.
+- Public/private URLs, presigned URLs và CDN caches.
+- Lifecycle/retention/legal hold/object lock.
+- Cross-region replication.
+- Data catalog/analytics jobs.
+- Backup/export/archive copies.
+- KMS keys và IAM.
+- External links được lưu trong DB hoặc phát cho khách hàng.
+
+### 10.5. IAM, secret, certificate và network
+
+Đây thường là dependency gián tiếp:
+- Một IAM role có thể được nhiều service assume.
+- Secret có thể được mount vào nhiều deployment.
+- Certificate có thể chứa nhiều SAN/hostname.
+- DNS zone/record có thể phục vụ nhiều clients.
+- Security group/firewall rule có thể là đường chung.
+- Private endpoint có thể kết nối nhiều tenants.
+- KMS key có thể mã hóa nhiều datasets/backups.
+
+Không xóa một security object chỉ dựa trên tên resource hoặc owner tag; kiểm tra references và actual usage theo quyền.
+
+## 11. Dependency qua cấu hình và secrets
+
+### 11.1. Reference không phải lúc nào cũng là binding chính thức
+
+Một connection string có thể nằm trong:
+- Secret manager.
+- CI/CD variable.
+- Container image config.
+- Helm values.
+- Environment file.
+- External scheduler.
+- Developer script.
+- Partner integration portal.
+
+Catalog binding không bao phủ các reference ngoài luồng nếu không có discovery/integration.
+
+### 11.2. Secret deletion risk
+
+Trước khi xóa secret:
+- Tìm tất cả consumer references.
+- Kiểm tra mounted secret versions và rotation.
+- Xem rollout/restart requirements.
+- Kiểm tra scheduled jobs và rollback deployment.
+- Phân biệt secret value với secret metadata/version.
+- Xác định có cần giữ audit history không.
+- Revoke credentials ở upstream khi phù hợp.
+- Đảm bảo không có credential copy ngoài secret manager.
+
+Một secret có thể không được đọc trong vài ngày nhưng workload cũ sẽ cần nó khi restart hoặc autoscale.
+
+### 11.3. Certificate deletion risk
+
+Certificate có thể được dùng bởi:
+- Ingress/API gateway.
+- Service mesh sidecar.
+- Mutual TLS clients.
+- Webhook endpoints.
+- Multiple hostnames/SANs.
+- External consumers đã pin certificate chain.
+
+Trước khi revoke/delete, kiểm tra certificate inventory, expiry, trust chain, rotation status và tất cả hostnames/consumers. Xóa private key/certificate không đúng thời điểm có thể khiến cả hệ thống mất khả năng handshake.
+
+### 11.4. DNS và endpoint references
+
+DNS TTL thấp không đồng nghĩa mọi client cập nhật ngay. Cần xem:
+- Resolver cache.
+- Application DNS cache.
+- Connection pool.
+- Hard-coded IPs.
+- CNAME chains.
+- External partner DNS.
+- Certificate hostname.
+- Endpoint allowlists.
+
+Nếu endpoint cũ được giữ làm compatibility alias, phải có owner, expiry và access policy; không để alias tồn tại vĩnh viễn không kiểm soát.
+
+## 12. Shared resources và multi-tenant deletion
+
+Một IDP có thể cung cấp shared PostgreSQL instance, broker cluster, cache cluster, bucket account hoặc network. Khi một tenant rời, phải xác định chính xác **tenant-scoped resource** nào thuộc về họ.
+
+### 12.1. Các lớp chia sẻ
+
+| Lớp | Ví dụ | Rủi ro khi xóa |
+| --- | --- | --- |
+| Shared platform/control plane | Provisioning controller | Nhiều offerings ngừng hoạt động |
+| Shared cluster/instance | DB server, broker cluster | Nhiều tenant bị gián đoạn |
+| Logical tenant resource | Database/schema/queue/topic | Có thể có consumer khác |
+| Shared IAM/network | Role, endpoint, security policy | Nhiều app mất quyền/route |
+| Shared backup/vault/key | Backup repository/KMS key | Nhiều dữ liệu mất khả năng phục hồi |
+| Shared bucket/account | Account-level object service | Quota, policy và data scope chung |
+
+### 12.2. Tenant deletion không phải backend deletion
+
+Ví dụ team-a xóa queue orders-a trên shared broker:
+- Xóa/retire đúng queue tenant-scoped nếu owner cho phép.
+- Xử lý backlog, DLQ và retention.
+- Revoke producer/consumer grants của team-a.
+- Giữ broker cluster nếu team-b/team-c còn dùng.
+- Không xóa shared IAM role nếu các workload khác dùng.
+- Đối soát chargeback và audit.
+
+### 12.3. Negative dependency checks
+
+Trước khi xóa shared resource hoặc tenant scope, cần chứng minh:
+- Consumer được phép đã detach hoặc chuyển.
+- Consumer ngoài scope vẫn hoạt động.
+- Tenant A không có quyền vào tenant B.
+- Xóa tenant A không ảnh hưởng resource của B.
+- IAM/ACL còn lại đúng.
+- Network routes và service bindings không bị thu hồi rộng hơn.
+
+Dùng test resource, policy simulation hoặc dry-run. Không thử negative test bằng cách xóa dữ liệu production thật.
+
+## 13. External dependencies và consumer ngoài tổ chức
+
+Một service có thể được sử dụng bởi:
+- Partner/vendor.
+- Mobile/web client.
+- Customer integration.
+- Webhook subscriber.
+- Data export recipient.
+- External BI tool.
+- CI runner hoặc automation account.
+- Third-party monitoring/backup service.
+
+### 13.1. Câu hỏi cần hỏi
+
+- Có contract hoặc SLA với consumer bên ngoài không?
+- Có endpoint, token, certificate hoặc allowlist nào được cấp?
+- Consumer có dùng DNS/IP cố định?
+- Có dữ liệu cần export trước khi retire?
+- Có thông báo/transition period theo hợp đồng?
+- Có owner ở cả hai phía?
+- Có audit về việc thu hồi access?
+- Có consumer chưa được ghi trong catalog?
+
+Không giả định internal platform có thể tự chấm dứt external contract chỉ vì resource không còn trong catalog.
+
+### 13.2. Deprecation trước deletion
+
+Nếu endpoint/API đang được bên ngoài sử dụng, có thể cần:
+- Announce deprecation.
+- Usage telemetry và consumer identification.
+- Migration guide/target endpoint.
+- Sunset date và reminders.
+- Compatibility alias/proxy trong thời hạn.
+- Support route.
+- Final traffic verification.
+- Revoke credentials và delete theo approval.
+
+## 14. Risk scoring và quyết định deletion
+
+Một điểm số có thể giúp sắp xếp review, nhưng không được thay thế hard policy gates.
+
+### 14.1. Các yếu tố đánh giá
+
+- Criticality của consumer.
+- Data classification và sensitivity.
+- Số lượng downstream dependents.
+- Dependency depth và shared failure domain.
+- Observation coverage/confidence.
+- Tần suất workload thấp nhất.
+- Có fallback/replacement không?
+- RPO/RTO và restore capability.
+- External/contractual commitments.
+- Ownership completeness.
+- Retention/legal hold.
+- Reversibility và delete semantics.
+
+### 14.2. Ví dụ scoring phụ trợ
+
+| Tiêu chí | Trọng số ví dụ | Điểm 1–5 |
+| --- | ---: | ---: |
+| Business criticality | 25% | 1 = thấp, 5 = rất cao |
+| Data/security sensitivity | 20% | 1 = thấp, 5 = rất cao |
+| Dependency breadth/depth | 20% | 1 = hẹp, 5 = rộng |
+| Discovery uncertainty | 15% | 1 = evidence tốt, 5 = rất thiếu |
+| Recovery difficulty | 10% | 1 = dễ, 5 = khó |
+| External obligation | 10% | 1 = không có, 5 = chặt |
+
+Điểm cao hơn biểu thị cần review sâu hơn. Các weights chỉ minh họa; không phải công thức universal.
+
+### 14.3. Hard gates
+
+Dù scoring thấp, không được tiếp tục delete nếu:
+- Thiếu data/resource owner có thẩm quyền.
+- Có legal hold/retention chưa được giải quyết.
+- Có critical dependent chưa được xử lý.
+- Shared resource scope không rõ.
+- Backup/recovery obligation chưa được xử lý.
+- Destination/replacement chưa được kiểm chứng.
+- Approval đã hết hạn hoặc plan scope thay đổi.
+- Có incident/change freeze liên quan.
+- Delete sẽ thu hồi identity/key/network dùng chung.
+- Policy bắt buộc chưa đạt.
+
+### 14.4. Kết quả decision
+
+- **ALLOW_SELF_SERVICE:** phạm vi nhỏ, dependencies rõ, reversible/low risk và policy đạt.
+- **REQUIRE_APPROVAL:** tác động vừa/cao, có data hoặc shared dependencies.
+- **ASSISTED_DECOMMISSION:** phức tạp, nhiều consumer, migration/cutover.
+- **BLOCKED:** vi phạm hard gate, unknown critical dependency hoặc chưa có owner.
+- **REVIEW_REQUIRED:** evidence thiếu, cần discovery bổ sung.
+
+Không biến BLOCKED thành “cảnh báo vàng” mà user vẫn có thể click Delete.
+
+~~~mermaid
+flowchart TD
+    A["Collect dependency evidence"] --> B["Traverse direct and transitive dependents"]
+    B --> C["Classify criticality, data and confidence"]
+    C --> D{"Any unresolved hard gate?"}
+    D -->|Yes| E["BLOCKED / assisted discovery"]
+    D -->|No| F["Build versioned deletion plan"]
+    F --> G["Owner confirmations and approvals"]
+    G --> H{"Evidence still fresh?"}
+    H -->|No| A
+    H -->|Yes| I["Eligible for staged decommission"]
+~~~
+
+## 15. Pre-delete checklist và dry-run plan
+
+### 15.1. Một dry-run nên trả lời
+
+- Resource chính xác nào sẽ bị xóa?
+- Provider scope là instance, logical database, bucket, role hay cluster?
+- Downstream dependents nào được phát hiện?
+- Có scheduled/latent/external consumers nào?
+- Có data, messages, objects, versions, backups hay holds?
+- Những bindings/IAM/network/secrets/DNS nào sẽ bị tác động?
+- Có shared tenants khác?
+- Có thể detach từng consumer riêng?
+- Thứ tự decommission là gì?
+- Approval nào còn thiếu?
+- Những phần nào không được hệ thống quan sát?
+- Recovery/rollback có thể làm gì?
+- Chi phí/residual resource nào còn tồn?
+- Ai chịu trách nhiệm mỗi bước?
+
+### 15.2. Ví dụ dry-run output
+
+~~~text
+Deletion plan: del-plan-204
+Target: db-orders-shared-01 / logical database orders
+Scope: tenant database only
+
+Detected dependents:
+  - order-api (production)          HIGH / active
+  - billing-worker (production)     HIGH / active
+  - nightly-report (scheduled)      MEDIUM / owner confirmation pending
+  - analytics-export (CDC)           MEDIUM / lag observed
+  - backup-policy reference          RETAINED / data owner review
+
+Shared resources preserved:
+  - PostgreSQL cluster pg-shared-01
+  - Private endpoint db-shared.internal
+  - Shared workload identity issuer
+
+Required actions:
+  1. Confirm nightly-report owner
+  2. Move CDC/export consumer to approved target
+  3. Drain application connections
+  4. Verify final backup/retention policy
+  5. Obtain data-owner and application-owner approval
+
+Decision: BLOCKED
+Reason: scheduled consumer owner not confirmed
+~~~
+
+Đây là ví dụ minh họa. Một dry-run phải hiển thị rõ nguồn evidence và thời điểm discovery; không khẳng định “all dependencies found” nếu không thể bảo đảm.
+
+### 15.3. Plan có version và expiry
+
+Plan nên có:
+- Target resource ID và provider identifier.
+- Dependency graph snapshot/version.
+- Evidence timestamps và confidence.
+- Owner/approvals.
+- Deletion scope và action list.
+- Expected impact và communication.
+- Recovery/retention plan.
+- Expiry time.
+- Hash/version của plan.
+
+Nếu resource có deployment mới, binding mới, queue backlog thay đổi hoặc policy cập nhật sau dry-run, plan có thể cần re-run. Không dùng kết quả preflight cũ như giấy phép vĩnh viễn.
+## 16. Nguyên tắc decommission an toàn
+
+Một resource chỉ nên đi qua deletion sau khi những consumer phụ thuộc đã được xử lý theo đúng scope và owner.
+
+### 16.1. Bốn nguyên tắc
+
+1. **Discover before delete:** tìm dependency bằng nhiều nguồn, ghi nhận blind spots.
+2. **Detach before destroy:** tháo binding/consumer theo từng bước trước khi xóa backend.
+3. **Preserve recoverability:** giữ backup/data/evidence theo policy và xác định recovery window.
+4. **Verify after action:** xác minh cả consumer còn tồn tại lẫn resource đã retire.
+
+### 16.2. Thứ tự khái niệm
+
+~~~mermaid
+flowchart TD
+    A["Request retirement"] --> B["Discover dependents and owners"]
+    B --> C["Impact analysis + dry-run"]
+    C --> D{"Hard gates and approvals pass?"}
+    D -->|No| X["BLOCKED / assisted review"]
+    D -->|Yes| E["Notify owners and prepare replacement"]
+    E --> F["Drain / detach consumers"]
+    F --> G["Verify no required dependency remains"]
+    G --> H["Revoke scoped access and delete target"]
+    H --> I["Verify residual data, permissions and cost"]
+    I --> J["Close with audit evidence"]
+~~~
+
+Đây là trình tự tổng quát. Với một số dịch vụ, cần revoke credentials trước cutover để xử lý incident; với dịch vụ khác, phải chuyển consumer trước. Thứ tự chi tiết cần theo threat model, data semantics và recovery plan.
+
+### 16.3. Không dùng một nút delete mơ hồ
+
+Portal nên mô tả action:
+- Detach one application binding.
+- Retire one logical database/schema.
+- Delete one tenant queue.
+- Remove one bucket after retention review.
+- Revoke one workload identity.
+- Delete one dedicated cluster.
+- Retire an entire shared offering.
+
+Scope phải được hiển thị trước khi người dùng xác nhận. Không để “Delete service” ngầm xóa cluster/account/network dùng chung.
+
+## 17. API preflight và deletion plan
+
+### 17.1. Dry-run API
+
+Một request tham chiếu:
+
+~~~http
+POST /v1/resources/db-orders-01/deletion-plans
+Authorization: Bearer <trusted-user-token>
+Idempotency-Key: preflight-db-orders-01-2026-12
+Content-Type: application/json
+
+{
+  "scope": "logical-database",
+  "reason": "Application retirement",
+  "requestedByTeam": "team-orders",
+  "includeDependents": true,
+  "includeDataLifecycle": true
+}
+~~~
+
+Server cần xác thực requester và resource ownership, truy vấn dependency graph, provider metadata, IAM, retention và telemetry trong phạm vi được phép.
+
+Response có thể trả plan ID và trạng thái bất đồng bộ:
+
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/deletion-plans/del-204
+Content-Type: application/json
+
+{
+  "planId": "del-204",
+  "state": "DISCOVERING",
+  "targetResourceId": "db-orders-01",
+  "planVersion": 1,
+  "statusUrl": "/v1/deletion-plans/del-204"
+}
+~~~
+
+### 17.2. Deletion plan response
+
+~~~json
+{
+  "planId": "del-204",
+  "planVersion": 1,
+  "target": {
+    "resourceId": "db-orders-01",
+    "providerScope": "logical-database",
+    "ownerTeam": "team-orders"
+  },
+  "dependencies": [
+    {
+      "consumer": "order-api",
+      "type": "database-client",
+      "environment": "production",
+      "criticality": "high",
+      "evidence": ["catalog-binding", "connection-metrics"],
+      "ownerConfirmation": "pending"
+    },
+    {
+      "consumer": "nightly-report",
+      "type": "scheduled-query",
+      "criticality": "medium",
+      "evidence": ["scheduler-manifest"],
+      "ownerConfirmation": "pending"
+    }
+  ],
+  "dataLifecycle": {
+    "backupRetentionReview": "required",
+    "legalHold": "unknown"
+  },
+  "decision": "BLOCKED",
+  "blockers": [
+    "DEPENDENT_OWNER_CONFIRMATION_PENDING",
+    "DATA_HOLD_STATUS_UNKNOWN"
+  ]
+}
+~~~
+
+Không hiển thị secret, raw data hoặc dependency metadata cho requester không có quyền. Các trường ví dụ chỉ minh họa cấu trúc.
+
+### 17.3. Evidence freshness
+
+Một deletion plan nên lưu:
+- Snapshot thời điểm discovery.
+- Nguồn evidence và cửa sổ quan sát.
+- Last observed activity.
+- Confidence.
+- Owner confirmations.
+- Dependency graph version.
+- Resource/provider version.
+- Policy version.
+- Approval expiry.
+- Plan hash/version.
+
+Nếu resource có deployment mới, binding mới, queue backlog thay đổi hoặc policy cập nhật sau dry-run, plan có thể cần re-run. Không dùng kết quả preflight cũ như giấy phép vĩnh viễn.
+
+### 17.4. Plan không phải lệnh xóa
+
+Dry-run chỉ phân tích và đề xuất actions. Nó không tự detach, revoke hoặc delete. Chỉ operation được phê duyệt với plan version chính xác mới có thể bắt đầu các bước thay đổi.
+
+## 18. Approval gates và authorization
+
+### 18.1. Các gate bắt buộc
+
+| Gate | Điều kiện |
+| --- | --- |
+| Resource ownership | Requester có quyền trên resource/scope |
+| Dependency resolution | Critical dependents đã detach, migrate hoặc có approval |
+| Data governance | Retention/legal hold/data classification được xử lý |
+| Shared resource scope | Không xóa nhầm backend/tenant khác |
+| Security | IAM, keys, secrets, certificates và network được review |
+| Recovery | Backup/restore evidence và recovery window rõ |
+| Change management | Change window/incident freeze được kiểm tra |
+| Receiving owner | Replacement/target đã được chấp nhận nếu có |
+| Cost | Billing/residual owner rõ |
+| Final delete | Approver có quyền và plan còn hiệu lực |
+
+### 18.2. Approval theo rủi ro
+
+- Dev resource có dữ liệu giả, owner rõ và không có dependent: có thể self-service.
+- Dedicated production resource: cần owner, data/retention review và change approval.
+- Shared cluster/account/key/network: cần platform owner và impacted owners.
+- Resource có legal hold hoặc external contract: block tới khi có quyết định của thẩm quyền.
+- Critical dependency chưa rõ: assisted discovery, không cho user tự xác nhận bỏ qua.
+
+### 18.3. Approval phải gắn đúng plan
+
+Approval record nên ràng buộc:
+- Plan ID/version/hash.
+- Resource ID và delete scope.
+- Dependency snapshot.
+- Data/retention decision.
+- Actions được phép.
+- Approver identity và timestamp.
+- Expiry.
+- Conditions/compensating controls.
+
+Nếu người dùng đổi scope từ logical DB sang cluster, approval cũ không còn hợp lệ.
+
+### 18.4. Không dùng checkbox làm bằng chứng duy nhất
+
+Một checkbox “I confirm no dependency” không chứng minh developer đã kiểm tra external consumers, scheduled jobs hoặc data retention. Cần kết hợp server-side evidence và owner approval theo policy. User attestation có thể bổ sung, không thay thế nguồn dữ liệu đáng tin.
+
+## 19. Lifecycle state machine cho decommission
+
+~~~mermaid
 stateDiagram-v2
-    [*] --> requested
-    requested --> assessing
-    assessing --> blocked: consumers or evidence unresolved
-    assessing --> deprecation: active consumers found
-    assessing --> approval: no known consumers and checks pass
-    blocked --> assessing: evidence updated
-    deprecation --> migrating
-    migrating --> draining
-    draining --> rechecking
-    rechecking --> deprecation: consumers remain
-    rechecking --> approval: no active consumers
-    approval --> rejected
-    approval --> scheduled
-    scheduled --> final_check
-    final_check --> blocked: dependency changed
-    final_check --> deleting: checks still pass
-    deleting --> deleted
-    deleted --> [*]
-```
+    [*] --> REQUESTED
+    REQUESTED --> DISCOVERING
+    DISCOVERING --> IMPACT_REVIEW
+    IMPACT_REVIEW --> BLOCKED
+    IMPACT_REVIEW --> WAITING_APPROVAL
+    WAITING_APPROVAL --> APPROVED
+    WAITING_APPROVAL --> REJECTED
+    APPROVED --> RETIRING
+    RETIRING --> DRAINING
+    DRAINING --> DETACHING
+    DETACHING --> VERIFYING_DEPENDENCIES
+    VERIFYING_DEPENDENCIES --> BLOCKED
+    VERIFYING_DEPENDENCIES --> READY_TO_DELETE
+    READY_TO_DELETE --> DELETING
+    DELETING --> VERIFYING_DELETION
+    VERIFYING_DELETION --> COMPLETED
+    VERIFYING_DELETION --> PARTIAL
+    BLOCKED --> DISCOVERING
+    PARTIAL --> RECONCILING
+    RECONCILING --> VERIFYING_DELETION
+    COMPLETED --> [*]
+    REJECTED --> [*]
+~~~
 
-Các bước quan trọng:
+### 19.1. Operation state khác resource state
 
-- **Requested:** ghi nhận requester, resource, phạm vi và lý do.
-- **Assessing:** thu thập dependency và bằng chứng từ các nguồn.
-- **Blocked/Deprecation:** yêu cầu giải quyết dependency hoặc thực hiện migration.
-- **Migrating/Draining:** chuyển consumer và dừng nhận traffic mới.
-- **Rechecking:** kiểm tra lại sau migration và drain.
-- **Approval:** người có thẩm quyền xác nhận hành động và phạm vi.
-- **Scheduled:** chọn maintenance window phù hợp.
-- **Final check:** xác thực lại ngay trước khi thực thi.
-- **Deleting:** thực hiện thao tác theo thứ tự đã định, ghi nhận kết quả.
-- **Deleted:** lưu tombstone, audit và liên kết tới kết quả.
+Theo dõi riêng:
+- Decommission operation state.
+- Resource provider state.
+- Dependency resolution state.
+- Approval state.
+- Data retention/backup state.
+- Access revocation state.
+- Cost cleanup state.
+- Owner/handover state.
 
-Workflow cần operation ID để người gửi, provider owner và consumer owner theo dõi tiến độ. Mỗi bước cần lưu người thực hiện, thời gian, bằng chứng và kết quả.
+Một operation có thể FAILED nhưng resource vẫn tồn tại và workload còn hoạt động. Không suy ra resource đã bị xóa chỉ từ operation timeout.
 
-## 9. Tránh race condition giữa kiểm tra và xóa
+### 19.2. Trạng thái nên giải thích được
 
-Một assessment có thể cho thấy không còn consumer, nhưng consumer mới có thể được đăng ký ngay sau đó và trước khi lệnh xóa chạy. Đây là race condition giữa thời điểm kiểm tra và thời điểm thực thi.
+| State | Ý nghĩa | Hành động tiếp theo |
+| --- | --- | --- |
+| DISCOVERING | Thu thập dependencies | Chờ inventory hoặc xử lý blind spots |
+| IMPACT_REVIEW | Đánh giá blast radius | Xác nhận owner/risk |
+| BLOCKED | Chưa đạt hard gate | Bổ sung evidence hoặc remediation |
+| WAITING_APPROVAL | Chờ người có thẩm quyền | Approve/reject/expire |
+| RETIRING | Chặn dùng mới | Chuẩn bị replacement |
+| DRAINING | Dừng work mới và xử lý in-flight | Chờ drain condition |
+| DETACHING | Gỡ consumer/binding | Verify từng consumer |
+| READY_TO_DELETE | Dependencies đã xử lý | Final approval |
+| DELETING | Provider operation đang chạy | Theo dõi actual provider state |
+| VERIFYING_DELETION | Kiểm tra hậu quả | Kiểm tra resource/consumer/residual |
+| PARTIAL | Một số bước xong, một số lỗi | Reconcile, không retry mù |
+| COMPLETED | Decommission đã xác minh | Audit và đóng request |
 
-Một số cơ chế giúp giảm rủi ro:
+## 20. Thực thi theo giai đoạn: retire, drain, detach, revoke, delete
 
-- **Freeze đăng ký mới:** chuyển provider sang trạng thái `deprecation` hoặc `delete_pending` để chặn dependency mới.
-- **Lease hoặc lock có thời hạn:** chỉ cho một workflow thay đổi lifecycle của provider tại một thời điểm.
-- **Version/fencing token:** gắn assessment với version của provider và dependency graph; nếu version thay đổi, yêu cầu đánh giá lại.
-- **Final revalidation:** kiểm tra lại consumer, subscription, traffic và policy ngay trước khi xóa.
-- **Atomic state transition:** chỉ chuyển provider sang `deleting` nếu version và điều kiện vẫn khớp với assessment được duyệt.
-- **Audit mọi thay đổi:** ghi lại ai thêm dependency, ai đóng băng provider và ai xác nhận xóa.
+### 20.1. Retire trước
 
-Ví dụ, assessment ghi `dependencyGraphVersion=42`. Trong lúc chờ phê duyệt, một service mới đăng ký sử dụng provider và version tăng lên 43. Final check phát hiện thay đổi và chặn deletion cho tới khi consumer mới được đánh giá. Không dùng một báo cáo cũ để phá hủy tài nguyên hiện tại.
+Khi resource được đánh dấu RETIRING:
+- Chặn tạo binding/consumer mới theo policy.
+- Không tự động ngừng traffic hiện tại.
+- Hiển thị owner và deadline.
+- Gửi thông báo tới consumers.
+- Cho phép hoàn tất migration/decommission plan.
+- Theo dõi những dependency mới xuất hiện sau snapshot.
 
-## 10. Phân biệt soft delete, detach và hard delete
+### 20.2. Drain và detach
 
-Đối với shared service, nên có các bước thu hồi theo mức độ tác động:
+Tùy loại resource:
+- Stop producers rồi drain consumers.
+- Chờ in-flight transactions.
+- Chuyển read/write traffic sang replacement.
+- Unbind ứng dụng khỏi resource.
+- Chuyển scheduled jobs.
+- Repoint export/replication.
+- Xác minh không còn active sessions hoặc pending work.
 
-- **Detach:** gỡ một consumer khỏi provider sau khi xác nhận consumer đã chuyển đổi.
-- **Disable new usage:** ngăn consumer mới đăng ký hoặc tạo binding mới.
-- **Soft delete/decommission:** đánh dấu provider không còn được hỗ trợ, ngừng nhận traffic mới và giữ khả năng phục hồi trong thời hạn xác định.
-- **Hard delete:** phá hủy tài nguyên, dữ liệu hoặc hạ tầng sau khi mọi điều kiện và phê duyệt hoàn tất.
+### 20.3. Revoke access theo đúng thời điểm
 
-Soft delete không phải lúc nào cũng có thể đảo ngược hoàn toàn. Với database, xóa instance có thể không khôi phục được dữ liệu nếu backup không hợp lệ. Với secret hoặc certificate, thu hồi có thể khiến consumer mất quyền ngay lập tức. Workflow phải mô tả rõ tác động và điểm không thể quay lại.
+Sau khi consumer đã chuyển:
+- Thu hồi role/grant riêng của consumer cũ.
+- Rotate hoặc revoke credentials theo plan.
+- Xóa binding/secret references cũ.
+- Giữ quyền operator cần thiết cho backup/retention nếu policy yêu cầu.
+- Không thu hồi shared role/key mà consumers khác vẫn dùng.
 
-## 11. Ví dụ: xóa một message broker dùng chung
+### 20.4. Delete và verify
 
-Giả sử nền tảng muốn retire broker `orders-events` vì đang chuyển sang dịch vụ messaging mới. Broker được sử dụng bởi `order-event-worker`, `shipment-service` và một scheduled reconciliation job.
+Chỉ delete khi:
+- Required dependencies đã xử lý.
+- Scope và approvals còn hợp lệ.
+- Retention/backup/hold đã được giải quyết.
+- Resource không còn active workload.
+- Provider delete semantics đã được hiểu.
+- Recovery path/evidence được lưu.
 
-**Bước 1 — Assessment:** IDP tìm dependency khai báo trong catalog, subscription của consumer, cấu hình IaC và telemetry publish/consume. Kết quả xác định ba consumer: hai consumer hoạt động thường xuyên và một job chỉ chạy vào cuối ngày.
+Sau delete, kiểm tra actual provider state, residual copies, IAM/network references, billing và dependent health.
 
-**Bước 2 — Thông báo:** owner của broker thông báo deprecation, công bố broker thay thế, hướng dẫn chuyển topic, schema và consumer group. Workflow đóng đăng ký consumer mới trừ khi có ngoại lệ.
+## 21. Drain và cutover cho workload đang hoạt động
 
-**Bước 3 — Migration:** mỗi consumer owner chuyển publisher/consumer sang broker mới. IDP ghi trạng thái migration và liên kết tới operation. Với message cần bảo đảm không mất hoặc xử lý trùng, nhóm xác định cách drain, replay, checkpoint và idempotency.
+### 21.1. Database
 
-**Bước 4 — Drain:** sau khi tất cả consumer xác nhận, broker cũ ngừng nhận publish mới. Hệ thống chờ consumer group xử lý hết backlog hoặc chuyển message theo quy trình đã phê duyệt. Scheduled job được chạy kiểm chứng trong cửa sổ hoạt động phù hợp.
+- Xác định transaction đang chạy và connection pool.
+- Chặn writes mới theo change plan.
+- Chờ in-flight transactions hoàn tất hoặc xử lý timeout.
+- Chụp final backup/checkpoint nếu policy yêu cầu.
+- Chuyển application binding sang target.
+- Verify reads/writes, schema, business invariants.
+- Chuyển source sang read-only nếu cần giữ rollback window.
+- Chỉ retire/delete sau approval.
 
-**Bước 5 — Final check:** IDP kiểm tra traffic publish/consume, subscription, consumer group, audit log và owner confirmation. Nếu vẫn có message hoặc kết nối mới, deletion bị chặn.
+Không kill sessions hoặc drop database khi chưa đánh giá transaction đang commit.
 
-**Bước 6 — Approval và delete:** provider owner cùng người có thẩm quyền xác nhận. Workflow lưu cấu hình cần thiết, thực hiện snapshot/retention theo policy, thu hồi binding và credential, rồi xóa broker. Catalog giữ tombstone để truy vết và tránh vô tình đăng ký lại endpoint cũ.
+### 21.2. Queue/event stream
 
-| Consumer | Bằng chứng sử dụng | Hành động trước khi xóa | Điều kiện hoàn tất |
-|---|---|---|---|
-| `order-event-worker` | Subscription và message consumption gần đây | Chuyển consumer group và xác minh xử lý message | Không còn consumer ở broker cũ; lag bằng zero theo tiêu chí đã định |
-| `shipment-service` | Publisher/consumer config và runtime traffic | Chuyển publish/consume sang broker mới | Không còn publish hoặc consume trên broker cũ |
-| Reconciliation job | Lịch chạy và audit log | Chạy job kiểm chứng sau migration | Job hoàn tất trên broker mới trong cửa sổ dự kiến |
+- Dừng/redirect producers.
+- Theo dõi queue depth và consumer lag.
+- Xử lý retry/DLQ theo owner approval.
+- Ghi offsets/checkpoints và retention.
+- Chuyển consumer groups/topic subscriptions.
+- Test event publish/consume và idempotency.
+- Xác nhận không còn consumer replay hoặc audit.
+- Giữ stream/archive theo data policy.
 
-Ví dụ này cho thấy “không có traffic ngay lúc kiểm tra” chưa đủ để xóa broker: job theo lịch vẫn có thể sử dụng nó sau đó.
+Không purge backlog để làm cho delete operation nhanh hơn.
 
-## 12. Bảo vệ dữ liệu, credential và khả năng khôi phục
+### 21.3. Object storage
 
-Trước khi xóa provider, cần phân biệt dữ liệu nghiệp vụ, metadata, message chưa xử lý, backup và credential.
+- Ngừng writers hoặc redirect uploads.
+- Copy/verify current và noncurrent versions theo scope.
+- Cập nhật database references, CDN và presigned URL issuers.
+- Chờ URL/client compatibility window nếu cần.
+- Kiểm tra retention, legal hold, object lock và lifecycle.
+- Xác minh target access và checksum.
+- Retire source sau owner approval.
 
-- Xác định data owner và retention requirement.
-- Kiểm tra backup/snapshot gần nhất và bằng chứng restore đã được thử nghiệm khi cần.
-- Xác định message, event hoặc job đang chờ; không xóa backlog nếu chưa có quyết định xử lý.
-- Lưu metadata và audit cần thiết theo policy, kể cả khi tài nguyên vật lý đã bị xóa.
-- Thu hồi credential, token, certificate và service binding theo đúng thứ tự để không làm consumer đang migration bị gián đoạn.
-- Không đưa secret vào assessment record hoặc log; chỉ lưu reference và trạng thái thu hồi.
-- Với tài nguyên chứa dữ liệu nhạy cảm, thực hiện xóa hoặc cryptographic erasure theo policy và lưu bằng chứng.
+### 21.4. Cache
 
-Không phải mọi shared service đều cần giữ snapshot. Cache có thể tái tạo, nhưng database, object storage hoặc broker có thể chứa dữ liệu cần lưu hoặc replay. Quyết định phải dựa trên loại dữ liệu và trách nhiệm owner.
+- Xác định state nào có thể rebuild.
+- Chuyển readers/writers và key namespace.
+- Giới hạn warm-up load.
+- Xác minh session/lock/idempotency dependencies.
+- Theo dõi source DB và cache hit rate.
+- Invalidate/delete đúng tenant scope.
 
-## 13. Quyền, phê duyệt và thao tác khẩn cấp
+## 22. Decommission identity, secrets, certificates và network
 
-Người gửi yêu cầu xóa không nhất thiết là người có quyền quyết định tác động tới mọi consumer. Quyền cần phân tách theo vai trò:
+### 22.1. IAM role/service account
 
-- Consumer owner xác nhận dịch vụ của mình đã chuyển đổi hoặc không còn phụ thuộc.
-- Provider owner chịu trách nhiệm về vòng đời shared service và đánh giá kỹ thuật.
-- Platform operator thực hiện workflow và kiểm tra điều kiện cuối.
-- Security, data owner hoặc compliance approver tham gia khi dữ liệu và quyền yêu cầu.
-- Người phê duyệt cuối xác nhận hành động phá hủy theo mức độ rủi ro.
+Trước khi xóa:
+- Tìm principals/workloads đang assume role.
+- Kiểm tra trust policies và cross-account usage.
+- Xem automation/controller và break-glass access.
+- Kiểm tra last-used metrics trong cửa sổ đủ dài.
+- Chuyển từng consumer sang identity mới.
+- Revoke grants cũ theo thời điểm.
+- Verify negative access và positive access của workload còn lại.
 
-Thao tác khẩn cấp có thể cần khi provider bị xâm phạm hoặc tạo rủi ro an toàn. Tuy nhiên, “force delete” phải là quy trình break-glass riêng: lý do, phạm vi, người phê duyệt, tác động dự kiến, phương án giảm thiểu, thời hạn quyền và audit đầy đủ. Nó không nên trở thành nút bỏ qua dependency check thông thường.
+Một role có tên theo service có thể được tái sử dụng bởi deployment hoặc automation khác; không dựa riêng vào naming convention.
 
-Nếu buộc phải ngắt provider ngay, cần thông báo consumer qua kênh vận hành phù hợp và lưu các bước giảm thiểu, như chặn truy cập, chuyển traffic hoặc thu hồi credential. Không được giả định có thể rollback một thao tác phá hủy dữ liệu.
+### 22.2. Secret và credential
 
-## 14. Mô hình assessment và kết quả kiểm tra
+- Tìm mọi secret reference, mount và CI/CD usage.
+- Xác định credential có dùng ở upstream provider hay không.
+- Rotate/revoke theo thứ tự tránh lockout.
+- Xóa references khỏi runtime manifests và rollback versions.
+- Giữ metadata/audit theo retention.
+- Không log hoặc export secret value trong deletion report.
 
-Assessment record nên là một artifact có thể xem lại, có thời điểm hết hạn và liên kết với operation xóa.
+### 22.3. Certificate
 
-Ví dụ cấu trúc khái niệm:
+- Inventory hostnames/SANs, ingress, mTLS clients và trust chain.
+- Kiểm tra rotation/certificate replacement.
+- Chuyển endpoint trước khi revoke cert cũ.
+- Xác nhận external clients không pin cert cũ.
+- Xóa private key/certificate theo policy và giữ audit cần thiết.
 
-```yaml
-deletionAssessment:
-  assessmentId: assess-82c1
-  providerRef: shared-service:orders-events
-  action: decommission
-  environment: production
-  graphVersion: 42
-  checkedAt: "2026-12-01T03:30:00Z"
-  evidenceWindowDays: 45
-  sources:
-    catalog: complete
-    subscriptions: complete
-    runtimeTelemetry: complete
-    auditLogs: partial
-  consumers:
-    - ref: service:order-event-worker
-      owner: group:team-commerce
-      status: migration_required
-      criticality: high
-    - ref: service:shipment-service
-      owner: group:team-logistics
-      status: migration_required
-      criticality: high
-  unresolved:
-    - "Scheduled reconciliation job owner confirmation pending"
-  decision: blocked
-  expiresAt: "2026-12-08T03:30:00Z"
-```
+### 22.4. DNS/network
 
-Các trạng thái đánh giá có thể gồm:
+- Xác định tất cả records/aliases/zone consumers.
+- Kiểm tra TTL, resolver/application cache và hard-coded endpoints.
+- Chuyển route/private endpoint/firewall rules theo scope.
+- Giữ alias có expiry nếu cần compatibility.
+- Xác minh không có traffic còn tới endpoint cũ.
+- Không xóa subnet/security group/route table dùng chung chỉ vì một app retire.
 
-| Kết quả | Ý nghĩa |
-|---|---|
-| `blocked` | Có consumer chưa chuyển, bằng chứng thiếu hoặc policy không cho phép |
-| `deprecation_required` | Cần thời gian thông báo và migration |
-| `approval_required` | Kiểm tra kỹ thuật đạt nhưng cần người có thẩm quyền xác nhận |
-| `eligible` | Các điều kiện đã đạt tại thời điểm assessment; vẫn cần final check |
-| `expired` | Assessment quá hạn hoặc graph version thay đổi |
-| `deleted` | Thao tác xóa đã hoàn tất và được ghi nhận |
+## 23. Deletion trong shared services và tenant isolation
 
-`eligible` không phải giấy phép xóa vô thời hạn. Workflow phải kiểm tra version, consumer và policy ngay trước khi thực thi.
+### 23.1. Tách scope trước khi hành động
 
-## 15. Quan sát và cải thiện quy trình deletion
+Một yêu cầu có thể nhắm tới:
+- Logical database/schema.
+- Queue/topic.
+- Cache namespace/keyspace.
+- Bucket/prefix.
+- Workload binding.
+- Dedicated instance.
+- Shared cluster/account/network.
+- Platform controller/provider integration.
 
-Đội nền tảng nên đo chất lượng phát hiện dependency và độ an toàn của quy trình, không chỉ đo thời gian xóa.
+UI phải cho thấy scope và blast radius. Nếu request từ tenant nhằm vào shared backend, policy phải chặn hoặc chuyển assisted path.
 
-| Nhóm | Chỉ số gợi ý | Ý nghĩa |
-|---|---|---|
-| Độ đầy đủ dependency | Tỷ lệ consumer có owner, tỷ lệ dependency resolve được | Catalog có đủ thông tin để đánh giá không? |
-| Độ mới bằng chứng | Tuổi dữ liệu catalog, telemetry và subscription | Assessment có dựa trên dữ liệu mới không? |
-| Tác động | Số consumer bị ảnh hưởng, sự cố sau decommission | Quy trình có phát hiện đúng phạm vi không? |
-| Migration | Tỷ lệ consumer hoàn tất trước deadline, thời gian migration | Consumer có đủ thời gian chuyển đổi không? |
-| Hiệu quả workflow | Thời gian assessment, số lần bị block, thời gian phê duyệt | Các bước kiểm tra có rõ và hiệu quả không? |
-| An toàn | Deletion bị chặn do graph thay đổi, force delete, rollback hoặc recovery event | Guardrails có ngăn được thao tác nguy hiểm không? |
-| Chất lượng dữ liệu | Dependency orphan, stale edge, owner unresolved | Catalog cần cải thiện phần nào? |
+### 23.2. Tenant-scoped deletion
 
-Nếu nhiều lần xóa bị chặn vì không xác định được owner, cần cải thiện quy trình đăng ký service và ownership. Nếu telemetry phát hiện consumer mà catalog không có, cần bổ sung cơ chế đăng ký hoặc reconcile dependency. Nếu assessment thường xuyên hết hạn, hãy cải thiện phối hợp giữa kiểm tra, phê duyệt và maintenance window.
+Ví dụ team-a rời shared broker:
+1. Xác định queue/topic thuộc tenant-a.
+2. Tìm producer/consumer và owner.
+3. Drain hoặc xử lý backlog/DLQ.
+4. Thu hồi ACL của tenant-a.
+5. Xác minh tenant-b/c vẫn publish/consume được.
+6. Xóa logical tenant resources.
+7. Giữ broker cluster, shared network và shared operator.
+8. Cập nhật chargeback và audit.
 
-## 16. Những sai lầm thường gặp
+### 23.3. Shared key và backup vault
 
-- **Chỉ kiểm tra service catalog:** metadata có thể thiếu hoặc cũ. Hãy kết hợp Git/IaC, subscription, runtime và owner confirmation.
-- **Coi không có traffic gần đây là không có consumer:** job theo lịch hoặc workload scale-to-zero có thể chưa chạy. Hãy xét lịch và cửa sổ quan sát.
-- **Xóa ngay khi không tìm thấy owner:** có thể làm gián đoạn dịch vụ vẫn hoạt động. Hãy đánh dấu owner unresolved và chặn cho tới khi xử lý.
-- **Chỉ kiểm tra dependency trực tiếp:** bỏ sót service phụ thuộc gián tiếp. Hãy duyệt dependency graph theo phạm vi ảnh hưởng.
-- **Không đóng đăng ký mới trước khi xóa:** consumer mới có thể xuất hiện sau assessment. Hãy freeze hoặc revalidate bằng version/fencing token.
-- **Dùng assessment cũ:** quan hệ có thể thay đổi khi đang chờ phê duyệt. Hãy đặt expiry và final check.
-- **Coi soft delete luôn khôi phục được:** dữ liệu hoặc credential có thể đã bị thu hồi. Hãy xác định điểm không thể quay lại.
-- **Bỏ qua backlog và scheduled job:** message hoặc tác vụ chưa xử lý có thể bị mất. Hãy drain và kiểm tra theo lịch vận hành.
-- **Cho phép force delete không audit:** khó xác định ai chấp nhận rủi ro và vì sao. Hãy dùng break-glass có kiểm soát.
-- **Chỉ đo thời gian xóa:** xóa nhanh nhưng gây sự cố là kết quả xấu. Hãy đo tác động và độ đầy đủ dependency.
+Một KMS key hoặc backup vault có thể bảo vệ nhiều tenant. Xóa key/vault có thể làm mất khả năng phục hồi dù primary resource còn chạy.
 
-## 17. Kết luận
+Cần kiểm tra:
+- Key references và encrypted objects/snapshots.
+- Rotation/alias dependencies.
+- Cross-account grants.
+- Backup/restore requirements.
+- Retention/hold.
+- Consumers dùng shared encryption profile.
 
-Trước khi xóa một shared service, IDP cần xác định chính xác phạm vi hành động, tìm consumer trực tiếp và gián tiếp, kết hợp dependency khai báo với dữ liệu runtime, xác minh owner, hoạt động theo lịch, dữ liệu và phương án khôi phục. Khi còn consumer hoặc bằng chứng chưa đầy đủ, workflow cần chặn hoặc chuyển sang deprecation và migration.
+## 24. Observability và verification sau decommission
 
-Một quy trình đáng tin cậy có assessment record, dependency graph có nguồn gốc và thời điểm cập nhật, thời hạn deprecation, drain, final revalidation, phê duyệt theo rủi ro và audit. Cơ chế freeze, version hoặc fencing token giúp tránh consumer mới xuất hiện giữa lúc kiểm tra và xóa. Nhờ đó, đội nền tảng có thể thu hồi shared services có trật tự mà không vô tình làm gián đoạn các dịch vụ vẫn đang phụ thuộc.
+### 24.1. Những gì cần theo dõi
+
+- Dependency discovery coverage và confidence.
+- Active connections/requests/consumers.
+- Queue depth, lag, DLQ.
+- Scheduled job outcomes.
+- IAM assume-role and access-denied spikes.
+- DNS failures, TLS handshake errors.
+- Object 404/403, storage and version counts.
+- Database connection/query errors.
+- Downstream application SLOs.
+- Residual resources, backups, keys and cost.
+
+### 24.2. Positive và negative verification
+
+**Positive verification:** các consumers còn tồn tại vẫn hoạt động sau khi detach/delete.
+
+**Negative verification:** consumer đã retire không còn truy cập resource hoặc credential đã revoke.
+
+Cần kiểm tra cả hai:
+- App A đã chuyển sang DB mới và giao dịch thử nghiệm thành công.
+- Role cũ của app A bị deny.
+- App B vẫn kết nối DB shared.
+- Queue tenant A đã xóa nhưng tenant B vẫn consume.
+- Bucket source không còn được ghi; target vẫn trả object đúng.
+- DNS cũ không còn được consumer hợp lệ sử dụng.
+
+Không chạy destructive test trên production để chứng minh deny. Dùng test identity, policy simulation, staging hoặc probe an toàn.
+
+### 24.3. Quan sát đủ lâu sau delete
+
+Một số tác động chỉ xuất hiện khi:
+- Batch chạy tới lịch.
+- Token/certificate hết hạn.
+- Autoscaling tạo pod mới.
+- Consumer replay message.
+- Backup/restore drill chạy.
+- Partner gửi webhook.
+- Report tháng/quý chạy.
+
+Verification window cần theo workload cadence và risk. Một ngày healthy không chứng minh job hàng tháng không bị ảnh hưởng.
+
+## 25. Xử lý lỗi một phần và reconciliation
+
+### 25.1. Các failure mode
+
+- Dependency mới xuất hiện sau khi dry-run.
+- Owner từ chối approval sau khi resource đã RETIRING.
+- Drain bị treo vì consumer không ack.
+- Một binding detach thành công, binding khác thất bại.
+- IAM revoke thành công nhưng provider delete timeout.
+- Provider trả timeout nhưng resource đã bị xóa.
+- Backup/retention review phát hiện legal hold.
+- Một shared tenant bị ảnh hưởng ngoài dự kiến.
+- DNS/endpoint còn cache ở client.
+- Cost cleanup thất bại vì snapshot vẫn tồn tại.
+
+### 25.2. Reconciliation procedure
+
+1. Đọc operation ID, plan version và step checkpoints.
+2. Query actual resource/provider state.
+3. Query dependency graph và bindings hiện tại.
+4. Xác định actions đã commit thật sự.
+5. Giữ nguyên những resources/data cần recovery.
+6. Retry chỉ step idempotent và đã kiểm tra trạng thái.
+7. Re-run impact analysis nếu graph hoặc scope thay đổi.
+8. Mở lại approval nếu plan version đã đổi.
+9. Kiểm tra positive/negative behavior của consumers.
+10. Ghi audit và cập nhật owner về partial state.
+
+### 25.3. Không tự động tiếp tục sau blocker
+
+Nếu một consumer mới xuất hiện hoặc owner báo còn dùng, operation cần pause/block để review. Không nên có logic “approval đã có rồi nên cứ xóa” khi evidence mới làm thay đổi blast radius.
+
+## 26. Communication, RACI và support
+
+### 26.1. Stakeholder communication
+
+Thông báo nên nêu:
+- Resource/scope bị retire.
+- Lý do và thời gian.
+- Consumers/teams bị ảnh hưởng theo quyền.
+- Những action owners cần thực hiện.
+- Cutover/drain window.
+- Expected impact và fallback.
+- Approval/support route.
+- Deadline/retention/deletion behavior.
+- Kết quả sau khi hoàn tất.
+
+Không tiết lộ dependency metadata hoặc data của team khác cho người không có quyền.
+
+### 26.2. RACI tham chiếu
+
+| Hoạt động | Requesting app owner | Dependent app owner | Platform owner | Data/Security owner | SRE/Provider |
+| --- | --- | --- | --- | --- | --- |
+| Request retirement | R | I | C | C | I |
+| Discover dependencies | C | C | A/R | C | R |
+| Confirm consumer impact | C | A/R | C | C | I |
+| Approve data/retention | C | I | C | A/R | C |
+| Approve shared resource deletion | C | C | A/R | C | C |
+| Drain/detach consumers | R | A/R | C | I | C |
+| Execute provider delete | I | I | A | C | R |
+| Verify remaining services | C | A/R | R | C | R |
+| Cleanup and audit | C | I | A/R | C | R |
+
+RACI cần được điều chỉnh theo tổ chức; mỗi quyết định cần một accountable owner rõ ràng.
+
+### 26.3. Escalation khi owner không phản hồi
+
+Không tự xóa resource critical vì không nhận được câu trả lời. Có thể:
+- Escalate tới team manager/service owner.
+- Đặt resource ở RETIRING/DELETE_BLOCKED.
+- Tạm dừng tạo binding mới.
+- Giới hạn chi phí/capacity theo policy mà không phá workload.
+- Đặt review deadline và ghi audit.
+- Dùng governance process để xác định owner.
+
+## 27. Recovery và rollback khi deletion gây tác động
+
+### 27.1. Delete có reversible không?
+
+| Resource/action | Khả năng phục hồi |
+| --- | --- |
+| Unbind app | Thường bind lại được nếu resource còn |
+| Disable consumer | Có thể bật lại, nhưng message backlog cần kiểm tra |
+| Revoke credential | Có thể tạo/rotate credential mới, không khôi phục secret cũ |
+| Remove DNS record | Có thể tạo lại, nhưng caches/TTL gây delay |
+| Delete logical DB | Có thể restore nếu backup/retention hợp lệ |
+| Delete queue | Messages có thể mất nếu không có archive/replay |
+| Delete bucket | Phụ thuộc versioning, retention, backup và provider |
+| Delete KMS key | Có thể không phục hồi được dữ liệu đã mã hóa |
+| Delete shared cluster | Recovery có thể phức tạp, tốn thời gian và data loss |
+
+### 27.2. Recovery plan phải có trước delete
+
+- Recovery point/backup reference.
+- Owner có quyền yêu cầu restore.
+- Thời gian/chi phí phục hồi dự kiến.
+- IAM/network/keys cần để restore.
+- Data validation và app smoke tests.
+- Communication và incident command.
+- Conditions không thể rollback.
+- Retention window và deadline.
+
+Không coi snapshot là đủ nếu chưa xác minh key, restore path và compatibility.
+
+### 27.3. Nếu xóa nhầm
+
+1. Dừng các thao tác cleanup tiếp theo.
+2. Mở incident và xác định resource/provider scope.
+3. Giữ logs/audit/evidence.
+4. Xác minh backup/version/recovery options.
+5. Liên hệ owners và support route.
+6. Phục hồi vào môi trường an toàn theo approval.
+7. Khôi phục identity/network/binding.
+8. Kiểm chứng data/application behavior.
+9. Đối soát downstream effects.
+10. Sau incident, bổ sung guardrails và review deletion plan.
+
+## 28. Retention, residual resources và cost cleanup
+
+### 28.1. Residual inventory
+
+Kiểm tra:
+- Snapshots/backups.
+- Object versions/delete markers.
+- Queue archives/DLQ.
+- CDC/replication slots.
+- Staging/export files.
+- Recovery instances.
+- IAM roles, secrets, certificates.
+- DNS aliases, endpoints, firewall rules.
+- Monitoring agents/dashboards.
+- Provider reservations and billing tags.
+
+### 28.2. Retention và legal hold
+
+- Data owner quyết định dữ liệu nào phải giữ.
+- Backup retention có thể khác primary resource TTL.
+- Legal hold có thể ngăn deletion thường lệ.
+- Audit logs có retention riêng.
+- Key destruction có thể làm mất khả năng đọc backup.
+- Cross-region copies phải theo residency policy.
+- Deletion evidence phải ghi những bản sao nào còn tồn và vì sao.
+
+Không xóa backup/objects chỉ để giảm chi phí nếu retention/hold chưa được xử lý bởi người có thẩm quyền.
+
+### 28.3. Cost closure
+
+Một decommission hoàn tất cần:
+- Billing/cost center owner được cập nhật.
+- Residual backup costs được gán owner.
+- Temporary resources có expiry.
+- Orphaned resources được inventory.
+- Reservations/commitments được xem xét.
+- Actual cost saving được đo sau thời gian billing phù hợp.
+
+Không tuyên bố tiết kiệm toàn bộ chi phí ngay khi instance bị xóa nếu snapshot và network charges còn tồn.
+
+## 29. Case study: xóa một shared PostgreSQL instance mà không làm gián đoạn consumer khác
+
+**Bối cảnh giả định:** Công ty Hải Đăng có một IDP cung cấp shared PostgreSQL cho các ứng dụng dev và một số workload cũ. Team-orders muốn xóa database logical `orders-old` sau khi chuyển sang dedicated instance. Shared cluster vẫn phục vụ team-billing và team-reporting.
+
+Inventory ban đầu:
+- `order-api` dùng read/write trên `orders-old`.
+- `billing-worker` đọc một view để đối soát.
+- `monthly-report` chạy ngày đầu tháng.
+- `analytics-export` dùng CDC.
+- Một DR runbook có bước verify database.
+- Shared broker nhận event sau khi order transaction commit.
+- Backup policy giữ snapshot ở cấp instance.
+
+### 29.1. Phân tích trước delete
+
+| Dependency | Evidence | Owner | Hành động |
+| --- | --- | --- | --- |
+| order-api | Active connection + binding | team-orders | Chuyển target và verify |
+| billing-worker | Query/audit logs | team-billing | Chuyển read contract hoặc xác nhận retire |
+| monthly-report | Scheduler manifest | finance-data | Chờ report cycle/test có kiểm soát |
+| analytics-export | CDC subscription | data-platform | Chuyển checkpoint/consumer |
+| DR runbook | Recovery procedure | SRE | Cập nhật và diễn tập |
+| Shared cluster | Resource graph | platform-data | Giữ nguyên |
+| Instance backup | Backup inventory | data owner | Giữ theo retention policy |
+
+### 29.2. Quy trình
+
+1. Tạo deletion plan cho **logical database** `orders-old`, không chọn cluster.
+2. Discovery bindings, DB sessions, grants, CDC, jobs, backup và DR.
+3. Gửi owner confirmations tới team-orders, team-billing, finance-data, data-platform và SRE.
+4. Chuyển order-api sang dedicated target và xác minh giao dịch.
+5. Chuyển billing-worker sang approved read view/API hoặc xác nhận không còn cần.
+6. Chuyển analytics-export checkpoint; theo dõi CDC lag.
+7. Chạy monthly-report trong test window hoặc chờ owner xác nhận cycle.
+8. Cập nhật DR runbook và restore references.
+9. Đặt database read-only/drain connections theo change window.
+10. Verify không còn required consumer; lấy final approval.
+11. Drop logical database theo provider/engine semantics.
+12. Giữ shared cluster và các tenant khác hoạt động.
+13. Giữ snapshot/backup theo policy; không xóa instance-level backup nếu còn chứa dữ liệu tenant khác.
+14. Kiểm tra app health, report, billing, CDC, IAM và residual cost.
+
+### 29.3. Một tình huống blocker
+
+Discovery cho thấy monthly-report chưa có owner xác nhận và chỉ chạy mỗi tháng. Dù không thấy query trong 20 ngày, plan vẫn **BLOCKED**. Team platform tìm finance-data owner qua scheduler/catalog, tổ chức chạy thử trên target, rồi cập nhật evidence.
+
+Không dùng “no connections in last 20 days” để vượt blocker.
+
+### 29.4. Kết quả đóng
+
+Decommission chỉ được COMPLETED khi:
+- order-api và billing/reporting dependencies có kết quả rõ.
+- CDC/DR paths đã chuyển hoặc được retire có phê duyệt.
+- Shared cluster và tenants khác vẫn healthy.
+- Backup/retention và legal hold được xử lý.
+- Database logical đã xóa đúng scope.
+- Audit và cost owner cập nhật.
+- Không còn credential/binding của consumer cũ.
+- Owner sign-off được lưu.
+
+## 30. Metrics và scorecard cho deletion safety
+
+### 30.1. Các chỉ số nên đo
+
+| Metric | Ý nghĩa |
+| --- | --- |
+| Dependency discovery coverage | Tỷ lệ resource có inventory và owner/evidence đủ |
+| Unknown dependency rate | Tỷ lệ dependency chưa rõ owner/usage |
+| Dry-run blocker rate | Tỷ lệ plan bị chặn bởi policy/evidence |
+| Owner confirmation lead time | Thời gian thu nhận xác nhận |
+| Decommission completion rate | Tỷ lệ operation kết thúc verified |
+| Deletion-caused incident rate | Incident có nguyên nhân từ delete/decommission |
+| Dependent service SLO impact | Số/độ dài ảnh hưởng downstream |
+| Rollback/recovery rate | Tỷ lệ cần phục hồi sau delete |
+| Residual resource count | Backup/role/staging còn tồn |
+| Orphaned resource age | Tuổi resource không có owner |
+| Manual toil | Handoff và thao tác thủ công |
+| Cost closure time | Thời gian đóng residual billing |
+| False-positive blocker rate | Plan bị chặn nhầm do graph stale |
+| False-negative dependency rate | Dependency bị bỏ sót |
+
+### 30.2. Phân khúc metric
+
+Theo:
+- Resource type.
+- Shared vs dedicated.
+- Environment/criticality.
+- Delete scope: binding/logical resource/instance/cluster/account.
+- Dependency type.
+- Discovery source/confidence.
+- Self-service vs assisted.
+- Owner response time.
+- Reversible vs irreversible action.
+- Provider/account/region.
+
+Một tỷ lệ decommission success cao nhưng incident sau delete tăng là dấu hiệu guardrails chưa đủ.
+
+### 30.3. Không tối ưu nhầm số lần delete
+
+Tăng số resource đã xóa không phải mục tiêu sản phẩm nếu phải đánh đổi safety. Giá trị của IDP là giúp retire đúng resource nhanh hơn với impact được hiểu và bằng chứng đầy đủ.
+
+## 31. Anti-patterns khi kiểm tra dependency trước khi xóa
+
+| Anti-pattern | Hậu quả | Cách thay thế |
+| --- | --- | --- |
+| Không thấy traffic 24 giờ nên xóa | Bỏ sót batch/DR/external consumer | Observation window theo workload cadence |
+| Chỉ dựa catalog bindings | Bỏ sót manual config và external refs | Kết hợp telemetry, config, scheduler và owner |
+| Xóa app thì xóa mọi resource cùng tag | Xóa nhầm shared dependencies | Scope theo resource ownership và dependency graph |
+| Owner tag do user nhập được coi là authority | Xóa sai người sở hữu | Verify từ catalog/IAM/governance |
+| Không truy vấn downstream dependents | Consumer bị gián đoạn | Traverse reverse dependency graph |
+| Không tìm transitive dependency | Analytics/reporting downstream hỏng | Multi-hop impact analysis |
+| Xóa shared cluster vì một tenant retire | Nhiều app outage | Tenant-scoped deletion |
+| Xóa IAM role theo tên | Workload khác mất quyền | Principal/assume-role inventory |
+| Xóa secret không kiểm tra restart path | Autoscale/redeploy fail | Reference inventory và staged revoke |
+| Xóa certificate trước khi thay | TLS outage | SAN/consumer inventory và rotation |
+| Xóa DNS mà bỏ qua cache | Client tiếp tục gọi endpoint cũ | TTL/connection/cache transition |
+| Purge queue để nhanh xóa | Mất message | Drain, archive, DLQ owner approval |
+| Xóa bucket không xét object versions | Mất data/retention evidence | Version, hold, lifecycle inventory |
+| Bỏ qua backup/restore dependencies | Mất khả năng recovery | Backup/vault/key dependency graph |
+| Dry-run không có expiry | Approval cũ dùng cho state mới | Versioned plan và freshness check |
+| Approval chung cho mọi scope | Scope mở rộng trái phép | Approval gắn plan hash/version |
+| Checkbox xác nhận thay discovery | Bypass hard gates | Server-side evidence and owner review |
+| Delete timeout thì retry ngay | Có thể chạy duplicate destructive action | Reconcile actual provider state |
+| Operation SUCCESS nghĩa resource đã xóa hết | Residual data/cost còn tồn | Verify provider, backups, IAM và billing |
+| Không giữ source trong rollback window | Khó phục hồi sau cutover | Recovery-aware retention plan |
+| Xóa nguồn trước khi chuyển scheduled job | Batch fail vào chu kỳ tiếp theo | Scheduler inventory và owner sign-off |
+| Không thông báo dependent owners | Không ai chuẩn bị fallback | Change communication |
+| Xóa key dùng chung | Backup/object không đọc được | KMS key reference inventory |
+| Decommission chỉ đổi owner tag | Alert/secret/billing vẫn thuộc team cũ | Handover and access verification |
+| Không đo false negatives | Lặp lại sự cố bỏ sót dependency | Post-incident graph correction |
+
+## 32. Bài tập thực hành: đánh giá một deletion plan có shared dependencies
+
+**Bối cảnh giả định:** Một công ty có 20 nhóm ứng dụng. IDP cung cấp shared PostgreSQL, shared broker, cache, object storage, workload identity và private network. Team-media muốn retire một service upload cũ cùng các resources được tạo cách đây hai năm.
+
+Inventory ban đầu:
+- Media API hiện không có request trong 10 ngày.
+- Một scheduled export chạy vào ngày cuối tháng.
+- Billing service đọc bảng `media_asset` để đối soát.
+- Một queue có backlog 4.200 messages và DLQ 18 messages.
+- Bucket có 1,2 triệu objects, versioning và retention.
+- Một IAM role được 3 deployments assume.
+- Certificate có SAN cho cả endpoint cũ và webhook khác.
+- Một private DNS alias được partner sử dụng.
+- Owner của một batch job chưa xác định.
+- Có backup snapshot của shared database instance chứa dữ liệu của các team khác.
+
+### 32.1. Nhiệm vụ
+
+1. Vẽ dependency graph có cả direct/transitive dependencies.
+2. Phân loại runtime, scheduled, event-driven, external, security và recovery dependencies.
+3. Chọn observation window phù hợp với monthly export.
+4. Xác định những evidence cần thu từ catalog, deployments, scheduler, IAM, DNS, certificate và telemetry.
+5. Xác định resource scope nào có thể xóa và resource nào shared cần giữ.
+6. Viết impact matrix theo criticality, confidence và reversibility.
+7. Thiết kế deletion plan/dry-run response với blockers cụ thể.
+8. Xác định approval cần có từ data owner, billing, partner owner và platform.
+9. Đưa ra trình tự retire, drain, detach, revoke và delete.
+10. Xử lý 4.200 messages và 18 DLQ messages; nêu owner và retention decision.
+11. Chuyển hoặc retire bucket data có kiểm tra object versions, URLs và legal hold.
+12. Tách IAM role để không ảnh hưởng hai deployments còn lại.
+13. Thay certificate/DNS alias theo compatibility window.
+14. Viết state machine và cách xử lý partial failure/provider timeout.
+15. Đặt positive/negative tests sau khi delete.
+16. Xác định recovery path và residual cost.
+17. Đề xuất 8 metrics và 6 guardrails.
+
+### 32.2. Gợi ý hướng giải
+
+- **Không xóa ngay:** 10 ngày không request không bao phủ monthly export.
+- **Billing dependency:** cần owner xác nhận chuyển read contract hoặc ngừng dùng.
+- **Queue:** backlog/DLQ cần quyết định drain/replay/archive/purge có phê duyệt.
+- **Bucket:** object versions/retention/URLs phải được inventory; xóa app không tự xóa nghĩa vụ dữ liệu.
+- **IAM:** tách quyền cho 3 deployments, chỉ revoke principal cũ sau verification.
+- **Certificate/DNS:** SAN và partner alias khiến scope rộng hơn service upload.
+- **Shared DB backup:** không xóa instance-level snapshot nếu chứa dữ liệu tenant khác.
+- **Unknown batch owner:** blocker cho tới khi tìm được accountable owner hoặc có quyết định governance.
+- **Completion:** phải chứng minh service khác hoạt động, endpoint cũ không còn consumer hợp lệ và residual resources có owner/expiry.
+
+## 33. Checklist trước khi cho phép delete
+
+| Câu hỏi | Bằng chứng cần có |
+| --- | --- |
+| Resource ID và provider scope chính xác? | Instance/logical resource/tenant/account |
+| Requester có quyền trên scope? | IAM/catalog authorization |
+| Resource owner và data owner rõ? | Owner records và authority |
+| Downstream dependencies đã discovery? | Graph, bindings, config, telemetry |
+| Có transitive dependencies? | Multi-hop impact paths |
+| Scheduled/batch/DR jobs đã kiểm tra? | Scheduler, runbook, owner confirmation |
+| External consumers/contracts đã kiểm tra? | Partner/API/URL inventory |
+| Observation window đủ dài? | Workload cadence và telemetry retention |
+| Confidence/blind spots được ghi? | Evidence source, timestamps, uncertainty |
+| Shared resource scope đã xác định? | Tenant boundary và backend ownership |
+| Database dependencies đã xử lý? | Sessions, views, CDC, replicas, backup |
+| Queue/stream backlog/DLQ đã xử lý? | Owner decision, offsets, replay |
+| Object versions/retention/URLs đã xử lý? | Inventory, legal hold, lifecycle |
+| Cache/session/lock semantics đã kiểm tra? | Rebuild/fallback test |
+| IAM role có consumers khác? | Assume-role/principal inventory |
+| Secret references và restart paths đã kiểm tra? | Secret refs và deployment history |
+| Certificate SAN/clients đã kiểm tra? | Certificate inventory/rotation |
+| DNS/network references đã kiểm tra? | Resolver, routes, endpoints, aliases |
+| Backup/vault/key dependencies đã kiểm tra? | Restore/retention/KMS references |
+| Recovery/rollback plan có thật? | Tested recovery path và owner |
+| Hard policy gates đạt? | Data, security, compliance, change |
+| Dry-run có version/expiry? | Plan hash, graph snapshot, evidence age |
+| Approval gắn đúng plan/scope? | Approver, timestamp, expiry |
+| Consumers đã thông báo? | Communication records |
+| Drain/detach đã hoàn tất? | Per-consumer status |
+| Positive tests của services còn lại đạt? | Smoke/SLO checks |
+| Negative tests của access cũ đạt? | Policy simulation/test identity |
+| Provider deletion đã verify? | Actual provider state |
+| Residual backup/data có owner? | Retention, legal hold, expiry |
+| Temporary credentials đã revoke? | IAM/secret audit |
+| Cost owner và residual charges rõ? | Billing tags/FinOps report |
+| Audit evidence được lưu? | Operation, approvals, outcomes |
+| Có post-decommission observation window? | Scheduled job/partner/DR monitoring |
+| Owner sign-off đã đủ? | App, data, platform, dependent owners |
+
+## 34. Ghi nhớ
+
+- **Không thấy traffic không có nghĩa không còn dependency.** Scheduled jobs, DR, replay, external consumers và credentials tiềm ẩn có thể chỉ được dùng theo chu kỳ.
+- Dependency graph cần mô tả node, edge, direction, owner, evidence, freshness và confidence; tìm downstream dependents và transitive impact trước khi xóa.
+- Catalog bindings là một nguồn; cần đối chiếu deployment/configuration, IAM, network, DNS, secrets, certificates, telemetry, scheduler và owner confirmation.
+- Phân biệt **unused, unbound, retired, decommission-ready, deleted và verified decommissioned**. Một trạng thái không tự chứng minh trạng thái tiếp theo.
+- Xóa phải đúng scope: logical database/queue/bucket prefix/tenant resource khác với shared cluster/account/network/key.
+- Data, backup, retention, legal hold và recovery có lifecycle riêng; xóa compute không đồng nghĩa xóa mọi bản sao.
+- Pre-delete dry-run phải nêu dependents, impact, blind spots, approvals, action order, recovery và residual cost; plan cần version, expiry và freshness.
+- **Retire, drain, detach, revoke, delete và verify** là các bước khác nhau. Chuyển workload trước khi xóa backend, thu hồi quyền đúng scope và kiểm tra consumers còn lại.
+- IAM, secrets, certificates, DNS, network, KMS và backup vault có thể là dependency dùng chung; không xóa theo tên/tag đơn thuần.
+- Deletion API cần authorization server-side, idempotency, operation states, audit, reconciliation và partial-failure handling.
+- Shared resource deletion phải bảo vệ tenants còn lại bằng positive/negative tests và tenant-scoped actions.
+- Recovery plan phải có trước hành động irreversible; rollback bằng cách tạo lại resource không tự khôi phục message, key, dữ liệu hay external state.
+- Đo discovery coverage, unknown dependencies, deletion-caused incidents, owner response, residual resources, cost closure và downstream SLO impact.
+- IDP trưởng thành giúp developer **hiểu impact, xin duyệt đúng người, thu hồi từng dependency và chứng minh không làm gián đoạn dịch vụ khác**.
+
+**Câu hỏi tự kiểm tra:** Một database không có kết nối trong 14 ngày, catalog không có binding, nhưng còn backup, một batch job chạy mỗi tháng và một IAM role được hai workload khác assume. Bạn sẽ giữ trạng thái deletion plan nào, cần thu thập evidence/approval gì và theo thứ tự nào mới được phép decommission?

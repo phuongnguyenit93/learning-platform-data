@@ -1,427 +1,684 @@
 # Thiết kế trạng thái chờ duyệt, đang chạy, thành công, thất bại và bị hủy
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Những thao tác này thường gồm nhiều bước và có thể kéo dài từ vài giây đến nhiều phút. Người dùng cần biết yêu cầu đang chờ ai, hệ thống đang thực hiện bước nào, kết quả đã được xác nhận chưa và điều gì xảy ra khi có lỗi hoặc khi họ muốn hủy.
+Một lập trình viên gửi yêu cầu “Cấp PostgreSQL cho dịch vụ” trên **Internal Developer Platform (IDP)**. Giao diện hiển thị “Đã tiếp nhận”, nhưng tài nguyên thực tế chưa tồn tại. Yêu cầu có thể còn đợi chủ ngân sách duyệt, nằm trong hàng đợi worker, đang chạy một bước cấu hình, thất bại khi cập nhật service catalog hoặc bị người dùng hủy giữa chừng. Nếu tất cả trường hợp này chỉ hiển thị “Pending” hoặc “Done”, người sử dụng không biết nên chờ, sửa yêu cầu hay báo đội nền tảng; đội vận hành cũng khó phục hồi khi xảy ra lỗi.
 
-Một quy trình yêu cầu (request workflow) cần có mô hình trạng thái rõ ràng, được lưu bền vững và có quy tắc chuyển trạng thái nhất quán. Bài này tập trung vào năm trạng thái chính: **chờ duyệt** (`WAITING_APPROVAL`), **đang chạy** (`RUNNING`), **thành công** (`SUCCEEDED`), **thất bại** (`FAILED`) và **bị hủy** (`CANCELLED`). Trạng thái mô tả tiến trình của yêu cầu; nó cần được liên kết với từng lần thực thi, các bước workflow và trạng thái tài nguyên thực tế.
+Trong module `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, IDP được thiết kế như **một sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai theo **lộ trình chuẩn (golden path)**. Service catalog, template, self-service API và chính sách bảo vệ tạo nên đầu vào đáng tin; **mô hình trạng thái** mô tả điều gì đang diễn ra sau khi gửi yêu cầu, ai được phép tác động và kết quả nào đã thực sự được kiểm chứng.
 
-## 1. Vì sao workflow cần trạng thái tường minh?
+Chủ đề của chương **Quy trình yêu cầu** là thiết kế một **máy trạng thái (state machine)** rõ ràng cho yêu cầu tự phục vụ, đặc biệt là các trạng thái **chờ duyệt, đang chạy, thành công, thất bại và bị hủy**. Bài viết sử dụng hành động “Cấp PostgreSQL” làm ví dụ xuyên suốt. Tên trạng thái và API trong các ví dụ chỉ là **đề xuất thiết kế**, không phải chuẩn bắt buộc cho mọi sản phẩm IDP.
 
-Một yêu cầu tạo dịch vụ mới có thể phải kiểm tra quyền, render template, tạo repository, cấp namespace, cấu hình pipeline và đăng ký metadata vào service catalog. Nếu API giữ kết nối mở trong toàn bộ quá trình, client có thể timeout trong khi một số tài nguyên đã được tạo. Nếu chỉ trả về “đã nhận yêu cầu”, người dùng không biết khi nào cần phê duyệt, khi nào có thể sử dụng kết quả hoặc cần làm gì khi workflow gặp lỗi.
+## 1. Vì sao yêu cầu tự phục vụ cần máy trạng thái?
 
-Mô hình trạng thái tường minh giúp:
+Một yêu cầu có thể đi qua nhiều hệ thống: portal, API gateway, service catalog, IAM/policy engine, approval service, orchestrator, worker và cloud provider. Các hệ thống không kết thúc công việc tại cùng thời điểm.
 
-- Hiển thị tiến độ và hành động tiếp theo cho người dùng.
-- Tách bước tiếp nhận request khỏi quá trình thực thi dài.
-- Kiểm soát điểm cần phê duyệt và lưu lại ai đã quyết định.
-- Phân biệt lỗi tạm thời có thể retry với lỗi không thể tự phục hồi.
-- Xử lý yêu cầu hủy mà không để lại tài nguyên ở trạng thái không rõ ràng.
-- Khôi phục workflow sau khi worker hoặc hệ thống điều phối khởi động lại.
-- Tạo audit trail để điều tra và đo chất lượng self-service.
+Máy trạng thái giúp thiết lập **hợp đồng giữa người dùng, nền tảng và đội vận hành**:
 
-Trạng thái không chỉ là nhãn hiển thị trong portal. Nó là một phần của hợp đồng giữa API, bộ điều phối, worker, provider và giao diện người dùng. Mọi thành phần cần hiểu cùng một ý nghĩa và không được tự ý chuyển trạng thái ngoài quy tắc đã định.
+| Câu hỏi | Máy trạng thái phải trả lời |
+|---|---|
+| Yêu cầu đã đến hệ thống chưa? | Có mã `requestId` và trạng thái tiếp nhận rõ ràng |
+| Yêu cầu có cần người duyệt không? | `PENDING_APPROVAL`, lý do, vai trò người duyệt, thời hạn |
+| Công việc đã bắt đầu chưa? | `QUEUED` khác `RUNNING` |
+| Lúc nào được báo thành công? | Chỉ sau khi **điều kiện sau thực thi (postconditions)** đã đạt |
+| Lỗi nằm ở đâu? | `FAILED` kèm bước lỗi, loại lỗi, khả năng retry và tình trạng tài nguyên |
+| Bấm hủy có dừng ngay được không? | `CANCEL_REQUESTED` hoặc `CANCELLING` cho biết tiến trình hủy |
+| Có thể thử lại không? | Chính sách retry theo bước, số lần thử, khóa idempotency |
+| Làm sao truy vết? | Lịch sử chuyển trạng thái, actor, phiên bản và correlation ID |
 
-## 2. Năm trạng thái chính
+**Một request được tiếp nhận chưa có nghĩa tài nguyên đã tạo thành công.** Ví dụ, HTTP `202 Accepted` chỉ nói rằng máy chủ đã chấp nhận yêu cầu để xử lý hoặc đưa vào quy trình chờ; trạng thái sau đó phải được truy vấn hoặc thông báo riêng.
 
-| Trạng thái | Ý nghĩa | Điều người dùng cần biết |
-|---|---|---|
-| `WAITING_APPROVAL` | Yêu cầu hợp lệ về cấu trúc nhưng cần người có thẩm quyền phê duyệt trước khi thực thi hoặc tiếp tục | Ai cần duyệt, nội dung nào được duyệt và hạn chót |
-| `RUNNING` | Workflow đã được phép chạy và đang thực hiện một hoặc nhiều bước | Đang ở bước nào, tiến độ, lần thử và có thể hủy hay không |
-| `SUCCEEDED` | Các bước bắt buộc đã hoàn tất và kết quả đã được xác minh theo điều kiện thành công | Tài nguyên nào đã sẵn sàng và cách sử dụng |
-| `FAILED` | Workflow không thể hoàn tất theo chính sách retry hoặc gặp lỗi không thể tự phục hồi | Bước lỗi, nguyên nhân, tác động một phần và cách khắc phục |
-| `CANCELLED` | Yêu cầu đã được hủy và các hoạt động có thể tiếp tục đã dừng hoặc được xử lý theo quy tắc hủy | Ai hủy, lý do và tài nguyên nào đã được giữ lại hoặc thu hồi |
+## 2. Phân biệt trạng thái yêu cầu, công việc và tài nguyên
 
-Trạng thái `WAITING_APPROVAL` thường xuất hiện trước khi cấp tài nguyên có rủi ro cao, chẳng hạn triển khai production, tạo tài nguyên vượt quota hoặc thay đổi cấu hình ảnh hưởng nhiều dịch vụ. `RUNNING` bắt đầu sau khi các điều kiện cần thiết đã được đáp ứng. Ba trạng thái còn lại thường là kết quả cuối của một lần thực thi.
+Có ba vòng đời liên quan nhưng không đồng nhất:
 
-Một hệ thống thực tế có thể bổ sung các trạng thái như `SUBMITTED`, `QUEUED`, `REJECTED`, `CANCELLING` hoặc `EXPIRED`. Nếu bổ sung, cần mô tả rõ quan hệ với năm trạng thái chính. Ví dụ, từ chối phê duyệt là quyết định không chấp thuận, không phải người yêu cầu chủ động hủy; có thể biểu diễn bằng `REJECTED` riêng hoặc một kết quả quyết định riêng thay vì gán nhầm cho `CANCELLED`.
+1. **Request:** ý định nghiệp vụ của người dùng, quyền/phê duyệt, tiến độ và kết quả của toàn bộ hành động.
+2. **Job/workflow:** phần thực thi tự động gồm nhiều bước, có thể bắt đầu muộn hoặc chạy lại một số bước.
+3. **Resource:** tài nguyên thực tế trong Kubernetes/cloud, có trạng thái riêng như đang tạo, sẵn sàng, suy giảm hoặc bị xóa.
 
-## 3. Sơ đồ chuyển trạng thái
-
-Sơ đồ dưới đây mô tả một luồng phổ biến. Request được tiếp nhận và kiểm tra trước khi vào `WAITING_APPROVAL` hoặc `RUNNING`. Sau khi phê duyệt, workflow bắt đầu chạy. Kết quả cuối là thành công, thất bại hoặc bị hủy.
-
-```mermaid
-stateDiagram-v2
-    [*] --> Submitted
-    Submitted --> WaitingApproval: cần phê duyệt
-    Submitted --> Running: tự động được phép
-    WaitingApproval --> Running: được phê duyệt
-    WaitingApproval --> Cancelled: người yêu cầu hủy
-    WaitingApproval --> Rejected: người duyệt từ chối
-    Running --> Succeeded: xác minh hoàn tất
-    Running --> Failed: lỗi không thể tiếp tục
-    Running --> Cancelled: dừng và xử lý hủy hoàn tất
-    Failed --> Running: retry / resume được cho phép
-    Succeeded --> [*]
-    Cancelled --> [*]
-    Rejected --> [*]
-```
-
-`Submitted` và `Rejected` trong sơ đồ là trạng thái bổ sung để mô tả đầy đủ điểm vào và quyết định từ chối. Nếu hệ thống chỉ công bố năm trạng thái chính, có thể lưu trạng thái tiếp nhận trong metadata riêng và lưu kết quả từ chối trong trường decision. Dù chọn mô hình nào, ý nghĩa cần nhất quán trong API và tài liệu.
-
-### Quy tắc chuyển trạng thái
-
-| Trạng thái hiện tại | Sự kiện | Trạng thái tiếp theo | Điều kiện |
+| Ví dụ | Request | Job | Resource |
 |---|---|---|---|
-| Đã tiếp nhận | `approval_required` | `WAITING_APPROVAL` | Có policy yêu cầu duyệt và người duyệt hợp lệ |
-| Đã tiếp nhận | `auto_approved` | `RUNNING` | Quyền và policy cho phép thực thi ngay |
-| `WAITING_APPROVAL` | `approved` | `RUNNING` | Người duyệt có quyền; nội dung được duyệt còn hiệu lực |
-| `WAITING_APPROVAL` | `rejected` | `REJECTED` hoặc decision bị từ chối | Lưu người duyệt, lý do và thời điểm |
-| `WAITING_APPROVAL` | `cancel_requested` | `CANCELLED` | Chưa bắt đầu side effect hoặc đã xác nhận dừng an toàn |
-| `RUNNING` | `step_completed` | `RUNNING` | Còn bước bắt buộc chưa hoàn tất |
-| `RUNNING` | `all_postconditions_met` | `SUCCEEDED` | Tất cả điều kiện hoàn tất đã được xác minh |
-| `RUNNING` | `non_recoverable_error` | `FAILED` | Không còn retry hoặc cần can thiệp của con người |
-| `RUNNING` | `cancel_requested` | Đang xử lý hủy, sau đó `CANCELLED` | Worker đã nhận lệnh và thực hiện quy tắc dừng/bù trừ |
-| `FAILED` | `retry_requested` | `RUNNING` | Chính sách cho phép retry và điều kiện đầu vào còn hợp lệ |
+| Người dùng vừa gửi yêu cầu cần duyệt | `PENDING_APPROVAL` | Chưa có executable job | Chưa có |
+| Yêu cầu đã đủ quyền, chờ worker | `QUEUED` | `QUEUED` | Chưa có |
+| Cloud tạo DB, chưa kiểm tra kết nối | `RUNNING` | `RUNNING` | `PROVISIONING` |
+| DB đã sẵn sàng nhưng đăng ký catalog lỗi | `RUNNING` hoặc cuối cùng `FAILED` | Bước catalog lỗi | Database có thể đã tồn tại |
+| Hệ thống đã kiểm chứng đầy đủ | `SUCCEEDED` | Hoàn tất các bước | `READY` tại thời điểm xác minh |
+| Người dùng yêu cầu hủy khi DB đang tạo | `CANCEL_REQUESTED` | Đang xử lý dừng/bù trừ | Có thể `PROVISIONING` hoặc `DELETING` |
 
-Không phải sự kiện nào cũng được phép ở mọi trạng thái. Ví dụ, một job đã `SUCCEEDED` không nên chuyển ngược về `RUNNING` chỉ vì client gửi lại lệnh tạo. Request trùng cần được xử lý bằng idempotency và trả lại kết quả hiện có.
+Nếu gộp cả ba vào một trường `status`, một lỗi ghi catalog có thể khiến giao diện hiển thị “Database chưa tạo” dù tài nguyên đã phát sinh chi phí. **Request status cho biết kết quả nghiệp vụ; resource status mô tả trạng thái hạ tầng tại thời điểm quan sát.**
 
-## 4. Chờ duyệt (`WAITING_APPROVAL`)
+Trong thiết kế chi tiết, có thể lưu `request.status`, `job.status`, `resource.lifecycleStatus` và `cleanupStatus` riêng, rồi tạo một **trạng thái tóm tắt** dễ hiểu cho người dùng.
 
-`WAITING_APPROVAL` cho biết yêu cầu đang dừng tại một checkpoint cần quyết định của người hoặc hệ thống có thẩm quyền. Trạng thái này giúp tổ chức kiểm soát những hành động cần xem xét mà vẫn cho người yêu cầu theo dõi tiến độ.
+## 3. Bộ trạng thái đề xuất
 
-### Khi nào cần phê duyệt?
+Năm trạng thái trọng tâm không đủ để mô tả mọi giai đoạn thực tế. Có thể bổ sung một số trạng thái nhằm tránh hiểu nhầm khi request chưa được phép chạy hoặc đang hủy.
 
-Một số trường hợp thường cần approval:
-
-- Triển khai hoặc thay đổi tài nguyên production.
-- Cấp quyền truy cập rộng hoặc thay đổi network boundary.
-- Tạo tài nguyên vượt quota hoặc có chi phí cao.
-- Thay đổi database, retention hoặc cấu hình ảnh hưởng dữ liệu quan trọng.
-- Thực hiện thao tác có phạm vi tác động lớn hoặc khó phục hồi.
-- Áp dụng ngoại lệ khỏi golden path hoặc policy thông thường.
-
-Không nên yêu cầu approval cho mọi thao tác. Phê duyệt quá nhiều làm tăng thời gian chờ và khiến người duyệt bỏ qua yêu cầu. Policy nên phân loại rủi ro, tự động cho phép các trường hợp phù hợp và chỉ yêu cầu con người quyết định ở những điểm thực sự cần thiết.
-
-### Nội dung approval cần được ràng buộc
-
-Người duyệt phải biết chính xác mình đang duyệt điều gì. Một approval record nên gắn với:
-
-- Request ID và phiên bản nội dung yêu cầu.
-- Người hoặc workload khởi tạo.
-- Tài nguyên, môi trường và hành động dự kiến.
-- Tham số hoặc execution plan đã được xem trước.
-- Kết quả kiểm tra policy và quota liên quan.
-- Người hoặc vai trò có quyền duyệt.
-- Thời điểm gửi, hạn chót và trạng thái quyết định.
-- Lý do phê duyệt hoặc từ chối.
-
-Nếu người yêu cầu thay đổi tham số quan trọng sau khi được duyệt, approval cũ không nên tự động áp dụng cho nội dung mới. Hệ thống cần tạo revision mới và yêu cầu đánh giá lại. Điều này tránh tình trạng người duyệt xác nhận một cấu hình nhưng workflow lại chạy cấu hình khác.
-
-### Xử lý hết hạn và từ chối
-
-Approval cần có thời hạn hoặc quy tắc nhắc nhở. Khi hết hạn, workflow có thể chuyển sang `EXPIRED`, hoặc giữ `WAITING_APPROVAL` với condition `approval_expired` cho đến khi chính sách quyết định kết thúc. Không nên để yêu cầu chờ vô thời hạn mà không có owner và cơ chế escalation.
-
-Từ chối cần được ghi riêng với hủy. Khi approver từ chối, request kết thúc theo quyết định governance; khi người yêu cầu hủy, họ chủ động rút yêu cầu. Hai sự kiện có actor và ý nghĩa khác nhau, nên audit record cần phân biệt rõ.
-
-### Ví dụ approval record
-
-```json
-{
-  "requestId": "req-8f31",
-  "revision": 3,
-  "status": "WAITING_APPROVAL",
-  "requestedBy": "user-184",
-  "approval": {
-    "requiredRole": "production-approver",
-    "assignedTo": "team-platform-ops",
-    "submittedAt": "2026-12-01T09:00:00Z",
-    "expiresAt": "2026-12-01T17:00:00Z",
-    "decision": null
-  }
-}
-```
-
-Ví dụ chỉ minh họa cấu trúc. Thực tế có thể có nhiều approver, quy tắc quorum hoặc approval theo tuần tự. Nếu nhiều người cùng có quyền duyệt, hệ thống cần định nghĩa rõ “một người duyệt là đủ” hay “cần đủ các vai trò”.
-
-## 5. Đang chạy (`RUNNING`)
-
-`RUNNING` cho biết workflow đã vượt qua các checkpoint cần thiết và đang thực hiện. Đây là trạng thái có thể kéo dài và cần cập nhật tiến độ, heartbeat, bước hiện tại và thông tin retry.
-
-### Theo dõi tiến độ theo bước
-
-Một workflow tạo dịch vụ có thể gồm:
-
-1. Render repository từ template.
-2. Tạo repository và thiết lập quyền team.
-3. Cấp namespace development.
-4. Cấu hình pipeline và registry.
-5. Kiểm tra health và readiness.
-6. Đăng ký metadata vào service catalog.
-
-Thay vì chỉ hiển thị “Đang chạy”, giao diện có thể cho biết bước hiện tại, những bước đã hoàn tất và bước tiếp theo. Nếu không thể tính phần trăm tiến độ đáng tin cậy, nên hiển thị danh sách bước và trạng thái thay vì một con số phần trăm gây hiểu nhầm.
-
-### Heartbeat và phát hiện job bị treo
-
-Worker nên cập nhật heartbeat hoặc `lastProgressAt` theo chu kỳ phù hợp. Bộ điều phối có thể phát hiện job không có tiến triển vượt ngưỡng và đánh dấu cần kiểm tra. Một heartbeat mới không nhất thiết chứng minh provider đang hoạt động; nó chỉ cho biết worker còn sống hoặc còn gửi tín hiệu. Vì vậy, cần kết hợp heartbeat với timeout của từng bước và quan sát trạng thái provider.
-
-### Retry trong khi đang chạy
-
-Lỗi tạm thời như timeout mạng hoặc rate limit có thể được retry. Lỗi cấu hình không hợp lệ, thiếu quyền hoặc policy deny thường không nên retry tự động vì nguyên nhân không tự biến mất.
-
-Một chính sách retry nên xác định:
-
-- Nhóm lỗi được phép retry.
-- Số lần thử tối đa.
-- Khoảng chờ tăng dần (exponential backoff) và jitter.
-- Timeout cho từng bước và cho toàn workflow.
-- Điều kiện dừng retry và cách báo lỗi cuối cùng.
-- Cách bảo đảm thao tác lặp lại không tạo tài nguyên trùng.
-
-Retry một bước không nhất thiết làm toàn bộ request quay lại từ đầu. Workflow có thể tiếp tục từ checkpoint gần nhất nếu trạng thái trước đó đã được lưu và các bước có tính idempotent. Nếu cần chạy lại một bước có side effect, worker phải kiểm tra kết quả lần trước trước khi gửi lệnh mới.
-
-## 6. Thành công (`SUCCEEDED`)
-
-`SUCCEEDED` chỉ nên được gán khi các điều kiện hoàn tất đã được xác minh. API của provider trả về `200 OK` hoặc chấp nhận lệnh tạo tài nguyên chưa đủ để kết luận workflow thành công nếu tài nguyên vẫn đang provisioning hoặc chưa đáp ứng readiness.
-
-Điều kiện thành công phụ thuộc loại yêu cầu. Với workflow tạo dịch vụ, có thể cần:
-
-- Repository tồn tại và quyền truy cập đúng team.
-- Pipeline được tạo và kiểm tra cấu hình thành công.
-- Namespace hoặc tài nguyên cần thiết đã tồn tại.
-- Policy bắt buộc đã được áp dụng.
-- Service metadata đã đăng ký trong catalog.
-- Kết quả và liên kết cần thiết đã được lưu vào request.
-
-Không phải workflow nào cũng cần mọi điều kiện trên. Mỗi loại request cần công bố postconditions riêng. Trạng thái `SUCCEEDED` nên có kết quả có thể sử dụng, ví dụ repository URL, resource reference, deployment URL hoặc liên kết tài liệu.
-
-### Trạng thái cuối cần bất biến
-
-Khi đã thành công, request nên giữ kết quả cuối để client gọi lại vẫn nhận được cùng request/job. Thay đổi tiếp theo của tài nguyên nên tạo request mới hoặc revision mới, không sửa lịch sử của request đã hoàn tất.
-
-### Phân biệt thành công workflow với trạng thái vận hành lâu dài
-
-Một request triển khai có thể `SUCCEEDED` vì deployment đã đạt readiness tại thời điểm xác minh. Sau đó service có thể gặp incident hoặc trở nên unhealthy. Điều đó không có nghĩa request triển khai trước đây phải đổi thành `FAILED`. Workflow state ghi nhận kết quả của thao tác; resource health và service SLO phản ánh tình trạng vận hành sau đó.
-
-## 7. Thất bại (`FAILED`)
-
-`FAILED` cho biết workflow không thể hoàn tất. Trạng thái này cần đi kèm lỗi có cấu trúc, bước xảy ra lỗi, mức độ tác động và cách khắc phục. Một thông báo chung như “Something went wrong” không đủ để người dùng hoặc nhóm vận hành hành động.
-
-### Phân loại lỗi
-
-| Nhóm lỗi | Ví dụ | Cách xử lý thường gặp |
+| Trạng thái request | Ý nghĩa chính xác | Người dùng nên thấy |
 |---|---|---|
-| Validation | Tên resource sai định dạng hoặc thiếu tham số | Trả lỗi ngay, yêu cầu sửa đầu vào |
-| Authorization | Người gọi không có quyền trên team hoặc môi trường | Dừng workflow và hướng dẫn yêu cầu quyền |
-| Policy | Vượt quota hoặc vi phạm guardrail | Từ chối hoặc yêu cầu approval/exception |
-| Transient provider error | Timeout, rate limit hoặc lỗi mạng tạm thời | Retry có giới hạn và backoff |
-| Permanent provider error | Loại tài nguyên không được hỗ trợ hoặc region không khả dụng | Dừng và yêu cầu đổi cấu hình hoặc provider |
-| Workflow/internal error | Worker crash, dữ liệu trạng thái lỗi hoặc adapter bug | Khôi phục từ checkpoint, retry có kiểm soát hoặc chuyển vận hành xử lý |
-| Postcondition failure | Tài nguyên tạo xong nhưng chưa đạt readiness | Tiếp tục chờ/reconcile trong ngưỡng; sau đó báo lỗi rõ ràng |
+| `RECEIVED` | API đã ghi nhận yêu cầu ban đầu, chưa hoàn tất đánh giá | “Đã nhận yêu cầu” |
+| `VALIDATING` | Đang kiểm tra schema, quyền, policy, catalog, quota | “Đang kiểm tra điều kiện” |
+| **`PENDING_APPROVAL`** | Hợp lệ để xin phê duyệt, chưa đủ điều kiện phát hành job cấp phát | “Đang chờ phê duyệt” kèm lý do và hạn |
+| `QUEUED` | Đã đủ quyền/duyệt, job được ghi nhận để xử lý | “Đang chờ hệ thống thực hiện” |
+| **`RUNNING`** | Worker đã nhận công việc và đang xử lý các bước | “Đang thực hiện” và bước hiện tại |
+| **`SUCCEEDED`** | Toàn bộ postconditions bắt buộc được kiểm chứng | “Hoàn tất” và liên kết tài nguyên |
+| **`FAILED`** | Không thể hoàn tất yêu cầu sau chính sách retry/phục hồi | “Thất bại” kèm lỗi và trạng thái cleanup |
+| `CANCEL_REQUESTED` | Hệ thống đã nhận yêu cầu hủy, chưa xác nhận dừng | “Đã yêu cầu hủy” |
+| `CANCELLING` | Worker đang dừng các bước có thể dừng và xử lý tác động dở dang | “Đang hủy và dọn dẹp” |
+| **`CANCELLED`** | Quá trình hủy đã đạt tiêu chí kết thúc được công bố | “Đã hủy” và tác động còn lại nếu có |
+| `REJECTED` | Không đạt quyền/chính sách hoặc người duyệt từ chối | “Không được chấp thuận” kèm lý do |
+| `EXPIRED` | Hết hạn chờ duyệt hoặc yêu cầu không còn hiệu lực | “Đã hết hạn” |
 
-Lỗi validation, authorization và policy thường nên được phát hiện trước khi bắt đầu side effect. Nếu phát hiện ở bước thực thi do dữ liệu thay đổi, workflow cần dừng an toàn và ghi lý do.
+Các sản phẩm có thể dùng tên khác như `AWAITING_APPROVAL`, `IN_PROGRESS` hay `COMPLETED`. Quan trọng hơn tên gọi là **định nghĩa, điều kiện vào/ra, chuyển trạng thái hợp lệ và hệ quả của mỗi trạng thái**.
 
-### Thất bại một phần và hành động bù trừ
+### 3.1. Phân nhóm trạng thái
 
-Workflow nhiều bước có thể tạo một số tài nguyên trước khi thất bại. Ví dụ, repository và namespace đã tạo nhưng cấu hình pipeline lỗi. Hệ thống cần quyết định giữ tài nguyên để người dùng tiếp tục sửa hay thu hồi chúng để tránh chi phí và rủi ro.
+- **Trung gian:** `RECEIVED`, `VALIDATING`, `PENDING_APPROVAL`, `QUEUED`, `RUNNING`, `CANCEL_REQUESTED` và `CANCELLING`.
+- **Kết thúc (terminal):** `SUCCEEDED`, `FAILED`, `CANCELLED`, `REJECTED` và `EXPIRED` theo hợp đồng ví dụ này.
 
-Đây là quyết định theo loại tài nguyên và policy:
+Một yêu cầu ở trạng thái kết thúc **không tự quay lại `RUNNING`** vì một callback đến muộn hay queue phát lại message. Muốn khởi chạy tiếp có thể dùng **attempt/recovery workflow** được kiểm soát, hoặc tạo yêu cầu mới gắn với yêu cầu cũ. Nếu sản phẩm cho phép `FAILED → RETRYING` trong cùng request, phải định nghĩa lại ngữ nghĩa terminal, phiên bản attempt và cách thống kê để không gây nhầm lẫn.
 
-- Tài nguyên có giá trị hoặc chứa dữ liệu có thể được giữ lại, gắn nhãn trạng thái chưa hoàn tất và hướng dẫn tiếp tục.
-- Tài nguyên tạm thời hoặc phát sinh chi phí có thể được thu hồi bằng hành động bù trừ.
-- Nếu không thể thu hồi an toàn, tạo cảnh báo và giao owner xử lý thủ công.
+## 4. Sơ đồ máy trạng thái chuẩn
 
-Không nên giả định rollback luôn có thể hoàn tác mọi side effect. Một repository đã tạo, một email đã gửi hoặc một migration dữ liệu đã chạy có thể không thể đảo ngược hoàn toàn. Workflow cần ghi rõ hành động nào đã hoàn tất và hành động bù trừ nào đã thực hiện.
+~~~mermaid
+stateDiagram-v2
+    [*] --> RECEIVED
+    RECEIVED --> VALIDATING
+    VALIDATING --> REJECTED: Sai quyền / hard guardrail
+    VALIDATING --> PENDING_APPROVAL: Cần người duyệt
+    VALIDATING --> QUEUED: Được phép tự động
 
-### Cấu trúc lỗi có thể hành động
+    PENDING_APPROVAL --> QUEUED: Được duyệt + đánh giá lại đạt
+    PENDING_APPROVAL --> REJECTED: Duyệt từ chối
+    PENDING_APPROVAL --> EXPIRED: Quá hạn
+    PENDING_APPROVAL --> CANCELLED: Hủy trước thực thi
 
-```json
+    QUEUED --> RUNNING: Worker claim job
+    QUEUED --> CANCELLED: Hủy trước khi bắt đầu
+
+    RUNNING --> SUCCEEDED: Postconditions đạt
+    RUNNING --> FAILED: Hết khả năng retry / phục hồi
+    RUNNING --> CANCEL_REQUESTED: Người có quyền yêu cầu hủy
+    CANCEL_REQUESTED --> CANCELLING: Worker xác nhận tiến trình hủy
+    CANCEL_REQUESTED --> SUCCEEDED: Hoàn tất trước khi có thể dừng
+    CANCELLING --> CANCELLED: Đạt tiêu chí hủy / cleanup
+    CANCELLING --> FAILED: Không thể hoàn tất cleanup theo chính sách
+
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+    CANCELLED --> [*]
+    REJECTED --> [*]
+    EXPIRED --> [*]
+~~~
+
+Đường từ `CANCEL_REQUESTED` đến `SUCCEEDED` là **trường hợp chạy đua**: tài nguyên đã hoàn tất và postconditions được xác minh trước khi việc hủy có hiệu lực. Không được trả `CANCELLED` chỉ vì người dùng bấm nút hủy.
+
+Sơ đồ này mô tả một workflow tương đối đơn giản. Khi có approval nhiều cấp, job con song song hoặc bước bù trừ dài, có thể bổ sung **substate** và **step status**, nhưng vẫn giữ tập trạng thái request dễ hiểu cho người dùng.
+
+### 4.1. Bảng chuyển trạng thái
+
+| Từ trạng thái | Sự kiện | Điều kiện bảo vệ (guard) | Sang trạng thái |
+|---|---|---|---|
+| `RECEIVED` | `StartValidation` | Request đã được lưu bền vững | `VALIDATING` |
+| `VALIDATING` | `AdmissionDenied` | Lý do xác định, không được cấp phát | `REJECTED` |
+| `VALIDATING` | `ApprovalRequired` | Đủ điều kiện xin duyệt, chưa tạo executable job | `PENDING_APPROVAL` |
+| `VALIDATING` | `AdmissionAllowed` | IAM, policy, quota/điều kiện đạt | `QUEUED` |
+| `PENDING_APPROVAL` | `ApprovalGranted` | Đúng approver, approval còn hạn, request không đổi, recheck đạt | `QUEUED` |
+| `PENDING_APPROVAL` | `ApprovalDenied` | Người có quyền từ chối | `REJECTED` |
+| `PENDING_APPROVAL` | `ApprovalTimeout` | Hạn thực sự đã hết và chưa có quyết định hợp lệ | `EXPIRED` |
+| `PENDING_APPROVAL` | `CancelAccepted` | Người gọi có quyền hủy | `CANCELLED` |
+| `QUEUED` | `JobClaimed` | Worker hợp lệ sở hữu lease/claim | `RUNNING` |
+| `QUEUED` | `CancelAccepted` | Chưa có worker bắt đầu gây tác động | `CANCELLED` |
+| `RUNNING` | `PostconditionsVerified` | Đầy đủ bằng chứng kiểm chứng | `SUCCEEDED` |
+| `RUNNING` | `RetriesExhausted` | Không thể hoàn thành, ghi trạng thái tác động dở dang | `FAILED` |
+| `RUNNING` | `CancelRequested` | Yêu cầu hủy được ủy quyền | `CANCEL_REQUESTED` |
+| `CANCEL_REQUESTED` | `CancellationStarted` | Worker nhận tín hiệu dừng | `CANCELLING` |
+| `CANCEL_REQUESTED` | `AlreadyCompleted` | Kết quả hoàn tất thắng trong thứ tự ghi nhất quán | `SUCCEEDED` |
+| `CANCELLING` | `CleanupVerified` | Đã đạt tiêu chí hủy, biết rõ tác động còn lại | `CANCELLED` |
+| `CANCELLING` | `CleanupFailed` | Không thể dọn dẹp theo giới hạn đã công bố | `FAILED` với `cleanupStatus` cụ thể |
+
+Guard là điều kiện **phải được server kiểm tra khi thực hiện chuyển trạng thái**, không chỉ là thông điệp hiển thị. Ví dụ, callback `ApprovalGranted` không được đưa request sang `QUEUED` nếu quyền người gửi đã bị thu hồi trong thời gian chờ.
+
+## 5. Chi tiết trạng thái chờ phê duyệt
+
+### 5.1. Khi nào vào `PENDING_APPROVAL`?
+
+Yêu cầu đã qua các điều kiện tối thiểu: danh tính, schema, quyền cơ bản và hard guardrail. Chính sách cho phép **xem xét phê duyệt** nhưng cần thẩm quyền bổ sung cho cấu hình cụ thể.
+
+Ví dụ, cấp PostgreSQL `small` trong `dev` có thể đi thẳng `QUEUED`; cấp `medium` trong `staging` vượt ngưỡng ngân sách tự động có thể vào `PENDING_APPROVAL`. Yêu cầu tạo DB public khi chính sách cấm phải vào `REJECTED`, không được biến thành “chờ ai đó duyệt để vượt cấm”.
+
+Một request chờ duyệt nên chứa:
+
+| Trường | Ví dụ | Công dụng |
+|---|---|---|
+| `requestId` và `actionId` | `req_5005`, `database.postgresql.provision` | Xác định yêu cầu |
+| `requestDigest` | Hash nội dung chuẩn hóa | Phê duyệt đúng cấu hình đã xem |
+| `policyVersion` | `policy-2026-12` | Tái dựng lý do yêu cầu duyệt |
+| `approvalReasonCodes` | `STAGING_COST_THRESHOLD` | Giải thích vì sao chờ |
+| `requiredApproverRoles` | `service-budget-owner` | Định tuyến đúng người |
+| `approvalDeadline` | Dấu thời gian ISO 8601 có múi giờ | Xử lý hạn |
+| `approvalStatus` | `PENDING`, `APPROVED`, `DENIED`, `EXPIRED` | Theo dõi quyết định độc lập |
+| `requestedBy` và `serviceId` | Danh tính từ IdP/catalog | Audit và phân quyền |
+
+Không cho người gửi tự cung cấp `approved=true` trong API để bỏ qua trạng thái chờ. Người duyệt phải được xác thực và có quyền với **loại rủi ro** đang xin xét duyệt: ngân sách, truy cập dữ liệu, thay đổi production hoặc ngoại lệ vận hành.
+
+### 5.2. Duyệt có điều kiện và hạn hiệu lực
+
+Một approval hợp lệ cần gắn với request cụ thể và có thể có **nhiều chữ ký/phê duyệt**. Định nghĩa rõ yêu cầu một trong số approver hay tất cả vai trò khác nhau cùng duyệt. Với thay đổi nhạy cảm có thể cấm **self-approval**.
+
+Trước khi chuyển `PENDING_APPROVAL → QUEUED`, hệ thống nên:
+
+1. Kiểm tra request còn `PENDING_APPROVAL`, chưa bị hủy hoặc hết hạn.
+2. Xác thực approver và quyền duyệt, kiểm tra tách nhiệm vụ.
+3. Kiểm tra approval khớp request ID/digest, action, target và thời hạn.
+4. Kiểm tra lại quyền người yêu cầu, policy hiện hành, quota và các tiền điều kiện quan trọng.
+5. Lưu quyết định duyệt, chuyển trạng thái và phát event tiếp tục một cách nhất quán.
+
+Nếu chính sách thay đổi khi đang chờ, có thể yêu cầu **duyệt lại**. Nếu nguồn IAM/policy tạm thời lỗi, nên giữ trạng thái chưa được chạy và báo một trạng thái phụ như `approvalBlockedReason=POLICY_UNAVAILABLE` thay vì tự cho phép thực thi.
+
+### 5.3. Từ chối, hết hạn và hủy khi chờ
+
+- **Từ chối:** `REJECTED` cùng lý do có thể công bố; không tạo job.
+- **Hết hạn:** `EXPIRED` sau deadline; callback duyệt đến muộn không thể tự tái kích hoạt.
+- **Người dùng hủy:** `CANCELLED` khi chưa có tác động hạ tầng. Có thể hủy tác vụ thông báo/approval riêng mà không phải chạy cleanup cấp phát.
+
+Một yêu cầu chờ duyệt quá hạn không nên tự chuyển thành được phép chạy. Nếu người dùng vẫn cần tài nguyên, họ có thể gửi request mới hoặc dùng luồng gia hạn/duyệt lại đã được thiết kế.
+
+## 6. Chi tiết `QUEUED` và `RUNNING`
+
+`QUEUED` nghĩa là quyết định admission cho phép thực thi và hệ thống đã ghi bền vững yêu cầu/job hoặc ý định phát hành job. Nó **không khẳng định worker đã bắt đầu**. Có thể giữ thêm `queuedAt`, queue position (nếu có thể tính tin cậy) và lý do chờ như hạn mức worker.
+
+`RUNNING` bắt đầu khi worker **claim** job một cách hợp lệ. Worker thực hiện các bước theo template:
+
+~~~text
+1. Xác nhận admission, quyền/guardrail động cần kiểm tra lại
+2. Giữ chỗ quota và tên tài nguyên nếu chưa giữ trong admission
+3. Gọi cloud API tạo database
+4. Chờ trạng thái database thực tế READY
+5. Áp dụng network policy, IAM và backup chuẩn
+6. Đăng ký resource vào service catalog
+7. Kiểm chứng postconditions và hoàn tất request
+~~~
+
+Một job có thể đang `RUNNING` nhưng bước hiện tại ở `WAITING_PROVIDER` hoặc `RETRYING_STEP`. Các trạng thái này nên là **chi tiết của step/attempt**, tránh làm nổ số lượng trạng thái request hiển thị công khai.
+
+| Thông tin tiến độ | Ví dụ | Lợi ích |
+|---|---|---|
+| `currentStep` | `configure-network` | Người dùng biết đang làm gì |
+| `attempt` | `2` | Vận hành biết đang retry |
+| `startedAt`, `updatedAt` | Dấu thời gian UTC | Tính thời gian xử lý |
+| `nextRetryAt` | Chỉ có khi lỗi tạm thời | Giải thích vì sao đang đợi |
+| `providerResourceRef` | ID hoặc tham chiếu có quyền xem | Đối soát tài nguyên |
+| `correlationId` | `trace_1035` | Gắn log/trace với request |
+
+**Không tự chuyển `RUNNING → FAILED` chỉ vì HTTP call đầu tiên bị timeout.** API bên ngoài có thể đã tạo tài nguyên nhưng mất phản hồi. Worker cần retry an toàn bằng định danh ổn định, kiểm tra provider, và chỉ đưa request vào trạng thái thất bại sau khi đã xác định tình trạng theo chính sách.
+
+## 7. Thành công phải gắn với điều kiện sau thực thi
+
+`SUCCEEDED` là một **cam kết có thể kiểm chứng**, không đơn thuần là “script exit code = 0”.
+
+Với hành động cấp PostgreSQL, một tập postconditions có thể gồm:
+
+1. Database được tạo đúng tenant, môi trường, gói cấu hình và đã sẵn sàng.
+2. Quy tắc network, quyền truy cập, secret management và backup được áp dụng.
+3. Resource được gắn `serviceId`, owner, nhãn quản trị, quota/cost allocation.
+4. Có bản ghi tương ứng trong **service catalog** và đường dẫn để người dùng xem tài nguyên.
+5. Tham chiếu kết nối/secret được tạo đúng phân quyền, không lộ mật khẩu trong response hoặc log.
+6. Mọi bước bắt buộc có bằng chứng xác minh, và request có kết quả liên hệ được tới job.
+
+Ví dụ, cloud trả “created” nhưng database chưa sẵn sàng thì request vẫn `RUNNING`. Nếu database đã sẵn sàng nhưng bước đăng ký catalog bắt buộc thất bại, chưa được báo `SUCCEEDED`; cần retry/đối soát và xác định liệu cuối cùng chuyển `FAILED` hay xử lý bù trừ theo hợp đồng.
+
+### 7.1. Ví dụ kết quả thành công
+
+~~~json
 {
-  "status": "FAILED",
-  "error": {
-    "code": "PIPELINE_CONFIGURATION_FAILED",
-    "stepId": "configure-pipeline",
-    "category": "PROVIDER_PERMANENT",
-    "retryable": false,
-    "message": "Runner profile không được hỗ trợ cho môi trường đã chọn.",
-    "remediation": "Chọn runner profile có trong danh sách hỗ trợ.",
-    "correlationId": "corr-2d90"
+  "requestId": "req_5005",
+  "status": "SUCCEEDED",
+  "isTerminal": true,
+  "result": {
+    "resourceId": "pg_billing_report_dev",
+    "catalogUrl": "/catalog/resources/pg_billing_report_dev",
+    "environment": "dev",
+    "connectionRef": "catalog://resources/pg_billing_report_dev",
+    "credentialRef": "secret://billing-api/dev/report-db"
   },
-  "partialResults": {
-    "repositoryCreated": true,
-    "namespaceCreated": true,
-    "pipelineCreated": false
-  }
+  "finishedAt": "2026-12-01T09:10:00Z"
 }
-```
+~~~
 
-Không đưa secret, token hoặc dữ liệu nhạy cảm vào thông báo lỗi. Thông tin chi tiết cho operator có thể nằm trong log bảo vệ, còn giao diện chỉ hiển thị nội dung phù hợp với quyền của người dùng.
+Đây là payload minh họa. `credentialRef` là **tham chiếu** tới hệ thống secret, không phải giá trị mật khẩu; việc mở kết nối còn phụ thuộc quyền hiện hành của người dùng.
 
-## 8. Bị hủy (`CANCELLED`)
+## 8. Thất bại: nêu rõ lỗi, khả năng khôi phục và tác động còn lại
 
-`CANCELLED` thể hiện yêu cầu đã được rút hoặc dừng theo quyền hợp lệ. Hủy một workflow đang chạy phức tạp hơn hủy một request đang chờ duyệt, vì một số bước có thể đã tạo side effect.
+`FAILED` cần trả lời “điều gì không hoàn tất” và “có gì đã tồn tại”. Hai dạng thất bại khác nhau:
 
-### Hủy trước khi chạy
+- **Không cấp được tài nguyên:** bước cloud create thất bại chắc chắn; có thể chưa có thay đổi nào.
+- **Cấp phát một phần:** database đã tạo nhưng cấu hình mạng, backup hoặc catalog thất bại. Khi đó có tài nguyên thật, chi phí hoặc dữ liệu cần xử lý.
 
-Nếu request đang `WAITING_APPROVAL` và chưa thực hiện side effect, người yêu cầu hoặc vai trò có quyền có thể hủy. Hệ thống ghi actor, thời điểm và lý do, giải phóng reservation nếu có và chuyển sang `CANCELLED`.
+Vì vậy, `FAILED` không có nghĩa “đã hoàn tác toàn bộ”. Trạng thái cleanup cần được biểu diễn riêng.
 
-### Hủy trong khi chạy
+| Trường lỗi | Vai trò |
+|---|---|
+| `error.code` | Mã ổn định, ví dụ `CATALOG_REGISTRATION_FAILED` |
+| `error.message` | Thông báo an toàn, có thể hành động |
+| `error.step` | Bước gây lỗi, ví dụ `register-catalog` |
+| `error.retryable` | Cho biết có thể retry theo cơ chế được hỗ trợ hay không |
+| `error.correlationId` | Mã để hỗ trợ điều tra |
+| `cleanupStatus` | `NOT_REQUIRED`, `PENDING`, `IN_PROGRESS`, `SUCCEEDED`, `FAILED` |
+| `affectedResources` | Tham chiếu tài nguyên còn tồn tại với quyền phù hợp |
+| `resolution` | Thử lại bước, tiếp tục đối soát, liên hệ vận hành |
 
-Khi request đang `RUNNING`, thao tác hủy nên được xem là một yêu cầu điều khiển gửi tới workflow. Worker cần:
+Ví dụ:
 
-1. Nhận cancellation signal và ngừng khởi tạo bước mới.
-2. Kiểm tra bước hiện tại có thể dừng an toàn hay phải đợi thao tác provider hoàn tất.
-3. Thực hiện hành động bù trừ theo policy nếu cần.
-4. Xác nhận tài nguyên nào đã được tạo, giữ lại hoặc thu hồi.
-5. Ghi kết quả hủy và audit record.
-6. Chỉ chuyển sang `CANCELLED` khi workflow đã dừng theo điều kiện đã định nghĩa.
-
-Trong thời gian xử lý, hệ thống có thể dùng cờ `cancelRequested` hoặc trạng thái trung gian `CANCELLING`. Không nên đánh dấu `CANCELLED` ngay khi người dùng bấm nút nếu worker vẫn đang tạo tài nguyên hoặc chưa xác định được kết quả lệnh provider.
-
-### Hủy không phải lúc nào cũng đồng nghĩa với rollback
-
-Một số thao tác không thể hủy sau khi provider đã chấp nhận hoặc side effect đã xảy ra. Ví dụ, một thao tác publish artifact có thể đã hoàn tất; một lần gửi thông báo không thể thu hồi. Giao diện cần nêu rõ giới hạn hủy và kết quả còn lại. Nếu không thể dừng hoặc bù trừ an toàn, hệ thống cần thông báo và có thể yêu cầu operator can thiệp thay vì báo hủy thành công sai thực tế.
-
-### Tránh race condition giữa hủy và hoàn tất
-
-Có thể xảy ra trường hợp người dùng gửi lệnh hủy cùng lúc worker hoàn tất bước cuối. Bộ điều phối cần dùng version/state transition có kiểm soát để chỉ một kết quả cuối được ghi nhận. Nếu điều kiện thành công đã được xác nhận trước khi cancellation có hiệu lực, request có thể là `SUCCEEDED`; nếu cancellation thắng và workflow đã dừng an toàn, request là `CANCELLED`. Cần ghi lại thứ tự sự kiện để giải thích kết quả.
-
-## 9. Lưu trạng thái bền vững và bảo vệ chuyển tiếp
-
-Workflow có thể bị gián đoạn do worker restart, mất mạng hoặc lỗi hệ thống điều phối. Trạng thái không nên chỉ nằm trong bộ nhớ tiến trình. Cần lưu request, trạng thái hiện tại, lịch sử sự kiện và kết quả từng bước vào kho bền vững.
-
-Một record request/job có thể gồm:
-
-```json
+~~~json
 {
-  "requestId": "req-8f31",
-  "jobId": "job-51ac",
-  "status": "RUNNING",
-  "stateVersion": 7,
-  "requestedBy": "user-184",
-  "ownerTeam": "team-commerce",
-  "operation": "service.create",
-  "currentStep": "provision-namespace",
-  "attempt": 2,
-  "createdAt": "2026-12-01T09:00:00Z",
-  "updatedAt": "2026-12-01T09:04:30Z",
-  "lastProgressAt": "2026-12-01T09:04:25Z",
-  "cancelRequested": false,
-  "correlationId": "corr-2d90"
+  "requestId": "req_5006",
+  "status": "FAILED",
+  "isTerminal": true,
+  "failedStep": "register-catalog",
+  "error": {
+    "code": "CATALOG_REGISTRATION_FAILED",
+    "message": "Chưa thể đăng ký tài nguyên vào catalog.",
+    "retryable": false,
+    "correlationId": "corr_5006"
+  },
+  "cleanupStatus": "PENDING",
+  "affectedResources": [
+    {"resourceRef": "cloud://postgres/pg-billing-5006"}
+  ],
+  "nextAction": "Theo dõi xử lý dọn dẹp hoặc liên hệ đội nền tảng."
 }
-```
+~~~
 
-`stateVersion` có thể dùng để phát hiện cập nhật đồng thời. Worker chỉ được ghi chuyển trạng thái nếu version hiện tại vẫn đúng với version nó đã đọc; nếu không, phải tải lại state và xử lý sự kiện theo trạng thái mới. Điều này giúp tránh hai worker hoặc một worker và một lệnh hủy ghi đè lẫn nhau.
+`retryable=false` trong ví dụ nói rằng **người dùng không được tự retry hành động tạo mới qua endpoint hiện tại**; đội vận hành vẫn có thể phục hồi bằng một recovery workflow riêng. Nếu cleanup chưa hoàn tất, yêu cầu dù `FAILED` vẫn phải có theo dõi hậu xử lý riêng để tránh tài nguyên mồ côi.
 
-### Ghi trạng thái và phát sự kiện
+### 8.1. Retry khi nào?
 
-Khi chuyển trạng thái, cần lưu thay đổi cùng thông tin sự kiện như actor, event type, timestamp, reason và state version. Nếu hệ thống phát event sang message broker, cần tránh trường hợp database đã cập nhật nhưng event không được gửi. Một cách tiếp cận là transactional outbox: ghi state transition và outbox event trong cùng transaction, sau đó publisher phát event và đánh dấu đã xử lý.
+- **Lỗi tạm thời:** timeout, provider trả 429/503, kết nối tới catalog gián đoạn. Có thể retry theo backoff, jitter và giới hạn lần thử.
+- **Lỗi không thể tự khắc phục:** thiếu quyền, policy thay đổi, input không hợp lệ, cấu hình bị cấm. Không retry vô hạn.
+- **Lỗi chưa rõ tác động:** cloud có thể đã cấp tài nguyên nhưng response thất lạc. Phải đối soát bằng ID/token ổn định trước khi gọi create lại.
 
-Consumer phải chịu được event lặp và xử lý theo định danh sự kiện hoặc version. Không nên giả định message broker chỉ gửi một lần hoặc sự kiện luôn đến đúng thứ tự.
+Trong cùng job, các attempt có thể được lưu riêng; request vẫn `RUNNING` khi đang thử lại một bước theo hạn mức. Chỉ chuyển `FAILED` sau khi chiến lược phục hồi đã cạn hoặc không còn an toàn. Nếu sản phẩm cho phép người dùng khởi động lại một yêu cầu `FAILED`, cần có lệnh khôi phục rõ ràng, phân quyền và kiểm tra idempotency; **không tự biến lần POST lặp lại thành job mới**.
 
-### Idempotency cho thao tác tạo và retry
+## 9. Bị hủy: hủy yêu cầu khác với xóa tài nguyên
 
-Client có thể gửi lại request khi mất kết nối mà không biết server đã nhận hay chưa. API nên hỗ trợ idempotency key theo principal và phạm vi thao tác. Nếu cùng một key được gửi lại với cùng payload, API trả về request/job đã tồn tại. Nếu payload khác, API cần từ chối hoặc yêu cầu key mới theo hợp đồng.
+**Hủy** là thao tác có điều kiện, không phải phép xóa tức thì.
 
-Các bước workflow cũng cần idempotent hoặc có cách kiểm tra kết quả trước khi chạy lại. Một job được retry không được tạo repository hoặc namespace trùng lặp chỉ vì worker không nhận được phản hồi lần trước.
+| Thời điểm bấm hủy | Xử lý khuyến nghị | Kết quả có thể |
+|---|---|---|
+| `PENDING_APPROVAL` | Đóng vòng duyệt, vô hiệu callback còn chờ | `CANCELLED` |
+| `QUEUED`, worker chưa claim | Đánh dấu/thu hồi quyền claim, giải phóng reservation phù hợp | `CANCELLED` |
+| `RUNNING`, trước bước gây tác động | Yêu cầu dừng ở checkpoint an toàn | `CANCEL_REQUESTED → CANCELLING → CANCELLED` |
+| `RUNNING`, đã tạo một phần tài nguyên | Dừng bước kế tiếp và chạy bù trừ nếu an toàn | `CANCELLING` rồi `CANCELLED` hoặc `FAILED` |
+| `RUNNING`, tác vụ không hỗ trợ ngắt | Giữ `CANCEL_REQUESTED`, xác nhận kết quả thực tế | Có thể `SUCCEEDED` nếu hoàn tất trước hủy |
+| `SUCCEEDED` | Không hủy một yêu cầu đã hoàn tất bằng cách đổi lịch sử | Trả xung đột; dùng action “Xóa/thu hồi tài nguyên” riêng |
+| `FAILED` / `CANCELLED` | Không khởi chạy lại job từ callback hủy | Giữ trạng thái kết thúc, trả trạng thái hiện có |
 
-## 10. API và giao diện theo dõi trạng thái
+### 9.1. Hai pha hủy
 
-API nên tách thao tác tạo request khỏi truy vấn trạng thái. Ví dụ:
+**Pha 1 — Tiếp nhận hủy:** người dùng có quyền gửi lệnh hủy; server lưu `CANCEL_REQUESTED` bằng một cập nhật có kiểm soát và thông báo cho worker. Response là “đã nhận yêu cầu hủy”, **không cam kết đã dừng**.
 
-```http
-POST /v1/services
+**Pha 2 — Xác minh dừng/bù trừ:** worker kiểm tra checkpoint, trạng thái provider và các tác động đã xảy ra; thu hồi những gì an toàn và được chính sách cho phép. Chỉ sau khi đạt tiêu chí hủy mới chuyển `CANCELLED`.
+
+Một số tài nguyên chứa dữ liệu người dùng hoặc chia sẻ với hệ thống khác **không thể tự động xóa** khi hủy. Nếu policy yêu cầu giữ lại và xử lý thủ công, trạng thái cleanup và owner phải thể hiện điều đó; không khẳng định “đã dọn sạch” nếu chưa có bằng chứng.
+
+### 9.2. Xử lý cuộc đua giữa hoàn tất và hủy
+
+Giả sử worker vừa kiểm chứng `SUCCEEDED`, đúng lúc người dùng gửi `CancelRequest`. Nếu cả hai cùng ghi `status` mà không có điều kiện, kết quả phụ thuộc thứ tự mạng và có thể thành `CANCELLED` dù tài nguyên đang hoạt động.
+
+Giải pháp là **chuyển trạng thái có điều kiện với version**:
+
+- Nếu `RUNNING → SUCCEEDED` được commit trước, yêu cầu hủy sau đó phải nhận lỗi xung đột hoặc trạng thái đã hoàn tất.
+- Nếu `RUNNING → CANCEL_REQUESTED` được commit trước, worker nhìn thấy tín hiệu hủy và thực hiện logic đã công bố; nếu công việc đã vượt điểm không thể hủy, trạng thái vẫn phải phản ánh kết quả thực tế thay vì tự ghi `CANCELLED`.
+- Mỗi event/callback đến muộn chỉ được áp dụng nếu **trạng thái hiện tại cho phép chuyển trạng thái đó**.
+
+## 10. Lưu và cập nhật trạng thái an toàn trong hệ thống phân tán
+
+Một máy trạng thái bền vững nên được quản lý bởi **một thành phần sở hữu trạng thái** hoặc kho trạng thái có quy tắc cập nhật nguyên tử. Queue và worker gửi sự kiện/đề nghị thay đổi; chúng không tùy ý ghi đè `status`.
+
+### 10.1. Dữ liệu tối thiểu
+
+~~~yaml
+# Ví dụ payload nội bộ, không phải schema một sản phẩm cụ thể.
+request:
+  id: req_5005
+  actionId: database.postgresql.provision
+  actionVersion: 1
+  requestedBy: user-104
+  serviceId: billing-api
+  environment: dev
+  status: RUNNING
+  statusVersion: 7
+  policyVersion: policy-2026-12
+  requestDigest: sha256:example-only
+  approval:
+    required: false
+    status: NOT_REQUIRED
+  job:
+    id: job_7005
+    attempt: 2
+    currentStep: configure-network
+  cancellation:
+    requested: false
+  cleanup:
+    status: NOT_REQUIRED
+  timestamps:
+    createdAt: "2026-12-01T09:00:00Z"
+    startedAt: "2026-12-01T09:06:10Z"
+    updatedAt: "2026-12-01T09:07:40Z"
+~~~
+
+Giữ `statusVersion` để hỗ trợ **optimistic concurrency control**. `requestDigest` ràng buộc yêu cầu và approval với nội dung đã chuẩn hóa. Job ID và tài nguyên provider ID cần ổn định qua retry; không tạo một request mới mỗi khi queue gửi lại event.
+
+### 10.2. Chuyển trạng thái bằng điều kiện và phiên bản
+
+Ví dụ SQL minh họa:
+
+~~~sql
+-- Worker cố chuyển RUNNING -> SUCCEEDED sau khi kiểm tra postconditions.
+UPDATE self_service_requests
+SET status = 'SUCCEEDED',
+    status_version = status_version + 1,
+    updated_at = NOW()
+WHERE request_id = :request_id
+  AND status = 'RUNNING'
+  AND status_version = :expected_version;
+~~~
+
+Ứng dụng kiểm tra **số dòng được cập nhật**. Nếu bằng 0, có thể một yêu cầu hủy, lỗi hoặc tiến trình khác đã thay đổi trạng thái; worker phải nạp trạng thái mới và quyết định theo state machine. Không được ghi đè bằng một `UPDATE ... WHERE request_id = ...` không có điều kiện.
+
+Một ví dụ nhận yêu cầu hủy:
+
+~~~sql
+UPDATE self_service_requests
+SET status = 'CANCEL_REQUESTED',
+    status_version = status_version + 1,
+    updated_at = NOW()
+WHERE request_id = :request_id
+  AND status = 'RUNNING'
+  AND status_version = :expected_version;
+~~~
+
+Đây chỉ là hai chuyển trạng thái; các trường hợp `PENDING_APPROVAL` và `QUEUED` có thể chuyển thẳng `CANCELLED` qua nhánh khác. Những đường ghi cần tuân cùng luật, lý do và quyền truy cập.
+
+### 10.3. Ghi trạng thái và phát event
+
+Nếu hệ thống lưu request ở database và gửi event sang broker:
+
+1. Trong cùng transaction, ghi `request.status`, `statusVersion` và một bản ghi **transition/outbox event**.
+2. Commit transaction, rồi outbox publisher đưa event ra broker.
+3. Consumer sử dụng `eventId`/version để bỏ qua event trùng hoặc đến sai thứ tự.
+4. Worker thực thi idempotent và dùng một nguồn trạng thái đáng tin trước bước có tác động.
+
+Transactional outbox giảm khoảng trống giữa “đã cập nhật request” và “đã thông báo thay đổi”. Nó **không** tự đảm bảo exactly-once ở broker hoặc cloud API; consumer và các bước cấp phát vẫn cần cơ chế chống lặp riêng.
+
+### 10.4. Lịch sử chuyển trạng thái
+
+Cần lưu **ai, khi nào, từ đâu, vì sao**:
+
+~~~json
+{
+  "eventId": "evt_9008",
+  "requestId": "req_5005",
+  "from": "PENDING_APPROVAL",
+  "to": "QUEUED",
+  "version": 4,
+  "trigger": "APPROVAL_GRANTED",
+  "actorType": "approval-service",
+  "reasonCode": "BUDGET_APPROVED",
+  "occurredAt": "2026-12-01T09:05:00Z",
+  "correlationId": "corr_5005"
+}
+~~~
+
+Có thể có lịch sử nhiều bản ghi và một snapshot trạng thái hiện tại. Log cần được bảo vệ khỏi sửa/xóa tùy tiện và **không chứa token, mật khẩu hoặc secret**.
+
+## 11. Thiết kế self-service API cho trạng thái và hành động hủy
+
+API nên cung cấp một URL truy vấn ổn định cho mỗi request, ví dụ:
+
+~~~http
+POST /v1/actions/database.postgresql.provision/requests
 Authorization: Bearer <access-token>
-Idempotency-Key: create-orders-api-2026-001
+Idempotency-Key: 9c5c3ef8-d469-49ca-b15e-a90e99c78736
 Content-Type: application/json
 
 {
-  "name": "orders-api",
-  "owner": "team-commerce",
-  "templateRef": "api-service@2.1.0",
-  "environment": "development"
+  "serviceId": "billing-api",
+  "environment": "staging",
+  "resourceName": "billing-report-db",
+  "plan": "medium"
 }
-```
+~~~
 
-Nếu request cần phê duyệt, API có thể trả `202 Accepted` cùng trạng thái và liên kết theo dõi:
+Khi cần duyệt:
 
-```json
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/requests/req_5005
+Content-Type: application/json
+
 {
-  "requestId": "req-8f31",
-  "jobId": "job-51ac",
-  "status": "WAITING_APPROVAL",
-  "statusUrl": "/v1/requests/req-8f31",
-  "nextAction": "approval_required"
+  "requestId": "req_5005",
+  "status": "PENDING_APPROVAL",
+  "statusUrl": "/v1/requests/req_5005",
+  "approval": {
+    "reasonCode": "STAGING_COST_THRESHOLD",
+    "approverRole": "service-budget-owner",
+    "deadline": "2026-12-02T09:00:00Z"
+  }
 }
-```
+~~~
 
-Client truy vấn `statusUrl` hoặc nhận event/SSE/WebSocket nếu nền tảng hỗ trợ. API cần bảo vệ quyền đọc trạng thái để người dùng chỉ xem được request thuộc phạm vi của họ hoặc vai trò được ủy quyền.
+Khi worker đang chạy, gọi `GET /v1/requests/req_5005`:
 
-### Thông tin nên hiển thị trên giao diện
+~~~json
+{
+  "requestId": "req_5005",
+  "status": "RUNNING",
+  "statusVersion": 7,
+  "progress": {
+    "currentStep": "configure-network",
+    "completedSteps": 3,
+    "totalSteps": 6,
+    "attempt": 2
+  },
+  "startedAt": "2026-12-01T09:06:10Z",
+  "updatedAt": "2026-12-01T09:07:40Z"
+}
+~~~
 
-| Trường | Mục đích |
+Nếu người dùng có quyền hủy:
+
+~~~http
+POST /v1/requests/req_5005/cancel
+Authorization: Bearer <access-token>
+Content-Type: application/json
+
+{
+  "reason": "Không cần môi trường staging này nữa"
+}
+~~~
+
+Phản hồi minh họa khi `RUNNING`:
+
+~~~http
+HTTP/1.1 202 Accepted
+Content-Type: application/json
+
+{
+  "requestId": "req_5005",
+  "status": "CANCEL_REQUESTED",
+  "message": "Đã tiếp nhận yêu cầu hủy; công việc đang được kiểm tra để dừng an toàn."
+}
+~~~
+
+Nếu request đã `SUCCEEDED` trước khi yêu cầu hủy được chấp nhận, API có thể trả `409 Conflict` và gợi ý hành động **“Thu hồi tài nguyên”** riêng. Nếu request đã `CANCEL_REQUESTED`, gửi lại lệnh hủy có thể trả cùng trạng thái, tránh tạo thêm tiến trình hủy.
+
+### 11.1. Những trường cần hiển thị theo trạng thái
+
+| Trạng thái | Dữ liệu quan trọng trên portal và CLI |
 |---|---|
-| Trạng thái hiện tại | Cho biết request đang chờ, chạy hay đã kết thúc |
-| Bước hiện tại | Giải thích workflow đang làm gì |
-| Thời điểm cập nhật gần nhất | Giúp nhận biết tiến độ có đang thay đổi |
-| Người/nhóm cần hành động | Hiển thị approver hoặc owner khi chờ duyệt |
-| Lần thử và retry tiếp theo | Giúp hiểu workflow đang tự phục hồi |
-| Kết quả từng bước | Cho biết phần nào đã hoàn tất hoặc còn thiếu |
-| Lỗi và hướng khắc phục | Hỗ trợ người dùng xử lý lỗi |
-| Hành động khả dụng | Hủy, retry, tiếp tục hoặc xem kết quả theo quyền |
-| Liên kết kết quả | Repository, tài nguyên, deployment và tài liệu |
+| `PENDING_APPROVAL` | Lý do, vai trò approver, hạn, tiến độ các bước duyệt, quyền hủy |
+| `QUEUED` | Mã request/job, thời điểm vào hàng đợi, liên kết trạng thái |
+| `RUNNING` | Bước hiện tại, thời điểm bắt đầu, số lần retry, khả năng hủy |
+| `SUCCEEDED` | Tài nguyên được tạo, owner, catalog URL, hướng dẫn sử dụng |
+| `FAILED` | Mã lỗi, bước lỗi, có thể thử lại không, trạng thái cleanup, mã hỗ trợ |
+| `CANCEL_REQUESTED` / `CANCELLING` | Đã nhận lệnh hủy, tiến độ dừng/dọn dẹp, tác động có thể còn |
+| `CANCELLED` | Đã dừng theo tiêu chí công bố, cleanup và tài nguyên còn lại nếu có |
 
-Giao diện nên dùng nhãn trạng thái và mô tả bằng văn bản, không chỉ dựa vào màu sắc. Trạng thái cần cập nhật nhất quán giữa portal, CLI và API. Nếu dữ liệu chưa được đồng bộ, cần hiển thị thời điểm cập nhật thay vì giả vờ rằng đó là trạng thái mới nhất.
+Portal có thể dùng polling với backoff hoặc server-sent events/webhook có xác thực để nhận thay đổi. Client phải chịu được event trùng hoặc đến không đúng thứ tự bằng `statusVersion` hay timestamp/sequence đáng tin. Tránh “lùi” giao diện từ `SUCCEEDED` về `RUNNING` khi một event cũ đến muộn.
 
-## 11. Ví dụ vòng đời yêu cầu tạo dịch vụ
+## 12. Timeout, retry và yêu cầu bị kẹt
 
-Giả sử lập trình viên yêu cầu tạo `orders-api` trong môi trường staging, nơi policy yêu cầu service owner phê duyệt.
+Máy trạng thái sẽ có giá trị hạn chế nếu các trạng thái trung gian có thể tồn tại mãi không có người chịu trách nhiệm. Cần phân biệt những loại timeout:
 
-1. API xác thực người gọi, kiểm tra schema, quyền và quota.
-2. Request được lưu với trạng thái `WAITING_APPROVAL`; giao diện hiển thị team cần duyệt, template version và execution plan.
-3. Service owner xem nội dung, kiểm tra phạm vi tác động và phê duyệt revision hiện tại.
-4. Backend xác minh lại approval, quyền, policy và quota; request chuyển sang `RUNNING`.
-5. Worker tạo repository, cấu hình pipeline và cấp namespace; mỗi bước cập nhật tiến độ và correlation ID.
-6. Nếu một lỗi mạng tạm thời xảy ra, worker retry theo policy và ghi attempt mới.
-7. Sau khi tài nguyên tồn tại, pipeline được cấu hình và metadata được đăng ký, workflow kiểm tra postconditions.
-8. Nếu tất cả điều kiện đạt, request chuyển `SUCCEEDED` và trả repository URL cùng liên kết tài nguyên.
-
-Nếu service owner từ chối ở bước 3, request kết thúc bằng quyết định `REJECTED` hoặc kết quả từ chối tương đương. Nếu người yêu cầu chủ động rút trước khi chạy, request chuyển `CANCELLED`. Nếu worker không thể cấu hình pipeline sau khi hết retry, request chuyển `FAILED` và cho biết repository/namespace nào đã được tạo để người dùng quyết định tiếp tục hoặc thu hồi.
-
-## 12. Đo lường chất lượng workflow
-
-Trạng thái cung cấp dữ liệu để đánh giá độ tin cậy và trải nghiệm self-service. Một số chỉ số hữu ích:
-
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Approval lead time | Thời gian từ lúc chờ duyệt đến khi có quyết định |
-| Workflow duration | Thời gian từ lúc bắt đầu chạy đến khi kết thúc |
-| End-to-end request time | Tổng thời gian từ lúc gửi yêu cầu đến kết quả cuối |
-| Success rate | Tỷ lệ request hoàn tất thành công trong phạm vi đo |
-| Failure rate by step | Tỷ lệ lỗi theo từng bước hoặc provider |
-| Retry rate | Tỷ lệ job cần retry và số lần thử trung bình |
-| Cancellation rate | Tỷ lệ request bị hủy, phân loại theo trạng thái và lý do |
-| Stuck workflow count | Số job không có tiến triển vượt ngưỡng |
-| Partial resource count | Số request thất bại/hủy còn tài nguyên chưa được xử lý |
-
-Không nên gộp approval time vào execution time khi so sánh hiệu năng worker, nhưng end-to-end time cần bao gồm thời gian chờ nếu muốn phản ánh trải nghiệm người dùng. Tỷ lệ hủy cũng không mặc nhiên là xấu: người dùng có thể hủy sau khi preview cho thấy chi phí hoặc phạm vi tác động không phù hợp.
-
-Metric cần có định nghĩa mẫu số, cửa sổ thời gian và cách xử lý retry. Ví dụ, success rate có thể tính theo request cuối cùng thay vì từng attempt để một request retry nhiều lần không làm sai lệch số liệu.
-
-## 13. Những lỗi thiết kế thường gặp
-
-| Lỗi | Hệ quả | Cách cải thiện |
+| Loại | Bắt đầu từ khi nào? | Khi hết hạn nên làm gì? |
 |---|---|---|
-| Dùng một trạng thái `PENDING` cho cả chờ duyệt và chờ worker | Người dùng không biết ai cần hành động | Tách `WAITING_APPROVAL` và trạng thái xếp hàng/thực thi |
-| Chuyển `RUNNING` ngay khi API tiếp nhận | UI báo đang chạy dù chưa được duyệt hoặc chưa có worker | Chỉ chuyển khi workflow thực sự bắt đầu |
-| Đánh dấu `SUCCEEDED` khi provider mới nhận lệnh | Người dùng sử dụng tài nguyên chưa sẵn sàng | Kiểm tra postconditions và readiness |
-| Gộp từ chối với hủy | Mất ý nghĩa của actor và quyết định governance | Ghi `REJECTED` riêng hoặc decision outcome riêng |
-| Retry mọi lỗi | Tốn tài nguyên và lặp lại lỗi vĩnh viễn | Phân loại lỗi, giới hạn retry và backoff |
-| Đánh dấu `CANCELLED` ngay khi bấm nút | Side effect có thể vẫn tiếp tục phía provider | Dùng cancel signal, xử lý dừng/bù trừ rồi mới kết thúc |
-| Không lưu trạng thái bền vững | Worker restart làm mất tiến độ | Persist state, event history và checkpoint |
-| Không xử lý race giữa cancel và success | Hai kết quả cuối có thể ghi đè nhau | Versioned transition hoặc optimistic concurrency |
-| Không ghi nhận tài nguyên tạo một phần | Dễ để lại tài nguyên mồ côi hoặc phát sinh chi phí | Lưu partial result và quy tắc cleanup |
-| Cho phép xem trạng thái job không kiểm tra quyền | Lộ thông tin tài nguyên và lỗi nội bộ | Authorization trên request, result và log |
+| **Approval timeout** | Request vào `PENDING_APPROVAL` | `EXPIRED` hoặc chính sách leo thang đã công bố |
+| **Queue timeout** | Request được đưa vào `QUEUED` | Cảnh báo, điều tra worker/capacity; không tự coi job đã fail nếu có thể đang chạy |
+| **Step timeout** | Một bước trong `RUNNING` bắt đầu | Kiểm tra tác động thật, retry có kiểm soát hoặc phục hồi |
+| **Workflow deadline** | Job bắt đầu hoặc request được tiếp nhận theo hợp đồng | Đánh dấu quá hạn, đi theo retry/cleanup/failed sau khi xác định trạng thái |
+| **Cancellation timeout** | Yêu cầu hủy được tiếp nhận | Cảnh báo, escalated cleanup và diễn giải tài nguyên còn tồn tại |
 
-## Câu hỏi tự kiểm tra
+Cần có **reconciler/watchdog** tìm request quá lâu không cập nhật, worker mất heartbeat, approval hết hạn và cleanup bị kẹt. Watchdog không nên tùy ý chuyển `RUNNING → FAILED` chỉ từ việc thiếu heartbeat nếu thao tác provider có thể vẫn diễn ra. Trước hết phải truy vấn workflow/provider hoặc đưa vào trạng thái kiểm tra cần phục hồi.
 
-1. Khi nào một request nên ở `WAITING_APPROVAL` và ai có quyền đưa ra quyết định?
-2. Vì sao approval cần gắn với revision hoặc execution plan cụ thể?
-3. Điều kiện nào chứng minh workflow thực sự `RUNNING` và đã có tiến triển?
-4. Khi nào có thể đánh dấu `SUCCEEDED` thay vì chỉ ghi nhận provider đã nhận lệnh?
-5. Những loại lỗi nào có thể retry và những lỗi nào cần dừng ngay?
-6. Khi workflow thất bại một phần, hệ thống quyết định giữ hay thu hồi tài nguyên dựa trên yếu tố nào?
-7. Vì sao `CANCELLED` chỉ nên được ghi sau khi hoạt động đã dừng theo quy tắc an toàn?
-8. Làm thế nào để xử lý race giữa yêu cầu hủy và sự kiện hoàn tất?
-9. State version, idempotency key và event history giúp khôi phục workflow ra sao?
-10. Metric nào phân biệt thời gian chờ phê duyệt, thời gian thực thi và tổng thời gian người dùng chờ?
+### 12.1. Retry và attempt không nên làm hỏng trạng thái request
 
-Một request workflow đáng tin cậy cần trạng thái có ý nghĩa, chuyển tiếp được kiểm soát và lịch sử có thể truy vết. Khi chờ duyệt, đang chạy, thành công, thất bại và bị hủy được phân biệt rõ, lập trình viên biết điều gì đang xảy ra, người vận hành có thể phục hồi sau lỗi và nhóm nền tảng có dữ liệu để cải thiện chất lượng self-service.
+Ví dụ worker thử bước `configure-network` lần 1 thất bại tạm thời, còn 2 lần retry. Request vẫn `RUNNING`; chi tiết bước thể hiện `RETRYING` và `attempt=2`. Nếu lần tiếp theo thành công, request vẫn có thể `SUCCEEDED`. Chỉ `FAILED` khi quá giới hạn hoặc không an toàn để tiếp tục.
+
+Nếu một lần gửi lại HTTP với cùng `Idempotency-Key`, API phải trả lại **cùng request ID**; không tạo request và job mới. Tương tự, khi queue phát lại event, worker phải kiểm tra trạng thái/job ID hiện tại và **không kéo request terminal quay lại trạng thái đang chạy**.
+
+## 13. Hợp đồng state machine dưới dạng cấu hình minh họa
+
+~~~yaml
+# Pseudoconfiguration để trao đổi thiết kế, không phải schema chạy trực tiếp.
+workflow:
+  actionId: database.postgresql.provision
+  version: 1
+  initialState: RECEIVED
+  terminalStates:
+    - SUCCEEDED
+    - FAILED
+    - CANCELLED
+    - REJECTED
+    - EXPIRED
+
+  transitions:
+    - from: VALIDATING
+      event: AdmissionAllowed
+      to: QUEUED
+      guard: "authorized && policyAllow && quotaReserved"
+    - from: VALIDATING
+      event: ApprovalRequired
+      to: PENDING_APPROVAL
+      guard: "hardGuardrailsPass && approvalRuleMatched"
+    - from: PENDING_APPROVAL
+      event: ApprovalGranted
+      to: QUEUED
+      guard: "approvalValid && authorizationRechecked && policyRechecked"
+    - from: QUEUED
+      event: JobClaimed
+      to: RUNNING
+      guard: "trustedWorker && validLease"
+    - from: RUNNING
+      event: PostconditionsVerified
+      to: SUCCEEDED
+      guard: "allRequiredPostconditionsPass"
+    - from: RUNNING
+      event: RetriesExhausted
+      to: FAILED
+      guard: "failureCaptured && sideEffectsTracked"
+    - from: RUNNING
+      event: CancelRequested
+      to: CANCEL_REQUESTED
+      guard: "callerCanCancel"
+    - from: CANCELLING
+      event: CleanupVerified
+      to: CANCELLED
+      guard: "cancellationCriteriaMet"
+
+  concurrency:
+    statusVersionRequired: true
+    outbox: true
+    deduplicateEventId: true
+  execution:
+    idempotency: "requestId + stepId"
+    cleanupTracking: required
+    postconditionVerification: required
+~~~
+
+Đặc tả này chưa liệt kê mọi đường chuyển trong sơ đồ; khi triển khai, đội nền tảng cần có **bảng đầy đủ và kiểm thử tự động cho từng chuyển trạng thái**, đặc biệt là các trường hợp cạnh tranh.
+
+## 14. Tiêu chí chấp nhận và bộ kiểm thử
+
+| Tình huống | Kết quả mong đợi | Kiểm tra bổ sung |
+|---|---|---|
+| Tạo DB dev chuẩn, đủ quyền và quota | `VALIDATING → QUEUED → RUNNING → SUCCEEDED` | Postconditions và catalog đạt |
+| Tạo DB staging cần ngân sách duyệt | `PENDING_APPROVAL` | Chưa có executable job |
+| Duyệt hợp lệ, request còn hiệu lực | `PENDING_APPROVAL → QUEUED` | Recheck quyền/policy/quota đạt |
+| Người duyệt từ chối | `REJECTED` | Không tạo tài nguyên |
+| Approval hết hạn, callback đến sau | Giữ `EXPIRED` | Không khởi chạy do event muộn |
+| Client gửi lại cùng Idempotency-Key | Trả cùng request | Không tạo job thứ hai |
+| Worker nhận event `JobClaimed` trùng | Chỉ một claim hiệu lực | Version/lease không trùng lặp tác động |
+| Provider chưa sẵn sàng nhưng create trả 200 | Vẫn `RUNNING` | Không công bố `SUCCEEDED` sớm |
+| DB có nhưng catalog đăng ký thất bại | Retry/đối soát; có thể `FAILED` | Ghi affected resource và cleanup |
+| Lỗi tạm thời rồi retry thành công | Cuối cùng `SUCCEEDED` | Request ID không đổi |
+| Hủy request còn chờ duyệt | `CANCELLED` | Không tạo job cấp phát |
+| Hủy request đã queue nhưng worker chưa nhận | `CANCELLED` nếu guard đạt | Không worker nào còn được claim |
+| Hủy khi worker đang tạo DB | `CANCEL_REQUESTED → CANCELLING` | Có kiểm chứng bước dừng và cleanup |
+| Hủy và hoàn tất xảy ra đồng thời | Chỉ một kết quả theo CAS/version | Không ghi đè terminal state |
+| Dọn dẹp thất bại sau hủy | `FAILED` hoặc trạng thái ngoại lệ đã công bố | `cleanupStatus=FAILED`, alert và owner |
+| Worker mất heartbeat nhưng provider còn chạy | Không báo lỗi sai ngay | Reconcile trước khi quyết định |
+| Event cũ đến sau `SUCCEEDED` | Giữ `SUCCEEDED` | Version và transition guard chặn |
+| Người không có quyền gọi API hủy | Từ chối | Không đổi request |
+| Policy/IAM service lỗi khi đánh giá lại | Không enqueue job | Lỗi/blocked reason minh bạch |
+
+Cần kiểm tra ở **ba tầng**: unit test luật chuyển trạng thái, integration test database/outbox/worker với event trùng và cạnh tranh, và end-to-end test trên tài nguyên thử nghiệm để đối chiếu postconditions. Một kiểm thử chỉ nhìn HTTP status không chứng minh công việc không bị phát hành trùng.
+
+## 15. Những lỗi thiết kế thường gặp
+
+| Lỗi | Hậu quả | Cách điều chỉnh |
+|---|---|---|
+| Dùng một trạng thái `PENDING` cho chờ duyệt và chờ worker | Người dùng không biết mình cần làm gì | Tách `PENDING_APPROVAL` và `QUEUED` |
+| Xem `202 Accepted` là thành công | Báo sai trước khi tài nguyên sẵn sàng | Chỉ `SUCCEEDED` sau postconditions |
+| Cho worker ghi đè `status` tự do | Event muộn đưa request lùi trạng thái | Version, guard và một nguồn trạng thái tin cậy |
+| Chuyển sang `RUNNING` ngay sau gửi form | Che giấu thời gian duyệt và chờ queue | Gắn trạng thái với mốc thực tế |
+| `FAILED` không có mô tả tác động dở dang | Rò rỉ tài nguyên, khó hỗ trợ | Ghi affected resources và cleanup |
+| Bấm hủy trả ngay `CANCELLED` dù worker còn chạy | Người dùng tưởng đã dừng an toàn | Hai pha `CANCEL_REQUESTED/CANCELLING` |
+| Hủy job đã thành công bằng cách sửa lịch sử | Resource tồn tại nhưng request báo hủy | Dùng hành động thu hồi riêng |
+| Retry tạo request hoặc resource mới | Trùng tài nguyên và chi phí | Idempotency ở API và worker |
+| Hết heartbeat thì tự chuyển thất bại | Provider có thể vẫn đang cấp phát | Reconcile trạng thái ngoài trước |
+| Không ghi lịch sử approval/status | Không thể kiểm toán quyết định | Transition log có actor, time và policy version |
+| Chỉ có trạng thái kỹ thuật trong portal | Trải nghiệm khó hiểu | Hiển thị thông báo, hướng xử lý theo từng trạng thái |
+
+## 16. Đo lường trải nghiệm và vận hành nền tảng
+
+Một IDP vận hành như sản phẩm cần biết **thời gian thực sự rơi vào trạng thái nào**, thay vì chỉ đo tổng thời gian hoàn tất.
+
+| Chỉ số | Mục đích |
+|---|---|
+| Thời gian ở `PENDING_APPROVAL` (p50/p95) | Đo thời gian chờ con người và điểm nghẽn phê duyệt |
+| Thời gian ở `QUEUED` (p50/p95) | Đo năng lực worker và năng lực nền tảng |
+| Thời gian ở `RUNNING` (p50/p95) | Đo hiệu quả template/provider và từng bước |
+| Tỷ lệ `SUCCEEDED` theo action/template version | Đánh giá chất lượng golden path |
+| Tỷ lệ `FAILED` theo error code/step | Xác định lỗi cần sửa ưu tiên |
+| Tỷ lệ `CANCEL_REQUESTED` đến `CANCELLED` và thời gian hủy | Đánh giá khả năng dừng và dọn dẹp |
+| Số request `EXPIRED`/`REJECTED` | Phát hiện chính sách khó hiểu hoặc quá nhiều yêu cầu duyệt |
+| Request ở trạng thái trung gian quá ngưỡng | Phát hiện workflow kẹt |
+| Số cleanup `PENDING/FAILED` | Theo dõi tài nguyên có thể bị bỏ sót |
+| Số event chuyển trạng thái bị từ chối vì version/guard | Quan sát cạnh tranh và callback đến muộn |
+
+Cần công bố định nghĩa mẫu số của tỷ lệ thành công (ví dụ có tính request bị từ chối policy hay không), phân biệt thời gian chờ duyệt với thời gian hệ thống chạy và theo dõi phân bố p95 thay vì chỉ trung bình. Kết hợp telemetry với phản hồi của lập trình viên để giảm thao tác thủ công và cải thiện thông báo lỗi.
+
+### Bài tập áp dụng: thiết kế vòng đời preview environment
+
+IDP có hành động **“Tạo preview environment cho pull request”**. Preview dùng template chuẩn, quota giới hạn và TTL 48 giờ; cấu hình vượt quota tự động phải được owner có thẩm quyền duyệt.
+
+Hãy xác định trạng thái và guard cho các tình huống:
+
+1. Người dùng tạo preview với quota chuẩn: vào `QUEUED`, sau đó `RUNNING` và chỉ `SUCCEEDED` khi URL preview hoạt động và resource đã được gắn catalog/TTL.
+2. Preview vượt ngưỡng tự động: `PENDING_APPROVAL`; không chạy executable job trước khi duyệt và đánh giá lại.
+3. Người dùng hủy khi worker vừa tạo namespace nhưng chưa mở endpoint: `CANCEL_REQUESTED`, sau đó `CANCELLING`; dừng các bước kế tiếp và đối soát namespace trước khi xác nhận `CANCELLED`.
+4. Worker trả thành công đúng lúc lệnh hủy đến: dùng `statusVersion` để giải quyết cuộc đua, không ghi đè `SUCCEEDED`/`CANCELLED` tùy tiện.
+5. Preview tạo xong nhưng bước gắn TTL lỗi: chưa được báo `SUCCEEDED` nếu TTL là postcondition bắt buộc; cần retry/cleanup rồi mới xác định trạng thái cuối.
+
+Hãy bổ sung timeout cho `PENDING_APPROVAL`, `QUEUED` và `RUNNING`; mô tả trường hợp mỗi timeout chỉ tạo cảnh báo và trường hợp nào cho phép chuyển `FAILED` hoặc `EXPIRED`. Sau đó thiết kế API `GET /v1/requests/{requestId}` với trường đủ để người dùng biết mình cần làm gì tiếp.
+
+**Máy trạng thái tốt thể hiện sự thật của yêu cầu tại từng thời điểm.** Nó cho người dùng biết khi nào cần duyệt, khi nào hệ thống đang chạy, khi nào tài nguyên đã sử dụng được, khi nào lỗi cần phục hồi và khi nào hủy thực sự hoàn tất. Khi ràng buộc chuyển trạng thái, idempotency, postconditions và lịch sử kiểm toán được thực thi nhất quán, IDP có thể mở rộng self-service mà vẫn kiểm soát được cả trải nghiệm phát triển lẫn vận hành hạ tầng.

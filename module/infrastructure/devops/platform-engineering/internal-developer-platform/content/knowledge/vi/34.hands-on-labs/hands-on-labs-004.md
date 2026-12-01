@@ -1,271 +1,860 @@
 # Thiết kế golden path gồm template, pipeline, tài liệu và cấu hình quan sát
 
-Một golden path tốt giúp lập trình viên tạo và vận hành dịch vụ theo một quy trình đã được nền tảng kiểm chứng. Người dùng chọn một mẫu phù hợp, điền thông tin cần thiết, nhận repository có cấu trúc chuẩn, chạy pipeline có các cổng chất lượng, đọc được hướng dẫn vận hành và có sẵn tín hiệu quan sát. Nhóm nền tảng duy trì đường đi này như một sản phẩm nội bộ, có phiên bản, có người sở hữu và có cơ chế tiếp nhận phản hồi.
+> **Chương:** Thực hành  
+> **Phạm vi module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM — thiết kế Internal Developer Platform như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. IDP kết hợp service catalog, templates, self-service APIs, guardrails, vận hành nền tảng và đo trải nghiệm nhà phát triển.  
+> **Mục tiêu lab:** Tạo golden path end-to-end cho một HTTP service mẫu: từ khởi tạo repository bằng template, khai báo metadata/ownership, kiểm tra và phát hành qua pipeline, triển khai vào môi trường thử nghiệm, tới tài liệu sử dụng/vận hành và logs/metrics/traces/alerts.  
+> **Lưu ý:** Các file cấu hình dùng namespace và endpoint minh họa. Thay bằng contract, runner, registry, cluster, policy engine và observability backend đã được tổ chức phê duyệt. Không đưa credentials thật vào repository hoặc ví dụ.
 
-Trong bài thực hành này, bạn sẽ thiết kế một golden path cho dịch vụ HTTP `orders-api`. Bài tập kết nối service catalog, template, CI/CD, tài liệu và observability thành một hành trình thống nhất. Các ví dụ dùng Backstage Catalog, GitHub Actions, Kubernetes và OpenTelemetry để minh họa. Nếu môi trường của bạn dùng công cụ khác, hãy giữ nguyên hợp đồng đầu vào, đầu ra và tiêu chí kiểm chứng rồi ánh xạ các bước sang công cụ tương ứng.
+## Mục tiêu học tập
 
-## Mục tiêu
+Sau lab, bạn có thể:
 
-Sau khi hoàn thành, bạn có thể:
+1. Xác định golden path từ developer journey và contract của platform capability.
+2. Chọn service mẫu, prerequisites, inputs, outputs và acceptance criteria.
+3. Thiết kế template có metadata, owner, defaults an toàn và extension points.
+4. Sinh repository có cấu trúc nhất quán, service catalog metadata và cấu hình runtime.
+5. Xây pipeline kiểm tra code, test, scan, build, publish, deploy và verify.
+6. Áp dụng guardrails cho identity, secrets, resource limits, probes và image provenance.
+7. Viết README, API/config reference, troubleshooting và operational runbook.
+8. Cấu hình structured logs, metrics, distributed traces, dashboards và alerts.
+9. Kết nối catalog, deployment metadata và observability bằng stable service identity.
+10. Kiểm chứng golden path qua service mẫu và failure scenarios.
+11. Đo thời gian khởi tạo, pipeline success, time-to-first-deploy và khả năng tự phục vụ.
+12. Lập kế hoạch versioning, maintenance, upgrade và deprecation cho golden path.
 
-- Mô tả hành trình từ lúc lập trình viên yêu cầu một dịch vụ đến khi dịch vụ có thể được triển khai và vận hành.
-- Xác định đầu vào bắt buộc, giá trị mặc định, chính sách và đầu ra của golden path.
-- Thiết kế template sinh repository có metadata catalog, mã nguồn khởi tạo, pipeline, tài liệu và cấu hình quan sát.
-- Thiết lập pipeline với các cổng kiểm tra có thể giải thích và có bằng chứng.
-- Chuẩn hóa README, hướng dẫn phát triển và runbook để người nhận dịch vụ tự xử lý công việc thường gặp.
-- Cấu hình tín hiệu metrics, logs và traces theo OpenTelemetry; xác định dashboard, SLI và cảnh báo ban đầu.
-- Kiểm chứng golden path từ góc nhìn developer, nhận diện điểm thất bại và đề xuất cách cải tiến.
+## 1. Bối cảnh và sản phẩm cần tạo
 
-## Bối cảnh và phạm vi bài tập
+Bạn là thành viên platform engineering. Các application teams hiện tạo service theo nhiều cách:
+- Repository thiếu owner/domain metadata.
+- Pipeline khác nhau giữa các nhóm.
+- Một số service không có security scan hoặc artifact provenance.
+- Health checks và resource requests không thống nhất.
+- Logs không có correlation context.
+- Không có dashboard hoặc alert owner.
+- Runbook chỉ được viết sau production incident.
 
-Một nhóm sản phẩm cần tạo dịch vụ `orders-api` để xử lý đơn hàng. Trước đây, mỗi nhóm tự tạo repository, tự chọn cấu trúc pipeline, tự viết tài liệu và tự cấu hình dashboard. Kết quả là các dịch vụ có cách đặt tên khác nhau, thiếu owner trong catalog, pipeline bỏ sót kiểm tra bảo mật và khi có sự cố thì không rõ xem dashboard hay runbook nào.
+Lab xây golden path cho HTTP service tên orders-api. Service mẫu có endpoint truy vấn đơn hàng giả lập, health/readiness endpoints và metrics endpoint. Golden path cung cấp bộ khung chuẩn nhưng cho phép team mở rộng business logic trong boundary được công bố.
 
-Nhóm Platform Engineering muốn cung cấp một golden path có thể tái sử dụng. Lập trình viên chỉ cần chọn loại dịch vụ, nhập tên, owner, system, runtime và mức phân loại dữ liệu. Nền tảng tạo repository với các cấu phần cần thiết, đăng ký dịch vụ vào catalog và chạy pipeline chuẩn. Môi trường triển khai của bài tập là sandbox hoặc namespace phát triển.
+### 1.1. Golden path là gì?
 
-Golden path trong bài tập bao gồm năm phần liên kết:
+Golden path là lộ trình có hỗ trợ và được kiểm chứng:
 
-1. **Template:** thu thập đầu vào, kiểm tra quy ước và tạo cấu trúc repository.
-2. **Pipeline:** xác minh mã nguồn, metadata, kiểm thử, quét bảo mật và đóng gói artifact.
-3. **Tài liệu:** giải thích cách chạy, cấu hình, triển khai, hỗ trợ và xử lý sự cố.
-4. **Observability:** chuẩn hóa thuộc tính dịch vụ, xuất telemetry, cung cấp dashboard và cảnh báo.
-5. **Service catalog:** ghi nhận owner, system, vòng đời, liên kết tài liệu và trạng thái dịch vụ.
+| Thành phần | Kết quả cần có |
+| --- | --- |
+| Template | Sinh source, tests, metadata, docs và config |
+| Catalog | Service name, owner, domain, lifecycle, dependency |
+| Pipeline | Validate, test, scan, package, publish, deploy, verify |
+| Guardrails | Security, resource, identity và operational defaults |
+| Documentation | Getting started, configuration, troubleshooting, runbook |
+| Observability | Logs, metrics, traces, dashboards và alerts |
+| Support | Owner, support route và escalation |
+| Lifecycle | Versioning, upgrade, deprecation và feedback |
 
-Bài tập tập trung thiết kế và kiểm chứng luồng chuẩn. Không cần triển khai lên production. Nếu không có portal hoặc cluster thực tế, bạn vẫn có thể hoàn thành bằng cách tạo các tệp mẫu, chạy kiểm tra cục bộ và ghi lại bằng chứng giả lập có nêu rõ giới hạn.
+Template chỉ khởi tạo repository. Golden path còn phải bảo đảm project build được, pipeline thực hiện cùng contract, runtime có policy, service xuất hiện trong catalog, telemetry được thu thập và developer biết cách vận hành.
 
-## Điều kiện chuẩn bị
+## 2. Kiến trúc đích
 
-Bạn cần:
+~~~mermaid
+flowchart LR
+    DEV["Developer"] --> PORTAL["IDP portal / catalog"]
+    PORTAL --> TEMPLATE["Golden path template"]
+    TEMPLATE --> REPO["Generated repository"]
+    REPO --> CI["CI pipeline"]
+    CI --> CHECKS["Tests and security checks"]
+    CHECKS --> REG["Artifact registry"]
+    REG --> CD["Deployment workflow"]
+    CD --> CLUSTER["Runtime / Kubernetes"]
+    CLUSTER --> APP["orders-api"]
+    APP --> OTEL["OpenTelemetry collector"]
+    OTEL --> OBS["Logs, metrics and traces"]
+    REPO --> DOCS["README and runbooks"]
+    APP --> CATALOG["Service metadata"]
+    OBS --> DASH["Dashboards and alerts"]
+    CATALOG --> SUPPORT["Owner and support route"]
+    DASH --> SUPPORT
+~~~
 
-- Hiểu cơ bản về Git, repository, pipeline CI/CD và dịch vụ HTTP.
-- Có quyền tạo repository thử nghiệm hoặc một thư mục làm việc riêng.
-- Có quyền truy cập portal/scaffolder của IDP nếu muốn chạy luồng tạo dịch vụ thực tế.
-- Có runner CI và registry phát triển nếu muốn kiểm chứng bước build/publish.
-- Có namespace Kubernetes dùng riêng cho thử nghiệm nếu muốn kiểm tra triển khai.
-- Có OpenTelemetry Collector và Prometheus hoặc một backend quan sát tương đương nếu muốn kiểm tra telemetry end-to-end.
+### 2.1. Developer journey
 
-Chuẩn bị một vùng thử nghiệm tên `idp-golden-path-lab`. Dùng owner mẫu `group:default/commerce` và system mẫu `system:default/commerce`; thay bằng entity đã tồn tại trong catalog của môi trường bạn. Chọn runtime mà nhóm nền tảng thực sự hỗ trợ. Các đoạn lệnh `scripts/validate-catalog.sh`, `scripts/test.sh` và `scripts/security-scan.sh` trong ví dụ là giao diện minh họa; bạn cần ánh xạ chúng sang lệnh có thật trong dự án.
+1. Developer chọn template http-service.
+2. Nhập service name, owner, domain, runtime và criticality.
+3. Template sinh repository và metadata.
+4. Developer chạy local checks và push code.
+5. Pipeline test, scan, build và publish image.
+6. Deployment workflow triển khai vào development environment.
+7. Smoke tests xác nhận service sẵn sàng.
+8. Service được đăng ký trong catalog.
+9. Logs/metrics/traces xuất hiện trên observability backend.
+10. Developer dùng docs/runbook và support route để vận hành.
 
-**An toàn khi thực hành:** chỉ dùng tài khoản, repository, registry và namespace thử nghiệm. Không đưa token, mật khẩu, private key hoặc dữ liệu khách hàng vào template, repository hay log. Pipeline chỉ cần quyền đọc mã nguồn và quyền ghi vào tài nguyên phát triển được chỉ định. Không trỏ cấu hình triển khai tới production.
+## 3. Phạm vi, giả định và prerequisites
 
-## Sản phẩm cần bàn giao
+### 3.1. Phạm vi
 
-Tạo một thư mục hoặc repository mẫu với cấu trúc tối thiểu sau:
+Lab tập trung vào một service HTTP stateless. Không triển khai business database thật và không dùng production data. Có thể chạy local bằng container hoặc deploy vào sandbox Kubernetes.
 
-```text
+### 3.2. Prerequisites
+
+| Nhóm | Yêu cầu |
+| --- | --- |
+| Source control | Git repository và quyền tạo branch/repository |
+| Runtime | Node.js LTS được platform hỗ trợ |
+| Container | Docker hoặc OCI-compatible builder |
+| Cluster | Namespace/sandbox Kubernetes nếu thực hành deploy |
+| CI/CD | Runner có quyền đọc repository và publish artifact |
+| Registry | Container registry thử nghiệm |
+| Observability | OTLP endpoint hoặc local collector/backend |
+| Access | Non-production identity/role theo least privilege |
+| Knowledge | Quy ước catalog, template và support route của tổ chức |
+
+Kiểm tra tool versions theo platform documentation trước khi bắt đầu. Không tự cài phiên bản runtime/CLI ngoài supported matrix.
+
+### 3.3. Biến môi trường mẫu
+
+~~~bash
+export SERVICE_NAME="orders-api"
+export SERVICE_OWNER="team-commerce"
+export SERVICE_DOMAIN="commerce"
+export SERVICE_ENV="development"
+export IMAGE_REGISTRY="registry.example.internal"
+export OTEL_EXPORTER_OTLP_ENDPOINT="http://otel-collector.observability.svc:4317"
+~~~
+
+Trên Windows PowerShell có thể dùng lệnh đặt biến môi trường tương ứng. Không commit giá trị môi trường chứa token/password.
+
+### 3.4. Quy tắc an toàn
+
+- Chỉ dùng sandbox/non-production.
+- Không dùng production credentials hoặc customer data.
+- Không cấp cluster-admin cho pipeline.
+- Không hardcode secrets trong template, pipeline hoặc docs.
+- Không publish image bằng tag latest làm định danh duy nhất.
+- Mọi resource phải có owner, environment và cleanup path.
+- Nếu thiếu quyền, dừng tại bước đó và yêu cầu platform owner cấp role tối thiểu.
+
+## 4. Bước 1 — Xác định golden path contract
+
+Trước khi tạo file, mô tả contract mà consumer và platform cùng hiểu.
+
+### 4.1. Inputs
+
+| Input | Ví dụ | Validation |
+| --- | --- | --- |
+| Service name | orders-api | Lowercase, DNS-safe, unique |
+| Owner | team-commerce | Có trong ownership registry |
+| Domain | commerce | Có trong domain catalog |
+| Runtime | node | Nằm trong supported matrix |
+| Runtime version | 22 | Version được platform hỗ trợ |
+| Criticality | standard | Enum trong catalog |
+| Exposure | internal | Option được policy cho phép |
+| Repository | URL do scaffolder tạo | Thuộc approved source control |
+
+### 4.2. Outputs
+
+- Repository đã được tạo.
+- Service catalog descriptor hợp lệ.
+- Build/test commands chạy được.
+- Container image có immutable digest.
+- Pipeline có test, scan và deployment gate.
+- Runtime manifests có resource/security defaults.
+- Logs/metrics/traces có service identity.
+- README/runbook có owner và support route.
+- Cleanup instructions.
+
+### 4.3. Acceptance criteria
+
+Golden path đạt khi developer mới có thể:
+- Tạo service từ template mà không copy repository cũ.
+- Build và test bằng lệnh được công bố.
+- Push thay đổi để pipeline chạy.
+- Xem rõ lý do pipeline fail.
+- Deploy vào sandbox theo workflow được phép.
+- Xác nhận health/readiness.
+- Tìm service trong catalog.
+- Tìm dashboard và owner.
+- Thực hiện cleanup an toàn.
+
+### 4.4. Contract mẫu
+
+~~~markdown
+# Golden path contract: http-service
+
+## Audience
+Application teams creating stateless HTTP services.
+
+## Supported runtime
+Node.js versions approved by the platform runtime matrix.
+
+## Required inputs
+serviceName, owner, domain, runtimeVersion, criticality.
+
+## Generated outputs
+Source, tests, container build, catalog metadata, pipeline,
+deployment defaults, docs and observability configuration.
+
+## Required gates
+Lint, unit tests, dependency/security checks, image scan,
+policy validation and deployment smoke test.
+
+## Operational requirements
+Health/readiness, resource requests/limits, structured logs,
+metrics, traces, owner, support route and runbook.
+
+## Lifecycle
+Versioned template, upgrade guide, support policy and deprecation notice.
+~~~
+
+Đây là contract mẫu. Bổ sung platform-specific requirements trước khi phát hành template dùng chung.
+
+## 5. Bước 2 — Thiết kế cấu trúc repository
+
+~~~text
 orders-api/
-├── catalog-info.yaml
-├── README.md
-├── docs/
-│   ├── development.md
-│   └── runbook.md
-├── .github/
-│   └── workflows/
-│       └── ci.yml
-├── deploy/
-│   └── values-dev.yaml
-├── observability/
-│   ├── otel-collector.yaml
-│   └── alerts.yaml
-├── scripts/
-│   ├── validate-catalog.sh
-│   ├── test.sh
-│   └── security-scan.sh
-└── src/
-    └── ...
-```
+  src/
+    server.js
+    routes/
+      orders.js
+  tests/
+    health.test.js
+  deploy/
+    base/
+      deployment.yaml
+      service.yaml
+    overlays/
+      development/
+        kustomization.yaml
+  catalog/
+    service.yaml
+  pipeline/
+    pipeline.yaml
+  observability/
+    dashboard.json
+    alerts.yaml
+    otel-collector.yaml
+  docs/
+    operations.md
+    troubleshooting.md
+  Dockerfile
+  package.json
+  package-lock.json
+  .dockerignore
+  .gitignore
+  README.md
+  CHANGELOG.md
+~~~
 
-Nếu công cụ của bạn dùng tên thư mục khác, hãy giữ nguyên ý nghĩa của từng thành phần và ghi lại ánh xạ. Bài thực hành được xem là hoàn thành khi repository mẫu có đủ các cấu phần, mỗi cấu phần liên kết được với các cấu phần còn lại và bạn có bằng chứng kiểm chứng theo checklist ở cuối bài.
+### 5.1. Vai trò thư mục
 
-## Hoạt động 1: Vẽ hành trình developer và xác định hợp đồng golden path
+- src/: business code.
+- tests/: automated verification.
+- deploy/: declarative runtime configuration.
+- catalog/: service ownership và dependency metadata.
+- pipeline/: build/release contract.
+- observability/: telemetry và alert configuration.
+- docs/: operational và troubleshooting content.
+- Root files: dependency, container, contribution và lifecycle.
 
-Trước khi viết template, hãy xác định ai dùng golden path, họ cần cung cấp điều gì và nền tảng phải tạo ra kết quả nào.
+### 5.2. Repository conventions
 
-**Bước 1. Ghi lại hành trình hiện tại.** Mô tả ngắn cách một developer hiện đang tạo dịch vụ: xin repository, khai báo owner, tạo pipeline, xin quyền registry, chuẩn bị manifest triển khai, viết tài liệu và yêu cầu cấu hình dashboard. Với mỗi bước, ghi người hoặc nhóm chịu trách nhiệm, thời gian chờ và lỗi thường gặp. Nếu chưa có quy trình hiện tại, ghi đây là giả định để kiểm chứng với nhóm phát triển.
+- File names nhất quán.
+- Config không chứa secret.
+- Environment-specific values tách khỏi base.
+- Generated files có provenance/template version.
+- Consumer changes được phân biệt với generated defaults.
+- Có upgrade path khi template version thay đổi.
 
-**Bước 2. Đặt mục tiêu cho hành trình chuẩn.** Ví dụ: developer có thể khởi tạo một dịch vụ thử nghiệm trong một lần điền biểu mẫu; repository được đăng ký catalog; pipeline chạy các kiểm tra tối thiểu; hướng dẫn chạy local và runbook được tạo sẵn; telemetry có service identity thống nhất. Mục tiêu phải quan sát được, tránh các câu chung chung như “dễ sử dụng” hoặc “tự động hóa nhiều hơn”.
+## 6. Bước 3 — Tạo template metadata và input schema
 
-**Bước 3. Xác định đầu vào.** Dùng bảng sau làm hợp đồng đầu vào ban đầu:
+Template mô tả inputs, defaults, validation, generated files và owner.
 
-| Trường | Bắt buộc | Ví dụ | Quy tắc |
-|---|---|---|---|
-| `service_name` | Có | `orders-api` | Chữ thường, số và dấu gạch ngang; duy nhất trong phạm vi quy định |
-| `owner` | Có | `group:default/commerce` | Phải trỏ tới team/group hợp lệ trong catalog |
-| `system` | Có | `system:default/commerce` | Phải là system đã đăng ký |
-| `runtime` | Có | `nodejs` | Chỉ chọn runtime có template và pipeline được hỗ trợ |
-| `exposure` | Có | `internal` | Chọn `internal` hoặc loại đã được nền tảng phê duyệt |
-| `data_classification` | Có | `internal` | Chọn theo chính sách phân loại dữ liệu của tổ chức |
-| `criticality` | Có | `medium` | Dùng để gợi ý mức giám sát và yêu cầu vận hành |
-| `description` | Có | `API xử lý đơn hàng` | Mô tả mục đích dịch vụ, không chứa bí mật |
+### 6.1. Template descriptor mẫu
 
-Giá trị mặc định chỉ được dùng khi chúng an toàn và có ý nghĩa. Ví dụ, runtime có thể được chọn sẵn nếu template chỉ hỗ trợ một runtime; owner không nên tự động gán cho một nhóm không sở hữu dịch vụ. Với trường ảnh hưởng đến bảo mật hoặc quyền truy cập, yêu cầu developer xác nhận hoặc lấy từ nguồn tin cậy.
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: SoftwareTemplate
+metadata:
+  name: http-service
+  title: Standard HTTP service
+  owner: platform-engineering
+  version: "1.0.0"
+spec:
+  description: "Create a supported stateless HTTP service."
+  support:
+    lifecycle: supported
+    documentation: "/docs/golden-path/http-service"
+    contactRef: "platform-developer-support"
+  inputs:
+    serviceName:
+      type: string
+      required: true
+      pattern: "^[a-z][a-z0-9-]{2,40}$"
+    owner:
+      type: catalog-entity
+      required: true
+    domain:
+      type: catalog-domain
+      required: true
+    runtimeVersion:
+      type: enum
+      values: ["22"]
+      default: "22"
+    criticality:
+      type: enum
+      values: [standard, critical]
+      default: standard
+  outputs:
+    - repositoryUrl
+    - catalogEntityRef
+    - pipelineUrl
+    - documentationUrl
+~~~
 
-**Bước 4. Xác định đầu ra và chính sách.** Golden path phải tạo được repository, catalog descriptor, pipeline, tài liệu, cấu hình quan sát và hướng dẫn triển khai phát triển. Các chính sách tối thiểu gồm: tên hợp lệ; owner và system tồn tại; không ghi secret vào Git; dependency và image được kiểm tra; triển khai chỉ vào môi trường cho phép; telemetry không gắn nhãn bằng dữ liệu cá nhân hoặc giá trị có cardinality cao.
+Đây là schema minh họa cho scaffolder. Map sang schema thật của portal/templating engine đang sử dụng; không giả định mọi IDP dùng cùng định dạng.
 
-Ghi hợp đồng thành một tệp thiết kế, ví dụ `golden-path-contract.md`, với các mục: mục đích, người dùng, đầu vào, đầu ra, mặc định, chính sách, ngoại lệ và người sở hữu template. Đây là tài liệu giúp nhóm nền tảng và nhóm sản phẩm thống nhất kỳ vọng trước khi triển khai.
+### 6.2. Input validation
 
-**Bằng chứng:** bảng đầu vào đã điền; sơ đồ hoặc mô tả hành trình; danh sách đầu ra và chính sách; tên người sở hữu golden path.
+- Service name phải unique trong namespace/domain.
+- Owner phải là team/entity hợp lệ.
+- Runtime version phải nằm trong supported matrix.
+- Criticality phải phù hợp support profile.
+- Exposure chỉ nhận option được policy cho phép.
+- Resource profile phải nằm trong quota.
+- Không cho template nhận password/token làm input thông thường.
 
-## Hoạt động 2: Thiết kế template và cấu trúc repository
+### 6.3. Defaults và override
 
-Template là giao diện đầu tiên developer nhìn thấy. Một template tốt giúp họ hoàn thành công việc nhanh hơn, đồng thời tạo ra dịch vụ có cấu trúc phù hợp với cách nền tảng vận hành.
+Defaults nên an toàn:
+- Non-root container.
+- Read-only filesystem khi app hỗ trợ.
+- Resource requests/limits.
+- Liveness/readiness probes.
+- Internal exposure.
+- Structured logs.
+- Telemetry identity.
+- Least-privilege service account.
 
-**Bước 1. Chọn một loại dịch vụ đủ hẹp.** Trong bài tập, template tạo một HTTP API chạy trong container và triển khai vào môi trường phát triển. Không gộp worker nền, frontend và database vào cùng template nếu chúng có vòng đời hoặc chính sách khác nhau. Khi có nhu cầu khác biệt, hãy tạo template chuyên biệt hoặc các lựa chọn có kiểm soát.
+Override cần schema, validation, policy check, documentation và audit nếu thay đổi security-sensitive fields.
 
-**Bước 2. Tạo cấu trúc repository.** Tạo các thư mục và tệp theo cấu trúc trong phần “Sản phẩm cần bàn giao”. Mỗi tệp phải có vai trò rõ ràng: `catalog-info.yaml` là metadata cho catalog; `ci.yml` là pipeline; `README.md` là trang bắt đầu; `docs/runbook.md` là hướng dẫn vận hành; `observability/` chứa cấu hình và quy ước telemetry.
+## 7. Bước 4 — Sinh service catalog metadata
 
-**Bước 3. Khai báo metadata dịch vụ.** Với Backstage Catalog, một descriptor minh họa có thể như sau:
+### 7.1. Descriptor mẫu
 
-```yaml
-apiVersion: backstage.io/v1alpha1
-kind: Component
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: Service
 metadata:
   name: orders-api
-  description: API xử lý đơn hàng
-  annotations:
-    backstage.io/techdocs-ref: dir:.
-spec:
-  type: service
+  title: Orders API
+  description: "Internal order management API."
+  owner: team-commerce
+  domain: commerce
   lifecycle: experimental
-  owner: group:default/commerce
-  system: system:default/commerce
-```
+  criticality: standard
+  tags:
+    - http
+    - nodejs
+    - golden-path
+spec:
+  runtime:
+    name: nodejs
+    version: "22"
+  repository:
+    url: "https://git.example.internal/commerce/orders-api"
+  support:
+    contactRef: team-commerce-support
+    runbook: "docs/operations.md"
+  observability:
+    serviceName: orders-api
+    dashboard: "observability/dashboard.json"
+  deployment:
+    environments:
+      - development
+  dependencies: []
+~~~
 
-Khi template chạy, các giá trị `name`, `description`, `owner` và `system` phải được thay bằng đầu vào đã xác thực. Không để nguyên owner giả định nếu developer chọn một nhóm khác. Chỉ dùng `lifecycle: experimental` cho dịch vụ thử nghiệm; quy trình chuyển sang lifecycle khác cần có chủ sở hữu và tiêu chí rõ ràng.
+### 7.2. Metadata rules
 
-**Bước 4. Thiết kế biểu mẫu đầu vào.** Tạo biểu mẫu với các trường trong hợp đồng ở Hoạt động 1. Thêm kiểm tra định dạng tên, danh sách runtime được hỗ trợ và lựa chọn owner/system lấy từ catalog nếu nền tảng hỗ trợ. Hiển thị mô tả ngắn cạnh các trường như exposure và data classification để developer hiểu tác động của lựa chọn.
+- Owner là team identifier, không phải tên cá nhân.
+- Lifecycle phân biệt experimental, production và deprecated theo catalog contract.
+- Criticality khớp support expectations.
+- Contact reference trỏ tới route đã xác minh.
+- Dependency references dùng stable IDs.
+- Không đưa secret/token/private endpoint không cần thiết vào catalog.
 
-**Bước 5. Tạo nội dung khởi tạo.** Template cần sinh ra mã nguồn tối thiểu có health endpoint, cấu hình đọc từ environment variables, kiểm thử mẫu, Dockerfile hoặc build definition, catalog descriptor, pipeline, tài liệu và cấu hình quan sát. Không đưa endpoint, credential hoặc URL nội bộ nhạy cảm cố định vào mã nguồn mẫu. Cấu hình theo môi trường nên được truyền qua secret manager hoặc cấu hình runtime.
+### 7.3. Catalog validation
 
-**Bước 6. Đăng ký catalog.** Sau khi repository được tạo, template cần cung cấp đường dẫn tới repository và đăng ký `catalog-info.yaml` với catalog. Kiểm tra catalog có thể đọc được entity và hiển thị đúng owner, system, loại dịch vụ, vòng đời cùng liên kết tài liệu. Nếu đăng ký catalog thất bại, trả thông báo có thể hành động và chỉ rõ bước cần chạy lại.
+Pipeline hoặc registration workflow cần kiểm tra:
+- Schema hợp lệ.
+- Owner tồn tại.
+- Domain hợp lệ.
+- Repository accessible.
+- Contact route tồn tại.
+- Runbook path tồn tại.
+- Service name không trùng.
+- Lifecycle và criticality là giá trị được hỗ trợ.
 
-**Bước 7. Kiểm tra tính lặp lại.** Tạo hai dịch vụ thử nghiệm với tên và owner khác nhau. Xác minh tên, metadata, pipeline và tài liệu được thay đúng; không có giá trị của dịch vụ đầu tiên bị sót trong dịch vụ thứ hai. Thử nhập tên không hợp lệ hoặc owner không tồn tại và xác nhận template từ chối trước khi tạo repository.
+## 8. Bước 5 — Tạo application skeleton và health endpoints
 
-**Bằng chứng:** cấu trúc repository; biểu mẫu hoặc định nghĩa template; `catalog-info.yaml` đã render; ảnh chụp hoặc bản ghi catalog hiển thị đúng entity; kết quả kiểm tra trường hợp hợp lệ và không hợp lệ.
+Ví dụ dùng Node.js với Express. Phiên bản dependency phải được pin bằng lockfile và chọn theo supported runtime matrix.
 
-## Hoạt động 3: Thiết kế pipeline có cổng chất lượng
+### 8.1. Package manifest
 
-Pipeline biến các kỳ vọng của golden path thành kiểm tra tự động. Mỗi cổng phải trả lời được: kiểm tra điều gì, vì sao cần kiểm tra, điều kiện đạt là gì và developer cần làm gì khi thất bại.
+~~~json
+{
+  "name": "orders-api",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "lint": "eslint src tests",
+    "test": "node --test",
+    "build": "node --check src/server.js"
+  },
+  "dependencies": {
+    "express": "<approved-version>",
+    "prom-client": "<approved-version>"
+  },
+  "devDependencies": {
+    "eslint": "<approved-version>",
+    "supertest": "<approved-version>"
+  }
+}
+~~~
 
-**Bước 1. Chọn các giai đoạn tối thiểu.**
+Các chuỗi approved-version là placeholder. Khi tạo repository thực, thay bằng version đã được platform approve và commit lockfile.
 
-| Giai đoạn | Kiểm tra | Điều kiện đạt |
-|---|---|---|
-| Validate | Cấu trúc repository, metadata, định dạng cấu hình | Tệp bắt buộc tồn tại; owner và tên hợp lệ |
-| Test | Unit test và kiểm tra cơ bản | Tất cả kiểm thử bắt buộc thành công |
-| Security | Secret, dependency và cấu hình rủi ro | Không có phát hiện vượt ngưỡng chính sách |
-| Build | Đóng gói artifact hoặc container image | Build thành công và có định danh phiên bản |
-| Publish | Đẩy artifact vào registry phát triển | Danh tính pipeline có quyền tối thiểu cần thiết |
-| Deploy dev | Triển khai sandbox nếu được bật | Rollout hoàn tất và health check đạt |
-| Verify | Kiểm tra endpoint và telemetry | Có phản hồi đúng và tín hiệu quan sát được |
+### 8.2. Source server mẫu
 
-Không phải mọi môi trường đều cần publish và deploy trong lần đầu. Tuy nhiên, pipeline cần nêu rõ bước nào được thực thi, bước nào chưa cấu hình và điều kiện để bật chúng.
+~~~javascript
+const express = require("express");
+const client = require("prom-client");
 
-**Bước 2. Tạo workflow minh họa.** Nếu dùng GitHub Actions, `.github/workflows/ci.yml` có thể bắt đầu như sau:
+const app = express();
+const register = new client.Registry();
 
-```yaml
-name: service-ci
+client.collectDefaultMetrics({ register });
 
-on:
-  pull_request:
-  push:
-    branches:
-      - main
+const requests = new client.Counter({
+  name: "http_server_requests_total",
+  help: "Total HTTP requests handled by the service.",
+  labelNames: ["method", "route", "status_code"],
+  registers: [register],
+});
 
-permissions:
-  contents: read
+const duration = new client.Histogram({
+  name: "http_server_request_duration_seconds",
+  help: "HTTP request duration in seconds.",
+  labelNames: ["method", "route"],
+  buckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5],
+  registers: [register],
+});
 
-jobs:
-  validate-test-build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
+app.use(express.json());
 
-      - name: Validate service metadata
-        run: ./scripts/validate-catalog.sh
+app.use((req, res, next) => {
+  const startedAt = process.hrtime.bigint();
+  res.on("finish", () => {
+    const route = req.route?.path ||
+      (req.path === "/healthz" || req.path === "/readyz" ? req.path : "unmatched");
+    requests.inc({
+      method: req.method,
+      route,
+      status_code: String(res.statusCode),
+    });
+    const elapsed = Number(process.hrtime.bigint() - startedAt) / 1e9;
+    duration.observe({ method: req.method, route }, elapsed);
+  });
+  next();
+});
 
-      - name: Run tests
-        run: ./scripts/test.sh
+app.get("/healthz", (_req, res) => {
+  res.status(200).json({ status: "alive" });
+});
 
-      - name: Run security checks
-        run: ./scripts/security-scan.sh
+app.get("/readyz", async (_req, res) => {
+  // In a real service, check critical dependencies with a bounded timeout.
+  res.status(200).json({ status: "ready" });
+});
 
-      - name: Build container
-        run: docker build -t orders-api:${{ github.sha }} .
-```
+app.get("/metrics", async (_req, res) => {
+  res.set("Content-Type", register.contentType);
+  res.end(await register.metrics());
+});
 
-Đây là khung để diễn giải thứ tự và trách nhiệm của các bước. Trước khi dùng trong hệ thống thật, hãy pin action theo phiên bản hoặc commit SHA được tổ chức phê duyệt, bổ sung kiểm tra license và image theo chính sách, cấu hình cache phù hợp, xuất test report và lưu artifact khi cần. Các script phải tồn tại và trả exit code khác 0 khi kiểm tra thất bại. Không để một lệnh placeholder luôn trả thành công.
+app.get("/v1/orders", (_req, res) => {
+  res.status(200).json({ items: [] });
+});
 
-**Bước 3. Quy định cổng merge.** Đặt các job bắt buộc làm điều kiện merge vào nhánh chính. Pull request phải chạy validate, test và security. Build phải tạo artifact có thể truy nguyên về commit. Nếu kiểm tra bảo mật có ngoại lệ, ngoại lệ cần có người phê duyệt, lý do, phạm vi và thời hạn; không tắt toàn bộ bước quét để xử lý một phát hiện đơn lẻ.
+const port = Number(process.env.PORT || 8080);
+module.exports = app;
 
-**Bước 4. Xử lý secret và quyền.** Dùng cơ chế secret của CI hoặc secret manager. Không đặt token trong YAML, file template hay biến môi trường được in ra log. Tách danh tính pipeline với danh tính runtime. Chỉ cấp quyền publish cho job cần publish và chỉ cấp quyền deploy vào namespace phát triển được chỉ định. Với workflow có thể chạy từ fork, không cấp secret ghi hoặc deploy cho pull request không tin cậy.
+if (require.main === module) {
+  app.listen(port, "0.0.0.0", () => {
+    console.log(JSON.stringify({
+      level: "info",
+      event: "service_started",
+      service: process.env.OTEL_SERVICE_NAME || "orders-api",
+      port,
+      environment: process.env.SERVICE_ENV || "development",
+    }));
+  });
+}
+~~~
 
-**Bước 5. Kiểm tra lỗi có chủ đích.** Tạm thời làm sai metadata hoặc tạo một test thất bại trong nhánh thử nghiệm. Xác nhận pipeline dừng ở đúng cổng, chỉ ra tệp hoặc bước lỗi và không publish/deploy artifact chưa đạt. Khôi phục thay đổi sau khi thu bằng chứng.
+### 8.3. Observability implementation notes
 
-**Bằng chứng:** workflow; kết quả pipeline thành công; ít nhất một lần kiểm tra thất bại có thông báo rõ; cấu hình quyền; bằng chứng artifact được gắn với commit nếu có registry.
+- Route labels phải có cardinality thấp; không dùng raw URL chứa order ID/customer ID.
+- Không log authorization headers, cookies, tokens hoặc payload nhạy cảm.
+- Production readiness check phải xác minh dependency quan trọng với timeout giới hạn.
+- Liveness chỉ phản ánh process có sống; không dùng dependency outage để liên tục restart mọi pod.
+- Tracing có thể được cung cấp bằng OpenTelemetry SDK/auto-instrumentation chuẩn của platform. Bật trace context propagation và verify trace xuất hiện trên backend.
+- Tên service phải ổn định giữa catalog, logs, metrics và traces.
 
-## Hoạt động 4: Viết tài liệu để developer tự phục vụ
+### 8.4. Health contract tests
 
-Tài liệu là một phần của sản phẩm nền tảng. Repository được tạo tự động nhưng không có hướng dẫn vẫn buộc developer hỏi nhóm platform cho những việc cơ bản.
+~~~javascript
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const request = require("supertest");
+const app = require("../src/server");
 
-**Bước 1. Viết README theo thứ tự công việc.** `README.md` nên trả lời ngay các câu hỏi:
+test("health endpoint contract returns alive", async () => {
+  const response = await request(app).get("/healthz");
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.status, "alive");
+});
 
-- Dịch vụ này làm gì và nhóm nào sở hữu?
-- Bắt đầu chạy local bằng lệnh nào?
-- Cần các biến cấu hình nào?
-- Chạy test và lint ra sao?
-- Pipeline chạy khi nào và xem kết quả ở đâu?
-- Xem catalog, dashboard, log và trace tại đâu?
-- Liên hệ hoặc báo sự cố qua kênh hỗ trợ nào?
+test("readiness endpoint contract returns ready", async () => {
+  const response = await request(app).get("/readyz");
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.status, "ready");
+});
+~~~
 
-Đặt lệnh có thể sao chép trong code block. Phân biệt rõ giá trị ví dụ với giá trị phải lấy từ môi trường. Không ghi secret hoặc dữ liệu nhạy cảm vào README.
+Các tests import app trực tiếp qua Supertest nên không cần mở port hoặc gọi production endpoint. Giữ server startup trong entry point để test runner không tạo listener ngoài ý muốn.
 
-**Bước 2. Viết hướng dẫn phát triển.** Trong `docs/development.md`, mô tả phiên bản runtime, công cụ cần cài, cách cài dependency, chạy local, chạy test, quy ước branch/pull request và cách xử lý lỗi phổ biến. Hướng dẫn phải khớp với pipeline và cấu hình thật. Nếu pipeline dùng một lệnh khác README, developer sẽ mất niềm tin vào golden path.
+## 9. Bước 6 — Đóng gói container an toàn
 
-**Bước 3. Viết runbook.** Trong `docs/runbook.md`, tối thiểu có:
+### 9.1. Dockerfile mẫu
 
-- Owner và mức criticality của dịch vụ.
-- Dashboard, truy vấn log và cách tìm trace theo request hoặc trace ID.
-- Health/readiness endpoint và ý nghĩa trạng thái.
-- Cách kiểm tra lỗi tăng, độ trễ cao và cạn tài nguyên.
-- Các bước giảm thiểu an toàn, ví dụ rollback phiên bản trong môi trường phát triển.
-- Điều kiện escalations và nơi liên hệ nhóm sở hữu.
-- Các hành động cần tránh, như xóa dữ liệu hoặc thay đổi production khi chưa có quy trình phê duyệt.
+~~~dockerfile
+FROM node:22-alpine AS dependencies
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 
-Viết từng bước theo dạng “quan sát gì → kiểm tra ở đâu → hành động được phép → cách xác nhận đã phục hồi”. Tránh chỉ ghi “liên hệ DevOps” mà không cung cấp thông tin chẩn đoán.
+FROM node:22-alpine AS runtime
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=dependencies /app/node_modules ./node_modules
+COPY package.json ./
+COPY src ./src
+USER node
+EXPOSE 8080
+CMD ["node", "src/server.js"]
+~~~
 
-**Bước 4. Liên kết tài liệu từ catalog.** Đảm bảo entity có liên kết tới tài liệu hoặc TechDocs theo chuẩn của portal. Kiểm tra developer có thể đi từ trang dịch vụ trong catalog tới README và runbook mà không cần biết trước URL repository.
+### 9.2. Docker ignore
 
-**Bằng chứng:** README, development guide, runbook; liên kết tài liệu từ catalog; một người khác có thể làm theo hướng dẫn để chạy test hoặc tìm dashboard mà không cần hỏi tác giả.
+~~~text
+.git
+node_modules
+coverage
+.env
+.env.*
+*.log
+docs
+tests
+~~~
 
-## Hoạt động 5: Thêm cấu hình observability có thể tái sử dụng
+### 9.3. Container acceptance
 
-Golden path cần tạo ra dịch vụ có thể quan sát ngay từ lần triển khai đầu tiên. Chuẩn hóa service identity và telemetry giúp nhóm vận hành so sánh các dịch vụ, truy vết yêu cầu và phát hiện suy giảm.
+- Base image nằm trong approved image catalog.
+- Image được scan.
+- Container chạy non-root.
+- Không chứa credentials.
+- Dependency lockfile được dùng.
+- Image được publish theo immutable digest.
+- SBOM/provenance được tạo theo platform policy.
+- Runtime filesystem/privileges được giới hạn.
 
-**Bước 1. Chuẩn hóa danh tính.** Cấu hình ứng dụng xuất telemetry với các thuộc tính nhất quán:
+Tag có thể bị thay đổi. Deployment record cần image digest, commit SHA, pipeline run ID và template version.
 
-- `service.name=orders-api`
-- `service.namespace=commerce` hoặc namespace tổ chức đã quy định
-- `deployment.environment.name=development`
-- `service.version` gắn với phiên bản hoặc commit
-- `service.instance.id` nếu backend cần phân biệt từng instance
+## 10. Bước 7 — Thiết kế pipeline contract
 
-Các giá trị này phải được lấy từ metadata hoặc cấu hình triển khai để tránh sai khác giữa catalog, log và metrics. Không đưa user ID, email, token, order ID hoặc dữ liệu cá nhân vào nhãn metric.
+Pipeline thực hiện cùng chuỗi kiểm tra cho mọi repository được tạo từ golden path.
 
-**Bước 2. Cấu hình ứng dụng gửi telemetry.** Với SDK OpenTelemetry, các biến môi trường minh họa có thể là:
+### 10.1. Pipeline stages
 
-```bash
-OTEL_SERVICE_NAME=orders-api
-OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
-OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
-OTEL_RESOURCE_ATTRIBUTES=service.namespace=commerce,deployment.environment.name=development
-```
+| Stage | Mục tiêu | Output |
+| --- | --- | --- |
+| Validate | Schema, formatting, metadata | Validation report |
+| Lint | Coding conventions | Lint result |
+| Test | Unit/contract tests | Test report |
+| Security | Dependency, secret, source scan | Findings |
+| Build | OCI image | Image |
+| Package checks | Image scan, SBOM, provenance | Attestations |
+| Publish | Push immutable artifact | Digest |
+| Deploy dev | Deploy sandbox | Deployment revision |
+| Smoke | Health/readiness/business smoke | Verification report |
+| Promote | Approval and progressive rollout | Release record |
 
-Endpoint và protocol phải khớp với collector của môi trường. Với ứng dụng thật, cấu hình SDK theo runtime được chọn và kiểm tra rằng request được tạo span, lỗi được ghi nhận, metrics được xuất. Không bật debug logging chứa payload nhạy cảm trong môi trường dùng dữ liệu thật.
+### 10.2. Pipeline YAML minh họa
 
-**Bước 3. Tạo cấu hình collector.** Ví dụ cấu hình tối thiểu cho OpenTelemetry Collector nhận OTLP và xuất metrics theo định dạng Prometheus:
+Đây là mô hình stages trung lập để mô tả contract. Map tasks sang CI engine thực tế; pin tool/action versions và dùng protected variables.
 
-```yaml
+~~~yaml
+pipeline:
+  name: golden-path-http-service
+  triggers:
+    - pull-request
+    - main-branch
+    - approved-release
+  context:
+    serviceMetadata: catalog/service.yaml
+    templateVersion: template.lock
+  stages:
+    - name: validate
+      required: true
+      tasks:
+        - validate-catalog-schema
+        - validate-deployment-manifests
+        - check-required-docs
+    - name: quality
+      required: true
+      tasks:
+        - install-from-lockfile
+        - lint
+        - unit-tests
+        - contract-tests
+    - name: security
+      required: true
+      tasks:
+        - secret-scan
+        - dependency-scan
+        - source-scan
+    - name: package
+      required: true
+      tasks:
+        - build-oci-image
+        - image-scan
+        - generate-sbom
+        - generate-provenance
+    - name: publish
+      required: true
+      outputs:
+        - immutable-image-digest
+    - name: deploy-development
+      required: true
+      inputs:
+        - immutable-image-digest
+      tasks:
+        - policy-check
+        - deploy
+        - smoke-test
+    - name: promote
+      required: false
+      approval:
+        owner: service-owner
+      tasks:
+        - deploy-approved-environment
+        - verify-slo-and-health
+~~~
+
+### 10.3. Pipeline permissions
+
+- Pull request validation không có production secrets.
+- Build job chỉ có quyền push vào approved registry khi cần.
+- Deployment identity chỉ có quyền trên namespace/environment tương ứng.
+- Promotion dùng protected approval.
+- Secret scanning và policy failures không được bypass bằng default path.
+- Privileged operation có audit record.
+
+### 10.4. Pipeline failure behavior
+
+Pipeline phải:
+- Dừng tại required gate bị fail.
+- Hiển thị step, error code và remediation.
+- Giữ logs/artifacts theo retention policy.
+- Không publish artifact nếu security gate fail.
+- Không deploy nếu image digest không xác định.
+- Không đánh dấu release thành công trước smoke/rollout verification.
+
+~~~mermaid
+flowchart TD
+    A["Commit or pull request"] --> B["Validate metadata and manifests"]
+    B --> C["Lint and run tests"]
+    C --> D["Secret and dependency scans"]
+    D --> E["Build image and generate SBOM"]
+    E --> F["Image policy and provenance checks"]
+    F --> G["Publish immutable digest"]
+    G --> H["Deploy development"]
+    H --> I["Smoke and readiness verification"]
+    I --> J{"Required gates pass?"}
+    J -->|Yes| K["Approval and promotion"]
+    J -->|No| L["Stop, report evidence and remediation"]
+~~~
+
+## 11. Bước 8 — Deployment và runtime guardrails
+
+### 11.1. Kubernetes Deployment mẫu
+
+~~~yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+  labels:
+    app.kubernetes.io/name: orders-api
+    app.kubernetes.io/part-of: commerce
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orders-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: orders-api
+        app.kubernetes.io/part-of: commerce
+      annotations:
+        instrumentation.opentelemetry.io/inject-nodejs: "true"
+    spec:
+      serviceAccountName: orders-api
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: orders-api
+          image: registry.example.internal/commerce/orders-api@sha256:REPLACE_WITH_REAL_DIGEST
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: SERVICE_ENV
+              value: development
+            - name: OTEL_SERVICE_NAME
+              value: orders-api
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector.observability.svc:4317
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+~~~
+
+Annotation OpenTelemetry injection chỉ có hiệu lực nếu cluster đã cài và cấu hình OpenTelemetry Operator/instrumentation. Nếu platform dùng agent hoặc SDK khác, thay theo runtime contract.
+
+### 11.2. Guardrails
+
+- Image dùng digest hoặc immutable reference.
+- Service account không có quyền thừa.
+- Non-root và seccomp.
+- Không privilege escalation.
+- Drop Linux capabilities không cần thiết.
+- Resource requests/limits.
+- Startup/liveness/readiness probes phù hợp.
+- Secrets lấy từ approved secret manager.
+- Network exposure mặc định internal.
+- Owner/domain/environment labels bắt buộc.
+- Quota và policy được validate trước deploy.
+
+### 11.3. Service exposure
+
+~~~yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-api
+  labels:
+    app.kubernetes.io/name: orders-api
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: orders-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+~~~
+
+Không tạo public LoadBalancer mặc định. External exposure cần ingress/gateway policy, authentication, TLS, rate limits và approval tương ứng.
+
+## 12. Bước 9 — Cấu hình observability
+
+Golden path cung cấp baseline để service mới có telemetry ngay khi deploy.
+
+### 12.1. Ba tín hiệu chính
+
+| Signal | Câu hỏi trả lời | Ví dụ |
+| --- | --- | --- |
+| Logs | Điều gì đã xảy ra? | Request rejected, dependency error |
+| Metrics | Tình trạng thay đổi thế nào? | Request rate, latency, error ratio |
+| Traces | Request đi qua component nào? | API → service → database |
+| Events | Có thay đổi vận hành nào? | Deployment, scale, policy decision |
+
+### 12.2. Resource attributes
+
+Tối thiểu cần:
+- service.name
+- service.version
+- deployment.environment.name
+- service.namespace hoặc domain/team attribute theo convention
+- k8s.namespace.name
+- k8s.deployment.name
+- cloud.region nếu policy cho phép
+
+Dùng stable values. Không dùng user ID, order ID hoặc request ID làm metric label.
+
+~~~mermaid
+flowchart LR
+    APP["Application instrumentation"] --> LOGS["Structured logs"]
+    APP --> METRICS["Metrics endpoint"]
+    APP --> TRACES["OTLP traces"]
+    LOGS --> COLLECTOR["Collector / agent"]
+    METRICS --> COLLECTOR
+    TRACES --> COLLECTOR
+    COLLECTOR --> BACKEND["Telemetry backend"]
+    BACKEND --> DASH["Dashboards and SLOs"]
+    BACKEND --> ALERT["Actionable alerts"]
+    ALERT --> OWNER["Service owner and runbook"]
+~~~
+
+### 12.3. OpenTelemetry Collector config minh họa
+
+~~~yaml
 receivers:
   otlp:
     protocols:
@@ -279,133 +868,616 @@ processors:
     check_interval: 1s
     limit_mib: 256
   batch:
+    timeout: 5s
+    send_batch_size: 1024
+  resource:
+    attributes:
+      - key: deployment.environment.name
+        value: development
+        action: upsert
 
 exporters:
-  prometheus:
-    endpoint: 0.0.0.0:9464
+  otlp/central:
+    endpoint: ${env:OTEL_BACKEND_ENDPOINT}
+    headers:
+      authorization: ${env:OTEL_BACKEND_AUTH_HEADER}
 
 service:
   pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [otlp/central]
     metrics:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
-      exporters: [prometheus]
-```
+      processors: [memory_limiter, resource, batch]
+      exporters: [otlp/central]
+~~~
 
-Cấu hình này minh họa luồng metrics. Trong môi trường thực tế, hãy cấu hình riêng pipeline logs và traces theo backend đang dùng, giới hạn tài nguyên collector, bảo vệ endpoint và kiểm soát network policy. Không mở endpoint collector ra Internet công cộng.
+Đây là cấu hình minh họa dùng environment expansion của OpenTelemetry Collector. Collector distribution phải chứa exporter tương ứng; cấu hình TLS/authentication và secret injection theo platform security policy. Cấp hai biến môi trường từ secret provider/runtime injection, không commit token hoặc header thật vào YAML.
 
-**Bước 4. Khai báo scrape target.** Nếu Prometheus scrape exporter ở collector, thêm cấu hình tương ứng, ví dụ:
+### 12.4. Metrics baseline
 
-```yaml
-scrape_configs:
-  - job_name: orders-api-otel
-    static_configs:
-      - targets:
-          - otel-collector:9464
-```
+- http_server_requests_total
+- http_server_request_duration_seconds
+- Process/runtime metrics.
+- Request error ratio.
+- Dependency request latency/error.
+- Readiness state.
+- Queue depth nếu service xử lý async.
+- Deployment/restart events.
 
-Tên host và port cần khớp DNS/service trong môi trường. Kiểm tra target ở trạng thái healthy và xác nhận metrics thực tế xuất hiện. Tên metric phụ thuộc SDK, semantic convention và cấu hình exporter; hãy dùng tên đã quan sát được trong môi trường thay vì giả định rằng mọi runtime xuất cùng một tên.
+Chọn histogram buckets phù hợp latency objective và tránh labels có cardinality cao.
 
-**Bước 5. Chọn tín hiệu và dashboard.** Bắt đầu với nhóm tín hiệu RED cho HTTP service:
+### 12.5. Dashboard baseline
 
-- **Rate:** số request theo thời gian, phân tách theo route đã chuẩn hóa nếu cần.
-- **Errors:** số và tỷ lệ request lỗi, đặc biệt nhóm mã 5xx.
-- **Duration:** độ trễ p50, p95 và p99.
+Một dashboard cho service mới nên có:
+- Request rate.
+- Error rate.
+- p50/p95/p99 latency.
+- Saturation (CPU/memory).
+- Pod restarts.
+- Availability/readiness.
+- Dependency latency/errors.
+- Deployment markers.
+- SLO/error budget view.
 
-Bổ sung CPU, memory, restart và saturation để nhận biết vấn đề tài nguyên. Dashboard nên có bộ lọc theo service, environment và version; không tạo label từ giá trị có cardinality cao như URL chứa ID động.
+### 12.6. Alert baseline
 
-**Bước 6. Định nghĩa SLI/SLO và cảnh báo.** Ví dụ mục tiêu khởi đầu trong sandbox: theo dõi tỷ lệ request thành công và p95 latency; thử nghiệm cảnh báo khi tỷ lệ 5xx vượt 2% liên tục 10 phút trong điều kiện có đủ lưu lượng. Đây chỉ là ngưỡng minh họa, không phải cam kết SLO cho production. Khi chọn ngưỡng thật, cần dựa trên mức độ quan trọng của dịch vụ, lưu lượng, kỳ vọng người dùng và lịch sử vận hành. Cảnh báo phải có liên kết dashboard, runbook, owner và mức độ ưu tiên.
+Alert phải actionable, có severity, owner, runbook và route.
 
-**Bước 7. Kiểm chứng telemetry.** Gửi một request thành công và một request tạo lỗi có kiểm soát tới dịch vụ thử nghiệm. Xác nhận metrics tăng tương ứng, trace liên kết được với request và log có service identity cùng trace ID nếu ứng dụng hỗ trợ. Kiểm tra dữ liệu xuất ra không chứa thông tin nhạy cảm.
+| Alert | Điều kiện minh họa | Action |
+| --- | --- | --- |
+| High error ratio | 5xx ratio vượt ngưỡng trong cửa sổ liên tục | Kiểm tra release/dependency |
+| High latency | p95 vượt service objective | Kiểm tra saturation/dependency |
+| Unavailable | Không có ready endpoint | Kiểm tra rollout/probes |
+| Restart loop | Restart rate tăng liên tục | Xem logs và resource limits |
+| Telemetry missing | Không có samples trong thời gian dự kiến | Kiểm tra instrumentation/exporter |
 
-**Bằng chứng:** cấu hình SDK/collector; scrape target healthy; dashboard có dữ liệu; một trace mẫu; một cảnh báo thử nghiệm hoặc mô tả rule; kết quả rà soát nhãn và dữ liệu nhạy cảm.
+Ngưỡng thực tế phải theo traffic, SLO và criticality; không dùng ngưỡng ví dụ làm production default.
 
-## Hoạt động 6: Kiểm chứng golden path từ đầu đến cuối
+## 13. Bước 10 — Viết documentation và runbook trong template
 
-Đến đây, từng cấu phần đã có bản nháp. Bây giờ hãy kiểm tra xem developer có thể đi qua toàn bộ hành trình mà không phải tự ghép các phần bằng thao tác thủ công hay không.
+### 13.1. README structure
 
-**Bước 1. Tạo dịch vụ mới.** Mở portal/scaffolder hoặc chạy quy trình tạo template trong môi trường thử nghiệm. Nhập `orders-api`, owner, system, runtime và phân loại dữ liệu. Lưu lại đầu vào đã dùng. Nếu thực hiện thủ công, ghi rõ bước nào được mô phỏng.
+~~~markdown
+# orders-api
 
-**Bước 2. Kiểm tra repository được sinh.** Xác nhận có catalog descriptor, workflow, README, development guide, runbook, thư mục deploy, observability và mã nguồn khởi tạo. Tìm các placeholder chưa được render, ví dụ `<service-name>`, `TODO_OWNER` hoặc tên dịch vụ cũ. Mỗi placeholder còn lại phải có lý do và hướng dẫn xử lý.
+## What this service does
+## Owner and support
+## Getting started
+## Local development
+## Configuration
+## Build and test
+## Deploy through the golden path
+## Health and observability
+## Security and data handling
+## Dependencies
+## Troubleshooting
+## Decommission
+## Template version and upgrade
+~~~
 
-**Bước 3. Kiểm tra catalog.** Mở entity vừa đăng ký. Đối chiếu tên, mô tả, owner, system, lifecycle và liên kết repository/tài liệu. Nếu catalog không tìm thấy entity, kiểm tra file descriptor, quyền đọc repository và bước đăng ký.
+### 13.2. Documentation phải trả lời
 
-**Bước 4. Chạy pipeline.** Tạo pull request nhỏ để kích hoạt validate, test và security. Xác nhận các bước bắt buộc chạy và báo cáo có thể truy nguyên. Sau khi merge vào nhánh thử nghiệm, xác nhận build tạo artifact có version gắn với commit. Chỉ bật deploy dev khi namespace và quyền đã được kiểm tra.
+- Ai sở hữu service?
+- Service giải quyết vấn đề gì?
+- Chạy local thế nào?
+- Required environment variables là gì?
+- Pipeline stages và gates nào?
+- Deploy vào environment nào?
+- Dashboard và logs ở đâu?
+- Alert route tới ai?
+- Rollback thế nào?
+- Xóa resource và decommission thế nào?
+- Upgrade template ra sao?
 
-**Bước 5. Xác minh ứng dụng và telemetry.** Nếu có môi trường chạy, gọi health endpoint, tạo một request thành công và một request lỗi có kiểm soát. Xác nhận dashboard cập nhật và runbook dẫn tới đúng nơi xem log/trace. Nếu không có môi trường chạy, đánh dấu phần này là chưa kiểm chứng end-to-end và nêu bằng chứng tĩnh bạn đã kiểm tra.
+### 13.3. Runbook mẫu
 
-**Bước 6. Thử đường đi lỗi.** Dùng nhánh thử nghiệm để nhập owner không tồn tại hoặc làm một kiểm tra bắt buộc thất bại. Xác nhận template/pipeline chặn đúng bước, thông báo cho biết cách khắc phục và artifact chưa đạt không được publish/deploy. Khôi phục repository về trạng thái hợp lệ.
+~~~markdown
+# orders-api operations
 
-**Bước 7. Đánh giá trải nghiệm developer.** Nhờ một người chưa tạo template thực hiện theo README và portal. Ghi lại thời gian hoàn thành, số lần phải hỏi trợ giúp, trường biểu mẫu khó hiểu, bước không có phản hồi và thông tin thiếu trong runbook. Dùng kết quả này để cập nhật backlog của golden path.
+## Owner and support
+Owner: team-commerce
+Support: team-commerce-support
+Runbook owner: team-commerce
 
-### Checklist nghiệm thu
+## Symptoms
+- /readyz returns non-200
+- 5xx ratio increases
+- p95 latency exceeds service objective
 
-| Hạng mục | Đạt khi |
-|---|---|
-| Hợp đồng đầu vào | Trường bắt buộc, định dạng, mặc định và chính sách được mô tả |
-| Template | Sinh đúng cấu trúc và thay đúng giá trị theo từng dịch vụ |
-| Catalog | Entity hiển thị đúng tên, owner, system và liên kết |
-| Pipeline | Validate, test, security và build chạy; lỗi bắt buộc chặn luồng |
-| Artifact | Có thể truy nguyên về commit; publish chỉ dùng quyền cần thiết |
-| Tài liệu | Developer biết cách chạy, test, tìm dashboard và xử lý sự cố cơ bản |
-| Observability | Service identity thống nhất; có metrics và đường dẫn tới log/trace |
-| An toàn | Không có secret trong Git/log; thử nghiệm giới hạn trong sandbox |
-| Trải nghiệm | Người mới có thể hoàn thành luồng và biết nơi nhận hỗ trợ |
+## Safe diagnostics
+1. Check deployment status and recent release.
+2. Check pod readiness and restart events.
+3. Inspect sanitized application logs.
+4. Check dependency health and network policy.
+5. Compare dashboard before/after deployment.
 
-## Hoạt động 7: Đóng gói, quản lý phiên bản và cải tiến golden path
+## Mitigation
+- Follow the approved rollback workflow if a release caused impact.
+- Do not delete persistent data or bypass security policy.
+- Escalate shared infrastructure failures to the published support route.
 
-Một golden path sẽ thay đổi khi runtime, chính sách bảo mật, pipeline hoặc cách triển khai thay đổi. Nhóm nền tảng cần quản lý nó như một sản phẩm có vòng đời.
+## Verification
+- Ready endpoints are available.
+- Error and latency signals return to expected range.
+- A representative request succeeds.
 
-**Bước 1. Ghi phiên bản và người sở hữu.** Ghi phiên bản template, ngày phát hành, nhóm owner, runtime được hỗ trợ và thay đổi chính. Khi template thay đổi, xác định thay đổi nào áp dụng cho repository mới và thay đổi nào cần migration cho repository hiện có.
+## Last reviewed
+Set by the service owner during release.
+~~~
 
-**Bước 2. Định nghĩa ngoại lệ.** Một số dịch vụ có yêu cầu riêng về network, dữ liệu hoặc runtime. Tạo cơ chế khai báo ngoại lệ với lý do, owner phê duyệt, phạm vi và ngày xem xét lại. Không biến ngoại lệ thành một nhánh template không được duy trì.
+### 13.4. Docs quality gate
 
-**Bước 3. Chọn chỉ số sử dụng và chất lượng.** Theo dõi số dịch vụ được tạo từ template, tỷ lệ pipeline thành công lần đầu, thời gian từ yêu cầu đến lần deploy dev đầu tiên, tỷ lệ dịch vụ có owner hợp lệ, tỷ lệ có dashboard/runbook và số lần developer cần hỗ trợ. Kết hợp số liệu với phỏng vấn để hiểu nguyên nhân, tránh tối ưu chỉ theo số lượt sử dụng.
+- README tồn tại.
+- Owner/support route hợp lệ.
+- Commands khớp runtime.
+- Environment variables được mô tả.
+- Runbook có safe diagnostics và escalation.
+- Links hoạt động.
+- Không có secrets hoặc production data.
+- Template version/upgrade path hiển thị.
 
-**Bước 4. Tạo backlog cải tiến.** Xếp hạng vấn đề theo mức ảnh hưởng tới developer và rủi ro vận hành. Ví dụ: nếu nhiều repository thiếu owner, cải thiện bước chọn owner; nếu pipeline thường lỗi do runtime version, cập nhật template và tài liệu cùng lúc; nếu dashboard không có dữ liệu, bổ sung kiểm tra telemetry vào bước verify.
+## 14. Bước 11 — Liên kết template, pipeline, docs và observability
 
-**Bằng chứng:** phiên bản và owner của template; quy tắc xử lý ngoại lệ; bộ chỉ số theo dõi; ít nhất ba cải tiến được xếp ưu tiên kèm lý do.
+Các thành phần cần dùng cùng service identity.
 
-## Dọn dẹp môi trường thử nghiệm
+| Contract field | Template | Pipeline | Runtime | Docs/Observability |
+| --- | --- | --- | --- | --- |
+| Service name | Input | Build metadata | OTEL_SERVICE_NAME/labels | Dashboard and logs |
+| Owner | Catalog descriptor | Required check | Ownership label | Support route |
+| Domain | Catalog input | Validation | part-of label | Catalog grouping |
+| Version | Generated metadata | Commit/image tag | Image digest/version | Release notes |
+| Environment | Default/overlay | Deployment target | Resource attributes | Dashboard filters |
+| Contact | Catalog reference | Validation | Alert routing metadata | README/runbook |
+| Template version | Generated marker | Pipeline metadata | Deployment annotation | Upgrade guide |
 
-Sau khi lưu bằng chứng:
+### 14.1. Stable identity
 
-1. Xóa repository, branch, namespace hoặc workload thử nghiệm nếu chúng không cần được giữ lại cho buổi đánh giá.
-2. Thu hồi token và credential tạm đã tạo; kiểm tra secret không bị commit vào lịch sử Git.
-3. Xóa image thử nghiệm khỏi registry nếu chính sách yêu cầu và không còn consumer.
-4. Gỡ scrape target, dashboard hoặc alert thử nghiệm nếu chúng dùng chung workspace và gây nhiễu dữ liệu.
-5. Giữ lại bản hợp đồng, cấu trúc template và kết quả kiểm chứng trong khu vực tài liệu học tập; không lưu dữ liệu telemetry có chứa thông tin nhạy cảm.
+Dùng một service ID nhất quán giữa catalog, repository, pipeline, image labels, Kubernetes labels, logs/metrics/traces, dashboard, alerts và runbook. Tránh mỗi subsystem tự đặt tên khác nhau.
 
-Nếu môi trường dùng chung, xác nhận owner của tài nguyên trước khi xóa. Không xóa namespace, dashboard hoặc secret dùng chung chỉ vì chúng xuất hiện trong bài tập.
+### 14.2. Traceability
 
-## Xử lý sự cố thường gặp
+Từ một production alert, operator cần truy ra:
+- Service owner.
+- Current deployment.
+- Image digest.
+- Source commit.
+- Pipeline run.
+- Template version.
+- Recent changes.
+- Runbook.
+- Support route.
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
-|---|---|---|
-| Template không tạo được repository | Thiếu quyền, tên repository đã tồn tại hoặc đầu vào không hợp lệ | Đọc lỗi của từng bước; kiểm tra quyền tạo repo, quy tắc tên và trường bắt buộc |
-| Catalog không hiển thị dịch vụ | Descriptor sai schema, owner/system không tồn tại hoặc đăng ký thất bại | Kiểm tra `catalog-info.yaml`, entity reference và log của bước register |
-| Pipeline báo thiếu script | Template không sinh script hoặc workflow dùng sai đường dẫn | So sánh cây thư mục với workflow; thêm script thật và kiểm tra exit code |
-| Pipeline chạy nhưng luôn thành công | Script bỏ qua lỗi hoặc không truyền exit code | Cho kiểm tra trả lỗi có chủ đích; bật chế độ dừng khi lệnh thất bại và sửa script |
-| Pipeline không truy cập được registry | Credential sai, hết hạn hoặc quyền quá rộng/hẹp | Kiểm tra secret store và quyền của đúng job; cấp lại quyền tối thiểu trong sandbox |
-| Build thành công nhưng deploy thất bại | Image tag, cấu hình môi trường hoặc quyền namespace không khớp | Đối chiếu tag artifact, manifest và service account; kiểm tra rollout events |
-| Dashboard không có dữ liệu | SDK chưa khởi tạo, endpoint sai hoặc collector không nhận OTLP | Kiểm tra cấu hình runtime, collector logs, receiver port và scrape target |
-| Metrics có quá nhiều chuỗi thời gian | Dùng ID động hoặc URL đầy đủ làm label | Chuẩn hóa route, bỏ label có cardinality cao và rà soát thuộc tính được xuất |
-| Trace không liên kết được với log | Trace context không được truyền hoặc log thiếu trace ID | Kiểm tra instrumentation và middleware; bật tương quan theo chuẩn của runtime |
-| Runbook không khớp hệ thống | Tài liệu bị sao chép cũ hoặc thiếu người sở hữu | Gắn owner và phiên bản; đưa kiểm tra liên kết/tài liệu vào quy trình cập nhật template |
+## 15. Bước 12 — Thực hiện lab theo thứ tự
 
-## Câu hỏi phản tư
+### Task A — Tạo project từ template
 
-1. Đầu vào nào của template thực sự cần developer cung cấp? Đầu vào nào có thể lấy an toàn từ catalog hoặc hệ thống nền tảng?
-2. Nếu một template tạo repository rất nhanh nhưng pipeline thường thất bại, developer có còn xem đó là golden path không? Bạn sẽ đo và cải thiện điểm nào trước?
-3. Những chính sách nào nên được áp dụng bắt buộc trong template/pipeline, và ngoại lệ nào cần có quy trình phê duyệt?
-4. Làm thế nào để giữ catalog, README, runbook và telemetry nhất quán khi tên dịch vụ hoặc owner thay đổi?
-5. Chỉ số nào cho thấy golden path đang giảm thời gian chờ và tăng khả năng tự phục vụ thay vì chỉ tăng số repository được tạo?
-6. Khi thêm runtime mới, nhóm nền tảng cần cập nhật những thành phần nào và kiểm chứng tương thích ra sao?
-7. Nếu developer bỏ qua golden path, dữ liệu phản hồi nào giúp phân biệt nhu cầu hợp lệ với một trải nghiệm nền tảng còn khó sử dụng?
+1. Mở portal hoặc scaffolder sandbox.
+2. Chọn http-service.
+3. Nhập orders-api, owner team-commerce, domain commerce.
+4. Chọn runtime version được hỗ trợ.
+5. Chọn criticality phù hợp môi trường lab.
+6. Generate repository.
+7. Xác nhận catalog metadata và template version được tạo.
+8. Kiểm tra owner/contact references.
 
-## Tiêu chí hoàn thành
+**Expected result:** Repository có source, tests, deployment, pipeline, docs và observability directories.
 
-Bài thực hành hoàn tất khi bạn có hợp đồng golden path, template và repository mẫu; pipeline thể hiện rõ các cổng chất lượng; README, hướng dẫn phát triển và runbook có thể sử dụng; cấu hình observability xác định được service identity, metrics và đường dẫn log/trace; đồng thời có kết quả kiểm chứng cả trường hợp thành công lẫn thất bại. Ghi rõ phần nào đã chạy thực tế, phần nào chỉ được mô phỏng và bước tiếp theo cần môi trường hoặc quyền truy cập bổ sung.
+### Task B — Chạy local validation
 
-Golden path chỉ có giá trị khi developer có thể dùng nó để hoàn thành công việc và nhóm nền tảng có thể duy trì nó qua thời gian. Hãy xem phản hồi của người dùng, lỗi pipeline, mức độ đầy đủ của catalog và chất lượng telemetry là đầu vào cho vòng cải tiến tiếp theo.
+Trong repository:
 
+~~~bash
+npm ci
+npm run lint
+npm test
+npm run build
+~~~
+
+Nếu template dùng package manager/runtime khác, dùng commands do generated README công bố.
+
+**Expected result:** Dependency install, lint, tests và syntax/build checks đều pass. Nếu test harness yêu cầu server, chạy test server fixture theo README.
+
+### Task C — Build container
+
+~~~bash
+docker build -t orders-api:lab .
+docker run --rm -p 8080:8080 -e SERVICE_ENV=development orders-api:lab
+~~~
+
+Trong terminal khác:
+
+~~~bash
+curl -i http://localhost:8080/healthz
+curl -i http://localhost:8080/readyz
+curl -i http://localhost:8080/v1/orders
+curl -i http://localhost:8080/metrics
+~~~
+
+**Expected result:** Health/readiness trả HTTP 200, endpoint mẫu trả JSON và metrics endpoint trả Prometheus exposition format.
+
+### Task D — Push code và chạy pipeline
+
+1. Push branch vào source control.
+2. Mở pipeline run được tạo tự động.
+3. Kiểm tra validate/catalog stage.
+4. Kiểm tra lint và tests.
+5. Kiểm tra secret/dependency/source scans.
+6. Kiểm tra image build và SBOM/provenance.
+7. Xác nhận image digest được publish.
+8. Xác nhận pull request không có production deployment permission.
+
+**Expected result:** Pipeline có kết quả từng stage, immutable artifact reference và link tới test/security reports.
+
+### Task E — Deploy vào development
+
+1. Chọn development environment trong deployment workflow.
+2. Kiểm tra namespace/quota và policy validation.
+3. Deploy image bằng digest.
+4. Kiểm tra rollout status.
+5. Kiểm tra pod readiness và service endpoints.
+6. Chạy smoke test.
+7. Ghi deployment revision vào catalog hoặc deployment metadata.
+
+**Expected result:** Workload ready và deployment record trỏ về commit, pipeline run và image digest.
+
+### Task F — Verify observability
+
+1. Tạo một số request tới endpoint orders.
+2. Mở logs và tìm service.name=orders-api.
+3. Mở metrics và tìm http_server_requests_total.
+4. Xác nhận latency histogram có samples.
+5. Kiểm tra trace nếu platform instrumentation đã bật.
+6. Mở dashboard theo service/environment.
+7. Xác nhận alert owner/runbook được gắn.
+8. Kiểm tra không có high-cardinality identifiers hoặc secrets trong telemetry.
+
+**Expected result:** Logs, metrics và traces có cùng service identity và environment context.
+
+### Task G — Verify documentation and support
+
+1. Mở service catalog entry.
+2. Theo link README/runbook.
+3. Xác nhận owner và contact route.
+4. Kiểm tra template version và upgrade instructions.
+5. Thử tìm troubleshooting cho readiness failure.
+6. Kiểm tra decommission instructions.
+
+**Expected result:** Developer có thể tự tìm hướng dẫn và đúng support route mà không cần hỏi người tạo template.
+
+## 16. Bước 13 — Failure injection và troubleshooting
+
+Chỉ inject failure trong local/sandbox. Không tạo lỗi có chủ đích trong production.
+
+### 16.1. Scenario 1 — Thiếu owner metadata
+
+**Thao tác:** Xóa owner khỏi catalog descriptor rồi chạy validation.
+
+**Expected behavior:**
+- Catalog validation fail.
+- Pipeline chỉ rõ field thiếu.
+- Không publish/deploy artifact theo policy.
+- Documentation chỉ cách sửa owner reference.
+
+### 16.2. Scenario 2 — Test thất bại
+
+**Thao tác:** Thay expected response của một health contract test.
+
+**Expected behavior:**
+- Test stage fail.
+- Pipeline dừng trước publish.
+- Test report chỉ rõ assertion.
+- Không có deployment mới.
+
+### 16.3. Scenario 3 — Image không đạt policy
+
+**Thao tác:** Dùng image test không có approved base/provenance trong sandbox.
+
+**Expected behavior:**
+- Image/policy scan báo finding.
+- Artifact không được promote.
+- Có remediation hoặc exception route được phê duyệt.
+- Không bypass gate bằng cách sửa trạng thái pipeline thủ công.
+
+### 16.4. Scenario 4 — Readiness fail
+
+**Thao tác:** Trong local test, thay readiness handler để trả HTTP 503.
+
+**Expected behavior:**
+- Workload không được đánh dấu ready.
+- Smoke/rollout verification fail.
+- Dashboard cho thấy unavailable/readiness signal.
+- Runbook chỉ ra kiểm tra logs, deployment và dependencies.
+
+### 16.5. Scenario 5 — Telemetry endpoint sai
+
+**Thao tác:** Đặt OTLP endpoint không reachable trong sandbox.
+
+**Expected behavior:**
+- Application không crash chỉ vì telemetry backend unavailable.
+- Collector/exporter logs cho thấy delivery failure.
+- Telemetry-missing alert được kích hoạt theo policy.
+- Developer docs chỉ cách kiểm tra endpoint/network/auth.
+
+### 16.6. Scenario 6 — Contact route stale
+
+**Thao tác:** Dùng contact reference không tồn tại trong catalog test.
+
+**Expected behavior:**
+- Metadata validation cảnh báo/fail theo severity.
+- Service không được đánh dấu production-ready khi required support route thiếu.
+- Owner được chỉ định sửa source of truth.
+
+### 16.7. Troubleshooting matrix
+
+| Symptom | Kiểm tra đầu tiên | Owner thường gặp |
+| --- | --- | --- |
+| Template generation fail | Input schema, scaffolder logs | Template maintainer |
+| Catalog registration fail | Owner/domain/schema | Catalog capability owner |
+| Pipeline cannot clone | SCM permission/webhook | Source control integration owner |
+| Dependency install fail | Lockfile/registry/network | Application or build platform |
+| Image push denied | Registry identity/scope | Registry/integration owner |
+| Policy validation fail | Rule ID, metadata, image provenance | Policy/platform owner |
+| Pod ImagePullBackOff | Image digest/registry access | Runtime/infrastructure |
+| Pod CrashLoopBackOff | Container logs/config/probes | Application owner |
+| No metrics | Scrape target/endpoint/labels | Observability owner |
+| No traces | SDK/collector endpoint/propagation | Application/observability owner |
+| Alert not routed | Service owner/contact/on-call metadata | Service owner/support platform |
+
+## 17. Bước 14 — Đánh giá developer experience và golden path quality
+
+### 17.1. Developer journey metrics
+
+- Time from template selection to repository created.
+- Time to first successful local test.
+- Time to first successful deployment.
+- Number of manual handoffs.
+- Number of required support contacts.
+- Percentage of generated repositories passing first pipeline.
+- Percentage of developers finding docs without support.
+- Satisfaction after onboarding.
+
+### 17.2. Platform quality metrics
+
+- Template generation success rate.
+- Pipeline success rate by stage.
+- Mean time to diagnose pipeline failures.
+- Deployment success/change failure rate.
+- Policy false-positive rate.
+- Time to remediate policy findings.
+- Telemetry coverage.
+- Services with owner/runbook/contact.
+- Template upgrade adoption.
+
+### 17.3. Observability coverage
+
+Đánh giá riêng từng service:
+- Logs structured and searchable.
+- Metrics available.
+- Traces propagated.
+- Dashboard linked.
+- Alerts actionable.
+- SLO defined.
+- Owner and runbook attached.
+
+Không dùng một điểm tổng để che giấu việc thiếu critical alert hoặc owner. Hiển thị từng capability và severity.
+
+### 17.4. Baseline và target
+
+Đo trước khi rollout golden path, sau đó đặt target theo hiện trạng. Acceptance cho lab:
+- Generated repository passes required checks.
+- First development deployment không cần manual infrastructure ticket.
+- Health/readiness và metrics có sẵn.
+- Catalog có owner và support route.
+- Runbook có troubleshooting và cleanup.
+- Pipeline artifact traceable tới commit, image digest và deployment.
+
+Đây là mục tiêu lab, không phải benchmark của toàn tổ chức.
+
+## 18. Bước 15 — Versioning và maintenance
+
+Golden path là sản phẩm được duy trì, không phải repository mẫu tạo xong rồi bỏ.
+
+### 18.1. Version các thành phần
+
+- Template version.
+- Pipeline contract version.
+- Runtime/base image version.
+- Deployment module version.
+- Observability package/version.
+- Policy bundle version.
+- Documentation version.
+
+### 18.2. Upgrade strategy
+
+- Ghi template version vào generated repository.
+- Có release notes và migration guide.
+- Phân biệt generated files và consumer-owned files.
+- Hỗ trợ update có kiểm soát.
+- Test upgrade trên representative sample services.
+- Canary template release với pilot consumers.
+- Có deprecation window.
+- Theo dõi adoption và failed upgrades.
+
+### 18.3. Ownership
+
+| Asset | Owner |
+| --- | --- |
+| Template/scaffolder | Template capability owner |
+| Pipeline reusable components | Build/deploy platform owner |
+| Runtime baseline | Runtime/infrastructure owner |
+| Policy bundle | Security/policy owner |
+| Docs/runbook baseline | Platform docs/service owner |
+| Observability package | Observability capability owner |
+| Generated application code | Consumer application team |
+
+### 18.4. Feedback loop
+
+Thu feedback từ template generation errors, pipeline stage failures, support tickets, developer interviews, search/no-result queries, observability gaps, incident actions và upgrade adoption. Mỗi thay đổi cần owner, rationale, compatibility impact và release note.
+
+## 19. Cleanup và decommission lab resources
+
+Trước khi cleanup:
+- Xác định namespace/repository/image chỉ phục vụ lab.
+- Kiểm tra không có workload hoặc data cần giữ.
+- Không xóa shared resources.
+- Dùng owner/environment tags để xác nhận phạm vi.
+- Ghi lại evidence cần cho bài thực hành.
+
+Cleanup theo thứ tự:
+1. Scale down/delete lab deployment.
+2. Delete lab service/ingress nếu được tạo.
+3. Delete namespace nếu namespace chỉ dành riêng cho lab và được phép.
+4. Xóa test registry tag/image theo retention policy.
+5. Xóa temporary secrets/identities được cấp cho lab.
+6. Xóa sandbox resources tạo qua provisioning workflow.
+7. Giữ source repository nếu cần làm portfolio; nếu xóa, tuân theo repository retention.
+8. Xác nhận không còn billable resources.
+9. Xác nhận catalog lifecycle chuyển về archived/retired nếu service record được tạo thật.
+
+Không xóa database, namespace, identity hoặc registry dùng chung chỉ dựa vào tên gần giống. Nếu không có quyền cleanup, giao cho resource owner qua quy trình chuẩn.
+
+## 20. Acceptance checklist
+
+| Hạng mục | Tiêu chí đạt | Evidence |
+| --- | --- | --- |
+| Template | Input validation và defaults hoạt động | Generated repository |
+| Catalog | Owner/domain/lifecycle/support metadata hợp lệ | Catalog validation |
+| Application | Health/readiness/business endpoint hoạt động | HTTP responses |
+| Tests | Lint/unit/contract tests pass | Test report |
+| Container | Non-root, scan pass, digest immutable | Image scan/metadata |
+| Pipeline | Required stages và gates hoạt động | Pipeline run |
+| Deployment | Sandbox rollout thành công | Deployment revision |
+| Policy | Resource/security defaults được enforce | Policy report |
+| Documentation | README/runbook/troubleshooting đầy đủ | Docs review |
+| Logs | Structured logs có service identity | Log query |
+| Metrics | Request/error/latency metrics có samples | Metrics query |
+| Traces | Trace context tới backend nếu instrumentation bật | Trace view |
+| Dashboard | Service/environment filter hoạt động | Dashboard link |
+| Alerts | Owner, severity, runbook và route được gắn | Alert config |
+| Traceability | Commit → pipeline → image digest → deployment | Release record |
+| Cleanup | Lab resources được dọn đúng scope | Resource inventory |
+
+## 21. Rubric đánh giá lab
+
+| Mức | Mô tả |
+| --- | --- |
+| Cơ bản | Template tạo repository; application chạy; pipeline lint/test/build; README có hướng dẫn |
+| Đạt yêu cầu | Có catalog metadata, policy gates, image digest, deployment sandbox, health/readiness, metrics và runbook |
+| Tốt | Có logs/traces, dashboards/alerts, failure injection, traceability, support route và cleanup evidence |
+| Xuất sắc | Có template versioning/upgrade, policy simulation, SLO, developer journey metrics, rollback và consumer feedback loop |
+
+Một lab đạt không chỉ vì service chạy được. Golden path phải giúp developer lặp lại cách tạo, kiểm tra, deploy và vận hành service một cách có thể dự đoán.
+
+## 22. Bài mở rộng
+
+1. Thêm template option cho worker/event consumer.
+2. Thêm async job và queue dependency với ownership metadata.
+3. Tạo OpenAPI contract và contract tests.
+4. Tích hợp workload identity và secret reference.
+5. Thêm policy-as-code cho public exposure.
+6. Thêm canary rollout và automated rollback.
+7. Tạo SLO dashboard với availability/latency objectives.
+8. Tạo scheduled job kiểm tra template drift.
+9. Xây automated template upgrade PR.
+10. Tích hợp software catalog dependency graph.
+11. Thêm SBOM/provenance verification trước promotion.
+12. Tạo self-service decommission workflow.
+13. Đo onboarding funnel và time-to-first-value.
+14. So sánh golden path với service tạo thủ công bằng cùng acceptance criteria.
+
+## 23. Case study: golden path cho 20 application teams
+
+**Bối cảnh giả định:** Một tổ chức có 20 application teams và ba runtime chính. Trước golden path:
+- Mỗi team tự viết pipeline.
+- Chỉ một phần service có owner metadata.
+- Health endpoints không thống nhất.
+- Metrics labels khác nhau.
+- Security scan được chạy thủ công.
+- Onboarding service mới mất nhiều ngày vì cần nhiều ticket.
+
+Platform team đề xuất golden path cho HTTP service, sau đó mở rộng cho worker và event consumer.
+
+### 23.1. Thiết kế
+
+- Template sinh repository, catalog metadata, tests, Dockerfile, deployment manifests và docs.
+- Pipeline chuẩn hóa validate, test, scan, build, publish, deploy và smoke.
+- Guardrails enforce non-root, resource limits, probes, image digest và least privilege.
+- Observability baseline cung cấp logs, metrics, traces và dashboard.
+- Support profile liên kết owner, contact và runbook.
+
+### 23.2. Pilot
+
+Chọn ba teams:
+- Một team dùng runtime phổ biến.
+- Một team có dependency integration.
+- Một team mới onboard.
+
+Thu thập time-to-first-deploy, template generation failures, pipeline failure reasons, manual handoffs, docs helpfulness và observability coverage.
+
+### 23.3. Rollout
+
+- Sửa friction từ pilot.
+- Publish template version 1.0.
+- Công bố support scope và upgrade policy.
+- Mở onboarding cohort theo domain.
+- Theo dõi adoption và exceptions.
+- Deprecate starter repositories cũ theo migration window.
+
+### 23.4. Thành công được đo bằng gì?
+
+- Developer tự tạo và deploy service nhanh hơn.
+- Service mới có owner/catalog metadata.
+- Required pipeline gates chạy nhất quán.
+- Health/readiness và telemetry có sẵn.
+- Support tickets về setup giảm.
+- Platform team nâng cấp template có kiểm soát.
+- Consumer teams hiểu cách override và khi nào cần exception.
+
+Không kết luận thành công chỉ dựa trên số repository được tạo. Cần xác minh service thực sự deployed, observable và được owner vận hành.
+
+## 24. Checklist trước khi công bố golden path
+
+| Câu hỏi | Bằng chứng |
+| --- | --- |
+| Consumer/use case được xác định? | User journey and contract |
+| Inputs/outputs có schema? | Template schema |
+| Owner/domain/lifecycle validation có? | Catalog checks |
+| Generated project build/test được? | CI result |
+| Template version được ghi? | Generated metadata |
+| Pipeline stages/gates rõ? | Pipeline contract |
+| Secrets không xuất hiện trong logs/artifacts? | Secret scan |
+| Image digest/provenance được lưu? | Artifact metadata |
+| Deployment defaults an toàn? | Manifest/policy checks |
+| Resource requests/limits phù hợp? | Runtime review |
+| Health/readiness semantics đúng? | Smoke/rollout tests |
+| Logs/metrics/traces có service identity? | Telemetry evidence |
+| Dashboard và alerts có owner? | Observability config |
+| README/troubleshooting/runbook có? | Docs review |
+| Support route được xác minh? | Contact check |
+| SLO/support tier phù hợp? | Service profile |
+| Failure scenarios đã test? | Lab evidence |
+| Rollback/cleanup có hướng dẫn? | Runbook |
+| Upgrade/deprecation policy rõ? | Lifecycle docs |
+| Consumer pilot feedback đã xử lý? | Pilot report |
+| Adoption metrics có baseline? | DX dashboard |
+| Maintainers và capacity đã nhận? | Ownership record |
+
+## 25. Ghi nhớ
+
+- Golden path là sản phẩm end-to-end kết nối template, catalog, pipeline, guardrails, documentation, observability và support.
+- Bắt đầu từ developer journey và contract; định nghĩa inputs, outputs, defaults, supported scope và acceptance criteria trước khi scaffold.
+- Template sinh service metadata, tests, deployment config, docs và observability baseline; generated code phải có version và upgrade path.
+- Pipeline kiểm tra metadata, lint, tests, security, image, provenance, deploy và smoke; không promote artifact khi required gate fail.
+- Guardrails cần least privilege, non-root, resource limits, probes, immutable image, secret references và internal exposure mặc định.
+- Logs, metrics và traces dùng stable service identity; tránh high-cardinality labels và sensitive data.
+- Dashboard/alerts phải actionable, có owner, severity, runbook và escalation route.
+- Documentation và examples là một phần deliverable; README, troubleshooting, operations và decommission có ngay từ template.
+- Traceability nối commit, pipeline run, image digest, deployment revision và catalog entity.
+- Failure injection trong sandbox chứng minh gates và runbooks hoạt động, không chỉ happy path.
+- Cleanup, versioning, maintenance và feedback là một phần lifecycle của golden path.
+- Đo time-to-first-deploy, first-run success, support handoffs, telemetry coverage và consumer outcomes; không dùng số repository tạo ra làm thước đo duy nhất.
+
+**Câu hỏi tự kiểm tra:** Một team tạo service từ template và pipeline báo deploy thành công, nhưng catalog thiếu owner, readiness chưa đạt, dashboard không có metrics và runbook không có support route. Bạn sẽ sửa golden path contract, template, pipeline gates, observability và acceptance criteria như thế nào để tình huống này không lặp lại?

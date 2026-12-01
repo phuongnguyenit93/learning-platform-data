@@ -1,516 +1,848 @@
 # Xử lý sự kiện lặp, đến sai thứ tự và kết quả bị gửi lại
 
-Trong Internal Developer Platform (IDP), các thành phần thường trao đổi với nhau bằng sự kiện bất đồng bộ. Một yêu cầu tạo dịch vụ có thể phát sinh sự kiện tạo repository, cấp môi trường, đăng ký catalog, triển khai và kiểm tra trạng thái. Các sự kiện này đi qua broker, queue, worker, workflow engine và controller. Mạng có thể gián đoạn, worker có thể khởi động lại, acknowledgement có thể bị mất và nhiều consumer có thể xử lý song song. Vì vậy, cùng một sự kiện có thể được giao nhiều lần, hoặc các sự kiện liên quan có thể đến không theo thứ tự mà nghiệp vụ mong đợi.
+Trong **Internal Developer Platform (IDP)**, một yêu cầu **Create service**, **Provision database** hoặc **Deploy** thường đi qua API, job store, queue, worker, workflow engine và hệ thống đích. Bên ngoài, developer chỉ nhìn thấy một operation; bên trong, cùng một sự kiện có thể được giao nhiều lần, các sự kiện có thể đến không theo thứ tự phát sinh, và callback báo kết quả có thể được gửi lại sau khi worker đã chuyển sang attempt khác.
 
-Hệ thống cần xử lý được ba tình huống: **sự kiện lặp**, **sự kiện đến sai thứ tự** và **kết quả bị gửi lại sau retry hoặc replay**. Đây không phải những trường hợp hiếm có thể giải quyết bằng cách tăng timeout. Chúng là đặc tính bình thường của hệ thống phân tán và cần được đưa vào thiết kế dữ liệu, consumer, workflow và quy trình vận hành.
+Ví dụ, người dùng tạo dịch vụ `billing-api` từ template chuẩn. IDP mở yêu cầu tạo repository, cấu hình pipeline rồi triển khai image. Trong lúc thực thi:
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, xử lý đúng các tình huống này giúp những luồng self-service như tạo dịch vụ, cấp tài nguyên và triển khai không tạo tài nguyên trùng, không ghi đè trạng thái mới bằng sự kiện cũ và vẫn phục hồi được khi một thành phần thất bại giữa chừng.
+- Outbox relay phát message `RepositoryProvisionRequested` hai lần vì mất phản hồi từ broker.
+- Pipeline phát sự kiện `BuildSucceeded`, sau đó mới tới consumer một sự kiện `BuildStarted` vốn được gửi trước.
+- Worker gọi provider để tạo namespace, mất kết nối trước khi nhận kết quả; provider gửi callback “đã tạo” hai lần, thậm chí sau khi job đã bắt đầu một attempt mới.
 
-## Phân biệt sự kiện lặp, redelivery, retry và replay
+Nếu IDP áp dụng mọi message như một mệnh lệnh mới, nó có thể tạo tài nguyên trùng, hạ trạng thái `SUCCEEDED` về `RUNNING`, triển khai image cũ hoặc ghi đè kết quả của bước mới. Đây là vấn đề về **ngữ nghĩa xử lý sự kiện, nhận dạng ý định, phiên bản trạng thái và khả năng phục hồi**, không chỉ về cấu hình queue.
 
-Những khái niệm này có liên quan nhưng không đồng nghĩa. Nếu không phân biệt chúng, hệ thống dễ bỏ qua một hành động hợp lệ hoặc thực hiện một side effect nhiều lần.
+Bài thuộc chương **Thực thi bất đồng bộ** của mô-đun `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, nơi nền tảng được thiết kế như **một sản phẩm nội bộ**: self-service API phải đáng tin, service catalog và template phải giữ quan hệ sở hữu, worker chỉ có quyền hạn chế, chính sách phải được kiểm tra đúng thời điểm, còn developer cần xem được tiến trình và kết quả có thể giải thích.
 
-| Tình huống | Điều xảy ra | Ví dụ |
-|---|---|---|
-| Duplicate event | Cùng một sự kiện logic được phát hành nhiều lần | Producer tạo hai bản ghi thông báo cho cùng một thay đổi |
-| Redelivery | Broker giao lại cùng message vì chưa nhận được acknowledgement hợp lệ | Worker đã xử lý nhưng mất kết nối trước khi ACK |
-| Retry | Một lần xử lý thất bại được thử lại | Consumer gọi API cloud gặp timeout rồi thực hiện lại |
-| Replay | Sự kiện cũ được phát lại có chủ đích để dựng lại projection hoặc khôi phục dữ liệu | Nạp lại event log để xây dựng service catalog projection mới |
-| Out-of-order delivery | Các sự kiện liên quan được xử lý theo thứ tự khác với thứ tự nghiệp vụ | EnvironmentReady đến trước RepositoryCreated |
-| Repeated command | Người dùng hoặc client gửi lại cùng ý định nghiệp vụ | Pipeline retry yêu cầu tạo preview environment sau timeout |
+## 1. Phân biệt ba tình huống: duplicate, out-of-order và late result
 
-Redelivery thường giữ nguyên định danh message vì đó vẫn là cùng một sự kiện được giao lại. Retry có thể chỉ là lần thử tiếp theo của cùng consumer đối với message đó. Replay là một hoạt động có chủ đích và có thể diễn ra sau nhiều ngày, nhiều tháng hoặc trong một consumer generation mới.
+Ba hiện tượng có thể giống nhau trong log nhưng khác cách xử lý:
 
-Repeated command lại xuất phát từ phía caller. Ví dụ, người dùng nhấn nút tạo database hai lần hoặc pipeline gửi lại POST vì không nhận được response. Trong trường hợp này, event deduplication đơn thuần chưa đủ; API cần idempotency key hoặc business uniqueness để nhận diện cùng một ý định tạo tài nguyên.
+| Hiện tượng | Ví dụ | Câu hỏi phải trả lời | Kiểm soát chính |
+| --- | --- | --- | --- |
+| **Sự kiện lặp (duplicate delivery)** | Broker giao `StepReady(job42, deploy)` hai lần | Hai message có đại diện **cùng một sự kiện/ý định** không? | Inbox dedup, idempotency, conditional claim |
+| **Sự kiện đến sai thứ tự (out of order)** | `BuildSucceeded(seq=8)` đến trước `BuildStarted(seq=7)` | Thứ tự nào là cần thiết đối với thực thể này? | Per-aggregate version/sequence, trạng thái có điều kiện, gap handling |
+| **Kết quả bị gửi lại hoặc đến muộn (redelivered/late result)** | Callback `ProvisionSucceeded(attempt=1)` đến sau `attempt=2` | Kết quả có còn thuộc **attempt và thế hệ công việc hiện hành** không? | Correlation/attempt ID, fencing, kiểm chứng side effect, reconciliation |
 
-## Vì sao hệ thống phân tán thường giao sự kiện nhiều lần?
+Một message trùng thường có thể bỏ qua sau khi đã ghi nhận kết quả. Một message đến **sai thứ tự** vẫn có thể chứa dữ kiện chưa xử lý và không thể luôn xóa bỏ. Một callback **đến muộn** có thể là kết quả của side effect đã thực sự xảy ra; không cho callback cũ ghi đè trạng thái cũng không đồng nghĩa có thể quên tài nguyên bên ngoài.
 
-Giả sử consumer nhận một message, cập nhật database thành công rồi gửi acknowledgement cho broker. Nếu kết nối bị đứt sau khi database commit nhưng trước khi broker nhận ACK, broker không biết công việc đã hoàn tất. Khi visibility timeout hoặc lease hết hạn, message có thể được giao lại cho consumer khác.
+### Một mô hình phát sinh sự cố
 
-Một tình huống khác xảy ra ở producer. Ứng dụng ghi dữ liệu vào database rồi publish event. Nếu database commit thành công nhưng publish thất bại, trạng thái đã đổi nhưng event chưa được gửi. Nếu producer publish thành công nhưng không ghi nhận được kết quả, nó có thể publish lại. Hai hệ thống độc lập không tự động có một transaction nguyên tử bao trùm cả database và broker.
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    participant API as IDP API
+    participant DB as Job store + outbox
+    participant Queue as Broker
+    participant Worker as Worker
+    participant Provider as Git/CI/Cloud provider
 
-Các nguyên nhân thường gặp gồm:
+    Dev->>API: Create service billing-api
+    API->>DB: Commit job + outbox
+    DB->>Queue: Publish StepReady
+    Note over DB,Queue: Relay mất ACK nên publish lại
+    DB->>Queue: Publish lại cùng event
+    Queue->>Worker: Delivery 1
+    Queue->>Worker: Delivery 2 (trùng)
+    Worker->>DB: Claim step theo trạng thái/version
+    Worker->>Provider: Request operationKey ổn định
+    Provider-->>Worker: Timeout, kết quả không rõ
+    Note over Worker,Provider: Provider có thể đã tạo tài nguyên
+    Provider-->>API: Callback SUCCEEDED attempt cũ
+    Provider-->>API: Callback SUCCEEDED gửi lại
+    API->>DB: Kiểm tra event, attempt, state rồi commit
+~~~
 
-- Worker bị dừng hoặc restart trong lúc xử lý.
-- ACK bị mất hoặc đến broker quá muộn.
-- Visibility timeout ngắn hơn thời gian xử lý thực tế.
-- Producer retry sau timeout mà không giữ nguyên event identity.
-- Publisher đọc lại outbox record vì chưa ghi nhận được trạng thái đã gửi.
-- Broker redeliver message sau khi consumer mất lease.
-- Consumer chạy song song và cùng nhận những message liên quan.
-- Operator chủ động redrive message từ dead-letter queue.
+Điểm bất biến cần giữ là: **một ý định được tiếp nhận có định danh rõ; mỗi thay đổi trạng thái phải có điều kiện hợp lệ; tác động bên ngoài cần khả năng nhận diện và đối soát dù thông điệp không đi theo thứ tự lý tưởng**.
 
-Vì vậy, nhiều broker và hệ thống message cung cấp delivery semantics kiểu at-least-once: message được giao ít nhất một lần khi hệ thống phục hồi theo các điều kiện của broker, nhưng consumer phải chấp nhận khả năng nhận nhiều lần.
+## 2. Vì sao phải giả định message có thể đến nhiều lần?
 
-## Delivery semantics và giới hạn của exactly-once
+Trong kiến trúc bất đồng bộ, một số nguồn gây trùng phổ biến:
 
-Có ba cách mô tả phổ biến:
+1. **Broker giao lại sau khi worker chết.** Worker đã xử lý xong nhưng chết trước khi ACK; broker không biết đã hoàn thành và giao lại.
+2. **Outbox relay publish lại.** Relay gửi thành công nhưng chưa ghi `published_at`; khi chạy lại, nó phát cùng event.
+3. **Webhook provider retry.** Hệ thống bên ngoài gửi callback lặp khi chưa nhận HTTP 2xx hoặc theo chính sách giao lại.
+4. **Client lặp request.** Portal/CLI mất HTTP response và gửi lại `POST`; nếu thiếu idempotency key, tạo nhiều job.
+5. **Người vận hành replay.** Cần tái xử lý event sau khi sửa lỗi consumer hoặc khôi phục dữ liệu.
+6. **Hạ tầng thay đổi.** Consumer rebalance, timeout, network partition hoặc failover gây message đang xử lý được giao cho instance khác.
 
-- **At-most-once:** message được giao tối đa một lần; nếu lỗi xảy ra ở thời điểm không thuận lợi, message có thể bị mất.
-- **At-least-once:** message có thể được giao nhiều lần; consumer cần xử lý duplicate an toàn.
-- **Exactly-once:** hệ thống đảm bảo một hiệu ứng được tính đúng một lần trong một phạm vi transaction và cơ chế cụ thể.
+Nhiều hệ thống queue cung cấp kiểu giao **at-least-once**. Ngay cả khi broker hỗ trợ một cơ chế “exactly-once” trong phạm vi broker/transaction của nó, điều đó **không tự bảo đảm** một lệnh tạo repository, gửi email hoặc tạo database ở hệ thống bên ngoài chỉ chạy một lần.
 
-Cần thận trọng với tuyên bố exactly-once. Broker có thể hỗ trợ transaction hoặc exactly-once processing trong phạm vi đọc và ghi của chính broker. Điều đó không tự động bao gồm transaction với database nghiệp vụ, API cloud, hệ thống quản lý mã nguồn hoặc dịch vụ gửi email.
+**Thiết kế an toàn:** chấp nhận có duplicate, nhận diện duplicate sớm, và khiến tác động nghiệp vụ có thể thực hiện lại an toàn.
 
-Ví dụ, broker có thể đảm bảo một message được commit đúng một lần trong topic đích, nhưng nếu consumer gọi API tạo database bên ngoài rồi crash trước khi commit offset, lần xử lý tiếp theo vẫn có thể gọi API đó lần nữa.
+## 3. Xác định danh tính: event ID, operation ID và business key
 
-Một mục tiêu thực tế là **effectively-once business effect** trong một phạm vi được xác định: dùng delivery at-least-once, event identity ổn định, inbox/deduplication nguyên tử với cập nhật dữ liệu, và idempotency ở các hệ thống bên ngoài. Cần ghi rõ phạm vi nào được bảo vệ và phạm vi nào vẫn có thể tạo side effect lặp.
+Muốn chống trùng đúng, cần phân biệt các loại định danh. Chúng trả lời những câu hỏi khác nhau:
 
-## Phân biệt các loại định danh
+| Trường | Ý nghĩa | Dùng vào việc gì? |
+| --- | --- | --- |
+| `eventId` | Danh tính bất biến của **một sự kiện đã phát** | Inbox dedup cùng event được giao nhiều lần |
+| `operationId` / `jobId` | Danh tính của **yêu cầu self-service** đã được chấp nhận | API tra cứu, audit, gom các bước |
+| `stepKey` | Tên bước trong operation | Xác định hoạt động và phụ thuộc |
+| `attemptId` | Danh tính **một lần thực thi** của bước | Phân biệt callback cũ và mới |
+| `businessKey` | Định danh tài nguyên/ý định nghiệp vụ | Đảm bảo resource không bị tạo trùng |
+| `correlationId` | Liên kết các log/event cùng một luồng | Điều tra, tracing |
+| `aggregateId` | Thực thể mà thứ tự sự kiện có nghĩa | Phân vùng và đánh số thứ tự |
+| `aggregateVersion` / `sequence` | Phiên bản có thứ tự **trong phạm vi aggregate** | Chống ghi đè trạng thái cũ, phát hiện gap |
+| `schemaVersion` | Phiên bản payload của sự kiện | Giải mã và tương thích consumer |
+| `producerId` / `source` | Nguồn phát sự kiện | Phân biệt namespace của event ID, xác thực nguồn |
 
-Thiết kế định danh rõ ràng là bước đầu tiên để xử lý sự kiện lặp và sự kiện đến muộn.
-
-| Định danh | Đại diện cho điều gì | Có giữ nguyên khi redelivery? |
-|---|---|---|
-| Request ID | Một lần gọi API hoặc yêu cầu từ client | Có nếu cùng request được theo dõi; request mới có thể có ID mới |
-| Idempotency key | Một ý định nghiệp vụ mà client muốn thực hiện đúng một lần | Có khi client retry cùng ý định |
-| Operation ID | Một quy trình bất đồng bộ đang được theo dõi | Có trong suốt vòng đời operation |
-| Event ID | Một sự kiện logic cụ thể | Phải giữ nguyên khi cùng event được publish lại hoặc redeliver |
-| Aggregate ID | Đối tượng nghiệp vụ mà sự kiện nói về | Giữ nguyên giữa các sự kiện của cùng đối tượng |
-| Aggregate sequence/version | Vị trí của sự kiện trong luồng thay đổi của aggregate | Tăng theo quy tắc đã định nghĩa |
-| Delivery attempt | Số lần broker hoặc consumer giao/thử message | Thay đổi theo mỗi lần giao hoặc thử |
-| Correlation ID | Nhóm các thao tác liên quan trong cùng hành trình | Thường giữ nguyên xuyên suốt hành trình |
-| Causation ID | Sự kiện hoặc yêu cầu trực tiếp gây ra sự kiện hiện tại | Thay đổi theo quan hệ nguyên nhân |
-
-Không dùng delivery attempt làm event identity. Một event được giao lần đầu và giao lại lần thứ ba vẫn là cùng một event. Nếu mỗi lần retry tạo event ID mới, consumer sẽ không nhận ra đó là cùng một sự kiện.
-
-Cũng không nên dùng aggregate ID làm deduplication key duy nhất. Một dịch vụ có thể phát sinh hàng nghìn sự kiện khác nhau trong vòng đời; loại bỏ tất cả sự kiện sau lần đầu sẽ làm mất thay đổi hợp lệ.
-
-## Thiết kế event envelope có đủ thông tin
-
-Một event envelope nên chứa metadata cần thiết để consumer xác định danh tính, nguồn gốc, thứ tự và ngữ cảnh xử lý.
-
-Ví dụ:
+Ví dụ event envelope do IDP phát:
 
 ~~~json
 {
-  "eventId": "evt-01JQ8D7M2A",
-  "eventType": "platform.environment.ready",
-  "schemaVersion": 2,
-  "occurredAt": "2026-12-01T03:10:00Z",
-  "publishedAt": "2026-12-01T03:10:02Z",
-  "aggregate": {
-    "type": "service",
-    "id": "svc-orders-api",
-    "sequence": 18
-  },
-  "correlationId": "op-create-orders-api",
-  "causationId": "evt-environment-provision-requested",
-  "producer": "environment-controller",
+  "eventId": "evt_18a9",
+  "eventType": "StepCompleted",
+  "schemaVersion": 1,
+  "producer": "idp-workflow",
+  "aggregateType": "Operation",
+  "aggregateId": "op_billing_41",
+  "aggregateVersion": 7,
+  "operationId": "op_billing_41",
+  "stepKey": "ensure_repository",
+  "attemptId": "attempt_2",
+  "businessKey": "tenant-a/billing-api/dev",
+  "occurredAt": "2026-12-01T09:10:02Z",
+  "correlationId": "corr_7f3",
   "payload": {
-    "environmentId": "env-orders-dev",
-    "phase": "Ready"
+    "repositoryId": "repo_742",
+    "result": "SUCCEEDED"
   }
 }
 ~~~
 
-Đây là cấu trúc minh họa. Contract thực tế cần quy định rõ:
+Đây là **schema minh họa**. Thứ tự dựa trên `aggregateVersion` phải được cấp bởi nguồn lưu trạng thái có thể đảm bảo tăng tuần tự trong aggregate, **không lấy đơn thuần từ timestamp**. Nếu mỗi producer tự tăng bộ đếm riêng mà không có điều phối, chúng không tạo ra một chuỗi duy nhất có thể so sánh.
 
-- Event ID duy nhất và không thay đổi khi publish lại cùng event.
-- Event type ổn định, có schema version.
-- Aggregate ID xác định đối tượng mà event thuộc về.
-- Sequence được cấp theo một quy tắc có thể kiểm chứng.
-- Occurred-at là thời điểm nghiệp vụ xảy ra; published-at là thời điểm phát hành.
-- Correlation ID và causation ID hỗ trợ truy vết.
-- Producer xác định nguồn phát sự kiện.
-- Payload không chứa secret hoặc dữ liệu nhạy cảm không cần thiết.
+### Không dùng một khóa để giải quyết mọi loại trùng
 
-Không dùng timestamp làm thứ tự duy nhất. Đồng hồ giữa các máy có thể lệch; một sự kiện xảy ra trước có thể được publish hoặc xử lý sau. Với các thay đổi cần thứ tự theo từng dịch vụ, sequence hoặc version của aggregate thường đáng tin cậy hơn.
+- Hai lần broker giao cùng `eventId` là **delivery duplicate**.
+- Hai event khác `eventId` nhưng cùng `operationId/stepKey` có thể là hai cập nhật trạng thái thực sự, hoặc hai callback mô tả cùng kết quả.
+- Hai request khác `operationId` nhưng cùng `businessKey` có thể là hai ý định hợp lệ để **cập nhật** cùng service, cũng có thể là một lần tạo tài nguyên bị lặp. Cần quy tắc phiên bản, owner và intent.
+- Một callback với `attemptId` cũ có thể chứa bằng chứng về side effect cần thu hồi hoặc đối soát, dù không còn được phép kết thúc attempt hiện hành.
 
-## Chống xử lý trùng ở consumer bằng inbox
+Không nên tính hash payload rồi coi mọi message có payload giống nhau là duplicate. Hai job độc lập cùng yêu cầu kiểm tra một image digest có thể là hai nghiệp vụ hợp lệ; ngược lại, cùng một sự kiện được đóng gói khác chút ít vẫn đại diện một kết quả duy nhất. **Khóa chống trùng phải được định nghĩa theo ngữ nghĩa nghiệp vụ**.
 
-Một consumer idempotent có thể nhận cùng event nhiều lần nhưng chỉ áp dụng hiệu ứng nghiệp vụ một lần trong phạm vi được kiểm soát.
+## 4. Inbox pattern: ghi nhận sự kiện đã xử lý một cách nguyên tử
 
-Một cách triển khai phổ biến là dùng bảng inbox hoặc bảng deduplication. Mỗi consumer lưu event ID đã xử lý. Khóa duy nhất có thể gồm consumer name và event ID, vì hai consumer khác nhau có thể cần xử lý cùng một event cho hai mục đích khác nhau.
+Một consumer đọc message có thể dùng **inbox** — bảng lưu event đã nhận/đã áp dụng — để không xử lý cùng event nhiều lần. Khi mọi thay đổi cần thiết đều nằm trong **cùng một database**, có thể ghi inbox và thay đổi trạng thái trong một transaction.
 
-Ví dụ schema:
+Ví dụ PostgreSQL rút gọn:
 
 ~~~sql
-CREATE TABLE processed_events (
-    consumer_name   VARCHAR(120) NOT NULL,
-    event_id        VARCHAR(160) NOT NULL,
-    processed_at    TIMESTAMP NOT NULL,
-    PRIMARY KEY (consumer_name, event_id)
+CREATE TABLE consumed_events (
+    consumer_name TEXT NOT NULL,
+    source        TEXT NOT NULL,
+    event_id      TEXT NOT NULL,
+    operation_id  TEXT,
+    processed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (consumer_name, source, event_id)
+);
+
+CREATE TABLE operation_steps (
+    operation_id   TEXT NOT NULL,
+    step_key       TEXT NOT NULL,
+    status         TEXT NOT NULL,
+    current_attempt TEXT,
+    version        BIGINT NOT NULL DEFAULT 0,
+    result_ref     TEXT,
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (operation_id, step_key)
 );
 ~~~
 
-Consumer thực hiện việc ghi nhận event và cập nhật dữ liệu nghiệp vụ trong cùng một transaction database:
+Đây là schema minh họa; production cần thêm bảo vệ tenant, constraints, audit, index và retention. Cặp khóa `(consumer_name, source, event_id)` tránh việc event ID tình cờ giống nhau từ hai nguồn và tách quyền xử lý của các consumer độc lập.
+
+Đoạn SQL giao dịch minh họa:
 
 ~~~sql
 BEGIN;
 
-WITH inserted AS (
-    INSERT INTO processed_events (
-        consumer_name,
-        event_id,
-        processed_at
-    )
-    VALUES (
-        'service-catalog-projector',
-        'evt-01JQ8D7M2A',
-        CURRENT_TIMESTAMP
-    )
-    ON CONFLICT DO NOTHING
-    RETURNING event_id
-)
-UPDATE service_catalog
-SET environment_status = 'Ready'
-WHERE service_id = 'svc-orders-api'
-  AND EXISTS (SELECT 1 FROM inserted);
+-- Trả về 0 dòng nếu consumer đã commit xử lý event này.
+INSERT INTO consumed_events
+    (consumer_name, source, event_id, operation_id)
+VALUES
+    ('operation-state', :source, :event_id, :operation_id)
+ON CONFLICT DO NOTHING
+RETURNING event_id;
+
+-- Nếu insert không trả về dòng:
+--   ROLLBACK hoặc COMMIT không thay đổi state, sau đó ACK message.
+-- Nếu insert thành công:
+--   Lock và kiểm tra transition, attempt, aggregateVersion.
+SELECT status, current_attempt, version
+FROM operation_steps
+WHERE operation_id = :operation_id AND step_key = :step_key
+FOR UPDATE;
+
+-- Áp transition hợp lệ bằng UPDATE có điều kiện;
+-- ghi audit/outbox nếu có tác động theo sau trong CÙNG transaction.
 
 COMMIT;
 ~~~
 
-Đoạn SQL trên minh họa theo cú pháp PostgreSQL: CTE chỉ trả về dòng khi event ID mới được ghi nhận, vì vậy UPDATE chỉ chạy trong trường hợp đó. Nếu event đã tồn tại, consumer không cập nhật projection lần nữa và có thể ACK sau khi xác định transaction không còn công việc cần thực hiện.
+**Điều kiện cốt lõi:** nếu lưu inbox trước rồi xử lý state ở một transaction khác, crash giữa hai bước có thể khiến event bị đánh dấu “đã xử lý” nhưng effect chưa được áp dụng. Inbox phải được ghi cùng thay đổi state mà nó bảo vệ, hoặc dùng một state machine inbox riêng (`RECEIVED → PROCESSING → PROCESSED`) có lease và cơ chế khôi phục rõ ràng.
 
-Điểm quan trọng là bản ghi inbox và thay đổi nghiệp vụ phải commit nguyên tử. Nếu chỉ ghi inbox trước rồi cập nhật business data sau, process có thể crash giữa hai thao tác. Lần redelivery tiếp theo thấy event đã có trong inbox và bỏ qua, trong khi business data chưa được cập nhật. Nếu cập nhật business data trước rồi mới ghi inbox trong transaction khác, crash có thể khiến hiệu ứng bị lặp.
+Sau `COMMIT`, consumer mới ACK message. Nếu ACK thất lạc, message sẽ được giao lại và inbox sẽ phát hiện duplicate. Nếu transaction rollback, inbox không ghi thành công, event có thể được giao lại để xử lý.
 
-Thứ tự xử lý thường là:
+### Có nên giữ mọi event ID vĩnh viễn?
 
-1. Nhận message và xác thực schema.
-2. Bắt đầu transaction.
-3. Thử ghi event ID vào inbox với unique constraint.
-4. Nếu event mới, kiểm tra version và áp dụng business update.
-5. Ghi các event phát sinh tiếp theo vào outbox nếu cần.
-6. Commit transaction.
-7. Chỉ sau khi commit bền vững mới ACK message.
+Không nhất thiết. Cần chọn **retention** ít nhất phù hợp với cửa sổ redelivery, replay, archive và yêu cầu kiểm toán. Khi xóa inbox quá sớm, event cũ có thể quay lại và được coi là mới. Phương án gồm:
 
-Nếu process crash sau bước 6 nhưng trước bước 7, broker có thể giao lại message. Consumer sẽ nhận ra event ID đã xử lý và không lặp business update.
+- Lưu mã/phiên bản cao nhất của aggregate cùng trạng thái cuối để chặn cập nhật lỗi thời.
+- Lưu tombstone hoặc business operation record trong thời gian phù hợp với vòng đời tài nguyên.
+- Tách audit lâu dài khỏi inbox chỉ phục vụ dedup ngắn/trung hạn.
+- Re-drive dữ liệu lịch sử qua pipeline có kiểm tra version và khả năng tái dựng, thay vì xóa bảng dedup rồi phát mọi message như mới.
 
-## Idempotency ở các side effect bên ngoài database
+**Inbox chống lặp một event**, nhưng không thay thế kiểm tra tính hợp lệ của transition hoặc idempotency bên ngoài database.
 
-Inbox transaction chỉ bảo vệ được hiệu ứng nằm trong cùng database transaction. Nếu consumer gọi một API bên ngoài, ví dụ tạo database trên cloud, gửi email hoặc tạo repository, không thể giả định transaction database sẽ bao trùm side effect đó.
+## 5. Hai lớp idempotency: message và tác động nghiệp vụ
 
-Một tình huống nguy hiểm:
+Giả sử consumer nhận hai event khác ID cùng yêu cầu tạo repository từ template cho `billing-api`. Inbox nhận cả hai vì `eventId` khác nhau. Nếu mỗi event gọi `CreateRepository` bằng tên mới, vẫn có thể tạo trùng.
 
-1. Consumer gọi API cloud tạo database.
-2. Cloud tạo database thành công.
-3. Response bị mất do timeout.
-4. Consumer không biết thao tác đã hoàn tất hay chưa.
-5. Consumer retry và tạo database thứ hai.
+Vì vậy cần hai lớp:
 
-Cách xử lý gồm:
+1. **Message deduplication:** cùng event đã xử lý thì không áp lại state transition.
+2. **Business idempotency:** cùng ý định tạo/tác động tài nguyên thì hệ thống đích cho ra **cùng kết quả nghiệp vụ** hoặc kiểm tra được tài nguyên đã tồn tại đúng owner.
 
-- Gửi idempotency key ổn định tới provider nếu API hỗ trợ.
-- Dùng business key và unique constraint ở phía hệ thống sở hữu tài nguyên.
-- Dùng resource name ổn định, có thể truy vấn trước khi tạo.
-- Lưu operation state và kết quả provider ID để reconcile khi timeout.
-- Nếu không thể bảo đảm idempotency ở provider, xây dựng bước kiểm tra và đối soát trước khi retry.
+Ví dụ mã giả:
 
-Ví dụ, khi tạo môi trường cho service, có thể dùng khóa nghiệp vụ gồm service ID, environment name và lifecycle generation. Hai request trùng ý định sẽ cùng tham chiếu một resource identity. Tuy nhiên, nếu người dùng thực sự muốn tạo một preview environment mới cho commit khác, generation hoặc source revision cần phân biệt yêu cầu mới đó.
+~~~python
+async def ensure_repository(intent, operation_key):
+    existing = await git_provider.find_by_service_id(
+        tenant=intent.tenant,
+        service_id=intent.service_id,
+    )
 
-Không nên dùng payload hash đơn giản làm business key cho mọi trường hợp. Hai yêu cầu có payload giống nhau đôi khi vẫn là hai hành động hợp lệ khác nhau. Khóa nghiệp vụ phải phản ánh ý nghĩa và phạm vi duy nhất của domain.
+    if existing is not None:
+        verify_owner_and_template(existing, intent)
+        return existing.repository_id
 
-## Ngăn duplicate từ phía producer bằng transactional outbox
+    try:
+        created = await git_provider.create_from_template(
+            service_id=intent.service_id,
+            template_version=intent.template_version,
+            idempotency_key=operation_key,  # Chỉ nếu provider hỗ trợ.
+        )
+        return created.repository_id
+    except RepositoryAlreadyExists:
+        existing = await git_provider.find_by_service_id(
+            tenant=intent.tenant,
+            service_id=intent.service_id,
+        )
+        verify_owner_and_template(existing, intent)
+        return existing.repository_id
+~~~
 
-Producer thường phải cập nhật dữ liệu nghiệp vụ và phát event tương ứng. Nếu thực hiện hai thao tác độc lập, hệ thống có thể rơi vào hai trạng thái không nhất quán:
+Việc `find → create` không nguyên tử trên hai request song song nếu provider không có unique constraint/idempotency. Nên dùng định danh ổn định, ràng buộc unique phía provider, hoặc tuần tự hóa theo `(tenant, service)`. Khi retry sau timeout, **không được đổi operation key** của cùng một tác động đã gửi.
 
-- Database đã commit nhưng event không được publish.
-- Event đã publish nhưng database transaction bị rollback.
+### Ba mức độ cần đo riêng
 
-Transactional outbox giải quyết bằng cách ghi thay đổi nghiệp vụ và outbox record trong cùng một transaction:
+| Tầng | Điều có thể bảo đảm | Điều không được suy ra |
+| --- | --- | --- |
+| Broker | Cách giao message theo hợp đồng broker; có thể giao lại | Side effect ở Git/cloud chỉ xảy ra đúng một lần |
+| Database + inbox | Một bản ghi event được áp vào DB state tối đa một lần theo unique key và transaction | Lệnh API bên ngoài database chỉ chạy một lần |
+| API đích/idempotent activity | Cùng operation key nhận lại tài nguyên hoặc kết quả phù hợp | Mọi callback đến đúng thứ tự hay policy vẫn hợp lệ |
+
+**“Exactly once” phải luôn gắn với phạm vi.** Một transaction ở broker không biến ba hệ thống bên ngoài thành một giao dịch phân tán duy nhất.
+
+## 6. Sự kiện sai thứ tự: thứ tự của cái gì và trong phạm vi nào?
+
+Một broker có thể giữ thứ tự message **trong một partition, từ một producer hoặc một nhóm key**, tùy hệ thống; điều đó không đồng nghĩa mọi sự kiện của toàn IDP có thứ tự tổng thể. Ngay cả khi publish đúng thứ tự, nhiều consumer/worker, retry, webhook, network delay và pipeline độc lập vẫn có thể khiến một consumer quan sát thứ tự khác.
+
+Ví dụ một pipeline có chuỗi:
+
+~~~text
+1. BuildQueued   (sequence=10)
+2. BuildStarted  (sequence=11)
+3. BuildPassed   (sequence=12)
+~~~
+
+Consumer nhận:
+
+~~~text
+Đến 09:00:02: BuildPassed  (sequence=12)
+Đến 09:00:03: BuildQueued  (sequence=10)
+Đến 09:00:06: BuildStarted (sequence=11)
+~~~
+
+Nếu handler luôn thực thi `status = event.status`, trạng thái cuối sẽ thành `RUNNING` dù build đã thành công. Cần xác định **nguồn cấp version và tính đơn điệu của trạng thái**, không dùng thứ tự nhận làm thứ tự nghiệp vụ.
+
+### Chọn phạm vi aggregate
+
+Nhiều thao tác IDP có thể tách thứ tự theo khóa:
+
+- `operationId`: thứ tự trạng thái của một yêu cầu self-service.
+- `(operationId, stepKey)`: phiên bản/attempt của một bước.
+- `(tenant, service, environment)`: thứ tự deploy của một dịch vụ trên một môi trường.
+- `resourceUid`: thế hệ desired state của CRD/tài nguyên được controller quản lý.
+
+Có thể phân vùng queue theo `aggregateId` để giữ thứ tự xử lý cho cùng thực thể **nếu broker và consumer bảo đảm điều đó trong cấu hình sử dụng**. Dù vậy vẫn cần version check, bởi replay, failover, nhiều producer và callback bên ngoài có thể phá kỳ vọng thứ tự.
+
+## 7. Ba chiến lược xử lý sự kiện đến sai thứ tự
+
+Không có một chiến lược phù hợp mọi loại event. Chọn theo việc event đại diện **snapshot**, **delta cần đủ thứ tự**, hay **tín hiệu yêu cầu đọc trạng thái mới nhất**.
+
+| Kiểu sự kiện | Ví dụ | Chiến lược phù hợp |
+| --- | --- | --- |
+| **Snapshot/desired state có version** | `DeploymentDesiredChanged(generation=8)` | Chỉ áp version mới hơn; sự kiện cũ không ghi đè |
+| **Delta phụ thuộc chặt vào lịch sử** | `QuotaReserved(+2)`, `QuotaReleased(-2)` | Phải xử lý đúng phiên bản/tính toàn vẹn, giữ buffer gap hoặc lấy lại snapshot |
+| **Tín hiệu “có thay đổi”** | `ServiceCatalogChanged(serviceId)` | Đọc trạng thái mới nhất từ nguồn chân lý rồi reconcile; event không nhất thiết mang dữ liệu đủ để áp trực tiếp |
+| **Kết quả step/attempt** | `BuildSucceeded(attemptId)` | Kiểm tra attempt hiện hành, terminal state và side effect |
+| **Sự kiện kiểm soát quyền** | `AccessRevoked` | Xác minh trạng thái quyền hiện tại; không bỏ qua chỉ vì version từ một stream khác thấp hơn |
+
+### Chiến lược A: chặn phiên bản cũ bằng compare-and-set
+
+Với snapshot trạng thái từ một **nguồn phát có sequence đáng tin cậy**, có thể áp nếu `incoming.version > stored.version`:
 
 ~~~sql
-BEGIN;
-
-UPDATE services
-SET status = 'READY',
-    version = version + 1
-WHERE service_id = 'svc-orders-api';
-
-INSERT INTO outbox_events (
-    event_id,
-    aggregate_id,
-    aggregate_sequence,
-    event_type,
-    payload,
-    created_at
-)
-VALUES (
-    'evt-01JQ8D7M2A',
-    'svc-orders-api',
-    18,
-    'platform.environment.ready',
-    '{"environmentId":"env-orders-dev"}',
-    CURRENT_TIMESTAMP
-);
-
-COMMIT;
+UPDATE resource_projection
+SET desired_config = :config,
+    source_version = :incoming_version,
+    updated_at = now()
+WHERE resource_id = :resource_id
+  AND source_version < :incoming_version;
 ~~~
 
-Publisher riêng đọc outbox, gửi event đến broker rồi đánh dấu record đã được gửi. Nếu publisher gửi thành công nhưng crash trước khi cập nhật trạng thái sent, nó có thể gửi lại cùng outbox record. Vì event ID không đổi, consumer có thể deduplicate lần gửi lại.
+Cần có hàng ban đầu hoặc cơ chế upsert/khóa phù hợp. Lệnh trên cho phép **bỏ qua các bản snapshot cũ**. Nó không phù hợp nếu mỗi sự kiện là một delta phải áp đầy đủ hoặc mỗi version do producer khác nhau cấp độc lập.
 
-Outbox không loại bỏ duplicate ở tầng broker; nó giúp producer không mất event giữa database commit và publish, đồng thời giữ được event identity ổn định. Consumer vẫn cần idempotency.
+### Chiến lược B: xử lý sequence liên tiếp và phát hiện gap
 
-## Xử lý sự kiện đến sai thứ tự
-
-Sự kiện đến sai thứ tự có thể làm trạng thái bị lùi hoặc vi phạm điều kiện nghiệp vụ.
-
-Ví dụ, một service có các sự kiện:
-
-1. ServiceRequested, sequence 15.
-2. RepositoryCreated, sequence 16.
-3. EnvironmentProvisioned, sequence 17.
-4. EnvironmentReady, sequence 18.
-
-Nếu EnvironmentReady đến trước RepositoryCreated, consumer có thể đánh dấu service sẵn sàng khi repository và pipeline chưa được thiết lập. Nếu một sự kiện trạng thái cũ đến sau sự kiện mới, consumer có thể ghi đè Ready bằng Provisioning.
-
-Có một số chiến lược để xử lý.
-
-### Phân vùng theo aggregate key
-
-Nếu broker hỗ trợ partition hoặc routing key, dùng aggregate ID làm key để các sự kiện của cùng một service được đưa vào cùng partition. Broker có thể duy trì thứ tự trong phạm vi partition đó.
-
-Cách này không bảo đảm thứ tự toàn cục giữa các service. Nó cũng không tự giải quyết việc consumer xử lý song song rồi hoàn tất theo thứ tự khác nhau. Nếu một consumer group cho phép nhiều message của cùng aggregate chạy đồng thời, cần serial processing theo key hoặc kiểm tra sequence ở phía database.
-
-### Dùng sequence hoặc version của aggregate
-
-Mỗi event trong một aggregate stream nên có sequence tăng theo quy tắc được công bố. Consumer lưu sequence cuối đã áp dụng.
-
-Một quy tắc đơn giản:
-
-| Sequence nhận được | Sequence hiện tại | Cách xử lý |
-|---|---|---|
-| Bằng sequence kế tiếp | N + 1 | Áp dụng và tăng sequence |
-| Nhỏ hơn hoặc bằng sequence đã áp dụng | ≤ N | Kiểm tra duplicate/stale; không ghi đè trạng thái mới |
-| Lớn hơn sequence kế tiếp | > N + 1 | Phát hiện gap; chờ hoặc lấy sự kiện còn thiếu |
-
-Sequence phải phản ánh đúng luồng event mà consumer đang xử lý. Nếu aggregate version tăng cho cả những thay đổi không phát event, consumer có thể thấy gap giả. Trong trường hợp đó, dùng event sequence riêng hoặc quy tắc predecessor rõ ràng.
-
-Nếu cùng một sequence xuất hiện với hai event ID khác nhau, cần coi đây là xung đột dữ liệu hoặc lỗi producer và đưa vào điều tra, thay vì âm thầm chọn một event.
-
-### Buffer sự kiện đến sớm
-
-Khi event sequence 18 đến trước sequence 17, consumer có thể lưu event 18 vào vùng pending hoặc retry queue, rồi chờ event 17. Sau khi sequence 17 được áp dụng, consumer xử lý tiếp sequence 18.
-
-Buffer cần có giới hạn:
-
-- Giới hạn số sự kiện chờ trên mỗi aggregate.
-- Giới hạn thời gian chờ một gap.
-- Cảnh báo khi gap kéo dài.
-- Cơ chế lấy lại sự kiện bị thiếu từ event store hoặc producer.
-- Quy trình xử lý khi không thể phục hồi sequence còn thiếu.
-
-Không nên giữ message trong memory vô thời hạn. Pending event cần được lưu bền vững hoặc được broker giữ lại theo cơ chế retry có kiểm soát.
-
-### Bỏ qua sự kiện cũ khi nghiệp vụ cho phép
-
-Với một số projection chỉ cần trạng thái mới nhất, event có sequence nhỏ hơn hoặc bằng version đã áp dụng có thể được bỏ qua sau khi xác minh. Ví dụ, projection trạng thái môi trường đã ở generation 8 thì event cập nhật generation 6 không nên ghi đè.
-
-Tuy nhiên, không phải event cũ nào cũng có thể bỏ qua. Một event cũ có thể chứa side effect độc lập như ghi nhận thanh toán, audit hoặc phát hành thông báo bắt buộc. Quy tắc bỏ qua cần dựa trên ngữ nghĩa nghiệp vụ, không chỉ dựa trên timestamp hoặc việc version hiện tại lớn hơn.
-
-### Thiết kế phép cập nhật có tính giao hoán khi phù hợp
-
-Nếu hai cập nhật có thể áp dụng theo bất kỳ thứ tự nào mà kết quả vẫn như nhau, hệ thống có thể giảm phụ thuộc vào thứ tự. Ví dụ, cộng dồn một tập hợp các nhãn duy nhất có thể được thiết kế bằng set union.
-
-Ngược lại, các chuyển trạng thái như Requested → Provisioning → Ready → Deleted có thứ tự và điều kiện rõ. Không nên giả định chúng giao hoán. Với các trạng thái này, dùng state machine, sequence và validation transition.
-
-## Timestamp, event time và sự kiện đến muộn
-
-Cần phân biệt ít nhất ba thời điểm:
-
-- **Occurred time:** thời điểm sự kiện xảy ra trong nghiệp vụ.
-- **Published time:** thời điểm producer gửi sự kiện.
-- **Processed time:** thời điểm consumer xử lý.
-
-Chúng có thể khác nhau đáng kể. Một event có occurred time sớm nhưng được publish muộn do outbox publisher bị gián đoạn. Một consumer có thể xử lý event sau nhiều phút vì backlog. Đồng hồ giữa các hệ thống cũng có thể lệch.
-
-Với cập nhật trạng thái aggregate, sequence hoặc version thường là căn cứ thứ tự chính. Với phân tích streaming theo cửa sổ thời gian, event time có thể quan trọng hơn processing time. Khi đó, hệ thống có thể dùng watermark để quyết định đã chờ đủ lâu trước khi đóng một cửa sổ dữ liệu.
-
-Watermark và allowed lateness phù hợp với bài toán phân tích sự kiện đến muộn, như thống kê số lần deploy theo giờ. Chúng không thay thế sequence hoặc state transition validation cho thao tác cấp phát tài nguyên.
-
-Nếu một event đến muộn sau khi projection đã được tổng hợp, hệ thống cần có chính sách: cập nhật bù, tính lại cửa sổ, phát correction event hoặc ghi nhận ngoại lệ. Không nên âm thầm bỏ mọi event cũ chỉ vì thời điểm xử lý đã trễ.
-
-## Retry, acknowledgement và dead-letter queue
-
-Retry là cần thiết khi lỗi tạm thời, nhưng retry không đúng cách có thể làm tăng duplicate, tạo tải đột biến hoặc che giấu lỗi dữ liệu.
-
-Một consumer nên phân loại lỗi:
-
-- Lỗi tạm thời như timeout, rate limit hoặc dịch vụ phụ thuộc tạm thời không sẵn sàng: có thể retry với backoff.
-- Lỗi dữ liệu hoặc schema không hợp lệ: không retry liên tục nếu dữ liệu không thay đổi.
-- Lỗi quyền hoặc policy: cần sửa quyền hoặc quyết định nghiệp vụ trước khi thử lại.
-- Kết quả không xác định: cần truy vấn trạng thái provider trước khi lặp side effect.
-
-Backoff thường dùng exponential delay kết hợp jitter để nhiều worker không retry cùng thời điểm. Cần giới hạn số lần retry hoặc tổng thời gian thử, đồng thời gia hạn visibility timeout/lease nếu xử lý lâu hơn dự kiến.
-
-ACK chỉ nên được gửi sau khi hiệu ứng nghiệp vụ đã được commit bền vững hoặc sau khi công việc được chuyển giao an toàn cho một cơ chế lưu trữ tiếp tục xử lý. ACK trước khi commit có thể làm mất message khi consumer crash.
-
-Sau số lần thử hoặc điều kiện lỗi được định nghĩa, message có thể được chuyển vào dead-letter queue (DLQ). DLQ cần giữ nguyên event ID, aggregate ID, sequence, correlation ID, số lần giao, lỗi cuối và thời điểm. Operator cần phân loại nguyên nhân, sửa dữ liệu hoặc dependency, rồi redrive theo quy trình được kiểm soát.
-
-Redrive nên giữ nguyên event ID của sự kiện gốc. Nếu redrive tạo event ID mới tùy tiện, deduplication sẽ không còn nhận ra lần xử lý trước. Nếu muốn chạy lại với logic consumer mới, hãy xác định rõ consumer generation hoặc projection generation.
-
-## Replay có chủ đích và xây dựng lại projection
-
-Replay thường được dùng để:
-
-- Xây dựng projection mới từ event history.
-- Sửa lỗi logic consumer và tính lại dữ liệu.
-- Khôi phục sau khi projection bị xóa hoặc hỏng.
-- Backfill dữ liệu cho tính năng mới.
-- Điều tra sự cố bằng cách tái tạo trạng thái tại một thời điểm.
-
-Replay cần được phân biệt với redelivery thông thường. Một consumer đã xử lý event trước đó có thể deduplicate event khi replay vào cùng projection. Đây thường là hành vi đúng nếu mục tiêu là tránh áp dụng lại side effect.
-
-Nếu cần dựng lại projection, có thể tạo một projection generation mới với inbox namespace riêng, chạy replay vào vùng dữ liệu mới, kiểm tra kết quả rồi chuyển traffic hoặc đổi con trỏ đọc. Cách này tránh phải xóa bừa bảng deduplication đang bảo vệ hệ thống production.
-
-Replay không nên gửi lại email, tạo tài nguyên cloud hoặc triển khai ứng dụng như thể các sự kiện vừa mới xảy ra. Consumer cần phân biệt projection update với side effect. Những side effect không cần chạy lại có thể bị vô hiệu hóa trong replay mode hoặc được chuyển qua một luồng kiểm soát riêng.
-
-Schema event cũng có vòng đời. Consumer replay có thể gặp event schema cũ. Cần dùng schema registry, upcaster hoặc logic tương thích để chuyển event cũ sang dạng mà projection hiện tại hiểu được. Không sửa lịch sử event tùy tiện; mọi chuyển đổi cần có thể truy vết và kiểm thử.
-
-## Ví dụ trong IDP: tạo môi trường cho một dịch vụ
-
-Giả sử developer gửi yêu cầu tạo preview environment cho service orders-api. API tiếp nhận request và tạo operation. Workflow phát sự kiện EnvironmentProvisionRequested. Controller cấp namespace và tài nguyên; sau đó phát EnvironmentReady. Catalog consumer cập nhật trạng thái môi trường và pipeline tiếp tục triển khai.
-
-Một số tình huống có thể xảy ra:
-
-| Tình huống | Rủi ro | Cách xử lý |
-|---|---|---|
-| EnvironmentProvisionRequested được giao hai lần | Tạo hai namespace hoặc hai database | Dùng event ID dedup, resource key ổn định và provider idempotency |
-| EnvironmentReady được phát lại | Catalog cập nhật lặp, workflow chạy bước sau nhiều lần | Inbox transaction và state transition idempotent |
-| EnvironmentReady đến trước RepositoryCreated | Workflow cho phép deploy khi repository chưa sẵn sàng | Kiểm tra dependency và sequence; giữ event pending hoặc truy vấn trạng thái chuẩn |
-| ProvisioningStarted đến sau EnvironmentReady | Trạng thái bị lùi về Provisioning | So sánh aggregate sequence/generation và từ chối transition cũ |
-| Worker timeout sau khi cloud đã tạo tài nguyên | Retry tạo tài nguyên trùng | Tra cứu theo resource identity và idempotency key trước khi tạo lại |
-| Operator redrive event từ DLQ | Side effect có thể chạy lần nữa | Giữ event ID, kiểm tra inbox và yêu cầu approval khi redrive có rủi ro |
-
-Một luồng xử lý khái niệm:
+Với delta phải áp đúng thứ tự, consumer chỉ xử lý `seq = lastAppliedSeq + 1`.
 
 ~~~mermaid
-sequenceDiagram
-    participant API as Self-service API
-    participant WF as Workflow
-    participant Q as Event broker
-    participant C as Environment controller
-    participant Cloud as Cloud/Kubernetes
-    participant Cat as Catalog consumer
-
-    API->>WF: Create environment request
-    WF->>Q: EnvironmentProvisionRequested (eventId E1)
-    Q->>C: Deliver E1
-    C->>Cloud: Create resource with stable key
-    Cloud-->>C: Environment created
-    C->>Q: EnvironmentReady (eventId E2, sequence 18)
-    Q->>Cat: Deliver E2
-    Cat->>Cat: Inbox + catalog update in one transaction
-    Q-->>Cat: Redeliver E2 after lost ACK
-    Cat->>Cat: Detect E2 already processed
-    Cat-->>Q: ACK
+flowchart TD
+    I["Nhận event có seq = n"] --> C{"n so với lastAppliedSeq?"}
+    C -->|n <= last| D["Đã cũ hoặc lặp: tra event ID và audit"]
+    C -->|n = last + 1| A["Áp chuyển trạng thái trong transaction"]
+    C -->|n > last + 1| G["Phát hiện gap: giữ có giới hạn và truy vấn lại"]
+    A --> N["last = n; xử lý tiếp buffer liên tiếp"]
+    G --> T{"Có đủ sự kiện bị thiếu trước deadline?"}
+    T -->|Có| A
+    T -->|Không| R["Lấy snapshot/đồng bộ lại hoặc báo cần can thiệp"]
 ~~~
-
-Trong luồng này, broker có thể giao E2 nhiều lần. Catalog consumer dùng inbox để không áp dụng lại cùng một event. Controller dùng resource identity ổn định để retry không tạo tài nguyên thứ hai. Workflow chỉ chuyển sang bước tiếp theo khi trạng thái môi trường đạt điều kiện Ready và các dependency cần thiết đã hoàn tất.
-
-## State transition phải kiểm tra điều kiện nghiệp vụ
-
-Không nên để consumer cập nhật trạng thái chỉ bằng cách ghi giá trị mới nhận được. Mỗi transition cần kiểm tra trạng thái hiện tại, sequence và điều kiện hợp lệ.
 
 Ví dụ:
 
-~~~text
-Requested -> Provisioning
-Provisioning -> Ready
-Provisioning -> Failed
-Ready -> Updating
-Ready -> Deleting
-Updating -> Ready
-Deleting -> Deleted
+~~~python
+def classify_sequence(last_applied, incoming):
+    if incoming.sequence <= last_applied:
+        return "OLD_OR_DUPLICATE"
+    if incoming.sequence == last_applied + 1:
+        return "NEXT"
+    return "GAP"
 ~~~
 
-Một event ProvisioningStarted đến sau Ready không được phép đưa service quay lại Provisioning nếu sequence cho thấy nó cũ. Một event Ready đến khi repository chưa tồn tại có thể được lưu lại để xử lý sau hoặc kích hoạt truy vấn trạng thái dependency.
+`lastAppliedSeq` cần thuộc đúng `(producer, aggregate)` hoặc một stream có thứ tự được xác định. Chỉ cần trùng sequence từ hai producer khác nhau là đủ làm hỏng giả định; hệ thống phải thiết kế nguồn cấp phiên bản trước khi dùng thuật toán này.
 
-Các transition có thể được thực hiện bằng optimistic concurrency:
+**Quản lý gap có giới hạn:** buffer phải có TTL, dung lượng tối đa và deadline. Một event bị mất vĩnh viễn không được làm toàn bộ service chờ vô hạn. Có thể gọi API nguồn lấy sự kiện thiếu, lấy snapshot có version rồi replay những event còn cần thiết, hoặc chuyển sang trạng thái điều tra thủ công. Không “tự nhảy” sequence khi semantics yêu cầu áp đầy đủ delta.
+
+### Chiến lược C: event chỉ đánh thức reconciler
+
+Với nhiều tài nguyên IDP, sự kiện có thể chỉ mang `resourceId`. Controller/reconciler đọc **desired state** và **observed state** hiện tại rồi tự tính thao tác cần làm.
+
+~~~python
+async def on_resource_changed(event):
+    key = parse_resource_key(event)
+    await reconcile_queue.enqueue_unique(key)
+
+async def reconcile(key):
+    desired = await catalog_or_api.get_desired_state(key)
+    observed = await infrastructure.observe(key)
+    await ensure_convergence(desired, observed)
+~~~
+
+Cách này thường giảm phụ thuộc vào thứ tự giao message vì **điều cần đúng là trạng thái cuối cùng của tài nguyên**. Tuy nhiên, vẫn cần version/ownership và idempotency để tránh worker cũ ghi đè sau khi desired state mới được lưu. Đối với sự kiện thay đổi quyền hoặc tài chính, không được tự động biến mọi sự kiện thành “chỉ lấy snapshot mới nhất” nếu yêu cầu audit/delta phải giữ đầy đủ.
+
+## 8. State machine ngăn callback cũ ghi lùi tiến trình
+
+Một operation có thể có các trạng thái `QUEUED → RUNNING → SUCCEEDED/FAILED`; một bước có thể `RETRY_WAIT` và được claim nhiều lần. Nếu callback `RUNNING` đến sau callback `SUCCEEDED`, state machine không được lùi lại `RUNNING`.
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> QUEUED
+    QUEUED --> RUNNING: Claim đúng attempt
+    RUNNING --> WAITING_EXTERNAL: Đã gửi yêu cầu và chờ callback
+    WAITING_EXTERNAL --> SUCCEEDED: Callback đúng attempt, xác minh kết quả
+    WAITING_EXTERNAL --> RETRY_WAIT: Lỗi tạm thời có thể retry
+    RETRY_WAIT --> RUNNING: Attempt mới được claim
+    RUNNING --> FAILED: Lỗi cuối
+    WAITING_EXTERNAL --> FAILED: Callback lỗi xác định
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+~~~
+
+Sau khi `SUCCEEDED`, callback `Started` hoặc `Running` của cùng attempt được ghi nhận là **stale** và không áp. Sau khi `FAILED`, một callback `Succeeded` xuất hiện muộn cần điều tra ngữ nghĩa: đây có thể là side effect đã xảy ra dù job báo thất bại, không nên chỉ ghi thành công tùy ý hay bỏ qua hoàn toàn.
+
+### Dùng transition có điều kiện
+
+Ví dụ callback báo `StepSucceeded` cho `attempt_2`:
 
 ~~~sql
-UPDATE service_environments
-SET phase = 'Ready',
-    last_sequence = 18
-WHERE environment_id = 'env-orders-dev'
-  AND last_sequence = 17
-  AND phase = 'Provisioning';
+UPDATE operation_steps
+SET status = 'SUCCEEDED',
+    result_ref = :verified_result_ref,
+    version = version + 1,
+    updated_at = now()
+WHERE operation_id = :operation_id
+  AND step_key = :step_key
+  AND current_attempt = :attempt_id
+  AND status = 'WAITING_EXTERNAL'
+  AND version = :expected_version;
 ~~~
 
-Nếu số dòng được cập nhật bằng 0, trạng thái có thể đã thay đổi, event đã cũ hoặc có consumer khác đang xử lý. Consumer cần đọc lại trạng thái và phân loại tình huống thay vì ghi đè bất chấp.
+Chỉ cập nhật khi **đúng operation, bước, attempt, trạng thái và version**. Nếu không có hàng nào thay đổi, phải phân biệt: event lặp, attempt đã cũ, bước đã terminal, version cạnh tranh, hoặc dữ liệu không hợp lệ. Ghi audit/metric tương ứng rồi quyết định ACK, retry hay điều tra.
 
-Với nhiều event thuộc các aggregate khác nhau, không có một thứ tự toàn cục tự nhiên. Ví dụ RepositoryCreated và EnvironmentReady có thể thuộc hai aggregate riêng. Khi đó, workflow hoặc domain state cần mô hình hóa dependency giữa chúng; không thể giải quyết mọi thứ chỉ bằng partition key.
+**Không dùng thứ tự độ ưu tiên kiểu `FAILED > SUCCEEDED > RUNNING` cho mọi trường hợp.** Một bước có thể thất bại rồi retry thành công ở **attempt mới**; một callback thất bại đến sau thành công ở cùng attempt không được ghi đè; một job bị cancel có thể vẫn để lại tài nguyên. Điều kiện chuyển trạng thái phải xét attempt và business semantics.
 
-## Quan sát và đo lường chất lượng xử lý event
+## 9. Kết quả của attempt cũ đến sau attempt mới: fencing và đối soát
 
-Các metric giúp phát hiện duplicate, ordering gap và redelivery trước khi chúng trở thành sự cố nghiệp vụ.
+Đây là tình huống khó vì callback cũ có thể là bằng chứng về side effect có thật.
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Delivery count / redelivery rate | Tần suất message được giao lại |
-| Duplicate detection rate | Tỷ lệ event bị consumer nhận diện đã xử lý |
-| Out-of-order event count | Số event có sequence đến không theo thứ tự |
-| Sequence gap age | Thời gian một aggregate bị thiếu event cần thiết |
-| Consumer lag | Độ trễ giữa event được publish và xử lý |
-| Oldest message age | Tuổi của message cũ nhất còn trong queue |
-| Retry count và retry exhaustion | Mức độ lỗi tạm thời và số tác vụ hết lượt thử |
-| DLQ size và age | Số lượng và thời gian tồn tại của message bị cách ly |
-| Idempotency conflict | Số lần cùng key nhưng payload hoặc ý định không nhất quán |
-| Time to converge | Thời gian từ khi yêu cầu phát sinh đến khi trạng thái hệ thống hội tụ |
-| Replay duration | Thời gian dựng lại projection hoặc xử lý backfill |
+Giả sử:
 
-Duplicate detection rate cao không phải lúc nào cũng là lỗi. Nó có thể phản ánh broker đang giao at-least-once đúng như thiết kế. Tuy nhiên, mức tăng đột biến có thể chỉ ra ACK bị mất, visibility timeout quá ngắn, consumer xử lý chậm hoặc publisher phát lặp.
+1. Worker `W1` claim bước tạo namespace với `attempt=1`, `fence=11`.
+2. `W1` gọi provider tạo namespace và mất kết nối trước khi commit kết quả.
+3. Lease hết hạn; scheduler cho `W2` claim lại `attempt=2`, `fence=12`.
+4. Provider gửi callback `ProvisionSucceeded(attempt=1)`.
+5. `W2` cũng có thể đang xử lý cùng ý định.
 
-Nên log event ID, aggregate ID, sequence, consumer name, delivery attempt, correlation ID và kết quả xử lý. Không ghi secrets hoặc payload nhạy cảm. Khi có gap hoặc DLQ tăng, dashboard cần cho phép truy vết tới producer, consumer, loại event và tài nguyên bị ảnh hưởng.
+~~~mermaid
+sequenceDiagram
+    participant W1 as Worker W1
+    participant Store as Step/job store
+    participant Prov as Cloud/Kubernetes API
+    participant W2 as Worker W2
+    participant CB as Callback consumer
 
-## Kiểm thử duplicate, ordering và replay
+    W1->>Store: Claim attempt1, fence11
+    W1->>Prov: Ensure namespace (operationKey ổn định)
+    Prov--xW1: Response mất
+    Note over Store: Lease attempt1 hết hạn
+    W2->>Store: Claim attempt2, fence12
+    Prov->>CB: Success callback attempt1
+    CB->>Store: Kiểm attempt hiện hành = attempt2
+    Store-->>CB: attempt1 đã cũ, không ghi đè
+    CB->>Prov: Tra cứu namespace theo resource key/owner
+    Prov-->>CB: Namespace đã tồn tại đúng intent
+    CB->>Store: Ghi evidence/reconcile event
+    W2->>Prov: Xác minh trạng thái thay vì tạo mù
+    W2->>Store: Commit result nếu còn sở hữu fence12
+~~~
 
-Kiểm thử luồng thành công một lần không đủ để xác nhận consumer an toàn. Cần chủ động mô phỏng các tình huống phân tán.
+**Fencing token trong job store chỉ ngăn worker cũ cập nhật database.** Nó không tự ngăn API đích tiếp tục thực hiện lệnh cũ. Cần một hoặc nhiều bảo vệ ở cấp side effect: operation key ổn định, tài nguyên có unique identity, optimistic concurrency/resourceVersion, owner marker và lộ trình đối soát.
 
-| Kịch bản | Điều cần xác minh |
-|---|---|
-| Gửi cùng event ID nhiều lần | Business effect chỉ được áp dụng một lần |
-| Hai worker nhận cùng event gần như đồng thời | Unique constraint hoặc concurrency control ngăn xử lý trùng |
-| Commit database rồi crash trước ACK | Redelivery không lặp cập nhật |
-| Provider tạo resource nhưng response timeout | Retry tra cứu resource cũ hoặc dùng idempotency key |
-| Sequence 12 đến trước sequence 11 | Consumer không áp dụng 12 sai thứ tự hoặc ghi đè trạng thái |
-| Event cũ đến sau snapshot mới | Projection không lùi version |
-| Cùng sequence nhưng khác event ID | Phát hiện xung đột và đưa vào điều tra |
-| Redrive message từ DLQ | Event identity và audit được giữ nguyên |
-| Replay toàn bộ lịch sử | Projection mới được dựng đúng, side effect không mong muốn không chạy lại |
-| Event schema cũ được replay | Upcaster hoặc compatibility logic xử lý đúng |
+### Xử lý callback attempt cũ có nghĩa gì?
 
-Ngoài kiểm thử tự động, có thể dùng fault injection để dừng worker ở các điểm giữa side effect, commit và acknowledgement. Đây là cách phát hiện lỗi mà unit test thông thường khó mô phỏng.
+- Không dùng callback cũ để trực tiếp đặt `currentAttempt=SUCCEEDED`.
+- Lưu event/evidence có correlation và lý do “stale attempt”, trong phạm vi retention/audit.
+- Đối chiếu tài nguyên đích để xem tác động đã xảy ra hay chưa; cập nhật **resource inventory** hoặc báo reconciliation theo owner hợp lệ.
+- Nếu tài nguyên đúng intent và attempt hiện hành có thể xác minh, worker hiện hành hoàn tất qua state transition của **chính attempt hiện hành**.
+- Nếu tài nguyên trái intent hoặc tạo trùng, chuyển xử lý cleanup/compensation được kiểm soát. Tránh xóa dữ liệu khi chưa rõ ownership.
 
-## Những sai lầm cần tránh
+Nếu callback đến cho **workflow version cũ** hoặc **generation cũ** của cùng service, luôn kiểm tra desired state hiện tại trước khi hành động. Một rollout thành công của image `A` không có quyền đưa `A` trở lại sau khi desired image đã là `B`.
 
-- **Giả định broker không bao giờ giao trùng:** redelivery là hành vi bình thường của nhiều hệ thống at-least-once.
-- **Tạo event ID mới cho mỗi lần retry:** consumer không nhận ra cùng một sự kiện logic.
-- **Dùng timestamp làm thứ tự duy nhất:** đồng hồ lệch và publish delay làm thứ tự timestamp không phản ánh đúng sequence nghiệp vụ.
-- **ACK trước khi commit:** crash có thể làm message biến mất trong khi business update chưa bền vững.
-- **Ghi inbox và business state ở hai transaction độc lập:** có thể đánh dấu event đã xử lý dù hiệu ứng chưa hoàn tất.
-- **Gọi API bên ngoài rồi giả định database rollback sẽ hoàn tác:** side effect bên ngoài cần idempotency hoặc compensation riêng.
-- **Deduplicate chỉ bằng aggregate ID:** các event hợp lệ tiếp theo của cùng đối tượng sẽ bị bỏ qua.
-- **Xóa deduplication records quá sớm:** message cũ được redrive có thể gây side effect lặp.
-- **Giữ deduplication vô thời hạn mà không có chính sách:** bảng inbox tăng không kiểm soát và làm chậm truy vấn.
-- **Redrive DLQ bằng event ID mới:** làm mất khả năng nhận diện event đã xử lý trước đó.
-- **Replay trực tiếp vào consumer production có side effect:** có thể gửi thông báo, tạo tài nguyên hoặc deploy lại ngoài ý muốn.
-- **Bỏ qua gap sequence:** projection có thể thiếu thay đổi nhưng vẫn hiển thị Ready.
-- **Dùng một thứ tự toàn cục cho mọi aggregate:** làm giảm khả năng mở rộng mà không giải quyết đúng dependency nghiệp vụ.
+## 10. Callback và webhook: chống replay, giả mạo và liên kết nhầm tenant
 
-## Checklist thiết kế consumer và event pipeline
+Thông điệp từ queue nội bộ khác callback từ provider bên ngoài: webhook/callback là **đầu vào qua ranh giới tin cậy**. Ngoài chống duplicate và sai thứ tự, phải xác minh nguồn gửi và đối tượng được cập nhật.
 
-| Nhóm | Câu hỏi cần xác nhận |
-|---|---|
-| Identity | Event ID có ổn định qua publish retry và redelivery không? |
-| Envelope | Có aggregate ID, sequence, schema version, occurred-at và correlation ID không? |
-| Delivery | Hệ thống dùng at-most-once hay at-least-once; client hiểu rõ semantics chưa? |
-| Deduplication | Inbox có unique constraint theo consumer và event ID không? |
-| Atomicity | Inbox record và business update có commit cùng transaction không? |
-| External effect | API bên ngoài có idempotency key hoặc cơ chế tra cứu/reconcile không? |
-| Ordering | Có partition key và sequence theo aggregate không? |
-| Gap handling | Event đến sớm được buffer, retry hoặc phục hồi từ nguồn nào? |
-| Stale event | Quy tắc bỏ qua event cũ có dựa trên nghiệp vụ và version không? |
-| Retry | Có backoff, jitter, giới hạn retry, lease và DLQ không? |
-| Replay | Replay có tách khỏi side effect và có projection generation riêng không? |
-| Retention | Inbox/dedup records được giữ đủ lâu so với retry và replay horizon không? |
-| Observability | Có metric duplicate, redelivery, sequence gap, lag và DLQ không? |
-| Testing | Đã kiểm thử crash sau commit, concurrent duplicate, out-of-order và provider timeout chưa? |
+Yêu cầu tối thiểu:
 
-## Kết luận
+| Kiểm soát | Mục đích |
+| --- | --- |
+| **Xác thực nguồn** | Chữ ký HMAC theo cấu hình provider, mTLS, token chuyên dụng hoặc cơ chế được hỗ trợ |
+| **Chống replay** | Kiểm tra timestamp/nonce theo contract; ghi event ID và thời gian đã xử lý |
+| **Kiểm tra correlation** | Callback phải khớp `providerRequestId` hoặc operation key đã đăng ký |
+| **Tenant/resource authorization** | Không cho callback tùy ý chỉ vào operation của tenant khác |
+| **Schema validation** | Chặn trường thừa nguy hiểm, enum không biết và phiên bản không tương thích |
+| **Lịch sử và audit** | Ghi source, event ID, status quyết định, thời điểm và correlation |
+| **Dữ liệu an toàn** | Không log secret, raw credential, kubeconfig hoặc payload nhạy cảm |
+| **Rate limiting** | Chống flood, webhook retry storm và callback từ nguồn lỗi |
 
-Sự kiện lặp, đến sai thứ tự và kết quả bị gửi lại là những tình huống cần được dự kiến trong mọi hệ thống bất đồng bộ. Hệ thống nên dùng event ID ổn định, inbox transaction, idempotency cho side effect bên ngoài, outbox ở producer, sequence theo aggregate và quy tắc state transition rõ ràng. Retry cần có giới hạn; DLQ và replay cần giữ được nguồn gốc cùng định danh sự kiện.
+**Không tin `operationId` tự khai trong body nếu chưa xác thực và đối chiếu với provider request đã đăng ký**. Một webhook chỉ nêu “operation op_123 succeeded” không đủ bằng chứng cập nhật job nếu chưa có quan hệ đáng tin với provider, tenant và attempt tương ứng.
 
-Trong IDP, những cơ chế này bảo vệ các luồng tạo dịch vụ, cấp môi trường, cập nhật catalog và triển khai khỏi việc tạo tài nguyên trùng hoặc làm trạng thái bị lùi. Khi consumer được thiết kế idempotent, sự kiện có thứ tự được kiểm soát theo đúng phạm vi và telemetry cho phép truy vết toàn hành trình, nền tảng có thể phục hồi sau lỗi mà vẫn duy trì trạng thái nghiệp vụ đáng tin cậy.
+### Phân biệt “đã nhận callback” và “đã áp dụng kết quả”
 
+Có thể trả HTTP 2xx khi callback đã được **ghi bền vững** (inbox hoặc hàng đợi ingress có nguồn chân lý) để tránh provider gửi lại không cần thiết. Nhưng nếu validation/chữ ký thất bại, không được đánh dấu như callback hợp lệ. Nếu database tạm thời không thể lưu, cần phản hồi lỗi tạm thời theo contract provider để provider thử lại.
+
+Một hệ thống có thể nhận callback, commit ingress event, rồi xử lý bất đồng bộ. Khi đó inbox có **trạng thái xử lý riêng** và cơ chế retry nếu xử lý thất bại; không được hiểu `202/200` đối với provider là “công việc nghiệp vụ đã thành công”.
+
+## 11. Mẫu xử lý callback có dedup và transition bền vững
+
+Giả sử provider gửi một event `BuildSucceeded`. Consumer nên thực hiện các bước logic:
+
+1. Xác thực webhook, giải mã schema và lấy `source/eventId/providerRequestId`.
+2. Tìm đúng provider request đã được IDP đăng ký, suy ra `tenant/operation/step/attempt`.
+3. Trong transaction, ghi inbox với unique key, khóa bản ghi step hoặc áp compare-and-set.
+4. Nếu duplicate, ACK thành công mà không áp lại transition.
+5. Nếu đúng attempt và transition hợp lệ, xác minh kết quả cần thiết, cập nhật step/result/audit và ghi outbox cho successor.
+6. Nếu callback cũ, không áp vào step hiện hành; ghi nhận evidence, đưa vào đối soát nếu side effect có thể còn tồn tại.
+7. Commit rồi ACK. Nếu commit thất bại, cho provider/broker gửi lại theo hợp đồng.
+
+~~~python
+async def receive_build_callback(raw_payload, headers):
+    event = verify_signature_and_parse(raw_payload, headers)
+    bound = await provider_requests.lookup(
+        provider=event.source,
+        provider_request_id=event.provider_request_id,
+    )
+    if bound is None:
+        raise UnknownCorrelationError()
+
+    # Dữ liệu tenant/operation/step đến từ binding đã lưu,
+    # không tin định danh operation tùy ý trong event body.
+    async with db.transaction() as tx:
+        is_new = await tx.try_insert_inbox(
+            consumer="build-callbacks",
+            source=event.source,
+            event_id=event.event_id,
+        )
+        if not is_new:
+            return "DUPLICATE_ACK"
+
+        step = await tx.lock_step(
+            bound.tenant_id, bound.operation_id, bound.step_key
+        )
+
+        if step.current_attempt != bound.attempt_id:
+            await tx.record_stale_result(step, event, bound)
+            await tx.enqueue_reconciliation_if_needed(step, bound)
+            return "STALE_RECORDED"
+
+        if step.status == "SUCCEEDED":
+            await tx.record_redundant_result(step, event)
+            return "ALREADY_SUCCEEDED"
+
+        if step.status != "WAITING_EXTERNAL":
+            await tx.record_invalid_transition(step, event)
+            return "NOT_APPLIED"
+
+        result = validate_result_reference(event, bound)
+        changed = await tx.succeed_step_if_current(
+            step, expected_version=step.version, result=result
+        )
+        if not changed:
+            raise RetryTransactionConflict()
+
+        await tx.unlock_successors_if_ready(step.operation_id)
+        await tx.write_outbox_for_newly_ready_steps(step.operation_id)
+
+    return "APPLIED_ACK"
+~~~
+
+**Mã giả có chủ đích giản lược.** Đối với callback báo side effect phức tạp, việc đọc provider để xác minh có thể phải làm **trước/sau transaction** theo trạng thái trung gian và không nên giữ khóa database trong khi chờ HTTP chậm. Khi ghi một callback trước rồi thực hiện xác minh ở bước async, cần có workflow inbox `RECEIVED → VERIFYING → APPLIED/IGNORED` phục hồi được sau crash.
+
+Nếu transaction ở trên trả về sớm bên trong `async with`, giả định context manager commit đúng; implementation thật phải kiểm tra behavior thư viện. Với thay đổi state cùng nhiều table, cần concurrency control phù hợp để không “đánh dấu đã xử lý” khi transition đã rollback. Một callback bất hợp lệ về bảo mật nên được xử lý theo chính sách ingress, **không phải cố đưa vào inbox thành sự kiện đã xác nhận**.
+
+## 12. Chuyển trạng thái và phát sự kiện bằng transactional outbox
+
+Tránh thiết kế “commit job thành công rồi publish event tiếp theo” như hai thao tác độc lập không có đường phục hồi. Nếu process chết giữa hai thao tác, successor có thể chờ mãi. **Transactional outbox** ghi sự kiện phát tiếp trong cùng transaction với state transition.
+
+~~~sql
+BEGIN;
+
+UPDATE operation_steps
+SET status = 'SUCCEEDED',
+    result_ref = :result_ref,
+    version = version + 1
+WHERE operation_id = :operation_id
+  AND step_key = :step_key
+  AND current_attempt = :attempt_id
+  AND status = 'WAITING_EXTERNAL';
+
+-- Chỉ khi UPDATE chuyển đúng trạng thái, mở khóa các bước
+-- có tất cả dependency thành công; ghi StepReady vào outbox.
+INSERT INTO outbox_events
+    (id, aggregate_id, event_type, payload)
+VALUES
+    (:new_event_id, :operation_id, 'StepReady', :payload);
+
+COMMIT;
+~~~
+
+Đây là SQL **phác thảo ý tưởng**, không phải một transaction hoàn chỉnh có thể copy thẳng vào production: phải kiểm tra số hàng UPDATE, tính successor đủ điều kiện, chống ghi outbox lặp, và đặt toàn bộ bước trong transaction với locking/isolation phù hợp. Outbox relay có thể publish nhiều lần, nên downstream consumer phải có inbox/idempotency.
+
+~~~mermaid
+flowchart LR
+    P["Producer/API hoặc worker"] --> T["Một DB transaction"]
+    T --> S[("Job / step state")]
+    T --> O[("Outbox events")]
+    O --> R["Outbox relay"]
+    R --> Q[("Queue")]
+    Q --> C["Consumer"]
+    C --> I[("Inbox + conditional state")]
+    I --> N["Outbox sự kiện kế tiếp"]
+    N --> Q
+~~~
+
+Lưu ý vòng xử lý được phép xuất hiện trong workflow dài. Ranh giới cần bảo vệ là **thực thi đúng một lần về mặt ngữ nghĩa** cho transition/side effect, dù event được phát lặp hoặc consumer khởi động lại.
+
+## 13. Phân biệt event sự thật, lệnh và trạng thái mong muốn
+
+Một nguồn gây lỗi thiết kế khác là dùng từ `event` cho mọi thông điệp. Trong IDP cần phân biệt:
+
+| Loại | Ví dụ | Ngữ nghĩa | Cách xử lý duplicate/out-of-order |
+| --- | --- | --- | --- |
+| **Command/intent** | `DeployImageRequested` | Yêu cầu thực hiện hành động nếu được phép | Idempotency key, policy check, version/concurrency |
+| **Fact/event** | `DeploymentReadyObserved` | Thông báo một điều đã quan sát | Không lặp side effect; kiểm version/nguồn trước khi cập nhật projection |
+| **Desired state** | `AppService.spec.image = digestB` | Trạng thái cần hệ thống duy trì | Reconciler đọc latest desired generation |
+| **Result/callback** | `ProvisionSucceeded(requestId)` | Kết quả của hoạt động bên ngoài | Correlate attempt/resource, xác minh side effect |
+| **Notification** | `EmailNotificationRequested` | Tác vụ gửi tới người dùng | Delivery key/semantic dedup, ngăn gửi trùng theo chính sách |
+
+Nếu một event báo “database đã được tạo”, consumer không được coi nó như một command “hãy tạo database”. Nếu event `ServiceChanged` chỉ là tín hiệu, consumer nên tải catalog state mới nhất chứ không ghi đè bằng snapshot lỗi thời trong message.
+
+**Sự kiện audit** cần ghi nhận từng sự thật quan trọng theo hợp đồng, kể cả khi projection chỉ cần phiên bản mới nhất. Không được xóa các chứng cứ quan trọng chỉ vì chúng đến muộn.
+
+## 14. Thứ tự đa nguồn và tính nhân quả
+
+Thứ tự theo một aggregate là hữu ích nhưng không giải quyết toàn bộ workflow. Ví dụ deploy chỉ được bắt đầu sau khi:
+
+- Repository đã có và đúng owner.
+- Build artifact đã hoàn thành, digest được phê duyệt.
+- Namespace và quota đã `Ready`.
+- Chính sách production hiện tại cho phép deploy.
+
+Các sự kiện đến từ Git provider, CI, Kubernetes và policy engine **không có một sequence chung**. Thay vì cố tạo total order toàn cục, IDP cần ghi trạng thái bền vững cho từng dependency rồi xác định điều kiện mở khóa bước theo DAG.
+
+~~~mermaid
+flowchart TD
+    R["RepoReady từ Git provider"] --> J{"Đủ tất cả điều kiện?"}
+    B["BuildApproved từ CI/policy"] --> J
+    N["NamespaceReady từ controller"] --> J
+    P["Approval còn hiệu lực"] --> J
+    J -->|Chưa| W["Giữ Deploy BLOCKED / WAITING"]
+    J -->|Đủ| D["Claim Deploy và kiểm tra lại policy"]
+    D --> X["Áp image mong muốn bằng version/ownership"]
+~~~
+
+Một sự kiện `RepoReady` đến trước `NamespaceReady` không phải lỗi: chúng đại diện hai dependency độc lập. Điều quan trọng là **Deploy không chạy trước khi toàn bộ điều kiện được commit thành công**. Chuyển bước `BLOCKED → READY` phải được làm bằng transaction/conditional update để hai callback song song không mở khóa hai lần.
+
+Nếu một sự kiện có phụ thuộc về mặt nhân quả vào sự kiện khác (ví dụ `BuildStarted` cần repo ID), cần giữ correlation và kiểm tra precondition. Đừng suy đoán nhân quả từ timestamp tường, vì thời gian máy có thể lệch và network có thể trì hoãn message.
+
+## 15. Concurrency và việc ghi đè phiên bản deploy mới bằng kết quả cũ
+
+Hai developer có thể yêu cầu deploy image `A` và `B` gần nhau trên cùng `orders-api/dev`. Job cũ `A` đôi khi hoàn tất sau job mới `B`:
+
+~~~text
+09:00  operation op-A muốn image A; bắt đầu rollout
+09:01  operation op-B muốn image B; policy cho phép cập nhật desired state
+09:02  op-B xác nhận image B đã Ready
+09:03  callback op-A báo image A đã rollout xong
+~~~
+
+Nếu callback op-A được dùng để ghi “current image=A”, portal và service catalog sẽ bị lùi trạng thái. Nếu worker op-A tiếp tục patch Deployment sau khi B đã trở thành desired state, thậm chí hạ tầng cũng có thể bị ghi đè.
+
+Cần **kiểm soát thay đổi cùng tài nguyên**:
+
+1. Ghi `desiredGeneration`/resource version mỗi khi yêu cầu mới thay đổi desired state.
+2. Khi worker gửi side effect, phải gắn với generation hoặc kiểm tra compare-and-set/field ownership phù hợp.
+3. Callback ghi nhận **thế hệ mà nó đã quan sát**; không tự tuyên bố thế hệ hiện hành đã Ready.
+4. Controller/reconciler so sánh desired và observed; nếu A đã hoàn thành muộn nhưng desired là B, nó phải hội tụ lại B theo chính sách.
+5. Nếu platform chọn **serialize deploy theo environment**, cần queue/key lock, stale lease handling và quy tắc hủy/đè job rõ ràng.
+
+Ví dụ condition:
+
+~~~yaml
+spec:
+  image: "registry.example.internal/orders@sha256:<digest-B>"
+status:
+  observedGeneration: 12
+  observedImage: "registry.example.internal/orders@sha256:<digest-B>"
+  conditions:
+    - type: Ready
+      status: "True"
+      observedGeneration: 12
+~~~
+
+Đây là dữ liệu minh họa kiểu Kubernetes CRD. `Ready=True` của generation 11 không đủ để báo generation 12 đã thành công. Với Kubernetes Deployment gốc, cần hiểu chính xác `observedGeneration` và các condition của resource đang dùng; không giả định tất cả CRD triển khai status giống nhau.
+
+## 16. Kết quả trùng nhưng chứa dữ liệu khác: dấu hiệu bất thường
+
+Hai callback có **cùng `eventId`** nhưng payload khác nhau là tín hiệu vi phạm contract hoặc khả năng giả mạo/cấu hình sai. Một inbox chỉ dựa vào unique ID có thể bỏ qua callback thứ hai, nhưng nên theo dõi **payload digest/nguồn** để phát hiện bất thường.
+
+Tương tự, hai callback cho cùng `providerRequestId/attemptId` nhưng một báo `SUCCEEDED`, một báo `FAILED` không thể giải quyết bằng “ai đến sau thắng”.
+
+| Trường hợp | Hành động an toàn |
+| --- | --- |
+| Cùng event ID, cùng payload | ACK duplicate, không áp lại |
+| Cùng event ID, payload khác | Ghi metric/audit và báo contract violation; không áp mù |
+| Hai event khác ID báo cùng trạng thái cho cùng attempt | Semantic dedup và state transition có điều kiện |
+| `FAILED` đến sau `SUCCEEDED` trong cùng attempt | Không hạ terminal state; kiểm tra provider và lý do mâu thuẫn |
+| `SUCCEEDED` đến sau terminal failure do timeout | Ghi evidence, đối soát side effect; xác định quy trình sửa trạng thái/cleanup |
+| Callback của generation cũ khi resource đã có generation mới | Không sửa desired hiện hành; reconcile observed/desired |
+| Callback không ánh xạ được provider request | Từ chối/quarantine và cảnh báo nếu cần; không tự đoán operation |
+| Event lặp xuất hiện ngoài cửa sổ retention | Dựa vào version/business idempotency, hoặc quy trình replay được kiểm soát |
+
+Với hệ thống quản trị tài nguyên, “callback đến muộn” đôi khi là tín hiệu chính xác rằng tài nguyên đã được cấp phát và cần được đưa vào inventory/tính phí/cleanup, dù operation cũ đã đóng. Bỏ qua hoàn toàn có thể tạo **tài nguyên mồ côi** và chi phí không được phát hiện.
+
+## 17. Quy trình phản ứng khi gặp gap hoặc kết quả mâu thuẫn
+
+Nền tảng cần đường xử lý có giới hạn khi consumer không thể tự xác định trạng thái.
+
+~~~mermaid
+flowchart TD
+    E["Event bị gap hoặc mâu thuẫn"] --> V["Xác thực nguồn, tenant, correlation"]
+    V --> I{"Có thể đọc nguồn chân lý?"}
+    I -->|Có| R["Lấy snapshot/observed state + version"]
+    R --> C{"Có thể khẳng định chuyển trạng thái?"}
+    C -->|Có| A["Áp bằng conditional update + audit"]
+    C -->|Không| H["Lưu trạng thái cần đối soát"]
+    I -->|Không| H
+    H --> B{"Đã hết deadline/giới hạn?"}
+    B -->|Chưa| W["Backoff, chờ event hoặc truy vấn lại"]
+    B -->|Rồi| O["NEEDS_PLATFORM_ACTION / quarantine"]
+    W --> V
+~~~
+
+Các lưu ý:
+
+- **Gap** nên có `firstSeenAt`, `lastExpectedSequence`, `highestObservedSequence`, số event đang giữ và deadline.
+- **Quarantine/DLQ** không phải nơi bỏ mặc; cần owner, runbook, retention và quy trình re-drive.
+- Không replay event nguy hiểm (cấp DB, xóa resource) như lệnh mới khi chưa xác minh idempotency.
+- Sau khi sửa code/schema/permission, re-drive phải xét **policy hiện tại**, version, tenant và kết quả side effect đã xảy ra.
+- Nếu provider bị lỗi kéo dài, hạn chế polling và đặt backoff/jitter để không gây retry storm.
+
+## 18. Trải nghiệm developer: trạng thái không được nhảy lùi khó hiểu
+
+Người dùng không nên phải hiểu internals của broker. Portal/CLI có thể đưa ra hợp đồng operation thống nhất:
+
+~~~http
+POST /v1/services HTTP/1.1
+Authorization: Bearer <user-access-token>
+Idempotency-Key: create-billing-api-20261201
+Content-Type: application/json
+
+{"serviceName":"billing-api","template":"http-service","environment":"dev"}
+~~~
+
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/operations/op_billing_41
+Content-Type: application/json
+
+{"operationId":"op_billing_41","status":"RUNNING"}
+~~~
+
+Một lần gửi lại cùng idempotency key và **cùng nội dung** trong phạm vi đã định nên trả về cùng operation; cùng key nhưng payload khác cần báo conflict thay vì âm thầm đổi intent. Khi đọc operation, API phải kiểm tra quyền theo tenant/team và từng tài nguyên, không coi ID khó đoán là đủ bảo vệ.
+
+Ví dụ trạng thái sau khi nhận callback cũ:
+
+~~~json
+{
+  "operationId": "op_billing_41",
+  "status": "RUNNING",
+  "phase": "Waiting for approved deployment",
+  "currentStep": "deploy",
+  "currentAttempt": "attempt_2",
+  "lastProcessedResult": {
+    "code": "STALE_RESULT_RECONCILED",
+    "message": "Kết quả của một lần thực thi trước đã được kiểm tra; tiến trình hiện tại tiếp tục.",
+    "actionRequired": false
+  },
+  "links": {
+    "self": "/v1/operations/op_billing_41"
+  }
+}
+~~~
+
+Đây là schema minh họa; không nhất thiết hiển thị thông tin kỹ thuật về attempt cho mọi người dùng. Điều quan trọng là trạng thái đã `SUCCEEDED` không bị tụt lại thành `RUNNING` vì message cũ, và kết quả hạ tầng được đối soát đúng phiên bản. Lịch sử chi tiết có thể hiện trong mục **Activity/Audit** với quyền xem phù hợp.
+
+### Ngữ nghĩa trạng thái công khai
+
+| Trạng thái | Ý nghĩa đối với developer |
+| --- | --- |
+| `QUEUED` | Yêu cầu đã được ghi bền vững, đang đợi worker |
+| `RUNNING` | Đang thực thi bước hợp lệ |
+| `VERIFYING` | Đang xác minh tác động bên ngoài hoặc kết quả không chắc chắn |
+| `WAITING_EXTERNAL` | Chờ provider/approval/ready condition; worker không cần chiếm slot |
+| `RETRY_WAIT` | Có lỗi tạm thời; nền tảng đã lên lịch thử lại |
+| `NEEDS_PLATFORM_ACTION` | Có mâu thuẫn/gap kéo dài hoặc cần vận hành điều tra |
+| `SUCCEEDED` | Kết quả đã được xác minh cho version/intent của operation |
+| `FAILED` | Operation kết thúc với lý do có thể giải thích |
+
+Đừng đồng nhất `message processed` với `resource ready`. Một callback `ProvisionSucceeded` có thể chỉ nghĩa provider đã chấp nhận yêu cầu; cần xác định điều kiện `Ready` nếu portal hứa tài nguyên có thể sử dụng.
+
+## 19. Logging, metrics và cảnh báo
+
+Để đánh giá khả năng xử lý duplicate/out-of-order, cần đo không chỉ tỷ lệ job thành công mà cả chất lượng luồng sự kiện.
+
+| Metric | Ý nghĩa | Khi tăng cần xem gì? |
+| --- | --- | --- |
+| `events_consumed_total{source,type}` | Lượng event theo nguồn | Thay đổi lưu lượng |
+| `event_duplicates_ignored_total{consumer,source}` | Sự kiện trùng đã được chặn | Ack thất lạc, relay publish lại, webhook retry |
+| `event_sequence_gaps_total{source,type}` | Khoảng trống thứ tự được phát hiện | Mất event, partitioning, producer cấp seq sai |
+| `event_gap_age_seconds` | Thời gian chờ event thiếu | Consumer kẹt vì gap vĩnh viễn |
+| `stale_results_total{operation_type}` | Callback của attempt/version cũ | Retry timeout, race, provider chậm |
+| `conflicting_results_total{source}` | Kết quả mâu thuẫn cho cùng request | Provider contract, corruption hoặc bug |
+| `inbox_transaction_failures_total` | Ghi sự kiện và state thất bại | DB availability, locking, schema |
+| `outbox_publish_lag_seconds` | Độ trễ publish từ outbox | Relay/broker nghẽn |
+| `reconciliation_required_jobs` | Job cần đối soát side effect | Chi phí rủi ro tài nguyên mồ côi |
+| `time_to_service_ready_seconds` | Thời gian developer nhận dịch vụ dùng được | Tác động cuối tới trải nghiệm |
+
+Nhãn metric nên có cardinality thấp (`source`, `operation_type`, `error_code`). Không gắn `eventId`, `jobId` hoặc user ID thành labels metric. Các ID đó phù hợp trong log/trace có quyền đọc được kiểm soát.
+
+Log/trace hữu ích nên bao gồm `correlationId`, `source`, `eventId`, `operationId`, `stepKey`, `attemptId`, `aggregateVersion`, `consumerDecision` (`APPLIED`, `DUPLICATE`, `STALE`, `GAP`, `QUARANTINED`), `resourceRef` và thời điểm commit. Tuyệt đối không ghi token, raw secret hoặc payload có dữ liệu nhạy cảm.
+
+**Một chỉ số sản phẩm quan trọng:** số operation mà developer phải chạy lại thủ công chỉ vì portal báo trạng thái sai hoặc job bị kẹt bởi duplicate/gap. Giảm chỉ số này có thể quan trọng hơn tối ưu vài mili giây latency của broker.
+
+## 20. Kiểm thử theo điểm lỗi và thứ tự giao event
+
+Một test “gửi một event và kiểm tra handler trả success” không thể chứng minh kiến trúc đã chịu được giao lặp hoặc race. Cần kiểm thử trên trạng thái bền vững và tác động bên ngoài.
+
+| Kịch bản | Điều phải đúng |
+| --- | --- |
+| Broker giao `StepReady` cùng event ID hai lần | Một transition hợp lệ; inbox/claim chặn duplicate |
+| Worker commit state rồi chết trước ACK | Giao lại không làm lặp side effect hoặc hạ trạng thái |
+| Relay publish outbox event hai lần | Consumer dedup và downstream đúng |
+| Hai event khác ID cùng báo `StepSucceeded` cho một attempt | Chỉ một completion có hiệu lực; ghi nhận callback dư |
+| `BuildSucceeded(seq=12)` tới trước `BuildStarted(seq=11)` | Không hạ state từ success về running |
+| Sequence `12` tới trước `11` với delta bắt buộc | Buffer có hạn, lấy lại event thiếu; không tự skip |
+| Hai nguồn có cùng sequence `7` | Không coi là một stream nếu không có global sequencer |
+| Callback attempt 1 đến sau attempt 2 | Không thay state attempt 2; đối soát side effect |
+| Worker cũ hết lease gửi kết quả | Fencing ngăn ghi DB stale |
+| Callback cùng event ID nhưng payload khác | Báo conflict, audit và không áp mù |
+| Callback giả mạo hoặc không khớp provider request | Không cập nhật job; chặn theo policy ingress |
+| Callback đã ghi inbox nhưng process chết trước bước xử lý tiếp | State machine inbox/transaction cho phép phục hồi |
+| Hai event hoàn thành dependency cùng lúc | Successor được mở khóa tối đa một lần |
+| Deploy B Ready trước callback deploy A | Desired image B không bị lùi về A |
+| Timeout tạo database nhưng provider đã tạo | Không tạo database thứ hai; lookup owner/resource |
+| Event đến lại sau khi inbox retention hết | Version/business idempotency hoặc replay policy vẫn bảo vệ |
+| Re-drive DLQ sau khi quyền bị thu hồi | Recheck policy, không tự ý thực thi |
+| Event có `schemaVersion` không hỗ trợ | Quarantine hoặc xử lý tương thích, không âm thầm giải mã sai |
+| Tenant A gửi callback nhắm operation B | Không vượt được correlation/tenant authorization |
+| Broker mất message nhưng resource desired đã lưu | Reconciliation/resync khôi phục tiến trình |
+
+### Bài tập tình huống
+
+**Bài tập 1: Giao lại sau ACK thất lạc.** Worker nhận `CreateRepository` và tạo được `billing-api`, sau đó ghi `SUCCEEDED` vào DB nhưng chưa kịp ACK. Broker gửi lại message. Cần kiểm soát gì?  
+**Gợi ý:** Inbox/claim phát hiện event/step đã xử lý; business key và `ensure_repository` ngăn tạo repo mới. ACK lại sau khi xác nhận trạng thái bền vững.
+
+**Bài tập 2: Event đến sai thứ tự.** Consumer xử lý `BuildSucceeded(seq=12)` trước `BuildStarted(seq=11)`. Hãy nêu hai mô hình có thể chấp nhận.  
+**Gợi ý:** Nếu snapshot có version đáng tin, chỉ áp mới hơn và bỏ qua seq11. Nếu event là delta phải xử lý đủ, giữ seq12, truy xuất seq11 rồi xử lý đúng thứ tự; cả hai đều cần giới hạn gap.
+
+**Bài tập 3: Callback muộn sau retry.** Callback báo database từ attempt1 thành công trong khi attempt2 đã claim. Có được đánh dấu attempt2 thành công?  
+**Gợi ý:** Không chỉ dựa vào callback attempt1. Đối soát tài nguyên và owner; attempt2 chỉ hoàn tất qua điều kiện thành công và fencing của chính attempt2, bảo đảm không tạo trùng.
+
+**Bài tập 4: Hai deploy khác thế hệ.** Operation A chọn image A, B chọn image B. B hoàn tất trước; sau đó kết quả của A tới. Làm thế nào tránh rollback ngoài ý định?  
+**Gợi ý:** Ghi desired generation/version, callback thuộc version nào phải được kiểm tra; controller/reconciler duy trì B, callback A chỉ là historical result/audit.
+
+**Bài tập 5: Inbox bị xóa để “làm sạch” rồi replay.** Một provider gửi lại callback cũ sau thời gian retention. Điều gì có thể xảy ra?  
+**Gợi ý:** Event có thể được coi là mới. Cần retention phù hợp, phiên bản trạng thái, business idempotency và cách replay có kiểm soát, đặc biệt với tác động ghi.
+
+## 21. Checklist áp dụng trong IDP
+
+1. **Phân loại thông điệp:** command, fact, snapshot, delta, desired state hay callback; mỗi loại có semantics riêng.
+2. **Định nghĩa các khóa:** event ID, operation ID, step, attempt, business key, aggregate/version và correlation; không dùng một ID cho mọi mục đích.
+3. **Chấp nhận giao lặp:** thiết kế inbox và claim có điều kiện; ACK sau khi state được commit.
+4. **Bảo vệ side effect:** stable operation key, ràng buộc unique, idempotent activity hoặc đối soát provider.
+5. **Giới hạn thứ tự cần thiết:** xác định aggregate và nguồn cấp sequence; không giả định timestamp tạo total order.
+6. **Xử lý gap có deadline:** buffer có hạn, lấy event thiếu/snapshot và có đường escalation khi không khôi phục được.
+7. **Chống callback cũ:** correlation theo provider request/attempt, fencing và kiểm soát state transition.
+8. **Chống kết quả mâu thuẫn:** giữ audit/evidence, không “last event wins” với dữ liệu không có version đáng tin.
+9. **Bảo mật ingress:** xác thực webhook/signature, tenant authorization, schema validation, replay window, hạn chế dữ liệu nhạy cảm.
+10. **Outbox cho event tiếp theo:** state transition và ý định phát message có cùng ranh giới commit.
+11. **Reconciliation theo desired state:** bảo vệ tài nguyên sống lâu khi event mất, đến sai thứ tự hoặc provider hồi đáp muộn.
+12. **Khôi phục và re-drive:** xác định retention của inbox/outbox, DLQ owner và policy check khi phát lại.
+13. **UX rõ ràng:** portal thể hiện operation/version thực tế, không nhảy lùi vì message cũ, cung cấp trạng thái `VERIFYING` khi cần.
+14. **Quan sát và kiểm thử:** đo duplicate, gap, stale results, conflicting results, thời gian hội tụ; thử restart/race/callback muộn.
+
+## Ghi nhớ
+
+**Queue và webhook vận chuyển tín hiệu; job store, workflow state và desired state quyết định ý nghĩa của tín hiệu đó.** IDP đáng tin cậy không dựa vào giả định mọi event đến một lần, đúng thứ tự, đúng lúc. Nó dùng inbox để chặn giao lặp, idempotency và định danh tài nguyên để bảo vệ side effect, version/sequence để kiểm soát thứ tự, attempt/fencing để không nhận kết quả lỗi thời, và reconciliation để xử lý những tác động đã xảy ra bên ngoài. Nhờ đó, các lộ trình self-service vẫn giữ được **trạng thái chính xác, giới hạn quyền, khả năng phục hồi và trải nghiệm dự đoán được** cho developer dù hạ tầng có retry, delay hoặc replay message.

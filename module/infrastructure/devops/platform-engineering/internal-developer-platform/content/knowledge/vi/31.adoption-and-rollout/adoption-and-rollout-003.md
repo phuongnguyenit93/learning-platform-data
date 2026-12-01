@@ -1,622 +1,1306 @@
 # Tích hợp công cụ hiện có trước khi cân nhắc thay thế diện rộng
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Một tổ chức thường đã có nhiều công cụ phục vụ vòng đời phần mềm: source control, CI/CD, artifact registry, infrastructure as code, secrets, observability, ticketing, identity, cloud console và hệ thống quản lý chi phí. Những công cụ này có thể được các team sử dụng lâu năm, chứa dữ liệu quan trọng và đã tích hợp với quy trình vận hành hiện tại.
+## 1. Vì sao IDP nên bắt đầu từ hệ sinh thái công cụ đang có?
 
-Khi xây dựng IDP, phản xạ thay thế toàn bộ toolchain bằng một bộ công cụ mới có thể tạo ra chi phí chuyển đổi lớn, làm gián đoạn delivery và buộc nhiều team thay đổi cùng lúc. Một hướng tiếp cận thực tế là tích hợp các công cụ đang có trước, tạo trải nghiệm self-service và workflow thống nhất ở phía trên, sau đó đánh giá từng thành phần dựa trên bằng chứng. Chỉ cân nhắc thay thế khi có vấn đề rõ ràng về năng lực, chi phí, bảo mật, khả năng mở rộng hoặc trải nghiệm mà tích hợp không giải quyết được.
+**Internal Developer Platform (IDP)** là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những **lộ trình chuẩn (golden paths)**. Nền tảng thường kết nối service catalog, source control, CI/CD, artifact registry, cloud/Kubernetes, secrets, identity, observability, security scanning, incident management và hệ thống quản trị chi phí.
 
-Tích hợp trước không có nghĩa phải giữ mọi công cụ mãi mãi. Nó giúp tổ chức tạo giá trị sớm, bảo toàn đầu tư hiện có, giảm rủi ro migration và thu thập dữ liệu thực tế trước khi đưa ra quyết định thay thế.
+Một tổ chức thường đã có nhiều công cụ phục vụ từng phần của developer workflow trước khi xây IDP. Source control có repository templates; CI system có pipeline library; cloud portal có resource catalog; Kubernetes có operators; observability có dashboards; ticketing có approval workflows. Những công cụ đó có thể đang giải quyết tốt một phần công việc, có API, dữ liệu và nhóm vận hành riêng.
 
-## 1. Vì sao nên bắt đầu bằng tích hợp?
+Nếu IDP tạo lại tất cả chức năng mà không hiểu hệ sinh thái hiện tại, tổ chức có thể có thêm portal, thêm database, thêm identity mapping, thêm integration và thêm một nơi developer phải cập nhật trạng thái. Một lớp giao diện mới không tự động tạo ra self-service. Ngược lại, nếu IDP tích hợp đúng các công cụ hiện có, developer có thể đi qua một journey thống nhất trong khi các hệ thống chuyên trách tiếp tục thực hiện phần việc mà chúng làm tốt.
 
-Toolchain hiện tại thường phản ánh nhiều năm lựa chọn kỹ thuật và tổ chức. Mỗi công cụ có thể đang giữ một phần trạng thái quan trọng: repository, build history, artifact, deployment record, secrets, alerts, approval hoặc cost allocation. Thay công cụ có thể đòi hỏi chuyển dữ liệu, đổi quyền, cập nhật automation và huấn luyện người dùng.
+Ví dụ, team đã dùng GitHub Enterprise hoặc GitLab để quản lý repository, Jenkins hoặc GitHub Actions để build, Harbor hoặc cloud registry để lưu image và Argo CD để triển khai. IDP không nhất thiết phải thay source control, CI engine, registry và GitOps controller. Nó có thể cung cấp một service creation journey, gọi API tạo repository, sinh pipeline config, đăng ký catalog, cấp runtime identity và theo dõi deployment status từ các hệ thống hiện hữu.
 
-Tích hợp giúp IDP giải quyết một vấn đề thường gặp: developer phải tự điều phối nhiều hệ thống để hoàn thành một tác vụ. Portal có thể cung cấp một điểm vào thống nhất, còn adapter và workflow gọi các hệ thống chuyên trách phía sau.
+Bài **“Tích hợp công cụ hiện có trước khi cân nhắc thay thế diện rộng”** thuộc chương **Triển khai áp dụng** của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Bài học xây dựng cách tiếp cận integration-first: kiểm kê toolchain, map capability và ownership, chọn integration patterns, bảo vệ source of truth, xử lý identity/data contracts, đánh giá buy/build/replace và triển khai migration theo từng bước.
 
-### Giá trị của cách tiếp cận tích hợp
+Sau bài học, người đọc có thể:
 
-- **Giảm gián đoạn:** team tiếp tục dùng quy trình và công cụ đã vận hành trong khi IDP bổ sung lớp self-service.
-- **Tạo giá trị sớm:** có thể tự động hóa một tác vụ có ma sát cao mà chưa cần migration diện rộng.
-- **Bảo toàn dữ liệu và lịch sử:** build, deployment, incident và audit history vẫn ở hệ thống đang sở hữu chúng.
-- **Giảm lock-in mới:** IDP định nghĩa contract ổn định giữa developer experience và công cụ thực thi.
-- **Học từ usage thực tế:** platform team biết công cụ nào đáp ứng tốt, chỗ nào cần adapter và chỗ nào thực sự thiếu năng lực.
-- **Chia nhỏ rủi ro:** mỗi integration có thể được triển khai, quan sát và thay đổi độc lập.
+1. Kiểm kê công cụ, workflow, owner và dependency hiện có.
+2. Phân biệt capability, product, system of record và orchestration layer.
+3. Xác định chức năng nào nên giữ, tích hợp, mở rộng hoặc thay thế.
+4. Thiết kế integration qua API, events, webhooks, adapters và declarative configuration.
+5. Xác định source of truth và tránh dual-write giữa các hệ thống.
+6. Thiết kế identity, authorization, data mapping, idempotency và error handling.
+7. Đo chi phí tích hợp so với chi phí thay thế.
+8. Xây pilot, migration path, rollback và decommission plan.
+9. Đánh giá adoption, reliability, operational toil và developer experience sau tích hợp.
 
-### Tích hợp không tự động làm toolchain đơn giản
+> **Nguyên tắc:** IDP nên điều phối trải nghiệm và policy xuyên suốt journey, đồng thời tận dụng capability chuyên trách đã có. Chỉ thay thế khi có khoảng trống, rủi ro hoặc tổng chi phí được chứng minh bằng evidence.
 
-Nếu portal chỉ gom nhiều link hoặc tạo thêm một lớp form nhưng vẫn yêu cầu developer nhập lại cùng dữ liệu, trải nghiệm chưa được cải thiện. IDP cần điều phối workflow, chuẩn hóa metadata, kiểm tra trạng thái và xử lý lỗi giữa các hệ thống. Một lớp tích hợp tốt làm giảm số thao tác và giúp người dùng hiểu tác vụ đang ở bước nào.
+## 2. Phân biệt tool, capability, workflow và source of truth
 
-## 2. Bắt đầu bằng inventory công cụ và workflow hiện tại
+Một sản phẩm có thể cung cấp nhiều capability; một capability có thể được nhiều công cụ cùng hỗ trợ. Không nên quyết định thay thế chỉ dựa trên tên sản phẩm hoặc giao diện.
 
-Trước khi thiết kế integration, cần biết tổ chức đang dùng gì, công cụ nào là nguồn sự thật, ai sở hữu và workflow nào phụ thuộc vào nó. Không nên bắt đầu từ danh sách sản phẩm muốn mua hoặc thay thế.
+| Khái niệm | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| Tool/system | Sản phẩm hoặc dịch vụ kỹ thuật | GitLab, Jenkins, Vault, Kubernetes |
+| Capability | Khả năng mà developer cần | Tạo repository, build image, cấp secret |
+| Workflow | Chuỗi bước tạo ra outcome | Tạo service tới staging deployment |
+| System of record | Authority lưu trạng thái chuẩn | Identity directory, service catalog |
+| Orchestrator | Điều phối nhiều hệ thống | IDP workflow engine |
+| Adapter/connector | Chuyển đổi contract giữa IDP và tool | Git provider adapter |
+| Control plane | Quản lý intent, policy, lifecycle | IDP API/catalog/policy |
+| Execution plane | Thực hiện công việc hoặc chạy workload | CI workers, Kubernetes, cloud |
 
-### Inventory theo capability
+### 2.1. Bắt đầu từ capability, không bắt đầu từ vendor
 
-| Capability | Công cụ hiện có thường gặp | Dữ liệu/trạng thái quan trọng |
-|---|---|---|
-| Source control | Git hosting, repository management | Repository, branch, PR, permission, webhook |
-| CI | Build server, hosted CI runner | Build definition, execution, logs, test result |
-| CD/GitOps | Deployment controller, release tool | Desired revision, rollout, environment state |
-| Artifact | Container/package registry | Artifact digest, provenance, retention |
-| IaC | Terraform/OpenTofu, cloud templates | State, plan, module, provider configuration |
-| Identity/access | SSO, directory, IAM | Principal, group, role, token, policy |
-| Secrets/certificates | Secret manager, PKI | Secret reference, lease, certificate status |
-| Observability | Metrics, logs, traces, alerting | Telemetry, dashboard, alert, incident |
-| Ticketing/approval | ITSM, issue tracker | Request, approval, change record |
-| Cost/FinOps | Billing export, cost platform | Usage, allocation, budget, forecast |
-| Runtime/platform | Kubernetes, cloud services, VM platform | Resource, quota, workload and health state |
+Hỏi developer cần hoàn thành công việc gì: tạo service, build artifact, deploy, quản lý secrets hay quan sát runtime. Sau đó xác định capability đang được cung cấp ở đâu và trải nghiệm hiện tại có khoảng trống nào.
 
-### Mô tả workflow thay vì chỉ liệt kê tool
+### 2.2. Một tool có thể giữ vai trò chuyên trách
 
-Với mỗi capability, hãy mô tả một tác vụ đầu-cuối:
+CI system có thể là authority cho build execution; artifact registry quản lý image digest; identity provider quản lý principal; IDP chỉ kết nối chúng thành journey. Không cần gom mọi trạng thái vào một database mới.
 
-1. Developer bắt đầu ở đâu?
-2. Họ phải cung cấp thông tin gì và nhập ở bao nhiêu nơi?
-3. Hệ thống nào xác thực identity và quyền?
-4. Hệ thống nào là nguồn sự thật cho trạng thái?
-5. Ai hoặc thành phần nào thực hiện hành động?
-6. Kết quả được phản ánh ở đâu?
-7. Khi lỗi, ai nhận cảnh báo và ai có thể retry?
-8. Có bước thủ công hoặc ticket nào đang gây chờ đợi?
+### 2.3. IDP không phải một monolithic replacement suite
 
-Ví dụ, tạo một environment có thể bắt đầu bằng ticket, sau đó operator tạo cloud resource bằng IaC, pipeline deploy ứng dụng, người vận hành cập nhật DNS và gửi thông tin cho developer. IDP có thể điều phối các bước đó thành một workflow tự phục vụ mà vẫn gọi công cụ chuyên trách hiện tại.
+IDP là product experience và orchestration layer. Một IDP tốt có thể cung cấp catalog, policy, workflows và developer portal trong khi dựa vào nhiều hệ thống chuyên trách. Điều quan trọng là developer có một luồng công việc dễ hiểu, còn ownership và authority không bị mơ hồ.
 
-### Ghi nhận mức độ phụ thuộc và chủ sở hữu
+### 2.4. Phân biệt UI với capability
 
-Inventory nên lưu owner của từng công cụ, mức độ critical, API/automation sẵn có, SLA, chi phí, contract, dữ liệu được lưu và các consumer. Một công cụ không có API ổn định hoặc không có owner rõ có thể tạo rủi ro integration lớn hơn một công cụ có giao diện cũ nhưng contract tốt.
+Nếu hai công cụ có giao diện tương tự nhưng API, lifecycle, permission và operational model khác nhau, thay UI chưa chắc thay được capability. Ngược lại, có thể giữ backend tool và cung cấp một interface thống nhất.
 
-## 3. Lập capability map và tìm điểm tích hợp có giá trị
+## 3. Inventory toolchain trước khi thiết kế integration
 
-Capability map mô tả năng lực mà developer cần, không phụ thuộc một sản phẩm cụ thể. Đây là cách tránh thiết kế IDP quanh tên của một vendor.
+Không thể quyết định tích hợp hoặc thay thế nếu chưa biết tool nào đang được dùng, ai sở hữu và workflow thực tế diễn ra thế nào.
 
-Ví dụ capability “deploy service to staging” có thể cần:
+### 3.1. Inventory theo developer journey
 
-- Xác thực người dùng và team membership.
-- Kiểm tra service ownership và environment policy.
-- Lấy artifact đã được build và xác minh.
-- Tạo deployment request.
-- Gọi deployment controller.
-- Theo dõi rollout và health.
-- Ghi kết quả về service catalog.
-- Gửi notification và link tới logs/dashboard.
+Kiểm kê theo công việc:
+- Plan/design: issue tracker, architecture repository, docs.
+- Source: Git hosting, code review, templates.
+- Build/test: CI runners, test systems, quality gates.
+- Artifact: container/package registries, signing.
+- Provision: Terraform/Pulumi, cloud APIs, Kubernetes operators.
+- Deploy: GitOps, CD tools, release management.
+- Secrets/identity: IdP, Vault, cloud IAM, workload identity.
+- Observe: logs, metrics, traces, dashboards, alerting.
+- Secure: SAST, SCA, container scan, policy-as-code, SBOM.
+- Operate: incident management, on-call, change management.
+- Govern: CMDB, service catalog, cost management, audit.
 
-Một workflow có thể chạm nhiều tool nhưng developer chỉ cần tương tác với một entry point. Capability map cho biết những integration nào thực sự cần thiết và phần nào có thể được chuẩn hóa bởi IDP.
+### 3.2. Inventory record
 
-### Ưu tiên theo giá trị và độ khả thi
+| Field | Nội dung cần ghi |
+| --- | --- |
+| Tool/capability | Tên hệ thống và việc nó làm |
+| Product owner | Người/team chịu trách nhiệm sản phẩm |
+| Technical owner | Team vận hành và hỗ trợ |
+| User groups | Teams/personas đang dùng |
+| Workflow stage | Bước nào trong journey được hỗ trợ |
+| Source of truth | Dữ liệu nào hệ thống sở hữu |
+| API/events | Interfaces và limits |
+| Identity model | Human/workload auth |
+| Data classification | Dữ liệu lưu và chia sẻ |
+| Availability/SLO | Reliability và support hours |
+| Cost/license | Chi phí trực tiếp và vận hành |
+| Constraints | Rate limits, regions, quotas, lifecycle |
+| Pain points | Delay, duplicate work, manual steps |
+| Exit/contract | Export, portability, vendor dependency |
 
-| Tiêu chí | Câu hỏi |
-|---|---|
-| Developer friction | Tác vụ có nhiều thao tác lặp, chờ đợi hoặc chuyển ngữ cảnh không? |
-| Frequency | Tác vụ xảy ra thường xuyên tới mức nào? |
-| Business impact | Tác vụ có ảnh hưởng delivery, reliability, security hoặc cost không? |
-| Integration readiness | Công cụ có API, event, CLI hoặc automation interface ổn định không? |
-| Ownership | Có owner và support path rõ không? |
-| Risk | Integration có thể tạo side effect, quyền rộng hoặc failure mode mới nào? |
-| Reuse | Capability có thể phục vụ nhiều team và service không? |
+### 3.3. Thu thập evidence
 
-Nên ưu tiên workflow thường xuyên, ma sát cao, có contract tương đối ổn định và có owner hợp tác. Một integration ít được dùng nhưng có blast radius lớn cần được xử lý theo cách tiếp cận risk-first, không chỉ dựa vào tần suất.
+Dùng:
+- System usage và API telemetry.
+- Ticket volume và support requests.
+- CI/CD duration và failure logs.
+- Provisioning lead time.
+- User interviews và shadowing.
+- Architecture/dependency diagrams.
+- Contract/license và support commitments.
+- Incident history.
+- Owner interviews.
 
-## 4. Quyết định build, buy, integrate hay replace
+Không kết luận tool “không được dùng” chỉ vì dashboard không có traffic; có thể traffic được truy cập qua service account hoặc integration khác.
 
-Mỗi capability có thể được xử lý bằng một trong bốn hướng. Không cần chọn một chiến lược duy nhất cho toàn bộ platform.
+### 3.4. Shadow IT và workflow ngoài catalog
 
-| Hướng | Khi phù hợp | Rủi ro cần cân nhắc |
-|---|---|---|
-| Build | Năng lực đặc thù, khác biệt và không có giải pháp phù hợp | Chi phí phát triển, bảo trì và thiếu chuyên môn vận hành |
-| Buy | Năng lực phổ biến cần triển khai nhanh, sản phẩm đáp ứng yêu cầu | License, vendor dependency, data residency và giới hạn tích hợp |
-| Integrate | Công cụ hiện có đáp ứng chức năng nhưng trải nghiệm phân mảnh | API limitations, adapter maintenance và nhiều nguồn trạng thái |
-| Replace | Công cụ hiện tại không đáp ứng yêu cầu quan trọng và chi phí tích hợp quá cao | Migration, downtime, dữ liệu, training và coexistence |
+Tìm script cá nhân, repository mẫu, cloud resources tạo thủ công, webhook tự viết và spreadsheet quản lý approvals. Chúng có thể cho thấy nhu cầu chưa được tool chính thức đáp ứng, nhưng cũng có thể tạo rủi ro và thiếu ownership.
 
-### Câu hỏi trước khi thay thế
+### 3.5. Phân biệt adoption thấp với tool không phù hợp
 
-1. Vấn đề nào cụ thể đang không được giải quyết?
-2. Vấn đề nằm ở công cụ, cách cấu hình, quy trình hay ownership?
-3. Có thể giải quyết bằng API, adapter, workflow hoặc chuẩn hóa contract không?
-4. Công cụ mới có cải thiện outcome đã đo được không?
-5. Dữ liệu, lịch sử, quyền và automation sẽ được chuyển như thế nào?
-6. Có thể chạy song song trong một khoảng thời gian không?
-7. Tổng chi phí chuyển đổi và vận hành dài hạn là bao nhiêu?
+Adoption thấp có thể do:
+- Không ai biết tool tồn tại.
+- Access/onboarding khó.
+- UX hoặc docs kém.
+- Tool không giải quyết đúng job.
+- Reliability thấp.
+- Policy/permissions cản trở.
+- Tool chỉ phục vụ một cohort nhỏ.
 
-Thay thế diện rộng chỉ nên được chọn khi có bằng chứng rằng tích hợp không đạt mục tiêu hoặc tổng chi phí/rủi ro của việc giữ công cụ cũ cao hơn phương án mới.
+Cần hiểu nguyên nhân trước khi thay thế.
 
-## 5. Thiết kế integration architecture quanh contract
+## 4. Map capability với hệ thống hiện có
 
-IDP nên giao tiếp với công cụ qua contract ổn định thay vì để portal phụ thuộc trực tiếp vào API riêng của từng vendor. Contract mô tả operation, input, output, lỗi, authentication, timeout và semantics của trạng thái.
+Capability map cho biết nơi nào đã có chức năng, nơi nào thiếu và nơi nào bị chồng lấn.
 
-### Adapter pattern
+### 4.1. Capability matrix mẫu
 
-Adapter chuyển đổi giữa contract chuẩn của IDP và API cụ thể của công cụ. Ví dụ, interface nội bộ có operation `createRepository`, còn adapter có thể gọi Git provider A hoặc provider B.
+| IDP capability | Tool hiện có có thể hỗ trợ | IDP cần làm gì |
+| --- | --- | --- |
+| Repository creation | Git hosting API/templates | Orchestrate và apply standards |
+| CI pipeline | CI platform | Generate config, trigger, track status |
+| Artifact build/sign | CI + registry/signing service | Bind digest và provenance |
+| Service catalog | Catalog/CMDB | Resolve ownership, expose discovery |
+| Provisioning | IaC engine/cloud/Kubernetes | Submit operation, track lifecycle |
+| Secrets | Vault/cloud secret manager | Bind workload identity và secret references |
+| Deployment | GitOps/CD system | Request rollout, read health |
+| Observability | Logs/metrics/traces tools | Bootstrap defaults và link resources |
+| Security scanning | Scanner/SBOM/policy engine | Enforce gates, consume evidence |
+| Incident/on-call | Incident management | Route owner and runbook context |
+| Cost governance | Billing/FinOps platform | Bind labels, expose allocation |
 
-Adapter nên:
+### 4.2. Overlap không nhất thiết là duplication
 
-- Chuyển đổi request/response và error code.
-- Xác thực identity và scope.
-- Áp dụng timeout, retry và rate limit.
-- Hỗ trợ idempotency cho thao tác có side effect.
-- Ghi correlation ID và audit.
-- Chuẩn hóa trạng thái thành vocabulary của IDP.
-- Che giấu khác biệt không cần thiết của vendor.
-- Phơi bày capability hoặc limitation không thể chuẩn hóa.
+Một portal và IDP có thể cùng hiển thị service catalog, nhưng một bên là inventory tổng thể, bên kia là entry point cho lifecycle. Cần xác định ai sở hữu field và ai chỉ hiển thị projection.
 
-Không nên xây một adapter khổng lồ biết mọi nghiệp vụ. Mỗi adapter nên có boundary theo capability hoặc hệ thống đích, có owner và contract test riêng.
+### 4.3. Gap analysis
 
-### Anti-corruption layer
+Với từng capability, ghi:
+- Available and fit.
+- Available but limited.
+- Missing.
+- Duplicated.
+- Unsupported integration.
+- High operational burden.
+- Security/compliance gap.
 
-Anti-corruption layer giữ mô hình miền của IDP không bị phụ thuộc vào thuật ngữ hoặc data model của công cụ cũ. Ví dụ, hệ thống CI có thể dùng `job`, hệ thống khác dùng `pipeline run`, còn IDP có thể chuẩn hóa thành `BuildExecution` với trạng thái và liên kết artifact rõ ràng.
+### 4.4. Không đánh đồng feature checklist
 
-Lớp này đặc biệt hữu ích khi tổ chức đang dùng nhiều công cụ hoặc có kế hoạch thay đổi provider sau này. Tuy nhiên, không nên xóa mất semantics quan trọng của công cụ gốc; cần lưu reference và raw diagnostic có kiểm soát để operator điều tra.
+Một công cụ có “template support” chưa chắc phù hợp nếu không có versioning, approval, audit hoặc API. Đánh giá semantics và lifecycle, không chỉ đếm feature.
 
-### Sơ đồ kiến trúc tích hợp
+## 5. Phân loại quyết định: keep, integrate, extend, replace hoặc retire
+
+Không phải mọi capability đều cần cùng một chiến lược.
+
+| Decision | Khi phù hợp | Ví dụ |
+| --- | --- | --- |
+| Keep | Tool làm tốt job và không cần thay đổi | Giữ Git hosting |
+| Integrate | Tool tốt nhưng workflow rời rạc | IDP gọi API tạo repo |
+| Extend | Tool thiếu một capability nhỏ có thể bổ sung | Thêm plugin hoặc pipeline library |
+| Wrap | API/UX chưa phù hợp nhưng backend có giá trị | Tạo adapter có contract |
+| Consolidate | Nhiều tools trùng capability | Chuẩn hóa một supported CI service |
+| Replace | Gap/risk/TCO không thể giải quyết hợp lý | Thay provisioning engine cũ |
+| Retire | Tool không còn owner hoặc demand | Ngừng portal trùng lặp sau migration |
+
+### 5.1. Keep là một quyết định chủ động
+
+Giữ tool cần có owner, support, security patching, API lifecycle và roadmap. “Không thay” không có nghĩa bỏ mặc.
+
+### 5.2. Integrate trước khi replace
+
+Nếu tool có API ổn định và đáp ứng requirements, integration thường cho phép kiểm chứng value nhanh hơn. Sau pilot có thể phát hiện chỉ cần bổ sung adapter hoặc UX.
+
+### 5.3. Extend có thể tạo coupling
+
+Plugin hoặc custom script giúp lấp gap nhanh, nhưng cần versioning, compatibility, ownership và support. Đừng tạo extension không có maintainer.
+
+### 5.4. Replace cần exit plan
+
+Phải xác định data migration, resource ownership, contract compatibility, parallel run, rollback và decommission. Không thay tool chỉ bằng cách đổi URL portal.
+
+### 5.5. Retire khi đã chứng minh không còn dependency
+
+Tìm scheduled jobs, API clients, service accounts, webhook subscriptions, reports và historical records trước khi tắt. Một tool ít người dùng vẫn có thể là dependency quan trọng của một workflow.
+
+## 6. Integration-first architecture cho IDP
+
+IDP nên cung cấp một control plane điều phối journey, còn tool hiện hữu thực thi capability theo contract rõ.
 
 ~~~mermaid
 flowchart TD
-    DEV["Developer"] --> PORTAL["IDP Portal / CLI / API"]
-    PORTAL --> CATALOG["Service Catalog + Policy"]
-    PORTAL --> WF["Workflow Orchestrator"]
-    WF --> ADAPTERS["Capability Adapters"]
-    ADAPTERS --> SCM["Source Control"]
-    ADAPTERS --> CI["CI / Artifact Registry"]
-    ADAPTERS --> CD["CD / GitOps"]
-    ADAPTERS --> CLOUD["Cloud / IaC"]
-    ADAPTERS --> SECRETS["Secrets / Identity"]
-    ADAPTERS --> OBS["Observability / ITSM"]
-    SCM --> EVENTS["Webhook / Event Ingestion"]
-    CI --> EVENTS
-    CD --> EVENTS
-    CLOUD --> EVENTS
-    EVENTS --> WF
-    WF --> STATUS["Unified Status + Audit"]
-    STATUS --> PORTAL
+    Dev["Developer / Team"] --> Portal["IDP Portal / CLI"]
+    Portal --> API["Self-service API"]
+    API --> Auth["Identity and policy"]
+    Auth --> Catalog["Service catalog / ownership"]
+    API --> Workflow["Workflow orchestration"]
+    Workflow --> SCM["Git provider"]
+    Workflow --> CI["CI platform"]
+    Workflow --> Provision["IaC / Cloud / Kubernetes"]
+    Workflow --> Secrets["Secrets manager"]
+    Workflow --> CD["GitOps / CD"]
+    CI --> Registry["Artifact registry / signing"]
+    CD --> Runtime["Runtime platform"]
+    Runtime --> Observe["Observability platform"]
+    SCM --> Status["Journey status and audit"]
+    CI --> Status
+    Provision --> Status
+    CD --> Status
+    Observe --> Status
 ~~~
 
-Portal và workflow sử dụng contract của IDP. Adapter kết nối hệ thống chuyên trách, còn webhook/event cập nhật trạng thái bất đồng bộ. Không nên giả định mọi công cụ đều cung cấp event đầy đủ; có thể cần polling có giới hạn hoặc reconciliation.
+### 6.1. Portal là entry point
 
-## 6. Chọn source of truth cho từng loại dữ liệu
+Portal giúp developer khám phá capability, nhập thông tin cần thiết và theo dõi journey. Nó không nên trở thành nơi chứa credentials hoặc thay thế mọi hệ thống chuyên trách.
 
-Tích hợp nhiều hệ thống dễ tạo ra dữ liệu trùng lặp. Cần xác định hệ thống nào có thẩm quyền cho từng loại dữ liệu và IDP giữ bản sao nào để phục vụ trải nghiệm.
+### 6.2. API là boundary của self-service
 
-| Dữ liệu | Nguồn sự thật có thể phù hợp | IDP sử dụng |
-|---|---|---|
-| User và group membership | Corporate identity/directory | Xác thực principal và team scope |
-| Service ownership | Service catalog/ownership registry | Policy, routing, cost và lifecycle |
-| Source code và PR | Source control | Liên kết repo, branch, review state |
-| Build result | CI system | Hiển thị build status và artifact |
-| Artifact digest/provenance | Artifact registry/attestation service | Promote và deploy đúng artifact |
-| Desired deployment state | GitOps repository hoặc deployment system theo mô hình | Theo dõi revision mong muốn |
-| Observed runtime state | Cluster/cloud/runtime API | Hiển thị health và drift |
-| Secret value | Secret manager | Chỉ lưu reference, không sao chép secret |
-| Incident và approval | ITSM/incident system nếu đã được chuẩn hóa | Liên kết và hiển thị trạng thái |
-| Cost/billing | Billing/FinOps system | Tổng hợp theo service/team |
+Backend xác minh identity, tenant, ownership, quota và policy. UI/CLI chỉ là clients. Không dựa vào hidden fields hoặc frontend validation để enforce security.
 
-IDP không cần trở thành database chứa mọi dữ liệu. Nó có thể giữ reference, normalized status và snapshot có thời hạn. Mỗi bản sao cần source, revision và timestamp để xử lý dữ liệu stale.
+### 6.3. Workflow orchestration điều phối, không sở hữu mọi state
 
-### Tránh dual-write không có kiểm soát
+Workflow engine lưu operation state và correlation, nhưng source control vẫn sở hữu repository state; CI sở hữu run state; provider sở hữu observed resource state; catalog sở hữu service metadata. IDP tổng hợp status có provenance.
 
-Nếu portal cập nhật catalog và một công cụ ngoài cùng lúc, một thao tác có thể thành công ở hệ thống này nhưng thất bại ở hệ thống kia. Không nên coi hai write là một transaction phân tán nếu không có cơ chế đảm bảo.
+### 6.4. Adapters cô lập vendor-specific behavior
 
-Có thể dùng workflow với trạng thái từng bước, transactional outbox ở hệ thống do mình quản lý, idempotency key và reconciliation. Portal chỉ báo hoàn tất khi các postcondition quan trọng đã được xác minh; nếu còn bước chờ, hiển thị `PENDING` hoặc `PARTIALLY_COMPLETED`.
+Mỗi adapter ánh xạ IDP capability contract sang API cụ thể. Nó xử lý auth, pagination, rate limits, retries, error mapping và provider-specific fields. Workflow không nên chứa nhiều vendor-specific conditionals.
 
-## 7. Tích hợp identity, quyền và audit
+### 6.5. Async operations là mặc định cho provisioning dài
 
-IDP thường là điểm vào cho nhiều công cụ có quyền mạnh. Vì vậy, integration phải giữ nguyên ranh giới quyền thay vì dùng một credential quản trị chung cho mọi request.
+Tạo resource có thể mất nhiều phút. API nhận request, trả operation ID, sau đó worker thực thi và publish status/events. Client có thể poll hoặc subscribe. Không giữ HTTP request mở cho toàn bộ lifecycle.
 
-### Identity propagation
+## 7. Chọn integration pattern phù hợp
 
-- Xác minh user hoặc workload principal ở entry point.
-- Xác định team, service ownership và environment scope.
-- Chuyển context cần thiết tới adapter bằng cơ chế được tin cậy.
-- Dùng service identity riêng cho adapter gọi hệ thống đích.
-- Giới hạn scope theo capability và resource.
-- Ghi lại actor gốc cùng service principal thực thi.
+Không có một pattern duy nhất. Chọn theo khả năng của tool, latency, consistency và ownership.
 
-Không nên chuyển nguyên access token của user sang mọi hệ thống nếu audience và permission không phù hợp. Có thể dùng token exchange hoặc delegated authorization theo contract của identity provider.
+| Pattern | Khi phù hợp | Rủi ro cần quản lý |
+| --- | --- | --- |
+| Synchronous API | Lookup/validation nhanh | Timeout và dependency availability |
+| Asynchronous command | Provisioning/deployment dài | Operation lifecycle và duplicate |
+| Webhook | Nhận trạng thái thay đổi | Signature, replay, delivery order |
+| Event stream | Nhiều consumers và audit events | Schema evolution, ordering |
+| Polling | Tool không có webhook | Rate limits và stale status |
+| GitOps/declarative | Desired state quản lý qua Git | Reconciliation và drift |
+| Adapter/plugin | Chuẩn hóa vendor-specific API | Plugin lifecycle và compatibility |
+| File import/export | Tool thiếu API | Data freshness và manual sync |
+| Human approval | Decision cần authority | Queue/SLA và audit |
 
-### Least privilege và credential lifecycle
+### 7.1. Synchronous request
 
-Mỗi adapter chỉ nên có quyền cần thiết cho operation mà nó thực hiện. Credential cần được lưu trong secret manager, rotate và revoke theo lifecycle. Không nhúng token trong template, repository hoặc log.
+Dùng cho operations nhanh, có bounded timeout. Ví dụ validate repository name hoặc đọc quota. Không đồng bộ provisioning kéo dài trong một request.
 
-Với thao tác nhạy cảm như production deploy, policy cần đánh giá user permission, approval và artifact identity. Adapter không được biến một request không đủ quyền thành hành động hợp lệ chỉ vì service account của adapter có quyền rộng.
+### 7.2. Asynchronous command
 
-### Audit xuyên hệ thống
+Mỗi command có operation ID, idempotency key, requester, tenant, desired target, deadline và state. Worker có retry policy và compensation cho partial failure.
 
-Một action có thể đi qua portal, workflow, adapter và provider. Cần correlation ID để nối các record, cùng actor, service identity, resource, action, policy decision và kết quả. Không nên log secret hoặc dữ liệu nhạy cảm từ request.
-
-## 8. Tích hợp qua API, webhook, event và CLI
-
-Các công cụ hiện có có mức hỗ trợ tích hợp khác nhau. Chọn cơ chế phù hợp với semantics của thao tác.
-
-| Cơ chế | Phù hợp với | Lưu ý |
-|---|---|---|
-| REST/GraphQL API | Tạo request, đọc trạng thái, cập nhật metadata | Contract, pagination, rate limit, auth |
-| Webhook | Báo build, PR, deployment hoặc incident event | Signature verification, replay, duplicate và out-of-order |
-| Message/event bus | Điều phối event giữa nhiều service | Schema evolution, delivery semantics, idempotency |
-| CLI | Tích hợp vào developer workflow hoặc automation | Version compatibility, auth và output format |
-| SDK | Tích hợp có cấu trúc cho ứng dụng nội bộ | Versioning và support matrix |
-| File/Git integration | GitOps, IaC và cấu hình declarative | Review, reconciliation và drift |
-| Polling | Công cụ không có webhook hoặc cần reconcile | Backoff, quota, freshness và tránh polling storm |
-
-### Webhook cần được bảo vệ
-
-Webhook handler cần xác minh signature hoặc cơ chế xác thực tương đương, kiểm tra timestamp/replay window, giới hạn payload và xử lý event trùng. Event đến sai thứ tự không được làm trạng thái mới quay về trạng thái cũ. Nếu event chỉ báo “deployment updated”, IDP có thể cần query hệ thống nguồn để lấy trạng thái hiện tại.
-
-### Polling có giới hạn
-
-Polling nên dùng backoff, jitter, concurrency cap và checkpoint. Không poll mọi resource mỗi giây chỉ để cập nhật dashboard. Có thể dùng event cho cập nhật nhanh và periodic reconciliation để phát hiện event bị mất.
-
-### CLI không phải contract ẩn
-
-Nếu chỉ có CLI, cần xác định output machine-readable, exit code, version và cách truyền credential. Adapter không nên parse text human-readable dễ thay đổi nếu CLI có JSON output hoặc API ổn định hơn.
-
-## 9. Tích hợp CI/CD, artifact và deployment
-
-Một IDP có thể cung cấp workflow thống nhất trong khi tiếp tục dùng CI/CD hiện tại. Điều cần chuẩn hóa là cách yêu cầu build, xác định artifact, promote và theo dõi deployment.
-
-### Build contract
-
-Contract build có thể gồm:
-
-- Repository và revision.
-- Build definition hoặc template reference.
-- Parameters đã được allowlist.
-- Build execution ID.
-- Status và diagnostic link.
-- Artifact digest, provenance và scan result.
-
-Không nên chỉ trả “build success”. Cần liên kết artifact bất biến với revision và nguồn build để downstream deploy đúng thứ đã được kiểm tra.
-
-### Deploy contract
-
-Deploy request có thể gồm service, environment, artifact digest, config revision, change reference và approval. Deployment adapter gọi CD/GitOps system rồi cập nhật IDP bằng status đã chuẩn hóa.
-
-IDP cần phân biệt:
-
-- Request được chấp nhận.
-- Rollout đã bắt đầu.
-- Workload đã hội tụ về desired state.
-- Health check đạt.
-- Release được xác nhận hoàn tất hoặc rollback.
-
-Việc ghi GitOps commit không đồng nghĩa ứng dụng đã phục vụ phiên bản mới.
-
-### Coexistence của nhiều CI/CD tool
-
-Trong giai đoạn chuyển tiếp, team có thể dùng nhiều hệ thống CI hoặc CD. IDP nên chuẩn hóa contract ở mức cần thiết, nhưng vẫn cho phép khác biệt về capability và policy. Không nên ép một abstraction giả định mọi công cụ có cùng semantics nếu điều đó làm mất khả năng kiểm soát.
-
-## 10. Tích hợp IaC và cloud provisioning
-
-Infrastructure as Code hiện có có thể chứa nhiều module, state và policy đã được sử dụng trong production. IDP nên tái sử dụng các module đã được kiểm chứng qua workflow và template thay vì tạo một hệ provisioning cạnh tranh ngay lập tức.
-
-### Các cách tích hợp
-
-- Gọi pipeline IaC hiện có qua API hoặc workflow trigger.
-- Dùng module đã phê duyệt làm building block trong project template.
-- Đưa request parameters qua schema đã validate.
-- Đọc plan/result và resource outputs để cập nhật catalog.
-- Liên kết state backend và provider resource ID.
-- Dùng policy-as-code hiện tại làm guardrail hoặc tích hợp decision result.
-
-### Ranh giới ownership của state
-
-Không để IDP và một công cụ IaC khác cùng quản lý một resource theo hai desired state độc lập. Cần chỉ rõ controller nào sở hữu resource và ai có quyền sửa. Nếu IDP gọi Terraform pipeline, pipeline/state backend vẫn là nơi quản lý state theo thiết kế đó; catalog lưu reference và trạng thái đã xác minh.
-
-### Import tài nguyên hiện có
-
-Khi onboarding service đã tồn tại, cần discovery/import có kiểm soát:
-
-1. Xác định resource ID từ provider.
-2. Đối chiếu service, environment và owner.
-3. Kiểm tra resource có đang được IaC hoặc controller khác quản lý không.
-4. Xác định desired state và drift.
-5. Gắn metadata/labels theo quy trình.
-6. Đăng ký reference vào catalog.
-7. Chỉ bật reconciliation sau khi owner xác nhận ownership boundary.
-
-Không nên import rồi lập tức reconcile nếu chưa hiểu resource đang được quản lý bởi hệ thống nào; controller có thể thay đổi hoặc xóa tài nguyên ngoài ý muốn.
-
-## 11. Tích hợp observability, incident và service catalog
-
-IDP nên đưa developer tới đúng ngữ cảnh vận hành mà không cố sao chép toàn bộ log, metric hoặc incident database.
-
-### Service catalog là điểm nối
-
-Catalog có thể liên kết:
-
-- Repository và owner.
-- Build/deployment history.
-- Runtime environment và resource references.
-- Dashboard, logs, traces và alert.
-- Runbook và support channel.
-- Incident và change record.
-- Dependency/service relationship.
-
-### Trạng thái cần được chuẩn hóa
-
-Ví dụ, các công cụ monitoring có thể có trạng thái alert khác nhau. IDP có thể chuẩn hóa thành `HEALTHY`, `DEGRADED`, `UNAVAILABLE` hoặc `UNKNOWN`, đồng thời giữ link tới nguồn gốc và chi tiết chuyên môn.
-
-Không nên dùng một trạng thái tổng hợp để che giấu tín hiệu quan trọng. Nếu một service có alert critical, portal cần hiển thị mức độ và nguồn thay vì chỉ báo “warning” chung chung.
-
-### Incident integration
-
-Khi incident được tạo, IDP có thể liên kết service owner, on-call route, runbook và deployment gần nhất. Khi incident kết thúc, dữ liệu có thể hỗ trợ phân tích change failure và platform impact. Quyền xem incident vẫn theo policy của hệ thống nguồn.
-
-## 12. Tích hợp ticketing và approval mà không tái tạo quy trình thủ công
-
-Nhiều tổ chức có ITSM hoặc issue tracker làm hệ thống chính thức cho approval, change management hoặc audit. IDP có thể khởi tạo request và liên kết trạng thái thay vì xây một approval engine song song không đồng bộ.
-
-### Phân biệt request và approval
-
-- IDP thu thập intent, context và metadata cần thiết.
-- Policy xác định request có cần approval không.
-- Hệ thống approval hiện có lưu quyết định và người phê duyệt nếu đó là source of truth.
-- Workflow chờ approval event hoặc polling trạng thái.
-- Khi approval hợp lệ, workflow tiếp tục và ghi reference.
-
-### Tránh double approval
-
-Nếu một change đã được phê duyệt trong ITSM, IDP không nên yêu cầu người dùng duyệt lại cùng một nội dung mà không có lý do. Cần liên kết approval với đúng service, environment, artifact/revision, change window và policy. Nếu nội dung thay đổi sau approval, quyết định cũ có thể không còn hợp lệ.
-
-### Fallback khi hệ thống approval unavailable
-
-Với production change, không nên fail-open chỉ vì ITSM unavailable. Có thể giữ request ở trạng thái pending và thông báo. Emergency path cần được định nghĩa riêng, có principal, scope, thời hạn và audit.
-
-## 13. Quản lý trạng thái và lỗi giữa nhiều hệ thống
-
-Một workflow tích hợp thường không phải transaction nguyên tử. Một số bước có thể thành công trong khi bước sau thất bại. IDP cần mô hình hóa tiến trình và phục hồi thay vì chỉ có trạng thái success/failure cuối cùng.
-
-### Trạng thái workflow gợi ý
-
-| Trạng thái | Ý nghĩa |
-|---|---|
-| ACCEPTED | Request được ghi nhận bền vững |
-| VALIDATING | Đang kiểm tra schema, policy và dependency |
-| WAITING_APPROVAL | Đang chờ quyết định |
-| EXECUTING | Adapter đang thực hiện action |
-| WAITING_EXTERNAL | Đang chờ webhook/provider |
-| PARTIALLY_COMPLETED | Một số bước thành công, còn bước cần xử lý |
-| RETRY_PENDING | Lỗi tạm thời và sẽ thử lại theo policy |
-| FAILED | Không thể tiếp tục tự động hoặc lỗi không retry được |
-| COMPENSATING | Đang thực hiện hành động bù |
-| COMPLETED | Postcondition đã được xác minh |
-
-### Retry và idempotency
-
-Mọi operation có side effect cần xác định idempotency key hoặc cách kiểm tra kết quả trước khi retry. Timeout không cho biết chắc chắn provider chưa thực hiện action. Ví dụ, lệnh tạo repository có thể thành công nhưng response bị mất; retry mù có thể tạo repository trùng hoặc lỗi conflict.
-
-### Compensation và cleanup
-
-Nếu workflow tạo repository thành công nhưng provisioning cloud thất bại, cần quyết định giữ repository ở trạng thái partial, retry provisioning hay thực hiện compensation. Không nên xóa ngay mọi thứ đã tạo nếu có dữ liệu hoặc thay đổi do developer thực hiện sau bước đầu.
-
-Mỗi workflow cần xác định:
-
-- Các side effect và thứ tự.
-- Postcondition của từng bước.
-- Operation nào retry được.
-- Operation nào cần compensation.
-- Dữ liệu nào cần giữ khi lỗi.
-- Khi nào chuyển sang manual intervention.
-
-## 14. Coexistence và migration theo từng giai đoạn
-
-Khi IDP tích hợp công cụ cũ, có thể tồn tại giai đoạn hai cách thao tác song song: developer dùng portal hoặc tiếp tục quy trình cũ. Coexistence cần được thiết kế để tránh hai hệ thống cùng ghi một trạng thái mà không biết nhau.
-
-### Các giai đoạn thường gặp
-
-1. **Observe:** inventory và đo workflow hiện tại, chưa thay đổi cách thực thi.
-2. **Link:** catalog liên kết tới tool và dữ liệu hiện có.
-3. **Assist:** portal hiển thị trạng thái, cung cấp form và hướng dẫn, thao tác vẫn do tool cũ thực hiện.
-4. **Orchestrate:** IDP khởi tạo workflow qua API/adapter và theo dõi kết quả.
-5. **Standardize:** chuẩn hóa metadata, contract và policy trên các team.
-6. **Optimize:** cải thiện workflow, loại bỏ bước trùng lặp và đánh giá công cụ.
-7. **Replace selectively:** chỉ thay thành phần đã có business case và migration plan.
-
-### Strangler pattern
-
-Strangler pattern thay thế từng capability nhỏ theo ranh giới rõ. IDP có thể tiếp nhận một workflow mới trong khi công cụ cũ vẫn xử lý các workload khác. Khi capability mới ổn định, lưu lượng và trách nhiệm được chuyển dần.
-
-Không nên tạo một facade rồi để mọi request vẫn đi qua logic cũ không được cải thiện mãi mãi. Mỗi bước cần có mục tiêu, owner và tiêu chí quyết định tiếp tục hay dừng.
-
-### Tránh dual control
-
-Với mỗi resource hoặc workflow, phải biết hệ thống nào có quyền ghi desired state. Nếu portal và console cũ đều được phép sửa mà không có reconciliation, drift và race condition sẽ tăng. Có thể giới hạn quyền ghi theo cohort, resource scope hoặc giai đoạn migration.
-
-## 15. Pilot và rollout theo nhóm
-
-Không nên tích hợp tất cả toolchain cùng lúc. Chọn một workflow có giá trị, phạm vi vừa phải và team sẵn sàng hợp tác để kiểm chứng.
-
-### Chọn pilot
-
-Pilot phù hợp thường có:
-
-- Tác vụ xảy ra đủ thường xuyên để đo.
-- Owner của công cụ hiện tại sẵn sàng hỗ trợ.
-- API/automation có thể dùng an toàn.
-- Resource và data scope không quá rộng.
-- Outcome có thể quan sát, ví dụ thời gian provisioning hoặc tỷ lệ hoàn tất.
-- Có nhóm developer đại diện cho workload thực tế.
-
-### Rollout stages
-
-| Giai đoạn | Phạm vi | Tiêu chí |
-|---|---|---|
-| Technical proof | Test environment | Contract, auth, retry và error mapping hoạt động |
-| Internal pilot | Platform team | Workflow hoàn tất và có thể phục hồi lỗi |
-| Design partner | Một vài team tự nguyện | Task outcome và feedback đạt mục tiêu |
-| Limited production | Cohort/service scope nhỏ | SLO, security và support ổn định |
-| Broad rollout | Mở rộng theo team/domain | Adoption, reliability và cost trong ngưỡng |
-| General availability | Được công bố toàn tổ chức | Owner, docs, support và deprecation policy đầy đủ |
-
-### Exit criteria
-
-Trước khi mở rộng, cần xác định:
-
-- Tỷ lệ workflow thành công và thời gian hoàn tất.
-- Tỷ lệ retry, duplicate và manual intervention.
-- Số incident hoặc security finding do integration.
-- Tỷ lệ metadata đầy đủ và trạng thái đồng bộ.
-- Mức độ hài lòng của developer pilot.
-- Khả năng support của platform và tool owners.
-- Chi phí vận hành adapter và hệ thống đích.
-
-Không nên coi số lượng team onboard là tiêu chí duy nhất. Một pilot có nhiều người dùng nhưng workflow lỗi thường xuyên chưa sẵn sàng mở rộng.
-
-## 16. Khi nào tích hợp không còn phù hợp và nên thay thế?
-
-Sau khi có dữ liệu, có thể đánh giá lại từng công cụ. Thay thế hợp lý khi vấn đề không thể giải quyết bằng adapter hoặc quy trình và có lợi ích tổng thể rõ ràng.
-
-### Tín hiệu cần xem xét thay thế
-
-- Công cụ không còn được hỗ trợ hoặc có lỗ hổng không thể khắc phục.
-- API/automation quá hạn chế khiến workflow không đáng tin cậy.
-- Không đáp ứng yêu cầu bảo mật, compliance, data residency hoặc audit.
-- Reliability hoặc scale liên tục không đạt mục tiêu.
-- Chi phí license và vận hành cao hơn phương án thay thế sau khi tính đầy đủ migration.
-- Vendor lock-in hoặc contract khiến tổ chức không kiểm soát được dữ liệu quan trọng.
-- Developer friction vẫn cao dù đã cải thiện integration.
-- Công cụ tạo ra duplicate source of truth hoặc không thể duy trì ownership.
-
-### Đánh giá tổng chi phí sở hữu
-
-So sánh cần tính:
-
-- License/subscription.
-- Hạ tầng và vận hành.
-- Adapter và integration maintenance.
-- Training và developer productivity trong thời gian chuyển đổi.
-- Data migration và lịch sử cần giữ.
-- Security review và compliance evidence.
-- Downtime hoặc delivery slowdown.
-- Exit cost và khả năng quay lại nếu migration thất bại.
-
-Một công cụ mới có giá license thấp hơn chưa chắc có tổng chi phí thấp hơn nếu phải viết lại nhiều integration và duy trì hai hệ thống trong thời gian dài.
-
-### Decision matrix
-
-| Điều kiện | Hướng ưu tiên |
-|---|---|
-| Tool đáp ứng chức năng, API tốt, workflow chỉ phân mảnh | Integrate |
-| Tool có thể dùng được nhưng thiếu automation quan trọng | Integrate có giới hạn, đồng thời đánh giá build/buy |
-| Năng lực phổ biến, cần nhanh và sản phẩm đáp ứng yêu cầu | Buy |
-| Năng lực đặc thù, khác biệt và không có sản phẩm phù hợp | Build |
-| Tool không đáp ứng security/reliability và không có đường khắc phục | Replace có migration plan |
-| Không rõ vấn đề hoặc chưa có usage/outcome data | Observe và đo trước khi quyết định |
-
-## 17. Quản trị contract và vòng đời integration
-
-Integration là một sản phẩm kỹ thuật cần owner, versioning và support lifecycle. Một adapter không có contract rõ sẽ trở thành điểm phụ thuộc khó thay đổi.
-
-### Integration manifest minh họa
-
-~~~yaml
-apiVersion: platform.example/v1
-kind: Integration
-metadata:
-  id: ci-provider-main
-  ownerTeam: platform-delivery
-spec:
-  capability: build-execution
-  provider: existing-ci
-  contractVersion: "1.2"
-  auth:
-    mode: workload-identity
-    audience: ci-adapter
-  operations:
-    - startBuild
-    - getBuildStatus
-    - getArtifactReference
-  reliability:
-    timeoutSeconds: 10
-    retryPolicy: transient-only
-    idempotencyRequired: true
-  support:
-    runbook: docs/integrations/ci-provider.md
-    escalation: platform-delivery-oncall
-  lifecycle:
-    state: active
-    reviewDate: "2027-03-01"
+~~~mermaid
+sequenceDiagram
+    participant Dev as Developer
+    participant IDP as IDP API
+    participant Queue as Workflow queue
+    participant Adapter as Tool adapter
+    participant Tool as Existing tool
+    Dev->>IDP: Submit command + idempotency key
+    IDP->>IDP: Authenticate, authorize, persist operation
+    IDP-->>Dev: 202 Accepted + operation ID
+    IDP->>Queue: Enqueue command
+    Queue->>Adapter: Execute scoped action
+    Adapter->>Tool: Call provider API
+    Tool-->>Adapter: Result / external ID
+    Adapter-->>IDP: Operation event
+    IDP-->>Dev: Updated status and deep link
 ~~~
 
-Đây là ví dụ mô hình hóa. Manifest thực tế cần schema validation, secret reference, rate limit, webhook configuration, health check và provider-specific capability. Không lưu credential trực tiếp trong manifest.
+### 7.3. Webhook
 
-### Versioning và deprecation
+Xác minh signature, timestamp, replay protection và source identity. Xử lý duplicate/out-of-order events. Webhook chỉ là tín hiệu; với critical state có thể cần read-after-event từ source.
 
-Khi contract đổi, cần xác định backward compatibility và consumer. Adapter có thể hỗ trợ hai version trong thời gian chuyển tiếp. Khi thay provider, IDP contract nên giữ ổn định nếu semantics không đổi; nếu semantics khác, cần capability/version mới thay vì giả vờ tương thích.
+### 7.4. Event-driven integration
 
-### Ownership và support
+Dùng event khi nhiều consumers cần biết repository created, build completed, deployment healthy hoặc resource retired. Event cần schema version, event ID, source, subject, occurredAt và correlation ID.
 
-Mỗi integration cần:
+### 7.5. Polling
 
-- Owner team và technical contact.
-- Contract/API version.
-- Dependency và provider owner.
-- SLO hoặc availability expectation.
-- Dashboard, logs và runbook.
-- Credential rotation và access review.
-- Incident escalation.
-- Deprecation/exit plan.
+Nếu tool không có event support, dùng polling có cursor, backoff, jitter và per-tenant rate limits. Không để polling làm cạn API quota của tool đang phục vụ developer trực tiếp.
 
-## 18. Đo lường giá trị của chiến lược tích hợp
+### 7.6. GitOps
 
-Đo lường cần chứng minh tích hợp giúp developer hoàn thành công việc tốt hơn, đồng thời giảm rủi ro và chi phí vận hành.
+Với configuration declarative, IDP có thể tạo commit/PR hoặc cập nhật desired state repository. GitOps controller vẫn reconcile. Cần phân biệt PR merged, sync requested, sync complete và runtime healthy.
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Time to complete workflow | Thời gian từ request tới postcondition hoàn tất |
-| Manual handoff count | Số lần chuyển sang ticket hoặc thao tác operator |
-| Context switching | Số hệ thống developer phải tự truy cập để hoàn thành tác vụ |
-| Integration success rate | Tỷ lệ workflow qua adapter hoàn tất thành công |
-| Retry/duplicate rate | Tỷ lệ lỗi retry hoặc side effect trùng |
-| Partial completion rate | Tỷ lệ workflow dừng ở trạng thái một phần |
-| Mean time to recover integration | Thời gian phục hồi khi provider/adapter lỗi |
-| Metadata consistency | Tỷ lệ trạng thái catalog và provider được đồng bộ |
-| Developer voluntary adoption | Mức team chủ động chọn workflow đã tích hợp |
-| Developer satisfaction | Đánh giá trải nghiệm và độ tin cậy |
-| Integration maintenance cost | Chi phí duy trì adapter và contract |
-| Tool replacement cost avoided | Chi phí thay thế diện rộng được tránh, nếu ước tính có cơ sở |
+## 8. API contract và adapter design
 
-Không nên chỉ đếm số integration hoặc số tool được kết nối. Một integration không được dùng, có lỗi thường xuyên hoặc làm tăng số bước có thể không tạo giá trị.
+Một adapter tốt che giấu chi tiết vendor nhưng không che mất semantics quan trọng.
 
-### Đo trước và sau
+### 8.1. Capability contract
 
-Trước pilot, ghi baseline cho thời gian tác vụ, số bước thủ công, failure rate và support effort. Sau khi tích hợp, dùng cùng định nghĩa và cùng nhóm tác vụ để so sánh. Nếu có thể, so sánh với cohort tương tự chưa được rollout để giảm ảnh hưởng của thay đổi khác.
+Ví dụ contract cho repository:
+- createRepository
+- getRepository
+- configureBranchProtection
+- createWebhook
+- archiveRepository
+- transferRepositoryOwnership
 
-### Đo mức độ sử dụng công cụ hiện tại
+Contract phải định nghĩa request/response, error codes, idempotency, pagination, rate limits và permission scopes.
 
-Tích hợp thành công có thể làm tăng mức sử dụng một công cụ cũ vì developer truy cập nó qua IDP. Điều đó không có nghĩa IDP thất bại. Cần đo kết quả developer và workflow, không tối ưu số lượng công cụ mà người dùng nhìn thấy.
+### 8.2. Canonical model
 
-## 19. Những lỗi triển khai thường gặp
+IDP có thể chuẩn hóa các field:
+- logicalResourceId
+- providerExternalId
+- tenantId
+- serviceId
+- ownerTeamId
+- environment
+- lifecycleState
+- sourceSystem
+- sourceVersion
+- observedAt
 
-| Lỗi | Hệ quả | Cách cải thiện |
-|---|---|---|
-| Bắt đầu bằng thay thế toolchain toàn diện | Migration lớn, gián đoạn và phản kháng | Inventory, tích hợp pilot và quyết định theo capability |
-| Chỉ gom link vào portal | Không giảm thao tác hoặc handoff | Điều phối workflow và đồng bộ trạng thái |
-| Portal phụ thuộc API vendor trực tiếp | Khó đổi provider và lan truyền khác biệt | Adapter và contract của IDP |
-| Một adapter quản lý quá nhiều nghiệp vụ | Khó test, deploy và phân quyền | Boundary theo capability/system |
-| Dùng credential admin chung | Blast radius lớn và audit không rõ actor | Least privilege và identity riêng |
-| Không xác định source of truth | Metadata/state ghi đè nhau | Ownership theo từng domain/field |
-| Dual-write không có workflow | Trạng thái lệch khi một bên lỗi | Durable workflow, idempotency và reconciliation |
-| Polling quá dày | Quá tải API và quota của tool cũ | Event, backoff, jitter và periodic reconcile |
-| Tin mọi webhook là duy nhất và đúng thứ tự | State bị xử lý lặp hoặc lùi | Signature, deduplication và version/sequence check |
-| Import resource rồi reconcile ngay | Có thể thay đổi resource do hệ thống khác quản lý | Ownership discovery và explicit handover |
-| Không có partial state | Developer không biết bước nào thành công | Workflow state và recovery/compensation |
-| Không có owner cho integration | Adapter lỗi không ai xử lý | Owner, SLO, runbook và escalation |
-| Mở rộng trước khi đo pilot | Lỗi lặp lại trên nhiều team | Exit criteria và staged rollout |
-| Giữ coexistence vô thời hạn | Hai cách làm và hai nguồn trạng thái cùng tồn tại | Migration milestones và retirement criteria |
+Giữ provider-specific attributes trong extension namespace hoặc reference. Không loại bỏ semantics cần cho security/compliance.
 
-## Câu hỏi tự kiểm tra
+### 8.3. Error mapping
 
-1. Vì sao nên inventory toolchain và workflow trước khi chọn công cụ thay thế?
-2. Capability map khác danh sách sản phẩm/tool như thế nào?
-3. Khi nào nên build, buy, integrate hoặc replace một capability?
-4. Adapter và anti-corruption layer giúp IDP giảm phụ thuộc vendor ra sao?
-5. Làm thế nào để chọn source of truth khi nhiều công cụ cùng lưu trạng thái?
-6. Vì sao dual-write cần workflow, idempotency và reconciliation?
-7. Identity propagation và least privilege bảo vệ integration như thế nào?
-8. Khi nào nên dùng API, webhook, event, CLI hoặc polling?
-9. Build contract và deploy contract cần những thông tin nào?
-10. Tích hợp IaC cần bảo vệ ownership của state và resource ra sao?
-11. Làm thế nào để liên kết observability, incident và service catalog mà không sao chép toàn bộ dữ liệu?
-12. Coexistence và strangler pattern giúp migration theo từng capability như thế nào?
-13. Những tiêu chí nào cần đạt trước khi mở rộng pilot?
-14. Bằng chứng nào cho thấy công cụ cũ nên được thay thế?
-15. Metric nào chứng minh integration giảm ma sát thay vì chỉ tăng số lượng tool được kết nối?
+Map vendor errors sang stable platform errors:
+- INVALID_INPUT.
+- NOT_AUTHORIZED.
+- NOT_FOUND.
+- CONFLICT.
+- RATE_LIMITED.
+- DEPENDENCY_UNAVAILABLE.
+- TIMEOUT.
+- PARTIAL_SUCCESS.
+- UNSUPPORTED_CAPABILITY.
 
-Tích hợp công cụ hiện có trước khi cân nhắc thay thế diện rộng giúp IDP tạo ra một lớp trải nghiệm và điều phối thống nhất mà không buộc tổ chức phải di chuyển toàn bộ toolchain ngay lập tức. Khi inventory, capability map, contract, source of truth, adapter, security boundary và rollout criteria được xác định rõ, mỗi integration có thể tạo giá trị đo được; quyết định thay thế sau đó dựa trên năng lực và tổng chi phí thực tế thay vì sở thích công nghệ.
+Giữ original provider code trong diagnostic context được bảo vệ; không expose raw stack trace cho developer.
+
+### 8.4. Idempotency
+
+Idempotency key phải scope theo tenant, principal, action và target. Cùng key với payload khác phải conflict. Adapter cần xử lý trường hợp provider tạo resource thành công nhưng response bị timeout.
+
+### 8.5. Pagination và rate limits
+
+Adapter phải:
+- Respect provider pagination.
+- Có retry-after/backoff.
+- Giới hạn concurrency.
+- Tách quota theo tenant hoặc account.
+- Có circuit breaker.
+- Cache lookup có TTL phù hợp.
+- Theo dõi rate-limit headroom.
+
+### 8.6. Adapter conformance tests
+
+Mọi implementation phải chạy cùng contract suite để bảo đảm behavior tương thích dù backend vendor khác nhau.
+
+## 9. Source of truth và tránh dual-write
+
+Tích hợp nhiều công cụ dễ tạo ra nhiều nơi cùng chỉnh một field. Khi owner, branch protection hoặc deployment state khác nhau giữa portal và tool, hệ thống sẽ drift.
+
+### 9.1. Phân công authority
+
+| Dữ liệu | Source of truth gợi ý | IDP làm gì |
+| --- | --- | --- |
+| Human identity/group membership | Identity provider/directory | Resolve claims và authorize |
+| Service owner/lifecycle | Service catalog/registry | Hiển thị và orchestrate update workflow |
+| Repository/branch state | Git provider | Link, create, observe |
+| Build/test status | CI platform | Trigger, track, summarize |
+| Artifact digest/signature | Registry/signing system | Bind vào deployment |
+| Desired deployment | GitOps/config repository | Request change và observe sync |
+| Runtime observed state | Kubernetes/cloud provider | Read/reconcile |
+| Secret values/versions | Secrets manager | Issue references/access grants |
+| Vulnerability findings | Scanner/Security platform | Aggregate findings and gate |
+| Incident/on-call | Incident management system | Route and link context |
+| Cost actuals | Billing/FinOps source | Attribute/show back |
+
+### 9.2. IDP giữ projection, không copy toàn bộ authority
+
+Có thể lưu projection để search/dashboard nhanh, nhưng phải có source reference, observedAt và sync status. Projection stale không được dùng thay authority cho permission decisions.
+
+### 9.3. Single writer per field
+
+Một field authoritative nên có một writer chính. Ví dụ branch protection do Git provider policy automation sở hữu; IDP chỉ request thay đổi qua workflow. Không để portal và CI cùng ghi mà không có precedence.
+
+### 9.4. Desired và observed state
+
+Lưu desired state, provider-applied state và observed state riêng khi semantics khác nhau. Reconciliation phát hiện drift, nhưng không tự ghi đè field từ nguồn không có authority.
+
+### 9.5. Conflict resolution
+
+Khi hai nguồn mâu thuẫn:
+1. Xác định field authority.
+2. Kiểm tra source version và timestamps.
+3. Kiểm tra operation/audit liên quan.
+4. Đánh dấu conflict.
+5. Hạn chế action có risk nếu ownership/policy chưa rõ.
+6. Sửa source có thẩm quyền.
+7. Reconcile projections và provider.
+8. Ghi audit.
+
+Không dùng last-write-wins làm quy tắc chung cho owner, cost center, classification hoặc permissions.
+
+## 10. Identity, authorization và trust giữa các tools
+
+Integration thường dùng service accounts hoặc OAuth clients. Nếu scope quá rộng, IDP có thể trở thành đường truy cập xuyên suốt tới toàn bộ toolchain.
+
+### 10.1. Human identity và delegated access
+
+Có thể dùng OAuth/OIDC delegation để thao tác theo user hoặc workload identity của platform. Chọn mô hình theo audit và capability:
+- User-delegated action khi tool cần ghi nhận người thực hiện.
+- Platform service identity cho automation có scope hẹp.
+- Approval identity riêng cho privileged actions.
+
+Không dùng một global token chia sẻ giữa mọi workflow.
+
+### 10.2. Workload identities
+
+Mỗi adapter/worker có identity riêng theo capability và environment. Credential cần audience, scopes, expiry, rotation và revocation. CI build identity không mặc định có quyền deploy production.
+
+### 10.3. Authorization ở destination
+
+Portal đã kiểm tra quyền vẫn chưa đủ. Tool đích hoặc adapter phải xác minh target scope và operation. Không tin tenant ID hoặc repository path do client tự gửi.
+
+### 10.4. Secret storage
+
+Lưu credential integration trong secrets manager, không trong workflow YAML, repository hoặc logs. Có inventory owner, expiry, rotation, break-glass và access audit.
+
+### 10.5. Least privilege và blast radius
+
+Một Git integration có thể chỉ cần tạo repository trong một organization/project. Kubernetes adapter chỉ cần namespace-scoped actions nếu có thể. Cloud provisioning identity phải bị giới hạn account/region/resource types.
+
+### 10.6. Credential lifecycle
+
+- Provision qua approved process.
+- Rotate theo policy.
+- Detect expiry/revocation.
+- Disable integration khi owner/tool account bị deactivated.
+- Reconcile permissions sau ownership transfer.
+- Remove webhook/app grants khi decommission.
+
+## 11. Data mapping, metadata và schema evolution
+
+Các tools có taxonomy khác nhau: project/group, repository/team, namespace/cluster, environment/stage. IDP cần mapping rõ và có version.
+
+### 11.1. Mapping contract
+
+Ví dụ:
+- IDP tenant → Git organization/project namespace.
+- IDP service ID → catalog entity/repository metadata.
+- Owner team ID → provider team/group.
+- Environment → deployment target/cluster.
+- Resource class → IaC module/profile.
+- Data classification → storage/network policy profile.
+
+Không suy ra owner từ repository name hoặc environment từ branch name nếu không có contract được quản trị.
+
+### 11.2. Canonical IDs và external IDs
+
+Giữ logical IDs ổn định, lưu external IDs từ từng tool. Rename repository không được làm mất service identity. Nếu provider resource được recreate, external ID đổi nhưng logical binding và history phải được cập nhật.
+
+### 11.3. Schema versioning
+
+- Version canonical model và adapter contracts.
+- Thêm field optional trước khi bắt buộc.
+- Dùng dual-read/dual-write có thời hạn khi migrate.
+- Backfill và validate.
+- Deprecate field cũ sau khi consumers migrate.
+- Không đổi semantics field mà không tăng version.
+
+### 11.4. Unknown fields
+
+Không pass-through mọi metadata vào provider. Reserved fields cần authority; custom labels cần namespace, schema, size và privacy limits. Unknown fields có thể reject hoặc quarantine.
+
+### 11.5. Data minimization
+
+Chỉ lưu metadata cần cho journey, audit và operations. Không copy secrets, raw source code, customer payload hoặc security findings nhạy cảm vào portal summary nếu không cần.
+
+## 12. Reliability và failure handling cho integration
+
+Một IDP phụ thuộc nhiều hệ thống nên failure của một tool không được biến thành trạng thái thành công giả hoặc làm nghẽn toàn bộ platform.
+
+### 12.1. Dependency classification
+
+| Dependency | Hành vi khi unavailable |
+| --- | --- |
+| Identity provider | Chặn action cần xác minh identity; giữ degraded read-only nếu an toàn |
+| Service catalog | Không tạo/update ownership nếu không xác minh authority |
+| Git provider | Queue operation hoặc báo unavailable; không tạo duplicate |
+| CI platform | Theo dõi operation pending; không báo deployment success |
+| Registry | Không deploy artifact chưa được xác minh |
+| Secrets manager | Không fallback sang plaintext hoặc static secret |
+| Cloud/Kubernetes | Async retry có budget, idempotency và cleanup |
+| Observability | Resource có thể provision nhưng không đánh dấu fully ready nếu telemetry là required |
+| Ticket/approval system | Pause privileged workflow; hiển thị approver/queue |
+| Billing source | Hiển thị cost stale/unknown, không tự gán |
+
+### 12.2. Timeouts và retries
+
+Mỗi adapter cần connect/read timeout, bounded retry, exponential backoff, jitter và retryable error classification. Không retry non-idempotent create nếu chưa reconcile outcome trước.
+
+### 12.3. Circuit breaker và bulkhead
+
+Nếu CI platform đang outage, chỉ queue các journeys phụ thuộc CI; không để worker pool đó chiếm hết capacity của provisioning hoặc catalog. Tách queues/concurrency theo dependency và tenant.
+
+### 12.4. Partial success và compensation
+
+Nếu repo tạo xong nhưng catalog registration thất bại, operation phải ghi partial state. Có thể retry catalog step hoặc cleanup repo nếu policy yêu cầu. Compensation không phải lúc nào cũng là delete; cần lifecycle-specific decision.
+
+### 12.5. Reconciliation
+
+Periodic reconciliation so desired, provider state và IDP projection. Phát hiện webhook bị mất, stale status, orphan resources và ownership mismatch. Không tự sửa conflict critical bằng last-write-wins.
+
+### 12.6. Degraded mode
+
+Nêu rõ action nào được tiếp tục khi tool unavailable. Read-only discovery có thể vẫn dùng cache; create resource hoặc production deploy cần authority hiện hành. Hiển thị freshness và next action.
+
+## 13. Security và supply-chain integration
+
+IDP nên tận dụng các công cụ security hiện có, đồng thời đưa kết quả vào policy gates có semantics rõ.
+
+### 13.1. Source scanning
+
+Kết nối SAST, secret scanning, dependency scanning và license checks với repository/CI. Bind kết quả vào commit SHA, branch và pipeline run. Scan cũ không chứng minh revision mới an toàn.
+
+### 13.2. Artifact provenance
+
+Bind image/package digest với build identity, source revision, pipeline run và signing attestation. Deployment chỉ nên tham chiếu artifact đã qua required checks.
+
+### 13.3. Policy evaluation
+
+IDP có thể aggregate policy outcomes, nhưng cần biết source và policy version. Phân biệt:
+- Scanner finding.
+- Policy decision.
+- Approved exception.
+- Runtime observation.
+- Remediation status.
+
+### 13.4. Không nhân bản scanner
+
+Nếu scanner hiện có đáp ứng coverage, evidence và API needs, tích hợp nó. Chỉ thay scanner khi có gap rõ như thiếu support, accuracy, coverage hoặc unacceptable cost/risk.
+
+### 13.5. Security event routing
+
+Finding cần map tới service owner và incident process. Không gửi mọi finding vào một queue chung mà không có severity, owner và SLA.
+
+## 14. Observability và trạng thái journey xuyên toolchain
+
+Developer cần thấy một trạng thái thống nhất dù các bước chạy ở nhiều hệ thống.
+
+### 14.1. Correlation model
+
+Dùng:
+- journeyId: toàn bộ developer journey.
+- operationId: một yêu cầu provisioning/orchestration.
+- resourceLogicalId: resource trong IDP.
+- providerExternalId: ID trong tool đích.
+- traceId: distributed trace.
+- sourceEventId: event từ hệ thống chuyên trách.
+
+Truyền correlation context qua API, queue, webhook và logs.
+
+### 14.2. Status aggregation
+
+Một journey có thể có các state:
+- Repository created.
+- CI configured.
+- Resource provisioning pending.
+- Deployment syncing.
+- Runtime healthy.
+- Observability bootstrap pending.
+
+Aggregate state cần semantics rõ. “Succeeded” chỉ được dùng khi definition of done đạt, không phải khi bước đầu tiên hoàn tất.
+
+### 14.3. Dashboard và deep links
+
+Portal có thể hiển thị summary, timeline và next action; deep link tới Git, CI, CD, registry, logs và incidents. Không cần replicate toàn bộ chức năng chuyên biệt của mỗi tool.
+
+### 14.4. Data freshness
+
+Mỗi projection cần lastSyncedAt/observedAt và source. Nếu webhook mất hoặc polling chậm, hiển thị stale. Không để status cũ tạo cảm giác mọi thứ đang healthy.
+
+### 14.5. Operational telemetry
+
+Theo dõi adapter latency/error, provider rate limits, queue age, webhook delivery, reconciliation drift, credential expiry và integration health theo tenant/dependency.
+
+## 15. Developer experience: một journey liền mạch qua nhiều tools
+
+Integration thành công khi developer không phải học cấu trúc nội bộ của mọi hệ thống để hoàn thành công việc.
+
+### 15.1. Một entry point, nhiều specialist systems
+
+Portal/CLI có thể:
+- Khám phá supported capabilities.
+- Thu thập input tối thiểu.
+- Resolve ownership/defaults.
+- Gọi workflow.
+- Hiển thị progress và outcome.
+- Link tới specialist tool khi cần thao tác chuyên sâu.
+
+### 15.2. Không che mất control
+
+Developer vẫn cần hiểu:
+- Repository nằm ở đâu.
+- Pipeline nào đang chạy.
+- Resource nào được tạo.
+- Environment/region nào.
+- Ai là owner.
+- Cost/lifecycle ra sao.
+- Approval nào còn pending.
+
+Abstraction tốt làm workflow dễ hơn mà không làm resource trở nên vô hình.
+
+### 15.3. Error message thống nhất
+
+Chuẩn hóa error codes và actionable guidance, nhưng giữ diagnostic link tới tool gốc. Ví dụ: “CI permission denied” nên nêu pipeline identity và bước xử lý, không chỉ trả “Internal error”.
+
+### 15.4. Tránh portal hopping
+
+Nếu developer phải rời portal để mở năm tool và nhập lại cùng thông tin, integration chưa giảm friction đủ. Deep links hữu ích, nhưng các bước thường xuyên nên được orchestrate hoặc preconfigure.
+
+### 15.5. Progressive disclosure
+
+Người mới chỉ thấy input cần thiết; expert có thể xem advanced configuration và specialist tool. Không expose toàn bộ provider settings trong default journey.
+
+## 16. Governance và ownership của integration
+
+Mỗi integration là một sản phẩm kỹ thuật cần owner, lifecycle, support và contract.
+
+### 16.1. Integration owner
+
+Chịu trách nhiệm:
+- Adapter implementation.
+- Credential lifecycle.
+- API compatibility.
+- Error mapping.
+- Rate limits/retries.
+- Security review.
+- Observability.
+- Documentation.
+- Deprecation/migration.
+
+### 16.2. Tool owner
+
+Tool owner chịu trách nhiệm availability, permissions, API lifecycle, support và change notifications. Integration owner cần có contact/escalation path.
+
+### 16.3. RACI minh họa
+
+| Hoạt động | Platform integration owner | Tool owner | Security | Product/journey owner |
+| --- | --- | --- | --- | --- |
+| Contract design | Responsible | Consulted | Consulted | Accountable |
+| Credential approval | Responsible | Consulted | Accountable | Informed |
+| Adapter release | Accountable | Consulted | Consulted | Informed |
+| Tool outage | Consulted | Accountable | Informed | Informed |
+| Journey outcome | Responsible | Consulted | Consulted | Accountable |
+| Deprecation | Responsible | Responsible | Consulted | Accountable |
+
+Điều chỉnh RACI theo tổ chức; tránh để một integration service account tự approve quyền của chính nó.
+
+### 16.4. Contract/change management
+
+Theo dõi API versions, breaking changes, rate limit changes, webhook schemas, maintenance windows và deprecation dates. Tool owner cần thông báo thay đổi đủ sớm để adapter owner kiểm thử.
+
+### 16.5. Integration catalog
+
+Catalog nên lưu tool, capability, owner, endpoint, auth model, data classification, scopes, version, SLO, support và lifecycle state. Không lưu secret values trong catalog.
+## 17. Quyết định build, buy, integrate hay replace
+
+Đánh giá nên so sánh các options có thể tạo cùng outcome, không chỉ so sánh danh sách feature.
+
+### 17.1. Các lựa chọn
+
+- **Integrate:** dùng API/event hiện có và đưa vào journey.
+- **Build adapter:** chuẩn hóa contract, auth, errors và lifecycle.
+- **Extend:** thêm plugin, module hoặc workflow vào tool hiện tại.
+- **Buy:** chọn sản phẩm thương mại/managed service đáp ứng capability.
+- **Build:** phát triển capability riêng khi có differentiator hoặc requirement đặc thù.
+- **Replace:** chuyển khỏi tool hiện tại sang option khác.
+- **Retire:** ngừng capability/tool không còn nhu cầu hoặc đã được thay thế.
+
+### 17.2. Evaluation dimensions
+
+| Dimension | Câu hỏi |
+| --- | --- |
+| Functional fit | Có đáp ứng job và workflow không? |
+| API/automation | Có interface ổn định, event và lifecycle không? |
+| Security | Identity, audit, secrets và isolation có đạt? |
+| Reliability | SLO, DR, support và failure modes ra sao? |
+| Developer experience | Có giảm friction và handoffs không? |
+| Interoperability | Có tích hợp với hệ sinh thái hiện tại? |
+| Portability | Data/config có export được? |
+| Vendor risk | Lock-in, roadmap, licensing và support? |
+| TCO | License, infra, engineering, operations và failure cost? |
+| Migration risk | Data, identity, resources và workflow chuyển thế nào? |
+| Strategic fit | Capability có phải differentiator của tổ chức? |
+
+### 17.3. Khi nào integrate là lựa chọn hợp lý?
+
+- Tool có API được hỗ trợ.
+- Capability đáp ứng requirements.
+- Tool owner có support và roadmap.
+- Integration có thể enforce security và data boundaries.
+- Developer journey có thể được thống nhất qua orchestration.
+- Chi phí adapter thấp hơn chi phí vận hành một replacement.
+
+### 17.4. Khi nào build?
+
+- Capability tạo khác biệt cho developer workflow.
+- Không có sản phẩm phù hợp với requirement cốt lõi.
+- Tổ chức có ownership và năng lực vận hành lâu dài.
+- Có thể xây contract ổn định và giới hạn scope.
+- TCO và risk được chứng minh tốt hơn.
+
+Không build chỉ vì API của tool hiện tại chưa được hiểu hoặc chưa có integration owner.
+
+### 17.5. Khi nào replace?
+
+- Tool không còn được support hoặc có security risk không thể xử lý.
+- API/automation không đáp ứng journey quan trọng.
+- Reliability/support không đạt yêu cầu và không có remediation khả thi.
+- Data portability hoặc governance không thể đáp ứng.
+- Cost/license/operational burden vượt value.
+- Một capability mới có migration path và outcome rõ ràng.
+
+### 17.6. Khi nào chưa nên replace?
+
+- Chỉ vì UI cũ.
+- Chỉ vì một team thích vendor khác.
+- Chỉ vì muốn chuẩn hóa công nghệ.
+- Chưa đo current tool performance.
+- Chưa biết integrations và downstream consumers.
+- Replacement chưa có owner hoặc support model.
+- Chưa có data export/rollback plan.
+
+## 18. Tính tổng chi phí của integration và replacement
+
+Chi phí không chỉ là license hoặc engineering effort ban đầu. Integration có chi phí duy trì; replacement có chi phí chuyển đổi và rủi ro gián đoạn.
+
+### 18.1. TCO model
+
+\[
+TCO = License + Infrastructure + Integration + Operations + Security + Support + Migration + ExpectedFailureCost
+\]
+
+### 18.2. Chi phí integration
+
+- Adapter development và maintenance.
+- Credential provisioning/rotation.
+- API version upgrades.
+- Rate-limit handling.
+- Monitoring và on-call.
+- Data mapping/reconciliation.
+- Contract testing.
+- Vendor support dependencies.
+- Tool-specific exception handling.
+
+### 18.3. Chi phí replacement
+
+- New product/license/infrastructure.
+- Rebuild workflows and integrations.
+- Data migration and validation.
+- User training/change management.
+- Parallel run.
+- Downtime or delivery disruption.
+- Resource/identity transfer.
+- Decommission and retention.
+- Exit risk if replacement also fails.
+
+### 18.4. Expected failure cost
+
+Ước lượng xác suất và impact của outage, security incident, data loss, lock-in hoặc operational toil. Ghi assumptions và confidence. Không dùng một con số expected loss có vẻ chính xác nếu dữ liệu không đủ.
+
+### 18.5. Chi phí cơ hội
+
+Nếu platform team dành hai quý để thay CI engine, họ không thể dành capacity cho self-service provisioning hoặc reliability. So sánh cả những outcome khác bị trì hoãn.
+
+### 18.6. Decision record
+
+Ghi option được chọn, rejected alternatives, assumptions, owner, budget, risk acceptance, review date và trigger để xem xét lại. Một quyết định tốt có thể được cập nhật khi evidence mới xuất hiện.
+
+## 19. Thiết kế migration từ tool cũ sang integration hoặc replacement
+
+Migration phải bao gồm workflows, data, identity, integrations và ownership. Đổi endpoint trong portal chỉ là một bước.
+
+### 19.1. Inventory dependency
+
+Tìm:
+- API clients và service accounts.
+- Webhooks và event subscriptions.
+- Scheduled jobs.
+- CI scripts và repository templates.
+- Dashboards/reports.
+- Secrets và certificates.
+- Resource IDs và data references.
+- Downstream consumers.
+- Manual runbooks và support processes.
+
+### 19.2. Migration unit
+
+Có thể chuyển theo:
+- Team/cohort.
+- Repository/project.
+- Environment.
+- Resource class.
+- Workflow type.
+- Region/cell.
+- Capability.
+
+Chọn unit đủ nhỏ để rollback và đủ lớn để kiểm tra end-to-end behavior.
+
+### 19.3. Target readiness
+
+Trước khi chuyển:
+- API/contract đã ổn định.
+- Identity/scopes đã provision.
+- Data mapping và source of truth rõ.
+- Monitoring/alerts/runbooks sẵn sàng.
+- Backup/restore hoặc export/import đã thử.
+- Compatibility tests đạt.
+- Support owner có mặt.
+- Rollback criteria rõ.
+
+### 19.4. Shadow mode
+
+Chạy adapter mới ở read-only hoặc compare mode:
+- Đọc resource từ cả source và target.
+- So sánh metadata và status.
+- So sánh policy/evaluation results.
+- Kiểm tra latency/error rates.
+- Không thực hiện duplicate writes.
+- Ghi mismatch và owner xử lý.
+
+Shadow mode không được dùng hai hệ thống để cùng mutate một resource.
+
+### 19.5. Dual-run có kiểm soát
+
+Nếu cần chạy hai hệ thống song song:
+- Chỉ một system là writer cho mỗi field/resource.
+- Chọn system of record theo từng phase.
+- Có event replication/checkpoint.
+- Có conflict detection.
+- Xác định cutover timestamp và ownership epoch.
+- Không dual-write không idempotent.
+
+### 19.6. Cutover
+
+1. Freeze hoặc coordinate writes cho migration unit.
+2. Drain/pause in-flight operations.
+3. Export/snapshot state cần chuyển.
+4. Import và validate counts/checksums/references.
+5. Switch routing/credential authority.
+6. Reconcile target với source/provider.
+7. Chạy smoke và end-to-end tests.
+8. Theo dõi SLO, error, queue và support.
+9. Revoke old write credentials sau khi target ổn định.
+10. Ghi audit và thông báo cohort.
+
+~~~mermaid
+flowchart TD
+    Inventory["Inventory consumers and state"] --> Ready["Validate target, identity and contracts"]
+    Ready --> Shadow["Shadow read and compare"]
+    Shadow --> Match{"Parity and gates pass?"}
+    Match -->|No| Fix["Fix mapping or stop migration"]
+    Fix --> Shadow
+    Match -->|Yes| Freeze["Freeze/drain source writes"]
+    Freeze --> Transfer["Transfer state and ownership epoch"]
+    Transfer --> Switch["Switch routing and writer authority"]
+    Switch --> Verify["Verify outcomes, SLO and audit"]
+    Verify --> Stable{"Stable within window?"}
+    Stable -->|Yes| Revoke["Revoke old credentials and retire source"]
+    Stable -->|No| Recover["Rollback or forward-fix by data boundary"]
+~~~
+
+### 19.7. Rollback và forward-fix
+
+Rollback cần biết data divergence, operations đã chạy và resource nào đã thay đổi. Nếu target đã nhận writes mới, quay lại source có thể làm mất dữ liệu. Định nghĩa point-of-no-return; sau đó có thể phải forward-fix và reconcile thay vì rollback đơn giản.
+
+## 20. Decommission tool cũ an toàn
+
+Tool cũ không nên bị tắt ngay sau khi một cohort chuyển thành công.
+
+### 20.1. Decommission gates
+
+- Không còn active users/workflows trong scope.
+- Không còn API clients hoặc service accounts cần thiết.
+- Webhooks/subscriptions đã chuyển.
+- Data và audit retention được đáp ứng.
+- Exports/backups có thể truy cập.
+- Resource ownership và support đã chuyển.
+- License/contract termination date rõ.
+- Downstream consumers xác nhận không còn dependency.
+- Security review xác nhận credential/revocation.
+- Rollback window đã kết thúc.
+
+### 20.2. Archive và delete
+
+Archive repository, configuration, logs hoặc audit theo retention. Không xóa dữ liệu chỉ để giảm chi phí nếu còn legal hold hoặc operational need.
+
+### 20.3. Revoke credentials
+
+Sau cutover và validation:
+- Revoke tokens, OAuth apps và service accounts cũ.
+- Xóa webhook secrets.
+- Rotate credentials có thể bị chia sẻ.
+- Xác minh không có scheduled jobs dùng identity cũ.
+- Theo dõi authentication failures để phát hiện dependency còn sót.
+
+### 20.4. Communicate retirement
+
+Thông báo:
+- Ngày ngừng nhận request mới.
+- Ngày read-only.
+- Ngày decommission.
+- Migration guide.
+- Support contact.
+- Exception process.
+- Nơi tìm historical records.
+
+## 21. Rollout integration theo waves
+
+Không tích hợp toàn bộ toolchain cùng lúc. Mỗi wave nên tạo một outcome hoàn chỉnh cho một journey hoặc cohort.
+
+### 21.1. Waves gợi ý
+
+1. Inventory và contract discovery.
+2. Read-only catalog/status integration.
+3. Một self-service workflow với một toolchain profile.
+4. Pilot với design partners.
+5. Mở rộng cohort và thêm capability.
+6. Chuẩn hóa integration catalog và operations.
+7. Replace/retire tool chỉ khi có evidence và migration readiness.
+
+### 21.2. Readiness gates
+
+Trước mỗi wave:
+- Tool owner và integration owner xác nhận.
+- Auth scopes và secrets được review.
+- Contract tests đạt.
+- Rate limits/capacity được kiểm tra.
+- Failure modes và degraded behavior được thử.
+- Observability và support có.
+- Developer docs và fallback sẵn sàng.
+
+### 21.3. Release rings
+
+Có thể triển khai adapter theo sandbox, internal, pilot, general availability. API breaking changes cần canary, version pinning và rollback.
+
+### 21.4. Không nhân rộng integration chưa ổn định
+
+Nếu một adapter tạo duplicate resources hoặc status sai ở pilot, xử lý root cause trước khi thêm nhiều tenants. Tăng cohort chỉ làm blast radius lớn hơn.
+
+## 22. Metrics đánh giá hiệu quả integration-first
+
+Cần đo developer outcome, integration quality và chi phí vận hành.
+
+### 22.1. Developer outcome
+
+- Time-to-first-usable-service.
+- Number of handoffs.
+- Manual steps/interventions.
+- Journey completion and repeat usage.
+- Portal hopping/copy-paste.
+- Developer satisfaction.
+- Time spent waiting for approvals/provisioning.
+
+### 22.2. Integration quality
+
+- Adapter success/error rate.
+- p50/p95 API latency.
+- Webhook delivery lag.
+- Event processing lag.
+- Polling/API quota consumption.
+- Reconciliation mismatch rate.
+- Credential expiry incidents.
+- Contract compatibility failures.
+- Partial operation and duplicate resource rate.
+
+### 22.3. Operational metrics
+
+- On-call pages attributable to integration.
+- Mean time to detect/recover dependency outage.
+- Queue age and retry volume.
+- Manual reconciliation effort.
+- Tool availability/SLO.
+- Upgrade/deprecation lead time.
+- Support tickets per journey.
+
+### 22.4. Economics and portfolio health
+
+- Cost per successful journey.
+- Adapter maintenance hours.
+- License utilization.
+- Duplicate capability count.
+- Integration coverage.
+- Number of unsupported/manual workflows.
+- Migration progress and rollback rate.
+- Retired credentials/dependencies.
+
+### 22.5. SLO minh họa
+
+- 99% integration operations có correlation ID và audit.
+- 99% provisioning commands không tạo duplicate resources khi retry.
+- Webhook lag p95 nằm trong target đã thỏa thuận với tool owner.
+- 100% integration credentials có owner, scope và rotation path.
+- 100% production adapters có contract tests và runbook.
+- Reconciliation critical drift được phát hiện trong freshness window.
+- Journey completion cải thiện mà không làm security/operational guardrails xấu đi.
+
+Các con số cụ thể cần dựa trên provider/tool SLO và pilot baseline. Không đặt target thấp hơn khả năng API hoặc event delivery của dependency.
+
+## 23. Tình huống: tích hợp toolchain hiện có để tạo service mới
+
+### 23.1. Bối cảnh
+
+Northstar Retail có:
+- GitLab Enterprise quản lý source repositories.
+- Jenkins chạy CI pipelines.
+- Harbor lưu container images.
+- Argo CD triển khai Kubernetes workloads.
+- Vault quản lý secrets.
+- Prometheus/Grafana cung cấp metrics và dashboards.
+- Một service catalog nội bộ quản lý ownership.
+
+Developer phải mở nhiều ticket và copy cấu hình từ service cũ để tạo HTTP service mới. Platform team đề xuất xây IDP.
+
+### 23.2. Discovery và capability mapping
+
+Team phát hiện:
+- GitLab API tạo repo và configure branch protection được hỗ trợ.
+- Jenkins có shared pipeline libraries nhưng trigger/status APIs chưa thống nhất.
+- Harbor có API và image digest metadata.
+- Argo CD có application sync/health status.
+- Vault hỗ trợ Kubernetes auth và scoped policies.
+- Service catalog có API nhưng thiếu một số lifecycle events.
+- Prometheus/Grafana có provisioning APIs cho dashboards.
+
+### 23.3. Integration strategy
+
+- Portal/API là entry point và resolve tenant/owner.
+- GitLab adapter tạo repository từ approved template.
+- Jenkins adapter trigger pipeline và track run.
+- Harbor adapter bind image digest.
+- Argo CD adapter request sync và read health.
+- Vault integration tạo workload policy/secret references.
+- Catalog adapter đăng ký service và metadata.
+- Observability integration bootstrap dashboards/alerts.
+
+Không thay Jenkins, Harbor, Argo CD hoặc Vault trong MVP.
+
+### 23.4. Rủi ro cần xử lý
+
+- Jenkins API status không có event đủ tin cậy: dùng polling bounded.
+- GitLab repo creation timeout: reconcile theo idempotency key/name binding.
+- Argo CD sync success chưa chắc runtime healthy: đọc health state.
+- Vault policy sai scope: security test với workload identity.
+- Catalog webhook bị mất: periodic reconciliation.
+- Shared CI queue bị preview workload chiếm: per-team concurrency.
+
+### 23.5. Pilot scope
+
+Một HTTP service profile, ba backend teams, staging environment, một GitLab group, một Jenkins folder và một Argo CD project. Định nghĩa completion là service healthy, owner đúng, image digest có provenance, endpoint/logs/metrics tìm được.
+
+### 23.6. Kết quả giả định
+
+Sau pilot:
+- Repository và catalog registration tự động.
+- Manual ticket giảm.
+- Developer theo dõi được journey trong portal.
+- Pipeline và deployment status được nối bằng operation/correlation IDs.
+- Hai lỗi chính được phát hiện: Jenkins rate limit và Vault policy mapping.
+- Không có nhu cầu thay CI/CD tools trong scope pilot.
+
+Số liệu trên là ví dụ minh họa. Kết luận thực tế phải dùng telemetry, ticket data và feedback của cohort.
+
+### 23.7. Quyết định
+
+Tiếp tục tích hợp Jenkins bằng bounded polling và cải thiện adapter rate-limit handling; chuẩn hóa Vault policy mapping; mở thêm cohort sau khi contract/security tests đạt. Đánh giá lại CI platform ở một decision record riêng nếu requirements hoặc TCO thay đổi.
+
+### 23.8. Bài học
+
+- Tận dụng capability chuyên trách hiện có giúp giảm migration risk.
+- IDP tạo giá trị ở orchestration, policy và developer journey.
+- Status phải phản ánh state thật từ từng tool.
+- Adapter cần owner, contract tests và rate limits.
+- Không thay thế diện rộng khi integration đã đáp ứng outcome.
+
+## 24. Bài tập: lập chiến lược integration-first cho IDP
+
+**Bối cảnh:** Một tổ chức đang dùng GitHub Enterprise, GitHub Actions, Terraform Cloud, Kubernetes, Vault, Datadog, Jira Service Management và một CMDB nội bộ. Developer phải thao tác qua nhiều portal và ticket. IDP mới chỉ có service catalog beta và một self-service API.
+
+### 24.1. Nhiệm vụ
+
+1. Inventory tools, capabilities, owners và workflows.
+2. Xác định source of truth cho identity, service, repo, build, artifact, deployment, secrets và runtime.
+3. Map current journey và pain points.
+4. Tạo capability matrix và gap analysis.
+5. Chọn keep/integrate/extend/wrap/replace/retire cho từng capability.
+6. Thiết kế integration architecture và adapters.
+7. Xác định API/event/webhook/polling pattern.
+8. Thiết kế identity, authorization và secret lifecycle.
+9. Xây canonical metadata model và external ID mappings.
+10. Định nghĩa idempotency, retry, partial failure và reconciliation.
+11. Thiết kế pilot journey từ service creation tới healthy staging deployment.
+12. Đặt SLO/metrics và support model.
+13. So sánh TCO integration với replacement.
+14. Lập migration/decommission plan cho một tool nếu cần.
+15. Viết contract, security và resilience tests.
+
+### 24.2. Gợi ý hướng giải
+
+- Không mặc định thay mọi tool vì muốn một portal.
+- Dùng system of record hiện tại nếu authority và API đáp ứng.
+- Xây adapters theo capability contracts và giữ vendor-specific logic ở boundary.
+- Dùng async operations cho provisioning/deploy.
+- Bảo vệ source of truth và tránh dual-write.
+- Chỉ replace khi có gap/risk/TCO được chứng minh.
+- Pilot một journey hoàn chỉnh trước khi mở rộng toolchain coverage.
+- Đo developer outcomes cùng integration/operational costs.
+
+## 25. Game day: một tool tích hợp bị outage giữa journey
+
+### 25.1. Giả thuyết
+
+“Khi một dependency như CI hoặc source control tạm thời unavailable, IDP hiển thị trạng thái đúng, không tạo duplicate resources, bảo toàn operation state và có thể tiếp tục journey sau khi dependency phục hồi.”
+
+### 25.2. Chuẩn bị
+
+- Staging tenant và service test.
+- Một journey đã tích hợp Git provider, CI, registry và deployment tool.
+- Adapter metrics, operation store, event logs và correlation IDs.
+- Rate-limit/error simulation hoặc test endpoint.
+- Runbook retry/reconcile/compensation.
+- Stop condition nếu có cross-tenant hoặc production impact.
+
+### 25.3. Các bước
+
+1. Bắt đầu journey tạo service.
+2. Cho repository creation thành công.
+3. Làm CI API timeout hoặc trả rate limit.
+4. Xác minh operation pending/retryable, không báo journey completed.
+5. Gửi lại request cùng idempotency key.
+6. Kiểm tra không có duplicate repository hoặc pipeline.
+7. Khôi phục CI và xử lý retry theo budget.
+8. Theo dõi artifact digest và deployment state.
+9. Làm mất một webhook status event.
+10. Chạy polling/reconciliation và khôi phục projection.
+11. Xác minh runtime health trước khi đánh dấu complete.
+12. Đối chiếu audit, identity scopes và provider state.
+13. Thu thập adapter latency/error/queue metrics.
+14. Ghi action items và retest.
+
+### 25.4. Tiêu chí đạt
+
+| Điều cần chứng minh | Bằng chứng |
+| --- | --- |
+| Dependency isolation | CI outage không làm catalog/provisioning workers nghẽn |
+| State accuracy | Journey không báo success giả |
+| Idempotency | Retry không tạo duplicate |
+| Recovery | Dependency phục hồi và workflow tiếp tục |
+| Reconciliation | Webhook mất được bù bằng polling/scan |
+| Identity | Adapter chỉ dùng scope đã cấp |
+| Audit | Operation và source events nối được |
+| Developer experience | Error có next action rõ |
+| Runtime verification | Completion dựa trên healthy observed state |
+| Operations | Runbook, alert và owner xử lý được |
+
+## 26. Anti-pattern khi tích hợp toolchain
+
+### 26.1. Xây lại mọi chức năng trong portal
+
+Tạo thêm một bộ công cụ trùng lặp và tăng maintenance. **Tập trung orchestration và developer journey**.
+
+### 26.2. Tích hợp bằng cách gọi API trực tiếp từ frontend
+
+Credential và authorization dễ bị lộ hoặc bypass. **Đi qua backend adapters có scope**.
+
+### 26.3. Một service account admin cho mọi tool
+
+Blast radius lớn và audit kém. **Identity riêng theo adapter/capability/environment**.
+
+### 26.4. Dual-write không có source of truth
+
+Metadata drift và race conditions. **Single writer per field, explicit authority**.
+
+### 26.5. Đồng bộ mọi thứ vào một database
+
+Tạo stale copies và data governance burden. **Lưu projection tối thiểu có provenance**.
+
+### 26.6. Webhook được coi là tuyệt đối
+
+Event có thể duplicate, trễ hoặc mất. **Verify signature và periodic reconciliation**.
+
+### 26.7. Polling không có rate budget
+
+Có thể làm cạn provider quota. **Backoff, jitter, pagination và per-tenant limits**.
+
+### 26.8. Retry create mà không idempotency
+
+Sinh repository/resource trùng. **Idempotency key và reconcile ambiguous outcomes**.
+
+### 26.9. Status tổng hợp che trạng thái từng tool
+
+Developer không biết bước nào lỗi. **Timeline và source-aware status**.
+
+### 26.10. Replace vì UI cũ
+
+Chi phí migration có thể lớn hơn value. **Đánh giá capability, API, risk và TCO**.
+
+### 26.11. Không có integration owner
+
+Credential hết hạn, API đổi nhưng không ai xử lý. **Gán owner, on-call và lifecycle**.
+
+### 26.12. Decommission ngay sau pilot
+
+Consumer ẩn có thể bị hỏng. **Inventory, parallel run và decommission gates**.
+
+### 26.13. Plugin không có contract/version
+
+Compatibility trở nên khó đoán. **Contract tests và release policy**.
+
+### 26.14. Tích hợp scanner nhưng không bind artifact
+
+Evidence scan có thể không thuộc image đang deploy. **Bind commit, digest, signer và deployment revision**.
+
+### 26.15. Portal che specialist tool hoàn toàn
+
+Developer mất visibility và control khi cần debug. **Summary thống nhất kèm deep links và provenance**.
+
+## 27. Checklist trước khi đưa integration vào production
+
+1. Capability và user outcome có rõ?
+2. Tool hiện có và owner đã inventory?
+3. Source of truth từng field đã xác định?
+4. API/event contract có support và version?
+5. Adapter có owner và lifecycle?
+6. Human/workload identity có scope hẹp?
+7. Credential được lưu/rotate/revoke an toàn?
+8. Tenant binding được xác minh ở backend/destination?
+9. Canonical model và external IDs có mapping?
+10. Schema evolution/unknown fields có rules?
+11. Idempotency và duplicate handling có?
+12. Timeout/retry/backoff/rate limits có?
+13. Webhook signature/replay/order có?
+14. Polling có budget và jitter?
+15. Partial success/compensation có?
+16. Desired/observed/projection có tách?
+17. Reconciliation và drift detection có?
+18. Logs/metrics/traces có correlation IDs?
+19. Error mapping và developer guidance có?
+20. Secrets và sensitive data không xuất hiện trong logs?
+21. Security/supply-chain evidence có bind đúng artifact?
+22. Contract/integration/resilience tests đạt?
+23. Degraded mode và fallback có?
+24. Support/on-call/runbook có?
+25. SLO và capacity dependency có?
+26. Developer journey được usability test?
+27. Manual interventions có được đo?
+28. Cost/license/operations có được tính?
+29. Migration/rollback/decommission có kế hoạch?
+30. Tool owner và platform owner đã chấp thuận?
+
+## 28. Checklist trước khi thay thế hoặc retire một tool
+
+1. Gap hoặc risk của tool hiện tại có evidence?
+2. Integration/extension có được đánh giá?
+3. Alternatives có đáp ứng functional/security/SLO?
+4. TCO có tính engineering, operations và failure cost?
+5. Vendor/license/support constraints đã xem?
+6. Data export và history retention có?
+7. API clients, service accounts, webhooks và jobs đã inventory?
+8. Resource ownership và external IDs đã map?
+9. Migration cohort/unit rõ?
+10. Source/destination writer authority rõ?
+11. Shadow/parallel validation có?
+12. Cutover và rollback/forward-fix có?
+13. In-flight operations được xử lý?
+14. User training và support có?
+15. Downstream consumers xác nhận?
+16. Credentials cũ được revoke?
+17. Data/archive/retention có?
+18. Decommission date và communication có?
+19. Post-migration SLO và adoption có?
+20. Exit/contingency plan cho replacement có?
+
+## 29. Tổng kết
+
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, tích hợp công cụ hiện có là cách tiếp cận thực tế để xây dựng một developer journey thống nhất mà không tạo thêm các hệ thống trùng lặp. Hãy bắt đầu bằng inventory toolchain và capability map, xác định source of truth và owner, rồi chọn keep, integrate, extend, wrap, consolidate, replace hoặc retire theo evidence. IDP thường tạo giá trị ở orchestration, policy, metadata, lifecycle và developer experience; các hệ thống chuyên trách tiếp tục thực thi capability mà chúng sở hữu tốt.
+
+Một integration đáng tin cậy cần **contract rõ → adapter có owner → identity least privilege → source of truth đơn nhất → idempotency/retry/reconciliation → observability và audit → support/degraded mode → migration/decommission có kiểm soát**. Portal có thể là một entry point chung, nhưng không nên che mất state, authority hoặc chuyên môn của tool đích. Khi tool hiện tại có API và operational fit tốt, hãy tích hợp trước; khi có gap không thể xử lý hợp lý hoặc risk/TCO vượt ngưỡng, mới xây hoặc thay thế theo từng cohort với rollback và exit plan.
+
+Mục tiêu là để developer hoàn thành công việc qua một golden path nhất quán, trong khi tổ chức giữ được investment, ownership và reliability của hệ sinh thái hiện tại. Tích hợp tốt làm giảm handoffs và context switching; nó cũng làm rõ dữ liệu nào thuộc hệ thống nào, ai chịu trách nhiệm khi dependency lỗi và cách chuyển đổi khi một công cụ cần được thay thế.

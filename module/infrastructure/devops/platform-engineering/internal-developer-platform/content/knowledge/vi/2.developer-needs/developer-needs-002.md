@@ -1,331 +1,547 @@
 # Khảo sát hành trình từ tạo dự án đến vận hành và ngừng dịch vụ
 
-Internal Developer Platform (IDP) là một sản phẩm nội bộ phục vụ những người xây dựng và vận hành phần mềm trong tổ chức. Để thiết kế nền tảng hữu ích, đội nền tảng cần hiểu công việc của lập trình viên diễn ra như thế nào từ lúc có ý tưởng về một dịch vụ mới đến khi dịch vụ được đưa vào vận hành, thay đổi và cuối cùng ngừng hoạt động. Khảo sát toàn bộ hành trình giúp nhận ra những điểm chờ, thao tác lặp lại, quyết định khó hiểu và lần bàn giao khiến nhóm phát triển mất thời gian.
+## 1. Nhìn Internal Developer Platform qua toàn bộ vòng đời dịch vụ
 
-Trong `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, hành trình này kết nối service catalog, project template, self-service API, cấp phát tài nguyên, golden path, chính sách bảo vệ và hoạt động vận hành. Mỗi thành phần cần giải quyết một nhu cầu có thật trong công việc của người dùng. Nền tảng chỉ tạo ra giá trị khi giúp họ hoàn thành công việc an toàn, có thể dự đoán và ít phải nhờ can thiệp thủ công.
+**Internal Developer Platform (IDP)** là sản phẩm nội bộ giúp các đội phát triển tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn, đồng thời duy trì yêu cầu về bảo mật, độ tin cậy và khả năng vận hành. Để thiết kế IDP hữu ích, đội platform phải hiểu **hành trình thực tế** mà một dịch vụ trải qua: từ lúc đội sản phẩm quyết định xây dựng chức năng đến khi dịch vụ được ngừng sử dụng và tài nguyên liên quan được thu hồi.
 
-## 1. Hành trình nhà phát triển là gì?
+Một trải nghiệm “tạo dự án trong một phút” chưa bảo đảm trải nghiệm của người phát triển tốt. Dịch vụ có thể được tạo nhanh nhưng sau đó mất nhiều ngày để có môi trường, không ai biết ai sở hữu cảnh báo, phải yêu cầu hỗ trợ cho mỗi lần triển khai, hoặc không thể ngừng dịch vụ vì không rõ phụ thuộc dữ liệu. Những trở ngại này thường nằm **giữa** nhiều công cụ và nhiều đội, chứ không chỉ trong giao diện portal.
 
-Hành trình nhà phát triển (developer journey) là chuỗi hoạt động, quyết định và tương tác mà một cá nhân hoặc nhóm thực hiện để đạt được một kết quả kỹ thuật. Một hành trình có thể bắt đầu khi nhóm nhận yêu cầu tạo dịch vụ mới, sau đó tìm hiểu tiêu chuẩn, khởi tạo repository, phát triển ứng dụng, xin tài nguyên, triển khai, theo dõi, xử lý sự cố và thay đổi dịch vụ. Khi dịch vụ không còn cần thiết, hành trình tiếp tục với việc ngừng lưu lượng, lưu giữ dữ liệu theo quy định và thu hồi tài nguyên.
+Khảo sát hành trình (*journey research*) trả lời bốn câu hỏi:
 
-Hành trình không chỉ là danh sách màn hình trong portal. Người dùng có thể tương tác qua giao diện web, CLI, API, repository, pipeline, tài liệu, hệ thống ticket, kênh hỗ trợ hoặc cuộc trao đổi với đội vận hành. Một bước có vẻ đơn giản trên giao diện vẫn có thể đòi hỏi nhiều lần chờ phê duyệt, tìm thông tin ở nơi khác hoặc nhập lại dữ liệu.
+1. **Người dùng đang cố hoàn thành công việc gì ở từng thời điểm?** Ví dụ: đưa API đầu tiên chạy được, xử lý sự cố hoặc thu hồi tài nguyên sau khi thay thế dịch vụ.
+2. **Họ thực sự đi qua những bước và hệ thống nào?** Ví dụ: service catalog, repository, ticket, CI/CD, cloud console, dashboard, chat hỗ trợ.
+3. **Điểm nào gây chờ đợi, sai sót, chuyển ngữ cảnh hoặc mất tự chủ?** Ai là người ra quyết định, và bằng chứng xác nhận hoàn thành là gì?
+4. **Lộ trình chuẩn của IDP nên thay đổi hành trình ra sao?** Năng lực nào cần chuẩn hóa, tự phục vụ, tự động hóa, hướng dẫn hoặc giữ quy trình phê duyệt rõ ràng?
 
-Khi khảo sát, cần phân biệt ba khái niệm:
+Kết quả mong đợi sau bài học là một **bản đồ hành trình đầu cuối có bằng chứng**, liên kết với những cơ hội cải thiện IDP, ranh giới trách nhiệm và chỉ số đánh giá kết quả.
 
-- **Hành trình (journey):** chuỗi trải nghiệm từ góc nhìn của người dùng để đạt mục tiêu, bao gồm cả tương tác trực tiếp và thời gian chờ.
-- **Quy trình (process):** các bước và quy tắc mà tổ chức hoặc hệ thống thực hiện để tạo ra kết quả.
-- **Service blueprint:** bản mô tả cách trải nghiệm phía trước được hỗ trợ bởi con người, hệ thống, dữ liệu và hoạt động phía sau.
+## 2. Xác định đơn vị khảo sát: dự án, dịch vụ và vòng đời
 
-Ví dụ, lập trình viên chọn template trong portal là một điểm chạm của hành trình. Quy trình phía sau có thể xác thực quyền, kết xuất tệp, gọi API tạo repository và đăng ký metadata vào catalog. Service blueprint cho thấy các hệ thống và nhóm nào tham gia, dữ liệu nào được trao đổi và cách xử lý nếu một bước thất bại.
+Trước khi phỏng vấn, cần thống nhất các đối tượng để tránh đo nhầm:
 
-## 2. Xác định người dùng và mục tiêu cần đạt
+| Khái niệm | Ý nghĩa trong khảo sát | Ví dụ |
+| --- | --- | --- |
+| **Dự án (project)** | Nỗ lực hoặc nhóm công việc để tạo giá trị, có thể tạo nhiều thành phần | Dự án xây dựng quy trình xử lý đơn hàng |
+| **Dịch vụ (service)** | Đơn vị phần mềm có vòng đời, owner, phụ thuộc và đặc tính vận hành | `order-api` nhận yêu cầu và trả kết quả |
+| **Workload** | Đơn vị thực thi trong môi trường nhất định | Deployment HTTP API, worker, batch job |
+| **Môi trường** | Ngữ cảnh chạy với quyền, dữ liệu, độ tin cậy và chính sách cụ thể | Development, staging, production |
+| **Tài nguyên phụ thuộc** | Hạ tầng và dịch vụ được workload sử dụng | Database, queue, secret, storage, DNS |
+| **Chủ sở hữu (owner)** | Người hoặc đội có trách nhiệm xác định và duy trì vòng đời | Đội thanh toán sở hữu `payment-api` |
 
-IDP có nhiều nhóm người dùng với mục tiêu khác nhau. Không nên giả định tất cả đều là lập trình viên sử dụng portal hằng ngày.
+Một dự án có thể chứa nhiều dịch vụ; một dịch vụ chạy ở nhiều môi trường; một môi trường dùng nhiều tài nguyên. Không nên đồng nhất “tạo repository” với “tạo dịch vụ sẵn sàng vận hành”, hoặc “xóa deployment” với “ngừng hoàn toàn một dịch vụ”.
 
-| Nhóm người dùng | Công việc cần hoàn thành | Nhu cầu thường gặp |
-|---|---|---|
-| Lập trình viên | Tạo, sửa, kiểm thử và phát hành mã nguồn | Hướng dẫn dễ tìm, môi trường chạy được, phản hồi nhanh, ít thao tác lặp lại |
-| Tech lead hoặc kiến trúc sư | Chọn cấu trúc dịch vụ và bảo đảm thiết kế phù hợp | Template được hỗ trợ, thông tin về giới hạn, khả năng tái sử dụng và tiêu chuẩn rõ ràng |
-| Chủ sở hữu dịch vụ | Chịu trách nhiệm về chất lượng và vòng đời dịch vụ | Catalog chính xác, quyền sở hữu rõ, chi phí và trạng thái vận hành có thể theo dõi |
-| Đội vận hành hoặc SRE | Duy trì độ tin cậy và xử lý sự cố | Telemetry, runbook, cảnh báo có ngữ cảnh và cơ chế chuyển giao trách nhiệm |
-| Đội bảo mật hoặc quản trị | Bảo đảm hoạt động tuân theo chính sách | Bằng chứng kiểm soát, quyền tối thiểu, truy vết và khả năng kiểm tra |
-| Đội nền tảng | Cung cấp năng lực tự phục vụ và duy trì nền tảng | Nhu cầu có thể đo lường, cơ chế hỗ trợ, khả năng cập nhật và vận hành ở quy mô lớn |
+### 2.1. Những giai đoạn cần khảo sát
 
-Các nhóm có thể cùng tham gia một hành trình nhưng quan tâm đến kết quả khác nhau. Lập trình viên muốn triển khai nhanh; đội bảo mật cần kiểm soát phù hợp; chủ sở hữu dịch vụ cần biết ai chịu trách nhiệm khi có sự cố. Thiết kế tốt cần thể hiện rõ những yêu cầu này và đưa ra cách giải quyết mà người dùng hiểu được.
+Có thể dùng bản đồ vòng đời sau làm khung ban đầu. Đây là **mô hình khám phá**, không phải quy định mọi dịch vụ phải qua các bước theo một thứ tự duy nhất.
 
-Một cách diễn đạt mục tiêu hữu ích là Job to Be Done (JTBD): “Khi [hoàn cảnh], tôi muốn [việc cần làm], để [kết quả mong muốn]”. Ví dụ: “Khi nhóm nhận một yêu cầu sản phẩm mới, tôi muốn tạo dịch vụ theo cấu trúc đã được hỗ trợ, để có thể bắt đầu viết mã và đưa dịch vụ qua pipeline mà không phải tự tìm hiểu từng cấu hình nền tảng”. Câu này mô tả công việc và kết quả, không áp đặt trước rằng người dùng phải mở một portal hay dùng một công cụ cụ thể.
+```mermaid
+flowchart TD
+    A[Phát sinh nhu cầu và chọn hướng xây dựng] --> B[Khởi tạo dự án, repository và đăng ký owner]
+    B --> C[Cấp môi trường, quyền và tài nguyên phụ thuộc]
+    C --> D[Phát triển, kiểm tra và tích hợp]
+    D --> E[Triển khai và xác nhận sẵn sàng]
+    E --> F[Vận hành, quan sát và ứng phó sự cố]
+    F --> G[Thay đổi, nâng cấp và mở rộng]
+    G --> F
+    F --> H{Còn cần dịch vụ?}
+    H -->|Có| F
+    H -->|Không| I[Ngừng tiếp nhận lưu lượng và xử lý phụ thuộc]
+    I --> J[Lưu trữ, thu hồi tài nguyên và đóng hồ sơ]
+```
 
-## 3. Các giai đoạn trong vòng đời dịch vụ
+Trong thực tế, vòng đời có nhiều nhánh: thử nghiệm bị hủy sớm; dịch vụ được chuyển cho đội khác; dịch vụ được chuyển vùng; một ứng dụng được tách thành nhiều service; sự cố khẩn cấp dẫn đến quay lui; hoặc dữ liệu cần giữ lại sau khi hệ thống đã ngừng hoạt động. Vì vậy, bản đồ cần chứa cả **luồng thường gặp** và **các nhánh ngoại lệ quan trọng**.
 
-Hành trình có thể được chia thành các giai đoạn để khảo sát. Ranh giới thực tế phụ thuộc vào cách tổ chức làm việc; một số giai đoạn diễn ra lặp lại hoặc song song.
+### 2.2. Xác định điểm bắt đầu và điểm kết thúc của hành trình
 
-| Giai đoạn | Mục tiêu của người dùng | Điểm chạm và hoạt động | Kết quả mong đợi |
-|---|---|---|---|
-| Khám phá và lựa chọn | Hiểu tiêu chuẩn, năng lực và lựa chọn phù hợp | Tìm service catalog, đọc tài liệu, xem template và golden path, hỏi nhóm nền tảng | Biết nên bắt đầu từ đâu và lựa chọn nào được hỗ trợ |
-| Tạo dự án | Khởi tạo một dịch vụ mới | Chọn template, nhập metadata, xác thực quyền, tạo repository | Repository và thông tin sở hữu được tạo đúng |
-| Khởi động phát triển | Chạy được ứng dụng và kiểm thử ban đầu | Cài runtime, lấy dependency, cấu hình môi trường, chạy mẫu và pipeline | Nhóm có thể thay đổi mã và nhận phản hồi tự động |
-| Cấp tài nguyên | Có môi trường và năng lực cần thiết | Yêu cầu database, queue, storage, network hoặc môi trường chạy | Tài nguyên được cấp theo chính sách và có thông tin truy cập phù hợp |
-| Phát hành và triển khai | Đưa phiên bản phần mềm tới môi trường mục tiêu | Build artifact, kiểm tra, phê duyệt nếu cần, triển khai và xác minh | Phiên bản được phát hành với trạng thái rõ ràng và có thể truy vết |
-| Vận hành | Duy trì dịch vụ đáp ứng yêu cầu | Theo dõi telemetry, nhận cảnh báo, xử lý sự cố, thay đổi cấu hình và mở rộng | Dịch vụ ổn định, có người chịu trách nhiệm và có hướng xử lý |
-| Cải tiến và thay đổi | Thích ứng với yêu cầu mới | Nâng cấp runtime, dependency, cấu hình, năng lực hoặc kiến trúc | Thay đổi được kiểm soát và có thể đánh giá tác động |
-| Ngừng dịch vụ | Kết thúc sử dụng một cách an toàn | Thông báo, chuyển lưu lượng, xử lý dữ liệu, thu hồi quyền và tài nguyên | Không còn phụ thuộc hoạt động, dữ liệu được xử lý đúng và chi phí vận hành không cần thiết được loại bỏ |
+Hãy diễn tả phạm vi dưới dạng sự kiện quan sát được:
 
-Hành trình tổng quát có thể biểu diễn như sau:
+- **Bắt đầu khảo sát khởi tạo:** khi một đội đã quyết định cần dịch vụ mới và bắt đầu tìm cách tạo nó.
+- **Kết thúc khởi tạo:** khi workload đầu tiên chạy thành công trong môi trường mục tiêu, có owner và tín hiệu vận hành tối thiểu, không chỉ khi repository được tạo.
+- **Bắt đầu một chu kỳ thay đổi:** khi đội bắt đầu thay đổi đã được xác định, ví dụ cập nhật runtime hoặc điều chỉnh cấu hình.
+- **Kết thúc chu kỳ thay đổi:** khi thay đổi được áp dụng hoặc hoàn tác và tình trạng hệ thống được xác nhận.
+- **Bắt đầu ngừng dịch vụ:** khi có quyết định được phê duyệt để dừng cung cấp chức năng và lập kế hoạch xử lý phụ thuộc.
+- **Kết thúc ngừng dịch vụ:** khi traffic đã được chuyển hoặc dừng, dữ liệu được xử lý theo chính sách, tài nguyên và quyền thích hợp đã thu hồi, catalog/inventory phản ánh trạng thái cuối, và bằng chứng được lưu.
+
+Các định nghĩa này giúp đo thời gian mà không che giấu những bước chờ trước hoặc sau khi sử dụng IDP.
+
+## 3. Lập kế hoạch khảo sát từ công việc thật
+
+**Không bắt đầu bằng câu hỏi “Anh/chị muốn nút nào trong portal?”**. Hãy bắt đầu từ một công việc người tham gia đã thực hiện và xác định hoàn cảnh, mục tiêu cùng những hành động thật.
+
+### 3.1. Chọn nhóm và trường hợp khảo sát
+
+Một vòng khảo sát nên có sự đa dạng có chủ đích ở hai chiều:
+
+| Chiều | Những trường hợp nên đưa vào | Vì sao cần |
+| --- | --- | --- |
+| Người dùng | Developer mới, developer nhiều kinh nghiệm, tech lead, SRE/on-call, platform engineer, security hoặc data owner khi liên quan | Mỗi vai trò nhìn thấy các đoạn khác nhau của hành trình và điều kiện thành công khác nhau |
+| Vòng đời | Tạo dịch vụ gần đây, triển khai thường xuyên, vận hành có sự cố, nâng cấp/di chuyển, ngừng dịch vụ hoặc thu hồi tài nguyên | Tránh thiên lệch về ngày đầu tiên và bỏ quên trách nhiệm vận hành |
+| Workload | API, worker xử lý nền, event consumer, batch và loại khác có giá trị thực tế | Kiểm tra giới hạn của các template và golden path |
+| Rủi ro | Thử nghiệm, dịch vụ nội bộ, dịch vụ xử lý dữ liệu nhạy cảm hoặc có yêu cầu độ tin cậy cao | Xem khác biệt của policy, quyền và phê duyệt |
+| Mức sử dụng nền tảng | Người dùng portal, CLI/API, người dùng script riêng, người chủ yếu gửi ticket, người bỏ dở | Tìm được cả người chưa nhận giá trị từ IDP |
+
+Không có số lượng người phỏng vấn cố định phù hợp mọi tổ chức. Có thể bắt đầu bằng một nhóm nhỏ có trải nghiệm khác nhau, sau đó bổ sung cho đến khi các rào cản quan trọng được làm rõ hoặc xuất hiện nhóm chưa được đại diện. Ghi rõ cách chọn mẫu; **một số buổi phỏng vấn không tự động đại diện cho toàn bộ công ty**.
+
+### 3.2. Chuẩn bị bằng chứng trước buổi quan sát
+
+Với sự cho phép và giới hạn truy cập phù hợp, có thể đối chiếu:
+
+- Ticket tạo môi trường, yêu cầu quyền, cấp database, DNS, certificate hoặc secret.
+- Pull request và commit liên quan đến template, pipeline, cấu hình deployment.
+- Log CI/CD, lịch sử triển khai và trạng thái request của API cấp phát.
+- Dashboard, cảnh báo, runbook, bản ghi sự cố và post-incident review.
+- Service catalog, metadata owner, quan hệ phụ thuộc và báo cáo tài nguyên.
+- Quy trình ngừng dịch vụ, quyết định giữ/xóa dữ liệu và bằng chứng thu hồi.
+
+Khi quan sát, **không thu thập token, private key, secret hoặc dữ liệu khách hàng**. Nên ghi mốc thời gian, trạng thái, loại lỗi và bước thao tác; với log nhạy cảm chỉ dùng định danh đã được ẩn hoặc dữ liệu tổng hợp theo quy định tổ chức.
+
+### 3.3. Bộ câu hỏi theo sự kiện
+
+Một cuộc phỏng vấn có thể bắt đầu bằng: “Hãy kể lại lần gần nhất anh/chị thực hiện việc này từ lúc phát sinh nhu cầu đến lúc xác nhận xong.” Sau đó đi sâu:
+
+1. Điều gì khiến công việc phát sinh? Ai quyết định thực hiện, mức khẩn cấp ra sao?
+2. Bước đầu tiên là gì? Bạn tìm hướng dẫn, template, thông tin owner hoặc công cụ ở đâu?
+3. Bạn đã dùng những hệ thống nào? Có phải sao chép thông tin giữa các công cụ không?
+4. Ở bước nào bạn phải chờ hoặc hỏi người khác? Chờ vì thiếu quyền, chưa được duyệt hay hệ thống đang xử lý?
+5. Bạn đã gặp thông báo lỗi nào? Bạn tự khắc phục ra sao? Có quay về một cách làm không chính thức không?
+6. Bằng chứng nào khiến bạn tin rằng việc đã hoàn thành và hệ thống an toàn để sử dụng?
+7. Sau khi giao việc, ai nhận trách nhiệm giám sát, nâng cấp, khôi phục và chi phí?
+8. Nếu hệ thống không còn cần thiết, ai có thể ngừng nó? Những phụ thuộc nào khiến việc đó khó?
+
+Các câu hỏi nên được nối với một tác vụ cụ thể đã diễn ra gần đây, thay vì chỉ hỏi người tham gia tưởng tượng các tính năng lý tưởng.
+
+## 4. Kỹ thuật ghi nhận hành trình hiện tại (*as-is journey*)
+
+Một bản đồ hành trình có ích cần mô tả những gì người dùng **thật sự làm**, kể cả bước ngoài phạm vi của nhóm platform. Với mỗi giai đoạn, ghi các trường sau:
+
+| Trường cần ghi | Câu hỏi | Ví dụ |
+| --- | --- | --- |
+| Trigger | Việc gì khiến bước này bắt đầu? | Cần API mới cho một tính năng |
+| Người và trách nhiệm | Ai thực hiện, ai chịu trách nhiệm cuối cùng? | Developer tạo service, tech lead xác nhận owner |
+| Hành động | Người dùng làm gì trên thực tế? | Copy repository cũ, sửa pipeline, mở ticket |
+| Touchpoint | Dùng hệ thống hoặc kênh nào? | Git, portal, chat, service desk, cloud console |
+| Đầu vào/đầu ra | Cần gì và làm thế nào biết đã xong? | Metadata owner, URL endpoint, dashboard |
+| Thời gian | Thời gian thực hiện, chờ đợi, sửa lỗi? | Chờ ticket lâu hơn thời gian cấu hình |
+| Điểm đau / rủi ro | Mắc kẹt, không rõ quyền, bước dễ lỗi? | Không xác định được ai cấp secret |
+| Bằng chứng | Từ quan sát, log, ticket hay phỏng vấn? | Mốc log và ticket tương ứng |
+| Cảm nhận | Người dùng tự tin, bối rối hay lo ngại? | Ngại deploy vì không rõ cách rollback |
+
+Phải phân biệt **thời gian thực thi**, **thời gian chờ**, **thời gian làm lại** và **thời gian chờ phê duyệt**. Nếu một quy trình mất 2 ngày nhưng thời gian thao tác chỉ 20 phút, cải tiến tập trung vào tự động hóa tác vụ chưa chắc giải quyết được điểm nghẽn.
+
+### 4.1. Tách luồng hiển thị và quá trình hậu trường
+
+Lập trình viên có thể thấy nút “Request environment”, trong khi phía sau có kiểm tra policy, cấp quota, tạo project cloud, cấp quyền IAM, cấu hình mạng, tạo namespace, gắn theo dõi chi phí và thông báo kết quả. Đây là lúc nên vẽ **service blueprint** với các làn:
 
 ```mermaid
 flowchart LR
-    A[Khám phá] --> B[Tạo dự án]
-    B --> C[Khởi động phát triển]
-    C --> D[Cấp tài nguyên]
-    D --> E[Phát hành và triển khai]
-    E --> F[Vận hành]
-    F --> G[Cải tiến và thay đổi]
-    G --> E
-    F --> H[Ngừng dịch vụ]
+    A[Developer: yêu cầu môi trường] --> B[Portal hoặc CLI: xác nhận đầu vào]
+    B --> C[Self-service API: tạo request_id]
+    C --> D[Policy và quota: kiểm tra]
+    D --> E{Đủ điều kiện?}
+    E -->|Có| F[Provisioner: tạo tài nguyên]
+    E -->|Ngoại lệ| G[Quy trình xem xét và phê duyệt]
+    G -->|Được duyệt| F
+    G -->|Từ chối| H[Thông báo lý do và lựa chọn tiếp theo]
+    F --> I[Catalog, telemetry và audit: cập nhật]
+    I --> J[Developer: kiểm tra kết quả]
 ```
 
-Sơ đồ này mô tả vòng đời ở mức khái quát. Trong thực tế, nhóm có thể cần cấp thêm tài nguyên sau khi triển khai, quay lại bước phát triển khi xử lý sự cố hoặc ngừng một thành phần trong khi các thành phần khác vẫn hoạt động.
+Khi lập blueprint, mỗi bước hậu trường cần có hệ thống phụ trách, người sở hữu lỗi, hợp đồng đầu ra và cách xử lý khi chỉ hoàn tất một phần. Trải nghiệm tốt đòi hỏi người dùng **nhìn thấy tiến trình có ý nghĩa** và biết phải làm gì khi quy trình bị từ chối hoặc gặp lỗi.
 
-## 4. Khảo sát từng giai đoạn và các điểm ma sát
+## 5. Giai đoạn khởi tạo: từ ý tưởng đến dịch vụ có chủ sở hữu
 
-### 4.1. Khám phá và lựa chọn
+Ở giai đoạn đầu, developer cần xác định loại dịch vụ phù hợp và khởi tạo các thành phần cần thiết. Điểm bắt đầu có thể là một yêu cầu nghiệp vụ, một sự kiện tích hợp mới, hoặc nhu cầu tách chức năng khỏi hệ thống hiện tại.
 
-Trước khi tạo dự án, lập trình viên cần biết tổ chức đã có dịch vụ tương tự chưa, template nào phù hợp, tiêu chuẩn nào bắt buộc và ai có thể hỗ trợ. Service catalog có thể giúp tìm dịch vụ, chủ sở hữu, quan hệ phụ thuộc và tài liệu liên quan. Danh mục template cần giải thích mục đích, runtime được hỗ trợ, đầu vào, kết quả và giới hạn.
+### 5.1. Công việc người dùng muốn hoàn thành
 
-Các điểm ma sát thường gặp gồm tài liệu nằm rải rác, tên gọi không nhất quán, catalog thiếu chủ sở hữu, template có mô tả mơ hồ hoặc người dùng không biết một lựa chọn còn được hỗ trợ hay không. Hệ quả là họ hỏi nhiều kênh, tự sao chép repository cũ hoặc chọn một mẫu không phù hợp.
+> Khi bắt đầu xây dựng một chức năng mới cần dịch vụ riêng, tôi muốn tìm đúng lộ trình được hỗ trợ và tạo một nền tảng dịch vụ có owner rõ ràng, để nhóm có thể phát triển mà không phải tự suy đoán các tiêu chuẩn vận hành.
 
-Nhu cầu của nền tảng ở giai đoạn này là khả năng khám phá và tin cậy: tìm được thông tin đúng, biết thông tin được cập nhật khi nào và hiểu rõ bước tiếp theo. Không nên chỉ đo lượt xem portal; cần biết người dùng có tìm thấy lựa chọn phù hợp và hoàn thành tác vụ hay không.
+Nghiên cứu các thao tác sau:
 
-### 4.2. Tạo dự án
+| Bước | Câu hỏi khảo sát | Dấu hiệu trải nghiệm kém |
+| --- | --- | --- |
+| Tìm chuẩn phù hợp | Người dùng quyết định chọn API, worker hay batch bằng cách nào? | Hỏi qua chat, tìm nhiều tài liệu cũ, copy service không tương thích |
+| Chọn template | Mẫu nào được khuyến nghị và có phiên bản, owner, lịch sử hỗ trợ không? | Không rõ mẫu nào còn hoạt động; mẫu thiếu các kiểm tra cần thiết |
+| Tạo repository | Tên, quyền truy cập, cấu trúc và pipeline được khởi tạo ra sao? | Phải tạo từng thành phần thủ công hoặc sửa nhiều chỗ lặp lại |
+| Đăng ký service catalog | Metadata owner, nhóm, runtime, mức quan trọng và liên kết nào được ghi nhận? | Repository tồn tại nhưng không ai tìm được service hoặc owner |
+| Xác nhận kết quả | Người dùng chạy được test, truy cập tài liệu và biết bước tiếp theo không? | “Tạo thành công” nhưng không biết cách triển khai |
 
-Người dùng chọn template, cung cấp tên dịch vụ, nhóm sở hữu, runtime và các thông tin bắt buộc khác. Nền tảng xác thực cú pháp, kiểm tra quyền, kết xuất skeleton, tạo repository và đăng ký metadata vào catalog.
+### 5.2. Đầu ra mong đợi của giai đoạn
 
-Các câu hỏi cần khảo sát:
+Đầu ra không chỉ là repository. Một dịch vụ được khởi tạo hợp lý thường có: định danh nhất quán, owner, tài liệu cách chạy, template hoặc baseline được hỗ trợ, kiểm tra đầu tiên hoạt động, vị trí tìm pipeline và hướng dẫn yêu cầu môi trường. Yêu cầu cụ thể khác nhau theo workload, nhưng phải rõ trước khi người dùng bấm tạo.
 
-- Người dùng có hiểu từng trường đầu vào và lý do trường đó bắt buộc không?
-- Họ có phải tìm mã nhóm, tên namespace hoặc thông tin môi trường ở hệ thống khác không?
-- Khi tên repository đã tồn tại hoặc người dùng thiếu quyền, lỗi có chỉ rõ cách khắc phục không?
-- Nếu repository được tạo nhưng bước đăng ký catalog thất bại, trạng thái có được hiển thị chính xác không?
-- Người dùng có thể biết template và phiên bản nào đã tạo dự án của mình không?
+**Thử nghiệm discovery:** yêu cầu một người mới tạo dịch vụ theo một yêu cầu mô phỏng đã chuẩn bị. Quan sát họ tìm hướng dẫn ở đâu, có hiểu các tùy chọn hay không, có gặp quyền bị từ chối và lúc nào họ xác định tác vụ hoàn tất. Đừng hướng dẫn thay nếu mục tiêu là đo khả năng tự khám phá.
 
-Một trải nghiệm tốt giúp người dùng dự đoán được kết quả trước khi gửi yêu cầu và biết rõ điều gì đã hoàn thành sau khi gửi. Những thao tác có thể thử lại cần có cách xử lý lặp an toàn để người dùng không vô tình tạo nhiều repository giống nhau.
+## 6. Giai đoạn cấp tài nguyên: tự phục vụ có giới hạn an toàn
 
-### 4.3. Khởi động phát triển
+Dịch vụ mới thường cần môi trường, database, queue, storage, secret, identity, mạng hoặc DNS. Tình huống điển hình là developer biết mình cần phụ thuộc nhưng không biết ai có thể cấp, quyền nào phù hợp và làm sao kiểm tra trạng thái.
 
-Sau khi có repository, lập trình viên cần cài môi trường, tải dependency, hiểu cấu trúc mã nguồn, chạy ứng dụng và kiểm thử. README, ví dụ mã, cấu hình editor, dev container hoặc lệnh khởi động có thể rút ngắn thời gian này.
+### 6.1. Công việc và các nhánh hành trình
 
-Điểm ma sát thường xuất hiện khi tài liệu không khớp với phiên bản runtime, dependency không thể tải, lệnh mẫu không chạy, biến môi trường không được giải thích hoặc pipeline đầu tiên thất bại mà không chỉ ra nguyên nhân. Một repository được tạo thành công nhưng không thể build hoặc chạy chưa phải là một khởi đầu thành công.
+> Khi một dịch vụ cần tài nguyên để chạy ở môi trường được phép, tôi muốn yêu cầu tài nguyên phù hợp và biết kết quả cùng trạng thái bảo vệ của nó, để tiếp tục phát triển mà không phải phụ thuộc vào các trao đổi thủ công khó truy vết.
 
-Đội nền tảng nên xem xét liệu dự án mới có thể chạy một vòng lặp nhỏ hay không: sửa một dòng mã, chạy kiểm thử, build và nhận kết quả. Thời gian đến lần chạy đầu tiên là chỉ số hữu ích để phát hiện ma sát trong giai đoạn này.
+Ghi rõ ba nhánh:
 
-### 4.4. Cấp tài nguyên
+1. **Đường chuẩn:** yêu cầu nằm trong quota và policy, được tự động cấp và trả kết quả có thể kiểm chứng.
+2. **Đường bị từ chối hợp lệ:** thông tin không đúng hoặc quyền không đủ; người dùng nhận lý do và hướng sửa cụ thể.
+3. **Đường ngoại lệ:** nhu cầu có lý do nhưng vượt cấu hình chuẩn; có đầu mối duyệt, thời hạn và dấu vết quyết định.
 
-Ứng dụng có thể cần database, hàng đợi, object storage, network, secrets, môi trường thử nghiệm hoặc tài nguyên tính toán. Người dùng cần biết dịch vụ nào có sẵn, lựa chọn nào phù hợp, chi phí và giới hạn của chúng, cũng như cách yêu cầu quyền truy cập.
+Các câu hỏi quan trọng: Ai xác nhận quyền sở hữu workload? Khi cần tăng quota thì ai xử lý? Nếu cấp phát một phần bị lỗi, có thu hồi hoặc thử lại an toàn không? Người dùng có thể yêu cầu hủy không? Tài nguyên được gắn nhãn chi phí và thời hạn giữ lại không?
 
-Điểm ma sát gồm phải mở ticket cho yêu cầu thông thường, không biết ai phê duyệt, không thấy trạng thái yêu cầu, chờ lâu mà không có lý do, hoặc nhận tài nguyên nhưng không biết cách kết nối. Cấp tài nguyên tự phục vụ cần kết hợp với chính sách về phân loại dữ liệu, quota, vùng triển khai, quyền và chi phí.
+### 6.2. Quan sát trạng thái và khả năng phục hồi
 
-Giao diện hoặc API nên thể hiện trạng thái như đã nhận yêu cầu, đang xác thực, đang cấp phát, sẵn sàng hoặc thất bại. Nếu yêu cầu bị từ chối, thông tin phản hồi cần nêu quy tắc liên quan và hướng xử lý. Nền tảng cũng nên công bố giới hạn và chi phí dự kiến trước khi người dùng tạo tài nguyên khi có thể.
+Một API self-service đáng tin cần làm rõ trạng thái thao tác bất đồng bộ. Ví dụ minh họa về **hợp đồng trạng thái của một request**, không phải schema bắt buộc:
 
-### 4.5. Phát hành và triển khai
+```json
+{
+  "request_id": "req-demo-042",
+  "service": "checkout-api",
+  "environment": "staging",
+  "resource_type": "managed_database",
+  "status": "IN_PROGRESS",
+  "step": "VALIDATING_POLICY",
+  "requested_by": "team-checkout",
+  "next_action": "none",
+  "status_url": "/requests/req-demo-042"
+}
+```
 
-Ở giai đoạn này, người dùng cần biết cách build artifact, cách pipeline kiểm tra chất lượng, điều kiện phát hành và cách đưa phiên bản tới môi trường đích. Golden path có thể kết nối kiểm thử, quét bảo mật, tạo artifact, phê duyệt và triển khai theo quy trình được tổ chức hỗ trợ.
+Khi quan sát người dùng, kiểm tra họ có hiểu trạng thái, biết yêu cầu nào được phép thử lại, biết kết quả nằm ở đâu và có thể liên hệ người chịu trách nhiệm khi request quá hạn hay không. Nếu portal chỉ báo “Đã gửi yêu cầu” rồi ngừng cập nhật, nền tảng vẫn chuyển gánh nặng theo dõi sang người dùng.
 
-Các điểm ma sát thường gặp là pipeline khác nhau giữa các repository, secret hoặc quyền triển khai khó cấu hình, môi trường không đồng nhất, bước phê duyệt không rõ người chịu trách nhiệm và trạng thái triển khai không được phản hồi về nơi lập trình viên làm việc. Khi triển khai thất bại, người dùng cần biết phiên bản nào bị ảnh hưởng, bước nào thất bại và cách khôi phục.
+### 6.3. Những chỉ số riêng của cấp phát
 
-Khảo sát nên ghi nhận thời gian chờ ở từng bước, số lần phải chạy lại và những lần chuyển công việc giữa nhóm phát triển, bảo mật và vận hành. Thời gian pipeline chạy không phản ánh toàn bộ thời gian phát hành nếu phần lớn thời gian bị tiêu tốn cho chờ quyền hoặc chờ phê duyệt.
+Đo thời gian từ yêu cầu hợp lệ đến tài nguyên **sẵn sàng sử dụng**, tỷ lệ yêu cầu thành công, tỷ lệ thử lại, tỷ lệ tự hoàn thành không cần hỗ trợ và các nguyên nhân từ chối. Phân nhóm theo loại tài nguyên và mức rủi ro; một database production có cơ chế bảo vệ khác với queue thử nghiệm.
 
-### 4.6. Vận hành và xử lý sự cố
+## 7. Giai đoạn phát triển, kiểm tra và triển khai
 
-Khi dịch vụ chạy, chủ sở hữu cần theo dõi sức khỏe, độ trễ, lưu lượng, lỗi, chi phí và mức sử dụng tài nguyên. Họ cần biết dashboard ở đâu, log và trace được truy cập thế nào, cảnh báo gửi tới ai, runbook nào áp dụng và cách yêu cầu hỗ trợ khi sự cố vượt quá khả năng của nhóm.
+Sau khi khởi tạo và cấp phụ thuộc, người dùng chuyển sang viết mã, chạy kiểm tra, tạo artifact và triển khai. Một hành trình chỉ dừng ở “pipeline chạy xanh” sẽ bỏ qua kết quả quan trọng: **dịch vụ được xác nhận hoạt động đúng trong môi trường mục tiêu**.
 
-Điểm ma sát thường gặp gồm dashboard không có liên kết từ catalog, cảnh báo thiếu ngữ cảnh, không rõ ai trực, log không thể truy cập do thiếu quyền, runbook lỗi thời hoặc phải hỏi nhiều đội để tìm nguyên nhân. Một cảnh báo chỉ có tên metric mà không gắn với dịch vụ, phiên bản, môi trường và hướng xử lý sẽ làm tăng thời gian điều tra.
+### 7.1. Các mốc cần quan sát
 
-IDP có thể giảm ma sát bằng cách liên kết metadata dịch vụ với telemetry, chủ sở hữu, tài liệu vận hành và trạng thái triển khai. Các mẫu khởi tạo nên cung cấp cấu hình quan sát phù hợp ngay từ đầu. Nền tảng cũng cần làm rõ trách nhiệm giữa chủ sở hữu dịch vụ và đội nền tảng trong việc phản ứng, khôi phục và cải tiến sau sự cố.
+| Mốc | Người dùng cần làm xong điều gì? | Bằng chứng hoàn tất |
+| --- | --- | --- |
+| Phát triển cục bộ | Chạy được ứng dụng và phụ thuộc cần thiết | Hướng dẫn có thể làm theo, test chạy được |
+| Kiểm tra thay đổi | Biết cần test, scan và review nào | Báo cáo kiểm tra, phản hồi lỗi có thể sửa |
+| Build artifact | Tạo artifact gắn được với commit và cấu hình | Artifact/version có định danh, nguồn gốc rõ ràng |
+| Triển khai | Chọn môi trường, thực thi quy trình hợp lệ | Deployment có trạng thái, lịch sử và người thực hiện |
+| Xác nhận | Kiểm tra sức khỏe, endpoint, metrics và lỗi | Tín hiệu xác nhận sẵn sàng theo tiêu chí định trước |
+| Khôi phục khi lỗi | Dừng, thử lại hoặc quay lui có kiểm soát | Biết phiên bản trước, kết quả rollback và người phụ trách |
 
-### 4.7. Cải tiến và thay đổi
+Hỏi developer cách họ biết “có thể deploy”, “deploy đã xong” và “deploy đã an toàn”. Quan sát các lần thất bại do permissions, secret, biến môi trường, cấu hình không đồng nhất hoặc sự khác biệt giữa pipeline mẫu và pipeline thật.
 
-Dịch vụ cần được cập nhật liên tục: vá lỗ hổng, nâng cấp runtime, thay đổi schema, tăng năng lực, thay cấu hình hoặc chuyển sang thành phần dùng chung mới. Người dùng cần biết thay đổi nào bắt buộc, thời hạn áp dụng, tác động và cách kiểm tra.
+### 7.2. Golden path và trường hợp lệch chuẩn
 
-Điểm ma sát xuất hiện khi không biết dịch vụ nào đang dùng phiên bản cũ, không có lộ trình nâng cấp, thay đổi nền tảng phá vỡ cấu hình hiện có hoặc không thể kiểm tra tác động trước khi áp dụng. Catalog và dữ liệu quan hệ phụ thuộc có thể giúp xác định nhóm dịch vụ bị ảnh hưởng.
+**Golden path** là lộ trình được hỗ trợ, có các mặc định tốt và giảm công việc lặp lại cho một lớp workload thường gặp. Ví dụ: service template → CI kiểm tra → artifact được định danh → deployment pipeline → liên kết dashboard. Golden path tốt không chỉ là template tạo file; nó giúp người dùng hoàn thành công việc liên tục qua các bước.
 
-Một thay đổi nền tảng nên có thông tin tương thích, hướng dẫn migration, thời gian hỗ trợ và cách nhận trợ giúp. Nếu có thể, hãy cung cấp công cụ kiểm tra hoặc tự động hóa những bước nâng cấp lặp lại.
+Khi khảo sát, phân biệt:
 
-### 4.8. Ngừng dịch vụ
+- Bước đang làm thủ công vì **thiếu năng lực** nền tảng.
+- Bước làm thủ công vì **mặc định không phù hợp** workload.
+- Bước được giữ có chủ đích vì **cần phê duyệt hoặc trách nhiệm con người**.
+- Bước bị bỏ qua vì **hướng dẫn kém khả năng khám phá**, dù năng lực đã có.
 
-Ngừng dịch vụ là một phần chính thức của vòng đời phần mềm. Nếu bỏ qua giai đoạn này, tổ chức có thể giữ lại tài nguyên không dùng, endpoint không còn chủ sở hữu, secret cũ, quyền truy cập dư thừa hoặc dữ liệu không được xử lý theo yêu cầu.
+Phân loại đúng giúp đội platform lựa chọn cải tiến phù hợp: API, template, tài liệu, policy, UI phản hồi hay hỗ trợ vận hành.
 
-Một quy trình ngừng dịch vụ thường cần:
+## 8. Giai đoạn vận hành: hành trình sau lần deploy đầu tiên
 
-1. Xác nhận chủ sở hữu, lý do ngừng, thời điểm và các bên phụ thuộc.
-2. Thông báo cho người dùng và nhóm phụ thuộc; xác định dịch vụ hoặc luồng thay thế nếu cần.
-3. Chuyển lưu lượng hoặc ngừng nhận yêu cầu mới theo kế hoạch; theo dõi để xác nhận không còn phụ thuộc hoạt động.
-4. Sao lưu, lưu trữ hoặc xóa dữ liệu theo chính sách lưu giữ, quyền riêng tư và yêu cầu pháp lý.
-5. Thu hồi credential, secret, chứng chỉ, tài khoản dịch vụ và quyền truy cập không còn cần thiết.
-6. Gỡ cấu hình DNS, endpoint, cảnh báo, pipeline, lịch tác vụ và tích hợp liên quan khi đã xác minh không còn sử dụng.
-7. Thu hồi compute, storage, network và các tài nguyên phát sinh chi phí; xác nhận chi phí vận hành đã dừng hoặc được chuyển sang chủ sở hữu mới.
-8. Cập nhật service catalog thành trạng thái đã ngừng, lưu thông tin lịch sử cần thiết và đóng các yêu cầu vận hành liên quan.
+Vòng đời của một dịch vụ phần lớn diễn ra **sau** khi triển khai lần đầu. Developer và SRE phải theo dõi, điều tra, thay đổi cấu hình, khắc phục cảnh báo, cập nhật dependency, diễn tập khôi phục và điều chỉnh năng lực. Nếu IDP chỉ tối ưu phần tạo mới, platform rất dễ trở thành tập hợp template ban đầu mà không hỗ trợ vận hành bền vững.
 
-Không nên xóa tài nguyên chỉ dựa trên một tín hiệu như lưu lượng thấp. Cần kiểm tra quan hệ phụ thuộc, lịch tác vụ, luồng dữ liệu, yêu cầu lưu giữ và khả năng khôi phục. Một số thành phần có thể được giữ lại trong thời hạn lưu trữ trong khi endpoint và quyền truy cập đã bị thu hồi.
+### 8.1. Bàn giao trách nhiệm vận hành
 
-## 5. Lập bản đồ hành trình (Journey Map)
+Người khảo sát cần xác định rõ mô hình trách nhiệm của tổ chức: đội ứng dụng chịu trách nhiệm những gì, platform team vận hành hạ tầng chung ở mức nào, SRE có tham gia trực và ứng phó đến đâu. Không giả định rằng “có platform thì platform xử lý mọi sự cố”.
 
-Journey map là bản mô tả có cấu trúc về trải nghiệm của một nhóm người dùng trong một kịch bản cụ thể. Nó giúp nhóm thiết kế nhìn thấy mục tiêu, hành động, điểm chạm, suy nghĩ, cảm xúc, trở ngại và cơ hội cải tiến theo thời gian.
+| Tình huống | Người dùng cần biết | Điểm nghẽn thường gặp |
+| --- | --- | --- |
+| Cảnh báo xảy ra | Dịch vụ nào, môi trường nào, ảnh hưởng ra sao, ai trực? | Alert không gắn owner hoặc thiếu runbook |
+| Lỗi sau deploy | Thay đổi nào vừa lên, log/trace/metric nằm ở đâu? | Phải tự ghép CI, catalog và observability |
+| Hết quota / tăng tải | Giới hạn hiện tại, cách yêu cầu thay đổi và rủi ro chi phí? | Cần ticket gấp; không biết trạng thái |
+| Secret hoặc chứng chỉ sắp hết hạn | Ai được thông báo, quy trình thay thế và xác nhận? | Sở hữu mơ hồ, cảnh báo chỉ gửi cho một cá nhân |
+| Sự cố hạ tầng dùng chung | Kênh trạng thái, phạm vi ảnh hưởng, thời gian cập nhật? | Không phân biệt lỗi service và lỗi platform |
+| Bổ sung dashboard hoặc log | Có baseline cần thiết, quyền truy cập và retention nào? | Tạo thủ công thiếu chuẩn hoặc không đủ dữ liệu |
 
-Một journey map cơ bản có thể gồm các hàng sau:
+### 8.2. Một hành trình xử lý sự cố
 
-| Hàng thông tin | Nội dung cần ghi |
-|---|---|
-| Giai đoạn | Các chặng từ lúc bắt đầu đến khi đạt mục tiêu |
-| Mục tiêu | Người dùng muốn đạt điều gì ở từng chặng |
-| Hành động | Việc người dùng thực sự làm, theo đúng thứ tự |
-| Điểm chạm | Portal, CLI, API, repository, pipeline, tài liệu, ticket hoặc người hỗ trợ |
-| Câu hỏi và cảm nhận | Điều người dùng chưa chắc chắn, kỳ vọng, mức độ tự tin hoặc thất vọng |
-| Điểm ma sát | Chờ đợi, nhập lại dữ liệu, lỗi, chuyển giao hoặc thiếu thông tin |
-| Hệ thống và nhóm hỗ trợ | Thành phần nền tảng, đội phụ trách và hoạt động phía sau |
-| Cơ hội cải tiến | Thay đổi có thể giảm thời gian, lỗi hoặc nỗ lực của người dùng |
-| Bằng chứng và chỉ số | Phỏng vấn, quan sát, log sự kiện, thời gian hoàn thành, tỷ lệ lỗi |
+Tập trung vào hành trình từ **tín hiệu ban đầu đến phục hồi và học hỏi**, thay vì chỉ đếm số dashboard. Ví dụ:
 
-Ví dụ rút gọn cho một nhóm muốn tạo dịch vụ API:
+```mermaid
+flowchart TD
+    A[Nhận cảnh báo hoặc phản ánh lỗi] --> B[Xác định service, owner và mức ảnh hưởng]
+    B --> C[Mở dashboard, log, trace, thay đổi gần đây]
+    C --> D{Đã xác định hành động khắc phục?}
+    D -->|Có| E[Thực hiện thao tác hoặc rollback có kiểm soát]
+    D -->|Chưa| F[Phối hợp SRE, platform hoặc đội phụ thuộc]
+    F --> C
+    E --> G[Xác nhận dịch vụ phục hồi]
+    G --> H[Ghi nhận sự cố, hành động phòng ngừa và cập nhật runbook]
+```
 
-| Giai đoạn | Hành động và điểm chạm | Trở ngại được phát hiện | Cơ hội cho IDP |
-|---|---|---|---|
-| Khám phá | Tìm template và dịch vụ tương tự trong catalog | Không rõ template nào còn được hỗ trợ | Hiển thị chủ sở hữu, phiên bản và trạng thái hỗ trợ |
-| Tạo dự án | Chọn template, nhập tên và nhóm sở hữu | Không biết mã nhóm hoặc tên đã tồn tại | Tra cứu nhóm, kiểm tra tên ngay khi nhập và mô tả trường |
-| Khởi động | Clone repository, cài runtime và chạy test | README thiếu phiên bản chính xác | Sinh hướng dẫn khớp runtime và cung cấp lệnh kiểm tra ban đầu |
-| Cấp tài nguyên | Yêu cầu database và môi trường thử nghiệm | Không thấy trạng thái và thời gian dự kiến | Theo dõi yêu cầu, hiển thị chính sách và kết quả cấp phát |
-| Triển khai | Chạy pipeline và triển khai bản đầu | Không rõ bước phê duyệt hoặc lý do thất bại | Tập trung trạng thái pipeline, quyền và hướng khắc phục |
-| Vận hành | Mở dashboard, nhận cảnh báo và xử lý lỗi | Không tìm được runbook và chủ sở hữu | Liên kết telemetry, runbook và thông tin trực từ catalog |
-| Ngừng dịch vụ | Xác nhận phụ thuộc, lưu dữ liệu và thu hồi tài nguyên | Bỏ sót tài nguyên hoặc quyền còn tồn tại | Quy trình ngừng dịch vụ có checklist, xác nhận và audit trail |
+Trong nghiên cứu, hãy quan sát ai chuyển ngữ cảnh, mốc nào phải xin quyền, dashboard nào thiếu nhãn môi trường, runbook có còn đúng hay không và người dùng có biết khi nào cần chuyển cấp hỗ trợ. Đo thời gian tìm owner, thời gian tìm dữ liệu chẩn đoán, thời gian chờ quyền và thời gian xác nhận phục hồi. Các chỉ số xử lý sự cố cần xét cùng mức nghiêm trọng và loại sự cố để tránh so sánh không tương đương.
 
-Journey map không nên được tạo ra chỉ bằng suy đoán trong phòng họp. Các hành động và trở ngại cần được kiểm chứng với người dùng hoặc dữ liệu thực tế. Khi chưa có bằng chứng, hãy ghi rõ đó là giả thuyết cần xác minh.
+### 8.3. Mục tiêu độ tin cậy và sức khỏe vận hành
 
-## 6. Bổ sung service blueprint để thấy hoạt động phía sau
+Với workload phù hợp, catalog có thể liên kết SLI/SLO, runbook, dashboard, lịch sử triển khai, người trực và cách escalation. Tuy nhiên, **không phải mọi service đều cần cùng một SLO hoặc cùng quy trình trực 24/7**. Hãy khảo sát mức quan trọng của dịch vụ và yêu cầu nghiệp vụ trước khi áp dụng chuẩn.
 
-Journey map cho biết người dùng trải nghiệm điều gì; service blueprint giải thích hệ thống cần làm gì để hỗ trợ trải nghiệm đó. Blueprint thường phân biệt:
+## 9. Giai đoạn thay đổi, nâng cấp và chuyển giao sở hữu
 
-- **Hành động của người dùng:** thao tác và quyết định có thể quan sát được.
-- **Tương tác phía trước (frontstage):** portal, CLI, API response, thông báo hoặc hỗ trợ trực tiếp mà người dùng nhìn thấy.
-- **Hoạt động phía sau (backstage):** xác thực, kiểm tra chính sách, điều phối workflow, cấp tài nguyên và đồng bộ metadata.
-- **Hệ thống hỗ trợ:** identity provider, source control, CI/CD, cloud API, secrets manager, observability và service catalog.
-- **Dữ liệu và bằng chứng:** yêu cầu, danh tính, trạng thái, log kiểm toán, kết quả kiểm tra và thông tin cấu hình.
+Hành trình vận hành còn chứa các tác vụ định kỳ và sự kiện ít gặp nhưng có rủi ro cao: nâng runtime, thay database, đổi vùng triển khai, thay đổi kiến trúc, luân chuyển secret, chuyển service sang đội khác hoặc nâng yêu cầu bảo mật.
 
-Ví dụ, khi người dùng yêu cầu database, frontstage hiển thị biểu mẫu và trạng thái. Backstage xác minh nhóm sở hữu, quota, phân loại dữ liệu và quyền; sau đó gọi hệ thống cấp phát, lưu thông tin tài nguyên vào catalog và trả thông tin kết nối qua kênh được bảo vệ. Nếu bước cấp phát thất bại, blueprint cần chỉ ra ai chịu trách nhiệm, trạng thái nào được lưu và người dùng nhận được hướng dẫn gì.
+### 9.1. Khảo sát nâng cấp template và runtime
 
-Blueprint hữu ích khi trải nghiệm bị ảnh hưởng bởi nhiều đội hoặc hệ thống. Nó làm lộ ra các điểm bàn giao không có chủ sở hữu, dữ liệu phải nhập nhiều lần, API không trả trạng thái cuối cùng hoặc bước thủ công không có cơ chế dự phòng.
+Một template tốt ở ngày tạo service vẫn có thể trở nên lỗi thời. Cần hỏi: Các đội biết phiên bản được hỗ trợ từ đâu? Có kiểm tra lệch chuẩn? Ai cung cấp hướng dẫn migration? Có thể chạy thay đổi thử trên staging và quay lui không? Việc cập nhật có kéo theo quyền, policy hay schema dữ liệu nào không?
 
-## 7. Cách tiến hành khảo sát hành trình
+Ví dụ, một service được tạo từ template `http-api` phiên bản cũ. IDP có thể có scorecard hoặc thông báo về thay đổi cần thực hiện. Nhưng chỉ số thành công không phải số lượng thông báo; đó là **tỷ lệ người dùng hoàn thành nâng cấp an toàn** và thời gian cần thiết, cùng số lỗi phát sinh sau khi thay đổi.
 
-### Bước 1: Chọn kịch bản và phạm vi
+### 9.2. Bàn giao owner là một hành trình riêng
 
-Chọn một công việc cụ thể, chẳng hạn “tạo và triển khai dịch vụ API mới” hoặc “ngừng một dịch vụ không còn sử dụng”. Xác định điểm bắt đầu, điểm kết thúc, nhóm người dùng, loại dịch vụ và môi trường liên quan. Phạm vi quá rộng sẽ khiến bản đồ trở thành danh sách mọi hoạt động trong tổ chức; phạm vi quá hẹp có thể bỏ qua những lần chuyển giao gây ra phần lớn thời gian chờ.
+Khi đội tái tổ chức, dịch vụ không tự động đổi trách nhiệm chỉ vì tên đội trong repository thay đổi. Hành trình bàn giao có thể gồm:
 
-### Bước 2: Xác định người tham gia
+1. Xác định owner cũ, owner mới và dịch vụ/phụ thuộc trong phạm vi.
+2. Kiểm tra quyền truy cập repository, pipeline, môi trường, secrets, alert và kênh trực.
+3. Chuyển runbook, lịch sử sự cố, SLO và trách nhiệm chi phí.
+4. Cập nhật catalog, đội chịu trách nhiệm phê duyệt và đường chuyển cấp hỗ trợ.
+5. Xác minh owner mới có thể thực hiện một tác vụ vận hành cần thiết.
 
-Mời những người trực tiếp thực hiện công việc và các nhóm hỗ trợ có liên quan. Nên bao gồm cả người mới và người có kinh nghiệm, nhóm đã hoàn thành thành công và nhóm từng gặp lỗi. Với hành trình liên chức năng, hãy tìm hiểu cả phía lập trình viên, đội nền tảng, vận hành, bảo mật và chủ sở hữu dịch vụ.
+Nếu bước cuối chưa được kiểm chứng, “catalog đã đổi owner” vẫn có thể là một trạng thái chưa bàn giao hoàn tất. Đây là ví dụ điển hình về khoảng cách giữa **thay đổi metadata** và **hoàn thành công việc người dùng**.
 
-### Bước 3: Thu thập bằng chứng
+## 10. Giai đoạn ngừng dịch vụ (*decommissioning*)
 
-Kết hợp nhiều phương pháp để tránh chỉ dựa vào lời kể:
+Ngừng dịch vụ thường là giai đoạn bị bỏ quên, dù nó quyết định khả năng giảm chi phí, giảm diện tấn công và giữ dữ liệu theo chính sách. **Ngừng tiếp nhận lưu lượng, xóa workload và xóa toàn bộ dữ liệu là các hành động khác nhau**. Không thể áp dụng một nút “Delete” cho mọi trường hợp.
 
-- **Phỏng vấn theo sự kiện gần đây:** yêu cầu người tham gia kể lại lần gần nhất họ tạo, triển khai hoặc ngừng một dịch vụ, bao gồm các lần chờ và cách họ xử lý.
-- **Quan sát công việc:** xem người dùng tìm tài liệu, điền biểu mẫu, chạy lệnh và xử lý lỗi trong bối cảnh thực tế, với sự đồng ý phù hợp.
-- **Phân tích dữ liệu sử dụng:** xem thời gian giữa các trạng thái, tỷ lệ lỗi, số lần thử lại, lượt yêu cầu hỗ trợ và điểm rơi trong funnel.
-- **Phân tích ticket và kênh hỗ trợ:** nhóm các câu hỏi lặp lại, nguyên nhân phải can thiệp và thông tin thường thiếu.
-- **Usability testing:** giao một nhiệm vụ cụ thể và quan sát người dùng có thể hoàn thành bằng portal, CLI hoặc API hiện có hay không.
-- **Khảo sát ngắn sau tác vụ:** hỏi mức độ dễ hoàn thành, bước khó nhất và điều người dùng phải làm ngoài quy trình.
+### 10.1. Công việc cần hoàn thành
 
-Không nên chỉ hỏi “Bạn có thích portal không?”. Câu hỏi đó dễ thu về ý kiến chung chung. Hãy hỏi “Lần gần nhất pipeline thất bại, bạn tìm nguyên nhân ở đâu?”, “Bạn phải chờ ai trước khi có database?” hoặc “Trước khi ngừng dịch vụ, bạn đã kiểm tra những phụ thuộc nào?”. Câu hỏi gắn với sự kiện cụ thể thường tạo ra dữ liệu có thể hành động.
+> Khi một dịch vụ đã được thay thế hoặc không còn phục vụ nhu cầu, tôi muốn dừng nó có kiểm soát, xử lý phụ thuộc và dữ liệu đúng chính sách, thu hồi tài nguyên và cập nhật trách nhiệm, để không gây gián đoạn ngoài ý muốn hoặc giữ lại rủi ro và chi phí không cần thiết.
 
-### Bước 4: Dựng bản đồ hiện trạng
+Đối tượng khảo sát không chỉ là người dùng portal: service owner, đội phụ thuộc, SRE, security, data owner và nhóm phụ trách retention có thể cùng tham gia.
 
-Sắp xếp các bước theo trình tự thực tế. Ghi rõ hành động của người dùng, hệ thống họ tương tác, thời gian xử lý và thời gian chờ. Phân biệt thời gian máy chạy với thời gian người dùng phải chờ quyết định, tìm thông tin hoặc yêu cầu hỗ trợ. Đánh dấu điểm chuyển giao và những nơi dữ liệu bị nhập lại.
+### 10.2. Những câu hỏi tối thiểu trước khi ngừng
 
-### Bước 5: Xác minh và ưu tiên điểm ma sát
+| Chủ đề | Câu hỏi cần xác minh | Bằng chứng/kết quả |
+| --- | --- | --- |
+| Quyết định | Ai có thẩm quyền xác nhận dịch vụ không còn cần thiết? | Quyết định và owner chịu trách nhiệm |
+| Phụ thuộc | Những client, event consumer, job, DNS hoặc service nào còn dùng? | Bản đồ phụ thuộc, kết quả thông báo/chuyển hướng |
+| Lưu lượng | Có thể giảm traffic, đặt chế độ read-only, canary hoặc chuyển hướng trước không? | Số liệu lưu lượng và xác nhận không còn client cần thiết |
+| Dữ liệu | Dữ liệu phải lưu, di chuyển, xuất hoặc xóa theo chính sách nào? | Quyết định retention, xác nhận từ chủ sở hữu dữ liệu |
+| Khả năng phục hồi | Trong khoảng thời gian chuyển tiếp có cần rollback hoặc backup? | Kế hoạch khôi phục và thời hạn giữ |
+| Tài nguyên | Compute, database, queue, storage, DNS, secret và identity nào cần thu hồi? | Inventory đối chiếu trạng thái thực tế |
+| Truy cập và bảo mật | Có token, account, role hay pipeline còn quyền sau khi ngừng không? | Biên bản thu hồi/đóng quyền và trạng thái policy |
+| Theo dõi và chi phí | Cảnh báo, dashboard, on-call, budget và nhãn cost được xử lý ra sao? | Dữ liệu vận hành/chi phí sau khi đóng |
+| Catalog và hồ sơ | Service có được đánh dấu ngừng và giữ liên kết lịch sử cần thiết? | Metadata vòng đời, owner và hồ sơ quyết định |
 
-Đưa bản đồ trở lại cho người tham gia kiểm tra. Với mỗi điểm ma sát, ghi nhận mức độ thường xuyên, ảnh hưởng, nhóm bị ảnh hưởng và bằng chứng. Có thể ưu tiên theo ma trận tác động và tần suất: vấn đề thường xuyên và làm gián đoạn công việc cần được xử lý trước; vấn đề hiếm nhưng gây rủi ro nghiêm trọng cũng cần được đánh giá riêng.
+### 10.3. Quy trình ngừng dịch vụ an toàn
 
-### Bước 6: Thiết kế hành trình mục tiêu và thử nghiệm
+Một hành trình mẫu gồm các cột mốc sau. Từng công ty có thể bổ sung hoặc đổi thứ tự theo mức quan trọng và chính sách dữ liệu:
 
-Mô tả cách trải nghiệm nên diễn ra sau cải tiến. Chọn một thay đổi có phạm vi kiểm soát được, ví dụ tự động tra cứu nhóm sở hữu hoặc hiển thị trạng thái cấp phát tài nguyên. Thử nghiệm với nhóm người dùng đại diện, đo kết quả và thu thập phản hồi trước khi mở rộng.
+```mermaid
+flowchart TD
+    A[Đề xuất và phê duyệt kế hoạch ngừng] --> B[Kiểm tra owner, phụ thuộc, dữ liệu và thời hạn giữ]
+    B --> C[Thông báo cho các bên liên quan và lập phương án quay lui]
+    C --> D[Ngừng tạo traffic mới hoặc chuyển client sang dịch vụ thay thế]
+    D --> E{Còn phụ thuộc/traffic cần xử lý?}
+    E -->|Có| F[Điều tra và xử lý phụ thuộc còn lại]
+    F --> E
+    E -->|Không| G[Dừng workload theo kế hoạch]
+    G --> H[Lưu giữ, chuyển hoặc xóa dữ liệu theo quyết định được phê duyệt]
+    H --> I[Thu hồi resource, quyền và cấu hình còn lại]
+    I --> J[Đối soát inventory, cảnh báo, chi phí và cập nhật catalog]
+    J --> K[Lưu bằng chứng và đóng yêu cầu]
+```
 
-## 8. Từ nhu cầu đến năng lực của Internal Developer Platform
+**Không dùng tự động hóa để tự quyết định xóa dữ liệu không thể khôi phục.** IDP có thể hướng dẫn, kiểm tra phụ thuộc, phối hợp phê duyệt và thực thi những thao tác đã được ủy quyền. Các chính sách retention, backup, legal hold hoặc yêu cầu nghiệp vụ phải được xác minh trước các hành động không thể đảo ngược.
 
-Sau khi hiểu hành trình, đội nền tảng có thể ánh xạ điểm ma sát sang năng lực phù hợp. Việc ánh xạ này giúp tránh xây dựng tính năng chỉ vì công nghệ đó đang phổ biến.
+### 10.4. Xử lý trường hợp bất thường
 
-| Nhu cầu trong hành trình | Năng lực nền tảng có thể hỗ trợ | Bằng chứng trải nghiệm tốt |
-|---|---|---|
-| Tìm lựa chọn và dịch vụ đáng tin cậy | Service catalog, tìm kiếm, tài liệu và metadata chủ sở hữu | Người dùng tìm được dịch vụ hoặc template phù hợp mà không phải hỏi nhiều nơi |
-| Bắt đầu dự án theo chuẩn | Project templates, repository bootstrap và ví dụ chạy được | Repository mới có cấu trúc, hướng dẫn và kiểm thử ban đầu hoạt động |
-| Tự thực hiện tác vụ lặp lại | Self-service API, portal hoặc CLI | Người dùng hoàn thành tác vụ phổ biến với trạng thái và lỗi rõ ràng |
-| Cấp tài nguyên an toàn | Workflow provisioning, quota, policy checks và secrets integration | Tài nguyên được cấp đúng quyền, có metadata và có thể truy vết |
-| Triển khai có thể dự đoán | Golden paths, pipeline dùng chung và kiểm tra tự động | Người dùng biết điều kiện phát hành và nhận được kết quả triển khai |
-| Vận hành có ngữ cảnh | Liên kết catalog với log, metric, trace, alert và runbook | Người trực tìm được thông tin cần thiết để chẩn đoán và khôi phục |
-| Nâng cấp có kiểm soát | Quản lý phiên bản, cảnh báo tương thích và migration workflow | Nhóm biết dịch vụ nào bị ảnh hưởng và cách cập nhật |
-| Ngừng dịch vụ đầy đủ | Workflow decommission, kiểm tra phụ thuộc và thu hồi tài nguyên | Dữ liệu, quyền, endpoint và chi phí được xử lý theo chính sách |
+Các nhánh cần nghiên cứu gồm: chủ sở hữu cũ đã rời tổ chức; client không có trong catalog vẫn gọi API; database dùng chung; queue còn message chưa xử lý; storage cần lưu theo quy định; bí mật dùng chung giữa hai workload; workload không còn chạy nhưng IAM vẫn còn quyền; hoặc tài nguyên bị tạo ngoài IDP. Với mỗi nhánh, xác định **ai quyết định, cách chứng minh an toàn và đường quay lui**.
 
-Năng lực nền tảng cần tạo cảm giác tự phục vụ thực sự: người dùng biết mình có thể làm gì, có quyền làm gì, yêu cầu đang ở trạng thái nào và phải làm gì tiếp theo. Nếu một thao tác thường xuyên vẫn yêu cầu người dùng tìm đúng người trong chat để được hướng dẫn, điểm nghẽn của hành trình chưa được giải quyết.
+Không đo thành công bằng “số service bị xóa” đơn thuần. Một lần ngừng hoàn chỉnh cần đạt mục tiêu kinh doanh, bảo vệ dữ liệu và đối soát được tài nguyên thực.
 
-## 9. Đo lường trải nghiệm qua toàn bộ hành trình
+## 11. Bản đồ hành trình mẫu: một dịch vụ xử lý đơn hàng
 
-Không có một chỉ số đơn lẻ nào mô tả đầy đủ trải nghiệm nhà phát triển. Cần kết hợp thời gian, tỷ lệ hoàn thành, chất lượng kết quả, mức độ tự chủ và phản hồi của người dùng.
+Giả sử đội sản phẩm cần tạo `order-events-worker` để nhận sự kiện đơn hàng. Đây là **tình huống giả định**, dùng để minh họa phương pháp khảo sát, không đại diện cho quy trình của một doanh nghiệp cụ thể.
 
-| Chỉ số | Cách xác định | Giai đoạn phản ánh |
-|---|---|---|
-| Thời gian tìm được lựa chọn phù hợp | Từ lúc bắt đầu tìm đến khi chọn được template hoặc dịch vụ phù hợp | Khám phá |
-| Tỷ lệ tạo dự án thành công | Số yêu cầu tạo dự án hoàn tất trên tổng yêu cầu hợp lệ | Tạo dự án |
-| Time to first successful run | Thời gian từ khi tạo repository đến khi ứng dụng chạy hoặc kiểm thử mẫu thành công | Khởi động phát triển |
-| Thời gian cấp tài nguyên | Từ khi gửi yêu cầu hợp lệ đến khi tài nguyên sẵn sàng | Provisioning |
-| Lead time for change | Thời gian từ lúc thay đổi được cam kết đến khi chạy trong môi trường mục tiêu, theo định nghĩa của tổ chức | Phát hành |
-| Tỷ lệ triển khai thất bại | Số lần triển khai thất bại trên tổng số lần triển khai trong cùng phạm vi đo | Phát hành và vận hành |
-| Mean time to restore | Thời gian trung bình để khôi phục dịch vụ sau sự cố, với quy tắc bắt đầu và kết thúc được định nghĩa rõ | Vận hành |
-| Tỷ lệ yêu cầu phải can thiệp thủ công | Số yêu cầu cần đội khác xử lý thủ công trên tổng yêu cầu | Xuyên suốt hành trình |
-| Tỷ lệ hoàn tất ngừng dịch vụ | Số lượt ngừng dịch vụ hoàn thành đủ các bước bắt buộc trên tổng lượt đã bắt đầu | Ngừng dịch vụ |
-| Mức độ nỗ lực của người dùng | Khảo sát ngắn sau tác vụ, kèm câu hỏi về bước gây khó khăn | Xuyên suốt hành trình |
+| Giai đoạn | Người dùng và mục tiêu | Hành trình hiện tại giả định | Điểm đau / rủi ro | Cơ hội IDP và dấu hiệu thành công |
+| --- | --- | --- | --- | --- |
+| Khám phá | Developer chọn kiểu workload | Hỏi đội platform xem nên dùng mẫu nào | Không biết worker nào được hỗ trợ | Catalog công bố loại workload, giới hạn và người hỗ trợ; người dùng tự chọn được lộ trình |
+| Tạo | Developer và tech lead lập service | Copy repository cũ, tự sửa CI, không đăng ký owner | Cấu hình cũ, metadata thiếu | Template worker chuẩn, đăng ký owner tự động; test và pipeline đầu tiên hoạt động |
+| Cấp phụ thuộc | Developer cần queue và secret | Gửi ticket và hỏi tiến độ qua chat | Không biết SLA, quyền và cấu hình | Self-service request có trạng thái, quota, policy; queue sẵn sàng và kết nối thử thành công |
+| Triển khai | Developer triển khai staging | Sửa pipeline riêng, xem log nhiều nơi | Lỗi khó xác định; không rõ rollback | Golden path trả deployment, log và kiểm tra readiness; triển khai có thể truy vết |
+| Vận hành | On-call xử lý backlog tăng | Tìm owner, dashboard và runbook ở các hệ thống khác nhau | Chậm xác định queue và phiên bản lỗi | Catalog liên kết owner, backlog dashboard và lịch sử deploy; điều tra nhanh hơn |
+| Nâng cấp | Tech lead chuyển runtime | Mỗi service tự lên kế hoạch | Khó biết version nào còn được hỗ trợ | Trạng thái hỗ trợ, hướng dẫn migration, kiểm chứng nâng cấp thành công |
+| Ngừng | Owner thay worker bằng nền tảng sự kiện mới | Dừng deployment rồi quên queue và role IAM | Còn message, quyền, chi phí và tài liệu lỗi thời | Workflow kiểm tra consumer/message, xử lý retention, thu hồi, đối soát và cập nhật catalog |
 
-Khi sử dụng các chỉ số, phải công bố phạm vi, mẫu số và cách tính. Ví dụ, “thời gian cấp tài nguyên” cần xác định đồng hồ bắt đầu khi nào: lúc người dùng mở biểu mẫu, lúc gửi yêu cầu hay lúc yêu cầu đã hợp lệ. “Triển khai thành công” cũng cần phân biệt triển khai hoàn tất về mặt kỹ thuật với dịch vụ thực sự đáp ứng health check.
+Chính bảng này là **giả thuyết khảo sát**: các điểm đau phải được xác nhận bằng hành vi, ticket, telemetry hoặc quan sát trước khi biến thành ưu tiên phát triển. Tránh gắn nhãn “đau” cho một bước chỉ vì nó trông phức tạp theo đánh giá của đội platform.
 
-Nên kết hợp chỉ số trải nghiệm với các chỉ số bảo vệ như sự cố do thay đổi, vi phạm chính sách, chi phí trên dịch vụ, tài nguyên không sử dụng và số lượng secret hoặc quyền tồn tại sau khi ngừng dịch vụ. Rút ngắn thời gian bằng cách bỏ kiểm tra cần thiết có thể làm trải nghiệm xấu đi về lâu dài.
+## 12. Từ bản đồ hành trình sang thiết kế năng lực IDP
 
-Tránh tối ưu một chỉ số cục bộ. Nếu đội nền tảng giảm thời gian tạo repository nhưng dự án mới thường không build được, tổng hành trình không tốt hơn. Cần đo cả thời gian đến kết quả hữu ích đầu tiên và tỷ lệ hoàn thành các giai đoạn tiếp theo.
+Mỗi cơ hội nên được mô tả theo **kết quả người dùng**, sau đó mới chọn giải pháp kỹ thuật. Ví dụ:
 
-## 10. Ví dụ xuyên suốt: hành trình của `invoice-api`
+| Phát hiện đã kiểm chứng | Nhu cầu thực | Năng lực có thể cần | Ranh giới cần giữ rõ |
+| --- | --- | --- | --- |
+| Người mới dùng repository cũ vì không biết mẫu chuẩn | Tìm và bắt đầu một workload được hỗ trợ | Service catalog, template và hướng dẫn | Không tự ý chọn workload sai mục đích |
+| Ticket cấp queue không có trạng thái | Biết yêu cầu đang ở đâu và khi nào dùng được | Self-service API và tracking | Quyền, quota và cơ chế ngoại lệ |
+| Sau deploy không tìm được tín hiệu sức khỏe | Xác nhận kết quả, điều tra khi có lỗi | Golden path liên kết telemetry và runbook | Owner ứng dụng chịu trách nhiệm hành vi dịch vụ |
+| Đội không biết service nào đã lỗi thời | Nâng cấp an toàn và có kế hoạch | Catalog metadata, scorecard, thông báo hỗ trợ | Nâng cấp có thể ảnh hưởng API và dữ liệu |
+| Service đã ngừng nhưng tài nguyên còn tồn tại | Đóng vòng đời và đối soát | Decommission workflow, inventory, policy | Chủ sở hữu dữ liệu quyết định retention; không xóa sai dữ liệu |
 
-Giả sử nhóm tài chính cần một dịch vụ `invoice-api` để xử lý hóa đơn. Nhóm muốn tự tạo dự án, dùng database, triển khai lên môi trường thử nghiệm, theo dõi hoạt động và sau một thời gian sẽ ngừng dịch vụ khi chức năng được hợp nhất vào một hệ thống khác.
+Khi gán một vấn đề cho IDP, xác định **phân hệ chịu trách nhiệm**: portal hay CLI chỉ là điểm vào; API nhận request; provisioner thực thi; policy kiểm tra; catalog lưu metadata; observability cung cấp tín hiệu; con người xử lý ngoại lệ hoặc quyết định nhạy cảm. Không nên thiết kế một sản phẩm che giấu mọi ranh giới đến mức người dùng không biết liên hệ ai khi lỗi.
 
-**Khám phá.** Tech lead tìm dịch vụ liên quan trong catalog, xem nhóm sở hữu, các phụ thuộc và template backend đang được hỗ trợ. Nếu catalog thiếu thông tin về template hoặc chính sách dữ liệu, nhóm phải hỏi đội nền tảng trước khi bắt đầu. Đây là dấu hiệu cần cải thiện metadata và tài liệu.
+### 12.1. Ưu tiên điểm nghẽn theo giá trị và mức rủi ro
 
-**Tạo dự án.** Lập trình viên chọn template, nhập tên `invoice-api`, nhóm sở hữu `team-finance` và runtime phù hợp. Nền tảng kiểm tra tên, quyền và các trường bắt buộc, sau đó tạo repository và đăng ký metadata. Nếu bước đăng ký catalog lỗi, trạng thái cần thể hiện repository đã tồn tại và cho phép hoàn tất bước còn thiếu.
+Có thể đánh giá mỗi điểm nghẽn theo:
 
-**Khởi động.** Nhóm đọc README, chạy ứng dụng mẫu và unit test. Pipeline đầu tiên kiểm tra định dạng, test và build. Nếu lệnh khởi động không khớp phiên bản runtime được khai báo, nhóm phải tự tìm cách sửa; đây là tín hiệu để đồng bộ template, tài liệu và môi trường.
+1. **Tần suất và độ phủ:** bao nhiêu đội và lần thực hiện chịu ảnh hưởng?
+2. **Thiệt hại/ma sát:** chờ đợi, làm lại, lỗi, chuyển ngữ cảnh hoặc bỏ dở nghiêm trọng đến đâu?
+3. **Tác động vận hành và bảo mật:** có làm tăng khả năng mất dữ liệu, gián đoạn hoặc thiếu kiểm soát không?
+4. **Khả năng chuẩn hóa:** có thể cung cấp đường đi tái sử dụng cho nhiều trường hợp không?
+5. **Chi phí và phụ thuộc:** cần sửa bao nhiêu hệ thống và ai phải vận hành về sau?
 
-**Cấp tài nguyên.** Nhóm yêu cầu database theo phân loại dữ liệu và môi trường. Workflow kiểm tra quyền, quota và chính sách, sau đó cấp tài nguyên và tạo tham chiếu secret. Catalog lưu quan hệ giữa dịch vụ và database để hỗ trợ vận hành cũng như ngừng dịch vụ sau này.
+Những yêu cầu chính sách bắt buộc là **ràng buộc**, không thể bỏ qua vì tần suất thấp. Điểm ưu tiên định lượng chỉ hỗ trợ trao đổi; không thay thế quyết định có trách nhiệm của các bên liên quan.
 
-**Triển khai.** Pipeline tạo artifact, chạy các kiểm tra bắt buộc và triển khai vào môi trường thử nghiệm. Người dùng xem được phiên bản, trạng thái, kết quả kiểm tra và cách xử lý khi thất bại. Sau khi xác minh, nhóm tiếp tục quy trình phát hành lên môi trường cao hơn theo chính sách.
+## 13. Đo trải nghiệm xuyên suốt vòng đời
 
-**Vận hành.** Catalog liên kết tới dashboard, log, runbook và nhóm sở hữu. Khi độ trễ tăng, cảnh báo chứa tên dịch vụ, môi trường và liên kết tới thông tin chẩn đoán. Nhóm có thể xác định phiên bản vừa triển khai và thực hiện quy trình khôi phục.
+Đo hiệu quả của IDP cần kết hợp **kết quả tác vụ**, **cảm nhận**, **độ phủ lộ trình** và **sức khỏe vận hành**. Không thể suy ra developer experience chỉ từ số lần đăng nhập portal hay số lượng service được tạo.
 
-**Ngừng dịch vụ.** Khi chức năng được hợp nhất, chủ sở hữu xác định dịch vụ và các consumer còn phụ thuộc. Nhóm thông báo thời điểm ngừng, chuyển lưu lượng, xác nhận không còn consumer, xử lý dữ liệu hóa đơn theo chính sách lưu giữ, thu hồi secret và quyền, gỡ endpoint và thu hồi database cùng compute. Cuối cùng, catalog được cập nhật trạng thái đã ngừng và giữ lại thông tin lịch sử cần thiết.
+### 13.1. Bảng đo theo giai đoạn
 
-Qua ví dụ này, có thể thấy dữ liệu được tạo ở giai đoạn đầu như chủ sở hữu, phân loại dữ liệu và quan hệ phụ thuộc tiếp tục có ích trong vận hành và ngừng dịch vụ. Nếu mỗi bước dùng một biểu mẫu và kho dữ liệu riêng, người dùng phải nhập lại thông tin và đội nền tảng khó theo dõi vòng đời đầy đủ.
+| Giai đoạn | Chỉ số kết quả tham khảo | Dữ liệu cần lấy và điểm cần cẩn trọng |
+| --- | --- | --- |
+| Khởi tạo | Thời gian tới lần deploy thành công đầu tiên; tỷ lệ hoàn tất onboarding service | Bắt đầu từ lúc người dùng thực sự tạo nhu cầu; kết thúc bằng service chạy và được xác nhận |
+| Cấp phát | Thời gian request hợp lệ → tài nguyên dùng được; tỷ lệ self-service thành công | Tách xử lý kỹ thuật với chờ phê duyệt; phân loại tài nguyên |
+| Triển khai | Tỷ lệ deploy thành công; thời gian phục hồi sau deploy lỗi; số lần cần trợ giúp | Phân biệt pipeline thành công với kiểm chứng sức khỏe workload |
+| Vận hành | Thời gian tìm owner/runbook; thời gian tới dữ liệu chẩn đoán; tỷ lệ incident thiếu metadata | Phân nhóm theo mức nghiêm trọng và giờ trực |
+| Nâng cấp | Tỷ lệ workload được nâng cấp khi tới hạn; thời gian nâng cấp; tỷ lệ lỗi sau nâng cấp | Không coi toàn bộ service đều có cùng hạn hỗ trợ |
+| Ngừng dịch vụ | Thời gian từ quyết định tới đóng vòng đời; tỷ lệ đối soát đủ tài nguyên/quyền; chi phí dư sau khi đóng | Tách dịch vụ chưa được phép xóa dữ liệu khỏi tồn đọng do quy trình |
+| Toàn hành trình | Tỷ lệ tác vụ không cần hỗ trợ; sự hài lòng sau tác vụ; tổng số bước chờ và chuyển giao | Kết hợp dữ liệu đo với phỏng vấn để hiểu nguyên nhân |
 
-## 11. Những sai lầm khi khảo sát hành trình
+**Chú ý mẫu số:** “80% dịch vụ dùng template” có thể gây hiểu lầm nếu phần lớn workload không được template hỗ trợ. Cần đo độ phủ đủ điều kiện của golden path, số người bắt đầu tác vụ, số người bỏ dở và nguyên nhân thất bại.
 
-**Chỉ khảo sát portal.** Người dùng làm việc qua nhiều công cụ và kênh. Nếu chỉ quan sát màn hình portal, nhóm sẽ bỏ sót thời gian chờ, ticket, thao tác CLI và trao đổi hỗ trợ.
+### 13.2. Định nghĩa event để có thể đo phễu
 
-**Chỉ phỏng vấn người dùng nhiều kinh nghiệm.** Người có kinh nghiệm thường biết đường vòng và tên người cần liên hệ. Người mới sẽ bộc lộ vấn đề về khả năng khám phá, tài liệu và cách diễn đạt mà người lâu năm đã quen thuộc.
+Tùy kiến trúc, IDP có thể ghi những sự kiện ở mức tác vụ; dưới đây là ví dụ phân loại mang tính tham khảo:
 
-**Gộp các vai trò khác nhau thành một persona.** Lập trình viên, chủ sở hữu dịch vụ và đội bảo mật có mục tiêu và quyền khác nhau. Bản đồ cần ghi rõ vai trò nào thực hiện hoặc quyết định ở mỗi bước.
+```yaml
+journey: service_creation
+events:
+  - name: service_creation_started
+    fields: [journey_id, service_type, team_id, timestamp]
+  - name: service_template_selected
+    fields: [journey_id, template_id, template_version, timestamp]
+  - name: service_registered
+    fields: [journey_id, service_id, owner_id, timestamp]
+  - name: first_deploy_verified
+    fields: [journey_id, service_id, environment, timestamp]
+  - name: service_creation_abandoned
+    fields: [journey_id, reason_category, timestamp]
+```
 
-**Nhầm thời gian xử lý với thời gian chờ.** Một API có thể chạy trong vài giây nhưng yêu cầu phải chờ phê duyệt hai ngày. Chỉ đo thời gian thực thi hệ thống sẽ che khuất điểm ma sát lớn nhất.
+Sử dụng `journey_id` để liên kết các bước ở nhiều hệ thống khi được phép. Ghi dữ liệu tối thiểu, áp dụng chính sách truy cập và lưu giữ phù hợp; không đưa secrets hoặc payload nghiệp vụ vào telemetry hành trình. Nếu không thể đo toàn bộ bằng event, có thể bổ sung quan sát theo mẫu và log/ticket được tổng hợp.
 
-**Đưa giải pháp vào bản đồ quá sớm.** Viết “cần thêm nút tự động” trước khi hiểu nguyên nhân có thể dẫn đến tính năng không giải quyết được vấn đề. Trước hết cần ghi lại mục tiêu, hành động và bằng chứng.
+Tỷ lệ hoàn tất có thể định nghĩa như sau:
 
-**Chỉ tối ưu giai đoạn tạo dự án.** Tạo repository nhanh không đủ nếu nhóm không thể chạy ứng dụng, cấp tài nguyên hoặc triển khai. Hãy đo kết quả xuyên suốt đến lúc dịch vụ vận hành.
+\[
+\text{Tỷ lệ hoàn tất} = \frac{\text{Số hành trình bắt đầu hợp lệ và đạt mốc hoàn tất}}{\text{Số hành trình bắt đầu hợp lệ}} \times 100\%.
+\]
 
-**Bỏ qua ngừng dịch vụ.** Thiếu quy trình decommission khiến chi phí, quyền và dữ liệu tồn tại sau khi dịch vụ không còn chủ sở hữu. Cần khảo sát cả đường đi để kết thúc dịch vụ an toàn.
+Phải xác định cách xử lý hành trình chưa kết thúc, bị hủy có chủ đích, lặp lại vì thử nghiệm, hoặc nằm ngoài thời hạn quan sát. Nếu bỏ tất cả hành trình thất bại khỏi mẫu số, số đo sẽ đẹp lên nhưng mất ý nghĩa.
 
-**Dùng số liệu mà không có định nghĩa.** Các nhóm có thể tính thời gian triển khai, tỷ lệ thành công hoặc mức độ sử dụng theo cách khác nhau. Cần thống nhất sự kiện bắt đầu, kết thúc, mẫu số và ngoại lệ trước khi so sánh.
+### 13.3. Đo trước và sau một thay đổi
 
-## 12. Danh sách kiểm tra cho một cuộc khảo sát
+Để đánh giá một cải tiến, xác định baseline cho cùng loại workload, cùng nhóm người dùng và cùng tiêu chí hoàn tất. Theo dõi trung vị và phân vị cao của thời lượng (ví dụ P50/P90) cùng tỷ lệ thành công. Nếu tự phục vụ rút ngắn thời gian cấp queue nhưng tỷ lệ cấp sai quota tăng, cần điều chỉnh thiết kế trước khi mở rộng.
 
-- [ ] Kịch bản khảo sát có điểm bắt đầu, điểm kết thúc và nhóm người dùng rõ ràng.
-- [ ] Có đại diện người mới, người có kinh nghiệm và các nhóm hỗ trợ liên quan.
-- [ ] Bằng chứng đến từ phỏng vấn, quan sát hoặc dữ liệu thực tế, không chỉ từ giả định.
-- [ ] Bản đồ ghi hành động, điểm chạm, thời gian xử lý, thời gian chờ và lần bàn giao.
-- [ ] Điểm ma sát được gắn với tần suất, tác động và bằng chứng.
-- [ ] Hoạt động phía sau và hệ thống phụ thuộc được thể hiện trong service blueprint khi cần.
-- [ ] Các cơ hội cải tiến gắn với năng lực nền tảng và kết quả người dùng mong muốn.
-- [ ] Chỉ số có định nghĩa, mẫu số, phạm vi và cách thu thập rõ ràng.
-- [ ] Có chỉ số bảo vệ về độ tin cậy, bảo mật, chi phí và chính sách.
-- [ ] Hành trình bao gồm thay đổi, vận hành và ngừng dịch vụ.
-- [ ] Bản đồ đã được người tham gia xác minh và có kế hoạch thử nghiệm cải tiến.
+Chỉ số về thời gian triển khai hoặc thời gian phục hồi có thể chịu tác động của tổ chức, quy mô workload và quy trình review; không nên gán toàn bộ thay đổi cho IDP khi chưa xem xét bối cảnh.
 
-## 13. Bài tập áp dụng
+## 14. Kiểm chứng thiết kế hành trình tương lai (*to-be journey*)
 
-Chọn một dịch vụ nội bộ mà nhóm của bạn hiểu rõ và mô tả hành trình từ lúc yêu cầu tạo dự án đến khi dịch vụ ngừng hoạt động. Với mỗi giai đoạn, ghi ít nhất một mục tiêu của người dùng, hai hành động, các điểm chạm, một điểm ma sát và bằng chứng có thể thu thập. Sau đó chọn một điểm ma sát có ảnh hưởng lớn, đề xuất năng lực IDP để giải quyết và xác định một chỉ số kết quả cùng một chỉ số bảo vệ.
+Sau khi hiểu hành trình hiện tại, đội platform có thể vẽ một hành trình mục tiêu. Bản đồ mới phải làm rõ **điểm vào, bước tự phục vụ, kiểm soát, phản hồi trạng thái, đường xử lý ngoại lệ và trách nhiệm** ở từng giai đoạn.
 
-Ví dụ: nếu người dùng phải chờ lâu để được cấp database, chỉ số kết quả có thể là thời gian từ lúc yêu cầu hợp lệ đến lúc database sẵn sàng; chỉ số bảo vệ có thể là tỷ lệ yêu cầu bị từ chối đúng chính sách hoặc số sự cố cấu hình quyền. Cách đo này cho biết quy trình nhanh hơn có giữ được mức kiểm soát cần thiết hay không.
+### 14.1. Ví dụ chuyển đổi trước và sau
 
-## Kết luận
+| Điểm chạm | Hiện tại giả định | Hành trình mục tiêu | Cách kiểm chứng |
+| --- | --- | --- | --- |
+| Tạo service | Copy code và hỏi nơi đăng ký owner | Chọn template phù hợp, tạo repository và catalog entry | Người mới hoàn tất và owner chính xác |
+| Cấp tài nguyên | Gửi ticket rồi hỏi qua chat | API tự phục vụ có trạng thái và hướng khắc phục lỗi | Ít thời gian chờ và ít yêu cầu hỏi tiến độ |
+| Deploy | Pipeline riêng, khó tìm log | Lộ trình có kiểm tra, kết quả và đường rollback | Deploy/test hoàn tất, lỗi có thể chẩn đoán |
+| On-call | Tìm owner bằng hỏi đồng nghiệp | Catalog liên kết owner, runbook, dashboard và deploy | Người trực tìm đúng nơi và thao tác được |
+| Ngừng | Xóa workload, để sót tài nguyên | Workflow kiểm tra phụ thuộc, dữ liệu, thu hồi và đóng hồ sơ | Đối soát không còn tài nguyên/quyền ngoài chính sách |
 
-Khảo sát hành trình từ tạo dự án đến vận hành và ngừng dịch vụ giúp đội nền tảng hiểu công việc thực tế của các nhóm phát triển qua toàn bộ vòng đời phần mềm. Journey map cho thấy người dùng làm gì và gặp khó ở đâu; service blueprint giải thích hệ thống, dữ liệu và nhóm hỗ trợ phía sau. Khi kết hợp bằng chứng định tính với số liệu về thời gian, tỷ lệ hoàn thành, độ tin cậy, chi phí và mức độ tự chủ, đội nền tảng có thể ưu tiên những cải tiến làm cho công việc của lập trình viên dễ dự đoán hơn và dịch vụ được quản lý an toàn từ lúc bắt đầu đến khi kết thúc.
+### 14.2. Thử nghiệm với người dùng trước khi mở rộng
+
+Một quy trình thử nghiệm có thể gồm: chọn một JTBD ưu tiên, tạo bản mô phỏng hoặc prototype, mời người dùng đại diện thực hiện nhiệm vụ, quan sát hành vi, ghi chướng ngại và điều chỉnh. Nếu chạy pilot thực tế, xác định đường hỗ trợ và điều kiện rollback, cùng người chịu trách nhiệm vận hành lộ trình sau khi ra mắt.
+
+Ví dụ, thử nghiệm ngừng dịch vụ trong **môi trường thử nghiệm với dữ liệu không nhạy cảm** sẽ giúp kiểm tra khả năng tìm dependency và phân biệt hành động có thể đảo ngược với hành động cần phê duyệt. Không dùng dữ liệu sản xuất để chứng minh một prototype chưa được kiểm chứng.
+
+### 14.3. Chấp nhận hành trình dựa trên kết quả
+
+Một hành trình mục tiêu chỉ nên được coi là cải thiện khi:
+
+- Nhóm người dùng mục tiêu tự hoàn thành công việc dưới điều kiện quyền thực tế.
+- Các bước và thông báo lỗi đủ rõ để người dùng biết trạng thái và hành động tiếp theo.
+- Quyền, policy, quota, audit, retention và trách nhiệm vận hành được thực thi đúng nơi cần.
+- Hệ thống chịu được các nhánh lỗi quan trọng hoặc đưa ra đường hỗ trợ/ngoại lệ rõ ràng.
+- Kết quả cải thiện được xác nhận bằng dữ liệu tác vụ và phản hồi người dùng.
+
+## 15. Lỗi phổ biến khi khảo sát hành trình dịch vụ
+
+| Sai lầm | Hệ quả | Cách khắc phục |
+| --- | --- | --- |
+| Chỉ khảo sát việc tạo repository | Không nhìn thấy việc chờ môi trường, deploy, vận hành và ngừng | Vẽ vòng đời tới khi đóng tài nguyên và trách nhiệm |
+| Chỉ hỏi người dùng hiện tại của portal | Bỏ sót người không dùng IDP hoặc đã bỏ dở | Bao gồm CLI/API, ticket, script riêng và người chưa tiếp cận |
+| Vẽ quy trình lý tưởng từ tài liệu | Bỏ qua workaround và chuyển giao thực tế | Quan sát trường hợp đã diễn ra; đối chiếu logs/tickets |
+| Chỉ thu thập cảm giác mà không ghi bằng chứng | Khó phân biệt trường hợp riêng với vấn đề phổ biến | Ghi nguồn, mốc, bối cảnh và độ tin cậy của phát hiện |
+| Chỉ đo thời gian hệ thống xử lý | Bỏ quên thời gian chờ phê duyệt và hỗ trợ | Tách active time, wait time, rework và handoff |
+| Đồng nhất self-service với không cần kiểm soát | Tăng nguy cơ sai quyền, tài nguyên và dữ liệu | Phân biệt luồng chuẩn, từ chối và ngoại lệ |
+| Tự động xóa service khi không thấy traffic | Có thể mất dữ liệu hoặc làm hỏng phụ thuộc ít dùng | Xác minh owner, dependency, retention và quyền quyết định |
+| Chỉ tính số lượng template, catalog entry hoặc nút mới | Không biết người dùng có hoàn thành được việc | Đo đầu cuối, tỷ lệ thành công, thời gian và gánh nặng hỗ trợ |
+| Không xác định người chịu trách nhiệm khi lỗi | Ticket chuyển vòng giữa app, SRE và platform | Mô tả owner của từng bước và đường escalation |
+| Không theo dõi thay đổi sau ra mắt | Golden path dần lệch nhu cầu và trở thành gánh nặng | Có cơ chế nhận phản hồi, phân tích bỏ dở và cập nhật định kỳ |
+
+## 16. Bộ tài liệu đầu ra và bài tập thực hành
+
+Một vòng khảo sát hoàn chỉnh nên để lại bộ dữ liệu có thể dùng cho quyết định sản phẩm, thay vì chỉ là sơ đồ trình bày:
+
+1. **Phạm vi và nhóm người dùng:** loại workload, môi trường, vai trò, thời điểm bắt đầu và tiêu chí kết thúc.
+2. **Bản đồ as-is:** các bước theo vòng đời, tác nhân, điểm chạm, thời gian thực hiện/chờ, sự cố, cảm xúc và bằng chứng.
+3. **Service blueprint:** người dùng thấy gì, phía sau hệ thống nào chạy, ai duyệt, ai hỗ trợ và lỗi được truyền như thế nào.
+4. **Danh sách điểm nghẽn:** mô tả sự kiện, tác động, tần suất, nhóm bị ảnh hưởng, giả thuyết nguyên nhân và độ tin cậy của chứng cứ.
+5. **Bản đồ to-be:** luồng chuẩn, ngoại lệ, policy, phụ thuộc, quyền quyết định và trách nhiệm của platform/service team.
+6. **Kế hoạch đo và thử nghiệm:** định nghĩa event, mẫu số, baseline, tiêu chí nghiệm thu và người tham gia pilot.
+
+### Mẫu một bản ghi phát hiện
+
+```yaml
+finding_id: journey-deploy-07
+phase: deployment
+segment: "Developer mới của đội sở hữu HTTP API"
+observed_situation: "Triển khai lần đầu vào staging"
+observation: >
+  Người tham gia phải hỏi người trực platform để tìm
+  đúng pipeline và cách đọc lỗi quyền triển khai.
+evidence:
+  - "Quan sát buổi khảo sát có sự đồng ý"
+  - "Ticket hỗ trợ có cùng loại vấn đề"
+impact: "Tăng thời gian chờ và phụ thuộc hỗ trợ"
+hypothesized_cause: "Thiếu đường đi và phản hồi lỗi dễ hiểu"
+proposed_experiment: >
+  Liên kết pipeline, quyền cần thiết và hướng xử lý lỗi
+  ngay trong service catalog của workload thử nghiệm.
+success_signals:
+  - "Tăng tỷ lệ triển khai đầu tiên không cần hỗ trợ"
+  - "Giảm thời gian từ bắt đầu đến deploy được xác nhận"
+guardrail: "Giữ nguyên yêu cầu về quyền và kiểm tra bắt buộc"
+```
+
+Đây là mẫu nghiên cứu minh họa. Nếu một nhận định chưa có log hoặc quan sát, hãy đánh dấu là giả thuyết thay vì trình bày như kết quả đã xác nhận.
+
+### Bài tập: khảo sát một dịch vụ từ đầu đến cuối
+
+Chọn một dịch vụ hoặc loại workload quen thuộc trong tổ chức (có thể dùng dịch vụ mô phỏng nếu không có quyền tiếp cận hệ thống thật). Thực hiện các bước:
+
+1. Xác định ba người tham gia đại diện cho **tạo/triển khai**, **vận hành** và **quyết định ngừng**; một người có thể giữ nhiều vai trò nếu phù hợp.
+2. Viết ít nhất một công việc cần hoàn thành (*JTBD*) cho khởi tạo, một cho vận hành và một cho ngừng dịch vụ.
+3. Vẽ hành trình as-is từ yêu cầu ban đầu tới trạng thái đóng: từng bước, người chịu trách nhiệm, hệ thống, thời gian chờ và bằng chứng. Đánh dấu nhánh thất bại hoặc ngoại lệ.
+4. Chọn ba điểm nghẽn đáng kể; với mỗi điểm, ghi nguồn quan sát, giả thuyết nguyên nhân, tác động và rủi ro khi thay đổi.
+5. Đề xuất một lát cắt to-be đủ nhỏ để thử nghiệm: năng lực IDP nào được thêm hoặc điều chỉnh, đầu ra nào xác nhận người dùng đã xong việc, ai xử lý ngoại lệ.
+6. Xác định **hai chỉ số kết quả** và **một chỉ số bảo vệ**. Ví dụ: thời gian tới deploy đầu tiên, tỷ lệ task tự hoàn tất và tỷ lệ workload thiếu owner/runbook.
+
+**Tự kiểm tra:** Nếu kết quả đo cho thấy tạo dịch vụ nhanh hơn nhưng việc ngừng dịch vụ vẫn để sót tài nguyên, bản đồ hiện tại đã bao phủ vòng đời chưa? Nếu người dùng nói “cấp tài nguyên chậm”, bạn đã phân biệt thời gian máy chạy, chờ quyền và chờ phê duyệt chưa? Nếu catalog đã ghi owner mới, bạn có bằng chứng rằng owner đó thật sự xử lý được một sự cố không?
+
+Trong phạm vi **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, kết quả khảo sát này là cơ sở thiết kế service catalog, software template, self-service API, policy, hoạt động vận hành và trải nghiệm người phát triển. Một Internal Developer Platform được xem là sản phẩm nội bộ hiệu quả khi người dùng có thể **đưa dịch vụ vào hoạt động, duy trì, thay đổi và ngừng dịch vụ** với trách nhiệm rõ ràng, phản hồi minh bạch và các kiểm soát phù hợp trong toàn bộ vòng đời.

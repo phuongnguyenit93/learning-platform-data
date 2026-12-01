@@ -1,610 +1,835 @@
 # Thiết lập ngân sách, cảnh báo và quota theo nhóm
 
-Internal Developer Platform (IDP) giúp các nhóm tự tạo service, database, queue, workload và những tài nguyên dùng chung. Self-service làm giảm thời gian chờ cấp phát, nhưng cũng khiến tốc độ tạo tài nguyên tăng lên. Nếu không có cách phân bổ chi phí và giới hạn tiêu thụ rõ ràng, một nhóm có thể vô tình tạo nhiều môi trường, tăng replica, giữ database không dùng hoặc đẩy tải sang dịch vụ dùng chung. Chi phí tăng bất ngờ, capacity bị chiếm dụng và platform team khó xác định ai cần xử lý.
+Một tổ chức có mười nhóm backend cùng sử dụng Internal Developer Platform (IDP). Mỗi nhóm có nhiều services, environments và workloads. Finance đặt ngân sách cloud theo cost center; platform team giới hạn CPU, memory, database tiers và số preview đồng thời; engineering managers cần dự báo chi phí trước release. Tuy nhiên, developer chỉ nhìn thấy một con số budget tổng của cả công ty. Team A tiêu thụ phần lớn GPU capacity, Team B tạo nhiều preview environments tồn tại lâu, còn Team C gần chạm budget do log ingestion tăng sau một lần release. Khi hóa đơn đến, không ai biết cảnh báo đã gửi cho ai, quota nào đã được reserve và request nào được phép vượt giới hạn.
 
-**Ngân sách (budget)** đặt mục tiêu chi tiêu trong một kỳ và giúp phát hiện nguy cơ vượt mức. **Cảnh báo (alert)** thông báo khi chi tiêu, dự báo hoặc mức sử dụng tiến gần ngưỡng cần chú ý. **Quota** giới hạn lượng tài nguyên hoặc tốc độ tiêu thụ mà một nhóm được phép sử dụng. Ba cơ chế bổ sung cho nhau: budget thể hiện giới hạn tài chính, alert tạo tín hiệu để hành động, còn quota thực thi giới hạn tài nguyên tại thời điểm yêu cầu.
+Đây là bài toán **budget governance, alerting và team quota**. Ngân sách giúp tổ chức kiểm soát chi tiêu theo kế hoạch tài chính; cảnh báo giúp phát hiện xu hướng hoặc sự kiện cần hành động; quota giới hạn lượng tài nguyên hoặc mức tiêu thụ được phép trong một scope. Ba cơ chế có quan hệ nhưng không thể thay thế nhau.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, platform team cần cho mỗi nhóm thấy chi phí và capacity họ đang sử dụng, biết giới hạn còn lại, nhận cảnh báo đúng lúc và yêu cầu ngoại lệ qua một quy trình minh bạch. Ngân sách và quota phải gắn với owner, service, environment và cost center; dữ liệu phân bổ cần có nguồn gốc; policy phải được thực thi ở API/controller thay vì chỉ hiển thị trên dashboard.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP được thiết kế như **một sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các golden paths. Service catalog, templates, self-service API, policy guardrails, vận hành nền tảng và đo trải nghiệm developer cần phối hợp để mỗi team biết **được phép tiêu thụ bao nhiêu, đang dùng bao nhiêu, có thể sẽ chi bao nhiêu, ai chịu trách nhiệm và cần làm gì khi chạm ngưỡng**.
 
-## Phân biệt budget, alert và quota
+Nguyên tắc cốt lõi:
 
-Ba khái niệm có liên quan nhưng giải quyết những vấn đề khác nhau.
+> **Budget là cam kết tài chính theo kỳ; quota là giới hạn tiêu thụ theo scope; capacity là khả năng kỹ thuật thực tế. Mỗi giới hạn phải có owner, phạm vi, đơn vị, thời hạn, nguồn dữ liệu, hành vi khi vượt và quy trình exception rõ ràng.**
 
-| Cơ chế | Mục đích | Ví dụ | Tác động |
-|---|---|---|---|
-| Budget | Đặt mục tiêu hoặc giới hạn chi tiêu theo kỳ | Team Commerce có ngân sách 20.000 USD/tháng | Theo dõi actual và forecast |
-| Alert | Báo khi mức chi hoặc mức dùng đạt điều kiện | Cảnh báo ở 70%, 90% hoặc dự báo vượt ngân sách | Tạo hành động cho owner |
-| Quota | Giới hạn tài nguyên hoặc tốc độ sử dụng | Team có tối đa 40 vCPU và 2 TiB storage | Chấp nhận, từ chối hoặc yêu cầu approval |
+## 1. Vì sao cần ngân sách và quota theo nhóm?
 
-Budget không tự động ngăn chi phí tăng. Một budget threshold 100% chỉ tạo tín hiệu nếu hệ thống được cấu hình như vậy; nó không tự dừng workload. Quota có thể ngăn tạo thêm tài nguyên vượt giới hạn nhưng không đảm bảo hóa đơn nằm trong budget, vì giá, network egress, license, request volume và dịch vụ dùng chung có thể thay đổi.
+Nếu chỉ có budget cấp công ty, nhóm engineering khó chủ động quản lý nhu cầu của mình. Nếu chỉ có quota kỹ thuật, tổ chức không biết mức chi tiêu dự kiến và tác động tài chính. Nếu chỉ gửi cảnh báo khi hóa đơn đã tăng, cơ hội can thiệp sớm có thể đã qua.
 
-Cần tránh dùng một khái niệm thay cho khái niệm khác. Ví dụ, quota 100 vCPU không tương đương budget 10.000 USD vì workload khác nhau có giá và thời gian chạy khác nhau. Ngược lại, một budget còn dư không có nghĩa nhóm có thể tạo vô hạn resource nếu capacity cluster đã cạn.
+Budget, alert và quota theo nhóm giúp:
 
-## Mô hình chi phí và capacity trong IDP
+- Phân bổ trách nhiệm tài chính tới team/service có owner.
+- Cho developer biết giới hạn trước khi tạo resource.
+- Ngăn một team chiếm toàn bộ shared capacity.
+- Dự báo chi phí theo release, seasonality và workload growth.
+- Phát hiện spend spike, idle resources và resource leakage.
+- Tạo exception path cho nhu cầu hợp lệ nhưng vượt mặc định.
+- Kết nối cost decisions với reliability, SLO và developer experience.
 
-IDP thường tạo hoặc quản lý nhiều loại tài nguyên:
+Mục tiêu là để team có thể tự quản lý trong phạm vi được giao, còn platform và finance có cơ chế bảo vệ toàn tổ chức.
 
-- Compute: VM, container, CPU, memory, GPU và worker.
-- Storage: block volume, object storage, snapshot và backup.
-- Database: instance, storage, IOPS, replica và backup retention.
-- Network: load balancer, NAT gateway, IP, DNS, private endpoint và egress.
-- Messaging: queue, topic, partition và throughput.
-- Platform services: secret store, CI runner, artifact registry, observability và control plane.
-- SaaS/license: monitoring, security scanning, developer tools và external API plans.
+## 2. Phân biệt budget, quota, capacity và reservation
 
-Một số chi phí tỷ lệ theo thời gian chạy, một số theo dung lượng, số request, throughput hoặc dữ liệu truyền. Capacity cũng có nhiều chiều: vCPU, memory, storage, connection, worker concurrency, queue backlog và giới hạn provider.
+| Khái niệm | Bản chất | Ví dụ | Owner thường gặp |
+| --- | --- | --- | --- |
+| **Budget** | Mức chi tiêu được duyệt trong một kỳ. | 20.000 USD/tháng cho team-checkout. | Finance/cost owner và team lead. |
+| **Quota** | Hạn mức được phép tiêu thụ theo scope và đơn vị. | 120 vCPU requests cho team. | Platform policy owner và team owner. |
+| **Capacity** | Năng lực kỹ thuật có thể cấp tại thời điểm kiểm tra. | 40 vCPU allocatable trong region A. | Platform/SRE/provider. |
+| **Reservation** | Phần quota hoặc capacity đã giữ cho request. | 8 vCPU pending cho migration window. | Request owner và scheduler/controller. |
+| **Forecast** | Dự báo chi tiêu trong tương lai. | Dự kiến cuối tháng đạt 92% budget. | FinOps và service owner. |
+| **Limit** | Điều kiện cưỡng chế hoặc cảnh báo. | Không cho preview vượt 8 vCPU. | Policy owner. |
 
-### Cost dimensions
+Một team có thể còn budget nhưng hết quota GPU; còn quota CPU nhưng region không có capacity; còn capacity nhưng không có quyền dùng. UI và API phải biểu diễn các trạng thái riêng.
 
-Mỗi khoản chi cần có các chiều phân bổ ổn định:
+## 3. Mô hình quản trị theo nhiều cấp
 
-- Organization hoặc business unit.
-- Team, cost center và owner.
-- Service/application.
-- Environment: development, staging, production.
-- Resource type và resource ID.
-- Cloud account/project/subscription.
-- Region và availability zone.
-- Product/platform capability.
-- Charge category: direct, shared, reserved, license hoặc one-time.
+Budget và quota thường có hierarchy:
 
-Các dimension cần được gắn vào resource khi tạo và đồng bộ sang hệ thống billing. Nếu chỉ dựa vào tên resource hoặc tag do developer tự nhập, dữ liệu sẽ thiếu hoặc sai. Owner và team nên được resolve từ service catalog/identity directory, sau đó platform controller áp dụng tag bắt buộc.
-
-### Direct cost và shared cost
-
-Direct cost có thể gắn trực tiếp vào một service hoặc team, ví dụ database riêng của orders-api. Shared cost phục vụ nhiều consumer, ví dụ cluster Kubernetes, CI runners, observability backend hoặc platform control plane.
-
-Shared cost cần một phương pháp phân bổ có thể giải thích:
-
-| Phương pháp | Cách phân bổ | Ví dụ |
-|---|---|---|
-| Usage-based | Theo mức sử dụng đo được | CPU-hours, GB-month, log ingestion |
-| Capacity-reserved | Theo capacity được giữ trước | vCPU/memory reservation |
-| Request-based | Theo số request hoặc job | CI minutes, API calls |
-| Equal share | Chia đều cho các consumer đủ điều kiện | Phí license theo số developer |
-| Fixed allocation | Tỷ lệ đã thống nhất | 30% cho team A, 70% cho team B |
-| Hybrid | Kết hợp fixed base và usage variable | Phí nền cluster cộng phần CPU thực dùng |
-
-Không có một cách phân bổ phù hợp cho mọi shared service. Cần chọn driver phản ánh nguyên nhân phát sinh chi phí và công bố cách tính. Nếu không có metric tin cậy, có thể dùng allocation tạm thời theo tỷ lệ thống nhất nhưng phải ghi rõ đây là estimate.
-
-## Thiết kế ngân sách theo nhóm
-
-Budget nên gắn với một phạm vi chịu trách nhiệm và một kỳ rõ ràng. Có thể tổ chức theo cây:
-
-- Organization budget.
-- Business unit hoặc cost center budget.
-- Team budget.
-- Service budget.
-- Environment budget hoặc project budget.
-
-Budget ở cấp thấp nên nằm trong hạn mức được phân bổ ở cấp trên. Tổng budget của các team không nên vượt organization envelope trừ khi có cơ chế reserve hoặc central pool được định nghĩa riêng.
-
-### Chọn kỳ ngân sách
-
-Kỳ thường gặp là tháng hoặc quý. Một số workload biến động theo mùa có thể cần annual plan và monthly forecast. Budget cần xác định:
-
-- Currency và timezone của kỳ.
-- Start/end date.
-- Budget owner và approver.
-- Actual spend được tính theo invoice, accrued usage hay amortized cost.
-- Credits, discounts và commitments được xử lý thế nào.
-- Shared cost được phân bổ vào kỳ nào.
-- Forecast dùng dữ liệu nào và cập nhật bao lâu một lần.
-- Carry-over có được phép không.
-
-So sánh phải dùng cùng cơ sở kế toán. Nếu dashboard hiển thị amortized cost nhưng invoice dùng billed cost, hai con số có thể khác nhau mà không có nghĩa dữ liệu sai. UI nên nói rõ loại chi phí đang xem.
-
-### Budget envelope và phân bổ xuống team
-
-Ví dụ organization có ngân sách vận hành nền tảng 100.000 USD/tháng. Một phần được giữ cho shared platform, một phần cho các team và một phần dự phòng:
-
-~~~text
-Organization budget:        100,000 USD
-Shared platform allocation:  20,000 USD
-Central contingency:         10,000 USD
-Team allocation pool:        70,000 USD
+~~~mermaid
+flowchart TB
+    ORG["Organization budget / policy"]
+    DOMAIN["Business domain budget"]
+    TEAM["Team budget and quotas"]
+    SERVICE["Service budget / quotas"]
+    ENV["Environment limits"]
+    REQUEST["Individual request"]
+    ORG --> DOMAIN --> TEAM --> SERVICE --> ENV --> REQUEST
 ~~~
-
-Từ pool 70.000 USD, finance và platform owners phân bổ cho các team theo kế hoạch. Tổng hạn mức team không vượt pool. Team có thể chia tiếp budget cho service hoặc environment, nhưng không được tự tăng tổng mức được cấp.
-
-Budget hierarchy cần xác định cách xử lý unused budget. Nếu team A dùng ít, phần dư có tự động chuyển sang team B không? Thường nên yêu cầu quy trình reallocation để tránh các nhóm tiêu hết budget chỉ vì sợ bị cắt ở kỳ sau.
-
-### Budget baseline và forecast
-
-Actual spend cho biết đã tiêu bao nhiêu; forecast ước tính chi phí đến cuối kỳ. Một team mới chỉ tiêu 40% budget ở giữa tháng nhưng có forecast 115% vẫn cần cảnh báo sớm.
-
-Một cách đơn giản để dự báo tuyến tính:
-
-\[
-Forecast = \frac{ActualSpend}{ElapsedPeriod} \times TotalPeriod
-\]
-
-Cách này chỉ phù hợp khi mức chi tương đối ổn định. Workload theo batch, seasonal traffic hoặc chi phí one-time cần forecast dựa trên usage trend, lịch rollout, capacity reservation và kế hoạch phát hành.
-
-Dashboard nên hiển thị actual, budget, forecast, variance và confidence/coverage của forecast. Không nên đưa một con số dự báo như cam kết chắc chắn khi dữ liệu billing bị trễ hoặc một số cost dimension chưa được phân bổ.
-
-## Ngân sách cho environment và service
-
-Phân bổ budget theo environment giúp nhìn rõ chi phí production và non-production. Development và preview environment thường có thể áp dụng TTL, auto-stop hoặc giới hạn profile thấp hơn; production cần capacity headroom và availability.
-
-Ví dụ team Commerce có budget tháng 20.000 USD:
-
-| Phạm vi | Budget | Mục tiêu |
-|---|---:|---|
-| Production | 14.000 USD | Duy trì SLO và capacity dự phòng |
-| Staging | 2.500 USD | Kiểm thử trước phát hành |
-| Development | 2.000 USD | Làm việc hàng ngày |
-| Preview environments | 1.000 USD | Tự động hết hạn |
-| Team reserve | 500 USD | Xử lý nhu cầu bất thường |
-
-Đây là ví dụ phân bổ. Budget production không nên bị giảm tự động chỉ vì forecast vượt ngưỡng; cần owner đánh giá nguyên nhân và tác động đến SLO. Với preview environment, nền tảng có thể tự động cảnh báo owner, dừng tài nguyên sau TTL và xóa theo retention policy đã công bố.
-
-## Thiết lập cảnh báo hữu ích
-
-Alert cần tạo cơ hội hành động trước khi vấn đề trở nên nghiêm trọng. Một cảnh báo tốt cho biết phạm vi, ngưỡng, actual/forecast, nguyên nhân chính, owner và hành động tiếp theo.
-
-### Các loại alert
-
-| Loại | Điều kiện | Ví dụ |
-|---|---|---|
-| Budget threshold | Actual đạt tỷ lệ budget | 70%, 90%, 100% |
-| Forecast breach | Forecast vượt budget | Dự báo cuối tháng 112% |
-| Spend anomaly | Chi tiêu lệch khỏi baseline | Chi phí NAT tăng 3 lần so với trung vị |
-| Usage threshold | Resource usage gần quota | Storage đã dùng 85% |
-| Capacity pressure | Capacity pool gần bão hòa | Cluster memory còn 8% headroom |
-| Idle resource | Resource không hoạt động lâu | Preview DB không có connection 14 ngày |
-| Commitment coverage | Mức dùng thấp hơn commitment | Reservation utilization dưới mục tiêu |
-| Allocation gap | Chi phí chưa có owner/dimension | 6% chi phí tháng chưa phân bổ |
-
-Threshold có thể khác theo mức độ rủi ro. Một team production quan trọng có thể cần cảnh báo forecast sớm hơn một team sandbox. Không nên chỉ gửi email khi đạt 100%, vì lúc đó nhóm có thể không còn thời gian điều chỉnh.
-
-### Threshold và hysteresis
-
-Alert threshold nên tránh dao động liên tục quanh ngưỡng. Có thể dùng hysteresis: kích hoạt khi usage vượt 90%, chỉ clear khi xuống dưới 85%. Với anomaly detection, cần tối thiểu một khoảng thời gian hoặc nhiều điểm dữ liệu liên tiếp để giảm false positive.
 
 Ví dụ:
 
-- Warning: actual hoặc forecast đạt 70%.
-- Action required: forecast vượt 90%.
-- Critical: actual đạt 100% hoặc forecast vượt 110%.
-- Recovery: actual/forecast xuống dưới ngưỡng clear đã định và có xác nhận owner.
+- Organization đặt cloud spend plan và global GPU quota.
+- Domain phân bổ ngân sách cho commerce.
+- Team checkout có budget và quota riêng.
+- orders-api có giới hạn preview concurrency và database tier.
+- Mỗi preview có CPU/memory, storage và TTL caps.
 
-Các mức chỉ minh họa. Ngưỡng cần được hiệu chỉnh theo độ trễ billing, khả năng điều chỉnh workload và mức độ critical của service.
+Hierarchy không có nghĩa các mức đều được cộng lại. Parent budget là tổng scope; child budgets là phần được phân bổ từ parent hoặc sub-budgets. Cần định nghĩa rõ **allocation, inheritance và shared pool** để không tính trùng.
 
-### Alert routing và escalation
+## 4. Ai sở hữu budget, quota và capacity?
 
-Alert cần gửi đúng người:
+Không nên mặc định một người/team chịu trách nhiệm cho cả ba.
 
-- Team owner nhận cảnh báo của team/service.
-- Platform on-call nhận cảnh báo capacity pool hoặc shared service.
-- Finance/cost owner nhận forecast breach và allocation gap.
-- Security hoặc compliance owner nhận vi phạm policy có liên quan.
-- Approver nhận yêu cầu tăng budget hoặc quota.
+| Vai trò | Trách nhiệm |
+| --- | --- |
+| **Finance budget owner** | Duyệt budget, cost center, financial period và chargeback policy. |
+| **Team budget owner** | Theo dõi spend/forecast, giải thích variance và đề xuất điều chỉnh. |
+| **Service owner** | Quản lý cost drivers, resource profile và nhu cầu service. |
+| **Platform policy owner** | Định nghĩa quota, limits, tiers và exception rules. |
+| **Capacity owner** | Quản lý shared pools, headroom, reservations và provider constraints. |
+| **FinOps** | Phân tích spend, forecast, allocation và anomaly. |
+| **Approver** | Phê duyệt exception trong phạm vi được ủy quyền. |
+| **Developer/requester** | Chọn profile, purpose, lifetime và theo dõi request của mình. |
 
-Alert không nên gửi một kênh chung mà không có owner. Mỗi alert cần severity, deduplication key, first-seen/last-seen, acknowledgement state, escalation deadline và runbook link.
+Một team lead có thể chịu trách nhiệm budget nhưng không có quyền thay đổi global GPU capacity. Platform operator có thể tăng cluster capacity nhưng không tự ý tăng budget của team.
 
-### Tránh alert fatigue
+## 5. Budget scope và cost basis
 
-Một alert chỉ hữu ích khi có hành động. Nên gộp sự kiện cùng nguyên nhân, đặt cooldown, phân biệt warning với actionable breach và theo dõi tỷ lệ alert được acknowledge. Không phát cảnh báo mới mỗi lần metric vẫn ở cùng trạng thái.
+Trước khi đặt con số, phải định nghĩa budget bao gồm khoản nào:
 
-Nếu dữ liệu billing chưa cập nhật, dashboard nên hiển thị last updated và freshness state. Không gửi cảnh báo vượt budget dựa trên dữ liệu stale mà không nói rõ độ tin cậy.
+- Direct application resource costs.
+- Shared application resource allocations.
+- Platform variable allocations.
+- Central-funded platform baseline.
+- Organization shared infrastructure.
+- Commitments, reservations, discounts và credits.
+- Taxes, support fees hoặc account-level charges.
+- Retained snapshots, backups và logs.
 
-## Quota theo nhóm và resource scope
+Budget cần nêu **cost basis**:
 
-Quota giới hạn lượng tài nguyên được phép sử dụng. IDP nên hỗ trợ quota theo organization, team, service, environment và resource type. Quota cần có owner, thời hạn và cách tính rõ ràng.
+- Gross/on-demand equivalent.
+- Net billed cost sau discounts/credits.
+- Amortized cost phân bổ commitments theo thời gian.
+- Fully loaded cost gồm shared allocations.
 
-### Các chiều quota thường gặp
+Không so sánh actual theo net invoice với budget theo gross list price mà không giải thích. Dashboard phải hiển thị currency, billing period, timezone và cost basis.
 
-| Loại quota | Đơn vị | Ví dụ |
-|---|---|---|
-| Compute | vCPU, GiB RAM, GPU | Team tối đa 80 vCPU |
-| Workload | Replica, pod, VM | Tối đa 60 replica |
-| Storage | GiB/TiB | 3 TiB persistent storage |
-| Database | Instance, vCPU, storage, connection | 5 database instance |
-| Network | Load balancer, IP, egress | 4 load balancer |
-| Messaging | Queue, partition, throughput | 30 partition |
-| CI/CD | Concurrent runner, minutes | 10 runner đồng thời |
-| Observability | Log/trace ingestion | 500 GB log/tháng |
-| Secret/certificate | Binding, certificate count | 100 binding |
-| API usage | Request rate, operation concurrency | 20 provisioning operation đồng thời |
+## 6. Chọn kỳ ngân sách và cách phân bổ
 
-Quota stock giới hạn số lượng hoặc capacity đang tồn tại. Quota rate giới hạn tốc độ yêu cầu trong một cửa sổ thời gian. Quota concurrency giới hạn số operation đang chạy cùng lúc. Các loại này cần được quản lý riêng vì một nhóm có thể có tổng resource nhỏ nhưng tạo hàng nghìn request liên tục, hoặc ngược lại.
+Budget có thể theo:
 
-### Hard quota và soft quota
+- Tháng tài chính hoặc tháng lịch.
+- Quý/năm.
+- Project hoặc release window.
+- Experiment có ngày bắt đầu/kết thúc.
+- Rolling 30/90 ngày cho spend controls.
 
-- **Hard quota:** request vượt hạn mức bị từ chối hoặc chờ approval.
-- **Soft quota:** request được chấp nhận nhưng tạo cảnh báo hoặc yêu cầu owner xác nhận.
-- **Burst allowance:** cho phép vượt tạm thời trong một giới hạn và thời gian xác định.
-- **Reserved quota:** capacity được giữ cho workload quan trọng hoặc nhu cầu đã cam kết.
+Một budget record nên chứa:
 
-Production critical service có thể cần reserved quota và headroom. Development environment có thể dùng hard quota để ngăn resource không kiểm soát. Một soft quota không nên được mô tả như giới hạn thực thi nếu API vẫn cho phép vượt.
+- Budget ID và version.
+- Scope type/ID: organization, domain, team, service, project.
+- Cost center và finance owner.
+- Currency và cost basis.
+- Amount, effectiveFrom/effectiveTo.
+- Included cost pools.
+- Thresholds và escalation policy.
+- Approvers và review cadence.
 
-### Hierarchical quota
+### Budget không phải số tiền được tiêu hết
 
-Quota có thể được kế thừa từ cấp organization xuống team và service. Effective quota cần tính đến tất cả parent limits và policy:
+Budget là giới hạn/kế hoạch để lập kế hoạch và quản trị. Một team chi thấp hơn budget có thể là hiệu quả hoặc do trì hoãn release; một team vượt budget có thể do tăng trưởng hợp lệ hoặc lãng phí. Cần xem outcome, reliability và business demand cùng số tiền.
+
+## 7. Baseline, seasonality và forecast
+
+Đặt budget chỉ bằng cách lấy tháng trước cộng 10% có thể bỏ qua thay đổi sản phẩm hoặc mùa vụ.
+
+Forecast nên xem:
+
+- Historical actual theo service/team.
+- Traffic và transaction volume.
+- Release calendar và planned launches.
+- Preview/build/test activity.
+- Capacity reservations và commitments.
+- Pricing/discount changes.
+- Data retention và backup growth.
+- Planned migrations hoặc decommission.
+
+### Ví dụ forecast
+
+Team có actual spend 12.000 USD sau 20 ngày của kỳ 30 ngày. Nếu tốc độ chi tiêu giữ nguyên:
 
 \[
-EffectiveQuota = \min(ParentAvailable, TeamAvailable, ServiceAvailable)
+\text{Run-rate forecast}
+=12{,}000\times\frac{30}{20}
+=18{,}000\text{ USD}
 \]
 
-Công thức này chỉ là cách nhìn đơn giản khi các quota cùng đơn vị và không có reservation phức tạp. Với multi-dimensional quota, mỗi dimension cần được tính độc lập và kiểm tra cùng một transaction/reservation.
+Đây là forecast tuyến tính đơn giản. Nếu cuối tháng có release lớn, traffic seasonality hoặc commitment credit, cần model khác. Ghi rõ assumptions thay vì xem run-rate như kết quả chắc chắn.
 
-Ví dụ organization có 500 vCPU, team được cấp 100 vCPU, service được giới hạn 40 vCPU. Nếu team đã dùng 70 vCPU và service đang dùng 30, service chỉ còn 10 vCPU khả dụng theo giới hạn cục bộ, đồng thời team còn 30 vCPU. Effective headroom của service là phần nhỏ hơn trong các giới hạn liên quan.
+## 8. Thiết kế budget theo team và service
 
-## Reservation và kiểm tra quota khi cấp phát
-
-Provisioning thường bất đồng bộ. Nếu API chỉ kiểm tra quota lúc nhận request rồi worker thực thi sau, hai request đồng thời có thể cùng thấy còn capacity và cùng tạo tài nguyên vượt hạn mức.
-
-Cần cơ chế reservation:
-
-1. Resolve owner, tenant, environment và resource scope.
-2. Tính quota cost của request.
-3. Kiểm tra effective quota và capacity thực tế.
-4. Reserve quota atomically với operation ID.
-5. Enqueue provisioning operation.
-6. Khi provider tạo resource thành công, chuyển reservation thành usage thực tế.
-7. Khi thất bại hoặc hủy, release reservation.
-8. Reconcile định kỳ giữa quota ledger và provider inventory.
-
-Reservation cần có TTL để tránh giữ capacity mãi nếu worker chết. Nếu operation đang chạy lâu, worker có thể renew lease. Khi lease hết hạn, reconciler phải xác minh provider side effect trước khi release; không được giải phóng quota trong khi resource đã được tạo nhưng chưa ghi nhận.
-
-### Race condition và atomicity
-
-Ví dụ team còn 10 vCPU. Hai request đồng thời mỗi request xin 8 vCPU. Nếu cả hai đọc available=10 trước khi ghi reservation, cả hai có thể được chấp nhận và tổng thành 16 vCPU.
-
-Giải pháp có thể dùng transaction/conditional update trong quota ledger, compare-and-swap hoặc một reservation service có serialization theo quota key. Việc kiểm tra và reserve phải là một thao tác nguyên tử đối với cùng phạm vi quota.
-
-~~~mermaid
-sequenceDiagram
-    participant A as Request A
-    participant B as Request B
-    participant Q as Quota service
-    participant W as Provisioning worker
-
-    A->>Q: Reserve 8 vCPU
-    B->>Q: Reserve 8 vCPU
-    Q->>Q: Atomic check against 10 vCPU remaining
-    Q-->>A: Reservation granted
-    Q-->>B: Quota exceeded
-    A->>W: Enqueue operation with reservation ID
-    W->>Q: Commit actual usage after provider success
-~~~
-
-Quota service nên trả lý do có thể hành động: limit, used, reserved, requested và thời điểm có thể thử lại. Không tiết lộ dữ liệu của team khác khi trả lỗi.
-
-## Budget và quota cần phối hợp
-
-Budget và quota thường có quan hệ nhưng không nên quy đổi trực tiếp một cách cứng nhắc. Chi phí phụ thuộc provider, region, utilization, commitment, traffic và thời gian. Quota giới hạn capacity, còn budget kiểm soát mục tiêu chi tiêu.
-
-Một policy có thể kết hợp:
-
-- Budget forecast vượt 90%: thông báo owner và yêu cầu review.
-- Budget actual vượt 100%: chặn tạo mới tài nguyên non-production có chi phí cao nếu policy cho phép.
-- Team còn budget nhưng quota compute hết: từ chối request compute và gợi ý giải phóng hoặc xin quota.
-- Quota còn nhưng forecast vượt budget: yêu cầu approval cho resource mới.
-- Production critical service cần scale để giữ SLO: cho phép emergency exception có audit và hậu kiểm.
-
-Không nên tự động dừng production chỉ vì budget threshold bị vượt. Hành động phải xét criticality, SLO, dữ liệu, availability và quyền của owner. Có thể ưu tiên dừng preview environment hết TTL, giảm non-production idle resource hoặc chặn tạo mới, trong khi giữ workload production đang phục vụ.
-
-## Cost estimation trước khi tạo resource
-
-Self-service API có thể hiển thị estimate trước khi cấp phát. Estimate giúp developer hiểu tác động tài chính của lựa chọn plan, region, storage, retention và replica count.
-
-Một estimate cần nêu:
-
-- Resource configuration và quantity.
-- Provider/region và pricing catalog version.
-- Đơn vị giá và thời gian tính.
-- Assumption về utilization/uptime.
-- Network egress, backup, snapshot và license nếu có.
-- Discount/commitment được áp dụng hay không.
-- Shared cost có được tính không.
-- Estimate range và độ tin cậy.
-
-Ví dụ, portal có thể hiển thị database plan ước tính 120 USD/tháng khi chạy liên tục, chưa gồm network egress và backup vượt mức. Đây là estimate, không phải giá cam kết. Pricing catalog cần version và timestamp; provider thay giá hoặc currency conversion có thể làm estimate thay đổi.
-
-### Unit economics
-
-Ngoài tổng chi phí, IDP nên theo dõi chi phí trên một đơn vị giá trị:
-
-- Cost per service.
-- Cost per deployment.
-- Cost per build minute.
-- Cost per API request hoặc transaction.
-- Cost per active developer.
-- Cost per tenant hoặc environment.
-- Cost per GiB-month hoặc vCPU-hour.
-
-Unit economics giúp so sánh efficiency qua thời gian. Ví dụ tổng compute cost tăng 20% nhưng số request tăng 60% có thể cho thấy cost per request đã giảm. Cần dùng cùng định nghĩa và phạm vi để tránh so sánh sai.
-
-## Showback và chargeback
-
-**Showback** hiển thị chi phí được phân bổ cho team để họ hiểu mức sử dụng, nhưng chưa trực tiếp chuyển chi phí vào ngân sách tài chính của team. **Chargeback** phân bổ chi phí vào cost center hoặc tài khoản tài chính theo quy trình của tổ chức.
-
-| Mô hình | Mục tiêu | Yêu cầu |
-|---|---|---|
-| Showback | Minh bạch chi phí và khuyến khích tối ưu | Cost attribution và dashboard đáng tin |
-| Chargeback | Gắn trách nhiệm tài chính chính thức | Allocation rules, finance approval, reconciliation và audit |
-
-Nhiều tổ chức bắt đầu bằng showback để cải thiện chất lượng dữ liệu trước khi chargeback. Nếu allocation còn nhiều chi phí không phân bổ hoặc estimate không ổn định, chargeback có thể tạo tranh chấp thay vì hành vi tối ưu.
-
-Dashboard theo team nên hiển thị direct cost, shared allocation, budget, forecast, quota usage, idle resources và xu hướng theo thời gian. Developer cần drill down từ team tới service/resource để hiểu nguyên nhân.
-
-## Capacity planning và headroom
-
-Quota theo nhóm không thể chỉ dựa vào budget. Một cluster có thể hết memory dù tổng chi phí vẫn thấp; một database pool có thể bão hòa connection dù còn storage.
-
-Capacity planning cần theo dõi:
-
-- Allocatable capacity và actual usage.
-- Requests/limits đã cấp và mức sử dụng thực.
-- Peak, percentile và trend thay vì chỉ average.
-- Headroom dành cho failover và rollout.
-- Reserved capacity và commitment.
-- Growth rate theo team/service.
-- Provider quota và regional limit.
-- Dependency bottleneck như database connection hoặc network throughput.
-
-Một nhóm có quota 100 vCPU không có nghĩa cluster chắc chắn còn 100 vCPU. Platform phải kiểm tra cả quota logic và physical/provider capacity. Quota là quyền được phép yêu cầu; capacity là khả năng hệ thống thực sự cung cấp tại thời điểm đó.
-
-### Forecast capacity
-
-Capacity forecast có thể dùng trend theo workload, release plan và seasonality. Cần dự báo theo nhiều kịch bản: baseline, expected growth và peak. Nếu dự báo cluster memory đạt 90% trong hai tuần, platform team có thể bổ sung node hoặc chuyển workload sang pool khác trước khi request bị từ chối.
-
-Không nên dùng average usage duy nhất để quyết định capacity. Peak concurrency, failover scenario và resource fragmentation có thể làm capacity thực dụng thấp hơn tổng số còn trống.
-
-## Exception và tăng budget/quota
-
-Nhóm có thể cần tăng hạn mức do launch, migration hoặc sự cố. Quy trình exception nên rõ ràng và có thời hạn.
-
-Một request tăng quota/budget cần có:
-
-- Team, service, environment và owner.
-- Limit hiện tại và limit yêu cầu.
-- Lý do và thời gian cần.
-- Forecast chi phí/capacity sau thay đổi.
-- SLO hoặc business impact nếu bị từ chối.
-- Dependency và provider constraints.
-- Approval theo mức rủi ro.
-- Ngày hết hạn hoặc ngày review.
-- Kế hoạch giải phóng quota sau nhu cầu.
-
-Temporary quota nên tự hết hạn hoặc quay về mức cũ sau ngày đã duyệt. Không nên cộng dồn ngoại lệ không có review. Với emergency scale để giữ availability, có thể dùng break-glass path có audit, giới hạn thời gian và hậu kiểm.
-
-### Quy tắc approval
+Một team có thể sở hữu nhiều services với cost profiles khác nhau. Chỉ đặt budget team mà không có service breakdown sẽ khó tìm nguyên nhân vượt.
 
 Ví dụ:
 
-| Điều kiện | Quyền phê duyệt |
-|---|---|
-| Tăng quota development trong envelope team | Team owner |
-| Tăng budget team trong pool đã cấp | Cost center owner |
-| Tăng quota production vượt reserved envelope | Service owner và platform capacity owner |
-| Tăng budget organization | Finance/engineering leadership |
-| Emergency capacity | Incident commander hoặc on-call theo policy, hậu kiểm sau |
+| Scope | Budget tháng | Owner |
+| --- | ---: | --- |
+| team-checkout | 20.000 USD | Checkout engineering lead |
+| orders-api | 9.000 USD | Orders service owner |
+| checkout-worker | 5.000 USD | Worker owner |
+| checkout-shared-tests | 2.000 USD | Team QA/platform liaison |
+| Team reserve/unassigned | 4.000 USD | Team budget owner |
 
-Approval cần gắn với chính xác scope, amount, resource type, environment và expiry. Nếu request thay đổi sau approval, phải đánh giá lại.
+Các con số minh họa. Nếu service budgets là child allocations của team budget, tổng child allocations và reserve không được vượt parent budget nếu policy yêu cầu strict allocation. Phần reserve phải được ghi nhận rõ, không bị tính như một khoản spend thứ hai.
 
-## Tích hợp budget và quota vào self-service workflow
+### Team budget envelope
 
-Budget/quota chỉ hiệu quả khi được tích hợp vào luồng tạo và thay đổi tài nguyên.
+Một envelope có thể gồm:
 
-Một workflow:
+- Monthly target.
+- Warning threshold.
+- Forecast threshold.
+- Hard spend-control threshold (nếu có).
+- Reserved funds cho release/incident.
+- Shared cost allocation.
+- Unallocated cost treatment.
 
-1. Developer chọn offering, plan, region và environment.
-2. IDP resolve team, service owner và cost center từ catalog.
-3. Pricing service tính estimate theo catalog version.
-4. Quota service tính effective quota và capacity còn lại.
-5. Policy engine kiểm tra budget forecast, resource tier và environment rules.
-6. Portal hiển thị cost estimate, usage hiện tại, quota còn lại và alert đang mở.
-7. Nếu vượt soft threshold, yêu cầu owner xác nhận hoặc approval.
-8. Nếu vượt hard quota, từ chối hoặc tạo request exception.
-9. Khi được chấp nhận, reserve quota và tạo operation.
-10. Adapter provision resource.
-11. Khi provider xác nhận thành công, commit usage và cập nhật cost inventory.
-12. Billing ingestion cập nhật actual cost; dashboard điều chỉnh forecast và allocation.
-13. Khi resource bị xóa, usage/quota được release sau khi xác minh provider cleanup.
+Budget envelope giúp team thấy cả actual và committed forecast, thay vì chỉ thấy invoice đã đến.
 
-~~~mermaid
-flowchart TD
-    A["Developer requests resource"] --> B["Resolve team, service and cost center"]
-    B --> C["Estimate cost"]
-    C --> D["Check budget and forecast"]
-    D --> E["Check quota and capacity"]
-    E --> F{"Within policy?"}
-    F -->|No| G["Deny or request approval"]
-    F -->|Yes| H["Reserve quota"]
-    H --> I["Provision through adapter"]
-    I --> J{"Provider success?"}
-    J -->|No| K["Release reservation after reconciliation"]
-    J -->|Yes| L["Commit usage and resource inventory"]
-    L --> M["Ingest billing and update showback"]
-~~~
+## 9. Budget theo environment class
 
-Nếu billing data đến trễ, quota vẫn cần dựa trên usage ledger và resource inventory gần thời gian thực. Không đợi hóa đơn cuối tháng mới quyết định có thể cấp thêm 20 database hay không.
+Chi phí development, preview, staging và production có mục đích khác nhau:
 
-## API và dữ liệu quản lý budget/quota
+| Environment | Budget/guardrail gợi ý |
+| --- | --- |
+| Development | Quota nhỏ, TTL và scale-to-zero. |
+| Preview | Per-PR cost cap, concurrency limit và expiry. |
+| Integration/QA | Team pool, schedule và storage retention. |
+| Staging | Budget service/team, release windows và reserved capacity. |
+| Performance test | Booking, cost estimate và approval theo thời gian. |
+| Production | Forecast/SLO/capacity governance; không auto-stop chỉ vì threshold. |
 
-IDP có thể cung cấp API để xem ngân sách, usage, quota và yêu cầu tăng hạn mức. API chỉ trả dữ liệu trong scope mà caller được phép xem.
+Đây là gợi ý thiết kế. Production thường cần financial alerts và approval process riêng, còn resource actions phải tuân theo incident/change policy.
 
-Ví dụ endpoint:
+## 10. Threshold: cảnh báo trước khi vượt budget
 
-| Method | Endpoint | Mục đích |
-|---|---|---|
-| GET | /v1/teams/{teamId}/budgets/current | Xem budget và forecast của team |
-| GET | /v1/teams/{teamId}/costs | Xem cost breakdown |
-| GET | /v1/teams/{teamId}/quotas | Xem quota, used, reserved và available |
-| POST | /v1/quota-requests | Yêu cầu tăng quota |
-| POST | /v1/budget-requests | Yêu cầu tăng budget |
-| GET | /v1/alerts | Xem alert caller được phép truy cập |
-| GET | /v1/resources/{id}/cost-estimate | Estimate chi phí resource |
+Threshold là mốc kích hoạt hành động. Một mô hình ví dụ:
 
-Ví dụ quota response:
+| Ngưỡng | Loại | Hành động |
+| --- | --- | --- |
+| 50% | Informational | Hiển thị usage và forecast. |
+| 75% | Warning | Thông báo owner, kiểm tra top drivers. |
+| 90% | Critical warning | Gửi team lead/FinOps, xem forecast và reservations. |
+| 100% | Budget reached | Áp dụng policy đã công bố; có thể yêu cầu approval. |
+| Forecast vượt 100% | Predictive alert | Cảnh báo sớm trước khi actual vượt. |
+
+Ngưỡng thực tế tùy risk appetite và độ trễ billing. Không nên chờ actual đạt 100% nếu dữ liệu billing trễ vài ngày.
+
+### Actual threshold và forecast threshold
+
+- **Actual threshold:** spend đã được ghi nhận vượt mốc.
+- **Forecast threshold:** dự báo cuối kỳ có thể vượt mốc.
+- **Commitment threshold:** actual cộng approved reservations/commitments.
+- **Anomaly threshold:** spend tăng bất thường so với baseline.
+
+Một team có actual 70% nhưng forecast 115% cần cảnh báo ngay cả khi chưa chạm 90% actual threshold.
+
+## 11. Forecast-aware budget alert
+
+Một alert hữu ích nên kết hợp:
+
+- Actual spend-to-date.
+- Days elapsed/remaining.
+- Committed spend/reservations.
+- Forecast cuối kỳ.
+- Budget remaining.
+- Recent growth rate.
+- Known launches/maintenance windows.
+
+### Ví dụ
+
+Budget team là 20.000 USD. Actual đến ngày 15 là 11.000 USD; committed forecast còn lại 7.000 USD; dự kiến một load test thêm 3.000 USD.
+
+\[
+\text{Projected total}=11{,}000+7{,}000+3{,}000=21{,}000
+\]
+
+Forecast vượt budget 1.000 USD (5%). Đây là tín hiệu để review profile/load test hoặc xin budget exception trước khi phát sinh spend.
+
+## 12. Anomaly alerts khác budget alerts
+
+Budget alert trả lời "có sắp vượt kế hoạch không?". Anomaly alert trả lời "mức chi này có bất thường so với baseline không?".
+
+Ví dụ:
+
+- Team còn 60% budget nhưng log ingestion tăng 4 lần trong một ngày.
+- Database bill tăng 30% do tier bị thay đổi ngoài dự kiến.
+- Một preview tạo load balancer và NAT gateway không được cleanup.
+- GPU utilization thấp nhưng reservation giữ cả tuần.
+
+Anomaly detection có thể dùng:
+
+- Absolute amount threshold.
+- Percentage change.
+- Historical seasonality.
+- Per-service baseline.
+- Resource/SKU-specific usage.
+- Forecast residual.
+
+Không dùng một percentage threshold cho mọi team. Team nhỏ tăng 100 USD có thể là spike lớn; production domain tăng 10% có thể là khoản đáng kể hơn.
+
+## 13. Alert phải có owner, hành động và ngữ cảnh
+
+Một cảnh báo tốt bao gồm:
+
+- Budget ID, team/service/environment và cost center.
+- Actual, forecast, threshold và period.
+- Cost basis/currency và data freshness.
+- Top cost drivers/resource links.
+- Thay đổi so với baseline.
+- Owner và escalation route.
+- Hành động: investigate, rightsizing, cleanup, adjust profile, approve exception.
+- Link tới dashboard, catalog và runbook.
+
+Không gửi một thông báo chỉ có câu "Budget exceeded". Người nhận phải biết scope nào vượt, vì sao và bước tiếp theo.
+
+### Ví dụ alert payload
 
 ~~~json
 {
-  "team": "team-commerce",
+  "alertId": "budget-alert-042",
+  "scope": {"type": "team", "id": "team-checkout"},
   "period": "2026-12",
-  "dimensions": [
-    {
-      "resource": "vCPU",
-      "limit": 100,
-      "used": 62,
-      "reserved": 8,
-      "available": 30,
-      "unit": "cores"
-    },
-    {
-      "resource": "persistent-storage",
-      "limit": 3072,
-      "used": 1900,
-      "reserved": 200,
-      "available": 972,
-      "unit": "GiB"
-    }
-  ]
-}
-~~~
-
-Ví dụ budget response:
-
-~~~json
-{
-  "team": "team-commerce",
   "currency": "USD",
-  "period": "2026-12",
+  "costBasis": "amortized",
+  "actualToDate": 11000,
+  "forecastAtPeriodEnd": 21000,
   "budget": 20000,
-  "actual": 12600,
-  "forecast": 21800,
-  "forecastRatio": 1.09,
-  "lastUpdated": "2026-12-01T04:00:00Z",
-  "costBasis": "amortized"
+  "threshold": 0.9,
+  "severity": "critical",
+  "reason": "FORECAST_OVER_BUDGET",
+  "ownerTeamId": "team-checkout",
+  "dataFreshness": "2026-12-16T04:00:00Z"
 }
 ~~~
 
-Các con số minh họa. API cần định nghĩa đơn vị, precision, cost basis, timezone, freshness và semantics của available. Với quota multi-dimensional, available có thể bị giới hạn bởi nhiều parent scope; response nên giải thích limit nào đang chi phối nếu caller được phép xem.
+Đây là ví dụ schema. Production payload cần correlation ID, rule version, deduplication key và access-controlled links.
 
-## Data pipeline, reconciliation và chất lượng dữ liệu
+## 14. Alert routing, deduplication và escalation
 
-Budget dashboard phụ thuộc vào billing ingestion, resource inventory, tags, pricing catalog và ownership metadata. Dữ liệu sai sẽ dẫn đến cảnh báo sai hoặc chargeback không công bằng.
+Một budget alert có thể lặp lại mỗi lần pipeline chạy. Nếu gửi hàng chục thông báo giống nhau, team sẽ bỏ qua.
 
-Pipeline có thể gồm:
+Thiết kế nên có:
 
-1. Thu thập billing export từ provider.
-2. Chuẩn hóa currency, SKU, unit và cost category.
-3. Ghép provider resource ID với platform resource ID.
-4. Resolve team/service/environment/cost center.
-5. Phân bổ shared cost theo driver đã công bố.
-6. Tính actual, forecast và anomaly signals.
-7. Cập nhật dashboard và alert engine.
-8. Reconcile resource inventory với quota ledger.
-9. Đánh dấu unallocated cost và stale metadata.
-10. Gửi correction hoặc yêu cầu owner bổ sung metadata.
+1. **Deduplication:** cùng scope/rule/period chỉ tạo một alert đang mở.
+2. **State transitions:** open, acknowledged, investigating, resolved, suppressed.
+3. **Cooldown:** giới hạn nhắc lại trong khoảng thời gian.
+4. **Escalation:** nếu chưa acknowledge sau SLA, gửi owner/manager/FinOps.
+5. **Recovery notification:** thông báo khi forecast trở lại dưới threshold hoặc alert được resolve.
+6. **Audit:** ai acknowledge, thay đổi budget hay đóng alert và vì sao.
 
-Cần theo dõi completeness, freshness và allocation coverage. Ví dụ 95% chi phí đã gắn owner nhưng 5% còn lại chưa phân bổ; dashboard nên hiển thị coverage 95% để người xem hiểu độ đầy đủ.
+Routing có thể theo team directory/service catalog. Nếu owner không còn hợp lệ, alert chuyển sang escalation queue thay vì gửi tới một email cũ.
 
-### Late-arriving cost và điều chỉnh hóa đơn
+## 15. Alert fatigue và severity
 
-Provider có thể điều chỉnh usage sau ngày phát sinh, áp dụng discount hoặc gửi invoice muộn. Cost record cần có usage date và ingestion date. Dashboard nên hỗ trợ restatement hoặc ghi nhận adjustment, tránh âm thầm thay số liệu lịch sử mà không có dấu vết.
+Severity nên phản ánh tác động và thời gian cần hành động:
 
-Forecast cần phản ánh độ trễ và độ không chắc chắn của dữ liệu. Alert threshold không nên nhảy liên tục chỉ vì một batch billing đến muộn; có thể dùng smoothing hoặc chỉ đánh giá khi data completeness đạt điều kiện.
+| Severity | Ví dụ | Kênh |
+| --- | --- | --- |
+| Info | 50% budget, forecast ổn định. | Dashboard/digest. |
+| Warning | 75% actual hoặc forecast tăng nhanh. | Team channel/email digest. |
+| High | Forecast vượt budget hoặc anomaly lớn. | Team owner + FinOps. |
+| Critical | Spend spike có thể tiếp tục nhanh, resource runaway. | On-call/platform + owner theo policy. |
 
-## Observability và chỉ số vận hành FinOps
+Không đánh dấu mọi budget threshold là production incident. Một cảnh báo tài chính cần được xử lý theo SLA phù hợp; chỉ escalation như incident khi có nguy cơ vận hành/bảo mật thực sự.
 
-Platform team cần đo cả kết quả tài chính lẫn chất lượng cơ chế quản lý.
+## 16. Quota theo nhóm: các chiều cần quản lý
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Budget burn rate | Tốc độ tiêu ngân sách |
-| Forecast accuracy | Mức chênh forecast với actual cuối kỳ |
-| Budget variance | Chênh lệch actual/forecast so với budget |
-| Cost allocation coverage | Tỷ lệ chi phí gắn owner và dimension |
-| Unallocated spend | Chi phí chưa phân bổ |
-| Quota utilization | Mức sử dụng quota |
-| Reservation age | Thời gian reservation chưa commit/release |
-| Quota rejection rate | Tỷ lệ request bị từ chối do quota |
-| Exception count/age | Số lượng và tuổi của ngoại lệ |
-| Alert acknowledgement time | Thời gian owner xác nhận alert |
-| Alert action rate | Tỷ lệ alert dẫn đến hành động |
-| Idle resource spend | Chi phí tài nguyên nhàn rỗi |
-| Shared cost per consumer | Chi phí dùng chung theo consumer |
-| Cost per deployment/request | Chi phí trên một đơn vị hoạt động |
-| Capacity headroom | Capacity còn lại so với nhu cầu dự báo |
+Quota nên có nhiều dimensions:
 
-Cần cảnh báo khi quota ledger lệch provider inventory, reservation quá hạn, cost allocation coverage giảm, billing data stale hoặc alert không có owner. Một dashboard chỉ hiển thị số tiền mà không cho biết dữ liệu cập nhật lúc nào sẽ gây hiểu nhầm.
+- CPU requests/cores.
+- Memory requests.
+- GPU model/count/hours.
+- Persistent storage và snapshot capacity.
+- Database instances/cores/storage/IOPS.
+- Load balancers/public IPs.
+- Concurrent environments/previews.
+- CI runner concurrency/minutes.
+- Network egress hoặc throughput nếu đo được.
+- Retention days/artifact storage.
 
-## Ví dụ thực tế: Team Commerce
+Không dùng một quota tổng duy nhất cho mọi resource. Một team có thể còn CPU nhưng hết storage hoặc GPU.
 
-Team Commerce có ba service và nhiều môi trường. Finance cấp budget 20.000 USD/tháng. Platform policy đặt quota 100 vCPU, 3 TiB persistent storage, 5 database instance và 10 concurrent provisioning operations.
+### Quota record
 
-Đầu tháng, dashboard hiển thị:
+Một record nên có:
 
-- Actual spend: 8.000 USD.
-- Forecast: 17.500 USD.
-- Compute used/reserved: 62/8 vCPU.
-- Storage used/reserved: 1.900/200 GiB.
-- Database instance: 4/5.
-- Provisioning operations: 2/10 đang chạy.
+- Quota ID/version.
+- Scope type/ID.
+- Resource dimension và unit.
+- Limit, current committed usage và pending reservations.
+- Effective period/reset rule.
+- Parent quota reference.
+- Hard/soft/warning behavior.
+- Owner, approver và exception policy.
 
-Một developer yêu cầu thêm database production-medium. Cost estimate cho biết request sẽ làm forecast tăng lên 21.800 USD. Quota database vẫn còn một instance nhưng budget forecast vượt 100%. IDP không tự động từ chối chỉ dựa vào quota; policy yêu cầu service owner và cost center owner duyệt vì đây là production resource vượt budget forecast.
+## 17. Hierarchical quotas và inheritance
 
-Sau khi được duyệt:
+Quota có thể được phân bổ từ organization xuống domain, team, service và environment. Cần định nghĩa rõ:
 
-1. Quota service reserve database slot và storage.
-2. Adapter provision database.
-3. Provider xác nhận Ready.
-4. Usage ledger commit resource.
-5. Billing pipeline gắn chi phí vào team-commerce/orders-api/production.
-6. Dashboard cập nhật forecast và ghi lại approval.
-7. Khi team xóa một database cũ, quota được release sau khi provider xác nhận xóa hoàn tất.
+- Parent quota có được chia thành child reservations không?
+- Child quotas có được điều chỉnh trong kỳ không?
+- Team unused quota có thể cho team khác mượn không?
+- Shared resources tính vào team nào?
+- Service chuyển owner thì quota/reservations chuyển ra sao?
+- Parent limit thay đổi có làm child vượt giới hạn không?
 
-Nếu forecast vượt 110% và actual đã đạt 100%, alert critical được gửi tới team owner và finance owner. Team xem cost breakdown, phát hiện preview environment cũ và một log ingestion tăng bất thường. Họ xóa preview theo TTL, điều chỉnh log retention và cập nhật forecast. Production database vẫn tiếp tục phục vụ; hành động tối ưu tập trung vào tài nguyên không còn cần thiết.
+### Ví dụ
 
-## Những sai lầm thường gặp
+Organization có 500 vCPU quota cho non-production. Domain commerce được cấp 180 vCPU. Team checkout có 80 vCPU, team catalog 60 vCPU và domain reserve 40 vCPU.
 
-- **Coi budget là quota:** cảnh báo vượt ngân sách không tự ngăn tài nguyên được tạo.
-- **Coi quota là budget:** giới hạn vCPU không kiểm soát được mọi thành phần chi phí.
-- **Không gắn owner và cost center:** chi phí không thể quy trách nhiệm.
-- **Chỉ dựa vào tag do client nhập:** metadata dễ sai hoặc bị giả mạo.
-- **Không phân bổ shared cost:** team chỉ thấy direct cost và đánh giá sai tổng chi phí.
-- **Chỉ nhìn actual, bỏ qua forecast:** phát hiện vượt ngân sách quá muộn.
-- **Cảnh báo 100% mới gửi:** owner không có đủ thời gian hành động.
-- **Gửi alert không có owner/runbook:** cảnh báo bị bỏ qua.
-- **Không dùng reservation:** request đồng thời có thể vượt quota.
-- **Giải phóng quota ngay khi client timeout:** provider có thể đã tạo resource.
-- **Không phân biệt stock, rate và concurrency quota:** giới hạn không phản ánh đúng cách tiêu thụ.
-- **Tự động dừng production khi vượt budget:** có thể gây outage và vi phạm SLO.
-- **Không đặt TTL cho exception:** quota tạm thời trở thành hạn mức vĩnh viễn.
-- **Dùng average cho capacity planning:** bỏ qua peak, failover và headroom.
-- **Không công bố cost basis và freshness:** số liệu giữa dashboard và invoice gây tranh chấp.
-- **Chargeback khi allocation chưa đáng tin:** tạo phân bổ thiếu công bằng.
-- **Không theo dõi unallocated spend:** chi phí bị bỏ sót khỏi trách nhiệm của team.
+Tổng allocations là 180 vCPU, khớp domain quota. Nếu checkout xin thêm 20 vCPU, phải kiểm tra cả team limit lẫn domain/organization availability. Không chỉ xem quota riêng của checkout.
 
-## Checklist thiết lập ngân sách, cảnh báo và quota theo nhóm
+## 18. Hard quota, soft quota và burst allowance
 
-| Nhóm | Câu hỏi cần xác nhận |
-|---|---|
-| Ownership | Mỗi budget/quota có team owner, cost center và approver không? |
-| Cost dimensions | Resource có gắn team, service, environment, region và cost category không? |
-| Cost model | Direct/shared cost và allocation driver có được công bố không? |
-| Budget | Kỳ, currency, cost basis, baseline và carry-over có rõ không? |
-| Forecast | Có actual, forecast, variance và freshness không? |
-| Alerts | Có threshold, anomaly, routing, deduplication và escalation không? |
-| Quota | Có stock, rate, concurrency và multi-dimensional limits không? |
-| Hierarchy | Parent/team/service limits và reserved capacity có được tính đúng không? |
-| Enforcement | API/controller có kiểm tra quota trước side effect không? |
-| Reservation | Reserve, commit, release, TTL và reconciliation có được định nghĩa không? |
-| Capacity | Có kiểm tra physical/provider capacity và headroom không? |
-| Exceptions | Có scope, reason, approval, expiry và hậu kiểm không? |
-| Showback | Team có drill down tới resource và shared cost không? |
-| Chargeback | Allocation có đủ coverage, audit và finance reconciliation không? |
-| Data quality | Có đo freshness, completeness, unallocated spend và late adjustment không? |
-| Safety | Có tránh tự động dừng workload production chỉ dựa trên budget alert không? |
-| Observability | Có metric cho burn rate, forecast accuracy, quota rejection và reservation age không? |
+- **Hard quota:** backend từ chối request vượt limit.
+- **Soft quota:** cho phép vượt sau approval/exception.
+- **Warning threshold:** cảnh báo trước khi chạm limit.
+- **Burst allowance:** cho phép dùng tạm thời phần capacity bổ sung.
+- **Reserved quota:** phần đã giữ cho workload hoặc event.
+- **Shared pool:** quota/capacity được quản lý tập trung cho nhiều consumers.
 
-## Kết luận
+Burst cần expiry và priority. Nếu không, mọi team sẽ xem burst như quota mặc định và shared pool mất khả năng dự báo.
 
-Thiết lập ngân sách, cảnh báo và quota theo nhóm giúp IDP cân bằng quyền tự phục vụ với trách nhiệm tài chính và capacity. Budget đặt envelope chi tiêu, forecast và alert giúp owner hành động sớm, còn quota thực thi giới hạn tài nguyên ở thời điểm cấp phát. Cả ba cần gắn với owner, service, environment và dữ liệu cost attribution có thể kiểm chứng.
+### Không phải mọi quota đều nên hard
 
-Đội platform engineering nên tích hợp cost estimate, budget/forecast, quota reservation, policy approval và resource inventory vào cùng self-service workflow. Khi shared cost được phân bổ minh bạch, alert có người chịu trách nhiệm, quota được reserve nguyên tử và exception có thời hạn, các nhóm có thể tự chủ sử dụng nền tảng trong giới hạn rõ ràng mà vẫn bảo vệ SLO, capacity và ngân sách chung.
+Preview concurrency có thể hard để tránh noisy neighbor. Production CPU requests có thể soft với approval/capacity review. Data residency/security constraints vẫn hard nếu policy bắt buộc.
 
+## 19. Quota theo resource profiles
+
+Profile có thể tiêu thụ quota units khác nhau:
+
+| Profile | CPU units | Memory units | Preview slots |
+| --- | ---: | ---: | ---: |
+| XS | 1 | 1 | 1 |
+| Small | 2 | 2 | 1 |
+| Medium | 4 | 4 | 1 |
+| Large | 8 | 8 | 1 |
+
+Đây là unit model minh họa. Backend cần map units về actual resources và kiểm tra mọi dimension. Nếu một profile Medium tiêu thụ 1 vCPU và 2 GiB, unit weights phải phản ánh điều đó và được version hóa.
+
+## 20. Atomic reservations và concurrent requests
+
+Nếu hai developers cùng đọc quota còn 10 vCPU và mỗi người gửi request 8 vCPU, cả hai có thể được chấp nhận nếu check và update không nguyên tử.
+
+### Công thức available quota
+
+\[
+\text{Available quota}
+=\text{Limit}
+-\text{Committed usage}
+-\text{Pending reservations}
+\]
+
+### Reservation lifecycle
+
+1. Validate identity, scope và policy.
+2. Atomically reserve quota trong transaction/locking model phù hợp.
+3. Tạo request ID và reservation TTL.
+4. Provision resource.
+5. Khi thành công, chuyển pending reservation thành committed usage.
+6. Khi fail/cancel/expire, release reservation.
+7. Reconcile định kỳ với provider inventory.
+
+Idempotency key ngăn retry tạo reservation trùng. Reservation phải có fencing/version để worker cũ không release hoặc consume reservation của request mới.
+
+## 21. Quota và actual provider usage
+
+Quota có thể dựa trên:
+
+- Requested capacity.
+- Allocated/provisioned capacity.
+- Actual usage.
+- Billing consumption.
+
+Chọn metric nào tùy mục tiêu:
+
+| Cách tính | Phù hợp | Rủi ro |
+| --- | --- | --- |
+| Requests | Capacity reservation và scheduling. | Over-request làm giảm quota dù usage thấp. |
+| Provisioned | Giới hạn tài nguyên thực được tạo. | Có thể không phản ánh peak/usage. |
+| Actual usage | Metering/chargeback theo consumption. | Không đủ bảo vệ capacity nếu usage burst. |
+| Billing | Financial guardrails. | Billing lag và corrections. |
+
+Có thể cần hai loại quota: **capacity quota** dựa trên requests/provisioned và **spend budget** dựa trên forecast/actual. Không dùng actual CPU thấp để cho phép tạo thêm workload nếu requested capacity đã chiếm hết cluster.
+
+## 22. Quota cho shared resources
+
+Một database cluster, broker hoặc observability platform có thể phục vụ nhiều teams. Quota cần gắn với tenant/consumer scope:
+
+- Database count, storage, connections, IOPS.
+- Queue/topic count, throughput và backlog.
+- Logs ingest GB/ngày và retention.
+- Metrics active series.
+- CI runner minutes/concurrency.
+- Object storage GB-month.
+
+Platform cần bảo vệ global service limits và từng tenant limits. Team quota không được vượt shared pool capacity; shared pool cũng cần headroom cho failure và growth.
+
+## 23. Fairness và ưu tiên giữa các nhóm
+
+Quota không chỉ là phép chia đều. Cần xem:
+
+- Criticality và SLO.
+- Business priority/release windows.
+- Historical utilization.
+- Reserved capacity commitments.
+- Noisy-neighbor impact.
+- Workload class: production, staging, preview, batch.
+- Preemptibility và khả năng retry.
+
+Một policy có thể ưu tiên production workloads, sau đó staging, rồi preview/batch. Nhưng phải công bố tiêu chí và bảo đảm preview không bị starvation vô thời hạn nếu có nhu cầu hợp lệ.
+
+## 24. Budget alert không tự động là lệnh dừng service
+
+Một budget threshold vượt có thể do:
+
+- Traffic tăng và business đang tăng trưởng.
+- Incident mitigation cần thêm capacity.
+- Billing correction đến muộn.
+- Price/discount thay đổi.
+- Resource leak hoặc runaway workload.
+
+Hành động tự động phải phù hợp risk:
+
+- Gửi cảnh báo và mở review.
+- Chặn tạo non-production resources mới.
+- Yêu cầu approval cho profile đắt.
+- Scale down preview/temporary workloads theo lifecycle policy.
+- Giới hạn variable workloads có thể preempt.
+- Giữ production running và chuyển decision tới owner/incident/change process.
+
+**Không tự động stop production chỉ vì budget chạm ngưỡng**, trừ khi có policy business/operational được phê duyệt cụ thể và cơ chế xử lý an toàn.
+
+## 25. Guardrails theo risk tier
+
+| Tier | Ví dụ | Guardrail |
+| --- | --- | --- |
+| Low | Preview XS, synthetic data, TTL ngắn. | Auto-approve trong team quota. |
+| Medium | Staging DB, shared cluster allocation. | Warning/owner confirmation. |
+| High | Large DB, GPU, long retention, load test. | Cost/capacity owner approval. |
+| Critical | Production capacity, shared control plane. | Change/incident governance riêng. |
+
+Risk tier không chỉ dựa vào giá. Data classification, blast radius, scarcity, SLO và reversibility đều quan trọng.
+
+## 26. Exception workflow và budget reallocation
+
+Exception hợp lệ cần:
+
+- Scope: team/service/resource dimension.
+- Amount: incremental budget/quota/capacity.
+- Purpose: release, migration, experiment, incident.
+- Duration/expiry.
+- Estimated cost và capacity impact.
+- Funding source hoặc team reserve.
+- Approver và policy reference.
+- Cleanup/rollback plan.
+
+### Reallocation giữa teams
+
+Nếu Team A không dùng hết budget và Team B cần thêm, không tự động chuyển phần còn lại. Cần:
+
+1. Xác nhận budget owner và finance rules.
+2. Kiểm tra forecast của Team A.
+3. Xác định amount và effective date.
+4. Cập nhật parent/child budget records.
+5. Giữ audit và historical mapping.
+6. Thông báo cả hai teams.
+
+Quota reallocation cũng cần kiểm tra global capacity và pending reservations; budget transfer không tự tạo capacity kỹ thuật.
+
+## 27. Budget và quota APIs
+
+IDP có thể cung cấp các API:
+
+- GET /budgets: budget theo scope được phép xem.
+- GET /budgets/{id}/forecast: actual/forecast/thresholds.
+- GET /quotas: limits, committed usage, reservations.
+- POST /quota-reservations: giữ quota cho request.
+- POST /budget-exceptions: yêu cầu exception.
+- POST /quota-adjustments: đề xuất điều chỉnh quota.
+- GET /alerts: trạng thái cảnh báo.
+
+### Ví dụ budget response
+
+~~~json
+{
+  "budgetId": "budget-team-checkout-2026-12",
+  "scope": {"type": "team", "id": "team-checkout"},
+  "period": "2026-12",
+  "currency": "USD",
+  "costBasis": "amortized",
+  "budget": 20000,
+  "actualToDate": 11000,
+  "committedForecast": 7000,
+  "projectedTotal": 21000,
+  "thresholds": [0.75, 0.9, 1.0],
+  "status": "forecast-over-budget",
+  "ownerTeamId": "team-checkout"
+}
+~~~
+
+### Ví dụ quota response
+
+~~~json
+{
+  "scope": {"type": "team", "id": "team-checkout"},
+  "dimension": "cpu-requests",
+  "unit": "vCPU",
+  "limit": 80,
+  "committed": 54,
+  "pendingReservations": 8,
+  "available": 18,
+  "policyVersion": 5,
+  "effectiveUntil": "2026-12-31T23:59:59Z"
+}
+~~~
+
+Các response minh họa. Backend phải tính scope từ authenticated identity, không tin team ID tùy ý từ client.
+
+## 28. Service catalog và dashboard cho team
+
+Team view nên trả lời:
+
+- Budget tháng/quý là bao nhiêu?
+- Actual, forecast và committed spend hiện tại?
+- Top services/resources đang tiêu thụ?
+- Shared allocation và unallocated cost là bao nhiêu?
+- Quota từng dimension còn lại?
+- Pending reservations nào đang giữ quota?
+- Alerts nào đang mở, ai đang xử lý?
+- Exception nào sắp hết hạn?
+- Có resource idle/retained nào cần review?
+
+Service view nên drill down tới environments và resource details. Developer chỉ cần thấy scope mình được phép truy cập; finance có thể xem cost center totals và invoice detail.
+
+## 29. Policy-as-code cho budget và quota
+
+Policy nên được quản lý như code/config có version:
+
+- Scope và selector.
+- Limit/threshold/unit.
+- Effective dates.
+- Hard/soft/warning behavior.
+- Exemptions và approver.
+- Alert routing/escalation.
+- Reservation semantics.
+- Enforcement action.
+- Audit requirements.
+
+### Ví dụ policy
+
+~~~yaml
+policy:
+  id: team-preview-guardrails
+  version: 4
+  scope:
+    teamLabel: platform.owner-team
+    environmentClass: preview
+  quotas:
+    concurrentEnvironments: 10
+    cpuRequests: 32
+    maxLifetimeHours: 72
+  budget:
+    monthlyForecastWarning: 0.75
+    monthlyForecastCritical: 0.90
+  enforcement:
+    onQuotaExceeded: deny-with-remediation
+    onBudgetCritical: require-owner-review
+  ownerTeamId: team-platform
+~~~
+
+Ví dụ minh họa. Policy engine phải validate schema, authority, effective dates và interaction với parent quotas. Client không được gửi policy overrides trong provisioning request.
+
+## 30. Reconciliation và xử lý dữ liệu trễ
+
+Budget/alert/quota dựa trên nhiều nguồn có độ trễ khác nhau:
+
+- Billing exports có thể trễ giờ/ngày và được restate.
+- Provider inventory có thể cập nhật chậm.
+- Kubernetes metrics có thể thiếu hoặc stale.
+- Team directory thay đổi ownership.
+- Reservation controller có thể crash giữa workflow.
+
+Cần reconciliation:
+
+1. Billing actual với invoice/provider source.
+2. Resource inventory với registry và quota committed usage.
+3. Pending reservations với request/provisioning status.
+4. Team/service ownership với directory/catalog.
+5. Alert state với current budget/forecast.
+6. Exceptions với expiry và approval records.
+
+Khi data stale, UI phải cho biết thời điểm cập nhật cuối và không giả định usage bằng 0. Quota kỹ thuật nên dựa trên provider/registry state đủ mới; budget alert có thể hiển thị provisional forecast cho tới khi billing close.
+
+## 31. Metrics đo hiệu quả governance
+
+| Nhóm | Metric | Ý nghĩa |
+| --- | --- | --- |
+| **Budget variance** | Actual/forecast so với budget. | Độ chính xác kế hoạch và khả năng kiểm soát. |
+| **Forecast accuracy** | Sai số forecast theo team/service/kỳ. | Chất lượng dự báo. |
+| **Alert action rate** | Tỷ lệ alert được acknowledge và có hành động. | Alert hữu ích đến đâu. |
+| **Alert noise rate** | Tỷ lệ alert trùng/false positive. | Nguy cơ alert fatigue. |
+| **Quota utilization** | Committed/pending usage so với limit. | Phân bổ quota có phù hợp không. |
+| **Quota rejection rate** | Request bị chặn theo reason code. | Tìm bottlenecks hoặc quota sai. |
+| **Reservation utilization** | Phần reservation thực sự được dùng. | Capacity bị giữ nhưng không dùng. |
+| **Exception rate** | Tỷ lệ requests cần vượt default policy. | Profile/quota có phù hợp không. |
+| **Unallocated spend** | Spend chưa gắn owner. | Data governance. |
+| **Idle/orphan spend** | Cost của resource không còn mục đích. | Lifecycle effectiveness. |
+| **Team fairness** | Chênh lệch access/utilization giữa teams có nhu cầu tương đương. | Phát hiện noisy neighbor/starvation. |
+| **Developer task success** | Tỷ lệ request/estimate hoàn tất self-service. | DX và adoption. |
+
+Không tối ưu một metric đơn lẻ. Quota rejection thấp có thể do limits quá rộng; budget variance thấp có thể do team không dám triển khai. Cần đọc cùng business output, reliability và developer feedback.
+
+## 32. Tình huống thực tế: Team checkout forecast vượt budget và chạm GPU quota
+
+Một tổ chức có bốn domains và mười hai teams. Team checkout có:
+
+- Monthly budget 20.000 USD.
+- Actual spend 11.000 USD vào ngày 15.
+- Committed forecast còn 7.000 USD.
+- Load test dự kiến 3.000 USD.
+- Team quota 80 vCPU, committed usage 54 vCPU và pending reservations 8 vCPU.
+- GPU quota 4 units, đang dùng 3; performance test cần thêm 2 units.
+- Shared cluster có 18 vCPU allocatable nhưng cần giữ 6 vCPU safety headroom.
+- Preview alert 90% được gửi hàng ngày, nhưng không có deduplication.
+- Team owner chuyển sang nhóm khác, service catalog chưa cập nhật.
+- Một exception cho migration đã hết hạn nhưng reservation chưa được release.
+
+### Nhiệm vụ
+
+1. Tính forecast spend sau load test và so với budget.
+2. Tính available CPU quota và xác định request mới có vượt limit không.
+3. Đánh giá GPU request và capacity headroom.
+4. Thiết kế budget alert thresholds và routing.
+5. Xử lý duplicate alerts và expired exception.
+6. Xác minh owner mới và cost center.
+7. Thiết kế reservation release/reconciliation.
+8. Quyết định có thể reallocate quota/budget từ team khác hay không.
+9. Xây reason codes và approval path.
+10. Chọn metrics để đánh giá fairness, forecast accuracy và DX.
+
+### Một hướng giải quyết tham khảo
+
+Forecast sau load test là 11.000 + 7.000 + 3.000 = 21.000 USD, vượt budget 1.000 USD (5%). Đây là forecast alert cần team owner/FinOps review trước khi chạy test. Available CPU quota là 80 - 54 - 8 = 18 vCPU; tuy nhiên cluster chỉ có 18 vCPU allocatable trước khi trừ safety headroom 6, tức tối đa 12 vCPU requestable nếu các constraints khác phù hợp. GPU quota còn 1 unit, trong khi request cần 2; cần giảm scope, chia lịch hoặc xin exception và capacity approval. Alert 90% nên deduplicate theo team/budget/period/rule version, có acknowledge và escalation. Owner transfer phải được cập nhật theo effective date; exception hết hạn cần đối soát và release reservation nếu không còn workload. Không reallocate quota/budget chỉ dựa vào số liệu unused; cần xác minh owner, pending commitments, finance approval và global capacity.
+
+## 33. Lộ trình triển khai
+
+### Giai đoạn 1 — Taxonomy và ownership
+
+- Stable IDs cho organization/domain/team/service/cost center.
+- Budget owner, quota owner, capacity owner và approvers.
+- Cost basis, period và included cost pools.
+- Team directory và effective-dated ownership.
+
+### Giai đoạn 2 — Budget visibility và forecasting
+
+- Actual, committed spend và forecast theo team/service.
+- Thresholds và alert payload.
+- Cost drivers và unallocated queue.
+- Dashboard và routing theo owner.
+
+### Giai đoạn 3 — Quota và reservations
+
+- Multi-dimensional hierarchical quotas.
+- Committed usage và pending reservations.
+- Atomic reservation/idempotency.
+- Fairness, hard/soft limits và burst policy.
+
+### Giai đoạn 4 — Guardrails và exceptions
+
+- Admission checks cho provisioning.
+- Budget/capacity approvals theo risk tier.
+- Exception expiry/reconciliation.
+- Safe enforcement cho non-production và production.
+
+### Giai đoạn 5 — FinOps và DX feedback
+
+- Forecast/alert accuracy.
+- Quota fairness và reservation utilization.
+- Unit economics và lifecycle spend.
+- Showback/chargeback quality.
+- Điều chỉnh profiles, policies và capacity plans.
+
+~~~mermaid
+flowchart LR
+    OWN["Owners + scopes"]
+    BUD["Budget + forecast"]
+    ALERT["Thresholds + alerts"]
+    QUOTA["Hierarchical quotas"]
+    RES["Atomic reservations"]
+    ADMIT["Policy admission + exceptions"]
+    OBS["Reconcile + metrics"]
+    OWN --> BUD --> ALERT --> QUOTA --> RES --> ADMIT --> OBS
+    OBS -. "review and tune" .-> BUD
+~~~
+
+## 34. Những sai lầm thường gặp
+
+| Anti-pattern | Hậu quả | Cách cải thiện |
+| --- | --- | --- |
+| **Budget = quota.** | Financial plan bị dùng như resource limit. | Quản lý hai policy độc lập. |
+| **Quota = capacity.** | Request hợp lệ vẫn fail hoặc overcommit. | Kiểm tra provider capacity riêng. |
+| **Chỉ có budget cấp công ty.** | Team không biết trách nhiệm và drivers. | Team/service envelopes và owner. |
+| **Chỉ cảnh báo actual cuối kỳ.** | Không có thời gian can thiệp. | Forecast-aware alerts. |
+| **Alert lặp mỗi lần pipeline chạy.** | Alert fatigue. | Dedup, cooldown và state machine. |
+| **Không có alert owner.** | Cảnh báo không được xử lý. | Routing qua catalog/team directory. |
+| **Hard-stop mọi workload khi vượt budget.** | Có thể gây downtime và vi phạm SLO. | Risk-aware guardrails. |
+| **Không tính pending reservations.** | Concurrent requests vượt quota. | Atomic reservations. |
+| **Quota một chiều CPU.** | Bỏ qua memory, GPU, storage, IOPS. | Multi-dimensional quotas. |
+| **Quota unused tự động cho team khác.** | Phá commitments và fairness. | Reallocation có owner/approval. |
+| **Exception không expiry.** | Giới hạn tạm thời trở thành mặc định. | Expiry và reconciliation. |
+| **Owner mapping stale.** | Alert/budget gửi nhầm người. | Effective-dated ownership. |
+| **Không phân biệt forecast với actual.** | Team phản ứng sai với số liệu provisional. | Hiển thị basis và freshness. |
+| **Không có reconciliation.** | Reservations, inventory và billing lệch nhau. | Periodic/event-driven reconciliation. |
+
+## 35. Checklist vận hành
+
+### Budget và ownership
+
+- [ ] Budget có scope, period, currency, cost basis và included pools.
+- [ ] Finance owner và team budget owner được xác định.
+- [ ] Team/service budgets không double-count parent allocations.
+- [ ] Forecast gồm actual, commitments và known upcoming demand.
+- [ ] Ownership mapping có effective dates và escalation.
+
+### Alerts
+
+- [ ] Actual, forecast, commitment và anomaly thresholds được tách.
+- [ ] Alert có owner, scope, reason, amount, freshness và action.
+- [ ] Deduplication, cooldown, acknowledge và escalation hoạt động.
+- [ ] Recovery/resolve notifications và audit có đầy đủ.
+- [ ] Alert severity phản ánh urgency và impact.
+
+### Quota và capacity
+
+- [ ] Quota có scope, dimension, unit, limit và policy version.
+- [ ] Hierarchical inheritance và shared pools được định nghĩa.
+- [ ] Committed usage và pending reservations được tính.
+- [ ] Atomic reservation/idempotency/release được kiểm tra.
+- [ ] Provider capacity, safety headroom và constraints được kiểm tra riêng.
+- [ ] Hard/soft/burst rules có owner và expiry.
+
+### Governance và DX
+
+- [ ] Exception có purpose, amount, approver và expiry.
+- [ ] Budget alerts không tự động dừng production ngoài policy.
+- [ ] Service catalog có budget/quota owner và dashboard links.
+- [ ] APIs enforce scope từ authenticated identity.
+- [ ] Metrics đo forecast, alert noise, quota fairness, reservation utilization và DX.
+
+## 36. Ghi nhớ
+
+- **Budget là kế hoạch tài chính; quota là giới hạn tiêu thụ; capacity là khả năng kỹ thuật.** Phải kiểm tra và hiển thị riêng.
+- **Budget và quota cần hierarchy** từ organization/domain/team/service/environment với allocation và inheritance rõ.
+- **Budget cần cost basis, period, scope, owner và forecast.** Actual-to-date không đủ để biết cuối kỳ có vượt hay không.
+- **Forecast-aware alerts** tạo thời gian để team điều chỉnh trước khi actual vượt budget.
+- **Alert phải có owner, context, reason code, deduplication, escalation và hành động.**
+- **Quota cần nhiều dimensions** như CPU, memory, GPU, storage, concurrency và runner minutes.
+- **Available quota phải trừ committed usage và pending reservations.** Concurrent requests cần atomic reservation.
+- **Capacity phải trừ system reserve, safety headroom và provider constraints.**
+- **Hard/soft limits, burst và exceptions** cần policy owner, purpose và expiry.
+- **Không tự động stop production chỉ vì budget vượt ngưỡng.** Hành động phải xét SLO, incident, business impact và authority.
+- **Reconciliation giữa billing, inventory, reservations, team directory và alerts** giữ dữ liệu đáng tin cậy.
+- **IDP là sản phẩm nội bộ:** budget, alert và quota cần xuất hiện ngay trong catalog và self-service workflow để developer hiểu giới hạn trước khi tạo tài nguyên.
+
+**Câu hỏi tự ôn tập:** Một team có budget tháng, nhiều services, shared Kubernetes/GPU pools, preview quotas và các reservations đang chờ; forecast dự báo vượt budget, alert gửi trùng, owner vừa chuyển team và một exception hết hạn. Hãy thiết kế **budget hierarchy, forecast model, threshold/routing/dedup, multi-dimensional quota, atomic reservations, capacity headroom, exception/reallocation approval, reconciliation và dashboard**. Làm thế nào để bảo vệ ngân sách và shared capacity mà vẫn giữ được self-service và không gây downtime ngoài ý muốn?

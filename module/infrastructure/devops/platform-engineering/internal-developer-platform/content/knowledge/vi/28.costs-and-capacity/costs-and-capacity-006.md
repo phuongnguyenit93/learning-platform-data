@@ -1,603 +1,1027 @@
 # Cung cấp dữ liệu phân bổ chi phí và giải thích phương pháp tính
 
-Internal Developer Platform (IDP) giúp các nhóm tự tạo service, cấp database, queue, workspace, cluster namespace và triển khai ứng dụng. Mỗi thao tác tạo ra mức tiêu thụ tài nguyên và chi phí ở một hoặc nhiều hệ thống: cloud provider, Kubernetes, database platform, artifact registry, observability, network, license và dịch vụ dùng chung. Nếu chỉ hiển thị tổng hóa đơn theo cloud account, developer khó biết service nào tạo ra chi phí, khoản nào được chia sẻ, vì sao số tiền được phân bổ và ai chịu trách nhiệm tối ưu.
+Một service owner mở dashboard và thấy orders-api được phân bổ 2.430 USD trong tháng. Con số tổng có vẻ hợp lý, nhưng owner cần trả lời nhiều câu hỏi trước khi chấp nhận: khoản nào đến từ database riêng, khoản nào là shared Kubernetes, tại sao observability tăng 18%, driver nào được dùng để chia network gateway, dữ liệu usage lấy từ ngày nào và rule có thay đổi giữa tháng không? Finance cần tái tạo con số khi đóng kỳ; platform team cần tìm lỗi mapping; application team muốn phản hồi khi driver không phản ánh mức tiêu thụ thực tế.
 
-Phân bổ chi phí (cost allocation) là quá trình kết nối dữ liệu billing và usage với service, team, project, environment hoặc cost center theo một phương pháp có thể giải thích và đối soát. Dữ liệu phân bổ tốt cho phép tổ chức thực hiện showback để cung cấp minh bạch mức tiêu thụ, hoặc chargeback để chuyển chi phí theo quy tắc tài chính đã được phê duyệt. Dù dùng mô hình nào, kết quả cần truy ngược được về nguồn billing, resource, usage, owner và phiên bản chính sách phân bổ.
+Một con số tổng không đủ để giải thích chi phí. IDP cần cung cấp **dữ liệu phân bổ có lineage và phép tính có thể kiểm tra**, từ billing source và usage observations đến cost pool, allocation rule, consumer share và kết quả cuối cùng.
 
-Bài viết trình bày kiến trúc dữ liệu chi phí trong IDP, các chiều phân bổ, cách xử lý chi phí trực tiếp và dùng chung, lựa chọn allocation driver, tính toán showback/chargeback, xử lý discount/credit/commitment, đối soát tổng tiền, đo unit economics và giải thích từng khoản phí. Ví dụ xuyên suốt sử dụng nhóm `payments-platform` vận hành `ledger-api` cùng các tài nguyên dùng chung như Kubernetes cluster, network egress và observability platform.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) được thiết kế như **một sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các golden paths. Service catalog, templates, self-service APIs, guardrails, vận hành nền tảng và đo trải nghiệm developer cần kết nối với FinOps để người dùng hiểu chi phí của service/environment, còn finance và platform có thể tái lập và đối soát kết quả.
 
-## Cost allocation phục vụ quyết định nào?
+Nguyên tắc cốt lõi:
 
-Cost allocation trả lời ba câu hỏi:
+> **Mỗi khoản được phân bổ phải giải thích được nguồn chi phí, phạm vi, consumer, driver, mẫu số, rule version, khoảng thời gian và phép tính. Kết quả phải bảo toàn source cost, lưu dấu vết và có thể tái tạo khi dữ liệu hoặc rule được điều chỉnh.**
 
-- **Ai tiêu thụ?** Service, team, project, environment hoặc business unit nào sử dụng tài nguyên?
-- **Tiêu thụ bao nhiêu?** Lượng compute, storage, request, data transfer, license seat hoặc capacity đã sử dụng trong kỳ?
-- **Vì sao được tính khoản tiền này?** Giá niêm yết, discount, commitment, shared-cost driver và policy nào tạo ra số tiền cuối cùng?
+## 1. Vì sao cần dữ liệu phân bổ có thể giải thích?
 
-IDP nên cung cấp dữ liệu chi phí ở nơi developer ra quyết định: service catalog, project overview, resource detail, deployment workflow hoặc cost dashboard. Người dùng có thể nhìn thấy xu hướng và driver mà không cần tải toàn bộ hóa đơn thô hoặc tự kết hợp nhiều nguồn dữ liệu.
+Cost attribution trả lời khoản chi phí thuộc service/team nào. Cost allocation chia một cost pool cho nhiều consumers theo một quy tắc. Khi hiển thị kết quả, người dùng cần biết không chỉ số tiền mà cả cách số tiền được tạo ra.
 
-### Showback và chargeback
+Nếu dashboard chỉ đưa ra tổng:
 
-| Mô hình | Mục đích | Cách sử dụng | Yêu cầu quản trị |
-| --- | --- | --- | --- |
-| Showback | Hiển thị chi phí để tăng nhận thức và hỗ trợ tối ưu | Team xem mức tiêu thụ được quy về service/project của mình | Định nghĩa rõ phương pháp, độ chính xác và trạng thái dữ liệu |
-| Chargeback | Ghi nhận hoặc chuyển chi phí cho đơn vị chịu ngân sách | Finance phân bổ khoản chi theo cost center hoặc business unit | Chính sách được phê duyệt, kỳ chốt, quy tắc làm tròn và quy trình tranh chấp |
-| Hybrid | Kết hợp hiển thị usage chi tiết với chargeback ở cấp tổng hợp | Developer xem chi tiết; Finance chốt theo cost center | Phân biệt số ước tính, số đã đối soát và số tài chính chính thức |
+- Service owner không biết yếu tố nào làm cost tăng.
+- Finance không thể xác minh cách chia shared services.
+- Platform team không phát hiện được driver bị thiếu hoặc sai.
+- Team khó khiếu nại một khoản phân bổ không hợp lý.
+- Báo cáo lịch sử không thể tái tạo sau khi rule thay đổi.
+- Một khoản có thể bị tính hai lần hoặc bị bỏ sót mà không ai nhận ra.
 
-Showback không nhất thiết phải chính xác đến từng đồng như sổ cái tài chính, nhưng phải công khai sai số, độ trễ và cách tính. Chargeback cần quy trình kiểm soát chặt hơn vì kết quả có thể ảnh hưởng ngân sách, báo cáo tài chính nội bộ hoặc quyết định kinh doanh.
+Một allocation data product tốt cần hỗ trợ:
 
-### Không đồng nhất usage với cost
+1. Drill down từ service total tới từng cost entry.
+2. Truy nguyên cost entry về billing line item hoặc source pool.
+3. Xem usage driver và denominator dùng trong phép tính.
+4. Xem rule ID/version và khoảng thời gian hiệu lực.
+5. Kiểm tra consumer set và tỷ lệ phân bổ.
+6. Giải thích rounding, credits, adjustments và phần dư.
+7. Tái lập kết quả của một allocation run đã đóng.
+8. So sánh kết quả trước và sau khi rule/data được sửa.
 
-Usage là lượng tài nguyên tiêu thụ, ví dụ 120 vCPU-hour, 800 GB-month hoặc 2 TB data transfer. Cost là giá trị tiền tệ được tính từ usage, pricing dimension, discount, commitment và các điều chỉnh khác. Hai service dùng cùng lượng CPU có thể có cost khác nhau do region, instance family, discount hoặc license tier.
+## 2. Phân biệt source cost, attribution và allocation result
 
-IDP nên lưu cả usage quantity và monetary amount. Nếu chỉ lưu cost, người dùng khó biết tăng giá do tiêu thụ nhiều hơn hay do thay đổi đơn giá. Nếu chỉ lưu usage, Finance không thể đối chiếu với billing.
+Các lớp dữ liệu không nên bị gộp thành một record không rõ nguồn gốc:
 
-## Kiến trúc dữ liệu phân bổ chi phí
-
-Một pipeline cost allocation điển hình gồm dữ liệu billing/usage, chuẩn hóa, ánh xạ resource, áp dụng policy, phân bổ shared cost, đối soát và xuất read model cho IDP.
-
-```mermaid
-flowchart LR
-    BILL[Cloud/provider billing exports] --> ING[Ingestion and validation]
-    USAGE[Metering and utilization] --> ING
-    CAT[Service catalog and ownership] --> MAP[Resource and owner mapping]
-    INV[Cloud/Kubernetes inventory] --> MAP
-    ING --> NORM[Normalize SKU, currency, period]
-    NORM --> MAP
-    MAP --> ALLOC[Allocation engine]
-    POLICY[Versioned allocation policies] --> ALLOC
-    ALLOC --> REC[Reconciliation and cost ledger]
-    REC --> API[Cost allocation API]
-    API --> PORTAL[Service catalog / team dashboard]
-    REC --> FIN[FinOps and finance export]
-    REC --> AUDIT[Lineage, audit and allocation explanations]
-```
-
-### Các lớp dữ liệu
-
-| Lớp | Nội dung | Kiểm soát cần có |
+| Lớp | Ý nghĩa | Ví dụ |
 | --- | --- | --- |
-| Source billing | Invoice line, usage record, SKU, region, rate, discount, tax/credit theo provider | Source reference, ingestion timestamp, completeness |
-| Usage/metering | CPU, memory, storage, request, bytes, seat, capacity-hour | Unit, sampling interval, aggregation semantics |
-| Resource inventory | Resource ID, account, cluster, namespace, labels, lifecycle | Stable identity, owner mapping, orphan detection |
-| Catalog metadata | Service ID, owner team, project, environment, cost center | Field authority, effective date, change history |
-| Normalized cost | Currency, normalized SKU, quantity, rate, gross/net amount | Pricing semantics, conversion rate, sign convention |
-| Allocation result | Direct/shared/unallocated amount, driver, recipient, policy version | Reproducible calculation and no double count |
-| Cost ledger/read model | Daily/monthly amount by dimension and source | Reconciliation, immutable close snapshot where needed |
-| Explanation/lineage | Source line, resource, driver, formula, adjustment | Traceability and access control |
+| **Source cost** | Khoản chi phí do provider/finance ghi nhận. | Billing line item 1.200 USD cho shared cache. |
+| **Normalized cost** | Source record đã chuẩn hóa currency, period, SKU và identity. | 1.200 USD net cost trong kỳ tháng 12. |
+| **Attributed cost** | Khoản được liên kết trực tiếp với resource/service/owner. | Dedicated DB thuộc orders-api. |
+| **Cost pool** | Nhóm source costs được xử lý chung. | Shared cache pool của commerce. |
+| **Driver observation** | Dữ liệu đo mức tiêu thụ hoặc capacity share. | Memory GB-hours theo service. |
+| **Allocation result** | Phần cost pool được gán cho consumer. | orders-api nhận 360 USD. |
+| **Adjustment** | Điều chỉnh có lý do và audit. | Credit hoặc correction từ provider. |
 
-Không nên ghi đè billing source khi chuẩn hóa. Giữ source record hoặc reference bất biến để có thể tính lại khi mapping/policy thay đổi. Allocation result là dữ liệu suy ra; cần biết phiên bản nguồn và policy đã dùng.
+Giữ các lớp riêng giúp biết số nào đến từ hóa đơn, số nào là kết quả tính toán và số nào là điều chỉnh nội bộ.
 
-### Grain và khóa dữ liệu
+## 3. Mô hình dữ liệu tổng thể
 
-Grain là mức chi tiết của một record. Nếu grain không rõ, các hệ thống có thể cộng trùng hoặc chia sai. Một normalized cost line có thể có grain:
+Một mô hình tham khảo:
 
-`provider + billing_account + invoice_period + source_line_id + resource_id + usage_dimension`.
+~~~mermaid
+flowchart TB
+    BILL["Billing line items"]
+    INV["Resource inventory"]
+    CAT["Service catalog / ownership"]
+    USAGE["Usage and capacity observations"]
+    FIN["Finance dimensions"]
+    NORM["Normalized cost records"]
+    POOL["Cost pools"]
+    RULE["Versioned allocation rules"]
+    RUN["Allocation run"]
+    ENTRY["Allocation entries and explanations"]
+    MART["Cost data product / API"]
+    UI["Service, team and finance views"]
+    BILL --> NORM
+    INV --> NORM
+    CAT --> POOL
+    FIN --> NORM
+    USAGE --> RUN
+    NORM --> POOL
+    POOL --> RUN
+    RULE --> RUN
+    RUN --> ENTRY --> MART --> UI
+~~~
 
-Một allocation line có thể có grain:
+Các nguồn dữ liệu có authority khác nhau:
 
-`cost_line_id + allocation_policy_version + recipient_type + recipient_id`.
+- Billing provider/finance export là nguồn billed cost.
+- Provider inventory là nguồn resource identity/state.
+- Service catalog là nguồn service ownership.
+- Environment registry là nguồn environment/incarnation/lifecycle.
+- Telemetry hoặc metering là nguồn usage driver.
+- Finance system là nguồn cost center/legal entity.
+- Allocation governance là nguồn rule và approval.
 
-Các khóa cần ổn định và không phụ thuộc display name. Dùng `service_id`, `team_id`, `resource_id` hoặc provider resource ID; lưu alias khi resource được rename. Nếu chỉ nối theo tên hiển thị, rename hoặc trùng tên giữa môi trường có thể làm phân bổ sai.
+Không để dashboard tự tính lại bằng logic riêng. Nên có một allocation engine/data pipeline chuẩn, sau đó publish cùng kết quả cho portal, finance export và API.
 
-## Xác định các chiều phân bổ
+## 4. Các thực thể cần có
 
-Chiều phân bổ (allocation dimension) là thuộc tính dùng để nhóm, lọc và gán chi phí. Không phải mọi chiều đều có thể suy ra trực tiếp từ billing provider.
-
-| Chiều | Ý nghĩa | Ví dụ |
+| Thực thể | Định danh | Vai trò |
 | --- | --- | --- |
-| Organization/business unit | Đơn vị kinh doanh chịu trách nhiệm | Digital Payments |
-| Cost center | Mã ngân sách hoặc kế toán nội bộ | `CC-4201` |
-| Team/owner | Nhóm sở hữu hoặc vận hành | `payments-platform` |
-| Project/product | Nhóm sản phẩm hoặc initiative | `payments` |
-| Service | Đơn vị phần mềm tiêu thụ tài nguyên | `ledger-api` |
-| Environment | Môi trường triển khai | development, staging, production |
-| Resource | Tài nguyên cụ thể | database, namespace, load balancer |
-| Region/zone | Vị trí triển khai | region-a, zone-2 |
-| Capability/platform product | Năng lực nền tảng được dùng | managed PostgreSQL, CI runner |
-| Charge category | Nhóm khoản phí | compute, storage, network, license |
-| Allocation class | Cách gán chi phí | direct, shared, unallocated, adjustment |
-
-### Resource tagging và catalog mapping
-
-Tag/label giúp nối resource với project, service, environment và owner. IDP có thể áp dụng tag mặc định khi provision qua template hoặc self-service API. Tuy nhiên, tag do người dùng tự nhập có thể sai, bị bỏ trống hoặc bị thay đổi ngoài luồng.
-
-Một bộ metadata tối thiểu có thể gồm:
-
-```yaml
-metadata:
-  serviceId: ledger-api
-  projectId: payments
-  ownerTeam: payments-platform
-  costCenter: CC-4201
-  environment: production
-  managedBy: internal-developer-platform
-```
-
-Đây là ví dụ minh họa. Các trường phải được validate ở server-side và liên kết tới catalog identity có thẩm quyền. `ownerTeam` không nên là free text nếu nó được dùng cho chargeback. Resource shared cần có owner platform riêng và allocation policy tới consumer.
-
-### Effective date và lịch sử ownership
-
-Owner, cost center và service mapping có thể thay đổi giữa kỳ. Nếu team A sở hữu resource từ ngày 1 đến ngày 15 và team B tiếp nhận từ ngày 16, toàn bộ tháng không nên tự động gán cho owner mới. Mapping cần có `valid_from` và `valid_to` để tính theo thời gian hiệu lực.
-
-Khi không có lịch sử effective-dated, việc tính lại hóa đơn cũ có thể dùng nhầm owner hiện tại. Nên lưu snapshot mapping hoặc event lịch sử để có thể giải thích số liệu tại kỳ đã chốt.
-
-## Phân biệt direct cost, shared cost và unallocated cost
-
-Không phải mọi khoản phí đều gắn trực tiếp với một service. Phân loại đúng giúp tránh phân bổ tùy tiện và cho biết phần dữ liệu chưa đủ.
-
-### Direct cost
-
-Direct cost có thể gắn với một service hoặc consumer cụ thể bằng resource ID, tag, meter hoặc contract. Ví dụ:
-
-- database riêng của `ledger-api`;
-- object storage bucket chỉ phục vụ một service;
-- dedicated load balancer hoặc reserved IP;
-- CI runner pool riêng cho một team;
-- license seat được gán cho một người hoặc team;
-- log ingestion có label service đáng tin cậy.
-
-Direct cost thường được phân bổ 100% cho recipient đã xác định, sau khi áp dụng các điều chỉnh/discount theo policy. Nếu resource dùng cho nhiều service, không nên gọi là direct chỉ vì nó có tag của một team.
-
-### Shared cost
-
-Shared cost phục vụ nhiều consumer hoặc toàn nền tảng. Ví dụ:
-
-- Kubernetes control plane hoặc node pool dùng chung;
-- shared database cluster, cache, message broker;
-- network egress, NAT gateway, load balancer dùng chung;
-- observability ingestion, metrics storage và log indexing;
-- CI/CD control plane, artifact registry và runner fleet;
-- platform engineering support, license hoặc subscription dùng chung.
-
-Shared cost cần allocation driver có lý do. Driver tốt phản ánh quan hệ tiêu thụ hoặc lợi ích nhận được, không chỉ dễ tính.
-
-### Unallocated cost
-
-Unallocated cost là khoản chưa thể gán đáng tin cậy do thiếu tag, resource mapping, usage hoặc policy. Nên giữ thành một bucket có owner xử lý, tuổi tồn đọng và nguyên nhân. Không tự động chia đều mọi khoản chưa biết cho các team; cách đó che giấu chất lượng dữ liệu và có thể phạt sai consumer.
-
-Một số khoản có thể được finance chủ động giữ ở central cost center, ví dụ khoản đầu tư nền tảng hoặc chi phí nghiên cứu chưa có consumer. Cần phân biệt `unallocated` do thiếu dữ liệu với `centrally funded` do quyết định ngân sách.
-
-### Adjustment và non-usage charge
-
-Credit, tax, support fee, one-time setup, refund, commitment fee hoặc marketplace charge có thể không có usage quantity tương ứng. Chúng cần loại khoản phí riêng và allocation rule rõ. Không ép tất cả line item vào công thức cost-per-unit nếu không có driver hợp lý.
-
-## Chọn allocation driver cho shared cost
-
-Allocation driver là thước đo dùng để chia shared cost giữa các consumer. Chọn driver dựa trên quan hệ giữa chi phí và tiêu thụ, khả năng đo, độ công bằng, độ ổn định và chi phí vận hành của việc đo lường.
-
-### Các driver thường dùng
-
-| Driver | Phù hợp với | Ví dụ đo lường | Hạn chế |
-| --- | --- | --- | --- |
-| Metered consumption | Resource có usage meter đáng tin | CPU core-hour, GB-month, request count | Cần meter đủ chính xác và chống double count |
-| Peak usage | Capacity phải giữ để đáp ứng peak | Peak memory, max concurrent connection | Có thể phạt consumer có spike ngắn |
-| Reserved capacity | Capacity được dành riêng cho consumer | Reserved vCPU hoặc database capacity | Cần quản lý unused reservation |
-| Request/transaction volume | Shared service phục vụ request | API calls, messages, transactions | Request có cost khác nhau; cần weighted units nếu cần |
-| Data volume | Storage, backup, log hoặc network | GB stored, GB ingested, GB transferred | Retention và compression làm thay đổi chi phí |
-| Active seats/users | SaaS hoặc license theo user | Active seat-day hoặc named seat | Active usage khác license commitment |
-| Resource count | Tài nguyên có cost tương đối đồng đều | Số namespace, database instance | Không phù hợp nếu size/tier khác nhau |
-| Fixed percentage | Central/shared service chưa có meter tốt | 60/25/15 theo agreement | Dễ lỗi thời, cần review và rationale |
-| Equal split | Chi phí nhỏ, consumer hưởng lợi tương đương | Chia đều theo số team | Thường không phản ánh tiêu thụ thực tế |
-
-Ưu tiên driver có quan hệ nhân quả hoặc phản ánh capacity được dành riêng. Nếu phải dùng proxy như request count hoặc fixed percentage, hãy công bố đây là phương pháp ước tính và có lịch review.
-
-### Tiêu chí chọn driver
-
-Một driver nên được đánh giá theo:
-
-- **Causality:** driver có liên quan tới cost pool không?
-- **Measurability:** có đo được ổn định và truy vết nguồn không?
-- **Fairness:** consumer có trả theo mức tiêu thụ/lợi ích hợp lý không?
-- **Stability:** driver có ít bị dao động bất thường do noise không?
-- **Gaming resistance:** consumer có thể thao túng meter để giảm phần chi phí không?
-- **Operational cost:** chi phí thu thập và duy trì driver có xứng đáng không?
-- **Explainability:** team có thể hiểu vì sao driver quyết định số tiền không?
-
-Nếu hai driver đều hợp lý, có thể dùng weighted allocation nhưng phải tránh trộn các đơn vị không tương thích. Ví dụ chia 70% theo CPU-hour và 30% theo request count cần giải thích vì sao tỷ trọng đó đại diện cho cấu trúc cost pool.
-
-## Công thức phân bổ và ví dụ tính toán
-
-Với một shared cost pool có tổng chi phí `C`, consumer `i` có driver quantity `q_i`, tỷ lệ phân bổ có thể tính:
-
-`share_i = q_i / sum(q_all_consumers)`
-
-`allocated_cost_i = C * share_i`
-
-Tổng tỷ lệ cần bằng 1 (trước khi xử lý rounding). Tổng chi phí phân bổ phải bằng cost pool theo quy tắc đã công bố.
-
-### Ví dụ chia chi phí node pool theo CPU-hour
-
-Một node pool dùng chung có net cost 1.200 USD trong kỳ. Meter ghi nhận:
-
-| Consumer | CPU-hour | Tỷ lệ | Chi phí phân bổ |
-| --- | ---: | ---: | ---: |
-| `ledger-api` | 4.000 | 40% | 480 USD |
-| `payment-gateway` | 3.500 | 35% | 420 USD |
-| `risk-engine` | 2.500 | 25% | 300 USD |
-| **Tổng** | **10.000** | **100%** | **1.200 USD** |
-
-Tỷ lệ của `ledger-api` là `4.000 / 10.000 = 0,40`; phần chi phí là `1.200 * 0,40 = 480 USD`. Bảng cần giữ cả quantity, tỷ lệ, pool amount và kết quả để người dùng có thể tự kiểm tra phép tính.
-
-### Ví dụ chia shared observability theo GB ingest
-
-Chi phí ingest và indexing log của nền tảng là 600 USD. Usage của ba service lần lượt là 120 GB, 60 GB và 20 GB. Tổng 200 GB; tỷ lệ lần lượt 60%, 30% và 10%. Phần chi phí là 360 USD, 180 USD và 60 USD.
-
-Nếu log retention của service khác nhau đáng kể, GB ingest có thể chưa phản ánh đầy đủ storage/indexing cost. Có thể tách cost pool theo ingest, retention storage và query workload để dùng driver phù hợp hơn.
-
-### Fixed allocation và minimum charge
-
-Một shared service có thể có fixed base cost để duy trì capacity, cộng với variable cost theo usage. Có thể tách:
-
-- base cost chia theo reserved capacity hoặc số consumer được phục vụ;
-- variable cost chia theo metered consumption;
-- dedicated capacity gán trực tiếp cho consumer đã yêu cầu.
-
-Nếu áp dụng minimum charge, cần ghi rõ điều kiện và mục tiêu. Không nên cộng minimum charge sau phân bổ mà không cập nhật reconciliation total vì có thể tạo double count.
-
-### Rounding và currency
-
-Tính toán nên giữ precision đủ cao ở bước trung gian, chỉ làm tròn ở cấp báo cáo/kỳ theo policy. Nếu mỗi consumer được làm tròn độc lập, tổng có thể lệch một vài cent so với pool. Cần quy tắc residual assignment có thể giải thích, ví dụ phân bổ phần chênh cho dòng có fractional remainder lớn nhất hoặc giữ một rounding adjustment line.
-
-Không cộng USD và VND trực tiếp. Lưu currency gốc, currency báo cáo, tỷ giá, nguồn tỷ giá và ngày áp dụng. Với chargeback, Finance cần phê duyệt convention tỷ giá và thời điểm chuyển đổi.
-
-## Xử lý giá niêm yết, discount, credit và commitment
-
-Billing provider có thể cung cấp nhiều khái niệm cost: list/on-demand cost, unblended cost, blended cost, amortized cost, net cost hoặc effective cost. Các khái niệm này không thể thay thế nhau trong mọi báo cáo.
-
-### Chọn cost basis và công bố rõ
-
-| Cost basis | Ý nghĩa khái quát | Khi hữu ích |
-| --- | --- | --- |
-| List/on-demand cost | Giá niêm yết trước discount hoặc commitment | So sánh mức sử dụng với giá tham chiếu |
-| Unblended cost | Chi phí theo line item/usage với pricing được provider ghi nhận trước một số phân bổ blended | Phân tích invoice detail |
-| Blended cost | Giá trung bình theo account/commitment arrangement tùy provider | Báo cáo tổng hợp theo mô hình blended |
-| Amortized cost | Phân bổ upfront/recurring commitment theo thời gian sử dụng | Phân tích kinh tế của workload theo kỳ |
-| Net/effective cost | Chi phí sau các discount/credit được tính theo định nghĩa provider hoặc policy nội bộ | Showback/chargeback theo chi phí thực tế được chọn |
-
-Tên và semantics cụ thể phụ thuộc provider. Không nên đổi nhãn một cách tùy ý; hãy giữ field gốc và ghi rõ mapping sang normalized cost model.
-
-### Commitment và reserved capacity
-
-Savings plan, reserved instance hoặc committed-use discount có thể tạo khoản trả trước/recurring commitment. Có hai góc nhìn khác nhau:
-
-- chi phí cash/invoice trong kỳ;
-- chi phí kinh tế phân bổ cho consumer theo thời gian hoặc usage được hưởng lợi.
-
-Một báo cáo FinOps có thể hiển thị amortized cost để so sánh workload; báo cáo Finance có thể cần invoice amount. Cả hai cần cùng source reference và tên basis rõ ràng.
-
-Nếu commitment chưa được sử dụng hết, cần xác định phần unused commitment do central platform chịu hay phân bổ cho nhóm đã reserve capacity. Không tự động chia phần unused cho mọi consumer nếu họ không có quyền quyết định reservation.
-
-### Credit, refund và adjustment
-
-Credit có thể áp dụng cho một service, account hoặc toàn tổ chức. Cần ghi:
-
-- source line và credit type;
-- kỳ hiệu lực;
-- phạm vi áp dụng;
-- cost pool được giảm;
-- cách phân bổ lợi ích credit;
-- xử lý refund hoặc điều chỉnh hồi tố.
-
-Nếu credit áp dụng toàn account, có thể phân bổ theo tỷ trọng eligible spend hoặc giữ ở central cost center theo chính sách. Cách nào cũng phải công bố để các team không so sánh hai báo cáo có basis khác nhau.
-
-## Xây dựng cost ledger và đối soát tổng tiền
-
-Cost ledger là tập hợp record normalized và allocation result có lineage. Nó giúp truy vấn chi tiết theo service/team và đối soát với invoice/provider export.
-
-### Nguyên tắc bảo toàn tổng
-
-Với một cost pool trong kỳ:
-
-`source_total = direct_allocated + shared_allocated + unallocated + approved_adjustments`
-
-Đẳng thức này chỉ đúng khi các thành phần được định nghĩa không chồng lấn và cùng cost basis/currency/period. Nếu discount đã trừ trong source total thì không được trừ lần nữa ở adjustments. Nếu tax không thuộc phạm vi phân bổ, cần hiển thị ngoài tổng thay vì âm thầm bỏ qua.
-
-### Reconciliation theo từng lớp
-
-1. **Ingestion completeness:** số line item, period, account và source export đã nhận đủ chưa?
-2. **Normalization:** SKU, unit, currency và sign convention đã chuẩn hóa đúng chưa?
-3. **Resource mapping:** line item có resource ID hoặc mapping fallback hợp lệ không?
-4. **Allocation:** tổng tỷ lệ của mỗi pool có bằng 100% theo policy không?
-5. **Recipient mapping:** service/team/cost center còn active trong kỳ không?
-6. **Ledger balance:** tổng direct + shared + unallocated + adjustment có khớp source basis không?
-7. **Finance reconciliation:** kết quả có khớp invoice hoặc finance export trong tolerance đã thống nhất không?
-
-### Unallocated bucket cần có tuổi và owner
-
-Unallocated không nên chỉ là một số tổng. Mỗi khoản cần có reason code như `MISSING_TAG`, `UNKNOWN_RESOURCE`, `NO_OWNER_MAPPING`, `SHARED_DRIVER_MISSING`, `LATE_BILLING_LINE` hoặc `POLICY_GAP`. Có owner, created date, last reviewed date và remediation target.
-
-Một dashboard nên cho biết tỷ lệ unallocated theo account, provider, service class và tuổi tồn đọng. Nếu unallocated tăng đột ngột, có thể do resource mới không được gắn tag, inventory sync lỗi hoặc provider đổi schema billing.
-
-### Reprocessing và backfill
-
-Billing data có thể đến muộn hoặc bị điều chỉnh. Pipeline cần hỗ trợ reprocess một period khi có source correction, tag mapping hoặc allocation policy mới. Mỗi lần tính lại cần tạo allocation run/version mới, giữ kết quả trước và giải thích delta.
-
-Không sửa âm thầm số liệu kỳ đã chốt. Nếu chargeback đã được Finance đóng, thay đổi hồi tố cần adjustment entry hoặc quy trình reopen period có phê duyệt.
-
-## Giải thích từng khoản chi phí
-
-Một developer không chỉ cần biết service có chi phí 1.500 USD; họ cần biết số tiền đến từ đâu và cách tính. Explanation nên cho phép drill-down từ tổng hợp tới source line và policy.
-
-### Thành phần của một cost explanation
-
-Mỗi allocation line nên có:
-
-- amount và currency;
-- cost basis và billing period;
-- source provider/account/invoice line reference;
-- resource ID và service/team recipient;
-- direct/shared/unallocated/adjustment class;
-- usage quantity, unit và rate nếu có;
-- allocation driver và consumer quantity;
-- cost pool total và tỷ lệ phân bổ;
-- discount/credit/commitment treatment;
-- allocation policy ID/version;
-- mapping version và effective date;
-- thời điểm tính, run ID và reconciliation status.
-
-### Ví dụ explanation
-
-```text
-Service: ledger-api / production
-Period: 2026-11
-Cost basis: amortized net cost (USD)
-
-Direct database cost:                  $320.00
-Shared Kubernetes node pool:          $480.00
-  Pool total:                         $1,200.00
-  Driver: CPU-hour
-  ledger-api usage:                   4,000 / 10,000 CPU-hour
-  Allocation share:                   40%
-Shared observability ingestion:        $180.00
-  Pool total:                           $600.00
-  Driver: log ingest GB
-  ledger-api usage:                    60 / 200 GB
-  Allocation share:                   30%
-Unallocated:                            $12.00
-Total displayed allocation:           $992.00
-```
-
-Ví dụ số liệu minh họa. Explanation phải cho phép mở source reference, xem công thức và biết vì sao có 12 USD unallocated. Nếu amount là ước tính hoặc chưa đối soát, UI phải đánh dấu rõ.
-
-### Explainable allocation API
-
-Một API có thể cung cấp tổng hợp và drill-down:
-
-```http
-GET /v1/cost-allocations?serviceId=ledger-api&period=2026-11&basis=amortized-net
-```
-
-Response khái niệm:
-
-```json
+| Billing line item | Provider invoice/line item ID + revision | Giữ source cost. |
+| Normalized cost record | Cost record ID | Chuẩn hóa source fields. |
+| Resource | Provider + account + region + resource ID | Liên kết chi phí với hạ tầng. |
+| Consumer | Service/environment/team ID | Đối tượng nhận allocation. |
+| Cost pool | Pool ID + period | Nhóm chi phí cần phân bổ. |
+| Driver observation | Metric + consumer + interval + source | Lượng tiêu thụ hoặc capacity share. |
+| Allocation rule | Rule ID + version | Định nghĩa công thức và scope. |
+| Allocation run | Run ID + input snapshot | Một lần chạy tính toán có thể tái lập. |
+| Allocation entry | Run ID + pool + consumer | Số tiền được phân bổ. |
+| Adjustment | Adjustment ID + reason + approval | Điều chỉnh sau tính toán. |
+| Explanation record | Entry ID + lineage | Giải thích cách tính cho người dùng. |
+
+Mỗi entity cần stable IDs. Tên service, tên team hoặc tag có thể thay đổi; lịch sử mapping và effective dates cần được lưu để báo cáo kỳ trước không bị đổi ngoài ý muốn.
+
+## 5. Dữ liệu nguồn của một cost record
+
+Một normalized cost record có thể giữ:
+
+- Source provider, account/subscription/project và invoice ID.
+- Billing line item ID, revision và ingestion batch.
+- Provider resource ID/type, SKU và usage type.
+- Region/zone và service scope.
+- Usage start/end, billing period và ingestion timestamp.
+- Quantity, unit, unit rate và source amount.
+- Currency, discount, credit, tax và net amount.
+- Cost basis và financial treatment.
+- Resource/service/environment/team/cost center mappings.
+- Mapping status, confidence và provenance.
+
+Không được xóa source identifiers sau khi enrich. Nếu một service owner hỏi về một khoản, hệ thống phải truy ngược tới record nguồn và revision cụ thể.
+
+### Ví dụ normalized record
+
+~~~json
 {
-  "serviceId": "ledger-api",
-  "period": "2026-11",
-  "currency": "USD",
-  "costBasis": "amortized-net",
-  "allocationRunId": "alloc-2026-11-r3",
-  "reconciliationStatus": "RECONCILED",
-  "totals": {
-    "direct": 320.00,
-    "shared": 660.00,
-    "unallocated": 12.00,
-    "adjustments": 0.00,
-    "total": 992.00
+  "costRecordId": "cost-2026-12-0042",
+  "source": {
+    "provider": "cloud-provider",
+    "invoiceId": "inv-2026-12",
+    "lineItemId": "line-8831",
+    "revision": 2
   },
-  "explanationsUrl": "/v1/cost-allocations/alloc-2026-11-r3/lines?serviceId=ledger-api"
+  "resource": {
+    "providerResourceId": "cache-pool-01",
+    "resourceType": "managed-cache",
+    "region": "region-a"
+  },
+  "period": {
+    "usageStart": "2026-12-01T00:00:00Z",
+    "usageEnd": "2027-01-01T00:00:00Z",
+    "billingPeriod": "2026-12"
+  },
+  "quantity": 720,
+  "unit": "instance-hours",
+  "currency": "USD",
+  "costBasis": "net-amortized",
+  "amount": 1200.00,
+  "mappingStatus": "verified-shared"
 }
-```
+~~~
 
-API cần có authorization theo service/team/cost center; source invoice detail có thể nhạy cảm và chỉ dành cho Finance/FinOps. Không trả toàn bộ account billing data cho mọi developer chỉ vì họ có quyền xem service cost.
+Đây là record minh họa. Thực tế có thể cần nhiều amounts song song như gross, net, amortized và tax; field amount phải đi cùng cost basis rõ ràng.
 
-## Unit economics và dữ liệu capacity
+## 6. Chuẩn hóa trước khi tính
 
-Cost allocation có giá trị hơn khi kết nối chi phí với sản lượng hoặc capability mà service cung cấp. Unit economics giúp so sánh cost theo đơn vị business/technical có ý nghĩa.
+Billing exports từ nhiều providers thường khác nhau về:
 
-Ví dụ:
+- Timestamp/timezone và billing period.
+- Currency và precision.
+- Resource ID format.
+- SKU và usage type.
+- Discounts, credits và refunds.
+- Upfront/recurring commitment charges.
+- Tax, support và account-level fees.
+- Corrections đến muộn.
 
-- cost per successful transaction;
-- cost per active user;
-- cost per API request;
-- cost per GB-month stored;
-- cost per build minute;
-- cost per developer workspace-day;
-- cost per message processed.
+Pipeline nên chuẩn hóa:
 
-Không nên chọn mẫu số chỉ vì dễ lấy. `Cost per request` cần xác định request thành công hay tất cả request, có loại trừ health check không và lấy traffic từ nguồn nào. `Cost per transaction` cần thống nhất định nghĩa transaction nghiệp vụ, retry và duplicate.
+1. Parse source fields và giữ nguyên raw reference.
+2. Normalize IDs, units, timestamps và currency.
+3. Deduplicate theo provider identifiers/revisions.
+4. Xử lý corrections, refunds và credits.
+5. Enrich resource/service/team mappings.
+6. Gắn cost basis và inclusion policy.
+7. Đưa records lỗi vào quarantine/reconciliation queue.
 
-### Công thức unit cost
+Không tự sửa source data để làm tổng khớp. Mọi transformation phải có version, logs và lineage.
 
-`unit_cost = allocated_cost_for_scope / eligible_units_in_same_period`
+## 7. Cost basis và currency phải hiển thị rõ
 
-Tử số và mẫu số phải cùng scope, period, currency và service boundary. Nếu cost tháng 11 được chia cho số transaction tháng 12, chỉ số sẽ sai. Nếu cost bao gồm shared platform nhưng transaction count chỉ đo một API endpoint, cần công bố phạm vi.
+Một allocation run cần cố định:
 
-### Gắn cost với capacity
+- Gross/unblended hay net billed cost.
+- Amortized hay cash/invoice view.
+- Discounts/credits đã được trừ chưa.
+- Tax/support fees được đưa vào hay loại ra.
+- Currency báo cáo.
+- FX source, rate và conversion date.
+- Billing period và timezone.
 
-Cost data có thể kết hợp CPU/memory utilization, peak concurrency, storage growth, queue backlog và quota để giải thích:
+Nếu một dashboard dùng net cost, một dashboard dùng amortized cost thì hai con số có thể khác nhau hợp lệ. UI cần ghi nhãn ngay cạnh tổng và trong export/API.
 
-- chi phí tăng vì usage tăng;
-- chi phí tăng vì đơn giá hoặc region thay đổi;
-- chi phí tăng vì capacity được reserve nhưng chưa dùng;
-- chi phí tăng do retry, log volume hoặc data retention;
-- cost per unit tăng dù traffic không đổi do efficiency giảm.
+### Ví dụ
 
-Capacity metric và billing metric không luôn cùng grain. CPU request trong Kubernetes không phải CPU usage thực tế; node-hour billing không bằng tổng CPU-hour của pod. Cần nêu cách chuyển từ resource meter sang allocation driver.
+| View | Amount | Cách hiểu |
+| --- | ---: | --- |
+| Gross usage | 1.500 USD | Giá usage trước discounts. |
+| Discounts/credits | -200 USD | Benefit được áp dụng. |
+| Net billed | 1.300 USD | Khoản net theo billing source. |
+| Amortized allocation basis | 1.250 USD | View phân bổ commitment theo kỳ. |
 
-## Chính sách phân bổ và governance
+Các số giả định. Không cộng gross, discount và net như ba khoản chi phí độc lập. Mỗi view là một cách biểu diễn financial treatment của cùng usage.
 
-Allocation policy là một phần của quản trị tài chính và platform product. Nó cần owner, version, effective date, approval, test và quy trình thay đổi.
+## 8. Attribution trước allocation
 
-### Nội dung của một policy
+Trước khi phân bổ, xác định phần nào có thể gắn trực tiếp:
 
-- cost pool và nguồn billing được áp dụng;
-- recipient eligibility và exclusion;
-- allocation dimension;
-- driver, unit và source meter;
-- cách xử lý missing data;
-- cách tính discount, credit, commitment và adjustment;
-- currency conversion và rounding;
-- effective period;
-- approval owner và review cadence;
-- reconciliation tolerance;
-- exception và dispute process.
+- Dedicated resource có provider ID và binding được xác minh: direct attribution.
+- Shared resource có nhiều consumers: đưa vào pool.
+- Account-level fee chưa có driver: unallocated/central pool.
+- Credit/tax/support: áp dụng finance policy riêng.
+- Resource mapping conflict: quarantine hoặc unresolved.
 
-### Ví dụ policy dạng YAML
+Không đưa một resource đã được gán direct vào shared pool lần nữa. Mỗi source cost record cần một accounting treatment trong một run.
 
-```yaml
-apiVersion: finops.platform.example/v1
-kind: AllocationPolicy
-metadata:
-  id: shared-kubernetes-node-pool
-  version: 3
-spec:
-  costPool:
-    category: kubernetes-node-compute
-    costBasis: amortized-net
-    currency: USD
-  recipients:
-    dimensions: [serviceId, environment, ownerTeam]
-    eligible: lifecycle == "active"
-  driver:
-    type: metered-consumption
-    metric: cpu_core_hours
-    source: cluster-usage-meter
-  missingDriver:
-    action: unallocated
-    reasonCode: MISSING_USAGE_METER
-  rounding:
-    precision: 4
-    residual: largest-fractional-remainder
-  governance:
-    owner: team:platform-finops
-    effectiveFrom: "2026-11-01"
-```
+## 9. Cost pool: phạm vi phải rõ
 
-Đây là schema minh họa, không phải chuẩn bắt buộc. Policy thực tế cần được validate và test với sample data trước khi áp dụng cho kỳ tính phí.
+Cost pool nên định nghĩa:
 
-### Version hóa policy
+- Pool ID và owner.
+- Provider/account/region/resource selector.
+- Resource classes và source records included.
+- Direct exclusions và shared scope.
+- Billing period/cost basis.
+- Consumer eligibility.
+- Driver requirement.
+- Fallback khi driver thiếu.
+- Effective dates và rule version.
 
-Khi driver thay đổi từ CPU-hour sang reserved capacity, kết quả phân bổ của các team có thể đổi đáng kể dù usage không đổi. Vì vậy:
+Ví dụ, shared Kubernetes node pool không nên gom cả control plane, load balancers, persistent volumes và egress nếu các khoản đó có cost drivers và ownership khác nhau. Có thể tạo các sub-pools để giải thích tốt hơn.
 
-- policy mới có version và effective date;
-- chạy shadow calculation để so sánh kết quả;
-- thông báo consumer và Finance;
-- giữ policy cũ để tái tạo kỳ đã tính;
-- ghi delta và lý do thay đổi;
-- không sửa lịch sử đã chốt mà không có adjustment process.
+## 10. Driver observation: dữ liệu giải thích mức tiêu thụ
 
-Policy có thể được backtest trên các kỳ trước để đánh giá fairness và biến động. Tuy nhiên, backtest không đồng nghĩa được tự động áp dụng hồi tố.
+Driver là metric dùng để xác định tỷ lệ phân bổ:
 
-### Dispute và correction
-
-Team cần có cách đặt câu hỏi hoặc khiếu nại khoản phân bổ. Một dispute tốt gắn với allocation line ID, period, resource, driver, policy version và bằng chứng. FinOps/Platform owner kiểm tra mapping hoặc meter; Finance quyết định adjustment nếu ảnh hưởng kỳ đã chốt.
-
-Không nên sửa số tiền thủ công trực tiếp trên dashboard. Correction cần adjustment record có actor, reason, approval, source reference và effective period.
-
-## Chất lượng dữ liệu, bảo mật và quyền truy cập
-
-Cost data có thể tiết lộ quy mô sản phẩm, hoạt động kinh doanh, mức sử dụng vendor và cấu trúc hạ tầng. Không phải mọi developer đều cần xem hóa đơn chi tiết hoặc chi phí của team khác.
-
-### Data quality checks
-
-- billing export có đủ account, period và line item;
-- resource ID map được về inventory hoặc có reason unallocated;
-- tag/label có giá trị hợp lệ và owner active;
-- usage quantity có unit và không âm bất thường;
-- currency và sign convention nhất quán;
-- allocation ratio không âm và tổng theo pool bằng 100%;
-- không có duplicate source line hoặc allocation line;
-- source total và ledger total nằm trong reconciliation tolerance;
-- mapping có hiệu lực đúng kỳ;
-- dữ liệu trễ được gắn provisional/stale status.
-
-### RBAC cho cost data
-
-| Vai trò | Quyền phù hợp |
+| Cost pool | Driver thường dùng |
 | --- | --- |
-| Developer | Xem cost và usage của service/project mình có quyền truy cập |
-| Service owner | Xem chi tiết allocation, resource và driver của service |
-| Team lead | Xem tổng hợp các service thuộc team và budget status |
-| Platform FinOps | Xem cross-team allocation, policy, mapping và reconciliation |
-| Finance | Xem invoice/source line, cost basis, adjustment và chargeback export |
-| Auditor | Read-only evidence, policy version, approval và history theo scope |
+| Kubernetes nodes | CPU/memory requests, usage hoặc weighted allocation |
+| Database | CPU/IO, storage GB-month, connections hoặc provisioned tier |
+| Object storage | GB-month, requests, retrieval hoặc replication |
+| Network egress | Bytes theo source/destination/service |
+| Logs | Ingested/indexed GB và retention |
+| Metrics | Active series, samples và retention |
+| CI runners | Weighted runner minutes |
+| Artifact registry | Stored GB, pulls và replication |
+| Shared gateway | Requests, bytes, connections hoặc throughput |
 
-Quyền xem cost không tự động cấp quyền xem secret, billing account credential hoặc thông tin thương mại nhạy cảm. Cần field-level/data-scope control và audit export.
+Driver observation cần ghi:
 
-## Ví dụ end-to-end: phân bổ chi phí cho ledger-api
+- Metric name và unit.
+- Consumer ID.
+- Start/end interval.
+- Value và aggregation method.
+- Source system/query reference.
+- Collection timestamp và freshness.
+- Missing-data status.
+- Quality/confidence.
 
-Trong kỳ tháng 11, `ledger-api` dùng database riêng, CPU trên Kubernetes node pool dùng chung và log ingestion của observability platform.
+Chỉ lưu một con số cuối cùng mà không có khoảng thời gian hoặc nguồn sẽ không đủ để giải thích allocation.
 
-1. **Ingestion:** pipeline nhận billing line từ cloud provider, Kubernetes usage meter và observability billing export.
-2. **Normalize:** SKU, unit, currency, period và cost basis được chuẩn hóa; source line ID được giữ lại.
-3. **Resource mapping:** database resource map trực tiếp tới `ledger-api`; node pool và observability được nhận diện là shared cost pool.
-4. **Ownership:** catalog xác nhận `payments-platform` là owner và `CC-4201` là cost center có hiệu lực trong kỳ.
-5. **Direct allocation:** database cost 320 USD được gán trực tiếp cho `ledger-api`.
-6. **Node pool allocation:** shared pool 1.200 USD được chia theo CPU-hour; `ledger-api` dùng 4.000 trên tổng 10.000 CPU-hour, nhận 480 USD.
-7. **Observability allocation:** shared pool 600 USD được chia theo GB ingest; service dùng 60 trên tổng 200 GB, nhận 180 USD.
-8. **Unallocated:** 12 USD chưa có resource mapping được giữ trong unallocated bucket với reason `UNKNOWN_RESOURCE`.
-9. **Reconciliation:** tổng các allocation line được đối chiếu với normalized billing basis và Finance export; mọi sai lệch nằm trong tolerance đã duyệt.
-10. **Publication:** IDP hiển thị tổng 992 USD, cost basis, period, policy version và link giải thích từng dòng.
-11. **Optimization:** service owner thấy observability ingest tăng 30% so với kỳ trước và drill-down tới log category gây tăng volume.
-12. **Correction:** nếu resource mapping được xác minh muộn, FinOps tạo allocation run mới hoặc adjustment theo quy trình, giữ kết quả cũ để audit.
+## 11. Denominator: mẫu số quyết định tỷ lệ
 
-Trong ví dụ này, 992 USD là tổng direct, shared và unallocated được hiển thị theo basis đã chọn. Khoản unallocated không được âm thầm chia cho `ledger-api`; người dùng có thể nhìn thấy lý do và trạng thái đối soát.
+Với proportional allocation:
 
-## Chỉ số đánh giá chất lượng cost allocation
+\[
+\text{Share}_i=\frac{\text{Driver}_i}{\sum_j\text{Driver}_j}
+\]
 
-| Nhóm | Chỉ số | Ý nghĩa |
+Mẫu số là tổng driver của toàn bộ consumers đủ điều kiện trong cùng pool, period và unit. Phải giải thích:
+
+- Consumer nào được đưa vào mẫu số?
+- Consumer nào bị loại và vì sao?
+- Có consumer không có usage nhưng vẫn giữ reserved capacity không?
+- Driver bị thiếu được xem là zero, unknown hay fallback?
+- Có minimum floor hoặc cap không?
+- Consumer mới/rời pool giữa kỳ được xử lý thế nào?
+
+Sai denominator có thể làm mọi consumer bị phân bổ sai dù từng driver value đúng.
+
+## 12. Ví dụ phân bổ theo usage
+
+Shared cache pool có 1.200 USD net amortized cost trong tháng. Driver là memory GB-hours:
+
+| Consumer | Memory GB-hours | Share |
+| --- | ---: | ---: |
+| orders-api | 300 | 30% |
+| catalog-api | 500 | 50% |
+| profile-api | 200 | 20% |
+| **Tổng** | **1.000** | **100%** |
+
+Công thức:
+
+\[
+\text{Allocated cost}_i
+=1{,}200\times\frac{\text{GB-hours}_i}{1{,}000}
+\]
+
+| Consumer | Phép tính | Allocation |
+| --- | --- | ---: |
+| orders-api | 1.200 × 300 / 1.000 | 360 USD |
+| catalog-api | 1.200 × 500 / 1.000 | 600 USD |
+| profile-api | 1.200 × 200 / 1.000 | 240 USD |
+| **Tổng** | | **1.200 USD** |
+
+Người dùng cần thấy metric, value, denominator, share và source pool amount. Nếu chỉ hiển thị 360 USD thì không thể kiểm tra phép tính.
+
+## 13. Fixed plus variable allocation
+
+Một số shared services có baseline cost và variable consumption:
+
+\[
+\text{Consumer allocation}_i
+=\text{Base allocation}_i
++\text{Variable allocation}_i
+\]
+
+Ví dụ gateway có baseline 300 USD chia đều cho ba services và variable cost 900 USD theo traffic share 50/30/20:
+
+| Consumer | Base | Variable | Total |
+| --- | ---: | ---: | ---: |
+| orders-api | 100 | 450 | 550 USD |
+| catalog-api | 100 | 270 | 370 USD |
+| profile-api | 100 | 180 | 280 USD |
+| **Tổng** | **300** | **900** | **1.200 USD** |
+
+Explanation phải tách hai phần vì base allocation và variable allocation dùng drivers khác nhau. Không ghi một tỷ lệ 45.8% chung mà không nói nó hình thành từ đâu.
+
+## 14. Multi-driver allocation
+
+Một pool có thể phụ thuộc nhiều dimensions. Ví dụ shared database có:
+
+- Compute/IO cost phân bổ theo CPU/IO usage.
+- Storage cost phân bổ theo GB-month.
+- Backup cost phân bổ theo protected data size.
+- Fixed cluster baseline chia theo reserved capacity.
+
+Có thể tạo sub-pools theo cost drivers, thường dễ giải thích hơn việc trộn mọi metric vào một score.
+
+Nếu bắt buộc dùng weighted composite:
+
+\[
+\text{Weight}_i
+=\alpha\cdot\text{CPU share}_i
++\beta\cdot\text{Memory share}_i
++\gamma\cdot\text{IO share}_i
+\]
+
+Trong đó các hệ số không âm và tổng bằng 1. Rule phải giải thích vì sao chọn weights, nguồn dữ liệu của từng dimension và cách xử lý missing metrics. Không dùng weights tùy ý chỉ để làm tổng chia đều theo mong muốn.
+
+## 15. Reserved capacity và actual usage
+
+Requests/allocations và actual usage phản ánh hai khía cạnh khác nhau:
+
+- Reserved capacity cho biết platform phải giữ năng lực cho consumer.
+- Actual usage cho biết consumer thực sự dùng bao nhiêu.
+- Idle capacity cho biết phần đã trả tiền nhưng chưa được tiêu thụ.
+
+Một mô hình hybrid có thể:
+
+\[
+\text{Allocation}_i
+=\text{Reserved share}_i\times\text{Base pool}
++\text{Actual usage share}_i\times\text{Variable pool}
+\]
+
+Dashboard nên hiển thị cả reserved và actual values. Nếu chỉ dùng actual usage, team có thể giữ capacity lớn nhưng không chịu phần cost của reservation; nếu chỉ dùng requests, team có thể bị tính cao dù usage thấp. Chọn phương pháp theo cost causation và capacity policy.
+
+## 16. Phân bổ theo thời gian và partial period
+
+Resource hoặc consumer có thể chỉ tồn tại một phần kỳ:
+
+- Environment tạo ngày 10 và hết hạn ngày 13.
+- Service chuyển owner giữa tháng.
+- Resource được migrate sang pool khác.
+- Driver telemetry mất một khoảng thời gian.
+- Allocation rule đổi effective date.
+
+Phải xác định time grain:
+
+- Hourly/daily usage aggregation.
+- Billing line item interval.
+- Calendar month hoặc fiscal period.
+- Effective date của ownership và rule.
+
+Nếu chỉ có monthly total không có usage timestamps, không được giả vờ phân bổ chính xác theo ngày. Dùng phương pháp đã được finance duyệt, đánh dấu estimate và giải thích limitation.
+
+## 17. Rule version và effective dates
+
+Allocation rule cần có:
+
+- Rule ID/version.
+- Pool scope.
+- Driver và denominator definition.
+- Consumer eligibility.
+- Formula và weights.
+- Fallback/missing data behavior.
+- Rounding/remainder policy.
+- EffectiveFrom/effectiveTo.
+- Owner/approver và review date.
+
+Khi rule thay đổi, run mới sử dụng version mới theo effective date. Báo cáo lịch sử phải giữ version đã dùng; không âm thầm áp dụng rule mới cho kỳ đã đóng.
+
+### Ví dụ rule
+
+~~~yaml
+allocationRule:
+  id: shared-cache-memory
+  version: 3
+  poolId: cache-pool-commerce
+  driver:
+    metric: memory-gb-hours
+    source: workload-metering
+    aggregation: sum-over-billing-period
+  formula: proportional
+  denominator: eligible-consumer-driver-sum
+  fallback:
+    mode: unallocated
+    reason: missing-or-stale-driver
+  rounding:
+    precision: 2
+    remainder: largest-remainder
+  effectiveFrom: "2026-12-01T00:00:00Z"
+  ownerTeamId: team-platform
+~~~
+
+Đây là cấu hình minh họa. Rule engine phải validate schema và quyền phê duyệt; người dùng không được tự sửa rule khi xem dashboard.
+
+## 18. Missing driver và fallback
+
+Driver có thể bị thiếu do collector lỗi, consumer mới, account không gửi metrics hoặc provider không expose đủ dữ liệu.
+
+Fallback cần được định nghĩa trước:
+
+| Fallback | Khi dùng | Hạn chế |
 | --- | --- | --- |
-| Coverage | Tỷ lệ cost được gán service/team/cost center | Mức độ bao phủ mapping |
-| Unallocated | Amount và tỷ lệ unallocated theo tuổi | Khoản chưa giải thích và thời gian tồn đọng |
-| Reconciliation | Chênh lệch ledger với source/finance export | Độ chính xác và khả năng đối soát |
-| Freshness | Billing lag và last successful allocation run | Dữ liệu có đủ mới không |
-| Driver quality | Tỷ lệ shared cost dùng metered driver so với proxy/fixed split | Mức độ phản ánh tiêu thụ thực tế |
-| Explainability | Tỷ lệ allocation line có source, driver và policy version | Khả năng giải thích khoản phí |
-| Policy | Số exception, policy age và overdue review | Chất lượng governance |
-| Unit economics | Cost per transaction/request/build minute | Hiệu quả chi phí theo sản lượng |
-| Forecast | Actual vs budget/forecast variance | Khả năng dự báo |
-| Dispute | Số dispute, thời gian xử lý và correction rate | Mức độ tin cậy của consumer |
+| Unallocated | Không đủ bằng chứng để chia. | Tạo backlog cần xử lý. |
+| Equal split | Consumers tương đương và pool nhỏ. | Có thể không phản ánh usage. |
+| Reserved capacity | Có reliable reservation data. | Không đo actual consumption. |
+| Historical estimate | Có baseline phù hợp. | Là estimate, không phải measured fact. |
+| Central-funded | Finance policy giữ pool ở central owner. | App TCO có thể không fully loaded. |
 
-Không nên chỉ tối ưu tỷ lệ allocated bằng cách ép unallocated về 0. Một khoản được giữ đúng trong unallocated bucket có thể trung thực hơn một khoản được chia theo driver tùy tiện. Mục tiêu là giảm unallocated bằng cải thiện mapping và meter, đồng thời giữ phương pháp công bằng và giải thích được.
+Không tự động coi missing metric là zero. Zero phải là observation có bằng chứng; missing là trạng thái dữ liệu khác.
 
-## Những lỗi thiết kế thường gặp
+## 19. Unallocated remainder và bảo toàn tổng cost
 
-| Lỗi | Hệ quả | Cách cải thiện |
+Với mỗi pool:
+
+\[
+\text{Source pool cost}
+=\sum_i\text{Consumer allocations}_i
++\text{Unallocated remainder}
++\text{Explicitly retained amount}
+\]
+
+Nếu tất cả cost được phân bổ, remainder có thể bằng zero. Nếu driver thiếu, phần chưa chia phải được hiển thị là unallocated hoặc retained theo policy.
+
+Không ép phần dư về một service chỉ để dashboard khớp tổng. Mỗi khoản remainder cần reason code, owner và remediation plan.
+
+## 20. Rounding và precision
+
+Ví dụ 10 USD chia đều cho ba consumers:
+
+- Raw share mỗi bên là 3.333333...
+- Làm tròn hai chữ số có thể cho 3.33 + 3.33 + 3.33 = 9.99 USD.
+- Phần 0.01 USD phải được xử lý theo policy.
+
+Một phương pháp là largest remainder: tính precision cao, làm tròn xuống, sau đó phân bổ các cent còn lại cho consumers có phần thập phân lớn nhất theo tie-breaker ổn định.
+
+Phải lưu:
+
+- Raw amount.
+- Display amount.
+- Currency minor unit/precision.
+- Rounding method.
+- Remainder amount và recipient/reason.
+
+Không để thứ tự records ngẫu nhiên quyết định ai nhận phần cent cuối cùng.
+
+## 21. Credits, discounts, taxes và adjustments
+
+Không phải line item nào cũng là positive usage:
+
+- Credits/refunds có thể là negative amounts.
+- Commitment benefits có thể giảm net cost.
+- Tax/support fees có thể không gắn với resource cụ thể.
+- Provider correction có thể sửa kỳ trước.
+- Internal adjustment có thể được finance phê duyệt.
+
+Mỗi loại cần financial treatment:
+
+1. Gắn trực tiếp với consumer nếu source có evidence.
+2. Phân bổ theo cùng base nếu finance policy cho phép.
+3. Giữ trong central/account pool.
+4. Hiển thị riêng nếu không thể chia công bằng.
+
+Không phân bổ tax/credit bằng cách dùng driver usage nếu finance policy yêu cầu treatment khác. Adjustment nội bộ cần reason, approver, effective period và reference tới source/run bị ảnh hưởng.
+
+## 22. Allocation run và snapshot đầu vào
+
+Một allocation run nên giữ:
+
+- Run ID và status.
+- Billing period/cost basis/currency.
+- Source batch IDs và revisions.
+- Inventory/catalog snapshot IDs.
+- Driver observation snapshot IDs.
+- Rule IDs/versions.
+- Engine version/configuration.
+- Run timestamp và effective time.
+- Reconciliation totals.
+- Warnings/errors/exclusions.
+
+Snapshot giúp tái tạo kết quả. Nếu chỉ lưu tổng cuối cùng, sau vài tháng có thể không biết lúc đó consumer set, usage và rule ra sao.
+
+### Idempotency
+
+Chạy lại cùng input snapshot, rule version và engine version phải cho cùng kết quả. Nếu kết quả thay đổi, cần chỉ rõ input hoặc engine component nào đã thay đổi.
+
+## 23. Allocation ledger: ghi nhận từng entry
+
+Một allocation ledger là danh sách entries bất biến theo run/revision:
+
+- Source cost record hoặc pool ID.
+- Consumer ID và scope.
+- Driver numerator/denominator.
+- Share/weight.
+- Raw allocated amount.
+- Rounded amount.
+- Rule ID/version.
+- Allocation run ID.
+- Mapping/confidence status.
+- Explanation reference.
+
+Nếu cần restate, tạo run/revision mới và liên kết với bản cũ. Không ghi đè lịch sử để người dùng có thể so sánh trước/sau.
+
+## 24. Explainability: một entry phải trả lời điều gì?
+
+Một explanation tốt trả lời:
+
+1. **What:** Bao nhiêu tiền được phân bổ?
+2. **From where:** Đến từ invoice, resource hoặc cost pool nào?
+3. **To whom:** Consumer/service/team nào nhận?
+4. **Why:** Vì sao consumer nằm trong pool?
+5. **How:** Driver, numerator, denominator và formula là gì?
+6. **When:** Period và effective dates nào được dùng?
+7. **Which rule:** Rule ID/version nào áp dụng?
+8. **How reliable:** Data freshness, confidence và warnings?
+9. **What changed:** Khác kỳ trước hoặc run trước ở đâu?
+10. **What can be challenged:** Owner nào xử lý dispute?
+
+Nếu một trường không có dữ liệu, ghi rõ unknown/not available và nguyên nhân. Không tạo explanation text suy đoán sau khi tính.
+
+## 25. Ví dụ explanation cho một allocation entry
+
+~~~text
+Consumer: orders-api
+Period: 2026-12
+Cost pool: cache-pool-commerce
+Source amount: 1,200.00 USD (net amortized)
+Driver: memory GB-hours
+Consumer driver: 300 GB-hours
+Eligible consumer total: 1,000 GB-hours
+Share: 300 / 1,000 = 30%
+Formula: pool amount x consumer share
+Calculation: 1,200.00 x 0.30 = 360.00 USD
+Rule: shared-cache-memory v3
+Allocation run: alloc-2026-12-r1
+Driver source: workload-metering snapshot usage-2027-01-02
+Mapping status: verified-shared
+Warnings: none
+~~~
+
+Người dùng có thể tự kiểm tra phép tính mà không cần đọc source code của allocation engine.
+
+## 26. Giải thích thay đổi giữa hai kỳ
+
+Cost tăng không nhất thiết do giá tăng. Có thể do:
+
+- Source pool amount tăng.
+- Consumer usage tăng.
+- Consumer set thay đổi.
+- Driver/denominator thay đổi.
+- Allocation rule version thay đổi.
+- Service ownership đổi.
+- Billing correction hoặc discount thay đổi.
+- Một phần trước đây unallocated nay được phân bổ.
+
+Một variance explanation nên tách:
+
+| Thành phần thay đổi | Ví dụ |
+| --- | --- |
+| Pool cost variance | Shared cache bill tăng 100 USD. |
+| Usage share variance | orders-api share tăng 5 điểm %. |
+| Consumer set variance | Một service mới tham gia pool. |
+| Rule variance | Rule chuyển từ equal split sang memory GB-hours. |
+| Adjustment variance | Credit kỳ trước được restate. |
+
+Không gộp mọi nguyên nhân thành câu "usage tăng". Cần chỉ ra dữ liệu hỗ trợ.
+
+## 27. Waterfall và variance decomposition
+
+Có thể giải thích allocation change bằng một chuỗi:
+
+1. Source pool amount ở kỳ trước.
+2. Thay đổi do pricing/usage source.
+3. Thay đổi do consumer set.
+4. Thay đổi do driver share.
+5. Thay đổi do rule/weights.
+6. Credits/adjustments.
+7. Kết quả kỳ hiện tại.
+
+Nếu các yếu tố tương tác, thứ tự decomposition có thể làm thay đổi attribution của variance. Cần cố định phương pháp (ví dụ sequential bridge hoặc Shapley-style decomposition) và công bố assumptions. Không trình bày một waterfall như phân tích nhân quả tuyệt đối nếu nó chỉ là cách phân rã kế toán.
+
+## 28. Data lineage và audit trail
+
+Lineage phải nối được:
+
+~~~mermaid
+flowchart TD
+    SRC["Provider invoice line item"]
+    NORM["Normalized cost record"]
+    RES["Provider resource / inventory"]
+    POOL["Cost pool membership"]
+    DRIVER["Driver observation"]
+    RULE["Rule version and approval"]
+    RUN["Allocation run snapshot"]
+    ENTRY["Consumer allocation entry"]
+    EXPL["Explanation and audit"]
+    SRC --> NORM --> POOL
+    RES --> POOL
+    DRIVER --> RUN
+    RULE --> RUN
+    POOL --> RUN --> ENTRY --> EXPL
+~~~
+
+Audit cần lưu:
+
+- Ai tạo/sửa/approve rule.
+- Ai thay đổi cost center/ownership mapping.
+- Source batch/revision được ingest.
+- Run nào đã được publish/closed.
+- Ai tạo adjustment hoặc restatement.
+- Ai xem/đưa dispute và cách xử lý.
+
+Không ghi secrets hoặc dữ liệu nhạy cảm vào explanation. Link tới source phải được access-control theo persona.
+
+## 29. API contract cho allocation data
+
+API nên tách summary, entries, rule metadata và explanations:
+
+- GET /costs/services/{serviceId}/summary
+- GET /cost-allocations/{entryId}
+- GET /cost-pools/{poolId}/rules
+- GET /allocation-runs/{runId}
+- GET /allocation-runs/{runId}/reconciliation
+- POST /allocation-disputes
+- GET /allocation-disputes/{disputeId}
+
+### Ví dụ allocation entry response
+
+~~~json
+{
+  "entryId": "entry-884",
+  "allocationRunId": "alloc-2026-12-r1",
+  "period": "2026-12",
+  "consumer": {
+    "serviceId": "orders-api",
+    "environmentId": null,
+    "ownerTeamId": "team-checkout"
+  },
+  "pool": {
+    "poolId": "cache-pool-commerce",
+    "sourceCost": 1200.00,
+    "currency": "USD",
+    "costBasis": "net-amortized"
+  },
+  "calculation": {
+    "driver": "memory-gb-hours",
+    "numerator": 300,
+    "denominator": 1000,
+    "share": 0.30,
+    "rawAmount": 360.00,
+    "roundedAmount": 360.00
+  },
+  "rule": {"id": "shared-cache-memory", "version": 3},
+  "mappingStatus": "verified-shared",
+  "explanationId": "explain-884"
+}
+~~~
+
+Response minh họa. API cần pagination, stable sorting, currency precision, access control và schema versioning.
+
+## 30. UI: từ tổng chi phí tới phép tính
+
+Một service cost page nên có các lớp:
+
+### Summary
+
+- Direct cost.
+- Shared allocations.
+- Central-funded/shared retained cost (nếu hiển thị).
+- Unallocated amount.
+- Total theo cost basis.
+
+### Breakdown
+
+- Theo resource/cost pool.
+- Theo environment.
+- Theo platform capability.
+- Theo usage driver.
+- Theo period và trend.
+
+### Explanation
+
+- Source amount.
+- Consumer set.
+- Driver value và denominator.
+- Share/formula.
+- Rule version.
+- Data freshness/confidence.
+
+### Actions
+
+- Xem source record nếu được phép.
+- Xem rule và policy.
+- Báo mapping/driver sai.
+- Tạo allocation dispute.
+- Xuất dữ liệu.
+
+Không bắt developer mở raw billing export để hiểu một con số; UI nên trình bày phép tính theo ngôn ngữ của service catalog.
+
+## 31. Export và data contract cho Finance
+
+Finance thường cần:
+
+- Cost center/legal entity.
+- Period, currency, cost basis.
+- Source invoice/line item.
+- Consumer/team/service.
+- Direct/shared/unallocated classification.
+- Allocation rule/version.
+- Amount và adjustment references.
+- Reconciliation status.
+
+Export cần stable column names, schema version, encoding, timezone và rounding rules. Một export đã đóng kỳ nên có checksum/run ID để xác định chính xác phiên bản dữ liệu đã gửi.
+
+## 32. Reconciliation và quality gates
+
+Allocation run cần các kiểm tra:
+
+1. Source totals khớp billing scope theo cost basis.
+2. Mỗi source record có đúng một accounting treatment.
+3. Direct records không xuất hiện lần nữa trong shared pools.
+4. Driver numerator và denominator dùng cùng unit/period.
+5. Consumer set khớp eligibility rule.
+6. Share weights có tổng đúng theo policy.
+7. Allocation + remainder + retained amount bằng pool source cost.
+8. Rounding không làm mất hoặc tạo tiền.
+9. Currency/FX và precision nhất quán.
+10. Rule effective date và owner mapping không bị overlap sai.
+11. Source revisions và late corrections được nhận diện.
+12. Unknown/conflict records có queue và owner.
+
+Nếu quality gate critical fail, không publish run như finalized. Có thể publish provisional view với warning nếu policy cho phép, nhưng phải phân biệt rõ.
+
+## 33. Freshness, late data và restatement
+
+Billing, usage và inventory có độ trễ khác nhau:
+
+- Billing export có thể đến sau usage vài giờ/ngày.
+- Provider có thể restate line items.
+- Telemetry có gaps hoặc late-arriving samples.
+- Service owner có thể thay đổi effective date hồi tố.
+- Allocation rule có thể được sửa sau khi phát hiện lỗi.
+
+Data product nên phân biệt:
+
+- Provisional.
+- Reconciled.
+- Finalized/closed.
+- Restated.
+
+Khi restate:
+
+1. Tạo run/revision mới.
+2. Ghi source/rule/driver changes.
+3. Tính delta theo consumer.
+4. Phát hành adjustment hoặc replacement export theo finance policy.
+5. Giữ run cũ và audit.
+
+Không cập nhật lịch sử một cách âm thầm.
+
+## 34. Dispute và correction workflow
+
+Service owner có thể khiếu nại:
+
+- Owner/team mapping sai.
+- Resource bị gán nhầm service.
+- Driver không phản ánh cost causation.
+- Consumer bị bỏ sót hoặc đưa nhầm vào denominator.
+- Rule version áp dụng sai thời gian.
+- Source line item/credit bị thiếu.
+
+Một dispute record nên có:
+
+- Entry/run ID.
+- Requester và consumer scope.
+- Reason code.
+- Evidence/links.
+- Amount in dispute.
+- Requested correction.
+- Reviewer/approver.
+- Resolution, effective period và audit.
+
+Nếu dispute làm thay đổi rule chung, không chỉ sửa một entry riêng lẻ. Cần review impact trên tất cả consumers trong pool và tạo restated run khi cần.
+
+## 35. Security và quyền truy cập
+
+Cost allocation data có thể tiết lộ:
+
+- Spend và growth của service/team.
+- Internal pricing và discount arrangements.
+- Business project names.
+- Resource topology và workload patterns.
+- Cost center/legal entity details.
+
+RBAC/ABAC nên phân biệt:
+
+- Developer: cost của request/environment/service được phép xem.
+- Service owner: entries và drivers của service.
+- Team lead: team budget/allocation.
+- Platform operator: shared pools và technical usage.
+- FinOps: cross-team allocations và rules.
+- Finance: invoice, cost center và finalized exports.
+- Auditor: read-only lineage và approvals theo scope.
+
+Backend phải xác thực scope. Không tin serviceId/teamId từ query string nếu actor không có quyền.
+
+## 36. Explainability cho shared resources và central funding
+
+Một khoản shared cost có thể không được charge xuống consumers:
+
+- Platform baseline được central-funded.
+- Unallocated remainder do thiếu driver.
+- Shared pool được giữ theo policy.
+- Security/compliance cost được finance giữ ở central cost center.
+
+Dashboard vẫn nên giải thích:
+
+- Pool source amount.
+- Consumers được phục vụ.
+- Allocation amount bằng zero hay không được phân bổ.
+- Lý do central-funded/retained/unallocated.
+- Ai là pool owner.
+- Policy và review date.
+
+Zero allocation không đồng nghĩa zero benefit hoặc zero cost. Cần phân biệt "không charge consumer" với "không phát sinh cost".
+
+## 37. Metrics đo chất lượng allocation data product
+
+| Nhóm | Metric | Ý nghĩa |
 | --- | --- | --- |
-| Chỉ hiển thị tổng hóa đơn theo account | Team không biết service nào tạo chi phí | Resource mapping và allocation dimensions |
-| Gán toàn bộ shared cost theo số team | Team nhỏ có thể trả quá nhiều, team lớn trả quá ít | Chọn driver phản ánh consumption hoặc benefit |
-| Ép mọi khoản unallocated chia đều | Che giấu dữ liệu thiếu và phân bổ sai | Giữ reason-coded unallocated bucket |
-| Dùng owner hiện tại cho toàn bộ lịch sử | Chi phí kỳ cũ bị gán sai team | Effective-dated mapping và history |
-| Trộn list, unblended và amortized cost | Báo cáo không thể so sánh | Công bố cost basis và giữ source field |
-| Trừ credit hai lần | Tổng phân bổ thấp hơn invoice | Versioned normalization và reconciliation |
-| Làm tròn từng line quá sớm | Tổng không khớp cost pool | Giữ precision, residual policy rõ |
-| Không tách usage và cost | Không giải thích được biến động giá/tiêu thụ | Lưu quantity, rate và amount |
-| Đổi allocation driver âm thầm | Budget team biến động không giải thích | Policy version, effective date và shadow run |
-| Không giữ source lineage | Không truy ngược được khoản phí | Source line ID, run ID và explanation |
-| Cho mọi developer xem raw invoice | Lộ dữ liệu thương mại của team khác | RBAC và data scope |
-| Sửa số liệu trực tiếp trên dashboard | Không có audit và khó tái tạo | Adjustment record có approval |
+| **Lineage coverage** | Tỷ lệ allocation entries có source references đầy đủ. | Khả năng truy nguyên. |
+| **Explanation coverage** | Tỷ lệ entries có driver/formula/rule explanation. | Khả năng giải thích. |
+| **Reconciliation variance** | Chênh lệch allocation outputs với source pool. | Tính toàn vẹn tổng. |
+| **Driver freshness** | Tuổi dữ liệu driver tại allocation time. | Độ mới của usage. |
+| **Mapping confidence** | Tỷ lệ verified/inferred/unknown. | Chất lượng ownership. |
+| **Unallocated share** | Phần cost chưa có consumer allocation. | Backlog governance. |
+| **Restatement rate** | Tỷ lệ runs phải điều chỉnh sau publish. | Độ ổn định dữ liệu. |
+| **Dispute rate** | Tỷ lệ entries bị khiếu nại. | Mức tin cậy của consumers. |
+| **Dispute resolution time** | Thời gian xử lý dispute. | Hiệu quả governance. |
+| **Reproducibility rate** | Tỷ lệ runs có thể tái lập từ snapshots. | Audit readiness. |
+| **API freshness/latency** | Độ trễ và độ mới của cost views. | Trải nghiệm tích hợp. |
+| **Consumer comprehension** | Tỷ lệ người dùng hiểu được allocation explanation. | DX và trust. |
 
-## Checklist triển khai dữ liệu phân bổ chi phí
+Không chỉ tối ưu reconciliation variance về zero nếu phải ép dữ liệu unknown vào consumers. Một run có unallocated remainder được giải thích trung thực tốt hơn một run khớp tổng bằng phép chia tùy tiện.
 
-Trước khi phát hành cost allocation trong IDP, platform/FinOps team nên xác nhận:
+## 38. Tình huống thực tế: service owner phản đối shared cost allocation
 
-- source billing, usage meter và resource inventory được xác định;
-- grain, stable IDs và source references được công bố;
-- service, team, project, environment và cost center mapping có owner;
-- ownership mapping có effective date và lịch sử;
-- direct, shared, unallocated và adjustment được phân loại riêng;
-- mỗi shared cost pool có allocation driver và rationale;
-- cost basis (list/unblended/blended/amortized/net) được đặt tên rõ;
-- discount, credit, commitment, tax, currency và rounding có quy tắc;
-- allocation policy có version, effective date, approver và review cadence;
-- unallocated bucket có reason code, owner và remediation target;
-- ledger total đối soát được với source và Finance trong tolerance;
-- reprocessing/backfill giữ lịch sử và ghi delta;
-- explanation drill-down tới source line, resource, driver và policy;
-- API/dashboard phân biệt provisional, reconciled và finalized data;
-- RBAC bảo vệ billing detail và cross-team data;
-- unit economics dùng numerator/denominator cùng scope và period;
-- dashboard theo dõi coverage, unallocated, freshness, reconciliation và dispute.
+Một công ty dùng shared Kubernetes, cache, database, ingress và observability. orders-api dashboard hiển thị 2.430 USD cho tháng 12, tăng 22% so với tháng trước. Owner phản hồi:
 
-Dữ liệu phân bổ chi phí có giá trị khi người dùng hiểu được nguồn, phép tính và trách nhiệm của từng khoản. Khi IDP kết nối billing với resource inventory và service catalog, dùng driver có lý do cho shared cost, giữ riêng unallocated, đối soát tổng và cung cấp lineage tới từng allocation line, developer có thể ra quyết định tối ưu dựa trên bằng chứng còn Finance có thể kiểm tra và tái tạo kết quả theo đúng policy đã áp dụng.
+- Dedicated database chỉ tăng 3%.
+- Shared cache allocation tăng 40%, nhưng cache telemetry bị mất 6 giờ.
+- Kubernetes allocation dùng CPU requests, trong khi service đã giảm requests giữa tháng.
+- Ingress pool chuyển rule từ request count sang bytes giữa kỳ.
+- Một service mới được thêm vào consumer set từ ngày 15.
+- Provider gửi credit 120 USD sau khi allocation run đầu tiên đã publish.
+- Một billing line item không có resource ID.
+- Finance cần close kỳ và yêu cầu export có thể audit.
+
+### Nhiệm vụ
+
+1. Drill down 2.430 USD theo direct/shared/central/unallocated.
+2. Truy nguồn từng cost record tới invoice/resource.
+3. Xác định cache driver gap và fallback policy.
+4. Xử lý CPU request change theo time-effective driver.
+5. Tính ingress allocation theo rule version và effective date.
+6. Xác định consumer set trước/sau ngày 15.
+7. Xử lý credit 120 USD và quyết định restatement.
+8. Đưa line item thiếu resource ID vào unallocated/review queue.
+9. Tạo explanation và dispute workflow cho orders-api.
+10. Đối soát export với billing source trước finance close.
+
+### Một hướng giải quyết tham khảo
+
+Tách 2.430 USD thành các allocation entries có source lineage. Cache usage thiếu 6 giờ phải được đánh dấu incomplete; áp dụng fallback đã duyệt hoặc giữ phần tương ứng unallocated, không coi missing telemetry là zero. Kubernetes driver cần time-sliced observations để phản ánh requests trước/sau thay đổi. Ingress pool phải tách hai rule windows: request-count rule tới ngày 14 và bytes rule từ ngày 15, với consumer set tương ứng. Credit 120 USD cần được xác định thuộc line item/pool nào và finance policy quyết định restate kỳ hay ghi adjustment kỳ hiện tại. Line item thiếu resource ID đi vào unallocated queue có owner. Export cuối kỳ giữ run ID, source revisions, rule versions, reconciliation totals và explanation links.
+
+## 39. Lộ trình triển khai allocation data product
+
+### Giai đoạn 1 — Chuẩn hóa dữ liệu nguồn
+
+- Stable source, resource, service, team và cost center IDs.
+- Normalize billing periods, currency, units và revisions.
+- Giữ raw references và provenance.
+- Phân biệt direct, shared, retained và unallocated.
+
+### Giai đoạn 2 — Cost pools và driver observations
+
+- Định nghĩa pool scope/owner/consumer eligibility.
+- Chọn driver theo cost causation.
+- Lưu numerator, denominator, interval và freshness.
+- Xác định fallback/missing-data policy.
+
+### Giai đoạn 3 — Allocation engine và ledger
+
+- Versioned rules/effective dates.
+- Snapshot input và reproducible allocation runs.
+- Rounding/remainder handling.
+- Immutable entries và adjustment lineage.
+
+### Giai đoạn 4 — Explanation API và user experience
+
+- Summary → pool → entry → source drilldown.
+- Hiển thị formula, driver, denominator và rule.
+- Finance export và audit.
+- Dispute/correction workflow.
+
+### Giai đoạn 5 — Quality và governance
+
+- Reconciliation gates.
+- Freshness, restatement và dispute metrics.
+- Rule approvals và periodic review.
+- Consumer comprehension và DX feedback.
+
+~~~mermaid
+flowchart LR
+    SOURCES["Billing + inventory + usage"]
+    NORMAL["Normalize and enrich"]
+    POOLS["Pools + consumer eligibility"]
+    RULES["Drivers + versioned rules"]
+    LEDGER["Reproducible runs + ledger"]
+    EXPLAIN["Explanation API and drilldown"]
+    RECON["Reconcile, dispute and audit"]
+    SOURCES --> NORMAL --> POOLS --> RULES --> LEDGER --> EXPLAIN --> RECON
+    RECON -. "correct mappings and rules" .-> NORMAL
+~~~
+
+## 40. Những sai lầm thường gặp
+
+| Anti-pattern | Hậu quả | Cách cải thiện |
+| --- | --- | --- |
+| **Chỉ lưu số tiền cuối cùng.** | Không thể giải thích hoặc tái lập. | Lưu source, driver, rule và run snapshots. |
+| **Không lưu denominator.** | Consumer không kiểm tra được share. | Hiển thị numerator, denominator và eligible set. |
+| **Dùng tag/name làm source identity.** | Mapping đổi khi rename hoặc tag drift. | Provider IDs và provenance. |
+| **Missing driver được xem là zero.** | Allocation sai và che giấu telemetry gaps. | Unknown/fallback rõ ràng. |
+| **Thay rule rồi ghi đè lịch sử.** | Finance không tái tạo được kỳ đóng. | Rule version và restated runs. |
+| **Không tách gross/net/amortized.** | So sánh và chargeback sai. | Cost basis trong mọi record/view. |
+| **Rounding không có policy.** | Tổng allocations lệch source cost. | Precision, largest remainder và audit. |
+| **Credits/tax chia theo usage tùy tiện.** | Sai financial treatment. | Finance-approved adjustment rules. |
+| **Consumer set không có thời gian hiệu lực.** | Team mới nhận nhầm cost lịch sử. | Effective-dated membership. |
+| **Dashboard tự tính mỗi kiểu.** | Portal và finance export không khớp. | Central allocation engine/data product. |
+| **Restatement ghi đè run cũ.** | Mất audit history. | Revision/adjustment ledger. |
+| **Không có dispute workflow.** | Khiếu nại qua chat/email không có trạng thái. | Entry-linked dispute records. |
+| **Khớp tổng bằng cách ép unallocated.** | Con số có vẻ đẹp nhưng không đáng tin. | Hiển thị remainder và remediation. |
+| **Explanation không có freshness.** | Dữ liệu cũ bị hiểu là hiện tại. | Source timestamps và quality status. |
+
+## 41. Checklist vận hành
+
+### Source và data model
+
+- [ ] Billing records giữ source IDs, revisions và raw lineage.
+- [ ] Resource/service/team/cost center dùng stable IDs.
+- [ ] Currency, cost basis, timezone, units và period được chuẩn hóa.
+- [ ] Direct/shared/retained/unallocated có accounting treatment rõ.
+- [ ] Driver observations có source, interval, unit và freshness.
+
+### Rules và calculation
+
+- [ ] Cost pool có owner, scope và consumer eligibility.
+- [ ] Rule có ID/version, formula, denominator và effective dates.
+- [ ] Missing data/fallback và zero observation được phân biệt.
+- [ ] Reserved capacity và actual usage có semantics rõ.
+- [ ] Rounding/remainder và credits/discount/tax có policy.
+- [ ] Tổng allocations + retained + unallocated khớp source pool.
+
+### Explainability và governance
+
+- [ ] Mỗi entry truy ngược được tới source, driver và rule.
+- [ ] Allocation run lưu input snapshots và engine version.
+- [ ] Restatement tạo revision mới, không ghi đè lịch sử.
+- [ ] API/exports có schema version và access control.
+- [ ] Dispute/correction có evidence, owner, approver và audit.
+- [ ] Metrics theo dõi lineage, explanation, reconciliation, freshness và DX.
+
+## 42. Ghi nhớ
+
+- **Một con số phân bổ chỉ đáng tin khi có thể giải thích nguồn, consumer và phép tính.**
+- **Source cost, normalized record, cost pool, driver observation và allocation entry là các lớp dữ liệu riêng.**
+- **Driver phải có numerator, denominator, unit, interval, source và freshness.** Denominator/consumer set quyết định tỷ lệ không kém numerator.
+- **Cost basis, currency, billing period và financial treatment** phải được cố định và hiển thị.
+- **Allocation rule cần ID/version, effective dates, formula, fallback, rounding và owner.**
+- **Missing telemetry không phải zero usage.** Unallocated remainder minh bạch tốt hơn phép chia tùy tiện.
+- **Allocation run cần input snapshots và engine version** để có thể tái lập.
+- **Ledger giữ từng entry và adjustment bất biến theo revision.** Không ghi đè lịch sử đã publish/close.
+- **Explanation cần trả lời what, from where, to whom, why, how, when và which rule.**
+- **Reconciliation bảo toàn source cost**, xử lý rounding, credits, taxes và restatements.
+- **Dispute phải gắn với entry/run và evidence**, có reviewer, resolution và audit.
+- **IDP là sản phẩm nội bộ:** allocation data product cần được tích hợp vào service catalog, portal, API và finance workflow để developer hiểu và tin vào chi phí.
+
+**Câu hỏi tự ôn tập:** Một shared cost pool được chia cho nhiều services theo usage; một driver bị thiếu dữ liệu vài giờ, consumer mới tham gia giữa tháng, allocation rule đổi effective date và provider gửi credit sau khi run đã publish. Hãy thiết kế **normalized cost model, driver observations, denominator/consumer eligibility, rule versioning, fallback, rounding, immutable allocation ledger, explanation API, restatement và dispute workflow**. Làm thế nào để owner tự tái lập phép tính, finance đối soát được source total và lịch sử không bị thay đổi âm thầm?

@@ -1,478 +1,553 @@
 # Xác định trách nhiệm cập nhật sau khi dự án đã được tạo từ template
 
-Project template giúp developer khởi tạo repository và dịch vụ mới từ một cấu trúc đã được chuẩn hóa. Template có thể tạo mã nguồn ban đầu, pipeline CI/CD, cấu hình runtime, kiểm tra bảo mật, tài liệu, metadata ownership và liên kết tới các năng lực của Internal Developer Platform (IDP). Tuy nhiên, khi dự án đã được tạo, công việc duy trì nó tiếp tục trong nhiều tháng hoặc nhiều năm. Dependency được nâng cấp, runtime thay đổi, policy được cập nhật, lỗ hổng mới xuất hiện và nhu cầu sản phẩm phát triển. Nếu không xác định ai chịu trách nhiệm cho từng phần sau thời điểm khởi tạo, repository dễ bị bỏ quên, template maintainer bị kéo vào hỗ trợ mọi ứng dụng hoặc application team không biết mình cần tiếp nhận những việc gì.
+## 1. Bài toán: tạo dịch vụ xong, ai giữ nó luôn đúng chuẩn?
 
-Vì vậy, một template tốt phải thiết kế cả quá trình bàn giao trách nhiệm. Template maintainer chịu trách nhiệm về chất lượng và vòng đời của template cùng cơ chế cập nhật do họ phát hành. Application team tiếp nhận quyền sở hữu mã nguồn và vận hành sản phẩm được tạo ra. Platform team duy trì các năng lực dùng chung như catalog, pipeline service, runtime và cơ chế self-service. Security hoặc control owner xác định và giám sát các yêu cầu bảo vệ thuộc phạm vi của họ. Các trách nhiệm có thể phối hợp, nhưng cần có owner rõ cho từng tài sản, quyết định và hành động cập nhật.
+Trong **Internal Developer Platform (IDP)**, project template giúp lập trình viên khởi tạo dịch vụ qua một lộ trình chuẩn: tạo repository, cấu trúc ứng dụng, pipeline, metadata service catalog, cấu hình triển khai và quan sát. Nhưng khi dịch vụ đã được tạo, template nguồn và mã nguồn ứng dụng **bắt đầu có vòng đời riêng**.
 
-Bài viết trình bày cách phân định trách nhiệm sau khi sinh dự án, thiết kế handoff, quản lý thay đổi từ template gốc, xử lý drift và vulnerability, tổ chức quy trình cập nhật, cùng ví dụ vận hành một repository được tạo từ template của IDP.
+Giả sử nhóm Checkout tạo `orders-api` bằng template `node-http-service@2.1.0`. Ba tháng sau, đội nền tảng phát hành `2.2.0` với pipeline an toàn hơn, dependency mới và hướng dẫn vận hành được cập nhật. Câu hỏi không đơn giản là “ai cập nhật template?”, mà là:
 
-## Vì sao cần xác định ownership sau khi tạo dự án?
+- Template mới có làm thay đổi repository `orders-api` đã tồn tại không?
+- Ai chịu trách nhiệm theo dõi các bản vá bảo mật và quyết định nâng cấp?
+- Đội nền tảng có quyền tự sửa hoặc deploy mã của đội Checkout không?
+- Ai xử lý khi reusable workflow hoặc dịch vụ cấp phát dùng chung bị lỗi?
+- Khi đội sở hữu không phản hồi một thay đổi bắt buộc, tổ chức dùng cơ chế nào để quản lý rủi ro?
+- Khi dịch vụ ngừng hoạt động hoặc đổi đội sở hữu, ai cập nhật catalog và dọn hạ tầng?
 
-Template chỉ tạo điểm bắt đầu. Nó không thể biết đầy đủ logic nghiệp vụ, mức độ quan trọng, dữ liệu thực tế, lịch phát hành hay quyết định kiến trúc mà application team sẽ đưa ra sau đó. Một repository được tạo thành công không có nghĩa là nó đã có owner vận hành, đã sẵn sàng production hoặc sẽ tự nhận mọi cập nhật từ template gốc.
+Một IDP vận hành như **sản phẩm nội bộ** phải trả lời rõ các câu hỏi đó trong **hợp đồng hỗ trợ và cập nhật sau khởi tạo**, không chỉ trong tài liệu hướng dẫn tạo repository.
 
-Nếu ownership không rõ, một số vấn đề thường xuất hiện:
+> Nguyên tắc xuyên suốt: **đội sản phẩm sở hữu hành vi và vòng đời dịch vụ của mình; đội nền tảng sở hữu các năng lực, hợp đồng và cơ chế vận hành dùng chung.** Những trách nhiệm giao thoa cần người chịu trách nhiệm cuối cùng, thời hạn và luồng chuyển giao cụ thể.
 
-- **Không ai cập nhật dependency:** project giữ thư viện hoặc base image dễ bị tổn thương vì team nghĩ template maintainer sẽ lo.
-- **Template maintainer bị gán trách nhiệm sai:** nhóm duy trì template nhận ticket cho lỗi nghiệp vụ hoặc cấu hình riêng của từng ứng dụng.
-- **Thay đổi upstream không đến được project:** template được sửa nhưng repository đã tạo vẫn dùng phiên bản cũ.
-- **Policy bị bỏ qua:** application team tùy biến pipeline và vô tình loại bỏ kiểm tra bắt buộc.
-- **Catalog mất độ tin cậy:** owner, support channel hoặc lifecycle của service không được cập nhật khi team thay đổi.
-- **Incident bị chậm xử lý:** không biết ai có quyền deploy, rollback, xoay secret hoặc liên hệ on-call.
-- **Chi phí tăng âm thầm:** project tiếp tục chạy resource hoặc license mà không có người chịu trách nhiệm.
+### Kết quả học tập
 
-Định nghĩa ownership ngay từ lúc tạo project giúp mọi người biết ai tiếp nhận repository, ai duy trì nền tảng sinh ra nó và ai chịu trách nhiệm khi một thành phần thay đổi. Đây cũng là điều kiện để self-service thực sự hoàn tất: người dùng nhận được một project có thể tiếp tục phát triển và vận hành, không chỉ một thư mục mã nguồn.
+Sau bài học, bạn có thể:
 
-## Phân biệt các loại ownership
+1. Phân biệt phần được sinh một lần với phần tiếp tục được quản lý tập trung.
+2. Lập bản đồ ownership cho mã nguồn, workflow, dependency, module hạ tầng, policy, catalog và tài liệu.
+3. Xác định cách đưa cập nhật template hoặc shared component đến các repository đã tạo.
+4. Thiết kế quy trình nâng cấp, review, rollout, kiểm thử, rollback và ngoại lệ.
+5. Giải quyết thay đổi owner, mất hỗ trợ, lỗ hổng khẩn cấp và việc ngừng hoạt động dịch vụ.
+6. Theo dõi mức độ cập nhật và chất lượng trải nghiệm developer bằng dữ liệu đo được.
 
-Không nên gộp mọi trách nhiệm vào một khái niệm “owner”. Một dự án được tạo từ template thường có nhiều tài sản và lớp quản lý khác nhau.
+## 2. Nhận diện chính xác đối tượng được cập nhật
 
-| Loại ownership | Phạm vi | Ví dụ owner |
-| --- | --- | --- |
-| Template ownership | Template source, schema đầu vào, generator, scaffold và release của template | Platform product team hoặc template maintainer |
-| Repository ownership | Mã nguồn, cấu hình riêng, pull request, review và release của ứng dụng | Application team |
-| Service ownership | Chất lượng, SLO, roadmap, incident và vòng đời service | Team chịu trách nhiệm sản phẩm |
-| Platform capability ownership | CI/CD service, catalog, runtime, cluster, secrets integration và API dùng chung | Platform team tương ứng |
-| Security/control ownership | Policy, tiêu chuẩn kiểm soát, threat model và yêu cầu compliance | Security hoặc control owner |
-| Resource ownership | Database, queue, bucket, namespace, cloud resource và ngân sách | Team được ghi nhận là resource owner; platform có thể vận hành control plane |
-| Documentation ownership | Hướng dẫn sử dụng template, runbook nền tảng và tài liệu ứng dụng | Chia theo nội dung và phạm vi hỗ trợ |
+Có nhiều hình thức “tạo từ template”, mỗi hình thức ảnh hưởng khác nhau đến việc cập nhật về sau.
 
-Một team có thể đảm nhiệm nhiều vai trò, nhưng mỗi loại trách nhiệm cần được ghi nhận riêng. Ví dụ, platform team có thể vận hành Kubernetes cluster nhưng application team vẫn chịu trách nhiệm về manifest, resource request, health check và hành vi của workload. Security team có thể định nghĩa policy, trong khi application team phải sửa code hoặc dependency để đáp ứng policy đó.
+| Loại nội dung | Cơ chế điển hình | Thay template nguồn có cập nhật bản đang dùng? | Trách nhiệm cơ bản |
+| --- | --- | --- | --- |
+| **Snapshot được sinh** | `src/`, `README.md`, `catalog-info.yaml` được render rồi commit | **Không** | Đội sở hữu repo duy trì; nền tảng cung cấp bản mẫu và công cụ nâng cấp |
+| **Dependency được pin** | SDK logging/telemetry, package bảo mật, Docker base image | **Không**, cho đến khi đổi ref/lockfile và build lại | Nhà cung cấp package phát hành; đội ứng dụng nâng và kiểm tra |
+| **Reusable CI workflow được pin** | CI gọi commit SHA hoặc version được duyệt | **Không**, nếu ref bất biến | Nền tảng duy trì workflow; đội ứng dụng nâng ref theo quy trình |
+| **Module hạ tầng có phiên bản** | Terraform module, Helm chart, GitOps bundle | **Không**, nếu phiên bản được khóa | Nền tảng duy trì module; owner tài nguyên đánh giá plan và apply |
+| **Dịch vụ runtime dùng chung** | Secret manager, service discovery, policy API | **Có thể ảnh hưởng ngay** khi backend trung tâm thay đổi | Nền tảng quản lý tương thích, SLO, canary và rollback |
+| **Chính sách thực thi tập trung** | IAM, quota, admission, repository ruleset | **Có thể áp dụng cho nhiều dịch vụ** theo phạm vi hiệu lực | Chủ chính sách định nghĩa; hệ thống thực thi và các owner phối hợp |
+| **Dữ liệu catalog đồng bộ từ repo** | Metadata entity/version/owner trong repository | **Theo nguồn dữ liệu được chỉ định** | Đội sở hữu metadata riêng; nền tảng quản lý schema và cơ chế đồng bộ |
 
-### Ranh giới giữa template maintainer và application team
+Phải phân biệt **thay đổi nguồn cung cấp** với **thay đổi bản đang chạy**. Một bản SDK mới được phát hành không tự thay image đã triển khai. Trong khi đó, thay đổi hành vi của API quản lý secret có thể ảnh hưởng những dịch vụ đang gọi API ngay lập tức. Chính sách cập nhật cần bắt đầu từ cơ chế phụ thuộc thực tế, thay vì dựa vào từ “template”.
 
-Template maintainer chịu trách nhiệm giữ template có thể tạo ra project hợp lệ và đáp ứng phạm vi hỗ trợ đã công bố. Họ thường quản lý:
+### Ví dụ vòng đời sau khởi tạo
 
-- source của template, generator và schema tham số;
-- cấu trúc repository ban đầu và các file được đánh dấu do template quản lý;
-- phiên bản dependency hoặc action được đóng gói sẵn trong template;
-- cấu hình pipeline mẫu và integration với platform API;
-- tài liệu khởi tạo, hướng dẫn nâng cấp và compatibility matrix;
-- kiểm thử template, release note, deprecation và hỗ trợ migration;
-- thông báo về thay đổi nền tảng ảnh hưởng tới các project đã tạo.
+~~~mermaid
+flowchart LR
+    A[Template node-http-service v2.1] -->|Scaffold một lần| B[Repo orders-api]
+    B -->|Owner bảo trì| C[Mã nguồn, test, docs]
+    B -->|Pin version| D[Reusable CI / SDK / IaC]
+    D -->|PR nâng cấp| B
+    B -->|Gọi runtime| E[Platform API / secret manager]
+    F[Template v2.2] -->|Dùng khi tạo mới| G[Repo mới]
+    F -.->|Đề xuất migration| B
+~~~
 
-Application team chịu trách nhiệm về project sau khi tiếp nhận, bao gồm:
+Đường nét đứt biểu thị **đề xuất nâng cấp có điều kiện**. Không có cơ chế tự nhiên nào để một skeleton đã render thành repository nhận mọi sửa đổi tương lai của template nguồn.
 
-- mã nguồn và logic nghiệp vụ được phát triển trong repository;
-- dependency được thêm hoặc thay đổi riêng sau khi khởi tạo;
-- cấu hình ứng dụng, biến môi trường và integration riêng;
-- test, review, build, release và deploy của service;
-- SLO, dashboard, alert, runbook và phản ứng incident theo support model;
-- vulnerability remediation trong code và dependency thuộc phạm vi ứng dụng;
-- metadata owner, tài liệu và lifecycle của service;
-- chi phí, quota và resource được team sử dụng.
+## 3. Thiết kế hợp đồng sở hữu từ thời điểm tạo dịch vụ
 
-Ranh giới cụ thể cần được công bố. Nếu template tạo một file pipeline do platform team quản lý và cập nhật tự động, file đó có thể có ownership riêng. Nếu application team sao chép file và tùy biến, trách nhiệm thay đổi có thể chuyển sang team ứng dụng. Không nên giả định rằng mọi file được sinh ra đều sẽ tiếp tục được đồng bộ với template gốc.
+**Handoff** không nên chỉ là trả về một URL Git. IDP cần chuyển giao sản phẩm có trạng thái rõ, trách nhiệm rõ, dấu vết phiên bản và điểm liên hệ cho các sự cố tương lai.
 
-## Thiết kế hợp đồng bàn giao khi tạo project
+### Những thông tin phải xác định khi tạo
 
-Một workflow tạo project nên kết thúc bằng một bước handoff có thể kiểm chứng. Handoff xác nhận project có owner, repository được bảo vệ, metadata đã đăng ký, các hướng dẫn vận hành được cung cấp và application team biết nghĩa vụ sau khởi tạo.
+- **Service owner:** đội chịu trách nhiệm về tính đúng đắn của ứng dụng, mức độ sẵn sàng, dữ liệu và việc cập nhật mã riêng.
+- **Platform capability owner:** đội duy trì template, reusable workflow, module hạ tầng, platform API hoặc bộ telemetry dùng chung.
+- **Policy authority:** nhóm được tổ chức ủy quyền quản lý tiêu chuẩn bảo mật, chi phí, tuân thủ và ngoại lệ.
+- **Runtime/operational responder:** người hoặc nhóm xử lý cảnh báo của dịch vụ theo mô hình vận hành thực tế; không tự suy ra lịch trực từ tên owner.
+- **Change approver:** ai được duyệt merge/deploy đối với repository và môi trường, đặc biệt production.
+- **Support route:** kênh hỗ trợ khi vấn đề đến từ template hoặc nền tảng; nơi escalation khi không rõ nguồn lỗi.
 
-### Những thông tin cần được ghi nhận
+Các vai trò có thể thuộc cùng một đội trong tổ chức nhỏ. Nhưng hợp đồng cần xác định **trách nhiệm theo thành phần** để không xảy ra tình huống đội nào cũng nghĩ bên kia sẽ sửa.
 
-Tối thiểu, project hoặc service record nên lưu:
+### Ma trận trách nhiệm (ví dụ RACI)
 
-| Trường | Mục đích |
-| --- | --- |
-| `repository_id` / `service_id` | Định danh ổn định để liên kết catalog, CI/CD và audit |
-| `owner_team` | Team chịu trách nhiệm mã nguồn và service |
-| `technical_contact` | Kênh liên hệ kỹ thuật hoặc nhóm hỗ trợ |
-| `template_id` | Template đã dùng để khởi tạo |
-| `template_version` | Phiên bản template tại thời điểm tạo |
-| `template_source_revision` | Commit hoặc release của template dùng để sinh project |
-| `created_by` và `created_at` | Người khởi tạo và thời điểm tạo |
-| `support_model` | Phạm vi hỗ trợ của application team và platform team |
-| `update_policy` | Cách nhận cập nhật từ template hoặc nền tảng |
-| `criticality` và `data_classification` | Mức quan trọng và phân loại dữ liệu khi đã xác định |
-| `lifecycle` | Trạng thái của service hoặc project |
-| `runbook_url` và `documentation_url` | Nơi tìm hướng dẫn vận hành |
+Trong bảng, **A** = người/đội chịu trách nhiệm cuối cùng, **R** = trực tiếp thực hiện, **C** = được tham vấn, **I** = được thông báo. Đây là một **mô hình đề xuất**; quyền phê duyệt thực tế phải phù hợp cấu trúc tổ chức.
 
-Ví dụ metadata minh họa:
-
-```yaml
-apiVersion: platform.example/v1
-kind: ProjectRegistration
-metadata:
-  repository: payments/ledger-api
-  serviceId: ledger-api
-spec:
-  ownerTeam: payments-platform
-  technicalContact: team:payments-platform
-  template:
-    id: http-service
-    version: "3.2.1"
-    sourceRevision: "7f31c2a"
-  createdBy: user:developer-123
-  createdAt: "2026-12-01T09:00:00Z"
-  updatePolicy: pull-request
-  supportModel:
-    application: code-and-service-operation
-    platform: shared-pipeline-and-runtime
-  lifecycle: development
-  documentationUrl: https://docs.example.invalid/ledger-api
-  runbookUrl: https://docs.example.invalid/ledger-api/runbook
-```
-
-Schema và tên trường thực tế phụ thuộc vào catalog của tổ chức. Không ghi token, secret hoặc thông tin xác thực vào metadata. `template_version` và `source_revision` cho biết project được tạo từ đâu; chúng không tự chứng minh rằng project vẫn đồng bộ với template hiện tại.
-
-### Điều kiện để handoff hoàn tất
-
-Một project chỉ nên được đánh dấu đã bàn giao khi các điều kiện bắt buộc được thỏa mãn:
-
-- owner team tồn tại và có thể liên hệ;
-- repository được tạo trong tổ chức hoặc namespace đúng;
-- quyền admin/review/deploy được gán theo policy;
-- CODEOWNERS hoặc cơ chế review tương đương được cấu hình;
-- service được đăng ký trong catalog với owner và template provenance;
-- pipeline tối thiểu chạy được và không chứa credential mẫu có thể sử dụng;
-- tài liệu nêu rõ cách build, deploy, rollback và yêu cầu hỗ trợ;
-- application team xác nhận tiếp nhận trách nhiệm;
-- các việc còn thiếu được ghi thành task có owner và hạn xử lý.
-
-Nếu một bước như production approval hoặc phân loại dữ liệu cần thực hiện sau, trạng thái project phải thể hiện rõ chưa sẵn sàng production. Không nên coi việc tạo repository thành công là bằng chứng mọi điều kiện vận hành đã hoàn tất.
-
-### Luồng bàn giao
-
-```mermaid
-sequenceDiagram
-    actor Dev as Developer
-    participant Portal as Developer Portal
-    participant Gen as Template Generator
-    participant SCM as Source Control
-    participant Catalog as Service Catalog
-    participant Team as Application Team
-
-    Dev->>Portal: Chọn template và khai báo owner
-    Portal->>Gen: Gửi input đã validate
-    Gen->>SCM: Tạo repository từ template version
-    SCM-->>Gen: Repository URL và repository ID
-    Gen->>Catalog: Đăng ký service và template provenance
-    Gen-->>Portal: Repository, pipeline và handoff checklist
-    Portal-->>Team: Gửi yêu cầu xác nhận ownership
-    Team->>Portal: Xác nhận owner và support model
-    Portal-->>Dev: Project đã bàn giao và các bước tiếp theo
-```
-
-Hệ thống có thể tự động tạo repository và đăng ký catalog, nhưng việc tiếp nhận trách nhiệm cần có tín hiệu xác nhận của team được chỉ định. Nếu team không tồn tại hoặc từ chối ownership, workflow nên dừng ở trạng thái cần xử lý, không gán mặc định cho người tạo project rồi coi đó là ownership dài hạn.
-
-## Ma trận trách nhiệm sau khởi tạo
-
-RACI giúp phân biệt người thực hiện (Responsible), người chịu trách nhiệm cuối cùng (Accountable), người cần tham vấn (Consulted) và người cần được thông báo (Informed). Một hoạt động chỉ nên có một Accountable rõ ràng, dù có nhiều nhóm cùng tham gia.
-
-| Hoạt động | Application team | Template maintainer | Platform team | Security/control owner |
+| Công việc | Platform Team | Service Owner | Security/Policy | Vận hành/SRE (nếu có) |
 | --- | --- | --- | --- | --- |
-| Duy trì source template và generator | I | A/R | C | C |
-| Sửa logic nghiệp vụ trong project | A/R | I | I | C khi ảnh hưởng control |
-| Nâng cấp dependency riêng của ứng dụng | A/R | I | C nếu dùng runtime chung | C theo mức rủi ro |
-| Cập nhật template và phát hành version mới | C | A/R | C | C |
-| Đưa thay đổi template vào repository hiện có | A/R cho việc chấp nhận và merge | R cho hướng dẫn/migration | C | C nếu thay đổi policy |
-| Vận hành CI/CD service dùng chung | I | C | A/R | C |
-| Sửa lỗi pipeline do cấu hình ứng dụng | A/R | C nếu liên quan scaffold | C | I |
-| Duy trì runtime/cluster control plane | I | I | A/R | C |
-| Duy trì cấu hình workload và SLO service | A/R | I | C | C |
-| Định nghĩa policy bảo mật | R trong việc tuân thủ | C | C | A/R |
-| Xử lý vulnerability trong code ứng dụng | A/R | C nếu có nguồn từ scaffold | C | C/giám sát |
-| Cập nhật metadata owner và service lifecycle | A/R | I | C | I |
-| Deprecate template | C | A/R | C | C |
-| Retire service đã tạo từ template | A/R | I | C | C theo yêu cầu lưu trữ |
+| Thiết kế và phát hành template mới | A/R | C | C | I |
+| Sửa lỗi generator/template nguồn | A/R | C | C khi liên quan | I |
+| Cập nhật business code và unit test | C | A/R | I | C |
+| Phát hành reusable CI/SDK/IaC | A/R | C | C | C |
+| Review/merge PR nâng dependency vào repo ứng dụng | R tạo PR/hỗ trợ | A/R đánh giá và merge | C nếu có rủi ro | C |
+| Định nghĩa policy bắt buộc | R triển khai kỹ thuật | C | A/R về quyết định chính sách | C |
+| Áp policy ở provisioning/admission | A/R trong phạm vi platform | I/C | A với ngoại lệ | C |
+| Sửa catalog metadata riêng của dịch vụ | C | A/R | I | C |
+| Incident do bug trong shared component | A/R xử lý thành phần chung | R giảm tác động đến dịch vụ | C | C/R theo mô hình trực |
+| Incident do business logic của service | C | A/R | I | C/R theo mô hình trực |
+| Quyết định ngừng/di chuyển dịch vụ | C/R dọn tài nguyên được giao | A về nhu cầu/vòng đời | C | C |
 
-Ma trận này là ví dụ. Tổ chức cần điều chỉnh theo cơ cấu và support model thực tế. Nếu template maintainer cũng là platform team, có thể gộp vai trò trong tổ chức nhưng vẫn nên giữ ranh giới trách nhiệm ở cấp hoạt động.
+Ma trận RACI nên có **một A rõ ràng cho mỗi quyết định**. Một hàng có thể có nhiều R, nhưng không nên để quyền quyết định cuối cùng bị chia đôi mà không có cơ chế xử lý bất đồng. “Platform sở hữu công cụ” không có nghĩa platform tự động sở hữu mọi ứng dụng do công cụ tạo ra.
 
-## Quản lý cập nhật từ template gốc
+### Phân quyền bằng kỹ thuật, không chỉ bằng văn bản
 
-Một điểm dễ hiểu nhầm là template đã được cập nhật thì mọi project được tạo trước đó cũng tự động thay đổi. Trong đa số hệ thống tạo repository từ template, quá trình khởi tạo sao chép nội dung tại một thời điểm. Sau đó, repository mới có lịch sử và thay đổi riêng. Cập nhật template source không đồng nghĩa với cập nhật các repository đã sinh ra.
+Hợp đồng ownership cần được phản ánh trong Git host, catalog và provisioning API:
 
-Vì vậy, cần công bố rõ cơ chế update:
+- CODEOWNERS, nhóm có quyền merge và branch protection phù hợp repo.
+- Catalog `spec.owner` hoặc trường tương đương, được đối chiếu với identity/group có thật.
+- Quyền API chỉ cho owner hoặc người được ủy quyền xin tài nguyên; không tin chuỗi `ownerTeam` do caller tự gửi.
+- Tài khoản CI/CD và secret có quyền tối thiểu theo môi trường.
+- Chính sách của provider/admission chặn hành động vượt quyền, kể cả khi pipeline bị thay đổi.
 
-| Cơ chế | Cách hoạt động | Phù hợp khi |
+## 4. Nguồn sự thật và dấu vết để biết repo nào cần cập nhật
+
+Không thể hỗ trợ nâng cấp hàng trăm repo nếu không biết repo được sinh từ đâu, đang dùng những thành phần nào và do ai sở hữu.
+
+### Ba nhóm thông tin cần lưu
+
+| Nhóm | Giá trị tiêu biểu | Nguồn tin cậy |
 | --- | --- | --- |
-| Snapshot only | Project giữ nội dung tại thời điểm tạo; team tự cập nhật | Template chỉ tạo scaffold ban đầu, ít file dùng chung |
-| Update pull request | Hệ thống phát PR đề xuất thay đổi từ upstream | Cần application team review và kiểm soát thay đổi |
-| Managed files | Một số file được công cụ quản lý và cập nhật theo contract | Pipeline hoặc policy file cần đồng bộ có kiểm soát |
-| Versioned module | Project tham chiếu package/action/module được version hóa | Muốn chia sẻ logic mà không sao chép toàn bộ code |
-| Automated migration | Tool chuyển đổi project giữa schema/template version | Có migration xác định được và có thể kiểm thử |
+| **Danh tính dịch vụ** | Service ID, owner, lifecycle, repo URL | Catalog + identity/registry của tổ chức |
+| **Nguồn khởi tạo** | Template ID, template version, thời điểm tạo, operation ID | Audit/scaffolder và metadata không nhạy cảm |
+| **Phụ thuộc hiện tại** | Version CI workflow, SDK, chart/module, base image | File khai báo thực tế, lockfile, digest và inventory |
 
-Không có một cơ chế phù hợp cho mọi file. Code nghiệp vụ, cấu hình deployment và tài liệu do team ứng dụng sở hữu thường cần review như thay đổi thông thường. Một action hoặc reusable workflow được version hóa có thể được nâng cấp qua dependency update. Policy bắt buộc có thể được áp dụng tập trung ở server hoặc CI service để giảm nguy cơ bị sửa trong repository.
+Có thể sinh file metadata tối thiểu:
 
-### Template version và provenance
+~~~yaml
+# template.lock.yaml - schema nội bộ minh họa, không phải chuẩn Backstage
+template:
+  id: node-http-service
+  version: 2.1.0
+  createdBy: internal-developer-platform
+service:
+  canonicalName: orders-api
+  ownerRef: group:default/team-checkout
+~~~
 
-Mỗi project nên lưu template ID, version và source revision tại thời điểm tạo. Điều này giúp xác định project được sinh từ phiên bản nào, hỗ trợ điều tra lỗi generator và chọn migration phù hợp.
+File đó chỉ nói **đã tạo từ template nào**. Khi đội ứng dụng nâng CI, SDK hoặc module IaC, phiên bản đang dùng phải được lấy từ **tham chiếu hiện hành** trong workflow, manifest, dependency lockfile hoặc hệ thống triển khai; không coi `template.lock.yaml` là bằng chứng về trạng thái runtime.
 
-Ví dụ release note của template có thể phân loại:
+### Kiểm tra nhất quán metadata
 
-- **Patch:** sửa lỗi scaffold hoặc cập nhật an toàn, không đổi contract đầu vào.
-- **Minor:** thêm tham số tùy chọn hoặc capability tương thích ngược.
-- **Major:** đổi schema, cấu trúc file, runtime baseline hoặc hành vi yêu cầu migration.
+Sau khi tạo repo, platform nên xác minh repo URL, catalog ref và owner là những giá trị được nhà cung cấp trả về thật. Về sau, quá trình inventory định kỳ có thể phát hiện:
 
-Semantic versioning là một quy ước có thể áp dụng, nhưng quan trọng hơn là định nghĩa compatibility rõ. Nếu template `3.2.1` thêm trường tùy chọn có default an toàn, project hiện tại có thể không cần thay đổi. Nếu template `4.0.0` thay đổi cách cấu hình identity hoặc pipeline, application team cần nhận migration guide và kiểm thử trước khi merge.
+- Catalog ghi một owner nhưng Git permission đã chuyển sang nhóm khác.
+- Repo đã archived hoặc xóa nhưng catalog vẫn báo `production`.
+- Workflow/SDK tham chiếu bản hết hỗ trợ.
+- Manifest khai báo chart bản mới, trong khi cluster vẫn dùng release cũ.
+- Template version đã lưu khác version dependency hiện hành — **điều này bình thường**, không mặc định là lỗi.
 
-### Phân loại thay đổi upstream
+Phân biệt **configuration drift** (trạng thái triển khai khác trạng thái mong muốn), **version lag** (chưa nâng thành phần) và **intentional customization** (thay đổi chủ đích). Ba tình huống có cách xử lý khác nhau.
 
-| Loại thay đổi | Ví dụ | Cách phân phối |
+## 5. Phân loại sự kiện làm phát sinh trách nhiệm cập nhật
+
+Không phải mọi thay đổi đều có cùng mức khẩn cấp hoặc người xử lý.
+
+| Sự kiện | Việc cần làm | Owner thực hiện | Bên phối hợp |
+| --- | --- | --- | --- |
+| Template ra phiên bản mới | Cập nhật template registry, changelog, migration guide | Platform | Nhóm sử dụng template |
+| Reusable workflow sửa lỗi | Phát hành phiên bản/pin mới, đề xuất PR các repo dùng bản cũ | Platform | Service owners xác minh CI |
+| SDK telemetry nâng major | Xác định breaking change, chạy contract test, mở PR theo nhóm | Platform/SDK owner | Service owners |
+| Dependency ứng dụng có CVE | Đánh giá ảnh hưởng, nâng version, test và phát hành | Service owner | Security/platform tùy phạm vi |
+| Base image nền tảng có CVE | Đưa image an toàn và hướng dẫn rebuild | Platform/image owner | Service owners redeploy |
+| Policy mới cho production | Công bố thời hạn, kiểm tra mức ảnh hưởng và enforcement | Policy authority + platform | Service owners/SRE |
+| Thay cấu hình riêng cho dịch vụ | Chỉnh repo và review theo quy trình của đội | Service owner | Platform khi phụ thuộc chuẩn |
+| Thay đổi API runtime dùng chung | Bảo đảm tương thích và rollout canary | Platform API owner | Consumers và SRE |
+| Owner team thay đổi | Cập nhật catalog, quyền repo, tài nguyên, lịch trực | Chủ sở hữu cũ/mới qua quy trình chuyển giao | Platform/identity |
+| Dừng dịch vụ | Thông báo phụ thuộc, gỡ traffic, archive, thu hồi tài nguyên/secret | Service owner | Platform, Security, SRE |
+
+Mỗi sự kiện nên có **trigger, mức độ ưu tiên, deadline theo chính sách, kênh thông báo, người duyệt và bằng chứng hoàn tất**. Không nên dùng một cron cập nhật mọi dependency hàng đêm mà không phân biệt production, API compatibility và quyền thay đổi.
+
+## 6. Chọn cách phân phối cập nhật sau khởi tạo
+
+Đội nền tảng có thể dùng nhiều cơ chế, tùy bản chất thành phần.
+
+| Cách cập nhật | Phù hợp với | Ưu điểm | Hạn chế |
+| --- | --- | --- | --- |
+| **Chỉ cập nhật template nguồn** | Dịch vụ tạo mới, tài liệu mẫu | Không xáo trộn repo đang chạy | Repo cũ không nhận bản sửa |
+| **Reusable component có version** | CI workflow, SDK, Helm/Terraform module | Cùng một nguồn, có thể nâng theo cohort | Cần inventory và PR/version pin |
+| **Pull request tự động** | Dependency, workflow ref, file chuẩn | Owner xem diff và chạy kiểm định | Có thể conflict với custom code |
+| **Codemod/migration script** | Đổi API, layout hoặc tên field | Áp dụng thay đổi lặp lại có cấu trúc | Cần test sâu và review |
+| **Chính sách tập trung** | IAM, quota, admission, repository ruleset | Enforce tại nơi tài nguyên được cấp hoặc sử dụng | Ảnh hưởng diện rộng; cần rollout/ngoại lệ |
+| **Runtime service rollout** | Secret, identity, policy, telemetry backend | Người dùng không quản lý bản cài | Rủi ro lỗi tập trung, đòi SLO và tương thích |
+| **Thông báo + migration thủ công** | Breaking change phức tạp, dịch vụ đặc thù | Owner kiểm soát chi tiết | Dễ chậm và lệch chuẩn |
+
+**Quyết định quan trọng:** cập nhật cần **chỉ cung cấp đề xuất**, **tự merge trong phạm vi được phê duyệt**, hay **enforce tại điểm kiểm soát**? Quyền này phải được xác định trước trong chính sách tổ chức và quyền của repository. Không được suy từ việc platform sở hữu template rằng platform mặc nhiên được merge hoặc deploy ứng dụng.
+
+### Một quy tắc chọn đơn giản
+
+- Nếu bản thay đổi **tác động hành vi ứng dụng**, ưu tiên PR cho service owner review, test và quyết định release.
+- Nếu bản thay đổi **là chính sách bắt buộc**, thực thi tại control plane/provider, thông báo và có luồng ngoại lệ rõ.
+- Nếu bản thay đổi **thuộc runtime platform service**, provider phải đảm bảo hợp đồng tương thích, thử nghiệm canary và rollback.
+- Nếu bản thay đổi **chỉ thay bộ khung tạo mới**, phát hành template version mới và quyết định riêng có nên phát migration PR cho repo cũ.
+
+## 7. Versioning, hỗ trợ tương thích và nghĩa vụ cập nhật
+
+Để trách nhiệm không trở thành lời hứa mơ hồ, mỗi component được tham chiếu cần có **hợp đồng hỗ trợ có phiên bản**.
+
+### Những thông tin nên được công bố
+
+1. **Component ID và owner:** workflow `node-ci` do đội nào phát hành và hỗ trợ?
+2. **Versioning scheme:** Git commit SHA/tag được bảo vệ, package SemVer, module version hay API version.
+3. **Compatibility matrix:** runtime, template, provider và phiên bản nào đã được kiểm thử.
+4. **Support window:** phiên bản nào được hỗ trợ, thời hạn deprecation và cách nâng.
+5. **Change log:** thay đổi hành vi, lỗi đã sửa, security impact và migration steps.
+6. **Rollback:** cách quay lại version trước, dữ liệu/infra có cần rollback riêng không?
+7. **Escalation:** ai phản hồi nếu upgrade fail và thời hạn hỗ trợ kỳ vọng.
+
+Ví dụ ma trận tương thích **minh họa**:
+
+| Đối tượng | Bản hiện tại | Bản đề xuất | Điều kiện nâng |
+| --- | --- | --- | --- |
+| Template `node-http-service` | 2.1.0 | 2.2.0 | Chỉ áp dụng cho repo mới; repo cũ cần migration PR nếu có thay đổi liên quan |
+| Workflow `node-ci` | 3.2.1 | 3.3.0 | CI xanh với Node/toolchain mà repo dùng |
+| SDK `telemetry-node` | 1.4.2 | 1.5.0 | Contract, trace/log format và resource use đạt |
+| Terraform module `kubernetes-service` | 4.1.0 | 4.2.0 | `plan` không gây thay đổi ngoài dự kiến; có phê duyệt môi trường |
+| Platform API `provisioning/v1` | v1 | v1 vẫn tương thích | Contract test, canary, timeout/retry được quan sát |
+
+**SemVer** hữu ích để truyền tải cam kết tương thích, nhưng không thay kiểm thử hành vi. Một bản patch SDK có thể đổi độ trễ hoặc cách ghi log. Với IaC, nâng minor có thể thay tài nguyên thực tế dù API inputs không đổi; luôn đánh giá plan/diff.
+
+### Pin hay tự lấy phiên bản mới?
+
+Pin commit SHA hoặc digest giúp tái lập; nhược điểm là có thể bỏ lỡ bản vá. Tham chiếu nhánh `main` hoặc tag có thể dịch chuyển giảm độ trễ cập nhật nhưng tăng phạm vi ảnh hưởng sự cố. Với CI, module và artifact sản xuất, nên có **ref cố định được duyệt và bot đề xuất nâng cấp theo lịch/độ khẩn**. Khi cần rollout trung tâm, phải ghi nhận quyền quyết định, kiểm thử tương thích và phương án rollback.
+
+## 8. Quy trình nâng cấp sau khi dự án đã tồn tại
+
+Một quy trình chung cần kết nối đội phát hành component với người sở hữu repository, không phụ thuộc việc họ nhớ kiểm tra changelog.
+
+~~~mermaid
+sequenceDiagram
+    participant P as Platform / Component owner
+    participant I as Inventory / Bot
+    participant O as Application owner
+    participant C as Service CI / Policy
+    participant D as Deployment
+    P->>I: Publish version, compatibility, advisory
+    I->>I: Tìm repo đang dùng version liên quan
+    I->>O: Mở PR với diff + hướng dẫn nâng cấp
+    O->>C: Review, chạy test và policy
+    C-->>O: Kết quả kiểm định
+    O->>O: Phê duyệt merge theo quyền repo
+    O->>D: Deploy theo release policy
+    D-->>I: Ghi nhận version/runtime outcome
+    I-->>P: Báo cáo adoption và lỗi còn tồn
+~~~
+
+### Từng bước cần thực hiện
+
+**Bước 1 — Phát hiện.** Nguồn version mới có thể là release feed, security advisory, thay đổi policy hoặc incident. Inventory xác định repo nào thực sự dùng artifact/version liên quan, không đơn thuần dựa vào template gốc.
+
+**Bước 2 — Phân loại tác động.** Đánh giá security, compatibility, độ khẩn, nhóm môi trường và quyền thay đổi. Có thể ưu tiên repo production đang phơi nhiễm trước, nhưng cần dữ liệu chứ không đoán theo tên repo.
+
+**Bước 3 — Đề xuất thay đổi.** Bot mở PR thay phiên bản/lockfile hoặc chạy codemod có phạm vi hẹp. PR nên có lý do, phiên bản cũ/mới, diff, changelog, ảnh hưởng, kiểm thử đã chạy, cách rollback và deadline (nếu có).
+
+**Bước 4 — Kiểm định.** CI chạy unit/integration, policy, security, build và smoke test. Với SDK, xem metrics/log sau canary. Với Terraform/Helm, đưa plan/diff cho người được ủy quyền đánh giá.
+
+**Bước 5 — Review và phê duyệt.** Service owner chịu trách nhiệm với hành vi ứng dụng. Platform owner hỗ trợ contract; Security tham gia nếu là ngoại lệ hoặc cập nhật rủi ro cao. Automation chỉ được auto-merge khi quyền và chính sách hiện hành cho phép.
+
+**Bước 6 — Triển khai theo cohort.** Có thể canary một số repo hoặc môi trường trước, theo dõi lỗi, độ trễ, health và tài nguyên. Không đồng loạt deploy tất cả ứng dụng chỉ vì PR update đã merge.
+
+**Bước 7 — Ghi nhận và đóng.** Inventory xác nhận version trong source và **version đang chạy** (khi cần), cập nhật trạng thái PR/advisory và các ngoại lệ chưa xử lý.
+
+**Bước 8 — Khôi phục nếu lỗi.** Với code/CI có thể revert commit và deploy artifact trước; với database schema hoặc IaC thay đổi trạng thái, rollback có thể không đơn giản, cần kế hoạch và thao tác được phê duyệt.
+
+### Nội dung PR nâng cấp hữu ích
+
+~~~markdown
+## Update platform-node-ci: 3.2.1 → 3.3.0
+
+**Lý do:** bổ sung kiểm tra dependency và sửa lỗi cache trên Node 22.
+
+**Phạm vi:** thay revision reusable workflow tại .github/workflows/ci.yml.
+
+**Kiểm định:** generated-project build, unit test, workflow policy và
+kiểm tra quyền token đều đạt trong CI của nhánh PR.
+
+**Ảnh hưởng:** không thay business code; chưa bao gồm deploy production.
+
+**Rollback:** revert PR để dùng revision đã pin trước đó.
+
+**Owner:** team-checkout; hỗ trợ component: platform-team.
+~~~
+
+Ví dụ là một đề xuất có thể review, không phải kết quả CI thật của repository nào.
+
+## 9. Vai trò của automation: tạo đề xuất, phát hiện drift và theo dõi deadline
+
+Không cần kiểm kê thủ công từng repository khi tổ chức có nhiều dịch vụ. IDP có thể vận hành các bot hoặc workflow định kỳ để:
+
+- Thu thập inventory ref của CI workflow, SDK, base image, chart/module, policy schema.
+- Phát hiện version lỗi thời, CVE liên quan, contract không còn được hỗ trợ.
+- Tự mở PR nâng các thành phần đủ điều kiện, không ghi đè customization của đội ứng dụng.
+- Gắn reviewer đúng owner theo catalog và kiểm tra quyền Git.
+- Chạy thử nghiệm trên repository đại diện hoặc tạo migration preview.
+- Nhắc deadline, tổng hợp trường hợp còn mở và escalation theo chính sách.
+- Đánh dấu ngoại lệ có người duyệt, lý do và ngày hết hạn.
+- Đo thời gian từ release/advisory đến adoption hoặc remediation thành công.
+
+### Tránh tạo nguồn sự thật thứ hai dễ lệch
+
+Nếu inventory lưu version SDK bằng một database riêng, còn repository đã cập nhật lockfile nhưng crawler chưa chạy, hai bên sẽ tạm khác nhau. Cần ghi **thời điểm thu thập**, đường dẫn nguồn và trạng thái “chưa xác minh” khi dữ liệu cũ. Với runtime, trạng thái deployment mới là bằng chứng cho version đang chạy, thay vì chỉ nhìn branch chính.
+
+### Đặc tả dữ liệu inventory minh họa
+
+~~~json
+{
+  "catalogRef": "component:default/orders-api",
+  "repository": "example-org/orders-api",
+  "owner": "group:default/team-checkout",
+  "template": {"id": "node-http-service", "createdWith": "2.1.0"},
+  "dependencies": [
+    {"id": "node-ci", "version": "3.2.1", "source": ".github/workflows/ci.yml"},
+    {"id": "telemetry-node", "version": "1.4.2", "source": "package-lock.json"}
+  ],
+  "observedAt": "2026-12-01T09:00:00Z"
+}
+~~~
+
+Đây là schema **tự thiết kế cho ví dụ**, không phải chuẩn của Backstage hay GitHub. Trong triển khai thật, thông tin Git ref có thể được pin theo SHA và cần resolver sang release tương ứng; đừng ghi version suy đoán nếu không có mapping tin cậy.
+
+## 10. Trách nhiệm khi có cập nhật bảo mật khẩn cấp
+
+Đây là tình huống dễ làm lộ những lỗ hổng trong hợp đồng ownership. Giả sử một image nền tảng hoặc SDK logging có lỗ hổng nghiêm trọng. Đội nền tảng có thể phát hành bản vá nhưng **không thể giả định tất cả repo sẽ cập nhật và deploy ngay**.
+
+### Quy trình phối hợp
+
+1. **Xác nhận phạm vi:** component/version nào thực sự bị ảnh hưởng, hệ thống nào dùng nó, đường tấn công và mức phơi nhiễm. Security đưa mức độ ưu tiên theo quy trình hiện hành.
+2. **Chuẩn bị fix/mitigation:** component owner cung cấp phiên bản an toàn, workaround, điều kiện tương thích và kiểm thử; có thể cần biện pháp tạm thời ở lớp policy/network.
+3. **Xác định owner và thông báo:** inventory liên kết repo với người chịu trách nhiệm và đội vận hành; thông báo thời hạn xử lý theo phân loại rủi ro đã được tổ chức phê duyệt.
+4. **Đề xuất PR có kiểm định:** cập nhật dependency, workflow hay base image; test và build lại artifact; kiểm tra không còn dùng component lỗi trong dependency tree và runtime.
+5. **Rollout/rà soát:** service owner triển khai theo quy trình môi trường; platform/security theo dõi adoption và kết quả xác minh. Với shared runtime platform, platform canary/rollback ở phía provider.
+6. **Escalation hoặc ngoại lệ:** nếu chưa nâng được, đánh giá mitigation, người chấp thuận rủi ro, giới hạn thời gian và deadline mới; không tự đánh dấu “đã vá” chỉ vì PR đã tạo.
+
+### “Có PR” khác “đã giảm rủi ro”
+
+| Bằng chứng | Khẳng định hợp lý |
+| --- | --- |
+| Platform đã publish bản vá | Bản sửa sẵn sàng cho consumers |
+| Bot đã tạo PR | Consumer đã được đề xuất cập nhật |
+| PR merge | Branch ứng dụng chứa version mới |
+| CI build artifact thành công | Artifact mới đã qua một phần kiểm định |
+| Deployment dùng digest/version đã sửa | Môi trường cụ thể đã chạy bản mới |
+| Scan và kiểm tra thực tế xác nhận | Rủi ro đã được giải quyết trong phạm vi kiểm tra |
+
+Trong tình huống khẩn, tổ chức có thể có quyền điều phối thay đổi bắt buộc hoặc tạm chặn triển khai/traffic theo chính sách; nhưng phạm vi quyền, phê duyệt và audit phải được xác định từ trước, không suy ra ngẫu nhiên từ quyền truy cập Git của platform.
+
+## 11. Xử lý lỗi của shared component: trách nhiệm chồng lấn nhưng không mơ hồ
+
+Một reusable workflow bị lỗi có thể làm hàng trăm CI pipeline thất bại. Một API nền tảng thay đổi không tương thích có thể ảnh hưởng cả những dịch vụ không thay đổi source code. Một service mới sinh bị lỗi template có thể chỉ lộ ra khi chạy lần đầu.
+
+### Phân loại nguồn sự cố
+
+| Triệu chứng | Owner chính để khắc phục nguồn lỗi | Việc của service owner |
 | --- | --- | --- |
-| Security fix bắt buộc | Cập nhật action có lỗ hổng, loại bỏ base image nguy hiểm | Tạo PR ưu tiên cao, deadline theo severity; có thể áp dụng control tập trung |
-| Platform compatibility | Đổi API endpoint hoặc runtime support window | Migration guide, compatibility window và PR theo nhóm project |
-| Improvement tùy chọn | Thêm dashboard mẫu hoặc cải thiện README | Release note và PR tùy chọn |
-| Breaking change | Đổi schema, pipeline interface hoặc cấu trúc cấu hình | Major version, migration tool, test và kế hoạch chuyển đổi |
-| Deprecation | Ngừng hỗ trợ runtime hoặc template version cũ | Thông báo, thời hạn và lộ trình nâng cấp |
+| Template mới sinh thiếu file build | Platform/template owner | Báo lỗi với template/version và reproduction |
+| Reusable CI workflow bản mới fail hàng loạt | Workflow owner | Pin/revert ref nếu được phép, báo ảnh hưởng tới service |
+| SDK telemetry dùng nhiều nơi gây tăng CPU | SDK/platform owner | Tạm rollback SDK/deploy, theo dõi hiệu năng |
+| Business route trả sai dữ liệu | Application owner | Điều tra, sửa và triển khai |
+| API cấp tài nguyên hoặc secret manager outage | Platform service owner | Giảm ảnh hưởng theo runbook, báo incident |
+| Catalog owner/group không khớp thực tế | Service owner + identity/catalog owner | Xác thực quyền và phối hợp sửa metadata |
+| Admission mới từ chối workload hợp lệ | Policy owner + platform enforcement owner | Cung cấp manifest, tác động và đề xuất ngoại lệ |
 
-Không nên tự động ghi đè thay đổi của application team. Nếu generator phát PR, nó cần cho thấy diff, lý do, nguồn thay đổi và kiểm tra tương thích. Team ứng dụng review và merge theo quy trình của repository, trừ các control bắt buộc đã được thực thi tập trung theo policy.
+Không mặc định quy mọi lỗi xuất hiện trong repo ứng dụng về service owner hoặc mọi sự cố có tên “platform” về đội nền tảng. **Nguồn lỗi và phạm vi trách nhiệm khác với người nhìn thấy cảnh báo đầu tiên.**
 
-## Trách nhiệm cập nhật theo từng lớp kỹ thuật
+### Quy trình phối hợp incident
 
-Để tránh khoảng trống, hãy liệt kê các lớp tài sản được tạo và chỉ rõ ai cập nhật chúng.
+~~~mermaid
+flowchart TD
+    A[Phát hiện lỗi CI / runtime] --> B[Thu thập owner, version, impact]
+    B --> C{Nguồn lỗi nằm ở đâu?}
+    C -->|Business code| D[Application team xử lý]
+    C -->|Shared component| E[Platform component owner xử lý]
+    C -->|Policy/provider| F[Control plane / Security / SRE phối hợp]
+    D --> G[Mitigation, test, rollout]
+    E --> G
+    F --> G
+    G --> H[Readback và xác nhận phục hồi]
+    H --> I[Postmortem + update template/contract]
+~~~
 
-| Lớp | Ví dụ | Trách nhiệm thường gặp sau handoff |
+Tài liệu xử lý sự cố cần chỉ rõ cách cung cấp **template version, component version, operation ID, commit SHA, CI run, catalog ref và môi trường**. Log phải được làm sạch secret và dữ liệu nhạy cảm trước khi chia sẻ.
+
+## 12. Drift, tùy chỉnh có chủ đích và quyền tự chủ của đội ứng dụng
+
+Sau khi tạo repo, đội sản phẩm thường sẽ chỉnh pipeline, cấu trúc app, timeout, probe hoặc tài liệu cho phù hợp nhu cầu. Một hệ thống cập nhật không được coi mọi khác biệt với skeleton mới là lỗi.
+
+### Ba loại khác biệt
+
+| Loại | Ví dụ | Hướng xử lý |
 | --- | --- | --- |
-| Application source | Business logic, API handler, worker | Application team |
-| Application dependencies | Framework, library, SDK | Application team; template maintainer cung cấp baseline ban đầu |
-| Base image/runtime | Container base image, JDK, Node.js runtime | Platform/runtime owner công bố baseline; application team rebuild và kiểm thử workload |
-| CI pipeline | Pipeline file, reusable workflow, runner | Chia theo file/contract; platform team duy trì service dùng chung, application team duy trì logic riêng |
-| Security checks | Secret scan, SAST, image scan, policy gate | Security/control owner định nghĩa; platform tích hợp; application team sửa finding |
-| Infrastructure configuration | IaC module, resource profile, deployment manifest | Platform team duy trì module dùng chung; application team sở hữu cấu hình resource của service |
-| Secrets and identity | Workload identity, secret reference, rotation | Platform/security duy trì cơ chế; application team khai báo nhu cầu và bảo vệ cách sử dụng |
-| Observability | Instrumentation, dashboard, alert, SLO | Platform cung cấp integration; application team định nghĩa tín hiệu và ngưỡng theo service |
-| Documentation | Template guide, service README, runbook | Template maintainer sở hữu hướng dẫn template; application team sở hữu tài liệu ứng dụng và vận hành |
-| Catalog metadata | Owner, lifecycle, links, dependencies | Application team cập nhật dữ liệu service; catalog service/platform team duy trì schema và đồng bộ |
+| **Drift không chủ đích** | CI bỏ rule bắt buộc do copy file cũ | Gửi PR sửa và enforce ở Git host/policy |
+| **Tùy chỉnh được hỗ trợ** | Worker thêm job integration test riêng | Giữ phần tùy chỉnh, chỉ nâng component liên quan |
+| **Ngoại lệ được phê duyệt** | Workload đặc biệt cần giới hạn khác mặc định | Ghi rõ người duyệt, lý do, phạm vi, ngày hết hạn |
 
-Một lớp có thể có nhiều phần thuộc các owner khác nhau. Ví dụ, platform team duy trì reusable workflow nhưng application team quản lý file gọi workflow đó và tham số build riêng. Cần dùng contract, CODEOWNERS và tài liệu để thể hiện ranh giới, không dựa vào giả định truyền miệng.
+Đội nền tảng nên xác định **extension points** ngay từ khi thiết kế template: thư mục test riêng, flags được kiểm soát, values schema, job bổ sung hoặc interface plugin. Nhờ vậy, người dùng mở rộng mà không phải fork toàn bộ workflow/module chung.
 
-## Thiết lập ownership ngay trong repository
+### Drift detection không đồng nghĩa tự ghi đè
 
-Các dấu hiệu ownership cần hiện diện ở nơi developer và công cụ thường sử dụng. Một repository mới có thể chứa:
+Công cụ có thể so sánh repository với policy hiện hành và mở PR; nhưng việc tự áp bản mới lên code local có thể xóa tùy chỉnh và phá ứng dụng. Một cập nhật được thiết kế tốt nên:
 
-- `README.md`: mục đích service, owner, cách chạy local, test, build và deploy;
-- `CODEOWNERS`: nhóm chịu trách nhiệm review các vùng mã nguồn;
-- `catalog-info.yaml` hoặc metadata tương đương: tên, owner, lifecycle, template provenance và liên kết;
-- `docs/` hoặc `runbooks/`: hướng dẫn vận hành và xử lý sự cố;
-- `DEPENDENCY_UPDATE.md` hoặc cấu hình bot: quy tắc nâng cấp dependency;
-- pipeline config: liên kết tới reusable workflow và phiên bản được hỗ trợ;
-- file support hoặc service manifest: kênh hỗ trợ, criticality, SLO và escalation path.
+- Chỉ sửa các file/khối mã mà automation có hợp đồng sở hữu.
+- Cung cấp diff rõ, giữ lịch sử và chú thích conflict.
+- Phát hiện source đã sửa thủ công và chuyển sang review nếu không thể merge an toàn.
+- Có cơ chế từ chối với lý do hợp lệ hoặc yêu cầu ngoại lệ có thời hạn.
+- Xác minh bằng test, không chỉ so snapshot với template mới.
 
-Ví dụ CODEOWNERS minh họa:
+Đối với policy bắt buộc, enforcement nên nằm ở **điểm kiểm soát thực tế** (ví dụ quyền repo, provider admission), thay vì tin rằng một đoạn YAML trong repository không bao giờ bị sửa.
 
-```text
-# Application source is owned by the service team
-* @payments-platform
+## 13. Thay owner, chuyển hệ thống, archive và ngừng dịch vụ
 
-# Shared deployment interface requires platform review
-/.platform/ @platform-engineering
-/.github/workflows/deploy.yml @platform-engineering @payments-platform
+Trách nhiệm cập nhật kéo dài qua cả thay đổi tổ chức. Khi đội Checkout chia tách, `orders-api` có thể được chuyển cho một đội khác; cập nhật catalog là cần thiết nhưng **chưa đủ**.
 
-# Security policy configuration requires security review
-/.security/ @security-engineering
-```
+### Checklist chuyển giao owner
 
-CODEOWNERS chỉ giúp định tuyến review trong hệ thống quản lý mã nguồn. Nó không tự thay thế quyền repository, authorization của production, trách nhiệm on-call hoặc quy trình phê duyệt policy. Quyền thực tế cần được cấu hình ở các hệ thống tương ứng.
+1. Xác nhận đội nhận đã chấp thuận trách nhiệm với ứng dụng, dữ liệu, cảnh báo và chi phí.
+2. Cập nhật owner trong catalog và nguồn identity/group; kiểm tra entity tồn tại.
+3. Chuyển quyền repository, CODEOWNERS, branch review rules và quyền CI/CD theo cơ chế được duyệt.
+4. Cập nhật quyền hạ tầng, secret manager, registry, cloud roles và cost attribution.
+5. Cập nhật on-call, dashboard, runbook, contact route, lịch release và escalation.
+6. Chuyển giao backlog nâng cấp, lỗ hổng đang mở, ngoại lệ và migration đang thực hiện.
+7. Kiểm tra lại quyền truy cập thực tế; thu hồi quyền không còn cần thiết sau khi bàn giao.
 
-### README cần nói rõ điều gì thuộc về ai?
+### Khi ngừng dịch vụ
 
-README được sinh từ template nên có thể bắt đầu bằng một phần ownership rõ ràng:
+Đội sở hữu quyết định thời điểm ngừng theo nhu cầu sản phẩm và tác động đến consumers; các đội nền tảng giúp gỡ đăng ký, môi trường và tài nguyên trong phạm vi quyền.
 
-```markdown
-# Ledger API
-
-Owner: payments-platform
-Support: #team-payments-platform
-Template: http-service@3.2.1
-
-## Responsibilities
-- Application team: source code, dependencies, service SLO, deployment config.
-- Platform team: shared runtime, CI runners, platform APIs and reusable workflows.
-- Security: policy definitions and control guidance.
-
-## Operations
-- Runbook: ./docs/runbook.md
-- Dashboard: <service-dashboard-link>
-- On-call: <team-on-call-reference>
-```
-
-Các placeholder phải được thay bằng giá trị hợp lệ trong quá trình tạo project. Không để liên kết giả hoặc owner mặc định chung chung tồn tại trong service production.
-
-## Cập nhật dependency, runtime và security finding
-
-Application team cần có quy trình cập nhật chủ động. Việc project được tạo từ template có dependency mới nhất tại thời điểm đó không đảm bảo các dependency sẽ an toàn mãi mãi.
-
-### Dependency của ứng dụng
-
-Application team thường chịu trách nhiệm:
-
-- theo dõi advisory của thư viện và framework được sử dụng;
-- bật bot tạo pull request nâng cấp dependency phù hợp;
-- chạy unit, integration, contract và regression tests;
-- đánh giá breaking change và cập nhật code;
-- loại bỏ dependency không còn được dùng;
-- lưu lại lý do và thời hạn nếu cần trì hoãn bản vá.
-
-Template maintainer có thể cập nhật version mặc định cho project mới và phát hành PR nâng cấp cho project hiện có nếu cơ chế đã được công bố. Tuy nhiên, application team vẫn cần kiểm thử ảnh hưởng tới logic nghiệp vụ và quyết định merge, trừ trường hợp tổ chức có quy trình remediation bắt buộc được quản lý riêng.
-
-### Base image và runtime
-
-Platform/runtime owner công bố các phiên bản runtime được hỗ trợ, base image đã kiểm tra, thời điểm kết thúc hỗ trợ và lộ trình nâng cấp. Application team chịu trách nhiệm rebuild, kiểm thử và triển khai service theo thời hạn phù hợp.
-
-Nếu runtime đã hết hỗ trợ, platform team cần thông báo rõ ngày kết thúc, phiên bản thay thế và mức độ ảnh hưởng. Không nên chỉ đổi tag base image trong template rồi giả định tất cả repository cũ đã được cập nhật.
-
-### Vulnerability và thời hạn khắc phục
-
-Một vulnerability cần có owner xử lý dựa trên vị trí phát sinh:
-
-| Nguồn finding | Owner khắc phục chính | Phối hợp |
+| Giai đoạn | Công việc | Điều phải xác minh |
 | --- | --- | --- |
-| Business dependency hoặc code ứng dụng | Application team | Security hỗ trợ severity và deadline |
-| Scaffold chứa dependency lỗi ở template mới | Template maintainer sửa source và phát hành update | Application team áp dụng PR vào project hiện có |
-| Shared runner, reusable workflow hoặc platform API | Platform team | Security đánh giá mức ảnh hưởng |
-| Policy hoặc control definition | Security/control owner | Platform tích hợp; application team xử lý vi phạm |
-| Base image hoặc managed runtime | Runtime/platform owner phát hành bản an toàn | Application team rebuild và deploy |
+| `deprecated` | Cảnh báo consumers, đề xuất đường thay thế | Phụ thuộc được biết và truyền thông |
+| Ngừng traffic | Điều phối route/DNS, quan sát và rollback | Không còn request quan trọng bị bỏ rơi |
+| Ngừng deploy/CI | Đóng quyền phát hành theo chính sách | Không còn deployment tự phát sinh |
+| Thu hồi secrets/permissions | Gỡ credential, service account, IAM | Không ảnh hưởng dịch vụ khác dùng chung |
+| Lưu trữ/xóa dữ liệu | Theo chính sách retention, backup, pháp lý | Có quyền phê duyệt và audit |
+| Archive repo/catalog | Cập nhật lifecycle hoặc xóa entity phù hợp | Catalog và inventory không còn báo dịch vụ active |
 
-Thời hạn remediation cần dựa trên severity, exploitability, exposure và policy tổ chức. Một finding xuất hiện trong project không tự động có nghĩa template maintainer chịu trách nhiệm; cần truy ngược nguồn thành phần và provenance để xác định owner.
+Không tự động xóa tài nguyên chỉ vì catalog gắn `deprecated`. Trạng thái này là tín hiệu vòng đời; cần quy trình decommission riêng có kiểm tra dữ liệu, dependency và quyền xóa.
 
-## Quản lý drift giữa project và template
+## 14. Chuẩn hóa hợp đồng hỗ trợ bằng các artifact có thể dùng ngay
 
-Drift là khác biệt tích lũy giữa project đã tạo và phiên bản template hoặc baseline hiện được hỗ trợ. Drift có thể xuất hiện vì application team thay đổi file, template được nâng cấp hoặc platform thay đổi API và policy.
+Một IDP nên công bố cho người tạo dịch vụ **ai chịu trách nhiệm về cái gì ngay lúc handoff**. Hợp đồng có thể nằm trong portal, trang hướng dẫn hoặc chính README của repository.
 
-Không phải mọi drift đều xấu. Code nghiệp vụ và cấu hình riêng là lý do project tồn tại. Cần phân biệt:
+### Ví dụ bảng hỗ trợ trong README
 
-- **Expected customization:** khác biệt có chủ đích do application team sở hữu.
-- **Upstream update pending:** thay đổi mới của template chưa được project tiếp nhận.
-- **Managed configuration drift:** file hoặc cấu hình do platform quản lý đã lệch khỏi baseline.
-- **Policy drift:** project không còn đáp ứng guardrail bắt buộc.
-- **Unknown drift:** khác biệt chưa có owner hoặc lý do được ghi nhận.
+~~~markdown
+## Ownership và hỗ trợ
 
-### Theo dõi nguồn gốc và trạng thái đồng bộ
+- Service: orders-api
+- Owner: group:default/team-checkout
+- Repo: https://github.com/example-org/orders-api
+- Template nguồn: node-http-service@2.1.0
 
-Catalog hoặc repository metadata nên cho biết template version, thời điểm kiểm tra update gần nhất, PR upstream đang mở và các control đang lệch. Công cụ không nên chỉ so sánh toàn bộ file theo byte vì nhiều khác biệt là tùy biến hợp lệ. Cần biết file nào do template quản lý, file nào là extension point và file nào thuộc application team.
+Đội ứng dụng duy trì business code, test, cấu hình và triển khai của dịch vụ.
+Đội nền tảng duy trì template, workflow CI và module được dùng chung.
 
-Một cách đơn giản là phân loại file:
+### Khi cần cập nhật
+1. Theo dõi pull request nâng component từ bot nền tảng.
+2. Review diff, chạy test và kiểm tra plan/deployment nếu liên quan.
+3. Merge và release theo quyền môi trường.
+4. Xác minh trạng thái thực tế, cập nhật runbook nếu cần.
 
-| Phân loại | Ví dụ | Cách xử lý update |
+### Khi có sự cố
+- Lỗi ứng dụng: theo runbook của service owner.
+- Lỗi component chung: xem service catalog của component và kênh hỗ trợ platform.
+- Ngoại lệ policy: dùng quy trình phê duyệt rủi ro của tổ chức.
+~~~
+
+Địa chỉ Git, phiên bản và tên đội trên chỉ là ví dụ; template phải render dữ liệu thật và chỉ đưa **kênh hỗ trợ có thể tra cứu** khi đã được tổ chức cung cấp. Không tự tạo email, đường dẫn incident hoặc lịch trực mà chưa xác minh.
+
+### Mẫu thông tin cho một shared component
+
+~~~yaml
+# platform-component-contract.yaml - ví dụ schema NỘI BỘ
+componentId: node-ci
+ownerRef: group:default/platform-team
+distribution: github-reusable-workflow
+versionPolicy: pinned-commit
+supportedMajor: 3
+upgradeMode: pull-request
+compatibility:
+  nodeMajor: [20, 22]
+support:
+  releaseNotes: "Xem tài liệu catalog của component"
+  escalation: "Tra cứu thông tin hỗ trợ trong service catalog"
+~~~
+
+Schema trên chỉ là **đặc tả minh họa**, không phải schema chuẩn được GitHub, Backstage hoặc một registry cụ thể nhận tự động. Nếu sử dụng thật, tổ chức cần định nghĩa nơi lưu, schema validation, quyền sửa và cơ chế đồng bộ thông tin này với ref thực tế.
+
+## 15. Đo lường trách nhiệm và chất lượng cập nhật
+
+Đội nền tảng không thể chỉ đo **số lần tạo repo**. Giá trị của IDP còn thể hiện ở khả năng giữ cho nhiều dịch vụ sử dụng golden path được nâng cấp an toàn, kịp thời và ít gián đoạn.
+
+| Chỉ số | Cách đo | Chủ thể nên theo dõi |
 | --- | --- | --- |
-| Template-owned | Generator metadata, scaffold config chưa được tùy biến | Có thể tạo PR cập nhật tự động sau kiểm thử |
-| Platform-managed | Reusable workflow reference, policy bundle | Quản lý tập trung hoặc PR có owner review |
-| Application-owned | Business source, domain config, tests | Không ghi đè; chỉ đề xuất thay đổi khi có lý do |
-| Extension-owned | Hook hoặc plugin theo contract | Cập nhật theo compatibility contract và test |
+| Owner coverage | % service có owner hợp lệ và kênh hỗ trợ | Platform + service catalog owner |
+| Dependency inventory coverage | % repo truy xuất được version component đang dùng | Platform |
+| Time to upgrade | Từ phát hành component đến PR merge và version chạy thực tế | Component + application owners |
+| Security remediation time | Từ advisory đến môi trường liên quan đã được xác minh sửa | Security + owners |
+| Upgrade PR success rate | % PR nâng version vượt CI/policy trên lần đầu | Platform/component owners |
+| Migration backlog | Repo đang dùng version hết hỗ trợ theo mức độ rủi ro | Platform + engineering leads |
+| Exception age | Ngoại lệ còn hiệu lực/hết hạn và thời gian xử lý | Policy owner |
+| Post-upgrade incidents | Sự cố hoặc rollback sau nâng component | Platform + app/SRE |
+| Ownership transfer lead time | Thời gian từ yêu cầu chuyển owner đến quyền/catalog nhất quán | Identity/catalog + app owners |
+| Developer friction | Ticket/100 lần nâng cấp và đánh giá trải nghiệm | Platform product owner |
 
-Việc phân loại nên được ghi trong tài liệu hoặc manifest. Nếu không, một bot update có thể ghi đè logic riêng hoặc bỏ qua một file cần security fix.
+Các chỉ số cần tách **repo tạo mới**, **repo đang hoạt động**, **version mã nguồn** và **version runtime**. Đếm một PR đã mở như một bản nâng cấp hoàn tất sẽ làm đẹp dữ liệu sai. Với thông tin security, mức độ hiển thị dashboard nên theo quyền và tránh lộ chi tiết phơi nhiễm không cần thiết.
 
-### Tạo pull request cập nhật an toàn
+### Diễn giải một tình huống
 
-Một PR từ template maintainer nên chứa:
+Nếu bot tạo PR cho 95% repo nhưng chỉ 35% được merge trong thời hạn, nguyên nhân có thể là PR gây conflict, thiếu reviewer, CI không ổn định hoặc thay đổi API quá khó. Cải thiện cần tập trung vào migration tool, hợp đồng tương thích, lịch release và ownership chứ không chỉ tăng tần suất nhắc nhở.
 
-- template ID, phiên bản nguồn và phiên bản đích;
-- danh sách file thay đổi và lý do;
-- mức độ tương thích và breaking change nếu có;
-- vulnerability hoặc policy finding liên quan;
-- migration instruction và cách rollback;
-- test đã chạy và kết quả;
-- owner cần review và deadline nếu là bản vá bắt buộc.
+Nếu các repo nâng ref CI nhanh nhưng build lỗi sau mỗi lần update, có thể shared workflow thiếu consumer contract test hoặc versioning không đúng cam kết. Đây là trách nhiệm chất lượng sản phẩm nền tảng, cần sửa tại nguồn và tăng canary coverage.
 
-Không nên merge tự động các thay đổi có thể ảnh hưởng tới behavior ứng dụng hoặc production mà không có policy cho phép. Có thể tự động merge các thay đổi nhỏ, đã kiểm chứng, trên file template-owned nếu team đã opt-in và có rollback phù hợp.
+## 16. Tình huống thực hành: cập nhật `orders-api` sau sáu tháng
 
-## Vòng đời trách nhiệm sau khi tạo project
+**Bối cảnh:** `orders-api` do `team-checkout` tạo từ `node-http-service@2.1.0`. Repo đang dùng reusable workflow `node-ci@3.2.1`, telemetry SDK `1.4.2` và module Kubernetes `4.1.0`. Platform phát hành template `2.2.0` cùng phiên bản CI mới. Security cũng công bố một yêu cầu nâng base image trong thời hạn do chính sách nội bộ đặt ra.
 
-Ownership có thể thay đổi theo thời gian. Team có thể đổi tên, service chuyển sang nhóm khác, repository được archive hoặc application được thay thế. Vì vậy, handoff không phải một sự kiện duy nhất; metadata và quyền cần được rà soát định kỳ.
+### Quyết định và hành động của từng bên
 
-Một vòng đời điển hình:
+**1. Platform phát hành:** đội nền tảng kiểm thử template `2.2.0` với các fixture, ghi changelog, công bố version mới và biết rõ repo cũ **không được render lại**. Workflow `node-ci` mới có ref bất biến và release note.
 
-```mermaid
-stateDiagram-v2
-    [*] --> Generated
-    Generated --> HandoffPending
-    HandoffPending --> Owned: team accepts
-    HandoffPending --> NeedsAssignment: owner missing or rejects
-    NeedsAssignment --> HandoffPending: assign new owner
-    Owned --> Maintained: normal development and operations
-    Maintained --> OwnershipTransfer: team changes
-    OwnershipTransfer --> Maintained: new owner accepts
-    Maintained --> Deprecated: service retirement planned
-    Deprecated --> Archived: workload stopped and retention satisfied
-    Archived --> [*]
-```
+**2. Inventory tìm đối tượng liên quan:** bot tra catalog để xác định owner, đọc ref workflow/lockfile hiện hành và lọc repo cần nâng. Các repo không dùng component bị ảnh hưởng không bị tạo PR vô ích.
 
-Các mốc cần xem xét:
+**3. Bot tạo hai PR có phạm vi rõ:** một PR cập nhật workflow CI, một PR nâng base image/dependency cùng các file lock liên quan. Mỗi PR chứa diff, lý do, kiểm thử và cách revert. Nếu thay module IaC, PR kèm plan có thể review và yêu cầu phê duyệt môi trường.
 
-- **Generated:** template generator đã tạo repository và metadata provenance.
-- **Handoff pending:** application team được thông báo và cần xác nhận owner, support model.
-- **Owned:** repository, catalog, quyền review và tài liệu có owner hợp lệ.
-- **Maintained:** application team thực hiện cập nhật, release và vận hành định kỳ.
-- **Ownership transfer:** team cũ bàn giao code, quyền, on-call, runbook, chi phí và exception cho team mới.
-- **Deprecated/Archived:** service dừng phát triển hoặc vận hành; owner xử lý dependency, dữ liệu, resource và retention.
+**4. Đội Checkout xác minh:** owner review, chạy tests/CI, đánh giá ảnh hưởng đến hành vi dịch vụ. Đối với bản vá có yêu cầu thời hạn, cập nhật theo ưu tiên được công bố; nếu chưa thể nâng, xin ngoại lệ có người phê duyệt và mitigation thích hợp.
 
-Khi chuyển ownership, không chỉ thay một trường `ownerTeam`. Cần xác nhận team mới có quyền repository, quyền deploy, quyền xem log, truy cập secret, on-call, ngân sách và khả năng tiếp nhận incident. Team cũ chỉ nên được gỡ khỏi quyền sau khi handoff hoàn tất.
+**5. Đội Checkout triển khai:** release pipeline áp dụng đúng quyền, image theo digest/version đã kiểm tra. SRE/owner theo dõi health, error rate, latency và telemetry sau canary.
 
-## Ví dụ: project ledger-api được tạo từ template
+**6. Inventory đóng vòng lặp:** hệ thống ghi nhận ref mới trong Git và version triển khai, đối chiếu với yêu cầu bảo mật; trạng thái được đánh dấu hoàn tất **sau khi xác nhận môi trường liên quan đã sửa**, không chỉ sau khi PR merge.
 
-Một developer của team `payments-platform` tạo `ledger-api` từ template `http-service@3.2.1`. Generator tạo repository, pipeline, README, CODEOWNERS, catalog metadata và liên kết tới reusable workflow của platform.
+**7. Tình huống rollback:** nếu CI mới làm build lỗi, Checkout có thể revert ref và thông báo platform. Nếu base image mới gây lỗi runtime, đội vận hành rollback artifact theo quy trình và mở incident/PR sửa, đồng thời theo dõi thời hạn remediation.
 
-### Tại thời điểm tạo
+### Bài tập thiết kế ownership
 
-1. Developer chọn owner team và khai báo tên service, runtime, environment.
-2. Portal kiểm tra team tồn tại, người tạo có quyền tạo project và các tham số hợp lệ.
-3. Generator tạo repository và ghi lại template version cùng source revision.
-4. Catalog đăng ký service ở lifecycle phù hợp, ban đầu có thể là `development`.
-5. CODEOWNERS, branch protection, pipeline và tài liệu được cấu hình.
-6. Application team nhận thông báo handoff và xác nhận owner, support channel, runbook và trách nhiệm vận hành.
-7. Workflow chỉ đánh dấu project đã bàn giao khi các điều kiện bắt buộc hoàn tất.
+Hãy lập hợp đồng cho một template mới tạo **background worker** có queue, retry và autoscaling, trả lời:
 
-### Sau khi project hoạt động
+1. Ai duy trì đoạn code xử lý message và ai duy trì package retry/backoff chung?
+2. Ai được đổi consumer concurrency, queue policy và quyền truy cập secret?
+3. Khi SDK telemetry mới gây tăng CPU ở 20 worker, ai xử lý nguồn lỗi, ai rollback từng dịch vụ?
+4. Nếu SRE đặt policy bắt buộc không chạy worker với quyền root, việc thực thi nên ở CI, admission hay cả hai?
+5. Khi worker đổi owner, cần cập nhật metadata, quyền, cảnh báo và backlog nâng cấp nào?
+6. Khi một phiên bản module queue hết hỗ trợ, hệ thống chứng minh đã migrate hết consumers bằng cách nào?
 
-- Application team nâng cấp Spring dependency, sửa code, duy trì test, cấu hình SLO và xử lý vulnerability trong dependency của service.
-- Template maintainer phát hành `http-service@3.3.0`, bổ sung kiểm tra cấu hình và sửa một lỗi trong scaffold. Công cụ tạo PR cho project đang dùng phiên bản cũ.
-- Platform team nâng cấp reusable workflow và runner service. Project tiếp nhận thay đổi theo contract của workflow.
-- Security team cập nhật policy về secret scanning. Policy được thực thi trong pipeline dùng chung; application team xử lý finding nếu code hoặc repository vi phạm.
-- Catalog đồng bộ owner, repository link, lifecycle và template provenance. Application team cập nhật metadata khi service chuyển sang production hoặc thay đổi owner.
+Một câu trả lời tốt sẽ liệt kê **owner quyết định cuối cùng**, **người thực hiện**, **nguồn sự thật**, **điểm thực thi policy**, **bằng chứng hoàn tất** và **đường xử lý ngoại lệ**.
 
-Nếu PR từ template thay đổi file pipeline có ảnh hưởng tới cách deploy production, application team cần review và chạy test trước khi merge. Nếu thay đổi là bản vá bảo mật khẩn cấp, policy tổ chức có thể đặt deadline và quy trình escalation. Template maintainer chịu trách nhiệm phát hành bản sửa và hướng dẫn; application team chịu trách nhiệm áp dụng vào service, trừ khi phần đó được quản lý tập trung.
+### Checklist nghiệm thu hợp đồng sau khởi tạo
 
-## Đo lường chất lượng ownership và cập nhật
+- [ ] Template ghi rõ phần sinh một lần, dependency pin và runtime service dùng chung.
+- [ ] Handoff có service owner, component owners, support route và người có quyền approve thay đổi.
+- [ ] Catalog và identity được dùng để xác minh ownership; CODEOWNERS và quyền repo phù hợp.
+- [ ] Có inventory template version, component refs hiện hành và runtime version khi cần.
+- [ ] Mỗi component có contract, compatibility matrix, changelog, support window và phương án rollback.
+- [ ] Có cơ chế cập nhật thích hợp: template release, PR, module version, policy hoặc runtime rollout.
+- [ ] Cập nhật ứng dụng được kiểm thử, review và triển khai theo quyền; không ghi đè tùy chỉnh hợp lệ.
+- [ ] Cập nhật security có triage, deadline, owner, mitigation và bằng chứng remediation.
+- [ ] Có quy trình tiếp nhận sự cố shared component và cách escalation giữa platform và service owner.
+- [ ] Có quy trình chuyển owner, deprecate, archive và thu hồi tài nguyên/dữ liệu an toàn.
+- [ ] Đo adoption, upgrade lead time, exception age, rollback và trải nghiệm developer.
 
-Để biết cơ chế handoff có hoạt động, platform team cần đo cả mức độ rõ ràng của ownership và khả năng các project nhận cập nhật.
-
-| Chỉ số | Ý nghĩa | Câu hỏi quản trị |
-| --- | --- | --- |
-| Owner coverage | Tỷ lệ project có owner team hợp lệ | Có project nào không ai chịu trách nhiệm không? |
-| Handoff completion | Tỷ lệ project hoàn tất xác nhận ownership | Developer có tiếp nhận nghĩa vụ sau khi tạo không? |
-| Time to ownership | Thời gian từ generated tới owner accepted | Có điểm nghẽn trong bàn giao không? |
-| Template provenance coverage | Tỷ lệ project lưu template ID/version/revision | Có truy được nguồn gốc project không? |
-| Update adoption | Tỷ lệ project áp dụng upstream update theo deadline | Các bản sửa quan trọng có tới được project hiện có không? |
-| Vulnerability remediation time | Thời gian từ finding tới khi khắc phục | Owner có xử lý đúng hạn không? |
-| Managed drift | Số hoặc tỷ lệ project lệch managed baseline | Có cấu hình nền tảng nào bị trôi không? |
-| Overdue update | PR cập nhật quá hạn hoặc chưa được xử lý | Có project đang tích lũy rủi ro không? |
-| Ownership transfer completion | Tỷ lệ chuyển owner có đủ quyền và support handoff | Team mới có thể vận hành ngay không? |
-| Orphaned project | Project không có owner hoặc owner không còn tồn tại | Có tài sản bị bỏ quên cần xử lý không? |
-
-Các chỉ số cần có định nghĩa và phạm vi. Ví dụ, `update adoption` chỉ nên tính những project đủ điều kiện nhận thay đổi, không tính project đã retired hoặc đã pin version có lý do được chấp nhận. Tỷ lệ owner coverage cao cũng chưa đủ nếu owner không có quyền truy cập hoặc không biết mình chịu trách nhiệm.
-
-Không nên dùng số lượng PR update làm thước đo duy nhất. Nhiều PR có thể phản ánh template thay đổi quá thường xuyên hoặc update automation tạo quá nhiều nhiễu. Cần xem tỷ lệ merge, thời gian xử lý, lỗi sau update và phản hồi của application team.
-
-## Những lỗi thường gặp
-
-| Lỗi | Hệ quả | Cách khắc phục |
-| --- | --- | --- |
-| Cho rằng template maintainer sở hữu mọi project được sinh ra | Không có application owner thực sự; platform team bị quá tải | Bắt buộc xác nhận owner trong handoff |
-| Không lưu template version và source revision | Khó truy nguồn lỗi và xác định migration | Ghi provenance vào repository và catalog |
-| Nghĩ cập nhật template tự sửa project cũ | Project tiếp tục dùng scaffold hoặc dependency lỗi thời | Công bố update mechanism và tạo PR/migration rõ ràng |
-| Bot ghi đè file đã tùy biến | Mất logic ứng dụng hoặc cấu hình riêng | Phân loại file ownership, dùng diff và review |
-| Không phân biệt shared workflow với pipeline riêng | Trách nhiệm sửa lỗi bị đùn đẩy | Xác định contract và owner cho từng lớp |
-| Không có CODEOWNERS hoặc support contact | PR và incident không tới đúng người | Sinh ownership metadata và xác minh khi handoff |
-| Security chỉ gửi finding mà không có remediation owner | Lỗ hổng tồn tại lâu | Gắn finding với source component và owner cụ thể |
-| Không chuyển quyền khi đổi team | Team mới không thể deploy hoặc xử lý incident | Dùng checklist transfer bao gồm code, access, on-call và cost |
-| Để project không owner tiếp tục hoạt động | Rủi ro vận hành và chi phí không kiểm soát | Phát hiện orphan và quy trình reassignment/retirement |
-| Chỉ đo template adoption | Không biết project có được duy trì tốt sau khởi tạo không | Đo handoff, update adoption, drift và remediation |
-
-## Checklist trách nhiệm sau khi sinh project
-
-Trước khi đóng workflow tạo project, hãy xác nhận:
-
-- owner team và technical contact đã được xác minh;
-- application team đã chấp nhận repository và service ownership;
-- template ID, version và source revision được lưu lại;
-- repository permission, CODEOWNERS và branch protection phù hợp;
-- ranh giới giữa application-owned, template-owned và platform-managed được tài liệu hóa;
-- README, runbook, support channel và dashboard có liên kết hợp lệ;
-- cơ chế cập nhật template và reusable workflow được công bố;
-- dependency, base image và runtime có owner cùng quy trình patch;
-- policy/security finding có người xử lý và deadline phù hợp;
-- catalog metadata có nguồn chuẩn và owner cập nhật;
-- quy trình transfer, deprecation và archive có trách nhiệm rõ;
-- dashboard theo dõi owner coverage, handoff và update adoption.
-
-Template tạo ra một dự án có thể bắt đầu nhanh; ownership rõ ràng giúp dự án tiếp tục an toàn và bền vững. Khi application team, template maintainer, platform team và control owner hiểu đúng phần việc của mình, các cập nhật có thể đi tới repository hiện có mà không ghi đè thay đổi riêng hoặc tạo khoảng trống trách nhiệm. Đó là điều kiện để project template trở thành một năng lực sản phẩm được duy trì xuyên suốt vòng đời ứng dụng trong Internal Developer Platform.
+Một project template có giá trị dài hạn khi **trách nhiệm không kết thúc tại nút “Create service”**. Trong IDP, đội nền tảng tiếp tục duy trì golden path, phát hành các năng lực dùng chung và giúp nâng cấp có kiểm soát; đội sản phẩm tiếp tục sở hữu sự an toàn, hành vi và vòng đời của dịch vụ cụ thể. Hợp đồng rõ, inventory đúng và quy trình cập nhật có kiểm chứng sẽ giữ được cả tính tự chủ của lập trình viên lẫn chuẩn vận hành chung khi hệ thống phát triển.

@@ -1,590 +1,1489 @@
 # Đo tỷ lệ sử dụng, người dùng quay lại và mức hoàn thành hành trình
 
-## 1. Vì sao cần đo mức sử dụng và hành trình của IDP?
+Một Internal Developer Platform (IDP) có thể có hàng trăm service catalog entries, hàng chục template và một portal đẹp, nhưng điều đó chưa chứng minh developer đang nhận được giá trị. Có người đăng nhập mỗi ngày nhưng vẫn phải nhắn platform team để tạo service. Có người chỉ vào portal một lần, hoàn tất tạo service, cấp môi trường và deploy trong vài phút rồi quay lại làm việc với sản phẩm. Có team dùng golden path thường xuyên nhưng vẫn mắc ở bước cấp quyền production. Nếu chỉ đếm page views, login hoặc số lần click nút Deploy, platform có thể báo tăng trưởng trong khi công việc thực tế của developer không được cải thiện.
 
-Internal Developer Platform (IDP) cung cấp portal, service catalog, template, self-service API, workflow provisioning, pipeline triển khai và các capability vận hành dùng chung. Việc một tính năng đã được triển khai hoặc có nhiều lượt đăng nhập chưa chứng minh rằng developer đang nhận được giá trị từ nền tảng.
+Đo hiệu quả IDP cần trả lời ba câu hỏi khác nhau:
 
-Một IDP có thể có hàng nghìn tài khoản nhưng chỉ một nhóm nhỏ thực sự tạo service. Developer có thể mở portal nhiều lần nhưng không tìm được template phù hợp; một request có thể được gửi thành công nhưng bị bỏ dở ở bước approval; một nhóm có thể tạo service đầu tiên rồi quay lại dùng platform cho những service tiếp theo, trong khi nhóm khác quay về quy trình thủ công. Các tình huống này cần những phép đo khác nhau.
+1. **Tỷ lệ sử dụng (adoption/usage):** bao nhiêu developer hoặc team trong nhóm có thể sử dụng đã thực sự dùng những năng lực có giá trị của platform?
+2. **Người dùng quay lại (retention/repeat use):** sau lần sử dụng đầu tiên, developer có tiếp tục quay lại khi có nhu cầu phù hợp hay platform chỉ được thử một lần?
+3. **Mức hoàn thành hành trình (journey completion):** người dùng có hoàn thành công việc đầu-cuối như tạo service, cấp tài nguyên, triển khai và xác minh kết quả hay bị mắc ở một bước?
 
-Đo tỷ lệ sử dụng (adoption/usage), người dùng quay lại (returning users/retention) và mức hoàn thành hành trình (journey completion) giúp trả lời ba câu hỏi:
+Một **Internal Developer Platform** là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Vì vậy đo lường cần theo dõi **công việc developer muốn hoàn thành**, không chỉ hoạt động trên giao diện. Bài này xây dựng cách đo adoption, retention và journey completion có định nghĩa rõ, mẫu số hợp lý, event đáng tin, phân nhóm phù hợp, quyền riêng tư và vòng lặp cải tiến sản phẩm.
 
-- **Ai đang sử dụng IDP và capability nào được sử dụng?**
-- **Người dùng có quay lại khi phát sinh nhu cầu tiếp theo không?**
-- **Người dùng có hoàn thành được công việc từ lúc bắt đầu đến kết quả có giá trị không?**
+Bài thuộc chương **Đo hiệu quả** của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Module khám phá service catalog, template, self-service API, guardrail, vận hành nền tảng và cách đo trải nghiệm nhà phát triển. Các ví dụ event, schema, metric và endpoint trong bài là mô hình tham khảo; tổ chức cần điều chỉnh theo hệ thống identity, telemetry và privacy policy đang sử dụng.
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, các phép đo này cần phản ánh kết quả công việc của developer: tạo service đúng, cấp tài nguyên an toàn, triển khai thành công và tìm được thông tin để tiếp tục vận hành. Đăng nhập, page view hay số request chỉ là tín hiệu hành vi; chúng cần được đặt trong bối cảnh của hành trình và outcome thực tế.
+> **Nguyên tắc:** Đo **người dùng có hoàn thành công việc phù hợp hay không**, theo một mẫu số có thể giải thích; phân biệt người dùng, team, service và workload; tính retention theo cơ hội sử dụng; và kết hợp tốc độ với chất lượng, độ tin cậy, bảo mật cùng trải nghiệm developer.
 
-## 2. Phân biệt adoption, usage, retention và journey completion
+## 1. Mục tiêu học tập
 
-Các thuật ngữ có liên quan nhưng không thể dùng thay thế nhau.
+Sau bài này, bạn có thể:
 
-| Khái niệm | Câu hỏi | Ví dụ IDP |
-|---|---|---|
-| Availability/eligibility | Ai có thể dùng capability? | Developer thuộc project đã được cấp quyền tạo service |
-| Adoption | Bao nhiêu người/nhóm đủ điều kiện đã bắt đầu sử dụng? | Tỷ lệ developer đủ điều kiện đã tạo hoặc quản lý service qua IDP |
-| Usage/engagement | Người dùng sử dụng thường xuyên hoặc sâu tới mức nào? | Số developer thực hiện thao tác self-service có ý nghĩa trong 28 ngày |
-| Activation | Người dùng đã đạt giá trị đầu tiên chưa? | Service đầu tiên được tạo và deployment development thành công |
-| Returning use | Người dùng có quay lại thực hiện một hành động có ý nghĩa trong kỳ sau không? | Developer quay lại tạo môi trường hoặc deploy service khác |
-| Retention | Một cohort người dùng còn hoạt động sau một khoảng thời gian không? | Cohort onboard trong tháng vẫn có hành động self-service ở tuần thứ tư |
-| Journey completion | Người dùng có hoàn thành toàn bộ hành trình mục tiêu không? | Từ chọn template tới service healthy và tìm được endpoint |
-| Outcome/impact | Công việc có cải thiện không? | Giảm thời gian đưa service đầu tiên lên môi trường phát triển |
+1. Phân biệt adoption, usage, activation, retention, repeat use và journey completion.
+2. Chọn đơn vị đo phù hợp: developer, team, service, journey, environment hoặc capability.
+3. Xây dựng eligible population và denominator chính xác cho adoption rate.
+4. Định nghĩa active use dựa trên hành động có giá trị, không dựa riêng login/page view.
+5. Đo activation từ lần đầu đến thời điểm developer đạt giá trị đầu tiên.
+6. Đo retention theo cohort, time window và opportunity-to-use.
+7. Thiết kế funnel và journey completion cho service creation, provisioning và deployment.
+8. Phân biệt completion, success, abandonment, blocked, retry và unknown.
+9. Xây dựng event taxonomy, event schema, identity mapping và instrumentation.
+10. Phân nhóm theo team, role, service class, capability, maturity và platform version.
+11. Bảo vệ privacy, giảm dữ liệu nhạy cảm và tránh theo dõi cá nhân quá mức.
+12. Kiểm tra chất lượng dữ liệu, attribution, deduplication và event ordering.
+13. Thiết kế dashboard/metric tree kết hợp adoption, retention, task success, DX và guardrails.
+14. Dùng cohort analysis, experiment và qualitative feedback để tìm nguyên nhân.
+15. Biến số liệu thành quyết định sản phẩm, ưu tiên roadmap và hành động cải tiến.
 
-Một tính năng có thể có adoption cao nhưng journey completion thấp: nhiều người bắt đầu request nhưng ít người nhận được resource. Retention thấp cũng không nhất thiết là vấn đề nếu capability chỉ được dùng vài tháng một lần; cần so sánh với nhịp công việc tự nhiên.
+## 2. Vì sao login và page view chưa chứng minh adoption?
 
-## 3. Xác định đơn vị đo và mẫu số
+Giả sử một portal có 1.000 developer được cấp quyền. Trong tháng:
 
-Trước khi tính tỷ lệ, cần xác định đang đo người dùng, team, service, project hay operation. Mẫu số sai sẽ khiến chỉ số có vẻ tốt hoặc xấu dù hành vi không đổi.
+- 800 người đăng nhập.
+- 700 người xem trang chủ.
+- 300 người mở service catalog.
+- 120 người tạo service mới.
+- 90 người hoàn tất tạo service và deploy staging.
+- 40 người dùng lại self-service provisioning trong một hành trình khác.
 
-### 3.1. Các đơn vị thường dùng
+Nếu báo cáo chỉ nói “80% developer active” dựa trên login, platform có vẻ được sử dụng rộng rãi. Nhưng chỉ 12% eligible developers hoàn thành một hành trình tạo service có giá trị trong tháng. Hai số đo trả lời hai câu hỏi khác nhau.
 
-| Đơn vị | Dùng để đo | Lưu ý |
-|---|---|---|
-| User/developer | Adoption và returning use ở cấp cá nhân | Cần định nghĩa identity ổn định và loại tài khoản kỹ thuật |
-| Team | Mức thâm nhập trong tổ chức và mức sử dụng theo nhóm | Một team có nhiều developer và nhiều service |
-| Service | Adoption của template/capability theo vòng đời service | Một service có thể do nhiều người vận hành |
-| Project | Mức sử dụng theo phạm vi ngân sách hoặc sản phẩm | Cần xử lý project đổi owner hoặc hợp nhất |
-| Operation | Kết quả của request/provisioning/deployment | Một người có thể tạo nhiều operation |
-| Journey instance | Một lần người dùng thực hiện hành trình cụ thể | Cần có journey ID và định nghĩa điểm bắt đầu/kết thúc |
+### 2.1. Activity không đồng nghĩa value
 
-Không cộng lẫn số user, team và service thành một chỉ số tổng. Có thể báo cáo song song để thấy adoption ở nhiều cấp.
+| Hành vi | Có thể đo gì? | Có đủ để kết luận adoption? |
+| --- | --- | --- |
+| Login | Có truy cập | Không |
+| Page view | Có xem trang | Không |
+| Search catalog | Có tìm kiếm | Chưa đủ |
+| Mở template detail | Có cân nhắc | Chưa đủ |
+| Submit service request | Bắt đầu hành trình | Chưa đủ |
+| Service được tạo và catalog record Ready | Hoàn thành một tác vụ | Có thể là activation |
+| Provision resource và dùng được | Nhận giá trị self-service | Có |
+| Deploy qua golden path và runtime Ready | Hoàn thành delivery journey | Có |
+| Quay lại dùng capability khi có nhu cầu tiếp theo | Repeat use/retention | Có, nếu cơ hội sử dụng được xác định |
 
-### 3.2. Eligible population
+### 2.2. Đo theo giá trị sản phẩm
 
-Mẫu số của adoption nên là số đối tượng thực sự có khả năng và nhu cầu sử dụng capability trong kỳ đo. Ví dụ, tỷ lệ sử dụng tính năng tạo database chỉ nên tính developer thuộc project có quyền và use case cần database, không phải toàn bộ nhân viên công ty.
+IDP không phải mạng xã hội cần tối đa thời gian ở lại portal. Một trải nghiệm tốt có thể giúp developer hoàn thành tác vụ nhanh rồi rời đi. Do đó, session duration tăng có thể là dấu hiệu tốt hoặc xấu; phải đọc cùng completion, error và time-to-task.
 
-Định nghĩa eligibility cần rõ:
+### 2.3. Số liệu cần có ngữ cảnh
 
-- Người dùng đã được provision account và có quyền phù hợp.
-- Team/project đã onboard vào IDP.
-- Capability đã khả dụng ở environment và region của họ.
-- Tác vụ thực sự nằm trong phạm vi công việc của đối tượng.
-- Thời gian tính bắt đầu sau khi người dùng có cơ hội sử dụng.
+“Có 500 lần deploy” không cho biết:
+- 500 deploy thành công hay có nhiều retry?
+- 500 operation thuộc 500 service hay một service?
+- Có bao nhiêu team đủ điều kiện dùng?
+- Deploy qua IDP hay native pipeline bên ngoài?
+- Có deploy vào production hay chỉ staging?
+- Runtime có đạt Ready?
+- Người dùng có phải nhờ platform operator thao tác hộ?
 
-Nếu đưa cả tài khoản chưa onboard hoặc nhóm không có nhu cầu vào mẫu số, adoption sẽ bị đánh giá thấp. Nếu chỉ đưa những người đã sử dụng vào mẫu số, tỷ lệ sẽ bị thổi phồng.
+## 3. Từ điển metric: adoption, activation, retention và completion
 
-## 4. Định nghĩa một active user có ý nghĩa
+| Khái niệm | Định nghĩa thực dụng trong IDP | Ví dụ |
+| --- | --- | --- |
+| **Eligible population** | Nhóm developer/team có nhu cầu và quyền sử dụng capability trong kỳ | Developers thuộc team đã onboard |
+| **Reach** | Người dùng đã biết/đã truy cập sản phẩm | Mở portal |
+| **Adoption** | Tỷ lệ eligible population thực sự dùng capability có giá trị | Dùng template để tạo service |
+| **Activation** | Người dùng đạt first value event sau onboarding | Service đầu tiên được provision thành công |
+| **Active use** | Có ít nhất một hành động có giá trị trong window | Hoàn thành deployment journey |
+| **Repeat use** | Thực hiện tác vụ có giá trị lần nữa | Provision/deploy service khác |
+| **Retention** | Cohort tiếp tục dùng trong các kỳ sau khi có cơ hội | Team quay lại dùng self-service trong tuần tiếp theo |
+| **Journey start** | Bắt đầu một workflow được định nghĩa | Submit create-service request |
+| **Journey completion** | Đạt điều kiện kết thúc của workflow | Service Ready và owner/catalog binding hợp lệ |
+| **Task success rate** | Tỷ lệ journey đạt kết quả thành công | Completed / eligible started journeys |
+| **Abandonment** | Journey bắt đầu nhưng không có completion trong thời hạn | Request bị bỏ dở |
+| **Time to value** | Thời gian từ điểm bắt đầu đến kết quả có giá trị đầu tiên | Onboarding tới first deploy Ready |
+| **Friction** | Bước lỗi, retry, chờ, hỗ trợ hoặc thao tác thủ công | Ticket để cấp quyền |
+| **Capability adoption** | Mức sử dụng của một năng lực riêng | Golden path deployment |
 
-Active user nên được xác định bằng hành động thể hiện việc sử dụng capability, không chỉ bằng đăng nhập hoặc tải trang.
+### 3.1. Định nghĩa phải gắn với hành vi quan sát được
 
-Một định nghĩa cho IDP có thể tính người dùng là active khi trong cửa sổ thời gian đã chọn họ thực hiện ít nhất một hành động có ý nghĩa, chẳng hạn:
+“Active developer” cần được mô tả bằng event cụ thể và điều kiện. Ví dụ: một developer được tính active trong tháng nếu họ là actor của ít nhất một self-service journey hoàn thành, hoặc một thao tác có giá trị được policy chấp nhận. Đừng đổi định nghĩa giữa các dashboard.
 
-- Tạo hoặc cập nhật service metadata.
-- Chọn template và gửi yêu cầu tạo service.
-- Yêu cầu hoặc cấu hình resource qua self-service.
-- Khởi chạy deployment hoặc phê duyệt operation trong phạm vi vai trò.
-- Thực hiện hành động quản lý service qua portal/API.
-- Xem và xử lý operation đang cần hành động từ họ.
+### 3.2. Một user có thể active nhưng team chưa adopted
 
-Các hành động như login, page view, refresh dashboard, heartbeat hoặc API polling tự động không nên tự động làm người dùng trở thành active. Một bot hoặc service account chạy pipeline cũng không phải developer active.
+Một người thử template không có nghĩa team đã chuyển workflow. Cần đo ở cả cấp cá nhân và team, tránh dùng một active champion để kết luận toàn team đã adoption.
 
-### 4.1. Tách human activity và automation activity
+### 3.3. Một team có thể adopted dù mỗi cá nhân dùng ít
 
-IDP có nhiều hành động do automation thực hiện: controller reconcile, bot mở pull request, CI poll trạng thái, webhook retry hoặc agent gửi telemetry. Nếu tính tất cả thành user activity, số active user và usage sẽ sai lệch.
+Platform provisioning thường có tần suất thấp. Team có thể hoàn thành một service onboarding trong quý rồi không cần tạo service mới trong nhiều tháng. Không dùng DAU/MAU như KPI chính duy nhất cho tác vụ hiếm.
 
-Event cần có actor type, ví dụ `human`, `service`, `bot`, `system` hoặc `unknown`. Dashboard adoption ở cấp developer chỉ tính human actor; usage của automation được báo cáo riêng vì nó phản ánh độ phủ và vận hành của platform.
+## 4. Xác định đơn vị đo và phạm vi phân tích
 
-### 4.2. Tác động của role
+Trước khi tính metric, quyết định đơn vị phân tích:
 
-Developer, service owner, approver và platform operator có các hành động khác nhau. Một approver có thể hoạt động bằng cách duyệt request; không cần tạo service để được xem là active. Cần định nghĩa meaningful action theo từng persona và không so sánh trực tiếp các role có nhiệm vụ khác nhau.
+| Đơn vị | Dùng để trả lời | Lưu ý |
+| --- | --- | --- |
+| Developer | Ai đang dùng capability? | Không dùng để xếp hạng cá nhân |
+| Team | Team đã đưa golden path vào workflow chưa? | Xử lý team size/ownership changes |
+| Service/component | Bao nhiêu service được quản lý qua IDP? | Một service có nhiều owner |
+| Journey/operation | Tác vụ có hoàn tất không? | Cần unique journey ID |
+| Capability | Template/provision/deploy nào được dùng? | So sánh các capability |
+| Environment | Adoption ở staging/production? | Risk và permission khác nhau |
+| Organization/business unit | Mức bao phủ toàn tổ chức | Tránh che khác biệt team |
+| Cohort | Nhóm onboard cùng thời gian có tiếp tục dùng? | Cần cohort definition ổn định |
 
-## 5. Đo adoption ở cấp người dùng, team và service
+### 4.1. Chọn grain trước khi tổng hợp
 
-Adoption cần có numerator và denominator rõ ràng, cùng thời gian đo.
+Một event có thể được tính theo user, operation hoặc service. Nếu cộng cả ba, cùng một hành động có thể bị đếm nhiều lần. Bảng fact nên có grain rõ, ví dụ **một hàng cho một journey**, và event stream chi tiết được dùng để tái dựng các bước.
 
-### 5.1. User adoption rate
+### 4.2. Actor khác beneficiary
 
-\[
-\text{User adoption rate} = \frac{\text{Số developer đủ điều kiện có meaningful action}}{\text{Tổng developer đủ điều kiện}} \times 100\%
-\]
+Một platform engineer có thể tạo service thay cho developer; developer là beneficiary nhưng không phải actor thực hiện. Nếu chỉ đếm owner của service, có thể kết luận sai rằng developer tự phục vụ. Cần phân biệt:
+- **Actor:** principal thực hiện hành động.
+- **Requester:** người gửi yêu cầu.
+- **Owner/beneficiary:** team/service nhận giá trị.
+- **Executor:** machine identity thực hiện provisioning/deployment.
 
-Ví dụ minh họa: trong 200 developer đã onboard và có quyền dùng service catalog, 120 người thực hiện ít nhất một hành động self-service có ý nghĩa trong 28 ngày. User adoption rate của kỳ đó là 60%. Con số này không có nghĩa 60% developer đã hoàn thành mọi hành trình.
+### 4.3. User identity và service identity
 
-### 5.2. Team adoption rate
+Automation chạy pipeline hàng ngày không phải một developer quay lại portal. Machine principal cần phân loại riêng; không cộng service accounts vào active developer counts.
 
-\[
-\text{Team adoption rate} = \frac{\text{Số team đủ điều kiện có ít nhất một meaningful outcome}}{\text{Tổng team đủ điều kiện}} \times 100\%
-\]
+## 5. Eligible population: mẫu số quyết định metric có ý nghĩa
 
-Team adoption cho biết nền tảng đã được đưa vào hoạt động của bao nhiêu nhóm. Tuy nhiên, một team chỉ có một champion sử dụng IDP có thể làm team được tính adopted dù phần lớn thành viên vẫn làm thủ công. Vì vậy, nên báo cáo thêm mức độ thâm nhập trong từng team, ví dụ tỷ lệ developer active hoặc tỷ lệ service onboard.
-
-### 5.3. Service adoption rate
-
-\[
-\text{Service adoption rate} = \frac{\text{Số service đủ điều kiện được quản lý qua IDP}}{\text{Tổng service đủ điều kiện}} \times 100\%
-\]
-
-Service adoption hữu ích khi IDP được áp dụng dần theo portfolio. Cần xác định service đủ điều kiện dựa trên loại workload, mức độ hỗ trợ và trạng thái vòng đời; không tính service đã retire hoặc nằm ngoài phạm vi platform.
-
-### 5.4. Adoption theo capability
-
-Đo riêng adoption của template, provisioning, deployment, catalog, observability và self-service operations. Một team có thể sử dụng catalog thường xuyên nhưng chưa dùng provisioning tự phục vụ. Một con số adoption chung có thể che khuất điểm nghẽn của từng capability.
-
-## 6. Chọn cửa sổ thời gian phù hợp với nhịp công việc
-
-DAU, WAU và MAU là các cách tổng hợp active user trong ngày, tuần hoặc tháng. Với IDP, công việc không nhất thiết diễn ra mỗi ngày: developer có thể tạo service một lần, sau đó deploy theo sprint hoặc chỉ thay đổi hạ tầng vài tuần một lần.
-
-Do đó, chọn cửa sổ đo dựa trên chu kỳ công việc:
-
-- Daily active users (DAU) hữu ích cho portal hoặc workflow được dùng hàng ngày, nhưng có thể gây hiểu nhầm với provisioning.
-- Weekly active users (WAU) phù hợp hơn với nhiều hoạt động theo sprint.
-- Monthly active users (MAU) giúp quan sát mức sử dụng rộng hơn trong tháng.
-- Cửa sổ 28 ngày hoặc một chu kỳ release có thể hữu ích khi cần so sánh nhất quán giữa các kỳ.
-
-Không có cửa sổ duy nhất đúng cho mọi capability. Nên công bố cửa sổ và hành động được tính, giữ định nghĩa ổn định khi so sánh theo thời gian và báo cáo nhiều cửa sổ khi nhịp sử dụng khác nhau.
-
-### 6.1. DAU/MAU không phải mục tiêu độc lập
-
-Tỷ lệ DAU/MAU có thể cho thấy tần suất quay lại tương đối trong sản phẩm được dùng thường xuyên. Với IDP, một developer hoàn thành công việc trong một phiên rồi không cần quay lại trong vài tuần vẫn có thể nhận được giá trị cao. Không nên tối ưu tỷ lệ này bằng cách tạo thông báo hoặc thao tác không cần thiết chỉ để tăng số lần truy cập.
-
-## 7. Đo người dùng quay lại và retention theo cohort
-
-Returning user là người đã thực hiện một hành động có ý nghĩa trước đó và tiếp tục thực hiện một hành động có ý nghĩa trong kỳ sau. Chỉ mở lại portal hoặc nhận notification không đủ để kết luận người dùng quay lại sử dụng platform.
-
-### 7.1. Returning user rate
-
-Một định nghĩa đơn giản cho một kỳ đo:
+Adoption rate thường được tính:
 
 \[
-\text{Returning user rate} = \frac{\text{Active users kỳ này đã active ở kỳ trước}}{\text{Active users kỳ trước}} \times 100\%
+\text{Adoption rate} =
+\frac{\text{Eligible units with qualifying use in period}}
+{\text{Eligible units in period}} \times 100\%
 \]
 
-Định nghĩa này cần ghi rõ cách xử lý user mới, user không còn đủ điều kiện và khoảng thời gian giữa hai kỳ. Một cách khác là tính tỷ lệ user active trong kỳ trước có ít nhất một meaningful action trong kỳ hiện tại.
+Công thức đơn giản nhưng **eligible units** cần được định nghĩa. Ví dụ, developer chưa được cấp quyền production không nên nằm trong mẫu số của “production deployment capability adoption”, nhưng có thể nằm trong mẫu số của “service catalog adoption”.
 
-### 7.2. Cohort retention
+### 5.1. Ví dụ mẫu số khác nhau
 
-Cohort là nhóm người dùng có cùng mốc bắt đầu, ví dụ tháng họ onboard hoặc tuần họ hoàn thành activation đầu tiên. Retention theo cohort theo dõi tỷ lệ thành viên của nhóm đó còn thực hiện meaningful action sau các khoảng thời gian xác định.
+| Metric | Eligible population | Không nên tính vào mẫu số |
+| --- | --- | --- |
+| Catalog adoption | Developer/team được onboard và có nhu cầu tạo/own service | External users, bot identities, team chưa onboard |
+| Template adoption | Team tạo service mới trong kỳ và có template phù hợp | Team không có nhu cầu tạo service |
+| Provisioning adoption | Team có quyền và use case provisioning | Team chỉ dùng tài nguyên có sẵn, không cần provisioning |
+| Production deploy adoption | Service/team được phép deploy production qua IDP | Service không có production target hoặc chưa được cấp quyền |
+| Rollback capability usage | Release/incident có rollback use case | Không tính mọi service như thể đều cần rollback trong kỳ |
+
+### 5.2. Eligibility phải được snapshot theo thời gian
+
+Team có thể onboard giữa tháng, rời tổ chức, đổi owner hoặc mất quyền. Dùng trạng thái hiện tại để tính lại mẫu số của các tháng trước có thể làm lịch sử thay đổi. Lưu effective dates hoặc snapshot cohort.
+
+### 5.3. Exclusion cần công khai
+
+Nếu loại team không có nhu cầu hoặc service không có target production, ghi lý do. Đừng âm thầm loại những team adoption thấp để làm tỷ lệ đẹp hơn.
+
+### 5.4. Tránh denominator inflation
+
+Một người có thể thuộc nhiều team hoặc một service có nhiều owner. Chọn quy tắc:
+- Unique developer theo canonical identity.
+- Team theo stable team ID.
+- Service theo canonical component ID.
+- Nếu một người thuộc nhiều team, attribution theo team context của journey hoặc quy tắc primary team đã công bố.
+
+## 6. Đo tỷ lệ sử dụng (adoption)
+
+Adoption nên được đo theo capability và population phù hợp.
+
+### 6.1. Developer adoption
 
 \[
-\text{Retention}_{k} = \frac{\text{Số thành viên cohort có meaningful action ở kỳ } k}{\text{Số thành viên ban đầu của cohort}} \times 100\%
+\text{Developer adoption} =
+\frac{\text{Eligible developers with qualifying use}}
+{\text{Eligible developers}} \times 100\%
 \]
 
-Ví dụ, cohort gồm 40 developer hoàn thành activation trong tháng 10. Ở tuần thứ tư, 24 người có một hành động self-service có ý nghĩa. Retention tuần thứ tư là 60%, nếu cả 40 người vẫn đủ điều kiện và kỳ quan sát đã hoàn tất.
+Qualifying use có thể là hoàn tất ít nhất một self-service journey trong kỳ. Nếu chỉ mở portal, đó là reach chứ chưa phải adoption.
 
-### 7.3. Nên đo retention theo activation
-
-Nếu bắt đầu cohort từ ngày tạo tài khoản, một người chưa từng hoàn thành tác vụ đầu tiên vẫn có thể được tính vào retention. Với IDP, có thể định nghĩa cohort từ lần activation đầu tiên, chẳng hạn service đầu tiên được tạo và deployment development thành công. Sau đó theo dõi họ có quay lại sử dụng các capability khác hay không.
-
-Nên báo cáo cả hai góc nhìn khi cần: account onboarding retention để đo hiệu quả đưa người dùng vào platform, và activated-user retention để đo mức sử dụng sau khi đã nhận giá trị đầu tiên.
-
-### 7.4. Retention không phải lúc nào cũng phải tăng liên tục
-
-Một nhóm có thể dùng IDP hiệu quả nhưng chỉ phát sinh nhu cầu provisioning theo dự án. Nếu retention giảm vào kỳ ít hoạt động, cần kiểm tra lịch release, kỳ nghỉ, vòng đời dự án và cơ hội sử dụng. Retention phải được đọc cùng journey completion, task frequency và kết quả công việc.
-
-## 8. Định nghĩa activation và time to first value
-
-Activation là thời điểm người dùng đạt được giá trị đầu tiên có ý nghĩa từ IDP. Đây là mốc quan trọng vì tạo tài khoản hoặc đăng nhập lần đầu chưa chứng minh người dùng đã có thể tự phục vụ.
-
-Các mốc activation có thể là:
-
-- Developer tìm và chọn được template phù hợp.
-- Service đầu tiên được tạo với owner đúng.
-- Repository và pipeline đầu tiên được provision.
-- Deployment development đầu tiên thành công.
-- Developer tìm được endpoint, dashboard và runbook cần thiết.
-
-Tùy mục tiêu sản phẩm, có thể chọn một mốc activation chính và các milestone hỗ trợ. Với IDP, một định nghĩa mạnh thường dựa trên kết quả thực tế như service đầu tiên được tạo và chạy thành công, thay vì một click hoặc request được gửi.
-
-Time to first value (TTFV) đo thời gian từ điểm bắt đầu đã chọn tới khi đạt activation. Điểm bắt đầu có thể là thời điểm account được cấp, project được onboard hoặc người dùng bắt đầu journey. Cần ghi rõ mốc để các nhóm so sánh được.
-
-Ví dụ:
+### 6.2. Team adoption
 
 \[
-\text{TTFV} = t_{\text{first successful outcome}} - t_{\text{eligible start}}
+\text{Team adoption} =
+\frac{\text{Eligible teams with qualifying use}}
+{\text{Eligible teams}} \times 100\%
 \]
 
-Nên tách thời gian người dùng thao tác, thời gian chờ approval và thời gian backend provisioning. Nếu approval kéo dài, chỉ nhìn tổng TTFV có thể khiến đội portal bị quy trách nhiệm cho điểm nghẽn nằm ở governance.
+Một team được coi adopted khi có service owner sử dụng capability theo golden path và kết quả được xác nhận. Có thể bổ sung ngưỡng coverage như phần lớn service mới của team được tạo qua IDP, nhưng ngưỡng phải phù hợp và được công bố.
 
-## 9. Xác định hành trình (journey) và điểm bắt đầu/kết thúc
-
-Hành trình là chuỗi bước mà một người dùng hoặc nhóm thực hiện để đạt một mục tiêu. Hành trình cần bắt đầu từ nhu cầu của người dùng, không nhất thiết bắt đầu ở trang đầu tiên của portal.
-
-Ví dụ hành trình tạo service:
-
-1. Nhận nhu cầu tạo API.
-2. Tìm template và đọc thông tin hỗ trợ.
-3. Chọn project/team và khai báo metadata.
-4. Review defaults, policy và dependency.
-5. Gửi request.
-6. Chờ workflow provision repository và resource.
-7. Xác nhận service đã được đăng ký trong catalog.
-8. Deploy phiên bản đầu tiên lên development.
-9. Tìm endpoint, dashboard và runbook.
-
-Điểm bắt đầu có thể là khi developer mở form tạo service hoặc khi project được onboard. Điểm kết thúc nên là outcome xác minh được, chẳng hạn deployment development healthy và thông tin kết nối được tìm thấy. Nếu chỉ kết thúc ở nút Submit, phép đo không phản ánh hành trình hoàn chỉnh.
-
-### 9.1. Journey instance ID
-
-Mỗi lần người dùng bắt đầu một journey cần có ID hoặc correlation context để liên kết event qua nhiều trang, API và worker. Journey ID không nên được dùng thay cho operation ID: một journey có thể chứa nhiều operation, còn một operation có thể được theo dõi bởi nhiều người dùng.
-
-### 9.2. Hành trình có nhánh
-
-Không phải mọi người dùng đều đi qua cùng một bước. Request có thể cần approval hoặc không; service có thể dùng database hoặc không; một deployment có thể bị policy deny. Mô hình journey cần ghi các nhánh và điều kiện đủ để phân biệt đường đi hợp lệ với bỏ dở.
-
-## 10. Đo journey completion và funnel
-
-Journey completion rate là tỷ lệ journey đã bắt đầu và đạt tiêu chí kết thúc trong cửa sổ thời gian được xác định.
+### 6.3. Service coverage
 
 \[
-\text{Journey completion rate} = \frac{\text{Journey instances hoàn thành}}{\text{Journey instances đủ điều kiện đã bắt đầu}} \times 100\%
+\text{IDP-managed service coverage} =
+\frac{\text{Eligible services registered and managed through IDP}}
+{\text{Eligible services}} \times 100\%
 \]
 
-Mẫu số nên gồm các journey đã bắt đầu và có đủ thời gian quan sát. Journey còn đang chạy không nên bị coi là thất bại trước khi hết thời gian hoàn thành hợp lý; cần phân loại `in_progress`, `completed`, `abandoned`, `failed` và `cancelled`.
+Chỉ đăng ký catalog chưa chắc managed. Cần định nghĩa điều kiện, ví dụ ownership, deployment binding, operational metadata và lifecycle được đồng bộ.
 
-### 10.1. Funnel conversion theo bước
+### 6.4. Capability adoption
 
-Funnel cho biết bao nhiêu journey đi từ bước này sang bước tiếp theo. Ví dụ:
+| Capability | Qualifying use gợi ý |
+| --- | --- |
+| Service catalog | Owner cập nhật metadata/ownership hoặc dùng catalog để khám phá service |
+| Template | Tạo repository/service từ template và qua validation |
+| Provisioning | Resource request được provision và Ready |
+| Deployment | Deployment operation đạt trạng thái mục tiêu |
+| Rollback | Rollback operation đạt recovery criteria |
+| Policy self-service | Request được evaluate và người dùng giải quyết đúng requirement |
+| Observability onboarding | Service có health profile/telemetry được xác nhận |
+| Golden path | Journey create→provision→deploy hoàn thành theo chuẩn |
 
-```mermaid
-flowchart LR
-    A[Open catalog] --> B[Select template]
-    B --> C[Submit service request]
-    C --> D[Provisioning completed]
-    D --> E[First deployment healthy]
-    E --> F[Find endpoint and runbook]
-```
+### 6.5. Adoption depth
 
-Với mỗi bước, đo:
+Có thể phân biệt:
+- **Registered:** service đã có catalog record.
+- **Configured:** ownership, repo và bindings đã được thiết lập.
+- **Operationalized:** có health, support và policy metadata.
+- **Self-served:** team tự hoàn thành tác vụ qua platform contract.
+- **Standardized:** service tiếp tục dùng golden path trong lifecycle.
 
-- Số journey vào bước.
-- Số journey chuyển sang bước kế tiếp.
-- Conversion rate và drop-off rate.
-- Thời gian ở bước và thời gian chờ hệ thống.
-- Số lần validation error, retry và help request.
-- Nhánh policy denial, approval và cancellation.
+Không gộp các cấp này thành một con số adoption duy nhất nếu chúng thể hiện mức trưởng thành khác nhau.
 
-Conversion giữa hai bước có thể tính:
+## 7. Active use: chọn window theo tần suất tác vụ
+
+DAU, WAU và MAU có thể hữu ích cho portal discovery, nhưng với provisioning/deployment cần chọn window theo chu kỳ công việc.
+
+| Window | Có thể phù hợp với | Hạn chế |
+| --- | --- | --- |
+| Daily | CI troubleshooting, frequent operational workflows | Quá ngắn cho service creation |
+| Weekly | Deployment, catalog maintenance, team workflows | Không phản ánh tác vụ hiếm |
+| Monthly | Provisioning, service onboarding | Che mất thay đổi ngắn hạn |
+| Quarterly | New service creation, environment onboarding | Khó phản hồi nhanh |
+| Per opportunity | Mỗi lần có nhu cầu tạo service/release | Cần nhận diện opportunity |
+
+### 7.1. Không ép mọi capability thành MAU
+
+Nếu team chỉ tạo service mỗi quý, MAU thấp có thể hoàn toàn bình thường. Đo adoption/retention theo **opportunity** và task completion phù hợp hơn.
+
+### 7.2. Active use không chỉ là click
+
+Qualifying event nên phản ánh kết quả hoặc bước có ý nghĩa. Ví dụ:
+- **service.create.completed**.
+- **resource.provision.ready**.
+- **deployment.operation.ready**.
+- **catalog.ownership.confirmed**.
+
+Các event như **button.clicked** dùng để phân tích UX friction, không phải adoption chính.
+
+### 7.3. Đếm unique actor và unique team riêng
+
+Một developer deploy 50 lần trong tháng có thể là active user nhưng không phải 50 users. Báo cáo nên có:
+- Unique developers.
+- Unique teams.
+- Unique services.
+- Unique journeys.
+- Number of operations.
+
+Không dùng số operation thay số người dùng.
+
+## 8. Activation: thời điểm người dùng nhận giá trị đầu tiên
+
+Activation là mốc user/team hoàn thành một hành động chứng minh platform giúp họ làm được việc.
+
+### 8.1. Activation event theo use case
+
+| Persona/use case | First-value event gợi ý |
+| --- | --- |
+| Developer tạo service | Service record/repository được tạo và validation pass |
+| Service owner onboard | Ownership, support route và deployment binding hợp lệ |
+| Developer cấp resource | Resource provisioned và Ready |
+| Developer deploy | Runtime observed revision đạt điều kiện |
+| Team dùng golden path | Journey create→provision→deploy hoàn thành |
+| Operator tìm service | Tìm đúng owner/runbook và mở được tài nguyên cần thiết |
+
+### 8.2. Time to activation
 
 \[
-\text{Step conversion}_{i} = \frac{\text{Journey đạt bước } i+1}{\text{Journey đủ điều kiện đạt bước } i} \times 100\%
+\text{Time to activation} =
+t_{\text{first value}} - t_{\text{eligible/onboarding start}}
 \]
 
-Phải giữ cùng cohort và cửa sổ quan sát khi so sánh các bước. Nếu mẫu số gồm mọi user từng mở catalog trong một năm còn tử số chỉ gồm request tuần này, tỷ lệ sẽ không có ý nghĩa.
+Cần chọn start point: ngày team được onboard, ngày user được cấp quyền, hay lúc họ bắt đầu journey. Có thể đo cả hai:
+- Onboarding-to-activation.
+- Journey-start-to-completion.
 
-### 10.2. Drop-off không đồng nghĩa thất bại
+### 8.3. Activation rate
 
-Người dùng có thể dừng vì đổi ưu tiên, thiếu approval, request không còn cần thiết hoặc chọn một quy trình khác phù hợp. Cần phân loại abandonment reason nếu biết được và không mặc định mọi điểm dừng là lỗi UX.
+\[
+\text{Activation rate} =
+\frac{\text{Eligible new users/teams reaching first value in window}}
+{\text{Eligible new users/teams in cohort}} \times 100\%
+\]
 
-## 11. Xử lý workflow bất đồng bộ và operation kéo dài
+Cohort cần có đủ thời gian để kích hoạt; người mới onboard hôm qua không nên bị coi thất bại nếu activation window là 30 ngày.
 
-Provisioning và deployment thường chạy bất đồng bộ. Một request được chấp nhận có thể mất vài phút hoặc chờ approval nhiều giờ. Journey analytics phải phân biệt event người dùng với event backend.
+### 8.4. Activation không đồng nghĩa retention
 
-Ví dụ các trạng thái operation:
+Một developer tạo service thành công một lần nhưng không quay lại khi có nhu cầu tiếp theo có thể đã activated nhưng chưa retained. Ngược lại, một service owner lâu năm có thể retained mà không tạo service mới.
 
-- `submitted`: request đã được tiếp nhận.
-- `waiting_approval`: đang chờ người có thẩm quyền.
-- `provisioning`: backend đang tạo hoặc cấu hình resource.
-- `partially_succeeded`: một số bước đã hoàn thành.
-- `succeeded`: kết quả cuối đã được xác minh.
-- `failed`: operation thất bại theo reason code đã xác định.
-- `outcome_unknown`: chưa xác minh được provider đã thực hiện side effect hay chưa.
-- `cancelled`: đã hủy theo semantics được định nghĩa.
+## 9. Retention: người dùng quay lại khi có cơ hội phù hợp
 
-Không tính `submitted` là journey completion. Cũng không tính mỗi lần worker retry là một journey mới. Event cần operation ID, task ID và attempt ID để phân biệt một công việc với các lần thực thi.
+Retention trả lời liệu user/team có tiếp tục nhận giá trị sau lần đầu hay không.
 
-### 11.1. Completion có thể đến muộn
+### 9.1. Cohort retention
 
-Nếu người dùng submit hôm nay nhưng database chỉ được provision ngày mai, journey cần được theo dõi qua nhiều session. Hệ thống có thể liên kết các event bằng journey ID và operation ID; không yêu cầu người dùng giữ nguyên tab hoặc session browser.
+Nhóm user/team theo thời điểm first value, sau đó theo dõi tỷ lệ có qualifying use ở các kỳ sau.
 
-### 11.2. Định nghĩa kết quả cuối
+\[
+\text{Retention}_{k} =
+\frac{\text{Cohort members with qualifying use in period } k}
+{\text{Cohort members eligible to be observed in period } k}
+\times 100\%
+\]
 
-Một journey chỉ được tính hoàn thành khi outcome cần thiết đã được xác minh từ nguồn có thẩm quyền. Ví dụ, deployment healthy cần được xác nhận từ deployment/runtime status; việc người dùng mở trang deployment không đủ. Nếu bước cuối là tìm endpoint, có thể đo việc endpoint được hiển thị hoặc truy cập thử thành công, tùy mục tiêu nghiên cứu.
+Cần xác định N-day/weekly/monthly retention và qualifying event trước khi tính.
 
-## 12. Phân biệt completion, success và chất lượng outcome
+### 9.2. Classic retention và rolling retention
 
-Người dùng có thể hoàn thành hành trình nhưng đạt kết quả sai. Ví dụ, họ tạo service thành công nhưng chọn nhầm team owner hoặc public network exposure. Vì vậy, journey completion cần có correctness criteria.
+- **Classic period retention:** user có qualifying use trong một kỳ cụ thể (ví dụ tuần 4).
+- **Rolling retention:** user quay lại ở kỳ đó hoặc bất kỳ thời điểm sau đó.
+- **Unbounded retention:** tỷ lệ cohort từng quay lại ít nhất một lần sau mốc ban đầu.
 
-Một outcome có thể cần xác minh:
+Các định nghĩa khác nhau tạo kết quả khác nhau. Dashboard phải ghi rõ.
 
-- Resource thuộc đúng team/project/service.
-- Environment và region đúng yêu cầu.
-- Policy và approval được tuân thủ.
-- Resource ở trạng thái healthy hoặc usable.
-- Không tạo resource trùng.
-- Developer tìm được thông tin cần thiết để tiếp tục.
-- Chi phí và quota nằm trong giới hạn.
+### 9.3. Retention theo opportunity
 
-Nên báo cáo riêng:
+Với capability tần suất thấp, đo:
+- Team có nhu cầu tạo service mới có dùng IDP khi cơ hội xuất hiện?
+- Release có đủ điều kiện có được thực hiện qua golden path?
+- Resource request có được tự phục vụ thay vì ticket/manual?
+- Service owner có tiếp tục duy trì metadata/health profile?
 
-- **Journey completion:** người dùng đạt điểm kết thúc.
-- **Correct completion:** kết quả đạt các điều kiện đúng và an toàn.
-- **First-pass success:** hoàn thành mà không cần retry hoặc can thiệp.
-- **Recovery success:** hoàn thành sau khi có lỗi nhưng được phục hồi đúng.
+Một team không tạo service mới trong tháng không nhất thiết churn.
 
-Điều này ngăn đội sản phẩm tối ưu completion bằng cách bỏ qua approval hoặc giảm kiểm tra cần thiết.
+### 9.4. Repeat-use rate
 
-## 13. Event instrumentation và taxonomy
+\[
+\text{Repeat-use rate} =
+\frac{\text{Users/teams with 2+ qualifying journeys}}
+{\text{Users/teams with at least 1 qualifying journey}}
+\times 100\%
+\]
 
-Các phép đo chỉ đáng tin khi event được định nghĩa nhất quán và được phát ở đúng thời điểm. Trước khi thêm analytics, cần tạo event taxonomy có tên, nghĩa, actor, nguồn và điều kiện phát.
+Có thể đo trong 30/60/90 ngày sau first value. Tách **repeat use cùng service** và **reuse capability trên service khác**.
 
-Một event record có thể chứa:
+### 9.5. Churn cần định nghĩa cẩn thận
 
-- `event_name` và `event_version`.
-- `occurred_at` và `received_at`.
-- `actor_id` dạng pseudonymous và `actor_type`.
-- `team_id`, `project_id`, `service_id` theo quyền và mục đích thu thập.
-- `journey_id`, `operation_id` và `correlation_id`.
-- `capability`, `action`, `environment_class`.
-- `result` và `reason_category`.
-- `source` như portal, API, CLI hoặc automation.
-- `platform_release` hoặc template version khi cần phân tích thay đổi.
+User nghỉ việc, chuyển team, không còn quyền hoặc không có cơ hội sử dụng không nên tự động coi là product churn. Cần phân loại:
+- Inactive but eligible.
+- No opportunity.
+- Access removed.
+- Team moved to another platform.
+- Service retired.
+- Unknown.
 
-Ví dụ event schema khái niệm:
+## 10. Cohort analysis: so sánh các nhóm theo thời điểm và bối cảnh
 
-```json
+Cohort giúp trả lời onboarding/template/version nào tạo kết quả tốt hơn.
+
+### 10.1. Cohort dimensions
+
+- Tháng/tuần onboard.
+- Team/organization unit.
+- Developer persona/role.
+- Service class: API, worker, batch, stateful.
+- Template/version.
+- Golden path/version.
+- Platform feature release.
+- Maturity level.
+- Environment/capability.
+- Region/tenant nếu policy cho phép.
+
+### 10.2. Ví dụ retention table
+
+| Cohort onboard | Week 0 | Week 1 | Week 2 | Week 3 | Week 4 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tháng 1 | 100% | 72% | 65% | 61% | 58% |
+| Tháng 2 | 100% | 80% | 74% | 69% | 66% |
+| Tháng 3 | 100% | 84% | 77% | 73% | Chưa đủ thời gian |
+
+Cohort mới chưa có đủ observation window phải đánh dấu **censored/incomplete**, không so sánh như đã có đầy đủ bốn tuần.
+
+### 10.3. So sánh cohort cần kiểm soát thay đổi
+
+Nếu cohort tháng 3 có nhiều team giàu kinh nghiệm hoặc template khác, retention cao hơn không nhất thiết do portal mới. Ghi lại các thay đổi về eligibility, onboarding, template và platform version.
+
+### 10.4. Cohort nhỏ và privacy
+
+Nhóm có rất ít người có thể bị nhận diện. Áp dụng minimum group size/aggregation threshold và không công bố bảng retention cá nhân cho quản lý.
+
+## 11. Journey completion: đo công việc đầu-cuối
+
+Journey là chuỗi bước hướng tới một kết quả có ý nghĩa. Một journey tốt có:
+- Start event rõ.
+- Các bước/branch được định nghĩa.
+- Completion condition có thể xác minh.
+- Timeout/abandonment rule.
+- Failure/blocked states.
+- Actor/beneficiary attribution.
+- Unique journey/correlation ID.
+
+### 11.1. Journey tạo service
+
+~~~mermaid
+flowchart TD
+    START["Discover catalog"] --> SELECT["Choose template"]
+    SELECT --> FORM["Complete service inputs"]
+    FORM --> SUBMIT["Submit create request"]
+    SUBMIT --> REPO["Repository created"]
+    REPO --> CATALOG["Catalog record valid"]
+    CATALOG --> OWNER["Owner/support metadata confirmed"]
+    OWNER --> COMPLETE["Service creation complete"]
+    SUBMIT --> BLOCK["Blocked / validation error"]
+    REPO --> FAIL["Provisioning failed"]
+~~~
+
+Completion có thể là repository + catalog record + ownership valid. Nếu mục tiêu của journey là “service production-ready”, cần thêm provisioning, deployment và operational readiness. Đừng thay completion definition tùy theo dashboard.
+
+### 11.2. Journey cấp tài nguyên
+
+~~~mermaid
+flowchart TD
+    START["Select resource capability"] --> INPUT["Choose approved size/region"]
+    INPUT --> REQUEST["Submit request"]
+    REQUEST --> POLICY["Policy and quota check"]
+    POLICY --> PROVISION["Provisioning operation"]
+    PROVISION --> READY["Resource Ready"]
+    READY --> CONNECT["Connection/identity verified"]
+    CONNECT --> DONE["Resource usable"]
+    POLICY --> DENY["Denied with next action"]
+    PROVISION --> FAIL["Failed / retry / support"]
+~~~
+
+Một resource có status Ready nhưng developer không thể truy cập vì IAM chưa gắn đúng thì journey chưa hoàn thành theo định nghĩa “resource usable”.
+
+### 11.3. Journey triển khai service
+
+~~~mermaid
+flowchart TD
+    START["Choose verified artifact"] --> TARGET["Select environment"]
+    TARGET --> REQUEST["Submit deployment request"]
+    REQUEST --> GATE["Policy / approval"]
+    GATE --> DESIRED["Desired state accepted"]
+    DESIRED --> SYNC["Controller synced"]
+    SYNC --> ROLLOUT["Rollout complete"]
+    ROLLOUT --> HEALTH["Application health verified"]
+    HEALTH --> DONE["Deployment journey complete"]
+    GATE --> BLOCK["Blocked / approval pending"]
+    SYNC --> ERROR["Sync/rollout failure"]
+    HEALTH --> DEGRADED["Health degraded"]
+~~~
+
+### 11.4. Journey khác operation
+
+Một journey có thể chứa nhiều operations: create repository, provision database, create deployment và update catalog. Đừng tính mỗi API call thành một completed journey. Dùng parent journey ID và child operation IDs.
+
+## 12. Funnel: tìm bước làm người dùng rơi khỏi hành trình
+
+Funnel đo tỷ lệ chuyển từ một bước sang bước tiếp theo.
+
+\[
+\text{Step conversion}_i =
+\frac{\text{Unique journeys reaching step } i+1}
+{\text{Unique journeys reaching step } i} \times 100\%
+\]
+
+\[
+\text{Journey completion rate} =
+\frac{\text{Unique journeys meeting completion criteria}}
+{\text{Eligible started journeys}} \times 100\%
+\]
+
+### 12.1. Ví dụ funnel tạo service
+
+| Bước | Unique journeys | Conversion từ bước trước |
+| --- | ---: | ---: |
+| Mở catalog | 500 | — |
+| Chọn template | 350 | 70% |
+| Submit request | 280 | 80% |
+| Repository created | 260 | 92,9% |
+| Catalog valid | 230 | 88,5% |
+| First deployment Ready | 180 | 78,3% |
+
+Tỷ lệ hoàn thành đến first deployment là 180/500 = 36% nếu mẫu số là catalog entrants; nhưng nếu journey start được định nghĩa tại submit request thì completion rate là 180/280 = 64,3%. Cả hai có thể hữu ích nhưng phải đặt đúng tên.
+
+### 12.2. Denominator theo journey start
+
+Không đưa page view vào mẫu số của journey bắt đầu khi submit request. Nếu funnel bắt đầu từ discovery, đó là discovery-to-completion conversion; nếu bắt đầu từ submit, đó là request-to-completion.
+
+### 12.3. Branches và optional steps
+
+Một số service không cần database; một số deploy không cần production approval. Funnel phải hỗ trợ branch/conditional steps, không đánh fail những bước không áp dụng.
+
+### 12.4. Abandonment và timeout
+
+Journey không hoàn thành trong 24 giờ có thể vẫn đang chờ approval; không nên gọi abandoned quá sớm. Đặt timeout theo workflow:
+- UI form abandoned: có thể ngắn.
+- Resource provisioning: theo SLO operation.
+- Production approval: theo change workflow.
+- Multi-step onboarding: theo nhiều ngày/tuần.
+
+### 12.5. Conversion không giải thích nguyên nhân
+
+Funnel cho biết người dùng rơi ở đâu, không tự nói vì sao. Cần kết hợp error reason, support tickets, interviews và qualitative feedback.
+
+## 13. Đo task success, failure, blocked và recovery
+
+Một journey không chỉ có success/fail.
+
+| Outcome | Ý nghĩa | Metric liên quan |
+| --- | --- | --- |
+| Completed | Đạt điều kiện cuối | Completion rate |
+| Failed | Backend xác nhận operation thất bại | Failure rate |
+| Blocked | Policy/approval/quota ngăn tiến tiếp | Blocked rate |
+| Abandoned | Không tiếp tục trong timeout | Abandonment rate |
+| Cancelled | User/system hủy theo contract | Cancellation rate |
+| Pending | Đang chờ async operation/approval | Pending age |
+| Retried | Có lần thử lại | Retry rate |
+| Recovered | Sau lỗi đã hoàn tất | Recovery rate |
+| Unknown | Không xác minh được kết quả | Unknown/stale rate |
+| Not applicable | Bước không thuộc journey | Không tính fail |
+
+### 13.1. Blocked không luôn là lỗi sản phẩm
+
+Policy chặn deployment vì thiếu approval có thể là hành vi đúng. Nhưng nếu developer không biết ai duyệt hoặc cần bằng chứng gì, UX có vấn đề. Đo blocked reason và time-to-resolution.
+
+### 13.2. Retry có thể che friction
+
+Nếu 90% journey cuối cùng thành công nhưng mỗi journey cần 5 lần retry, completion rate đẹp nhưng trải nghiệm kém. Theo dõi retries per journey, time lost và manual interventions.
+
+### 13.3. Manual assistance rate
+
+\[
+\text{Manual assistance rate} =
+\frac{\text{Journeys requiring human intervention}}
+{\text{Eligible started journeys}} \times 100\%
+\]
+
+Human intervention có thể là ticket, chat/incident, operator thực hiện hộ hoặc admin approval ngoài workflow. Cần phân biệt approval được thiết kế với manual workaround ngoài golden path.
+
+### 13.4. Self-service success
+
+Một hành trình chỉ nên được tính là self-service khi user/authorized automation tự hoàn tất qua platform contract, không phải platform operator âm thầm làm phần chính rồi user chỉ nhận kết quả.
+
+## 14. Event taxonomy: instrument hành trình có chủ đích
+
+Event tracking cần phản ánh domain actions và lifecycle transitions, không phải mọi click.
+
+### 14.1. Nhóm event gợi ý
+
+| Domain | Event examples |
+| --- | --- |
+| Identity/onboarding | user.eligible, team.onboarded, access.granted |
+| Catalog | catalog.search, component.viewed, owner.confirmed |
+| Template | template.selected, template.validation.failed, service.create.requested, service.create.completed |
+| Provisioning | resource.requested, resource.policy.denied, resource.provision.started, resource.provision.ready |
+| Delivery | deployment.requested, deployment.approval.pending, deployment.sync.completed, deployment.rollout.ready |
+| Health/operations | application.health.degraded, rollback.requested, rollback.recovered |
+| Support | support.request.created, manual.assistance.started, manual.assistance.completed |
+| Feedback | journey.feedback.submitted, developer.satisfaction.recorded |
+
+### 14.2. Domain event khác UI event
+
+- **button.clicked** là interaction telemetry.
+- **service.create.requested** là intent.
+- **service.create.completed** là domain outcome.
+- **resource.provision.ready** là state transition được backend xác nhận.
+
+Dùng UI events để tìm usability issues; dùng domain events để tính adoption/completion.
+
+### 14.3. Event naming
+
+Chọn convention ổn định: domain.object.action hoặc domain.action. Ghi schema version. Không đổi tên event theo label UI hoặc release copy.
+
+### 14.4. Event source
+
+Mỗi event cần source system:
+- Portal frontend.
+- IDP backend.
+- Catalog service.
+- Template engine.
+- Provisioning controller.
+- CI/CD/GitOps adapter.
+- Runtime/monitoring.
+- Support system.
+
+Event quan trọng về completion nên phát từ backend/authority có thẩm quyền, không chỉ từ browser callback.
+
+## 15. Event schema: đủ thông tin để phân tích mà không thu thập quá mức
+
+Một event envelope minh họa:
+
+~~~json
 {
-  "event_name": "service_provisioning_completed",
-  "event_version": 2,
-  "occurred_at": "2026-12-01T09:15:00Z",
-  "actor_type": "human",
-  "actor_id": "user-pseudo-184",
-  "team_id": "team-commerce",
-  "service_id": "svc-order-status",
-  "journey_id": "journey-482",
-  "operation_id": "op-8f21",
-  "capability": "service-provisioning",
-  "source": "portal",
-  "result": "succeeded"
+  "eventId": "evt-01JEXAMPLE0001",
+  "eventName": "deployment.journey.completed",
+  "schemaVersion": 2,
+  "occurredAt": "2026-12-01T09:30:00Z",
+  "ingestedAt": "2026-12-01T09:30:02Z",
+  "source": "idp-deployment-adapter",
+  "actor": {
+    "principalType": "human",
+    "pseudonymousId": "usr_8f12"
+  },
+  "beneficiary": {
+    "teamId": "team_rentals"
+  },
+  "context": {
+    "componentId": "cmp_booking_api",
+    "environmentClass": "staging",
+    "capability": "golden-path-deploy",
+    "journeyId": "jny_42",
+    "operationId": "op_981",
+    "platformVersion": "2026.12"
+  },
+  "outcome": {
+    "status": "completed",
+    "reasonCode": null,
+    "durationMs": 182000
+  }
 }
-```
+~~~
 
-Đây là ví dụ minh họa, không phải schema bắt buộc. Event thực tế cần tuân theo data governance của tổ chức và chỉ chứa metadata cần thiết.
+Đây là ví dụ schema. Tránh gửi source code, raw request payload, secret, customer data hoặc full personal identity vào analytics event.
 
-### 13.1. Định nghĩa event bằng ngữ nghĩa nghiệp vụ
+### 15.1. Các field cốt lõi
 
-Tên event nên thể hiện điều đã xảy ra, không chỉ component nào được gọi. `service_created` nên phát khi service record được tạo theo định nghĩa; `service_provisioning_completed` chỉ phát khi resource đã được xác minh; `deployment_healthy` cần phản ánh health condition chứ không phải API request trả 200.
+- Event ID duy nhất.
+- Event name/schema version.
+- OccurredAt và ingestedAt.
+- Source/system.
+- Actor type và pseudonymous identifier nếu cần retention.
+- Beneficiary/team context.
+- Component/capability/environment class.
+- Journey/operation correlation.
+- Outcome/reason code.
+- Duration hoặc timestamps cần thiết.
+- Experiment/platform/template version khi có.
 
-Phân biệt event `requested`, `started`, `completed`, `failed` và `cancelled`. Nếu cùng một tên event được dùng cho nhiều trạng thái, funnel sẽ không thể phân tích đúng.
+### 15.2. Không lưu tất cả field ở mọi event
 
-### 13.2. Deduplication và event ordering
+Chỉ gửi dữ liệu cần cho metric/use case. Event catalog.search có thể không cần component owner; event deployment.journey.completed cần journey/operation/revision references để đối chiếu kết quả.
 
-Queue, webhook và client retry có thể phát event trùng hoặc đến sai thứ tự. Event cần event ID ổn định, operation/attempt ID và timestamp từ nguồn phù hợp. Pipeline analytics cần deduplicate theo semantics; không loại mọi event có payload giống nhau vì hai hành động hợp lệ có thể có nội dung giống nhau.
+### 15.3. Schema evolution
 
-Event đến muộn cần được xử lý theo `occurred_at` và watermark; không chỉ dựa trên thời điểm ingest. Journey có thể được cập nhật khi event completion tới sau nhiều giờ.
+Khi thêm/đổi field:
+- Tăng schema version theo contract.
+- Giữ backward compatibility trong supported window.
+- Ghi nullable/optional semantics.
+- Không đổi meaning của field cũ.
+- Test consumer và metric definitions.
+- Có migration/backfill strategy nếu cần.
 
-## 14. Data quality và kiểm chứng metric
+## 16. Identity, attribution và chống đếm sai
 
-Metric sai thường xuất phát từ dữ liệu thiếu, event phát sai thời điểm hoặc identity mapping không nhất quán.
+### 16.1. Pseudonymous identity
 
-Các kiểm tra cần có:
+Analytics có thể dùng stable pseudonymous user ID để đo cohort/retention mà không hiển thị tên cá nhân. Mapping sang identity thật chỉ được giữ trong hệ thống identity có quyền riêng, không đưa vào dashboard chung.
 
-- Event bắt buộc có schema version và timestamp hợp lệ.
-- Actor type phân biệt human, bot, service và system.
-- Journey/operation ID tồn tại ở các event cần liên kết.
-- Không có event completion trước event start nếu không có lý do được định nghĩa.
-- Duplicate rate nằm trong ngưỡng theo từng nguồn.
-- Event volume không đột ngột tăng do polling hoặc instrumentation bug.
-- Identity/team mapping được cập nhật khi thành viên chuyển nhóm.
-- Event được gửi từ phiên bản platform đã biết.
-- Metric được đối chiếu định kỳ với operation ledger và service catalog.
+### 16.2. Actor và team attribution
 
-### 14.1. Source of truth
+Một developer có thể làm việc trong nhiều team. Event nên chứa team context của component/journey, không suy team chỉ từ profile hiện tại khi phân tích lịch sử.
 
-Portal analytics có thể ghi nhận click và page view; operation ledger ghi trạng thái workflow; service catalog ghi owner và resource mapping; deployment system ghi rollout/health. Không nên coi một event phía client là nguồn sự thật cho kết quả provisioning.
+### 16.3. Bot/service account
 
-Với metric journey completion, cần liên kết event analytics với backend state có thẩm quyền. Nếu hai nguồn khác nhau, giữ trạng thái discrepancy để điều tra thay vì tự chọn nguồn thuận lợi hơn.
+Phân loại principal:
+- Human developer.
+- Human operator.
+- Service account.
+- CI/CD automation.
+- Platform controller.
+- External integration.
 
-### 14.2. Kiểm tra denominator drift
+Báo cáo developer adoption loại machine identities hoặc hiển thị riêng automation adoption.
 
-Nếu số developer đủ điều kiện thay đổi do onboarding, chuyển team hoặc thay đổi quyền, adoption rate có thể thay đổi dù số active user không đổi. Báo cáo cả numerator, denominator và tỷ lệ; lưu lịch sử eligibility để so sánh công bằng giữa các kỳ.
+### 16.4. Deduplication
 
-## 15. Phân đoạn (segmentation) để hiểu khác biệt
+Webhook/event có thể gửi trùng. Dùng event ID/idempotency/correlation để tránh đếm hai lần. Nếu một journey có 3 retry, đó vẫn là một journey với nhiều attempt.
 
-Tỷ lệ tổng hợp thường che giấu nhóm đang gặp khó khăn. Nên phân đoạn theo chiều có ý nghĩa và đủ dữ liệu.
+### 16.5. Identity lifecycle
 
-Các chiều hữu ích:
+User có thể đổi email, team, employment status hoặc identity provider. Dùng stable internal subject ID/pseudonymous ID và effective-dated mappings. Không nối hai identity chỉ vì email giống nhau nếu không có authority.
 
-- Vai trò: developer mới, developer có kinh nghiệm, service owner, approver.
-- Team/domain: Commerce, Logistics, Data Platform hoặc các nhóm tương ứng.
-- Tenure: thời gian kể từ onboarding hoặc activation.
-- Capability: catalog, template, provisioning, deployment, observability.
-- Journey type: tạo service, yêu cầu database, deploy, decommission.
-- Environment: development, staging, production.
-- Service maturity/criticality.
-- Entry channel: portal, API, CLI hoặc workflow tự động.
+## 17. Journey model và state transitions
+
+Mỗi journey nên có state machine và completion contract.
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> Started
+    Started --> InProgress
+    InProgress --> Blocked: Policy/approval/quota
+    Blocked --> InProgress: Requirement resolved
+    InProgress --> Completed: Completion criteria met
+    InProgress --> Failed: Terminal operation failure
+    InProgress --> Cancelled: Explicit cancellation
+    InProgress --> Abandoned: Timeout and no continuation
+    InProgress --> Unknown: Source unavailable
+    Unknown --> InProgress: Reconciled
+    Unknown --> Completed: Authoritative completion confirmed
+    Unknown --> Failed: Authoritative failure confirmed
+    Completed --> [*]
+    Failed --> [*]
+    Cancelled --> [*]
+    Abandoned --> [*]
+~~~
+
+### 17.1. Started event
+
+Journey start phải phát một lần theo idempotency key hoặc canonical journey ID. Reload trang hoặc retry browser request không tạo journey mới nếu vẫn là cùng request.
+
+### 17.2. Completion event
+
+Completion được phát khi backend xác nhận tất cả required conditions. Ví dụ:
+- Service create: repo created + catalog record valid.
+- Provision: resource Ready + access/connection check.
+- Deploy: target digest/config observed + rollout/health contract đạt.
+
+### 17.3. Pending và blocked
+
+Approval pending có thể kéo dài theo quy trình; không tự động tính abandonment sau một giờ. Ghi blocked reason, owner và time-to-unblock.
+
+### 17.4. Reconciliation và late events
+
+Một completion event có thể đến sau timeout event do queue delay. Dùng state transition guard, occurredAt/ingestedAt và authoritative query để sửa projection. Không để late event làm journey terminal sai.
+
+## 18. Journey completion rate: công thức và ví dụ
+
+Một công thức cơ bản:
+
+\[
+\text{Completion rate} =
+\frac{\text{Unique eligible journeys completed within window}}
+{\text{Unique eligible journeys started}}
+\times 100\%
+\]
+
+Cần công bố:
+- Journey start definition.
+- Required completion criteria.
+- Observation window.
+- Exclusions.
+- Treatment của pending/unknown/cancelled.
+- Unit of count (journey, not event).
+- Attribution rule.
+
+### 18.1. Ví dụ
+
+Trong tháng có 200 service-create journeys:
+- 150 hoàn tất.
+- 20 bị policy blocked và chưa giải quyết.
+- 10 failed do backend.
+- 8 cancelled bởi user.
+- 7 pending trong window.
+- 5 unknown vì mất event.
+
+Nếu chỉ tính completed / started, completion = 75%. Nhưng cần phân tích:
+- Backend failure = 5%.
+- Policy blocked = 10%.
+- User cancelled = 4%.
+- Pending = 3,5%.
+- Unknown = 2,5%.
+
+Không nên loại blocked/pending/unknown khỏi mẫu số chỉ để tỷ lệ đẹp. Có thể báo thêm **resolved completion rate** cho cohort đủ observation window, nhưng giữ raw breakdown.
+
+### 18.2. Window ảnh hưởng kết quả
+
+Nếu provisioning thường mất 40 phút, window 15 phút sẽ đánh fail journeys bình thường. Nếu approval có SLA 2 ngày, window 1 giờ không phù hợp. Chọn window theo workflow SLO.
+
+### 18.3. Completion time
+
+Đo median và p75/p90, không chỉ average. Average có thể bị vài journey cực dài kéo lệch. Phân biệt:
+- Active processing time.
+- Queue/wait time.
+- Human approval wait.
+- External dependency wait.
+- User think time nếu có thể đo mà không xâm phạm privacy.
+
+### 18.4. Time to completion của completed-only có bias
+
+Nếu chỉ đo các journey đã hoàn tất, các journey bị kẹt lâu biến mất khỏi metric. Báo thêm pending age/abandonment/failure và survival/time-to-event analysis khi phù hợp.
+
+## 19. Retention matrix và opportunity-aware retention
+
+Một retention matrix theo cohort có thể hữu ích cho capability dùng thường xuyên. Nhưng IDP cần điều chỉnh cho workflow không phát sinh hàng tuần.
+
+### 19.1. Opportunity-based retention
+
+Định nghĩa opportunity, ví dụ:
+- Team có một service mới cần tạo.
+- Service cần resource mới.
+- Có release đủ điều kiện để deploy.
+- Có incident cần rollback.
+- Component cần owner/health metadata review.
+
+Sau đó đo **platform usage among eligible opportunities**:
+
+\[
+\text{Opportunity adoption} =
+\frac{\text{Eligible opportunities completed through IDP}}
+{\text{Eligible opportunities observed}} \times 100\%
+\]
+
+Mẫu số phải đến từ nguồn độc lập/có thẩm quyền nếu có thể. Nếu chỉ đếm cơ hội được IDP ghi nhận, những workflow đi ngoài platform sẽ biến mất khỏi mẫu số.
+
+### 19.2. Repeat usage theo capability
+
+Team có thể retained ở service catalog nhưng không dùng template nữa; có thể dùng deploy golden path thường xuyên nhưng chưa cần provisioning. Tính retention riêng theo capability, rồi có thể xây view tổng hợp.
+
+### 19.3. Dormancy khác churn
+
+- **Dormant:** chưa dùng trong window nhưng vẫn eligible.
+- **Churned:** đã rời platform hoặc chuyển sang workflow khác theo bằng chứng.
+- **No opportunity:** không phát sinh tác vụ phù hợp.
+- **Unknown:** thiếu telemetry/identity mapping.
+
+Không gọi team dormant là churned nếu không biết nhu cầu của họ.
+
+## 20. Segmentation: xem nhóm nào được hưởng lợi và nhóm nào bị mắc kẹt
+
+Các dimension hữu ích:
+
+| Dimension | Câu hỏi |
+| --- | --- |
+| Team/business unit | Team nào adoption thấp/cao? |
+| Persona | Developer, service owner, operator, approver có journey khác nhau? |
+| Service class | API, worker, batch, stateful có completion khác nhau? |
+| Capability | Template, provisioning, deploy, rollback, catalog nào có friction? |
+| Template/version | Version nào activation và completion tốt hơn? |
+| Platform version | Release IDP nào cải thiện task success? |
+| Maturity | Team mới onboard so với team mature |
+| Environment | Development, staging, production |
+| Risk class | Policy/approval ảnh hưởng journey ra sao? |
+| Region/tenant | Có khác biệt hạ tầng/quyền/latency? |
+| Journey outcome | Completed, blocked, failed, pending, abandoned, unknown |
+
+### 20.1. Tránh leaderboard cá nhân
+
+Dashboard adoption nên hỗ trợ product improvement, không tạo bảng xếp hạng developer. Dùng aggregation cấp team/capability; cá nhân chỉ dùng trong hỗ trợ tác vụ có quyền và purpose rõ.
+
+### 20.2. Team size matters
+
+Team 3 người và team 80 người không nên được so bằng số lượng event tuyệt đối. Dùng rate/eligible opportunities, đồng thời hiển thị sample size.
+
+### 20.3. Simpson's paradox
+
+Tỷ lệ tổng có thể tăng dù mọi nhóm đều giảm nếu tỷ trọng team thay đổi. Luôn xem phân nhóm và cohort, không chỉ tổng organization.
+
+### 20.4. Small samples
+
+Với team có ít journey, một sự cố đơn lẻ có thể làm completion rate thay đổi lớn. Hiển thị confidence/volume và tránh kết luận mạnh từ mẫu quá nhỏ.
+
+## 21. Metric tree: từ mục tiêu sản phẩm tới chỉ số hành động
+
+Một metric tree tham khảo:
+
+~~~mermaid
+flowchart TD
+    NORTH["Developer work completed safely through IDP"]
+    NORTH --> ADOPT["Adoption"]
+    NORTH --> RETAIN["Retention / repeat use"]
+    NORTH --> COMPLETE["Journey completion"]
+    NORTH --> TIME["Time to value"]
+    NORTH --> QUALITY["Quality and guardrails"]
+    ADOPT --> A1["Eligible developers/teams using capability"]
+    ADOPT --> A2["Service coverage / golden-path share"]
+    RETAIN --> R1["Cohort retention"]
+    RETAIN --> R2["Opportunity adoption"]
+    COMPLETE --> C1["Task success / funnel conversion"]
+    COMPLETE --> C2["Blocked, failed, abandoned, unknown"]
+    TIME --> T1["Onboarding-to-first-value"]
+    TIME --> T2["Journey p50/p90 duration"]
+    QUALITY --> Q1["Manual assistance / retries"]
+    QUALITY --> Q2["Policy violations / false success"]
+    QUALITY --> Q3["Runtime health / recovery"]
+~~~
+
+### 21.1. North Star không phải một số duy nhất cho mọi quyết định
+
+Một north-star có thể là **tỷ lệ eligible developer journeys hoàn thành qua golden path với guardrails đạt**. Nhưng để cải tiến, vẫn cần các metric thành phần. Một số tổng hợp không thay thế dashboard chuyên sâu.
+
+### 21.2. Guardrail metrics
+
+Khi adoption/completion tăng, theo dõi:
+- Policy bypass/violation.
+- Production incidents.
+- False Ready/false success.
+- Rollback/forward-fix rate.
+- Security findings.
+- Manual intervention.
+- Developer satisfaction.
+
+Tăng completion bằng cách bỏ gate không phải cải thiện sản phẩm.
+
+### 21.3. Metric owner
+
+Mỗi metric cần owner chịu trách nhiệm về:
+- Definition.
+- Source data.
+- Quality checks.
+- Dashboard.
+- Review cadence.
+- Threshold/action.
+- Change log.
+
+## 22. Event instrumentation trong IDP architecture
+
+Một pipeline telemetry tham khảo:
+
+~~~mermaid
+flowchart LR
+    PORTAL["Portal interactions"] --> COLLECT["Event collector"]
+    IDP["IDP backend domain events"] --> COLLECT
+    CATALOG["Catalog/template services"] --> COLLECT
+    PROV["Provisioning controllers"] --> COLLECT
+    CD["CI/CD/GitOps adapters"] --> COLLECT
+    SUPPORT["Support/workflow systems"] --> COLLECT
+    COLLECT --> VALIDATE["Schema validation + privacy filter"]
+    VALIDATE --> BUS["Event bus"]
+    BUS --> WAREHOUSE["Analytics warehouse"]
+    WAREHOUSE --> MODEL["Metric models / cohorts / funnels"]
+    MODEL --> DASH["Dashboards / alerts"]
+    MODEL --> RESEARCH["Product research / experiments"]
+~~~
+
+### 22.1. Domain source ưu tiên
+
+Completion, resource Ready và deployment Ready nên lấy từ domain backend/runtime authority. Frontend event có ích cho:
+- Form interactions.
+- Search terms đã được privacy-filter.
+- Validation feedback.
+- Help-link use.
+- Navigation friction.
+
+Không dùng browser event để xác nhận resource đã provision hoặc deployment đã thành công.
+
+### 22.2. Correlation
+
+Giữ journeyId xuyên suốt các operations. Có thể có:
+- requestId cho API call.
+- operationId cho backend task.
+- deploymentId cho resource.
+- journeyId cho parent workflow.
+- traceId cho distributed trace.
+
+Không dùng trace ID thay journey ID nếu trace chỉ bao phủ một request.
+
+### 22.3. Event loss và reconciliation
+
+Không thể giả định mọi event đều được gửi đúng một lần. Dùng outbox/transactional event pattern nếu phù hợp, idempotent consumers và periodic reconciliation từ domain records. Nếu completion event thiếu, query source có thẩm quyền trước khi đánh dấu journey failed.
+
+## 23. Data quality: metric chỉ đáng tin khi event đáng tin
+
+Các kiểm tra cơ bản:
+
+- Schema validation và version compatibility.
+- Required fields/null semantics.
+- Event ID uniqueness.
+- Timestamp validity/timezone.
+- Duplicate and late events.
+- Journey state transition validity.
+- Identity/team mapping coverage.
+- Bot/service-account classification.
+- Eligible population snapshot.
+- Missing source/operation references.
+- Reconciliation counts với backend records.
+- Metric model tests và backfill controls.
+
+### 23.1. Freshness
+
+Dashboard phải hiển thị dữ liệu cập nhật đến thời điểm nào. Event ingestion lag có thể khiến completion rate trong ngày thấp giả. Không so số liệu hôm nay với tháng trước nếu window chưa đủ và data chưa ổn định.
+
+### 23.2. Completeness
+
+Đối chiếu số service provisioned trong backend với số resource.provision.ready trong warehouse. Nếu chênh lệch lớn, adoption metric không đáng tin.
+
+### 23.3. Duplicate
+
+Một webhook retry không được làm adoption tăng gấp đôi. Dedupe theo event ID; journey completion chỉ được ghi một lần theo state machine/canonical journey.
+
+### 23.4. Late and out-of-order
+
+Một operation có thể Completed ở backend nhưng event đến sau timeout. Dùng authoritative source, occurrence time và ingestion time. Đừng kết luận abandoned trước khi hết reconciliation window.
+
+### 23.5. Backfill và metric versioning
+
+Khi sửa logic metric, ghi version và backfill theo policy. Không silently thay lịch sử dashboard; người đọc cần biết vì sao số tháng trước thay đổi.
+
+## 24. Privacy và ethical analytics cho developer platform
+
+Đo sản phẩm nội bộ vẫn phải tôn trọng quyền riêng tư. Dữ liệu hành vi developer có thể bị dùng sai thành giám sát năng suất cá nhân nếu không có governance.
+
+### 24.1. Data minimization
+
+Thu thập những gì cần để trả lời câu hỏi sản phẩm:
+- Event name, outcome, capability.
+- Pseudonymous actor ID khi cần retention.
+- Team/service context.
+- Duration/reason code.
 - Platform/template version.
 
-Phân đoạn giúp phát hiện ví dụ developer mới có completion thấp ở bước chọn project, trong khi người dùng có kinh nghiệm hoàn thành nhanh; hoặc team có adoption cao nhưng provisioning completion thấp do approval bottleneck.
+Tránh:
+- Nội dung source code.
+- Raw command output.
+- Secret/token.
+- Customer/production payload.
+- Keystrokes hoặc screen recordings.
+- Nội dung chat/terminal không cần thiết.
+- Exact location hoặc dữ liệu cá nhân không liên quan.
 
-Tránh tạo quá nhiều lát cắt với số lượng nhỏ, dễ dẫn tới kết luận sai hoặc nhận diện cá nhân. Cần áp dụng ngưỡng tổng hợp và quyền truy cập dữ liệu phù hợp.
+### 24.2. Purpose limitation
 
-## 16. Đo adoption của từng capability
+Nêu rõ analytics dùng để cải thiện IDP, phát hiện friction và reliability. Không tái sử dụng để đánh giá hiệu suất cá nhân hoặc xếp hạng developer nếu chưa có governance/notice/authority phù hợp.
 
-IDP là tập hợp capability; adoption tổng thể không cho biết capability nào đang tạo giá trị.
+### 24.3. Pseudonymization và access
 
-| Capability | Meaningful action | Outcome nên theo dõi |
-|---|---|---|
-| Service catalog | Tìm service, cập nhật metadata, xem owner/dependency | Tìm đúng service và thông tin có owner |
-| Project template | Chọn template, tạo repository/service | Service khởi tạo đúng chuẩn và build được |
-| Self-service provisioning | Gửi request tài nguyên | Resource đúng cấu hình, owner và policy |
-| Deployment | Promote artifact hoặc triển khai môi trường | Deployment healthy và đúng release |
-| Environment management | Tạo/refresh môi trường | Environment sẵn sàng và được cleanup đúng lúc |
-| Observability | Mở dashboard, truy vấn log/trace theo quyền | Người dùng tìm được tín hiệu cần để xử lý vấn đề |
-| Access workflow | Yêu cầu/phê duyệt quyền | Quyền đúng scope, có audit và thời hạn |
-| Decommission | Khởi tạo và hoàn thành retirement | Resource, identity và dependency được thu hồi an toàn |
+Dùng stable pseudonymous IDs; mapping identity thật giữ trong identity system với quyền hạn chế. Dashboard mặc định aggregate theo nhóm đủ lớn. Truy cập raw event cần purpose và audit.
 
-Một capability có thể ít được dùng vì đã được tự động hóa hoàn toàn. Ví dụ, developer không cần mở portal để theo dõi từng lần reconcile. Khi đo, cần phân biệt human adoption với automation coverage và platform reliability.
+### 24.4. Retention policy
 
-## 17. Liên kết adoption với self-service và giảm quy trình thủ công
+Định nghĩa thời hạn cho:
+- Raw events.
+- Aggregated metrics.
+- Pseudonymous identity mapping.
+- Support correlation.
+- Security/audit events.
 
-Một mục tiêu của IDP là giúp developer hoàn thành công việc qua đường chuẩn mà không phải mở ticket hoặc nhờ platform team thực hiện thủ công.
+Các loại dữ liệu có yêu cầu retention khác nhau; không giữ raw behavioral data vô hạn.
 
-Có thể đo:
+### 24.5. Small group disclosure
 
-- Tỷ lệ request đủ điều kiện được thực hiện qua self-service.
-- Tỷ lệ request phải chuyển sang ticket/manual handling.
-- Số lần cần platform operator can thiệp.
-- Thời gian từ request tới outcome theo loại resource.
-- Tỷ lệ operation hoàn thành mà không có retry hoặc remediation thủ công.
-- Tỷ lệ service mới dùng template/golden path được hỗ trợ.
+Nếu một team chỉ có 2 người, metric cá nhân có thể suy ra. Áp minimum cohort size, suppression hoặc aggregation. Không hiển thị chi tiết cá nhân trên dashboard organization-wide.
 
-Self-service rate có thể được tính:
+## 25. Qualitative feedback: vì sao người dùng không hoàn thành?
 
-\[
-\text{Self-service rate} = \frac{\text{Request đủ điều kiện hoàn thành qua workflow tự phục vụ}}{\text{Tổng request đủ điều kiện}} \times 100\%
-\]
+Quantitative funnel chỉ cho biết điểm rơi. Kết hợp:
+- Short in-product feedback sau journey.
+- Developer interviews.
+- Usability sessions.
+- Support ticket themes.
+- Office hours/platform community.
+- Incident retrospectives.
+- Open-text comments được xử lý/redact phù hợp.
 
-Phải định nghĩa thế nào là request đủ điều kiện và cách phân loại manual path. Một request cần approval vẫn có thể là self-service nếu người dùng tự khởi tạo và theo dõi workflow; approval không đồng nghĩa manual handling.
+### 25.1. Câu hỏi feedback tốt
 
-## 18. Từ metric hành vi tới impact và outcome
+Sau khi hoàn thành:
+- “Bước nào mất nhiều thời gian nhất?”
+- “Bạn có phải nhờ người khác hỗ trợ không?”
+- “Bạn có hiểu trạng thái hiện tại và bước tiếp theo không?”
 
-Adoption và retention là tín hiệu sử dụng, chưa phải bằng chứng trực tiếp về tác động kinh doanh. Cần kết nối chúng với outcome như thời gian tạo service, thời gian cấp resource, chất lượng deployment, mức hỗ trợ và độ tin cậy.
+Sau khi thất bại/bị block:
+- “Lý do bị chặn có rõ không?”
+- “Bạn có biết ai có thể giúp không?”
+- “Bạn đã thử cách nào để tiếp tục?”
 
-Một chuỗi đo lường có thể là:
+Tránh hỏi leading question như “Bạn có thích portal mới tuyệt vời này không?”.
 
-1. **Reach:** số developer/team đủ điều kiện và đã onboard.
-2. **Adoption:** tỷ lệ bắt đầu dùng capability.
-3. **Activation:** tỷ lệ đạt outcome đầu tiên.
-4. **Retention:** tỷ lệ tiếp tục dùng khi có nhu cầu.
-5. **Journey quality:** completion, first-pass success, time và error.
-6. **Operational outcome:** ít ticket hơn, ít thao tác thủ công, provisioning đáng tin cậy hơn.
-7. **Developer/business impact:** giảm lead time, tăng khả năng giao hàng và giảm thời gian chờ.
+### 25.2. Feedback sampling
 
-Không nên khẳng định adoption tăng đã gây ra lead time giảm nếu chưa kiểm soát yếu tố khác. Team có maturity cao có thể vừa adoption IDP sớm vừa có delivery performance tốt từ trước.
+Không hỏi sau mọi event; có thể sampling theo journey outcome và giới hạn tần suất. Nếu chỉ hỏi người hoàn thành, sẽ bỏ qua nhóm gặp friction nặng.
 
-## 19. Phân tích nguyên nhân khi adoption hoặc completion thấp
+### 25.3. Kết hợp evidence
 
-Khi metric giảm, cần tìm nguyên nhân theo từng bước thay vì lập tức thêm tính năng hoặc gửi nhắc nhở.
+Một funnel rơi ở bước approval có thể do:
+- Không biết approver.
+- Approval SLA dài.
+- Policy yêu cầu evidence thiếu.
+- Backend approval API chậm.
+- Người dùng không thực sự cần production.
 
-Một cách điều tra:
+Phỏng vấn, reason codes và operation timestamps giúp phân biệt.
 
-1. Kiểm tra dữ liệu và định nghĩa metric có thay đổi không.
-2. Xem denominator và eligibility theo thời gian.
-3. Phân đoạn theo team, role, tenure và capability.
-4. Xác định bước funnel có drop-off lớn nhất.
-5. Đọc reason code, support ticket và operation failure.
-6. Thực hiện usability test hoặc interview với nhóm bị ảnh hưởng.
-7. Kiểm tra policy, quota, approval và backend latency.
-8. Chọn thay đổi cụ thể và xác định metric kiểm chứng.
+## 26. Dashboard cho adoption, retention và journey completion
 
-Ví dụ completion giảm có thể do template khó hiểu, nhưng cũng có thể do cloud provider rate limit, approval queue tăng, quota hết hoặc event completion không còn được phát sau một lần refactor. Cần phân biệt vấn đề UX, policy, vận hành và instrumentation.
+Một dashboard cấp sản phẩm có thể có các khu vực:
 
-## 20. So sánh trước/sau và đánh giá tác động
+### 26.1. Adoption overview
 
-Khi thay đổi portal hoặc workflow, có thể so sánh metric trước và sau. Tuy nhiên, before/after đơn giản không chứng minh quan hệ nhân quả.
+- Eligible developers/teams.
+- Active adopters theo qualifying events.
+- Adoption rate theo capability.
+- Service coverage và golden-path share.
+- New activation và time-to-first-value.
+- Population exclusions/eligibility changes.
 
-Các yếu tố gây nhiễu gồm:
+### 26.2. Retention/cohort
 
-- Số lượng developer onboard mới.
-- Mùa release, kỳ nghỉ và chu kỳ dự án.
-- Thay đổi quyền hoặc eligibility.
-- Platform outage hoặc provider incident.
-- Chính sách mới hoặc thay đổi approval.
-- Thay đổi template, API hoặc cách ghi event.
-- Team có maturity khác nhau được rollout vào thời điểm khác nhau.
+- Cohort by first value date.
+- Week/month retention.
+- Repeat-use rate.
+- Opportunity adoption.
+- Dormant/no-opportunity/access-removed breakdown.
+- Cohort sample size và observation completeness.
 
-Nếu phù hợp, dùng rollout theo nhóm hoặc A/B test để so sánh trải nghiệm. Với nền tảng nội bộ, cần bảo đảm nhóm đối chứng vẫn có cách hoàn thành công việc và không bị giữ lại capability thiết yếu hoặc kiểm soát bảo mật.
+### 26.3. Journey funnel
 
-Nếu không thể randomize, có thể dùng nhóm so sánh tương đồng, rollout theo thời gian hoặc phân tích chuỗi thời gian; cần công bố giới hạn và giả định. Luôn kiểm tra metric có thay đổi do instrumentation hay không trước khi diễn giải.
+- Started/completed/blocked/failed/pending/abandoned/unknown.
+- Conversion theo bước.
+- p50/p90 duration.
+- Retry/manual assistance.
+- Top reason codes và support routes.
+- Branch/optional step handling.
 
-## 21. Dashboard đo adoption, retention và journey
+### 26.4. Guardrails and DX
 
-Dashboard nên giúp người ra quyết định hiểu cả quy mô, xu hướng và nơi cần hành động.
+- Policy violations/bypass.
+- Runtime health and deployment success.
+- False success/unknown/stale.
+- Support tickets per 100 journeys.
+- Developer satisfaction.
+- Data freshness/completeness.
 
-Một bố cục có thể gồm:
+### 26.5. Ví dụ dashboard summary
 
-| Khu vực | Metric | Câu hỏi hỗ trợ |
-|---|---|---|
-| Reach | Eligible developers, onboarded teams, eligible services | Nền tảng đang phục vụ phạm vi nào? |
-| Adoption | User/team/service adoption theo capability | Ai đã bắt đầu dùng? |
-| Activation | First successful service/deployment, TTFV | Bao nhiêu người đạt giá trị đầu tiên và mất bao lâu? |
-| Returning use | WAU/MAU theo meaningful action, cohort retention | Người dùng có quay lại khi cần không? |
-| Journey | Completion, step conversion, drop-off, abandonment | Người dùng mắc kẹt ở đâu? |
-| Quality | First-pass success, errors, retries, policy denial | Kết quả có đúng và an toàn không? |
-| Operations | Manual intervention, support tickets, provisioning time | IDP có giảm công việc thủ công không? |
-| Data quality | Event coverage, duplicate rate, source discrepancy | Metric có đáng tin không? |
+| Metric | Kỳ này | Kỳ trước | Diễn giải |
+| --- | ---: | ---: | --- |
+| Eligible teams | 40 | 38 | Population tăng |
+| Teams with qualifying use | 28 | 23 | 5 team mới sử dụng |
+| Team adoption | 70% | 60,5% | Tăng 9,5 điểm % |
+| Service-create completion | 64% | 61% | Cải thiện nhẹ |
+| Provisioning p90 | 18 phút | 24 phút | Chờ backend giảm |
+| Production deploy journeys completed | 82% | 85% | Giảm; cần phân tích policy/approval |
+| Manual assistance rate | 22% | 27% | Ít phải nhờ hỗ trợ hơn |
+| Repeat use within 60 days | 58% | 55% | Tăng nhẹ |
+| Stale/unknown status | 3,2% | 1,8% | Tăng; data quality concern |
 
-Dashboard cần hiển thị định nghĩa, cửa sổ thời gian, denominator, thời điểm cập nhật và các bộ lọc. Không đặt một tỷ lệ phần trăm lớn mà không cho biết số lượng tuyệt đối và đối tượng đủ điều kiện.
+Số liệu minh họa. Không nên diễn giải một metric đơn lẻ như bằng chứng nhân quả.
 
-### 21.1. Leading và lagging indicators
+## 27. Đặt mục tiêu và ngưỡng không tạo hành vi xấu
 
-Adoption, activation và funnel drop-off thường là leading indicators giúp phát hiện vấn đề sớm. Lead time, delivery performance và support burden là outcome/lagging indicators thường thay đổi chậm hơn. Kết hợp hai loại giúp đội platform không chỉ biết số liệu usage mà còn đánh giá giá trị mang lại.
+### 27.1. Target theo maturity
 
-## 22. Quyền riêng tư và quản trị dữ liệu analytics
+Một platform mới có thể ưu tiên activation và first journey success. Platform mature có thể tập trung opportunity adoption, service coverage, self-service share và giảm manual interventions.
 
-Event tracking có thể chứa user ID, team, repository, service name, operation metadata hoặc dữ liệu request. Cần thu thập đúng mục đích và giới hạn quyền truy cập.
+### 27.2. Target theo capability
 
-Các nguyên tắc:
+Template creation, production deployment và rollback có tần suất/risk khác nhau. Không dùng cùng target adoption hoặc retention cho tất cả.
 
-- Chỉ thu thập event và thuộc tính cần cho metric đã định nghĩa.
-- Dùng pseudonymous actor ID trong analytics khi không cần danh tính trực tiếp.
-- Không ghi access token, secret, source code, request payload nhạy cảm hoặc nội dung log vào analytics event.
-- Giới hạn quyền xem dữ liệu theo vai trò và mục đích.
-- Xác định retention, aggregation và quy trình xóa.
-- Ẩn hoặc gộp các nhóm có số lượng nhỏ để giảm nguy cơ nhận diện cá nhân.
-- Công bố mục đích đo lường và tránh dùng metric sản phẩm để xếp hạng hiệu suất cá nhân.
-- Bảo đảm team-level report không tiết lộ dữ liệu service/team khác ngoài quyền được phép.
+### 27.3. Tránh vanity metrics
 
-Analytics cần phục vụ cải thiện nền tảng và trải nghiệm, không biến thành giám sát hoạt động cá nhân. Định nghĩa active user và journey phải tập trung vào outcome sản phẩm, không đo thời gian online hoặc số lần click như thước đo năng suất.
+- Số login tăng.
+- Số page views tăng.
+- Số template tạo ra tăng nhưng không ai dùng.
+- Số service catalog records tăng nhưng ownership stale.
+- Số deploy clicks tăng dù operation fail.
+- Session duration dài hơn.
 
-## 23. Ví dụ xuyên suốt: đo hành trình tạo service đầu tiên
+Những số liệu này có thể hữu ích để chẩn đoán, nhưng không phải kết quả cuối.
 
-Đội IDP muốn biết developer mới có thể tự tạo service và triển khai lần đầu hay không. Họ chọn cohort là developer mới được onboard vào project trong tháng và đủ quyền tạo service.
+### 27.4. Tránh gaming
 
-**Eligibility:** account đã hoạt động, project đã được đăng ký và template REST API khả dụng. Bot, service account và người dùng chỉ có quyền xem không nằm trong cohort.
+Nếu đặt KPI “100% team dùng template”, team có thể tạo service giả hoặc chọn template rồi bỏ dở. Đặt target trên **completed useful journeys** và quality guardrails, có audit/validation.
 
-**Activation:** developer chọn template, tạo service với owner đúng, provisioning hoàn tất, deployment development healthy và endpoint được đăng ký trong catalog. Đây là outcome chính để tính activation.
+### 27.5. Baseline trước khi đặt target
 
-**Adoption:** trong 28 ngày kể từ khi đủ điều kiện, đo số developer thực hiện meaningful action như tạo service hoặc triển khai qua IDP. Báo cáo user adoption và team adoption riêng.
+Đo baseline, kiểm tra data quality, phân nhóm theo maturity và xác định khoảng thời gian đủ dài. Không đặt target tăng 20% khi denominator hoặc event definition còn thay đổi.
 
-**Returning use:** trong các tuần tiếp theo, đo developer đã activation có thực hiện hành động self-service mới khi có nhu cầu hay không. Không tính login hoặc page refresh.
+## 28. Experimentation: kiểm tra thay đổi UX có thực sự cải thiện kết quả
 
-**Journey funnel:** theo dõi catalog opened → template selected → request submitted → provisioning completed → first deployment healthy → endpoint discovered. Với từng bước, đo conversion, thời gian, lỗi và help rate.
+Có thể thử:
+- Simplify template selection.
+- Cải thiện error messages.
+- Thêm preview/diff trước provisioning.
+- Hiển thị approver owner.
+- Cung cấp progress timeline.
+- Gợi ý next action theo reason code.
+- Tự động điền metadata từ catalog.
+- Rút gọn form nhưng giữ guardrails.
 
-**Phân tích:** nếu nhiều người chọn template nhưng ít request được gửi, kiểm tra form và thuật ngữ. Nếu request được gửi nhưng provisioning kéo dài, xem quota, approval và provider latency. Nếu deployment healthy nhưng endpoint không được tìm thấy, cải thiện service summary và catalog navigation.
+### 28.1. Hypothesis rõ
 
-Ví dụ bảng báo cáo với số liệu giả định chỉ nhằm minh họa cách tính:
+“Hiển thị owner/next action ngay khi request bị blocked sẽ tăng tỷ lệ blocked journeys được giải quyết trong 1 ngày và giảm support tickets.”
 
-| Chỉ số | Số liệu minh họa | Cách diễn giải |
-|---|---:|---|
-| Developer đủ điều kiện | 100 | Mẫu số cohort |
-| Có meaningful action trong 28 ngày | 70 | User adoption = 70% |
-| Hoàn thành activation | 52 | Activation rate = 52% trên eligible cohort |
-| Hoàn thành độc lập | 44 | Phân biệt với người cần trợ giúp |
-| Quay lại trong kỳ tiếp theo | 36/52 | Returning rate = 69,2% trên nhóm đã activation |
-| Journey đã bắt đầu | 80 | Mẫu số cho journey completion |
-| Journey hoàn thành đúng | 56 | Correct journey completion = 70% |
+### 28.2. Primary và guardrail metrics
 
-Các tỷ lệ trên có mẫu số khác nhau và không được cộng hoặc so sánh trực tiếp. Báo cáo thực tế cần thêm cửa sổ quan sát, số journey còn đang chạy và cách loại trừ cohort chưa đủ thời gian theo dõi.
+Primary:
+- Blocked-to-resolved conversion.
+- Time-to-unblock.
 
-## 24. Những sai lầm thường gặp
+Guardrails:
+- Policy bypass.
+- Incorrect approvals.
+- Production incident rate.
+- Privacy exposure.
+- User confusion/negative feedback.
 
-- **Đếm login là adoption:** người dùng có thể vào portal nhưng không hoàn thành việc gì. Hãy định nghĩa meaningful action.
-- **Không xác định eligible population:** mẫu số chứa người không có nhu cầu hoặc không có quyền. Hãy công bố điều kiện eligibility.
-- **Gộp human và automation:** bot/controller làm active user tăng giả tạo. Hãy phân loại actor type.
-- **Dùng một metric chung cho mọi capability:** che khuất điểm nghẽn. Hãy đo adoption theo feature và journey.
-- **Coi MAU cao là thành công:** người dùng có thể quay lại vì workflow lỗi hoặc phải retry. Hãy kết hợp completion và quality.
-- **Coi retention thấp luôn là xấu:** nhu cầu provisioning có thể theo chu kỳ. Hãy chọn cửa sổ phù hợp với nhịp công việc.
-- **Tính request submit là journey completion:** resource có thể chưa được tạo. Hãy xác minh outcome từ backend.
-- **Coi mọi drop-off là thất bại:** người dùng có thể đổi ưu tiên hoặc journey không còn cần thiết. Hãy phân loại reason.
-- **Không xử lý event trùng/đến muộn:** funnel và retention bị sai. Hãy deduplicate và xử lý event time.
-- **Thay định nghĩa metric giữa các kỳ:** xu hướng mất khả năng so sánh. Hãy version hóa taxonomy và metric definition.
-- **Chỉ nhìn tỷ lệ phần trăm:** không thấy denominator thay đổi. Hãy báo cáo cả numerator và denominator.
-- **Khẳng định quan hệ nhân quả từ before/after:** yếu tố khác có thể tạo ra thay đổi. Hãy dùng thiết kế đánh giá phù hợp và nêu giới hạn.
-- **Thu thập quá nhiều dữ liệu cá nhân:** tăng rủi ro và giảm niềm tin. Hãy giảm thiểu dữ liệu và phân quyền.
-- **Tối ưu số lần quay lại bằng thông báo không cần thiết:** tăng engagement nhưng không tăng giá trị. Hãy đo kết quả công việc.
+### 28.3. Experiment unit
 
-## 25. Kết luận
+Randomize theo team hoặc cohort nếu người trong cùng team chia sẻ workflow. Randomize từng user có thể gây contamination khi họ hỗ trợ nhau. Với platform change ảnh hưởng mọi người, có thể dùng staged rollout/time-based comparison.
 
-Đo tỷ lệ sử dụng, người dùng quay lại và mức hoàn thành hành trình cần bắt đầu từ định nghĩa rõ ràng về đối tượng đủ điều kiện, meaningful action, activation và outcome. Adoption cho biết độ phủ; returning use và cohort retention cho biết người dùng tiếp tục sử dụng khi có nhu cầu; journey completion cho biết họ có đạt được kết quả cuối cùng hay bị mắc kẹt ở một bước.
+### 28.4. Không kết luận nhân quả từ before/after đơn giản
 
-IDP cần phân biệt human activity với automation, theo dõi từng capability, liên kết event qua journey và operation ID, xử lý event trùng/đến muộn, đồng thời xác minh kết quả bằng operation ledger và resource state. Khi báo cáo cả numerator, denominator, cohort, cửa sổ thời gian và chất lượng outcome, đội nền tảng có thể xác định đúng điểm nghẽn và cải thiện self-service dựa trên bằng chứng. Metric nên giúp developer hoàn thành công việc nhanh, đúng và an toàn; số lần đăng nhập hay lượt truy cập tự thân không phải mục tiêu cuối cùng.
+Seasonality, team onboarding, release freeze, outage hoặc thay đổi policy có thể ảnh hưởng. Dùng control group hoặc phân tích cohort phù hợp nếu có thể; ghi limitations.
+
+### 28.5. Sample size và significance
+
+IDP có thể có lượng journey thấp. Không cần ép A/B test cho mọi thay đổi; usability test/interview có thể phù hợp hơn. Khi dùng statistical test, báo sample size, confidence interval và practical significance.
+
+## 29. Attribution: platform đã tạo ra giá trị gì?
+
+Một team có thể hoàn thành deploy nhanh hơn sau khi onboard IDP, nhưng còn nhiều yếu tố khác:
+- CI runner được nâng cấp.
+- Service architecture được đơn giản hóa.
+- Team có thêm senior engineer.
+- Change approval policy thay đổi.
+- Cloud region được cải thiện.
+- Release frequency thay đổi.
+
+Không gán toàn bộ cải thiện cho portal chỉ vì xảy ra sau khi launch.
+
+### 29.1. Before/after có kiểm soát
+
+So sánh nhóm đã onboard với nhóm tương đồng chưa onboard, nếu có. Điều chỉnh theo service class, maturity, criticality và workload.
+
+### 29.2. Contribution vs causation
+
+Có thể nói IDP **đóng góp** vào giảm provisioning wait nếu event data cho thấy operation được tự phục vụ; nhưng để khẳng định IDP gây ra toàn bộ giảm lead time cần thiết kế đánh giá nhân quả mạnh hơn.
+
+### 29.3. Qualitative triangulation
+
+Kết hợp metric, interview và ticket analysis. Nếu completion tăng nhưng developer satisfaction giảm, cần tìm friction bị che bởi automation hoặc chất lượng output.
+
+## 30. Governance của metric definitions
+
+Một metric registry nên lưu:
+
+~~~yaml
+apiVersion: analytics.idp.example/v1
+kind: MetricDefinition
+metadata:
+  id: team-adoption-rate
+spec:
+  description: "Tỷ lệ team đủ điều kiện có ít nhất một qualifying journey trong kỳ."
+  entity: team
+  numerator:
+    event: journey.completed
+    uniqueBy: beneficiary.teamId
+    qualifyingCapabilities:
+      - service-create
+      - resource-provision
+      - golden-path-deploy
+  denominator:
+    source: team-eligibility-snapshot
+    filter: eligible == true
+  window: calendar-month
+  exclusions:
+    - bot-only activity
+    - team not onboarded
+  owner: team-platform-product
+  version: 2
+  privacyClass: aggregated-internal
+~~~
+
+Đây là schema minh họa. Mỗi metric cần:
+- Name/description.
+- Formula.
+- Grain/entity.
+- Numerator/denominator.
+- Event/source.
+- Window/cohort.
+- Exclusions.
+- Owner.
+- Version/effective date.
+- Data quality checks.
+- Privacy classification.
+- Dashboard/decision it supports.
+
+### 30.1. Metric versioning
+
+Nếu qualifying event thay đổi từ “request submitted” sang “journey completed”, metric cũ và mới không thể so trực tiếp nếu không backfill. Tạo version mới hoặc ghi rõ break in series.
+
+### 30.2. Ownership
+
+Product/platform team sở hữu ý nghĩa metric; data/analytics team có thể sở hữu model pipeline; domain owners xác nhận event semantics. Không để dashboard author tự thay công thức không review.
+
+### 30.3. Data contract
+
+Event producers và analytics consumers cần contract: field meaning, schema compatibility, latency, retention và quality SLA. Khi producer đổi state names, consumer phải được thông báo.
+
+## 31. Common failure modes và cách xử lý
+
+| Failure mode | Tác động | Cách xử lý |
+| --- | --- | --- |
+| Login được tính là adoption | Thổi phồng usage | Qualifying domain events |
+| Denominator thiếu eligible population | Rate sai | Eligibility snapshot/source |
+| Team size khác nhau | So sánh lệch | Rate + volume + segmentation |
+| Bot tính là developer | Adoption giả | Principal classification |
+| Event duplicate | Đếm trùng | Event ID/dedupe |
+| Completion chỉ từ frontend | False success | Backend authoritative event |
+| Journey ID bị mất | Không nối được funnel | Correlation contract |
+| Pending bị tính abandoned sớm | Completion thấp giả | Workflow-specific timeout |
+| Unknown bị tính failed | Sai trách nhiệm | Separate unknown/stale |
+| Manual workaround không được ghi | Self-service adoption giả | Capture intervention event |
+| Cohort chưa đủ thời gian | Retention thấp giả | Censor/incomplete cohort |
+| No opportunity bị tính churn | Retention sai | Opportunity-aware model |
+| Identity/team mapping đổi | Lịch sử biến động | Effective-dated mapping |
+| Một metric gộp mọi capability | Không biết chỗ cần cải thiện | Capability-specific metrics |
+| Small team bị nhận diện | Privacy risk | Minimum group size |
+| Dashboard freshness thấp | Quyết định sai | Freshness/completeness indicators |
+| Metric formula đổi âm thầm | Mất khả năng so sánh | Metric versioning |
+| A/B contamination | Kết luận sai | Team-level randomization |
+| Before/after gán nhân quả | Overclaim impact | Control/cohort/triangulation |
+| Completion tăng nhờ bỏ gate | Risk tăng | Guardrail metrics |
+| Chỉ hỏi user thành công | Bỏ qua pain points | Sample failed/blocked journeys |
+| Session time được tối ưu | UX tệ hơn | Task success/time-to-value |
+| Catalog record được tính managed | Coverage giả | Operationalized criteria |
+
+## 32. Bài thực hành: xây dựng metric framework cho IDP
+
+**Bối cảnh:** IDP của Rental App phục vụ 40 team, 500 developer và 180 service components. Có các capability: service catalog, template, resource provisioning, deployment và rollback. Một số team mới onboard, một số team chỉ có service ổn định ít thay đổi; một số team có nhiều production releases mỗi tuần.
+
+Trong tháng vừa rồi:
+- 320 developer đăng nhập.
+- 220 developer mở catalog.
+- 90 developer là actor của ít nhất một qualifying journey.
+- 28/40 team có qualifying use.
+- 160 service được catalog đăng ký; 110 service có ownership, deployment binding và health profile hợp lệ.
+- 200 service-create journeys started, 150 completed.
+- 120 resource-provision journeys started, 96 resource usable.
+- 100 deployment journeys started, 82 đạt rollout/health criteria.
+- 35 journeys cần manual assistance.
+- 12 teams chưa có opportunity tạo service hoặc provision resource trong kỳ.
+
+### 32.1. Nhiệm vụ A — Định nghĩa adoption
+
+1. Tính developer adoption theo qualifying journey.
+2. Tính team adoption.
+3. Tính operationalized service coverage.
+4. Giải thích vì sao 320 login không phải adoption rate.
+5. Xác định eligible population cho production deployment adoption.
+6. Phân loại machine accounts và operator-assisted activity.
+
+### 32.2. Nhiệm vụ B — Journey completion
+
+1. Tính service-create completion rate.
+2. Tính resource provisioning completion rate.
+3. Tính deployment journey completion rate.
+4. Tính manual assistance rate trên tổng journey started (nếu 35 unique journeys).
+5. Đề xuất timeout riêng cho create/provision/deploy.
+6. Phân biệt blocked, pending, failed và unknown.
+
+### 32.3. Nhiệm vụ C — Retention/cohort
+
+1. Định nghĩa first-value event cho developer và team.
+2. Chọn cohort window cho onboarding.
+3. Thiết kế weekly/monthly retention cho deployment capability.
+4. Đề xuất opportunity-based retention cho service creation.
+5. Phân loại 12 team không có opportunity.
+6. Nêu rủi ro privacy khi dashboard hiển thị team nhỏ.
+
+### 32.4. Nhiệm vụ D — Instrumentation và governance
+
+1. Thiết kế event schema có actor, beneficiary, journeyId, operationId và outcome.
+2. Xác định event nào phải phát từ backend.
+3. Định nghĩa metric registry cho team adoption.
+4. Thiết kế deduplication và late-event reconciliation.
+5. Chọn 5 dashboard metrics và 3 guardrails.
+6. Viết hypothesis cho thay đổi UX giúp giảm manual assistance.
+
+### 32.5. Đáp án định hướng
+
+- Developer adoption = 90/500 = **18%** nếu cả 500 developer đều eligible cho các qualifying capabilities trong kỳ; nếu không, cần mẫu số eligibility theo capability.
+- Team adoption = 28/40 = **70%**, với giả định 40 team đều eligible.
+- Operationalized service coverage = 110/160 = **68,75%** nếu 160 service đều thuộc population được quản lý.
+- Service-create completion = 150/200 = **75%**.
+- Resource provisioning usable completion = 96/120 = **80%**.
+- Deployment completion = 82/100 = **82%**.
+- Manual assistance rate = 35/420 = **8,33%** nếu ba nhóm journey là unique và không overlap; nếu overlap, cần dedupe theo journey ID trước khi tính.
+- 12 team không có opportunity nên không mặc định là churn; tách no-opportunity.
+- Login/catalog views đo reach/discovery; qualifying completion đo adoption.
+- Retention cần cohort theo first value và opportunity window; không ép service creation thành DAU/MAU.
+
+## 33. Câu hỏi tự kiểm tra
+
+**Câu 1.** Login vào portal có đủ để tính adoption?  
+**Đáp án:** Không. Cần qualifying action có giá trị.
+
+**Câu 2.** Tại sao cần eligible population?  
+**Đáp án:** Để mẫu số chỉ gồm người/team có nhu cầu và quyền sử dụng capability.
+
+**Câu 3.** Một developer tạo service thành công một lần đã retained chưa?  
+**Đáp án:** Chưa thể kết luận. Đó có thể là activation; retention cần quay lại khi có cơ hội phù hợp.
+
+**Câu 4.** DAU có phải KPI chính cho provisioning?  
+**Đáp án:** Không nhất thiết; provisioning có tần suất thấp, cần opportunity-based measurement.
+
+**Câu 5.** Một team có một champion dùng portal có nghĩa toàn team adopted?  
+**Đáp án:** Không. Cần team-level workflow/service coverage.
+
+**Câu 6.** Có nên tính bot/service account vào developer adoption?  
+**Đáp án:** Không; báo riêng automation adoption.
+
+**Câu 7.** Funnel completion denominator nên bắt đầu từ đâu?  
+**Đáp án:** Theo journey start definition; discovery funnel khác request-to-completion funnel.
+
+**Câu 8.** Policy blocked có phải backend failure?  
+**Đáp án:** Không. Blocked là outcome riêng; cần đo time-to-unblock và clarity.
+
+**Câu 9.** Unknown có nên tính Failed?  
+**Đáp án:** Không. Cần reconciliation hoặc báo riêng.
+
+**Câu 10.** Retry có làm tăng số journey?  
+**Đáp án:** Không. Một journey có thể có nhiều attempts.
+
+**Câu 11.** Vì sao cần actor và beneficiary?  
+**Đáp án:** Để biết ai thao tác và team/service nào nhận giá trị.
+
+**Câu 12.** Một team không tạo service trong tháng có churn?  
+**Đáp án:** Không nhất thiết; có thể không phát sinh opportunity.
+
+**Câu 13.** Retention matrix cohort mới thiếu tuần 4 nên xử lý thế nào?  
+**Đáp án:** Đánh dấu incomplete/censored, không so như cohort đủ thời gian.
+
+**Câu 14.** Event frontend click có thể xác nhận deployment Ready?  
+**Đáp án:** Không. Cần backend/CD/runtime authority.
+
+**Câu 15.** Vì sao cần event ID và journey ID?  
+**Đáp án:** Event ID chống duplicate; journey ID nối các bước của một workflow.
+
+**Câu 16.** Tăng session duration có luôn là tốt?  
+**Đáp án:** Không. Có thể người dùng đang mắc kẹt.
+
+**Câu 17.** Team nhỏ có thể bị nhận diện qua dashboard không?  
+**Đáp án:** Có. Cần minimum group size/aggregation.
+
+**Câu 18.** Adoption tăng sau khi launch chứng minh IDP gây ra cải thiện?  
+**Đáp án:** Không. Cần kiểm soát yếu tố khác và triangulate.
+
+**Câu 19.** Completion tăng nhờ bỏ production approval có phải thành công?  
+**Đáp án:** Không nếu guardrail bị vi phạm; phải theo dõi safety metrics.
+
+**Câu 20.** Metric definition có cần version?  
+**Đáp án:** Có. Thay event/denominator/formula ảnh hưởng khả năng so sánh lịch sử.
+
+## 34. Checklist đo adoption, retention và journey completion
+
+- [ ] Adoption, reach, activation, active use, retention và completion được định nghĩa riêng.
+- [ ] Eligible population và exclusions có nguồn, owner và effective dates.
+- [ ] Metric grain rõ: developer, team, service, journey hay operation.
+- [ ] Actor, requester, beneficiary và executor được phân biệt.
+- [ ] Bot/service accounts không bị tính thành developer.
+- [ ] Qualifying use dựa trên domain outcome, không chỉ login/page view.
+- [ ] Activation có first-value event và observation window.
+- [ ] Retention có cohort/window/definition được công bố.
+- [ ] Opportunity-aware retention phù hợp với tác vụ tần suất thấp.
+- [ ] No-opportunity/access-removed/dormant/churned được phân loại.
+- [ ] Journey có start, required steps, completion, timeout và terminal states.
+- [ ] Funnel denominator khớp journey start definition.
+- [ ] Completed/blocked/failed/pending/cancelled/abandoned/unknown tách riêng.
+- [ ] Retry và manual assistance được đo.
+- [ ] Completion event đến từ backend/domain authority.
+- [ ] Event schema có ID, schema version, source, timestamps, actor/beneficiary, journey/operation.
+- [ ] Correlation/deduplication và late-event reconciliation được triển khai.
+- [ ] Data freshness/completeness và identity mapping được kiểm tra.
+- [ ] Cohort segmentation có sample size và observation completeness.
+- [ ] Dashboard không xếp hạng cá nhân hoặc lộ nhóm nhỏ.
+- [ ] Privacy purpose, minimization, access và retention được định nghĩa.
+- [ ] Metric definitions có owner, version và data contract.
+- [ ] Qualitative feedback bao gồm cả failed/blocked journeys.
+- [ ] Experiment có hypothesis, primary metric và guardrails.
+- [ ] Attribution không khẳng định nhân quả từ before/after đơn giản.
+- [ ] Adoption/completion tăng phải đi cùng quality/security/reliability guardrails.
+- [ ] Metrics dẫn tới action owner, review cadence và cải tiến sản phẩm.
+- [ ] STEP 4/readback không đồng nghĩa analytics đã triển khai hoặc QA học thuật.
+
+## 35. Tổng kết
+
+**Đo tỷ lệ sử dụng, người dùng quay lại và mức hoàn thành hành trình** là đo xem IDP có giúp developer hoàn thành công việc thật hay không. Adoption cần mẫu số eligible population và qualifying use; activation xác định thời điểm nhận giá trị đầu tiên; retention theo dõi cohort tiếp tục dùng khi có cơ hội; journey completion đo kết quả đầu-cuối thay vì một chuỗi click.
+
+Để metric đáng tin, cần xác định grain, actor/beneficiary, event source, journey ID, outcome, timeout và denominator. Domain events từ catalog, provisioning, CI/CD và runtime xác nhận kết quả; frontend interactions giúp tìm friction. Unknown, pending, blocked, failed và abandoned phải được phân biệt. Retention của tác vụ tần suất thấp cần tính theo opportunity, không ép mọi capability vào DAU/MAU.
+
+Một IDP không nên tối ưu số login hoặc completion bằng cách bỏ guardrail. Adoption, retention và task success phải được đọc cùng manual assistance, retries, time-to-value, SLO, security, privacy và developer satisfaction. Dashboard cần giúp tìm **bước nào gây friction, nhóm nào chưa nhận giá trị và ai có thể cải thiện**, thay vì tạo leaderboard cá nhân.
+
+Khi service catalog xác định population/ownership, template và self-service API phát ra domain events đáng tin, journey có completion contract rõ, analytics giữ data quality/privacy, còn platform review metric definitions và hành động cải tiến định kỳ, **Internal Developer Platform trở thành sản phẩm nội bộ có thể chứng minh giá trị bằng công việc developer hoàn thành**. Điều cần đo cuối cùng không phải người dùng ở lại portal bao lâu, mà là họ có tự phục vụ được công việc cần thiết, quay lại khi có nhu cầu và hoàn thành nó an toàn, dễ dàng hay không.

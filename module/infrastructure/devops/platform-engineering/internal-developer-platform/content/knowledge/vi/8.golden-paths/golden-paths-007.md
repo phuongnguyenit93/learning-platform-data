@@ -1,414 +1,880 @@
 # Quản lý phiên bản và thời hạn hỗ trợ của từng golden path
 
-Trong module `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, Internal Developer Platform (IDP) cung cấp các lộ trình chuẩn (golden paths) để lập trình viên khởi tạo dịch vụ, cấp tài nguyên và triển khai theo những quy tắc đã được tổ chức kiểm chứng. Một golden path thường kết hợp template, cấu hình pipeline, chính sách bảo vệ, tài liệu, tích hợp vận hành và các mặc định kỹ thuật. Những thành phần này thay đổi theo thời gian khi nền tảng nâng cấp, yêu cầu bảo mật thay đổi hoặc công nghệ cũ hết vòng đời hỗ trợ.
+## Mục tiêu bài học
 
-Vì vậy, mỗi golden path cần có phiên bản rõ ràng và chính sách hỗ trợ được công bố. Người dùng cần biết mình đang dùng phiên bản nào, phiên bản đó tương thích với những thành phần nào, còn được hỗ trợ đến khi nào và phải làm gì khi cần nâng cấp. Đội nền tảng cần biết những phiên bản nào đang được sử dụng, phiên bản nào cần vá lỗi, khi nào phải ngừng phát hành và cách chuyển người dùng sang lộ trình mới.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, chúng ta thiết kế **Internal Developer Platform (IDP)** như một **sản phẩm nội bộ**: lập trình viên tự tạo dịch vụ, cấp tài nguyên, triển khai và vận hành thông qua những **lộ trình chuẩn (golden paths)**. Một lộ trình không kết thúc khi template tạo repository thành công. Nó còn có các hợp đồng về service catalog, self-service API, provisioning, chính sách bảo vệ, CI/CD, runtime, quan sát và hỗ trợ nhà phát triển.
 
-Quản lý phiên bản tốt giúp golden path phát triển mà không làm các nhóm bất ngờ trước thay đổi. Nó cũng biến việc ngừng hỗ trợ thành một quy trình có thể dự đoán, có phương án chuyển đổi và có người chịu trách nhiệm.
+Mỗi thành phần này thay đổi theo thời gian. Phiên bản runtime cũ ngừng được bảo trì; chính sách bảo mật cần cập nhật; API thêm tính năng; template sửa cấu trúc dự án; đội nền tảng thay cơ chế triển khai. Nếu không quản lý phiên bản và thời hạn hỗ trợ, các dịch vụ đã tạo có thể mắc kẹt trên cấu hình cũ, còn đội nền tảng phải duy trì vô hạn những tổ hợp không kiểm thử nổi.
 
-## 1. Vì sao golden path cần vòng đời phiên bản?
+Sau bài học, bạn có thể:
 
-Golden path không phải một file template được tạo một lần rồi giữ nguyên. Nó là sản phẩm nền tảng có nhiều thành phần phụ thuộc lẫn nhau:
+1. Phân biệt phiên bản **golden path**, **template**, **platform API**, **capability**, **runtime**, **extension contract** và **dịch vụ đã sinh ra**.
+2. Thiết kế chính sách vòng đời gồm **preview, supported, deprecated, end of support, retired** với thời hạn và cam kết rõ ràng.
+3. Xây ma trận hỗ trợ và tương thích theo từng golden path, môi trường, runtime và loại thay đổi.
+4. Công bố thay đổi, cảnh báo và tiến trình deprecation để các đội dịch vụ có đủ thời gian chuẩn bị.
+5. Thiết kế migration từ phiên bản cũ sang phiên bản được hỗ trợ, gồm kiểm chứng, rollback và xử lý dịch vụ đặc thù.
+6. Duy trì service inventory và đo mức sử dụng phiên bản, nợ nâng cấp, rủi ro bảo mật và trải nghiệm developer.
+7. Viết support contract cùng kế hoạch phát hành có thể kiểm chứng cho một golden path cụ thể.
 
-- Template khởi tạo repository và cấu trúc ứng dụng.
-- Pipeline build, test, kiểm tra bảo mật và triển khai.
-- Phiên bản action, plugin, builder hoặc công cụ được sử dụng.
-- Cấu hình runtime, container base image và tài nguyên mặc định.
-- Chính sách về quyền, secret, mạng, dữ liệu và phê duyệt.
-- Tài liệu hướng dẫn, runbook và quy trình hỗ trợ.
-- Tích hợp với service catalog, hệ thống cấp phát và công cụ quan sát.
+**Tình huống xuyên suốt:** IDP có golden path **Java HTTP API**. Phiên bản đầu sử dụng một runtime Java đã cũ và cấu hình CI/CD đời trước. Đội nền tảng muốn đưa ra phiên bản mới với runtime được hỗ trợ, chính sách artifact cải tiến và dashboard thống nhất. Trong khi đó, nhiều dịch vụ như **orders-api**, **inventory-api** và **billing-api** vẫn đang vận hành từ các template trước đây. Bài học dùng các tên và mốc thời gian giả định để minh họa quy trình quản trị.
 
-Một thay đổi ở một thành phần có thể ảnh hưởng tới dịch vụ đã được tạo từ template. Ví dụ, pipeline chuyển sang một phiên bản runner mới có thể làm thay đổi cú pháp cấu hình; base image mới có thể bỏ một thư viện cũ; chính sách bảo mật mới có thể yêu cầu bổ sung metadata hoặc quyền truy cập.
+## 1. Vì sao golden path cần vòng đời sản phẩm riêng?
 
-Nếu không quản lý phiên bản, người dùng khó xác định cấu hình của họ được tạo từ bộ quy tắc nào. Đội nền tảng cũng khó trả lời những câu hỏi như: dịch vụ nào còn dùng phiên bản dễ bị tổn thương, nhóm nào cần được thông báo, hay thay đổi nào có thể gây gián đoạn.
+Golden path là **con đường mặc định được khuyến nghị** cho một nhu cầu lặp lại: ví dụ tạo HTTP API, worker xử lý queue hay batch job. Nó gồm cả một hành trình, không chỉ một bộ file sinh mã.
 
-Quản lý phiên bản tạo ra một hợp đồng giữa đội nền tảng và người dùng. Hợp đồng đó mô tả nội dung của lộ trình, khả năng tương thích, mức hỗ trợ, thời điểm thay đổi và trách nhiệm nâng cấp.
+### 1.1. Ba sự thật cần phân biệt
 
-## 2. Xác định một golden path gồm những gì
+**Thứ nhất, template mới không tự động cập nhật các dịch vụ đã sinh.** Một repository tạo ở template phiên bản 1.2 vẫn giữ code và cấu hình thời điểm được tạo, trừ khi có cơ chế migration hoặc pull request nâng cấp sau này.
 
-Trước khi đánh số phiên bản, cần xác định ranh giới của đối tượng được version. Nếu template, pipeline và policy thay đổi độc lập nhưng được gọi chung là một golden path, đội nền tảng phải làm rõ phiên bản đại diện cho toàn bộ gói hay từng thành phần.
+**Thứ hai, thành phần vận hành có vòng đời riêng.** API có thể thay đổi độc lập với template; cluster, runtime image, IaC module, database version, pipeline runner hay telemetry collector có lịch bảo trì khác nhau. Golden path phải quản lý **tổ hợp tương thích** giữa chúng.
 
-Một golden path có thể được mô hình hóa như một sản phẩm gồm:
+**Thứ ba, “đang chạy” khác “đang được hỗ trợ”.** Một dịch vụ dùng cấu hình cũ có thể vẫn phục vụ bình thường dù đã hết thời hạn hỗ trợ. Việc này tạo rủi ro cho sửa lỗi, bảo mật, recovery và khả năng thay đổi về sau. Ngược lại, **deprecated** thường chưa có nghĩa lập tức ngừng hoạt động.
 
-| Thành phần | Ví dụ | Cách quản lý thay đổi |
+Do vậy, đội nền tảng cần cam kết với developer không chỉ “có template để tạo dự án” mà còn “version nào được dùng, được hỗ trợ tới đâu, phải nâng khi nào và làm thế nào để nâng an toàn”.
+
+### 1.2. Các hậu quả khi thiếu chính sách version
+
+| Vấn đề | Biểu hiện | Tác động |
 |---|---|---|
-| Template | Khung service web, worker hoặc API | Phiên bản template và schema đầu vào |
-| Workflow | Pipeline build/test/deploy | Phiên bản workflow hoặc action |
-| Policy | Quy tắc quyền, tài nguyên và bảo mật | Phiên bản policy hoặc mã quy tắc |
-| Runtime profile | Phiên bản runtime, base image, cluster profile | Ma trận tương thích và thời hạn hỗ trợ |
-| Tài liệu | Hướng dẫn, runbook, migration guide | Phiên bản tài liệu hoặc phạm vi áp dụng |
-| Integration | Service catalog, secret store, observability | Phiên bản API và hợp đồng tích hợp |
+| Drift giữa các dịch vụ | Dự án cũ dùng pipeline, quyền và manifest khác dự án mới | Khó vận hành, khó đảm bảo chính sách |
+| Không biết phạm vi hỗ trợ | Developer không biết version nào còn được sửa lỗi | Tốn ticket và tranh cãi trách nhiệm |
+| Nâng cấp không có lộ trình | Nhiều repo chỉnh tay, thiếu test và rollback | Tăng lỗi triển khai, khó ước lượng công việc |
+| Tổ hợp không kiểm soát | Nhiều runtime, framework, profile, plugin không có compatibility matrix | Chi phí kiểm thử và support tăng |
+| Chính sách bị chậm triển khai | Lỗi bảo mật đã có bản sửa nhưng workload cũ không được cập nhật | Tồn tại rủi ro có thể tránh |
+| Thông báo muộn | Team nhận tin EOL khi sản phẩm mới chuẩn bị release | Bị động, có thể gián đoạn nghiệp vụ |
+| Phụ thuộc vào một cá nhân | Không có inventory và owner nâng cấp | Dịch vụ không ai nhận trách nhiệm |
 
-Có hai cách phổ biến để quản lý:
+Giải pháp cần có **một nguồn sự thật về vòng đời golden path** và **sổ theo dõi phiên bản từng dịch vụ**, không chỉ một bảng chú thích nằm rải rác trong wiki.
 
-- **Phiên bản gói golden path:** một phiên bản đại diện cho tập hợp template, workflow, policy và tài liệu đã được kiểm thử cùng nhau. Cách này giúp người dùng chọn một gói rõ ràng và giúp đội nền tảng công bố ma trận tương thích.
-- **Phiên bản từng thành phần:** mỗi thành phần có vòng đời riêng, còn golden path khai báo những phiên bản thành phần mà nó sử dụng. Cách này linh hoạt hơn nhưng cần quản lý tương thích cẩn thận.
+## 2. Phiên bản của golden path không đồng nhất với phiên bản của template
 
-Một tổ chức có thể kết hợp cả hai. Phiên bản gói giúp người dùng chọn lộ trình; metadata thành phần giúp đội nền tảng truy vết chính xác pipeline action, base image hay policy đang được sử dụng.
+Một golden path thường là tập hợp nhiều sản phẩm và hợp đồng. Khi công bố version, phải giải thích **version đó định danh điều gì**.
 
-Không nên đánh số phiên bản nếu chưa xác định nội dung nào được bao gồm và cách xác định phiên bản đang áp dụng. Một số thay đổi như cập nhật tài liệu có thể không cần phát hành phiên bản mới của toàn bộ gói, trong khi thay đổi contract đầu vào hoặc hành vi triển khai thường cần được quản lý như thay đổi phiên bản.
+### 2.1. Các lớp cần theo dõi
 
-## 3. Thiết kế quy tắc versioning dễ hiểu
+| Lớp | Đối tượng được version | Ví dụ | Ai chịu trách nhiệm chính |
+|---|---|---|---|
+| **Golden path release** | Hợp đồng hành trình và bộ capability được hỗ trợ | java-http-api path 2.0 | Product owner / platform team |
+| **Scaffolding template** | Mã mẫu, cấu trúc repo, pipeline, manifest khởi tạo | java-http-api-template 3.4 | Template maintainer |
+| **Platform API** | Schema request/response, lỗi, auth và hành vi | services API v2 | Platform API team |
+| **IaC/capability** | Module cấp tài nguyên, database/queue profile | managed-db contract v3 | Capability owner |
+| **Runtime/base image** | Version language, container image, cluster/controller | Java LTS A; runtime profile 5 | Runtime/platform team |
+| **CI/CD contract** | Interface pipeline, gates, artifact metadata | delivery contract v2 | Delivery platform team |
+| **Extension contract** | Hook/plugin API, schema, timeout và quyền | test-hook contract v1 | Extension owner |
+| **Policy baseline** | Quy tắc bảo mật, quota, network, identity | security baseline 2027.1 | Policy owner |
+| **Application release** | Phiên bản mã nghiệp vụ của một dịch vụ | inventory-api 1.8.2 | Service owner |
 
-Quy tắc phiên bản cần giúp người dùng nhận biết mức độ ảnh hưởng của một bản phát hành. Với golden path có contract rõ ràng, có thể dùng Semantic Versioning theo dạng:
+Ví dụ: **java-http-api golden path 2.0** có thể khuyến nghị template 3.4, API v2, CI contract v2, profile runtime 5, policy baseline 2027.1. Không nhất thiết mọi thành phần dùng cùng số 2.0.
 
-`MAJOR.MINOR.PATCH`
+**Golden path version** định nghĩa **tổ hợp được kiểm thử và cam kết**. **Application version** định danh phần mềm nghiệp vụ độc lập. Đừng đồng nhất hai khái niệm khi báo lỗi hoặc yêu cầu nâng cấp.
 
-- **MAJOR:** thay đổi không tương thích với cách sử dụng trước đó, chẳng hạn xóa trường đầu vào, đổi ý nghĩa cấu hình, thay đổi cấu trúc repository bắt buộc hoặc thay đổi quy trình khiến người dùng phải sửa dịch vụ.
-- **MINOR:** bổ sung khả năng tương thích ngược, chẳng hạn thêm tùy chọn đầu vào có giá trị mặc định, thêm bước kiểm tra không phá vỡ quy trình hiện tại hoặc bổ sung tích hợp tùy chọn.
-- **PATCH:** sửa lỗi hoặc cập nhật nhỏ không làm thay đổi contract đã công bố, chẳng hạn sửa lỗi template, cập nhật tài liệu hoặc vá thành phần theo cách tương thích.
+### 2.2. “Được tạo từ template” và “đang tuân thủ phiên bản” khác nhau
 
-Ví dụ, `2.4.1` có thể biểu thị bản vá thứ nhất của phiên bản tính năng 2.4. Khi thêm một tùy chọn đầu vào không bắt buộc và giữ nguyên hành vi mặc định, đội nền tảng có thể phát hành `2.5.0`. Khi đổi cấu trúc pipeline yêu cầu người dùng cập nhật cấu hình, thay đổi có thể cần `3.0.0`.
+Một repo sinh từ template 2.0 có thể đã nâng pipeline, thay image và áp policy mới; khi đó provenance gốc là template 2.0, nhưng khả năng tuân thủ hợp đồng hiện tại cần được đánh giá theo **effective configuration** và trạng thái thực tế.
 
-Semantic Versioning là quy ước hữu ích, nhưng chỉ có ý nghĩa nếu đội nền tảng định nghĩa rõ contract và tuân thủ nó. Không nên tăng số MINOR cho một thay đổi làm hỏng repository đã tạo, hoặc dùng PATCH để âm thầm thay đổi quyền production.
+Ngược lại, repo được sinh hôm nay từ template mới vẫn có thể bị thay đổi thủ công làm lệch chuẩn. Vì vậy service inventory nên ghi **cả nguồn gốc lẫn bằng chứng conformance**.
 
-### Phân biệt phiên bản template và phiên bản dịch vụ được tạo
+Những trường hữu ích:
 
-Phiên bản golden path mô tả bộ khung và quy trình dùng để tạo hoặc quản lý dịch vụ. Nó không phải phiên bản ứng dụng được phát hành. Một service có thể được khởi tạo từ golden path `web-service@2.4.1`, sau đó ứng dụng có phiên bản release `1.8.0` và container image digest riêng.
+- **createdFromTemplateId / createdFromTemplateVersion**: nguồn bootstrap ban đầu.
+- **declaredPathId / declaredPathVersion**: lộ trình và phiên bản hợp đồng mà dịch vụ đang chọn.
+- **runtimeProfile / runtimeVersion**: môi trường thực thi có hiệu lực.
+- **deliveryContractVersion**: cách build, publish và deploy artifact.
+- **policyEvaluationVersion / lastEvaluatedAt**: bản policy và lần đánh giá gần nhất.
+- **migrationState**: chưa lên kế hoạch, đang nâng, bị chặn, hoàn tất hoặc có ngoại lệ.
+- **owner / environment / criticality**: người chịu trách nhiệm và tác động rủi ro.
 
-Cần lưu mối liên hệ này trong metadata để truy vết nguồn gốc:
+Không suy ra tất cả các trường chỉ từ một file package manifest. Hệ thống cần đối chiếu catalog descriptor, pipeline, registry, deployment và policy results.
 
-- Golden path ID và version đã dùng khi khởi tạo.
-- Thời điểm tạo service và phiên bản template.
-- Các phiên bản thành phần quan trọng được pin.
-- Các lần migration hoặc nâng cấp đã áp dụng.
-- Phiên bản ứng dụng và artifact được triển khai độc lập.
+### 2.3. Version của golden path nên phản ánh thay đổi hợp đồng
 
-Một dự án được tạo từ template không tự động nhận thay đổi mới mỗi khi template phát hành. Template thường tạo ra bản sao nội dung vào repository của người dùng. Vì vậy, nâng cấp template cần có cơ chế migration, cập nhật có chọn lọc hoặc công cụ đồng bộ được thiết kế rõ ràng.
+Đội nền tảng có thể chọn **Semantic Versioning** hoặc quy ước release khác. Semantic Versioning thường dùng các thành phần **MAJOR.MINOR.PATCH**, nhưng chỉ hữu ích khi xác định rõ đâu là **public contract** và thế nào là tương thích.
 
-## 4. Quản lý contract và khả năng tương thích
+Một quy ước gợi ý:
 
-Người dùng cần biết phiên bản golden path hoạt động với những phiên bản nào của nền tảng và hệ sinh thái công cụ. Ma trận tương thích giúp tránh tình huống template mới yêu cầu một tính năng API mà IDP hoặc runner hiện tại chưa hỗ trợ.
-
-Các chiều tương thích có thể bao gồm:
-
-- Phiên bản API của IDP và service catalog.
-- Phiên bản CLI hoặc portal hỗ trợ tạo và nâng cấp.
-- Phiên bản runner, builder, action hoặc plugin của pipeline.
-- Phiên bản runtime, framework và base image.
-- Phiên bản Kubernetes hoặc nền tảng hạ tầng liên quan.
-- Phiên bản policy engine và schema metadata.
-- Phiên bản hệ thống quan sát hoặc secret integration.
-
-Ví dụ ma trận minh họa:
-
-| Golden path | IDP API | Pipeline runner | Runtime | Trạng thái |
-|---|---|---|---|---|
-| web-service 2.4.x | v1, v2 | runner 3.x | runtime 20 | Được hỗ trợ |
-| web-service 2.5.x | v2 | runner 3.x | runtime 20, 22 | Được hỗ trợ |
-| web-service 3.0.x | v2 | runner 4.x | runtime 22 | Được hỗ trợ có điều kiện |
-| web-service 1.x | v1 | runner 2.x | runtime 16 | Deprecated, đang trong thời gian chuyển đổi |
-
-Đây chỉ là ví dụ. Ma trận thực tế phải được kiểm thử và công bố theo những thành phần mà tổ chức đang vận hành.
-
-### Contract cần được kiểm tra tự động
-
-Contract của golden path có thể bao gồm schema đầu vào, tên file được sinh, biến cấu hình, output, quyền cần thiết và hành vi pipeline. Nên có kiểm tra tự động để phát hiện thay đổi không tương thích trước khi phát hành:
-
-- Kiểm tra schema và trường bắt buộc/tùy chọn.
-- So sánh cấu trúc file được sinh giữa các phiên bản.
-- Chạy kiểm thử template trên repository mẫu.
-- Kiểm thử pipeline với phiên bản runner được hỗ trợ.
-- Kiểm tra policy và quyền của workload.
-- Xác minh tài liệu và migration guide.
-- Kiểm thử nâng cấp từ các phiên bản còn được hỗ trợ.
-
-Một bản phát hành chỉ nên được đánh dấu stable sau khi những kiểm tra phù hợp với phạm vi thay đổi đã đạt. Với thay đổi có ảnh hưởng tới production, cần thử nghiệm trong môi trường đại diện và xác nhận phương án rollback hoặc khôi phục.
-
-## 5. Công bố vòng đời hỗ trợ cho từng phiên bản
-
-Số phiên bản chưa trả lời câu hỏi người dùng quan tâm nhất: phiên bản đó còn được hỗ trợ đến khi nào? Mỗi golden path cần công bố trạng thái vòng đời và thời hạn rõ ràng.
-
-Một mô hình vòng đời có thể gồm:
-
-| Trạng thái | Ý nghĩa | Hành động của người dùng |
+| Loại | Khi nào sử dụng | Ví dụ minh họa |
 |---|---|---|
-| Preview | Đang thử nghiệm, có thể thay đổi | Dùng trong phạm vi thử nghiệm, không mặc định cho production |
-| Current/Stable | Phiên bản được khuyến nghị cho dự án mới | Dùng cho dịch vụ mới và các trường hợp phù hợp |
-| Maintenance | Chủ yếu nhận sửa lỗi và bản vá bảo mật | Lập kế hoạch chuyển sang phiên bản mới |
-| Deprecated | Đã có thông báo ngừng khuyến nghị và thời hạn chuyển đổi | Không tạo service mới bằng phiên bản này, chuẩn bị migration |
-| End of Support (EOS) | Hết thời gian hỗ trợ | Không còn cam kết sửa lỗi hoặc hỗ trợ thông thường |
-| Retired | Đã ngừng phát hành hoặc bị gỡ khỏi catalog tạo mới | Dùng quy trình ngoại lệ hoặc tài liệu lưu trữ nếu còn cần |
+| **PATCH** | Sửa lỗi tương thích, không đổi hành vi người dùng cần dựa vào | 2.1.0 → 2.1.1 sửa lỗi scaffold |
+| **MINOR** | Thêm optional capability/profile có default giữ hành vi cũ | 2.1 → 2.2 thêm profile high-memory |
+| **MAJOR** | Thay đổi phá vỡ hợp đồng hoặc yêu cầu migration rõ | 2.x → 3.0 đổi schema hook và runtime contract |
 
-Tên trạng thái có thể khác nhau giữa các tổ chức. Điều quan trọng là định nghĩa rõ ý nghĩa, quyền sử dụng, cam kết sửa lỗi và hành động tiếp theo.
+Quy ước này là **chính sách thiết kế**, không phải bảo đảm rằng mọi thay đổi bảo mật là patch hoặc mọi upgrade runtime đều major. Ví dụ thay đổi mặc định network exposure có thể tác động lớn dù không đổi API schema. Cần xét **hành vi thực tế và compatibility**, không chỉ số lượng file thay đổi.
 
-### Phân biệt Deprecated, EOS và Retired
+Nếu path dùng **release train theo ngày** thay cho SemVer (ví dụ 2027.03), phải công bố thêm nhãn compatibility và mức độ thay đổi. Version number không thay thế changelog và migration guide.
 
-Ba trạng thái này thường bị nhầm lẫn:
+## 3. Xác định support contract trước khi hứa thời hạn
 
-- **Deprecated** là thông báo rằng phiên bản sẽ được thay thế hoặc ngừng khuyến nghị. Người dùng vẫn có thời gian để chuẩn bị chuyển đổi.
-- **EOS** là mốc kết thúc cam kết hỗ trợ. Đội nền tảng không còn bảo đảm cung cấp sửa lỗi, tương thích hoặc hỗ trợ vận hành cho phiên bản đó.
-- **Retired** là trạng thái phiên bản đã bị rút khỏi danh mục phát hành hoặc hệ thống tạo mới. Tài liệu lịch sử có thể vẫn được lưu để truy vết.
+**Support contract** là lời cam kết công khai và kiểm chứng được: phiên bản nào được cung cấp, hỗ trợ bao lâu, điều kiện nào áp dụng, lỗi loại nào được xử lý và cách thoát khỏi phiên bản cũ.
 
-Một phiên bản có thể đã EOS nhưng chưa bị gỡ khỏi repository hoặc chưa được xóa khỏi catalog. Việc giữ lại metadata lịch sử giúp xác định dịch vụ nào đang dùng phiên bản cũ và hỗ trợ điều tra.
+### 3.1. Nội dung tối thiểu
 
-## 6. Xác định thời hạn hỗ trợ phù hợp
+Một support contract cho từng golden path nên nêu:
 
-Không có một thời hạn hỗ trợ cố định phù hợp với mọi golden path. Thời hạn cần dựa trên rủi ro, mức độ quan trọng, tốc độ thay đổi của công nghệ phụ thuộc và khả năng đội nền tảng duy trì nhiều phiên bản.
+1. **Phạm vi:** tên path, version, loại workload, environment, runtime, extension và capability đi kèm.
+2. **Điều kiện:** cấu hình nào được hỗ trợ đầy đủ; đâu là preview, off-ramp, ngoại lệ hoặc ngoài phạm vi.
+3. **Mốc vòng đời:** ngày công bố, ngày bắt đầu hỗ trợ, thời điểm deprecated, ngày kết thúc hỗ trợ, thời gian rút bỏ nếu có.
+4. **Loại hỗ trợ:** xử lý bug, hỗ trợ bảo mật, tài liệu, migration, platform incident và giới hạn chi tiết.
+5. **Trách nhiệm:** đội nền tảng vs đội phát triển; kênh tiếp nhận và escalation.
+6. **Tương thích:** bản API/template/runtime/CI/policy nào đã được kiểm thử, có yêu cầu nâng cấp phụ thuộc không.
+7. **Thay đổi:** quy trình thông báo, policy exception, xử lý sự cố cấp bách.
+8. **Bằng chứng:** trang inventory, tài liệu, changelog, test report và hỗ trợ người dùng.
 
-Các yếu tố cần xem xét:
+Không tự hứa **SLA phản hồi trong 30 phút** hoặc **99,99% uptime** nếu chưa có năng lực đo và trách nhiệm đáp ứng. Với cam kết thời gian cụ thể, cần nêu rõ đối tượng đo, khung giờ hỗ trợ, điều kiện loại trừ và kênh báo sự cố.
 
-- **Mức độ quan trọng của dịch vụ:** golden path dùng cho dịch vụ production trọng yếu có thể cần thời gian chuyển đổi dài hơn.
-- **Rủi ro bảo mật:** runtime hoặc dependency có lỗ hổng nghiêm trọng có thể cần thời hạn xử lý ngắn hơn.
-- **Khả năng tương thích:** thay đổi schema hoặc API lớn cần thời gian để nhóm phát triển điều chỉnh.
-- **Khối lượng người dùng:** phiên bản đang được nhiều service sử dụng cần kế hoạch migration và hỗ trợ có tổ chức.
-- **Năng lực duy trì:** đội nền tảng phải đủ khả năng vá lỗi, kiểm thử và hỗ trợ các nhánh còn cam kết.
-- **Vòng đời thành phần phụ thuộc:** golden path không nên cam kết hỗ trợ lâu hơn khả năng hỗ trợ của runtime hoặc công cụ cốt lõi nếu không có phương án thay thế.
+### 3.2. Hỗ trợ có nhiều hình thức
 
-Có thể công bố chính sách theo ngày cụ thể, theo khoảng thời gian sau phát hành hoặc theo số phiên bản stable gần nhất. Ví dụ, tổ chức có thể cam kết duy trì phiên bản major hiện tại và một phiên bản major trước trong một khoảng thời gian được công bố. Đây chỉ là lựa chọn chính sách; đội nền tảng cần cân nhắc khả năng vận hành và mức độ rủi ro trước khi cam kết.
+| Loại | Đội nền tảng làm gì | Giới hạn |
+|---|---|---|
+| **Feature development** | Thêm chức năng và profile vào các version đang phát triển | Version cũ có thể chỉ nhận sửa lỗi |
+| **Bug fix** | Sửa lỗi template, API, provisioning, CI/CD, runtime adapter thuộc phạm vi | Không sửa logic nghiệp vụ của service |
+| **Security maintenance** | Cập nhật policy, image và thành phần platform do mình quản lý; cung cấp hướng nâng | Không thể đảm bảo mọi repo cũ tự áp bản vá |
+| **Compatibility support** | Test và công bố tổ hợp được hỗ trợ | Tổ hợp ngoài matrix cần review/ngoại lệ |
+| **Migration assistance** | Viết guide, validator, PR tự động, hỗ trợ lỗi nâng cấp | Chủ sở hữu app chịu kiểm thử chức năng và phát hành |
+| **Incident support** | Xử lý sự cố API/runtime/telemetry theo support boundary | Không mặc định nhận on-call nghiệp vụ của ứng dụng |
 
-Ngày bắt đầu và kết thúc hỗ trợ nên được lưu rõ ràng, dùng một múi giờ thống nhất và hiển thị dễ hiểu. Không nên dùng các cụm mơ hồ như “sẽ hỗ trợ trong thời gian hợp lý” hoặc “sớm ngừng hỗ trợ” mà không có mốc xem xét.
+Một tổ chức có thể tuyên bố bản **N** nhận tính năng mới, bản **N-1** chỉ sửa lỗi quan trọng trong một khoảng thời gian. Nhưng chính sách này phải gắn **mốc ngày rõ ràng**; chỉ nói “hỗ trợ hai phiên bản mới nhất” có thể gây bất ngờ nếu các phiên bản ra quá nhanh.
 
-## 7. Công bố chính sách hỗ trợ theo mức cam kết
+### 3.3. Cửa sổ hỗ trợ (support window)
 
-Không phải mọi phiên bản trong vòng đời đều nhận cùng một mức hỗ trợ. Chính sách nên nêu rõ đội nền tảng sẽ làm gì trong từng giai đoạn.
+**Support window** là khoảng thời gian mà một version được cam kết hỗ trợ theo mức đã công bố.
 
-| Giai đoạn | Sửa lỗi chức năng | Bản vá bảo mật | Hỗ trợ sự cố | Tính năng mới |
-|---|---|---|---|---|
-| Preview | Theo khả năng thử nghiệm | Theo rủi ro và phạm vi preview | Giới hạn | Có thể thay đổi |
-| Stable | Có | Có | Có theo quy trình hỗ trợ | Có |
-| Maintenance | Lỗi nghiêm trọng và lỗi được chọn | Có theo mức độ rủi ro | Có trong phạm vi công bố | Thường không |
-| Deprecated | Có thể chỉ xử lý vấn đề chuyển đổi quan trọng | Theo chính sách ngoại lệ và rủi ro | Có giới hạn trong thời gian chuyển đổi | Không |
-| EOS | Không cam kết | Không cam kết thông thường | Không cam kết thông thường | Không |
-| Retired | Không | Không | Theo quy trình lưu trữ/ngoại lệ nếu có | Không |
+Ví dụ **giả định** cho golden path Java API 2.x:
 
-Bảng này là khung tham khảo. Một chính sách thực tế cần mô tả cách xử lý lỗ hổng nghiêm trọng, lỗi làm gián đoạn triển khai, lỗi gây mất dữ liệu hoặc trường hợp pháp lý bắt buộc phải thay đổi.
+- **Ngày general availability:** 2027-01-15.
+- **Supported, có bảo trì và hỗ trợ theo contract:** đến 2027-10-15.
+- **Deprecated/transition period:** bắt đầu 2027-10-15 khi 3.x trở thành lựa chọn khuyến nghị.
+- **End of support (EOS):** 2028-01-15.
+- **Retirement của điểm khởi tạo version cũ:** không sớm hơn EOS, sau khi công bố và kiểm tra phụ thuộc.
 
-Đặc biệt, không nên hiểu EOS là lý do để bỏ qua một rủi ro bảo mật đang tồn tại. Nếu phiên bản hết hỗ trợ chứa thành phần có lỗ hổng nghiêm trọng, đội nền tảng cần công bố phương án giảm thiểu hoặc migration khẩn cấp, ngay cả khi không còn hỗ trợ đầy đủ cho nhánh đó.
+Mốc trên **không phải chính sách thực của tổ chức**. Một tổ chức có thể chọn thời gian khác theo mức nghiêm trọng, chu kỳ runtime và năng lực migration. Khi công bố, hãy dùng **ngày ISO cụ thể với múi giờ nếu việc cắt quyền/cắt API diễn ra theo giờ**, tránh thông báo “tháng tới”.
 
-## 8. Công bố deprecation và thông báo thay đổi
+## 4. Trạng thái vòng đời và ý nghĩa cụ thể
 
-Thông báo deprecation cần đến đúng người đang sử dụng phiên bản bị ảnh hưởng. Một thông báo chỉ đăng trên trang tin nội bộ có thể không đủ nếu nhóm phát triển không thường xuyên theo dõi kênh đó.
+Để không nhầm “deprecated” với “đã ngừng chạy”, cần định nghĩa trạng thái cho từng version.
 
-Mỗi thông báo nên có:
+| Trạng thái | Có tạo mới được không? | Cam kết hỗ trợ | Hành động chính |
+|---|---|---|---|
+| **Experimental / Preview** | Theo quyền và phạm vi thử nghiệm | Chỉ theo thỏa thuận thử nghiệm; API có thể đổi | Thu phản hồi, kiểm thử, công bố giới hạn |
+| **Supported / GA** | Có, trong phạm vi công bố | Theo support contract | Vận hành, bảo trì, đo chất lượng |
+| **Maintenance / Limited support** | Có thể hạn chế tạo mới | Chủ yếu sửa lỗi/bảo mật được xác định | Chuẩn bị migration, giảm thay đổi mới |
+| **Deprecated** | Thường không khuyến nghị tạo mới; có thể chặn tạo mới tùy policy | Vẫn hỗ trợ tới ngày EOS theo mức đã công bố | Thông báo deadline và hướng nâng |
+| **End of support (EOS)** | Không nên tạo mới | Không còn cam kết bảo trì thường lệ; có thể có hỗ trợ ngoại lệ có thời hạn | Migration hoặc chấp nhận rủi ro có quản lý |
+| **Retired / Removed** | Không | Capability/version đã ngừng cung cấp theo kế hoạch | Xác minh không còn phụ thuộc chưa xử lý |
 
-- Golden path ID, phiên bản bị ảnh hưởng và phiên bản thay thế.
-- Lý do deprecation hoặc EOS.
-- Ngày thông báo, ngày bắt đầu deprecation và ngày EOS.
-- Những thay đổi kỹ thuật và tác động tới dịch vụ hiện hữu.
-- Các điều kiện tương thích và rủi ro nếu tiếp tục sử dụng.
-- Hướng dẫn migration và cách kiểm tra sau nâng cấp.
-- Kênh hỗ trợ, owner và quy trình yêu cầu ngoại lệ.
-- Cách xử lý trường hợp không thể hoàn thành migration đúng hạn.
+**Deprecated không tự động đồng nghĩa EOS. EOS không tự động có nghĩa workload đang chạy sẽ bị tắt.** Đối với version của template, retirement có thể chỉ dừng tính năng tạo repo mới; đối với một API endpoint cũ, retirement có thể làm client cũ không gọi được. Vì vậy phải công bố **đối tượng nào thay đổi** và **tác động tới workload đang tồn tại**.
 
-Có thể thông báo theo nhiều kênh phù hợp: portal, catalog, release notes, email nhóm owner, cảnh báo trong CLI hoặc thông báo khi tạo pipeline. Khi người dùng mở một service đang dùng phiên bản deprecated, portal nên hiển thị trạng thái và ngày EOS ngay tại nơi họ làm việc.
+### 4.1. Một state machine vòng đời minh họa
 
-### Nhắm đúng đối tượng bị ảnh hưởng
-
-Catalog có thể lưu phiên bản golden path được dùng khi service được tạo hoặc nâng cấp. Đội nền tảng có thể truy vấn các service liên quan, owner và môi trường để tạo danh sách người cần thông báo.
-
-Không nên gửi thông báo chung cho toàn bộ lập trình viên nếu chỉ một số service bị ảnh hưởng. Ngược lại, không nên chỉ gửi cho người đã tạo service ban đầu; trách nhiệm có thể đã chuyển sang nhóm khác. Thông báo nên định tuyến theo owner hiện tại và lưu lại lịch sử gửi/tiếp nhận nếu chính sách tổ chức yêu cầu.
-
-## 9. Lập kế hoạch migration giữa các phiên bản
-
-Thông báo phiên bản mới không tự động nâng cấp những repository đã được tạo từ template. Đội nền tảng cần cung cấp một lộ trình chuyển đổi có thể thực hiện và kiểm tra.
-
-Migration có thể gồm các loại thay đổi:
-
-- Bổ sung hoặc đổi tên trường metadata.
-- Cập nhật pipeline và action.
-- Thay base image hoặc runtime.
-- Chuyển cách quản lý secret hoặc quyền workload.
-- Thay đổi cấu trúc repository hoặc vị trí file.
-- Chuyển sang API, policy hoặc môi trường mới.
-
-Một migration guide tốt cần nêu điều kiện đầu vào, thay đổi sẽ thực hiện, bước thủ công nếu có, kết quả mong đợi, cách kiểm tra và cách phục hồi khi lỗi. Nếu có thể tự động hóa, nên cung cấp công cụ migration có chế độ xem trước và báo cáo thay đổi.
-
-Ví dụ, nâng cấp từ `web-service@2.x` lên `3.x` có thể yêu cầu:
-
-1. Kiểm tra repository có dùng cấu trúc pipeline cũ không.
-2. Xác định runtime và base image hiện tại.
-3. Tạo nhánh migration để thay đổi cấu hình.
-4. Cập nhật pipeline và metadata theo contract mới.
-5. Chạy kiểm tra build, test, security và deployment ở môi trường development.
-6. Thử triển khai staging và xác nhận quan sát, rollback.
-7. Review thay đổi và phát hành theo quy trình của nhóm.
-8. Cập nhật catalog để ghi nhận phiên bản golden path mới.
-
-Một công cụ migration có thể kiểm tra trước:
-
-~~~bash
-idp golden-path upgrade   --service orders-api   --from 2.4.1   --to 3.0.0   --dry-run
+~~~mermaid
+stateDiagram-v2
+    [*] --> PREVIEW
+    PREVIEW --> SUPPORTED: Có DoD, test, owner và docs
+    PREVIEW --> CANCELLED: Không đáp ứng điều kiện
+    SUPPORTED --> MAINTENANCE: Dừng phát triển tính năng mới
+    MAINTENANCE --> DEPRECATED: Có bản thay và kế hoạch nâng
+    SUPPORTED --> DEPRECATED: Có thông báo hợp lệ
+    DEPRECATED --> END_OF_SUPPORT: Đến ngày EOS
+    END_OF_SUPPORT --> RETIRED: Đã xác minh điều kiện rút bỏ
+    END_OF_SUPPORT --> LIMITED_EXTENSION: Ngoại lệ được phê duyệt có thời hạn
+    LIMITED_EXTENSION --> END_OF_SUPPORT: Hết thời hạn
+    CANCELLED --> [*]
+    RETIRED --> [*]
 ~~~
 
-Lệnh trên chỉ minh họa giao diện CLI. Một lần chạy dry-run nên cho biết file nào sẽ đổi, cấu hình nào cần người dùng quyết định, bước nào không tự động hóa và các điều kiện chưa đạt. Công cụ không nên tự ghi đè thay đổi riêng của nhóm mà không có diff để review.
+Sơ đồ là **mẫu quản trị**, không có nghĩa mọi phiên bản bắt buộc đi qua mọi trạng thái. Nếu có lỗ hổng nghiêm trọng không thể khắc phục trên runtime cũ, tổ chức có thể cần quy trình khẩn cấp theo chính sách, nhưng vẫn phải đánh giá tác động, truyền đạt và cung cấp đường xử lý phù hợp.
 
-### Phân biệt migration và cập nhật tự động
+### 4.2. Trạng thái của golden path và trạng thái của dịch vụ khác nhau
 
-Một số cập nhật có thể được áp dụng tự động, như vá action dùng chung hoặc sửa một giá trị mặc định không ảnh hưởng contract. Những thay đổi khác cần chủ sở hữu service review và xác nhận.
+Golden path 2.x có thể **DEPRECATED** trong khi inventory-api được tạo từ 2.x vẫn **đang phục vụ production**. Catalog nên lưu ít nhất:
 
-Nên phân loại:
+- **Path lifecycle:** version của lộ trình còn hỗ trợ hay đã tới EOS.
+- **Application lifecycle:** service đang phát triển, production, tạm ngừng hay decommissioned.
+- **Conformance status:** service hiện tại đáp ứng policy/contract nào.
+- **Migration status:** app đã lên kế hoạch, đang nâng, đã đạt hay có blocker.
 
-- **Platform-managed update:** đội nền tảng quản lý thành phần tập trung và có thể cập nhật theo chính sách.
-- **Repository migration:** thay đổi được tạo thành pull request để nhóm xem xét và merge.
-- **Manual migration:** yêu cầu quyết định kiến trúc hoặc thao tác nghiệp vụ, cần nhóm dịch vụ thực hiện.
-- **Exception:** chưa thể nâng cấp và cần biện pháp giảm thiểu rủi ro, owner và thời hạn.
+Không đánh dấu một dịch vụ production thành “retired” chỉ vì template gốc đã EOS; đó là hai vòng đời khác nhau, với phương án xử lý riêng.
 
-Đội nền tảng nên tránh thay đổi âm thầm file do người dùng sở hữu. Nếu dùng bot tạo pull request, cần ghi rõ lý do, diff, kiểm tra đã chạy và thời hạn hỗ trợ phiên bản hiện tại.
+## 5. Công bố ma trận hỗ trợ theo từng golden path
 
-## 10. Xử lý trường hợp không thể nâng cấp đúng hạn
+Một đội nền tảng có thể hỗ trợ nhiều lộ trình: Java HTTP API, Node.js HTTP API, queue worker, batch job. **Mỗi path có rủi ro, runtime và tốc độ phát hành khác nhau**, nên cần ma trận riêng, có thể dùng cùng định dạng.
 
-Có những ứng dụng không thể migration ngay do phụ thuộc cũ, thời gian kiểm thử dài, quy trình nghiệp vụ hoặc giới hạn của bên thứ ba. Chính sách hỗ trợ cần có cơ chế ngoại lệ, nhưng ngoại lệ phải được quản lý.
+### 5.1. Ma trận gợi ý
 
-Một yêu cầu ngoại lệ nên có:
+| Golden path | Path version | Runtime/profile | CI/CD contract | Trạng thái | Ngày EOS (ví dụ) | Mốc nâng |
+|---|---|---|---|---|---|---|
+| Java HTTP API | 3.0 | Runtime profile J-3 | Delivery v3 | Supported | Chưa công bố | Path khuyến nghị |
+| Java HTTP API | 2.4 | Runtime profile J-2 | Delivery v2 | Deprecated | 2028-01-15 | Nâng 3.x |
+| Node HTTP API | 2.1 | Runtime profile N-2 | Delivery v2 | Supported | 2028-06-30 | Theo changelog |
+| Queue worker | 1.8 | Worker profile W-1 | Delivery v2 | Maintenance | 2028-03-31 | Đánh giá 2.x |
+| Batch job | 1.2 | Batch profile B-1 | Delivery v1 | Supported | Chưa công bố | Theo roadmap |
 
-- Service và golden path version đang sử dụng.
-- Lý do chưa thể nâng cấp và các phụ thuộc liên quan.
-- Mức độ quan trọng, dữ liệu và môi trường bị ảnh hưởng.
-- Rủi ro nếu tiếp tục sử dụng phiên bản cũ.
-- Biện pháp giảm thiểu, chẳng hạn giới hạn quyền hoặc cô lập workload.
-- Owner chịu trách nhiệm và người phê duyệt.
-- Ngày hết hạn ngoại lệ và kế hoạch migration.
+Các tên runtime và ngày trên đều **giả định minh họa**, không phải các version phần mềm bên ngoài. Trong thực tế, nên ghi chính xác runtime version, image digest hoặc tập version được hỗ trợ và công bố nguồn dữ liệu chuẩn.
 
-Ngoại lệ không nên trở thành cách gia hạn hỗ trợ vô thời hạn. Trước ngày hết hạn, hệ thống có thể nhắc owner đánh giá lại và cập nhật kế hoạch. Nếu rủi ro vượt ngưỡng chấp nhận, tổ chức có thể yêu cầu chuyển đổi sớm hoặc dừng sử dụng thành phần bị ảnh hưởng.
+### 5.2. Compatibility matrix chi tiết
 
-## 11. Quản lý phiên bản và thời hạn hỗ trợ bằng metadata
-
-Catalog và portal cần hiển thị phiên bản cùng trạng thái hỗ trợ ở nơi người dùng có thể tìm thấy. Metadata nên có cấu trúc để hệ thống có thể truy vấn, cảnh báo và tổng hợp.
-
-Ví dụ:
+Một path version cần gắn với danh sách năng lực hoạt động được:
 
 ~~~yaml
-goldenPath:
-  id: web-service
-  version: 2.5.0
-  channel: stable
-  lifecycle: maintenance
-  releasedAt: "2026-10-15"
-  deprecatedAt: "2026-11-15"
-  endOfSupportAt: "2027-03-31"
-  replacement:
-    id: web-service
-    version: 3.0.0
-  compatibility:
-    idpApi: "v2"
-    runner: "3.x"
-    runtime:
-      - "20"
-      - "22"
+# Ví dụ hợp đồng version do IDP định nghĩa, không phải schema chuẩn của công cụ nào.
+path:
+  id: java-http-api
+  version: "3.0.0"
+  lifecycle: SUPPORTED
+  releasedOn: "2027-10-15"
   support:
-    securityFixes: true
-    bugFixes: critical
-    featureUpdates: false
-  documentation:
-    releaseNotes: docs/web-service/2.5.0/release-notes
-    migrationGuide: docs/web-service/3.0.0/migration
+    owner: platform-developer-experience
+    policyRef: golden-path-support-policy-v2
+    endOfSupport: null
+  compatibility:
+    platformApi: "v3"
+    template: "java-api-template-4.0"
+    deliveryContract: "v3"
+    runtimeProfiles: ["J-3-small", "J-3-medium"]
+    deploymentStrategies: ["rolling", "canary"]
+    capabilities:
+      - managed-database-v3
+      - managed-queue-v2
+    extensionContracts:
+      integrationTests: "v2"
+      telemetry: "v2"
+  guardrails:
+    mandatoryPolicyBaseline: "2027.4"
+  docs:
+    quickstart: "/golden-paths/java-http-api/3.0/quickstart"
+    migration: "/golden-paths/java-http-api/migrate-2-to-3"
 ~~~
 
-Đây là schema minh họa. Metadata thực tế cần quy định kiểu ngày giờ, trạng thái hợp lệ, cách biểu diễn khoảng phiên bản, điều kiện tương thích và nguồn có thẩm quyền. Nếu ngày EOS thay đổi, phải có quy trình phê duyệt và thông báo cho những nhóm bị ảnh hưởng.
+Những thông tin hỗ trợ cần được trả về qua portal/API để các công cụ và người dùng truy vấn **cùng một nguồn sự thật**. Với trường EOS chưa xác định, nên ghi **chưa công bố** hoặc null cùng chính sách sẽ thông báo trước bao lâu; không tự điền một ngày giả.
 
-Mỗi service sử dụng golden path cũng cần lưu thông tin tương ứng:
+### 5.3. Kiểm tra tổ hợp thay vì chỉ từng thành phần
+
+Ví dụ template 4.0 chạy được với runtime J-3 và CI contract v3, nhưng **không chắc** chạy được với CI v2 và plugin v1. Ma trận nên phân biệt:
+
+- **Supported:** tổ hợp có hợp đồng, có test và có owner hỗ trợ.
+- **Allowed with conditions:** có điều kiện, kiểm tra hoặc giới hạn phạm vi.
+- **Preview:** đang thử nghiệm, chưa có cam kết GA.
+- **Unsupported:** chưa có cam kết, cần migration/ngoại lệ nếu thực sự phải dùng.
+- **Prohibited:** vi phạm policy bắt buộc, không thể sử dụng chỉ bằng cách chấp nhận rủi ro cá nhân.
+
+Cùng một version có thể được hỗ trợ trên **dev** nhưng chưa có trên **production**. Không để portal hiển thị “supported” chung chung mà thiếu scope môi trường.
+
+## 6. Cách phát hành một phiên bản golden path mới
+
+Version của path phải được phát hành có kiểm chứng như một sản phẩm. Cấu hình mới cần vượt **release readiness** trước khi trở thành mặc định cho developer.
+
+### 6.1. Quy trình phát hành đề xuất
+
+~~~mermaid
+flowchart TD
+    Need["Đề xuất thay đổi/path release"] --> Design["Phân tích compatibility và chính sách"]
+    Design --> Implement["Cập nhật template, API, capability, docs"]
+    Implement --> Tests["Contract + policy + integration tests"]
+    Tests --> E2E["Scaffold dịch vụ mẫu, build, deploy, observe"]
+    E2E --> Gate{"DoD + support readiness đạt?"}
+    Gate -- "Không" --> Fix["Sửa lỗi và thử lại"]
+    Fix --> Tests
+    Gate -- "Có" --> Pilot["Preview / pilot có phạm vi"]
+    Pilot --> Feedback["Đánh giá telemetry, lỗi, DX, support"]
+    Feedback --> Release["Công bố GA + version + changelog"]
+    Release --> Adopt["Mở lựa chọn trong catalog/portal/API"]
+    Adopt --> Monitor["Theo dõi adoption và lỗi"]
+~~~
+
+Các điểm kiểm chứng cần có:
+
+- Bootstrap ra repo có owner, service catalog và docs đúng phiên bản.
+- Test/lint/scan/policy gates hoạt động; artifact có provenance/digest.
+- Provisioning có operation ID, idempotency và xử lý lỗi rõ.
+- Lần triển khai đầu đạt health/smoke test; khả năng quan sát có service/env/version.
+- Tính năng được công bố có test cả đường thành công lẫn các lỗi cần chặn.
+- Support matrix, support window, runbook và kênh hỗ trợ đã sẵn sàng.
+- Nếu thay contract cũ: có migration guide, cách phát hiện dịch vụ chịu tác động và fallback.
+
+**“Template build được” chưa đủ để công bố một path mới là GA.** Phải kiểm thử hành trình đầy đủ mà người dùng được hứa, kể cả khả năng vận hành và quyền.
+
+### 6.2. Release note đủ để hành động
+
+Một changelog tốt phải nêu:
+
+| Mục | Nội dung cần có |
+|---|---|
+| Phiên bản mới | Path ID và version, ngày GA, môi trường áp dụng |
+| Thay đổi nổi bật | Tính năng thêm, mặc định thay, lỗi được sửa |
+| Breaking changes | Contract/API/schema/runtime/hook thay đổi gì |
+| Tác động tới dịch vụ đã tạo | Tự động hay phải migration, có tác động runtime không |
+| Chính sách hỗ trợ | Version nào thành deprecated, ngày EOS cụ thể |
+| Yêu cầu hành động | Ai nâng, trước ngày nào, theo hướng dẫn nào |
+| Bằng chứng và hỗ trợ | Link migration tool, validator, FAQ, support channel |
+| Khôi phục | Có thể rollback thế nào và giới hạn về dữ liệu/state |
+
+Một changelog chỉ viết “nâng Java và cải thiện security” chưa đủ: developer cần biết **version nào của app chịu ảnh hưởng**, **khi nào phải đổi** và **làm thế nào xác nhận đã lên bản hỗ trợ**.
+
+### 6.3. Không bắt mọi đội nâng ngay khi có minor release
+
+Thay đổi bổ sung tương thích có thể cho phép đội đang chạy tiếp tục dùng hợp đồng cũ trong support window. Nên phân loại rõ:
+
+1. **New service default:** phiên bản mặc định cho dịch vụ tạo mới.
+2. **Existing service recommendation:** phiên bản được khuyến nghị để nâng.
+3. **Mandatory migration:** thay đổi cần thiết để còn nhận hỗ trợ hoặc tuân thủ policy.
+4. **Security urgent action:** vá, cấu hình giảm thiểu hoặc migration theo quy trình phản ứng cấp bách.
+
+Cần tránh thay version mặc định một cách âm thầm khi dịch vụ cần khả năng tái lập. Một yêu cầu tạo service nên cho xem **resolved path/template/runtime version** và phiên bản được ghi trong record.
+
+## 7. Service inventory: biết chính xác ai đang dùng phiên bản nào
+
+Không thể thực hiện deprecation an toàn nếu đội nền tảng chỉ biết có bao nhiêu repo được scaffold mà không biết **dịch vụ nào đang triển khai, đang ở môi trường nào, còn dùng contract nào và ai chịu trách nhiệm**.
+
+### 7.1. Nguồn dữ liệu và cách đồng bộ
+
+Một inventory hữu ích kết hợp:
+
+| Nguồn | Dữ liệu | Lưu ý |
+|---|---|---|
+| **Service catalog** | Service ID, owner, contact, criticality, repository, lifecycle | Nguồn đầu mối ownership, cần kiểm tra độ mới |
+| **Template/scaffolder metadata** | Template ID/version khi repo được tạo | Chỉ phản ánh provenance ban đầu |
+| **Repository/CI** | Pipeline contract, build tool, runtime dependency và lệnh test | Có thể bị tùy chỉnh, cần đọc trạng thái có hiệu lực |
+| **Artifact registry** | Digest, build ID, source commit, provenance | Nối bản đang chạy với nguồn build |
+| **Deployment system** | Service/environment, digest, runtime/controller, release record | Phản ánh bản đang chạy, quan trọng cho production |
+| **Policy engine** | Baseline version, kết quả kiểm tra, exception ID | Cho biết mức tuân thủ hiện tại |
+| **Platform API/capabilities** | Version của resource contract và tài nguyên được cấp | Có thể cần xác minh drift |
+| **Telemetry** | Service/env/version, uptime và hiệu quả triển khai | Dữ liệu quan sát, không dùng thay source-of-truth về owner |
+
+Inventory cần có **lastSeen/lastVerified**: thiếu dữ liệu là **unknown**, không tự coi là compliant. Nếu trường templateVersion trống vì repo cũ không được sinh qua IDP, cần ghi trạng thái **not managed/unknown** và xử lý theo quy trình chấp nhận hoặc migration.
+
+### 7.2. Bản ghi mẫu cho một dịch vụ
 
 ~~~yaml
-platform:
+# Ví dụ inventory nội bộ, không phải schema chuẩn của Backstage/Kubernetes.
+service:
+  id: inventory-api
+  owner: team-inventory
+  lifecycle: production
+  criticality: medium
   goldenPath:
-    id: web-service
-    version: 2.4.1
-    adoptedAt: "2026-09-10"
-    lastMigrationAt: null
-    supportStatus: deprecated
+    id: java-http-api
+    createdFromTemplateVersion: "2.8"
+    declaredPathVersion: "2.4"
+    supportStatus: DEPRECATED
+  effectiveContracts:
+    platformApi: "v2"
+    delivery: "v2"
+    runtimeProfile: "J-2-medium"
+    policyBaseline: "2027.4"
+  deployment:
+    environment: production
+    artifactDigest: "sha256:EXAMPLE_DIGEST"
+    lastVerifiedAt: "2027-11-01T09:00:00Z"
+  migration:
+    targetPathVersion: "3.0"
+    status: PLANNED
+    dueDate: "2028-01-15"
+    blocker: null
+  support:
+    contact: "team-inventory"
+    documentationRef: "/golden-paths/java-http-api/migrate-2-to-3"
 ~~~
 
-Ví dụ này cho biết phiên bản được dùng lúc tạo hoặc lần nâng cấp gần nhất. Không nên chỉ suy ra phiên bản hiện tại từ tên template hoặc tên branch vì chúng có thể thay đổi. Cần cập nhật metadata khi migration hoàn tất và xác minh bằng kiểm tra repository hoặc pipeline.
+Mọi giá trị là giả định. Trong sản phẩm thực, **supportStatus nên được tính từ policy lifecycle của path version** và điều kiện scope, thay vì nhập thủ công tại từng service. Trạng thái migration và owner có thể được cập nhật thông qua workflow có phân quyền.
 
-## 12. Quy trình phát hành phiên bản mới
+### 7.3. Các truy vấn mà inventory phải trả lời được
 
-Một quy trình release có thể được tổ chức theo các bước:
+- Những dịch vụ production nào sử dụng **java-http-api 2.x** sắp EOS?
+- Những đội nào không có **owner hợp lệ** hoặc liên kết repo còn hoạt động?
+- Dịch vụ nào đã nâng **template** nhưng vẫn dùng **runtime/pipeline cũ**?
+- Có dịch vụ nào bị chặn migration vì policy, quota, dependency hoặc thiếu test không?
+- Dịch vụ nào có **ngoại lệ** còn hiệu lực, ngày hết hạn và người phê duyệt?
+- Bao nhiêu dịch vụ có artifact đang chạy nhưng không có provenance hoặc deployment history?
+- Ai cần được thông báo về một CVE trên base image hay runtime?
 
-1. **Đề xuất thay đổi:** mô tả vấn đề, nhóm người dùng bị ảnh hưởng và kết quả mong muốn.
-2. **Phân loại mức thay đổi:** xác định patch, minor hay major dựa trên contract và khả năng tương thích.
-3. **Kiểm tra phụ thuộc:** cập nhật ma trận runtime, runner, API, policy và công cụ.
-4. **Kiểm thử:** chạy contract tests, kiểm tra template, pipeline, policy và migration từ phiên bản được hỗ trợ.
-5. **Thử nghiệm:** phát hành preview hoặc canary cho nhóm đại diện khi thay đổi có rủi ro.
-6. **Công bố:** phát hành notes, tài liệu, ma trận tương thích, trạng thái hỗ trợ và ngày EOS liên quan.
-7. **Theo dõi:** đo tỷ lệ áp dụng, lỗi sau nâng cấp, yêu cầu hỗ trợ và vấn đề tương thích.
-8. **Điều chỉnh vòng đời:** chuyển phiên bản cũ sang maintenance hoặc deprecated theo chính sách.
+Nếu inventory không thể trả lời những câu hỏi này, một thông báo deprecation toàn công ty sẽ khó chuyển thành hành động đúng người, đúng hệ thống.
 
-Một release cần có owner và người chịu trách nhiệm phê duyệt. Với thay đổi bảo mật khẩn cấp, quy trình có thể rút gọn nhưng vẫn cần ghi nhận lý do, phạm vi ảnh hưởng, kiểm thử tối thiểu và cách thông báo.
+## 8. Thiết kế chương trình deprecation có thể thực hiện
 
-Không nên phát hành nhiều phiên bản major cùng lúc nếu đội nền tảng không có khả năng hỗ trợ migration cho các nhánh cũ. Một số phiên bản preview có thể tồn tại song song, nhưng danh mục cần chỉ rõ phiên bản stable được khuyến nghị để người dùng không phải tự đoán.
+**Deprecation** là quá trình quản lý để người dùng rời khỏi phiên bản cũ trước ngày kết thúc hỗ trợ, không phải chỉ gắn huy hiệu “deprecated” trên portal.
 
-## 13. Ví dụ: ngừng hỗ trợ golden path web-service 2.x
+### 8.1. Xác định nguyên nhân và phạm vi
 
-Giả sử đội nền tảng đang hỗ trợ `web-service@2.5.0`. Phiên bản này sử dụng runner cũ và base image sắp hết hỗ trợ. Đội nền tảng phát hành `web-service@3.0.0` với pipeline mới, runtime được cập nhật và cách cấp danh tính workload an toàn hơn.
+Lý do deprecate có thể là:
 
-Một kế hoạch chuyển đổi có thể diễn ra như sau:
+- Runtime hoặc thư viện gốc đã hoặc sẽ hết vòng đời bảo trì.
+- API/extension contract cũ không còn tương thích với nền tảng mới.
+- Chính sách bảo mật mới không thể đáp ứng an toàn với kiến trúc cũ.
+- Nhiều phiên bản làm tăng chi phí hỗ trợ và giảm chất lượng.
+- Capability thay thế đã kiểm thử và giải quyết các nhu cầu của phiên bản cũ.
 
-| Giai đoạn | Hoạt động | Kết quả cần có |
+Cần phân biệt **path version ngừng hỗ trợ**, **template ngừng nhận dự án mới**, **API endpoint bị loại bỏ**, **runtime sẽ bị nâng bắt buộc** và **hạ tầng sẽ ngừng hoạt động**. Chúng có hệ quả khác nhau. Không gộp mọi tác động thành “phiên bản cũ không được dùng nữa”.
+
+### 8.2. Lộ trình truyền thông theo mốc
+
+Giả sử golden path **Java HTTP API 2.4** sẽ EOS vào **2028-01-15**. Lịch sau hoàn toàn **minh họa**:
+
+| Thời điểm | Tín hiệu và hoạt động | Đầu ra mong đợi |
 |---|---|---|
-| Phát hành 3.0.0 | Công bố tính năng, contract và migration guide | Phiên bản mới sẵn sàng |
-| Thông báo deprecation 2.x | Xác định service và owner đang dùng 2.x | Danh sách bị ảnh hưởng |
-| Thời gian chuyển đổi | Tạo pull request migration, hỗ trợ thử nghiệm | Nhóm đánh giá và sửa thay đổi |
-| Gần EOS | Nhắc owner chưa hoàn tất, xem xét ngoại lệ | Kế hoạch còn lại được xác nhận |
-| EOS 2.x | Kết thúc cam kết hỗ trợ theo chính sách | Không tạo mới, không cam kết sửa lỗi thông thường |
-| Retire 2.x | Gỡ khỏi lựa chọn tạo service, giữ metadata lịch sử | Catalog phản ánh đúng vòng đời |
+| 2027-09-01 | Cảnh báo trước kế hoạch: version sắp deprecated, có bản 3.0 thử nghiệm | Các team xác nhận owner/khả năng nâng |
+| 2027-10-15 | Path 3.0 GA; 2.4 deprecated và không còn mặc định tạo mới | Trang version, migration guide, support matrix có ngày EOS |
+| 2027-11-15 | Kiểm tra tiến độ; mở đợt hỗ trợ cho team bị chặn | Inventory có trạng thái từng dịch vụ |
+| 2027-12-01 | Nhắc owner của workload production chưa nâng và người phụ trách rủi ro | Có lịch migration hoặc exception request |
+| 2028-01-08 | Nhắc giai đoạn cuối; kiểm tra đường rollback và những blocker còn mở | Không có dịch vụ quan trọng bị quên |
+| 2028-01-15 | EOS theo chính sách; xử lý phần tồn theo ngoại lệ/risks được phê duyệt | Báo cáo minh bạch về phạm vi còn unsupported |
 
-Nếu một dịch vụ không thể nâng cấp vì thư viện bên thứ ba chưa tương thích, nhóm có thể đề nghị ngoại lệ. Đội nền tảng đánh giá rủi ro, xác định biện pháp giảm thiểu và thời hạn. Trường hợp này được ghi nhận để không nhầm lẫn giữa service đã migration và service vẫn chạy phiên bản cũ.
+Thời gian thực tế phải phù hợp **mức phức tạp của migration và các ràng buộc nghiệp vụ**, không lấy lịch mẫu làm chuẩn bắt buộc. Nếu ngày deprecation chỉ cách EOS vài ngày trong khi migration đòi sửa code, cần đánh giá lại support window hoặc cung cấp phương án chuyển đổi khác.
 
-## 14. Theo dõi mức sử dụng và rủi ro của từng phiên bản
+### 8.3. Thông báo đúng người, đúng hành động
 
-Đội nền tảng cần biết phiên bản nào đang được dùng, ai sở hữu các service đó và mức độ rủi ro khi hết hỗ trợ. Catalog có thể cung cấp dữ liệu tổng hợp cho dashboard vòng đời golden path.
+Thông điệp cần được hiển thị tại:
 
-Một số chỉ số hữu ích:
+- **Portal:** banner trên trang golden path và cảnh báo tại service catalog entry chịu ảnh hưởng.
+- **CLI/API:** trường trạng thái vòng đời, ngày EOS và link migration, khi người dùng truy vấn hoặc tạo yêu cầu.
+- **Repository/CI:** thông báo được gắn vào build hoặc PR nâng cấp khi có tích hợp.
+- **Kênh làm việc nội bộ:** gửi tới team owner và kênh hỗ trợ đúng đối tượng theo quy định.
+- **Báo cáo cho người quản lý rủi ro:** nhóm dịch vụ quan trọng chưa có kế hoạch trước deadline.
 
-| Nhóm đo lường | Chỉ số | Cách sử dụng |
+Mỗi thông báo cần trả lời:
+
+1. Dịch vụ nào chịu ảnh hưởng và đang dùng thành phần nào?
+2. Tại sao cần nâng và mức độ cấp thiết?
+3. Hạn chót chính xác là ngày/giờ nào, sau đó thay đổi điều gì?
+4. Phiên bản mục tiêu và hướng dẫn nâng ở đâu?
+5. Ai là owner thực hiện và ai có thể hỗ trợ?
+6. Nếu không kịp, cách báo blocker hoặc yêu cầu ngoại lệ là gì?
+
+Tránh gửi cảnh báo lặp lại mỗi ngày cho toàn bộ người dùng bất kể họ có bị ảnh hưởng hay không. Thông báo nên dựa trên inventory, có phân nhóm độ quan trọng và theo trạng thái thực tế.
+
+### 8.4. Hành vi portal/API sau deprecation
+
+Khi một version deprecated, portal có thể:
+
+- Không chọn version đó làm mặc định.
+- Cho xem thông báo và vẫn cho chọn trong phạm vi được phép, nếu cần tương thích tạm thời.
+- Yêu cầu lý do hoặc xác nhận khi tạo repo mới với version gần EOS.
+- Sau một mốc đã công bố, chặn **tạo mới từ version cũ** dù workload hiện có vẫn chạy.
+- Đặt nút/đường dẫn mở hướng dẫn nâng và trình kiểm tra tương thích.
+
+Các hạn chế ở API phải tương thích với policy công bố. Không chỉ ẩn lựa chọn trên UI nhưng để CLI cũ gọi thành công một version đã bị cấm tạo mới.
+
+## 9. Migration: từ repo cũ tới dịch vụ đang chạy trên phiên bản được hỗ trợ
+
+**Migration hoàn chỉnh** không có nghĩa chỉ đổi một biến version. Mục tiêu là dịch vụ đang chạy có **contract, runtime và policy phù hợp**, test đạt, có traceability và chủ sở hữu chấp nhận kết quả.
+
+### 9.1. Xác định phạm vi thay đổi
+
+Trước khi nâng, tạo bảng đối chiếu:
+
+| Hạng mục | Version hiện tại | Version mục tiêu | Rủi ro |
+|---|---|---|---|
+| Template structure | 2.x | 3.x | Các file user đã tùy chỉnh |
+| Java/toolchain | Profile J-2 | Profile J-3 | Tương thích thư viện và bytecode |
+| Pipeline | Delivery contract v2 | v3 | Quyền, cache, artifact metadata, test stages |
+| Deployment | Manifest/helm profile cũ | Runtime profile mới | Health, resource, rollout, network |
+| Platform API | v2 | v3 | Request/response, error model, authentication |
+| Observability | Labels/SDK cũ | Contract telemetry v2 | Dashboard, alert và trace correlation |
+| Security policy | Baseline trước | Baseline bắt buộc hiện tại | Secret, IAM, image policy |
+| Application business | inventory-api 1.8 | Version do team quyết định | Regression và data migration |
+
+Không phải mọi dòng đều cần đổi. Bảng dùng để xác định **delta thật**, tránh sửa cả repo chỉ vì số major của golden path thay đổi.
+
+### 9.2. Hai kỹ thuật migration thường dùng
+
+**Cập nhật tại chỗ (in-place):** áp thay đổi vào repo và môi trường hiện tại thông qua PR/automation. Phù hợp với thay đổi có thể review từng phần, có test và kế hoạch rollback.
+
+**Tạo đường song song (parallel migration):** bootstrap dịch vụ hoặc môi trường đích theo contract mới rồi chuyển workload/traffic khi sẵn sàng. Hữu ích khi thay runtime/controller đáng kể, nhưng cần xử lý identity, dữ liệu, dependency, URL, tracing và chi phí chạy song song.
+
+Có thể kết hợp cả hai: nâng CI và runtime profile tại chỗ; tạo môi trường staging mới để kiểm thử trước khi promote production.
+
+### 9.3. Kế hoạch nâng theo từng giai đoạn
+
+~~~mermaid
+flowchart TD
+    Start["Inventory xác định version sắp EOS"] --> Analyze["Kiểm tra compatibility, dependencies, blockers"]
+    Analyze --> Prepare["Tạo PR/migration plan, bản sao lưu cần thiết"]
+    Prepare --> Validate["Build, unit/contract/integration/policy tests"]
+    Validate --> Stage["Deploy staging, smoke và regression"]
+    Stage --> Decision{"Đạt DoD và có rollback plan?"}
+    Decision -- "Không" --> Repair["Sửa lỗi / chia migration nhỏ hơn"]
+    Repair --> Validate
+    Decision -- "Có" --> Prod["Rollout production có kiểm soát"]
+    Prod --> Observe["Theo dõi health, SLI và telemetry"]
+    Observe --> Verify{"Đạt tiêu chí?"}
+    Verify -- "Không" --> Recover["Dừng, rollback hoặc recovery theo kế hoạch"]
+    Verify -- "Có" --> Update["Cập nhật inventory + conformance record"]
+    Update --> Close["Hoàn tất và đóng migration"]
+~~~
+
+Trong mọi phương án, cần xác định:
+
+- **Version mục tiêu và thay đổi bắt buộc.**
+- **Test:** build, unit, contract, integration, policy, smoke và kiểm chứng nghiệp vụ.
+- **Dữ liệu:** schema/format/semantic của queue, database, job state có thay đổi không?
+- **Rollout:** môi trường thử, production, thời điểm, mức tác động chấp nhận được.
+- **Rollback/recovery:** bản nào có thể quay về, điểm không thể đảo ngược.
+- **Bằng chứng:** test report, artifact digest, deployment ID, SLI và kết quả kiểm tra.
+- **Owner:** ai viết PR, ai review, ai vận hành sau migration.
+
+### 9.4. Automation hỗ trợ nâng cấp
+
+IDP có thể giảm công việc lặp lại bằng:
+
+1. **Migration analyzer:** so sánh declared/effective contracts và báo các điểm không tương thích.
+2. **Pull request tự động:** cập nhật pipeline, Dockerfile, manifest hoặc dependency khi có thể giữ an toàn.
+3. **Compatibility validator:** kiểm tra schema, runtime version, extension, policy và điều kiện build.
+4. **Preview effective configuration:** cho xem thay đổi về resource, network, identity, cost khi có dữ liệu.
+5. **Test harness:** scaffold dịch vụ tham chiếu, build, deploy, smoke và telemetry check.
+6. **Progress dashboard:** theo dõi tiến độ, blocker và ngày EOS theo owner.
+7. **Readiness gate:** không đánh dấu migration hoàn tất nếu deployment vẫn dùng contract không phù hợp.
+
+Công cụ hỗ trợ không tự thay thế review nghiệp vụ. Một PR nâng cấp có thể hợp lệ cú pháp nhưng thay hành vi library, serialization hoặc business workflow; đội ứng dụng phải xác minh.
+
+### 9.5. Rollback và giới hạn của nó
+
+Rollback image/pipeline thường dễ hơn rollback dữ liệu. Nếu migration thay schema database, message format, idempotency semantics hoặc state, cần chiến lược tương thích như **expand → migrate → contract**, version giao thức và kiểm tra dual-read/dual-write nếu phù hợp.
+
+Không được hứa “rollback một nút là an toàn” nếu bản cũ không đọc được dữ liệu mới. Kế hoạch phải nêu rõ **điểm không thể quay lại tự động**, điều kiện dừng rollout và người quyết định recovery.
+
+## 10. Chính sách bảo mật, ngoại lệ và những trường hợp cấp bách
+
+Support window là cam kết dự kiến, nhưng sự cố an ninh và rủi ro hệ thống có thể yêu cầu hành động nhanh hơn lịch release thường kỳ. Cần chuẩn bị quy tắc từ đầu.
+
+### 10.1. Sửa lỗi bảo mật khi nhiều path version cùng tồn tại
+
+Có thể có ba lựa chọn tùy tính chất lỗ hổng:
+
+- **Backport** bản sửa vào version cũ còn trong support window.
+- **Mitigation** qua policy, cấu hình, network/permissions nếu được đánh giá đủ giảm rủi ro.
+- **Mandatory upgrade** tới version mới nếu bản cũ không thể sửa an toàn.
+
+Quyết định phụ thuộc phạm vi ảnh hưởng, khả năng khai thác, điều kiện chạy thật, mức quan trọng của dịch vụ và năng lực triển khai bản sửa. Không thể mặc định mọi CVE đều yêu cầu nâng major ngay, cũng không thể bỏ qua mọi CVE chỉ vì patch version đã gần EOS.
+
+**Bằng chứng:** image/dependency inventory, SBOM/provenance khi phù hợp, phiên bản bị ảnh hưởng, kết quả scan/policy, danh sách service owner, mitigation và thời điểm xác minh.
+
+### 10.2. Ngoại lệ hỗ trợ sau EOS
+
+Một số ứng dụng chưa thể nâng đúng hạn do phụ thuộc vendor, dữ liệu hoặc thời điểm thay đổi quan trọng. Khi policy tổ chức cho phép, có thể cấp **extended/limited support exception**.
+
+Hồ sơ phải ghi:
+
+| Trường | Ý nghĩa |
+|---|---|
+| Service/environment | Phạm vi áp dụng, không dùng chung cho cả team vô thời hạn |
+| Current path/contracts | Phiên bản và thành phần rủi ro |
+| Business reason | Vì sao không nâng đúng hạn |
+| Risk and compensating controls | Mức rủi ro và biện pháp giảm thiểu |
+| Support limitation | Đội nền tảng còn giúp gì, không bảo đảm gì |
+| Owner/approver | Người chịu trách nhiệm và người phê duyệt |
+| Expiry/review | Ngày hết hạn và ngày đánh giá lại |
+| Migration plan | Công việc, mốc hoàn tất, blocker và người thực hiện |
+| Evidence | Audit, policy result, monitor và tình trạng khắc phục |
+
+**Ngoại lệ không tự động gia hạn và không được dùng để vượt chính sách bắt buộc.** Đối với tình huống không được phép vận hành, cần đề xuất chuyển hệ thống, cách giảm ảnh hưởng hoặc ngừng tính năng bị ảnh hưởng theo quy trình quản trị rủi ro.
+
+### 10.3. Khi nào có thể phải thay đổi lịch EOS?
+
+Một thay đổi ngày EOS có thể cần nếu:
+
+- Bản mục tiêu chưa đáp ứng contract đã hứa hoặc migration tool có lỗi nghiêm trọng.
+- Nhiều workload production quan trọng gặp blocker chưa có phương án hợp lý.
+- Đội nền tảng thay đổi timeline nâng runtime bên dưới.
+- Rủi ro an ninh mới khiến giữ version cũ không còn chấp nhận được.
+
+Mọi quyết định đổi lịch cần có **owner, phê duyệt, đánh giá rủi ro và thông báo rõ ràng**. Lùi deadline không có nghĩa mọi phiên bản được tiếp tục bảo trì ở cùng mức; có thể chuyển sang limited support và áp compensating controls.
+
+## 11. Ví dụ xuyên suốt: nâng Java HTTP API 2.x lên 3.0
+
+### 11.1. Bối cảnh minh họa
+
+Giả định đội nền tảng có ba ứng dụng:
+
+| Dịch vụ | Owner | Nền tảng hiện tại | Môi trường | Tình trạng |
+|---|---|---|---|---|
+| **orders-api** | team-orders | java-http-api 2.4, delivery v2 | dev/staging/production | Có test tự động đầy đủ |
+| **inventory-api** | team-inventory | java-http-api 2.4, delivery v2 | dev/staging/production | Đang dùng custom integration hook v1 |
+| **billing-api** | team-billing | java-http-api 2.1, runtime profile đời cũ | production | Có thay đổi database chờ phối hợp |
+
+Path **3.0** được công bố GA ngày **2027-10-15** (giả định) với runtime/profile và delivery contract mới. 2.x bị deprecated và EOS ngày **2028-01-15**.
+
+### 11.2. Giai đoạn 1 — Phân tích tác động
+
+Đội nền tảng dùng inventory để tìm ba dịch vụ, xác định nhóm sở hữu và điểm khác biệt:
+
+- **orders-api:** đa số cấu hình đúng chuẩn, có thể nâng bằng PR.
+- **inventory-api:** custom test hook cần đổi từ extension contract v1 lên v2.
+- **billing-api:** runtime và migration dữ liệu có rủi ro; cần kế hoạch riêng với nhóm dữ liệu và lịch release.
+
+Không gửi cùng một hướng dẫn “đổi version trong YAML” cho cả ba dịch vụ. Mỗi dịch vụ nhận **migration report** tương ứng.
+
+### 11.3. Giai đoạn 2 — Mở PR và xác minh
+
+Giả định tool tạo PR:
+
+~~~text
+Migration proposal: java-http-api 2.x -> 3.0
+Service: inventory-api
+Source contract: path 2.4 / template 2.8 / delivery v2
+Target contract: path 3.0 / template 4.0 / delivery v3
+
+Changed files:
+  - .ci/pipeline.yml
+  - Dockerfile
+  - deploy/base/deployment.yaml
+  - catalog-info.yaml
+
+Blocking findings:
+  - custom integrationTests hook v1 must use contract v2
+  - staging smoke test not yet run
+
+Non-blocking findings:
+  - dashboard annotation format will change
+  - runtime CPU profile needs re-baseline after rollout
+
+Suggested verification:
+  build -> contract test -> security policy -> staging deployment
+  -> workload health -> telemetry check -> production rollout
+
+Rollback:
+  Keep last verified artifact and compatible deployment config.
+  Validate database and event format compatibility separately.
+~~~
+
+Đây là **mẫu báo cáo**, không phải output thực của công cụ. PR phải có reviewer phù hợp, liên kết tới tài liệu migration và giải thích hành vi thay đổi. Nếu code ứng dụng cần sửa, bot nên báo blocker thay vì tự sửa logic.
+
+### 11.4. Giai đoạn 3 — Promote có kiểm soát
+
+Team inventory cập nhật hook v2, chạy test và deploy staging. Sau khi smoke, contract/integration, policy và observability đạt, team triển khai production theo chiến lược và quyền đã công bố. Tại lúc kiểm chứng xong, platform ghi:
+
+~~~json
+{
+  "serviceId": "inventory-api",
+  "environment": "production",
+  "declaredPathVersion": "3.0",
+  "effectiveDeliveryContract": "v3",
+  "runtimeProfile": "J-3-medium",
+  "deploymentId": "dep-3201",
+  "artifactDigest": "sha256:EXAMPLE_DIGEST",
+  "conformanceStatus": "PASS",
+  "migrationState": "COMPLETED",
+  "verifiedAt": "2027-12-08T12:00:00Z"
+}
+~~~
+
+Phần JSON này minh họa **bằng chứng cần có**. Chỉ đổi declaredPathVersion thành 3.0 mà chưa kiểm tra runtime/pipeline/health **không đủ** để đánh dấu COMPLETED.
+
+### 11.5. Giai đoạn 4 — Xử lý những ứng dụng chưa kịp nâng
+
+Giả sử billing-api vẫn bị chặn vì migration dữ liệu. Trước EOS, team-billing cần:
+
+1. Báo blocker với bằng chứng và kế hoạch thay đổi từng bước.
+2. Có đánh giá rủi ro, biện pháp giảm thiểu và owner.
+3. Nếu chính sách cho phép, xin limited support exception có expiry.
+4. Theo dõi trạng thái trong catalog và chương trình nâng cấp.
+5. Hoàn tất migration hoặc giải thể ngoại lệ vào thời điểm được duyệt.
+
+Không nên đánh dấu billing-api **đã nâng** chỉ để bảng thống kê về 0 dịch vụ quá hạn. Dữ liệu inventory phải phản ánh thực tế phục vụ quản trị rủi ro.
+
+## 12. Version discovery và API trải nghiệm dành cho developer
+
+Người dùng không cần biết từng trường hệ thống nội bộ mới có thể nhận được một thông báo dễ hiểu. Một portal tốt cho phép tra cứu:
+
+- **Tôi đang dùng version nào?** Golden path, runtime, delivery và policy thực tế.
+- **Version đó còn được hỗ trợ đến khi nào?**
+- **Có phiên bản khuyến nghị nào thay thế?**
+- **Điều gì thay đổi và tại sao?**
+- **Tôi có thể nâng thế nào, bằng công cụ/tài liệu nào?**
+- **Dịch vụ của tôi có blocker hoặc ngoại lệ gì không?**
+- **Đội nào hỗ trợ tôi khi gặp lỗi?**
+
+### 12.1. Một response API tham khảo
+
+~~~json
+{
+  "pathId": "java-http-api",
+  "versions": [
+    {
+      "version": "3.0",
+      "state": "SUPPORTED",
+      "releasedOn": "2027-10-15",
+      "endOfSupport": null,
+      "recommendedForNewServices": true,
+      "supportContract": "/golden-paths/java-http-api/3.0/support"
+    },
+    {
+      "version": "2.4",
+      "state": "DEPRECATED",
+      "releasedOn": "2027-01-15",
+      "deprecatedOn": "2027-10-15",
+      "endOfSupport": "2028-01-15",
+      "recommendedForNewServices": false,
+      "replacementVersion": "3.0",
+      "migrationGuide": "/golden-paths/java-http-api/migrate-2-to-3"
+    }
+  ]
+}
+~~~
+
+Đây là **API minh họa**, không phải schema có sẵn. Phản hồi cần phân quyền nếu chứa thông tin service nội bộ nhạy cảm. API phải giữ tương thích hoặc công bố thay đổi version của chính API, tránh để CLI cũ ngừng hoạt động khi đang cần hỗ trợ nâng golden path.
+
+### 12.2. Cách thông báo status trên catalog
+
+Một entry dịch vụ có thể hiển thị:
+
+~~~text
+Service: inventory-api
+Owner: team-inventory
+Golden path: java-http-api 2.4
+Lifecycle: DEPRECATED
+EOS: 2028-01-15
+Recommended: java-http-api 3.0
+Migration: IN_PROGRESS
+Last conformance check: PASS on old baseline
+Action: Review migration PR and complete staging verification
+Support: team-platform, migration guide
+~~~
+
+Dòng “PASS on old baseline” cần được **diễn giải đúng**: nó chứng minh dịch vụ đạt tiêu chí của baseline cũ tại thời điểm kiểm tra, không có nghĩa đã đạt baseline của 3.0. Nếu trường hợp chưa thể xác minh, hiển thị **UNKNOWN** với lý do, không gán trạng thái xanh giả.
+
+## 13. Chỉ số vận hành chương trình version và support window
+
+Đội nền tảng cần đo cả mức an toàn của fleet và trải nghiệm nâng cấp, không chỉ số bản release.
+
+| Chỉ số | Định nghĩa gợi ý | Cách dùng |
 |---|---|---|
-| Adoption | Số service theo golden path version | Hiểu mức sử dụng từng phiên bản |
-| Migration | Tỷ lệ service đã chuyển sang phiên bản được khuyến nghị | Theo dõi tiến độ chuyển đổi |
-| Support exposure | Số service còn dùng phiên bản deprecated hoặc EOS | Xác định rủi ro còn tồn tại |
-| Compatibility | Tỷ lệ service vượt qua kiểm tra tương thích | Phát hiện cấu hình không được hỗ trợ |
-| Upgrade health | Tỷ lệ migration thành công, tỷ lệ rollback | Đánh giá chất lượng hướng dẫn và công cụ |
-| Reliability | Lỗi pipeline hoặc triển khai theo phiên bản | Phát hiện regression của release |
-| Support load | Số ticket theo phiên bản và loại lỗi | Điều chỉnh ưu tiên hỗ trợ |
-| Documentation | Tỷ lệ phiên bản có release notes và migration guide | Đánh giá mức đầy đủ của thông tin |
+| **Supported coverage** | Tỷ lệ dịch vụ thuộc phạm vi hỗ trợ đang dùng hợp đồng và trạng thái phù hợp | Đo sức khỏe của hệ sinh thái |
+| **Version distribution** | Số dịch vụ theo golden path ID/version/environment | Thấy phân mảnh và nguy cơ sắp EOS |
+| **EOS exposure** | Số service production còn trên version EOS/near EOS, theo mức quan trọng | Ưu tiên khắc phục rủi ro |
+| **Migration lead time** | Từ lúc PR/kế hoạch sẵn sàng đến khi deployment mục tiêu được xác minh | Cải thiện công cụ nâng |
+| **Migration success rate** | Số migration đạt conformance và health / tổng migration hợp lệ đã chạy | Đánh giá chất lượng đường nâng |
+| **Rollback / incident rate** | Tỷ lệ migration gây lỗi hoặc phải rollback | Phát hiện tương thích yếu |
+| **Blocker aging** | Thời gian blocker còn mở, theo nguyên nhân | Ưu tiên sửa tool/docs/contract |
+| **Exception aging** | Ngoại lệ quá hạn review hoặc còn hoạt động lâu | Giảm nợ hỗ trợ không kiểm soát |
+| **Time to notify affected owners** | Thời gian từ quyết định/vấn đề tới lúc owner nhận thông báo đúng | Kiểm tra năng lực inventory và truyền thông |
+| **Template/docs test freshness** | Tỷ lệ version hỗ trợ còn pass test scaffold-to-deploy | Phát hiện cam kết bị trôi |
+| **Developer effort/satisfaction** | Thời gian thao tác, ticket và phản hồi về migration | Đo tác động như một sản phẩm nội bộ |
 
-Cần xác định mẫu số và cách phân loại. Ví dụ, tỷ lệ migration không nên tính các service đã retired như thể chúng vẫn cần nâng cấp. Số service dùng EOS nên phân biệt production và môi trường thử nghiệm, nhưng cả hai vẫn cần được quản lý theo chính sách.
+### 13.1. Chọn mẫu số đúng
 
-Có thể đặt cảnh báo trước các mốc quan trọng: khi phiên bản chuyển sang deprecated, khi còn một khoảng thời gian nhất định tới EOS hoặc khi phát hiện service dùng runtime có lỗ hổng. Cảnh báo nên đến owner hiện tại và có liên kết tới hướng dẫn xử lý.
+Nếu đo supported coverage, phải nói rõ **phạm vi được hỗ trợ** và các dịch vụ đang hoạt động. Không tính dịch vụ đã decommission vào mẫu số như thể còn phải nâng, nhưng cũng không loại bỏ những service khó để KPI đẹp hơn. Tách môi trường, độ quan trọng và từng path để tránh so sánh các workload không tương đồng.
 
-## 15. Trách nhiệm giữa đội nền tảng và đội phát triển
+### 13.2. Dùng tín hiệu để cải tiến sản phẩm
 
-Quản lý vòng đời golden path là trách nhiệm phối hợp. Đội nền tảng sở hữu lộ trình, contract, phát hành và chính sách hỗ trợ. Đội phát triển sở hữu ứng dụng được tạo ra và quyết định thời điểm áp dụng thay đổi trong phạm vi quy trình của mình.
+- Nhiều migration fail ở cùng một hook → bổ sung adapter/guide/test hỗ trợ hook.
+- Phần lớn đội chờ reviewer dù PR đã pass → cải thiện workflow và quyền tự phục vụ.
+- Nhiều dịch vụ đã đổi template nhưng runtime vẫn cũ → inventory cần kiểm tra effective configuration, công cụ nâng chưa toàn diện.
+- Các đội gặp khó xác nhận trạng thái nâng → cải thiện trang catalog và readiness report.
+- Mức sử dụng version preview tăng nhanh nhưng support tickets nhiều → chậm GA, tăng test hoặc thu hẹp phạm vi công bố.
 
-| Hoạt động | Đội nền tảng | Đội phát triển |
+**Mục tiêu không phải thay version càng nhiều càng tốt.** Mục tiêu là các dịch vụ có thể cập nhật an toàn và duy trì trong phạm vi hỗ trợ với ít công việc thủ công nhất có thể.
+
+## 14. Những sai lầm phổ biến
+
+| Sai lầm | Hậu quả | Hướng xử lý |
 |---|---|---|
-| Định nghĩa versioning | Đề xuất và duy trì quy tắc | Sử dụng đúng contract đã công bố |
-| Công bố support window | Xác định và thông báo mốc | Theo dõi phiên bản đang dùng |
-| Migration guide/tool | Cung cấp, kiểm thử và hỗ trợ | Review và áp dụng migration |
-| Đánh giá rủi ro | Cung cấp thông tin về thành phần nền tảng | Đánh giá tác động lên ứng dụng và nghiệp vụ |
-| Ngoại lệ | Xem xét, phê duyệt theo chính sách | Nêu lý do, biện pháp giảm thiểu và kế hoạch |
-| Cập nhật catalog | Cung cấp metadata và tích hợp đồng bộ | Duy trì owner và trạng thái service chính xác |
-| Sự cố sau release | Điều tra lỗi thuộc golden path | Cung cấp bằng chứng và xác nhận tác động ứng dụng |
+| Dùng một version number cho mọi thành phần | Không biết template/API/runtime nào gây lỗi | Theo dõi phiên bản từng hợp đồng và path release mapping |
+| Coi template mới là đã nâng toàn fleet | Dịch vụ cũ giữ pipeline/image/policy chưa sửa | Inventory và migration conformance thực tế |
+| Gắn nhãn deprecated nhưng không ghi ngày EOS | Developer không lập được kế hoạch | Công bố timeline, loại hỗ trợ và hậu quả rõ |
+| Coi EOS đồng nghĩa tự xóa workload | Có nguy cơ gián đoạn không được chuẩn bị | Tách support lifecycle khỏi resource lifecycle |
+| Chỉ gửi email cho toàn công ty | Owner bị ảnh hưởng có thể không thấy | Nhắm theo catalog và hiển thị trong portal/CI |
+| Đổi default âm thầm | Tạo dịch vụ mới không tái lập được | Pin/resolved version, release note và kiểm tra |
+| Buộc major upgrade trong mọi trường hợp | Chi phí và rủi ro tăng không cần thiết | Phân loại patch/minor/major theo contract thật |
+| Không kiểm thử upgrade path từ bản cũ | Migration fail dù bản mới scaffold tốt | Test đường nâng và rollback |
+| Hứa rollback mọi thay đổi dữ liệu | Recovery không thực hiện được | Kế hoạch tương thích dữ liệu và điểm không thể đảo |
+| Không có owner của dịch vụ cũ | Không ai nhận thông báo nâng | Catalog ownership và escalation |
+| Ngoại lệ EOS không có expiry | Phiên bản hết hỗ trợ tồn tại lâu dài | Review date, risk owner, plan và audit |
+| Chỉ đánh dấu “pass” theo manifest mong muốn | Không thấy runtime/pipeline thực tế khác | Đo declared và effective contract |
+| Không xét thời gian vòng đời runtime bên ngoài | Support window của path dài hơn thành phần phụ thuộc | Điều phối lịch phụ thuộc và đường thay thế |
+| Đếm số PR migration thay vì deploy healthy | Tưởng nâng xong khi production chưa đổi | DoD dựa trên deployment, health, conformance |
 
-Đội nền tảng cần công bố cam kết đủ rõ để nhóm phát triển lập kế hoạch. Đội phát triển cần duy trì metadata owner và phiên bản sử dụng để thông báo đến đúng người. Khi trách nhiệm này không rõ, phiên bản cũ có thể tồn tại lâu mà không ai nhận ra.
+## 15. Checklist khi phát hành và kết thúc hỗ trợ golden path
 
-## 16. Những sai lầm thường gặp
+### Khi tạo hoặc nâng một path version
 
-- **Chỉ đổi số phiên bản mà không có contract:** người dùng không biết thay đổi nào tương thích hoặc cần migration.
-- **Không phân biệt version template với version ứng dụng:** khó truy vết nguồn gốc và đánh giá phạm vi ảnh hưởng.
-- **Coi template mới tự động cập nhật repository cũ:** thay đổi được sinh ra không tự lan sang bản sao đã tạo.
-- **Không công bố ngày EOS:** nhóm phát triển không thể lập kế hoạch nâng cấp.
-- **Thông báo deprecation quá muộn:** người dùng không đủ thời gian kiểm thử và chuyển đổi.
-- **Hỗ trợ quá nhiều phiên bản không có giới hạn:** đội nền tảng phải duy trì nhiều nhánh và ma trận tương thích phức tạp.
-- **Gỡ phiên bản ngay khi phát hành bản mới:** có thể làm gián đoạn nhóm chưa thể migration.
-- **Cho phép ngoại lệ không thời hạn:** rủi ro và chi phí bảo trì tiếp tục tích lũy.
-- **Không theo dõi service đang dùng phiên bản nào:** thông báo không tới đúng owner và không thể đo tiến độ.
-- **Chỉ đo số lượt tải template:** không phản ánh phiên bản có được áp dụng, nâng cấp và vận hành thành công hay không.
+- [ ] Có path ID, version và owner chịu trách nhiệm.
+- [ ] Công bố rõ public contract và quy tắc đánh dấu thay đổi tương thích/phá vỡ.
+- [ ] Ghi mapping template, API, runtime, delivery, capability và policy baseline.
+- [ ] Ma trận supported/preview/conditional được kiểm thử theo môi trường.
+- [ ] Template scaffold được repo chạy được, có owner, CI, deploy, telemetry và docs.
+- [ ] Test đường thành công, policy âm tính, hành vi lỗi và rollback quan trọng.
+- [ ] Có changelog, support contract, kênh hỗ trợ và tài liệu phiên bản.
+- [ ] Có cách truy vấn resolved version từ portal/API và ghi vào inventory.
+- [ ] Có kế hoạch nâng và đánh giá tác động nếu thay đổi breaking.
+- [ ] Release gate xác nhận readiness trước khi đặt version làm mặc định.
 
-## 17. Tiêu chí của một chính sách vòng đời golden path tốt
+### Trước deprecation và EOS
 
-Một chính sách có thể vận hành được thường đáp ứng các tiêu chí sau:
+- [ ] Có lý do, phạm vi tác động, trạng thái hỗ trợ và mốc thời gian cụ thể.
+- [ ] Có phiên bản/thay thế được hỗ trợ hoặc phương án xử lý rủi ro được chấp thuận.
+- [ ] Inventory xác định các service và owner đang dùng phiên bản cũ.
+- [ ] Có migration guide, test/validator/PR hỗ trợ nâng và phương án khôi phục.
+- [ ] Có thông báo đúng owner, định kỳ theo mức rủi ro và tiến độ.
+- [ ] Portal, CLI, API và catalog hiển thị lifecycle/EOS/replacement nhất quán.
+- [ ] Ngoại lệ có owner, điều kiện, expiry và khả năng theo dõi.
+- [ ] Có review đối với ứng dụng production, dữ liệu và dependencies rủi ro cao.
+- [ ] Test migration từ version cũ đại diện đến mục tiêu được chạy và có báo cáo.
+- [ ] Có tiêu chí để ngừng tạo mới hoặc retire contract mà không gây bất ngờ.
 
-- Mỗi golden path có ID, phiên bản và ranh giới thành phần rõ ràng.
-- Quy tắc versioning phản ánh đúng mức độ tương thích của thay đổi.
-- Có ma trận tương thích với API, runner, runtime, policy và công cụ liên quan.
-- Mỗi phiên bản có trạng thái vòng đời, ngày phát hành và thời hạn hỗ trợ.
-- Chính sách Stable, Maintenance, Deprecated, EOS và Retired được giải thích rõ.
-- Release notes và migration guide được công bố cùng thay đổi liên quan.
-- Catalog ghi nhận service nào đang sử dụng phiên bản nào và owner hiện tại.
-- Có quy trình thông báo, migration, ngoại lệ và xử lý rủi ro bảo mật.
-- Kiểm thử tự động xác minh contract, tương thích và đường nâng cấp.
-- Đội nền tảng đo adoption, migration, lỗi và mức phơi nhiễm phiên bản hết hỗ trợ.
+### Xác nhận một ứng dụng đã nâng thành công
 
-Khi phiên bản và thời hạn hỗ trợ được quản lý minh bạch, golden path có thể tiếp tục cải tiến mà không làm người dùng mất khả năng dự đoán. Lập trình viên biết mình đang dựa vào phiên bản nào và cần chuẩn bị điều gì; đội nền tảng biết phạm vi hỗ trợ và rủi ro còn tồn tại; tổ chức có thể nâng cấp công nghệ theo lộ trình thay vì xử lý các phiên bản cũ một cách bị động.
+- [ ] Dịch vụ khai báo đúng path version mục tiêu và owner hợp lệ.
+- [ ] Pipeline/runtime/policy được kiểm tra theo **effective configuration**.
+- [ ] Artifact được build và deploy có provenance/digest/commit đầy đủ.
+- [ ] Unit/contract/integration/policy/smoke test phù hợp đều đạt.
+- [ ] Deployment production được kiểm tra health và telemetry, nếu có production.
+- [ ] Đã đánh giá tương thích dữ liệu và rollback/recovery.
+- [ ] Catalog/inventory ghi lại migration state và thời điểm xác minh.
+- [ ] Những quyền/resource/CI hook cũ không còn cần đã được dọn có kiểm soát.
+- [ ] Runbook và tài liệu team phản ánh runtime, công cụ và link hiện tại.
+
+## 16. Bài tập thực hành và câu hỏi tự kiểm tra
+
+### Bài tập A — Xây chính sách vòng đời
+
+IDP giả định có ba golden path:
+
+- **Java HTTP API:** nhiều dịch vụ production, runtime có chu kỳ nâng tương đối dài.
+- **Queue worker:** ít dịch vụ hơn nhưng phụ thuộc queue adapter và message format.
+- **Experimental AI inference:** workload thử nghiệm, API và runtime thay đổi nhanh.
+
+Hãy lập **support policy riêng** cho từng path: vòng đời preview/GA/deprecation/EOS, mức hỗ trợ theo trạng thái, cách phát hiện owner chịu ảnh hưởng, yêu cầu migration, số phiên bản đồng thời cần bảo trì và cách xử lý bảo mật. Giải thích tại sao không áp một support window duy nhất cho mọi path.
+
+### Bài tập B — Migration có rủi ro dữ liệu
+
+Một golden path **queue-worker 1.x** sẽ EOS sau vài tháng. Version 2.x thay đổi cách ghi checkpoint và định dạng sự kiện. Một dịch vụ xử lý thanh toán đang dùng 1.x có các yêu cầu tránh xử lý trùng.
+
+Hãy trình bày:
+
+1. Cần kiểm tra compatibility contract nào giữa 1.x và 2.x?
+2. Bộ test nào xác minh message ordering, retry, idempotency và checkpoint?
+3. Cách triển khai song song hoặc chuyển consumer có thể giảm rủi ro ra sao?
+4. Điểm nào khiến rollback code không đủ để khôi phục dữ liệu?
+5. Thông báo owner và báo cáo bằng chứng migration nên có những trường gì?
+6. Nếu không kịp EOS, hồ sơ ngoại lệ cần chứa điều gì và ai phải chấp thuận?
+
+### Bài tập C — Thiết kế inventory và API
+
+Viết một bản ghi giả cho dịch vụ **notification-api** được scaffold từ template 1.3, đang dùng path 2.2, runtime profile hiện tại, pipeline v2, có một ngoại lệ được cấp thời hạn. Sau đó đề xuất:
+
+- Truy vấn tìm các dịch vụ có EOS trong 90 ngày tiếp theo.
+- Phương án xác minh **current path version** từ deployment/pipeline thay vì chỉ tin vào catalog.
+- Response API đưa version, state, EOS, replacement và migration guide.
+- Điều kiện đánh dấu migration COMPLETED.
+- Dashboard hiển thị blocker và người sở hữu.
+
+### Câu hỏi tự kiểm tra
+
+1. Vì sao version của golden path và version của template cần được quản lý riêng?
+2. Sự khác biệt giữa createdFromTemplateVersion và effectiveRuntimeVersion là gì?
+3. Tại sao “deprecated” không tự động đồng nghĩa “hết hỗ trợ” hoặc “tắt workload”?
+4. Những điều khoản nào thuộc support contract của một path version?
+5. Khi một thành phần dependency ngừng hỗ trợ trước path, đội nền tảng nên đánh giá gì?
+6. Vì sao migration chỉ đổi declaredPathVersion là chưa đạt DoD?
+7. Khi nào có thể backport bản sửa bảo mật thay vì buộc tất cả nâng major?
+8. Cần những metadata nào để tìm các dịch vụ production sắp EOS?
+9. Ngoại lệ sau EOS phải có điều kiện gì để tránh biến thành hỗ trợ vô thời hạn?
+10. Chỉ số nào giúp nhận biết migration tool hữu ích nhưng vẫn gây lỗi ở runtime?
+
+**Tiêu chí hoàn thành bài tập:** chính sách và bản thiết kế phải chỉ ra **version và trạng thái**, **ai bị ảnh hưởng**, **ngày hỗ trợ kết thúc**, **đường nâng có bằng chứng**, **cam kết xử lý lỗi**, và **cách kiểm soát rủi ro nếu không kịp nâng**.
+
+## Kết luận
+
+Quản lý phiên bản của từng golden path là quản lý **lời hứa dài hạn của Internal Developer Platform như một sản phẩm nội bộ**. Không chỉ version template, đội nền tảng phải công bố tổ hợp API, runtime, capability, CI/CD, guardrails và observability được hỗ trợ, kèm trạng thái vòng đời và support window cụ thể.
+
+Nhờ service catalog và inventory có dữ liệu thực, chính sách deprecation có thông báo đúng người, migration có kiểm chứng và ngoại lệ có thời hạn, các đội sản phẩm có thể tiếp tục tự phục vụ mà không bị mắc kẹt ở nền tảng cũ. Vòng đời tốt giúp đội nền tảng cải tiến thường xuyên, đồng thời giữ cho những dịch vụ đã tạo ra có **đường nâng an toàn, trách nhiệm rõ và khả năng vận hành lâu dài**.
+
 

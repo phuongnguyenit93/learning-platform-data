@@ -1,470 +1,950 @@
 # Quản lý danh tính workload và thông tin xác thực ngắn hạn khi phù hợp
 
-## 1. Vì sao ứng dụng cần danh tính riêng?
+> **Chương:** Danh tính và quyền  
+> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM  
+> **Bối cảnh:** Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua service catalog, template, self-service API và golden paths. Platform chứa nhiều workload như controller, adapter, runner, GitOps agent, service runtime và automation. Mỗi workload cần danh tính có thể xác minh, quyền theo đúng trách nhiệm và thông tin xác thực có vòng đời ngắn, được cấp đúng lúc.
 
-Trong Internal Developer Platform (IDP), một dịch vụ có thể cần đọc database, gửi message, lấy cấu hình, tải artifact hoặc gọi API của hệ thống khác. Những thao tác này cần xác thực để hệ thống đích biết ai đang kết nối và cần phân quyền để quyết định hành động nào được phép.
+## 1. Bài toán: workload cần gọi API nhưng không nên mang theo khóa quản trị dài hạn
 
-Một cách triển khai cũ là tạo access key hoặc password dài hạn, lưu trong secret store rồi đưa vào biến môi trường của ứng dụng. Cách này có thể hoạt động, nhưng tạo thêm công việc cấp phát, phân phối, xoay vòng và thu hồi. Nếu credential bị sao chép vào log, image, file cấu hình hoặc máy của developer, phạm vi ảnh hưởng có thể kéo dài cho tới khi credential được phát hiện và thu hồi.
+Một database provisioner chạy trong Kubernetes cần gọi cloud API để tạo managed database. Cách làm cũ lưu access key dài hạn trong Kubernetes Secret, mount vào container và dùng chung cho nhiều namespace. Một GitOps runner khác cũng cần deploy workload nên team platform sao chép key đó sang runner.
 
-**Workload identity** cung cấp danh tính cho phần mềm đang chạy, chẳng hạn một pod, service, job hoặc pipeline. Workload chứng minh danh tính với hệ thống cấp quyền và nhận credential có thời hạn hoặc chứng thư ngắn hạn khi cần. Nhờ vậy, ứng dụng có thể xác thực mà không phải mang theo một khóa bí mật tĩnh được chia sẻ lâu dài.
+Sau một thời gian, không ai chắc:
+- Workload nào đang dùng key.
+- Key có quyền trên account/project nào.
+- Key đã được sao chép vào image, log hoặc máy local chưa.
+- Ai chịu trách nhiệm rotate và thu hồi.
+- Khi runner bị compromise, attacker có thể làm gì.
+- Làm sao phân biệt API call của database adapter với GitOps runner.
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, IDP nên cung cấp cơ chế đăng ký, cấp, ràng buộc và thu hồi workload identity như một capability dùng chung. Credential ngắn hạn là lựa chọn ưu tiên khi hệ thống đích hỗ trợ federation, token exchange hoặc certificate issuance. Một số hệ thống cũ vẫn cần secret tĩnh; khi đó cần quản lý vòng đời và giới hạn rủi ro rõ ràng.
+**Workload identity** cung cấp danh tính cho một process, service hoặc workload instance để hệ thống khác có thể xác minh nó. **Short-lived credential** là credential có thời hạn ngắn, được cấp theo trust và scope cụ thể, giúp giảm thời gian khai thác nếu credential bị lộ.
 
-## 2. Phân biệt human identity và workload identity
+Hai khái niệm này liên quan nhưng không giống nhau: identity trả lời “đây là workload nào”; authorization trả lời “workload được làm gì”; credential là bằng chứng hoặc vật mang quyền để gọi một hệ thống. Một workload identity hợp lệ không tự có quyền admin.
 
-Human identity đại diện cho một người dùng đang tương tác với portal, CLI hoặc hệ thống vận hành. Workload identity đại diện cho một tiến trình hoặc workload đang thực hiện công việc tự động.
+### Mục tiêu học tập
 
-| Khía cạnh | Human identity | Workload identity |
+Sau bài này, người học có thể:
+
+1. Phân biệt human identity, workload identity, service account và provider principal.
+2. Thiết kế trust domain và federation thay cho long-lived static credentials.
+3. Sử dụng OIDC federation, STS, Kubernetes projected service account tokens và SPIFFE/SPIRE khi phù hợp.
+4. Ràng buộc token theo issuer, subject, audience, tenant, workload attributes và thời hạn.
+5. Cấp credential ngắn hạn theo adapter, capability, operation và resource scope.
+6. Thiết kế credential broker, rotation, revocation và fallback cho hệ thống legacy.
+7. Bảo vệ workload identity khỏi spoofing, token theft, confused deputy và privilege escalation.
+8. Kiểm thử effective permissions, token audience, expiry và khả năng thu hồi.
+9. Đo credential lifetime, federation success, identity drift và developer experience.
+
+## 2. Workload identity là gì?
+
+Workload identity là danh tính được gán cho một workload đang chạy hoặc một execution context cụ thể. Workload có thể là:
+
+- Service runtime như invoice-api.
+- Kubernetes controller hoặc operator.
+- Terraform/OpenTofu runner.
+- CI/CD job hoặc GitOps controller.
+- Database/network/secret adapter.
+- Scheduled job, migration task hoặc recovery worker.
+- Internal API hoặc automation agent.
+
+Một workload identity nên xác định được **workload nào, thuộc trust domain nào, do ai quản lý, chạy ở đâu và được chứng minh bằng cơ chế nào**.
+
+Ví dụ định danh logic:
+
+~~~text
+spiffe://platform.example/ns/billing/sa/invoice-api
+spiffe://platform.example/ns/platform/sa/db-provisioner
+https://ci.example/issuer/repository/billing/invoice-api/ref/refs/heads/main
+cloud://org/project/billing-staging/workload/db-provisioner
+~~~
+
+Các chuỗi trên chỉ là ví dụ về định danh. Cú pháp và semantics phụ thuộc hệ thống identity. Không nên tự tạo một chuỗi giống URI rồi mặc định nó đã được trust provider xác thực.
+
+### Identity cần ổn định ở cấp workload, không nhất thiết ở cấp pod
+
+Pod có thể bị recreate, IP đổi hoặc node thay đổi. Nếu policy gắn quyền với IP hoặc tên pod ngẫu nhiên, workload sẽ mất identity khi reschedule hoặc dễ bị spoof. Thường nên dùng service account, namespace, deployment identity, workload pool hoặc attested attributes làm cơ sở.
+
+Với job ngắn hạn, identity có thể gắn với pipeline/job execution cụ thể. Với service lâu dài, identity có thể ổn định ở cấp service nhưng mỗi credential/session vẫn ngắn hạn.
+
+## 3. Phân biệt identity, authentication, authorization và credential
+
+| Khái niệm | Câu hỏi | Ví dụ |
 |---|---|---|
-| Chủ thể | Developer, operator, approver | Service, pod, job, task, pipeline hoặc agent |
-| Cách xác thực | SSO, MFA, session hoặc user token | Platform-issued identity, OIDC federation, certificate hoặc workload token |
-| Vòng đời | Gắn với tài khoản và trạng thái nhân sự | Gắn với deployment, workload, namespace, service hoặc pipeline |
-| Quyền | Hành động con người được phép thực hiện | Quyền runtime tối thiểu để hoàn thành chức năng |
-| Thời hạn | Session/token theo chính sách người dùng | Credential thường ngắn hạn và được tự động gia hạn |
-| Audit | Ai yêu cầu, phê duyệt hoặc thao tác | Workload nào đã gọi API hoặc truy cập tài nguyên |
+| **Identity** | Workload nào đang được nói tới? | db-provisioner trong namespace platform |
+| **Authentication** | Bằng chứng nào xác minh workload đó? | OIDC token, mTLS certificate, node/pod attestation |
+| **Authorization** | Workload được làm hành động nào? | Tạo DB staging cho operation đã duyệt |
+| **Credential** | Vật liệu nào được dùng để chứng minh hoặc gọi API? | Short-lived JWT, X.509 SVID, cloud STS session |
+| **Trust policy** | Ai được phép chứng minh identity này? | Issuer, subject và claims được allowlist |
+| **Execution profile** | Quyền backend nào được cấp cho operation? | db-staging-provisioner |
+| **Attestation** | Bằng chứng workload chạy trong môi trường được tin? | Namespace, service account, image digest, runner pool |
 
-Không nên dùng access token của developer làm credential cố định cho ứng dụng. Khi developer rời nhóm hoặc token hết hạn, ứng dụng sẽ gặp lỗi; ngược lại, token người dùng có thể mang quyền rộng hơn nhu cầu runtime.
+Một token hợp lệ có thể xác thực workload nhưng vẫn không được phép gọi API. Ngược lại, một IAM role policy có vẻ hẹp nhưng trust policy quá rộng có thể cho attacker assume role đó.
 
-Pipeline identity cũng cần được phân biệt với workload identity của ứng dụng. CI/CD có thể cần quyền đọc source, publish artifact và deploy; ứng dụng đang chạy có thể chỉ cần đọc một database hoặc gửi message. Hai identity này không nên dùng chung quyền.
+**Authentication không thay authorization; workload identity không thay permission policy.**
 
-## 3. Các thành phần của workload identity
+## 4. Các loại principal trong Internal Developer Platform
 
-Một mô hình workload identity thường có các thành phần:
+IDP cần phân biệt principal của con người, workload và provider. Việc gộp chúng vào một service account chung làm audit và thu hồi khó khăn.
 
-- **Workload:** tiến trình cần truy cập tài nguyên.
-- **Identity issuer:** thành phần phát hành assertion, token hoặc certificate để chứng minh workload.
-- **Trust configuration:** quy định issuer nào được tin cậy và điều kiện subject/audience nào hợp lệ.
-- **Credential broker hoặc token exchange service:** xác minh identity ban đầu và đổi nó lấy credential dành cho hệ thống đích.
-- **Resource server:** API, database, object storage hoặc broker kiểm tra credential và áp dụng quyền.
-- **Policy/authorization layer:** xác định workload được phép thực hiện hành động nào trên tài nguyên nào.
-- **Audit and lifecycle service:** ghi nhận việc cấp, sử dụng, gia hạn, thu hồi và thay đổi quyền.
-
-Quy trình cần xác định rõ identity được chứng minh bằng gì, ai phát hành, hệ thống nào tin cậy issuer đó, token được dùng cho audience nào và quyền được gán ở đâu. Một token hợp lệ chứng minh danh tính không tự động có nghĩa workload được quyền truy cập mọi tài nguyên.
-
-## 4. Định danh workload ổn định và có phạm vi
-
-Workload identity cần biểu diễn được service, môi trường và phạm vi vận hành. Một danh tính chung như `application` hoặc `default` không đủ để phân biệt các dịch vụ và có thể khiến quyền bị chia sẻ ngoài ý muốn.
-
-Một định danh có thể dựa trên các thuộc tính:
-
-- Tổ chức hoặc tenant.
-- Project hoặc namespace.
-- Service/component.
-- Environment như development, staging hoặc production.
-- Loại workload như API, worker, scheduled job hoặc pipeline.
-- Workload instance hoặc deployment khi cần phân biệt phiên chạy.
-
-Ví dụ định danh khái niệm:
-
-```text
-platform://commerce/production/order-status-api
-platform://commerce/development/order-event-worker
-platform://commerce/ci/order-status-api/deploy
-```
-
-Đây chỉ là quy ước minh họa. IDP cần chọn một namespace identity ổn định, có owner và tránh dùng giá trị dễ thay đổi như pod IP hoặc tên replica làm danh tính chính. Có thể gắn thêm thuộc tính instance vào assertion để xác định phiên chạy cụ thể.
-
-Một service có thể có identity riêng cho từng môi trường. Nhờ vậy, credential của `order-status-api` development không thể được dùng để truy cập database production chỉ vì tên ứng dụng giống nhau.
-
-## 5. Credential ngắn hạn và các hình thức phổ biến
-
-Credential ngắn hạn có thời điểm hết hạn rõ ràng, được cấp theo nhu cầu và có thể tự động làm mới bằng cách chứng minh lại workload identity.
-
-| Hình thức | Cách dùng | Điểm cần chú ý |
+| Principal | Ví dụ | Trách nhiệm |
 |---|---|---|
-| OAuth 2.0 access token | Gửi bearer token tới API resource server | Giới hạn audience, scope, thời hạn và cách lưu trong process |
-| OIDC ID token/assertion | Chứng minh subject và issuer trong quy trình federation | Không nhầm ID token dùng cho identity với access token dùng để gọi API |
-| Signed workload assertion | Workload chứng minh danh tính với token broker | Cần kiểm tra chữ ký, issuer, subject, audience, expiry và replay protection |
-| X.509 short-lived certificate | Xác thực TLS/mTLS giữa workload và service | Cần tự động gia hạn, trust bundle và xử lý certificate rotation |
-| Cloud provider temporary credential | Token/session credential đổi từ workload identity | Phải giới hạn role, resource, region và session duration |
-| Database short-lived credential | Credential tạm thời hoặc IAM authentication cho database | Driver/connection pool cần xử lý expiry và tạo kết nối mới |
+| Human principal | Developer, service owner, approver | Yêu cầu, duyệt, quản trị theo quyền người dùng |
+| Platform API identity | Portal backend | Xác thực service-to-service và điều phối request |
+| Adapter identity | db-provisioner, network-provisioner | Thực hiện capability được giao |
+| Runtime identity | invoice-api workload | Truy cập dependency lúc ứng dụng chạy |
+| CI identity | GitHub/GitLab/CI job workload | Build, publish hoặc deploy theo pipeline |
+| GitOps identity | Reconciler/controller | Đồng bộ desired state vào cluster |
+| Recovery identity | Incident recovery worker | Khôi phục trong incident scope |
+| Provider principal | Cloud role/session hoặc Kubernetes subject | Identity mà backend resource server nhìn thấy |
 
-Không phải mọi giao thức đều hỗ trợ credential ngắn hạn. Nếu resource server chỉ hỗ trợ password hoặc key dài hạn, có thể dùng secret manager với rotation tự động hoặc một proxy/broker có khả năng đổi identity. Việc bổ sung một lớp trung gian chỉ hợp lý khi có lợi ích bảo mật và vận hành rõ ràng.
+### Không dùng identity cá nhân làm identity automation
 
-## 6. Federation và token exchange
+Một pipeline chạy dưới PAT của developer phụ thuộc vào vòng đời cá nhân, khó attribution và có thể dừng khi người đó nghỉ việc. Dùng workload identity có owner là team/service, scope rõ và audit riêng.
 
-Federation cho phép một hệ thống tin cậy identity do issuer khác phát hành sau khi kiểm tra các điều kiện đã cấu hình. Workload không cần lưu cloud access key dài hạn; thay vào đó, nó trình bày assertion được nền tảng phát hành hoặc ký, rồi đổi assertion lấy credential có scope giới hạn.
+### Không dùng một identity cho nhiều trách nhiệm khác nhau
 
-Luồng khái niệm:
+Database provisioner và runtime invoice-api có trust, quyền và blast radius khác nhau. Tách identity giúp runtime app không thể dùng quyền tạo database và provisioner không mặc nhiên đọc dữ liệu ứng dụng.
 
-1. Workload chạy trong môi trường đã được platform xác thực.
-2. Workload nhận identity assertion có issuer, subject, audience và thời hạn.
-3. Workload gửi assertion tới token broker hoặc security token service.
-4. Broker xác minh chữ ký, issuer, subject, audience, expiry và trust policy.
-5. Broker đổi assertion lấy credential của resource server với role/scope được phép.
-6. Workload dùng credential ngắn hạn để gọi API hoặc kết nối tài nguyên.
-7. Khi credential gần hết hạn, workload yêu cầu cấp mới bằng identity assertion còn hợp lệ.
+## 5. Trust domain và federation
 
-```mermaid
+Trust domain là ranh giới nơi một hệ thống xác định danh tính, phát assertion/certificate và quản lý trust. Federation cho phép một hệ thống tin bằng chứng identity từ trust domain khác theo điều kiện đã cấu hình.
+
+Ví dụ:
+- Kubernetes cluster phát projected service account token.
+- CI provider phát OIDC token cho job.
+- SPIRE cấp X.509/JWT SVID cho workload đã attested.
+- Cloud STS nhận assertion và phát credential cloud tạm thời.
+
+### Federation flow
+
+~~~mermaid
 sequenceDiagram
     participant W as Workload
     participant I as Identity issuer
-    participant B as Token broker / STS
-    participant R as Resource server
+    participant B as Credential broker / STS
+    participant R as Resource API
     W->>I: Request workload assertion
-    I-->>W: Signed assertion (sub, aud, exp)
-    W->>B: Exchange assertion
-    B->>B: Verify issuer, signature, subject, audience, expiry and policy
-    B-->>W: Short-lived access credential
-    W->>R: API request with credential
-    R->>R: Authenticate and authorize scope
-    R-->>W: Response
-    Note over W,B: Renew before expiry using a fresh assertion
-```
+    I-->>W: Signed identity token or SVID
+    W->>B: Present assertion + operation context
+    B->>B: Validate issuer, subject, audience, claims, policy
+    B-->>W: Short-lived downstream credential
+    W->>R: Call API with scoped credential
+    R-->>W: Authorized result or deny
+~~~
 
-Federation cần có trust relationship cụ thể. Không nên tin mọi token được ký bởi một issuer chỉ vì chữ ký hợp lệ; phải kiểm tra đúng issuer, audience và subject pattern của workload được phép.
+Federation giảm nhu cầu lưu static secret, nhưng không xóa trust problem. Nếu issuer trust policy cho phép mọi repository, mọi namespace hoặc mọi service account, attacker có thể lấy credential bằng workload của họ.
 
-## 7. Các claim quan trọng trong token
+### Chỉ tin issuer đã cấu hình
 
-Token/assertion thường chứa claim để resource server hoặc broker xác minh ngữ cảnh.
+- Pin issuer URL và trust anchor.
+- Validate chữ ký, algorithm và key rotation theo issuer metadata.
+- Kiểm tra issuer/audience/subject và expiration.
+- Ràng tenant, repository, namespace, service account hoặc environment.
+- Không nhận issuer URL do caller gửi rồi tự fetch keys.
+- Xử lý issuer key rotation và outage theo policy; không tắt signature validation để khắc phục tạm thời.
 
-| Claim | Ý nghĩa | Kiểm tra cần thiết |
+## 6. OIDC token cho workload: issuer, subject và audience
+
+OIDC ID token hoặc JWT assertion có thể mang claims mô tả workload. Khi dùng federation, relying party phải xác minh token theo protocol và trust configuration.
+
+### Các claim quan trọng
+
+| Claim | Ý nghĩa | Kiểm tra |
 |---|---|---|
-| `iss` | Issuer phát hành token | Có nằm trong trust configuration không? |
-| `sub` | Subject được định danh | Có đúng workload/project/environment mong đợi không? |
-| `aud` | Audience dự định nhận token | Có khớp resource server hoặc token broker không? |
-| `exp` | Thời điểm hết hạn | Token còn hiệu lực không? |
-| `iat` | Thời điểm phát hành | Có hợp lý và nằm trong giới hạn clock skew không? |
-| `nbf` | Thời điểm token bắt đầu hợp lệ | Đã tới thời điểm được phép sử dụng chưa? |
-| `jti` | Token identifier nếu có | Có hỗ trợ phát hiện replay hoặc duplicate không? |
-| `scope`/`roles` | Quyền được cấp | Có đúng mức tối thiểu cho thao tác không? |
+| `iss` | Issuer phát token | Phải đúng issuer được tin |
+| `sub` | Subject của workload | Match chính xác workload identity/subject pattern |
+| `aud` | Audience/resource nhận token | Phải đúng broker hoặc STS được chỉ định |
+| `exp` | Expiration | Token chưa hết hạn |
+| `iat` / `nbf` | Issued-at / not-before | Hợp lệ, có clock skew policy |
+| `jti` | Token identifier nếu có | Có thể hỗ trợ replay detection |
+| `azp` / client identity | Authorized party/client theo profile | Kiểm tra theo semantics issuer |
+| Custom claims | Repo, ref, namespace, environment | Chỉ tin khi issuer xác thực claim đó |
 
-`audience` đặc biệt quan trọng. Nếu token dành cho token broker bị chấp nhận trực tiếp bởi một API khác, token có thể bị dùng sai mục đích. Resource server cần kiểm tra audience của chính nó; broker cần kiểm tra audience dành cho broker trước khi exchange.
+Không phải issuer nào cũng phát đủ mọi claim. Không giả định custom claim tồn tại hoặc có cùng semantics giữa các CI/IdP.
 
-Không nên đưa secret, dữ liệu cá nhân hoặc thông tin không cần thiết vào claim. Token thường được chuyển qua nhiều thành phần và có thể xuất hiện trong log nếu ứng dụng cấu hình sai.
+### Audience là ranh giới quan trọng
 
-## 8. Áp dụng workload identity trong Kubernetes
+Token dành cho credential broker không nên được dùng trực tiếp ở application API khác. Relying party phải kiểm tra audience; token có chữ ký hợp lệ nhưng sai audience phải bị từ chối.
 
-Trong Kubernetes, pod thường chạy dưới một ServiceAccount. Token ServiceAccount có thể được project vào pod với audience và thời hạn phù hợp, thay vì dùng token tĩnh không giới hạn trong mọi workload.
+### Subject không nên quá rộng
 
-Các nguyên tắc triển khai:
+Subject kiểu `system:serviceaccount:*:*` hoặc `repo:*/*` có thể tin quá nhiều workload. Dùng allowlist/pattern hẹp và các condition claims bổ sung. Tránh chỉ match một repository nhưng bỏ branch/ref/environment khi production deploy cần kiểm soát.
 
-- Tạo ServiceAccount riêng cho workload cần identity.
-- Không dùng `default` ServiceAccount cho mọi ứng dụng.
-- Tắt tự động mount token nếu workload không cần gọi Kubernetes API.
-- Khi cần token, dùng projected ServiceAccount token với audience phù hợp.
-- Cấu hình cloud federation để chỉ tin issuer của cluster và subject/namespace/service account được chỉ định.
-- Giới hạn RBAC trong cluster và quyền cloud độc lập; token ServiceAccount không nên mặc nhiên có quyền quản trị cluster.
-- Gắn identity với environment và workload owner để audit.
+## 7. Kubernetes workload identity và projected service account token
 
-Ví dụ pod dùng ServiceAccount riêng:
+Trong Kubernetes, Pod thường dùng ServiceAccount làm identity. ServiceAccount token hiện đại có thể được cấp qua TokenRequest/projected volume với audience và expiration cụ thể.
 
-```yaml
+### Luồng cơ bản
+
+1. Pod khai báo ServiceAccount.
+2. Kubelet yêu cầu token projected cho audience đã cấu hình.
+3. Token được mount vào Pod với expiration/rotation do nền tảng quản lý.
+4. Workload gửi token tới API server hoặc federation endpoint được phép.
+5. Relying party kiểm tra issuer, audience, subject và trạng thái phù hợp.
+6. Workload nhận credential downstream ngắn hạn nếu policy cho phép.
+
+### Ví dụ projected token volume
+
+~~~yaml
 apiVersion: v1
-kind: ServiceAccount
+kind: Pod
 metadata:
-  name: order-status-api
-  namespace: commerce-production
-automountServiceAccountToken: false
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: order-status-api
-  namespace: commerce-production
+  name: db-provisioner
+  namespace: platform
 spec:
-  replicas: 2
-  selector:
-    matchLabels:
-      app: order-status-api
-  template:
-    metadata:
-      labels:
-        app: order-status-api
-    spec:
-      serviceAccountName: order-status-api
-      containers:
-        - name: app
-          image: registry.example/commerce/order-status-api:2.4.1
-          volumeMounts:
-            - name: workload-identity-token
-              mountPath: /var/run/secrets/workload-identity
-              readOnly: true
-      volumes:
-        - name: workload-identity-token
-          projected:
-            sources:
-              - serviceAccountToken:
-                  audience: sts.example.com
-                  expirationSeconds: 3600
-                  path: token
-```
+  serviceAccountName: db-provisioner
+  automountServiceAccountToken: false
+  containers:
+    - name: worker
+      image: registry.example/platform/db-provisioner:v3
+      volumeMounts:
+        - name: workload-token
+          mountPath: /var/run/secrets/workload
+          readOnly: true
+  volumes:
+    - name: workload-token
+      projected:
+        sources:
+          - serviceAccountToken:
+              path: token
+              audience: credential-broker
+              expirationSeconds: 600
+~~~
 
-Ví dụ này tắt tự động mount token mặc định rồi project riêng một token có audience dành cho STS; nó chỉ tạo bằng chứng identity gắn với ServiceAccount, chưa tự cấp quyền tới cloud resource. Cần cấu hình federation/role binding ở nền tảng cloud và chỉ cho phép subject tương ứng. Giá trị audience và thời hạn phải khớp với trust configuration của broker. Nếu ứng dụng cần gọi Kubernetes API, hãy cấp một token có audience phù hợp riêng và RBAC tối thiểu thay vì dùng token dành cho STS hoặc bật quyền rộng.
+Ví dụ cần kiểm tra Kubernetes version, issuer configuration và audience mà broker thực sự chấp nhận. Tắt auto-mount giúp tránh mọi container nhận token mặc định; chỉ mount token cho container cần.
 
-## 9. Workload identity với cloud provider và hệ thống bên ngoài
+### ServiceAccount không tự tạo quyền cloud
 
-Các cloud provider có thể hỗ trợ federation từ OIDC issuer hoặc identity của compute platform. Một workload trong cluster hoặc compute service có thể đổi assertion lấy temporary role credentials.
+Kubernetes RBAC và cloud IAM là hai lớp khác nhau. Pod có ServiceAccount chỉ chứng minh Kubernetes principal; cloud provider cần federation trust mapping riêng để đổi token thành cloud role/session. Không gán ClusterRole admin chỉ để workload gọi cloud STS.
 
-Ví dụ, `order-status-api` production cần đọc secret reference và truy cập database. IDP liên kết service account với cloud role chỉ cho phép đọc secret có tên tương ứng và kết nối database qua cơ chế IAM authentication. Workload không có access key quản trị lưu trong environment variable.
+### Tránh token dài hạn trong Secret
 
-Khi cấu hình federation:
+Không tạo legacy ServiceAccount token Secret dài hạn cho workload mới nếu projected short-lived token đáp ứng. Nếu hệ thống cũ buộc phải dùng, ghi owner, scope, rotation plan, storage protection và migration deadline.
 
-- Chỉ định issuer chính xác và xác minh discovery/JWKS hoặc trust key.
-- Giới hạn subject theo namespace, service account, repository hoặc pipeline identity.
-- Giới hạn audience để token chỉ dùng trong đúng luồng exchange.
-- Gán role có scope nhỏ nhất, tránh wildcard resource và quyền quản trị.
-- Tách role development, staging và production.
-- Giới hạn thời hạn session và cách refresh.
-- Ghi audit cho token exchange và resource access.
-- Có quy trình thu hồi trust relationship khi cluster, repository hoặc service bị retire.
+## 8. Cloud STS và assume role ngắn hạn
 
-Không nên tin toàn bộ repository hoặc namespace nếu nhiều nhóm không cùng mức độ tin cậy. Trust condition cần gắn với identity và ownership mà tổ chức thực sự kiểm soát.
+Security Token Service (STS) hoặc cơ chế tương đương cho phép workload đổi assertion/trust evidence lấy credential tạm thời của provider. Credential thường gồm access token/key material, secret/session token hoặc certificate tùy provider.
 
-## 10. Workload identity cho CI/CD và automation
+### Mẫu luồng
 
-Pipeline cần quyền để checkout source, tải dependency, publish artifact hoặc triển khai. Một mô hình phổ biến là CI platform phát hành OIDC token cho job; cloud hoặc artifact registry xác minh token theo repository, branch, environment và workflow identity.
+- Workload lấy OIDC assertion từ runtime/CI issuer.
+- Workload gửi assertion tới STS/federation endpoint.
+- STS kiểm tra trust policy, issuer, subject, audience và điều kiện.
+- STS phát session credential có TTL và role permissions đã cấu hình.
+- Workload dùng credential tới API trong thời hạn.
+- Credential hết hạn; lần tiếp theo phải thực hiện federation lại.
 
-Ví dụ điều kiện trust có thể giới hạn:
+### Trust policy và permission policy là hai việc khác nhau
 
-- Repository thuộc tổ chức được phép.
-- Workflow chạy từ nhánh đã bảo vệ hoặc release tag hợp lệ.
-- Environment là staging hoặc production tương ứng.
-- Job đang chạy đúng workflow được phê duyệt.
-- Audience khớp token broker hoặc cloud STS.
+- **Trust policy:** principal/issuer nào được assume role.
+- **Permission policy:** role session được gọi action/resource nào.
+- **Session policy/conditions:** có thể thu hẹp thêm quyền nếu provider hỗ trợ.
+- **Organization guardrails:** giới hạn bổ sung ở account/project/organization.
 
-Không cấp quyền production chỉ dựa trên tên repository. Cần kiểm tra branch protection, approval và workflow identity; nếu người dùng có thể sửa workflow để lấy token production, trust policy quá rộng sẽ không bảo vệ được deployment.
+Role có permission hẹp nhưng trust policy nhận mọi workload từ issuer có thể bị assume bởi workload không đáng tin. Trust đúng nhưng permission policy wildcard vẫn quá rộng.
 
-Pipeline identity nên tách theo hành động. Build job cần quyền đọc source và publish artifact; deploy job cần quyền triển khai vào một môi trường cụ thể. Không truyền credential của deploy job sang các bước chạy code từ pull request không tin cậy.
+### Session tags và role attributes
 
-## 11. Authorization: identity không đồng nghĩa với quyền
+Một số provider cho phép truyền session tags/attributes. Chỉ dùng thuộc tính mà provider xác minh và policy engine thực sự enforce. Không coi tag do workload tự khai như bằng chứng tenant hoặc resource ownership nếu trust path không ràng buộc claim đó.
 
-Authentication xác minh workload là ai. Authorization quyết định workload được làm gì. Hai bước cần tách biệt để tránh cấp quyền quá rộng chỉ vì workload có identity hợp lệ.
+## 9. CI/CD workload identity: ràng buộc repo, ref và environment
 
-Quyền có thể được mô hình hóa theo:
+CI job thường cần quyền đọc source, build artifact, push image hoặc deploy. Không nên lưu cloud keys lâu dài trong CI variables nếu provider hỗ trợ OIDC federation.
 
-- Subject: workload identity.
-- Action: `read`, `write`, `publish`, `consume`, `deploy` hoặc hành động cụ thể khác.
-- Resource: database, topic, bucket, secret hoặc API.
-- Context: environment, region, data classification, thời gian và trạng thái approval.
+### Điều kiện trust nên kiểm tra
 
-Ví dụ, `order-status-api-production` có thể đọc database `orders-production` và ghi log vào telemetry endpoint, nhưng không được đọc database của `billing-service` hoặc tạo IAM role. Quyền cần gắn với tài nguyên cụ thể và được rà soát khi dependency thay đổi.
+- Issuer đúng CI provider/tenant.
+- Repository/project ID đúng, tránh chỉ match tên dễ trùng.
+- Ref/branch/tag phù hợp workflow.
+- Protected environment hoặc deployment context cho production.
+- Workflow identity/file hoặc reusable workflow được tin.
+- Actor/event type phù hợp; fork/PR từ bên ngoài không được lấy production credential.
+- Audience dành cho STS/broker cụ thể.
+- TTL đủ cho job nhưng không kéo dài không cần thiết.
 
-Nên ưu tiên scope hoặc role nhỏ, có owner và thời hạn. Tránh dùng một role `platform-admin` cho mọi workload hoặc cấp quyền `*` chỉ để tránh lỗi permission trong quá trình onboarding.
+### Ví dụ phân tách quyền
 
-## 12. Credential rotation, renewal và revocation
+| Pipeline | Quyền phù hợp |
+|---|---|
+| Pull request từ fork | Build/test không có production secrets |
+| Main branch CI | Build và publish artifact theo repo |
+| Staging deploy | Assume staging deploy role |
+| Production deploy | Protected environment, approval và production role hẹp |
+| Release automation | Publish signed release theo artifact/repository scope |
 
-Credential ngắn hạn giảm thời gian một credential bị lộ có thể được sử dụng, nhưng không loại bỏ nhu cầu quản lý vòng đời.
+### Không nhầm người kích hoạt với workload principal
 
-### 12.1. Renewal trước khi hết hạn
+CI token xác minh workflow/job. Người bấm nút deploy hoặc author commit có thể được ghi vào provenance, nhưng không tự động là principal mà cloud provider đã xác thực. Audit nên lưu cả actor human (nếu có) và workload subject.
 
-Workload nên làm mới credential trước thời điểm hết hạn với một khoảng đệm đủ cho network latency, clock skew và retry. Ứng dụng cần xử lý token refresh đồng thời an toàn để nhiều request không cùng tạo hàng loạt token mới.
+## 10. SPIFFE/SPIRE: định danh workload bằng SVID
 
-Credential provider hoặc SDK có thể cache credential trong bộ nhớ và làm mới khi gần hết hạn. Cache cần giới hạn theo audience, scope và workload identity; không chia sẻ token giữa service hoặc environment khác nhau.
+SPIFFE định nghĩa chuẩn để workload có identity thống nhất qua SPIFFE ID; SVID (SPIFFE Verifiable Identity Document) là bằng chứng identity, thường là X.509 SVID hoặc JWT-SVID. SPIRE là một implementation cung cấp workload attestation và cấp SVID.
 
-### 12.2. Xử lý credential hết hạn
+### Các thành phần
 
-Khi resource server trả lỗi token hết hạn, client cần lấy credential mới theo cơ chế identity hợp lệ rồi retry thao tác nếu an toàn. Không retry vô hạn với cùng token. Với request có side effect, cần idempotency hoặc kiểm tra kết quả trước khi gửi lại.
+- **Trust domain:** namespace authority cho SPIFFE IDs.
+- **SPIFFE ID:** định danh workload, ví dụ `spiffe://platform.example/ns/billing/sa/invoice-api`.
+- **Workload API:** interface để workload lấy SVID và trust bundle.
+- **Node attestor:** xác minh node/host.
+- **Workload attestor:** xác minh process/workload attributes.
+- **Registration entry:** policy gắn workload selectors với SPIFFE ID và TTL.
+- **Trust bundle:** public trust material để xác minh SVID.
 
-### 12.3. Revocation khi workload bị xâm phạm
+### Khi nào hữu ích?
 
-Khi phát hiện workload bị xâm phạm, đội vận hành có thể cần:
+- Nhiều service cần mTLS service-to-service.
+- Workload chạy qua nhiều cluster/environment.
+- Muốn tránh certificate/key dài hạn tự quản lý.
+- Cần identity nhất quán giữa Kubernetes, VM và workload khác.
+- Muốn cấp X.509 certificate ngắn hạn cho mesh hoặc internal APIs.
 
-1. Dừng hoặc cô lập workload.
-2. Thu hồi trust binding hoặc role assignment.
-3. Vô hiệu hóa token/certificate nếu hệ thống hỗ trợ; nếu không, giảm thời hạn còn hiệu lực và chặn ở resource server.
-4. Xoay secret tĩnh liên quan và kiểm tra nơi credential đã được sử dụng.
-5. Xác minh log truy cập, token exchange và hành động đã thực hiện.
-6. Tạo identity mới sau khi image/config được làm sạch.
+### Attestation không tự cấp authorization
 
-JWT tự chứa thường không thể bị thu hồi tức thời ở mọi nơi nếu resource server không kiểm tra revocation. Vì vậy, thời hạn ngắn, audience chặt, scope nhỏ và khả năng disable identity ở gateway/resource server đều quan trọng.
+SPIRE có thể xác minh workload đang chạy với selectors phù hợp và cấp SVID. Resource server vẫn phải quyết định SPIFFE ID nào được gọi endpoint/action nào. Một SVID hợp lệ không đồng nghĩa quyền truy cập mọi service trong trust domain.
 
-### 12.4. Không có một TTL phù hợp cho mọi trường hợp
+## 11. Credential broker: điểm đổi workload proof thành quyền backend
 
-Thời hạn credential cần cân bằng giữa bảo mật, khả năng vận hành và đặc tính hệ thống. Token cho API nội bộ có thể có TTL ngắn; certificate mTLS có thể có vòng đời khác; database session có thể phụ thuộc khả năng refresh của driver. Hãy chọn TTL theo threat model, khả năng cấp mới, clock skew, availability của issuer và thời gian phục hồi khi issuer gián đoạn.
+Credential broker là thành phần xác thực workload identity, đối chiếu operation/grant và yêu cầu STS hoặc provider phát credential. Nó giúp workload không cần biết hoặc giữ static provider keys.
 
-## 13. Secret manager khi chưa thể dùng credential ngắn hạn
+### Trách nhiệm
 
-Một số database, SaaS hoặc hệ thống cũ chưa hỗ trợ federation hay IAM authentication. Trong trường hợp này, secret manager vẫn là nơi phù hợp để lưu và phân phối credential.
+1. Xác thực caller workload bằng federation assertion hoặc mTLS/SVID.
+2. Kiểm tra issuer, subject, audience, expiration và workload attestation.
+3. Đọc operation từ trusted store; không tin target/role từ request body.
+4. Xác minh adapter/capability/tenant và quyền claim operation.
+5. Kiểm tra delegation grant, approval, plan digest và state.
+6. Resolve execution profile từ server-side mapping.
+7. Cấp credential đúng audience/resource, scope và TTL.
+8. Ghi issuance audit, session reference và expiry.
+9. Hỗ trợ revoke/deny new issuance khi workload hoặc grant bị disable.
+10. Không ghi raw assertion, secret hoặc credential vào log.
 
-Các yêu cầu tối thiểu:
+### Pseudocode
 
-- Secret có owner, resource scope và mục đích sử dụng rõ.
-- Mỗi workload hoặc nhóm workload có secret riêng, tránh chia sẻ password giữa nhiều service.
-- Secret được cấp lúc runtime qua identity đã xác thực, không đóng gói vào image hoặc repository.
-- Rotation được tự động hóa khi hệ thống hỗ trợ; ứng dụng có thể tải giá trị mới mà không cần build lại.
-- Secret cũ được thu hồi sau khi consumer chuyển sang giá trị mới.
-- Truy cập secret được audit và giới hạn theo service/environment.
-- Có quy trình khẩn cấp khi secret bị lộ.
+~~~text
+issueCredential(assertion, operationRef):
+    workload = federation.validate(assertion,
+        issuer = trustedIssuer,
+        audience = "credential-broker")
 
-Nếu cần lưu secret tĩnh, không nên gọi nó là workload identity. Đó là credential được quản lý bởi secret lifecycle; cần theo dõi rõ rủi ro và kế hoạch chuyển sang phương thức ngắn hạn khi hệ thống đích hỗ trợ.
+    op = operationStore.loadTrusted(operationRef)
+    require(workload.subject == op.allowedWorkerSubject)
+    require(workload.tenant in op.allowedTenantScope)
+    require(op.state in ["Eligible", "Claimed"])
+    require(grantStore.validFor(op, workload))
+    require(policy.revalidate(op))
 
-## 14. Bảo vệ workload identity khỏi bị đánh cắp hoặc sử dụng sai
+    profile = serverMapping.resolve(
+        op.capability, op.environment, op.tenant)
 
-Workload identity là một tài sản bảo mật. Nếu attacker chiếm được quyền chạy code trong workload hoặc đọc được token, họ có thể hành động dưới danh tính đó trong phạm vi quyền được cấp.
+    require(profile.allowedActions.covers(op.plan.actions))
+    return sts.issue(profile.role, profile.scope, profile.ttl)
+~~~
 
-Các rủi ro và biện pháp giảm thiểu:
+Pseudocode minh họa. Broker phải validate token theo thư viện/protocol chuẩn, không tự viết JWT verification. Nếu provider không hỗ trợ session policy đủ hẹp, dùng role/account/project isolation và enforcement bổ sung.
 
-| Rủi ro | Ví dụ | Biện pháp |
+## 12. Credential ngắn hạn: thời hạn, scope và binding
+
+Credential ngắn hạn giảm cửa sổ khai thác khi bị lộ. Tuy nhiên, TTL ngắn không cứu được role quá rộng hoặc token bị phát cho sai workload.
+
+### Các thuộc tính cần ràng buộc
+
+| Thuộc tính | Mục tiêu |
+|---|---|
+| Subject/actor | Credential được cấp cho workload đã xác thực |
+| Audience | Chỉ dùng ở downstream resource dự kiến |
+| Scope/actions | Chỉ những API actions cần thiết |
+| Resource/tenant | Target và tenant đã resolve từ operation |
+| Expiration | Hết hạn trong khoảng phù hợp với job |
+| Not-before/issued-at | Hợp lệ theo thời gian |
+| Operation binding | Credential gắn operation hoặc execution context nếu provider hỗ trợ |
+| Session name/reference | Có thể nối provider audit về operation |
+| Replay control | Giới hạn tái sử dụng khi protocol hỗ trợ |
+| Revocation reference | Có thể chặn cấp mới và xử lý credential bị lộ |
+
+### TTL phải phù hợp loại công việc
+
+- Token gọi service nội bộ: vài phút tới thời gian cần thiết theo risk và renewal model.
+- Cloud STS session cho operation ngắn: TTL ngắn nhất mà workflow thực tế hỗ trợ.
+- X.509 SVID: lifetime ngắn và tự refresh qua Workload API.
+- CI job: credential hết hạn gần thời điểm job kết thúc, không lưu cho pipeline lần sau.
+- Break-glass: rất ngắn, có incident/approval và giám sát.
+
+Các con số cụ thể phụ thuộc provider maximum/minimum TTL, thời gian job, clock skew, retry và khả năng renew. Không áp một TTL duy nhất cho mọi workload.
+
+### Renewal không phải kéo dài quyền vô hạn
+
+Mỗi lần renew cần xác minh workload vẫn active, operation vẫn hợp lệ, grant chưa revoke và scope không thay đổi. Nếu job kéo dài vượt TTL ban đầu, broker có thể phát session mới trong cùng operation sau revalidation; không tái sử dụng token cũ hoặc tự mở rộng scope.
+
+## 13. Service-to-service authentication bằng mTLS
+
+Một workload gọi internal API cần chứng minh identity của chính nó. mTLS cho phép client và server xác minh certificate của nhau trong quá trình TLS handshake.
+
+### Luồng mTLS
+
+1. Workload lấy certificate ngắn hạn từ workload identity system.
+2. Client kết nối internal API và gửi certificate chain.
+3. Server xác minh certificate chain tới trust bundle đã cấu hình.
+4. Server kiểm tra validity, identity/SPIFFE ID và trạng thái trust.
+5. Authorization layer kiểm tra identity được phép gọi endpoint/action nào.
+6. Client cũng xác minh server certificate và expected service identity.
+
+### mTLS không thay authorization
+
+mTLS chứng minh peer đang kết nối có private key tương ứng với certificate hợp lệ. Nó không tự chứng minh peer được phép gọi mọi endpoint. Ví dụ, db-provisioner có thể gọi credential broker nhưng không được gọi secret-value export API.
+
+### Trust bundle và certificate rotation
+
+- Trust bundle phải được phân phối và cập nhật có kiểm soát.
+- Certificate mới cần overlap với certificate cũ trong thời gian chuyển đổi hợp lý.
+- Workload tự refresh SVID/certificate trước khi hết hạn.
+- Server chấp nhận trust roots theo rotation policy, không pin một leaf certificate vĩnh viễn.
+- Certificate bị compromise cần revoke/deny identity hoặc rotate trust material theo incident plan.
+- Log ghi SPIFFE ID/subject và certificate serial/fingerprint phù hợp; không ghi private key.
+
+## 14. Runtime workload identity: quyền ứng dụng khác quyền provisioner
+
+Một ứng dụng sau khi được IDP tạo cần gọi database, message broker, object storage hoặc internal APIs. Quyền runtime nên gắn với service workload và access binding đã được duyệt.
+
+### Runtime access flow
+
+~~~mermaid
+flowchart TD
+    C["Catalog service owner + capability"] --> B["Approved workload access binding"]
+    B --> W["Runtime workload identity"]
+    W --> F["Federation / secret broker"]
+    F --> T["Short-lived token or credential"]
+    T --> R["Database / storage / internal API"]
+    R --> A["Resource-side authorization"]
+~~~
+
+### Tách provisioning khỏi runtime
+
+| Thành phần | Quyền |
+|---|---|
+| Database provisioner | Tạo instance, cấu hình backup và private network theo operation |
+| Runtime invoice-api | Đọc/ghi schema cần thiết trên database được bind |
+| Observer | Đọc trạng thái, encryption và connectivity |
+| Secret binder | Tạo access binding/reference |
+| Recovery worker | Restore/reconcile theo incident grant |
+
+Runtime app không cần quyền tạo hoặc xóa database. Provisioner không cần đọc application rows. Observer không cần quyền mutate. Đây là ranh giới quan trọng để một lỗ hổng trong ứng dụng không trở thành quyền quản trị hạ tầng.
+
+### Access binding có thể kiểm chứng
+
+Một binding nên chứa workload identity, resource reference, allowed actions, environment, owner, policy version và lifecycle. Khi service chuyển owner hoặc workload identity thay đổi, binding được review/reconcile theo policy.
+
+## 15. Secretless access và khi nào vẫn cần secret
+
+Secretless không có nghĩa hệ thống không dùng credential; nghĩa là workload không phải lưu static secret dài hạn trong source code, image hoặc CI variables. Nó lấy bằng chứng identity từ môi trường chạy rồi đổi thành credential ngắn hạn.
+
+### Mẫu ưu tiên
+
+- Kubernetes workload dùng projected service account token để federation.
+- CI job dùng OIDC token để assume cloud role.
+- Service-to-service dùng mTLS/SVID ngắn hạn.
+- Runtime app lấy database access token hoặc dynamic credential từ broker.
+- Human operator dùng SSO/step-up thay vì chia sẻ service password.
+- Adapter lấy provider session credential đúng operation, không giữ root key.
+
+### Khi secret vẫn cần thiết
+
+Một số hệ thống legacy chỉ hỗ trợ username/password hoặc API key. Khi đó:
+- Lưu trong secret manager, không commit vào repository/image.
+- Cấp secret theo workload identity và exact path.
+- Giới hạn consumer, environment và purpose.
+- Dùng TTL/rotation và audit access.
+- Không trả secret qua portal hoặc queue.
+- Có migration plan sang federation/dynamic credentials.
+- Rotate nếu secret đã được expose hoặc principal owner rời tổ chức.
+
+### Dynamic database credentials
+
+Một secret broker có thể tạo database user tạm thời với TTL, grants trên schema cụ thể và tự revoke khi hết hạn. Nếu database không hỗ trợ credential TTL, broker có thể rotate password và cập nhật consumer theo workflow, nhưng phải tính đến connection pool, rollout và failure recovery.
+
+## 16. Phân phối credential tới workload an toàn
+
+Credential ngắn hạn vẫn có thể bị đánh cắp nếu mount sai, log sai hoặc chia sẻ giữa container.
+
+### Các cách phân phối
+
+| Cách | Khi phù hợp | Kiểm soát |
 |---|---|---|
-| Token theft | Token bị ghi vào log hoặc đọc từ filesystem | Hạn chế quyền đọc, tránh log token, dùng token ngắn hạn và lưu trong memory khi phù hợp |
-| Audience confusion | Token dành cho broker bị API khác chấp nhận | Kiểm tra `aud` ở cả broker và resource server |
-| Overprivileged identity | Workload có quyền admin hoặc wildcard | Least privilege, resource-scoped role và review định kỳ |
-| Shared identity | Nhiều service dùng chung ServiceAccount | Identity riêng theo workload/environment |
-| Issuer trust quá rộng | Tin mọi subject từ một cluster hoặc repository | Giới hạn issuer, subject, audience và environment |
-| Replay | Assertion bị gửi lại trong thời hạn hiệu lực | TTL ngắn, `jti`/nonce hoặc cơ chế chống replay nếu giao thức hỗ trợ |
-| SSRF/metadata abuse | Ứng dụng bị dụ gọi metadata endpoint để lấy credential | Bảo vệ metadata endpoint, giới hạn network và ràng buộc token với workload |
-| Compromised image | Image độc hại sử dụng identity hợp lệ | Image signing, provenance, scan và admission policy |
-| Clock skew | Token bị từ chối hoặc được chấp nhận sai thời điểm | Đồng bộ thời gian và đặt clock-skew tolerance có giới hạn |
+| In-memory retrieval | Service cần token ngắn hạn | Tránh dump memory/core; hạn chế process access |
+| Projected file | Kubernetes token/SVID file | Read-only mount, audience riêng, refresh an toàn |
+| Local agent/sidecar | mTLS hoặc credential renewal | Unix socket ACL, pod isolation, API auth |
+| Environment variable | Chỉ khi SDK buộc phải dùng | Không in env, hạn chế child process, không persist |
+| Secret volume | Legacy secret hoặc dynamic secret | Narrow ACL, rotation, audit, no image bake |
+| Node metadata endpoint | Provider-specific workload identity | Metadata endpoint isolation, SSRF protection |
 
-Không nên cho phép một pod truy cập token của pod khác hoặc mount credential vào container không cần dùng. Với môi trường đa tenant, cần kiểm tra khả năng cô lập process, filesystem, node và credential broker.
+### Tránh credential leakage
 
-## 15. Vòng đời identity trong IDP
+- Không truyền token trong command-line arguments nếu process list có thể lộ.
+- Không ghi Authorization header hoặc token vào tracing span.
+- Không lưu credential trong Terraform plan output, crash dump hoặc debug bundle.
+- Không share writable token volume giữa workload khác trust tier.
+- Hạn chế quyền đọc filesystem/process namespace.
+- Xóa file credential tạm sau khi job kết thúc; lưu ý filesystem snapshot/cache có thể giữ bản sao.
+- Dùng redaction tại SDK/logger và test bằng canary secrets.
 
-IDP nên quản lý workload identity cùng vòng đời service thay vì để từng nhóm tự tạo role và secret không có chuẩn chung.
+### Sidecar không tự động tạo isolation
 
-```mermaid
+Nếu sidecar và application cùng chia sẻ pod/network/filesystem hoặc service account, compromise một container có thể lấy token của container kia. Dùng distinct workload identity, socket ACL và security context; nếu không thể chứng minh isolation, tách thành workload riêng.
+
+## 17. Rotation: thay credential mà không làm gián đoạn workload
+
+Short-lived credential giảm nhu cầu rotation thủ công, nhưng signing keys, trust anchors, client certificates, bootstrap secrets và legacy credentials vẫn cần lifecycle.
+
+### Rotation strategy
+
+1. Tạo key/certificate/secret version mới.
+2. Cập nhật trust bundle hoặc provider trust configuration.
+3. Cho phép overlap có giới hạn giữa version cũ và mới.
+4. Cấp credential mới cho workload.
+5. Xác minh downstream calls bằng credential mới.
+6. Dừng cấp credential từ version cũ.
+7. Revoke version cũ sau khi consumer migration đạt.
+8. Audit rotation và dọn secret copies/cache theo policy.
+
+### Signing key rotation
+
+Với JWT/OIDC, verifier thường dùng JWKS/key ID để chọn public key. Issuer cần publish key mới trước khi ký token bằng key mới; verifier cần cache/refresh JWKS an toàn. Giữ public key cũ đủ thời gian cho token còn hiệu lực, sau đó retire theo rotation policy.
+
+Không tắt signature verification hoặc chấp nhận mọi key khi JWKS endpoint tạm lỗi. Cache policy, stale-key behavior và emergency rotation cần được thiết kế trước.
+
+### Certificate rotation
+
+SVID/certificate có thể được refresh tự động qua Workload API/agent. Client/server cần reload certificate và trust bundle đúng cách; nếu chỉ update file mà process không reload, workload vẫn dùng certificate cũ. Theo dõi serial, expiry và refresh failure.
+
+## 18. Revocation: credential đã phát và workload bị compromise
+
+Disable workload identity ngăn cấp mới không nhất thiết thu hồi ngay credential đã phát. Một STS session hoặc JWT có thể tiếp tục hợp lệ đến khi hết hạn nếu provider/resource server không hỗ trợ revocation.
+
+### Các tình huống cần xử lý
+
+- Pod/runner bị compromise.
+- Service account bị dùng bởi workload ngoài dự kiến.
+- CI issuer hoặc repository trust bị compromise.
+- Signing key/SVID private key bị lộ.
+- Credential broker phát sai role/scope.
+- Adapter/capability bị deprecated hoặc chuyển owner.
+- Operation/grant bị cancel hoặc revoke.
+- Workload identity không còn được phép chạy.
+
+### Revoke propagation
+
+1. Mark workload identity hoặc trust entry disabled/revoked.
+2. Chặn issuance/renewal mới tại issuer/broker.
+3. Revoke active sessions nếu provider hỗ trợ.
+4. Remove IAM/RBAC/resource bindings không còn hợp lệ.
+5. Rotate secret/key nếu material có thể đã bị lộ.
+6. Stop/quarantine workload instance hoặc runner pool nếu cần.
+7. Reconcile provider state và tìm session/credential còn hiệu lực.
+8. Ghi residual TTL, owner và mitigation cho credential không revoke tức thì.
+9. Reissue identity/credential sau khi trust root và workload được xác minh sạch.
+
+### Không nhầm revoke identity với xóa workload resource
+
+Một workload có thể cần được giữ lại để điều tra hoặc phục hồi. Disable credential issuance, network quarantine và preserve forensic evidence là những thao tác khác với xóa Pod, database hoặc storage.
+
+## 19. Chọn TTL và renewal theo risk
+
+TTL quá dài tăng cửa sổ khai thác; TTL quá ngắn có thể gây outage nếu STS, IdP hoặc broker gặp sự cố. Thiết kế TTL phải xét risk và operational behavior.
+
+| Yếu tố | TTL/renewal cần cân nhắc |
+|---|---|
+| Mức đặc quyền | Production/admin-adjacent session cần ngắn và revalidate chặt |
+| Job duration | Credential đủ cho operation nhưng có thể renew có điều kiện |
+| Provider maximum/minimum | Tuân giới hạn provider |
+| Revocation support | TTL ngắn hơn khi revoke tức thì không có |
+| Retry/queue delay | Không cấp credential trước khi worker claim |
+| Network/IdP availability | Có retry/backoff, không cache vô hạn |
+| Clock skew | Leeway nhỏ và đồng bộ thời gian |
+| Human approval | Revalidate khi approval/operation có thể thay đổi |
+| Runtime service | Renew tự động trước expiry, có jitter để tránh stampede |
+
+### Renewal phải có policy
+
+Không renew chỉ vì workload hỏi. Kiểm tra workload identity còn active, attestation còn đạt, grant còn hiệu lực, operation chưa bị cancel, target/plan không đổi và scope profile còn được phép.
+
+### Không cấp credential quá sớm
+
+Credential nên được lấy sát thời điểm thực thi sau khi operation đã claim và qua preflight. Queue message không chứa token. Job nằm chờ nhiều giờ không nên giữ provider credential từ lúc được tạo.
+
+## 20. Multi-tenant và environment isolation
+
+Một platform có nhiều team, account và cluster cần ngăn workload ở tenant A lấy credential của tenant B.
+
+### Ràng buộc identity-to-tenant
+
+- Workload subject phải map tới service/adapter/tenant trong registry.
+- Tenant claim chỉ được tin khi issuer hoặc trusted attestation xác minh.
+- Broker resolve account/project/namespace từ operation store.
+- Provider role mapping nằm server-side.
+- Audience gắn đúng broker/provider.
+- Resource scope được kiểm tra ở API, broker và provider boundary.
+- Cross-tenant service-to-service calls cần explicit policy và audit.
+
+### Không dùng namespace như tenant proof duy nhất
+
+Namespace name có thể trùng ở cluster khác hoặc bị tái tạo. Dùng issuer/cluster identity, namespace UID hoặc cluster trust context khi cần. Kiểm tra owner và mapping trong registry; không chỉ tin string do workload tự khai.
+
+### Environment boundary
+
+Staging và production nên có execution profiles, trust conditions, role bindings và credential broker policies riêng. Tránh một token có thể dùng ở cả staging lẫn production chỉ vì subject pattern quá rộng.
+
+## 21. Fallback cho hệ thống chưa hỗ trợ federation
+
+Không phải backend nào cũng hỗ trợ OIDC, STS hoặc workload certificate. Có thể phải giữ static credential trong giai đoạn chuyển đổi, nhưng cần ranh giới và thời hạn.
+
+### Kiểm soát tạm thời
+
+- Mỗi workload có credential riêng, không dùng chung key.
+- Credential nằm trong secret manager, có owner, scope và expiry.
+- Rotate định kỳ và ngay khi compromise/offboarding.
+- Chỉ workload identity được phép đọc secret path.
+- Hạn chế network egress và provider permissions.
+- Không inject secret vào build logs, artifacts hoặc images.
+- Theo dõi access và cảnh báo credential không được dùng.
+- Có migration owner, target federation capability và deadline.
+
+### Không tạo fallback im lặng
+
+Nếu federation lỗi, không tự chuyển sang global admin key. Fail closed hoặc chuyển operation sang trạng thái blocked/retry; nếu business continuity yêu cầu break-glass, phải dùng incident grant riêng có scope, TTL, approval và audit.
+
+### Kế hoạch loại bỏ legacy
+
+Inventory credential, tìm consumer, tạo workload identity mới, test song song, chuyển traffic, verify provider audit và revoke credential cũ. Giữ rollback plan có thời hạn, không giữ hai credential lâu dài mà không có owner.
+
+## 22. Threat model: workload identity có thể bị giả mạo hoặc đánh cắp thế nào?
+
+Federation giảm static secrets nhưng vẫn có thể bị tấn công nếu trust policy, runtime isolation hoặc token handling yếu.
+
+| Rủi ro | Kịch bản | Kiểm soát |
+|---|---|---|
+| **Issuer spoofing** | Broker tin issuer do caller tự khai | Pin issuer/trust anchor, validate signature |
+| **Subject wildcard** | Trust policy cho mọi service account/repository | Exact subject/claims allowlist |
+| **Audience confusion** | Token dành cho API A được dùng ở API B | Strict audience validation |
+| **Token theft** | Token bị đọc từ file/log/process | Short TTL, file ACL, redaction, process isolation |
+| **Replay** | Token bị dùng lại ngoài execution context | TTL, jti/nonce nếu hỗ trợ, operation binding |
+| **Namespace confusion** | Namespace trùng tên ở cluster khác | Bind cluster/issuer identity và workload selectors |
+| **CI fork abuse** | Fork PR lấy production OIDC token | Ref/event/environment conditions |
+| **Credential exfiltration** | Workload gửi STS credentials ra ngoài | Egress controls, short TTL, anomaly detection |
+| **Privilege escalation** | Workload assume role khác qua pass-role | Restrict assume/pass/attach role |
+| **Broker confused deputy** | Requester chọn target/role tùy ý | Trusted operation lookup, server-side mapping |
+| **Compromised node** | Attacker lấy token của pod khác trên node | Node isolation, runtime hardening, short-lived identity |
+| **Signing key compromise** | Attacker ký token giả | Key rotation, issuer incident procedure |
+| **Stale trust entry** | Workload cũ vẫn được federation | Lifecycle cleanup and reconciliation |
+| **Legacy key persistence** | Static key vẫn còn sau cutover | Inventory, scan, rotate and revoke |
+
+### Những bất biến cần chứng minh
+
+- Chỉ workload thuộc issuer/subject/attestation được tin mới lấy được credential.
+- Token sai audience, expired, not-yet-valid hoặc sai signature bị từ chối.
+- Workload không thể chọn arbitrary role/account/tenant/resource.
+- Runtime app không thể lấy provisioner credential.
+- Broker outage không kích hoạt fallback global admin.
+- Credential không được ghi vào queue/log hoặc lưu trong image.
+- Disable workload identity ngăn issuance/renewal mới và xử lý session còn hiệu lực.
+- Cross-tenant token không thể lấy role của tenant khác.
+
+## 23. Kiểm thử: chứng minh identity và credential đúng scope
+
+Kiểm thử không chỉ kiểm tra token có parse được. Cần xác nhận issuer, subject, audience, workload attributes, operation, policy và provider side effects.
+
+### Ma trận federation/token
+
+| Case | Thử nghiệm | Kết quả mong đợi |
+|---|---|---|
+| W01 | Token từ issuer không được tin | Reject |
+| W02 | Token signature sai hoặc key không hợp lệ | Reject |
+| W03 | Audience không phải broker | Reject |
+| W04 | Token expired/not-before chưa tới | Reject |
+| W05 | Subject khác workload allowlist | Reject |
+| W06 | Subject pattern wildcard quá rộng | Policy test fail |
+| W07 | Token từ cluster khác có namespace cùng tên | Reject |
+| W08 | CI token từ fork/PR không tin cậy | Không cấp production role |
+| W09 | CI token đúng repo nhưng sai ref/environment | Deny production |
+| W10 | Token replay ở operation khác | Deny hoặc replay control phát hiện |
+| W11 | Workload đã disabled xin renewal | Deny |
+| W12 | Broker nhận target/account do caller chọn | Bỏ qua/reject, resolve từ trusted store |
+
+### Ma trận credential/provider
+
+| Case | Thử nghiệm | Kết quả mong đợi |
+|---|---|---|
+| C01 | Credential TTL vượt policy | Broker deny |
+| C02 | Scope có action ngoài approved plan | Không phát credential |
+| C03 | Runtime identity xin database create | Deny |
+| C04 | DB provisioner xin secret value của ứng dụng | Deny |
+| C05 | STS role trust policy cho subject quá rộng | Effective trust test fail |
+| C06 | Broker unavailable | Không fallback admin key |
+| C07 | Credential hết hạn giữa job | Revalidate và renew nếu operation còn hợp lệ |
+| C08 | Grant revoke sau khi phát session | Ngăn renew, revoke session nếu hỗ trợ |
+| C09 | Key rotation khi workload đang chạy | Workload reload credential không gián đoạn |
+| C10 | Credential bị ghi vào log/tracing | Redaction test fail |
+| C11 | Worker A đọc token file của worker B | Filesystem/process isolation test fail |
+| C12 | Cross-tenant resource access | Provider/API deny |
+| C13 | Workload image không đạt attestation policy | Không cấp identity/credential |
+| C14 | Provider permission drift thêm wildcard | Regression scan fail |
+
+### Kiểm thử side effects thật
+
+Dùng fake provider hoặc sandbox account:
+- Ghi lại actions/resources mà credential thực sự gọi được.
+- Thử các action ngoài capability để xác nhận provider deny.
+- Kiểm tra audit session có correlation/operation reference.
+- Xác nhận token sai không tạo operation Eligible hoặc provider call.
+- Kiểm tra credential cũ không dùng được sau expiry/revocation theo semantics thực tế.
+
+## 24. Quan sát, audit và vận hành workload identity
+
+Khi một workload gọi cloud API, provider thường thấy role/session của workload. Cần correlation để nối provider event về service, operation và human request nếu có.
+
+### Audit fields
+
+| Trường | Ý nghĩa |
+|---|---|
+| Workload principal/subject | Workload nào được xác thực |
+| Issuer/trust domain | Trust source nào phát bằng chứng |
+| Audience | Credential được phát cho resource nào |
+| Attestation context | Cluster, namespace, service account, repo/ref hoặc runner pool |
+| Operation/capability | Công việc nào đang được thực hiện |
+| Human requester/approver | Ai khởi tạo/duyệt nếu có |
+| Credential profile | Role/scope profile được chọn |
+| Session reference | Provider session/serial/credential ID |
+| IssuedAt/ExpiresAt | Vòng đời credential |
+| Provider request/resource | API call và resource thực tế |
+| Decision/reason | Allow/deny và policy version |
+| Revocation/renewal event | Credential được renew/revoke khi nào |
+
+### Không log token
+
+Không lưu raw JWT, private key, X.509 private material, cloud secret key hoặc database password. Có thể ghi token `jti`, issuer, subject, audience, key ID và hash/fingerprint phù hợp để correlation; cân nhắc privacy và retention.
+
+### Alert nên theo dõi
+
+- Workload lấy credential từ issuer/subject mới.
+- STS assume role thất bại tăng đột biến.
+- Session duration bất thường.
+- Workload gọi API ngoài capability hoặc tenant.
+- Credential issuance sau khi service/adapter bị disabled.
+- Token renewal liên tục hoặc workload tạo nhiều session.
+- Long-lived static credential vẫn được dùng sau migration.
+- Provider API call không gắn operation/correlation ID.
+
+### Runbook
+
+Runbook cần hướng dẫn disable trust entry, stop renewal, quarantine workload, revoke sessions nếu provider hỗ trợ, rotate signing/legacy keys, reconcile active bindings và preserve forensic evidence. Không xóa workload trước khi xác định có cần giữ bằng chứng điều tra hay không.
+
+## 25. Lifecycle của workload identity
+
+Workload identity cần lifecycle tương tự service: propose, approve, issue, rotate, restrict, retire và revoke. Identity không được tồn tại vô thời hạn sau khi adapter/service bị xóa.
+
+### State model
+
+~~~mermaid
 stateDiagram-v2
-    [*] --> requested
-    requested --> validated
-    validated --> provisioned
-    provisioned --> active
-    active --> rotated: credential renewal
-    rotated --> active
-    active --> suspended: incident or policy change
-    suspended --> active: reviewed and restored
-    active --> retiring: service decommission
-    suspended --> retiring
-    retiring --> revoked
-    revoked --> [*]
-```
+    [*] --> Proposed
+    Proposed --> Attested: Workload registration verified
+    Attested --> Active: Trust and policy approved
+    Active --> Rotating: Key/certificate renewal
+    Rotating --> Active: New credential verified
+    Active --> Restricted: Risk, drift or compromise
+    Restricted --> Active: Remediation and re-attestation
+    Active --> Retiring: Workload deprecated
+    Retiring --> Revoked: Sessions and bindings drained
+    Revoked --> [*]
+~~~
 
-Một vòng đời tham khảo:
+### Metadata cần quản lý
 
-1. **Request:** service template hoặc owner khai báo nhu cầu truy cập resource.
-2. **Validate:** IDP xác minh owner, environment, resource và policy.
-3. **Provision:** tạo identity, trust binding và role/scope cần thiết.
-4. **Issue:** workload chứng minh identity và nhận token/certificate ngắn hạn.
-5. **Renew:** credential được làm mới trước khi hết hạn.
-6. **Review:** quyền được rà soát khi dependency, owner hoặc workload thay đổi.
-7. **Suspend:** identity bị tạm dừng khi có incident hoặc nghi ngờ compromise.
-8. **Revoke:** thu hồi binding và credential khi service retire hoặc quyền không còn hợp lệ.
+- Identity owner/team và service/capability mapping.
+- Trust domain, issuer, subject pattern và audience.
+- Workload attestation selectors và approved image/workflow versions.
+- Allowed environments, tenants, provider roles và actions.
+- Credential TTL, renewal policy và key rotation owner.
+- Last-used timestamp, issue history và policy version.
+- Exception, expiry, incident contact và decommission plan.
 
-Khi xóa service, cần kiểm tra workload identity, role assignment, secret reference, certificate và token trust còn liên quan. Xóa repository hoặc deployment không tự động bảo đảm mọi quyền đã được thu hồi.
+### Retire an toàn
 
-## 16. Tích hợp workload identity vào golden path
+Dừng nhận operation mới, drain active jobs, transfer service ownership, revoke downstream bindings, stop credential renewal, chờ/revoke active sessions theo provider, verify access absent và remove trust registration. Giữ audit history theo retention policy.
+## 26. Lộ trình triển khai workload identity
 
-Project template có thể tạo metadata và cấu hình identity ban đầu để developer không cần tự tìm cách cấp credential.
+### Giai đoạn A — Inventory và phân loại
 
-Một golden path có thể:
+- Liệt kê service runtimes, controllers, adapters, CI jobs, GitOps agents và recovery workers.
+- Inventory static keys, Kubernetes Secret tokens, PAT, cloud access keys và certificates.
+- Map workload tới owner, capability, tenant/environment và backend.
+- Xác định provider federation support, STS TTL/revocation và trust semantics.
+- Chọn pilot workload có rủi ro và dependency rõ.
 
-- Tạo service identity riêng theo service và environment.
-- Tạo ServiceAccount hoặc workload binding tương ứng.
-- Khai báo dependency trong service catalog.
-- Tạo role/scope tối thiểu theo resource đã chọn.
-- Cấu hình SDK hoặc credential provider để tự lấy và refresh token.
-- Cung cấp secret reference cho hệ thống chưa hỗ trợ federation.
-- Tạo audit labels và liên kết tới owner/runbook.
-- Kiểm tra policy trong CI và khi deploy.
-- Thu hồi identity khi service hoặc dependency bị retire.
+**Đầu ra:** Workload identity inventory và migration priority.
 
-Template không nên sinh sẵn credential thật. Nó sinh cấu hình tham chiếu, identity name và workflow để nền tảng cấp credential sau khi xác minh quyền.
+### Giai đoạn B — Trust và federation
 
-## 17. Ví dụ xuyên suốt: API truy cập database production
+- Chọn issuer/trust domain và định nghĩa subject/audience conventions.
+- Thiết lập OIDC federation hoặc SPIFFE/SPIRE theo môi trường.
+- Tách trust policy khỏi permission policy.
+- Ràng cluster, namespace, service account, repo/ref và environment.
+- Tạo broker/execution profiles server-side.
+- Viết negative tests cho subject wildcard, audience confusion và cross-tenant.
 
-Nhóm Commerce triển khai `order-status-api` trên Kubernetes production. Ứng dụng cần đọc database `orders-production` và ghi telemetry.
+**Đầu ra:** Workload có thể lấy credential ngắn hạn theo trust đã xác minh.
 
-**Bước 1 — Khai báo nhu cầu:** template đăng ký service owner, namespace, environment và dependency database trong catalog. Developer không nhập password vào template.
+### Giai đoạn C — Cutover từng capability
 
-**Bước 2 — Tạo identity:** IDP tạo ServiceAccount riêng cho workload và trust binding giữa issuer OIDC của cluster với role được giới hạn cho `orders-production`.
+- Chuyển một adapter/runtime từ static key sang federation.
+- Cấp role hẹp và operation-bound credential.
+- Chạy song song có kiểm soát trong sandbox/staging, đối chiếu provider audit.
+- Test renewal, expiry, broker outage và revoke.
+- Chuyển production sau khi rollback/recovery đã được diễn tập.
+- Revoke static credential cũ sau khi xác nhận không còn consumer.
 
-**Bước 3 — Chứng minh workload:** pod nhận projected identity assertion với audience dành cho cloud token broker. Assertion có subject tương ứng namespace và ServiceAccount đã đăng ký.
+**Đầu ra:** Capability được vận hành bằng workload identity.
 
-**Bước 4 — Exchange:** credential provider gửi assertion tới STS. STS xác minh issuer, signature, subject, audience, expiry và trust policy, sau đó cấp temporary credential có quyền cần thiết.
+### Giai đoạn D — Governance và mở rộng
 
-**Bước 5 — Truy cập:** ứng dụng dùng credential để xác thực với database hoặc secret service. Resource server kiểm tra quyền và audit truy cập.
+- Mở rộng theo adapter, cluster, tenant và environment.
+- Thêm reconciliation identity registration và stale trust.
+- Đo credential TTL, issuance latency, denied attempts và static key inventory.
+- Review trust/permission policy và workload owners định kỳ.
+- Diễn tập compromise, signing-key rotation và IdP outage.
+- Cập nhật golden paths/template để workload mới mặc định dùng federation.
 
-**Bước 6 — Gia hạn:** trước khi credential hết hạn, provider lấy assertion mới và exchange lại. Connection pool tạo kết nối mới bằng credential hiện hành; kết nối cũ được đóng theo quy trình phù hợp.
+**Đầu ra:** Workload identity trở thành baseline trong IDP.
 
-**Bước 7 — Thu hồi:** khi service retire hoặc có incident, IDP disable trust binding, thu hồi role assignment và kiểm tra access log. Các token đã phát hành được xử lý theo khả năng revocation và TTL của hệ thống.
+## 27. Developer experience: credential không cần trở thành việc thủ công
 
-| Thành phần | Identity/quyền |
+Developer không nên phải tạo cloud key, lưu token trong repo hoặc xin người khác chia sẻ secret để service chạy.
+
+### Trải nghiệm mong muốn
+
+- Template tự cấu hình workload identity phù hợp environment.
+- Catalog hiển thị owner, trust source và capability access profile.
+- Developer chọn high-level access binding, không chọn role ARN hoặc secret path tùy ý.
+- Portal giải thích vì sao federation/credential issuance bị từ chối.
+- Local development có flow riêng (SSO/dev proxy/local identity) và không tái sử dụng production credential.
+- Rotation/renewal tự động, có cảnh báo trước khi trust registration hết hạn.
+- Service owner có thể xem identity nào đang được workload sử dụng và quyền tương ứng.
+
+### Local development
+
+Developer workstation không có cùng attestation như production cluster. Có thể dùng user SSO, device trust và short-lived delegated token qua dev proxy hoặc CLI login. Không cấp cho laptop identity production runtime hoặc static key dùng chung. Local identity cần audience/scope riêng, audit theo human actor và expiry ngắn.
+
+### Reason code gợi ý
+
+| Mã | Giải thích |
 |---|---|
-| Developer | Human SSO; được gửi yêu cầu trong project được phép |
-| CI build job | Identity riêng; đọc source và publish artifact |
-| CI deploy job | Identity riêng; deploy vào production sau approval |
-| `order-status-api` pod | Workload identity riêng; đọc database được chỉ định |
-| Observability exporter | Identity riêng hoặc scope riêng để gửi telemetry |
-| Platform operator | Quyền quản trị có kiểm soát và audit; không dùng làm runtime identity |
+| WORKLOAD_NOT_REGISTERED | Workload chưa có identity registration |
+| TRUST_ISSUER_REJECTED | Issuer không thuộc trust domain được phép |
+| SUBJECT_NOT_ALLOWED | Workload subject không khớp policy |
+| AUDIENCE_MISMATCH | Token dành cho resource khác |
+| ATTESTATION_FAILED | Workload không đạt điều kiện runtime/CI |
+| OPERATION_NOT_ELIGIBLE | Operation chưa được phép thực thi |
+| CREDENTIAL_PROFILE_UNAVAILABLE | Chưa có execution profile cho capability/environment |
+| CREDENTIAL_EXPIRED | Credential đã hết hạn; workload cần lấy credential mới |
+| IDENTITY_REVOKED | Workload identity đã bị vô hiệu hóa |
+| BROKER_UNAVAILABLE | Broker tạm thời không thể cấp credential |
 
-Ví dụ này tách danh tính người dùng, pipeline và ứng dụng, đồng thời giới hạn credential theo mục đích và môi trường.
+## 28. Đo chất lượng workload identity
 
-## 18. Vận hành, khả năng phục hồi và xử lý sự cố
+| Chỉ số | Ý nghĩa | Hướng xử lý |
+|---|---|---|
+| **Federation adoption** | Tỷ lệ workload dùng federation thay static keys | Mở rộng golden paths |
+| **Static credential inventory** | Số key dài hạn còn hoạt động | Ưu tiên migration |
+| **Credential lifetime p50/p95** | Thời gian credential có hiệu lực | Giảm TTL dư thừa |
+| **Issuance latency p95** | Độ trễ broker/STS | Tối ưu federation path |
+| **Renewal failure rate** | Tỷ lệ workload không refresh được | Cải thiện retry/agent |
+| **Expired credential incidents** | Outage do TTL/clock skew | Sửa lifecycle và time sync |
+| **Trust policy width** | Số subject/repo/namespace được phép assume | Thu hẹp wildcard |
+| **Cross-tenant deny count** | Request sai tenant bị chặn | Kiểm tra mapping/attack |
+| **Credential exposure findings** | Token/key trong log/image/repo | Redaction/secret scanning |
+| **Revocation propagation latency** | Từ disable tới ngăn issuance/session | Tối ưu broker/provider revoke |
+| **Stale identity registrations** | Workload đã retire nhưng trust còn | Reconcile/decommission |
+| **Provider calls without operation ref** | API call không nối được operation | Sửa audit correlation |
+| **Overprivileged workload roles** | Effective permissions vượt capability | Role redesign |
+| **Developer setup time** | Thời gian để workload gọi dependency | Cải thiện template/docs |
 
-Workload identity phụ thuộc vào issuer, token broker, secret manager, certificate authority và resource server. Nếu một thành phần không sẵn sàng, ứng dụng có thể không lấy được credential mới.
+Không tối ưu federation adoption bằng cách tạo trust policy quá rộng. Một workload chỉ được tính là migrated khi static credential đã bị revoke và effective permission/trust đã được kiểm chứng.
 
-Đội nền tảng cần xác định:
+## 29. Tình huống thực hành: database provisioner lấy cloud credential ngắn hạn
 
-- Availability và latency mục tiêu cho issuer/broker.
-- Credential cache có thể dùng tiếp bao lâu khi issuer tạm thời lỗi.
-- Hành vi khi token hết hạn nhưng không thể refresh.
-- Cách xử lý certificate renewal và trust bundle rotation.
-- Cách rollout signing key mới và thời gian overlap giữa key cũ/mới.
-- Quy trình thu hồi identity khi có compromise.
-- Cách khôi phục broker/issuer mà không cấp quyền rộng tạm thời.
-- Cách thông báo service owner khi trust configuration thay đổi.
+Một IDP chạy trên Kubernetes có adapter `db-provisioner`. Adapter cần tạo managed database trong billing staging, bật encryption/backup và gắn private endpoint. Trước đây adapter dùng access key dài hạn trong Kubernetes Secret.
 
-Không nên cache credential quá lâu để che giấu sự cố issuer; điều đó làm giảm hiệu quả của TTL ngắn. Ngược lại, không nên yêu cầu đổi token cho mọi request nếu credential hiện tại còn hợp lệ. Cache có giới hạn và refresh trước expiry thường cân bằng tốt hơn.
+### Thiết kế đề xuất
 
-## 19. Audit và quan sát việc sử dụng identity
+1. Tạo Kubernetes ServiceAccount riêng cho db-provisioner trong namespace platform.
+2. Cấu hình projected service account token với audience credential broker và expiration ngắn.
+3. Broker trust đúng cluster issuer, namespace, service account subject và token audience.
+4. Worker claim operation từ trusted store; target account/project và resource được resolve server-side.
+5. Policy kiểm tra requester, capability, approval, plan digest, tenant và operation state.
+6. Broker map capability/environment sang execution profile staging; không nhận role từ request.
+7. STS cấp credential ngắn hạn chỉ cho actions cần để create/configure database theo provider support.
+8. Adapter gọi provider và ghi operation/session correlation.
+9. Observer verify encryption, backup, private endpoint và Ready conditions.
+10. Runtime invoice-api nhận workload identity riêng và access binding tới database/schema; không dùng provisioner role.
+11. Khi job hoàn tất, credential hết hạn; worker không lưu provider key.
+12. Khi adapter bị compromise, disable trust/renewal, quarantine workload, revoke session nếu hỗ trợ và rotate legacy key.
 
-Audit cần giúp trả lời workload nào đã lấy credential, từ issuer nào, cho audience nào, được cấp quyền gì và đã truy cập tài nguyên nào.
+### Câu hỏi
 
-Các sự kiện cần theo dõi:
+1. Token projected chứng minh điều gì và không chứng minh điều gì?
+2. Vì sao audience phải là credential broker?
+3. Trust policy cần ràng namespace/service account/cluster nào?
+4. Permission policy của staging role nên giới hạn actions/resources ra sao?
+5. Điều gì ngăn adapter chọn production account hoặc role?
+6. Nếu token bị đánh cắp trước khi hết hạn, còn những lớp bảo vệ nào?
+7. Nếu STS session không revoke tức thì được, residual risk được quản lý thế nào?
+8. Vì sao runtime invoice-api cần identity khác provisioner?
+9. Khi operation bị cancel sau credential issuance, broker/worker xử lý ra sao?
+10. Audit cần nối human requester, workload subject, operation và provider session thế nào?
 
-- Identity được tạo, cập nhật, suspend hoặc revoke.
-- Token/certificate được cấp hoặc exchange.
-- Exchange bị từ chối do issuer, subject, audience hoặc expiry không hợp lệ.
-- Role/scope được thêm, thay đổi hoặc thu hồi.
-- Secret được đọc, rotate hoặc truy cập ngoài dự kiến.
-- Workload sử dụng identity từ môi trường hoặc node không mong đợi.
-- Credential refresh thất bại, token hết hạn hoặc certificate sắp hết hạn.
+### Hướng phân tích
 
-Các chỉ số vận hành hữu ích:
+Projected token xác thực Kubernetes workload subject theo issuer và audience; nó không tự cấp cloud permission. Broker kiểm tra token, operation và grant, rồi chọn role mapping từ server-side registry. Trust policy giới hạn workload nào được assume; permission policy giới hạn API actions/resource. TTL ngắn giảm cửa sổ lạm dụng nhưng không thay revocation, isolation hoặc least privilege. Runtime app có identity/data binding riêng. Audit lưu subject/actor, operation ID, role session reference, target và observed outcome, không lưu raw token.
 
-| Nhóm | Chỉ số |
-|---|---|
-| Issuance | Số token/certificate được cấp, issuance latency và lỗi cấp phát |
-| Exchange | Success/deny rate theo reason code, token exchange latency |
-| Renewal | Tỷ lệ refresh thành công, credential hết hạn khi workload còn hoạt động |
-| Security | Identity có quyền dư thừa, trust binding rộng, credential bị lộ hoặc revoke |
-| Lifecycle | Identity orphan, binding tồn tại sau khi service retire, thời gian thu hồi |
-| Availability | Issuer/broker uptime, key rotation failure, dependency outage |
+## 30. Checklist nghiệm thu: workload identity và credential ngắn hạn
 
-Không ghi raw token, private key hoặc secret vào log. Có thể ghi token identifier, subject, audience, issuer, scope và correlation ID ở mức cần thiết để điều tra, theo chính sách dữ liệu.
+- [ ] Mỗi workload có stable identity, owner/team, trust domain và capability mapping.
+- [ ] Human, platform service, adapter, runtime, CI, GitOps và recovery principals được phân biệt.
+- [ ] Authentication, authorization, credential và attestation được tách rõ.
+- [ ] Federation issuer/trust anchor được cấu hình server-side và xác minh chữ ký.
+- [ ] OIDC issuer, subject, audience, expiry và relevant claims được validate.
+- [ ] Subject patterns không wildcard quá rộng; CI trust kiểm tra repo/ref/environment/event.
+- [ ] Kubernetes dùng projected short-lived ServiceAccount tokens khi phù hợp; tránh legacy long-lived token Secrets.
+- [ ] ServiceAccount, Kubernetes RBAC và cloud IAM được review như các lớp riêng.
+- [ ] STS trust policy tách khỏi permission policy và session scope.
+- [ ] SPIFFE/SPIRE hoặc mTLS dùng trust bundle, SVID lifecycle và authorization rõ ràng.
+- [ ] Credential broker xác thực workload, operation, grant, tenant, target, plan và policy.
+- [ ] Execution profile được resolve server-side; caller không chọn arbitrary role/account.
+- [ ] Credential có audience, action/resource scope, TTL và operation/session correlation phù hợp.
+- [ ] Renewal revalidate workload, operation, grant và policy.
+- [ ] Credential được cấp sát thời điểm execute; queue không chứa bearer token.
+- [ ] Credential không nằm trong source, image, logs, command-line hoặc artifact.
+- [ ] Runtime identity không kế thừa provisioning role; provisioner không mặc nhiên đọc application data.
+- [ ] Secretless/dynamic credentials được ưu tiên; legacy secrets có owner, scope, rotation và deadline.
+- [ ] Rotation có overlap, reload, verify và retire old key/certificate.
+- [ ] Revocation ngăn issuance/renewal mới và xử lý active sessions theo provider support.
+- [ ] Token/session không revoke tức thì có residual TTL, owner và mitigation.
+- [ ] Multi-tenant/environment mapping được kiểm tra ở broker và provider boundary.
+- [ ] Broker/IdP outage không fallback im lặng sang global admin.
+- [ ] Break-glass có incident, approval, scope, TTL và audit riêng.
+- [ ] Threat model bao gồm token theft, replay, audience confusion, issuer compromise và node compromise.
+- [ ] Tests bao gồm invalid issuer/signature/audience/subject, expired token, wrong tenant và role widening.
+- [ ] Tests xác minh không có provider side effect khi identity/grant invalid.
+- [ ] Audit nối workload, issuer, operation, human requester, credential profile, provider session và outcome.
+- [ ] Metrics theo dõi federation adoption, static keys, TTL, issuance/renewal, stale trust và revocation latency.
+- [ ] Có runbook compromise, signing-key rotation, broker outage và workload decommission.
+- [ ] Template/golden path mặc định tạo workload identity phù hợp và tài liệu local development.
 
-## 20. Lộ trình chuyển từ secret dài hạn sang workload identity
+### Kết luận
 
-Không phải hệ thống nào cũng có thể chuyển đổi cùng lúc. IDP nên hỗ trợ migration theo từng nhóm workload và resource server.
+**Quản lý danh tính workload và thông tin xác thực ngắn hạn khi phù hợp** giúp IDP cấp quyền cho service, adapter, runner và controller mà không phụ thuộc vào khóa quản trị dài hạn được sao chép giữa các môi trường. Workload identity xác minh thành phần đang gọi; federation đổi bằng chứng đó thành credential tạm thời; authorization policy quyết định action và resource thực tế được phép.
 
-1. **Inventory:** lập danh sách credential dài hạn, owner, consumer, resource, environment và quyền hiện tại.
-2. **Classify:** xác định hệ thống nào hỗ trợ OIDC federation, IAM authentication, mTLS hoặc token exchange.
-3. **Design identity:** đặt naming, trust boundary, audience, scope và lifecycle.
-4. **Pilot:** chuyển một workload ít rủi ro, kiểm tra issuance, renewal, audit và failure behavior.
-5. **Dual-run có giới hạn:** nếu cần, duy trì phương thức cũ trong cửa sổ migration ngắn và có kiểm soát; không để hai credential cùng quyền rộng tồn tại vô thời hạn.
-6. **Cut over:** chuyển consumer sang credential ngắn hạn và xác minh truy cập.
-7. **Revoke legacy:** thu hồi access key/password cũ sau khi xác nhận không còn consumer.
-8. **Expand:** đưa pattern đã kiểm chứng vào template và golden path.
-9. **Review:** theo dõi identity orphan, quyền dư thừa và các ngoại lệ còn lại.
+Một thiết kế vững chắc kết hợp **stable workload identity, trust domain hẹp, OIDC/SPIFFE attestation, audience và subject validation, credential broker, STS/session ngắn hạn, operation-bound scope, runtime/provisioner separation, rotation/revocation, effective-permission tests và audit correlation**. Khi credential được cấp sát thời điểm thực thi, giới hạn theo capability/tenant và tự hết hạn, nền tảng giảm rủi ro lộ khóa, thu hẹp blast radius và giúp developer sử dụng dịch vụ nội bộ qua golden paths an toàn, dễ vận hành.
 
-Ưu tiên chuyển trước các credential có quyền rộng, được chia sẻ giữa nhiều service hoặc tồn tại trong thời gian dài. Với hệ thống chưa hỗ trợ federation, dùng secret manager và rotation như bước kiểm soát trung gian, đồng thời ghi lại kế hoạch nâng cấp.
 
-## 21. Những sai lầm thường gặp
 
-- **Dùng human token cho ứng dụng:** vòng đời và quyền không phù hợp với workload. Hãy cấp identity riêng cho phần mềm.
-- **Dùng một ServiceAccount cho nhiều service:** khó xác định consumer và giới hạn quyền. Hãy tách identity theo workload và environment.
-- **Cho rằng token ngắn hạn tự động an toàn:** token vẫn có thể bị đánh cắp hoặc dùng sai audience. Hãy giới hạn scope, bảo vệ token và kiểm tra claim.
-- **Không kiểm tra audience:** token có thể bị dùng ở resource server khác. Hãy xác minh `aud` tại từng bên nhận.
-- **Tin mọi subject từ issuer:** một issuer có thể phát token cho nhiều workload không cùng mức tin cậy. Hãy giới hạn subject và trust condition.
-- **Cấp quyền quá rộng sau federation:** bỏ access key dài hạn nhưng vẫn giữ role admin. Hãy thiết kế least privilege.
-- **Không xử lý refresh:** credential hết hạn làm ứng dụng gián đoạn. Hãy làm mới trước expiry và kiểm tra connection pool.
-- **Không có phương án revocation:** workload bị xâm phạm vẫn có thể dùng token tới khi hết hạn. Hãy kết hợp disable binding, resource-side controls và TTL phù hợp.
-- **Đóng gói secret trong image:** image có thể được sao chép hoặc lưu lâu dài. Hãy cấp credential lúc runtime.
-- **Không thu hồi identity khi retire service:** role và binding mồ côi vẫn tồn tại. Hãy tích hợp cleanup vào lifecycle.
-- **Chuyển đổi đồng loạt không có pilot:** lỗi trust hoặc refresh có thể ảnh hưởng nhiều dịch vụ. Hãy chuyển từng nhóm và có rollback plan cho migration identity.
 
-## 22. Kết luận
 
-Workload identity giúp xác định phần mềm đang chạy và cấp quyền theo đúng service, môi trường và tài nguyên mà nó cần. Credential ngắn hạn, federation và token exchange giảm phụ thuộc vào access key dài hạn, nhưng chỉ an toàn khi issuer, subject, audience, expiry và scope được kiểm tra chặt chẽ.
-
-IDP nên tách human, pipeline và workload identity; cung cấp identity riêng theo service/environment; tích hợp với Kubernetes, cloud provider, secret manager và resource server; tự động renewal, rotation và revocation; đồng thời ghi audit xuyên suốt vòng đời. Khi hệ thống đích chưa hỗ trợ credential ngắn hạn, secret manager cùng rotation có kiểm soát là phương án chuyển tiếp phù hợp. Đưa các pattern này vào golden path giúp nhóm phát triển kết nối tài nguyên an toàn mà không phải tự quản lý khóa bí mật dài hạn cho từng ứng dụng.

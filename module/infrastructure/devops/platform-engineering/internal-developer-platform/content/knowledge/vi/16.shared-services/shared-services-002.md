@@ -1,571 +1,1507 @@
 # Định nghĩa gói dịch vụ với năng lực, mức hỗ trợ và giới hạn rõ ràng
 
-Một Internal Developer Platform (IDP) thường cung cấp nhiều dịch vụ dùng chung như database, message broker, object storage, secrets management, logging, monitoring, DNS, certificate và artifact registry. Nếu chỉ đưa tên dịch vụ cùng một nút “Tạo mới” lên service catalog, lập trình viên vẫn khó biết họ sẽ nhận được năng lực gì, mức độ hỗ trợ ra sao, giới hạn sử dụng ở đâu và ai chịu trách nhiệm khi có vấn đề.
+> **Chương:** Dịch vụ phụ trợ  
+> **Ngữ cảnh:** Internal Developer Platform (IDP) trong Platform Engineering.  
+> **Trọng tâm:** Thiết kế các gói dịch vụ tự phục vụ như một sản phẩm nội bộ có năng lực được cam kết, phạm vi áp dụng, mức hỗ trợ, giới hạn kỹ thuật và trách nhiệm vận hành minh bạch.  
+> **Ví dụ xuyên suốt:** Cơ sở dữ liệu, cache, hàng đợi và object storage được cấp qua service catalog, software template và self-service API.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP được thiết kế như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Vì vậy, mỗi dịch vụ phụ trợ cần được đóng gói thành một sản phẩm có contract rõ: mô tả năng lực, profile hoặc tier, mức hỗ trợ, giới hạn, yêu cầu bảo vệ, chi phí, quy trình onboarding và trách nhiệm vận hành. Gói dịch vụ (service package) giúp người dùng chọn đúng năng lực theo nhu cầu, đồng thời giúp đội nền tảng vận hành nhất quán và kiểm soát được rủi ro.
+## Mục tiêu học tập
 
-## 1. Gói dịch vụ là một hợp đồng sử dụng năng lực dùng chung
+Sau bài này, bạn có thể:
 
-Một shared service là năng lực kỹ thuật được cung cấp cho nhiều nhóm hoặc ứng dụng. Ví dụ, tổ chức có thể vận hành một nền tảng PostgreSQL dùng chung, một cụm message broker hoặc một dịch vụ secrets tập trung. Người dùng tiêu thụ dịch vụ qua API, portal, CLI, SDK hoặc một workflow được chuẩn hóa.
+1. Phân biệt **năng lực nền tảng (capability)**, **gói dịch vụ (service offering/package)**, **tier**, **service instance** và **công cụ/provider**.
+2. Viết một gói dịch vụ theo **Jobs to Be Done** và kết quả mà người dùng nhận được, không chỉ theo danh sách tham số hạ tầng.
+3. Mô tả năng lực được hỗ trợ ở **ngày đầu** và **vòng đời sau cấp phát**: tạo, kết nối, sửa đổi, mở rộng, theo dõi, khôi phục và thu hồi.
+4. Phân tầng mức hỗ trợ, phân biệt **được phép dùng**, **được nền tảng hỗ trợ**, **được bảo đảm theo SLO** và **đã được đưa vào roadmap**.
+5. Xác định ranh giới theo môi trường, vùng, workload, data classification, kích thước, quota, throughput, retention, tính sẵn sàng và vòng đời.
+6. Viết hợp đồng tự phục vụ gồm eligibility, input, default, guardrail, output, trạng thái READY, lỗi, idempotency, support route và chi phí.
+7. Thiết kế service catalog, template và API sao cho người dùng tự chọn đúng gói, hiểu đánh đổi và không hiểu nhầm mức cam kết.
+8. Phân chia trách nhiệm giữa nhóm ứng dụng, nhóm nền tảng, nhóm dữ liệu/SRE và provider.
+9. Đặt các tiêu chí phát hành, nâng cấp, thay đổi gói, ngừng hỗ trợ và các chỉ số đo giá trị thực.
+10. Thực hành định nghĩa gói PostgreSQL, cache, queue và object storage có mức dịch vụ phù hợp với nhu cầu dev/test và production.
 
-Gói dịch vụ mô tả chính xác điều người tiêu thụ nhận được và điều họ cần tuân thủ. Nó kết nối ba góc nhìn:
+## 1. Vì sao một tài nguyên chưa phải là một gói dịch vụ?
 
-- **Góc nhìn người dùng:** dịch vụ giải quyết công việc gì, chọn gói nào, bắt đầu ra sao và khi có sự cố thì liên hệ ai.
-- **Góc nhìn kỹ thuật:** API, cấu hình, giới hạn, cách ly, bảo mật, khả năng mở rộng và phụ thuộc.
-- **Góc nhìn vận hành:** owner, SLO, giờ hỗ trợ, lịch bảo trì, quy trình sự cố, backup, phục hồi và chi phí.
+Một lập trình viên cần database cho ứng dụng có thể tạo instance trên cloud. Nhưng sau khi nút **Create** báo thành công, những câu hỏi quan trọng vẫn còn:
 
-Một gói dịch vụ tốt trả lời được những câu hỏi sau trước khi người dùng đăng ký:
+- Ứng dụng có kết nối được không, bằng danh tính nào và qua mạng nào?
+- Dữ liệu được lưu ở vùng nào, có được mã hóa, backup, restore không?
+- Tài nguyên có giới hạn kích thước, quota, connection và chi phí như thế nào?
+- Nếu database chậm, ai chịu trách nhiệm điều tra?
+- Có được nâng cấp engine, mở rộng storage hoặc rotate credentials không?
+- Khi không còn sử dụng, phải làm gì để không bỏ lại dữ liệu và hóa đơn?
+- Có được dùng cùng gói này cho production hoặc dữ liệu nhạy cảm không?
 
-1. Năng lực nào được cung cấp và trường hợp sử dụng nào phù hợp?
-2. Có những tier/profile nào và chúng khác nhau ở đâu?
-3. Mức hỗ trợ và mục tiêu chất lượng dịch vụ là gì?
-4. Quota, giới hạn kỹ thuật và giới hạn sử dụng nào áp dụng?
-5. Dữ liệu, quyền truy cập và trách nhiệm của consumer được quản lý thế nào?
-6. Chi phí được tính, phân bổ hoặc giới hạn ra sao?
-7. Làm thế nào để tạo, thay đổi, nâng cấp và ngừng sử dụng?
+Một Internal Developer Platform có giá trị khi biến các câu hỏi đó thành **lời hứa sản phẩm có phạm vi và cách vận hành cụ thể**.
 
-Gói dịch vụ là một contract có thể được máy đọc và con người hiểu. Nó không chỉ là tên tier trong giao diện hoặc một tài liệu giới thiệu.
+Nếu một trang catalog chỉ ghi “Redis — click to deploy”, đó là một chức năng cấp phát. Nếu trang ghi “Cache Dev Standard — tạo cache private theo quota cho dữ liệu có thể tái tạo, có identity, binding, metric, TTL và đường xóa; không cam kết lưu dữ liệu vĩnh viễn”, người dùng mới có thể đánh giá nó có phù hợp hay không.
 
-### 1.1. Phân biệt shared service, service instance và service package
+### 1.1. Định nghĩa gói dịch vụ
 
-| Khái niệm | Ý nghĩa | Ví dụ |
-|---|---|---|
-| Shared service | Năng lực nền tảng được vận hành dùng chung | Nền tảng PostgreSQL nội bộ |
-| Service package | Gói năng lực, giới hạn và cam kết được công bố | PostgreSQL Development, PostgreSQL Production HA |
-| Service instance | Một instance hoặc namespace được cấp cho consumer | Database `orders_dev` thuộc `orders-api` |
-| Subscription/entitlement | Quyền của team hoặc service được sử dụng một package | Team Order được phép dùng tier `standard` |
+Trong bài này, **gói dịch vụ (service package/offering)** là một đơn vị sản phẩm mà IDP công bố với:
 
-Một shared service có thể cung cấp nhiều package; mỗi package có thể tạo nhiều instance. Việc tách các khái niệm này giúp quản lý quota và quyền sử dụng ở cấp phù hợp.
+- **Năng lực và kết quả:** người dùng thực hiện được công việc gì.
+- **Đối tượng và phạm vi:** ai, workload nào, môi trường nào, vùng nào được dùng.
+- **Hợp đồng thao tác:** các hành động được hỗ trợ và tiêu chí thành công.
+- **Mức hỗ trợ:** chất lượng, kênh hỗ trợ, trách nhiệm và vòng đời.
+- **Giới hạn:** quota, kích thước, tính năng, chính sách dữ liệu, quyền, chi phí.
+- **Bằng chứng:** trạng thái tài nguyên, audit, quan sát, kiểm tra sẵn sàng và tài liệu.
 
-### 1.2. Định nghĩa theo kết quả, không theo tên sản phẩm nội bộ
+Một gói có thể dùng managed service hoặc operator sẵn có ở bên dưới. IDP không cần tự xây lại database, broker hoặc object store để cung cấp một gói có giá trị.
 
-Tên như “Kafka cluster A”, “Postgres RDS small” hoặc “Vault namespace 3” phản ánh implementation. Người dùng thường cần “hàng đợi bền vững cho xử lý đơn hàng” hoặc “database quan hệ cho môi trường development”. Catalog nên mô tả năng lực và outcome trước, sau đó công bố các đặc tính kỹ thuật cần thiết.
+### 1.2. Lời hứa cụ thể hơn tên công nghệ
 
-Implementation có thể thay đổi theo region, provider hoặc kiến trúc nền tảng. Contract của package cần giữ ổn định nếu hành vi mà consumer nhận được không thay đổi. Nếu semantics thay đổi, cần version hoặc migration path rõ ràng.
+| Mô tả chưa đủ | Mô tả theo gói sản phẩm |
+| --- | --- |
+| “Có PostgreSQL” | “PostgreSQL Dev Standard: database riêng theo team, quyền kết nối ứng dụng, dung lượng trong quota, môi trường dev/test” |
+| “Có Redis” | “Cache Dev: lưu dữ liệu có thể tái tạo, có TTL/preset và private binding; không dành làm nơi lưu giao dịch bền vững” |
+| “Có Kafka” | “Event Stream Standard: topic trong namespace được hỗ trợ, có publish/consume rights, retention và dashboard lag” |
+| “Có S3” | “Private Object Storage: bucket private, quyền workload, encryption, policy lifecycle và chi phí theo usage” |
 
-## 2. Các thành phần của một service package
+Tên công nghệ vẫn hữu ích cho người dùng chuyên sâu, nhưng **khả năng và giới hạn** mới quyết định gói có phục vụ đúng nhu cầu hay không.
 
-Một package có thể được mô tả theo các nhóm thông tin sau:
+## 2. Tách capability, offering, tier, instance và provider
 
-| Nhóm | Nội dung | Ví dụ |
-|---|---|---|
-| Identity | ID, tên, mô tả, domain, owner | `postgresql-standard` |
-| Capability | Chức năng và giao diện cung cấp | SQL database, backup, private endpoint |
-| Use case | Trường hợp phù hợp và không phù hợp | API service, reporting, workload cần giao dịch |
-| Tier/profile | Các mức lựa chọn | Development, Standard, Production HA |
-| Service level | SLO, availability window, maintenance | SLO availability theo tháng |
-| Support | Kênh, giờ hỗ trợ, escalation và owner | Platform Data team, on-call theo tier |
-| Limits | Quota, throughput, storage, connection, retention | Giới hạn dung lượng và kết nối |
-| Security | Identity, encryption, network, data classification | Private access, encryption at rest |
-| Operations | Monitoring, backup, restore, upgrade, incident | Dashboard, runbook, restore process |
-| Commercial/FinOps | Pricing unit, budget, cost allocation | Chi phí theo dung lượng và thời gian |
-| Lifecycle | Version, deprecation, retirement | Ngày kết thúc hỗ trợ và lựa chọn thay thế |
-| Onboarding | Cách yêu cầu, credentials/reference, tài liệu | Self-service API hoặc portal workflow |
+Năm khái niệm thường bị dùng như một khiến service catalog khó quản trị.
 
-Không phải mọi package đều có cùng bộ trường chi tiết. Tuy nhiên, những trường quan trọng cần có định nghĩa nhất quán để catalog có thể lọc, so sánh và áp dụng policy.
+| Khái niệm | Mức trừu tượng | Ví dụ | Ai quan tâm |
+| --- | --- | --- | --- |
+| **Capability** | Khả năng người dùng cần | Lưu dữ liệu quan hệ với transaction | Product/Platform |
+| **Offering / package** | Gói tiêu chuẩn để sử dụng capability | PostgreSQL Dev Standard | Developer |
+| **Tier / class** | Mức chất lượng, vận hành hoặc công suất | Dev, Production Standard, Production Critical | Developer, SRE, FinOps |
+| **Instance** | Tài nguyên đã cấp cho một đội/app | orders-db-dev-01 | Application owner, operations |
+| **Provider / implementation** | Hệ thống thực thi chuyên trách | Managed PostgreSQL hay operator có quản lý | Platform, DB team |
 
-## 3. Mô tả năng lực (capability) và phạm vi dịch vụ
+**Capability** có thể được hiện thực bằng nhiều offering. Một **offering** có thể có một hoặc nhiều size presets. Một **instance** được tạo từ offering và có owner, trạng thái, chi phí riêng. **Provider** có thể thay đổi theo thời gian nhưng kết quả ở cấp offering cần ổn định trong phạm vi cam kết.
 
-Capability mô tả điều dịch vụ có thể làm cho consumer. Cần nêu cả tính năng chính, giao diện, semantics và giới hạn để người dùng không suy diễn vượt quá cam kết.
+### 2.1. Một mô hình liên kết
 
-### 3.1. Mô tả capability theo hành vi
+~~~mermaid
+flowchart TD
+    A["Nhu cầu: lưu giao dịch đơn hàng"] --> B["Capability: relational data store"]
+    B --> C["Offering: PostgreSQL Dev Standard"]
+    B --> D["Offering: PostgreSQL Production HA"]
+    C --> E["Instance: orders-db-dev"]
+    D --> F["Instance: orders-db-prod"]
+    E --> G["Managed provider / IaC"]
+    F --> G
+    E --> H["Owner + catalog + billing"]
+    F --> H
+~~~
 
-Một mô tả capability nên trả lời:
+Sơ đồ trên là khái niệm; cùng một provider có thể đáp ứng hai offering nhưng chúng **không nhất thiết có cùng RPO, RTO, backup, on-call hoặc ngân sách**.
 
-- Consumer có thể thực hiện những thao tác nào?
-- Dữ liệu hoặc thông điệp được lưu và truy xuất theo semantics nào?
-- Dịch vụ có bảo đảm thứ tự, độ bền hoặc tính nhất quán nào?
-- Có hỗ trợ backup, restore, replication hoặc retention không?
-- Cách xác thực, phân quyền và kết nối được cung cấp ra sao?
-- Các giao diện và protocol nào được hỗ trợ?
-- Những trường hợp nào nằm ngoài phạm vi package?
+### 2.2. Vì sao không biến mọi size thành một gói mới?
 
-Ví dụ, package message broker có thể cung cấp topic/queue, consumer group, retention và dead-letter handling. Nhưng nếu package không bảo đảm thứ tự toàn cục hoặc không cung cấp exactly-once processing cho side effect của ứng dụng, điều đó cần được nói rõ.
+Nếu cung cấp small, medium, large với cùng hợp đồng hỗ trợ và chỉ khác quota, ba size có thể là **preset** trong cùng offering. Ngược lại, nếu production có cơ chế backup, HA, dữ liệu nhạy cảm và support contract khác dev, nên có **offering/tier khác** ngay cả khi cả hai dùng cùng engine.
 
-### 3.2. Phân biệt capability của nền tảng và trách nhiệm của consumer
+Quy tắc thực dụng:
 
-Nền tảng có thể cung cấp broker, lưu trữ message bền vững và dashboard vận hành. Consumer vẫn cần thiết kế xử lý message lặp, quản lý idempotency, schema evolution và xử lý lỗi nghiệp vụ. Tương tự, database service có thể cung cấp backup và endpoint; application team vẫn chịu trách nhiệm schema, query, migration và quyền ở cấp ứng dụng.
+- **Khác giá trị hoặc trách nhiệm vận hành đáng kể:** cân nhắc offering/tier riêng.
+- **Chỉ khác một thông số kỹ thuật hợp lệ:** dùng parameter/preset trong gói.
+- **Khác biệt yêu cầu phê duyệt/rủi ro:** mô tả đường hỗ trợ hoặc gói assisted.
+- **Không có năng lực hỗ trợ:** đừng quảng bá như một lựa chọn supported.
 
-Package nên có mục “platform responsibilities” và “consumer responsibilities” để tránh hiểu nhầm rằng đội nền tảng chịu trách nhiệm cho mọi lỗi phát sinh khi sử dụng dịch vụ.
+Mục tiêu là số lượng gói **đủ rõ để quyết định**, không ít đến mức đánh lừa hay nhiều đến mức catalog trở thành bảng cấu hình cloud nguyên bản.
 
-### 3.3. Nêu rõ non-goals và giới hạn phạm vi
+## 3. Xuất phát từ Jobs to Be Done và điều kiện hoàn tất
 
-Ví dụ một package object storage có thể hỗ trợ lưu object và lifecycle policy, nhưng không phải hệ thống filesystem POSIX. Một package cache có thể phục vụ dữ liệu có thể tái tạo, không nên được dùng làm nguồn dữ liệu bền vững duy nhất. Việc nêu rõ non-goals giúp người dùng chọn đúng dịch vụ và tránh kiến trúc sai mục đích.
+Gói nên được thiết kế từ công việc người dùng, không từ danh sách tính năng provider.
 
-## 4. Thiết kế tier và profile có ý nghĩa
+### 3.1. Bốn job mẫu
 
-Tier là các gói được phân biệt bởi năng lực, chất lượng, mức hỗ trợ hoặc giới hạn. Tên `Basic`, `Standard`, `Premium` chỉ hữu ích nếu mỗi tier có tiêu chí đo được.
+**Database:**
 
-### 4.1. Ví dụ ma trận tier
+> Khi phát triển dịch vụ đặt hàng trên dev/test, tôi cần nơi lưu dữ liệu quan hệ có thể kiểm thử migration và kết nối bằng identity ứng dụng, để deploy dịch vụ mà không phải nhờ DBA cấp thủ công.
 
-| Thuộc tính | Development | Standard | Production HA |
-|---|---|---|---|
-| Mục đích | Phát triển và thử nghiệm | Workload nội bộ hoặc production mức tiêu chuẩn | Workload quan trọng cần tính sẵn sàng cao |
-| Isolation | Có thể dùng shared capacity, namespace riêng | Logical isolation và quota rõ | Isolation hoặc dedicated capacity theo yêu cầu |
-| Availability target | Best effort hoặc mục tiêu thấp hơn được công bố | SLO tiêu chuẩn | SLO cao hơn theo contract |
-| Backup | Giới hạn hoặc theo lịch đơn giản | Backup định kỳ | Backup/replication và restore test theo policy |
-| Support | Giờ làm việc hoặc best effort | Kênh hỗ trợ chuẩn | Escalation và on-call theo cam kết |
-| Capacity | Quota nhỏ, có thể co giãn | Quota trung bình | Capacity được lập kế hoạch và kiểm soát |
-| Change window | Theo lịch nền tảng | Có thông báo trước | Quy trình thay đổi chặt hơn |
-| Chi phí | Thấp, phù hợp tài nguyên tạm | Theo mức sử dụng | Cao hơn do dự phòng và hỗ trợ |
+**Cache:**
 
-Đây là ma trận minh họa, không phải SLA mặc định. Tổ chức cần định nghĩa giá trị cụ thể, phạm vi đo và điều kiện áp dụng trước khi công bố.
+> Khi endpoint đọc dữ liệu thường dùng bị chậm, tôi cần cache private với dung lượng/TTL phù hợp, để giảm độ trễ nhưng vẫn có đường fallback khi cache không sẵn sàng.
 
-### 4.2. Không dùng tier để che giấu các lựa chọn độc lập
+**Queue:**
 
-Một package có thể có tier về mức hỗ trợ và profile về quy mô tài nguyên. Không nhất thiết mọi lựa chọn phải gộp vào một tên tier. Ví dụ, consumer có thể cần dung lượng lớn nhưng không cần on-call 24/7; hoặc cần hỗ trợ cao nhưng tải thấp.
+> Khi gửi email sau khi tạo đơn hàng, tôi cần work queue có retry, DLQ và quyền riêng cho producer/consumer, để không làm chậm giao dịch HTTP và có thể xử lý thông điệp lỗi.
 
-Tách các chiều độc lập giúp người dùng không phải mua hoặc tiêu thụ những năng lực không cần thiết. Tuy nhiên, số tổ hợp phải được giới hạn ở mức đội nền tảng có thể kiểm thử và vận hành.
+**Object storage:**
 
-### 4.3. Profile là cấu hình được hỗ trợ
+> Khi ứng dụng lưu tài liệu do người dùng tải lên, tôi cần bucket private có encryption, scoped access và lifecycle, để quản lý file mà không lưu blob trong database nghiệp vụ.
 
-Profile có thể đóng gói kích thước, replication, retention, network exposure, backup, quota và monitoring. Người dùng chọn profile thay vì tự nhập hàng chục tham số kỹ thuật.
+### 3.2. Outcome và giới hạn cần kiểm chứng
 
-Profile cần có version và changelog. Nếu thay đổi profile làm tăng chi phí, thay đổi semantics hoặc ảnh hưởng downtime, cần thông báo và có cách chuyển đổi được kiểm soát.
+| Job | Outcome người dùng | Phạm vi cần nêu rõ |
+| --- | --- | --- |
+| Database dev | Instance có kết nối hợp lệ, engine/version đúng, owner và chính sách dữ liệu áp dụng | Dev/test, quota, region, backup tier, loại dữ liệu |
+| Cache | Đọc/ghi theo hợp đồng đạt, có endpoint và metric | Dữ liệu có thể tái tạo, eviction, size, TTL, network |
+| Work queue | Producer publish và consumer nhận theo quyền, có quan sát retry/DLQ | Retention, payload, ordering, retry, throughput |
+| Object storage | Workload được phép upload/download object private theo policy | Region, class, retention, public access, egress |
 
-## 5. Định nghĩa service level và SLO
+Điều kiện hoàn tất nên mô tả **khả năng sử dụng thực**. API nhận request hoặc provider báo “instance created” chưa đủ nếu network, identity và binding chưa hoạt động.
 
-Service level mô tả chất lượng dịch vụ mà consumer có thể kỳ vọng. Cần phân biệt SLI (chỉ số đo), SLO (mục tiêu nội bộ hoặc mục tiêu công bố) và SLA (cam kết chính thức nếu tổ chức có áp dụng).
+### 3.3. Tìm nhu cầu ở đâu?
 
-### 5.1. Chọn SLI phù hợp với capability
+Kết hợp:
 
-Các dịch vụ khác nhau cần chỉ số khác nhau:
+- Ticket xin tài nguyên và thời gian phải chờ.
+- Phỏng vấn nhóm có workload tiêu chuẩn và nhóm ngoài scope.
+- Số instance đang dùng và profile chi phí.
+- Incident liên quan quyền, connection, quota, backup, DLQ hoặc object permissions.
+- Metadata trong service catalog: owner, environment, data class.
+- Telemetry từ workflow và provider.
+- Nhu cầu bảo mật, SRE, FinOps và nghĩa vụ dữ liệu.
 
-| Loại dịch vụ | SLI gợi ý |
-|---|---|
-| Database | Tỷ lệ kết nối thành công, query availability, latency, replication health |
-| Message broker | Publish/consume success, broker availability, message latency, consumer lag |
-| Object storage | Request success, read/write latency, durability signals theo provider |
-| Secrets manager | API availability, latency, successful secret retrieval, rotation completion |
-| Artifact registry | Pull/push success, latency, integrity verification, replication lag |
-| DNS/certificate | Resolution success, issuance/renewal success, propagation time |
-| Observability platform | Ingestion success, query availability, data freshness, retention compliance |
+Không ưu tiên một gói chỉ vì provider đã có API dễ gọi. Nếu nhu cầu hiếm, chi phí hỗ trợ cao hoặc dữ liệu yêu cầu kiểm soát đặc thù, một đường **assisted** có thể phù hợp hơn self-service rộng ngay từ đầu.
 
-Chỉ số cần phản ánh điều consumer thực sự cảm nhận. CPU hoặc memory của cluster là tín hiệu vận hành hữu ích nhưng không thay thế SLI ở cấp dịch vụ.
+## 4. Ba trụ cột của một gói: năng lực, hỗ trợ, giới hạn
 
-### 5.2. Viết SLO có phạm vi đo rõ
+Mỗi gói trả lời ba nhóm câu hỏi khác nhau.
 
-Một SLO cần chỉ rõ:
+| Trụ cột | Điều phải nói | Thiếu nó sẽ dẫn tới |
+| --- | --- | --- |
+| **Năng lực (Capability)** | Được tạo, kết nối, truy cập, scale, monitor, restore hoặc xóa gì? | Người dùng hiểu sai rằng có chức năng chưa thực hiện |
+| **Mức hỗ trợ (Service level)** | Có ai hỗ trợ, thời gian nào, chất lượng mục tiêu, owner, incident, maintenance? | Người dùng dựa vào tính năng preview như production |
+| **Giới hạn (Limits)** | Ai dùng, vùng/môi trường, quota, size, throughput, retention, policy, exclusions? | Yêu cầu ngoài scope, vượt quyền, rủi ro chi phí |
 
-- SLI được đo là gì và tính theo công thức nào.
-- Measurement window và cách tổng hợp.
-- Những request hoặc consumer nào nằm trong phạm vi.
-- Những loại lỗi hoặc bảo trì nào được loại trừ, nếu có.
-- Mục tiêu và ngưỡng cảnh báo.
-- Nguồn dữ liệu và dashboard có thể kiểm tra.
+### 4.1. Một gói tốt còn nói điều **không** cam kết
 
-Ví dụ minh họa: “Trong mỗi cửa sổ 30 ngày, ít nhất 99,9% request đọc/ghi hợp lệ từ endpoint của package Standard phải hoàn tất thành công theo định nghĩa SLI; request bị từ chối do quota hoặc lỗi xác thực của consumer được phân loại riêng.” Con số và cách loại trừ chỉ là ví dụ; cần được đội dịch vụ xác nhận trước khi công bố.
+Ví dụ:
 
-### 5.3. SLO không phải bảo đảm mọi workload đều có cùng kết quả
+> “Cache Dev Small hỗ trợ ứng dụng dev/test với dữ liệu có thể tái tạo. Nền tảng cung cấp instance private, binding, monitoring cơ bản và đường xóa. Gói **không cam kết giữ dữ liệu qua mọi sự cố**, không hỗ trợ truy cập internet công khai, không dành cho session quan trọng nếu ứng dụng chưa đánh giá failure semantics.”
 
-SLO của shared service thường đo ở ranh giới dịch vụ. Ứng dụng có thể có trải nghiệm thấp hơn do network, client configuration, connection pool, query, retry hoặc lỗi ở dependency khác. Package nên giải thích phạm vi trách nhiệm và cung cấp telemetry để consumer phân biệt lỗi nền tảng với lỗi ứng dụng.
+Một đoạn loại trừ như vậy không làm gói kém hấp dẫn; nó giúp người dùng tránh phụ thuộc sai và giảm sự cố.
 
-### 5.4. Quản lý error budget và thay đổi
+### 4.2. “Không có trên roadmap” khác “không được phép”
 
-Nếu tổ chức dùng error budget, package có thể công bố cách theo dõi mức tiêu thụ và quy tắc thay đổi khi SLO bị đe dọa. Ví dụ, khi error budget cạn, đội vận hành có thể hoãn thay đổi rủi ro cao để tập trung cải thiện độ tin cậy. Quy tắc này cần minh bạch để consumer hiểu tác động đến lịch nâng cấp hoặc phát hành.
+Một workload production cần PostgreSQL nhưng IDP mới hỗ trợ dev/test. Đây có thể là **ngoài phạm vi offering**, không đồng nghĩa tổ chức cấm dùng PostgreSQL production. Portal cần chỉ đường yêu cầu gói production, quy trình tài nguyên khác hoặc đánh giá assisted.
 
-## 6. Mức hỗ trợ, giờ phục vụ và escalation
+Ngược lại, yêu cầu lưu secret plaintext trong repository là **vi phạm guardrail** trong phạm vi chính sách; không thể xử lý đơn giản bằng một offering khác.
 
-Support level mô tả cách consumer nhận trợ giúp. Nó không nên chỉ là nhãn “Standard” hoặc “Premium”; cần ghi rõ phạm vi, thời gian phản hồi mục tiêu, giờ hỗ trợ, kênh và cách escalation.
+## 5. Mẫu hồ sơ sản phẩm cho một gói dịch vụ
 
-### 6.1. Nội dung của support contract
+Một **service offering card** nên đủ ngắn để người dùng ra quyết định, nhưng liên kết được tới hợp đồng và runbook chi tiết.
 
-| Thành phần | Câu hỏi cần trả lời |
-|---|---|
-| Support owner | Nhóm nào chịu trách nhiệm tiếp nhận và điều phối? |
-| Support channel | Portal, ticket queue, chat channel hay paging system nào được dùng? |
-| Support hours | Giờ làm việc, múi giờ và ngày nghỉ được tính thế nào? |
-| Response target | Thời gian phản hồi mục tiêu theo mức độ ưu tiên là bao lâu? |
-| Resolution target | Có mục tiêu khắc phục hay chỉ là nỗ lực hợp lý? |
-| Severity model | P1/P2/P3 hoặc mức độ ảnh hưởng được định nghĩa ra sao? |
-| Escalation | Khi nào chuyển cấp và ai là người nhận? |
-| Consumer duties | Consumer cần cung cấp request ID, logs, reproduction steps nào? |
-| Exclusions | Những vấn đề nào thuộc trách nhiệm của application team hoặc provider khác? |
+| Trường bắt buộc về sản phẩm | Ví dụ cho PostgreSQL Dev Standard |
+| --- | --- |
+| ID, tên và phiên bản | data-postgres-dev / v1 |
+| Mô tả giá trị | Database SQL có transaction cho ứng dụng dev/test |
+| Nhóm người dùng | Application teams đã onboarding |
+| Công việc phù hợp | Tạo môi trường thử, kiểm thử migration |
+| Công việc không phù hợp | Workload production critical |
+| Môi trường / vùng | Dev/test ở vùng đã công bố |
+| Engine/version | Danh sách version được quản lý và thời hạn hỗ trợ |
+| Size và capacity | Preset small/medium, storage/quota theo tier |
+| Dữ liệu | Dữ liệu thử hoặc phân loại được phép |
+| Khả năng ngày đầu | Create, bind, query smoke test, status, monitoring |
+| Day-2 | Scale theo giới hạn, rotate, backup/restore nếu tier hỗ trợ, delete |
+| Guardrails | Owner, IAM, private network, encryption, quota, audit |
+| READY | Provider available, binding hợp lệ, connectivity và policy checks đạt |
+| SLA/SLO | Nêu cụ thể nếu có; không tự suy từ provider |
+| Support | Đội chịu trách nhiệm, giờ, kênh và incident route |
+| Chi phí | Cơ chế phân bổ, những phần usage/backup/egress |
+| Vòng đời | Supported/preview/deprecated và đường nâng cấp |
 
-Response target và resolution target là hai khái niệm khác nhau. Đội dịch vụ có thể cam kết xác nhận tiếp nhận trong một khoảng thời gian, nhưng không thể cam kết khôi phục nếu lỗi phụ thuộc nhà cung cấp bên ngoài hoặc cần xử lý dữ liệu phức tạp.
+### 5.1. Nhóm trường nội bộ và nhóm trường cho người dùng
 
-### 6.2. Ví dụ support tier
+Một gói có hai mặt:
 
-| Mức hỗ trợ | Phạm vi minh họa | Kênh và thời gian |
-|---|---|---|
-| Community/Best effort | Tài liệu, FAQ và hỗ trợ theo khả năng | Portal hoặc kênh cộng đồng trong giờ làm việc |
-| Standard | Ticket được phân loại và xử lý theo mức độ ảnh hưởng | Business hours, response target theo severity |
-| Critical workload | Incident escalation và phối hợp on-call | Theo lịch trực và điều kiện severity đã công bố |
+- **Public contract (trong nội bộ):** người dùng cần để chọn và dùng: kết quả, scope, giới hạn, giá trị mặc định, trạng thái, cách hỗ trợ, trách nhiệm.
+- **Implementation contract:** provider adapter, IaC module version, network topology, monitoring implementation, cách rotation, reconciler, backup job.
 
-Không nên công bố hỗ trợ 24/7 nếu đội dịch vụ không có lịch trực, runbook, escalation và năng lực xử lý thực tế. Mức hỗ trợ phải phản ánh năng lực đã tổ chức, không chỉ mong muốn trên catalog.
+Không phơi toàn bộ chi tiết implementation ra form. Nhưng cũng không được giấu điều ảnh hưởng tới quyết định người dùng như giới hạn kết nối, retention, khả năng restore hoặc vùng dữ liệu.
 
-### 6.3. Phân định trách nhiệm khi có sự cố
+### 5.2. Không tự bịa cam kết “được quản lý hoàn toàn”
 
-Đội nền tảng xử lý lỗi trong control plane hoặc shared service theo phạm vi contract. Consumer chịu trách nhiệm cấu hình ứng dụng, quyền ở cấp nghiệp vụ, query, message handler và cách sử dụng tài nguyên. Một sự cố có thể cần hai nhóm phối hợp; package nên nêu cách chuyển tiếp và thông tin cần cung cấp để tránh ticket bị chuyển vòng.
+Từ “managed” có thể chỉ provider lo hạ tầng, không phải ứng dụng được miễn trách nhiệm. Với database:
 
-## 7. Công bố quota, limit và capacity
+- Provider có thể quản lý compute, patching nền tảng và lưu trữ.
+- Platform team quản lý IDP workflow, IAM, binding và policy.
+- Nhóm ứng dụng vẫn có thể chịu trách nhiệm schema, query, migration, phân loại dữ liệu.
+- Nhóm dữ liệu/SRE có thể điều hành restore, tuning hoặc incident theo thỏa thuận.
 
-Limit là một phần của contract. Nếu không công bố, người dùng có thể thiết kế workload vượt khả năng dịch vụ hoặc bất ngờ bị từ chối khi đạt ngưỡng.
+Vì thế, “managed database” không đủ mô tả trách nhiệm. Cần có **ma trận ownership** của offering.
 
-### 7.1. Phân biệt quota, limit và capacity
+## 6. Xây hệ gói tối thiểu nhưng đủ cho nhiều phân khúc
 
-- **Quota:** lượng tài nguyên hoặc mức sử dụng được cấp cho một consumer/team trong một phạm vi và thời gian.
-- **Limit:** giới hạn kỹ thuật hoặc chính sách mà request không được vượt.
-- **Capacity:** năng lực tổng thể của hệ thống và phần còn có thể phục vụ.
-- **Rate limit:** giới hạn tốc độ request hoặc thao tác trong một khoảng thời gian.
-- **Soft limit:** ngưỡng cảnh báo hoặc khuyến nghị; có thể yêu cầu owner xác nhận khi vượt.
-- **Hard limit:** ngưỡng hệ thống từ chối hoặc không cho phép vượt.
+Một catalog thông dụng có thể bắt đầu từ số ít gói:
 
-Một consumer có thể còn quota nhưng hệ thống đang thiếu capacity ở một region. Ngược lại, hệ thống còn capacity nhưng consumer đã hết quota. API và thông báo lỗi cần phân biệt hai trường hợp.
+| Nhóm | Gói ứng viên | Phân khúc | Điều kiện quan trọng |
+| --- | --- | --- | --- |
+| Database | PostgreSQL Dev Standard | Dev/test, dữ liệu thử | Giới hạn storage, backup policy, TTL |
+| Database | PostgreSQL Production Standard | Production thông thường | Backup/restore, SLO, owner on-call |
+| Cache | Cache Dev Shared | Dev/test, dữ liệu tái tạo | TTL, eviction, quota, không hứa durability |
+| Cache | Cache Production Standard | Prod với SLO phù hợp | Availability, monitoring, failover theo hợp đồng |
+| Queue | Work Queue Standard | Xử lý background | Retry, DLQ, retention, identity |
+| Stream | Event Stream Standard | Nhiều consumer/replay | Partition, ordering, schema, lag |
+| Object storage | Private Bucket Dev | File/ảnh thử nghiệm | Access policy, lifecycle, TTL |
+| Object storage | Private Bucket Production | Dữ liệu production đủ điều kiện | Data policy, version, retention, audit |
 
-### 7.2. Các loại giới hạn cần công bố
+Đây chỉ là **ví dụ cấu trúc danh mục**, không phải khuyến nghị phải cung cấp đủ tám gói ngay. Bắt đầu từ các JTBD phổ biến, mức nhu cầu và năng lực vận hành đã có.
 
-| Loại dịch vụ | Ví dụ limit |
-|---|---|
-| Database | Storage, connection count, database count, IOPS, query timeout, backup retention |
-| Message broker | Topic/queue count, partition, message size, throughput, retention, consumer group |
-| Object storage | Bucket count, object size, request rate, storage quota, lifecycle retention |
-| Secrets manager | Secret count, payload size, API rate, rotation interval, access policy count |
-| Artifact registry | Package/image size, retention, pull/push rate, storage quota |
-| Observability | Ingestion volume, cardinality, retention, query rate, dashboard count |
+### 6.1. Cách tránh bùng nổ số lượng gói
 
-Giá trị giới hạn cần được gắn với tier, region, thời điểm áp dụng và cách đo. Nếu limit thay đổi, cần thông báo trước và có hướng dẫn điều chỉnh workload.
+Nếu mỗi kết hợp engine × version × size × region × environment × support class thành một gói riêng, catalog sẽ rất lớn và khó bảo trì.
 
-### 7.3. Cách xử lý khi đạt giới hạn
+Nên phân tách:
 
-Package nên mô tả điều gì xảy ra khi chạm limit:
+- **Offering:** kết quả và cam kết vận hành khác biệt.
+- **Tier:** nhóm yêu cầu chất lượng/độ tin cậy/backup có ý nghĩa với người dùng.
+- **Preset:** tập size/TTL/throughput được phép trong một tier.
+- **Parameter:** giá trị cụ thể không làm thay đổi hợp đồng về chất lượng.
+- **Policy:** ranh giới bắt buộc, không phải một loại sản phẩm.
+- **Exception/assisted:** trường hợp cần phê duyệt không đủ điều kiện self-service tiêu chuẩn.
 
-- Request bị từ chối với mã lỗi và thông tin quota hiện tại.
-- Thao tác bị throttle hoặc xếp hàng.
-- Dữ liệu cũ bị xóa theo retention policy đã công bố.
-- Consumer được cảnh báo và có thể yêu cầu tăng quota.
-- Tài nguyên không được mở rộng tự động nếu vượt budget hoặc policy.
+Một người dùng ít kinh nghiệm cần hiểu “small dev phù hợp test, không có HA production”; người dùng chuyên sâu vẫn có thể mở thông tin chi tiết trước khi xác nhận.
 
-Không nên âm thầm xóa dữ liệu hoặc giảm chất lượng dịch vụ khi chạm limit mà không có contract. Với giới hạn có thể gây mất dữ liệu, cần nêu rõ hành vi và cơ chế cảnh báo.
+### 6.2. Nên dùng shared hay dedicated?
 
-### 7.4. Quy trình xin tăng quota
+Một gói shared có thể chia sẻ cluster, broker, cache hoặc account giữa nhiều nhóm. Một gói dedicated có thể tạo tài nguyên tách riêng theo tenant.
 
-Một yêu cầu tăng quota nên có lý do, thời hạn, mức sử dụng hiện tại, dự báo và owner. Hệ thống có thể tự động duyệt các mức tăng nằm trong policy; các yêu cầu ảnh hưởng capacity hoặc chi phí lớn cần review. Việc tăng quota không đồng nghĩa đội dịch vụ có thể cấp ngay capacity; cần phân biệt entitlement của consumer và capacity thực tế.
+| Yếu tố | Shared | Dedicated |
+| --- | --- | --- |
+| Hiệu quả sử dụng | Thường tận dụng tài nguyên tốt | Có thể cần capacity riêng |
+| Cách ly | Cần tenant isolation và quota chặt | Cách ly rõ hơn ở một số lớp |
+| Blast radius | Sự cố chung có thể ảnh hưởng nhiều tenant | Có thể giới hạn theo instance |
+| Chi phí cố định | Phân bổ rộng | Thường cao hơn |
+| Quyền và dữ liệu | Phải kiểm tra chi tiết | Vẫn cần IAM và policy |
+| Hỗ trợ/thay đổi | Lịch bảo trì chung | Có thể riêng tùy hợp đồng |
 
-## 8. Bảo mật, cách ly và quản lý dữ liệu
+Không khẳng định shared luôn rẻ hoặc dedicated luôn an toàn; cấu trúc cost và isolation phụ thuộc provider, cấu hình và workload. Cần kiểm thử tenant isolation khi hỗ trợ nhiều đội.
 
-Shared service dùng chung hạ tầng nhưng không có nghĩa consumer được truy cập dữ liệu của nhau. Package cần mô tả cách xác thực, phân quyền, isolation, mã hóa và xử lý dữ liệu.
+## 7. Phân tầng mức hỗ trợ đúng ngữ nghĩa
 
-### 8.1. Identity và authorization
+Hai trục cần tách:
 
-- Consumer được định danh bằng workload identity hoặc principal được tổ chức hỗ trợ.
-- Quyền được cấp ở phạm vi nhỏ nhất cần thiết, ví dụ database/schema, topic, bucket hoặc secret path.
-- Quyền người dùng và quyền workload được phân biệt.
-- Credential được cấp và luân chuyển qua cơ chế chuyên dụng.
-- Quyền mặc định không nên bao gồm admin hoặc truy cập chéo consumer.
+1. **Lifecycle/availability của sản phẩm:** experimental, preview, supported, deprecated, retired.
+2. **Service tier/quality:** dev, standard production, critical production, hoặc một phân loại phù hợp.
 
-### 8.2. Isolation model
+Một gói có thể ở **preview** dù nó sử dụng provider mạnh. Một gói được **supported** trong dev không tự động có chất lượng production.
 
-Package nên nói rõ cách ly ở lớp nào:
+### 7.1. Trạng thái vòng đời sản phẩm
 
-| Mô hình | Đặc điểm | Cân nhắc |
-|---|---|---|
-| Shared instance, logical isolation | Nhiều consumer dùng chung cluster/service nhưng có namespace, database hoặc policy riêng | Chi phí thấp hơn; cần kiểm soát noisy neighbor và quyền |
-| Dedicated tenant/resource | Consumer có instance hoặc capacity riêng | Cách ly mạnh hơn; chi phí và vận hành cao hơn |
-| Hybrid | Control plane dùng chung, data plane hoặc capacity tách theo tier | Linh hoạt nhưng cần contract và topology rõ |
+| Trạng thái | Lời hứa cho người dùng | Điều cần ghi |
+| --- | --- | --- |
+| **Discovery** | Chưa có chức năng sử dụng | Nhóm đang học nhu cầu, chưa cam kết |
+| **Experimental** | Có thể thử giới hạn, chưa đảm bảo API ổn định | Đối tượng, dữ liệu, cách xóa |
+| **Preview/Beta** | Có người dùng pilot, có thể thay đổi | Phạm vi, rủi ro, kênh phản hồi |
+| **Supported** | Có contract, runbook, owner, hỗ trợ và vận hành theo phạm vi | SLI/SLO hoặc support targets nếu công bố |
+| **Deprecated** | Có thời hạn chuyển đổi, không khuyến khích tạo mới | Ngày/mốc, migration, trách nhiệm |
+| **Retired** | Không nhận tạo mới và đã ngừng hỗ trợ theo kế hoạch | Xử lý consumer/resource còn sót |
 
-Không nên chỉ dùng từ “isolated” mà không nói rõ isolation ở network, compute, storage, identity hay data layer.
+Trạng thái **supported** phải được xác nhận bằng khả năng vận hành, không chỉ bằng một demo tạo instance thành công.
 
-### 8.3. Data classification và retention
+### 7.2. Phân tầng chất lượng như một lời hứa
 
-Package cần chỉ rõ loại dữ liệu được phép lưu, vùng dữ liệu, encryption at rest/in transit, retention, backup và quy trình xóa. Nếu package không phù hợp dữ liệu nhạy cảm, phải ghi rõ để người dùng không chọn nhầm.
+| Chiều | Dev/Experiment | Production Standard | Production Critical |
+| --- | --- | --- | --- |
+| Mục đích | Phát triển và test | Workload production phù hợp scope | Workload có yêu cầu nghiêm ngặt, nếu tổ chức đủ năng lực |
+| Availability | Không mặc định có HA | Mục tiêu đo và kiến trúc phù hợp | Kiểm thử failover và bảo vệ cao hơn theo hợp đồng |
+| Backup | Theo data tier, có thể giới hạn | Backup/restore và retention rõ | RPO/RTO/DR theo kết quả diễn tập |
+| Support | Thường trong giờ làm việc | Theo severity/incident contract | Mức escalation/on-call cao hơn nếu cam kết |
+| Data | Dữ liệu giả/được phép | Dữ liệu production đã phân loại | Phân loại và governance bổ sung |
+| Change | Có thể nhanh hơn, giới hạn rủi ro | Maintenance và version notice | Kiểm soát thay đổi chặt theo rủi ro |
+| Cost | Preset nhỏ, TTL phù hợp | Theo workload và SLO | Chi phí bảo vệ cao hơn có thể đáng kể |
 
-### 8.4. Backup và restore là năng lực có điều kiện
+Không gán SLO kiểu “99,99%” cho gói critical chỉ vì tên nghe nghiêm trọng. Phải có kiến trúc, nguồn lực, kiểm thử và đo lường thực tế trước khi công bố mức cụ thể.
 
-Backup có thể khác theo tier: tần suất, retention, point-in-time recovery, vùng lưu trữ và thời gian khôi phục. Cần công bố RPO/RTO nếu đã được kiểm thử và cam kết trong phạm vi cụ thể. Backup thành công không tự động chứng minh restore có thể thực hiện; nên có kiểm thử phục hồi định kỳ và công bố phạm vi kiểm tra.
+### 7.3. Standard, assisted và out-of-scope
 
-## 9. Định nghĩa trách nhiệm và ownership
+Bên cạnh chất lượng, có ba đường cung cấp:
 
-Một package cần owner rõ ràng ở cả cấp dịch vụ và cấp consumer.
+- **Standard self-service:** đủ điều kiện và trong quota, thực hiện tự động qua API/template.
+- **Assisted:** có thể thực hiện nhưng cần đánh giá data, capacity, quyền hoặc phương án vận hành riêng.
+- **Out of scope:** nền tảng chưa hỗ trợ; đưa ra lựa chọn thay thế và đường đề xuất.
 
-| Vai trò | Trách nhiệm chính |
-|---|---|
-| Service owner | Chịu trách nhiệm roadmap, contract, chất lượng và vòng đời package |
-| Platform operations | Vận hành hạ tầng, capacity, monitoring, backup và incident response |
-| Security owner | Xác định và kiểm tra yêu cầu bảo vệ, quyền và xử lý rủi ro |
-| Product/consumer owner | Xác định nhu cầu, mức sử dụng và tác động nghiệp vụ |
-| Consumer engineering team | Cấu hình ứng dụng, quản lý dữ liệu và sử dụng dịch vụ theo contract |
-| FinOps/Cost owner | Định nghĩa cost allocation, budget và theo dõi chi phí |
+Ví dụ khách hàng yêu cầu database production phục hồi liên vùng trong khi gói hiện có chỉ hỗ trợ một vùng. Đây có thể là assisted/new offering, không nên âm thầm dùng standard tier rồi hứa RTO không thể đạt.
 
-Trong đội nhỏ, một nhóm có thể đảm nhiệm nhiều vai trò. Tuy nhiên, cần ghi rõ ai có quyền thay đổi contract, ai nhận cảnh báo và ai phê duyệt ngoại lệ.
+## 8. Năng lực ngày đầu và day-2 operations phải tách bạch
 
-### 9.1. Ownership ở cấp instance
+Một gói chỉ hỗ trợ **create** nhưng không có đường scale/restore/delete sẽ tạo gánh nặng dài hạn cho cả developer và platform team.
 
-Mỗi instance được tạo cần liên kết với:
+### 8.1. Bản đồ vòng đời
 
-- Service hoặc project ID.
-- Owning team và technical contact.
-- Package ID và version.
-- Environment và criticality.
-- Cost center hoặc budget reference.
-- Thời điểm tạo, lần review và lifecycle state.
-- Kênh hỗ trợ và runbook phù hợp.
+| Giai đoạn | Hành động kỳ vọng | Cần có trong hợp đồng |
+| --- | --- | --- |
+| **Discover** | Tìm, so sánh và chọn đúng gói | Scope, exclusions, cost, support |
+| **Request** | Khai báo intent và owner | Eligibility, inputs, defaults, approval |
+| **Provision** | Tạo resource theo policy | Async status, idempotency, quota |
+| **Bind** | Cấp quyền và cấu hình cho workload | Identity, secret ref, network, endpoint |
+| **Verify READY** | Xác nhận dịch vụ dùng được | Probe/health, audit, output refs |
+| **Operate** | Monitor, cảnh báo, xử lý lỗi | SLI, dashboard, runbook, support |
+| **Modify** | Scale, rotate, upgrade, đổi policy phù hợp | API, giới hạn, thời gian và hậu quả |
+| **Recover** | Backup, restore, failover, replay nếu hỗ trợ | RPO/RTO hoặc hành vi rõ ràng |
+| **Deprovision** | Thu hồi và xử lý dữ liệu | Quyền, retention, backup, audit |
+| **Retire package** | Migration/deprecation | Phiên bản, owner, thời hạn |
 
-Metadata này giúp đội nền tảng tìm consumer khi có sự cố, thay đổi contract hoặc cần deprecation. Không nên chỉ dựa vào người tạo ban đầu vì người đó có thể chuyển nhóm hoặc rời tổ chức.
+### 8.2. Năng lực chưa hỗ trợ phải được công bố
 
-### 9.2. Ranh giới trách nhiệm trong incident
+Ví dụ:
 
-Package nên mô tả cách phối hợp khi có incident:
+> Gói **PostgreSQL Dev Standard v1** cho phép create, connect, query, monitor cơ bản, scale size trong preset và delete theo TTL. **Point-in-Time Recovery** chưa nằm trong gói; nếu kiểm thử cần khôi phục về một thời điểm chính xác, phải chọn tier/đường khác có contract phù hợp.
 
-1. Consumer xác định phạm vi ảnh hưởng và cung cấp service/resource ID.
-2. Shared service owner kiểm tra SLI, capacity và lỗi ở lớp dịch vụ.
-3. Consumer kiểm tra cách sử dụng, request pattern và cấu hình client.
-4. Hai nhóm chia sẻ correlation ID, thời điểm và bằng chứng liên quan.
-5. Sau incident, cập nhật runbook, giới hạn hoặc hướng dẫn nếu cần.
+Câu “được quản lý bởi cloud” không thay thế danh sách hành động. Một managed service có thể hỗ trợ PITR ở cấp provider nhưng IDP chưa cung cấp quyền, quy trình và hỗ trợ để người dùng tự thực hiện.
 
-Điều này giảm thời gian phân loại lỗi và tránh giả định mọi vấn đề đều thuộc đội nền tảng.
+### 8.3. Mức trợ giúp cho mỗi hành động
 
-## 10. Pricing, chargeback và quản lý chi phí
+Đối với mỗi API/action, nêu:
 
-Ngay cả khi shared service không thu tiền nội bộ, chi phí vẫn cần được đo và phân bổ để người dùng hiểu tác động của lựa chọn.
+| Hành động | Quyền/điều kiện | Trạng thái | Owner |
+| --- | --- | --- | --- |
+| Create | Team được onboard, đủ quota, data class phù hợp | PENDING → READY/FAILED | Platform workflow |
+| Scale | Chỉ preset được hỗ trợ, không vượt quota | UPDATING → READY/FAILED | Platform + provider |
+| Rotate | Workload identity và consumer tương thích | ROTATING → READY | Identity/service owner |
+| Restore | Backup có sẵn, scope/approval hợp lệ | RESTORING → READY/FAILED | Data/SRE theo tier |
+| Delete | Owner, retention, legal hold và phụ thuộc đã xử lý | DELETING → DELETED | Platform + app owner |
 
-### 10.1. Chọn đơn vị tính chi phí
+Đừng cho nút **Delete** vận hành trên dữ liệu production bằng chính quy tắc đơn giản đang dùng để xóa cache test.
 
-Tùy loại dịch vụ, có thể tính theo:
+## 9. Hợp đồng input: chỉ hỏi điều người dùng nên quyết định
 
-- Instance-hour hoặc vCPU/memory-hour.
-- Dung lượng lưu trữ theo GB-month.
-- Request, operation hoặc message volume.
-- Data transfer hoặc egress.
-- Số lượng secret, bucket, topic hoặc package.
-- Retention và backup storage.
-- Tier hỗ trợ hoặc capacity dự phòng.
+Một form cấp dịch vụ phụ trợ dễ trở thành bản sao của màn hình cấu hình cloud. Điều này đẩy gánh nặng ra quyết định kỹ thuật xuống developer và làm mất giá trị IDP.
 
-Chi phí cần phản ánh các thành phần phụ trợ. Một database có thể có chi phí compute, storage, backup, replication, monitoring và network transfer.
+### 9.1. Các nhóm input
 
-### 10.2. Showback và chargeback
+| Nhóm | Ví dụ | Nguyên tắc |
+| --- | --- | --- |
+| Identity/ownership | serviceId, ownerTeam | Lấy từ nguồn tin cậy khi có thể |
+| Intent | offeringId, workloadKind, purpose | Gắn với job, không với provider API |
+| Environment/data | dev/test/prod, dataClass | Kích hoạt policy đúng scope |
+| Capacity | sizePreset, storageBudget, throughputClass | Chọn preset được phê duyệt |
+| Lifecycle | expiration, retentionTier | Phù hợp môi trường và dữ liệu |
+| Placement | region, networkProfile | Chỉ cho các vùng/profile được hỗ trợ |
+| Binding | workloadIdentity, consumerService | Quyền tối thiểu và connection rõ |
+| Exception | lý do, approver, expiry khi cần | Đường khác với override hợp lệ |
 
-- **Showback:** hiển thị chi phí cho team để tăng nhận thức, chưa nhất thiết phân bổ ngân sách.
-- **Chargeback:** phân bổ chi phí vào budget hoặc cost center của consumer theo quy tắc được thống nhất.
-- **Shared cost allocation:** phân bổ phần chi phí dùng chung theo một driver như số instance, dung lượng, request hoặc mức tiêu thụ.
+### 9.2. Mandatory standard khác recommended default
 
-Package nên công bố cách ước tính, chu kỳ cập nhật và những khoản có thể thay đổi. Nếu giá là estimate, phải ghi rõ giả định và không trình bày như cam kết cố định.
+Ví dụ một gói object storage:
 
-### 10.3. Budget và cost guardrail
+- **Mandatory:** private access theo data policy, owner hợp lệ, encryption, region được phép, audit, không vượt entitlement.
+- **Default:** storage class tiêu chuẩn, lifecycle cho dữ liệu test, versioning theo preset.
+- **Supported alternatives:** storage tier khác, retention khác trong giới hạn và yêu cầu dữ liệu.
+- **Assisted:** yêu cầu public delivery có kiểm soát, dữ liệu regulated hoặc cross-region.
+- **Out of scope:** tính năng chưa được vận hành và không có chủ thể hỗ trợ.
 
-Portal có thể hiển thị cost estimate trước khi tạo instance, cảnh báo khi gần budget và yêu cầu phê duyệt với profile có chi phí cao. Hard budget limit chỉ nên áp dụng khi có chính sách và cách xử lý rõ, tránh tự động dừng một dịch vụ production mà không có quy trình an toàn.
+Một người dùng đổi default hợp lệ không cần “xin ngoại lệ bảo mật”. Ngược lại, nếu muốn vượt giới hạn mandatory thì phải theo chính sách, có thể bị từ chối hoàn toàn.
 
-## 11. Onboarding và contract tiêu thụ dịch vụ
+### 9.3. Thứ tự xử lý tốt
 
-Một package cần có hành trình từ khám phá đến sử dụng và ngừng dịch vụ. Trải nghiệm tự phục vụ nên giúp người dùng biết họ cần chuẩn bị gì, hệ thống sẽ tạo những gì và kết quả được trả về ở đâu.
+~~~text
+request
+  -> authenticate actor
+  -> find versioned offering
+  -> check eligibility, owner, scope
+  -> resolve missing values from defaults
+  -> validate effective configuration
+  -> evaluate mandatory policies and quota
+  -> record audit + policy version
+  -> start provisioning workflow
+  -> reconcile provider state
+  -> create binding and verify readiness
+  -> return READY or actionable failure
+~~~
 
-### 11.1. Hành trình onboarding
+Input validation ở portal giúp báo lỗi sớm; **quyết định bảo mật** phải được kiểm tra ở server/provider vì client có thể bị bỏ qua.
 
-1. Tìm package trong service catalog theo capability hoặc use case.
-2. So sánh tier, support, limits, security và cost.
-3. Chọn service/project, owner, environment và profile.
-4. Xác nhận policy, quota và approval nếu cần.
-5. Gửi request qua portal, CLI hoặc API.
-6. Theo dõi operation và nhận resource reference.
-7. Kết nối workload bằng identity và secret reference.
-8. Xem dashboard, runbook, support channel và chi phí.
+## 10. Contract output và điều kiện READY
 
-### 11.2. Output contract
+Một gói không nên gọi là sẵn sàng nếu mới tạo resource mà workload chưa có quyền hoặc không có đường kết nối.
 
-Kết quả cấp phát nên trả những thông tin cần thiết:
+### 10.1. READY theo từng loại dịch vụ
 
-- Instance ID và package ID/version.
-- Endpoint hoặc resource reference.
-- Secret reference thay vì secret value.
-- Identity và quyền đã cấp.
-- Quota/limit hiện tại và link xem mức sử dụng.
-- Dashboard, runbook, support channel.
-- Operation ID, trạng thái và thời điểm hoàn tất.
-- Metadata owner, environment và cost allocation.
+| Gói | Bằng chứng READY cơ bản | Điều không tự được bảo đảm |
+| --- | --- | --- |
+| PostgreSQL | Instance/provider healthy, private endpoint, quyền workload, TLS/binding, probe được phép | Query nghiệp vụ tối ưu, migration app hoàn tất |
+| Cache | Private endpoint, identity, read/write probe trong scope, metric | Dữ liệu ứng dụng không stale |
+| Work Queue | Queue tồn tại, producer/consumer permissions, send/receive kiểm tra an toàn | Business side effect exactly-once |
+| Event Stream | Topic, ACL, schema/partition theo scope, thử producer/consumer | Ứng dụng tự giải quyết mọi ordering và replay |
+| Object Storage | Bucket đúng region, private policy, encryption, scoped read/write test | Nội dung file an toàn hoặc đáp ứng nghĩa vụ riêng của app |
 
-Không trả credential bí mật trong response nếu consumer có thể lấy qua workload identity. Nếu cần hiển thị secret một lần, phải có quy trình bảo vệ và giới hạn rõ.
+Các probe cần tránh làm biến đổi dữ liệu nghiệp vụ hoặc tạo thông điệp mà consumer production xử lý nhầm. Dùng tài nguyên/namespace kiểm tra an toàn, có cleanup.
 
-### 11.3. API và schema có version
+### 10.2. Kết quả nhận yêu cầu khác kết quả hoàn tất
 
-Contract API cần định nghĩa input, output, error code, idempotency, authorization và trạng thái bất đồng bộ. Thay đổi breaking cần version mới hoặc migration path. Catalog metadata cũng nên có schema version để consumer không hiểu sai trường khi package được cập nhật.
+Một self-service API có thể trả:
 
-## 12. Ví dụ package: PostgreSQL dùng chung
+~~~http
+POST /v1/service-instances
+Idempotency-Key: orders-postgres-dev-001
+Content-Type: application/json
 
-Giả sử đội Data Platform cung cấp PostgreSQL cho các ứng dụng nội bộ. Thay vì yêu cầu mỗi developer tự chọn instance type và network, catalog cung cấp ba package theo mục đích.
+{
+  "offeringId": "postgresql-dev-standard",
+  "offeringVersion": "1",
+  "serviceId": "order-api",
+  "ownerTeam": "team-orders",
+  "environment": "dev",
+  "sizePreset": "small",
+  "dataClassification": "test"
+}
+~~~
 
-### 12.1. Ma trận package
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/requests/req-204
+Content-Type: application/json
 
-| Thuộc tính | `postgres-development` | `postgres-standard` | `postgres-production-ha` |
-|---|---|---|---|
-| Use case | Local integration/QA và dev workload | Ứng dụng nội bộ hoặc production mức tiêu chuẩn | Dịch vụ nghiệp vụ quan trọng |
-| Provisioning | Shared capacity hoặc database riêng trong cluster dùng chung | Instance/profile quản lý | HA profile theo policy |
-| Backup | Theo giới hạn package | Backup định kỳ | Backup, replication và restore exercise |
-| Isolation | Database/schema và role riêng | Network/access profile riêng | Isolation và access control tăng cường |
-| Support | Tài liệu và giờ làm việc | Ticket support theo severity | Incident escalation theo thỏa thuận |
-| Limits | Dung lượng, connection và TTL thấp hơn | Quota trung bình được công bố | Capacity được review theo workload |
-| Data classification | Không dùng dữ liệu nhạy cảm ngoài policy | Theo profile được phê duyệt | Theo yêu cầu bảo vệ đã đánh giá |
+{
+  "requestId": "req-204",
+  "state": "PENDING",
+  "statusUrl": "/v1/requests/req-204"
+}
+~~~
 
-Các giá trị chi tiết như dung lượng, connection, SLO, backup retention và support target phải được đội dịch vụ xác định bằng số liệu vận hành. Bảng này chỉ thể hiện cấu trúc so sánh.
+Đây là **API giả định để học thiết kế**, không phải API của một sản phẩm có sẵn. HTTP 202 nghĩa là yêu cầu được tiếp nhận, không đồng nghĩa instance đã có thể kết nối.
 
-### 12.2. Ví dụ package descriptor
+### 10.3. Bản ghi READY không chứa secret
 
-```yaml
-apiVersion: platform.example.io/v1
-kind: ServicePackage
+~~~json
+{
+  "requestId": "req-204",
+  "state": "READY",
+  "offeringId": "postgresql-dev-standard",
+  "offeringVersion": "1",
+  "instanceId": "db-orders-dev-01",
+  "ownerTeam": "team-orders",
+  "connection": {
+    "endpointReference": "internal/db-orders-dev-01",
+    "credentialReference": "secret-manager/team-orders/db-orders-dev-01",
+    "identityReference": "workload/team-orders/order-api",
+    "tlsRequired": true
+  },
+  "operations": {
+    "dashboardUrl": "https://observe.example.org/db-orders-dev-01",
+    "documentationUrl": "https://docs.example.org/data/postgresql-dev",
+    "supportRoute": "platform-data-help"
+  }
+}
+~~~
+
+Không trả mật khẩu hoặc token plaintext trong API. Những reference và metadata cũng cần được kiểm soát quyền truy cập theo actor và phạm vi.
+
+## 11. Ranh giới hỗ trợ theo workload, dữ liệu và môi trường
+
+Một gói cần mô tả rõ **độ bao phủ** và **loại trừ** để không tạo kỳ vọng sai.
+
+| Chiều | Câu hỏi và lựa chọn ví dụ |
+| --- | --- |
+| Audience | Những team nào đủ điều kiện? Có pilot groups không? |
+| Runtime/client | Java, Node, Python; driver/protocol/version nào được kiểm thử? |
+| Workload kind | HTTP stateless, worker, batch, stateful, streaming? |
+| Environment | Dev/test, staging, production có cùng contract không? |
+| Data classification | Dữ liệu giả, nội bộ, nhạy cảm, regulated? |
+| Region | Vùng nào được phép theo data policy và network? |
+| Network | Private endpoint, VPC/cluster segmentation, cross-network access? |
+| Resource dimensions | Size, storage, throughput, partitions, connection limit? |
+| Availability | Có HA/failover hay chỉ single instance? |
+| Retention | Dữ liệu/message/object giữ trong khoảng nào? |
+| Recovery | Backup/restore/PITR, RPO/RTO có được hỗ trợ? |
+| Version | Engine, SDK, API, template và policy bundle nào? |
+| Maintenance | Cửa sổ bảo trì, gián đoạn có thể xảy ra và lịch công bố? |
+| Lifecycle | Có được resize, rotate, migrate, restore, delete không? |
+
+Một gói thiếu giới hạn theo **data class** rất dễ được dùng cho dữ liệu không phù hợp. Nhưng cũng không nên chỉ hỏi người dùng chọn “không nhạy cảm” rồi coi như đủ chứng cứ; cần áp nguồn phân loại và kiểm soát theo nghĩa vụ tổ chức.
+
+### 11.1. Quota không phải hiệu năng bảo đảm
+
+Quota là giới hạn được cấp phép sử dụng, không phải lời hứa rằng workload sẽ đạt latency/throughput cụ thể. Ví dụ:
+
+- Cho phép dùng tối đa 20 GB storage không có nghĩa mỗi query nhanh.
+- Cho phép 100 connection không chứng minh database sẽ phục vụ 100 truy vấn nặng đồng thời.
+- Cho phép 1.000 message/giây không đảm bảo consumer xử lý kịp nếu side effect chậm.
+- Một bucket có capacity lớn không hứa request latency theo ứng dụng ở mọi vùng.
+
+Nếu có **performance envelope** được công bố, cần nêu loại workload, benchmark, điều kiện và mức bảo đảm. Đừng sao chép con số marketing của provider vào SLO gói khi chưa kiểm tra tác động network và application binding.
+
+## 12. Support contract: ai giúp, khi nào và xử lý tới đâu?
+
+Trong self-service, “được hỗ trợ” có nghĩa rõ hơn “đã có tài liệu”. Một gói supported cần có owner chịu trách nhiệm và đường xử lý sự cố có thể dùng được.
+
+### 12.1. Những thông tin tối thiểu
+
+| Thành phần | Ví dụ mô tả |
+| --- | --- |
+| Support owner | Platform Data Team; đường liên hệ trong catalog |
+| Support hours | Giờ làm việc cho dev/test; on-call riêng nếu có production contract |
+| How-to | Docs, FAQ, office hours hoặc help channel |
+| Operational incident | Incident route, mức ưu tiên, status page |
+| Request response | Thời gian xác nhận ticket/triage theo quy tắc hỗ trợ |
+| Recovery handling | Ai làm restore và xác nhận dữ liệu dùng được |
+| Maintenance | Ai thông báo patch/upgrade, ai phối hợp app |
+| Escalation | Route đến DB/SRE/provider, điều kiện nâng cấp severity |
+| Out-of-scope | Gợi ý offering khác hoặc assisted review |
+| Version EOL | Khi nào và bằng cách nào chuyển gói/engine cũ |
+
+### 12.2. SLI, SLO, SLA và target hỗ trợ
+
+- **SLI (Service Level Indicator):** phép đo, ví dụ tỷ lệ request cấp phát thành công trong scope.
+- **SLO (Service Level Objective):** mục tiêu có cửa sổ đo, ví dụ phần lớn yêu cầu hợp lệ đạt READY trong thời gian được công bố.
+- **SLA (Service Level Agreement):** một thỏa thuận có nghĩa vụ chính thức; không tự động đồng nghĩa SLO.
+- **Support response target:** thời gian phản hồi ban đầu/triage, không phải thời gian giải quyết hoặc thời gian giao feature.
+- **RPO/RTO:** mục tiêu mất dữ liệu và thời gian phục hồi, khác SLA uptime và khác thời gian cấp phát mới.
+
+Trong đó **RPO (Recovery Point Objective)** là mức mất dữ liệu tối đa được chấp nhận, thường biểu diễn bằng khoảng thời gian từ điểm khôi phục gần nhất; **RTO (Recovery Time Objective)** là mục tiêu thời gian tối đa để phục hồi dịch vụ sau gián đoạn. Đây là **mục tiêu cần được kiểm thử**, không tự được bảo đảm chỉ vì đã bật backup hoặc dùng managed service.
+
+Ví dụ **minh họa** về cách viết:
+
+> “Đối với PostgreSQL Dev Standard, chỉ số đo là tỷ lệ yêu cầu hợp lệ trong quota và phạm vi công bố đạt READY trong vòng 30 phút, đo theo kỳ 28 ngày. Mục tiêu thí điểm là 95%. Hỗ trợ trong giờ làm việc; khôi phục dữ liệu chỉ trong phạm vi backup policy đã công bố, không có cam kết production RPO/RTO.”
+
+Đây là ví dụ mục tiêu tự đặt, **không phải SLO bắt buộc hoặc con số được xác nhận cho một nền tảng cụ thể**. Điều quan trọng là định nghĩa mẫu số, exclusions hợp lệ, nguồn đo và hành động khi SLO không đạt.
+
+### 12.3. Mục tiêu uptime ở provider khác outcome của offering
+
+Managed database có thể healthy nhưng ứng dụng không kết nối được vì identity binding sai. Khi đó trải nghiệm người dùng không đạt dù metric hạ tầng đẹp.
+
+Cần tách:
+
+1. **Provisioning SLI:** request đủ điều kiện đạt READY và binding có thể dùng.
+2. **Managed service SLI:** tài nguyên/provider có tình trạng theo cam kết.
+3. **Application SLI:** chức năng nghiệp vụ của app dựa trên resource có hoạt động không.
+
+Một đội nền tảng không nên tuyên bố toàn bộ application SLA là trách nhiệm của mình chỉ vì đã cung cấp database. Nhưng cũng không nên phủi trách nhiệm binding hoặc policy sai khiến app không dùng được dịch vụ.
+
+### 12.4. Phân biệt response và resolution
+
+Ví dụ bảng hỗ trợ giả định:
+
+| Loại | Điểm vào | Phản hồi ban đầu | Kết quả kỳ vọng |
+| --- | --- | --- | --- |
+| Câu hỏi cách dùng | Docs/help channel | Trong giờ làm việc theo chính sách | Hướng dẫn hoặc sửa tài liệu |
+| Lỗi API provisioning | Ticket với requestId | Triage theo mức độ | Khắc phục hoặc workaround rõ |
+| Incident production | On-call/status page nếu gói hỗ trợ | Theo severity contract | Khôi phục và thông báo |
+| Yêu cầu restore | Quy trình có quyền và đánh giá dữ liệu | Xác minh phạm vi/phê duyệt | Restore theo tier/khả năng |
+| Nhu cầu ngoài scope | Product intake | Xác nhận/đánh giá theo nhịp | Quyết định ưu tiên, không hứa ngày giao |
+
+Không ghi “sẽ xử lý trong 4 giờ” nếu tổ chức chỉ thực sự có khả năng **phản hồi** trong 4 giờ. Hai loại cam kết có chi phí và kỳ vọng khác nhau.
+
+## 13. Mức hỗ trợ phục hồi và đặc tính dữ liệu
+
+Dịch vụ phụ trợ không thể được định nghĩa chỉ theo CPU/RAM. Mỗi loại có đặc tính lưu trữ hoặc truyền dữ liệu riêng, ảnh hưởng mức hỗ trợ.
+
+### 13.1. Cơ sở dữ liệu
+
+Những lựa chọn làm thay đổi tier:
+
+- Single instance hay HA, read replica hoặc failover.
+- Backup có hay không, tần suất, retention và vị trí.
+- PITR có được hỗ trợ qua platform workflow hay chỉ qua provider.
+- Restore vào instance mới hoặc overwrite; ai phê duyệt.
+- Engine version, maintenance, upgrade và rollback.
+- Storage growth, connection limit, read/write performance envelope.
+- RPO/RTO, diễn tập restore và cách chứng minh.
+
+**Backup enabled** không tự chứng minh restore thành công. Một gói production hứa khả năng phục hồi nên có restore drill và người chịu trách nhiệm, không chỉ bật một checkbox.
+
+### 13.2. Cache
+
+Nêu rõ:
+
+- Dữ liệu cache **có thể mất hoặc bị evict** không?
+- Cache có persistence hay replication tùy tier, và những tính chất đó giới hạn ở đâu?
+- TTL, eviction, memory quota, hit/miss metric.
+- Khi cache failover, ứng dụng có phải xử lý cache miss/fallback?
+- Có được dùng cache làm session store hoặc lock không, theo điều kiện nào?
+
+Không gọi cache “durable database” nếu offering chưa có bảo đảm tương ứng. Một cache để tăng tốc đọc khác với nơi giữ state quan trọng của đơn hàng.
+
+### 13.3. Queue và event stream
+
+Nêu rõ:
+
+- Mô hình work queue, pub/sub hay stream/replay.
+- Đơn vị ordering: toàn queue, group/partition hay không bảo đảm.
+- Delivery semantics theo provider/tier, duplicate/retry.
+- Ack/visibility timeout, DLQ và quyền replay.
+- Retention, payload size, throughput, partition quota.
+- Tính tương thích schema và ownership của producer/consumer.
+
+**Exactly-once** là lời hứa dễ bị hiểu nhầm. Một provider có thể có cơ chế xử lý một lần trong một phạm vi kỹ thuật nhưng điều đó không tự bảo đảm side effect nghiệp vụ (gửi email, thanh toán) chỉ xảy ra đúng một lần. Consumer vẫn cần idempotency và thiết kế dữ liệu thích hợp.
+
+### 13.4. Object storage
+
+Nêu rõ:
+
+- Private/public policy và scoped identity.
+- Region, encryption và key management.
+- Versioning, retention, lifecycle, delete protection/legal hold.
+- Storage tier, request/retrieval và egress cost.
+- Độ trễ, throughput, consistency theo provider.
+- Quyền tạo presigned URL, giới hạn thời hạn và hành động.
+
+**Gói Private Bucket** không tự hứa mọi file là an toàn. Nhóm ứng dụng vẫn phải kiểm tra file upload, authorization nghiệp vụ và nghĩa vụ xóa/giữ dữ liệu của họ.
+
+## 14. Một ma trận so sánh bốn loại gói
+
+Để người dùng ra quyết định, có thể cung cấp bảng so sánh ngắn ngay trong catalog.
+
+| Chiều | Relational DB | Cache | Work Queue / Stream | Object Storage |
+| --- | --- | --- | --- | --- |
+| Kiểu dữ liệu | Record có schema, transaction | Key/value truy cập nhanh | Message/event bất đồng bộ | File/blob/object |
+| Nhu cầu chính | Lưu state nghiệp vụ | Tăng tốc truy cập | Decoupling, background work, replay khi hỗ trợ | Lưu và truy cập object |
+| Dữ liệu mất được không? | Thường không, theo durability tier | Thường phải thiết kế chấp nhận mất khi eviction | Tùy ack/retention/delivery contract | Theo durability, lifecycle và chính sách |
+| Chất lượng cần xem | Backup, RPO/RTO, connection | Miss, eviction, memory, availability | Lag, DLQ, retry, ordering, retention | Access, retention, egress, lifecycle |
+| Guardrail quan trọng | IAM, network, secret, backup | Network, credential, quota | Publish/consume ACL, retention, DLQ | Private access, encryption, scoped IAM |
+| Trách nhiệm app | Schema/query/migration | Invalidation/fallback | Idempotent handler/schema | Nội dung file/quyền nghiệp vụ |
+| Ví dụ out-of-scope | Critical production khi gói chỉ dev | Dữ liệu phải bền vững như sổ cái | Atomic side effect xuyên hệ thống không có pattern | Quan hệ SQL và multi-record transaction |
+
+Không nên dùng bảng này như một lời khẳng định công nghệ nào luôn phù hợp với mọi ngữ cảnh. Mỗi provider/engine/tier có đặc tính riêng cần tài liệu chi tiết.
+
+## 15. Đặc tả một gói dịch vụ có thể version hóa
+
+Một mô tả gói nên đủ cấu trúc để dùng chung trên trang catalog, portal form, tài liệu và self-service API. Tuy nhiên, **không nên coi YAML là toàn bộ hợp đồng**: các trường vẫn phải được gắn với owner, rule, tài liệu, hoạt động thực tế và kiểm thử.
+
+### 15.1. Ví dụ PostgreSQL Dev Standard
+
+~~~yaml
+# Lược đồ minh họa: không phải schema bắt buộc của một IDP cụ thể.
+apiVersion: developer.example.org/v1
+kind: PlatformServiceOffering
 metadata:
-  id: postgres-standard
-  name: PostgreSQL Standard
-  version: 2.1.0
-  owner: team-data-platform
-  lifecycle: supported
+  id: postgresql-dev-standard
+  displayName: PostgreSQL Dev Standard
+  version: "1.2"
+  ownerTeam: platform-data
+  lifecycleState: supported
 spec:
-  capability:
-    category: database.relational
-    engine: postgresql
-    interfaces:
-      - postgres-wire-protocol
-    features:
-      - private-connectivity
-      - automated-backup
-      - metrics-and-logs
-  targetUseCases:
-    - internal-application
-    - standard-production-workload
-  serviceLevel:
-    availabilitySlo: "99.9%"
-    measurementWindow: 30d
-    supportTier: standard
-  limits:
-    maxStorageGb: 200
-    maxConnections: 300
-    maxDatabases: 5
-  security:
-    encryptionAtRest: required
-    encryptionInTransit: required
-    networkExposure: private
-    dataClassifications:
-      - internal
-  operations:
-    backupProfile: standard-daily
-    runbook: https://docs.example.internal/runbooks/postgres
-    dashboard: https://observe.example.internal/d/postgres
-  pricing:
-    model: capacity-plus-storage
-    costCenterRequired: true
-  onboarding:
-    requestApi: /api/v1/service-instances
-    documentation: https://docs.example.internal/services/postgres
-```
+  valueProposition: >
+    Cap database PostgreSQL private cho ung dung dev/test,
+    co identity, binding, status, metrics va vong doi ro rang.
+  audience:
+    - onboarded-application-teams
+  intendedJobs:
+    - develop-sql-backed-service
+    - test-database-migrations
+  scope:
+    environments: [dev, test]
+    regions: [approved-dev-region]
+    workloads: [http-service, worker, batch]
+    allowedDataClasses: [synthetic, approved-test-data]
+    excluded:
+      - production-critical
+      - regulated-sensitive-data
+      - cross-region-recovery
+  capabilities:
+    create: self-service
+    bind: self-service
+    getStatus: self-service
+    resize: self-service-within-presets
+    rotateCredentials: supported-with-procedure
+    backup: per-tier-policy
+    restore: assisted
+    delete: self-service-with-confirmation
+  parameters:
+    engineVersion:
+      allowed: ["supported-major-A", "supported-major-B"]
+      default: "supported-major-B"
+    sizePreset:
+      allowed: [small, medium]
+      default: small
+    storageGb:
+      min: 5
+      max: 50
+      default: 10
+    expirationDays:
+      min: 1
+      max: 30
+      default: 14
+  guardrails:
+    mandatory:
+      - owner-must-exist
+      - entitlement-for-environment
+      - private-network-only
+      - approved-data-class
+      - least-privilege-identity
+      - resource-quota
+      - encryption-at-rest
+      - audit
+  readyContract:
+    checks:
+      - provider-available
+      - application-identity-bound
+      - network-access-validated
+      - encrypted-connection-verified
+      - catalog-instance-registered
+    outputReferences:
+      - instanceId
+      - endpointReference
+      - credentialReference
+      - dashboardUrl
+  reliability:
+    provisioningObjectiveRef: slos/postgres-dev-provision
+    backupPolicyRef: backup-policies/postgres-dev
+    productionSloOffered: false
+  support:
+    channel: platform-data-help
+    hours: business-hours
+    incidentRoute: platform-incident-router
+    operationsRunbook: https://docs.example.org/data/postgres-dev
+  cost:
+    billingModel: chargeback-by-owner-and-usage
+    quotaPolicyRef: quota-policies/dev-database
+  lifecycle:
+    deprovision: supported
+    defaultTtlDays: 14
+    migrationGuide: https://docs.example.org/data/postgres-migration
+~~~
 
-Descriptor trên là ví dụ minh họa. Giá trị SLO, limits, URL và tên trường phải được điều chỉnh theo contract thực tế. Không công bố một giá trị chỉ vì nó xuất hiện trong ví dụ.
+Tên engine/version giả định ở đây thể hiện **định dạng và trách nhiệm**, không chỉ ra version PostgreSQL đang được tổ chức hỗ trợ. Trong triển khai thật, gói phải dùng danh sách version có bằng chứng về bảo trì, kiểm thử và EOL, không dùng chuỗi ví dụ.
 
-### 12.3. Những gì consumer cần biết
+### 15.2. Kiểm tra hợp đồng có thể áp dụng được hay không
 
-Consumer cần biết phiên bản PostgreSQL, extension được hỗ trợ, connection policy, giới hạn connection, cách migration, backup/restore scope, cách lấy secret reference và quy trình yêu cầu tăng quota. Application team chịu trách nhiệm thiết kế schema, query, transaction và xử lý lỗi kết nối trong ứng dụng.
+Sau khi đọc YAML, hãy thử đặt câu hỏi:
 
-## 13. Ví dụ package: Message Broker dùng chung
+- Có thể suy ra **ai đủ điều kiện** để nhấn Create không?
+- Một ứng dụng production có bị chặn rõ trước khi gửi yêu cầu không?
+- Nếu người dùng chọn 75 GB storage, lỗi có giải thích giới hạn 50 GB và đường thay thế không?
+- Có biết **restore là assisted**, không phải API self-service không?
+- Có cách nhận biết instance READY mà không dùng credential admin không?
+- Khi TTL đến hạn, ai thông báo và ai cho phép xóa dữ liệu?
+- Có biết cách hiển thị chi phí và liên hệ hỗ trợ không?
+- Khi engine version bị loại khỏi danh sách, consumer hiện tại được xử lý thế nào?
 
-Một message broker có thể cung cấp nhiều mức dịch vụ theo độ bền, throughput, retention và hỗ trợ. Package cần làm rõ semantics thay vì chỉ công bố số lượng topic hoặc tên cluster.
+Nếu không trả lời được, cần bổ sung contract hoặc tài liệu, không chỉ thêm metadata tùy hứng.
 
-### 13.1. Capability cần mô tả
+### 15.3. Một gói có thể được hiện thực bằng nhiều hệ thống
 
-- Protocol và client compatibility.
-- Message size và throughput limit.
-- Retention và durability policy.
-- Partition hoặc queue model.
-- Ordering guarantee trong phạm vi nào.
-- Delivery semantics và cách xử lý duplicate.
-- Consumer group hoặc subscription quota.
-- Retry và dead-letter capability.
-- Authentication, authorization và encryption.
-- Monitoring, lag visibility và support path.
+Hợp đồng sản phẩm không nhất thiết lộ thông tin nhà cung cấp. Ví dụ một gói database dev có thể dùng managed service hoặc operator khác nhau theo region, miễn:
 
-### 13.2. Trách nhiệm của consumer
+- Cả hai đáp ứng scope và các guardrail đã công bố.
+- Trạng thái READY được kiểm tra tương đương.
+- Hành vi backup, restore, version và support không bị hứa vượt năng lực yếu hơn.
+- Thay provider không làm đổi endpoint, quyền hoặc behavior một cách bất ngờ cho consumer.
+- Có cơ chế migration, quan sát và khôi phục nếu không còn tương thích.
 
-Consumer cần thiết kế handler idempotent, schema evolution, retry policy và dead-letter handling. Nếu package cung cấp at-least-once delivery, ứng dụng phải chấp nhận khả năng message được giao nhiều lần. Không nên mô tả “exactly once” nếu chỉ có bảo đảm ở một lớp xử lý mà không bao gồm side effect nghiệp vụ bên ngoài.
+**Abstraction theo kết quả sử dụng** tốt hơn abstraction che hết khác biệt thật về consistency, durability, RPO/RTO hoặc IAM.
 
-### 13.3. Ví dụ giới hạn và hành vi
+## 16. Thiết kế service catalog để người dùng chọn đúng gói
 
-Package có thể quy định message tối đa, retention, request rate và số consumer group. Khi vượt limit, broker có thể trả lỗi hoặc throttle; package phải mô tả mã lỗi, metric và cách yêu cầu tăng quota. Nếu retention hết hạn, message cũ có thể bị loại bỏ theo policy, do đó consumer không nên xem broker như kho lưu trữ vô thời hạn.
+Service catalog là bề mặt giúp khám phá offering, so sánh và thao tác, không chỉ là trang danh sách icon.
 
-## 14. Vòng đời package và quản lý thay đổi
+### 16.1. Trang tóm tắt một gói
 
-Shared service là sản phẩm dài hạn. Package cần có vòng đời và quy trình thay đổi để người dùng không bị bất ngờ.
+Một card trong catalog có thể hiển thị:
 
-### 14.1. Các trạng thái vòng đời
+| Thông tin chính | Ví dụ |
+| --- | --- |
+| Tên và trạng thái | PostgreSQL Dev Standard — Supported |
+| Mục đích | SQL database cho dev/test |
+| Có thể sử dụng ở đâu | Dev/test, approved dev region |
+| Dữ liệu phù hợp | Synthetic/test data được phép |
+| Thời gian/cách cấp | Tạo qua self-service API; status bất đồng bộ |
+| Backup/restore | Theo chính sách dev; restore có trợ giúp |
+| Mức hỗ trợ | Giờ làm việc; incident route theo policy |
+| Chi phí | Theo storage/compute/backup, gắn owner |
+| Giới hạn nổi bật | Không phục vụ production critical |
+| Hành động | Xem chi tiết, tạo instance, xem instance của tôi |
 
-| Trạng thái | Ý nghĩa | Hành động |
-|---|---|---|
-| `draft` | Đang thiết kế hoặc thử nghiệm nội bộ | Chưa mở cho consumer rộng |
-| `preview` | Có thể thử trong phạm vi giới hạn | Công bố điều kiện và giới hạn thử nghiệm |
-| `supported` | Được cung cấp chính thức | Có owner, support, runbook và contract |
-| `deprecated` | Không khuyến nghị tạo instance mới | Thông báo thay thế và thời hạn migration |
-| `retiring` | Đang đóng onboarding và di chuyển consumer | Theo dõi instance còn tồn tại và owner |
-| `retired` | Đã kết thúc cung cấp | Giữ lịch sử cần thiết và đóng endpoint theo policy |
+Không nên hiển thị nút **Create Production** trên một offering dev mà chỉ giải thích giới hạn ở bước cuối form. Người dùng cần biết sớm để tránh lập kế hoạch sai.
 
-### 14.2. Quản lý version
+### 16.2. “So sánh gói” cần nhấn mạnh khác biệt có ý nghĩa
 
-Version của package có thể thay đổi khi capability, limits, API, support tier hoặc implementation ảnh hưởng đến hành vi consumer. Cần phân biệt:
+Ví dụ một bảng so sánh hai tier database:
 
-- Patch: sửa lỗi hoặc tài liệu không thay đổi contract.
-- Minor: bổ sung capability tương thích ngược hoặc profile mới.
-- Major: thay đổi breaking, semantics hoặc yêu cầu migration.
+| Câu hỏi | Dev Standard | Production Standard |
+| --- | --- | --- |
+| Được cấp tự động? | Có, khi đủ quyền và quota | Có điều kiện, theo chính sách |
+| Data class | Synthetic/test data | Những loại production đã được đánh giá |
+| HA | Không mặc định cam kết | Theo kiến trúc đã kiểm chứng |
+| Backup | Chính sách dev, restore có thể assisted | Retention/PITR theo hợp đồng |
+| On-call | Hỗ trợ trong giờ làm việc | Theo incident/support contract được công bố |
+| Thời hạn | TTL khuyến nghị | Phù hợp lifecycle nghiệp vụ |
+| Chi phí | Ưu tiên nhỏ và dễ dọn | Có thể cao hơn theo HA/backup |
+| Lựa chọn đúng khi | Phát triển, kiểm thử | Có trách nhiệm production được phân định |
 
-Quy ước version cần được công bố; không nhất thiết phải dùng đúng semantic versioning cho mọi loại package, nhưng phải cho consumer biết mức độ ảnh hưởng.
+Nội dung trên là **ví dụ cấu trúc**. Đừng gắn nhãn Production Standard nếu chưa có đủ owner, hỗ trợ, khả năng restore và quan sát phù hợp.
 
-### 14.3. Thông báo deprecation
+### 16.3. Đường người dùng khi một yêu cầu không phù hợp
 
-Thông báo deprecation cần nêu:
+Nếu người dùng yêu cầu database production với cross-region recovery nhưng offering hiện chỉ hỗ trợ một region:
 
-- Package/version bị ảnh hưởng.
-- Lý do và rủi ro nếu tiếp tục sử dụng.
-- Ngày ngừng onboarding mới và ngày kết thúc hỗ trợ.
-- Package thay thế và khác biệt về capability/limit/cost.
-- Hướng dẫn migration và cách yêu cầu hỗ trợ.
-- Danh sách instance/owner cần hành động.
+1. Hiển thị “Không thuộc phạm vi gói này” và lý do cụ thể.
+2. Đưa link sang offering khác nếu có.
+3. Nếu chưa có, chuyển tới **assisted request/product intake** với biểu mẫu theo vấn đề.
+4. Yêu cầu người dùng mô tả RPO/RTO, dữ liệu, tỷ lệ sử dụng, tần suất và owner.
+5. Gửi cho owner đánh giá, không tự gọi đó là policy violation.
+6. Phản hồi quyết định và kỳ review; không hứa ngày phát hành khi chưa cam kết.
 
-Không nên xóa package khỏi catalog khi còn consumer đang dùng mà chưa có kế hoạch xử lý. Catalog có thể ẩn khỏi lựa chọn mới nhưng vẫn hiển thị trạng thái deprecated cho instance hiện hữu.
+Nếu cấu hình thực sự vi phạm chính sách bắt buộc, thông báo phải khác: policy ID, điều kiện bị vi phạm, hướng khắc phục và đường ngoại lệ nếu được phép.
 
-## 15. Đo lường chất lượng service package
+## 17. Tích hợp gói vào template, CLI và self-service API
 
-Một package được mô tả đầy đủ chưa chắc đã hữu ích. Cần theo dõi khả năng tiêu thụ, chất lượng dịch vụ và chi phí hỗ trợ.
+Một gói dịch vụ có thể được người dùng gọi từ portal, CLI hoặc automation. Nên duy trì **một hợp đồng server-side** để các bề mặt không có mức quyền và hạn mức khác nhau.
 
-| Mục tiêu | Chỉ số gợi ý | Ý nghĩa |
-|---|---|---|
-| Discoverability | Thời gian tìm package phù hợp, tỷ lệ request bị chọn sai | Đánh giá chất lượng catalog và mô tả capability |
-| Onboarding | Thời gian từ request đến instance ready, tỷ lệ self-service completion | Đánh giá độ đơn giản của quy trình |
-| Service reliability | SLI/SLO attainment, incident rate và downtime | Đánh giá chất lượng dịch vụ thực tế |
-| Support effectiveness | Response time, ticket volume và resolution time theo tier | Đánh giá năng lực hỗ trợ |
-| Limit quality | Tỷ lệ request bị từ chối do quota, số lần tăng quota và utilization | Đánh giá mức phù hợp của limits |
-| Cost transparency | Tỷ lệ instance có cost allocation và estimate accuracy | Đánh giá FinOps metadata |
-| Security posture | Policy compliance, access review và security incident | Đánh giá mức bảo vệ |
-| Lifecycle health | Instance ở version cũ, migration completion và deprecated usage | Đánh giá khả năng nâng cấp |
-| Consumer satisfaction | Phản hồi, mức dễ sử dụng và nhu cầu hỗ trợ | Đánh giá trải nghiệm người dùng |
+### 17.1. Một luồng đơn giản
 
-Nên phân tích theo package, tier, environment và consumer segment. Nếu tỷ lệ request bị từ chối cao, nguyên nhân có thể là quota quá thấp, mô tả không rõ hoặc form yêu cầu không phù hợp. Nếu ticket tăng ở một tier, có thể support contract chưa phản ánh đúng nhu cầu.
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    participant Portal as Portal / CLI
+    participant API as IDP API
+    participant Policy as IAM / Policy / Quota
+    participant Flow as Workflow + IaC
+    participant Data as Managed Data Provider
+    participant Catalog as Service Catalog
+    Dev->>Portal: Chọn offering + preset
+    Portal->>API: Gửi request + idempotency key
+    API->>Policy: Kiểm tra scope, entitlement, quota
+    alt Không hợp lệ
+        Policy-->>API: DENY + reason
+        API-->>Portal: Lỗi và remediation
+    else Hợp lệ
+        Policy-->>API: ALLOW
+        API-->>Portal: 202 + requestId
+        API->>Flow: Provision và binding
+        Flow->>Data: Tạo resource theo offering
+        Data-->>Flow: Resource state / reference
+        Flow->>Flow: Kiểm tra binding + READY
+        Flow->>Catalog: Ghi instance, owner, links
+        Flow-->>API: READY hoặc FAILED
+        API-->>Portal: Kết quả + refs + support
+    end
+~~~
 
-## 16. Những sai lầm thường gặp
+**Không lấy phần tử trong catalog hoặc trạng thái workflow làm nguồn sự thật duy nhất của resource thực tế.** Cần có reference và khả năng reconcile với provider.
 
-- **Chỉ công bố tên và giá:** người dùng không biết capability, semantics, limits và mức hỗ trợ. Hãy mô tả contract đầy đủ.
-- **Tier chỉ khác tên:** `Basic`, `Standard`, `Premium` không có tiêu chí đo được. Hãy nêu rõ năng lực và service level khác nhau.
-- **Cam kết hỗ trợ vượt năng lực:** công bố 24/7 nhưng không có on-call và escalation. Hãy gắn support level với vận hành thực tế.
-- **Không công bố giới hạn:** consumer chỉ biết quota khi bị từ chối. Hãy công bố limit, cách đo và quy trình tăng quota.
-- **Nhầm quota với capacity:** consumer còn quota nhưng hệ thống hết capacity hoặc ngược lại. Hãy trả lý do rõ ràng.
-- **Dùng “isolation” không định nghĩa:** không rõ tách biệt ở network, compute hay data. Hãy mô tả lớp cách ly cụ thể.
-- **Gộp mọi lựa chọn vào một tier:** người dùng phải trả chi phí cho năng lực không cần. Hãy tách các chiều độc lập khi có ý nghĩa.
-- **Không phân định trách nhiệm:** consumer và platform team đẩy lỗi qua lại. Hãy công bố platform/consumer responsibilities.
-- **Không version hóa contract:** thay đổi limit hoặc semantics làm ứng dụng lỗi bất ngờ. Hãy quản lý version và migration.
-- **Không có owner cho package:** catalog tồn tại nhưng không ai chịu trách nhiệm. Hãy công bố service owner và support route.
-- **Không theo dõi chi phí:** shared service có thể trở thành nguồn chi phí không kiểm soát. Hãy dùng cost allocation và budget guardrail.
-- **Retire không có migration path:** consumer bị buộc chuyển đổi gấp. Hãy thông báo, lập danh sách owner và theo dõi migration.
+### 17.2. Hợp đồng trạng thái có ích cho người dùng
 
-## 17. Checklist trước khi công bố một service package
+| Trạng thái | Ý nghĩa | Người dùng thấy gì |
+| --- | --- | --- |
+| PENDING | Request được nhận | Request ID, nơi theo dõi |
+| VALIDATING | Quyền, policy, quota được đánh giá | Lỗi nếu không đủ điều kiện |
+| PROVISIONING | Đang tạo tài nguyên | Bước và tiến trình có căn cứ |
+| BINDING | Đang thiết lập quyền và kết nối | Identity/network/secret refs phù hợp |
+| READY | Các điều kiện hoàn tất đạt | Instance ref và hướng sử dụng |
+| FAILED | Một bước thất bại | Mã lỗi, bước, retry/cleanup |
+| DEGRADED | Có resource nhưng dịch vụ suy giảm | Cảnh báo, runbook và hỗ trợ |
+| UPDATING | Đang scale, rotate hoặc upgrade | Hành động đang chạy và rủi ro |
+| DELETING | Đang thu hồi có kiểm soát | Tác động dữ liệu và tiến trình |
+| DELETED | Đã thu hồi theo policy | Audit và retention metadata phù hợp |
 
-Trước khi mở package trong service catalog, hãy xác nhận:
+Các provider có trạng thái riêng; IDP nên ánh xạ rõ nhưng không giả vờ các hệ thống có semantics giống hệt nhau.
 
-- [ ] Package có ID, tên, mô tả, owner và trạng thái vòng đời rõ ràng.
-- [ ] Capability, use case phù hợp và non-goals được mô tả.
-- [ ] Tier/profile có khác biệt cụ thể, có thể kiểm tra và được hỗ trợ.
-- [ ] SLO/SLI, measurement window và phạm vi trách nhiệm được định nghĩa.
-- [ ] Support channel, giờ hỗ trợ, response target và escalation được công bố.
-- [ ] Quota, hard/soft limit, rate limit và hành vi khi vượt ngưỡng được mô tả.
-- [ ] Isolation, identity, authorization, encryption và data classification được xác định.
-- [ ] Backup, restore, retention, upgrade và incident runbook có owner.
-- [ ] Platform responsibilities và consumer responsibilities được phân định.
-- [ ] Cost model, cost center, estimate và budget guardrail có sẵn khi cần.
-- [ ] Onboarding API/portal, input/output contract và error model được kiểm tra.
-- [ ] Package version, deprecation policy và migration path được công bố.
-- [ ] Có dashboard và chỉ số theo dõi reliability, support, utilization, cost và adoption.
-- [ ] Có quy trình review định kỳ với consumer và owner.
+### 17.3. Idempotency và lỗi một phần
 
-Định nghĩa gói dịch vụ với năng lực, mức hỗ trợ và giới hạn rõ ràng giúp shared services trở thành những sản phẩm nội bộ có thể khám phá, so sánh và tiêu thụ an toàn. Khi capability, tier, SLO, support, quota, bảo mật, chi phí và vòng đời được công bố thành một contract nhất quán, lập trình viên biết mình sẽ nhận được gì và cần chịu trách nhiệm phần nào. Đội nền tảng có cơ sở để vận hành, đo lường và cải tiến dịch vụ dùng chung mà không phải xử lý từng yêu cầu như một ngoại lệ riêng lẻ.
+Yêu cầu tạo database có thể timeout sau khi provider đã tạo thành công. Nếu client gửi lại, workflow phải:
+
+- Kiểm tra idempotency key và payload/actor liên quan.
+- Tra cứu request-resource mapping bền vững.
+- Reconcile với provider trước khi quyết định tạo mới.
+- Resume phần binding hoặc catalog chưa hoàn tất nếu an toàn.
+- Không tự xóa database có dữ liệu vì một bước hậu cấp phát lỗi.
+- Trả trạng thái FAILED/PARTIAL có resource refs và quy trình khắc phục được phép.
+
+**Một click Create có thể tạo chi phí và state thật.** Đó là lý do contract retry, timeout, cleanup và audit phải được thiết kế trước khi phát hành.
+
+### 17.4. Ví dụ lỗi có đường sửa
+
+~~~json
+{
+  "requestId": "req-204",
+  "state": "FAILED",
+  "failedStep": "quota-validation",
+  "error": {
+    "code": "STORAGE_QUOTA_EXCEEDED",
+    "policyReference": "quota-policies/dev-database",
+    "message": "Storage yeu cau vuot quota con lai cua nhom",
+    "remediation": "Chon preset nho hon hoac gui yeu cau tang quota",
+    "retryable": false
+  },
+  "supportRoute": "platform-data-help"
+}
+~~~
+
+Một lỗi quota không nên bị trả thành “500 Internal Server Error” khiến người dùng phải liên hệ kỹ sư vận hành để biết phải giảm preset. Ngược lại, lỗi provider hoặc trạng thái không thể xác minh không được hiển thị như lỗi người dùng chỉ để tỷ lệ backend success trông đẹp.
+
+## 18. Guardrails và chính sách bảo vệ gắn với package
+
+Gói tự phục vụ có thể cấp quyền vào dữ liệu, tài nguyên có chi phí và đường mạng. Guardrail không được chỉ tồn tại ở giao diện.
+
+### 18.1. Ma trận rủi ro và kiểm soát
+
+| Rủi ro | Kiểm soát | Điểm thực thi đáng tin |
+| --- | --- | --- |
+| Tạo resource cho team khác | Authn/Authz/owner verification | IDP API + provider IAM |
+| Vượt quota/budget | Quota policy, approval, rate limit | API, IaC, provider và billing checks |
+| Database/bucket lộ internet | Network profile/private access policy | Provider/network policy, admission |
+| Secret bị lộ | Secret manager, workload identity, log redaction | Identity/secret service, CI/CD, runtime |
+| Dữ liệu nhạy cảm vào vùng không phù hợp | Data class và allowed-region policy | API + provider placement |
+| Resource vô chủ | Owner trong registry, labels, catalog references | API + reconcile/inventory |
+| Backup/retention sai | Data-tier policy, retention và restore procedures | Provider, backup controller |
+| Xóa dữ liệu ngoài ý muốn | Delete protection, confirmation và approval | API + provider lifecycle |
+| Queue message không ai xử lý | DLQ/lag alerts, consumer ownership | Broker/monitoring |
+| TTL hết nhưng tài nguyên vẫn tính phí | Expiry policy + reconcile/notification | Lifecycle controller + cost review |
+
+### 18.2. Điều kiện bắt buộc và lựa chọn mặc định
+
+**Điều kiện bắt buộc** có thể gồm private network, least privilege, encryption, owner hợp lệ, data class, quota và audit tùy policy.
+
+**Mặc định khuyến nghị** có thể gồm size small, default region phù hợp, storage/TTL có thể thay, dashboard preset và retention trong khoảng hỗ trợ.
+
+Nếu người dùng chọn medium trong quota, đó là override hợp lệ. Nếu yêu cầu tắt audit khi policy bắt buộc, đó là violation. Nếu muốn một region chưa được offering hỗ trợ nhưng không vi phạm tổ chức, đó có thể là out-of-scope chứ không phải security exception.
+
+### 18.3. Mô hình ngoại lệ có thời hạn
+
+Một trường hợp cần vượt giới hạn phải xác định:
+
+- Policy hoặc quota bị tác động.
+- Lý do nghiệp vụ/khả năng kỹ thuật.
+- Team và workload có trách nhiệm.
+- Môi trường, loại dữ liệu, region và tài nguyên liên quan.
+- Thẩm quyền phê duyệt và đánh giá rủi ro.
+- Biện pháp kiểm soát bù, thời hạn và quy trình rà soát.
+- Audit và đường thu hồi khi hết hạn.
+
+**Không phải policy nào cũng cho phép ngoại lệ.** Một gói “giúp người dùng tự phục vụ” không có nghĩa mọi ràng buộc đều có thể bỏ qua bằng ticket.
+
+## 19. Capacity, quota, throughput và giới hạn hợp đồng
+
+Giới hạn cần được trình bày theo **đơn vị người dùng hiểu** và theo nơi thực thi.
+
+### 19.1. Bốn nhóm giới hạn khác nhau
+
+1. **Input constraints:** tên, preset, engine version, region, retention, data class.
+2. **Entitlement/quota:** team được tạo bao nhiêu instance, dung lượng hoặc message rate.
+3. **Provider capacity:** có đủ tài nguyên thực tế để đáp ứng request trong kỳ không.
+4. **Service performance envelope:** giới hạn latency/throughput hoặc mức chất lượng có bằng chứng đo.
+
+Ví dụ:
+
+- Gói cho phép tối đa 50 GB database là **giới hạn input/quota**.
+- Provider có thể tạm không có capacity ở một vùng dù request trong quota.
+- 50 GB storage không có nghĩa mọi query đạt 5 ms.
+- Một gói queue cho phép nhiều message/giây không chứng minh consumer sẽ xử lý kịp nếu ứng dụng gọi API bên ngoài chậm.
+
+### 19.2. Hard limit, soft limit và tăng mức hỗ trợ
+
+| Loại | Hành vi | Trải nghiệm nên có |
+| --- | --- | --- |
+| **Hard limit** | Không vượt được do policy, provider hoặc phạm vi | Từ chối rõ và giải thích lựa chọn khác |
+| **Soft limit / quota tăng được** | Có thể xin thêm khi được đánh giá | Hiện usage và mẫu yêu cầu tăng quota |
+| **Recommended default** | Giá trị ban đầu có thể đổi | Cho phép chọn preset khác hợp lệ |
+| **Capacity unavailable** | Provider hiện không cấp được dù request hợp lệ | Retry/backoff, trạng thái và đường hỗ trợ |
+| **Unsupported size class** | Không có contract cho cấu hình này | Offering khác hoặc assisted review |
+
+Không dùng thông báo “quota exceeded” khi thực tế là “provider unavailable”; chúng cần những hành động khác nhau.
+
+### 19.3. Limits cần có nơi đo và nơi thực thi
+
+Gói nên công bố:
+
+- Quy tắc tính quota theo team hoặc billing account.
+- Cửa sổ tính: tức thời, theo tháng, theo burst hay theo tài nguyên còn tồn.
+- Đơn vị: GB, GiB, request/giây, số instance, partitions, connections.
+- Khi chạm giới hạn: reject, throttle, scale, alert hay approval.
+- Cách xem quota còn lại, cập nhật và độ trễ của phép đo.
+- Đường chuyển tier và tác động chi phí.
+
+Nếu hai nhóm dùng chung broker, policy cần đảm bảo một tenant không chiếm hết công suất của tenant khác ngoài ràng buộc đã công bố.
+
+## 20. Giá và TCO phải phản ánh vòng đời gói
+
+Dịch vụ phụ trợ có chi phí không chỉ khi tạo resource mà còn khi duy trì nó.
+
+| Nhóm chi phí | Database | Cache | Queue/Stream | Object storage |
+| --- | --- | --- | --- | --- |
+| Compute/capacity | Engine instance, replica | Node/memory | Broker, partitions/throughput | Storage class/requests |
+| Data storage | Storage, logs, backup | Persistence khi có | Message retention | Object bytes, old versions |
+| Network | Cross-zone/region, egress | Network traffic | Message transfer | Download/egress |
+| Reliability | HA, backup, DR | Replicas/failover | Redundancy/retention | Replication/version |
+| Operations | Upgrade, tuning, restore | Eviction/tuning | Lag/DLQ, replay | Lifecycle/audit |
+| IDP layer | API/workflow, IAM, catalog | Tương tự | Tương tự | Tương tự |
+
+### 20.1. Định nghĩa cost envelope
+
+Một offering có thể cho người dùng thấy:
+
+- **Chi phí ước lượng hàng tháng** theo preset và giả định usage.
+- **Chi phí biến đổi** có thể tăng theo request, dữ liệu, egress hoặc retained backups.
+- **Chủ thể trả chi phí**: team, cost center hoặc ngân sách nền tảng.
+- **Quota/alert** khi gần ngân sách.
+- **Tác động của lifecycle**: tắt resource, delete, backup retention, TTL và migrate tier.
+
+Không được khẳng định một mức giá cố định nếu provider tính usage động. Có thể dùng ranges, assumptions và liên kết nguồn cost đáng tin.
+
+### 20.2. Ví dụ tính toán tránh nhầm lẫn
+
+Giả định:
+
+- Có 10 database dev, mỗi database tốn **12 đơn vị tiền/30 ngày** khi tồn tại đủ kỳ.
+- Mỗi database thật sự chỉ cần dùng 10 ngày.
+- Chi phí được giả định tuyến tính theo thời gian, không có phí tối thiểu hoặc backup còn tồn.
+
+Nếu không cleanup:
+
+\[
+C_{\text{full}}=10\times12=120
+\]
+
+Nếu xóa sau 10 ngày:
+
+\[
+C_{\text{ttl}}=10\times12\times10/30=40
+\]
+
+Chênh lệch giả định là **80 đơn vị tiền**.
+
+Ví dụ cho thấy giá trị của lifecycle. Nhưng chi phí thực tế có thể không tuyến tính, còn dữ liệu backup, network hoặc storage sau xóa; chỉ kết luận tiết kiệm thực khi đối chiếu dữ liệu billing tương ứng.
+
+### 20.3. TCO của bản thân gói
+
+Ngoài hóa đơn provider, nền tảng phải trả cho:
+
+- Thiết kế contract, bảo mật, tích hợp IaC/API.
+- Test và duy trì template/sdk.
+- Alert, runbook, hỗ trợ, on-call, incident.
+- Nâng version, rotate, backup/restore drill.
+- Migration, deprecation và cleanup.
+- Data governance, audit, lưu trữ telemetry.
+- Quản lý các ngoại lệ.
+
+Một gói chỉ có vài người dùng nhưng yêu cầu on-call production phức tạp có thể không phù hợp tự phục vụ tiêu chuẩn. Đường assisted hoặc hợp tác với nhóm chuyên trách có thể hợp lý hơn.
+
+## 21. Ma trận trách nhiệm của một gói dịch vụ
+
+“Mình dùng managed service” không trả lời ai chịu trách nhiệm khi ứng dụng không kết nối được, dữ liệu không thể restore hoặc message bị xử lý trùng.
+
+| Hoạt động | Platform team | Application team | Data/SRE/Provider |
+| --- | --- | --- | --- |
+| Package contract và docs | Định nghĩa scope, API, support, version | Góp phản hồi JTBD | Review rủi ro/vận hành |
+| Provision và binding | Workflow, guardrail, trạng thái, IAM mapping | Chọn cấu hình hợp lệ, owner | Backend provisioning/provider |
+| Database schema/query | Hướng dẫn, SDK/template nếu cam kết | Thiết kế schema, migration, query và dữ liệu | DBA hỗ trợ theo hợp đồng |
+| Cache invalidation | Preset, monitor, engine availability | TTL nghiệp vụ, fallback, key strategy | Cache engine/infra health |
+| Queue consumer | Queue ACL, DLQ/metrics, retry preset | Idempotency, ack, handler và side effect | Broker health/capacity |
+| Object content | Bucket policy, encryption/lifecycle controls | Nội dung, file validation, quyền business | Durability/provider operations |
+| Backup và restore | Công bố tier, workflow, audit | Chọn mức phù hợp, xác minh dữ liệu khôi phục | Thực hiện/điều hành restore theo ownership |
+| Credential rotate | Binding, secret reference, chính sách | Client reconnect và rollout phù hợp | IAM/secret provider |
+| Incident | Triage phần IDP và truyền thông | Triage app và cung cấp correlation IDs | Provider/service restoration |
+| Cost | Quota, tags, usage visibility, chính sách | Sizing, usage, xóa instance không cần | Billing và kiểm soát hạ tầng |
+| Delete/retire | Workflow và bảo vệ xóa | Phê duyệt vòng đời dữ liệu/ngắt consumer | Provider deprovision/retention |
+
+Mỗi tổ chức cần tinh chỉnh ma trận theo mô hình hỗ trợ. Một database có thể do đội dữ liệu trung tâm sở hữu, còn Platform Engineering chỉ đóng vai trò cung cấp đường self-service. **Hợp đồng với developer phải chỉ đúng tuyến hỗ trợ**, không che giấu ranh giới nội bộ.
+
+### 21.1. Ranh giới app–platform trong một sự cố
+
+Giả sử database đang healthy ở provider nhưng ứng dụng lỗi:
+
+- **Lỗi role/binding do workflow tạo sai:** trách nhiệm của nền tảng hoặc chủ thể quản lý identity.
+- **Query quá chậm vì N+1 hoặc index thiếu:** chủ yếu thuộc nhóm ứng dụng/DBA theo hợp đồng.
+- **Provider zone có sự cố:** nhóm chịu trách nhiệm tài nguyên phối hợp với nhà cung cấp, cập nhật status.
+- **Backup không khôi phục theo mức đã cam kết:** incident của gói cần owner rõ; không chỉ nói “cloud provider có backup”.
+- **Application schema migration thất bại:** trách nhiệm ứng dụng hoặc shared workflow nếu nền tảng đã nhận hỗ trợ migration.
+
+Người dùng không cần nhớ cấu trúc tổ chức. Có thể có **một support entrypoint**, rồi nội bộ định tuyến theo ma trận trách nhiệm.
+
+## 22. Tiêu chí chuyển từ preview sang supported
+
+Một gói không trở thành supported chỉ vì đã chạy thành công một lần.
+
+### 22.1. Operational readiness checklist
+
+| Trụ cột | Kiểm tra trước khi phát hành |
+| --- | --- |
+| **Product fit** | JTBD, cohort, exclusions, offering card rõ |
+| **Technical contract** | Input/output, READY, API version, idempotency, errors |
+| **Security** | IAM, secret, network, encryption, audit, policy tested |
+| **Reliability** | Workflow retry/reconcile, timeout, stuck-state alerts |
+| **Lifecycle** | Create, bind, update, deprovision được kiểm thử theo scope |
+| **Data safety** | Backup/retention/restore theo tier có bằng chứng |
+| **Observability** | Metrics, traces/logs cần thiết, correlation ID |
+| **Support** | Owner, kênh, giờ, incident, escalation, runbook |
+| **Capacity/FinOps** | Quota, usage, cost allocation, limits và cleanup |
+| **Documentation** | Tài liệu chọn gói, hướng sử dụng, lỗi, giới hạn |
+| **Compatibility** | Engine/client/template version, EOL và migration |
+| **Pilot** | Người dùng thật hoàn tất job, guardrails ổn |
+| **Decision** | Chủ thể có thẩm quyền chấp thuận trạng thái supported |
+
+### 22.2. Các phép kiểm chứng theo gói
+
+**Database:** Có thể tạo và kết nối bằng identity ứng dụng, gián đoạn provider được quan sát, restore drill đạt trong phạm vi cam kết, không lộ credential.
+
+**Cache:** Thử memory pressure/eviction/failover nếu gói hứa hỗ trợ, quan sát hit/miss, client có hướng fallback khi cache mất.
+
+**Queue/stream:** Thử duplicate delivery, consumer restart, retry/DLQ, lag và retention; phân biệt tính chất của provider với side effect nghiệp vụ.
+
+**Object storage:** Thử quyền truy cập sai bị từ chối, private access policy, lifecycle rule, version/retention khi áp dụng và cách thu hồi binding.
+
+**Mọi gói:** Thử quota exceeded, idempotent retry, provider timeout sau khi resource đã tạo, lỗi binding, owner bị thu hồi quyền, delete có dữ liệu và trường hợp thiếu telemetry. Không nhất thiết hỗ trợ mọi failure mode, nhưng những trường hợp đã cam kết phải có hành vi và support route rõ.
+
+### 22.3. Đừng nhầm pilot đạt với production readiness
+
+Một pilot PostgreSQL dev/test đạt tỷ lệ completion cao chưa chứng minh gói phù hợp production. Cần đánh giá thêm dữ liệu thực, RPO/RTO, HA, incident response, on-call, maintenance, backup restore và chi phí.
+
+Có thể nâng trạng thái **Dev Standard** thành supported trong scope đã kiểm chứng mà không mở Production Standard. Đây là cách cung cấp giá trị sớm mà vẫn minh bạch.
+
+## 23. Quản lý phiên bản và thay đổi package contract
+
+Một gói sẽ thay đổi khi provider nâng cấp engine, chính sách bảo mật đổi, template được cải tiến hoặc mở rộng môi trường. Nếu không có versioning, người dùng khó biết vì sao cùng request tạo ra kết quả khác nhau.
+
+### 23.1. Bốn lớp version quan trọng
+
+| Lớp | Ví dụ | Tác động |
+| --- | --- | --- |
+| Offering contract | PostgreSQL Dev Standard v1 → v2 | Scope, khả năng, đầu vào/đầu ra, support |
+| IaC/operator/provider adapter | Module backend nâng version | Cách hiện thực, trạng thái, reconciliation |
+| Engine/client | DB engine version, driver/SDK | Tính tương thích ứng dụng |
+| Policy/default | Quota mới, encryption control, preset khác | Quyền và cấu hình của request |
+
+**Không phải mọi thay đổi provider đều cần đổi offering version**, nhưng mọi thay đổi làm khác hành vi cam kết có thể cần version, migration hoặc thông báo phù hợp.
+
+### 23.2. Tương thích khi nâng gói
+
+Kiểm tra:
+
+- API có thay đổi breaking với automation cũ không?
+- Field cũ có bị loại bỏ hoặc đổi ý nghĩa không?
+- Instance hiện có được nâng tự động hay chỉ instance tạo mới?
+- Điều kiện READY có đổi không?
+- Mặc định mới có áp lên instance cũ không?
+- Backup/restore, retention hoặc IAM thay đổi có ảnh hưởng dữ liệu không?
+- Có thể rollback/migrate an toàn không?
+- Chủ sở hữu consumer đã được thông báo và có kênh hỗ trợ chưa?
+
+Không nên coi việc đổi default là bắt buộc tất cả instance cũ phải theo ngay. Ngược lại, khi mandatory policy đổi và có hiệu lực với fleet hiện có, cần kế hoạch đánh giá tuân thủ và chuyển đổi có mốc cụ thể.
+
+### 23.3. Deprecation theo vòng đời
+
+Một lộ trình có trách nhiệm:
+
+1. Xác định gói/version sẽ hết hỗ trợ và lý do.
+2. Đếm instance và consumer đang phụ thuộc, xác minh owner.
+3. Công bố phạm vi ảnh hưởng và bản thay thế.
+4. Cung cấp migration path, checklist dữ liệu, kiểm tra kết nối.
+5. Đặt thời gian/điều kiện ngừng tạo mới và thời hạn hỗ trợ có thẩm quyền.
+6. Theo dõi tiến độ chuyển và xử lý trường hợp khó.
+7. Thực hiện deprovision/resource retirement theo retention và audit.
+8. Cập nhật catalog để gói retired không còn bị quảng bá như offering mới.
+
+**Retire package không đồng nghĩa xóa ngay dữ liệu của mọi instance.** Lifecycle dữ liệu và quyền của owner phải được xử lý riêng.
+
+## 24. Đo liệu gói dịch vụ có thật sự tạo giá trị
+
+Một gói có thể được phát hành nhưng không tạo giá trị nếu ít nhóm đủ điều kiện biết đến, workflow thường lỗi hoặc ứng dụng phải nhờ support mới kết nối được. Cần đo cả **phạm vi được phục vụ**, **mức sử dụng**, **kết quả cuối hành trình**, **chất lượng vận hành** và **chi phí**.
+
+### 24.1. Funnel theo từng offering
+
+Đối với một gói, định nghĩa:
+
+- **Demand:** số công việc thực sự cần một loại dịch vụ, đã loại duplicate/retry.
+- **Eligible:** số công việc nằm trong phạm vi và điều kiện gói.
+- **Adopted:** số công việc đủ điều kiện chọn self-service IDP.
+- **Ready:** số request tạo resource/binding đạt điều kiện cuối.
+- **Self-served:** số công việc hoàn tất mà không cần platform team thao tác thay.
+- **Out of scope:** nhu cầu chưa có offering hỗ trợ, không tự động là vi phạm policy.
+- **Denied:** nhu cầu bị từ chối vì vi phạm điều kiện bắt buộc.
+- **Failed:** workflow hoặc provider không hoàn tất dù request đã được chấp nhận.
+
+Giả sử một tháng có 140 nhu cầu cấp database dev/test và cache chuẩn (đã loại trùng retry):
+
+- 100 nhu cầu nằm trong phạm vi offering hiện có.
+- 80 trong 100 chọn self-service.
+- 68 trong 80 đạt READY và binding được kiểm chứng, không cần can thiệp.
+
+| Chỉ số | Công thức | Kết quả |
+| --- | --- | ---: |
+| **Coverage** | 100 / 140 | **71,4%** |
+| **Adoption in scope** | 80 / 100 | **80%** |
+| **Success trong số bắt đầu qua IDP** | 68 / 80 | **85%** |
+| **Self-service completion trong scope** | 68 / 100 | **68%** |
+| **Tỷ trọng toàn bộ nhu cầu được tự phục vụ** | 68 / 140 | **48,6%** |
+
+Một báo cáo chỉ ghi “85% thành công” có thể che 40 yêu cầu ngoài scope và 20 yêu cầu chưa chọn IDP. Báo 48,6% mà không phân tích scope có thể che cải thiện quan trọng trong offering hiện có. Cần trình bày các mẫu số cùng nhau.
+
+### 24.2. Metric contract cho một offering
+
+| Trường | Ví dụ |
+| --- | --- |
+| Metric name | postgresql-dev-verified-ready-rate |
+| Population | Yêu cầu đủ điều kiện tạo PostgreSQL Dev Standard |
+| Numerator | Request đã đạt READY và probe/binding đạt |
+| Denominator | Request hợp lệ đã tiếp nhận, khử trùng theo job |
+| Measurement window | 28 ngày, xác định thời điểm bắt đầu/kết thúc |
+| Segments | Team, size preset, environment, version, region |
+| Sources | API event, workflow state, provider reconcile, support intervention |
+| Quality checks | Missing IDs, mất event, duplicate retry, provider lag |
+| Owner | Platform Data capability owner |
+| Decision | Cải thiện provisioning hay mở rộng gói |
+
+Một chỉ số API availability không thay thế verified-ready-rate. Cũng không thể gọi mỗi request trả 202 là một hành trình self-service hoàn tất.
+
+### 24.3. Bộ scorecard cân bằng
+
+| Góc nhìn | Chỉ số | Dấu hiệu cần hành động |
+| --- | --- | --- |
+| **Developer** | p75 request-to-READY, kể cả binding | Delay ở bước nào? |
+| **Developer** | Tỷ lệ self-service completion | Có phải nhờ người khác không? |
+| **Developer** | Số lần retry và ticket/100 hành trình | Thông báo lỗi có giúp tự sửa không? |
+| **Product** | Coverage, adoption và out-of-scope requests | Gói nào còn thiếu hoặc khó tìm? |
+| **Reliability** | Workflow stuck, provider failures, restore drill | Hợp đồng có đạt không? |
+| **Security** | Policy denial đúng/sai, bypass, secret incidents | Guardrail đủ mạnh nhưng không gây lỗi giả? |
+| **Governance** | Resource thiếu owner, TTL quá hạn | Vòng đời có đáng tin không? |
+| **FinOps** | Chi phí/tài nguyên, unused resource, TCO per successful job | Self-service có làm tăng hóa đơn? |
+| **Operations** | On-call toil, escalation, incident severity | Đội hỗ trợ có đủ năng lực khi mở rộng? |
+
+Tách scorecard theo offering/tier: một đối tượng cache dev có thể không cần RPO như database production; việc gộp chúng thành một SLO “shared services healthy” không giúp xác định rủi ro.
+
+### 24.4. Phản hồi định tính bổ sung telemetry
+
+Phỏng vấn developer sau một hành trình:
+
+- Họ có phân biệt được dev và production tier không?
+- Có hiểu vì sao một gói không hỗ trợ dữ liệu nhạy cảm không?
+- Họ có thể tự xem quota và dự đoán chi phí không?
+- Khi workflow lỗi, họ biết request ID và cách xử lý không?
+- Họ có biết ai phụ trách backup/restore hoặc DLQ không?
+- Khi định xóa resource, họ hiểu tác động tới dữ liệu không?
+
+Những câu hỏi này kiểm tra **chất lượng lời hứa sản phẩm**, không chỉ chất lượng API.
+
+## 25. Tình huống xuyên suốt: định nghĩa bốn gói cho một IDP
+
+**Bối cảnh giả định:** Công ty Bình Hải có 20 nhóm ứng dụng, trong đó nhiều nhóm làm HTTP service stateless. Tổ chức đã dùng Git, CI/CD, IaC, SSO, secret manager, managed PostgreSQL, cache, queue và object storage. Developer phải gửi ticket để nhận tài nguyên, đôi khi không biết ai đảm nhiệm backup hoặc cleanup.
+
+Nhóm Platform Engineering muốn đưa các năng lực đó vào IDP với golden path “tạo ứng dụng, cấp resource, deploy và vận hành”. Thay vì phơi toàn bộ menu của cloud provider, họ định nghĩa bốn gói dựa theo nhu cầu phổ biến.
+
+### 25.1. Phạm vi giai đoạn đầu
+
+| Gói | Năng lực chính | Mức hỗ trợ ban đầu | Giới hạn rõ |
+| --- | --- | --- | --- |
+| **PostgreSQL Dev Standard** | SQL transaction, private DB, app binding, status | Supported trong dev/test sau pilot | Không production, không sensitive data, storage/size trong quota |
+| **Cache Dev Small** | Key/value cache private, TTL/preset, metrics | Supported trong dev/test | Dữ liệu có thể tái tạo, không hứa durability như database |
+| **Work Queue Dev Standard** | Async jobs, publish/consume rights, retry/DLQ | Supported trong dev/test | Payload, retention và throughput trong hạn mức |
+| **Private Object Bucket Dev** | Lưu file thử nghiệm, private IAM, lifecycle | Supported trong dev/test | Region/data class/retention và quota theo policy |
+
+Từng gói có form, status, owner và support route. Đối với production, nhóm ghi rõ **cần đánh giá và offering riêng**, không ẩn nút rồi dùng ngầm tier dev.
+
+### 25.2. Lựa chọn cho ứng dụng đặt hàng
+
+Nhóm ứng dụng muốn xây **order-api**:
+
+- Lưu order: PostgreSQL Dev Standard vì cần transaction và schema.
+- Tăng tốc xem sản phẩm: Cache Dev Small vì kết quả có thể tái tạo; app phải xử lý miss/invalidation.
+- Gửi email: Work Queue Dev Standard, app phải có consumer idempotent để chống xử lý trùng.
+- Lưu invoice PDF giả: Private Object Bucket Dev, với scoped identity và lifecycle.
+
+Có thể không cần cache ở phiên bản đầu nếu chưa có dữ liệu đo cho thấy cần. **Gói có sẵn không tạo nghĩa vụ phải sử dụng.** Một API tốt gợi ý dependency theo job nhưng tránh tạo tài nguyên không cần thiết.
+
+### 25.3. Gói cần mô tả dependency nào là bắt buộc
+
+| Dependency | Cần cho tính năng nào? | Nếu không READY |
+| --- | --- | --- |
+| PostgreSQL | Ghi và đọc đơn hàng | Không thể công bố toàn dịch vụ READY |
+| Work Queue | Gửi email nền theo yêu cầu hiện tại | Có thể ứng dụng vẫn chạy HTTP nhưng thiếu chức năng; báo PARTIAL nếu hợp đồng có hỗ trợ |
+| Object Storage | Tài liệu/hóa đơn thử nghiệm | Những chức năng file chưa dùng được |
+| Cache | Tối ưu độ trễ đọc | Có thể fallback sang database nếu app được thiết kế phù hợp |
+
+Nếu người dùng tạo một service bundle với ba resource bắt buộc, IDP phải thống nhất khi nào **bundle READY** và khi nào **PARTIAL/FAILED**. Không được trả “All resources created successfully” nếu queue binding chưa có quyền consume.
+
+### 25.4. Một lỗi thật được mô phỏng
+
+Workflow tạo PostgreSQL và bucket thành công, nhưng queue provider timeout sau khi nhận request. Trong lúc đó secret binding của database cũng chưa xác minh được.
+
+Hành vi tốt:
+
+1. Trả request ID và trạng thái chưa hoàn tất.
+2. Ghi resource refs đã tạo, tránh cấp trùng khi retry.
+3. Reconcile queue theo idempotency key trước khi tạo mới.
+4. Kiểm tra identity/network binding cho database.
+5. Đánh dấu từng dependency READY/FAILED/PENDING.
+6. Không tự xóa database nếu ứng dụng đã ghi dữ liệu vào.
+7. Có retry hoặc cleanup có kiểm soát và support owner.
+8. Chỉ đánh dấu golden path READY khi điều kiện hoàn tất thực sự đạt.
+
+Nếu ba ngày sau bucket dev vẫn tồn tại dù app đã retired, lifecycle phải thông báo và cleanup theo TTL/data policy. Một gói tốt vừa giúp tạo nhanh vừa giúp **thu hồi an toàn**.
+
+### 25.5. Đánh giá kết quả trước khi mở rộng
+
+Sau pilot, giả sử 30 hành trình cấp resource độc lập đủ điều kiện:
+
+- 24 hoàn tất self-service tới READY.
+- 3 thất bại vì network/identity config.
+- 2 thất bại vì quota mà form không hiển thị thông tin kịp.
+- 1 bị stuck khi provider timeout.
+- Có 4 cache dev quá TTL chưa được cleanup.
+
+Tỷ lệ completion trong cohort pilot là:
+
+\[
+24/30=80\%
+\]
+
+Đây là kết quả khả quan nhưng **chưa đủ để mở production**. Nhóm cần ưu tiên sửa binding, quota feedback, stuck-state recovery và cleanup, rồi kiểm thử backup/restore, HA/on-call và policy dữ liệu trước khi định nghĩa production tier.
+
+### 25.6. Công bố kết luận trung thực
+
+Một báo cáo có thể nói:
+
+> “Bốn gói dev/test đã được thử với các nhóm đủ điều kiện. Tỷ lệ hoàn tất self-service trong cohort đạt 80%. Các lỗi tập trung ở binding, quota và provider timeout; cơ chế cleanup còn cần cải thiện. Nhóm sẽ sửa các điểm này và tiếp tục đo trước khi mở rộng. Chưa có cam kết production.”
+
+Người dùng nhận được **bằng chứng, giới hạn và quyết định kế tiếp**, không phải tuyên bố chung “nền tảng đã hỗ trợ mọi dịch vụ dữ liệu”.
+
+## 26. Quy trình cải tiến gói dựa trên phản hồi
+
+Một service package là sản phẩm có vòng đời; cách định nghĩa ban đầu hiếm khi hoàn hảo.
+
+~~~mermaid
+flowchart LR
+    A["Feedback / telemetry / support"] --> B["Xác minh JTBD và điểm nghẽn"]
+    B --> C["Giả thuyết về gói / tier / default"]
+    C --> D["Pilot thay đổi có giới hạn"]
+    D --> E["Đo completion, cost và guardrail"]
+    E --> F["Quyết định giữ, sửa, mở rộng, dừng"]
+    F --> G["Version offering + docs + notify"]
+    G --> A
+~~~
+
+### 26.1. Câu hỏi quyết định khi nhu cầu tăng
+
+Giả sử nhiều nhóm yêu cầu gói cache lớn hơn:
+
+- Đó là thay đổi preset trong quota hay nhu cầu tier hỗ trợ mới?
+- Tính sẵn sàng và failover có cần khác không?
+- Chi phí shared/dedicated và tác động tenant khác là gì?
+- Có thể scale existing instance an toàn không?
+- Có cần monitoring/alert bổ sung?
+- Số nhóm hưởng lợi, tần suất và mức tự phục vụ hiện tại ra sao?
+- Có thể thử ở dev/test trước khi cam kết production không?
+
+Đôi khi chỉ cần thêm preset medium; không phải mọi yêu cầu tăng capacity đều đòi tạo gói “Cache Enterprise” riêng.
+
+### 26.2. Khi nào nên dừng hoặc gộp gói?
+
+Có thể xem xét deprecate/gộp nếu:
+
+- Gói ít nhu cầu và chi phí bảo trì cao.
+- Provider/engine EOL hoặc không đáp ứng policy.
+- Nhiều gói có cùng contract và người dùng thường chọn nhầm.
+- Nhu cầu đã được một offering khác đáp ứng tốt hơn.
+- SLO hoặc support không còn khả thi với ngân sách/đội vận hành.
+
+Dừng cung cấp phải có migration và xử lý dữ liệu/các consumer, không chỉ xóa khỏi catalog. **Tỷ lệ sử dụng thấp không phải lý do duy nhất**: một gói ít dùng vẫn có thể phục vụ nghĩa vụ quan trọng hoặc sự cố hiếm nhưng mức tác động lớn.
+
+## 27. Các sai lầm thường gặp khi đóng gói dịch vụ phụ trợ
+
+| Anti-pattern | Tác hại | Cách sửa |
+| --- | --- | --- |
+| Đặt tên gói bằng tên vendor nhưng không nêu kết quả | Người dùng phải đoán khả năng | Mô tả JTBD, outcome và scope |
+| Gọi mọi tài nguyên là “production ready” | Lời hứa vận hành sai | Tier, SLO, runbook và readiness gate |
+| Chỉ hỗ trợ Create | Resource tồn tại nhưng không được vận hành/thu hồi | Day-2 operations và lifecycle contract |
+| Gọi HTTP 202 là thành công | App có thể chưa kết nối được | READY có probe/binding |
+| Phơi mọi tham số provider lên form | Developer phải làm việc của infra team | Preset theo job và lựa chọn có ý nghĩa |
+| Coi mọi default là bắt buộc | Người dùng bị chặn vô lý | Tách recommended và mandatory |
+| Cho quyền admin chung trong service binding | Vượt quyền dữ liệu giữa các nhóm | Workload identity và scoped permissions |
+| Không có owner trong catalog | Không ai nhận alert và hóa đơn | Owner được xác minh khi cấp và cập nhật |
+| Gói dev dùng cho production vì cùng engine | Thiếu backup, on-call, policy | Scope và tier tách biệt |
+| Chỉ công bố quota, không nói performance | Người dùng hiểu hạn mức là bảo đảm tốc độ | Tách hard limit, capacity, envelope |
+| Tuyên bố có backup nhưng không thử restore | Không thể tin vào khả năng phục hồi | Restore drill và RPO/RTO khi cam kết |
+| Hứa queue exactly-once cho mọi business side effect | Dữ liệu bị xử lý trùng | Message contract, idempotent consumer |
+| Không nêu giới hạn retention/DLQ | Message tồn lâu, cost tăng | Retention, DLQ owner và replay runbook |
+| Bucket public theo mặc định | Rò rỉ dữ liệu | Private access, encryption, policy |
+| Retry tạo resource mới sau timeout | Instance trùng, chi phí và drift | Idempotency, reconciliation |
+| Tự xóa resource stateful khi một bước fail | Mất dữ liệu | Partial status, compensation có quyền |
+| Hứa SLO provider thành SLO ứng dụng | Tranh cãi ranh giới trách nhiệm | Phân lớp provider/IDP/app |
+| Một package cho mọi environment/dữ liệu | Không kiểm soát được rủi ro | Scope theo environment, data class |
+| Không tính support và migration trong TCO | Giá thấp giả | TCO nhiều kỳ theo vòng đời |
+| Không version offering/API | Break consumer tự động | Contract version, changelog, migration |
+| Coi số instance tạo là thành công sản phẩm | Bỏ qua giá trị và chi phí | Coverage/adoption/verified READY/guardrails |
+
+## 28. Bài tập: tự định nghĩa gói trước khi viết automation
+
+**Bối cảnh giả định:** Một tổ chức có managed PostgreSQL, cache, queue và object storage đang vận hành trong cloud; có IAM, secret manager, service catalog, IaC và CI/CD. Các nhóm ứng dụng muốn self-service nhưng đội platform chỉ đủ nguồn lực hỗ trợ hai gói dev/test đầu tiên. Production database cần DBA/SRE tham gia, trong khi nhiều nhóm muốn mở thêm vùng lưu trữ.
+
+Trong một tháng, có 160 nhu cầu cấp dịch vụ phụ trợ sau khi loại trùng retry. Có 112 nhu cầu thuộc scope hai offering đang thử. Trong 112 nhu cầu này, 84 chọn self-service; 70 đạt READY không cần platform thao tác thay. Có 6 request gặp vấn đề quota, 5 request lỗi binding, 3 request timeout; các con số này là phân loại 14 request chưa hoàn tất trong số 84 đã chọn. Ngoài ra, có 9 instance dev quá TTL và 2 yêu cầu production database cần khôi phục liên vùng.
+
+### Đề bài
+
+1. Chọn hai offering dev/test nên đưa vào pilot **dựa trên bằng chứng cần thu**, không chỉ dựa trên việc API provider dễ gọi. Nêu vì sao.
+2. Viết một **package card** cho PostgreSQL Dev Standard hoặc Private Object Bucket Dev: capability, audience, scope, actions, presets, guardrail, READY, support, lifecycle, cost.
+3. Phân biệt **tier** với **size preset** và **service instance** bằng ví dụ cụ thể.
+4. Thiết kế một gói cache có TTL và size hợp lý nhưng làm rõ điều gì **không** được bảo đảm về durability.
+5. Thiết kế work queue có retry, DLQ, retention và phân quyền publisher/consumer; ai chịu trách nhiệm consumer idempotency?
+6. Xây bảng quyết định cho: override preset hợp lệ, vượt quota, yêu cầu data class ngoài scope, provider capacity unavailable và thiếu owner.
+7. Thiết kế API bất đồng bộ có requestId, idempotency, READY, FAILED và error remediation. Nêu cách xử lý provider timeout khi resource có thể đã tồn tại.
+8. Lập ma trận trách nhiệm cho app, platform và provider; nêu ai quản lý database schema, backup/restore, IAM, cost, incident và dữ liệu object.
+9. Tính **coverage**, **adoption trong scope**, **success trong số IDP starts**, **self-service completion trong scope** và **overall self-served demand**.
+10. Nêu năm điều kiện trước khi nâng một gói lên supported và năm điều kiện thêm trước khi mở production.
+11. Viết một phản hồi với hai nhu cầu database khôi phục liên vùng: chúng là vi phạm policy hay ngoài scope, và đường xử lý nào thích hợp?
+12. Đưa ra một quyết định sau pilot khi tỷ lệ hoàn tất tốt nhưng TTL cleanup chưa đáng tin.
+
+### 28.1. Gợi ý tính toán
+
+\[
+\text{Coverage}=112/160=70\%
+\]
+
+\[
+\text{Adoption trong scope}=84/112=75\%
+\]
+
+\[
+\text{Success trên số đã chọn IDP}=70/84\approx83{,}3\%
+\]
+
+\[
+\text{Self-service completion trong scope}=70/112=62{,}5\%
+\]
+
+\[
+\text{Overall self-served demand}=70/160=43{,}75\%
+\]
+
+**Diễn giải:** 83,3% success không có nghĩa hơn 80% mọi nhu cầu trong tổ chức được tự phục vụ. Còn 48 nhu cầu ngoài phạm vi, 28 nhu cầu đủ điều kiện không chọn IDP và 14 hành trình chưa hoàn tất.
+
+### 28.2. Gợi ý cấu trúc lời giải
+
+**Chọn gói:** Nếu ticket và dữ liệu cho thấy nhiều nhóm cần PostgreSQL dev và private bucket, hai gói đó có thể là ứng viên tốt. Nếu queue xuất hiện nhiều hơn, hãy thay lựa chọn theo bằng chứng. Cần xét tần suất, thời gian tiết kiệm, chi phí hỗ trợ, độ rủi ro và mức sẵn có của provider.
+
+**Package card:** PostgreSQL Dev Standard có owner, version, dev/test scope, data class phù hợp, engine/version được duyệt, size trong quota, tạo và bind, dashboard, status, backup theo tier, delete/TTL, hỗ trợ và các exclusions rõ. Không hứa RPO/RTO production khi chưa kiểm chứng.
+
+**Quyết định:** Override medium trong quota được chấp nhận; vượt quota là policy/quota denial hoặc đường xin tăng; data class ngoài scope cần offering khác hoặc review; provider hết capacity là lỗi provisioning cần retry/escalation; owner thiếu phải sửa ownership trước.
+
+**Provider timeout:** Dùng idempotency key và tra cứu trạng thái thực tế trước khi retry; nếu instance tồn tại, tiếp tục binding/reconciliation. Không tạo instance trùng hoặc xóa dữ liệu stateful không kiểm soát.
+
+**Pilot:** Có thể giữ API và template đã tạo giá trị, nhưng ưu tiên fix stuck-state, binding và TTL cleanup trước mở rộng. Với database production khôi phục liên vùng, cần phân tích data class, RPO/RTO, DR tests, backup, cost và khả năng on-call; khi gói chỉ dev/test, nhu cầu này là **ngoài scope**, chưa đủ căn cứ gọi là vi phạm policy.
+
+## 29. Checklist trước khi công bố gói dịch vụ
+
+| Câu hỏi | Dấu hiệu đạt |
+| --- | --- |
+| Có JTBD và kết quả dùng được? | Nhu cầu rõ, READY kiểm chứng được |
+| Phân biệt capability/offering/tier/instance? | Metadata và catalog không nhập nhằng |
+| Mỗi gói có owner và version? | ID, version và người chịu trách nhiệm |
+| Scope có audience và environment? | Eligibility có thể kiểm tra |
+| Có data class, region và network rõ? | Không dùng sai cho dữ liệu nhạy cảm |
+| Có exclusions? | Out-of-scope được hiển thị từ đầu |
+| Có preset và quota? | Đơn vị, giới hạn và cách xin tăng |
+| Mandatory tách khỏi default? | Override hợp lệ không cần ngoại lệ |
+| Có action contract? | Create, bind, status, update, delete, restore nếu hỗ trợ |
+| READY được kiểm tra ở cấp app binding? | Không chỉ provider available |
+| Có idempotency, retry, reconciliation? | Không tạo resource trùng, stuck có xử lý |
+| Có lỗi giải thích được? | Code, bước, remediation và support route |
+| Không lộ secret? | Identity/ref và quyền tối thiểu |
+| Có backup/restore theo đúng tier? | Thử restore nếu hứa phục hồi |
+| Message semantics chính xác? | Retry, duplicate, DLQ, ordering rõ |
+| Object lifecycle và privacy được bảo vệ? | Private, encryption, retention, approval |
+| Có SLI/SLO và support contract phù hợp? | Scope, mẫu số, giờ, owner và on-call nếu có |
+| Ranh giới platform/app/provider rõ? | Ma trận trách nhiệm và escalation |
+| Có cost model đủ vòng đời? | Usage, backup, egress, support, TTL và TCO |
+| Có telemetry theo offering/cohort? | Coverage, adoption, completion, reliability |
+| Có guardrail đi cùng outcome? | IAM, owner, quota, incidents, orphan cost |
+| Có thử failure và partial state? | Timeout sau create, binding fail, delete có dữ liệu |
+| Có lifecycle và versioning? | Upgrade, migration, deprecation, retirement |
+| Có tài liệu lựa chọn cho developer mới? | So sánh gói, những việc gói không làm |
+| Pilot đã được nghiệm thu? | Người thật đạt kết quả, rủi ro trong giới hạn |
+
+## 30. Ghi nhớ
+
+- **Gói dịch vụ** là lời hứa có thể kiểm chứng về **năng lực, mức hỗ trợ và giới hạn**, không chỉ là tên một công nghệ hoặc một lệnh cấp phát.
+- Phân biệt **capability → offering → tier/preset → instance → provider** để thiết kế catalog vừa dễ hiểu vừa vận hành được.
+- Bắt đầu từ **JTBD của nhóm ứng dụng**, mô tả kết quả sử dụng được và các điều kiện READY thực, không coi HTTP 202 hay trạng thái provider available là thành công.
+- Mỗi offering cần phạm vi rõ theo **người dùng, environment, workload, data class, region, quyền, quota, retention và lifecycle**. Nói rõ điều chưa hỗ trợ.
+- Tách **mandatory guardrails** khỏi **recommended defaults**. Cho phép thay đổi cấu hình hợp lệ nhưng kiểm soát chính sách ở ranh giới đáng tin.
+- **Supported** là một cam kết vận hành có owner, kênh hỗ trợ, telemetry, runbook và quy trình xử lý sự cố; khác với preview, experimental hoặc một mục trên roadmap.
+- Phân biệt **SLI, SLO, SLA, thời gian phản hồi hỗ trợ và RPO/RTO**; không sao chép SLO của cloud provider thành cam kết end-to-end cho ứng dụng.
+- Database, cache, queue/stream và object storage có ngữ nghĩa dữ liệu khác nhau. Đừng xóa các khác biệt về **durability, duplicate, ordering, retention, security hoặc recovery** khi thiết kế abstraction.
+- Một gói có trách nhiệm day-2: **scale, rotate, monitor, restore khi hỗ trợ, upgrade, deprovision và data lifecycle**. Không bỏ rơi instance sau khi cấp.
+- Self-service có thể tăng cloud cost và operational toil. Đo **coverage, adoption, verified completion, support, cost và guardrails** với mẫu số chính xác.
+- Gói phải được **version hóa, thử nghiệm, phát hành, nâng cấp và ngừng hỗ trợ có kế hoạch**, luôn báo cho những nhóm ứng dụng đang phụ thuộc.
+- IDP tạo giá trị khi developer **biết chọn đúng gói, nhận đúng kết quả, hiểu ranh giới và có đường vận hành đáng tin**, chứ không phải khi catalog có thật nhiều nút Create.
+
+**Câu hỏi tự kiểm tra:** Nếu một gói “PostgreSQL Standard” cho phép tạo database trong 5 phút nhưng không công bố backup/restore, vùng dữ liệu, điều kiện READY, owner hỗ trợ hay giới hạn production, bạn có nên đánh dấu gói đó là Supported không? Hãy viết lại contract tối thiểu, nêu các kiểm tra còn thiếu và đề xuất một phạm vi pilot an toàn.

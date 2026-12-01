@@ -1,840 +1,1703 @@
 # Quản lý migration và chuyển giao dữ liệu có phê duyệt
 
-Trong vòng đời của một Internal Developer Platform (IDP), dữ liệu và workload thường phải di chuyển giữa hệ thống, môi trường hoặc nhóm vận hành. Một database có thể chuyển từ máy chủ tự quản sang managed database; service có thể đổi cloud account, region hoặc cluster; một nhóm phát triển có thể bàn giao service và dữ liệu cho nhóm khác; dữ liệu thử nghiệm có thể được chuyển sang kho lưu trữ phục vụ phân tích. Những thao tác này tác động trực tiếp đến tính toàn vẹn dữ liệu, tính sẵn sàng, quyền truy cập, chi phí và trách nhiệm vận hành.
+> **Chương:** Dịch vụ phụ trợ  
+> **Ngữ cảnh module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM — thiết kế Internal Developer Platform như một sản phẩm nội bộ giúp developer tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn; tích hợp service catalog, software template, self-service API, guardrails, vận hành nền tảng và đo trải nghiệm nhà phát triển.  
+> **Trọng tâm:** Quản lý việc di chuyển dữ liệu giữa database, cache, queue/event stream và object storage; chuyển đổi schema/format, đồng bộ dữ liệu, phê duyệt, xác minh, cutover, rollback và chuyển giao quyền vận hành theo quy trình có thể kiểm toán.  
+> **Quy ước:** Tên hệ thống, API, số liệu, thời gian và policy trong bài là ví dụ giả định phục vụ học tập; không phải chính sách pháp lý, quy định nội bộ hay cam kết của một provider cụ thể.
+
+## Mục tiêu học tập
+
+Sau bài này, bạn có thể:
+
+1. Phân biệt **data migration**, **data transfer**, replication, synchronization, restore, archival và application cutover.
+2. Xác định nguồn dữ liệu, đích đến, owner, data classification, mục đích xử lý và thẩm quyền phê duyệt trước khi bắt đầu.
+3. Xây dựng migration plan có phạm vi, mapping, dependency, consistency model, downtime, RPO/RTO, chi phí và tiêu chí hoàn tất.
+4. Chọn phương pháp phù hợp: offline/bulk migration, snapshot/restore, incremental copy, CDC, replication, dual-write hoặc export/import.
+5. Thiết kế quy trình chuyển dữ liệu cho database, cache, queue/event stream và object storage với semantics riêng của từng loại.
+6. Bảo vệ dữ liệu trong quá trình truyền, lưu tạm và xử lý bằng IAM, encryption, network controls, secrets và audit.
+7. Tổ chức approval gates, separation of duties, change record, data-owner sign-off và exception có thời hạn.
+8. Kiểm chứng completeness, accuracy, consistency, ordering, referential integrity và quyền truy cập sau migration.
+9. Thực hiện cutover, rollback hoặc forward recovery có kiểm soát; nhận diện khi nào rollback không còn an toàn.
+10. Quản lý dual-run, delta sync, replication lag, duplicate events, idempotency và xử lý dữ liệu phát sinh trong thời gian chuyển.
+11. Chuyển giao ownership, runbooks, alerts, backup/retention, cost allocation và support responsibilities cho đội nhận.
+12. Đo migration success, data quality, downtime, operator toil, residual resources và trải nghiệm developer.
+13. Xây self-service/assisted workflows trong IDP mà không cho phép người dùng vượt qua policy hoặc chuyển dữ liệu trái thẩm quyền.
+14. Lập case study và checklist có thể áp dụng cho một migration thực tế.
 
-Migration là quá trình chuyển dữ liệu hoặc workload từ nguồn sang đích. Chuyển giao (handover) là quá trình chuyển quyền sở hữu, quyền vận hành, kiến thức và trách nhiệm để một nhóm hoặc hệ thống khác tiếp tục quản lý. Hai hoạt động thường đi cùng nhau nhưng không đồng nghĩa: dữ liệu có thể đã được sao chép mà ownership chưa chuyển; một service có thể được bàn giao mà dữ liệu vẫn ở nguyên hệ thống cũ.
+## 1. Migration và data transfer là hành trình có rủi ro
+
+Một nhóm ứng dụng có thể cần chuyển PostgreSQL từ shared instance sang dedicated instance, đưa queue sang broker mới, chuyển bucket sang account khác hoặc thay đổi event schema. Các thao tác này thường được gọi chung là migration, nhưng chúng có thể bao gồm nhiều công việc khác nhau:
+
+- Sao chép dữ liệu ban đầu.
+- Đồng bộ những thay đổi phát sinh trong khi copy.
+- Chuyển đổi schema, encoding, key hoặc object format.
+- Cấp identity và quyền cho workload ở đích.
+- Thay endpoint, binding, routing hoặc consumer configuration.
+- Chuyển traffic/producer/consumer sang hệ thống mới.
+- Kiểm chứng dữ liệu và nghiệp vụ.
+- Thu hồi quyền và decommission nguồn sau khi được phép.
+
+Một lệnh export/import thành công mới chỉ chứng minh một phần công việc đã chạy. Nếu dữ liệu bị thiếu, sai thứ tự, duplicate, sai quyền hoặc ứng dụng tiếp tục ghi vào nguồn cũ, migration vẫn chưa hoàn tất.
+
+**Migration thành công là một trạng thái được xác minh ở cả dữ liệu, ứng dụng, quyền và trách nhiệm vận hành.**
+
+### 1.1. Những thuật ngữ cần tách biệt
+
+| Thuật ngữ | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| **Data migration** | Di chuyển dữ liệu và/hoặc thay đổi cấu trúc, định dạng hoặc nơi lưu | PostgreSQL 15 sang PostgreSQL 16 |
+| **Data transfer** | Truyền dữ liệu từ một vị trí/hệ thống sang nơi khác | Copy object giữa hai bucket |
+| **Replication** | Duy trì bản sao thay đổi giữa nguồn và đích | Streaming replication hoặc object replication |
+| **Synchronization** | Đưa hai tập trạng thái về quan hệ đồng bộ theo một quy tắc | Delta sync theo watermark |
+| **CDC** | Thu nhận thay đổi từ transaction log hoặc change stream | Database change data capture |
+| **Restore** | Khôi phục dữ liệu từ bản backup/recovery point | Restore database sang instance mới |
+| **Cutover** | Chuyển workload/traffic/ownership sang đích | Đổi application binding |
+| **Archival** | Chuyển dữ liệu sang nơi lưu dài hạn theo policy | Object storage archive tier |
+| **Decommission** | Ngừng và thu hồi hệ thống nguồn theo quy trình | Xóa instance cũ sau retention review |
+| **Handover** | Chuyển trách nhiệm vận hành và hỗ trợ | Đội nhận ký nghiệm thu runbook và alerts |
+
+### 1.2. Migration không nhất thiết chỉ chuyển dữ liệu
+
+Một migration có thể thay đổi đồng thời:
+
+- Data model hoặc schema.
+- Engine/provider hoặc storage class.
+- Network/account/region.
+- Authentication, IAM và encryption keys.
+- Backup/restore contract.
+- Consumer/producer protocols.
+- Owner, cost center và support team.
+
+Càng nhiều chiều thay đổi trong cùng một đợt, càng khó cô lập nguyên nhân khi sự cố. Nên tách các thay đổi độc lập khi điều đó làm giảm rủi ro và vẫn đáp ứng deadline.
+
+### 1.3. Các câu hỏi đầu tiên
+
+Trước khi chọn công cụ, trả lời:
+
+1. Ai sở hữu dữ liệu và có quyền cho phép chuyển?
+2. Chuyển dữ liệu nào, từ đâu, tới đâu và vì mục đích gì?
+3. Dữ liệu có classification, residency, retention hoặc legal hold nào?
+4. Hệ thống nguồn có tiếp tục ghi trong lúc copy không?
+5. Cần consistency ở cấp record, transaction, aggregate hay toàn hệ thống?
+6. Có thể chấp nhận downtime hoặc mất dữ liệu tối đa bao nhiêu?
+7. Ai xác minh kết quả và ai phê duyệt cutover?
+8. Nếu migration dừng giữa chừng, trạng thái nguồn/đích ra sao?
+9. Có thể quay lại nguồn không, và tới thời điểm nào?
+10. Sau khi chuyển, ai chịu trách nhiệm backup, alert, chi phí và incident?
 
-Vì migration có thể gây mất dữ liệu, gián đoạn dịch vụ hoặc thay đổi phạm vi truy cập, IDP cần một workflow có phê duyệt. Workflow phải ghi rõ nguồn, đích, phạm vi dữ liệu, owner, phương án nhất quán, cửa sổ cutover, điều kiện rollback và người chịu trách nhiệm. Approval cần gắn với một kế hoạch cụ thể và có thể kiểm chứng; việc được phê duyệt không thay thế kiểm tra kỹ thuật trước, trong và sau migration.
+Nếu chưa xác định owner hoặc mục đích hợp lệ, không nên bắt đầu một transfer dữ liệu thật chỉ vì có quyền kỹ thuật để đọc/ghi.
+
+## 2. Phân biệt migration giữa các loại thay đổi
+
+| Loại thay đổi | Mục tiêu | Ví dụ | Điều cần kiểm soát |
+| --- | --- | --- | --- |
+| Rehost | Chuyển nơi chạy, giữ behavior/data model gần như cũ | DB sang managed instance khác | Engine, network, identity, backup |
+| Replatform | Chuyển sang dịch vụ managed hoặc cấu hình khác | Self-managed DB sang managed DB | Provider semantics, operations, limits |
+| Refactor | Thay schema/data model hoặc application contract | Tách bảng orders | Mapping, backfill, compatibility |
+| Consolidation | Gộp nhiều resource | Nhiều bucket vào một data platform | Tenant isolation, key conflicts, ownership |
+| Split | Tách resource dùng chung | Shared DB sang DB riêng | Tenant extraction, dependency |
+| Region/account transfer | Đổi boundary hạ tầng | Bucket sang account/region mới | Residency, IAM, keys, egress |
+| Format migration | Đổi encoding/serialization | Event JSON v1 sang v2 | Old/new readers, replay |
+| Archival | Chuyển dữ liệu ít dùng | Object sang archive | Retrieval, retention, cost |
+| Data ownership transfer | Chuyển trách nhiệm dữ liệu | Team A sang team B | Authority, access review, audit |
+| Provider exit | Rời provider hoặc nền tảng cũ | Export sang hệ thống khác | Portability, semantics, lock-in |
 
-Trong DEVOPS_INTERNAL_DEVELOPER_PLATFORM, platform cung cấp quy trình self-service có kiểm soát để yêu cầu, lập kế hoạch, phê duyệt, thực thi và xác nhận migration. Platform chuẩn hóa workflow, identity, audit, policy và automation; data owner cùng service owner quyết định dữ liệu nào được chuyển, ai được truy cập và khi nào hệ thống đích đủ điều kiện nhận trách nhiệm.
+### 2.1. Data transfer có thể không làm thay đổi owner
 
-## 1. Phân biệt migration và chuyển giao
+Ví dụ backup được copy sang một vault do platform team vận hành. Dữ liệu vẫn thuộc data owner ban đầu; platform team chỉ vận hành bản sao theo hợp đồng.
 
-Một yêu cầu có thể bao gồm một hoặc nhiều hoạt động:
+Ngược lại, chuyển owner không nhất thiết phải copy mọi byte. Một số trường hợp chỉ cần chuyển quyền, metadata và trách nhiệm; nhưng phải kiểm tra identity, billing, retention và support.
 
-- **Data migration:** chuyển bản ghi, file, object, schema hoặc event từ nguồn sang đích.
-- **Workload migration:** chuyển ứng dụng hoặc runtime sang cluster, VM, container platform, account hay region khác.
-- **Database migration:** chuyển engine, version, topology, storage hoặc managed service.
-- **Environment migration:** chuyển cấu hình và resource giữa development, staging, production hoặc giữa tenant.
-- **Ownership handover:** chuyển owner, quyền truy cập, on-call, runbook và trách nhiệm hỗ trợ.
-- **Data handover:** bàn giao dataset cùng schema, lineage, classification, retention và quyền sử dụng.
-- **Archive/retention transfer:** chuyển dữ liệu sang kho lưu trữ có chính sách truy cập và xóa khác.
+### 2.2. Tách data migration và application cutover
 
-Ví dụ, chuyển database từ VM sang managed PostgreSQL có thể bao gồm data migration, workload configuration change, secret rotation, DNS/endpoint change và ownership handover cho nhóm vận hành database.
-
-| Hoạt động | Đối tượng được chuyển | Kết quả cần xác nhận |
-|---|---|---|
-| Data migration | Nội dung dữ liệu | Dữ liệu đích đầy đủ, nhất quán và có thể đọc |
-| Workload migration | Process, image, config và dependency | Ứng dụng chạy đúng trên runtime mới |
-| Ownership handover | Trách nhiệm và quyền hạn | Nhóm nhận bàn giao chấp nhận vận hành |
-| Data handover | Dataset, metadata và quyền sử dụng | Owner, lineage, classification và access được xác định |
-| Retirement | Hệ thống hoặc bản dữ liệu cũ | Nguồn cũ được ngừng an toàn theo retention policy |
+Có thể copy dữ liệu trước, kiểm tra đích trong thời gian dài, rồi mới chuyển application. Đây là hai mốc khác nhau:
 
-Không nên coi “copy xong” là migration hoàn tất. Cần xác nhận cả dữ liệu, ứng dụng, quyền truy cập, monitoring, backup và ownership sau chuyển đổi.
+- **Data-ready:** dữ liệu đã được copy và xác minh trong đích.
+- **Application cutover:** workload bắt đầu dùng đích theo kế hoạch.
 
-## 2. Nguyên tắc thiết kế migration có phê duyệt
+Không công bố service đã chuyển xong khi chỉ mới hoàn thành data copy.
 
-Một quy trình tốt cần giữ các nguyên tắc sau:
+## 3. Governance: phê duyệt trước khi dữ liệu rời khỏi nguồn
 
-1. **Có owner và authority rõ ràng:** biết ai sở hữu dữ liệu nguồn, ai chấp nhận dữ liệu đích và ai có quyền phê duyệt.
-2. **Có phạm vi xác định:** chỉ rõ dataset, table, bucket, tenant, partition, service và khoảng thời gian được chuyển.
-3. **Có kế hoạch kỹ thuật:** chọn chiến lược copy, replication, CDC, cutover và validation phù hợp.
-4. **Có tiêu chí thành công đo được:** định nghĩa completeness, consistency, latency, downtime và acceptance criteria.
-5. **Có thể phục hồi:** checkpoint, retry, audit, rollback hoặc forward-recovery plan được chuẩn bị trước.
-6. **Bảo vệ dữ liệu:** classification, encryption, access control, retention và data residency được áp dụng ở cả nguồn, đường truyền và đích.
-7. **Tách biệt quyền hạn:** người yêu cầu không tự phê duyệt mọi thay đổi nhạy cảm nếu policy yêu cầu separation of duties.
-8. **Có kiểm tra sau migration:** dữ liệu, ứng dụng, security và vận hành được xác minh trước khi đóng yêu cầu.
-9. **Không xóa nguồn quá sớm:** chỉ retire source sau khi hết rollback window, được chấp thuận và đáp ứng retention.
-10. **Lưu bằng chứng:** kế hoạch, approval, execution, validation và acceptance được liên kết bằng một migration ID.
-
-## 3. Xác định nguồn, đích và phạm vi dữ liệu
-
-Trước khi chọn công cụ, cần lập inventory nguồn và đích.
-
-### 3.1. Thông tin nguồn
-
-- Hệ thống, account, project, region hoặc cluster nguồn.
-- Loại datastore, engine và version.
-- Schema, table, collection, topic, bucket hoặc file path.
-- Dung lượng, số bản ghi, tốc độ ghi và tăng trưởng.
-- Quan hệ khóa chính/khóa ngoại và dependency.
-- Data owner, service owner và technical contact.
-- Data classification, retention và legal hold.
-- Quyền truy cập hiện tại và audit requirement.
-- Backup gần nhất, restore test và known data quality issue.
-- Downtime hoặc maintenance window được phép.
+Migration có thể đưa dữ liệu tới một account, region, provider hoặc team có mức truy cập khác. Việc người dùng có thể gọi API export không chứng minh họ có quyền chuyển dữ liệu đó.
 
-### 3.2. Thông tin đích
+### 3.1. Các lớp phê duyệt
 
-- Hệ thống, account, project, region hoặc cluster đích.
-- Datastore, engine/version, storage tier và capacity.
-- Schema compatibility và extension cần thiết.
-- Network path, private connectivity và DNS.
-- Identity, role, secret và encryption key.
-- Backup, replication, retention và recovery configuration.
-- Monitoring, alert, quota và support owner.
-- Data residency, policy và approval constraints.
-
-### 3.3. Phạm vi dữ liệu
+| Gate | Câu hỏi | Người/nhóm có thể chịu trách nhiệm |
+| --- | --- | --- |
+| Business purpose | Mục đích chuyển có hợp lệ? | Data owner/application owner |
+| Data classification | Dữ liệu thuộc loại nào? | Data owner/data governance |
+| Destination eligibility | Đích có được phép nhận dữ liệu? | Security/compliance/platform |
+| Access authorization | Ai được đọc nguồn/ghi đích? | Source/destination owner, IAM |
+| Residency/contract | Có giới hạn region, account hoặc provider? | Governance/legal theo policy |
+| Change approval | Thời điểm và ảnh hưởng vận hành có được chấp thuận? | Change owner/operations |
+| Data validation | Ai xác nhận kết quả chính xác? | Data/application owner |
+| Cutover approval | Ai cho phép chuyển traffic/producer? | Application owner/change authority |
+| Decommission approval | Nguồn có thể ngừng và xóa chưa? | Source owner/data owner |
+| Handover acceptance | Đội nhận có đủ năng lực vận hành? | Receiving owner/platform ops |
 
-Migration request cần chỉ rõ dữ liệu nào được chuyển và dữ liệu nào bị loại trừ. Ví dụ, chỉ chuyển các tenant đang hoạt động, bỏ dữ liệu hết retention, giữ audit log trong archive riêng và không chuyển secret cũ.
+Không phải mọi migration đều cần một hội đồng phê duyệt. Mức approval phải tương xứng data class, environment, blast radius và policy. Tuy nhiên, các gate bắt buộc phải được enforce, không thể bỏ qua chỉ vì một request được gửi từ portal.
 
-Không dùng mô tả mơ hồ như “chuyển database orders”. Nên ghi schema/table cụ thể, tenant filter, thời điểm snapshot, dữ liệu phát sinh trong lúc migration và quy tắc xử lý bản ghi đã xóa.
+### 3.2. Separation of duties
 
-### 3.4. Data contract và lineage
+Đối với dữ liệu nhạy cảm hoặc production, nên tách vai trò:
 
-Mỗi dataset cần có mô tả về:
-- Schema và version.
-- Ý nghĩa field và đơn vị đo.
-- Primary key hoặc natural key.
-- Nullability và constraint.
-- Encoding, timezone và collation.
-- Data classification và allowed purpose.
-- Producer, consumer và lineage.
-- Retention và deletion policy.
-- Quality rule và owner.
+- Người yêu cầu migration.
+- Người sở hữu/cho phép sử dụng dữ liệu.
+- Người phê duyệt destination và quyền.
+- Người thực thi technical migration.
+- Người xác minh dữ liệu.
+- Người phê duyệt cutover.
+- Người xác nhận source decommission.
 
-Data contract giúp nhóm nhận biết nội dung có thay đổi ngữ nghĩa hay không. Hai bảng có cùng tên và cùng số cột vẫn có thể không tương thích nếu timezone, đơn vị tiền tệ, meaning của status hoặc semantics của null khác nhau.
+Trong môi trường dev/test ít rủi ro, một số vai trò có thể gộp theo policy. Không nên dùng một credential admin để vừa approve, vừa copy, vừa xóa nguồn cho migration production.
 
-## 4. Đánh giá rủi ro và độ phức tạp
+### 3.3. Approval không chỉ là một nút bấm
 
-Không phải migration nào cũng cần cùng mức phê duyệt. Mức rủi ro phụ thuộc vào dữ liệu, workload và tác động khi sai.
+Một approval record nên có:
 
-Các yếu tố cần đánh giá:
+- Request/change ID và phạm vi.
+- Source/destination resource IDs.
+- Owner của hai phía.
+- Data class, purpose và legal/retention constraints.
+- Data volume/transfer route dự kiến.
+- Access profiles và encryption requirements.
+- Validation/cutover/rollback plan.
+- Người phê duyệt, thời điểm và policy version.
+- Expiry hoặc điều kiện hủy approval.
+- Evidence và kết quả cuối.
 
-- Data classification: public, internal, confidential hoặc regulated.
-- Dung lượng và tốc độ thay đổi của dữ liệu.
-- Downtime cho phép và traffic pattern.
-- Yêu cầu consistency và transaction boundary.
-- Khả năng rollback hoặc khôi phục dữ liệu.
-- Mức độ tương thích giữa source và destination.
-- Thay đổi region, account, tenant hoặc trust boundary.
-- Ảnh hưởng đến consumer, API và downstream pipeline.
-- Khả năng phát sinh chi phí hoặc license mới.
-- Rủi ro duplicate, missing record hoặc stale read.
-- Khả năng truy cập dữ liệu của nhóm nhận.
-- Legal hold, retention và deletion obligation.
+Approval cần gắn với **payload/plan đã xem xét**. Nếu người dùng đổi destination hoặc scope sau approval, phải revalidate/reapprove theo policy.
 
-### 4.1. Phân loại rủi ro minh họa
+### 3.4. Không suy ra quyền từ metadata do client gửi
 
-| Mức | Ví dụ | Kiểm soát thường cần |
-|---|---|---|
-| Thấp | Dataset synthetic nhỏ trong môi trường dev | Owner xác nhận, automated validation |
-| Trung bình | Chuyển service nội bộ hoặc database không chứa dữ liệu nhạy cảm | Source/destination owner, change window, rollback plan |
-| Cao | Production database, customer data hoặc thay đổi account/region | Data owner, service owner, security/privacy review, tested recovery |
-| Rất cao | Dữ liệu regulated, cross-border hoặc ảnh hưởng hệ thống trọng yếu | Approval theo governance chuyên biệt, legal/compliance nếu áp dụng, evidence và staged cutover |
+Request có thể chứa ownerTeam hoặc dataClassification, nhưng server phải đối chiếu catalog, IAM và nguồn governance đáng tin. Không cho client tự khai data là synthetic để né approval.
 
-Đây là mô hình tham khảo. Policy tổ chức phải định nghĩa ngưỡng và approver thực tế. Không tự gán một migration vào mức thấp chỉ vì dung lượng nhỏ; dữ liệu nhạy cảm có thể làm rủi ro cao dù chỉ có vài bản ghi.
-
-## 5. Chọn chiến lược migration
-
-Chiến lược phụ thuộc vào downtime, consistency, quy mô, khả năng replication và độ phức tạp của schema.
-
-| Chiến lược | Cách làm | Phù hợp khi | Rủi ro/giới hạn |
-|---|---|---|---|
-| Offline/big-bang | Dừng ghi, export, import, validate rồi chuyển traffic | Dataset nhỏ hoặc downtime chấp nhận được | Downtime kéo dài theo thời gian copy |
-| Snapshot + replication | Copy snapshot ban đầu, sau đó đồng bộ thay đổi | Dataset lớn, cần giảm downtime | Cần replication và theo dõi lag |
-| CDC (Change Data Capture) | Phát và áp dụng thay đổi từ transaction log hoặc event stream | Database hỗ trợ CDC, cần đồng bộ liên tục | Schema change, ordering và duplicate cần xử lý |
-| Logical replication | Replicate bảng hoặc publication theo engine | Chuyển database tương thích | Có giới hạn với DDL, sequence hoặc object đặc thù |
-| Export/import theo batch | Chuyển từng partition hoặc file manifest | Dữ liệu phân vùng hoặc object lớn | Cần checkpoint và manifest rõ |
-| Dual-run/parallel read | Chạy source và destination song song để so sánh | Cần kiểm chứng trước cutover | Tăng chi phí và phức tạp; tránh dual-write tùy tiện |
-| Phased/strangler | Chuyển từng tenant, service hoặc dataset | Hệ thống lớn, có thể phân vùng | Cần routing và ownership theo từng phần |
-
-### 5.1. Offline migration
-
-Offline migration đơn giản về mặt consistency nếu có thể dừng ghi hoàn toàn trong suốt quá trình copy. Quy trình thường là:
-1. Thông báo maintenance window.
-2. Chặn write hoặc đưa service vào read-only.
-3. Tạo snapshot/backup nhất quán.
-4. Export và transfer dữ liệu.
-5. Import vào destination.
-6. Chạy validation.
-7. Chuyển endpoint hoặc routing.
-8. Mở write ở destination.
-9. Theo dõi và giữ source theo rollback policy.
-
-Cần ước lượng thời gian dừng dựa trên tốc độ copy, restore, index build và validation, không chỉ dung lượng file.
-
-### 5.2. Snapshot kết hợp replication
-
-Với dataset lớn, có thể tạo snapshot nhất quán ở thời điểm T0, nạp vào đích trong khi source tiếp tục nhận ghi, rồi áp dụng các thay đổi phát sinh sau T0 bằng replication hoặc CDC.
-
-Cần biết snapshot tương ứng với log position, transaction ID hoặc offset nào. Nếu không có mốc liên kết, có thể bị mất hoặc áp dụng trùng thay đổi ở ranh giới giữa snapshot và stream.
-
-### 5.3. CDC
-
-CDC đọc transaction log hoặc change stream để chuyển insert, update và delete. Hệ thống cần:
-- Lưu vị trí đọc (LSN, binlog position, offset hoặc token tương đương).
-- Bảo đảm ordering trong phạm vi cần thiết.
-- Xử lý duplicate delivery bằng idempotency hoặc deduplication.
-- Theo dõi replication lag.
-- Xử lý schema evolution.
-- Bảo đảm delete và tombstone được chuyển.
-- Có checkpoint và khả năng resume.
-- Kiểm tra retention của log nguồn đủ lâu cho thời gian migration.
-
-CDC không tự động đảm bảo destination tương đương source. Cần kiểm tra transaction boundary, DDL, sequence, trigger, generated column và semantics đặc thù của database.
-
-### 5.4. Phased migration
-
-Nếu dữ liệu được phân vùng theo tenant hoặc domain, có thể chuyển từng phần. Cần có routing map xác định tenant nào đọc/ghi ở source hoặc destination. Tránh tình trạng cùng một entity được ghi đồng thời ở hai nơi mà không có conflict resolution.
-
-Phased migration giảm blast radius nhưng làm hệ thống tồn tại trong trạng thái lai lâu hơn. Monitoring, ownership và rollback phải theo dõi từng partition.
-
-## 6. Đảm bảo tính nhất quán dữ liệu
-
-Tính nhất quán là câu hỏi trung tâm của migration. Cần định nghĩa điều gì được coi là cùng một trạng thái giữa source và destination.
-
-### 6.1. Snapshot consistency
-
-Snapshot cần phản ánh một điểm nhất quán. Với database transaction, có thể dùng snapshot isolation, consistent backup hoặc cơ chế vendor cung cấp. Với nhiều datastore, cần xác định có cần một snapshot đồng thời hay chấp nhận các mốc thời gian khác nhau.
-
-Nếu migration nhiều bảng có quan hệ, việc export từng bảng ở thời điểm khác nhau có thể tạo trạng thái không hợp lệ, ví dụ bản ghi order đã chuyển nhưng payment reference chưa được chuyển.
-
-### 6.2. Transaction ordering và idempotency
-
-Replication/CDC thường có thể gửi lại event sau retry. Consumer cần idempotent theo event ID hoặc khóa nghiệp vụ và checkpoint. Nếu event được áp dụng hai lần, kết quả phải được xử lý theo semantics đã định nghĩa.
-
-Không giả định thứ tự toàn cục giữa các partition hoặc topic. Nếu một entity cần thứ tự, partition key hoặc ordering rule phải giữ được thứ tự đó.
-
-### 6.3. Delete và tombstone
-
-Một số pipeline chỉ chuyển insert/update nên destination vẫn giữ record đã bị xóa ở source. Cần định nghĩa delete propagation, soft-delete, tombstone và retention. Nếu destination có policy lưu trữ dài hơn, phải phân biệt dữ liệu còn tồn tại do retention hợp lệ với dữ liệu bị sót.
-
-### 6.4. Dual-write
-
-Dual-write là ghi cùng một thay đổi vào source và destination từ ứng dụng. Nếu một lần ghi thành công còn lần kia thất bại, hai hệ thống lệch nhau. Retry cũng có thể tạo duplicate hoặc thứ tự khác nhau.
-
-Chỉ dùng dual-write khi có protocol giải quyết partial failure, idempotency, reconciliation và conflict resolution rõ ràng. Thường nên ưu tiên một write authority tại mỗi giai đoạn, còn CDC hoặc outbox chuyển thay đổi sang hệ thống còn lại.
-
-### 6.5. Định nghĩa consistency target
-
-Migration plan nên chỉ rõ:
-- Strong consistency hay eventual consistency.
-- Replication lag tối đa chấp nhận được.
-- Có cho phép stale read trong giai đoạn chuyển đổi không.
-- Thứ tự event cần giữ ở phạm vi nào.
-- Xử lý transaction đang mở tại cutover.
-- Conflict policy nếu source và destination cùng nhận write.
-- Điều kiện dừng replication và chuyển write authority.
-
-## 7. Tương thích schema và expand-contract
-
-Schema migration có thể nguy hiểm hơn việc copy dữ liệu. Ứng dụng cũ và mới có thể cùng chạy trong giai đoạn rollout, nên schema cần tương thích qua các bước.
-
-Mẫu expand-contract:
-
-1. **Expand:** thêm field/table/index mới theo cách tương thích ngược.
-2. **Deploy compatible application:** phiên bản ứng dụng mới có thể đọc/ghi theo schema mở rộng mà không phá phiên bản cũ.
-3. **Backfill:** điền dữ liệu cho field mới theo batch có checkpoint.
-4. **Switch reads:** chuyển đọc sang field hoặc cấu trúc mới sau khi validation.
-5. **Stop old writes:** ngừng ghi field cũ sau khi mọi producer đã nâng cấp.
-6. **Contract:** xóa field/index cũ ở một release sau, khi không còn consumer.
-
-~~~mermaid
-flowchart LR
-    A[Current schema and app] --> B[Expand schema]
-    B --> C[Deploy compatible app]
-    C --> D[Backfill and validate]
-    D --> E[Switch reads/writes]
-    E --> F[Observe compatibility window]
-    F --> G[Contract old schema]
+## 4. Data inventory và discovery trước migration
+
+Một migration plan tốt bắt đầu bằng inventory đủ chính xác.
+
+### 4.1. Inventory nguồn và đích
+
+| Nhóm | Thông tin cần thu thập |
+| --- | --- |
+| Identity | Resource ID, provider, account/project, region |
+| Ownership | Data owner, source operator, destination owner, contact |
+| Scope | Database/schema/table, topic/partition, bucket/prefix, keyspace |
+| Size | Rows/bytes/objects/messages, growth rate |
+| Activity | Write rate, peak throughput, active consumers |
+| Schema | Version, constraints, indexes, serialization formats |
+| Dependencies | Applications, jobs, APIs, downstream consumers |
+| Security | Data class, encryption, IAM, network, keys |
+| Lifecycle | Retention, TTL, backup, legal hold, deletion policy |
+| Recovery | Backup/PITR, restore path, RPO/RTO |
+| Constraints | Downtime window, rate limits, provider quotas |
+| Cost | Egress, storage, temporary capacity, dual-run |
+
+### 4.2. Inventory phải bao gồm workload ít hoạt động
+
+Một batch job cuối tuần, consumer replay mỗi tháng hoặc hệ thống DR không có traffic thường xuyên vẫn có thể phụ thuộc nguồn dữ liệu. Không chỉ dùng HTTP access logs hoặc số kết nối hiện tại để kết luận không còn consumer.
+
+Kết hợp:
+- Catalog/service bindings.
+- Deployment manifests và scheduled jobs.
+- IAM audit/access logs.
+- Query/consumer/topic metrics.
+- Owner confirmation.
+- Data lineage và downstream contracts.
+- Backup/restore workflows.
+- External integrations có owner.
+
+Nếu inventory chưa đầy đủ, đánh dấu unknown và có action xác minh. Không chuyển sang cutover chỉ vì không tìm thấy dependency trong một nguồn telemetry.
+
+### 4.3. Đo kích thước và tốc độ tăng
+
+Giả sử database có 500 GiB dữ liệu, thay đổi trung bình 4 GiB/giờ trong giờ cao điểm. Thời gian bulk copy ước tính 2 giờ nhưng copy thực tế không thể giả định chỉ có 500 GiB: delta trong quá trình copy có thể thêm nhiều GiB, cộng index, WAL/logs, retries và validation overhead.
+
+Tương tự, object transfer cần tính số lượng object, object size distribution, version count, metadata và request limits; queue/stream cần tính message age, throughput, partitioning và retention.
+
+## 5. Thiết kế migration plan và data contract
+
+### 5.1. Một migration plan nên có
+
+1. Objective và business outcome.
+2. Source/destination và ownership.
+3. Scope in/out.
+4. Data classification và approvals.
+5. Source/target schema, mappings và transformations.
+6. Consistency model và synchronization strategy.
+7. Transfer method, network path và security.
+8. Capacity, throughput, rate limits và cost.
+9. Downtime/cutover window.
+10. Validation criteria và thresholds.
+11. Rollback/forward-recovery conditions.
+12. Backup/recovery readiness.
+13. Communication/support/on-call.
+14. Decommission and retention plan.
+15. Handover package và acceptance.
+16. Audit evidence, sign-offs và lessons learned.
+
+### 5.2. Data contract giữa source và target
+
+Data contract cần xác định:
+
+- Field names/types/nullability/defaults.
+- Primary keys, unique constraints và referential integrity.
+- Timezone, encoding, collation và decimal precision.
+- Ordering/sequence semantics.
+- Event schema, version và compatibility.
+- Object keys, metadata, checksum và content type.
+- Tombstone/deletion semantics.
+- Ownership và permitted transformations.
+- Data quality rules/invariants.
+- Versioning và consumer support window.
+
+Không chỉ mapping cột theo tên. Ví dụ timestamp local không có timezone chuyển sang UTC cần quy tắc rõ; numeric precision thay đổi có thể làm sai tiền tệ; case-sensitive keys có thể collision khi chuyển hệ thống.
+
+### 5.3. Mapping và transformation phải có version
+
+Một mapping nên được quản lý như artifact có owner/version và test:
+
+~~~yaml
+# Ví dụ mapping contract cho một lần migration.
+apiVersion: platform.example.org/v1
+kind: DataMigrationMapping
+metadata:
+  id: orders-v27-to-v28
+  version: "1"
+spec:
+  source:
+    offering: postgresql-15
+    schema: orders-v27
+  destination:
+    offering: postgresql-16
+    schema: orders-v28
+  fields:
+    - source: customer_name
+      target: customer_display_name
+      transform: trim-and-normalize-unicode
+    - source: created_at_local
+      target: created_at_utc
+      transform: convert-using-approved-source-timezone
+  invariants:
+    - order_id-unique
+    - amount-decimal-precision-preserved
+    - every-order-has-customer-reference
+  owner: team-orders
 ~~~
 
-Không gộp expand và contract vào cùng một deployment nếu ứng dụng cần rolling upgrade. Giữ schema tương thích trong toàn bộ thời gian có version cũ hoạt động.
-
-### 7.1. Backfill an toàn
-
-Backfill nên:
-- Chạy theo batch có giới hạn.
-- Có checkpoint/cursor bền vững.
-- Có thể resume sau lỗi.
-- Idempotent khi một batch được chạy lại.
-- Không vượt capacity của database.
-- Có rate limit và pause control.
-- Theo dõi số bản ghi đã xử lý và lỗi.
-- Có validation trước/sau mỗi partition.
-
-Backfill không nên cạnh tranh quá mức với workload production. Cần thử trên dữ liệu đại diện và đặt budget cho I/O, CPU và replication lag.
-
-## 8. Bảo vệ dữ liệu trong quá trình transfer
-
-Dữ liệu cần được bảo vệ tại nguồn, trong đường truyền, trong vùng staging và tại đích.
-
-### 8.1. Mã hóa và identity
-
-- Dùng TLS hoặc kênh truyền được mã hóa tương đương.
-- Mã hóa dữ liệu lưu tạm và dữ liệu tại destination.
-- Dùng workload identity hoặc credential ngắn hạn.
-- Cấp quyền read source và write destination theo phạm vi tối thiểu.
-- Không nhúng password hoặc access key trong script, manifest hay log.
-- Quản lý encryption key và key access riêng với dữ liệu.
-- Ghi audit ai đọc, export, import và xác nhận dữ liệu.
-
-### 8.2. Manifest và checksum
-
-Với file/object transfer, tạo manifest chứa object key, size, checksum, version và metadata cần thiết. Destination kiểm tra checksum sau truyền để phát hiện thiếu hoặc hỏng file.
-
-Checksum xác nhận tính toàn vẹn byte-level; nó không xác nhận ngữ nghĩa dữ liệu. Với database, cần thêm kiểm tra số lượng, constraint và business invariant.
-
-### 8.3. Transfer lớn và khả năng resume
-
-Dữ liệu lớn nên được chia thành chunk hoặc partition. Mỗi chunk cần ID, checksum, trạng thái, retry count và source range. Khi transfer bị gián đoạn, worker có thể tiếp tục từ chunk chưa hoàn tất.
-
-Không xóa file staging cho đến khi import và validation hoàn tất. Staging cần TTL, encryption và access control; sau migration, dữ liệu tạm phải được dọn theo retention policy.
-
-### 8.4. Data minimization
-
-Chỉ chuyển dữ liệu cần thiết cho mục đích đã phê duyệt. Không sao chép production PII sang sandbox nếu không có căn cứ và kiểm soát phù hợp. Có thể mask, tokenize hoặc dùng synthetic data cho test.
-
-## 9. Quy trình phê duyệt
-
-Approval cần xem xét cả mục đích, dữ liệu, tác động và khả năng phục hồi. Một nút “Approve” chung chung không đủ để tạo bằng chứng.
-
-### 9.1. Vai trò
-
-| Vai trò | Trách nhiệm |
-|---|---|
-| Requester | Tạo yêu cầu, mô tả mục đích, scope và thời gian |
-| Source owner | Xác nhận quyền trích xuất, trạng thái và điều kiện của nguồn |
-| Destination owner | Chấp nhận dữ liệu, capacity, schema và vận hành tại đích |
-| Data owner/steward | Xác nhận mục đích sử dụng, classification, retention và quality |
-| Service owner | Đánh giá ảnh hưởng ứng dụng, consumer và cutover |
-| Security/privacy reviewer | Đánh giá quyền truy cập, encryption, data exposure và policy |
-| Platform operator | Kiểm tra workflow, automation, quota, dependency và recovery |
-| Change approver | Phê duyệt change window và rủi ro theo policy |
-| Receiving team | Chấp nhận runbook, SLO, on-call và trách nhiệm sau handover |
-
-Không phải migration nào cũng cần tất cả vai trò. Policy xác định approver theo data class, environment, region, impact và loại thao tác.
-
-### 9.2. Nội dung cần phê duyệt
-
-Approval record nên gắn với:
-- Migration ID và request revision.
-- Source/destination identity.
-- Dataset/resource scope.
-- Data classification và purpose.
-- Strategy và consistency target.
-- Planned start/end, maintenance window.
-- Expected downtime và user impact.
-- Validation criteria.
-- Rollback/forward-recovery plan.
-- Access roles và credential scope.
-- Retention và source retirement decision.
-- Owner, approver, timestamp và approval expiry.
-
-Nếu kế hoạch thay đổi đáng kể sau approval, ví dụ chuyển sang region khác, thêm dataset hoặc tăng downtime, cần re-approval theo policy. Approval cũ không nên được dùng cho một scope mới.
-
-### 9.3. Separation of duties
-
-Với production hoặc dữ liệu nhạy cảm, requester không nên tự phê duyệt hành động của chính mình nếu policy yêu cầu độc lập. Người thực thi có thể khác người phê duyệt; automation identity chỉ được thực hiện đúng operation đã được duyệt.
-
-Approval cần có thời hạn. Nếu cửa sổ migration đã qua hoặc source/destination revision thay đổi, approval có thể hết hiệu lực và yêu cầu review lại.
-
-## 10. Workflow migration trong IDP
-
-IDP nên cung cấp một request object có lifecycle rõ ràng, thay vì một script không có trạng thái.
-
-Trạng thái tham khảo:
-
-| Trạng thái | Ý nghĩa |
-|---|---|
-| Draft | Requester đang soạn kế hoạch |
-| Submitted | Đã gửi để đánh giá |
-| Assessing | Đang inventory và phân tích rủi ro |
-| AwaitingApproval | Đang chờ các approver cần thiết |
-| Approved | Kế hoạch và revision đã được phê duyệt |
-| Scheduled | Đã đặt change window |
-| Preparing | Kiểm tra capacity, access, backup và precondition |
-| Copying | Đang copy snapshot/bulk data |
-| Replicating | Đang đồng bộ thay đổi liên tục |
-| Validating | Đang kiểm tra dữ liệu và ứng dụng |
-| ReadyForCutover | Đã đạt tiêu chí trước cutover |
-| CuttingOver | Đang chuyển write authority/traffic |
-| Monitoring | Đang theo dõi sau chuyển đổi |
-| Completed | Đã xác nhận thành công và handover |
-| RollingBack | Đang thực hiện rollback |
-| Failed | Dừng do lỗi cần xử lý |
-| Cancelled | Request được hủy trước hoặc theo quy trình an toàn |
-| NeedsReview | Kết quả không xác định hoặc plan cần phê duyệt lại |
-
-~~~mermaid
-stateDiagram-v2
-    [*] --> Draft
-    Draft --> Submitted
-    Submitted --> Assessing
-    Assessing --> AwaitingApproval
-    AwaitingApproval --> Approved
-    AwaitingApproval --> Draft: changes requested
-    Approved --> Scheduled
-    Scheduled --> Preparing
-    Preparing --> Copying
-    Copying --> Replicating
-    Copying --> Validating
-    Replicating --> Validating
-    Validating --> ReadyForCutover
-    ReadyForCutover --> CuttingOver
-    CuttingOver --> Monitoring
-    Monitoring --> Completed
-    Preparing --> Failed
-    Copying --> Failed
-    Replicating --> Failed
-    Validating --> NeedsReview
-    CuttingOver --> RollingBack
-    RollingBack --> Failed
-    RollingBack --> Monitoring
-    NeedsReview --> Assessing
-    Completed --> [*]
-    Cancelled --> [*]
-~~~
-
-State machine cần xác định transition hợp lệ và actor được phép thực hiện. Không cho worker tự chuyển Approved khi chưa có approval record hợp lệ; không cho requester tự đặt Completed.
-
-### 10.1. Approval gate nằm trước side effect
-
-Các bước thu thập inventory và tạo plan có thể chạy trước approval nếu chỉ đọc. Các thao tác tạo destination, copy dữ liệu nhạy cảm, thay đổi routing hoặc xóa source phải được gate theo policy.
-
-Worker khi bắt đầu cần xác minh:
-- Approval còn hiệu lực.
-- Request revision khớp revision đã duyệt.
-- Source/destination không thay đổi ngoài dự kiến.
-- Change window đang mở.
-- Identity và permission đúng scope.
-- Precondition và backup đã đạt.
-
-### 10.2. Checkpoint và idempotency
-
-Mỗi step cần lưu trạng thái, input/output reference, attempt, operation ID và checkpoint. Nếu worker restart, workflow đọc trạng thái bền vững để tiếp tục. Một thao tác copy hoặc import có thể được retry, vì vậy cần batch ID, manifest và idempotency.
-
-Không dùng message queue làm nguồn trạng thái duy nhất. Migration registry hoặc workflow store phải giữ trạng thái có thẩm quyền; queue chỉ đánh thức worker.
-
-## 11. Thực thi migration theo các giai đoạn
-
-Một migration production thường có các giai đoạn sau.
-
-### 11.1. Prepare
-
-- Xác nhận approval và revision.
-- Kiểm tra source/destination health.
-- Kiểm tra capacity, quota và network throughput.
-- Tạo destination resource và cấu hình baseline.
-- Cấu hình identity, encryption và access.
-- Xác minh backup/restore source.
-- Chụp baseline metrics và dữ liệu.
-- Gửi thông báo đến stakeholder.
-
-### 11.2. Initial copy
-
-- Tạo snapshot hoặc export tại mốc đã ghi nhận.
-- Ghi snapshot ID, timestamp và log position.
-- Transfer qua kênh mã hóa.
-- Import theo batch/partition.
-- Lưu checkpoint và checksum.
-- Theo dõi tốc độ copy, lỗi và capacity.
-
-### 11.3. Incremental sync
-
-Nếu source vẫn nhận ghi, tiếp tục đồng bộ thay đổi bằng CDC/replication. Theo dõi lag, event ordering, duplicate và failed record. Không cho cutover khi lag vượt ngưỡng đã duyệt.
-
-### 11.4. Pre-cutover validation
-
-- So sánh record count theo partition.
-- Kiểm tra checksum hoặc aggregate.
-- Kiểm tra foreign key và business invariant.
-- Kiểm tra query/API trên destination.
-- Kiểm tra index, sequence và permissions.
-- Kiểm tra replication lag và error backlog.
-- Diễn tập cutover/rollback nếu yêu cầu.
-
-### 11.5. Cutover
-
-Một quy trình cutover thường gồm:
-1. Thông báo bắt đầu maintenance window.
-2. Chặn hoặc tạm dừng write ở source.
-3. Chờ transaction đang mở hoàn tất hoặc xử lý theo policy.
-4. Ghi final log position/offset.
-5. Chờ destination áp dụng hết thay đổi đến mốc cuối.
-6. Chạy final validation.
-7. Chuyển write authority sang destination.
-8. Cập nhật connection string, endpoint, routing hoặc service discovery.
-9. Mở traffic theo kế hoạch.
-10. Theo dõi error, latency, data consistency và business metric.
-
-### 11.6. Post-cutover monitoring
-
-Trong rollback window, theo dõi:
-- Request success/error và latency.
-- Connection pool, saturation và throttling.
-- Replication status nếu còn giữ chiều ngược.
-- Data quality và business reconciliation.
-- Consumer lag và failed event.
-- Cost, quota và provider health.
-- Security event và access audit.
-
-Chỉ kết thúc migration khi acceptance criteria đạt và receiving owner chấp nhận.
-
-## 12. Validation: chứng minh dữ liệu đã chuyển đúng
-
-Không có một phép kiểm tra duy nhất chứng minh mọi migration đều đúng. Nên kết hợp nhiều lớp.
-
-### 12.1. Kiểm tra số lượng
-
-So sánh record count theo table, partition, tenant hoặc time window. Với dữ liệu có filter, count cần dùng cùng predicate ở source và destination.
-
-### 12.2. Checksum và hash
-
-Có thể tính checksum theo partition hoặc theo nhóm khóa. Cần chuẩn hóa serialization, encoding, null, timezone và field order trước khi hash. Checksum toàn bộ dataset có thể tốn CPU/I/O; có thể dùng Merkle tree hoặc partition checksum cho dataset lớn.
-
-### 12.3. Referential integrity
-
-Kiểm tra foreign key, parent-child relationship, orphan record và uniqueness. Nếu constraint bị disable trong quá trình bulk load, phải chạy kiểm tra trước khi mở traffic.
-
-### 12.4. Business invariant
-
-Ví dụ:
-- Tổng số tiền theo currency và ngày không đổi ngoài sai số được định nghĩa.
-- Mỗi order có trạng thái hợp lệ và liên kết payment phù hợp.
-- Số account active theo tenant khớp với nguồn.
-- Dataset event không bị thiếu sequence trong phạm vi cần đảm bảo.
-- Các aggregate quan trọng giữ đúng semantics.
-
-### 12.5. Application-level validation
-
-Chạy truy vấn hoặc API đại diện trên destination bằng identity của ứng dụng. Kiểm tra query plan, index, permission, transaction behavior và latency. Dữ liệu có thể khớp về số lượng nhưng ứng dụng vẫn lỗi do collation, timezone, type conversion hoặc permission.
-
-### 12.6. Acceptance record
-
-Validation result cần lưu:
-- Rule/version đã chạy.
-- Source và destination snapshot/version.
-- Count, checksum và aggregate.
-- Sai lệch được chấp nhận và lý do.
-- Người review và timestamp.
-- Kết luận pass/fail.
-- Link đến log/report.
-
-Không chỉnh số liệu validation bằng tay để làm migration đạt. Nếu phát hiện sai lệch, mở finding, xác định nguyên nhân và chạy lại quy trình đã phê duyệt.
-
-## 13. Cutover và chuyển write authority
-
-Cutover là thời điểm hệ thống chuyển sang dùng destination. Đây thường là bước có rủi ro cao nhất vì client, connection pool và background worker có thể vẫn ghi vào source.
-
-Cần xác định một write authority tại mỗi thời điểm. Nếu source và destination cùng nhận write, phải có cơ chế conflict resolution được thiết kế rõ. Trong nhiều migration database, cách an toàn là dừng write source, chờ replication catch up, rồi mới mở write destination.
-
-Các phương án routing:
-- Cập nhật connection string hoặc secret reference.
-- Thay DNS record/endpoint.
-- Chuyển load balancer hoặc service discovery mapping.
-- Dùng proxy/router có thể đổi backend.
-- Chuyển tenant/partition routing từng phần.
-
-DNS TTL không đảm bảo mọi client đổi ngay; cache, connection pool và long-lived connection có thể giữ endpoint cũ. Cần có quy trình drain connection, restart hoặc refresh client config phù hợp.
-
-### 13.1. Tránh split-brain
-
-Split-brain xảy ra khi hai hệ thống cùng được coi là primary hoặc write authority. Có thể dùng maintenance lock, fencing token, leader/primary role, database read-only mode hoặc control-plane gate để ngăn writer cũ tiếp tục ghi.
-
-Một migration plan cần chỉ rõ:
-- Ai có quyền chuyển primary.
-- Bằng chứng source đã ngừng nhận write.
-- Cách xác nhận destination đã bắt kịp.
-- Cách ngăn worker cũ ghi sau cutover.
-- Điều kiện cho phép rollback hoặc failback.
-
-## 14. Rollback và forward recovery
-
-Rollback không phải lúc nào cũng là “đổi DNS về nguồn cũ”. Sau khi destination đã nhận write mới, source có thể bị stale. Chuyển traffic ngược mà không đồng bộ dữ liệu phát sinh sẽ làm mất giao dịch.
-
-### 14.1. Xác định rollback window
-
-Trước cutover, định nghĩa:
-- Khoảng thời gian có thể quay lại source.
-- Những thao tác nào được phép trên destination trong window.
-- Có replication ngược hoặc journal để bảo toàn write mới không.
-- Điều kiện rollback và người quyết định.
-- Điểm không thể quay lại (point of no return).
-- Cách xử lý request đang chạy và transaction mở.
-
-### 14.2. Rollback trước khi destination nhận write
-
-Nếu chưa mở write ở destination, rollback thường đơn giản hơn: giữ source làm authority, khôi phục routing và dừng migration. Vẫn cần kiểm tra client đã quay về endpoint cũ và dữ liệu nguồn không bị thay đổi ngoài dự kiến.
-
-### 14.3. Sau khi destination đã nhận write
-
-Có ba lựa chọn thường gặp:
-- **Reverse replication:** chuyển thay đổi từ destination về source nếu engine và topology hỗ trợ.
-- **Forward recovery:** sửa lỗi trên destination, giữ destination làm authority và tiếp tục vận hành.
-- **Restore/rebuild:** khôi phục một bên từ backup hoặc dựng lại destination theo quy trình có kiểm soát.
-
-Không được giả định reverse replication dễ dàng hoặc an toàn; sequence, schema và conflict có thể khác nhau. Nếu không có phương án reverse sync đã kiểm thử, forward recovery có thể an toàn hơn việc quay lại source.
-
-### 14.4. Rollback decision
-
-| Điều kiện | Hành động cân nhắc |
-|---|---|
-| Destination chưa nhận write và validation lỗi | Quay về source, dừng cutover |
-| Destination đã nhận write, lỗi ứng dụng nhỏ | Forward fix nếu data integrity còn đảm bảo |
-| Destination đã nhận write, lỗi nghiêm trọng và reverse sync đã thử | Thực hiện failback theo runbook |
-| Data consistency không xác định | Đóng băng write, bảo toàn log và chuyển NeedsReview |
-| Source đã retire hoặc không còn đủ dữ liệu | Không rollback mù; dùng recovery plan đã phê duyệt |
-
-## 15. Chuyển giao ownership và vận hành
-
-Khi migration chuyển dữ liệu hoặc service sang nhóm khác, cần một handover rõ ràng. Nhóm nhận phải biết họ đang nhận dữ liệu gì, có quyền gì, cam kết gì và xử lý sự cố như thế nào.
-
-Handover package nên có:
-- Service/dataset description và business purpose.
-- Data contract, schema và lineage.
-- Source/destination identity và migration history.
-- Data classification, retention và deletion rules.
-- Owner, steward, consumer và support contact.
-- Access matrix, workload identity và break-glass process.
-- Backup/restore procedure và kết quả restore test.
-- SLO, alert, dashboard và on-call.
-- Runbook, known issue và dependency.
-- Cost center, quota và budget owner.
-- Open incident, exception và technical debt.
-- Acceptance record và ngày ownership có hiệu lực.
-
-### 15.1. Receiving team acceptance
-
-Nhóm nhận nên xác nhận:
-- Có thể truy cập bằng identity đã cấp.
-- Có thể vận hành và quan sát service/dataset.
-- Hiểu backup, restore và recovery.
-- Biết cách xử lý incident và escalation.
-- Có đủ capacity, quota và budget.
-- Đã nhận runbook, documentation và dependency map.
-- Chấp nhận trách nhiệm theo thời điểm hiệu lực.
-
-Không chuyển ownership chỉ bằng cách đổi một tag owner. Access, on-call, escalation, billing và data governance cần chuyển đồng bộ.
-
-### 15.2. Source owner không tự mất trách nhiệm ngay khi copy xong
-
-Trong giai đoạn chuyển tiếp, source owner có thể vẫn phải duy trì backup, access và support cho đến khi destination được xác nhận. Handover record cần nêu rõ ngày kết thúc trách nhiệm nguồn và điều kiện retire.
-
-## 16. Bảo mật, privacy và quản trị dữ liệu
-
-Migration có thể mở rộng phạm vi người hoặc hệ thống có khả năng đọc dữ liệu. Cần đánh giá quyền truy cập trước khi transfer.
-
-- Áp dụng least privilege cho source reader và destination writer.
-- Dùng credential ngắn hạn và workload identity.
-- Mã hóa dữ liệu khi truyền và khi lưu.
-- Không đưa dữ liệu nhạy cảm vào log, report hoặc ticket.
-- Mask/tokenize dữ liệu nếu mục đích không cần bản gốc.
-- Xác minh data residency và region boundary.
-- Giữ audit trail cho export, transfer, import, query và delete.
-- Xác định retention của bản sao, snapshot và staging file.
-- Bảo vệ encryption key và tách quyền key admin khỏi data operator.
-- Có quy trình legal hold và data subject deletion nếu áp dụng.
-- Xóa credential tạm sau migration.
-- Xác nhận nguồn cũ được giữ hoặc xóa theo policy, không tự ý.
-
-Nếu dữ liệu được chuyển sang môi trường có mức bảo vệ thấp hơn, cần đánh giá lại quyền sử dụng. Việc cùng một tổ chức sở hữu cả hai hệ thống không tự động cho phép mọi nhóm truy cập dataset.
-
-## 17. Quan sát migration và tiêu chí dừng
-
-Migration cần dashboard riêng để người vận hành biết tiến độ, backlog và rủi ro.
-
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Data volume copied | Dung lượng đã copy so với tổng |
-| Records/objects migrated | Số record/object đã chuyển |
-| Copy throughput | Tốc độ transfer hoặc apply |
-| Replication lag | Độ trễ giữa source và destination |
-| Failed batch/event count | Batch hoặc event lỗi |
-| Retry count | Số lần thử lại |
-| Validation mismatch | Số sai lệch qua các rule |
-| Cutover duration | Thời gian từ bắt đầu đến hoàn tất cutover |
-| Downtime | Thời gian service không đáp ứng |
-| Error rate/latency | Tác động lên ứng dụng |
-| Source/destination capacity | CPU, memory, I/O, connection và quota |
-| Cost variance | Chênh lệch chi phí dự kiến và thực tế |
-| Approval age | Thời gian approval còn hiệu lực |
-| Handover acceptance | Trạng thái chấp nhận của nhóm nhận |
-
-### 17.1. Điều kiện pause/abort
-
-Migration plan nên định nghĩa ngưỡng dừng trước khi chạy, ví dụ:
-- Replication lag vượt ngưỡng trong thời gian xác định.
-- Validation mismatch lớn hơn tolerance.
-- Error rate hoặc latency vượt SLO.
-- Source/destination hết capacity.
-- Credential hoặc encryption path không còn hợp lệ.
-- Approval hết hạn hoặc scope thay đổi.
-- Có incident hoặc security finding mới.
-- Không thể chứng minh write authority duy nhất.
-
-Pause phải bảo toàn checkpoint và trạng thái. Abort cần chỉ rõ source/destination đang ở đâu, dữ liệu nào đã chuyển và có cần cleanup hay không.
-
-## 18. Ví dụ: chuyển database đơn hàng sang managed database
-
-Một service orders-api đang dùng PostgreSQL trên VM. Platform team muốn chuyển database sang managed PostgreSQL để chuẩn hóa backup, patching và failover. Database chứa dữ liệu đơn hàng nội bộ và có yêu cầu downtime ngắn.
-
-### 18.1. Assessment và approval
-
-Requester tạo migration request với:
-- Source VM/database ID và engine version.
-- Destination managed instance profile.
-- Schema/table scope và dung lượng.
-- Data classification và owner.
-- Downtime mục tiêu.
-- CDC/replication strategy.
-- Validation rule.
-- Cutover window và rollback plan.
-
-Source owner, data owner, service owner và destination owner xác nhận scope. Security reviewer kiểm tra network, identity, encryption và key management. Change approver phê duyệt cửa sổ cutover. Approval gắn với request revision cụ thể.
-
-### 18.2. Copy và replication
-
-1. Tạo managed database theo profile đã duyệt.
-2. Cấu hình subnet/private access, encryption, backup và monitoring.
-3. Kiểm tra version, extension và parameter compatibility.
-4. Tạo consistent snapshot và lưu log position.
-5. Nạp snapshot vào managed database.
-6. Khởi chạy logical replication/CDC từ source.
-7. Theo dõi lag, failed event và resource saturation.
-8. Chạy validation theo table, tenant và aggregate.
-
-### 18.3. Cutover
-
-1. Bắt đầu maintenance window và thông báo client.
-2. Chặn write vào source.
-3. Chờ transaction đang mở hoàn tất.
-4. Ghi final log position và chờ destination apply đến vị trí đó.
-5. Chạy final record count, checksum và business invariant.
-6. Cập nhật secret/connection endpoint qua IDP.
-7. Mở write trên destination và khởi động lại hoặc refresh connection pool.
-8. Theo dõi request success, latency, database error và business metrics.
-
-### 18.4. Rollback và handover
-
-Giữ source read-only trong rollback window theo kế hoạch. Nếu destination chưa nhận write và validation lỗi, có thể quay lại source. Nếu destination đã nhận write, chỉ failback khi reverse replication hoặc recovery plan đã được kiểm thử; nếu không, ưu tiên forward recovery.
-
-Sau khi đạt acceptance criteria, destination owner nhận backup/restore, alert, runbook và on-call. Service catalog cập nhật database relationship và endpoint. Source chỉ được retire sau khi rollback window kết thúc, data owner xác nhận và retention policy cho phép.
+Đây là schema minh họa. Transformation phải deterministic hoặc có cách ghi nhận kết quả; mapping thay đổi sau khi migration bắt đầu cần version mới và đánh giá lại dữ liệu đã xử lý.
+
+## 6. Chọn chiến lược migration
+
+Không có một phương pháp tốt nhất cho mọi datastore. Lựa chọn phụ thuộc data size, write rate, downtime, consistency, provider features, network, budget và khả năng rollback.
+
+### 6.1. Các chiến lược phổ biến
+
+| Chiến lược | Cách làm | Ưu điểm | Rủi ro/điều kiện |
+| --- | --- | --- | --- |
+| Offline/bulk | Dừng ghi, export/copy/import | Đơn giản hơn về consistency | Downtime phụ thuộc thời gian copy/verify |
+| Snapshot/restore | Tạo snapshot rồi phục hồi sang đích | Nhanh với provider hỗ trợ | Granularity/engine compatibility/restore time |
+| Full + delta | Copy nền, sau đó copy phần thay đổi | Giảm downtime | Cần change tracking và watermark đúng |
+| CDC | Đọc transaction log/change stream | Giữ đích gần nguồn trong khi app vẫn chạy | Ordering, schema changes, lag, retention |
+| Replication | Duy trì replica rồi promote/cutover | Có thể giảm downtime | Semantics, provider support, split brain |
+| Dual-write | App ghi đồng thời hai nơi | Có thể chuyển dần | Không atomic nếu thiếu coordination; divergence |
+| Shadow read | Đọc cả nguồn và đích để so sánh | Phát hiện khác biệt trước cutover | Tăng load, không được trả dữ liệu đích chưa kiểm chứng |
+| Export/import theo batch | Chia dữ liệu theo partition/range | Resume và kiểm soát tải | Ordering, checkpoint, duplicates |
+| Application replay | Tái tạo từ event/source of truth | Hữu ích khi data rebuild được | Event retention, idempotency, side effects |
+
+### 6.2. Offline migration
+
+Phù hợp khi:
+- Dữ liệu nhỏ hoặc cửa sổ downtime đủ dài.
+- Có thể dừng writes và xác nhận quiescence.
+- Transfer và validation có thời lượng dự đoán được.
+- Rollback source còn nguyên và không có split writes.
+
+Luồng:
+1. Thông báo và khóa thay đổi schema.
+2. Dừng producers/writers theo kế hoạch.
+3. Chờ transactions/jobs in-flight hoàn tất.
+4. Chụp recovery point.
+5. Export/import dữ liệu.
+6. Validate counts, constraints và business invariants.
+7. Bind ứng dụng vào target.
+8. Mở traffic theo phê duyệt.
+9. Giám sát và giữ source theo retention.
+
+### 6.3. Full copy + incremental sync
+
+Dùng khi không thể dừng writes trong thời gian bulk transfer:
+
+1. Xác định consistent snapshot/watermark ban đầu.
+2. Copy full dataset.
+3. Thu nhận changes sau watermark.
+4. Apply changes theo thứ tự hoặc semantics đã định nghĩa.
+5. Theo dõi lag và lỗi.
+6. Đạt điều kiện freeze/cutover.
+7. Drain hoặc tạm dừng writes ngắn hạn.
+8. Apply delta cuối và verify.
+9. Cutover.
+10. Giữ nguồn read-only hoặc rollback-eligible theo plan.
+
+Nếu không có cơ chế ghi nhận change chính xác, “copy delta theo updated_at” có thể bỏ sót dữ liệu khi clock skew, timestamp precision hoặc transaction commit order không phù hợp.
+
+### 6.4. CDC và replication
+
+CDC có thể lấy changes từ transaction log, binlog, WAL hoặc change stream tùy hệ thống. Cần hiểu:
+
+- Start position/LSN/offset và cách chụp initial snapshot.
+- Ordering trong partition/transaction.
+- Schema evolution và DDL handling.
+- Duplicate/retry semantics.
+- Tombstones/deletes.
+- Retention của log và nguy cơ mất vị trí đọc.
+- Lag measurement và backpressure.
+- Checkpoint persistence và recovery.
+- Target apply errors và dead-letter/reconciliation.
+
+CDC không tự tạo distributed transaction giữa source và target. Khi apply lỗi, cần dừng, retry hoặc quarantine theo contract; không bỏ qua event lỗi rồi tuyên bố đồng bộ.
 
 ~~~mermaid
 sequenceDiagram
-    participant Dev as Requester
-    participant IDP as Migration workflow
-    participant Approver as Owners and reviewers
-    participant Src as Source database
-    participant Dst as Destination database
-    participant App as orders-api
-
-    Dev->>IDP: Submit migration plan
-    IDP->>Approver: Request scoped approvals
-    Approver-->>IDP: Approve request revision
-    IDP->>Dst: Provision and configure destination
-    IDP->>Src: Create consistent snapshot
-    Src-->>IDP: Snapshot and log position
-    IDP->>Dst: Bulk load snapshot
-    IDP->>Src: Start CDC/replication
-    Src-->>Dst: Stream changes
-    IDP->>Dst: Validate data and constraints
-    IDP->>Src: Freeze writes at cutover
-    IDP->>Dst: Apply final changes and validate
-    IDP->>App: Switch endpoint and credentials
-    App->>Dst: Read/write on destination
-    IDP->>Approver: Present post-cutover evidence
-    Approver-->>IDP: Accept handover
+    participant S as Source database
+    participant L as Change log / CDC
+    participant M as Migration worker
+    participant T as Target database
+    participant V as Validation
+    M->>S: Capture consistent snapshot and start position
+    S-->>M: Snapshot + checkpoint
+    M->>T: Bulk copy initial data
+    S->>L: Commit subsequent changes
+    L->>M: Ordered changes after checkpoint
+    M->>T: Apply idempotently and persist progress
+    M->>V: Report lag, errors and checkpoints
+    V-->>M: Continue, pause or quarantine
 ~~~
 
-## 19. Những sai lầm thường gặp
+### 6.5. Dual-write không phải đồng bộ miễn phí
 
-### 19.1. Copy dữ liệu mà không xác định write authority
+Nếu ứng dụng ghi source và target trong hai request riêng, có thể:
+- Source thành công, target thất bại.
+- Target thành công, source timeout.
+- Một bên commit, response bị mất.
+- Retry tạo duplicate.
+- Hai bên nhận thứ tự khác nhau.
+- App version cũ chỉ ghi một phía.
+- Compensation không thể đảo side effect.
 
-Nếu hai nơi cùng nhận write, dữ liệu có thể phân kỳ. Cần quy định một authority tại từng giai đoạn hoặc thiết kế conflict resolution đầy đủ.
+Nếu bắt buộc dual-write, cần outbox/CDC, idempotency, reconciliation và source-of-truth rõ. Tránh tự viết dual-write trong application mà không có state machine hoặc khả năng phát hiện divergence.
 
-### 19.2. Coi record count là đủ
+## 7. Consistency và source of truth
 
-Số lượng bằng nhau không chứng minh nội dung đúng. Cần checksum, referential integrity, aggregate và application-level validation.
+### 7.1. Chọn consistency model có chủ đích
 
-### 19.3. Không chuyển delete event
+| Mô hình | Ý nghĩa | Rủi ro cần chấp nhận |
+| --- | --- | --- |
+| Strong/transactional | Quan sát trạng thái theo các ràng buộc transaction đã định | Downtime/coordination/capacity |
+| Eventual consistency | Đích có thể trễ so với nguồn | Cutover cần chờ lag và reconcile |
+| Read-after-write | Consumer thấy write mới theo contract | Cần hiểu semantics provider |
+| At-least-once delivery | Change có thể được apply nhiều lần | Idempotent handlers |
+| At-most-once | Có thể mất change nếu không được retry | Không phù hợp mọi dữ liệu |
+| Exactly-once scope-limited | Guarantee trong một phạm vi kỹ thuật cụ thể | Không suy ra exactly-once cho mọi side effects |
 
-Destination có thể giữ dữ liệu đã bị xóa ở source. Phải định nghĩa delete propagation, tombstone và retention.
+Không dùng cụm “zero data loss” nếu chưa định nghĩa failure scope, source of truth, commit acknowledgment và cơ chế đo.
 
-### 19.4. Chạy CDC mà không theo dõi log retention
+### 7.2. Chọn nguồn sự thật trong từng giai đoạn
 
-Nếu source transaction log bị truncate trước khi CDC bắt kịp, có thể phải tạo lại snapshot. Cần tính tốc độ phát sinh log, replication lag và thời gian outage tối đa.
+Một migration cần xác định rõ:
 
-### 19.5. Thay schema và chuyển dữ liệu cùng lúc không có compatibility window
+- Trước bulk copy: source là nguồn chính.
+- Trong initial copy: source vẫn là nguồn chính; target là bản sao.
+- Trong delta sync: source tiếp tục authoritative, target nhận changes.
+- Trong freeze/cutover: xác định thời điểm ngừng write, final watermark và ai phê duyệt.
+- Sau cutover: target trở thành authoritative theo quyết định.
+- Trong rollback window: có thể có một source read-only hoặc reverse sync; phải nêu rõ.
+- Sau decommission: source không còn được coi là hệ thống phục vụ nhưng bản sao có thể tồn tại theo retention.
 
-Application version cũ có thể không đọc được schema mới. Dùng expand-contract và kiểm thử backward/forward compatibility.
+Nếu source và target cùng nhận writes mà không có quy tắc phân giải conflict, không thể biết bản nào là đúng.
 
-### 19.6. Phê duyệt một kế hoạch rồi thực hiện scope khác
+### 7.3. Watermark và checkpoint
 
-Approval phải gắn với request revision, dataset, source/destination và change window. Thay đổi đáng kể cần review lại.
+Mỗi batch/CDC workflow nên lưu checkpoint có thể kiểm toán:
 
-### 19.7. Xóa nguồn ngay sau cutover
+- Source snapshot/LSN/offset/watermark.
+- Partition/range đang xử lý.
+- Last successfully applied position.
+- Target version và mapping version.
+- Counts/checksums theo chunk.
+- Retry count và error/quarantine records.
+- Timestamps và operator/operation ID.
 
-Destination có thể chưa được xác minh đầy đủ hoặc cần rollback. Giữ source theo retention và rollback policy đã phê duyệt.
+Checkpoint phải được ghi bền vững và cập nhật nhất quán với việc apply dữ liệu. Nếu checkpoint advance trước khi data commit, có thể bỏ sót records khi resume; nếu data commit trước checkpoint, retry cần idempotency để tránh duplicate.
 
-### 19.8. Chuyển ownership chỉ bằng cách đổi tag
+## 8. Approval gates và change control theo rủi ro
 
-Nhóm nhận cần quyền, runbook, monitoring, budget, backup/restore và on-call. Handover phải có acceptance record.
+### 8.1. Gate theo giai đoạn
 
-### 19.9. Đưa dữ liệu production sang sandbox không kiểm soát
+~~~mermaid
+flowchart TD
+    A["Request migration"] --> B["Source owner + data classification"]
+    B --> C["Destination eligibility + purpose"]
+    C --> D["Plan, mapping, consistency and recovery"]
+    D --> E["Security / policy / access review"]
+    E --> F{"Approval required and granted?"}
+    F -->|No| X["BLOCKED with remediation"]
+    F -->|Yes| G["Execute controlled migration"]
+    G --> H["Validate data and target"]
+    H --> I["Cutover approval"]
+    I --> J["Transfer ownership and operate"]
+    J --> K["Source retirement approval"]
+    K --> L["Retention-aware decommission + audit"]
+~~~
 
-Cần data minimization, masking, purpose limitation và approval phù hợp. Dữ liệu thử nghiệm không mặc nhiên được phép chứa bản sao customer data.
+### 8.2. Những thay đổi cần re-approval
 
-### 19.10. Không kiểm thử restore và rollback
+- Thay đổi destination account/project/region.
+- Mở rộng data scope hoặc thêm tables/topics/prefixes.
+- Thay data classification hoặc purpose.
+- Thay mapping có tác động dữ liệu.
+- Đổi encryption/key handling.
+- Đổi transfer route hoặc vendor.
+- Thay consistency/cutover/rollback plan.
+- Tăng quyền đọc/ghi hoặc mở network.
+- Bỏ qua validation failure.
+- Thay người nhận ownership hoặc cost center.
+- Chuyển từ test sang production.
 
-Một backup chưa được restore test không chứng minh có thể phục hồi. Một rollback plan chưa diễn tập không chứng minh có thể quay lại an toàn.
+Một approval không phải giấy phép chung cho mọi phiên bản của migration.
 
-## 20. Lộ trình triển khai năng lực migration trong IDP
+### 8.3. Change freeze và thời điểm phù hợp
 
-1. **Chuẩn hóa request schema:** migration ID, source, destination, data scope, owner, classification và purpose.
-2. **Thiết lập policy/approval:** xác định approver theo data class, environment, region và impact.
-3. **Tạo inventory và dependency map:** liên kết dataset, service, consumer, identity và catalog.
-4. **Xây strategy catalog:** offline, snapshot, CDC, batch, phased và supported engine path.
-5. **Chuẩn hóa validation:** count, checksum, constraints, business invariant và application tests.
-6. **Xây workflow engine:** state machine, approval gate, checkpoint, retry, pause và cancellation.
-7. **Tích hợp secrets và audit:** workload identity, encryption, key management và event history.
-8. **Tạo cutover/rollback runbook:** write freeze, final sync, routing, rollback window và point of no return.
-9. **Xây handover acceptance:** runbook, SLO, on-call, cost owner, backup/restore và catalog update.
-10. **Pilot trên dataset ít rủi ro:** đo throughput, downtime, validation và operator effort.
-11. **Mở rộng theo profile:** hỗ trợ thêm database engine, storage và transfer pattern khi có owner.
-12. **Diễn tập định kỳ:** kiểm tra failover, rollback, worker restart và recovery của migration workflow.
+Migration có thể trùng với:
+- Release lớn.
+- Billing cycle hoặc batch window.
+- Blackout period.
+- Peak traffic.
+- Provider maintenance.
+- Incident đang mở.
+- Security event hoặc legal hold.
 
-Bắt đầu bằng những migration có scope rõ, dữ liệu không nhạy cảm và destination đã được platform hỗ trợ. Sau khi workflow, audit và validation ổn định, mới mở rộng sang production và dữ liệu có mức phân loại cao hơn.
+Change owner cần kiểm tra lịch và dependency; không giả định mọi giờ đều có thể cutover.
 
-## 21. Checklist trước khi thực hiện migration
+### 8.4. Approval và policy-as-code
 
-- [ ] Source, destination và resource identity được xác định chính xác.
-- [ ] Dataset/table/object/tenant scope và exclusion được ghi rõ.
-- [ ] Source owner, destination owner, data owner và service owner đã xác nhận.
-- [ ] Data classification, purpose, residency và retention đã được đánh giá.
-- [ ] Schema, version, encoding, timezone và data contract tương thích.
-- [ ] Chiến lược snapshot/CDC/batch/phased phù hợp với downtime và consistency target.
-- [ ] Write authority và conflict policy được xác định.
-- [ ] Destination capacity, quota, network và permission đã được kiểm tra.
-- [ ] Backup/restore source và destination đã được xác minh.
-- [ ] Encryption, identity, key và staging storage được cấu hình.
-- [ ] Validation criteria và acceptance threshold có thể đo được.
-- [ ] Approval gắn với đúng request revision và còn hiệu lực.
-- [ ] Change window, notification và stakeholder contact đã sẵn sàng.
-- [ ] Cutover, rollback/forward recovery và point of no return được ghi rõ.
-- [ ] Monitoring, pause threshold và incident escalation đã sẵn sàng.
-- [ ] Receiving team đã có runbook, SLO, budget và on-call plan.
-- [ ] Source retirement chỉ diễn ra sau approval và retention/rollback window.
+Có thể tự động kiểm tra:
+- Caller có quyền trên source và destination?
+- Data class có được phép ở destination region/account?
+- Target offering có hỗ trợ recovery/retention yêu cầu?
+- Quota/capacity/egress budget đủ?
+- Mapping và plan version đã được duyệt?
+- Change window và approvals còn hiệu lực?
+- Destination encryption/private networking đạt?
+- Có data owner và receiving owner?
+- Có operation ID, audit destination và support route?
 
-## 22. Nguyên tắc thực hành
+Các kiểm tra có thể tự động, nhưng một số quyết định về mục đích, retention hoặc rủi ro nghiệp vụ cần người có thẩm quyền xác nhận.
 
-- Phân biệt data migration, workload migration, ownership handover và data handover.
-- Xác định source, destination, data scope, owner và authority trước khi chọn công cụ.
-- Chọn offline, snapshot, CDC hoặc phased migration theo dung lượng, consistency và downtime.
-- Định nghĩa snapshot boundary, ordering, duplicate, delete propagation và write authority.
-- Dùng expand-contract cho schema cần tương thích với nhiều phiên bản ứng dụng.
-- Bảo vệ dữ liệu bằng least privilege, workload identity, encryption, checksum và retention.
-- Gắn approval với request revision, scope, strategy, cutover window và rollback plan.
-- Gate mọi side effect nhạy cảm sau approval; kiểm tra approval còn hiệu lực khi worker bắt đầu.
-- Lưu checkpoint và idempotency cho copy, backfill, CDC và cutover.
-- Validate bằng count, checksum, referential integrity, business invariant và application test.
-- Không xóa source cho đến khi rollback window kết thúc và data owner chấp thuận.
-- Chuyển ownership cùng runbook, access, SLO, backup/restore, on-call và cost responsibility.
-- Theo dõi replication lag, validation mismatch, downtime, error rate và handover acceptance.
-- Diễn tập rollback, recovery và migration workflow trước khi dùng cho dữ liệu quan trọng.
+## 9. Data validation: chứng minh dữ liệu đúng ở đích
 
-Quản lý migration và chuyển giao dữ liệu có phê duyệt giúp IDP biến một thay đổi hạ tầng rủi ro thành quy trình có thể theo dõi và kiểm chứng. Request xác định rõ nguồn, đích và mục đích; data owner cùng các bên liên quan phê duyệt phạm vi và rủi ro; workflow thực thi theo checkpoint; validation chứng minh dữ liệu và ứng dụng hoạt động đúng; receiving team chấp nhận trách nhiệm trước khi nguồn cũ được retire. Khi approval, consistency, security và handover được thiết kế cùng nhau, tổ chức có thể thay đổi nền tảng mà vẫn bảo vệ dữ liệu và duy trì tính liên tục của dịch vụ.
+Một transfer tool trả exit code 0 không đủ để chứng minh dữ liệu chính xác.
+
+### 9.1. Các chiều validation
+
+| Chiều | Kiểm tra | Ví dụ |
+| --- | --- | --- |
+| Completeness | Có đủ entities/objects/messages trong scope? | Row/object counts theo partition |
+| Accuracy | Giá trị có đúng sau transformation? | Decimal, timezone, encoding |
+| Consistency | Ràng buộc giữa records/datastores còn đúng? | Foreign keys, order-payment mapping |
+| Uniqueness | Không mất/nhân bản keys | Primary keys, event IDs |
+| Ordering | Thứ tự có giữ theo semantics? | Per-aggregate event order |
+| Referential integrity | Links/foreign keys còn hợp lệ? | Order tham chiếu customer tồn tại |
+| Schema conformance | Dữ liệu khớp schema đích? | Required fields/type/enum |
+| Authorization | Consumer được phép và bị cấm đúng? | Positive/negative access tests |
+| Operational readiness | App có hoạt động ở đích? | Smoke test, latency, error |
+| Retention/lifecycle | Policy áp đúng? | TTL, versioning, hold, expiry |
+
+### 9.2. Count không đủ
+
+Source và target có thể cùng 1 triệu rows nhưng:
+- Một số record bị thay đổi giá trị.
+- Duplicate thay thế record bị thiếu.
+- Null/default mapping sai.
+- Foreign key tham chiếu tới ID không tồn tại.
+- Timestamp dịch timezone.
+- Một số records ngoài scope bị copy.
+- Deleted records/tombstones không được áp dụng.
+
+Dùng count kết hợp aggregate, checksum, key-range comparisons và business invariants.
+
+### 9.3. Checksum và canonicalization
+
+Checksum hữu ích khi byte representation phải giống nhau. Nhưng nếu transformation thay encoding, field order hoặc serialization, byte-level hash khác không có nghĩa dữ liệu nghiệp vụ sai.
+
+Có thể canonicalize record theo contract trước khi hash, hoặc so sánh field/aggregate có ý nghĩa. Ghi rõ thuật toán, version, partitioning và những field cố ý biến đổi.
+
+### 9.4. Validation có thể lấy mẫu hay phải toàn bộ?
+
+- Với critical financial records, có thể cần kiểm tra toàn bộ hoặc đối soát theo chuẩn nghiệp vụ.
+- Với dữ liệu lớn, có thể kết hợp full counts/checksums theo partition và sampling sâu.
+- Với object storage, cần kiểm tra count, size, checksum, metadata, version và permission.
+- Với stream, cần so sánh offsets, event IDs, partition/ordering và consumer state.
+- Với cache có thể tái tạo, validation có thể tập trung khả năng rebuild và source load.
+
+Không ghi “sample passed” như thể mọi dữ liệu đã được xác minh đầy đủ.
+
+## 10. Chuyển database có kiểm soát
+
+Database migration thường đòi phối hợp schema, transaction, constraints, roles, extensions, backup và application clients.
+
+### 10.1. Các lựa chọn
+
+| Cách | Khi phù hợp | Hạn chế |
+| --- | --- | --- |
+| Logical export/import | Chuyển schema/data giữa engines hoặc versions | Duration, locks, object ordering |
+| Physical backup/restore | Engine/provider support tương thích | Thường gắn với engine/format và scope |
+| Native replication | Giảm downtime nếu source/target hỗ trợ | Version topology, lag, DDL constraints |
+| CDC pipeline | Chuyển đổi và sync linh hoạt | Schema changes, ordering, ops complexity |
+| Application-level migration | Chuyển domain model hoặc business rules | Cần idempotency, validation, duration |
+| Read-only cutover | Source dừng write trước chuyển | Downtime có thể dài |
+
+### 10.2. Preflight database
+
+- Engine/version/extension compatibility.
+- Charset, collation, timezone, locale.
+- Schema, indexes, constraints, sequences/identity.
+- Roles, grants, functions, triggers, jobs.
+- Large objects, partitioning, generated columns.
+- Transaction isolation và sequence behavior.
+- Connection limits, pool settings, prepared statements.
+- Backup/PITR và restore test.
+- Source write rate, replication lag và target capacity.
+- Application driver/ORM compatibility.
+- Network/TLS/IAM và secret references.
+
+### 10.3. Sequence/identity cần chú ý
+
+Khi copy rows, sequence ở đích có thể thấp hơn giá trị lớn nhất đã import. Ứng dụng tạo record tiếp theo có thể gặp duplicate key. Phải xác minh và đặt sequence/identity state theo engine semantics, không chỉ copy bảng dữ liệu.
+
+### 10.4. Constraint validation
+
+Có thể tạm trì hoãn một số constraint/index trong quá trình load để tăng tốc, nhưng phải có bước xác minh và bật lại. Không để target phục vụ production với constraint bị bỏ quên.
+
+### 10.5. Connection cutover
+
+Đổi endpoint cần kiểm tra:
+- DNS TTL và cache.
+- Connection pool cũ.
+- In-flight transactions.
+- TLS certificate/hostname.
+- Workload identity và grants.
+- Read/write routing.
+- Background jobs và cron.
+- Rollback routing nếu còn an toàn.
+
+## 11. Cache migration và warm-up
+
+Cache thường có thể rebuild, nhưng không phải lúc nào cũng mất dữ liệu an toàn. Trước khi chuyển:
+
+- Xác định cache có chứa session, lock hoặc state quan trọng không.
+- Key namespace và serialization versions.
+- TTL, eviction và memory limits.
+- Client/cluster protocol.
+- Invalidation events và source of truth.
+- Hot keys và request rate.
+- Warm-up strategy và source DB capacity.
+- Failover/reconnect behavior.
+
+### 11.1. Pattern chuyển cache
+
+1. Tạo cache target với ACL, network, metrics và quota.
+2. Deploy reader hỗ trợ source/target theo feature flag khi phù hợp.
+3. Warm-up có giới hạn từ source hoặc copy keys nếu semantics cho phép.
+4. Chuyển một phần reads và so sánh correctness/latency.
+5. Chuyển writes theo một nguồn sự thật rõ ràng.
+6. Theo dõi hit rate, eviction, source DB load và errors.
+7. Invalidate nguồn theo scope sau khi cutover.
+8. Giữ source trong thời gian ngắn được duyệt, sau đó retire.
+
+### 11.2. Không copy cache một cách mù quáng
+
+Copy raw memory hoặc key dump có thể mang theo:
+- Expiration semantics khác.
+- Serialized payload không tương thích.
+- Session/lock đã hết hạn.
+- Sensitive values không được phép chuyển.
+- Cache keys của tenant khác.
+- Data stale so với source.
+
+Nếu cache tái tạo được, rebuild có kiểm soát có thể an toàn hơn raw copy. Nếu cache là state quan trọng, cần thiết kế migration như chuyển datastore stateful.
+
+## 12. Queue và event stream migration
+
+Queue/event stream có messages đang chờ, consumer offsets, retry state, DLQ, schema versions và side effects. Chuyển broker không chỉ là copy topic.
+
+### 12.1. Những thành phần phải inventory
+
+- Producers, consumers và consumer groups.
+- Queue/topic names, partitions, replication.
+- Message IDs, ordering keys và timestamps.
+- Retention, compaction, visibility timeout.
+- Retry/backoff và DLQ.
+- Offsets/checkpoints và committed positions.
+- Schema registry/serialization versions.
+- ACL/IAM, encryption và network.
+- Consumer lag và processing rate.
+- Side effects downstream và idempotency store.
+
+### 12.2. Các chiến lược chuyển
+
+- **Drain and switch:** ngừng producers, chờ queue rỗng/consumer hoàn tất, chuyển endpoint.
+- **Mirror/replicate:** copy messages và tiếp tục đồng bộ trong cửa sổ chuyển.
+- **Replay from source:** dùng event log/source of truth để phát lại sang target.
+- **Dual publish:** producer phát tới hai nơi trong giai đoạn ngắn với dedup/idempotency.
+- **Bridge/forwarder:** chuyển messages theo routing có checkpoint.
+
+Mỗi cách có trade-off về duplicate, ordering, retention, lag và consistency. Không khẳng định exactly-once nếu semantics của broker và consumer không hỗ trợ ở phạm vi side effects.
+
+### 12.3. Drain queue trước cutover
+
+Nếu dùng drain:
+1. Dừng/redirect producers theo change plan.
+2. Theo dõi in-flight messages và consumers.
+3. Chờ queue depth và active processing đạt điều kiện.
+4. Xử lý retry/DLQ theo owner approval.
+5. Ghi checkpoint cuối và audit.
+6. Chuyển consumer/producer binding.
+7. Chạy synthetic message và business smoke tests.
+8. Mở producers và quan sát.
+9. Giữ nguồn read-only/retained theo policy trước khi xóa.
+
+Queue không rỗng không nhất thiết là lỗi nếu plan hỗ trợ chuyển backlog; nhưng phải biết message nào đã copy, ack hay replay.
+
+### 12.4. Consumer offsets không thể tùy tiện copy
+
+Offset có ý nghĩa trong một stream/partition cụ thể. Khi target tạo partition layout mới, offset cũ không nhất thiết tương ứng. Cần mapping hoặc replay checkpoint dựa event IDs/timestamps/business keys; không copy con số offset rồi giả định đã tiếp tục đúng.
+
+### 12.5. DLQ và poison messages
+
+Migration có thể làm messages cũ không parse được hoặc không còn tương thích. DLQ cần owner, retention, replay plan và audit. Không tự purge DLQ để làm queue trông sạch.
+
+## 13. Object storage migration
+
+Object transfer có thể bao gồm hàng triệu object, nhiều version, metadata, tags, retention lock, legal hold và cross-account permissions.
+
+### 13.1. Preflight object storage
+
+- Bucket/account/project/region nguồn và đích.
+- Data class, residency và allowed destination.
+- Object count, total bytes, size distribution.
+- Versioning, delete markers, noncurrent versions.
+- Multipart uploads chưa hoàn tất.
+- Metadata, tags, content type, checksums.
+- Storage class và retrieval semantics.
+- Encryption key/KMS policy.
+- Object lock/retention/legal hold.
+- Lifecycle policies và replication rules.
+- IAM, presigned URL, public access settings.
+- Access logs, inventory và billing.
+
+### 13.2. Bulk + delta object copy
+
+1. Tạo target bucket/prefix private với policy được duyệt.
+2. Copy object inventory ban đầu theo partition/prefix.
+3. Verify size/checksum/metadata và object version semantics.
+4. Theo dõi object được tạo/sửa/xóa trong thời gian copy.
+5. Đồng bộ delta hoặc tạm dừng writers.
+6. Kiểm tra target lifecycle, retention và access.
+7. Chuyển application bindings/presigned URL signer.
+8. Theo dõi upload/download errors.
+9. Giữ source theo retention và cutover plan.
+10. Decommission source sau owner approval.
+
+### 13.3. Presigned URLs và external references
+
+Nếu app phát URL ký trực tiếp tới bucket cũ, đổi SDK config không làm các URL đã phát tự động trỏ sang bucket mới. Cần xem thời hạn URL, external consumers, CDN/cache và database references.
+
+Một chiến lược có thể giữ redirect/proxy hoặc chờ URL cũ hết hạn trước khi retire source, tùy semantics và security. Không public bucket nguồn chỉ để duy trì compatibility.
+
+### 13.4. Versioning và deletion semantics
+
+Copy current object nhưng bỏ old versions có thể làm mất khả năng khôi phục. Copy delete marker hoặc lifecycle rule sai có thể xóa dữ liệu đích. Phải xác định migration scope có gồm noncurrent versions, tags, retention/hold và legal obligations không.
+
+## 14. Bảo vệ dữ liệu trong khi chuyển
+
+Migration tạo thêm một đường truy cập dữ liệu. Bảo mật phải áp dụng cho **source, transport, temporary storage, destination, logs và cleanup**.
+
+### 14.1. Controls theo giai đoạn
+
+| Giai đoạn | Guardrails |
+| --- | --- |
+| Source read | Identity có quyền đọc đúng scope, time-bound khi phù hợp |
+| Export/staging | Mã hóa, private storage, TTL và access review |
+| Transfer | TLS/private network, egress policy, integrity |
+| Transform | Tool/runtime được duyệt, secrets không hardcode |
+| Destination write | Scoped identity và target-specific grants |
+| Validation | Data masking/limited access, logs redacted |
+| Cutover | Change approval, binding verification |
+| Cleanup | Xóa temp files/credentials theo policy |
+| Audit | Ai làm, dữ liệu nào, đích nào, kết quả và approvals |
+
+### 14.2. Encryption và key management
+
+- Dùng encryption in transit và at rest theo policy.
+- Xác định ai sở hữu source key và destination key.
+- Cho phép decrypt source và encrypt destination trong đúng scope.
+- Không copy key material vào script/log.
+- Xác minh key availability trong DR/restore.
+- Xử lý key rotation trong khi transfer kéo dài.
+- Đảm bảo temporary exports không nằm ngoài encryption boundary.
+- Audit quyền decrypt và export.
+
+### 14.3. Data minimization
+
+Không chuyển toàn bộ production dataset nếu mục tiêu chỉ cần một tập dữ liệu đã phê duyệt. Có thể cần:
+- Filter theo tenant, time range hoặc purpose.
+- Mask/tokenize dữ liệu nhạy cảm.
+- Loại bỏ secrets và fields không cần thiết.
+- Giới hạn số lượng record.
+- Giữ data lineage và mapping để giải thích transformations.
+
+Việc masking có thể làm thay đổi uniqueness, referential integrity hoặc thống kê; cần test và document.
+
+### 14.4. Không để migration credential tồn tại vô thời hạn
+
+Tạo identity chuyên dụng theo operation, scope, thời hạn và target. Sau khi migration kết thúc:
+- Revoke temporary grants.
+- Rotate/revoke secrets nếu có nguy cơ exposure.
+- Xóa staging credentials và temporary endpoints.
+- Kiểm tra IAM roles và service accounts.
+- Lưu audit metadata theo retention, không lưu secret value.
+
+## 15. Ownership transfer: chuyển dữ liệu đi cùng trách nhiệm
+
+Một migration có thể kết thúc bằng việc dữ liệu được lưu ở đích nhưng trách nhiệm vận hành vẫn chưa rõ. Ví dụ team-orders chuyển database sang team-commerce, nhưng không ai biết ai phê duyệt restore, ai nhận cảnh báo backup, ai trả chi phí hoặc ai được xóa resource.
+
+**Data transfer và ownership transfer là hai hành động liên quan nhưng không đồng nhất.**
+
+### 15.1. Các dạng ownership
+
+| Loại ownership | Phạm vi quyết định |
+| --- | --- |
+| Business/data owner | Mục đích dữ liệu, classification, retention, quyền sử dụng và xác minh nghiệp vụ |
+| Application owner | Ứng dụng đọc/ghi, schema/API contract và behavior |
+| Resource owner | Vòng đời instance, quota, size, TTL và deletion |
+| Infrastructure/operator owner | Capacity, patching, backup execution, monitoring và incident |
+| Security/key owner | IAM, encryption keys, access review và controls |
+| Cost owner | Budget, chargeback, invoice và residual costs |
+| Receiving/support owner | Nhận ticket, on-call, runbook và service SLO |
+
+Một nhóm có thể đảm nhận nhiều vai trò, nhưng catalog phải lưu rõ trách nhiệm cho từng loại quyết định.
+
+### 15.2. Handover package
+
+Đội nhận nên có đủ thông tin để vận hành mà không phải suy đoán:
+
+- Resource IDs, source/destination references và offering versions.
+- Data scope, schema/format version và mapping.
+- Data classification, purpose và retention.
+- Workload identities, bindings và quyền được cấp.
+- Network, DNS, TLS, endpoint và secret references.
+- Backup/restore policy, last verified recovery evidence.
+- Monitoring dashboards, alerts, SLO và runbooks.
+- Capacity/quota, scaling limits và known constraints.
+- Cost center, billing tags và forecast.
+- Dependencies, consumers, producers và scheduled jobs.
+- Open incidents, known issues, technical debt và exceptions.
+- Migration operation ID, approvals, validation reports và sign-offs.
+- Support route, escalation contacts và change calendar.
+
+### 15.3. Handover acceptance
+
+Đội nhận cần xác nhận:
+1. Có quyền truy cập đúng scope và không có quyền thừa.
+2. Hiểu schema, data contract và consumer dependencies.
+3. Có khả năng deploy/operate theo runbook.
+4. Có alerts và dashboard thuộc quyền xem.
+5. Biết backup, restore, retention và incident procedures.
+6. Có quota/capacity và cost owner.
+7. Chấp nhận trách nhiệm và support expectations từ thời điểm cụ thể.
+
+Nếu đội nhận chưa đủ năng lực hoặc chưa chấp nhận ownership, trạng thái nên là **HANDOVER_PENDING**, không đánh dấu hoàn tất chỉ vì record catalog đã đổi owner.
+
+~~~mermaid
+flowchart TD
+    A["Prepare handover package"] --> B["Review access, backup, alerts and runbooks"]
+    B --> C{"Receiving owner accepts?"}
+    C -->|No| D["HANDOVER_PENDING + actions"]
+    D --> B
+    C -->|Yes| E["Transfer support and cost ownership"]
+    E --> F["Revoke temporary source permissions"]
+    F --> G["Verify alerts, IAM and billing routing"]
+    G --> H["HANDED_OVER + audit"]
+~~~
+
+### 15.4. Chuyển ownership có thể cần giữ quyền cũ tạm thời
+
+Trong giai đoạn chuyển:
+- Team nguồn có thể cần hỗ trợ điều tra dữ liệu.
+- Team đích cần quyền đọc/ghi có thời hạn.
+- Quyền cũ phải được thu hồi đúng thời điểm, không giữ vô thời hạn.
+- Hai bên cần thống nhất ai là authoritative owner trong mỗi giai đoạn.
+- Không để hai bên cùng có quyền delete/restore không kiểm soát.
+
+Một ownership transition plan cần có start/end time, quyền tạm thời, owner cuối cùng và trigger thu hồi.
+
+## 16. Network, capacity và logistics của data transfer
+
+Data migration có thể bị giới hạn bởi băng thông, egress, provider API quotas, connection limits, encryption throughput hoặc target write capacity.
+
+### 16.1. Ước lượng transfer duration
+
+Một phép tính thô:
+
+\[
+T \approx \frac{D}{B_{\text{effective}}}
+\]
+
+Trong đó:
+- \(D\) là lượng dữ liệu cần chuyển.
+- \(B_{\text{effective}}\) là throughput thực tế sau overhead, throttling, retries và cạnh tranh tài nguyên.
+
+Giả sử cần chuyển 2 TiB và throughput thực đo ổn định là 80 MiB/s. Thời gian lý thuyết xấp xỉ 7,3 giờ. Thực tế cần cộng thời gian scan/inventory, checksum, retry, delta sync, validation và cutover.
+
+Không lấy bandwidth danh nghĩa của network làm throughput thực tế.
+
+### 16.2. Các giới hạn cần đánh giá
+
+- Source CPU, disk IO và connection saturation.
+- Target write throughput, index build và transaction log growth.
+- Network bandwidth, latency và packet loss.
+- Cross-zone/region egress cost.
+- Provider API request limits và object listing pagination.
+- Database connection limits và replication slots.
+- Queue/stream throughput, partition skew và consumer lag.
+- Encryption/compression CPU.
+- Temporary storage và staging quota.
+- Parallelism có thể gây ảnh hưởng workload production.
+
+### 16.3. Rate limiting và backpressure
+
+Migration tool nên hỗ trợ:
+- Giới hạn bytes/second hoặc records/second.
+- Giới hạn concurrent workers.
+- Retry với exponential backoff và jitter.
+- Pause/resume có checkpoint.
+- Giới hạn source query impact.
+- Target apply queue/backpressure.
+- Quota riêng cho migration operations.
+- Ưu tiên workload production theo policy.
+
+Tăng worker count không phải lúc nào cũng nhanh hơn. Nếu target DB bị saturate, tăng parallelism có thể làm application latency tăng và migration tổng thể chậm hơn.
+
+### 16.4. Transfer route phải được phê duyệt
+
+Nếu dữ liệu đi qua public internet, VPN, private link, agent hay temporary storage, route đó phải phù hợp với data classification và security policy. Cần xác định điểm kết thúc TLS, nơi dữ liệu được decrypt, nơi staging và logs được lưu.
+
+Không tạo một bucket tạm public hoặc mở firewall rộng chỉ để tăng tốc migration.
+
+### 16.5. Egress và temporary cost
+
+Một migration có thể tạo:
+- Egress source region/account.
+- Storage tạm cho export/snapshot.
+- Target capacity chạy song song.
+- CDC/replication compute.
+- Duplicate object versions.
+- Restore/test instances.
+- Monitoring/logging tăng.
+- License hoặc provider transfer charges.
+
+Plan phải có budget owner và cách dừng transfer nếu cost vượt ngưỡng đã duyệt.
+
+## 17. Migration workflow trong IDP
+
+IDP nên cung cấp workflow có trạng thái bền vững, không chỉ tạo một ticket rồi để người dùng tự phối hợp bằng tay.
+
+### 17.1. Một state machine tham chiếu
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> DRAFT
+    DRAFT --> SUBMITTED
+    SUBMITTED --> VALIDATING
+    VALIDATING --> WAITING_APPROVAL
+    VALIDATING --> REJECTED
+    WAITING_APPROVAL --> APPROVED
+    WAITING_APPROVAL --> REJECTED
+    APPROVED --> PREPARING
+    PREPARING --> COPYING
+    COPYING --> SYNCING
+    SYNCING --> VALIDATING_DATA
+    VALIDATING_DATA --> READY_FOR_CUTOVER
+    VALIDATING_DATA --> FAILED
+    READY_FOR_CUTOVER --> CUTOVER_APPROVAL
+    CUTOVER_APPROVAL --> CUTTING_OVER
+    CUTOVER_APPROVAL --> REJECTED
+    CUTTING_OVER --> VERIFYING
+    VERIFYING --> COMPLETED
+    VERIFYING --> RECOVERY_REQUIRED
+    COPYING --> PAUSED
+    SYNCING --> PAUSED
+    PAUSED --> COPYING
+    PAUSED --> SYNCING
+    RECOVERY_REQUIRED --> COMPLETED
+    RECOVERY_REQUIRED --> FAILED
+    COMPLETED --> HANDOVER_PENDING
+    HANDOVER_PENDING --> HANDED_OVER
+~~~
+
+Đây là một ví dụ. Workflow thực tế có thể có nhánh cancel, rollback, partial completion, approval expiry và decommission riêng.
+
+### 17.2. Operation state khác resource state
+
+Một migration operation có thể FAILED nhưng source vẫn READY và target chỉ chứa dữ liệu một phần. Hoặc operation COPY_COMPLETE nhưng application vẫn dùng source. Vì vậy nên theo dõi:
+
+- **Operation state:** bước đang chạy, kết quả và lỗi.
+- **Source resource state:** writable/read-only/paused/decommissioning.
+- **Target resource state:** provisioning/syncing/verified/serving.
+- **Data validation state:** pending/pass/fail/partial.
+- **Approval state:** pending/approved/expired/revoked.
+- **Ownership state:** source-owned/transitioning/target-owned.
+- **Cutover state:** not-started/approved/in-progress/verified.
+- **Decommission state:** retained/eligible/deleted/blocked.
+
+Không gộp các trạng thái này vào một trường SUCCESS/FAILED duy nhất.
+
+### 17.3. Workflow phải có checkpoint và resume
+
+- Mỗi phase có operation ID và step ID.
+- Source/target references được cố định sau approval.
+- Mapping/configuration được version hóa.
+- Checkpoint ghi bền vững.
+- Retry không copy duplicate hoặc advance watermark sai.
+- Pause có thể resume mà không bỏ qua validation.
+- Nếu plan thay đổi, tạo plan version mới và đánh giá approval.
+- Timeout cần reconcile actual state.
+- Partial data có thể được quarantine hoặc cleanup theo policy.
+
+## 18. API contract cho yêu cầu migration có phê duyệt
+
+### 18.1. Tạo migration plan
+
+Ví dụ request:
+
+~~~http
+POST /v1/data-migrations
+Idempotency-Key: orders-db-migration-2026-001
+Authorization: Bearer <trusted-user-token>
+Content-Type: application/json
+
+{
+  "source": {
+    "resourceId": "db-orders-shared-01",
+    "scope": {
+      "database": "orders",
+      "schema": "public"
+    }
+  },
+  "destination": {
+    "offeringId": "postgresql-production-dedicated",
+    "region": "approved-region-a",
+    "ownerTeam": "team-orders"
+  },
+  "purpose": "Move orders workload to dedicated production service",
+  "dataClassification": "approved-production",
+  "strategy": "FULL_PLUS_CDC",
+  "mappingVersion": "orders-v27-to-v28-v1",
+  "consistency": "source-authoritative-until-cutover",
+  "validationProfile": "orders-production-validation-v2",
+  "changeReference": "CHG-2041"
+}
+~~~
+
+Client không tự quyết định authorization bằng payload. Server phải xác minh caller, source owner, destination eligibility, allowed region, policy, quota và approval requirements.
+
+### 18.2. API nhận yêu cầu
+
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/data-migrations/mig-204
+Content-Type: application/json
+
+{
+  "migrationId": "mig-204",
+  "state": "VALIDATING",
+  "planVersion": 1,
+  "statusUrl": "/v1/data-migrations/mig-204"
+}
+~~~
+
+202 chỉ có nghĩa yêu cầu được nhận vào workflow. Chưa có nghĩa approval đã được cấp hoặc dữ liệu đã được copy.
+
+### 18.3. Approval record gắn với plan version
+
+~~~json
+{
+  "migrationId": "mig-204",
+  "planVersion": 1,
+  "approvalState": "APPROVED",
+  "approvals": [
+    {
+      "role": "source-data-owner",
+      "principal": "team-orders-data-owner",
+      "decision": "APPROVED",
+      "timestamp": "2026-12-01T10:00:00Z"
+    },
+    {
+      "role": "destination-owner",
+      "principal": "platform-data",
+      "decision": "APPROVED",
+      "timestamp": "2026-12-01T10:05:00Z"
+    }
+  ],
+  "approvedScopeHash": "sha256:example",
+  "expiresAt": "2026-12-03T10:00:00Z"
+}
+~~~
+
+Hash và payload chỉ minh họa. Thực tế cần lưu approval evidence ở audit system đáng tin và kiểm tra plan version không bị thay sau khi phê duyệt.
+
+### 18.4. Status response
+
+~~~json
+{
+  "migrationId": "mig-204",
+  "state": "SYNCING",
+  "planVersion": 1,
+  "source": {
+    "resourceId": "db-orders-shared-01",
+    "writeAuthority": "SOURCE"
+  },
+  "destination": {
+    "resourceId": "db-orders-dedicated-02",
+    "writeAuthority": "DISABLED"
+  },
+  "progress": {
+    "initialCopy": "COMPLETE",
+    "changeSync": "RUNNING",
+    "lagSeconds": 4,
+    "validation": "PENDING"
+  },
+  "approvalState": "APPROVED",
+  "supportRoute": "platform-data-help"
+}
+~~~
+
+Không hiển thị credentials, raw customer data hoặc log nhạy cảm trong status response. Thông tin source/destination chỉ hiển thị cho actor có quyền.
+
+### 18.5. Idempotency và concurrency
+
+- Cùng idempotency key và payload không tạo hai migration.
+- Dùng key với payload khác phải trả conflict.
+- Source resource version được kiểm tra trước khi bắt đầu.
+- Không cho hai migration cùng thay đổi một scope source/target nếu semantics xung đột.
+- Plan version tăng khi mapping, destination hoặc scope thay đổi.
+- Approval cũ hết hiệu lực khi thay đổi phần được duyệt.
+- Retry từng step phải kiểm tra actual state/checkpoint.
+- Không tự động xóa target khi migration thất bại nếu target chứa dữ liệu cần điều tra.
+
+## 19. Cutover: thời điểm chuyển quyền ghi và phục vụ
+
+Cutover là một quyết định vận hành, không chỉ đổi connection string.
+
+### 19.1. Điều kiện sẵn sàng
+
+Trước cutover, xác minh:
+
+- Approval và change window còn hiệu lực.
+- Source/target owner và receiving operator có mặt.
+- Initial copy hoàn tất.
+- Delta/CDC lag đạt ngưỡng được duyệt.
+- Validation bắt buộc đạt.
+- Backup/recovery target sẵn sàng.
+- IAM/network/TLS/secret bindings đã test.
+- Application/client version tương thích.
+- Producer/consumer/batch jobs có cutover plan.
+- Rollback/forward recovery conditions rõ.
+- Monitoring và incident support đã bật.
+- Communications gửi đúng stakeholder.
+
+### 19.2. Một quy trình cutover có freeze
+
+1. Thông báo bắt đầu change window.
+2. Dừng hoặc điều tiết writes theo plan.
+3. Chờ in-flight transactions/jobs.
+4. Ghi final source watermark/checkpoint.
+5. Apply delta cuối và kiểm tra lag.
+6. Chạy validation cuối.
+7. Nhận cutover approval.
+8. Chuyển bindings/endpoints/routing.
+9. Chạy smoke tests và business transactions an toàn.
+10. Theo dõi errors, latency, consistency và downstream effects.
+11. Xác nhận target authoritative.
+12. Giữ source theo rollback/retention policy đã duyệt.
+
+~~~mermaid
+sequenceDiagram
+    participant Owner as Application owner
+    participant IDP as IDP workflow
+    participant Source as Source service
+    participant Target as Target service
+    participant Approver as Change approver
+    Owner->>IDP: Request final cutover
+    IDP->>Source: Pause writes and drain in-flight work
+    Source-->>IDP: Final checkpoint
+    IDP->>Target: Apply final delta and validate
+    Target-->>IDP: Validation evidence
+    IDP->>Approver: Request cutover approval
+    Approver-->>IDP: Approve exact plan version
+    IDP->>Target: Enable target write authority
+    IDP->>Source: Set source read-only
+    IDP-->>Owner: Verify application and announce result
+~~~
+
+### 19.3. Chuyển write authority
+
+Một nguyên tắc quan trọng là tránh cả source và target cùng nhận writes độc lập trong lúc chưa có cơ chế conflict resolution.
+
+Ví dụ trạng thái:
+- Trước cutover: source writable, target apply-only.
+- Freeze: source writes dừng, final delta được apply.
+- Cutover: target được mở writes, source read-only.
+- Sau xác minh: target authoritative, source chỉ giữ phục vụ rollback/retention nếu được phép.
+
+Nếu phải dual-write, phải có protocol để giải quyết partial failure, conflict và idempotency. Không giả định hai database commit cùng lúc chỉ vì ứng dụng gửi hai request.
+
+### 19.4. Canary cutover
+
+Có thể chuyển một phần traffic/read workloads trước, nhưng:
+- Không để read/write paths nhìn hai trạng thái dữ liệu không nhất quán.
+- Không chia tenant/partition nếu khóa dữ liệu liên quan xuyên nhóm.
+- Không canary một endpoint nếu consumer vẫn ghi source.
+- Có metric so sánh source/target và business outcomes.
+- Có điều kiện dừng rõ.
+
+## 20. Rollback, forward recovery và giới hạn an toàn
+
+### 20.1. Rollback phụ thuộc dữ liệu đã ghi sau cutover
+
+Nếu target đã nhận writes mới, quay về source cũ có thể mất dữ liệu. Cần một trong các khả năng:
+- Reverse replication/CDC đã được thiết kế và test.
+- Tạm dừng writes và reconcile delta về source.
+- Chuyển tiếp bằng forward-fix, không quay về source.
+- Restore/repair có kiểm soát theo incident plan.
+
+Không ghi rollback “đổi DNS về nguồn” nếu chưa chứng minh source có mọi writes đã được chấp nhận.
+
+### 20.2. Decision table
+
+| Tình huống | Hành động có thể phù hợp |
+| --- | --- |
+| Chưa copy, validation chưa chạy | Hủy operation, source giữ nguyên |
+| Copy một phần, source vẫn authoritative | Pause/resume hoặc cleanup target theo policy |
+| Sync lag cao trước cutover | Không cutover, tiếp tục sync hoặc reschedule |
+| Validation fail trước cutover | Giữ source, điều tra mapping/data |
+| Cutover chưa mở target writes | Có thể chuyển binding về source theo plan |
+| Target đã nhận writes | Đánh giá reverse sync/forward recovery; không rollback mù |
+| Data corruption ở target | Cô lập target, giữ evidence, recovery theo backup/log |
+| Source bị xóa sau cutover | Dùng recovery path được kiểm chứng; không giả định có thể quay lại |
+
+### 20.3. Rollback criteria
+
+- Error rate vượt threshold.
+- Business invariant mismatch.
+- Target latency/throughput không đạt.
+- Replication/CDC lag không kiểm soát.
+- Authorization/data leakage.
+- Queue duplicate/loss hoặc ordering failure.
+- Target backup/monitoring không hoạt động.
+- Receiving owner không thể vận hành theo support contract.
+
+Các ngưỡng phải được ghi trong change plan và phù hợp workload. Khi rollback không an toàn, kích hoạt forward recovery và thông báo rõ.
+
+## 21. Chuyển giao dữ liệu có phê duyệt giữa teams/accounts/providers
+
+Không phải migration nào cũng do cùng một team thực hiện. Có thể chuyển từ team A sang team B, từ shared platform sang managed service hoặc từ provider cũ sang provider mới.
+
+### 21.1. Trước khi chuyển quyền
+
+Xác minh:
+- Data owner có quyền chuyển ownership không?
+- Team nhận có đủ entitlement, training và support capability?
+- Contract/legal/data processing requirements có cho phép?
+- Destination có phù hợp classification và residency?
+- Cost center và budget đã nhận?
+- Access review hoàn tất?
+- Retention/backup/restore trách nhiệm chuyển như thế nào?
+- Incident mở và nghĩa vụ support đang tồn tại ra sao?
+
+### 21.2. Transfer of ownership checklist
+
+- Chốt danh sách resource/data scope.
+- Chốt thời điểm chuyển authoritative owner.
+- Chuyển catalog references và metadata.
+- Cấp destination roles/bindings theo least privilege.
+- Revoke quyền source team theo thời điểm.
+- Chuyển alert routing và on-call.
+- Chuyển cost tags/billing ownership.
+- Chuyển backup policy, restore authority và retention responsibility.
+- Chuyển runbooks, dashboards, known issues và exception records.
+- Nhận sign-off của receiving owner.
+- Ghi audit và effective timestamp.
+
+### 21.3. Provider-to-provider transfer
+
+Ngoài các bước trên, cần:
+- Xác định export format và portability limits.
+- Kiểm tra schema/protocol differences.
+- Tính egress/ingress, throttling và transfer time.
+- Key management ở hai bên.
+- Data residency và deletion evidence tại provider cũ.
+- Support escalation và trách nhiệm khi lỗi giữa ranh giới provider.
+- Exit plan để không còn bản sao ngoài hợp đồng.
+
+## 22. Xử lý lỗi một phần và reconciliation
+
+Migration dài thường không atomic. Một phần dữ liệu có thể đã copy trong khi phần khác lỗi.
+
+### 22.1. Những lỗi thường gặp
+
+- Network drop sau khi một batch đã commit.
+- Target apply thành công nhưng checkpoint chưa cập nhật.
+- Checkpoint advance nhưng target transaction chưa commit.
+- CDC log hết retention trước khi sync xong.
+- Mapping lỗi ở một subset records.
+- Object copy bỏ sót versions hoặc metadata.
+- Queue mirror copy message nhưng ack source không đồng bộ.
+- Permission hết hạn giữa operation.
+- Approval hết hạn trong khi workflow đang pause.
+- Provider timeout nhưng resource thực tế đã được tạo.
+
+### 22.2. Reconciliation strategy
+
+1. Đọc operation checkpoint và plan version.
+2. Đối chiếu actual source/target state.
+3. Xác định batch/partition đã commit thực sự.
+4. Dùng idempotency key hoặc stable record/event IDs.
+5. Retry phần an toàn; quarantine record lỗi.
+6. Không bỏ qua validation failures để tăng progress.
+7. Nếu source change log đã hết, đánh giá full resnapshot hoặc resync.
+8. Cập nhật approval nếu scope/plan thay đổi.
+9. Ghi audit các record/partitions được sửa hoặc bỏ.
+10. Chỉ resume cutover khi điều kiện đạt.
+
+### 22.3. Partial success phải hiển thị đúng
+
+Ví dụ 99% objects đã copy nhưng 1% bị lỗi permissions. Không báo migration COMPLETED. Có thể hiển thị PARTIAL, kèm:
+- Tổng số/bytes đã copy.
+- Failed partitions/objects theo quyền.
+- Retryability.
+- Owner/remediation.
+- Source và target authority.
+- Data retention của bản copy một phần.
+- Cost/resource cleanup.
+- Điều kiện để resume.
+
+## 23. Decommission nguồn sau migration
+
+Nguồn chỉ được retire sau khi target được nghiệm thu và có phê duyệt riêng theo data lifecycle.
+
+### 23.1. Preflight decommission
+
+- Target authoritative và application health đạt.
+- Tất cả consumers đã chuyển hoặc exception được duyệt.
+- Scheduled jobs và external clients đã được inventory.
+- Source không còn writes hoặc bindings ngoài dự kiến.
+- Data owner xác nhận dữ liệu cần giữ.
+- Backup/retention/legal hold được đánh giá.
+- Encryption keys và export copies được quản lý.
+- Logs/audit được giữ theo policy.
+- Cost residual và resource dependencies được kiểm tra.
+- Deletion approval đúng thẩm quyền.
+
+### 23.2. Không xóa nguồn ngay khi target xanh
+
+Có thể cần source read-only trong một rollback window. Nhưng rollback window phải có ngày hết hạn và tiêu chí rõ, tránh để nguồn cũ chạy mãi và tạo hai authoritative copies.
+
+### 23.3. Delete không có nghĩa mọi bản sao biến mất
+
+Sau khi source instance bị xóa, có thể còn:
+- Snapshot/backup.
+- Export files hoặc staging objects.
+- Object versions/replicas.
+- Queue DLQ/replay archive.
+- Temporary recovery targets.
+- Logs/audit evidence.
+- Keys và IAM roles.
+- Cost reservations hoặc storage.
+
+Mỗi phần phải được giữ/xóa theo data policy và được ghi nhận. Không báo xóa vĩnh viễn khi chỉ xóa resource compute.
+
+## 24. Ownership, support và trách nhiệm vận hành sau chuyển
+
+### 24.1. RACI tham chiếu
+
+| Hoạt động | Source owner | Receiving owner | Platform team | DBA/SRE | Security/Governance |
+| --- | --- | --- | --- | --- | --- |
+| Khai báo mục đích/phạm vi | A/R | C | C | C | C |
+| Chọn destination | C | R | R | C | A/C theo policy |
+| Approve data transfer | A | C | C | C | A/C theo data class |
+| Chuẩn bị resource | C | C | A/R | R | C |
+| Thực thi copy/sync | C | C | R | A/R theo service | C |
+| Validate dữ liệu | C | A/R | C | R | C |
+| Approve cutover | C | A/R | R | C | C |
+| Handover operations | C | A/R | R | R | C |
+| Decommission source | A/R | C | R | C | A/C theo policy |
+
+RACI cụ thể phụ thuộc tổ chức; ký hiệu A/R ở một dòng không thay thế việc chỉ định người chịu trách nhiệm cuối cùng. Nên có một accountable owner duy nhất cho từng quyết định.
+
+### 24.2. Support contract sau chuyển
+
+Đội nhận cần biết:
+- Service tier và support hours.
+- SLO/SLI và alert thresholds.
+- On-call route và severity definitions.
+- Backup/restore responsibilities.
+- Change/maintenance windows.
+- Capacity/quota escalation.
+- Security/access review.
+- Known limitations và technical debt.
+- Cost center và billing owner.
+- Runbook, dashboard và operational documentation.
+
+### 24.3. Handover không chỉ là chuyển team tag
+
+Nếu catalog đổi owner nhưng alert vẫn gửi team cũ, backup job do account cũ quản lý hoặc secret vẫn thuộc project cũ, ownership chưa thực sự được chuyển.
+
+Cần kiểm tra actual IAM, alert routing, provider account, key policy, billing và support permissions sau khi metadata thay đổi.
+
+## 25. Metrics và SLI cho migration lifecycle
+
+### 25.1. Outcome metrics
+
+| Metric | Ý nghĩa |
+| --- | --- |
+| Migration completion rate | Tỷ lệ operation đạt terminal state đã xác minh |
+| Data validation pass rate | Tỷ lệ scope/partitions đạt validation |
+| Cutover success rate | Tỷ lệ chuyển workload không cần recovery |
+| Data discrepancy count | Records/objects/events thiếu, thừa hoặc sai |
+| CDC/replication lag | Độ trễ giữa source và target |
+| Downtime | Thời gian service không phục vụ theo định nghĩa |
+| Actual data loss/RPO gap | Khoảng dữ liệu không được chuyển/khôi phục |
+| Time to verified target | Từ request đến dữ liệu/app đạt điều kiện |
+| Approval lead time | Thời gian từ submit tới approval |
+| Manual intervention rate | Mức cần operator thao tác ngoài workflow |
+| Rollback/forward-recovery rate | Tỷ lệ migration cần recovery |
+| Handover acceptance | Tỷ lệ đội nhận chấp thuận đủ trách nhiệm |
+| Residual source count | Resource/copy/permission còn sau migration |
+| Cost variance | Chênh chi phí thực tế so với plan |
+| Policy violation count | Chuyển dữ liệu sai scope/quyền/region |
+
+### 25.2. Phân khúc metrics
+
+Theo:
+- Resource type: database/cache/queue/stream/object storage.
+- Migration strategy: offline, snapshot, CDC, dual-write, batch.
+- Source/destination provider/account/region.
+- Data class và environment.
+- Shared/dedicated.
+- Data size, write rate và concurrency.
+- Team/owner và support tier.
+- Approval path: self-service, approved, assisted.
+- Schema/mapping version.
+- Cutover mode và recovery outcome.
+
+Không dùng một average duration cho mọi migration: chuyển một bucket vài GB khác với database nhiều TB có write traffic liên tục.
+
+### 25.3. Guardrails song song
+
+- Không migration khi thiếu data owner hoặc destination approval.
+- Không có unauthorized data export hoặc public staging.
+- Không cutover khi required validation chưa đạt.
+- Không bỏ qua failed records nếu policy yêu cầu complete transfer.
+- Không xóa source khi còn dependency hoặc retention hold.
+- Không báo handover khi receiving owner chưa chấp thuận.
+- Không để temporary credentials/resources tồn tại quá hạn.
+- Không mở dual-write mà thiếu conflict/idempotency strategy.
+- Không để CDC lag vượt ngưỡng rồi cutover.
+- Không tính operation accepted là completed.
+
+## 26. TCO và chi phí chuyển dữ liệu
+
+### 26.1. Các thành phần
+
+| Nhóm | Ví dụ |
+| --- | --- |
+| Transfer | Egress, network, API requests |
+| Compute | Export workers, CDC, transformation, validation |
+| Storage | Staging, target, duplicate copies, snapshots |
+| Security | KMS, secrets, private endpoints, audit |
+| Downtime | Lost throughput, delayed releases, business impact |
+| Dual-run | Source và target cùng tồn tại |
+| Operations | DBA/SRE, change management, support |
+| Validation | Checksums, reconciliation, test environments |
+| Cleanup | Source retirement, residual backups, temporary resources |
+| Risk reserve | Contingency cho retries, resync, rollback hoặc forward-fix |
+
+### 26.2. Phép tính minh họa
+
+Giả sử chuyển 4 TiB object data:
+
+- Egress + request cost giả định: 45 đơn vị tiền.
+- Transfer worker/compute: 18 đơn vị.
+- Staging storage trong 2 ngày: 7 đơn vị.
+- Validation và test: 12 đơn vị.
+- Dual-run trong cửa sổ cutover: 30 đơn vị.
+- Cleanup/retained-copy review: 8 đơn vị.
+
+Tổng chi phí trực tiếp giả định:
+
+\[
+45+18+7+12+30+8=120\ \text{đơn vị tiền}
+\]
+
+Con số chưa gồm công sức con người, downtime/business impact và chi phí lâu dài của target. Không gọi đây là TCO đầy đủ nếu các khoản đó chưa được ước lượng.
+
+### 26.3. Dự phòng thời gian và ngân sách
+
+Plan nên có:
+- Baseline duration.
+- Throughput measured.
+- Retry/resync allowance.
+- CDC lag catch-up.
+- Validation window.
+- Cutover window.
+- Dual-run expiry.
+- Temporary resource expiry.
+- Budget alert/stop threshold.
+
+Không để migration tự chạy vô hạn khi target capacity hoặc egress cost vượt dự toán.
+
+## 27. Case study: chuyển shared PostgreSQL sang dedicated production
+
+**Bối cảnh giả định:** Công ty Sao Biển có 12 nhóm ứng dụng dùng shared PostgreSQL cluster cho dev/test và một số workload production cũ. Team-orders cần chuyển database orders sang dedicated managed PostgreSQL để có capacity, backup và maintenance contract riêng.
+
+Nguồn:
+- Shared instance db-shared-01.
+- Database orders, schema v27.
+- Consumer: order-api, billing-worker và reporting-job.
+- Một CDC stream được dùng bởi analytics.
+- Backup policy shared instance có snapshot nhưng restore tenant riêng cần assisted path.
+
+Đích:
+- Dedicated instance db-orders-prod-02.
+- Engine target được xác nhận tương thích.
+- Private network, workload identity, TLS và backup policy production.
+- Cost center team-orders.
+
+### 27.1. Preflight và approvals
+
+- Source data owner xác nhận scope database orders.
+- Destination owner xác nhận region/account và offering.
+- Security review access và key.
+- DBA đánh giá engine, extension, schema, size và replication.
+- Application owners xác nhận driver/client.
+- Reporting-job owner xác nhận lịch chạy.
+- Data owner duyệt validation invariants và cutover impact.
+- Change owner chốt maintenance window, rollback/forward plan.
+
+### 27.2. Strategy
+
+Chọn **initial snapshot + CDC** để giảm downtime:
+
+1. Tạo dedicated target và cấu hình access/monitoring/backup.
+2. Snapshot/initial copy database orders.
+3. Bắt đầu CDC từ checkpoint được xác minh.
+4. Theo dõi lag, errors và target apply.
+5. Chạy validation theo bảng/partition.
+6. Rehearse cutover trong staging.
+7. Freeze source writes trong change window.
+8. Apply final changes và verify.
+9. Approve cutover, đổi binding/endpoint.
+10. Chạy application smoke tests và đối soát billing/reporting.
+11. Theo dõi trong rollback window.
+12. Handover operations và sau đó decommission database nguồn theo retention.
+
+### 27.3. Failure scenario
+
+Trong quá trình CDC, một schema change được deploy ở source nhưng mapping chưa hỗ trợ. Một số changes bị quarantine và lag tăng.
+
+Hành động:
+- Pause cutover.
+- Giữ source authoritative.
+- Xác định schema/mapping version.
+- Phê duyệt mapping update nếu scope/data transformation đổi.
+- Reprocess quarantined changes theo checkpoint.
+- Chạy lại validation.
+- Không bỏ qua records lỗi để kịp maintenance window.
+
+### 27.4. Sau cutover
+
+- Target là authoritative.
+- Source chuyển read-only theo thời gian được duyệt.
+- Reporting job và analytics consumer được xác nhận.
+- Alerts, backup/restore, billing và on-call chuyển cho team nhận.
+- Source retained snapshot/database được theo policy.
+- Temporary CDC resources/credentials được revoke.
+- Audit migration và handover sign-off được lưu.
+
+## 28. Anti-patterns trong migration và data transfer
+
+| Anti-pattern | Hậu quả | Cách khắc phục |
+| --- | --- | --- |
+| Copy trước rồi xin approval sau | Dữ liệu đã rời khỏi boundary trái phép | Approval trước khi đọc/transfer |
+| Client tự khai data class | Bypass policy | Server-side classification lookup |
+| Chỉ kiểm tra row count | Có thể thiếu/sai dữ liệu | Checksums, invariants, referential integrity |
+| Dùng timestamp delta không kiểm soát | Bỏ sót commit do clock/order | CDC/checkpoint semantics |
+| Dual-write hai DB bằng hai request | Divergence và duplicate | Outbox/CDC/idempotency/reconcile |
+| Cutover khi CDC lag còn cao | Mất changes cuối | Catch-up threshold và final freeze |
+| Coi provider 202 là copy complete | Operation chưa xong | Durable status và verified terminal state |
+| Cùng một admin credential cho mọi bước | Blast radius và khó audit | Scoped identities, separation of duties |
+| Chuyển production data xuống dev | Rò dữ liệu | Masking/approved recovery environment |
+| Không inventory scheduled jobs | Consumer cũ bị bỏ quên | Dependency discovery và owner confirmation |
+| Copy object current versions nhưng bỏ old versions | Mất recovery/history | Version/retention scope rõ |
+| Copy queue offsets như số nguyên | Consumer đọc sai vị trí | Mapping theo event IDs/checkpoints |
+| Không xử lý DLQ | Message lỗi bị bỏ hoặc replay sai | DLQ owner, replay plan, audit |
+| Warm cache bằng cách tải toàn bộ source | Database nguồn quá tải | Throttle, prioritization, backpressure |
+| Không kiểm tra sequence/identity DB | Duplicate key sau import | Verify sequence state |
+| Không giữ source sau cutover | Không có đường recovery đã định | Rollback window/retention policy |
+| Rollback bằng DNS dù target đã nhận writes | Mất dữ liệu | Reverse sync hoặc forward recovery |
+| Xóa source ngay khi target xanh | Có thể còn dependency/hold | Separate decommission approval |
+| Handover chỉ đổi catalog owner | Alert/keys/billing còn ở đội cũ | Acceptance checklist và verification |
+| Staging export không có TTL | Dữ liệu nhạy cảm tồn tại lâu | Expiry, encryption, cleanup |
+| Bỏ qua key lifecycle | Backup/target không đọc được | Key access/rotation validation |
+| Transfer parallelism không giới hạn | Noisy neighbor và incident | Rate limit, concurrency quota |
+| Chỉ đo transfer bytes | Không biết data correctness | Validation and business outcomes |
+| Không lưu mapping version | Không tái lập được kết quả | Versioned mapping/checkpoint |
+| Resume bằng cách chạy lại toàn bộ | Duplicate và chi phí | Durable checkpoint/idempotency |
+| Coi transfer success là ownership accepted | Không ai chịu support | Receiving owner sign-off |
+| Xóa dữ liệu source theo yêu cầu người gọi | Vi phạm retention/hold | Data owner/deletion approval |
+| Không đối soát residual cost | Backup/staging vẫn phát sinh phí | Resource/copy inventory |
+| Approval không gắn plan version | Scope thay đổi sau khi duyệt | Approved plan hash/version |
+
+## 29. Bài tập thực hành: chuyển database, event và object data có phê duyệt
+
+**Bối cảnh giả định:** Một công ty có 15 nhóm ứng dụng. IDP hỗ trợ PostgreSQL shared, PostgreSQL dedicated, shared event broker, private object storage, workload identity, secret manager, service catalog, audit và self-service API. Một nhóm muốn tách dữ liệu khỏi shared platform sang một account do business unit quản lý.
+
+Nhu cầu:
+- Database orders có 900 GiB dữ liệu và write rate biến động.
+- Một event stream giữ message 45 ngày, có 6 consumers.
+- Bucket invoices có 2,5 triệu objects, versioning và retention policy.
+- Một batch job chạy mỗi đêm.
+- Source owner muốn giữ read-only 14 ngày sau cutover.
+- Destination owner chưa xác nhận key policy và backup/restore support.
+- Data owner yêu cầu validation trước khi chuyển traffic.
+- Team ứng dụng đề xuất dual-write để giảm downtime.
+
+Trong pilot có 80 yêu cầu migration độc lập:
+- 60 nằm trong offering/policy scope.
+- 45 gửi qua IDP.
+- 36 đạt verified completion mà không cần operator thao tác thay.
+- 9 chưa hoàn tất: 3 thiếu approval, 2 lỗi mapping, 2 CDC lag cao, 1 key access, 1 validation mismatch.
+- 20 ngoài scope vì destination chưa được phê duyệt.
+
+### 29.1. Nhiệm vụ
+
+1. Phân biệt data transfer, migration, replication, CDC, restore, cutover và ownership handover.
+2. Xây inventory cho database, event stream, bucket, batch job và consumers.
+3. Xác định data owner, source owner, destination owner và các approval gates.
+4. Đánh giá dual-write đề xuất; nêu các tình huống divergence và phương án thay thế.
+5. Chọn chiến lược migration cho database 900 GiB và ước lượng thời gian/throughput cần đo.
+6. Thiết kế CDC checkpoint, lag threshold, retry và quarantine.
+7. Xây mapping/schema compatibility plan.
+8. Đề xuất event stream migration có xử lý offsets, replay window và 6 consumers.
+9. Thiết kế object transfer bao gồm versions, metadata, retention, checksums và delete markers.
+10. Xây validation matrix gồm counts, checksums, business invariants và negative access tests.
+11. Viết state machine và API request/approval/status.
+12. Định nghĩa cutover freeze, final delta, write authority và rollback criteria.
+13. Nêu điều kiện decommission source sau 14 ngày read-only.
+14. Viết receiving handover package và RACI.
+15. Tính coverage, adoption, self-service completion trong starts, trong scope và overall.
+16. Đề xuất metrics, budget controls và residual-resource alerts.
+17. Nêu lý do chưa thể chạy migration khi destination owner chưa xác nhận key policy và backup support.
+
+### 29.2. Gợi ý tính toán
+
+\[
+Coverage=\frac{60}{80}=75\%
+\]
+
+\[
+Adoption_{\text{scope}}=\frac{45}{60}=75\%
+\]
+
+\[
+Completion_{\text{IDP starts}}=\frac{36}{45}=80\%
+\]
+
+\[
+SelfService_{\text{scope}}=\frac{36}{60}=60\%
+\]
+
+\[
+SelfService_{\text{overall}}=\frac{36}{80}=45\%
+\]
+
+Ba yêu cầu thiếu approval là kết quả bị chặn đúng nếu approval bắt buộc chưa có. Hai CDC lag cao và hai mapping errors là các vấn đề kỹ thuật/plan cần remediation. Không gộp mọi trường hợp thành một technical failure rate.
+
+### 29.3. Gợi ý lời giải
+
+- **Destination chưa được duyệt:** chưa chuyển dữ liệu thật; xác minh region/account, key, backup, retention và owner trước.
+- **Database:** full snapshot + CDC là ứng viên nếu source/target hỗ trợ và schema changes được quản lý; final freeze/catch-up trước cutover.
+- **Dual-write:** chỉ dùng nếu có outbox/idempotency/consistency strategy; nếu không, tránh tạo hai nguồn sự thật.
+- **Event stream:** inventory 6 consumers, offsets, schema versions, retention 45 ngày, DLQ và replay semantics.
+- **Object:** copy version/metadata/retention đúng scope, kiểm tra checksum và permissions; không chỉ copy current object.
+- **Validation:** data owner ký kết quả và business invariants trước cutover.
+- **Source retention 14 ngày:** cần xác định read-only, không còn consumer/writer, backup/hold và ngày decommission riêng.
+- **Handover:** destination owner nhận IAM, alert, runbook, backup/restore, cost và on-call trước khi đánh dấu transferred.
+
+## 30. Checklist trước khi bắt đầu và đóng một migration
+
+| Câu hỏi | Bằng chứng cần có |
+| --- | --- |
+| Source và destination đã xác định? | Resource IDs, account/region, scope |
+| Data owner và purpose rõ? | Ownership và business justification |
+| Classification/residency đã kiểm tra? | Policy decision |
+| Destination có đủ điều kiện? | Offering, key, backup, network, support |
+| Approval gắn với plan version? | Actor, approver, timestamp, scope |
+| Source/destination inventory đầy đủ? | Schema, volume, consumers, dependencies |
+| Mapping/version đã review? | Contract, transformation tests |
+| Consistency model đã rõ? | Source of truth, CDC/watermark, ordering |
+| Strategy phù hợp? | Offline/snapshot/CDC/replication/batch |
+| Throughput và capacity đã đo? | Load test, quota, rate limits |
+| Transfer route an toàn? | TLS/private network, encryption |
+| Temporary data có TTL? | Staging policy và cleanup owner |
+| Credentials có scope và expiry? | Migration identity, secret refs |
+| Backup/recovery có sẵn? | Restore evidence và rollback assumptions |
+| Validation criteria cụ thể? | Counts, checksums, invariants, access tests |
+| Batch/checkpoint có thể resume? | Durable state, idempotency |
+| CDC/replication lag có ngưỡng? | Monitoring và cutover gate |
+| Queue/stream semantics đã kiểm tra? | Offsets, DLQ, ordering, replay |
+| Object versions/metadata có trong scope? | Inventory, retention, checksum |
+| Cutover window và freeze plan? | Change approval, communications |
+| Write authority rõ ở từng giai đoạn? | Source/target state |
+| Rollback có thật sự khả thi? | Reverse sync hoặc forward-recovery decision |
+| Owner nghiệm thu dữ liệu? | Signed validation report |
+| Receiving owner đã chấp nhận? | Handover acceptance |
+| IAM/alerts/keys/billing đã chuyển? | Post-handover verification |
+| Source decommission có approval? | Dependency, retention, hold review |
+| Residual copies được inventory? | Backups, exports, versions, staging |
+| Temporary access đã revoke? | IAM audit |
+| Cost được đối soát? | Egress, dual-run, backup, residual |
+| Audit evidence đầy đủ? | Request, approval, operations, validation |
+| Có post-migration review? | Lessons, incidents, follow-up owners |
+
+## 31. Ghi nhớ
+
+- **Migration là một hành trình có phê duyệt**, không chỉ là copy dữ liệu từ nguồn sang đích. Cần mục đích hợp lệ, owner, destination, data scope và quyền trước khi transfer.
+- Phân biệt data migration, data transfer, replication, CDC, restore, cutover, archival, ownership transfer và decommission.
+- Một plan tốt ghi rõ source/target, schema mapping, consistency, downtime, RPO/RTO, capacity, cost, validation, rollback/forward recovery và handover.
+- Chọn offline, snapshot, bulk-plus-delta, CDC, replication, dual-write hay replay theo semantics và workload; **không có phương pháp nào tự bảo đảm zero data loss**.
+- Database cần quan tâm transaction/schema/sequence/constraints; cache cần key/TTL/warm-up; queue/stream cần messages, offsets, ordering, DLQ và idempotency; object storage cần versions, metadata, retention và checksum.
+- Approval phải gắn với **plan version và data scope**. Thay destination, purpose, data class, mapping hoặc quyền có thể đòi re-approval.
+- Validation không chỉ là row count hoặc bytes copied; cần completeness, accuracy, consistency, referential integrity, ordering, permissions và business invariants.
+- **Cutover chuyển write authority**; phải xác định source of truth ở từng giai đoạn, final delta, freeze, rollback criteria và khi nào chỉ còn forward recovery.
+- Ownership transfer cần receiving owner chấp nhận runbooks, alerts, IAM, backup/restore, support và chi phí. Đổi team tag không phải handover.
+- Source chỉ được decommission sau validation, cutover, handover, dependency review, retention/hold và approval riêng.
+- Migration phải có checkpoint, idempotency, retry/reconcile và trạng thái partial để tránh duplicate, bỏ sót hoặc báo thành công sai.
+- Đo thời gian đến verified target, data discrepancies, lag, downtime, approval lead time, manual toil, cost variance và residual resources.
+- IDP trưởng thành cung cấp golden path để developer **lập kế hoạch, xin duyệt, chuyển dữ liệu, kiểm chứng, cutover và bàn giao** với quyền và bằng chứng rõ ràng.
+
+**Câu hỏi tự kiểm tra:** Một database đã copy xong và row counts trùng khớp, nhưng CDC vẫn có lag, destination owner chưa nhận backup/restore responsibility và một scheduled job chưa được inventory. Bạn sẽ giữ trạng thái migration nào, cần thêm bằng chứng/approval gì và điều kiện nào mới cho phép cutover?
 

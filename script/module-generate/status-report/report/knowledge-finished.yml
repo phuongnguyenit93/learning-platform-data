@@ -2,99 +2,201 @@ finishedKnowledge:
 - location: learning-platform-data/module/infrastructure/cloud/architecture
   CURRENT_STEP: '4'
   SERVICE_NAME: CLOUD_ARCHITECTURE
-  totalFiles: 658
+  totalFiles: 329
   blankFiles: 0
-  filledFiles: 658
+  filledFiles: 329
 - location: learning-platform-data/module/infrastructure/cloud/core-services/compute
   CURRENT_STEP: '3'
   SERVICE_NAME: CLOUD_CORE_SERVICES_COMPUTE
-  totalFiles: 620
+  totalFiles: 310
   blankFiles: 0
-  filledFiles: 620
+  filledFiles: 310
+- location: learning-platform-data/module/infrastructure/cloud/providers/alibaba
+  CURRENT_STEP: '4'
+  SERVICE_NAME: CLOUD_PROVIDERS_ALIBABA
+  totalFiles: 411
+  blankFiles: 0
+  filledFiles: 411
 - location: learning-platform-data/module/infrastructure/cloud/providers/aws
   CURRENT_STEP: '3'
   SERVICE_NAME: CLOUD_PROVIDERS_AWS
-  totalFiles: 954
+  totalFiles: 477
   blankFiles: 0
-  filledFiles: 954
+  filledFiles: 477
 - location: learning-platform-data/module/infrastructure/cloud/providers/azure
   CURRENT_STEP: '4'
   SERVICE_NAME: CLOUD_PROVIDERS_AZURE
-  totalFiles: 868
+  totalFiles: 434
   blankFiles: 0
-  filledFiles: 868
+  filledFiles: 434
 - location: learning-platform-data/module/infrastructure/cloud/providers/gcp
   CURRENT_STEP: '4'
   SERVICE_NAME: CLOUD_PROVIDERS_GCP
-  totalFiles: 1172
+  totalFiles: 586
   blankFiles: 0
-  filledFiles: 1172
+  filledFiles: 586
 - location: learning-platform-data/module/infrastructure/cloud/providers/oracle
   CURRENT_STEP: '3'
   SERVICE_NAME: CLOUD_PROVIDERS_ORACLE
-  totalFiles: 748
+  totalFiles: 374
   blankFiles: 0
-  filledFiles: 748
+  filledFiles: 374
 - location: learning-platform-data/module/infrastructure/cloud/serverless
   CURRENT_STEP: '3'
   SERVICE_NAME: CLOUD_SERVERLESS
-  totalFiles: 622
+  totalFiles: 311
   blankFiles: 0
-  filledFiles: 622
+  filledFiles: 311
+- location: learning-platform-data/module/infrastructure/devops/delivery-automation/artifact-management/maven-central
+  CURRENT_STEP: '4'
+  SERVICE_NAME: DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_MAVEN_CENTRAL
+  totalFiles: 223
+  blankFiles: 0
+  filledFiles: 223
+- location: learning-platform-data/module/infrastructure/devops/delivery-automation/artifact-management/nexus
+  CURRENT_STEP: '4'
+  SERVICE_NAME: DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS
+  totalFiles: 302
+  blankFiles: 0
+  filledFiles: 302
 - location: learning-platform-data/module/infrastructure/devops/delivery-automation/ci-cd/fundamentals
   CURRENT_STEP: '4'
   SERVICE_NAME: DEVOPS_CI_CD_FUNDAMENTALS
-  totalFiles: 528
+  totalFiles: 264
   blankFiles: 0
-  filledFiles: 528
+  filledFiles: 264
+- location: learning-platform-data/module/infrastructure/devops/infrastructure-management/configuration-management/ansible
+  CURRENT_STEP: '4'
+  SERVICE_NAME: DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE
+  totalFiles: 327
+  blankFiles: 0
+  filledFiles: 327
+- location: learning-platform-data/module/infrastructure/devops/infrastructure-management/infrastructure-as-code/terraform
+  CURRENT_STEP: '3'
+  SERVICE_NAME: DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM
+  totalFiles: 372
+  blankFiles: 0
+  filledFiles: 372
+- location: learning-platform-data/module/infrastructure/devops/platform-engineering/internal-developer-platform
+  CURRENT_STEP: '4'
+  SERVICE_NAME: DEVOPS_INTERNAL_DEVELOPER_PLATFORM
+  totalFiles: 326
+  blankFiles: 0
+  filledFiles: 326
+- location: learning-platform-data/module/infrastructure/devops/platform-engineering/tool/backstage
+  CURRENT_STEP: '4'
+  SERVICE_NAME: DEVOPS_BACKSTAGE
+  totalFiles: 315
+  blankFiles: 0
+  filledFiles: 315
+- location: learning-platform-data/module/infrastructure/devops/reliability-operations/alerting-strategy
+  CURRENT_STEP: '3'
+  SERVICE_NAME: DEVOPS_ALERTING_STRATEGY
+  totalFiles: 309
+  blankFiles: 0
+  filledFiles: 309
+- location: learning-platform-data/module/infrastructure/devops/reliability-operations/incident-management
+  CURRENT_STEP: '4'
+  SERVICE_NAME: DEVOPS_INCIDENT_MANAGEMENT
+  totalFiles: 358
+  blankFiles: 0
+  filledFiles: 358
+- location: learning-platform-data/module/infrastructure/devops/reliability-operations/operational-readiness
+  CURRENT_STEP: '3'
+  SERVICE_NAME: DEVOPS_RELIABILITY_OPERATIONS_OPERATIONAL_READINESS
+  totalFiles: 310
+  blankFiles: 0
+  filledFiles: 310
+- location: learning-platform-data/module/infrastructure/devops/runtime-delivery/containerization/docker
+  CURRENT_STEP: '4'
+  SERVICE_NAME: DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER
+  totalFiles: 347
+  blankFiles: 0
+  filledFiles: 347
+- location: learning-platform-data/module/infrastructure/devops/runtime-delivery/containerization/docker-compose
+  CURRENT_STEP: '4'
+  SERVICE_NAME: DEVOPS_DOCKER_COMPOSE
+  totalFiles: 328
+  blankFiles: 0
+  filledFiles: 328
+- location: learning-platform-data/module/infrastructure/devops/runtime-delivery/containerization/fundamentals
+  CURRENT_STEP: '3'
+  SERVICE_NAME: DEVOPS_CONTAINERIZATION_FUNDAMENTALS
+  totalFiles: 313
+  blankFiles: 0
+  filledFiles: 313
+- location: learning-platform-data/module/infrastructure/devops/runtime-delivery/deployment/deployment-strategy
+  CURRENT_STEP: '3'
+  SERVICE_NAME: DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY
+  totalFiles: 318
+  blankFiles: 0
+  filledFiles: 318
+- location: learning-platform-data/module/infrastructure/devops/runtime-delivery/orchestration/kubernetes
+  CURRENT_STEP: '4'
+  SERVICE_NAME: DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES
+  totalFiles: 406
+  blankFiles: 0
+  filledFiles: 406
 - location: learning-platform-data/module/infrastructure/devops/source-management/source-control/git
   CURRENT_STEP: '3'
   SERVICE_NAME: SOURCE_CONTROL_GIT
-  totalFiles: 626
+  totalFiles: 313
   blankFiles: 0
-  filledFiles: 626
+  filledFiles: 313
 - location: learning-platform-data/module/infrastructure/system/database/data-modeling
   CURRENT_STEP: '4'
   SERVICE_NAME: DATABASE_DATA_MODELING
-  totalFiles: 654
+  totalFiles: 327
   blankFiles: 0
-  filledFiles: 654
+  filledFiles: 327
 - location: learning-platform-data/module/infrastructure/system/database/engine/document/mongodb
   CURRENT_STEP: '4'
   SERVICE_NAME: DATABASE_MONGODB
-  totalFiles: 824
+  totalFiles: 412
   blankFiles: 0
-  filledFiles: 824
+  filledFiles: 412
 - location: learning-platform-data/module/infrastructure/system/database/engine/graph/neo4j
   CURRENT_STEP: '4'
   SERVICE_NAME: DATABASE_ENGINE_GRAPH_NEO4J
-  totalFiles: 678
+  totalFiles: 339
   blankFiles: 0
-  filledFiles: 678
+  filledFiles: 339
+- location: learning-platform-data/module/infrastructure/system/database/engine/key-value/redis
+  CURRENT_STEP: '4'
+  SERVICE_NAME: DATABASE_ENGINE_KEY_VALUE_REDIS
+  totalFiles: 402
+  blankFiles: 0
+  filledFiles: 402
 - location: learning-platform-data/module/infrastructure/system/database/engine/relational/mysql
   CURRENT_STEP: '3'
   SERVICE_NAME: DATABASE_MYSQL
-  totalFiles: 1348
+  totalFiles: 674
   blankFiles: 0
-  filledFiles: 1348
+  filledFiles: 674
 - location: learning-platform-data/module/infrastructure/system/database/engine/relational/oracle
   CURRENT_STEP: '4'
   SERVICE_NAME: DATABASE_ORACLE
-  totalFiles: 1188
+  totalFiles: 594
   blankFiles: 0
-  filledFiles: 1188
+  filledFiles: 594
 - location: learning-platform-data/module/infrastructure/system/database/engine/relational/postgresql
   CURRENT_STEP: '4'
   SERVICE_NAME: DATABASE_POSTGRESQL
-  totalFiles: 1172
+  totalFiles: 586
   blankFiles: 0
-  filledFiles: 1172
+  filledFiles: 586
+- location: learning-platform-data/module/infrastructure/system/database/engine/search/elasticsearch
+  CURRENT_STEP: '3'
+  SERVICE_NAME: DATABASE_ENGINE_SEARCH_ELASTICSEARCH
+  totalFiles: 374
+  blankFiles: 0
+  filledFiles: 374
 - location: learning-platform-data/module/infrastructure/system/database/engine/wide-column/cassandra
   CURRENT_STEP: '4'
   SERVICE_NAME: DATABASE_ENGINE_WIDE_COLUMN_CASSANDRA
-  totalFiles: 1248
+  totalFiles: 624
   blankFiles: 0
-  filledFiles: 1248
+  filledFiles: 624
 - location: learning-platform-data/module/infrastructure/system/database/no-sql
   CURRENT_STEP: '4'
   SERVICE_NAME: DATABASE_NO_SQL
@@ -131,6 +233,18 @@ finishedKnowledge:
   totalFiles: 332
   blankFiles: 0
   filledFiles: 332
+- location: learning-platform-data/module/infrastructure/system/observability/platforms/datadog
+  CURRENT_STEP: '4'
+  SERVICE_NAME: OBSERVABILITY_PLATFORMS_DATADOG
+  totalFiles: 433
+  blankFiles: 0
+  filledFiles: 433
+- location: learning-platform-data/module/infrastructure/system/runtime/network-engine/netty
+  CURRENT_STEP: '4'
+  SERVICE_NAME: RUNTIME_NETWORK_ENGINE_NETTY
+  totalFiles: 415
+  blankFiles: 0
+  filledFiles: 415
 - location: learning-platform-data/module/infrastructure/system/runtime/servlet-container/tomcat
   CURRENT_STEP: '4'
   SERVICE_NAME: RUNTIME_SERVLET_CONTAINER_TOMCAT
@@ -155,6 +269,12 @@ finishedKnowledge:
   totalFiles: 665
   blankFiles: 0
   filledFiles: 665
+- location: learning-platform-data/module/infrastructure/system/security/application-security/injection-prevention
+  CURRENT_STEP: '4'
+  SERVICE_NAME: SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION
+  totalFiles: 481
+  blankFiles: 0
+  filledFiles: 481
 - location: learning-platform-data/module/infrastructure/system/security/authentication/account-recovery
   CURRENT_STEP: '4'
   SERVICE_NAME: SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY
@@ -173,12 +293,36 @@ finishedKnowledge:
   totalFiles: 487
   blankFiles: 0
   filledFiles: 487
+- location: learning-platform-data/module/infrastructure/system/security/authentication/multi-factor-authentication
+  CURRENT_STEP: '4'
+  SERVICE_NAME: SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION
+  totalFiles: 162
+  blankFiles: 0
+  filledFiles: 162
 - location: learning-platform-data/module/infrastructure/system/security/authorization/fundamentals
   CURRENT_STEP: '4'
   SERVICE_NAME: SECURITY_AUTHORIZATION_FUNDAMENTALS
   totalFiles: 485
   blankFiles: 0
   filledFiles: 485
+- location: learning-platform-data/module/infrastructure/system/security/cryptography/password-hashing
+  CURRENT_STEP: '4'
+  SERVICE_NAME: SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING
+  totalFiles: 402
+  blankFiles: 0
+  filledFiles: 402
+- location: learning-platform-data/module/infrastructure/system/security/data-protection/classification-minimization
+  CURRENT_STEP: '3'
+  SERVICE_NAME: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
+  totalFiles: 481
+  blankFiles: 0
+  filledFiles: 481
+- location: learning-platform-data/module/infrastructure/system/security/data-protection/privacy
+  CURRENT_STEP: '4'
+  SERVICE_NAME: SECURITY_DATA_PROTECTION_PRIVACY
+  totalFiles: 416
+  blankFiles: 0
+  filledFiles: 416
 - location: learning-platform-data/module/infrastructure/system/security/identity-access-management/fundamentals
   CURRENT_STEP: '3'
   SERVICE_NAME: SECURITY_IDENTITY_ACCESS_MANAGEMENT_FUNDAMENTALS
@@ -191,6 +335,12 @@ finishedKnowledge:
   totalFiles: 546
   blankFiles: 0
   filledFiles: 546
+- location: learning-platform-data/module/infrastructure/system/security/identity-access-management/keycloak
+  CURRENT_STEP: '4'
+  SERVICE_NAME: SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK
+  totalFiles: 393
+  blankFiles: 0
+  filledFiles: 393
 - location: learning-platform-data/module/infrastructure/system/security/identity-access-management/privileged-access-management
   CURRENT_STEP: '3'
   SERVICE_NAME: SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT
@@ -251,6 +401,12 @@ finishedKnowledge:
   totalFiles: 437
   blankFiles: 0
   filledFiles: 437
+- location: learning-platform-data/module/integration/http/request-response/fundamentals
+  CURRENT_STEP: '4'
+  SERVICE_NAME: INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS
+  totalFiles: 347
+  blankFiles: 0
+  filledFiles: 347
 - location: learning-platform-data/module/integration/messaging/event-streaming/kafka
   CURRENT_STEP: '4'
   SERVICE_NAME: KAFKA
@@ -287,18 +443,48 @@ finishedKnowledge:
   totalFiles: 501
   blankFiles: 0
   filledFiles: 501
+- location: learning-platform-data/module/platform/development/computer-science/data-structures
+  CURRENT_STEP: '3'
+  SERVICE_NAME: COMPUTER_SCIENCE_DATA_STRUCTURES
+  totalFiles: 414
+  blankFiles: 0
+  filledFiles: 414
 - location: learning-platform-data/module/platform/development/computer-science/domain-specific-language
   CURRENT_STEP: '4'
   SERVICE_NAME: DOMAIN_SPECIFIC_LANGUAGE
   totalFiles: 439
   blankFiles: 0
   filledFiles: 439
+- location: learning-platform-data/module/platform/development/computer-science/fundamentals
+  CURRENT_STEP: '4'
+  SERVICE_NAME: COMPUTER_SCIENCE_FUNDAMENTALS
+  totalFiles: 348
+  blankFiles: 0
+  filledFiles: 348
+- location: learning-platform-data/module/platform/development/computer-science/mathematical-foundations
+  CURRENT_STEP: '3'
+  SERVICE_NAME: COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS
+  totalFiles: 443
+  blankFiles: 0
+  filledFiles: 443
+- location: learning-platform-data/module/platform/development/computer-science/system-foundations
+  CURRENT_STEP: '4'
+  SERVICE_NAME: COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS
+  totalFiles: 366
+  blankFiles: 0
+  filledFiles: 366
 - location: learning-platform-data/module/platform/development/data/persistence/fundamentals
   CURRENT_STEP: '4'
   SERVICE_NAME: DATA_PERSISTENCE_FUNDAMENTALS
   totalFiles: 327
   blankFiles: 0
   filledFiles: 327
+- location: learning-platform-data/module/platform/development/data/persistence/non-relational-access
+  CURRENT_STEP: '4'
+  SERVICE_NAME: DATA_PERSISTENCE_NON_RELATIONAL_ACCESS
+  totalFiles: 347
+  blankFiles: 0
+  filledFiles: 347
 - location: learning-platform-data/module/platform/development/data/persistence/relational-access/jdbc
   CURRENT_STEP: '4'
   SERVICE_NAME: JDBC
@@ -323,6 +509,12 @@ finishedKnowledge:
   totalFiles: 429
   blankFiles: 0
   filledFiles: 429
+- location: learning-platform-data/module/platform/development/data/processing
+  CURRENT_STEP: '4'
+  SERVICE_NAME: DATA_PROCESSING
+  totalFiles: 401
+  blankFiles: 0
+  filledFiles: 401
 - location: learning-platform-data/module/platform/development/data/serialization/jackson
   CURRENT_STEP: '4'
   SERVICE_NAME: DATA_SERIALIZATION_JACKSON
@@ -377,6 +569,12 @@ finishedKnowledge:
   totalFiles: 285
   blankFiles: 0
   filledFiles: 285
+- location: learning-platform-data/module/platform/development/programming/framework/spring-ai/mcp
+  CURRENT_STEP: '4'
+  SERVICE_NAME: SPRING_AI_MCP
+  totalFiles: 221
+  blankFiles: 0
+  filledFiles: 221
 - location: learning-platform-data/module/platform/development/programming/framework/spring-ai/memory-advisors
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_AI_MEMORY_ADVISORS
@@ -404,9 +602,9 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/framework/spring-batch/core-processing
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_BATCH_CORE_PROCESSING
-  totalFiles: 1308
+  totalFiles: 654
   blankFiles: 0
-  filledFiles: 1308
+  filledFiles: 654
 - location: learning-platform-data/module/platform/development/programming/framework/spring-batch/scaling-operations
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_BATCH_SCALING_OPERATIONS
@@ -416,75 +614,75 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/framework/spring-boot/actuator
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_BOOT_ACTUATOR
-  totalFiles: 586
+  totalFiles: 293
   blankFiles: 0
-  filledFiles: 586
+  filledFiles: 293
 - location: learning-platform-data/module/platform/development/programming/framework/spring-boot/application-runtime
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_BOOT_APPLICATION_RUNTIME
-  totalFiles: 508
+  totalFiles: 254
   blankFiles: 0
-  filledFiles: 508
+  filledFiles: 254
 - location: learning-platform-data/module/platform/development/programming/framework/spring-boot/auto-configuration
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_BOOT_AUTO_CONFIGURATION
-  totalFiles: 594
+  totalFiles: 297
   blankFiles: 0
-  filledFiles: 594
+  filledFiles: 297
 - location: learning-platform-data/module/platform/development/programming/framework/spring-boot/build-tooling-packaging
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_BOOT_BUILD_TOOLING_PACKAGING
-  totalFiles: 510
+  totalFiles: 255
   blankFiles: 0
-  filledFiles: 510
+  filledFiles: 255
 - location: learning-platform-data/module/platform/development/programming/framework/spring-boot/externalized-configuration
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_BOOT_EXTERNALIZED_CONFIGURATION
-  totalFiles: 486
+  totalFiles: 243
   blankFiles: 0
-  filledFiles: 486
+  filledFiles: 243
 - location: learning-platform-data/module/platform/development/programming/framework/spring-boot/fundamentals
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_BOOT_FUNDAMENTALS
-  totalFiles: 700
+  totalFiles: 350
   blankFiles: 0
-  filledFiles: 700
+  filledFiles: 350
 - location: learning-platform-data/module/platform/development/programming/framework/spring-boot/integration
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_BOOT_INTEGRATION
-  totalFiles: 988
+  totalFiles: 494
   blankFiles: 0
-  filledFiles: 988
+  filledFiles: 494
 - location: learning-platform-data/module/platform/development/programming/framework/spring-boot/native-image
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_BOOT_NATIVE_IMAGE
-  totalFiles: 662
+  totalFiles: 331
   blankFiles: 0
-  filledFiles: 662
+  filledFiles: 331
 - location: learning-platform-data/module/platform/development/programming/framework/spring-boot/observability
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_BOOT_OBSERVABILITY
-  totalFiles: 860
+  totalFiles: 430
   blankFiles: 0
-  filledFiles: 860
+  filledFiles: 430
 - location: learning-platform-data/module/platform/development/programming/framework/spring-boot/testing
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_BOOT_TESTING
-  totalFiles: 844
+  totalFiles: 422
   blankFiles: 0
-  filledFiles: 844
+  filledFiles: 422
 - location: learning-platform-data/module/platform/development/programming/framework/spring-boot/web-runtime
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_BOOT_WEB_RUNTIME
-  totalFiles: 768
+  totalFiles: 384
   blankFiles: 0
-  filledFiles: 768
+  filledFiles: 384
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/circuit-breaker
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_CLOUD_CIRCUIT_BREAKER
-  totalFiles: 474
+  totalFiles: 237
   blankFiles: 0
-  filledFiles: 474
+  filledFiles: 237
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/configuration
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_CLOUD_CONFIGURATION
@@ -494,27 +692,27 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/contract
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_CLOUD_CONTRACT
-  totalFiles: 760
+  totalFiles: 380
   blankFiles: 0
-  filledFiles: 760
+  filledFiles: 380
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/core
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_CLOUD_CORE
-  totalFiles: 584
+  totalFiles: 292
   blankFiles: 0
-  filledFiles: 584
+  filledFiles: 292
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/function
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_CLOUD_FUNCTION
-  totalFiles: 566
+  totalFiles: 283
   blankFiles: 0
-  filledFiles: 566
+  filledFiles: 283
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/gateway
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_CLOUD_GATEWAY
-  totalFiles: 760
+  totalFiles: 380
   blankFiles: 0
-  filledFiles: 760
+  filledFiles: 380
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/kubernetes
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_CLOUD_KUBERNETES
@@ -524,9 +722,9 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/provider-integration
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_CLOUD_PROVIDER_INTEGRATION
-  totalFiles: 630
+  totalFiles: 315
   blankFiles: 0
-  filledFiles: 630
+  filledFiles: 315
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/service-broker
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_CLOUD_SERVICE_BROKER
@@ -536,27 +734,27 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/service-communication/load-balancing
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_CLOUD_SERVICE_COMMUNICATION_LOAD_BALANCING
-  totalFiles: 604
+  totalFiles: 302
   blankFiles: 0
-  filledFiles: 604
+  filledFiles: 302
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/service-discovery
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_CLOUD_SERVICE_DISCOVERY
-  totalFiles: 468
+  totalFiles: 234
   blankFiles: 0
-  filledFiles: 468
+  filledFiles: 234
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/stream
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_CLOUD_STREAM
-  totalFiles: 778
+  totalFiles: 389
   blankFiles: 0
-  filledFiles: 778
+  filledFiles: 389
 - location: learning-platform-data/module/platform/development/programming/framework/spring-cloud/task
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_CLOUD_TASK
-  totalFiles: 442
+  totalFiles: 221
   blankFiles: 0
-  filledFiles: 442
+  filledFiles: 221
 - location: learning-platform-data/module/platform/development/programming/framework/spring-data/cassandra
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_DATA_CASSANDRA
@@ -578,15 +776,15 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/framework/spring-data/elasticsearch
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_DATA_ELASTICSEARCH
-  totalFiles: 868
+  totalFiles: 434
   blankFiles: 0
-  filledFiles: 868
+  filledFiles: 434
 - location: learning-platform-data/module/platform/development/programming/framework/spring-data/jpa
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_DATA_JPA
-  totalFiles: 848
+  totalFiles: 424
   blankFiles: 0
-  filledFiles: 848
+  filledFiles: 424
 - location: learning-platform-data/module/platform/development/programming/framework/spring-data/key-value
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_DATA_KEY_VALUE
@@ -602,9 +800,9 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/framework/spring-data/mongodb
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_DATA_MONGODB
-  totalFiles: 1020
+  totalFiles: 510
   blankFiles: 0
-  filledFiles: 1020
+  filledFiles: 510
 - location: learning-platform-data/module/platform/development/programming/framework/spring-data/neo4j
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_DATA_NEO4J
@@ -614,135 +812,135 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/framework/spring-data/redis
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_DATA_REDIS
-  totalFiles: 830
+  totalFiles: 415
   blankFiles: 0
-  filledFiles: 830
+  filledFiles: 415
 - location: learning-platform-data/module/platform/development/programming/framework/spring-data/relational/jdbc
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_DATA_RELATIONAL_JDBC
-  totalFiles: 666
+  totalFiles: 333
   blankFiles: 0
-  filledFiles: 666
+  filledFiles: 333
 - location: learning-platform-data/module/platform/development/programming/framework/spring-data/relational/r2dbc
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_DATA_RELATIONAL_R2DBC
-  totalFiles: 686
+  totalFiles: 343
   blankFiles: 0
-  filledFiles: 686
+  filledFiles: 343
 - location: learning-platform-data/module/platform/development/programming/framework/spring-data/rest
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_DATA_REST
-  totalFiles: 584
+  totalFiles: 292
   blankFiles: 0
-  filledFiles: 584
+  filledFiles: 292
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/application-events
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_FRAMEWORK_APPLICATION_EVENTS
-  totalFiles: 596
+  totalFiles: 298
   blankFiles: 0
-  filledFiles: 596
+  filledFiles: 298
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/aspect
   CURRENT_STEP: '5'
   SERVICE_NAME: SPRING_AOP
-  totalFiles: 328
+  totalFiles: 164
   blankFiles: 0
-  filledFiles: 328
+  filledFiles: 164
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/cache
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_CACHE
-  totalFiles: 322
+  totalFiles: 161
   blankFiles: 0
-  filledFiles: 322
+  filledFiles: 161
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/concurrency
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_CONCURRENCY
-  totalFiles: 332
+  totalFiles: 166
   blankFiles: 0
-  filledFiles: 332
+  filledFiles: 166
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/core-container
   CURRENT_STEP: '5'
   SERVICE_NAME: SPRING_CORE_CONTAINER
-  totalFiles: 324
+  totalFiles: 162
   blankFiles: 0
-  filledFiles: 324
+  filledFiles: 162
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/data-access
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_FRAMEWORK_DATA_ACCESS
-  totalFiles: 326
+  totalFiles: 163
   blankFiles: 0
-  filledFiles: 326
+  filledFiles: 163
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/expression-language
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_FRAMEWORK_EXPRESSION_LANGUAGE
-  totalFiles: 652
+  totalFiles: 326
   blankFiles: 0
-  filledFiles: 652
+  filledFiles: 326
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/jms
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_JMS
-  totalFiles: 330
+  totalFiles: 165
   blankFiles: 0
-  filledFiles: 330
+  filledFiles: 165
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/jmx
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_FRAMEWORK_JMX
-  totalFiles: 652
+  totalFiles: 326
   blankFiles: 0
-  filledFiles: 652
+  filledFiles: 326
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/mail
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_FRAMEWORK_MAIL
-  totalFiles: 858
+  totalFiles: 429
   blankFiles: 0
-  filledFiles: 858
+  filledFiles: 429
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/messaging
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_MESSAGING
-  totalFiles: 750
+  totalFiles: 375
   blankFiles: 0
-  filledFiles: 750
+  filledFiles: 375
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/reactive
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_REACTIVE
-  totalFiles: 656
+  totalFiles: 328
   blankFiles: 0
-  filledFiles: 656
+  filledFiles: 328
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/testing
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_FRAMEWORK_TESTING
-  totalFiles: 700
+  totalFiles: 350
   blankFiles: 0
-  filledFiles: 700
+  filledFiles: 350
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/transaction-management
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_TRANSACTION_MANAGEMENT
-  totalFiles: 324
+  totalFiles: 162
   blankFiles: 0
-  filledFiles: 324
+  filledFiles: 162
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/validation-data-binding
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_VALIDATION_DATA_BINDING
-  totalFiles: 726
+  totalFiles: 363
   blankFiles: 0
-  filledFiles: 726
+  filledFiles: 363
 - location: learning-platform-data/module/platform/development/programming/framework/spring-framework/web
   CURRENT_STEP: '5'
   SERVICE_NAME: SPRING_WEB
-  totalFiles: 490
+  totalFiles: 245
   blankFiles: 0
-  filledFiles: 490
+  filledFiles: 245
 - location: learning-platform-data/module/platform/development/programming/framework/spring-graphql
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_GRAPHQL
-  totalFiles: 914
+  totalFiles: 457
   blankFiles: 0
-  filledFiles: 914
+  filledFiles: 457
 - location: learning-platform-data/module/platform/development/programming/framework/spring-grpc
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_GRPC
-  totalFiles: 1214
+  totalFiles: 607
   blankFiles: 0
-  filledFiles: 1214
+  filledFiles: 607
 - location: learning-platform-data/module/platform/development/programming/framework/spring-hateoas
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_HATEOAS
@@ -752,39 +950,39 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/framework/spring-integration/adapters
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_INTEGRATION_ADAPTERS
-  totalFiles: 1058
+  totalFiles: 529
   blankFiles: 0
-  filledFiles: 1058
+  filledFiles: 529
 - location: learning-platform-data/module/platform/development/programming/framework/spring-integration/core
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_INTEGRATION_CORE
-  totalFiles: 952
+  totalFiles: 476
   blankFiles: 0
-  filledFiles: 952
+  filledFiles: 476
 - location: learning-platform-data/module/platform/development/programming/framework/spring-integration/pattern
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_INTEGRATION_PATTERN
-  totalFiles: 1150
+  totalFiles: 575
   blankFiles: 0
-  filledFiles: 1150
+  filledFiles: 575
 - location: learning-platform-data/module/platform/development/programming/framework/spring-integration/runtime
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_INTEGRATION_RUNTIME
-  totalFiles: 652
+  totalFiles: 326
   blankFiles: 0
-  filledFiles: 652
+  filledFiles: 326
 - location: learning-platform-data/module/platform/development/programming/framework/spring-kafka/messaging
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_KAFKA_MESSAGING
-  totalFiles: 852
+  totalFiles: 426
   blankFiles: 0
-  filledFiles: 852
+  filledFiles: 426
 - location: learning-platform-data/module/platform/development/programming/framework/spring-kafka/reliability-operations
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_KAFKA_RELIABILITY_OPERATIONS
-  totalFiles: 866
+  totalFiles: 433
   blankFiles: 0
-  filledFiles: 866
+  filledFiles: 433
 - location: learning-platform-data/module/platform/development/programming/framework/spring-ldap
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_LDAP
@@ -818,51 +1016,51 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/framework/spring-rest-docs
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_REST_DOCS
-  totalFiles: 746
+  totalFiles: 373
   blankFiles: 0
-  filledFiles: 746
+  filledFiles: 373
 - location: learning-platform-data/module/platform/development/programming/framework/spring-security/authentication
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_SECURITY_AUTHENTICATION
-  totalFiles: 746
+  totalFiles: 373
   blankFiles: 0
-  filledFiles: 746
+  filledFiles: 373
 - location: learning-platform-data/module/platform/development/programming/framework/spring-security/authorization
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_SECURITY_AUTHORIZATION
-  totalFiles: 720
+  totalFiles: 360
   blankFiles: 0
-  filledFiles: 720
+  filledFiles: 360
 - location: learning-platform-data/module/platform/development/programming/framework/spring-security/federation
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_SECURITY_FEDERATION
-  totalFiles: 652
+  totalFiles: 326
   blankFiles: 0
-  filledFiles: 652
+  filledFiles: 326
 - location: learning-platform-data/module/platform/development/programming/framework/spring-security/fundamentals
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_SECURITY_FUNDAMENTALS
-  totalFiles: 602
+  totalFiles: 301
   blankFiles: 0
-  filledFiles: 602
+  filledFiles: 301
 - location: learning-platform-data/module/platform/development/programming/framework/spring-security/oauth2-oidc/authorization-server
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_SECURITY_OAUTH2_OIDC_AUTHORIZATION_SERVER
-  totalFiles: 798
+  totalFiles: 399
   blankFiles: 0
-  filledFiles: 798
+  filledFiles: 399
 - location: learning-platform-data/module/platform/development/programming/framework/spring-security/oauth2-oidc/oauth2-client
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_SECURITY_OAUTH2_OIDC_CLIENT
-  totalFiles: 782
+  totalFiles: 391
   blankFiles: 0
-  filledFiles: 782
+  filledFiles: 391
 - location: learning-platform-data/module/platform/development/programming/framework/spring-security/oauth2-oidc/resource-server
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRING_SECURITY_OAUTH2_RESOURCE_SERVER
-  totalFiles: 754
+  totalFiles: 377
   blankFiles: 0
-  filledFiles: 754
+  filledFiles: 377
 - location: learning-platform-data/module/platform/development/programming/framework/spring-security/protection
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_SECURITY_HTTP_PROTECTION
@@ -872,15 +1070,15 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/framework/spring-security/reactive
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_SECURITY_REACTIVE
-  totalFiles: 632
+  totalFiles: 316
   blankFiles: 0
-  filledFiles: 632
+  filledFiles: 316
 - location: learning-platform-data/module/platform/development/programming/framework/spring-security/servlet
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_SECURITY_SERVLET
-  totalFiles: 730
+  totalFiles: 365
   blankFiles: 0
-  filledFiles: 730
+  filledFiles: 365
 - location: learning-platform-data/module/platform/development/programming/framework/spring-security/testing
   CURRENT_STEP: '4'
   SERVICE_NAME: SPRING_SECURITY_TESTING
@@ -920,207 +1118,207 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/framework/springdoc/openapi
   CURRENT_STEP: '3'
   SERVICE_NAME: SPRINGDOC_OPENAPI
-  totalFiles: 794
+  totalFiles: 397
   blankFiles: 0
-  filledFiles: 794
+  filledFiles: 397
 - location: learning-platform-data/module/platform/development/programming/language/java/advance/compatibility-migration
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_ADVANCE_COMPATIBILITY_MIGRATION
-  totalFiles: 566
+  totalFiles: 283
   blankFiles: 0
-  filledFiles: 566
+  filledFiles: 283
 - location: learning-platform-data/module/platform/development/programming/language/java/advance/compilation
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_ADVANCE_COMPILATION
-  totalFiles: 344
+  totalFiles: 172
   blankFiles: 0
-  filledFiles: 344
+  filledFiles: 172
 - location: learning-platform-data/module/platform/development/programming/language/java/advance/crac
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_ADVANCE_CRAC
-  totalFiles: 482
+  totalFiles: 241
   blankFiles: 0
-  filledFiles: 482
+  filledFiles: 241
 - location: learning-platform-data/module/platform/development/programming/language/java/advance/dynamic-runtime
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_DYNAMIC_RUNTIME
-  totalFiles: 324
+  totalFiles: 162
   blankFiles: 0
-  filledFiles: 324
+  filledFiles: 162
 - location: learning-platform-data/module/platform/development/programming/language/java/advance/instrumentation
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_INSTRUMENTATION
-  totalFiles: 404
+  totalFiles: 202
   blankFiles: 0
-  filledFiles: 404
+  filledFiles: 202
 - location: learning-platform-data/module/platform/development/programming/language/java/advance/jvm
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_JVM
-  totalFiles: 326
+  totalFiles: 163
   blankFiles: 0
-  filledFiles: 326
+  filledFiles: 163
 - location: learning-platform-data/module/platform/development/programming/language/java/advance/native-interoperability
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_NATIVE_INTEROPERABILITY
-  totalFiles: 454
+  totalFiles: 227
   blankFiles: 0
-  filledFiles: 454
+  filledFiles: 227
 - location: learning-platform-data/module/platform/development/programming/language/java/advance/networking
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_NETWORKING
-  totalFiles: 494
+  totalFiles: 247
   blankFiles: 0
-  filledFiles: 494
+  filledFiles: 247
 - location: learning-platform-data/module/platform/development/programming/language/java/advance/runtime-diagnostics
   CURRENT_STEP: '3'
   SERVICE_NAME: JAVA_RUNTIME_DIAGNOSTICS
-  totalFiles: 402
+  totalFiles: 201
   blankFiles: 0
-  filledFiles: 402
+  filledFiles: 201
 - location: learning-platform-data/module/platform/development/programming/language/java/advance/runtime-extensibility
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_RUNTIME_EXTENSIBILITY
-  totalFiles: 376
+  totalFiles: 188
   blankFiles: 0
-  filledFiles: 376
+  filledFiles: 188
 - location: learning-platform-data/module/platform/development/programming/language/java/advance/security-cryptography
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_SECURITY_CRYPTOGRAPHY
-  totalFiles: 324
+  totalFiles: 162
   blankFiles: 0
-  filledFiles: 324
+  filledFiles: 162
 - location: learning-platform-data/module/platform/development/programming/language/java/core/abstract-interface
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_ABSTRACT_INTERFACE
-  totalFiles: 454
+  totalFiles: 227
   blankFiles: 0
-  filledFiles: 454
+  filledFiles: 227
 - location: learning-platform-data/module/platform/development/programming/language/java/core/annotation
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_ANNOTATION
-  totalFiles: 332
+  totalFiles: 166
   blankFiles: 0
-  filledFiles: 332
+  filledFiles: 166
 - location: learning-platform-data/module/platform/development/programming/language/java/core/class-object
   CURRENT_STEP: '3'
   SERVICE_NAME: JAVA_CLASS_OBJECT
-  totalFiles: 500
+  totalFiles: 250
   blankFiles: 0
-  filledFiles: 500
+  filledFiles: 250
 - location: learning-platform-data/module/platform/development/programming/language/java/core/classloader
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_CLASSLOADER
-  totalFiles: 532
+  totalFiles: 266
   blankFiles: 0
-  filledFiles: 532
+  filledFiles: 266
 - location: learning-platform-data/module/platform/development/programming/language/java/core/collection
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_COLLECTION
-  totalFiles: 522
+  totalFiles: 261
   blankFiles: 0
-  filledFiles: 522
+  filledFiles: 261
 - location: learning-platform-data/module/platform/development/programming/language/java/core/concurrency
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_CORE_CONCURRENCY
-  totalFiles: 700
+  totalFiles: 350
   blankFiles: 0
-  filledFiles: 700
+  filledFiles: 350
 - location: learning-platform-data/module/platform/development/programming/language/java/core/date-time
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_DATE_TIME
-  totalFiles: 476
+  totalFiles: 238
   blankFiles: 0
-  filledFiles: 476
+  filledFiles: 238
 - location: learning-platform-data/module/platform/development/programming/language/java/core/exception
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_EXCEPTION
-  totalFiles: 530
+  totalFiles: 265
   blankFiles: 0
-  filledFiles: 530
+  filledFiles: 265
 - location: learning-platform-data/module/platform/development/programming/language/java/core/functional-programming
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_FUNCTIONAL_PROGRAMMING
-  totalFiles: 524
+  totalFiles: 262
   blankFiles: 0
-  filledFiles: 524
+  filledFiles: 262
 - location: learning-platform-data/module/platform/development/programming/language/java/core/generics
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_GENERICS
-  totalFiles: 432
+  totalFiles: 216
   blankFiles: 0
-  filledFiles: 432
+  filledFiles: 216
 - location: learning-platform-data/module/platform/development/programming/language/java/core/io
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_IO
-  totalFiles: 738
+  totalFiles: 369
   blankFiles: 0
-  filledFiles: 738
+  filledFiles: 369
 - location: learning-platform-data/module/platform/development/programming/language/java/core/jdk-tooling
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_CORE_JDK_TOOLING
-  totalFiles: 874
+  totalFiles: 437
   blankFiles: 0
-  filledFiles: 874
+  filledFiles: 437
 - location: learning-platform-data/module/platform/development/programming/language/java/core/language-basics
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_LANGUAGE_BASICS
-  totalFiles: 578
+  totalFiles: 289
   blankFiles: 0
-  filledFiles: 578
+  filledFiles: 289
 - location: learning-platform-data/module/platform/development/programming/language/java/core/localization
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_LOCALIZATION
-  totalFiles: 470
+  totalFiles: 235
   blankFiles: 0
-  filledFiles: 470
+  filledFiles: 235
 - location: learning-platform-data/module/platform/development/programming/language/java/core/logging
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_CORE_LOGGING
-  totalFiles: 894
+  totalFiles: 447
   blankFiles: 0
-  filledFiles: 894
+  filledFiles: 447
 - location: learning-platform-data/module/platform/development/programming/language/java/core/module-system
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_CORE_MODULE_SYSTEM
-  totalFiles: 610
+  totalFiles: 305
   blankFiles: 0
-  filledFiles: 610
+  filledFiles: 305
 - location: learning-platform-data/module/platform/development/programming/language/java/core/numbers
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_NUMBERS
-  totalFiles: 704
+  totalFiles: 352
   blankFiles: 0
-  filledFiles: 704
+  filledFiles: 352
 - location: learning-platform-data/module/platform/development/programming/language/java/core/object-contract
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_OBJECT_CONTRACT
-  totalFiles: 480
+  totalFiles: 240
   blankFiles: 0
-  filledFiles: 480
+  filledFiles: 240
 - location: learning-platform-data/module/platform/development/programming/language/java/core/pattern-matching
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_CORE_PATTERN_MATCHING
-  totalFiles: 766
+  totalFiles: 383
   blankFiles: 0
-  filledFiles: 766
+  filledFiles: 383
 - location: learning-platform-data/module/platform/development/programming/language/java/core/reflection
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_REFLECTION
-  totalFiles: 640
+  totalFiles: 320
   blankFiles: 0
-  filledFiles: 640
+  filledFiles: 320
 - location: learning-platform-data/module/platform/development/programming/language/java/core/stream-api
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_STREAM_API
-  totalFiles: 520
+  totalFiles: 260
   blankFiles: 0
-  filledFiles: 520
+  filledFiles: 260
 - location: learning-platform-data/module/platform/development/programming/language/java/core/string
   CURRENT_STEP: '5'
   SERVICE_NAME: JAVA_STRING
-  totalFiles: 498
+  totalFiles: 249
   blankFiles: 0
-  filledFiles: 498
+  filledFiles: 249
 - location: learning-platform-data/module/platform/development/programming/language/java/version/java10
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_VERSION_JAVA10
@@ -1154,9 +1352,9 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/language/java/version/java17
   CURRENT_STEP: '3'
   SERVICE_NAME: JAVA_VERSION_JAVA17
-  totalFiles: 468
+  totalFiles: 234
   blankFiles: 0
-  filledFiles: 468
+  filledFiles: 234
 - location: learning-platform-data/module/platform/development/programming/language/java/version/java18
   CURRENT_STEP: '3'
   SERVICE_NAME: JAVA_VERSION_JAVA18
@@ -1175,6 +1373,18 @@ finishedKnowledge:
   totalFiles: 160
   blankFiles: 0
   filledFiles: 160
+- location: learning-platform-data/module/platform/development/programming/language/java/version/java23
+  CURRENT_STEP: '3'
+  SERVICE_NAME: JAVA_VERSION_JAVA23
+  totalFiles: 228
+  blankFiles: 0
+  filledFiles: 228
+- location: learning-platform-data/module/platform/development/programming/language/java/version/java24
+  CURRENT_STEP: '4'
+  SERVICE_NAME: JAVA_VERSION_JAVA24
+  totalFiles: 218
+  blankFiles: 0
+  filledFiles: 218
 - location: learning-platform-data/module/platform/development/programming/language/java/version/java25
   CURRENT_STEP: '4'
   SERVICE_NAME: JAVA_VERSION_JAVA25
@@ -1232,9 +1442,9 @@ finishedKnowledge:
 - location: learning-platform-data/module/platform/development/programming/paradigm/object-oriented
   CURRENT_STEP: FINAL
   SERVICE_NAME: OBJECT_ORIENTED_PROGRAMMING
-  totalFiles: 384
+  totalFiles: 192
   blankFiles: 0
-  filledFiles: 384
+  filledFiles: 192
 - location: learning-platform-data/module/platform/development/programming/paradigm/reactive
   CURRENT_STEP: '3'
   SERVICE_NAME: REACTIVE_PROGRAMMING
@@ -1286,11 +1496,11 @@ finishedKnowledge:
 summary:
   totalModules: 569
   unfinishedModules: 1
-  blankModules: 354
-  finishedModules: 214
+  blankModules: 319
+  finishedModules: 249
   modulesWithoutMarkdown: 0
   missingMetadataModules: 0
-  totalMarkdownFiles: 218760
-  blankMarkdownFiles: 105824
-  filledMarkdownFiles: 112936
-  generatedAt: '2026-11-29T07:56:33+07:00'
+  totalMarkdownFiles: 180564
+  blankMarkdownFiles: 93706
+  filledMarkdownFiles: 86858
+  generatedAt: '2026-12-01T20:22:10+07:00'

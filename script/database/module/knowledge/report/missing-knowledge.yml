@@ -1,16 +1,28 @@
-generatedAt: '2026-11-26T09:38:50+00:00'
+generatedAt: '2026-11-30T06:32:22+00:00'
 mode: READ_ONLY_STRUCTURAL_CHECK
 note: Compares source Menu/Knowledge keys, titles, ordering, lesson status and presence of published content. Does not compare
   full Markdown text or optional QA metadata.
 summary:
   scanned: 569
-  missingModules: 390
+  missingModules: 504
   notSynced: 390
-  partial: 0
+  partial: 114
   outdated: 0
-  complete: 179
+  complete: 65
   errors: 0
 modules:
+- module: module/infrastructure/cloud/architecture
+  serviceName: CLOUD_ARCHITECTURE
+  moduleId: 9
+  languages:
+  - vi
+  - en
+- module: module/infrastructure/cloud/core-services/compute
+  serviceName: CLOUD_CORE_SERVICES_COMPUTE
+  moduleId: 10
+  languages:
+  - vi
+  - en
 - module: module/infrastructure/cloud/core-services/networking
   serviceName: CLOUD_CORE_SERVICES_NETWORKING
   moduleId: 11
@@ -41,16 +53,46 @@ modules:
   moduleId: 16
   languages:
   - vi
+- module: module/infrastructure/cloud/providers/aws
+  serviceName: CLOUD_PROVIDERS_AWS
+  moduleId: 17
+  languages:
+  - vi
+  - en
+- module: module/infrastructure/cloud/providers/azure
+  serviceName: CLOUD_PROVIDERS_AZURE
+  moduleId: 18
+  languages:
+  - vi
+  - en
+- module: module/infrastructure/cloud/providers/gcp
+  serviceName: CLOUD_PROVIDERS_GCP
+  moduleId: 19
+  languages:
+  - vi
+  - en
 - module: module/infrastructure/cloud/providers/ibm
   serviceName: CLOUD_PROVIDERS_IBM
   moduleId: 20
   languages:
   - vi
+- module: module/infrastructure/cloud/providers/oracle
+  serviceName: CLOUD_PROVIDERS_ORACLE
+  moduleId: 21
+  languages:
+  - vi
+  - en
 - module: module/infrastructure/cloud/security-governance
   serviceName: CLOUD_SECURITY_GOVERNANCE
   moduleId: 22
   languages:
   - vi
+- module: module/infrastructure/cloud/serverless
+  serviceName: CLOUD_SERVERLESS
+  moduleId: 23
+  languages:
+  - vi
+  - en
 - module: module/infrastructure/devops/delivery-automation/artifact-management/container-registry
   serviceName: DEVOPS_CONTAINER_REGISTRY
   moduleId: 99
@@ -71,6 +113,12 @@ modules:
   moduleId: 101
   languages:
   - vi
+- module: module/infrastructure/devops/delivery-automation/ci-cd/fundamentals
+  serviceName: DEVOPS_CI_CD_FUNDAMENTALS
+  moduleId: 96
+  languages:
+  - vi
+  - en
 - module: module/infrastructure/devops/delivery-automation/ci-cd/github-actions
   serviceName: DEVOPS_DELIVERY_AUTOMATION_CI_CD_GITHUB_ACTIONS
   moduleId: 102
@@ -311,6 +359,12 @@ modules:
   moduleId: 120
   languages:
   - vi
+- module: module/infrastructure/devops/source-management/source-control/git
+  serviceName: SOURCE_CONTROL_GIT
+  moduleId: 437
+  languages:
+  - vi
+  - en
 - module: module/infrastructure/system/database/connection-management/fundamentals
   serviceName: DATABASE_CONNECTION_MANAGEMENT_FUNDAMENTALS
   moduleId: 52
@@ -321,16 +375,52 @@ modules:
   moduleId: 154
   languages:
   - vi
+- module: module/infrastructure/system/database/data-modeling
+  serviceName: DATABASE_DATA_MODELING
+  moduleId: 53
+  languages:
+  - vi
+  - en
 - module: module/infrastructure/system/database/engine/analytical/clickhouse
   serviceName: DATABASE_ENGINE_ANALYTICAL_CLICKHOUSE
   moduleId: 54
   languages:
   - vi
+- module: module/infrastructure/system/database/engine/document/mongodb
+  serviceName: DATABASE_MONGODB
+  moduleId: 61
+  languages:
+  - vi
+  - en
+- module: module/infrastructure/system/database/engine/graph/neo4j
+  serviceName: DATABASE_ENGINE_GRAPH_NEO4J
+  moduleId: 55
+  languages:
+  - vi
+  - en
 - module: module/infrastructure/system/database/engine/key-value/redis
   serviceName: DATABASE_ENGINE_KEY_VALUE_REDIS
   moduleId: 56
   languages:
   - vi
+- module: module/infrastructure/system/database/engine/relational/mysql
+  serviceName: DATABASE_MYSQL
+  moduleId: 62
+  languages:
+  - vi
+  - en
+- module: module/infrastructure/system/database/engine/relational/oracle
+  serviceName: DATABASE_ORACLE
+  moduleId: 65
+  languages:
+  - vi
+  - en
+- module: module/infrastructure/system/database/engine/relational/postgresql
+  serviceName: DATABASE_POSTGRESQL
+  moduleId: 67
+  languages:
+  - vi
+  - en
 - module: module/infrastructure/system/database/engine/search/elasticsearch
   serviceName: DATABASE_ENGINE_SEARCH_ELASTICSEARCH
   moduleId: 57
@@ -341,6 +431,12 @@ modules:
   moduleId: 58
   languages:
   - vi
+- module: module/infrastructure/system/database/engine/wide-column/cassandra
+  serviceName: DATABASE_ENGINE_WIDE_COLUMN_CASSANDRA
+  moduleId: 59
+  languages:
+  - vi
+  - en
 - module: module/infrastructure/system/database/fundamentals
   serviceName: DATABASE_FUNDAMENTALS
   moduleId: 60
@@ -1421,16 +1517,160 @@ modules:
   moduleId: 445
   languages:
   - vi
+- module: module/platform/development/programming/framework/spring-batch/core-processing
+  serviceName: SPRING_BATCH_CORE_PROCESSING
+  moduleId: 448
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-boot/actuator
+  serviceName: SPRING_BOOT_ACTUATOR
+  moduleId: 450
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-boot/application-runtime
+  serviceName: SPRING_BOOT_APPLICATION_RUNTIME
+  moduleId: 451
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-boot/auto-configuration
+  serviceName: SPRING_BOOT_AUTO_CONFIGURATION
+  moduleId: 452
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-boot/build-tooling-packaging
+  serviceName: SPRING_BOOT_BUILD_TOOLING_PACKAGING
+  moduleId: 453
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-boot/externalized-configuration
+  serviceName: SPRING_BOOT_EXTERNALIZED_CONFIGURATION
+  moduleId: 454
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-boot/fundamentals
+  serviceName: SPRING_BOOT_FUNDAMENTALS
+  moduleId: 455
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-boot/integration
+  serviceName: SPRING_BOOT_INTEGRATION
+  moduleId: 456
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-boot/native-image
+  serviceName: SPRING_BOOT_NATIVE_IMAGE
+  moduleId: 457
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-boot/observability
+  serviceName: SPRING_BOOT_OBSERVABILITY
+  moduleId: 458
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-boot/testing
+  serviceName: SPRING_BOOT_TESTING
+  moduleId: 459
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-boot/web-runtime
+  serviceName: SPRING_BOOT_WEB_RUNTIME
+  moduleId: 460
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-cloud/circuit-breaker
+  serviceName: SPRING_CLOUD_CIRCUIT_BREAKER
+  moduleId: 462
+  languages:
+  - vi
+  - en
 - module: module/platform/development/programming/framework/spring-cloud/configuration
   serviceName: SPRING_CLOUD_CONFIGURATION
   moduleId: 463
   languages:
   - vi
+- module: module/platform/development/programming/framework/spring-cloud/contract
+  serviceName: SPRING_CLOUD_CONTRACT
+  moduleId: 464
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-cloud/core
+  serviceName: SPRING_CLOUD_CORE
+  moduleId: 465
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-cloud/function
+  serviceName: SPRING_CLOUD_FUNCTION
+  moduleId: 466
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-cloud/gateway
+  serviceName: SPRING_CLOUD_GATEWAY
+  moduleId: 467
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-cloud/provider-integration
+  serviceName: SPRING_CLOUD_PROVIDER_INTEGRATION
+  moduleId: 469
+  languages:
+  - vi
+  - en
 - module: module/platform/development/programming/framework/spring-cloud/service-broker
   serviceName: SPRING_CLOUD_SERVICE_BROKER
   moduleId: 470
   languages:
   - vi
+- module: module/platform/development/programming/framework/spring-cloud/service-communication/load-balancing
+  serviceName: SPRING_CLOUD_SERVICE_COMMUNICATION_LOAD_BALANCING
+  moduleId: 471
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-cloud/service-discovery
+  serviceName: SPRING_CLOUD_SERVICE_DISCOVERY
+  moduleId: 472
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-cloud/stream
+  serviceName: SPRING_CLOUD_STREAM
+  moduleId: 473
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-cloud/task
+  serviceName: SPRING_CLOUD_TASK
+  moduleId: 474
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-data/elasticsearch
+  serviceName: SPRING_DATA_ELASTICSEARCH
+  moduleId: 480
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-data/jpa
+  serviceName: SPRING_DATA_JPA
+  moduleId: 481
+  languages:
+  - vi
+  - en
 - module: module/platform/development/programming/framework/spring-data/key-value
   serviceName: SPRING_DATA_KEY_VALUE
   moduleId: 482
@@ -1441,11 +1681,185 @@ modules:
   moduleId: 483
   languages:
   - vi
+- module: module/platform/development/programming/framework/spring-data/mongodb
+  serviceName: SPRING_DATA_MONGODB
+  moduleId: 484
+  languages:
+  - vi
+  - en
 - module: module/platform/development/programming/framework/spring-data/neo4j
   serviceName: SPRING_DATA_NEO4J
   moduleId: 485
   languages:
   - vi
+- module: module/platform/development/programming/framework/spring-data/redis
+  serviceName: SPRING_DATA_REDIS
+  moduleId: 486
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-data/relational/jdbc
+  serviceName: SPRING_DATA_RELATIONAL_JDBC
+  moduleId: 487
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-data/relational/r2dbc
+  serviceName: SPRING_DATA_RELATIONAL_R2DBC
+  moduleId: 488
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-data/rest
+  serviceName: SPRING_DATA_REST
+  moduleId: 489
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/application-events
+  serviceName: SPRING_FRAMEWORK_APPLICATION_EVENTS
+  moduleId: 490
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/aspect
+  serviceName: SPRING_AOP
+  moduleId: 447
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/cache
+  serviceName: SPRING_CACHE
+  moduleId: 461
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/concurrency
+  serviceName: SPRING_CONCURRENCY
+  moduleId: 475
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/core-container
+  serviceName: SPRING_CORE_CONTAINER
+  moduleId: 476
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/data-access
+  serviceName: SPRING_FRAMEWORK_DATA_ACCESS
+  moduleId: 491
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/expression-language
+  serviceName: SPRING_FRAMEWORK_EXPRESSION_LANGUAGE
+  moduleId: 492
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/jms
+  serviceName: SPRING_JMS
+  moduleId: 503
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/jmx
+  serviceName: SPRING_FRAMEWORK_JMX
+  moduleId: 493
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/mail
+  serviceName: SPRING_FRAMEWORK_MAIL
+  moduleId: 494
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/messaging
+  serviceName: SPRING_MESSAGING
+  moduleId: 507
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/reactive
+  serviceName: SPRING_REACTIVE
+  moduleId: 512
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/testing
+  serviceName: SPRING_FRAMEWORK_TESTING
+  moduleId: 495
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/transaction-management
+  serviceName: SPRING_TRANSACTION_MANAGEMENT
+  moduleId: 527
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/validation-data-binding
+  serviceName: SPRING_VALIDATION_DATA_BINDING
+  moduleId: 528
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-framework/web
+  serviceName: SPRING_WEB
+  moduleId: 530
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-graphql
+  serviceName: SPRING_GRAPHQL
+  moduleId: 496
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-grpc
+  serviceName: SPRING_GRPC
+  moduleId: 497
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-integration/adapters
+  serviceName: SPRING_INTEGRATION_ADAPTERS
+  moduleId: 499
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-integration/core
+  serviceName: SPRING_INTEGRATION_CORE
+  moduleId: 500
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-integration/pattern
+  serviceName: SPRING_INTEGRATION_PATTERN
+  moduleId: 501
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-integration/runtime
+  serviceName: SPRING_INTEGRATION_RUNTIME
+  moduleId: 502
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-kafka/messaging
+  serviceName: SPRING_KAFKA_MESSAGING
+  moduleId: 504
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-kafka/reliability-operations
+  serviceName: SPRING_KAFKA_RELIABILITY_OPERATIONS
+  moduleId: 505
+  languages:
+  - vi
+  - en
 - module: module/platform/development/programming/framework/spring-ldap
   serviceName: SPRING_LDAP
   moduleId: 506
@@ -1461,6 +1875,66 @@ modules:
   moduleId: 510
   languages:
   - vi
+- module: module/platform/development/programming/framework/spring-rest-docs
+  serviceName: SPRING_REST_DOCS
+  moduleId: 513
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-security/authentication
+  serviceName: SPRING_SECURITY_AUTHENTICATION
+  moduleId: 514
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-security/authorization
+  serviceName: SPRING_SECURITY_AUTHORIZATION
+  moduleId: 515
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-security/federation
+  serviceName: SPRING_SECURITY_FEDERATION
+  moduleId: 516
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-security/fundamentals
+  serviceName: SPRING_SECURITY_FUNDAMENTALS
+  moduleId: 517
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-security/oauth2-oidc/authorization-server
+  serviceName: SPRING_SECURITY_OAUTH2_OIDC_AUTHORIZATION_SERVER
+  moduleId: 519
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-security/oauth2-oidc/oauth2-client
+  serviceName: SPRING_SECURITY_OAUTH2_OIDC_CLIENT
+  moduleId: 520
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-security/oauth2-oidc/resource-server
+  serviceName: SPRING_SECURITY_OAUTH2_RESOURCE_SERVER
+  moduleId: 521
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-security/reactive
+  serviceName: SPRING_SECURITY_REACTIVE
+  moduleId: 522
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/framework/spring-security/servlet
+  serviceName: SPRING_SECURITY_SERVLET
+  moduleId: 523
+  languages:
+  - vi
+  - en
 - module: module/platform/development/programming/framework/spring-session
   serviceName: SPRING_SESSION
   moduleId: 525
@@ -1476,11 +1950,221 @@ modules:
   moduleId: 532
   languages:
   - vi
+- module: module/platform/development/programming/framework/springdoc/openapi
+  serviceName: SPRINGDOC_OPENAPI
+  moduleId: 438
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/advance/compatibility-migration
+  serviceName: JAVA_ADVANCE_COMPATIBILITY_MIGRATION
+  moduleId: 176
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/advance/compilation
+  serviceName: JAVA_ADVANCE_COMPILATION
+  moduleId: 177
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/advance/crac
+  serviceName: JAVA_ADVANCE_CRAC
+  moduleId: 178
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/advance/dynamic-runtime
+  serviceName: JAVA_DYNAMIC_RUNTIME
+  moduleId: 189
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/advance/instrumentation
+  serviceName: JAVA_INSTRUMENTATION
+  moduleId: 193
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/advance/jvm
+  serviceName: JAVA_JVM
+  moduleId: 195
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/advance/native-interoperability
+  serviceName: JAVA_NATIVE_INTEROPERABILITY
+  moduleId: 198
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/advance/networking
+  serviceName: JAVA_NETWORKING
+  moduleId: 199
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/advance/runtime-diagnostics
+  serviceName: JAVA_RUNTIME_DIAGNOSTICS
+  moduleId: 203
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/advance/runtime-extensibility
+  serviceName: JAVA_RUNTIME_EXTENSIBILITY
+  moduleId: 204
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/advance/security-cryptography
+  serviceName: JAVA_SECURITY_CRYPTOGRAPHY
+  moduleId: 205
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/abstract-interface
+  serviceName: JAVA_ABSTRACT_INTERFACE
+  moduleId: 175
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/annotation
+  serviceName: JAVA_ANNOTATION
+  moduleId: 179
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/class-object
+  serviceName: JAVA_CLASS_OBJECT
+  moduleId: 181
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/classloader
+  serviceName: JAVA_CLASSLOADER
+  moduleId: 180
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/collection
+  serviceName: JAVA_COLLECTION
+  moduleId: 182
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/concurrency
+  serviceName: JAVA_CORE_CONCURRENCY
+  moduleId: 183
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/date-time
+  serviceName: JAVA_DATE_TIME
+  moduleId: 188
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/exception
+  serviceName: JAVA_EXCEPTION
+  moduleId: 190
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/functional-programming
+  serviceName: JAVA_FUNCTIONAL_PROGRAMMING
+  moduleId: 191
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/generics
+  serviceName: JAVA_GENERICS
+  moduleId: 192
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/io
+  serviceName: JAVA_IO
+  moduleId: 194
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/jdk-tooling
+  serviceName: JAVA_CORE_JDK_TOOLING
+  moduleId: 184
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/language-basics
+  serviceName: JAVA_LANGUAGE_BASICS
+  moduleId: 196
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/localization
+  serviceName: JAVA_LOCALIZATION
+  moduleId: 197
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/logging
+  serviceName: JAVA_CORE_LOGGING
+  moduleId: 185
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/module-system
+  serviceName: JAVA_CORE_MODULE_SYSTEM
+  moduleId: 186
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/numbers
+  serviceName: JAVA_NUMBERS
+  moduleId: 200
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/object-contract
+  serviceName: JAVA_OBJECT_CONTRACT
+  moduleId: 201
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/pattern-matching
+  serviceName: JAVA_CORE_PATTERN_MATCHING
+  moduleId: 187
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/reflection
+  serviceName: JAVA_REFLECTION
+  moduleId: 202
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/stream-api
+  serviceName: JAVA_STREAM_API
+  moduleId: 206
+  languages:
+  - vi
+  - en
+- module: module/platform/development/programming/language/java/core/string
+  serviceName: JAVA_STRING
+  moduleId: 207
+  languages:
+  - vi
+  - en
 - module: module/platform/development/programming/language/java/version/java16
   serviceName: JAVA_VERSION_JAVA16
   moduleId: 212
   languages:
   - vi
+- module: module/platform/development/programming/language/java/version/java17
+  serviceName: JAVA_VERSION_JAVA17
+  moduleId: 213
+  languages:
+  - vi
+  - en
 - module: module/platform/development/programming/language/java/version/java18
   serviceName: JAVA_VERSION_JAVA18
   moduleId: 214

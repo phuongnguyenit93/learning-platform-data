@@ -1,269 +1,936 @@
 # Phân biệt sức khỏe tài nguyên với hành vi dịch vụ đối với người dùng
 
-Internal Developer Platform (IDP) giúp lập trình viên tạo dịch vụ, triển khai và vận hành ứng dụng theo những lộ trình chuẩn. Khi theo dõi một ứng dụng, nhóm thường nhìn vào CPU, memory, trạng thái Pod, số replica hoặc tình trạng của database. Những tín hiệu này cho biết tài nguyên và thành phần hạ tầng đang hoạt động ra sao, nhưng chưa đủ để kết luận người dùng có sử dụng dịch vụ thành công hay không.
+Trong một **Internal Developer Platform (IDP)**, lập trình viên có thể tạo một HTTP service, worker hoặc môi trường preview từ template, triển khai qua golden path, rồi theo dõi bằng dashboard được cấp tự động. Trên dashboard, tất cả pod của `billing-api` đều ở trạng thái `Running`; CPU chỉ 18%, RAM còn dư và Kubernetes không báo restart. Nhưng người dùng vẫn nhận `502 Bad Gateway` ở bước thanh toán. Trường hợp ngược lại cũng xảy ra: CPU của service đạt 90% trong một đợt xử lý lớn, nhưng phần lớn yêu cầu vẫn trả kết quả chính xác, đúng thời hạn và không ảnh hưởng người dùng.
 
-Một Pod có thể ở trạng thái `Ready`, CPU và memory đều bình thường, trong khi API trả lỗi do logic nghiệp vụ, truy vấn chậm hoặc dependency bị giới hạn. Ngược lại, một node có thể báo mức sử dụng CPU cao nhưng ứng dụng vẫn đáp ứng latency và availability mục tiêu nhờ có capacity dự phòng. Vì vậy, observability cần phân biệt **sức khỏe tài nguyên (resource health)** với **hành vi dịch vụ đối với người dùng (user-facing service behavior)**, sau đó liên kết hai góc nhìn để tìm nguyên nhân.
+Hai ví dụ cho thấy một nguyên tắc quan trọng: **sức khỏe tài nguyên không đồng nghĩa với chất lượng dịch vụ mà người dùng thực sự nhận được**. CPU, memory, pod và network là những tín hiệu chẩn đoán hệ thống; thành công, độ trễ, tính đúng đắn và độ tươi của kết quả là những tín hiệu phản ánh trải nghiệm. Chúng có quan hệ, nhưng không thay thế được nhau.
 
-## 1. Hai góc nhìn trả lời hai câu hỏi khác nhau
+Trong module `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, IDP được thiết kế như **sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai theo lộ trình chuẩn. Service catalog ghi danh tính và chủ sở hữu; template cung cấp instrumentation; self-service API cùng policy giữ guardrail; và lớp **quan sát ứng dụng** giúp nhóm phát triển hiểu cả **sức khỏe vận hành bên trong** lẫn **hành vi dịch vụ từ góc nhìn người sử dụng**.
 
-Resource health tập trung vào trạng thái của các thành phần chạy ứng dụng: node, container, Pod, process, database, queue, cache, network và storage. Nó trả lời câu hỏi “các thành phần có đang hoạt động trong giới hạn kỹ thuật không?”.
+Bài học đi từ mô hình khái niệm, cách chọn chỉ số, lỗ hổng của health check, thiết kế SLI/SLO, dashboard, cảnh báo, phương pháp điều tra và kiểm thử. Các tên metrics, lệnh, cấu hình và số liệu trong ví dụ đều mang tính minh họa; khi triển khai thực tế cần đối chiếu telemetry contract, backend, phiên bản công cụ và chính sách của tổ chức.
 
-User-facing service behavior tập trung vào kết quả mà người dùng hoặc hệ thống gọi nhận được: request có thành công không, phản hồi có đủ nhanh không, dữ liệu có đúng không và luồng nghiệp vụ có hoàn tất không. Nó trả lời câu hỏi “dịch vụ có đáp ứng kỳ vọng của người sử dụng không?”.
+## 1. Hai câu hỏi khác nhau nhưng phải được quan sát cùng lúc
 
-| Góc nhìn | Tín hiệu thường dùng | Câu hỏi vận hành |
+**Sức khỏe tài nguyên (resource health)** hỏi: “Các thành phần kỹ thuật có đủ năng lực và đang ở trạng thái vận hành dự kiến không?”
+
+**Hành vi dịch vụ đối với người dùng (user-facing service behavior)** hỏi: “Người dùng có hoàn thành hành trình mà họ cần, đúng kết quả và trong thời gian chấp nhận được không?”
+
+| Góc nhìn | Tín hiệu phổ biến | Điều có thể kết luận | Điều **không** thể tự kết luận |
+|---|---|---|---|
+| **Host/node** | CPU, RAM, disk I/O, disk full, network drops | Hạ tầng đang chịu tải, có lỗi hoặc gần giới hạn | API có trả kết quả đúng không |
+| **Container/pod** | Restart, OOM kill, readiness, throttling, replica availability | Workload có dấu hiệu lỗi runtime hoặc giới hạn tài nguyên | Luồng thanh toán đầu-cuối đã thành công không |
+| **Application runtime** | Thread pool, GC pause, connection pool, event loop lag | Ứng dụng có bị tắc nghẽn nội tại không | Người dùng có bị ảnh hưởng trên mọi route không |
+| **Dependency** | Database query duration, queue lag, downstream error | Thành phần phụ thuộc có thể gây độ trễ/lỗi | Chắc chắn đã gây lỗi người dùng hay chưa |
+| **Service behavior** | Request success rate, error ratio, latency, throughput | Đáp ứng contract dịch vụ ở góc nhìn API/worker | CPU nào là nguyên nhân |
+| **User journey** | Hoàn tất thanh toán, tải trang, nhận thông báo đúng hạn | Người dùng có đạt mục tiêu thực tế không | Tài nguyên cụ thể nào cần tăng |
+| **Telemetry pipeline** | Exporter errors, dropped spans, freshness | Dữ liệu quan sát có đáng tin và đủ mới không | Service bị lỗi hay chỉ hệ thống quan sát bị lỗi |
+
+Đừng lấy **một điểm xanh ở lớp thấp** làm bằng chứng mọi lớp trên đều xanh. Khi resource health báo tốt nhưng người dùng phàn nàn, có thể ứng dụng lỗi nghiệp vụ, dependency lỗi, route bị cấu hình nhầm, DNS/gateway lỗi hoặc mất khả năng nhận biết lỗi vì telemetry không đầy đủ.
+
+### 1.1. Cách định nghĩa “dịch vụ khỏe” cần gắn với hợp đồng
+
+Với `billing-api`, “khỏe” không chỉ là process đang chạy. Một hợp đồng có thể yêu cầu:
+
+- Phần lớn **yêu cầu hợp lệ** nhận kết quả được chấp nhận, không gặp lỗi do hệ thống.
+- Yêu cầu hoàn thành trong **ngưỡng latency** mà người dùng có thể chấp nhận.
+- Thanh toán không bị ghi nhận trùng và trạng thái hóa đơn nhất quán.
+- Các tác vụ bất đồng bộ có kết quả **trong thời hạn** chứ không chỉ nằm trong queue.
+- Hành trình quan trọng hoạt động ở đúng **môi trường/region/phiên bản** được phục vụ.
+
+Với dịch vụ dữ liệu, tính đúng đắn và độ tươi (*freshness*) có thể quan trọng hơn HTTP status. Với batch job chạy mỗi đêm, “không có request lúc 14:00” là bình thường. Vì thế **service behavior phải được xác định theo loại workload và nhu cầu của người sử dụng**, không chỉ theo những metrics đang có sẵn.
+
+## 2. Bốn tình huống khi đặt hai góc nhìn cạnh nhau
+
+Không có tương quan một-một giữa resource health và user experience. Một ma trận hai chiều giúp tránh đọc dashboard theo phản xạ.
+
+| | Hành vi người dùng **đạt** mục tiêu | Hành vi người dùng **không đạt** mục tiêu |
 |---|---|---|
-| Resource health | CPU, memory, disk, network, Pod readiness, restart, connection pool, queue depth | Thành phần nào đang thiếu tài nguyên hoặc gặp lỗi? |
-| Service behavior | Request success rate, latency, error rate, throughput, timeout, kết quả nghiệp vụ | Người dùng có hoàn thành công việc không? |
-| User journey | Tỷ lệ hoàn tất luồng, thời gian hoàn tất, lỗi theo bước, trải nghiệm trình duyệt/ứng dụng | Toàn bộ hành trình có hoạt động như mong đợi không? |
+| **Tài nguyên ổn** | Bình thường; vẫn cần theo dõi xu hướng | **Sự cố “xanh hạ tầng, đỏ trải nghiệm”**: lỗi logic, dependency, edge/gateway, dữ liệu |
+| **Tài nguyên có dấu hiệu xấu** | **Rủi ro tiềm ẩn** hoặc workload dùng tài nguyên hiệu quả; điều tra độ bền | Sự cố có khả năng liên quan capacity, runtime, hạ tầng; cần xác minh quan hệ nhân quả |
 
-Hai góc nhìn bổ sung cho nhau. Chỉ theo dõi tài nguyên dễ bỏ sót lỗi nghiệp vụ; chỉ theo dõi request có thể cho biết dịch vụ đang lỗi nhưng khó xác định nguyên nhân hạ tầng. IDP nên trình bày cả hai và liên kết chúng qua service ID, environment, deployment version và trace context.
+### 2.1. Tài nguyên xanh, người dùng đỏ
 
-## 2. Vì sao trạng thái tài nguyên không đại diện cho trải nghiệm người dùng
+Ví dụ pod `Ready=1`, CPU 20%, nhưng `POST /invoices/pay` trả 503 vì payment gateway ngoài cluster đang timeout. Cụm Kubernetes không thể biết rằng dependency đáp ứng hợp đồng nghiệp vụ hay không nếu health probe không được thiết kế cho điều đó.
 
-Trạng thái của một thành phần thường chỉ mô tả một điều kiện kỹ thuật tại một thời điểm. Ví dụ, Kubernetes đánh dấu Pod `Ready` khi readiness probe thành công. Điều đó cho biết Pod đáp ứng điều kiện sẵn sàng do nhóm định nghĩa; nó không chứng minh mọi request nghiệp vụ đều thành công hoặc mọi dependency đều khỏe.
+**Hành động:** bắt đầu từ SLI bị ảnh hưởng, xác định route/region/phiên bản, rồi dùng traces/logs tìm dependency hoặc lỗi logic. Không tăng CPU limit chỉ vì “có vấn đề”.
 
-Một số tình huống thường gặp:
+### 2.2. Tài nguyên đỏ, người dùng xanh
 
-- Pod `Ready` nhưng endpoint trả HTTP 500 vì lỗi xử lý dữ liệu.
-- CPU và memory bình thường nhưng database query chậm làm latency API tăng.
-- Tất cả replica hoạt động nhưng một vùng người dùng không truy cập được do DNS, CDN hoặc định tuyến mạng.
-- Database báo `available` nhưng connection pool của ứng dụng đã cạn.
-- Queue và worker đều chạy nhưng message bị xử lý trễ, khiến người dùng chờ kết quả quá lâu.
-- Health endpoint trả HTTP 200 nhưng luồng thanh toán hoặc tạo đơn hàng thất bại.
-- CPU node cao nhưng request vẫn đáp ứng SLO nhờ autoscaling và capacity dự phòng.
+CPU đạt 95% trong đợt nén dữ liệu nhưng request latency vẫn ổn, worker backlog không tăng và SLO còn đạt. CPU cao chưa chắc cần page; có thể cảnh báo capacity để chuẩn bị trước khi hiệu năng xuống cấp.
 
-Do đó, không nên suy ra service health trực tiếp từ Pod status, node status hoặc một dashboard tài nguyên. Cần đo kết quả qua điểm tiếp xúc gần người dùng nhất có thể và xác định rõ các hành vi quan trọng của dịch vụ.
+**Hành động:** đo headroom, throttling, backlog, thời gian chịu tải và tác động SLI. Quyết định autoscaling/capacity bằng bằng chứng, không vội xem CPU utilization cao là sự cố người dùng.
 
-## 3. Xác định hành vi quan trọng từ góc nhìn người dùng
+### 2.3. Cả hai đỏ
 
-Trước khi chọn metric, hãy xác định người dùng kỳ vọng điều gì từ dịch vụ. Với API, đó có thể là tạo đơn hàng, truy vấn trạng thái hoặc xác thực. Với worker nền, đó có thể là xử lý message trong một thời hạn. Với giao diện web, đó có thể là tải trang, đăng nhập và hoàn tất một biểu mẫu.
+CPU bị throttling, thread pool cạn, p95 latency tăng và 5xx tăng. Đây là dấu hiệu mạnh hơn, nhưng vẫn cần chứng minh nút thắt bằng thời điểm, traces, queue length và các lần deploy.
 
-Một cách làm hiệu quả là lập bản đồ các hành trình chính:
+**Hành động:** xử lý triệu chứng người dùng, khoanh vùng lỗi, áp dụng runbook có kiểm soát; sau đó đánh giá nguyên nhân gốc và capacity.
 
-| Hành trình | Kết quả người dùng mong đợi | Tín hiệu có thể đo |
-|---|---|---|
-| Đăng nhập | Người dùng được xác thực và vào hệ thống | Login success rate, latency, lỗi theo loại |
-| Tạo đơn hàng | Đơn được ghi nhận và có mã xác nhận | Order completion rate, thời gian hoàn tất, lỗi validation/server |
-| Tra cứu đơn hàng | Trạng thái đơn hiển thị đúng và đủ nhanh | Query success rate, latency, tỷ lệ dữ liệu thiếu |
-| Xử lý message | Công việc nền hoàn thành trong thời hạn | Completion rate, queue age, processing duration, retry count |
-| Tải trang chính | Nội dung chính hiển thị và có thể tương tác | Page load, Core Web Vitals phù hợp, JavaScript error rate |
+### 2.4. Cả hai xanh
 
-Không phải mọi request đều có cùng ý nghĩa. Một endpoint health check có thể được gọi thường xuyên nhưng không đại diện cho hành trình nghiệp vụ. Một request trả mã 2xx cũng có thể chứa kết quả nghiệp vụ thất bại trong response body. Vì vậy, cần định nghĩa “thành công” theo hợp đồng dịch vụ và kết quả mà người dùng thực sự nhận được.
+Là mục tiêu vận hành, nhưng cần phân biệt **có dữ liệu thật** với “không thấy lỗi”. Nếu traffic bằng 0 vì gateway bị cắt kết nối, một biểu đồ error rate không có mẫu có thể trông bình thường hoặc trống, trong khi người dùng hoàn toàn không truy cập được.
 
-## 4. Dùng các tín hiệu vàng để theo dõi dịch vụ
+**Hành động:** kết hợp traffic, synthetic probes, data freshness và telemetry pipeline health. Không suy “không có metrics lỗi” thành “dịch vụ thành công”.
 
-Bốn tín hiệu vàng (Golden Signals) là latency, traffic, errors và saturation. Chúng cung cấp một điểm bắt đầu thực tế để quan sát dịch vụ.
+## 3. Mô hình nhiều lớp: từ tài nguyên đến hành trình người dùng
 
-| Tín hiệu | Ý nghĩa | Ví dụ đo lường |
-|---|---|---|
-| Latency | Thời gian xử lý request hoặc công việc | p50, p95, p99 theo route hoặc operation |
-| Traffic | Khối lượng yêu cầu dịch vụ đang xử lý | Request/second, message/second, concurrent sessions |
-| Errors | Yêu cầu thất bại hoặc kết quả không đạt | HTTP 5xx, timeout, exception, nghiệp vụ thất bại |
-| Saturation | Mức độ gần chạm giới hạn năng lực | CPU throttling, memory pressure, connection pool usage, queue backlog |
+Một dịch vụ trong IDP có thể trải qua load balancer, ingress, app, auth, database, queue và worker. Mỗi lớp có một sự thật khác nhau.
 
-Latency cần được phân tích theo percentile vì trung bình có thể che giấu nhóm request rất chậm. Error rate cần có mẫu số rõ ràng và phân loại lỗi có thể hành động. Traffic giúp đặt các tín hiệu khác vào bối cảnh tải. Saturation giúp dự đoán khi nào hệ thống sẽ không còn đủ năng lực.
+~~~mermaid
+flowchart LR
+    U["Người dùng / client"] --> E["Edge / DNS / ingress"]
+    E --> A["HTTP service"]
+    A --> B["Database / dependency"]
+    A --> Q["Message queue"]
+    Q --> W["Background worker"]
+    E -.-> S["Synthetic / RUM"]
+    A -.-> T["Logs + metrics + traces"]
+    W -.-> T
+    B -.-> T
+    N["Node / pod / CPU / RAM"] -.-> A
+    C["Service catalog: owner, env, SLO"] -.-> T
+~~~
 
-Golden Signals không thay thế các chỉ số đặc thù nghiệp vụ. Dịch vụ đặt hàng có thể cần theo dõi tỷ lệ đơn được xác nhận; hệ thống xử lý thanh toán cần theo dõi giao dịch được chấp nhận và đối soát; worker cần theo dõi tuổi message lâu nhất và tỷ lệ hoàn tất đúng hạn.
+Ở đây:
 
-## 5. Thiết kế SLI và SLO theo kết quả người dùng
+- **Tài nguyên** gồm node, pod, container, volume, network, database instance và worker capacity.
+- **Hành vi thành phần** gồm một handler HTTP, thao tác SQL, publish message hoặc retry.
+- **Hành vi dịch vụ** gồm hợp đồng API/worker từ góc nhìn caller.
+- **Hành trình người dùng** gồm nhiều bước liên tiếp: đăng nhập → chọn sản phẩm → thanh toán → nhận xác nhận.
 
-Service Level Indicator (SLI) là phép đo định lượng một khía cạnh chất lượng dịch vụ. Service Level Objective (SLO) là mục tiêu đặt cho SLI trong một cửa sổ thời gian. SLI/SLO nên mô tả hành vi mà người dùng quan tâm, không chỉ trạng thái tài nguyên.
+Nếu chỉ instrument code bên trong app, ta có thể **bỏ sót lỗi trước khi request tới app**. Ví dụ DNS lỗi, TLS lỗi hoặc ingress không định tuyến; server HTTP metrics chỉ đếm những request thực sự vào server. Đó là lý do cần kết hợp quan sát **inside-out** và **outside-in**.
 
-Ví dụ SLI về availability của API có thể được định nghĩa:
+### 3.1. White-box và black-box
+
+| Loại quan sát | Tín hiệu | Độ mạnh | Giới hạn |
+|---|---|---|---|
+| **White-box** | CPU, memory, HTTP server metrics, logs, traces, runtime metrics | Chi tiết nguyên nhân, dễ gắn với code/deploy | Có thể không thấy request bị chặn trước app |
+| **Black-box** | Synthetic HTTP/TLS/DNS từ bên ngoài, browser journey | Gần trải nghiệm bên ngoài, phát hiện edge outage | Không tự cho biết lớp nào hỏng |
+| **Real User Monitoring (RUM)** | Browser/mobile performance, navigation success | Phản ánh người dùng thật và mạng thật | Sampling, quyền riêng tư, ad blockers, kết nối chập chờn |
+| **Business outcome** | Thanh toán/đơn hàng xử lý đúng hạn, data freshness | Gần giá trị người dùng nhận | Có thể khó đo, đòi định nghĩa nghiệp vụ rõ |
+
+Một dashboard tốt không bắt người dùng chọn **một trong bốn**. Nó dùng black-box/business SLI để phát hiện tác động và white-box telemetry để điều tra.
+
+## 4. Chọn chỉ số phù hợp với hợp đồng người dùng
+
+Điểm khởi đầu là **hành trình mà người dùng mong đợi**, không phải danh sách metrics do agent xuất ra.
+
+| Loại dịch vụ | Điều người dùng mong đợi | SLI hành vi phù hợp | Tín hiệu tài nguyên để chẩn đoán |
+|---|---|---|---|
+| **HTTP API** | Request hợp lệ có phản hồi đúng, nhanh | Success ratio, latency good-event ratio | CPU/throttling, connection pool, ingress saturation |
+| **Giao diện web** | Trang hiển thị và tương tác đúng | Navigation success, web vitals phù hợp, task completion | Browser errors, edge, CDN, backend resources |
+| **Thanh toán** | Giao dịch được ghi nhận đúng một lần | Completion/correctness theo business ID, deadline | Database contention, queue age, retries |
+| **Background worker** | Job hoàn thành đúng hạn | % jobs completed before deadline, result correctness | Worker concurrency, queue depth, OOM |
+| **Event consumer** | Event được xử lý và xuất kết quả đủ mới | End-to-end processing delay, lag SLI | Consumer lag, broker saturation, thread pool |
+| **Batch định kỳ** | Dữ liệu được cập nhật theo lịch | Freshness, completeness, last successful run | Job duration, memory, disk I/O |
+| **Preview environment** | Xem thử PR nhanh và ổn định | Provisioning success/time-to-ready, test route success | Pod readiness, image pulls, quotas |
+| **Service cấp tài nguyên tự phục vụ** | Yêu cầu cấp DB/namespace hoàn tất an toàn | Request workflow success, time-to-resource-ready | Queue backlog, provider rate limit, worker health |
+
+### 4.1. Không được nhầm tín hiệu phụ trợ với SLI chính
+
+CPU utilization là **dấu hiệu vận hành**, không phải một mục tiêu trải nghiệm người dùng. Nó có thể tương quan với latency, nhưng thường không thể dùng `CPU < 70%` thay cho `99% request hoàn tất dưới 300 ms`.
+
+Tương tự:
+
+- `pod Ready` ≠ giao dịch thành công.
+- `HTTP 200` ≠ dữ liệu trả về đúng.
+- `message consumed` ≠ nghiệp vụ đã hoàn tất.
+- `request accepted 202` ≠ tài nguyên đã được provision.
+- `queue depth = 0` ≠ worker đang hoạt động; có thể producer đã hỏng.
+- `no alerts` ≠ không có sự cố; có thể pipeline telemetry bị mất dữ liệu.
+
+## 5. Thiết kế SLI có tử số, mẫu số và ranh giới rõ ràng
+
+Một SLI tỷ lệ phải trả lời cụ thể: **trong tập yêu cầu nào, bao nhiêu phần được coi là thành công?**
+
+Ví dụ với HTTP API:
 
 \[
-\text{Availability} = \frac{\text{Số request hợp lệ thành công}}{\text{Tổng số request hợp lệ}} \times 100\%
+\text{Success SLI} = \frac{\text{Số request hợp lệ đạt điều kiện thành công}}{\text{Tổng số request hợp lệ}}
 \]
 
-Định nghĩa cần nêu rõ request nào được tính vào mẫu số, cách xử lý request bị hủy bởi client, lỗi do người dùng gửi dữ liệu không hợp lệ và lỗi từ dependency. Nếu loại trừ một nhóm request, phải có lý do và được công bố để tránh làm đẹp chỉ số.
+Đối với latency:
 
-Ví dụ SLO:
+\[
+\text{Latency SLI} = \frac{\text{Số request hợp lệ hoàn tất trong ngưỡng}}{\text{Tổng số request hợp lệ}}
+\]
 
-| SLI | Mục tiêu minh họa | Cửa sổ |
-|---|---:|---|
-| Availability của API tạo đơn | 99,9% request hợp lệ thành công | 30 ngày |
-| Latency p95 của truy vấn trạng thái | Dưới 400 ms | 7 ngày |
-| Xử lý message đúng hạn | 99% message hoàn tất trong 2 phút | 30 ngày |
-| Tỷ lệ hoàn tất hành trình thanh toán | 99,5% giao dịch hợp lệ hoàn tất hoặc có kết quả xác định | 30 ngày |
+**“Request hợp lệ”** là một quyết định hợp đồng: có thể loại health-check, load test hoặc những yêu cầu client gửi sai schema; có thể tính 429 là lỗi trải nghiệm khi throttling từ server khiến người dùng không hoàn thành việc. Không có quy tắc rằng mọi 4xx đều tốt hoặc mọi 5xx luôn là bằng chứng duy nhất của lỗi.
 
-Các con số chỉ là ví dụ; mục tiêu thực tế phải dựa trên nhu cầu người dùng, chi phí và khả năng vận hành. Không nên chọn SLO chỉ vì nền tảng hiện tại dễ đạt con số đó. Một SLO tốt giúp nhóm ra quyết định về độ tin cậy và ưu tiên cải tiến.
+### 5.1. SLO và error budget
 
-## 6. Đo trải nghiệm từ gần người dùng nhất có thể
+Giả sử service owner chọn SLO thành công **99,9% trong 28 ngày**, với bộ request đủ điều kiện được định nghĩa rõ. Error budget được phép là **0,1%** các request hợp lệ trong cửa sổ đó theo mô hình request-based.
 
-Metrics ở phía server có thể bỏ sót lỗi nằm trên đường đi từ người dùng đến dịch vụ. DNS, TLS, CDN, gateway, mạng client, browser hoặc ứng dụng di động đều có thể ảnh hưởng đến trải nghiệm.
+Ví dụ minh họa: với 1.000.000 request hợp lệ trong cửa sổ, khoảng 1.000 request không đạt còn nằm trong budget. Con số này giúp bàn về **đánh đổi tốc độ thay đổi với chất lượng**, không có nghĩa cứ dưới 1.000 lỗi thì không cần xử lý incident.
 
-Có thể kết hợp ba phương pháp:
+Đối với worker, có thể chọn mục tiêu “99% yêu cầu được hoàn tất trong 10 phút” thay vì chỉ “worker process còn sống”. Đối với data pipeline, có thể chọn “99% các lần cập nhật có dữ liệu mới trước 06:00” thay vì “CPU thấp”.
 
-- **Server-side telemetry:** đo request tại gateway và ứng dụng, cung cấp latency, status code, throughput và dependency spans.
-- **Synthetic monitoring:** chạy các hành trình kiểm tra có lịch từ một hoặc nhiều vị trí, ví dụ đăng nhập bằng tài khoản thử nghiệm và tạo một bản ghi giả lập.
-- **Real User Monitoring (RUM):** thu thập tín hiệu hiệu năng và lỗi từ phiên sử dụng thật của browser hoặc ứng dụng, theo chính sách quyền riêng tư.
+### 5.2. Request-based và time-based SLI
 
-Synthetic monitoring giúp kiểm tra định kỳ và có thể phát hiện sự cố trước khi có người dùng báo. RUM phản ánh đa dạng thiết bị, mạng và khu vực nhưng cần kiểm soát dữ liệu cá nhân, consent và sampling. Server telemetry giúp điều tra phía backend. Kết hợp các nguồn sẽ cho bức tranh đầy đủ hơn.
-
-Không nên ghi lại nội dung form, token, thông tin xác thực hoặc dữ liệu cá nhân không cần thiết trong RUM hay trace. Dữ liệu quan sát cần được lọc, giới hạn retention và phân quyền phù hợp.
-
-## 7. Phân biệt health check kỹ thuật với kiểm tra hành trình nghiệp vụ
-
-Health check thường có nhiều mục đích:
-
-- **Liveness:** tiến trình còn hoạt động hay cần khởi động lại?
-- **Readiness:** instance có thể nhận traffic không?
-- **Startup:** ứng dụng đã khởi động xong chưa?
-- **Synthetic/business check:** một luồng nghiệp vụ đại diện có thực hiện được không?
-
-Liveness không nên thất bại chỉ vì một dependency tạm thời không truy cập được; nếu không, runtime có thể restart liên tục mà không giải quyết nguyên nhân. Readiness có thể kiểm tra điều kiện cần để nhận traffic, nhưng không nên phụ thuộc quá nhiều vào mọi dịch vụ phụ trợ nếu điều đó khiến tất cả instance bị loại cùng lúc.
-
-Kiểm tra nghiệp vụ nên được chạy ở một lớp riêng với dữ liệu và tài khoản thử nghiệm an toàn. Ví dụ, kiểm tra “tạo đơn thử nghiệm và truy vấn được mã đơn” hữu ích hơn một endpoint luôn trả `200 OK`. Tuy nhiên, synthetic check cũng cần tránh tạo dữ liệu thật hoặc phát sinh thanh toán thật.
-
-## 8. Liên kết hành vi dịch vụ với tài nguyên và dependency
-
-Khi SLI suy giảm, nhóm cần xác định liệu nguyên nhân đến từ ứng dụng, tài nguyên, mạng hay dependency. Muốn làm được điều đó, các tín hiệu phải được liên kết qua các định danh và ngữ cảnh nhất quán.
-
-Các thuộc tính thường hữu ích:
-
-- `service.name` hoặc `serviceId` để nhận diện dịch vụ.
-- `deployment.environment` hoặc environment ID.
-- Phiên bản ứng dụng, commit SHA và artifact digest.
-- Instance, Pod, container, node hoặc resource ID.
-- Route, operation hoặc message type đã chuẩn hóa.
-- Trace ID và span ID để nối request qua các dịch vụ.
-- Dependency name và loại lỗi.
-
-OpenTelemetry cung cấp cách chuẩn hóa traces, metrics và logs. Trace context giúp nối một request từ gateway qua ứng dụng đến database hoặc dịch vụ bên ngoài. Log nên có trace ID hoặc correlation ID để người vận hành tìm được các sự kiện liên quan.
-
-Không nên dùng user ID, email, raw URL chứa tham số tự do hoặc trace ID làm metric label có cardinality cao. Những giá trị đó có thể làm tăng mạnh chi phí lưu trữ và truy vấn. Dùng route template, service name, environment và mã lỗi có giới hạn tập giá trị; giữ định danh chi tiết trong trace hoặc log có kiểm soát.
-
-## 9. Đọc dấu hiệu kết hợp để tìm nguyên nhân
-
-Không có một metric đơn lẻ đủ để xác định nguyên nhân. Cần đọc tín hiệu người dùng cùng tài nguyên và dependency trong cùng khoảng thời gian.
-
-| Quan sát từ người dùng | Resource/dependency signals | Hướng điều tra ban đầu |
+| Cách đo | Phù hợp | Chú ý |
 |---|---|---|
-| Latency p95 tăng, error rate bình thường | CPU throttling tăng | Kiểm tra CPU request/limit, tải và scheduling |
-| Latency tăng, database query span kéo dài | DB connection pool gần đầy hoặc lock tăng | Kiểm tra query, pool, transaction và database saturation |
-| Request timeout tăng ở một vùng | DNS, network error hoặc gateway latency tăng | Kiểm tra route, DNS, TLS, ingress và network path |
-| HTTP 5xx tăng, CPU/memory bình thường | Exception hoặc lỗi dependency tăng | Kiểm tra application logs, traces và thay đổi gần đây |
-| API khỏe nhưng kết quả nghiệp vụ chậm | Queue age hoặc consumer lag tăng | Kiểm tra worker throughput, retry và backlog |
-| Một tenant bị chậm, tenant khác bình thường | Quota hoặc resource usage lệch mạnh | Kiểm tra noisy neighbor và giới hạn tenant |
+| **Request-based** | HTTP service có traffic đủ | Cần denominator, định nghĩa good/bad và phản ánh tải |
+| **Time-based/window-based** | Probe theo chu kỳ hoặc hệ thống ít traffic | Chọn cửa sổ và tần suất kiểm tra phù hợp |
+| **Event/job-based** | Worker, batch, provisioning workflow | Theo dõi đến **kết quả cuối**, không chỉ nhận job |
+| **Business transaction-based** | Thanh toán, đơn hàng, gửi xác nhận | Cần định nghĩa chống đếm trùng và nguồn dữ liệu đáng tin |
 
-Đây là hướng điều tra, không phải quy tắc kết luận tự động. Ví dụ CPU throttling có thể cùng xuất hiện với latency cao nhưng nguyên nhân gốc là một thay đổi thuật toán làm tăng CPU demand. Trace, profiling và so sánh trước/sau deployment giúp xác nhận giả thuyết.
+Một dịch vụ ít request không nên bị đánh giá bằng percentile 5 phút với 2 mẫu mà không có cảnh báo **low sample size**. Khi không có request, denominator bằng 0 và SLI không xác định; không nên biến tự động thành 100%.
 
-## 10. Xây dựng dashboard theo câu hỏi vận hành
+### 5.3. SLO phải có owner
 
-Dashboard nên được tổ chức theo câu hỏi người dùng cần trả lời, thay vì chỉ liệt kê mọi metric mà hệ thống thu thập được.
+Service catalog cần lưu hoặc tham chiếu `serviceId`, môi trường, team chịu trách nhiệm, profile quan sát, SLI definition và SLO hiện hành. Nền tảng hỗ trợ generator/template; **service owner** xác nhận mục tiêu theo nhu cầu người dùng.
 
-Một trang service overview có thể gồm:
+Không lấy SLO của production áp nguyên sang preview hay staging nếu mục tiêu sử dụng khác hẳn.
 
-1. **User-facing outcome:** availability, latency, error rate, throughput và SLO.
-2. **Business journey:** tỷ lệ hoàn tất các luồng quan trọng, lỗi theo bước và thời gian hoàn tất.
-3. **Runtime health:** replica ready, restart, CPU, memory, throttling và saturation.
-4. **Dependencies:** database, cache, broker, external API và network latency.
-5. **Recent changes:** deployment, config change, feature flag và policy change.
-6. **Incidents and alerts:** sự cố đang mở, mức độ, owner và runbook.
+## 6. Resource health: bộ tín hiệu chẩn đoán có giá trị riêng
 
-Mỗi biểu đồ nên có đơn vị, cửa sổ thời gian, nguồn dữ liệu và ngưỡng mục tiêu. Dashboard tổng quan cần giúp người xem nhận biết dịch vụ đang đáp ứng SLO hay không; dashboard điều tra có thể cung cấp drill-down theo route, region, instance hoặc dependency.
+Không nên bỏ resource metrics vì chúng **giải thích và dự báo khả năng suy giảm**. Tuy nhiên, ý nghĩa của từng chỉ số phải rõ.
 
-Không nên đặt hàng chục biểu đồ tài nguyên ở đầu trang trong khi không có tín hiệu trải nghiệm người dùng. Hãy bắt đầu bằng kết quả dịch vụ rồi cho phép đi sâu đến tài nguyên liên quan.
+### 6.1. CPU và throttling
 
-## 11. Định nghĩa health summary mà không che giấu các chiều chất lượng
+- **CPU utilization** đo mức sử dụng, phụ thuộc định nghĩa theo core/limit/request.
+- **CPU throttling** cho biết container có thể bị giới hạn bởi CPU quota, gây tăng latency dù CPU chart nhìn không đặc biệt cao.
+- **Run queue/event-loop lag** có thể mô tả app đang chờ CPU hoặc bị block.
+- **Autoscaling** theo CPU không bảo đảm latency đạt SLO khi nút thắt ở database/queue.
 
-Một trạng thái tổng hợp như `healthy`, `degraded` hoặc `unavailable` có thể hữu ích trên catalog, nhưng cần định nghĩa cách tính. Có thể xây dựng health summary từ nhiều điều kiện:
+CPU 90% có thể bình thường với batch task tối ưu hiệu suất; CPU 25% trên một service latency cao cũng có thể là do chờ I/O hoặc lock.
 
-- `healthy`: các SLI quan trọng đạt mục tiêu, dữ liệu đủ mới và không có incident nghiêm trọng.
-- `degraded`: dịch vụ vẫn phục vụ nhưng một hoặc nhiều SLI quan trọng đang xấu đi hoặc vượt ngưỡng cảnh báo.
-- `unavailable`: hành trình hoặc chức năng cốt lõi không thể sử dụng theo tiêu chí đã định nghĩa.
-- `unknown`: không đủ dữ liệu, nguồn telemetry lỗi hoặc dữ liệu đã quá cũ.
+### 6.2. Memory và GC
 
-Không nên dùng trạng thái tài nguyên làm điều kiện duy nhất. Một Pod restart có thể chưa ảnh hưởng người dùng nếu replica khác vẫn phục vụ; ngược lại, tất cả Pod có thể `Ready` nhưng dịch vụ vẫn degraded vì downstream. Nếu tổng hợp nhiều SLI, cần công bố SLI nào là critical và cách xử lý dữ liệu thiếu.
+- Memory working set, RSS, heap usage giúp nhận diện tăng trưởng hoặc áp lực GC.
+- `OOMKilled` và restart là dấu hiệu rõ ràng của vấn đề runtime, nhưng trước khi restart có thể service đã trả lỗi hoặc bị chậm.
+- Garbage collection pause có thể làm tail latency tăng mà CPU/heap trung bình không phản ánh đầy đủ.
+- Cache tăng memory có thể giúp latency tốt hơn; không kết luận “memory dùng cao là lỗi” nếu không xem giới hạn và xu hướng.
 
-Giao diện nên hiển thị lý do của health summary và liên kết đến metric nguồn. Ví dụ: “Suy giảm — latency p95 của `POST /orders` vượt SLO trong 10 phút” hữu ích hơn một nhãn đỏ không có ngữ cảnh.
+### 6.3. Disk, network, connection pool
 
-## 12. Cảnh báo theo tác động người dùng và SLO
+- Disk latency/saturation hoặc đầy volume ảnh hưởng ghi dữ liệu, không nhất thiết làm process crash ngay.
+- Network drops, retransmits, DNS/TLS lỗi có thể chỉ ảnh hưởng một region/route.
+- Database connection pool cạn làm request chờ, trong khi CPU app thấp.
+- Queue buffer, thread pool và token bucket bị giới hạn có thể gây lỗi 429/timeout.
 
-Cảnh báo chỉ dựa vào CPU hoặc memory thường tạo nhiều thông báo mà chưa chắc có tác động. Cảnh báo chỉ dựa vào lỗi request cũng có thể đến quá muộn nếu saturation đang tăng nhanh. Nên kết hợp cảnh báo triệu chứng (symptom-based) và nguyên nhân (cause-based).
+### 6.4. Các chữ U-S-E và R-E-D
 
-- **Symptom-based alert:** SLO burn rate tăng, availability giảm hoặc latency vượt mục tiêu. Đây là tín hiệu gần với tác động người dùng.
-- **Cause-based alert:** CPU throttling, disk gần đầy, queue backlog, connection pool cạn hoặc replication lag. Đây là tín hiệu giúp phát hiện và điều tra nguyên nhân.
+**USE (Utilization, Saturation, Errors)** thường giúp điều tra tài nguyên. **RED (Rate, Errors, Duration)** thường giúp quan sát hành vi request-driven service.
 
-Với SLO dựa trên error budget, multi-window/multi-burn-rate alert có thể phát hiện tốc độ tiêu thụ ngân sách bất thường mà vẫn giảm cảnh báo giả. Ngưỡng cụ thể cần được thiết kế theo SLO, cửa sổ và mức độ quan trọng của dịch vụ.
+| Mô hình | Nhóm | Đối tượng phù hợp |
+|---|---|---|
+| USE | Utilization | CPU, memory, disk, connection pools |
+| USE | Saturation | Queue length, throttling, wait time |
+| USE | Errors | OOM, disk/network errors, failed IO |
+| RED | Rate | HTTP requests, RPC calls, completed jobs |
+| RED | Errors | Failed requests, terminal job errors |
+| RED | Duration | Request/job completion time |
 
-Alert nên có owner, mức độ, mô tả tác động, dashboard, runbook và hành động tiếp theo. Tránh gửi cảnh báo chỉ vì CPU vượt một ngưỡng ngắn nếu không có hành động phù hợp. Ngược lại, nếu hành trình cốt lõi không dùng được, cần cảnh báo dù tài nguyên vẫn bình thường.
+**Không ép RED vào mọi batch workflow**, và không dùng USE làm thay thế SLI về người dùng. Một dashboard nên kết hợp hai mô hình theo thứ tự ưu tiên của tình huống.
 
-## 13. Xem xét dependency và tác động lan truyền
+## 7. Liveness, readiness và startup probes không phải SLI
 
-Hành vi người dùng phụ thuộc vào toàn bộ đường đi của request. Một API có thể gọi identity provider, database, cache, message broker và dịch vụ bên ngoài. Một dependency chậm có thể kéo latency toàn luồng tăng dù tài nguyên của API vẫn bình thường.
+Trong Kubernetes, ba loại probe có nhiệm vụ khác nhau:
 
-Distributed tracing giúp thấy thời gian của từng span và xác định dependency nào chiếm phần lớn thời gian. Cần phân biệt lỗi do dependency trả về, timeout do client, retry từ ứng dụng và lỗi xảy ra ở chính dịch vụ. Với asynchronous workflow, trace có thể cần context propagation qua message headers hoặc correlation ID.
+| Probe | Mục đích | Đối tượng quyết định | Không bảo đảm |
+|---|---|---|---|
+| **Liveness** | Phát hiện tiến trình cần restart vì không thể tự phục hồi | Kubelet restart container khi probe thất bại theo cấu hình | API người dùng đang khỏe |
+| **Readiness** | Xác định pod có sẵn sàng nhận traffic qua Service endpoint không | Endpoint routing/scheduling tùy controller | Mọi dependency hoặc hành trình đều đúng |
+| **Startup** | Cho ứng dụng đủ thời gian khởi động trước khi áp dụng liveness/readiness | Kubelet theo cơ chế probe | Khởi động xong = chức năng nghiệp vụ đạt |
 
-Không nên đánh dấu toàn bộ dịch vụ unhealthy chỉ vì một dependency phụ trợ không quan trọng gặp lỗi. Cần phân loại dependency theo mức quan trọng và xác định hành vi fallback. Nếu cache không sẵn sàng nhưng database vẫn phục vụ được với latency chấp nhận được, service health có thể degraded nhẹ; nếu identity provider không sẵn sàng và người dùng không thể đăng nhập, hành trình xác thực có thể unavailable.
+### 7.1. Đừng biến liveness thành bài kiểm tra toàn bộ dependency
 
-## 14. Đánh giá sức khỏe theo từng nhóm người dùng và khu vực
+Nếu liveness gọi database và dependency tạm gián đoạn, **hàng loạt pod có thể bị restart đồng thời**, khiến sự cố nặng hơn. Liveness thường nên kiểm tra khả năng tự duy trì của tiến trình; readiness có thể kiểm tra điều kiện tối thiểu để xử lý request theo cách không tạo vòng lặp lỗi.
 
-Số liệu tổng thể có thể che giấu vấn đề cục bộ. Một dịch vụ có thể khỏe ở một region nhưng lỗi ở region khác; một phiên bản browser hoặc nhóm tenant có thể gặp lỗi riêng. Nếu phù hợp và tuân thủ quyền riêng tư, nên phân tích theo các chiều có cardinality được kiểm soát như region, client type, API route, environment và tenant tier.
+Ví dụ:
 
-RUM và synthetic checks có thể chạy từ nhiều vị trí để phát hiện khác biệt về DNS, CDN, TLS hoặc network. Server-side metrics có thể phân nhóm theo region và deployment. Không nên đưa thông tin cá nhân hoặc định danh người dùng trực tiếp vào nhãn metric.
+~~~yaml
+# Kubernetes Deployment container fragment minh họa.
+containers:
+  - name: billing-api
+    image: registry.example.internal/billing-api:2.4.1
+    ports:
+      - name: http
+        containerPort: 8080
+    startupProbe:
+      httpGet:
+        path: /startupz
+        port: http
+      failureThreshold: 30
+      periodSeconds: 2
+    livenessProbe:
+      httpGet:
+        path: /livez
+        port: http
+      periodSeconds: 10
+      failureThreshold: 3
+    readinessProbe:
+      httpGet:
+        path: /readyz
+        port: http
+      periodSeconds: 5
+      failureThreshold: 2
+~~~
 
-Khi một nhóm người dùng bị ảnh hưởng, giao diện IDP nên thể hiện phạm vi và thời điểm. Điều này giúp nhóm vận hành ưu tiên xử lý theo tác động thực tế thay vì chỉ nhìn vào phần trăm lỗi tổng hợp.
+Con số trong ví dụ là giả định; cần đo startup time, probe latency và hành vi dependency khi triển khai. Một `/readyz` trả 200 không bảo đảm `POST /pay` đang xử lý đúng. Ngược lại, không phải mọi dependency bị lỗi đều buộc readiness phải thất bại: quyết định dựa vào **khả năng nhận request hữu ích và tránh tạo thác lỗi**.
 
-## 15. Liên kết thay đổi triển khai với thay đổi hành vi
+### 7.2. Health endpoint và synthetic transaction
 
-Khi SLI suy giảm, lịch sử deployment và cấu hình giúp xác định thay đổi gần đây có liên quan hay không. Mỗi telemetry record hoặc dashboard nên cho phép phân tích theo release, version, commit hoặc artifact digest khi có thể.
+So sánh:
 
-Một quy trình điều tra tham khảo:
+~~~http
+GET /livez
+HTTP/1.1 200 OK
 
-1. Xác định hành trình và SLI đang suy giảm, thời điểm bắt đầu và nhóm người dùng bị ảnh hưởng.
-2. So sánh latency, error rate và throughput trước/sau thay đổi.
-3. Kiểm tra deployment, feature flag, cấu hình runtime và thay đổi dependency trong cùng cửa sổ.
-4. Dùng trace và log để xác định đoạn xử lý hoặc dependency bất thường.
-5. Đối chiếu resource health để tìm saturation, restart hoặc giới hạn tài nguyên.
-6. Chọn hành động như rollback, tắt feature flag, scale hoặc khắc phục dependency theo quyền và runbook.
-7. Xác minh SLI phục hồi và cập nhật incident timeline.
+GET /readyz
+HTTP/1.1 200 OK
+~~~
 
-Tương quan thời gian không tự chứng minh quan hệ nhân quả. Cần bằng chứng từ trace, profile, log, thay đổi cấu hình hoặc thử nghiệm có kiểm soát trước khi kết luận.
+với một **synthetic transaction** từ ngoài app:
 
-## 16. Ví dụ: tài nguyên khỏe nhưng hành trình đặt hàng thất bại
+~~~text
+1. Resolve DNS và kết nối HTTPS đến public/internal endpoint hợp lệ.
+2. Gửi request kiểm tra có xác thực/nguồn được phép.
+3. Xác minh HTTP status, schema và một số hậu điều kiện an toàn.
+4. Ghi latency từng giai đoạn và kết quả từ region của probe.
+5. Đảm bảo dữ liệu kiểm thử không gây giao dịch tài chính hoặc thay đổi thật.
+~~~
 
-`orders-api` chạy ba replica. Dashboard hạ tầng cho thấy CPU ở mức 35%, memory 50%, không có Pod restart và cả ba Pod đều `Ready`. Tuy nhiên, người dùng báo thao tác đặt hàng thường timeout.
+Synthetic test có thể bắt lỗi ingress/edge mà readiness bỏ sót. Nhưng nó cũng chỉ kiểm tra **một hành trình mẫu**, không chứng minh mọi chức năng đều đúng.
 
-Dashboard dịch vụ cho thấy latency p95 của `POST /orders` tăng từ 300 ms lên 2,4 giây, error rate tăng và tỷ lệ hoàn tất đơn giảm. Distributed trace chỉ ra thời gian chờ ở database tăng mạnh. Database vẫn báo trạng thái instance `available`, nhưng connection pool phía ứng dụng gần đầy và một số query giữ lock lâu.
+## 8. Quan sát ngoài vào: synthetic, RUM và business outcome
 
-Nhóm điều tra kiểm tra query plan, transaction duration và số connection. Họ phát hiện một thay đổi gần đây làm truy vấn kiểm tra tồn kho quét nhiều bản ghi hơn. Sau khi tối ưu query và triển khai bản sửa, latency và tỷ lệ hoàn tất phục hồi. Trong suốt sự cố, resource health của API không cho thấy bất thường rõ ràng; tín hiệu user-facing mới chỉ ra tác động và trace giúp xác định dependency gây chậm.
+### 8.1. Synthetic monitoring
 
-Ví dụ cho thấy cần theo dõi đồng thời kết quả người dùng, ứng dụng và tài nguyên. Nếu chỉ dựa vào CPU/memory hoặc trạng thái Pod, nhóm có thể bỏ lỡ nguyên nhân và mất thời gian tăng tài nguyên không cần thiết.
+Synthetic probes được chạy định kỳ từ những điểm kiểm tra đại diện. Chúng hữu ích khi service ít traffic, khi cần kiểm tra DNS/TLS/edge hoặc khi muốn phát hiện lỗi trước khi người dùng phàn nàn.
 
-## 17. Quyền riêng tư, chất lượng và chi phí telemetry
+Thiết kế probe cần chọn:
 
-Observability có thể thu thập lượng dữ liệu lớn và chứa thông tin nhạy cảm. Cần xác định dữ liệu nào thực sự cần cho vận hành, ai được xem và lưu trong bao lâu.
+- **Điểm đo:** từ cluster nội bộ, từ region ngoài hoặc từ vị trí gần người dùng.
+- **Hành trình:** chỉ HTTP GET hay quy trình đăng nhập/gửi form nhiều bước.
+- **Ngưỡng:** thành công, latency, nội dung/điều kiện nghiệp vụ.
+- **Tần suất:** cân đối khả năng phát hiện và chi phí/tác động.
+- **Dữ liệu:** dùng tài khoản/tài nguyên kiểm thử được quản lý; không tạo dữ liệu giả vào production thật.
+- **Bảo mật:** secret của probe nằm trong secret manager; logs/probe results không chứa token.
 
-Các nguyên tắc:
+Synthetic không thay thế RUM: một probe chạy từ datacenter tốt có thể bỏ sót vấn đề chỉ xảy ra với người dùng di động ở một khu vực.
 
-- Không ghi password, access token, cookie, private key hoặc payload nhạy cảm vào logs/traces.
-- Redact hoặc tokenize dữ liệu cá nhân trước khi gửi đến nền tảng quan sát.
-- Dùng sampling cho traces và RUM khi lưu toàn bộ không cần thiết; bảo đảm sampling không làm mất tín hiệu của lỗi quan trọng.
-- Giới hạn cardinality của metric labels và tránh nhãn có giá trị tự do.
-- Đặt retention theo mục đích điều tra, SLO và yêu cầu tuân thủ.
-- Phân quyền dashboard, logs và traces theo service ownership và phân loại dữ liệu.
-- Theo dõi chi phí ingest, lưu trữ, truy vấn và cảnh báo.
+### 8.2. Real User Monitoring (RUM)
 
-Thiếu telemetry làm khó điều tra, nhưng thu thập mọi thứ cũng không phải giải pháp. Nên bắt đầu từ câu hỏi vận hành và SLI, sau đó chọn metric, log, trace hoặc event cần thiết.
+Với web/mobile, RUM có thể đo latency thực tế trên thiết bị, lỗi client, thất bại navigation và các web vitals phù hợp. Nó giúp phân biệt “backend phản hồi nhanh” với “trang vẫn không dùng được vì JavaScript lỗi hoặc tài nguyên tĩnh tải chậm”.
 
-## 18. Mẫu thiết kế observability theo góc nhìn người dùng
+Tuy nhiên, RUM có giới hạn:
 
-Trước khi đưa một dịch vụ lên IDP, nhóm ứng dụng và nhóm nền tảng có thể thống nhất:
+- Sampling và client blocking khiến tập mẫu không đại diện hoàn hảo.
+- Thiết bị/mạng/browser khác nhau tạo phân phối phức tạp.
+- Quyền riêng tư và chấp thuận thu thập dữ liệu phải được thiết kế theo policy.
+- Không ghi URL query, form values, identity hoặc session replay nhạy cảm mặc định.
+- Dashboard nên cho phép breakdown theo những chiều hữu hạn, không biến mỗi user ID thành metric label.
 
-| Thành phần | Câu hỏi cần trả lời |
-|---|---|
-| User journeys | Những hành trình nào quan trọng với người dùng? |
-| Success criteria | Thế nào là một request hoặc giao dịch thành công? |
-| SLI/SLO | Availability, latency, correctness hoặc completion được đo ra sao? |
-| Golden Signals | Traffic, errors, latency và saturation nào phù hợp? |
-| Resource health | Node, Pod, container, database, queue và network được theo dõi ở đâu? |
-| Dependency map | Những dependency nào ảnh hưởng trực tiếp đến hành trình? |
-| Correlation | Service ID, environment, version, release và trace context được liên kết thế nào? |
-| Synthetic/RUM | Có cần kiểm tra từ vị trí người dùng hoặc đo trải nghiệm client không? |
-| Health summary | Quy tắc healthy, degraded, unavailable và unknown là gì? |
-| Alerting | Cảnh báo nào phản ánh tác động người dùng; ai nhận và xử lý? |
-| Dashboard | Người dùng có thể đi từ SLI đến trace, log và resource liên quan không? |
-| Privacy/cost | Dữ liệu nhạy cảm, cardinality, sampling và retention được kiểm soát ra sao? |
+### 8.3. Business outcome
 
-Phân biệt sức khỏe tài nguyên với hành vi dịch vụ giúp nhóm không nhầm trạng thái kỹ thuật với kết quả người dùng nhận được. Khi IDP kết hợp SLI/SLO, tín hiệu hành trình, resource metrics và distributed tracing trong cùng ngữ cảnh dịch vụ, lập trình viên có thể phát hiện tác động sớm, điều tra đúng lớp và đưa ra quyết định vận hành dựa trên trải nghiệm thực tế.
+Một thanh toán trả HTTP 200 nhưng không được ghi nhận vào hệ thống sổ cái có thể là **thất bại nghiệp vụ**. Để đo điều đó, cần event/result source tin cậy và mô hình định danh giao dịch phù hợp, tránh đếm trùng khi retry.
+
+Ví dụ:
+
+~~~text
+Payment requested -> Accepted -> Validated -> Ledger committed -> Receipt sent
+
+SLI A: Tỷ lệ payment accepted có ledger commit hợp lệ trong deadline.
+SLI B: Tỷ lệ receipt được gửi đúng hạn.
+SLI C: Không có payment ID được commit trùng ngoài quy tắc nghiệp vụ.
+~~~
+
+Các SLI này có thể cần thêm event audit hoặc business observability riêng; không chỉ thu từ HTTP server metrics.
+
+## 9. Bẫy “trông xanh” trong hệ thống phân tán
+
+### 9.1. Chỉ đo những request tới application
+
+Nếu load balancer từ chối toàn bộ request, app metrics có thể giảm về 0, `5xx` trong app cũng bằng 0. Dashboard chỉ vẽ `5xx rate` có thể trông “không lỗi” vì không còn traffic.
+
+**Cần:** ingress/gateway metrics, black-box probes và cảnh báo traffic bất thường có điều kiện. Một đợt traffic thật giảm có thể do ngoài giờ làm hoặc thay đổi nhu cầu, nên alert cần baseline và ngữ cảnh, không chỉ ngưỡng tuyệt đối.
+
+### 9.2. Một pod khỏe che pod lỗi
+
+Nếu một số replicas bị lỗi nhưng load balancer vẫn gửi traffic qua các pod còn tốt, user-facing SLI tổng thể có thể đạt trong ngắn hạn. Tuy vậy, khả năng chịu lỗi bị giảm và rủi ro tăng.
+
+**Cần:** resource/capacity alert riêng với mức ưu tiên thấp hơn page về SLO, trừ khi tình trạng đã có tác động rõ. Không bỏ qua pod errors chỉ vì tạm chưa ảnh hưởng người dùng.
+
+### 9.3. Cache che dependency lỗi
+
+Database bị lỗi nhưng phần lớn request dùng cache và vẫn thành công. SLI tổng thể có thể tốt; cache miss hoặc write route có thể bị lỗi nghiêm trọng.
+
+**Cần:** breakdown theo nhóm hành trình/route và dependency; không chỉ dựa vào percentile/average toàn service.
+
+### 9.4. HTTP 202 che workflow thất bại
+
+API tiếp nhận yêu cầu cấp namespace và trả `202 Accepted` trong 50 ms, nhưng job ở queue 40 phút rồi `FAILED`. HTTP latency và status của endpoint tạo request đều tốt; trải nghiệm tự phục vụ vẫn thất bại.
+
+**Cần:** SLI đo **time-to-ready**, terminal success ratio và queue age từ request workflow. Portal cần hiển thị trạng thái trung thực theo request ID.
+
+### 9.5. Error handling “nuốt” lỗi
+
+App bắt exception, trả 200 với payload `{"success":false}`. Metric HTTP success đẹp, nhưng nghiệp vụ lỗi. Nếu hợp đồng bắt buộc dùng HTTP 200 cho một số lỗi nghiệp vụ, cần một **application outcome metric** có taxonomy chuẩn để đo đúng.
+
+### 9.6. Telemetry bị gián đoạn
+
+Collector drop metrics, tracing SDK chưa export hoặc logs agent mất quyền. Một vài chart trống không có nghĩa hệ thống đã hồi phục.
+
+**Cần:** observability của Collector, dữ liệu freshness, ingestion health và trạng thái “không đủ dữ liệu” riêng biệt.
+
+## 10. Hợp đồng metrics để quan sát hai chiều
+
+Template nên cung cấp hai nhóm metrics có tên, unit và scope rõ: **service behavior** và **resource health**. Không nhất thiết tất cả đều phát ra từ application.
+
+| Metric minh họa | Loại | Nguồn | Chú ý |
+|---|---|---|---|
+| `idp_http_requests_total` | Counter | HTTP server/gateway mapping | Phải định nghĩa eligible requests và status |
+| `idp_http_request_duration_seconds_bucket` | Classic histogram bucket | Application instrumentation | Unit giây, route template |
+| `idp_business_operations_total` | Counter | Business event handler | Outcome hữu hạn, chống đếm trùng |
+| `idp_worker_jobs_completed_total` | Counter | Workflow/job engine | Đếm kết quả cuối, không đếm attempt |
+| `idp_worker_queue_oldest_age_seconds` | Gauge | Queue observer | Phân biệt lag và throughput |
+| `idp_container_cpu_usage_ratio` | Gauge/derived | Container metrics backend | Định nghĩa denominator là request/limit/cores |
+| `idp_container_cpu_throttle_ratio` | Derived | cgroup/container metrics | Tránh diễn giải khi không có CPU quota |
+| `idp_container_memory_working_set_bytes` | Gauge | Runtime/agent | Theo container/pod trong phạm vi đúng |
+| `idp_k8s_pod_ready` | Gauge | Kubernetes state observer | Không là SLI nghiệp vụ |
+| `idp_telemetry_export_dropped_total` | Counter | SDK/Collector | Phát hiện mất dữ liệu quan sát |
+| `idp_probe_success` | Gauge | Synthetic probe | Điểm đo/target được quản lý |
+
+Tên metrics mang tiền tố `idp_` là **hợp đồng nội bộ giả định**. Khi triển khai với OpenTelemetry/Prometheus/Kubernetes exporter, tên thật và loại histogram có thể khác. Không sao chép truy vấn dưới đây vào production nếu chưa xác minh data model.
+
+### 10.1. Label và cardinality
+
+Mỗi metric cần label hữu hạn và có ý nghĩa:
+
+~~~text
+catalog_entity_id = svc_billing_01
+environment = production
+route = /invoices/{invoiceId}/pay
+method = POST
+status_class = 5xx
+~~~
+
+Không đưa `userId`, `invoiceId`, `requestId`, `traceId`, full URL hoặc raw error message làm label metrics mặc định. Đây là các giá trị cardinality cao hoặc nhạy cảm, phù hợp hơn với logs/traces được phân quyền.
+
+Resource metrics có thể gắn `pod`, `container` để drill-down nhưng không nên hiển thị mọi pod series ngay trên panel health tổng quan. Service identity phải có nguồn đáng tin từ deployment/catalog; label do ứng dụng tự gửi **không tự là bằng chứng quyền**.
+
+## 11. PromQL minh họa: bắt đầu với hành vi, drill down sang tài nguyên
+
+Giả sử IDP chuẩn hóa metrics theo schema ở trên với labels `catalog_entity_id`, `environment`, `status_class` và classic histogram buckets. Ví dụ dưới đây chỉ dùng để minh họa truy vấn.
+
+### 11.1. Traffic từ phía application
+
+~~~promql
+sum(
+  rate(idp_http_requests_total{
+    catalog_entity_id="svc_billing_01",
+    environment="production"
+  }[5m])
+)
+~~~
+
+Panel này nên đi cùng traffic từ ingress/edge hoặc synthetic success để tránh việc **app không nhận request** nhưng dashboard vẫn cho cảm giác khỏe.
+
+### 11.2. Tỷ lệ lỗi 5xx
+
+~~~promql
+sum(
+  rate(idp_http_requests_total{
+    catalog_entity_id="svc_billing_01",
+    environment="production",
+    status_class="5xx"
+  }[5m])
+)
+/
+sum(
+  rate(idp_http_requests_total{
+    catalog_entity_id="svc_billing_01",
+    environment="production"
+  }[5m])
+)
+~~~
+
+Đây là ratio 5xx/all traffic, **không tự động là SLI chính thức**. Nếu denominator không có dữ liệu hoặc bằng 0, cần biểu diễn `No Data` hoặc `Insufficient Samples` đúng nghĩa, không dùng cách cộng một hằng số vào mẫu số rồi hiển thị 0% lỗi như thể có bằng chứng.
+
+### 11.3. p95 HTTP latency từ histogram
+
+~~~promql
+histogram_quantile(
+  0.95,
+  sum by (le) (
+    rate(idp_http_request_duration_seconds_bucket{
+      catalog_entity_id="svc_billing_01",
+      environment="production"
+    }[5m])
+  )
+)
+~~~
+
+Kết quả là **ước lượng** dựa trên classic histogram bucket. Với native histogram, schema và query khác. Không tính p95 toàn service bằng trung bình p95 các pod; phải tổng hợp phân phối/buckets thích hợp trước rồi mới ước lượng percentile.
+
+Muốn tìm route bị chậm, thêm label `route` vào `sum by (le, route)` và giới hạn route templates được phép. Với lưu lượng quá thấp, p95 có thể biến động mạnh: hiển thị request volume cạnh latency.
+
+### 11.4. CPU trung bình — chỉ dùng để chẩn đoán
+
+Một panel resource giả định:
+
+~~~promql
+avg(
+  idp_container_cpu_usage_ratio{
+    catalog_entity_id="svc_billing_01",
+    environment="production"
+  }
+)
+~~~
+
+**Định nghĩa “ratio” phải được công bố.** CPU usage so với CPU requests, so với limits hay số core có thể tạo giá trị khác nhau; metric 1.0 không có ý nghĩa nếu không biết denominator. Trung bình mọi container cũng có thể che một replica đang throttled; khi triage nên thêm p95/max theo workload và liên kết tới pod.
+
+### 11.5. Đặt service behavior cạnh resource saturation
+
+Một dashboard hợp lý hiển thị đồng thời:
+
+~~~text
+09:00–09:10    Request error ratio tăng
+09:01         p95 latency tăng trên /invoices/pay
+09:02         DB pool wait duration tăng
+09:03         CPU billing-api vẫn thấp
+
+Giả thuyết: nút thắt chờ connection hoặc DB,
+không phải thiếu CPU của billing-api.
+~~~
+
+Đây là **giả thuyết dựa trên tương quan**, cần trace/log và provider metrics xác minh. Không kết luận “database chắc chắn là nguyên nhân” chỉ từ hai đường biểu đồ trùng thời điểm.
+
+## 12. Thiết kế dashboard: “người dùng trước, tài nguyên sau”
+
+Một dashboard service cần thể hiện đúng **service, owner, môi trường, version** và thời gian.
+
+| Vùng | Nội dung | Người xem nhận được |
+|---|---|---|
+| **Header** | Catalog ID, service, env, owner/on-call, release | Không điều tra nhầm service/môi trường |
+| **User-facing health** | SLI/SLO, error budget, synthetic/RUM khi phù hợp | Biết có ảnh hưởng người dùng |
+| **Traffic và outcome** | Eligible requests/s, good/bad, route, job result | Biết phạm vi tác động |
+| **Latency/freshness** | p50/p95/p99, time-to-ready, age of result | Biết người dùng phải chờ bao lâu |
+| **Dependencies** | DB/queue/downstream latency & error | Khoanh vùng nút thắt |
+| **Resource health** | CPU, memory, throttling, pod health, pool saturation | Xác định giới hạn kỹ thuật |
+| **Change markers** | Deployment, config, traffic shift | So sánh trước/sau thay đổi |
+| **Evidence** | Link logs/traces, exemplar, runbook | Chuyển từ triệu chứng sang bằng chứng |
+| **Telemetry quality** | Data freshness, Collector/SDK health | Biết dashboard có đáng tin |
+| **Actions** | Owner, escalation, runbook, quyền thao tác phù hợp | Biết bước tiếp theo |
+
+### 12.1. Hai cấp view
+
+**Service overview** ưu tiên điều người dùng nhận được, không hơn một số panel cốt lõi. **Diagnostic drill-down** chứa node/pod metrics, connection pool, GC, network và trace search.
+
+Điều này tránh tình trạng dashboard mở ra hàng chục biểu đồ CPU và che mất lỗi thanh toán. Nhưng ở một tác vụ capacity planning, người vận hành vẫn có thể mở resource detail để phân tích sâu.
+
+### 12.2. Chọn đúng time window và scope
+
+- Cửa sổ 5 phút có ích cho sự cố đột ngột, nhưng dịch vụ ít traffic cần cửa sổ lớn hơn.
+- Production và staging không được gộp khi đánh giá SLO.
+- Dùng route templates, version, region/availability zone như các chiều phân rã có giới hạn.
+- Khi mở logs/traces, giữ time range và service/env filter; không đưa token vào deep link.
+- Ghi rõ unit của latency và CPU, denominator của error ratio.
+- Không hiển thị màu xanh dựa trên absence of data; có trạng thái “không đủ dữ liệu”.
+
+## 13. Alert theo tác động người dùng, cảnh báo capacity theo mục đích
+
+Một chiến lược alert nên phân loại rõ:
+
+| Loại alert | Ví dụ | Mức hành động |
+|---|---|---|
+| **User impact / SLO** | Error budget burn cao hoặc tỷ lệ giao dịch thất bại | Page hoặc phản ứng theo severity/runbook |
+| **Synthetic journey** | Không hoàn tất được hành trình quan trọng từ nhiều điểm đo | Điều tra edge/app; có thể page |
+| **Resource capacity** | CPU throttle tăng, pool gần cạn, disk sắp đầy | Cảnh báo trước, scale/plan capacity |
+| **Dependency risk** | Queue age tăng nhưng SLI chưa vi phạm | Điều tra sớm, giảm nguy cơ |
+| **Telemetry outage** | Collector drop, metrics missing, probe không chạy | Điều tra hệ thống quan sát |
+| **Non-actionable signal** | CPU > một ngưỡng tùy ý vài giây | Tránh page nếu không có kế hoạch xử lý rõ |
+
+### 13.1. Vì sao chỉ page theo CPU dễ gây alert fatigue?
+
+CPU cao có thể là dấu hiệu **ứng dụng dùng tài nguyên hiệu quả**. Nếu vẫn thỏa SLO, page lúc 2 giờ sáng thường không giúp người dùng. Ngược lại, CPU thấp không bảo đảm ổn định. Alert page nên gắn với **tác động hoặc nguy cơ cấp bách có runbook**, còn cảnh báo CPU phù hợp hơn cho capacity planning hoặc saturation kéo dài.
+
+### 13.2. Multi-window/multi-burn SLO alerts
+
+Theo dõi error budget burn rate trên cửa sổ ngắn và dài giúp phân biệt spike ngắn với suy giảm dai dẳng. Ngưỡng phải dựa trên SLO, traffic và mức độ nghiêm trọng, không lấy một hằng số áp cho mọi service.
+
+Mặc định trong IDP có thể là:
+
+~~~yaml
+# Chính sách alert khái niệm, không phải cấu hình chạy trực tiếp.
+alertPolicy:
+  serviceProfile: http-api
+  production:
+    page:
+      - sloErrorBudgetFastBurn
+      - sustainedUserJourneyFailure
+    ticketOrWarning:
+      - resourceCapacityRisk
+      - dependencyLatencyIncrease
+      - telemetryPipelineDegraded
+  staging:
+    page: []
+    notify:
+      - syntheticTestFailure
+      - exporterUnhealthy
+  ownerResolution: currentCatalogOnCall
+  requireRunbookForPaging: true
+~~~
+
+Các tên rule ở đây chỉ là logic minh họa; trong triển khai thực phải viết recording rules, evaluation windows, missing-data handling và dedup cho backend đã chọn. Dashboard và alert cùng dùng **service identity và environment đã xác minh**.
+
+## 14. Thực hành điều tra: khi resource và SLI mâu thuẫn
+
+Giả sử `billing-api` có dashboard:
+
+~~~text
+Metric                                   09:00     09:10
+HTTP success ratio                         99.99%    94.0%
+HTTP p95 latency                           150 ms    1800 ms
+Container CPU usage                         24%       22%
+Pod Ready replicas                          4/4       4/4
+DB connection pool wait p95                 10 ms     1400 ms
+Payment gateway timeout/s                    0         32
+~~~
+
+Các con số **giả định**; bảng minh họa cách đặt tín hiệu cạnh nhau, không phải một điều tra đã xác minh nguyên nhân.
+
+### 14.1. Bước 1 — Khẳng định triệu chứng từ góc nhìn người dùng
+
+- Xác định SLI `billing-api` production suy giảm, không chỉ một chart CPU.
+- Kiểm tra error ratio và traffic denominator, khoảng thời gian và route bị ảnh hưởng.
+- Xem synthetic probes/gateway metrics để biết lỗi xảy ra ở edge hay bên trong app.
+- Đối chiếu trạng thái SLO, mức ảnh hưởng và độ mới của metrics.
+
+### 14.2. Bước 2 — Phân rã theo route, version, region
+
+Nếu chỉ `/invoices/pay` chậm trong khi `GET /invoices/{id}` vẫn nhanh, vấn đề có thể thuộc một dependency hoặc code path cụ thể. Nếu tất cả routes ở một region lỗi, nghi ngờ infrastructure/network chung.
+
+Không group theo raw invoice ID hoặc user ID trong metrics. Đó là nhiệm vụ của logs/traces có phân quyền.
+
+### 14.3. Bước 3 — Từ metrics sang traces và logs
+
+Tìm một trace của request chậm đã được sampling giữ lại:
+
+~~~text
+HTTP POST /invoices/{invoiceId}/pay   1800 ms
+  auth-service                         35 ms
+  validate-invoice                     15 ms
+  db.acquire-connection              1320 ms
+  db.execute-query                    300 ms
+  response-writing                     15 ms
+~~~
+
+Log tương ứng có `trace_id` và mã lỗi chuẩn hóa:
+
+~~~json
+{
+  "timestamp": "2026-12-01T09:10:04Z",
+  "severity": "WARN",
+  "service.name": "billing-api",
+  "deployment.environment.name": "production",
+  "message": "payment_operation_waited_for_database",
+  "error.code": "DB_POOL_WAIT",
+  "trace_id": "4c7a1d94a71b4b3097157ca6d946aa31",
+  "duration_ms": 1320
+}
+~~~
+
+Không đưa tên khách hàng, nội dung hóa đơn, token hay raw SQL chứa giá trị nhạy cảm vào log. Từ đây có thể đặt giả thuyết về pool saturation, query chậm, lock hoặc giới hạn connection rồi kiểm tra DB metrics.
+
+### 14.4. Bước 4 — Kiểm tra thay đổi và ứng phó
+
+- Có deploy/config change, database maintenance, connection limit change hoặc traffic shift đúng thời điểm?
+- Tăng replica có giúp hay khiến DB connection pool cạn hơn?
+- Nếu policy cho phép, có thể rollback, giảm concurrency, bật circuit breaker hoặc xử lý dependency theo runbook.
+- Sau hành động, xác minh **SLI người dùng phục hồi**, không chỉ CPU giảm.
+
+**Tiêu chí kết thúc incident** không phải “pod xanh lại” mà là trải nghiệm đã ổn định theo contract và rủi ro còn lại được ghi nhận.
+
+## 15. Những tình huống đặc biệt trong IDP self-service
+
+### 15.1. Request workflows bất đồng bộ
+
+Người dùng nhấn “Tạo PostgreSQL” trong portal. API trả `202 Accepted` nhưng task chưa bắt đầu. Có ít nhất hai loại hành vi cần đo:
+
+1. **HTTP/API responsiveness:** API tiếp nhận request nhanh và an toàn.
+2. **Workflow effectiveness:** yêu cầu cuối cùng `SUCCEEDED` trong hạn, đúng resource/quota/policy; nếu lỗi thì có reason/cleanup.
+
+Một dashboard chỉ theo HTTP 2xx/5xx có thể không bao giờ thấy job provisioning thất bại. Template cho self-service workflow nên có status counters, time-to-ready histograms, queue age và terminal result SLI.
+
+### 15.2. Service chạy nhiều region
+
+Pod ở region A vẫn khỏe nhưng region B bị DNS hoặc ingress outage. Dashboard tổng hợp toàn cầu có thể che khuất người dùng region B vì traffic A lớn hơn.
+
+Cần phân nhóm SLI theo **region/location phù hợp**, các client/edge probe đại diện và một view tổng hợp có khả năng drill-down. Không dùng nhãn location chứa định danh cá nhân.
+
+### 15.3. Retry, timeout và tính đúng đắn
+
+HTTP retry có thể làm tỷ lệ request attempts tăng, nhưng một người dùng chỉ gửi một thao tác logic. Nếu SLI cần đo **user intents**, phải tách **logical operation ID** và attempts trong event store/logs; không dùng một counter attempts làm đại diện giao dịch cuối.
+
+Tương tự, worker xử lý cùng job ba lần sau timeout không có nghĩa ba job nghiệp vụ đã thất bại. Nên có cả **attempt-level diagnostics** và **terminal outcome SLI**.
+
+### 15.4. Preview và staging
+
+Ở preview, không có traffic người dùng thật là bình thường. SLI thích hợp có thể là **time-to-ready**, synthetic route success và kết quả smoke test. CPU cao khi chạy test không tự làm preview “đỏ” nếu vẫn phục vụ mục tiêu; tuy nhiên resource quota phải được quản lý để không ảnh hưởng tenant khác.
+
+### 15.5. Data pipelines
+
+Batch process chạy thành công nhưng ghi dữ liệu bị thiếu cột hoặc trễ 12 giờ. Resource metrics và exit code có thể xanh; **data freshness/completeness** vẫn đỏ. Cần test chất lượng dữ liệu và số liệu nghiệp vụ làm nguồn cho SLI.
+
+## 16. Thiết kế golden path để luôn có cả hai nhóm tín hiệu
+
+Một IDP tự phục vụ không nên bắt từng team nhớ instrument cả SLI và resource metrics thủ công.
+
+### 16.1. Hợp đồng telemetry profile
+
+~~~yaml
+# Khung hợp đồng khái niệm, không phải schema của công cụ cụ thể.
+observabilityProfile:
+  id: http-service-user-health-v2
+  scope:
+    serviceIdentity: verified-catalog-entity
+    environments: [dev, staging, production, preview]
+
+  userBehavior:
+    requestCounter:
+      metric: idp_http_requests_total
+      labels: [routeTemplate, method, statusClass]
+    requestDuration:
+      metric: idp_http_request_duration_seconds
+      type: histogram
+      unit: s
+    eligibleRequestDefinition: service-owned-and-reviewed
+    syntheticJourney:
+      profile: http-smoke
+      requiredForProduction: true
+    slo:
+      owner: service-team
+      sourcedFrom: service-catalog
+
+  resourceHealth:
+    cpuUsage: platform-agent
+    cpuThrottling: platform-agent
+    memoryWorkingSet: platform-agent
+    podReadiness: kubernetes-observer
+    dependencyDuration: otel-instrumentation
+
+  correlation:
+    structuredLogs: true
+    distributedTraces: true
+    traceIdInLogs: when-present
+    deploymentMarkers: trusted-ci-cd
+
+  reliability:
+    telemetryPipelineHealth: required
+    distinguishNoDataFromZero: true
+    prohibitUserIdAsMetricLabel: true
+
+  discovery:
+    serviceCatalogDashboard: generated
+    resourceDrilldown: generated
+    logSearchLink: generated
+    traceSearchLink: generated
+    runbookLink: required-for-production
+~~~
+
+Các giá trị như `requiredForProduction: true` và `eligibleRequestDefinition` là lựa chọn thiết kế của platform; chúng chỉ có hiệu lực khi generator/validator triển khai đúng. Cần version hóa profile, kiểm thử metric names, đơn vị và labels thực tế.
+
+### 16.2. Quy trình từ template tới dashboard
+
+~~~mermaid
+flowchart TD
+    A["Developer tạo service từ golden path"] --> B["Catalog xác lập service ID, owner, environment"]
+    B --> C["Template cài instrumentation + telemetry profile"]
+    C --> D["Deploy + runtime metadata / collector"]
+    D --> E["App metrics: outcome, traffic, latency"]
+    D --> F["Platform metrics: node, pod, saturation"]
+    E --> G["Dashboard: user-facing health"]
+    F --> H["Drilldown: resource diagnosis"]
+    G --> I["Logs / traces / SLO / runbook"]
+    H --> I
+    I --> J["Post-deploy checks + ownership"]
+~~~
+
+**Service catalog** nên là điểm vào cho đúng dashboard/owner/environment. Đường dẫn log và trace phải được phân quyền tại backend; biết catalog ID hoặc trace ID không cho phép đọc dữ liệu của team khác.
+
+### 16.3. Quyền và trách nhiệm
+
+| Công việc | Platform Team | Service team |
+|---|---|---|
+| Cung cấp RED/USE, SDK, Collector, dashboard profile | Chủ trì chuẩn hóa, hỗ trợ phiên bản | Dùng template và phản hồi |
+| Định nghĩa SLI user journey | Cung cấp framework, review | Quyết định hành vi quan trọng, numerator/denominator |
+| Thiết lập SLO/error budget | Cung cấp công cụ và policy | Xác nhận mục tiêu, owner/runbook |
+| Resource/telemetry pipeline health | Cung cấp chỉ số và cảnh báo nền tảng | Dùng để điều tra và capacity |
+| Business correctness/freshness metrics | Cung cấp ví dụ chống đếm trùng | Sở hữu nguồn dữ liệu và ý nghĩa |
+| RBAC/retention/PII protection | Chính sách nền tảng | Không đưa bí mật vào signals |
+| Incident response | Escalation theo loại lỗi, hỗ trợ platform | Sở hữu triệu chứng dịch vụ theo on-call |
+
+Khi app SLI đỏ do gateway/cluster chung, service owner có thể là người phát hiện trước; Platform Team chịu trách nhiệm xử lý các lỗi thuộc nền tảng theo quy trình chung. Cần một **đường chuyển giao có bằng chứng** thay vì “CPU của tôi xanh nên không phải đội tôi”.
+
+## 17. Không có dữ liệu: vấn đề quan sát cần được xử lý riêng
+
+Một dashboard cần biểu diễn ít nhất các trạng thái:
+
+| Kết quả quan sát | Ý nghĩa có thể | Hiển thị đúng |
+|---|---|---|
+| Có traffic, SLI đạt | Có bằng chứng hành vi đạt | “Đạt” với thời gian cập nhật và sample |
+| Có traffic, SLI không đạt | Có bằng chứng suy giảm | “Vi phạm/ảnh hưởng” kèm route/region |
+| Không có traffic theo mô hình bình thường | Có thể bình thường với batch/staging | “Không đủ traffic để đánh giá” |
+| Synthetic probe thất bại, app metrics không có | Có thể outage trước app | “External check failed”, điều tra edge |
+| Collector/exporter lỗi | Pipeline mất tín hiệu | “Telemetry degraded/unavailable” |
+| Query lỗi hoặc backend timeout | Chưa biết sức khỏe dịch vụ | “Dữ liệu chưa sẵn sàng”, có đường retry |
+| Một subset labels biến mất sau deploy | Có thể schema/identity drift | Cảnh báo data quality và mapping |
+
+Một biểu đồ `success rate = 100%` do phép tính lấy 0/0 hoặc denominator được ép thành 1 là rất dễ gây hiểu lầm. Cần test cho **missing-data semantics** trong query và dashboard.
+
+### 17.1. Telemetry của hệ thống observability
+
+Collector/SDK/backend cần phát metrics cho:
+
+- Records received/exported, dropped hoặc rejected.
+- Exporter retries/errors, queue fullness và memory/CPU.
+- Ingest/query latency, data freshness.
+- Service/profile nào mất resource attributes sau deployment.
+- Sampling policy và số trace không được giữ theo định nghĩa.
+- Tình trạng synthetic probes và quyền đọc của dashboards.
+
+**Audit nghiệp vụ bắt buộc** về phê duyệt/cấp tài nguyên cần độ bền riêng; best-effort logs/traces không thay thế được bằng chứng đó.
+
+## 18. Kiểm thử: mô phỏng lỗi mà dashboard phải diễn giải đúng
+
+Thay vì chỉ kiểm tra chart JSON, IDP cần thử những kịch bản mâu thuẫn giữa resource và user behavior.
+
+| Tình huống | Resource health | User-facing SLI | Kết luận/ứng xử đúng |
+|---|---|---|---|
+| Happy path có traffic | Ổn | Đạt | Hiển thị bình thường |
+| CPU tăng do xử lý hàng loạt | Cảnh báo capacity | Đạt | Không page chỉ vì CPU |
+| DB timeout, app CPU thấp | CPU ổn, pool wait tăng | Không đạt | Triage dependency, không scale mù |
+| Ingress trả 502 trước khi vào app | Pod Ready | Synthetic/edge thất bại | Phát hiện outage ngoài ứng dụng |
+| Pod OOM và restart liên tục | Có lỗi | Có thể không đạt | Kiểm tra tác động, điều chỉnh memory/recovery |
+| Một region mất kết nối | Region còn lại khỏe | User SLI một vùng đỏ | Phân rã theo region |
+| Endpoint trả 200 nhưng `success=false` | Tài nguyên bình thường | Business outcome không đạt | Chỉ số correctness phát hiện lỗi |
+| API tạo job trả 202, job thất bại | API khỏe | Time-to-ready/terminal SLI đỏ | Theo dõi workflow đến kết quả |
+| Queue depth 0 do producer lỗi | Worker nhàn rỗi | End-to-end completion đỏ | Không kết luận queue khỏe |
+| Worker retry nhiều lần nhưng hoàn tất trong hạn | CPU có thể cao | Terminal SLI đạt | Tách attempt metrics và outcome |
+| Scheduled batch không chạy đúng lịch | Process có thể không tồn tại vào lúc xem | Freshness SLI đỏ | Phát hiện missed schedule |
+| App không có traffic trong staging | CPU thấp | Chưa đủ dữ liệu | Dùng synthetic probe, không tự 100% |
+| Traces bị sampling loại | Không liên quan | Có thể vẫn đạt/không đạt | Không xem thiếu trace là thiếu request |
+| Collector mất kết nối | App tiếp tục chạy | Không đủ quan sát | Cảnh báo telemetry outage |
+| Metric name đổi sau upgrade | Resource có thể vẫn khỏe | Dashboard query trống | Contract test phát hiện mapping drift |
+| Team khác mở dashboard | Không liên quan | Không liên quan | Backend từ chối/giới hạn dữ liệu |
+| Service đổi owner | Không ảnh hưởng app | Không ảnh hưởng trực tiếp | Alert routing theo owner hiện hành |
+| Preview hết TTL | Pod bị xóa đúng ý định | Preview lifecycle đạt nếu cleanup đúng | Không báo production outage |
+
+### 18.1. Một bộ kiểm thử tích hợp tối thiểu
+
+Với golden path HTTP API + worker:
+
+1. Deploy service staging, bảo đảm catalog ID, env và instrumentation chính xác.
+2. Phát synthetic request 2xx có hậu điều kiện hợp lệ.
+3. Tạo 5xx giả lập từ app và xác minh error metric/log/trace.
+4. Gây 502 từ ingress **trước app**, xác minh black-box/edge check phát hiện.
+5. Tạo DB connection wait, xác minh latency SLI giảm dù CPU thấp.
+6. Tạo CPU-bound load không ảnh hưởng SLI, xác minh alert classification không page người dùng giả.
+7. Gây timeout worker sau `202`, xác minh time-to-ready và terminal outcome phản ánh thất bại.
+8. Kiểm tra trace correlation và log redaction bằng credential giả.
+9. Tạm dừng exporter/Collector trong test, xác minh pipeline health cảnh báo và dashboard không biến `No Data` thành “đạt”.
+10. Đổi label/schema của một metric trong môi trường test, xác minh contract test phát hiện.
+11. Dùng hai actor/tenant khác nhau để kiểm thử RBAC.
+12. Kiểm tra runtime profile theo preview hoặc scheduled job không đánh giá sai việc “không có traffic”.
+
+**Tiêu chí đạt:** quan sát được **đúng triệu chứng, đúng thời gian và đúng phạm vi người dùng**, đồng thời có đường tới tài nguyên liên quan để điều tra. Chỉ thấy CPU chart thay đổi không đủ để chứng minh giải pháp hoạt động.
+
+## 19. Chẩn đoán theo giả thuyết, không tìm một metric “thần kỳ”
+
+Khi service SLI không đạt, một quy trình điều tra gọn có thể như sau:
+
+~~~text
+1. Tín hiệu user-facing có đáng tin không?
+   - Traffic/denominator đủ?
+   - Synthetic/RUM hoặc business outcome có xác nhận?
+   - Telemetry pipeline có khỏe?
+
+2. Phạm vi ảnh hưởng?
+   - Route, region, version, tenant, user journey
+   - Bắt đầu từ mốc deploy/config nào?
+
+3. Yêu cầu đã đi qua đâu?
+   - Edge -> app -> DB/queue/downstream -> worker
+   - Trace/log nào có liên quan?
+
+4. Resource nào có saturation/error cùng khoảng thời gian?
+   - CPU throttling, OOM, connection pool, queue age
+   - Đó là nguyên nhân, hệ quả hay chỉ tương quan?
+
+5. Cần hành động gì?
+   - Giảm tác động bằng rollback/limit/feature flag/runbook phù hợp
+   - Điều phối đúng owner, xác minh SLI sau xử lý
+   - Ghi lại giả thuyết, bằng chứng và việc cải thiện lâu dài
+~~~
+
+Quy trình này giảm hai cực đoan:
+
+- **“Tài nguyên xanh nên ứng dụng không có lỗi.”** Sai vì thiếu outside-in và business outcomes.
+- **“SLI đỏ nên phải tăng tài nguyên.”** Sai vì lỗi có thể do code, dữ liệu, policy, dependency, edge hoặc thay đổi giao thức.
+
+Khi quyết định scale/rollback, cần phân quyền và guardrail của IDP. Dashboard hỗ trợ chẩn đoán; **không phải giấy phép bỏ qua quy trình phê duyệt hoặc làm thao tác phá hủy**.
+
+## 20. Những lỗi thiết kế thường gặp
+
+| Sai lầm | Hậu quả | Cách cải thiện |
+|---|---|---|
+| Dùng CPU/RAM làm trạng thái sức khỏe chung | Bỏ sót lỗi giao dịch và latency | User-facing SLI đứng đầu dashboard |
+| Coi `pod Ready` là “người dùng khỏe” | Không thấy edge/logic/dependency errors | SLI, synthetic và hậu điều kiện |
+| Chỉ đo server 5xx trong app | Không thấy request bị chặn trước app | Edge metrics và black-box |
+| Chỉ dùng HTTP 200 làm “thành công” | Business logic có thể thất bại | Outcome metric có định nghĩa |
+| Đếm job `202 Accepted` là hoàn tất | Tô xanh workflow bị kẹt | Terminal result/time-to-ready SLI |
+| Page khi CPU > 80% trong 1 phút | Alert fatigue | Page theo tác động/burn; capacity warning riêng |
+| CPU bình quân thấp là đủ | Một pod hoặc pool có thể quá tải | Per-component saturation/drill-down |
+| Lấy trung bình p95 các pod | SLI latency sai | Tổng hợp histogram đúng ngữ nghĩa |
+| Đưa request ID vào metric labels | Cardinality/chi phí và rò dữ liệu | Logs/traces cho ID, metrics cho labels hữu hạn |
+| Không định nghĩa denominator | Error ratio vô nghĩa | Eligible request policy và test |
+| Coi 0 traffic là 100% availability | Che edge outage/no-data | Traffic, probes, missing-data state |
+| Liveness check mọi dependency | Restart storm khi dependency lỗi | Probe theo mục đích, external SLI riêng |
+| RUM/probe chỉ chạy từ một điểm đo | Bỏ sót vùng người dùng | Vị trí/scope đại diện, breakdown |
+| Không kiểm tra pipeline telemetry | Dashboard trống được hiểu thành phục hồi | Collector/ingest health |
+| Lẫn staging với production | Sai SLO và incident impact | Catalog ID + environment scope |
+| Không có owner/runbook | Alert không ai nhận hoặc khó xử lý | Owner resolver và escalation |
+| Resource green được dùng làm căn cứ phê duyệt production | Bỏ qua guardrail về khả năng phục vụ | Admission policy, smoke test và readiness criteria |
+| Không có business correctness | “200 OK” che lỗi dữ liệu | Event/job-based correctness SLI |
+
+## 21. Checklist áp dụng cho golden path mới
+
+Trước khi công bố một action tạo dịch vụ mới trên service catalog, hãy xác nhận:
+
+1. **Hành vi người dùng:** hành trình quan trọng là gì, kết quả nào là “good”?
+2. **SLI:** numerator, denominator, time window và các trường hợp loại trừ đã được định nghĩa chưa?
+3. **SLO:** owner có xác nhận mục tiêu theo mức quan trọng/môi trường không?
+4. **Resource health:** CPU, throttling, memory, pool, pod và dependency metrics có đủ để chẩn đoán không?
+5. **Outside-in:** có synthetic/edge/RUM hoặc business measurement phù hợp để thấy lỗi trước app không?
+6. **Health probes:** liveness/readiness/startup có đúng mục đích, không gây restart storm không?
+7. **Dashboard:** panel user-facing đứng trước diagnostic; có link tới logs/traces/runbook không?
+8. **No Data:** dịch vụ ít traffic và telemetry outage được biểu diễn khác lỗi service không?
+9. **Workload profile:** HTTP, worker, batch, preview có SLI và dashboards phù hợp không?
+10. **Identity:** service/owner/environment có gắn theo nguồn đáng tin và không lẫn tenant không?
+11. **Metrics:** label allowlist, histogram unit, query semantics và contract version được kiểm tra chưa?
+12. **Alerts:** user impact, capacity risk và telemetry failure được phân loại đúng chưa?
+13. **Bảo mật:** logs/traces/RUM có loại secret và dữ liệu cá nhân không cần thiết, quyền xem được bảo vệ không?
+14. **Post-deploy validation:** có synthetic fault E2E chứng minh dashboard phân biệt resource và user behavior không?
+15. **Vòng đời:** upgrade template/metric contract có thể rollback, có người chịu trách nhiệm không?
+
+### Bài tập thực hành: một lần deploy gây “xanh CPU, đỏ khách hàng”
+
+Đội nền tảng tạo golden path cho `billing-api` gồm HTTP API và `invoice-worker`. Một bản deploy mới khiến một số thanh toán không hoàn tất. Kubernetes cho thấy `4/4 Ready`; CPU trung bình 23% và memory ổn. Tại cùng thời điểm, một nhóm người dùng nhận timeout và worker queue bắt đầu tích tụ.
+
+Hãy xử lý năm tình huống:
+
+**A — Lỗi ở ingress:** app request counter giảm còn 0, nhưng synthetic HTTP từ ngoài cluster nhận 502. Giải thích vì sao **server 5xx rate có thể không phản ánh outage** và cần dữ liệu nào để xác nhận.
+
+**B — Pool kết nối database cạn:** CPU thấp, DB connection wait tăng, p95 latency chạm 2 giây. Đề xuất sequence điều tra từ SLI → trace → pool metrics, và giải thích vì sao scale pod mù quáng có thể làm vấn đề tệ hơn.
+
+**C — HTTP 202 nhưng worker thất bại:** tạo request vẫn nhanh, song job không hoàn tất. Viết SLI đo terminal success/time-to-ready thay vì chỉ HTTP success.
+
+**D — Worker đang backlog nhưng người dùng chưa nhận thấy:** phân biệt **rủi ro saturation** với **sự cố user-facing**, đề xuất alert severity, action và ngưỡng gắn với deadline nghiệp vụ.
+
+**E — Collector mất kết nối:** dashboard không có latency data. Nêu cách chứng minh đây là **sự cố telemetry** thay vì tự khẳng định dịch vụ đã khỏe.
+
+Đầu ra bài tập nên có: một bảng **resource metric → giả thuyết → user-facing SLI → bằng chứng xác minh → hành động**, định nghĩa hai SLI với mẫu số rõ ràng, sơ đồ luồng truy vấn logs/traces, một dashboard 6–8 panel ưu tiên hành vi người dùng và ít nhất tám kiểm thử fault-injection. Đánh giá thành công khi người mới vào team có thể **nhận diện đúng triệu chứng và chuyển tới nhóm có trách nhiệm** mà không chỉ dựa vào màu xanh của CPU hoặc pod.
+
+**Sức khỏe tài nguyên cho biết hệ thống có dấu hiệu đủ năng lực để vận hành; hành vi dịch vụ cho biết người dùng có thực sự nhận được giá trị mong đợi.** Một IDP tốt cung cấp **cả hai góc nhìn trong cùng golden path**, dùng SLI/SLO để đánh giá tác động, resource telemetry để chẩn đoán, và black-box/business measurements để bù điểm mù. Nhờ đó, nhóm phát triển không còn đánh đồng “hạ tầng đang chạy” với “dịch vụ đang phục vụ tốt”, còn Platform Team có thể vận hành, cảnh báo và cải thiện trải nghiệm theo bằng chứng.

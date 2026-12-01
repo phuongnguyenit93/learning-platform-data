@@ -1,1009 +1,1611 @@
 # Duy trì đường xuất dữ liệu và kế hoạch rời nền tảng khi cần
 
-Internal Developer Platform (IDP) kết nối developer với các công cụ, dịch vụ và hạ tầng để tạo, triển khai và vận hành phần mềm. Theo thời gian, nền tảng có thể lưu giữ nhiều dữ liệu quan trọng: service catalog, metadata ownership, cấu hình môi trường, pipeline definitions, policy, artifact references, deployment history, logs, metrics, traces, secrets references, audit events và trạng thái của các workflow. Một phần dữ liệu nằm trong hệ thống do tổ chức sở hữu; phần khác nằm trong managed service hoặc định dạng riêng của nhà cung cấp.
+> **Chương:** Triển khai áp dụng  
+> **Ngữ cảnh module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM — thiết kế Internal Developer Platform như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. IDP kết hợp service catalog, templates, self-service APIs, guardrails, vận hành nền tảng và đo trải nghiệm nhà phát triển.  
+> **Trọng tâm:** Thiết kế đường xuất dữ liệu có thể kiểm chứng và kế hoạch rời nền tảng có kiểm soát; bảo đảm tổ chức giữ quyền truy cập dữ liệu, metadata, cấu hình, artifacts, lịch sử vận hành và khả năng chuyển workload sang môi trường thay thế khi có nhu cầu.  
+> **Quy ước:** Tên hệ thống, format, thời hạn, RPO/RTO và số liệu trong bài là ví dụ minh họa. Phải thay bằng service contract, data classification, legal requirements và năng lực thực tế của tổ chức.
+
+## Mục tiêu học tập
+
+Sau bài này, bạn có thể:
+
+1. Phân biệt data export, backup/restore, portability, migration và platform exit.
+2. Xác định vì sao IDP cần duy trì đường xuất dữ liệu ngay cả khi chưa có kế hoạch rời nền tảng.
+3. Lập inventory cho dữ liệu, metadata, cấu hình, artifacts, state, logs, metrics và audit records.
+4. Phân loại dữ liệu theo ownership, sensitivity, retention, residency và criticality.
+5. Thiết kế export contract có schema, version, pagination, snapshot, checksum và access control.
+6. Chọn định dạng mở và API có thể dùng độc lập với platform implementation.
+7. Xây export path định kỳ, incremental export và kiểm tra tính đầy đủ.
+8. Xử lý secrets, encryption keys, credentials và infrastructure state an toàn.
+9. Nhận diện proprietary dependencies và lock-in trong templates, APIs, workflows và provider services.
+10. Xây mapping từ platform resources sang target environment.
+11. Lập exit plan gồm trigger, scope, owner, timeline, cost và acceptance criteria.
+12. Thiết kế migration runbook, data validation, reconciliation và cutover.
+13. Xây rollback/fallback khi migration thất bại hoặc target chưa sẵn sàng.
+14. Quản lý retention, deletion, audit, legal hold và provider contract khi kết thúc dịch vụ.
+15. Diễn tập export/restore/exit và đo khả năng thực thi.
+16. Áp dụng mô hình vào case study chuyển một nhóm workload khỏi IDP.
+17. Xây checklist để chứng minh tổ chức có thể lấy lại dữ liệu và tiếp tục vận hành.
+
+## 1. Vì sao cần duy trì đường xuất dữ liệu?
+
+Internal Developer Platform có thể trở thành điểm điều phối quan trọng của vòng đời phần mềm: catalog lưu ownership và dependency; provisioning workflow tạo resources; template tạo source code; deployment system giữ release metadata; policy engine ghi quyết định; observability system lưu telemetry; support system lưu incident và lịch sử xử lý.
+
+Nếu toàn bộ thông tin chỉ truy cập được qua một portal hoặc database độc quyền, tổ chức có thể mất khả năng vận hành khi:
+- Thay đổi nhà cung cấp hoặc công nghệ nền tảng.
+- Hợp nhất hai platform hoặc tách một domain.
+- Chấm dứt hợp đồng với provider.
+- Provider tăng giá hoặc ngừng hỗ trợ.
+- Kiến trúc hiện tại không đáp ứng data residency hoặc regulatory requirements.
+- Platform control plane gặp sự cố dài hạn.
+- Cần khôi phục từ bản backup độc lập.
+- Cần chuyển workload sang môi trường khác sau acquisition, divestiture hoặc organizational change.
+
+### 1.1. Export là năng lực vận hành, không phải công việc cuối hợp đồng
+
+Nếu chỉ bắt đầu thiết kế export khi chuẩn bị rời provider, tổ chức có thể phát hiện:
+- API không cho lấy đủ records.
+- Metadata chỉ tồn tại trong UI.
+- Resource IDs không có mapping.
+- Logs đã hết retention.
+- Secrets không thể export hoặc không thể tái tạo.
+- Workflow phụ thuộc proprietary runtime.
+- Data schema không có documentation.
+- Export volume vượt rate limit.
+- Không có ai hiểu thứ tự dependency để dựng lại service.
+
+Đường xuất phải được thiết kế, duy trì và test trong suốt vòng đời platform.
+
+### 1.2. Exit readiness tạo ra quyền lựa chọn
+
+Một exit plan có thể không bao giờ được kích hoạt. Tuy nhiên, việc duy trì khả năng exit giúp:
+- Đàm phán hợp đồng tốt hơn.
+- Giảm phụ thuộc vào một provider.
+- Kiểm soát data lifecycle.
+- Khôi phục nhanh hơn sau sự cố.
+- Hỗ trợ audit và legal discovery.
+- Chuyển workload theo từng domain.
+- Giữ quyền quyết định kiến trúc trong tương lai.
+
+### 1.3. Không phải mọi thứ đều có thể chuyển nguyên trạng
+
+Một số assets có thể export trực tiếp như source code, metadata, database snapshots hoặc OCI images. Những thứ khác cần tái tạo hoặc chuyển đổi:
+- Provider-managed identities.
+- Cloud-specific IAM roles.
+- Managed service configurations.
+- Proprietary workflow definitions.
+- Policy engine syntax.
+- Runtime-specific resource objects.
+- Encryption keys và HSM-backed material.
+
+Exit plan phải phân biệt portable, convertible, reconstructable và non-transferable assets.
+
+## 2. Phân biệt export, backup, portability, migration và exit
+
+| Khái niệm | Mục đích | Câu hỏi chính |
+| --- | --- | --- |
+| Export | Lấy dữ liệu/tài sản ra khỏi hệ thống theo format/API | Có thể lấy được những gì? |
+| Backup | Tạo bản sao để phục hồi sau mất mát/sự cố | Có thể restore về trạng thái nào? |
+| Restore | Đưa bản backup trở lại môi trường có thể sử dụng | Dữ liệu và service có hoạt động không? |
+| Portability | Khả năng sử dụng/chuyển dữ liệu và workload giữa môi trường | Có phụ thuộc format/runtime độc quyền không? |
+| Migration | Chuyển data, config, workload và operations sang target | Làm thế nào chuyển mà giữ integrity? |
+| Platform exit | Chấm dứt hoặc giảm phụ thuộc platform/provider có kiểm soát | Ai quyết định, thực hiện, nghiệm thu và đóng dịch vụ? |
+
+### 2.1. Export không thay thế backup
+
+Export có thể tạo JSON/CSV để phân tích hoặc migration, nhưng không nhất thiết bảo toàn transaction consistency, point-in-time recovery hay database engine state.
+
+Backup cần đáp ứng recovery objectives. Export cần đáp ứng portability, access và usability. Một hệ thống có thể cần cả hai đường độc lập.
+
+### 2.2. Backup không chứng minh portability
+
+Backup của managed database có thể chỉ restore được vào cùng provider hoặc cùng engine version. Để chứng minh portability, cần test restore/import vào target độc lập hoặc format trung gian được hỗ trợ.
+
+### 2.3. Migration không đồng nghĩa exit hoàn tất
 
-Khi dữ liệu chỉ có thể truy cập qua giao diện hoặc API độc quyền, tổ chức có thể gặp khó khăn khi thay provider, hợp nhất nền tảng, chuyển vùng triển khai, đáp ứng yêu cầu lưu trữ hoặc khôi phục sau sự cố. Vì vậy, khả năng xuất dữ liệu và kế hoạch rời nền tảng cần được thiết kế ngay trong vòng đời sản phẩm.
+Data có thể đã copy nhưng:
+- DNS vẫn trỏ về platform cũ.
+- CI/CD vẫn deploy qua platform cũ.
+- Secrets vẫn lấy từ provider cũ.
+- Incident contacts vẫn thuộc team cũ.
+- Audit records chưa được chuyển.
+- Contract chưa chấm dứt.
+- Data chưa được xóa theo policy.
 
-**Đường xuất dữ liệu (data export path)** là tập hợp contract, công cụ, lịch chạy, quyền truy cập và quy trình giúp lấy dữ liệu ra khỏi nền tảng ở định dạng có thể kiểm tra và sử dụng tiếp. **Kế hoạch rời nền tảng (exit plan)** mô tả cách chuyển workload, dữ liệu, cấu hình, quy trình và trách nhiệm sang một nền tảng khác hoặc về môi trường do tổ chức tự vận hành, với thời gian gián đoạn và rủi ro được kiểm soát.
-
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, portability phải bao phủ cả control plane của IDP và data plane mà IDP quản lý. Mục tiêu là giữ quyền kiểm soát đối với dữ liệu, contract và quy trình thiết yếu; có thể chuyển đổi theo từng phần; xác minh được kết quả sau migration; và không phụ thuộc vào một lần export thủ công vào thời điểm khủng hoảng.
-
-## Vì sao cần duy trì khả năng xuất dữ liệu?
-
-Nền tảng có thể đáp ứng tốt nhu cầu hiện tại nhưng điều kiện kinh doanh và kỹ thuật sẽ thay đổi. Những tình huống thường khiến tổ chức cần rời một nền tảng hoặc chuyển một phần workload gồm:
-
-- Chi phí license, usage hoặc support tăng vượt dự kiến.
-- Provider thay đổi sản phẩm, API, giới hạn hoặc điều khoản hỗ trợ.
-- Một dịch vụ quan trọng bị ngừng cung cấp hoặc không còn đáp ứng SLO.
-- Tổ chức hợp nhất nhiều platform sau sáp nhập hoặc tái cấu trúc.
-- Yêu cầu data residency hoặc vùng triển khai thay đổi.
-- Cần chuyển từ managed service sang mô hình tự vận hành hoặc ngược lại.
-- Nền tảng hiện tại không đáp ứng khả năng mở rộng, hiệu năng hoặc tích hợp mới.
-- Rủi ro tập trung vào một nhà cung cấp trở nên không chấp nhận được.
-- Cần khôi phục workload sang môi trường khác sau sự cố lớn.
-- Một capability không còn được duy trì hoặc không phù hợp với chiến lược sản phẩm.
+Exit hoàn tất khi service, people, data, controls, contracts và operations đã chuyển hoặc được đóng đúng quy trình.
 
-Exit plan cũng có giá trị khi tổ chức không có ý định rời provider ngay. Nó tạo khả năng thương lượng, giảm rủi ro gián đoạn, giúp kiểm tra chất lượng metadata và làm rõ quyền sở hữu dữ liệu.
+## 3. Nguyên tắc thiết kế data portability
 
-### Portability không chỉ là tải xuống một bản dump
-
-Một file export tồn tại chưa chứng minh tổ chức có thể rời nền tảng. Dữ liệu có thể thiếu quan hệ, thiếu schema, không có mapping sang hệ thống đích hoặc không thể khôi phục do phụ thuộc vào service độc quyền.
-
-Khả năng portability cần trả lời được:
-
-- Những dữ liệu và tài sản nào được xuất?
-- Ai sở hữu và ai được phép yêu cầu export?
-- Định dạng và schema có được công bố không?
-- Có thể xuất toàn bộ và xuất phần thay đổi kể từ lần trước không?
-- Làm thế nào để xác định dữ liệu nhất quán tại một thời điểm?
-- Có checksum, manifest và bằng chứng đầy đủ không?
-- Dữ liệu có thể nhập vào hệ thống khác bằng công cụ nào?
-- Những phần nào cần chuyển đổi hoặc viết lại?
-- Secret, key và credential được xử lý ra sao?
-- Làm sao chứng minh workload sau migration vẫn hoạt động đúng?
-
-## Phân biệt export, backup, replication và portability
-
-Các cơ chế này liên quan nhưng không thể thay thế lẫn nhau.
-
-| Cơ chế | Mục đích chính | Kết quả | Giới hạn |
-|---|---|---|---|
-| Backup | Khôi phục sau mất mát hoặc lỗi | Bản sao có thể restore | Có thể phụ thuộc định dạng và dịch vụ backup của provider |
-| Replication | Duy trì bản sao gần thời gian thực | Dữ liệu đồng bộ sang replica | Replica có thể cùng provider, cùng region hoặc cùng failure domain |
-| Export | Lấy dữ liệu ra khỏi hệ thống | File, stream hoặc API response | Chưa chắc có thể nhập vào nền tảng khác |
-| Portability | Chuyển dữ liệu và hành vi sang môi trường khác | Dữ liệu cùng metadata và mapping có thể sử dụng | Có thể cần chuyển đổi, thay thế capability hoặc viết lại |
-| Exit plan | Quản lý toàn bộ quá trình rời nền tảng | Quy trình, owner, cutover và decommission | Cần được kiểm thử và cập nhật liên tục |
-
-Backup trả lời câu hỏi làm thế nào phục hồi dữ liệu trong hệ thống tương thích. Export trả lời câu hỏi làm thế nào lấy dữ liệu ra. Portability còn phải xử lý semantics, dependency, identity, policy và khả năng vận hành ở đích.
-
-Ví dụ, snapshot database có thể restore tốt vào cùng loại database nhưng không thể nhập trực tiếp vào một database engine khác. Một export JSON của service catalog có thể đọc được nhưng thiếu owner references, permissions hoặc relation tới repository. Một bản sao object storage có thể chứa artifact nhưng thiếu manifest và provenance để xác minh artifact nào đang chạy.
-
-## Xác định phạm vi dữ liệu cần xuất
-
-Bước đầu tiên là lập inventory. Không nên bắt đầu bằng cách gọi API export của provider rồi coi kết quả là đầy đủ. Hãy liệt kê các tài sản IDP tạo ra, lưu trữ hoặc quản lý, xác định system of record và owner của từng loại.
-
-### Control plane assets
-
-Control plane chứa metadata và định nghĩa điều khiển cách IDP hoạt động:
-
-- Service catalog entities, metadata, owner và lifecycle.
-- Project templates, template versions và generated metadata.
-- Golden path definitions và workflow configuration.
-- Self-service API contracts, schemas và client configuration.
-- Policy bundles, policy version và decision records.
-- Resource offerings, plans và capability catalog.
-- Environment definitions, network profiles và runtime profiles.
-- Identity mappings, team membership references và access policies.
-- Integration configuration và provider adapter mappings.
-- Approval rules, workflow definitions và operation history.
-- Quota definitions, budget references và allocation metadata.
-- Platform configuration, feature flags và routing rules.
-- Audit records, change history và administrative events.
-- Documentation, runbooks và support metadata.
-
-### Data plane assets
-
-Data plane là các workload và dữ liệu do platform provision hoặc kết nối:
-
-- Source repositories và Git history.
-- Infrastructure-as-code và deployment manifests.
-- Container images, packages và build artifacts.
-- Database contents, schema, indexes và migration history.
-- Object storage, files và snapshots.
-- Queue messages, topics, offsets và event schemas.
-- Runtime configuration và non-secret environment variables.
-- Logs, metrics, traces và alert definitions.
-- Certificates và secret references.
-- DNS records, endpoint mappings và network configuration.
-- Persistent volumes và backup retention metadata.
-- Service dependencies và external integration references.
-
-### Phân loại theo mức độ quan trọng
-
-| Nhóm dữ liệu | Ví dụ | Mức ưu tiên khi exit |
-|---|---|---|
-| Business-critical data | Database, object data, source repositories | Rất cao |
-| Configuration and definitions | IaC, templates, policies, pipeline | Rất cao |
-| Identity and ownership metadata | Team, service owner, access mapping | Cao |
-| Operational history | Audit, deployment, operation history | Cao theo retention |
-| Observability data | Logs, metrics, traces | Theo nhu cầu điều tra và retention |
-| Reproducible artifacts | Container images, packages | Cao nếu không thể rebuild |
-| Ephemeral data | Cache, temporary build workspace | Thường thấp |
-| Secrets and private keys | Tokens, private keys, credentials | Xử lý riêng; thường rotate hoặc reissue |
-
-Mức ưu tiên phụ thuộc vào workload, compliance, recovery objectives và khả năng tái tạo. Không nên mặc định logs có thể bỏ qua; với một số hệ thống, audit trail hoặc security logs là dữ liệu bắt buộc phải giữ.
-
-## Lập data inventory và ownership
-
-Mỗi data asset cần có owner, source of truth, classification, export method và retention. Nếu một field được lưu trong nhiều hệ thống, phải xác định nơi có thẩm quyền và quy tắc reconcile.
-
-Một inventory entry nên bao gồm:
-
-- Asset ID và tên dễ hiểu.
-- Data domain và resource scope.
-- Business owner và technical owner.
-- System of record.
-- Classification và sensitivity.
-- Provider/service hiện tại.
-- Export mechanism và format.
-- Schema/version.
-- Full export và incremental export support.
-- Expected size và growth rate.
-- Retention và deletion requirement.
-- Encryption and key ownership.
-- Dependency và target system.
-- RPO/RTO hoặc migration window nếu áp dụng.
-- Last successful export và last restore test.
-
-Ví dụ inventory:
-
-~~~yaml
-assets:
-  - id: service-catalog
-    owner: developer-platform
-    sourceOfTruth: platform-catalog
-    classification: internal
-    export:
-      method: api-and-object-bundle
-      format: jsonl
-      schemaVersion: v2
-      full: true
-      incremental: true
-    retention:
-      source: organization-policy
-    target:
-      candidates:
-        - internal-catalog
-        - git-backed-catalog
-
-  - id: orders-database
-    owner: team-commerce
-    sourceOfTruth: managed-postgresql
-    classification: confidential
-    export:
-      method: logical-dump-and-change-stream
-      format: sql-and-wal
-      full: true
-      incremental: true
-    target:
-      candidates:
-        - managed-postgresql-target
-        - self-managed-postgresql
-~~~
-
-Ví dụ minh họa. Inventory thực tế cần ghi thêm size, encryption, data residency, dependency, restore procedure và owner approval.
-
-### Xác định system of record
-
-Một resource có thể xuất hiện trong catalog, cloud provider, CMDB và repository. Không phải bản ghi nào cũng có quyền quyết định.
-
-Ví dụ:
-
-- Service owner và lifecycle có thể có source of truth trong service catalog.
-- Runtime state có thể có source of truth trong Kubernetes API.
-- Billing actual có thể có source of truth trong provider billing export.
-- Desired configuration có thể nằm trong Git.
-- Secret value có thể do secret manager quản lý.
-- Deployment history có thể được tổng hợp từ delivery controller và audit log.
-
-Exit plan cần chỉ rõ dữ liệu nào được export từ nguồn nào, cách xử lý bản sao và cách phát hiện conflict. Không nên lấy catalog snapshot làm bằng chứng rằng mọi runtime resource đang tồn tại hoặc có trạng thái giống metadata.
-
-## Thiết kế export contract
-
-Export cần có contract ổn định để consumer và công cụ migration biết dữ liệu có cấu trúc gì, cách phân trang, cách tiếp tục và cách xác minh.
-
-Một export contract nên mô tả:
-
-- Asset types và scope được hỗ trợ.
-- Schema và versioning.
-- Full snapshot và incremental changes.
-- Pagination hoặc streaming behavior.
-- Snapshot consistency và cutoff time.
-- Ordering hoặc sequence semantics.
-- Deletion/tombstone representation.
-- Retry, checkpoint và resume behavior.
-- Rate limit và backpressure.
-- Encryption và key management.
-- Manifest, checksum và record count.
-- Error handling và partial export semantics.
-- Retention của export package.
-- Compatibility và deprecation policy.
-
-Contract phải phân biệt “export hoàn tất” với “mọi asset đều được xuất thành công”. Nếu một phần bị lỗi, manifest cần đánh dấu incomplete và chỉ rõ asset nào cần retry.
-
-### Định dạng mở và có thể xử lý tự động
-
-Chọn format theo loại dữ liệu:
-
-| Dữ liệu | Định dạng có thể cân nhắc | Lưu ý |
-|---|---|---|
-| Catalog/configuration | JSON, YAML, JSON Lines | Có schema, stable ID và version |
-| Relational database | SQL dump, logical replication stream | Kiểm tra engine/version compatibility |
-| Object data | File gốc, archive, manifest | Giữ metadata, content type và checksum |
-| Events | JSON/Avro/Protobuf với schema registry | Giữ ordering, key và offset semantics |
-| Source code | Git bundle hoặc mirror | Giữ refs, tags, branches và LFS objects |
-| Container artifacts | OCI image/archive và registry copy | Giữ digest, signature và provenance |
-| Logs/metrics/traces | OpenTelemetry-compatible export hoặc vendor-neutral format | Giữ timestamp, labels và resource attributes |
-| Policies | Rego, YAML hoặc policy source | Giữ version, test và dependency |
-| Workflow definitions | YAML/JSON hoặc source DSL | Kiểm tra semantics của engine đích |
-
-Định dạng mở giảm chi phí chuyển đổi nhưng không bảo đảm hai nền tảng có cùng semantics. Một file YAML vẫn có thể tham chiếu custom resource hoặc API chỉ có ở provider cũ. Export package cần kèm dependency manifest và migration mapping.
-
-### Schema và versioning
-
-Mỗi export package nên ghi schema version, producer version, export tool version và timestamp. Schema cần hỗ trợ compatibility và migration.
-
-Ví dụ:
-
-~~~json
-{
-  "exportId": "exp-2026-12-01-0042",
-  "assetType": "service-catalog",
-  "schemaVersion": "2.1",
-  "producer": {
-    "platform": "internal-developer-platform",
-    "version": "5.4.0"
-  },
-  "createdAt": "2026-12-01T04:00:00Z",
-  "snapshot": {
-    "consistency": "point-in-time",
-    "watermark": "catalog-sequence-98421"
-  },
-  "content": {
-    "format": "jsonl",
-    "records": 18240,
-    "sha256": "example-digest"
-  },
-  "complete": true
-}
-~~~
-
-Digest ở ví dụ chỉ mang tính minh họa. Trong triển khai thật phải tính checksum trên byte thực tế, lưu thuật toán và cách canonicalize manifest. Schema migration cần có tool hoặc tài liệu chuyển version cũ sang version mới.
-
-## Full export và incremental export
-
-Full export tạo một bản snapshot toàn bộ dữ liệu trong scope. Incremental export chỉ ghi lại thay đổi kể từ một watermark hoặc checkpoint trước đó.
-
-### Full export
-
-Phù hợp khi:
-
-- Khởi tạo bản sao độc lập.
-- Tạo baseline trước migration.
-- Kiểm tra khả năng phục hồi.
-- Dữ liệu nhỏ hoặc thay đổi ít.
-- Cần một snapshot nhất quán để đối chiếu.
-
-Full export có thể tốn thời gian, băng thông và storage. Nếu dữ liệu thay đổi trong lúc export, cần snapshot isolation hoặc watermark rõ ràng để không bỏ sót thay đổi.
-
-### Incremental export
-
-Phù hợp khi:
-
-- Database lớn.
-- Workload vẫn hoạt động trong giai đoạn chuẩn bị migration.
-- Cần giảm thời gian cutover.
-- Cần duy trì bản sao liên tục ở môi trường đích.
-
-Incremental export cần sequence, cursor, transaction log position hoặc event offset. Cần có cơ chế replay và deduplicate để retry không làm mất hoặc nhân đôi dữ liệu.
-
-### Kết hợp full snapshot và delta
-
-Một quy trình thường dùng:
-
-1. Tạo full snapshot tại watermark W0.
-2. Import snapshot vào target.
-3. Tiếp tục capture changes sau W0.
-4. Replay delta theo thứ tự.
-5. Kiểm tra lag và data consistency.
-6. Khi cutover, tạm dừng ghi hoặc dùng cơ chế dual-write được kiểm soát.
-7. Capture final delta tới watermark Wn.
-8. Replay tới Wn và xác minh target.
-9. Chuyển traffic hoặc writer sang target.
-10. Theo dõi và giữ khả năng rollback theo thời hạn đã định.
-
-~~~mermaid
-sequenceDiagram
-    participant S as Source platform
-    participant E as Export pipeline
-    participant T as Target platform
-    participant V as Validation
-
-    S->>E: Create full snapshot at W0
-    E->>T: Transfer snapshot bundle
-    T->>V: Import and validate baseline
-    S->>E: Stream changes after W0
-    E->>T: Replay incremental changes
-    T->>V: Compare counts and checksums
-    S->>E: Final delta at Wn
-    E->>T: Apply through Wn
-    T->>V: Verify cutover readiness
-~~~
-
-Không nên giả định mọi hệ thống đều hỗ trợ delta export. Với hệ thống chỉ có full export, cần lập kế hoạch freeze window, chấp nhận downtime hoặc dùng application-level synchronization.
-
-## Đảm bảo tính nhất quán và toàn vẹn
-
-Export có thể tạo file hợp lệ nhưng không phản ánh một trạng thái nhất quán. Ví dụ catalog metadata nói service đã có database binding nhưng database snapshot được tạo trước khi binding hoàn tất. Khi import, các reference có thể trỏ tới tài nguyên không tồn tại.
-
-### Consistency model
-
-| Mô hình | Ý nghĩa | Trường hợp sử dụng |
-|---|---|---|
-| Point-in-time snapshot | Các record đại diện cùng một thời điểm logic | Database và catalog snapshot |
-| Transaction-consistent | Không chứa trạng thái nửa transaction | Relational database |
-| Eventual consistency | Các nguồn có thể lệch tạm thời | Nhiều controller và inventory |
-| Change-stream consistency | Có watermark để replay thay đổi sau snapshot | Online migration |
-| Application-consistent | Ứng dụng được quiesce hoặc flush trước export | Database, queue và file store |
-
-Một export bundle có thể gồm nhiều hệ thống không hỗ trợ global transaction. Khi đó manifest phải ghi thời điểm và watermark của từng source, mức consistency đạt được và khoảng lệch có thể tồn tại.
-
-### Integrity checks
-
-Các kiểm tra thường cần:
-
-- Record count trước và sau export/import.
-- Checksum theo file, object hoặc chunk.
-- Database row counts và logical checks.
-- Referential integrity.
-- Object size, metadata và content hash.
-- Git refs, commit IDs và LFS object presence.
-- Container image digest và signature verification.
-- Event sequence/offset continuity.
-- Schema validation.
-- Sampled application-level read checks.
-- Reconciliation report cho missing/extra records.
-
-Không nên chỉ so sánh số record. Hai bản dữ liệu có cùng số dòng nhưng nội dung khác vẫn là migration lỗi. Với dữ liệu quan trọng, kết hợp checksum, query-based validation và business invariant.
-
-### Manifest và evidence
-
-Mỗi export package nên có manifest bất biến ghi:
-
-- Export ID và thời gian.
-- Source system/version.
-- Scope và filter.
+### 3.1. Consumer-owned data
+
+Xác định dữ liệu thuộc:
+- Application/service owner.
+- Platform product/capability owner.
+- Infrastructure/provider owner.
+- Security/data governance.
+- Organization-wide operations.
+
+Consumer phải có quyền truy cập và lấy lại dữ liệu thuộc trách nhiệm của họ theo policy.
+
+### 3.2. Open formats and documented contracts
+
+Ưu tiên format phổ biến và có schema:
+- JSON/YAML cho metadata và configuration.
+- CSV/Parquet cho tabular/analytics exports.
+- SQL dump hoặc logical replication cho relational data.
+- OCI image format cho container artifacts.
+- Git repository/archive cho source và declarative config.
+- OpenTelemetry-compatible formats hoặc documented telemetry export.
+- OpenAPI/AsyncAPI/JSON Schema cho interface contracts.
+
+Format mở không tự động bảo đảm semantic portability. Cần document field meanings, identifiers, relationships và version compatibility.
+
+### 3.3. Complete enough for the use case
+
+Export contract phải nói rõ:
+- Included/excluded data.
+- Time range.
+- Snapshot consistency.
+- Pagination/partitioning.
+- Deleted/tombstoned records.
 - Schema version.
-- Snapshot watermark.
-- File list, size và checksum.
-- Encryption metadata.
-- Record/object count.
-- Warning và error.
-- Completeness state.
-- Người hoặc workload identity khởi tạo.
-- Validation result và tool version.
+- Redaction.
+- Retention.
+- Encryption.
+- Maximum export size.
+- Expected completion time.
 
-Manifest cho phép operator biết package nào đầy đủ, có thể kiểm tra và được phép import. Không dùng tên file hoặc timestamp làm bằng chứng duy nhất.
+### 3.4. Secure by default
 
-## Bảo mật đường xuất dữ liệu
+- Encrypt in transit and at rest.
+- Least-privilege export roles.
+- Audit export requests.
+- Separate approval for sensitive data.
+- No secrets in general metadata bundles.
+- Time-limited download links.
+- Verify destination and recipient.
+- Record checksum and manifest.
 
-Export thường gom nhiều dữ liệu nhạy cảm vào một nơi. Một bundle chứa catalog, database, audit và configuration có thể có mức rủi ro cao hơn từng hệ thống riêng lẻ.
+### 3.5. Repeatable and testable
 
-### Access control
+Export cần có:
+- Automation.
+- Idempotent execution.
+- Stable naming.
+- Manifest and checksums.
+- Retry/resume.
+- Failure reporting.
+- Restore/import tests.
+- Named owner and support route.
 
-Chỉ workload identity hoặc operator được ủy quyền mới được tạo export. Phạm vi quyền nên giới hạn theo:
+## 4. Xác định phạm vi dữ liệu và tài sản cần export
 
-- Organization, tenant hoặc team.
-- Asset type và resource scope.
-- Môi trường.
+Một exit inventory nên bao phủ nhiều hơn business database.
+
+| Asset category | Nội dung | Ví dụ export |
+| --- | --- | --- |
+| Service catalog | Service, owner, tier, dependency, lifecycle | JSON/CSV |
+| Resource inventory | Resource IDs, region, tags, status | JSON |
+| Application source | Source repositories, branches, tags | Git mirror/archive |
+| Platform templates | Template source, versions, metadata | Git archive/package |
+| Infrastructure as code | Terraform, Pulumi, manifests | Source bundle |
+| Infrastructure state | Resource mappings, state snapshots | Encrypted state export |
+| Database data | Schema, tables, sequences, large objects | SQL/logical export |
+| Object data | Files, objects, metadata | Object export/manifest |
+| Event data | Topics, schemas, retention/config | Schema + event archive where required |
+| Secrets metadata | Secret references, owners, rotation metadata | Metadata only |
+| Identity/policy | Roles, groups, bindings, policy rules | Declarative export |
+| CI/CD | Pipeline definitions, variables metadata, artifacts | YAML/API/archive |
+| Container artifacts | Images, signatures, SBOMs | OCI registry copy |
+| Observability | Dashboards, alerts, SLOs, telemetry | JSON/OpenTelemetry |
+| Audit records | Access, changes, policy decisions | Immutable export |
+| Incidents/support | Incident history, runbooks, knowledge | Structured export |
+| Documentation | Guides, ADRs, migration records | Markdown/source archive |
+| Contracts | Provider agreements, support terms, licenses | Approved records |
+
+### 4.1. Metadata có thể quan trọng như payload
+
+Một database dump không cho biết:
+- Service nào sở hữu database.
+- Environment/region nào.
 - Data classification.
-- Export purpose.
-- Thời hạn quyền.
-- Destination được phê duyệt.
-
-Tách quyền tạo export, tải package, giải mã và import nếu rủi ro yêu cầu separation of duties. Các thao tác cần audit gồm ai yêu cầu, phạm vi nào, package nào được tạo, ai tải và ai import.
-
-### Encryption và key ownership
-
-- Mã hóa dữ liệu khi truyền bằng TLS.
-- Mã hóa export package khi lưu.
-- Dùng key do tổ chức kiểm soát nếu cần khả năng giải mã độc lập với provider.
-- Lưu key material tách khỏi export bundle.
-- Quản lý rotation, revocation và recovery.
-- Kiểm tra target có thể sử dụng encryption model phù hợp.
-- Không ghi key hoặc credential vào manifest.
-
-Nếu export được mã hóa bằng key chỉ provider cũ quản lý, tổ chức có thể không giải mã được sau khi đóng tài khoản. Exit plan phải xác định ai sở hữu key và thử giải mã từ môi trường độc lập.
-
-### Secrets và certificates
-
-Không nên coi secrets là dữ liệu cấu hình thông thường. Việc export secret value có thể tạo thêm rủi ro và làm credential cũ tiếp tục tồn tại sau migration.
-
-Một chiến lược an toàn thường là:
-
-- Export secret references, names, versions và ownership metadata.
-- Tạo lại secret trong secret manager đích.
-- Rotate token, password và certificate private key khi phù hợp.
-- Reissue certificate từ CA được chấp nhận.
-- Cập nhật workload identity và secret binding.
-- Thu hồi credential cũ sau khi cutover.
-- Kiểm tra không còn workload sử dụng secret source cũ.
-
-Một số secret cần được chuyển theo quy trình được phê duyệt, nhưng phải có encryption, access logging, retention ngắn và separation of duties. Không đưa secret plaintext vào Git hoặc export manifest.
-
-### Data minimization và retention
-
-Chỉ xuất dữ liệu cần cho mục đích migration, continuity, audit hoặc retention. Xác định thời hạn lưu package, vị trí lưu, người có quyền truy cập và cách xóa an toàn. Nếu có dữ liệu cá nhân hoặc dữ liệu thuộc phạm vi kiểm soát, cần áp dụng classification và policy tương ứng của tổ chức.
-
-## Portability của control plane
-
-Control plane thường chứa logic và metadata làm cho IDP hoạt động. Nếu chỉ chuyển workload mà bỏ lại catalog, templates và policy, tổ chức có thể mất khả năng quản trị service sau migration.
-
-### Service catalog
-
-Cần export:
-
-- Stable service ID.
-- Name, description, owner và lifecycle state.
-- Repository URL và source reference.
-- System/domain/group relationships.
-- API and dependency metadata.
-- Runtime/environment references.
-- Documentation and runbook links.
-- Tags, annotations và custom fields.
-- Change history nếu cần.
-
-URL hoặc provider-specific entity reference cần được mapping. Khi target catalog dùng ID khác, phải giữ cross-reference giữa source ID và target ID để audit và reconcile.
-
-### Templates và golden paths
-
-Export source code, template metadata, version, parameters, overlays, scaffolding actions và test fixtures. Xác định phần nào phụ thuộc vào plugin hoặc API độc quyền.
-
-Một template có thể tạo repository, pipeline và cloud resource bằng action riêng của provider. Chuyển file template mà không thay các action đó không tạo ra một golden path portable. Cần inventory action dependencies và cung cấp implementation thay thế hoặc migration guide.
-
-### Policy và governance
-
-Export policy source, bundle version, input schema, test suite, exception metadata và decision records. Không chỉ export policy result vì target cần có rule để đánh giá request mới.
-
-Policy engine có thể có built-in function riêng. Cần kiểm tra semantics giữa source và target; cùng một biểu thức có thể cho kết quả khác nếu input, type hoặc function khác nhau.
-
-### API và integration
-
-Export OpenAPI/AsyncAPI, schema, client configuration, webhook definitions và adapter mapping. Thay provider có thể cần đổi endpoint, auth flow, error mapping, pagination và async operation behavior.
-
-Tách platform contract khỏi provider-specific implementation giúp migration dễ hơn. Nếu consumer gọi thẳng API của provider, cần lập danh sách caller và migration plan cho từng integration.
-
-### Workflow và approval
-
-Export workflow definitions, state model, transition, retry policy, timeout, approval rules và audit history. Workflow đang chạy có thể chứa state không thể serialize trực tiếp sang engine khác.
-
-Có thể phải drain operation, để hoàn tất ở source hoặc chuyển trạng thái sang một operation mới ở target. Cần quyết định cách ánh xạ trạng thái đang chạy, thất bại hoặc chờ approval; không nên import workflow state một cách mù quáng.
-
-## Portability của data plane và workload
-
-Data plane cần chuyển được dữ liệu và cách workload vận hành.
-
-### Source code và infrastructure-as-code
-
-Git mirror hoặc bundle nên giữ:
-
-- Branches, tags và commit history.
-- Protected branch rules nếu cần tái tạo.
-- Git LFS objects.
-- Submodule references.
-- Repository metadata và ownership.
-- CI/CD definitions.
-- IaC modules, state và provider dependencies.
-- Release tags và artifact references.
-
-IaC state có thể chứa resource ID và attribute riêng của provider. Không nên sửa state bằng thao tác tìm-thay thế. Cần dùng import, state migration hoặc tái tạo resource theo quy trình của IaC tool và kiểm tra drift.
-
-### Container images và packages
-
-Nếu target registry khác, cần copy image theo digest và xác minh:
-
-- Manifest list và multi-architecture layers.
-- Tags và immutable digest.
-- Signature và attestation.
-- SBOM và provenance.
-- Vulnerability scan metadata.
-- Retention policy và repository permissions.
-- Pull secret và runtime access.
-
-Một tag có thể bị thay đổi; digest là định danh nội dung phù hợp hơn cho việc xác minh. Nếu image không còn được lưu, phải biết source commit và pipeline nào có thể rebuild.
-
-### Database
-
-Database migration cần chọn phương pháp theo engine, kích thước, downtime và consistency requirement:
-
-- Logical dump/restore.
-- Native replication.
-- Change data capture.
-- Snapshot plus transaction log replay.
-- Application-level export/import.
-- Dual-write có reconciliation nếu thực sự cần.
-
-Kiểm tra engine version, extensions, collation, encoding, timezone, sequences, users, grants, stored procedures, triggers và query behavior. Một dump thành công không chứng minh ứng dụng tương thích với engine đích.
-
-### Object storage và file data
-
-Cần giữ object key, content, metadata, content type, versioning, retention, legal hold nếu có, lifecycle rules và access policy. Kiểm tra multipart object, large file, checksum và object lock semantics.
-
-### Messaging và event streams
-
-Queue/topic migration phải xem xét:
-
-- Topic và partition configuration.
-- Message key và ordering guarantee.
-- Consumer group offsets.
-- Retention và compaction.
-- Schema registry và compatibility rules.
-- Dead-letter queues.
-- Producer/consumer identity.
-- Message replay và duplicate handling.
-
-Không phải mọi queue đều có thể chuyển offset chính xác giữa hai hệ thống. Ứng dụng có thể cần replay từ timestamp hoặc business checkpoint và đảm bảo consumer idempotent.
-
-### Observability data
-
-Có thể chuyển dashboard, alert rules, recording rules, trace sampling và routing configuration. Historical logs/metrics/traces có thể được export theo retention hoặc nhu cầu điều tra.
-
-Cần giữ resource attributes, service identity, timestamp, units và label semantics. Nếu target observability dùng metric name hoặc label khác, cần mapping và xác minh dashboard/alert không đổi ý nghĩa.
-
-## Đánh giá lock-in và mức độ portability
-
-Không phải mọi dependency độc quyền đều cần loại bỏ. Một managed service có thể mang lại giá trị lớn hơn chi phí lock-in. Điều quan trọng là biết lock-in nằm ở đâu, chi phí thoát ra sao và có phương án thực tế không.
-
-### Portability assessment
-
-| Chiều đánh giá | Câu hỏi | Dấu hiệu rủi ro |
-|---|---|---|
-| Data access | Có export API hoặc format chuẩn không? | Chỉ tải thủ công hoặc giới hạn theo UI |
-| Data completeness | Có lấy đủ metadata, history và relation không? | Export chỉ chứa current state |
-| Schema | Có schema và version không? | Format không công bố |
-| Consistency | Có snapshot hoặc watermark không? | Export có thể bỏ sót thay đổi |
-| Importability | Có thể import vào target không? | Không có mapping hoặc tool |
-| Identity | Có thể tái tạo principal và permission không? | Role gắn với provider-specific ID |
-| Workflow | Có thể chuyển state và automation không? | Phụ thuộc engine độc quyền |
-| Runtime | Workload có chạy ở target không? | Dùng API hoặc resource đặc thù |
-| Secrets | Key và credential do ai kiểm soát? | Chỉ provider cũ có thể giải mã |
-| Cost | Exit có phí egress hoặc license không? | Chi phí chuyển dữ liệu rất cao |
-| Time | Mất bao lâu để export/import và cutover? | Không thể đáp ứng migration window |
-| Skills | Team có kỹ năng vận hành target không? | Phụ thuộc chuyên gia/provider đơn lẻ |
-
-Có thể chấm mức portability theo từng domain: high, medium hoặc low, nhưng cần ghi evidence và assumptions. Một điểm số tổng có thể che giấu một dependency critical; nên giữ risk register theo asset và capability.
-
-### Lock-in có chủ đích
-
-Một tổ chức có thể chấp nhận lock-in khi lợi ích managed capability lớn và exit cost được hiểu rõ. Quyết định cần ghi:
-
-- Capability nào độc quyền.
-- Giá trị thu được.
-- Alternative đã xem xét.
-- Data export và migration support hiện có.
-- Chi phí egress, contract và thời gian chuyển đổi.
-- Rủi ro nếu provider ngừng hỗ trợ.
-- Trigger để đánh giá lại.
-
-Mục tiêu không phải loại bỏ mọi provider-specific feature. Mục tiêu là tránh phụ thuộc không được nhận biết hoặc không có owner.
-
-## Xây dựng exit plan
-
-Exit plan phải cụ thể theo platform, workload và data domain. Một tài liệu chung kiểu “có thể export khi cần” không đủ để thực hiện migration.
-
-### Exit triggers
-
-Một trigger có thể là:
-
-- Provider thông báo end-of-life hoặc thay đổi contract.
-- Cost forecast vượt ngưỡng trong nhiều kỳ.
-- SLO hoặc availability không đạt cam kết.
-- Security/compliance risk không thể giảm.
-- Tổ chức chuyển chiến lược hoặc hợp nhất platform.
-- Region hoặc residency requirement thay đổi.
-- Một capability quan trọng không còn được hỗ trợ.
-- Incident cho thấy failure domain hoặc dependency quá tập trung.
-
-Trigger cần có threshold, owner, evidence source và decision authority. Không nên chờ tới ngày cuối cùng của hợp đồng mới bắt đầu inventory.
-
-### Exit decision record
-
-Một decision record nên ghi:
-
-- Lý do rời hoặc thay đổi scope.
-- Platform/source và target.
-- Workload/data domains trong phạm vi.
-- Những phần được giữ lại, chuyển đổi hoặc retire.
-- RPO/RTO và downtime tolerance.
-- Cost, timeline và migration capacity.
-- Security, privacy và compliance requirements.
-- Dependency, owner và approval.
-- Cutover strategy và rollback condition.
-- Acceptance criteria.
-- Decommission date và retention plan.
-
-### Các giai đoạn của exit plan
-
-1. **Assess:** inventory, dependency map, lock-in và risk.
-2. **Select target:** đánh giá capability, SLO, security, cost và skills.
-3. **Design mapping:** source-to-target schema, identity, policy và runtime mapping.
-4. **Prepare export path:** quyền, storage, key, format, tooling và schedule.
-5. **Pilot:** chọn workload ít rủi ro để kiểm chứng.
-6. **Bulk migration:** chuyển baseline và dữ liệu lớn.
-7. **Continuous sync:** đồng bộ delta nếu cần.
-8. **Cutover:** freeze hoặc chuyển writer, áp dụng final delta và đổi traffic.
-9. **Validate:** kiểm tra dữ liệu, behavior, security và observability.
-10. **Stabilize:** theo dõi target, xử lý lỗi và duy trì rollback window.
-11. **Decommission:** thu hồi credential, xóa resource và đóng hợp đồng theo policy.
-12. **Review:** ghi lại lessons learned và cập nhật portability assessment.
+- Retention requirement.
+- Dependencies.
+- Consumer applications.
+- Restore priority.
+- Encryption key reference.
+
+Export metadata cùng data để target có thể hiểu và vận hành resource.
+
+### 4.2. Không export tất cả theo cùng một policy
+
+Data có sensitivity, retention và legal basis khác nhau. Một bundle có thể chứa metadata công khai nội bộ, trong khi database payload hoặc audit records cần approval và restricted destination.
+
+### 4.3. Xác định exclusions
+
+Ghi rõ các phần không được export:
+- Provider internal telemetry không thuộc customer contract.
+- Secrets plaintext.
+- Personal data ngoài mục đích được phép.
+- Ephemeral caches có thể tái tạo.
+- Temporary build artifacts đã hết retention.
+- Provider proprietary internals không có export interface.
+
+Mỗi exclusion cần rationale, owner và impact assessment. Không để exclusions mơ hồ đến mức consumer không biết mất gì.
+
+## 5. Data classification, ownership và retention
+
+### 5.1. Classification
+
+| Class | Ví dụ | Export control |
+| --- | --- | --- |
+| Public/internal general | Docs đã duyệt, template examples | Standard access |
+| Internal operational | Catalog, deployment metadata, resource inventory | Authenticated role |
+| Confidential | Business data, incident details, internal topology | Restricted approval/encryption |
+| Sensitive regulated | Personal data, payment/health/regulated records | Legal/data authority, residency controls |
+| Secret material | Password, token, private key | Không export trong generic bundle; rotate/reissue theo quy trình |
+
+### 5.2. Ownership questions
+
+- Ai là data controller/owner?
+- Ai được yêu cầu export?
+- Ai phê duyệt?
+- Ai chịu chi phí?
+- Ai xác minh completeness?
+- Ai quyết định retention/deletion?
+- Ai xử lý data subject/legal requests?
+- Ai giữ audit evidence?
+
+Platform team có thể vận hành export mechanism nhưng không tự trở thành owner của mọi data payload.
+
+### 5.3. Retention matrix
+
+Với mỗi asset:
+- Retention period.
+- Legal hold behavior.
+- Backup retention.
+- Export retention.
+- Deletion timeline.
+- Residency constraints.
+- Encryption/key lifecycle.
+- Audit evidence.
+
+Không giữ dữ liệu vô thời hạn chỉ vì việc xóa khó.
+
+### 5.4. Data minimization
+
+Chỉ export những gì cần cho use case:
+- Migration.
+- Recovery.
+- Audit.
+- Analytics.
+- Legal requirement.
+
+Giảm dữ liệu không cần thiết giúp giảm cost, exposure và thời gian chuyển.
+
+## 6. Export architecture và đường dữ liệu độc lập
+
+### 6.1. Các thành phần
+
+- Export API/agent.
+- Scheduler/event trigger.
+- Snapshot or extraction coordinator.
+- Transformation/normalization layer.
+- Manifest generator.
+- Encryption/signing service.
+- Independent object storage/archive.
+- Audit log.
+- Validation/restore runner.
+- Monitoring/alerting.
+
+### 6.2. Tách export destination khỏi failure domain
+
+Nếu export bucket, credentials và key management đều nằm trong cùng platform/provider account, một sự cố account-level có thể làm mất cả nguồn và bản export.
+
+Cân nhắc:
+- Destination account/subscription riêng.
+- Organization-controlled storage.
+- Separate credentials/roles.
+- Independent key ownership.
+- Cross-region/cross-provider copy theo policy.
+- Immutable retention cho audit/backup khi cần.
+
+### 6.3. Export flow
 
 ~~~mermaid
 flowchart TD
-    A["Exit trigger or strategic decision"] --> B["Inventory and dependency assessment"]
-    B --> C["Select target and define acceptance criteria"]
-    C --> D["Build export and mapping pipeline"]
-    D --> E["Pilot migration"]
-    E --> F{"Pilot validated?"}
-    F -->|No| D
-    F -->|Yes| G["Bulk export and import"]
-    G --> H["Incremental synchronization"]
-    H --> I["Freeze writes and apply final delta"]
-    I --> J["Cut over traffic and operations"]
-    J --> K{"Target meets acceptance criteria?"}
-    K -->|No| L["Rollback or remediate"]
-    K -->|Yes| M["Stabilize and monitor"]
-    M --> N["Revoke old access and decommission"]
+    A["Export schedule or approved request"] --> B["Resolve owner, scope and classification"]
+    B --> C["Authorize and create export job"]
+    C --> D["Capture consistent snapshot or change window"]
+    D --> E["Extract data, metadata and configuration"]
+    E --> F["Normalize, redact and package"]
+    F --> G["Generate manifest, checksums and signature"]
+    G --> H["Encrypt and transfer to independent destination"]
+    H --> I["Verify object count, checksums and schema"]
+    I --> J["Record audit evidence and export status"]
+    J --> K["Run restore/import validation"]
 ~~~
 
-## Source-to-target mapping
+### 6.4. Export path health
 
-Migration thường không phải sao chép một-một. Source và target có thể dùng model khác nhau.
+Theo dõi:
+- Last successful export.
+- Data freshness.
+- Export lag.
+- Failed partitions.
+- Checksum failures.
+- Destination capacity.
+- Key expiry.
+- Permission failures.
+- Restore test result.
+- Export cost.
 
-Mapping cần xác định:
+Export job thành công về mặt API nhưng thiếu partitions hoặc không thể decrypt vẫn là failure.
 
-- Source asset type và target resource type.
-- Stable ID và target ID.
-- Field mapping, enum mapping và unit conversion.
-- Default value và missing/null semantics.
-- Owner/team mapping.
-- Identity principal và permission mapping.
-- Policy equivalent hoặc replacement.
-- Dependency ordering.
-- Unsupported feature và workaround.
-- Data transformation và validation rule.
-- Reconciliation key.
+## 7. Export contracts, APIs và formats
 
-Ví dụ service catalog có entity kind Service và target catalog dùng Component. Mapping phải xác định field owner, lifecycle, system, domain, repository và relation; chỉ đổi tên kind không đủ nếu semantics khác nhau.
+### 7.1. API contract
 
-### Mapping manifest
+Export API cần định nghĩa:
+- Authentication/authorization.
+- Scope and filters.
+- Snapshot token.
+- Pagination/cursor.
+- Schema version.
+- Async job status.
+- Retry/resume.
+- Rate limits.
+- Error codes.
+- Expiration.
+- Download destination.
+- Audit fields.
+
+### 7.2. Async export
+
+Với dataset lớn, dùng asynchronous job:
+1. Consumer tạo export request.
+2. API trả export job ID.
+3. Job tạo snapshot và partition.
+4. Consumer poll hoặc nhận event.
+5. Khi hoàn tất, trả manifest và time-limited access.
+6. Consumer verify checksum/signature.
+7. Job metadata được lưu audit.
+
+Không giữ HTTP request mở trong thời gian export hàng giờ.
+
+### 7.3. Pagination and partitioning
+
+- Stable ordering key.
+- Cursor/token opaque.
+- Page size limits.
+- Snapshot consistency.
+- Partition boundaries.
+- Retry-safe downloads.
+- Duplicate detection.
+- Deleted record/tombstone handling.
+
+Nếu dùng offset pagination trên dataset thay đổi liên tục, records có thể bị bỏ sót hoặc lặp.
+
+### 7.4. Schema evolution
+
+- Schema ID/version.
+- Field types and semantics.
+- Required/optional fields.
+- Default behavior.
+- Unknown field handling.
+- Backward/forward compatibility.
+- Migration notes.
+- Deprecation timeline.
+
+Consumer không nên phải suy đoán meaning từ tên field.
+
+### 7.5. Export manifest mẫu
 
 ~~~yaml
-mappings:
-  - sourceType: platform.service
-    sourceId: svc-orders
-    targetType: catalog.component
-    targetId: component-orders
-    fields:
-      owner: team-commerce
-      lifecycle: production
-      repository: https://git.example/orders
-    validation:
-      required:
-        - owner
-        - repository
-      checks:
-        - owner-exists
-        - repository-accessible
-        - dependencies-resolved
-
-  - sourceType: platform.secret-binding
-    sourceId: binding-db-orders
-    targetType: secret-manager.binding
-    targetId: binding-orders-db
-    transformation:
-      strategy: recreate-and-rotate
+apiVersion: platform.example.org/v1
+kind: ExportManifest
+metadata:
+  exportId: exp-2026-12-01-001
+  createdAt: "2026-12-01T02:00:00Z"
+spec:
+  source:
+    platform: internal-developer-platform
+    tenant: product-domain-a
+  scope:
+    services:
+      - orders-api
+      - payments-api
+    categories:
+      - catalog
+      - configuration
+      - artifacts
+  schemaVersion: "2"
+  snapshot:
+    consistency: point-in-time
+    capturedAt: "2026-12-01T02:00:00Z"
+  destination:
+    storageRef: organization-controlled-export
+  encryption:
+    mode: envelope-encryption
+    keyRef: org-export-key-v3
+  objects:
+    - path: catalog/services.json
+      format: json
+      records: 42
+      sha256: "example-checksum"
+    - path: config/policies.yaml
+      format: yaml
+      records: 12
+      sha256: "example-checksum"
+  validation:
+    status: pending
 ~~~
 
-Mapping manifest cần version và review. Không đưa secret value vào manifest. Target IDs nên được ghi lại để các hệ thống khác có thể reconcile sau migration.
-
-## Identity, access và trust khi rời nền tảng
-
-Identity thường là dependency khó thấy. Resource có thể chuyển thành công nhưng workload không còn quyền đọc secret, pull image hoặc ghi log.
-
-Cần inventory:
-
-- Human users và group membership.
-- Workload identities và service accounts.
-- Role bindings và permission scopes.
-- Federated identity trust.
-- Certificate authorities và certificate profiles.
-- API tokens, service credentials và integration secrets.
-- Audit principals và ownership references.
-
-### Mapping identity
-
-Không nên sao chép nguyên provider-specific principal ID rồi giả định target nhận diện được. Tạo mapping từ source principal tới target principal, xác minh owner và scope. Nếu không thể giữ identity, cấp identity mới và cập nhật workload binding.
-
-Quy trình nên bao gồm:
-
-1. Export identity metadata và access policy.
-2. Resolve owner và source principal.
-3. Tạo target principal hoặc workload identity.
-4. Áp dụng least privilege.
-5. Kiểm tra access bằng test workload.
-6. Chuyển workload sang identity mới.
-7. Thu hồi source credential sau cutover.
-8. Audit permission còn sót.
-
-### Trust boundary
-
-Trong migration, có thể tồn tại giai đoạn source và target cùng hoạt động. Không nên mở quyền rộng để làm cho replication dễ hơn. Dùng credential ngắn hạn, scope nhỏ, network path được phê duyệt và audit riêng cho migration worker.
-
-## Cutover, rollback và coexistence
-
-Cutover là thời điểm chuyển hoạt động chính từ source sang target. Đây là bước có rủi ro cao vì có thể phát sinh ghi dữ liệu đồng thời, traffic split hoặc trạng thái không đồng bộ.
-
-### Chọn cutover strategy
-
-| Chiến lược | Cách làm | Phù hợp |
-|---|---|---|
-| Big bang | Chuyển toàn bộ trong một maintenance window | Workload nhỏ, downtime chấp nhận được |
-| Phased | Chuyển theo service, team hoặc domain | Nhiều workload độc lập |
-| Blue/green | Chuẩn bị target song song rồi đổi traffic | Service stateless hoặc có replication |
-| Strangler | Chuyển từng capability và route traffic dần | Platform lớn, cần thay từng phần |
-| Read replica then promote | Đồng bộ database rồi promote target | Database hỗ trợ replication phù hợp |
-| Dual-write | Ghi vào hai nơi trong giai đoạn ngắn | Chỉ khi semantics và reconciliation được thiết kế kỹ |
-
-Dual-write có thể tạo divergence nếu một phía thành công và phía kia thất bại. Không dùng dual-write như một cách đơn giản để tránh downtime; cần idempotency, outbox/CDC, reconciliation và quy tắc xử lý conflict.
-
-### Cutover checklist
-
-Trước cutover:
-
-- Export/import baseline đã hoàn tất.
-- Delta lag nằm trong ngưỡng.
-- Target identity và access đã được kiểm tra.
-- DNS, certificate, routing và network đã sẵn sàng.
-- Quota, capacity và SLO target đã được xác nhận.
-- Dashboard, alert và on-call đã hoạt động.
-- Owner và approver đang sẵn sàng.
-- Rollback decision point và communication đã rõ.
-- Backup/snapshot cuối được xác minh.
-- Không còn migration blocker nghiêm trọng.
-
-Trong cutover:
-
-1. Thông báo maintenance hoặc freeze window.
-2. Dừng hoặc giới hạn write theo plan.
-3. Chờ in-flight operation hoàn tất hoặc xử lý theo rule.
-4. Capture final snapshot/delta.
-5. Replay tới final watermark.
-6. Kiểm tra count, checksum và business invariant.
-7. Chuyển writer, endpoint hoặc routing.
-8. Chạy smoke test và synthetic transaction.
-9. Theo dõi error rate, latency, queue lag và data consistency.
-10. Ghi lại thời điểm chuyển và owner xác nhận.
-
-Sau cutover:
-
-- Theo dõi target theo canary/guardrail.
-- Giữ source read-only hoặc standby trong rollback window nếu policy cho phép.
-- Kiểm tra các integration, scheduled job và alert route.
-- Đối chiếu dữ liệu phát sinh sau cutover.
-- Thu hồi credential cũ khi đã hết rollback window.
-- Chỉ decommission sau khi owner xác nhận acceptance criteria.
-
-### Rollback condition
-
-Rollback cần có điều kiện định lượng và quyền quyết định. Ví dụ:
-
-- Data integrity check thất bại.
-- Error rate vượt threshold trong thời gian xác định.
-- SLO target vi phạm nghiêm trọng.
-- Critical dependency không hoạt động.
-- Security control hoặc audit logging không đáp ứng.
-- Delta lag không thể bắt kịp trong cửa sổ cho phép.
-
-Rollback database có ghi dữ liệu ở target là phức tạp. Không thể chỉ đổi DNS về source nếu source không nhận các write mới. Cần quy định write freeze, reverse replication hoặc reconciliation để tránh mất dữ liệu. Nếu không có reverse sync an toàn, phải dừng write và có quyết định rõ về authoritative copy.
-
-## Xác minh sau migration
-
-Acceptance criteria cần được định nghĩa trước khi migration. Không nên chỉ dựa vào “import job succeeded”.
-
-### Data validation
-
-- Số record/object và checksum.
-- Foreign key và relationship.
-- Schema/version validation.
-- Database constraints và sequence.
-- Object metadata và retention.
-- Event offsets và replay completeness.
-- Audit record coverage.
-- Source-to-target mapping completeness.
-- Missing, duplicate và orphan resource.
-- Data freshness và replication lag.
-
-### Functional validation
-
-- Developer đăng nhập và thấy đúng service.
-- Owner có thể thực hiện action được phép.
-- Template tạo repository đúng cấu trúc.
-- Pipeline build và publish artifact.
-- Deployment đạt Ready.
-- Adapter provision dependency.
-- Secret binding hoạt động với identity mới.
-- Logs, metrics, traces và alert tới đúng nơi.
-- Policy chặn request không hợp lệ.
-- Audit event ghi đúng actor và operation.
-- Quota, budget và billing mapping hoạt động.
-
-### Operational validation
-
-- Runbook và escalation đã cập nhật.
-- On-call biết cách xử lý lỗi.
-- Backup và restore target đã thử.
-- SLO và alert có baseline.
-- Capacity đủ cho peak và failover.
-- Cost allocation và billing đúng.
-- Support channel và ownership rõ.
-- Exit package và evidence được lưu theo retention.
-
-## Diễn tập portability và exit readiness
-
-Exit plan không được xem là hoàn chỉnh chỉ vì đã viết tài liệu. Cần chạy thử export, import và validation định kỳ.
-
-Các loại drill:
-
-- **Export drill:** tạo package, kiểm tra completeness, checksum và access.
-- **Restore drill:** import vào môi trường độc lập và xác minh dữ liệu.
-- **Portability drill:** chạy một workload hoặc capability trên target thay thế.
-- **Cutover rehearsal:** diễn tập freeze, final delta, routing và rollback.
-- **Credential rotation drill:** chuyển identity và thu hồi credential cũ.
-- **Provider outage exercise:** xác minh quy trình truy cập dữ liệu khi control plane cũ không khả dụng.
-
-Drill cần có scope nhỏ nhưng đại diện. Không nhất thiết di chuyển toàn bộ production mỗi quý; có thể chọn một service, database hoặc catalog domain và kiểm tra các bước chính.
-
-### Tần suất và evidence
-
-| Drill | Tần suất tham khảo | Evidence |
-|---|---|---|
-| Automated export | Hàng ngày/tuần theo data criticality | Manifest, checksum, status |
-| Restore sample | Hàng tháng/quý | Restore report và validation |
-| Portability test | Hàng quý hoặc sau thay đổi lớn | Target deployment evidence |
-| Exit tabletop | Hàng năm hoặc khi có trigger | Decision log, owner, gap list |
-| Cutover rehearsal | Trước migration thực tế | Timing, rollback result |
-| Access/credential review | Theo chu kỳ security | Permission diff và revocation evidence |
-
-Tần suất cần dựa trên RPO/RTO, tốc độ thay đổi và rủi ro. Một export chạy mỗi đêm nhưng chưa từng import thành công không chứng minh khả năng phục hồi.
-
-## Metrics cho export và exit readiness
-
-Cần đo cả việc export có chạy và khả năng sử dụng dữ liệu sau export.
-
-| Metric | Ý nghĩa |
-|---|---|
-| Export success rate | Tỷ lệ export hoàn tất theo lịch |
-| Export coverage | Tỷ lệ asset thuộc inventory đã được export |
-| Export freshness | Tuổi của bản export gần nhất |
-| Incremental lag | Độ trễ giữa source change và target copy |
-| Integrity pass rate | Tỷ lệ package vượt checksum/schema validation |
-| Restore success rate | Tỷ lệ restore test thành công |
-| Restore duration | Thời gian khôi phục tới trạng thái dùng được |
-| Portability coverage | Tỷ lệ critical capability có đường chuyển được kiểm chứng |
-| Unsupported dependency count | Số dependency chưa có phương án thay thế |
-| Exit lead time | Thời gian ước lượng để chuyển khỏi provider |
-| Data egress cost | Chi phí xuất dữ liệu |
-| Manual migration steps | Số bước cần can thiệp thủ công |
-| Credential rotation coverage | Tỷ lệ credential đã được thay sau migration |
-| Reconciliation gap | Số asset thiếu, thừa hoặc sai mapping |
-| Exit drill findings | Số vấn đề phát hiện và thời gian đóng |
-
-Không nên đặt target 100% cho mọi metric nếu có asset không cần export hoặc không thể portable hợp lý. Nhưng mỗi ngoại lệ phải có lý do, owner, risk acceptance và phương án xử lý.
-
-## Ví dụ: chuyển IDP và workload sang nền tảng đích
-
-Giả sử tổ chức đang dùng một IDP dựa trên managed Kubernetes, managed PostgreSQL, hosted Git integration và một catalog service. Provider thay đổi điều khoản hỗ trợ và chi phí, nên tổ chức quyết định chuyển control plane sang nền tảng mới và di chuyển một nhóm workload trước.
-
-### Inventory
-
-Phạm vi pilot gồm:
-
-- Catalog metadata của orders-api.
-- Template và pipeline definition.
-- Repository Git và image artifacts.
-- Database PostgreSQL của service.
-- Secret references và workload identity.
-- Deployment history và operational dashboards.
-- Policy baseline, quota và ownership metadata.
-
-Team xác định source of truth cho từng asset. Git là nguồn cho application/IaC; catalog là nguồn cho ownership; database là nguồn cho transactional data; secret manager là nguồn cho secret value.
-
-### Migration flow
-
-1. Export catalog và template với schema version cùng manifest.
-2. Mirror Git repository, tags, LFS và branch protection configuration.
-3. Copy image theo digest, kiểm tra signature và SBOM.
-4. Provision target runtime, network và database.
-5. Import database snapshot rồi stream changes qua replication.
-6. Tạo workload identity và secret binding mới; rotate credentials.
-7. Import service metadata và mapping source IDs sang target IDs.
-8. Deploy workload vào target với traffic nội bộ.
-9. Chạy contract, smoke, security và data validation.
-10. Đồng bộ delta cuối, freeze writer và chuyển traffic.
-11. Theo dõi error rate, latency, database lag và business transaction.
-12. Giữ source trong rollback window; sau acceptance thì revoke credential và decommission theo retention.
-
-### Acceptance criteria
-
-| Nhóm | Điều kiện |
-|---|---|
-| Data | Row counts, checksums và business invariants đạt |
-| Service | orders-api đạt Ready và smoke test thành công |
-| Delivery | Pipeline build/deploy từ target thành công |
-| Security | Workload identity least privilege; secret cũ đã rotate |
-| Observability | Logs, metrics, traces và alert có dữ liệu |
-| Operations | Runbook, on-call và ownership cập nhật |
-| Performance | Latency/error rate nằm trong guardrail |
-| Cost | Estimate và actual được gắn đúng team/service |
-| Recovery | Target backup và restore test thành công |
-
-Nếu một điều kiện critical không đạt, pilot chưa được xem là hoàn tất. Team cần khắc phục hoặc rollback theo decision record. Khi pilot thành công, có thể mở rộng theo nhóm workload có dependency tương tự.
-
-## Vai trò và trách nhiệm
-
-Exit plan liên quan nhiều owner; không nên giao toàn bộ cho platform team nếu dữ liệu thuộc service owner hoặc finance/security.
-
-| Vai trò | Trách nhiệm |
-|---|---|
-| Platform product owner | Phạm vi, roadmap, decision và communication |
-| Platform engineering | Export tooling, catalog, control plane và orchestration |
-| Service owner | Data validation, application behavior và acceptance |
-| Data owner/DBA | Consistency, schema, replication và restore |
-| Security | Access, encryption, key, credential rotation và audit |
-| SRE/operations | SLO, cutover, rollback, runbook và incident |
-| FinOps/Finance | Egress, license, cost allocation và contract cost |
-| Provider/integration owner | API mapping, adapter và dependency |
-| Compliance/legal owner | Retention, residency và evidence theo policy |
-
-Mỗi asset cần một accountable owner. Nếu không có owner, migration có thể hoàn tất về mặt kỹ thuật nhưng không ai xác nhận dữ liệu đúng hoặc có quyền xóa bản cũ.
-
-## Những sai lầm thường gặp
-
-- **Coi backup là portability:** bản backup có thể chỉ restore được vào cùng provider.
-- **Chỉ export dữ liệu chính:** bỏ quên metadata, owner, relation và audit.
-- **Không có source of truth:** các hệ thống cung cấp bản ghi mâu thuẫn.
-- **Dùng format mở nhưng thiếu schema:** target không hiểu semantics.
-- **Không có full snapshot watermark:** thay đổi trong lúc export có thể bị mất.
-- **Incremental export không có checkpoint:** retry gây thiếu hoặc trùng dữ liệu.
-- **Chỉ kiểm tra record count:** không phát hiện nội dung hoặc relation sai.
-- **Export secret plaintext:** tạo thêm rủi ro và kéo dài credential cũ.
-- **Không kiểm soát key:** package không giải mã được sau khi đóng provider account.
-- **Bỏ qua identity và policy:** workload chuyển nhưng không thể truy cập dependency.
-- **Chỉ copy template:** action và plugin độc quyền vẫn không chạy ở target.
-- **Không chuyển artifact provenance:** image có thể chạy nhưng không xác minh nguồn gốc.
-- **Dual-write không reconciliation:** source và target diverge.
-- **Không định nghĩa rollback cho dữ liệu đã ghi ở target:** quay lại source có thể mất write.
-- **Decommission quá sớm:** mất cơ hội rollback hoặc audit.
-- **Giữ source vô thời hạn:** tiếp tục trả phí và giữ credential không cần thiết.
-- **Không diễn tập restore:** export job xanh nhưng import thực tế thất bại.
-- **Không đo egress và exit lead time:** quyết định rời provider thiếu cơ sở.
-
-## Checklist duy trì đường xuất dữ liệu và kế hoạch rời nền tảng
-
-| Nhóm | Câu hỏi cần xác nhận |
-|---|---|
-| Inventory | Control plane và data plane assets đã được liệt kê chưa? |
-| Ownership | Mỗi asset có business owner, technical owner và source of truth không? |
-| Classification | Sensitivity, residency và retention có được xác định không? |
-| Export contract | Scope, schema, version, full/incremental và error semantics có rõ không? |
-| Formats | Có format có thể đọc, xử lý và import vào target không? |
-| Consistency | Snapshot watermark, transaction consistency và delta capture có được định nghĩa không? |
-| Integrity | Có checksum, manifest, count, schema và business validation không? |
-| Security | Có access scope, encryption, key ownership, audit và retention không? |
-| Secrets | Có kế hoạch recreate, rotate, reissue và revoke không? |
-| Dependencies | Có inventory provider-specific API, plugin, identity, workflow và runtime không? |
-| Mapping | Có source-to-target ID, schema, enum, unit và policy mapping không? |
-| Target | Target có capability, capacity, SLO và skills cần thiết không? |
-| Cutover | Có freeze, final delta, routing, owner và communication không? |
-| Rollback | Có trigger, authoritative data source và reverse-sync strategy không? |
-| Validation | Có data, functional, security và operational acceptance criteria không? |
-| Drills | Export, restore, portability và cutover đã được diễn tập chưa? |
-| Metrics | Có export coverage, freshness, restore success, egress và exit lead time không? |
-| Decommission | Có retention, credential revocation, data deletion và contract closure không? |
-
-## Kết luận
-
-Duy trì đường xuất dữ liệu và kế hoạch rời nền tảng giúp tổ chức giữ quyền kiểm soát đối với dữ liệu, cấu hình và năng lực vận hành của IDP. Khả năng này cần inventory có owner, export contract có version, snapshot và delta nhất quán, manifest/checksum có thể xác minh, bảo mật key và credential, cùng mapping rõ ràng sang hệ thống đích.
-
-Đội platform engineering nên xem exit readiness là một năng lực vận hành liên tục. Export cần được chạy và kiểm tra định kỳ; restore và portability cần được diễn tập; migration cần có acceptance criteria, cutover, rollback và decommission plan. Khi các phần này được chuẩn bị trước, tổ chức có thể thay đổi provider hoặc kiến trúc theo nhu cầu mà vẫn bảo vệ tính toàn vẹn dữ liệu, quyền truy cập, khả năng phục vụ và trách nhiệm của từng team.
-
+Đây là cấu trúc minh họa. Checksum phải là giá trị tính từ bytes thực; không dùng placeholder khi nghiệm thu production export.
+
+## 8. Point-in-time consistency và incremental export
+
+### 8.1. Vấn đề consistency
+
+Nếu catalog export lúc 10:00, database snapshot lúc 10:15 và IAM metadata lúc 10:45, bundle có thể mô tả các trạng thái không đồng nhất:
+- Service đã đổi owner nhưng database metadata vẫn cũ.
+- Resource đã bị xóa nhưng catalog còn reference.
+- Secret binding đã rotate nhưng config export chứa version trước.
+- Deployment metadata tham chiếu artifact không có trong bundle.
+
+### 8.2. Consistency strategies
+
+- Point-in-time snapshot.
+- Quiesce/freeze writes trong cutover window.
+- Database transaction snapshot.
+- Change data capture (CDC).
+- Event sequence/watermark.
+- Versioned object manifests.
+- Cross-system reconciliation.
+
+Không phải hệ thống nào cũng hỗ trợ global transaction. Ghi rõ consistency level và known gaps.
+
+### 8.3. Full export và incremental export
+
+- Full export tạo baseline đầy đủ.
+- Incremental export ghi thay đổi kể từ watermark/checkpoint.
+- Periodic full snapshot giúp kiểm tra drift và đơn giản hóa recovery.
+- Incremental stream cần có ordering, deduplication và replay semantics.
+
+### 8.4. Watermark
+
+Mỗi incremental export cần ghi:
+- Start/end cursor.
+- Source transaction/time boundary.
+- Event sequence.
+- Schema version.
+- Partition status.
+- Retry checkpoint.
+- Last committed watermark.
+
+Chỉ advance watermark sau khi mọi partition bắt buộc đã được xác nhận và manifest được commit.
+
+### 8.5. Delete/tombstone semantics
+
+Export cần biểu diễn:
+- Record mới.
+- Record cập nhật.
+- Record bị xóa.
+- Soft delete.
+- Retention expiry.
+- Resource decommission.
+- Relationship removed.
+
+Nếu chỉ export records hiện còn, target có thể giữ lại dữ liệu đã bị xóa ở source.
+
+## 9. Export catalog, resource metadata và dependency graph
+
+### 9.1. Service catalog export
+
+Cần bao gồm:
+- Service ID/name.
+- Description/domain.
+- Owner/team/contact.
+- Lifecycle state.
+- Environment/region.
+- Criticality/support tier.
+- SLO/SLI references.
+- API and template versions.
+- Data classification.
+- Dependencies/dependents.
+- Resource references.
+- Repository links.
+- Runbook/docs links.
+
+### 9.2. Resource inventory
+
+Mỗi resource cần:
+- Stable source ID.
+- Provider/resource type.
+- Region/account/project.
+- Environment.
+- Tags/labels.
+- Owner/service ID.
+- Created/updated timestamps.
+- Lifecycle status.
+- Dependencies.
+- Configuration reference.
+- Exportability/portability status.
+
+### 9.3. Dependency graph
+
+Thứ tự migration thường phụ thuộc graph:
+- Identity/secrets.
+- Network/DNS.
+- Shared data services.
+- Runtime/cluster.
+- Platform APIs/workflows.
+- Applications.
+- Observability/support.
+
+Export graph với stable IDs và relationship types. Không chỉ export một danh sách phẳng.
+
+### 9.4. Detect orphaned assets
+
+Trước exit:
+- Resource không có owner.
+- Service không có repository.
+- Secret không có consumer.
+- DNS record không có workload.
+- Storage object không có retention owner.
+- Alert không có contact.
+- Artifact không có release reference.
+
+Orphaned assets cần owner xác nhận migrate, archive hoặc delete.
+
+## 10. Export source code, templates, configuration và artifacts
+
+### 10.1. Source repositories
+
+- Mirror repositories theo policy.
+- Giữ branches, tags và commit history nếu cần.
+- Preserve submodules/LFS.
+- Ghi repository permissions/memberships dưới dạng metadata.
+- Export issue/PR history nếu cần audit.
+- Verify signed commits/tags khi áp dụng.
+
+### 10.2. Templates and scaffolding
+
+- Template source.
+- Template version and metadata.
+- Input schema.
+- Hooks/actions.
+- Generated project examples.
+- Dependency versions.
+- License/ownership.
+- Compatibility matrix.
+- Migration notes.
+
+### 10.3. Configuration and policy
+
+Export:
+- Declarative manifests.
+- Environment configuration.
+- Policy source and version.
+- Admission rules.
+- Quota definitions.
+- Network intent.
+- Deployment configuration.
+- Feature flag metadata.
+
+Không export secret values cùng config bundle.
+
+### 10.4. Build artifacts
+
+- Container images.
+- Package artifacts.
+- SBOM.
+- Signatures/attestations.
+- Build provenance.
+- Artifact digest.
+- Registry metadata.
+- Retention labels.
+
+Giữ digest và signature để xác minh artifact không bị thay đổi khi copy registry.
+
+### 10.5. Toolchain portability
+
+Ghi rõ:
+- Required CLI/tool versions.
+- Build runner assumptions.
+- Registry protocol.
+- Plugin dependencies.
+- Proprietary actions.
+- License constraints.
+- Runtime assumptions.
+
+Source code có thể portable nhưng pipeline vẫn bị khóa vào runner hoặc marketplace action độc quyền.
+
+## 11. Database, object và event data export
+
+### 11.1. Relational databases
+
+Các lựa chọn:
+- Logical SQL dump.
+- Native backup.
+- Snapshot.
+- CDC/replication.
+- Table-level export.
+- Schema-only export.
+
+Cần xác minh:
+- Engine/version compatibility.
+- Extensions.
+- Collation/encoding.
+- Sequences.
+- Large objects.
+- Stored procedures.
+- Roles/grants.
+- Partitioning.
+- Transaction consistency.
+- Referential integrity.
+
+### 11.2. Object storage
+
+Export:
+- Object bytes.
+- Key/path.
+- Version ID.
+- Metadata/tags.
+- Content type.
+- Retention/legal hold.
+- Encryption metadata.
+- Checksums.
+- Multipart/large object information.
+
+Cần xử lý object versioning, delete markers, lifecycle rules và access control.
+
+### 11.3. Event streams
+
+Export có thể bao gồm:
+- Topic/stream definitions.
+- Partition count.
+- Retention settings.
+- Schema registry records.
+- Consumer group metadata.
+- Offsets/checkpoints.
+- Event payloads nếu retention và privacy cho phép.
+- Ordering/partition key semantics.
+
+Không giả định event stream có thể replay vô hạn. Xác định retention, ordering và idempotency requirements.
+
+### 11.4. Data validation
+
+- Record counts.
+- Checksums.
+- Schema validation.
+- Referential integrity.
+- Aggregate totals.
+- Sampling.
+- Business invariants.
+- Duplicate/missing records.
+- CDC lag.
+- Consumer replay tests.
+
+Business owner phải xác nhận semantic correctness, không chỉ infrastructure owner.
+
+## 12. Secrets, identity và encryption keys
+
+### 12.1. Secrets không phải dữ liệu export thông thường
+
+Generic export bundle không nên chứa plaintext:
+- Passwords.
+- API tokens.
+- Private keys.
+- Client secrets.
+- Database credentials.
+- Signing keys.
+- Recovery codes.
+
+Export metadata:
+- Secret reference/ID.
+- Owning service.
+- Purpose.
+- Rotation policy.
+- Expiry.
+- Consumer identity.
+- Key version/reference.
+- Reissue/recreation procedure.
+
+### 12.2. Reissue/rotate thay vì copy secret
+
+Khi chuyển platform:
+1. Tạo identity/secret store ở target.
+2. Cấp credential mới.
+3. Cập nhật workload bindings.
+4. Test access.
+5. Cutover.
+6. Revoke credential cũ.
+7. Audit rotation.
+
+Nếu key material phải chuyển theo legal/technical requirement, dùng approved key migration process và HSM/KMS controls.
+
+### 12.3. Identity mapping
+
+Cloud IAM roles, service accounts, workload identity và group memberships thường không tương thích nguyên trạng giữa providers. Tạo mapping:
+- Source principal.
+- Target principal.
+- Permissions needed.
+- Resource scope.
+- Owner/approver.
+- Expiry.
+- Validation test.
+
+Không chuyển quyền rộng chỉ để làm migration dễ hơn.
+
+### 12.4. Key management
+
+Xác định:
+- Ai kiểm soát encryption keys?
+- Key có exportable không?
+- Có HSM-backed/non-exportable key?
+- Có key escrow/recovery?
+- Rotation và revocation process?
+- Data có thể decrypt sau contract termination không?
+- Target có hỗ trợ algorithm/key size không?
+
+Không hứa portability của encrypted data nếu tổ chức không thể truy cập key cần thiết.
+
+## 13. Infrastructure state và resource reconstruction
+
+### 13.1. IaC source khác state
+
+- IaC source mô tả desired resources.
+- State ánh xạ resource addresses với provider objects.
+- Provider IDs có thể không hợp lệ ở target.
+- State có thể chứa sensitive values.
+
+Cần export cả source và state theo quyền hạn phù hợp, nhưng không đưa state file vào public bundle.
+
+### 13.2. State export controls
+
+- Encrypt at rest/in transit.
+- Restrict access.
+- Record state version/serial.
+- Lock state during snapshot.
+- Verify checksum.
+- Keep recovery copy.
+- Test import/migration in isolated workspace.
+- Remove stale provider references only through controlled migration.
+
+### 13.3. Reconstruct instead of copy
+
+Một số resources nên tạo mới:
+- Network topology.
+- Managed identities.
+- Cluster objects.
+- Provider-managed databases.
+- Certificates.
+- Load balancers.
+- Cloud-specific policy.
+
+Dùng declarative source và mapping để dựng target tương đương, sau đó migrate data/workload.
+
+### 13.4. Resource mapping matrix
+
+| Source resource | Target equivalent | Transfer approach | Validation |
+| --- | --- | --- | --- |
+| Managed Kubernetes | Target Kubernetes | Recreate cluster, redeploy workloads | Runtime conformance |
+| Managed PostgreSQL | Target PostgreSQL | Logical/native migration | Counts, constraints, app tests |
+| Cloud IAM role | Target workload identity | Recreate least-privilege mapping | AuthZ tests |
+| Object storage bucket | Target object store | Bulk copy + delta sync | Checksums, metadata |
+| Provider secrets | Target secret manager | Reissue/rotate | Workload access |
+| Managed queue | Target broker | Recreate topology, replay required events | Ordering/consumer tests |
+| Provider monitoring | Portable telemetry stack | Export rules/dashboards, reconfigure agents | Alert and SLO tests |
+
+## 14. Nhận diện lock-in và mức độ portability
+
+### 14.1. Lock-in dimensions
+
+- Data format/API.
+- Managed service semantics.
+- Proprietary workflow engine.
+- IAM and policy syntax.
+- Networking.
+- Observability backend.
+- CI/CD runner/actions.
+- Artifact registry.
+- Billing/quota model.
+- Provider support and contracts.
+- Operational skills.
+
+### 14.2. Portability classification
+
+| Level | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| P0 — Exportable | Có thể lấy ra ở documented format | Markdown, JSON, Git source |
+| P1 — Portable | Có thể dùng trên nhiều target với ít thay đổi | OCI image, OpenAPI, Terraform modules |
+| P2 — Convertible | Cần transform/mapping | IAM policies, managed database config |
+| P3 — Reconstructable | Tạo lại từ source/config, không copy nguyên trạng | Cluster, network, managed identity |
+| P4 — Provider-bound | Phụ thuộc provider-specific feature hoặc non-exportable key | Proprietary service behavior, HSM key |
+
+### 14.3. Portability register
+
+Mỗi capability cần:
+- Portability level.
+- Export interface.
+- Export frequency.
+- Target alternatives.
+- Conversion effort.
+- Non-portable dependencies.
+- Key/identity constraints.
+- Estimated migration time/cost.
+- Owner.
+- Last test date.
+
+### 14.4. Đừng loại bỏ mọi provider-specific feature
+
+Provider-specific service có thể mang lại reliability, security hoặc cost benefit. Mục tiêu không phải tránh mọi lock-in; mục tiêu là hiểu lock-in, có data access, có phương án thay thế và chấp nhận trade-off có chủ đích.
+
+## 15. Exit triggers và decision governance
+
+### 15.1. Trigger có thể kích hoạt exit assessment
+
+- Provider contract/price thay đổi đáng kể.
+- Service end-of-life hoặc support quality giảm.
+- Data residency/compliance không còn đáp ứng.
+- Reliability/SLO không đạt kéo dài.
+- Strategic architecture thay đổi.
+- M&A hoặc tổ chức tách domain.
+- Security risk không thể giảm.
+- Platform capability không còn phù hợp workload.
+- Vendor lock-in vượt risk appetite.
+- Internal platform được thay thế.
+
+### 15.2. Exit decision không chỉ là quyết định kỹ thuật
+
+Cần:
+- Executive/business sponsor.
+- Platform product owner.
+- Service/data owners.
+- Security/privacy/legal.
+- Infrastructure/FinOps.
+- Procurement/vendor management.
+- Application consumer representatives.
+- Operations/support owners.
+
+### 15.3. Exit assessment
+
+Đánh giá:
+- Scope/workloads.
+- Data volume/sensitivity.
+- Dependencies.
+- Portability level.
+- Target readiness.
+- Migration effort.
+- Dual-run cost.
+- Contract termination notice.
+- Support overlap.
+- Regulatory obligations.
+- Rollback/fallback.
+- Data deletion evidence.
+
+### 15.4. Decision record
+
+Ghi:
+- Exit reason.
+- Alternatives considered.
+- Approved scope.
+- Target environment.
+- Decision owner.
+- Risk acceptance.
+- Budget/capacity.
+- Timeline.
+- Success criteria.
+- Stop/rollback conditions.
+- Contract/data deletion obligations.
+
+## 16. Exit plan lifecycle và các giai đoạn
+
+~~~mermaid
+flowchart TD
+    A["Trigger or scheduled exit review"] --> B["Assess scope, risks and portability"]
+    B --> C["Approve target, budget and decision owners"]
+    C --> D["Inventory and baseline source data"]
+    D --> E["Build and test export path"]
+    E --> F["Prepare target platform and mappings"]
+    F --> G["Bulk export and initial migration"]
+    G --> H["Incremental sync and reconciliation"]
+    H --> I["Cutover readiness decision"]
+    I --> J{"Acceptance criteria pass?"}
+    J -->|No| H
+    J -->|Yes| K["Cut over traffic and operations"]
+    K --> L["Observe target and retain rollback window"]
+    L --> M["Decommission source and verify deletion"]
+    M --> N["Close contracts and archive evidence"]
+~~~
+
+### 16.1. Phase 0 — Readiness
+
+- Exit inventory.
+- Portability register.
+- Data classification.
+- Export contracts.
+- Independent destination.
+- Target platform options.
+- Exit owner and decision rights.
+
+### 16.2. Phase 1 — Target preparation
+
+- Network/DNS.
+- Identity and access.
+- Runtime/cluster.
+- Databases/storage.
+- CI/CD and registry.
+- Secrets and keys.
+- Monitoring/logging.
+- Support/on-call.
+- Runbooks and catalog.
+
+### 16.3. Phase 2 — Initial export/migration
+
+- Freeze schema/config versions.
+- Capture consistent baseline.
+- Export source data.
+- Transfer artifacts.
+- Transform incompatible formats.
+- Load target.
+- Validate checksums and semantic invariants.
+
+### 16.4. Phase 3 — Delta sync
+
+- Enable CDC/event replication if applicable.
+- Track lag/watermarks.
+- Reconcile updates/deletes.
+- Validate target continuously.
+- Keep source as authoritative until cutover.
+- Test rollback.
+
+### 16.5. Phase 4 — Cutover
+
+- Announce maintenance/change window.
+- Freeze or restrict writes if needed.
+- Capture final delta.
+- Apply final changes.
+- Validate critical journeys.
+- Switch DNS/routing/credentials.
+- Confirm target observability and on-call.
+- Declare source read-only or stop writes.
+
+### 16.6. Phase 5 — Stabilization and exit
+
+- Observe SLO and error rates.
+- Keep rollback window.
+- Resolve defects.
+- Verify consumer acceptance.
+- Decommission old integrations.
+- Revoke credentials.
+- Retain required records.
+- Delete data according to contract/policy.
+- Close provider agreement and archive evidence.
+
+## 17. Migration runbook và RACI
+
+### 17.1. Roles
+
+| Role | Responsibility |
+| --- | --- |
+| Executive sponsor | Business decision, funding and risk |
+| Exit/migration lead | End-to-end plan, dependencies and status |
+| Platform owner | Source platform exports and shutdown |
+| Data owner | Data scope, integrity and retention approval |
+| Application owner | Workload readiness and business validation |
+| Infrastructure owner | Target resources, network and runtime |
+| Security authority | Identity, keys, threat and control approval |
+| Legal/procurement | Contract, residency and deletion clauses |
+| FinOps | Cost, dual-run and termination |
+| Operations/incident commander | Cutover, support and rollback coordination |
+| Consumer representative | Developer workflow acceptance |
+
+### 17.2. RACI mẫu
+
+| Activity | Exit lead | Platform | Data/App owner | Infra | Security/Legal |
+| --- | --- | --- | --- | --- | --- |
+| Define exit scope | A/R | C | C | C | C |
+| Inventory platform assets | C | A/R | R | R | C |
+| Approve data scope | C | C | A/R | I | C |
+| Build export path | C | A/R | R | C | C |
+| Prepare target | C | C | C | A/R | C |
+| Validate business data | C | C | A/R | C | C |
+| Approve security controls | I | C | C | C | A/R |
+| Execute cutover | A | R | R | R | C |
+| Approve final acceptance | A | C | R | C | C |
+| Verify deletion/contract closure | C | R | C | I | A/R |
+
+Mỗi activity cần một accountable owner. Điều chỉnh bảng theo organizational authority thực tế.
+
+### 17.3. Migration runbook fields
+
+- Change/exit ID.
+- Source/target environment.
+- Scope and exclusions.
+- Data classification.
+- Owners and contacts.
+- Preconditions.
+- Export snapshot ID.
+- Schema versions.
+- Transfer method.
+- Validation evidence.
+- Cutover timeline.
+- Stop conditions.
+- Rollback steps.
+- Communication plan.
+- Support coverage.
+- Final acceptance.
+- Deletion/retention evidence.
+
+### 17.4. Handoff giữa các teams
+
+Receiving team phải nhận:
+- Data manifest.
+- Resource mapping.
+- Dependencies.
+- Access and key ownership.
+- Runbooks.
+- SLO/support profile.
+- Known issues.
+- Incident history.
+- Backup/restore evidence.
+- Open risks.
+- Contact routes.
+
+Chỉ chuyển ticket hoặc ownership metadata không đồng nghĩa migration handoff đã hoàn tất.
+
+## 18. Validation, reconciliation và acceptance criteria
+
+### 18.1. Technical validation
+
+- Export job complete.
+- All partitions present.
+- Checksums match.
+- Schema valid.
+- Object counts match.
+- Referential integrity passes.
+- Artifacts digest/signatures verified.
+- Resource mappings resolved.
+- Secrets reissued and access tested.
+- Audit evidence preserved.
+
+### 18.2. Business validation
+
+- Application reads/writes expected data.
+- Transaction totals reconcile.
+- User journeys pass.
+- Event consumers resume correctly.
+- No unexpected duplicate/lost records.
+- Data classification/retention preserved.
+- Service owners approve results.
+
+### 18.3. Operational validation
+
+- Alerts route to target owners.
+- On-call schedule active.
+- Runbooks current.
+- Backup/restore works.
+- SLO dashboards available.
+- Support contacts correct.
+- Incident process tested.
+- Cost/quota monitored.
+
+### 18.4. Acceptance matrix
+
+| Area | Example acceptance criteria | Evidence |
+| --- | --- | --- |
+| Data completeness | Required record/object counts reconcile | Export/load reports |
+| Integrity | Checksums and business invariants pass | Validation report |
+| Configuration | Critical config mapped and reviewed | Config diff |
+| Identity | Workload access least-privilege tests pass | Auth test/audit |
+| Runtime | Workload healthy under expected load | Smoke/load tests |
+| Observability | Alerts and dashboards functional | Test event |
+| Operations | On-call and runbooks accepted | Handoff record |
+| Compliance | Retention/residency controls preserved | Approval/evidence |
+| Cost | Target cost within approved range | FinOps forecast |
+| Consumer experience | Critical developer journeys pass | Acceptance sign-off |
+
+### 18.5. Reconciliation
+
+- Compare counts and aggregates.
+- Compare changed records after watermark.
+- Detect orphaned references.
+- Validate deletes/tombstones.
+- Resolve conflicts.
+- Record exceptions.
+- Obtain data owner sign-off.
+
+Không chỉ so sánh tổng row count nếu data transformations có thể làm thay đổi representation. Kiểm tra business invariants.
+
+## 19. Cutover, rollback và fallback
+
+### 19.1. Cutover readiness gate
+
+Trước khi switch:
+- Target capacity and quota ready.
+- Export lag within threshold.
+- Final snapshot verified.
+- Identity/secrets tested.
+- DNS/routing plan ready.
+- Application smoke tests pass.
+- Support/on-call staffed.
+- Rollback path tested.
+- Consumers informed.
+- Decision authority available.
+
+### 19.2. Cutover patterns
+
+- Big bang: chuyển trong maintenance window.
+- Blue/green: source và target cùng tồn tại, chuyển traffic.
+- Canary: chuyển một phần consumer/workload.
+- Domain-by-domain: chuyển theo service group.
+- Read replica/CDC: đồng bộ data trước rồi promote target.
+- Strangler: chuyển từng capability khỏi platform cũ.
+
+Chọn pattern theo consistency, write behavior, dependency và rollback feasibility.
+
+### 19.3. Rollback criteria
+
+- Data validation fail.
+- Critical user journey fail.
+- Error rate/SLO vượt threshold.
+- Identity/permission incorrect.
+- Data replication lag quá mức.
+- Target capacity/performance không đạt.
+- On-call/support không sẵn sàng.
+- Security/compliance gate fail.
+
+### 19.4. Rollback không phải luôn là đổi DNS
+
+Nếu target đã nhận writes, source có thể stale. Cần xác định:
+- Write authority tại mỗi stage.
+- Reverse replication có hỗ trợ không.
+- Conflict resolution.
+- Data loss window.
+- Read-only mode.
+- Reconciliation trước khi quay lại.
+- Decision owner cho rollback.
+
+### 19.5. Fallback khi không thể quay lại
+
+Nếu source đã bị decommission hoặc provider không hỗ trợ reverse sync:
+- Có recovery environment độc lập?
+- Có snapshot cuối cùng?
+- Có export delta?
+- Có thể phục hồi read-only service?
+- Business continuity plan nào áp dụng?
+- Ai chấp nhận data loss/RTO deviation?
+
+Ghi rõ giới hạn này trước cutover.
+
+~~~mermaid
+sequenceDiagram
+    participant Lead as Migration lead
+    participant Source as Source platform
+    participant Target as Target platform
+    participant Owners as Data and service owners
+    Lead->>Source: Freeze or restrict writes
+    Source-->>Lead: Confirm final snapshot and watermark
+    Lead->>Target: Apply final delta and reconcile
+    Target-->>Owners: Run technical and business validation
+    alt Acceptance criteria pass
+        Owners-->>Lead: Approve cutover
+        Lead->>Target: Enable writes and production traffic
+        Lead->>Source: Keep read-only during rollback window
+    else Acceptance criteria fail
+        Owners-->>Lead: Reject cutover with evidence
+        Lead->>Source: Restore source write authority
+        Lead->>Target: Stop writes and preserve evidence
+    end
+~~~
+
+## 20. Retention, deletion và contract closure
+
+### 20.1. Data retention after exit
+
+Xác định:
+- Records cần giữ vì audit.
+- Records có legal hold.
+- Backup expiration.
+- Logs/telemetry retention.
+- Support/incident history.
+- Personal data deletion.
+- Provider residual copies.
+- Encryption key destruction.
+- Evidence of deletion.
+
+### 20.2. Deletion process
+
+1. Inventory data còn ở source.
+2. Phân loại retention/legal hold.
+3. Nhận approval data/legal owner.
+4. Xác nhận export/restore acceptance.
+5. Revoke access and credentials.
+6. Delete active data.
+7. Expire backups theo policy/contract.
+8. Yêu cầu provider deletion evidence khi có.
+9. Archive audit record.
+10. Verify no active integrations remain.
+
+### 20.3. Cryptographic erasure
+
+Trong một số hệ thống, hủy encryption key có thể làm dữ liệu không thể truy cập. Chỉ dùng khi:
+- Key scope được hiểu rõ.
+- Không ảnh hưởng dữ liệu khác.
+- Legal hold/retention đã được xử lý.
+- Backup/key copies đã được đánh giá.
+- Approval đúng authority.
+- Evidence được ghi.
+
+### 20.4. Contract closure
+
+Kiểm tra:
+- Notice period.
+- Data export rights.
+- Exit assistance.
+- Egress/transfer fees.
+- Data deletion certification.
+- Support during transition.
+- License termination.
+- Subprocessor obligations.
+- Audit rights.
+- Final invoice/usage.
+- Access revocation.
+
+Không ký xác nhận xóa dữ liệu trước khi kiểm chứng retention và legal obligations.
+
+## 21. Security và governance của export path
+
+### 21.1. Export authorization
+
+- Scope-based permissions.
+- Separation of duties.
+- Approval for sensitive export.
+- Time-bound credentials.
+- Destination allowlist.
+- Audit every export.
+- Rate limits/abuse controls.
+- Dual control for key operations.
+
+### 21.2. Integrity and authenticity
+
+- Checksums.
+- Digital signatures.
+- Manifest.
+- Timestamp.
+- Source identity.
+- Schema version.
+- Export job ID.
+- Immutable audit trail.
+
+### 21.3. Supply-chain integrity
+
+Với source/artifacts:
+- Preserve commit hashes.
+- Verify signatures.
+- Preserve SBOM/provenance.
+- Copy registry digests.
+- Validate package checksums.
+- Record build origin.
+- Re-scan artifacts at target.
+
+### 21.4. Data leakage prevention
+
+- Mask/redact where appropriate.
+- Separate restricted data.
+- Verify destination owner.
+- Use private transfer channels.
+- Expire temporary links.
+- Avoid email attachments for large sensitive exports.
+- Monitor unexpected export volume.
+- Alert on unusual access.
+
+### 21.5. Provider exit assistance
+
+Hợp đồng nên quy định:
+- Export API/format.
+- Assistance duration.
+- Data access during transition.
+- Rate limits.
+- Egress charges.
+- Schema documentation.
+- Deletion certificate.
+- Audit cooperation.
+- Subprocessor handling.
+- Support contacts.
+
+## 22. Diễn tập export và exit readiness
+
+### 22.1. Không chờ đến lúc exit thật
+
+Diễn tập có thể:
+- Export một service catalog domain.
+- Restore database vào sandbox.
+- Rebuild workload từ Git/IaC.
+- Copy OCI artifacts sang registry khác.
+- Recreate IAM bindings.
+- Validate docs/support contacts.
+- Simulate provider API unavailable.
+- Test independent storage access.
+
+### 22.2. Exercise levels
+
+| Level | Exercise | Cadence tham chiếu |
+| --- | --- | --- |
+| L0 | Metadata/API export test | Hàng tháng |
+| L1 | Restore sample dataset | Hàng quý |
+| L2 | Rebuild representative workload | 6 tháng |
+| L3 | Domain migration/cutover simulation | Hàng năm hoặc theo risk |
+| L4 | Full provider exit rehearsal | Theo criticality/contract |
+
+Cadence là gợi ý; điều chỉnh theo risk, data volume và contract.
+
+### 22.3. Exit drill scenario
+
+- Provider API không còn truy cập.
+- Export destination vẫn hoạt động.
+- Team dựng target resource từ IaC.
+- Database được restore/replay.
+- Identity được reissue.
+- Application được deploy.
+- DNS cutover giả lập.
+- SLO và support route được test.
+- Data reconciliation hoàn tất.
+
+### 22.4. Drill outputs
+
+- Actual export duration.
+- Missing assets.
+- Data loss/lag.
+- Restore success.
+- Manual steps.
+- Required skills.
+- Cost.
+- RTO/RPO achieved.
+- Contract gaps.
+- Corrective actions/owners.
+
+### 22.5. Exit readiness scorecard
+
+Không dùng điểm tổng để che giấu một critical gap. Báo riêng:
+- Export completeness.
+- Restore success.
+- Portability level.
+- Dependency coverage.
+- Key access/reissue readiness.
+- Target platform readiness.
+- Operational handoff.
+- Contract/legal readiness.
+- Data deletion evidence.
+
+## 23. Metrics và economics của portability
+
+### 23.1. Export metrics
+
+- Export success rate.
+- Export freshness/lag.
+- Export duration.
+- Data volume/throughput.
+- Checksum/schema failures.
+- Missing partition rate.
+- Restore/import success.
+- Cost per export/GB.
+- Failed job recovery time.
+
+### 23.2. Portability metrics
+
+- Percentage critical assets with documented export.
+- Percentage data schemas documented.
+- Percentage workloads rebuildable from source/IaC.
+- Percentage artifacts mirrored.
+- Number of provider-bound dependencies.
+- Estimated migration effort by capability.
+- Exit drill pass rate.
+- Time to restore target workload.
+
+### 23.3. Exit readiness metrics
+
+- Inventory completeness.
+- Named data/resource owners.
+- Tested target mappings.
+- Key/identity migration readiness.
+- Contract exit clause coverage.
+- RPO/RTO achieved in drill.
+- Unresolved critical blockers.
+- Data deletion evidence completeness.
+
+### 23.4. Cost metrics
+
+- Data egress/transfer cost.
+- Dual-run cost.
+- Target platform cost.
+- Migration engineering effort.
+- Provider exit assistance cost.
+- Archive/retention cost.
+- License overlap.
+- Decommission savings.
+
+### 23.5. Không tối ưu portability bằng mọi giá
+
+Abstraction quá mức có thể:
+- Làm mất provider-specific benefits.
+- Tăng operational complexity.
+- Giảm performance.
+- Tạo lowest-common-denominator platform.
+- Tăng maintenance burden.
+
+Chấp nhận provider-specific capabilities khi lợi ích rõ, nhưng ghi portability level, alternatives, exit cost và owner.
+
+## 24. Case study: rời một managed IDP capability
+
+**Bối cảnh giả định:** Công ty Hải Đăng có 20 application teams sử dụng IDP. Platform dùng managed PostgreSQL, managed Kubernetes, provider IAM, proprietary workflow engine và cloud registry. Tổ chức quyết định chuyển một domain sang infrastructure account mới vì thay đổi data residency và cost model.
+
+### 24.1. Scope
+
+- 12 production services.
+- 18 PostgreSQL databases.
+- 6 object storage buckets.
+- 30 container images.
+- Service catalog metadata.
+- Deployment manifests and pipeline definitions.
+- IAM/secret bindings.
+- Runbooks, SLOs và support contacts.
+
+### 24.2. Portability assessment
+
+| Asset | Portability | Action |
+| --- | --- | --- |
+| Git source | P1 | Mirror repositories |
+| Container images | P1 | Copy OCI digest/signatures |
+| Service catalog | P0 | Export JSON and validate relationships |
+| Database data | P2 | Logical replication/restore |
+| IAM roles | P2 | Recreate least-privilege mappings |
+| Managed Kubernetes | P3 | Rebuild target cluster |
+| Proprietary workflows | P2/P3 | Rewrite to target orchestrator |
+| Secrets | P2 | Reissue and rotate |
+| Provider monitoring | P2 | Recreate dashboards/alerts |
+
+### 24.3. Migration plan
+
+1. Assign exit lead and domain owners.
+2. Inventory all services, resources and dependencies.
+3. Confirm target region/data residency.
+4. Build export path to organization-controlled storage.
+5. Mirror source and artifacts.
+6. Provision target network/runtime/identity.
+7. Restore database baseline.
+8. Enable CDC and incremental sync.
+9. Rebuild deployment workflows.
+10. Validate service catalog, SLO and support profiles.
+11. Run representative workload rehearsal.
+12. Freeze writes in cutover window.
+13. Apply final delta and reconcile.
+14. Switch traffic and verify business journeys.
+15. Observe through rollback window.
+16. Decommission old resources and verify deletion.
+
+### 24.4. Acceptance criteria
+
+- Database records and business totals reconcile.
+- All required images verified by digest.
+- Workload identity least-privilege tests pass.
+- Critical service journeys meet SLO.
+- Incident route reaches target on-call.
+- Runbooks and docs reflect target architecture.
+- No unresolved critical dependency on old platform.
+- Data owner and application owners approve.
+- Deletion/retention evidence is recorded.
+
+### 24.5. Lessons
+
+- Export path được xây trước khi exit decision.
+- Resource inventory và dependency graph giúp xác định thứ tự migration.
+- Secrets được reissue thay vì copy plaintext.
+- Proprietary workflow cần rewrite và test, không thể chỉ export file.
+- Data owner xác nhận business integrity.
+- Operations/support phải chuyển cùng workload.
+- Source chỉ được decommission sau acceptance và rollback decision.
+
+## 25. Bài tập thực hành: thiết kế export path và exit plan
+
+**Bối cảnh giả định:** Một tổ chức dùng IDP cho 35 application teams. Nền tảng cung cấp:
+- Service catalog.
+- Git templates.
+- Provisioning API.
+- Managed PostgreSQL.
+- Kubernetes deployment.
+- Secrets manager.
+- CI/CD runner.
+- Observability.
+- Policy-as-code.
+
+Provider thông báo sẽ ngừng một managed workflow service sau 9 tháng. Một số dữ liệu có retention 7 năm và một số workload cần 24x7.
+
+### 25.1. Nhiệm vụ
+
+1. Xây data/resource inventory.
+2. Phân loại sensitivity, ownership, retention và residency.
+3. Xác định export scope và exclusions.
+4. Thiết kế export API/manifest/schema.
+5. Chọn full/incremental snapshot strategy.
+6. Thiết kế independent destination và encryption.
+7. Xác định cách xử lý secrets, IAM và state.
+8. Lập portability register cho từng capability.
+9. Map source resources sang target.
+10. Xác định exit triggers, sponsor và decision authority.
+11. Lập phased migration plan và RACI.
+12. Viết validation/reconciliation criteria.
+13. Thiết kế cutover/rollback/fallback.
+14. Xác định contract/deletion/legal requirements.
+15. Lập exit drill và metrics.
+16. Ước tính migration, dual-run và egress costs.
+17. Lập 9-month timeline với milestones và risk gates.
+
+### 25.2. Gợi ý hướng giải
+
+- Bắt đầu bằng provider deprecation inventory và dependency graph.
+- Ưu tiên data export và workflow replacement sớm vì có deadline 9 tháng.
+- Chạy full export baseline, sau đó incremental sync.
+- Tạo target workflow và test với representative services.
+- Reissue secrets, recreate IAM và verify access.
+- Đưa retention 7 năm vào archive plan có legal/data owner.
+- Không decommission source trước khi target acceptance đạt.
+- Giữ rollback window và xác định write authority.
+- Đưa egress, dual-run và support overlap vào budget.
+- Diễn tập ít nhất một service critical trước production cutover.
+
+## 26. Checklist duy trì export path và exit readiness
+
+| Câu hỏi | Bằng chứng cần có |
+| --- | --- |
+| Export purpose và scope rõ? | Export contract |
+| Data/resource inventory đầy đủ? | Inventory registry |
+| Owner của từng dataset/resource? | Ownership metadata |
+| Classification/retention/residency rõ? | Data governance record |
+| Export format/schema versioned? | Schema registry/docs |
+| API hỗ trợ snapshot/pagination/retry? | Contract tests |
+| Full và incremental export được test? | Export job evidence |
+| Deletes/tombstones được biểu diễn? | CDC/reconciliation tests |
+| Manifest/checksum/signature có? | Export manifest |
+| Destination độc lập failure domain? | Storage/security architecture |
+| Encryption/access controls đạt? | Security review |
+| Secrets được reissue/rotate an toàn? | Identity migration plan |
+| Infrastructure state được bảo vệ? | State export procedure |
+| Artifacts/source/config có thể lấy lại? | Mirror and digest evidence |
+| Dependency graph được export? | Catalog/dependency bundle |
+| Provider lock-in được phân loại? | Portability register |
+| Target mapping có owner? | Migration mapping |
+| Exit trigger/decision authority rõ? | Exit decision record |
+| RACI và migration lead có? | Approved plan |
+| Target readiness được kiểm chứng? | Readiness report |
+| Data integrity/business invariants pass? | Reconciliation report |
+| Cutover và rollback có điều kiện? | Tested runbook |
+| Support/on-call chuyển cùng workload? | Accepted handoff |
+| Legal/contract exit terms rõ? | Contract review |
+| Retention/deletion evidence có? | Deletion certificate/audit |
+| Exit drill được diễn tập? | Exercise report |
+| RPO/RTO đạt trong drill? | Recovery evidence |
+| Egress/dual-run cost được dự báo? | FinOps plan |
+| Critical gaps có owner/deadline? | Risk/action register |
+| Consumer được thông báo? | Migration communication |
+| Post-exit review được lên lịch? | Closure plan |
+
+## 27. Ghi nhớ
+
+- Đường xuất dữ liệu phải được duy trì trong suốt vòng đời platform, không đợi đến lúc provider exit.
+- Export, backup/restore, portability, migration và exit là các năng lực liên quan nhưng khác mục tiêu.
+- Inventory cần bao gồm payload, metadata, resource relationships, source, IaC, state, artifacts, logs, policies, identity và audit records.
+- Mỗi export contract cần scope, format, schema version, snapshot consistency, pagination, checksum, encryption, access control và audit.
+- Export destination nên độc lập với failure domain của platform/provider; định kỳ test restore/import.
+- Full snapshot và incremental export cần watermark, retry, deduplication và delete/tombstone semantics.
+- Secrets không được đưa vào generic export bundle dưới dạng plaintext; ưu tiên reissue/rotate identity và credentials.
+- Provider-specific resources cần được phân loại portable, convertible, reconstructable hoặc provider-bound; ghi rõ cost và migration path.
+- Exit plan phải có trigger, sponsor, owner, inventory, target mapping, budget, timeline, acceptance criteria và contract obligations.
+- Migration cần validation kỹ thuật, business invariants và operational readiness; record count đơn thuần không đủ.
+- Cutover phải xác định write authority, rollback criteria, reverse-sync limits và fallback trước khi thực hiện.
+- Chỉ decommission source sau khi consumer acceptance, retention/legal obligations và deletion evidence được xử lý.
+- Diễn tập export/restore/exit giúp biến portability thành năng lực có bằng chứng, giảm rủi ro và giữ quyền lựa chọn cho tổ chức.
+
+**Câu hỏi tự kiểm tra:** Provider thông báo ngừng một managed workflow service trong 9 tháng. IDP đang lưu catalog, provisioning state, database data, secrets references, pipeline definitions và incident history. Bạn sẽ xác định export scope, thiết kế snapshot/incremental path, xử lý secrets/state, chọn target mapping, đặt acceptance/rollback criteria và chứng minh exit readiness như thế nào?

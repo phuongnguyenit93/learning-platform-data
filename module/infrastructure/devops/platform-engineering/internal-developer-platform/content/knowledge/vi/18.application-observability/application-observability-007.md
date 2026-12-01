@@ -1,859 +1,947 @@
 # Quản lý dữ liệu nhạy cảm, thời hạn lưu giữ và chi phí quan sát
 
-Internal Developer Platform (IDP) giúp các nhóm phát triển triển khai và vận hành dịch vụ theo những lộ trình chuẩn. Để hiểu ứng dụng đang hoạt động ra sao, nền tảng thu thập logs, metrics, traces, profiles, events và các tín hiệu vận hành khác. Những dữ liệu này hỗ trợ debug, phát hiện bất thường, đo SLI/SLO, điều tra sự cố và cải thiện hiệu năng. Tuy nhiên, telemetry cũng có thể chứa thông tin cá nhân, token, session ID, dữ liệu nghiệp vụ, địa chỉ nội bộ hoặc nội dung request. Khối lượng telemetry tăng nhanh theo số service, lưu lượng và thời gian lưu giữ, làm chi phí ingest, lưu trữ, truy vấn và truyền dữ liệu tăng theo.
+Một đội phát triển tạo dịch vụ **billing-api** qua golden path của Internal Developer Platform (IDP). Template tự cấu hình structured logs, metrics và distributed traces; dashboard được đăng ký trong service catalog; Collector chuyển telemetry về backend chung. Vài tuần sau, hóa đơn observability tăng nhanh vì mỗi request sinh nhiều log và spans, một metric label chứa mã khách hàng tạo hàng triệu time series, còn một bản log debug vô tình ghi access token. Đội vận hành cần vừa giảm chi phí, vừa xử lý rủi ro dữ liệu đã được lưu và các bản sao có thể đã xuất hiện ở nhiều nơi.
 
-Vì vậy, năng lực application observability cần quản lý đồng thời ba vấn đề: dữ liệu nào được phép thu thập, dữ liệu được bảo vệ và lưu giữ trong bao lâu, và chi phí được kiểm soát như thế nào. Một hệ thống quan sát tốt không cố thu thập mọi thứ vô hạn. Nó thu thập đủ tín hiệu cần thiết, loại bỏ hoặc biến đổi dữ liệu nhạy cảm trước khi rời khỏi ranh giới tin cậy, áp dụng quyền truy cập theo mục đích, lưu giữ theo lớp dữ liệu và dùng sampling/aggregation để kiểm soát chi phí.
+Tình huống này cho thấy observability không chỉ là bài toán **thu thập càng nhiều dữ liệu càng tốt**. Một nền tảng tốt phải quyết định dữ liệu nào thực sự cần thu, được phép sử dụng cho mục đích nào, ai có thể truy cập, lưu bao lâu, xóa hoặc cô lập ra sao và chi phí được kiểm soát bởi ai. Nếu chỉ tập trung vào backend dashboard, đội phát triển có thể vô tình tạo ra kho dữ liệu nhạy cảm đắt đỏ mà không cải thiện khả năng điều tra.
 
-Trong IDP, chính sách cần được áp dụng nhất quán qua instrumentation SDK, application libraries, OpenTelemetry Collector, telemetry gateway, backend lưu trữ và portal. Application team chịu trách nhiệm không phát sinh dữ liệu nhạy cảm không cần thiết; platform team cung cấp pipeline, policy, storage tier, access control và cost visibility. Security, privacy và data owners xác định yêu cầu bảo vệ, retention và ngoại lệ.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP được thiết kế như sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Service catalog quản lý service identity và owner; template/golden paths cung cấp instrumentation; self-service API và policy kiểm soát hành động; Platform Team vận hành pipeline quan sát. Vì vậy, **quản trị dữ liệu và chi phí phải được đóng gói trong telemetry profiles và platform guardrails**, để developer nhận được dữ liệu đủ dùng ngay từ đầu mà không phải tự thiết kế toàn bộ retention, redaction và budget.
 
-## 1. Các loại dữ liệu quan sát
+Bài học này trình bày phân loại và tối thiểu hóa dữ liệu, bảo vệ secret/PII, vòng đời retention, xóa và legal hold, mô hình chi phí logs/metrics/traces, cardinality, sampling, query, quota, showback/chargeback và kiểm thử. Các tên trường, thời hạn, số liệu, YAML, SQL và lệnh dưới đây là **ví dụ thiết kế**, không phải chính sách pháp lý hay cấu hình production mặc định. Tổ chức cần đối chiếu nghĩa vụ dữ liệu, hợp đồng, backend và quy định nội bộ trước khi áp dụng.
 
-Telemetry gồm nhiều loại dữ liệu có đặc tính, chi phí và rủi ro riêng.
+## 1. Quản trị observability có bốn mục tiêu đồng thời
 
-| Loại dữ liệu | Nội dung điển hình | Giá trị vận hành | Rủi ro thường gặp |
-|---|---|---|---|
-| Logs | Sự kiện, lỗi, thông điệp và context | Điều tra sự cố, audit kỹ thuật | Nội dung request, token, PII, stack trace có dữ liệu |
-| Metrics | Giá trị số theo thời gian và nhãn | SLI/SLO, capacity, alerting | Nhãn chứa user ID, email, URL hoặc cardinality quá cao |
-| Traces | Span, parent-child relationship, timing và attributes | Theo dõi request qua nhiều service | URL/query, baggage, header và payload nhạy cảm |
-| Profiles | CPU, memory, allocation, stack samples | Tìm hotspot và tối ưu tài nguyên | Stack frame, symbol hoặc context có thể lộ thông tin nội bộ |
-| Events | Deployment, config change, alert, audit signal | Tương quan thay đổi và hành vi hệ thống | Actor identity hoặc nội dung change request nhạy cảm |
+Một telemetry platform cần đạt bốn mục tiêu có thể xung đột nếu không được thiết kế rõ:
 
-Không nên áp dụng một retention hoặc access policy giống nhau cho tất cả loại dữ liệu. Logs phục vụ debug có thể cần giữ ngắn hơn audit records; metrics đã aggregate có thể giữ lâu hơn raw samples; traces có thể cần sampling; profiles thường có thời hạn ngắn và chỉ bật khi điều tra.
+1. **Có ích cho vận hành:** đủ tín hiệu để phát hiện sự cố, hiểu tác động và tìm nguyên nhân.
+2. **Bảo vệ dữ liệu:** không thu thập hoặc phát tán thông tin nhạy cảm vượt mục đích cần thiết.
+3. **Lưu giữ đúng vòng đời:** dữ liệu còn hữu ích trong thời hạn cần thiết, hết hạn được xử lý có kiểm soát và không giữ vô hạn vì tiện.
+4. **Chi phí bền vững:** ingest, storage, query, retention và vận hành có budget/owner, không gây bất ngờ cho service team.
 
-### 1.1. Telemetry khác với audit record
-
-Telemetry phục vụ quan sát kỹ thuật và thường có thể sampling hoặc aggregate. Audit record ghi nhận hành động quan trọng như thay đổi quyền, phê duyệt production, truy cập dữ liệu hoặc thao tác quản trị. Audit record có thể chịu yêu cầu integrity, retention và access chặt hơn.
-
-Không nên dùng log ứng dụng thông thường làm nguồn audit có thẩm quyền nếu log có thể bị sửa, sampling hoặc xóa theo retention ngắn. Nếu tổ chức cần audit trail, hãy ghi vào hệ thống audit riêng hoặc pipeline có integrity và quyền kiểm soát phù hợp.
-
-### 1.2. Phân biệt dữ liệu gốc và dữ liệu dẫn xuất
-
-Raw log, raw span và raw profile sample thường có nhiều chi tiết. Dữ liệu dẫn xuất như request count theo route, latency histogram hoặc error rate có thể giảm rủi ro và lưu lâu hơn. Tuy nhiên, aggregation không tự động loại bỏ mọi khả năng nhận diện. Một nhóm quá nhỏ hoặc một nhãn hiếm vẫn có thể tiết lộ hành vi của một cá nhân hoặc khách hàng.
-
-## 2. Phân loại mức độ nhạy cảm
-
-Trước khi đặt retention hoặc access policy, IDP cần phân loại dữ liệu. Một taxonomy đơn giản có thể gồm:
-
-| Mức | Ví dụ | Nguyên tắc xử lý |
+| Quyết định | Nếu quá ít | Nếu quá nhiều |
 |---|---|---|
-| Public | Phiên bản ứng dụng công khai, tên service public | Có thể chia sẻ theo policy |
-| Internal | Service name, deployment event, cluster ID | Chỉ người dùng nội bộ được cấp quyền |
-| Confidential | User ID nội bộ, tenant ID, request metadata, stack context chi tiết | Hạn chế theo team và mục đích |
-| Restricted | Password, API token, session cookie, private key, payment data, dữ liệu cá nhân nhạy cảm | Không thu thập vào telemetry thông thường; nếu xuất hiện phải loại bỏ/che và xử lý sự cố |
+| Thu thập | Thiếu bằng chứng điều tra | Lộ dữ liệu, tăng ingest và noise |
+| Chi tiết | Không biết lỗi ở bước nào | Cardinality, payload và chi phí tăng |
+| Retention | Không đủ cửa sổ điều tra | Lưu dữ liệu lâu hơn mục đích |
+| Truy cập | On-call không thể debug | Dữ liệu lan sang nhóm không cần |
+| Sampling | Bỏ lỡ lỗi hiếm | Traces/telemetry tăng mạnh |
+| Dashboard/query | Khó tìm vấn đề | Query nặng, backend quá tải |
+| Export | Khó chia sẻ bằng chứng hợp lệ | Bản sao nằm ngoài kiểm soát |
 
-Tên phân loại và định nghĩa phải phù hợp chính sách dữ liệu của tổ chức. Cần phân biệt dữ liệu nhận diện trực tiếp như email với dữ liệu có thể nhận diện gián tiếp khi kết hợp nhiều thuộc tính.
+**Không có một con số retention hoặc sampling đúng cho mọi loại dữ liệu.** Cần phân loại theo mục đích, sensitivity, nghĩa vụ, service criticality, chi phí và khả năng khôi phục.
 
-### 2.1. Dữ liệu nhạy cảm thường xuất hiện ở đâu?
+## 2. Bắt đầu bằng data inventory và phân loại dữ liệu
 
-- HTTP headers: Authorization, Cookie, Set-Cookie và custom authentication headers.
-- URL: query parameter chứa email, access token, reset token hoặc search term.
-- Request/response body: thông tin cá nhân, địa chỉ, số điện thoại, dữ liệu giao dịch.
-- Exception message: SQL statement, connection string, input value hoặc secret.
-- Stack trace: đường dẫn nội bộ, tên package, giá trị context và dữ liệu từ exception.
-- Trace attributes và baggage: user ID, tenant, session, correlation context.
-- Metric labels: customer ID, account ID, email hoặc URL đầy đủ.
-- Profile labels: endpoint, tenant hoặc symbol có thông tin nội bộ.
-- Deployment event: nội dung config diff, secret reference hoặc thông tin người phê duyệt.
+Trước khi định nghĩa TTL, hãy biết nền tảng đang thu những loại dữ liệu nào, từ nguồn nào, chứa trường gì, ai sử dụng và bản sao đi đâu.
 
-Một số dữ liệu không nhạy cảm khi đứng riêng nhưng trở nên nhạy cảm khi kết hợp. Ví dụ timestamp chính xác, IP, endpoint hiếm và tenant nhỏ có thể giúp suy ra hoạt động của một người.
+### 2.1. Data inventory tối thiểu
 
-### 2.2. Data inventory và owner
+| Thuộc tính inventory | Câu hỏi |
+|---|---|
+| Signal/data class | Logs, metrics, traces, profiles, audit, RUM, support bundle hay dump? |
+| Producer | Application SDK, node agent, gateway, browser SDK, cloud provider? |
+| Purpose | Troubleshooting, SLO, security detection, billing, audit hay product analytics? |
+| Resource scope | Tenant, service, environment, workload, region? |
+| Field schema | Có user ID, IP, email, token, query, request body hoặc free text không? |
+| Sensitivity | Public/internal/confidential/restricted theo phân loại tổ chức? |
+| Recipients | Developer, on-call, platform, security, support, vendor? |
+| Storage/replicas | Index, object store, cache, archive, backup, export? |
+| Retention | TTL active/archive, legal hold, backup expiry? |
+| Owner | Ai chịu trách nhiệm nội dung và ai vận hành pipeline? |
+| Cost dimensions | Bytes, events, series, spans, query compute, export? |
+| Deletion path | Hết hạn, xóa theo yêu cầu, quarantine, purge replicas? |
 
-Mỗi loại telemetry cần có owner, mục đích và phân loại. IDP có thể duy trì metadata như:
+Inventory nên là một phần của **telemetry profile/service catalog**, không phải bảng tính riêng mà không ai cập nhật sau khi template thay đổi.
 
-- Service ID và owner team.
-- Telemetry signal type.
-- Data classification.
-- Attributes được phép và bị cấm.
-- Backend và region lưu trữ.
-- Retention class.
-- Access groups.
-- Sampling/aggregation policy.
-- Cost center hoặc billing owner.
+### 2.2. Phân loại ví dụ
 
-Không nên chỉ dựa vào tên index hoặc tên bucket để suy ra phân loại. Metadata cần được quản lý có cấu trúc và được kiểm tra trong onboarding.
+Tên nhãn tùy tổ chức. Một mô hình minh họa:
 
-## 3. Nguyên tắc giảm thiểu dữ liệu
+| Class | Ví dụ | Mức bảo vệ gợi ý |
+|---|---|---|
+| Operational summary | CPU, request rate tổng hợp, SLO status | Chia sẻ theo tenant/service policy |
+| Internal diagnostic | Error code, route template, service version, trace ID | Service/environment scoped, access audit khi cần |
+| Confidential operational | IP, account reference, raw query, stack context | Field-level access, redaction, retention chặt |
+| Restricted secret-bearing | Token, password, private key, cookie, heap dump | Không thu thập mặc định; quarantine nếu phát hiện |
+| Security/audit evidence | Privilege change, access decision, approval event | Hệ thống/retention riêng, integrity controls |
+| Personal data | Email, user identifier, browser/session events | Purpose limitation, minimization, access/deletion policy |
 
-Data minimization là chỉ thu thập dữ liệu cần thiết cho mục đích đã xác định. Cách giảm rủi ro hiệu quả nhất là không đưa dữ liệu nhạy cảm vào telemetry ngay từ đầu.
+Một bản ghi có thể chứa nhiều class. Khi đó, **mức bảo vệ của bản ghi không thấp hơn trường nhạy cảm nhất chưa được loại bỏ**. Không được gắn nhãn “internal” cho cả dòng log chỉ vì phần lớn fields là operational.
 
-Các nguyên tắc:
+## 3. Data minimization: không thu thập thứ không cần
 
-1. Không log toàn bộ request/response body theo mặc định.
-2. Không ghi credential, token, cookie hoặc private key.
-3. Chỉ ghi field cần thiết để hiểu hành vi và lỗi.
-4. Dùng mã tham chiếu hoặc identifier giả danh khi cần tương quan.
-5. Giới hạn attribute và label theo schema.
-6. Không thu thập dữ liệu cá nhân chỉ để tiện debug.
-7. Tách telemetry vận hành khỏi audit/business records.
-8. Xác định mục đích trước khi bật debug logging hoặc profiling.
+Biện pháp hiệu quả nhất để giảm rủi ro và chi phí thường là **không phát dữ liệu ngay từ nguồn**.
 
-Ví dụ, thay vì log toàn bộ request tạo đơn hàng, ứng dụng có thể log operation ID, service ID, kết quả, thời lượng và một mã tham chiếu đơn hàng đã được kiểm soát. Người vận hành vẫn có thể truy vấn hệ thống nghiệp vụ theo quyền riêng khi cần.
+### 3.1. Thiết kế log theo allowlist
 
-### 3.1. Thiết kế log có cấu trúc
-
-Structured logging giúp định nghĩa field rõ ràng và kiểm soát schema. Một log record có thể gồm:
+Ví dụ một log lỗi phù hợp:
 
 ~~~json
 {
-  "timestamp": "2026-12-01T09:15:20Z",
+  "timestamp": "2026-12-01T09:20:30.125Z",
   "severity": "ERROR",
-  "service.name": "order-api",
-  "service.version": "1.8.2",
-  "environment": "production",
-  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
-  "span_id": "00f067aa0ba902b7",
-  "operation": "CreateOrder",
-  "error.code": "PAYMENT_PROVIDER_TIMEOUT",
-  "duration_ms": 2300
+  "service.name": "billing-api",
+  "deployment.environment.name": "production",
+  "message": "payment_authorization_failed",
+  "error.code": "PAYMENT_GATEWAY_TIMEOUT",
+  "http.route": "/invoices/{invoiceId}/pay",
+  "http.response.status_code": 504,
+  "trace_id": "4c7a1d94a71b4b3097157ca6d946aa31"
 }
 ~~~
 
-Ví dụ không chứa raw user input, token hoặc payment payload. Schema thực tế nên thống nhất field names, type, cardinality và data classification. Không đưa message tự do chứa dữ liệu người dùng vào field có retention/access rộng nếu không có lý do rõ ràng.
+Ví dụ này giữ service, môi trường, route template, mã lỗi và trace correlation. Nó **không cần** ghi raw request body, số thẻ, email, authorization header hay token.
 
-### 3.2. Không dùng log message để truyền payload
+### 3.2. Tránh log những trường sau nếu không có mục đích và phê duyệt cụ thể
 
-Log message như “request failed: {toàn bộ object}” rất dễ làm lộ dữ liệu. Nên log error code, operation, dependency, status và một correlation ID. Khi cần xem payload, người có thẩm quyền truy cập hệ thống nghiệp vụ hoặc bản ghi được bảo vệ theo quy trình riêng.
+- Password, access/refresh token, API key, private key, cookie, session secret.
+- Authorization headers, connection strings có credentials.
+- Raw request/response body; đặc biệt payment, health, identity và form submissions.
+- SQL bind values, query text có literal nhạy cảm hoặc tên bảng/schema không cần thiết.
+- Email, phone, địa chỉ, customer ID, payment ID và thông tin tài khoản.
+- URL/query string đầy đủ có thể chứa access token hoặc PII.
+- Environment variables, process arguments hoặc config dump chứa secret.
+- Baggage và custom span attributes được nhận từ client không tin cậy.
 
-## 4. Che, loại bỏ và biến đổi dữ liệu nhạy cảm
+Nếu cần liên kết một sự kiện tới một thực thể nghiệp vụ, hãy ưu tiên **mã tham chiếu giả danh (pseudonymous reference)** hoặc correlation ID được quản lý, và bảo đảm ánh xạ ngược nằm trong hệ thống có quyền riêng. Pseudonymization **không tự làm dữ liệu vô danh**; nếu vẫn có thể liên kết về một cá nhân, chính sách dữ liệu tương ứng vẫn có thể áp dụng.
 
-Redaction loại bỏ hoặc thay thế giá trị nhạy cảm. Có thể thực hiện ở nhiều lớp:
+### 3.3. Dùng mã lỗi hữu hạn thay cho thông điệp tự do
 
-- Application code hoặc logging library.
-- Instrumentation SDK.
-- OpenTelemetry Collector hoặc telemetry gateway.
-- Ingestion pipeline của backend.
-- Query/render layer trước khi hiển thị.
+Không nên phát message kiểu “Payment failed for customer john@example.com with card details”. Thay bằng **PAYMENT_GATEWAY_TIMEOUT** và các trường kỹ thuật hữu hạn. Điều này giúp:
 
-Làm sạch tại nguồn là lớp quan trọng nhất vì dữ liệu đã rời process có thể được ghi vào buffer, queue, retry log hoặc exporter trước khi tới backend. Collector-side redaction là lớp phòng vệ bổ sung, không phải lý do để ứng dụng ghi mọi dữ liệu.
+- Dễ tổng hợp metrics và dashboard.
+- Tránh tạo cardinality từ error text.
+- Dễ định nghĩa alert/runbook theo reason code.
+- Giảm nguy cơ PII/secret xuất hiện trong index, chat hoặc export.
 
-### 4.1. Các kỹ thuật biến đổi
+Thông tin chi tiết chỉ nên được lấy từ nguồn nghiệp vụ được phân quyền khi thật sự cần; không sao chép nó vào telemetry chỉ để thuận tiện.
 
-| Kỹ thuật | Cách hoạt động | Khi phù hợp | Hạn chế |
-|---|---|---|---|
-| Drop | Loại bỏ field hoặc record | Token, password, payload không cần thiết | Mất dữ liệu có thể hữu ích cho debug |
-| Mask | Thay một phần bằng ký tự che | Email hoặc số điện thoại cần nhận biết một phần | Có thể vẫn nhận diện được |
-| Redact | Thay giá trị bằng marker cố định | Secret, credential, PII | Không thể dùng giá trị gốc để phân tích |
-| Hash | Băm giá trị | Tương quan một chiều khi có kiểm soát | Giá trị ít entropy có thể bị dò; hash không luôn là ẩn danh |
-| HMAC | Băm có khóa bí mật | Pseudonymous correlation ổn định trong phạm vi | Phải quản lý key và rotation |
-| Tokenize | Thay bằng token tra cứu riêng | Tương quan qua hệ thống được kiểm soát | Token vault trở thành thành phần nhạy cảm |
-| Aggregate | Tổng hợp nhiều record | Metrics và xu hướng | Có thể mất chi tiết hoặc rò rỉ qua nhóm nhỏ |
+## 4. Bảo vệ theo từng signal: logs, metrics, traces và profiles
 
-Không nên dùng hash thường cho email, số điện thoại hoặc identifier có miền giá trị nhỏ nếu mục tiêu là ngăn dò ngược. HMAC hoặc tokenization có kiểm soát thường phù hợp hơn khi cần liên kết record mà không lưu giá trị gốc.
+### 4.1. Logs
 
-### 4.2. Redaction theo field, không chỉ theo regex
+Logs có nội dung tự do và thường dễ vô tình chứa thông tin nhạy cảm nhất.
 
-Regex có thể giúp phát hiện mẫu như bearer token hoặc số thẻ, nhưng không thể nhận biết mọi định dạng và ngữ cảnh. Field-level allow-list an toàn hơn: chỉ xuất các field đã được phê duyệt. Nếu cần regex, dùng như lớp phát hiện bổ sung và kiểm thử với dữ liệu đại diện.
+- Dùng structured logging và allowlist fields.
+- Chuẩn hóa route template thay raw URL.
+- Không log request/response body mặc định.
+- Không log credentials hoặc full headers.
+- Có mức log production hợp lý; debug override cần thời hạn và quyền.
+- Tách security/audit logs khỏi application logs nếu yêu cầu integrity/access khác.
+- Redact tại nguồn và kiểm tra thêm ở ingest; không dựa hoàn toàn vào regex.
+- Hạn chế log mỗi request thành nhiều event trùng nếu metrics/traces đã đủ.
 
-Không nên giả định mọi token đều có tiền tố dễ nhận biết. Custom secret, signed URL và session cookie có thể có định dạng tùy ứng dụng. Application team phải xác định nơi dữ liệu nhạy cảm được tạo và loại bỏ nó trước khi logging.
+### 4.2. Metrics
 
-### 4.3. Ví dụ redaction tại Collector
+Metrics thường tổng hợp hơn nhưng vẫn có thể tiết lộ thông tin qua label.
 
-Ví dụ dưới đây mô tả ý tưởng cấu hình processor cho pipeline OpenTelemetry. Tên processor, cú pháp và khả năng thực tế phụ thuộc bản phân phối Collector và phiên bản đang sử dụng:
+- Không dùng user ID, request ID, trace ID, payment ID hoặc raw URL làm labels.
+- Chỉ cho phép dimensions hữu hạn: service, environment, route template, method, status class, bounded outcome.
+- Giới hạn số route/error/job type được phát.
+- Tránh label có free-form exception message hoặc tenant input tùy ý.
+- Không gắn PII vào exemplars hoặc metadata liên kết nếu policy không cho phép.
+- Kiểm soát cardinality và số active series theo service/team.
 
-~~~yaml
-processors:
-  attributes/sanitize:
-    actions:
-      - key: http.request.header.authorization
-        action: delete
-      - key: http.request.header.cookie
-        action: delete
-      - key: user.email
-        action: hash
-      - key: url.query
-        action: delete
+### 4.3. Distributed traces
 
-service:
-  pipelines:
-    traces:
-      receivers: [otlp]
-      processors: [attributes/sanitize, batch]
-      exporters: [otlp/observability_backend]
-    logs:
-      receivers: [otlp]
-      processors: [attributes/sanitize, batch]
-      exporters: [otlp/observability_backend]
+Traces có thể nối qua nhiều dịch vụ và mang attributes từ client/dependencies.
+
+- Không đưa request/response body, credentials, PII vào span attributes.
+- Tránh ghi raw SQL/bind values.
+- Không dùng baggage để truyền token, email hoặc customer details.
+- Kiểm soát propagation ở trust boundary; trace context không là authorization context.
+- Sampling không phải biện pháp bảo vệ dữ liệu: trace được sample vẫn có thể chứa secret.
+- Cross-service trace viewer cần quyền theo từng service/tenant hoặc partial/redacted view.
+
+### 4.4. Profiles, dumps và diagnostic bundles
+
+CPU profile, thread dump, heap dump, core dump và support bundle có thể chứa tên class, đường dẫn, stack, object memory, environment values hoặc credential. Đây là dữ liệu nhạy cảm hơn log thông thường.
+
+- Không bật collection mặc định cho mọi service.
+- Yêu cầu operation/role riêng, mục đích và resource scope.
+- Ưu tiên profile đã scrub và thời lượng ngắn.
+- Heap/core dump cần storage cách ly, mã hóa, access audit, TTL ngắn theo policy.
+- Bundle chỉ thu các file allowlist; không zip toàn bộ filesystem/namespace.
+- Cần xác định ai được download, ai được xử lý và khi nào artifact bị xóa.
+
+## 5. Bảo vệ nhiều lớp: source → ingest → storage → query → export
+
+Không một regex processor nào có thể biến mọi log sai thành an toàn. Thiết kế phải có defense in depth.
+
+~~~mermaid
+flowchart TD
+    A["Application / SDK / browser / agent"] --> B["Source minimization + structured schema"]
+    B --> C["Collector / telemetry gateway"]
+    C --> D["Trusted workload and tenant mapping"]
+    D --> E["Validation / redaction / quarantine / quota"]
+    E --> F["Tenant and sensitivity scoped storage"]
+    F --> G["Authenticated query API + policy enforcement"]
+    G --> H["Field projection / row scope / query budget"]
+    H --> I["Portal / CLI / dashboard"]
+    F --> J["Retention / archive / deletion lifecycle"]
+    J --> K["Replica, backup, export and legal-hold handling"]
+    E --> L["Leak and cost monitoring"]
 ~~~
 
-Đây là cấu hình minh họa, không phải bản cấu hình dùng trực tiếp cho mọi Collector. Processor hash minh họa cần được kiểm tra khả năng hỗ trợ; nếu không có, thực hiện HMAC/tokenization trong ứng dụng hoặc processor đã được tổ chức phê duyệt. Không chuyển một giá trị nhạy cảm qua collector rồi mới kỳ vọng backend tự che ở giao diện.
+### 5.1. Ở nguồn phát
 
-### 4.4. Redaction phải có test
+Ứng dụng cần logger/SDK chuẩn từ template, không khuyến khích mỗi đội tự viết formatter và exporter. Hãy có:
 
-Tạo test cases chứa các giá trị giả lập đại diện cho:
+- Schema linting hoặc logging helper có allowlist.
+- Test fixture với fake secrets/PII.
+- Safe exception formatter.
+- Route templating và bounded error codes.
+- SDK instrumentation config được pin version.
+- Hướng dẫn debug có TTL và quyền.
 
-- Authorization header và cookie.
-- Email, số điện thoại và địa chỉ.
-- Token trong query string.
-- Secret trong exception message.
-- Custom field trong trace baggage.
-- Dữ liệu nhạy cảm trong log multiline.
+### 5.2. Ở Collector/ingest
 
-Kiểm tra cả đường đi thành công, lỗi, retry, batch và exporter fallback. Test phải xác nhận dữ liệu không xuất hiện trong payload gửi tới backend, không chỉ xác nhận giao diện che nó.
+Collector/gateway có thể:
 
-## 5. Bảo vệ metrics khỏi dữ liệu nhạy cảm và cardinality
+- Xác thực workload identity.
+- Đối chiếu service, tenant, environment với deployment/catalog mapping đáng tin.
+- Giới hạn payload, rate và kích thước attributes.
+- Drop hoặc transform các field bị cấm theo policy.
+- Route theo tenant/data class.
+- Quarantine record có identity mismatch hoặc secret detection.
+- Phát metrics về dropped/rejected/late records và pipeline health.
 
-Metrics thường có dạng time series được phân biệt bởi metric name và labels/attributes. Một label có nhiều giá trị khác nhau tạo cardinality cao, làm tăng memory, index, ingestion và query cost.
+**Không giả định Collector có thể hiểu toàn bộ ngữ nghĩa nghiệp vụ**. Nếu ứng dụng ghi một email trong free-text message, regex có thể bỏ sót hoặc false-positive. Giải pháp ưu tiên là không tạo message đó ngay từ nguồn.
 
-Ví dụ label phù hợp:
+### 5.3. Ở storage và query
 
-- service.name
-- environment
-- region
-- operation hoặc route template
-- status class
-- dependency name
+- Encryption at rest/in transit theo kiến trúc.
+- Tách tenant/data class khi cần.
+- RBAC/ABAC và object-level scope ở backend.
+- Field-level projection trước khi trả response.
+- Query limit, time range, row/byte budget.
+- Không cho client truy cập backend bằng credential rộng.
+- Cache có scope theo principal/policy hoặc dùng no-store cho dữ liệu nhạy cảm.
+- Export là operation riêng, có TTL và audit.
 
-Ví dụ label cần tránh:
+### 5.4. Ở downstream
 
-- user ID hoặc customer ID duy nhất.
-- email, phone number hoặc session ID.
-- request ID hoặc trace ID.
-- URL đầy đủ chứa path ID và query.
-- exception message tự do.
+Notification, ticket, chat, email, screenshot, clipboard, notebook và export đều là **bản sao dữ liệu**. Cần tránh gửi raw logs/trace payload vào kênh có audience rộng. Link nên yêu cầu xác thực; không nhúng token vào URL. Support bundle cần manifest, scan, approval nếu policy yêu cầu và artifact lifecycle.
 
-### 5.1. Dùng route template thay URL cụ thể
+## 6. Redaction, masking, hashing và tokenization khác nhau
 
-Thay vì tạo series riêng cho từng URL như /orders/12345, hãy dùng route template /orders/{orderId}. Như vậy metric vẫn phân biệt operation nhưng không tạo series theo từng đối tượng.
+Các kỹ thuật này không tương đương và không thể thay thế tùy tiện.
 
-### 5.2. Giới hạn cardinality
+| Kỹ thuật | Hành vi | Hạn chế |
+|---|---|---|
+| Drop | Loại hẳn field/event | Mất khả năng điều tra field đó |
+| Mask | Thay một phần, ví dụ email thành j***@example.com | Vẫn có thể nhận diện nếu tập nhỏ |
+| Redact | Thay giá trị bằng marker [REDACTED] | Regex không bảo đảm phát hiện hết |
+| Hash | Băm giá trị để so sánh | Hash không salt có thể dò ngược từ không gian nhỏ |
+| Keyed HMAC | Tạo pseudonymous stable token với secret key | Có thể liên kết sự kiện; cần quản lý key và rotation |
+| Tokenization | Thay giá trị bằng token có mapping trong vault | Cần bảo vệ vault và access path |
+| Aggregation | Chỉ lưu thống kê tổng hợp | Có thể mất chi tiết hoặc lộ nhóm nhỏ nếu không giới hạn |
 
-IDP có thể áp dụng:
+### 6.1. Chọn theo mục đích
 
-- Schema registry hoặc allow-list cho metric labels.
-- Giới hạn số label và độ dài label value.
-- Cardinality budget theo service.
-- Cảnh báo khi số series tăng đột biến.
-- Drop hoặc normalize label không được phép.
-- Aggregation ở collector hoặc backend.
+- Nếu không cần trường, **drop** là lựa chọn đơn giản nhất.
+- Nếu chỉ cần nhận biết mẫu lỗi, dùng reason code hoặc bucket.
+- Nếu cần liên kết cùng một thực thể qua nhiều sự kiện, cân nhắc HMAC/tokenization được quản lý, không dùng hash trần cho email/phone.
+- Nếu cần hiển thị một phần cho support, masking phải đánh giá nguy cơ re-identification.
+- Với nhóm dữ liệu nhỏ, aggregation có thể vẫn tiết lộ cá nhân; áp dụng threshold/suppression khi phù hợp.
 
-Không nên drop mọi series vượt ngưỡng một cách im lặng. Cần phát metric về dropped series và thông báo owner để sửa instrumentation.
+Pseudonymized data vẫn có thể là dữ liệu nhạy cảm nếu tổ chức hoặc bên khác có khả năng tái nhận dạng. **Không tuyên bố “đã anonymize” chỉ vì đã hash một ID**.
 
-### 5.3. Histogram và aggregation
+## 7. Quản lý secret và sự cố lộ dữ liệu trong telemetry
 
-Histogram thường hữu ích hơn việc gửi từng request duration như một metric label. Histogram bucket, count và sum giúp tính phân vị theo phương pháp backend hỗ trợ. Cần chọn bucket phù hợp với SLO để giữ độ phân giải ở vùng latency quan trọng mà không tạo quá nhiều series.
+### 7.1. Secret detection không thay thế source prevention
 
-Aggregation có thể giảm dữ liệu nhưng cần giữ dimension phục vụ quyết định. Ví dụ error rate theo service, environment và operation thường hữu ích hơn dữ liệu theo từng user.
+Có thể phát hiện một số mẫu token/key ở ingest, nhưng:
 
-## 6. Bảo vệ traces và context propagation
+- Token có nhiều định dạng, entropy và prefix khác nhau.
+- Secret có thể bị encode, chia nhỏ hoặc nằm trong exception/message.
+- False positive có thể làm mất dữ liệu hữu ích.
+- Secret detector không hiểu hết PII hoặc dữ liệu nghiệp vụ.
 
-Distributed tracing liên kết spans qua nhiều service. Trace context giúp nối request, nhưng baggage và span attributes có thể truyền dữ liệu qua nhiều ranh giới trust.
+Do đó cần **secret scanning trong code/config**, logger allowlist, SDK safe instrumentation và synthetic leak tests; ingest detector là lớp bổ sung.
 
-Các nguyên tắc:
+### 7.2. Khi phát hiện secret trong log
 
-- Không đưa secret, token, email hoặc raw payload vào span attributes.
-- Không copy toàn bộ HTTP headers vào span.
-- Không đưa dữ liệu người dùng vào baggage nếu không có mục đích và kiểm soát.
-- Chuẩn hóa URL và loại bỏ query string nhạy cảm.
-- Giới hạn attribute count và value length.
-- Chỉ propagate context qua các boundary được tin cậy.
-- Không coi trace ID là cơ chế xác thực.
+Quy trình tham khảo:
 
-### 6.1. Baggage có thể lan rộng
+1. **Contain:** quarantine/hạn chế truy cập bản ghi hoặc index bị ảnh hưởng theo khả năng.
+2. **Rotate/revoke:** thu hồi credential đã lộ; không chờ xóa log xong.
+3. **Scope:** tìm các bản sao ở index, replica, cache, export, alert, ticket, backup và downstream.
+4. **Assess:** xác định thời gian, actor có thể truy cập, mục đích và tác động.
+5. **Purge/redact:** thực hiện theo policy và backend capability; xác minh kết quả.
+6. **Audit/report:** ghi incident bằng metadata tối thiểu, không copy secret vào ticket.
+7. **Prevent recurrence:** sửa nguồn phát, template, tests và detection rules.
 
-Baggage được propagate giữa service nên một giá trị được thêm ở đầu request có thể xuất hiện trong nhiều spans và nhiều backend. Chỉ cho phép các key cần thiết, có schema và data classification rõ. Nếu một service nhận baggage từ client bên ngoài, cần lọc hoặc thay thế trước khi chuyển tiếp nội bộ.
+**Xóa một record khỏi index chính không đảm bảo mọi bản sao đã biến mất.** Snapshot, object archive, backup, export và cache có thể có vòng đời riêng.
 
-### 6.2. Trace sampling
+### 7.3. Không đưa secret vào ví dụ hoặc tài liệu vận hành
 
-Sampling giảm số trace được lưu. Có hai cách phổ biến:
+Dùng fake token không có giá trị thật trong test. Không paste token thật vào chat, issue hoặc runbook. Nếu cần xác nhận một secret cụ thể đã bị lộ, dùng incident process và secure channel được tổ chức quy định.
 
-- Head sampling quyết định ở đầu trace dựa trên tỷ lệ hoặc thuộc tính sẵn có. Chi phí thấp và dễ mở rộng nhưng có thể bỏ lỡ trace lỗi hiếm.
-- Tail sampling quyết định sau khi thu thập một phần hoặc toàn bộ trace, có thể giữ trace có lỗi, latency cao hoặc thuộc nhóm quan trọng. Cần buffer và capacity cho collector.
+## 8. Retention là chính sách theo mục đích và data class
 
-Có thể kết hợp head sampling cho lưu lượng thông thường với tail sampling ưu tiên lỗi và latency cao. Policy phải tránh vô tình giữ lại dữ liệu nhạy cảm chỉ vì trace bị đánh dấu lỗi.
+Retention trả lời: dữ liệu được giữ ở đâu, ở dạng nào, trong bao lâu và khi nào được chuyển/xóa? Không nên dùng một TTL chung cho metrics, logs, traces, audit và heap dump.
 
-### 6.3. Sampling không phải redaction
-
-Sampling giảm số record được lưu, nhưng record được chọn vẫn có thể chứa secret. Redaction phải diễn ra độc lập với sampling và trước khi dữ liệu đi vào storage hoặc queue ngoài phạm vi tin cậy.
-
-## 7. Profiles và dữ liệu chẩn đoán chuyên sâu
-
-Continuous profiling giúp xác định CPU hotspot, allocation, lock contention và memory behavior. Profiles có thể chứa stack traces, function names, file paths, symbol names, labels và metadata từ request context.
-
-Để quản lý an toàn:
-
-- Chỉ bật profile types cần thiết.
-- Không gắn user-specific identifier vào profile labels.
-- Giới hạn thời gian và tần suất profiling chi tiết.
-- Giữ raw profile trong thời gian ngắn.
-- Hạn chế quyền xem profile của production.
-- Xóa hoặc aggregate dữ liệu sau khi hoàn thành điều tra.
-- Kiểm tra symbol files và source paths trước khi chia sẻ ra ngoài.
-
-Profiling liên tục ở sampling rate cao có thể tạo overhead và chi phí đáng kể. Nên dùng baseline nhẹ, tăng mức thu thập theo incident hoặc performance investigation có thời hạn.
-
-## 8. Phân quyền truy cập telemetry
-
-Telemetry thường chứa thông tin về kiến trúc, hành vi người dùng, lỗi nội bộ và dependency. Quyền truy cập cần dựa trên vai trò, service ownership, environment và data classification.
-
-| Vai trò | Quyền gợi ý |
-|---|---|
-| Application developer | Xem telemetry của service/team trong môi trường được phép |
-| On-call/SRE | Xem telemetry phục vụ incident trong phạm vi trách nhiệm |
-| Platform operator | Quản lý collector, pipeline và backend; không mặc định đọc mọi payload |
-| Security/privacy | Truy cập dữ liệu cần thiết để điều tra theo quy trình |
-| Auditor | Xem audit evidence và access history |
-| Data administrator | Quản lý retention, storage tier và deletion |
-| External support | Quyền tạm thời, giới hạn dữ liệu và thời hạn rõ |
-
-### 8.1. RBAC và ABAC
-
-RBAC cấp quyền theo vai trò, ví dụ team developer hoặc SRE. ABAC bổ sung điều kiện theo service, tenant, environment, region, classification và purpose.
-
-Một truy vấn production logs có thể yêu cầu người dùng thuộc on-call group, có incident ID và chỉ truy cập service liên quan. Quyền break-glass cần thời hạn, lý do và audit.
-
-### 8.2. Tách quyền query và quyền quản trị
-
-Người xem dashboard không cần quyền xóa index hoặc thay retention policy. Người quản lý backend không mặc nhiên cần xem raw payload. Tách quyền query, export, admin, delete và policy management giúp giảm rủi ro.
-
-### 8.3. Audit truy cập telemetry
-
-Ghi nhận:
-
-- Principal hoặc workload identity.
-- Dataset, service và environment được truy cập.
-- Loại hành động: query, export, share, delete, policy change.
-- Thời điểm và mục đích/incident reference nếu cần.
-- Kết quả và phạm vi dữ liệu.
-
-Audit log không nên chứa query result nhạy cảm. Cần lưu metadata đủ để điều tra việc truy cập bất thường.
-
-## 9. Retention policy theo mục đích
-
-Retention là thời gian dữ liệu được giữ trước khi xóa hoặc chuyển sang lớp lưu trữ khác. Không có một thời hạn chung phù hợp mọi telemetry. Thời hạn cần dựa trên mục đích, data classification, chi phí, yêu cầu pháp lý và thời gian điều tra sự cố.
-
-Một bảng policy tham khảo:
-
-| Dữ liệu | Hot retention | Warm/cold retention | Mục đích |
-|---|---:|---:|---|
-| Debug/application logs | 3–7 ngày | 14–30 ngày nếu cần | Debug và incident gần đây |
-| Error/security telemetry | 14–30 ngày | Theo policy điều tra | Phân tích lỗi và security signal |
-| SLI metrics raw | 7–30 ngày | Aggregate 6–13 tháng | Alerting, trend và capacity |
-| Traces | 3–7 ngày | Chọn lọc theo incident | Distributed debugging |
-| Profiles | 1–7 ngày | Giữ profile được chọn theo case | Performance investigation |
-| Deployment/config events | 30–90 ngày | Theo yêu cầu audit/change | Tương quan thay đổi |
-| Audit records | Theo policy audit | Có thể dài hơn telemetry thường | Truy vết hành động có thẩm quyền |
-
-Các khoảng thời gian là ví dụ thiết kế, không phải khuyến nghị pháp lý hoặc mặc định cho mọi tổ chức. Owner dữ liệu, security/privacy và compliance cần xác định thời hạn chính thức.
-
-### 9.1. Retention theo lớp lưu trữ
-
-Có thể dùng các lớp:
-
-- Hot: truy vấn nhanh, chi phí cao, dữ liệu mới.
-- Warm: truy vấn chậm hơn, chi phí thấp hơn, dữ liệu cần điều tra định kỳ.
-- Cold/archive: lưu lâu với chi phí thấp, truy vấn hiếm hoặc cần khôi phục.
-- Deleted: hết thời hạn hoặc không còn mục đích lưu giữ.
-
-Chuyển tier không phải xóa dữ liệu. Quyền truy cập và classification vẫn áp dụng ở mọi tier, kể cả backup và archive.
-
-### 9.2. Retention không phải backup
-
-Retention xác định vòng đời dữ liệu vận hành. Backup phục vụ phục hồi sau lỗi. Một bản backup có thể giữ dữ liệu lâu hơn retention của hệ thống chính, nên phải có policy riêng về encryption, access và expiration.
-
-Nếu một record được xóa theo yêu cầu privacy, tổ chức cần xác định cách xử lý trong backup, replica, cache, index và archive theo nghĩa vụ áp dụng. Không nên tuyên bố đã xóa hoàn toàn nếu các bản sao vẫn còn theo retention hợp lệ.
-
-### 9.3. Legal hold và incident hold
-
-Một số dữ liệu cần giữ lâu hơn thời hạn thường vì incident, điều tra hoặc yêu cầu pháp lý. Hold phải có owner, lý do, phạm vi dataset, thời điểm bắt đầu và điều kiện kết thúc. Hold không nên vô thời hạn hoặc áp dụng rộng hơn phạm vi cần thiết.
-
-Khi hold kết thúc, dữ liệu trở lại retention policy bình thường và được xóa hoặc chuyển tier theo lịch.
-
-## 10. Xóa dữ liệu và quyền riêng tư
-
-Quy trình deletion cần xem xét toàn bộ đường đi của telemetry:
-
-1. Application buffer và local disk.
-2. Collector queue và retry storage.
-3. Message broker hoặc ingestion gateway.
-4. Primary backend và replicas.
-5. Search index, cache và query acceleration layer.
-6. Export, dashboard snapshot và saved query result.
-7. Backup và archive.
-
-Không phải mọi backend đều hỗ trợ xóa một record theo identifier với cùng semantics. Có hệ thống xóa theo index hoặc partition, có hệ thống chỉ hết hạn theo TTL. Thiết kế instrumentation nên giảm việc đưa PII vào telemetry để tránh phụ thuộc vào việc tìm và xóa từng record sau này.
-
-### 10.1. Pseudonymization và deletion
-
-Nếu telemetry dùng pseudonymous identifier, cần biết mapping hoặc key được lưu ở đâu. Việc xóa mapping không nhất thiết làm dữ liệu còn lại trở thành anonymous nếu vẫn có thể liên kết qua các thuộc tính khác.
-
-Không nên coi pseudonymization là lý do để lưu vô thời hạn. Retention vẫn cần giới hạn theo mục đích.
-
-### 10.2. Xóa theo tenant hoặc service
-
-Trong IDP đa tenant, cần hỗ trợ xóa hoặc export dữ liệu theo tenant/service khi hết vòng đời hoặc có yêu cầu hợp lệ. Metadata phải đủ để xác định dataset, index, partition và backup scope. Không để tenant có quyền tự xóa dữ liệu audit hoặc dữ liệu dùng chung của tenant khác.
-
-## 11. Các nguồn chi phí observability
-
-Chi phí quan sát không chỉ là dung lượng lưu trữ. Một hệ thống có thể tính theo ingestion volume, số time series, span count, query compute, retention, egress, archive retrieval hoặc số user.
-
-| Thành phần chi phí | Yếu tố làm tăng |
-|---|---|
-| Log ingestion | Log volume, verbosity, payload lớn, retry |
-| Log storage | Retention dài, index nhiều field, replication |
-| Metrics | Cardinality, số series, scrape frequency, label count |
-| Traces | Request rate, spans/request, attribute size, sampling |
-| Profiles | Sampling rate, profile duration và số workload |
-| Query/analytics | Query rộng, dashboard refresh dày, scan dữ liệu lớn |
-| Egress | Export cross-region, cross-account hoặc sang vendor |
-| Archive | Retention dài, replication và retrieval |
-| Collector/agent | CPU, memory, network và buffer overhead |
-
-### 11.1. Ước lượng khối lượng dữ liệu
-
-Một ước lượng đơn giản cho logs:
-
-**Dung lượng ingest/ngày ≈ số event/giây × kích thước trung bình/event × 86.400**
-
-Ví dụ, service phát 500 log events mỗi giây, trung bình 1,2 KB/event:
-
-500 × 1,2 KB × 86.400 ≈ 51,8 GB/ngày trước compression và overhead.
-
-Nếu giữ 30 ngày, dữ liệu raw tương đương khoảng 1,55 TB trước replication, index và các chi phí khác. Con số thực tế phụ thuộc compression, encoding, index structure và cách backend tính billable volume.
-
-Với traces, có thể ước lượng:
-
-**Spans/ngày ≈ requests/giây × spans/request trung bình × 86.400**
-
-Sampling 10% có thể giảm số span lưu gần tương ứng trong điều kiện head sampling đơn giản, nhưng tail sampling, retry, buffering và các trace được ưu tiên giữ có thể làm tỷ lệ thực tế khác.
-
-### 11.2. Cardinality và chi phí metrics
-
-Số series có thể tăng theo tích của số giá trị label. Nếu metric có 5 status values, 20 regions, 100 route templates và 50.000 user IDs, tổ hợp lý thuyết có thể rất lớn dù mỗi chiều riêng lẻ có vẻ hợp lý.
-
-Không nên dùng label có giá trị không giới hạn. Hãy dùng route template, status class và service-level dimension; đưa identifier chi tiết vào log/trace có kiểm soát nếu thật sự cần.
-
-### 11.3. Chi phí truy vấn
-
-Dashboard refresh mỗi vài giây, truy vấn wildcard trên toàn bộ log history hoặc group-by trên cardinality cao có thể tạo chi phí đáng kể. Cần cache, recording rules, downsampling và dashboard refresh interval phù hợp.
-
-## 12. Sampling, aggregation và điều chỉnh chi phí
-
-Sampling và aggregation là công cụ kiểm soát khối lượng telemetry, nhưng phải bảo toàn tín hiệu cần cho SLO và incident response.
-
-### 12.1. Log sampling
-
-Có thể giữ toàn bộ error logs có giá trị, giữ một tỷ lệ success logs và tăng sampling khi có incident. Tuy nhiên, sampling cần được áp dụng theo loại log và mục đích:
-
-- Audit/security events: không sampling nếu policy yêu cầu ghi đầy đủ.
-- Error logs: thường giữ đầy đủ hoặc có quota riêng, tránh làm mất lỗi hiếm.
-- High-volume success logs: có thể sampling hoặc aggregate.
-- Debug logs: chỉ bật trong thời gian ngắn, có approval nếu dữ liệu nhạy cảm.
-
-Nếu log sampling xảy ra, cần ghi metadata về sampling rate để người truy vấn hiểu dữ liệu không đầy đủ.
-
-### 12.2. Trace sampling
-
-Head sampling dễ mở rộng và giảm chi phí sớm. Tail sampling có thể giữ trace lỗi hoặc latency cao nhưng cần collector buffer và memory. Một policy kết hợp có thể:
-
-- Lấy mẫu nhỏ cho success traffic thông thường.
-- Giữ toàn bộ trace có error status trong phạm vi được phép.
-- Giữ trace vượt latency threshold.
-- Giới hạn tỷ lệ tối đa theo service và tenant.
-- Không giữ trace chứa data classification bị cấm.
-
-Tail sampling không thể cứu dữ liệu đã bị drop ở upstream. Cần thiết kế propagation và collector topology phù hợp để các spans của một trace được xử lý nhất quán.
-
-### 12.3. Metrics aggregation và downsampling
-
-Raw high-resolution metrics có thể giữ ngắn hạn, sau đó aggregate thành 1 phút, 5 phút hoặc bucket dài hơn. Downsampling cần giữ đúng semantics cho metric:
-
-- Counter cần tính delta/rate đúng cách.
-- Gauge có thể cần min/max/average hoặc last value tùy mục đích.
-- Histogram cần merge bucket đúng định dạng.
-- SLO metrics cần độ phân giải phù hợp với cửa sổ đo.
-
-Không nên downsample quá sớm dữ liệu cần điều tra spike ngắn hoặc alert theo latency tail.
-
-### 12.4. Giữ tín hiệu quan trọng
-
-Chi phí giảm không nên làm mất khả năng phát hiện sự cố. Trước khi thay sampling hoặc retention, kiểm tra:
-
-- SLO/SLI có còn tính được không.
-- Alert có đủ dữ liệu không.
-- Trace lỗi hiếm có được giữ không.
-- Incident investigation có đủ thời gian nhìn lại không.
-- Security/audit records có bị sampling không.
-- Dashboard có bị thay đổi semantics không.
-
-## 13. Budget, quota và cost allocation
-
-IDP nên biến chi phí observability thành dữ liệu mà service owner có thể hiểu và hành động. Có thể phân bổ theo service, team, environment, signal type và backend.
-
-Các cơ chế:
-
-- Ingestion budget theo service hoặc team.
-- Cardinality budget cho metrics.
-- Trace span budget hoặc sampling target.
-- Retention class theo criticality.
-- Query budget hoặc dashboard refresh policy.
-- Cảnh báo khi usage tăng đột biến.
-- Showback hoặc chargeback theo cost center.
-
-### 13.1. Showback và chargeback
-
-Showback hiển thị chi phí cho owner nhưng không trực tiếp tính phí. Chargeback phân bổ chi phí vào budget/cost center. Nên bắt đầu bằng showback để cải thiện chất lượng metadata và hiểu usage trước khi áp dụng chargeback.
-
-Chi phí shared collector, control plane và storage overhead cần có quy tắc phân bổ. Không nên tính toàn bộ chi phí shared infrastructure cho một service chỉ vì service đó phát sinh nhiều log trong một giai đoạn.
-
-### 13.2. Cost attribution
-
-Mỗi telemetry record nên có metadata đủ để phân bổ:
-
-- Service ID.
-- Team/cost center.
-- Environment.
-- Signal type.
-- Retention class.
-- Region/backend.
-- Profile hoặc instrumentation version.
-
-Metadata cần được gắn ở source hoặc collector theo nguồn tin cậy. Không cho client tự khai báo team ID tùy ý để chuyển chi phí sang team khác.
-
-### 13.3. Ngưỡng và hành động
-
-Khi service vượt budget, IDP có thể:
-
-1. Cảnh báo owner và platform team.
-2. Hiển thị nguồn tăng chi phí theo signal và dimension.
-3. Đề xuất giảm log verbosity, loại bỏ field lớn hoặc sửa cardinality.
-4. Áp dụng sampling theo policy đã công bố.
-5. Yêu cầu approval cho debug mode hoặc retention mở rộng.
-6. Giữ nguyên telemetry bắt buộc cho security và SLO.
-
-Không nên âm thầm drop telemetry khi vượt budget. Cần cảnh báo và metric về dropped data để owner biết mức độ quan sát đã bị suy giảm.
-
-## 14. Chính sách theo service và environment
-
-Một policy observability có thể được định nghĩa theo service tier, environment và data classification.
-
-Ví dụ:
+| Loại dữ liệu | Mục đích thường gặp | Cách thiết kế retention |
+|---|---|---|
+| High-resolution metrics | Triage gần thời gian thực | TTL ngắn hơn; rollup/aggregation cho xu hướng dài |
+| Aggregated metrics/SLO | Capacity, reliability trend | Có thể giữ dài hơn ở độ phân giải thấp, theo policy |
+| Application logs | Debug, support, incident investigation | Theo sensitivity, environment, volume và nhu cầu |
+| Distributed traces | Điều tra request cụ thể | Theo sampling, criticality và storage budget |
+| Security/audit events | Điều tra truy cập/hành động, compliance | Chính sách riêng, integrity và retention theo nghĩa vụ |
+| RUM/browser events | Hiểu trải nghiệm client | Data minimization, consent/purpose, retention phù hợp |
+| Profiles/heap dumps | Điều tra chuyên sâu | Tạm thời, hạn chế truy cập và TTL nghiêm ngặt |
+| Diagnostic exports | Hỗ trợ incident | TTL artifact, owner, audit download |
+| Support bundles | Hỗ trợ có phạm vi | Manifest, approval, secure storage và deletion |
+
+Thời hạn thực tế phải được xác định từ mục đích, nghĩa vụ hợp đồng/pháp lý, rủi ro, chi phí và khả năng kỹ thuật. Bảng không quy định một số ngày áp dụng cho mọi tổ chức.
+
+### 8.1. Active, warm, archive và delete
+
+Một lifecycle minh họa:
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> INGESTED
+    INGESTED --> ACTIVE: searchable hot storage
+    ACTIVE --> WARM: lower-cost query tier
+    WARM --> ARCHIVED: restricted retrieval
+    ACTIVE --> EXPIRED: retention deadline
+    WARM --> EXPIRED: retention deadline
+    ARCHIVED --> EXPIRED: archive deadline
+    EXPIRED --> PURGE_PENDING: deletion workflow
+    PURGE_PENDING --> PURGED: replicas and artifacts handled
+    ACTIVE --> LEGAL_HOLD: authorized hold
+    WARM --> LEGAL_HOLD: authorized hold
+    LEGAL_HOLD --> ACTIVE: hold released and policy reevaluated
+    LEGAL_HOLD --> PURGE_PENDING: retention expired after release
+~~~
+
+Tên tier tùy backend. Không phải hệ thống nào cũng có warm/archive hoặc chuyển tier tự động; cần công bố query delay, restore cost, access policy và cách tính TTL.
+
+### 8.2. TTL bắt đầu từ thời điểm nào?
+
+Có nhiều lựa chọn:
+
+- Event time do ứng dụng ghi.
+- Ingest time khi backend nhận.
+- Time hệ thống xử lý hoặc archive.
+- Thời điểm resource bị decommission.
+
+Nếu app clock sai hoặc event tới muộn, dùng event time trực tiếp để xóa có thể làm dữ liệu biến mất quá sớm hoặc giữ quá lâu. Cần **quy tắc authoritative timestamp**, xử lý late-arriving records và giới hạn tương lai/quá khứ bất thường.
+
+Với ephemeral preview, lifecycle resource có TTL riêng; telemetry của preview có thể cần thời gian ngắn để hỗ trợ debug sau khi môi trường bị xóa. **Xóa workload không tự động xóa đúng mọi bản sao telemetry**, và hết TTL preview cũng không nên xóa telemetry production của logical service.
+
+## 9. Legal hold, deletion và backup: mô tả chính xác giới hạn
+
+Có thể có yêu cầu giữ một tập dữ liệu vì điều tra, kiểm toán hoặc nghĩa vụ hợp lệ. **Legal hold** phải là đối tượng được quản lý, không phải sửa TTL thủ công không có audit.
+
+### 9.1. Metadata của một hold
 
 ~~~yaml
-apiVersion: observability.platform.example/v1
-kind: TelemetryPolicy
-metadata:
-  serviceId: svc-order
-spec:
-  classification: internal
-  signals:
+# Pseudoconfiguration, không phải policy pháp lý.
+retentionHold:
+  id: hold_inc_1042
+  purposeRef: incident-or-case-reference
+  approvedBy: authorized-data-governance-role
+  resourceScope:
+    tenantId: org-retail-01
+    catalogEntityId: svc_billing_01
+    dataClasses:
+      - restricted-audit-event
+      - selected-application-log
+    timeRange:
+      from: "2026-12-01T08:00:00Z"
+      to: "2026-12-01T12:00:00Z"
+  createdAt: "2026-12-01T13:00:00Z"
+  reviewAt: "2026-12-15T00:00:00Z"
+  state: ACTIVE
+  accessPolicy: restricted-investigation-readers
+~~~
+
+Hold phải có phạm vi, lý do, người có thẩm quyền, ngày review và cơ chế release. Không được tạo hold vô thời hạn vì “có thể cần sau này”.
+
+### 9.2. Quy trình xóa
+
+1. Xác định dataset, tenant, data class và các bản sao liên quan.
+2. Kiểm tra hold/retention obligation có hiệu lực.
+3. Tạo deletion request với requester, purpose và scope.
+4. Thực hiện xóa/crypto-erasure theo capability được xác nhận.
+5. Xử lý index, replica, cache, export artifact và backup theo lifecycle riêng.
+6. Ghi audit kết quả, phần chưa thể xóa và mốc hết hạn bản sao.
+7. Kiểm thử rằng query không còn trả record sau khi deletion có hiệu lực.
+
+**Không tuyên bố xóa vật lý tức thời mọi backup** nếu hệ thống dùng immutable snapshots hoặc backup rotation. Cần nói rõ dữ liệu đã bị chặn truy cập ở production index hay đã hết khỏi tất cả backup theo lịch.
+
+### 9.3. Xóa và audit
+
+Access/deletion audit có thể có retention khác với application telemetry. Khi xóa một log nhạy cảm, vẫn có thể cần giữ **bằng chứng tối thiểu về sự kiện xử lý xóa** mà không lưu lại giá trị đã bị xóa. Cần tránh tạo audit record chứa lại raw PII/secret.
+
+## 10. Data residency, tenant isolation và vùng lưu trữ
+
+Khi telemetry từ nhiều service/tenant đi vào backend chung, phải xác định nơi dữ liệu được ingest, lưu, replicate, query và export.
+
+- Gắn tenant/resource identity từ workload/deployment mapping đáng tin.
+- Định tuyến tới storage/index đúng tenant hoặc data class.
+- Kiểm soát cross-region replication và archive.
+- Mã hóa khi truyền và lưu theo kiến trúc; quản lý key/rotation.
+- Hạn chế support/export đi qua vùng lưu không được phép.
+- Kiểm tra data residency của vendor/backend và subprocessor khi dùng dịch vụ bên ngoài.
+- Không xem region của compute là bằng chứng region của telemetry storage.
+
+**Tách index theo tenant** giảm một phần blast radius nhưng không thay thế authorization theo service/environment/field. Ngược lại, filter query theo tenant mà tất cả dữ liệu nằm chung một index cũng cần backend enforcement đáng tin, không chỉ filter do client truyền.
+
+## 11. Mô hình chi phí observability: không chỉ giá ingest
+
+Chi phí tổng thể có thể đến từ nhiều phần:
+
+\[
+C_{total} = C_{ingest} + C_{storage} + C_{query} + C_{export} + C_{compute} + C_{operations}
+\]
+
+Đây là mô hình khái niệm. Đơn vị tính thực tế tùy vendor/backend và cách nền tảng phân bổ chi phí.
+
+| Thành phần | Yếu tố làm tăng | Cách kiểm soát |
+|---|---|---|
+| Ingest logs | Nhiều dòng, log lặp, payload lớn, DEBUG production | Structured logs, sampling có mục đích, drop noise |
+| Metrics | Active series, label cardinality, scrape frequency | Label allowlist, aggregation, series budget |
+| Traces | Spans/request, sampling rate, attribute size | Head/tail sampling, span limits, instrumentation scope |
+| Storage | Retention, replicas, index size, hot tier | TTL theo data class, rollups, archive policy |
+| Query | Time range lớn, high-cardinality group-by, regex scan | Query budget, recording rules, top-N, cache có kiểm soát |
+| Export | Download/support bundles, egress, duplicate copies | Permission, size/TTL, artifact policy |
+| Collector/gateway | CPU, memory, queue, network, HA replicas | Capacity plan, batching, resource limits |
+| Operations | On-call, maintenance, upgrades, incidents | Standard profiles, automation, lifecycle ownership |
+
+Tối ưu một thành phần có thể chuyển chi phí sang nơi khác. Ví dụ nén giảm storage bytes nhưng tăng CPU; sampling giảm ingest nhưng có thể tăng thời gian điều tra; archive giảm hot storage nhưng tăng restore latency và egress.
+
+## 12. Cardinality là nguồn chi phí và rủi ro chất lượng dữ liệu
+
+Một metric time series được định danh bởi metric name và tập label values. Nếu thêm dimension có nhiều giá trị, số series có thể tăng theo tích số của cardinality từng label.
+
+Ví dụ giả định:
+
+- 20 service.
+- 3 environment.
+- 8 route templates.
+- 5 status classes.
+- 4 method values.
+
+Số combination tối đa đơn giản hóa:
+
+\[
+20 \times 3 \times 8 \times 5 \times 4 = 96{,}000
+\]
+
+Nếu thêm customerId với 100.000 giá trị, upper-bound lý thuyết tăng rất lớn; số thực tế phụ thuộc combination xuất hiện và backend. Không nên đưa dimension đó vào metrics chỉ để tìm một request cá thể.
+
+### 12.1. Labels nên có tập giá trị hữu hạn
+
+| Dimension | Mặc định | Lý do |
+|---|---|---|
+| service.name/catalog ID | Có, từ nguồn tin cậy | Định danh dịch vụ |
+| environment | Có | Phân tách dev/staging/production |
+| http.method | Có, allowlist | Tập hữu hạn |
+| http.route | Có, route template | Tránh raw path IDs |
+| status_class | Có | Tập nhỏ |
+| error.code | Có điều kiện, taxonomy bounded | Hỗ trợ phân loại lỗi |
+| region/cluster | Theo use case | Phân tích vị trí |
+| pod.name | Chỉ drill-down cần thiết | Pod churn tạo series |
+| userId/requestId/traceId | Không | Cardinality cao và có thể nhạy cảm |
+| Raw URL/query/SQL | Không | Free-form, rủi ro nội dung |
+
+### 12.2. Cardinality budget và enforcement
+
+Một telemetry profile có thể định nghĩa:
+
+~~~yaml
+# Policy minh họa; ngưỡng phải dựa trên backend và budget thực tế.
+metricsPolicy:
+  profile: http-service-v2
+  allowedLabels:
+    - catalog_entity_id
+    - environment
+    - route
+    - method
+    - status_class
+  forbiddenLabels:
+    - user_id
+    - request_id
+    - trace_id
+    - raw_url
+    - email
+  route:
+    source: normalized-route-template
+    maxDistinctValuesPerService: 300
+  seriesBudget:
+    warningAt: 70
+    criticalAt: 90
+    actionAtCritical: quarantine-new-dimensions-and-notify-owner
+~~~
+
+Các giá trị warning/critical trong ví dụ là **phần trăm của budget giả định**, không phải ngưỡng chuẩn. Cần xác định budget theo khả năng backend, query patterns và giá trị tín hiệu. Khi vượt budget, không tự xóa mọi series quan trọng; nên phát finding, ngăn dimension mới nguy hiểm, giữ metrics cốt lõi và hướng dẫn owner sửa instrumentation.
+
+### 12.3. Kiểm tra cardinality trước production
+
+- Contract test xác nhận label names và allowed values.
+- Test synthetic route có ID động để bảo đảm route template được sử dụng.
+- Theo dõi active series và churn theo service/profile.
+- Phát hiện label có entropy/tập giá trị tăng bất thường.
+- Có owner và remediation guidance.
+- Giới hạn regex/group-by ở query layer để tránh biến một label hợp lệ thành query rất nặng.
+
+## 13. Sampling traces và logs: cân bằng điều tra với ngân sách
+
+Sampling có thể giảm dữ liệu nhưng phải hiểu chính xác **điểm ra quyết định và tín hiệu nào bị bỏ**.
+
+### 13.1. Head sampling
+
+Quyết định ở đầu trace, thường theo tỷ lệ hoặc rule đơn giản. Ưu điểm là giảm spans sớm; hạn chế là có thể bỏ lỡ request hiếm nhưng lỗi/chậm vì chưa biết kết quả cuối.
+
+### 13.2. Tail sampling
+
+Quyết định sau khi Collector/processor đã quan sát đủ spans của trace. Có thể giữ trace lỗi/chậm và bỏ trace bình thường theo policy, nhưng cần buffer, routing và capacity phù hợp; spans của cùng trace phải tới nơi có thể ra quyết định nhất quán.
+
+### 13.3. Kết hợp policy
+
+Ví dụ profile khái niệm:
+
+~~~yaml
+tracingPolicy:
+  default:
+    headSampler: parentbased_traceidratio
+    ratioByEnvironment:
+      dev: 1.0
+      staging: 0.5
+      production: 0.05
+  tailRules:
+    retain:
+      - status: ERROR
+      - latencyAboveMs: 1500
+      - serviceCriticality: tier-1
+    fallback: bounded-probabilistic
+  safeguards:
+    maxSpansPerTrace: 500
+    maxAttributeBytes: 4096
+    maxTraceDurationSeconds: 120
+    dropSensitiveAttributes: true
+~~~
+
+Các tỷ lệ và giới hạn là **giả định để minh họa**, không phải khuyến nghị production. Tail rules không thể giữ một trace đã bị head sampler loại bỏ trước khi tới tail sampler. Giới hạn thời gian trace cũng phải xét workflow bất đồng bộ; không kéo dài span vô hạn chỉ vì job chờ nhiều giờ.
+
+### 13.4. Sampling không phải privacy control
+
+- Secret trong span vẫn có thể bị lưu nếu span được chọn.
+- Traces bị sample có thể vẫn chứa PII.
+- Không sample access audit hoặc bằng chứng cần bảo đảm chỉ vì traces đang được sample.
+- Logs có thể dùng sampling theo event class, nhưng không được làm mất các security events bắt buộc.
+- Dashboard phải phân biệt “không tìm thấy trace” với “không có request”.
+
+## 14. Log volume và retention: chọn tín hiệu thay vì tăng verbosity
+
+Một dịch vụ phát 1.000 request/s, mỗi request 4 log lines, mỗi line trung bình 1 KB, tạo khoảng:
+
+\[
+1{,}000 \times 4 \times 1{,}024 = 4{,}096{,}000 \text{ bytes/s}
+\]
+
+Tức khoảng 4 MB/s trước compression và indexing overhead. Nếu giữ 24 giờ, dữ liệu thô xấp xỉ 354 GB theo phép tính đơn giản. **Đây chỉ là minh họa**: thực tế phụ thuộc encoding, compression, replication, indexing, metadata, traffic profile và backend billing unit.
+
+### 14.1. Các cách giảm log volume mà vẫn giữ giá trị
+
+- Bỏ log thành công lặp lại nếu metrics/traces đã thể hiện rate và latency.
+- Dùng summary/aggregation theo cửa sổ thay vì ghi mọi event.
+- Giảm payload và stack trace trùng.
+- Chọn log level theo môi trường; DEBUG production có TTL/approval.
+- Sampling cho event lặp có kiểm soát; giữ lỗi hiếm và security event theo policy.
+- Dùng reason code hữu hạn.
+- Hạn chế retry log lặp trong vòng lặp nhanh.
+- Chỉ ghi một điểm log chủ đạo cho exception đã xử lý, tránh duplicate qua nhiều layer.
+
+Không drop log quan trọng chỉ vì budget gần hết. Cần phân loại event critical, fallback hoặc cảnh báo pipeline degraded.
+
+### 14.2. Log retention theo profile
+
+Ví dụ ma trận minh họa, tổ chức phải tự phê duyệt thời hạn:
+
+| Profile/data class | Hot search | Archive | Điều kiện |
+|---|---|---|---|
+| Dev debug logs | Ngắn | Không hoặc rất ngắn | Không chứa secret/PII |
+| Staging application logs | Ngắn-vừa | Theo nhu cầu kiểm thử | Có TTL và sample data |
+| Production operational logs | Theo nhu cầu incident | Theo policy | Field filtering và access audit |
+| Security/audit logs | Policy riêng | Có thể dài hơn theo nghĩa vụ | Integrity, restricted access |
+| Heap/core dump | Tạm thời, rất hạn chế | Không mặc định | Incident-specific approval |
+| Preview logs | Theo lifecycle preview | Chỉ khi cần review | Không làm ảnh hưởng production |
+
+Không lấy bảng này làm retention schedule pháp lý. Cần xác định chính xác start time, archive, backup, legal hold, deletion, region và owner.
+
+## 15. Metrics retention: rollup để giữ xu hướng mà giảm chi phí
+
+Metrics thường có giá trị ở nhiều độ phân giải:
+
+- High-resolution samples phục vụ triage ngắn hạn.
+- Rollups theo phút/giờ/ngày phục vụ reliability và capacity trend.
+- SLO/error budget records phục vụ báo cáo mục tiêu trong cửa sổ đã chọn.
+
+Ví dụ một chiến lược khái niệm:
+
+~~~text
+Raw high-resolution metrics
+    -> retain for short operational window
+    -> aggregate into 1m/5m rollups
+    -> keep selected service-level trends longer
+    -> expire raw series under retention policy
+~~~
+
+Rollup cần bảo toàn **ngữ nghĩa**. Với latency, không thể lấy trung bình của p95 theo pod để tạo p95 toàn service. Hãy giữ histogram buckets/sufficient statistics hoặc cách tổng hợp backend hỗ trợ. Với counter, cần xử lý reset và gaps; với gauge, cần xác định last/max/average phù hợp mục đích.
+
+### 15.1. SLO data khác raw metrics
+
+Có thể cần giữ **SLO calculation results** lâu hơn raw high-resolution metrics để review reliability. Nhưng cần lưu version của SLI definition, exclusions, objective và calculation method; nếu định nghĩa thay đổi, báo cáo lịch sử phải biết đang dùng version nào.
+
+Không lưu riêng một con số “99,9%” không có denominator, time window và data source rồi gọi đó là bằng chứng chất lượng.
+
+## 16. Query cost và dashboard design
+
+Một dashboard có 50 panels, refresh mỗi 5 giây, mỗi panel quét 30 ngày và group-by pod/route/version có thể làm query compute trở thành chi phí đáng kể.
+
+### 16.1. Quy tắc dashboard/query
+
+- Time range mặc định phù hợp tác vụ: triage ngắn hạn, trend dài hạn riêng.
+- Refresh interval có giới hạn, tránh polling quá dày.
+- Overview chỉ dùng dimensions cần quyết định.
+- Dùng top-N cho routes/errors thay vì vẽ mọi series.
+- Recording rules/rollups cho SLI và query thường dùng.
+- Giới hạn lookback, concurrency và bytes scanned theo role/profile.
+- Phân biệt query timeout, backend unavailable và no data.
+- Cache chỉ khi policy/tenant/actor scope được bảo đảm.
+- Dashboard extensions phải chịu query budget giống base profile.
+
+### 16.2. Query budget có thể là một phần của policy
+
+~~~yaml
+queryPolicy:
+  default:
+    maxLookbackHours: 24
+    maxSeries: 5000
+    maxRows: 1000
+    maxConcurrentQueriesPerPrincipal: 5
+    timeoutSeconds: 20
+  privilegedInvestigation:
+    requires: incident-scoped-grant
+    maxLookbackHours: 2
+    maxRows: 5000
+    audit: required
+  export:
+    separatePermission: true
+    maxBytes: 104857600
+    artifactTtlHours: 24
+~~~
+
+Các số liệu chỉ là giả định; cần benchmark backend và workload thực tế. Một query bị giới hạn phải có thông báo rõ và gợi ý drill-down/rollup, không âm thầm trả kết quả một phần nhưng giả vờ đầy đủ.
+
+## 17. Cost attribution: showback, chargeback và ownership
+
+Để service team có động lực quản lý telemetry, cần biết **ai đang tiêu thụ gì và vì sao**. Nhưng phân bổ chi phí không nên biến thành cơ chế phạt khi một team bị ảnh hưởng bởi lỗi platform.
+
+### 17.1. Showback trước, chargeback khi dữ liệu đủ tin cậy
+
+- **Showback:** báo cáo tiêu thụ theo service/team để owner nhìn thấy và tối ưu.
+- **Chargeback:** phân bổ chi phí vào budget/cost center theo quy tắc đã thống nhất.
+- **Shared platform cost:** phần hạ tầng dùng chung có thể được phân bổ theo driver minh bạch, không gán toàn bộ cho một service.
+- **Unattributed cost:** hiển thị riêng để sửa metadata/routing, không tự gán tùy tiện cho Platform Team.
+
+### 17.2. Driver phân bổ chi phí
+
+| Thành phần | Driver gợi ý | Cẩn trọng |
+|---|---|---|
+| Log ingest/storage | Bytes/event volume theo tenant/service | Compression và index overhead |
+| Metrics | Active series/samples, retention tier | Cardinality có thể do template chung |
+| Traces | Spans/bytes sau sampling, retention | Sampling policy khác nhau |
+| Query | Query compute/bytes scanned/actor scope | Một incident có thể làm query tăng hợp lý |
+| Export | Egress/artifact bytes | Hạn chế dữ liệu nhạy cảm |
+| Collector | CPU/memory/egress theo pool | Shared overhead và HA |
+| Support/operations | Số lượng dịch vụ, criticality hoặc workload | Tránh phân bổ theo metric khó đo |
+
+### 17.3. Ví dụ bảng showback
+
+~~~text
+Reporting period: 2026-11 (illustrative)
+
+Service             Logs GB    Active series    Trace spans M    Query units
+billing-api         120        18,000           42               3,200
+invoice-worker       55         6,500           18                 900
+catalog-api          20         2,100            7                 600
+Unattributed         12         1,800            4                 400
+Shared collector     -          -                -               shared
+~~~
+
+Bảng này là số liệu giả định. Cần cung cấp đơn vị, cách đo, mức confidence và phân bổ shared costs. **Không dùng số showback để kết luận team làm việc kém**; dữ liệu phải phục vụ capacity, chất lượng telemetry và lựa chọn trade-off.
+
+### 17.4. Khi nào chargeback không công bằng?
+
+- Collector duplication do Platform Team cấu hình.
+- Metric cardinality tăng do SDK/template mặc định phát nhãn không phù hợp.
+- Incident lớn làm log/query volume tăng để xử lý sự cố.
+- Shared service phát telemetry cho nhiều tenant nhưng mapping attribution chưa đúng.
+- Retention policy pháp lý bắt buộc giữ dữ liệu lâu hơn.
+
+Nên có cơ chế **cost dispute và platform-caused adjustment**, cùng lịch sử thay đổi profile/owner.
+
+## 18. Budget, quota và guardrail theo telemetry profile
+
+IDP có thể cấp một **telemetry budget mặc định** theo workload tier, thay vì mọi service được ingest vô hạn.
+
+### 18.1. Thành phần budget
+
+- Logs bytes/day và event rate.
+- Metrics active series, samples/s và cardinality.
+- Traces spans/s, sampled bytes và attribute size.
+- Query concurrency, lookback và bytes scanned.
+- Export bytes, artifact count và TTL.
+- Collector CPU/memory và network egress.
+- Retention tier/hot storage allocation.
+
+Budget cần **phân biệt baseline và burst**. Một incident thật có thể tạo spike hợp lệ; hệ thống không nên silently drop mọi bằng chứng quan trọng khi budget vừa chạm ngưỡng.
+
+### 18.2. Hành vi khi vượt budget
+
+| Mức | Hành động gợi ý |
+|---|---|
+| Warning | Thông báo owner, dashboard cost breakdown, đề xuất giảm noise |
+| Near limit | Giảm verbosity tùy policy, áp sampling/aggregation có công bố |
+| Critical | Chặn dimension/extension mới gây cardinality, yêu cầu owner remediation |
+| Hard safety limit | Throttle/quarantine phần vượt giới hạn theo policy, cảnh báo rõ mất telemetry |
+| Recovery | Owner sửa instrumentation/profile; kiểm tra data quality và khôi phục |
+
+Không drop **security/audit events bắt buộc** theo cùng một quota với debug logs. Phải có lớp bảo vệ riêng và quy trình khi audit pipeline không khả dụng.
+
+### 18.3. Hợp đồng telemetry profile minh họa
+
+~~~yaml
+telemetryProfile:
+  id: http-service-v2
+  version: 2
+  dataPolicy:
     logs:
-      allowedFields:
+      format: structured-json
+      allowFields:
         - timestamp
         - severity
         - service.name
-        - trace_id
+        - deployment.environment.name
         - error.code
-      retention:
-        hot: 7d
-        warm: 21d
-      successSampling: 0.25
+        - http.route
+        - trace_id
+      denyFields:
+        - authorization
+        - cookie
+        - password
+        - access_token
+        - request_body
+      productionDebugOverride:
+        requires: time-bounded-approval
     metrics:
-      allowedLabels:
-        - service
-        - environment
-        - region
-        - route_template
-        - status_class
-      cardinalityBudget: 50000
-      rawRetention: 15d
-      aggregateRetention: 180d
+      allowedLabels: [catalog_entity_id, environment, route, method, status_class]
+      forbiddenLabels: [user_id, request_id, trace_id, raw_url]
+      cardinalityBudgetRef: budget/http-service-default
     traces:
-      retention: 5d
-      headSampling: 0.05
-      keepErrors: true
+      sensitiveAttributes: drop
+      samplingProfileRef: sampling/http-production
       maxAttributeBytes: 4096
-    profiles:
-      enabled: false
+  retention:
+    logsPolicyRef: retention/production-operational-logs
+    metricsPolicyRef: retention/service-metrics
+    tracesPolicyRef: retention/production-traces
+  access:
+    policyRef: observability/service-scope-v3
+    exportPermission: separate
   cost:
-    monthlyBudget: 1200
-    currency: USD
+    budgetRef: telemetry/http-service-tier-2
+    owner: serviceCatalog.ownerTeamId
 ~~~
 
-Đây là schema minh họa. Giá trị thực tế cần dựa trên backend, SLO, criticality và chính sách tổ chức. Policy phải được version hóa, có owner và được validate trước khi áp dụng. Không nên cho service owner tự hạ retention của audit/security telemetry hoặc mở quyền truy cập vượt phạm vi.
+Đây là **pseudo-schema**. Các trường như denyFields hoặc productionDebugOverride chỉ có tác dụng khi generator/collector/backend thực thi và test; YAML tự nó không lọc dữ liệu.
 
-### 14.1. Profile theo tier
+## 19. Kiểm thử retention và deletion như một phần vận hành
 
-IDP có thể cung cấp profile:
+Không đủ nếu chỉ cấu hình TTL rồi tin rằng backend sẽ xóa đúng. Cần kiểm thử vòng đời từ ingest đến replica/export.
 
-| Profile | Mục đích | Logs | Metrics | Traces | Retention |
-|---|---|---|---|---|---|
-| Basic | Development và service ít critical | Error + operational summary | SLI cơ bản | Sampling thấp | Ngắn |
-| Standard | Service production thông thường | Structured logs | Golden signals | Head/tail sampling | Trung bình |
-| Critical | Dịch vụ có SLO nghiêm ngặt | Error và audit tách riêng | SLI/SLO đầy đủ | Giữ lỗi và latency cao | Theo policy |
-| Investigation | Điều tra có thời hạn | Debug chi tiết đã sanitize | Độ phân giải cao | Sampling tăng có kiểm soát | TTL ngắn |
+### 19.1. Ma trận retention
 
-Investigation profile cần tự hết hạn và tự quay về cấu hình bình thường. Việc bật debug không nên tự động mở rộng quyền đọc telemetry.
+| Tình huống | Kết quả mong đợi | Bằng chứng |
+|---|---|---|
+| Record mới ingest | TTL tính theo timestamp policy đã định nghĩa | Metadata/expiry |
+| Event tới muộn | Xử lý late-arrival đúng | Không xóa quá sớm |
+| Resource preview hết TTL | Workload và telemetry theo lifecycle riêng | Catalog/lifecycle |
+| Log hết hot retention | Chuyển archive hoặc expire đúng profile | Tier state/query behavior |
+| Metrics rollup | Raw data expire, aggregate còn theo policy | Rollup integrity |
+| Trace sampled | Retention không bị nhầm với audit | Data class policy |
+| Legal hold được cấp | Dữ liệu scope được giữ, audit đầy đủ | Hold record |
+| Legal hold được release | Retention được tính lại theo policy | Release event |
+| Deletion request | Record bị loại khỏi query theo thời hạn cam kết | Query after deletion |
+| Replica/index | Bản sao xử lý theo lifecycle | Replica deletion evidence |
+| Backup | Hết theo lịch backup hoặc crypto-erasure đã xác định | Backup policy/report |
+| Export artifact | Hết TTL/revoked, không tải được | Artifact access test |
+| Cache | Không trả dữ liệu đã hết quyền/hết retention | Cache invalidation |
+| Audit event | Giữ theo policy riêng, không giữ lại secret đã xóa | Audit schema review |
 
-## 15. Pipeline telemetry và các điểm kiểm soát
+### 19.2. Kiểm thử deletion có giới hạn trung thực
 
-Một pipeline quan sát tham khảo:
+Một deletion test nên ghi rõ **phạm vi được xác minh**: query index chính, replicas, object archive, cache, export và backup. Nếu backup bất biến chỉ được xóa khi vòng quay kết thúc, kết quả cần nói rõ mốc đó; không báo “purged everywhere” khi chỉ xóa primary index.
 
-~~~mermaid
-flowchart LR
-    A["Application SDKs"] --> B["Source-side filtering"]
-    B --> C["Local/Regional Collector"]
-    C --> D["Redaction and validation"]
-    D --> E["Sampling and aggregation"]
-    E --> F["Tenant routing and access policy"]
-    F --> G["Telemetry backend"]
-    G --> H["Query, dashboard and alert"]
-    F --> I["Cost and usage accounting"]
-    D --> J["Drop/quarantine metrics"]
-~~~
+## 20. Kiểm thử bảo vệ dữ liệu và chi phí
 
-Mỗi lớp cần có trách nhiệm:
+### 20.1. Privacy/security tests
 
-- SDK/application: chỉ tạo field cần thiết, không ghi secret và áp dụng schema.
-- Collector: validate, enrich metadata tin cậy, redaction bổ sung, batch và sampling.
-- Gateway: xác thực sender, phân tenant, áp dụng quota và routing.
-- Backend: mã hóa, access control, retention, query isolation và audit.
-- Portal: hiển thị usage, policy, SLO và cost attribution.
+1. Gửi fake token trong request fixture; xác minh logger không ghi raw header.
+2. Gửi email/phone giả; kiểm tra schema và redaction/projection.
+3. Gửi SQL query có bind value nhạy cảm; xác minh span không chứa literal.
+4. Gửi baggage bất thường; kiểm tra allowlist/size/trust boundary.
+5. App tự khai tenant/service khác; gateway chặn hoặc quarantine.
+6. Actor ngoài service truy cập logs/traces; backend từ chối.
+7. Trace qua nhiều service; partial/redacted view không lộ span ngoài scope.
+8. JIT grant hết hạn/revoke; query mới bị từ chối.
+9. Export với role chỉ có search; bị chặn.
+10. Support bundle không chứa env secrets hoặc file ngoài manifest.
+11. Access audit không lưu raw query/secret.
+12. Notification/chat chỉ có summary và authenticated links.
+13. RUM event không thu form values/session secrets.
+14. Cache không trả response đã được actor khác xem.
 
-### 15.1. Buffer và retry
+### 20.2. Cost/quality tests
 
-Collector có thể buffer dữ liệu khi backend chậm hoặc mất kết nối. Buffer trên disk có thể lưu telemetry lâu hơn dự kiến và chứa dữ liệu nhạy cảm. Cần mã hóa storage, giới hạn TTL, giới hạn dung lượng và quyền truy cập.
+1. Route có ID động vẫn phát route template.
+2. Metric label bị cấm như customerId làm contract test fail.
+3. Cardinality vượt budget tạo finding và cảnh báo.
+4. Retry loop không phát log vô hạn.
+5. Debug override tự hết hạn.
+6. Sampling giữ lỗi/chậm theo profile và giới hạn spans/attributes.
+7. Collector queue/memory limiter không tạo drop im lặng.
+8. Dashboard query quá rộng bị giới hạn và báo rõ.
+9. Query cache giữ tenant/authorization scope.
+10. Rollup histogram giữ semantics; không average p95.
+11. Ingest volume bất thường có owner attribution.
+12. Shared platform cost được phân bổ minh bạch.
 
-Khi retry, tránh tạo duplicate volume hoặc giữ dữ liệu vượt retention. Cần có backpressure và dropped-data metrics. Nếu pipeline bị nghẽn, ứng dụng không nên bị block vô hạn vì telemetry.
+### 20.3. Kiểm thử qua service catalog
 
-### 15.2. Multi-tenant isolation
+Từ trang service, developer có thể xem budget, retention profile, data class, link dashboard và hướng dẫn debug. Kiểm tra rằng:
 
-Trong IDP nhiều tenant, routing phải gắn với tenant identity từ nguồn tin cậy. Không dựa vào tenant label do workload tự gửi nếu workload có thể giả mạo. Gateway cần xác thực workload identity rồi ánh xạ sang tenant/service scope.
+- Người dùng nhìn thấy policy đang áp dụng và owner chịu trách nhiệm.
+- Link log/trace mở đúng environment và role.
+- Người dùng không thể sửa URL để đọc tenant/service khác.
+- Khi profile version đổi, dashboard và exporter vẫn tương thích.
+- Khi budget vượt ngưỡng, người dùng thấy lý do và remediation có thể thực hiện.
+- Khi dữ liệu hết hạn, UI không mô tả nhầm là service không phát telemetry.
 
-Backend query cần đảm bảo người dùng tenant A không truy vấn được telemetry tenant B. Access control phải được thực thi cả ở API, index/dataset và export path.
+## 21. Incident: secret lọt vào production logs và chi phí tăng đột biến
 
-## 16. Kiểm soát chi phí mà không làm mất SLO
+Giả sử sau một release, billing-api ghi header xác thực trong exception context và đồng thời metric label customerId làm active series tăng mạnh.
 
-Chi phí cần được tối ưu theo mục đích sử dụng. Một metric được dùng cho alert SLO cần độ tin cậy khác với debug log chỉ dùng khi điều tra.
+### 21.1. Ưu tiên ứng phó
 
-Các câu hỏi trước khi giảm dữ liệu:
+1. **Ngăn tiếp tục phát:** rollback logging change/disable unsafe instrumentation bằng workflow có quyền.
+2. **Hạn chế truy cập:** quarantine index/partition liên quan nếu có thể mà không làm mất bằng chứng cần thiết.
+3. **Rotate secret:** thu hồi credential đã lộ theo quy trình.
+4. **Điều tra bản sao:** tìm index, replica, cache, alert, ticket, export, backup.
+5. **Đánh giá access:** ai có thể đọc/export trong khoảng thời gian đó; dùng access audit.
+6. **Giảm cardinality:** loại label nguy hiểm, kiểm tra series churn và dashboard query.
+7. **Purge/redact:** theo policy/backend, ghi rõ phần chưa thể xóa ngay.
+8. **Xác minh phục hồi:** leak tests, cardinality budget, SLI và pipeline health.
+9. **Cập nhật profile:** logger/SDK lint, policy, template và regression tests.
+10. **Review:** ghi nhận thời gian phát hiện, containment, scope và việc cần cải thiện.
 
-- Tín hiệu này phục vụ alert, SLO, debug, audit hay analytics?
-- Ai sử dụng và quyết định nào dựa trên nó?
-- Độ phân giải tối thiểu cần thiết là bao nhiêu?
-- Bao lâu sau incident mới cần dữ liệu?
-- Có thể aggregate hoặc sampling mà không làm sai kết luận không?
-- Có dữ liệu khác thay thế với chi phí thấp hơn không?
-- Việc drop có tạo khoảng trống trong incident investigation không?
+### 21.2. Không để tối ưu chi phí che sự cố dữ liệu
 
-### 16.1. Tối ưu từ nguồn
+Khi chi phí tăng, không nên xóa index ngay mà chưa hiểu **dữ liệu có chứa secret cần xử lý theo incident hay không**. Ngược lại, không giữ mọi bản sao vô hạn chỉ vì “bằng chứng có thể hữu ích”. Cần phối hợp data owner, security/privacy, platform operator và incident commander theo quy trình.
 
-Các thay đổi thường hiệu quả:
+## 22. Đo hiệu quả quản trị dữ liệu và chi phí
 
-- Giảm log success lặp lại.
-- Chuyển log message tự do sang structured fields có kích thước nhỏ.
-- Loại bỏ payload và header không cần thiết.
-- Dùng route template thay URL cụ thể.
-- Giảm metric labels và loại identifier duy nhất.
-- Giảm scrape frequency với metric ít thay đổi.
-- Chọn span instrumentation có giá trị.
-- Chỉ bật profiling chi tiết khi có mục đích.
-
-### 16.2. Tối ưu ở collector/backend
-
-- Batch và compression.
-- Sampling theo service tier và error status.
-- Aggregation/downsampling.
-- Drop attribute không được phép.
-- Partition theo tenant và retention class.
-- Tách hot/warm/cold storage.
-- Cache query và dùng recording rules.
-- Giới hạn dashboard refresh.
-
-### 16.3. Không đánh đổi audit và security signal
-
-Không sampling hoặc rút ngắn retention của audit records, security events hay dữ liệu bắt buộc theo policy chỉ để đạt budget. Nếu chi phí vượt ngưỡng, cần tối ưu cách lưu, phân lớp và access thay vì âm thầm bỏ bằng chứng.
-
-## 17. Xử lý sự cố rò rỉ dữ liệu trong telemetry
-
-Nếu phát hiện secret hoặc PII đã đi vào logs/traces/metrics, cần xử lý như một data incident.
-
-Runbook tham khảo:
-
-1. Xác định loại dữ liệu, service, signal, backend và thời gian bị ảnh hưởng.
-2. Dừng nguồn phát sinh hoặc tạm thời loại bỏ field/pipeline liên quan.
-3. Nếu có credential/token, thu hồi hoặc rotate ngay theo quy trình.
-4. Xác định các bản sao: collector buffer, queue, primary backend, replica, export, dashboard và backup.
-5. Hạn chế quyền truy cập và bảo toàn audit cần thiết.
-6. Đánh giá phạm vi người dùng hoặc hệ thống có thể đã truy cập.
-7. Thực hiện deletion/redaction theo khả năng backend và yêu cầu privacy.
-8. Ghi nhận giới hạn xóa trong backup/archive nếu còn tồn tại.
-9. Sửa instrumentation, schema và test redaction.
-10. Xác minh bằng canary/test payload rằng dữ liệu không còn xuất hiện.
-11. Thông báo owner, security/privacy và compliance theo quy trình.
-
-Không nên chỉ xóa dashboard hoặc che dữ liệu ở giao diện. Raw data, index, export và backup có thể vẫn còn.
-
-### 17.1. Khi telemetry backend bị truy cập trái phép
-
-Thu thập audit log truy cập, xác định principal và dataset, thu hồi token, giới hạn export, kiểm tra saved queries và dashboard sharing. Nếu backend có cross-tenant exposure, cần đánh giá toàn bộ tenant bị ảnh hưởng chứ không chỉ service đầu tiên phát hiện.
-
-## 18. Governance và vòng đời chính sách
-
-Chính sách observability cần có owner và quy trình thay đổi. Một policy có thể được định nghĩa ở cấp tổ chức, sau đó service profile bổ sung các yêu cầu cụ thể trong giới hạn cho phép.
-
-Các thành phần governance:
-
-- Data classification taxonomy.
-- Allowed/denied attribute schema.
-- Retention class và deletion rule.
-- Access role và purpose limitation.
-- Sampling/aggregation policy.
-- Cost budget và attribution rule.
-- Exception process.
-- Policy version và effective date.
-- Audit và periodic review.
-
-### 18.1. Ngoại lệ có thời hạn
-
-Một team có thể cần debug log chi tiết trong một incident. Exception cần:
-
-- Incident hoặc change reference.
-- Service và environment scope.
-- Loại dữ liệu được bật.
-- Người phê duyệt.
-- Thời gian bắt đầu và tự hết hạn.
-- Giới hạn sampling/volume.
-- Kế hoạch quay về profile bình thường.
-
-Không cấp quyền thu thập payload nhạy cảm chỉ vì cần debug nhanh. Nếu cần xem dữ liệu nghiệp vụ, dùng hệ thống có quyền truy cập và audit riêng.
-
-### 18.2. Rà soát định kỳ
-
-Định kỳ đánh giá:
-
-- Field nào không còn được sử dụng?
-- Service nào vượt budget hoặc cardinality budget?
-- Retention có dài hơn mục đích không?
-- Có dataset nào không còn owner?
-- Dashboard/query nào không được dùng?
-- Có quyền truy cập rộng hơn nhu cầu?
-- Policy exception nào đã hết hạn nhưng chưa thu hồi?
-
-## 19. Metrics đánh giá năng lực quản lý telemetry
-
-| Chỉ số | Ý nghĩa |
+| Chỉ số | Câu hỏi |
 |---|---|
-| Telemetry ingestion volume | Khối lượng ingest theo signal/service |
-| Sensitive data detection rate | Tỷ lệ record bị phát hiện có field nhạy cảm |
-| Redaction success rate | Tỷ lệ test payload được sanitize đúng |
-| Policy violation count | Số record hoặc pipeline vi phạm schema |
-| Retention compliance | Tỷ lệ dataset tuân thủ retention |
-| Deletion completion time | Thời gian hoàn tất yêu cầu xóa |
-| Access review coverage | Tỷ lệ dataset được rà soát quyền |
-| Metric cardinality | Số series và tốc độ tăng |
-| Trace sampling ratio | Tỷ lệ trace giữ lại theo policy |
-| Dropped telemetry rate | Tỷ lệ dữ liệu bị drop do quota/backpressure |
-| Observability cost per service | Chi phí theo service và signal |
-| Cost per environment-hour | Chi phí quan sát theo thời gian môi trường |
-| SLO signal completeness | Mức đầy đủ dữ liệu phục vụ SLI/SLO |
+| % telemetry profiles có data classification và owner | Ai chịu trách nhiệm dữ liệu? |
+| % logs/traces qua schema/secret checks | Source/ingest controls có hoạt động? |
+| Số secret/PII leak findings theo data class | Có lỗi nguồn lặp lại không? |
+| Mean time to contain telemetry leak | Có thể cô lập và rotate nhanh không? |
+| % datasets có retention/expiry được xác định | Có dữ liệu lưu vô thời hạn? |
+| % deletion requests hoàn thành theo SLA | Lifecycle có vận hành được? |
+| % legal holds có owner/review date | Hold có bị bỏ quên? |
+| Active series và series churn theo service | Cardinality có được kiểm soát? |
+| Logs GB/day, spans/s và bytes/trace | Volume đang tăng ở đâu? |
+| Query cost/latency và timeout | Dashboard có bền vững? |
+| Cost per service/profile hoặc per useful signal | Chi phí có gắn với giá trị? |
+| % cost unattributed | Metadata/routing có thiếu? |
+| Budget breach và remediation time | Owner có biết cách xử lý? |
+| % export artifacts hết hạn đúng hạn | Bản sao ngoài backend có lifecycle? |
+| Developer time-to-diagnosis | Giảm dữ liệu có làm mất khả năng debug? |
 
-Không tối ưu một chỉ số riêng lẻ. Ví dụ dropped telemetry rate thấp không có nghĩa hệ thống tốt nếu ingestion cost quá cao; cost thấp cũng không tốt nếu SLO signal completeness giảm.
+Không tối ưu riêng **cost per GB**. Một hệ thống rất rẻ nhưng không giữ được error traces, không phát hiện secret hoặc khiến on-call không thể debug là hệ thống thất bại.
 
-## 20. Ví dụ end-to-end: order-api phát telemetry an toàn
+## 23. Các sai lầm thường gặp
 
-Giả sử order-api chạy trên production và xử lý thông tin đơn hàng. Service cần logs, metrics và traces để đo latency, error rate và dependency health.
+| Sai lầm | Hậu quả | Cách cải thiện |
+|---|---|---|
+| Log mọi request/body để “đủ dữ liệu” | PII/secret và ingest cost tăng | Allowlist, reason code, trace correlation |
+| Dùng regex redaction làm control duy nhất | Secret format lạ bị lọt | Ngăn ở nguồn + ingest + query |
+| Hash email rồi gọi anonymous | Có thể re-identify/link | Đánh giá pseudonymization và key management |
+| Một TTL cho mọi signal | Giữ quá lâu hoặc thiếu bằng chứng | Retention theo data class/purpose |
+| Chỉ xóa primary index | Replica/export/backup còn dữ liệu | Lifecycle và deletion verification |
+| Legal hold không có review | Giữ dữ liệu vô thời hạn | Scope, approver, review/release |
+| Dùng trace sampling để bảo vệ PII | Trace được sample vẫn có PII | Data minimization trước sampling |
+| Metric labels chứa user/request IDs | Cardinality và privacy risk | Bounded dimensions |
+| Chỉ đo ingest bytes | Bỏ qua query/compute/export/ops cost | Cost model đầy đủ |
+| Throttle tất cả telemetry khi budget chạm | Mất tín hiệu quan trọng | Priority/data-class aware controls |
+| Gắn toàn bộ cost cho service phát log | Không công bằng khi platform misconfig | Attribution và shared-cost model |
+| Archive nhưng không nói query delay | Người dùng tưởng dữ liệu mất | Tier semantics và restore guidance |
+| Export link không hết hạn | Bản sao tồn tại ngoài retention | Artifact TTL, revoke, audit |
+| Heap dump dùng chung role logs.read | Lộ dữ liệu bộ nhớ | Privileged diagnostic operation riêng |
+| Dashboard cache không xét actor | Cross-tenant leakage | No-store hoặc authorization-aware cache |
+| Cost budget không có owner | Không ai remediation | Catalog owner và showback |
+| Rollup bằng average percentile | SLI/trend sai | Aggregate histogram đúng ngữ nghĩa |
+| Chỉ có warning nhưng không có hành động | Noise, budget vượt lâu dài | Threshold, owner, remediation path |
 
-**Bước 1: Chọn data schema.** Application team định nghĩa các field được phép: operation, error code, route template, status class, duration và trace ID. Raw request body, authorization header, email và payment details bị cấm.
+## 24. Checklist trước khi phát hành telemetry profile
 
-**Bước 2: Instrumentation.** SDK tạo spans theo operation. Logging library chỉ ghi structured fields. Metrics dùng route template và status class, không dùng order ID hoặc customer ID làm label.
+Trước khi một template/golden path mới được cung cấp cho developer, hãy xác nhận:
 
-**Bước 3: Source-side sanitization.** Ứng dụng loại bỏ query string nhạy cảm, không ghi token và lọc baggage từ request bên ngoài.
+1. **Purpose:** từng signal phục vụ quyết định vận hành nào?
+2. **Inventory:** producer, schema, field, tenant, recipients và downstream copies đã được ghi nhận chưa?
+3. **Classification:** dữ liệu operational, confidential, restricted, personal và audit có được phân loại?
+4. **Minimization:** có field/body/headers nào không cần thu thập?
+5. **Source safety:** logger, SDK, RUM và exception handler có allowlist và test leak?
+6. **Ingest trust:** workload identity, tenant/service mapping, quarantine và quota có đúng?
+7. **Query protection:** backend authz, projection, export và cache có cùng scope?
+8. **Retention:** TTL theo signal/data class, timestamp, archive và backup có được công bố?
+9. **Deletion/hold:** có quy trình xóa, legal hold, release và xác minh bản sao?
+10. **Residency:** ingest, storage, replication, query và export có ở vùng được phép?
+11. **Cost model:** logs, metrics, traces, query, storage, export, Collector và operations đã tính?
+12. **Cardinality:** label allowlist, series budget và enforcement có hoạt động?
+13. **Sampling:** trace/log policy có giữ tín hiệu cần thiết mà không được coi là privacy control?
+14. **Budget:** warning, throttle, critical action và exception có owner?
+15. **Attribution:** showback/chargeback có minh bạch và xử lý shared/platform-caused cost?
+16. **Lifecycle:** profile version, migration, rollback và decommission có rõ?
+17. **Evidence:** test có chứng minh retention, deletion, redaction, access và cost controls?
+18. **DX:** developer có thể biết dữ liệu nào có, lưu bao lâu, cần quyền gì và cách giảm chi phí?
 
-**Bước 4: Collector policy.** Collector kiểm tra schema, loại field cấm, thêm service/environment metadata từ workload identity và áp dụng trace sampling.
+### Bài tập thực hành: quản trị telemetry cho golden path billing
 
-**Bước 5: Backend routing.** Gateway xác thực workload, gắn tenant scope và gửi dữ liệu tới dataset production có access control.
+IDP cung cấp billing-api và invoice-worker ở staging/production, thêm preview environment cho mỗi pull request. Một đợt release tạo ba vấn đề: logs tăng gấp bốn lần, metrics active series tăng vì customerId, và một exception chứa chuỗi giống token nhưng chưa rõ có phải secret thật hay không.
 
-**Bước 6: Retention.** Error logs giữ hot 7 ngày và warm 21 ngày theo policy nội bộ; raw metrics giữ 15 ngày, aggregate metrics giữ 180 ngày; traces giữ 5 ngày với sampling ưu tiên lỗi. Audit events đi theo pipeline riêng.
+Hãy thiết kế phương án:
 
-**Bước 7: Cost attribution.** Usage được phân bổ cho team Commerce theo signal type. Dashboard cho thấy logs chiếm phần lớn ingestion và metrics cardinality đang tăng.
+**A — Data classification:** lập inventory cho logs, metrics, traces, RUM, profiles và audit; xác định trường nào phải drop, mask, HMAC hoặc giữ với quyền riêng.
 
-**Bước 8: Tối ưu.** Team giảm success log lặp lại, sửa route label, giữ nguyên error telemetry và SLO metrics. Chi phí giảm mà không làm mất tín hiệu cảnh báo.
+**B — Retention:** đề xuất lifecycle riêng cho staging logs, production logs, raw metrics, SLO rollups, traces, security audit, heap dump và export artifacts. Ghi rõ timestamp basis, archive, backup và legal hold.
 
-**Bước 9: Incident.** Nếu phát hiện token trong một exception, team dừng nguồn phát sinh, rotate token, xác định các bản sao và thực hiện deletion theo runbook.
+**C — Cost analysis:** tính rough volume theo request rate × log lines/request × average bytes; ước tính active series từ label dimensions; chỉ ra query/retention/export/Collector cost chưa nằm trong ingest.
 
-~~~mermaid
-sequenceDiagram
-    participant App as order-api
-    participant SDK as Telemetry SDK
-    participant OTel as OTel Collector
-    participant GW as Telemetry Gateway
-    participant Store as Observability Backend
-    participant IDP as IDP Policy and Cost
-    App->>SDK: Emit log, metric and span
-    SDK->>SDK: Source-side filtering
-    SDK->>OTel: Export sanitized telemetry
-    OTel->>OTel: Validate, redact and sample
-    OTel->>GW: Batch with trusted service identity
-    GW->>GW: Enforce tenant and quota policy
-    GW->>Store: Route to approved dataset
-    GW->>IDP: Usage and dropped-data metrics
-    Store-->>IDP: Retention and storage usage
-    IDP-->>App: Policy and cost feedback
-~~~
+**D — Guardrails:** viết telemetry profile YAML có allowlist/denylist, retention refs, series budget, trace sampling profile, query budget và owner; phân biệt pseudo-schema với cấu hình thực thi.
 
-## 21. Những sai lầm thường gặp
+**E — Incident response:** thiết kế containment/rotation/scope/purge cho token nghi bị lộ; không tuyên bố mọi backup đã xóa nếu chưa xác minh.
 
-- **Log toàn bộ request/response:** dễ làm lộ PII, secret và dữ liệu nghiệp vụ.
-- **Chỉ redaction ở giao diện:** raw data vẫn còn trong backend và export.
-- **Dùng regex làm lớp bảo vệ duy nhất:** bỏ sót secret có định dạng tùy ứng dụng.
-- **Hash email bằng hash thường:** có thể dò ngược bằng dictionary hoặc brute force.
-- **Đưa user ID hoặc request ID vào metric labels:** cardinality tăng mạnh và có thể lộ hành vi.
-- **Propagate baggage không kiểm soát:** dữ liệu từ client có thể lan qua nhiều service.
-- **Coi sampling là bảo mật:** record được giữ vẫn có thể chứa dữ liệu nhạy cảm.
-- **Dùng chung retention cho mọi signal:** audit, debug log, metrics và traces có mục đích khác nhau.
-- **Không tính collector buffer và backup:** dữ liệu đã xóa ở backend vẫn có thể còn bản sao.
-- **Bật debug vô thời hạn:** volume và rủi ro tăng mà không có owner.
-- **Âm thầm drop khi vượt budget:** developer không biết dữ liệu quan sát bị thiếu.
-- **Chỉ tối ưu chi phí ingest:** bỏ qua query, cardinality, egress, storage và collector overhead.
-- **Không gắn owner/cost center:** không thể phân bổ chi phí hoặc xử lý vi phạm.
-- **Dùng application logs làm audit trail:** sampling hoặc retention có thể làm mất bằng chứng.
+**F — Fair attribution:** phân bổ showback cho service, worker, preview và shared collector; xử lý phần chi phí do template/platform tạo ra.
 
-## 22. Checklist thiết kế
+**G — Validation:** lập ít nhất mười hai test cho secret leakage, PII, metric cardinality, trace sampling, retention expiry, legal hold/release, deletion replicas, export TTL, cross-tenant query, cache, query quota và budget breach.
 
-Trước khi bật telemetry cho một service, hãy xác nhận:
+Đầu ra cần có một **data inventory**, một **retention matrix**, một **cost model**, một **telemetry profile**, một **deletion/incident flow** và một **test matrix**. Đánh giá thành công khi developer có đủ dữ liệu để điều tra nhưng biết rõ **được thu gì, ai xem được, giữ đến khi nào và tín hiệu nào đang tiêu thụ ngân sách**.
 
-- [ ] Service có owner và mục đích thu thập dữ liệu rõ ràng.
-- [ ] Logs, metrics, traces, profiles và events được phân loại riêng.
-- [ ] Data classification và allowed-field schema đã được định nghĩa.
-- [ ] Không log token, password, cookie, private key hoặc raw payload mặc định.
-- [ ] Redaction được thực hiện ở nguồn và có lớp kiểm soát tại collector.
-- [ ] Redaction test bao phủ log, trace, baggage, exception và retry.
-- [ ] Metrics không dùng identifier có cardinality cao làm label.
-- [ ] Trace attributes và baggage được allow-list.
-- [ ] Sampling không thay thế redaction và không làm mất SLO/security signals.
-- [ ] Dataset có access policy theo service, tenant, environment và purpose.
-- [ ] Query, export, admin và delete permissions được tách biệt.
-- [ ] Retention có owner, mục đích, hot/warm/cold tier và deletion rule.
-- [ ] Backup, buffer, replica và archive nằm trong retention governance.
-- [ ] Legal/incident hold có phạm vi và thời hạn.
-- [ ] Cost attribution có service/team/environment metadata tin cậy.
-- [ ] Có ingestion, cardinality, query và storage budget.
-- [ ] Vượt budget có cảnh báo và không âm thầm drop dữ liệu bắt buộc.
-- [ ] Có runbook xử lý telemetry leak và unauthorized access.
-- [ ] Có metrics về policy, retention, dropped telemetry và cost.
-- [ ] Exception có approval, scope và tự hết hạn.
-
-## 23. Lộ trình triển khai trong IDP
-
-Đội nền tảng có thể triển khai theo các giai đoạn:
-
-1. **Kiểm kê telemetry:** xác định service, signal, backend, region, owner và volume hiện tại.
-2. **Định nghĩa data classification:** thống nhất loại dữ liệu được phép, hạn chế và cấm.
-3. **Chuẩn hóa schema:** cung cấp logging/metrics/tracing libraries và attribute allow-list.
-4. **Bảo vệ tại nguồn:** loại bỏ secret, payload và identifier không cần thiết.
-5. **Triển khai collector policy:** validation, redaction bổ sung, sampling, batching và tenant routing.
-6. **Thiết lập access control:** RBAC/ABAC, export permission, audit và break-glass.
-7. **Đặt retention class:** hot/warm/cold, deletion, backup, legal hold và data residency.
-8. **Thiết lập cost controls:** ingestion/cardinality budget, showback và usage alerts.
-9. **Tích hợp service catalog:** hiển thị owner, policy profile, usage, retention và cost.
-10. **Kiểm thử incident:** secret leak, cross-tenant access, collector outage, backpressure và deletion.
-11. **Đo lường và cải tiến:** theo dõi chất lượng telemetry, SLO signal completeness, cost và policy compliance.
-
-Nên bắt đầu với một nhóm service đại diện cho các loại dữ liệu và mức criticality khác nhau. Chuẩn hóa schema và redaction trước khi áp dụng retention/cost optimization rộng rãi. Sau đó đưa policy vào Golden Path để service mới có cấu hình observability an toàn ngay từ đầu.
-
-## 24. Kết luận
-
-Quản lý dữ liệu nhạy cảm, thời hạn lưu giữ và chi phí là một phần thiết yếu của application observability trong IDP. Logs, metrics, traces, profiles và events có giá trị vận hành khác nhau, vì vậy cần được phân loại theo mục đích, độ nhạy cảm và vòng đời. Cách bảo vệ hiệu quả bắt đầu từ data minimization và source-side sanitization, sau đó bổ sung validation/redaction tại collector, access control theo tenant và purpose, cùng audit cho truy cập và thay đổi policy.
-
-Retention cần được xác định theo loại tín hiệu, mục đích điều tra, yêu cầu bảo vệ dữ liệu và chi phí; backup, buffer, replica và archive cũng phải nằm trong governance. Sampling, aggregation, cardinality control và cost allocation giúp kiểm soát tăng trưởng nhưng cần bảo toàn SLI/SLO, security và audit signals. Khi IDP cung cấp schema, policy profile, usage visibility và runbook chuẩn, các nhóm có thể quan sát hệ thống hiệu quả mà vẫn giảm rủi ro dữ liệu và chi phí.
+**Quản lý dữ liệu nhạy cảm, thời hạn lưu giữ và chi phí quan sát là một năng lực nền tảng của IDP, không phải công việc dọn dẹp sau khi backend đã phình to.** Khi golden paths tối thiểu hóa dữ liệu ngay từ nguồn, policy bảo vệ ở ingest/query, retention và deletion có lifecycle rõ, còn budget gắn với owner và giá trị vận hành, Platform Team có thể duy trì observability hữu ích, an toàn và bền vững ở quy mô lớn.

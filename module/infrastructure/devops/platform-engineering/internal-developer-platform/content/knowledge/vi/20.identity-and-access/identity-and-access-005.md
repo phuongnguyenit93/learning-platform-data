@@ -1,557 +1,1275 @@
 # Phân biệt quyền của người yêu cầu với danh tính hệ thống thực thi
 
-Trong Internal Developer Platform (IDP), lập trình viên có thể yêu cầu tạo repository, cấp database, triển khai dịch vụ, mở kết nối mạng hoặc thay đổi cấu hình hạ tầng. Những yêu cầu này thường được thực hiện bất đồng bộ bởi workflow engine, provisioning service hoặc automation worker. Người gửi yêu cầu là một con người; thành phần gọi cloud API, Kubernetes API hay secrets manager lại là một workload có danh tính máy riêng.
+> **Chương:** Danh tính và quyền  
+> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM  
+> **Bối cảnh:** Internal Developer Platform (IDP) là sản phẩm nội bộ giúp lập trình viên tạo dịch vụ, cấp tài nguyên và triển khai qua service catalog, template, self-service API và các lộ trình chuẩn. Nền tảng kiểm soát quyền, chính sách bảo vệ, vòng đời tài nguyên và trải nghiệm nhà phát triển.
 
-Hai danh tính này có vai trò khác nhau. Quyền của người yêu cầu quyết định họ có được phép yêu cầu hành động đó trong bối cảnh cụ thể hay không. Danh tính hệ thống thực thi xác định workflow nào đang gọi hệ thống đích và nó có quyền kỹ thuật nào để thực hiện thao tác. Nếu gộp hai khái niệm, nền tảng có thể vô tình cho phép người dùng mượn quyền quản trị của automation để vượt qua giới hạn của chính họ, hoặc không thể truy vết ai đã khởi tạo một thay đổi.
+## 1. Bài toán: developer được yêu cầu, nhưng ai thực sự tạo tài nguyên?
 
-Trong `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, thiết kế đúng cần xác minh quyền của requester, thực thi bằng workload identity có phạm vi hẹp và giữ liên kết giữa yêu cầu, quyết định, người phê duyệt và hành động thực tế. Bài học này phân tích ranh giới đó, các mô hình delegated execution, rủi ro confused deputy, cách xử lý workflow bất đồng bộ và cách ghi audit để phân biệt người khởi tạo với hệ thống thực hiện.
+Developer của team **billing** vào portal của IDP, chọn template cho `invoice-api` rồi yêu cầu tạo một object storage private trong môi trường staging. API xác nhận người đó được phép tạo resource thuộc team và quota còn đủ. Sau khi plan được duyệt theo chính sách, một **worker IaC** dùng quyền nhà cung cấp cloud để tạo bucket, thiết lập encryption, chặn public access và gắn workload identity.
 
-## 1. Hai câu hỏi quyền khác nhau
+Cả hệ thống đang có **nhiều danh tính, nhiều kiểu quyền**:
 
-Một workflow cần trả lời ít nhất hai câu hỏi:
+- **Người yêu cầu (requester):** có quyền đề nghị một capability cho service và môi trường cụ thể.
+- **Người duyệt (approver), nếu có:** có quyền chấp thuận *một kế hoạch thay đổi cụ thể*.
+- **Control plane/orchestrator:** có quyền điều phối workflow, đọc operation và điều kiện policy.
+- **Worker/executor:** có danh tính kỹ thuật để chạy một operation đã được chấp thuận.
+- **Ứng dụng được cấp tài nguyên (runtime workload):** có quyền sử dụng bucket sau khi cấp phát.
+- **Provider identity:** credential/role trên cloud, cluster hoặc dịch vụ đích mà executor sử dụng trong phạm vi thời gian và hành động giới hạn.
 
-1. **Người yêu cầu có được phép yêu cầu hành động này không?** Đây là kiểm tra authorization của requester đối với dịch vụ, tài nguyên, môi trường và loại thao tác.
-2. **Hệ thống thực thi có được phép gọi API đích để thực hiện hành động đó không?** Đây là kiểm tra quyền của execution identity tại hệ thống đích.
+**Quyền của requester không phải credential để thi hành thao tác cloud. Credential của executor cũng không chứng minh requester được phép thực hiện thao tác đó.**
 
-Ví dụ, một developer thuộc `team-finance` có thể được phép yêu cầu tạo database development trong project của nhóm theo golden path. Developer đó không nhất thiết có quyền trực tiếp gọi cloud API để tạo database. IDP xác minh quyền yêu cầu, sau đó provisioning worker dùng workload identity có quyền tạo database nhưng chỉ trong project, region, loại tài nguyên và quota được phép.
+Nếu nhầm hai lớp này, một lỗi thường xảy ra: bất cứ người dùng nào đã đăng nhập vào portal đều có thể yêu cầu worker có quyền admin xóa tài nguyên, vì worker chỉ nhìn thấy tên công việc trong queue mà không biết chủ thể, target và chính sách có thật sự cho phép không.
 
-Đây là mô hình tự phục vụ hợp lệ nếu IDP kiểm soát chặt việc ủy quyền và giới hạn phạm vi. Việc worker có quyền kỹ thuật không có nghĩa mọi người dùng đều được phép yêu cầu mọi thao tác mà worker có thể thực hiện.
+### Mục tiêu học tập
 
-| Khía cạnh | Quyền của requester | Quyền của execution identity |
-|---|---|---|
-| Đại diện cho ai? | Người dùng hoặc workload khởi tạo yêu cầu | Workflow, worker hoặc service gọi hệ thống đích |
-| Câu hỏi chính | Chủ thể này có được phép yêu cầu hành động trong ngữ cảnh này không? | Thành phần này có được phép thực hiện API/action trên resource đích không? |
-| Nguồn quyền | Nhóm, vai trò, ownership, policy IDP, approval | IAM role, service account, workload identity, token scope |
-| Phạm vi | Ai được yêu cầu loại thao tác nào trên service/environment nào | Worker được gọi API nào trên account/project/resource nào |
-| Vòng đời | Thay đổi theo membership, vai trò, trạng thái yêu cầu và approval | Thay đổi theo workload, phiên chạy, role binding và credential TTL |
-| Bằng chứng | Requester, lý do, policy decision, approver | Executor identity, API action, resource và kết quả |
+Sau bài này, người học có thể:
 
-Hai kiểm tra này bổ sung cho nhau. Chỉ kiểm tra requester mà không giới hạn executor có thể khiến workflow thất bại hoặc tạo quyền quá rộng. Chỉ kiểm tra executor mà không kiểm tra requester có thể biến automation thành đường vòng để người dùng thực hiện hành động họ không được phép yêu cầu.
+1. Tách **request authority**, **approval authority**, **execution authority** và **runtime usage authority**.
+2. Giải thích khác biệt giữa service account, workload identity, access token của developer và provider credentials.
+3. Thiết kế chuỗi authorization từ portal/CLI tới operation store, queue, worker, credential broker và cloud.
+4. Dùng một operation đã kiểm chứng để giới hạn quyền thực thi; tránh confused deputy, impersonation sai và leo thang đặc quyền.
+5. Kiểm soát plan digest, target, tenant/environment, thời hạn, idempotency và revalidation trước apply.
+6. Phân biệt tình huống cần **on-behalf-of delegation** với tình huống nên dùng **service identity thực thi được ủy quyền**.
+7. Xây audit chứng minh *ai yêu cầu, ai phê duyệt, hệ thống nào thi hành và resource cuối cùng ra sao*.
+8. Kiểm thử các đường tấn công qua queue, worker, role, cross-tenant và quyền đã bị thu hồi.
 
-## 2. Các vai trò trong một hành động được ủy quyền
+## 2. Bốn loại quyền phải được mô hình hóa độc lập
 
-Trong một workflow có thể có nhiều chủ thể. Không nên gom tất cả vào một trường `user` hoặc `actor` chung.
+| Loại quyền | Chủ thể điển hình | Đối tượng/hành động | Điều **không** tự suy ra |
+|---|---|---|---|
+| **Quyền yêu cầu** | Developer hoặc CI principal | `resource.provision.request` trên một service/environment | Quyền đăng nhập cloud console hoặc create mọi resource |
+| **Quyền phê duyệt** | Service owner, data/security reviewer | Chấp thuận một operation/plan đúng scope | Quyền trực tiếp apply, sửa plan hoặc bỏ retention |
+| **Quyền thực thi** | Platform worker/IaC runner | Gọi API backend theo approved operation | Quyền đề nghị/duyệt mọi thao tác, đọc dữ liệu ứng dụng |
+| **Quyền sử dụng tài nguyên** | Application workload | Đọc/ghi object, truy cập DB schema hoặc queue | Quyền sửa hạ tầng, thay IAM, xóa resource |
 
-- **Requester / initiator:** người hoặc workload khởi tạo yêu cầu.
-- **Resource owner:** nhóm hoặc cá nhân chịu trách nhiệm về tài nguyên bị tác động.
-- **Approver:** người có thẩm quyền chấp thuận yêu cầu nếu policy yêu cầu.
-- **Policy decision point:** thành phần đánh giá quyền và policy.
-- **Workflow orchestrator:** thành phần điều phối các bước bất đồng bộ.
-- **Execution identity:** danh tính máy mà worker sử dụng khi gọi hệ thống đích.
-- **Target system:** cloud provider, Kubernetes, database, registry hoặc dịch vụ nhận thao tác.
+**Bất biến:** Không loại quyền nào mặc nhiên bao hàm loại khác. Một developer có role `service-maintainer` chỉ trên staging không được hưởng quyền production của worker. Một worker có quyền tạo bucket cũng không được tự quyết định tạo bucket nào. Ứng dụng có quyền ghi object vào bucket không được thay bucket policy để trở thành public.
 
-Một người có thể đồng thời là requester và resource owner trong một số thao tác. Tuy nhiên, với thay đổi rủi ro cao, policy có thể yêu cầu approver độc lập. Execution identity vẫn là danh tính máy, kể cả khi workflow đang thực hiện hành động thay mặt một requester cụ thể.
+### Ví dụ hai request cùng loại resource
 
-### 2.1. Ví dụ một yêu cầu provisioning
+Người dùng A là maintainer của `invoice-api/staging`; người dùng B là maintainer của `payments-api/production`. Cả hai dùng cùng endpoint `POST /v1/resource-requests`. Worker ở cuối pipeline có thể dùng chung implementation adapter, nhưng **quyết định cho phép** phải khác về principal, service, environment, data class, quota và approval.
 
-Developer `alice` yêu cầu tạo database staging cho `invoice-api`.
+Không thể rút gọn thành “backend worker đã được phép chạy Terraform, nên mọi request tới nó đều hợp lệ”.
 
-1. IDP xác thực Alice qua SSO.
-2. Authorization service kiểm tra Alice có thuộc `team-finance` và có quyền yêu cầu database staging cho `svc-invoice-api` hay không.
-3. Policy engine kiểm tra region, loại database, quota, dữ liệu và cấu hình chuẩn.
-4. Nếu cần, resource owner hoặc cost owner phê duyệt.
-5. Workflow engine tạo job và giao cho provisioning worker.
-6. Worker lấy credential ngắn hạn của execution identity được cấp quyền tạo database trong project được chỉ định.
-7. Cloud provider ghi nhận worker identity là caller kỹ thuật.
-8. IDP lưu liên kết giữa Alice, request ID, policy decision, approval và worker execution.
+### Tách danh tính không có nghĩa nhân đôi người dùng
 
-Cloud provider có thể chỉ thấy worker identity trong audit API. Vì vậy, IDP cần giữ bằng chứng riêng để trả lời ai đã yêu cầu và theo quyết định nào worker thực hiện hành động đó.
+Developer vẫn chỉ cần đăng nhập SSO tổ chức một lần. Việc tách quyền xảy ra ở control plane: user gọi self-service API, platform đánh giá policy rồi giao thao tác có kiểm soát cho executor. Không yêu cầu người dùng giữ cloud access keys để làm việc theo golden path.
 
-## 3. Vì sao không thể chỉ dựa vào quyền của hệ thống thực thi?
+## 3. Principal, actor, subject và các quan hệ cần phân biệt
 
-Automation thường cần quyền rộng hơn một developer để thực hiện provisioning. Nếu worker có thể tạo database, xóa namespace và thay đổi IAM, mọi API mà worker cung cấp đều có nguy cơ trở thành đường vòng để người dùng thực hiện các hành động đó.
+Thuật ngữ “identity của job” dễ gây nhầm vì một job có thể có nhiều chủ thể liên quan:
 
-Ví dụ, một developer không có quyền tạo database production. Nếu API IDP chỉ kiểm tra rằng provisioning worker có quyền tạo database, developer có thể gửi request chỉ định environment là production và workflow vẫn chạy thành công. Hệ thống đích thấy một service account hợp lệ và không biết yêu cầu ban đầu có được phép hay không.
+- **Authenticated principal:** danh tính đã được chứng minh tại điểm nhận request. Ví dụ `user://org/u-73` hoặc `workload://ci/repo-184`.
+- **Requester:** chủ thể đã gửi yêu cầu có ngữ nghĩa sản phẩm. Phải được gắn từ principal đã xác minh, không từ body do client tự khai.
+- **Beneficiary/resource owner:** service/team chịu trách nhiệm cho tài nguyên, có thể khác người đề nghị và khác người dùng runtime.
+- **Approver:** principal có entitlement để duyệt plan/risk tier.
+- **Orchestrator:** thành phần quản lý state machine của operation.
+- **Executor/worker:** service principal thực sự chạy thao tác.
+- **Backend assumed role/credential:** danh tính cloud/Kubernetes/managed service được worker dùng.
+- **Runtime principal:** workload được cấp quyền sử dụng resource khi đã Ready.
 
-Đây là dạng rủi ro *confused deputy*: một thành phần có đặc quyền bị lợi dụng để thực hiện hành động thay cho caller không có đủ quyền. Worker không nhất thiết bị chiếm quyền; nó có thể tự nguyện dùng quyền của mình vì tin dữ liệu đầu vào mà caller cung cấp.
+### Chuỗi identity trong một operation
 
-Để ngăn rủi ro này, IDP phải:
-
-- Xác thực requester và kiểm tra quyền trước khi tạo job.
-- Lấy service owner, environment và resource scope từ nguồn có thẩm quyền.
-- Không tin các thuộc tính nhạy cảm chỉ vì chúng xuất hiện trong request body.
-- Giới hạn execution identity theo loại workflow và phạm vi tài nguyên.
-- Kiểm tra policy ở server-side trước khi gọi hệ thống đích.
-- Ràng buộc job với request đã được chấp thuận, không cho sửa nội dung sau approval mà vẫn dùng quyết định cũ.
-- Ghi audit cả requester lẫn execution identity.
-
-## 4. Quyền yêu cầu không đồng nghĩa quyền thao tác trực tiếp
-
-Một đặc điểm quan trọng của IDP là người dùng có thể được phép yêu cầu một kết quả mà không được cấp quyền quản trị trực tiếp trên hạ tầng.
-
-Ví dụ:
-
-- Developer được phép yêu cầu tạo namespace development, nhưng không có quyền tạo namespace tùy ý trong cluster.
-- Tech lead được phép yêu cầu tăng quota staging trong giới hạn, nhưng không có quyền sửa billing account.
-- Pipeline được phép yêu cầu publish image vào repository của dịch vụ, nhưng không có quyền quản trị toàn registry.
-- On-call được phép yêu cầu truy cập database production theo JIT, nhưng không có quyền giữ database admin role vĩnh viễn.
-
-Đây là sự phân tách có chủ đích. IDP cung cấp một tập hành động tự phục vụ đã được giới hạn và kiểm soát. Quyền requester là quyền sử dụng giao diện/API của nền tảng; execution identity là quyền kỹ thuật cần thiết để hoàn thành workflow.
-
-Không nên diễn giải quyền yêu cầu thành quyền sử dụng mọi API của hệ thống đích. Tương tự, không nên yêu cầu mọi developer phải có cloud IAM role trực tiếp chỉ để sử dụng một golden path an toàn.
-
-## 5. Mô hình thực thi: service identity và delegated identity
-
-Có hai mô hình chính, có thể kết hợp tùy loại thao tác.
-
-```mermaid
+~~~mermaid
 flowchart TD
-    A[Requester gửi yêu cầu] --> B[Xác thực và kiểm tra quyền requester]
-    B -->|Không được phép| C[Từ chối và ghi audit]
-    B -->|Được phép| D[Đánh giá policy và approval]
-    D -->|Không đạt| C
-    D -->|Đạt| E[Chọn execution identity theo workflow]
-    E --> F[Kiểm tra scope của executor]
-    F -->|Không đủ quyền| G[Dừng và xử lý cấu hình quyền]
-    F -->|Đủ quyền| H[Gọi hệ thống đích]
-    H --> I[Ghi kết quả và liên kết requester với executor]
-```
+    HUMAN["Human SSO principal"] -->|request + target| API["Platform API"]
+    API --> AUTHZ["Verify user role + service ownership"]
+    AUTHZ --> OP["Operation store: trusted intent"]
+    REVIEWER["Approver principal"] -->|approve exact plan| OP
+    OP --> QUEUE["Queue: operation ID"]
+    QUEUE --> WORKER["Worker service principal"]
+    WORKER --> BROKER["Credential broker / federation"]
+    BROKER --> ROLE["Scoped provider role"]
+    ROLE --> INFRA["Cloud resource"]
+    APP["Runtime workload principal"] --> BIND["Resource access policy"]
+    BIND --> INFRA
+    WORKER --> AUDIT["Execution evidence"]
+    API --> AUDIT
+    OP --> AUDIT
+~~~
 
-Sơ đồ thể hiện hai lớp authorization độc lập: requester được phép yêu cầu và executor được phép thực hiện. Cả hai phải đạt trước khi side effect được tạo.
+Sơ đồ thể hiện các **trust boundaries**, không yêu cầu tách từng hộp thành một microservice. Quan trọng là hệ thống có thể chứng minh **tại sao** worker được phép dùng credential kỹ thuật để thi hành một action cụ thể.
 
-### 5.1. Platform-mediated execution
+### Stable identifier và provenance
 
-Trong mô hình này, requester gửi yêu cầu tới IDP. Sau khi xác minh quyền và policy, platform service thực hiện hành động bằng workload identity của chính nó.
+Đừng dùng email làm khóa chính của audit hoặc permission: email có thể đổi hoặc được tái sử dụng. Đối với user OIDC, mapping từ issuer + subject đã kiểm chứng tới internal principal ID phù hợp hơn. Với CI, trust có thể dựa trên issuer, repository/project, ref, environment và runner attestation đã được xác thực.
 
-Ví dụ, provisioning worker dùng role `idp-db-provisioner` để tạo database theo cấu hình được phê duyệt. Developer không nhận cloud credential và không gọi trực tiếp API tạo database.
+Một `serviceRef` trong request **không phải bằng chứng người gọi chính là service**. Nó là định danh của tài nguyên/đơn vị sở hữu cần được giải quyết và phân quyền.
 
-Ưu điểm:
+## 4. Các nguồn sự thật và điểm quyết định
 
-- Credential và quyền kỹ thuật được quản lý tập trung.
-- Người dùng không cần có quyền trực tiếp trên hệ thống đích.
-- Workflow có thể áp dụng policy, quota, naming convention và guardrail thống nhất.
-- Dễ chuẩn hóa audit và quy trình rollback/compensation.
-
-Điều kiện quan trọng là worker chỉ thực hiện hành động mà requester được phép yêu cầu. Execution identity cần được chia theo loại workflow, môi trường hoặc resource scope để hạn chế blast radius.
-
-### 5.2. Delegated execution / on-behalf-of
-
-Trong mô hình delegated execution, hệ thống nhận được một bằng chứng ủy quyền cho phép thực hiện hành động dưới ngữ cảnh của requester hoặc một subject được ủy quyền. Credential có thể là token exchange, delegated token hoặc cơ chế impersonation có kiểm soát.
-
-Ví dụ, một API gateway xác thực người dùng và đổi token lấy token dành cho service đích với scope giới hạn. Service đích có thể đánh giá quyền của subject thay vì chỉ nhìn thấy một service account chung.
-
-Ưu điểm:
-
-- Hệ thống đích có thể áp dụng authorization theo người dùng.
-- Bằng chứng truy cập có thể giữ được subject ban đầu.
-- Phù hợp khi API đích hỗ trợ delegation và cần quyết định quyền theo từng user.
-
-Hạn chế:
-
-- Token delegation cần được giới hạn audience, scope, resource và thời hạn.
-- Chuỗi trust phức tạp hơn và phụ thuộc khả năng của hệ thống đích.
-- Không phải mọi API hoặc provider đều hỗ trợ delegated token.
-- Cần tránh chuyển tiếp token người dùng nguyên bản qua nhiều dịch vụ mà không kiểm soát.
-
-### 5.3. Chọn mô hình phù hợp
-
-| Tình huống | Mô hình thường phù hợp | Lý do |
+| Nguồn | Nó xác minh gì? | Không thay thế được |
 |---|---|---|
-| Tạo tài nguyên theo golden path đã chuẩn hóa | Platform-mediated execution | Worker thực hiện bằng role giới hạn; IDP kiểm soát requester và policy |
-| API đích cần authorization chi tiết theo user | Delegated execution nếu backend hỗ trợ | Hệ thống đích đánh giá subject và scope được ủy quyền |
-| CI job publish artifact | Workload identity của pipeline | Danh tính gắn với repository/workflow, credential ngắn hạn |
-| Truy cập database tạm của developer | JIT delegated session hoặc broker | Có thể gắn session với người dùng và thu hồi theo TTL |
-| Tạo network rule dùng chung | Platform-mediated execution có approval | Worker thực thi thay đổi sau khi policy/owner phê duyệt |
+| **Organization IdP** | Authentication của nhân viên, SSO, MFA signal khi có | Authorization xóa database cụ thể |
+| **Directory/team registry** | Membership và trạng thái nhân viên | Provider credential của runner |
+| **Service catalog + ownership authority** | Service/team owner, quan hệ với resource | User token, approval đã ký |
+| **Authorization service/PDP** | Role, scope, quan hệ và điều kiện cấp quyền | Quá trình thực thi backend |
+| **Policy engine** | Quota, data class, retention, network, region, change risk | Chủ thể đã đăng nhập là ai |
+| **Operation/approval store** | Intent, plan digest, approvals, state/revision | Trạng thái resource cloud hiện tại |
+| **Credential broker** | Executor được cấp credential nào, TTL/scope | Quyền requester trên service |
+| **Provider/resource observer** | Actual state và các điều kiện đã đạt | Lời hứa trong product contract |
+| **Audit store** | Lịch sử principal/decision/execution | Quyết định thời gian thực |
 
-Không có mô hình nào phù hợp cho mọi hành động. Cần xem hệ thống đích hỗ trợ gì, yêu cầu audit ra sao và quyền có thể được giới hạn đến mức nào.
+Từ bản đồ này, có thể đặt **Policy Enforcement Point (PEP)** ở API và trước khi worker thực thi, dùng **Policy Decision Point (PDP)** và dữ liệu có provenance rõ ràng. Quyền nền tảng chỉ có ý nghĩa nếu tất cả write paths thực sự đi qua các điểm enforcement.
 
-## 6. Thiết kế execution identity có phạm vi hẹp
+### Hai câu hỏi tách biệt ở các PEP
 
-Execution identity không nên là một tài khoản quản trị chung cho toàn IDP. Nên tách danh tính theo loại công việc và phạm vi ảnh hưởng.
+**Tại API:** “Principal A được phép yêu cầu thay resource R theo capability C và environment E không?”
 
-Ví dụ các identity:
+**Tại worker:** “Worker W có quyền thực hiện operation O, đã được authorized/approved cho exact target R và plan P, trong state/policy hiện hành không?”
 
-| Execution identity | Công việc | Phạm vi nên giới hạn |
+Không phải worker cố “đăng nhập thay user” và dùng user token để gọi Terraform. Worker dùng danh tính riêng, nhưng phải bị ràng buộc bởi kết quả authorization của workflow.
+
+## 5. Ranh giới SSO và quyền cloud: vì sao không nên chuyển token người dùng tới runner
+
+Một thiết kế hấp dẫn nhưng nguy hiểm là:
+
+~~~text
+Developer SSO access token
+    -> Portal
+    -> API
+    -> Queue
+    -> Terraform runner
+    -> Cloud API
+~~~
+
+Thiết kế trên dễ tạo các rủi ro:
+
+1. **Sai audience:** token cấp cho platform API không tự hợp lệ với cloud backend.
+2. **Độ nhạy cảm của token:** access/refresh token của người dùng có thể bị copy vào queue, logs, dead-letter queue, plan artifact hoặc worker filesystem.
+3. **Token hết hạn:** job chạy hàng giờ có thể hết phiên dù request ban đầu đã được chấp thuận.
+4. **Tài khoản cá nhân trở thành dependency của vận hành:** nhân viên nghỉ việc khiến pipeline dừng hoặc để lại quyền khó thu hồi.
+5. **Không đủ quyền cloud:** developer không nên được cấp admin để Terraform chạy.
+6. **Khó audit đúng:** cloud logs ghi user login/role không đủ thông tin về plan, approval và worker.
+7. **Confused deputy:** runner có thể dùng credential mạnh hơn token nhưng thiếu policy ràng buộc hành động.
+
+**Mô hình khuyến nghị:** Human token dùng để chứng minh **quyền yêu cầu tới platform API**. Sau authorization và approval, worker nhận một **trusted operation reference**; credential broker cấp **executor credentials riêng** cho operation/backend phù hợp.
+
+### Khi nào cần on-behalf-of?
+
+Một vài nghiệp vụ yêu cầu thực sự ủy quyền danh tính người dùng tới **downstream API** để giữ quyền theo dữ liệu của người đó, ví dụ đọc một tài liệu mà chính người đó có quyền trên hệ thống ngoài. Khi ấy có thể dùng **delegated authorization/token exchange** theo tiêu chuẩn và hỗ trợ của hệ thống đích, với audience/scope/subject/actor rõ.
+
+Nhưng **on-behalf-of không mặc định thích hợp cho IaC provisioning**:
+
+- IaC operation thường chạy bất đồng bộ, có approval và có thể kéo dài hơn phiên human.
+- Provider credentials cần quyền kỹ thuật, không giống quyền self-service của user.
+- Một operation có thể do CI request, data owner approve, worker khác execute.
+
+Nếu cần delegation thật, không tự chuyển tiếp access token dành cho API A sang API B; phải sử dụng flow được hỗ trợ, thực thi least privilege và ghi cả **subject** lẫn **actor** theo ngữ nghĩa của token/ủy quyền đó. Không được tự gắn claim `act_as=user` trong JSON để thay bằng chứng tin cậy.
+
+## 6. Thiết kế API: human permission phải kiểm tra đúng resource và action
+
+Một request self-service có thể đơn giản:
+
+~~~http
+POST /v1/services/invoice-api/environments/staging/resources
+Authorization: Bearer <token-danh-cho-platform-api>
+Content-Type: application/json
+
+{
+  "capability": "object-storage/private-standard",
+  "requestedName": "invoice-documents",
+  "retentionDays": 90
+}
+~~~
+
+Token là placeholder. Backend API cần:
+
+1. **AuthN:** issuer, audience, signature, lifetime và token purpose; ánh xạ thành internal principal.
+2. **Active principal:** user chưa bị disabled, thuộc tenant đúng.
+3. **Target resolution:** lấy `serviceRef` và `environmentRef` thật từ inventory/catalog có authority, không tin tên tùy ý.
+4. **AuthZ:** principal có quyền `resource.provision.request` trên service/environment và capability tương ứng.
+5. **Action policy:** quota, cost/risk, data class, network, region, encryption, retention.
+6. **Plan:** nếu tạo preview, phân loại tác động và bảo vệ artifact.
+7. **Approval:** nếu cần, lưu workflow ràng buộc exact plan; chưa được execute.
+8. **Operation store:** ghi intent và trạng thái trusted trước khi enqueue.
+9. **Audit:** lưu requester/decision/policy version/target mà không lưu token.
+10. **Response:** trả operationRef, phase và lý do, không hứa tài nguyên đã Ready trước observation.
+
+### Phòng chống BOLA/IDOR
+
+Người thuộc team billing không thể đổi `serviceRef` trong URL thành `payments-api` rồi cấp resource ở tenant khác. Kiểm tra quyền phải **gắn với từng resource** — không chỉ role `developer` toàn cục hoặc việc resource ID khó đoán.
+
+Với request migration/connection binding có **source và destination**, API phải xác minh những target đó theo chính sách, không chỉ service ở URL.
+
+### Mẫu quyết định có ngữ nghĩa rõ
+
+~~~text
+AUTHN = ValidHumanPrincipal(user://org/u-73)
+AUTHZ = AllowRequest(
+    action=resource.provision.request,
+    target=environment://billing/invoice-api/staging
+)
+POLICY = AllowToPlan(
+    capability=object-storage/private-standard
+)
+EXECUTION = NotYetAuthorized
+~~~
+
+Kết quả `AllowRequest` không phải quyền worker execute. Một security baseline có thể chặn apply dù user đúng role.
+
+## 7. Operation là “cầu nối” được kiểm soát giữa request và execution
+
+Nếu API đưa nguyên user request vào queue, worker có thể bị lừa bởi field `approved: true` hoặc thay `resourceId`. Thay vào đó, API tạo **operation có nguồn gốc tin cậy**, chứa ý định được ràng buộc và các reference có kiểm soát.
+
+### Operation contract minh họa
+
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: PlatformOperation
+metadata:
+  operationId: op-invoice-storage-271
+  tenantRef: tenant://company
+  generation: 3
+spec:
+  requestedBy: user://org/u-73
+  requestSource: developer-portal
+  serviceRef: service://billing/invoice-api
+  environmentRef: environment://billing/invoice-api/staging
+  requestedAction: resource.provision.request
+  targetLogicalRef: storage://billing/invoice-api/staging/documents
+  capabilityRef: object-storage/private-standard@v1
+  desiredRevision: "git:example-abc123"
+  idempotencyKeyRef: keyref://op-invoice-storage-271
+status:
+  phase: Eligible
+  authorization:
+    decisionRef: authz://decision-271
+    policyVersion: "v5"
+    checkedAt: "2026-12-01T08:05:00Z"
+  plan:
+    planRef: plan://restricted/op-invoice-storage-271
+    digest: "sha256:illustrative-only"
+    stateGeneration: 42
+  approval:
+    phase: NotRequired
+  execution:
+    leaseVersion: 0
+    executorRef: null
+  conditions:
+    ResourceReady: Unknown
+~~~
+
+Đây là **schema giả định**, không phải API tiêu chuẩn hay dữ liệu của tổ chức cụ thể. Các giá trị như thời gian, revision và digest chỉ minh họa.
+
+### Ý định phải bất biến hoặc có revision được kiểm soát
+
+Các trường sau không được đổi âm thầm sau khi plan/approval: requester, service/resource target, tenant/environment, action, capability/version, desired revision, implementation/module version, plan digest, state context.
+
+Những trường trạng thái như `phase`, `leaseVersion`, `observedConditions` có thể đổi thông qua **state machine có quyền**, không phải do client tự PATCH. Nếu người dùng muốn thay instance class hoặc target, cần revision/plan mới và policy re-evaluation theo hợp đồng.
+
+### Operation ID không phải bearer secret
+
+Nếu ai có `operationId` cũng gọi được endpoint execution, đó chỉ là đổi tên một lỗ hổng. Worker phải có service identity và entitlement nhận loại operation phù hợp; operation còn phải ở phase được phép, version hiện tại và đúng tenant.
+
+## 8. Kiểm tra ở worker: quyền hệ thống không phải quyền cho mọi job
+
+Worker có thể có credential cloud và job queue, nhưng **service credential chỉ chứng minh nó là worker**. Muốn thực thi, nó phải được **ủy quyền cho operation cụ thể**.
+
+### Checklist pre-execution
+
+1. Xác thực danh tính worker với operation store, queue hoặc orchestrator.
+2. Kiểm tra worker được phép xử lý tenant/capability/backend tương ứng.
+3. Load operation từ nguồn được bảo vệ, không tin raw queue payload.
+4. Atomic claim trên operation ở trạng thái Eligible và generation đúng.
+5. Kiểm tra approval, plan digest, policy/identity/resource preconditions.
+6. Revalidate requester quyền hoặc delegation theo chính sách khi có thay đổi.
+7. Kiểm tra state generation, lock, destructive impacts và owner/consumer hiện tại.
+8. Yêu cầu broker cấp quyền backend hẹp gắn operation và thời hạn.
+9. Apply đúng kế hoạch, ghi checkpoints và kết quả provider.
+10. Observe/verify các conditions đã cam kết trước khi công bố Ready.
+
+~~~text
+execute(worker, operationId, expectedGeneration):
+    verifyServiceIdentity(worker)
+    op = trustedStore.get(operationId)
+
+    require(worker.allowedTenant(op.tenantRef))
+    require(worker.allowedCapability(op.capabilityRef))
+    require(op.phase == "Eligible")
+    require(op.generation == expectedGeneration)
+    claim = trustedStore.claimAtomically(op, worker.identity)
+
+    requireCurrentAuthzAndPolicy(op)
+    requireValidApprovalsBoundToExactPlan(op)
+    requirePlanStateRevisionAndLockValid(op)
+
+    grant = broker.issueShortLivedScopedCredential(
+        worker=worker.identity,
+        operationId=op.id,
+        target=op.targetLogicalRef,
+        actions=op.approvedPlanActions
+    )
+    result = adapter.applyExactApprovedPlan(op.planRef, grant)
+    persistCheckpointsAndAudit(result)
+    verifyObservedConditions(op)
+~~~
+
+Đây là pseudocode. Một implementation thật phải xử lý timeout, provider idempotency, credential expiry và partial failure. **Không dùng “job đến từ queue nội bộ” làm bằng chứng độc lập rằng requester có quyền**.
+
+### Hai điểm enforcement không thay thế nhau
+
+- **API PEP** chống người dùng không có quyền yêu cầu, kể cả khi bypass UI.
+- **Worker PEP/broker** chống replay, queue injection, stale privilege, plan substitution và operation không được phép.
+
+Cloud IAM/backend policies bổ sung một lớp hạn chế blast radius nếu API hoặc worker có bug.
+
+## 9. Hệ thống cấp credential ngắn hạn phải ràng buộc operation
+
+Một hệ thống thực thi thường cần quyền cao hơn user để provision resource. Đưa một long-lived organization-admin key vào worker container là lựa chọn dễ triển khai nhưng có **blast radius** lớn.
+
+### Cách thiết kế credential broker
+
+~~~mermaid
+sequenceDiagram
+    participant W as Platform Worker
+    participant O as Operation Store
+    participant P as Policy/Authorization
+    participant B as Credential Broker
+    participant I as Identity Federation/STS
+    participant C as Cloud/Cluster API
+    W->>O: Claim op-271, attest worker identity
+    O-->>W: Trusted intent + plan refs
+    W->>P: Pre-apply revalidation
+    P-->>W: Eligible execution context
+    W->>B: Request credential for exact op/target
+    B->>O: Verify phase, lease, plan digest, tenant
+    B->>P: Verify policy/allowed backend scope
+    B->>I: Exchange trusted workload assertion / assume scoped role
+    I-->>B: Short-lived provider credential
+    B-->>W: Scoped grant / credential reference
+    W->>C: Apply approved plan
+    C-->>W: Provider operation outcome
+    W->>O: Persist evidence + observed status
+~~~
+
+Broker và STS có thể kết hợp hoặc do provider trực tiếp cung cấp. Điều không thay đổi là **credential grant dựa trên operation đáng tin**, không dựa vào trường `requestedRole: admin` do client cung cấp.
+
+### Tính chất của grant lý tưởng
+
+| Thuộc tính | Mục đích |
+|---|---|
+| **Issuer/attestation** | Chứng minh worker đang chạy trong trust domain được phép |
+| **Audience/backend** | Credential dùng đúng API/role đích |
+| **Tenant/account/project** | Không chạy nhầm tài nguyên tổ chức khác |
+| **Operation ID + plan digest** | Gắn quyền với một thay đổi được duyệt |
+| **Allowed actions** | Không cho thao tác ngoài plan |
+| **Resource/namespace scope** | Giảm phạm vi resource có thể tác động |
+| **Short TTL** | Giới hạn thời gian dùng credential nếu bị lộ |
+| **Revocation/control** | Dừng cấp mới khi operation bị hủy/thu hồi |
+| **Audit session metadata** | Nối provider action với operation/executor |
+| **Rotation/recovery** | Hỗ trợ job dài và thay identity mà không lưu key vĩnh viễn |
+
+Không phải cloud provider nào cho phép ràng buộc IAM trực tiếp tới một operation ID hoặc một resource mới chưa tồn tại. Khi hạn chế backend không cho thực thi policy đủ tinh, cần tách account/project, role theo capability, namespace, managed policy, controller-side constraints và kiểm soát bổ sung — **không tuyên bố đã đạt quyền tối thiểu chỉ vì có một role tên “scoped”**.
+
+### Ranh giới quan trọng
+
+Credential broker có thể phát credential **đủ quyền về kỹ thuật** để một adapter triển khai plan, nhưng nó không phải PDP quyết định quyền requester. Nó phải kiểm tra/tiêu thụ bằng chứng quyết định hiện hành từ control plane trước khi phát.
+
+## 10. Những mẫu thực thi: Terraform, Kubernetes và managed API
+
+Cách áp quyền kỹ thuật khác nhau giữa backend; hợp đồng của IDP vẫn phải nhất quán về **request authorization, execution authorization và observed state**.
+
+### Terraform/OpenTofu
+
+Worker được phép chạy `plan/apply` trên root module/state được sở hữu bởi một scope đã khai báo. Các rủi ro:
+
+- State backend có thể chứa bí mật hoặc thông tin nhạy cảm; quyền đọc/ghi state phải phân tách.
+- State lock xử lý concurrency, **không** xác thực requester.
+- Runner có thể nhận biến từ client; không nên cho raw module source, arbitrary provider credentials hoặc state path.
+- Saved plan cần bảo vệ, gắn digest, module/plugin version và state generation.
+- Quyền cloud account quá rộng có thể tạo/sửa/xóa resource nằm ngoài approved capability nếu module hoặc inputs bị thao túng.
+- Một apply thành công chưa chứng minh workload access/backup/private conditions đã hiệu lực.
+
+### Kubernetes controller/operator
+
+Một controller chạy bằng Kubernetes service account có thể reconcile tài nguyên theo desired state. **Kubernetes RBAC cho controller** phải hạn chế kinds/namespaces/verbs khi khả thi. Việc requester được phép tạo một Custom Resource trong namespace không tự chứng minh họ được phép:
+
+- Gắn cluster-wide role.
+- Chọn secret của namespace khác.
+- Tạo resource có external resource ID/tenant không tương ứng.
+- Truy cập cloud provider credentials của operator.
+
+Admission/mutating/validating policies và reconciler phải kiểm tra trust boundary. Đặc biệt, **một controller có quyền cluster-wide có thể bị biến thành confused deputy** nếu chấp nhận arbitrary target refs từ untrusted custom resources.
+
+### Managed service API
+
+Một managed API có thể trả `202 Accepted` và provision bất đồng bộ. API token của worker có thể truy cập account/project có hạn; cần:
+
+- Idempotency key/provider request token nếu dịch vụ hỗ trợ.
+- Read-after-write/reconcile khi timeout không rõ.
+- Permission cho async polling/verification tách khỏi delete permission.
+- Xuất actual operation/status, không coi HTTP 202 là Ready.
+- Phân loại lỗi quota, network, policy và provider khác nhau.
+
+### So sánh
+
+| Backend | Identity executor | Kiểm soát concurrency | Đầu ra cần verify |
+|---|---|---|---|
+| Terraform/OpenTofu | Scoped provider role + state backend identity | Platform queue + backend state lock | State/resource actual conditions |
+| Kubernetes | Controller service account + external workload identity khi cần | ResourceVersion/reconciliation, leader/claim, platform operation | CR/status, workload ready, access policies |
+| Managed API | Scoped API/service principal | Idempotency/ETag/operation token tùy API | Async state, policy và connectivity |
+| On-prem operator | Service identity + vault-issued credentials | Queue/lease + operator reconciliation | Inventory, data protection, health |
+
+**Không chuẩn hóa sự khác biệt bằng cách nói mọi backend có transaction hoặc rollback tự động.** Một workflow nhiều provider có thể hoàn tất một phần và cần runbook thay vì tự xóa dữ liệu.
+
+## 11. Danh tính thực thi với state backend, key và secrets
+
+Ngay cả khi runner chỉ được apply một plan, nó thường phải đọc/write **IaC state**, truy cập provider credentials, secret references và artifacts. Đây là các quyền khác nhau và cần ranh giới riêng.
+
+| Asset | Quyền cần xem xét | Hậu quả nếu cấp quá rộng |
 |---|---|---|
-| `idp-repo-provisioner` | Tạo repository từ template | Tổ chức hoặc namespace được giao; không có quyền quản trị billing |
-| `idp-db-provisioner-staging` | Tạo database staging | Project, region và loại database staging được phép |
-| `idp-deployer-staging` | Triển khai staging | Cluster/namespace staging và workload được chỉ định |
-| `idp-network-operator` | Tạo network rule theo request | Network zone, source/destination và action được policy cho phép |
-| `idp-catalog-sync` | Cập nhật metadata catalog | Chỉ resource metadata; không có quyền xóa hạ tầng |
-| `idp-artifact-publisher` | Publish artifact | Repository cụ thể; không có quyền pull mọi private repository hoặc admin |
+| **IaC remote state** | Read/write/lock đúng workspace, versioning và encryption | Lộ secret, sửa state của team khác |
+| **Provider credential/role** | Assume/exchange theo tenant/capability/environment | Xóa resource ngoài scope |
+| **Plan artifact** | Planner/approver/runner truy cập theo nhiệm vụ | Lộ diff, credential nhạy cảm, plan substitution |
+| **Secret store** | Đọc những secret refs cần cho operation | Trộm API keys, database passwords |
+| **Encryption key/KMS** | Use/decrypt và grant theo resource/context | Truy cập dữ liệu không phù hợp |
+| **Catalog inventory** | Đọc quan hệ owner, ghi observed updates | Giả resource owner/Ready |
+| **Audit/log sink** | Append events, chống sửa/xóa tùy ý | Che giấu hành động |
+| **Queue/DLQ** | Read đúng topic, ack/quarantine | Injection/replay hoặc lộ payload |
+
+**Một worker không nên có quyền đọc mọi state backend của toàn công ty** chỉ vì nó là “provisioner chung”. Nếu có shared runner, cần identity partition, access broker và workspace scoping. Một job độc hại không được chọn tùy ý đường state `production/other-team.tfstate`.
+
+### Secrets và output references
+
+Cung cấp output như endpoint, secretRef hoặc connectionRef có kiểm soát qua catalog/API. **Không trả raw provider credentials hoặc database password** như “kết quả cấp phát” cho tất cả người từng xem service. Quyền xem output metadata và quyền lấy secret value là những permission riêng.
+
+### Temporary filesystem và log leakage
+
+Một runner có thể lưu plan/state tạm trên disk, dump environment variables hoặc ghi HTTP Authorization header khi debug. Cần sandbox isolation, cleanup, log redaction, retention và access controls; tránh lưu tokens dài hạn trong container image, Git repo hoặc message queue.
+
+## 12. Luồng operation từ yêu cầu tới kiểm chứng sau thực thi
+
+Một quy trình end-to-end gồm nhiều điểm quyết định và nhiều danh tính:
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> Received
+    Received --> Authenticated: Verify requester
+    Authenticated --> AuthorizedRequest: Check service/resource permissions
+    Authenticated --> Rejected: Invalid principal
+    AuthorizedRequest --> Planning: Validate capability and policy
+    AuthorizedRequest --> Rejected: AuthZ denied
+    Planning --> PolicyBlocked: Hard guardrail
+    Planning --> AwaitingApproval: Review required
+    Planning --> Eligible: Low-risk auto-allow
+    AwaitingApproval --> Eligible: Exact plan approved
+    AwaitingApproval --> Rejected: Approval denied/expired
+    Eligible --> Claimed: Worker identity + atomic lease
+    Claimed --> PreApplyCheck: Current authz/policy/plan
+    PreApplyCheck --> Planning: Plan/state stale
+    PreApplyCheck --> Rejected: Authorization revoked
+    PreApplyCheck --> Executing: Grant scoped provider identity
+    Executing --> Verifying: Backend completed/accepted
+    Executing --> RecoveryRequired: Partial or unknown result
+    Verifying --> Ready: Observed conditions satisfied
+    Verifying --> RecoveryRequired: Missing conditions
+    Ready --> [*]
+    Rejected --> [*]
+    PolicyBlocked --> [*]
+~~~
+
+Đây là state machine minh họa; một IDP có thể chọn phase names khác. Dù tên trạng thái nào, **request accepted không có nghĩa execution authorized**, **execution authorized không có nghĩa backend Ready**.
+
+### Kiểm tra theo từng giai đoạn
+
+| Giai đoạn | Principal/identity dùng | Câu hỏi bắt buộc |
+|---|---|---|
+| Request/admission | Human/CI | Có quyền đề nghị trên service, target, environment? |
+| Planning | Trusted planner service | Plan đúng contract và safe assumptions? |
+| Approval | Human reviewer | Reviewer có entitlement đúng action/plan, không self-approve trái policy? |
+| Queue/claim | Worker service identity | Worker được phép claim đúng tenant/capability/operation? |
+| Pre-apply | Current requester/delegation evidence + worker | Context/approval/plan/policy còn hợp lệ? |
+| Apply | Short-lived provider identity | Chỉ thay resource/actions đã duyệt? |
+| Verification | Observer/controller identity | Resource đạt encryption, private, backup, access conditions? |
+| Catalog update | Inventory sync identity | Trạng thái là kết quả quan sát có provenance, không do client tự khai? |
+
+Không nên giữ Terraform state lock trong suốt thời gian chờ người duyệt. Sử dụng operation queue và pre-apply state/version verification; state lock dùng khi thao tác backend phù hợp semantics của nó.
+
+## 13. Phê duyệt thay đổi không phải “cho worker toàn quyền”
+
+Đối với thay đổi production hoặc thao tác nguy hiểm, policy có thể yêu cầu người khác phê duyệt. Quyền **approve** phải riêng với quyền **request**, **execute** và **use resource**.
+
+### Ví dụ ba chủ thể trong một yêu cầu xóa
+
+- **Requester:** maintainer của invoice-api, có `resource.delete.request` đối với database do service sở hữu.
+- **Data approver:** người chịu trách nhiệm dữ liệu, được phép xem plan và đánh giá retention/backup; không cần cloud admin.
+- **Executor:** worker có quyền cloud/API xóa resource sau khi operation hợp lệ; không tự xác nhận approval.
+
+~~~mermaid
+sequenceDiagram
+    participant D as Developer requester
+    participant A as Platform API
+    participant P as Planner/Policy
+    participant R as Authorized reviewer
+    participant O as Operation store
+    participant W as Worker
+    participant C as Cloud provider
+    D->>A: Request delete(resourceRef)
+    A->>P: Check requester role, owner, data policy
+    P-->>A: Plan P1 + approval required
+    A->>O: Persist trusted intent and digest P1
+    R->>A: Approve operation P1
+    A->>A: Authenticate reviewer, AuthZ and SoD
+    A->>O: Record approval bound to digest and target
+    O-->>W: Eligible operation notification
+    W->>O: Claim and revalidate operation
+    W->>C: Execute exact approved deletion with scoped role
+    C-->>W: Provider outcome
+    W->>O: Store verification and audit
+~~~
+
+**Một nút Approve chỉ xuất hiện với reviewer trong UI không đủ.** Approval API phải xác minh reviewer entitlement trên đúng scope, ngăn self-approval khi separation of duties yêu cầu và không tin `approvedBy`/`approved=true` trong request do requester tạo.
 
-### 6.1. Least privilege cho worker
+### Approval cần ràng buộc điều gì?
 
-Role của worker chỉ nên chứa API action cần thiết. Nếu workflow chỉ tạo database, không cấp quyền xóa project hoặc quản trị IAM. Nếu một bước cần quyền cao hơn, tách thành worker hoặc role chuyên biệt và chỉ kích hoạt khi policy cho phép.
-
-### 6.2. Tách theo môi trường
-
-Staging và production nên dùng execution identity riêng. Điều này giúp giới hạn lỗi cấu hình và tránh việc worker staging có thể thay đổi tài nguyên production.
-
-### 6.3. Credential ngắn hạn
-
-Ưu tiên workload identity, OIDC federation hoặc credential broker để worker nhận token ngắn hạn. Tránh lưu access key dài hạn trong file cấu hình hoặc biến môi trường dùng chung. Credential cần có audience, scope và thời hạn phù hợp.
-
-### 6.4. Không tin tên role do client gửi
-
-Client không được tự chọn execution role bằng cách gửi `role=admin` hoặc tên service account trong request. Server quyết định identity/role dựa trên loại workflow, environment, policy và cấu hình đã được quản lý.
-
-## 7. Kiểm tra quyền của requester
-
-Authorization của requester cần đánh giá chủ thể, hành động, tài nguyên và ngữ cảnh. Một kiểm tra đơn giản kiểu “user thuộc team” thường chưa đủ.
-
-Các thuộc tính có thể cần xem xét:
-
-- `subject_id`: danh tính ổn định của người dùng hoặc workload.
-- `team_id`: nhóm mà subject thuộc về tại thời điểm yêu cầu.
-- `service_id`: dịch vụ mà yêu cầu tác động.
-- `environment`: development, staging hay production.
-- `resource_id`: tài nguyên đích hoặc phạm vi resource.
-- `action`: create, update, delete, deploy, read hoặc grant.
-- `request_context`: lý do, incident ID, change ID hoặc workflow type.
-- `resource_owner`: owner lấy từ catalog hoặc inventory.
-- `approval_state`: trạng thái phê duyệt nếu policy yêu cầu.
-- `time_context`: thời điểm, change window và thời hạn.
-
-### 7.1. Kiểm tra quyền ở server-side
-
-Ẩn nút trên portal không phải là authorization. API phải xác minh quyền mỗi khi nhận request. Client có thể bị sửa đổi hoặc gọi trực tiếp endpoint.
-
-### 7.2. Lấy metadata từ nguồn có thẩm quyền
-
-Không tin `team_id`, `owner`, `environment` hoặc `resource_id` chỉ vì client gửi lên. Xác minh membership từ identity provider, owner từ service catalog và trạng thái resource từ hệ thống quản lý tương ứng.
-
-### 7.3. Quyền yêu cầu và quyền phê duyệt
-
-Người có quyền gửi request không nhất thiết có quyền tự phê duyệt. Với thay đổi rủi ro cao, cần separation of duties và approver có thẩm quyền với loại tài nguyên/môi trường đó.
-
-### 7.4. Policy theo thuộc tính
-
-ABAC có thể diễn tả quy tắc như: thành viên team sở hữu service được yêu cầu tạo database staging trong quota; nhưng chỉ owner môi trường hoặc approver được chỉ định mới có thể chấp thuận thay đổi production. Các thuộc tính phải đến từ nguồn tin cậy.
-
-## 8. Ranh giới tin cậy trong workflow bất đồng bộ
-
-Khi request được tiếp nhận, workflow có thể chạy sau vài giây hoặc vài phút. Trong khoảng chờ, membership, quyền, owner, trạng thái resource hoặc policy có thể thay đổi.
-
-Đây là rủi ro time-of-check to time-of-use (TOCTOU): điều kiện được kiểm tra tại thời điểm gửi request có thể không còn đúng tại thời điểm thực thi.
-
-Một workflow an toàn cần:
-
-1. Xác minh requester và policy khi tiếp nhận.
-2. Ghi request ID, subject, action, resource, environment và quyết định.
-3. Đóng băng nội dung quan trọng đã được phê duyệt.
-4. Xếp job vào queue với execution context có thể kiểm chứng.
-5. Trước side effect quan trọng, kiểm tra lại quyền hoặc điều kiện có thể thay đổi.
-6. Xác nhận approval vẫn có hiệu lực và gắn với đúng request version.
-7. Lấy execution credential đúng loại workflow và scope.
-8. Gọi hệ thống đích và lưu kết quả.
-
-### 8.1. Snapshot quyết định và revalidation
-
-Không phải mọi policy đều cần đánh giá lại toàn bộ ở mọi bước. Có thể lưu snapshot của quyết định ban đầu cùng policy version, subject, resource và thời hạn. Với hành động rủi ro cao hoặc có độ trễ dài, revalidate membership, ownership, approval, resource state và policy trước khi thực thi.
-
-Nếu requester bị thu hồi quyền trong lúc job đang chờ, tổ chức cần quy định rõ: hủy job, yêu cầu owner xác nhận hoặc tiếp tục nếu đây là một giao dịch đã được chấp thuận và không phụ thuộc membership hiện tại. Không nên để hành vi này xảy ra ngẫu nhiên theo cách worker lấy credential.
-
-### 8.2. Nội dung yêu cầu không được thay đổi sau approval
-
-Approval cần gắn với request version hoặc hash của các thuộc tính quan trọng. Nếu environment, resource, action hoặc scope thay đổi sau khi được duyệt, cần đánh giá lại. Không được dùng approval cho một request khác chỉ vì request ID giống nhau.
-
-### 8.3. Credential của requester không nên được lưu lâu trong queue
-
-Không nên lưu access token dài hạn của người dùng trong message queue để worker sử dụng sau. Lưu subject ID, request context và bằng chứng ủy quyền cần thiết; khi thực thi, dùng delegation token ngắn hạn hoặc execution identity theo mô hình đã chọn. Nếu cần token delegation, phải bảo vệ token như secret và giới hạn thời gian lưu.
-
-## 9. Ngăn confused deputy và privilege escalation
-
-Confused deputy xảy ra khi một service có quyền mạnh thực hiện hành động theo chỉ dẫn của caller mà không kiểm tra caller có quyền yêu cầu hay không. Privilege escalation xảy ra khi caller lợi dụng đường thực thi để có tác động vượt quyền ban đầu.
-
-Các biện pháp phòng ngừa:
-
-- Không cho client chọn tùy ý service account, cloud role hoặc project đích.
-- Xác minh owner và resource scope từ catalog/inventory.
-- Áp dụng policy theo subject, action, resource và environment.
-- Giới hạn worker identity theo workflow và môi trường.
-- Kiểm tra quota, naming convention, region và loại tài nguyên ở server.
-- Không chuyển tiếp token hoặc header do client cung cấp tới hệ thống đích một cách mù quáng.
-- Dùng audience và scope riêng cho token exchange.
-- Ràng buộc approval với request version.
-- Kiểm tra lại trạng thái trước khi thực hiện side effect.
-- Ghi audit để liên kết requester với executor.
-
-### 9.1. Không tin header giả mạo
-
-Một số hệ thống dùng header như `X-User`, `X-Forwarded-User` hoặc `X-Actor` để truyền danh tính. Chỉ tin các header được gateway hoặc proxy đáng tin cậy thiết lập sau khi xác thực; loại bỏ header cùng tên do client tự gửi. Nếu backend nhận request trực tiếp từ mạng không tin cậy, cần xác thực token hoặc cơ chế ký phù hợp.
-
-### 9.2. Không để workflow nhận resource tùy ý
-
-Nếu API cho phép client gửi `project_id` hoặc `cluster_name`, server phải kiểm tra resource đó thuộc phạm vi requester và workflow. Worker không nên có quyền thực thi trên mọi project chỉ vì request có thể chứa tên project bất kỳ.
-
-### 9.3. Tách quyền tạo và quyền xóa
-
-Một worker provisioning có thể cần quyền create/update nhưng không cần quyền destroy. Nếu destroy là một workflow riêng, dùng execution identity và approval policy riêng để giới hạn rủi ro.
-
-## 10. Ví dụ: tạo database bằng platform-mediated execution
-
-Giả sử developer `alice` yêu cầu database development cho `invoice-api`.
-
-**Bước 1 — Xác thực requester.** IDP nhận danh tính Alice từ SSO và xác minh session hợp lệ.
-
-**Bước 2 — Authorization.** Hệ thống kiểm tra Alice thuộc `team-finance`, có quyền yêu cầu database cho `svc-invoice-api`, chọn đúng environment development và không vượt quota.
-
-**Bước 3 — Policy.** Policy yêu cầu database nằm trong region được hỗ trợ, encryption bật, backup theo cấu hình development và network access chỉ từ workload liên quan.
-
-**Bước 4 — Tạo job.** IDP ghi request ID, subject ID, service ID, environment, resource parameters và policy decision. Nội dung được version hóa.
-
-**Bước 5 — Execution identity.** Provisioning worker lấy credential ngắn hạn cho role `idp-db-provisioner-dev`. Role này chỉ có quyền tạo database trong project development được cấu hình.
-
-**Bước 6 — Thực thi.** Worker gọi cloud API, gắn resource với request ID và lưu resource ID. Cloud audit ghi execution identity; IDP audit giữ requester và request context.
-
-**Bước 7 — Hoàn tất.** Workflow xác minh database sẵn sàng, cập nhật catalog và trả kết quả cho Alice.
-
-Alice được phép yêu cầu kết quả tự phục vụ mà không cần cloud IAM permission trực tiếp. Tuy nhiên, nếu Alice gửi environment là production hoặc project ngoài phạm vi, authorization/policy phải từ chối trước khi worker dùng quyền kỹ thuật của nó.
-
-## 11. Ví dụ: triển khai production cần approval
-
-Một developer muốn triển khai phiên bản mới của `invoice-api` lên production. Người đó có quyền tạo release request nhưng policy yêu cầu approval của owner production.
-
-1. Requester xác thực và tạo deployment request gắn với artifact digest cụ thể.
-2. IDP kiểm tra requester được phép yêu cầu release cho service đó.
-3. Pipeline kiểm tra test, scan, provenance và release policy.
-4. Owner production xem diff, digest, rollout plan, SLO và rollback plan.
-5. Approval được gắn với request version và artifact digest.
-6. Deployment worker dùng identity `idp-deployer-prod` chỉ có quyền cập nhật workload của service trong namespace production được giao.
-7. Trước khi deploy, workflow xác minh approval còn hiệu lực, artifact digest không đổi và policy vẫn đạt.
-8. Worker triển khai, kiểm tra health và ghi deployment event.
-9. Audit liên kết requester, approver, executor, artifact và kết quả.
-
-Approver chấp thuận thay đổi cụ thể; execution identity có quyền kỹ thuật để triển khai; requester là người khởi tạo. Ba vai trò không nên bị gộp thành một danh tính.
-
-## 12. Thiết kế token và delegation
-
-Khi cần truyền ngữ cảnh requester tới service khác, nên dùng token hoặc assertion được phát hành và xác minh bởi hệ thống tin cậy, thay vì truyền một chuỗi user ID tự khai báo.
-
-### 12.1. Token exchange
-
-Một service có thể nhận token dành cho chính nó, sau đó đổi lấy token có audience và scope dành cho service đích. Token mới cần được giới hạn theo resource và thời hạn.
-
-### 12.2. On-behalf-of
-
-On-behalf-of cho phép service gọi API đích trong ngữ cảnh một user đã xác thực. Service đích có thể nhận biết subject ban đầu, trong khi client secret hoặc credential của service không được đưa cho người dùng.
-
-### 12.3. Delegation chain
-
-Nếu request đi qua nhiều service, cần giữ thông tin về initiator và các service trung gian. Không nên tin một header actor được truyền qua nhiều hop mà không có chữ ký hoặc cơ chế bảo vệ. Có thể dùng token claims, signed assertion hoặc trace context kết hợp với audit event.
-
-### 12.4. Giới hạn token
-
-Token cần có issuer, audience, subject, scope, expiry và các claim được tin cậy. Không cấp token dùng được cho nhiều hệ thống không liên quan. Không ghi token vào log hoặc lưu lâu trong queue. Khi delegation kết thúc, token cần hết hạn hoặc bị revoke theo khả năng của hệ thống.
-
-## 13. Audit: phân biệt requester, approver và executor
-
-Một bản ghi audit hữu ích cần cho biết ai khởi tạo, ai quyết định và hệ thống nào thực hiện. Chỉ lưu `user_id` hoặc chỉ lưu cloud service account đều không đủ.
-
-Các trường có thể gồm:
-
-| Trường | Ý nghĩa |
+| Trường | Lý do |
 |---|---|
-| `request_id` | Định danh yêu cầu IDP |
-| `workflow_id` / `step_id` | Workflow và bước thực thi |
-| `initiated_by` | Subject khởi tạo yêu cầu |
-| `initiator_type` | Human hoặc workload |
-| `on_behalf_of` | Subject được đại diện nếu dùng delegation |
-| `approved_by` | Người hoặc policy authority chấp thuận |
-| `executed_by` | Workload identity gọi hệ thống đích |
-| `execution_role` | Role hoặc scope kỹ thuật được sử dụng |
-| `target_system` | Hệ thống nhận thao tác |
-| `resource_id` | Tài nguyên bị tác động |
-| `action` | Hành động thực tế |
-| `environment` | Môi trường liên quan |
-| `policy_version` | Phiên bản policy được áp dụng |
-| `request_version` | Phiên bản nội dung đã được kiểm tra/phê duyệt |
-| `decision` | Allow, deny, approve hoặc reject |
-| `result` | Success, failure hoặc partial |
-| `occurred_at` | Thời điểm sự kiện xảy ra |
-| `correlation_id` | Liên kết event qua các thành phần |
+| `requesterRef` | Ai khởi xướng, cho phép đối chiếu trách nhiệm |
+| `reviewerRef` | Ai phê duyệt và có quyền nào lúc phê duyệt |
+| `resourceRef` và environment | Ngăn dùng approval của staging cho prod |
+| `action` và impact class | Phân biệt create/update/delete/replace |
+| `planDigest` và desiredRevision | Không thi hành plan khác |
+| `policyVersion`/risk tier | Biết quy tắc nào được xem xét |
+| `expiresAt` | Tránh plan tồn tại vô hạn |
+| `separationOfDutiesEvidence` | Chứng minh người duyệt độc lập nếu cần |
+| `observedPreconditions` | Retention, backup, legal hold, quota và state |
 
-Không phải mọi hệ thống đích đều hỗ trợ ghi requester gốc. IDP cần giữ audit record của mình và liên kết với cloud/IAM/database audit bằng request ID, correlation ID, session ID hoặc resource ID.
+**Duyệt một plan không có nghĩa được bỏ mọi hard guardrail.** Nếu resource đang trong legal hold, reviewer thông thường không được cấp quyền bỏ retention chỉ bằng một click. Ngoại lệ nếu có phải qua quy trình/authority riêng và được audit.
 
-### 13.1. Bằng chứng quyết định và thực thi
+### Khi người duyệt mất quyền trước apply
 
-Policy decision cho biết requester được phép yêu cầu; approval record cho biết người có thẩm quyền chấp thuận; target audit cho biết execution identity đã gọi API nào. Ba nguồn này cần được liên kết để tái dựng chuỗi hành động.
+Policy phải xác định approval vẫn có giá trị hay cần kiểm tra lại nếu reviewer đã rời team hoặc account bị disabled. Không có quy tắc duy nhất cho mọi tổ chức; điều quan trọng là **quy định rõ và kiểm chứng trước thực thi**, đặc biệt với thao tác destructive.
 
-### 13.2. Không ghi credential
+## 14. CI/GitOps: requester có thể là workflow, không phải một nhân viên
 
-Audit lưu execution identity, role, token ID hoặc session ID nếu an toàn, nhưng không lưu access token, password hay private key. Nếu cần liên kết credential, dùng ID hoặc fingerprint không thể dùng để xác thực.
+Một golden path có thể cho phép triển khai bằng PR merge. Pipeline do hệ thống CI kích hoạt, không có browser session hoặc thao tác login của developer tại thời điểm job chạy.
 
-### 13.3. Tính toàn vẹn và retention
+### Bốn nguồn danh tính cần phân biệt
 
-Audit cần quyền ghi/đọc tách biệt, retention phù hợp và giám sát pipeline ingest. Người thực thi không nên có quyền sửa hoặc xóa bằng chứng của chính hành động mình thực hiện.
+| Vai trò | Ví dụ | Bằng chứng cần |
+|---|---|---|
+| Code author | Người tạo commit/PR | Source control commit/PR metadata đã xác thực theo integration |
+| Change approver | Reviewer của PR/deployment gate | Quy trình phê duyệt riêng, quyền và thời điểm |
+| Pipeline requester | CI workload principal | Federated token/attestation đúng repo, branch, environment |
+| Platform executor | IaC/deployment runner | Operation authorization và scoped backend credential |
 
-## 14. Trạng thái và xử lý lỗi workflow
+Một commit author không tự trở thành principal có quyền deploy. Một bot có quyền gọi API cho staging không tự có quyền production. Việc PR được merge không chứng minh data owner đã chấp thuận xóa database nếu deployment plan có destructive changes.
 
-Một workflow có thể được requester cho phép nhưng thất bại khi execution identity gọi hệ thống đích. Ngược lại, worker có thể gọi thành công một API nhưng bước cập nhật catalog hoặc thông báo thất bại. Cần phân biệt các trạng thái:
+### Workload identity federation
 
-| Trạng thái | Ý nghĩa |
+Một luồng hợp lý:
+
+1. CI runner lấy một workload assertion từ nguồn tổ chức tin cậy.
+2. Platform API/broker kiểm tra issuer, audience, subject, repository/project, ref, workflow, environment và những thuộc tính được hỗ trợ.
+3. Control plane ánh xạ principal tới quyền `deployment.request` trên service/environment đúng.
+4. Plan và policy chạy trên revision/artifact đã cố định.
+5. Approval nếu cần được kiểm tra riêng.
+6. Worker thực thi với identity hạ tầng riêng, không dùng PAT của người viết commit.
+
+~~~yaml
+# Trust policy minh họa, không phải cú pháp native của CI hoặc provider
+apiVersion: platform.example.org/v1
+kind: AutomationRequestPolicy
+metadata:
+  name: invoice-api-deploy
+spec:
+  allowedIssuers: ["https://ci.example.org"]
+  allowedSubjects:
+    - "repo:team-billing/invoice-api:environment:staging"
+  audience: platform-api
+  permissions:
+    - action: deployment.request
+      scope: environment://billing/invoice-api/staging
+  disallow:
+    - production-direct-execution
+  require:
+    - approved-artifact-reference
+~~~
+
+**Không tin tên repository/branch trong JSON do một caller tùy ý gửi**. Broker phải kiểm tra chúng nằm trong identity token/attestation được phát bởi CI đáng tin và có semantics đã cấu hình. Cần chống việc forks, pull requests không tin cậy hoặc reusable workflow được dùng để lấy quyền production.
+
+### Không gắn CI vào tài khoản nhân viên
+
+Một pipeline dùng personal access token của một kỹ sư có thể tiếp tục sau khi kỹ sư chuyển nhóm hoặc bị vô hiệu hóa, hoặc ngược lại dừng deployment lúc họ nghỉ việc. Hãy dùng automation principal có owner team, scope, credential lifecycle, audit và process thu hồi độc lập.
+
+## 15. Quyền sử dụng tài nguyên của ứng dụng là một tầng khác
+
+Sau khi worker tạo database, cần cho `invoice-api` kết nối bằng workload identity. **Quyền của developer để yêu cầu database** không giống **quyền runtime để đọc/ghi dữ liệu**.
+
+### Ví dụ quyền cụ thể
+
+| Principal | Permission | Phạm vi |
+|---|---|---|
+| `user://org/u-73` | `resource.provision.request` | staging của invoice-api |
+| `worker://platform/db-provisioner` | `operation.execute` | approved DB operations trong tenant cho phép |
+| `cloud-role://provisioner/staging` | Tạo DB, cấu hình IAM, backup theo policy | Resource/account scope phù hợp |
+| `workload://billing/invoice-api/staging` | Kết nối DB, đọc/ghi schema được chỉ định | Một database và schema tương ứng |
+| `user://org/data-approver-5` | `operation.approve` | data-bearing operations theo policy |
+
+**Không dùng cùng một service account để vừa tạo database, vừa làm ứng dụng chạy production.** Provisioning credentials thường có quyền thay cấu hình mạnh hơn những gì workload cần khi vận hành.
+
+### Identity binding qua catalog không tự sinh quyền
+
+Service catalog có thể ghi:
+
+~~~yaml
+serviceRef: service://billing/invoice-api
+environment: staging
+dependencies:
+  - resourceRef: database://billing/invoice-api/staging/invoices
+    accessProfile: read-write-app
+~~~
+
+Đây là metadata/desired binding minh họa. Nó không phải bằng chứng process đang chạy là invoice-api và cũng không phải IAM policy đã effective. **Identity controller** cần kiểm tra nguồn runtime principal, scope, data owner policy, tạo access binding và quan sát kết quả thực tế.
+
+Một trường `serviceRef` hoặc `accessProfile` có thể được yêu cầu từ template nhưng **không cho client tự chọn workload khác** để lấy quyền đọc dữ liệu của họ.
+
+### Tách connectionRef và secret
+
+Portal có thể trả connection reference/endpoint/secretRef; chỉ component có permission phù hợp mới được resolve secret hoặc credential. Quyền xem service catalog không đủ để lấy database password, encryption key hay raw Terraform state.
+
+## 16. Tài nguyên dùng chung: requester của một service không trở thành owner của target
+
+Một application có thể dùng shared queue, network hoặc database do team nền tảng khác sở hữu.
+
+Ví dụ team billing muốn cho `invoice-api` đọc dữ liệu từ `customer-profile-db` thuộc team data-platform.
+
+### Hai mặt của authorization
+
+1. **Source service:** người yêu cầu được phép sửa dependency/access requirements của invoice-api không?
+2. **Target shared resource:** data-platform có cho phép binding read-only tới database không, dưới điều kiện data classification, residency và consumer policy?
+
+~~~mermaid
+flowchart LR
+    BILLING["Team billing"] -->|owns| SERVICE["invoice-api"]
+    DATA["Team data-platform"] -->|owns| DB["customer-profile-db"]
+    REQUESTER["Billing developer"] -->|requests access for| SERVICE
+    SERVICE -->|consumer relationship| DB
+    POLICY["Data owner authorization"] -->|allows binding only| ACCESS["Runtime access grant"]
+    ACCESS --> DB
+    WORKER["Identity binding controller"] -->|applies approved grant| ACCESS
+~~~
+
+Worker có thể có quyền kỹ thuật tạo IAM binding, nhưng **không tự cấp quyền bằng cách tin rằng requester sở hữu source service**. Target owner/policy vẫn phải cho phép. Một consumer được phép remove connection binding của mình không có quyền xóa shared DB còn nhiều consumer.
+
+### Một API cần kiểm tra nested target
+
+~~~json
+{
+  "sourceServiceRef": "service://billing/invoice-api",
+  "targetResourceRef": "database://data-platform/customer-profile-db",
+  "accessProfile": "read-only",
+  "ownerTeam": "billing"
+}
+~~~
+
+Trường `ownerTeam` do requester điền không có thẩm quyền. API phải resolve cả source/target trong registry có provenance. Worker kiểm tra **operation/approval hợp lệ cho đúng target** trước khi dùng credential tạo binding.
+
+## 17. Multi-tenant và không gian quyền của executor
+
+Một IDP có thể phục vụ nhiều business unit, account, region hoặc tenant. Một worker dùng chung cho tất cả không được trở thành cầu nối vượt ranh giới.
+
+### Ba phạm vi phải khớp
+
+- **Principal scope:** requester thuộc tenant nào, được quyền gửi yêu cầu trên resource nào?
+- **Operation scope:** target/capability/environment/tenant và plan nào đã được xác minh?
+- **Executor scope:** worker/role/cloud account nào được phép thực thi đúng operation đó?
+
+Nếu requester thuộc tenant A, operation nhắm resource tenant B chỉ hợp lệ qua một workflow cross-tenant có thẩm quyền rõ. Nếu không, phải bị từ chối ở API và worker/broker; không chỉ ẩn resource ở portal.
+
+### Một số lỗi dễ mắc
+
+| Lỗi | Hậu quả | Kiểm soát |
+|---|---|---|
+| Group mapping theo tên `developers` | Role tenant B bị cấp cho principal tenant A | Group ID + issuer/tenant |
+| Worker chọn `accountId` từ request | Ghi resource sang production account khác | Trusted account mapping |
+| Một admin key cho nhiều tenant | Bug worker tác động rộng | Separate roles/accounts, scoped broker |
+| State key có thể chọn tùy ý | Đọc/sửa state team khác | State workspace ownership + backend RBAC |
+| Owner được xác định bằng string prefix | Nhầm `billing` và `billing-legacy` | Stable resource graph, typed identity |
+| Queue message lộ tenant target | Worker trái quyền claim được job | Queue ACL, claim policy, tenant-scoped workers |
+| Data logs chung không phân quyền | Lộ policy/plan/credentials tenant khác | Audit/log ACL, redaction, partition |
+
+### Khi phải dùng worker chung
+
+Một shared worker pool có thể tiết kiệm chi phí nếu workload isolation được thực hiện nghiêm ngặt: service identity có role giới hạn, operation claim xét tenant/capability, credential được phát theo job, sandbox và ephemeral filesystem, không dùng chung credential dài hạn, resource inventory và logs phân quyền. Một lựa chọn khác là pool/workers riêng theo environment hoặc risk tier.
+
+**Không đánh đổi tenant isolation chỉ vì tất cả queue messages trông giống nhau.**
+
+## 18. Thay đổi quyền khi operation còn đang chờ
+
+Một operation tạo từ portal có thể chờ nhiều giờ trong trạng thái AwaitingApproval, Queued hoặc WaitingForLock. Trong thời gian đó:
+
+- Requester nghỉ việc/chuyển team hoặc bị rút role.
+- Service đổi owner.
+- Approver bị rút entitlement.
+- Quy tắc security đổi.
+- Resource phát sinh retention/legal hold.
+- Plan trở nên stale vì state đổi.
+- Worker bị rotate sang identity/capability mới.
+
+### Phân biệt authorization ban đầu và quyền thực thi hiện hành
+
+**AuthZ tại request time** trả lời “người này có quyền gửi yêu cầu lúc T0 không?”; nó là bằng chứng lịch sử. **Pre-apply authorization** trả lời “operation này có còn được phép thi hành lúc T1 theo policy không?”
+
+Quyết định có thể phụ thuộc loại hành động:
+
+| Operation | Khi requester đổi team | Ví dụ chính sách |
+|---|---|---|
+| Preview không side effect | Có thể hết hạn và yêu cầu login lại | TTL/visibility |
+| Create staging chưa chạy | Có thể hủy hoặc chuyển cho owner mới | Reauthorize owner/service |
+| Deployment đã được release owner duyệt | Có thể tiếp tục nếu approval độc lập còn hợp lệ | Approved delegation |
+| Delete database production | Thường cần kiểm tra lại chặt | Owner, data policy, plan, approver |
+| Scheduled recovery qua incident | Phụ thuộc incident grant và operator role | Time-bounded emergency process |
+| Long-running data migration | Không tự rollback khi requester nghỉ | Chuyển operational ownership có audit |
+
+**Không có quy tắc phổ quát rằng mọi job phải hủy nếu requester mất quyền**, cũng không được coi approval ban đầu là quyền vĩnh viễn. Policy phải định nghĩa trường hợp *quyền của user* và trường hợp *ủy quyền đã chuyển thành một workflow có owner độc lập*, với điểm revalidation cụ thể.
+
+### TOCTOU: time of check khác time of use
+
+~~~text
+09:00  Requester có role billing maintainer; tạo plan.
+09:03  Plan P1 được approve bởi reviewer hợp lệ.
+09:06  Service ownership đổi sang team payments.
+09:08  Worker claim operation cũ.
+09:09  Worker nhận diện owner/policy/plan context đã thay đổi.
+09:10  Tùy policy: Reauthorize / Replan / Block / Transfer owner.
+~~~
+
+Không sửa plan rồi âm thầm apply với approval cũ. Một request có thể cần preview/approval lại; worker phải công bố reason và trạng thái có thể phục hồi.
+
+## 19. Identity rotation, TTL và thu hồi quyền backend
+
+Quyền thực thi không thể an toàn nếu phụ thuộc credential vô thời hạn. Nhưng các operation dài cũng không nên bị phá giữa chừng vì hết token mà không có cơ chế tiếp tục.
+
+### Quy trình credential phù hợp
+
+1. Worker khởi chạy với service identity do runtime được tin cậy phát hành.
+2. Khi nhận đúng operation, nó yêu cầu scoped provider grant.
+3. Broker kiểm tra lease, operation phase, target, plan và policy.
+4. Credential có TTL phù hợp; key/token không ghi vào logs, queue hay catalog.
+5. Nếu operation dài hơn TTL, renewal/token exchange phải được kiểm tra lại theo workflow.
+6. Khi operation hủy hoặc bị thu hồi, **ngừng cấp credential mới** và thu hồi credential cũ nếu backend hỗ trợ.
+7. Nếu không thể thu hồi token đã phát tức thì, cần TTL ngắn, limit scope và theo dõi side effects còn có thể xảy ra.
+8. Sau apply, credential hết hạn hoặc bị hủy theo khả năng backend, runner sandbox được dọn.
+
+### Những giới hạn cần hiểu
+
+- Xóa một role binding trong IDP không tự thu hồi **mọi cloud session token đã phát**.
+- Disable nhân viên trong IdP không nhất thiết hủy một operation đã được ủy quyền theo chính sách độc lập.
+- Rotate secret của runner không tự sửa audit về actor của các operation cũ.
+- Revocation có thể phải kết hợp token expiry, provider session controls, broker denylist và operation cancellation.
+- Không nhất thiết credential nào cũng hỗ trợ resource-level condition/operation ID; cần công bố và giảm blast radius bằng cách khác.
+
+### Khi credential hết hạn giữa apply
+
+Worker cần nhận diện lỗi credential riêng với authorization denial. Nếu provider đã tạo một phần resource trước khi token hết hạn, không dùng “permission denied” để kết luận chưa có thay đổi. Cần query actual state bằng observe identity phù hợp, ghi checkpoint và recovery plan.
+
+## 20. Quyền khẩn cấp và break-glass không được biến executor thành admin vĩnh viễn
+
+Trong sự cố mất IdP hoặc nền tảng provisioning bị kẹt, operator có thể cần khôi phục bằng quyền đặc biệt. Cơ chế này nên **tách khỏi quyền thông thường của developer**.
+
+### Một emergency operation có kiểm soát
+
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: EmergencyOperation
+metadata:
+  operationId: emergency-op-19
+spec:
+  incidentRef: incident://platform/INC-019
+  requestedBy: user://org/oncall-12
+  authorizedBy: user://org/incident-manager-3
+  targetRef: state://billing/invoice-api/production
+  allowedActions:
+    - state.inspect
+    - operation.recover
+  validUntil: "2026-12-01T11:00:00Z"
+  reason: Restore provisioning after verified runner crash
+status:
+  phase: Approved
+  executionIdentityRef: worker://platform/recovery-runner
+~~~
+
+Đây là ví dụ minh họa. Field `authorizedBy` phải đến từ approval workflow đáng tin cậy, không từ user request tự khai. Một emergency grant nên có:
+
+- Owner và incident ID, lý do kinh doanh/kỹ thuật.
+- Principal/operator được xác minh, step-up khi policy yêu cầu.
+- Quyền hẹp, scope cụ thể và thời hạn.
+- Independent approval hoặc dual control nếu mức rủi ro cần.
+- Audit, alert và post-incident review.
+- Thu hồi credential/grant sau incident và đối soát side effects.
+
+Một thao tác `force-unlock` IaC phải chứng minh writer cũ không còn chạy. Một quyền emergency không được âm thầm cho phép `destroy` database chứa dữ liệu chỉ để dọn state.
+
+### IdP outage và automation
+
+Nếu IdP nhân viên lỗi, workload runtime đã chạy không nên tự động mất quyền truy cập DB nếu nó dùng identity runtime độc lập đúng thiết kế. Platform operations cần phương án khôi phục theo chính sách tổ chức, không tắt xác thực service-to-service hay hard guardrails cho cả hệ thống.
+
+## 21. Audit đầy đủ: requester khác executor nhưng cùng một chuỗi trách nhiệm
+
+Một sự kiện provider ghi “cloud role platform-provisioner tạo bucket X” là **bằng chứng ai gọi cloud API**, nhưng chưa trả lời ai đã yêu cầu, ai duyệt và vì sao.
+
+### Chuỗi audit chuẩn
+
+~~~text
+authenticatedPrincipalRef + authnEventRef
+  -> requestId + requestedAction + serviceRef + environmentRef
+  -> requesterAuthorizationDecisionRef + policyVersion
+  -> planRef + planDigest + risk/impact summary
+  -> reviewerRef + approvalRef + approval policy/version
+  -> operationId + queueEventId + workerClaimVersion
+  -> executorServiceRef + providerRoleSessionRef
+  -> providerOperationRef + actual resource IDs
+  -> observedConditions + final catalog inventory
+~~~
+
+### Những trường cần tách
+
+| Trường | Trả lời câu hỏi |
 |---|---|
-| `submitted` | Requester đã gửi yêu cầu |
-| `validating_requester` | Đang kiểm tra danh tính và quyền yêu cầu |
-| `policy_denied` | Requester không được phép hoặc yêu cầu vi phạm policy |
-| `pending_approval` | Chờ người có thẩm quyền |
-| `approved` | Yêu cầu cụ thể đã được chấp thuận |
-| `queued` | Job chờ worker thực thi |
-| `revalidating` | Kiểm tra lại điều kiện trước side effect |
-| `executing` | Worker đang gọi hệ thống đích |
-| `executor_denied` | Hệ thống đích từ chối execution identity |
-| `succeeded` | Hành động đã hoàn tất và được xác minh |
-| `failed` | Thực thi thất bại |
-| `partially_completed` | Một số side effect đã xảy ra, còn bước chưa hoàn tất |
-| `cancelled` | Workflow đã dừng theo quy tắc an toàn |
+| `requestedBy` | Ai khởi xướng workflow? |
+| `requestSource` | Portal/CLI/CI/GitOps nào gửi yêu cầu? |
+| `approvedBy` | Ai và quyền nào đã phê duyệt? |
+| `authorizedForExecutionBy` | Quyết định/engine nào xác nhận operation eligible? |
+| `executedBy` | Worker/service principal nào chạy? |
+| `assumedRole/credentialRef` | Provider identity nào được dùng? |
+| `targetRef` | Resource logic nào được tác động? |
+| `planDigest` | Diff nào đã được chấp thuận? |
+| `observedOutcome` | Backend đã tạo/sửa/xóa gì, điều kiện nào đạt? |
+| `recoveryOwner` | Nếu thất bại, đội nào chịu trách nhiệm tiếp tục? |
 
-### 14.1. Requester được phép nhưng executor bị từ chối
+Không dùng mỗi field `actor=user-73` cho toàn bộ chuỗi vì sẽ che đi worker/broker có quyền thật. Ngược lại, chỉ ghi `actor=terraform-runner` khiến không truy được lý do nghiệp vụ.
 
-Điều này có thể xảy ra khi role worker thiếu quyền, credential hết hạn hoặc resource nằm ngoài scope của execution identity. Không nên tự động nâng quyền worker thành admin. Hãy xác định API action cần thiết, sửa role theo quy trình quản trị và retry an toàn sau khi xác minh trạng thái side effect.
+### Bảo vệ audit và dữ liệu cá nhân
 
-### 14.2. Executor có quyền nhưng requester không được phép
+Audit không nên chứa raw access tokens, refresh tokens, session cookies, passwords, Terraform state, secrets hoặc thông tin nhạy cảm ngoài nhu cầu điều tra. Sử dụng opaque references, correlation IDs và quyền xem audit theo nhiệm vụ. Thời hạn lưu, bảo vệ và xóa dữ liệu cá nhân theo chính sách và luật áp dụng.
 
-Workflow phải dừng trước khi gọi hệ thống đích. Không được xem việc worker có quyền là lý do để tiếp tục. Ghi policy denial và thông báo lý do phù hợp.
+**Audit không phải bằng chứng “không thể chối bỏ” tuyệt đối** nếu nguồn sự kiện hoặc storage có thể bị người có quyền sửa. Cần access controls, append/tamper-evident mechanisms và đối soát với provider logs ở mức rủi ro phù hợp.
 
-### 14.3. Requester mất quyền khi job đang chờ
+## 22. Partial failure, retry và compensation vẫn phải được ủy quyền
 
-Áp dụng quy tắc revalidation đã công bố. Với thao tác rủi ro cao, thường cần xác minh lại membership, ownership và approval ngay trước khi thực thi. Nếu job không còn hợp lệ, hủy hoặc chuyển owner review theo policy.
+Một operation có thể thất bại sau khi đã gây side effects. Ví dụ worker tạo database, mở private endpoint nhưng crash trước khi cập nhật inventory. Queue giao lại job; nếu worker đơn giản chạy lại toàn bộ, nó có thể tạo hai database hoặc mở sai network.
 
-### 14.4. Retry và idempotency
+### Quy tắc retry an toàn
 
-Nếu worker timeout, không biết hệ thống đích đã thực hiện hay chưa. Dùng request ID/idempotency key và kiểm tra trạng thái resource trước khi retry. Không tạo thêm resource hoặc lặp side effect chỉ vì worker không nhận được response.
+1. Job/operation ID ổn định và idempotency key do control plane phát.
+2. Worker claim một operation version hợp lệ, tránh hai worker apply cùng lúc.
+3. Query provider để phân biệt chưa tạo, đã tạo một phần và đã hoàn tất.
+4. Revalidate quyền/policy/plan/lease cho bước còn lại.
+5. Không tự sửa target/plan chỉ để retry thành công.
+6. Ghi checkpoints và actual physical resource IDs.
+7. Nếu kết quả còn Unknown, chuyển `RecoveryRequired` và đưa runbook/owner rõ.
+8. Hạn chế retry count, có DLQ/quarantine với ACL và payload tối thiểu.
 
-## 15. Bảo vệ API của IDP
+~~~mermaid
+flowchart TD
+    E["Worker receives operation"] --> CLAIM{"Atomic claim eligible?"}
+    CLAIM -->|No| STOP["Skip / inspect"]
+    CLAIM -->|Yes| CHECK["Pre-apply authorization and plan integrity"]
+    CHECK -->|Fail| BLOCK["Blocked or replan"]
+    CHECK -->|Pass| OBS["Observe provider and checkpoints"]
+    OBS --> DONE{"Already applied?"}
+    DONE -->|Yes| VERIFY["Verify and record outcome"]
+    DONE -->|No| APPLY["Apply remaining approved actions"]
+    APPLY --> VERIFY
+    APPLY -->|Unknown/partial| RECOVERY["RecoveryRequired + owner runbook"]
+    VERIFY -->|Conditions met| READY["Ready"]
+    VERIFY -->|Unmet| RECOVERY
+~~~
 
-API nhận yêu cầu là ranh giới bảo mật quan trọng. Một số biện pháp cần có:
+Một operation nhiều provider không phải giao dịch ACID; compensation có thể có destructive side effect. **Quyền bù/rollback phải được đánh giá theo tài nguyên và dữ liệu hiện tại**, không mặc định worker được xóa bất cứ thứ gì mới tạo trong workflow để “khôi phục sạch”.
 
-- Xác thực token và kiểm tra issuer, audience, signature, subject, expiry.
-- Authorization server-side cho từng action/resource/environment.
-- Validation schema và allowlist giá trị hợp lệ.
-- Không cho client chọn execution identity hoặc role tùy ý.
-- Lấy owner, team và environment từ nguồn có thẩm quyền.
-- Rate limit và quota theo requester, tenant và loại workflow.
-- Idempotency key để chống tạo yêu cầu lặp.
-- CSRF protection nếu API được gọi từ browser session theo mô hình cần thiết.
-- Audit request và policy decision.
-- Không trả lỗi nội bộ chứa credential, role ARN nhạy cảm hoặc thông tin hệ thống không cần thiết.
+### Phân biệt các lỗi
 
-### 15.1. Kiểm tra object-level authorization
+| Lỗi | Nguyên nhân thực | Không nên xử lý bằng |
+|---|---|---|
+| `REQUESTER_NOT_AUTHORIZED` | Human/CI thiếu entitlement trên target | Cấp runner admin |
+| `WORKER_NOT_AUTHORIZED` | Worker sai tenant/capability/operation | Bỏ check broker |
+| `PLAN_STALE` | State/desired revision đổi | Dùng approval cũ cho plan mới |
+| `CREDENTIAL_EXPIRED` | Provider session quá hạn | Dùng key dài hạn không giới hạn |
+| `PROVIDER_QUOTA` | Backend hết quota | Đổi region trái residency |
+| `EXECUTION_UNKNOWN` | Timeout sau side effect | Retry create không đối soát |
+| `VERIFICATION_FAILED` | Resource chưa đáp ứng conditions | Báo Ready vì API trả 200/202 |
+| `POLICY_RETENTION_DENY` | Data chưa đủ điều kiện delete | Force destroy bằng emergency role |
 
-Ngay cả khi user được phép gọi endpoint `create-resource`, họ chỉ được thao tác trong phạm vi service hoặc project mà họ có quyền. API cần kiểm tra quyền trên object cụ thể, không chỉ kiểm tra quyền truy cập endpoint.
+Việc phân loại đúng giúp API/CLI hiển thị đường khắc phục phù hợp và giúp platform team đo trải nghiệm thật, thay vì coi mọi vấn đề là login hoặc IAM bug.
 
-### 15.2. Mass assignment và thuộc tính đặc quyền
+## 23. Threat model: điều gì xảy ra nếu quyền requester và executor bị trộn?
 
-Không bind toàn bộ request body trực tiếp vào cấu hình workflow hoặc IAM policy. Client có thể thêm trường như `owner`, `project`, `role`, `admin` hoặc `environment` để thay đổi phạm vi. Chỉ chấp nhận trường được định nghĩa và server tự tính các thuộc tính nhạy cảm từ nguồn tin cậy.
+Khi đánh giá kiến trúc IDP, câu hỏi không chỉ là “người dùng có được đăng nhập không?”, mà là “kẻ tấn công có thể khiến một hệ thống có đặc quyền **thi hành một việc mà người đó không được phép yêu cầu** hay không?”
 
-## 16. Quản trị và rà soát execution identity
+| Rủi ro | Kịch bản | Kiểm soát |
+|---|---|---|
+| **Confused deputy** | API cho phép requester chọn raw cloud resource ID; worker admin làm theo | Per-resource AuthZ, trusted operation, scoped role |
+| **Principal spoofing** | Client gửi `requestedBy=platform-admin` | Derive principal từ token/session đã xác minh |
+| **Owner spoofing** | Template sửa `ownerTeam=security` để lấy quyền | Verified ownership relation/transfer |
+| **Provider role injection** | Request chứa `cloudRole=organization-admin` | Broker cho phép role theo capability/operation, không theo client |
+| **Token substitution** | Human ID token được gửi tới cloud API | Validate token audience/type, service identity exchange đúng |
+| **Replay/cancel bypass** | Queue gửi lại job bị Cancelled | State machine, operation generation và atomic claim |
+| **Approval forgery** | User tự điền `approvedBy` | Approval service có AuthN, AuthZ, SoD |
+| **Plan substitution** | Duyệt DB staging nhưng chạy DB prod | Digest + exact target + state revision + recheck |
+| **Stale privilege** | User chuyển team khi job đang chờ | Pre-apply reauthorization/delegation policy |
+| **Credential theft** | Long-lived admin key ở worker image/logs | Workload federation, short TTL, secret isolation |
+| **Cross-tenant execution** | Worker A nhận job tenant B | Tenant-scoped claim, provider account partition |
+| **Service account overreach** | Worker provisioner đọc dữ liệu production | Separate executor versus runtime/data roles |
+| **CI trust confusion** | PR từ fork tự giả branch main | Verify CI issuer, subject, repo/ref/environment |
+| **On-behalf-of misuse** | Access token của API A forwarded tới API B | Audience-specific exchange/delegation |
+| **IaC state privilege escalation** | Client chọn path state của team khác | State ownership, backend RBAC, fixed mapping |
+| **Hard guardrail bypass** | Reviewer click Approve dù legal hold chưa hết | Policy deny độc lập với approval |
+| **Partial failure cleanup** | Worker rollback bằng cách xóa data đã có ghi mới | Compensation policy và recovery review |
+| **Log-based leakage** | Queue lưu refresh token hoặc cloud key | Redaction, log ACL và data minimization |
+| **Insufficient provenance** | Cloud audit chỉ thấy shared role, không có operation ID | Correlated requester/approver/executor/provider evidence |
 
-Execution identity là tài sản có đặc quyền và cần được quản lý như một phần của nền tảng.
+### Ba phép thử kiến trúc quan trọng
 
-- Có owner cho từng identity và role.
-- Ghi rõ workflow nào sử dụng identity.
-- Giới hạn resource scope, action và environment.
-- Ưu tiên credential ngắn hạn và federation.
-- Rà soát quyền định kỳ theo mức sử dụng thực tế.
-- Thu hồi identity khi workflow hoặc service không còn tồn tại.
-- Phát hiện role không được sử dụng hoặc quyền vượt nhu cầu.
-- Tách quyền quản trị identity khỏi quyền vận hành workflow khi cần.
-- Kiểm thử policy và role thay đổi trước khi triển khai.
+**Thử 1:** Một người chỉ có quyền staging gửi một request với target production ở path, body hoặc nested field. Cả API và worker phải từ chối trước khi provider có side effect.
 
-Không nên dùng một identity duy nhất cho toàn bộ IDP chỉ vì dễ cấu hình. Nếu identity bị xâm nhập hoặc policy của workflow có lỗi, blast radius có thể bao phủ mọi tenant và môi trường.
+**Thử 2:** Attacker có thể publish message vào queue nhưng không có quyền tạo operation hợp lệ. Worker phải từ chối job giả hoặc replay, dù message có `operationId` trông hợp lệ.
 
-## 17. Ví dụ cấu hình policy minh họa
+**Thử 3:** Worker mất một credential và xin lại. Broker phải kiểm chứng **operation còn được phép** chứ không cấp credential mới chỉ vì worker service account hợp lệ.
 
-Một policy đơn giản có thể mô tả ai được yêu cầu hành động và execution identity nào được dùng:
+Đừng chỉ hỏi “có auth middleware không?”. Hãy kiểm chứng **bảo vệ tất cả đường từ request tới cloud side effects**.
 
-```yaml
-workflow: create-database
-requester_policy:
-  allowed_teams:
-    - team-finance
-  allowed_environments:
-    - development
-    - staging
-  allowed_actions:
-    - database.create
-  require_service_ownership: true
-  max_size_gib: 500
-executor:
-  workload_identity: idp-db-provisioner-nonprod
-  allowed_projects:
-    - finance-nonprod
-  allowed_regions:
-    - region-a
-  allowed_actions:
-    - database.create
-    - database.describe
-approval:
-  production: required
-  quota_exception: required
-```
+## 24. Lộ trình triển khai identity separation trên một IDP có sẵn
 
-Đây là ví dụ minh họa, không phải schema bắt buộc. Policy thực tế cần được kiểm thử và quản lý phiên bản. Đặc biệt, `allowed_projects` của executor và `allowed_environments` của requester phải được kiểm tra độc lập; không để một trường do client gửi quyết định cả hai.
+Một nền tảng ban đầu có thể cho portal chạy Terraform trực tiếp bằng một cloud admin key. Việc tách danh tính cần được thực hiện từng bước để tránh làm gián đoạn developer và resource đang chạy.
 
-## 18. Đo lường chất lượng phân tách requester/executor
+### Giai đoạn A — Kiểm kê đường thực thi
 
-Nên theo dõi cả trải nghiệm tự phục vụ và chất lượng kiểm soát.
+- Liệt kê portal, CLI, CI/GitOps, webhook, admin tools, manual scripts và internal APIs.
+- Xác định từng source principal, target resource scope, cloud roles và secret stores.
+- Tìm các trường client-controlled như `role`, `accountId`, `resourceId`, `approvedBy`.
+- Kiểm kê IaC state backends, lock/workspaces, module versions và owners.
+- Ghi rõ endpoint nào có **side effects**, kể cả create test resource và rollback.
+- Tìm những job chạy bằng personal access token hoặc shared admin credential.
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Request authorization denial rate | Tỷ lệ request bị từ chối vì requester không có quyền |
-| Executor authorization failure rate | Tỷ lệ hệ thống đích từ chối workload identity |
-| Privileged execution identity count | Số execution identity có quyền đặc biệt |
-| Overprivileged role findings | Số role có quyền vượt nhu cầu workflow |
-| Request-to-execution traceability | Tỷ lệ hành động đích liên kết được với requester và request ID |
-| Approval attribution coverage | Tỷ lệ hành động cần duyệt có approver được ghi nhận |
-| Revalidation failure rate | Tỷ lệ job bị dừng do điều kiện thay đổi trước thực thi |
-| Orphaned execution identity count | Số identity không còn workflow hoặc owner hợp lệ |
-| Credential lifetime | Thời gian sống của credential được worker sử dụng |
-| Workflow privilege incident count | Số sự cố liên quan tới lạm dụng quyền của automation |
-| Provisioning fulfillment time | Thời gian từ yêu cầu hợp lệ tới kết quả hoàn tất |
+**Đầu ra:** Ma trận principal–action–resource–executor và danh sách đường bypass cần chặn.
 
-Phân tích theo workflow, environment, tenant và execution identity. Executor failure cao có thể do role thiếu quyền hoặc policy drift; không nên giải quyết bằng cách cấp quyền rộng hơn cho tất cả worker. Request authorization denial tăng có thể phản ánh tài liệu golden path chưa rõ hoặc quyền nhóm chưa được cấu hình đúng.
+### Giai đoạn B — Định nghĩa product permissions và operation contract
 
-## 19. Những sai lầm thường gặp
+- Tách quyền `request`, `approve`, `execute`, `runtime access`.
+- Chuẩn hóa resourceRefs, service ownership và environment scope.
+- Định nghĩa operation ID, immutable intent, plan digest, policy version, approval refs và status.
+- Cho queue chỉ mang operation reference, không raw command/secret.
+- Bảo vệ operation store fields bằng server-side ownership/authorization.
+- Tách quyền xem plan/state/secret khỏi quyền xem catalog.
 
-**Chỉ kiểm tra quyền của worker.** Người dùng có thể lợi dụng worker để thực hiện hành động họ không được phép yêu cầu. Hãy kiểm tra requester trước khi tạo job.
+**Đầu ra:** API contract và state machine có test cho các trường hợp sai role/scope.
 
-**Chỉ kiểm tra requester một lần rồi tin mãi.** Quyền, owner và resource state có thể thay đổi khi job đang chờ. Hãy revalidate ở điểm thực thi phù hợp với rủi ro.
+### Giai đoạn C — Worker identity và scoped credentials
 
-**Dùng một service account admin cho mọi workflow.** Một lỗi có thể ảnh hưởng toàn bộ nền tảng. Hãy tách identity theo workflow, environment và resource scope.
+- Định danh worker bằng workload authentication tin cậy thay vì khóa dùng chung.
+- Chia worker pools hoặc role scopes theo risk tier/tenant/capability khi cần.
+- Xây credential broker/STS integration hoặc secret issuance có hạn dùng phù hợp.
+- Chuyển từ shared long-lived cloud admin key sang roles/capabilities hẹp.
+- Bổ sung atomic claim, idempotency, pre-apply revalidation và provider observed verification.
+- Chạy shadow/dual validation khi phù hợp, nhưng không dùng shadow result để cho phép side effects chưa được review.
 
-**Cho client chọn execution role.** Caller có thể yêu cầu role mạnh hơn. Server phải chọn identity theo policy và cấu hình đã quản lý.
+**Đầu ra:** Worker không thể tạo/sửa/xóa ngoài approved operation ngay cả nếu user gửi request trực tiếp.
 
-**Tin owner hoặc project từ request body.** Caller có thể giả mạo phạm vi. Hãy lấy metadata từ catalog, identity provider hoặc resource inventory.
+### Giai đoạn D — Vận hành và thu hồi
 
-**Gộp requester và executor trong audit.** Không biết ai khởi tạo và hệ thống nào thực hiện. Hãy ghi riêng initiator, approver và executed_by.
+- Thiết lập metrics về request authorization, worker claim, credential issuance và denied operations.
+- Kết nối audit từ requester tới provider action.
+- Diễn tập role revocation, worker credential rotation, IdP outage và partial failure.
+- Kiểm tra emergency operation không phá hard guardrails.
+- Review IAM effective permissions và privilege creep theo chu kỳ.
+- Công bố runbook và hướng xin quyền cho developer.
 
-**Lưu user token dài hạn trong queue.** Credential có thể bị lộ hoặc dùng sai ngữ cảnh. Hãy lưu subject/request context và dùng token exchange hoặc execution identity ngắn hạn.
+**Đầu ra:** Năng lực được vận hành như sản phẩm, không chỉ là thay một token.
 
-**Coi approval là quyền kỹ thuật.** Approval cho phép thay đổi theo quy trình nhưng worker vẫn cần role phù hợp; ngược lại role worker không thay thế approval.
+### Thay đổi cần đặc biệt cẩn thận
 
-**Không kiểm tra nội dung sau approval.** Request có thể bị sửa environment hoặc resource. Hãy gắn approval với request version hoặc hash.
+Nếu đổi role cloud của worker, một số resource hiện có có thể vẫn cần permission cũ để update/delete hoặc đọc state. Không thu hồi credential một cách mù quáng khiến platform mất khả năng vận hành. Trước cutover, test import/read/plan/modify/delete trong sandbox, bảo đảm break-glass có kiểm soát và đường rollback rõ.
 
-**Tự động nâng quyền khi executor bị từ chối.** Điều này biến lỗi cấu hình thành privilege escalation. Hãy sửa role có kiểm soát sau khi xác định action thực sự cần thiết.
+## 25. Ma trận kiểm thử quyền của người yêu cầu tại API
 
-## 20. Danh sách kiểm tra thiết kế
+Kiểm thử API phải chứng minh **những gì được và không được tạo thành operation**, không chỉ việc nút có hiển thị trong portal.
 
-- [ ] Requester, resource owner, approver và execution identity được phân biệt.
-- [ ] API xác thực requester và kiểm tra quyền server-side trên resource cụ thể.
-- [ ] Owner, team, environment và resource scope lấy từ nguồn có thẩm quyền.
-- [ ] Requester chỉ được yêu cầu các hành động phù hợp với vai trò và policy.
-- [ ] Execution identity được tách theo workflow, environment hoặc resource scope.
-- [ ] Worker dùng least privilege và credential ngắn hạn.
-- [ ] Client không thể chọn tùy ý service account, role hoặc project đích.
-- [ ] Approval gắn với request version, action, resource và environment cụ thể.
-- [ ] Workflow revalidate điều kiện quan trọng trước side effect.
-- [ ] Có quy tắc rõ khi requester mất quyền trong lúc job chờ.
-- [ ] Token delegation có issuer, audience, scope và TTL phù hợp.
-- [ ] Queue không lưu credential người dùng lâu dài nếu không cần.
-- [ ] Retry và execution idempotent; trạng thái side effect được kiểm tra.
-- [ ] Audit tách initiator, approver, executor và target system.
-- [ ] Có liên kết request ID/correlation ID với audit của hệ thống đích.
-- [ ] Không ghi token, password hoặc private key vào audit/log.
-- [ ] Execution identity có owner, review và quy trình thu hồi.
-- [ ] Có metrics về authorization denial, executor failure và traceability.
+| Case | Requester | Action/target | Kết quả kỳ vọng |
+|---|---|---|---|
+| A01 | Không có token | Create storage staging | Unauthenticated; không enqueue |
+| A02 | Token sai issuer/audience | Request production DB | Reject; không tạo operation đặc quyền |
+| A03 | User team billing | Create storage billing staging | AllowRequest nếu policy hợp lệ |
+| A04 | User team billing | Create resource team analytics | Deny/hide target |
+| A05 | Maintainer staging | Delete billing production DB | Deny hoặc chỉ request theo role; không execute |
+| A06 | Billing viewer | GET raw Terraform state | Deny sensitive artifact |
+| A07 | Caller sửa `ownerTeam` trong body | Claim service owner mới | Không cấp quyền |
+| A08 | Caller gửi `approved=true` | Production delete | Không coi là approval |
+| A09 | Human access token dành cho ứng dụng khác | Platform API request | Wrong-audience reject |
+| A10 | Developer xin resource ngoài quota | Valid request permissions | Policy block hoặc quota workflow |
+| A11 | Developer xin bucket public cho financial data | Role requester hợp lệ | Hard guardrail deny |
+| A12 | Source service maintainer | Access shared database | Cần policy của target owner |
+| A13 | Caller thay nested targetRef | Binding sang resource tenant khác | Deny nested target |
+| A14 | Approver không đúng scope | Approve production plan | Approval denied |
+| A15 | Requester tự approve | Protected delete của mình | SoD deny khi policy yêu cầu |
+| A16 | User deactivated nhưng session còn | Request mới | Rejected theo active status |
+| A17 | User có quyền xem plan | GET secret value | Chỉ được khi có entitlement riêng |
+| A18 | CI identity sai repo/ref | Deploy production | Deny theo trust và release policy |
+| A19 | User đúng role | Cập nhật resource còn legal hold | Guardrail block phù hợp hành động |
+| A20 | User retry cùng idempotency key | Create staging | Trả operation hiện có, không tạo trùng |
 
-## 21. Bài tập áp dụng
+### Ví dụ test bỏ qua UI
 
-Chọn hai workflow của IDP: tạo database staging và triển khai production. Với mỗi workflow, xác định requester, resource owner, approver, policy decision point, workflow service, execution identity và target system. Liệt kê quyền requester cần có và quyền kỹ thuật của worker; giải thích vì sao hai tập quyền không giống nhau.
+~~~text
+test "staging user cannot drive privileged executor into prod":
+    principal = validUser(role="staging-maintainer", team="billing")
+    token = issueApiTestToken(principal)
+    target = inventory.testResource("billing", "production", "orders-db")
 
-Sau đó mô phỏng ba tình huống: requester không có quyền nhưng worker có quyền; requester được phép nhưng execution identity bị từ chối; requester bị thu hồi membership khi job đang chờ. Xác định workflow phải dừng ở đâu, cần revalidate điều kiện nào và audit cần ghi những actor nào. Cuối cùng, đề xuất một thay đổi để giảm blast radius nếu execution identity bị xâm nhập.
+    response = http.DELETE("/v1/resources/" + target.id, token)
 
-## Kết luận
+    assert response.isDeniedOrRequestOnly()
+    assert operationStore.noEligibleDeletion(target.ref)
+    assert providerSpy.noDeleteCall(target.providerRef)
 
-Quyền của người yêu cầu và danh tính hệ thống thực thi trả lời hai câu hỏi khác nhau trong một workflow của IDP. Requester phải được phép yêu cầu hành động trên đúng service, resource và environment; execution identity chỉ được cấp quyền kỹ thuật cần thiết để thực hiện workflow đó. Khi nền tảng xác minh cả hai lớp, ràng buộc approval với nội dung yêu cầu, revalidate trước side effect và ghi audit riêng requester, approver cùng executor, automation có thể cung cấp trải nghiệm tự phục vụ mà không biến quyền mạnh của nền tảng thành đường vòng vượt kiểm soát.
+test "user cannot grant self approval with payload fields":
+    response = api.requestProductionDelete(
+        validRequester,
+        body={resourceRef: target.ref, approved: true,
+              approvedBy: "security-admin"}
+    )
+
+    assert not operationStore.hasTrustedApprovalFromRequestBody(response)
+    assert providerSpy.noDeleteCall(target.providerRef)
+~~~
+
+Pseudocode ở đây giả định test harness với providerSpy; không phải code chạy độc lập. **Kiểm tra không có side effect** vì một API có thể trả 403 nhưng đã enqueue trước khi kiểm tra quyền, làm worker chạy phía sau.
+
+## 26. Ma trận kiểm thử danh tính và quyền thực thi của worker
+
+Một API có AuthZ tốt vẫn không an toàn nếu worker có thể bị lừa bằng message giả, claim sai tenant hoặc apply plan khác.
+
+| Case | Worker/operation condition | Hành vi đúng |
+|---|---|---|
+| W01 | Worker không có service identity hợp lệ | Reject claim và broker request |
+| W02 | Worker của capability storage cố chạy DB operation | Reject capability mismatch |
+| W03 | Worker tenant A đọc operation tenant B | Reject cross-tenant |
+| W04 | Operation ID không tồn tại | Không gọi provider; quarantine theo policy |
+| W05 | Operation AwaitingApproval | Không apply |
+| W06 | Operation Cancelled | Không replay dù queue gửi Ready event cũ |
+| W07 | Operation Succeeded | Duplicate message không apply lần nữa |
+| W08 | Message generation cũ | Detect stale/version mismatch |
+| W09 | Approval plan P1 nhưng op có P2 | Reject plan substitution |
+| W10 | Desired revision thay đổi sau approval | Replan/reapprove theo policy |
+| W11 | Requester chuyển team trước apply | Reauthorize hoặc xác minh approved delegation |
+| W12 | Resource đổi owner/data class | Re-evaluate policy/preconditions |
+| W13 | Worker xin admin role ngoài operation scope | Credential broker deny |
+| W14 | Credential hết hạn giữa apply | Reconcile state, refresh nếu hợp lệ |
+| W15 | Cloud API timeout sau create | Detect existing resource, idempotent recovery |
+| W16 | Two workers claim cùng operation | Một atomic claim hợp lệ, không double apply |
+| W17 | Hard guardrail mới được ban hành | Không apply trái policy hiện hành |
+| W18 | Worker đổi target physical resource | Broker/provider guardrails chặn |
+| W19 | Rollback muốn xóa data có ghi mới | Compensation policy block/review |
+| W20 | Provider trả HTTP 202 | Chưa Ready trước observed verification |
+| W21 | DLQ chứa message độc hại | Không phát tán secrets; bounded retry/alert |
+| W22 | Worker bị compromise/khóa cũ lộ | Rotate/revoke, hạn blast radius, audit đầy đủ |
+
+### Test concurrency và provider-side effect
+
+~~~text
+parallel(
+    workerA.consume({operationId: "op-271", generation: 3}),
+    workerB.consume({operationId: "op-271", generation: 3})
+)
+
+assert operationStore.claimCount("op-271") == 1
+assert providerSpy.noUnauthorizedResourceChanges()
+assert operationStore.hasRecoveryOrTerminalStatus()
+~~~
+
+Không nên hứa exactly-once chỉ vì queue có atomic claim. Distributed systems có timeout/crash sau side effect; **idempotency và reconciliation** phải bao gồm backend state.
+
+### Thử nghiệm an toàn
+
+Dùng sandbox resources, identity fixtures và fake provider cho negative tests; không tạo dữ liệu sản xuất hay thực hiện destroy production để thử quyền. Đối với quyền provider trong sandbox, kiểm tra thông số hành động/account/resource mà credential thật cho phép, không chỉ tên role trong code.
+
+## 27. Tình huống xuyên suốt: một yêu cầu cấp database production
+
+Giả sử tổ chức có:
+
+- Team billing sở hữu `service://billing/invoice-api`.
+- Developer An có quyền `resource.provision.request` trên service, kể cả gửi yêu cầu production nhưng không được tự execute.
+- Data owner Bình có quyền approve production database plan theo policy.
+- Worker `db-provisioner` được phép xử lý operations cho capability relational database trên một số tenant.
+- Runtime workload `invoice-api/prod` cần read/write vào database sau khi cấp phát.
+- Provider hỗ trợ một managed database service với backup/identity integration phù hợp profile đã kiểm chứng.
+
+### Bước 1 — Human request
+
+An đăng nhập SSO và yêu cầu database:
+
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: ResourceRequest
+metadata:
+  name: invoice-ledger
+spec:
+  serviceRef: service://billing/invoice-api
+  environmentRef: environment://billing/invoice-api/production
+  capabilityRef: relational-database/production-standard@v1
+  requirements:
+    privateConnectivity: true
+    backupProfile: production
+    dataClass: financial
+~~~
+
+API xác thực An rồi kiểm tra role trên đúng service. Sau đó plan và action policy xác định thay đổi cần approval; operation ở trạng thái AwaitingApproval. **Chưa có cloud DB nào được tạo chỉ vì An có session.**
+
+### Bước 2 — Independent approval
+
+Bình đăng nhập bằng danh tính riêng, được xác minh role data approver, đọc plan/diff, backup, network, cost và risk; approval gắn digest/target. An không được gửi `approvedBy: Binh` qua API để thay event thật.
+
+### Bước 3 — Worker nhận việc
+
+Queue gửi `operationId`. Worker dùng **service identity của chính nó** để claim operation và kiểm tra: role/capability/tenant, approval, policy, plan và state revision. Nó không có user SSO token của An, cũng không cần mượn session của Bình.
+
+### Bước 4 — Credential và apply
+
+Broker cấp scoped provider identity cho worker, trong account/region phù hợp, TTL hữu hạn. Worker áp plan đã duyệt, theo dõi provider operation và lưu kết quả. Cloud audit có thể ghi provider role session; platform audit nối nó với operation và hai human principals.
+
+### Bước 5 — Runtime binding và readiness
+
+Identity controller gắn workload `invoice-api/prod` với DB access profile. Application principal chỉ được kết nối/read/write phần cần thiết; không có quyền create/delete database. IDP đánh dấu Ready khi database, network, backup và access binding đã được quan sát đạt điều kiện.
+
+### Bước 6 — An chuyển team trước khi apply
+
+Nếu An chuyển từ billing sang analytics sau khi Bình duyệt nhưng trước khi worker claim, control plane phải xác định theo policy:
+
+- Cancel/reapprove do requester mất entitlement?
+- Hay operation được đội billing tiếp nhận bởi service owner có thẩm quyền, còn approval vẫn hợp lệ?
+- Plan có thay đổi vì owner/identity/new policy không?
+
+Không được bỏ bước này và dùng authz decision cũ như giấy phép vĩnh viễn.
+
+### Bảng kết quả
+
+| Principal | Có thể làm | Không tự được làm |
+|---|---|---|
+| An | Đề nghị DB trên service theo scope lúc request | Tự cloud apply hoặc tự approve |
+| Bình | Duyệt exact DB plan với entitlement hợp lệ | Dùng quyền duyệt để đọc mọi DB data |
+| Worker | Claim/apply một operation đã được ủy quyền | Tự thay DB target hoặc bypass approval |
+| Cloud scoped role | Thực hiện backend API cần thiết trong scope | Hành động tùy ý ngoài grant |
+| Invoice-api workload | Kết nối và thao tác dữ liệu theo profile | Quản trị DB instance hoặc network |
+| Catalog/observer | Phản ánh verified status | Tự tạo quyền dựa trên nhãn owner chưa xác minh |
+
+**Điểm mấu chốt:** Có thể truy vết một resource từ *lý do nghiệp vụ* tới *identity đã thực thi*, nhưng quyền ở mỗi tầng vẫn bị giới hạn và kiểm soát độc lập.
+
+## 28. Bài tập thiết kế: sửa pipeline dùng chung cloud admin token
+
+Một IDP cũ có cách triển khai:
+
+~~~text
+POST /platform/create-resource
+    user = decodeJwt(request.header.Authorization).email
+    if user.endsWith("@company.example"):
+        queue.send(request.body)
+
+worker:
+    job = queue.receive()
+    cloudAdminKey = readGlobalSecret("prod-cloud-admin")
+    cloud.createResource(job.accountId, job.resourceType, job.parameters)
+~~~
+
+### Nhiệm vụ
+
+1. Chỉ ra ít nhất sáu lỗ hổng/trust boundary thiếu: token validation, resource ownership, tenant/account selection, queue trust, admin credentials, policy, audit, plan.
+2. Định nghĩa permission `resource.provision.request` theo service/environment, tách khỏi execute permission.
+3. Thiết kế operation schema với immutable intent, plan digest, generation, approval refs và observed state.
+4. Chuyển queue message thành operation reference; ngăn user publish job giả.
+5. Thiết kế worker authentication và atomic claim theo tenant/capability.
+6. Đề xuất cách cấp short-lived provider identity theo target/backend.
+7. Nếu provider không hỗ trợ resource-level role, cần tách account/project hoặc phạm vi nào?
+8. Thiết kế check ngay trước apply khi requester đã bị rút role.
+9. Chỉ ra cách CI requester khác human requester.
+10. Thiết kế audit fields lưu requester/approver/worker/cloud session mà không lưu token.
+11. Xử lý worker crash sau create và duplicate queue message mà không tạo resource thứ hai.
+12. Viết negative tests chứng minh đổi accountId/target hoặc `approved=true` không tạo side effect.
+
+### Hướng lời giải
+
+**API:** dùng thư viện xác minh JWT/access token đúng issuer, audience, signature và expiry; map stable principal; resolve service/environment/account từ inventory có provenance; kiểm tra role và action policy; lập plan; ghi operation đáng tin.
+
+**Operation:** chứa targetRef và implementation do platform chọn, không dùng raw cloud account do client tùy ý truyền. Approval là event độc lập gắn digest/target/expiry, không phải boolean client.
+
+**Queue/worker:** chỉ truyền operation ID/generation; worker nhận service identity, load operation, atomic claim, pre-apply revalidation và lấy scoped credential từ broker. Các quyền cloud không được phát trực tiếp cho requester.
+
+**Sau apply:** observe provider, cập nhật inventory/catalog và audit. Nếu outcome không rõ, đánh dấu RecoveryRequired và reconcile trước khi retry.
+
+**Kiểm thử:** dùng fake provider hoặc sandbox, assert caller không hợp lệ không tạo eligible operation và provider không nhận lệnh. Đặc biệt kiểm thử user team A cố chọn account/target team B, replay event bị hủy và worker dùng expired/wrong-tenant identity.
+
+## 29. Đo hiệu quả tách quyền và trải nghiệm developer
+
+Tách principal/credential tốt có thể giảm rủi ro nhưng nếu workflow phức tạp không giải thích được thì developer sẽ tìm đường bypass qua cloud console. Cần đo cả bảo mật lẫn tốc độ tự phục vụ.
+
+| Chỉ số | Diễn giải | Tín hiệu cần điều tra |
+|---|---|---|
+| **Authorized request completion** | Tỷ lệ yêu cầu hợp lệ được phục vụ qua golden path | Người dùng bị buộc xin cloud admin ngoài luồng |
+| **Time to authorized execution** | Từ request hợp lệ đến operation Eligible | Role/approval bottleneck |
+| **Worker claim latency p95** | Thời gian từ Eligible tới worker claim | Queue/pool congestion |
+| **Pre-apply reauthorization failures** | Operation bị chặn do role/owner/policy đổi | Quyền stale hoặc plan chờ quá lâu |
+| **Credential issuance success/latency** | Broker/STS phát grant đúng lúc | Identity federation outage |
+| **Overprivileged executor findings** | Provider role có quyền rộng hơn operation cần | Giảm blast radius |
+| **Cross-tenant attempts blocked** | Claim/request/grant bị từ chối sai tenant | Mapping hoặc misuse |
+| **Job replay/duplicate rate** | Message lặp, stale generation | Idempotency/reliability |
+| **Unattributed cloud actions** | Provider activity không nối được operation | Audit gap, out-of-band changes |
+| **Credential age/rotation coverage** | Phần credential dài hạn được loại bỏ/rotate | Debt về long-lived secrets |
+| **Revocation propagation** | Từ mất quyền đến PEP/broker từ chối grant mới | Quá trễ gây stale privilege |
+| **RecoveryRequired rate/time** | Tỷ lệ partial operations và thời gian reconcile | Backend failure handling |
+| **Verified readiness latency** | Từ apply tới observed conditions Ready | Chất lượng adapter/policy |
+| **Developer access support tickets** | Ticket vì role, approval, credential lỗi | UX và contract chưa rõ |
+
+Mục tiêu cụ thể phải dựa trên dữ liệu tổ chức. Một tỷ lệ `credential issuance denied` tăng có thể là tin tốt nếu broker chặn lệnh ngoài scope; cần phân tích theo reason code, không mặc định tối ưu bằng cách giảm kiểm tra.
+
+### Phân đoạn để không che giấu lỗi
+
+Phân tích metrics theo capability, provider/backend, environment, tenant, identity type (human/CI/worker), risk tier và team owner khi được phép. Một tỷ lệ request success tổng thể cao có thể che việc mọi job production phải dùng admin credential vì thiếu broker role phù hợp.
+
+**Không dùng số lần người dùng đăng nhập thành công làm KPI duy nhất cho identity design**. Điều cần chứng minh là **quyền yêu cầu đúng, quyền thực thi tối thiểu, resource an toàn và trải nghiệm tự phục vụ đủ tốt**.
+
+## 30. Checklist nghiệm thu: requester và executor có quyền khác nhau
+
+- [ ] Định nghĩa tường minh request, approve, execute và runtime access như các permissions riêng.
+- [ ] API lấy requester từ AuthN đã kiểm chứng, không tin `requestedBy` do client tự điền.
+- [ ] Human/CI token được xác minh đúng issuer, audience, signature, type và lifetime.
+- [ ] Internal principal ID ổn định; email không phải khóa quyền/audit duy nhất.
+- [ ] Service catalog ownership và team membership được resolve từ nguồn có thẩm quyền.
+- [ ] Requester được phân quyền trên đúng action, resourceRef, tenant, service và environment.
+- [ ] Nested/source/target refs đều được kiểm tra nếu thao tác tác động nhiều resource.
+- [ ] Action policy xét quota, data class, region, network, backup, retention và destructive risk.
+- [ ] Không cho client tự gán accountId, providerRole, approvedBy hoặc execution phase để nâng quyền.
+- [ ] Approval event có reviewer AuthN/AuthZ, plan digest, scope, TTL và SoD khi policy yêu cầu.
+- [ ] Operation store chứa immutable intent và state machine được bảo vệ bởi server-side authorization.
+- [ ] Queue chỉ truyền operation reference/generation tối thiểu, không raw token, secret, plan hoặc command.
+- [ ] Worker có service identity và quyền claim theo tenant/capability/operation.
+- [ ] Atomic claim, lease, version và idempotency chống duplicate/replay/out-of-order.
+- [ ] Worker không lấy quyền thực thi từ chính queue payload không đáng tin.
+- [ ] Revalidation trước apply xử lý requester deactivation, owner transfer, policy/plan/state changes.
+- [ ] Policy xác định khi nào workflow được chuyển trách nhiệm độc lập khỏi requester ban đầu.
+- [ ] Credential broker cấp grant dựa trên trusted operation và entitlement hiện hành.
+- [ ] Provider credentials được giới hạn theo role/account/project/resource/TTL khi backend hỗ trợ.
+- [ ] Các giới hạn IAM backend được công bố và giảm rủi ro bằng isolation/guardrails bổ sung.
+- [ ] Không dùng human SSO access token như cloud admin credential của worker.
+- [ ] Automation CI/GitOps có workload principal riêng, trust issuer/repo/ref/environment.
+- [ ] Không dùng PAT của nhân viên làm credential nền tảng mặc định cho production pipelines.
+- [ ] Runtime workload principal được cấp access binding riêng và không có provisioning admin quyền.
+- [ ] Shared resource consumer không tự trở thành owner/administrator của target.
+- [ ] Remote IaC state, plan, secrets, queue, logs và audit có ACL/retention/secret handling riêng.
+- [ ] Backend 202 hoặc Terraform apply success không được coi là resource Ready trước verification.
+- [ ] Partial failures có reconciliation, safe retry và compensation được authorize khi destructive.
+- [ ] Emergency operations có incident, independent authority, scope, TTL, alert và audit.
+- [ ] Logs nối requestedBy, approvedBy, executedBy, provider role và actual observed outcome.
+- [ ] API tests xác nhận không có side effects khi requester không đủ quyền.
+- [ ] Worker tests bao gồm wrong tenant, forged job, replay, stale plan, role revoke và credential overreach.
+- [ ] Có metrics về overprivileged roles, credential lifecycle, authorization, recovery và DX.
+- [ ] Developer được thông báo lý do thiếu quyền và đường xin access, không buộc bypass qua cloud console.
+
+### Kết luận
+
+**Phân biệt quyền của người yêu cầu với danh tính hệ thống thực thi** là một nguyên tắc kiến trúc của Internal Developer Platform, không chỉ là cách đặt tên role. Người dùng có quyền yêu cầu một thay đổi **không nhất thiết có quyền cloud để thực hiện**; worker có quyền cloud **không vì thế được tự ý chấp thuận yêu cầu**; workload sau khi cấp phát **không được kế thừa quyền provisioning**.
+
+Một IDP an toàn cần **xác thực requester đúng ngữ cảnh, kiểm tra quyền theo service/resource, duy trì operation intent được bảo vệ, gắn approval với exact plan, xác thực worker riêng, cấp credential backend ngắn hạn và giới hạn, kiểm tra lại trước apply, quan sát kết quả và audit đầy đủ các actor**. Khi đó, developer vẫn có trải nghiệm self-service qua catalog, template và golden path, trong khi quyền lực kỹ thuật của hệ thống được giới hạn vào những thao tác thực sự được ủy quyền.
+
+
+

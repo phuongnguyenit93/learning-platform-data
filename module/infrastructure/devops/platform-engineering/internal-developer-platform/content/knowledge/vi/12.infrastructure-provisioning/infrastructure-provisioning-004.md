@@ -1,611 +1,935 @@
 # Xem trước thay đổi, chi phí và thao tác phá hủy trước khi áp dụng
 
-Infrastructure provisioning trong Internal Developer Platform (IDP) cho phép developer yêu cầu database, queue, bucket, namespace, network hoặc môi trường chạy thông qua workflow tự phục vụ. Khi nền tảng chuyển yêu cầu thành thay đổi hạ tầng, một thao tác có vẻ nhỏ trong form có thể tạo nhiều resource, thay đổi quyền truy cập, phát sinh chi phí định kỳ hoặc xóa dữ liệu đang được ứng dụng sử dụng.
+> **Chương:** Cấp phát hạ tầng  
+> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM  
+> **Bối cảnh:** Internal Developer Platform (IDP) là một sản phẩm nội bộ giúp developer tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Khả năng xem trước giúp developer và người vận hành quyết định có áp dụng một thay đổi hạ tầng hay không, dựa trên tác động, chi phí và rủi ro có thể quan sát được.
 
-Vì vậy, trước khi áp dụng thay đổi, người yêu cầu và người phê duyệt cần biết hệ thống dự định làm gì, tài nguyên nào sẽ được tạo hoặc sửa, tài nguyên nào sẽ bị thay thế hay phá hủy, chi phí dự kiến thay đổi ra sao và những giả định nào còn chưa chắc chắn. Cơ chế preview/plan cung cấp một bản xem trước có cấu trúc để review và phê duyệt. Nó không phải lời cam kết rằng mọi thứ chắc chắn sẽ diễn ra đúng như dự kiến: trạng thái thực tế, giá nhà cung cấp, quota và dependency có thể thay đổi giữa lúc lập kế hoạch và lúc áp dụng.
+## 1. Tại sao self-service cần bước xem trước?
 
-Trong IDP, preview cần là một phần của hợp đồng provisioning. Nó giúp developer tự đánh giá tác động, giúp platform team áp dụng guardrail nhất quán và giúp người có thẩm quyền đưa ra quyết định dựa trên cùng một bản kế hoạch. Đặc biệt, các thao tác thay thế hoặc phá hủy phải được nhận diện nổi bật, giải thích được tác động và có cơ chế xác nhận tương xứng với rủi ro.
+Nhóm phát triển **billing** muốn tăng dung lượng lưu trữ của **invoice-api** và đổi lớp tài nguyên compute từ **small** sang **medium** cho môi trường production. Trong developer portal, họ chỉ đổi hai tham số và bấm **Preview**.
 
-## Vì sao cần preview trước khi apply?
+Nhưng ở tầng hạ tầng, những thay đổi đơn giản này có thể dẫn đến các kết quả khác nhau:
 
-Một yêu cầu provisioning thường được chuyển qua nhiều lớp: API tiếp nhận, policy engine, module Infrastructure as Code (IaC), provider plugin, state store và hệ thống cloud hoặc cluster. Một thay đổi ở đầu vào có thể ảnh hưởng tới nhiều tài nguyên phụ thuộc. Ví dụ, đổi thuộc tính của database có thể khiến provider phải thay thế instance; thay thế instance có thể ảnh hưởng endpoint, kết nối, replica, backup hoặc dữ liệu.
+- Tăng CPU/RAM có thể chỉ cần rolling update, nhưng cũng có thể làm workload không lập lịch được vì thiếu capacity.
+- Đổi storage class có thể hỗ trợ mở rộng tại chỗ, hoặc phải tạo volume mới và chuyển dữ liệu.
+- Đổi một thuộc tính tên, vùng hoặc định danh của tài nguyên có thể khiến IaC dự kiến **thay thế tài nguyên** (destroy rồi create, hoặc create rồi destroy).
+- Chi phí cố định có thể tăng; chi phí vận hành thực tế còn phụ thuộc autoscaling, lưu lượng mạng, dung lượng dữ liệu và mức sử dụng.
 
-Preview giúp trả lời các câu hỏi trước khi thay đổi được thực hiện:
+Nếu IDP thực hiện ngay khi nhận request, developer có thể biết hậu quả **sau** khi dịch vụ gián đoạn hoặc dữ liệu bị ảnh hưởng. Một golden path trưởng thành cần cung cấp khả năng **xem trước kết quả dự kiến, hiểu giới hạn của dự báo và thực thi các cơ chế kiểm soát trước khi apply**.
 
-- Resource nào sẽ được tạo mới, cập nhật tại chỗ, thay thế hoặc xóa?
-- Thay đổi nào có thể làm gián đoạn dịch vụ hoặc mất dữ liệu?
-- Có resource phụ thuộc nào bị ảnh hưởng theo dây chuyền không?
-- Quyền, network rule, encryption hoặc policy nào thay đổi?
-- Chi phí định kỳ và chi phí một lần thay đổi ra sao?
-- Có trường nào chưa xác định được cho tới khi apply không?
-- Bản plan có còn phản ánh trạng thái hiện tại khi người dùng bấm xác nhận không?
-- Ai đã review và phê duyệt đúng bản plan sẽ được áp dụng?
+Trong bài này, **preview** (xem trước) là một **bản đánh giá thay đổi có cấu trúc**, bao gồm:
 
-Nếu bỏ qua bước này, developer có thể vô tình tạo resource vượt ngân sách, xóa database đang chứa dữ liệu production hoặc thay đổi firewall làm gián đoạn kết nối. Review trước apply giúp phát hiện tác động đó khi vẫn còn khả năng điều chỉnh yêu cầu.
+1. **Change plan:** những tài nguyên nào dự kiến được tạo, sửa, thay thế hoặc xóa.
+2. **Impact assessment:** tác động lên dịch vụ, dữ liệu, quyền truy cập, khả năng sẵn sàng và quan hệ phụ thuộc.
+3. **Cost estimate:** mức chi phí dự kiến cùng giả định và phần chưa tính được.
+4. **Policy decision:** thay đổi hợp lệ, cần phê duyệt hay bị từ chối.
+5. **Approval/application contract:** ai có quyền chấp thuận, bản plan còn hiệu lực bao lâu và điều kiện bắt buộc trước khi áp dụng.
 
-### Phân biệt preview, approval và apply
+**Preview không phải lời bảo đảm tuyệt đối về trạng thái tương lai.** Giá, capacity, trạng thái cloud và tài nguyên phụ thuộc có thể thay đổi. Nền tảng phải cho thấy độ tin cậy và phần chưa biết, đồng thời bảo vệ luồng apply khỏi việc dùng lại đánh giá đã lỗi thời.
 
-Ba hoạt động này có mục đích khác nhau:
+### Mục tiêu học tập
 
-| Hoạt động | Mục đích | Kết quả |
-| --- | --- | --- |
-| Preview / Plan | Tính toán thay đổi dự kiến dựa trên input, code, state và dữ liệu provider tại thời điểm lập kế hoạch | Plan artifact, diff, cảnh báo, cost estimate và metadata |
-| Review / Approval | Đánh giá tính đúng đắn, rủi ro, chi phí và thẩm quyền của thay đổi | Quyết định approve, reject hoặc yêu cầu chỉnh sửa |
-| Apply | Thực thi đúng kế hoạch đã được chấp thuận theo policy | Resource thực tế, kết quả từng bước, state mới và audit record |
+Sau bài học, người học có thể:
 
-Một plan được tạo thành công không có nghĩa thay đổi đã được phê duyệt. Một approval cũng không nên được hiểu là quyền apply vô thời hạn. Approval cần gắn với đúng plan, đúng phạm vi resource, đúng môi trường và thời hạn hiệu lực.
+- Giải thích sự khác nhau giữa validate, plan, estimate, approve, apply và verify.
+- Phân loại các thao tác create, update, replace, delete, no-op và mức độ tác động tương ứng.
+- Xây dữ liệu preview chung cho module IaC, Kubernetes và managed service API.
+- Tạo cách ước tính chi phí có giả định, mức độ bất định và chênh lệch trước/sau.
+- Thiết kế policy bảo vệ thay đổi phá hủy dữ liệu hoặc tăng quyền truy cập.
+- Chống tình trạng preview một kế hoạch nhưng apply một kế hoạch khác.
+- Đo trải nghiệm developer và độ tin cậy của khả năng xem trước.
 
-## Luồng preview trong IDP
+## 2. Preview nằm ở đâu trong hành trình IDP?
 
-Một workflow phổ biến bắt đầu khi developer chọn capability và khai báo cấu hình mong muốn. Nền tảng xác thực người yêu cầu, kiểm tra policy, tạo plan, ước tính chi phí và trình bày tác động. Sau khi review, hệ thống kiểm tra lại tính hợp lệ của plan rồi mới apply.
+Một developer có thể tự phục vụ hạ tầng qua **service catalog**, **template**, **portal**, **CLI**, **self-service API** hoặc **GitOps**. Dù điểm truy cập nào được sử dụng, các quyết định quan trọng phải được đưa về một control plane chung.
 
-```mermaid
+~~~mermaid
 flowchart TD
-    A[Developer gửi yêu cầu provisioning] --> B[Xác thực identity và scope]
-    B --> C[Validate input, quota và policy]
-    C --> D[Tạo IaC plan]
-    D --> E[Phân tích diff và dependency]
-    E --> F[Ước tính chi phí]
-    F --> G[Kiểm tra destructive action và guardrail]
-    G --> H[Hiển thị preview cho developer]
-    H --> I{Review và approval}
-    I -->|Từ chối hoặc cần sửa| J[Điều chỉnh request]
-    J --> D
-    I -->|Chấp thuận| K[Kiểm tra plan còn hợp lệ]
-    K --> L{Plan còn fresh?}
-    L -->|Không| D
-    L -->|Có| M[Apply đúng plan đã duyệt]
-    M --> N[Đối soát state và ghi audit]
-```
-
-Preview nên xuất hiện trước khi hệ thống tạo side effect. Một số provider cần đọc API hoặc tạo dữ liệu tạm để lập plan; những thao tác đó phải được giới hạn, ghi nhận và không được vô tình tạo resource tính phí mà không thông báo.
-
-## Nội dung cần có trong một bản plan
-
-Một bản plan hữu ích phải vừa đủ chi tiết cho reviewer kỹ thuật, vừa đủ dễ hiểu cho developer và người quản lý ngân sách. Không nên chỉ hiển thị raw output của công cụ IaC.
-
-### Tóm tắt thay đổi
-
-Tóm tắt nên cho biết:
-
-- project, environment và người yêu cầu;
-- operation và capability đang được thực hiện;
-- thời điểm tạo plan và thời hạn hiệu lực;
-- số resource sẽ tạo, cập nhật, thay thế và xóa;
-- resource quan trọng bị ảnh hưởng;
-- ước tính chi phí trước và sau;
-- policy check, warning và approval cần thiết;
-- plan ID, fingerprint hoặc digest để liên kết với approval.
-
-Ví dụ summary:
-
-| Hạng mục | Dự kiến |
-| --- | ---: |
-| Tạo mới | 2 resource |
-| Cập nhật tại chỗ | 1 resource |
-| Thay thế | 1 resource |
-| Phá hủy | 1 resource |
-| Chi phí định kỳ trước | 180 USD/tháng |
-| Chi phí định kỳ sau | 246 USD/tháng |
-| Chênh lệch ước tính | +66 USD/tháng |
-| Cảnh báo | 1 thay thế có thể gây gián đoạn; 1 thao tác xóa cần kiểm tra dữ liệu |
-
-Các con số trên chỉ minh họa cách trình bày. Trong thực tế, cost estimate phải chỉ rõ currency, khoảng thời gian, giả định sử dụng, vùng triển khai, discount và những thành phần chưa tính được.
-
-### Diff theo từng resource
-
-Developer cần biết thay đổi nào gắn với resource nào và vì sao. Một diff nên thể hiện:
-
-- định danh resource và loại resource;
-- action dự kiến: create, update, replace, destroy hoặc no-op;
-- thuộc tính thay đổi trước và sau;
-- nguyên nhân provider hoặc IaC engine yêu cầu replacement;
-- dependency liên quan;
-- mức độ ảnh hưởng và cảnh báo;
-- liên kết tới tài liệu hoặc runbook phù hợp.
-
-Không nên chỉ hiển thị số lượng tổng. Hai plan cùng có một resource bị xóa nhưng mức độ rủi ro có thể rất khác: xóa một namespace thử nghiệm rỗng và xóa database production không thể được trình bày như nhau.
-
-## Hiểu các loại thay đổi của IaC
-
-Các công cụ IaC thường biểu diễn thay đổi theo action. Cú pháp cụ thể tùy công cụ, nhưng các khái niệm cơ bản tương tự nhau.
-
-| Action | Ý nghĩa | Tác động cần xem xét |
-| --- | --- | --- |
-| Create (`+`) | Tạo resource mới | Chi phí mới, quota, network exposure, identity và dependency |
-| Update in-place (`~`) | Sửa thuộc tính mà không thay resource identity | Có thể gây restart, thay đổi behavior hoặc gián đoạn ngắn |
-| Replace (`-/+` hoặc tương đương) | Xóa resource cũ và tạo resource mới hoặc ngược lại theo chiến lược provider | Downtime, thay đổi endpoint/ID, mất dữ liệu hoặc cần migration |
-| Destroy (`-`) | Xóa resource | Mất dữ liệu, dependency đứt, giải phóng IP hoặc ảnh hưởng ứng dụng |
-| No-op | Không có thay đổi cần áp dụng | Có thể xác nhận trạng thái đã hội tụ |
-| Read / Unknown | Đọc dữ liệu hoặc giá trị chưa xác định tại thời điểm plan | Kết quả cuối cùng có thể phụ thuộc vào apply hoặc provider |
-
-Trong một số công cụ, ký hiệu replacement thể hiện cả thao tác xóa và tạo; thứ tự cụ thể phụ thuộc chiến lược và provider. Reviewer cần xem chi tiết action, không suy luận chỉ từ một ký hiệu.
-
-### Vì sao một update có thể trở thành replacement?
-
-Một thuộc tính có thể không sửa được tại chỗ theo API của provider. Ví dụ, đổi một thuộc tính định danh, vùng triển khai hoặc loại storage có thể yêu cầu tạo resource mới. IaC engine sẽ thể hiện việc thay thế dù người dùng chỉ sửa một trường trong form.
-
-Do đó, giao diện nên giải thích “vì sao phải thay thế” và “điều gì sẽ xảy ra với resource cũ”. Nếu không có lý do rõ ràng, plan cần được xem xét trước khi apply. Không nên tự động phê duyệt replacement chỉ vì số lượng field thay đổi ít.
-
-### Theo dõi dependency và tác động dây chuyền
-
-Resource thường liên kết với nhau. Xóa một network, IAM role hoặc database có thể ảnh hưởng nhiều service. Plan nên thể hiện dependency trực tiếp và, với thay đổi quan trọng, dependency bắc cầu có thể bị tác động.
-
-Ví dụ:
-
-```mermaid
-flowchart TD
-    APP[ledger-api] --> DB[(ledger-db)]
-    APP --> SECRET[database-secret]
-    APP --> SG[database-security-group]
-    DB --> SUBNET[private-subnet]
-    SG --> VPC[payments-vpc]
-    SUBNET --> VPC
-    VPC --> ROUTE[route-table]
-```
-
-Nếu plan thay thế `payments-vpc`, tác động không dừng ở một resource mạng. Database subnet, route, security group và ứng dụng có thể cần thay đổi hoặc gián đoạn. Với resource có dependency rộng, preview nên hiển thị danh sách consumer và owner bị ảnh hưởng, đồng thời yêu cầu phối hợp theo policy.
-
-## Nhận diện thao tác phá hủy và thay thế
-
-Thao tác phá hủy là phần cần được làm rõ nhất trong preview. Người dùng phải phân biệt việc xóa resource khỏi IaC state với việc xóa resource thực tế ở provider, cũng như phân biệt resource có thể tạo lại với dữ liệu không thể khôi phục.
-
-### Phân loại mức độ tác động
-
-Có thể phân loại theo tác động kết hợp với criticality và data classification:
-
-| Mức tác động | Ví dụ | Kiểm soát gợi ý |
-| --- | --- | --- |
-| Thấp | Xóa namespace development rỗng hoặc resource tạm | Owner review, kiểm tra không có workload đang chạy |
-| Trung bình | Thay thế load balancer hoặc cache có thể tái tạo | Hiển thị downtime, dependency và rollback plan |
-| Cao | Thay database production, xóa bucket có dữ liệu hoặc thay đổi network boundary | Approval của owner, backup/recovery evidence, change window và xác nhận tác động |
-| Rất cao | Xóa dữ liệu quan trọng, khóa mã hóa hoặc resource dùng chung nhiều hệ thống | Quy trình đặc biệt, separation of duties và phê duyệt của control owner theo policy |
-
-Đây là phân loại tham khảo. Tổ chức cần ánh xạ vào policy thực tế, không dùng nhãn màu thay cho quyết định có thẩm quyền.
-
-### Các câu hỏi bắt buộc trước khi destroy
-
-Trước khi cho phép xóa hoặc thay thế resource quan trọng, cần xác minh:
-
-- resource có đúng environment, project và owner không;
-- có service hoặc consumer nào còn phụ thuộc không;
-- resource có chứa dữ liệu hay state không thể tái tạo không;
-- backup gần nhất có hợp lệ và đã kiểm tra restore chưa;
-- có retention, legal hold hoặc yêu cầu lưu trữ nào không;
-- endpoint, IP, key hoặc identity có bị thay đổi không;
-- ứng dụng có cần migration hoặc cutover không;
-- có downtime, maintenance window hoặc rollback plan không;
-- người phê duyệt có đúng thẩm quyền và đã xem đúng plan không.
-
-Một hộp thoại “Bạn có chắc chắn?” không đủ cho thao tác phá hủy. Xác nhận cần nêu resource cụ thể, môi trường, dữ liệu hoặc consumer bị ảnh hưởng và hậu quả nếu tiếp tục.
-
-### Delete, replace và detach không giống nhau
-
-Các thao tác có vẻ tương tự nhưng semantics khác nhau:
-
-- **Destroy:** xóa resource khỏi provider và thường xóa nó khỏi state.
-- **Replace:** tạo resource mới và loại bỏ resource cũ theo trình tự được plan xác định.
-- **Detach / forget:** ngừng quản lý resource trong state nhưng resource thực tế có thể vẫn tồn tại.
-- **Retain:** giữ resource cũ trong quá trình chuyển đổi hoặc sau khi thay thế.
-- **Decommission:** quy trình rộng hơn gồm ngừng traffic, lưu dữ liệu, thu hồi quyền, xóa resource và cập nhật catalog.
-
-Preview phải cho biết operation thực sự là gì. Nếu chỉ detach resource khỏi state, giao diện không được mô tả như thể resource đã bị xóa khỏi cloud. Ngược lại, nếu provider sẽ xóa dữ liệu, không được dùng từ “remove from configuration” để che khuất tác động đó.
-
-## Ước tính chi phí trước khi áp dụng
-
-Cost estimate giúp developer và owner hiểu tác động tài chính của thay đổi. Một estimate tốt thể hiện chi phí hiện tại, chi phí dự kiến sau apply, chênh lệch và các giả định. Nó cũng chỉ ra những thành phần không thể ước tính chính xác.
-
-### Thành phần chi phí
-
-Chi phí hạ tầng có thể bao gồm:
-
-- compute theo loại instance, số replica, thời gian chạy và autoscaling;
-- storage theo dung lượng, IOPS, throughput, snapshot và backup;
-- network theo data transfer, NAT, load balancer, IP và kết nối liên vùng;
-- managed services theo request, throughput, capacity unit hoặc số operation;
-- license, support plan và chi phí control plane;
-- logging, metrics, tracing và retention;
-- chi phí một lần như migration, snapshot hoặc data transfer khi chuyển vùng.
-
-Cost estimate cần tính theo mô hình sử dụng thực tế. Một database có phí instance cố định và phí storage tăng theo dung lượng; một queue có thể tính theo request hoặc throughput; egress có thể thay đổi đáng kể theo traffic. Chỉ nhân đơn giá với số resource có thể bỏ sót các thành phần này.
-
-### Trình bày before/after và delta
-
-Ví dụ bảng cost preview:
-
-| Hạng mục | Hiện tại/tháng | Sau apply/tháng | Chênh lệch |
-| --- | ---: | ---: | ---: |
-| Database compute | 90 USD | 140 USD | +50 USD |
-| Database storage | 25 USD | 32 USD | +7 USD |
-| Backup storage | 10 USD | 14 USD | +4 USD |
-| Network | 20 USD | 25 USD | +5 USD |
-| Observability | 15 USD | 20 USD | +5 USD |
-| **Tổng ước tính** | **160 USD** | **231 USD** | **+71 USD** |
-
-Các số liệu chỉ minh họa. Trong hệ thống thực, cần nêu rõ:
-
-- currency và vùng giá;
-- chu kỳ tính, chẳng hạn theo giờ hoặc tháng;
-- giả định utilization và thời gian chạy;
-- discount, committed use hoặc enterprise agreement có được tính không;
-- chi phí data transfer và request có dựa trên dự báo hay chưa;
-- chi phí một lần có tách khỏi chi phí định kỳ không;
-- estimate có bao gồm thuế, support và chi phí dùng chung không.
-
-Không nên trình bày một con số duy nhất với độ chính xác giả tạo. Nếu utilization chưa biết, có thể hiển thị khoảng thấp/cơ sở/cao và ghi rõ giả định. Với resource mới chưa có lịch sử, estimate có thể dựa trên profile chuẩn và cần được cập nhật sau khi workload hoạt động.
-
-### Cost estimate không phải hóa đơn
-
-Giá thực tế có thể thay đổi do traffic, autoscaling, storage growth, data egress, request volume, region, discount và bảng giá provider. Vì vậy, preview nên ghi thời điểm lấy bảng giá và mức độ tin cậy của estimate.
-
-Sau khi apply, IDP cần so sánh estimate với usage/billing thực tế. Sai lệch lớn có thể cho thấy giả định không phù hợp, resource sizing sai hoặc thiếu cost component. Dữ liệu này giúp cải thiện profile và estimate cho lần yêu cầu tiếp theo.
-
-### Phát hiện ngân sách và quota
-
-Preview nên đối chiếu cost delta với:
-
-- budget của project hoặc team;
-- quota của loại resource và environment;
-- giới hạn concurrency hoặc capacity;
-- cost center và owner;
-- policy về resource class hoặc region;
-- ngưỡng yêu cầu approval.
-
-Nếu chi phí dự kiến vượt budget, hệ thống cần giải thích phần vượt, chỉ ra lựa chọn thay thế hoặc yêu cầu approval đúng thẩm quyền. Không nên âm thầm hạ cấu hình hoặc bỏ qua resource để làm plan có vẻ nằm trong ngân sách.
-
-## Policy và guardrail trong giai đoạn plan
-
-Policy nên được đánh giá trước apply và kết quả cần xuất hiện trong preview. Một số policy có thể chặn request; một số yêu cầu approval; một số tạo cảnh báo hoặc đề xuất cấu hình tốt hơn.
-
-Ví dụ các guardrail:
-
-- cấm public access cho storage chứa dữ liệu nội bộ;
-- bắt buộc encryption at rest và in transit;
-- giới hạn region theo data residency;
-- yêu cầu backup policy cho database production;
-- không cho xóa resource có legal hold;
-- yêu cầu owner và cost center hợp lệ;
-- giới hạn instance class theo environment;
-- bắt buộc tag quản trị và audit;
-- giới hạn thay đổi IAM hoặc network rule.
-
-Một kết quả policy nên phân biệt `PASS`, `WARN`, `REQUIRES_APPROVAL` và `DENY`. Thông báo cần có policy ID hoặc tên quy tắc, lý do và remediation có thể thực hiện. Không tiết lộ chi tiết policy nhạy cảm cho người không có quyền.
-
-```mermaid
-flowchart TD
-    P[Plan được tạo] --> V[Policy evaluation]
-    V --> A{Kết quả}
-    A -->|PASS| R[Cho phép review tiếp]
-    A -->|WARN| W[Hiển thị cảnh báo và tác động]
-    A -->|REQUIRES_APPROVAL| H[Chuyển đúng approver]
-    A -->|DENY| D[Chặn apply và nêu remediation]
-    H --> X{Approval hợp lệ?}
-    X -->|Có| R
-    X -->|Không| D
-    R --> F[Freshness check trước apply]
-```
-
-Policy đánh giá trên plan có thể phát hiện tác động mà request ban đầu không thể hiện. Ví dụ, request chỉ tăng dung lượng database nhưng plan provider yêu cầu thay thế instance. Policy có thể yêu cầu approval vì replacement gây gián đoạn, dù request không có trường “delete”.
-
-## Bảo đảm plan được review chính là plan được apply
-
-Một rủi ro quan trọng là plan thay đổi sau khi được review. Nếu người dùng chỉnh input, module IaC, provider version hoặc state trong lúc chờ approval, plan cũ có thể không còn đúng. Hệ thống phải ràng buộc approval với một artifact bất biến và xác minh lại trước apply.
-
-### Plan artifact cần có định danh và fingerprint
-
-Plan artifact có thể lưu:
-
-- `plan_id` và digest/fingerprint;
-- request ID và requester identity;
-- project, environment và resource scope;
-- source revision của IaC/module/template;
-- provider/plugin version;
-- state version hoặc serial được đọc khi plan;
-- policy bundle version và kết quả evaluation;
-- cost catalog timestamp và giả định estimate;
-- thời điểm tạo, expiry và trạng thái;
-- diff, warning, destructive action và dependency summary.
-
-Plan cần được lưu an toàn. Raw plan có thể chứa giá trị nhạy cảm như tên resource, endpoint hoặc dữ liệu cấu hình. Cần phân quyền đọc, mã hóa khi lưu và loại bỏ secret khỏi preview. Không nên đưa raw plan vào URL công khai hoặc log không kiểm soát.
-
-### Approval gắn với đúng fingerprint
-
-Khi approver chấp thuận, hệ thống lưu:
-
-- plan ID và fingerprint;
-- principal phê duyệt;
-- phạm vi được phê duyệt;
-- thời điểm và thời hạn;
-- policy/approval rule đã áp dụng;
-- điều kiện bổ sung như maintenance window hoặc backup evidence.
-
-Nếu bất kỳ thành phần nào làm thay đổi semantics của plan, approval cũ phải bị vô hiệu hóa hoặc yêu cầu review lại. Không được áp dụng một plan mới chỉ vì nó xuất phát từ cùng request ID.
-
-### Kiểm tra freshness và state drift
-
-Một plan có thể trở nên stale khi:
-
-- resource bị thay đổi ngoài IaC;
-- một workflow khác đã apply vào cùng state;
-- state serial/version thay đổi;
-- provider hoặc module version thay đổi;
-- policy hoặc quota thay đổi;
-- plan hết hạn;
-- giá provider hoặc cost catalog thay đổi đáng kể.
-
-Trước apply, hệ thống cần kiểm tra plan expiry, state version, lock, source revision, provider version và policy. Nếu điều kiện không còn khớp, hãy tạo plan mới và yêu cầu review lại khi diff hoặc risk thay đổi.
-
-State lock giúp ngăn hai workflow cùng ghi state một cách xung đột, nhưng không tự ngăn thay đổi ngoài băng (out-of-band) từ console hoặc công cụ khác. Có thể cần refresh/plan lại để phát hiện drift. Với thao tác nhạy cảm, freshness window nên ngắn và có revalidation ngay trước apply.
-
-## Approval theo rủi ro và separation of duties
-
-Không phải mọi plan đều cần cùng một cấp phê duyệt. Tạo một bucket development trong quota có thể được tự động phê duyệt; xóa database production cần người có thẩm quyền xem tác động và xác nhận bằng chứng backup.
-
-### Ví dụ ma trận approval
-
-| Tình huống | Approval gợi ý | Bằng chứng cần xem |
-| --- | --- | --- |
-| Tạo resource development trong profile chuẩn | Policy tự động hoặc owner team | Quota, cost estimate, policy pass |
-| Tăng capacity trong budget | Owner team hoặc cost owner theo ngưỡng | Cost delta, quota và utilization |
-| Thay thế load balancer staging | Service owner | Dependency, endpoint change và rollout plan |
-| Thay database production | Service owner và approver theo policy | Backup/restore, downtime, migration, rollback và cost |
-| Xóa storage có dữ liệu | Data owner và control owner theo policy | Retention, legal hold, backup và xác nhận resource |
-| Thay đổi IAM hoặc network boundary | Security/control owner | Principal, permission delta, egress/ingress và blast radius |
-
-Ma trận cần được cấu hình trong policy của tổ chức. Người tạo request không nên tự phê duyệt thay đổi có separation-of-duties requirement. Nếu một người giữ nhiều vai trò, hệ thống cần kiểm tra xung đột quyền thay vì chỉ dựa trên tên nhóm.
-
-### Nội dung approver cần thấy
-
-Trang approval nên tóm tắt:
-
-1. Ai yêu cầu và vì sao?
-2. Project, environment và resource nào bị tác động?
-3. Có create/update/replace/destroy nào?
-4. Chi phí tăng/giảm và giả định ra sao?
-5. Policy check nào pass, warn, deny hoặc cần approval?
-6. Có downtime, data loss hoặc dependency impact nào?
-7. Backup, rollback và recovery evidence ở đâu?
-8. Plan fingerprint nào đang được phê duyệt và khi nào hết hạn?
-
-Approval phải có thể audit. Không dùng một nút “Approve” chung không có thông tin về tác động hoặc không liên kết tới plan cụ thể.
-
-## Áp dụng an toàn sau khi được duyệt
-
-Sau khi approval hợp lệ, apply service cần xác minh lại plan và thực thi bằng identity có quyền tối thiểu. Workflow nên ghi nhận từng bước, tránh tạo side effect ngoài phạm vi plan và xử lý lỗi một cách có thể phục hồi.
-
-### State lock và concurrency control
-
-Khi nhiều yêu cầu cùng thay đổi một state hoặc resource, cần cơ chế khóa hoặc concurrency control. Với IaC state, lock giúp một lần apply ghi state tại một thời điểm. Lock phải có owner, thời gian tạo, timeout và cơ chế xử lý lock bị bỏ lại khi worker chết.
-
-Không nên tự ý force-unlock chỉ để làm workflow chạy tiếp. Trước khi giải phóng lock, cần xác minh không có apply đang hoạt động và kiểm tra state backend. Việc phá lock sai thời điểm có thể làm state hỏng hoặc ghi đè kết quả.
-
-### Apply đúng plan đã review
-
-Nếu công cụ IaC hỗ trợ saved plan, hãy lưu plan artifact và apply chính artifact đó thay vì chạy lại lệnh plan/apply theo trạng thái mới mà không review. Điều này giúp gắn approval với diff cụ thể. Tuy nhiên, saved plan không loại bỏ mọi thay đổi ngoài băng; vẫn cần freshness checks, provider semantics và kiểm tra lỗi khi apply.
-
-Workflow có thể theo trình tự:
-
-1. Xác thực approval và fingerprint.
-2. Kiểm tra plan chưa hết hạn.
-3. Lấy state lock phù hợp.
-4. Kiểm tra state version và điều kiện freshness.
-5. Xác minh policy, quota và maintenance window.
-6. Thực thi saved plan với workload identity có scope giới hạn.
-7. Ghi output, state version và kết quả từng resource.
-8. Đối soát resource thực tế và cập nhật catalog.
-9. Nhả lock và ghi audit event.
-
-Nếu apply thất bại giữa chừng, không giả định mọi resource đã rollback tự động. Một số provider API có side effect không thể đảo ngược. Workflow cần đối soát state thực tế, xác định resource đã tạo hoặc thay đổi và lập kế hoạch tiếp tục hoặc khôi phục.
-
-## Thiết kế preview cho developer
-
-Preview nên trình bày theo nhiều lớp để phục vụ cả người dùng phổ thông và reviewer kỹ thuật.
-
-### Tóm tắt trước, chi tiết khi cần
-
-Trang preview có thể có các khu vực:
-
-- **Summary:** số resource create/update/replace/destroy và cost delta.
-- **Impact:** environment, service consumer, dependency và downtime.
-- **Destructive actions:** danh sách resource có nguy cơ mất dữ liệu hoặc cần migration.
-- **Policy:** pass/warn/approval/deny cùng remediation.
-- **Cost details:** breakdown theo resource, chu kỳ và giả định.
-- **Plan details:** diff kỹ thuật và raw attributes dành cho reviewer có quyền.
-- **Approval history:** ai đã review, quyết định nào và plan fingerprint.
-
-Các thao tác phá hủy cần hiển thị rõ resource name, environment, action và hậu quả. Không chỉ dùng màu đỏ; phải có nhãn và văn bản mô tả. Nếu cần xác nhận bổ sung, yêu cầu người dùng nhập định danh resource hoặc lý do theo policy thay vì một cú click vô tình.
-
-### Ví dụ preview minh họa
-
-```text
-Provisioning plan: plan-8c21
-Project: payments
-Environment: production
-Requested by: team:payments-platform
-Expires: 2026-12-01T11:00:00+07:00
-
-Resource changes
-  +  database-replica       create
-  ~  database-primary       update in-place
-  -/+ database-storage      replace (provider requires replacement)
-  -  legacy-snapshot        destroy
-
-Cost estimate
-  Current:  420 USD/month
-  Planned:  515 USD/month
-  Delta:    +95 USD/month
-
-Impact
-  - Primary database may restart during update.
-  - Storage replacement requires data migration.
-  - Legacy snapshot deletion is irreversible after retention window.
-
-Policy
-  PASS: encryption and private network
-  WARN: monthly budget utilization will reach 88%
-  APPROVAL REQUIRED: production database replacement
-  DENY: none
-
-Approval: pending service owner and data owner
-Plan fingerprint: sha256:...
-```
-
-Đây là ví dụ giao diện, không phải kết quả thực của provider. Trong sản phẩm, mỗi dòng resource cần liên kết tới diff và dependency chi tiết; các thông báo chi phí cần chỉ rõ giả định.
-
-## API cho plan, review và apply
-
-Một API self-service có thể biểu diễn plan như một resource có vòng đời riêng:
-
-```http
-POST /v1/provisioning/plans
-```
-
-Request ví dụ:
-
-```json
+    A["Developer: portal / CLI / Git"] --> B["Request + danh tính + contract version"]
+    B --> C["Validate schema, quyền, policy, quota"]
+    C -->|Không hợp lệ| X["Rejected: field, lý do, cách sửa"]
+    C -->|Hợp lệ| D["Resolve capability -> provisioner"]
+    D --> E["Đọc trạng thái và tạo dự thảo plan"]
+    E --> F["Phân tích diff + blast radius + chi phí"]
+    F --> G["Policy gate: allow / approval / deny"]
+    G -->|Deny| Y["Blocked: giải thích điều kiện"]
+    G -->|Approval| H["Gửi quyết định cho người có thẩm quyền"]
+    G -->|Allow| I["Đóng băng snapshot và cho phép apply"]
+    H -->|Được duyệt| I
+    H -->|Từ chối| Y
+    I --> J["Revalidate, lock, apply đúng plan"]
+    J --> K["Observe + verify trạng thái thực"]
+    K --> L["Publish status, outputs, actual cost"]
+~~~
+
+Các bước cần hiểu riêng:
+
+| Bước | Kết quả | Chưa được kết luận |
+|---|---|---|
+| **Validate** | Request đúng cấu trúc, thuộc quyền người gửi và hợp chính sách đầu vào | Backend chắc chắn cấp phát được |
+| **Resolve** | Đã chọn capability implementation, phiên bản và vùng phù hợp | Plan thực tế sẽ không có hành động nguy hiểm |
+| **Plan** | Dự kiến backend sẽ thay đổi những tài nguyên và thuộc tính nào | Mọi hành động dự báo sẽ diễn ra nguyên vẹn |
+| **Estimate** | Chi phí và tác động dự kiến với giả định minh bạch | Đây là hóa đơn cuối cùng hoặc cam kết không gián đoạn |
+| **Approve** | Người có thẩm quyền đồng ý với **bản plan cụ thể** | Backend không thể phát sinh lỗi khi apply |
+| **Apply** | Workflow thực hiện hành động theo điều kiện đã duyệt | Trạng thái cuối đã đạt Ready |
+| **Verify** | Đã quan sát được điều kiện chất lượng, an toàn và đầu ra cần thiết | Logic nghiệp vụ ứng dụng đã được kiểm thử đầy đủ, trừ khi có bước kiểm thử tương ứng |
+
+Tách các bước này giúp IDP có thể **reject sớm**, **review rủi ro có căn cứ** và **giải thích trạng thái** thay vì chỉ trả thông báo “Creating…” rồi “Done”.
+
+### Phân biệt preview của ứng dụng với preview hạ tầng
+
+Một thay đổi template có thể tác động đồng thời đến **mã ứng dụng**, **pipeline** và **hạ tầng**. Ví dụ, đổi runtime profile có thể sinh pull request thay manifest triển khai và tạo plan IaC đổi node pool.
+
+Preview hạ tầng tập trung vào **trạng thái tài nguyên và hợp đồng vận hành**. Nếu bước deploy ứng dụng là một phần của workflow, preview có thể đưa thêm tác động phát hành, nhưng phải chỉ rõ phần nào đã được plan chính xác, phần nào vẫn là ước lượng. Không gộp kết quả lint source code với bằng chứng an toàn của storage operation.
+
+## 3. Định nghĩa change plan và loại hành động
+
+Một change plan tốt phải thống nhất về **ngữ nghĩa** giữa backend, dù dữ liệu gốc đến từ Terraform/OpenTofu, cloud API, Kubernetes diff hay một service provisioner nội bộ.
+
+### Các loại hành động cơ bản
+
+| Hành động | Ý nghĩa | Ví dụ | Điều cần đánh giá |
+|---|---|---|---|
+| **Create** | Tạo tài nguyên chưa có | Tạo bucket mới | Quota, chi phí mới, quyền được tạo |
+| **Update in-place** | Sửa thuộc tính trên tài nguyên hiện tại | Tăng maxReplicas | Restart, drift, thay policy, capacity |
+| **Replace** | Tài nguyên cũ bị thay bằng tài nguyên mới | Đổi thuộc tính bất biến của volume | Downtime, migration, backup, dữ liệu, tên/địa chỉ |
+| **Delete** | Thu hồi hoặc xóa tài nguyên | Xóa môi trường dev hết hạn | Data retention, dependency, khả năng khôi phục |
+| **No-op** | Không phát hiện thay đổi cần apply theo cơ chế plan | Request giống trạng thái hiện có | Plan có đủ refresh, drift check và scope không? |
+| **Read/External** | Tra cứu tài nguyên hoặc phụ thuộc bên ngoài | Tra cứu VPC, KMS key | Quyền truy cập, trạng thái nguồn, tính ổn định |
+
+**Replace** phải được xem như một loại tác động riêng, kể cả khi backend biểu diễn nó bằng cặp delete/create. Với Terraform/OpenTofu, biểu diễn kế hoạch dạng máy có thể cho thấy thứ tự hành động **["delete", "create"]** hoặc **["create", "delete"]**, tùy cơ chế thực thi; không được chỉ đếm một hành động “update” để che giấu việc tài nguyên cũ sẽ bị xóa.
+
+Mọi **delete** không nhất thiết gây mất dữ liệu: xóa pod có thể được controller thay thế an toàn, còn xóa bucket chứa chứng từ có thể không phục hồi được. Ngược lại, một **update in-place** như sửa firewall sang phạm vi mở rộng cũng có thể có rủi ro bảo mật lớn hơn một lần xóa tài nguyên tạm. Do đó, **loại hành động và mức rủi ro phải được đánh giá riêng**.
+
+### Trạng thái thực và phạm vi tính toán plan
+
+Để tạo diff có ý nghĩa, IDP cần biết:
+
+- **Desired state:** tài nguyên và thuộc tính developer muốn có, kèm baseline do platform kiểm soát.
+- **Recorded state:** trạng thái gần nhất mà provisioner đang quản lý.
+- **Observed actual state:** trạng thái thực được đọc từ cloud/cluster/service khi lập plan.
+- **External dependencies:** tài nguyên bên ngoài phạm vi quản lý có thể ảnh hưởng kết quả.
+
+Ví dụ, IaC state cho rằng bucket có chế độ private nhưng người vận hành đã vô tình mở public bằng console. Nếu preview bỏ qua làm mới trạng thái hoặc không chạy compliance check, một diff “No changes” không chứng minh bucket đang an toàn. Cần công bố **scope, thời điểm quan sát và giới hạn cập nhật trạng thái**.
+
+## 4. Hợp đồng preview dùng chung cho self-service
+
+Một IDP không nên buộc developer học ba kiểu output riêng để xem tác động của compute, mạng và lưu trữ. Có thể tạo **preview contract** độc lập với công cụ backend.
+
+Ví dụ minh họa sau **không phải chuẩn của một IDP hay cloud provider cụ thể**:
+
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: InfrastructureChangePreview
+metadata:
+  previewId: prev-invoice-prod-042
+  resourceRef: environment://billing/invoice-api-prod
+  requestedBy: user://billing/developer
+spec:
+  requestRevision: "git:9cf21d7"
+  contractVersion: "v1"
+  baselineVersion: "production-v4"
+status:
+  phase: AwaitingApproval
+  generatedAt: "2026-12-01T09:00:00Z"
+  expiresAt: "2026-12-01T09:30:00Z"
+  planDigest: "sha256:example-digest-not-a-real-hash"
+  actions:
+    - resourceRef: compute://billing/invoice-api-prod
+      action: update
+      fieldsChanged: [profile]
+      impact: rolling-update-expected
+    - resourceRef: storage://billing/invoice-api-prod/invoices
+      action: replace
+      fieldsChanged: [storageClass]
+      impact: data-migration-required
+  risk:
+    level: critical
+    reasons:
+      - STORAGE_REPLACEMENT
+      - POSSIBLE_DATA_LOSS
+  cost:
+    currency: USD
+    period: month
+    currentEstimate: 120
+    projectedEstimate: 168
+    deltaEstimate: 48
+    confidence: partial
+    exclusions: [egress, backup-overage]
+  policy:
+    decision: approval-required
+    requirements:
+      - verified-backup
+      - migration-plan
+      - approval-from-service-owner
+      - approval-from-platform-operator
+~~~
+
+Các giá trị tiền, thời điểm, ID và loại policy ở đây chỉ là **ví dụ**. Trong thực tế, muốn truyền metadata an toàn cần xác thực người gọi, phân quyền khi truy xuất preview và lưu snapshot/digest tại phía server; không tin một tệp YAML do client tự khai báo có trường **approval-required** hoặc **approvedBy**.
+
+Hợp đồng nên có những nhóm trường tối thiểu:
+
+| Nhóm | Thông tin nên công bố |
+|---|---|
+| **Định danh** | Preview ID, operation/request ID, resource, owner, environment |
+| **Snapshot** | Revision yêu cầu, catalog/contract version, baseline/policy version, implementation version |
+| **Nguồn dữ liệu** | Loại backend, thời điểm refresh, phạm vi plan, dữ liệu còn thiếu |
+| **Actions** | Tài nguyên, loại hành động, trường thay đổi, thuộc tính nhạy cảm được che |
+| **Risk** | Mức tác động, lý do, nhóm tài nguyên phụ thuộc, rủi ro dữ liệu/gián đoạn |
+| **Cost** | Đơn vị tiền, kỳ ước tính, current/projected/delta, giả định, coverage và phần chưa biết |
+| **Policy** | Allow, deny hoặc cần approval; điều kiện được áp dụng |
+| **Integrity** | Plan ID/digest, hạn hiệu lực, điều kiện để kiểm tra lại trước apply |
+| **Outputs** | Dự báo endpoint hoặc resource reference nếu có thể; chỉ xuất kết quả thực khi đã verify |
+
+### Hiển thị theo nhu cầu developer
+
+Portal nên có **bản tóm tắt dễ đọc** và **chi tiết có thể mở rộng**. Ví dụ:
+
+> **2 tài nguyên bị ảnh hưởng:** 1 update compute, 1 replace storage.  
+> **Rủi ro:** Có thể gián đoạn dịch vụ và cần chuyển dữ liệu.  
+> **Chi phí ước tính:** tăng 48 USD/tháng trong phần đã dự báo; chưa tính egress và backup vượt hạn mức.  
+> **Trạng thái:** Chưa được phép áp dụng; cần backup, migration plan và hai phê duyệt theo policy ví dụ.
+
+Developer có thể xem thêm diff cụ thể và giải thích lý do thay thế. Với dữ liệu nhạy cảm, UI chỉ nên hiển thị **tên trường, loại thay đổi, vùng ảnh hưởng và đường dẫn hỗ trợ** thay vì lộ token hoặc toàn bộ nội dung state.
+
+## 5. Xây preview từ Terraform/OpenTofu plan
+
+Terraform và OpenTofu đều hỗ trợ ý tưởng **plan trước, apply sau**, nhưng chi tiết phiên bản, plugin, provider và cơ chế tích hợp cần được kiểm tra theo triển khai thực tế. Không nên coi output terminal dễ đọc là giao diện máy ổn định; IDP cần adapter có trách nhiệm dịch plan sang contract chung.
+
+### Quy trình minh họa
+
+~~~bash
+# Chạy bên trong runner được platform kiểm soát, với state backend và quyền đã cấu hình
+terraform init -input=false
+terraform plan -input=false -out=tfplan
+terraform show -json tfplan > plan.json
+
+# Chỉ sau khi đã validate policy, approval và tính toàn vẹn của kế hoạch:
+terraform apply -input=false tfplan
+~~~
+
+Lệnh trên là **quy trình minh họa**, chưa đủ cấu hình provider, backend, biến, workspace và quyền thực thi để chạy độc lập. Trong hệ thống thực, IDP không được tự động chạy lệnh cuối chỉ vì plan vừa được tạo; phải hoàn tất chính sách phê duyệt và các kiểm tra ngay trước apply.
+
+**Cảnh báo về dữ liệu bí mật:** tệp saved plan, JSON plan và Terraform state có thể chứa giá trị nhạy cảm, kể cả khi giao diện đánh dấu một số output là sensitive. Lưu ở kho có kiểm soát, mã hóa, TTL, quyền tối thiểu; không đăng toàn bộ **plan.json** lên pull request, gửi qua chat hoặc trả trực tiếp cho mọi developer.
+
+### Đọc ý nghĩa của thay đổi
+
+Một phần dữ liệu plan minh họa đã lược giản:
+
+~~~json
 {
-  "project": "payments",
-  "environment": "production",
-  "operation": "update-database-profile",
-  "parameters": {
-    "database": "ledger-db",
-    "instance_profile": "db-standard-large"
-  },
-  "reason": "Increase capacity for forecast transaction growth"
+  "resource_changes": [
+    {
+      "address": "module.invoice_bucket.some_resource",
+      "type": "some_resource",
+      "name": "invoice_files",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": {
+          "storage_class": "standard"
+        },
+        "after": {
+          "storage_class": "archive"
+        },
+        "after_unknown": {}
+      }
+    }
+  ]
 }
-```
+~~~
 
-Response:
+Dữ liệu trên chỉ nhằm minh họa **cách đọc actions và before/after**. Tên resource **some_resource** không tương ứng với một resource provider có thật. JSON thực có thể có nhiều thuộc tính hơn, các giá trị chưa xác định, trường nhạy cảm và cấu trúc thay đổi tùy công cụ/provider.
 
-```json
+Adapter nên chuẩn hóa:
+
+1. **Resource address và ownership:** ánh xạ địa chỉ module/provider tới resource reference trong service catalog.
+2. **Action kind:** create, update, replace, delete, no-op và các trường hợp đọc data source.
+3. **Changed fields:** trích tên thuộc tính có thay đổi; che hoặc băm đúng cách thông tin không được công bố.
+4. **Reason/risk:** tại sao replace, phụ thuộc nào bị ảnh hưởng, khả năng bảo vệ dữ liệu ra sao.
+5. **Unknown values:** thuộc tính chưa xác định ở giai đoạn plan phải được báo là chưa biết, không tự điền giá trị giả.
+6. **Plan identity:** liên kết với artifact được lưu giữ an toàn, config revision, state/version và policy version.
+
+### Một số khác biệt dễ bỏ qua
+
+- **“Plan: 1 to add, 0 to change, 1 to destroy”** có thể biểu diễn một tài nguyên bị thay thế, không nhất thiết là hai tài nguyên độc lập.
+- **Không có thay đổi** có thể chỉ đúng cho phạm vi plan và trạng thái mà công cụ đã nhìn thấy; chưa chứng minh toàn bộ hệ thống không có drift.
+- **Known after apply** là giá trị chưa được xác định; không nên dùng nó làm số đo chi phí chính xác.
+- **Create-before-destroy** có thể giảm thời gian gián đoạn ở một số loại tài nguyên, nhưng không bảo đảm phù hợp nếu tên tài nguyên phải duy nhất, backend không có capacity hoặc dữ liệu cần migration.
+- **Targeted plan/apply** và bỏ làm mới trạng thái là công cụ đặc biệt, có thể tạo bản xem trước chưa bao quát phụ thuộc. Nếu sử dụng, UI phải hiển thị rõ scope và lý do.
+
+Nên kiểm tra policy trên **plan đã chuẩn hóa** và trên **lớp trạng thái thực** có liên quan. Chỉ kiểm tra YAML request không đủ để phát hiện thao tác replace phát sinh từ quy tắc provider.
+
+## 6. Xem trước với Kubernetes và managed service API
+
+Không phải backend nào cũng trả được một plan như IaC. Đừng xây UI giả vờ mọi thay đổi đều có cùng độ chắc chắn.
+
+### Kubernetes
+
+Đối với Kubernetes, một phương pháp phổ biến là so sánh desired manifest với trạng thái đã quan sát, kết hợp dry-run/admission hoặc công cụ diff thích hợp. Có thể đánh giá thay đổi Deployment, Service, Ingress, NetworkPolicy hoặc các custom resource.
+
+Cần nhớ:
+
+- Thay một field Deployment có thể dẫn tới rollout pod và ảnh hưởng sẵn sàng, dù đối tượng Deployment không bị xóa.
+- Một CRD có thể tạo resource bên ngoài cụm qua operator; diff YAML của CRD **không đủ** để suy ra toàn bộ tác động cloud.
+- Validating/mutating admission có thể tác động tới effective config; cần thể hiện giá trị sau defaulting/mutation theo khả năng.
+- Server-side dry-run và client-side validation có phạm vi khác nhau. Không coi kết quả dry-run là lời bảo đảm mọi controller phụ thuộc đã thực thi thành công.
+- Nếu controller có status/conditions riêng, adapter cần biết khi nào một thay đổi thực sự Ready.
+
+### Managed service API
+
+Một API cấp database, queue hoặc bucket có thể có **dry-run/validate/estimate**, nhưng nhiều API chỉ có thao tác create/update và không cung cấp một diff đáng tin cậy.
+
+Khi đó, preview phải dùng **mô hình thay đổi từ hợp đồng dịch vụ**, ví dụ:
+
+- Nếu tăng dung lượng database là thao tác update được API hỗ trợ, mô tả tác động đã biết.
+- Nếu đổi region đòi tạo instance mới, trình bày là migration/replace theo thiết kế của service.
+- Nếu provider không trả được ước lượng downtime, đánh dấu **unknown** và dùng policy yêu cầu review khi cần.
+- Nếu service cấp tài nguyên qua workflow bất đồng bộ, plan phải dẫn đến operation mà IDP có thể quan sát được sau apply.
+
+Một cách thiết kế adapter:
+
+~~~text
+interface ChangePreviewProvider {
+    validate(desired, identity, policy) -> ValidationResult
+    preview(desired, observed, context) -> ChangePreview
+    assessCost(changePreview, priceContext) -> CostEstimate
+    apply(approvedPreviewRef, idempotencyKey) -> OperationRef
+    observe(operationRef) -> ObservedState
+}
+~~~
+
+Đây là pseudocode cho **hợp đồng nội bộ**, không phải API chuẩn của một sản phẩm. Nếu adapter chỉ cung cấp dự báo một phần, trường **coverage/confidence** phải thể hiện điều đó. Không được trả “safe” chỉ vì không đủ dữ liệu để phát hiện rủi ro.
+
+## 7. Hiểu tác động phá hủy: delete, replace và thay đổi gián tiếp
+
+Điểm cốt lõi của preview không phải đơn thuần phát hiện từ **delete**, mà là trả lời: **điều gì người dùng có thể mất, gián đoạn hoặc bị thay đổi ngoài ý muốn?**
+
+### Ma trận tác động
+
+| Tài nguyên/thao tác | Nguy cơ chính | Kiểm tra quan trọng |
+|---|---|---|
+| Xóa environment dev tạm | Mất compute, endpoint, quyền kết nối | TTL, owner, phụ thuộc, dữ liệu còn giữ |
+| Xóa bucket chứa dữ liệu | Mất dữ liệu và lịch sử phiên bản | Retention, object lock, backup, quyền xóa |
+| Replace persistent volume | Gián đoạn hoặc mất dữ liệu nếu không migration | Snapshot, phương án di chuyển, khả năng attach |
+| Replace database instance | Downtime, mất thay đổi chưa đồng bộ | RPO/RTO, backup restore, cutover, kết nối ứng dụng |
+| Update ingress từ internal sang public | Mở phạm vi tấn công | TLS, auth, WAF/gateway, phê duyệt bảo mật |
+| Sửa IAM policy | Mở hoặc chặn quyền trên tài nguyên | So sánh quyền hiệu lực, blast radius, least privilege |
+| Đổi route hoặc DNS | Mất kết nối hoặc đi sai đích | Cây phụ thuộc, TTL DNS, cách quay lại |
+| Thu hẹp quota/scale | Không đủ năng lực xử lý tải | SLO, autoscaling, tình trạng đang chạy |
+| Đổi region | Độ trễ, compliance, di chuyển dữ liệu | Data residency, replication, chi phí egress |
+| Xóa tài nguyên dùng chung | Ảnh hưởng nhiều service/team | Ownership, consumer inventory, phụ thuộc ngược |
+
+### Xây blast radius từ dependency graph
+
+Một resource có thể được chia sẻ bởi nhiều dịch vụ. Ví dụ, **shared-egress-gateway** phục vụ ba service; xóa gateway sẽ ảnh hưởng hơn một environment.
+
+~~~mermaid
+flowchart LR
+    Gateway["Shared egress gateway"] --> A["billing-api"]
+    Gateway --> B["report-worker"]
+    Gateway --> C["partner-sync"]
+    A --> D["Đối tác thanh toán"]
+    B --> E["Object storage"]
+    C --> F["Đối tác đồng bộ"]
+~~~
+
+Preview cần truy vấn **service catalog và quan hệ phụ thuộc có thể tin cậy** để nêu ít nhất các consumer đã biết. Nếu inventory chưa đầy đủ, hiển thị **“có thể có consumer ngoài phạm vi được ghi nhận”** thay vì khẳng định thay đổi chỉ ảnh hưởng service hiện tại.
+
+**Không đánh giá rủi ro chỉ theo số lượng tài nguyên.** Một thay đổi duy nhất với bảng route production dùng chung có thể nguy hiểm hơn việc tạo hàng chục bucket mới trong dev.
+
+### Dữ liệu và chính sách xóa
+
+Trước một thao tác replace hoặc delete đối với tài nguyên có dữ liệu, cần xác định rõ:
+
+1. **Có dữ liệu phải giữ không?** Theo hợp đồng, quyền sở hữu và quy định.
+2. **Có bản sao lưu hợp lệ không?** Biết bản sao lưu gần nhất, trạng thái và khả năng truy xuất.
+3. **Khôi phục đã được kiểm chứng chưa?** Có thể cần diễn tập restore; “backup job thành công” không đồng nghĩa dữ liệu khôi phục được.
+4. **Mục tiêu RPO/RTO có thể đáp ứng không?** Nếu đã cam kết mức cụ thể, plan migration phải được đối chiếu.
+5. **Ai có quyền phê duyệt rủi ro còn lại?** Phân biệt service owner, data owner, platform operator và security approver.
+6. **Thời điểm thao tác có phù hợp không?** Change window, sự kiện kinh doanh và độ sẵn sàng của đội vận hành.
+7. **Đường khôi phục là gì?** Trước và sau khi thay nguồn dữ liệu, các bước có thể hoặc không thể đảo ngược.
+
+Chỉ định cờ **destroyAllowed: true** trong manifest developer không đủ chứng minh các điều kiện trên.
+
+## 8. Phân loại rủi ro và áp dụng policy gate
+
+Một risk engine tốt sử dụng **quy tắc có thể giải thích** và có phiên bản. Ví dụ nội bộ minh họa:
+
+| Mức độ | Ví dụ | Kiểm soát |
+|---|---|---|
+| **Low** | Tạo namespace dev theo profile chuẩn | Tự áp dụng sau kiểm tra policy |
+| **Medium** | Tăng compute profile staging có chi phí đáng kể | Preview và xác nhận của chủ sở hữu; có thể đặt hạn mức |
+| **High** | Mở public ingress production hoặc thay đổi IAM nhạy cảm | Review bởi bên có thẩm quyền theo policy |
+| **Critical** | Xóa database production, replace storage chứa dữ liệu | Chặn tới khi có backup/migration plan và phê duyệt phù hợp |
+| **Unknown** | Backend không thể xác định tác động lên dữ liệu dùng chung | Không xếp mặc định là Low; chuyển review hoặc chặn |
+
+Mức và hành động là **quy tắc minh họa**, không phải luật chung. Một tổ chức có thể yêu cầu approval nhiều cấp với production nhưng cho phép tự động xử lý các thay đổi đã được chứng minh an toàn.
+
+### Các yếu tố quyết định mức rủi ro
+
+- **Environment:** production, staging, dev; không tự động coi mọi resource trong dev đều không quan trọng.
+- **Resource criticality:** dữ liệu không thể tái tạo, quyền quản trị, mạng dùng chung, dịch vụ phục vụ khách hàng.
+- **Action severity:** create/update/replace/delete, quyền được thêm hay thu hồi.
+- **Blast radius:** số consumer, phụ thuộc, mức độ dùng chung.
+- **Reversibility:** có thể rollback hay phải migration/restore; độ chắc chắn khi khôi phục.
+- **Compliance:** data residency, retention, mã hóa, audit, approval bắt buộc.
+- **Cost impact:** chênh lệch chi phí, vượt ngân sách, cam kết hợp đồng.
+- **Evidence quality:** nguồn plan, thời điểm refresh, phạm vi quan sát, dữ liệu chưa biết.
+
+Ví dụ policy bằng pseudocode:
+
+~~~text
+evaluate(preview, context):
+    if preview.containsUnapprovedPublicExposure:
+        return DENY("PUBLIC_EXPOSURE_POLICY")
+
+    if preview.deletesDataBearingProductionResource:
+        require("data-owner-approval")
+        require("verified-restore-evidence")
+        require("approved-migration-or-deletion-plan")
+
+    if preview.unknownCriticalImpact:
+        return REVIEW_REQUIRED("INSUFFICIENT_IMPACT_EVIDENCE")
+
+    if preview.projectedCostAboveAuthorizedBudget:
+        require("budget-owner-approval")
+
+    if anyRequiredEvidenceMissing:
+        return APPROVAL_REQUIRED(missingRequirements)
+
+    return ALLOW
+~~~
+
+Quy tắc production phải được định nghĩa theo **resource type và data classification**, không chỉ theo chuỗi tên environment. Bằng chứng approval phải được lưu bằng hệ thống tin cậy, liên kết với **plan ID/digest** cụ thể và hết hiệu lực khi plan thay đổi.
+
+### Phân quyền và tách trách nhiệm
+
+Một developer có thể có quyền tạo preview mà chưa được phép apply. Một team admin có thể phê duyệt ngân sách nhưng không có quyền bỏ qua policy bảo mật. Với thay đổi phá hủy, tổ chức có thể yêu cầu **người phê duyệt độc lập** với người yêu cầu để kiểm soát rủi ro.
+
+Không lấy trường **approvedBy** từ request người dùng làm bằng chứng phê duyệt. Quyết định phải đến từ workflow xác thực, được kiểm tra cả **đúng người, đúng quyền, đúng resource, đúng plan, đúng thời hạn**.
+
+## 9. Ước tính chi phí: dự báo chênh lệch, không chỉ con số tổng
+
+Đối với developer, thông tin hữu ích thường là **“thay đổi này sẽ tăng bao nhiêu mỗi tháng và vì sao?”**, thay vì một bảng giá hạ tầng dài.
+
+Một cost preview tối thiểu nên có:
+
+- **Current estimate:** chi phí dự báo nếu giữ cấu hình hiện tại theo kỳ so sánh.
+- **Projected estimate:** chi phí dự báo của cấu hình mới với cùng giả định.
+- **Delta:** projected trừ current; dương là tăng, âm là giảm.
+- **Cost dimensions:** compute, storage, requests, data transfer, backup, managed-service fee, license nếu có.
+- **Time horizon:** theo giờ, ngày hoặc tháng; xác định rõ mô hình số giờ/tháng.
+- **Price context:** vùng, loại giá, chiết khấu được tính hay chưa, đồng tiền, thời điểm bảng giá.
+- **Coverage và unknowns:** hạng mục chưa ước tính hoặc dữ liệu sử dụng chưa có.
+- **One-time cost:** migration, chuyển dữ liệu, snapshot, tài nguyên chạy song song trong cutover.
+
+### Công thức cơ bản
+
+Với tài nguyên có chi phí tuyến tính theo giờ, có thể dùng:
+
+~~~text
+monthlyComputeEstimate
+  = hourlyPricePerReplica * averageActiveReplicas * assumedHoursPerMonth
+
+monthlyStorageEstimate
+  = unitStoragePricePerGiBMonth * averageStoredGiB
+
+deltaEstimate
+  = projectedTotalEstimate - currentTotalEstimate
+~~~
+
+Đây là mô hình học tập; không phải tất cả cloud billing đều tuyến tính hoặc dựa trên replica. Một số dịch vụ tính theo request, CPU thực tiêu thụ, số phiên bản dữ liệu, IOPS, provisioned throughput, vùng địa lý hoặc mức cam kết.
+
+### Ví dụ tính chi phí có số cụ thể
+
+Giả sử một **bảng giá giả định** cho ví dụ, không tương ứng với bất kỳ nhà cung cấp thực tế nào:
+
+- CPU: **0,04 USD/vCPU/giờ**.
+- Memory: **0,005 USD/GiB/giờ**.
+- Mỗi replica profile **small** yêu cầu **0,5 vCPU và 1 GiB**.
+- Mỗi replica profile **medium** yêu cầu **1 vCPU và 2 GiB**.
+- Dịch vụ chạy liên tục; lấy **730 giờ/tháng** để đơn giản hóa.
+- Storage object: **0,02 USD/GiB/tháng**; giả sử trung bình 100 GiB trong tháng.
+
+Với **hai replica small**:
+
+~~~text
+Giá một replica/giờ
+  = 0,5 * 0,04 + 1 * 0,005
+  = 0,025 USD
+
+Compute/tháng
+  = 2 * 0,025 * 730
+  = 36,50 USD
+
+Storage/tháng
+  = 100 * 0,02
+  = 2,00 USD
+
+Tổng phần đã ước tính
+  = 38,50 USD/tháng
+~~~
+
+Nếu đổi sang **hai replica medium** và giữ storage như cũ:
+
+~~~text
+Giá một replica/giờ
+  = 1 * 0,04 + 2 * 0,005
+  = 0,050 USD
+
+Compute/tháng
+  = 2 * 0,050 * 730
+  = 73,00 USD
+
+Storage/tháng
+  = 2,00 USD
+
+Tổng phần đã ước tính
+  = 75,00 USD/tháng
+
+Delta
+  = 75,00 - 38,50
+  = +36,50 USD/tháng
+~~~
+
+Ví dụ này **chưa tính** chi phí mạng, request lưu trữ, backup, logging, monitoring, snapshot, overhead của cụm, chiết khấu, thuế và thay đổi theo mức tải. Nếu autoscaler tăng từ hai lên bốn replica, chi phí compute tương ứng sẽ thay đổi đáng kể. IDP nên cung cấp **kịch bản** hoặc khoảng khi mức sử dụng biến động.
+
+### Hiển thị khoảng dự báo khi autoscaling
+
+Nếu dự kiến có từ **2 đến 4 replica medium** với giả định mức sử dụng các replica ổn định suốt kỳ:
+
+| Kịch bản minh họa | Replica trung bình | Compute/tháng | Cộng storage 2 USD |
+|---|---:|---:|---:|
+| Tải thấp | 2 | 73,00 USD | 75,00 USD |
+| Tải trung bình | 3 | 109,50 USD | 111,50 USD |
+| Tải cao | 4 | 146,00 USD | 148,00 USD |
+
+Đây là **biên kịch bản**, không phải khoảng tin cậy thống kê. Để dự báo có cơ sở hơn, platform team có thể sử dụng telemetry lịch sử, tần suất scale, peak hours và seasonality; đồng thời nêu rõ mô hình và dữ liệu đầu vào.
+
+### Phải ước tính cả chi phí tạm thời khi migration
+
+Nếu thay thế database bằng cách tạo instance mới rồi đồng bộ dữ liệu, trong vài giờ/ngày có thể phải trả tiền cho cả **instance cũ và mới**, cùng snapshot và băng thông truyền dữ liệu. Kế hoạch preview nên cho thấy:
+
+- Chi phí vận hành ổn định sau thay đổi.
+- Chi phí phát sinh một lần.
+- Chi phí chạy song song trong cutover.
+- Khả năng chi phí tạm thời tiếp tục tăng nếu migration kéo dài.
+
+Không nên chỉ so sánh **giá hằng tháng của tài nguyên đích** rồi bỏ qua chi phí chuyển đổi.
+
+## 10. Hạn chế của ước tính chi phí và cách truyền đạt
+
+Không phải mọi nguồn giá đều có thể ghép trực tiếp thành một tổng chính xác. Một bộ phận dữ liệu sử dụng có thể chưa biết ở thời điểm plan.
+
+| Nguồn sai lệch | Ví dụ | Cách thể hiện |
+|---|---|---|
+| **Usage chưa biết** | Số request hoặc egress tương lai | Estimate theo kịch bản; đánh dấu excluded/unknown |
+| **Autoscaling** | Replica trung bình thay đổi theo tải | Khoảng chi phí min/expected/max kèm giả định |
+| **Giá theo vùng hoặc cấu hình** | Region, storage tier, throughput | Dùng bảng giá đúng context và ghi ngày hiệu lực |
+| **Discount/commitment** | Reserved capacity, enterprise agreement | Phân biệt list price và net estimate nếu có dữ liệu |
+| **Phí một lần** | Migration, data transfer, snapshot | Tách one-time khỏi recurring |
+| **Resource dùng chung** | Cluster, NAT, observability | Nêu phương pháp phân bổ hoặc phần chưa tính |
+| **Dữ liệu tăng trưởng** | Storage sau 3 tháng lớn hơn hiện tại | Dự báo theo tăng trưởng và giữ dữ liệu |
+| **Provider thay đổi bảng giá** | Phí/đơn vị thay đổi giữa preview và apply | Lưu price catalog version, refresh khi cần |
+| **Hóa đơn thực** | Billing theo usage và quy tắc riêng | So sánh estimate với actual; không hứa chính xác tuyệt đối |
+
+Một cost preview không có giá cho một resource quan trọng phải thể hiện **partial** hoặc **unknown**. Không đặt giá chưa biết là **0 USD**, vì sẽ gây hiểu lầm trong quyết định ngân sách.
+
+**Ước tính chi phí và policy ngân sách khác nhau.** Một preview có thể cho thấy delta tăng 36,50 USD/tháng, nhưng quyền chi tiêu chỉ được quyết định sau khi kiểm tra budget/team allowance và chính sách phê duyệt. Một dự báo nằm dưới ngưỡng vẫn cần kiểm tra các rủi ro phá hủy độc lập.
+
+## 11. Ngữ nghĩa approval: duyệt đúng bản thay đổi
+
+Một lỗi nghiêm trọng là tạo preview trong pull request, được duyệt, nhưng đến khi chạy pipeline lại **tạo plan mới** với diff khác mà không xin review lại.
+
+Quy trình nên ràng buộc:
+
+1. **Identity:** ai yêu cầu, cho team/environment/resource nào.
+2. **Input revision:** commit SHA hoặc request generation; version của template, capability và baseline.
+3. **Resolved implementation:** module IaC, provider/adapter version và mapping revision.
+4. **Observed state version:** snapshot hoặc dấu mốc trạng thái đủ để phát hiện stale plan.
+5. **Plan artifact identity:** digest bất biến của đúng nội dung đã review.
+6. **Policy/approval decision:** approver, lý do, điều kiện và thời hạn gắn với plan digest.
+7. **Apply preconditions:** plan chưa hết hạn, quyền còn hợp lệ, state chưa thay đổi trái giả định và quota/policy quan trọng vẫn thỏa.
+
+### Time-of-check/time-of-use (TOCTOU)
+
+Giả sử:
+
+- 09:00: developer xem preview tăng 2 lên 4 replica, trạng thái hiện tại đã refresh.
+- 09:05: SRE chỉnh trực tiếp cấu hình autoscaling trong lúc xử lý sự cố.
+- 09:10: developer được phê duyệt preview lúc 09:00.
+- 09:20: pipeline apply.
+
+Nếu không phát hiện khác biệt giữa **lúc kiểm tra** và **lúc dùng**, apply có thể ghi đè thay đổi khẩn cấp hoặc tác động khác kế hoạch.
+
+Hệ thống nên **từ chối plan lỗi thời** và yêu cầu preview mới khi phát hiện input revision, state/version hoặc policy bắt buộc đã thay đổi đáng kể. Với workflow có saved plan, phải áp dụng chính artifact được phê duyệt và dùng cơ chế state locking/stale plan detection; đồng thời vẫn kiểm tra các điều kiện thực tế mà plan không thể bảo đảm.
+
+### Ví dụ quy tắc xử lý plan
+
+~~~text
+apply(previewId, actor):
+    preview = loadTrustedPreview(previewId)
+
+    require(actor.hasPermission("apply", preview.resourceRef))
+    require(preview.isApprovedOrAutoAllowed())
+    require(preview.approvalBoundTo(preview.planDigest))
+    require(now < preview.expiresAt)
+    require(currentRequestRevision == preview.requestRevision)
+    require(currentPolicyAllows(preview.resourceRef))
+
+    lock(preview.resourceRef)
+    try:
+        require(statePreconditionsStillHold(preview))
+        executeApprovedPlanArtifact(preview.planDigest)
+        observeAndVerify()
+    finally:
+        unlock(preview.resourceRef)
+~~~
+
+Pseudocode chỉ biểu diễn **nguyên tắc**, không bảo đảm giao dịch nguyên tử trên nhiều cloud API. Để chống race condition khi có nhiều worker, khóa và điều kiện state phải được quản lý theo backend có cơ chế đồng bộ phù hợp; bản thân API cũng cần idempotency.
+
+### Plan hết hạn nhưng approval còn đó?
+
+Nếu plan bị invalidate, phê duyệt cũ **không tự chuyển** sang plan mới có nội dung khác. Có thể cho phép phê duyệt lại theo quy trình ngắn gọn khi chỉ thay đổi không đáng kể, nhưng đó vẫn phải là **quy tắc có thể kiểm chứng**, thay vì tự tái sử dụng quyết định cũ.
+
+## 12. Quy trình preview trong GitOps và pull request
+
+Giả sử manifest của **invoice-api-prod** được quản lý trong Git. Developer mở pull request tăng compute profile và đổi storage class.
+
+Một workflow hợp lý:
+
+1. CI kiểm tra schema, quyền ownership, policy và các ràng buộc đầu vào.
+2. Resolver chọn đúng version implementation và tạo plan trong môi trường bảo vệ.
+3. Adapter phân tích diff, giá, rủi ro và dependency graph.
+4. Bot đăng **tóm tắt đã lọc** lên pull request, kèm đường dẫn xem preview chi tiết có phân quyền; không đăng raw plan/state chứa secret.
+5. Policy gate xác định ai phải phê duyệt; review **plan** và review **source code** có thể là hai quyền riêng.
+6. Khi merge hoặc khi bấm Apply, workflow xác minh commit/plan/version và các preconditions; nếu không khớp thì chạy preview mới và xin approval theo quy tắc.
+7. Apply theo operation ID, quan sát status; công bố kết quả ở portal và pull request.
+8. Sau apply, chạy kiểm tra drift/compliance và cập nhật catalog/cost allocation.
+
+Điều quan trọng là **trạng thái phê duyệt source code chưa đủ cho thao tác phá hủy** nếu thay đổi backend chưa được đánh giá. Ngược lại, không nên buộc developer nhận nhiều phê duyệt trùng lặp cho một thay đổi low-risk đã được chính sách cho tự động áp dụng.
+
+### Thông báo trên pull request: nội dung nào nên hiển thị?
+
+~~~text
+Infrastructure Preview — invoice-api-prod
+
+Input revision: git:9cf21d7
+Plan ID: prev-invoice-prod-042
+Status: APPROVAL_REQUIRED
+
+Compute: UPDATE small -> medium
+Storage: REPLACE standard -> archive
+Potential impact: DATA_MIGRATION_REQUIRED, SERVICE_DISRUPTION_POSSIBLE
+Estimated recurring delta: +48 USD/month (partial)
+Unknown costs: egress, backup overage
+Required evidence: verified backup, migration plan
+Required approvers: service owner, platform operator
+
+Apply permission: BLOCKED until conditions are satisfied
+Preview expires: 2026-12-01 09:30 UTC
+~~~
+
+Đây là **mẫu thông báo minh họa**, không phải kế hoạch thực của một hệ thống. Nếu chi phí chưa tính được, không được bỏ dòng đó chỉ để hiển thị tổng chi phí có vẻ thấp hơn.
+
+## 13. Vòng đời và API cho một preview
+
+Nhiều IDP cung cấp preview như một **operation có tuổi thọ hữu hạn**. Một API minh họa:
+
+~~~http
+POST /v1/environments/invoice-api-prod/previews
+Content-Type: application/json
+Idempotency-Key: invoice-prod-preview-042
+
 {
-  "plan_id": "plan-8c21",
-  "status": "READY_FOR_REVIEW",
-  "summary": {
-    "create": 1,
+  "desiredRevision": "git:9cf21d7",
+  "reason": "Upgrade capacity and storage tier"
+}
+
+HTTP/1.1 202 Accepted
+Location: /v1/previews/prev-invoice-prod-042
+
+{ "previewId": "prev-invoice-prod-042", "phase": "Planning" }
+~~~
+
+~~~http
+GET /v1/previews/prev-invoice-prod-042
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{
+  "previewId": "prev-invoice-prod-042",
+  "phase": "AwaitingApproval",
+  "actionSummary": {
+    "create": 0,
     "update": 1,
     "replace": 1,
-    "destroy": 0
+    "delete": 0
   },
-  "cost_delta": {
+  "cost": {
+    "monthlyDeltaEstimate": 48,
     "currency": "USD",
-    "monthly": 95
+    "coverage": "partial"
   },
-  "expires_at": "2026-12-01T11:00:00+07:00",
-  "fingerprint": "sha256:..."
+  "risks": ["STORAGE_REPLACEMENT", "POSSIBLE_DATA_LOSS"]
 }
-```
+~~~
 
-Các endpoint tiếp theo có thể là:
+### Các trạng thái nên tách rõ
 
-| Endpoint | Mục đích |
-| --- | --- |
-| `GET /v1/provisioning/plans/{plan_id}` | Đọc summary, diff và trạng thái plan theo quyền |
-| `GET /v1/provisioning/plans/{plan_id}/cost` | Đọc cost breakdown và assumptions |
-| `POST /v1/provisioning/plans/{plan_id}/approvals` | Ghi quyết định review theo policy |
-| `POST /v1/provisioning/plans/{plan_id}/apply` | Yêu cầu apply plan đã được duyệt |
-| `POST /v1/provisioning/plans/{plan_id}/cancel` | Hủy plan chưa apply |
-| `GET /v1/provisioning/operations/{operation_id}` | Theo dõi tiến trình apply và kết quả |
+~~~mermaid
+stateDiagram-v2
+    [*] --> Requested
+    Requested --> Planning
+    Planning --> PlanFailed: Không tạo được plan
+    Planning --> PolicyReview: Plan có dữ liệu đánh giá
+    PolicyReview --> Denied: Vi phạm policy
+    PolicyReview --> Approved: Auto-allow / được duyệt
+    PolicyReview --> AwaitingApproval: Thiếu phê duyệt
+    AwaitingApproval --> Approved: Phê duyệt đúng plan
+    AwaitingApproval --> Rejected: Bị từ chối
+    AwaitingApproval --> Expired: Quá hạn
+    Approved --> Applying: Đủ điều kiện apply
+    Approved --> Expired: Plan lỗi thời
+    Applying --> Verifying: Backend đã thực hiện
+    Applying --> ApplyFailed: Apply thất bại
+    Verifying --> Completed: Conditions đạt
+    Verifying --> ApplyFailed: Không đạt conditions
+    Denied --> [*]
+    Rejected --> [*]
+    Expired --> [*]
+    PlanFailed --> [*]
+    Completed --> [*]
+    ApplyFailed --> [*]
+~~~
 
-API apply phải kiểm tra fingerprint, approval, expiry, requester scope và policy hiện hành. Không cho phép client gửi lại một diff tùy ý rồi yêu cầu backend thực thi. Server phải lấy plan artifact đã lưu, kiểm tra tính toàn vẹn và thực thi bằng identity phù hợp.
+Không nhất thiết mọi IDP dùng chính xác những tên trạng thái trên. Điều quan trọng là **preview được tạo thành công** không đồng nghĩa **đã được duyệt**, và **apply thành công theo API** không đồng nghĩa **resource đã Ready**.
 
-## Bảo vệ dữ liệu trong plan và state
+API cần công bố cách xử lý preview mới cho cùng request, hủy preview cũ, idempotency key, retry, TTL, quyền xem dữ liệu, mã lỗi và hành vi khi requester rời tổ chức hoặc mất quyền trước apply.
 
-Plan và IaC state có thể chứa dữ liệu nhạy cảm như password, endpoint nội bộ, account ID, secret reference và cấu hình network. Dù công cụ đánh dấu một thuộc tính là sensitive, giá trị đó vẫn có thể tồn tại trong artifact hoặc state.
+### Các mã lỗi hữu ích
 
-Các biện pháp cần có:
+| Mã minh họa | Tình huống | Phản hồi cho người dùng |
+|---|---|---|
+| PREVIEW_UNAVAILABLE | Provisioner không tạo được plan đủ tin cậy | Nêu backend chưa hỗ trợ, thử lại hoặc chuyển review |
+| POLICY_DENIED | Hành động vi phạm guardrail bắt buộc | Nêu ràng buộc và hướng đổi cấu hình |
+| APPROVAL_REQUIRED | Thiếu phê duyệt bắt buộc | Nêu loại phê duyệt và nơi thực hiện |
+| PLAN_EXPIRED | Preview đã quá TTL | Yêu cầu tạo preview mới |
+| PLAN_STALE | Request/state đã thay đổi | Nêu revision thay đổi và hướng so sánh lại |
+| COST_ESTIMATE_PARTIAL | Chưa có dữ liệu giá quan trọng | Công bố phần chưa tính; có thể cần review |
+| REPLACEMENT_REQUIRES_MIGRATION | Thay resource có dữ liệu | Yêu cầu kế hoạch migration, backup và xác nhận |
+| SHARED_DEPENDENCY_IMPACT | Tài nguyên liên quan nhiều service | Danh sách consumer đã biết và owner cần duyệt |
+| PROVIDER_APPLY_FAILED | Backend lỗi khi thực thi | Operation ID, trạng thái một phần và kênh hỗ trợ |
 
-- mã hóa plan artifact và state khi lưu, dùng kênh truyền bảo mật;
-- RBAC/ABAC để chỉ người có quyền xem resource tương ứng;
-- redaction secret và dữ liệu không cần thiết khỏi diff, log và notification;
-- retention có giới hạn cho plan đã hết hạn hoặc đã apply;
-- audit cho việc đọc, download, approve và apply plan;
-- workload identity riêng cho planner và applier, với quyền tối thiểu;
-- không dùng raw plan làm artifact chia sẻ công khai;
-- không đưa credential dài hạn vào request hoặc output.
+Không nên trả một lỗi **“Permission denied”** chung khi hệ thống thực ra cần người có thẩm quyền khác phê duyệt; thông tin cụ thể giúp người dùng đi tiếp. Tuy nhiên, không tiết lộ topology, secrets hoặc dữ liệu của team khác ngoài phạm vi được cấp quyền.
 
-Plan viewer cần kiểm tra quyền trên từng resource. Một approver có thể được quyền xem summary chi phí nhưng không có quyền đọc cấu hình secret hoặc dữ liệu nhạy cảm. Việc hiển thị diff cũng cần tôn trọng data classification.
+## 14. Thao tác phá hủy: xác nhận, backup, migration và rollback
 
-## Quan sát và audit vòng đời plan
+**Phê duyệt thao tác phá hủy là cần thiết ở nhiều môi trường nhưng không thể thay thế kế hoạch kỹ thuật bảo toàn dữ liệu.**
 
-Để vận hành tin cậy, cần theo dõi từ lúc request được gửi tới khi apply và đối soát hoàn tất.
+### Trường hợp 1: xóa tài nguyên không có dữ liệu quan trọng
 
-Các event nên ghi nhận:
+Ví dụ một workload dev chỉ xử lý dữ liệu giả lập, có TTL và có thể tạo lại từ template. IDP có thể cho self-service delete sau khi kiểm tra ownership, trạng thái phụ thuộc và chính sách. Nếu có tài nguyên lưu trữ gắn vào, vẫn phải kiểm tra class và retention: compute tạm không đồng nghĩa mọi dữ liệu cũng tạm.
 
-- `plan.requested`, `plan.created`, `plan.expired`, `plan.rejected`;
-- `plan.reviewed`, `plan.approved`, `plan.approval_revoked`;
-- `plan.stale_detected`, `plan.replanned`;
-- `apply.started`, `apply.resource_succeeded`, `apply.resource_failed`;
-- `apply.completed`, `apply.partial_failure`, `apply.reconciled`.
+### Trường hợp 2: replace volume chứa dữ liệu
 
-Event nên có plan ID, request ID, project, environment, principal, channel, fingerprint, state version, timestamp và correlation ID. Không ghi secret hoặc toàn bộ payload nhạy cảm vào audit event.
+Preview cho thấy một thay đổi storage class dẫn đến replace volume. Quy trình nên yêu cầu:
 
-Metric hữu ích:
+- Xác định workload nào đang sử dụng volume, chế độ attach và downtime dự kiến.
+- Xác định snapshot/backup gần nhất và kiểm chứng khả năng restore theo cam kết.
+- Chuẩn bị volume đích, chuyển dữ liệu và kiểm tra checksum hoặc cách xác nhận tính toàn vẹn phù hợp.
+- Kiểm thử kết nối ứng dụng tới storage mới, xác định thời điểm cutover.
+- Giữ volume cũ trong thời gian bảo vệ đã thỏa thuận nếu được phép.
+- Chỉ xóa tài nguyên cũ theo **deletion policy** đã được phê duyệt.
 
-| Chỉ số | Mục đích |
-| --- | --- |
-| Plan generation time | Đo thời gian tạo preview |
-| Plan-to-apply conversion | Hiểu tỷ lệ plan được chấp thuận và áp dụng |
-| Stale plan rate | Đo mức độ plan hết hạn hoặc state thay đổi trước apply |
-| Destructive action count | Theo dõi số lượng thao tác phá hủy theo environment và owner |
-| Approval lead time | Phát hiện điểm nghẽn review |
-| Cost estimate variance | So sánh estimate với billing/usage thực tế |
-| Apply failure rate | Đánh giá độ tin cậy của provisioning |
-| Unplanned drift rate | Phát hiện thay đổi ngoài workflow được quản lý |
-| Policy denial rate | Xác định yêu cầu không phù hợp hoặc policy khó hiểu |
+**Không được mặc định** rằng tạo mới trước xóa cũ là đủ an toàn nếu ứng dụng ghi dữ liệu đồng thời, phụ thuộc ID bất biến hoặc cần bảo đảm tính nhất quán.
 
-Không nên tối ưu để giảm approval lead time bằng cách bỏ qua review cần thiết. Hãy phân biệt thời gian chờ do thiếu thông tin, thiếu approver và kiểm soát rủi ro thực sự.
+### Trường hợp 3: đổi database production
 
-## Ví dụ end-to-end: nâng cấp database production
+Một plan có thể hiển thị create new instance + modify DNS + delete old instance. Nhiều bước phụ thuộc, trạng thái dữ liệu đang ghi và RPO/RTO khiến đây là **migration workflow**, không chỉ là Terraform apply.
 
-Một team `payments-platform` muốn tăng capacity cho `ledger-db` vì dự báo transaction tăng. Developer mở IDP, chọn database profile lớn hơn và gửi request kèm lý do.
+Cần thiết kế thời điểm đóng/mở ghi, đồng bộ dữ liệu, health checks, rollback window, khả năng đổi kết nối và quy tắc xóa bản cũ. Nếu dữ liệu đã ghi lên database mới, quay trở lại instance cũ có thể làm mất dữ liệu nếu không có chiến lược đồng bộ ngược. **Rollback không phải mặc định là nghịch đảo của apply**.
 
-1. **Tiếp nhận:** API xác thực requester, project, environment và quyền thay đổi database.
-2. **Validation:** schema, quota, budget và policy được kiểm tra. Request thiếu owner hoặc cost center sẽ bị trả lại trước khi plan.
-3. **Plan:** IaC engine đọc state và provider, tính diff. Plan cho thấy primary instance có thể update tại chỗ, storage class cần replacement và một snapshot cũ được đề xuất xóa.
-4. **Cost:** cost estimator tính chi phí compute, storage, backup và network; hiển thị delta cùng giả định utilization.
-5. **Impact:** dependency graph xác định `ledger-api` và một reporting service sử dụng database. Giao diện cảnh báo về endpoint, downtime và migration.
-6. **Policy:** encryption và private network pass; budget utilization vượt ngưỡng cảnh báo; replacement production yêu cầu approval của service owner và data owner.
-7. **Review:** approver kiểm tra backup gần nhất, kết quả restore test, migration plan, maintenance window, rollback và fingerprint.
-8. **Freshness check:** trước apply, workflow xác minh state version, provider version, policy và expiry. Nếu state đã thay đổi, plan bị đánh dấu stale và phải tạo lại.
-9. **Apply:** applier dùng workload identity giới hạn, lấy state lock và áp dụng đúng saved plan đã duyệt.
-10. **Reconcile:** hệ thống kiểm tra resource thực tế, cập nhật catalog, lưu state version và ghi audit. Nếu apply chỉ hoàn thành một phần, workflow ghi rõ resource nào đã thay đổi và yêu cầu xử lý tiếp.
+### Trường hợp 4: thay chính sách mạng hoặc quyền
 
-Trong ví dụ này, người dùng nhìn thấy tác động trước khi thay đổi xảy ra. Approval dựa trên diff và chi phí cụ thể; workflow không thể âm thầm thay một plan khác sau khi được duyệt.
+Thay đổi từ private sang public hoặc mở rộng IAM policy có thể không chứa action delete nhưng vẫn phải qua security impact review. Preview phải hiển thị **chênh lệch quyền hiệu lực** và vùng truy cập, đặc biệt khi thay đổi áp dụng cho tài nguyên dùng chung.
 
-## Những lỗi thiết kế thường gặp
+## 15. Reconcile sau apply và quản lý sai lệch
 
-| Lỗi | Hệ quả | Cách cải thiện |
-| --- | --- | --- |
-| Chỉ hiển thị raw IaC output | Developer khó hiểu tác động thực tế | Tóm tắt theo resource, action, cost và impact |
-| Không phân biệt update và replacement | Người dùng không nhận ra nguy cơ downtime hoặc data loss | Giải thích replacement reason và hậu quả |
-| Cost estimate chỉ có một con số | Người duyệt không biết giả định và độ tin cậy | Hiển thị breakdown, currency, period và assumptions |
-| Approval không gắn với plan fingerprint | Có thể apply thay đổi khác với nội dung đã duyệt | Phê duyệt artifact bất biến và kiểm tra hash |
-| Plan có thể dùng vô thời hạn | State hoặc policy thay đổi khiến preview lỗi thời | Đặt expiry và freshness checks |
-| Cho phép hai apply đồng thời lên cùng state | State conflict hoặc resource drift | State lock, concurrency control và reconciliation |
-| Hộp thoại xác nhận chung cho mọi destroy | Không thể hiện mức độ rủi ro khác nhau | Approval theo criticality, data classification và blast radius |
-| Không kiểm tra backup trước khi xóa dữ liệu | Khó hoặc không thể phục hồi | Yêu cầu backup/restore evidence theo policy |
-| Coi apply thất bại là không có side effect | Resource có thể đã được tạo hoặc thay đổi một phần | Đối soát provider và lưu kết quả từng resource |
-| Đưa secret vào plan output hoặc log | Lộ thông tin xác thực | Redaction, access control và retention |
-| Bỏ qua thay đổi ngoài IaC | Saved plan có thể không phản ánh thực tế | Detect drift và re-plan khi state thay đổi |
-| Tính cost delta nhưng không so budget | Có thể tạo resource vượt khả năng chi trả | Budget/quota policy và approval threshold |
+Mọi preview đều mang tính thời điểm. Sau apply, IDP nên **đối chiếu predicted với actual**:
 
-## Checklist trước khi cho phép apply
+| Khía cạnh | Preview dự báo | Sau apply cần đo |
+|---|---|---|
+| Tài nguyên | Create/update/replace/delete nào sẽ xảy ra | Resource inventory thực tế và loại thao tác đã thực hiện |
+| Trạng thái | Tài nguyên dự kiến Ready | Conditions, endpoint, quyền, backup, health |
+| Dữ liệu | Không mất dữ liệu theo kế hoạch migration | Bằng chứng restore, integrity, replication nếu áp dụng |
+| Quyền truy cập | Private, giới hạn caller và egress | Effective network/IAM policy |
+| Chi phí | Current/projected/delta | Actual billing/usage sau một khoảng theo dõi |
+| Rủi ro | Gián đoạn dự kiến, tác động consumer | Incident, rollback, áp dụng ngoài phạm vi plan |
+| Audit | Ai duyệt plan nào | Log phê duyệt và implementation/version thực thi |
 
-Trước khi apply một plan provisioning, hệ thống và người review nên xác nhận:
+Nếu apply thất bại một phần, trạng thái phải cho biết **tài nguyên nào đang tồn tại** và bước nào cần retry hoặc compensation. Đừng tự động xóa dữ liệu để “rollback sạch” nếu chưa có policy phù hợp.
 
-- request có requester, owner, project và environment hợp lệ;
-- plan artifact có ID, fingerprint, source revision, provider version và thời hạn;
-- diff thể hiện rõ create, update, replace, destroy và dependency;
-- destructive action được phân loại theo criticality và data classification;
-- cost estimate có before/after, delta, currency, period và assumptions;
-- quota, budget và policy đã được đánh giá;
-- warning, deny và approval requirement được hiển thị rõ;
-- approval gắn với đúng fingerprint và principal có thẩm quyền;
-- backup, restore, migration, maintenance window và rollback được xác minh khi cần;
-- plan còn fresh, state version hợp lệ và state lock được kiểm soát;
-- applier dùng identity có quyền tối thiểu và chỉ apply plan đã duyệt;
-- kết quả apply được đối soát, ghi audit và cập nhật catalog;
-- partial failure có quy trình reconciliation và hướng xử lý an toàn.
+### Drift và thao tác ngoài luồng
 
-Preview có giá trị khi nó giúp người dùng hiểu tác động trước khi cấp phát hoặc thay đổi hạ tầng. Một IDP đáng tin cậy trình bày rõ diff theo resource, chi phí cùng giả định, dependency, policy và thao tác phá hủy; gắn approval với đúng plan; kiểm tra freshness trước apply; và ghi nhận kết quả sau khi thực thi. Nhờ đó, developer có thể tự phục vụ với hiểu biết tốt hơn, còn tổ chức giữ được khả năng kiểm soát chi phí, dữ liệu và rủi ro vận hành.
+Khi quản trị viên thay đổi tài nguyên ngoài IDP, preview sau có thể phát hiện drift. Hệ thống cần phân biệt drift rủi ro cao (mở bucket public), thay đổi break-glass có chủ đích và giá trị do provider tự sinh. Tùy mức độ, workflow có thể cảnh báo, yêu cầu review hoặc tự reconcile.
+
+Với thay đổi bảo mật nghiêm trọng, cần có kiểm soát **runtime** phù hợp; không thể chỉ trông vào lần preview tiếp theo để phát hiện vấn đề đã xảy ra.
+
+## 16. UX của bản xem trước: ngắn gọn trước, chi tiết khi cần
+
+Phần lớn developer chỉ muốn biết **có thể áp dụng không và vì sao**. Giao diện cần ưu tiên thông tin có khả năng thay đổi quyết định:
+
+1. **Kết luận có điều kiện:** Allowed, Approval required, Blocked hoặc Preview incomplete.
+2. **Tóm tắt thay đổi:** bao nhiêu create, update, replace, delete; tài nguyên nào bị ảnh hưởng.
+3. **Rủi ro cần chú ý:** mất dữ liệu, downtime, mở quyền, tác động phụ thuộc.
+4. **Chi phí:** current, projected, delta và phần chưa tính; khi có biến động nên hiển thị kịch bản.
+5. **Việc cần làm:** sửa request, cung cấp migration plan, xem backup, xin approval hoặc refresh preview.
+6. **Thông tin chi tiết:** diff theo resource/field, version, timestamp, điều kiện plan, log và link tới service catalog/runbook.
+
+Màu sắc và biểu tượng có thể giúp nhận diện tác động, nhưng không nên là dấu hiệu duy nhất. Các từ như **Replace** và **Possible data loss** phải xuất hiện rõ bằng văn bản; người dùng cần đọc được trên CLI và API.
+
+### Phân biệt chưa biết với không có rủi ro
+
+Khi backend không hỗ trợ dự báo một thao tác, giao diện phải dùng nhãn **Unknown impact**, kèm tên giới hạn và người sở hữu việc đánh giá. Không hiển thị “0 resources impacted” chỉ vì adapter trả danh sách trống do lỗi.
+
+Một plan **no-op** cũng cần mô tả đã kiểm tra gì. Có thể toàn bộ desired state trùng recorded state nhưng một dependency bên ngoài đã hỏng; preview không thay thế health check và compliance scan.
+
+## 17. Kiểm thử năng lực preview
+
+Lớp xem trước cần được kiểm thử như một **hợp đồng sản phẩm và cơ chế bảo vệ**.
+
+### Ma trận kiểm thử
+
+| Kịch bản | Kết quả kỳ vọng |
+|---|---|
+| Request tạo mới hợp lệ | Preview liệt kê create, giá ước tính, policy |
+| Tăng replica trong quota | Update không bị gán nhầm thành replace |
+| Đổi thuộc tính immutable | Phát hiện replace và cảnh báo tương ứng |
+| Xóa storage có dữ liệu | Policy yêu cầu bằng chứng và approval phù hợp |
+| Xóa workload stateless dev | Đánh giá theo owner/TTL và policy đã công bố |
+| Tăng quyền IAM / mở public ingress | Security impact hiện rõ ngay cả khi chỉ update |
+| Unknown cost dimension | Coverage partial/unknown, không tính bằng 0 |
+| Nhiều consumer của resource dùng chung | Preview nêu dependency và blast radius đã biết |
+| Terraform plan chứa sensitive values | API/comment preview lọc dữ liệu, raw artifact được bảo vệ |
+| Preview xong nhưng Git commit đổi | Apply chặn plan stale, yêu cầu preview lại |
+| Approval dành cho digest cũ | Không áp dụng plan khác |
+| Preview TTL hết hạn | Không tiếp tục apply |
+| Backend apply thất bại nửa chừng | Operation nêu trạng thái một phần, retry an toàn |
+| API retry cùng idempotency key | Không tạo operation/resource trùng |
+| Plan hiện no-op nhưng có drift | Không khẳng định hệ thống an toàn chỉ dựa trên no-op |
+| Portal, API và GitOps | Kết quả risk/approval nhất quán khi input và context giống nhau |
+
+### Phân tầng kiểm thử
+
+- **Unit tests:** chuẩn hóa actions, tính chi phí, phân loại risk, condition của policy, thông điệp lỗi.
+- **Contract tests:** backend adapter trả đầy đủ định nghĩa action, unknown fields, output và khả năng xử lý stale state.
+- **Integration tests:** với sandbox, tạo/update/replace/delete thực và xác nhận preview phản ánh tác động.
+- **Failure-injection:** provider timeout, state lock conflict, thay input revision, mất approval, cost provider không phản hồi.
+- **Security tests:** cố truy cập plan của team khác, bypass approval, gửi plan digest giả, lộ sensitive data qua log/PR.
+- **Data safety tests:** thao tác xóa có retention, backup fail, migration không có rollback và phụ thuộc dùng chung.
+
+Không nên viết test chỉ để so sánh chuỗi “Approved” mà không kiểm tra **đúng tài nguyên, đúng plan revision và đúng người phê duyệt**.
+
+## 18. Vận hành và đo trải nghiệm nhà phát triển
+
+Khả năng preview tốt giúp giảm sự cố, nhưng nếu mọi request đơn giản mất nhiều giờ mới ra plan, trải nghiệm self-service vẫn kém. IDP cần cân bằng độ tin cậy với tốc độ.
+
+| Chỉ số | Định nghĩa gợi ý | Câu hỏi cải tiến |
+|---|---|---|
+| **Preview latency p50/p95** | Từ yêu cầu hợp lệ đến khi có plan, cost, policy | Resolver hay provider nào gây chậm? |
+| **Preview completion rate** | Tỷ lệ yêu cầu hợp lệ tạo được preview đủ thông tin | Backend nào thiếu preview adapter? |
+| **Cost coverage** | Tỷ lệ hạng mục có ước tính thay vì unknown | Cần bổ sung price/usage data nào? |
+| **Estimate accuracy** | Sai lệch giữa dự báo và actual theo kỳ đo | Dự báo scale/egress có quá lạc quan? |
+| **Destructive change caught** | Số replace/delete rủi ro cao được nêu và xử lý trước apply | Guardrails có hoạt động không? |
+| **Approval cycle time** | Thời gian từ preview chờ duyệt tới quyết định | Loại approval nào đang cản self-service? |
+| **Stale-plan rejection rate** | Tỷ lệ apply bị chặn do preview lỗi thời | TTL, concurrency và UX cần tối ưu ra sao? |
+| **Unexpected change rate** | Thao tác thực khác dự kiến trong phạm vi kiểm soát | Adapter/preview còn thiếu điều kiện nào? |
+| **Change failure rate** | Tỷ lệ apply dẫn đến lỗi tài nguyên/dịch vụ | Cần cải thiện plan, test hoặc rollback? |
+| **Developer satisfaction** | Mức dễ hiểu rủi ro, chi phí, lý do bị chặn | Tóm tắt và tài liệu có đủ rõ? |
+
+Nên phân tách **rejected do policy**, **preview unavailable**, **approval waiting** và **apply failed**. Chúng dẫn đến các hành động cải thiện khác nhau. Ví dụ, tỷ lệ approval chờ lâu có thể chỉ ra lộ trình chuẩn cần được tự động hóa thêm, còn preview thiếu cost coverage cần cải thiện hệ thống giá và dữ liệu sử dụng.
+
+Một SLO như **95% preview cho yêu cầu dev chuẩn sẵn sàng trong 60 giây** chỉ là **ví dụ cách xác định mục tiêu**, không phải con số chuẩn dùng cho mọi nền tảng. Giá trị thật phải dựa trên độ phức tạp resource, thời gian backend, yêu cầu bảo vệ và nhu cầu developer.
+
+## 19. Tình huống thực hành: thay profile compute và xóa storage
+
+Nhóm **analytics** sở hữu một worker production và một bucket chứa dữ liệu tổng hợp. Họ muốn:
+
+- Đổi profile compute từ **small** lên **medium**.
+- Thay một bucket đang dùng bằng bucket mới ở region khác.
+- Xóa bucket cũ ngay sau khi tạo bucket mới.
+- Giữ quyền kết nối nội bộ như hiện tại.
+
+Preview cho thấy:
+
+~~~yaml
+# Dữ liệu preview minh họa
+environment: prod
+resourceChanges:
+  - resource: analytics-worker
+    action: update
+    impact: rolling-update-possible
+  - resource: analytics-results-old
+    action: delete
+    impact: contains-data
+  - resource: analytics-results-new
+    action: create
+    impact: new-region
+costEstimate:
+  recurringDelta: "+32 USD/month"
+  oneTimeMigration: unknown
+  exclusions:
+    - cross-region-data-transfer
+    - temporary-dual-storage
+policy:
+  decision: approval-required
+  reasons:
+    - PRODUCTION_DATA_DELETE
+    - CROSS_REGION_MIGRATION
+    - INCOMPLETE_MIGRATION_COST
+~~~
+
+### Câu hỏi
+
+1. Kết quả nào trong preview giúp xác định mức độ nguy hiểm hơn phần tăng compute?
+2. Bản ước tính “+32 USD/tháng” còn thiếu những khoản nào và có đủ để quyết định ngân sách chưa?
+3. Vì sao tạo bucket mới thành công không đồng nghĩa có thể xóa bucket cũ?
+4. Khi nào cần đánh giá region về data residency và chuyển dữ liệu?
+5. Nếu sau approval developer đổi region đích, IDP phải xử lý plan/approval ra sao?
+6. Những condition nào phải đạt trước khi đánh dấu resource mới Ready?
+7. Sau apply, làm sao xác nhận dữ liệu và quyền truy cập đã chuyển đúng?
+
+### Gợi ý phân tích
+
+Rủi ro chính là **xóa bucket chứa dữ liệu production**, **chuyển vùng dữ liệu** và **khả năng service đọc/ghi vào dữ liệu mới**, không chỉ sự tăng compute. Cần xác định backup/restore, tính toàn vẹn dữ liệu, chính sách retention, ràng buộc cư trú dữ liệu, phương án chuyển đổi và kiểm soát quyền. Chi phí migration, băng thông qua vùng, storage song song và backup vẫn chưa biết.
+
+Nếu region đổi sau approval, plan cũ đã hết tính toàn vẹn với request và phải được tạo/duyệt lại theo chính sách. Ready chỉ nên công bố khi resource đích, ràng buộc quyền, dữ liệu cần thiết, endpoint và điều kiện vận hành đã được xác minh. Bucket cũ chỉ được xóa sau những bước và thời hạn bảo vệ đã cam kết.
+
+Một lời giải tốt cung cấp **quyết định có lý do**, danh sách việc phải làm và điều kiện chứng minh an toàn. Chỉ trả “nhấn Apply sau khi review Terraform plan” là chưa đủ.
+
+## 20. Checklist nghiệm thu cho khả năng xem trước
+
+- [ ] Mọi yêu cầu cấp phát/thay đổi có thể tạo preview trước apply, hoặc được thông báo rõ khả năng và giới hạn.
+- [ ] Preview liên kết được với resource, owner, environment, contract version và request revision.
+- [ ] Action taxonomy phân biệt create, update, replace, delete, no-op, unknown.
+- [ ] Replace và delete có đánh giá dữ liệu, downtime, quyền, phụ thuộc và khả năng khôi phục.
+- [ ] Các quyền mới hoặc thay đổi mạng rủi ro cao được nêu ngay cả khi backend chỉ ghi action update.
+- [ ] Cost estimate gồm current, projected, delta, currency, kỳ tính, giả định, mức bao phủ và chi phí một lần.
+- [ ] Không biến cost unknown thành 0 hoặc cam kết estimate bằng hóa đơn thực.
+- [ ] Policy gate có kết quả allow/deny/approval-required và lý do có thể xử lý.
+- [ ] Approval gắn với đúng plan digest, resource, người có quyền và thời hạn.
+- [ ] Apply kiểm tra plan stale, revision, state, policy và các điều kiện quan trọng trước khi thực hiện.
+- [ ] Saved plan/state/JSON raw được bảo vệ vì có thể chứa thông tin nhạy cảm.
+- [ ] API, portal, GitOps hiển thị kết quả nhất quán và có quyền truy cập phù hợp.
+- [ ] Operation idempotent; retry, partial failure, compensation và rollback có chính sách theo tài nguyên.
+- [ ] Sau apply có observe/verify, lưu bằng chứng predicted-vs-actual, audit và cập nhật service catalog.
+- [ ] Có contract tests, security tests, migration tests và failure-injection cho luồng phá hủy.
+- [ ] Có chỉ số preview latency, cost coverage, approval delay, unexpected changes và trải nghiệm developer.
+
+### Kết luận
+
+Xem trước thay đổi, chi phí và thao tác phá hủy là một **năng lực sản phẩm** của Internal Developer Platform. Nó giúp developer hiểu một yêu cầu tự phục vụ sẽ được chuyển thành những hành động gì, tác động tới đâu và có thể tiêu tốn bao nhiêu, trước khi dùng quyền để tạo, sửa hay xóa tài nguyên.
+
+Một preview đáng tin cậy phải **nêu rõ điều đã biết và điều chưa biết**, tách thay đổi cấu hình khỏi tác động dữ liệu, gắn approval với đúng phiên bản plan và xác minh trạng thái sau apply. Khi đó, các lộ trình chuẩn của IDP vừa có thể thực hiện nhanh những thao tác an toàn, vừa giữ được kiểm soát đối với thay đổi tốn kém, phá hủy hoặc ảnh hưởng nhiều dịch vụ.

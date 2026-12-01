@@ -1,608 +1,866 @@
 # Điều chỉnh ưu tiên sản phẩm theo kết quả và chi phí duy trì
 
-Internal Developer Platform (IDP) là một sản phẩm nội bộ có người dùng, mục tiêu, chi phí và vòng đời riêng. Developer sử dụng service catalog, template, self-service API, golden path và runtime capability để hoàn thành công việc. Platform team phải quyết định nên cải tiến trải nghiệm nào trước, capability nào cần bổ sung, hệ thống nào cần ổn định và thành phần nào nên ngừng hỗ trợ. Nếu ưu tiên dựa chủ yếu vào số lượng yêu cầu, độ mới của công nghệ hoặc áp lực từ nhóm có tiếng nói lớn, roadmap dễ phình to trong khi những vấn đề làm developer mất thời gian vẫn tồn tại.
+Một Internal Developer Platform (IDP) đã triển khai nhiều capabilities: service catalog, template tạo service, self-service database, preview environments, deployment workflows, policy checks và dashboard chi phí. Mỗi nhóm đều có yêu cầu mới. Developer muốn thêm template và tích hợp; SRE muốn cải thiện reliability; Security muốn nâng cấp scanner; Platform team phải cập nhật Kubernetes, workflow engine và các phiên bản provider APIs. Trong khi đó, một số tính năng ít được dùng nhưng vẫn tốn công trực, bảo trì và hỗ trợ. Roadmap vẫn tiếp tục nhận feature requests theo mức độ ồn ào của stakeholder, còn chi phí duy trì ngày càng chiếm thời gian của đội platform.
 
-**Điều chỉnh ưu tiên sản phẩm theo kết quả và chi phí duy trì** là quá trình liên tục so sánh giá trị mà một thay đổi có thể tạo ra với tổng chi phí và rủi ro trong suốt vòng đời của nó. Đội platform cần xem xét outcome cho developer và tổ chức, bằng chứng về nhu cầu, chi phí triển khai, chi phí vận hành, tác động tới độ tin cậy, khả năng tái sử dụng và phần việc khác phải trì hoãn.
+Đây là bài toán **điều chỉnh ưu tiên sản phẩm theo kết quả và chi phí duy trì**. Một roadmap tốt cần liên tục xem lại tính năng nào tạo ra outcome có giá trị, tính năng nào không còn phù hợp, khoản đầu tư nào làm giảm toil/risk và khoản nào tạo thêm gánh nặng vận hành lâu dài.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, quyết định ưu tiên cần kết nối Developer Experience với độ tin cậy, bảo mật, hiệu quả vận hành và FinOps. Một capability tạo service nhanh hơn có thể có giá trị lớn, nhưng nếu làm tăng support burden, số lượng biến thể hoặc chi phí nâng cấp, lợi ích thực tế có thể thấp hơn kỳ vọng. Ngược lại, đầu tư vào giảm lỗi pipeline hoặc tự động hóa nâng cấp có thể không tạo ra màn hình mới nhưng cải thiện kết quả cho nhiều team cùng lúc.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP được thiết kế như **một sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những golden paths. Điều chỉnh ưu tiên cần dựa trên kết quả developer nhận được: thời gian đưa service vào trạng thái sẵn sàng, tỷ lệ self-service thành công, reliability, security posture, mức sử dụng capabilities và chi phí vận hành để duy trì chúng.
 
-## Vì sao roadmap cần dựa trên outcome?
+Nguyên tắc cốt lõi:
 
-Một platform team thường nhận nhiều loại yêu cầu:
+> **Ưu tiên outcome thay vì số lượng feature đã giao. Đánh giá toàn bộ vòng đời của mỗi capability: giá trị sử dụng, chi phí xây dựng, chi phí duy trì, rủi ro và chi phí cơ hội. Giữ lại, cải tiến, thay thế hoặc ngừng tính năng dựa trên bằng chứng và review định kỳ.**
 
-- Developer muốn thêm runtime, template hoặc lựa chọn cấu hình.
-- Service owner cần giảm thời gian provision database hoặc deploy.
-- Security yêu cầu cập nhật policy, identity và secret handling.
-- Operations cần giảm incident, toil và số bước can thiệp thủ công.
-- Finance muốn kiểm soát chi phí shared infrastructure.
-- Platform team cần nâng cấp dependency, API, controller và provider adapter.
-- Leadership muốn thấy adoption, năng suất và tác động của đầu tư nền tảng.
+## 1. Vì sao roadmap phải thay đổi theo kết quả?
 
-Nếu mỗi yêu cầu được chuyển thẳng thành một feature, roadmap sẽ phản ánh danh sách mong muốn hơn là kết quả cần đạt. Hai yêu cầu khác nhau có thể giải quyết cùng một vấn đề; một capability được nhiều người yêu cầu chưa chắc là nguyên nhân quan trọng nhất của friction.
+Khi IDP mới ra mắt, roadmap thường tập trung vào việc tạo capabilities cơ bản. Sau khi có người dùng, câu hỏi thay đổi:
 
-Ví dụ, developer đề nghị thêm nút “Deploy again”. Nhưng dữ liệu có thể cho thấy họ phải deploy lại vì pipeline thường dùng sai cấu hình mặc định. Thêm nút chỉ giảm một thao tác, còn sửa template và validation có thể loại bỏ cả nguyên nhân gây retry.
+- Developer có hoàn thành công việc nhanh hơn không?
+- Tỷ lệ self-service thành công có tăng không?
+- Ticket và manual intervention có giảm không?
+- Platform có đáp ứng SLO và security requirements không?
+- Capability có được dùng thường xuyên và đúng mục đích không?
+- Chi phí support, on-call, upgrades và incident response có tăng không?
+- Có feature nào tạo ít giá trị nhưng vẫn giữ nhiều operational burden?
 
-Ưu tiên theo outcome bắt đầu bằng câu hỏi: người dùng đang cố hoàn thành công việc gì, điều gì đang cản trở họ, và thay đổi nào có bằng chứng tốt nhất rằng nó sẽ cải thiện kết quả?
+Một feature được release không đồng nghĩa nó tạo outcome. Số lượng templates, API endpoints hoặc integrations là output. Thời gian provisioning giảm, first-time success tăng, developer tự phục vụ được nhiều hơn và incidents giảm mới là outcomes.
 
-### Output và outcome
+Roadmap cần phản ánh kết quả quan sát được và thay đổi theo dữ liệu mới. Việc ưu tiên không kết thúc khi feature được launch.
 
-| Khái niệm | Ý nghĩa | Ví dụ trong IDP |
-|---|---|---|
-| Output | Thứ đội platform bàn giao | Thêm một template cho Go service |
-| Adoption | Mức độ người dùng sử dụng output | 30 team tạo service từ template mới |
-| Outcome | Thay đổi trong khả năng hoàn thành công việc | p75 time-to-first-service giảm từ 2 ngày xuống 6 giờ |
-| Impact | Kết quả rộng hơn đối với tổ chức | Team phát hành nhanh hơn mà không tăng incident hoặc support |
+## 2. Phân biệt output, outcome và impact
 
-Output cần thiết để tạo outcome, nhưng không chứng minh outcome đã xảy ra. Một template có thể được phát hành nhưng không ai dùng; một portal feature có thể có nhiều lượt truy cập nhưng không giảm thời gian hoàn thành task.
+| Khái niệm | Câu hỏi | Ví dụ trong IDP |
+| --- | --- | --- |
+| **Output** | Đội đã xây hoặc phát hành gì? | Thêm 5 service templates. |
+| **Outcome** | Hành vi hoặc hiệu quả nào thay đổi? | Tỷ lệ service bootstrap thành công ngay lần đầu tăng. |
+| **Impact** | Kết quả có ý nghĩa gì với tổ chức? | Team đưa sản phẩm ra thị trường nhanh hơn, giảm vận hành thủ công. |
+| **Maintenance burden** | Cần bỏ ra gì để giữ kết quả đó? | Upgrade templates, xử lý compatibility và hỗ trợ người dùng. |
 
-Roadmap nên ghi outcome mong đợi cùng với output dự kiến. Sau khi release, team cần kiểm tra adoption và kết quả thực tế để quyết định tiếp tục đầu tư, điều chỉnh hoặc dừng.
+Output vẫn cần để theo dõi delivery, nhưng không nên dùng số lượng output làm đại diện duy nhất cho thành công sản phẩm.
 
-## Xây dựng cây mục tiêu từ chiến lược đến công việc
+### Ví dụ
 
-Ưu tiên có ý nghĩa khi từng công việc liên kết được với một mục tiêu. Có thể tổ chức mục tiêu theo bốn tầng:
+Feature: tạo preview environment tự động.
 
-1. **Strategic objective:** kết quả tổ chức muốn đạt, ví dụ tăng tốc độ giao phần mềm an toàn.
-2. **Platform outcome:** thay đổi mà IDP chịu trách nhiệm đóng góp, ví dụ giảm thời gian tạo và đưa service mới vào vận hành.
-3. **Product metric:** chỉ số thể hiện outcome, ví dụ TTFS-Ready p75, tỷ lệ self-service completion và deployment failure rate.
-4. **Initiative/work item:** thay đổi cụ thể, ví dụ cải thiện template, tự động cấp quyền hoặc giảm thời gian provision.
+- Output: workflow và API đã được triển khai.
+- Outcome: developer tạo preview mà không cần ticket; median time-to-ready giảm.
+- Impact: feedback vòng lặp nhanh hơn, giảm thời gian chờ review.
+- Maintenance burden: cleanup controllers, provider API changes, storage retention, support và incident response.
+
+Đánh giá đầy đủ phải nhìn cả bốn mặt.
+
+## 3. Bắt đầu từ mục tiêu sản phẩm và người dùng nội bộ
+
+IDP có nhiều nhóm khách hàng:
+
+- Application developers.
+- Service owners và engineering leads.
+- SRE/platform operators.
+- Security/compliance teams.
+- Finance/FinOps.
+- Release managers và incident responders.
+
+Mỗi persona có nhu cầu khác nhau. Một capability giảm thời gian tạo database có thể có giá trị cao với developer nhưng tạo thêm burden cho DBA nếu thiếu policy và lifecycle automation.
+
+Vì vậy, mỗi initiative cần nêu:
+
+1. Persona nào đang gặp vấn đề?
+2. Công việc cụ thể nào bị cản trở?
+3. Baseline hiện tại là gì?
+4. Outcome mong muốn và thời hạn đo?
+5. Nhóm nào hưởng lợi và nhóm nào phải vận hành?
+6. Chi phí duy trì và rủi ro phát sinh là gì?
+
+Không ưu tiên một feature chỉ vì có nhiều người yêu cầu. Cần hiểu vấn đề và quy mô người dùng thực sự gặp nó.
+
+## 4. Xây outcome tree cho Internal Developer Platform
+
+Outcome tree nối mục tiêu tổ chức với hành vi và capabilities:
 
 ~~~mermaid
 flowchart TD
-    A["Strategic objective: deliver software safely and faster"] --> B["Platform outcome: reduce developer friction"]
-    A --> C["Platform outcome: improve reliability and cost efficiency"]
-    B --> D["TTFS, completion, self-service rate"]
-    C --> E["Change failure, support toil, unit cost"]
-    D --> F["Improve golden path and access workflow"]
-    E --> G["Fix flaky CI and automate upgrades"]
-    F --> H["Measure adoption and outcome"]
-    G --> H
+    IMPACT["Developer delivery faster and safer"]
+    DX["Developer experience"]
+    REL["Reliability and security"]
+    EFF["Platform efficiency"]
+    DX1["Shorter time to ready"]
+    DX2["Higher self-service success"]
+    REL1["Fewer failed deployments"]
+    REL2["Policy coverage and recovery"]
+    EFF1["Lower manual toil"]
+    EFF2["Lower cost per successful journey"]
+    CAP["Templates, APIs, workflows, guardrails"]
+    IMPACT --> DX
+    IMPACT --> REL
+    IMPACT --> EFF
+    DX --> DX1
+    DX --> DX2
+    REL --> REL1
+    REL --> REL2
+    EFF --> EFF1
+    EFF --> EFF2
+    DX1 --> CAP
+    DX2 --> CAP
+    REL1 --> CAP
+    REL2 --> CAP
+    EFF1 --> CAP
+    EFF2 --> CAP
 ~~~
 
-Mỗi initiative nên có một giả thuyết rõ:
+Một capability có thể ảnh hưởng nhiều outcomes. Cần chọn outcome chính để đánh giá thành công và ghi nhận các tác động phụ, tránh gán mọi cải thiện cho cùng một feature.
 
-- Nhóm người dùng nào đang gặp vấn đề?
-- Họ cần hoàn thành công việc gì?
-- Bằng chứng nào cho thấy vấn đề đáng ưu tiên?
-- Thay đổi dự kiến tác động lên metric nào?
-- Những điều kiện nào có thể khiến giả thuyết sai?
-- Chi phí triển khai và duy trì là bao nhiêu?
-- Làm sao biết thay đổi đã tạo kết quả?
+## 5. Chọn outcome metrics có thể hành động
 
-Nếu một work item không liên kết được với outcome, obligation hoặc rủi ro có owner, cần xem lại lý do tồn tại của nó.
+Một metric hữu ích phải:
 
-## Chọn outcome phù hợp với IDP
-
-IDP có nhiều nhóm outcome và không nên gom tất cả thành một chỉ số duy nhất. Một roadmap cân bằng cần nhìn vào tốc độ, chất lượng, độ tin cậy, bảo mật, chi phí và trải nghiệm developer.
-
-| Outcome area | Câu hỏi | Chỉ số gợi ý |
-|---|---|---|
-| Developer flow | Developer hoàn thành task nhanh đến đâu? | TTFS, lead time, time waiting for approval |
-| Self-service | Có thể tự hoàn thành mà cần hỗ trợ bao nhiêu? | Self-service completion, manual intervention |
-| Reliability | Platform có hoạt động ổn định không? | Availability, latency, operation success rate |
-| Delivery quality | Tốc độ có làm tăng lỗi không? | Change failure rate, rollback, escaped defect |
-| Security and compliance | Guardrails có được tuân thủ? | Policy pass rate, critical findings, exception age |
-| Cost efficiency | Chi phí trên một đơn vị giá trị ra sao? | Cost per service, cost per deployment, idle spend |
-| Supportability | Platform có dễ vận hành và hỗ trợ? | Support tickets, toil hours, MTTR |
-| Adoption and satisfaction | Developer có chọn dùng và tin tưởng platform? | Active teams, repeat usage, satisfaction |
-
-Metric phải có định nghĩa, owner, nguồn dữ liệu và cửa sổ đo. Ví dụ, “self-service rate” cần nêu denominator là tất cả request đủ điều kiện hay chỉ request đã bắt đầu qua portal. Nếu chỉ đo request thành công, các request bị bỏ dở hoặc chuyển sang ticket có thể biến mất khỏi báo cáo.
-
-### North-star metric và guardrails
-
-Một north-star metric thể hiện giá trị cốt lõi mà platform muốn tăng. Ví dụ, số service đạt Ready qua golden path mỗi tháng có thể phản ánh adoption và throughput. Tuy nhiên, số lượng service Ready tăng chưa chắc tốt nếu service không có owner, monitoring hoặc chi phí hợp lý.
-
-Cần đi cùng guardrails:
-
-- Deployment success và change failure không xấu đi.
-- Security baseline được giữ.
-- Service có owner, runbook và telemetry.
-- Cost per service nằm trong envelope hợp lý.
-- Support burden không tăng bất thường.
-- Platform SLO được duy trì.
-
-Không nên tối ưu một metric duy nhất đến mức tạo hành vi sai. North-star giúp định hướng; guardrails giữ cho cách đạt mục tiêu có chất lượng.
-
-## Đánh giá giá trị của một initiative
-
-Giá trị của một initiative nên được mô tả bằng lợi ích có thể quan sát hoặc bằng rủi ro mà nó giảm. Có thể xem xét các chiều:
-
-- **Reach:** số developer, team, service hoặc workflow được hưởng lợi.
-- **Impact:** mức thay đổi đối với từng người dùng hoặc outcome.
-- **Frequency:** vấn đề xảy ra thường xuyên đến đâu.
-- **Urgency:** thời điểm nào cần giải quyết và điều gì xảy ra nếu trì hoãn.
-- **Confidence:** độ tin cậy của dữ liệu và giả thuyết.
-- **Strategic fit:** mức liên quan đến mục tiêu sản phẩm và tổ chức.
-- **Risk reduction:** mức giảm rủi ro bảo mật, reliability hoặc compliance.
-- **Enablement:** khả năng mở đường cho những capability khác.
-
-Một yêu cầu từ một team có thể có reach thấp nhưng impact rất cao nếu nó chặn một hệ thống quan trọng. Một cải tiến nhỏ có thể có reach rộng nhưng impact thấp. Vì vậy, không nên dùng số người yêu cầu làm đại diện duy nhất cho giá trị.
-
-### RICE như một công cụ thảo luận
-
-RICE thường được dùng để so sánh các cơ hội:
-
-\[
-RICE = \frac{Reach \times Impact \times Confidence}{Effort}
-\]
-
-Reach là số người dùng hoặc đơn vị bị ảnh hưởng trong một khoảng thời gian; Impact là mức tác động theo thang đã thống nhất; Confidence phản ánh độ chắc chắn của ước lượng; Effort là công sức triển khai. Với IDP, có thể mở rộng bảng đánh giá bằng lifecycle cost và risk để tránh xem effort ban đầu là toàn bộ chi phí.
-
-RICE không phải máy quyết định. Điểm số phụ thuộc giả định và cách scale. Nếu Reach được tính bằng số developer còn Impact là thang 1–5, cần ghi rõ đơn vị và quy ước để không tạo độ chính xác giả.
-
-### Cost of Delay và WSJF
-
-Cost of Delay mô tả tổn thất hoặc cơ hội bị mất khi trì hoãn một thay đổi. Nó có thể gồm:
-
-- User/business value đang bị mất mỗi tuần.
-- Time criticality, ví dụ deadline compliance hoặc launch.
-- Risk reduction nếu xử lý sớm.
-- Opportunity enablement cho các initiative phụ thuộc.
-
-Weighted Shortest Job First (WSJF) so sánh Cost of Delay với kích thước công việc:
-
-\[
-WSJF = \frac{Cost\ of\ Delay}{Job\ Size}
-\]
-
-WSJF hữu ích khi nhiều công việc cạnh tranh cùng capacity và việc trì hoãn có chi phí khác nhau. Tuy nhiên, một initiative an toàn bắt buộc hoặc incident remediation không nên bị loại chỉ vì điểm số thấp. Những yêu cầu có deadline hoặc risk threshold có thể là constraint trước khi xếp hạng các cơ hội còn lại.
-
-## Tính đầy đủ chi phí duy trì
-
-Chi phí của một capability không kết thúc khi merge code hoặc hoàn thành launch. Platform team cần tính chi phí trong suốt vòng đời, bao gồm xây dựng, vận hành, hỗ trợ, nâng cấp và loại bỏ.
-
-### Các thành phần Total Cost of Ownership
-
-| Thành phần | Nội dung | Ví dụ IDP |
-|---|---|---|
-| Build cost | Thiết kế, implementation và test ban đầu | Xây dựng adapter mới |
-| Infrastructure cost | Compute, storage, network và license | Chạy controller và database |
-| Operations cost | Monitoring, on-call, incident và capacity | Trực vận hành integration |
-| Support cost | Hướng dẫn, xử lý ticket và onboarding | Hỗ trợ team dùng template |
-| Security/compliance cost | Review, audit, patch và evidence | Duy trì policy pack |
-| Upgrade cost | Nâng dependency, API và runtime | Theo dõi provider API version |
-| Compatibility cost | Giữ nhiều version và migration | Hỗ trợ template cũ |
-| Cognitive cost | Số khái niệm, lựa chọn và ngoại lệ cần hiểu | Duy trì nhiều golden path |
-| Retirement cost | Migration, decommission và cleanup | Loại bỏ plugin cũ |
-
-Một mô hình TCO theo thời hạn:
-
-\[
-TCO_H = C_{build} + \sum_{t=1}^{H}(C_{run,t}+C_{support,t}+C_{security,t}+C_{upgrade,t}) + C_{retire}
-\]
-
-H là số kỳ đánh giá. Các khoản chi có thể là nhân công, hạ tầng, license hoặc chi phí cơ hội. Cần dùng cùng đơn vị và horizon khi so sánh các lựa chọn.
-
-### Chi phí duy trì ẩn
-
-Một capability có thể có hạ tầng rẻ nhưng tạo nhiều support ticket. Một template có thể dễ tạo nhưng cần cập nhật riêng cho mỗi runtime version. Một plugin có thể chỉ mất vài ngày để viết nhưng buộc platform team duy trì compatibility với nhiều provider.
-
-Các chi phí thường bị bỏ sót:
-
-- Nhiều cấu hình gần giống nhau nhưng không thể dùng chung.
-- Hỗ trợ version cũ vì consumer chưa migration.
-- Manual approval hoặc manual recovery.
-- Flaky test và pipeline retry.
-- Tài liệu, training và troubleshooting.
-- Security patch và dependency scanning.
-- Incident do integration hoặc provider drift.
-- Coordination giữa nhiều owner.
-- Thời gian giải thích ngoại lệ cho team mới.
-
-Đội platform nên ước lượng cả chi phí trực tiếp lẫn phần toil mà capability tạo ra cho consumer và operator.
-
-## Maintenance burden và technical debt
-
-Technical debt không chỉ là code khó đọc. Trong IDP, nó có thể xuất hiện dưới dạng contract cũ, template fork, adapter không được nâng cấp, policy trùng lặp, dashboard thiếu owner hoặc workflow phụ thuộc một cá nhân.
-
-Một backlog nợ kỹ thuật hữu ích cần mô tả:
-
-- Phần nào đang tạo chi phí.
-- Ai bị ảnh hưởng và tần suất.
-- Chi phí lãi phát sinh theo thời gian.
-- Rủi ro nếu không xử lý.
-- Cách giảm hoặc loại bỏ nợ.
-- Bằng chứng xác nhận đã cải thiện.
-
-Ví dụ, một adapter cũ cần 6 giờ vận hành mỗi tháng và gây hai lần incident nhỏ mỗi quý. Nâng cấp adapter có thể mất 3 tuần, nhưng giảm toil, rủi ro outage và thời gian xử lý lỗi. Nếu chỉ so sánh effort ban đầu, initiative này có vẻ đắt; nếu tính maintenance interest trong một năm, đầu tư có thể hợp lý.
-
-### Đo maintenance burden
-
-Các metric gợi ý:
-
-| Metric | Cách diễn giải |
-|---|---|
-| Toil hours | Giờ công lặp lại để vận hành hoặc hỗ trợ |
-| Support tickets per capability | Số yêu cầu trợ giúp theo capability |
-| Incident frequency | Số incident liên quan đến thành phần |
-| Upgrade lag | Thời gian chậm nâng cấp sau bản stable |
-| Version skew | Số phiên bản đang được duy trì |
-| Exception count and age | Số lượng và tuổi ngoại lệ |
-| Manual step count | Số bước cần con người trong workflow |
-| Flaky test rate | Tỷ lệ test không ổn định |
-| Change failure rate | Tỷ lệ thay đổi gây lỗi |
-| Cost per consumer | Chi phí duy trì trên mỗi team/service |
-| Dependency exposure | Mức độ phụ thuộc vào component hoặc owner đơn lẻ |
-
-Một capability có adoption cao nhưng support tickets và toil tăng nhanh cần được điều tra. Có thể cần cải thiện docs, default, observability hoặc API contract trước khi mở rộng thêm tính năng.
-
-## So sánh build, buy, reuse và retire
-
-Một yêu cầu mới không nhất thiết cần một implementation mới. Có thể lựa chọn giữa:
-
-- **Reuse:** dùng capability đã có hoặc mở rộng nó.
-- **Configure:** thêm variation point được kiểm soát.
-- **Compose:** kết hợp nhiều capability hiện hữu.
-- **Build:** tự phát triển khi có lợi thế hoặc yêu cầu riêng.
-- **Buy/Adopt:** dùng sản phẩm hoặc dịch vụ có sẵn.
-- **Partner:** tích hợp với một team sở hữu capability phù hợp.
-- **Retire:** ngừng một capability có giá trị thấp hoặc chi phí quá cao.
-
-| Lựa chọn | Lợi ích | Chi phí/rủi ro cần tính |
-|---|---|---|
-| Reuse | Tăng tính nhất quán, ít code mới | Có thể cần điều chỉnh capability chung |
-| Configure | Nhanh, dễ kiểm soát | Schema và số biến thể có thể phình |
-| Compose | Tái sử dụng các thành phần nhỏ | Dependency và lifecycle phức tạp |
-| Build | Kiểm soát semantics và roadmap | Build, run, support và upgrade |
-| Buy/Adopt | Có thể rút ngắn time-to-capability | License, lock-in, integration và vendor lifecycle |
-| Partner | Chia sẻ ownership và chuyên môn | Coordination, SLA và dependency |
-| Retire | Giảm support và maintenance | Migration, decommission và disruption |
-
-So sánh phải dùng cùng một horizon và cùng assumptions. Một sản phẩm mua ngoài có thể có license thấp nhưng integration cost cao; một giải pháp nội bộ có thể tốn build ban đầu nhưng phù hợp hơn với policy và runtime hiện tại.
-
-### Điều kiện để retire
-
-Không nên giữ capability chỉ vì đã đầu tư nhiều vào nó. Một capability có thể được đề xuất retire khi:
-
-- Adoption thấp trong nhiều kỳ.
-- Có lựa chọn thay thế tốt hơn.
-- Chi phí hỗ trợ vượt giá trị tạo ra.
-- Không còn owner hoặc provider đã ngừng hỗ trợ.
-- Security risk không thể xử lý hợp lý.
-- Duy trì capability cản trở nâng cấp platform core.
-
-Retirement cần inventory consumer, migration path, communication, deadline, decommission và xác nhận không còn dependency. Không xóa một integration chỉ dựa trên số lần gọi thấp nếu nó phục vụ workload hiếm nhưng critical.
-
-## Tính cost of delay và chi phí cơ hội
-
-Khi chọn initiative A, team có thể phải trì hoãn B hoặc C. Chi phí cơ hội là outcome bị mất do capacity đã dùng cho lựa chọn khác.
+- Gắn với một quyết định hoặc hành vi cụ thể.
+- Có định nghĩa, owner và nguồn dữ liệu.
+- Có baseline và target.
+- Có phân đoạn theo journey/persona/service.
+- Có thể thay đổi khi team thực hiện hành động.
+- Không khuyến khích hành vi gây hại khi tối ưu metric.
 
 Ví dụ:
 
-- Thêm một runtime mới giúp một nhóm nhỏ tạo service.
-- Sửa pipeline flaky giúp hàng chục nhóm giảm retry và support.
-- Nâng adapter cũ giảm rủi ro provider API bị deprecate.
-- Cải thiện access workflow rút ngắn onboarding của mọi thành viên mới.
+| Outcome | Metric | Guardrail đi kèm |
+| --- | --- | --- |
+| Tạo service nhanh hơn | Time-to-first-ready | First-pass success, security coverage |
+| Self-service tốt hơn | Successful self-service rate | Rejection quality, incident rate |
+| Giảm toil | Manual intervention minutes/journey | Review quality, policy compliance |
+| Deploy tin cậy hơn | Deployment success rate | Change failure rate, rollback time |
+| Catalog hữu ích hơn | Active services with verified ownership | Metadata freshness |
+| Platform hiệu quả hơn | Cost per successful journey | SLO, utilization, developer satisfaction |
 
-Không thể chỉ so sánh effort. Cần hỏi điều gì xảy ra nếu chờ một quý, một release hoặc một tháng? Một yêu cầu có deadline bảo mật có thể có Cost of Delay rất cao; một feature tiện ích có thể chờ mà không gây tổn thất đáng kể.
+Không dùng một metric đơn lẻ để quyết định. Tốc độ có thể tăng nhưng reliability giảm; automation có thể giảm ticket nhưng tạo nhiều exception không được kiểm soát.
 
-### Không đếm trùng lợi ích
+## 6. Baseline, target và measurement window
 
-Một initiative có thể tác động nhiều metric: TTFS giảm, support giảm và satisfaction tăng. Nếu cộng toàn bộ lợi ích mà các metric phản ánh cùng một nguyên nhân, score sẽ bị phóng đại.
+Trước khi triển khai initiative, xác định:
 
-Nên xây dựng impact model:
+- Baseline value và thời gian đo.
+- Population/cohort được tính.
+- Inclusion/exclusion rules.
+- Target và mức thay đổi có ý nghĩa.
+- Measurement window sau launch.
+- Seasonality và các thay đổi đồng thời.
+- Data source và owner.
 
-1. Xác định một thay đổi trực tiếp trong hành vi hoặc quy trình.
-2. Xác định outcome gần nhất mà thay đổi tác động.
-3. Xác định metric dẫn xuất và metric guardrail.
-4. Ghi rõ quan hệ nhân quả giả định.
-5. Tránh cộng các metric tương quan như những lợi ích độc lập.
-6. Kiểm tra kết quả thực tế sau rollout.
+Ví dụ, mục tiêu giảm median time-to-ready từ 20 phút xuống 12 phút trong nhóm service mới tạo qua golden path, đo trong 8 tuần. Cần giữ cùng định nghĩa start/end events và tách các services có provisioning dependency khác biệt.
 
-## Tạo scorecard ưu tiên minh bạch
+Nếu không có baseline, team chỉ có thể nói feature đã launch, chưa chứng minh được kết quả.
 
-Scorecard giúp nhiều stakeholder thảo luận trên cùng một bộ tiêu chí. Nó không thay thế judgment, nhưng làm rõ vì sao một việc được chọn.
+## 7. Đo adoption mà không nhầm với value
 
-Ví dụ scorecard:
+Adoption metrics:
 
-| Tiêu chí | Câu hỏi | Thang đánh giá |
-|---|---|---|
-| Outcome impact | Mức cải thiện outcome dự kiến? | 1–5 |
-| Reach | Bao nhiêu team/service được hưởng lợi? | 1–5 |
-| Confidence | Bằng chứng mạnh đến đâu? | 1–5 |
-| Urgency | Trì hoãn gây tổn thất gì? | 1–5 |
-| Risk reduction | Giảm rủi ro vận hành/security ra sao? | 1–5 |
-| Build effort | Công sức để triển khai? | Person-weeks |
-| Run cost | Chi phí vận hành định kỳ? | Person-hours/month + infrastructure |
-| Support burden | Công sức hỗ trợ dự kiến? | Tickets/month hoặc hours/month |
-| Compatibility burden | Số version/consumer phải duy trì? | Số version và migration scope |
-| Reversibility | Có thể rollback hoặc retire dễ không? | Low/Medium/High |
+- Eligible teams/services.
+- Activated teams.
+- Monthly active developers.
+- Active services using a capability.
+- Repeat usage.
+- Template adoption.
+- API/portal usage.
+- Retention theo cohort.
 
-Có thể dùng công thức điểm tham khảo:
+Nhưng adoption cao không luôn đồng nghĩa value cao. Một feature có thể được dùng vì policy bắt buộc hoặc không có alternative, dù trải nghiệm kém.
 
-\[
-PriorityIndex = \frac{Impact \times Reach \times Confidence \times Urgency}{BuildEffort + LifecycleCost}
-\]
+Kết hợp adoption với:
 
-Công thức chỉ là heuristic. Các yếu tố phải được chuẩn hóa trước khi tính; không nên cộng person-weeks với USD hoặc person-hours mà không quy đổi. Có thể giữ build effort, run cost và support burden ở các cột riêng rồi dùng scorecard để thảo luận thay vì ép tất cả thành một số.
+- Task success.
+- Time-to-complete.
+- Error/retry rate.
+- Support tickets.
+- Developer feedback.
+- Outcome của service sau khi dùng capability.
 
-### Tách constraint khỏi score
-
-Một số việc là bắt buộc:
-
-- Khắc phục lỗ hổng nghiêm trọng.
-- Đáp ứng deadline compliance.
-- Xử lý incident hoặc reliability risk vượt ngưỡng.
-- Nâng cấp dependency đã hết hỗ trợ.
-- Giảm rủi ro mất dữ liệu hoặc quyền truy cập.
-
-Những việc này nên được đánh dấu là constraint hoặc mandatory work trước khi xếp hạng feature tùy chọn. Nếu đưa tất cả vào cùng một bảng điểm, initiative compliance có thể bị đánh giá thấp vì reach nhỏ.
-
-## Phân bổ capacity cho toàn bộ portfolio
-
-Nếu 100% capacity được dành cho feature mới, nợ vận hành sẽ tích tụ. Nếu tất cả capacity dành cho maintenance, platform có thể không cải thiện developer experience. Cần phân bổ portfolio theo mục tiêu và điều chỉnh dựa trên dữ liệu.
-
-Một cách chia tham khảo:
-
-| Nhóm công việc | Phần capacity minh họa | Mục tiêu |
-|---|---:|---|
-| Developer outcomes và capability mới | 35% | Cải thiện journey và mở rộng golden path |
-| Reliability và security | 25% | Duy trì SLO và giảm rủi ro |
-| Maintenance và technical debt | 20% | Giảm toil, upgrade lag và version skew |
-| Enablement và supportability | 10% | Tài liệu, observability và onboarding |
-| Discovery/contingency | 10% | Nghiên cứu và xử lý việc phát sinh |
-
-Tỷ lệ không phải chuẩn chung. Team đang có incident hoặc platform SLO vi phạm có thể cần tăng phần reliability. Một platform mới triển khai có thể cần đầu tư nhiều hơn vào onboarding và capability nền tảng.
-
-### Capacity không chỉ là số người
-
-Capacity thực tế bị giới hạn bởi:
-
-- Kỹ năng chuyên môn và số người có thể review.
-- On-call rotation và incident load.
-- Dependency với security, networking, identity và finance.
-- Release windows và migration constraints.
-- Test environment và provider quota.
-- Công việc hỗ trợ ngoài kế hoạch.
-- Thời gian dành cho discovery, documentation và rollout.
-
-Không nên lên roadmap bằng cách cộng tổng person-days rồi giả định mọi công việc có thể chạy song song. Một reviewer duy nhất hoặc một môi trường staging dùng chung có thể là bottleneck.
-
-### Giới hạn Work in Progress
-
-WIP quá cao làm nhiều initiative cùng kéo dài, tăng context switching và khiến feedback đến muộn. Nên giới hạn số initiative active, hoàn thành và đo outcome trước khi mở thêm khi phù hợp.
-
-Roadmap nên thể hiện:
-
-- Initiative đã commit.
-- Initiative đang discovery.
-- Dependency và owner.
-- Capacity dự phòng.
-- Decision gate và outcome review date.
-- Công việc bắt buộc do incident/compliance.
-
-## Quy trình điều chỉnh ưu tiên theo chu kỳ
-
-Prioritization không phải một workshop đầu quý rồi giữ nguyên cả năm. Dữ liệu mới, incident, thay đổi provider hoặc adoption thực tế có thể làm thứ tự thay đổi.
-
-Một chu kỳ thực tế:
-
-1. **Collect signals:** yêu cầu developer, support tickets, telemetry, SLO, cost data và audit findings.
-2. **Define problem:** mô tả user/job-to-be-done và tác động hiện tại.
-3. **Validate evidence:** kiểm tra baseline, cohort, frequency và data quality.
-4. **Explore options:** reuse, configure, compose, build, buy, partner hoặc retire.
-5. **Estimate lifecycle cost:** build, run, support, security, upgrade và retirement.
-6. **Assess risk and urgency:** deadline, failure impact, compliance và cost of delay.
-7. **Score and discuss:** dùng scorecard, ghi assumptions và confidence.
-8. **Allocate capacity:** xét WIP, dependencies và mandatory work.
-9. **Commit with outcome:** ghi owner, expected result, metric và review date.
-10. **Measure after release:** so sánh với baseline và guardrails.
-11. **Reprioritize:** tiếp tục, mở rộng, sửa, dừng hoặc retire dựa trên evidence.
+### Funnel ví dụ
 
 ~~~mermaid
-flowchart TD
-    A["Signals: users, telemetry, cost, risk"] --> B["Define problem and target outcome"]
-    B --> C["Validate baseline and evidence"]
-    C --> D["Explore reuse, build, buy or retire"]
-    D --> E["Estimate lifecycle cost and risk"]
-    E --> F["Score and review portfolio"]
-    F --> G["Allocate capacity and commit"]
-    G --> H["Deliver and measure"]
-    H --> I{"Outcome and guardrails met?"}
-    I -->|Yes| J["Scale or maintain"]
-    I -->|Partial| K["Adjust solution or assumptions"]
-    I -->|No| L["Stop, replace or retire"]
-    J --> A
-    K --> A
-    L --> A
+flowchart LR
+    ELIGIBLE["Eligible teams"]
+    DISCOVER["Discovered capability"]
+    START["Started journey"]
+    SUCCESS["Completed successfully"]
+    REPEAT["Repeated use"]
+    ELIGIBLE --> DISCOVER --> START --> SUCCESS --> REPEAT
 ~~~
 
-### Tần suất review
+Mỗi bước có thể có drop-off khác nhau. Cần tìm lý do: thiếu discoverability, policy denial, queue wait, documentation hay capability không phù hợp.
 
-Có thể dùng ba nhịp:
+## 8. Maintenance cost là gì?
 
-- **Weekly/biweekly:** xử lý blocker, incident, capacity và thay đổi ngắn hạn.
-- **Monthly:** review outcome, support burden, cost và initiative đang triển khai.
-- **Quarterly:** xem lại chiến lược, portfolio balance, capability retirement và ngân sách.
+Maintenance cost là chi phí cần thiết để capability tiếp tục hoạt động an toàn, tương thích và hữu ích sau khi launch.
 
-Một thay đổi khẩn cấp có thể làm reprioritize ngay, nhưng cần ghi lại công việc bị đẩy lùi và lý do. Nếu mọi yêu cầu đều được coi là urgent, roadmap mất khả năng dự báo.
+Bao gồm:
 
-## Decision record cho mỗi quyết định lớn
+- Dependency upgrades và compatibility fixes.
+- Security patches và vulnerability remediation.
+- On-call, incident response và recovery.
+- Monitoring, alerting và capacity operations.
+- Support tickets và user assistance.
+- Template/API version management.
+- Documentation và training.
+- Data migrations và deprecation support.
+- Compliance evidence và audit work.
+- Cloud/runtime resources của chính capability.
 
-Một decision record ngắn giúp giải thích vì sao team chọn một initiative và vì sao lựa chọn khác phải chờ.
+Maintenance cost không chỉ là tiền cloud. Một integration rẻ về compute nhưng thường xuyên hỏng do provider API thay đổi có thể tiêu tốn nhiều engineer-hours.
 
-Nội dung nên gồm:
+## 9. Phân loại chi phí vòng đời
 
-- Problem statement và affected personas.
-- Outcome mục tiêu và baseline.
-- Bằng chứng định lượng/định tính.
-- Các phương án đã xem xét.
-- Ước lượng build cost và lifecycle cost.
-- Security, reliability và compatibility risks.
-- Cost of delay và dependency.
-- Lựa chọn được quyết định và lý do.
-- Owner, capacity và milestone.
-- Success metric, guardrails và review date.
-- Điều kiện xem xét lại hoặc retire.
+| Giai đoạn | Chi phí |
+| --- | --- |
+| Discover/design | Research, product discovery, architecture, security review |
+| Build | Engineering, testing, integration, documentation |
+| Launch | Migration, onboarding, communications, support |
+| Run | Compute, storage, licenses, observability |
+| Maintain | Upgrades, patches, compatibility, support, on-call |
+| Change | Feature improvements, schema/data migrations |
+| Retire | Decommission, user migration, data retention, cleanup |
 
-Ví dụ record:
+Một feature có build cost thấp vẫn có thể có lifecycle cost cao nếu cần duy trì nhiều compatibility branches hoặc hỗ trợ nhiều providers.
 
-~~~yaml
-decision:
-  id: platform-initiative-042
-  title: Reduce flaky CI failures
-  problem: Teams rerun pipelines because shared runners fail intermittently
-  targetOutcome:
-    metric: pipeline.first_attempt_success_rate
-    baseline: 0.82
-    target: 0.95
-  evidence:
-    affectedTeams: 18
-    monthlySupportHours: 42
-    confidence: medium
-  options:
-    - reuseExistingRunnerPool
-    - buildNewRunnerService
-  selected: reuseExistingRunnerPool
-  lifecycle:
-    buildEffortPersonWeeks: 3
-    runCostPersonHoursPerMonth: 8
-    supportHoursPerMonthTarget: 12
-  guardrails:
-    - pipelineLatencyP95
-    - runnerSecurityBaseline
-  owner: developer-platform
-  reviewAfterDays: 60
-~~~
+## 10. Đo operational burden theo hoạt động
 
-Các giá trị chỉ minh họa. Record cần có link tới nguồn dữ liệu và assumptions thực tế; không biến con số estimate thành cam kết khi chưa được xác minh.
+Ghi nhận effort theo activity:
 
-## Ví dụ: chọn ưu tiên cho roadmap IDP
+- Support/debugging.
+- Incident response.
+- Upgrade/patch.
+- Manual provisioning.
+- Policy exception review.
+- Compatibility testing.
+- Documentation maintenance.
+- Data cleanup.
+- Capacity tuning.
 
-Giả sử platform team có bốn đề xuất và chỉ đủ capacity để làm hai initiative lớn trong quý.
+Mỗi record có thể gồm:
 
-| Initiative | Outcome dự kiến | Reach | Build effort | Lifecycle concern |
-|---|---|---:|---:|---|
-| A. Thêm runtime profile mới | Hỗ trợ một nhóm workload chưa có golden path | 2 team | 4 tuần | Thêm một runtime cần patch và support |
-| B. Sửa flaky CI runner | Giảm retry và thời gian build cho nhiều team | 18 team | 3 tuần | Giảm support nếu dùng runner pool hiện tại |
-| C. Tự động hóa access package | Giảm thời gian chờ onboarding và ticket cấp quyền | 12 team | 5 tuần | Cần phối hợp identity owner, duy trì mapping |
-| D. Nâng cấp provider adapter cũ | Giảm rủi ro API deprecation và incident | 9 service | 2 tuần | Chi phí ngắn hạn, giảm compatibility burden |
+- Capability ID/version.
+- Activity category và reason code.
+- Role/team.
+- Active effort minutes.
+- Incident/ticket/change reference.
+- Planned/unplanned classification.
+- Measurement method.
 
-Platform team kiểm tra dữ liệu:
+Đo theo capability giúp phát hiện feature nào đang tạo toil. Không dùng số giờ này để xếp hạng cá nhân; mục tiêu là cải thiện sản phẩm và quy trình.
 
-- CI runner có first-attempt success 82%, gây 42 giờ support mỗi tháng.
-- Access package có p90 wait 2,5 ngày và 22% journey cần can thiệp thủ công.
-- Runtime profile mới chỉ được hai team yêu cầu; họ có workaround tạm thời.
-- Adapter cũ sẽ hết hỗ trợ trong quý tới, tạo deadline và risk rõ ràng.
+## 11. Fixed, variable và marginal maintenance cost
 
-Một quyết định hợp lý có thể chọn B và D trước: B tạo tác động rộng và giảm toil hàng tháng; D có deadline rõ và giảm rủi ro tương thích. C được đưa vào discovery để xác minh khả năng tự động hóa và quyền của identity owner; A tiếp tục ở backlog vì nhu cầu hiện có workaround và reach thấp hơn.
+Phân biệt:
 
-Đây không phải thứ tự phổ quát. Nếu onboarding là mục tiêu chiến lược cấp bách hoặc access policy đang gây rủi ro, C có thể vượt lên. Điều quan trọng là quyết định dựa trên outcome, lifecycle cost, urgency và evidence, đồng thời ghi rõ initiative nào bị trì hoãn.
+- **Fixed cost:** baseline team/on-call, platform subscriptions và minimum runtime.
+- **Variable cost:** support volume, runner minutes, API usage, storage.
+- **Marginal cost:** chi phí tăng thêm khi có thêm một consumer hoặc workload.
+- **Avoidable cost:** phần có thể loại bỏ nếu retire hoặc thay thế capability.
+- **Stranded cost:** khoản chưa giảm ngay dù capability đã ngừng dùng, ví dụ commitment hoặc contract chưa hết hạn.
 
-### Đánh giá sau release
+Khi đánh giá retire một feature, không giả định toàn bộ allocated baseline biến mất. Chỉ tính savings có thể thực sự tránh được và thời điểm khoản chi có thể giảm.
 
-Sau khi triển khai B, team đo trong 60 ngày:
+## 12. Tính maintenance cost theo capability
 
-- First-attempt pipeline success tăng từ 82% lên 94%.
-- Support time liên quan runner giảm từ 42 xuống 16 giờ/tháng.
-- Pipeline p95 latency không tăng quá guardrail.
-- Security baseline của runner vẫn đạt.
+Một mô hình đơn giản:
 
-Nếu success rate tăng nhưng latency tăng mạnh hoặc security bị suy giảm, initiative chưa đạt toàn bộ outcome. Sau khi nâng adapter D, team kiểm tra lỗi API, version support, thời gian vận hành và khả năng bỏ compatibility shim cũ.
+\[
+\text{Annual maintenance cost}=
+\text{Run cost}
++\text{Labor cost}
++\text{Support cost}
++\text{Risk/remediation cost}
+\]
 
-## Quản trị roadmap và quyền ra quyết định
+Labor cost có thể ước lượng:
 
-Một quy trình ưu tiên cần phân biệt ai đề xuất, ai đánh giá, ai quyết định và ai chịu trách nhiệm về kết quả.
+\[
+\text{Labor cost}=\sum_r
+\text{Hours}_r\times\text{Loaded rate}_r
+\]
+
+Ví dụ một template engine có:
+
+| Thành phần | Chi phí năm |
+| --- | ---: |
+| Runtime, storage và observability | 2.400 USD |
+| Upgrade/compatibility: 80 giờ × 70 USD | 5.600 USD |
+| Support: 30 giờ × 50 USD | 1.500 USD |
+| Security remediation: 12 giờ × 80 USD | 960 USD |
+| **Tổng** | **10.460 USD** |
+
+Đây là estimate minh họa. Risk/remediation cost chỉ nên cộng riêng nếu chưa nằm trong labor/support trên. Không cộng một incident labor lần thứ hai qua cả support và risk bucket.
+
+## 13. Chi phí cơ hội và capacity của đội platform
+
+Maintenance không chỉ tiêu tiền mà còn chiếm engineering capacity:
+
+- Một tuần upgrade có thể làm chậm roadmap feature.
+- On-call load cao làm giảm thời gian thiết kế.
+- Nhiều API versions kéo dài compatibility testing.
+- Provider integrations cần theo dõi release cadence.
+- Một feature ít dùng vẫn cần security patch và ownership.
+
+Có thể đo:
+
+- Maintenance hours / total engineering capacity.
+- Unplanned work ratio.
+- On-call pages theo capability.
+- Upgrade frequency và time-to-patch.
+- Support tickets per active consumer.
+- Time spent maintaining deprecated versions.
+
+Chi phí cơ hội phải được thể hiện riêng với cash cost. Không tự động quy đổi mọi giờ kỹ sư thành tiền mặt có thể tiết kiệm được; một số capacity có thể được tái phân bổ thay vì giảm ngân sách.
+
+## 14. Total cost of ownership và horizon
+
+TCO cần có time horizon:
+
+- 12 tháng để xem chi phí vận hành gần hạn.
+- 24–36 tháng để xem compatibility, upgrades và lifecycle.
+- Contract/commitment term nếu có.
+
+Một mô hình:
+
+\[
+\text{TCO}_{H}=
+\text{Build}
++\sum_{t=1}^{H}\text{Run and maintain}_t
++\text{Change}
++\text{Retire}
+\]
+
+Nếu so sánh build internally với buy/managed service, dùng cùng scope, reliability, security, support và time horizon. Không so sánh giá license của vendor với toàn bộ internal cost mà bỏ qua migration hoặc operational work.
+
+## 15. Tránh double counting trong maintenance model
+
+Các nguồn chi phí có thể overlap:
+
+- On-call salary đã nằm trong platform team baseline.
+- Incident hours đã nằm trong maintenance labor.
+- Shared observability allocation đã bao gồm log storage.
+- License cost đã nằm trong central platform budget.
+- Upgrade work được ghi trong ticket và timesheet.
+- Build cost đã được phân bổ qua capital/project accounting.
+
+Đặt accounting rules:
+
+1. Mỗi source cost có treatment và owner.
+2. Tách actual cash spend khỏi analytical allocation.
+3. Gắn labor với activity và measurement method.
+4. Không cộng lại shared costs đã phân bổ.
+5. Ghi rõ khoản nào avoidable khi retire.
+6. Lưu assumptions và cost basis.
+
+Một model ước lượng có thể hữu ích cho roadmap nhưng phải ghi rõ phần nào là cash cost, allocated cost và opportunity cost.
+
+## 16. Giá trị và maintenance burden phải cùng một scorecard
+
+Mỗi capability có thể được đánh giá theo:
+
+### Value dimensions
+
+- Số teams/developers được hưởng lợi.
+- Tần suất và criticality của workflow.
+- Time saved và task success.
+- Reliability/security/compliance outcomes.
+- Strategic enablement và platform adoption.
+- Developer satisfaction.
+
+### Cost/burden dimensions
+
+- Build/change investment.
+- Annual run and maintenance cost.
+- Support/on-call burden.
+- Upgrade/compatibility complexity.
+- Operational risk và blast radius.
+- Opportunity cost và capacity consumed.
+
+Không nên chỉ lấy adoption trừ maintenance cost. Một capability security có thể ít được gọi trực tiếp nhưng tạo risk reduction bắt buộc; một control plane feature có thể không có UI usage nhưng bảo vệ toàn platform.
+
+## 17. Evidence confidence và mức độ chắc chắn
+
+Ưu tiên cần xét chất lượng bằng chứng:
+
+| Confidence | Bằng chứng |
+| --- | --- |
+| High | Telemetry đầy đủ, cohort rõ, baseline ổn định, outcome lặp lại. |
+| Medium | Có usage và feedback nhưng attribution/coverage còn hạn chế. |
+| Low | Chủ yếu là ý kiến, estimate sơ bộ hoặc sample nhỏ. |
+
+Một initiative value cao nhưng confidence thấp có thể phù hợp với discovery hoặc pilot nhỏ trước khi đầu tư lớn. Một maintenance burden đã được đo rõ có thể cần hành động ngay dù value khó quy đổi thành tiền.
+
+## 18. Đánh giá tác động: correlation không phải causation
+
+Nếu time-to-ready giảm sau khi phát hành template mới, chưa chắc template là nguyên nhân duy nhất. Có thể đồng thời:
+
+- Provider API cải thiện.
+- Cluster capacity tăng.
+- Team chuyển sang workload đơn giản hơn.
+- Build cache được làm nóng.
+- Policy thay đổi.
+- Traffic thấp hơn trong measurement window.
+
+Để tăng confidence:
+
+- So sánh cohort tương đương.
+- Dùng before/after với cùng định nghĩa và seasonality.
+- Thử nghiệm rollout theo nhóm khi phù hợp.
+- Phân tích stage-level metrics.
+- Ghi nhận các thay đổi đồng thời.
+- Dùng qualitative feedback để giải thích số liệu.
+
+Không tuyên bố causal impact mạnh hơn thiết kế đo lường cho phép.
+
+## 19. Prioritization framework: value, cost, risk và confidence
+
+Một scorecard có thể gồm:
+
+| Tiêu chí | Câu hỏi |
+| --- | --- |
+| Outcome impact | Mức cải thiện outcome mục tiêu là bao nhiêu? |
+| Reach | Có bao nhiêu teams/journeys được hưởng lợi? |
+| Strategic fit | Có hỗ trợ mục tiêu platform và business không? |
+| Maintenance reduction | Có giảm toil, support hoặc operational risk không? |
+| Delivery effort | Cần bao nhiêu engineering capacity để làm? |
+| Ongoing cost | Chi phí duy trì sau launch là bao nhiêu? |
+| Risk | Nếu trì hoãn hoặc triển khai sai thì tác động gì? |
+| Confidence | Bằng chứng mạnh tới đâu? |
+
+Score chỉ giúp thảo luận có cấu trúc. Không nên biến một công thức thành quyết định tự động nếu có security, compliance, reliability hoặc contractual constraints.
+
+## 20. RICE và cách áp dụng cho platform initiatives
+
+RICE thường gồm:
+
+- Reach: số người/teams/journeys bị ảnh hưởng trong một kỳ.
+- Impact: mức ảnh hưởng tới outcome.
+- Confidence: độ tin cậy của estimate.
+- Effort: công sức delivery.
+
+\[
+\text{RICE}=\frac{\text{Reach}\times\text{Impact}\times\text{Confidence}}{\text{Effort}}
+\]
+
+Ví dụ, cải thiện template validation có reach 80 teams, impact 2, confidence 0,8 và effort 4 person-weeks:
+
+\[
+\text{RICE}=\frac{80\times2\times0.8}{4}=32
+\]
+
+Điểm này chỉ để so sánh tương đối trong cùng cách chấm. RICE không tự phản ánh ongoing maintenance cost, risk bắt buộc hoặc cost of delay. Bổ sung maintenance forecast và guardrails riêng.
+
+## 21. WSJF và cost of delay
+
+Weighted Shortest Job First (WSJF) ưu tiên công việc theo cost of delay so với job size:
+
+\[
+\text{WSJF}=\frac{\text{Cost of Delay}}{\text{Job Size}}
+\]
+
+Cost of Delay có thể xét:
+
+- User/business value bị trì hoãn.
+- Time criticality.
+- Risk reduction hoặc opportunity enablement.
+
+Ví dụ security patch có deadline và risk exposure cao có thể được ưu tiên dù reach thấp. Một dashboard polish có reach cao nhưng không ảnh hưởng outcome critical có thể xếp sau.
+
+WSJF phù hợp khi có dependency/time-critical work. Không dùng score thay thế security policy, incident priority hoặc regulatory deadlines.
+
+## 22. Value-to-cost và maintenance-adjusted view
+
+Một tỷ lệ đơn giản:
+
+\[
+\text{Value-to-cost ratio}
+=\frac{\text{Expected outcome value over horizon}}
+{\text{Build cost}+\text{Maintenance TCO}}
+\]
+
+Tuy nhiên, numerator thường không thể quy đổi chính xác thành tiền. Có thể dùng outcome units hoặc weighted score, miễn là công bố cách chấm.
+
+Một cách khác là so sánh **net capacity impact**:
+
+\[
+\text{Net engineering capacity released}
+=\text{Toil removed}
+-\text{New maintenance effort}
+\]
+
+Ví dụ automation tiết kiệm 120 giờ/năm nhưng tạo 30 giờ upgrade/support, net capacity release là 90 giờ/năm. Đây là capacity estimate; không đồng nghĩa payroll giảm 90 giờ.
+
+## 23. Guardrails trước khi xếp hạng
+
+Một số công việc không nên bị đẩy xuống chỉ vì score thấp:
+
+- Security vulnerability remediation theo deadline.
+- Compliance/legal obligations.
+- Critical reliability fixes.
+- End-of-life dependencies.
+- Data protection và backup gaps.
+- Incident follow-up có risk cao.
+- Contractual commitments.
+
+Đặt mandatory work lane riêng, có owner và deadline. Phần roadmap còn lại mới so sánh theo outcome, cost, confidence và capacity.
+
+## 24. Cân bằng portfolio: run, improve và innovate
+
+Một roadmap bền vững cần nhiều loại đầu tư:
+
+- **Run:** reliability, patches, upgrades, on-call, capacity.
+- **Improve:** giảm toil, sửa friction, cải thiện existing journeys.
+- **Innovate:** capability mới, integration mới, platform expansion.
+- **Retire:** bỏ feature/versions không còn tạo giá trị.
+
+Không có tỷ lệ cố định phù hợp mọi tổ chức. Tỷ lệ nên phản ánh operational maturity, incident load, technical debt và strategic priorities.
+
+Nếu maintenance luôn bị dồn lại để ship features mới, burden sẽ tích lũy và cuối cùng làm giảm tốc độ delivery của toàn platform.
+
+## 25. Phân loại quyết định cho từng capability
+
+Mỗi review nên dẫn tới một quyết định:
+
+| Quyết định | Khi phù hợp | Việc cần làm |
+| --- | --- | --- |
+| Scale | Outcome tốt, demand tăng, burden kiểm soát được | Tăng adoption/capacity và theo dõi SLO |
+| Improve | Có value nhưng friction hoặc cost cao | Giảm toil, sửa UX, tối ưu architecture |
+| Maintain | Value ổn định, chi phí hợp lý | Giữ SLO, patch và support |
+| Consolidate | Nhiều capabilities chồng lặp | Hợp nhất API/template/workflows |
+| Replace | Công nghệ/approach không còn phù hợp | Migration plan và compatibility |
+| Sunset | Value thấp, burden cao, có alternative | Deprecation, migration và retire |
+| Investigate | Evidence chưa đủ | Instrument, interview hoặc pilot |
+
+Không nên xem sunset là thất bại. Ngừng một feature không còn giá trị có thể giải phóng capacity cho outcomes quan trọng hơn.
+
+## 26. Lifecycle review cho feature và platform API
+
+Một capability nên có:
+
+- Product owner và technical owner.
+- Target personas/outcomes.
+- Adoption/usage metrics.
+- SLO/security requirements.
+- Maintenance cost baseline.
+- Dependencies và compatibility policy.
+- Review date.
+- Deprecation/retirement path.
+
+Review cadence có thể theo quý cho portfolio, hàng tháng cho operational burden và sau mỗi incident lớn cho reliability/security risks. Feature critical có thể cần review thường xuyên hơn.
+
+## 27. Khi nào nên cải tiến, thay thế hoặc retire?
+
+### Improve khi
+
+- Outcome vẫn quan trọng.
+- Adoption tốt hoặc có nhu cầu rõ.
+- Maintenance burden đến từ vấn đề có thể sửa.
+- Có thể giảm support, retry hoặc complexity bằng investment hợp lý.
+
+### Replace khi
+
+- Dependency đã end-of-life.
+- API/architecture không đáp ứng scale/security.
+- Vendor/provider support thay đổi.
+- Có platform standard tốt hơn.
+- Migration có lợi ích dài hạn và có đường chuyển đổi.
+
+### Sunset khi
+
+- Usage thấp và không có strategic requirement.
+- Có alternative đáp ứng cùng use case.
+- Maintenance/on-call burden cao.
+- Không còn owner hoặc support contract.
+- Risk/complexity vượt giá trị nhận được.
+
+Sunset phải dựa trên evidence và consultation với consumers. Usage thấp không đủ nếu feature là control bắt buộc hoặc disaster recovery path.
+
+## 28. Deprecation và migration plan
+
+Một quy trình an toàn:
+
+1. Công bố lý do và timeline.
+2. Xác định consumers, versions và dependencies.
+3. Cung cấp alternative và migration guide.
+4. Đo adoption của alternative.
+5. Gửi reminders và hỗ trợ nhóm bị ảnh hưởng.
+6. Chuyển API/template sang deprecated/read-only nếu phù hợp.
+7. Chặn tạo mới sau mốc đã công bố.
+8. Migrate hoặc export state/data.
+9. Retire runtime/resource và credentials.
+10. Xác minh consumer count bằng zero và close audit.
+
+Không xóa API hoặc template ngay khi announcement được gửi. Cần grace period, exception path và owner xác nhận cho consumers critical.
+
+## 29. Opportunity cost của việc không làm
+
+Mỗi initiative bị trì hoãn đều có cost of delay:
+
+- Security exposure tiếp tục tồn tại.
+- Manual toil tiếp tục tiêu tốn capacity.
+- Developer onboarding chậm.
+- Platform API cũ tăng compatibility burden.
+- Capacity shortage gây queue wait và missed release windows.
+- Một vendor contract hoặc dependency có thể hết hạn.
+
+Roadmap cần ghi cả cost of doing và cost of not doing. Không phải mọi feature mới đều quan trọng hơn việc giảm một operational risk đang tích lũy.
+
+## 30. Roadmap review: quy trình ra quyết định
+
+Một cadence tham khảo:
+
+1. Thu thập outcome và maintenance metrics.
+2. Review thay đổi so với baseline/target.
+3. Phân tích cohort và feedback.
+4. Cập nhật TCO và operational burden.
+5. Xác định mandatory work và constraints.
+6. So sánh initiatives theo value, reach, confidence, effort và cost of delay.
+7. Quyết định scale/improve/maintain/replace/sunset/investigate.
+8. Phân bổ capacity và owner.
+9. Công bố rationale, success metrics và review date.
+10. Theo dõi outcome sau khi giao.
+
+Quyết định phải có rationale để teams hiểu vì sao một yêu cầu được ưu tiên hoặc trì hoãn.
+
+## 31. Ví dụ scorecard so sánh ba initiatives
+
+Giả sử platform team cân nhắc:
+
+- A: tự động cleanup preview environments.
+- B: thêm một dashboard tùy chỉnh ít team yêu cầu.
+- C: nâng cấp workflow engine đang gần end-of-support.
+
+| Tiêu chí | A: Cleanup automation | B: Dashboard | C: Workflow upgrade |
+| --- | ---: | ---: | ---: |
+| Reach (teams) | 40 | 8 | 40 |
+| Outcome impact (1–5) | 4 | 2 | 4 |
+| Confidence (0–1) | 0,85 | 0,70 | 0,95 |
+| Delivery effort (person-weeks) | 5 | 3 | 8 |
+| Annual maintenance change | -120 giờ | +40 giờ | -80 giờ |
+| Risk if delayed | Trung bình | Thấp | Cao |
+
+RICE minh họa:
+
+- A: \(40\times4\times0.85/5=27.2\)
+- B: \(8\times2\times0.70/3\approx3.7\)
+- C: \(40\times4\times0.95/8=19\)
+
+Nếu chỉ nhìn RICE, A đứng đầu. Nhưng C có end-of-support risk cao và có thể là mandatory work; do đó nên xếp C vào lane bắt buộc hoặc deadline-driven. A có thể là ưu tiên cải thiện tiếp theo. B có thể chờ hoặc được thay bằng dashboard dùng chung nếu nhu cầu được xác nhận.
+
+Số liệu minh họa. Annual maintenance change âm nghĩa là effort dự kiến giảm; cần xác minh bằng baseline và không coi estimate là savings đã đạt.
+
+## 32. Tính net maintenance capacity sau initiative
+
+Một initiative có thể tăng capability nhưng giảm toil:
+
+| Hoạt động | Trước | Sau | Thay đổi |
+| --- | ---: | ---: | ---: |
+| Manual provisioning support | 180 giờ/năm | 60 giờ/năm | -120 |
+| Template upgrade | 40 giờ/năm | 50 giờ/năm | +10 |
+| Incident/retry handling | 70 giờ/năm | 35 giờ/năm | -35 |
+| **Tổng effort** | **290** | **145** | **-145 giờ/năm** |
+
+Net capacity released là 145 giờ/năm theo assumptions. Tuy nhiên, cần kiểm tra liệu workload có chuyển sang team khác hoặc chỉ giảm ticket count mà không giảm effort thực tế.
+
+## 33. Portfolio dashboard
+
+Dashboard cần trả lời:
+
+### Outcome
+
+- Time-to-ready và task success.
+- Adoption/activation/retention.
+- Deployment reliability và security coverage.
+- Developer satisfaction.
+
+### Maintenance
+
+- Run/upgrade/support/on-call hours.
+- Incident and vulnerability backlog.
+- Deprecated versions và compatibility branches.
+- Cost per active consumer/journey.
+
+### Portfolio
+
+- Initiatives theo outcome/strategic theme.
+- Mandatory vs discretionary work.
+- Build/maintenance effort.
+- Decision: scale/improve/maintain/replace/sunset.
+- Owner, target, confidence và review date.
+
+Không xếp hạng teams bằng raw cost hoặc số tickets. Dashboard dùng để hiểu sản phẩm và phân bổ đầu tư, không tạo động cơ giấu incidents hoặc tránh hỗ trợ người dùng.
+
+## 34. Governance và quyền quyết định
+
+Phân định trách nhiệm:
 
 | Vai trò | Trách nhiệm |
-|---|---|
-| Developer/team | Mô tả vấn đề, tần suất và tác động |
-| Product/platform manager | Quản lý outcome, portfolio và roadmap |
-| Platform engineering | Ước lượng build/run/maintenance và tính khả thi |
-| SRE/operations | Đánh giá reliability, toil, capacity và incident risk |
-| Security/compliance | Xác định guardrails và nghĩa vụ bắt buộc |
-| Finance/FinOps | Cung cấp cost basis, budget và allocation |
-| Service owner | Xác nhận adoption, lifecycle và support impact |
-| Leadership | Quyết định trade-off chiến lược và capacity lớn |
+| --- | --- |
+| Product owner | Outcome, roadmap, discovery và prioritization rationale. |
+| Engineering owner | Architecture, delivery effort, maintenance và technical risk. |
+| SRE/platform operations | SLO, on-call burden, capacity và operational readiness. |
+| Security/compliance | Mandatory controls, risk acceptance và deadlines. |
+| Finance/FinOps | Cost basis, budget, TCO và allocation methodology. |
+| Developer representatives | Workflow pain points, adoption barriers và feedback. |
+| Leadership/portfolio forum | Strategic trade-offs và capacity allocation. |
 
-Không phải mọi quyết định đều cần hội đồng. Team có thể tự chọn các cải tiến nhỏ trong guardrails đã thống nhất. Những thay đổi ảnh hưởng nhiều tenant, security boundary, budget lớn hoặc deprecation cần review đúng owner.
+Một feature owner không nên tự quyết định chấp nhận security risk hoặc xóa capability đang phục vụ critical consumers ngoài authority của mình.
 
-### Quản lý ngoại lệ
+## 35. Communication và minh bạch quyết định
 
-Một team có thể yêu cầu ưu tiên riêng vì deadline kinh doanh. Ngoại lệ cần ghi:
+Mỗi roadmap decision nên ghi:
 
-- Người yêu cầu và owner chịu trách nhiệm.
-- Lý do và deadline.
-- Initiative khác bị trì hoãn.
-- Chi phí hỗ trợ và maintenance phát sinh.
-- Scope, thời hạn và điều kiện kết thúc.
-- Người phê duyệt.
+- Problem và evidence.
+- Outcome target.
+- Alternatives considered.
+- Maintenance/TCO impact.
+- Risks and dependencies.
+- Decision và rationale.
+- Owner/capacity allocation.
+- Measurement window.
+- Review date và exit criteria.
 
-Nếu ngoại lệ tồn tại lâu dài, cần xem lại có nên trở thành capability chung hoặc service riêng hay không. Không để roadmap bị chi phối bởi những cam kết miệng không có decision record.
+Khi trì hoãn request, giải thích điều kiện để nó được xem xét lại: có thêm evidence, consumer count, risk deadline hoặc funding. Điều này giúp stakeholder hiểu trade-off và tránh lặp lại các cuộc thảo luận không có dữ liệu mới.
 
-## Theo dõi outcome và chi phí sau khi phát hành
+## 36. Tình huống thực tế: roadmap có nhiều feature nhưng maintenance tăng
 
-Một initiative không kết thúc khi code được deploy. Cần có review date để kiểm tra kết quả và chi phí thực tế.
+Một IDP phục vụ 60 application teams. Trong hai quý:
 
-### Outcome review
+- 4 service templates mới được phát hành.
+- Self-service adoption tăng từ 55% lên 68%.
+- Median time-to-ready giảm từ 24 xuống 17 phút.
+- Support tickets tăng 25%.
+- Platform on-call dành 30% thời gian cho compatibility issues.
+- Hai workflow integrations dùng API versions sắp end-of-support.
+- Một preview cleanup capability chỉ được 12% teams dùng, nhưng tạo 40% cleanup-related pages do lỗi.
+- Dashboard mới được 3 teams yêu cầu, chưa có baseline outcome.
+- Security cần nâng scanner trước deadline compliance 10 tuần.
+- Platform team có 24 person-weeks capacity trong quý tới.
 
-So sánh actual với baseline và target:
+### Nhiệm vụ
 
-- Outcome có thay đổi như giả thuyết không?
-- Adoption có đạt mức cần thiết không?
-- Kết quả có bền sau khi rollout rộng không?
-- Nhóm nào được hưởng lợi và nhóm nào không?
-- Guardrails có bị vi phạm không?
-- Có tác động ngoài dự kiến không?
+1. Xác định outcomes đã cải thiện và những guardrails đang xấu đi.
+2. Phân biệt adoption increase với task success và developer value.
+3. Tính maintenance burden theo capability.
+4. Xác định mandatory work và deadline.
+5. So sánh upgrade integrations, sửa cleanup, dashboard và template expansion.
+6. Ước lượng net maintenance capacity sau từng initiative.
+7. Quyết định capability nào scale, improve, replace, sunset hoặc investigate.
+8. Xây measurement plan và review cadence.
+9. Phân bổ 24 person-weeks có dự phòng cho run work.
+10. Truyền đạt rationale và điều kiện xem xét lại dashboard request.
 
-Nếu outcome không thay đổi, có thể giả thuyết sai, giải pháp chưa đủ, adoption thấp hoặc instrumentation thiếu. Không nên tự động thêm feature để “cứu” initiative trước khi hiểu nguyên nhân.
+### Một hướng giải quyết tham khảo
 
-### Lifecycle review
+Không nên kết luận IDP thành công chỉ từ adoption và time-to-ready. Support tickets và compatibility on-call tăng cho thấy maintenance burden đang làm suy giảm trải nghiệm. Scanner upgrade có deadline compliance 10 tuần nên được đưa vào mandatory lane với capacity rõ. Hai integrations gần end-of-support cần upgrade hoặc replace trước deadline provider; không trì hoãn chỉ vì RICE thấp. Preview cleanup có adoption thấp nhưng page burden rất cao: trước tiên điều tra reliability, sửa hoặc thay thế workflow và đánh giá lại nhu cầu; nếu có alternative an toàn, lên kế hoạch sunset. Dashboard chưa có baseline và chỉ ba teams yêu cầu nên đưa vào discovery, không cam kết build ngay. Template expansion chỉ tiếp tục nếu có evidence về use cases còn thiếu và maintenance impact được kiểm soát. Trong 24 person-weeks, dành capacity cho mandatory security/compatibility, reliability fix, run/on-call reserve và một phần improvement; không phân bổ toàn bộ cho feature mới. Đo lại ticket rate, on-call hours, cleanup success, first-pass success và time-to-ready theo cohort sau mỗi release.
 
-Đo chi phí sau release:
+## 37. Lộ trình triển khai outcome-and-maintenance prioritization
 
-- Infrastructure cost thực tế so với estimate.
-- Toil và support tickets.
-- Incident và patch frequency.
-- Upgrade lag và version skew.
-- Số exception và consumer đặc thù.
-- Chi phí đào tạo và tài liệu.
-- Chi phí decommission nếu thay thế.
+### Giai đoạn 1 — Outcome framework
 
-Nếu capability có adoption cao nhưng maintenance cost vượt dự kiến, có thể cần đầu tư self-service diagnostics, docs, automation hoặc consolidation. Nếu adoption thấp và chi phí cao, cần xem xét dừng hoặc thay thế.
+- Xác định personas, jobs-to-be-done và outcome tree.
+- Chọn metrics, baselines, targets và cohorts.
+- Tách output, outcome và impact.
 
-## Những sai lầm thường gặp
+### Giai đoạn 2 — Maintenance visibility
 
-- **Đếm feature thay vì outcome:** roadmap bận rộn nhưng developer chưa hoàn thành công việc nhanh hơn.
-- **Chọn theo người yêu cầu lớn tiếng nhất:** nhu cầu ít phổ biến lấn át vấn đề hệ thống.
-- **Chỉ tính build effort:** bỏ qua support, security, upgrade và retirement.
-- **Dùng score như chân lý:** giả định thiếu dữ liệu tạo ra thứ hạng giả chính xác.
-- **Cộng trùng lợi ích:** cùng một thay đổi được tính nhiều lần qua metric tương quan.
-- **Tối ưu adoption bằng mọi giá:** tạo capability dễ dùng nhưng không an toàn hoặc tốn kém.
-- **Không dành capacity cho maintenance:** nợ kỹ thuật và toil tích tụ.
-- **Chỉ dành capacity cho maintenance:** platform không cải thiện trải nghiệm và không đáp ứng nhu cầu mới.
-- **Không ghi công việc bị trì hoãn:** stakeholder không thấy chi phí cơ hội.
-- **Giữ capability vì sunk cost:** tiếp tục duy trì dù giá trị hiện tại thấp.
-- **Không retire version cũ:** compatibility burden tăng liên tục.
-- **Dùng metric cá nhân để xếp hạng team:** tạo động cơ làm đẹp số liệu.
-- **Không đo sau release:** không biết initiative có đạt outcome.
-- **Bỏ qua guardrails:** tốc độ cải thiện nhưng reliability hoặc security xấu đi.
-- **Không có owner:** chi phí duy trì không được ai chịu trách nhiệm.
+- Gắn capability IDs vào tickets/incidents/upgrades.
+- Đo labor, run costs, support và compatibility burden.
+- Xác định fixed, variable, marginal và avoidable costs.
+- Kiểm tra double counting.
 
-## Checklist điều chỉnh ưu tiên sản phẩm theo kết quả và chi phí duy trì
+### Giai đoạn 3 — Portfolio scorecard
 
-| Nhóm | Câu hỏi cần xác nhận |
-|---|---|
-| Strategy | Initiative liên kết với mục tiêu platform nào? |
-| Problem | User/job-to-be-done và friction có được mô tả rõ không? |
-| Outcome | Có outcome, baseline, target và owner không? |
-| Evidence | Có telemetry, support data, interview hoặc audit evidence không? |
-| Reach | Team/service nào được hưởng lợi và tần suất ra sao? |
-| Confidence | Assumption nào chưa được kiểm chứng? |
-| Urgency | Cost of Delay và deadline có rõ không? |
-| Risk | Security, reliability, compliance và capacity impact là gì? |
-| Options | Đã xem xét reuse, configure, compose, build, buy, partner và retire chưa? |
-| Build cost | Effort, dependency và rollout cost đã được ước lượng chưa? |
-| Lifecycle cost | Run, support, security, upgrade, compatibility và retirement cost đã được tính chưa? |
-| Technical debt | Initiative có giảm hay tạo maintenance burden? |
-| Portfolio | Capacity và WIP có phù hợp với reliability/maintenance reserve không? |
-| Decision | Trade-off, owner và công việc bị trì hoãn có được ghi lại không? |
-| Delivery | Có milestone và decision gate rõ không? |
-| Measurement | Có success metric, guardrails và review date không? |
-| Retirement | Có điều kiện deprecation, migration và sunset không? |
+- Mandatory work và risk deadlines.
+- Value, reach, confidence, effort và cost of delay.
+- Maintenance TCO và opportunity cost.
+- Quyết định theo capability lifecycle.
 
-## Kết luận
+### Giai đoạn 4 — Roadmap governance
 
-Điều chỉnh ưu tiên sản phẩm theo kết quả và chi phí duy trì giúp IDP đầu tư vào những thay đổi tạo giá trị bền vững cho developer và tổ chức. Một quyết định tốt kết nối vấn đề người dùng với outcome có thể đo, xem xét bằng chứng và urgency, đồng thời tính đủ chi phí build, run, support, security, upgrade và retirement.
+- Review cadence và owners.
+- Decision log và rationale.
+- Sunset/deprecation/migration policy.
+- Capacity allocation giữa run/improve/innovate/retire.
 
-Đội platform engineering nên quản lý roadmap như một portfolio được xem xét liên tục. Mỗi initiative cần có owner, giả thuyết, baseline, target, guardrails và lifecycle estimate; sau release phải kiểm tra outcome thực tế và maintenance burden. Khi platform team sẵn sàng tiếp tục, điều chỉnh hoặc retire capability dựa trên dữ liệu, IDP có thể phát triển có chủ đích mà không tích lũy những tính năng đắt đỏ nhưng ít giá trị.
+### Giai đoạn 5 — Measure and adapt
 
+- Theo dõi outcome sau launch.
+- So sánh cohort và guardrails.
+- Xác minh maintenance reduction.
+- Điều chỉnh priorities theo bằng chứng mới.
+
+~~~mermaid
+flowchart LR
+    OUT["Outcome and baseline"]
+    EVID["Adoption, quality and impact evidence"]
+    COST["Maintenance TCO and operational burden"]
+    SCORE["Value, risk, confidence and cost of delay"]
+    DECIDE["Scale / improve / maintain / replace / sunset"]
+    ROADMAP["Capacity and roadmap allocation"]
+    REVIEW["Measure outcomes and review"]
+    OUT --> EVID --> SCORE
+    COST --> SCORE
+    SCORE --> DECIDE --> ROADMAP --> REVIEW
+    REVIEW -. "update evidence and priorities" .-> EVID
+~~~
+
+## 38. Những sai lầm thường gặp
+
+| Anti-pattern | Hậu quả | Cách cải thiện |
+| --- | --- | --- |
+| **Đo thành công bằng số feature shipped.** | Output tăng nhưng outcome không đổi. | Gắn feature với baseline/target. |
+| **Adoption = value.** | Capability bị dùng vì policy hoặc thiếu alternative. | Đo task success, time và quality. |
+| **Bỏ maintenance khỏi business case.** | Roadmap tích lũy toil và technical debt. | Tính lifecycle TCO. |
+| **Chỉ tính cloud bill.** | Bỏ sót support, on-call và upgrades. | Đo operational effort theo capability. |
+| **Cộng labor baseline nhiều lần.** | Maintenance cost bị thổi phồng. | Accounting rules và double-counting checks. |
+| **Quy mọi giờ chờ thành labor cost.** | Nhầm developer wait với operator effort. | Đo active work và elapsed time riêng. |
+| **Dùng RICE làm quyết định tự động.** | Bỏ qua compliance, security và cost of delay. | Mandatory lanes và human review. |
+| **Không ghi confidence.** | Estimates yếu được coi như facts. | Evidence levels và pilot. |
+| **Không có baseline/cohort.** | Không chứng minh được tác động. | Versioned measurement plan. |
+| **Không bao giờ retire feature.** | Compatibility và support burden tăng mãi. | Lifecycle review và sunset policy. |
+| **Retire chỉ vì usage thấp.** | Có thể bỏ control hoặc DR capability quan trọng. | Kiểm tra criticality và obligations. |
+| **Chỉ đo cost reduction.** | Reliability/DX có thể suy giảm. | Guardrail metrics và outcome balance. |
+| **Không dành capacity cho run work.** | Incident và upgrades phá roadmap. | Portfolio capacity allocation. |
+
+## 39. Checklist vận hành
+
+### Outcomes và evidence
+
+- [ ] Mỗi initiative có persona, problem, baseline và target.
+- [ ] Output/outcome/impact được phân biệt.
+- [ ] Adoption đi cùng task success, reliability và developer feedback.
+- [ ] Measurement cohort, window và data source được công bố.
+- [ ] Attribution không vượt quá bằng chứng có được.
+
+### Maintenance và TCO
+
+- [ ] Capability có product/technical owner.
+- [ ] Run, upgrade, security, support, on-call và retire costs được đo.
+- [ ] Measured/estimated labor được phân biệt.
+- [ ] Fixed, variable, marginal và avoidable costs được tách.
+- [ ] Double counting giữa baseline, shared allocation và labor được kiểm tra.
+- [ ] Maintenance burden và opportunity cost được đưa vào scorecard.
+
+### Prioritization và lifecycle
+
+- [ ] Mandatory security/compliance/reliability work có lane riêng.
+- [ ] Value, reach, confidence, effort và cost of delay có rationale.
+- [ ] Capability có quyết định scale/improve/maintain/replace/sunset/investigate.
+- [ ] Deprecation có migration, grace period và consumer communication.
+- [ ] Roadmap có capacity cho run/improve/innovate/retire.
+- [ ] Outcome và maintenance được review sau launch.
+
+## 40. Ghi nhớ
+
+- **Ưu tiên sản phẩm theo outcome, không theo số lượng feature được phát hành.**
+- **Output, outcome và impact là các lớp khác nhau.** Mỗi initiative cần nêu persona, problem, baseline, target và measurement window.
+- **Adoption không đồng nghĩa value.** Cần xem task success, time-to-complete, reliability, security và developer feedback.
+- **Maintenance cost bao gồm run, upgrades, patches, support, on-call, compatibility, compliance và retirement.**
+- **Tách fixed, variable, marginal, avoidable và stranded costs.** Không giả định toàn bộ baseline sẽ biến mất khi retire feature.
+- **Operational effort cần gắn với capability và activity.** Không biến developer wait time thành operator labor.
+- **RICE, WSJF và value-to-cost là công cụ hỗ trợ thảo luận**, không thay thế mandatory security, compliance, reliability và human judgment.
+- **Đánh giá cả cost of doing và cost of delay.** Việc trì hoãn upgrade hoặc giảm toil cũng có chi phí.
+- **Mỗi capability cần lifecycle decision:** scale, improve, maintain, consolidate, replace, sunset hoặc investigate.
+- **Sunset cần migration, communication, grace period và verification.**
+- **Cân bằng run, improve, innovate và retire** để maintenance không ăn hết capacity roadmap.
+- **IDP là sản phẩm nội bộ:** roadmap tốt phải làm developer hoàn thành công việc nhanh và an toàn hơn trong khi giữ chi phí vận hành ở mức có thể duy trì.
+
+**Câu hỏi tự ôn tập:** Một IDP tăng adoption và giảm time-to-ready nhưng support tickets, compatibility work và on-call burden cũng tăng; một số features ít dùng, một dependency sắp end-of-support và security có deadline. Hãy thiết kế **outcome tree, baseline/guardrail metrics, maintenance TCO, evidence confidence, prioritization scorecard, mandatory work lane, run/improve/innovate/retire allocation, feature lifecycle decisions và post-launch review**. Làm thế nào điều chỉnh roadmap để tăng giá trị developer mà không tích lũy chi phí duy trì vượt khả năng của platform team?

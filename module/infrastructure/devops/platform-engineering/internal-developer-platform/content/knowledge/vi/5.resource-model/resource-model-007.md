@@ -1,340 +1,942 @@
 # Phân biệt trạng thái mong muốn, trạng thái quan sát được và trạng thái hiệu lực
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Để những thao tác này có thể tự động hóa và phục hồi khi gặp lỗi, nền tảng cần mô hình hóa trạng thái tài nguyên một cách rõ ràng. Ba khái niệm quan trọng là **trạng thái mong muốn** (desired state), **trạng thái quan sát được** (observed state) và **trạng thái hiệu lực** (effective state).
+Một lập trình viên mở **Internal Developer Platform (IDP)**, chọn dịch vụ <code>booking-api</code>, yêu cầu PostgreSQL cho staging và nhấn **Tạo**. Portal thông báo đã tiếp nhận; ít phút sau cloud provider đã có database, nhưng ứng dụng chưa thể kết nối vì quyền truy cập chưa cấu hình xong. Ở thời điểm này, database “đã được yêu cầu”, “đã tồn tại” hay “đã sẵn sàng”? Câu trả lời phụ thuộc **đang hỏi về loại trạng thái nào**.
 
-Ba trạng thái trả lời ba câu hỏi khác nhau:
+IDP được thiết kế như một sản phẩm nội bộ để developer tự tạo dịch vụ, cấp tài nguyên và triển khai theo **golden path**. Đằng sau một thao tác tự phục vụ có thể là service catalog, policy engine, controller, Kubernetes, công cụ IaC, secret manager và cloud provider. Các hệ thống ấy thay đổi ở thời điểm khác nhau; có bước thành công nhưng bước khác thất bại. Vì vậy, chương **Mô hình tài nguyên** của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM** cần phân biệt ba lớp:
 
-- **Desired state:** người dùng hoặc hệ thống khai báo muốn tài nguyên có cấu hình và vòng đời như thế nào?
-- **Effective state:** sau khi áp dụng mặc định, policy, quota, phụ thuộc và khả năng của provider, cấu hình mục tiêu nào thực sự được chấp nhận để thực thi?
-- **Observed state:** hệ thống đích đang có tài nguyên và cấu hình thực tế ra sao tại thời điểm quan sát?
+1. **Trạng thái mong muốn (desired state):** tài nguyên *được yêu cầu phải như thế nào*.
+2. **Trạng thái hiệu lực (effective state):** cấu hình mục tiêu *được nền tảng chấp thuận sau khi áp dụng default, policy, class và placement*.
+3. **Trạng thái quan sát được (observed state):** bộ điều khiển *thực sự xác nhận điều gì từ hạ tầng hoặc workload*.
 
-Ví dụ, lập trình viên yêu cầu một database development có dung lượng 20 GB. Policy của nền tảng giới hạn môi trường development ở 10 GB và template mặc định bật mã hóa. Yêu cầu ban đầu là desired state. Sau khi chuẩn hóa, kiểm tra policy và áp dụng mặc định, effective state có thể là database 10 GB, có mã hóa. Provider trả về thông tin database thực tế đang tồn tại là observed state. Nếu provider mới cấp được database 8 GB hoặc mã hóa chưa bật, observed state chưa khớp effective state và controller cần tiếp tục xử lý hoặc báo lỗi.
+Ba lớp này có thể khác nhau trong lúc cấp phát, cập nhật, di chuyển hoặc thu hồi. Sự khác biệt không mặc nhiên là lỗi, nhưng luôn cần được **giải thích và theo dõi**.
 
-## 1. Ba khái niệm và mối quan hệ
+Bài học hướng tới thiết kế hợp đồng trạng thái đáng tin để **service catalog**, **template**, **self-service API**, chính sách bảo vệ và vận hành nền tảng nhất quán, đồng thời tạo dữ liệu đo trải nghiệm nhà phát triển. Các schema, tên trường và endpoint đều là **minh họa cho IDP giả định**, không phải API chính thức của một sản phẩm cụ thể.
 
-### Trạng thái mong muốn (desired state)
+## 1. Mục tiêu học tập
 
-Desired state biểu diễn ý định khai báo về tài nguyên. Nó thường đến từ thao tác self-service của lập trình viên, template, cấu hình do team quản lý hoặc một hệ thống tự động. Desired state có thể mô tả:
+Sau bài này, bạn có thể:
 
-- Tài nguyên cần tồn tại hay cần được thu hồi.
-- Loại tài nguyên, kích thước, vùng, runtime và phiên bản.
-- Cấu hình mạng, nhãn, quyền truy cập và chính sách backup.
-- Quan hệ với service, môi trường hoặc tài nguyên phụ thuộc.
-- Các thuộc tính vận hành như số replica, giới hạn CPU/memory hoặc thời gian tồn tại.
+1. Giải thích sự khác nhau giữa desired, effective và observed bằng ví dụ cấp tài nguyên.
+2. Phân biệt thêm **requested input**, **admitted desired**, **implementation plan**, **last-applied**, **runtime health** và **operation result**.
+3. Thiết kế schema tách trường developer được khai báo và trường controller có thẩm quyền cập nhật.
+4. Theo dõi generation, effective revision, observed generation, nguồn quan sát và timestamp để biết trạng thái có đáng tin không.
+5. Viết định nghĩa Ready dựa trên các điều kiện của hợp đồng, không chỉ dựa trên một Boolean từ provider.
+6. Thiết kế vòng lặp reconciliation, phân loại drift và lựa chọn hành động sửa an toàn.
+7. Phân tích trường hợp policy đổi, provider chậm, mất kết nối, kết quả một phần và sự kiện đến lệch thứ tự.
+8. Đề xuất bài kiểm thử, runbook và các chỉ số như time to Ready, reconciliation lag và stale observation rate.
 
-Desired state nên mô tả kết quả mà người dùng muốn đạt được thay vì liệt kê từng lệnh phải chạy. Ví dụ, “đảm bảo namespace `team-commerce-dev` tồn tại với quota 4 CPU và 8 GiB memory” là một khai báo trạng thái. Controller có thể quyết định cần tạo mới, cập nhật hay không làm gì dựa trên trạng thái hiện tại.
+## 2. Ba trạng thái trên cùng một tài nguyên
 
-Desired state thường được lưu bền vững và có phiên bản. Khi người dùng thay đổi cấu hình từ 4 CPU lên 6 CPU, nền tảng cần biết đó là một thế hệ cấu hình mới để theo dõi việc thực thi và tránh nhầm kết quả cũ với yêu cầu mới.
+Nhóm <code>team-rentals</code> quản lý **System** <code>rental-core</code>, **Service** <code>booking</code>, **Component** <code>booking-api</code>. Developer yêu cầu database ở **Environment** <code>staging</code>:
 
-### Trạng thái quan sát được (observed state)
+- **Desired:** PostgreSQL 16, class standard, dung lượng **tối thiểu** 20 GiB, consumer <code>booking-api</code>.
+- **Effective:** platform chọn 25 GiB do backend cấp theo bậc, backup policy <code>staging-standard</code> và private network profile theo class.
+- **Observed:** provider tạo PostgreSQL 16 với 25 GiB; ban đầu chưa có binding, sau đó controller xác nhận quyền và kết nối.
 
-Observed state là dữ liệu đọc được từ hệ thống thực thi hoặc provider, phản ánh tình trạng tài nguyên tại thời điểm quan sát. Nguồn có thể là Kubernetes API, cloud API, database service, hệ thống CI/CD hoặc một controller chuyên biệt.
+| Thời điểm | Desired | Effective | Observed | Ready? |
+| --- | --- | --- | --- | --- |
+| T0 — request mới gửi | Người dùng đề xuất thông số | Chưa được resolve | Chưa có instance | Chưa |
+| T1 — admission thành công | Đã lưu đặc tả mục tiêu | Đã chọn class, backup, network, sizing | Chưa có instance | Chưa |
+| T2 — provider tạo database | Không đổi | Không đổi | Instance có thật, binding chưa có | Chưa |
+| T3 — cấu hình xong | Không đổi | Không đổi | Instance và binding đều được kiểm chứng | Có thể Ready |
 
-Observed state có thể gồm:
+Ở T3, **20 GiB desired** và **25 GiB effective/observed** không mâu thuẫn nếu hợp đồng định nghĩa <code>minStorageGiB</code> là mức tối thiểu. Nhưng nếu desired yêu cầu PostgreSQL **16** mà observed là **15**, không thể coi tài nguyên đạt yêu cầu.
 
-- Tài nguyên có tồn tại hay không.
-- ID do provider cấp, địa chỉ truy cập và thời điểm tạo.
-- Cấu hình provider báo cáo, chẳng hạn kích thước, region, replica hoặc network binding.
-- Trạng thái hoạt động như `creating`, `ready`, `degraded`, `deleting` hoặc `error`.
-- Điều kiện sức khỏe, lỗi gần nhất và thời điểm cập nhật cuối.
+### 2.1. Ba câu hỏi quan trọng
 
-Observed state là ảnh chụp theo thời gian, không phải sự thật bất biến. API của provider có thể trả dữ liệu trễ, cache có thể chưa đồng bộ và sự kiện có thể đến không đúng thứ tự. Vì vậy, hệ thống cần lưu thời điểm quan sát và nguồn dữ liệu, đồng thời có cơ chế đọc lại khi quyết định quan trọng phụ thuộc vào độ mới.
+- **Desired:** Ai yêu cầu giá trị này? Người dùng có quyền và đã khai báo điều gì?
+- **Effective:** Policy, class và capability đã chấp nhận những giá trị nào? Vì sao?
+- **Observed:** Thành phần có thẩm quyền xác nhận điều gì, lúc nào, đối với version nào?
 
-### Trạng thái hiệu lực (effective state)
-
-Trong mô hình của IDP, effective state là cấu hình mục tiêu đã được nền tảng chuẩn hóa và chấp nhận sau khi áp dụng các quy tắc có liên quan. Nó thể hiện điều mà hệ thống sẽ cố gắng duy trì ở tài nguyên thực tế.
+Ví dụ <code>class=business-critical</code> là lựa chọn mức phục vụ trong desired; <code>backupPolicy=production-recovery</code> có thể là effective; <code>lastSuccessfulBackupAt</code> là observed. Không nên thay thế lẫn nhau chỉ vì cùng liên quan khả năng phục hồi.
 
-Effective state có thể được hình thành từ:
+### 2.2. “Hiệu lực” không có nghĩa “đã áp dụng thành công”
 
-- Desired state do người dùng hoặc hệ thống gửi lên.
-- Giá trị mặc định từ template hoặc platform profile.
-- Policy về quyền, quota, vùng triển khai, bảo mật và tiêu chuẩn vận hành.
-- Các giá trị được suy ra từ môi trường hoặc quan hệ phụ thuộc.
-- Khả năng thực tế của provider và giới hạn của loại tài nguyên.
-- Các biến đổi được chấp thuận trong quá trình admission hoặc provisioning.
+Trong bài này, **effective state** là **mục tiêu cụ thể đã được chấp thuận sau khi áp dụng các quy tắc nền tảng**, chứ không phải bằng chứng runtime đã đạt mục tiêu.
 
-Effective state giúp phân biệt ý định ban đầu với cấu hình hợp lệ mà nền tảng có thể triển khai. Nó cũng tạo ra điểm kiểm tra rõ ràng trước khi gọi provider. Nếu yêu cầu không thể được chấp nhận, hệ thống cần từ chối hoặc đưa vào trạng thái chờ quyết định; không nên âm thầm tạo một effective state khác mà người dùng không được thông báo.
+Từ “effective configuration” ở một số hệ thống có thể chỉ cấu hình đang chạy thực sự. Để tránh nhập nhằng, ta dùng:
 
-Thuật ngữ effective state có thể được các nền tảng khác nhau sử dụng theo cách khác nhau. Trong bài này, nó được dùng theo nghĩa “cấu hình mục tiêu đã giải quyết và được chấp thuận”. Nó không đồng nghĩa với observed state, vốn mô tả kết quả đang có ở hệ thống đích.
+- <code>effectiveSpec</code> cho cấu hình mục tiêu đã resolve.
+- <code>lastApplied</code> cho cấu hình controller đã gửi lệnh tới provider.
+- <code>observedSpec</code> cho cấu hình thực tế đọc được.
+- <code>conditions</code> cho kết luận có bằng chứng về các điều kiện hợp đồng.
 
-## 2. Luồng từ ý định đến tài nguyên thực tế
+Controller đã gửi lệnh thành công **chưa đủ** để tuyên bố observed đã đạt.
 
-Ba trạng thái tạo thành một chu trình kiểm soát:
+## 3. Phân biệt các thuật ngữ liên quan
 
-```mermaid
-flowchart TB
-    USER["Lập trình viên / Template / Automation"] --> DES["Desired state<br/>Ý định khai báo"]
-    DES --> VALIDATE["Chuẩn hóa và kiểm tra<br/>Identity · Policy · Quota · Defaults"]
-    VALIDATE -->|Được chấp nhận| EFF["Effective state<br/>Cấu hình mục tiêu"]
-    VALIDATE -->|Không hợp lệ| REJECT["Từ chối hoặc chờ phê duyệt"]
-    EFF --> CTRL["Controller / Reconciler"]
-    CTRL --> PROVIDER["Cloud · Kubernetes · Database · CI/CD"]
-    PROVIDER --> OBS["Observed state<br/>Tình trạng thực tế"]
-    OBS --> COMPARE["So sánh và đánh giá sai lệch"]
-    COMPARE -->|Đã khớp| READY["Converged / Ready"]
-    COMPARE -->|Còn sai lệch| CTRL
-    COMPARE -->|Lỗi hoặc cần quyết định| ACTION["Retry · Escalate · Approval"]
-    ACTION --> CTRL
-```
+| Khái niệm | Mục đích | Nguồn có thẩm quyền | Đã chứng minh sử dụng được? |
+| --- | --- | --- | --- |
+| **Requested input** | Payload người dùng ban đầu gửi | Caller đã xác thực | Không |
+| **Admitted desired** | Đặc tả mục tiêu được API chấp nhận và lưu | API/registry | Không |
+| **Effective target** | Mục tiêu sau default, policy và capability | Admission/planner | Không |
+| **Implementation plan** | Cách thực hiện mục tiêu ở backend | Planner/workflow | Không |
+| **Last-applied** | Cấu hình hoặc lệnh controller từng gửi | Controller | Chưa chắc |
+| **Observed state** | Thuộc tính đã đọc/kiểm chứng từ backend | Controller/adapter/telemetry | Có bằng chứng một phần |
+| **Readiness** | Các điều kiện sử dụng đã đạt theo product contract | Controller/tổng hợp có thẩm quyền | Có, nếu observation đủ mới |
+| **Operation result** | Kết quả một lần tạo/sửa/xóa | Workflow/operation store | Là lịch sử, không phải health lâu dài |
+| **Runtime health** | Khả năng phục vụ ở thời điểm hiện tại | Runtime/observability | Không đồng nghĩa lifecycle |
 
-Luồng điển hình gồm các bước:
+Ví dụ một operation <code>ProvisionDatabase</code> đã <code>Succeeded</code> hôm qua, nhưng hôm nay database bị mất kết nối: **operation vẫn Succeeded**, trong khi resource health có thể chuyển <code>Degraded</code>. Một service trong lifecycle <code>active</code> cũng có thể gặp sự cố production mà không cần chuyển lifecycle sang <code>retired</code>.
 
-1. Người dùng gửi desired state qua portal, CLI hoặc API.
-2. API xác thực principal, kiểm tra quyền và xác nhận dữ liệu đầu vào.
-3. Nền tảng áp dụng defaults, policy, quota và thông tin phụ thuộc để tính effective state.
-4. Nếu yêu cầu được chấp nhận, hệ thống lưu cấu hình mục tiêu và tạo hoặc cập nhật workflow.
-5. Controller hoặc worker gọi provider để đưa tài nguyên về effective state.
-6. Hệ thống đọc observed state từ provider và so sánh với effective state.
-7. Nếu đã khớp theo tiêu chí đã định nghĩa, tài nguyên được đánh dấu hội tụ; nếu chưa, controller tiếp tục reconcile hoặc báo lỗi cần can thiệp.
+### 3.1. Request không nhất thiết đã trở thành desired
 
-Một request được tiếp nhận thành công không có nghĩa tài nguyên đã sẵn sàng. Tương tự, một lệnh provider trả về thành công chưa chắc chứng minh mọi thuộc tính mong muốn đã được áp dụng. Nền tảng cần xác nhận observed state theo điều kiện readiness thay vì chỉ dựa vào kết quả của một API call.
+Một payload sai schema hoặc bị từ chối bởi quyền và policy không phải **desired state đã chấp thuận**. Nền tảng có thể ghi nhận rejected request vào audit, nhưng phải phân biệt nó với đối tượng logic đã được quản lý.
 
-## 3. Ví dụ: cấp namespace development
+### 3.2. Effective là một cam kết có giới hạn
 
-Giả sử `team-commerce` yêu cầu namespace Kubernetes có quota CPU và memory cụ thể.
+Khi effective chọn class <code>standard</code>, platform có trách nhiệm giải thích hành vi của class: các engine/version được hỗ trợ, backup, network, quota, điều kiện Ready và vận hành. Nếu provider thực tế không thể đáp ứng, controller cần báo <code>Blocked</code> hoặc lỗi rõ ràng, không âm thầm làm yếu contract.
 
-**Desired state do người dùng khai báo:**
+## 4. Kiến trúc control loop của IDP
 
-```yaml
-resource:
-  kind: namespace
-  name: team-commerce-dev
-  environment: development
-  owner: team-commerce
-  requested:
-    cpu: "6"
-    memory: 12Gi
-    networkAccess: internal
-```
-
-Policy của tổ chức giới hạn namespace development ở 4 CPU và 8 GiB memory. Template mặc định yêu cầu label owner, environment và bật network policy nội bộ. Sau khi đánh giá, nền tảng tạo effective state:
-
-```yaml
-resource:
-  kind: namespace
-  name: team-commerce-dev
-  owner: team-commerce
-  effective:
-    cpuQuota: "4"
-    memoryQuota: 8Gi
-    networkAccess: internal
-    labels:
-      owner: team-commerce
-      environment: development
-    networkPolicy: default-internal
-  policyVersion: dev-namespace-v3
-```
-
-Trong ví dụ này, effective state nhỏ hơn mức CPU và memory người dùng yêu cầu. Đây là một thay đổi có ý nghĩa đối với người dùng, vì vậy IDP cần trả thông tin rằng quota đã áp dụng giới hạn 4 CPU và 8 GiB, kèm đường dẫn yêu cầu nâng quota nếu có quy trình ngoại lệ. Nếu policy quy định yêu cầu vượt quota phải bị từ chối thay vì tự giảm, kết quả phải là deny; nền tảng không được tự chọn cách diễn giải khác.
-
-Sau khi controller gửi cấu hình tới Kubernetes, observed state có thể được đọc như sau:
-
-```yaml
-observed:
-  exists: true
-  phase: Active
-  cpuQuota: "4"
-  memoryQuota: 8Gi
-  labels:
-    owner: team-commerce
-    environment: development
-  networkPolicy: default-internal
-  lastObservedAt: "2026-12-01T09:20:00Z"
-```
-
-Nếu các thuộc tính được quản lý đã khớp với effective state và các điều kiện readiness đạt yêu cầu, resource có thể được đánh dấu `Ready`. Nếu namespace tồn tại nhưng network policy chưa được tạo, observed state vẫn chưa hội tụ và controller cần tiếp tục thực hiện bước còn thiếu.
-
-## 4. Tính toán effective state một cách minh bạch
-
-Effective state không nên là một phép biến đổi khó giải thích. Nền tảng cần xác định thứ tự áp dụng và nguồn của từng giá trị. Một trình tự thường dùng là:
-
-1. Xác thực cấu trúc và kiểu dữ liệu của yêu cầu.
-2. Xác định principal, team, service và môi trường liên quan.
-3. Nạp template version và defaults áp dụng.
-4. Đánh giá policy, quota, giới hạn và điều kiện phê duyệt.
-5. Chuẩn hóa đơn vị, tên, nhãn và các tham số provider.
-6. Kiểm tra capability của provider và các phụ thuộc bắt buộc.
-7. Tạo effective state, ghi nhận nguồn giá trị và policy version.
-
-Thứ tự cụ thể có thể khác nhau. Ví dụ, policy có thể cấm một giá trị ngay khi nhận request, hoặc áp dụng một default bắt buộc sau khi template được chọn. Điều quan trọng là các quy tắc không mâu thuẫn, có thứ tự xác định và có thể kiểm thử.
-
-### Phân biệt mặc định, ràng buộc và ghi đè
-
-- **Default:** giá trị được điền khi người dùng không cung cấp, ví dụ storage class mặc định.
-- **Constraint:** giới hạn mà giá trị phải tuân thủ, ví dụ tối đa 4 CPU cho môi trường development.
-- **Mutation có kiểm soát:** biến đổi giá trị theo quy tắc công bố, ví dụ thêm label bắt buộc hoặc chuẩn hóa tên.
-- **Override được phê duyệt:** ngoại lệ có owner, lý do, thời hạn và audit record.
-
-Không nên gộp tất cả thành “giá trị cuối” mà không giữ nguồn gốc. Khi người dùng thắc mắc vì sao yêu cầu 6 CPU nhưng chỉ được cấp 4 CPU, nền tảng cần giải thích được policy nào đã áp dụng, phiên bản nào và có cách yêu cầu ngoại lệ hay không.
-
-### Yêu cầu không thể thỏa mãn
-
-Nếu provider không hỗ trợ thuộc tính bắt buộc hoặc policy xung đột với template, nền tảng cần có quyết định rõ ràng:
-
-- Từ chối request với mã lỗi và lý do có thể hành động.
-- Yêu cầu người dùng chọn một cấu hình khác.
-- Chuyển sang trạng thái chờ phê duyệt nếu quy trình cho phép ngoại lệ.
-- Chọn một provider hoặc profile thay thế nếu lựa chọn đó đã được công bố và được người dùng chấp thuận.
-
-Không được âm thầm bỏ qua một thuộc tính bảo mật hoặc thay đổi cấu hình quan trọng chỉ để workflow báo thành công.
-
-## 5. Reconciliation: đưa trạng thái thực tế về mục tiêu
-
-Reconciliation là quá trình liên tục hoặc lặp lại so sánh trạng thái quan sát được với trạng thái mục tiêu, rồi thực hiện hành động cần thiết để giảm sai lệch. Controller thường thực hiện vòng lặp này.
-
-Một vòng reconcile có thể diễn ra như sau:
-
-1. Đọc effective state và phiên bản mong muốn hiện tại.
-2. Đọc observed state từ provider hoặc cache có quy tắc freshness rõ ràng.
-3. Tính toán phần khác biệt giữa hai trạng thái.
-4. Xác định hành động cần thực hiện: create, update, wait, delete, retry hoặc escalate.
-5. Thực thi hành động bằng danh tính có quyền tối thiểu.
-6. Đọc lại observed state để xác nhận kết quả.
-7. Ghi condition, thời điểm và lỗi gần nhất; lên lịch reconcile tiếp theo nếu cần.
-
-Ví dụ pseudo-code:
-
-```text
-function reconcile(resource):
-    target = loadEffectiveState(resource.id)
-    actual = provider.observe(resource.providerRef)
-
-    if target.lifecycle == "absent":
-        if actual.exists:
-            provider.delete(actual.id)
-            return WAITING_FOR_DELETION
-        return CONVERGED
-
-    if not actual.exists:
-        provider.create(target)
-        return PROGRESSING
-
-    diff = compareManagedFields(target, actual)
-    if diff.isEmpty:
-        return CONVERGED
-
-    provider.apply(diff)
-    return PROGRESSING
-```
-
-Đây là pseudo-code mô tả ý tưởng. Controller thực tế cần xử lý timeout, lỗi tạm thời, retry có backoff, khóa hoặc điều phối thao tác đồng thời, giới hạn tốc độ và kết quả không xác định khi provider mất kết nối.
-
-### Idempotency và khả năng phục hồi
-
-Reconcile có thể chạy nhiều lần vì worker khởi động lại, event bị gửi lặp hoặc provider phản hồi chậm. Do đó, thao tác cần idempotent hoặc có cơ chế nhận biết hành động đã thực hiện. “Đảm bảo namespace tồn tại với cấu hình X” thường an toàn hơn “tạo namespace mới” mỗi lần controller chạy.
-
-Nếu lệnh tạo đã tới provider nhưng phản hồi bị mất, controller không nên lập tức gửi một lệnh tạo khác. Nó cần đọc lại trạng thái hoặc tra cứu theo idempotency key/resource identity để xác định kết quả trước khi retry.
-
-### Reconcile không đồng nghĩa với ghi đè mọi thay đổi
-
-Một số thuộc tính được nền tảng quản lý hoàn toàn; một số thuộc tính có thể được nhóm sản phẩm điều chỉnh; một số khác do provider tự sinh. Controller cần biết field nào thuộc quyền sở hữu của IDP và field nào phải giữ nguyên. So sánh toàn bộ object rồi ghi đè có thể xóa cấu hình do một hệ thống khác quản lý.
-
-Mô hình field ownership hoặc managed fields giúp xác định thành phần nào có quyền thay đổi từng thuộc tính. Với thay đổi thủ công ngoài băng (out-of-band), nền tảng cần policy rõ ràng: tự đưa về trạng thái hiệu lực, cảnh báo và chờ người duyệt, hay chấp nhận thay đổi rồi cập nhật desired state. Quyết định phụ thuộc mức độ nhạy cảm của tài nguyên.
-
-## 6. Drift: khi observed state khác effective state
-
-Drift là sai lệch giữa cấu hình mục tiêu và trạng thái thực tế. Drift có thể xảy ra do thay đổi thủ công, một controller khác, cập nhật provider, thao tác lỗi một phần hoặc dữ liệu trạng thái chưa kịp đồng bộ.
-
-Một số ví dụ:
-
-- Namespace bị sửa quota thủ công vượt giới hạn đã được IDP chấp nhận.
-- Network policy bị xóa ngoài dự kiến.
-- Database bị thay đổi storage class bởi một automation khác.
-- Deployment thực tế có số replica thấp hơn effective state.
-- Tài nguyên đã bị xóa trong cloud nhưng catalog vẫn ghi là đang hoạt động.
-
-Không phải mọi khác biệt đều là drift cần tự động sửa. Provider có thể thêm metadata do hệ thống quản lý; địa chỉ IP hoặc resource ID có thể được sinh động; metric quan sát có thể thay đổi liên tục. So sánh nên tập trung vào các field được quản lý và chuẩn hóa dữ liệu trước khi quyết định.
-
-### Cách xử lý drift
-
-| Cách xử lý | Khi phù hợp | Điểm cần lưu ý |
-|---|---|---|
-| Auto-remediate | Quy tắc rõ, hành động an toàn và tài nguyên thuộc quyền quản lý của IDP | Ghi audit, giới hạn tốc độ và tránh vòng lặp sửa lỗi |
-| Alert-only | Thay đổi có rủi ro hoặc cần đánh giá của con người | Cần owner và thời hạn xử lý cảnh báo |
-| Require approval | Tài nguyên production hoặc thay đổi có tác động lớn | Hiển thị diff, người phê duyệt và thời hạn |
-| Adopt observed state | Thay đổi được xác nhận là hợp lệ và cần trở thành cấu hình mục tiêu mới | Cập nhật desired/effective state và lưu lý do |
-| Quarantine / restrict | Vi phạm nghiêm trọng cần ngăn mở rộng tác động | Có quy trình phục hồi và tránh làm gián đoạn ngoài dự kiến |
-
-IDP nên phân loại drift theo mức độ nghiêm trọng và loại thuộc tính. Một label mô tả có thể chỉ cần cảnh báo; một network rule làm lộ tài nguyên có thể cần phản ứng nhanh theo policy. Mọi hành động sửa đổi nên có audit trail và khả năng truy ngược về nguyên nhân.
-
-## 7. Trạng thái hội tụ và điều kiện sẵn sàng
-
-Không nên dùng một trường `status` duy nhất để mô tả mọi khía cạnh. Tài nguyên có thể tồn tại nhưng chưa sẵn sàng; workflow có thể hoàn tất một phần; policy có thể hợp lệ nhưng provider đang mất kết nối.
-
-Một mô hình có thể dùng phase tổng quát cùng các conditions chi tiết:
-
-```yaml
+~~~mermaid
+flowchart TD
+    DEV["Developer / Template / CI"] --> API["Self-service API"]
+    API --> AUTH["Schema + Authz + Policy admission"]
+    AUTH --> DES["Desired: spec + generation"]
+    DES --> RES["Default + Capability + Placement"]
+    RES --> EFF["Effective target + provenance"]
+    EFF --> CTRL["Planner + Reconciler"]
+    CTRL --> ADAPTER["Provider Adapter / IaC / Delivery"]
+    ADAPTER --> REAL["Cloud / Kubernetes / Database"]
+    REAL --> OBS["Observed: actual + conditions"]
+    OBS --> CTRL
+    DES --> VIEW["Catalog / Portal"]
+    EFF --> VIEW
+    OBS --> VIEW
+~~~
+
+Đây không chỉ là pipeline một chiều mà còn là **vòng lặp đối soát**: controller quan sát thực tế và quyết định có cần tiếp tục hành động để làm cho nó đáp ứng mục tiêu hay không.
+
+### 4.1. Quyền ghi của mỗi lớp
+
+| Lớp | Ai được ghi | Quy tắc |
+| --- | --- | --- |
+| Desired <code>spec</code> | Người dùng hoặc automation được phân quyền, qua API | Bảo vệ theo tenant, role, environment, policy |
+| Effective <code>effectiveSpec</code> | Policy engine/planner | Ghi policy version và nguồn quyết định |
+| Operation phase | Workflow engine | Không được nhầm với readiness |
+| Observed <code>status</code> | Controller/adapter/telemetry có thẩm quyền | Bằng chứng, thời điểm, generation |
+| Audit/provenance | Thành phần nền tảng được quyền | Ai làm gì, thời điểm nào, lý do nào |
+
+Không để caller gửi <code>status.phase=Ready</code> trong create/PATCH request. Việc ẩn field trên portal không thay thế authorization ở server.
+
+## 5. Thiết kế desired state theo ý định người dùng
+
+Ví dụ một yêu cầu tự phục vụ:
+
+~~~yaml
+# Schema vi du idp.example/v1, khong phai Kubernetes CRD san co
+apiVersion: idp.example/v1
+kind: DatabaseClaim
+metadata:
+  name: booking-data
+  tenant: org-rental
+spec:
+  serviceRef: service:org-rental/booking
+  environmentRef: environment:org-rental/staging
+  engine:
+    family: postgresql
+    majorVersion: "16"
+  class: standard
+  capacity:
+    minStorageGiB: 20
+  data:
+    classification: internal
+  consumers:
+    - component:org-rental/booking-api
+~~~
+
+Developer quyết định **năng lực**, **tương thích**, **mức phục vụ**, **dung lượng tối thiểu**, **môi trường** và **consumer**. Platform quyết định cloud account, subnet, provider SKU, identity, cách triển khai backup và controller.
+
+### 5.1. Admission trước khi ghi desired
+
+API cần:
+
+1. Xác thực người gọi và ngữ cảnh tenant.
+2. Kiểm tra JSON/YAML schema, kiểu dữ liệu, enum và giá trị bắt buộc.
+3. Phân giải service/environment/component refs tới ID logic hợp lệ.
+4. Kiểm tra quyền, quota, data classification, residency và lifecycle.
+5. Đảm bảo ít nhất một cách thực hiện khả thi hoặc công bố rõ bước planning bất đồng bộ.
+6. Lưu desired cùng ID và generation theo transaction thích hợp.
+7. Trả operation ID nếu việc cấp phát cần xử lý bất đồng bộ.
+
+**202 Accepted** không nghĩa là database đã Ready. Nó chỉ là tín hiệu yêu cầu được ghi nhận để xử lý.
+
+### 5.2. Giữ nguyên ý định và ghi rõ default
+
+Nếu người dùng không chọn backup policy, class <code>standard</code> có thể đặt mặc định. Nếu muốn audit nguồn gốc giá trị, có thể lưu requested input được lọc và desired canonical spec, hoặc lưu provenance cho các trường quan trọng.
+
+Không gán các giá trị do platform chọn thành “user-specified”. Nếu default thay đổi sau này, cần phân biệt trường do người dùng quyết định với trường được nền tảng bổ sung.
+
+## 6. Effective state: giải quyết mục tiêu bằng chính sách
+
+Sau admission, platform xét class, environment, policy, capability, quota và placement. Kết quả có thể như sau:
+
+~~~yaml
+effectiveSpec:
+  resolvedDesiredGeneration: 1
+  engine:
+    family: postgresql
+    majorVersion: "16"
+  class: standard
+  capacity:
+    allocatedGiB: 25
+  backup:
+    policyRef: backup-policy:staging-standard
+  network:
+    profileRef: network-profile:private-staging
+  placement:
+    backendRef: provider-backend:db-standard-a
+    region: region-approved-a
+  policyVersion: database-policy-v2
+  capabilitySnapshot: capability-snapshot-82
+  resolvedAt: "2026-12-01T08:00:15Z"
+~~~
+
+Giá trị **25 GiB** được chọn để đáp ứng desired minimum 20 GiB theo bậc cấp phát backend. Đây là **quyết định lập kế hoạch**, chưa khẳng định provider đã cấp 25 GiB.
+
+### 6.1. Effective khác desired khi nào là hợp lệ?
+
+| Yêu cầu | Giá trị effective | Hợp lệ? |
+| --- | --- | --- |
+| Storage tối thiểu 20 GiB | Cấp 25 GiB theo bậc | Có, nếu đúng quota/cost contract |
+| PostgreSQL major version 16 | Version 15 | Không, phá tương thích |
+| Data residency trong nhóm vùng đã duyệt | Một region thuộc nhóm được phép | Có |
+| Data residency trong nhóm vùng đã duyệt | Region ngoài nhóm | Không |
+| Class standard | Backup policy chuẩn của class | Có, nếu đã công bố |
+| Không muốn public access | Network public | Không, trừ khi có thay đổi ý định được cho phép |
+
+Một **effective target không thể đáp ứng** phải được báo rõ thay vì tự động nới ràng buộc quan trọng.
+
+### 6.2. Provenance của giá trị hiệu lực
+
+Một trường có thể được giải thích bằng:
+
+~~~json
+{
+  "field": "effectiveSpec.backup.policyRef",
+  "value": "backup-policy:staging-standard",
+  "source": "platform-policy",
+  "policyVersion": "database-policy-v2",
+  "resolvedAt": "2026-12-01T08:00:15Z"
+}
+~~~
+
+Provenance quan trọng cho bảo mật, chi phí, compatibility và việc điều tra “vì sao portal cấp khác yêu cầu ban đầu”. Không nhất thiết ghi lịch sử cho mọi thuộc tính nhỏ, nhưng phải giữ đủ bằng chứng cho các quyết định có tác động.
+
+### 6.3. Effective có thể đổi mà desired không đổi
+
+Platform chuyển từ backend A sang B khi vẫn cung cấp cùng hợp đồng PostgreSQL 16, class standard và vị trí dữ liệu hợp lệ. Desired logic vẫn giữ; effective placement, instance và binding thay đổi qua workflow migration.
+
+Tương tự, default backup policy thay đổi từ v2 sang v3. Platform phải định nghĩa **resource cũ giữ policy đã chốt khi tạo**, **được tự động cập nhật**, hay **cần phê duyệt**. Không thay đổi effective của database production một cách bất ngờ nếu ảnh hưởng downtime, retention, dữ liệu hoặc chi phí.
+
+### 6.4. Đừng nhầm effective với last-applied
+
+Controller có thể đã gọi API tạo resource, nhưng provider xử lý lâu hơn. <code>lastApplied=effectiveSpec</code> chỉ cho biết lệnh được phát đi, chưa chứng minh provider hoàn tất. Quan sát lại vẫn bắt buộc.
+
+## 7. Observed state: điều thực sự đã được kiểm chứng
+
+Observed là bằng chứng về trạng thái thực tế, từ cloud provider API, Kubernetes runtime, delivery controller, secret/workload identity integration hoặc một phép kiểm tra kết nối có thẩm quyền.
+
+Một observation có chất lượng cần:
+
+- Định danh instance/deployment/binding được quan sát.
+- Phạm vi tenant, service và environment.
+- Thuộc tính thực tế có ý nghĩa với contract.
+- Nguồn quan sát và thời điểm thực hiện.
+- Desired generation/effective revision mà observation liên quan.
+- Điều kiện <code>True</code>, <code>False</code> hoặc <code>Unknown</code>.
+- Reason code và thông tin chẩn đoán phù hợp quyền truy cập.
+
+### 7.1. Instance có nhưng chưa kết nối được
+
+~~~yaml
 status:
-  phase: Progressing
-  observedGeneration: 12
+  phase: Configuring
+  observedGeneration: 1
+  lastObservedAt: "2026-12-01T08:04:00Z"
+  resourceInstanceRef: resource-instance:org-rental/ri-a125
+  observed:
+    engineMajorVersion: "16"
+    storageGiB: 25
+    backendPhase: available
   conditions:
-    - type: Accepted
-      status: "True"
-      reason: PolicyPassed
     - type: Provisioned
       status: "True"
-      reason: ProviderResourceExists
-    - type: Configured
+      reason: ProviderConfirmed
+    - type: BackupPolicySatisfied
+      status: "True"
+      reason: BackupConfigurationVerified
+    - type: ConsumerAccessReady
       status: "False"
-      reason: NetworkPolicyPending
-      message: Network policy chưa được áp dụng
-    - type: Ready
+      reason: BindingPending
+~~~
+
+Provider đã báo <code>available</code>, nhưng claim chưa Ready vì consumer binding chưa được xác minh. Nếu platform công bố Ready gồm quyền kết nối, không thể bỏ qua điều kiện đó.
+
+### 7.2. Khi các điều kiện đều đạt
+
+~~~yaml
+status:
+  phase: Ready
+  observedGeneration: 1
+  lastObservedAt: "2026-12-01T08:06:00Z"
+  resourceInstanceRef: resource-instance:org-rental/ri-a125
+  observed:
+    engineMajorVersion: "16"
+    storageGiB: 25
+    activeBindingCount: 1
+  conditions:
+    - type: Provisioned
+      status: "True"
+      reason: ProviderConfirmed
+    - type: BackupPolicySatisfied
+      status: "True"
+      reason: BackupConfigurationVerified
+    - type: ConsumerAccessReady
+      status: "True"
+      reason: ConnectionCheckPassed
+~~~
+
+**Ready không phải vĩnh viễn**. Nếu sau đó backup bị tắt hoặc binding bị mất, status hiện tại có thể chuyển <code>Degraded</code>; operation cấp phát trước đây vẫn có kết quả lịch sử <code>Succeeded</code>.
+
+### 7.3. Mức độ tin cậy của quan sát
+
+Provider báo “backup configured” không tự động chứng minh có thể phục hồi dữ liệu tới RPO cam kết. Secret object tồn tại chưa chứng minh workload có thể đọc; pod Running chưa chắc endpoint đáp ứng giao dịch nghiệp vụ. Định nghĩa Ready nên nói rõ **loại kiểm tra đã thực hiện**, **nguồn bằng chứng** và **giới hạn của kiểm tra**.
+
+## 8. Ví dụ tích hợp ba lớp trong một resource
+
+~~~yaml
+apiVersion: idp.example/v1
+kind: DatabaseClaim
+metadata:
+  id: claim-7f2a
+  tenant: org-rental
+  name: booking-data
+  generation: 2
+spec:
+  serviceRef: service:org-rental/booking
+  environmentRef: environment:org-rental/staging
+  engine:
+    family: postgresql
+    majorVersion: "16"
+  class: standard
+  capacity:
+    minStorageGiB: 40
+effective:
+  resolvedDesiredGeneration: 2
+  policyVersion: database-policy-v2
+  capacity:
+    allocatedGiB: 50
+  backupPolicyRef: backup-policy:staging-standard
+  networkProfileRef: network-profile:private-staging
+status:
+  phase: Provisioning
+  observedGeneration: 1
+  lastObservedAt: "2026-12-01T08:15:00Z"
+  resourceInstanceRef: resource-instance:org-rental/ri-a125
+  observed:
+    storageGiB: 25
+  conditions:
+    - type: SpecReconciled
       status: "False"
-      reason: NotConverged
-  lastObservedAt: "2026-12-01T09:20:00Z"
-```
+      reason: CapacityIncreasePending
+    - type: ResourceAvailable
+      status: "True"
+      reason: ProviderAvailable
+~~~
 
-Ví dụ trên cho thấy tài nguyên đã được chấp nhận và provider đã tạo, nhưng cấu hình network policy còn thiếu nên chưa `Ready`. `observedGeneration` giúp biết controller đã xử lý tới phiên bản desired state nào. Nếu người dùng cập nhật cấu hình lên generation 13, trạng thái từ generation 12 không được trình bày như kết quả của yêu cầu mới.
+Desired **generation 2** yêu cầu tối thiểu 40 GiB; effective generation 2 đã chọn 50 GiB; observed mới phản ánh 25 GiB của **generation 1**. Tài nguyên có thể vẫn phục vụ ở cấu hình cũ, nhưng **không được nói yêu cầu mới đã hội tụ**.
 
-Điều kiện `Ready` nên được định nghĩa theo loại tài nguyên. Với namespace, có thể cần namespace tồn tại, quota và network policy đã áp dụng. Với database, có thể cần instance sẵn sàng, endpoint truy cập được và backup policy đã xác nhận. Với pipeline, có thể cần cấu hình hợp lệ và một lần chạy kiểm tra thành công. Điều kiện này nên phản ánh khả năng người dùng có thể tiếp tục công việc.
+Một portal tốt có thể hiển thị **“Đang nâng dung lượng; vẫn phục vụ bằng cấu hình cũ”**, thay vì chỉ “OK” hoặc “Lỗi”.
 
-## 8. Phiên bản, lịch sử và khả năng truy vết
+### 8.1. Generation không phải ETag
 
-Desired state, effective state và observed state cần được gắn với định danh và thời điểm để có thể giải thích lịch sử. Một record hữu ích có thể bao gồm:
+- **Generation:** thường tăng khi desired spec thay đổi.
+- **Resource version/ETag:** có thể thay đổi khi bất kỳ phần nào của bản ghi được cập nhật; dùng cho optimistic concurrency.
 
-| Trường | Mục đích |
-|---|---|
-| `resourceId` | Định danh ổn định của tài nguyên trong IDP |
-| `generation` | Phiên bản desired state hiện tại |
-| `effectiveRevision` | Phiên bản cấu hình mục tiêu đã được chấp nhận |
-| `policyVersion` | Phiên bản policy đã dùng khi tính effective state |
-| `templateVersion` | Phiên bản template hoặc profile liên quan |
-| `observedGeneration` | Generation mà controller đã quan sát và xử lý |
-| `providerRef` | Định danh tài nguyên ở hệ thống đích |
-| `lastObservedAt` | Thời điểm lấy observed state gần nhất |
-| `conditions` | Các điều kiện tiến độ, sức khỏe và hội tụ |
-| `correlationId` | Liên kết request, workflow, event và log |
+Không mặc định hai giá trị tương đương. Khi caller PATCH spec, có thể dùng <code>If-Match</code> để tránh ghi đè cập nhật của người khác.
 
-Khi một yêu cầu thất bại, người vận hành cần biết desired state ban đầu, effective state sau policy, observed state trước và sau hành động, cùng lỗi provider trả về. Dữ liệu này giúp xác định lỗi xuất phát từ đầu vào, policy, controller, provider hay một thay đổi bên ngoài.
+### 8.2. Generation cũng không thay effective revision
 
-Không nhất thiết lưu mọi bản quan sát thô mãi mãi. Nền tảng cần xác định retention theo mục đích: trạng thái hiện tại phục vụ điều khiển, lịch sử thay đổi phục vụ audit, telemetry phục vụ phân tích và log chi tiết phục vụ điều tra. Dữ liệu nhạy cảm cần được giới hạn quyền đọc và thời gian lưu.
+Nếu desired không thay đổi nhưng policy version mới làm effective backup policy đổi, <code>observedGeneration</code> có thể đã bằng desired generation mà **backend vẫn chưa đáp ứng effective target mới**. Do đó cần <code>effectiveRevision</code>, <code>policyRevision</code> hoặc cách liên kết tương đương.
 
-## 9. Những lỗi mô hình hóa thường gặp
+~~~text
+desiredGeneration        = 2
+effectiveRevision        = 5
+observedGeneration       = 2
+observedEffectiveRevision = 4
 
-| Lỗi | Hệ quả | Cách cải thiện |
-|---|---|---|
-| Coi request được tiếp nhận là tài nguyên đã sẵn sàng | Người dùng bắt đầu sử dụng khi provisioning chưa hoàn tất | Tách request/job state khỏi resource readiness |
-| Dùng desired state như observed state | Hệ thống báo cấu hình mục tiêu như thể provider đã áp dụng | Lưu và đọc observed state từ nguồn thực thi |
-| Không lưu effective state hoặc policy version | Khó giải thích vì sao cấu hình cuối khác yêu cầu | Ghi cấu hình đã giải quyết, nguồn giá trị và policy version |
-| Tự giảm hoặc thay đổi yêu cầu mà không thông báo | Người dùng không biết tài nguyên được cấp khác ý định | Công bố mutation, giải thích policy hoặc từ chối |
-| Retry lệnh create không idempotent | Có thể tạo tài nguyên trùng và phát sinh chi phí | Dùng stable identity, idempotency và observe-before-retry |
-| Reconcile mọi field trong object | Ghi đè thay đổi do provider hoặc hệ thống khác quản lý | Xác định managed fields và ownership |
-| Tự sửa mọi drift | Có thể gây gián đoạn hoặc xung đột với thay đổi hợp lệ | Phân loại drift, áp dụng approval hoặc alert khi cần |
-| Không gắn trạng thái với generation | Kết quả cũ có thể bị hiểu là kết quả của yêu cầu mới | Dùng generation và observedGeneration |
-| Không lưu thời điểm quan sát | Người dùng không biết dữ liệu trạng thái đã cũ hay mới | Lưu lastObservedAt và quy tắc freshness |
+Kết luận: desired của ứng dụng đã được xử lý,
+nhưng effective policy revision 5 chưa được xác nhận.
+~~~
 
-## 10. Câu hỏi kiểm tra thiết kế
+## 9. Vòng lặp reconciliation: đưa thực tế về gần mục tiêu
 
-Khi xây dựng mô hình tài nguyên cho IDP, hãy kiểm tra:
+~~~mermaid
+flowchart TD
+    EVENT["Spec đổi / policy đổi / periodic scan"] --> LOAD["Đọc desired + revision"]
+    LOAD --> RES["Resolve effective + policy"]
+    RES --> READ["Quan sát provider và binding"]
+    READ --> DIFF{"Đáp ứng effective contract?"}
+    DIFF -->|"Có"| READY["Cập nhật Ready/conditions theo revision"]
+    DIFF -->|"Không"| CLASS["Phân loại chênh lệch & mức rủi ro"]
+    CLASS -->|"Tự sửa an toàn"| PLAN["Lập kế hoạch idempotent"]
+    PLAN --> APPLY["Thực thi + quan sát lại"]
+    APPLY --> READ
+    CLASS -->|"Cần approval"| WAIT["Blocked / WaitingForApproval"]
+    CLASS -->|"Không khả thi"| FAIL["Unsatisfiable + reason"]
+    READY --> NEXT["Đợi sự kiện hoặc chu kỳ sau"]
+    WAIT --> NEXT
+    FAIL --> NEXT
+    NEXT --> EVENT
+~~~
 
-1. Desired state được tạo từ đâu, ai có quyền thay đổi và mỗi thay đổi có generation hay không?
-2. Những defaults, policy, quota và phụ thuộc nào tham gia tính effective state?
-3. Khi effective state khác desired state, người dùng có được giải thích và chấp thuận theo quy tắc không?
-4. Observed state đến từ nguồn nào, có timestamp và quy tắc freshness hay không?
-5. Controller so sánh những field nào, ai sở hữu từng field và cách tránh ghi đè thay đổi hợp lệ ra sao?
-6. Reconcile có an toàn khi chạy lặp, worker khởi động lại hoặc provider trả kết quả không xác định không?
-7. Drift được phân loại và xử lý theo mức độ rủi ro như thế nào?
-8. Điều kiện `Ready` được định nghĩa riêng cho từng loại tài nguyên ra sao?
-9. Người vận hành có thể truy vết từ request đến effective state, provider action và observed state không?
+Mục tiêu của reconciliation là **hội tụ theo ngữ nghĩa contract**, không phải làm hai JSON giống nhau từng byte.
 
-Khi tách bạch desired state, effective state và observed state, IDP có thể giải thích rõ người dùng đã yêu cầu điều gì, nền tảng chấp nhận cấu hình nào và hệ thống thực tế đang ở đâu. Đây là nền tảng để controller reconcile an toàn, phát hiện drift, phục hồi sau lỗi và cung cấp trạng thái đáng tin cậy cho lập trình viên.
+### 9.1. Pseudocode khái niệm
+
+~~~typescript
+// Pseudocode minh hoa, khong phai SDK hay controller production
+async function reconcile(claimId: string): Promise<void> {
+  const claim = await registry.getClaim(claimId);
+  const desiredGeneration = claim.metadata.generation;
+  const effective = await policy.resolve(claim.spec, claim.context);
+
+  if (!effective.satisfiable) {
+    await registry.setCondition(claimId, desiredGeneration, {
+      type: "Ready",
+      status: "False",
+      reason: "UnsatisfiablePolicyOrCapability"
+    });
+    return;
+  }
+
+  const observed = await adapter.observe(claim.resourceInstanceRef);
+  const comparison = compareContract(effective.target, observed);
+
+  if (comparison.satisfied) {
+    await registry.storeObservation(claimId, {
+      desiredGeneration,
+      effectiveRevision: effective.revision,
+      observed,
+      ready: true
+    });
+  } else if (comparison.requiresApproval) {
+    await registry.setCondition(claimId, desiredGeneration, {
+      type: "Ready",
+      status: "False",
+      reason: "ApprovalRequired"
+    });
+  } else {
+    await adapter.applyIdempotently(effective.plan, claim.operationKey);
+    await queue.reconcileLater(claimId);
+  }
+}
+~~~
+
+Đây là cấu trúc logic, chưa xử lý đầy đủ race, cancellation, retry, timeout, concurrent controller và audit. Một triển khai thật phải bảo vệ các thao tác đó và không đánh dấu observation của generation cũ thành bằng chứng cho generation mới.
+
+### 9.2. So sánh theo ngữ nghĩa
+
+~~~text
+Desired:   minStorageGiB = 20
+Effective: allocatedGiB  = 25
+Observed:  storageGiB    = 25
+=> Hợp lệ nếu class, quota và contract cho phép.
+
+Desired:   engineMajorVersion = 16
+Effective: engineMajorVersion = 16
+Observed:  engineMajorVersion = 15
+=> Không đạt compatibility, không Ready.
+~~~
+
+Cần bỏ qua khác biệt metadata vô hại; đồng thời kiểm tra chặt những constraint liên quan dữ liệu, quyền và khả năng tương thích.
+
+### 9.3. Controller phải quan sát lại sau apply
+
+Một API provider trả thành công có thể chỉ nghĩa là **đã nhận yêu cầu thay đổi**. Sau <code>apply</code>, controller phải đọc lại trạng thái, xác nhận config thực và chỉ cập nhật Ready khi hợp đồng đủ điều kiện.
+
+## 10. Readiness, phase, condition và health
+
+| Phase của claim | Ý nghĩa | Điều cần thể hiện |
+| --- | --- | --- |
+| **Pending** | Chưa đủ kết quả để tiến hành | Yêu cầu đã được nhận |
+| **Planning** | Đang kiểm tra policy/placement | Chưa cấp phát |
+| **Provisioning** | Backend đang tạo/sửa resource | Tiến độ và operation |
+| **Configuring** | Đang thiết lập backup/network/binding | Provider có thể đã có instance |
+| **Ready** | Các điều kiện sản phẩm đã được chứng minh | Có thể sử dụng theo contract |
+| **Degraded** | Một phần cam kết hiện không đạt | Reason và tác động |
+| **Blocked** | Cần thay đổi yêu cầu, approval hoặc xử lý capacity | Hành động khắc phục |
+| **Deleting** | Đang thu hồi | Không cấp kết nối mới |
+| **Deleted** | Đã thu hồi theo chính sách | Audit/tombstone và retention |
+
+Một **phase** không đủ diễn đạt hết chi tiết. Nên có **conditions**:
+
+- <code>True</code>: có bằng chứng điều kiện đạt.
+- <code>False</code>: có bằng chứng điều kiện không đạt.
+- <code>Unknown</code>: thiếu bằng chứng tin cậy ở thời điểm hiện tại.
+
+Không đổi <code>Unknown</code> thành <code>True</code> chỉ vì quan sát lần trước tốt, cũng không coi <code>Unknown</code> là bằng chứng resource chắc chắn đã hỏng.
+
+### 10.1. Định nghĩa Ready là hợp đồng sản phẩm
+
+Với DatabaseClaim standard, Ready có thể yêu cầu:
+
+1. Provider xác nhận instance đã tồn tại và hoạt động ở mức cần thiết.
+2. Engine/version tương thích.
+3. Storage đạt mức tối thiểu và effective class.
+4. Backup, encryption và network policy đạt.
+5. Consumer binding được thiết lập với danh tính phù hợp.
+6. Connection check theo phạm vi đã công bố thành công.
+7. Observation áp dụng cho desired/effective revision hiện tại và đủ mới.
+
+Nếu chỉ kiểm tra “provider resource available” thì không nên hứa toàn bộ các điều kiện này đã được xác nhận.
+
+### 10.2. Triển khai workload cần điều kiện riêng
+
+Đối với Deployment, Ready có thể xét artifact digest, số replica available, probes, traffic routing, rollout và dependency bindings. Service lifecycle <code>active</code> không đồng nghĩa mọi deployment đang khỏe. Mỗi product class cần **định nghĩa Readiness và nguồn quan sát** phù hợp.
+
+## 11. Eventual consistency và độ trễ quan sát
+
+Trong hệ phân tán, sau khi desired được ghi, controller và provider có thể chưa kịp cập nhật. Một khoảng lệch là bình thường nếu API biểu diễn rõ.
+
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    participant API as Self-service API
+    participant Store as Desired Registry
+    participant Ctrl as Controller
+    participant Prov as Provider
+    Dev->>API: PATCH storage min 20 → 40
+    API->>Store: Lưu generation 2
+    API-->>Dev: Accepted + operationId
+    Ctrl->>Store: Đọc generation 2
+    Ctrl->>Prov: Yêu cầu cấp 50 GiB
+    Prov-->>Ctrl: Đã nhận, đang xử lý
+    Dev->>API: GET DatabaseClaim
+    API-->>Dev: desired g2, effective 50, observed g1=25
+    Prov-->>Ctrl: Đã cấp 50 GiB
+    Ctrl->>Store: observedGeneration=2, Ready
+    Dev->>API: GET DatabaseClaim
+    API-->>Dev: Đã hội tụ theo generation 2
+~~~
+
+Ngay cả khi resource cũ còn phục vụ, cần cho biết **phiên bản mục tiêu mới chưa hoàn tất**.
+
+### 11.1. Freshness là đặc tính của từng trường
+
+Một repository owner có thể ít thay đổi, nhưng replica/health có thể thay mỗi giây. Backup restore test có lịch kiểm chứng riêng. Vì vậy <code>observedAt</code> và ngưỡng <code>stale</code> phải phù hợp từng loại bằng chứng; không có một TTL chung cho mọi condition.
+
+### 11.2. Không lấy event làm nguồn chân lý duy nhất
+
+Nếu event mất, desired vẫn phải được controller phát hiện qua scan hoặc cơ chế chuyển giao tin cậy (ví dụ outbox). Event nên là tín hiệu **cần reconcile lại**; source of truth của desired và observed phải được định nghĩa rõ.
+
+### 11.3. Ngăn cập nhật lỗi thời
+
+Nếu controller đang xử lý generation 2 thì developer đã gửi generation 3, kết quả từ generation 2 quay lại **không được** tự biến thành <code>Ready=True</code> cho generation 3. Có thể lưu observation thực tế của backend, nhưng readiness phải gắn đúng version.
+
+## 12. Drift: phân biệt sai khác vô hại và sai khác cần xử lý
+
+**Drift** là chênh lệch thực tế so với effective contract cần quan tâm. Không phải mọi sai khác đều là drift.
+
+| Loại khác biệt | Ví dụ | Cách xử lý |
+| --- | --- | --- |
+| **Normal convergence lag** | Vừa tăng storage, provider đang xử lý | Theo dõi operation, timeout phù hợp |
+| **Allowed normalization** | Min 20 GiB, provider cấp 25 GiB | Không báo lỗi nếu contract cho phép |
+| **Configuration drift** | Backup bị tắt ngoài luồng | Tự sửa an toàn hoặc cảnh báo |
+| **Policy drift** | Region không còn phù hợp quy tắc mới | Đánh giá impact, kế hoạch migration |
+| **Capability drift** | Provider ngừng hỗ trợ một phiên bản | Xem roadmap hỗ trợ, chuyển đổi |
+| **Runtime degradation** | Instance đúng cấu hình nhưng kết nối lỗi | Incident/health, không luôn phải đổi desired |
+| **Stale observation** | Provider API không trả dữ liệu mới | Condition Unknown, khôi phục khả năng quan sát |
+| **Unsatisfiable intent** | Các constraint không thể đồng thời đáp ứng | Blocked, lý do và đề xuất hợp lệ |
+
+### 12.1. Có nên tự sửa mọi drift?
+
+Không. Một thay đổi có thể ảnh hưởng dữ liệu, availability, security hoặc chi phí. Trước khi reconcile, cần xác định:
+
+1. Sai khác thực sự vi phạm contract hay chỉ là allowed range?
+2. Observation có đủ mới và đáng tin không?
+3. Thao tác sửa có idempotent và an toàn không?
+4. Có cần backup, approval, change window hoặc migration không?
+5. Có manual override hợp lệ đang áp dụng không?
+6. Nếu không thể sửa, controller có báo reason và next action không?
+
+Trong sự cố, operator đôi khi phải thay cấu hình trực tiếp. Nếu controller lập tức hoàn tác thay đổi khẩn cấp, có thể làm sự cố nặng hơn. Nên có **emergency override** với owner, scope, lý do, thời hạn và audit.
+
+### 12.2. Quản lý lỗi tạm thời
+
+Provider có thể rate limit, timeout hoặc thiếu quota. Controller nên dùng backoff, giới hạn retry, quan sát lại và không tạo vô hạn tài nguyên khi kết quả tạo trước đó chưa rõ. Khi không thể tiến triển, trả condition <code>Blocked</code> hoặc operation error kèm reason, thay vì để người dùng chờ không có thông tin.
+
+## 13. Policy đổi nhưng desired không đổi
+
+Đây là trường hợp quan trọng dễ bỏ sót. Giả sử developer vẫn yêu cầu <code>class=standard</code>; đội platform nâng backup policy của class từ phiên bản 2 lên 3. Desired spec không đổi, nhưng effective target đã thay.
+
+Có hai chiến lược cần công bố:
+
+- **Pinned:** resource cũ giữ version đã chốt cho đến khi chủ động chuyển.
+- **Continuously managed:** resource được cập nhật theo policy mới thông qua quy trình và guardrail đã định nghĩa.
+
+Với thay đổi ảnh hưởng dữ liệu, downtime hoặc chi phí, policy có thể yêu cầu owner phê duyệt. Hệ thống cần biết **effectiveRevision** nào đang có hiệu lực và backend đã xác nhận revision nào.
+
+~~~text
+desiredGeneration         = 2
+effectiveRevision         = 5
+observedGeneration        = 2
+observedEffectiveRevision = 4
+
+=> Desired generation đã được xử lý,
+   nhưng policy revision mới chưa được xác nhận.
+~~~
+
+**Chỉ so desiredGeneration và observedGeneration là chưa đủ** để chứng minh hội tụ khi nền tảng có thể thay đổi cấu hình hiệu lực độc lập với spec người dùng.
+
+### 13.1. Các trường nên truy vết
+
+| Trường | Ý nghĩa |
+| --- | --- |
+| <code>desiredGeneration</code> | Phiên bản yêu cầu người dùng hiện hành |
+| <code>effectiveRevision</code> | Phiên bản mục tiêu sau policy/planner |
+| <code>policyVersion</code> | Bộ policy được dùng để resolve |
+| <code>observedGeneration</code> | Version desired mà controller đã quan sát/xử lý |
+| <code>observedEffectiveRevision</code> | Effective revision đã có bằng chứng áp dụng |
+| <code>lastObservedAt</code> | Thời điểm có bằng chứng |
+| <code>conditions</code> | Các điều kiện đạt/chưa đạt/chưa xác định |
+
+Tên field có thể khác trong triển khai thực tế; điều bắt buộc là semantics được ghi rõ và kiểm tra được.
+
+## 14. Lỗi một phần, kết quả chưa rõ và trạng thái operation
+
+Các trường hợp thường gặp:
+
+- Provider từ chối do quota trước khi tạo instance.
+- Instance tạo thành công nhưng IAM/binding thất bại.
+- Adapter gửi lệnh nhưng timeout: không biết provider đã hoàn thành hay chưa.
+- Resource đã Ready, sau đó backup hoặc network drift.
+- Thao tác xóa bắt đầu, nhưng retention giữ dữ liệu thêm thời gian.
+
+### 14.1. Phản hồi khi thay đổi bị chặn
+
+~~~json
+{
+  "resourceId": "claim-7f2a",
+  "desiredGeneration": 3,
+  "effectiveRevision": 6,
+  "observedGeneration": 2,
+  "phase": "Blocked",
+  "conditions": [
+    {
+      "type": "SpecReconciled",
+      "status": "False",
+      "reason": "QuotaExceeded",
+      "message": "Backend chưa đủ quota để áp dụng dung lượng mới."
+    }
+  ],
+  "nextActions": [
+    { "action": "REQUEST_QUOTA", "label": "Yêu cầu tăng quota" },
+    { "action": "REVISE_CAPACITY", "label": "Điều chỉnh nhu cầu dung lượng" }
+  ],
+  "operationId": "op-capacity-03"
+}
+~~~
+
+Một lỗi xảy ra **sau khi Accepted** thuộc operation/resource status. Không nên biến lịch sử API đã tiếp nhận thành một response “schema invalid” giả.
+
+### 14.2. Timeout không chứng minh thao tác thất bại
+
+Nếu provider timeout sau lệnh tạo, controller phải đối chiếu operation token/external ID/labels hoặc đọc inventory trước khi tạo lại. Nếu chưa xác định được kết quả, <code>Unknown</code> là chính xác hơn <code>Ready=True</code> hoặc giả định instance không tồn tại.
+
+### 14.3. Operation terminal và resource health
+
+Operation <code>Succeeded</code>, <code>Failed</code> hoặc <code>Cancelled</code> là kết quả của một lần thực hiện. Resource có thể tiếp tục thay đổi sau khi operation terminal. Không chỉnh operation Succeeded hôm qua thành Failed chỉ vì hôm nay backend bị sự cố; hãy cập nhật observed health và incident.
+
+## 15. Hợp đồng API: thể hiện rõ requested, effective và observed
+
+Một response có thể trông như sau:
+
+~~~http
+GET /api/v1/database-claims/claim-7f2a HTTP/1.1
+Authorization: Bearer <access-token>
+~~~
+
+~~~json
+{
+  "id": "claim-7f2a",
+  "metadata": { "name": "booking-data", "generation": 2 },
+  "spec": {
+    "engine": { "family": "postgresql", "majorVersion": "16" },
+    "class": "standard",
+    "capacity": { "minStorageGiB": 40 }
+  },
+  "effective": {
+    "resolvedDesiredGeneration": 2,
+    "capacity": { "allocatedGiB": 50 },
+    "backupPolicyRef": "backup-policy:staging-standard",
+    "policyVersion": "database-policy-v2"
+  },
+  "status": {
+    "phase": "Provisioning",
+    "observedGeneration": 1,
+    "observed": { "storageGiB": 25 },
+    "conditions": [
+      { "type": "SpecReconciled",
+        "status": "False",
+        "reason": "CapacityIncreasePending" }
+    ],
+    "lastObservedAt": "2026-12-01T08:15:00Z"
+  },
+  "links": {
+    "operation": "/api/v1/operations/op-capacity-02"
+  }
+}
+~~~
+
+Một portal có thể giải thích: “Bạn yêu cầu tối thiểu 40 GiB; nền tảng chọn mức 50 GiB; hiện backend vẫn xác nhận 25 GiB. Cấu hình cũ đang phục vụ trong khi cập nhật tiếp tục.”
+
+### 15.1. Tách quyền ghi và quyền đọc
+
+Developer được sửa một số trường <code>spec</code> trong quyền cho phép. Policy/planner ghi effective; controller ghi observed. Các trường như provider ID, subnet và error diagnostics phải được lọc theo tenant/role. Không trả plaintext secret trong status; dùng secret references và workload identity được bảo vệ.
+
+### 15.2. Trả thông tin trạng thái chưa biết một cách trung thực
+
+Nếu provider đang unavailable, đừng trả observed cũ dưới nhãn “real-time”. Nên nêu <code>lastObservedAt</code>, condition <code>Unknown</code> hoặc cờ stale. Trạng thái hiện tại có thể chưa xác định dù lần kiểm tra trước tốt.
+
+### 15.3. Lỗi và next action
+
+Một contract tự phục vụ hữu ích có mã lỗi máy đọc được (ví dụ <code>CAPABILITY_UNAVAILABLE</code>, <code>POLICY_CONSTRAINT_VIOLATION</code>, <code>PROVIDER_OBSERVATION_UNAVAILABLE</code>) và gợi ý hành động. Đừng chỉ trả raw error từ provider vì có thể làm lộ thông tin nội bộ hoặc khiến developer phải hiểu kiến trúc backend.
+
+## 16. Những thay đổi cần workflow riêng
+
+Một thay đổi nhỏ về metadata có thể áp dụng đồng bộ; một thay đổi lớn có thể cần nhiều phase.
+
+| Thao tác | Desired | Effective | Observed |
+| --- | --- | --- | --- |
+| Đổi tên hiển thị service | Tên mới | Quy tắc naming/alias được áp dụng | Catalog đã phản ánh; runtime không nhất thiết đổi |
+| Tăng replica | Bounds hoặc replica intent mới | Policy min/max, workload class | Available replicas và rollout thực |
+| Tăng database storage | Minimum mới | Mức cấp phát theo bậc/quota | Storage thực, thời điểm hoàn tất |
+| Đổi database version | Version mục tiêu mới | Plan upgrade và điều kiện tương thích | Provider engine version, data validation |
+| Chuyển backend | Nhu cầu logic có thể không đổi | Placement mới, migration plan | Instance/binding mới được xác nhận |
+| Retire resource | Yêu cầu kết thúc sử dụng | Retention và kế hoạch deprovision | Consumer đã tháo, resource đã thu hồi |
+
+### 16.1. Di chuyển backend không có nghĩa thay ID logic
+
+Nếu PostgreSQL được chuyển từ provider A sang B, **Resource logic ID** của <code>booking-data</code> có thể giữ nguyên. Nhưng **ResourceInstance ID** mới cần tách biệt. Trong giai đoạn migration, cả instance cũ và mới có thể cùng tồn tại. Cần mô hình runtime bindings, nguồn dữ liệu, tiến độ chuyển và điều kiện bỏ instance cũ.
+
+~~~mermaid
+flowchart LR
+    WANT["Desired: booking-data PostgreSQL 16"] --> EFF["Effective: backend B"]
+    OLD["Instance A: đang phục vụ"] --> MOVE["Copy/replicate & validate"]
+    EFF --> NEW["Instance B: đang tạo"]
+    NEW --> MOVE
+    MOVE --> CUT["Chuyển binding và traffic"]
+    CUT --> VERIFY["Quan sát và xác nhận"]
+    VERIFY --> DELETE["Thu hồi A theo retention"]
+~~~
+
+Không ghi đè provider ID cũ ngay khi B được tạo nếu A vẫn phục vụ traffic hoặc chứa dữ liệu cần giữ.
+
+### 16.2. Xóa cũng phải qua desired/effective/observed
+
+Developer có thể yêu cầu hủy claim, nhưng platform phải kiểm tra binding còn hoạt động, retention, backup và quyền. Effective xác định kế hoạch thu hồi hợp lệ; observed xác nhận provider đã xóa và dữ liệu được xử lý theo chính sách. Một response <code>202 Accepted</code> cho xóa không chứng minh resource biến mất ngay.
+
+## 17. Nguồn chân lý trong kiến trúc có nhiều hệ thống
+
+| Dữ liệu | Nguồn tham khảo | Cạm bẫy |
+| --- | --- | --- |
+| Desired spec | Git hoặc registry API theo mô hình đã chọn | Hai nguồn cùng ghi một field mà không có quy tắc |
+| Effective target | Policy/planner có version | Provider console tự ghi đè policy |
+| External ID & mapping | Controller inventory được đối soát | Dùng tên resource thay cho ID instance |
+| Runtime observation | Provider/runtime API và telemetry | Dữ liệu status nhập tay trong catalog |
+| Operation progress | Workflow/operation store | Dựa vào HTTP 202 để đo hoàn tất |
+| Owner/organization | Team directory và workflow chuyển ownership | Email cá nhân làm source of truth |
+| Policy | Policy repository/service | Không lưu version dùng để ra quyết định |
+
+Nếu chọn GitOps, Git có thể là nguồn desired sau khi thay đổi được phê duyệt, còn registry là projection. Nếu API/registry là nguồn chính, Git có thể là kênh gửi ý định hoặc bản xuất. Phải có một **quy tắc ownership cho từng loại field** để tránh controller và người dùng sửa qua lại không ngừng.
+
+### 17.1. Hai cấp đối soát
+
+- **Catalog reconciliation:** service, component, owner, resource refs và metadata logic.
+- **Infrastructure reconciliation:** instance, placement, quyền, binding, deployment và health thực tế.
+
+Hai cấp có thể có độ trễ và điều kiện khác nhau. Khi lỗi, API nên cho biết ở cấp nào cần hỗ trợ.
+
+## 18. Quy trình debug khi ba trạng thái không khớp
+
+Khi developer báo “portal đã nhận nhưng tôi chưa dùng được database”, hãy kiểm tra theo thứ tự:
+
+1. **Định danh:** đúng service, environment, claim, operation và instance chưa?
+2. **Desired:** người dùng đã yêu cầu gì? Generation hiện tại bao nhiêu?
+3. **Effective:** platform đã chấp thuận/chuẩn hóa gì? Policy version và placement nào?
+4. **Observed:** controller xác nhận điều gì? Nguồn, timestamp, generation/revision?
+5. **Conditions:** Provisioned, Backup, Network, ConsumerBinding đang True/False/Unknown?
+6. **Operation:** còn chạy, đang retry, chờ approval hay terminal?
+7. **Dependencies:** service/component binding đã được thiết lập đúng chưa?
+8. **Provider:** external ID, quota, IAM, network, backup có khớp contract không?
+9. **Hành động:** chờ, retry, replan, sửa spec, xin quota, mở approval hoặc incident?
+10. **Ghi nhận:** cập nhật runbook, reason code và metrics để các lần sau tự xử lý.
+
+### 18.1. Bảng chẩn đoán nhanh
+
+| Dấu hiệu | Diễn giải | Hướng xử lý |
+| --- | --- | --- |
+| Desired mới, effective chưa có | Admission/planner chưa resolve | Xem schema, policy, capability |
+| Effective đã có, observedGeneration cũ | Chưa hội tụ hoặc observation chậm | Theo operation/controller |
+| 20 GiB desired, 25 GiB observed | Có thể là normalization hợp lệ | Xem contract và provenance |
+| Engine version observed sai | Compatibility violation | Không Ready, điều tra backend |
+| Instance tồn tại, BindingReady=False | Chưa sử dụng được | Kiểm tra IAM/network/identity |
+| Observed quá cũ | Thiếu bằng chứng trạng thái hiện tại | Đánh dấu stale, khôi phục observer |
+| Ready được ghi theo generation cũ | Không chứng minh spec mới | Hiển thị đang cập nhật |
+| Policy version mới, observed revision cũ | Effective target chưa hội tụ | Reconcile theo policy version |
+| Operation Succeeded nhưng runtime lỗi sau đó | Sự cố mới | Xử lý health/incident |
+| Có manual override đang hiệu lực | Không tự hoàn tác mù quáng | Xem scope, expiry và rủi ro |
+
+## 19. Bộ kiểm thử hợp đồng cho IDP
+
+| Tình huống | Kết quả mong đợi |
+| --- | --- |
+| Tạo claim hợp lệ | API lưu desired, cấp generation/operation ID |
+| Cloud chưa có instance | Observed Pending/Unknown, không Ready |
+| Instance có nhưng binding thiếu | Provisioned=True, BindingReady=False |
+| Min 20 GiB, actual 25 GiB theo class | Không báo drift nếu hợp đồng cho phép |
+| Engine 16 mong muốn, actual 15 | Không Ready; reason compatibility |
+| Desired gen 2, observed gen 1 | Không khẳng định gen 2 Ready |
+| Policy mới đổi, desired không đổi | Theo effective revision độc lập |
+| Provider timeout sau create | Tra inventory, không tạo duplicate |
+| Provider unavailable khi observe | Condition Unknown/stale, có timestamp |
+| Observation gen cũ đến trễ | Không ghi đè kết luận của gen mới |
+| Manual override trong sự cố | Có audit/timebox, reconcile có kiểm soát |
+| Xóa claim đang có consumer | Chặn hoặc chờ migration |
+| Chuyển backend | Giữ ID logic, tạo instance ID mới |
+| Client gửi status Ready | API từ chối observed-only field |
+| Tenant khác truy vấn provider mapping | Từ chối theo authorization |
+| Drift trên backup/network | Cảnh báo, tự sửa hoặc approval theo rủi ro |
+
+Ngoài kiểm thử schema, nên chạy **contract tests**, kiểm thử controller/adapter và một hành trình golden path thực từ template tới workload dùng được resource. Một vài tình huống lỗi có thể được mô phỏng trong môi trường thử nghiệm để kiểm chứng status phản ánh đúng kết quả một phần.
+
+## 20. Đo hiệu quả hội tụ và trải nghiệm developer
+
+| Chỉ số | Cách đo tham khảo | Ý nghĩa |
+| --- | --- | --- |
+| **Time to Ready** | Từ Accepted đến khi các điều kiện Ready được xác nhận | Tốc độ tự phục vụ thực tế |
+| **Reconciliation latency** | Từ desired/effective revision mới đến khi observed hội tụ | Hiệu quả control loop |
+| **Generation lag** | Chênh generation mới nhất và observedGeneration | Khả năng bắt kịp spec |
+| **Effective revision lag** | Tỷ lệ resource chưa xác nhận policy revision mới | Tiến độ rollout policy |
+| **Stale observation rate** | % observation quá ngưỡng tin cậy theo loại | Chất lượng khả năng nhìn thấy backend |
+| **Drift rate** | % resource đang vi phạm effective contract | Tuân thủ và ổn định |
+| **Auto-remediation success** | % drift được xử lý an toàn không cần ticket | Khả năng tự động hóa |
+| **Blocked operation rate** | % request dừng vì quota, capability, approval | Ma sát self-service |
+| **False Ready incidents** | Số lần Ready được công bố nhưng consumer không dùng được | Chất lượng hợp đồng Ready |
+| **Time to diagnosis** | Từ phát hiện lỗi đến xác định reason | Chất lượng support |
+| **Developer satisfaction** | Phản hồi sau khi cấp/sửa/xóa tài nguyên | Giá trị trải nghiệm thực |
+
+Nên phân nhóm metric theo **resource class, environment, provider và loại thao tác**, tránh so trực tiếp database production có yêu cầu phê duyệt với preview sandbox. Kết hợp tỷ lệ và thời gian với reason code để biết độ trễ do policy đúng hay controller đang lỗi.
+
+## 21. Thực hành: theo dõi DatabaseClaim qua nhiều thế hệ
+
+**Bối cảnh:** service booking có component booking-api ở staging. Developer tạo PostgreSQL class standard; platform cấp storage theo bậc và quản lý backup/network.
+
+| Sự kiện | Desired | Effective | Observed |
+| --- | --- | --- | --- |
+| T0: tạo claim | PostgreSQL 16, min 20 GiB, gen 1 | Chưa resolve | Chưa có instance |
+| T1: admission | Gen 1 | 25 GiB, backup/network standard | Chưa có instance |
+| T2: provider tạo | Gen 1 | Như T1 | PostgreSQL 16, 25 GiB, binding False |
+| T3: binding xong | Gen 1 | Như T1 | 25 GiB, binding True, observed gen 1 |
+| T4: yêu cầu tăng storage | Min 40 GiB, gen 2 | 50 GiB | Vẫn 25 GiB, observed gen 1 |
+| T5: provider hoàn tất | Gen 2 | 50 GiB | 50 GiB, observed gen 2 |
+| T6: policy backup đổi | Vẫn gen 2 | Policy revision mới | Backup còn theo revision cũ |
+| T7: provider timeout | Vẫn gen 2 | Policy mới | Không đọc được trạng thái backup mới |
+
+### 21.1. Nhiệm vụ
+
+1. Với T0–T7, xác định khi nào claim có thể hiển thị Ready **cho mục tiêu mới nhất**.
+2. Tại T2, giải thích vì sao instance tồn tại không có nghĩa consumer có thể dùng.
+3. Tại T4, viết câu trạng thái cho portal thể hiện resource vẫn phục vụ bằng cấu hình cũ nhưng update chưa hoàn tất.
+4. Tại T6, giải thích vì sao <code>observedGeneration=2</code> chưa đủ chứng minh đã đạt policy mới.
+5. Tại T7, nên trả condition <code>Unknown</code> hay <code>False</code>? Khi nào từng giá trị hợp lý?
+6. Viết quy tắc so sánh minimum storage, engine version và backup effective policy.
+7. Đề xuất cơ chế khi operator tạm tắt backup trong emergency.
+8. Chọn ba metric giúp phát hiện độ trễ hội tụ và trạng thái lỗi thời.
+
+### 21.2. Hướng giải tham khảo
+
+- T0–T2 chưa Ready vì thiếu observation/binding. T3 có thể Ready khi mọi điều kiện gen 1 đạt.
+- T4 chưa Ready cho gen 2; có thể hiển thị **Serving previous generation** nếu cấu hình cũ còn phục vụ an toàn. T5 Ready cho gen 2.
+- T6 cần theo dõi effectiveRevision/policyVersion vì desired generation không đổi.
+- T7 thường là <code>Unknown</code> nếu không thể đọc dữ liệu; là <code>False</code> nếu đã có bằng chứng backup thực sự vi phạm.
+- Storage hội tụ khi observed đáp ứng desired minimum **và** effective contract; engine major phải khớp đúng; backup phải được xác nhận theo policy revision hiện hành.
+- Emergency override cần owner, phạm vi, audit, expiry và quyết định khi nào reconcile tiếp.
+- Metrics có thể gồm time to Ready, reconciliation latency và stale observation rate.
+
+### 21.3. Mini-exercise: đọc một response
+
+~~~json
+{
+  "resourceId": "claim-7f2a",
+  "desiredGeneration": 2,
+  "effectiveRevision": 5,
+  "observedGeneration": 2,
+  "observedEffectiveRevision": 4,
+  "phase": "Updating",
+  "conditions": [
+    {
+      "type": "BackupPolicySatisfied",
+      "status": "Unknown",
+      "reason": "ProviderObservationUnavailable"
+    }
+  ],
+  "nextActions": [
+    {
+      "action": "VIEW_OPERATION",
+      "label": "Xem tiến độ áp dụng backup policy"
+    }
+  ]
+}
+~~~
+
+Kết luận: desired gen 2 đã được xử lý nhưng policy revision 5 **chưa được quan sát xác nhận**; không tự tuyên bố toàn bộ tài nguyên Ready chỉ vì observedGeneration đã bằng desiredGeneration.
+
+## 22. Câu hỏi tự kiểm tra
+
+**Câu 1.** API trả 202 Accepted có nghĩa cloud provider đã cấp tài nguyên chưa?  
+**Đáp án:** Chưa chắc. API đã nhận xử lý, cần theo dõi operation và observed.
+
+**Câu 2.** Desired tối thiểu 20 GiB, effective và observed 25 GiB. Đây có luôn là drift?  
+**Đáp án:** Không, nếu contract minimum cho phép mức cấp theo bậc.
+
+**Câu 3.** Controller lưu last-applied bằng effective target. Resource chắc chắn đã Ready chưa?  
+**Đáp án:** Chưa. Phải quan sát lại backend và điều kiện sử dụng.
+
+**Câu 4.** ObservedGeneration nhỏ hơn desired generation nhưng Ready=True. Có tin kết quả đó cho yêu cầu mới?  
+**Đáp án:** Không. Bằng chứng có thể chỉ liên quan đến generation cũ.
+
+**Câu 5.** Policy backup đổi trong khi desired không đổi. Nên theo dõi gì?  
+**Đáp án:** Effective/policy revision và observation tương ứng.
+
+**Câu 6.** Provider timeout lúc đọc status có nghĩa instance hỏng?  
+**Đáp án:** Không. Có thể chỉ thiếu khả năng quan sát, cần ghi Unknown/stale và thử lại.
+
+**Câu 7.** Database instance có thật nhưng binding chưa cấu hình. Claim có Ready?  
+**Đáp án:** Không nếu contract Ready yêu cầu kết nối consumer.
+
+**Câu 8.** Developer có quyền tự gửi status Ready trong manifest?  
+**Đáp án:** Không. Status thuộc nguồn quan sát có thẩm quyền.
+
+**Câu 9.** Drift nào cũng phải được controller tự sửa ngay?  
+**Đáp án:** Không. Có thay đổi rủi ro cao cần approval, change window hoặc emergency override.
+
+**Câu 10.** Service lifecycle active nhưng deployment production Degraded. Có cần chuyển service sang retired?  
+**Đáp án:** Không. Lifecycle và runtime health là hai lớp khác nhau.
+
+**Câu 11.** So nguyên JSON effective và observed đã đủ xác định drift?  
+**Đáp án:** Không. Cần so theo ngữ nghĩa contract, allowed ranges và generation/revision.
+
+**Câu 12.** Vì sao cần lastObservedAt và source?  
+**Đáp án:** Để biết bằng chứng đến từ đâu, có còn mới và phù hợp mục tiêu hiện tại không.
+
+## 23. Tổng kết
+
+**Desired state** ghi điều mà developer hoặc một chủ thể được phân quyền muốn đạt. **Effective state** ghi mục tiêu cụ thể đã được nền tảng chấp thuận sau default, policy và capability. **Observed state** ghi điều thực tế được xác nhận từ provider, runtime và binding. Ba lớp cần được diễn giải riêng, gắn với ID logic/instance, generation và effective revision, provenance, conditions và thời gian quan sát.
+
+Sự khác biệt giữa chúng có thể là **độ trễ hội tụ hợp lệ**, một **default đã công bố**, một **thay đổi chờ phê duyệt**, **configuration drift**, **policy update** hoặc **mất khả năng quan sát**. Controller tốt phân loại đúng, tự sửa chỉ khi an toàn và trả reason/next action hữu ích. Portal và API không được đồng nhất **Accepted** với **Ready**, cũng không đưa quan sát của generation cũ thành bằng chứng cho mục tiêu mới.
+
+Nhờ mô hình này, **service catalog** phản ánh đúng ý định và thực tế, **template** tạo khai báo chuẩn, **self-service API** có trạng thái đáng tin, guardrail được thực thi và kiểm chứng, còn đội platform có dữ liệu đo thời gian hội tụ, drift, lỗi và ma sát trong hành trình từ yêu cầu tới năng lực sử dụng được. Đó là một nền tảng thiết yếu để vận hành Internal Developer Platform như một sản phẩm nội bộ.

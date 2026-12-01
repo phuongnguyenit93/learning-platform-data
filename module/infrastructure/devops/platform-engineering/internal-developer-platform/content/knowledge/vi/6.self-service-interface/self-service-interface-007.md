@@ -1,565 +1,1085 @@
 # Cung cấp trạng thái tiến độ, lịch sử và cách tiếp tục khi thao tác bị gián đoạn
 
-Các thao tác tự phục vụ trong Internal Developer Platform (IDP) thường kéo dài hơn một lần tương tác với giao diện. Tạo một dịch vụ có thể cần khởi tạo repository, cấp tài nguyên, kiểm tra chính sách, chờ phê duyệt, cấu hình pipeline và xác minh kết quả. Nếu người dùng đóng trình duyệt, mất mạng hoặc phiên làm việc hết hạn giữa chừng, họ vẫn cần biết yêu cầu đã đi đến đâu và có thể tiếp tục như thế nào.
+## 1. Tình huống mở đầu: yêu cầu còn chạy khi người dùng đã rời khỏi màn hình
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Giao diện tự phục vụ cần trình bày trạng thái tiến độ, lịch sử và hành động tiếp theo một cách đáng tin cậy. Trạng thái phải phản ánh hoạt động thực tế của workflow; lịch sử cần giúp người dùng hiểu điều đã xảy ra; cơ chế tiếp tục phải tránh tạo tài nguyên trùng hoặc lặp lại tác động ngoài ý muốn.
+Một developer mở **Internal Developer Platform (IDP)** để cấp database cho dịch vụ `team-commerce/orders-api` ở staging. Sau khi gửi yêu cầu, portal hiển thị "Đang tạo tài nguyên". Developer chuyển sang họp, máy tính mất kết nối mạng. Hai mươi phút sau, họ quay lại portal và không thấy màn hình vừa thao tác. Họ không biết yêu cầu đã được tiếp nhận hay chưa, có cần gửi lại không, database đã tạo xong hay đang lỗi một phần.
 
-## 1. Vì sao thao tác tự phục vụ cần trạng thái và lịch sử?
+Khi thiếu **trạng thái bền vững, lịch sử có thể truy vết và đường tiếp tục công việc**, một thao tác self-service dễ trở thành ticket hỏi đội platform. Việc người dùng đóng tab, đổi máy, hết phiên đăng nhập hoặc chuyển sang CLI là bình thường; những việc đó không nên làm mất dấu tiến trình của workflow.
 
-Một thao tác như tạo database hoặc khởi tạo dịch vụ có thể gồm nhiều bước và phụ thuộc vào nhiều hệ thống. Người dùng gửi yêu cầu một lần, nhưng kết quả có thể chỉ xuất hiện sau vài phút hoặc lâu hơn. Trong khoảng thời gian đó, họ cần biết:
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP được thiết kế như **một sản phẩm nội bộ** hỗ trợ developer tự tạo dịch vụ, cấp tài nguyên, triển khai theo *golden paths*, đồng thời sử dụng service catalog, template, API, chính sách bảo vệ và chỉ số trải nghiệm nhà phát triển. Vì vậy, **giao diện tự phục vụ** cần giúp người dùng luôn trả lời được bốn câu hỏi:
 
-- Yêu cầu đã được hệ thống tiếp nhận chưa?
-- Hệ thống đang thực hiện bước nào?
-- Có đang chờ phê duyệt hoặc thông tin bổ sung không?
-- Bước nào đã hoàn tất và bước nào còn lại?
-- Nếu thất bại, nguyên nhân là gì và người dùng có thể làm gì?
-- Khi quay lại sau khi mất kết nối, làm sao tìm đúng yêu cầu cũ?
-- Nếu thao tác đã tạo một phần tài nguyên, trạng thái hiện tại của tài nguyên là gì?
+1. **Việc của tôi đang ở đâu?** Mốc tiến trình hiện tại, người hoặc hệ thống đang chờ, thời điểm cập nhật gần nhất.
+2. **Điều gì đã xảy ra?** Lịch sử những bước đã hoàn tất, quyết định phê duyệt, lần thử lại, lỗi và tài nguyên đã tạo.
+3. **Tôi nên làm gì tiếp?** Chờ, cung cấp thêm thông tin, mở PR, sửa yêu cầu, retry bước phù hợp, hủy hoặc liên hệ đầu mối.
+4. **Nếu màn hình hoặc kết nối bị gián đoạn, làm sao quay lại?** Tra cứu bằng service/request/operation ID, liên kết bền vững và trạng thái độc lập với phiên trình duyệt.
 
-Thiếu thông tin, người dùng thường gửi lại yêu cầu, mở thêm ticket hoặc hỏi đội nền tảng. Việc gửi lặp có thể tạo tài nguyên trùng, làm tăng chi phí và khiến việc điều tra phức tạp hơn. Một giao diện có trạng thái rõ và lịch sử đầy đủ giúp giảm câu hỏi hỗ trợ, đồng thời giúp đội nền tảng tìm nguyên nhân khi workflow gặp lỗi.
+**Nguyên tắc trọng tâm:** tiến trình thuộc về **workflow bền vững của nền tảng**, còn portal, CLI, API và Git chỉ là các điểm quan sát và tương tác. Đóng cửa sổ không phải hủy công việc; làm mới trang không phải gửi lại yêu cầu.
 
-Trạng thái và lịch sử còn tạo niềm tin. Người dùng không cần biết mọi chi tiết nội bộ của hệ thống điều phối, nhưng cần thấy yêu cầu đang ở đâu, dữ liệu nào đã được xử lý và hành động tiếp theo thuộc về ai.
+### Kết quả học tập
 
-## 2. Phân biệt yêu cầu, thao tác và tài nguyên
+Sau bài này, bạn có thể:
 
-Để trình bày đúng thông tin, cần phân biệt ba đối tượng:
+- Thiết kế timeline tiến độ có ý nghĩa, phân biệt **operation**, **step**, **approval** và **resource health**.
+- Lưu và truy vấn lịch sử thay đổi trạng thái bằng định danh, timestamp, người thực hiện và nguyên nhân.
+- Thiết kế **resume/handoff** khi refresh trang, mất mạng, đổi thiết bị, CI timeout hoặc PR cần review.
+- Chọn cơ chế polling, event streaming, webhook và reconciliation phù hợp.
+- Phân biệt **tiếp tục theo dõi**, **tiếp tục workflow sau khi chờ**, **retry**, **cancel** và **tạo yêu cầu mới**.
+- Xác thực quyền, tránh thao tác trùng lặp và đo mức tự phục hồi của trải nghiệm.
 
-- **Yêu cầu (request):** ý định của người dùng, gồm dữ liệu đầu vào, người gửi, thời điểm gửi và chính sách áp dụng. Ví dụ: yêu cầu tạo một database thử nghiệm cho dịch vụ `orders-api`.
-- **Thao tác (operation):** quá trình thực thi yêu cầu, có mã định danh, trạng thái, các bước, lần thử, sự kiện và kết quả. Một request có thể tạo một hoặc nhiều operation tùy thiết kế.
-- **Tài nguyên (resource):** đối tượng được tạo hoặc thay đổi, ví dụ database, namespace, repository hoặc dịch vụ. Tài nguyên có trạng thái và vòng đời riêng sau khi operation kết thúc.
+## 2. Ba lớp thông tin: trạng thái hiện tại, lịch sử, hành động tiếp theo
 
-Không nên dùng một trường `status` duy nhất cho cả ba. Request có thể đã được chấp nhận; operation có thể đang chạy; resource được tạo có thể đã sẵn sàng hoặc đang ở trạng thái degraded. Các trạng thái này trả lời những câu hỏi khác nhau.
+Một màn hình trạng thái hữu ích không chỉ hiển thị một nhãn `RUNNING`. Nó cần kết hợp ba lớp:
 
-| Đối tượng | Câu hỏi chính | Ví dụ trạng thái |
-|---|---|---|
-| Request | Ý định đã được tiếp nhận và xử lý theo quy trình nào? | `submitted`, `accepted`, `rejected`, `withdrawn` |
-| Operation | Workflow đang thực hiện đến đâu? | `queued`, `running`, `waiting_for_approval`, `succeeded`, `failed` |
-| Resource | Tài nguyên hiện có và đang được quản lý ra sao? | `provisioning`, `active`, `degraded`, `retired` |
+| Lớp thông tin | Câu hỏi | Ví dụ |
+| --- | --- | --- |
+| **Trạng thái hiện tại (current status)** | Bây giờ workflow đang ở giai đoạn nào? | "Đang cấu hình quyền kết nối database" |
+| **Lịch sử (history/timeline)** | Những sự kiện nào đã xảy ra và vào lúc nào? | "14:05 tạo database; 14:06 thêm secret reference; 14:07 chờ binding" |
+| **Hành động tiếp theo (next actions)** | Ai cần làm gì để tiếp tục? | "Không cần thao tác; nền tảng đang chạy" hoặc "Bổ sung owner approval tại PR #42" |
 
-Ví dụ, request tạo database có thể được chấp nhận, operation cấp phát đã thành công, nhưng database mới vẫn đang chạy bước kiểm tra kết nối. Giao diện nên thể hiện đúng cả kết quả workflow lẫn trạng thái tài nguyên.
+Cả ba cùng dùng **một định danh operation** và có thể được đọc từ các kênh khác nhau. Khi workflow hoàn tất, lịch sử vẫn có giá trị phục vụ audit và điều tra; khi tài nguyên tiếp tục hoạt động, **resource health** được quan sát riêng.
 
-## 3. Thiết kế mô hình trạng thái operation
+### Ví dụ cách diễn đạt khác nhau
 
-Trạng thái phải mô tả được các tình huống người dùng cần hiểu và các hành động hệ thống có thể thực hiện. Tên trạng thái có thể khác giữa các nền tảng; điều quan trọng là ý nghĩa và quy tắc chuyển đổi nhất quán.
+**Mơ hồ:**
 
-### 3.1. Các trạng thái thường dùng
+> Đang xử lý...
 
-| Trạng thái | Ý nghĩa với người dùng | Hành động tiếp theo có thể có |
-|---|---|---|
-| `accepted` | Hệ thống đã tiếp nhận yêu cầu và tạo operation | Theo dõi tiến độ hoặc xem chi tiết |
-| `queued` | Operation đang chờ worker hoặc tài nguyên xử lý | Chờ; hệ thống cập nhật khi bắt đầu |
-| `running` | Các bước tự động đang được thực hiện | Theo dõi bước hiện tại và lịch sử |
-| `waiting_for_approval` | Đang chờ người có thẩm quyền quyết định | Người được giao có thể phê duyệt hoặc từ chối |
-| `waiting_for_input` | Cần người gửi bổ sung thông tin hoặc thực hiện một hành động | Bổ sung dữ liệu hoặc hoàn thành bước được yêu cầu |
-| `retrying` | Hệ thống đang thử lại một bước có thể phục hồi | Theo dõi lần thử và thời điểm thử tiếp theo |
-| `paused` | Operation tạm dừng theo quy tắc hoặc yêu cầu hợp lệ | Tiếp tục nếu điều kiện cho phép |
-| `succeeded` | Các bước của operation đã hoàn tất theo tiêu chí xác định | Xem tài nguyên và kết quả |
-| `failed` | Operation không thể tiếp tục hoặc đã hết điều kiện thử lại | Xem lỗi, sửa nguyên nhân hoặc tạo yêu cầu mới |
-| `cancel_requested` | Hệ thống đã nhận yêu cầu hủy và đang xử lý | Theo dõi quá trình hủy hoặc bù trừ |
-| `cancelled` | Operation đã dừng và đạt trạng thái hủy được xác nhận | Xem những tác động đã được hoàn tác hoặc giữ lại |
+**Có thể hành động:**
 
-Một số trạng thái là trạng thái chờ, không phải lỗi. `waiting_for_approval` có thể kéo dài vì cần quyết định của con người; `retrying` có thể là phản ứng bình thường trước lỗi tạm thời. Giao diện cần giải thích đang chờ điều gì và ai có thể hành động.
+> **Đang cấp database** cho `orders-api` ở staging. Bước hiện tại: cấu hình service binding. Đã hoàn thành tạo database và thiết lập tham chiếu secret. Cập nhật lần cuối lúc 14:07. Mã thao tác: `op-2042`. Bạn có thể rời trang; tiếp tục theo dõi từ Service Catalog → Orders API → Activity.
 
-### 3.2. Phân biệt trạng thái đang chạy và trạng thái kết thúc
+Nếu không xác minh được trạng thái mới nhất, **không thay "đang xử lý" bằng "thất bại"**. Hãy thể hiện trạng thái nguồn, lần cập nhật cuối và tình trạng mất kết nối riêng.
 
-Có thể xem `accepted`, `queued`, `running`, `waiting_for_approval`, `waiting_for_input`, `retrying`, `paused` và `cancel_requested` là các trạng thái chưa kết thúc. `succeeded`, `failed` và `cancelled` là trạng thái kết thúc của một operation cụ thể.
+## 3. Mô hình domain: request, operation, step, resource và event
 
-Nếu người dùng sửa dữ liệu rồi gửi yêu cầu mới sau khi operation thất bại, hệ thống nên tạo operation mới hoặc attempt mới có liên kết rõ ràng. Không nên đổi một operation đã kết thúc trở lại `running` mà không lưu lịch sử và ngữ nghĩa của lần thực hiện trước.
+Một IDP thường có nhiều loại đối tượng; cần tách chúng để lịch sử không bị mâu thuẫn.
 
-### 3.3. Mô hình chuyển trạng thái
+| Đối tượng | Vai trò | ID/thuộc tính quan trọng |
+| --- | --- | --- |
+| **Request** | Ý định tạo, sửa, triển khai hoặc thu hồi | `requestId`, actor, target, input version, createdAt |
+| **Operation** | Một quá trình thực thi có vòng đời và kết quả xác định | `operationId`, type, state, workflow version, parent request |
+| **Step** | Một công đoạn trong operation | `stepId`, state, attempt, startedAt, completedAt, output/error |
+| **Event** | Bản ghi một việc đã xảy ra trong lịch sử | `eventId`, sequence, occurredAt, type, actor, correlationId |
+| **Resource** | Tài nguyên tồn tại và được quản lý độc lập với operation | `resourceId`, desired state, observed state, health |
+| **Approval** | Quyết định cần người/nhóm có thẩm quyền | `approvalId`, reviewer, decision, reason, timestamps |
+| **Change/PR** | Đề nghị thay đổi khai báo, có review và commit | `changeId`, PR URL, commit, applied revision |
+| **Recovery operation** | Lần sửa lỗi, retry hoặc cleanup được ủy quyền | `operationId` mới hoặc attempt mới, liên kết `causedBy` |
 
-```mermaid
+Một request có thể tạo operation "sinh PR", tiếp đó tạo operation "reconcile" và "verify". Nếu chỉ có một ID dài hạn cho toàn hành trình cũng được, nhưng hệ thống cần công bố rõ **loại operation và completion contract** để "PR tạo thành công" không bị hiểu là "production sẵn sàng".
+
+### Sơ đồ liên kết
+
+~~~mermaid
+flowchart TD
+    U["Người dùng / CI"] --> R["Request req-2042"]
+    R --> O["Operation op-2042"]
+    O --> E["Timeline events"]
+    O --> S1["Step: validate"]
+    O --> S2["Step: provision"]
+    O --> S3["Step: bind service"]
+    O --> S4["Step: verify"]
+    S2 --> DB["Database resource"]
+    S3 --> Bind["Service binding"]
+    O --> A["Approval / PR nếu cần"]
+    O --> Next["Next-action resolver"]
+    DB --> H["Runtime health"]
+    E --> View["Portal / CLI / API"]
+    H --> View
+    Next --> View
+~~~
+
+**Service catalog** giúp tìm lại hành trình từ service và owner; **operation store** giữ lịch sử tiến trình; **runtime/observability** cung cấp health hiện tại. Không nên dùng chỉ mỗi log CI hay chỉ mỗi database trạng thái portal làm nguồn sự thật cho toàn hệ thống.
+
+## 4. Định nghĩa trạng thái cho từng loại đối tượng
+
+Những từ "thành công", "đang xử lý", "sẵn sàng" có thể có nghĩa khác nhau. Thiết kế tốt bắt đầu từ **hợp đồng trạng thái và điều kiện chuyển**.
+
+### Operation states tham khảo
+
+| Trạng thái | Ý nghĩa | Hành động của người dùng |
+| --- | --- | --- |
+| `RECEIVED` | Yêu cầu đã có mã theo dõi | Theo dõi; chưa coi tài nguyên sẵn sàng |
+| `VALIDATING` | Kiểm tra input, quyền, policy, quota | Theo dõi hoặc sửa sau khi bị từ chối |
+| `WAITING_APPROVAL` | Chờ reviewer/approval | Mở PR, xem nhóm duyệt và điều kiện |
+| `WAITING_INPUT` | Cần thêm thông tin hoặc quyết định từ người gửi | Bổ sung yêu cầu qua hành động được hỗ trợ |
+| `QUEUED` | Đủ điều kiện để xếp hàng thực thi | Theo dõi; xem nguyên nhân chờ nếu có |
+| `RUNNING` | Các bước tự động đang chạy | Xem bước hiện tại và cập nhật gần nhất |
+| `RETRYING` | Đang thử lại bước có lỗi tạm thời | Theo dõi lần thử và giới hạn retry |
+| `VERIFYING` | Đã cấp/áp dụng phần chính, đang kiểm tra khả năng dùng được | Chưa coi capability READY |
+| `SUCCEEDED` | Operation đạt completion contract cụ thể | Mở resource/PR/deployment đúng loại |
+| `FAILED` | Workflow không đạt kết quả theo hợp đồng | Xem phần đã tạo, lỗi và đường phục hồi |
+| `REJECTED` | Yêu cầu bị từ chối do validation/policy/reviewer | Sửa đầu vào hoặc xin quyền khi phù hợp |
+| `CANCELLING` | Đã nhận yêu cầu hủy, đang xử lý side effects | Theo dõi, chưa khẳng định đã hủy |
+| `CANCELLED` | Đã kết thúc hủy theo bảo đảm công bố | Xem tài nguyên còn tồn tại và cleanup |
+| `EXPIRED` | Yêu cầu/phê duyệt hết hạn trước khi thực thi | Xem có thể gia hạn hoặc gửi mới |
+
+Đây là ví dụ thiết kế, không phải enum bắt buộc cho mọi IDP. Các operation riêng có thể có trạng thái ít hơn. Việc thêm state mới phải có quy tắc tương thích để CLI và automation xử lý được giá trị không biết trước.
+
+### Step states
+
+`PENDING` → `RUNNING` → `SUCCEEDED` / `FAILED` / `SKIPPED`, có thể `RETRYING`. **Step retry count** khác với số lần người dùng gửi lại request. Cần lưu attempts với thời điểm và nguyên nhân để audit.
+
+### Resource states
+
+Resource có thể `CREATING`, `ACTIVE`, `UPDATING`, `DELETING`; health có thể `READY`, `DEGRADED`, `UNAVAILABLE` hoặc `UNKNOWN`. Một operation nâng cấu hình đang RUNNING **không nhất thiết làm resource mất READY**. Operation tạo hôm qua SUCCEEDED **không đảm bảo resource hôm nay còn healthy**.
+
+### State machine operation
+
+~~~mermaid
 stateDiagram-v2
-    [*] --> accepted
-    accepted --> queued
-    queued --> running
-    running --> waiting_for_approval
-    running --> waiting_for_input
-    running --> retrying
-    running --> succeeded
-    running --> failed
-    waiting_for_approval --> running: approved
-    waiting_for_approval --> failed: rejected
-    waiting_for_input --> running: input supplied
-    retrying --> running: retry started
-    retrying --> failed: retry limit reached
-    running --> paused: pause allowed
-    paused --> running: resume allowed
-    accepted --> cancel_requested
-    queued --> cancel_requested
-    running --> cancel_requested
-    cancel_requested --> cancelled: cancellation completed
-    cancel_requested --> failed: cancellation failed
-    succeeded --> [*]
-    failed --> [*]
-    cancelled --> [*]
-```
-
-Sơ đồ là mô hình tham khảo. Không phải workflow nào cũng hỗ trợ pause, resume hoặc cancel ở mọi bước. Ví dụ, khi một yêu cầu đã gửi lệnh tạo tài nguyên đến nhà cung cấp cloud, thao tác có thể không hủy tức thời được. API và giao diện cần thể hiện khả năng thực tế của từng trạng thái.
-
-### 3.4. Lưu trạng thái có ý nghĩa máy đọc được
-
-Ngoài mã trạng thái, operation nên có các trường như:
-
-- `operationId`: mã định danh ổn định của operation.
-- `requestId`: liên kết đến request gốc.
-- `state`: trạng thái hiện tại theo enum.
-- `currentStep`: bước đang chạy hoặc đang chờ.
-- `startedAt`, `updatedAt`, `completedAt`: các mốc thời gian.
-- `attempt`: số lần thử đã thực hiện.
-- `progress`: thông tin tiến độ nếu đo được.
-- `result`: tham chiếu đến kết quả hoặc resource được tạo.
-- `error`: mã lỗi an toàn và hướng dẫn khắc phục khi thất bại.
-- `availableActions`: những hành động hợp lệ ở thời điểm hiện tại.
+    [*] --> RECEIVED
+    RECEIVED --> VALIDATING
+    VALIDATING --> REJECTED: invalid / denied
+    VALIDATING --> WAITING_APPROVAL: review required
+    VALIDATING --> QUEUED: accepted for execution
+    WAITING_APPROVAL --> WAITING_INPUT: details requested
+    WAITING_INPUT --> WAITING_APPROVAL: details supplied
+    WAITING_APPROVAL --> REJECTED: review denied
+    WAITING_APPROVAL --> QUEUED: approved
+    QUEUED --> RUNNING
+    RUNNING --> RETRYING: transient failure
+    RETRYING --> RUNNING: retry scheduled
+    RUNNING --> VERIFYING: steps applied
+    VERIFYING --> SUCCEEDED: completion criteria passed
+    RUNNING --> FAILED: terminal error
+    VERIFYING --> FAILED: verification failed
+    WAITING_APPROVAL --> EXPIRED: request timed out
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+    REJECTED --> [*]
+    EXPIRED --> [*]
+~~~
+
+Sơ đồ chưa thể hiện mọi nhánh cancel/rollback. Hệ thống sản xuất phải định nghĩa rõ transitions hợp lệ, ai được phép thực hiện và cách xử lý event đến trễ.
+
+## 5. Hiển thị tiến độ bằng milestone thật, không phải phần trăm tưởng tượng
+
+Một workflow cấp database có thể gồm nhiều bước với thời gian rất khác nhau. Việc gán 10% cho mỗi bước tạo ra **thanh tiến độ không phản ánh thời gian còn lại**.
+
+### Milestone có ý nghĩa
+
+| Mốc | Dữ liệu cần hiển thị | Khi thất bại |
+| --- | --- | --- |
+| Ghi nhận | Request ID, createdAt | Nếu không nhận được response, tra cứu an toàn |
+| Kiểm tra đầu vào | Field/schema/policy validation | Gắn lỗi với field hoặc quyền có thể sửa |
+| Phê duyệt | Nhóm duyệt, PR link, updatedAt | Nêu lý do từ chối hoặc yêu cầu bổ sung |
+| Xếp hàng | Đã vào queue, lý do đợi nếu biết | Không bịa thứ tự/ETA nếu chưa đo được |
+| Tạo resource | Loại tài nguyên và bước đang chạy | Hiện step error và side effects |
+| Gắn dependency | IAM, network, secret reference, binding | Hiện điều kiện chưa đạt |
+| Verify | Readiness/health checks bắt buộc | Không đánh dấu READY nếu check chưa đạt |
+| Bàn giao | Resource ID, liên kết, hướng dẫn sử dụng | Bàn giao phần đã tạo và đường xử lý nếu partial |
+
+### Khi nào hiển thị phần trăm?
+
+Chỉ dùng `%` khi có **khối lượng công việc xác định và đo được**: upload `bytesSent/totalBytes`, di chuyển dữ liệu có tổng số đối tượng đáng tin, rollout có số target healthy/desired và điều kiện đã rõ.
+
+Khi không biết tổng lượng công việc, dùng:
+
+- **Timeline/mốc:** mốc đã xong, đang chạy, chưa bắt đầu.
+- **Tên bước và mô tả:** "Đang kiểm tra kết nối từ ứng dụng".
+- **Thời điểm cập nhật:** "Lần cập nhật gần nhất ...".
+- **Thời gian đã chờ:** nếu người dùng cần đánh giá có bị treo không.
+- **Trạng thái điều kiện:** "Đang chờ reviewer" thay vì spinner.
+- **Đường điều tra:** liên kết logs/runbook có phân quyền nếu đã chậm bất thường.
+
+Nếu có SLO hoặc phân vị thời gian lịch sử, có thể hiển thị mức tham khảo với nhãn rõ. **Không biến thống kê quá khứ thành đồng hồ đếm ngược chắc chắn cho request hiện tại.**
+
+## 6. Timeline phải giúp người dùng phân biệt "ai đang chờ ai"
+
+Một danh sách chỉ ghi "Started / Updated / Finished" không giúp tìm điểm nghẽn. Timeline nên thể hiện **trạng thái và chủ thể chịu trách nhiệm**.
+
+Ví dụ:
+
+~~~text
+Yêu cầu: Tạo database orders-db cho orders-api / staging
+Operation: op-2042
+
+14:00  ĐÃ NHẬN                 Người gửi: developer thuộc team-commerce
+14:00  ĐÃ KIỂM TRA             Schema, quyền, policy, quota: PASS
+14:01  ĐÃ VÀO HÀNG ĐỢI         Nền tảng đang lập lịch
+14:02  ĐÃ TẠO DATABASE         Resource: team-commerce/staging/orders-db
+14:04  ĐÃ CẤU HÌNH SECRET      Tạo tham chiếu, không hiển thị giá trị bí mật
+14:05  ĐANG THIẾT LẬP BINDING  Hệ thống đang cấp quyền kết nối
+       CHƯA KIỂM TRA KẾT NỐI   Bước tiếp theo khi binding hoàn tất
+~~~
+
+Nếu cần approval, timeline phải tách:
+
+~~~text
+09:10  REQUEST ACCEPTED
+09:11  POLICY REVIEW REQUIRED
+09:12  PR #42 CREATED
+09:13  WAITING APPROVAL — nhóm chủ sở hữu production
+       NEXT ACTION — reviewer đánh giá thay đổi tại PR #42
+~~~
+
+Tránh hiển thị mọi mốc pending như lỗi. Với yêu cầu cần người dùng bổ sung dữ liệu, **gán trách nhiệm cho actor cụ thể** và cung cấp nút/link đúng chỗ. Người gửi không nên phải đoán cần reply trong PR, gửi ticket hay sửa form.
+
+### Giữ thông tin đúng theo mức quyền
+
+Một developer có thể xem mốc "đang cấu hình network" và error code, nhưng không có quyền xem định danh subnet nội bộ. Các phần log sâu dành cho operator phải được bảo vệ. Timeline dễ hiểu không đòi hỏi lộ kiến trúc hạ tầng hoặc secret.
+
+## 7. Lịch sử khác với log kỹ thuật và audit
+
+Ba loại dữ liệu phục vụ mục đích khác nhau:
+
+| Loại | Người dùng chính | Nội dung |
+| --- | --- | --- |
+| **User-facing activity history** | Developer/service owner | Những mốc có ý nghĩa nghiệp vụ, lý do, liên kết và hành động tiếp |
+| **Diagnostic logs/traces** | Platform/on-call | Chi tiết thực thi, duration, exception, provider request IDs |
+| **Audit trail** | Security/compliance/owner có quyền | Ai thực hiện, quyền/policy nào, thay đổi gì, khi nào, kết quả và phê duyệt |
 
-Giao diện nên dùng mã trạng thái và dữ liệu có cấu trúc để quyết định cách hiển thị. Không nên suy luận trạng thái từ câu thông báo tự do như “đang làm một chút nữa”.
+Một hành động có thể có cùng operation ID và correlation ID xuyên cả ba, nhưng **mức độ chi tiết và quyền xem** khác nhau. Không copy toàn bộ stack trace vào activity feed.
 
-## 4. Hiển thị tiến độ trung thực và dễ hiểu
+### Sự kiện lịch sử tối thiểu
 
-### 4.1. Hiển thị giai đoạn và bước hiện tại
+Mỗi event có thể chứa:
 
-Một workflow dài thường gồm nhiều giai đoạn có thể nhận biết, ví dụ:
+- `eventId` duy nhất; `operationId` và `requestId` tương ứng.
+- `sequence` tăng theo operation hoặc version để xác định thứ tự logic.
+- `type` và `stepId` có tên ổn định, ví dụ `operation.step.completed`.
+- `occurredAt` là thời điểm sự kiện xảy ra; `recordedAt` khi nhận vào hệ thống nếu cần.
+- `actorType`, `actorId` hoặc service identity theo phạm vi xem.
+- `fromState`, `toState`, `attempt` và nguyên nhân chuyển.
+- `resourceRefs`, PR/commit và liên kết tới log được phép.
+- `messageCode`, `details` đã lọc, cùng `correlationId`.
+- `workflowVersion`/`templateVersion` nếu liên quan tới quyết định.
 
-1. Kiểm tra dữ liệu đầu vào và quyền.
-2. Đánh giá policy và hạn mức.
-3. Cấp phát tài nguyên.
-4. Cấu hình kết nối và secrets.
-5. Kiểm tra sức khỏe.
-6. Đăng ký kết quả vào service catalog.
+Ví dụ sự kiện minh họa:
 
-Giao diện có thể hiển thị danh sách bước với trạng thái `completed`, `current`, `waiting` hoặc `not_started`. Bước hiện tại cần có mô tả ngắn về việc đang diễn ra và bước tiếp theo nếu biết.
-
-### 4.2. Chỉ dùng phần trăm khi có cơ sở
-
-Phần trăm tiến độ dễ hiểu nhưng có thể gây hiểu nhầm nếu workflow có thời lượng từng bước rất khác nhau hoặc không biết trước thời gian còn lại. Không nên hiển thị 90% chỉ vì chín trong mười bước đã chạy nếu bước cuối thường mất phần lớn thời gian.
-
-Có thể chọn cách hiển thị theo mức độ đo lường:
-
-- **Có tiến độ định lượng:** dùng phần trăm khi hệ thống đo được công việc hoàn thành, ví dụ số đối tượng đã xử lý trên tổng số.
-- **Có các giai đoạn rõ:** dùng stepper hoặc timeline, không cần phần trăm.
-- **Không biết thời lượng:** hiển thị bước hiện tại và trạng thái chờ, tránh đồng hồ đếm ngược không có cơ sở.
-- **Chờ con người:** nêu rõ vai trò hoặc nhóm đang cần hành động, nếu người xem có quyền biết thông tin đó.
-
-Nếu có thời gian dự kiến, hãy ghi rõ đó là ước tính, nguồn tính toán và mức độ biến động. Khi không có dữ liệu đáng tin cậy, câu “Đang chờ phê duyệt” hữu ích hơn một dự đoán sai.
-
-### 4.3. Trình bày trạng thái theo ngôn ngữ người dùng
-
-Không nên đưa các trạng thái nội bộ như `WORKER_LEASE_EXPIRED` hoặc `RECONCILIATION_PENDING` lên giao diện như thông báo chính. Hãy ánh xạ sang nội dung người dùng hiểu được, đồng thời giữ mã kỹ thuật trong phần chi tiết dành cho hỗ trợ.
-
-| Trạng thái kỹ thuật | Thông báo thân thiện |
-|---|---|
-| `QUEUED` | Yêu cầu đã được tiếp nhận và đang chờ xử lý |
-| `VALIDATING` | Đang kiểm tra thông tin và quyền truy cập |
-| `WAITING_FOR_APPROVAL` | Yêu cầu đang chờ phê duyệt |
-| `PROVISIONING` | Đang cấp phát tài nguyên |
-| `RETRYING` | Một bước gặp lỗi tạm thời; hệ thống đang thử lại |
-| `FAILED` | Không thể hoàn tất yêu cầu; xem nguyên nhân và cách xử lý |
-| `SUCCEEDED` | Thao tác hoàn tất; xem tài nguyên đã tạo |
-
-Thông báo cần ngắn gọn, có ngữ cảnh và không tiết lộ thông tin hạ tầng nhạy cảm. Khi cần hỗ trợ, hiển thị operation ID hoặc mã tham chiếu để người dùng gửi cho đội phụ trách.
-
-## 5. Lịch sử hoạt động và dấu vết kiểm toán
-
-Trạng thái hiện tại chỉ cho biết operation đang ở đâu. Lịch sử trả lời câu hỏi nó đã đi qua những bước nào, thay đổi gì và vì sao trạng thái thay đổi.
-
-### 5.1. Event history theo dạng timeline
-
-Mỗi sự kiện nên mô tả một thay đổi có ý nghĩa:
-
-| Thời điểm | Sự kiện | Nội dung hiển thị |
-|---|---|---|
-| 09:02 | Request submitted | Lập trình viên gửi yêu cầu tạo database thử nghiệm |
-| 09:02 | Validation completed | Thông tin đầu vào và quyền truy cập hợp lệ |
-| 09:03 | Approval requested | Yêu cầu được chuyển đến nhóm phê duyệt |
-| 09:18 | Approval granted | Yêu cầu được phê duyệt |
-| 09:19 | Provisioning started | Hệ thống bắt đầu cấp phát database |
-| 09:23 | Resource created | Database đã được tạo; đang kiểm tra kết nối |
-| 09:25 | Operation succeeded | Kiểm tra hoàn tất và thông tin được đăng ký vào catalog |
-
-Đây là dữ liệu giả định để minh họa cách trình bày. Một timeline hữu ích nên cho biết sự kiện xảy ra khi nào, điều gì thay đổi, actor hoặc hệ thống nào thực hiện và kết quả ra sao.
-
-### 5.2. Các trường của event record
-
-Một event có thể chứa:
-
-| Trường | Ý nghĩa |
-|---|---|
-| `eventId` | Định danh duy nhất của sự kiện |
-| `operationId` | Operation mà sự kiện thuộc về |
-| `sequence` | Thứ tự tăng dần trong operation |
-| `occurredAt` | Thời điểm sự kiện xảy ra |
-| `eventType` | Loại sự kiện máy đọc được |
-| `actor` | Người, service account hoặc thành phần hệ thống thực hiện |
-| `fromState`, `toState` | Trạng thái trước và sau nếu có chuyển trạng thái |
-| `stepId` | Bước workflow liên quan |
-| `summary` | Nội dung ngắn cho giao diện |
-| `detailsRef` | Tham chiếu đến chi tiết có phân quyền |
-| `correlationId` | Mã liên kết log, trace hoặc request liên quan |
-
-Event history nên được ghi theo cách chỉ thêm sự kiện mới (append-only) đối với các thay đổi quan trọng. Nếu có sửa metadata hoặc bổ sung thông tin, cần ghi nhận sự kiện hiệu chỉnh thay vì âm thầm viết lại lịch sử đã xảy ra.
-
-### 5.3. Phân biệt timeline người dùng và audit log
-
-Timeline dành cho người dùng tập trung vào tiến trình và quyết định có ý nghĩa. Audit log có thể cần chi tiết hơn để phục vụ kiểm toán và điều tra, chẳng hạn actor ID, quyền được kiểm tra, policy version, thay đổi cấu hình và kết quả xác thực.
-
-Không nên đưa toàn bộ audit log thô lên giao diện. Một số dữ liệu chứa thông tin nội bộ hoặc nhạy cảm. Hãy cung cấp bản tóm tắt cho người dùng và đường dẫn đến chi tiết có kiểm soát quyền cho người vận hành.
-
-### 5.4. Phân trang và thứ tự sự kiện
-
-Một operation dài có thể tạo ra hàng trăm hoặc hàng nghìn sự kiện. API lịch sử nên hỗ trợ phân trang bằng cursor hoặc sequence, sắp xếp ổn định và chỉ trả về trường mà người dùng được phép xem.
-
-Không nên dựa duy nhất vào timestamp để xác định thứ tự nếu nhiều sự kiện xảy ra gần như đồng thời. `sequence` hoặc event offset giúp giao diện biết sự kiện nào đã nhận và sự kiện nào cần tải tiếp.
-
-## 6. Tiếp tục thao tác sau khi bị gián đoạn
-
-Mất kết nối của trình duyệt không nhất thiết có nghĩa workflow phía máy chủ đã dừng. Giao diện và backend cần tách vòng đời của phiên xem khỏi vòng đời của operation.
-
-### 6.1. Các tình huống gián đoạn thường gặp
-
-| Tình huống | Điều có thể xảy ra | Hành vi cần có |
-|---|---|---|
-| Người dùng đóng tab hoặc refresh | Trình duyệt mất trạng thái hiển thị tạm thời | Tìm lại operation từ lịch sử hoặc request ID |
-| Mất mạng tạm thời | Client không nhận được cập nhật mới | Kết nối lại và lấy trạng thái hiện tại từ server |
-| Phiên đăng nhập hết hạn | Người dùng không còn quyền gọi API | Đăng nhập lại rồi kiểm tra quyền trước khi tiếp tục xem hoặc thao tác |
-| Request gửi lên bị timeout | Client không biết server đã nhận yêu cầu hay chưa | Tra cứu theo idempotency key hoặc request reference trước khi gửi lại |
-| Worker hoặc tiến trình backend khởi động lại | Bước đang chạy có thể bị gián đoạn | Khôi phục từ trạng thái bền vững và checkpoint an toàn |
-| Hệ thống phụ thuộc tạm thời lỗi | Operation có thể chờ hoặc thử lại | Hiển thị lỗi tạm thời, lần thử và hành động tiếp theo |
-| Người dùng chuyển nhóm hoặc bàn giao | Người khác cần tiếp quản yêu cầu | Lưu owner, quyền truy cập và lịch sử để người đủ quyền tiếp tục |
-
-### 6.2. Lưu operation ở phía máy chủ
-
-Operation phải tồn tại độc lập với trang web hoặc tab trình duyệt. Khi backend tiếp nhận yêu cầu, hệ thống cần lưu operation ID, trạng thái, dữ liệu cần thiết, checkpoint và lịch sử vào nơi lưu trữ bền vững trước khi trả lời client.
-
-Client có thể đóng hoặc mở lại bất cứ lúc nào. Khi quay lại, giao diện truy vấn operation ID và tải trạng thái mới nhất. Không nên chỉ lưu trạng thái operation trong bộ nhớ JavaScript hoặc local storage của trình duyệt rồi xem đó là nguồn sự thật.
-
-### 6.3. Khôi phục khi trình duyệt kết nối lại
-
-Một luồng đơn giản:
-
-1. Client lưu operation ID hoặc nhận ID từ URL/history của tài khoản.
-2. Khi mở lại trang, client gọi API lấy trạng thái operation.
-3. Server xác thực người xem có quyền truy cập operation.
-4. Client hiển thị trạng thái mới nhất và tải các event sau cursor cuối cùng nếu cần.
-5. Client tiếp tục polling hoặc kết nối stream để nhận cập nhật.
-6. Nếu operation đang chờ người dùng, giao diện hiển thị hành động phù hợp.
-
-Kết quả hiển thị cần được dựng từ dữ liệu server trả về. Nếu client còn giữ một trạng thái cũ, trạng thái server phải được ưu tiên sau khi xác thực và tải lại.
-
-### 6.4. Khôi phục workflow phía backend
-
-Backend cần lưu trạng thái và tiến độ ở các ranh giới an toàn. Khi worker dừng giữa chừng, một worker khác có thể tiếp tục dựa trên checkpoint và trạng thái đã lưu.
-
-Một checkpoint hữu ích thường ghi:
-
-- Bước đã hoàn tất và kết quả đã xác minh.
-- Bước đang thực hiện và mã tham chiếu đến hệ thống phụ thuộc.
-- Đầu vào đã được chuẩn hóa, không bao gồm secret ở dạng không bảo vệ.
-- Số lần thử, thời điểm thử gần nhất và lỗi đã gặp.
-- Tài nguyên hoặc side effect đã tạo để tránh thực hiện lặp.
-- Điều kiện cần có trước khi tiếp tục.
-
-Không nên giả định một bước đã hoàn tất chỉ vì worker đã gửi request đến nhà cung cấp. Nếu kết quả chưa rõ do timeout, hệ thống cần truy vấn trạng thái theo resource ID hoặc operation reference trước khi gửi lệnh tạo lại.
-
-## 7. Phân biệt resume, retry, restart và cancel
-
-Các hành động này thường bị gọi chung là “thử lại”, nhưng có ngữ nghĩa khác nhau. Giao diện cần sử dụng đúng hành động mà workflow hỗ trợ.
-
-| Hành động | Ý nghĩa | Khi phù hợp |
-|---|---|---|
-| Resume | Tiếp tục cùng operation từ trạng thái đã tạm dừng hoặc chờ điều kiện | Người dùng đã bổ sung đầu vào hoặc điều kiện chờ đã được đáp ứng |
-| Retry | Thực hiện lại một bước hoặc lần thử thất bại theo chính sách | Lỗi tạm thời hoặc lỗi đã được khắc phục và bước có thể lặp an toàn |
-| Restart | Bắt đầu một lần thực thi mới từ đầu hoặc từ điểm được quy định | Cần chạy lại quy trình theo một phiên bản hoặc cấu hình mới |
-| Cancel | Yêu cầu dừng operation và xử lý các tác động dở dang | Người dùng không còn cần kết quả hoặc yêu cầu phải dừng |
-
-### 7.1. Resume không đồng nghĩa với gửi lại request ban đầu
-
-Khi operation đang `waiting_for_input`, người dùng có thể bổ sung trường còn thiếu. Khi operation đang `paused`, người có quyền có thể tiếp tục nếu điều kiện cho phép. Client cần gửi đúng hành động hoặc dữ liệu bổ sung gắn với operation ID hiện tại.
-
-Không nên tạo request mới chỉ vì người dùng refresh trang. Nếu operation vẫn đang chạy, giao diện chỉ cần kết nối lại và hiển thị trạng thái.
-
-### 7.2. Retry phải an toàn với side effect
-
-Một bước cấp tài nguyên có thể tạo ra chi phí hoặc thay đổi trạng thái bên ngoài. Retry không an toàn có thể tạo database trùng, cấp hai địa chỉ IP hoặc thêm nhiều quyền giống nhau.
-
-Các biện pháp thường dùng:
-
-- Idempotency key cho yêu cầu tạo operation hoặc thực hiện hành động có thể gửi lặp.
-- Idempotent operation ở mức tài nguyên: cùng một ý định cho ra cùng một kết quả hoặc được nhận diện là đã thực hiện.
-- Kiểm tra trạng thái hiện tại của tài nguyên trước khi thực hiện lại.
-- Lưu resource ID và provider operation ID sau mỗi side effect đã xác nhận.
-- Giới hạn số lần retry và dùng backoff có jitter cho lỗi tạm thời.
-- Không retry tự động lỗi validation, quyền hoặc policy cho đến khi đầu vào được sửa.
-
-### 7.3. Cancel có thể cần bù trừ
-
-Hủy một operation đang chạy không nhất thiết xóa mọi thứ đã tạo. Ví dụ, repository có thể đã được tạo trước khi bước cấp database thất bại. Hệ thống cần xác định tài nguyên nào giữ lại, tài nguyên nào phải xóa và bước nào cần con người xem xét.
-
-Nếu có quy trình bù trừ (compensation), hãy ghi từng hành động đã thực hiện và kết quả bù trừ. Giao diện nên phân biệt “đã nhận yêu cầu hủy”, “đang dọn dẹp” và “đã hủy hoàn tất”. Không hiển thị `cancelled` trước khi hệ thống xác nhận trạng thái cuối cùng.
-
-## 8. Thiết kế API cho trạng thái, lịch sử và tiếp tục
-
-API nên cung cấp mã định danh ổn định, trạng thái có cấu trúc, khả năng tải lịch sử và các hành động được phép. Ví dụ dưới đây minh họa một thiết kế REST; tên endpoint có thể khác trong từng nền tảng.
-
-### 8.1. Tạo operation bất đồng bộ
-
-Client gửi yêu cầu tạo tài nguyên cùng idempotency key:
-
-```http
-POST /api/v1/database-requests
-Idempotency-Key: 8b6f1d2a-9d3a-4c12-a33d-4c19a0b12345
-Content-Type: application/json
-```
-
-```json
+~~~json
 {
-  "serviceId": "orders-api",
-  "environment": "development",
-  "databaseProfile": "postgres-small",
-  "ownerTeam": "team-order-platform",
-  "purpose": "integration-testing"
-}
-```
-
-Nếu yêu cầu được tiếp nhận để xử lý bất đồng bộ, server có thể trả `202 Accepted` cùng operation reference:
-
-```http
-HTTP/1.1 202 Accepted
-Location: /api/v1/operations/op-7f2a91
-Retry-After: 3
-```
-
-```json
-{
-  "requestId": "req-2026-0184",
-  "operationId": "op-7f2a91",
-  "state": "queued",
-  "statusUrl": "/api/v1/operations/op-7f2a91",
-  "historyUrl": "/api/v1/operations/op-7f2a91/events"
-}
-```
-
-`202 Accepted` có nghĩa server đã nhận yêu cầu để xử lý, không có nghĩa tài nguyên đã sẵn sàng. Nếu client timeout trước khi nhận response, client nên tra cứu bằng idempotency key hoặc request reference theo hợp đồng API trước khi gửi lại.
-
-### 8.2. Truy vấn trạng thái hiện tại
-
-```http
-GET /api/v1/operations/op-7f2a91
-```
-
-```json
-{
-  "operationId": "op-7f2a91",
-  "requestId": "req-2026-0184",
-  "state": "running",
-  "currentStep": {
-    "id": "verify-connectivity",
-    "label": "Kiểm tra kết nối database"
-  },
-  "progress": {
-    "mode": "steps",
-    "completed": 3,
-    "total": 5
-  },
+  "eventId": "evt-2042-005",
+  "operationId": "op-2042",
+  "requestId": "req-2042",
+  "sequence": 5,
+  "type": "operation.step.completed",
+  "stepId": "provision-database",
   "attempt": 1,
-  "startedAt": "2026-12-01T09:19:00+07:00",
-  "updatedAt": "2026-12-01T09:24:10+07:00",
-  "availableActions": [],
-  "result": null,
-  "error": null
+  "fromState": "RUNNING",
+  "toState": "SUCCEEDED",
+  "occurredAt": "2026-12-01T07:02:15Z",
+  "recordedAt": "2026-12-01T07:02:16Z",
+  "resourceRefs": ["team-commerce/staging/orders-db"],
+  "correlationId": "trace-example-2042",
+  "messageCode": "DATABASE_PROVISIONED"
 }
-```
+~~~
 
-`progress.mode` cho biết loại tiến độ. Với `steps`, số bước đã hoàn tất là tín hiệu mô tả; không nhất thiết tương đương tỷ lệ thời gian còn lại. Nếu không có phép đo đáng tin cậy, có thể bỏ trường `progress` và chỉ trả `currentStep`.
+Các tên và thời điểm chỉ là **dữ liệu ví dụ**, không phải giao thức mặc định của IDP.
 
-### 8.3. Lấy lịch sử sự kiện
+### Bền vững và truy vấn được
 
-```http
-GET /api/v1/operations/op-7f2a91/events?after=12&limit=50
-```
+Lịch sử phải nằm trong nguồn lưu trữ bền vững hoặc được dẫn xuất từ event/audit store tin cậy, **không chỉ giữ trong state của trình duyệt**. Có thể dùng event append-only kèm snapshot hiện tại để truy vấn nhanh, hoặc workflow engine có lịch sử chuyển trạng thái đáng tin. Chọn kiến trúc dựa trên quy mô và nhu cầu kiểm toán, không nhất thiết triển khai event sourcing toàn diện chỉ để có timeline.
 
-```json
+## 8. Thứ tự sự kiện, event trùng và dữ liệu tới muộn
+
+Hệ thống phân tán có thể gửi event tới portal, API projection và webhook ở thời điểm khác nhau. Nếu chỉ lấy sự kiện **đến sau cùng**, UI có thể đi lùi từ `VERIFYING` về `RUNNING` do event cũ đến muộn.
+
+### Những quy tắc có ích
+
+1. Dùng **sequence/version theo operation** nếu cần xác định thứ tự logic; timestamp máy khác nhau chưa chắc đủ.
+2. Event có ID để **deduplicate**, vì webhook và message queue có thể giao nhiều lần.
+3. Bản ghi trạng thái phải được cập nhật theo **transition hợp lệ** và version/compare-and-swap phù hợp.
+4. Client nhận push event nên kiểm tra version, bỏ qua event cũ hoặc đọc lại snapshot từ status API.
+5. Khi stream bị gián đoạn, client dùng **cursor** hoặc `lastEventId` để xin sự kiện bị lỡ nếu hệ thống hỗ trợ, rồi đối chiếu snapshot.
+6. Một event quá cũ không được làm biến mất lỗi mới hoặc đưa resource từ `FAILED` thành `RUNNING`.
+7. Với dữ liệu từ các hệ thống khác nhau, ghi rõ source/`observedAt`; "cập nhật lúc" không tự chứng minh mọi nguồn đã đồng bộ.
+
+~~~mermaid
+sequenceDiagram
+    participant W as Workflow
+    participant E as Event store
+    participant UI as Portal
+    W->>E: Event seq=10 RUNNING
+    W->>E: Event seq=11 VERIFYING
+    E-->>UI: seq=11 VERIFYING
+    E-->>UI: seq=10 RUNNING arrives late
+    Note over UI: Ignore stale seq=10
+    UI->>E: Read current snapshot if unsure
+    E-->>UI: seq=11 VERIFYING
+~~~
+
+Sơ đồ nói về **một operation**. Khi nhiều operation cùng tác động lên resource, cần thêm resource version và quy tắc concurrency; không được so sánh sequence cục bộ của hai operation như một thứ tự toàn cục.
+
+## 9. Trạng thái hiện tại nên là bản tóm tắt của một lịch sử có thể đối chiếu
+
+Một `GET operation` thường cần trả nhanh trạng thái hiện tại. Danh sách event history có thể dài và được phân trang. Hai phần này phải **nhất quán về định danh và version**.
+
+Ví dụ status response:
+
+~~~json
 {
-  "items": [
+  "operationId": "op-2042",
+  "requestId": "req-2042",
+  "type": "managed-database.provision",
+  "state": "RUNNING",
+  "stateVersion": 11,
+  "currentStep": {
+    "id": "configure-service-binding",
+    "label": "Thiết lập quyền kết nối từ orders-api",
+    "state": "RUNNING",
+    "attempt": 1
+  },
+  "target": {
+    "serviceId": "team-commerce/orders-api",
+    "environment": "staging"
+  },
+  "resourceRefs": ["team-commerce/staging/orders-db"],
+  "createdAt": "2026-12-01T07:00:00Z",
+  "updatedAt": "2026-12-01T07:05:00Z",
+  "nextActions": [
+    {"type": "WAIT", "label": "Đợi hệ thống hoàn tất"}
+  ],
+  "links": {
+    "self": "/v1/operations/op-2042",
+    "events": "/v1/operations/op-2042/events",
+    "portal": "/operations/op-2042"
+  }
+}
+~~~
+
+Nên công bố sự khác biệt giữa:
+
+- `updatedAt`: khi trạng thái operation được ghi nhận/cập nhật.
+- `observedAt`: khi một thành phần ngoài hệ thống được quan sát.
+- `heartbeatAt`: lần cuối worker/controller xác nhận còn hoạt động nếu có.
+- `completedAt`: khi operation đạt terminal state, nếu đã kết thúc.
+
+Nếu heartbeat mất lâu, không tự động coi operation thất bại khi chưa có quy tắc timeout/reconciliation. Có thể hiện "Chưa có cập nhật mới; nền tảng đang kiểm tra" và liên kết hỗ trợ khi vượt ngưỡng vận hành.
+
+## 10. Hợp đồng API cho tiến độ, lịch sử và hành động tiếp tục
+
+Để các kênh cùng theo dõi, API nên có các năng lực:
+
+| Mục đích | Endpoint minh họa | Ý nghĩa |
+| --- | --- | --- |
+| Gửi yêu cầu | `POST /v1/capability-requests` | Trả request/operation ID |
+| Xem trạng thái | `GET /v1/operations/{id}` | Snapshot mới nhất được quyền xem |
+| Xem lịch sử | `GET /v1/operations/{id}/events` | Events có phân trang/cursor |
+| Liệt kê theo service | `GET /v1/services/{id}/operations` | Tìm lại công việc khi quên ID |
+| Liệt kê công việc của tôi | `GET /v1/operations?requestedBy=me` | Trang hoạt động cá nhân |
+| Xem hành động khả dụng | Thông qua `nextActions` hoặc endpoint capability | Không đoán quyền từ UI |
+| Cung cấp input cần bổ sung | Endpoint action cụ thể, có version/authorization | Tiếp tục sau `WAITING_INPUT` |
+| Retry/cancel nếu hợp lệ | Endpoint action riêng | Không tạo trùng hoặc xóa ngoài ý muốn |
+
+Đây là **thiết kế API minh họa**, không phải endpoint của một sản phẩm có thật. Khi xây API, dùng hợp đồng có version, schema công bố, phân quyền theo actor và chống lộ dữ liệu giữa các team.
+
+### Lịch sử có phân trang
+
+~~~http
+GET /v1/operations/op-2042/events?limit=20
+Authorization: Bearer <access-token>
+Accept: application/json
+~~~
+
+Phản hồi:
+
+~~~json
+{
+  "operationId": "op-2042",
+  "events": [
     {
-      "eventId": "evt-13",
-      "sequence": 13,
-      "occurredAt": "2026-12-01T09:24:10+07:00",
-      "eventType": "step_started",
-      "stepId": "verify-connectivity",
-      "summary": "Đang kiểm tra kết nối database"
+      "eventId": "evt-2042-010",
+      "sequence": 10,
+      "type": "operation.step.started",
+      "stepId": "configure-service-binding",
+      "occurredAt": "2026-12-01T07:04:00Z"
+    },
+    {
+      "eventId": "evt-2042-011",
+      "sequence": 11,
+      "type": "operation.progress.updated",
+      "stepId": "configure-service-binding",
+      "occurredAt": "2026-12-01T07:05:00Z"
     }
   ],
-  "nextCursor": "13",
-  "hasMore": false
+  "nextCursor": "opaque-cursor-example",
+  "snapshotVersion": 11
 }
-```
+~~~
 
-Cursor giúp client tải các sự kiện mới mà không phải tải lại toàn bộ lịch sử. Server cần xác thực quyền xem từng operation và từng trường chi tiết.
+Cursor nên là chuỗi **opaque** để client không tự suy luận logic phân trang. API cần công bố thứ tự trả, giới hạn page, xử lý event mới được thêm trong lúc phân trang và thời hạn lưu dữ liệu. Một số hệ thống có thể cho phân trang từ mới đến cũ; quan trọng là nhất quán và không bỏ lỡ event khi client nối lại.
 
-### 8.4. Resume, retry hoặc cancel
+### Cách nhận trạng thái sau submit
 
-Các hành động có thể được biểu diễn bằng endpoint riêng, ví dụ:
+~~~http
+POST /v1/capability-requests
+Authorization: Bearer <access-token>
+Idempotency-Key: create-orders-db-staging-001
+Content-Type: application/json
 
-```http
-POST /api/v1/operations/op-7f2a91/resume
-POST /api/v1/operations/op-7f2a91/retry
-POST /api/v1/operations/op-7f2a91/cancel
-```
+{
+  "capability": "managed-relational-database",
+  "serviceRef": "team-commerce/orders-api",
+  "environment": "staging",
+  "name": "orders-db"
+}
+~~~
 
-Server phải kiểm tra trạng thái hiện tại, quyền của actor và điều kiện hợp lệ trước khi chấp nhận. Nếu hành động không hợp lệ, trả lỗi có mã và thông tin giải thích; không để client tự thay đổi trạng thái hiển thị.
+Phản hồi khi công việc đang xử lý:
 
-### 8.5. Polling, streaming và tải lại
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/operations/op-2042
+Content-Type: application/json
 
-Có ba cách phổ biến để cập nhật giao diện:
+{
+  "requestId": "req-2042",
+  "operationId": "op-2042",
+  "state": "RECEIVED",
+  "message": "Yêu cầu đã được tiếp nhận; việc cấp tài nguyên còn tiếp diễn.",
+  "links": {
+    "status": "/v1/operations/op-2042",
+    "history": "/v1/operations/op-2042/events"
+  }
+}
+~~~
 
-- **Polling:** client gọi GET theo khoảng thời gian. Cách này dễ triển khai và phù hợp với số operation vừa phải. Nên tăng khoảng chờ khi operation kéo dài, dừng polling khi trạng thái kết thúc và tôn trọng `Retry-After`.
-- **Server-Sent Events (SSE):** server đẩy sự kiện một chiều. Client có thể kết nối lại từ event ID hoặc cursor cuối cùng nếu server hỗ trợ.
-- **WebSocket:** phù hợp khi cần trao đổi hai chiều liên tục, nhưng làm tăng yêu cầu quản lý kết nối và phục hồi.
+`202 Accepted` không có nghĩa resource đã READY. API có thể kiểm tra trước một số điều kiện và từ chối ngay; những kiểm tra khác chỉ xảy ra trong workflow. Tài liệu phải nói rõ loại validation nào nằm ở từng giai đoạn.
 
-Dù dùng cách nào, endpoint truy vấn trạng thái vẫn cần tồn tại để client có thể đồng bộ lại sau khi mất kết nối. Kênh streaming là phương tiện cập nhật nhanh; nguồn trạng thái bền vững ở server mới là căn cứ để khôi phục.
+## 11. Cách quay lại sau khi người dùng đóng tab hoặc làm mới trang
 
-## 9. Thiết kế trải nghiệm người dùng khi thao tác bị gián đoạn
+Tính năng "tiếp tục" đầu tiên là **tiếp tục quan sát đúng operation**, không nhất thiết là tiếp tục thực thi.
 
-### 9.1. Lưu và tìm lại operation
+### Điều kiện thiết kế
 
-Giao diện nên cung cấp một nơi để xem các yêu cầu gần đây hoặc đang hoạt động. Có thể hỗ trợ tìm theo tên dịch vụ, loại tài nguyên, thời gian, trạng thái và người gửi trong phạm vi quyền được cấp.
+1. Khi submit được nhận, lưu request/operation ID trên backend cùng actor và target.
+2. Trả **deep link ổn định**, ví dụ `/operations/op-2042`; không chứa bearer token hoặc secret trong URL.
+3. Từ **Service Catalog → Service → Activity**, cho phép tìm operation theo service, môi trường, loại thao tác và thời gian.
+4. Có trang **My Requests** theo danh tính hiện tại, bao gồm công việc đang chạy, chờ tôi và đã kết thúc trong thời hạn lưu.
+5. Khi tải lại, trang phải **truy vấn lại snapshot từ backend**; trạng thái frontend trước khi đóng không phải nguồn sự thật.
+6. Khi session hết hạn, yêu cầu đăng nhập lại, rồi điều hướng về cùng resource nếu user còn quyền.
+7. Giao diện có thể giữ filter/step trình bày, nhưng không được dựa vào browser storage để giữ lịch sử duy nhất.
 
-Trang chi tiết operation cần có URL ổn định để người dùng có thể lưu lại, chia sẻ với thành viên cùng nhóm hoặc mở từ thông báo. Khi người dùng không còn quyền xem, giao diện cần giải thích quyền truy cập đã thay đổi và hướng dẫn liên hệ owner phù hợp, không tiết lộ nội dung operation.
+### Mô phỏng hành trình
 
-### 9.2. Hiển thị hành động tiếp theo
+~~~mermaid
+sequenceDiagram
+    participant Dev as Developer
+    participant Portal
+    participant API as Platform API
+    participant WF as Workflow
+    Dev->>Portal: Submit create database
+    Portal->>API: Request with idempotency key
+    API-->>Portal: 202 + op-2042
+    Portal-->>Dev: Show deep link /operations/op-2042
+    Dev->>Portal: Close browser / lose connection
+    WF->>WF: Continue steps independently
+    Dev->>Portal: Sign in again, open Activity
+    Portal->>API: GET op-2042
+    API-->>Portal: Current state + next actions
+    Portal-->>Dev: Restore timeline and context
+~~~
 
-Mỗi trạng thái nên trả lời “bây giờ tôi cần làm gì?”. Ví dụ:
+Một nút **"Tiếp tục theo dõi"** nên mở lại trang trạng thái, còn **"Tiếp tục thao tác"** chỉ xuất hiện nếu workflow thực sự cần input hoặc quyết định mới.
 
-| Trạng thái | Hành động giao diện |
-|---|---|
-| Đang chờ xử lý | Hiển thị thời điểm tiếp nhận và thông tin theo dõi |
-| Đang chạy | Hiển thị bước hiện tại và cập nhật mới nhất |
-| Chờ phê duyệt | Hiển thị nhóm hoặc vai trò cần phê duyệt; người có quyền thấy nút xử lý |
-| Chờ bổ sung đầu vào | Hiển thị trường thiếu, lý do và cách gửi bổ sung |
-| Đang thử lại | Hiển thị lý do tạm thời và thời điểm dự kiến thử tiếp theo nếu có |
-| Thất bại | Hiển thị nguyên nhân an toàn, mã tham chiếu và hướng khắc phục |
-| Thành công | Hiển thị liên kết đến resource, tài liệu và bước tiếp theo |
-| Đang hủy | Giải thích hệ thống đang dừng hoặc dọn dẹp phần đã tạo |
+## 12. Mất mạng hoặc refresh đúng lúc bấm Submit: trường hợp quan trọng nhất
 
-Các nút Resume, Retry và Cancel chỉ xuất hiện khi server cho phép hành động đó. Giao diện không được suy luận rằng mọi operation đều có thể tiếp tục hoặc hủy.
+Không phải lúc nào người dùng cũng nhận được operation ID. Ví dụ backend đã nhận request, nhưng response bị mất trên đường truyền. Nếu frontend hiển thị "Gửi thất bại" rồi user bấm lại, nền tảng có thể cấp trùng resource.
 
-### 9.3. Xử lý timeout mà không tạo yêu cầu trùng
+### Cơ chế tránh trùng
 
-Khi người dùng bấm “Tạo tài nguyên” và trình duyệt timeout, không nên lập tức hiển thị “thất bại”. Server có thể đã nhận yêu cầu và workflow vẫn chạy. Giao diện nên báo rằng chưa xác định được kết quả gửi, sau đó tra cứu operation theo idempotency key hoặc cho người dùng kiểm tra danh sách yêu cầu gần đây.
+- **Submission ID/idempotency key:** frontend tạo trước khi gửi, giữ ổn định cho cùng ý định trong giới hạn đã công bố.
+- **Lookup/retry theo key:** nếu response thất lạc, dùng cùng key và payload để lấy lại operation cũ hoặc tra cứu bằng submission ID có phân quyền.
+- **Unique resource identity:** backend ngăn hai yêu cầu tranh tạo cùng một resource theo quy tắc đặt tên và kiểm soát đồng thời.
+- **Không tái tạo idempotency key mỗi lần HTTP retry** cho cùng yêu cầu chưa rõ kết quả.
+- **Định nghĩa phạm vi và thời hạn:** key gắn với actor/team/action/payload hash; hết thời hạn không hứa vẫn chống trùng.
+- **Không bỏ qua workflow đã chạy:** nếu operation FAILED một phần, tìm trạng thái resource hiện có trước khi đề xuất retry.
 
-Chỉ cho phép gửi lại khi hệ thống đã xác định yêu cầu trước chưa được tiếp nhận hoặc hợp đồng idempotency bảo đảm request lặp sẽ trả về cùng kết quả. Điều này đặc biệt quan trọng với thao tác tạo tài nguyên có chi phí.
+### Bảng xử lý trong giao diện
 
-### 9.4. Hỗ trợ bàn giao giữa các thành viên
+| Tình huống | Điều đã biết | Cách phản hồi |
+| --- | --- | --- |
+| Submit nhận `202` | Operation đã được ghi nhận | Chuyển đến timeline có operation ID |
+| Client timeout, chưa nhận response | Không biết server có nhận hay chưa | "Chưa xác minh được kết quả gửi"; tra cứu/retry idempotent |
+| Người dùng click nhiều lần | Có thể cùng một intent | Disable nút trong lúc gửi; backend deduplicate |
+| Refresh khi đang gửi | Browser có thể mất response | Khôi phục theo submission ID hoặc tìm recent requests |
+| Đổi máy sau khi gửi | Không có local state | Tra `My Requests` hoặc service activity từ backend |
+| User cố tình tạo resource thứ hai | Ý định khác | Yêu cầu mới và định danh khác; vẫn kiểm tra policy |
+| Yêu cầu cũ FAILED nhưng resource còn tồn tại | Có side effect | Mở operation cũ, xem retry/cleanup; không tạo trùng |
 
-Một yêu cầu có thể được tạo bởi một lập trình viên nhưng cần người khác tiếp tục xử lý khi họ nghỉ phép hoặc chuyển nhóm. Operation cần gắn với team/resource context và quyền theo vai trò, không chỉ gắn với phiên trình duyệt của người tạo.
+**Nguyên tắc nội dung:** không thông báo "Yêu cầu chưa được gửi" chỉ vì HTTP request timeout. Thông báo chính xác là **"Chưa xác minh được việc gửi"** cho đến khi có bằng chứng từ backend.
 
-Người tiếp quản cần xem được lịch sử, trạng thái, điều kiện đang chờ và hành động được phép. Các thao tác phê duyệt hoặc thay đổi nhạy cảm vẫn phải xác thực actor hiện tại và ghi audit event.
+## 13. Tiếp tục sau khi workflow chờ người dùng hoặc chờ reviewer
 
-### 9.5. Khả năng tiếp cận và thông báo
+Một operation có thể **tạm dừng có chủ đích**: cần phê duyệt production, xác nhận chi phí hoặc bổ sung thông tin tương thích dữ liệu. Trạng thái như `WAITING_APPROVAL` và `WAITING_INPUT` phải được phân biệt với lỗi hệ thống.
 
-Trạng thái không nên chỉ được thể hiện bằng màu sắc. Dùng nhãn văn bản và biểu tượng phù hợp; cập nhật tiến độ cần được thông báo cho công nghệ hỗ trợ mà không làm người dùng bị đọc lặp liên tục. Timeline phải có thứ tự dễ hiểu, thời gian theo múi giờ rõ ràng và nội dung lỗi có thể sao chép mã tham chiếu.
+### Luồng chờ thông tin
 
-Thông báo qua email, chat hoặc in-app nên dẫn đến operation detail page. Không đưa secret, dữ liệu nhạy cảm hoặc toàn bộ nội dung lỗi nội bộ vào thông báo bên ngoài.
+~~~mermaid
+flowchart TD
+    Op["Operation đang chạy"] --> Need{"Cần quyết định hoặc dữ liệu?"}
+    Need -- "Không" --> Run["Tiếp tục thực thi"]
+    Need -- "Cần approval" --> Review["WAITING_APPROVAL"]
+    Need -- "Cần user input" --> Input["WAITING_INPUT"]
+    Review --> Approved{"Được chấp thuận?"}
+    Approved -- "Có" --> Revalidate["Revalidate plan, policy và phiên bản"]
+    Approved -- "Không" --> Rejected["REJECTED + lý do"]
+    Input --> Supplied["User cung cấp thông tin có version"]
+    Supplied --> Revalidate
+    Revalidate --> Run
+    Revalidate --> Stale["Plan thay đổi: yêu cầu xem lại"]
+~~~
 
-## 10. Ví dụ end-to-end: tiếp tục yêu cầu tạo môi trường thử nghiệm
+### Thông tin cần hiển thị
 
-Giả sử lập trình viên gửi yêu cầu tạo database thử nghiệm cho `orders-api`.
+| Trạng thái | Nên hiển thị | Hành động khả dụng |
+| --- | --- | --- |
+| `WAITING_APPROVAL` | Đang chờ nhóm/role nào, lý do, PR link, thời điểm yêu cầu | Xem PR, bổ sung giải thích, hủy khi được phép |
+| `WAITING_INPUT` | Câu hỏi cần trả lời, field liên quan, thời hạn nếu có | Sửa và gửi bổ sung, không tạo request khác |
+| `REJECTED` | Quyết định từ chối, lý do được phép công bố | Điều chỉnh yêu cầu hoặc mở ngoại lệ theo policy |
+| `EXPIRED` | Vì sao hết hạn, còn dữ liệu nào dùng lại được | Tạo request mới từ bản nháp hoặc xin review lại |
+| `REVALIDATING` | Đang kiểm tra lại thay đổi sau khi chờ | Theo dõi; đọc plan mới nếu có khác biệt |
 
-### 10.1. Khi gửi yêu cầu
+Không nên "resume" bằng cách tiếp tục áp dụng một plan production đã bị thay đổi mà không kiểm tra lại quota, policy, quyền và source revision. Nếu review áp dụng cho nội dung xác định, khi payload đổi phải đánh giá lại approval theo quy trình.
 
-Giao diện gửi request với idempotency key và nhận `202 Accepted` cùng `operationId`. Trang chi tiết mở ra với trạng thái “Đã tiếp nhận, đang chờ xử lý”. Request ID và operation ID được lưu để người dùng có thể quay lại.
+### Tránh đánh mất ngữ cảnh khi chuyển qua PR
 
-### 10.2. Khi workflow đang chạy
+Trang operation nên có liên kết đến PR, reviewer, manifest diff, policy checks và operation kết nối sau merge. Ngược lại, PR nên chứa operation/request ID để developer quay lại portal sau review.
 
-Operation chuyển qua các bước:
+## 14. Tiếp tục sau lỗi một phần: retry, repair, cancel hay tạo mới?
 
-1. Xác thực người gửi và quyền tạo tài nguyên.
-2. Kiểm tra quota, policy và metadata owner.
-3. Chờ phê duyệt nếu loại tài nguyên yêu cầu.
-4. Gửi yêu cầu cấp database đến nhà cung cấp.
-5. Lưu resource ID và kiểm tra kết nối.
-6. Đăng ký database vào catalog và liên kết dashboard/runbook.
+Một thao tác bị gián đoạn có thể do **người dùng mất kết nối** hoặc **workflow thực sự thất bại**. Hai tình huống đòi hỏi hành động khác nhau.
 
-Giao diện hiển thị bước đã hoàn tất, bước hiện tại và sự kiện gần nhất. Nếu operation đang chờ phê duyệt, người dùng thấy rõ trạng thái chờ và nhóm chịu trách nhiệm.
+| Hành động | Dùng khi nào | Rủi ro cần kiểm soát |
+| --- | --- | --- |
+| **Resume viewing** | Người dùng quay lại trang sau mất kết nối | Không được tự chạy lại command tạo resource |
+| **Resume workflow** | Operation đang `WAITING_INPUT` và user cung cấp đúng dữ liệu | Revalidate và quản lý phiên bản input |
+| **Retry step** | Bước thất bại tạm thời, có thể chạy lại idempotent | Không tạo resource/binding trùng |
+| **Retry operation/recovery** | Thất bại nhiều bước, cần workflow phục hồi riêng | Liên kết lịch sử và biết side effects cũ |
+| **Repair manually** | Cần operator can thiệp sau lỗi không thể tự sửa | Có owner, runbook, audit và trạng thái mới |
+| **Cancel** | Công việc còn hủy được và policy cho phép | Hủy không luôn đồng nghĩa rollback/cleanup |
+| **Rollback/compensate** | Có kế hoạch phục hồi phù hợp | Không hứa hoàn nguyên dữ liệu không thể đảo ngược |
+| **New request** | Người dùng muốn thay đổi ý định hoặc yêu cầu cũ đã kết thúc | Không tái dùng mù quáng tên/key và quyền cũ |
 
-### 10.3. Khi trình duyệt mất kết nối
+### Ví dụ database lỗi một phần
 
-Người dùng đóng tab trong lúc nhà cung cấp đang cấp database. Workflow vẫn chạy độc lập trên server. Khi mở lại trang yêu cầu, client tải operation hiện tại và các event sau cursor cuối cùng. Nếu database đã được tạo nhưng bước kiểm tra kết nối đang chạy, giao diện hiển thị đúng trạng thái đó.
+Workflow tạo database gồm: tạo resource, cấu hình secret reference, service binding và kiểm tra kết nối. Đến bước binding, API IAM lỗi.
 
-Nếu client gửi lại thao tác do không nhận được response ban đầu, idempotency key giúp server nhận diện yêu cầu trùng và trả về operation hiện có theo hợp đồng API. Không tạo database thứ hai.
+~~~text
+Operation op-2042: FAILED (PARTIAL EFFECTS)
+- provision-database:      SUCCEEDED
+- create-secret-reference: SUCCEEDED
+- bind-service-identity:   FAILED (temporary dependency error)
+- verify-connection:       NOT_STARTED
 
-### 10.4. Khi một bước thất bại
+Resource exists: team-commerce/staging/orders-db
+Capability ready: NO
+Available next action: Retry binding step (authorized)
+Alternative: Open platform support runbook
+~~~
 
-Giả sử bước kiểm tra kết nối gặp timeout. Hệ thống kiểm tra xem database đã tồn tại và có thể truy vấn trạng thái provider operation hay không. Nếu lỗi tạm thời và bước có thể lặp an toàn, workflow chuyển sang `retrying`, ghi lịch sử và thử lại theo chính sách.
+Nút **Retry binding** cần biết operation ID, failed step, attempt và trạng thái resource thực tế. Nó không được gọi lại quy trình **create database** từ đầu. Nếu provider response không rõ resource đã được tạo hay chưa, cần đối soát trước khi retry.
 
-Nếu hết số lần thử, operation chuyển sang `failed` với mã lỗi có thể hỗ trợ, ví dụ `DATABASE_CONNECTIVITY_CHECK_TIMEOUT`. Giao diện giải thích rằng tài nguyên đã được tạo nhưng chưa hoàn tất xác minh, hiển thị resource reference nếu người dùng có quyền và hướng dẫn liên hệ nhóm vận hành. Không nên mô tả toàn bộ operation là “không có gì được tạo” khi side effect đã xảy ra.
+### Cách hiển thị lỗi có thể hành động
 
-### 10.5. Khi người dùng tiếp tục
+> **Chưa thể hoàn tất kết nối database.** Database đã được cấp nhưng service binding thất bại ở lần thử thứ hai. Tài nguyên chưa sẵn sàng cho ứng dụng. Bạn có thể yêu cầu thử lại bước binding hoặc mở yêu cầu hỗ trợ. Mã operation: `op-2042`.
 
-Nếu lỗi được khắc phục và operation hỗ trợ retry, người có quyền có thể chọn “Thử lại bước kiểm tra”. Server xác thực trạng thái và quyền, ghi một event mới rồi tiếp tục từ checkpoint an toàn. Lịch sử giữ nguyên lần thất bại và lần thử tiếp theo để người dùng và đội hỗ trợ hiểu toàn bộ diễn biến.
+Không dùng toast ngắn tự biến mất làm nơi duy nhất chứa lỗi quan trọng.
 
-## 11. Bảo mật và độ tin cậy của trạng thái
+## 15. Điều phối hành động "Tiếp tục" theo trạng thái và quyền
 
-Trạng thái và lịch sử là dữ liệu vận hành có thể tiết lộ cấu trúc hạ tầng, tên tài nguyên, actor, chính sách hoặc thông tin sự cố. Vì vậy, cần bảo vệ cả API và giao diện.
+Đừng tạo một nút **Resume** hoạt động giống nhau với mọi trạng thái. Nền tảng nên có **next-action resolver** xác định hành động theo state, policy, actor và side effects.
 
-- Xác thực người xem và kiểm tra quyền ở cấp operation, request, resource và từng trường nhạy cảm.
-- Không xem operation ID là bí mật hoặc cơ chế phân quyền; ID khó đoán không thay thế authorization.
-- Không đưa secret, token, nội dung cấu hình nhạy cảm hoặc dữ liệu cá nhân không cần thiết vào event summary.
-- Ghi nhận actor, thời điểm, hành động và kết quả đối với phê duyệt, resume, retry, cancel và thay đổi quyền.
-- Bảo đảm trạng thái được lưu bền vững và cập nhật có thứ tự; xử lý event trùng hoặc đến muộn.
-- Dùng cơ chế kiểm soát truy cập và thời hạn lưu trữ cho event history, log và audit data.
-- Không để thông báo lỗi nội bộ tiết lộ credential, endpoint riêng tư hoặc chi tiết có thể hỗ trợ tấn công.
+| Operation state | Hành động mặc định | Những điều cần kiểm tra |
+| --- | --- | --- |
+| `RECEIVED` / `VALIDATING` | Xem tiến trình | Không gửi trùng |
+| `WAITING_APPROVAL` | Xem review/PR | Ai được duyệt, payload có đổi? |
+| `WAITING_INPUT` | Bổ sung thông tin | Ai được sửa, schema/plan còn hợp lệ? |
+| `QUEUED` / `RUNNING` | Theo dõi | Có cancel được không, có heartbeat không? |
+| `RETRYING` | Xem lần thử và giới hạn | Không tạo thêm attempt thủ công không cần thiết |
+| `VERIFYING` | Theo dõi readiness | Không gọi tài nguyên READY quá sớm |
+| `FAILED` | Xem lỗi và phục hồi | Retryable? Có resource tồn tại? Ai được retry? |
+| `REJECTED` | Sửa/đề nghị mới khi hợp lệ | Lý do và review policy |
+| `CANCELLED` | Xem kết quả cleanup | Có side effects còn lại không? |
+| `SUCCEEDED` | Mở kết quả và tài liệu | Resource hiện tại còn healthy không? |
 
-Về độ tin cậy, operation state nên được quản lý bởi backend và workflow engine. Client chỉ hiển thị trạng thái nhận được; không tự suy ra `succeeded` từ việc một bước giao diện đã hoàn tất. Khi các thành phần gửi event không đúng thứ tự hoặc gửi lặp, server cần xử lý theo operation ID, sequence và quy tắc chuyển trạng thái hợp lệ.
+**Hành động có thể không tồn tại** nếu user không đủ quyền hoặc quy trình không hỗ trợ. Backend phải xác thực lại mọi action; không dựa vào việc portal ẩn nút.
 
-## 12. Đo lường chất lượng trạng thái và khả năng phục hồi
+### Response gợi ý cho next actions
 
-Một giao diện có nhiều trạng thái chưa chắc giúp người dùng hiểu tiến độ. Cần đo xem thông tin có chính xác, cập nhật kịp thời và giúp người dùng tự giải quyết vấn đề hay không.
+~~~json
+{
+  "operationId": "op-2042",
+  "state": "WAITING_INPUT",
+  "stateVersion": 17,
+  "nextActions": [
+    {
+      "type": "PROVIDE_INPUT",
+      "label": "Bổ sung thông tin kết nối",
+      "actionId": "act-17-input",
+      "targetStep": "review-connection",
+      "requiredFields": ["approvedServiceRef"]
+    },
+    {
+      "type": "CANCEL",
+      "label": "Hủy yêu cầu",
+      "actionId": "act-17-cancel"
+    }
+  ]
+}
+~~~
 
-| Mục tiêu | Chỉ số gợi ý | Ý nghĩa |
-|---|---|---|
-| Minh bạch tiến độ | Tỷ lệ operation có current step và state hợp lệ | Cho biết workflow có cung cấp trạng thái đủ dùng không |
-| Độ mới trạng thái | Độ trễ từ event backend đến khi giao diện cập nhật | Phản ánh mức độ kịp thời của thông tin |
-| Khả năng khôi phục client | Tỷ lệ người dùng quay lại và tải được operation đang chạy | Đo khả năng phục hồi sau refresh hoặc mất mạng |
-| An toàn gửi lặp | Tỷ lệ request lặp được nhận diện và không tạo side effect trùng | Đánh giá idempotency của luồng tự phục vụ |
-| Phục hồi workflow | Tỷ lệ operation tiếp tục thành công sau worker restart hoặc lỗi tạm thời | Đánh giá checkpoint và cơ chế recovery |
-| Khả năng giải thích lỗi | Tỷ lệ lỗi có mã, nguyên nhân và hành động tiếp theo | Cho biết thông báo lỗi có hỗ trợ xử lý không |
-| Giảm nhu cầu hỗ trợ | Số ticket hỏi trạng thái trên mỗi 100 operation | Đánh giá mức độ tự phục vụ về thông tin |
-| Chất lượng lịch sử | Tỷ lệ operation có event sequence đầy đủ và không có khoảng trống không giải thích được | Đánh giá tính toàn vẹn của timeline |
+Đây chỉ là **ví dụ contract**. Thực tế phải kiểm soát quyền, phiên bản trạng thái và việc thực thi một lần của action. `actionId` hoặc `stateVersion` giúp phát hiện user bấm nút trên trang cache cũ.
 
-Hãy phân tích các chỉ số theo loại operation, môi trường và mức độ quan trọng. Một workflow cấp tài nguyên production có yêu cầu khác với một sandbox ngắn hạn. Cũng cần kết hợp số liệu với phỏng vấn hoặc usability test để hiểu người dùng có thực sự hiểu trạng thái hay chỉ nhìn thấy nhiều thông tin hơn.
+## 16. API cho hành động tiếp tục: tránh race condition và replay
 
-## 13. Những sai lầm thường gặp
+Một hành động sau khi workflow tạm dừng cũng có thể bị gửi lặp hoặc cạnh tranh giữa hai người dùng. Cần dùng điều kiện phiên bản, idempotency và audit.
 
-- **Chỉ hiển thị spinner:** người dùng không biết thao tác đang chạy, chờ hay đã bị treo. Hãy cung cấp trạng thái và bước hiện tại.
-- **Phần trăm tiến độ không có cơ sở:** thanh tiến độ tăng đều nhưng không phản ánh công việc thật sẽ làm giảm niềm tin. Chỉ hiển thị phần trăm khi đo được.
-- **Đồng nhất timeout với thất bại:** client không nhận response không có nghĩa server chưa tiếp nhận yêu cầu. Hãy tra cứu operation trước khi gửi lại.
-- **Gắn operation với tab trình duyệt:** refresh hoặc đóng tab làm mất khả năng theo dõi. Operation cần tồn tại bền vững phía server.
-- **Không có lịch sử:** trạng thái hiện tại không giải thích được điều đã xảy ra. Hãy lưu event có thứ tự và mã tham chiếu.
-- **Retry toàn bộ workflow một cách mù quáng:** side effect đã tạo có thể bị lặp. Cần checkpoint, idempotency và kiểm tra trạng thái tài nguyên.
-- **Hiển thị nút Resume/Cancel ở mọi trạng thái:** không phải mọi bước đều có thể tiếp tục hoặc hủy an toàn. Server phải cung cấp hành động hợp lệ.
-- **Báo hủy trước khi dọn dẹp xong:** tài nguyên có thể vẫn tồn tại. Hãy phân biệt cancel requested, cleanup và cancelled.
-- **Đưa lỗi nội bộ nguyên văn lên giao diện:** có thể lộ thông tin nhạy cảm và khó hiểu. Hãy ánh xạ sang thông báo an toàn, có mã tham chiếu.
-- **Không hỗ trợ bàn giao:** operation chỉ gắn với người tạo khiến nhóm khó tiếp quản. Cần quyền theo team và audit actor.
+Ví dụ user cung cấp input cho một operation đang `WAITING_INPUT`:
 
-## 14. Checklist cho giao diện theo dõi operation
+~~~http
+POST /v1/operations/op-2042/actions/provide-input
+Authorization: Bearer <access-token>
+Idempotency-Key: op-2042-provide-input-v17
+If-Match: "17"
+Content-Type: application/json
 
-Trước khi phát hành một luồng tự phục vụ có thao tác dài, hãy xác nhận:
+{
+  "approvedServiceRef": "team-commerce/orders-api",
+  "actionId": "act-17-input"
+}
+~~~
 
-- [ ] Request, operation và resource có định danh cùng trạng thái riêng.
-- [ ] Mô hình trạng thái có ý nghĩa rõ, chuyển trạng thái hợp lệ và trạng thái kết thúc xác định.
-- [ ] Giao diện hiển thị bước hiện tại, trạng thái chờ và hành động tiếp theo.
-- [ ] Phần trăm tiến độ chỉ xuất hiện khi có dữ liệu đo lường đáng tin cậy.
-- [ ] Event history có event ID, sequence, timestamp, actor và nội dung phù hợp.
-- [ ] Timeline người dùng không làm lộ audit detail hoặc thông tin nhạy cảm.
-- [ ] Operation được lưu bền vững phía server và có thể tải lại sau khi refresh hoặc mất mạng.
-- [ ] API có endpoint truy vấn trạng thái và phân trang lịch sử.
-- [ ] Polling hoặc streaming hỗ trợ reconnect và đồng bộ lại từ server.
-- [ ] Request có cơ chế idempotency để xử lý timeout và gửi lặp.
-- [ ] Resume, retry, restart và cancel có ngữ nghĩa cùng điều kiện riêng.
-- [ ] Workflow có checkpoint, kiểm tra side effect và quy trình bù trừ khi cần.
-- [ ] Hành động nhạy cảm được xác thực quyền và ghi audit.
-- [ ] Thông báo lỗi nêu nguyên nhân an toàn, mã tham chiếu và cách tiếp tục.
-- [ ] Có chỉ số đo độ mới trạng thái, khả năng khôi phục và tỷ lệ side effect trùng.
+Phản hồi minh họa:
 
-Trạng thái tiến độ, lịch sử và khả năng tiếp tục là một phần của hợp đồng giữa IDP với người dùng. Khi operation tồn tại độc lập với trình duyệt, lịch sử phản ánh đúng sự kiện và các hành động phục hồi có ngữ nghĩa rõ, lập trình viên có thể rời đi rồi quay lại mà vẫn hiểu điều gì đã xảy ra. Đội nền tảng cũng có đủ dấu vết để hỗ trợ, điều tra và cải tiến độ tin cậy của quy trình tự phục vụ.
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/operations/op-2042
+Content-Type: application/json
+
+{
+  "operationId": "op-2042",
+  "state": "VALIDATING",
+  "message": "Đã nhận thông tin bổ sung; đang kiểm tra lại."
+}
+~~~
+
+Nếu trong lúc user chỉnh form, operation đã bị hủy hoặc stateVersion đổi, backend có thể trả `409 Conflict` hoặc `412 Precondition Failed` theo hợp đồng. UI cần nói **"Trạng thái đã thay đổi; tải lại tiến trình trước khi tiếp tục"**, giữ dữ liệu đã nhập nếu có thể.
+
+Không coi `If-Match` là tính năng bảo mật; authorization vẫn phải áp dụng dựa trên actor và resource.
+
+### Hủy và rollback
+
+`Cancel` phải mô tả **tác động thực tế**: operation sẽ ngừng ở điểm có thể hủy, những resource đã tạo có thể còn tồn tại chờ cleanup, một số bước có thể không thể đảo ngược. Với thao tác xóa database hoặc migrate dữ liệu, hủy giữa chừng cần chính sách riêng; đừng hứa quay lại trạng thái ban đầu nếu không có bằng chứng.
+
+## 17. Polling, long polling, SSE và webhook: cơ chế cập nhật tiến độ
+
+Không phải mọi hệ thống cần realtime phức tạp. Chọn cách truyền thông phù hợp số lượng request, yêu cầu trễ và độ tin cậy.
+
+| Cơ chế | Ưu điểm | Hạn chế / điều cần thiết |
+| --- | --- | --- |
+| **Polling `GET` định kỳ** | Dễ triển khai, dễ phục hồi khi refresh | Tốn request nếu quá thường xuyên; cần backoff/rate limit |
+| **Long polling** | Ít request rỗng, client đơn giản hơn stream | Server giữ kết nối; cần timeout và reconnect |
+| **Server-Sent Events (SSE)** | Phù hợp push cập nhật một chiều cho portal | Cần auth, reconnect, cursor/replay hoặc snapshot khi mất sự kiện |
+| **WebSocket** | Hai chiều, thích hợp tương tác phức tạp | Quản lý kết nối, auth, mở rộng và phục hồi phức tạp hơn |
+| **Webhook cho CI/hệ thống ngoài** | Không cần pipeline poll liên tục | Delivery có thể trùng/mất/trễ; cần chữ ký, retry, idempotency |
+| **Git/PR status checks** | Thấy tiến độ ngay nơi review | Chưa chắc cập nhật toàn bộ workflow; phải liên kết tới status chung |
+
+### Quy tắc chọn mặc định
+
+Với MVP IDP, **polling có backoff và một status endpoint bền vững** thường đủ để bắt đầu. Khi nhu cầu trải nghiệm và quy mô tăng, bổ sung SSE/webhook, nhưng **không bỏ nguồn snapshot để phục hồi**.
+
+### Reconnect sau khi mất kết nối
+
+1. Client giữ operation ID và sequence/cursor cuối cùng đã xử lý nếu có.
+2. Khi mạng trở lại, xác thực lại phiên nếu cần.
+3. Đọc snapshot hiện tại từ status API.
+4. Đọc các event mới hơn cursor nếu API hỗ trợ.
+5. Bỏ event trùng/cũ và render lại timeline theo thứ tự logic.
+6. Nếu cursor hết hạn, tải lại lịch sử theo cách phân trang khả dụng.
+7. Không chạy lại thao tác tạo tài nguyên chỉ vì kết nối cập nhật bị đứt.
+
+**Quan trọng:** push notification là cách tối ưu độ trễ hiển thị; nó không thay thế nguồn lịch sử bền vững.
+
+## 18. Webhook và event: thiết kế cho ít nhất một lần giao, không suy đoán exactly-once
+
+Khi CI cần biết resource đã READY để chạy migration hoặc smoke test, nền tảng có thể gửi event hoàn tất:
+
+~~~json
+{
+  "eventId": "evt-ready-2042",
+  "eventType": "platform.operation.completed",
+  "operationId": "op-2042",
+  "operationType": "managed-database.provision",
+  "state": "SUCCEEDED",
+  "resourceId": "team-commerce/staging/orders-db",
+  "resourceReadiness": "READY",
+  "occurredAt": "2026-12-01T07:08:00Z",
+  "sequence": 23
+}
+~~~
+
+Consumer nhận event cần:
+
+- Xác minh danh tính/chữ ký và quyền của sender.
+- Deduplicate theo `eventId` hoặc khóa ổn định theo loại sự kiện.
+- Đọc lại trạng thái khi event có thể cũ hoặc đến sai thứ tự.
+- Chỉ chạy bước phụ thuộc khi đáp ứng **completion/readiness contract**.
+- Có retry/backoff, dead-letter hoặc đường điều tra giao event lỗi.
+- Không tin rằng webhook sẽ luôn được gửi chính xác một lần; cần hỗ trợ at-least-once/đối soát.
+- Không chuyển secret hay dữ liệu nhạy cảm không cần thiết vào payload.
+
+Nếu consumer bỏ lỡ webhook, nó vẫn có thể truy vấn operation ID hoặc tìm theo correlation/request ID trong phạm vi được phép.
+
+## 19. Service catalog và "My Requests" là điểm quay về cho người dùng
+
+Người dùng có thể quên operation ID. Nên có **hai lối tìm lại** bổ sung cho deep link.
+
+### Từ Service Catalog
+
+Trang service có mục **Activity / Changes** lọc được theo:
+
+- Môi trường: dev, staging, production, preview.
+- Loại công việc: create service, provision resource, deploy, grant access, decommission.
+- Trạng thái: đang chạy, chờ approval, cần input, thất bại, hoàn tất.
+- Thời gian: gần đây, theo khoảng ngày hoặc commit/PR.
+- Actor và team khi người dùng có quyền xem.
+- Tài nguyên liên quan, operation ID, PR ID và kết quả.
+
+### Từ My Requests
+
+Trang cá nhân nên ưu tiên ba nhóm kết quả: **cần hành động của tôi**, **đang chờ hệ thống/người khác** và **đã hoàn tất/cần xem lại**. Với doanh nghiệp có nhiều service, chức năng này giúp tìm lại request sau khi đổi máy mà không phụ thuộc lịch sử trình duyệt.
+
+Một hàng tóm tắt có thể hiển thị:
+
+| Yêu cầu | Trạng thái | Cập nhật cuối | Điều cần làm |
+| --- | --- | --- | --- |
+| Tạo DB cho `orders-api` / staging | `RUNNING` | 14:07 | Theo dõi |
+| Tăng memory `payments-api` / production | `WAITING_APPROVAL` | 13:20 | Mở PR #42 |
+| Tạo preview PR #184 | `FAILED` | 11:05 | Xem lỗi image pull |
+| Thu hồi preview PR #172 | `SUCCEEDED` | Hôm qua | Xem lịch sử cleanup |
+
+Các mốc và tên trong bảng là dữ liệu minh họa. Cột "Điều cần làm" phải từ **next-action policy**, không tự suy đoán chỉ từ nhãn trạng thái.
+
+## 20. Handoff giữa portal, CLI, API và Git không được làm mất hành trình
+
+Developer có thể bắt đầu trên portal, kiểm tra tiến độ bằng terminal, xử lý PR bằng Git và nhận thông báo từ CI. Mỗi điểm chạm cần dùng **định danh và ngôn ngữ trạng thái nhất quán**.
+
+~~~mermaid
+sequenceDiagram
+    participant Dev as Developer
+    participant Portal
+    participant API as Platform API
+    participant CLI
+    participant Git as PR / GitOps
+    Dev->>Portal: Request change for production
+    Portal->>API: Submit intent
+    API-->>Portal: op-3401, review required
+    Portal-->>Dev: Deep link + PR reference
+    Dev->>Git: Review PR and provide comment
+    Git->>API: Approval event
+    Dev->>CLI: idp operations get op-3401
+    CLI->>API: Read operation and events
+    API-->>CLI: RECONCILING / current step
+    CLI-->>Dev: Same IDs and next action
+~~~
+
+### Thông tin handoff chuẩn
+
+- `serviceId` / `resourceId` và environment.
+- `requestId`, `operationId`, `correlationId`.
+- PR URL, commit SHA và desired/applied revision khi có.
+- Operation type, state hiện tại, next actions và updatedAt.
+- Link trở về portal/status API, runbook, dashboard theo quyền.
+- Không có token/credential trong URL hoặc lệnh được sao chép.
+
+### CLI sử dụng được sau khi portal đóng
+
+~~~bash
+# Cú pháp minh họa, không phải CLI có thật
+idp operations list --service team-commerce/orders-api --status active
+idp operations get op-2042 --output json
+idp operations history op-2042 --limit 50
+idp operations wait op-2042 --until terminal --timeout 15m
+~~~
+
+Lệnh `wait` hết thời gian chờ **không hủy workflow**. CLI phải trả operation ID, trạng thái quan sát cuối và hướng kiểm tra lại. Exit code của lệnh `request` có thể báo đã submit thành công trong khi resource chưa READY; tài liệu phải phân biệt nghĩa này.
+
+## 21. GitOps: lịch sử PR chưa thay được lịch sử rollout
+
+Với cấu hình khai báo qua Git, có ít nhất bốn mốc:
+
+1. **PR_CREATED:** yêu cầu thay đổi đã xuất hiện để review.
+2. **PR_MERGED:** desired state được chấp thuận ở commit mới.
+3. **RECONCILED/APPLIED:** controller đã áp dụng revision hoặc đang đồng bộ.
+4. **READY/HEALTHY:** deployment/resource đạt tiêu chí thực tế.
+
+Một operation "tạo PR" có thể `SUCCEEDED` sau bước 1, nhưng hành trình triển khai còn kéo dài. Timeline của người dùng phải **liên kết các operation**, nêu rõ completion contract và thời điểm rollout.
+
+### Ví dụ chuyện gì xảy ra khi gián đoạn
+
+PR được approve và merge lúc 10:00, GitOps controller mất kết nối lúc 10:01. Developer quay lại lúc 10:10 và thấy PR đã merge. Nếu portal chỉ đọc PR state, nó sẽ báo hoàn tất sai. Thay vào đó:
+
+> **PR đã merge, đang chờ đồng bộ hạ tầng.** Desired revision: `abc123`; observed revision: `older456` (cập nhật lần cuối 10:01). Workload chưa được xác nhận READY. Xem operation `op-3401` để theo dõi reconciliation.
+
+Khi controller kết nối lại, nó reconcile và gửi event; portal/CLI hiển thị revision, health và kết quả mới. Nếu rollout thất bại, trạng thái phải liên kết tới log, runbook và rollback/revert phù hợp.
+
+## 22. Trạng thái khó xác định: UNKNOWN, STALE và nghi ngờ treo
+
+Giao diện tiến độ cần tránh hai sai lầm: **cho rằng không có cập nhật nghĩa là lỗi** và **cho rằng không có lỗi nghĩa là vẫn khỏe**.
+
+### Một số trường hợp cần phân biệt
+
+| Tình huống | Ý nghĩa | Hành vi UI |
+| --- | --- | --- |
+| Worker đang chạy, có heartbeat | Có bằng chứng tiến trình đang hoạt động | Hiển thị bước hiện tại và lần cập nhật |
+| Step lâu nhưng chưa quá timeout | Chưa có kết luận cuối | Hiện elapsed time, SLO tham khảo nếu có |
+| Worker mất heartbeat | Chưa chắc workflow thất bại | Hiển thị "đang kiểm tra trạng thái", trigger reconciliation/escalation theo policy |
+| Status API không truy cập được | UI không biết trạng thái mới | Hiển thị snapshot cuối với nhãn `STALE`, thời điểm và thử lại |
+| Provider trả timeout | Không chắc resource đã được tạo | Đánh dấu cần đối soát; không retry tạo mù quáng |
+| Event stream bị đứt | Có thể mất event trung gian | Tải snapshot, phát hiện event bị lỡ từ cursor |
+| Catalog chưa cập nhật | Resource có thể đã READY ở runtime | Giải thích nguồn/trễ đồng bộ, link theo quyền |
+
+**Không tự động chuyển operation thành FAILED từ client chỉ vì mất kết nối.** Trạng thái terminal phải được quyết định bởi workflow/controller theo quy tắc công bố, có đối soát trạng thái thực.
+
+### Ví dụ hiển thị
+
+> **Chưa xác minh được tiến trình mới nhất.** Lần cập nhật thành công: 14:07, trạng thái khi đó: `RUNNING`. Việc cấp tài nguyên có thể vẫn tiếp tục ở nền tảng. Hãy thử tải lại trạng thái; nếu vượt ngưỡng vận hành, mở hỗ trợ cùng mã `op-2042`.
+
+Không chỉ đưa nút "Tạo lại" khi trạng thái chưa rõ, vì có thể phát sinh tài nguyên trùng.
+
+## 23. Retention và khả năng xem lại lịch sử
+
+Lịch sử cần tồn tại đủ lâu để user quay lại sau một ngày hoặc để đội platform điều tra sự cố, nhưng không nên giữ mọi log và dữ liệu nhạy cảm vô thời hạn.
+
+### Các quyết định cần công bố
+
+- **Operation history retention:** thời hạn giữ events, errors, steps và kết quả.
+- **Audit retention:** chính sách riêng theo pháp lý/nội bộ, có thể dài hơn UI history.
+- **Diagnostic log retention:** giới hạn chi tiết, khả năng tìm theo correlation ID.
+- **Cursor/event replay retention:** lưu event được hỗ trợ trong bao lâu cho SSE/webhook reconnect.
+- **Archived/deleted operation:** UI xử lý thế nào khi lịch sử đã được lưu trữ hoặc hết hạn.
+- **Resource lifecycle:** resource có thể vẫn tồn tại sau khi operation history được lưu trữ.
+- **Personal data minimization:** chỉ lưu actor và thông tin cần thiết, tránh payload chứa secret.
+- **Access control:** người đổi team/quyền chỉ xem phần history được chính sách hiện hành cho phép.
+
+Đừng cam kết "lúc nào cũng xem lại được" nếu hệ thống chỉ giữ lịch sử 30 ngày. Nên ghi rõ thời hạn hoặc đường audit/support khi dữ liệu cũ được lưu trữ.
+
+### Bất biến hữu ích cho lịch sử
+
+- Mỗi state transition quan trọng có event.
+- Không sửa lại event cũ để "làm đẹp" timeline; nếu có chỉnh sửa vận hành, ghi event correction với provenance.
+- Các event phản ánh **điều đã xảy ra**, không tự dự đoán.
+- Request và operation ID giữ nguyên trong thời gian lưu trữ; việc đổi tên service không cắt đứt đường liên kết.
+- Thông tin bị ẩn do quyền phải được xử lý rõ, không lộ qua preview hoặc error.
+- Thời gian theo chuẩn máy đọc được (ví dụ ISO 8601), UI hiển thị múi giờ người dùng.
+
+## 24. Bảo mật và quyền hành động trên trạng thái, lịch sử và recovery
+
+Một operation ID là định danh, **không phải giấy phép truy cập**. Người biết ID không đương nhiên được xem timeline, log hoặc bấm retry.
+
+Nên phân biệt:
+
+| Quyền | Nội dung |
+| --- | --- |
+| **View own operation** | Đọc trạng thái yêu cầu của bản thân với dữ liệu phù hợp |
+| **View service activity** | Xem lịch sử team/service trong phạm vi được cấp |
+| **View diagnostics** | Xem log/trace/provider error ở mức operator |
+| **Approve/reject** | Ra quyết định review theo policy |
+| **Provide input** | Sửa field khi operation đang chờ và còn hợp lệ |
+| **Retry/repair** | Chạy lại bước hoặc workflow phục hồi đã được định nghĩa |
+| **Cancel/rollback** | Dừng hoặc hoàn nguyên theo quy tắc và tác động |
+| **Export audit** | Xem/báo cáo lịch sử đầy đủ theo quyền kiểm toán |
+
+Phân quyền tại backend cho cả status `GET` và action `POST`. Tránh:
+
+- Để ID tuần tự dễ dò với endpoint không kiểm tra quyền.
+- Gửi bearer token hoặc secret trong deep link, PR comment hay notification.
+- Đưa stack trace có credential vào user-facing history.
+- Cho phép user thường đọc log chứa topology, network ID hoặc thông tin riêng của team khác.
+- Coi quyền của người gửi tại thời điểm cũ là quyền truy cập vĩnh viễn dù họ đã bị thu hồi.
+- Tự chạy retry/cancel qua `GET`; action có side effects phải là API có kiểm soát và audit.
+
+Với hoạt động CI, dùng workload identity phù hợp và token ngắn hạn. Khi webhook push trạng thái sang hệ thống ngoài, kiểm tra nơi nhận có quyền với dữ liệu được gửi.
+
+## 25. Khả năng phát hiện và hỗ trợ: không bỏ mặc khi tự phục vụ hết khả năng
+
+Ngay cả khi UI tốt, có những lỗi không thể người dùng tự sửa: provider outage, resource bị khóa, sai lệch hạ tầng phức tạp hoặc cần khôi phục dữ liệu.
+
+### Giao diện escalation nên có
+
+- **Mô tả dễ hiểu:** "Bước cấp quyền network thất bại; platform cần kiểm tra".
+- **Operation ID và service ID:** thông tin tra cứu đủ để hỗ trợ.
+- **Timeline và failed step:** không bắt người dùng thuật lại từng click.
+- **Correlation ID:** phục vụ tìm trace/log trong hệ thống operator.
+- **Người/nhóm chịu trách nhiệm:** platform support/on-call/capability owner theo catalogue.
+- **Mức độ ảnh hưởng:** production hay dev, resource có tồn tại một phần không.
+- **Hành động an toàn:** mở ticket kèm context, xem runbook, retry khi được phép.
+- **Trạng thái hỗ trợ:** nếu có ticket/incident, liên kết lại tới operation.
+
+Các liên kết và contact phải được cấu hình từ hệ thống thật; không tạo địa chỉ email hay kênh hỗ trợ không tồn tại.
+
+### Thông điệp bàn giao thích hợp
+
+> Bước `configure-service-binding` thất bại sau những lần thử tự động được phép. Database đã được tạo nhưng ứng dụng chưa sử dụng được. Nhóm platform cần kiểm tra. Khi mở yêu cầu hỗ trợ, mã `op-2042` và `trace-example-2042` sẽ giúp xác định lịch sử; bạn không cần tạo lại database.
+
+## 26. Đo trải nghiệm tiếp tục công việc bằng hành trình đầu cuối
+
+Đếm số lượt mở trang trạng thái hoặc số event phát ra **không đủ** để biết developer có vượt qua gián đoạn hay không.
+
+| Chỉ số | Định nghĩa gợi ý | Câu hỏi được trả lời |
+| --- | --- | --- |
+| **Resume success rate** | Tỷ lệ người dùng quay lại và tiếp tục đúng operation sau gián đoạn | Deep link/activity/history có hiệu quả? |
+| **Time to recover context** | Thời gian từ mở lại tới khi user biết trạng thái và next action | Trang trạng thái có rõ ràng? |
+| **Operation completion rate** | Tỷ lệ workflow đạt completion contract | Golden path có đáng tin? |
+| **Time to usable capability** | Từ request tới resource/operation đạt READY theo hợp đồng | Self-service có đem lại kết quả? |
+| **Time in waiting states** | Thời gian ở approval/input/queue | Người dùng đang chờ ai, ở đâu? |
+| **Status freshness lag** | Chênh lệch event source và UI/API snapshot | Tiến trình có được cập nhật kịp? |
+| **Duplicate request rate** | Tỷ lệ request trùng do refresh/retry mạng | Idempotency và UX submit có tốt? |
+| **Recovery success rate** | Tỷ lệ FAILED/PARTIAL được repair đúng mà không tạo trùng | Đường retry/cleanup có an toàn? |
+| **Manual escalation rate** | Tỷ lệ phải nhờ platform team, theo error code | Thiếu tự phục vụ ở bước nào? |
+| **Abandoned waiting rate** | Yêu cầu chờ input/approval đến hết hạn hoặc bị bỏ | Thông báo và next action có dễ tìm? |
+| **History lookup success** | Tỷ lệ tìm thấy operation cũ từ service/My Requests | Khả năng khám phá có đủ? |
+| **Developer satisfaction** | Khảo sát sau hành trình và phỏng vấn tình huống lỗi | Người dùng có tin trạng thái không? |
+
+**Phân tích theo capability, môi trường, workflow version và kênh** để không đánh đồng yêu cầu tạo preview dev với thay đổi database production. Một operation kéo dài vì approval không nên được "sửa" bằng tăng tài nguyên worker; cần cải thiện nơi review nếu đó là nguyên nhân.
+
+### Event phục vụ telemetry (minh họa)
+
+~~~json
+{
+  "event": "platform.operation.view_resumed",
+  "operationId": "op-2042",
+  "serviceId": "team-commerce/orders-api",
+  "entryChannel": "portal",
+  "previousChannel": "cli",
+  "lastKnownState": "RUNNING",
+  "currentState": "VERIFYING",
+  "interruptionType": "session-ended",
+  "hasNextAction": false
+}
+~~~
+
+Không lưu payload nhạy cảm, token hay dữ liệu người dùng không cần thiết. Với event có thể lặp, deduplicate hoặc định nghĩa sample window để metric không bị phóng đại.
+
+## 27. Ma trận nghiệm thu cho trạng thái, lịch sử và resume
+
+| Tình huống | Kết quả kỳ vọng |
+| --- | --- |
+| Submit thành công, API trả `202` | Có operation ID và link; UI ghi "đã nhận", không báo resource READY |
+| Đóng tab khi workflow đang chạy | Backend vẫn tiếp tục; mở lại từ deep link đúng operation |
+| Session hết hạn | Yêu cầu đăng nhập rồi điều hướng lại; trạng thái không mất |
+| Quên operation ID | Tìm lại từ service catalog/My Requests trong phạm vi quyền |
+| API response mất sau submit | Tra cứu/retry bằng key mà không tạo resource trùng |
+| Người dùng bấm Submit nhiều lần | Backend idempotent và trả cùng operation trong phạm vi hợp đồng |
+| Workflow có approval | Timeline nêu nhóm chờ, PR link và next action |
+| Workflow chờ thêm input | Thông điệp rõ field cần bổ sung, form giữ ngữ cảnh |
+| User sửa input trong lúc operation đổi state | Conflict/version được báo, không ghi đè trạng thái mới |
+| Worker crash giữa bước cấp phát | Operation history bền vững; retry đối soát resource |
+| Step thất bại một phần | Hiển thị phần đã tạo, mã lỗi, đường repair/cleanup |
+| Event push đến sai thứ tự | UI bỏ event cũ; snapshot không đi lùi |
+| SSE/webhook bị gián đoạn | Reconnect qua cursor/snapshot, không mất tiến trình |
+| Trạng thái chưa cập nhật | Có timestamp, source và thông điệp `STALE`/`UNKNOWN` |
+| PR merged nhưng GitOps chưa áp dụng | Timeline tách PR merge, reconcile, rollout và READY |
+| Resource health suy giảm sau khi tạo | Operation tạo vẫn SUCCEEDED; resource health cập nhật |
+| User không có quyền đọc operation | API và portal lọc/không tiết lộ metadata nhạy cảm |
+| Retry action thực hiện hai lần | Idempotency/version ngăn hai recovery workflow xung đột |
+| Cancel khi resource đã tạo | Công bố side effects còn lại, không hứa cleanup đã xong khi chưa verify |
+| Lịch sử quá thời hạn retention | Thông báo lưu trữ/hết hạn và đường audit theo quyền |
+
+### Một số tiêu chí Given–When–Then
+
+**Given** developer đã nhận `op-2042`, **when** họ đóng trình duyệt trong lúc provisioning, **then** workflow tiếp tục; khi quay lại từ Service Catalog, trạng thái mới nhất và lịch sử có thể truy vấn được.
+
+**Given** mạng timeout sau submit, **when** user gửi lại cùng idempotency key và payload còn hiệu lực, **then** backend trả về operation đã có hoặc xử lý request đúng một lần, không cấp thêm database.
+
+**Given** operation đang `WAITING_INPUT`, **when** user bổ sung thông tin đã được yêu cầu với phiên bản state hợp lệ, **then** workflow kiểm tra lại và tiếp tục; lịch sử ghi actor, timestamp và field được cập nhật phù hợp quyền.
+
+**Given** database đã tạo nhưng service binding lỗi, **when** user quay lại sau một ngày, **then** timeline vẫn cho biết resource đã tồn tại, failed step và hành động repair; nút retry không tạo database mới.
+
+**Given** event `VERIFYING` mới đến trước event `RUNNING` cũ, **when** portal xử lý, **then** snapshot hiện tại không bị làm lùi sang `RUNNING`.
+
+**Given** người dùng bị thu hồi quyền trên service, **when** họ mở deep link cũ, **then** backend áp dụng quyền hiện tại và không lộ diagnostics không được phép.
+
+## 28. Bài tập tình huống: preview environment bị gián đoạn giữa lúc tạo
+
+**Bối cảnh:** developer yêu cầu preview environment cho pull request `#184` của `orders-api` với TTL 24 giờ.
+
+Lịch sử backend thực tế:
+
+~~~text
+10:00  POST request accepted; operation op-3105 created
+10:01  Namespace created
+10:02  GitOps manifest committed
+10:03  Reconciler started
+10:04  Developer closed browser
+10:05  Image pull failed, retry scheduled
+10:08  Retry succeeded, pods created
+10:09  Readiness checks passed
+10:10  Preview endpoint available; READY
+10:12  Developer signed in from another device
+~~~
+
+Portal phiên bản cũ không lưu operation link, chỉ hiển thị spinner trong tab. Tại 10:12, developer tưởng yêu cầu đã bị mất, tạo lại môi trường thứ hai.
+
+### Thiết kế mới
+
+1. Ngay 10:00, portal hiển thị mã `op-3105` và deep link, thêm operation vào Activity của `orders-api`.
+2. Backend lưu event theo sequence cho từng bước, gồm lần image pull retry và kết quả.
+3. Khi developer đóng tab, workflow không bị hủy.
+4. Tại 10:12, user vào My Requests hoặc Service Activity; hệ thống đọc snapshot và lịch sử từ backend.
+5. UI hiển thị `SUCCEEDED` cùng preview `READY`, URL, commit/PR, TTL và thời điểm hết hạn.
+6. Nếu developer bấm Submit lại cùng intent vì không chắc kết quả, idempotency/deduplication trả về operation cũ trong phạm vi hợp đồng.
+7. Khi TTL hết, một operation cleanup riêng được theo dõi đến khi resource thực sự được thu hồi.
+
+### Câu hỏi tự đánh giá
+
+1. Những event nào phải nằm trong lịch sử của operation?
+2. Nếu image pull thất bại ba lần rồi phục hồi, timeline nên trình bày như thế nào để không tạo cảm giác operation đã FAILED terminal?
+3. Khi user mở lại sau 12 phút, hệ thống cần dữ liệu nào để phục hồi ngữ cảnh?
+4. Nếu push event `RUNNING` đến sau `READY`, client phải xử lý thế nào?
+5. Nếu user không còn quyền trên repository, có được mở operation cũ không? Vì sao?
+6. Nếu TTL cleanup thất bại, resource và operation tạo ban đầu nên hiển thị trạng thái gì?
+7. Khi nào nút **Retry** hợp lý? Khi nào chỉ nên có **Xem kết quả**?
+
+Một thiết kế đạt yêu cầu sẽ chứng minh **không cần giữ kết nối trình duyệt liên tục** mà vẫn theo dõi và tiếp tục công việc an toàn.
+
+## 29. Lộ trình triển khai thực tế cho nhóm platform
+
+Khi chưa có hệ thống quản lý operation thống nhất, nên bắt đầu bằng **một hành trình hoàn chỉnh** thay vì xây dashboard timeline đẹp cho nhiều workflow rời rạc.
+
+1. **Chọn capability có giá trị cao:** tạo service chuẩn, cấp database hoặc preview environment.
+2. **Định nghĩa completion contract:** đâu là `SUCCEEDED` của operation và `READY` của resource; tách approval/GitOps/deployment.
+3. **Chuẩn hóa ID và state machine:** request ID, operation ID, resource ID, step IDs và terminal states.
+4. **Lưu workflow state bền vững:** hỗ trợ restart, crash, retry và truy vấn history, không phụ thuộc tab đang mở.
+5. **Xây status API + event API:** snapshot, timeline, pagination, authorization, timestamps, version và errors.
+6. **Tạo deep link và Activity:** tra cứu từ service catalog, My Requests và operation ID.
+7. **Bổ sung next-action resolver:** trạng thái chờ, cần input, retry, cancel, support theo quyền và side effects.
+8. **Triển khai idempotency/reconciliation:** chống gửi trùng, đối soát provider sau timeout và retry bước an toàn.
+9. **Thêm push/webhook khi cần:** giữ snapshot API làm nền phục hồi, xử lý event đến trễ/trùng.
+10. **Kiểm thử các gián đoạn thật:** refresh tab, logout, mất mạng sau submit, worker crash, PR merge trước rollout, provider timeout.
+11. **Quan sát và cải tiến:** theo dõi khả năng quay lại, tìm lịch sử, phục hồi lỗi, time to usable resource và tickets.
+
+**Ownership cần rõ:** Product owner của IDP chịu trách nhiệm trải nghiệm đầu cuối; capability owner định nghĩa completion/readiness; workflow/platform team sở hữu state transitions và history; security sở hữu quyền và audit; operator cung cấp runbook/health/incident status. Khi trách nhiệm tách nhiều nhóm, phải có một người/nhóm duy trì hợp đồng trạng thái chung.
+
+## 30. Checklist công bố trạng thái và khả năng tiếp tục
+
+- [ ] Mọi yêu cầu bất đồng bộ được ghi nhận có request/operation ID ổn định và deep link.
+- [ ] Portal, CLI, API và Git phân biệt tiếp nhận, xử lý, chờ phê duyệt và kết quả cuối.
+- [ ] Operation state khác resource lifecycle, readiness và runtime health.
+- [ ] Mỗi workflow công bố state machine, step labels và tiêu chí hoàn thành.
+- [ ] Trạng thái hiện tại có timestamp/source; dữ liệu cũ được đánh dấu khi quan trọng.
+- [ ] Timeline có lịch sử sự kiện, attempts, bước lỗi, ai chịu trách nhiệm và liên kết liên quan.
+- [ ] Lịch sử bền vững sau refresh, logout, đổi thiết bị và controller restart.
+- [ ] Có My Requests và Service Activity để tìm lại operation khi không nhớ ID.
+- [ ] Có thể reconnect sau mất stream bằng snapshot/cursor mà không gửi lại side effect.
+- [ ] Submit và retry an toàn bằng idempotency; backend chống tạo trùng khi response thất lạc.
+- [ ] Next actions phù hợp `WAITING_APPROVAL`, `WAITING_INPUT`, `FAILED`, `CANCELLED` và quyền hiện tại.
+- [ ] Retry step, retry operation, resume viewing và new request được phân biệt về ngữ nghĩa.
+- [ ] Thất bại một phần hiển thị resource tồn tại, trạng thái phục hồi và hướng cleanup.
+- [ ] Hủy không bị hiểu nhầm là rollback/cleanup đã hoàn tất.
+- [ ] PR merge, reconcile, rollout và READY được liên kết rõ và báo kết quả độc lập.
+- [ ] Event trùng/sai thứ tự không làm timeline đi lùi hoặc chạy lại action.
+- [ ] Status, events, logs, next-action endpoints và webhook đều có phân quyền phù hợp.
+- [ ] Không lộ secret, credential hoặc chi tiết nhạy cảm trong timeline và notification.
+- [ ] Có retention policy, log/audit linkage và cách xử lý lịch sử quá hạn.
+- [ ] Có kiểm thử gián đoạn mạng, hết phiên, provider timeout, worker crash và user đổi quyền.
+- [ ] Có chỉ số đo resume success, time to recover context, time to READY và support escalation.
+
+## 31. Kết luận
+
+Một IDP có trải nghiệm tự phục vụ đáng tin cậy **không đặt tiến trình vào tuổi thọ của một tab trình duyệt**. Nền tảng cần giữ được yêu cầu và trạng thái thực thi, công bố lịch sử những điều đã xảy ra, chỉ ra ai hoặc hệ thống nào đang chờ và luôn đưa ra bước tiếp theo phù hợp.
+
+Khi **trạng thái tiến độ, lịch sử và hành động tiếp tục** dùng chung một hợp đồng qua service catalog, portal, CLI, API và Git, developer có thể mất mạng, đóng máy, chuyển công cụ hoặc gặp lỗi từng phần mà vẫn tìm lại đúng việc và hoàn thành an toàn. Đó là năng lực cốt lõi để Internal Developer Platform thực sự hoạt động như **một sản phẩm nội bộ**, giảm phụ thuộc hỗ trợ thủ công và cải thiện thời gian từ yêu cầu đến kết quả sử dụng được.

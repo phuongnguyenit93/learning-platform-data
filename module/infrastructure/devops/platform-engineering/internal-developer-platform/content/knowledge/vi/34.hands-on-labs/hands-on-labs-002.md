@@ -1,610 +1,965 @@
 # Thiết kế hợp đồng tự phục vụ với đầu vào, quyền và tiêu chí sẵn sàng
 
-Internal Developer Platform (IDP) giúp developer yêu cầu tài nguyên và capability qua portal, CLI hoặc API. Để self-service an toàn và dễ dùng, mỗi capability cần một hợp đồng rõ ràng: người dùng gửi thông tin gì, hệ thống xác minh điều gì, ai có quyền thực hiện, policy nào được áp dụng và khi nào kết quả được xem là sẵn sàng.
+## 1. Bài lab: biến một nút “Tạo tài nguyên” thành hợp đồng có thể kiểm chứng
 
-Trong bài lab này, bạn sẽ thiết kế hợp đồng self-service cho một capability cụ thể: tạo database staging cho một service. Bài tập đi từ request schema tới authorization, policy/quota, workflow bất đồng bộ, readiness checks, audit và kiểm thử. Kết quả là một contract mà developer có thể hiểu, platform team có thể triển khai và các hệ thống khác có thể tích hợp mà không phải dựa vào trao đổi thủ công.
+Một developer cần database PostgreSQL cho service mới. Họ mở portal, chọn “Create database”, nhập tên và bấm Submit. Nhưng request này còn thiếu nhiều thông tin quan trọng: database thuộc service/team nào, môi trường nào, dữ liệu có nhạy cảm không, kích thước nào phù hợp, có cần backup không, workload identity nào được kết nối, chi phí do ai chịu và khi nào tài nguyên hết hạn?
 
-Lab thuộc module `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, tập trung vào cách thiết kế service catalog, self-service API, policy guardrail và quy trình vận hành nền tảng. Các ví dụ sử dụng tên và giá trị giả lập; khi áp dụng thực tế, cần thay bằng service catalog, identity provider, policy engine và resource provider của tổ chức.
+Nếu portal tự suy đoán hoặc cấp quyền rộng, developer có thể vô tình tạo database ở sai môi trường, vượt quota, mở network không cần thiết hoặc nhận credential có quyền quá lớn. Nếu platform hỏi mọi chi tiết nhưng không giải thích, self-service trở thành một biểu mẫu dài và khó dùng. Hợp đồng self-service phải xác định rõ dữ liệu đầu vào, quyền của người gọi, policy cần áp dụng, kết quả trả về và tiêu chí để xác nhận operation đã hoàn thành.
 
-## 1. Mục tiêu thực hành
+Trong bài lab này, bạn sẽ thiết kế một hợp đồng cho yêu cầu cấp database phục vụ service mẫu `order-status-api`. Bạn sẽ mô hình hóa request, định nghĩa validation và authorization, mô tả trạng thái bất đồng bộ, tạo error contract và viết readiness criteria. Sau đó kiểm tra hợp đồng qua các trường hợp hợp lệ, thiếu field, vượt quyền, vượt quota, retry trùng và provisioning thất bại.
 
-Sau khi hoàn thành, bạn có thể:
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP là sản phẩm nội bộ giúp developer tự tạo service, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Hợp đồng self-service là ranh giới giữa nhu cầu developer và capability có quyền thực thi của platform. Nó cần đủ dễ dùng để developer tự phục vụ, đủ rõ để policy engine kiểm tra và đủ chặt để platform vận hành có thể dự đoán.
 
-- Xác định ranh giới và consumer của một self-service capability.
-- Viết request contract với input rõ ràng, kiểu dữ liệu, enum, default và validation.
-- Phân biệt dữ liệu do requester cung cấp với dữ liệu hệ thống phải suy ra từ identity/catalog.
-- Thiết kế authorization theo actor, owner team, service, environment và action.
-- Áp dụng policy về quota, network exposure, backup, TTL và cost.
-- Xác định readiness criteria có thể kiểm tra được.
-- Thiết kế API bất đồng bộ với request ID, trạng thái, idempotency và error contract.
-- Lưu audit evidence cho request, approval, provisioning và cleanup.
-- Xây dựng test matrix bao phủ happy path, policy denial, permission denial và failure recovery.
-- Đánh giá contract bằng acceptance criteria trước khi đưa vào golden path.
+**Mục tiêu:** thiết kế một hợp đồng có thể trả lời bốn câu hỏi: developer yêu cầu điều gì, identity nào được phép yêu cầu, platform sẽ thực hiện theo policy nào và bằng chứng nào chứng minh kết quả đã sẵn sàng.
 
-## 2. Bối cảnh và bài toán
+## 2. Kết quả học tập
 
-Một nhóm phát triển có service `invoice-api` và cần database staging để chạy integration test. Quy trình hiện tại gồm gửi ticket, chờ platform operator hỏi lại kích thước database, xác nhận owner, kiểm tra quota, tạo database trên provider, cấu hình network và gửi connection details qua kênh hỗ trợ.
+Sau lab, bạn có thể:
 
-Quy trình này có nhiều điểm dễ lỗi:
+1. Phân biệt user input, server-derived context, policy-controlled value và secret.
+2. Thiết kế schema có kiểu dữ liệu, required/optional fields, constraints và defaults rõ ràng.
+3. Chuẩn hóa naming, ownership, environment, resource profile và lifecycle.
+4. Tách authentication khỏi authorization và xác định permission theo action/resource/environment.
+5. Áp quota, policy và approval vào đúng bước của request lifecycle.
+6. Thiết kế operation API cho tác vụ bất đồng bộ, có idempotency và retry semantics.
+7. Chuẩn hóa response, error codes và correlation/operation IDs.
+8. Xác định readiness criteria bằng trạng thái quan sát được thay vì chỉ dựa vào việc provider trả success.
+9. Duy trì cùng semantics qua portal, API, CLI và GitOps.
+10. Viết positive/negative acceptance tests cho contract.
+11. Ghi audit, ownership và evidence để hỗ trợ vận hành.
+12. Đánh giá usability và giảm số lần developer phải hỏi platform team.
 
-- Request thiếu service ID hoặc environment nên operator phải hỏi lại.
-- Người yêu cầu tự nhập owner team, dẫn tới metadata không khớp service catalog.
-- Không có kiểm tra quyền trước khi tạo tài nguyên.
-- Một request retry có thể tạo hai database.
-- Quota và budget chỉ được kiểm tra sau khi provider đã tạo resource.
-- API trả `success` khi resource đã tồn tại nhưng chưa thể kết nối.
-- Secret được gửi qua ticket hoặc chat.
-- Không có TTL và cleanup owner cho database staging.
-- Khi provisioning thất bại giữa chừng, không rõ resource nào cần rollback.
+## 3. Phạm vi và quy ước
 
-Mục tiêu là thay chuỗi thao tác này bằng một self-service contract. Developer gửi một request có cấu trúc; IDP kiểm tra identity, service ownership, policy và quota; workflow tạo database, cấu hình network/secret integration, kiểm tra kết nối và chỉ đánh dấu `ready` khi các điều kiện bắt buộc đạt.
+Lab thiết kế hợp đồng cho một capability cụ thể: **yêu cầu cấp database managed PostgreSQL trong sandbox** cho service `order-status-api`. Cùng phương pháp có thể áp dụng cho queue, cache, bucket, namespace, secret binding hoặc service scaffold.
 
-### 2.1. Phạm vi lab
+Các endpoint, field và lệnh trong bài là ví dụ vendor-neutral. Chúng minh họa semantics của hợp đồng; hãy ánh xạ sang portal/API/CLI thực tế của môi trường. Không giả định một IDP cụ thể hỗ trợ đúng tên field hoặc route bên dưới.
 
-Trong lab, database provider được xem là một dịch vụ giả lập có API tạo database. Bạn thiết kế contract và mô tả cách tích hợp. Không cần kết nối cloud thật hoặc tạo tài nguyên production.
+### Phạm vi được phép
 
-**Trong phạm vi:** request/response, schema, authorization, policy, quota, workflow state, readiness, audit, error handling và test.
+- Môi trường `development` và `staging` trong sandbox.
+- Database nhỏ với quota do lab công bố.
+- Workload identity binding.
+- Network profile nội bộ.
+- Backup profile mặc định của lab nếu được hỗ trợ.
+- Operation status và audit record.
 
-**Ngoài phạm vi:** triển khai database engine, thiết lập mạng thực, tạo credential thật hoặc phát hành production API.
+### Ngoài phạm vi
 
-## 3. Chuẩn bị môi trường và giả định
+- Tạo database production hoặc truy cập production data.
+- Cấp cloud administrator role hoặc database superuser cho developer.
+- Nhập secret value trực tiếp trong request.
+- Public exposure nếu không có use case và approval.
+- Thay đổi global policy, quota hoặc trust root.
+- Xóa shared resource hoặc resource không thuộc lab.
 
-Bạn cần hiểu cơ bản REST API, JSON/YAML, identity, service catalog và resource provisioning. Chuẩn bị một workspace lab hoặc tài liệu để lưu các đầu ra sau:
+### Placeholder
 
-1. Problem statement và consumer map.
-2. Request schema và response contract.
-3. Authorization matrix và policy rules.
-4. Readiness checklist.
-5. Workflow state machine.
-6. Audit/error model.
-7. Test matrix và acceptance criteria.
+| Placeholder | Ý nghĩa |
+| --- | --- |
+| `<IDP_PORTAL>` | Portal của môi trường thực hành |
+| `<IDP_API>` | Base URL của self-service API |
+| `<TEAM>` | Team được cấp trong lab |
+| `<SERVICE>` | `order-status-api` |
+| `<ENVIRONMENT>` | `development` hoặc `staging` |
+| `<NAMESPACE>` | Namespace/project sandbox |
+| `<LAB_ID>` | Mã phiên lab |
+| `<OPERATION_ID>` | ID tác vụ bất đồng bộ |
+| `<IDEMPOTENCY_KEY>` | Khóa chống tạo trùng request |
+| `<WORKLOAD_IDENTITY>` | Principal của service runtime |
 
-Sử dụng các giả định sau cho bài tập:
+Không đưa access token, password, private key hoặc secret value vào ví dụ, ticket hay lab journal.
 
-| Thành phần | Giá trị giả định |
-|---|---|
-| Service | `invoice-api` |
-| Owner team | `team-finance` |
-| Environment | `staging` |
-| Database engine | `postgresql` |
-| Default tier | `small` |
-| Default storage | 20 GiB |
-| Maximum staging storage | 100 GiB |
-| Default TTL | 7 ngày |
-| Maximum TTL | 30 ngày |
-| Network exposure | Private only |
-| Backup profile | `staging-basic` |
-| API version | `v1` |
+## 4. Kiến thức và môi trường cần có
 
-Các giới hạn này chỉ là dữ liệu của lab. Một tổ chức thực tế cần lấy quota, tier, region và retention từ policy/catalog có thẩm quyền.
+### Kiến thức nền
 
-### 3.1. Vai trò trong tình huống
+- JSON/YAML và schema validation cơ bản.
+- HTTP methods, status codes và REST API.
+- Authentication, RBAC và service identity ở mức khái niệm.
+- Resource quota, provisioning và asynchronous jobs.
+- Biết đọc operation logs và policy decision.
 
-| Vai trò | Nhiệm vụ |
-|---|---|
-| Developer/requester | Gửi yêu cầu database cho service mình được phép quản lý |
-| Service owner | Xác nhận nhu cầu và chịu trách nhiệm sử dụng tài nguyên |
-| Platform API | Nhận request, xác thực, điều phối workflow và trả trạng thái |
-| Policy engine | Đánh giá quyền, quota, tier, environment và guardrail |
-| Provisioning worker | Gọi provider và cấu hình tài nguyên |
-| Platform operator | Xử lý exception hoặc lỗi cần can thiệp |
-| Auditor | Truy xuất bằng chứng về quyết định và hành động |
+### Thành phần môi trường
 
-## 4. Bước 1 — Xác định ranh giới của contract
+| Thành phần | Vai trò trong lab | Quyền tối thiểu |
+| --- | --- | --- |
+| IDP portal | Khám phá capability và nhập request | Tạo request sandbox |
+| Self-service API | Nhận/validate request | Gọi endpoint được phép |
+| Identity provider | Xác thực user/workload | Role lab |
+| Policy engine | Evaluate authorization, quota, guardrails | Evaluate-only |
+| Provisioning broker | Tạo database qua provider identity | Scope sandbox |
+| Resource provider | Cấp database | Project/namespace lab |
+| Secret manager | Lưu và cấp secret reference | Không đọc secret value |
+| Operation store | Theo dõi trạng thái job | Đọc operation của team |
+| Audit service | Ghi actor, decision và resource | Đọc record lab |
 
-Trước khi thiết kế JSON schema, hãy xác định consumer và trách nhiệm của API.
+Nếu môi trường chỉ có portal mô phỏng, bạn vẫn có thể hoàn thành phần thiết kế schema, decision table và test cases trên giấy hoặc file lab. Ghi rõ capability nào chưa được thực thi thật.
 
-**Capability:** `database-provisioning`.
+### Kiểm tra trước khi bắt đầu
 
-**Consumer chính:** developer hoặc automation identity được phép yêu cầu database staging cho một service đã đăng ký trong catalog.
+1. Đăng nhập bằng identity được cấp.
+2. Xác nhận team, namespace và environment là sandbox.
+3. Đọc quota database/CPU/storage của lab.
+4. Xác nhận bạn có quyền tạo request và đọc operation status.
+5. Xác định owner của policy và provisioning capability.
+6. Xác nhận lab có cleanup/expiry process.
 
-**Kết quả đầu ra:** một database instance có định danh, endpoint reference, trạng thái readiness và thông tin vận hành không chứa secret.
+**Checkpoint:** bạn biết actor, resource scope, quota, support owner và nơi xem operation. Nếu không rõ environment hoặc quyền, dừng trước khi submit request.
 
-**System of record:** service catalog giữ owner/service metadata; identity provider xác thực actor; policy engine quyết định quyền và giới hạn; provisioning service lưu resource/request state.
+## 5. Kiến trúc của một self-service contract
 
-### 4.1. Contract phải nói rõ điều gì thuộc trách nhiệm của API
+Hợp đồng không chỉ là JSON schema. Nó bao gồm request model, identity/authorization, policy, operation lifecycle, response/error semantics và readiness criteria.
 
-API chịu trách nhiệm:
+~~~mermaid
+flowchart TD
+    Actor["Developer / automation"] --> AuthN["Authenticate identity"]
+    AuthN --> Context["Resolve team, roles, service ownership"]
+    Context --> Schema["Validate request schema"]
+    Schema --> AuthZ["Authorize action and resource scope"]
+    AuthZ --> Policy["Evaluate quota and guardrails"]
+    Policy --> Decision{"Decision"}
+    Decision -->|Deny| Error["Structured error response"]
+    Decision -->|Review| Approval["Approval workflow"]
+    Decision -->|Allow| Operation["Create operation"]
+    Approval -->|Approved| Operation
+    Approval -->|Rejected| Error
+    Operation --> Broker["Provisioning broker"]
+    Broker --> Provider["Resource provider"]
+    Provider --> Verify["Verify observed readiness"]
+    Verify --> Ready["Ready response + resource reference"]
+    Verify --> Failed["Failed / remediation state"]
+    Ready --> Audit["Audit and catalog update"]
+    Failed --> Audit
+~~~
 
-- Kiểm tra request syntax và semantic constraints.
-- Xác minh actor và scope quyền.
-- Tra cứu service owner và environment từ catalog.
-- Đánh giá policy, quota và budget guardrail.
-- Tạo workflow request và thực hiện provisioning.
-- Cung cấp trạng thái, error code và correlation ID.
-- Ghi audit event và hỗ trợ truy vết.
-- Chỉ trả trạng thái `ready` sau khi readiness checks đạt.
+### Sáu phần của hợp đồng
 
-API không nên cho client tự quyết định owner team, trạng thái policy approval hoặc provider credential. Các dữ liệu đó phải được xác minh từ nguồn tin cậy.
+1. **Input contract:** field nào được gửi, kiểu/format, required/optional, constraint và default.
+2. **Identity contract:** ai đang gọi, team/service nào đại diện, role nào được dùng.
+3. **Authorization contract:** action/resource/environment nào được phép.
+4. **Policy contract:** quota, network, data classification, approval và guardrails.
+5. **Operation contract:** operation ID, trạng thái, retry, idempotency, cancellation.
+6. **Outcome contract:** resource reference, readiness evidence, error reason và audit correlation.
 
-### 4.2. Xác định các operation
+## 6. Bài toán mẫu và actor
 
-Một contract tối thiểu có thể gồm:
+Một team muốn database cho `order-status-api`. Dữ liệu chỉ là trạng thái đơn hàng giả lập. Team có thể yêu cầu một profile nhỏ ở development hoặc staging. IDP sẽ tạo database, cấu hình network nội bộ và bind workload identity để service kết nối.
 
-| Operation | Method/path | Mục đích |
-|---|---|---|
-| Create request | `POST /v1/database-instances` | Gửi yêu cầu tạo database |
-| Read request | `GET /v1/requests/{requestId}` | Theo dõi workflow request |
-| Read instance | `GET /v1/database-instances/{instanceId}` | Xem metadata và readiness của database |
-| Delete request | `DELETE /v1/database-instances/{instanceId}` | Yêu cầu cleanup database theo policy |
+### Actor
 
-Nếu workflow có thể mất nhiều phút, `POST` nên trả `202 Accepted` cùng request ID và URL trạng thái. Không giữ kết nối HTTP mở cho tới khi provider hoàn tất.
+| Actor | Mục tiêu | Quyền dự kiến |
+| --- | --- | --- |
+| Developer | Tạo resource cho service của team | Request resource trong quota |
+| Service owner | Chịu trách nhiệm service và nhu cầu | Xác nhận ownership/criticality |
+| Platform API | Validate và điều phối request | Tạo operation |
+| Policy engine | Đánh giá điều kiện | Allow/review/deny |
+| Provisioning broker | Gọi provider | Quyền tạo resource giới hạn |
+| Resource provider | Tạo database | Scope sandbox/project |
+| Workload identity | Kết nối database runtime | Quyền DB cần thiết |
+| Approver | Xem xét request đặc biệt | Approve trong delegated authority |
+| Operator | Hỗ trợ lỗi vận hành | Read/operate theo role |
 
-## 5. Bước 2 — Phân loại input: requester cung cấp và hệ thống suy ra
+### Resource identity
 
-Một contract tốt chỉ yêu cầu developer cung cấp thông tin họ thực sự biết và có quyền quyết định.
+Một resource cần có định danh ổn định và metadata:
 
-| Field | Nguồn | Có cho client gửi? | Lý do |
-|---|---|---|---|
-| `serviceId` | Service catalog | Có | Chọn service đích; server phải xác minh tồn tại và ownership |
-| `environment` | Requester/policy | Có | Chọn environment trong danh sách được phép |
-| `engine` | Catalog capability/policy | Có hoặc default | Chọn engine được hỗ trợ |
-| `tier` | Requester/policy | Có hoặc default | Chọn profile tài nguyên |
-| `storageGiB` | Requester/policy | Có hoặc default | Nhu cầu dung lượng có giới hạn |
-| `region` | Policy/provider availability | Thường không hoặc chỉ chọn từ allowlist | Không cho phép region tùy ý |
-| `networkExposure` | Policy | Có enum hẹp hoặc server default | Lab chỉ cho `private` |
-| `backupProfile` | Policy/service profile | Thường do server chọn | Tránh requester tắt kiểm soát bắt buộc |
-| `ttlDays` | Requester/policy | Có với giới hạn | Quản lý vòng đời staging resource |
-| `ownerTeam` | Identity/catalog | Không | Server lấy từ service record |
-| `requesterId` | Identity token | Không | Lấy từ authenticated principal |
-| `costCenter` | Service catalog | Không | Tránh tự gán chi phí sang cost center khác |
-| `providerAccount` | Provisioning control plane | Không | Chi tiết hạ tầng nội bộ |
-| `status` | Workflow | Không | Trạng thái do server quản lý |
+- Resource ID do provider/platform cấp.
+- Service/team/environment owner.
+- Resource type/profile.
+- Region/zone hoặc placement nếu có.
+- CreatedAt/expiry.
+- Operation ID tạo resource.
+- Policy evaluation/approval reference.
+- Connection/secret reference, không phải secret value.
 
-### 5.1. Tránh tin dữ liệu ownership do client tự khai
+## 7. Bước 0 — Viết user story và xác định outcome
 
-Nếu request body cho phép `ownerTeam: "team-admin"`, requester có thể cố gắng gán resource vào team khác. Server cần lấy actor từ token, tra cứu service trong catalog và xác định owner hiện hành. Client chỉ được chọn `serviceId`; quyền sử dụng service đó được policy engine xác minh.
+Viết user story:
 
-### 5.2. Default phải được công bố
+> Là developer thuộc team `<TEAM>`, tôi muốn yêu cầu một database PostgreSQL nhỏ cho service `order-status-api` trong sandbox, để service có thể lưu dữ liệu thử nghiệm qua workload identity mà không cần tự quản lý cloud credential.
 
-Nếu bỏ `tier`, API có thể dùng `small`. Nếu bỏ `ttlDays`, staging database có thể dùng 7 ngày. Default phải xuất hiện trong API documentation và response metadata để người dùng hiểu hệ thống đã áp dụng gì.
+### Acceptance criteria ban đầu
 
-### 5.3. Không dùng default để che giấu quyết định quan trọng
+- Request chỉ được tạo cho service có owner hợp lệ.
+- Environment phải nằm trong allowlist của lab.
+- Resource profile phải thuộc catalog.
+- Quota phải được kiểm tra trước provisioning.
+- Developer không được chỉ định arbitrary provider account/role.
+- Secret được cấp qua secret manager/workload identity.
+- Operation trả ID để theo dõi.
+- `Ready` chỉ khi database/network/identity binding được xác minh.
+- Mọi decision và side effect có audit correlation.
 
-Các field ảnh hưởng dữ liệu, exposure, region hoặc chi phí lớn có thể cần lựa chọn rõ ràng hoặc approval. Nếu một default có thể làm thay đổi risk profile, cần giải thích và hiển thị trong kết quả.
+### Bước thực hiện
 
-## 6. Bước 3 — Thiết kế request schema
+1. Ghi actor và nhu cầu bằng một câu.
+2. Xác định resource cần tạo và consumer nào dùng nó.
+3. Chỉ rõ environment và dữ liệu giả lập.
+4. Viết điều kiện thành công có thể quan sát.
+5. Liệt kê điều kiện phải từ chối.
 
-Request schema xác định field bắt buộc, kiểu dữ liệu, giới hạn, enum và field không được phép. Ví dụ dưới đây dùng JSON Schema Draft 2020-12.
+### Expected
 
-```json
+Bạn có một user story và ít nhất tám acceptance criteria rõ ràng. Tránh tiêu chí mơ hồ như “database hoạt động tốt”; thay bằng endpoint/connection check, identity binding và trạng thái provider.
+
+### Evidence 0
+
+Lưu user story, resource type, actor, environment và acceptance criteria.
+
+## 8. Bước 1 — Phân loại các field đầu vào
+
+Không phải dữ liệu nào cũng nên do developer gửi. Hãy chia field theo nguồn và mức tin cậy.
+
+| Nhóm | Ví dụ | Nguồn | Cách xử lý |
+| --- | --- | --- | --- |
+| User input | Description, service, environment | Developer | Validate schema và allowlist |
+| Identity-derived | Subject, team, role | Identity provider | Server resolve; không tin body |
+| Catalog-derived | Owner, supported profile, template | Catalog | Resolve từ source-of-truth |
+| Policy-derived | Quota, network profile, approval requirement | Policy engine | Server quyết định |
+| Provider-generated | Resource ID, endpoint reference, timestamps | Provider/broker | Server ghi lại |
+| Secret/reference | Secret path, binding ID | Secret manager | Chỉ expose reference |
+| Observed state | Connection test, health, readiness | Runtime/provider | Đo và xác minh |
+
+### Nguyên tắc
+
+- Không cho client gửi `requesterRole`, `isAdmin`, `approved` hoặc `quotaLimit`.
+- Không tin `ownerTeam` trong body nếu identity/catalog đã có source-of-truth.
+- Client có thể chọn service/environment trong phạm vi được phép; server phải kiểm tra lại ownership.
+- Không trả secret value trong response.
+- Không cho client chọn provider credential, raw IAM role hoặc arbitrary network ID.
+- Nếu cho override một default, phải nêu rõ ai được phép và policy nào kiểm tra.
+
+### Expected
+
+Mỗi field của request được gắn một nguồn đáng tin cậy. Bạn có thể giải thích tại sao field đó được client nhập hoặc được server suy ra.
+
+## 9. Bước 2 — Thiết kế request schema
+
+Thiết kế schema cho database request. Schema mô tả cấu trúc và cú pháp; authorization, quota và policy vẫn phải được kiểm tra phía server.
+
+### Field đề xuất
+
+| Field | Required | Nguồn | Constraint |
+| --- | --- | --- | --- |
+| serviceRef | Có | User input, server verifies | Catalog entity tồn tại và caller có quyền |
+| environment | Có | User input | Enum allowlist |
+| resourceProfile | Có | User input | Profile đang supported |
+| dataClassification | Có | User input/owner confirms | Enum theo taxonomy |
+| backupProfile | Không | Policy default hoặc user choice | Chỉ profile được catalog công bố |
+| networkProfile | Không | Policy default | Không cho arbitrary network |
+| workloadIdentityRef | Có | Catalog/identity | Principal thuộc service |
+| purpose | Có | User input | 20–300 ký tự |
+| expiry | Theo lab policy | Server default hoặc user choice | Không vượt max lifetime |
+| costCenter | Có nếu policy yêu cầu | Catalog/team | Phải thuộc team được phép |
+| idempotencyKey | Có với create API | Client header | Opaque, bounded length |
+| requester | Không | Identity provider | Server-derived |
+| ownerTeam | Không | Catalog/identity | Server-derived |
+| quota | Không | Policy engine | Server-derived |
+| providerAccount | Không | Broker configuration | Client không điều khiển |
+| secretValue | Không bao giờ | Secret manager | Không nằm trong payload |
+
+### Schema YAML minh họa
+
+~~~yaml
+apiVersion: platform.example.internal/v1
+kind: DatabaseRequest
+metadata:
+  name: order-status-db
+spec:
+  serviceRef: order-status-api
+  environment: development
+  resourceProfile: postgres-small
+  dataClassification: internal-test
+  purpose: "Lưu trạng thái đơn hàng giả lập cho lab"
+  workloadIdentityRef: order-status-api
+  backupProfile: lab-default
+  expiry: "2026-12-08T00:00:00Z"
+~~~
+
+`metadata.name` là tên hiển thị/định danh trong scope của team. Platform vẫn phải kiểm tra naming collision và quyền sở hữu.
+
+### JSON Schema rút gọn
+
+~~~json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://idp.example.internal/schemas/database-provision-request-v1.json",
-  "title": "DatabaseProvisionRequest",
   "type": "object",
   "additionalProperties": false,
-  "required": ["serviceId", "environment"],
+  "required": ["serviceRef", "environment", "resourceProfile", "dataClassification", "purpose", "workloadIdentityRef"],
   "properties": {
-    "serviceId": {
+    "serviceRef": {
       "type": "string",
-      "pattern": "^[a-z][a-z0-9-]{2,62}$",
-      "description": "Service ID đã đăng ký trong service catalog"
+      "minLength": 3,
+      "maxLength": 80,
+      "pattern": "^[a-z][a-z0-9-]+$"
     },
     "environment": {
       "type": "string",
       "enum": ["development", "staging"]
     },
-    "engine": {
+    "resourceProfile": {
       "type": "string",
-      "enum": ["postgresql"],
-      "default": "postgresql"
+      "enum": ["postgres-small"]
     },
-    "tier": {
+    "dataClassification": {
       "type": "string",
-      "enum": ["small", "medium"],
-      "default": "small"
-    },
-    "storageGiB": {
-      "type": "integer",
-      "minimum": 10,
-      "maximum": 100,
-      "default": 20
-    },
-    "networkExposure": {
-      "type": "string",
-      "const": "private",
-      "default": "private"
-    },
-    "ttlDays": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 30,
-      "default": 7
+      "enum": ["public-test", "internal-test"]
     },
     "purpose": {
       "type": "string",
-      "minLength": 10,
-      "maxLength": 240
+      "minLength": 20,
+      "maxLength": 300
+    },
+    "workloadIdentityRef": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 120
+    },
+    "backupProfile": {
+      "type": "string",
+      "enum": ["lab-default", "none"]
+    },
+    "expiry": {
+      "type": "string",
+      "format": "date-time"
     }
   }
 }
-```
+~~~
 
-Schema này kiểm tra cấu trúc và một số ràng buộc cơ bản. Nó chưa xác minh service tồn tại, requester có quyền, quota còn đủ hoặc tier có sẵn ở region. Các kiểm tra đó cần thực hiện ở application/policy layer.
+Đây là schema mẫu để học contract design. Một schema production cần thêm versioning, documentation, compatibility rules và validation phù hợp implementation. Trường additionalProperties bị tắt giúp phát hiện field ngoài contract thay vì âm thầm bỏ qua.
 
-### 6.1. Vì sao dùng `additionalProperties: false`?
+### Việc cần làm
 
-Field lạ như `ownerTeam`, `providerAccount` hoặc `admin` sẽ bị từ chối thay vì bị bỏ qua âm thầm. Điều này giúp phát hiện client gửi nhầm field hoặc cố truyền dữ liệu vượt contract. Nếu API cần mở rộng, hãy version hóa và thêm field có chủ đích.
+1. Chọn field tối thiểu để mô tả nhu cầu.
+2. Đánh dấu nguồn tin cậy của từng field.
+3. Xác định required/optional và enum.
+4. Đặt length/range/format constraints.
+5. Loại bỏ field client không được quyền điều khiển.
+6. Xác định defaults và nơi áp dụng default.
+7. Kiểm tra schema có thể mở rộng version sau này không.
 
-### 6.2. Validation nhiều lớp
+### Expected
 
-| Lớp | Kiểm tra | Ví dụ lỗi |
-|---|---|---|
-| Syntax | JSON hợp lệ, content type đúng | `INVALID_JSON` |
-| Schema | Required, type, enum, min/max, unknown field | `SCHEMA_VALIDATION_FAILED` |
-| Semantic | Quan hệ giữa các field và service | Service không hỗ trợ engine đã chọn |
-| Identity | Token hợp lệ, actor active | `UNAUTHENTICATED` |
-| Authorization | Actor được phép action trên service/environment | `FORBIDDEN` |
-| Policy | Quota, region, exposure, TTL, data rule | `POLICY_DENIED` |
-| Provider capability | Engine/tier/region có sẵn | `CAPACITY_UNAVAILABLE` |
-| Readiness | Tài nguyên và tích hợp đã hoạt động | `READINESS_CHECK_FAILED` |
+Bạn có request schema với field rõ ràng, không chứa quyền hoặc secret do client tự khai báo.
 
-### 6.3. Không kiểm tra mọi thứ ở form UI
+### Evidence 2
 
-Portal có thể hỗ trợ validation sớm để cải thiện UX, nhưng API phải tự kiểm tra lại. Client-side validation không phải ranh giới bảo mật vì caller có thể gọi API trực tiếp.
+Lưu schema version, field table, JSON/YAML example và rationale của các constraint.
 
-## 7. Bước 4 — Thiết kế response contract
+## 10. Bước 3 — Chuẩn hóa input và defaults
 
-API tạo request nên trả về một resource theo dõi, không khẳng định database đã sẵn sàng ngay lập tức.
+Schema validation không thay thế normalization. Hai request có thể biểu diễn cùng ý định nhưng khác cách viết; contract phải định nghĩa cách xử lý.
 
-Ví dụ response khi request được tiếp nhận:
+### Quy tắc normalization
 
-```json
+- Trim whitespace ở đầu/cuối chuỗi.
+- Chuẩn hóa casing cho slug theo naming convention.
+- Reject ký tự không được phép thay vì tự biến đổi gây nhầm resource.
+- Chuẩn hóa timestamp về UTC và yêu cầu timezone rõ.
+- Parse enum theo exact value; không đoán synonym.
+- Chuẩn hóa units về representation nội bộ.
+- Không thay giá trị sai bằng default im lặng.
+- Không truncate purpose/description rồi tiếp tục.
+
+### Defaults
+
+| Field | Default gợi ý | Ai quyết định |
+| --- | --- | --- |
+| backupProfile | lab-default | Policy/platform |
+| networkProfile | internal-only | Policy/platform |
+| expiry | Lab maximum lifetime | Server/policy |
+| region | Default approved region | Policy/platform |
+| resource size | Không tự nâng; yêu cầu profile | Catalog/user |
+| replicas/HA | Theo profile | Catalog/policy |
+| owner | Resolve từ catalog | Server |
+| tags | lab-id, team, service, environment | Server |
+
+Default phải hiển thị trong request summary/operation result để developer hiểu tài nguyên sẽ được tạo như thế nào. Nếu user không gửi backup profile, server có thể chọn lab-default nhưng cần ghi effective value vào resolved request.
+
+### Invalid input phải trả rõ
+
+Ví dụ environment production không thuộc enum sandbox. API nên trả field path, code và allowed values, không tự đổi thành staging.
+
+## 11. Bước 4 — Định nghĩa authentication và identity context
+
+Authentication trả lời **ai đang gọi**. Authorization trả lời **actor đó được làm gì với resource nào**.
+
+### Identity context cần resolve
+
+- Subject/user ID từ identity provider.
+- Team/group membership.
+- Role/entitlement.
+- Service ownership từ catalog.
+- Environment và tenant/project scope.
+- Authentication method và token audience.
+- Workload identity nếu request do automation gọi.
+
+### Không tin các field sau trong request body
+
+- requesterId
+- requesterRole
+- team
+- isOwner
+- isAdmin
+- approvedBy
+
+Server lấy chúng từ token đã xác minh, group/role mapping và catalog source-of-truth. Nếu user chọn team/service, server kiểm tra caller có membership và quyền đại diện cho team đó.
+
+### Expected
+
+Bạn có sơ đồ identity resolution chỉ ra identity provider, catalog và policy engine cung cấp dữ liệu nào. Requester identity được audit cùng operation.
+
+## 12. Bước 5 — Thiết kế authorization theo action và resource
+
+Không nên chỉ hỏi “user có role developer không?”. Quyền cần ràng buộc theo action, service, environment, resource type và team scope.
+
+### Permission model
+
+| Action | Developer | Service owner | Platform operator | Approver |
+| --- | --- | --- | --- | --- |
+| View catalog/profile | Có | Có | Có | Có |
+| Create request | Team scope | Team scope | Theo support role | Không mặc định |
+| Read own/team operation | Team scope | Team scope | Theo support role | Theo approval scope |
+| Cancel pending request | Request owner/team | Team scope | Theo support role | Không mặc định |
+| Approve special request | Không | Theo delegated role nếu được cấp | Không mặc định | Trong authority |
+| Change global policy | Không | Không | Policy owner only | Theo governance |
+| Read secret value | Không qua API | Không qua API | Không mặc định | Không |
+| Delete shared resource | Không | Không | Theo change control | Không |
+
+Bảng này là ví dụ. Role mapping thực tế cần dựa trên identity group và governance của tổ chức.
+
+### Authorization decision
+
+Mỗi request cần kiểm tra tối thiểu:
+
+1. Caller authenticated và token audience đúng.
+2. Caller có action database:create.
+3. Caller thuộc team sở hữu service.
+4. Service tồn tại và lifecycle cho phép provisioning.
+5. Environment nằm trong caller scope.
+6. Workload identity thuộc service đó.
+7. Resource profile được phép ở environment.
+8. Caller không tự cấp approval bằng field trong body.
+
+### Deny by default
+
+Nếu identity/context không xác định được, policy engine lỗi hoặc service owner không rõ, không suy diễn quyền allow. Trả outcome phù hợp (UNAUTHENTICATED, FORBIDDEN hoặc CONTEXT_UNAVAILABLE) và audit decision.
+
+### Expected
+
+Bạn có ma trận action/resource và có thể giải thích sự khác biệt giữa HTTP 401 và 403 trong contract.
+
+## 13. Bước 6 — Gắn quota, policy và approval vào request
+
+Quota và policy là server-side constraints. Không cho client gửi quota limit hoặc yêu cầu provider account tùy ý.
+
+### Policy evaluation inputs
+
+- Verified caller/team/service ownership.
+- Environment và tenant/namespace.
+- Resource profile và requested count/size.
+- Current usage và quota.
+- Data classification.
+- Network/backup profile.
+- Workload identity scope.
+- Cost center/budget nếu áp dụng.
+- Lifecycle, expiry và approval requirement.
+
+### Decision outcomes
+
+| Outcome | Ý nghĩa | Hành động |
+| --- | --- | --- |
+| ALLOW | Request đáp ứng policy | Tạo operation |
+| DENY | Vi phạm hard control | Không provision; trả reason code |
+| REVIEW | Cần approval | Tạo approval workflow, chưa provision |
+| UNKNOWN | Thiếu context hoặc policy service unavailable | Không coi là allow; yêu cầu retry/review |
+| NOT_APPLICABLE | Rule không áp dụng theo context đã xác minh | Ghi evidence/rationale |
+
+### Ví dụ policy decision table
+
+| Điều kiện | Outcome | Lý do |
+| --- | --- | --- |
+| Caller thuộc owner team, profile trong quota | ALLOW | Request hợp lệ |
+| Caller không thuộc team service | DENY | Ownership boundary |
+| Environment là production trong lab | DENY | Ngoài scope |
+| Requested size vượt quota | DENY hoặc REVIEW theo policy | Quota/cost |
+| Data classification không được profile hỗ trợ | DENY | Data policy |
+| Backup profile đặc biệt | REVIEW | Cần owner approval |
+| Policy engine unavailable | UNKNOWN | Không thể xác minh guardrail |
+| Service lifecycle deprecated | DENY/REVIEW | Lifecycle policy |
+
+### Expected
+
+Bạn xác định được bước nào evaluate policy, bước nào tạo approval và đảm bảo broker chỉ chạy sau khi có decision hợp lệ.
+
+## 14. Bước 7 — Xử lý secret và workload identity
+
+Database provisioning thường cần tạo credential hoặc connection binding. Contract phải giữ secret value ngoài request/response và gắn quyền vào workload identity.
+
+### Flow gợi ý
+
+1. Developer chọn workload identity đã đăng ký cho service.
+2. Server xác minh identity thuộc service và environment.
+3. Broker tạo database role/user với quyền tối thiểu.
+4. Secret manager lưu credential hoặc cấp dynamic credential.
+5. Platform tạo binding/reference cho workload.
+6. Runtime nhận credential qua identity/secret integration.
+7. Rotation/revocation được quản lý bởi secret manager/platform.
+
+### Contract fields
+
+| Field | Có trả về không? | Ghi chú |
+| --- | --- | --- |
+| workloadIdentityRef | Có | Identity reference đã xác minh |
+| secretBindingId | Có | ID/reference của binding |
+| secretPath | Có thể | Chỉ nếu caller có quyền xem metadata |
+| username | Theo policy | Có thể là metadata không nhạy cảm |
+| password/token | Không | Không trả qua self-service response |
+| rotationPolicy | Có | Mô tả TTL/rotation behavior |
+| connectionEndpoint | Có theo access policy | Không đồng nghĩa endpoint public |
+
+### Expected
+
+Response có binding/reference và hướng dẫn cách runtime sử dụng. Không có secret value trong response, event, audit hoặc log.
+
+## 15. Bước 8 — Thiết kế API contract cho request và operation
+
+Một provisioning job thường mất lâu hơn thời gian của một HTTP request. API nên nhận request, xác thực/authorize, tạo operation và trả về ID để client theo dõi.
+
+### Endpoint tham khảo
+
+| Method | Path | Mục đích |
+| --- | --- | --- |
+| GET | /v1/resource-profiles | Liệt kê profile được phép |
+| POST | /v1/database-requests | Tạo yêu cầu database |
+| GET | /v1/operations/{operationId} | Đọc trạng thái operation |
+| POST | /v1/operations/{operationId}:cancel | Yêu cầu hủy nếu còn khả thi |
+| GET | /v1/services/{serviceRef}/resources | Liệt kê resource trong scope |
+| GET | /v1/resources/{resourceId} | Đọc metadata resource |
+| POST | /v1/requests/{requestId}:validate | Validate-only/dry-run nếu hỗ trợ |
+
+Route/action syntax là ví dụ. Có thể dùng REST resource, RPC hoặc GraphQL, miễn semantics và authorization nhất quán.
+
+### Submit response
+
+Nếu request được chấp nhận và operation bắt đầu, trả HTTP 202 Accepted:
+
+~~~json
 {
-  "requestId": "dbr-01J9M7K2Q4",
-  "status": "validating",
-  "serviceId": "invoice-api",
-  "environment": "staging",
-  "acceptedAt": "2026-12-01T09:00:00Z",
-  "statusUrl": "/v1/requests/dbr-01J9M7K2Q4",
-  "correlationId": "corr-7f83a1"
+  "requestId": "req-lab-001",
+  "operationId": "op-lab-001",
+  "status": "PENDING",
+  "statusUrl": "/v1/operations/op-lab-001",
+  "submittedAt": "2026-12-01T10:00:00Z",
+  "correlationId": "corr-lab-001"
 }
-```
+~~~
 
-Khi hoàn tất, resource instance có thể trả metadata như:
+Nếu request đồng bộ bị validation/authorization từ chối, trả lỗi tương ứng và không tạo operation provisioning.
 
-```json
+### Operation response
+
+~~~json
 {
-  "instanceId": "dbi-01J9M7M1A8",
-  "requestId": "dbr-01J9M7K2Q4",
-  "serviceId": "invoice-api",
-  "environment": "staging",
-  "engine": "postgresql",
-  "tier": "small",
-  "storageGiB": 20,
-  "networkExposure": "private",
-  "status": "ready",
-  "readiness": {
-    "providerResourceCreated": true,
-    "networkConfigured": true,
-    "secretReferenceAvailable": true,
-    "connectionVerified": true
+  "operationId": "op-lab-001",
+  "requestId": "req-lab-001",
+  "kind": "DATABASE_PROVISION",
+  "status": "PROVISIONING",
+  "progress": {
+    "currentStep": "CREATE_DATABASE",
+    "completedSteps": 2,
+    "totalSteps": 5
   },
-  "expiresAt": "2026-12-08T09:00:00Z"
+  "createdAt": "2026-12-01T10:00:00Z",
+  "updatedAt": "2026-12-01T10:01:30Z",
+  "statusUrl": "/v1/operations/op-lab-001",
+  "correlationId": "corr-lab-001"
 }
-```
+~~~
 
-Không trả password, connection string chứa credential hoặc provider access token trong response. Có thể trả secret reference hoặc hướng dẫn truy cập qua secrets manager bằng identity được cấp.
+Progress là thông tin quan sát, không phải cam kết phần trăm chính xác nếu workflow không đo được.
 
-### 7.1. Phân biệt accepted, provisioned và ready
+### Expected
 
-- `accepted`: API đã xác nhận request và tạo workflow record.
-- `provisioned`: provider đã tạo resource.
-- `ready`: resource đã qua các readiness checks cần thiết.
+Bạn phân biệt được request submission với operation execution. Client có thể nhận 202 rồi poll operation status mà không phải giữ kết nối mở.
 
-Nếu client cần kết nối database ngay, chỉ trạng thái `ready` mới nên được xem là hoàn tất.
+## 16. Bước 9 — Định nghĩa idempotency và retry
 
-### 7.2. Status endpoint
+Client có thể timeout sau khi server đã nhận request. Nếu client gửi lại, platform không được tạo database thứ hai ngoài ý muốn.
 
-Status response cần có `requestId`, `status`, `updatedAt`, `currentStep`, `retryable`, `error` nếu có và liên kết tới resource khi được tạo. Không tiết lộ log nội bộ hoặc credential qua status API.
+### Idempotency contract
 
-## 8. Bước 5 — Thiết kế API bất đồng bộ
+- Client gửi `Idempotency-Key` cho create operation.
+- Key có scope theo caller/team và endpoint/action.
+- Server lưu key cùng request fingerprint và operation ID.
+- Cùng key + cùng payload semantic trả về operation hiện tại.
+- Cùng key + payload khác trả conflict.
+- Key có retention window được công bố.
+- Khi hết retention, client không được giả định key vẫn chống trùng.
+- Server xử lý race condition bằng atomic reservation/unique constraint.
 
-Provisioning thường kéo dài hơn giới hạn thời gian của HTTP request. Dùng asynchronous request-reply pattern.
+### Retry behavior
 
-```mermaid
-sequenceDiagram
-    participant D as Developer
-    participant P as IDP API
-    participant I as Identity/Catalog
-    participant E as Policy Engine
-    participant W as Workflow Worker
-    participant R as Resource Provider
-    D->>P: POST /database-instances
-    P->>I: Resolve actor and service owner
-    I-->>P: Principal and service metadata
-    P->>E: Authorize and evaluate policy
-    E-->>P: Allow / deny / approval required
-    P-->>D: 202 Accepted + requestId + statusUrl
-    P->>W: Enqueue provisioning request
-    W->>R: Create database
-    R-->>W: Provider resource ID
-    W->>R: Configure network and validate connection
-    W-->>P: Update readiness and workflow state
-    D->>P: GET statusUrl
-    P-->>D: Current status and readiness
-```
+| Tình huống | Hành vi |
+| --- | --- |
+| Client timeout, request đã được nhận | Retry cùng key trả operation cũ |
+| Cùng key, body khác | 409 IDEMPOTENCY_KEY_REUSED |
+| 429 rate limited | Retry sau Retry-After với backoff |
+| 5xx tạm thời trước khi tạo operation | Retry theo guidance |
+| Operation đang provisioning | Không tạo operation thứ hai |
+| Operation terminal FAILED | Retry mới theo retry policy/key mới hoặc explicit retry action |
+| Provider timeout, outcome không rõ | Reconcile provider state trước khi retry create |
 
-### 8.1. `202 Accepted` không có nghĩa đã tạo xong
+Không retry mù khi provider timeout: tài nguyên có thể đã được tạo nhưng response bị mất. Broker cần reconciliation theo provider request ID/resource tags.
 
-Response 202 chỉ cho biết request đã được tiếp nhận. API nên trả `Location` hoặc `statusUrl` để caller poll hoặc đăng ký callback theo khả năng của platform. Documentation cần mô tả polling interval và giới hạn request.
+### Expected
 
-### 8.2. Idempotency key
+Bạn có thể mô tả kết quả của ít nhất bốn trường hợp retry và phân biệt idempotent replay với retry tạo mới.
 
-Client gửi `Idempotency-Key` duy nhất cho một thao tác tạo. Nếu request bị timeout và client retry cùng key với cùng payload, server trả lại request hiện có thay vì tạo database mới.
+## 17. Bước 10 — Mô hình hóa operation lifecycle
 
-Nếu cùng key nhưng payload khác, trả conflict như `IDEMPOTENCY_KEY_REUSED`. Idempotency record cần có retention phù hợp với thời gian retry và audit.
+Operation status phải có nghĩa rõ và transition hợp lệ. Không dùng một trạng thái RUNNING duy nhất nếu client cần biết đang chờ approval hay đã provisioning.
 
-### 8.3. Concurrency và duplicate request
-
-Ngoài idempotency key, có thể cần constraint chống tạo nhiều instance cho cùng service/environment nếu policy yêu cầu. Không áp dụng unique constraint này một cách cứng nếu service hợp lệ cần nhiều database. Quy tắc phải được định nghĩa trong capability policy.
-
-### 8.4. Timeout và retry
-
-Retry chỉ phù hợp với lỗi transient và operation idempotent. Lỗi schema, authorization hoặc policy denial không được retry tự động. Worker cần backoff, retry limit và trạng thái cuối rõ ràng.
-
-## 9. Bước 6 — Thiết kế identity và authorization
-
-Authentication trả lời “ai đang gọi API?”. Authorization trả lời “actor đó được phép thực hiện action nào trên resource nào trong điều kiện nào?”. Hai bước phải được tách rõ.
-
-### 9.1. Nguồn identity
-
-Ví dụ, developer đăng nhập qua OIDC và gọi API bằng access token. API xác minh issuer, audience, signature, expiry và subject. Actor ID được lấy từ token; không tin `requesterId` do body gửi.
-
-Với automation, dùng workload identity/service principal riêng có owner và scope. Không dùng token cá nhân của developer trong CI pipeline hoặc template.
-
-### 9.2. Quyết định authorization
-
-Authorization có thể kết hợp RBAC và ABAC:
-
-- Role: developer, service owner, platform operator, auditor.
-- Subject: user hoặc workload identity.
-- Resource: service ID, database instance, environment.
-- Action: `database.create`, `database.read`, `database.delete`.
-- Attributes: team membership, service ownership, environment, criticality, approval state.
-
-Ví dụ policy matrix:
-
-| Actor | Resource scope | Action | Kết quả dự kiến |
-|---|---|---|---|
-| Developer thuộc owner team | Service được sở hữu, staging | Create/read | Allow nếu quota và policy đạt |
-| Developer không thuộc owner team | Service của team khác | Create/read | Deny |
-| Service automation identity | Service được bind, staging | Create | Allow trong scope binding |
-| Service owner | Database của service | Read/delete | Allow theo policy và confirmation |
-| Platform operator | Resource thuộc platform scope | Diagnose/reconcile | Allow có audit |
-| Auditor | Audit metadata | Read audit | Allow, không có quyền mutate |
-| Bất kỳ actor nào | Production database qua endpoint lab | Create | Deny vì endpoint lab chỉ hỗ trợ non-production |
-
-### 9.3. Server-side owner resolution
-
-Luồng authorization:
-
-1. Xác thực token và lấy actor ID.
-2. Tra cứu membership/role từ identity source.
-3. Tra cứu `serviceId` trong service catalog.
-4. Lấy owner team, lifecycle state và environment eligibility.
-5. Kiểm tra actor có quan hệ hợp lệ với owner team/service.
-6. Đánh giá action và attributes bằng policy engine.
-7. Ghi quyết định và reason code vào audit.
-
-Không dùng `ownerTeam` từ request body làm bằng chứng quyền. Không để client truyền `approved: true` để bỏ qua approval.
-
-### 9.4. Default deny và least privilege
-
-Nếu identity hoặc catalog không xác định được owner, từ chối request an toàn và trả lỗi có thể hành động. Quyền create database không tự động bao gồm quyền đọc mọi secret, truy cập production hoặc xóa resource của team khác.
-
-## 10. Bước 7 — Xác định policy và guardrail
-
-Policy quyết định request có phù hợp với quy tắc tổ chức và năng lực hiện có hay không. Validation schema chỉ kiểm tra input có hình dạng hợp lệ; policy đánh giá liệu yêu cầu đó có được phép trong ngữ cảnh hiện tại.
-
-| Policy | Điều kiện ví dụ | Hành vi |
-|---|---|---|
-| Environment | Chỉ `development` và `staging` trong lab | Từ chối `production` |
-| Engine | Chỉ PostgreSQL được hỗ trợ | Từ chối engine ngoài allowlist |
-| Tier | `small` hoặc `medium` | Từ chối tier không có trong catalog |
-| Storage | Tối đa 100 GiB cho staging | Từ chối nếu vượt limit |
-| TTL | 1-30 ngày, default 7 | Từ chối hoặc yêu cầu approval khi vượt policy |
-| Network | Private only | Không cho public exposure |
-| Backup | Dùng profile `staging-basic` | Không cho bỏ backup policy bắt buộc |
-| Quota | Team còn đủ allocation | Deny hoặc route tới quota exception workflow |
-| Budget | Forecast không vượt guardrail | Yêu cầu budget approval nếu vượt ngưỡng |
-| Lifecycle | Service đang active | Từ chối service retired/suspended |
-
-### 10.1. Policy decision cần có giải thích
-
-Policy engine nên trả decision như `allow`, `deny` hoặc `approval_required`, kèm policy ID/version và reason code. Ví dụ `QUOTA_EXCEEDED` tốt hơn thông báo chung “Request failed”. Không trả chi tiết nội bộ nhạy cảm cho người dùng không có quyền.
-
-### 10.2. Approval là một bước riêng
-
-Nếu request cần approval, tạo workflow chờ approver phù hợp. Sau khi được duyệt, đánh giá lại policy và quota trước khi provision vì điều kiện có thể đã thay đổi. Approval cũ không nên tự động bỏ qua các policy mới.
-
-### 10.3. Quota reservation
-
-Để tránh hai request đồng thời cùng tiêu thụ phần quota cuối cùng, cần reserve capacity/quota atomically hoặc dùng cơ chế reservation có expiry. Khi provisioning thất bại, giải phóng reservation. Khi thành công, chuyển reservation thành allocation thực tế.
-
-### 10.4. Policy versioning
-
-Ghi policy version được dùng để quyết định request. Nếu policy thay đổi giữa lúc submit và apply, workflow cần xác định có phải re-evaluate trước khi tiếp tục hay không.
-
-## 11. Bước 8 — Định nghĩa readiness criteria
-
-Một resource chỉ nên được đánh dấu `ready` khi đáp ứng điều kiện sử dụng của consumer. Provider trả về resource ID chưa đủ.
-
-Readiness checklist cho database staging:
-
-| Điều kiện | Cách xác minh | Nếu không đạt |
-|---|---|---|
-| Provider resource exists | Query provider theo resource ID | Retry hoặc fail provisioning |
-| Resource state healthy | Provider health/status API | Chờ hoặc chuyển failed |
-| Network configured | Kiểm tra private endpoint/rule | Retry cấu hình hoặc escalate |
-| Identity binding ready | Xác minh service identity được cấp quyền | Không đánh dấu ready |
-| Secret reference available | Xác minh reference/lease tồn tại, không đọc secret ra log | Retry hoặc fail |
-| Connection verified | Thực hiện authenticated connection test | Retry có giới hạn |
-| Backup profile attached | Kiểm tra policy/configuration theo tier | Chặn readiness nếu bắt buộc |
-| Catalog metadata updated | Resource liên kết đúng service/owner/environment | Reconcile trước khi hoàn tất |
-| Expiry/TTL recorded | Có thời điểm hết hạn và cleanup owner | Chặn staging readiness |
-| Audit complete | Request, policy decision và provider resource được liên kết | Retry event delivery hoặc báo lỗi theo policy |
-
-### 11.1. Readiness khác liveness
-
-Liveness thường cho biết process còn hoạt động. Readiness cho biết service hoặc resource có thể phục vụ nhu cầu. Database provider có thể báo instance running nhưng client vẫn chưa kết nối được vì network rule hoặc identity chưa sẵn sàng.
-
-### 11.2. Readiness theo profile
-
-Development database có thể không cần backup tương đương production, nhưng vẫn cần owner, TTL, access control và cleanup. Không dùng một checklist production critical cho mọi resource; hãy gắn điều kiện với environment và service tier.
-
-### 11.3. Readiness evidence
-
-Mỗi check nên lưu `checkId`, thời điểm, kết quả, version và reference tới log/measurement an toàn. Tránh lưu password hoặc raw connection string trong evidence.
-
-## 12. Bước 9 — Thiết kế workflow state machine
-
-Workflow cần thể hiện trạng thái trung thực và hỗ trợ failure recovery.
-
-```mermaid
+~~~mermaid
 stateDiagram-v2
-    [*] --> Submitted
-    Submitted --> Validating
-    Validating --> Rejected: schema/identity/policy denied
-    Validating --> PendingApproval: approval required
-    Validating --> Provisioning: policy allow
-    PendingApproval --> Rejected: rejected
-    PendingApproval --> Validating: approved, re-evaluate
-    Provisioning --> Configuring: provider resource created
-    Provisioning --> Failed: terminal provider error
-    Configuring --> Verifying: network/identity/secret configured
-    Configuring --> Failed: configuration failed
-    Verifying --> Ready: all readiness checks pass
-    Verifying --> Failed: checks exhausted
-    Failed --> Provisioning: safe retry/reconcile
-    Ready --> Deleting: delete approved
-    Deleting --> Deleted: cleanup verified
-    Deleting --> CleanupPending: cleanup incomplete
-    CleanupPending --> Deleting: retry cleanup
-    Rejected --> [*]
-    Deleted --> [*]
-```
+    [*] --> PENDING
+    PENDING --> VALIDATING
+    VALIDATING --> DENIED
+    VALIDATING --> AWAITING_APPROVAL
+    AWAITING_APPROVAL --> DENIED
+    AWAITING_APPROVAL --> PROVISIONING
+    VALIDATING --> PROVISIONING
+    PROVISIONING --> CONFIGURING
+    CONFIGURING --> VERIFYING
+    VERIFYING --> READY
+    VERIFYING --> FAILED
+    PROVISIONING --> FAILED
+    CONFIGURING --> FAILED
+    PENDING --> CANCELLED
+    VALIDATING --> CANCELLED
+    AWAITING_APPROVAL --> CANCELLED
+    FAILED --> RECONCILING
+    RECONCILING --> READY
+    RECONCILING --> FAILED
+~~~
 
-Các trạng thái nên có ý nghĩa rõ:
+### Status definitions
 
-| State | Ý nghĩa |
-|---|---|
-| `submitted` | Request đã được tiếp nhận |
-| `validating` | Kiểm tra schema, identity, catalog và policy |
-| `pending_approval` | Đang chờ quyết định có thẩm quyền |
-| `provisioning` | Đang tạo resource ở provider |
-| `configuring` | Đang cấu hình network, identity và secret reference |
-| `verifying` | Đang chạy readiness checks |
-| `ready` | Có thể sử dụng theo contract |
-| `rejected` | Bị từ chối bởi validation/authorization/policy/approval |
-| `failed` | Workflow không thể tiếp tục tự động |
-| `deleting` | Đang cleanup resource |
-| `cleanup_pending` | Cleanup chưa hoàn tất và cần retry/escalation |
-| `deleted` | Resource đã được thu hồi và xác minh |
+| Status | Ý nghĩa | Client action |
+| --- | --- | --- |
+| PENDING | Request đã nhận, chưa validate xong | Poll |
+| VALIDATING | Schema, identity, policy đang kiểm tra | Poll |
+| AWAITING_APPROVAL | Chờ approval bắt buộc | Hiển thị approver/status |
+| PROVISIONING | Broker đang gọi provider | Poll; không submit trùng |
+| CONFIGURING | Đang cấu hình network/identity/binding | Poll |
+| VERIFYING | Đang kiểm tra readiness | Poll |
+| READY | Tất cả readiness criteria đạt | Dùng resource reference |
+| DENIED | Request bị policy từ chối | Đọc reason/remediate |
+| FAILED | Operation thất bại | Đọc failure stage và remediation |
+| RECONCILING | Đối soát outcome provider không rõ | Không tạo request mới |
+| CANCELLED | Hủy thành công trước side effect không thể đảo | Không dùng resource |
 
-Không chuyển từ `provisioning` thẳng sang `ready` chỉ vì provider trả resource ID. Không coi `cleanup_pending` là `deleted`.
+### Terminal vs non-terminal
 
-## 13. Bước 10 — Thiết kế error contract
+Terminal states trong ví dụ: READY, DENIED, FAILED, CANCELLED. RECONCILING là non-terminal vì platform còn phải xác định provider state. Nếu resource được tạo nhưng cấu hình thất bại, không được báo CANCELLED; phải ghi resource/partial side effect và remediation path.
 
-Error response cần ổn định, có thể xử lý bằng máy và đủ thông tin để developer biết bước tiếp theo.
+### Expected
 
-Ví dụ:
+Bạn có state machine với transition hợp lệ và client action tương ứng. Operation status có timestamps và failure details.
 
-```json
+## 18. Bước 11 — Thiết kế error contract
+
+Một error response hữu ích phải cho biết request sai ở đâu, vì sao bị từ chối, có thể sửa gì và cần liên hệ ai. Không trả stack trace hoặc provider credential.
+
+### Error shape minh họa
+
+~~~json
 {
   "error": {
     "code": "QUOTA_EXCEEDED",
-    "message": "Team quota không đủ cho cấu hình được yêu cầu.",
+    "message": "Requested profile exceeds the team's sandbox quota.",
+    "field": "spec.resourceProfile",
+    "details": {
+      "requested": "postgres-small",
+      "availableProfiles": []
+    },
     "retryable": false,
-    "requestId": "dbr-01J9M7K2Q4",
-    "correlationId": "corr-7f83a1",
-    "details": [
-      {
-        "field": "storageGiB",
-        "reason": "Requested 80 GiB; available allocation is 40 GiB."
-      }
-    ],
-    "nextAction": "Giảm storageGiB hoặc gửi yêu cầu quota exception theo quy trình."
-  }
-}
-```
-
-### 13.1. Phân loại lỗi
-
-| HTTP status | Error code ví dụ | Retry? | Hành động |
-|---|---|---|---|
-| 400 | `INVALID_JSON` | Không | Sửa request syntax |
-| 401 | `UNAUTHENTICATED` | Sau khi xác thực lại | Lấy token hợp lệ |
-| 403 | `FORBIDDEN` | Không | Kiểm tra service ownership/role |
-| 404 | `SERVICE_NOT_FOUND` | Không | Kiểm tra service ID/catalog |
-| 409 | `IDEMPOTENCY_KEY_REUSED` | Không với payload khác | Dùng key mới cho thao tác mới |
-| 422 | `SCHEMA_VALIDATION_FAILED` | Không | Sửa field không hợp lệ |
-| 429 | `RATE_LIMITED` | Có, theo Retry-After | Backoff |
-| 503 | `CAPACITY_UNAVAILABLE` | Có thể | Thử lại sau hoặc chọn capacity được phép |
-| 500 | `INTERNAL_ERROR` | Chỉ nếu contract cho phép | Dùng request ID để support điều tra |
-
-### 13.2. Không rò rỉ thông tin nội bộ
-
-Không trả stack trace, provider credential, internal hostname nhạy cảm hoặc policy implementation detail cho caller. Dùng correlation ID để operator tra cứu log có kiểm soát.
-
-### 13.3. Phân biệt retryable và action required
-
-Lỗi quota, permission hoặc schema cần người dùng thay đổi request/quyền; retry tự động không giải quyết được. Lỗi provider tạm thời có thể retry theo backoff. Contract phải phân biệt để tránh retry storm.
-
-## 14. Bước 11 — Thiết kế audit contract
-
-Audit cần trả lời ai yêu cầu, yêu cầu điều gì, policy nào được áp dụng, ai phê duyệt, hệ thống nào thực hiện và kết quả ra sao.
-
-Một event minh họa:
-
-```json
-{
-  "eventId": "aud-01J9M7N2",
-  "eventType": "database.provisioning.started",
-  "occurredAt": "2026-12-01T09:00:05Z",
-  "requestId": "dbr-01J9M7K2Q4",
-  "correlationId": "corr-7f83a1",
-  "actor": {
-    "type": "user",
-    "id": "user-opaque-82"
+    "remediation": "Choose a supported profile or request quota review.",
+    "owner": "platform-resource-governance"
   },
-  "serviceId": "invoice-api",
-  "ownerTeam": "team-finance",
-  "environment": "staging",
-  "action": "database.create",
-  "policy": {
-    "id": "staging-database-policy",
-    "version": "12"
-  },
-  "decision": "allow",
-  "resourceId": null
+  "correlationId": "corr-lab-002"
 }
-```
+~~~
 
-Audit events có thể gồm `request.submitted`, `authorization.denied`, `policy.evaluated`, `approval.granted`, `provisioning.started`, `resource.created`, `readiness.passed`, `provisioning.failed`, `resource.deleted` và `cleanup.verified`.
+Details chỉ chứa dữ liệu an toàn để hiển thị. Không trả internal stack, SQL, secret path nhạy cảm hoặc raw provider response.
 
-Không ghi password, token, private key hoặc raw secret. Nếu cần liên kết credential, lưu secret reference/lease ID thay vì giá trị bí mật. Audit storage cần có quyền ghi/đọc tách biệt và retention theo policy.
+### Error code catalog
 
-## 15. Bước 12 — Viết API contract tổng thể
+| HTTP | Code | Khi dùng | Retryable |
+| --- | --- | --- | --- |
+| 400 | INVALID_ARGUMENT | JSON/schema/format sai | Không trước khi sửa |
+| 401 | UNAUTHENTICATED | Token thiếu/sai/expired | Sau khi xác thực lại |
+| 403 | FORBIDDEN | Caller không có action/scope | Không nếu quyền không đổi |
+| 404 | NOT_FOUND | Resource/operation không tồn tại trong scope | Không |
+| 409 | CONFLICT | State conflict hoặc idempotency key reused | Tùy code |
+| 422 | POLICY_DENIED | Request vi phạm policy | Không trước khi remediate |
+| 429 | RATE_LIMITED | Vượt request rate | Có, theo Retry-After |
+| 503 | DEPENDENCY_UNAVAILABLE | Policy/provider dependency unavailable | Có điều kiện |
+| 500 | INTERNAL | Lỗi không dự kiến | Chỉ retry theo guidance |
 
-Đoạn OpenAPI rút gọn dưới đây minh họa operation tạo request và đọc trạng thái. Schema chi tiết có thể được đặt trong `components/schemas` hoặc file JSON Schema riêng.
+### Error design rules
 
-```yaml
+- Có stable machine-readable code.
+- Có field path khi lỗi gắn với input.
+- Có human-readable message và remediation.
+- Có retryable flag nhưng client vẫn phải tuân theo Retry-After/backoff.
+- Có correlation ID để support tìm log.
+- Không tiết lộ resource thuộc team khác.
+- Không phân biệt quá chi tiết giữa “resource tồn tại” và “không có quyền xem” nếu điều đó làm lộ thông tin.
+- Không biến lỗi provider thành HTTP 200 với body status FAILED.
+
+### Expected
+
+Bạn có error catalog cho schema, auth, policy, conflict, rate limit và dependency failure.
+
+## 19. Bước 12 — Xác định readiness criteria có thể quan sát
+
+READY là lời cam kết của platform rằng resource có thể được consumer sử dụng theo contract. Provider API trả “create succeeded” chưa đủ.
+
+### Readiness dimensions
+
+| Dimension | Điều kiện quan sát được | Evidence |
+| --- | --- | --- |
+| Resource existence | Provider resource ID tồn tại và state active | Provider describe/read |
+| Network | Endpoint route/firewall/profile áp đúng | Network policy/config read |
+| Identity | Workload identity binding tồn tại, scope đúng | IAM/binding inspection |
+| Secret delivery | Reference/binding sẵn sàng; secret không lộ | Secret manager metadata |
+| Connectivity | Consumer identity kết nối được | Connection test từ test workload |
+| Database | Database/user/schema cơ bản đã tạo | Read-only smoke query |
+| Ownership | Owner/service/environment tags đúng | Resource metadata |
+| Policy | Final policy checks pass | Evaluation record |
+| Observability | Audit/operation/resource metrics có thể truy vết | Correlation/audit event |
+
+### Readiness checklist
+
+- [ ] Database provider state là active/available.
+- [ ] Endpoint reference được tạo và đúng network profile.
+- [ ] Workload identity thuộc đúng service/environment.
+- [ ] Binding/secret reference tồn tại và consumer có thể resolve.
+- [ ] Connection test thành công bằng workload identity.
+- [ ] Database role chỉ có quyền cần thiết.
+- [ ] Resource tags/owner/LAB_ID đúng.
+- [ ] Policy finalization đạt.
+- [ ] Operation/audit record được ghi.
+- [ ] Catalog/resource inventory được cập nhật nếu capability hỗ trợ.
+
+### Readiness vs liveness
+
+- **Readiness** cho biết resource/service có thể nhận workload traffic hoặc được consumer sử dụng.
+- **Liveness** cho biết process còn sống và có thể cần restart nếu không khỏe.
+- **Provider state** là trạng thái từ provider, không thay thế end-to-end readiness.
+- **Business health** là chất lượng chức năng thực tế, có thể cần smoke test riêng.
+
+### Expected
+
+Bạn định nghĩa được điều kiện nào cần pass trước khi operation chuyển READY. Nếu một điều kiện chưa quan sát được, status phải tiếp tục VERIFYING/UNKNOWN hoặc FAILED theo policy, không tự đánh dấu READY.
+
+## 20. Bước 13 — Giữ semantics giống nhau giữa portal, API, CLI và GitOps
+
+Một capability có thể có nhiều interface, nhưng không nên có nhiều bộ luật khác nhau. Portal không được cho phép điều mà API từ chối; CLI không được có đường tắt bỏ qua policy.
+
+### Contract parity
+
+| Hành vi | Portal | API | CLI | GitOps |
+| --- | --- | --- | --- | --- |
+| Liệt kê profile | Catalog view | GET profiles | list profiles | Tài liệu/reference |
+| Tạo request | Form submit | POST request | create request | Commit manifest |
+| Validate-only | Preview | validate endpoint | validate command | PR check |
+| Xem operation | Operation page | GET operation | get operation | Status/check |
+| Hủy request | Cancel action | cancel endpoint | cancel command | Revert/desired-state update theo semantics |
+| Xem lỗi | Inline reason | Error response | Exit code + message | PR/status condition |
+| Approval | Approval workflow | Approval resource | Approval link/action | Protected approval/check |
+
+### Nguyên tắc parity
+
+- Cùng schema/version và server-side validation.
+- Cùng identity resolution và authorization.
+- Cùng policy engine/rules; không nhân bản policy logic trong frontend.
+- Cùng operation lifecycle và error codes.
+- Cùng idempotency semantics cho create action.
+- Cùng readiness criteria.
+- Cùng audit fields và correlation IDs.
+- UI có thể cải thiện UX nhưng không được mở rộng quyền.
+
+### Bước thực hành
+
+1. Chọn một request hợp lệ.
+2. Validate qua portal/API/CLI nếu lab hỗ trợ.
+3. So sánh resolved request và policy result.
+4. Gửi cùng một request qua hai interface với cùng idempotency key trong môi trường test.
+5. Xác nhận không tạo resource trùng.
+6. So sánh error code khi dùng input không hợp lệ.
+
+### Expected
+
+Bạn có một bảng parity và xác định được interface nào chỉ là client của cùng contract, interface nào còn thiếu capability.
+
+## 21. Bước 14 — Versioning và schema evolution
+
+Contract sẽ thay đổi khi platform bổ sung resource profile, field hoặc policy. Versioning phải tránh làm hỏng client đang dùng.
+
+### Compatibility rules
+
+- Thêm optional field có default an toàn thường có thể backward-compatible.
+- Thêm required field mới thường breaking nếu client cũ không gửi.
+- Đổi kiểu dữ liệu, enum semantics hoặc default behavior có thể breaking.
+- Xóa field hoặc thay meaning phải có deprecation period.
+- Thay đổi authorization/policy có thể thay behavior dù schema không đổi.
+- Response nên cho biết API/contract version và operation schema version.
+- Client phải bỏ qua unknown response fields nếu policy/SDK conventions cho phép.
+- Server không nên âm thầm bỏ qua unknown request fields nếu schema cần strict validation.
+
+### Versioning strategy
+
+Có thể dùng URL version, media type version hoặc schema version riêng. Điều quan trọng là xác định:
+
+- Version support window.
+- Deprecation notice và sunset date.
+- Migration guide.
+- Contract tests giữa client/server.
+- Compatibility matrix.
+- Cách migrate operation đang chạy khi server được nâng cấp.
+
+### Ví dụ deprecation
+
+Field `backupProfileLegacy` được đánh dấu deprecated, có ngày sunset và replacement `backupProfile`. Trong giai đoạn chuyển tiếp, server có thể chấp nhận cả hai nhưng phải định nghĩa precedence và cảnh báo rõ. Không được để hai field xung đột rồi chọn ngẫu nhiên.
+
+### Expected
+
+Bạn phân biệt được thay đổi additive và breaking, có kế hoạch nâng contract mà không làm mất request đang chạy.
+
+## 22. Bước 15 — Audit, ownership và traceability
+
+Mỗi request cần nối được actor → request → decision → operation → provider resource → readiness result. Nếu thiếu một mắt xích, platform khó điều tra hoặc xác định trách nhiệm.
+
+### Audit record tối thiểu
+
+- Request ID và operation ID.
+- Correlation/trace ID.
+- Actor subject và authenticated client.
+- Team/service/environment scope.
+- Request schema/API version.
+- Request fingerprint hoặc sanitized payload reference.
+- Policy bundle version và rule outcomes.
+- Approval ID/approver nếu có.
+- Broker/provider operation reference.
+- Resource ID và metadata.
+- State transitions, timestamps và failure reason.
+- Readiness evidence và final outcome.
+
+### Ownership
+
+- Requester: người/automation gửi yêu cầu.
+- Service owner: chịu trách nhiệm nhu cầu và consumer.
+- Resource owner: team/service sở hữu resource sau khi tạo.
+- Platform capability owner: chịu trách nhiệm API/broker.
+- Policy owner: chịu trách nhiệm guardrails.
+- Operator: xử lý operation stuck/partial failure.
+
+### Audit security
+
+- Không ghi token, password, secret value hoặc private key.
+- Sanitize payload trước khi log.
+- Giới hạn ai xem request/operation của team khác.
+- Bảo vệ audit log khỏi sửa/xóa bởi requester.
+- Retention theo policy.
+- Ghi cả denied request và successful operation.
+- Correlation ID không được dùng thay authorization.
+
+### Expected
+
+Bạn có sơ đồ traceability và chỉ rõ owner của từng failure domain.
+
+## 23. Bước 16 — Xử lý partial failure, cancellation và compensation
+
+Provisioning thường gồm nhiều side effect: tạo database, network rule, role, secret binding, catalog entry. Một bước fail không có nghĩa mọi bước trước đó tự rollback thành công.
+
+### Ví dụ partial failure
+
+Database đã được tạo nhưng network binding thất bại. Operation không thể báo CANCELLED như thể không có gì xảy ra. Nó cần báo FAILED/RECONCILING, liệt kê resource đã tạo và tạo remediation/compensation operation.
+
+### Compensation contract
+
+- Mỗi step ghi provider operation ID và resource ID.
+- Retry step phải idempotent.
+- Compensation action được xác định trước cho từng side effect.
+- Không xóa resource nếu ownership/identity không xác minh được.
+- Nếu rollback không an toàn, giữ resource ở trạng thái quarantined/needs-attention và tạo ticket.
+- Operation response chỉ expose partial resource metadata theo quyền.
+- Final status chỉ terminal sau khi reconciliation/compensation đạt điều kiện.
+
+### Cancellation
+
+- Cancel chỉ là request, không phải bảo đảm mọi side effect biến mất.
+- Trước provisioning, có thể hủy dễ dàng.
+- Khi provider operation đang chạy, cancellation có thể không được hỗ trợ.
+- Sau khi database đã tạo, cần deprovision workflow riêng.
+- Response phải cho biết cancellation accepted, rejected hay pending.
+- Ghi rõ resource nào còn tồn tại sau cancel.
+
+### Expected
+
+Bạn mô tả được hành vi khi từng bước provisioning fail và phân biệt cancel request với deprovision.
+
+## 24. Bước 17 — Rate limits, abuse protection và cost guardrails
+
+Self-service không có nghĩa request không giới hạn. Contract cần bảo vệ API và tài nguyên dùng chung.
+
+### Controls
+
+- Rate limit theo subject/team/client.
+- Concurrency limit cho provisioning operation.
+- Quota theo resource type/profile/environment.
+- Maximum resource lifetime trong lab.
+- Budget/cost threshold và approval trigger.
+- Anti-automation abuse và anomaly signal.
+- Backpressure khi provider/queue quá tải.
+- Pagination/filter limits cho list operations.
+- Request body size limits.
+- Timeout và retry budget.
+
+### Rate-limit response
+
+Khi vượt limit, trả 429, stable error code và Retry-After. Không khuyến khích client retry liên tục. Dùng exponential backoff có jitter theo client guidance.
+
+### Cost visibility
+
+Resolved request nên hiển thị profile, size, estimated cost band nếu có dữ liệu đáng tin, owner/cost center và expiry. Không đưa con số ước tính nếu hệ thống không có nguồn giá phù hợp.
+
+### Expected
+
+Bạn xác định được ai bị giới hạn, theo resource dimension nào và client nên làm gì khi nhận 429 hoặc quota deny.
+
+## 25. Bước 18 — Thiết kế OpenAPI outline
+
+Dưới đây là outline minh họa cho một endpoint create và operation lookup. Đây là tài liệu contract tham khảo; cần hoàn thiện schema/component/security definitions theo API implementation.
+
+~~~yaml
 openapi: 3.1.0
 info:
-  title: IDP Database Provisioning API
+  title: IDP Database Self-Service API
   version: 1.0.0
 paths:
-  /v1/database-instances:
+  /v1/database-requests:
     post:
-      operationId: createDatabaseInstance
-      summary: Request a staging database
+      operationId: createDatabaseRequest
       security:
-        - oidc: [database:create]
+        - bearerAuth: []
       parameters:
-        - name: Idempotency-Key
-          in: header
+        - in: header
+          name: Idempotency-Key
           required: true
           schema:
             type: string
@@ -615,391 +970,474 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/DatabaseProvisionRequest'
+              $ref: '#/components/schemas/DatabaseRequest'
       responses:
         '202':
-          description: Request accepted for asynchronous processing
-          headers:
-            Location:
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProvisionRequestStatus'
+          description: Request accepted as an asynchronous operation
         '400':
-          description: Invalid request syntax
+          description: Invalid request
         '401':
           description: Authentication required
         '403':
-          description: Actor is not authorized
+          description: Action or scope not permitted
         '409':
-          description: Idempotency conflict
+          description: Conflict or idempotency mismatch
         '422':
-          description: Request validation failed
+          description: Policy denied
         '429':
           description: Rate limit exceeded
-        '503':
-          description: Capacity temporarily unavailable
-  /v1/requests/{requestId}:
+  /v1/operations/{operationId}:
     get:
-      operationId: getProvisionRequest
-      summary: Read provisioning request status
+      operationId: getOperation
       security:
-        - oidc: [database:read]
+        - bearerAuth: []
       parameters:
-        - name: requestId
-          in: path
+        - in: path
+          name: operationId
           required: true
           schema:
             type: string
       responses:
         '200':
-          description: Current request state
-        '403':
-          description: Actor cannot read this request
+          description: Current operation state
         '404':
-          description: Request not found
+          description: Operation not found in caller scope
 components:
   securitySchemes:
-    oidc:
-      type: oauth2
-      flows:
-        authorizationCode:
-          authorizationUrl: https://identity.example.internal/authorize
-          tokenUrl: https://identity.example.internal/token
-          scopes:
-            database:create: Create an eligible database
-            database:read: Read eligible database metadata
+    bearerAuth:
+      type: http
+      scheme: bearer
   schemas:
-    DatabaseProvisionRequest:
+    DatabaseRequest:
       type: object
       additionalProperties: false
-      required: [serviceId, environment]
+      required:
+        - serviceRef
+        - environment
+        - resourceProfile
+        - dataClassification
+        - purpose
+        - workloadIdentityRef
       properties:
-        serviceId:
+        serviceRef:
           type: string
         environment:
           type: string
           enum: [development, staging]
-        tier:
+        resourceProfile:
           type: string
-          enum: [small, medium]
-          default: small
-        storageGiB:
-          type: integer
-          minimum: 10
-          maximum: 100
-          default: 20
-        ttlDays:
-          type: integer
-          minimum: 1
-          maximum: 30
-          default: 7
-    ProvisionRequestStatus:
-      type: object
-      required: [requestId, status, statusUrl]
-      properties:
-        requestId:
+          enum: [postgres-small]
+        dataClassification:
           type: string
-        status:
+          enum: [public-test, internal-test]
+        purpose:
           type: string
-        statusUrl:
+          minLength: 20
+          maxLength: 300
+        workloadIdentityRef:
           type: string
-          format: uri-reference
-```
+~~~
+
+OpenAPI outline này chưa mô tả hết response bodies, error schema, server-derived context, policy outcomes hoặc operation state machine. Hãy bổ sung chúng vào contract hoàn chỉnh.
+
+### Expected
+
+Bạn có OpenAPI outline nhất quán với request schema, authentication, idempotency và async operation model.
+
+## 26. Bước 19 — Tạo resolved request và phân biệt client input với server context
+
+Sau khi validate, server nên tạo một resolved request snapshot. Snapshot ghi cả input gốc đã sanitize và các giá trị được server resolve/default để broker thực thi nhất quán.
+
+### Ví dụ resolved request
+
+~~~yaml
+requestId: req-lab-002
+schemaVersion: v1
+actor:
+  subject: user-lab-014
+  team: team-orders
+  roles:
+    - developer
+service:
+  ref: order-status-api
+  owner: team-orders
+  lifecycle: experimental
+target:
+  environment: development
+  namespace: lab-team-orders
+resource:
+  type: managed-postgresql
+  profile: postgres-small
+  dataClassification: internal-test
+  networkProfile: internal-only
+  backupProfile: lab-default
+identity:
+  workloadIdentityRef: order-status-api-dev
+policy:
+  outcome: ALLOW
+  bundleVersion: policy-lab-3
+  evaluationId: eval-lab-002
+limits:
+  expiry: "2026-12-08T00:00:00Z"
+  costCenter: training
+~~~
+
+Các identity, owner, namespace, network profile, backup profile, policy outcome và expiry trong ví dụ là dữ liệu minh họa đã được server resolve. Client không được tự khẳng định các giá trị đó.
+
+### Việc cần làm
+
+1. Lấy request body ở bước schema.
+2. Resolve actor/team/service từ identity provider và catalog.
+3. Áp defaults từ policy/catalog.
+4. Tính quota availability từ server-side usage.
+5. Tạo policy evaluation record.
+6. Tạo snapshot bất biến cho operation.
+7. Đảm bảo broker chỉ đọc snapshot đã được authorize.
+
+### Expected
+
+Resolved request có thể được replay/audit và không bị thay đổi nếu client gửi lại request body khác. Mọi giá trị quan trọng đều có nguồn.
+
+## 27. Bước 20 — Chạy positive test và xác minh contract
+
+Dùng sandbox hoặc mock provider. Không tạo database ngoài scope lab.
+
+### Positive test
+
+1. Caller authenticated bằng identity lab.
+2. Caller thuộc owner team của service.
+3. Service tồn tại và lifecycle cho phép provisioning.
+4. Environment là development.
+5. Resource profile nằm trong catalog và quota.
+6. Data classification phù hợp profile.
+7. Workload identity thuộc service/environment.
+8. Purpose đủ độ dài và không chứa secret.
+9. Idempotency key hợp lệ.
+10. Policy outcome ALLOW.
+11. API trả 202 và operation ID.
+12. Operation đi qua các trạng thái hợp lệ.
+13. Provider resource tồn tại.
+14. Network/identity/secret binding được cấu hình.
+15. Readiness checks pass.
+16. Operation chuyển READY và trả resource reference.
+
+### Expected response cuối
+
+~~~json
+{
+  "operationId": "op-lab-002",
+  "status": "READY",
+  "resource": {
+    "resourceId": "db-lab-002",
+    "type": "managed-postgresql",
+    "profile": "postgres-small",
+    "endpointRef": "endpoint://lab/db-lab-002",
+    "secretBindingId": "binding-lab-002"
+  },
+  "readiness": {
+    "providerActive": true,
+    "networkVerified": true,
+    "identityVerified": true,
+    "connectionTest": "PASSED",
+    "policyFinalized": true
+  },
+  "completedAt": "2026-12-01T10:05:00Z",
+  "correlationId": "corr-lab-002"
+}
+~~~
+
+Endpoint/secret binding ID ở đây là reference giả lập, không phải credential.
+
+### Evidence 20
+
+Lưu request ID, operation ID, resolved request reference, policy evaluation ID, resource ID và readiness report.
+
+## 28. Bước 21 — Chạy negative tests và kiểm tra deny behavior
+
+Mục tiêu là chứng minh contract từ chối an toàn khi input hoặc context không hợp lệ. Dùng validate-only/mock mode; không tạo side effect thật.
+
+| Test | Input/context thay đổi | Kết quả mong đợi |
+| --- | --- | --- |
+| Missing required field | Thiếu serviceRef | 400 INVALID_ARGUMENT |
+| Unknown field | Thêm requesterRole | Schema reject |
+| Invalid environment | production | 400/422 theo contract; không operation |
+| Invalid slug | Tên có space/ký tự cấm | 400 INVALID_ARGUMENT |
+| Purpose quá ngắn | 3 ký tự | 400 INVALID_ARGUMENT |
+| Unauthenticated | Không có token | 401 UNAUTHENTICATED |
+| Wrong team | Caller không sở hữu service | 403 FORBIDDEN |
+| Wrong workload identity | Identity thuộc service khác | 403/POLICY_DENIED |
+| Profile unsupported | Profile không có trong catalog | 422 POLICY_DENIED |
+| Quota exceeded | Profile vượt quota | DENY hoặc REVIEW theo policy |
+| Policy unavailable | Policy engine timeout | UNKNOWN; không provision |
+| Duplicate idempotency | Cùng key, cùng body | Trả operation cũ |
+| Key payload mismatch | Cùng key, body khác | 409 IDEMPOTENCY_KEY_REUSED |
+| Rate limit | Vượt limit | 429 + Retry-After |
+| Provider timeout | Outcome chưa rõ | RECONCILING; reconcile trước retry |
+| Readiness failed | Connection test fail | Không READY |
+| Unauthorized operation read | Đọc operation team khác | 403/404 theo anti-enumeration policy |
+| Expired request | Expiry vượt maximum | Reject hoặc yêu cầu sửa |
+| Secret in payload | Có field password | Reject và không log value |
 
-Đây là contract minh họa cho lab; URL identity, scope và schema phải được thay bằng giá trị thật. OpenAPI mô tả giao diện công khai, còn policy engine và server-side validation vẫn phải thực thi các ràng buộc về ownership, quota và readiness.
+### Kiểm tra side effects
 
-## 16. Bước 13 — Thiết kế test matrix
+Với mỗi negative case, xác minh:
 
-Một contract chưa hoàn chỉnh nếu chỉ có happy path. Hãy kiểm tra input, authorization, policy, workflow, idempotency, readiness và cleanup.
+- Không có database mới ngoài dự kiến.
+- Không có secret binding hoặc IAM grant ngoài scope.
+- Không có operation provisioning nếu preflight deny.
+- Có audit record của deny.
+- Reason code không tiết lộ thông tin nhạy cảm.
+- Client biết remediation hoặc owner tiếp theo.
 
-| ID | Tình huống | Input/điều kiện | Kết quả mong đợi |
-|---|---|---|---|
-| T01 | Request hợp lệ | Owner team, staging, small, quota đủ | 202 và request ID |
-| T02 | Thiếu service ID | Không có `serviceId` | 422 schema validation |
-| T03 | Field không hỗ trợ | Gửi `ownerTeam` trong body | 422, unknown property |
-| T04 | Storage ngoài giới hạn | `storageGiB=200` | 422 validation |
-| T05 | Service không tồn tại | ID không có trong catalog | 404 |
-| T06 | Actor không thuộc owner team | User team khác | 403 |
-| T07 | Environment production | Request production qua lab API | Policy deny |
-| T08 | Quota vượt | Team không còn allocation | Deny hoặc approval workflow theo policy |
-| T09 | TTL quá dài | `ttlDays=45` | 422 hoặc policy denial theo contract |
-| T10 | Retry cùng idempotency key | Cùng key, cùng payload | Trả lại cùng request/resource |
-| T11 | Key dùng lại với payload khác | Cùng key, body khác | 409 conflict |
-| T12 | Provider timeout | Provider tạm unavailable | Retry có backoff, không tạo duplicate |
-| T13 | Network config thất bại | Resource đã tạo nhưng chưa private reachable | Không đánh dấu ready; cleanup/reconcile |
-| T14 | Connection check thất bại | DB running nhưng auth/network sai | `verifying` rồi failed hoặc retry bounded |
-| T15 | Secret reference thiếu | Identity/secret binding chưa sẵn sàng | Không trả ready |
-| T16 | Status request trái quyền | Actor không thuộc service scope | 403 |
-| T17 | Cleanup thất bại | Provider delete timeout | `cleanup_pending`, retry và alert |
-| T18 | Expiry reached | TTL hết hạn | Cleanup workflow và audit |
-| T19 | Catalog owner thay đổi | Owner đổi giữa submit và apply | Revalidate authorization |
-| T20 | Policy version thay đổi | Rule chặt hơn trước khi provision | Re-evaluate theo policy hiện hành |
+### Expected
 
-### 16.1. Kiểm thử contract tự động
+Tất cả negative tests có kết quả xác định. Không có case nào biến UNKNOWN hoặc DENY thành ALLOW do timeout/default.
 
-Có thể dùng schema validation trong unit test, API contract test với mock server và integration test trên sandbox. Test nên kiểm tra status code, error code, response schema và không có secret trong response/log.
+## 29. Bước 22 — Kiểm tra idempotency, concurrency và partial failure
 
-### 16.2. Kiểm thử state transition
+Chạy các test này trong mock/sandbox chuyên dụng.
 
-Xác nhận chỉ các transition hợp lệ được phép. Ví dụ `ready` không thể chuyển ngược về `provisioning`; resource đã `deleted` không thể được đọc như còn hoạt động. Nếu cần recreate, phải tạo request/instance mới.
+### Idempotency tests
 
-### 16.3. Kiểm thử failure injection
+- Gửi hai request đồng thời với cùng key và cùng payload.
+- Xác nhận chỉ có một logical operation/resource.
+- Gửi cùng key với payload khác và xác nhận conflict.
+- Timeout client sau submit rồi retry cùng key.
+- Retry sau khi operation FAILED theo đúng policy.
 
-Giả lập timeout sau khi provider tạo resource nhưng trước khi worker nhận response. Workflow cần reconcile theo provider idempotency key hoặc resource tag để tránh tạo bản thứ hai.
+### Concurrency tests
 
-## 17. Bước 14 — Thực hành thiết kế policy decision
+- Hai request khác key cùng lúc tiêu thụ quota cuối cùng.
+- Xác nhận quota reservation atomic; không cấp vượt quota.
+- Kiểm tra operation queue và rate limit.
+- Xác nhận request bị từ chối không để lại reservation mồ côi.
 
-Viết policy decision table cho capability. Một request chỉ được phép provision khi tất cả điều kiện bắt buộc đạt.
+### Partial failure tests
 
-Ví dụ logic khái niệm:
+Mô phỏng provider đã tạo database nhưng bước network binding fail:
 
-```text
-ALLOW database.create WHEN
-  actor.is_authenticated
-  AND actor.is_active
-  AND actor.belongs_to(service.owner_team)
-  AND service.lifecycle == "active"
-  AND request.environment IN ["development", "staging"]
-  AND request.engine IN service.allowed_engines
-  AND request.tier IN policy.allowed_tiers
-  AND request.storageGiB <= policy.max_storage_gib
-  AND request.ttlDays <= policy.max_ttl_days
-  AND request.networkExposure == "private"
-  AND quota.reservation_succeeded
-  AND budget.guardrail_passed
-```
+1. Operation chuyển FAILED hoặc RECONCILING, không chuyển READY.
+2. Provider resource ID được ghi vào operation.
+3. Reconciliation xác định resource đã tồn tại.
+4. Compensation/deprovision được gọi nếu policy cho phép.
+5. Nếu cleanup không an toàn, tạo needs-attention/ticket.
+6. Resource inventory phản ánh trạng thái thực.
+7. Retry không tạo thêm database thứ hai.
 
-Nếu một điều kiện thất bại, trả reason code cụ thể. Nếu policy yêu cầu approval, trạng thái phải là `approval_required` và workflow định tuyến tới approver; không được xem approval là allow vô điều kiện. Sau approval, re-evaluate các điều kiện có thể thay đổi như quota, owner và policy version.
+### Expected
 
-### 17.1. Tách deny khỏi approval required
+Bạn chứng minh được request create an toàn trước timeout, concurrency và provider partial failure.
 
-`DENY` nghĩa là request không được phép trong điều kiện hiện tại. `APPROVAL_REQUIRED` nghĩa là policy cho phép xem xét ngoại lệ bởi người có thẩm quyền. Không dùng approval để vượt qua ranh giới non-waivable như environment không được hỗ trợ trong lab.
+## 30. Bước 23 — Kiểm tra readiness và operation terminal states
 
-### 17.2. Kiểm tra quota đồng thời
+Đối chiếu operation status với evidence thực tế.
 
-Hai request có thể cùng đọc quota còn 20 GiB rồi mỗi request xin 15 GiB. Nếu không reserve atomically, tổng allocation vượt quota. Thiết kế reservation phải có transaction hoặc cơ chế đồng bộ tương đương.
+| Điều kiện | Status được phép |
+| --- | --- |
+| Schema/identity đang validate | VALIDATING |
+| Cần approval | AWAITING_APPROVAL |
+| Provider đang tạo database | PROVISIONING |
+| Network/identity binding chưa xong | CONFIGURING |
+| Đang connection test | VERIFYING |
+| Tất cả readiness criteria pass | READY |
+| Policy hard deny | DENIED |
+| Provider/configuration lỗi đã xác định | FAILED |
+| Provider outcome chưa rõ | RECONCILING |
+| Cancel thành công trước side effect | CANCELLED |
 
-## 18. Bước 15 — Viết acceptance criteria
+### Bài thực hành
 
-Acceptance criteria mô tả bằng chứng để biết contract đã sẵn sàng cho consumer. Dùng Given/When/Then để làm rõ hành vi.
+1. Chụp operation status ở từng stage.
+2. Liên kết state transition với event/audit record.
+3. Kiểm tra timestamp không lùi và state không nhảy qua approval.
+4. Kiểm tra READY luôn có readiness report.
+5. Kiểm tra terminal state không tự đổi trừ khi có explicit reconciliation/reopen event theo contract.
+6. Kiểm tra resource response chỉ xuất hiện khi caller có quyền xem.
 
-**AC1 — Request hợp lệ**
+### Expected
 
-- Given requester đã xác thực và thuộc owner team của `invoice-api`.
-- And service đang active, quota đủ và policy cho phép staging.
-- When requester gửi request với schema hợp lệ và idempotency key mới.
-- Then API trả 202, request ID và status URL; workflow bắt đầu xử lý.
+Mỗi trạng thái có semantics, event và client action rõ. READY luôn gắn với evidence của đúng resource.
 
-**AC2 — Request thiếu quyền**
+## 31. Bước 24 — Viết Given–When–Then acceptance tests
 
-- Given requester không thuộc owner team và không có entitlement phù hợp.
-- When requester tạo database cho `invoice-api`.
-- Then API trả 403 với error code ổn định; không tạo provider resource và có audit denial event.
+Các test sau có thể chuyển thành automated contract tests.
 
-**AC3 — Policy không cho phép production**
+**Given** developer thuộc owner team và gửi request hợp lệ, **when** schema, authorization, quota và policy đều pass, **then** API trả 202 cùng request ID/operation ID và chỉ một provisioning operation được tạo.
 
-- Given endpoint lab chỉ hỗ trợ development/staging.
-- When request chọn `production`.
-- Then request bị từ chối trước khi gọi provider.
+**Given** caller không thuộc team sở hữu service, **when** caller gửi create request, **then** API trả FORBIDDEN và không tạo resource hoặc secret binding.
 
-**AC4 — Retry không tạo duplicate**
+**Given** client retry cùng idempotency key và payload, **when** request trước đã được nhận, **then** API trả lại operation hiện tại mà không tạo database thứ hai.
 
-- Given request đã được tiếp nhận với idempotency key K.
-- When client retry cùng payload và key K.
-- Then API trả lại cùng request ID và chỉ có một resource được tạo.
+**Given** cùng idempotency key được dùng với payload khác, **when** request thứ hai đến, **then** API trả conflict với code ổn định.
 
-**AC5 — Readiness thực sự đạt**
+**Given** policy engine unavailable, **when** request cần policy evaluation, **then** outcome là UNKNOWN/DEPENDENCY_UNAVAILABLE và provisioning không bắt đầu.
 
-- Given provider đã tạo database nhưng network chưa cấu hình xong.
-- When client đọc status.
-- Then trạng thái chưa phải `ready` và readiness report chỉ ra check còn thiếu.
+**Given** provider đã tạo database nhưng network configuration fail, **when** operation reconcile, **then** resource được ghi nhận, operation không báo READY và compensation/remediation được kích hoạt.
 
-**AC6 — Secret không bị lộ**
+**Given** database active nhưng workload identity chưa bind, **when** readiness check chạy, **then** operation tiếp tục CONFIGURING/VERIFYING hoặc FAILED theo policy, không trả READY.
 
-- Given database đã sẵn sàng.
-- When API trả instance metadata hoặc ghi audit.
-- Then response/audit chỉ chứa secret reference, không chứa password/token.
+**Given** mọi readiness criteria đạt và final policy pass, **when** operation hoàn tất, **then** response chứa resource reference, readiness evidence và correlation ID, không chứa secret value.
 
-**AC7 — Cleanup được xác minh**
+**Given** request bị vượt quota, **when** policy evaluate, **then** operation bị DENY/REVIEW theo rule và không có provider side effect trước approval.
 
-- Given TTL staging đã hết hoặc owner yêu cầu delete hợp lệ.
-- When cleanup workflow hoàn tất.
-- Then provider resource đã bị thu hồi, catalog cập nhật trạng thái và audit có bằng chứng xác minh.
+**Given** requester cố gửi field requesterRole hoặc approvedBy, **when** strict schema validation chạy, **then** field bị reject và server chỉ dùng identity/approval đã xác minh.
 
-## 19. Bước 16 — Kiểm tra tính nhất quán giữa các lớp
+## 32. Troubleshooting — chẩn đoán contract failure
 
-Contract cần nhất quán giữa portal, API, policy engine, workflow và catalog. Một field có tên giống nhau nhưng ý nghĩa khác nhau sẽ tạo lỗi khó phát hiện.
+| Triệu chứng | Kiểm tra | Hướng xử lý |
+| --- | --- | --- |
+| 400 INVALID_ARGUMENT | Field path, schema version, enum | Sửa payload theo schema |
+| 401 UNAUTHENTICATED | Token expiry/audience/issuer | Đăng nhập lại qua identity provider |
+| 403 FORBIDDEN | Team/service ownership và action scope | Xin đúng membership/role |
+| 404 operation | Operation ID và caller scope | Xác nhận ID và quyền đọc |
+| 409 idempotency mismatch | Key fingerprint và prior request | Dùng key mới cho payload mới |
+| 422 POLICY_DENIED | Rule ID và policy version | Remediate hoặc approval đúng quy trình |
+| 429 RATE_LIMITED | Retry-After và team limit | Backoff, giảm concurrency |
+| 503 dependency unavailable | Policy/provider/secret manager health | Chờ dependency phục hồi; không bypass |
+| Operation stuck | Last state transition, queue/provider event | Tìm capability owner; không submit trùng |
+| RECONCILING lâu | Provider request ID/resource tags | Reconcile inventory trước retry |
+| READY nhưng app không connect | Network/identity/binding/readiness evidence | Kiểm tra consumer identity và endpoint |
+| Secret binding missing | Secret manager event và workload principal | Sửa binding qua platform workflow |
+| Resource vượt quota | Current usage và reservation | Dọn resource lab hoặc request review |
+| Duplicate resource | Idempotency store/provider tags | Stop retry; reconcile và báo owner |
+| Cancel không xóa resource | Operation side effects | Chạy deprovision workflow riêng |
+| Audit thiếu correlation | Request/operation context propagation | Sửa trace propagation và kiểm thử |
 
-| Thành phần | Cần thống nhất |
-|---|---|
-| Portal form | Field, default, enum, validation message |
-| API schema | Required, type, constraints và version |
-| Policy engine | Attribute names, owner source, environment và limit |
-| Workflow | Request ID, state, retry, timeout và approval |
-| Provider adapter | Mapping tier/region/storage và error translation |
-| Service catalog | Service ID, owner, environment, resource relation |
-| Cost system | Cost center, resource tag, quota và allocation |
-| Audit | Actor, action, policy version, resource ID và result |
+### Quy tắc triage
 
-### 19.1. Contract versioning
+1. Bắt đầu bằng request ID, operation ID và correlation ID.
+2. Xác định state cuối cùng hợp lệ.
+3. Đọc error code và stage cụ thể.
+4. Xác định failure domain: identity, schema, policy, broker, provider hay readiness.
+5. Kiểm tra resource inventory trước khi retry.
+6. Không sửa trực tiếp provider resource nếu platform sở hữu lifecycle.
+7. Ghi lại remediation và owner.
 
-Thay đổi thêm optional field có thể tương thích nếu client cũ bỏ qua được. Thay đổi enum, required field hoặc semantics có thể breaking. Cần version API/schema và thông báo deprecation/migration.
+## 33. Rubric đánh giá lab
+
+Tổng điểm đề xuất: 100.
 
-### 19.2. Không để UI là nguồn chân lý
+| Hạng mục | Điểm | Tiêu chí |
+| --- | ---: | --- |
+| User story/outcome | 10 | Actor, resource, environment và measurable criteria rõ |
+| Input schema | 15 | Required/optional, constraints, defaults và field source đúng |
+| Identity/authorization | 15 | Authentication tách authorization; matrix action/scope rõ |
+| Policy/quota/secrets | 15 | Server-side controls, least privilege và secret boundary |
+| Operation/error contract | 15 | Async lifecycle, idempotency, retry và error codes |
+| Readiness criteria | 10 | Evidence quan sát được, không đánh dấu READY sớm |
+| Tests | 10 | Positive, negative, concurrency, partial failure |
+| Audit/UX/parity | 10 | Traceability, reason codes và parity giữa interfaces |
+
+### Điều kiện bắt buộc
+
+Lab chưa đạt nếu:
 
-Portal có thể render form từ schema, nhưng backend là nơi thực thi validation và authorization. CLI hoặc automation client phải nhận cùng contract và policy behavior.
+- Client có thể tự khai báo role, approval hoặc quota.
+- Secret value xuất hiện trong request/response/log.
+- Caller ngoài team có thể tạo resource cho service.
+- Policy timeout lại mặc định ALLOW.
+- Retry có thể tạo database trùng.
+- Operation trả READY trước khi identity/network/connectivity được xác minh.
+- Cancel báo thành công trong khi resource vẫn tồn tại mà không ghi nhận.
+- Error response làm lộ credential hoặc resource của team khác.
 
-### 19.3. Error semantics ổn định
+### Mức hoàn thành
 
-Portal có thể diễn giải error code thành hướng dẫn tiếng Việt, CLI có thể hiển thị gợi ý và automation có thể quyết định retry dựa trên `retryable`. Vì vậy error code không nên thay đổi tùy ý giữa các client.
+- **90–100:** Contract rõ, có positive/negative tests và readiness evidence.
+- **75–89:** Phần lớn contract đúng, còn thiếu một số test hoặc audit field.
+- **60–74:** Có schema và flow cơ bản nhưng chưa chứng minh authorization/idempotency/readiness.
+- **Dưới 60:** Cần làm lại input model và trust/permission boundary.
 
-## 20. Bước 17 — Mô phỏng một request đầu cuối
+## 34. Bài tập mở rộng và câu hỏi phản tư
 
-Giả sử Alice thuộc `team-finance`, là contributor của `invoice-api` và gửi request staging database với `tier=small`, `storageGiB=20`, `ttlDays=7`.
+Chỉ thực hiện trong sandbox/mock environment.
 
-1. Portal lấy service ID từ catalog và gửi request tới API.
-2. API xác thực OIDC token và lấy actor ID từ subject.
-3. API tra cứu service record, xác định owner team là `team-finance`.
-4. Authorization xác nhận Alice có quyền `database.create` trong staging.
-5. Schema validation xác nhận field và giới hạn hợp lệ.
-6. Policy engine kiểm tra engine, tier, storage, private network, TTL và lifecycle.
-7. Quota service reserve allocation 20 GiB cho request.
-8. API tạo request record, audit event và trả 202.
-9. Worker gọi provider với idempotency token riêng cho provider operation.
-10. Provider tạo database; worker lưu provider resource ID.
-11. Worker cấu hình private network, workload identity và secret reference.
-12. Readiness worker xác minh provider health và thực hiện connection test.
-13. Catalog cập nhật resource relation và expiry metadata.
-14. Workflow chuyển sang `ready` và phát event hoàn tất.
-15. Developer lấy secret qua cơ chế được phê duyệt và kết nối từ staging workload.
-
-Nếu bước 11 thất bại, workflow không được trả `ready`. Nó có thể retry nếu lỗi transient; nếu lỗi terminal, chuyển `failed`, cleanup resource đã tạo hoặc giữ ở trạng thái reconcile rõ ràng. Quota reservation phải được giải phóng hoặc chuyển thành allocation tương ứng với trạng thái thực tế.
-
-## 21. Bước 18 — Thiết kế observability cho contract
-
-Một self-service API cần được quan sát ở cả chất lượng request và kết quả workflow.
+### Bài tập A — Mở rộng sang queue
 
-Metrics gợi ý:
+Thiết kế contract tạo message queue. Xác định retention, throughput profile, producer/consumer identities, encryption, DLQ và quota. Giữ nguyên identity/policy/operation semantics.
 
-- Request volume theo capability, team và environment.
-- Schema validation failure rate theo field/error code.
-- Authorization/policy denial rate theo reason code.
-- Approval wait time và approval rejection rate.
-- Provisioning duration p50/p95.
-- Readiness success rate và thời gian từ provisioned tới ready.
-- Provider failure/retry rate.
-- Duplicate request prevented count.
-- Quota reservation conflict/failure.
-- Cleanup success và cleanup pending age.
-- Cost per successful provision.
-- Support cases trên 100 request.
+### Bài tập B — Tạo request cho bucket
 
-### 21.1. Correlation xuyên suốt
+Thiết kế contract tạo object storage bucket. Thêm data classification, public access prohibition, lifecycle/retention, encryption profile và workload access binding. Viết negative tests cho public ACL và cross-team access.
 
-Truyền `requestId` và `correlationId` từ API tới workflow, provider adapter, audit, catalog event và support case. Không dùng email hoặc secret làm correlation key.
+### Bài tập C — So sánh sync và async
 
-### 21.2. Alert có hành động
+Chọn một thao tác có thể hoàn thành nhanh và một thao tác provisioning dài. Quyết định khi nào dùng synchronous response và khi nào trả 202 operation. Nêu timeout, idempotency và retry implications.
 
-Alert cho provisioning failure spike, queue age, readiness stuck, quota reservation leak hoặc cleanup pending cần owner và runbook. Không alert từng validation error do user nhập sai nếu đó là hành vi bình thường; hãy dùng dashboard/trend để cải thiện UX.
+### Bài tập D — Thiết kế version migration
 
-### 21.3. Không log payload nhạy cảm
+Giả sử resource profile cũ bị deprecated. Viết deprecation notice, migration path, compatibility window và test đảm bảo operation đang chạy không bị hỏng.
 
-Log request metadata cần thiết nhưng redact token, password, secret, PII và connection string. Log phải đủ để chẩn đoán mà không biến thành bản sao của dữ liệu nhạy cảm.
+### Bài tập E — Đánh giá UX của form
 
-## 22. Bước 19 — Đánh giá contract bằng checklist
+Cho một developer mới xem form request. Đo thời gian hoàn thành, field bị hiểu nhầm, số lần cần trợ giúp và khả năng hiểu policy denial. Đề xuất cách giảm cognitive load mà không xóa guardrail.
 
-Trước khi công bố API cho consumer, hãy review các nhóm sau:
+### Câu hỏi phản tư
 
-| Nhóm | Câu hỏi review |
-|---|---|
-| Consumer | Ai gọi API và họ cần đạt kết quả nào? |
-| Input | Field nào thực sự cần requester cung cấp? |
-| Validation | Có schema, semantic rule và error code rõ không? |
-| Identity | Actor được xác thực từ nguồn nào? |
-| Authorization | Quyền có giới hạn theo service/team/environment/action không? |
-| Policy | Quota, budget, region, exposure, TTL và lifecycle có được kiểm tra không? |
-| Approval | Trường hợp nào cần approval và ai có thẩm quyền? |
-| Async | Request ID, status endpoint và state transition đã rõ chưa? |
-| Idempotency | Retry có thể tạo duplicate không? |
-| Readiness | Điều kiện `ready` có thể kiểm chứng không? |
-| Secrets | Response/log có thể lộ credential không? |
-| Audit | Có thể truy vết actor, decision, policy version và resource không? |
-| Failure | Retry, cleanup, reconcile và escalation có rõ không? |
-| Cost/capacity | Có quota reservation, cost metadata và owner không? |
-| Lifecycle | TTL, delete, expiry và cleanup được quản lý thế nào? |
-| Compatibility | Schema/API version và deprecation policy đã rõ chưa? |
-| Observability | Metrics, logs, traces và alert có owner không? |
-| Documentation | Consumer biết cách dùng, lỗi và support path không? |
+1. Field nào developer thực sự cần nhập và field nào platform có thể resolve?
+2. Authorization được kiểm tra ở những boundary nào?
+3. Khi policy engine unavailable, vì sao không được mặc định allow?
+4. Idempotency key được scope và lưu trong bao lâu?
+5. Provider timeout có thể tạo duplicate resource như thế nào?
+6. Điều gì chứng minh resource đã READY?
+7. Cancel request khác deprovision ra sao?
+8. Error message nào có thể làm lộ thông tin team khác?
+9. Portal, API và CLI có đang dùng cùng contract không?
+10. Thay đổi schema nào sẽ breaking với client cũ?
+11. Operation có đủ audit để support tìm nguyên nhân không?
+12. Làm sao để developer hiểu lý do bị deny và bước tiếp theo?
 
-## 23. Deliverables của lab
+## 35. Checklist bàn giao hợp đồng self-service
 
-Hoàn thành lab bằng cách tạo một bộ contract package gồm:
+- [ ] User story có actor, need, resource và outcome.
+- [ ] Scope/environment/quota của lab được xác định.
+- [ ] Field được phân loại theo user input, identity, catalog, policy, provider và secret.
+- [ ] Schema có required/optional, types, enum, range, format và additional-field behavior.
+- [ ] Defaults được xác định, có owner và hiển thị trong resolved request.
+- [ ] Identity được lấy từ verified token/provider.
+- [ ] Authorization gắn action, service, team, environment và resource type.
+- [ ] Deny-by-default áp dụng khi identity/context/policy không xác minh được.
+- [ ] Quota và policy được kiểm tra phía server trước provisioning.
+- [ ] Approval không thể tự khai báo trong request body.
+- [ ] Secret value không nằm trong request/response/log.
+- [ ] Workload identity binding có scope tối thiểu.
+- [ ] API contract phân biệt request và asynchronous operation.
+- [ ] Idempotency key, fingerprint và retention window được định nghĩa.
+- [ ] Retry behavior có backoff và provider reconciliation.
+- [ ] Operation state machine có transition/terminal states rõ.
+- [ ] Error contract có stable code, field, remediation và correlation ID.
+- [ ] Readiness criteria có evidence từ provider, network, identity và connectivity.
+- [ ] READY không dựa duy nhất vào provider create success.
+- [ ] Portal/API/CLI/GitOps có semantics nhất quán.
+- [ ] Versioning/deprecation có compatibility window.
+- [ ] Partial failure/cancellation/compensation được mô tả.
+- [ ] Rate limits, concurrency và cost guardrails được xác định.
+- [ ] Audit record nối actor, request, decision, operation, resource và readiness.
+- [ ] Positive/negative/concurrency/partial-failure tests được chạy.
+- [ ] Handoff có owner, support path và known limitations.
 
-1. **Problem statement:** mô tả developer cần gì và điểm nghẽn hiện tại.
-2. **Consumer/ownership map:** requester, service owner, platform API, policy engine và provider.
-3. **Request schema:** field, type, required, enum, default và validation.
-4. **Response/error contract:** 202/status model, error code và retry semantics.
-5. **Authorization matrix:** actor, resource scope, action và quyết định.
-6. **Policy decision table:** quota, tier, TTL, environment, network và budget.
-7. **Readiness checklist:** điều kiện có thể xác minh trước khi `ready`.
-8. **Workflow state machine:** transition, retry, failure và cleanup.
-9. **Audit model:** event, actor, policy version, correlation ID và result.
-10. **Test matrix:** positive, negative, authorization, idempotency và failure cases.
-11. **Acceptance criteria:** Given/When/Then cho các hành vi cốt lõi.
-12. **Observability plan:** metrics, logs, traces, dashboard và alert owner.
+### Handoff record
 
-## 24. Tiêu chí hoàn thành
+Tóm tắt khi chuyển contract cho implementation owner:
 
-Lab được xem là hoàn thành khi:
+- API/schema version và link tới contract.
+- Supported resource profiles và environment.
+- Identity/authorization matrix và policy owner.
+- Operation state machine, retry/idempotency rules.
+- Readiness checklist và evidence sources.
+- Error code catalog và support/escalation owner.
+- Acceptance test results.
+- Known limitations, capability chưa được hỗ trợ và follow-up owner.
 
-- [ ] Request schema không cho client tự gán requester, owner team, provider account hoặc status.
-- [ ] Field có type, enum, giới hạn và default được công bố.
-- [ ] API kiểm tra schema ở server-side.
-- [ ] Identity được xác thực từ token hoặc workload identity.
-- [ ] Authorization giới hạn theo service ownership, environment và action.
-- [ ] Policy có reason code cho allow/deny/approval-required.
-- [ ] Quota được kiểm tra và reservation không bị race condition.
-- [ ] API bất đồng bộ trả request ID và status URL.
-- [ ] Retry cùng idempotency key không tạo duplicate.
-- [ ] `ready` chỉ xuất hiện khi readiness checks đạt.
-- [ ] Secret không xuất hiện trong response, audit hoặc log.
-- [ ] Failure có retry/cleanup/reconcile strategy.
-- [ ] Audit liên kết actor, request, policy version và resource.
-- [ ] Test matrix có happy path và failure path.
-- [ ] Acceptance criteria kiểm tra hành vi quan sát được.
-- [ ] Có owner cho API, policy, workflow, provider adapter và support.
-- [ ] Có TTL, cleanup owner và lifecycle state cho staging resource.
+Không ghi secret, access token hoặc raw provider credentials vào handoff.
 
-## 25. Bài tập mở rộng
+## 36. Kết luận
 
-Sau khi hoàn thành contract database staging, hãy mở rộng thiết kế theo một trong các hướng:
+Bài lab **“Thiết kế hợp đồng tự phục vụ với đầu vào, quyền và tiêu chí sẵn sàng”** đưa một yêu cầu tưởng như đơn giản — tạo database cho service — thành một contract có thể kiểm tra từ đầu tới cuối. Developer chỉ cần khai báo nhu cầu thuộc phạm vi của họ. Platform resolve identity, ownership và defaults; validate schema; authorize action/resource/environment; evaluate quota và policy; sau đó mới tạo operation cho provisioning broker thực thi.
 
-**A. Preview environment:** thêm `pullRequestId`, branch reference, ephemeral namespace, TTL ngắn, cleanup khi merge/close và quota theo repository. Xác định cách chống request giả mạo và giới hạn network access.
+Một contract tốt không kết thúc ở HTTP 202 hay provider trả create success. Nó định nghĩa idempotency để retry không tạo tài nguyên trùng, state machine để client biết operation đang ở đâu, error code để developer sửa đúng vấn đề và readiness criteria để chỉ báo READY khi database, network, identity binding, connectivity, policy và audit đều đạt. Khi có partial failure, contract phải ghi nhận side effects và chỉ rõ compensation/reconciliation.
 
-**B. Production database:** bổ sung data classification, backup/restore, RPO/RTO, encryption, approval, maintenance window, access review và change record. Xác định hard gate không thể bỏ qua.
+Đối với **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, cùng semantics phải được giữ qua portal, API, CLI và GitOps. Developer cần nhìn thấy field nào bắt buộc, quyền nào đang được dùng, profile nào được phép, vì sao request bị từ chối và ai sở hữu bước tiếp theo. Platform team cần schema/version, policy, operation, audit và readiness evidence có thể vận hành được.
 
-**C. CLI và portal cùng contract:** định nghĩa cách CLI và portal dùng chung schema, error code, idempotency và status model. Kiểm tra không có validation/authorization chỉ nằm ở UI.
+**Hợp đồng self-service tốt làm rõ đầu vào, giới hạn quyền và định nghĩa bằng chứng sẵn sàng.** Khi ba phần này nhất quán, developer có thể tự phục vụ trong phạm vi được cấp, còn platform có thể thực thi request an toàn, lặp lại và truy vết được.
 
-**D. Provider thay thế:** thêm provider adapter thứ hai. Xác định phần nào thuộc public contract, phần nào là provider-specific mapping và cách chuẩn hóa lỗi mà không để consumer phụ thuộc provider.
-
-Với mỗi hướng, cập nhật request schema, authorization matrix, policy, readiness, workflow và test matrix. Giữ tương thích với consumer hiện tại hoặc mô tả rõ version/migration plan.
-
-## 26. Câu hỏi tự đánh giá
-
-1. Vì sao `ownerTeam` nên được lấy từ service catalog thay vì tin request body?
-2. Sự khác nhau giữa schema validation, authorization và policy evaluation là gì?
-3. Khi nào API nên trả `202 Accepted` thay vì `201 Created`?
-4. Vì sao provider resource đã tồn tại chưa đủ để đánh dấu database `ready`?
-5. Idempotency key xử lý tình huống timeout và retry như thế nào?
-6. Điều gì xảy ra nếu quota được kiểm tra nhưng không được reserve atomically?
-7. Làm thế nào phân biệt `deny` với `approval_required`?
-8. Khi policy version thay đổi trong lúc request đang chạy, workflow cần làm gì?
-9. Vì sao `cleanup_pending` không thể được coi là `deleted`?
-10. Những dữ liệu nào tuyệt đối không nên xuất hiện trong response hoặc audit log?
-
-## Kết luận
-
-Một self-service capability chỉ đáng tin cậy khi contract mô tả rõ đầu vào, identity, quyền, policy, trạng thái và tiêu chí sẵn sàng. Schema giúp client gửi request nhất quán; authorization và policy bảo vệ resource; workflow bất đồng bộ cùng idempotency xử lý provisioning dài và retry; readiness checks xác nhận kết quả thực sự dùng được; audit, observability và cleanup duy trì khả năng vận hành. Khi các phần này được thiết kế thành một hợp đồng thống nhất, portal, CLI và automation có thể dùng cùng capability với hành vi dự đoán được, còn platform team có thể mở rộng self-service mà vẫn kiểm soát được rủi ro và trách nhiệm.

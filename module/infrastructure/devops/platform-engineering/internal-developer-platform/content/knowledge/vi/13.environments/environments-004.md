@@ -1,771 +1,892 @@
 # Quản lý thời hạn sử dụng và tự động dọn môi trường tạm
 
-Internal Developer Platform (IDP) thường tạo ra nhiều môi trường có vòng đời ngắn: môi trường preview cho pull request, sandbox để thử nghiệm, namespace tích hợp, môi trường kiểm thử theo nhánh và stack demo. Những môi trường này giúp lập trình viên kiểm tra thay đổi gần với điều kiện chạy thật mà không phải chờ một môi trường dùng chung. Tuy nhiên, nếu chúng không có thời hạn và quy trình thu hồi rõ ràng, tài nguyên sẽ tồn tại lâu hơn nhu cầu, tạo chi phí, giữ lại dữ liệu hoặc credential không cần thiết và làm inventory ngày càng khó quản lý.
+Môi trường tạm (*ephemeral environment*) giúp lập trình viên tạo nhanh nơi phát triển, kiểm thử tích hợp, xem trước pull request (PR) hoặc trình diễn tính năng. Nhưng một thao tác tạo môi trường chỉ thật sự **tự phục vụ** khi có cả đường **kết thúc vòng đời an toàn**. Nếu IDP dễ dàng cấp namespace, database, storage, tên miền và quyền truy cập nhưng không quản lý việc hết hạn, sau vài tuần tổ chức có thể có hàng trăm tài nguyên không ai sử dụng, tiếp tục tiêu tiền và chứa những quyền hoặc dữ liệu không nên tồn tại.
 
-Quản lý vòng đời môi trường tạm cần kết hợp metadata, chính sách thời hạn, cơ chế gia hạn, discovery và cleanup orchestration. Mỗi môi trường phải có owner, mục đích, thời điểm hết hạn và liên kết đến yêu cầu hoặc workload đã tạo ra nó. Khi hết hạn, platform cần xác minh trạng thái, thông báo, xử lý các dependency theo thứ tự và kiểm tra kết quả sau khi dọn. Việc thu hồi phải an toàn khi workflow bị retry, worker khởi động lại hoặc resource đã được thay đổi ngoài luồng.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) được thiết kế như **sản phẩm nội bộ** giúp developer tự tạo dịch vụ, cấp tài nguyên, triển khai qua golden paths và vận hành trong guardrails chung. Bài học thuộc chương **Môi trường** này tập trung vào hai trách nhiệm gắn liền: **quản lý thời hạn sử dụng** (*time-to-live*, TTL; hoặc hợp đồng thuê/lease) và **tự động thu hồi môi trường cùng các tài nguyên liên quan**.
 
-Trong DEVOPS_INTERNAL_DEVELOPER_PLATFORM, môi trường tạm là một sản phẩm self-service có vòng đời được quản lý. Người dùng có thể tạo và gia hạn theo policy; platform theo dõi chi phí và trạng thái; cleanup controller thu hồi tài nguyên khi mục đích sử dụng kết thúc.
+Một nguyên tắc xuyên suốt:
 
-## 1. Vì sao môi trường tạm cần thời hạn?
+> **Môi trường tạm không chỉ có quy trình tạo; nó phải có chủ sở hữu, thời điểm hết hạn, điều kiện gia hạn, chính sách giữ dữ liệu, bằng chứng dọn xong và cách xử lý khi tự động hóa thất bại.**
 
-Môi trường tạm phục vụ một nhu cầu có giới hạn. Ví dụ, một pull request cần preview để reviewer kiểm tra giao diện; một nhóm cần sandbox để thử cấu hình database; một pipeline cần môi trường tích hợp trong lúc chạy test. Khi pull request đóng hoặc test kết thúc, môi trường thường không còn giá trị.
+“Dọn môi trường” không có nghĩa chạy một lệnh xóa namespace rồi coi như xong. Môi trường có thể sở hữu database bên ngoài cluster, volumes, load balancer, IP, DNS, snapshots, bucket, queue, service accounts, secrets, logs và quota reservations. IDP cần biết **đối tượng nào được phép xóa, đối tượng nào được dùng chung, đối tượng nào phải lưu giữ** và **ai chịu trách nhiệm khi kết quả không khớp kỳ vọng**.
 
-Nếu không quản lý thời hạn, các môi trường có thể tích lũy:
+## 1. Vì sao TTL và cleanup là một capability của nền tảng?
 
-- Namespace và workload không còn người sử dụng.
-- Database thử nghiệm giữ dữ liệu và backup.
-- Load balancer, IP, disk, snapshot và volume tiếp tục tính phí.
-- DNS record và certificate không còn cần thiết.
-- Secret và credential còn hiệu lực sau khi ứng dụng đã bị xóa.
-- Log, metric và trace tiếp tục phát sinh chi phí lưu trữ.
-- Tài nguyên không có owner rõ ràng làm sai lệch inventory và cost allocation.
+Hãy xét nhóm checkout mở PR #217. Golden path tạo môi trường preview với HTTP service, PostgreSQL thử nghiệm, URL và dashboard. PR được merge sau hai ngày, nhưng webhook đóng PR bị mất. Namespace còn hoạt động, database managed tiếp tục được tính phí, DNS vẫn trỏ tới endpoint không còn được bảo trì và workload identity vẫn tồn tại.
 
-Môi trường cũ còn có thể tạo rủi ro bảo mật. Một preview không được cập nhật có thể chạy image chứa lỗ hổng; một endpoint thử nghiệm có thể còn public; một secret cũ có thể bị sử dụng lại. Cleanup vì vậy vừa là kiểm soát chi phí vừa là kiểm soát vòng đời và bề mặt tấn công.
+Nếu không có chính sách thời hạn và cơ chế đối soát, team phải định kỳ rà bằng tay, hỏi các nhóm xem tài nguyên có còn dùng không rồi mở ticket xóa. Nút “Create preview” khi ấy chỉ chuyển việc thủ công từ **trước khi tạo** sang **sau khi sử dụng**.
 
-### 1.1. Phân biệt môi trường tạm và môi trường dùng chung
+Những rủi ro điển hình:
 
-| Loại môi trường | Mục đích | Cách quản lý thời hạn |
-|---|---|---|
-| Pull request preview | Xem trước thay đổi của một nhánh hoặc PR | Gắn với PR; dọn khi PR đóng hoặc hết TTL |
-| Branch environment | Tích hợp và kiểm thử theo nhánh | Gắn với branch và hoạt động gần nhất; có max age |
-| Ephemeral test environment | Chạy một lần test suite hoặc pipeline | Dọn sau khi run kết thúc và lưu kết quả cần thiết |
-| Developer sandbox | Thử nghiệm cá nhân hoặc theo nhóm | TTL có thể gia hạn; áp quota và max age |
-| Demo environment | Trình diễn trong một khoảng thời gian | Có ngày kết thúc hoặc lịch sử dụng |
-| Shared integration | Nhiều nhóm cùng sử dụng | Quản lý theo owner và lịch bảo trì; không dọn theo TTL của một người |
-| Staging/production | Xác minh release hoặc phục vụ người dùng | Theo quy trình vận hành riêng; không áp dụng cleanup tạm tự động |
+| Loại tác động | Triệu chứng | Hậu quả |
+| --- | --- | --- |
+| **Chi phí** | Compute, database, storage, load balancer và log ingestion tiếp tục phát sinh. | Ngân sách bị ăn mòn bởi môi trường không còn giá trị. |
+| **Bảo mật** | Token, IAM bindings, cổng mạng hoặc URL preview còn mở. | Tăng bề mặt tấn công, đặc biệt khi chạy code PR chưa tin cậy. |
+| **Dữ liệu** | Test data hoặc dữ liệu nhạy cảm vẫn nằm trong volumes/backups. | Vi phạm retention hoặc gây rủi ro truy cập trái phép. |
+| **Capacity** | Quota slots và tài nguyên vẫn bị giữ. | PR mới không thể tạo preview dù môi trường cũ bỏ trống. |
+| **Vận hành** | Inventory sai, resource không có owner, cleanup nửa chừng. | Khó triage, khó phục hồi và khó tính chi phí. |
+| **Trải nghiệm developer** | Không biết có thể gia hạn, tạm dừng hoặc xóa thế nào. | Mất dữ liệu bất ngờ hoặc phải quay lại hỏi đội platform. |
 
-Không nên gọi mọi môi trường non-production là môi trường tạm. Staging có thể có owner, dữ liệu kiểm thử dài hạn và lịch sử release cần giữ. Chính sách cleanup cần dựa trên mục đích và mức độ quan trọng của môi trường.
+Mục tiêu đúng không đơn thuần là **“xóa càng nhanh càng tốt”**. Mục tiêu là **thu hồi đúng thời điểm, đúng phạm vi, đúng quyền và có thể kiểm chứng**, đồng thời không phá hủy dữ liệu hoặc tác vụ hợp lệ.
 
-## 2. TTL, expiry, inactivity và maximum lifetime
+## 2. Environment tạm là ngữ cảnh logic, không phải danh sách resource
 
-TTL (time to live) là khoảng thời gian một môi trường được phép tồn tại theo chính sách. Khi TTL hết, môi trường đủ điều kiện đi vào quy trình hết hạn. Cần phân biệt TTL với các mốc thời gian khác.
+Một môi trường tạm nên có **environment ID ổn định**, owner, purpose, profile, lifecycle policy và quan hệ với tài nguyên đang tiêu dùng. Nó có thể gồm nhiều execution targets hoặc managed resources; tên namespace chỉ là một chi tiết triển khai.
 
-- **created_at:** thời điểm yêu cầu tạo môi trường được chấp nhận.
-- **ready_at:** thời điểm môi trường sẵn sàng cho người dùng.
-- **expires_at:** thời điểm hết hạn hiện tại.
-- **last_activity_at:** thời điểm có hoạt động hợp lệ gần nhất.
-- **idle_since:** thời điểm bắt đầu giai đoạn không hoạt động.
-- **max_expires_at:** giới hạn cuối cùng mà môi trường không thể gia hạn vượt qua.
-- **cleanup_started_at:** thời điểm bắt đầu thu hồi.
-- **cleaned_at:** thời điểm xác minh cleanup hoàn tất.
+| Thực thể | Chức năng | Ví dụ giả định |
+| --- | --- | --- |
+| **Environment instance** | Đối tượng logic có vòng đời. | orders-pr-217 |
+| **Environment class/profile** | Mục đích, quota, isolation và TTL mặc định. | pr-preview-small |
+| **Source reference** | PR, branch, test run hoặc yêu cầu demo liên quan. | repo-9821 / PR 217 |
+| **Owner** | Team có trách nhiệm và quyền gia hạn, dọn hoặc giải trình. | team-checkout |
+| **Resource binding** | Quan hệ từ môi trường đến tài nguyên thực và quyền sở hữu. | namespace, DB, DNS, bucket, identity |
+| **Lease/expiration** | Thời hạn, điều kiện gia hạn và thế hệ thay đổi. | expiresAt UTC; generation 4 |
+| **Deletion plan** | Các bước, phụ thuộc, yêu cầu giữ dữ liệu và quyền xóa. | revoke → stop → delete → verify |
+| **Lifecycle record** | Những lần tạo, gia hạn, tạm dừng, xóa, retry và xác minh. | env-run-471 |
 
-TTL thường được tính từ created_at hoặc ready_at. Hai lựa chọn có ý nghĩa khác nhau: nếu tính từ lúc yêu cầu được nhận, thời gian provisioning chậm cũng tiêu thụ TTL; nếu tính từ lúc ready, người dùng có đủ thời gian sử dụng sau khi môi trường sẵn sàng. Policy cần nói rõ mốc nào được dùng.
+Quan trọng: **resource được sử dụng** không tự động đồng nghĩa **resource thuộc sở hữu độc quyền của môi trường**. Một sandbox message broker hoặc shared database có thể phục vụ nhiều môi trường; khi PR #217 kết thúc, chỉ xóa binding hoặc phần dữ liệu được phép xóa, không hủy resource gốc còn người dùng khác.
 
-### 2.1. Expiry cố định và inactivity timeout
+## 3. Các loại môi trường cần chính sách thời hạn khác nhau
 
-Có hai kiểu thời hạn phổ biến:
+TTL không nên áp dụng một con số duy nhất cho mọi mục đích.
 
-**Expiry cố định:** môi trường hết hạn tại một thời điểm được xác định khi tạo. Cách này dễ dự đoán và phù hợp preview hoặc môi trường chạy test.
+| Loại môi trường | Đặc điểm vòng đời | Chính sách phù hợp |
+| --- | --- | --- |
+| **PR preview** | Tồn tại khi cần review, thường gắn PR và revision. | TTL ngắn; dọn khi PR đóng; gia hạn có giới hạn. |
+| **Developer sandbox** | Thử nghiệm cá nhân, có thể làm việc nhiều ngày. | TTL theo phiên/tuần; cảnh báo trước hạn và tùy chọn gia hạn. |
+| **CI integration test** | Tạo theo test run, thường hoàn tất trong phút/giờ. | Dọn sau test; TTL dự phòng khi runner chết. |
+| **Performance/load test** | Tài nguyên lớn, hoạt động trong cửa sổ được đặt lịch. | Lease theo lịch, hard quota, cleanup sau cửa sổ, lưu kết quả cần thiết. |
+| **Demo/UAT** | Phụ thuộc lịch review, có thể cần giữ state tạm. | TTL theo sự kiện/lịch, owner chịu trách nhiệm và cảnh báo trước xóa. |
+| **Training/lab** | Nhiều user thao tác, cần reset dữ liệu. | TTL ngắn, quota chặt, reset/cleanup tự động, không dữ liệu thật. |
+| **Preproduction dài hạn** | Có thể phục vụ release validation thường xuyên. | Không mặc nhiên xóa theo TTL ngắn; quản lý ownership và lịch bảo trì riêng. |
+| **Production** | Phục vụ workload/dữ liệu thật. | Không dùng quy tắc auto-delete của preview; decommission riêng với kiểm soát thích hợp. |
 
-**Inactivity timeout:** môi trường được dọn sau một khoảng thời gian không có hoạt động hợp lệ. Cách này phù hợp sandbox có thể được sử dụng không liên tục.
+**Tên môi trường không quyết định rủi ro.** Một môi trường gắn nhãn testing nhưng chứa dữ liệu thật hoặc phục vụ một khách hàng thử nghiệm có yêu cầu giữ dữ liệu có thể không được xóa như preview sandbox thông thường.
 
-Inactivity không nên được xác định bằng một tín hiệu tùy ý. Chỉ những hoạt động chứng minh có nhu cầu sử dụng mới nên gia hạn idle timer, chẳng hạn phiên làm việc được xác thực, thao tác deploy hoặc test run. Một health check, scrape metric hay bot polling không nên tự động giữ môi trường sống mãi.
+### Chọn profile theo rủi ro và giá trị
 
-Một chính sách thực tế thường kết hợp cả hai: inactivity timeout để thu hồi môi trường bỏ quên và maximum lifetime để ngăn môi trường tồn tại vô hạn.
+Một chính sách tham khảo có thể cho preview nhỏ TTL mặc định 24 giờ, giới hạn tối đa 72 giờ mỗi lần gia hạn; demo được cho thời hạn dài hơn với owner rõ. Đây là **giá trị ví dụ**, không phải chuẩn bắt buộc. Tổ chức cần quyết định dựa vào thời gian review, chi phí, độ quan trọng của dữ liệu, khả năng tái tạo và giới hạn hạ tầng.
 
-Ví dụ: sandbox hết hạn sau 7 ngày không có hoạt động hợp lệ, người dùng có thể gia hạn nhưng tổng tuổi môi trường không vượt 30 ngày. Preview của PR hết hạn 72 giờ sau khi sẵn sàng hoặc sớm hơn khi PR đóng.
+## 4. Phân biệt TTL, lease, idle timeout, grace period và retention
 
-### 2.2. Tính thời gian nhất quán
+Những thuật ngữ này thường bị dùng lẫn nhau, dẫn đến việc môi trường bị xóa khi user vẫn cần hoặc tồn tại vô hạn vì có người định kỳ mở URL.
 
-Lưu thời gian dưới dạng timestamp có timezone rõ ràng, thường dùng UTC trong execution store. Portal hiển thị theo timezone của người dùng nhưng không tự diễn giải một chuỗi thời gian không có timezone.
+| Thuật ngữ | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| **TTL** | Khoảng thời gian tồn tại được cho phép tính từ một mốc đã xác định. | 24 giờ từ lúc môi trường đạt Ready hoặc từ lúc tạo, tùy contract. |
+| **expiresAt** | Thời điểm tuyệt đối môi trường hết hạn. | 2026-12-03T18:00:00Z |
+| **Lease** | Quyền sử dụng có thời hạn, có thể được gia hạn theo điều kiện. | Team-checkout được giữ preview đến 18:00 UTC. |
+| **Idle timeout** | Thời gian không có hoạt động được định nghĩa; có thể kích hoạt pause hoặc cleanup. | Không có phiên review/test được ghi nhận trong 4 giờ. |
+| **Grace period** | Khoảng đệm sau cảnh báo/hết hạn để dừng tác vụ hoặc gia hạn theo policy. | Thông báo trước và thêm khoảng đệm thích hợp. |
+| **Maximum lifetime** | Trần thời gian tồn tại từ lúc tạo, kể cả gia hạn. | Không quá 7 ngày nếu không qua ngoại lệ. |
+| **Data retention** | Thời gian phải/có thể giữ dữ liệu, log và bằng chứng sau khi workload kết thúc. | Giữ test report đủ để tra lỗi, xóa dữ liệu test theo policy. |
+| **Deletion deadline** | Mục tiêu thời gian hoàn tất cleanup sau khi có quyền xóa. | Dọn xong trong cửa sổ đã công bố. |
 
-Mọi phép so sánh expiry nên dựa trên thời gian server và policy version. Không tin đồng hồ từ client để quyết định môi trường còn hạn hay không. Khi thay đổi TTL policy, cần xác định policy mới chỉ áp dụng cho môi trường được tạo sau đó hay cả môi trường đang tồn tại.
+**TTL của môi trường và retention của dữ liệu là hai hợp đồng khác nhau.** Một environment hết hạn có thể phải ngừng phục vụ và thu hồi quyền ngay, trong khi log audit hoặc backup bắt buộc còn được lưu trong một kho khác theo quy định. Ngược lại, một dữ liệu đã hết thời hạn lưu giữ không nên tiếp tục được giữ chỉ vì preview vẫn còn sống.
 
-## 3. Mô hình metadata cho một môi trường
+### Đồng hồ nào được tin?
 
-Cleanup đáng tin cậy bắt đầu từ metadata đầy đủ. Khi tạo môi trường, platform cần lưu thông tin trong environment registry hoặc execution store. Tag trên cloud resource rất hữu ích cho discovery, nhưng không nên là nguồn duy nhất vì tag có thể bị sửa hoặc thiếu.
+Nên lưu **thời điểm UTC có offset rõ**, thống nhất nguồn thời gian đáng tin cho bộ điều khiển. Nếu dùng TTL tính từ createdAt, phải nói rõ createdAt là lúc request được nhận, lúc cấp bắt đầu hay lúc Ready. Không dùng giờ địa phương thiếu timezone trong policy.
 
-Một environment record nên có:
+Scheduler có thể thức dậy trễ hoặc gặp clock skew: **expiresAt là ranh giới quyết định theo chính sách**, không phải lời hứa rằng tất cả tài nguyên sẽ biến mất chính xác tại microsecond ấy. Cần công bố deadline cleanup, grace và trạng thái đang dọn.
 
-- Environment ID ổn định.
-- Tên hiển thị và loại môi trường.
-- Owner cá nhân và team.
-- Service, repository, branch, pull request hoặc pipeline run liên quan.
-- Environment class/profile và policy version.
-- Created, ready, expires, max expiry và last activity timestamps.
-- Trạng thái lifecycle.
-- Resource IDs và dependency relationships.
-- Data classification và chính sách lưu dữ liệu.
-- Cost center, quota và budget allocation.
-- Cleanup strategy và trạng thái từng bước.
-- Exception hoặc approval còn hiệu lực.
-- Correlation ID, audit history và provenance.
+## 5. Chính sách TTL dưới dạng hợp đồng có version
 
-### 3.1. Ví dụ metadata
+Không nên hard-code các thời hạn trong nhiều pipeline và cron scripts. IDP có thể công bố **lifecycle policy profile** và gắn version vào mỗi môi trường.
+
+### Ví dụ chính sách minh họa
 
 ~~~yaml
-apiVersion: platform.example.internal/v1
-kind: TemporaryEnvironment
+# Đặc tả ví dụ của một IDP, không phải chuẩn có sẵn.
+apiVersion: platform.example.org/v1alpha1
+kind: EnvironmentLifecyclePolicy
 metadata:
-  id: env-pr-4821
-  name: checkout-preview-4821
-  owner:
-    team: commerce
-    user: developer@example.internal
-  service: checkout-api
-  source:
-    repository: commerce/checkout-api
-    pullRequest: 4821
-    revision: 7c91a2f
-  labels:
-    environment-class: pull-request-preview
-    managed-by: idp
+  name: pr-preview-small
 spec:
-  profile: preview-standard
-  ttl:
-    startFrom: ready_at
-    duration: 72h
-    maxLifetime: 7d
-  cleanup:
-    trigger:
-      - pull-request-closed
-      - ttl-expired
-    gracePeriod: 2h
-  data:
-    classification: synthetic
-    retainArtifacts: true
-status:
-  phase: Ready
-  createdAt: "2026-12-01T02:00:00Z"
-  readyAt: "2026-12-01T02:08:00Z"
-  expiresAt: "2026-12-04T02:08:00Z"
-  maxExpiresAt: "2026-12-08T02:00:00Z"
+  appliesTo:
+    environmentClass: testing
+    purpose: pull-request-preview
+  lease:
+    startEvent: environment-ready
+    defaultTtlHours: 24
+    maxExtensionHours: 48
+    maxLifetimeHours: 168
+    warnBeforeExpiryMinutes: [120, 30]
+    gracePeriodMinutes: 30
+  triggers:
+    deleteOnPullRequestClosed: true
+    reconcileEveryMinutes: 15
+  guardrails:
+    requireOwnerTeam: true
+    prohibitProductionData: true
+    requireResourceInventory: true
+    requireVerifiedCleanupBeforeQuotaRelease: true
+  onExpiry:
+    mode: delete
+    allowPauseInstead: false
+  evidence:
+    retainAuditSummaryDays: 30
 ~~~
 
-Đây là schema minh họa. Tên field và cấu trúc thực tế cần được xác định thống nhất giữa API, registry, controller và portal. Không đưa secret hoặc credential vào metadata; chỉ lưu tham chiếu đến secret manager nếu cần.
+Các con số và kiểu trường chỉ là ví dụ. **retainAuditSummaryDays không phải lời khuyên pháp lý về lưu giữ dữ liệu**; retention thực phải được security, compliance và data owner phê duyệt. Policy engine/backend cũng cần cưỡng chế thời hạn và quyền, chứ không tin bản YAML gửi lên là quy tắc có thẩm quyền.
 
-### 3.2. Resource tags và labels
+### Mỗi environment cần biết policy nào áp dụng
 
-Platform nên gắn metadata tối thiểu vào mọi resource được tạo:
+Lưu policy ID/version hoặc quyết định đã phê duyệt. Khi policy chung thay đổi (ví dụ TTL giảm từ 72 xuống 24 giờ), tổ chức cần quyết định rõ: **có áp dụng hồi tố cho environments đã tạo không**, có cảnh báo trước không, và ai có quyền ngoại lệ. Không âm thầm xóa những môi trường hiện hữu chỉ vì profile được chỉnh sửa.
 
-| Key | Mục đích |
-|---|---|
-| platform.environment_id | Liên kết resource với environment record |
-| platform.managed_by | Xác định hệ thống quản lý |
-| platform.owner_team | Phục vụ ownership và cost allocation |
-| platform.service | Liên kết với service catalog |
-| platform.environment_class | Phân biệt preview, sandbox, test hoặc demo |
-| platform.expires_at | Hỗ trợ discovery và cleanup candidate |
-| platform.request_id | Truy vết yêu cầu tạo |
-| platform.policy_version | Xác định policy đã áp dụng |
+## 6. Đặt metadata vòng đời đúng chỗ
 
-Không phải provider nào cũng hỗ trợ cùng bộ tag hoặc cùng độ dài giá trị. Adapter cần ánh xạ sang labels/annotations tương ứng. Registry vẫn là nguồn có thẩm quyền cho lifecycle; tag là một tín hiệu để tìm và đối chiếu resource.
+Một environment record tối thiểu nên có:
 
-## 4. Chính sách thời hạn theo loại môi trường
+| Nhóm | Trường nên lưu | Lý do |
+| --- | --- | --- |
+| **Identity** | environmentId, serviceId, environmentClass, profileId | Tránh trùng và xác định đối tượng. |
+| **Ownership** | ownerTeamId, requesterId, costCenter khi cần | Trách nhiệm và quyền thao tác. |
+| **Nguồn phát sinh** | repositoryId, proposalId, CI run ID hoặc demo request | Biết sự kiện nào có thể kích hoạt cleanup. |
+| **Thời gian** | requestedAt, readyAt, expiresAt, maxExpiresAt, lastActivityAt nếu dùng idle | Ra quyết định TTL có thể kiểm tra. |
+| **Lease** | leaseVersion/generation, extension count, approver/reason | Tránh race và audit. |
+| **Execution** | targetRef, resourceRefs và quan hệ shared/dedicated | Xóa đúng tài nguyên. |
+| **Policy** | policy ID/version, data classification, quota reservation | Chặn hành vi ngoài phạm vi. |
+| **Lifecycle** | status, cleanupRunId, deletionReason, lastReconciledAt | Theo dõi tiến trình và lỗi. |
 
-Một TTL mặc định duy nhất cho mọi môi trường thường không phù hợp. Preview có vòng đời gắn với PR, sandbox cần gia hạn linh hoạt, còn môi trường test pipeline có thể dọn ngay sau khi job kết thúc.
+**Không nên chỉ ghi một nhãn expiresAt lên namespace rồi coi đó là toàn bộ nguồn sự thật.** Namespace có thể bị xóa hoặc bị chỉnh tay trong khi database managed vẫn tồn tại. Environment controller hoặc registry được tổ chức giao thẩm quyền phải giữ được quan hệ giữa môi trường logic và các provider resource IDs.
 
-Một policy profile nên quy định:
+### Catalog là cổng khám phá, không cần là bộ xóa
 
-- Loại môi trường được phép tạo.
-- TTL mặc định và maximum lifetime.
-- Mốc bắt đầu tính TTL.
-- Inactivity timeout nếu áp dụng.
-- Sự kiện kết thúc sớm.
-- Grace period trước cleanup.
-- Số lần và điều kiện gia hạn.
-- Quota theo user, team và service.
-- Loại resource được phép tạo.
-- Quy tắc dữ liệu và retention.
-- Cleanup action và approval requirement.
-- Exception và audit requirement.
+Service catalog có thể hiển thị owner, tuổi thọ, hạn dùng, các nút Extend/Delete và liên kết logs. Nhưng quyết định xóa nên do **environment lifecycle controller** thực hiện theo policy/authorization. Giao diện không được tự đổi status thành Deleted khi chưa có bằng chứng nguồn tài nguyên đã được xử lý.
 
-### 4.1. Ma trận policy minh họa
+## 7. Mô hình trạng thái: từ Requested đến Deleted
 
-| Profile | TTL mặc định | Maximum lifetime | Gia hạn | Điều kiện dọn sớm |
-|---|---:|---:|---|---|
-| PR preview | 72 giờ | 7 ngày | Theo PR còn mở và policy | PR đóng hoặc bị xóa |
-| CI test | 4 giờ | 12 giờ | Thường không cần | Pipeline kết thúc |
-| Developer sandbox | 7 ngày | 30 ngày | Owner yêu cầu | Inactivity timeout |
-| Demo | 3 ngày | 14 ngày | Owner/approver | Hết lịch demo |
-| Temporary integration | 24 giờ | 7 ngày | Theo ticket hoặc test window | Integration run kết thúc |
-
-Các giá trị chỉ là ví dụ để thiết kế policy. Tổ chức cần điều chỉnh theo thời gian test, cost profile, độ nhạy dữ liệu và yêu cầu vận hành.
-
-### 4.2. Policy phải có version
-
-Khi policy thay đổi, environment record cần biết version nào được áp dụng lúc tạo và version nào có hiệu lực khi đánh giá cleanup. Nếu một policy mới rút TTL từ 7 ngày xuống 3 ngày, hệ thống cần quy định có áp dụng ngay cho môi trường hiện hữu hay thông báo trước.
-
-Việc thay policy không nên âm thầm làm một môi trường sắp hết hạn mà owner không biết. Có thể áp dụng migration window hoặc gửi thông báo để owner điều chỉnh trước khi enforcement.
-
-## 5. Lifecycle của môi trường tạm
-
-Một môi trường cần state machine để API, portal, scheduler và worker cùng hiểu trạng thái. Trạng thái lifecycle cũng giúp cleanup có thể tiếp tục sau khi worker restart.
-
-Một mô hình tham khảo:
-
-| Trạng thái | Ý nghĩa |
-|---|---|
-| Requested | Yêu cầu đã được tiếp nhận |
-| Provisioning | Platform đang tạo resource |
-| Ready | Môi trường đã sẵn sàng |
-| RenewalPending | Yêu cầu gia hạn đang được kiểm tra |
-| Expiring | Đã đến hạn và đang trong grace period |
-| CleanupPending | Đã đủ điều kiện cleanup, chờ worker |
-| Cleaning | Worker đang thu hồi resource |
-| CleanupFailed | Một hoặc nhiều bước cleanup thất bại |
-| Cleaned | Đã xác minh tài nguyên được quản lý đã thu hồi |
-| Suspended | Tạm dừng do policy hoặc điều tra |
-| Exception | Có miễn trừ được phê duyệt |
-| OwnershipReview | Chưa xác định được owner hoặc resource mapping |
+Một state machine tường minh giúp developer phân biệt **hết hạn**, **đang xóa** và **đã dọn xong**.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> Provisioning
-    Provisioning --> Ready
-    Provisioning --> CleanupFailed
-    Ready --> RenewalPending
-    RenewalPending --> Ready
-    Ready --> Expiring
-    Ready --> CleanupPending
-    Expiring --> Ready: valid renewal
-    Expiring --> CleanupPending: grace expired
-    CleanupPending --> Cleaning
-    Cleaning --> Cleaned
-    Cleaning --> CleanupFailed
-    CleanupFailed --> CleanupPending: retry/reconcile
-    Ready --> Suspended
-    Expiring --> OwnershipReview
-    OwnershipReview --> CleanupPending: ownership resolved
-    OwnershipReview --> Exception
-    Exception --> Ready
-    Cleaned --> [*]
+    Requested --> Provisioning: admitted
+    Provisioning --> Ready: verified
+    Provisioning --> Failed: partial error
+    Ready --> Expiring: warning threshold
+    Expiring --> Ready: extension authorized
+    Ready --> Paused: idle policy
+    Paused --> Ready: resume authorized
+    Ready --> DeletePending: PR closed / owner delete / expiry
+    Expiring --> DeletePending: lease expired
+    Paused --> DeletePending: lease expired
+    Failed --> DeletePending: cleanup required
+    DeletePending --> Deleting: guards pass
+    Deleting --> Deleted: cleanup verified
+    Deleting --> CleanupFailed: provider / dependency error
+    CleanupFailed --> Deleting: safe retry/reconcile
+    Deleted --> [*]
 ~~~
 
-State machine cần định nghĩa rõ transition nào do người dùng yêu cầu, transition nào do scheduler tạo và transition nào chỉ worker được phép ghi. Ví dụ, người dùng không được tự đặt trạng thái Cleaned; trạng thái này chỉ xuất hiện sau khi post-check xác nhận cleanup.
+Sơ đồ là mô hình tham khảo. Thực tế có thể tách **warning** thành condition thay vì một state, hoặc phân biệt **Archived** và **Deleted** nếu có tài nguyên giữ theo retention. Điểm quan trọng là **trạng thái cuối phải dựa trên bằng chứng**, không dựa vào việc phát lệnh delete.
 
-### 5.1. Phân biệt hết hạn và đã dọn xong
+### Ngữ nghĩa của các trạng thái
 
-Một môi trường hết TTL chưa có nghĩa tài nguyên đã bị thu hồi. Expiring hoặc CleanupPending thể hiện ý định xử lý; Cleaning thể hiện công việc đang chạy; Cleaned chỉ được ghi khi các resource thuộc phạm vi cleanup đã được kiểm tra.
+- **Ready:** môi trường đạt điều kiện sử dụng và lease hợp lệ.
+- **Expiring:** sắp hết hạn hoặc đã phát cảnh báo; chưa chắc bị chặn.
+- **Paused:** workload tạm dừng theo chính sách; một số tài nguyên vẫn tồn tại và có thể tính phí.
+- **DeletePending:** đã có quyết định thu hồi; cần kiểm tra quyền, dependency, retention và race gia hạn.
+- **Deleting:** đang thu hồi workload, quyền, resource bindings và tài nguyên.
+- **CleanupFailed:** một phần resource chưa xác minh được việc xóa; cần retry/escalation.
+- **Deleted:** những tài nguyên cần xóa đã được xác nhận thu hồi hoặc chuyển giao giữ hợp lệ, quota đã được đối soát.
 
-Nếu một resource không thể xóa vì đang được dùng hoặc có legal hold, môi trường không nên bị đánh dấu Cleaned chỉ vì worker đã kết thúc. Hãy giữ trạng thái phù hợp, ghi rõ resource còn tồn tại và chuyển sang xử lý ngoại lệ.
+Môi trường **không trở lại Ready chỉ vì người dùng bấm Extend** khi controller đã đi vào bước xóa không thể đảo ngược. Contract cần nêu giới hạn “còn gia hạn được” rõ ràng.
 
-## 6. Tạo môi trường và khởi tạo thời hạn
+## 8. API tự phục vụ: tạo, xem hạn, gia hạn và thu hồi
 
-Khi người dùng yêu cầu môi trường tạm, self-service API cần xác thực identity, kiểm tra quyền, profile và quota trước khi tạo execution.
+Các thao tác nên được hỗ trợ bằng một hợp đồng nhất quán cho portal, CLI, Git/CI và automation:
 
-Luồng tạo cơ bản:
+| API/action | Mục đích | Kiểm soát quan trọng |
+| --- | --- | --- |
+| **Create** | Cấp environment theo profile có lease. | Actor, owner, quota, policy, idempotency. |
+| **Get/List** | Xem status, expiresAt, resource summary. | Phân quyền đọc theo team và dữ liệu. |
+| **ExtendLease** | Gia hạn trong giới hạn; có thể yêu cầu approval. | Owner/actor, max lifetime, ngân sách, generation. |
+| **Pause/Resume** | Giảm compute hoặc bật lại nếu profile hỗ trợ. | Trạng thái, capacity, secrets, data integrity. |
+| **RequestDelete** | Yêu cầu thu hồi trước hạn. | Quyền phá hủy, data retention, shared resource. |
+| **CancelDeletion** | Hủy yêu cầu xóa chỉ khi chưa bước vào điểm không thể phục hồi. | Concurrency control, policy và cleanup phase. |
+| **GetCleanupRun** | Tra cứu từng bước và bằng chứng cleanup. | Audit và giới hạn thông tin nhạy cảm. |
 
-1. Nhận request cùng owner, service, mục đích và profile.
-2. Xác thực requester có quyền tạo môi trường cho service đó.
-3. Kiểm tra quota, budget, policy và resource constraints.
-4. Tạo environment ID và request ID ổn định.
-5. Tính expires_at và max_expires_at theo policy version.
-6. Ghi environment record và provisioning execution.
-7. Dispatch provisioning workflow.
-8. Tạo resource và gắn environment labels.
-9. Ghi resource mapping và dependency graph.
-10. Khi post-check đạt, chuyển Ready và thiết lập mốc TTL nếu policy tính từ ready_at.
+### Một response tổng quan minh họa
 
-Nếu provisioning thất bại giữa chừng, những resource đã tạo cần được cleanup hoặc ghi nhận để tiếp tục xử lý. Không để một yêu cầu lỗi tạo ra tài nguyên mồ côi mà không có environment record.
+~~~json
+{
+  "environmentId": "orders-pr-217",
+  "ownerTeamId": "team-checkout",
+  "environmentClass": "testing",
+  "status": "ready",
+  "source": {
+    "repositoryId": "repo-9821",
+    "pullRequestId": 217
+  },
+  "lease": {
+    "policyRef": "pr-preview-small/v1",
+    "generation": 4,
+    "readyAt": "2026-12-01T09:00:00Z",
+    "expiresAt": "2026-12-02T09:00:00Z",
+    "maxExpiresAt": "2026-12-08T09:00:00Z"
+  },
+  "resourceCount": 7,
+  "canExtend": true,
+  "links": {
+    "status": "https://platform.example.org/environments/orders-pr-217",
+    "catalog": "https://platform.example.org/catalog/orders-api"
+  }
+}
+~~~
 
-### 6.1. Không khởi động TTL trước khi môi trường sẵn sàng nếu policy không yêu cầu
+Đây là ví dụ giả định; ngày giờ, ID và URL không phải dữ liệu thật. Nên tránh đưa secrets, token truy cập hoặc dữ liệu cá nhân nhạy cảm vào response và nhật ký audit.
 
-Nếu môi trường mất nhiều thời gian provisioning, tính TTL từ lúc request accepted có thể khiến phần lớn thời gian sử dụng bị tiêu hao trước khi developer có thể truy cập. Với preview hoặc sandbox, startFrom=ready_at thường dễ hiểu hơn. Với tài nguyên có chi phí ngay khi tạo, có thể cần tính cả provisioning time trong quota/cost dù TTL sử dụng bắt đầu sau ready.
+## 9. Gia hạn lease: thao tác nhỏ nhưng cần xử lý race
 
-### 6.2. Sự kiện kết thúc sớm
+Một người review đang hoàn tất bài kiểm thử lúc 08:59; preview hết hạn lúc 09:00. Cùng lúc người review bấm Extend, worker cleanup bắt đầu quét môi trường hết hạn. Nếu chỉ so sánh thời gian rồi thực thi xóa, có thể xảy ra tình huống **đã được gia hạn nhưng vẫn bị xóa**.
 
-Một số sự kiện có thể kết thúc môi trường trước expiry:
+### Nguyên tắc bảo vệ
 
-- Pull request merged hoặc closed.
-- Branch bị xóa.
-- Pipeline run hoàn tất.
-- Test suite kết thúc.
-- Demo reservation hết lịch.
-- Owner chủ động xóa.
-- Service hoặc request gốc bị hủy.
-- Policy hoặc security incident yêu cầu đình chỉ.
+1. **Mọi yêu cầu gia hạn có actor và authorization.**
+2. **Giới hạn thời gian:** expiresAt mới không vượt maxExpiresAt và policy có hiệu lực.
+3. **Điều kiện trạng thái:** chỉ nhận khi environment chưa bước qua ranh giới xóa không thể hủy.
+4. **Concurrency control:** dùng generation/version hoặc compare-and-swap trong nguồn trạng thái có thẩm quyền.
+5. **Revalidate trước xóa:** cleanup worker phải xác minh lease và generation khi giành quyền thực thi.
+6. **Audit:** ghi expiresAt cũ/mới, actor, lý do và policy decision.
+7. **Báo kết quả chính xác:** nếu gia hạn thất bại vì xóa đã bắt đầu, không hiện thông báo thành công.
 
-Sự kiện cần được xác thực và liên kết với environment ID. Một webhook trùng hoặc sai thứ tự không được làm cleanup chạy hai lần hoặc xóa nhầm môi trường mới.
+### Ví dụ giả mã tính đúng khi concurrent
 
-## 7. Gia hạn có kiểm soát
+~~~text
+ExtendLease(environmentId, expectedGeneration, requestedExpiry, actor):
+  authorize(actor, "extend", environmentId)
+  begin transaction:
+    env = load_for_update(environmentId)
+    require env.generation == expectedGeneration
+    require env.status in {Ready, Expiring, Paused}
+    require env.deleteClaim == null
+    require requestedExpiry > env.expiresAt
+    require requestedExpiry <= env.maxExpiresAt
+    require policy_allows(actor, env, requestedExpiry)
+    env.expiresAt = requestedExpiry
+    env.generation += 1
+    append_audit_event(...)
+  commit
+  return updated lease
+~~~
 
-Gia hạn giúp developer tiếp tục dùng môi trường khi công việc kéo dài. Nhưng nếu mọi request đều được chấp nhận vô điều kiện, TTL sẽ mất ý nghĩa.
+Giả mã chỉ mô tả **ý tưởng giao dịch**. Cách triển khai phụ thuộc cơ sở dữ liệu và controller; nếu dùng distributed locks/leases, cần xử lý lock expiry và fencing phù hợp. Không nên dựa vào việc hai quy trình “hiếm khi chạy cùng lúc”.
 
-Một yêu cầu renewal nên kiểm tra:
+### Không kéo dài bằng cách sửa nhãn resource
 
-- Requester có phải owner hoặc được ủy quyền?
-- Môi trường còn tồn tại và chưa bắt đầu cleanup không?
-- Có hoạt động hợp lệ gần đây không?
-- Lý do gia hạn có rõ ràng không?
-- Team còn quota và budget không?
-- Môi trường có policy violation hoặc security finding không?
-- Thời hạn mới có vượt max_expires_at không?
-- Có cần approval theo profile hoặc environment class không?
+Việc developer sửa annotation expiresAt trực tiếp trên namespace không nên mặc nhiên thay đổi quyết định có thẩm quyền nếu môi trường còn resource ở cloud/provider khác. Hãy dùng API có kiểm quyền và ghi lại generation, sau đó controller mới phản chiếu dữ liệu xuống các resource thích hợp.
 
-Có thể gia hạn tự động cho preview khi PR vẫn mở và có commit hoặc review activity. Sandbox có thể yêu cầu owner nhập lý do. Environment chứa dữ liệu nhạy cảm hoặc tài nguyên tốn kém có thể cần approver.
+## 10. Sự kiện kích hoạt cleanup: không phụ thuộc một trigger
 
-### 7.1. Không gia hạn khi cleanup đã bắt đầu
+Một môi trường có thể hết nhu cầu vì nhiều lý do:
 
-Nếu môi trường đã chuyển Cleaning, request renewal cần bị từ chối hoặc chuyển sang quy trình phục hồi riêng. Việc chỉ cập nhật expires_at trong database không thể đảo ngược các resource đã bị xóa.
+| Trigger | Ví dụ | Điều phải xác minh |
+| --- | --- | --- |
+| **TTL hết hạn** | Thời điểm hiện tại vượt expiresAt. | Lease mới nhất, grace, trạng thái, owner và policy. |
+| **PR merged/closed** | SCM gửi webhook. | Repository ID, PR ID, trạng thái thật từ nguồn, trigger hợp lệ. |
+| **CI/test run kết thúc** | Pipeline completion event. | Run nào sở hữu môi trường, có consumer khác không. |
+| **Owner yêu cầu xóa** | Developer chọn Delete. | Actor được phép và dữ liệu có thể xóa không. |
+| **Idle policy** | Môi trường không có hoạt động theo định nghĩa. | Tín hiệu idle tin cậy, không nhầm test chạy ngầm. |
+| **Budget/capacity policy** | Tài nguyên tạm vượt trần đã công bố. | Chính sách ưu tiên, thông báo, tránh tác động dữ liệu. |
+| **Security incident** | Credential bị lộ hoặc môi trường không còn hợp lệ. | Quyền khẩn cấp, thu hồi access trước, audit và phương án điều tra. |
 
-Một thiết kế an toàn đặt điểm khóa renewal tại transition CleanupPending hoặc Cleaning. Nếu owner gửi renewal trong grace period, scheduler và renewal handler phải cạnh tranh qua một conditional state transition để chỉ một bên thắng.
+**Webhook không đủ để bảo đảm cleanup.** PR close event có thể không đến, bị gửi lặp hoặc đến sau PR reopen. Nên có một **reconciler định kỳ** xác minh nguồn PR và expiresAt, rồi mới quyết định cleanup theo policy.
 
-### 7.2. Gia hạn không vượt maximum lifetime
+### Sự kiện không nhất thiết là sự thật cuối cùng
 
-Maximum lifetime ngăn một môi trường tạm trở thành môi trường tồn tại vô hạn. Khi đạt giới hạn, owner cần tạo môi trường mới theo profile phù hợp hoặc yêu cầu exception có phê duyệt. Exception cần thời hạn, risk owner và kế hoạch chuyển đổi.
+Một webhook thông báo “closed” nên được xác thực chữ ký/nguồn, đối chiếu repository/PR ID và trạng thái có thẩm quyền nếu cần. Không coi một comment không đáng tin hoặc branch name trùng là quyền xóa môi trường của team khác.
 
-## 8. Phát hiện môi trường hết hạn
+## 11. Thiết kế scheduler và reconciler đáng tin
 
-Không nên chỉ dựa vào một timer trong process. Scheduler cần đọc environment registry để tìm môi trường đến hạn, còn event stream giúp phản ứng nhanh với PR closed hoặc pipeline completed.
-
-Các nguồn kích hoạt:
-
-- **Time-based scheduler:** tìm expires_at hoặc idle deadline đã đến.
-- **Source event:** PR closed, branch deleted, pipeline completed.
-- **User action:** owner yêu cầu xóa.
-- **Policy event:** environment không còn đáp ứng security hoặc compliance requirement.
-- **Resource discovery:** phát hiện resource có environment ID nhưng registry không còn bản ghi phù hợp.
-
-### 8.1. Scheduler có thể chạy nhiều instance
-
-Nếu có nhiều scheduler, cần claim candidate có điều kiện để không tạo nhiều cleanup execution cho cùng environment. Có thể dùng row lock, compare-and-swap, unique constraint hoặc lease.
-
-Mỗi cleanup operation cần idempotency key gắn với environment ID và lifecycle generation. Nếu một môi trường được tạo lại với cùng tên nhưng là generation mới, cleanup của generation cũ không được tác động lên resource mới.
-
-### 8.2. Xử lý thời gian và độ trễ
-
-Scheduler có thể chạy trễ do downtime hoặc queue backlog. Khi khởi động lại, nó cần tìm tất cả môi trường quá hạn và xử lý theo batch có giới hạn. Không nên tạo hàng nghìn cleanup operation cùng lúc nếu provider có rate limit hoặc shared control plane đang tải cao.
-
-Có thể ưu tiên:
-- Môi trường hết hạn lâu nhất.
-- Preview đã đóng.
-- Resource có chi phí cao.
-- Môi trường có security exposure.
-- Môi trường có owner và mapping rõ.
-
-Ưu tiên không được bỏ qua policy hoặc approval cần thiết.
-
-## 9. Grace period và thông báo trước khi dọn
-
-Grace period là khoảng thời gian từ lúc môi trường được đánh dấu Expiring đến khi cleanup thực sự bắt đầu. Nó giúp owner có cơ hội gia hạn, tải artifact cần giữ hoặc xác nhận dữ liệu không còn cần thiết.
-
-Thông báo nên nêu:
-- Tên và ID môi trường.
-- Owner và service.
-- Lý do hết hạn.
-- Thời điểm cleanup dự kiến kèm timezone.
-- Resource hoặc data sẽ bị xóa.
-- Những artifact sẽ được giữ lại.
-- Cách gia hạn hoặc yêu cầu exception.
-- Link đến trang quản lý environment.
-
-Ví dụ, portal có thể thông báo trước 24 giờ và nhắc lại trước 2 giờ. Với CI test environment, grace period có thể ngắn hoặc bằng không vì pipeline tự quản lý vòng đời. Với sandbox, grace period dài hơn để người dùng lưu kết quả.
-
-### 9.1. Thông báo không phải cơ chế kiểm soát duy nhất
-
-Email hoặc notification có thể bị bỏ lỡ. Cleanup controller vẫn phải kiểm tra expiry, renewal, exception và policy ngay trước khi thực hiện. Không được coi việc đã gửi thông báo là bằng chứng owner đã nhận hoặc đã đồng ý.
-
-### 9.2. Tránh spam notification
-
-Gửi thông báo theo transition và mốc nhắc được cấu hình. Ghi notification event để không gửi lặp sau scheduler restart. Người dùng cần thấy trạng thái trong portal ngay cả khi notification provider không khả dụng.
-
-## 10. Dependency graph và thứ tự cleanup
-
-Một môi trường thường gồm nhiều resource phụ thuộc lẫn nhau: DNS trỏ đến load balancer, load balancer gửi đến service, service dùng database, secret chứa thông tin kết nối, volume giữ dữ liệu và identity cho phép workload truy cập cloud.
-
-Xóa theo thứ tự tùy tiện có thể làm cleanup thất bại hoặc để lại tài nguyên mồ côi. Platform cần lưu dependency graph hoặc có adapter biết quan hệ resource.
-
-Ví dụ:
+Một cronjob đơn giản có thể tìm môi trường quá hạn và gửi yêu cầu xóa, nhưng **cơ chế đáng tin phải xem xét trạng thái và tài nguyên thực tế**.
 
 ~~~mermaid
-flowchart TD
-    DNS[DNS record] --> LB[Load balancer]
-    LB --> APP[Application workload]
-    APP --> DB[Temporary database]
-    APP --> SECRET[Connection secret]
-    APP --> ID[Workload identity]
-    DB --> SNAP[Backup or snapshot]
-    APP --> VOL[Persistent volume]
+flowchart TB
+    T["Timer / PR event / owner request"]
+    Q["Lifecycle queue / reconcile trigger"]
+    REG["Environment registry + lease generation"]
+    SCM["SCM / PR state"]
+    POLICY["IAM + lifecycle policy"]
+    CLAIM{"Atomic delete claim hợp lệ?"}
+    PLAN["Build deletion plan + dependency checks"]
+    WF["Cleanup workflow"]
+    SOURCE["Runtime / Cloud / IaC / Secrets / DNS"]
+    VERIFY{"Inventory, state và policy verified?"}
+    DONE["Deleted + quota reconciliation + audit"]
+    RETRY["CleanupFailed + backoff + alert"]
+
+    T --> Q --> REG
+    REG --> SCM
+    REG --> POLICY
+    SCM --> CLAIM
+    POLICY --> CLAIM
+    CLAIM -->|"Không / lease đã gia hạn"| REG
+    CLAIM -->|"Có"| PLAN --> WF --> SOURCE --> VERIFY
+    VERIFY -->|"Có"| DONE
+    VERIFY -->|"Không"| RETRY
+    RETRY -. "retry có kiểm soát" .-> Q
 ~~~
 
-Khi dọn, thường cần ngừng ingress và workload trước, sau đó thu hồi secret/identity, xử lý volume/database theo retention policy và cuối cùng xóa DNS hoặc network attachment. Thứ tự cụ thể phụ thuộc vào semantics của từng provider và mục tiêu giữ dữ liệu.
+### Những yêu cầu vận hành
 
-### 10.1. Cleanup theo thứ tự ngược dependency
+- **Idempotency:** cùng event đến nhiều lần không xóa nhầm resource khác.
+- **At-least-once safe processing:** có thể chạy lại một bước đã thực hiện mà vẫn giữ đúng kết quả.
+- **State persistence:** worker chết không làm mất cleanup run, resource IDs và retry state.
+- **Atomic claim/fencing:** không có hai worker xóa và gia hạn dựa trên hai trạng thái khác nhau.
+- **Backoff và rate limits:** tránh gây bão lệnh xóa lên cloud API hoặc phá hỏng shared control plane.
+- **Dead-letter/escalation:** sau số lần lỗi hợp lý, chuyển trạng thái cần con người xử lý.
+- **Periodic reconciliation:** so sánh source registry với runtime/provider inventory, tìm drift và orphan.
+- **Observability:** log theo environmentId, cleanupRunId, requestId, resource ID và reason code.
 
-Nếu A phụ thuộc B, thường cần dừng A trước khi xóa B. Có thể dùng topological sort trên dependency graph để tạo thứ tự cleanup ngược với thứ tự provisioning.
+**Không nên coi scheduler “đã chạy đúng lịch” là đủ.** Chỉ số quan trọng hơn là môi trường hết hạn có được dọn hoàn toàn, đúng quyền và trong thời hạn mục tiêu hay không.
 
-Không phải mọi dependency đều cần xóa. Shared network, shared cluster, managed identity pool hoặc shared database có thể được dùng bởi nhiều environment. Chỉ xóa resource mà environment sở hữu hoặc có quyền thu hồi.
+## 12. Dọn theo đồ thị tài nguyên, không dọn theo tên
 
-### 10.2. Resource ownership và shared resource
-
-Mỗi resource mapping cần có ownership mode:
-
-- **Exclusive:** chỉ một environment sở hữu; có thể thu hồi khi environment kết thúc.
-- **Shared:** nhiều environment hoặc service cùng sử dụng; cần reference count hoặc owner policy.
-- **External:** được hệ thống khác quản lý; cleanup chỉ gỡ liên kết do environment tạo.
-- **Retained:** phải giữ theo retention policy hoặc yêu cầu audit.
-- **Unknown:** chưa đủ bằng chứng để xóa.
-
-Reference count chỉ là một tín hiệu. Trước khi xóa shared resource, cần kiểm tra consumer còn hoạt động và nguồn có thẩm quyền. Không xóa tài nguyên chỉ vì environment cuối cùng trong một bảng mapping đã biến mất nếu mapping đó có thể chưa đồng bộ.
-
-## 11. Quy trình cleanup an toàn
-
-Cleanup là một workflow có side effect, có thể kéo dài và có thể thất bại từng phần. Nên triển khai như một execution bền vững với checkpoint cho từng nhóm resource.
-
-Một quy trình tham khảo:
-
-1. Claim environment bằng lease và lifecycle generation.
-2. Kiểm tra state hiện tại, expiry, renewal, exception và owner.
-3. Đóng băng provisioning/deployment mới cho environment.
-4. Kiểm tra pipeline, session hoặc operation còn đang chạy.
-5. Gửi notification cuối cùng nếu policy yêu cầu.
-6. Chụp hoặc lưu artifact, log, test report và dữ liệu cần giữ.
-7. Thu hồi endpoint công khai hoặc ingress nếu an toàn.
-8. Dừng workload và background job.
-9. Thu hồi credential, token và secret reference.
-10. Xóa resource exclusive theo dependency order.
-11. Gỡ mapping, DNS, catalog relationship và temporary access.
-12. Chạy discovery/post-check để tìm resource còn sót.
-13. Ghi cleanup result, cost end time và audit history.
-14. Chỉ chuyển Cleaned khi toàn bộ phạm vi bắt buộc đã được xác minh.
+Một preview có thể chứa tài nguyên **dedicated**, **shared**, **external** và **retained**. Controller nên có **resource inventory/graph** thay vì đoán tên resource bắt đầu bằng pr-217 rồi xóa tất cả.
 
 ~~~mermaid
-sequenceDiagram
-    participant S as Expiry scheduler
-    participant R as Environment registry
-    participant Q as Cleanup queue
-    participant W as Cleanup worker
-    participant P as Cloud/Kubernetes providers
-    participant O as Owner/portal
+flowchart TB
+    ENV["Environment: orders-pr-217"]
+    NS["Dedicated namespace / workloads"]
+    DB["Dedicated PostgreSQL test DB"]
+    DNS["Preview DNS / ingress"]
+    IAM["Workload identity / grants"]
+    VOL["PVC / storage"]
+    OBS["Logs / test report references"]
+    SHARED["Shared sandbox broker"]
+    BACKUP["Retained backup / audit evidence"]
 
-    S->>R: Find expired Ready environments
-    R->>R: Conditional transition to Expiring
-    S->>O: Notify owner and grace deadline
-    S->>R: Recheck expiry, renewal and exception
-    R->>R: Transition to CleanupPending
-    R->>Q: Publish cleanup execution
-    Q->>W: Deliver environment ID and generation
-    W->>R: Claim lease and checkpoint
-    W->>P: Stop workloads and delete owned resources
-    P-->>W: Operation results
-    W->>R: Persist each cleanup step
-    W->>P: Discover remaining resources
-    P-->>W: Post-cleanup inventory
-    W->>R: Mark Cleaned or CleanupFailed
-    R-->>O: Publish final cleanup status
+    ENV -->|"owns, delete"| NS
+    ENV -->|"owns, delete theo policy"| DB
+    ENV -->|"owns, remove"| DNS
+    ENV -->|"owns, revoke"| IAM
+    NS -->|"owns, check deletion"| VOL
+    ENV -->|"references, retention policy"| OBS
+    ENV -. "consumer binding only" .-> SHARED
+    DB -. "retained only when authorized" .-> BACKUP
 ~~~
 
-### 11.1. Recheck ngay trước khi xóa
+Một record tài nguyên nên lưu:
 
-Giữa lúc scheduler đánh dấu Expiring và worker bắt đầu, owner có thể gia hạn, policy có thể thay đổi hoặc một pipeline mới có thể bắt đầu. Worker cần đọc lại trạng thái hiện hành và kiểm tra lifecycle generation trước side effect đầu tiên.
+- **resourceRef**: provider, account/project, region, loại và ID duy nhất.
+- **owner environment/team** và **shared/dedicated/retained** classification.
+- **dependency edges**: tài nguyên nào tham chiếu tới tài nguyên nào.
+- **creation request/workflow ID** để chống duplicate và phục hồi.
+- **deletion action** được hỗ trợ, preconditions và trạng thái observed.
+- **retention/backup constraints** cùng người có quyền quyết định.
 
-Nếu state không còn cho phép cleanup, worker dừng và ghi nhận lý do. Không dựa vào message queue cũ như nguồn có thẩm quyền.
+### Quy tắc xóa resource dùng chung
 
-### 11.2. Idempotency và partial cleanup
+Một shared broker có thể đang phục vụ cả PR #217 và #218. Khi #217 hết hạn, **chỉ thu hồi credentials, queue namespace hoặc consumer binding thuộc #217** nếu phù hợp, chứ không xóa broker. Việc xóa đối tượng dùng chung cần một quy trình riêng dựa trên **toàn bộ consumers và ownership**, không dựa trên thời điểm hết hạn của một preview.
 
-Worker có thể chết sau khi xóa database nhưng trước khi ghi checkpoint. Khi retry, nó cần xác định database đã không còn hoặc operation đã hoàn tất và tiếp tục bước kế tiếp. Mỗi step nên có trạng thái Pending, Running, Succeeded, Skipped hoặc Failed cùng provider operation ID.
+## 13. Thứ tự cleanup: an toàn trước, sau đó tối ưu chi phí
 
-Delete thường cần idempotent: nếu resource đã không tồn tại, kết quả có thể được coi là thành công sau khi xác minh đúng resource identity. Nhưng lỗi permission hoặc timeout không được diễn giải thành “đã xóa”.
+Không có một thứ tự xóa bất biến cho mọi hệ thống, vì phụ thuộc có thể đảo chiều. Nhưng một quy trình có kiểm soát thường gồm:
 
-Nếu cleanup thất bại một phần, ghi danh sách resource còn lại, lỗi và bước tiếp theo. Không đánh dấu toàn bộ environment Cleaned khi vẫn còn resource exclusive cần thu hồi.
+1. **Freeze lifecycle intent:** lấy quyền xóa, ghi deletion reason và generation.
+2. **Revalidate ownership:** xác minh môi trường, source PR, policy, shared bindings và dữ liệu.
+3. **Ngăn truy cập mới:** đóng ingress/routing hoặc chuyển preview sang trang hết hạn; tránh tạo hành vi mới trong lúc dọn.
+4. **Dừng workload/jobs:** kiểm tra đang có test quan trọng hoặc quy trình flush state theo contract.
+5. **Thu hồi quyền:** revoke scoped tokens, IAM grants, sandbox credentials và truy cập dữ liệu phù hợp.
+6. **Xác định retention:** lưu bằng chứng test/log/audit cần thiết theo chính sách ở nơi tách biệt.
+7. **Xóa tài nguyên theo dependency:** compute/namespace, database, queues, PVC/storage, load balancer, IP, DNS, secret bindings... theo thứ tự an toàn từng provider.
+8. **Kiểm chứng từ hệ thống nguồn:** query runtime/cloud/IaC inventory để xác nhận tài nguyên cần xóa đã không còn.
+9. **Cập nhật quota/chi phí:** release quota reservations và ghi tài nguyên retained hợp lệ.
+10. **Đóng lifecycle run:** trạng thái Deleted hoặc CleanupFailed, audit và thông báo owner.
 
-## 12. Bảo vệ dữ liệu và artifact trước khi cleanup
+### Vì sao không xóa database trước mọi thứ?
 
-Không phải mọi thứ trong môi trường tạm đều có thể xóa ngay. Một số artifact cần giữ để review, audit, debug hoặc tái hiện lỗi.
+Một workload có thể cần đóng kết nối và flush dữ liệu test trước khi xóa database. Ngược lại, nếu workload không đáng tin, cần chặn network/identity trước để tránh nó tiếp tục thực thi. **Deletion plan phải dựa trên dependency graph, threat model và yêu cầu dữ liệu**, không áp một thứ tự cứng chung.
 
-Có thể phân loại:
+### “Đã gửi lệnh xóa” khác “đã dọn xong”
 
-| Dữ liệu | Chính sách thường phù hợp |
-|---|---|
-| Source code và commit | Đã nằm trong Git; lưu liên kết và revision |
-| Build artifact | Giữ theo retention của artifact registry |
-| Test report | Giữ trong khoảng thời gian phục vụ debugging hoặc audit |
-| Application logs | Lưu theo log retention; mask dữ liệu nhạy cảm |
-| Metrics/traces | Retention ngắn hoặc tổng hợp trước khi xóa |
-| Synthetic test data | Xóa cùng môi trường nếu không còn cần |
-| Personal/customer data | Tránh dùng trong môi trường tạm; nếu có, áp dụng data policy và approval riêng |
-| Database snapshot | Chỉ giữ khi có nhu cầu, encryption, owner và expiry rõ |
-| Secret/credential | Thu hồi hoặc revoke; không đưa vào artifact archive |
+Cloud provider có thể trả Accepted nhưng resource đang ở trạng thái Deleting. DNS record có thể được xóa nhưng cache bên ngoài chưa hết hiệu lực. Một managed DB có thể có final snapshot/backup còn giữ. Kết luận Deleted cần dựa vào **hợp đồng xác minh phù hợp từng resource**, không chỉ HTTP 2xx.
 
-### 12.1. Snapshot không phải mặc định an toàn
+## 14. Dữ liệu, backup, logs và bằng chứng sau khi hết hạn
 
-Snapshot có thể chứa dữ liệu nhạy cảm, credential hoặc bản sao dữ liệu khách hàng. Nếu policy cho phép giữ snapshot, cần mã hóa, phân quyền, retention và owner. Snapshot cũng tạo chi phí và có thể làm dữ liệu tồn tại lâu hơn môi trường ban đầu.
+Xóa compute không tự giải quyết retention. Có ít nhất bốn nhóm dữ liệu:
 
-Không tạo snapshot tự động cho mọi database trước cleanup nếu chưa xác định data classification và retention. Với dữ liệu thử nghiệm có thể tái tạo, xóa thường phù hợp hơn. Với dữ liệu cần giữ cho điều tra, dùng quy trình evidence preservation có phê duyệt.
+| Dữ liệu | Hướng xử lý thường phù hợp | Điều phải quyết định |
+| --- | --- | --- |
+| **Synthetic test DB** | Có thể xóa khi preview kết thúc. | Có cần giữ fixture definition hoặc migration log không? |
+| **Dữ liệu có nguồn từ production đã được xử lý** | Theo chính sách dữ liệu, có thể cần xóa có kiểm chứng. | Phân loại, mục đích sử dụng, retention, khả năng tái nhận dạng. |
+| **Build/test reports** | Có thể giữ kết quả liên kết với PR để review sau khi môi trường xóa. | Thời hạn, dữ liệu nhạy cảm và nơi lưu. |
+| **Audit/security evidence** | Lưu theo quy định và trách nhiệm tổ chức. | Dữ liệu nào được phép giữ, ai truy cập, tính toàn vẹn. |
+| **Cloud snapshots/backups** | Xóa, hết hạn hoặc giữ có lý do theo policy. | Chủ sở hữu, thời hạn, mã hóa và chi phí lưu giữ. |
 
-### 12.2. Xóa secret và danh tính
+**Không nên dùng TTL environment để lách nghĩa vụ lưu giữ hoặc xóa dữ liệu.** Nếu một bản backup cần giữ, nó phải được chuyển sang trạng thái **retained với owner và expiration riêng**; environment có thể kết thúc nhưng record chi phí/bảo mật của backup vẫn được quản lý.
 
-Sau khi workload dừng, cần thu hồi credential tạm và quyền truy cập mà environment đã tạo. Xóa secret object không nhất thiết revoke token đã phát hành; cần gọi đúng API revoke hoặc chờ TTL credential nếu semantics cho phép.
+Ngược lại, **không nên giữ toàn bộ database test vô thời hạn** chỉ để có khả năng debug. Có thể giữ schema/migration ID, test result và một bộ synthetic seed có thể tái tạo thay cho dữ liệu đang chạy.
 
-Workload identity, role binding, service account và temporary access grant cần được gỡ theo ownership. Không xóa identity dùng chung của team hoặc service khác.
+### Không mặc định “xóa” là không thể khôi phục
 
-## 13. Cleanup Kubernetes namespace và persistent resource
+Provider có thể dùng soft-delete, recovery window, eventual deletion hoặc snapshots. IDP phải mô tả hành vi thực tế và chính sách quyền truy cập trong thời gian chờ; nếu yêu cầu xóa dữ liệu có độ nhạy cao, cần xác minh đúng khả năng của dịch vụ nguồn.
 
-Kubernetes namespace thường là đơn vị thuận tiện để cô lập preview environment, nhưng xóa namespace không đồng nghĩa mọi dữ liệu liên quan đều đã được xử lý.
+## 15. Kubernetes, namespace và TTL: hiểu giới hạn của primitive
 
-Cần xem xét:
-- Deployment, Job, CronJob và Pod còn chạy.
-- Service, Ingress, Gateway và DNS record.
-- Secret, ConfigMap và service account.
-- RoleBinding, NetworkPolicy và resource quota.
-- PersistentVolumeClaim và PersistentVolume reclaim policy.
-- Custom Resource và controller finalizer.
-- Load balancer hoặc cloud resource do controller tạo.
-- External database, bucket hoặc queue được provision ngoài cluster.
+Kubernetes có công cụ hữu ích cho lifecycle, nhưng **không có nghĩa mọi namespace tự biến mất chỉ vì được gắn TTL label**.
 
-### 13.1. Finalizer và resource chưa xóa
+### TTLAfterFinished khác TTL môi trường
 
-Kubernetes finalizer có thể giữ object ở trạng thái Terminating trong khi controller hoàn tất cleanup. Nếu controller lỗi hoặc mất quyền, namespace có thể bị kẹt. Không nên xóa finalizer hàng loạt để ép xóa; cần xác định controller và side effect còn dang dở.
+Kubernetes cung cấp **TTL-after-finished controller** cho **Job đã hoàn tất** (với trường ttlSecondsAfterFinished). Nó **không phải cơ chế tự động xóa bất kỳ namespace hoặc môi trường preview nào**. Muốn TTL cho một namespace/environment, tổ chức cần controller, operator, workflow hoặc scheduler có logic kiểm quyền và cleanup phù hợp.
 
-### 13.2. Persistent volume
+~~~yaml
+# Ví dụ native Kubernetes: dọn Job sau khi đã hoàn tất.
+# KHÔNG tự dọn namespace, DB, DNS hoặc môi trường preview.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: integration-test-pr-217
+  namespace: orders-pr-217
+spec:
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: test
+          image: example.org/testing/integration-runner:v1
+          command: ["sh", "-c", "run-tests"]
+~~~
 
-PVC có thể gắn với PV có reclaim policy Retain hoặc Delete. Hành vi phụ thuộc StorageClass và provider. Trước khi xóa namespace, cleanup workflow cần xác định volume nào thuộc môi trường, dữ liệu có cần giữ không và policy reclaim đang áp dụng. Không giả định namespace deletion luôn xóa disk hoặc snapshot.
+Manifest minh họa cần được điều chỉnh theo registry, image và lệnh test có thật. Cơ chế TTL của Job không thay thế **environment expiration** hoặc kiểm chứng tài nguyên ngoài cluster.
 
-## 14. Ngăn race condition giữa cleanup và hoạt động mới
+### OwnerReferences và garbage collection
 
-Một môi trường có thể nhận request deploy đúng lúc scheduler phát hiện hết hạn. Nếu hai workflow chạy đồng thời, cleanup có thể xóa resource trong khi deploy đang cập nhật.
+Kubernetes garbage collector có thể dọn các dependent objects theo **ownerReferences** phù hợp, nhưng có các giới hạn về scope, loại tài nguyên, finalizers và chính sách propagation. Không nên giả định xóa namespace luôn xóa mọi cloud resource, database managed hoặc đối tượng có finalizer đang bị kẹt.
 
-Cần đồng bộ qua lifecycle state và operation lock:
+### Namespace deletion và finalizers
 
-- Chặn request mới khi state là Expiring, CleanupPending hoặc Cleaning.
-- Dùng generation/version để phát hiện message cũ.
-- Kiểm tra active deployment, test run và session trước khi cleanup.
-- Dùng lease hoặc optimistic concurrency cho transition.
-- Không để worker cũ tiếp tục xóa sau khi lease hết hạn.
-- Có fencing token cho các update trạng thái quan trọng.
-- Nếu có operation đang chạy, chuyển Waiting hoặc CleanupDeferred theo policy.
-- Sau khi operation kết thúc, đánh giá expiry lại.
+Nếu namespace ở trạng thái **Terminating**, có thể có controller/finalizer chưa hoàn tất, APIService lỗi hoặc object bị kẹt. **Không nên tự động xóa finalizers bừa bãi** để lấy màu xanh trên dashboard: điều đó có thể bỏ qua cleanup cần thiết và để lại tài nguyên ngoài cluster. Cần kiểm tra owner controller, resource state và runbook khắc phục trước thao tác có tính phá hủy.
 
-### 14.1. Cleanup event cũ không được tác động generation mới
+## 16. IaC, cloud và external resources: cleanup có trách nhiệm
 
-Giả sử preview env có ID env-123 được dọn, sau đó người dùng tạo lại preview cùng tên. Nếu hệ thống tái sử dụng ID hoặc chỉ tìm resource bằng tên, một message cleanup cũ có thể xóa môi trường mới.
+Trong nhiều IDP, môi trường được cấp qua Terraform/OpenTofu, Pulumi, cloud API, operator hoặc managed service. Nếu workflow chỉ xóa Kubernetes namespace mà không đối soát **IaC state** và provider inventory, các resource bên ngoài sẽ tiếp tục tồn tại.
 
-Dùng ID ổn định cho mỗi environment instance và lifecycle generation tăng dần khi có lần tạo mới. Cleanup message phải mang cả environment ID và generation; worker chỉ thực hiện khi chúng khớp với record hiện hành.
+### Quy trình IaC an toàn
 
-## 15. Ngoại lệ và môi trường cần giữ lâu hơn
+1. Gắn environment ID và owner vào **logical stack/state identity** ngay từ khi cấp.
+2. Ghi resource IDs sau từng bước apply/provision.
+3. Trước destroy, kiểm tra scope, owner, account/region và dependency.
+4. Tạo **deletion plan** có thể quan sát; với resource chứa dữ liệu cần policy bổ sung.
+5. Thực thi destroy/update bằng identity có quyền hẹp.
+6. Kiểm tra state và resource provider; xử lý eventual consistency.
+7. Ghi retained resources hợp lệ và các lỗi từng bước.
+8. Release quota sau khi tài nguyên thuộc quota thực được đối soát.
 
-Một số môi trường tạm có thể cần tồn tại lâu hơn vì đang điều tra incident, chờ review, phục vụ demo hoặc kiểm thử kéo dài. Exception cần có cấu trúc và thời hạn.
+### Tránh xóa bằng tìm kiếm tiền tố tên
 
-Thông tin exception:
-- Environment ID và resource scope.
-- Lý do gia hạn hoặc giữ lại.
-- Owner và approver.
-- Ngày hết hạn exception.
-- Data classification và security impact.
-- Chi phí dự kiến.
-- Compensating controls.
-- Ngày review tiếp theo.
-- Kế hoạch kết thúc hoặc chuyển sang environment class khác.
+Không được chạy logic kiểu “xóa mọi resource có tên bắt đầu bằng pr-217” nếu có thể trùng account, team hoặc region. Hãy dựa vào **provider resource ID + environment ownership** đã được ghi và kiểm chứng. Tên chỉ nên hỗ trợ chẩn đoán, không là bằng chứng duy nhất cho quyền xóa.
 
-Không dùng exception để biến sandbox thành staging vĩnh viễn. Nếu nhu cầu đã trở thành dài hạn, owner cần tạo môi trường theo profile được hỗ trợ và chuyển workload/dữ liệu qua quy trình rõ ràng.
+### Terraform state không phải toàn bộ sự thật
 
-### 15.1. Legal hold và incident preservation
+IaC state mô tả tài nguyên được quản lý theo state; resource có thể bị sửa tay hoặc tạo bởi controller khác. Vì vậy cần **reconcile desired state, state record và observed provider inventory**. Khi có drift, không xóa tài nguyên chưa xác minh owner chỉ để làm cleanup run “thành công”.
 
-Nếu môi trường liên quan điều tra bảo mật, tranh chấp hoặc yêu cầu lưu giữ bằng chứng, cleanup phải dừng trong phạm vi được chỉ định. Legal hold cần owner, scope, lý do và quyền phê duyệt; không chỉ là một tag có thể bị xóa.
+## 17. Idempotency và thất bại một phần khi dọn
 
-Khi hold kết thúc, hệ thống đưa environment trở lại quy trình expiry và xác minh dữ liệu cần giữ theo retention đã duyệt.
+Cloud/API có thể timeout hoặc trả lỗi sau khi đã thực hiện xóa. Worker có thể chết giữa bước revoke IAM và xóa database; sự kiện cleanup có thể đến nhiều lần. Đó là lý do **cleanup phải là workflow có trạng thái**, không là một chuỗi lệnh vô trạng thái.
 
-## 16. Tích hợp cleanup với service catalog và cost management
+| Tình huống | Rủi ro | Hướng xử lý |
+| --- | --- | --- |
+| Delete API timeout | Không biết resource đã xóa chưa. | Tra cứu observed state bằng resource ID trước khi gọi lại. |
+| Namespace đã xóa, DB còn tồn tại | Tưởng cleanup xong, chi phí vẫn phát sinh. | Resource-level conditions, CleanupFailed và retry. |
+| Hai cleanup workers cùng xử lý | Đụng trạng thái, release quota hai lần. | Claim/fencing và thao tác idempotent. |
+| Resource đã không tồn tại | Delete trả NotFound. | Có thể coi đạt điều kiện xóa sau khi xác minh đúng identity/scope. |
+| Provider rate limit | Bão request xóa, mất ổn định. | Exponential backoff, jitter, concurrency caps. |
+| API provider lỗi dài | Resource ở trạng thái pending nhiều giờ. | Alert, runbook, retry budget và owner escalation. |
+| Cleanup gặp shared resource | Xóa nhầm consumer khác. | Dependency/ownership validation và policies riêng. |
+| Backup bắt buộc còn giữ | Báo “orphan” sai hoặc cố xóa sai chính sách. | Ghi retained asset với owner và TTL/retention riêng. |
+| Credential đã bị thu hồi nhưng bước xóa cần nó | Cleanup không có quyền hoàn tất. | Dùng controller identity riêng, có quyền giới hạn để dọn. |
 
-Service catalog giúp người dùng nhìn thấy môi trường tạm gắn với service nào, ai sở hữu và khi nào hết hạn. Mỗi environment entry nên hiển thị:
+### Trạng thái theo từng resource
 
-- Environment class và profile.
-- Owner/team và service.
-- Repository/PR/branch hoặc pipeline run.
-- Created_at, ready_at và expires_at.
-- TTL còn lại và trạng thái cleanup.
-- Resource list và dependency.
-- Cost estimate hoặc current cost.
-- Exception/renewal status.
-- Link đến logs, artifacts, runbook và cleanup history.
+Một cleanup run có thể ghi:
 
-Cost management có thể phân bổ chi phí theo environment ID, owner team và service. Nếu provider không hỗ trợ tag cost trên mọi resource, platform có thể ước tính theo resource mapping hoặc billing export, đồng thời đánh dấu độ chính xác của số liệu.
+~~~json
+{
+  "cleanupRunId": "cleanup-217-01",
+  "environmentId": "orders-pr-217",
+  "status": "cleanup_failed",
+  "deletionReason": "lease_expired",
+  "leaseGeneration": 4,
+  "resources": [
+    {"ref": "k8s:namespace/orders-pr-217", "status": "deleted"},
+    {"ref": "cloud:db/db-217", "status": "deleting"},
+    {"ref": "dns:record/pr-217", "status": "deleted"},
+    {"ref": "iam:identity/preview-217", "status": "revoked"}
+  ],
+  "quotaReleased": false,
+  "retryable": true,
+  "supportRef": "team-platform"
+}
+~~~
 
-### 16.1. Cost guardrail
+Các giá trị chỉ là ví dụ. **Không được đánh dấu Deleted khi DB vẫn Deleting** và chưa đạt tiêu chí xác minh, trừ khi hợp đồng cụ thể công bố cách quản lý trạng thái pending và tiếp tục đối soát sau đó.
 
-Quota có thể giới hạn số môi trường tạm, tổng CPU/memory, database size, load balancer hoặc estimated spend theo user/team. Khi vượt ngưỡng, platform có thể từ chối tạo mới, yêu cầu dọn môi trường cũ hoặc cần approval.
+## 18. Tránh race giữa gia hạn, xóa và tái tạo môi trường
 
-Không nên chỉ giới hạn số lượng environment. Một database nhỏ và một cluster lớn có chi phí rất khác nhau. Dùng quota theo resource class hoặc cost budget khi dữ liệu cho phép.
+Không chỉ có race Extend/Delete. Người dùng có thể reopen PR khi cleanup đang chạy, hoặc request tạo mới với cùng environment ID ngay sau khi xóa.
 
-## 17. Bảo mật của environment lifecycle
+### Những tình huống phải quyết định
 
-Môi trường tạm có thể được tạo nhanh và tồn tại trong thời gian ngắn, nhưng vẫn cần kiểm soát bảo mật.
+1. **PR đóng rồi mở lại trước khi DeletePending:** có cho giữ lease cũ hay yêu cầu mới?
+2. **PR mở lại khi một database đang bị xóa:** có tạo lại tài nguyên mới không, có thay ID không?
+3. **Cùng một environment ID được cấp lại:** resource ID cũ, URL cũ và credentials có thể đang ở trạng thái thu hồi.
+4. **Extension request chạy cùng cleanup worker:** thao tác nào thắng theo generation/policy?
+5. **Delete requested bằng một actor, sau đó owner đổi team:** quyền của quyết định trước được xử lý thế nào?
 
-Các nguyên tắc:
-- Chỉ cho phép profile và resource type đã được phê duyệt.
-- Dùng workload identity và credential ngắn hạn.
-- Không dùng production secret trong preview hoặc sandbox.
-- Dùng synthetic hoặc masked data.
-- Áp network isolation và hạn chế public ingress.
-- Gắn owner và environment ID vào resource.
-- Scan image và dependency theo pipeline chuẩn.
-- Thu hồi credential khi cleanup.
-- Tách quyền create, renew, approve exception và delete.
-- Ghi audit cho lifecycle transition và cleanup action.
-- Không để cleanup worker có quyền xóa mọi resource trong account.
-- Giới hạn worker theo environment scope và ownership tags đã xác minh.
+### Một thiết kế an toàn
 
-Cleanup worker là một thành phần có quyền ghi lớn. Nó nên nhận execution cụ thể, kiểm tra resource mapping và dùng credential có phạm vi tối thiểu. Tránh lệnh xóa theo wildcard tên hoặc tag không đủ tin cậy.
+- Tách **logical environment ID** khỏi **incarnation/generation** của lần cấp cụ thể.
+- Một environment đã vào giai đoạn cleanup không thể bị hồi sinh bằng cách sửa expiresAt; muốn sử dụng lại cần **create new incarnation** khi policy cho phép.
+- Dùng fencing token/generation để ngăn worker cũ ghi đè trạng thái môi trường mới.
+- URL, DNS, credentials và resource identity phải được đối soát với incarnation đúng.
+- Nếu Delete đã qua điểm không thể đảo ngược, API Extend phải trả **conflict** rõ, không báo thành công.
 
-## 18. Quan sát và đo lường
+Điều này đặc biệt quan trọng nếu người dùng có thể bấm “Recreate preview” ngay sau khi PR cũ được đóng và mở lại.
 
-Cần đo cả hiệu quả thu hồi lẫn tác động đến developer. Cleanup quá chậm tạo chi phí; cleanup quá sớm làm gián đoạn công việc.
+## 19. Pause, scale-to-zero hay delete?
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Active temporary environments | Số môi trường tạm đang tồn tại |
-| Expired environment count | Số môi trường đã quá hạn nhưng chưa dọn |
-| Cleanup lag | Thời gian từ expiry đến lúc cleanup bắt đầu/hoàn tất |
-| Cleanup success rate | Tỷ lệ workflow cleanup hoàn tất thành công |
-| Partial cleanup count | Số môi trường còn resource sau cleanup |
-| Orphan resource count | Resource còn tồn tại nhưng mất environment mapping |
-| Renewal rate | Tỷ lệ môi trường được gia hạn |
-| Renewal denial rate | Tỷ lệ yêu cầu gia hạn bị từ chối theo policy |
-| Average environment age | Tuổi trung bình theo environment class |
-| Cost per environment | Chi phí trung bình của một môi trường |
-| Idle resource cost | Chi phí của resource không có hoạt động hợp lệ |
-| Cleanup retry rate | Tỷ lệ step phải retry |
-| False cleanup rate | Số trường hợp cleanup nhầm hoặc phải phục hồi |
-| Developer interruption rate | Số lần cleanup ảnh hưởng môi trường còn nhu cầu |
+Không phải lúc nào **delete ngay** cũng là lựa chọn phù hợp. Với preview có người review theo lịch, tạm dừng compute rồi đánh thức có thể tiết kiệm thời gian tạo lại; nhưng còn storage, database, ingress hoặc quyền cần được quản lý.
 
-Dashboard nên phân nhóm theo environment class, team, service, provider và cleanup reason. Alert cần phát hiện queue backlog, cleanup worker lỗi, môi trường quá hạn lâu, resource còn sót và nguồn inventory mất kết nối.
+| Lựa chọn | Khi phù hợp | Điều còn phải chịu trách nhiệm |
+| --- | --- | --- |
+| **Pause/suspend** | Môi trường còn lease, dự kiến sử dụng lại sớm. | Resource và secrets còn tồn tại; phải quản lý quyền, chi phí, dữ liệu. |
+| **Scale-to-zero** | Workload có thể khởi động lại nhanh mà không mất state cần thiết. | Database, storage, load balancer và cold-start có thể còn chi phí. |
+| **Delete + recreate** | Environment có thể tái tạo bằng template, artifact và synthetic fixtures. | Thời gian cấp lại và bằng chứng review/test cần lưu. |
+| **Archive selected evidence** | Cần giữ kết quả test và audit nhưng không cần runtime. | Retention, access control và owner của bằng chứng. |
+| **Retain by exception** | UAT/demo hoặc kiểm chứng có lý do rõ, giới hạn. | Phê duyệt, ngân sách, ngày hết hạn mới, recheck policy. |
 
-### 18.1. Log và audit
+**Idle không phải tín hiệu đơn giản.** Không có HTTP request không chứng minh môi trường nhàn rỗi: CI job có thể chạy nền, long polling có thể diễn ra hoặc reviewer đang phân tích log. Nếu dùng idle detection, phải định nghĩa tín hiệu và ngoại lệ có thể kiểm chứng.
 
-Mỗi cleanup execution nên ghi:
-- Environment ID và generation.
-- Request/operation/correlation ID.
-- Policy version và expiry reason.
-- Owner, requester và approver nếu có.
-- Resource ID và ownership mode.
-- Cleanup step, attempt và provider operation ID.
-- Kết quả, lỗi và timestamp.
-- Artifact/data retention decision.
-- Post-check result.
+### Không cho pause thay thế chính sách expiration
 
-Không ghi secret hoặc payload nhạy cảm. Audit history cần đủ để trả lời ai yêu cầu dọn, policy nào áp dụng, resource nào đã xóa và resource nào còn tồn tại.
+Môi trường ở trạng thái Paused vẫn cần **expiresAt và max lifetime**. Nếu chỉ scale-to-zero mà không bao giờ xóa resource bên ngoài, chi phí và rủi ro vẫn tích lũy.
 
-## 19. Ví dụ end-to-end: dọn preview environment khi pull request đóng
+## 20. Thông báo trước hạn và trải nghiệm người dùng
 
-Một developer mở pull request 4821 cho checkout-api. IDP tạo preview environment, triển khai ứng dụng và gắn environment ID vào namespace, database tạm, DNS và secret reference. Environment có TTL 72 giờ tính từ lúc Ready và maximum lifetime 7 ngày.
+Một nền tảng có thể dọn rất hiệu quả nhưng vẫn gây khó chịu nếu developer đột nhiên mất môi trường đúng lúc demo. TTL là **hợp đồng sản phẩm với người dùng**, không chỉ cơ chế tiết kiệm.
 
-Khi pull request được merge:
-1. Webhook gửi sự kiện PR closed kèm repository và PR number.
-2. Event consumer xác thực nguồn và tìm environment mapping.
-3. Registry chuyển environment sang Expiring, ghi reason là pull-request-closed.
-4. Portal thông báo thời điểm cleanup và artifact sẽ được giữ.
-5. Sau grace period, scheduler kiểm tra không có renewal hoặc exception.
-6. Cleanup workflow claim environment generation.
-7. Worker chặn deploy mới và kiểm tra pipeline/test run.
-8. Worker lưu test report và build artifact theo retention.
-9. Worker dừng workload, gỡ ingress và revoke temporary credential.
-10. Worker xóa database/namespace theo ownership và dependency policy.
-11. Worker gỡ DNS, secret reference và catalog relationship.
-12. Discovery xác minh không còn resource exclusive thuộc environment.
-13. Registry chuyển Cleaned và portal hiển thị lịch sử cleanup.
+### Những thông tin nên hiển thị
 
-Nếu webhook PR closed bị gửi hai lần, idempotency key và lifecycle state ngăn tạo hai cleanup workflow độc lập. Nếu worker chết sau khi xóa namespace, worker mới đọc checkpoint và tiếp tục các bước còn lại. Nếu database được đánh dấu Retained theo policy, workflow phải tách nó khỏi dependency của environment, gắn owner và expiry riêng rồi ghi nhận là retained resource. Environment chỉ được đánh dấu Cleaned khi resource retained đã được chuyển sang lifecycle độc lập và mọi resource còn thuộc phạm vi cleanup bắt buộc đã được xác minh là thu hồi; nếu vẫn còn resource bắt buộc phải xóa, giữ trạng thái CleanupFailed hoặc partial cleanup.
+| Trạng thái | Điều người dùng nên biết |
+| --- | --- |
+| **Ready** | Còn bao lâu, hết hạn khi nào, owner, chi phí/quota và có thể gia hạn không. |
+| **Expiring soon** | Mốc cảnh báo, tác động, nút Extend nếu được phép và policy max lifetime. |
+| **Extended** | Thời điểm mới, ai gia hạn, lý do nếu cần và giới hạn còn lại. |
+| **DeletePending** | Vì sao bị thu hồi, có thể hủy yêu cầu không, mốc kiểm tra cuối. |
+| **Deleting** | Bước đang làm, resource còn chờ, cách xem logs/cleanup run. |
+| **CleanupFailed** | Resource nào chưa thu hồi, ai xử lý và dữ liệu còn tồn tại ở đâu. |
+| **Deleted** | Đã xong, bằng chứng cần thiết còn ở đâu và quota đã được giải phóng chưa. |
+
+### Các kênh
+
+Thông báo có thể đi qua portal, PR comment/status check, CLI, email hoặc chat theo lựa chọn tổ chức. Tránh spam: gửi theo các mốc có ý nghĩa, gộp thông tin và không công bố dữ liệu nhạy cảm vào kênh công khai.
+
+**Cảnh báo chưa chắc bảo đảm được đọc.** Với resource rủi ro cao hoặc có dữ liệu cần giữ, chính sách có thể yêu cầu xác nhận/approval trước thao tác không thể đảo ngược; với sandbox synthetic tiêu chuẩn, có thể dọn tự động theo TTL đã công bố mà không cần người phản hồi.
+
+## 21. Quyền, kiểm toán và ranh giới bảo mật
+
+Người được quyền deploy preview chưa chắc được xóa resource dùng chung, gia hạn vô hạn hoặc giữ dữ liệu quá thời hạn cho phép.
+
+### Quyết định quyền theo hành động
+
+Một phép kiểm tra điển hình có dạng:
+
+> **actor × action × environment instance × owner × resource/data scope × policy context**
+
+| Hành động | Kiểm soát chính |
+| --- | --- |
+| **Create** | Owner team, môi trường, quota, data policy, target. |
+| **Extend lease** | Actor có quyền, max lifetime, budget, reason và version. |
+| **Pause/resume** | Tài nguyên/profile hỗ trợ, quyền, state và rủi ro dữ liệu. |
+| **Request delete** | Quyền phá hủy, dependency, data retention và owner. |
+| **Force cleanup** | Quyền khẩn cấp được quản trị, approval và audit thích hợp. |
+| **View logs/evidence** | Phân quyền xem, bảo vệ dữ liệu nhạy cảm và cross-team isolation. |
+
+### Identity của controller khác identity của developer
+
+Developer gửi yêu cầu bằng danh tính cá nhân hoặc automation hợp lệ; controller thực thi bằng **machine identity** có quyền tối thiểu theo environment/target. Không nên để UI dùng tài khoản cloud admin chung cho tất cả yêu cầu. Mọi hành động cần audit actor, policy decision, request ID, controller execution ID và resource references.
+
+### Khi có sự cố bảo mật
+
+Nếu một preview có code chưa được tin cậy làm lộ token hoặc truy cập tài nguyên không được phép, đội bảo mật có thể cần **ngắt mạng/thu hồi identity khẩn cấp**, đồng thời giữ một số bằng chứng phục vụ điều tra. Trong trường hợp ấy, quy trình bảo mật và legal hold được phê duyệt có thể thay đổi thứ tự cleanup; không nên xóa hết log theo TTL thông thường khi cần bằng chứng hợp pháp.
+
+## 22. Đo thành công: tự động dọn đúng không chỉ là tỷ lệ Delete thành công
+
+KPI phải đánh giá đồng thời **chi phí/capacity**, **an toàn**, **trải nghiệm developer** và **độ tin cậy workflow**.
+
+| Chỉ số | Định nghĩa tham khảo | Lưu ý |
+| --- | --- | --- |
+| **Expired environment coverage** | Tỷ lệ môi trường tạm có owner, expiresAt và policy hợp lệ. | Phân nhóm theo profile và tuổi đời. |
+| **Cleanup timeliness** | Tỷ lệ môi trường đến hạn được xác minh dọn trong deadline. | Không chỉ đếm lệnh delete đã gửi. |
+| **Cleanup completeness** | Tỷ lệ cleanup runs không còn resource cần xóa, hoặc retained có owner hợp lệ. | Đối soát cloud resources ngoài runtime. |
+| **Cleanup failure rate** | Tỷ lệ run chuyển CleanupFailed và nguyên nhân. | Phân biệt provider lỗi, quyền và dependency. |
+| **Time to cleanup verified** | p50/p90 từ trigger hợp lệ đến Verified Deleted. | Tách queue, grace, provider wait, retry. |
+| **Orphan resource rate** | Resource không gắn owner/environment/lifecycle hợp lệ. | Không tính retained resource hợp lệ là orphan. |
+| **Quota recovery latency** | Thời gian từ cleanup verified tới khi quota availability phản ánh đúng. | Tránh slot không được trả hoặc trả quá sớm. |
+| **Extension conflict rate** | Tỷ lệ gia hạn thất bại do race, quyền hoặc policy. | Hỗ trợ cải thiện UX và concurrency. |
+| **Accidental deletion incidents** | Các lần xóa nhầm hoặc mất dữ liệu/tác vụ đang cần. | Chỉ số an toàn quan trọng, cần điều tra từng sự cố. |
+| **Expired-resource spend** | Chi phí tài nguyên quá hạn ngoài retention hợp lệ. | Billing có thể trễ; cần phương pháp phân bổ. |
+| **Developer DX** | Người dùng có tìm được expiry, gia hạn hoặc hiểu lỗi nhanh không? | Kết hợp telemetry và phỏng vấn. |
+
+### Ví dụ công thức
+
+Nếu trong một tuần có **120 môi trường tới hạn xóa**, **111 môi trường** được xác minh cleanup trong thời hạn mục tiêu thì:
+
+\[
+\text{Cleanup timeliness}
+=\frac{111}{120}\times100\%=92{,}5\%
+\]
+
+Chín môi trường còn lại phải được phân loại: provider timeout, resource retained hợp lệ nhưng chưa chuyển trạng thái đúng, lỗi quyền, hoặc mất event. **Không được coi 111 namespace xóa thành công là 111 môi trường sạch** nếu database, storage hoặc IAM còn tồn tại.
+
+### Tách số liệu về giá trị và chi phí
+
+Một policy TTL quá ngắn có thể giảm expired-resource spend nhưng làm reviewer phải tạo lại môi trường nhiều lần, mất dữ liệu kiểm thử và tăng thời gian chờ. Ngược lại, TTL quá dài giảm số lần tạo lại nhưng tăng chi phí và rủi ro. Nên xem cùng lúc:
+
+- Tỷ lệ môi trường được mở/dùng thực sự.
+- Thời gian sử dụng sau lần Ready.
+- Số lần gia hạn hợp lệ và lý do.
+- Chi phí per useful preview-hour hoặc per successful review.
+- Thời gian tái tạo khi đã xóa.
+- Số incident liên quan xóa nhầm và dữ liệu.
+
+Không tối ưu một chỉ số tài chính đơn lẻ bằng cách làm giảm chất lượng công việc phát triển.
+
+## 23. Ownership và quy trình hỗ trợ khi cleanup lỗi
+
+Khi một môi trường không được dọn xong, ai xử lý? Trả lời “DevOps” không đủ nếu resource nằm ở nhiều hệ thống.
+
+| Thành phần | Chủ thể thường chịu trách nhiệm | Cần có trong runbook |
+| --- | --- | --- |
+| **Environment registry/lease API** | Platform product/capability owner. | Query state, generation, expired policy, request history. |
+| **Provisioning/cleanup workflow** | Platform engineering. | Run ID, retries, resource graph, idempotency. |
+| **Kubernetes/runtime resources** | Runtime/platform owner. | Namespace, finalizers, controllers, quota. |
+| **Managed database/cloud** | Resource provisioning/infra owner. | Provider IDs, account/region, snapshots, deletion state. |
+| **Data retention** | Application/data owner với security/compliance. | Quyền giữ/xóa, backup, bằng chứng và phương án phục hồi. |
+| **IAM/secrets/network** | Identity/security/network owners theo hợp đồng. | Revoke access, audit, nguy cơ còn quyền. |
+| **Billing và quota** | Platform/cost governance. | Unallocated spend, reservations, recovery. |
+| **Application/test state** | Developer/service owner. | Các test cần giữ, fixture, artifact và tác động xóa. |
+
+**Có thể nhiều vai trò cùng thuộc một đội**, nhưng dữ liệu về owner và escalation phải được gắn với capability/resource trong catalog hoặc tài liệu vận hành. Nếu resource không biết owner, không nên để một cleanup script tự đoán từ tên rồi xóa.
+
+### Một runbook xử lý cleanup stuck
+
+1. Xem environment ID, cleanupRunId, deletion reason và lease generation.
+2. Xác nhận hành động có quyền; kiểm tra có extension hoặc reopen hợp lệ vừa xảy ra không.
+3. Liệt kê resource graph và trạng thái từng tài nguyên ở nguồn.
+4. Kiểm tra resource có shared consumers, backups hoặc retention constraints không.
+5. Kiểm tra provider errors, permissions, rate limits, finalizers và IaC drift.
+6. Chọn retry an toàn, sửa dependency hoặc escalated manual action có audit.
+7. Xác minh resource cuối cùng không còn tồn tại hoặc đã được giữ có quản trị.
+8. Đối soát quota, inventory và chi phí; ghi postmortem nếu có lỗi hệ thống.
+
+**Không “giải quyết” CleanupFailed bằng cách sửa tay status thành Deleted** nếu resource vẫn còn và không có bằng chứng.
+
+## 24. Tình huống xuyên suốt: PR #217 bị đóng, webhook thất lạc
+
+Giả sử preview **orders-pr-217** được tạo lúc 09:00 ngày 1/12 (UTC) với TTL 24 giờ. Nó có namespace, PostgreSQL thử nghiệm, ingress/DNS, service account, volume, logs và một binding tới shared sandbox broker. PR bị đóng lúc 16:00 nhưng webhook bị mất.
+
+### Cấu hình ban đầu
+
+~~~yaml
+# Một record environment minh họa; không phải schema sản phẩm cụ thể.
+environmentId: orders-pr-217
+serviceId: orders-api
+ownerTeamId: team-checkout
+environmentClass: testing
+profile: pr-preview-small
+source:
+  repositoryId: repo-9821
+  proposalId: 217
+lease:
+  policyRef: pr-preview-small/v1
+  generation: 4
+  readyAt: "2026-12-01T09:00:00Z"
+  expiresAt: "2026-12-02T09:00:00Z"
+  maxExpiresAt: "2026-12-08T09:00:00Z"
+resourceRefs:
+  - ref: "k8s:namespace/orders-pr-217"
+    ownership: dedicated
+  - ref: "cloud:postgres/db-217"
+    ownership: dedicated
+  - ref: "dns:record/pr-217"
+    ownership: dedicated
+  - ref: "iam:identity/preview-217"
+    ownership: dedicated
+  - ref: "broker:sandbox-shared"
+    ownership: shared-binding
+~~~
+
+### Cách hệ thống đúng hoạt động
+
+1. **Khi PR đóng:** nếu webhook được nhận, controller xác minh trạng thái ở SCM và ghi yêu cầu cleanup sớm theo policy.
+2. **Khi webhook mất:** reconciler định kỳ phát hiện PR đã đóng và tạo cùng một quyết định idempotent, không tạo hai cleanup runs độc lập.
+3. **Trước xóa:** kiểm lease generation, owner, rủi ro dữ liệu và shared broker binding.
+4. **Trong cleanup:** chặn ingress, thu hồi identity, dừng workload, xóa tài nguyên dedicated theo dependency; chỉ xóa binding tới broker dùng chung.
+5. **Khi database trả Deleting:** môi trường vẫn ở trạng thái Deleting/Reconciling; chưa trả quota nếu resource còn tính trong phân bổ.
+6. **Sau xác minh:** namespace, DB, DNS, identity và volumes đã được đối soát; report/log được giữ hoặc xóa theo policy riêng; quota giải phóng đúng.
+7. **Nếu API cloud lỗi:** lưu CleanupFailed, retry với backoff và cảnh báo platform owner khi vượt ngưỡng.
+
+### Nếu developer bấm Extend trong lúc xóa?
+
+- Nếu cleanup chưa claim và lease còn gia hạn được, request Extend có thể thắng qua generation update.
+- Nếu controller đã claim DeletePending hoặc bắt đầu xóa dữ liệu, API Extend phải báo conflict/không còn gia hạn được.
+- Nếu cần preview sau đó, tạo **incarnation mới** theo policy, không hồi sinh resource dở dang.
+
+Các mốc thời gian chỉ phục vụ bài học. Một hệ thống thực phải định nghĩa chính xác khi nào grace áp dụng và hành động nào được ưu tiên khi PR close xảy ra trước TTL.
+
+## 25. Đề xuất quy trình pilot cho IDP
+
+Tổ chức không cần xây bộ điều phối nhiều cloud phức tạp ngay ngày đầu. Một **pilot nhỏ** có thể dùng một class preview với owner, TTL và resource inventory rõ.
+
+### Giai đoạn 1 — Khám phá và baseline
+
+- Chọn nhóm đang tạo nhiều preview/test environments.
+- Đo môi trường tồn tại trung bình bao lâu, thời gian thật sự được sử dụng, chi phí bỏ quên, số ticket cleanup và lỗi quyền.
+- Xác định các loại resource được tạo ngoài Kubernetes, cơ chế retention và owner.
+- Ghi yêu cầu về thông báo, gia hạn và thời gian xem lại test evidence.
+
+### Giai đoạn 2 — Policy và contract
+
+- Chọn một profile có dữ liệu synthetic, quota nhỏ và TTL phù hợp.
+- Định nghĩa createdAt/readyAt, expiresAt, max lifetime, grace và điều kiện gia hạn.
+- Gắn ownerTeamId, stable environmentId, resourceRefs và policy version.
+- Công bố status, error codes, cách dùng API/CLI/portal và support.
+
+### Giai đoạn 3 — Cleanup workflow và bảo vệ
+
+- Tích hợp PR events và timer; có reconciliation dự phòng.
+- Tạo deletion plan theo resource ownership; ngăn xóa shared resource.
+- Kiểm thử IAM/secret revocation, cloud resources và retained data.
+- Thử idempotency, timeout, provider rate limits và lease-extension race.
+
+### Giai đoạn 4 — Thử với người dùng
+
+- Chạy trên một nhóm pilot, cho họ gia hạn/xóa và xem trạng thái thực.
+- Ghi lại việc môi trường có bị xóa bất ngờ, hoặc bị giữ lâu quá không.
+- Theo dõi cleanup completeness, resource leaks và quota recovery latency.
+- Cải thiện policy/UX theo nhu cầu thật, không chỉ tối ưu số lần delete.
+
+### Giai đoạn 5 — Mở rộng có kiểm soát
+
+- Bổ sung profiles cho developer sandbox, loadtest hoặc demo khi có đủ bằng chứng.
+- Quản lý nhiều runtime/cloud với adapters có owner và tests.
+- Tích hợp catalog, cost reporting, audit và policy-as-code.
+- Đánh giá lại fairness, capacity, mức hỗ trợ và chi phí vận hành nền tảng.
 
 ~~~mermaid
-flowchart TD
-    PR[Pull request closed] --> EVENT[Validate source event]
-    EVENT --> ENV[Find environment mapping]
-    ENV --> EXP[Mark Expiring]
-    EXP --> GRACE[Notify owner and wait grace period]
-    GRACE --> CHECK{Renewal or exception?}
-    CHECK -->|Yes| READY[Return to Ready or Exception]
-    CHECK -->|No| CLEAN[Run cleanup workflow]
-    CLEAN --> POST[Discover and verify resources]
-    POST -->|All required resources gone| DONE[Mark Cleaned]
-    POST -->|Resources remain| FAILED[CleanupFailed / ownership review]
-    FAILED --> CLEAN
+flowchart LR
+    DISC["Quan sát thời gian sử dụng thật"]
+    POL["TTL/lease + policy + owner"]
+    IMPL["Create, extend, expire, cleanup workflow"]
+    TEST["Thử race, lost event, shared resource, provider errors"]
+    PILOT["Developer pilot + DX feedback"]
+    MEASURE["Cleanup correctness, cost, quota, safety"]
+    DECIDE{"Đủ bằng chứng mở rộng?"}
+    GROW["Mở thêm profiles và teams"]
+    FIX["Sửa contract và giảm rủi ro"]
+    DISC --> POL --> IMPL --> TEST --> PILOT --> MEASURE --> DECIDE
+    DECIDE -->|"Có"| GROW
+    DECIDE -->|"Chưa"| FIX
+    FIX -. "lặp lại" .-> POL
 ~~~
 
-## 20. Những sai lầm thường gặp
+## 26. Những anti-pattern cần tránh
 
-### 20.1. Dùng TTL nhưng không có owner
+| Anti-pattern | Tại sao nguy hiểm | Thiết kế thay thế |
+| --- | --- | --- |
+| **Tạo được nhưng không có TTL.** | Môi trường và chi phí tăng vô hạn. | Lease có owner và expiration từ lúc tạo. |
+| **Gắn label TTL là tự dọn xong.** | Không có controller hoặc không bao phủ resource ngoài cluster. | Lifecycle controller + inventory/reconciliation. |
+| **Chỉ dựa vào PR close webhook.** | Event có thể mất, lặp hoặc sai thứ tự. | Event-driven trigger kết hợp periodic reconciliation. |
+| **Xóa namespace rồi báo Deleted.** | DB, IP, volumes, credentials có thể còn. | Resource graph và verification từ provider. |
+| **Xóa tất cả resource có tên bắt đầu bằng PR ID.** | Trùng tên hoặc xóa shared resource. | Stable provider IDs, ownership và dependency validation. |
+| **Thời hạn sửa trực tiếp trên resource metadata.** | Mất authorization/audit và tạo nhiều nguồn sự thật. | ExtendLease API có generation và policy. |
+| **Gia hạn vô hạn bằng nút Renew.** | Preview trở thành môi trường lâu dài không được vận hành. | Max lifetime, budget, owner và approval ngoại lệ. |
+| **Chỉ đếm lần mở URL để phát hiện idle.** | Test nền bị ngắt hoặc môi trường được xem nhưng không có HTTP traffic. | Tín hiệu idle có hợp đồng, cảnh báo và grace. |
+| **Tự xóa mọi dữ liệu khi TTL hết.** | Vi phạm retention hoặc mất bằng chứng cần thiết. | Tách workload lifetime và data retention. |
+| **Luôn giữ snapshot “để phòng khi cần”.** | Chi phí và rủi ro dữ liệu tích lũy. | Retention policy, owner và thời hạn riêng. |
+| **Tự retry create/delete vô điều kiện.** | Resource trùng hoặc xóa sai khi provider timeout. | Idempotency, state tracking và read-before-retry. |
+| **Release quota ngay khi DeletePending.** | Tài nguyên cũ vẫn sống, tổng phân bổ bị vượt. | Quota reconciliation sau verified cleanup. |
+| **Chuyển sang Deleted để xóa cảnh báo lỗi.** | Che resource leak và làm sai báo cáo. | CleanupFailed, escalation và bằng chứng. |
+| **Một TTL cho mọi class.** | Xóa sớm demo/UAT hoặc giữ lâu preview không dùng. | Policy profiles theo mục đích và rủi ro. |
+| **Không có người vận hành cleanup.** | Workflow kẹt, không ai xử lý provider edge cases. | Capability owner, runbook và SLO phù hợp. |
+| **Tối ưu chi phí bất chấp DX.** | Developer liên tục recreate, mất test state và mất thời gian. | Đo cả usable preview time, cost và feedback. |
 
-Một timestamp expiry không giúp xử lý ngoại lệ hoặc trả lời ai cần được thông báo. Mọi environment phải có owner/team và service hoặc request gốc.
+## 27. Bài tập tình huống: hàng trăm môi trường tạm và quota bị kẹt
 
-### 20.2. Dùng inactivity dựa trên health check
+Một công ty có sáu nhóm backend, mỗi ngày mở nhiều PR. IDP đã hỗ trợ tạo preview với namespace, PostgreSQL managed, DNS và identity. Mỗi preview được đặt TTL 48 giờ bằng annotation trên namespace, trong khi script dọn chỉ tìm namespace quá hạn rồi chạy delete. Công ty gặp các vấn đề sau:
 
-Health check và metric scrape có thể chạy liên tục dù không có người sử dụng. Chỉ dùng hoạt động được xác thực và có ý nghĩa nghiệp vụ để reset idle timer.
+- Có 150 namespaces vừa bị xóa nhưng cloud billing vẫn ghi nhận nhiều database, IP và snapshots.
+- Một PR được merge nhưng webhook không đến; preview tiếp tục chạy thêm nhiều ngày.
+- Developer gia hạn từ portal nhưng cleanup job đồng thời đã bắt đầu, dẫn đến thông báo “extended” dù namespace bị xóa.
+- Một test suite đang chạy nền bị coi là idle và bị dừng giữa chừng.
+- Một shared broker bị xóa vì tên của nó chứa PR ID, ảnh hưởng hai môi trường khác.
+- Quota ledger trả slot ngay khi gửi delete, trong lúc managed database vẫn ở trạng thái Deleting.
+- Security team yêu cầu giữ một số evidence liên quan incident, nhưng script xóa cả log và backup.
 
-### 20.3. Xóa resource theo tên hoặc tag đơn lẻ
+### Nhiệm vụ
 
-Tên có thể trùng, tag có thể bị sửa và resource có thể được chia sẻ. Dùng provider ID, environment ID, generation và ownership mapping để xác định chính xác phạm vi.
+1. **Mô hình dữ liệu:** xác định environmentId, ownerTeamId, source PR, resourceRefs, ownership, policy version, expiresAt, generation và cleanupRunId cần có.
+2. **Chính sách thời gian:** phân biệt TTL từ Ready, idle timeout, grace, max lifetime, PR-close trigger và retention của evidence.
+3. **Race condition:** thiết kế ExtendLease và cleanup claim để không vừa gia hạn thành công vừa xóa cùng incarnation.
+4. **Khả năng chống mất sự kiện:** kết hợp SCM webhook và periodic reconciler ra sao?
+5. **Đồ thị tài nguyên:** phân loại namespace, DB, DNS, IAM, snapshots và shared broker thành delete/retained/shared-binding.
+6. **Thứ tự xóa:** cần đóng ingress, revoke identity, dừng jobs, giữ evidence, xóa resource và xác minh theo bước nào?
+7. **Partial failure:** khi database trả Deleting quá lâu, controller báo trạng thái gì, retry/escalate ra sao?
+8. **Quota:** khi nào reservation/allocation được giải phóng để không vượt hạn mức thực tế?
+9. **Idle detection:** làm sao tránh giết test suite chạy nền dù không có HTTP requests?
+10. **Đo lường:** chọn metric cho cleanup timeliness, completeness, accidental deletion, expired spend và developer satisfaction.
+11. **Ownership:** phân định platform team, security, data owner, infra/cloud và developer khi cần can thiệp thủ công.
+12. **Phát hành pilot:** nêu các failure tests bắt buộc trước khi mở auto-cleanup cho nhiều team.
 
-### 20.4. Coi namespace deletion là cleanup hoàn chỉnh
+### Hướng giải quyết tham khảo
 
-External database, disk, load balancer, DNS và credential có thể tồn tại bên ngoài namespace. Cần inventory và post-check trên tất cả provider liên quan.
+Nên tách **environment registry có thẩm quyền** khỏi namespace annotation; mỗi environment có lease generation, owner và resource graph. Lifecycle controller xác minh TTL/PR state, giành quyền delete atomically và thực hiện workflow theo dependency. Shared broker chỉ được gỡ binding; evidence/backup được giữ khi có retention hợp lệ với owner riêng. Cleanup run giữ trạng thái Deleting/CleanupFailed cho đến khi provider xác nhận. Quota được đối soát cùng inventory; webhook được bổ sung bằng periodic reconciliation. Developer có thông báo trước hạn, ExtendLease theo policy và đường hỗ trợ khi gặp conflict.
 
-### 20.5. Cho phép gia hạn vô hạn
+**Không có thời hạn TTL tối ưu chung cho tất cả.** Thiết kế cần căn cứ vào thời gian sử dụng thực, khả năng tái tạo, dữ liệu, chi phí và rủi ro.
 
-Gia hạn không có maximum lifetime làm mất ý nghĩa của môi trường tạm. Dùng inactivity timeout, max age và exception có approver.
+## 28. Checklist triển khai trước khi bật tự động cleanup
 
-### 20.6. Xóa dữ liệu trước khi lưu artifact cần thiết
+### Hợp đồng và dữ liệu
 
-Test report, log và snapshot có thể cần cho debugging hoặc audit. Xác định retention trước cleanup và tránh snapshot dữ liệu nhạy cảm không có lý do.
+- [ ] Environment ID và owner ổn định, có resource inventory và quan hệ shared/dedicated.
+- [ ] Định nghĩa rõ mốc TTL, expiresAt, max lifetime, grace và retention.
+- [ ] Có policy profile/version, quota và audit theo resource/environment.
+- [ ] Tạo, xem, gia hạn, dừng và xóa được qua API có kiểm quyền.
 
-### 20.7. Không kiểm tra operation đang chạy
+### Race, automation và độ tin cậy
 
-Cleanup có thể xóa môi trường trong lúc deploy hoặc test. Chặn operation mới, kiểm tra active run và đồng bộ lifecycle transition trước side effect.
+- [ ] Extend và Delete có generation/claim an toàn khi đồng thời.
+- [ ] SCM webhook được xác minh và có reconciliation dự phòng.
+- [ ] Cleanup có idempotency, retry/backoff, state persistence và failure escalation.
+- [ ] Resource-level verification kiểm tra cả cloud DB, LB, DNS, secrets và storage.
+- [ ] Không tự xóa shared resource khi còn consumers; retained data có owner/expiry riêng.
+- [ ] Quota chỉ release theo policy khi resource được xác minh dọn hoặc phân loại giữ hợp lệ.
 
-### 20.8. Đánh dấu Cleaned sau khi gửi lệnh delete
+### Bảo mật và trải nghiệm
 
-Provider API có thể trả operation pending hoặc delete thất bại. Chỉ chuyển Cleaned sau khi post-check xác nhận resource đã biến mất hoặc được xử lý theo retention/exception đã duyệt.
+- [ ] Quyền gia hạn/xóa tách với quyền deploy; machine identity được giới hạn.
+- [ ] Có cơ chế giữ evidence khi incident/legal/security policy yêu cầu.
+- [ ] Người dùng biết expiresAt, có thông báo, gia hạn và xem trạng thái cleanup.
+- [ ] Tính cả compute, managed services, storage, logs và network trong báo cáo chi phí.
+- [ ] Có runbook, support owner, metrics và bài kiểm thử xóa nhầm.
 
-### 20.9. Không phục hồi cleanup workflow
+Nếu chưa thỏa các điều kiện an toàn, có thể bắt đầu bằng **report-only mode**: phát hiện môi trường quá hạn, gắn owner, đề xuất cleanup và kiểm chứng mapping trước khi tự động xóa tài nguyên thật. Sau đó mở auto-cleanup cho một profile synthetic ít rủi ro, rồi mở rộng theo bằng chứng.
 
-Worker có thể chết giữa các bước. Nếu không có checkpoint và idempotency, retry có thể bỏ sót resource hoặc xóa lặp. Lưu trạng thái từng step và reconcile với provider.
+## 29. Ghi nhớ
 
-## 21. Lộ trình triển khai
+- **TTL là hợp đồng sử dụng**, không chỉ annotation hoặc cron schedule; cần owner, expiresAt, policy version, max lifetime và điều kiện gia hạn rõ ràng.
+- **Không đánh đồng environment lifetime với data retention.** Workload có thể bị xóa trong khi một phần bằng chứng cần giữ hợp lệ, có owner và thời hạn riêng.
+- **Tự động cleanup phải đa nguồn và có đối soát:** PR/webhook, timer và owner request đều có thể kích hoạt; reconciler xử lý sự kiện mất hoặc trạng thái drift.
+- **Dọn theo đồ thị tài nguyên và quyền sở hữu**, không theo tiền tố tên hay namespace đơn lẻ. Shared resource không được xóa vì một consumer hết hạn.
+- **Gia hạn và xóa phải chống race** bằng generation/claim/fencing hoặc cơ chế giao dịch tương đương; không báo gia hạn thành công khi xóa đã bước vào giai đoạn không thể đảo ngược.
+- **Đã gửi Delete chưa phải Deleted.** Cần xác minh provider/resource state, xử lý partial failures, retry an toàn và ghi CleanupFailed khi còn phần chưa dọn.
+- **Quota, IAM, DNS, backups và billing cần đối soát** theo kết quả cleanup thực. Release quota quá sớm có thể gây vượt hạn mức hoặc che tài nguyên mồ côi.
+- **Pause/scale-to-zero không thay thế expiration.** Dữ liệu, storage, network và quyền có thể tiếp tục tồn tại hoặc phát sinh chi phí.
+- **IDP là sản phẩm nội bộ:** thông báo trước hạn, gia hạn theo quyền, trạng thái minh bạch, hỗ trợ và đo DX quan trọng ngang với tiết kiệm chi phí.
 
-Có thể triển khai quản lý thời hạn môi trường theo từng giai đoạn:
-
-1. **Phân loại environment:** xác định preview, CI test, sandbox, demo, shared integration và môi trường dài hạn.
-2. **Chuẩn hóa metadata:** tạo environment ID, owner, service, profile, TTL, max age, resource mapping và policy version.
-3. **Thiết lập registry:** lưu lifecycle state và timestamps trong nguồn bền vững.
-4. **Gắn labels/tags:** liên kết resource provider với environment ID và owner.
-5. **Xây expiry scheduler:** tìm môi trường hết hạn và claim có điều kiện.
-6. **Tạo portal lifecycle:** hiển thị TTL, renewal, exception, cost và cleanup status.
-7. **Triển khai notification/grace period:** cho owner biết trước khi cleanup.
-8. **Xây dependency-aware cleanup workflow:** có checkpoint, idempotency, retry và post-check.
-9. **Bắt đầu với preview/CI:** chọn resource dễ tái tạo, dữ liệu synthetic và phạm vi ít rủi ro.
-10. **Mở rộng sang sandbox:** bổ sung inactivity timeout, renewal và quota.
-11. **Bổ sung discovery/reconciliation:** tìm resource còn sót hoặc được tạo ngoài luồng.
-12. **Đo lường và tinh chỉnh:** theo dõi cleanup lag, orphan cost, false cleanup và developer interruption.
-
-Nên chạy chế độ report-only trước khi bật delete tự động. Trong giai đoạn này, scheduler chỉ tạo candidate và báo cáo resource sẽ bị dọn; owner có thể xác nhận mapping, dependency và policy. Sau khi false positive ở mức chấp nhận được, bật cleanup cho một nhóm environment nhỏ rồi mở rộng.
-
-## 22. Checklist trước khi bật auto cleanup
-
-- [ ] Mỗi môi trường có ID ổn định, owner, service và environment class.
-- [ ] TTL, start time, expiry và maximum lifetime được định nghĩa rõ.
-- [ ] Policy version và renewal rule được lưu trong registry.
-- [ ] Resource được gắn environment ID và provider identity.
-- [ ] Shared/external/retained resource được phân loại.
-- [ ] Có dependency graph hoặc cleanup adapter theo loại resource.
-- [ ] Có grace period và thông báo phù hợp.
-- [ ] Renewal và cleanup transition được đồng bộ bằng conditional update/lease.
-- [ ] Cleanup worker kiểm tra generation và state ngay trước side effect.
-- [ ] Mỗi bước cleanup có checkpoint, idempotency và retry policy.
-- [ ] Artifact, log, snapshot và data retention được xác định trước.
-- [ ] Secret, token và workload identity được revoke đúng semantics.
-- [ ] Có post-check và trạng thái CleanupFailed cho partial cleanup.
-- [ ] Discovery có thể tìm resource còn sót sau cleanup.
-- [ ] Có audit trail, dashboard, alert và kill switch.
-- [ ] Đã thử nghiệm worker restart, webhook trùng, renewal race và provider timeout.
-- [ ] Đã chạy report-only và pilot trước khi mở rộng.
-
-## 23. Nguyên tắc thực hành
-
-- Gắn mỗi môi trường tạm với owner, service, mục đích, environment ID và nguồn yêu cầu.
-- Phân biệt TTL, inactivity timeout, grace period và maximum lifetime.
-- Chọn policy theo loại môi trường; staging hoặc shared integration không tự động là ephemeral.
-- Tính expiry theo mốc rõ ràng và lưu timestamp có timezone.
-- Cho phép renewal theo quyền, hoạt động, quota, budget và maximum lifetime.
-- Dùng event để phản ứng nhanh và scheduler để phát hiện expiry bị bỏ lỡ.
-- Lưu lifecycle state trong registry bền vững; không dựa vào timer trong process.
-- Dùng dependency graph và ownership mode để dọn đúng thứ tự, bảo vệ shared resource.
-- Lưu artifact cần thiết và áp retention trước khi xóa dữ liệu.
-- Thu hồi credential và quyền tạm theo đúng semantics của provider.
-- Làm cleanup idempotent, có checkpoint, retry và post-check.
-- Đồng bộ cleanup với deploy/test đang chạy bằng lifecycle state, lease và generation.
-- Chỉ đánh dấu Cleaned khi đã xác minh phạm vi tài nguyên bắt buộc.
-- Đo cleanup lag, orphan cost, partial failure và developer interruption.
-
-Quản lý thời hạn và tự động dọn môi trường tạm giúp IDP giữ được tốc độ self-service mà không để tài nguyên thử nghiệm tích lũy vô hạn. Khi mỗi môi trường có owner, TTL, policy và dependency rõ ràng, platform có thể thông báo đúng lúc, xử lý gia hạn có kiểm soát và thu hồi theo workflow có thể phục hồi. Discovery và post-check xác nhận kết quả cuối cùng, còn metadata và audit giúp tổ chức biết môi trường nào đã tồn tại, ai sử dụng và tài nguyên nào đã được thu hồi.
-
+**Câu hỏi tự ôn tập:** Một PR preview đã hết TTL, developer vừa yêu cầu gia hạn, cloud database đang ở trạng thái Deleting và bản backup phải giữ để điều tra sự cố. Hãy mô tả **thứ tự kiểm tra lease/policy, xử lý race, thu hồi quyền, phân loại dữ liệu, trạng thái cleanup, quota và thông báo owner** để không vừa báo gia hạn thành công vừa phá hủy môi trường, đồng thời không giữ tài nguyên mồ côi vô hạn.

@@ -1,221 +1,1045 @@
 # Giữ giao diện dễ truy cập và dùng được cho nhiều nhóm kỹ năng
 
-Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, yêu cầu tài nguyên và triển khai phần mềm qua những lộ trình chuẩn. Developer portal thường là điểm tiếp xúc chính để người dùng khám phá service catalog, chọn template, nhập thông tin, theo dõi yêu cầu và tìm hướng dẫn. Nếu giao diện khó hiểu, khó điều hướng hoặc chỉ phù hợp với người đã quen nền tảng, người dùng sẽ quay lại hỏi trực tiếp nhóm vận hành. Khi đó, khả năng tự phục vụ tồn tại về mặt kỹ thuật nhưng chưa tạo ra trải nghiệm tự phục vụ thực sự.
+## 1. Vì sao giao diện IDP phải phục vụ nhiều cách làm việc?
 
-Một giao diện tốt cần hỗ trợ nhiều mức kỹ năng, nhiều cách tiếp cận và nhiều hoàn cảnh sử dụng. Người mới cần hiểu thuật ngữ, biết phải bắt đầu từ đâu và nhận được hướng dẫn khi gặp lỗi. Người có kinh nghiệm cần tìm nhanh chức năng, tái sử dụng cấu hình và thực hiện tác vụ lặp lại hiệu quả. Người dùng công nghệ hỗ trợ cần có thể điều hướng bằng bàn phím, trình đọc màn hình và các thiết lập hiển thị phù hợp. Các nhóm này có thể dùng chung một sản phẩm nếu giao diện có cấu trúc nhất quán, thông tin rõ ràng và cho phép chọn mức chi tiết phù hợp.
+Một **Internal Developer Platform (IDP)** được xây dựng để giảm công sức tạo dịch vụ, cấp tài nguyên và triển khai ứng dụng. Tuy nhiên, nếu chỉ những kỹ sư quen Kubernetes, Terraform hay cloud console mới có thể dùng thành thạo, nền tảng chưa thực sự đạt mục tiêu **tự phục vụ**.
 
-## 1. Hiểu các nhóm người dùng và bối cảnh sử dụng
+Hãy xét cùng một nhiệm vụ: "Cấp một database cho dịch vụ `orders-api` ở staging".
 
-Không nên thiết kế portal dựa trên giả định rằng mọi lập trình viên có cùng kiến thức về hạ tầng, cùng quyền truy cập hoặc cùng mục tiêu. Một người mới vào tổ chức có thể hiểu ngôn ngữ lập trình nhưng chưa biết quy ước đặt tên, môi trường hay quy trình bảo mật nội bộ. Một kỹ sư nền tảng có thể cần thao tác nhanh với nhiều dịch vụ và muốn dùng API hoặc CLI. Một trưởng nhóm có thể quan tâm đến quyền sở hữu, chi phí và trạng thái triển khai. Người dùng công nghệ hỗ trợ có thể cần điều hướng hoàn toàn bằng bàn phím.
+- **Developer mới vào tổ chức** biết database dùng để làm gì nhưng chưa biết kiến trúc cloud nội bộ, tên cluster hay quota.
+- **Developer giàu kinh nghiệm** muốn hoàn thành bằng vài lệnh CLI hoặc một manifest lưu trong repository, không muốn đi qua nhiều màn hình giải thích.
+- **Người chủ yếu làm ứng dụng** hiểu dữ liệu và kết nối nhưng không muốn quyết định IAM, subnet hay backup controller.
+- **SRE/platform engineer** cần xem plan, trạng thái, diagnostic và ảnh hưởng để điều tra hoặc review.
+- **Người dùng bàn phím, screen reader, phóng to màn hình hoặc có hạn chế vận động/thị giác** cần mọi chức năng quan trọng có thể nhận biết và thao tác, không phụ thuộc vào chuột, màu sắc hay hiệu ứng.
+- **Người sử dụng CLI trong CI hoặc đường truyền chậm** cần phản hồi bền vững, thao tác có thể tiếp tục và output máy đọc được.
 
-Trước khi thiết kế, hãy xác định các nhóm và công việc thường gặp:
+Tất cả đều có một nhu cầu nghiệp vụ tương tự, nhưng **bối cảnh, trình độ chuyên môn, công cụ quen thuộc và điều kiện tiếp cận khác nhau**. Một IDP tốt không bắt họ học mọi chi tiết triển khai trước khi hoàn thành tác vụ, cũng không giới hạn người thành thạo vào một wizard quá chậm.
 
-| Nhóm người dùng | Nhu cầu phổ biến | Trở ngại giao diện cần giảm |
-|---|---|---|
-| Lập trình viên mới | Tìm hướng dẫn, chọn template, tạo dịch vụ đầu tiên | Thuật ngữ nội bộ, thiếu ngữ cảnh, không biết bước tiếp theo |
-| Lập trình viên đã quen nền tảng | Tạo và cập nhật nhiều dịch vụ, theo dõi yêu cầu | Quá nhiều bước lặp lại, tìm kiếm kém, thiếu khả năng tái sử dụng |
-| Người phụ trách dịch vụ | Quản lý ownership, môi trường, tài nguyên và trạng thái | Thông tin phân tán, không rõ trách nhiệm và liên kết vận hành |
-| Nhóm vận hành hoặc nền tảng | Hỗ trợ người dùng, quản lý template và xử lý lỗi | Thiếu mã yêu cầu, thiếu ngữ cảnh và khó truy vết lịch sử |
-| Người dùng công nghệ hỗ trợ | Hoàn thành cùng tác vụ bằng bàn phím hoặc trình đọc màn hình | Điều khiển không có nhãn, thứ tự focus sai, thông báo trạng thái không được đọc |
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP là **sản phẩm nội bộ** hỗ trợ lập trình viên tự tạo service, cấp tài nguyên và triển khai qua các *golden paths*, kết hợp service catalog, template, self-service API, policy, vận hành và đo trải nghiệm developer. Vì thế, **tính dễ truy cập (accessibility)** và **khả năng sử dụng (usability)** phải là thuộc tính thiết kế của toàn hành trình, không phải vài tinh chỉnh giao diện ở cuối dự án.
 
-Hãy phỏng vấn người dùng trong từng nhóm và quan sát họ thực hiện công việc thật. Hỏi họ đang cố hoàn thành điều gì, thông tin nào họ không hiểu, ở đâu họ phải nhờ trợ giúp và cách họ biết công việc đã hoàn tất. Những quan sát này có giá trị hơn việc chỉ hỏi người dùng thích màu sắc hoặc bố cục nào.
+**Nguyên tắc:** giữ **cùng khả năng, cùng quy tắc và cùng sự thật vận hành**, nhưng cho phép nhiều cách tiếp cận phù hợp trình độ và nhu cầu của người dùng.
 
-## 2. Tổ chức điều hướng theo công việc của lập trình viên
+### Kết quả học tập
 
-Người dùng thường nghĩ theo công việc cần làm, chẳng hạn “tạo một dịch vụ”, “tìm database được hỗ trợ” hoặc “xem lần triển khai gần nhất”. Họ không nhất thiết biết tên nhóm nội bộ sở hữu từng hệ thống. Vì vậy, cấu trúc điều hướng nên phản ánh mục tiêu và hành trình phổ biến.
+Sau bài này, bạn có thể:
 
-Một cấu trúc portal tham khảo:
+1. Phân biệt accessibility, usability, learnability và hiệu quả thao tác trong IDP.
+2. Thiết kế portal đơn giản cho tác vụ phổ biến nhưng không cản trở người dùng thành thạo.
+3. Áp dụng các nguyên tắc trợ năng vào form, catalog, workflow, plan và trang trạng thái.
+4. Thiết kế trải nghiệm nhất quán giữa portal, CLI, API và Git mà không ép tất cả kênh giống nhau.
+5. Thiết lập kiểm thử, tiêu chí chấp nhận và phép đo DX cho những nhóm người dùng khác nhau.
+6. Nhận diện anti-pattern: giao diện chỉ dùng chuột, lỗi chỉ báo bằng màu, tài liệu quá kỹ thuật, lựa chọn nâng cao không kiểm soát và trạng thái không thể tìm lại.
 
-| Khu vực | Nội dung | Câu hỏi người dùng có thể trả lời |
-|---|---|---|
-| Trang chủ | Hành động phổ biến, yêu cầu gần đây, thông báo quan trọng | Tôi có thể bắt đầu từ đâu? |
-| Service catalog | Dịch vụ, chủ sở hữu, tài liệu, API và phụ thuộc | Dịch vụ này là gì và ai phụ trách? |
-| Tạo mới | Template và lộ trình được hỗ trợ | Tôi cần chọn mẫu nào để bắt đầu? |
-| Tài nguyên | Cơ sở dữ liệu, storage, môi trường và quota | Tôi có thể yêu cầu tài nguyên nào? |
-| Triển khai | Pipeline, môi trường, lịch sử phát hành và trạng thái | Phiên bản của tôi đang ở đâu? |
-| Yêu cầu của tôi | Yêu cầu đang chạy, đã hoàn tất hoặc cần hành động | Yêu cầu đã được xử lý đến bước nào? |
-| Hướng dẫn và hỗ trợ | Tài liệu, câu hỏi thường gặp và kênh hỗ trợ | Tôi tìm trợ giúp ở đâu? |
+## 2. "Dễ truy cập" và "dễ dùng" không đồng nghĩa
 
-Tên mục điều hướng nên dùng từ quen thuộc và nhất quán. Nếu tổ chức sử dụng một thuật ngữ nội bộ như “golden path”, cần giải thích ngắn gọn lần đầu xuất hiện, chẳng hạn “Lộ trình chuẩn (golden path) là cách được khuyến nghị để tạo và vận hành một loại dịch vụ”. Không nên buộc người dùng phải hiểu cấu trúc đội ngũ nội bộ mới tìm được chức năng.
+Các khái niệm có liên hệ nhưng giải quyết những rào cản khác nhau.
 
-Điều hướng chính nên ổn định giữa các trang. Người dùng cần nhận biết vị trí hiện tại, quay lại được trang trước và tìm thấy các thao tác thường dùng mà không phải ghi nhớ một chuỗi đường dẫn. Breadcrumb có ích với cấu trúc nhiều tầng; thanh tìm kiếm có ích khi catalog có nhiều mục; bộ lọc nên dùng tên và giá trị dễ hiểu.
+| Thuộc tính | Câu hỏi đánh giá | Ví dụ trong IDP |
+| --- | --- | --- |
+| **Accessibility** | Người dùng với năng lực, thiết bị hoặc công nghệ hỗ trợ khác nhau có tiếp cận chức năng được không? | Dùng bàn phím để chọn service, screen reader biết lỗi field |
+| **Usability** | Người dùng có hoàn thành tác vụ đúng, dễ và ít sai không? | Tạo DB đúng profile, hiểu tác động, không phải nhờ platform |
+| **Learnability** | Người mới có hiểu cách làm sau một lượng hướng dẫn hợp lý không? | Form hỏi nhu cầu thay vì tham số cloud |
+| **Efficiency** | Người thành thạo có thao tác nhanh, ít lặp lại không? | CLI/manifest và khả năng tái sử dụng cấu hình |
+| **Discoverability** | Người dùng có tìm được chức năng, trạng thái và trợ giúp không? | Service catalog có nút "Thêm database", links vận hành |
+| **Consistency** | Cùng hành động có ý nghĩa và guardrail giống nhau không? | Profile và quyền nhất quán qua portal/API/CLI |
+| **Recoverability** | Khi lỗi hoặc gián đoạn, người dùng có tự sửa/tiếp tục không? | Giữ input, operation ID và hướng phục hồi |
 
-## 3. Thiết kế cho nhiều mức kỹ năng bằng progressive disclosure
+Một trang dùng bàn phím hoàn hảo vẫn có thể **khó dùng** nếu form bắt developer nhập tên subnet. Ngược lại, form ngắn với nhãn rõ vẫn **không accessible** nếu nút Submit chỉ kích hoạt bằng chuột hoặc thông báo lỗi không tới screen reader.
 
-Progressive disclosure là cách hiển thị thông tin theo nhu cầu: trước tiên đưa ra những lựa chọn cần thiết để hoàn thành công việc phổ biến, sau đó cho phép mở phần cấu hình nâng cao khi người dùng cần. Cách này giúp người mới không bị choáng bởi quá nhiều trường, đồng thời người có kinh nghiệm vẫn tiếp cận được tùy chọn chuyên sâu.
+### Không đánh đồng nhóm kỹ năng với năng lực cá nhân
 
-Ví dụ, biểu mẫu tạo dịch vụ có thể chia thành các phần:
+Một người có kinh nghiệm backend có thể mới hoàn toàn với nền tảng của tổ chức. Một SRE có thể chỉ lần đầu dùng một capability dữ liệu. Một developer dùng screen reader vẫn có thể là chuyên gia CLI. Vì vậy:
 
-1. **Thông tin cơ bản:** tên dịch vụ, mô tả, nhóm sở hữu và template.
-2. **Môi trường:** môi trường phát triển cần tạo và mức tài nguyên phù hợp.
-3. **Cấu hình nâng cao:** biến môi trường, kết nối, chính sách triển khai hoặc tùy chọn đặc thù.
-4. **Xem lại:** tóm tắt lựa chọn, quyền, chi phí ước tính nếu có và điều kiện cần xác nhận.
+- Không dựa vào chức danh để mặc định ẩn quyền truy cập chức năng.
+- Không xem người mới cần wizard là "ít giỏi".
+- Không tự động hiện quá nhiều lựa chọn nâng cao chỉ vì user có role admin.
+- Không cho rằng có kinh nghiệm đồng nghĩa không cần mô tả rủi ro và thông báo trạng thái.
+- Không suy đoán nhu cầu trợ năng từ danh tính hoặc hồ sơ người dùng.
 
-Các giá trị mặc định có thể giúp người mới bắt đầu nhanh hơn, nhưng phải hiển thị để người dùng biết nền tảng sẽ tạo ra cấu hình nào. Tùy chọn nâng cao không được che giấu yêu cầu bảo mật, chi phí hoặc giới hạn quan trọng. Nếu một trường bắt buộc vì policy, hãy giải thích lý do và cho biết cách đáp ứng.
+**Thiết kế theo nhiệm vụ, mức độ quen thuộc với capability và điều kiện sử dụng**, không theo nhãn cố định gắn cho con người.
 
-Không nên dùng “chế độ người mới” và “chế độ chuyên gia” như hai sản phẩm tách biệt nếu chỉ khác nhau ở lượng thông tin hiển thị. Hãy xây một cấu trúc chung có mức chi tiết linh hoạt. Ví dụ, người dùng có thể bắt đầu với template được khuyến nghị, rồi mở phần cấu hình nâng cao khi có nhu cầu cụ thể.
+## 3. Xác định các nhóm hành trình cần hỗ trợ
 
-## 4. Giúp người dùng chọn đúng template và lộ trình
+Trước khi vẽ form, nhóm platform cần hiểu **ai đang hoàn thành việc gì** và bước nào gây khó.
 
-Service catalog và template catalog thường là nơi người dùng phải đưa ra quyết định đầu tiên. Danh sách chỉ có tên kỹ thuật như `service-a`, `web-v2` hoặc `standard-stack` không đủ để người dùng hiểu lựa chọn nào phù hợp.
+| Hành trình | Nhu cầu chính | Hỗ trợ cần thiết |
+| --- | --- | --- |
+| Developer lần đầu tạo service | Tìm template phù hợp, hiểu output và chuẩn tổ chức | Guided flow, ví dụ, thuật ngữ gần công việc |
+| Developer thường xuyên cấp môi trường thử | Hoàn thành nhanh, tái dùng cấu hình | Defaults, clone request, CLI, TTL rõ |
+| Developer triển khai production | Hiểu quyền, policy, blast radius, review | Preview, checklist tác động, PR và approvals |
+| Developer điều tra lỗi | Tìm operation, đúng log/trace, runbook và hỗ trợ | Deep links, mã lỗi, trạng thái bền vững |
+| Platform operator | Chẩn đoán và phục hồi qua nhiều resource | Chi tiết kỹ thuật có phân quyền, audit |
+| CI automation | Gửi yêu cầu và chờ kết quả có thể kiểm tra | Schema/API/CLI ổn định, exit codes, idempotency |
+| Người dùng công nghệ hỗ trợ | Truy cập đầy đủ mọi bước và trạng thái | Semantic labels, keyboard, focus, live announcements |
+| Người dùng đường truyền chậm hoặc màn hình nhỏ | Không mất công việc, nội dung gọn và phản hồi rõ | Tải theo nhu cầu, resume, responsive/reflow |
 
-Mỗi template nên có mô tả ngắn gọn và thông tin so sánh:
+Đây là những **bối cảnh sử dụng**, có thể chồng lấp. Một người có thể sử dụng portal hướng dẫn cho capability mới và CLI cho capability quen thuộc.
 
-- Loại ứng dụng hoặc tình huống phù hợp.
-- Thành phần được tạo, chẳng hạn repository, pipeline, manifest và môi trường.
-- Ngôn ngữ, runtime hoặc framework được hỗ trợ.
-- Nhóm hoặc kênh hỗ trợ và người sở hữu template.
-- Phiên bản, trạng thái hỗ trợ và ngày cập nhật.
-- Yêu cầu quyền, môi trường, chi phí hoặc giới hạn có liên quan.
-- Liên kết đến hướng dẫn và ví dụ.
+### Nghiên cứu bằng tác vụ thật
 
-Tìm kiếm nên hỗ trợ tên thường dùng, tên kỹ thuật và từ đồng nghĩa. Bộ lọc theo loại dịch vụ, ngôn ngữ, môi trường hoặc trạng thái hỗ trợ giúp thu hẹp kết quả. Nếu không tìm thấy kết quả, giao diện nên gợi ý cách thay đổi từ khóa hoặc đường dẫn yêu cầu hỗ trợ; không nên chỉ hiện một trang trống.
+Thay vì chỉ hỏi "UI có dễ dùng không?", quan sát cách người dùng thực hiện một công việc cụ thể:
 
-Nhãn “Được khuyến nghị” hoặc “Đang hỗ trợ” cần có ý nghĩa rõ ràng. Không dùng nhãn gây hiểu nhầm rằng một template đã được kiểm tra bảo mật hoặc phù hợp với mọi loại ứng dụng nếu điều đó chưa được xác minh. Trạng thái ngừng hỗ trợ cần đi kèm thông tin phiên bản thay thế và thời hạn chuyển đổi nếu có.
+1. Tìm nơi yêu cầu database cho một service.
+2. Chọn owner, môi trường, phân loại dữ liệu và profile phù hợp.
+3. Hiểu yêu cầu nào có thể tự áp dụng, yêu cầu nào cần review.
+4. Kiểm tra tác động/chi phí trước khi xác nhận.
+5. Tìm lại operation khi đã đóng tab.
+6. Xử lý lỗi quota hoặc điều kiện policy.
+7. Chuyển từ portal sang CLI hoặc Git mà không mất ngữ cảnh.
 
-## 5. Viết biểu mẫu rõ ràng và giảm lỗi đầu vào
+Đo kết quả, các điểm phải tra cứu, số lỗi và mức hiểu rủi ro. Với thử nghiệm trợ năng, cần người sử dụng thực tế công nghệ hỗ trợ phù hợp; chạy công cụ quét tự động **không thay thế trải nghiệm người dùng**.
 
-Biểu mẫu self-service là hợp đồng giữa người dùng và nền tảng. Mỗi trường cần có nhãn, mô tả khi cần, định dạng mong đợi và trạng thái bắt buộc hoặc tùy chọn. Đừng dùng placeholder thay cho nhãn vì nội dung placeholder biến mất khi người dùng nhập dữ liệu và có thể không được công nghệ hỗ trợ đọc như một nhãn.
+## 4. Nguyên tắc kiến trúc: một capability contract, nhiều cách tương tác
 
-Ví dụ, thay vì chỉ hiển thị trường `ownerTeam`, giao diện có thể dùng:
+Muốn hỗ trợ cả người mới và người thành thạo, hãy tách **mô hình miền** khỏi **cách trình bày**.
 
-```text
-Nhóm sở hữu dịch vụ *
-Chọn nhóm chịu trách nhiệm vận hành và nhận thông báo khi dịch vụ gặp sự cố.
-[ Chọn một nhóm                         v ]
-```
+~~~mermaid
+flowchart TD
+    Intent["Developer intent"] --> Contract["Capability request contract"]
+    Portal["Portal guided UI"] --> Contract
+    CLI["CLI / scripts"] --> Contract
+    Git["Git manifest / PR"] --> Contract
+    APIClient["API clients"] --> Contract
+    Contract --> Schema["Schema & normalization"]
+    Schema --> Policy["Identity, policy, quota, approval"]
+    Policy --> Plan["Plan / preview"]
+    Plan --> Workflow["Provisioning / deploy"]
+    Workflow --> State["Operation + resource status"]
+    State --> Portal
+    State --> CLI
+    State --> Git
+    State --> APIClient
+~~~
 
-Các nguyên tắc quan trọng:
+Cùng một capability "managed relational database" có thể được yêu cầu bằng form, CLI hay Git. Nền tảng phải giữ thống nhất:
 
-- Đặt nhãn gần trường nhập và dùng ngôn ngữ nhất quán.
-- Đánh dấu trường bắt buộc rõ ràng và giải thích điều kiện nếu không hiển nhiên.
-- Chỉ yêu cầu dữ liệu người dùng thực sự cần quyết định; tự điền dữ liệu đã biết từ danh tính hoặc ngữ cảnh khi phù hợp.
-- Cung cấp ví dụ định dạng, giới hạn độ dài và giá trị cho phép trước khi gửi.
-- Giữ lại dữ liệu hợp lệ khi có lỗi để người dùng không phải nhập lại toàn bộ.
-- Với biểu mẫu dài, chia thành các bước có tiêu đề và cho biết tiến độ.
-- Trước hành động có tác động lớn, hiển thị tóm tắt để người dùng kiểm tra.
+- **Tên capability và ngữ nghĩa input**: `size: standard` không đổi nghĩa theo kênh.
+- **Giá trị mặc định**: backend quyết định hoặc công bố rõ; UI không tự tạo default khác.
+- **Validation và policy**: backend kiểm tra quyền/quota/guardrail cho mọi kênh.
+- **Operation state**: request accepted khác resource READY.
+- **Error codes và next actions**: có thể hiện khác hình thức nhưng cùng nguyên nhân.
+- **Lifecycle**: chỉnh sửa, thu hồi, backup, TTL và ownership.
+- **Audit**: actor, request, review và kết quả bất kể kênh.
 
-Kiểm tra đầu vào nên diễn ra gần trường liên quan và có thông báo cụ thể. “Yêu cầu không hợp lệ” không đủ hữu ích. Hãy nêu trường nào sai, lý do và cách sửa, ví dụ “Tên dịch vụ chỉ được dùng chữ thường, số và dấu gạch nối; không bắt đầu hoặc kết thúc bằng dấu gạch nối”. Các lỗi phụ thuộc vào trạng thái máy chủ như tên đã tồn tại hoặc quota thay đổi cần được kiểm tra lại khi gửi.
+**Accessibility không có nghĩa mọi thứ phải làm trong portal**; nhưng cũng **không được yêu cầu dùng CLI** để hoàn thành một bước thiết yếu mà portal quảng bá là hỗ trợ end-to-end, nếu đối tượng của portal cần khả năng đó.
 
-## 6. Cung cấp hướng dẫn đúng thời điểm
+## 5. Bắt đầu từ ngôn ngữ công việc, không phải danh sách thông số hạ tầng
 
-Người mới cần học quy ước và khái niệm nội bộ, nhưng không nên phải rời hành trình để đọc một tài liệu dài mới hiểu từng trường. Hướng dẫn ngắn ngay cạnh lựa chọn sẽ giúp người dùng ra quyết định khi thông tin còn liên quan.
+Người lần đầu dùng IDP không nên phải biết `subnet ID`, `Terraform workspace`, `security group ID`, `chart values` để nói "Tôi cần database cho ứng dụng".
 
-Có thể sử dụng:
+### So sánh hai biểu mẫu
 
-- Mô tả một câu dưới tiêu đề hoặc trường nhập.
-- Ví dụ giá trị hợp lệ và liên kết đến hướng dẫn chi tiết.
-- Giải thích thuật ngữ bằng tooltip hoặc phần trợ giúp có thể mở bằng bàn phím.
-- Checklist trước khi bắt đầu hành trình.
-- Bản xem trước kết quả sẽ được tạo.
-- Hướng dẫn xử lý lỗi gắn với chính lỗi vừa xuất hiện.
+| Form nặng chi tiết triển khai | Form theo capability |
+| --- | --- |
+| Chọn cloud project và VPC ID | Chọn service sở hữu tài nguyên |
+| Nhập instance family và storage class | Chọn quy mô theo mô tả workload |
+| Chọn network policy IDs | Chọn những service được phép kết nối |
+| Chọn backup schedule expression | Chọn mức giữ sao lưu/mục tiêu phục hồi đã hỗ trợ |
+| Chọn Helm/Terraform module version | Chọn capability/template version được hỗ trợ |
+| Tự mở dashboard để biết kết quả | Nhận operation ID và trạng thái READY theo hợp đồng |
 
-Hướng dẫn cần phân biệt nội dung bắt buộc và nội dung tham khảo. Ví dụ, nếu người dùng phải có quyền trong một nhóm trước khi tạo dịch vụ, hãy nói rõ cách kiểm tra hoặc yêu cầu quyền. Nếu một giá trị chỉ là khuyến nghị, hãy nói đó là khuyến nghị và giải thích lợi ích.
+Form theo capability vẫn cho xem **những gì sẽ tạo, quyền, chi phí và rủi ro** ở bước preview. Giảm kiến thức cần nhập không được đánh đổi bằng việc che giấu tác động.
 
-Tài liệu chi tiết nên có chủ sở hữu, phiên bản và liên kết từ nơi người dùng cần đến. Một portal với hướng dẫn lỗi thời hoặc link hỏng làm giảm niềm tin, ngay cả khi biểu mẫu và API hoạt động đúng.
+### Cách đặt nhãn có ích
 
-## 7. Thiết kế phản hồi, trạng thái và thông báo lỗi dễ hiểu
+**Kém:** "StorageClass", "IRSA Role ARN", "Node Selector".
 
-Nhiều hành trình IDP chạy bất đồng bộ. Sau khi gửi yêu cầu, người dùng cần biết nền tảng đã tiếp nhận hay chưa, đang thực hiện bước nào, có cần họ hành động hay không và khi nào có thể tiếp tục. Trạng thái như `accepted`, `validating`, `provisioning`, `ready`, `rejected` hoặc `failed` nên được diễn giải bằng ngôn ngữ người dùng.
+**Tốt hơn ở guided flow:** "Dung lượng lưu trữ dự kiến", "Dịch vụ được phép truy cập", "Yêu cầu về tính sẵn sàng".
 
-| Trạng thái hệ thống | Cách diễn đạt trên giao diện | Thông tin nên cung cấp |
-|---|---|---|
-| `accepted` | Đã tiếp nhận yêu cầu | Mã yêu cầu và thời điểm gửi |
-| `validating` | Đang kiểm tra thông tin và quyền | Bước đang thực hiện |
-| `provisioning` | Đang tạo dịch vụ và tài nguyên | Các bước đã hoàn tất và bước đang chạy |
-| `ready` | Dịch vụ đã sẵn sàng | Liên kết repository, catalog, môi trường và tài liệu |
-| `rejected` | Yêu cầu chưa đáp ứng điều kiện | Lý do, quy tắc liên quan và cách khắc phục |
-| `failed` | Có lỗi khi thực hiện yêu cầu | Bước lỗi, mã theo dõi, phần việc đã hoàn tất và hướng tiếp theo |
+Khi cần chuyên môn, hiển thị tên kỹ thuật trong phần chi tiết hoặc tài liệu tham chiếu. Mục đích là **giảm gánh nặng dịch thuật trong đầu người dùng**, không xóa thông tin chuyên môn có giá trị.
 
-Thông báo lỗi nên dùng ngôn ngữ bình tĩnh, mô tả hành động người dùng có thể thực hiện và tránh đổ lỗi. Nếu lỗi cần nhóm nền tảng xử lý, cung cấp request ID và nút hoặc liên kết để gửi thông tin hỗ trợ. Không hiển thị stack trace, token, secret hoặc chi tiết hạ tầng nhạy cảm trong giao diện người dùng.
+## 6. Progressive disclosure: đơn giản mặc định, sâu khi cần
 
-Với thao tác dài, không chỉ dùng spinner vô thời hạn. Hãy hiển thị trạng thái có ý nghĩa, thời điểm cập nhật gần nhất và khả năng rời trang mà không mất yêu cầu. Nếu có thể hủy, cần nêu rõ thao tác hủy ảnh hưởng thế nào đến tài nguyên đã tạo. Nếu người dùng cần phê duyệt hoặc bổ sung thông tin, trạng thái phải chỉ ra ai cần làm gì.
+*Progressive disclosure* là cung cấp trước các lựa chọn cần thiết và mở thêm chi tiết khi nhiệm vụ đòi hỏi, không phải giấu chức năng khỏi một nhóm người dùng.
 
-## 8. Bảo đảm khả năng tiếp cận cho nhiều cách tương tác
+Một mô hình ba lớp:
 
-Khả năng tiếp cận (accessibility) giúp người dùng có thể hoàn thành tác vụ với nhiều cách tương tác và điều kiện hiển thị khác nhau. Đây là một phần của chất lượng giao diện, không phải bước trang trí cuối cùng.
+1. **Guided path:** các trường cần cho use case phổ biến, giá trị mặc định an toàn, trợ giúp tại chỗ.
+2. **Advanced options:** những lựa chọn hợp lệ tác động đến hiệu năng, vận hành hoặc tương thích, có giải thích hệ quả.
+3. **Exception path:** nhu cầu vượt golden path, có quy trình thẩm định/approval thay vì một checkbox tùy ý.
 
-Những điểm cần kiểm tra:
+Ví dụ cùng một tác vụ tạo database:
 
-- **Bàn phím:** mọi thao tác chính có thể thực hiện bằng bàn phím; thứ tự focus hợp lý; focus luôn nhìn thấy; không có bẫy bàn phím.
-- **Trình đọc màn hình:** nút, trường nhập, menu, trạng thái và thông báo có tên và vai trò phù hợp; thay đổi trạng thái quan trọng được thông báo.
-- **Nhãn và lỗi:** trường có label được liên kết đúng; lỗi được liên kết với trường và không chỉ biểu thị bằng màu.
-- **Màu sắc và độ tương phản:** văn bản, biểu tượng và trạng thái đủ tương phản; không dùng màu sắc làm cách duy nhất truyền đạt ý nghĩa.
-- **Phóng to và bố cục:** nội dung vẫn đọc và thao tác được khi phóng to; không bắt buộc cuộn ngang cho nội dung thông thường trên màn hình nhỏ.
-- **Chuyển động:** tránh chuyển động gây khó chịu; hỗ trợ tùy chọn giảm chuyển động của hệ điều hành.
-- **Nội dung:** heading theo thứ bậc, liên kết có tên mô tả, hình ảnh có văn bản thay thế khi cần.
+| Trình độ quen thuộc với capability | Lựa chọn được thấy | Cơ chế hỗ trợ |
+| --- | --- | --- |
+| Lần đầu | Service, environment, data class, size profile, backup tier | Nhãn dễ hiểu, ví dụ, preview |
+| Thường dùng | Tất cả phần trên cùng khả năng tái sử dụng cấu hình | Recent values, CLI/export manifest |
+| Cần tối ưu sâu | Version được hỗ trợ, recovery target, thông số workload nâng cao | Mở Advanced, giới hạn và policy rõ |
+| Ngoài profile | Gửi yêu cầu workload đặc biệt | Review kèm dữ liệu đo và business need |
 
-Có thể dùng WCAG 2.2 mức AA làm mục tiêu tham chiếu cho nhiều giao diện web. Ví dụ, văn bản thông thường thường cần tỷ lệ tương phản ít nhất 4,5:1; văn bản lớn có ngưỡng 3:1. Thành phần giao diện và trạng thái trực quan quan trọng cũng cần được đánh giá về tương phản phi văn bản. Các con số này là một phần của tiêu chuẩn; cần kiểm tra toàn bộ tiêu chí áp dụng thay vì coi đạt tương phản là đủ.
+**Không nên** có một form hoàn toàn khác với chính sách bảo mật khác nhau cho novice và expert. Chính sách là trách nhiệm của backend, không phụ thuộc việc user có bấm "Advanced" hay không.
 
-Kiểm thử tự động có thể phát hiện một số lỗi như thiếu tên accessible hoặc tương phản thấp, nhưng không thay thế được kiểm thử thủ công bằng bàn phím và trình đọc màn hình. Nên mời người dùng có nhu cầu tiếp cận khác nhau tham gia thử nghiệm các hành trình quan trọng.
+### Bẫy thiết kế
+
+- Ẩn **chi phí production, backup, khả năng mất dữ liệu hoặc cấp quyền** dưới Advanced.
+- Dùng quá nhiều wizard step khiến chuyên gia phải click liên tục cho tác vụ lặp.
+- Để giá trị từ trường nâng cao đã bị ẩn vẫn được gửi lên backend gây hiệu ứng bất ngờ.
+- Cho phép expert bypass quota/policy chỉ vì chọn "expert mode".
+- Lưu chế độ hiển thị thành **quyền** hoặc assumption về năng lực người dùng.
+
+Chế độ chỉ ảnh hưởng **cách trình bày**, không phải những gì người dùng được phép yêu cầu.
+
+## 7. Tạo đường tắt mà không tạo hai hệ thống khác nhau
 
-## 9. Hỗ trợ các thiết bị, môi trường và ngôn ngữ khác nhau
+Hiệu quả cho người thành thạo quan trọng không kém khả năng học của người mới. Một IDP có thể cung cấp:
 
-Lập trình viên có thể truy cập portal từ màn hình lớn, laptop, máy tính bảng hoặc môi trường mạng hạn chế. Giao diện cần thích ứng với kích thước màn hình, giữ nội dung và thao tác chính dễ tìm. Bảng dữ liệu rộng có thể cần chế độ xem thay thế hoặc cuộn có kiểm soát; thao tác quan trọng không nên chỉ xuất hiện khi rê chuột.
+- **Quick actions** từ service catalog: "Deploy staging", "Tạo preview", "Thêm database".
+- **Recent requests / clone request** sau khi kiểm tra lại quyền, policy và tham chiếu.
+- **Saved templates** hoặc cấu hình có version, không chứa secret.
+- **CLI** với input file có thể review và đưa vào CI.
+- **API** để automation và hệ thống nội bộ tích hợp.
+- **GitOps PR** cho thay đổi khai báo cần code review và lịch sử rõ.
+- **Keyboard shortcuts** có hỗ trợ khám phá và không xung đột với công nghệ hỗ trợ.
+- **Copy equivalent command/manifest** từ form để tái sử dụng cùng intent.
 
-Trong tổ chức có người dùng ở nhiều khu vực hoặc trình độ ngôn ngữ khác nhau, cần thống nhất cách trình bày thuật ngữ. Nếu portal dùng tiếng Việt, có thể giữ tên kỹ thuật phổ biến như API, pipeline hoặc repository nhưng nên giải thích khi chúng ảnh hưởng đến quyết định của người dùng. Ngày giờ, múi giờ, số lượng và đơn vị tài nguyên phải hiển thị nhất quán. Tránh trộn nhiều cách dịch cho cùng một khái niệm trong menu, biểu mẫu và thông báo lỗi.
+Với các thao tác có tác động lớn, quick action vẫn phải có preview/approval tương ứng. "Ít click" không được đồng nghĩa "bỏ qua kiểm tra rủi ro".
 
-Các thông báo không nên phụ thuộc vào văn bản được ghép cứng trong mã giao diện. Dùng hệ thống quản lý nội dung hoặc cơ chế quốc tế hóa để dịch chuỗi, định dạng ngày giờ và xử lý số nhiều. Khi nội dung thay đổi, cần kiểm tra lại độ dài nhãn để tránh vỡ bố cục.
+### Ví dụ manifest chung
 
-## 10. Duy trì các cách sử dụng thay thế có hợp đồng nhất quán
+~~~yaml
+# Minh họa capability contract, không phải schema của sản phẩm cụ thể
+apiVersion: idp.example.internal/v1
+kind: CapabilityRequest
+metadata:
+  name: orders-db
+spec:
+  capability: managed-relational-database
+  capabilityVersion: v1
+  serviceRef: team-commerce/orders-api
+  environment: staging
+  intent:
+    workload: transactional
+    dataClass: internal
+    size: standard
+  lifecycle:
+    purpose: persistent
+~~~
 
-Portal là một điểm truy cập hữu ích, nhưng người dùng có kinh nghiệm hoặc nhóm tự động hóa có thể muốn dùng API, CLI hoặc pipeline. Những cách này nên thực hiện cùng một hành động và tuân theo cùng quy tắc quyền, validation và policy.
+Portal có thể tạo payload tương đương, CLI nhận file này, Git lưu manifest được review. Những giá trị như `standard` hoặc `internal` cần có định nghĩa ổn định trong catalog; không được diễn giải khác nhau theo kênh.
 
-Ví dụ, một hành động tạo dịch vụ có thể được cung cấp qua portal và API. Cả hai nên dùng cùng schema, cùng định nghĩa trạng thái và cùng mã lỗi có thể xử lý. CLI có thể giúp người dùng lặp lại thao tác hoặc tích hợp vào workflow cá nhân, nhưng cần tài liệu, phiên bản và thông báo khi API thay đổi.
+## 8. Khung trợ năng: thiết kế ngay từ đầu, không chỉ quét sau khi xong
 
-Không nên xem API hoặc CLI là đường vòng để bỏ qua kiểm tra của portal. Mọi điểm vào cần được xác thực và áp dụng policy ở phía máy chủ. Khi một hành động chỉ hỗ trợ qua một kênh, cần công bố rõ để người dùng không kỳ vọng các kênh khác có cùng khả năng.
+Với giao diện web, **WCAG** là khung tham chiếu quan trọng để đánh giá khả năng nhận biết, vận hành, hiểu và tương thích với công nghệ hỗ trợ. Đội IDP nên chọn mục tiêu kiểm thử rõ ràng, chẳng hạn **WCAG 2.2 mức AA** khi phù hợp yêu cầu tổ chức, và xác định cách nghiệm thu từng hành trình thay vì chỉ tuyên bố "đạt chuẩn" sau một lần chạy scanner.
 
-## 11. Ví dụ: cải thiện hành trình tạo dịch vụ cho người mới và người có kinh nghiệm
+Bốn nhóm nguyên tắc thường được tóm tắt là:
 
-Giả sử portal có hành động tạo dịch vụ web. Phiên bản đầu yêu cầu người dùng tự nhập tên template, loại runtime, cấu hình pipeline, môi trường, namespace, profile tài nguyên và một số biến cấu hình mà không giải thích. Người mới thường chọn sai hoặc mở ticket hỏi nhóm nền tảng. Người có kinh nghiệm phải điền lại nhiều trường giống nhau cho mỗi dịch vụ.
+| Nguyên tắc | Câu hỏi trong IDP | Ví dụ |
+| --- | --- | --- |
+| **Perceivable — Nhận biết được** | Thông tin về trạng thái, lỗi, quyền và chi phí có truyền qua nhiều cách không? | Không chỉ dùng màu xanh/đỏ, có nhãn văn bản |
+| **Operable — Thao tác được** | Người dùng có làm mọi bước bằng bàn phím/công cụ hỗ trợ không? | Chọn template, mở modal, submit, xem timeline |
+| **Understandable — Hiểu được** | Cấu trúc, nhãn, hướng dẫn và lỗi có rõ ràng, dự đoán được không? | "Chờ phê duyệt" khác "Thất bại" |
+| **Robust — Tương thích** | Thành phần có semantic chuẩn, hoạt động với assistive tech và trình duyệt? | Button thật, label gắn input, trạng thái ARIA phù hợp |
 
-Một thiết kế cải tiến có thể:
+Các nguyên tắc này quan trọng ở cả **trang khám phá catalog, form, plan, approval, operation status, dashboard và hỗ trợ**. Nếu form accessible nhưng modal xác nhận hoặc trang lỗi không dùng được, hành trình vẫn bị chặn.
 
-1. Hiển thị các template theo mục đích, ví dụ “API web”, “worker nền” hoặc “ứng dụng giao diện”, kèm mô tả và phiên bản được hỗ trợ.
-2. Hỏi các trường cơ bản như tên dịch vụ, mô tả và nhóm sở hữu; tự điền thông tin người yêu cầu từ danh tính đã xác thực.
-3. Cung cấp giá trị mặc định có giải thích cho runtime và môi trường phát triển.
-4. Đưa cấu hình nâng cao vào phần có thể mở rộng, với ví dụ và quy tắc hợp lệ.
-5. Hiển thị bản tóm tắt về tài nguyên, policy, chi phí ước tính nếu có và các bước sẽ chạy.
-6. Sau khi gửi, hiển thị mã yêu cầu, trạng thái từng bước và liên kết đến kết quả.
-7. Nếu thất bại, giữ lại đầu vào hợp lệ, chỉ rõ trường hoặc bước lỗi và cung cấp cách tiếp tục hoặc liên hệ hỗ trợ.
+### Đặt mục tiêu kiểm thử theo chức năng, không chỉ theo màn hình
 
-Người mới có thể hoàn thành bằng lộ trình được hướng dẫn; người có kinh nghiệm có thể tái sử dụng cấu hình hoặc gọi API/CLI với cùng hợp đồng. Cả hai nhóm đều nhận được trạng thái và kết quả nhất quán.
+Với hành trình tạo database, cần chắc rằng user có thể:
+- Chọn service và environment không dùng chuột.
+- Nghe/đọc nhãn và mô tả quota, profile, dữ liệu.
+- Nhận thông báo khi field không hợp lệ và biết nơi sửa.
+- Hiểu preview quyền, chi phí và rủi ro.
+- Xác nhận yêu cầu và nhận operation ID.
+- Theo dõi trạng thái bất đồng bộ được cập nhật.
+- Mở tài liệu/log/hỗ trợ theo ngữ cảnh khi cần.
 
-## 12. Đo lường khả năng sử dụng và cải tiến giao diện
+Chỉ đạt điểm số accessibility tốt ở trang chủ portal chưa chứng minh các hành trình trên dùng được.
 
-Một giao diện dễ dùng cần được đánh giá qua hành vi thực tế. Có thể kết hợp dữ liệu định lượng và định tính:
+## 9. Semantic HTML và nhãn nhập liệu là nền tảng
 
-| Chỉ số | Ý nghĩa | Cách thu thập |
-|---|---|---|
-| Tỷ lệ hoàn tất hành trình | Người dùng có đạt kết quả cuối cùng không? | Theo dõi request và trạng thái workflow |
-| Thời gian hoàn tất | Người dùng mất bao lâu để hoàn thành? | Thời gian sự kiện bắt đầu và kết thúc |
-| Tỷ lệ bỏ dở | Người dùng rời hành trình trước khi gửi hoặc hoàn tất | Phân tích sự kiện theo bước, tôn trọng quyền riêng tư |
-| Tỷ lệ lỗi biểu mẫu | Trường nào thường bị nhập sai hoặc phải sửa? | Validation event và phân loại lỗi |
-| Tỷ lệ cần hỗ trợ | Bao nhiêu hành trình cần ticket hoặc can thiệp thủ công? | Liên kết request ID với kênh hỗ trợ |
-| Khả năng tiếp cận | Các tác vụ chính có thể hoàn thành với công nghệ hỗ trợ không? | Kiểm tra WCAG, bàn phím, trình đọc màn hình và thử nghiệm người dùng |
-| Mức hài lòng | Người dùng cảm thấy quy trình rõ ràng và dễ thực hiện đến đâu? | Khảo sát ngắn sau hành trình và phỏng vấn |
+Trình duyệt và screen reader hiểu **vai trò và quan hệ** của thành phần từ semantic HTML. Nên ưu tiên button, input, select, label, table và heading chuẩn trước khi tự tạo bằng nhiều `div` có JavaScript xử lý click.
 
-Không nên diễn giải tỷ lệ bỏ dở một cách máy móc. Người dùng có thể mở portal để tra cứu rồi rời đi vì đã tìm được thông tin, hoặc họ có thể dừng vì biểu mẫu khó hiểu. Cần kết hợp dữ liệu hành vi với phỏng vấn và phản hồi. Khi ghi nhận tương tác, tránh thu thập nội dung nhạy cảm hoặc dữ liệu cá nhân không cần thiết.
+Ví dụ một trường số có nhãn, mô tả và lỗi:
 
-Một chu kỳ cải tiến thực tế là chọn một hành trình quan trọng, quan sát người dùng thuộc nhiều nhóm kỹ năng thực hiện, xác định điểm gây nhầm lẫn, thay đổi một số yếu tố và kiểm tra lại. Kiểm thử nên bao gồm cả người mới, người có kinh nghiệm và người sử dụng công nghệ hỗ trợ. Sau khi phát hành, theo dõi các chỉ số và phản hồi để phát hiện vấn đề phát sinh trong bối cảnh sử dụng thực tế.
+~~~html
+<div class="field">
+  <label for="storage-size">Dung lượng dự kiến (GiB)</label>
+  <p id="storage-hint">
+    Chọn từ 1 đến 100 GiB theo giới hạn profile staging.
+  </p>
 
-## 13. Mẫu rà soát một hành trình self-service
+  <input
+    id="storage-size"
+    name="storageGiB"
+    type="number"
+    min="1"
+    max="100"
+    step="1"
+    required
+    aria-describedby="storage-hint storage-error"
+    aria-invalid="true"
+    value="-5"
+  />
 
-Trước khi đưa một hành trình lên portal, nhóm sản phẩm và nhóm nền tảng có thể dùng mẫu sau:
+  <p id="storage-error">
+    Dung lượng phải nằm trong khoảng 1–100 GiB.
+  </p>
+</div>
+~~~
 
-| Thành phần | Câu hỏi cần trả lời |
-|---|---|
-| Người dùng mục tiêu | Những vai trò và mức kỹ năng nào sẽ dùng hành trình? |
-| Công việc | Người dùng muốn hoàn thành điều gì và kết quả cuối là gì? |
-| Điều hướng | Người dùng tìm thấy hành động từ trang nào và bằng từ khóa nào? |
-| Thuật ngữ | Tên gọi, mô tả và hướng dẫn có dễ hiểu với người mới không? |
-| Biểu mẫu | Trường có nhãn, ví dụ, validation và giá trị mặc định phù hợp không? |
-| Mức chi tiết | Có thể bắt đầu đơn giản và mở cấu hình nâng cao khi cần không? |
-| Trạng thái | Người dùng có biết yêu cầu đang ở bước nào và có cần hành động không? |
-| Lỗi và hỗ trợ | Lỗi có thể hiểu và sửa được không; request ID có sẵn khi cần hỗ trợ không? |
-| Accessibility | Có thể hoàn thành bằng bàn phím, trình đọc màn hình và khi phóng to không? |
-| Kênh thay thế | API hoặc CLI có cùng hợp đồng và chính sách khi được hỗ trợ không? |
-| Đo lường | Có chỉ số hoàn tất, thời gian, lỗi, hỗ trợ và phản hồi người dùng không? |
-| Chủ sở hữu | Ai duy trì nội dung, template, hướng dẫn và trải nghiệm sau phát hành? |
+Đây là HTML **minh họa cho trạng thái có lỗi**. Khi field hợp lệ, giao diện phải cập nhật `aria-invalid` và nội dung/quan hệ lỗi tương ứng, không giữ trạng thái sai. Giá trị hiển thị, quy tắc và hint phải lấy từ capability schema hoặc backend contract.
 
-Giao diện self-service thành công khi nhiều nhóm người dùng có thể tìm đúng khả năng, hiểu lựa chọn, hoàn thành công việc và biết cách xử lý khi có vấn đề. Thiết kế theo công việc thực tế, cung cấp mức hướng dẫn linh hoạt và kiểm tra khả năng tiếp cận thường xuyên sẽ giúp IDP trở thành một sản phẩm nội bộ mà lập trình viên có thể tin cậy và sử dụng lâu dài.
+### Những điểm cần tránh
+
+- Placeholder thay cho label: placeholder biến mất khi gõ và có thể khó đọc.
+- Input chỉ có biểu tượng không có tên có thể truy cập.
+- Tự tạo nút bằng `<div onclick>` mà không có semantics/keyboard behavior.
+- Dùng mọi thành phần `role="alert"` gây screen reader đọc liên tục từng phím gõ.
+- Thay đổi vị trí/trường quá nhanh mà không thông báo các field phụ thuộc.
+- Để lỗi chỉ trong tooltip xuất hiện khi hover chuột.
+
+Với custom combobox/service picker, cần triển khai đúng **keyboard interaction, focus, label, expanded state và option semantics**; một native select khi đủ tính năng thường ít rủi ro hơn widget tự chế.
+
+## 10. Điều hướng bằng bàn phím và quản lý focus
+
+Một hành trình phải có thể hoàn thành mà không dùng chuột. Bài kiểm thử cơ bản: **rút chuột và thao tác chỉ bằng Tab, Shift+Tab, Enter, Space, phím mũi tên khi thích hợp và Escape với thành phần hỗ trợ**.
+
+### Tình huống cần thử
+
+| Thành phần | Hành vi kỳ vọng |
+| --- | --- |
+| Service catalog cards | Có link hoặc button thật, focus nhìn thấy |
+| Search/filter | Focus và kết quả cập nhật có thể nhận biết |
+| Chọn template/profile | Có thể chọn bằng keyboard theo loại control |
+| Guided wizard | "Tiếp theo", "Quay lại", lỗi và progress dễ tìm |
+| Modal xem preview | Focus đi vào vùng phù hợp, không chạy ra nền khi modal đang mở; đóng trả focus hợp lý |
+| Form có lỗi | Summary dẫn tới field, focus không bị mất |
+| Tab/accordion | Keyboard behavior theo pattern phù hợp, thông báo trạng thái mở/đóng |
+| Timeline | Truy cập mọi mốc quan trọng, không yêu cầu hover |
+| Tài liệu/log/support links | Link có nhãn và điều hướng được |
+| Notification sau submit | Thông báo trạng thái, có đường tới operation ID |
+
+**Focus visible** đặc biệt quan trọng khi giao diện có nhiều menu, drawer, tooltip và card. Tránh CSS vô hiệu hóa outline mà không có chỉ báo thay thế rõ ràng.
+
+### Focus sau thao tác bất đồng bộ
+
+Khi user bấm Submit:
+
+- Không tự chuyển focus vào spinner mỗi lần cập nhật.
+- Sau khi response thành công, dẫn focus hợp lý tới tiêu đề khu vực xác nhận hoặc trạng thái, thông báo operation ID.
+- Nếu validation lỗi, đưa focus tới summary hoặc field đầu tiên theo quy ước.
+- Nếu mở dialog yêu cầu xác nhận rủi ro, quản lý focus khi mở/đóng.
+- Khi operation chuyển `RUNNING` → `VERIFYING`, thông báo không làm user mất vị trí đang đọc.
+- Khi trạng thái lỗi cần hành động, đảm bảo thông điệp và link phục hồi có thể tìm được.
+
+Mỗi control nên có mục tiêu và behavior nhất quán qua các lần sử dụng.
+
+## 11. Thông báo lỗi và trạng thái mà công nghệ hỗ trợ nhận được
+
+IDP chứa nhiều thông báo động: đang kiểm tra quota, chờ approval, provisioning, rollout, timeout, success và failure. Người dùng screen reader cần được biết những thay đổi quan trọng **mà không bị tấn công bằng chuỗi thông báo liên tục**.
+
+### Trạng thái nào nên được phát thông báo?
+
+| Sự kiện | Cách thông báo gợi ý |
+| --- | --- |
+| Bấm submit, đang gửi | Trạng thái "Đang gửi yêu cầu" gần nút hoặc vùng status |
+| Validation field lỗi sau submit | Error summary rõ và field errors có quan hệ nhãn |
+| Plan đã được tính | Trạng thái hoàn thành preview; focus/điều hướng phù hợp |
+| Yêu cầu được nhận | "Đã tiếp nhận, operation ID...", không nói resource đã READY |
+| Bước provisioning thông thường đổi | Có thể cập nhật vùng status một cách tiết chế |
+| Operation bị chặn/lỗi | Thông báo nổi bật, tồn tại bền vững, link xử lý |
+| Resource đạt READY | Thông báo dùng được, resource link/hướng dẫn |
+| Kết nối cập nhật trạng thái bị đứt | "Chưa xác minh được trạng thái mới nhất", giữ timestamp |
+
+`aria-live="polite"` có thể dùng cho thông báo tiến trình ít khẩn cấp; `role="alert"` thích hợp hơn cho các lỗi cần chú ý ngay nhưng không nên lạm dụng. Cách dùng cụ thể cần kiểm thử với screen reader và trình duyệt mục tiêu.
+
+### Ví dụ vùng trạng thái
+
+~~~html
+<section aria-labelledby="operation-title">
+  <h2 id="operation-title">Cấp database cho orders-api</h2>
+  <p>Mã thao tác: <code>op-2042</code></p>
+
+  <div role="status" aria-live="polite">
+    Đang cấu hình quyền kết nối. Tài nguyên chưa sẵn sàng.
+  </div>
+
+  <a href="/operations/op-2042">Xem tiến trình đầy đủ</a>
+</section>
+~~~
+
+Đoạn mã là **ví dụ tĩnh**; ứng dụng thực cần cập nhật DOM theo state và tránh để `role="status"` đọc lại toàn bộ timeline mỗi lần event tới. Khi event đến dồn dập, có thể thông báo các mốc chính hoặc nhóm cập nhật.
+
+## 12. Tránh mã hóa trạng thái chỉ bằng màu, hình dạng hoặc hiệu ứng
+
+Trong portal, màu thường dùng cho success/warning/error. Nhưng chỉ có chấm xanh/đỏ hoặc biểu đồ không nhãn sẽ gây khó cho nhiều người, đặc biệt khi độ tương phản thấp hoặc sử dụng màn hình đơn sắc.
+
+**Luôn kết hợp nhiều tín hiệu:**
+
+- Văn bản: `READY`, `WAITING_APPROVAL`, `FAILED`; giải thích ngắn.
+- Icon có ý nghĩa khi hữu ích, nhưng có nhãn hỗ trợ.
+- Màu nhất quán với mức nghiêm trọng, không làm tín hiệu duy nhất.
+- Timestamp, nguồn và hướng hành động.
+- Với biểu đồ metrics, có bảng hoặc mô tả số liệu cần thiết khi phù hợp.
+
+Ví dụ tốt:
+
+> **Chờ phê duyệt production.** Yêu cầu đã được ghi nhận nhưng chưa có thay đổi triển khai. Mở PR #42 để xem reviewer.
+
+Ví dụ kém:
+
+> 🔴
+
+### Tương phản, kích thước và reflow
+
+- Chọn mức tương phản đủ cho chữ và thành phần tương tác theo chuẩn đội đã cam kết.
+- Đảm bảo focus indicator rõ khi dùng keyboard.
+- Khi zoom hoặc tăng cỡ chữ, nội dung có thể reflow mà không che mất thao tác thiết yếu.
+- Các nút quan trọng cần vùng bấm phù hợp, không đặt quá sát nhau.
+- Tránh hình thức layout làm bảng plan bắt buộc cuộn ngang cả trang; khi dữ liệu lớn, có bảng cuộn cục bộ với tiêu đề ngữ cảnh và phương án đọc.
+- Kiểm tra dark/light themes nếu IDP hỗ trợ; không giả định một theme tự động đáp ứng tương phản.
+
+**Trợ năng không nên được kiểm tra bằng cảm giác chủ quan về màu đẹp**; cần so với mục tiêu rõ ràng và thử cả trạng thái focus, hover, disabled, error và selected.
+
+## 13. Responsive và điều kiện sử dụng không lý tưởng
+
+Developer có thể mở portal trên laptop màn hình nhỏ, trình duyệt chia đôi với IDE, kết nối chậm qua VPN hoặc thiết bị có phóng to lớn. "Responsive" không chỉ là mobile layout.
+
+### Những tính năng cần giữ khi không gian hẹp
+
+- Tên service, environment và action rõ ràng.
+- Field labels và trợ giúp không bị cắt cụt mất nghĩa.
+- Nút Submit/Back và trạng thái lỗi truy cập được.
+- Preview quyền, chi phí và tác động không bị ẩn.
+- Operation ID, status và deep link không mất.
+- Bảng tài nguyên/diff có cơ chế xem chi tiết dùng được, không bắt cuộn hai chiều khó kiểm soát.
+
+### Khi mạng chậm hoặc gián đoạn
+
+- Thông báo đang tải/đang gửi rõ ràng, không để nút trông như bị hỏng.
+- Không biến network timeout thành khẳng định request chưa được nhận.
+- Có idempotency key cho thao tác tạo để tránh cấp trùng.
+- Giữ form values khi validation/submit lỗi và có cách tìm operation từ backend.
+- Cho xem timestamp lần cập nhật cuối nếu status API không truy cập được.
+- Có đường quay lại đúng service/operation khi đăng nhập lại hoặc refresh.
+
+Accessibility và resilience gặp nhau ở điểm này: **mất ngữ cảnh hoặc phản hồi mơ hồ là rào cản cho tất cả người dùng**, dù trình độ kỹ thuật đến đâu.
+
+## 14. Dùng ngôn ngữ rõ, dự đoán được và không tạo rào cản thuật ngữ
+
+Giao diện phục vụ nhiều nhóm chuyên môn không nhất thiết loại bỏ thuật ngữ kỹ thuật, mà phải **đặt thuật ngữ vào đúng mức cần thiết**.
+
+### Quy tắc viết nội dung
+
+1. Bắt đầu bằng hành động/kết quả người dùng muốn.
+2. Nêu đối tượng và môi trường, tránh từ "nó", "cái này" mơ hồ.
+3. Khi dùng thuật ngữ mới, có giải thích ngắn hoặc link tài liệu.
+4. Dùng một thuật ngữ nhất quán cho cùng khái niệm qua các trang.
+5. Dùng **error code ổn định** để kỹ sư tra cứu, nhưng lời nhắn dành cho người dùng phải dễ hiểu.
+6. Phân biệt "Đã nhận", "Đang xử lý", "Chờ phê duyệt" và "Sẵn sàng".
+7. Tài liệu hóa các chữ viết tắt quan trọng như RBAC, TTL, SLO, RPO, RTO.
+8. Không viết "Bạn cấu hình sai" nếu lỗi do platform hoặc policy thay đổi.
+9. Nêu **đường sửa** khi cảnh báo vấn đề: thay size, mở policy, retry, xin quyền.
+10. Giữ nhãn CTA tương ứng với hậu quả sau click: "Tạo PR" khác "Áp dụng production".
+
+### Ví dụ
+
+**Không nên:** "Invalid TTL for ephemeral workload class."
+
+**Nên:** "Môi trường preview dùng profile này chỉ được tồn tại tối đa 24 giờ. Hãy chọn thời hạn ngắn hơn hoặc đổi sang profile phù hợp. Mã lỗi: `TTL_POLICY_LIMIT`."
+
+**Không nên:** "Provision succeeded."
+
+**Nên:** "Đã tiếp nhận yêu cầu cấp database. Đang tạo tài nguyên; ứng dụng chưa thể kết nối. Mã thao tác: `op-2042`."
+
+Có thể hiển thị chi tiết kỹ thuật trong phần mở rộng khi cần nhưng không bắt mọi developer đọc stack trace mới biết bước tiếp theo.
+
+## 15. Trợ giúp theo ngữ cảnh thay vì bắt người dùng học trước toàn bộ nền tảng
+
+Một người mới thường mắc kẹt không phải vì không có tài liệu, mà vì không biết **tài liệu nào dành cho quyết định hiện tại**.
+
+| Điểm chạm | Trợ giúp phù hợp |
+| --- | --- |
+| Chọn capability | Khi nào nên dùng database, cache, queue, object storage |
+| Chọn template | Mục đích, output, ví dụ service thực, hạn chế |
+| Chọn profile | Dải nhu cầu tham khảo, chi phí dự kiến, khả năng tăng |
+| Phân loại dữ liệu | Ví dụ nội bộ và liên kết chính sách xử lý dữ liệu |
+| Chọn environment | Quyền, quota, approval, khác biệt dev/production |
+| Lỗi validation | Lý do, field, giá trị hợp lệ, cách sửa |
+| Chờ approval | Ai/nhóm nào cần duyệt, link PR |
+| Provisioning FAILED | Failed step, runbook/log đúng ngữ cảnh |
+| READY | Quickstart kết nối, dashboard, secret reference |
+| Decommission | Backup/retention, phạm vi tác động và cleanup status |
+
+Không nên hiển thị một nút "Docs" chung chung dẫn tới trang chủ trong mọi tình huống. Link nên có nhãn như **"Cách kết nối PostgreSQL từ service"**, **"Giới hạn quota staging"** hoặc **"Khắc phục lỗi binding"**.
+
+### Tài liệu phục vụ nhiều mức độ
+
+- **Quickstart:** một tác vụ phổ biến từ đầu đến kết quả.
+- **How-to:** quy trình cụ thể như tăng quota, deploy canary, sửa binding.
+- **Concept:** giải thích capability/profile/guardrail.
+- **Reference:** schema, CLI/API, enums, error codes.
+- **Runbook:** điều tra/khôi phục theo trạng thái và quyền.
+- **Design rationale:** lý do nền tảng chọn một giới hạn hoặc golden path.
+
+Tài liệu có owner, version và đường dẫn bền vững. Trợ giúp phải tương thích template/policy đang dùng, không mặc định trỏ sang tài liệu phiên bản khác.
+
+## 16. Khi nào dùng wizard, khi nào dùng một trang, khi nào dùng CLI?
+
+Không có một cấu trúc tối ưu cho mọi nhiệm vụ. Quyết định dựa trên **độ phức tạp và tần suất sử dụng**.
+
+| Nhu cầu | Mẫu phù hợp | Điều cần lưu ý |
+| --- | --- | --- |
+| Tạo service lần đầu, nhiều khái niệm mới | Guided wizard theo kết quả | Cho phép Back, giữ input, nhãn bước, không che rủi ro |
+| Đổi kích cỡ tài nguyên trong profile đã biết | Form ngắn + preview | Không bắt đi qua nhiều bước hướng dẫn |
+| Cấp nhiều môi trường tương tự | Template/reusable configuration | Kiểm tra lại môi trường, quyền và quota |
+| Automation trong CI | API/CLI/manifest | Output máy đọc được, idempotency, async status |
+| Production rollout có rủi ro | PR/plan/review rõ ràng | Không rút ngắn bước kiểm tra vì user thành thạo |
+| Điều tra lỗi | Timeline + contextual logs/runbook | Có deep link, quyền và correlation ID |
+
+### Định nghĩa "ngắn" theo số quyết định cần thiết
+
+Một wizard năm bước chỉ đáng giá khi người dùng hiểu rõ vì sao từng bước tồn tại. Nếu nhiều bước chỉ có một nút Next hoặc lặp lại nội dung không thay đổi, giao diện đang làm tăng thời gian mà không thêm sự an toàn.
+
+Ngược lại, gom 40 trường kỹ thuật lên một trang không đồng nghĩa thân thiện với chuyên gia: họ vẫn phải tìm giá trị và chịu rủi ro nhập sai. Có thể cung cấp **profile** hoặc manifest với validation tốt hơn.
+
+## 17. Cách trình bày lựa chọn có ảnh hưởng lớn
+
+Một người thành thạo vẫn cần hiểu rủi ro. Những quyết định như **mở public endpoint**, **xóa database**, **cấp quyền IAM**, **thay đổi network** hoặc **tăng chi phí production** phải được mô tả trước khi xác nhận.
+
+### Preview nên hiển thị
+
+- **Actor/quyền hiệu lực:** ai đang yêu cầu, target nào, có cần approval?
+- **Kết quả dự kiến:** tạo/sửa/xóa gì, trước và sau ra sao?
+- **Chi phí:** baseline, delta, thời gian tính, giả định và khoản chưa tính.
+- **Phạm vi tác động:** production, downstream services, data và khả năng downtime.
+- **Policy:** pass/warn/block/requires-review rõ ràng.
+- **Điều chưa chắc chắn:** capacity, pricing biến động, dependency chưa biết.
+- **Hành động tiếp theo:** Apply, tạo PR, xin quyền hay chỉnh yêu cầu.
+
+Những thông tin này phải **accessible**: có nhãn văn bản, thứ tự đọc hợp lý, bảng/cấu trúc hiểu được và không chỉ dựa vào biểu tượng warning.
+
+### Xác nhận tương xứng rủi ro
+
+Tạo preview env có TTL có thể xác nhận trực tiếp sau preview. Xóa database production có thể cần review và xác nhận ID cụ thể. Nhưng **checkbox "Tôi hiểu"** không thay thế guardrail, backup/retention hoặc authorization.
+
+## 18. Lỗi, validation và phục hồi phải dùng được cho tất cả nhóm kỹ năng
+
+Trải nghiệm không tốt khi lỗi chỉ hiện cuối trang, biến mất sau vài giây hoặc trả exception kỹ thuật không có hướng sửa.
+
+### Bản đồ lỗi theo thời điểm
+
+| Thời điểm | Loại kiểm tra/lỗi | Phản hồi nên có |
+| --- | --- | --- |
+| Đang nhập | Format, kiểu dữ liệu, giới hạn tĩnh | Gợi ý và lỗi cạnh field khi thích hợp |
+| Rời field | Tên trùng, tham chiếu service, giá trị đã hoàn tất | Thông báo rõ và không làm mất focus |
+| Bấm Next/Preview | Cross-field, policy, quota | Error summary, link field và cách sửa |
+| Submit | Revalidation, quyền, plan cũ, idempotency | Giữ dữ liệu, nói request đã được nhận chưa |
+| Approval | Review đang chờ/từ chối | Trạng thái, reviewer và đường bổ sung |
+| Provision | Provider/dependency lỗi, partial failure | Operation ID, failed step, retry/cleanup |
+| Runtime | Resource DEGRADED/UNAVAILABLE | Health, logs, runbook và support |
+
+### Ví dụ thông báo lỗi có cấu trúc
+
+~~~json
+{
+  "code": "QUOTA_EXCEEDED",
+  "message": "Dung lượng yêu cầu vượt quota hiện còn của team.",
+  "target": {
+    "step": "capacity",
+    "field": "spec.intent.storageGiB"
+  },
+  "context": {
+    "requestedGiB": 20,
+    "availableGiB": 10,
+    "environment": "staging"
+  },
+  "severity": "error",
+  "blocking": true,
+  "nextActions": [
+    {"id": "reduce-size", "label": "Giảm dung lượng"},
+    {"id": "request-quota", "label": "Yêu cầu tăng quota"}
+  ],
+  "requestId": "req-2042"
+}
+~~~
+
+Ví dụ này là **schema minh họa**. Portal có thể hiện lỗi cạnh field và đưa focus vào vùng phù hợp; CLI in code/path và kết thúc theo exit code; API trả JSON; Git đặt annotation ở field manifest. **Ngữ nghĩa lỗi phải giống nhau**, không phải mọi kênh trình bày y hệt.
+
+### Không báo lỗi khi người dùng chưa có cơ hội hoàn tất nhập liệu
+
+Ví dụ tên service cần từ 3 ký tự, nhưng user vừa gõ `o`. Không nhất thiết hiển thị "Tên quá ngắn" ngay tức thì bằng một alert liên tục. Có thể hiển thị quy tắc, rồi báo lỗi sau blur hoặc khi bấm Next. Với async validation (tên trùng), cần chống response cũ ghi đè trạng thái của giá trị mới.
+
+## 19. Portal là một cách tương tác, không phải đặc quyền của người dùng mới
+
+Một số tổ chức vô tình coi portal là "bản dễ", còn CLI/Git là "bản thật". Cách nhìn này tạo hai rủi ro:
+
+- Quyền, defaults và guardrails chỉ được triển khai đầy đủ ở một kênh.
+- Người dùng cần portal vì khả năng tiếp cận bị hạn chế so với CLI, rồi không làm được thao tác phức tạp theo nhu cầu thực.
+
+Một mô hình tốt:
+
+- Portal biểu diễn **intent** và kết quả, có preview/policy đầy đủ.
+- CLI và API nhận **cùng capability request contract**.
+- Git giữ desired state có review theo những lộ trình phù hợp.
+- Các trường hợp nâng cao hợp lệ có thể thực hiện từ portal hoặc kênh được công bố, có tài liệu rõ về giới hạn.
+- Nếu một capability chỉ hỗ trợ Git, catalog cần nói sớm và cung cấp cách đi tới Git/PR thuận tiện.
+- Người dùng có thể bắt đầu portal rồi sao chép manifest để đưa vào Git mà không đổi định nghĩa size, owner hoặc environment.
+
+Tính nhất quán nằm ở **hợp đồng miền và vận hành** chứ không bắt CLI phải bắt chước wizard hoặc portal phải in nguyên JSON.
+
+## 20. CLI cũng cần accessibility và khả năng học
+
+CLI thường được xem là môi trường mặc định cho expert, nhưng vẫn cần thiết kế tốt và không nên giả định một kiểu terminal hay khả năng nhìn màu.
+
+### Nguyên tắc CLI
+
+1. Lệnh và cờ có tên dễ hiểu, `--help` có ví dụ.
+2. Output chính có cấu trúc gọn, thông báo lỗi có `code`, nguyên nhân, đường sửa.
+3. Không phụ thuộc màu ANSI để phân biệt thành công/thất bại; có text và exit code.
+4. Có chế độ `--output json` ổn định cho automation.
+5. Không yêu cầu prompt tương tác khi chạy CI; có non-interactive mode.
+6. Không trộn log diagnostic và JSON kết quả vào cùng luồng output khó parse.
+7. Có lệnh tra operation ID, lịch sử và trạng thái khi submit là bất đồng bộ.
+8. Không dùng progress spinner vô hạn trong log CI; có trạng thái và timeout rõ.
+9. Với output dài, hỗ trợ filter/verbosity, không lộ secret.
+10. Command tương đương từ portal phải dùng lại cùng hợp đồng và policy.
+
+~~~bash
+# Cú pháp minh họa, không phải lệnh CLI đang tồn tại
+idp capabilities list
+idp capabilities describe managed-relational-database
+idp resources plan --file db-request.yaml
+idp resources request --file db-request.yaml --output json
+idp operations get op-2042 --output json
+idp operations wait op-2042 --until succeeded --timeout 15m
+~~~
+
+### Khi submit trả 202 Accepted
+
+Lệnh `request` có thể trả exit code 0 nếu gửi request thành công, nhưng resource **chưa READY**. CLI phải nói:
+
+~~~text
+Request accepted.
+Operation: op-2042
+State: QUEUED
+Resource ready: no
+
+Check:
+  idp operations get op-2042
+~~~
+
+Đừng để script hiểu exit code 0 của **lệnh gửi** là database đã sử dụng được. Lệnh `wait` và trạng thái hoàn thành phải có ngữ nghĩa được tài liệu hóa riêng.
+
+## 21. Git/PR cần hiển thị lỗi và review cho cả người mới lẫn chuyên gia
+
+GitOps đem lại audit và review tốt, nhưng nếu lỗi check chỉ là một dấu ❌ không có ngữ cảnh, người mới khó khắc phục. PR check nên cung cấp:
+
+- File/field/line hoặc manifest path liên quan.
+- Mã lỗi và lý do bằng ngôn ngữ công việc.
+- Cách sửa và giới hạn policy.
+- Plan: CREATE/UPDATE/REPLACE/DELETE, quota và chi phí khi có dữ liệu.
+- Reviewer/approval khi cần.
+- Sau merge, link tới reconcile/rollout/health theo revision.
+- Hướng dẫn/runbook đúng template version.
+
+Ví dụ:
+
+~~~text
+Policy check: BLOCKED
+File: environments/production/database.yaml
+Field: spec.backupRetentionDays
+Code: BACKUP_RETENTION_REQUIRED
+
+Production database phải có retention theo policy đang áp dụng.
+Chọn profile sao lưu hợp lệ hoặc xem quy trình ngoại lệ.
+
+Documentation: /docs/policies/database-backup
+Change request: op-3401
+~~~
+
+Không biến người dùng lần đầu GitOps thành chuyên gia YAML chỉ để biết vì sao policy từ chối. Đối với automation, máy vẫn cần code và path ổn định.
+
+## 22. Tính nhất quán của điều hướng, định danh và hành động
+
+Một IDP thường liên kết service catalog, template gallery, cloud/resource registry, CI/CD, observability và docs. Người dùng không nên phải đoán mỗi nơi gọi tên cùng một thứ ra sao.
+
+### Các quy ước nên thống nhất
+
+| Thành phần | Cách làm tốt |
+| --- | --- |
+| Tên service | Canonical ID ổn định; display name thân thiện nhưng không thay ID |
+| Môi trường | Dev/staging/production có ý nghĩa nhất quán trên mọi kênh |
+| Operation state | `RECEIVED`, `RUNNING`, `WAITING_APPROVAL`, `READY` theo đúng loại đối tượng |
+| Nút hành động | "Tạo PR" khác "Áp dụng"; "Hủy" khác "Hoàn nguyên" |
+| Lỗi | Domain code ổn định và thông điệp sửa được |
+| Deep link | Từ service tới operation/resource/PR/log và quay lại |
+| Đơn vị | GiB/GB, thời gian TTL, tiền và kỳ tính rõ ràng |
+| Hướng dẫn | Có version, owner và mapping theo capability |
+| Auth | Danh tính hiệu lực và phạm vi quyền được kiểm tra backend |
+| Trạng thái async | Timestamps, nguồn và khả năng refresh khi dữ liệu cũ |
+
+Một **design system** cho IDP nên chứa cả **component accessibility** và **content conventions/domain vocabulary**, chứ không chỉ bảng màu và nút bấm.
+
+## 23. Bộ thành phần UI nên được xây có thể tái sử dụng
+
+Nhóm platform có thể dùng một bộ thành phần chung để giảm khác biệt và chi phí kiểm thử.
+
+| Thành phần | Trách nhiệm | Điểm trợ năng cần kiểm tra |
+| --- | --- | --- |
+| Service picker | Tìm và chọn service được phép | Label, search, keyboard, trạng thái không có kết quả |
+| Capability cards | Chọn nhiệm vụ và hiểu giới hạn | Heading/link semantics, focus, nhãn giá trị |
+| Profile selector | Chọn tier theo nhu cầu | Nhãn, mô tả, selected state, so sánh |
+| Field group | Nhập dữ liệu theo bước | Error summary, required fields, help text |
+| Policy decision | Giải thích quyền/approval | Không chỉ dùng màu, link hành động |
+| Cost/impact preview | Tác động dự kiến trước xác nhận | Bảng có header, đơn vị, chú thích dữ liệu chưa biết |
+| Operation timeline | Theo dõi và khôi phục | Thứ tự đọc logic, status announcement, deep links |
+| Contextual help | Hướng dẫn tại đúng bước | Link label rõ, tab/focus, quyền truy cập |
+| Confirmation dialog | Xác nhận thay đổi có rủi ro | Focus management, hậu quả, nút đúng nghĩa |
+| Notifications | Thông báo sự kiện mới | Live regions tiết chế, không chỉ toast biến mất |
+| Log/trace links | Điều tra theo context | Link có nhãn, 403 fallback, không token trong URL |
+
+Không vì có component library mà mặc định mọi phiên bản sử dụng đều accessible. Cần kiểm thử **cách composition**, đặc biệt khi drawer nằm trong modal, combobox trong wizard hoặc timeline cập nhật trong lúc screen reader đang đọc.
+
+## 24. Thiết kế lựa chọn, default và quyền cho từng nhóm kỹ năng
+
+Default an toàn giúp cả người mới lẫn người thành thạo, nhưng phải **có nguồn và được giải thích**.
+
+| Quyết định | Mặc định minh họa | Cách hiển thị |
+| --- | --- | --- |
+| Database network | Private | Nêu chỉ service đã cấp quyền được kết nối |
+| Encryption | Theo guardrail bắt buộc | Không đưa checkbox tắt nếu policy cấm |
+| Environment | Từ service context | Cho sửa trong phạm vi quyền |
+| Size profile | Standard hoặc tier khuyến nghị | Có mô tả tải, giá, quota và cách nâng cấp |
+| Backup retention | Theo data class/environment | Xem trong preview, chọn trong giới hạn được phép |
+| Preview TTL | 24 giờ theo policy ví dụ | Nêu thời điểm hết hạn và cơ chế cleanup |
+| Logging/metrics | Bật theo chuẩn vận hành | Có dashboard/log links sau khi sẵn sàng |
+
+Các giá trị chỉ minh họa; IDP thật phải dùng service/catalog/policy hiện hành. **Không tự suy đoán phân loại dữ liệu nhạy cảm**; nếu câu trả lời ảnh hưởng bảo mật hoặc luật áp dụng, cần user xác nhận.
+
+### Advanced không được trở thành "lối tắt vượt rào"
+
+Các tùy chọn tăng resource, truy cập mạng hoặc tắt guardrail không thể xuất hiện chỉ vì người dùng có kinh nghiệm. Policy phải quyết định có được phép thay đổi hay không và khi nào cần approval, bất kể control được đặt dưới tab nào.
+
+## 25. Trạng thái tiến độ và lịch sử phải dễ nhận biết và quay lại
+
+Người dùng mới thường hiểu sai "Submit success" là "tài nguyên đã sẵn sàng". Người thành thạo cũng có thể viết script sai khi HTTP `202` được diễn giải quá mức.
+
+### Ba mốc nên luôn phân biệt
+
+1. **Đã tiếp nhận:** request có ID và trạng thái; chưa chắc tạo tài nguyên.
+2. **Đang xử lý:** validation, approval, queue, provisioning, verify.
+3. **Đã sẵn sàng:** capability đạt tiêu chí sử dụng được.
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> RECEIVED
+    RECEIVED --> VALIDATING
+    VALIDATING --> WAITING_APPROVAL: review required
+    VALIDATING --> QUEUED: accepted
+    WAITING_APPROVAL --> QUEUED: approved
+    WAITING_APPROVAL --> REJECTED: denied
+    QUEUED --> RUNNING
+    RUNNING --> VERIFYING
+    VERIFYING --> SUCCEEDED: completion contract passed
+    RUNNING --> FAILED: unrecoverable failure
+    VERIFYING --> FAILED: readiness failure
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+    REJECTED --> [*]
+~~~
+
+Từ `SUCCEEDED` trên operation chỉ có nghĩa đạt **completion contract của operation type**. Nếu operation chỉ có nhiệm vụ tạo PR, `SUCCEEDED` không có nghĩa application đã deploy. Resource readiness và deployment health có thể là những trạng thái riêng.
+
+### Các nguyên tắc tiếp cận timeline
+
+- Có tiêu đề và các mốc có nhãn văn bản, thứ tự đọc hợp lý.
+- Nêu mốc hiện tại, phần đã hoàn tất và điều đang chờ.
+- Thông báo trạng thái quan trọng với assistive tech, không đọc lại 50 event.
+- Có timestamp và mức độ mới của trạng thái.
+- Có operation ID, liên kết quay lại từ service catalog/My Requests.
+- Khi rời tab/đổi thiết bị, lịch sử không mất.
+- Nếu lỗi một phần, nêu tài nguyên đã tạo và đường retry/cleanup.
+- Nếu mất kết nối, báo "chưa xác minh được trạng thái", không đoán success/failure.
+
+## 26. Thiết kế cho những tình huống sai và hồi phục
+
+Một nền tảng dễ dùng không chỉ có đường thành công đẹp. User cần tự xử lý được những lỗi thường gặp.
+
+### Ví dụ tình huống: quota thay đổi sau khi xem preview
+
+Developer xem plan cho 20 GiB storage; lúc submit quota còn 10 GiB. Cách làm tốt:
+
+1. Backend từ chối/đòi replan theo policy; không âm thầm giảm profile.
+2. Portal giữ dữ liệu và giải thích quota mới.
+3. Lỗi xuất hiện cạnh trường dung lượng hoặc nhóm Capacity.
+4. Có cách giảm dung lượng hoặc yêu cầu tăng quota.
+5. Lỗi có mã ổn định cho CLI/API/PR check.
+6. Focus/summary giúp người dùng bàn phím tìm đúng nơi sửa.
+7. Trạng thái trước đó không bị trộn với operation đã nhận nếu submit chưa thành công.
+
+### Ví dụ tình huống: mất mạng sau khi bấm Create
+
+Nếu response mất nhưng backend đã nhận, hãy dùng `Idempotency-Key` hoặc submission ID để tra lại. **Không** hiện "Yêu cầu chưa gửi" nếu chưa xác minh được. Nút Retry phải có cùng ý định và cơ chế chống tạo trùng.
+
+### Ví dụ tình huống: resource đã tạo nhưng binding lỗi
+
+Mô tả "Database đã được tạo, nhưng ứng dụng chưa được cấp quyền kết nối" và cho xem failed step, runbook, support hoặc retry step có kiểm soát. **Không** khuyến khích người dùng tạo database mới ngay.
+
+Các lựa chọn phục hồi cần phân quyền backend: xem lỗi, retry step, cancel hoặc rollback không phải cùng một quyền.
+
+## 27. Bản địa hóa, thuật ngữ và khả năng tiếp cận quốc tế
+
+Đội developer có thể sử dụng nhiều ngôn ngữ trong cùng công ty. Giao diện cần phân biệt **ngôn ngữ hiển thị** với **định danh máy đọc được**.
+
+- Labels, help text và error messages có thể dịch.
+- `errorCode`, capability ID, schema path và operation state giữ ổn định.
+- Không thiết kế nút/ô quá hẹp khiến bản dịch dài bị cắt.
+- Đơn vị, tiền, dấu phân cách và ngày giờ cần có cách hiển thị rõ, nhất quán.
+- Khi cần thời điểm chính xác, có ISO timestamp ở dữ liệu và múi giờ địa phương ở UI.
+- Với tên service/commit/resource, không tự ý dịch canonical IDs.
+- Các thuật ngữ quan trọng có glossary và mô tả nhất quán.
+- Các thông báo lỗi không nên dùng thành ngữ gây hiểu nhầm hoặc trộn ngôn ngữ tùy tiện.
+
+Trợ năng và nội địa hóa có giao điểm: label dài, zoom và screen reader cần UI linh hoạt. Một bản dịch tốt vẫn có thể không dùng được nếu layout cố định khiến toàn bộ CTA bị cắt khi phóng to.
+
+## 28. Tổ chức nghiên cứu và kiểm thử với các nhóm người dùng khác nhau
+
+Một checklist kỹ thuật là cần thiết nhưng chưa đủ. Hãy đánh giá **hành trình thật** với người dùng có mức độ quen thuộc và điều kiện sử dụng khác nhau.
+
+### Bộ tác vụ thử nghiệm gợi ý
+
+| Tác vụ | Người dùng mới cần làm được | Người thành thạo cần làm nhanh | Yêu cầu trợ năng |
+| --- | --- | --- | --- |
+| Tạo service từ template | Hiểu output, chọn đúng template | Tái dùng cấu hình hoặc lệnh | Catalog và form dùng keyboard/screen reader |
+| Thêm database staging | Chọn profile có giải thích | Gửi qua API/CLI/manifest | Nhãn, lỗi và preview đọc được |
+| Xử lý quota | Hiểu giới hạn và đề nghị tăng | Xem error code và command | Error summary/focus rõ |
+| Gửi change production | Hiểu policy, impact, approval | PR/plan giàu dữ liệu | Preview và confirm không phụ thuộc màu |
+| Theo dõi provisioning | Biết "đã nhận" khác READY | Tự động hóa wait/status | Timeline có semantics và thông báo tiết chế |
+| Điều tra deployment lỗi | Mở đúng log/runbook | Correlation ID và trace link | Links có nhãn, không yêu cầu hover |
+| Tiếp tục sau gián đoạn | Tìm My Requests | Tra operation ID từ CLI | Không mất trạng thái do refresh |
+
+Khi kiểm thử, không chỉ ghi "hoàn thành/không"; ghi **điểm vấp, câu hỏi chưa được trả lời, hành động nhầm, tác động ngoài mong muốn và cách người dùng tìm hỗ trợ**.
+
+### Kiểm thử tự động và thủ công
+
+**Tự động** có thể phát hiện nhiều lỗi HTML semantics, thiếu label, tương phản, một số quy tắc ARIA hoặc hồi quy giao diện. **Thủ công** cần kiểm tra keyboard order, focus management, screen reader announcement, zoom/reflow, thao tác với dialog/combobox, trạng thái async và nội dung thông báo.
+
+Không lấy kết quả **"0 lỗi từ scanner"** làm chứng nhận mọi hành trình accessible. Đồng thời, thử nghiệm người dùng không thay thế kiểm tra policy/authorization của backend.
+
+## 29. Ma trận nghiệm thu kỹ thuật
+
+| Trường hợp | Kỳ vọng |
+| --- | --- |
+| Dùng keyboard từ catalog tới submit | Có thể chọn mọi mục, xem preview và hoàn thành không cần chuột |
+| Service picker là custom combobox | Label, danh sách, focus, phím điều hướng và option semantics hợp lệ |
+| Form có nhiều lỗi | Summary dẫn tới các field, không xóa input khác |
+| Nhập tên chưa hoàn tất | Không liên tục cảnh báo lỗi gây nhiễu |
+| Validation từ backend trả lỗi | User thấy field/code và cách sửa; screen reader nhận thông tin cần thiết |
+| Modal xác nhận production | Focus được quản lý, cảnh báo đọc được, thoát/quay lại hợp lý |
+| Zoom/tăng font | Không mất thông tin quota/cost/impact hoặc nút xác nhận |
+| Màu không phân biệt được | Mọi trạng thái có nhãn văn bản và hành động |
+| Resource request accepted | UI nói đã nhận và cung cấp operation ID, không nói READY |
+| Operation chuyển trạng thái | Thông báo quan trọng không cướp focus |
+| API status tạm lỗi | Hiển thị dữ liệu cuối với timestamp và thông báo chưa xác minh được |
+| Người dùng đóng tab và quay lại | Tìm đúng operation từ service hoặc My Requests |
+| Portal và CLI cùng intent | Policy/default/validation/capability semantics giống nhau |
+| CLI không có terminal màu | Error code, status và hướng xử lý vẫn rõ |
+| CLI chạy CI | Không yêu cầu prompt, output JSON parse được |
+| PR policy check lỗi | Có file/field/code và link khắc phục |
+| Quyền bị thu hồi | Backend chặn action mọi kênh dù UI cũ còn nút |
+| Lỗi một phần khi provisioning | Có bước lỗi, resource tồn tại và đường phục hồi an toàn |
+| Hỗ trợ theo ngữ cảnh | Service, environment, error, operation ID, không copy secret |
+| Link log không có quyền | Có thông báo và fallback, không lộ thông tin |
+| Template version thay đổi | Docs/help/manifest mapping còn đúng hoặc cảnh báo |
+| Người mới hoàn thành use case | Không buộc học chi tiết provider không cần thiết |
+| Người thành thạo lặp lại use case | Có đường nhanh nhưng không bỏ qua guardrail |
+
+### Các tiêu chí Given–When–Then
+
+**Given** developer chỉ sử dụng bàn phím, **when** mở catalog và tạo một database staging, **then** mọi bước chọn, nhập, xem preview và gửi yêu cầu đều thao tác được, focus rõ và trạng thái có nhãn.
+
+**Given** user chọn `production` khi không có quyền, **when** chuyển tới preview, **then** UI giải thích điều kiện và hướng xin quyền; **when** gửi cùng request qua API, **then** backend vẫn chặn theo policy.
+
+**Given** form lỗi ở hai field, **when** user bấm Next, **then** có error summary và liên kết về đúng hai field; dữ liệu đúng đã nhập không bị mất.
+
+**Given** operation đã được nhận nhưng đang provisioning, **when** user mở trang trạng thái, **then** giao diện và CLI đều nói tài nguyên chưa READY, không dựa vào mã HTTP `202` để kết luận thành công.
+
+**Given** người dùng screen reader đang đọc lịch sử, **when** operation có event mới, **then** cập nhật quan trọng được thông báo không cướp focus hoặc đọc lại toàn bộ trang.
+
+**Given** user sao chép manifest từ portal sang Git, **when** CI kiểm tra cùng input, **then** validation, policy và defaults có cùng ý nghĩa, không xuất hiện "lối tắt" vượt guardrail.
+
+**Given** resource đã tạo nhưng workflow bị lỗi một phần, **when** user bấm vào hướng khắc phục, **then** hệ thống không tạo resource trùng và chỉ cung cấp hành động phù hợp quyền.
+
+## 30. Đo trải nghiệm cho nhiều mức kỹ năng mà không tạo metric gây hiểu nhầm
+
+Không chỉ đo "số lần click" hoặc "người dùng đã mở help bao nhiêu lần". Một developer mới đọc trợ giúp trước khi tạo đúng resource **có thể là kết quả tốt**; một chuyên gia hoàn thành nhanh nhưng vô tình vượt rủi ro **không phải kết quả tốt**.
+
+| Chỉ số | Cách đo gợi ý | Điều có thể học |
+| --- | --- | --- |
+| **Task completion rate** | Tỷ lệ hoàn thành từng tác vụ theo capability | User có đạt kết quả thật không? |
+| **Time to first successful use** | Từ khi bắt đầu tới lúc capability READY | Golden path có học/dùng được? |
+| **Time to repeat task** | Thời gian của lần sử dụng đã quen | Expert flow có ma sát thừa không? |
+| **Validation retry rate** | Số lỗi phải sửa theo field/step | Form/schema/default có rõ? |
+| **Support-needed rate** | Tỷ lệ phải nhờ người khác, phân theo loại lỗi | Thiếu hướng dẫn hay quyền? |
+| **Self-recovery rate** | Tỷ lệ tự giải quyết lỗi có thể sửa | Feedback có hành động được? |
+| **Accessibility blockers** | Số lỗi chặn keyboard/assistive tech theo hành trình | Chức năng nào chưa tiếp cận được? |
+| **Help discoverability** | Người dùng có tìm được đúng hướng dẫn lúc cần? | Contextual links có hiệu quả? |
+| **Cross-channel continuation** | Tỷ lệ chuyển portal/CLI/Git và vẫn hoàn thành | Hợp đồng có nhất quán? |
+| **Unexpected high-risk actions** | Thao tác tác động ngoài mong muốn được phát hiện | Preview có đủ rõ? |
+| **Developer satisfaction** | Khảo sát kết hợp phỏng vấn sau nhiệm vụ | User có hiểu, tin và dùng được? |
+
+### Đo nhưng không gán nhãn cá nhân
+
+- Phân tích theo **capability, hành trình, experience với capability, kênh và loại lỗi**, không dùng điểm "kỹ năng cá nhân" để đánh giá nhân viên.
+- Đo **thời gian tới READY**, không chỉ tới Submit.
+- Không coi người xem tài liệu lâu là người dùng kém; có thể họ đang đánh giá rủi ro nghiêm túc.
+- Không ép người dùng công khai tình trạng khuyết tật; có thể tuyển nhóm thử nghiệm tự nguyện và dùng dữ liệu tổng hợp.
+- Không ghi token, secret, payload cá nhân nhạy cảm trong analytics.
+- Các bài test accessibility cần đánh giá qualitative, không chỉ đếm sự kiện.
+- Khi so sánh novice/expert, dùng nhiệm vụ/độ quen thuộc tương ứng, tránh kết luận từ mẫu không cân bằng.
+
+### Event gợi ý (minh họa)
+
+~~~json
+{
+  "event": "idp.capability.task.completed",
+  "capability": "managed-relational-database",
+  "environment": "staging",
+  "channel": "portal",
+  "taskOutcome": "READY",
+  "operationId": "op-2042",
+  "usedGuidedFlow": true,
+  "validationRetries": 1,
+  "usedContextualHelp": true,
+  "elapsedSeconds": 480
+}
+~~~
+
+Event này là **mô hình minh họa**. Không nên dùng một event để kết luận nguyên nhân; kết hợp funnel, lỗi, phỏng vấn và dữ liệu vận hành. Trạng thái `READY` phải lấy từ completion contract, không suy từ việc user bấm Submit.
+
+## 31. Tình huống thực hành: thiết kế lại màn hình tạo preview environment
+
+**Bối cảnh:** một IDP có form tạo preview environment từ pull request. Form hiện tại yêu cầu:
+
+~~~text
+Kubernetes cluster:
+Namespace:
+Node selector:
+Helm release name:
+Ingress controller:
+Service account name:
+Registry secret:
+CPU request:
+Memory limit:
+Cron cleanup expression:
+~~~
+
+Developer chỉ muốn **môi trường chạy PR #184 của `orders-api` trong 24 giờ**, chia sẻ được cho reviewer và tự thu hồi khi hết hạn.
+
+### 31.1. Thiết kế form theo kết quả
+
+| Trường hiển thị | Giá trị minh họa | Lý do hỏi |
+| --- | --- | --- |
+| Service | `team-commerce/orders-api` | Xác định owner, quyền và template |
+| Nguồn triển khai | PR #184 hoặc commit | Xác định image/revision |
+| Mục đích | Review UI / thử tích hợp | Chọn profile/dependency hợp lý |
+| Quy mô | Small / Standard | Dự toán tài nguyên và quota |
+| Thời hạn | 4 / 24 / 72 giờ theo policy | Vòng đời và chi phí |
+| Quyền truy cập | Team / người được mời | Bảo vệ endpoint |
+| Dữ liệu thử nghiệm | Synthetic hoặc đã xử lý phù hợp policy | Tránh sao chép dữ liệu production tùy tiện |
+
+Backend chọn namespace, service account, network, cleanup mechanism và GitOps templates theo profile/policy. Preview cho thấy tài nguyên, quyền, chi phí TTL ước tính và những giới hạn quan trọng.
+
+### 31.2. Trải nghiệm cho nhiều nhóm người dùng
+
+**Người mới:** guided form có giải thích "Preview là môi trường tạm, tự xóa theo TTL", ví dụ quy mô và kết quả sẽ nhận.
+
+**Người quen:** chọn recent service/PR, dùng default 24 giờ, bấm preview và submit nhanh.
+
+**Người thành thạo:** dùng manifest/CLI tạo cùng request, theo dõi `operationId` và automation chờ READY.
+
+**Người dùng bàn phím/screen reader:** mọi lựa chọn có nhãn và trạng thái; preview/approval và timeline có semantics; không cần drag-drop hoặc hover để hoàn thành.
+
+**Người đang dùng VPN chậm:** request có idempotency; nếu response mất, có thể tìm operation từ Service Activity mà không tạo môi trường thứ hai.
+
+### 31.3. Phản hồi khi gặp lỗi
+
+Ví dụ `IMAGE_PULL_FAILED` tại rollout:
+
+> Môi trường preview chưa sẵn sàng vì không tải được image cho revision đã chọn. Namespace đã được tạo và đang chờ xử lý. Xem failed step, hướng dẫn registry access hoặc yêu cầu hỗ trợ với mã operation.
+
+Đường khắc phục phải bám vào kết quả đã tạo, không khuyên gửi lại toàn bộ form khi chưa đối soát tài nguyên cũ.
+
+### 31.4. Bàn giao khi READY
+
+Trang kết quả nên có URL preview, commit/PR, health, thời điểm TTL hết hạn, owner, logs/dashboard và cách thu hồi trước thời hạn. Không hiển thị URL như thể đã dùng được chỉ vì ingress object tồn tại.
+
+## 32. Những anti-pattern thường gặp và cách thay thế
+
+| Anti-pattern | Vì sao có hại | Cách thay thế |
+| --- | --- | --- |
+| **"Easy mode" có quyền khác "Expert mode"** | Tạo chính sách không nhất quán | Cùng backend contract/policy; khác cách hiển thị |
+| **Form sao chép nguyên Terraform variables** | Ép developer hiểu implementation | Hỏi intent và constraints; profile resolver |
+| **Dồn mọi lựa chọn vào wizard dài** | Tăng click cho tác vụ lặp | Short path, defaults, saved request, CLI |
+| **Ẩn thông tin chi phí/impact dưới Advanced** | User quyết định thiếu thông tin | Preview tác động quan trọng hiển thị rõ |
+| **Chỉ báo lỗi bằng màu** | Không accessible và khó hiểu | Văn bản, biểu tượng có nhãn, field targets |
+| **Input không có label** | Screen reader khó nhận biết | Semantic labels và descriptions |
+| **Custom dropdown không dùng keyboard** | Chặn một nhóm user | Native controls hoặc ARIA pattern đầy đủ |
+| **Toast "Success" khi API trả 202** | Nhầm received với ready | Operation ID, timeline và readiness |
+| **Refresh làm mất tiến độ** | Bắt user gửi lại, tăng trùng | Persistent operation status + deep link |
+| **CLI chỉ có output văn bản màu** | Automation và assistive tools khó dùng | Exit codes, no-color, JSON output |
+| **PR check đỏ không có chi tiết** | User phải tìm log bằng tay | File/field/error code/remediation |
+| **Docs chỉ trỏ trang chủ** | Bắt user tự tìm lại ngữ cảnh | Contextual runbook/link theo error/step |
+| **Scanner không báo lỗi nên kết luận accessible** | Bỏ sót focus, workflow và assistive tech | Test manual và người dùng thực |
+| **Test chỉ với engineer phát triển platform** | Không đại diện trải nghiệm người dùng | Thử với nhiều mức quen thuộc/công cụ |
+
+Một cải tiến nhỏ nhưng có giá trị lớn là sửa **từ ngữ và hành động đúng ở điểm nghẽn**: không phải luôn cần thêm một trang màn hình.
+
+## 33. Lộ trình triển khai theo mức trưởng thành
+
+### Giai đoạn 1 — Một capability đầu cuối, tiếp cận được
+
+Chọn một golden path thường gặp: tạo service REST hoặc database staging. Xây schema và default rõ, form dùng keyboard, lỗi cạnh field, preview, API status, operation ID và hỗ trợ phù hợp. Kiểm thử người mới và người dùng keyboard/screen reader.
+
+### Giai đoạn 2 — Nhiều hành trình và kênh
+
+Tách domain contract khỏi UI schema; mở CLI/API/Git theo nhu cầu, chung policy. Thêm Service Activity, deep links, contextual docs và mẫu error. Đo tỷ lệ hoàn thành và thời gian tới READY.
+
+### Giai đoạn 3 — Design system và kiểm soát hồi quy
+
+Chuẩn hóa component library, pattern focus/live updates, style/semantics, error codes và link resolver. Chạy automated checks trong CI, nghiệm thu thủ công các flow quan trọng, theo dõi lỗi accessibility ở môi trường thực.
+
+### Giai đoạn 4 — Cá nhân hóa nhẹ nhưng không phân biệt đối xử
+
+Cho user chọn **mức hiển thị** hoặc lưu sở thích như xem chi tiết kỹ thuật, ngôn ngữ giao diện, CLI equivalent; không tự suy đoán năng lực hoặc tình trạng sức khỏe. Mọi chế độ vẫn giữ guardrails, quyền, thông tin rủi ro và cách quay lại.
+
+### Giai đoạn 5 — Cải tiến dựa trên hành trình và lỗi thật
+
+Phân tích nguyên nhân bỏ dở, duplicate requests, lỗi không khôi phục, các bước dùng chuột bắt buộc, help links không hữu ích. Ưu tiên những vấn đề làm nhiều developer không đạt kết quả hơn những điểm trang trí.
+
+## 34. Checklist thiết kế và nghiệm thu
+
+- [ ] Định nghĩa tác vụ cần hoàn thành, không thiết kế từ danh sách biến hạ tầng trước.
+- [ ] Khảo sát người dùng với mức quen thuộc/công cụ và điều kiện sử dụng khác nhau.
+- [ ] Accessibility và usability được đánh giá riêng nhưng chung một hành trình.
+- [ ] Portal, CLI, API và Git dùng chung capability contract, defaults, policy và error semantics.
+- [ ] Guided flow dùng từ gần công việc; thuật ngữ kỹ thuật có giải thích/chi tiết mở rộng.
+- [ ] Có progressive disclosure cho tùy chọn nâng cao mà không giấu rủi ro quan trọng.
+- [ ] Có đường nhanh cho công việc lặp nhưng không bypass guardrail/approval.
+- [ ] Form dùng semantic controls, labels, help text và field-level errors đúng cách.
+- [ ] Có thể hoàn thành hành trình bằng keyboard; focus visible và modal/focus quản lý đúng.
+- [ ] Screen reader tiếp cận được validation, preview, operation state và next actions.
+- [ ] Không dùng màu hoặc hiệu ứng làm tín hiệu duy nhất cho lỗi/trạng thái/quyền.
+- [ ] Reflow/zoom không làm mất field, bảng tác động, nút hoặc cảnh báo.
+- [ ] Ngôn ngữ và nhãn nút mô tả đúng kết quả sau khi thao tác.
+- [ ] Error summary chỉ đúng nơi sửa, giữ dữ liệu đã nhập khi thất bại.
+- [ ] Tài liệu/runbook và log links theo capability, version, step, environment và quyền.
+- [ ] Preview hiển thị quyền, chi phí ước tính và phạm vi tác động trước thay đổi lớn.
+- [ ] "Đã tiếp nhận", "Đang xử lý", "Chờ phê duyệt" và "READY" có định nghĩa riêng.
+- [ ] Operation status bền vững và có thể tìm lại sau refresh, mất mạng, đổi kênh.
+- [ ] CLI có no-color/machine-readable output, non-interactive mode và exit code rõ.
+- [ ] PR checks có file/field/error/remediation và link tới rollout status.
+- [ ] Mọi kênh kiểm tra phân quyền tại backend, không chỉ bằng disabled UI.
+- [ ] Không có secret/token hoặc dữ liệu nhạy cảm trong help, URL, logs, analytics.
+- [ ] Có kiểm thử tự động và thủ công với keyboard, screen reader, zoom, trạng thái async.
+- [ ] Có các ca retry/idempotency, timeout, partial failure, policy change và stale state.
+- [ ] Có owner cho nội dung, component, capability và trải nghiệm đầu cuối.
+- [ ] Đo task completion, time to usable capability, self-recovery và accessibility blockers.
+- [ ] Không dùng số liệu trải nghiệm để gán nhãn năng lực cá nhân hoặc suy đoán khuyết tật.
+
+## 35. Kết luận
+
+Một **Internal Developer Platform** dùng được cho nhiều nhóm kỹ năng không phải là nền tảng có một "chế độ đơn giản" và một "chế độ chuyên gia" tách rời. Đó là nền tảng có **mô hình năng lực, quyền, trạng thái và guardrail thống nhất**, trong khi người dùng có thể chọn cách tương tác phù hợp với công việc và điều kiện của mình.
+
+Portal dễ hiểu, thao tác được bằng bàn phím và công nghệ hỗ trợ; CLI/API/Git hiệu quả cho automation; preview rõ chi phí/tác động; lỗi có đường phục hồi; trạng thái bền vững và tài liệu theo ngữ cảnh đều góp phần giảm gánh nặng cho developer. Khi thiết kế, kiểm thử và cải tiến trên **những hành trình thực tới kết quả sử dụng được**, IDP mới thực sự vận hành như **một sản phẩm nội bộ phục vụ đội phát triển**, không chỉ là lớp giao diện đặt lên hạ tầng.

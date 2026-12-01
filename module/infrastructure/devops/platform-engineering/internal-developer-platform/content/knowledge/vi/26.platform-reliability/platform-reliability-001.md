@@ -1,431 +1,986 @@
 # Xác định các hành trình quan trọng cần đo độ sẵn sàng và thời gian đáp ứng
 
-Internal Developer Platform (IDP) là sản phẩm nội bộ giúp lập trình viên tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Độ tin cậy của nền tảng không chỉ được thể hiện bằng việc portal mở được hay API trả HTTP 200. Điều người dùng cần là hoàn thành công việc: tìm đúng template, tạo repository, cấp database, triển khai phiên bản mới, lấy secret được phép hoặc khôi phục dịch vụ khi có sự cố.
+Một developer cần tạo dịch vụ mới trước buổi review. Họ mở Internal Developer Platform (IDP), tìm một template phù hợp, đăng ký service trong catalog, tạo repository, cấp database, triển khai lên staging rồi kiểm tra dashboard. Trang chủ vẫn mở nhanh, các pod của control plane đều Ready, nhưng thao tác tạo database cứ quay mãi ở trạng thái Pending. Một ngày khác, developer tạo được service nhưng không thể lấy credentials hoặc deploy vì policy engine phản hồi chậm. Các thành phần riêng lẻ có thể báo healthy trong khi **hành trình mà người dùng cần hoàn thành đang thất bại**.
 
-Vì vậy, khi xây dựng chương trình đo độ tin cậy nền tảng, cần bắt đầu từ **hành trình người dùng (user journey)** và kết quả mà hành trình phải tạo ra. Mỗi hành trình gồm nhiều bước, có thể đi qua portal, API, workflow engine, hệ thống danh tính, cloud provider và runtime. Một thành phần riêng lẻ có thể khỏe trong khi hành trình vẫn thất bại; ngược lại, một thành phần có thể suy giảm nhưng người dùng vẫn hoàn thành công việc nhờ retry hoặc cơ chế dự phòng.
+Đo uptime của portal hay CPU của control plane không trả lời được câu hỏi quan trọng: developer có thể hoàn thành công việc của mình trong thời gian hợp lý hay không? IDP là một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Vì vậy, độ tin cậy của nền tảng phải được nhìn qua các hành trình thực tế: khám phá capability, tạo service, cấp tài nguyên, triển khai, truy cập secrets, quan sát, khắc phục và thu hồi tài nguyên.
 
-Đo độ sẵn sàng và thời gian đáp ứng theo hành trình giúp nhóm nền tảng trả lời hai câu hỏi gần với trải nghiệm thực tế: người dùng có hoàn thành được công việc quan trọng khi cần không, và họ phải chờ bao lâu để hoàn tất công việc đó?
+Trong chương **Độ tin cậy nền tảng**, bài học này xác định các hành trình quan trọng cần đo, phân rã chúng thành bước và dependency, xây dựng SLI về availability và response time, lựa chọn percentile, định nghĩa SLO/error budget, thiết kế synthetic checks, dashboard, alert và kiểm thử end-to-end. Các ví dụ metric, ngưỡng, API và cấu hình là mô hình học tập; cần hiệu chỉnh theo service catalog, kiến trúc, user population và mức độ criticality của IDP thực tế.
 
-## 1. Phân biệt hành trình người dùng với endpoint và thành phần kỹ thuật
+## 1. Đo hành trình người dùng thay vì chỉ đo trạng thái thành phần
 
-Endpoint là một điểm giao tiếp như `GET /catalog` hoặc `POST /services`. Thành phần kỹ thuật là một hệ thống như API gateway, database, queue hoặc Kubernetes controller. Hành trình người dùng là chuỗi thao tác có mục tiêu bắt đầu từ nhu cầu và kết thúc khi người dùng nhận được kết quả có thể sử dụng.
+IDP thường có nhiều thành phần: portal, API gateway, identity provider, service catalog, template renderer, Git provider, policy engine, workflow orchestrator, secret manager, cloud/Kubernetes provider, deployment controller và observability backend. Mỗi thành phần có thể có dashboard riêng, nhưng developer không mua hoặc sử dụng từng thành phần độc lập. Họ muốn **hoàn thành một công việc có kết quả rõ ràng**.
 
-Ví dụ, endpoint `POST /services` có thể trả `202 Accepted` trong vài mili giây. Nhưng nếu workflow tạo repository, provision database và thiết lập pipeline mất 20 phút hoặc thất bại ở bước cuối, lập trình viên vẫn chưa có dịch vụ sẵn sàng để phát triển. Đo riêng latency của endpoint sẽ không phản ánh thời gian hoàn tất hành trình.
-
-| Đối tượng đo | Ví dụ | Câu hỏi được trả lời |
+| Góc nhìn đo lường | Ví dụ | Trả lời câu hỏi |
 |---|---|---|
-| Endpoint | Latency của `POST /services` | API phản hồi nhanh đến đâu? |
-| Component | Availability của workflow engine | Một thành phần có đang hoạt động không? |
-| Operation | Thời gian một lần provision database | Một thao tác cụ thể mất bao lâu? |
-| User journey | Từ chọn template đến khi service được tạo và có thể deploy | Người dùng có hoàn thành công việc đầu-cuối không? |
+| **Component health** | API pod Ready, database CPU, queue depth | Một thành phần có dấu hiệu vận hành bất thường? |
+| **API availability** | Tỷ lệ request endpoint trả response hợp lệ | API có nhận và xử lý request? |
+| **Workflow availability** | Tỷ lệ request tạo database đi tới terminal success trong deadline | Developer có hoàn thành được công việc? |
+| **Journey availability** | Tỷ lệ hành trình từ lúc bắt đầu đến kết quả mong đợi | Người dùng có đạt outcome đầu-cuối? |
+| **Journey latency** | Thời gian từ hành động bắt đầu tới outcome có thể sử dụng | Người dùng phải chờ bao lâu? |
+| **Business/product outcome** | Thời gian từ ý tưởng tới service đầu tiên chạy được | IDP có giúp developer làm việc nhanh hơn? |
 
-Các lớp đo này bổ sung cho nhau. Journey SLI cho biết kết quả người dùng; operation và component metrics giúp giải thích nguyên nhân khi hành trình suy giảm.
+Một API trả HTTP 202 Accepted có thể đã nhận yêu cầu nhưng resource vẫn chưa được cấp. Một trang portal trả HTTP 200 có thể chỉ tải được shell, trong khi dữ liệu service catalog lỗi. Một deployment controller có thể hoạt động bình thường nhưng pipeline không thể lấy artifact. Do đó, **component availability là bằng chứng cần thiết, nhưng không thay thế journey outcome**.
 
-## 2. Bắt đầu bằng persona và công việc cần hoàn thành
+### 1.1. Bắt đầu từ công việc mà developer muốn hoàn thành
 
-IDP có nhiều nhóm người dùng. Mỗi nhóm thực hiện những công việc khác nhau và có kỳ vọng độ tin cậy khác nhau.
+Hãy mô tả mỗi hành trình bằng động từ và kết quả quan sát được:
 
-| Persona | Công việc thường gặp | Kết quả mong đợi |
+- Tìm một service hoặc template phù hợp và hiểu ai sở hữu nó.
+- Tạo service mới với repository, metadata và quyền truy cập đúng.
+- Cấp database, queue, bucket hoặc namespace theo policy.
+- Deploy phiên bản mới lên môi trường được chọn.
+- Xem trạng thái rollout và xác minh phiên bản đang phục vụ.
+- Tìm logs, metrics, traces và runbook của service.
+- Thực hiện rollback hoặc remediation được ủy quyền.
+- Thu hồi preview environment và tài nguyên tạm khi hết vòng đời.
+
+Một hành trình cần có **điểm bắt đầu, điều kiện đủ, outcome cuối, deadline, phạm vi lỗi và actor**. Nếu không xác định được outcome, không thể tính SLI có ý nghĩa.
+
+### 1.2. Ba loại health không được trộn
+
+1. **Platform health:** IDP và các dependency dùng chung có hoạt động không?
+2. **Journey health:** actor có hoàn thành tác vụ trong phạm vi/thời gian đã cam kết không?
+3. **Workload health:** service do developer tạo ra có hoạt động tốt với người dùng cuối không?
+
+IDP có thể healthy nhưng workload vừa deploy bị lỗi; workload có thể healthy nhưng portal IDP đang outage. Dashboard cần giữ ba góc nhìn tách biệt và liên kết bằng service identity, deployment ID, workflow ID và thời gian.
+
+## 2. Lập danh mục hành trình quan trọng
+
+Không phải mọi thao tác có cùng mức độ quan trọng. Một request xem danh sách template không có tác động giống việc cấp production database hoặc deploy một bản sửa lỗi khẩn cấp.
+
+### 2.1. Hành trình phổ biến của IDP
+
+| Journey | Người dùng muốn đạt được | Outcome cuối có thể đo |
 |---|---|---|
-| Developer | Tìm template, tạo service, lấy hướng dẫn và chạy môi trường phát triển | Có thể bắt đầu viết và kiểm thử code mà không cần ticket thủ công |
-| Service owner | Cấp tài nguyên, cấu hình runtime, quản lý release và quyền truy cập | Dịch vụ được vận hành trong giới hạn và policy đã công bố |
-| On-call engineer | Xem tình trạng, điều tra và thực hiện hành động phục hồi | Khôi phục dịch vụ nhanh, có đủ dữ liệu để quyết định |
-| Platform engineer | Cập nhật template, policy, runtime profile và dịch vụ dùng chung | Nền tảng thay đổi an toàn, có thể kiểm soát ảnh hưởng đến tenant |
-| Security approver | Xem xét yêu cầu đặc quyền hoặc ngoại lệ | Quyết định được đưa ra đúng hạn với đủ ngữ cảnh |
+| **Discover service/template** | Tìm capability, owner và hướng dẫn | Kết quả phù hợp được tải và mở được |
+| **Create service** | Khởi tạo service mới | Catalog record và repository được tạo, quyền/owner hợp lệ |
+| **Provision resource** | Cấp database, queue, storage, namespace | Resource Ready, catalog đồng bộ, credentials an toàn được cấp |
+| **Configure service** | Thiết lập policy, secrets, environment và dependencies | Configuration được validate và có hiệu lực |
+| **Build and deploy** | Đưa artifact lên môi trường | Rollout thành công, desired version được xác minh |
+| **Promote release** | Đưa phiên bản qua môi trường/approval | Promotion được chấp thuận và workload phục vụ đúng version |
+| **Observe service** | Mở dashboard/logs/traces | Dữ liệu đúng scope, mới và có thể truy cập |
+| **Recover service** | Rollback hoặc chạy action được phép | Workload phục hồi và SLI được xác minh |
+| **Retire service** | Xóa hoặc archive service/tài nguyên | Cleanup hoàn tất, không còn resource mồ côi |
+| **Create preview** | Có môi trường tạm cho pull request | Preview sẵn sàng trước deadline và được cleanup đúng TTL |
 
-Không nên giả định mọi người dùng đều đi qua cùng một giao diện. Developer có thể dùng portal hoặc CLI; pipeline có thể gọi API; on-call có thể dùng trang vận hành. Nếu các kênh thực hiện cùng một mục tiêu, cần đo outcome tương đương và gắn chúng với cùng định nghĩa journey.
+### 2.2. Chọn hành trình critical bằng tiêu chí
 
-## 3. Xác định điểm bắt đầu và kết thúc của mỗi hành trình
+Đánh giá mỗi journey theo:
 
-Một journey cần có trigger, các bước chính, điều kiện hoàn tất và điều kiện thất bại. Ranh giới không rõ sẽ khiến số liệu khó so sánh và dễ bị tối ưu sai.
+- **Tần suất:** có bao nhiêu developer/team sử dụng?
+- **Tác động:** nếu thất bại, bao nhiêu người bị chặn và công việc nào dừng?
+- **Urgency:** có liên quan incident, release hoặc deadline nghiệp vụ không?
+- **Khả năng thay thế:** có đường đi khác an toàn và được hỗ trợ không?
+- **Blast radius:** lỗi ở đây ảnh hưởng một service hay toàn bộ tenant/organization?
+- **Thời gian chịu đựng:** người dùng có thể chờ bao lâu trước khi công việc bị gián đoạn đáng kể?
+- **Khả năng phục hồi:** retry có an toàn, hay có nguy cơ tạo tài nguyên trùng/chi phí?
 
-Ví dụ hành trình tạo service:
+Một ma trận ưu tiên khởi đầu:
 
-- **Bắt đầu:** người dùng gửi yêu cầu tạo service hợp lệ sau khi chọn template và project.
-- **Các bước:** xác thực quyền, kiểm tra tên và policy, tạo repository, áp dụng template, đăng ký catalog, provision tài nguyên ban đầu và cấu hình pipeline.
-- **Kết thúc thành công:** service có repository và catalog entry hợp lệ, tài nguyên bắt buộc đã sẵn sàng, pipeline có thể chạy theo contract đã công bố.
-- **Thất bại:** workflow bị từ chối do policy, một bước bắt buộc không hoàn tất trong thời hạn, hoặc kết quả không thể sử dụng.
-
-Một yêu cầu bị từ chối vì người dùng không có quyền không nhất thiết là lỗi availability của IDP. Cần phân biệt request không hợp lệ hoặc bị policy từ chối với lỗi hệ thống khiến một request hợp lệ không thể hoàn thành. Định nghĩa này phải được thống nhất trước khi tính SLI.
-
-Với hành trình có approval, cần quyết định thời gian chờ người phê duyệt có nằm trong latency của nền tảng hay được đo riêng. Có thể báo cáo cả thời gian end-to-end mà người dùng trải nghiệm và thời gian xử lý kỹ thuật sau khi approval đã có. Không nên loại bỏ thời gian chờ mà người dùng thực sự phải chịu mà không giải thích.
-
-## 4. Lập danh sách các hành trình quan trọng của IDP
-
-Một danh sách khởi đầu có thể gồm:
-
-| Hành trình | Điểm bắt đầu | Kết quả hoàn tất |
-|---|---|---|
-| Khám phá service catalog | Người dùng mở catalog và tìm một offering | Xem được thông tin đúng, mới và đủ để lựa chọn |
-| Tạo service từ template | Gửi yêu cầu tạo service hợp lệ | Repository, catalog entry và thành phần khởi tạo đã sẵn sàng |
-| Cấp tài nguyên | Yêu cầu database, queue, bucket hoặc runtime | Resource được tạo, policy áp dụng và thông tin kết nối được trả an toàn |
-| Triển khai release | Chọn artifact/revision và gửi deploy | Runtime nhận đúng phiên bản và đạt điều kiện rollout đã định |
-| Thay đổi runtime | Gửi yêu cầu scale hoặc thay profile | Cấu hình hiệu lực được áp dụng và trạng thái được xác nhận |
-| Lấy credential | Workload yêu cầu secret hoặc certificate được phép | Credential hợp lệ được cấp qua kênh an toàn |
-| Đăng nhập và phân quyền | Người dùng bắt đầu SSO | Phiên hợp lệ được tạo và quyền đúng được áp dụng |
-| Điều tra sự cố | On-call mở trang dịch vụ hoặc incident context | Có trạng thái, telemetry và hành động phù hợp để xử lý |
-| Phục hồi hoặc rollback | Người có quyền khởi tạo workflow phục hồi | Dịch vụ trở về trạng thái mục tiêu và được xác minh |
-| Deprovision service | Owner gửi yêu cầu kết thúc vòng đời | Tài nguyên được xử lý theo policy và catalog phản ánh trạng thái cuối |
-
-Danh sách này không phải backlog bắt buộc cho mọi tổ chức. Hãy chọn hành trình dựa trên mức độ thường xuyên, tác động khi thất bại, số lượng người dùng và vai trò của IDP trong công việc hàng ngày.
-
-## 5. Ưu tiên hành trình theo tác động
-
-Không thể đo sâu mọi hành trình ngay từ đầu. Nên ưu tiên những hành trình mà sự cố gây cản trở lớn cho hoạt động phát triển hoặc vận hành.
-
-Các yếu tố để xếp hạng:
-
-- **Tầm quan trọng:** hành trình có hỗ trợ công việc cốt lõi hay chỉ là tiện ích phụ?
-- **Tần suất:** có bao nhiêu developer, service hoặc pipeline sử dụng?
-- **Tác động khi lỗi:** có chặn phát triển, phát hành, xử lý incident hoặc thu hồi quyền không?
-- **Thời gian chờ:** người dùng có bị chặn hoàn toàn hay có thể làm việc khác?
-- **Khả năng thay thế:** có workaround an toàn và được hỗ trợ không?
-- **Rủi ro:** lỗi có thể gây mất dữ liệu, cấp sai quyền hoặc ảnh hưởng production không?
-- **Phụ thuộc:** hành trình có đi qua nhiều hệ thống mà IDP cần phối hợp không?
-
-Một ma trận ưu tiên minh họa:
-
-| Hành trình | Tần suất | Tác động khi lỗi | Ưu tiên đo ban đầu |
+| Journey | Tần suất | Tác động khi hỏng | Mức criticality gợi ý |
 |---|---|---|---|
-| Đăng nhập và lấy quyền truy cập | Cao | Rất cao; người dùng không vào được nền tảng | Rất cao |
-| Tạo service mới | Trung bình/cao | Cao; onboarding bị chặn | Cao |
-| Triển khai release | Cao | Rất cao; thay đổi không đến runtime | Rất cao |
-| Cấp tài nguyên phụ trợ | Trung bình/cao | Cao; ứng dụng không thể hoạt động đầy đủ | Cao |
-| Khám phá catalog | Cao | Trung bình; có thể có đường thay thế trong ngắn hạn | Cao |
-| Xem dashboard nâng cao | Trung bình | Trung bình; ảnh hưởng điều tra nhưng có thể dùng nguồn khác | Trung bình |
-| Deprovision tài nguyên thử nghiệm | Thấp | Thường thấp, nhưng có thể cao nếu xóa nhầm dữ liệu | Theo rủi ro |
+| Login/identity | Rất cao | Chặn hầu hết thao tác | Tier 0 |
+| Service catalog read | Cao | Cản onboarding và discovery | Tier 1 |
+| Create service | Cao | Chặn khởi tạo công việc | Tier 1 |
+| Provision resource | Cao | Chặn service readiness | Tier 1 |
+| Deploy/rollback | Rất cao khi release/incident | Chặn thay đổi hoặc recovery | Tier 0/1 |
+| Observe service | Cao, đặc biệt trong incident | Mất khả năng chẩn đoán | Tier 1 |
+| Preview environment | Trung bình/cao | Ảnh hưởng developer workflow | Tier 2 |
+| Retire service | Thấp hơn nhưng có rủi ro | Resource leak hoặc mất dữ liệu | Tier 1/2 |
+| Read documentation | Cao | Có thể có workaround | Tier 2 |
 
-Đừng chỉ xếp hạng theo tần suất. Một hành trình ít dùng như thu hồi credential bị lộ hoặc restore dữ liệu có thể có tác động rất lớn và cần SLI riêng.
+Tier chỉ là cách phân loại nội bộ. Cần định nghĩa tiêu chí và giờ hỗ trợ cho từng tier, không suy ra SLO chỉ từ tên tier.
 
-## 6. Vẽ bản đồ hành trình và các dependency
+## 3. Xác định persona, điểm bắt đầu và kết quả cuối
 
-Journey map mô tả các bước người dùng nhìn thấy cùng với các hệ thống thực hiện phía sau. Nó giúp xác định nơi đặt instrumentation và những dependency có thể làm hành trình thất bại.
+Một journey có thể được sử dụng bởi nhiều persona với quyền và kỳ vọng khác nhau.
 
-Ví dụ hành trình tạo service:
+| Persona | Mục tiêu | Hành trình thường gặp |
+|---|---|---|
+| **Application developer** | Tạo service và deploy nhanh | Discover → Create → Provision → Deploy |
+| **Service owner** | Quản lý metadata, policy và readiness | Catalog → Configure → Observe → Retire |
+| **On-call engineer** | Khôi phục dịch vụ | Login → Find service → Diagnose → Rollback |
+| **Platform operator** | Vận hành control plane và provider integrations | Platform dashboard → Triage → Mitigate |
+| **Security approver** | Review quyền/approval nhạy cảm | Review request → Approve/deny → Audit |
+| **Engineering manager** | Theo dõi onboarding, reliability và adoption | Catalog reports → Journey metrics → SLO review |
 
-```mermaid
-flowchart TD
-    A[Chọn template và project] --> B[Đăng nhập và kiểm tra quyền]
-    B --> C[Validate yêu cầu và policy]
-    C --> D[Tạo repository]
-    D --> E[Render template và cấu hình]
-    E --> F[Đăng ký service catalog]
-    F --> G[Provision resource]
-    G --> H[Tạo pipeline và quyền workload]
-    H --> I[Kiểm tra trạng thái sẵn sàng]
-    I --> J[Service có thể bắt đầu phát triển]
-```
+Cùng một journey có thể có SLI khác nhau theo actor. Ví dụ, một developer được cấp quyền staging có thể tạo database tự động; production database cần approval. Nếu tính chung cả hai mà không phân nhóm, latency sẽ phản ánh cả thời gian chờ phê duyệt của con người và hiệu năng provisioning của platform.
 
-Với từng bước, ghi lại:
+### 3.1. Định nghĩa journey contract
 
-- Người dùng nhìn thấy hành động hoặc trạng thái gì.
-- API, worker hoặc hệ thống nào thực hiện.
-- Dependency đồng bộ và bất đồng bộ.
-- Điều kiện thành công, lỗi có thể retry và lỗi cần can thiệp.
-- Thời gian bắt đầu/kết thúc và correlation ID.
-- Bước nào là critical path và bước nào có thể chạy song song.
+Mỗi journey cần một contract tối thiểu:
 
-Không nên cộng thời gian của mọi component để suy ra journey latency nếu chúng chạy song song. Cần đo từ trigger đến outcome ở cấp journey; component spans chỉ dùng để phân rã thời gian và xác định critical path.
+~~~yaml
+journey:
+  id: provision-managed-database
+  owner: developer-platform
+  primaryActor: application-developer
+  startEvent: resource.request.accepted
+  successEvent: resource.ready-and-catalog-synced
+  failureEvents:
+    - resource.provision.failed
+    - resource.provision.timed-out
+    - resource.provision.cancelled
+  expectedScope:
+    environments: [development, staging, production]
+    resourceTypes: [postgresql]
+  deadlineSeconds:
+    development: 300
+    staging: 600
+    production: 1800
+  exclusions:
+    - request-rejected-by-user-policy-before-acceptance
+    - explicitly-cancelled-by-requester
+  dimensions:
+    - environment
+    - resource_type
+    - region
+~~~
 
-## 7. Định nghĩa SLI về độ sẵn sàng của hành trình
+Đây là pseudo-schema. Nền tảng phải định nghĩa event semantics, version, timestamp authority, retry/dedup behavior và cách xử lý requests bị hủy hoặc cần approval.
 
-Service Level Indicator (SLI) là phép đo định lượng một khía cạnh chất lượng. Với journey, availability nên phản ánh tỷ lệ lần thử hợp lệ hoàn thành outcome trong điều kiện đã định nghĩa.
+### 3.2. Chọn điểm bắt đầu công bằng
 
-Một định nghĩa tổng quát:
+Có thể đo từ:
+- Thời điểm user click Submit.
+- Thời điểm API xác thực và chấp nhận request.
+- Thời điểm workflow được đưa vào queue.
+- Thời điểm worker bắt đầu thực thi.
+
+Không chọn start time chỉ vì nó làm latency đẹp hơn. Với trải nghiệm người dùng, thường cần đo từ **user action/accepted request**; với hiệu năng provisioning engine, có thể đo riêng queue wait và execution duration.
+
+## 4. Phân rã journey thành bước và dependency
+
+Một hành trình IDP là chuỗi các bước đồng bộ và bất đồng bộ. Sơ đồ giúp xác định điểm đo, nơi có thể timeout và dependency có thể làm tăng latency.
+
+### 4.1. Ví dụ hành trình tạo service
+
+~~~mermaid
+flowchart LR
+    A["Developer submits request"] --> B["Authenticate and authorize"]
+    B --> C["Validate template and policy"]
+    C --> D["Create catalog entity"]
+    D --> E["Create repository"]
+    E --> F["Configure CI and secrets"]
+    F --> G["Generate initial deployment"]
+    G --> H["Run smoke checks"]
+    H --> I["Service ready and discoverable"]
+~~~
+
+Nếu mỗi bước có thời gian \(t_i\), tổng thời gian đầu-cuối là:
 
 \[
-\text{Journey Availability} = \frac{\text{Số lần thử hợp lệ hoàn tất thành công}}{\text{Tổng số lần thử hợp lệ}} \times 100\%
+T_{\text{journey}} = \sum_{i=1}^{n} t_i + \sum_{j=1}^{m} w_j
 \]
 
-Trước khi dùng công thức, cần xác định:
+Trong đó \(w_j\) là thời gian chờ queue, approval, provider hoặc retry. Không được bỏ queue wait/approval khỏi trải nghiệm tổng thể chỉ vì nó không tiêu thụ CPU.
 
-- Request nào được xem là một lần thử hợp lệ.
-- Những lỗi do người dùng nhập sai hoặc thiếu quyền có bị loại khỏi mẫu số không.
-- Timeout của nền tảng, lỗi dependency và lỗi workflow được phân loại thế nào.
-- Một journey bị retry nội bộ nhiều lần được tính là một lần thử của người dùng hay nhiều lần operation.
-- Khi người dùng hủy yêu cầu, kết quả được ghi nhận ra sao.
-- Journey async được xem là thành công tại thời điểm ACK hay khi outcome cuối cùng sẵn sàng.
+### 4.2. Phân loại từng bước
 
-Đối với journey cấp tài nguyên, HTTP `202 Accepted` chỉ chứng minh yêu cầu đã được tiếp nhận. Nếu mục tiêu là resource usable, success phải được ghi khi resource đạt trạng thái sẵn sàng và contract hậu điều kiện đã đạt. Có thể đo thêm acceptance availability riêng để phân biệt lỗi tiếp nhận với lỗi thực thi.
+| Step | Kiểu | Điểm đo | Owner/Dependency |
+|---|---|---|---|
+| Authenticate | Sync | Auth duration, failure rate | Identity provider |
+| Validate policy | Sync | Decision latency, deny reason | Policy engine |
+| Create catalog entity | Sync/async | API + persistence completion | Catalog |
+| Create repository | Async | Queue wait, provider duration, outcome | Git provider |
+| Provision resource | Async | Queue wait, provider operation, Ready time | Cloud/Kubernetes provider |
+| Deploy | Async | Build, scheduling, rollout, health check | CI/CD + runtime |
+| Verify outcome | Sync/async | Smoke check and catalog reconciliation | Service/platform |
 
-## 8. Định nghĩa SLI về thời gian đáp ứng
+Một bước có thể chạy song song; khi đó tổng latency không đơn giản là tổng mọi duration. Journey trace cần biểu diễn dependency graph và critical path để tìm đoạn quyết định thời gian hoàn tất.
 
-Response time cần được đo từ góc nhìn của người dùng. Với thao tác đồng bộ, đó có thể là thời gian từ khi gửi request đến khi nhận kết quả. Với workflow bất đồng bộ, cần tách thời gian nhận yêu cầu, thời gian chờ queue, thời gian thực thi và thời gian đến khi outcome hoàn tất.
+### 4.3. Critical path và fan-out
 
-| Chỉ số thời gian | Định nghĩa |
+Nếu tạo service đồng thời tạo repository, secret namespace và CI pipeline, hành trình có thể chờ tất cả nhánh. Thời gian hoàn tất bị chi phối bởi nhánh chậm nhất cộng các bước tuần tự. Cần đo:
+- Tổng elapsed time.
+- Thời gian từng step.
+- Queue wait.
+- Provider execution.
+- Retry/backoff.
+- Critical-path duration.
+- Thời gian reconciliation sau khi provider báo thành công.
+
+Điều này giúp tránh tối ưu một API 100 ms trong khi người dùng chờ provider 8 phút.
+
+## 5. Định nghĩa availability của một journey
+
+Availability cần trả lời một request hợp lệ có thể đạt outcome hay không trong một khoảng thời gian/deadline đã công bố.
+
+Một định nghĩa đơn giản:
+
+\[
+\text{Journey availability} =
+\frac{\text{Eligible journeys đạt outcome trong deadline}}
+{\text{Tổng eligible journeys đã bắt đầu}}
+\]
+
+Mẫu số cần được định nghĩa cẩn thận. Không tính request bị từ chối đúng policy trước khi platform nhận trách nhiệm thực hiện như một platform failure; nhưng cũng không được loại các lỗi authorization do platform misconfiguration nếu người dùng đáng lẽ phải có quyền.
+
+### 5.1. Good, bad và excluded outcomes
+
+| Outcome | Cách tính gợi ý |
 |---|---|
-| Acknowledgement latency | Từ lúc gửi yêu cầu đến khi IDP xác nhận đã tiếp nhận |
-| Queue wait | Từ lúc yêu cầu được xếp hàng đến khi worker bắt đầu xử lý |
-| Execution duration | Thời gian thực thi workflow hoặc operation |
-| End-to-end completion time | Từ trigger người dùng đến khi outcome sử dụng được |
-| Time to first useful feedback | Từ lúc bắt đầu đến khi người dùng nhận trạng thái hoặc kết quả hữu ích đầu tiên |
+| Hoàn tất đúng outcome trong deadline | Good |
+| Platform/internal error | Bad |
+| Timeout do dependency do platform quản lý | Bad theo contract journey |
+| Request hợp lệ nhưng queue không được xử lý | Bad |
+| Provider báo success nhưng resource chưa dùng được | Bad |
+| Policy từ chối đúng theo quyền của actor | Excluded hoặc policy outcome riêng |
+| Policy engine outage khiến request hợp lệ bị block | Bad |
+| Người dùng tự hủy trước khi platform thực thi | Excluded theo rule rõ |
+| Request duplicate do retry cùng idempotency key | Một logical journey |
+| Request bị người dùng bỏ quên nhưng workflow vẫn chạy | Theo contract; không tự exclude |
 
-Không nên dùng acknowledgement latency thay cho end-to-end completion time nếu người dùng phải chờ workflow hoàn tất. Ngược lại, không nên cộng thời gian chờ approval của con người vào SLI xử lý kỹ thuật mà không tách riêng. Báo cáo cả hai giúp biết độ trễ đến từ nền tảng, dependency hay quy trình tổ chức.
+### 5.2. HTTP success không phải journey success
 
-## 9. Dùng percentile thay vì chỉ nhìn giá trị trung bình
+API có thể trả 202 Accepted. Đây chỉ là xác nhận request đã được tiếp nhận. Journey chỉ thành công khi outcome cuối được xác minh, ví dụ:
+- Database tồn tại và Ready.
+- Catalog chứa resource mapping chính xác.
+- Credentials được tạo/ủy quyền an toàn.
+- Developer có thể kết nối bằng smoke test.
+- Workflow terminal state là SUCCEEDED.
 
-Thời gian trung bình có thể che giấu một nhóm nhỏ người dùng phải chờ rất lâu. Nên theo dõi các percentile như p50, p90, p95 và p99 theo từng journey.
+Tương tự, deploy request trả 200 không có nghĩa rollout thành công. Cần kiểm tra desired version, available replicas, traffic readiness và smoke test.
 
-- **p50:** trải nghiệm của lần thử ở giữa phân phối.
-- **p90/p95:** phản ánh phần đuôi chậm mà nhiều người dùng có thể cảm nhận.
-- **p99:** hữu ích với hành trình quan trọng hoặc khối lượng lớn, nhưng cần đủ mẫu và cách tính phù hợp.
+### 5.3. Tách acceptance SLI và completion SLI
 
-Ví dụ, 95% lần tạo service hoàn tất trong 4 phút nhưng 5% còn lại mất 25 phút. Nếu chỉ báo cáo trung bình, nhóm có thể không nhận ra một số template hoặc dependency có vấn đề.
+Có thể đo hai chỉ số riêng:
 
-Percentile cần được tính trên phân phối của từng cửa sổ và tập mẫu đã định nghĩa. Không nên lấy trung bình p95 của nhiều instance hoặc nhiều ngày để tạo một p95 tổng hợp; hãy dùng histogram/bucket phù hợp hoặc dữ liệu gốc để tính percentile đúng.
+- **Request acceptance availability:** API có tiếp nhận request hợp lệ không?
+- **Journey completion availability:** request đã được tiếp nhận có hoàn tất outcome trong deadline không?
 
-## 10. Đo hành trình bất đồng bộ và trạng thái cuối
+Cả hai hữu ích. Acceptance đo control-plane responsiveness; completion đo giá trị mà developer nhận được. Không dùng một chỉ số để thay cả hai.
 
-Nhiều thao tác IDP trả kết quả tiếp nhận trước rồi tiếp tục qua queue và worker. Journey cần có định danh ổn định như `requestId` hoặc `operationId` để liên kết các sự kiện.
+## 6. Định nghĩa response time cho thao tác đồng bộ và bất đồng bộ
 
-Một vòng đời điển hình:
+“Response time” có nhiều nghĩa. Với API đồng bộ, đó thường là thời gian từ lúc request tới lúc server trả response. Với workflow bất đồng bộ, response đầu tiên có thể rất nhanh nhưng tác vụ thực tế mất nhiều phút.
 
-```text
-Submitted -> Accepted -> Queued -> Running -> Verifying -> Succeeded
-                                      |              |
-                                      +-> Retrying   +-> Failed
-```
+| Metric | Start | End | Dùng để |
+|---|---|---|---|
+| **API latency** | Request accepted at gateway | Response sent | Đo phản hồi HTTP |
+| **Queue wait** | Job enqueued | Worker claims job | Đo backlog/scheduling |
+| **Execution time** | Worker starts | Provider operation completes | Đo xử lý |
+| **Reconciliation time** | Provider reports success | Catalog/state verified | Đo consistency |
+| **Time to ready** | User submits request | Resource usable | Đo outcome |
+| **Time to first useful state** | User starts journey | Portal shows actionable progress | Đo feedback |
+| **Time to recover** | Incident action begins | User-facing SLI recovers | Đo remediation outcome |
 
-Đối với mỗi lần thử, ghi nhận:
+### 6.1. First response không phải thời gian hoàn thành
 
-- `startedAt`: thời điểm người dùng khởi tạo.
-- `acceptedAt`: thời điểm IDP xác nhận tiếp nhận.
-- `executionStartedAt`: thời điểm worker bắt đầu.
-- `completedAt`: thời điểm outcome cuối cùng được xác nhận.
-- `status` và `reasonCode`: kết quả và nguyên nhân phân loại.
-- `serviceId`, `environment`, `templateId` hoặc resource ID liên quan.
+Ví dụ request provision database:
+- POST trả 202 sau 180 ms.
+- Queue wait 22 giây.
+- Provider tạo database mất 4 phút.
+- Secret binding mất 15 giây.
+- Catalog reconciliation mất 8 giây.
+- Connection smoke test mất 10 giây.
 
-Nếu workflow bị hủy hoặc hết hạn, cần quy định đó là outcome nào. Một operation bị người dùng chủ động hủy sau khi đã nhận đủ kết quả trung gian không nhất thiết là lỗi nền tảng. Một operation timeout vì worker không xử lý được thì cần được tính vào lỗi availability theo contract.
+API latency 180 ms nhưng time-to-ready gần 5 phút. Nếu dashboard chỉ đo POST latency, platform có thể báo nhanh trong khi developer vẫn bị chặn.
 
-## 11. Thiết kế SLO theo mức quan trọng của journey
+### 6.2. Progress feedback cũng là một phần trải nghiệm
 
-Service Level Objective (SLO) là mục tiêu đặt cho SLI trong một cửa sổ thời gian. Không nên áp cùng một SLO cho mọi hành trình. Đăng nhập, triển khai production và xem tài liệu có tác động khác nhau.
+Một workflow lâu có thể chấp nhận được nếu user nhìn thấy trạng thái chính xác:
+- Accepted.
+- Queued.
+- Waiting for approval.
+- Provisioning.
+- Configuring.
+- Verifying.
+- Ready hoặc Failed with next action.
 
-Ví dụ mục tiêu minh họa:
+Đo **time to first useful state** và độ mới của status update. Trạng thái “Loading…” trong 5 phút không tương đương tiến độ minh bạch, dù backend đang làm việc.
 
-| Journey | Availability SLO | Response/completion SLO |
-|---|---:|---|
-| Đăng nhập portal | 99,9% trong 30 ngày | p95 hoàn tất đăng nhập dưới 3 giây, không tính thời gian người dùng tương tác MFA |
-| Tìm kiếm service catalog | 99,9% trong 30 ngày | p95 dưới 1 giây |
-| Tạo service từ template | 99,5% trong 30 ngày | 90% hoàn tất trong 5 phút với template chuẩn |
-| Provision database | 99,5% trong 30 ngày | 90% hoàn tất trong 8 phút cho tier chuẩn |
-| Deploy release | 99,9% trong 30 ngày | 95% rollout hoàn tất trong 10 phút với workload chuẩn |
-| Lấy credential runtime | 99,95% trong 30 ngày | p95 dưới 2 giây cho credential đã được phép |
+## 7. Percentiles và phân bố latency
 
-Các con số chỉ là ví dụ để minh họa cách diễn đạt SLO. Mục tiêu thực tế cần dựa trên dữ liệu baseline, nhu cầu developer, khả năng của dependency và chi phí đạt được. SLO quá cao có thể tạo chi phí lớn mà không cải thiện đáng kể trải nghiệm; SLO quá thấp khiến nền tảng không đáp ứng kỳ vọng công việc.
+Average latency có thể che trải nghiệm của nhóm người dùng bị chậm. Journey latency thường lệch phải vì provider, retries và queueing.
 
-## 12. Tính error budget và dùng nó để ưu tiên cải tiến
-
-Error budget là phần lỗi cho phép tương ứng với SLO trong cửa sổ đánh giá. Nếu SLO availability là 99,9%, budget lỗi là 0,1% số lần thử hợp lệ trong cửa sổ đó.
-
-Error budget giúp nhóm cân bằng tốc độ thay đổi và độ tin cậy:
-
-- Khi budget còn khỏe, nhóm có thể tiếp tục phát hành và thử nghiệm theo quy trình bình thường.
-- Khi budget tiêu thụ nhanh, nhóm nên ưu tiên xử lý nguyên nhân gây lỗi và giảm rủi ro thay đổi.
-- Khi budget cạn, tổ chức có thể tạm hoãn thay đổi rủi ro cao theo policy đã thống nhất, ngoại trừ sửa lỗi hoặc biện pháp giảm tác động cần thiết.
-
-Với journey có số lần thử thấp, tỷ lệ phần trăm có thể biến động mạnh. Có thể dùng cửa sổ dài hơn, số lượng lỗi tuyệt đối, phân tích theo event hoặc SLO dựa trên thời gian. Cần chọn phương pháp phù hợp với volume và tác động; không nên diễn giải một lần thất bại thành suy giảm dài hạn nếu mẫu quá nhỏ.
-
-## 13. Đo riêng các bước và dependency để giải thích journey
-
-Journey SLI cho biết kết quả; trace và operation metrics giải thích bước nào gây chậm hoặc thất bại. Nên phân rã theo các dependency chính nhưng giữ định nghĩa journey đầu-cuối làm thước đo chính.
-
-Ví dụ hành trình tạo service:
-
-| Bước | Dependency | Metric hỗ trợ |
+| Thống kê | Ý nghĩa | Sử dụng |
 |---|---|---|
-| Xác thực và authorize | Organizational IdP, policy engine | Login latency, authorization latency, deny/error rate |
-| Tạo repository | Git provider API | API latency, rate limit, provider error rate |
-| Render template | Template service, artifact store | Render duration, validation failure, template fetch latency |
-| Provision resource | Workflow engine, cloud API | Queue wait, execution duration, cloud API throttling |
-| Cấu hình pipeline | CI/CD provider | Pipeline creation latency, webhook lag, setup failure |
-| Đăng ký catalog | Catalog database/API | Write latency, conflict rate, read-after-write visibility |
+| **p50** | Một nửa journeys nhanh hơn giá trị này | Trải nghiệm điển hình |
+| **p90** | 90% journeys hoàn tất nhanh hơn | Theo dõi phần chậm |
+| **p95** | 95% journeys nhanh hơn | SLO phổ biến cho latency |
+| **p99** | Đuôi rất chậm | Phát hiện tail latency/queue outliers |
+| **Max** | Lần chậm nhất | Điều tra sự cố, không nên làm SLO duy nhất |
+| **Mean** | Tổng duration chia số mẫu | Dùng bổ sung, dễ bị outlier ảnh hưởng |
 
-Không nên mặc định dependency có latency cao nhất luôn là nguyên nhân chính. Một bước có thể chạy song song; một bước nhanh nhưng thất bại thường xuyên cũng có thể là điểm nghẽn. Dùng distributed trace hoặc correlation ID để tái dựng critical path của từng operation.
+Không tính percentile bằng cách lấy average của p95 theo pod/worker. Cần histogram buckets hoặc dữ liệu phân phối có thể tổng hợp đúng.
 
-## 14. Kết hợp synthetic monitoring và dữ liệu sử dụng thực tế
+### 7.1. SLO latency theo deadline
 
-Synthetic monitoring chạy các hành trình giả lập theo lịch hoặc theo vùng để kiểm tra hệ thống ngay cả khi không có người dùng thật. Real User Monitoring (RUM) hoặc telemetry từ portal/CLI phản ánh trải nghiệm thực tế.
+Với journey có deadline, một SLI rõ ràng có thể là:
 
-| Phương pháp | Ưu điểm | Giới hạn |
+\[
+\text{Latency SLI} =
+\frac{\text{Eligible journeys hoàn tất trong } T_{\text{target}}}
+{\text{Eligible journeys hoàn tất hoặc hết deadline}}
+\]
+
+Cần xác định cách xử lý journeys chưa hoàn tất:
+- Nếu deadline đã qua, tính là bad.
+- Nếu chưa hết deadline, chưa đưa vào mẫu số hoàn tất hoặc theo cohort đang mở.
+- Nếu workflow bị hủy hợp lệ, áp dụng exclusion đã công bố.
+- Nếu request còn Pending vô hạn, phải có timeout/terminal policy để không biến mất khỏi thống kê.
+
+### 7.2. Phân nhóm latency
+
+Phân tích theo environment, resource type, region, workload profile và operation class. Tránh labels có cardinality cao như user ID/request ID. Nếu một nhóm nhỏ có latency rất khác, có thể cần dashboard drill-down theo service/team với quyền phù hợp.
+
+## 8. Chọn critical journeys theo tier và user impact
+
+Một framework tiering giúp xác định mức đo và cách phản ứng.
+
+| Tier | Ví dụ journey | Đo lường gợi ý |
 |---|---|---|
-| Synthetic journey | Có thể kiểm tra định kỳ, kiểm soát dữ liệu và phát hiện sự cố sớm | Không đại diện mọi persona, tải và dữ liệu thực |
-| Real user telemetry | Phản ánh hành vi và môi trường thật | Chỉ có dữ liệu khi có người dùng; cần bảo vệ quyền riêng tư |
-| Server-side workflow events | Đo chính xác queue, execution và outcome | Không phản ánh toàn bộ trải nghiệm trình duyệt hoặc CLI |
-| Support/ticket signals | Bổ sung phản hồi khi người dùng gặp khó khăn | Có độ trễ và phụ thuộc việc người dùng báo cáo |
+| **Tier 0 — Recovery/access foundation** | Login, authorization, deploy rollback, platform status | Synthetic liên tục, availability/latency chặt, alert paging |
+| **Tier 1 — Core developer flow** | Create service, provision production resource, deploy | E2E completion SLI, p95/p99, workflow age |
+| **Tier 2 — Important productivity** | Discover template, preview environment, dashboard access | Journey completion, latency và business-hour expectations |
+| **Tier 3 — Convenience** | Documentation search, recommendations, noncritical reports | Availability best effort, feedback/product analytics |
 
-Synthetic test nên dùng tài khoản, project và resource thử nghiệm riêng. Không tạo đơn hàng, thanh toán, production resource hoặc credential thật nếu không có môi trường sandbox và cơ chế dọn dẹp. Các lần synthetic cần được đánh dấu riêng để không làm sai usage metrics hoặc tính trùng với traffic người dùng.
+Tiering cần căn cứ:
+- Số người dùng bị ảnh hưởng.
+- Khả năng chặn phát triển hoặc khôi phục production.
+- Có workaround được hỗ trợ không.
+- Mức độ phụ thuộc chung.
+- Thời gian chịu đựng khi bị gián đoạn.
 
-## 15. Chọn journey synthetic có giá trị
+Một endpoint admin có thể ít traffic nhưng critical nếu dùng để revoke compromised credential. Không xếp tier chỉ dựa vào request volume.
 
-Không cần mô phỏng mọi thao tác. Hãy chọn những hành trình đại diện cho khả năng cốt lõi và có thể chạy an toàn, ổn định.
+## 9. Xây dựng SLI/SLO cho một journey thực tế
+
+Ví dụ: journey cấp managed database cho service mới.
+
+**Start:** API tiếp nhận request hợp lệ và tạo request ID.
+
+**Good outcome:** database ở trạng thái Ready, policy/network binding hợp lệ, catalog đã đồng bộ và connection smoke test thành công trước deadline.
+
+**Eligible population:** requests staging/production hợp lệ đã được chấp nhận, không tính request bị người dùng hủy trước khi platform bắt đầu provisioning theo quy tắc công bố.
+
+**Target minh họa:**
+- 99,5% journeys staging hoàn tất trong 10 phút.
+- 99,0% journeys production hoàn tất trong 20 phút, không tính khoảng chờ approval bên ngoài nếu hợp đồng tách rõ.
+- 99,9% request acceptance API phản hồi hợp lệ trong 1 giây.
+
+Các mục tiêu chỉ minh họa; cần dùng baseline, provider contract, user expectation và chi phí error budget để chọn.
+
+### 9.1. Phân tách thời gian
+
+~~~text
+journey_id = req_2042
+
+request accepted       09:00:00.000
+policy validation      09:00:00.120
+queue enqueued         09:00:00.250
+worker claimed         09:00:12.000
+provider provisioned   09:04:30.000
+secret binding ready   09:04:42.000
+catalog reconciled     09:04:48.000
+connection verified    09:04:58.000
+
+API acceptance latency: 250 ms
+Queue wait:             11.75 s
+Provision execution:    4m18s
+Post-provision checks:  28 s
+Time to ready:          4m58s
+~~~
+
+Cần lưu timestamp từ cùng nguồn thời gian đáng tin hoặc đo duration bằng monotonic clock trong process; không trừ hai wall-clock timestamps từ hosts có clock skew lớn mà không kiểm tra.
+
+### 9.2. Journey SLI không được double-count retry
+
+Một request có thể retry provider operation nhiều lần. Đó vẫn là **một logical journey**, nhưng có thể có nhiều attempt. SLI đếm journey outcome; diagnostic metrics đếm attempts, retries và provider errors. Idempotency key và correlation ID giúp nối sự kiện mà không tăng số good journeys giả.
+
+## 10. Đo journey bằng event model và correlation
+
+Cần phát các sự kiện có ngữ nghĩa nhất quán, thay vì suy luận trạng thái từ log text.
+
+Một event envelope minh họa:
+
+~~~json
+{
+  "eventName": "idp.journey.step.completed",
+  "journeyId": "journey_2042",
+  "requestId": "req_2042",
+  "stepId": "database.catalog.reconcile",
+  "serviceId": "svc_billing_01",
+  "actorType": "human",
+  "environment": "staging",
+  "resourceType": "postgresql",
+  "attempt": 1,
+  "outcome": "success",
+  "eventTime": "2026-12-01T09:04:48Z",
+  "durationMs": 8000,
+  "contractVersion": "provision-db-v2"
+}
+~~~
+
+Không đưa email, raw user ID hoặc secret vào event. Actor identity có thể được pseudonymize hoặc liên kết tới audit system có quyền riêng. Metric labels cần bounded dimensions; journey/request ID dùng cho logs/traces hoặc event store, không dùng làm time-series labels.
+
+### 10.1. Các event tối thiểu
+
+- journey.started
+- request.accepted/rejected
+- step.started/completed/failed
+- approval.requested/approved/denied
+- retry.scheduled/exhausted
+- resource.created/ready
+- catalog.reconciled
+- deployment.rolled-out
+- smoke-check.completed
+- journey.succeeded/failed/cancelled/timed-out
+
+Event semantics cần định nghĩa idempotency, ordering, duplicate handling và terminal state. Nếu event success phát trước khi hậu điều kiện được kiểm tra, SLI sẽ đánh giá quá lạc quan.
+
+### 10.2. Journey trace
+
+Có thể tạo root span cho journey và child spans cho các bước, mang journey ID trong trace context đã kiểm soát. Tuy nhiên, không phải mọi workflow kéo dài nhiều giờ nên giữ một span mở liên tục. Có thể nối trace segments bằng trace links/correlation IDs và lưu workflow event timeline.
+
+## 11. SLI availability và latency cho từng hành trình
+
+Một số mẫu:
+
+| Journey | Availability outcome | Latency measurement |
+|---|---|---|
+| Login | Actor hợp lệ có session và claims cần thiết | Submit credentials → session usable |
+| Catalog discovery | Search/list trả dữ liệu đúng quyền, không stale ngoài policy | Search submit → results actionable |
+| Create service | Repo + catalog + baseline CI tạo xong | Submit → service ready for first deploy |
+| Provision resource | Resource Ready + binding + catalog reconciliation | Submit → resource usable |
+| Deploy | Desired version rollout và smoke checks pass | Deploy accepted → version serving |
+| Rollback | Target version được phục hồi và traffic xác minh | Rollback accepted → SLI recovered |
+| Observe service | Dashboard/query đúng scope và fresh | Open view → first useful data rendered |
+| Retire service | Cleanup và catalog state hoàn tất | Retire accepted → resources reconciled |
+
+### 11.1. Availability theo request cohort
+
+Đối với async workflows, cohort theo thời điểm request accepted. Ví dụ mọi request bắt đầu trong một ngày chỉ được đánh giá sau khi deadline của chúng đã trôi qua. Nếu tính ngay khi request mới tạo, mẫu số và good count thay đổi theo thời gian, làm SLI không ổn định.
+
+### 11.2. Một journey có nhiều outcome
+
+Provision resource có thể có trạng thái:
+- READY: thành công.
+- FAILED: lỗi.
+- CANCELLED: người dùng hủy.
+- REJECTED: policy từ chối.
+- TIMED_OUT: vượt deadline.
+- NEEDS_ATTENTION: provider tạo resource nhưng reconciliation/cleanup không hoàn tất.
+
+Không gộp NEEDS_ATTENTION vào READY chỉ vì cloud provider báo success. Outcome phải phản ánh resource có thể dùng an toàn hay không.
+
+## 12. Synthetic monitoring: đo hành trình từ góc nhìn người dùng
+
+Synthetic checks mô phỏng một hành trình hoặc phần quan trọng của nó theo lịch, với actor và dữ liệu test được quản lý.
+
+### 12.1. Ví dụ synthetic journeys
+
+- Login bằng synthetic identity và tải service catalog.
+- Tìm template mẫu và xác minh kết quả.
+- Tạo preview service trong tenant test.
+- Cấp một ephemeral database hoặc resource giả lập.
+- Deploy một sample workload.
+- Chạy smoke test và mở dashboard.
+- Thu hồi resource/preview để tránh phát sinh chi phí.
+
+Không nên chạy synthetic provisioning production liên tục nếu nó tạo tài nguyên thật, dữ liệu thật hoặc chi phí lớn. Dùng sandbox, provider test mode hoặc resource có TTL và cleanup xác minh.
+
+### 12.2. Synthetic không thay real-user monitoring
+
+| Synthetic | Real-user monitoring (RUM) |
+|---|---|
+| Chạy theo lịch và kịch bản ổn định | Đo trải nghiệm thực tế của user |
+| Phát hiện outage ngay cả khi ít traffic | Thể hiện thiết bị, mạng và hành vi đa dạng |
+| Có thể kiểm soát actor/test data | Có thể bị ảnh hưởng bởi consent/privacy và sampling |
+| Không đại diện mọi persona/permission | Phản ánh các cohort thực |
+| Tốt cho critical path smoke checks | Tốt cho phân tích latency và usability thật |
+
+Kết hợp synthetic, RUM, server-side workflow events và reconciliation để tránh blind spots.
+
+### 12.3. Synthetic identity phải có quyền tối thiểu
+
+Synthetic account chỉ có quyền cần cho journey test, dữ liệu test riêng, secret rotation, audit và giới hạn chi phí. Không dùng tài khoản admin production dùng chung. Nếu test deploy, chỉ deploy artifact sample vào môi trường cô lập.
+
+## 13. Journey response time và trải nghiệm frontend
+
+Portal có thể có API nhanh nhưng giao diện chậm vì JavaScript, rendering, polling hoặc dependency waterfall.
+
+Nên đo:
+- Time to first meaningful content.
+- Time to interactive cho thao tác critical.
+- Time to first useful status.
+- API latency và client-side network time.
+- Polling interval và trạng thái update.
+- Error/retry count trong browser.
+- Thời gian tải dashboard và render dữ liệu đầu tiên.
+
+Không chỉ đo page load theo synthetic browser. Một trang shell nhanh nhưng button submit không phản hồi hoặc status không cập nhật vẫn là journey thất bại.
+
+### 13.1. Phân biệt frontend và backend duration
 
 Ví dụ:
+- Browser submit lúc 09:00:00.
+- Gateway nhận lúc 09:00:00.100.
+- API trả 202 lúc 09:00:00.300.
+- Portal hiển thị trạng thái Queued lúc 09:00:00.600.
+- Resource Ready lúc 09:05:00.
+- Portal cập nhật Ready lúc 09:05:03.
 
-- Đăng nhập bằng test identity và mở service catalog.
-- Tìm một template được duy trì và kiểm tra metadata.
-- Tạo service thử nghiệm trong project sandbox rồi xác nhận repository/catalog entry.
-- Provision một resource nhỏ có TTL và kiểm tra trạng thái ready.
-- Deploy một image mẫu vào namespace thử nghiệm và xác nhận rollout.
-- Lấy secret thử nghiệm qua workload identity và xác minh response không lộ giá trị trong log.
+Có ít nhất ba trải nghiệm: response API 200 ms, first useful feedback 600 ms, task completion 5m03s. Đo cả ba để biết developer đang chờ vì platform hay vì UI.
 
-Synthetic journey cần có timeout, retry policy và cleanup. Nếu cleanup thất bại, phải cảnh báo và giữ resource ID để xử lý; không để mỗi lần kiểm tra tạo thêm tài nguyên tồn tại vô thời hạn. Lịch chạy nên đủ thường xuyên để phát hiện sự cố nhưng không gây tải đáng kể lên hệ thống được kiểm tra.
+## 14. Error budget và SLO cho journey
 
-## 16. Đo theo region, tenant và loại dịch vụ
+SLO chuyển expectation thành mục tiêu có thể quản lý. Với availability SLO 99,5% trong cửa sổ 30 ngày, error budget là 0,5% eligible journeys. Với latency SLO, budget có thể là tỷ lệ journeys vượt deadline cho phép.
 
-Số liệu tổng hợp có thể che giấu vấn đề cục bộ. Một tenant có quota thấp, một region có API cloud chậm hoặc một loại template bị lỗi có thể ảnh hưởng một nhóm người dùng mà không làm SLI toàn nền tảng thay đổi rõ rệt.
+### 14.1. Error budget cho async workflow
 
-Các chiều phân tích hữu ích:
+Nếu có 2.000 eligible provisioning journeys trong kỳ và 1.980 hoàn tất trong deadline:
 
-- Environment: development, staging, production.
-- Region hoặc zone nếu nền tảng phục vụ nhiều khu vực.
-- Service tier hoặc criticality class.
-- Template ID và version.
-- Resource type hoặc provider.
-- Tenant/project/team ở dạng định danh nội bộ được kiểm soát.
-- Kênh sử dụng: portal, CLI, API hoặc automation.
+\[
+\text{SLI} = \frac{1980}{2000} = 99\%
+\]
 
-Không đưa email, username, raw URL hoặc request ID có cardinality cao vào metric label. Các định danh chi tiết nên nằm trong trace hoặc log có phân quyền. Dashboard cần dùng các chiều có giá trị phân tích và giới hạn cardinality để tránh tăng chi phí telemetry.
+Nếu target là 99,5%, có 10 journeys vượt budget (20 bad so với allowance 10). Phân tích cần phân biệt:
+- Platform queue delay.
+- Provider quota/rate limit.
+- Approval wait.
+- User cancellation.
+- Policy rejection.
+- Resource created but verification failed.
 
-## 17. Xác định điều gì được tính là lỗi của nền tảng
+Đừng loại lỗi provider khỏi SLI nếu provider là dependency mà IDP cam kết tích hợp. Có thể theo dõi dependency attribution riêng, nhưng trải nghiệm developer vẫn thất bại.
 
-Journey có thể thất bại vì nhiều nguyên nhân. Để SLI có ý nghĩa, cần phân loại lỗi theo trách nhiệm và trải nghiệm người dùng.
+### 14.2. Error budget policy
 
-| Nhóm kết quả | Ví dụ | Cách tính thường gặp |
-|---|---|---|
-| Success | Outcome hoàn tất theo contract | Tính là thành công |
-| Platform failure | API timeout, worker crash, internal error | Tính là lỗi journey |
-| Dependency failure | Git provider hoặc cloud API lỗi sau retry policy | Thường tính là lỗi nếu IDP cam kết hoàn tất journey phụ thuộc đó |
-| User input invalid | Tên service sai quy tắc, field bắt buộc thiếu | Không tính vào denominator availability; theo dõi validation quality riêng |
-| Authorization denied | Người dùng không có quyền | Không tính là platform failure; theo dõi policy/permission UX riêng |
-| User canceled | Người dùng chủ động hủy trước khi hoàn tất | Phân loại riêng; không tự động coi là lỗi nền tảng |
-| Approval pending | Chờ người có thẩm quyền | Đo riêng thời gian chờ approval và thời gian xử lý kỹ thuật |
-| Unknown/telemetry missing | Không có trạng thái cuối hoặc mất event | Không được mặc định thành success; cần metric về dữ liệu thiếu và reconciliation |
+- Khi budget khỏe: tiếp tục rollout và cải thiện tính năng.
+- Khi burn tăng: ưu tiên reliability work, giảm thay đổi rủi ro.
+- Khi exhausted: có thể hạn chế feature rollout hoặc tăng safeguards theo policy.
+- Không dùng budget để trừng phạt team; dùng nó để quyết định trade-off reliability/feature.
 
-Việc loại một nhóm kết quả khỏi SLI phải có lý do rõ và không được dùng để che giấu lỗi phụ thuộc. Nếu cloud provider là dependency thiết yếu của hành trình cấp tài nguyên, người dùng vẫn cảm nhận được lỗi dù nguồn gốc nằm ngoài IDP. Có thể theo dõi cả end-to-end journey SLI và platform-internal SLI để phân biệt trách nhiệm, nhưng không nên chỉ báo cáo chỉ số nội bộ rồi bỏ qua trải nghiệm thực tế.
+### 14.3. Không tạo SLO cho mọi nút bấm
 
-## 18. Đo thời gian chờ approval và công việc thủ công
+Chọn journey critical có user impact và volume đủ để đo. Với thao tác rất hiếm hoặc mang tính quản trị, dùng operational readiness checks, synthetic canary, timeout objectives hoặc review theo incident thay vì tạo SLO thống kê thiếu mẫu.
 
-Một số journey cần con người phê duyệt, ví dụ cấp quyền production hoặc tạo resource có chi phí cao. Thời gian từ lúc yêu cầu đến lúc hoàn tất có thể gồm:
+## 15. Đo thời gian chờ approval và dependency ngoài quyền kiểm soát
 
-- Thời gian xác thực và kiểm tra policy.
-- Thời gian chờ approver.
-- Thời gian xử lý workflow sau approval.
-- Thời gian chờ dependency hoặc quota/capacity.
-- Thời gian xác minh hậu điều kiện.
+Một workflow production có thể chờ người phê duyệt. Cần minh bạch tổng thời gian người dùng chờ, đồng thời phân tích được phần nào thuộc platform.
 
-Nên báo cáo end-to-end elapsed time cùng các thành phần này. Nếu p95 tăng do approval chậm, nhóm nền tảng không nên kết luận workflow engine chậm. Ngược lại, nếu người dùng phải đợi một quy trình approval kéo dài, trải nghiệm vẫn bị ảnh hưởng và cần cải thiện quy trình tổ chức hoặc hướng dẫn người dùng.
+Đề xuất đo hai chỉ số:
+- **End-to-end elapsed time:** từ submit tới outcome cuối, bao gồm approval wait.
+- **Platform-controlled processing time:** tổng thời gian queue/execution/reconciliation mà platform kiểm soát.
 
-Với tác vụ tự phục vụ có thể tự động hóa an toàn, số lượng ticket hoặc bước can thiệp thủ công là một chỉ số bổ sung. Tỷ lệ phải chuyển ticket cao có thể cho thấy action catalog thiếu chức năng, policy chưa rõ hoặc workflow thường xuyên thất bại.
+Có thể tách thêm:
+- Approval wait.
+- External provider wait.
+- User action wait.
+- Retry/backoff.
+- Platform processing.
 
-## 19. Thiết kế instrumentation nhất quán cho mọi kênh
+Không loại approval wait khỏi mọi báo cáo vì đó vẫn là thời gian người dùng cảm nhận. Hãy báo cả tổng journey và phân rã theo control boundary. Nếu approval service do một nhóm khác vận hành, dependency owner vẫn cần được thể hiện.
 
-Để đo journey qua portal, CLI, API và automation, cần một mô hình event/trace thống nhất. Mỗi lần thử nên có định danh riêng và các event quan trọng được ghi nhận ở cả client và server.
+## 16. Dashboard cho critical journeys
 
-Các thuộc tính gợi ý:
+Dashboard cấp nền tảng nên cho biết developer có thể hoàn thành việc quan trọng nào, không chỉ hiển thị CPU và pod count.
 
-- `journey.name` và `journey.version`.
-- `journey.run_id` hoặc `operation.id`.
-- `service.id`, `environment.id`, `project.id`.
-- `actor.type` ở dạng user/workload/automation, không cần ghi thông tin cá nhân thô.
-- `channel` như portal, CLI hoặc API.
-- `started_at`, `accepted_at`, `completed_at`.
-- `outcome` và `reason_code`.
-- `template.id`, `resource.type` hoặc `release.id` khi phù hợp.
-- `trace_id`/`span_id` để liên kết dependency.
-
-OpenTelemetry có thể dùng để chuẩn hóa traces, metrics và logs. Span của từng bước nên mang parent/child relationship phù hợp; event nghiệp vụ đánh dấu các mốc như `request.accepted`, `provision.started` và `service.ready`. Không dùng trace ID làm metric label; giữ nó trong trace/log để drill down.
-
-## 20. Trình bày dashboard theo outcome của developer
-
-Dashboard độ tin cậy IDP nên bắt đầu bằng các journey quan trọng và cho phép đi sâu đến nguyên nhân.
-
-Một service/platform overview có thể gồm:
-
-1. **Journey availability:** tỷ lệ hoàn tất của các hành trình ưu tiên trong cửa sổ SLO.
-2. **Journey completion time:** p50/p95/p99 và tỷ lệ hoàn tất trong mục tiêu.
-3. **Volume:** số lần thử hợp lệ theo journey và kênh.
-4. **Failures:** lỗi theo reason code, dependency và bước thất bại.
-5. **Backlog:** queue age, số workflow đang chờ và thời gian chờ worker.
-6. **Approval/manual wait:** thời gian chờ người phê duyệt hoặc ticket.
-7. **Dependency health:** Git provider, IdP, cloud API, registry và workflow engine.
-8. **Recent changes:** release, policy, template và cấu hình nền tảng vừa thay đổi.
-9. **Error budget:** mức tiêu thụ và xu hướng theo từng journey SLO.
-
-Biểu đồ cần có đơn vị, cửa sổ thời gian, số mẫu và định nghĩa outcome. Nếu một journey có ít lượt thử, hiển thị số lượng mẫu để người xem không diễn giải quá mức một percentile không ổn định.
-
-## 21. Cảnh báo dựa trên tác động của journey
-
-Cảnh báo nên phản ánh sự suy giảm mà người dùng cảm nhận và giúp người trực biết hành động tiếp theo. Một số mẫu:
-
-- Availability của đăng nhập giảm dưới ngưỡng trong nhiều cửa sổ.
-- p95 thời gian tạo service vượt SLO và backlog workflow tăng.
-- Tỷ lệ deploy hoàn tất giảm hoặc rollout thất bại tăng ở production.
-- Credential issuance thất bại hoặc latency tăng trên journey nhạy cảm.
-- Journey phục hồi có tỷ lệ lỗi cao trong khi incident đang mở.
-- Reconciliation phát hiện nhiều operation không có trạng thái cuối.
-
-Kết hợp symptom alert ở journey với cause alert ở dependency. Tránh cảnh báo mỗi lần một worker restart nếu chưa có tác động; nhưng cần cảnh báo nếu nhiều workflow bị kẹt dù component health chưa vượt ngưỡng. Alert nên có owner, runbook, dashboard và mức độ theo service tier.
-
-## 22. Ví dụ: đo hành trình tạo service từ template
-
-Một developer chọn template `http-service` trong catalog và yêu cầu tạo service `orders-api` ở project `commerce`. Journey được định nghĩa bắt đầu khi IDP nhận request hợp lệ và kết thúc khi repository, catalog entry, pipeline và tài nguyên khởi tạo đã sẵn sàng theo contract.
-
-IDP tạo `journeyRunId` và ghi mốc thời gian cho validate, repository creation, template rendering, catalog registration, provisioning và pipeline setup. Endpoint trả `202 Accepted` sau khi yêu cầu được lưu bền vững. Portal hiển thị trạng thái workflow và thời gian dự kiến dựa trên baseline, nhưng SLI completion chỉ được ghi khi outcome cuối cùng đạt.
-
-Trong một tuần, có 1.000 lần thử hợp lệ. 985 lần hoàn tất, 10 lần thất bại do lỗi Git provider sau retry, 5 lần timeout do worker không xử lý được. Journey availability là 98,5% nếu các lỗi dependency được tính trong contract end-to-end. Các request bị từ chối do tên service không hợp lệ hoặc người dùng thiếu quyền được theo dõi riêng, không tính vào mẫu số này.
-
-Thời gian hoàn tất của các lần thành công có p50 là 3 phút, p95 là 7 phút và p99 là 14 phút. Trace cho thấy p95 tăng chủ yếu ở bước provision database, trong khi repository creation ổn định. Nhóm nền tảng có thể tập trung cải thiện capacity hoặc API integration của provisioning thay vì tối ưu portal.
-
-## 23. Ví dụ: đo hành trình triển khai release
-
-Một service owner chọn artifact digest đã xác minh và triển khai vào staging. Journey bắt đầu khi yêu cầu deploy được chấp nhận và kết thúc khi runtime chạy đúng digest, rollout đạt điều kiện sẵn sàng và health gate hoàn tất.
-
-Các mốc nên ghi:
-
-- Request accepted.
-- Approval completed nếu có.
-- Deployment controller nhận desired revision.
-- Reconciliation bắt đầu và kết thúc.
-- Rollout đạt replica/condition mục tiêu.
-- Smoke test và health gate hoàn tất.
-
-Nếu pipeline build thành công nhưng controller không nhận desired state, journey deploy chưa hoàn tất. Nếu rollout thành công nhưng health gate thất bại, kết quả journey cũng không nên được ghi thành success nếu contract yêu cầu xác minh health. Tách stage metrics giúp xác định lỗi ở CI, controller, runtime hay ứng dụng.
-
-## 24. Tránh các sai lệch thường gặp khi đo journey
-
-- **Chỉ đo API response:** bỏ qua thời gian queue và workflow thực thi.
-- **Đánh dấu thành công khi ACK:** yêu cầu được tiếp nhận nhưng chưa tạo ra kết quả sử dụng được.
-- **Gộp mọi loại lỗi:** không phân biệt input invalid, authorization deny, dependency failure và platform failure.
-- **Chỉ đo trung bình:** che giấu tail latency và trải nghiệm của nhóm người dùng chậm nhất.
-- **Không tính approval wait riêng:** làm sai lệch đánh giá hiệu năng kỹ thuật hoặc che khuất thời gian chờ thực tế.
-- **Chỉ dùng synthetic:** không phản ánh mọi template, tenant và tải thật.
-- **Chỉ dùng telemetry người dùng:** có thể không phát hiện sự cố khi không có traffic.
-- **Cộng thời gian các bước song song:** làm journey duration lớn hơn thực tế.
-- **Không xử lý event thiếu:** workflow có thể hoàn tất nhưng SLI không được cập nhật hoặc bị ghi trùng.
-- **Dùng metric label cardinality cao:** làm tăng chi phí và giảm khả năng truy vấn.
-- **Đặt SLO không có baseline:** mục tiêu không phản ánh nhu cầu hoặc năng lực thực tế.
-
-## 25. Mẫu xác định và đo một journey
-
-Trước khi đưa journey vào SLO, nhóm nền tảng và đại diện developer có thể thống nhất các mục sau:
-
-| Thành phần | Câu hỏi cần trả lời |
+| Panel | Nội dung |
 |---|---|
-| Persona | Ai thực hiện hành trình và qua kênh nào? |
-| User outcome | Người dùng cần đạt kết quả gì để tiếp tục công việc? |
-| Start/end | Trigger, điều kiện thành công và điểm kết thúc được định nghĩa ra sao? |
-| Valid attempt | Request nào được tính vào mẫu số? |
-| Failure taxonomy | Input error, permission deny, dependency failure và platform failure được phân loại thế nào? |
-| Availability SLI | Outcome nào được xem là thành công? |
-| Latency SLI | Đo ACK, execution hay end-to-end completion? |
-| Async states | Queue, approval, retry, cancel và timeout được xử lý ra sao? |
-| Critical path | Các bước tuần tự/song song và dependency chính là gì? |
-| SLO | Mục tiêu và cửa sổ đánh giá dựa trên baseline nào? |
-| Telemetry | Journey ID, timestamps, outcome, trace và reason code được ghi ở đâu? |
-| Synthetic | Có thể kiểm tra an toàn bằng tài khoản/resource sandbox nào? |
-| Segmentation | Có cần phân tích theo region, tenant, template hoặc service tier không? |
-| Alert/runbook | Khi SLI suy giảm, ai nhận cảnh báo và hành động gì? |
-| Privacy/cost | Dữ liệu nào cần loại bỏ, sampling và retention ra sao? |
+| Journey availability | Good/eligible journeys theo profile và tier |
+| Journey latency | p50/p90/p95/p99 và deadline attainment |
+| In-flight workflows | Số request theo trạng thái |
+| Oldest pending age | Workflow đang chờ lâu nhất |
+| Step duration | Queue, provider, policy, reconciliation |
+| Failure reasons | Lỗi theo normalized reason code |
+| Dependency health | Git, IAM, cloud provider, Kubernetes, secrets |
+| Progress freshness | Thời gian từ event cuối tới status UI |
+| Synthetic checks | Last result, region, journey, actor |
+| Error budget | Remaining budget và burn rate |
+| Cohort breakdown | Environment, region, resource type, workload profile |
+| Ownership | Service/platform owner, on-call, runbook |
 
-Xác định các hành trình quan trọng cần đo độ sẵn sàng và thời gian đáp ứng giúp IDP tập trung vào kết quả mà developer và operator thực sự cần. Khi mỗi journey có ranh giới rõ, outcome có thể kiểm chứng, SLI/SLO phù hợp và telemetry liên kết xuyên các bước, nhóm nền tảng có thể ưu tiên cải tiến đúng điểm nghẽn, phát hiện suy giảm sớm và chứng minh độ tin cậy bằng trải nghiệm đầu-cuối thay vì chỉ bằng trạng thái của từng thành phần.
+### 16.1. Hiển thị latency distribution, không chỉ average
+
+Dashboard nên có histogram/percentile và số mẫu. Khi traffic thấp, p99 có thể không ổn định; hiển thị sample count và khoảng thời gian. Không gộp staging và production nếu mục tiêu và provider khác nhau.
+
+### 16.2. Dashboard cần chỉ ra “đang chậm ở đâu”
+
+Một panel tổng time-to-ready cho biết trải nghiệm; step breakdown cho biết nguyên nhân. Ví dụ p95 tăng do queue wait 4 phút trong khi provider execution bình thường. Đây là bằng chứng cho capacity/scheduling issue, không cần scale provider resource trước khi kiểm tra worker concurrency.
+
+## 17. Alerting theo hành trình và trạng thái workflow
+
+Alert nên được phát khi có tín hiệu đủ chắc chắn về tác động hoặc nguy cơ vượt deadline.
+
+| Alert | Trigger ví dụ | Owner |
+|---|---|---|
+| Journey completion SLO burn | Tỷ lệ provision/deploy hoàn tất trong deadline giảm | Journey owner |
+| Oldest workflow too old | Pending age vượt hard deadline | Workflow/platform owner |
+| Queue saturation | Queue depth/oldest age tăng | Platform operations |
+| Provider failures | Quota/API errors vượt threshold | Integration owner |
+| Reconciliation backlog | Resource tạo xong nhưng catalog chưa đồng bộ | Catalog/platform owner |
+| Login failure spike | Identity journey failure tăng | Identity owner |
+| Dashboard query degraded | Observe journey latency/error tăng | Observability platform |
+| Rollback journey failure | Recovery workflow không đạt outcome | Deployment platform/on-call |
+
+### 17.1. Không page từng request lỗi
+
+Một request provisioning lỗi đơn lẻ có thể cần ticket hoặc thông báo cho requester. Page khi có systemic impact, SLO burn hoặc nguy cơ lớn tới nhiều developer/incident recovery. Alert cần grouping theo journey type, dependency, region và reason code.
+
+### 17.2. Pending workflow cần timeout và owner
+
+Một request không nên ở trạng thái Pending vô hạn. Phải có deadline, retry budget, terminal state hoặc escalation. Dashboard hiển thị oldest age và owner. Nếu người dùng cần hành động (approve, update quota, fix config), trạng thái phải nói rõ điều đó.
+
+## 18. Failure modes: journey có thể hỏng dù component còn sống
+
+| Failure mode | Vì sao component dashboard có thể xanh | Journey evidence |
+|---|---|---|
+| Policy engine trả deny sai | API và pods vẫn healthy | Request hợp lệ không thể provision |
+| Queue worker không claim job | Queue service healthy, worker process Ready | Oldest pending age tăng |
+| Provider tạo resource nhưng catalog không reconcile | Cloud API success | Resource không discoverable/usable |
+| Secret binding lỗi | Resource Ready | Developer không thể connect |
+| Git provider rate limit | Portal/API healthy | Create service không hoàn tất |
+| CI runner hết capacity | Pipeline API up | Deploy time-to-ready vượt deadline |
+| Deployment rollout stuck | Controller healthy | Desired version chưa serving |
+| Dashboard query permission sai | Backend healthy | Observe journey trả 403 |
+| Alert routing owner stale | Alert engine healthy | On-call không nhận đúng thông báo |
+| Cleanup finalizer kẹt | API trả accepted | Resource tiếp tục tồn tại và phát sinh cost |
+| Status cache stale | Workflow đã xong | Portal vẫn hiện Pending |
+| Dependency outage một region | Tổng health trung bình ổn | Cohort region đó thất bại |
+
+Điểm chung: **journey outcome cần được xác minh tại nơi người dùng tiêu thụ kết quả**. Provider báo tạo xong chưa đủ nếu catalog, secret binding hoặc smoke test còn lỗi.
+
+## 19. Dependency graph và blast radius
+
+Một journey có thể phụ thuộc nhiều shared services. Cần catalog dependency map để hiểu impact và route alert.
+
+~~~mermaid
+flowchart TD
+    P["IDP Portal"] --> G["API Gateway"]
+    G --> I["Identity / Authorization"]
+    G --> C["Service Catalog"]
+    G --> W["Workflow Orchestrator"]
+    W --> Q["Queue / Worker"]
+    W --> R["Policy Engine"]
+    Q --> K["Kubernetes / Cloud Provider"]
+    Q --> Git["Git Provider / CI"]
+    Q --> S["Secret Manager"]
+    K --> O["Runtime workload"]
+    O --> Obs["Observability Pipeline"]
+    C --> D["Developer Dashboard"]
+    Obs --> D
+~~~
+
+### 19.1. Phân loại dependency
+
+- **Critical synchronous:** identity, policy decision, catalog read trong thao tác bắt buộc.
+- **Critical asynchronous:** queue, worker, provider operation.
+- **Optional/degraded:** recommendations, analytics, noncritical docs.
+- **Recovery-critical:** rollback, secret revocation, incident diagnostics.
+- **Data consistency:** catalog reconciliation, status projection, audit event store.
+
+Một dependency có thể không nằm trên đường tạo service nhưng lại nằm trên đường recovery. Vì vậy, critical journey inventory phải bao gồm cả **failure/recovery journeys**, không chỉ happy path onboarding.
+
+### 19.2. Dependency SLO và journey SLO
+
+Dependency owner có SLO riêng cho API/provider. Journey owner có SLO end-to-end. Nếu Git provider đáp ứng SLO nhưng rate limit theo một tenant, create-service journey vẫn có thể fail. Cần giữ cả dependency attribution và journey outcome.
+
+## 20. Instrumentation và metrics cho journey
+
+Nền tảng cần event model nhất quán, nhưng tránh biến mỗi request ID thành metric label.
+
+### 20.1. Metrics khái niệm
+
+~~~text
+idp_journey_started_total{
+  journey_type,
+  environment,
+  tier
+}
+
+idp_journey_completed_total{
+  journey_type,
+  environment,
+  outcome
+}
+
+idp_journey_duration_seconds_bucket{
+  journey_type,
+  environment,
+  outcome,
+  le
+}
+
+idp_workflow_inflight{
+  journey_type,
+  environment,
+  state
+}
+
+idp_workflow_oldest_pending_age_seconds{
+  journey_type,
+  environment
+}
+
+idp_journey_step_duration_seconds_bucket{
+  journey_type,
+  step_type,
+  environment,
+  le
+}
+~~~
+
+Label phải có tập giá trị hữu hạn. Không thêm user ID, request ID, resource name động, raw error hoặc Git branch tùy ý. Các ID chi tiết dùng trong logs/traces/event store để điều tra có quyền.
+
+### 20.2. Metric completion và denominator
+
+Khi workflow chưa terminal, không thể chỉ nhìn counter completed để kết luận availability. Có thể dùng cohort evaluator:
+- Tạo cohort khi journey bắt đầu.
+- Theo dõi deadline.
+- Khi terminal success/failure hoặc deadline hết, ghi outcome.
+- Exclude theo contract đã công bố.
+- Reconcile duplicate/retry.
+- Xuất SLI series theo journey type/environment.
+
+Evaluator phải tự được monitor; nếu evaluator dừng, SLI không được giữ màu xanh cũ.
+
+### 20.3. PromQL minh họa cho completion ratio
+
+Giả sử metric đã được xuất theo cửa sổ cohort và chỉ tính các journeys đã đủ điều kiện đánh giá:
+
+~~~promql
+sum(
+  increase(idp_journey_completed_total{
+    journey_type="provision-resource",
+    environment="production",
+    outcome="success"
+  }[30d])
+)
+/
+sum(
+  increase(idp_journey_evaluated_total{
+    journey_type="provision-resource",
+    environment="production"
+  }[30d])
+)
+~~~
+
+Đây là ví dụ khái niệm. Không dùng số completed trong 30 ngày chia cho số started trong 30 ngày nếu các request gần cuối cửa sổ chưa hết deadline; cần cohort alignment để không thiên lệch.
+
+### 20.4. PromQL cho latency histogram
+
+~~~promql
+histogram_quantile(
+  0.95,
+  sum by (le, journey_type, environment) (
+    rate(idp_journey_duration_seconds_bucket{
+      journey_type="provision-resource",
+      environment="production",
+      outcome="success"
+    }[15m])
+  )
+)
+~~~
+
+Percentile trên chỉ tính journeys thành công. Cần theo dõi failed/timed-out journeys riêng; nếu chỉ tính success latency, hệ thống có thể trông nhanh hơn bằng cách để các request chậm thất bại trước khi ghi duration. Một cách khác là ghi histogram duration cho mọi terminal outcome và phân tích theo outcome.
+
+## 21. Idempotency, retries và trạng thái nhất quán
+
+Journey đo đầu-cuối phải xử lý retries và event duplicates đúng.
+
+- **Idempotency key:** một logical request không tạo hai resource khi client retry.
+- **Attempt ID:** phân biệt mỗi lần worker/provider thử.
+- **Journey ID:** nối toàn bộ steps/attempts.
+- **Terminal state:** success/failure/cancelled/timed out/needs attention.
+- **Compensation:** cleanup hoặc rollback khi một bước sau thất bại.
+- **Reconciliation:** đối chiếu trạng thái provider và catalog.
+- **Deadline:** ngăn workflow chờ vô hạn.
+- **Status freshness:** UI biết trạng thái được cập nhật lúc nào.
+
+Một request có thể tạo database thành công nhưng secret binding thất bại. Nếu retry toàn bộ workflow mà không idempotency, có thể tạo database thứ hai. SLI chỉ nên đánh dấu success sau outcome cuối và reconciliation; metrics retry giúp xác định nguyên nhân độ trễ.
+
+## 22. Đo hành trình recovery và rollback
+
+Một IDP đáng tin cần hỗ trợ developer khôi phục khi release lỗi. Recovery là journey quan trọng riêng, có thể cần SLO chặt hơn create-service.
+
+### 22.1. Rollback journey
+
+- Actor được xác thực và có quyền.
+- Target deployment/version được xác minh.
+- Policy/approval được áp dụng.
+- Action được nhận và thực thi.
+- Runtime phục vụ đúng target version.
+- Synthetic/business SLI xác nhận impact đã giảm.
+- Audit ghi actor, request, executor và kết quả.
+
+Đo:
+- Rollback request acceptance latency.
+- Approval wait (nếu có).
+- Execution duration.
+- Time to serving previous version.
+- Time to user-facing recovery.
+- Tỷ lệ rollback thất bại/không an toàn.
+
+### 22.2. Không đánh đồng action success và recovery success
+
+API rollback có thể trả SUCCEEDED nhưng traffic vẫn lỗi do database migration không tương thích. Journey recovery chỉ thành công khi **user-facing outcome được xác minh**, hoặc runbook chuyển sang trạng thái khác có owner rõ ràng.
+
+## 23. Quyền truy cập và cohort fairness
+
+Không phải mọi developer có cùng quyền hoặc cùng provider quota. Journey metrics phải phân nhóm hợp lý để phân biệt platform failure với policy decision hợp lệ.
+
+Ví dụ:
+- Production resource cần approval, staging không cần.
+- Team mới chưa được cấp quota có thể bị policy reject.
+- Một region có provider capacity thấp.
+- Synthetic identity có quyền khác người dùng thật.
+- User không có role cần thiết nhưng UI vẫn cho submit.
+
+Đo riêng:
+- Policy rejection đúng.
+- Policy engine error/latency.
+- Approval wait.
+- Provider throttling.
+- Platform execution failure.
+- Client misuse/invalid input.
+
+Không loại mọi authorization failure khỏi SLI. Nếu lỗi do platform không đồng bộ group/role hoặc policy service down, đó vẫn là lỗi trải nghiệm của IDP. Cần có reason taxonomy và rule inclusion/exclusion minh bạch.
+
+## 24. Journey ownership và RACI
+
+Mỗi journey cần một owner chịu trách nhiệm về outcome và một số owner dependency. Platform Team có thể sở hữu orchestrator nhưng service catalog, policy hoặc provider team cũng tham gia.
+
+| Hoạt động | Developer Platform | Identity/Policy | Provider integration | Service team/consumer |
+|---|---|---|---|---|
+| Journey definition | A/R | C | C | C |
+| Portal/API availability | A/R | C | I | I |
+| Identity decision | C | A/R | I | C |
+| Workflow orchestration | A/R | C | R | I |
+| Provider execution | C | I | A/R | I |
+| Catalog reconciliation | A/R | C | R | C |
+| Business readiness of created service | C | I | C | A/R |
+| Journey SLI computation | A/R | C | C | C |
+| Service workload SLI | I | I | C | A/R |
+| Incident coordination | R/C | R/C | R/C | A/R theo journey |
+
+RACI là điểm khởi đầu; cần xác định một Accountable cuối cùng cho mỗi journey trong catalog/operating model. Shared dependency incident có thể cần incident commander riêng.
+
+## 25. Kiểm thử critical journeys end-to-end
+
+Unit tests và component health checks không đủ. Cần test hành trình hoàn chỉnh với test identity, data và cleanup.
+
+| Journey test | Kết quả mong đợi | Đo lường |
+|---|---|---|
+| Login + catalog browse | Actor vào được và thấy service được phép | Availability, p95 |
+| Search template | Kết quả đúng profile và permission | Search latency |
+| Create sample service | Repo + catalog + baseline CI sẵn sàng | Time to ready |
+| Provision ephemeral DB | Ready + secret + catalog + smoke test | Completion SLI |
+| Provider throttling | Retry có backoff, deadline và status rõ | Failure/retry/latency |
+| Duplicate POST retry | Một logical resource | Idempotency |
+| Policy engine unavailable | Fail-safe, không tạo resource trái phép | Journey availability |
+| Approval pending | Status rõ và approval wait được đo | Progress freshness |
+| Deploy sample workload | Version serving và smoke check pass | Deploy latency |
+| Rollout stuck | Alert đúng owner và runbook | Oldest rollout age |
+| Rollback | Version cũ serving, SLI hồi phục | Time to recovery |
+| Dashboard access | Query đúng scope, fresh, có quyền | Observe journey latency |
+| Telemetry backend degraded | Hiển thị blind spot, không báo healthy giả | Data freshness |
+| Catalog reconciliation delay | Không đánh dấu journey ready quá sớm | Reconcile duration |
+| Secret binding failure | Terminal needs-attention, không leak secret | Outcome correctness |
+| Preview expiry | Cleanup hoàn tất và catalog cập nhật | Cleanup completion |
+| Resource deletion partial failure | Orphan finding và retry/compensation | Time to clean |
+| Region outage | Cohort region hiển thị failure riêng | Regional availability |
+| Synthetic test account expired | Test failure được phân loại identity/test | Synthetic health |
+| Workflow evaluator down | SLI state unknown, alert evaluator owner | Evaluator freshness |
+
+### 25.1. Chaos/fault injection
+
+Trong môi trường staging:
+- Tăng latency policy engine.
+- Ngắt queue worker hoặc giảm concurrency.
+- Giả lập provider 429/5xx.
+- Làm catalog API unavailable sau khi resource đã tạo.
+- Làm secret manager timeout.
+- Dừng CI runner hoặc kéo dài rollout.
+- Làm dashboard query backend trả 403/timeout.
+- Gửi duplicate/out-of-order workflow events.
+- Làm status projection cache stale.
+- Khôi phục dependency và kiểm tra workflow resume/reconciliation.
+
+Không inject lỗi trực tiếp vào production critical journey nếu chưa có scope, approval, blast-radius control và rollback plan.
+
+## 26. Những sai lầm thường gặp
+
+| Sai lầm | Hậu quả | Cách sửa |
+|---|---|---|
+| Chỉ đo portal uptime | Workflow có thể thất bại sau khi trang mở | Journey completion SLI |
+| HTTP 202 được tính thành success | Resource chưa Ready vẫn được coi thành công | Terminal outcome verification |
+| Chỉ đo API latency | Bỏ qua queue/provider/approval | End-to-end time to ready |
+| Dùng average latency | Che tail và nhóm bị chậm | Histogram p50/p95/p99 |
+| Bỏ pending workflow khỏi denominator | SLI đẹp giả | Deadline-aware cohort evaluator |
+| Retry được tính thành nhiều request | Mẫu số và outcome sai | Logical journey ID/idempotency |
+| Exclude mọi provider failure | Che trải nghiệm developer | Journey SLI + dependency attribution |
+| Không phân biệt policy reject và policy outage | SLI sai | Normalized reason codes |
+| Synthetic chỉ kiểm tra login | Các bước provision/deploy vẫn hỏng | Critical journey synthetic coverage |
+| Synthetic dùng admin account chung | Rủi ro bảo mật và kết quả không đại diện | Least-privilege synthetic identity |
+| Không đo status freshness | UI giữ Pending sau khi hoàn tất | Progress update lag |
+| Dashboard chỉ có component metrics | Không biết công việc nào bị chặn | Journey dashboard và dependency graph |
+| Chỉ đo happy path | Không phát hiện rollback/cleanup lỗi | Failure/recovery journeys |
+| SLO chung cho mọi resource type | Deadline không thực tế | Profile-specific objectives |
+| Đếm success trước reconciliation | Catalog/resource mismatch bị che | Verify usable outcome |
+| Không đo oldest pending age | Workflow treo vô hạn | Deadline, escalation, terminal states |
+| Page từng request lỗi | Alert fatigue | SLO burn/systemic impact |
+| Tối ưu p95 bằng cách drop request chậm | Availability giảm nhưng latency đẹp | Đo completion và failure cùng nhau |
+
+## 27. Checklist xác định journey trước khi phát hành SLO
+
+Với mỗi critical journey, hãy trả lời:
+
+1. **Actor:** ai thực hiện, role/tenant/environment nào?
+2. **Intent:** người dùng muốn hoàn thành công việc gì?
+3. **Start event:** bắt đầu tính thời gian ở hành động nào?
+4. **Success event:** outcome nào chứng minh tác vụ dùng được?
+5. **Failure states:** failed, timed out, needs attention, cancelled và rejected được phân biệt ra sao?
+6. **Eligibility:** request nào thuộc denominator, request nào được exclude và tại sao?
+7. **Deadline:** thời gian phản hồi/hoàn tất nào phù hợp với kỳ vọng?
+8. **Steps:** sync/async steps, queue wait, retries và critical path là gì?
+9. **Dependencies:** IAM, policy, catalog, provider, Git, CI, secrets, runtime, observability?
+10. **Metrics:** availability, latency, pending age, step duration, retry và progress freshness?
+11. **Dimensions:** environment, resource type, region, workload profile có bounded không?
+12. **Ownership:** journey owner, dependency owner, on-call và fallback?
+13. **SLO:** target, window, error budget và burn-rate policy?
+14. **Synthetic/RUM:** journey nào được mô phỏng, actor nào, data/test cleanup ra sao?
+15. **Dashboard/alert:** có outcome, percentile, sample count, state, owner và runbook?
+16. **Recovery:** rollback, retry, compensation, reconciliation và cleanup có đo?
+17. **Data/access:** event có secret/PII? query có tenant scope và audit?
+18. **Validation:** E2E/fault injection chứng minh cả success và failure semantics?
+
+### Bài tập thực hành: chọn journey quan trọng cho IDP
+
+Một IDP phục vụ 40 đội phát triển với các capability:
+- Login/SSO và service catalog.
+- Tạo service từ template.
+- Provision PostgreSQL và message queue.
+- Build/deploy lên staging và production.
+- Mở dashboard/logs/traces.
+- Rollback release.
+- Tạo preview environment và cleanup theo TTL.
+
+Trong một buổi release, developer báo: service creation mất 12 phút; API trả 202 trong 150 ms; queue worker chờ 4 phút; Git provider rate limit hai lần; catalog reconcile chậm thêm 90 giây. Cùng lúc đó, một rollback production cần hoàn thành nhanh nhưng dashboard query backend bị degraded.
+
+Hãy thực hiện:
+
+**A — Inventory:** lập danh mục ít nhất tám critical journeys, actor, intent, start event, success event, deadline và owner.
+
+**B — Prioritization:** phân loại Tier 0–3 dựa trên impact, frequency, workaround, blast radius và recovery value.
+
+**C — Decomposition:** vẽ dependency/critical path cho create-service, provision-resource, deploy và rollback; tách queue wait, provider time, approval, reconciliation.
+
+**D — SLI/SLO:** định nghĩa journey availability, API acceptance, time-to-ready, p95 latency và deadline attainment; ghi numerator/denominator/exclusions.
+
+**E — Instrumentation:** đề xuất journey event envelope, bounded metrics labels, trace correlation và logical journey ID/idempotency.
+
+**F — Synthetic:** chọn journeys có thể chạy an toàn, test identity tối thiểu, sandbox resource, TTL và cleanup verification.
+
+**G — Dashboard/alert:** thiết kế panel cho completion, latency distribution, oldest pending, step duration, dependency health, progress freshness và error budget.
+
+**H — Incident drill:** mô phỏng queue worker stuck trong khi portal vẫn healthy; xác định owner, evidence, alert, mitigation và recovery criteria.
+
+**I — Validation:** viết ít nhất mười lăm E2E/fault-injection tests gồm duplicate request, policy outage, provider 429, catalog lag, secret binding failure, rollout stuck, dashboard outage, rollback và cleanup.
+
+Đầu ra cần có journey catalog, một journey contract YAML, sơ đồ critical path, SLI/SLO definitions, event/metric examples, dashboard layout, routing matrix và test matrix. Đánh giá thành công khi nhóm nền tảng trả lời được **developer nào đang bị chặn, hành trình nào thất bại, bước nào làm chậm, outcome nào chưa đạt và owner nào phải hành động**.
+
+**Độ tin cậy của IDP phải được đo bằng khả năng developer hoàn thành công việc quan trọng một cách ổn định và đúng thời gian.** Khi nền tảng xác định journey từ ý định đến outcome, đo cả availability lẫn latency đầu-cuối, phân rã queue/provider/reconciliation, kiểm tra bằng synthetic và real-user evidence, đồng thời gắn mỗi journey với owner và runbook, các chỉ số reliability mới phản ánh đúng giá trị mà nền tảng cung cấp.
+

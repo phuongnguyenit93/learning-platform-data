@@ -1,636 +1,984 @@
 # Liên kết môi trường với phiên bản ứng dụng và tài nguyên phụ thuộc
 
-Một dịch vụ phần mềm không chạy độc lập. Phiên bản ứng dụng cần một tập cấu hình, quyền truy cập, tài nguyên hạ tầng và dịch vụ phụ thuộc phù hợp để hoạt động trong từng môi trường. Khi triển khai từ development sang staging rồi production, nhóm phát triển cần biết chính xác phiên bản nào đang chạy, phiên bản đó tương thích với database, message broker và API nào, cũng như cấu hình nào được áp dụng ở mỗi nơi.
+Giả sử developer mở trang **orders-api** trong Internal Developer Platform (IDP) và thấy ứng dụng đang hoạt động ở cả testing, preproduction và production. Thông tin đó chưa đủ để trả lời những câu hỏi quan trọng: **Mỗi môi trường đang chạy đúng phiên bản nào? Bản nào vừa được promote? Database, queue và dịch vụ thanh toán nào đang được sử dụng? Có tài nguyên nào dùng chung? Nếu rollback ứng dụng thì dữ liệu và các dependency có tương thích không?**
 
-Trong Internal Developer Platform (IDP), môi trường không chỉ là một nhãn như `dev`, `staging` hoặc `prod`. Nó là một tập hợp có định danh, chính sách, cấu hình, tài nguyên, quyền và quan hệ phụ thuộc. Service catalog, deployment workflow và resource inventory cần liên kết các thành phần này để người dùng có thể truy vết một release từ mã nguồn tới môi trường đang chạy.
+Một lệnh triển khai có thể trả về “success” dù workload chưa cập nhật hết các replica. Một repository có thể khai báo image phiên bản mới, trong khi runtime còn phục vụ phiên bản trước. Một service có thể chạy cùng artifact tại staging và production nhưng dùng **cấu hình, dữ liệu, khóa truy cập, database engine và API phụ thuộc khác nhau**. Nếu IDP chỉ gắn nhãn “environment = prod” vào một deployment, developer khó biết điều gì thực sự đang vận hành và điều gì sẽ bị ảnh hưởng bởi thay đổi.
 
-Với `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, liên kết đúng môi trường, phiên bản ứng dụng và tài nguyên phụ thuộc giúp giảm lỗi do cấu hình sai, phát hiện thay đổi không tương thích, triển khai có thể lặp lại và xử lý rollback có cơ sở. Bài học này trình bày mô hình môi trường, release manifest, cách quản lý dependency và các bước promotion giữa môi trường.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP được xây dựng như **sản phẩm nội bộ**: developer tự tạo dịch vụ, cấp tài nguyên và triển khai theo các **golden paths**, còn nền tảng công bố hợp đồng, chính sách, service catalog, đường hỗ trợ và khả năng quan sát. Chủ đề này đi sâu vào cách biểu diễn **quan hệ giữa môi trường logic, phiên bản ứng dụng được triển khai và những tài nguyên/dependency đang được tiêu dùng**, sao cho có thể truy vết, kiểm chứng, phát hành, rollback và thu hồi an toàn.
 
-## 1. Môi trường là một đơn vị triển khai có ngữ cảnh
+Nguyên tắc bao trùm:
 
-Môi trường (environment) là phạm vi mà một ứng dụng hoặc nhóm dịch vụ được triển khai và vận hành với cấu hình, quyền, dữ liệu và tài nguyên xác định. Môi trường thường đại diện cho một giai đoạn trong vòng đời phát triển, một ranh giới vận hành hoặc một miền cách ly.
+> **Một môi trường không “có phiên bản” theo nghĩa đơn giản; phiên bản thuộc về artifact và deployment, còn các tài nguyên phụ thuộc có danh tính, phiên bản, quyền sở hữu và vòng đời riêng. IDP phải liên kết những đối tượng đó bằng quan hệ có ngữ nghĩa, trạng thái và nguồn có thẩm quyền.**
 
-Các môi trường phổ biến:
+Bài học trình bày mô hình dữ liệu, sơ đồ kiến trúc, mẫu khai báo, quy tắc versioning, dependency binding, desired/observed state, phát hành đa môi trường, guardrails, drift detection, sự cố, KPI và bài tập thiết kế hoàn chỉnh.
 
-| Môi trường | Mục đích chính | Đặc điểm thường gặp |
-|---|---|---|
-| Local | Phát triển và kiểm tra trên máy lập trình viên | Dữ liệu mẫu, dependency giả lập hoặc chạy cục bộ, vòng lặp phản hồi nhanh |
-| Development | Tích hợp thay đổi thường xuyên | Có thể thay đổi liên tục, tài nguyên nhỏ, dữ liệu không dùng cho production |
-| Test / QA | Kiểm thử chức năng và chất lượng | Cấu hình kiểm thử, dữ liệu có thể tái tạo, tích hợp với hệ thống test |
-| Staging / Pre-production | Xác minh release trong điều kiện gần production | Phiên bản, cấu hình triển khai và dependency tương đồng production ở những điểm quan trọng |
-| Production | Phục vụ người dùng hoặc nghiệp vụ thật | Yêu cầu độ tin cậy, bảo mật, quan sát, backup và kiểm soát thay đổi cao hơn |
-| Ephemeral / Preview | Kiểm thử một nhánh, pull request hoặc thay đổi tạm thời | Có thời hạn, tự động tạo và thu hồi, dữ liệu giới hạn |
+## 1. Vì sao chỉ biết tên môi trường và version string là chưa đủ?
 
-Không phải tổ chức nào cũng cần tất cả các môi trường hoặc dùng cùng tên. Một số nhóm có sandbox riêng; một số hệ thống có nhiều vùng production; một số dịch vụ triển khai theo tenant hoặc theo cell. Điều quan trọng là định nghĩa rõ mục đích, ranh giới và chính sách của từng môi trường.
+Một bản ghi dạng “orders-api / prod / v2.4.1” là điểm bắt đầu tốt cho người đọc, nhưng có thể gây hiểu nhầm nếu không nói rõ:
 
-### 1.1. Môi trường không chỉ là một cluster
+1. **v2.4.1 là gì?** Git tag, image tag, image digest, Helm chart version, API version hay version khai báo trong ứng dụng?
+2. **Được mong muốn hay đã thực thi?** GitOps muốn chạy v2.4.1 hay runtime đã xác nhận mọi target đang chạy nó?
+3. **Phạm vi nào?** Production region A và region B có cùng version không? Canary đang chiếm bao nhiêu traffic?
+4. **Cấu hình nào?** Một artifact có thể chạy với hai phiên bản feature flags hoặc config.
+5. **Dữ liệu và dependency nào?** Database có schema gì, message contract nào, upstream service version nào?
+6. **Thời điểm nào?** Snapshot được lấy lúc nào, có stale không, trạng thái đang rollout hay rollback?
+7. **Ai chịu trách nhiệm?** Application owner, database owner và platform owner là ai?
 
-Một môi trường có thể gồm nhiều loại thành phần:
+Hãy tách hai câu hỏi:
 
-- Một hoặc nhiều workload ứng dụng.
-- Database, cache, queue, object storage và các dịch vụ dữ liệu.
-- Network, DNS, load balancer và endpoint.
-- Secret, certificate, service account và quyền truy cập.
-- Cấu hình runtime, feature flag và tham số ứng dụng.
-- Pipeline, policy, dashboard, alert và runbook.
-- Metadata về owner, phiên bản, vùng triển khai và trạng thái.
+- **“Môi trường này nên chạy gì?”** — desired state do release/config controller được tổ chức xác định.
+- **“Môi trường này thực tế đang chạy và kết nối tới gì?”** — observed state từ runtime, cloud/resource APIs, telemetry và những nguồn có thẩm quyền.
 
-Một cluster Kubernetes có thể chứa nhiều môi trường logic qua namespace, nhưng không nên mặc định namespace tự tạo ra mọi ranh giới cần thiết. Quyền, network policy, secret, quota, dữ liệu và quy trình triển khai vẫn cần được thiết kế riêng. Ngược lại, một môi trường production có thể trải trên nhiều cluster hoặc nhiều vùng.
+Khi hai kết quả khác nhau, IDP nên **hiển thị sai lệch** thay vì âm thầm lấy giá trị vừa ghi gần nhất làm sự thật.
 
-### 1.2. Định danh môi trường ổn định
+## 2. Mô hình danh tính: Service, Environment, Release, Deployment
 
-Mỗi môi trường nên có ID ổn định, owner, loại môi trường, phạm vi và trạng thái vòng đời. Không nên liên kết tài nguyên chỉ bằng tên hiển thị vì tên có thể thay đổi hoặc trùng giữa các nhóm.
+Muốn thiết kế hệ thống liên kết, cần định nghĩa các đối tượng không bị trộn lẫn.
 
-Ví dụ:
+| Thực thể | Ngữ nghĩa | Ví dụ minh họa |
+| --- | --- | --- |
+| **Service** | Ứng dụng/thành phần logic có owner và mục tiêu nghiệp vụ. | orders-api |
+| **Environment class** | Nhóm môi trường có mục đích và policy. | development, testing, preproduction, production |
+| **Environment instance** | Ngữ cảnh logic cụ thể, có owner, scope, vòng đời và target. | checkout-preprod, checkout-prod |
+| **Execution target** | Nơi thực thi vật lý/kỹ thuật. | account-a / cluster-east / namespace-orders |
+| **Artifact** | Kết quả build bất biến có nội dung cụ thể. | OCI image xác định bằng SHA-256 digest |
+| **Release candidate** | Tập artifact và bằng chứng được đề xuất promote. | release-2026-12-01-1 |
+| **Deployment** | Một lần/đối tượng áp dụng artifact + config vào environment/target. | deploy-2084 |
+| **Rollout** | Quá trình đưa thay đổi tới workload/traffic qua nhiều bước. | Canary 10% → 50% → 100% |
+| **Configuration revision** | Phiên bản cấu hình có thẩm quyền. | cfg-orders-prod-42 |
+| **Resource** | Database, queue, bucket, identity, cache, load balancer... | postgres-orders-prod-01 |
+| **Resource binding** | Quan hệ có phạm vi giữa consumer và resource. | orders-api production sử dụng DB chính |
+| **Dependency** | Thành phần được service gọi hoặc yêu cầu để vận hành. | payment-api, broker, managed PostgreSQL |
 
-```yaml
-environment_id: env-invoice-staging
-name: staging
-service_id: svc-invoice-api
-class: pre-production
-owner_team: team-finance
-region: region-a
-status: active
-```
+**Environment instance** không đồng nghĩa **deployment**. Environment vẫn là checkout-prod sau nhiều lần phát hành; deployment history thay đổi liên tục. Một môi trường có thể chạy nhiều service, một service có thể hiện diện ở nhiều môi trường, và một service trong cùng production có thể có nhiều deployments theo region, tenant hoặc chiến lược rollout.
 
-Đây là metadata minh họa. Mô hình thực tế có thể tách environment khỏi service để một môi trường phục vụ nhiều dịch vụ. Dù chọn mô hình nào, catalog cần thể hiện được quan hệ giữa môi trường, dịch vụ, owner và tài nguyên.
+### Những khóa định danh nên ổn định
 
-## 2. Phiên bản ứng dụng và artifact bất biến
+Nên ưu tiên **serviceId, environmentId, deploymentId, artifactDigest, resourceId và providerRef** thay vì chỉ dùng tên hiển thị. Ví dụ một cluster đổi tên hoặc một namespace được chuyển sang cluster khác không làm đổi ý nghĩa logical environmentId. Các khóa ổn định giúp catalog, API và audit vẫn theo dõi đúng đối tượng.
 
-Phiên bản ứng dụng mô tả một bản phát hành cụ thể. Trong quy trình CI/CD hiện đại, mã nguồn được build thành artifact như container image, package hoặc binary. Artifact nên được xác định bằng định danh bất biến, chẳng hạn digest của image hoặc checksum của package.
+## 3. Sơ đồ quan hệ: một service không chỉ có một version
 
-Một release có thể gồm:
+~~~mermaid
+erDiagram
+    TEAM ||--o{ SERVICE : owns
+    ENVIRONMENT_CLASS ||--o{ ENVIRONMENT : profiles
+    ENVIRONMENT ||--o{ DEPLOYMENT : hosts
+    SERVICE ||--o{ DEPLOYMENT : runs_as
+    ARTIFACT ||--o{ DEPLOYMENT : deployed_by
+    DEPLOYMENT ||--o{ CONFIG_BINDING : configured_with
+    CONFIG_REVISION ||--o{ CONFIG_BINDING : provides
+    DEPLOYMENT ||--o{ RESOURCE_BINDING : consumes
+    RESOURCE ||--o{ RESOURCE_BINDING : bound_to
+    SERVICE ||--o{ SERVICE_DEPENDENCY : depends_on
+    ENVIRONMENT ||--o{ EXECUTION_TARGET : mapped_to
+    RELEASE ||--o{ RELEASE_ARTIFACT : includes
+    ARTIFACT ||--o{ RELEASE_ARTIFACT : packaged_in
+~~~
 
-- Commit hoặc source revision đã được build.
-- Artifact đã tạo và chữ ký hoặc thông tin provenance.
-- Phiên bản cấu hình và manifest triển khai.
-- Phiên bản schema hoặc migration database liên quan.
-- Phiên bản chart, module hoặc bundle triển khai.
-- Các dependency bên ngoài và điều kiện tương thích.
-- Kết quả kiểm thử, kiểm tra bảo mật và phê duyệt.
+Sơ đồ mô tả một mô hình **khái niệm**, không bắt buộc mỗi đối tượng tương ứng một bảng vật lý. Một resource có thể được nhiều deployments sử dụng; một deployment có thể có nhiều config/secret references và một release có thể gồm nhiều artifacts. Với deployment đa vùng, có thể cần thêm **target placement, traffic allocation, tenant/scope và observed replica set**.
 
-### 2.1. Build một lần, promote nhiều môi trường
+### Các quan hệ nhiều-nhiều cần quản lý
 
-Một nguyên tắc hữu ích là build artifact một lần rồi promote cùng artifact đó qua các môi trường. Nếu staging chạy image `invoice-api:2.4.1` nhưng production lại build lại từ tag hoặc branch khác, hai môi trường có thể chạy những binary khác nhau dù tên version giống nhau.
+1. **Service ↔ Environment:** một service hoạt động ở nhiều environment; một environment có nhiều service.
+2. **Artifact ↔ Deployment:** một artifact được promote qua nhiều môi trường; một service có thể chạy đồng thời hai artifacts trong canary.
+3. **Deployment ↔ Resource:** một deployment dùng DB/queue/cache khác nhau; resource dùng chung có nhiều consumer.
+4. **Service ↔ Service dependency:** một API gọi nhiều services, một service có nhiều consumers.
+5. **Release ↔ Artifact:** bản phát hành của một hệ thống có thể gồm API image, worker image, migration bundle hoặc frontend asset.
 
-Sử dụng digest bất biến giúp chứng minh staging và production đang dùng cùng artifact. Cấu hình môi trường có thể khác, nhưng artifact ứng dụng phải được truy vết chính xác.
+Nếu gộp các quan hệ này vào một cột “version của environment”, IDP không thể trả lời chính xác khi rollout chưa hoàn tất, shared dependency đổi schema, hoặc một region vẫn chạy phiên bản cũ.
 
-```text
-Source commit
-    |
-    v
-CI build and test
-    |
-    v
-Immutable artifact (image digest)
-    |
-    +----> Deploy to development
-    |
-    +----> Promote same digest to staging
-    |
-    +----> Promote same digest to production
-```
+## 4. Phiên bản ứng dụng có nhiều tầng
 
-Promotion là quá trình đưa một release đã được kiểm tra sang môi trường tiếp theo, đồng thời xác minh các điều kiện của môi trường đích. Nó không nhất thiết có nghĩa sao chép toàn bộ cấu hình của môi trường trước.
+Trong thực tế, một chữ “version” có thể chỉ nhiều mức khác nhau. Cần gắn **kiểu phiên bản và nguồn** khi lưu.
 
-### 2.2. Tag và digest
+| Loại version | Mô tả | Nguồn có thẩm quyền thường gặp |
+| --- | --- | --- |
+| **Source revision** | Commit SHA hoặc revision trong Git. | Git hosting/repository. |
+| **Source tag/release tag** | Tên do quy trình phát hành gán. | Git/release tooling; tag có thể bị đổi nếu thiếu bảo vệ. |
+| **Build run ID** | Lần build và test cụ thể. | CI/build system. |
+| **Artifact digest** | Danh tính nội dung artifact bất biến. | Artifact/container registry và build provenance. |
+| **Artifact tag** | Tên tiện dụng như v2.4.1 hoặc pr-217. | Registry; có thể mutable tùy policy. |
+| **Deployment revision** | Revision cụ thể được rollout. | CD/GitOps/deployment controller. |
+| **Configuration revision/hash** | Tập non-secret config đã áp dụng. | Config service/GitOps và runtime observation. |
+| **Secret version/reference** | Version credential được phép truy cập. | Secret manager; không lưu plaintext trong catalog. |
+| **Database schema version** | Mốc schema/migrations của data store. | Migration tooling và DB actual schema/version table. |
+| **API/contract version** | Hợp đồng giao tiếp với consumers/upstream. | API spec/contract registry và các kiểm thử tương thích. |
+| **Dependency engine version** | PostgreSQL, Redis, Kafka, runtime... đang chạy. | Provider/runtime/resource inventory. |
 
-Tag như `latest`, `stable` hoặc `2.4.1` thuận tiện cho con người nhưng có thể được di chuyển sang artifact khác nếu registry cho phép. Digest xác định nội dung artifact cụ thể. Với production, nên ghi nhận digest đã triển khai thay vì chỉ lưu tag.
+Một service có thể báo phiên bản **2.4.1** trong endpoint /version, nhưng image digest chưa chắc trùng với bản dự định nếu pipeline build lại. Nên dùng **artifact digest và build provenance** làm khóa kỹ thuật cho thứ được triển khai, kết hợp **business release version** để người dùng dễ hiểu.
 
-Ví dụ:
+### Semantic Versioning có giải quyết mọi quan hệ không?
 
-```yaml
-application: invoice-api
-version: 2.4.1
-image: registry.example.internal/finance/invoice-api
-digest: sha256:0123456789abcdef0123456789abcdef
-source_commit: 4a7c91e
-```
+Không. Semantic Versioning là một quy ước hữu ích khi sản phẩm/contract có chính sách public API rõ. Nhiều internal services, database schemas và managed services không tuân cùng quy ước. **Không suy ra tính tương thích chỉ từ việc version tăng nhỏ hay lớn**; cần contract tests, compatibility declarations, migration strategy và bằng chứng thực tế.
 
-Digest trong ví dụ chỉ là chuỗi minh họa. Khi triển khai thực tế, hệ thống phải lấy giá trị thật từ registry và bảo đảm image được xác minh theo quy trình tin cậy của tổ chức.
+## 5. Phân biệt desired, applied và observed state
 
-## 3. Mô hình liên kết giữa môi trường, phiên bản và tài nguyên
+Khi developer nhấn Deploy, ít nhất có ba thời điểm khác nhau:
 
-Một release được triển khai vào môi trường cụ thể và sử dụng một tập tài nguyên phụ thuộc. Quan hệ này nên được lưu thành dữ liệu có thể truy vấn, thay vì chỉ nằm trong log pipeline.
+1. **Desired:** release controller nhận yêu cầu orders-api digest B cho preprod.
+2. **Applied/accepted:** pipeline hoặc Kubernetes API nhận manifest và bắt đầu rollout.
+3. **Observed/verified:** runtime thực sự phục vụ digest B theo target/traffic đã định, health và policy checks đáp ứng tiêu chí.
 
-Các thực thể chính:
+Một bản ghi “deployed=true” thiếu ngữ nghĩa có thể che giấu khác biệt quan trọng.
 
-- **Service:** đơn vị phần mềm có owner và vòng đời.
-- **Environment:** phạm vi triển khai có cấu hình và chính sách riêng.
-- **Release:** phiên bản ứng dụng hoặc nhóm phiên bản được triển khai.
-- **Artifact:** image, package hoặc binary bất biến.
-- **Resource:** database, queue, cache, storage, network và tài nguyên hạ tầng khác.
-- **Dependency:** quan hệ sử dụng hoặc cung cấp giữa dịch vụ và tài nguyên.
-- **Configuration set:** tập cấu hình được áp dụng cho release trong môi trường.
+| Mục | Desired | Observed | Ý nghĩa |
+| --- | --- | --- | --- |
+| Image digest | B | A | Rollout chưa hội tụ hoặc bị block. |
+| Replicas ready | 4 | 3 | Một replica chưa sẵn sàng; chưa chắc phải rollback ngay. |
+| Runtime target | region A + B | A đã cập nhật, B chưa | Multi-region rollout chưa hoàn tất. |
+| Config hash | cfg-42 | cfg-41 | Config chưa apply hoặc bị drift. |
+| DB schema | version 18 | version 17 | Migration chưa chạy/không thành công. |
+| Policy result | yêu cầu pass | last assessment stale | Chưa có bằng chứng xác nhận. |
 
-Một service có thể có nhiều environment; mỗi environment có nhiều lần deployment theo thời gian; mỗi deployment gắn với một release; mỗi release có thể sử dụng nhiều resource và dependency. Một số resource dùng chung giữa nhiều dịch vụ nên quan hệ resource-consumer thường là nhiều-nhiều.
+**Observed không nhất thiết là “mọi pods running”.** Với rolling deployment hoặc canary, một target có thể chủ đích phục vụ nhiều versions cùng lúc. Contract cần biểu diễn được **tập artifact đang hoạt động và phần traffic/replica**, không cố ép một giá trị.
 
-```mermaid
-flowchart TD
-    S[Service: invoice-api] --> E1[Development]
-    S --> E2[Staging]
-    S --> E3[Production]
-    E1 --> R1[Release 2.4.2]
-    E2 --> R2[Release 2.4.1]
-    E3 --> R3[Release 2.3.9]
-    R1 --> A[Artifact digest]
-    R2 --> A
-    R3 --> B[Artifact digest cũ]
-    E2 --> DB1[Database staging]
-    E2 --> Q1[Queue staging]
-    E3 --> DB2[Database production]
-    E3 --> Q2[Queue production]
-```
+## 6. Liên kết với artifact bất biến và nguồn gốc bản build
 
-Sơ đồ minh họa rằng cùng một service có thể đang chạy các release khác nhau ở những môi trường khác nhau trong quá trình promotion. Mỗi môi trường cần liên kết đúng tài nguyên của nó. Không nên suy ra database production chỉ từ tên service hoặc từ cấu hình staging.
+Khi phát hành qua nhiều môi trường, thực hành hữu ích là **build một lần, promote cùng artifact digest**, còn config và secret references được cung cấp theo môi trường.
 
-## 4. Resource inventory và dependency graph
-
-Resource inventory ghi nhận tài nguyên được cấp và trạng thái của chúng. Dependency graph mô tả thành phần nào sử dụng hoặc phụ thuộc vào thành phần nào. Hai mô hình cần liên kết với environment và release để hỗ trợ triển khai, điều tra sự cố và thay đổi.
-
-Ví dụ quan hệ:
-
-- `invoice-api` trong staging **uses** `invoice-db-staging`.
-- `invoice-api` trong production **uses** `invoice-db-prod`.
-- `invoice-api` **publishes to** `invoice-events-staging` trong staging.
-- `billing-portal` **consumes** API của `invoice-api` trong production.
-- Release `2.4.1` **deployed to** `env-invoice-staging`.
-
-Mỗi quan hệ nên có loại, chiều, định danh hai đầu, nguồn bằng chứng và thời điểm cập nhật. Quan hệ khai báo từ metadata hoặc IaC có thể mô tả dependency mong muốn; quan hệ quan sát từ telemetry cho biết kết nối thực tế. Với dependency quan trọng, cần so sánh hai nguồn và xác nhận với owner.
-
-### 4.1. Vì sao cần dependency graph?
-
-Dependency graph hỗ trợ:
-
-- Xác định dịch vụ nào bị ảnh hưởng khi database hoặc queue thay đổi.
-- Kiểm tra môi trường đã có đủ tài nguyên trước khi triển khai.
-- Phát hiện một release trỏ nhầm tới resource của môi trường khác.
-- Lập thứ tự migration và cutover.
-- Xác định consumer trước khi thu hồi tài nguyên.
-- Phân tích sự cố theo phiên bản và dependency.
-- Tìm các tài nguyên mồ côi hoặc quan hệ không còn hợp lệ.
-
-### 4.2. Tránh liên kết bằng tên tự do
-
-Không nên lưu dependency chỉ dưới dạng chuỗi như `database: invoice-db`. Tên có thể trùng, đổi hoặc được tái sử dụng. Dùng `resource_id` và `environment_id` ổn định để tránh gắn nhầm database staging vào release production.
-
-Nếu một hệ thống nguồn chưa có ID chung, cần mapping được quản lý và có chủ sở hữu. Không suy đoán quan hệ từ chuỗi tên trong lúc triển khai production.
-
-## 5. Cấu hình riêng cho từng môi trường
-
-Ứng dụng thường dùng cùng một artifact nhưng cần giá trị cấu hình khác nhau theo môi trường. Ví dụ, endpoint database, hostname, log level, giới hạn tài nguyên và feature flag có thể khác nhau.
-
-Phân biệt:
-
-- **Application artifact:** mã đã build, nên giữ nguyên khi promote.
-- **Environment configuration:** giá trị phụ thuộc môi trường, được quản lý riêng.
-- **Secret:** thông tin xác thực hoặc khóa, được cấp qua hệ thống quản lý bí mật.
-- **Policy:** các điều kiện và giới hạn áp dụng cho môi trường.
-
-Không nên nhúng endpoint production hoặc secret vào image khi build. Làm vậy khiến artifact gắn chặt với một môi trường và gây rủi ro nếu image được sao chép hoặc chia sẻ.
-
-### 5.1. Cấu hình không nhạy cảm
-
-Các giá trị như log level, feature flag mặc định, timeout, tên queue hoặc endpoint nội bộ có thể được lưu trong ConfigMap, file cấu hình hoặc hệ thống configuration management. Cần xác định nguồn có thẩm quyền và cách version hóa.
-
-### 5.2. Secret và credential
-
-Password, token, private key, certificate và connection string có credential cần được lấy từ secrets manager hoặc cơ chế tương đương tại runtime. Mỗi môi trường nên có secret scope và quyền riêng. Một secret staging không nên được tái sử dụng trong production.
-
-Secret cần có owner, phạm vi, thời hạn hoặc quy tắc rotation, audit và cơ chế thu hồi. Không ghi secret vào Git, image, pipeline log hoặc release manifest.
-
-### 5.3. Thay đổi cấu hình và release
-
-Cấu hình có thể thay đổi độc lập với artifact, nhưng cần được truy vết. Khi một deployment thay đổi, phải biết nó dùng artifact digest nào và configuration revision nào. Nếu không lưu version cấu hình, khó tái tạo chính xác trạng thái đã chạy khi điều tra sự cố.
-
-## 6. Ma trận tương thích giữa ứng dụng và dependency
-
-Một release không chỉ cần đúng artifact. Nó còn phải tương thích với phiên bản runtime, database schema, message contract, API bên ngoài và các dịch vụ mà nó sử dụng.
-
-Ví dụ, `invoice-api` phiên bản `2.4.1` có thể yêu cầu:
-
-- Runtime Node.js phiên bản thuộc dải được hỗ trợ.
-- Database engine và schema tối thiểu.
-- Queue hỗ trợ loại message và schema version cụ thể.
-- API của `customer-service` có contract tương thích.
-- Secret và certificate còn hiệu lực.
-- Cấu hình timeout và connection pool phù hợp với môi trường.
-
-Một compatibility matrix có thể ghi:
-
-| Thành phần | Phiên bản hiện tại | Điều kiện của release | Kết quả |
-|---|---|---|---|
-| Runtime | Node.js 22 | Node.js 20 hoặc 22 được hỗ trợ | Đạt |
-| Database engine | PostgreSQL 16 | PostgreSQL 15 trở lên | Đạt |
-| Database schema | Schema v18 | v17 trở lên | Đạt |
-| Queue contract | `invoice-event` v3 | v2 hoặc v3 | Đạt |
-| Customer API | v4 | v4 trở lên | Đạt |
-| Secret version | `invoice-db-cred` v7 | Credential hiện hành, chưa hết hạn | Cần xác minh tại runtime |
-
-Các phiên bản trong bảng chỉ minh họa. Compatibility matrix thực tế phải dựa trên hợp đồng của ứng dụng và dependency, không nên lấy ví dụ này làm yêu cầu công nghệ.
-
-### 6.1. Contract của API và message
-
-Nếu ứng dụng gọi API của dịch vụ khác, cần biết phiên bản contract và quy tắc tương thích. Thay đổi breaking có thể khiến release mới không hoạt động với dependency cũ. Với message queue, producer và consumer có thể được triển khai ở thời điểm khác nhau; schema cần hỗ trợ giai đoạn chuyển tiếp.
-
-### 6.2. Database schema và migration
-
-Release có thể yêu cầu schema mới. Cần liên kết migration với release, xác định schema hiện tại, schema đích và khả năng tương thích giữa phiên bản ứng dụng cũ và mới. Ưu tiên migration theo từng giai đoạn để tránh yêu cầu tất cả consumer nâng cấp cùng lúc.
-
-### 6.3. Runtime và thư viện hệ thống
-
-Runtime, base image, agent bảo mật, sidecar hoặc thư viện native cũng là dependency. Nếu runtime bị ngừng hỗ trợ hoặc image nền có lỗ hổng, cần biết release và môi trường nào còn sử dụng chúng.
-
-## 7. Release manifest: mô tả một lần triển khai
-
-Release manifest là bản ghi mô tả những thành phần và cấu hình cần thiết để triển khai một release vào môi trường. Nó giúp workflow, service catalog và đội vận hành truy vết trạng thái.
-
-Một manifest có thể bao gồm:
-
-- Service ID và environment ID.
-- Release ID, application version và artifact digest.
-- Source commit và build provenance.
-- Configuration revision.
-- Phiên bản IaC, chart hoặc deployment bundle.
-- Dependency và compatibility requirements.
-- Database migration version.
-- Kết quả kiểm thử và policy evaluation.
-- Người yêu cầu, người phê duyệt và thời điểm triển khai.
-- Trạng thái deployment và observed version.
-
-Ví dụ minh họa:
-
-```yaml
-release_id: rel-invoice-api-2.4.1
-service_id: svc-invoice-api
-environment_id: env-invoice-staging
-application:
-  version: 2.4.1
-  image: registry.example.internal/finance/invoice-api
-  digest: sha256:0123456789abcdef0123456789abcdef
-source:
-  commit: 4a7c91e
-configuration:
-  revision: config-staging-27
-infrastructure:
-  bundle_version: infra-invoice-12
-dependencies:
-  database_resource_id: db-invoice-staging
-  database_schema: 18
-  queue_resource_id: queue-invoice-staging
-  message_contract: 3
-deployment:
-  strategy: rolling
-  status: succeeded
-```
-
-Đây là ví dụ rút gọn. Manifest không nên chứa password, token hoặc nội dung secret; chỉ lưu tham chiếu và version phù hợp. Các giá trị nhạy cảm được resolve từ hệ thống có thẩm quyền tại runtime.
-
-### 7.1. Manifest mong muốn và trạng thái thực tế
-
-Manifest có thể mô tả release mong muốn, trong khi deployment platform báo release đang chạy. Cần lưu cả hai nếu có thể xảy ra độ trễ hoặc lỗi triển khai. Giao diện nên phân biệt `desired_release` và `observed_release`.
-
-Nếu workflow yêu cầu triển khai `2.4.1` nhưng workload vẫn chạy `2.4.0`, không nên hiển thị môi trường như đã cập nhật. Trạng thái phải phản ánh deployment chưa hoàn tất hoặc chỉ thành công một phần.
-
-## 8. Promotion giữa các môi trường
-
-Promotion đưa một release qua các giai đoạn kiểm thử và vận hành. Mỗi môi trường có thể áp dụng gate riêng dựa trên rủi ro.
-
-```mermaid
+~~~mermaid
 flowchart LR
-    A[Build artifact] --> B[Development]
-    B --> C[Automated tests]
-    C --> D[Staging]
-    D --> E[Integration and acceptance tests]
-    E --> F[Policy and release checks]
-    F --> G[Production approval if required]
-    G --> H[Production deployment]
-    H --> I[Health and SLO verification]
-```
+    SRC["Git revision + code review"]
+    CI["CI tests + scan + build"]
+    REG["Immutable artifact / digest + provenance"]
+    TEST["Testing deployment"]
+    PRE["Preproduction deployment"]
+    GATE{"Release / policy gates"}
+    PROD["Production rollout"]
+    OBS["Runtime observations + SLI + audit"]
+    SRC --> CI --> REG
+    REG --> TEST
+    TEST -->|"contract / integration tests"| PRE
+    PRE -->|"release evidence"| GATE
+    GATE -->|"allow"| PROD --> OBS
+    GATE -->|"deny"| HOLD["Hold / repair / exception"]
+~~~
+
+**Digest phải được kiểm tra ở nơi thực thi**. Container tag như orders-api:v2.4.1 giúp con người nhận biết, nhưng có thể được trỏ tới image khác nếu không có immutability/registry policy. Cần ghi artifact digest cụ thể vào deployment và xác minh observed image.
+
+### Những liên kết provenance nên lưu
+
+- Git repository ID và source commit.
+- CI build/run ID, test/scan result reference.
+- Artifact registry/reference và digest.
+- Release candidate ID và người/automation phê duyệt.
+- Deployment request/run ID, actor, policy decision.
+- Environment ID, config revision và target.
+- Observed artifact/status, thời gian quan sát.
+
+Nền tảng không nên sao chép toàn bộ log build, artifact và dữ liệu kiểm toán sang catalog nếu chỉ cần **tham chiếu tới nguồn có thẩm quyền**.
+
+## 7. Environment và deployment không có cùng vòng đời
+
+Một staging environment tồn tại lâu, còn deployments liên tục thay đổi. Một preview environment có thể tồn tại 24 giờ và nhận 5 revisions từ cùng PR. Một production environment có thể chạy cùng lúc canary A/B rồi rollback.
+
+### Các sự kiện khác nhau
+
+| Sự kiện | Đối tượng thay đổi | Đối tượng có thể giữ nguyên |
+| --- | --- | --- |
+| Tạo preview | Environment instance, target, resource bindings. | Service identity. |
+| Build PR revision mới | Artifact và build run. | Environment và nhiều resource bindings. |
+| Deploy artifact mới | Deployment/revision, observed runtime state. | Environment ID, database ID nếu vẫn phù hợp. |
+| Đổi config/feature flag | Config revision; có thể thay observed behavior. | Artifact digest có thể không đổi. |
+| Scale service | Desired/observed replica count và capacity. | Artifact và environment identity. |
+| Database migration | Schema version và dữ liệu. | Artifact khác có thể đang chạy song song. |
+| Tạo region mới | Execution target và deployments mới. | Logical production environment ID. |
+| Xóa preview | Environment lifecycle, bindings, resources theo ownership. | Service identity và release history cần giữ theo policy. |
+
+Vì vậy không được thiết kế API theo giả định **“thay environment = thay version”** hoặc **“xóa deployment = xóa hết database”**.
+
+## 8. Tài nguyên phụ thuộc gồm những loại nào?
+
+**Dependency** là bất kỳ thành phần mà service cần để thực hiện hành vi mong muốn. Một số phụ thuộc là resources do platform cấp; một số là services do nhóm khác sở hữu; một số là SaaS/API bên ngoài.
+
+| Nhóm dependency | Ví dụ | Danh tính/phiên bản cần quản lý |
+| --- | --- | --- |
+| **Database** | PostgreSQL managed, schema orders. | Provider resource ID, engine version, schema version, ownership. |
+| **Message infrastructure** | Queue, topic, broker, DLQ. | Namespace/topic ID, message contract version, consumers. |
+| **Object storage** | Bucket ảnh hóa đơn hoặc test attachments. | Resource ID, region, access policy, retention. |
+| **Cache/search** | Redis, search index. | Instance/index, engine version, data isolation. |
+| **Internal API** | payment-api, inventory-service. | Service ID, endpoint reference, API contract/version, environment. |
+| **External API** | Payment sandbox/live, email provider. | Provider, account/mode, API version, authorization và side effects. |
+| **Identity/secrets** | Workload identity, secret reference, certificate. | Role/scope, secret ref/version, rotation và validity. |
+| **Networking** | Gateway, ingress, DNS, route. | Route ID, network zone, policy, target. |
+| **Runtime platform** | Cluster, namespace, PaaS app, serverless target. | Target ID, platform/runtime version, health. |
+| **Observability** | Logs/metrics/traces, SLO dashboard. | Source provider, dashboard/alert refs, environment labels. |
+
+Đừng trộn **dependency được khai báo** với **dependency thực tế phát hiện qua traffic**. Một API có thể khai báo gọi inventory-service nhưng thực tế không dùng trong phiên quan sát; traffic cũng có thể lộ ra dependency chưa được đăng ký. Cả hai hữu ích nếu được gắn nguồn và thời gian.
+
+## 9. Resource binding: quan hệ có mục đích, quyền và vòng đời
+
+Một **resource binding** nên nói nhiều hơn “có liên kết tới DB”. Nó cần cho biết **ai tiêu dùng, dùng để làm gì, theo môi trường nào, có được sở hữu/xóa không và nguồn nào xác nhận quan hệ**.
+
+| Trường binding | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| **bindingId** | Định danh ổn định của quan hệ. | bind-orders-prod-db |
+| **consumerServiceId** | Service sử dụng tài nguyên. | orders-api |
+| **environmentId** | Môi trường logic của consumer. | checkout-prod |
+| **deploymentScope** | Bản deploy/target/tenant cụ thể nếu cần. | production / region-a |
+| **resourceRef** | Provider + account + region + resource ID. | db-provider/account-a/region-a/db-42 |
+| **role** | Vai trò tài nguyên đối với consumer. | primary-database |
+| **accessMode** | Quyền mong muốn. | read-write qua workload identity |
+| **ownership** | Dedicated, shared, externally-managed, retained. | dedicated |
+| **lifecyclePolicy** | Quy tắc cấp, đổi và thu hồi. | never-delete-with-deployment |
+| **sourceRef** | Nguồn quyền sở hữu/observed binding. | provision-run-804 |
 
-### 8.1. Điều kiện trước khi promote
+**Resource binding không chứa plaintext secret.** Nó chỉ tham chiếu tới identity/secret manager và contract. Danh tính provider cần đủ để phân biệt các tài nguyên trùng tên ở khác cloud accounts, regions hoặc tenants.
 
-Trước khi chuyển release sang môi trường tiếp theo, kiểm tra:
+### Shared resource khác dedicated resource
 
-- Artifact digest đúng với bản đã được kiểm thử.
-- Kết quả test và scan còn hiệu lực theo policy.
-- Runtime và dependency nằm trong dải tương thích.
-- Cấu hình môi trường đích đã được validate.
-- Tài nguyên phụ thuộc đã sẵn sàng và đúng environment ID.
-- Migration có thể chạy theo thứ tự và điều kiện an toàn.
-- Secret, certificate và quyền đã được cấu hình.
-- Môi trường còn capacity và không có thay đổi xung đột.
-- Approval hoặc change window đã đáp ứng nếu được yêu cầu.
+Một queue broker có thể phục vụ 30 services nhưng mỗi service có topic và IAM riêng. Khi orders-api staging bị xóa, phải thu hồi **topic/binding thuộc staging** theo policy, không xóa broker dùng chung. Với dedicated test database, có thể xóa cả database sau TTL; với production database, có thể cần giữ theo retention ngay cả khi không còn deployment.
 
-### 8.2. Promotion không sao chép cấu hình mù quáng
+**Quan hệ sử dụng và quyền sở hữu xóa là hai thuộc tính riêng.**
 
-Artifact có thể giữ nguyên, nhưng cấu hình và tài nguyên đích cần được resolve theo environment. Không sao chép secret, database endpoint hoặc quyền từ staging sang production. Thay vào đó, workflow lấy tham chiếu đúng từ catalog, resource inventory và secrets manager của môi trường đích.
+## 10. Dependency graph: bản đồ tác động của thay đổi
 
-### 8.3. Thứ tự triển khai dependency
+Dependency graph hữu ích khi biết **service nào phụ thuộc component nào** và **môi trường nào bị ảnh hưởng**. Nhưng graph cần có loại cạnh và độ tin cậy của quan sát, không chỉ các mũi tên chung chung.
 
-Nếu một release cần database schema mới, queue contract mới hoặc API dependency mới, hãy xác định thứ tự triển khai. Có thể cần nâng dependency trước ứng dụng, hoặc triển khai ứng dụng tương thích với cả phiên bản cũ và mới trong giai đoạn chuyển tiếp.
+~~~mermaid
+flowchart TB
+    ORDER["orders-api / production"]
+    DB["orders-postgres / prod"]
+    PAY["payment-api / prod"]
+    INV["inventory-api / prod"]
+    TOPIC["orders-events / prod"]
+    BROKER["Shared messaging cluster"]
+    SECRET["orders-prod workload identity"]
+    EXT["External live payment provider"]
+    ORDER -->|"read-write DB"| DB
+    ORDER -->|"HTTP API contract v2"| PAY
+    ORDER -->|"HTTP stock lookup"| INV
+    ORDER -->|"publishes event schema v3"| TOPIC
+    TOPIC -->|"hosted on"| BROKER
+    ORDER -->|"identity binding"| SECRET
+    PAY -->|"authorized integration"| EXT
+~~~
 
-Không nên chỉ dựa vào thứ tự pipeline của một repository nếu dependency thuộc nhóm khác và có vòng đời riêng. Dependency graph và compatibility contract cần cung cấp căn cứ cho thứ tự.
+Một graph đúng giúp hỏi: nếu **payment-api production** thay API contract, orders-api production có cần kiểm chứng lại? Nếu **shared messaging cluster** bị sự cố, những service nào có thể ảnh hưởng? Nếu **orders-postgres** được đề nghị xóa, còn consumers hoặc dữ liệu cần giữ không?
 
-## 9. Quản lý cấu hình khác nhau giữa môi trường
+### Đừng kết luận tác động chỉ từ sự hiện diện của một cạnh
 
-Môi trường thường có những khác biệt hợp lệ:
+Một service có thể chịu lỗi dependency nhờ cache, retries hoặc degrade mode. Bản đồ quan hệ cho biết **nguy cơ lan truyền**, không tự chứng minh sự cố đã lan. Phải kết hợp runtime telemetry, traces, SLI, thời gian quan sát và hợp đồng phục hồi.
 
-| Thuộc tính | Development | Staging | Production |
-|---|---|---|---|
-| Replica | Ít, có thể scale về 0 | Gần production hoặc đủ cho kiểm thử | Theo tải và SLO |
-| Log level | Có thể chi tiết hơn | Đủ chi tiết để kiểm thử | Theo policy và chi phí |
-| Database | Dữ liệu mẫu hoặc dữ liệu giả lập | Dữ liệu test đã kiểm soát | Dữ liệu nghiệp vụ thật |
-| Secret | Scope riêng cho dev | Scope riêng cho staging | Secret production được bảo vệ chặt |
-| Network | Hạn chế theo nhu cầu phát triển | Gần với luồng production cần kiểm thử | Ranh giới và allowlist nghiêm ngặt |
-| Autoscaling | Giới hạn thấp | Gần với cấu hình production nếu cần | Theo capacity và SLO |
-| Approval | Thường ít bước hơn | Có thể yêu cầu cho thay đổi đặc biệt | Theo policy quản lý thay đổi |
+## 11. Desired dependencies và observed dependencies
 
-Khác biệt có chủ đích cần được quản lý bằng cấu hình có version. Khác biệt vô tình (configuration drift) làm cho staging không còn đại diện tốt cho production và khiến lỗi chỉ xuất hiện sau khi release.
+IDP có thể biết dependency từ nhiều nguồn:
 
-### 9.1. Environment parity
+| Nguồn | Biết được gì | Giới hạn |
+| --- | --- | --- |
+| **Software template / service metadata** | Những dependency mà service khai báo cần. | Có thể lỗi thời nếu code/config đổi. |
+| **IaC / environment request** | Tài nguyên mà workflow có ý định cấp và gắn. | Chưa chứng minh provider đã tạo hoặc ứng dụng đang dùng. |
+| **GitOps / release manifest** | Desired endpoint/binding/config trong bản phát hành. | Runtime có thể chưa hội tụ hoặc đã drift. |
+| **Cloud / DB / IAM provider** | Resource tồn tại và bindings/quyền thực ở provider. | Không biết hết ý nghĩa nghiệp vụ của mỗi quan hệ. |
+| **Tracing / network telemetry** | Những lời gọi hoặc traffic quan sát được trong cửa sổ. | Thiếu traffic không có nghĩa không có dependency; sampling có thể bỏ sót. |
+| **Contract registry** | Phiên bản API/message schema được công bố. | Không bảo đảm tất cả consumers thực tế tuân thủ. |
+| **Application owner input** | Ý định và sự quan trọng của dependency. | Cần kiểm chứng với runtime và thay đổi định kỳ. |
 
-Environment parity là mức độ tương đồng giữa các môi trường ở những yếu tố có ảnh hưởng đến hành vi ứng dụng. Không cần mọi môi trường có cùng quy mô hoặc dữ liệu, nhưng nên giữ tương đồng ở runtime, loại dịch vụ, giao thức, cấu trúc dependency và cách triển khai nếu có thể.
+Một thiết kế tốt sẽ ghi **provenance** cho cạnh quan hệ: declared, provisioned, observed, inferred; có source và observedAt. Khi các nguồn khác nhau, hiển thị thông tin bổ sung hoặc cảnh báo drift thay vì ghi đè một nguồn bằng một timestamp mới hơn.
 
-Ví dụ, nếu production dùng PostgreSQL nhưng staging dùng một database khác, test tích hợp có thể không phát hiện khác biệt về transaction, index hoặc SQL behavior. Nếu production dùng queue có semantics khác staging, lỗi ordering hoặc retry có thể chỉ xuất hiện sau phát hành.
+### Đừng suy từ việc “không thấy trong trace”
 
-### 9.2. Không sao chép dữ liệu production tùy tiện
+Một dependency chạy theo lịch mỗi đêm có thể không xuất hiện trong tracing cửa sổ 15 phút. Nếu hệ thống tự xóa binding vì không thấy traffic, có thể gây lỗi khi job chạy sau đó. **Lifecycle quyết định từ ownership và contract có thẩm quyền**, không chỉ từ telemetry thiếu.
 
-Staging có thể cần dữ liệu gần thực tế để kiểm thử, nhưng việc sao chép dữ liệu production phải tuân theo phân loại dữ liệu, masking, quyền, retention và chính sách bảo vệ. Nên ưu tiên dữ liệu tổng hợp hoặc dữ liệu đã được biến đổi phù hợp.
+## 12. Phiên bản dependency không giống phiên bản ứng dụng
 
-## 10. Drift giữa môi trường và cách phát hiện
+Một release của orders-api có thể tương thích API payment v2-v3, database schema 17-19 và message schema v3. Thông tin ấy quan trọng hơn việc chỉ biết dependency đang chạy bản mới nhất.
 
-Drift có thể xảy ra ở nhiều lớp:
+| Dependency | Thứ cần version | Điều cần kiểm chứng |
+| --- | --- | --- |
+| **Internal HTTP API** | API contract version, endpoint/method schema. | Backward/forward compatibility, consumer-driven contract tests. |
+| **Message event** | Event schema và semantics khi đọc/ghi. | Consumers cũ có chịu được field mới và thay đổi semantics? |
+| **Database** | Schema migration version, engine version, features. | Ứng dụng cũ/mới cùng chạy được trong giai đoạn rollout? |
+| **Library trong artifact** | Dependency lockfile và SBOM/provenance. | Build có đúng dependency đã kiểm tra không? |
+| **Managed service** | Engine family/version, enabled capabilities. | Driver compatibility, maintenance/upgrade window. |
+| **Secret / certificate** | Reference/version và expiry. | Client có reload, issuer/audience và quyền đúng? |
+| **Network interface** | Route, DNS target, policy revision. | Kết nối đúng môi trường và được phép. |
 
-- Artifact version không đúng với release manifest.
-- Runtime hoặc base image khác phiên bản khai báo.
-- Cấu hình ứng dụng bị sửa trực tiếp ngoài nguồn quản lý.
-- Resource size, network rule hoặc IAM binding khác desired state.
-- Database schema không khớp migration version.
-- Queue hoặc API contract thay đổi mà catalog chưa cập nhật.
-- Secret đã được rotate nhưng workload chưa reload hoặc chưa được restart.
+**Phiên bản mới nhất không luôn là phiên bản tương thích.** Cần nhìn vào contract và bằng chứng kiểm thử; một nâng cấp database engine hoặc API có thể yêu cầu kế hoạch phối hợp nhiều service.
+
+## 13. Schema migration: điểm khó của rollback
+
+Rollback container image thường đơn giản hơn rollback dữ liệu. Khi deploy ứng dụng B chạy migration xóa một cột mà ứng dụng A vẫn cần, quay lại image A **không khôi phục được cột hoặc dữ liệu đã mất**.
+
+### Chiến lược expand-and-contract
+
+Ví dụ muốn đổi trường customer_name sang buyer_name:
+
+1. **Expand:** bổ sung cột/trường mới theo cách không làm hỏng consumer cũ.
+2. **Transition:** ứng dụng mới có thể đọc/ghi tương thích; backfill dữ liệu có kiểm soát.
+3. **Observe:** kiểm chứng cả deployment cũ và mới hoạt động trong cửa sổ rollout.
+4. **Contract:** chỉ xóa trường cũ khi mọi consumer liên quan đã chuyển và rollback window cho phép.
+
+### Bảng tương thích ví dụ
+
+| App version | DB schema 17 | DB schema 18 | DB schema 19 |
+| --- | --- | --- | --- |
+| orders-api A | Hỗ trợ | Hỗ trợ nếu additive | Không hỗ trợ sau breaking removal |
+| orders-api B | Có thể không hỗ trợ | Hỗ trợ | Hỗ trợ nếu contract giữ |
+| orders-worker A | Hỗ trợ | Hỗ trợ nếu additive | Cần đánh giá trước khi xóa field |
+
+Bảng chỉ minh họa, **không phải sự thật về phần mềm nào**. Trong thực tế, compatibility phải được chứng minh bằng tests và chính sách schema. IDP nên ghi **database schema version theo resource/môi trường**, liên kết migration run và biết bản ứng dụng nào còn tiêu dùng dữ liệu.
+
+### Ownership của migration
+
+Platform có thể cung cấp workflow, backup, policy, secrets access và audit; **application/data owner** chịu trách nhiệm về nội dung migration, tính tương thích domain và chiến lược bảo toàn dữ liệu. Không để controller IDP tự coi một migration nghiệp vụ là có thể đảo ngược chỉ vì deployment có nút Rollback.
+
+## 14. Message contracts và sự tương thích bất đồng bộ
+
+Với queue/topic, consumer cũ và mới thường xử lý chung một luồng trong giai đoạn phát hành. Do đó cần quản lý:
+
+- Topic/queue resource identity và environment scope.
+- Publisher service và consumer service identities.
+- Schema version và registry reference.
+- Producer/consumer compatibility policy.
+- Consumer group, offset/backlog và retry/DLQ semantics.
+- Data retention và replay/duplicate handling.
+- Quyền publish/subscribe theo identity và environment.
+
+**Đổi event schema** có thể ảnh hưởng nhiều consumers hơn đổi API HTTP trực tiếp, vì thông điệp cũ còn trong queue và được xử lý sau khi code đã rollback. Trước khi thu hồi topic hoặc triển khai breaking schema, cần biết consumers, dữ liệu tồn đọng và lịch sử contract.
+
+### Tránh liên kết chéo môi trường
+
+Orders-api testing không được vô tình publish vào **orders-events production** vì cùng tên topic hoặc credential. Resource binding phải có provider/account/tenant/environment và enforcement IAM/network; **không chỉ dựa vào prefix test-** trong tên.
+
+## 15. External dependencies và các chế độ sandbox/live
+
+Service production có thể gọi nhà cung cấp thanh toán live, còn preproduction dùng sandbox. Dù cùng artifact, **hành vi side effect phải được kiểm soát theo môi trường**.
+
+| Trường liên kết | Ví dụ minh họa | Lưu ý |
+| --- | --- | --- |
+| Provider/account | payment-provider / sandbox-account | Không ghi secret vào metadata. |
+| Environment scope | checkout-preprod | Không tự đổi sang production account. |
+| Endpoint reference | sandbox-payment-api | Chỉ khai báo chưa đủ; network policy phải phù hợp. |
+| API contract/version | payments-v2 | Kiểm thử hợp đồng và xử lý lỗi. |
+| Identity reference | secret://checkout/preprod/payment | Quyền chỉ được dùng trong đúng workload/environment. |
+| Side-effect policy | no-real-charges | Có thể cần negative tests để bảo đảm. |
+| Observability link | dashboard/sandbox-payment | Kiểm quyền, source và thời điểm. |
+
+Một cấu hình paymentMode=sandbox thể hiện **ý định**, nhưng không tạo ranh giới bảo mật nếu workload vẫn có credential live và network access tới endpoint thật. IDP cần cưỡng chế quyền tại **secret manager, IAM, network và integration profile**.
+
+## 16. Configuration và secrets là phần của bản triển khai
+
+Cùng artifact digest có thể hoạt động khác nhau khi:
+
+- Config profile thay đổi retry budget, timeout, feature flags, log level hoặc destination.
+- Secret reference trỏ tới credential/version khác.
+- DNS/network route chuyển sang upstream khác.
+- DB schema và dữ liệu thay đổi.
+
+Vì vậy một deployment record cần liên kết **artifact version + config revision + secret reference + dependency bindings**.
+
+### Ví dụ khai báo release manifest
+
+~~~yaml
+# Schema minh họa cho IDP, không phải CRD/API có sẵn.
+apiVersion: platform.example.org/v1alpha1
+kind: ServiceEnvironmentRelease
+metadata:
+  name: orders-api-preprod-rc42
+spec:
+  serviceId: orders-api
+  ownerTeamId: team-checkout
+  environmentId: checkout-preprod
+  targetSelector:
+    region: region-a
+  source:
+    repositoryId: repo-orders-api
+    revision: commit-abc123
+    buildRunId: build-8042
+  artifact:
+    reference: registry.example.org/orders-api
+    digest: sha256:example-placeholder
+  configuration:
+    profile: preproduction
+    revision: cfg-orders-preprod-42
+  workloadIdentityRef: identity://checkout/preprod/orders-api
+  dependencyBindings:
+    - role: primary-database
+      resourceRef: db://account-preprod/region-a/orders-pg
+      requiredSchema: orders-schema-v18
+      access: read-write
+    - role: event-publisher
+      resourceRef: mq://sandbox-cluster/orders-events-preprod
+      requiredContract: orders-event-v3
+      access: publish
+    - role: payment-gateway
+      serviceRef: external://payments/sandbox
+      requiredContract: payments-v2
+  verification:
+    requireRuntimeReady: true
+    requireDependencyChecks: true
+    requirePolicyAssessment: true
+~~~
+
+Các ID, URLs, digest và resource schemes là **ví dụ tùy biến cho bài học**, không thể đem triển khai trực tiếp. Digest thay thế không phải hash OCI hợp lệ. Giá trị requiredSchema/requiredContract là **ràng buộc mong muốn**: backend phải kiểm tra khả năng tương thích với nguồn thực, không tin client tự khai là “đã đạt”.
+
+### Bản khai báo không chứa gì?
+
+- DB password, API token hoặc private key dạng rõ.
+- Quyền cloud admin hoặc một role tùy ý vượt policy.
+- Live payment credential ở preprod.
+- Bằng chứng “health=green” được nhập tay.
+
+**Secret ref** có thể xuất hiện như metadata theo quyền, nhưng chính secret value phải thuộc secret manager; workload identity chỉ được truy cập những credential đã được cho phép.
+
+## 17. Hợp đồng Self-service API liên kết môi trường và release
+
+Một API tự phục vụ cần cho developer yêu cầu **deploy artifact đã được kiểm chứng vào environment hợp lệ**, trong đó resource bindings được platform cấp hoặc xác minh.
+
+### Các bước quan trọng
+
+1. **Authenticate requester:** actor và owner team.
+2. **Validate target:** environment ID, class, region, tenant, lifecycle và status.
+3. **Authorize action:** có quyền deploy/change config/bind resource không?
+4. **Validate artifact:** digest, provenance, scan/test evidence và release policy.
+5. **Resolve dependencies:** kiểm tra resource refs, environment scope, access modes và availability.
+6. **Check compatibility:** DB schema, API/message contracts và config revision.
+7. **Admit capacity/policy:** quota, IAM, network/data restrictions, change windows khi phù hợp.
+8. **Start workflow:** trả request ID và trạng thái bất đồng bộ.
+9. **Observe rollout:** desired/observed versions, traffic split, health và errors.
+10. **Publish result:** links tới runtime, deployment, resource inventory, config và người hỗ trợ.
+
+### Ví dụ response khi đã nhận yêu cầu
+
+~~~json
+{
+  "requestId": "deploy-req-8042",
+  "serviceId": "orders-api",
+  "environmentId": "checkout-preprod",
+  "status": "accepted",
+  "desiredArtifact": "sha256:example-placeholder",
+  "configRevision": "cfg-orders-preprod-42",
+  "statusUrl": "https://platform.example.org/deployments/deploy-req-8042",
+  "links": {
+    "catalog": "https://platform.example.org/catalog/orders-api"
+  }
+}
+~~~
+
+**Accepted không phải Ready.** Cần theo dõi workflow cho đến khi runtime xác nhận đúng artifact/config và những dependency cần thiết đạt kiểm chứng. Mọi dữ liệu ví dụ không đại diện cho hệ thống thật.
+
+## 18. Provision resource và deploy application: phối hợp nhưng không gộp quyền
+
+Một golden path có thể cho phép developer “Create service + PostgreSQL + Deploy preprod” trong một yêu cầu, nhưng backend phải giữ ranh giới giữa các quyền:
+
+| Hành động | Thẩm quyền có thể cần | Tại sao tách |
+| --- | --- | --- |
+| Tạo environment | Environment control plane, IAM và quota. | Không cho mọi deployer tạo account/cluster vô hạn. |
+| Tạo PostgreSQL | Provisioning service/IaC/cloud policy. | Ràng buộc data classification, backup, resource plan. |
+| Bind DB tới service | IAM/network/secret manager và resource owner. | Ngăn test service trỏ production DB. |
+| Migrate schema | Application/data owner và migration workflow. | Có thể thay đổi dữ liệu không thể rollback. |
+| Deploy artifact | CI/CD policy, application owner, runtime authorization. | Kiểm soát provenance, target, risk và rollout. |
+| Thay đổi quota/region | Platform/capacity authority. | Có thể ảnh hưởng cost, data locality và SLO. |
+| Xóa resource | Lifecycle controller và data/retention policy. | Không xóa shared resource hoặc dữ liệu cần giữ. |
+
+**Cùng một màn hình không có nghĩa dùng cùng credential**. Developer có quyền yêu cầu một workflow chuẩn; backend được cấp những machine identities **riêng, có scope hẹp**, và ghi audit cho từng quyết định.
+
+## 19. Luồng thực thi và kiểm chứng trạng thái cuối
+
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer / CI
+    participant API as IDP Release API
+    participant IAM as AuthZ / Policy
+    participant INV as Environment + Resource Registry
+    participant DEP as Dependency / Provider APIs
+    participant CD as CD / GitOps
+    participant RUN as Runtime / Monitoring
+    participant CAT as Catalog
+
+    Dev->>API: Deploy artifact B vào checkout-preprod
+    API->>IAM: Kiểm quyền actor, service, environment
+    IAM-->>API: Allow / deny + policy decision
+    API->>INV: Resolve environment, config và resource bindings
+    INV-->>API: IDs, scope, owner, version references
+    API->>DEP: Kiểm DB schema, API contract, quyền và trạng thái
+    DEP-->>API: Compatibility/availability evidence
+    alt Không đạt contract/policy
+      API-->>Dev: Rejected + reason / cách xử lý
+    else Hợp lệ
+      API->>CD: Start deployment run + desired version
+      API-->>Dev: Accepted + request ID
+      CD->>RUN: Apply artifact B + scoped config / identity
+      RUN-->>CD: Observed artifact, readiness, rollout status
+      CD->>INV: Update deployment observations/references
+      CD->>CAT: Publish version, environment, dependency links
+      CD-->>API: Ready / Degraded / Failed
+      API-->>Dev: Status + logs + evidence links
+    end
+~~~
+
+Điểm quan trọng: **một bước xác minh dependency thành công tại thời điểm admission không bảo đảm dependency tiếp tục healthy**. Sau khi rollout, monitoring cần theo dõi SLI/alerts và runtime state; nếu dependency đổi contract hay gặp sự cố, catalog cập nhật projection có provenance.
+
+### Điều kiện hoàn tất có thể khác theo workload
+
+Đối với API HTTP: đúng digest, replicas ready, routing hoạt động, smoke tests đạt. Đối với worker: consumer registration, queue permissions, xử lý test event an toàn. Đối với batch job: job run hoàn tất, output được kiểm chứng. Nền tảng nên cho **contract theo workload type** thay vì một check HTTP chung áp cho mọi service.
+
+## 20. Release record: snapshot có thể kiểm toán, không phải bảng live state
+
+Khi cần điều tra một incident ngày hôm qua, người vận hành muốn biết **lúc đó đã deploy gì và phụ thuộc vào đâu**, không chỉ thấy trạng thái hiện tại.
+
+Một **release/deployment record bất biến hoặc append-only** có thể lưu:
+
+- ServiceId/environmentId/target(s), requested release và artifact digest.
+- Source commit/build provenance và test/scan evidence.
+- Config revision/hash, feature flag reference và identity/secret refs ở mức metadata.
+- Danh sách dependency bindings và policy/compatibility decisions tại thời điểm deploy.
+- Deployment start/end, rollout steps, actor và approvals.
+- Observed versions, health và trạng thái đã xác minh theo từng target.
+- Những thay đổi sau đó (rollback, drift, remediation) bằng bản ghi sự kiện riêng.
+
+**Không sao chép plaintext secrets hoặc dữ liệu khách hàng vào release record.** Nếu resource được cấp lại cùng tên nhưng khác ID, lịch sử phải phân biệt hai resource incarnations.
+
+### “Snapshot của thời điểm” và “trạng thái hiện tại” là hai sản phẩm dữ liệu
+
+Release history là bằng chứng những gì được quyết định và quan sát trong khoảng thời gian nhất định; catalog current view giúp truy cập trạng thái mới nhất. Hai tập thông tin phải **tham chiếu nhau** nhưng không trộn thành một trường bị ghi đè liên tục.
+
+## 21. Mô hình đa vùng, canary và blue-green
+
+Một môi trường production có thể chứa nhiều runtime targets và đồng thời phục vụ hai artifact versions trong quá trình thay đổi.
+
+~~~mermaid
+flowchart TB
+    PROD["Environment: checkout-production"]
+    R1["Region A"]
+    R2["Region B"]
+    STABLE["Stable orders-api artifact A"]
+    CANARY["Canary orders-api artifact B"]
+    DB1["Orders DB region A"]
+    DB2["Orders DB region B / replica"]
+    PAY["payment-api production contract"]
+
+    PROD --> R1
+    PROD --> R2
+    R1 -->|"90% traffic"| STABLE
+    R1 -->|"10% traffic"| CANARY
+    R2 -->|"100% traffic"| STABLE
+    STABLE --> DB1
+    CANARY --> DB1
+    STABLE -. "region scoped access" .-> DB2
+    CANARY --> PAY
+~~~
+
+Sơ đồ chỉ để minh họa; mũi tên giữa stable service và DB region B thể hiện quan hệ khả dĩ cần phân quyền, **không hàm ý mọi replica được phép ghi hoặc dữ liệu có thể dùng cross-region tùy ý**.
+
+### Trạng thái cần hiển thị
+
+| Scope | Artifact | Traffic | Observed status |
+| --- | --- | --- | --- |
+| Production / region A / stable | A | 90% | Healthy |
+| Production / region A / canary | B | 10% | Degraded |
+| Production / region B / stable | A | 100% | Healthy |
+
+Nếu catalog chỉ ghi “Production version B”, người xử lý sự cố sẽ không biết **region B vẫn chạy A** và chỉ 10% traffic ở A đến B. Hãy thể hiện **tập deployment/traffic targets** và thời điểm quan sát; một nhãn “overall” chỉ nên xuất hiện khi quy tắc tính đã được công bố.
+
+### Blue-green không đồng nghĩa hai môi trường logic độc lập
+
+Blue/green có thể là **hai deployment slots/target groups trong cùng production environment**, chuyển traffic giữa chúng. Nó cũng có thể được hiện thực bằng hai môi trường độc lập tùy kiến trúc. Mô hình IDP cần ghi rõ **logic environment, deployment slot, route và resource bindings** thay vì suy từ tên blue/green.
+
+## 22. Kết nối sai môi trường là lỗi cấu trúc cần guardrails
+
+Một trong những rủi ro lớn là **deployment testing được bind với production DB, queue hoặc secret** vì cấu hình gõ nhầm.
+
+Kiểm soát phù hợp:
+
+1. **Resolve bằng resource ID và metadata scope**, không chỉ DB_HOST dạng chuỗi.
+2. **Kiểm tra environment/tenant/account/region** tại admission trước khi bind.
+3. **Bảo vệ bằng IAM/workload identity:** test workload không có quyền trên resource prod.
+4. **Bảo vệ bằng network policy/egress controls:** không có đường kết nối không được phép.
+5. **Phân loại dữ liệu:** synthetic/test data và production data có yêu cầu khác.
+6. **Kiểm tra side effects:** payment live, gửi email/SMS thật, event tới production topics phải có policy riêng.
+7. **Negative tests:** thử đường truy cập bị cấm bằng canary targets an toàn; xác minh deny.
+8. **Audit:** actor, policy decision và runtime resource bindings thực tế.
+
+Một cấu hình environment=testing hoặc paymentMode=sandbox **không đủ** nếu machine identity có quyền production và network vẫn thông. Guardrail phải được cưỡng chế ở những hệ thống thực sự có quyền.
+
+### Những trường hợp chia sẻ có chủ đích
+
+Có những nhu cầu được duyệt để nonproduction đọc dữ liệu thống kê hoặc endpoint read-only an toàn. Khi đó cần **scope, purpose, data classification, approval, thời hạn, audit và khả năng revoke** rõ. Không vì có ngoại lệ hợp lệ mà biến cross-environment access thành mặc định.
+
+## 23. Catalog và environment registry nên sở hữu dữ liệu nào?
+
+Service catalog là điểm khám phá “service này thuộc ai, chạy ở đâu, phiên bản nào, phụ thuộc gì”. Nhưng **nguồn có thẩm quyền thường phân tán**.
+
+| Thuộc tính | Nguồn có thẩm quyền điển hình | Catalog thể hiện |
+| --- | --- | --- |
+| Service identity/owner | Team registry/service metadata được tổ chức chọn. | Owner và team contacts, source link. |
+| Environment ID/class/lifecycle | Environment registry/control plane. | Danh sách môi trường, TTL, profile và links. |
+| Desired artifact/config | GitOps/release/config service. | Desired revision/hash, rollout link. |
+| Observed artifact/replicas/target | Runtime/deployment controller. | Observed version/status/time theo target. |
+| Resource IDs, existence, engine versions | Cloud/provider/IaC inventory. | Resource bindings và link nguồn. |
+| DB schema | Migration tooling và database actual state. | Schema version + evidence/migration link. |
+| API/message contract | Contract/schema registry và tests. | Version/ref, compatibility result. |
+| Identity và secrets | IAM/secret manager. | Chỉ tham chiếu, quyền và trạng thái đủ xem. |
+| Health/SLI/alerts | Monitoring/alerting. | Tóm tắt có observedAt/freshness, deep link. |
+| Policy compliance | Policy evaluation engine. | Kết quả, policy version, thời gian, evidence. |
+
+**Catalog có thể lưu cache/snapshot** để tìm kiếm nhanh, nhưng cần provenance, scope, timestamps, TTL/freshness và quyền xem. Không cho phép sửa “production version=2.4.1” bằng một ô nhập nếu runtime/CI mới là nguồn xác nhận. Ghi metadata thủ công có thể hợp lệ với thuộc tính catalog được giao sở hữu (ví dụ mô tả service), không phải với trạng thái hạ tầng/tuân thủ.
+
+## 24. Trình bày current view mà không tạo nguồn sự thật cạnh tranh
+
+Một entry của orders-api có thể hiển thị:
+
+~~~text
+Service: orders-api                 Owner: team-checkout
+
+Environment: checkout-preprod
+  Desired artifact: B                Source: GitOps
+  Observed artifact: B               Source: runtime / 09:31 UTC
+  Config revision: cfg-42            Source: config service
+  Database: orders-pg-preprod        Engine: PostgreSQL (provider)
+  Schema: orders-schema-v18          Source: migration registry
+  Message topic: orders-events-preprod, contract v3
+  Payment integration: sandbox, API contract v2
+  Deployment: Ready                  Source: deployment controller
+  Health/SLO: see monitoring         Last observed: 09:31 UTC
+
+Environment: checkout-production
+  Region A: artifact A stable, B canary; rollout in progress
+  Region B: artifact A stable
+  Database and integrations: production-scoped bindings
+
+Links: release history | dependencies | resource inventory |
+       runtime | configuration | alerts | policies | runbook
+~~~
+
+Đây là mô hình hiển thị giả định. Nó giúp developer đi từ **môi trường → deployments/artifacts → dependencies/resources** và mở nguồn dữ liệu khi cần xử lý. Không tuyên bố rằng **mọi dependency đều healthy** chỉ vì deployment của ứng dụng báo Ready.
+
+### Freshness và mâu thuẫn
+
+- **Desired B / Observed A:** trình bày rollout pending hoặc drift theo controller, không “B deployed”.
+- **Runtime healthy / SLI degraded:** hai chiều trạng thái khác nhau.
+- **DB schema assessment stale:** hiển thị last checked và đường verify, không tự chuyển sang pass.
+- **Provider unavailable:** trạng thái Unknown/Stale, không ngầm gán “không có dependency”.
+- **Hai nguồn khác ngữ nghĩa:** không dùng “last write wins” để ghi đè sự khác biệt.
+
+## 25. Sự cố production: truy ngược theo release và dependency graph
+
+Khi lỗi 5xx tăng sau deploy, người trực cần biết không chỉ “code mới” mà **điều gì thay đổi trong cả môi trường**.
+
+### Hành trình điều tra gợi ý
+
+1. Mở **serviceId + environmentId + region/tenant** bị ảnh hưởng.
+2. Xác định desired/observed artifact, config revision, rollout steps và traffic allocation.
+3. Tìm deployment run và release candidate gần thời điểm lỗi.
+4. So sánh dependency bindings, DB schema, API contract và secret references trước/sau.
+5. Kiểm tra telemetry: application traces, dependency latency/errors, resource/queue health, policy changes.
+6. Xác định owner chính: application, dependency service, DB/data, runtime hoặc platform binding.
+7. Chọn biện pháp giảm tác động: stop canary, route back, rollback artifact, điều chỉnh config, failover... theo rủi ro.
+8. Đánh giá rollback **dữ liệu, schema và message compatibility** trước thay đổi phá hủy.
+9. Cập nhật incident, audit và sau đó sửa golden path/checks nếu lỗi có thể phòng ngừa.
+
+### Bảng phân loại nguyên nhân
+
+| Dấu hiệu | Giả thuyết | Bằng chứng cần tìm |
+| --- | --- | --- |
+| 5xx tăng chỉ ở canary B | Bug hoặc khác biệt config của B. | Trace, config diff, traffic split, deployment ID. |
+| Cả A và B cùng lỗi sau DB migration | Schema/data change ảnh hưởng nhiều versions. | Migration run, schema version, active consumers. |
+| Một region lỗi, region khác không | Target/DB/network/secret khu vực. | Region-scoped resource bindings, provider health. |
+| Service healthy nhưng payment failures tăng | Upstream dependency hoặc live integration issue. | API contract, upstream SLI, response errors. |
+| Test environment gọi production topic | Sai resource binding/identity/network policy. | IAM logs, provider resource IDs, policy decision. |
+
+**Cạnh dependency không tự chứng minh nguyên nhân.** Cần tương quan thời gian và bằng chứng telemetry, tránh quy lỗi cho service chỉ vì có liên kết trong graph.
+
+## 26. Rollback ứng dụng, rollback config và rollback data khác nhau
+
+Một UI có nút “Rollback” phải giải thích chính xác **đối tượng nào được hoàn tác**:
+
+| Loại rollback | Có thể làm gì? | Không tự giải quyết |
+| --- | --- | --- |
+| **Artifact rollback** | Chuyển workload về digest A. | Schema hoặc dữ liệu đã bị migration thay đổi. |
+| **Config rollback** | Khôi phục config revision trước. | Credential đã rotate/revoke, dữ liệu đã ghi mới. |
+| **Traffic rollback** | Giảm canary traffic, chuyển sang slot stable. | Lỗi ở shared DB, queue hoặc dependency. |
+| **Dependency version rollback** | Đưa API/engine về bản hỗ trợ nếu provider cho phép. | Dữ liệu/contract tương thích, downtime và nguy cơ mất dữ liệu. |
+| **Data restore** | Phục hồi snapshot/backup theo quy trình. | Giao dịch phát sinh sau snapshot, consumer đồng bộ và RPO/RTO. |
+
+IDP có thể hỗ trợ workflow rollback, nhưng phải công bố **preconditions**, quyền và rủi ro cho mỗi loại. Với production, một nút chung lặng lẽ rollback cả database mà không kiểm tra dữ liệu/consumer là thiết kế nguy hiểm.
+
+### “Đã rollback” cần bằng chứng observed
+
+Release controller gửi lệnh chuyển về A không đủ; runtime phải xác nhận A phục vụ đúng target, config đúng phiên bản, error/latency chấp nhận được và dependencies tương thích. Ghi history theo event thay vì sửa mất dấu bản phát hành lỗi.
+
+## 27. Drift và reconciliation giữa môi trường, artifact và resources
+
+**Drift** là khác biệt giữa trạng thái được quản lý và trạng thái thực, hoặc giữa metadata/bindings và nguồn có thẩm quyền.
+
+| Drift | Ví dụ | Cách xử lý |
+| --- | --- | --- |
+| **Release drift** | GitOps muốn B, runtime còn A sau thời hạn hội tụ. | Kiểm tra rollout/policy, reconcile có kiểm soát. |
+| **Config drift** | Production dùng endpoint khác desired config. | So sánh version/hash, actor, policy và rollback nếu phù hợp. |
+| **Resource drift** | IaC ghi DB X, provider đã chuyển hoặc DB mất. | Đối chiếu provider ID, state và backup; không tự tạo lại bừa. |
+| **Binding drift** | Catalog ghi service dùng DB test nhưng IAM/runtime trỏ DB prod. | Ưu tiên điều tra an toàn, cô lập sai quyền và sửa mapping. |
+| **Dependency contract drift** | Payment API contract đổi mà consumer chưa được kiểm tra. | Contract tests, rollout gates và version policy. |
+| **Schema drift** | DB schema thực khác migration expectation. | Kiểm tra lịch migration, data integrity, plan khắc phục. |
+| **Ownership drift** | Service chuyển team nhưng DB/secret policy chưa đổi. | Quy trình transfer, đối soát IAM và billing. |
+
+### Reconcile như thế nào?
+
+~~~mermaid
+flowchart LR
+    DES["Desired: GitOps / release / config"]
+    ENV["Environment + resource inventory"]
+    OBS["Observed: runtime / cloud / DB / IAM"]
+    COMP["Compare scoped IDs, versions, timestamps"]
+    DEC{"Có drift? Mức rủi ro?"}
+    SAFE["Safe auto-reconcile / retry"]
+    REVIEW["Review plan, approval, recovery"]
+    REPORT["Update status, evidence, catalog"]
+    DES --> COMP
+    ENV --> COMP
+    OBS --> COMP
+    COMP --> DEC
+    DEC -->|"Không"| REPORT
+    DEC -->|"Có, an toàn và trong policy"| SAFE --> REPORT
+    DEC -->|"Có, dữ liệu/quyền phá hủy"| REVIEW --> REPORT
+~~~
+
+Không tự sửa mọi sai lệch. Một controller có quyền admin có thể gây mất dữ liệu khi tự replace database hoặc xóa shared resource. **Reconciliation phải dựa trên risk tier, ownership, resource retention và rollback/restore plan**.
+
+## 28. Event, snapshot và đối soát lịch sử
+
+Một IDP thường nhận events từ CI, GitOps, runtime, cloud và policy engines. Events có thể **trùng, mất, đến muộn hoặc sai thứ tự**. Khi cập nhật relationship graph cần:
+
+1. **Stable IDs và generation/version:** mỗi deployment/resource binding có phiên bản riêng.
+2. **Event ID và source revision:** dedupe các event lặp.
+3. **ObservedAt và ingestedAt:** phân biệt lúc nguồn đo với lúc IDP nhận.
+4. **Ordering policy:** không cho event cũ ghi đè trạng thái mới cùng scope.
+5. **Idempotent updates:** retry không tạo hai deployment records hoặc hai resource bindings.
+6. **Periodic reconciliation:** so sánh inventory với provider để tìm sự kiện bị mất.
+7. **Tombstones/retention:** giữ dấu vết resource bị xóa đủ theo policy mà không hiển thị như đang active.
+8. **Source ownership:** nguồn nào quyết định từng field, không dùng timestamp mới nhất để thay authority.
 
-Phát hiện drift cần so sánh desired state với observed state ở từng lớp. Không nên chỉ kiểm tra Git commit hoặc tag image. Deployment platform, provider API, database migration metadata, secret manager và catalog có thể cung cấp bằng chứng khác nhau.
+### Ví dụ sự kiện trễ
 
-### 10.1. Cách xử lý drift
+Deployment B đã Ready vào 09:05. Webhook “A Ready” từ rollout cũ đến lúc 09:06. Nếu IDP dùng **last event received wins**, catalog sẽ báo phiên bản A dù runtime đã chạy B. Cần so sánh deployment generation, source event version và observed state, hoặc truy vấn trực tiếp source khi không chắc.
 
-1. Xác định trường hoặc quan hệ bị lệch.
-2. Xác định nguồn có thẩm quyền của giá trị đó.
-3. Tìm người hoặc workflow tạo thay đổi ngoài dự kiến.
-4. Đánh giá tác động nếu tự động ghi đè hoặc khôi phục.
-5. Cập nhật desired state nếu thay đổi hợp lệ; nếu không, đưa observed state về trạng thái được phê duyệt.
-6. Ghi audit và xác minh các môi trường liên quan.
+### Trạng thái “không biết” là hợp lệ
 
-Không tự động sửa mọi drift mà không xem xét. Một thay đổi ngoài luồng có thể là biện pháp khẩn cấp hợp lệ; cần ghi nhận và đưa trở lại nguồn quản lý sau khi sự cố được xử lý.
+Nếu cloud API không truy cập được, đừng đánh dấu resource “deleted”. Nếu không có tracing thấy upstream, đừng xóa dependency. **Unknown/Stale** có giá trị hơn một nhãn xanh hoặc một graph thiếu cạnh giả.
 
-## 11. Rollback và tương thích phiên bản
+## 29. Security và phân quyền khi tổng hợp relationship graph
 
-Rollback ứng dụng thường là triển khai lại artifact trước đó. Tuy nhiên, rollback chỉ an toàn khi dependency và cấu hình vẫn tương thích với phiên bản cũ.
+Thông tin dependency có thể tiết lộ topology, account IDs, mạng nội bộ, identity roles, thông tin về nơi lưu dữ liệu hoặc chi tiết kiểm soát bảo mật. Catalog rộng quyền hơn provider gốc có thể trở thành nơi rò rỉ.
 
-Ví dụ, release mới đã thêm cột database và bắt đầu ghi dữ liệu theo định dạng mới. Nếu schema migration không tương thích ngược, triển khai lại binary cũ có thể khiến ứng dụng lỗi hoặc bỏ qua dữ liệu mới. Vì vậy, rollback cần xét cả ứng dụng, schema, message contract, cấu hình và tài nguyên.
+### Những quy tắc nên thực thi
 
-### 11.1. Expand-and-contract migration
+- **Theo actor và scope:** user có quyền xem service/environment nào? Có được xem config/secret references hoặc incident liên quan không?
+- **Least-privilege adapters:** integration account chỉ đọc metadata cần thiết.
+- **Minimize sensitive values:** không lưu DB passwords, token, private keys, raw customer data trong catalog.
+- **Source authorization:** link sang cloud/secret manager vẫn phải qua quyền của hệ thống nguồn; không cấp quyền chỉ vì user mở được catalog.
+- **Tenant isolation:** cache keys và queries phân biệt team, environment, tenant, region.
+- **Audit:** ai xem/cập nhật bindings và ai thực hiện thao tác deploy/bind/unbind/delete.
+- **Policy at enforcement point:** IAM, runtime, cloud và deployment API; ẩn một nút trên portal chưa tạo ranh giới.
+- **Incident data:** giới hạn chi tiết security incidents và bằng chứng kiểm toán theo quyền.
 
-Một cách giảm rủi ro là chia thay đổi schema thành các giai đoạn:
+### Truy cập cross-environment cần được kiểm chứng âm tính
 
-1. **Expand:** thêm cấu trúc mới nhưng vẫn giữ cấu trúc cũ để phiên bản hiện tại tiếp tục chạy.
-2. **Deploy compatible application:** triển khai ứng dụng có thể làm việc với cả cấu trúc cũ và mới.
-3. **Migrate data:** backfill hoặc chuyển dữ liệu theo kế hoạch.
-4. **Switch usage:** chuyển ứng dụng sang cấu trúc mới và xác minh.
-5. **Contract:** chỉ xóa cấu trúc cũ sau khi không còn consumer và thời gian rollback đã kết thúc.
+Một workload testing **phải bị từ chối** khi dùng identity của nó để truy cập production DB, prod topic hay prod secret (trừ trường hợp ngoại lệ được quản trị). Nên có negative tests trên canary/test-only targets để xác minh guardrails mà không cần thử trên dữ liệu khách hàng thật.
 
-Không nên gộp expand và contract vào một release nếu cần duy trì khả năng rollback giữa các phiên bản.
+## 30. Quản lý vòng đời: xóa deployment không đồng nghĩa xóa dependency
 
-### 11.2. Rollback release manifest
+Liên kết đúng giúp decommission an toàn. Khi một preview hết TTL, có thể xóa deployment, namespace, test database, DNS và identity riêng; nhưng một shared broker không được xóa nếu còn consumers.
 
-Khi rollback, cần biết release trước đó gồm artifact digest, configuration revision, migration version và dependency nào. Chỉ khôi phục image tag mà không khôi phục hoặc kiểm tra cấu hình có thể tạo ra một tổ hợp chưa từng được xác minh.
+### Quy trình thu hồi
 
-### 11.3. Khi rollback không phù hợp
+1. Xác minh service/environment ID, owner, lease và quyền xóa.
+2. Liệt kê deployment slots, resource bindings, consumer graph và retention policy.
+3. Ngừng ingress, background jobs và quyền truy cập mới khi phù hợp.
+4. Giữ bằng chứng test/incident cần thiết theo data retention riêng.
+5. Gỡ bindings, revoke test identity/secret access và xóa dedicated resources theo dependency order.
+6. Không xóa shared resources khi còn consumers hoặc thiếu thẩm quyền.
+7. Query provider/runtime để xác nhận deletion; xử lý pending và partial failures.
+8. Cập nhật tombstones, catalog, audit, quota và chi phí theo resource inventory đã kiểm chứng.
 
-Nếu schema hoặc dữ liệu đã tiến triển không thể đảo ngược an toàn, có thể cần forward fix hoặc recovery plan. Quyết định này cần căn cứ vào trạng thái dữ liệu, khả năng tương thích và tác động nghiệp vụ. Không nên hứa rollback tức thì nếu migration đã thay đổi dữ liệu theo cách không thể khôi phục.
+Một resource có thể mang **ownership=shared** hoặc **retained** theo policy, không phải “orphan”. Ngược lại, database vẫn chạy mà không còn environment/owner hợp lệ là tín hiệu drift cần điều tra.
 
-## 12. Cập nhật dependency và quản lý phiên bản dùng chung
+### Xử lý race với release mới
 
-Một ứng dụng có thể phụ thuộc vào dịch vụ do nhóm khác vận hành. Việc cập nhật dependency cần có contract, lịch tương thích và cơ chế thông báo.
-
-Các nguyên tắc:
-
-- Ghi phiên bản API, schema hoặc protocol mà ứng dụng đang sử dụng.
-- Công bố thời gian hỗ trợ và kế hoạch ngừng phiên bản cũ.
-- Dùng contract test để phát hiện breaking change.
-- Có thời gian chuyển tiếp khi producer và consumer triển khai độc lập.
-- Theo dõi dependency nào còn dùng phiên bản đã hết hỗ trợ.
-- Liên kết release với dependency version để truy vết khi sự cố.
-
-Với message broker, producer và consumer có thể không được triển khai cùng lúc. Schema mới nên được thiết kế tương thích trong giai đoạn chuyển tiếp; consumer cần xử lý message phiên bản cũ khi còn tồn tại trong queue. Với API đồng bộ, provider có thể duy trì nhiều phiên bản trong một thời hạn đã công bố.
-
-## 13. Liên kết trong Service Catalog và IDP
-
-Service catalog nên cho phép truy vấn theo service, environment và release. Một trang môi trường có thể hiển thị:
-
-- Environment ID, loại môi trường, region và owner.
-- Release mong muốn và release đang quan sát được.
-- Artifact digest và source commit.
-- Configuration revision và deployment bundle version.
-- Database, queue, cache và tài nguyên phụ thuộc.
-- Dependency contract và trạng thái tương thích.
-- Migration version và trạng thái migration.
-- Dashboard, log, trace, alert và runbook.
-- Thời điểm triển khai, người yêu cầu và kết quả kiểm tra.
-
-Không phải tất cả trường đều cần được hiển thị trên một màn hình. Catalog có thể cung cấp trang tổng quan và liên kết tới hệ thống chi tiết. Tuy nhiên, IDP cần lưu các định danh và quan hệ đủ để người dùng chuyển từ release tới đúng môi trường và resource.
-
-### 13.1. Nguồn có thẩm quyền
-
-Hãy phân định nguồn dữ liệu:
-
-| Dữ liệu | Nguồn có thẩm quyền có thể dùng |
-|---|---|
-| Service ID và owner | Service catalog hoặc directory theo quy ước |
-| Artifact digest | Artifact registry và build provenance |
-| Desired deployment | GitOps repository hoặc deployment manifest |
-| Observed deployment | Deployment platform / orchestrator |
-| Resource inventory | Provisioning system hoặc cloud inventory |
-| Database schema version | Migration metadata trong database hoặc release process |
-| Secret version / rotation state | Secrets manager |
-| Policy result | Policy engine |
-| Runtime health | Observability platform |
-
-Catalog có thể tạo bản chiếu để đọc nhanh, nhưng cần ghi nguồn và thời điểm đồng bộ. Không nên cho phép sửa một trường tổng hợp tại catalog nếu nguồn có thẩm quyền nằm ở hệ thống khác.
-
-### 13.2. Mô hình đọc tổng hợp
-
-Một read model có thể tổng hợp thông tin từ deployment platform, registry, inventory và policy engine theo `service_id` và `environment_id`. Mỗi trường quan trọng nên có timestamp hoặc version để giao diện biết dữ liệu có mới hay không.
-
-Khi một nguồn chưa khả dụng, giao diện nên phân biệt “không có dependency” với “không thể lấy dữ liệu dependency”. Không nên hiển thị một trang như thể môi trường hoàn toàn khỏe mạnh khi một nguồn quan trọng chưa đồng bộ.
-
-## 14. Quy trình triển khai và xác minh một release
-
-Một workflow triển khai có thể gồm các bước sau:
-
-1. Nhận release candidate và xác định artifact digest.
-2. Xác thực service owner, environment owner và quyền triển khai.
-3. Đọc manifest, configuration revision và dependency graph.
-4. Kiểm tra compatibility matrix, policy và trạng thái resource.
-5. Xác minh secret, certificate, quota và capacity của môi trường đích.
-6. Chạy migration hoặc chuẩn bị dependency theo thứ tự đã xác định.
-7. Triển khai artifact theo chiến lược rolling, canary hoặc blue/green phù hợp.
-8. Chạy health check, smoke test và kiểm thử nghiệp vụ quan trọng.
-9. Quan sát error rate, latency, saturation và tín hiệu SLO.
-10. Cập nhật observed release, trạng thái môi trường và dependency relation.
-11. Ghi lại kết quả, người thực hiện và thời điểm triển khai.
-
-Nếu một bước thất bại, workflow cần lưu trạng thái từng bước, tránh đánh dấu release thành công khi chỉ một phần workload đã được cập nhật. Có thể cần dừng promotion, rollback, compensation hoặc chuyển sang xử lý thủ công tùy loại side effect.
-
-## 15. Ví dụ xuyên suốt: `invoice-api` qua ba môi trường
-
-Giả sử nhóm `team-finance` phát triển `invoice-api` phiên bản `2.4.1`. Dịch vụ sử dụng PostgreSQL, queue `invoice-events` và API `customer-service`.
-
-### Development
-
-CI tạo image digest từ commit đã review. Workflow triển khai vào môi trường development, cấp cấu hình và secret riêng, kết nối database có dữ liệu mẫu và queue development. Unit test và integration test chạy tự động. Nhóm có thể triển khai thường xuyên, nhưng vẫn cần policy về quyền, secret và tài nguyên.
-
-### Staging
-
-Release cùng digest được promote sang staging. Workflow kiểm tra cấu hình staging, database schema tối thiểu, queue contract và phiên bản `customer-service`. Database staging chứa dữ liệu test được kiểm soát. Nhóm chạy test tích hợp, kiểm thử tải và kiểm tra migration. Kết quả được gắn với release manifest.
-
-### Production
-
-Sau khi các gate đạt, release được promote tới production theo quy trình phát hành. Workflow resolve database, queue và secret production bằng ID riêng; không tái sử dụng endpoint hoặc credential staging. Nếu policy yêu cầu, người có thẩm quyền phê duyệt trước khi triển khai.
-
-Triển khai theo canary để một phần traffic dùng release mới. Hệ thống theo dõi error rate, latency, queue lag và chỉ số nghiệp vụ. Nếu kết quả đạt, mở rộng tới toàn bộ workload và cập nhật observed release. Nếu lỗi, dừng rollout và triển khai lại phiên bản trước nếu schema và dữ liệu vẫn tương thích.
-
-### Liên kết được lưu
-
-Catalog ghi nhận:
-
-- `svc-invoice-api` có các environment development, staging và production.
-- Mỗi environment có release đang chạy và artifact digest tương ứng.
-- Mỗi release tham chiếu configuration revision và migration version.
-- Mỗi environment liên kết database, queue và dependency đúng phạm vi.
-- Production có owner, runbook, dashboard và policy status riêng.
-
-Nhờ đó, khi có sự cố, người trực có thể biết release nào đang chạy ở môi trường bị ảnh hưởng và dependency nào cần kiểm tra.
-
-## 16. Quản lý môi trường tạm thời và vòng đời
-
-Preview environment hoặc môi trường kiểm thử tạm thời có thể được tạo cho pull request, nhánh hoặc chiến dịch test. Chúng cần liên kết với source revision, owner, TTL, tài nguyên và dependency đã cấp.
-
-Một môi trường tạm thời nên có:
-
-- `environment_id` và `service_id` hoặc request ID.
-- Source branch/commit hoặc pull request liên quan.
-- Artifact digest và configuration revision.
-- Resource ID của database, queue, namespace và endpoint.
-- Owner và thời điểm hết hạn.
-- Chính sách dữ liệu, secret và quyền phù hợp với môi trường tạm.
-- Trạng thái cleanup và audit.
-
-Khi hết hạn, workflow cần kiểm tra consumer, dữ liệu cần giữ, message backlog và dependency trước khi thu hồi. Không nên xóa tài nguyên chỉ dựa trên TTL nếu nó đang chứa dữ liệu cần bảo tồn hoặc đã được chuyển sang owner khác. Ngược lại, môi trường đã hết hạn cũng không nên tiếp tục tồn tại vô thời hạn vì có thể tạo chi phí và bề mặt tấn công không cần thiết.
-
-## 17. Bảo mật và phân tách môi trường
-
-Mỗi môi trường cần ranh giới quyền rõ ràng. Người có quyền deploy development không mặc nhiên có quyền deploy production hoặc đọc secret production.
-
-Các kiểm soát thường cần:
-
-- IAM role và service account riêng theo môi trường.
-- Secret scope riêng và rotation theo chính sách.
-- Network segmentation và kiểm soát luồng giữa các môi trường.
-- Artifact promotion có provenance và chữ ký nếu quy trình yêu cầu.
-- Policy kiểm tra vùng, encryption, dữ liệu, image và quyền.
-- Audit cho deployment, thay đổi cấu hình và truy cập tài nguyên.
-- Hạn chế sao chép dữ liệu production sang môi trường thấp hơn.
-- Tách quyền người phát triển, người duyệt và người vận hành theo mức rủi ro.
-
-Không nên xem môi trường development là vùng không cần bảo vệ. Nó có thể chứa token, mã nguồn nội bộ hoặc đường kết nối tới hệ thống thật. Quyền cần tối thiểu và giới hạn mạng phải dựa trên nhu cầu thực tế.
-
-## 18. Đo lường chất lượng liên kết môi trường và release
-
-Một mô hình môi trường tốt giúp trả lời nhanh release nào đang chạy, phụ thuộc nào được sử dụng và trạng thái có đúng như mong muốn hay không.
-
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Deployment traceability | Tỷ lệ deployment có service ID, environment ID, artifact digest và release ID đầy đủ |
-| Version drift | Số môi trường có observed release khác desired release ngoài thời gian rollout cho phép |
-| Configuration drift | Số cấu hình thực tế lệch khỏi revision được phê duyệt |
-| Dependency compatibility failures | Số lần promotion bị chặn hoặc thất bại do dependency không tương thích |
-| Environment readiness time | Thời gian từ yêu cầu tạo môi trường tới khi đủ resource và dependency |
-| Promotion lead time | Thời gian từ release candidate tới khi được triển khai ở môi trường đích |
-| Rollback frequency | Tần suất phải rollback hoặc forward fix sau release |
-| Migration success rate | Tỷ lệ migration đạt validation và không cần recovery ngoài kế hoạch |
-| Stale inventory rate | Tỷ lệ quan hệ resource hoặc environment vượt ngưỡng đồng bộ |
-| Ephemeral cleanup completion | Tỷ lệ môi trường tạm được thu hồi đúng hạn và không còn resource tồn dư |
-
-Chỉ số cần có phạm vi và quy tắc tính. Ví dụ, version drift trong thời gian rollout bình thường không nhất thiết là lỗi; cần xác định cửa sổ triển khai và thời gian hội tụ. Environment readiness cũng cần nêu rõ thời điểm bắt đầu và điều kiện được xem là sẵn sàng.
-
-Không nên chỉ đo số lần deploy. Cần đo khả năng truy vết, mức độ tương thích, độ mới của inventory và chất lượng sau triển khai. Một release được triển khai nhanh nhưng thiếu dependency mapping hoặc không có rollback khả thi vẫn tạo rủi ro vận hành.
-
-## 19. Những sai lầm thường gặp
-
-**Build lại artifact ở mỗi môi trường.** Staging và production có thể chạy binary khác nhau dù cùng version tag. Hãy build một lần, ghi digest và promote cùng artifact.
-
-**Dùng tag thay cho định danh bất biến.** Tag có thể bị di chuyển. Hãy lưu digest hoặc checksum và provenance của artifact.
-
-**Liên kết dependency bằng tên tự do.** Tên database hoặc queue có thể trùng giữa môi trường. Hãy dùng resource ID và environment ID ổn định.
-
-**Dùng secret chung giữa các môi trường.** Credential staging có thể mở đường tới production hoặc ngược lại. Hãy tách secret scope và quyền theo môi trường.
-
-**Cho rằng staging giống production chỉ vì cùng tên cấu hình.** Runtime, database engine, network hoặc queue semantics có thể khác. Hãy xác định những yếu tố cần parity và kiểm thử chúng.
-
-**Chỉ theo dõi desired state.** Manifest yêu cầu phiên bản mới nhưng workload thực tế có thể vẫn chạy phiên bản cũ. Hãy lưu và so sánh observed state.
-
-**Bỏ qua database và message migration khi rollback.** Binary cũ có thể không tương thích schema hoặc message mới. Hãy quản lý compatibility và migration theo giai đoạn.
-
-**Catalog không cập nhật sau deployment.** Người dùng nhìn thấy phiên bản cũ hoặc dependency không còn đúng. Hãy đồng bộ trạng thái từ deployment platform và resource inventory.
-
-**Sao chép dữ liệu production sang staging không kiểm soát.** Điều này có thể vi phạm chính sách dữ liệu. Hãy dùng dữ liệu tổng hợp hoặc masking và kiểm soát quyền.
-
-**Không thu hồi preview environment.** Tài nguyên, secret và endpoint tạm tiếp tục tồn tại. Hãy gắn owner, TTL và workflow cleanup có xác minh.
-
-## 20. Danh sách kiểm tra thiết kế
-
-### Mô hình môi trường
-
-- [ ] Mỗi environment có ID ổn định, loại, owner và mục đích.
-- [ ] Ranh giới quyền, mạng, dữ liệu và tài nguyên được xác định.
-- [ ] Service catalog liên kết service với environment và resource inventory.
-
-### Release và artifact
-
-- [ ] Release có ID, source commit, artifact digest và provenance cần thiết.
-- [ ] Artifact được build một lần và promote qua các môi trường.
-- [ ] Configuration revision và deployment bundle version được ghi nhận.
-- [ ] Desired release và observed release được phân biệt.
-
-### Dependency và compatibility
-
-- [ ] Database, queue, API, runtime và resource dependency có định danh ổn định.
-- [ ] Compatibility matrix hoặc contract được kiểm tra trước promotion.
-- [ ] Migration có version, thứ tự và điều kiện xác minh.
-- [ ] Dependency graph phản ánh quan hệ khai báo và quan sát quan trọng.
-
-### Cấu hình và bảo mật
-
-- [ ] Cấu hình môi trường được quản lý và version hóa.
-- [ ] Secret được tách theo môi trường và lấy từ secrets manager.
-- [ ] Quyền deploy và quyền truy cập tài nguyên được giới hạn theo vai trò.
-- [ ] Dữ liệu production chỉ được dùng ở môi trường khác theo chính sách.
-
-### Triển khai và vận hành
-
-- [ ] Promotion có gate, kiểm tra policy và điều kiện sẵn sàng.
-- [ ] Có health check, smoke test và theo dõi SLO sau triển khai.
-- [ ] Rollback xét cả artifact, configuration, schema và dependency.
-- [ ] Catalog và inventory cập nhật observed state sau deployment.
-- [ ] Môi trường tạm có TTL, owner và cleanup workflow.
-
-## 21. Bài tập áp dụng
-
-Chọn một dịch vụ nội bộ và mô tả ba môi trường development, staging và production. Với mỗi môi trường, ghi environment ID, release đang chạy, artifact digest, configuration revision, database, queue, secret scope và các dependency API. Vẽ dependency graph và xác định nguồn có thẩm quyền cho từng loại thông tin.
-
-Sau đó lập kế hoạch promote một release mới từ staging lên production. Nêu các kiểm tra compatibility, policy, migration và approval cần có. Mô phỏng trường hợp deployment thành công nhưng catalog chưa cập nhật, hoặc ứng dụng mới không tương thích schema database. Xác định cách phát hiện desired/observed drift, quyết định rollback hay forward fix và cách xác minh trạng thái cuối.
-
-## Kết luận
-
-Liên kết môi trường với phiên bản ứng dụng và tài nguyên phụ thuộc giúp IDP quản lý release như một tập hợp có thể truy vết thay vì chỉ là một image hoặc lệnh deploy. Mỗi lần triển khai cần xác định environment ID, artifact digest, configuration revision, dependency version và trạng thái thực tế. Khi promotion dùng cùng artifact, compatibility được kiểm tra, secret và tài nguyên được phân tách theo môi trường, còn dependency graph và catalog được cập nhật sau triển khai, nhóm phát triển có thể phát hành và vận hành dịch vụ với độ tin cậy cao hơn.
+Nếu environment đang bị xóa mà một deployment request mới đến, backend cần **generation/fencing** để tránh tái sử dụng ID cũ hoặc cấp resource lên môi trường đang bị thu hồi. Chỉ tạo incarnation mới sau khi đã đối soát hoặc theo quy tắc rõ.
+
+## 31. Đo hiệu quả: release confidence và trải nghiệm developer
+
+Mục tiêu sản phẩm không chỉ là “đã có graph” hay “catalog hiển thị số phiên bản”; nó là **giúp developer phát hành, chẩn đoán và thay đổi tài nguyên an toàn hơn**.
+
+| Mục tiêu | Metric gợi ý | Điều cần xác định |
+| --- | --- | --- |
+| **Version traceability** | Tỷ lệ deployments có source revision, artifact digest, config revision và owner đầy đủ. | Phân nhóm theo service/environment/target. |
+| **Dependency coverage** | Tỷ lệ service/deployment có bindings được xác minh tới các dependency quan trọng. | Không chỉ đếm edges bất kỳ. |
+| **Mapping accuracy** | Tỷ lệ resource bindings khớp provider IDs và scope thật khi đối soát. | Thiếu/stale/false mapping đều quan trọng. |
+| **Desired/observed convergence** | Thời gian từ deploy intent tới verified state. | Tách rollout đang diễn ra và drift bất thường. |
+| **Cross-env isolation** | Số violation IAM/network/data được xác minh. | Bảo mật không được đánh đổi để tăng adoption. |
+| **Release compatibility** | Tỷ lệ releases đạt schema/API/message contract checks. | Đo cả unknown/skipped checks và policy exceptions. |
+| **Change failure rate** | Tỷ lệ changes gây lỗi yêu cầu remediation theo định nghĩa. | Phân loại change type, không ngầm suy từ số alerts. |
+| **Incident triage speed** | Thời gian xác định bản, dependency và owner gây ảnh hưởng. | Đo nhiệm vụ thực, không chỉ page views. |
+| **Rollback confidence** | Tỷ lệ rollback/recovery drills đạt tiêu chí. | App rollback khác data recovery; ghi riêng. |
+| **Metadata freshness** | Tỷ lệ observations mới trong ngân sách độ mới. | Theo provider, không một TTL cho mọi loại. |
+| **Environment cleanup correctness** | Tỷ lệ môi trường hết hạn được dọn đúng, không phá shared data. | Resource inventory + provider verification. |
+| **Developer experience** | Task success, thời gian tìm thông tin, số lần cần hỗ trợ. | Kết hợp telemetry và phỏng vấn. |
+
+### Ví dụ định nghĩa version completeness
+
+Nếu có 200 active deployments và 184 bản ghi có **service ID, environment ID, observed artifact digest, config revision, source timestamp** hợp lệ, version completeness là:
+
+\[
+\text{Version completeness}
+=\frac{184}{200}\times100\%=92\%
+\]
+
+Con số hoàn toàn minh họa. Một mức coverage cao **không chứng minh phiên bản đúng** nếu data source bị stale, mapping trùng hoặc runtime quan sát sai. Cần thêm accuracy/reconciliation và các phép thử theo tình huống.
+
+### Đo DX bằng tác vụ thực
+
+Giao cho developer nhiệm vụ: **“Xác định orders-api production region A đang chạy digest nào, database schema nào, payment API contract nào và owner của resource đó; sau đó đánh giá rollback về artifact A có an toàn không.”** Đo khả năng hoàn tất đúng, thời gian, số nguồn phải mở và liệu user có thấy Unknown/partial states hay không.
+
+## 32. Lộ trình đưa capability vào IDP
+
+Không cần xây một đồ thị đa đám mây hoàn chỉnh ngay ngày đầu. Có thể triển khai dần qua các cổng kết quả:
+
+### Giai đoạn 1 — Xác định một hành trình người dùng
+
+Ví dụ “Tìm version đang chạy ở preprod/prod và những database/queue cần kiểm chứng trước deploy”. Quan sát developer, SRE và application owner để xác định các trường thực sự giúp ra quyết định.
+
+### Giai đoạn 2 — Chuẩn hóa identity và owner
+
+Thống nhất serviceId, environmentId, deployment ID, artifact digest, resource IDs và owner team. Phân biệt logical environment với cluster/namespace. Xác định nguồn có thẩm quyền cho từng thuộc tính.
+
+### Giai đoạn 3 — Bắt đầu bằng các binding quan trọng
+
+Lấy thông tin deployment từ CI/CD/runtime; gắn database, queue, upstream services và workload identity theo environment. Tạo deep links chính xác scope; chưa cần tự thu thập mọi dependency qua telemetry.
+
+### Giai đoạn 4 — Khai báo contract và tự phục vụ
+
+Cung cấp release/environment manifest có version, policy/quota và dependency requirements. Thêm API yêu cầu deploy, response bất đồng bộ và trạng thái Ready dựa trên observed evidence.
+
+### Giai đoạn 5 — Kiểm chứng bảo mật và compatibility
+
+Chạy schema/API/message contract tests, negative cross-environment access tests, source freshness checks và partial-failure scenarios. Không để untrusted PR code chạy với quyền provisioner.
+
+### Giai đoạn 6 — Mở rộng qua reconciler và trải nghiệm catalog
+
+Theo dõi event, reconciling desired/observed state, resource drift, canary/regions, rollback history, incident links và lifecycle cleanup. Đo traceability, data accuracy, lead time và DX trước khi mở rộng provider/teams.
+
+~~~mermaid
+flowchart LR
+    A["Identity + source-of-truth contracts"]
+    B["Service / environment / artifact mapping"]
+    C["Critical resource/dependency bindings"]
+    D["Self-service deploy + compatibility gates"]
+    E["Observed runtime + drift reconciliation"]
+    F["Catalog UX + release history + metrics"]
+    A --> B --> C --> D --> E --> F
+    F -. "feedback / extend" .-> A
+~~~
+
+### Tiêu chí nghiệm thu pilot
+
+- Developer tìm được phiên bản **desired và observed** của một service trong ít nhất hai môi trường.
+- Mỗi deployment thử nghiệm có artifact digest, config revision và owner rõ.
+- Có links đến database/queue/upstream quan trọng với provider IDs, scopes và quyền đúng.
+- Trường hợp schema không tương thích bị phát hiện hoặc bị chặn theo policy.
+- Cross-environment test workload không được tự truy cập production resources.
+- Khi một rollout lỗi, UI không hiển thị Ready giả hoặc xóa mất release history.
+- Mọi thông tin tổng hợp có source, timestamp/freshness và kênh hỗ trợ.
+
+## 33. Những sai lầm thường gặp
+
+| Anti-pattern | Vì sao sai | Cách thiết kế phù hợp |
+| --- | --- | --- |
+| **Một environment có đúng một version string.** | Không biểu diễn canary, multi-region hay config revisions. | Service/environment/target/deployment/artifact relationships. |
+| **Tag v2.4.1 được xem như digest bất biến.** | Tag có thể thay đổi nếu policy cho phép. | Pin digest, lưu build provenance và observed artifact. |
+| **CI success đồng nghĩa deployment ready.** | Runtime có thể lỗi hoặc chưa rollout đủ. | Phân biệt accepted/applied/observed verified. |
+| **Desired state được coi là runtime state.** | GitOps chưa hội tụ hoặc có drift. | Hiển thị desired vs observed và timestamp. |
+| **Dependency chỉ lưu tên DB.** | Trùng tên theo account/region, khó phân quyền/xóa. | Provider ID, scope, owner, binding role. |
+| **Tự xóa shared resource khi một service hết hạn.** | Phá những consumers khác. | Graph ownership/consumer và lifecycle policy. |
+| **Graph telemetry được xem là tuyệt đối đầy đủ.** | Scheduled/rarely used dependencies bị bỏ sót. | Kết hợp declared, provisioned và observed với provenance. |
+| **Rollback image được hiểu là rollback DB.** | Breaking migration có thể đã đổi dữ liệu. | Compatibility matrix và recovery plan riêng. |
+| **Chỉ xem version API mà bỏ qua message schema.** | Queues có messages cũ, consumers bất đồng bộ. | Contract registry, versioned events, compatibility tests. |
+| **Testing trỏ production DB do config sai.** | Rủi ro dữ liệu và side effects thật. | Enforced IAM/network/data boundaries, negative tests. |
+| **Catalog tự sửa health và version hiện tại.** | Nguồn sự thật cạnh tranh với runtime. | Read-only projection có provenance/deep links. |
+| **Không ghi config/secret references khi deploy.** | Không biết cùng artifact vì sao hành vi khác. | Config revision, secret metadata (không plaintext), audit. |
+| **Tối ưu dashboard trước identity.** | Links trỏ nhầm service/environment. | Stable IDs, source authority và mapping validation trước. |
+| **Last event received wins.** | Event cũ đến muộn ghi đè bản mới. | Generation, source revisions và reconciliation. |
+| **Chỉ đo số cạnh trong graph.** | Graph lớn nhưng sai, cũ và không giúp quyết định. | Critical coverage, accuracy, freshness, DX task success. |
+| **Mọi lỗi dependency đều quy cho platform.** | Ownership và domain boundaries bị mờ. | Resource/application/contract owners và support paths rõ. |
+
+## 34. Bài tập tình huống: release orders-api qua ba môi trường
+
+Một doanh nghiệp có **sáu nhóm backend**. Orders-api sử dụng PostgreSQL, queue orders-events, payment-api và inventory-api. Hệ thống chạy ở **testing**, **preproduction** và **production**; production có hai region. CI/CD tạo image tag v2.4.1 nhưng không ghi digest vào metadata. Các nhóm lưu cấu hình bằng nhiều file YAML, còn service catalog chỉ ghi “orders-api production = v2.4.1”.
+
+Những sự kiện vừa xảy ra:
+
+- Build pipeline của tag v2.4.1 được chạy lại sau khi dependency thay đổi, tạo artifact digest khác.
+- GitOps preprod khai báo B, nhưng runtime vẫn chạy A do readiness fail.
+- Production region A đang canary B ở 10% traffic, region B vẫn 100% A.
+- Một migration đã đổi schema PostgreSQL lên phiên bản 19; orders-worker A chưa tương thích với thay đổi phá hủy.
+- Payment API sandbox ở preprod có contract v2, còn production live tích hợp v3.
+- Một queue dùng chung bị đề xuất xóa khi test environment hết TTL dù còn consumer khác.
+- Mã PR từ fork có thể chạy trong CI job đang giữ quyền deployment production.
+- On-call không biết bản nào đang chạy khi số lỗi tăng; người dùng chỉ nhìn thấy một version string.
+
+### Yêu cầu
+
+1. **Mô hình:** vẽ quan hệ service, environment class/instance, execution target, artifact, release, deployment, config, resources và dependencies.
+2. **Identity:** chọn stable IDs cho service/environment/deployment/resource và xác định source của các IDs.
+3. **Artifact:** sửa luồng build/release để lưu source revision, build run, digest và provenance; giải thích vì sao tag không đủ.
+4. **Desired/observed:** biểu diễn rõ preprod mong muốn B nhưng runtime còn A; không báo deploy thành công giả.
+5. **Canary/multi-region:** mô tả artifact và traffic split theo target; tại sao không thể chỉ hiển thị “production v2.4.1”?
+6. **Dependency binding:** lập inventory với DB, queue, payment-api, inventory-api; gắn source, owner, scope, shared/dedicated và quyền.
+7. **DB migration:** xây compatibility matrix cho orders-api A/B, orders-worker A/B và schema 18/19; thiết kế expand-and-contract.
+8. **External API:** kiểm chứng v2 sandbox/v3 live và tránh việc preprod gọi payment live ngoài policy.
+9. **Release gates:** đề xuất các kiểm tra artifact, schema/API/message contracts, IAM/network, config và runtime.
+10. **Rollback:** nếu canary B lỗi, có thể giảm traffic về A ngay không? Điều kiện gì liên quan DB migration và messages đang tồn?
+11. **Security:** sửa CI workflow cho fork PR để mã chưa tin cậy không có privileged deploy tokens.
+12. **Lifecycle:** khi testing hết TTL, controller được xóa resource nào, resource nào chỉ được gỡ binding và vì sao?
+13. **Catalog:** phác thảo view cho testing/preprod/prod với observed versions và source/time.
+14. **Metrics:** chọn traceability, dependency mapping accuracy, compatibility coverage, convergence time, cross-env violations và DX task success.
+
+### Một hướng giải đáp
+
+Hãy định nghĩa **release record bất biến theo artifact digest**, một environment registry cho logical IDs, một deployment view theo target và một resource binding registry có scope/ownership. Preprod phải hiển thị desired B/observed A; production phải hiện stable A và canary B theo region. Schema migration cần giữ compatibility trong giai đoạn cả A và B chạy; không coi rollback image là dữ liệu được khôi phục. Payment integrations phải bind theo sandbox/live policy và workload identity riêng. Shared queue không thể bị xóa khi một consumer ngừng. Catalog dẫn đến CI, runtime, migration, IAM và monitoring sources thay vì tự sở hữu những trạng thái đó.
+
+**Không có một topology đúng cho mọi tổ chức**, nhưng một lời giải đúng phải làm rõ **danh tính, nghĩa phiên bản, quan hệ dependency, nguồn dữ liệu, quyền, điều kiện sẵn sàng và đường khôi phục**.
+
+## 35. Checklist thực hành
+
+### Danh tính và phiên bản
+
+- [ ] Phân biệt environment class, instance, target, deployment, release và artifact.
+- [ ] Có stable serviceId/environmentId/deploymentId/resourceId.
+- [ ] Mỗi release có source revision, build run và artifact digest truy vết được.
+- [ ] Desired vs observed versions được lưu/hiển thị theo target và thời điểm.
+- [ ] Config revisions và secret references được liên kết mà không lưu plaintext credentials.
+
+### Dependency và dữ liệu
+
+- [ ] Resource binding có role, owner, provider/account/region/tenant, scope và lifecycle.
+- [ ] Phân biệt dedicated, shared, externally-managed và retained resources.
+- [ ] Có API/message contract versions và DB schema/migration versions khi phù hợp.
+- [ ] Có compatibility checks trước những thay đổi có nguy cơ phá consumers.
+- [ ] Có cơ chế phát hiện dependencies khai báo, cấp phát và quan sát khác nhau.
+
+### Bảo vệ và vận hành
+
+- [ ] Cưỡng chế IAM/network/data environment boundaries ở backend/provider.
+- [ ] Untrusted PR code không có provisioning/admin credentials.
+- [ ] Release gates, rollback và data recovery có owner/điều kiện rõ ràng.
+- [ ] Catalog hiển thị nguồn, timestamps, freshness và deep links.
+- [ ] Xử lý webhook trùng/mất/sai thứ tự và reconciliation.
+- [ ] Cleanup kiểm tra graph ownership, shared consumers và retention trước xóa.
+- [ ] Có runbooks, support owners và các chỉ số đo giá trị thực cho developer.
+
+## 36. Ghi nhớ
+
+- **Environment là ngữ cảnh logic, artifact là nội dung build, deployment là lần triển khai vào một target**. Đừng gộp tất cả vào “version của môi trường”.
+- **Một service có thể chạy nhiều versions trong cùng environment**, nhất là canary, blue-green hoặc multi-region rollout.
+- **Dùng artifact digest và provenance** để xác định chính xác code chạy; tags và tên release chỉ là thông tin bổ trợ nếu không có chính sách immutability.
+- **Desired, applied và observed là các trạng thái khác nhau**. Chỉ xác nhận Ready khi kết quả thực được kiểm chứng theo hợp đồng.
+- **Resource binding phải có scope, owner, role và lifecycle**, đặc biệt để phân biệt dedicated với shared resources.
+- **Dependency có nhiều kiểu phiên bản**: API contract, message schema, database schema, managed engine, config/secret reference; không thể suy tính tương thích chỉ từ version string.
+- **Rollback image không hoàn tác database hoặc events đã phát**. Phải quản lý compatibility và dữ liệu qua những đợt phát hành xen kẽ.
+- **Service catalog là điểm khám phá và liên kết** với Git/CI, runtime, providers, policy engine và monitoring; không nên tạo nguồn trạng thái cạnh tranh.
+- **Security guardrails và negative tests** giúp ngăn testing/preprod truy cập dữ liệu, queue, tokens hoặc live external services của production.
+- **IDP thành công khi developer tự chủ và ra quyết định tốt hơn**, được đo qua traceability, dependency accuracy, convergence, reliability, change safety và thời gian tìm thông tin.
+
+**Câu hỏi tự ôn tập:** Khi orders-api production đang rollout canary B ở một region trong khi region còn lại chạy A, cả hai cùng truy cập PostgreSQL đã migrate schema mới và payment API production có version riêng, hãy mô tả **tối thiểu những entity IDs, artifact/config/schema/API versions, resource bindings, desired/observed states, policy checks, source links và rollback constraints** mà IDP cần thể hiện để developer biết chính xác điều gì đang chạy và có thể hành động an toàn.

@@ -1,519 +1,980 @@
 # Theo dõi phiên bản và sức khỏe của ứng dụng qua nhiều môi trường
 
-## Cần biết ứng dụng nào đang chạy phiên bản nào và có hoạt động tốt không
+## 1. Vì sao cần nhìn phiên bản và sức khỏe xuyên suốt vòng đời ứng dụng?
 
-Trong một Internal Developer Platform (IDP), cùng một ứng dụng có thể được triển khai ở nhiều môi trường như development, test, staging và production. Mỗi môi trường có thể chạy một phiên bản khác nhau, dùng cấu hình và dependency khác nhau, đồng thời phục vụ một nhóm người dùng khác nhau. Khi xảy ra lỗi, đội phát triển và vận hành cần nhanh chóng trả lời: phiên bản nào đang chạy ở đâu, được tạo từ commit nào, triển khai lúc nào, thay đổi gì so với môi trường trước và tình trạng hiện tại có đáp ứng yêu cầu hay không?
+Một **Internal Developer Platform (IDP)** giúp developer tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Khi một dịch vụ được triển khai ở development, staging và production, câu hỏi vận hành không dừng ở “pipeline có xanh không?”. Đội sở hữu cần biết **phiên bản nào đang chạy ở đâu, artifact có đúng nguồn và đã qua các kiểm tra cần thiết chưa, cấu hình môi trường khác nhau thế nào, và dịch vụ có thực sự khỏe theo mục tiêu nghiệp vụ hay không**.
 
-Theo dõi phiên bản và sức khỏe ứng dụng giúp nối thông tin từ quá trình build, phát hành, triển khai tới hoạt động runtime. Đây không chỉ là việc hiển thị tag image hoặc đèn xanh/đỏ trên dashboard. Nền tảng cần liên kết được artifact đã build với lần triển khai, môi trường, cấu hình hiệu lực, tín hiệu vận hành và lịch sử thay đổi.
+Giả sử đội Checkout phát hành `orders-api`. Pipeline build thành công image, staging smoke test đạt, rồi production bắt đầu rollout. Trong lúc đó một nhóm consumer vẫn gọi revision cũ; một pod mới đã khởi động nhưng readiness chưa đạt; dashboard chỉ hiển thị “deployment complete”; service catalog lại ghi version theo Git tag đã bị thay đổi. Khi xảy ra lỗi, đội trực không xác định được **artifact digest, config revision, runtime profile, rollout step và health signals** nào liên quan.
 
-Khả năng này hỗ trợ nhiều công việc:
+Đó là lý do IDP cần một **hợp đồng theo dõi release và sức khỏe xuyên môi trường**. Hợp đồng này liên kết nguồn mã, build, artifact, cấu hình, policy, lần triển khai, trạng thái runtime và tín hiệu ứng dụng. Nó cũng giúp developer promote cùng một artifact qua các môi trường với cấu hình riêng biệt, đồng thời giữ bằng chứng để kiểm tra và phục hồi.
 
-- Xác định chính xác phiên bản đang phục vụ ở từng môi trường.
-- Kiểm tra một phiên bản có được promote qua các bước kiểm thử theo quy trình hay không.
-- Phát hiện môi trường đang chạy artifact hoặc cấu hình lệch với trạng thái mong muốn.
-- Nhận biết lỗi sau triển khai và xác định phiên bản hoặc thay đổi liên quan.
-- So sánh sức khỏe giữa các môi trường để phát hiện vấn đề chỉ xuất hiện ở staging hoặc production.
-- Quyết định tiếp tục rollout, tạm dừng, rollback hoặc chuyển sang điều tra.
-- Cung cấp cho lập trình viên một nơi để xem trạng thái release, dashboard, log, trace và hướng dẫn xử lý.
+**Phiên bản và sức khỏe là hai chiều thông tin khác nhau.** Một bản phát hành có thể đã được deploy nhưng chưa khỏe; một service có thể đang khỏe ở revision cũ trong khi revision mới bị lỗi; một pipeline thành công không chứng minh production đã nhận đúng artifact.
 
-Trong phạm vi DEVOPS_INTERNAL_DEVELOPER_PLATFORM, năng lực theo dõi này là một phần của sản phẩm nội bộ: service catalog cung cấp danh tính dịch vụ và owner; hệ thống triển khai cung cấp lịch sử release; runtime và observability cung cấp trạng thái thực tế; Portal hoặc API trình bày thông tin theo ngữ cảnh người dùng.
+### Kết quả học tập
 
-## Phân biệt phiên bản ứng dụng, artifact, release và deployment
+Sau bài học, bạn có thể:
 
-Các khái niệm này thường bị dùng thay thế cho nhau, nhưng mỗi khái niệm mô tả một phần khác nhau của vòng đời phần mềm.
+1. Phân biệt source revision, build, artifact digest, release, deployment revision và runtime observed version.
+2. Thiết kế version identity có thể truy vết qua dev, staging và production.
+3. Promote cùng artifact bất biến qua các môi trường, áp cấu hình và secret references theo từng environment.
+4. Định nghĩa health contract, readiness, liveness, SLI/SLO và synthetic checks phù hợp từng loại workload.
+5. Kết hợp rollout strategy, health gates, canary, rollback và xử lý database/schema compatibility.
+6. Xuất version/health metadata vào service catalog và API tự phục vụ.
+7. Phát hiện drift, đánh giá độ mới của dữ liệu và xử lý sự cố dựa trên bằng chứng thực tế.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
-|---|---|---|
-| Source revision | Phiên bản mã nguồn được xác định trong hệ thống quản lý mã | Git commit `a1b2c3d` |
-| Build | Một lần thực hiện quy trình tạo artifact từ source và cấu hình build | CI run `build-4812` |
-| Artifact | Đầu ra bất biến của build có thể triển khai | Container image digest `sha256:...` |
-| Application version | Phiên bản sản phẩm hoặc dịch vụ được công bố theo quy ước | `orders-api 2.8.0` |
-| Release | Một tập hợp thay đổi hoặc artifact được chuẩn bị để đưa tới người dùng/môi trường | Release `orders-api-2026.12.01` |
-| Deployment | Một lần đưa artifact và cấu hình vào một môi trường cụ thể | Deploy `dep-921` lên production |
-| Runtime instance | Workload hoặc tiến trình đang chạy artifact trong môi trường | Kubernetes Deployment/ReplicaSet/Pod |
-| Configuration revision | Phiên bản cấu hình áp dụng cho deployment | Config revision `cfg-37` |
+## 2. Phân biệt source version, artifact version và deployed version
 
-Một release có thể chứa nhiều service hoặc artifact. Một artifact có thể được triển khai nhiều lần ở các môi trường khác nhau. Một deployment có thể tạo hoặc cập nhật nhiều runtime instance. Vì vậy, chỉ lưu trường `version: 2.8.0` trên service là chưa đủ để biết môi trường nào đang chạy image nào và lần triển khai nào đã tạo ra trạng thái đó.
+Từ “version” thường được dùng cho nhiều thứ khác nhau. Một tag như `v2.4.1` có thể là phiên bản sản phẩm, Git tag, Docker tag hoặc version của chart; chúng không mặc nhiên đồng nhất.
 
-Nên lưu các định danh liên kết: service ID, source revision, build ID, artifact digest, release ID, deployment ID, environment ID và configuration revision. Khi có sự cố, những liên kết này giúp lần từ runtime trở lại đúng build và commit.
+| Đối tượng | Ví dụ | Ý nghĩa |
+| --- | --- | --- |
+| **Source revision** | Git commit SHA | Nội dung source code và file build tại một revision |
+| **Source tag/release** | `orders-api-v2.4.1` | Nhãn do quy trình release gán; có thể mutable nếu không bảo vệ |
+| **Build run** | `build-91827` | Một lần chạy build với toolchain/inputs cụ thể |
+| **Artifact identity** | Image digest `sha256:...` | Nội dung image bất biến theo digest |
+| **SBOM/provenance** | SBOM và build attestation | Thành phần và nguồn gốc build của artifact |
+| **Application config revision** | `config-prod-r52` | Cấu hình ứng dụng được chọn cho environment |
+| **Runtime profile version** | `http-standard@3.2.0` | Hợp đồng resource/health/lifecycle được áp |
+| **Release identity** | `release-2026.12.01.3` | Tập artifact/config/dependencies được phê duyệt |
+| **Deployment revision** | `deployment-rev-142` | Lần áp desired state vào environment |
+| **Observed runtime revision** | Image digest đang chạy trên các instances | Bằng chứng phiên bản thực tế đang hoạt động |
 
-### Không dùng tag có thể thay đổi làm bằng chứng phiên bản duy nhất
+**Không dùng tag mutable làm định danh duy nhất của artifact.** Ví dụ tag `latest` hoặc `stable` có thể trỏ tới image khác theo thời gian. Để biết chính xác nội dung đã chạy, ghi digest bất biến và metadata build tương ứng.
 
-Container image tag như `latest`, `staging` hoặc `release` có thể được trỏ sang image khác theo thời gian. Nếu deployment chỉ ghi tag, việc xác định chính xác artifact đang chạy sẽ khó khăn.
+### Một release có thể chứa nhiều phiên bản thành phần
 
-Nên dùng image digest hoặc một định danh artifact bất biến làm tham chiếu thực thi. Tag vẫn hữu ích cho người dùng và quy trình release, nhưng metadata triển khai cần lưu digest thực tế đã được runtime kéo về. Ví dụ:
+Một ứng dụng có thể gồm API, worker, migration job, frontend và chart/config. Nếu catalog chỉ ghi một version string, người trực có thể không biết worker đang chạy revision nào hoặc frontend có tương thích với API hiện tại không. Release record nên chứa **danh sách artifact và dependency revisions**.
 
-```text
-Image tag: registry.example.com/commerce/orders-api:2.8.0
-Image digest: registry.example.com/commerce/orders-api@sha256:8b7f...
-Source revision: a1b2c3d4e5f6
-Build ID: build-4812
-```
+## 3. Mô hình version identity thống nhất
 
-Nếu tag `2.8.0` bị ghi đè do lỗi quy trình, digest vẫn giúp xác định image thực sự được triển khai. Chính sách phát hành nên hạn chế ghi đè tag đã công bố và xác minh digest trong quá trình deploy.
+Một version identity hữu ích là một **bản ghi có cấu trúc**, không phải một chuỗi tùy ý. Nó liên kết service, source, artifact, config, runtime profile, environment, rollout và observed state.
 
-## Mô hình theo dõi xuyên suốt các môi trường
+### Ví dụ release manifest nội bộ
 
-### Service là định danh ổn định, deployment là trạng thái theo môi trường
-
-Một service như `orders-api` có thể có deployment riêng trong development, staging và production. Service ID nên ổn định để liên kết catalog, owner, API và dependency. Deployment cần gắn với environment cụ thể và ghi nhận artifact, cấu hình, thời gian cùng kết quả rollout.
-
-Mô hình khái niệm:
-
-```mermaid
-flowchart TD
-    S[Service: orders-api] --> D1[Deployment: development]
-    S --> D2[Deployment: staging]
-    S --> D3[Deployment: production]
-    B[Build: build-4812] --> A[Artifact digest]
-    A --> D1
-    A --> D2
-    A --> D3
-    C1[Config revision dev] --> D1
-    C2[Config revision staging] --> D2
-    C3[Config revision prod] --> D3
-    D1 --> H1[Runtime health]
-    D2 --> H2[Runtime health]
-    D3 --> H3[Runtime health]
-    H1 --> O[Observability và release view]
-    H2 --> O
-    H3 --> O
-```
-
-Sơ đồ thể hiện một artifact có thể được promote qua nhiều môi trường, trong khi cấu hình môi trường có thể khác nhau. Nền tảng cần biết cả artifact và cấu hình hiệu lực để so sánh đúng.
-
-### Phân biệt trạng thái triển khai và sức khỏe ứng dụng
-
-Một deployment có thể hoàn tất về mặt điều phối nhưng ứng dụng vẫn không khỏe. Ví dụ, Kubernetes đã tạo đủ Pod nhưng ứng dụng không kết nối được database. Ngược lại, ứng dụng vẫn có thể trả lời request trong lúc rollout chưa hoàn tất vì các replica cũ còn phục vụ.
-
-Nên theo dõi ít nhất hai nhóm trạng thái:
-
-- **Deployment state**: request triển khai đã được nhận, đang rollout, hoàn tất, thất bại hay bị hủy.
-- **Application health**: ứng dụng có sẵn sàng phục vụ, có lỗi, suy giảm hay không khả dụng theo các tín hiệu runtime.
-
-Có thể thêm trạng thái **release decision** để biểu diễn việc một phiên bản được phép tiếp tục qua gate hay cần tạm dừng. Ba nhóm trạng thái này có liên quan nhưng không nên gộp thành một trường `status` duy nhất.
-
-Ví dụ, deployment state là `SUCCEEDED`, application health là `DEGRADED` vì tỷ lệ lỗi tăng sau triển khai. Đây là tình huống cần điều tra hoặc rollback dù hệ thống triển khai đã hoàn thành các bước của nó.
-
-## Ghi nhận phiên bản và nguồn gốc artifact
-
-### Liên kết source, build và artifact
-
-Để truy vết một phiên bản đang chạy, Platform cần thu thập metadata từ hệ thống quản lý mã và CI:
-
-- Repository và service ID.
-- Commit SHA hoặc source revision.
-- Nhánh hoặc tag dùng để khởi tạo build.
-- Build pipeline ID, lần chạy và thời điểm.
-- Phiên bản compiler, runtime, dependency và công cụ build quan trọng.
-- Artifact name, version, registry và digest.
-- Kết quả test, scan và policy gate.
-- SBOM hoặc provenance reference nếu quy trình yêu cầu.
-
-Không phải mọi trường đều cần hiển thị cho mọi người dùng, nhưng metadata đủ để điều tra phải được lưu và liên kết với release/deployment.
-
-### Build một lần, promote cùng artifact
-
-Một quy trình đáng tin cậy thường build artifact một lần rồi promote cùng digest qua development, staging và production. Nếu mỗi môi trường tự build lại từ branch, artifact có thể khác nhau do dependency, thời điểm hoặc toolchain thay đổi. Khi production có lỗi, nhóm khó biết khác biệt đến từ mã nguồn hay quá trình build.
-
-Mô hình build once, promote many giúp tách hai loại thay đổi:
-
-- Artifact ứng dụng giữ nguyên giữa các môi trường.
-- Cấu hình môi trường, secret reference, endpoint và giới hạn runtime được cung cấp theo môi trường.
-
-Điều này không có nghĩa mọi môi trường phải có cấu hình giống nhau. Development có thể dùng dependency giả lập, staging dùng sandbox và production dùng dịch vụ thật. Điều cần giữ là artifact được xác định rõ, còn cấu hình được quản lý và truy vết riêng.
-
-### Lưu provenance và bằng chứng kiểm tra
-
-Provenance mô tả artifact được tạo ra từ đâu, bằng quy trình nào và dưới điều kiện nào. Nó có thể liên kết source revision, builder identity, pipeline run, dependency metadata và chữ ký artifact.
-
-Khi triển khai, hệ thống có thể kiểm tra:
-
-- Artifact đến từ registry được phép.
-- Digest khớp với artifact đã qua build/test gate.
-- Chữ ký hoặc provenance hợp lệ nếu policy yêu cầu.
-- Scan và policy result còn đáp ứng ngưỡng phát hành.
-- Release được phê duyệt cho môi trường đích.
-
-Không nên chỉ tin một nhãn `approved: true` do client gửi. Quyết định phát hành cần được xác minh từ hệ thống có thẩm quyền và ghi lại bằng reference hoặc snapshot có thể truy xuất.
-
-## Mô hình dữ liệu theo dõi phiên bản qua môi trường
-
-Một record deployment có thể chứa những trường như:
-
-```yaml
-apiVersion: platform.example.io/v1
-kind: DeploymentRecord
+~~~yaml
+# release-manifest.yaml - schema IDP minh họa, không phải Kubernetes API
+apiVersion: idp.example/v1
+kind: ApplicationRelease
 metadata:
-  id: dep-921
-  serviceId: orders-api
-  environmentId: production
+  releaseId: orders-api-2026.12.01.3
+  serviceRef: component:default/orders-api
+  ownerRef: group:default/team-checkout
 spec:
-  releaseId: orders-api-2026.12.01
   source:
-    repository: commerce/orders-api
-    commit: a1b2c3d4e5f6
-    buildId: build-4812
+    repository: scm.example.internal/checkout/orders-api
+    revision: 8f42a6d9e1c3
+  build:
+    runId: build-91827
+    builderProfile: trusted-build@4.2.0
   artifact:
-    image: registry.example.com/commerce/orders-api
-    tag: 2.8.0
-    digest: sha256:8b7f...
-  configuration:
-    revision: cfg-37
-  rollout:
-    strategy: canary
-    startedAt: "2026-12-01T03:00:00Z"
-    completedAt: null
-  status:
-    deployment: PROGRESSING
-    health: UNKNOWN
-```
+    image: registry.example.internal/checkout/orders-api
+    digest: sha256:REPLACE_WITH_VERIFIED_DIGEST
+  evidence:
+    sbomRef: artifact-evidence/orders-api/91827/sbom
+    provenanceRef: artifact-evidence/orders-api/91827/provenance
+    signatureRef: artifact-evidence/orders-api/91827/signature
+  runtime:
+    profileRef: http-standard@3.2.0
+    configSchemaVersion: orders-config/v5
+~~~
+
+Các giá trị là **minh họa**. Một hệ thống thật phải có digest, repository URI, identity và bằng chứng tồn tại, được xác thực bởi registry/CI; không ghi placeholder rồi xem là release hợp lệ.
+
+### Vì sao cần nhiều revision?
+
+- Source commit cho biết mã nào được build.
+- Artifact digest cho biết bytes nào được triển khai.
+- Config revision cho biết hành vi được cấu hình cho environment.
+- Runtime profile version cho biết platform defaults và bounds nào được dùng.
+- Deployment revision cho biết operation nào đã áp.
+- Observed revision cho biết workload thực tế đang chạy gì.
+
+Khi incident xảy ra, cần có khả năng trả lời **“production đang chạy artifact digest nào, với config nào, được rollout bởi operation nào và lần kiểm chứng sức khỏe gần nhất là khi nào?”**
+
+## 4. Artifact bất biến và nguyên tắc promote cùng một bản build
+
+Một đường phát hành an toàn nên **build một lần, promote cùng artifact qua nhiều môi trường**. Điều này giảm nguy cơ staging và production chạy những image khác nhau chỉ vì pipeline build lại từ cùng source tag ở hai thời điểm khác nhau.
+
+~~~mermaid
+flowchart LR
+    S[Source commit] --> B[Trusted build]
+    B --> A[Immutable artifact digest]
+    B --> E[SBOM + provenance + signature]
+    A --> D[Development deployment]
+    E --> D
+    D --> T[Staging verification]
+    T --> P[Production approval]
+    P --> R[Production deployment]
+    A --> R
+    E --> R
+    R --> H[Observed health + version inventory]
+~~~
 
-Đây là ví dụ minh họa, không phải schema bắt buộc. Metadata cần phân biệt dữ liệu mong muốn với dữ liệu quan sát được. `spec` có thể mô tả artifact và cấu hình được yêu cầu; trạng thái thực tế nên được cập nhật từ controller, deployment system hoặc runtime inventory. Không nên để client tự ghi trạng thái sức khỏe thành `HEALTHY`.
+### Quy tắc promotion
 
-### Theo dõi trạng thái mong muốn và trạng thái thực tế
+1. Build từ source revision đã xác định.
+2. Tạo artifact và ghi digest; không ghi đè nội dung artifact cũ.
+3. Tạo SBOM/provenance/signature theo policy của tổ chức.
+4. Deploy artifact digest đó vào dev.
+5. Chạy test và lưu evidence gắn với digest.
+6. Promote **cùng digest** vào staging, áp environment config phù hợp.
+7. Đạt các health/acceptance gates rồi phê duyệt production.
+8. Deploy cùng digest vào production; chỉ config/secret references/environment bindings được khác theo contract.
+9. Đọc lại observed digest từ runtime và so với release manifest.
+
+**Promote cùng artifact không có nghĩa copy nguyên cấu hình dev sang production.** Environment config, workload identity, endpoints, quota và secret references có thể khác nhau, nhưng chúng phải được version hóa và kiểm tra riêng.
+
+### Nếu phải build lại
+
+Một số hệ thống cần build riêng theo environment hoặc nhúng cấu hình vào artifact. Nếu vậy, cần giải thích vì sao không thể externalize config, liên kết mỗi artifact với source/build inputs và chạy lại các gate cho đúng digest production. Không giả định hai build từ cùng commit sẽ tạo bytes giống hệt nhau nếu toolchain, dependency, timestamp hoặc build environment thay đổi.
+
+## 5. Tag, semantic version và digest: dùng đúng vai trò
+
+| Cơ chế | Hữu ích cho | Rủi ro |
+| --- | --- | --- |
+| Git commit SHA | Xác định source revision | Không tự chứng minh artifact được build từ commit đó |
+| Semantic version | Giao tiếp API/release với con người | Có thể bị tái sử dụng hoặc gán sai |
+| Container tag | Tìm artifact dễ đọc | Mutable nếu registry không enforce immutability |
+| Container digest | Pin nội dung image | Khó đọc bằng mắt, cần metadata liên kết |
+| Build ID | Điều tra pipeline | Phụ thuộc retention của CI |
+| Release ID | Gom nhiều artifacts/config/evidence | Phải có schema và uniqueness |
+| Deployment revision | Theo dõi lần apply | Không nhất thiết đại diện code version |
+
+### Khuyến nghị
+
+- Dùng **semantic version** khi sản phẩm có quy ước tương thích API hoặc phát hành công khai.
+- Dùng **commit SHA** để liên kết source.
+- Dùng **digest** làm định danh triển khai artifact.
+- Dùng **release ID** để nhóm các thành phần và evidence.
+- Dùng **deployment operation/revision** để truy lịch sử apply.
+- Không lấy tên pod, ReplicaSet hash hoặc timestamp làm version nghiệp vụ chính.
+
+Một image digest không tự mô tả API compatibility. Nếu consumer cần biết version API, expose metadata tương thích hoặc OpenAPI contract riêng, nhưng không công khai thông tin build nội bộ nhạy cảm ra endpoint public.
+
+## 6. Provenance, SBOM và bằng chứng artifact
+
+Theo dõi version xuyên môi trường còn cần trả lời **artifact được tạo ở đâu, từ source nào, bằng toolchain nào và có đáp ứng policy không**.
+
+### Các loại evidence
+
+- **Build provenance/attestation:** liên kết artifact với source revision, builder identity, build parameters và quy trình được tin cậy.
+- **SBOM (Software Bill of Materials):** danh sách package/dependency được phát hiện trong artifact theo format và tool cụ thể.
+- **Signature:** bằng chứng artifact được ký bởi identity được chấp nhận.
+- **Vulnerability scan result:** kết quả quét gắn với digest, scanner/version và thời điểm.
+- **Policy evaluation:** quyết định cho phép artifact vào environment dựa trên policy revision và evidence.
+- **Test evidence:** unit/integration/contract/load/security test gắn với đúng artifact hoặc release candidate.
+
+### Không dùng kết quả scan cũ như chứng nhận vĩnh viễn
+
+Một digest bất biến nhưng threat intelligence và vulnerability database có thể thay đổi. Policy production có thể yêu cầu **đánh giá lại evidence** khi promote hoặc theo lịch. Cần lưu scanner version, database timestamp, exception và expiry; không chỉ ghi `scan=passed`.
+
+### Ví dụ policy gate
+
+~~~text
+Allow production promotion only if:
+  artifact digest is immutable and present in approved registry
+  provenance identifies an approved builder and source revision
+  signature verifies against trusted identity
+  SBOM is available and policy-compatible
+  vulnerability evaluation is within freshness window
+  required tests are linked to the same artifact digest
+  release approval is valid for this service and environment
+~~~
+
+Đây là **logic chính sách minh họa**, không phải câu lệnh chuẩn của một công cụ cụ thể. Tổ chức phải xác định mức độ nghiêm trọng, exception workflow và nguồn evidence đáng tin.
+
+## 7. Cấu hình theo môi trường phải được version hóa độc lập
+
+Một artifact có thể chạy ở dev, staging và production với các giá trị cấu hình khác nhau. Điều đó không làm mất tính tái lập nếu mỗi cấu hình có **revision, owner và schema**.
+
+| Loại cấu hình | Dev | Staging | Production |
+| --- | --- | --- | --- |
+| API endpoint | Dependency sandbox/dev | Service staging | Production dependency |
+| Database binding | DB dev riêng | DB staging có data sạch | DB production được phân quyền |
+| Feature flags | Thử nghiệm có giới hạn | Pre-release validation | Controlled rollout |
+| Resource profile | Chi phí thấp, quota hẹp | Production-like cho test | SLO/capacity-based |
+| Secrets | Secret reference dev | Secret reference staging | Secret reference prod |
+| Network exposure | Internal/test-only | Private test routes | Approved exposure |
+| Telemetry | Debug phù hợp, retention ngắn | Load/acceptance evidence | SLO/incident retention policy |
+
+### Không đưa secret value vào version record
+
+Release record nên tham chiếu `secretRef` hoặc binding identity có quyền, không lưu plaintext token/password. Nếu secret rotation không đổi application artifact, catalog vẫn cần thể hiện **secret binding revision/rotation timestamp** ở mức an toàn để điều tra lỗi xác thực.
+
+### Cấu hình phải qua cùng schema
 
-Một deployment controller có thể nhận desired state, áp dụng cấu hình và quan sát actual state. Hai trạng thái có thể tạm thời khác nhau trong lúc rollout hoặc khi có drift.
+Nếu dev cho `timeoutMs` là string nhưng production adapter hiểu integer, promotion có thể thất bại. Hãy dùng schema có version, validate trước khi deploy và test adapter cho từng environment. Không để một environment âm thầm bỏ qua field mà environment khác áp dụng.
 
-Ví dụ:
+## 8. Deployment revision và observed version
 
-- Desired digest là image `sha256:new`.
-- Runtime vẫn có replica chạy `sha256:old`.
-- Rollout đang thay thế từng replica.
-- Sau khi đủ replica mới Ready và kiểm tra đạt, actual state hội tụ về desired state.
+Một lần deploy có thể tạo nhiều resource hoặc tiến hành qua nhiều bước. Cần một **deployment record** để nối operation, desired state và observed runtime.
 
-Nếu rollout bị kẹt, Platform cần hiển thị replica nào chưa sẵn sàng, sự kiện gần nhất và lý do có thể xác định. Chỉ báo `Deploying` chung chung mà không có tiến độ sẽ làm tăng thời gian chẩn đoán.
+### Trường nên có
 
-## Theo dõi sức khỏe ứng dụng từ nhiều tín hiệu
+| Trường | Mục đích |
+| --- | --- |
+| `deploymentId` | ID duy nhất cho một lần apply |
+| `serviceRef` / `environment` | Đối tượng và phạm vi |
+| `releaseId` | Release được yêu cầu |
+| `artifactDigest` | Artifact cần chạy |
+| `configRevision` | Cấu hình environment |
+| `runtimeProfileVersion` | Platform contract |
+| `desiredRevision` | Desired state đã chấp nhận |
+| `observedRevision` | Runtime state được đọc lại |
+| `startedAt` / `completedAt` | Timeline |
+| `actor` / `approvalRef` | Ai yêu cầu và quyền nào |
+| `status` / `reason` | Trạng thái và nguyên nhân |
+| `healthEvidenceRef` | Bằng chứng kiểm chứng sau deploy |
 
-### Health không chỉ là Pod Ready
+### Desired không đồng nghĩa observed
 
-Trạng thái `Ready` của Pod hoặc VM cho biết một số điều kiện ở lớp runtime đã đạt. Nó không chứng minh toàn bộ chức năng nghiệp vụ hoạt động tốt. Ứng dụng có thể trả lời HTTP 200 cho health endpoint nhưng mọi request tạo đơn hàng đều lỗi vì database hết connection.
+Ví dụ GitOps đã merge image digest mới nhưng pod cũ vẫn đang phục vụ vì pull image thất bại. Catalog cần hiển thị desired release mới và observed release cũ, cùng reason. Không cập nhật version trên trang service chỉ vì PR được merge.
 
-Đánh giá sức khỏe nên kết hợp nhiều lớp:
+### Ví dụ JSON deployment status
 
-| Lớp | Tín hiệu | Ví dụ câu hỏi |
-|---|---|---|
-| Infrastructure | Node, VM, cluster, network và storage | Runtime có đủ tài nguyên và kết nối không? |
-| Workload | Replica, process, container restart, scheduling | Đúng số instance có đang chạy không? |
-| Application | Liveness, readiness, startup probe, health endpoint | Ứng dụng có thể nhận request không? |
-| Dependency | Database, cache, queue, API bên ngoài | Các phụ thuộc bắt buộc có đáp ứng không? |
-| Traffic | Request rate, latency, error rate | Người dùng đang trải nghiệm điều gì? |
-| Business | Tỷ lệ hoàn tất giao dịch hoặc tác vụ | Chức năng quan trọng có hoạt động đúng không? |
+~~~json
+{
+  "deploymentId": "deploy-prod-1842",
+  "serviceRef": "component:default/orders-api",
+  "environment": "production",
+  "releaseId": "orders-api-2026.12.01.3",
+  "desired": {
+    "imageDigest": "sha256:EXPECTED_DIGEST",
+    "configRevision": "orders-config-prod-r52",
+    "runtimeProfile": "http-standard@3.2.0"
+  },
+  "observed": {
+    "imageDigest": "sha256:CURRENT_DIGEST",
+    "readyReplicas": 2,
+    "totalReplicas": 3
+  },
+  "status": "PROGRESSING",
+  "reason": "One new replica is not ready"
+}
+~~~
+
+Đây là JSON minh họa. Giá trị `CURRENT_DIGEST` có thể khác expected; điều đó phải được thể hiện như trạng thái rollout đang tiến hành, không được gán version desired cho toàn bộ instances.
 
-Một health view hữu ích cho biết tín hiệu nào được dùng, ngưỡng nào áp dụng và thời điểm dữ liệu được cập nhật. Nếu dependency tùy chọn không khả dụng, ứng dụng có thể vẫn ở trạng thái `DEGRADED` thay vì `UNAVAILABLE`, tùy định nghĩa của dịch vụ.
+## 9. Health là gì? Phân biệt process, workload và business health
 
-### Liveness, readiness và startup probe
+Từ “healthy” có thể nói tới nhiều tầng:
 
-Ba loại probe thường dùng trong Kubernetes có mục đích khác nhau:
+| Tầng | Câu hỏi | Tín hiệu điển hình |
+| --- | --- | --- |
+| **Process health** | Tiến trình có sống và không ở trạng thái cần restart? | Liveness/process supervisor |
+| **Instance readiness** | Instance có thể nhận công việc mới? | Readiness, ready endpoints |
+| **Workload health** | Deployment/job có đủ instances và rollout tiến triển? | Available/ready replicas, failed jobs |
+| **Service health** | Request/message có đạt latency, success và throughput? | SLI/API metrics, queue lag |
+| **Business health** | Nghiệp vụ thực sự hoàn tất đúng? | Order completion, reconciliation correctness |
+| **Dependency health** | DB, broker, gateway, identity có đáp ứng? | Dependency metrics, error rates |
+| **Platform health** | DNS, CNI, gateway, scheduler và telemetry có hoạt động? | Platform SLI và controller status |
 
-- **Startup probe** cho biết ứng dụng đã hoàn tất khởi động chưa. Nó giúp ứng dụng khởi động chậm không bị liveness probe kết luận lỗi quá sớm.
-- **Liveness probe** cho biết process có cần được khởi động lại hay không. Liveness không nên thất bại chỉ vì một dependency bên ngoài tạm thời không khả dụng, nếu restart liên tục không giúp phục hồi.
-- **Readiness probe** cho biết instance có nên nhận traffic hay chưa. Readiness có thể kiểm tra những dependency bắt buộc cho chức năng phục vụ.
+Một pod có liveness 200 nhưng trả HTTP 500 cho mọi request vẫn **không khỏe ở tầng service**. Một worker có CPU thấp và process alive nhưng queue lag tăng liên tục cũng không đạt mục tiêu nghiệp vụ. Một API không có traffic có thể không có error nhưng chưa được kiểm tra bằng synthetic request.
 
-Ví dụ cấu hình giản lược:
+### Health phải gắn với mục tiêu của workload
 
-```yaml
-containers:
-  - name: orders-api
-    image: registry.example.com/commerce/orders-api@sha256:8b7f...
-    startupProbe:
-      httpGet:
-        path: /health/startup
-        port: 8080
-      periodSeconds: 5
-      failureThreshold: 30
-    livenessProbe:
-      httpGet:
-        path: /health/live
-        port: 8080
-      periodSeconds: 10
-      failureThreshold: 3
-    readinessProbe:
-      httpGet:
-        path: /health/ready
-        port: 8080
-      periodSeconds: 5
-      failureThreshold: 3
-```
+- HTTP API: request success/latency/traffic/saturation.
+- Worker: backlog, oldest message age, processing success, retry/DLQ và throughput.
+- Scheduled job: last successful logical period, duration, deadline miss và output validation.
+- Stateful data service: availability, replication lag, backup/restore evidence, storage pressure.
+- Platform component: controller availability, DNS resolution, gateway route acceptance, telemetry ingestion.
 
-Đây là ví dụ; endpoint và ngưỡng phải phù hợp với ứng dụng. Health endpoint không nên thực hiện truy vấn nặng hoặc tạo tải lớn mỗi lần probe. Nếu readiness kiểm tra quá nhiều dependency tùy chọn, một sự cố nhỏ có thể loại toàn bộ instance khỏi traffic và làm vấn đề nghiêm trọng hơn.
+Không ép mọi loại workload vào một health score dựa trên CPU.
 
-### Golden signals và RED/USE
+## 10. Readiness và liveness không thay thế SLI/SLO
 
-Để theo dõi sức khỏe runtime, có thể kết hợp các phương pháp quan sát:
+Với Kubernetes, readiness và liveness có hậu quả khác nhau: readiness ảnh hưởng khả năng nhận traffic; liveness fail liên tục có thể khiến container bị restart. Startup probe có thể trì hoãn các probe khác trong quá trình khởi động. Các probe phải phù hợp hành vi ứng dụng và runtime.
 
-- **Golden signals**: latency, traffic, errors và saturation.
-- **RED** cho service xử lý request: Rate, Errors và Duration.
-- **USE** cho tài nguyên: Utilization, Saturation và Errors.
+| Cơ chế | Mục tiêu | Điều không nên suy ra |
+| --- | --- | --- |
+| Startup probe | Cho phép khởi động trong budget đã định | Startup pass không chứng minh nghiệp vụ đúng |
+| Readiness | Đưa instance ra/vào tập nhận công việc | Readiness pass không chứng minh p99 đạt |
+| Liveness | Phát hiện process cần restart | Dependency outage không tự động là lý do restart |
+| Synthetic check | Gọi một đường đi đại diện từ vantage point cụ thể | Một check không đại diện mọi user/region |
+| SLI/SLO | Đo chất lượng dịch vụ trong cửa sổ | Không thay cho debug root cause |
 
-Ví dụ với `orders-api`, cần theo dõi request rate, tỷ lệ HTTP 5xx, p95/p99 latency, số request đang chờ, CPU/memory, connection pool database và consumer lag nếu có xử lý message. Một dashboard chỉ có CPU và memory có thể bỏ sót việc API trả lỗi hoặc latency tăng dù tài nguyên chưa bão hòa.
+### Tránh probe gây restart storm
 
-### Sức khỏe tổng hợp cần có giải thích
+Nếu liveness endpoint ping database, khi database outage mọi replica có thể restart cùng lúc và làm tải phục hồi tệ hơn. Liveness nên phản ánh tiến trình có thể phục hồi bằng restart; readiness có thể xét điều kiện nhận traffic theo contract; SLI đo ảnh hưởng thực tới người dùng.
 
-Portal có thể hiển thị trạng thái tổng hợp như `HEALTHY`, `DEGRADED`, `UNAVAILABLE` hoặc `UNKNOWN`. Trạng thái tổng hợp phải dựa trên quy tắc được công bố:
+### Health status phải có timestamp
 
-- `HEALTHY`: các tín hiệu bắt buộc nằm trong ngưỡng và dữ liệu đủ mới.
-- `DEGRADED`: một số tín hiệu hoặc dependency có vấn đề nhưng dịch vụ vẫn cung cấp được một phần chức năng.
-- `UNAVAILABLE`: chức năng chính không thể phục vụ theo định nghĩa của service.
-- `UNKNOWN`: thiếu dữ liệu, telemetry mất hoặc chưa đủ điều kiện kết luận.
+Một dashboard hiển thị `Healthy` từ lần probe cách đây 40 phút mà không ghi độ mới là nguy hiểm. Mọi health observation nên có `observedAt`, source, scope, freshness window và trạng thái unknown khi dữ liệu stale/mất. **Không có metric không đồng nghĩa metric tốt.**
 
-Không nên hiển thị `HEALTHY` chỉ vì chưa có cảnh báo. Thiếu metric hoặc telemetry không gửi về có thể là dấu hiệu hệ thống giám sát đang hỏng. Trạng thái cần kèm timestamp, nguồn dữ liệu và lý do để người dùng đánh giá độ tin cậy.
+## 11. Thiết kế SLI/SLO cho online service
 
-## Theo dõi telemetry và liên kết với phiên bản
+Với `orders-api`, các SLI phổ biến gồm:
 
-### Gắn metadata nhất quán
+- **Availability/success rate:** tỷ lệ request hợp lệ hoàn tất thành công theo định nghĩa rõ.
+- **Latency:** p50/p95/p99 hoặc phân vị được chọn cho loại request.
+- **Traffic:** request rate và phân bố theo route/consumer.
+- **Saturation:** CPU, memory, connection pool, thread pool, queueing và dependency pressure.
+- **Correctness:** kết quả nghiệp vụ hợp lệ, ví dụ đơn hàng được ghi nhận đúng.
 
-Log, metric và trace cần có các thuộc tính giúp lọc theo service và deployment. Những thuộc tính hữu ích gồm:
+SLO nên được chọn theo mức độ ảnh hưởng người dùng và khả năng đo. Không tự đặt một tỷ lệ availability cao chỉ vì dashboard có sẵn; cần có owner, cửa sổ đo, exclusions, target và cách dùng error budget.
 
-- `service.name` hoặc service ID ổn định.
-- `service.version` hoặc application version.
-- `deployment.environment.name`.
-- `deployment.id` hoặc release ID.
-- `service.instance.id` cho instance cụ thể.
-- `git.commit` hoặc source revision khi phù hợp.
-- `container.image.digest` hoặc artifact digest.
-- `team` hoặc owner reference nếu policy cho phép.
+### Không dùng uptime của pod làm availability của API
 
-OpenTelemetry Semantic Conventions cung cấp tên thuộc tính chuẩn cho nhiều thông tin resource và service. Dùng convention nhất quán giúp hệ thống observability liên kết trace, log và metric mà không phải viết mapping riêng cho từng service. Những thuộc tính tùy biến cần có quy ước và tránh dùng cardinality quá cao cho metric labels.
+Một deployment có ba pod ready không đảm bảo request thành công nếu gateway, auth service hoặc database lỗi. Ngược lại một pod restart có thể không gây lỗi người dùng nếu còn đủ healthy replicas và traffic được chuyển đúng. SLI nên đo ở **điểm gần consumer/business outcome nhất có thể** và bổ sung telemetry tầng dưới để giải thích.
 
-Không nên đưa request ID, user ID hoặc commit SHA làm label của mọi metric nếu chúng tạo ra hàng triệu chuỗi thời gian. Những giá trị có cardinality cao phù hợp hơn với log hoặc trace attributes. Metric nên dùng tập nhãn có giới hạn như service, environment, region và deployment channel.
+### Ví dụ định nghĩa SLI
 
-### Kết nối release event với telemetry
+~~~text
+SLI: successful_orders_api_requests
+Numerator:
+  eligible HTTP requests that return an allowed successful outcome
+Denominator:
+  all eligible requests received by the service
+Window:
+  rolling 30 days
+Exclusions:
+  explicitly documented client cancellation/health probes
+Owner:
+  team-checkout
+Source:
+  gateway + application request metrics
+~~~
 
-Khi một deployment bắt đầu hoặc hoàn tất, hệ thống có thể phát release event chứa service ID, environment, artifact digest, commit, deployment ID và thời gian. Dashboard có thể đánh dấu thời điểm deploy trên biểu đồ latency/error rate.
+Đây là định nghĩa mẫu cần được cụ thể hóa với nghiệp vụ. Không loại các lỗi 5xx do dependency khỏi denominator chỉ để làm SLI đẹp hơn nếu người dùng vẫn chịu ảnh hưởng.
 
-Nhờ đó, khi tỷ lệ lỗi tăng sau 14:05, người vận hành có thể thấy production vừa chuyển sang digest mới lúc 14:03. Đây là tín hiệu để điều tra, không tự động chứng minh deployment là nguyên nhân. Cần so sánh với thay đổi dependency, traffic, cấu hình và sự kiện hạ tầng cùng thời điểm.
+## 12. Health contract cho worker và scheduled job
 
-### Liên kết log, metric và trace
+Health của workload nền thường không có URL request đơn giản. Cần theo dõi **tiến độ và thời hạn công việc**.
 
-Một trace ID trong log giúp chuyển từ lỗi của một request sang trace phân tán. Trace có thể chỉ ra request đi qua `orders-api`, `catalog-api` và database adapter. Kết hợp deployment metadata giúp xác định span nào chạy trên phiên bản mới.
+### Background worker
 
-Khi có lỗi, người dùng nên đi từ trang service hoặc deployment tới:
+| SLI/metric | Câu hỏi |
+| --- | --- |
+| Queue depth/backlog | Còn bao nhiêu message chờ? |
+| Oldest message age | Message cũ nhất đã chờ bao lâu? |
+| Processing throughput | Worker hoàn tất bao nhiêu task mỗi đơn vị thời gian? |
+| Success/retry/DLQ rate | Bao nhiêu task hoàn tất, lặp hoặc bị cách ly? |
+| Consumer lag/partition health | Consumer có theo kịp broker không? |
+| In-flight task duration | Có task bị treo hoặc timeout? |
+| Business idempotency outcomes | Message redelivery có tạo side effect trùng? |
 
-- Dashboard sức khỏe của service trong môi trường.
-- Log được lọc theo service, deployment và thời gian.
-- Trace của request lỗi nếu có.
-- Sự kiện deploy, rollout và policy decision.
-- Runbook và owner chịu trách nhiệm.
+Một worker có thể alive/readiness tốt nhưng **business health xấu** nếu oldest message age vượt deadline. Cần alert theo age/lag và business objective, không chỉ CPU.
 
-Không hiển thị dữ liệu nhạy cảm trong dashboard hoặc trace. Quyền truy cập telemetry cần theo cùng ranh giới service, team và environment.
+### Scheduled job
 
-## So sánh phiên bản giữa các môi trường
+- `lastSuccessfulRunAt` và `lastSuccessfulBusinessPeriod`.
+- `nextScheduledAt` và timezone.
+- `runDuration`, `queueWait`, `deadlineMissed`.
+- `attemptCount`, `retryReason`, `outputValidation`.
+- `overlapPrevented` và `backfillStatus`.
 
-### Kiểm tra artifact có được promote nhất quán không
+Một job chưa tới lịch chạy có thể hoàn toàn bình thường. Một job đã chạy xong nhưng output sai hoặc kỳ dữ liệu bị bỏ qua không thể coi là healthy chỉ dựa vào exit code 0. **Kết quả nghiệp vụ cần có kiểm tra riêng.**
 
-Một trang release view nên cho thấy cùng release đang ở đâu:
+## 13. Health tổng hợp: tránh một màu xanh che mất vấn đề
 
-| Môi trường | Artifact digest | Config revision | Deployment | Health |
-|---|---|---|---|---|
-| Development | `sha256:8b7f...` | `cfg-dev-12` | `dep-901` | `HEALTHY` |
-| Staging | `sha256:8b7f...` | `cfg-stg-18` | `dep-914` | `HEALTHY` |
-| Production | `sha256:51aa...` | `cfg-prod-37` | `dep-921` | `DEGRADED` |
+Portal thường muốn hiển thị một badge duy nhất như Healthy/Degraded/Unhealthy. Điều này tiện cho việc quét nhanh nhưng có thể che nguyên nhân.
 
-Bảng minh họa cho thấy staging và development đang dùng cùng artifact, còn production chạy digest khác và có sức khỏe suy giảm. Đây là dấu hiệu cần kiểm tra release history và kế hoạch promote. Cấu hình khác nhau giữa môi trường là bình thường nếu đã được khai báo và kiểm soát; điều cần phát hiện là khác biệt ngoài dự kiến.
+### Mô hình trạng thái tham khảo
 
-### Phát hiện drift
+| Trạng thái | Ý nghĩa |
+| --- | --- |
+| `HEALTHY` | Các health gates bắt buộc đang đạt, dữ liệu đủ mới |
+| `DEGRADED` | Một số SLI/threshold cảnh báo nhưng dịch vụ còn phục vụ |
+| `UNHEALTHY` | Điều kiện quan trọng vi phạm, có tác động hoặc không thể phục vụ |
+| `DEPLOYING` | Release đang rollout; cần hiển thị health theo revision/traffic |
+| `UNKNOWN` | Telemetry thiếu, stale hoặc verifier không chạy |
+| `NOT_APPLICABLE` | Chỉ số không áp dụng cho loại workload |
+| `MAINTENANCE` | Đang ở maintenance window đã được công bố |
+| `BLOCKED` | Policy/capability/approval chặn operation |
 
-Drift là sự khác biệt giữa trạng thái mong muốn và trạng thái thực tế hoặc giữa các môi trường mà lẽ ra phải tuân theo cùng một baseline. Ví dụ:
+Không tự gộp `UNKNOWN` thành `HEALTHY`. Cũng không nhất thiết coi một warning ở dev là sự cố production. Health aggregator phải ghi **policy version, threshold, environment và loại workload** đã dùng.
 
-- Production chạy image digest khác với release được phê duyệt.
-- Một environment chưa nhận được configuration revision mới.
-- Runtime có replica hoặc resource limit khác với khai báo.
-- Một dependency đang trỏ tới endpoint không đúng môi trường.
-- Một service chưa có version metadata hoặc owner.
+### Tách health theo revision
 
-Không phải mọi khác biệt đều là lỗi. Production có thể cần số replica, quota hoặc secret khác staging. Nên định nghĩa baseline theo loại môi trường và so sánh các thuộc tính cần nhất quán như artifact, policy version, runtime version hoặc cấu hình bảo mật.
+Trong canary, stable revision có thể healthy trong khi canary lỗi. Một badge ở cấp service có thể vẫn xanh nếu traffic canary nhỏ, nhưng portal cần hiển thị canary health riêng và rollout gate có quyền dừng. Không chỉ tổng hợp thành “service healthy” rồi bỏ qua phiên bản mới đang thử.
 
-### Theo dõi promotion và release gate
+## 14. Health checks chủ động từ nhiều góc nhìn
 
-Release có thể đi qua các gate như build/test, security scan, staging verification, approval và production rollout. Mỗi gate cần lưu kết quả, người hoặc hệ thống ra quyết định, thời điểm và bằng chứng.
+Một synthetic check kiểm tra hành trình từ vị trí và danh tính cụ thể. Ví dụ:
 
-Ví dụ:
+- Internal probe từ namespace consumer kiểm tra DNS, TLS và gọi `orders-api`.
+- Probe qua gateway kiểm tra hostname/path và authentication.
+- Consumer contract test xác minh response/schema của API.
+- Worker canary message kiểm tra broker binding, xử lý và ack.
+- Scheduled job dry-run hoặc test period kiểm tra lịch và output.
 
-1. Artifact được build từ commit đã review.
-2. Unit/integration test và security scan đạt.
-3. Artifact được triển khai lên staging.
-4. Smoke test, integration check và tiêu chí SLO đạt trong khoảng quan sát.
-5. Approver hoặc policy cho phép promote.
-6. Cùng digest được triển khai lên production theo chiến lược rollout.
-7. Health metrics tiếp tục được theo dõi sau khi rollout hoàn tất.
+### Vantage point quyết định ý nghĩa
 
-Một gate đạt ở staging không bảo đảm production chắc chắn khỏe vì traffic, dữ liệu và dependency có thể khác. Tuy vậy, cùng artifact và các kiểm tra có hệ thống giúp giảm biến số và tăng khả năng truy vết.
+Một request thành công từ cùng pod không chứng minh người dùng qua gateway có thể truy cập. Một private DNS lookup từ cluster-a không chứng minh workstation VPN hoặc cluster-b có cùng DNS view. Ghi rõ **probe location, network, identity, endpoint và thời gian**.
 
-## Chiến lược rollout và quyết định tiếp tục hay rollback
+### Synthetic không nên gây side effect thật
 
-### Rolling update
+Dùng health endpoint, test account, dữ liệu cô lập hoặc operation có thể idempotent. Không tạo đơn hàng thanh toán thật mỗi phút chỉ để đo availability. Nếu phải test hành trình nghiệp vụ, cần test mode và cleanup/retention rõ.
 
-Rolling update thay thế instance theo từng phần để duy trì năng lực phục vụ. Cần theo dõi số replica mới sẵn sàng, số replica cũ còn hoạt động, thời gian rollout và lỗi trong quá trình thay thế.
+## 15. Version và health trong service catalog
 
-Rolling update phù hợp với nhiều service stateless, nhưng cần tương thích giữa phiên bản cũ và mới trong thời gian chuyển tiếp. Thay đổi schema database hoặc message contract cần chiến lược tương thích để hai phiên bản có thể cùng chạy.
+Service catalog là điểm để developer và operator trả lời nhanh **dịch vụ nào đang chạy phiên bản gì, owner nào chịu trách nhiệm, và trạng thái của từng environment ra sao**.
 
-### Blue-green deployment
+### Thông tin nên hiển thị
 
-Blue-green duy trì hai môi trường hoặc nhóm instance, một đang phục vụ và một nhận phiên bản mới. Sau khi kiểm tra, traffic được chuyển sang nhóm mới. Cách này giúp chuyển đổi nhanh và có thể quay lại nhóm cũ nếu điều kiện cho phép, nhưng cần thêm capacity và quản lý trạng thái dữ liệu.
+| Nhóm | Trường gợi ý |
+| --- | --- |
+| Identity | Service ref, owner, tier/criticality, dependencies |
+| Source | Repository, commit SHA, branch/tag theo release policy |
+| Build | Build ID, builder profile, build timestamp |
+| Artifact | Registry, digest, signature/evidence refs |
+| Release | Release ID, approvals, changelog |
+| Environment | Dev/staging/prod, config revision, runtime profile |
+| Deployment | Desired/observed release, rollout ID, start/end time |
+| Health | Healthy/degraded/unknown, SLI/SLO, last observation |
+| Evidence | Test reports, SBOM, provenance, policy result |
+| Operations | Dashboard, logs/traces, runbook, on-call route |
+| Lifecycle | Current, deprecated, retiring, retired |
 
-### Canary rollout
+### Không biến catalog thành nơi lưu bí mật
 
-Canary đưa phiên bản mới tới một tỷ lệ nhỏ traffic hoặc một nhóm người dùng trước. Hệ thống so sánh latency, error rate, saturation và chỉ số nghiệp vụ giữa canary với baseline. Nếu các tín hiệu nằm trong ngưỡng, rollout tăng dần; nếu vượt ngưỡng, tạm dừng hoặc rollback.
+Catalog nên lưu **reference và metadata có phân quyền**, không chứa token, private key, secret values, raw customer payload hoặc internal endpoints hiển thị cho mọi audience. Một endpoint private có thể chỉ hiện với user có quyền vào environment tương ứng.
 
-Canary cần kiểm soát traffic split, sample size và khoảng quan sát. Nếu lưu lượng quá thấp, một tỷ lệ lỗi tăng có thể chưa đủ dữ liệu để kết luận. Nếu canary và baseline nhận loại traffic khác nhau, so sánh có thể sai lệch.
+### Metadata phải có nguồn và thời điểm
 
-### Tự động rollback cần dựa trên tín hiệu có chất lượng
+Một field `version=2.4.1` thiếu source có thể stale hoặc sai. Nên liên kết tới release/deployment records và cho biết `lastObservedAt`. Nếu catalog ingest từ nhiều hệ thống, cần định nghĩa source of truth cho từng field để tránh CI, GitOps và runtime controller cùng ghi đè.
 
-Rollback có thể được kích hoạt bởi:
+## 16. Promotion dev → staging → production với gates rõ ràng
 
-- Readiness hoặc smoke test thất bại.
-- Error rate vượt ngưỡng trong khoảng thời gian đủ dài.
-- Latency p95/p99 tăng vượt giới hạn.
-- Tỷ lệ giao dịch nghiệp vụ thất bại tăng.
-- Saturation hoặc queue lag vượt ngưỡng.
-- Policy hoặc security check phát hiện điều kiện nghiêm trọng.
+Một release pipeline có thể có các giai đoạn:
 
-Không nên tự động rollback chỉ vì một metric dao động ngắn hoặc telemetry bị mất. Cần dùng cửa sổ quan sát, ngưỡng và điều kiện xác nhận phù hợp. Nếu không có đủ dữ liệu, trạng thái nên là `UNKNOWN` hoặc `NEEDS_REVIEW`, không giả định khỏe.
+~~~mermaid
+flowchart TD
+    A[Commit + review] --> B[Build immutable artifact]
+    B --> C[SBOM, provenance, signature]
+    C --> D[Dev deploy]
+    D --> E[Unit/integration/smoke tests]
+    E --> F[Staging promotion cùng digest]
+    F --> G[Contract, load, security, migration checks]
+    G --> H{Staging gates pass?}
+    H -->|No| X[Stop + investigate]
+    H -->|Yes| I[Production approval]
+    I --> J[Canary / progressive rollout]
+    J --> K{Production health gates pass?}
+    K -->|No| R[Pause / rollback / roll forward]
+    K -->|Yes| L[Complete rollout + publish observed release]
+~~~
 
-Rollback cũng không phải lúc nào cũng an toàn. Database migration có thể không tương thích ngược; message đã phát có thể mang schema mới; dữ liệu có thể đã thay đổi. Cần thiết kế expand-and-contract migration, tương thích schema và phương án phục hồi dữ liệu trước khi dựa vào rollback ứng dụng.
+### Gate nên dựa trên bằng chứng nào?
 
-## SLO, cảnh báo và sức khỏe theo môi trường
+- Artifact digest, signature, provenance và SBOM hợp lệ.
+- Unit/integration/contract tests gắn với đúng artifact.
+- Environment config validate theo schema.
+- Migration/backward compatibility được kiểm tra.
+- Staging smoke/load tests đạt acceptance.
+- Approval còn hiệu lực và đúng service/environment/release.
+- Production canary SLI không vượt ngưỡng đã định.
+- Runtime observed digest/config revision khớp desired sau rollout.
 
-### Theo dõi mục tiêu dịch vụ thay vì chỉ đếm lỗi
+**Một gate phải có người sở hữu và lý do.** Không tạo hàng chục bước phê duyệt hình thức mà không có signal có ý nghĩa.
 
-Service Level Indicator (SLI) là phép đo một khía cạnh chất lượng, ví dụ tỷ lệ request thành công hoặc latency. Service Level Objective (SLO) là mục tiêu cho SLI trong một cửa sổ thời gian. Ví dụ, một API có thể đặt mục tiêu 99,9% request thành công trong 30 ngày hoặc p95 latency dưới một ngưỡng đã chọn.
+## 17. Deployment strategies và tác động tới health
 
-SLO cần phản ánh chức năng quan trọng và đối tượng người dùng. Không phải mọi endpoint đều có cùng yêu cầu. Health endpoint nội bộ có thể không đại diện cho chất lượng giao dịch tạo đơn hàng.
+| Chiến lược | Cách hoạt động | Health cần quan sát | Đánh đổi |
+| --- | --- | --- | --- |
+| Rolling update | Thay instance theo từng đợt | Ready/available, errors, capacity | Hai revision có thể cùng chạy |
+| Blue-green | Chuẩn bị môi trường mới rồi chuyển traffic | Full smoke, routing, data compatibility | Cần capacity song song |
+| Canary | Chuyển một phần traffic sang revision mới | SLI theo revision/traffic cohort | Cần traffic split và metrics đủ |
+| Recreate | Dừng bản cũ rồi chạy bản mới | Downtime window, startup/restore | Có khoảng gián đoạn |
+| Shadow traffic | Gửi bản sao request tới revision mới | Latency/errors/output comparison | Phải ngăn side effects |
+| Feature flag rollout | Cùng artifact, bật chức năng theo cohort | Business metrics theo flag | Config/flag drift và tương thích |
 
-### Phân biệt môi trường và mục đích cảnh báo
+### Rolling update không mặc nhiên zero downtime
 
-Development có thể chấp nhận downtime ngắn trong lúc người dùng thử nghiệm. Production thường cần cảnh báo theo mức ảnh hưởng và SLO. Staging cần cảnh báo giúp xác định release gate nhưng không nhất thiết gửi cùng mức paging như production.
+Một Deployment có `maxUnavailable: 0` vẫn có thể kẹt nếu không đủ quota/node capacity để tạo pod mới; readiness sai có thể đưa instance chưa sẵn sàng vào route; database migration có thể làm revision cũ lỗi khi schema thay. Availability phụ thuộc cả **application behavior, runtime capacity, routing và dependencies**.
 
-Nên gắn environment vào metric và dashboard, đồng thời định nghĩa routing alert theo môi trường và mức độ nghiêm trọng. Tránh gửi cảnh báo production tới kênh thử nghiệm hoặc tạo quá nhiều alert ít hành động khiến người vận hành bỏ qua.
+### Canary cần tiêu chí dừng
 
-### Error budget và quyết định phát hành
+Ví dụ: nếu tỷ lệ lỗi hoặc p99 của canary vượt ngưỡng so với stable trong một cửa sổ đủ traffic, rollout pause. Ngưỡng cụ thể cần lấy từ SLO và baseline, không áp số tùy ý. Với traffic thấp, cần synthetic/contract checks bổ sung và không kết luận thống kê từ vài request.
 
-Error budget biểu diễn phần độ tin cậy còn có thể sử dụng trong một cửa sổ SLO. Nếu service tiêu thụ error budget nhanh, tổ chức có thể giảm tốc độ phát hành tính năng và ưu tiên ổn định. Đây là quyết định sản phẩm/vận hành cần có quy tắc rõ, không nên tự động chặn mọi release chỉ dựa trên một chỉ số đơn lẻ.
+## 18. Health gate: phân biệt lỗi rollout với lỗi môi trường
 
-Release gate có thể xem xét SLO, error budget, incident đang mở và sức khỏe dependency trước khi promote. Các điều kiện cần công bố để nhóm phát triển hiểu vì sao release được tiếp tục hoặc tạm dừng.
+Một deployment mới có thể thất bại vì image sai, app startup lỗi, thiếu quota, dependency outage hoặc shared platform issue. Hệ thống phải phân loại nguyên nhân để người đúng xử lý.
 
-## Dashboard và trải nghiệm theo dõi trong Portal
+| Triệu chứng | Dấu hiệu cần xem | Hướng điều tra |
+| --- | --- | --- |
+| Image pull failure | Registry auth, digest/tag, network | Artifact registry/identity |
+| CrashLoopBackOff | App logs, exit code, OOM, config | Application/runtime |
+| Pods Pending | Events, requests, quota, node constraints | Capacity/tenant/platform |
+| Readiness fail | Endpoint, startup, dependencies | Application/health contract |
+| Gateway 503 | Ready backends, route/controller | Runtime/network/gateway |
+| Error rate chỉ ở canary | Release diff, config, dependency use | Application/release owner |
+| Nhiều service cùng lỗi | DNS/CNI/gateway/identity change | Shared platform |
+| Health telemetry mất | Collector/backend/permissions | Observability platform |
+| SLO xấu dù probes xanh | Business path, downstream latency | Service/dependency owner |
 
-Một trang theo dõi ứng dụng qua nhiều môi trường nên giúp người dùng bắt đầu từ câu hỏi, không bắt đầu từ danh sách metric thô.
+### Không tự động rollback chỉ vì mọi metric đỏ
 
-### Trang tổng quan service
+Nếu database outage làm tất cả revisions lỗi, rollback app có thể không giải quyết nguyên nhân và gây thêm load. Health gate cần **reason codes và fault-domain signals**. Một policy có thể pause rollout khi health data không đủ thay vì tuyên bố thành công hoặc rollback mù quáng.
 
-Trang service có thể hiển thị:
+## 19. Rollback, roll-forward và dữ liệu có trạng thái
 
-- Owner, tier, mô tả và liên kết catalog.
-- Phiên bản hiện tại ở từng môi trường.
-- Artifact digest, commit và release ID.
-- Deployment state và application health riêng biệt.
-- Thời điểm triển khai gần nhất và người/hệ thống khởi tạo.
-- SLO, error budget và cảnh báo quan trọng.
-- Dependency và trạng thái sức khỏe liên quan.
-- Dashboard, log, trace, runbook và kênh hỗ trợ.
+Rollback code thường dễ hơn rollback dữ liệu. Nếu revision mới đã ghi schema hoặc side effects mà revision cũ không hiểu, chỉ đổi image digest có thể làm sự cố nặng hơn.
 
-### Trang deployment/release
+### Chiến lược database expand-and-contract
 
-Trang deployment nên cung cấp timeline gồm request, approval, rollout, verification và kết quả. Người dùng cần biết:
+1. **Expand:** thêm cột/bảng/index tương thích với app cũ và mới.
+2. **Deploy compatible code:** code mới có thể chạy với schema cũ/mới trong giai đoạn chuyển.
+3. **Backfill:** chuyển dữ liệu theo batch, theo dõi correctness/lag.
+4. **Switch reads/writes:** chuyển logic khi đã xác minh dữ liệu.
+5. **Contract:** xóa schema cũ sau khi mọi consumer/worker cũ đã được nâng và retention/rollback window cho phép.
 
-- Artifact và config revision nào được triển khai.
-- Môi trường và workload mục tiêu.
-- Chiến lược rollout và tiến độ.
-- Số instance mới/hiện tại sẵn sàng.
-- Các gate đã đạt hoặc chưa đạt.
-- Metric trước và sau triển khai.
-- Quyết định tiếp tục, pause hoặc rollback.
+### Các câu hỏi trước khi rollback
 
-### Trạng thái cần giải thích được
+- Revision cũ có đọc được schema hiện tại không?
+- Worker revision mới đã xử lý message nào và side effect nào?
+- Có event format mới được publish mà consumer cũ không hiểu?
+- Feature flag đã bật và ghi dữ liệu theo định dạng mới chưa?
+- Có thể rollback config mà không mất secret/binding hoặc policy?
+- Cần roll-forward hotfix hay tắt feature flag thay vì quay image?
 
-Không nên chỉ hiển thị một badge `RED` hoặc `GREEN`. Hãy cho biết tín hiệu nào làm trạng thái chuyển đổi, ngưỡng áp dụng, thời điểm cập nhật và hành động gợi ý. Nếu dữ liệu telemetry mất, cần hiển thị `UNKNOWN` hoặc cảnh báo về độ mới thay vì tiếp tục dùng trạng thái cũ mà không giải thích.
+**Không tuyên bố rollback an toàn chỉ vì pipeline hỗ trợ redeploy image trước.** Cần compatibility contract và kế hoạch dữ liệu.
 
-## Bảo mật và quyền truy cập thông tin runtime
+## 20. Release health cho worker: theo dõi cả revision và message correctness
 
-Thông tin phiên bản và sức khỏe có thể tiết lộ kiến trúc, lỗ hổng, endpoint hoặc trạng thái hệ thống. Portal và API cần áp dụng quyền theo service, team, environment và vai trò.
+Khi rollout worker, old/new consumers có thể cùng tham gia consumer group. Điều đó ảnh hưởng rebalance, partition ownership, throughput và message semantics.
 
-Các nguyên tắc gồm:
+### Gate cần có
 
-- Người dùng chỉ xem chi tiết service và môi trường trong phạm vi được phép.
-- Production log, trace và deployment event có thể cần quyền cao hơn metadata catalog chung.
-- Không hiển thị secret, token, connection string hoặc dữ liệu cá nhân trong dashboard.
-- Artifact registry và deployment controller cần xác minh nguồn artifact và quyền promote.
-- Audit các thao tác deploy, pause, rollback, thay đổi config và override gate.
-- Dùng workload identity có quyền tối thiểu cho collector và deployment agent.
-- Giới hạn retention và truy cập telemetry theo chính sách dữ liệu.
-- Tránh đưa thông tin nhạy cảm vào metric labels hoặc URL dashboard có thể chia sẻ rộng.
+- Artifact digest và config revision đúng.
+- Queue/topic binding đúng environment và identity.
+- Worker startup và consumer registration thành công.
+- Lag/oldest message age không xấu đi bất thường.
+- Retry/DLQ rate trong ngưỡng theo baseline.
+- Idempotency và event schema compatibility được kiểm tra.
+- Drain/ack behavior đúng khi scale down hoặc rollout.
+- Downstream connection/transaction saturation không tăng quá giới hạn.
 
-Một developer có thể được xem trạng thái tổng quan production của service mình nhưng không nhất thiết có quyền đọc toàn bộ log chứa dữ liệu khách hàng. Phân quyền cần áp dụng xuyên suốt các liên kết từ Portal tới hệ thống observability phía sau.
+### Event schema compatibility
 
-## Ví dụ xuyên suốt: theo dõi `orders-api` từ staging tới production
+Một producer mới có thể thêm field hoặc đổi semantics. Consumer cũ và mới cùng chạy trong quá trình rollout; nên dùng schema evolution tương thích (ví dụ thêm field optional có default phù hợp) hoặc quy trình versioning/event migration riêng. Không dựa vào việc “mọi worker cập nhật cùng lúc” nếu deployment thực tế diễn ra dần.
 
-Nhóm `team-commerce` chuẩn bị phát hành `orders-api` phiên bản `2.8.0`.
+### Business health
 
-**1. Build:** CI tạo artifact từ commit `a1b2c3d4e5f6`, chạy test và scan, sau đó publish image digest `sha256:8b7f...`. Build record liên kết source revision, pipeline run, SBOM và kết quả gate.
+Worker không khỏe chỉ vì có exception. Hãy đo **tỷ lệ hoàn tất đúng, oldest age, số lần retry, DLQ và side effect correctness**. Một worker có thể xử lý message nhanh nhưng tạo duplicate payments; throughput cao khi đó là tín hiệu xấu.
 
-**2. Deploy staging:** Platform tạo deployment `dep-914` dùng digest đó và config revision `cfg-stg-18`. Rollout hoàn tất, readiness đạt và smoke test thành công. Dashboard staging ghi nhận release event để so sánh metric trước/sau.
+## 21. Release health cho scheduled job
 
-**3. Đánh giá:** Trong cửa sổ quan sát, error rate, p95 latency và chỉ số tạo đơn hàng nằm trong ngưỡng. Policy gate và approver cho phép promote. Release view xác nhận staging đang chạy đúng digest được kiểm tra.
+Scheduled job có một phiên bản được deploy nhưng chỉ chạy theo lịch. Health phải phân biệt **job definition**, **lịch đã đăng ký** và **mỗi lần thực thi**.
 
-**4. Deploy production:** Platform tạo deployment `dep-921` dùng cùng digest `sha256:8b7f...` nhưng config revision `cfg-prod-37`. Canary nhận một tỷ lệ traffic nhỏ. Deployment state là `PROGRESSING`; application health ban đầu là `UNKNOWN` vì chưa đủ dữ liệu.
+| Đối tượng | Version/state cần lưu |
+| --- | --- |
+| Job definition | Artifact digest, config revision, runtime profile |
+| Schedule | Cron/timezone/concurrency policy và schedule revision |
+| Run | Run ID, logical period key, start/end, attempt |
+| Output | Destination, validation result, record counts theo phạm vi cho phép |
+| Business completion | Kỳ nghiệp vụ hoàn tất, deadline và owner |
 
-**5. Phát hiện suy giảm:** Sau khi traffic tăng, p95 latency và tỷ lệ lỗi database connection vượt ngưỡng. Portal hiển thị health `DEGRADED`, đánh dấu thời điểm deploy và liên kết trace/log. Nhóm phát hiện cấu hình connection pool trong production không phù hợp với tải.
+### Không gộp schedule healthy với run successful
 
-**6. Quyết định:** Nếu thay đổi cấu hình có thể sửa an toàn, nhóm cập nhật config revision và tiếp tục rollout sau khi kiểm tra. Nếu lỗi gây ảnh hưởng lớn hoặc không thể khắc phục trong thời gian cho phép, rollout được pause và cân nhắc rollback. Quyết định và actor được ghi vào audit.
+Một CronJob có thể được cấu hình đúng nhưng run gần nhất thất bại. Một job chưa đến lịch chạy lần đầu không phải unhealthy chỉ vì chưa có last success. Dashboard cần thể hiện `NOT_RUN_YET`, `SCHEDULED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `MISSED_DEADLINE` hoặc `UNKNOWN` với semantics cụ thể.
 
-**7. Xác minh:** Sau khi sửa, hệ thống theo dõi metric, readiness, dependency và SLO trong cửa sổ đã định. Portal hiển thị artifact digest, config revision, deployment state và application health riêng biệt để nhóm xác nhận trạng thái thực tế.
+### Re-run và backfill
 
-Ví dụ này cho thấy cùng một artifact có thể được promote qua các môi trường, nhưng sức khỏe production vẫn cần được đánh giá từ traffic và dependency thực tế. Việc deploy thành công không đồng nghĩa release đã khỏe.
+Run lại cùng kỳ cần logical period key và idempotency để tránh ghi kết quả hai lần. Khi deploy revision mới, các job cũ đang chạy có thể tiếp tục hoặc bị terminate theo policy. Cần ghi **run artifact digest** riêng; catalog job definition mới không có nghĩa mọi historical run đã dùng revision mới.
 
-## Các chỉ số đánh giá chất lượng theo dõi
+## 22. Theo dõi dependency và compatibility giữa các dịch vụ
 
-Đội Platform nên đo cả chất lượng dữ liệu và hiệu quả vận hành của khả năng theo dõi:
+Một service khỏe riêng lẻ có thể phụ thuộc một API, database, queue hoặc schema registry đang lỗi. Release management cần lưu **dependency graph và compatibility information**.
 
-| Chỉ số | Ý nghĩa | Câu hỏi giúp trả lời |
-|---|---|---|
-| Version coverage | Tỷ lệ deployment có artifact digest và source revision | Có xác định được phiên bản đang chạy không? |
-| Deployment traceability | Tỷ lệ deployment liên kết được tới build, release và actor | Có truy vết được nguồn gốc thay đổi không? |
-| Health telemetry coverage | Tỷ lệ service có tín hiệu sức khỏe tối thiểu | Có đủ dữ liệu để đánh giá service không? |
-| Telemetry freshness | Độ trễ từ lúc tín hiệu xảy ra tới lúc hiển thị | Dashboard có phản ánh trạng thái gần hiện tại không? |
-| Mean time to detect | Thời gian từ khi sự cố bắt đầu tới khi được phát hiện | Hệ thống quan sát phát hiện vấn đề nhanh đến đâu? |
-| Mean time to identify | Thời gian xác định phiên bản/thay đổi liên quan | Có tìm được nguyên nhân khả dĩ nhanh không? |
-| Rollout failure rate | Tỷ lệ rollout thất bại hoặc phải pause/rollback | Chất lượng release và gate ra sao? |
-| Drift detection coverage | Tỷ lệ drift quan trọng được phát hiện | Có nhìn thấy khác biệt ngoài dự kiến không? |
-| Alert actionability | Tỷ lệ cảnh báo dẫn tới hành động hữu ích | Cảnh báo có nhiễu hoặc thiếu ngữ cảnh không? |
+### Service dependency record
 
-Không nên tối ưu MTTR chỉ bằng cách tự động rollback nhiều hơn. Cần xem xét tính chính xác của phát hiện, tác động tới người dùng và khả năng phục hồi thực tế. Tương tự, telemetry coverage cao không đảm bảo dữ liệu hữu ích nếu metric không gắn với service, environment và version.
+- Consumer service ref và owner.
+- Provider service/data resource ref.
+- Contract/API/event schema version.
+- Environment binding.
+- Authentication/authorization profile.
+- Network route và timeout/retry budget.
+- Compatibility range hoặc supported versions.
+- SLO/criticality và incident links.
 
-## Những sai lầm thường gặp
+### Không tạo một dependency graph chỉ từ hostname
 
-- **Chỉ hiển thị application version**: không biết artifact digest hoặc commit thực tế. Hãy liên kết version với build, artifact và deployment.
-- **Dùng tag mutable làm bằng chứng duy nhất**: tag có thể trỏ sang image khác. Hãy lưu digest bất biến.
-- **Build lại ở từng môi trường**: artifact có thể khác nhau dù cùng source revision. Hãy build một lần và promote cùng artifact khi quy trình cho phép.
-- **Gộp deployment state và health state**: rollout hoàn tất có thể bị hiểu nhầm là ứng dụng khỏe. Hãy theo dõi hai trạng thái riêng.
-- **Coi Pod Ready là sức khỏe nghiệp vụ**: request vẫn có thể lỗi do dependency hoặc logic. Hãy kết hợp tín hiệu ứng dụng và business.
-- **Không gắn telemetry với deployment/version**: khó xác định thay đổi nào trùng thời điểm sự cố. Hãy thêm metadata chuẩn và release event.
-- **Dùng metric label cardinality cao**: commit hoặc request ID có thể làm hệ thống metric tăng chuỗi thời gian quá lớn. Hãy đặt giá trị chi tiết vào log/trace.
-- **So sánh môi trường mà không có baseline**: khác biệt cấu hình hợp lệ bị coi là drift. Hãy định nghĩa thuộc tính nào cần giống nhau theo từng environment.
-- **Rollback tự động theo một metric nhiễu**: có thể làm gián đoạn thêm. Hãy dùng cửa sổ quan sát và điều kiện có chất lượng.
-- **Bỏ qua migration và compatibility**: rollback ứng dụng có thể không tương thích với schema hoặc message đã thay đổi. Hãy thiết kế chuyển đổi dữ liệu theo giai đoạn.
-- **Hiển thị trạng thái cũ khi telemetry mất**: người dùng tưởng service vẫn khỏe. Hãy hiển thị độ mới và trạng thái `UNKNOWN` khi thiếu dữ liệu.
-- **Công khai log production cho mọi người**: có thể lộ dữ liệu nhạy cảm. Hãy áp dụng quyền ở Portal và hệ thống observability.
+Hostname có thể trỏ gateway, alias hoặc load balancer dùng chung; nó không nói API consumer đang dùng contract nào. Dựa trên explicit service references, catalog relations, runtime bindings và telemetry có kiểm soát. Tránh tự suy dependency từ mọi network connection vì có thể tạo dữ liệu sai và rò thông tin.
 
-## Checklist triển khai khả năng theo dõi phiên bản và sức khỏe
+### Promotion cần kiểm tra consumer compatibility
 
-- [ ] Service ID và environment ID ổn định, được dùng nhất quán trong catalog và telemetry.
-- [ ] Source revision, build ID, artifact digest, release ID và deployment ID được liên kết.
-- [ ] Artifact được xác minh nguồn gốc và dùng digest bất biến khi triển khai.
-- [ ] Desired state và actual state được phân biệt.
-- [ ] Deployment state và application health được hiển thị riêng.
-- [ ] Có health signal ở lớp infrastructure, workload, application, dependency và traffic phù hợp.
-- [ ] Liveness, readiness và startup probe có mục đích cùng ngưỡng rõ ràng.
-- [ ] Log, metric và trace có service/environment/version metadata nhất quán.
-- [ ] Metric labels được kiểm soát cardinality; dữ liệu chi tiết dùng log/trace khi phù hợp.
-- [ ] Release event được đánh dấu trên dashboard để đối chiếu với thay đổi telemetry.
-- [ ] Có baseline để so sánh artifact và cấu hình giữa các môi trường.
-- [ ] Rollout strategy, release gate, pause và rollback có điều kiện rõ ràng.
-- [ ] SLO, alert routing và error budget phù hợp với mục đích từng môi trường.
-- [ ] Portal cung cấp owner, trạng thái, thời điểm cập nhật, dashboard, log, trace và runbook.
-- [ ] Quyền truy cập telemetry và audit phù hợp với độ nhạy của môi trường.
-- [ ] Có chỉ số đo version coverage, health coverage, freshness và hiệu quả phát hiện.
+Khi `orders-api` đổi response field hoặc event schema, staging gate nên kiểm tra consumer contracts. Một provider release có thể khỏe nhưng phá consumer. Version API, semantic compatibility và deprecation window phải được định nghĩa bởi service owner.
 
-Theo dõi phiên bản và sức khỏe qua nhiều môi trường giúp đội phát triển biết chính xác thay đổi nào đang chạy và đội vận hành hiểu hệ thống đang hoạt động ra sao. Khi artifact, deployment, cấu hình và telemetry được liên kết bằng định danh nhất quán, Platform có thể hỗ trợ promote có kiểm soát, phát hiện drift, điều tra sự cố và đưa ra quyết định rollout dựa trên bằng chứng. Người dùng nhận được một bức tranh rõ ràng từ commit tới runtime, thay vì phải ghép thông tin từ nhiều công cụ rời rạc.
+## 23. Health và version theo nhiều environment
+
+Không nên chỉ có một cột `version` và `health` ở service catalog. Một service có thể chạy artifact digest A ở dev, B ở staging, A ở production trong quá trình rollback/canary. Cần **inventory theo environment và revision**.
+
+### Bảng tổng hợp minh họa
+
+| Environment | Desired release | Observed artifact | Rollout | Health | Ghi chú |
+| --- | --- | --- | --- | --- | --- |
+| Development | `release-3.4.0` | Digest A | Complete | Healthy | Smoke pass |
+| Staging | `release-3.4.0` | Digest A | Complete | Degraded | Latency gate cảnh báo |
+| Production | `release-3.3.2` | Digest B | Stable | Healthy | Release mới chưa promote |
+| Production canary | `release-3.4.0` | Digest A trên cohort nhỏ | Paused | Unhealthy | Error gate vượt ngưỡng |
+
+Các giá trị chỉ minh họa cách biểu diễn. Không thể kết luận release `3.4.0` “đã production” chỉ vì một canary cohort đang chạy. Phải thể hiện **phần trăm traffic/instances**, cohort và stable revision.
+
+### Promotion matrix
+
+Mỗi môi trường có thể yêu cầu evidence khác nhau:
+
+- Dev: build, unit, integration và smoke.
+- Staging: consumer contract, load, migration, security và operational tests.
+- Production: approval, policy freshness, canary SLI, rollout capacity và rollback readiness.
+
+Không bỏ qua môi trường vì “đã deploy dev” hoặc “staging xanh” nếu production có policy/data/network khác.
+
+## 24. API tự phục vụ cho version inventory và health status
+
+IDP có thể cung cấp các thao tác query và promotion:
+
+~~~text
+GET  /v1/services/{serviceRef}/releases
+GET  /v1/services/{serviceRef}/environments
+GET  /v1/deployments/{deploymentId}
+GET  /v1/services/{serviceRef}/health
+POST /v1/releases/{releaseId}/promotions/validate
+POST /v1/releases/{releaseId}/promotions/apply
+GET  /v1/operations/{operationId}
+~~~
+
+Đây là endpoint **minh họa**. API thật cần authn/authz theo service/environment và trả metadata được phép xem.
+
+### Response cần phân biệt
+
+- **Requested:** user muốn promote release nào.
+- **Approved:** release/evidence đã đạt policy gate chưa.
+- **Desired:** control plane đang hướng runtime tới trạng thái nào.
+- **Observed:** provider đang chạy artifact/config nào.
+- **Health:** dữ liệu đo mới nhất và trạng thái theo SLI.
+- **Freshness:** timestamp, nguồn, cửa sổ và dữ liệu thiếu.
+- **Operation:** đang chờ, apply, verifying, ready, partial failure hoặc blocked.
+
+### Idempotency và revision
+
+Promotion retry cùng idempotency key/payload phải trả cùng operation; cùng key nhưng payload khác bị từ chối. Nếu production revision thay đổi sau khi plan được tạo, API cần conflict/re-plan. Approval phải gắn release, environment, diff và thời hạn, không tái sử dụng tùy ý.
+
+## 25. Rollout status machine và health gate
+
+Một deployment operation nên có state machine rõ:
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> REQUESTED
+    REQUESTED --> VALIDATED
+    VALIDATED --> APPROVAL_PENDING
+    APPROVAL_PENDING --> APPLYING
+    VALIDATED --> APPLYING
+    APPLYING --> PROGRESSING
+    PROGRESSING --> VERIFYING
+    VERIFYING --> READY
+    PROGRESSING --> PAUSED
+    VERIFYING --> PAUSED
+    PAUSED --> ROLLING_BACK
+    PAUSED --> ROLLING_FORWARD
+    ROLLING_BACK --> RECOVERED
+    ROLLING_FORWARD --> VERIFYING
+    APPLYING --> PARTIAL_FAILURE
+    PROGRESSING --> PARTIAL_FAILURE
+    PARTIAL_FAILURE --> RECONCILING
+    RECONCILING --> VERIFYING
+    VALIDATED --> BLOCKED
+    APPROVAL_PENDING --> BLOCKED
+~~~
+
+Đây là **state model tham khảo**. Một hệ thống thật cần trạng thái terminal/cancelled và semantics retry phù hợp. Không chuyển `READY` chỉ vì controller báo apply success; health gates và observed version phải đạt.
+
+### Gate cần có
+
+- Desired artifact digest được provider quan sát.
+- Các instance/replicas đạt readiness theo workload contract.
+- Smoke/synthetic check từ network vantage phù hợp.
+- SLI canary nằm trong ngưỡng đã định, với lượng traffic đủ.
+- Dependency health không có dấu hiệu gây hại do release.
+- Runtime config/schema revision đúng.
+- Evidence đủ mới và approval còn hiệu lực.
+
+Nếu telemetry mất hoặc stale, kết quả nên là `UNKNOWN`/`PAUSED` hoặc trạng thái cần xác minh, không tự coi pass.
+
+## 26. Xử lý partial failure và reconcile
+
+Một promotion có thể thành công một phần: desired state đã cập nhật nhưng một số pods chưa chạy; gateway đã chuyển traffic nhưng catalog chưa cập nhật; release record tạo xong nhưng health verifier timeout.
+
+### Nguyên tắc
+
+1. Ghi operation ID trước side effects.
+2. Lưu resource IDs và từng step status.
+3. Retry step idempotent thay vì chạy lại toàn bộ pipeline mù quáng.
+4. Readback provider trước khi tạo lại resource.
+5. Không xóa resource/data đã handoff chỉ vì một bước phụ thất bại.
+6. Phân biệt app failure, platform failure, policy deny và telemetry unavailable.
+7. Có timeout/escalation và owner cho operation stuck.
+
+### Ví dụ
+
+Nếu deployment đã chạy đúng digest nhưng catalog API timeout, operation có thể là `RUNTIME_VERIFIED_CATALOG_PENDING`. Sau khi catalog phục hồi, reconciler cập nhật metadata từ observed state. Không deploy lại chỉ để làm catalog xanh.
+
+Nếu một pod không pull được image, observed state vẫn là digest cũ hoặc pod chưa có image; không gán desired release mới cho toàn service. Portal nên hiển thị số replicas theo revision và reason.
+
+## 27. Rollback và phục hồi dựa trên health evidence
+
+Rollback trigger nên được định nghĩa trước rollout:
+
+- Error rate tăng vượt ngưỡng trong cửa sổ đủ traffic.
+- Latency p95/p99 vượt SLO hoặc baseline đã phê duyệt.
+- Canary business outcome giảm, ví dụ đơn hàng tạo thành công giảm.
+- Worker oldest message age tăng liên tục, DLQ/retry bất thường.
+- Job deadline miss hoặc output validation fail.
+- Dependency saturation tăng do release.
+- Security/policy violation xuất hiện.
+
+### Quy trình quyết định
+
+1. Pause rollout và giữ evidence theo revision/cohort.
+2. Xác định sự cố do app revision, config, dependency hay shared platform.
+3. Kiểm tra tương thích schema/dữ liệu trước khi rollback.
+4. Nếu rollback an toàn, chuyển traffic/deploy revision cũ và quan sát.
+5. Nếu rollback không an toàn, ưu tiên roll-forward/hotfix hoặc disable feature qua cơ chế hợp lệ.
+6. Xác minh business recovery và update catalog/incident record.
+
+**Không rollback một shared platform controller chỉ vì một app release lỗi** nếu bằng chứng không chỉ ra shared controller là nguyên nhân. Ngược lại, nếu nhiều service đồng thời lỗi sau platform rollout, phải đánh giá platform fault domain.
+
+## 28. Drift và freshness: version hiển thị phải có thể tin cậy
+
+Drift có thể xuất hiện giữa Git desired, release record, runtime observed và catalog. Một service catalog không có timestamp/source có thể tạo cảm giác chắc chắn giả.
+
+| Trạng thái | Ví dụ | Xử lý |
+| --- | --- | --- |
+| Desired = observed | Digest/config đúng | Bình thường |
+| Desired mới, observed cũ | Rollout chưa hoàn tất | Hiển thị progressing |
+| Observed khác desired ngoài rollout | Manual mutation/controller drift | Reconcile và audit |
+| Catalog stale | Catalog ingest lỗi | Đánh dấu freshness unknown |
+| Runtime inventory thiếu | API provider lỗi/permission | Không tuyên bố version verified |
+| Approved rollback | Observed quay về release cũ theo operation | Ghi lịch sử và reason |
+| Canary cohort khác stable | Hai digest cùng tồn tại có chủ đích | Hiển thị theo cohort/traffic |
+
+### Không xóa drift hợp lệ
+
+HPA thay current replicas theo tải không phải drift của application release. Canary có hai digest cùng tồn tại là điều được thiết kế. Một approved exception có thể chạy config khác profile default. Hệ thống phải so sánh **đúng field owner và desired semantics**, không chỉ diff toàn bộ YAML.
+
+### Độ mới dữ liệu
+
+Mỗi observation nên có:
+- `observedAt` và nguồn provider/collector.
+- Environment, cluster/region và cohort.
+- Artifact digest/config revision.
+- Health signal và time window.
+- Trạng thái telemetry: fresh, stale, missing hoặc delayed.
+
+Nếu provider API không truy cập được, UI nên nói **không thể xác minh trạng thái hiện tại** thay vì giữ badge Healthy vô thời hạn.
+
+## 29. Bảo mật và quyền truy cập vào version/health metadata
+
+Release metadata có thể chứa thông tin nội bộ: repository, build topology, package vulnerabilities, internal endpoints, environment names hoặc incident details. Catalog và API cần phân quyền theo audience.
+
+### Các nguyên tắc
+
+- Public endpoint chỉ expose version information đã được phê duyệt; tránh tiết lộ commit/build internals không cần thiết.
+- SBOM, provenance và vulnerability details chỉ hiển thị cho vai trò được phép.
+- Không lưu secret values hoặc token trong release manifest, logs và evidence.
+- Deployment approval phải ghi actor/approver thật, scope và expiry.
+- Artifact signature verification dùng trust roots do platform quản lý.
+- Health checks không tiết lộ stack trace, dependency credentials hoặc customer data.
+- Metrics labels tránh thông tin nhận dạng cá nhân và cardinality không kiểm soát.
+- Audit records có retention, integrity và access policy rõ.
+
+### Health endpoint public
+
+Một endpoint `/healthz` công khai có thể tiết lộ dependency names, cluster names hoặc trạng thái hệ thống. Cân nhắc public liveness đơn giản, internal readiness/dependency diagnostics và authenticated operations endpoint. Không dùng một endpoint debug chứa chi tiết nội bộ cho mọi consumer.
+
+## 30. Metrics và dashboard: nhìn release, runtime và business cùng nhau
+
+| Nhóm | Metric gợi ý | Câu hỏi |
+| --- | --- | --- |
+| Release flow | Build-to-dev, dev-to-staging, staging-to-prod duration | Promotion có bị tắc? |
+| Deployment | Success/failure, duration, rollback rate, stuck operations | Runtime apply có đáng tin? |
+| Version inventory | Desired/observed digest coverage, stale catalog count | Có biết phiên bản thật? |
+| Artifact security | Signature/provenance/SBOM coverage, scan freshness | Artifact có đủ bằng chứng? |
+| Online health | Request success, p95/p99, traffic, saturation | Người dùng có nhận dịch vụ tốt? |
+| Worker health | Lag, oldest age, throughput, retry/DLQ | Công việc có hoàn tất kịp? |
+| Job health | Last successful period, duration, missed deadline | Kỳ nghiệp vụ có bị bỏ? |
+| Canary | Error/latency delta theo cohort | Release mới có gây regression? |
+| Dependency | DB connections, broker throttle, downstream errors | Nguyên nhân nằm ở đâu? |
+| Platform | DNS/gateway/collector availability | Shared capability có khỏe? |
+| Developer experience | Time to first verified deployment, support tickets | Golden path có hữu ích? |
+
+Định nghĩa metric phải thống nhất đơn vị, labels, aggregation và source. Tránh đếm deployment success chỉ bằng pipeline exit code. Một operation có thể thành công ở CI nhưng fail ở provider; một rollout có thể đạt runtime readiness nhưng business SLI xấu.
+
+### Dashboard nên cho drill-down
+
+- Service summary theo môi trường.
+- Release timeline và artifact evidence.
+- Deployment operation và từng revision/cohort.
+- Health signals/SLI/SLO và thời điểm observation.
+- Dependencies và platform capability versions.
+- Runbook, incident và owner.
+
+Không đưa raw order ID, customer ID, token hoặc request ID thành labels. Dùng correlation ID trong logs/traces có kiểm soát và phân quyền.
+
+## 31. Kiểm thử release/version/health xuyên môi trường
+
+### Ma trận kiểm thử
+
+| Test | Bằng chứng mong đợi |
+| --- | --- |
+| Source-to-artifact linkage | Digest liên kết đúng commit/build |
+| Immutable artifact promotion | Cùng digest được dùng ở dev/staging/prod |
+| Signature/provenance | Xác minh builder/trust identity và source |
+| SBOM/policy freshness | Evidence gắn digest và còn trong freshness window |
+| Environment config validation | Schema và bindings đúng từng môi trường |
+| Desired/observed inventory | Provider readback khớp sau rollout |
+| Readiness/liveness | Semantics đúng, không tạo restart storm |
+| Synthetic access | Đúng DNS/TLS/auth từ vantage được chọn |
+| SLI canary | Gate theo traffic cohort và cửa sổ hợp lệ |
+| Worker compatibility | Event schema, idempotency, redelivery |
+| Scheduled job correctness | Logical period, deadline, output validation |
+| Database migration | App cũ/mới tương thích trong giai đoạn chuyển |
+| Rollback rehearsal | Code/config/data có phương án an toàn |
+| Partial failure | Reconcile không tạo duplicate resources |
+| Stale telemetry | Status chuyển UNKNOWN/PAUSED thay vì giả định pass |
+| Catalog correctness | Version/health có source và observedAt |
+| Access control | Consumer không được phép không xem metadata nhạy cảm |
+
+### BDD: promote cùng digest
+
+~~~text
+Given: release R chứa artifact digest D và evidence đã được xác minh
+And:   dev đã chạy D và đạt smoke/contract tests
+When:  release R được promote sang staging rồi production
+Then:  các môi trường quan sát cùng artifact digest D
+And:   mỗi environment dùng config revision và secret bindings riêng
+And:   mọi deployment lưu release ID, approval và observed revision
+And:   promotion bị chặn nếu artifact digest thay đổi hoặc evidence không hợp lệ
+~~~
+
+### BDD: health gate canary
+
+~~~text
+Given: production stable đang chạy digest A
+And:   canary cohort nhận digest B
+And:   health gates theo SLO đã được định nghĩa
+When:  canary error rate/latency/business outcome vượt ngưỡng
+Then:  rollout tự pause theo policy
+And:   catalog hiển thị A stable, B canary và reason
+And:   operator có evidence để rollback hoặc roll forward
+And:   release B không được đánh dấu production-wide READY
+~~~
+
+### BDD: telemetry mất
+
+~~~text
+Given: deployment đang trong giai đoạn verifying
+And:   health collector không gửi dữ liệu mới trong freshness window
+When:  gate cần đánh giá SLI canary
+Then:  kết quả chuyển UNKNOWN hoặc PAUSED
+And:   hệ thống không tuyên bố health PASS
+And:   operation nêu nguồn telemetry và observedAt cuối cùng
+~~~
+
+Chạy load/fault tests trong sandbox/tenant giới hạn; production experiments cần chương trình riêng, blast-radius limits và phê duyệt.
+
+## 32. Tình huống tổng hợp: release Checkout qua ba môi trường
+
+**Bối cảnh:** đội Checkout sở hữu `orders-api` và `payment-events-worker`; Finance sở hữu `daily-reconciliation`. IDP cung cấp project templates, runtime profiles, service catalog, self-service promotion API và telemetry.
+
+### Bước 1 — Build release
+
+Commit `8f42a6d` được review và build bởi trusted builder. CI tạo image digest D, SBOM, provenance và signature. Release record `orders-api-2026.12.01.3` liên kết tất cả evidence.
+
+### Bước 2 — Deploy dev
+
+IDP deploy D vào development với database dev và workload identity dev. Smoke tests, health checks và consumer contract tests chạy. Catalog hiển thị desired/observed digest D, config dev revision và runtime profile. Nếu readiness fail, dev operation không được coi là verified chỉ vì build xanh.
+
+### Bước 3 — Promote staging
+
+Cùng digest D được promote vào staging. Config staging sử dụng endpoint/database riêng; không copy secret dev. Staging chạy load test, API contract, event compatibility, migration rehearsal và worker redelivery tests. Nếu p99 hoặc queue age vượt acceptance, promotion dừng.
+
+### Bước 4 — Approval production
+
+Production approval gắn release ID, digest D, config revision, change summary, risk, test evidence và thời hạn. Policy kiểm tra signature/provenance freshness, vulnerability exceptions, runtime profile, quota và dependency compatibility.
+
+### Bước 5 — Canary production
+
+Gateway chuyển một cohort nhỏ sang digest D hoặc rollout controller thay một phần instances. Catalog hiển thị stable digest cũ và canary digest D riêng. Health gate đo request error/latency, database saturation và business order outcomes. Nếu health data stale, rollout pause; không lấy kết quả xanh cũ để cho qua.
+
+### Bước 6 — Hoàn tất hoặc phục hồi
+
+Nếu gates đạt, tăng traffic và cập nhật observed production release. Nếu lỗi, pause và đánh giá rollback tương thích schema. Nếu migration đã thay đổi dữ liệu không thể đảo, roll-forward/hotfix có thể an toàn hơn. Catalog lưu cả history và recovery action.
+
+### Bước 7 — Theo dõi sau release
+
+Trong thời gian quan sát, theo dõi error budget, queue lag, DLQ, job deadline và dependency health. Release không kết thúc khi pipeline xanh; nó kết thúc khi **runtime và business outcomes đã được xác minh theo contract**.
+
+## 33. Các phản mẫu thường gặp
+
+| Phản mẫu | Hậu quả | Cách thay thế |
+| --- | --- | --- |
+| Chỉ ghi tag `latest` | Không xác định chính xác bytes đang chạy | Pin digest + source/build metadata |
+| Build lại ở mỗi environment | Dev/staging/prod có thể dùng artifact khác | Build once, promote immutable artifact |
+| Pipeline xanh = production healthy | Bỏ qua provider/traffic/business failures | Runtime readback + SLI gates |
+| Một field version duy nhất ở catalog | Che mất config/release/cohort khác nhau | Version inventory theo environment/revision |
+| Readiness 200 = business healthy | API có thể trả lỗi nghiệp vụ | SLI và business outcome checks |
+| Không ghi health timestamp | Badge stale nhưng vẫn xanh | Freshness và UNKNOWN |
+| Rollback chỉ đổi image | Schema/data/event có thể không tương thích | Expand-contract và recovery plan |
+| Canary tổng hợp với stable | Regression cohort bị che | Health theo revision/traffic split |
+| Worker chỉ đo CPU | Lag/DLQ và correctness bị bỏ qua | Backlog, age, retry, idempotency |
+| Job exit 0 = kỳ nghiệp vụ thành công | Output sai hoặc thiếu period | Output/business validation |
+| Scan pass một lần là đủ | Threat/evidence cũ | Re-evaluate theo freshness policy |
+| Catalog tự dựng URL/version | Metadata sai hoặc stale | Provider/CI source-of-truth ingest |
+| Telemetry mất vẫn pass gate | Rollout không có bằng chứng | UNKNOWN/PAUSED |
+| Rollback tự động mọi lỗi | Có thể làm dữ liệu hoặc dependency xấu hơn | Fault-domain classification |
+| Ghi secret vào release manifest | Lộ credential trong catalog/logs | Secret references và workload identity |
+
+## 34. Checklist triển khai theo dõi version và health xuyên môi trường
+
+### Version và artifact
+
+- [ ] Có source commit, build ID, immutable artifact digest và release ID.
+- [ ] Artifact provenance, signature, SBOM và scan evidence gắn với digest.
+- [ ] Cùng artifact được promote qua các môi trường hoặc có lý do rõ cho build khác.
+- [ ] Application config/runtime profile/secret binding được version hóa riêng.
+- [ ] Không dùng mutable tag làm bằng chứng duy nhất về version đang chạy.
+
+### Deployment và promotion
+
+- [ ] Deployment record có desired/observed revision, actor, approval và operation ID.
+- [ ] Promotion gates theo environment, artifact evidence, compatibility và health.
+- [ ] Canary/rolling/blue-green có SLI gates và tiêu chí pause/rollback.
+- [ ] Database/event migration có compatibility và recovery plan.
+- [ ] Partial failures có idempotency, reconciliation và resource readback.
+
+### Health và observability
+
+- [ ] Tách process, readiness, workload, service, business và platform health.
+- [ ] Online, worker, job có health contract/SLI phù hợp.
+- [ ] Synthetic checks ghi vantage point, identity, endpoint và timestamp.
+- [ ] Health status có freshness; stale/missing data chuyển UNKNOWN.
+- [ ] Canary health theo revision/cohort, không bị stable che khuất.
+- [ ] Catalog hiển thị environment, artifact/config/runtime version, health và source.
+- [ ] Metrics không chứa secrets/PII hoặc labels cardinality không kiểm soát.
+
+### Governance và DX
+
+- [ ] API phân biệt requested/approved/desired/observed/health.
+- [ ] Approval gắn release, environment, diff, evidence và expiry.
+- [ ] Developer có links tới logs, metrics, traces, runbook và owner.
+- [ ] Service catalog chỉ công bố thông tin theo quyền và độ mới.
+- [ ] Có tests cho promotion, canary, rollback, telemetry outage và drift.
+- [ ] Có quy trình xử lý dependency/platform incidents riêng với app incidents.
+
+### Câu hỏi tự luyện
+
+1. Vì sao Git tag `v2.4.1` không đủ để chứng minh production đang chạy đúng nội dung đã kiểm thử?
+2. Nếu dev và staging có cùng digest nhưng config revision khác, đó có phải vi phạm nguyên tắc promote cùng artifact không?
+3. Một pod readiness pass nhưng API error rate tăng thì health tổng hợp nên hiển thị thế nào?
+4. Tại sao một health check từ cluster không chứng minh endpoint public/private đang truy cập được từ mọi consumer?
+5. Khi canary và stable chạy hai digest, catalog cần biểu diễn thông tin gì để không gây hiểu nhầm?
+6. Vì sao database migration có thể khiến rollback image cũ không an toàn?
+7. Nếu health telemetry mất trong rollout, tại sao gate không nên coi là pass?
+8. Worker throughput tăng nhưng DLQ và duplicate side effects cũng tăng, release có healthy không?
+9. Job chưa tới lịch chạy lần đầu nên được hiển thị trạng thái nào?
+10. Làm thế nào để phân biệt desired version mới với observed version cũ sau image pull failure?
+
+**Kết luận:** theo dõi phiên bản và sức khỏe của ứng dụng qua nhiều môi trường là khả năng nền tảng giúp **biết chính xác điều gì đã được phát hành, điều gì thực sự đang chạy và dịch vụ đang đáp ứng mục tiêu nào**. IDP cần liên kết source revision, artifact digest, evidence, config/runtime profile, deployment operation và observed health; hỗ trợ promote cùng artifact qua dev, staging và production; đồng thời cung cấp health gates phù hợp với API, worker và scheduled job. Khi version inventory, service catalog, SLI/SLO, rollout và recovery cùng dùng một hợp đồng có thể kiểm chứng, developer có thể tự phục vụ nhanh hơn và đội vận hành có đủ bằng chứng để phát hiện, khoanh vùng và phục hồi sự cố an toàn.

@@ -1,1039 +1,1280 @@
 # Phân biệt mặc định an toàn với quy tắc bắt buộc không được ghi đè
 
-Một Internal Developer Platform (IDP) phục vụ nhiều team cần cho developer đủ quyền tự phục vụ để tạo service, chọn runtime, cấp database, cấu hình network và triển khai workload. Nếu mọi lựa chọn đều phải qua platform team, tốc độ delivery giảm và platform trở thành hàng đợi phê duyệt. Tuy nhiên, nếu mỗi team có thể tự thay đổi mọi thiết lập, nền tảng sẽ khó giữ được ranh giới bảo mật, yêu cầu tuân thủ, tính ổn định và khả năng vận hành thống nhất.
+## 1. Một template có mã hóa mặc định chưa có nghĩa dữ liệu được bảo vệ
 
-Cách cân bằng là phân biệt rõ **mặc định an toàn (safe default)** với **quy tắc bắt buộc không được ghi đè (non-overridable rule hoặc hard guardrail)**. Safe default là lựa chọn được áp dụng khi người dùng không khai báo giá trị khác. Nó giúp phần lớn workload bắt đầu từ cấu hình tốt và giảm số quyết định phải đưa ra. Một override hợp lệ có thể thay đổi default trong phạm vi policy cho phép. Hard guardrail là điều kiện bắt buộc; cấu hình ở cấp team, service, environment, template hoặc request không thể làm điều kiện đó mất hiệu lực.
+Trong **Internal Developer Platform (IDP)**, lập trình viên có thể chọn template để tạo service, yêu cầu database, cấp tài nguyên, tạo preview environment và triển khai theo **golden paths**. Đội platform thường muốn mọi người dùng những lựa chọn ít rủi ro nhất mà không phải đọc hàng chục trang tiêu chuẩn. Vì thế một form tạo PostgreSQL có thể điền sẵn:
 
-Ví dụ, IDP có thể mặc định tạo service với hai replica, ingress private và resource request theo profile tiêu chuẩn. Team có thể tăng replica hoặc chọn profile lớn hơn nếu quota và capacity cho phép. Nhưng quy tắc cấm database production truy cập công khai, bắt buộc mã hóa dữ liệu nhạy cảm hoặc cấm workload vượt tenant boundary phải được thực thi ở mọi cấp. Một form có nút “override” không thể biến các điều kiện này thành tùy chọn.
+- Mã hóa dữ liệu khi lưu: bật.
+- Endpoint mạng: private.
+- Backup: theo profile tiêu chuẩn.
+- Vùng triển khai: một region đã phê duyệt.
+- Thời hạn preview: 72 giờ.
+- Kích thước database: small.
+- Owner team và nhãn cost center: suy ra từ service catalog.
 
-Trong DEVOPS_INTERNAL_DEVELOPER_PLATFORM, cách phân loại này cần được thể hiện xuyên suốt từ policy catalog, template, self-service API, portal, CLI, CI/CD tới provider adapter. Developer cần biết giá trị nào chỉ là đề xuất ban đầu, giá trị nào có thể điều chỉnh, giới hạn nào đang áp dụng và lý do một request bị từ chối. Platform owner cần có khả năng chứng minh hard guardrail được thực thi nhất quán, kể cả khi request đến từ automation hoặc đường triển khai ngoài portal.
+Những lựa chọn ấy tạo trải nghiệm tốt, nhưng xuất hiện một câu hỏi quan trọng: **Nếu developer gửi API request trực tiếp để tắt mã hóa hoặc chọn vùng cấm, hệ thống sẽ làm gì?**
 
-## 1. Hai khái niệm và mục đích khác nhau
+Nếu backend vẫn nhận request, đó chỉ là **mặc định an toàn (safe default)**. Nếu tổ chức yêu cầu mọi database production phải mã hóa và không được có public endpoint, quy tắc đó phải là **ràng buộc bắt buộc không được ghi đè bởi tenant**. Nó cần được kiểm tra tại các điểm có thẩm quyền, không chỉ hiển thị trong giao diện.
 
-### 1.1. Safe default
+Bài **“Phân biệt mặc định an toàn với quy tắc bắt buộc không được ghi đè”** thuộc chương **Chính sách đa nhóm** của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Mục tiêu là thiết kế IDP như **một sản phẩm nội bộ tự phục vụ**, nơi developer có cấu hình an toàn dễ dùng, đồng thời các team, sản phẩm và tổ chức không thể vô tình hay cố ý phá những giới hạn nền tảng bắt buộc.
 
-Safe default là giá trị mặc định được chọn để tạo ra kết quả an toàn, dễ vận hành và phù hợp với phần lớn use case khi người dùng không chỉ định rõ. Default giúp giảm cấu hình tùy biến, tránh các giá trị nguy hiểm thường gặp và tạo trải nghiệm nhất quán.
-
-Ví dụ:
-- Tạo service với network exposure ở chế độ private.
-- Bật encryption at rest cho storage profile.
-- Dùng workload identity thay cho static credential.
-- Chọn runtime profile đã được harden.
-- Bật health check, structured logging và baseline telemetry.
-- Đặt replica mặc định theo service tier.
-- Gán resource tag/label cho service, owner, environment và cost center.
-- Chọn retention mặc định cho log hoặc artifact.
-- Đặt resource request/limit theo workload profile.
-- Tạo environment có TTL mặc định cho preview và sandbox.
+Sau bài học, bạn có thể:
 
-Một default tốt có bốn thuộc tính:
-1. An toàn trong tình huống phổ biến.
-2. Có thể được giải thích và truy nguyên nguồn.
-3. Có thể thay đổi bằng một cơ chế được cho phép.
-4. Không che giấu các giới hạn cứng của hệ thống.
+1. Phân biệt **default, recommendation, configurable preference, mandatory invariant, prohibition và exception**.
+2. Ghi chính sách dưới dạng **đầu vào, giá trị hiệu lực, khả năng ghi đè, chủ thể có thẩm quyền và điểm thực thi**.
+3. Thiết kế **policy inheritance** giữa organization, product tenant, team, service và environment.
+4. Cho developer tùy chỉnh trong **miền hợp lệ** mà không mở đường nới guardrail của parent.
+5. Thực thi ràng buộc tại **self-service API, workflow, IaC, CI/CD, GitOps, Kubernetes, cloud provider** và qua đối soát vận hành.
+6. Thiết kế ngoại lệ và break-glass mà **không biến chúng thành bypass ngầm**.
+7. Kiểm thử những đường thường bị bỏ sót: CLI, CI bot, Git PR, direct provider call, rollback template và drift sau triển khai.
 
-Default có thể là giá trị đơn giản như replica bằng 2, nhưng cũng có thể là một profile hoặc một hành vi, chẳng hạn chọn vùng gần workload owner theo danh sách region đã được phép.
+> **Nguyên tắc chính:** Một giá trị tốt được đặt sẵn chỉ giúp người dùng **chọn đúng dễ hơn**; một điều kiện bắt buộc được thực thi đúng mới giúp hệ thống **không chấp nhận lựa chọn sai**.
 
-### 1.2. Non-overridable rule
+## 2. Từ vựng: mặc định, lựa chọn và ràng buộc
 
-Non-overridable rule là điều kiện phải đúng bất kể team, service hoặc environment chọn cấu hình nào. Quy tắc được thực thi tại lớp có thẩm quyền và không bị vô hiệu hóa bởi tham số request, file cấu hình, template fork, annotation hoặc role thông thường của developer.
+Các khái niệm thường bị dùng lẫn khi nói về “policy chuẩn”.
 
-Ví dụ:
-- Database production không được có public endpoint.
-- Dữ liệu thuộc classification yêu cầu mã hóa phải dùng encryption key được phê duyệt.
-- Workload của tenant này không được truy cập secret hoặc network của tenant khác.
-- Không được chạy workload production bằng privileged container ngoài phạm vi được policy cho phép.
-- Chỉ workload identity đã xác thực mới được truy cập provider credential.
-- Audit event bắt buộc phải được lưu theo retention policy.
-- Production resource chỉ được tạo trong region được tổ chức cho phép.
-- Service production phải có owner hợp lệ và liên kết với service catalog.
-- Resource không được vượt qua ranh giới account/project do tổ chức quy định.
-- Pipeline production phải dùng artifact có provenance và chữ ký hợp lệ nếu policy yêu cầu.
+| Khái niệm | Nghĩa | Ví dụ trong IDP | Người dùng được thay? |
+| --- | --- | --- | --- |
+| **Safe default** | Giá trị được chọn nếu không có override hợp lệ | Preview TTL = 24 giờ | Có thể, trong giới hạn chính sách |
+| **Recommendation** | Giá trị hoặc hành vi được khuyến nghị | Dùng database small cho staging | Thường có thể |
+| **Configurable preference** | Lựa chọn của tenant/team/service | Số replicas staging là 2 | Có, nếu còn trong allowed range |
+| **Mandatory requirement** | Điều kiện bắt buộc cho target scope | Production database phải mã hóa | Không thể nới bởi tenant |
+| **Prohibition** | Điều kiện không được xuất hiện | Không được public secret hay dùng region cấm | Không trong phạm vi áp dụng |
+| **Guardrail** | Cơ chế giới hạn lựa chọn/hành động | Cấm cấu hình DB không mã hóa | Có thể là hard hoặc soft; phải ghi rõ |
+| **Soft guidance** | Quy tắc có cảnh báo hoặc review | Chi phí dự báo vượt 80% budget | Hành vi tùy policy |
+| **Exception** | Quyết định có thẩm quyền cho một trường hợp được phép miễn trừ | Tăng storage staging 7 ngày | Chỉ nếu rule cho phép ngoại lệ |
+| **Break-glass** | Đường vận hành khẩn cấp có giới hạn và audit | Rollback production khi portal lỗi | Không là giấy phép vượt mọi invariant |
+| **Effective configuration** | Giá trị sau khi áp defaults và restrictions | TTL thực tế 48 giờ, encryption=true | Là kết quả đánh giá có thể truy vết |
+| **Policy owner** | Bên có quyền quản trị rule/version | Security, platform governance, product owner | Tùy cấp và quyền được ủy quyền |
 
-Một hard guardrail phải có owner, phạm vi áp dụng, lý do, cách kiểm chứng và điểm enforcement. Nó không phải một dòng hướng dẫn trong tài liệu mà developer có thể bỏ qua.
+### 2.1. Một field có thể đồng thời có default và constraint
 
-### 1.3. So sánh nhanh
+Ví dụ với database encryption:
 
-| Tiêu chí | Safe default | Non-overridable rule |
-|---|---|---|
-| Mục đích | Đưa cấu hình ban đầu về lựa chọn an toàn | Giữ một invariant bắt buộc |
-| Khi không khai báo | Tự động áp dụng | Luôn được đánh giá |
-| Có thể override? | Có, nếu policy cho phép | Không qua cơ chế override thông thường |
-| Phạm vi thay đổi | Có thể thay theo profile/team/service | Chỉ có thể thay đổi bởi chủ sở hữu policy qua quy trình quản trị rule |
-| Khi vi phạm | Có thể warning, yêu cầu xác nhận hoặc từ chối tùy policy | Phải deny hoặc chặn action vi phạm |
-| Ví dụ | Replica mặc định là 2 | Không cho production database public |
-| Owner | Platform product/team hoặc domain owner | Security, compliance, platform governance hoặc owner được ủy quyền |
-| Audit | Ghi nhận khi default được thay đổi nếu cần | Ghi nhận mọi lần đánh giá, từ chối và thay đổi rule |
+- **Default:** encryptionEnabled = true nếu request không chỉ định.
+- **Mandatory constraint:** encryptionEnabled phải bằng true với mọi production DB.
+- **Enforcement:** nếu request gửi false, backend **DENY**, không âm thầm thay thành true mà vẫn báo đã áp cấu hình user yêu cầu, trừ khi API contract định nghĩa normalize rõ và trả effective value.
 
-Không nên phân loại một policy dựa trên tên biến như default, required hoặc locked. Cần xác định semantics của nó trong policy model và enforcement engine.
+Vì vậy, **default và mandatory không phải hai giá trị đối lập**. Một field có thể có cả hai, phục vụ hai mục đích: UX thuận tiện và an toàn không thể bỏ.
 
-## 2. Vì sao IDP cần phân biệt hai loại policy
+### 2.2. “Không được ghi đè” là giới hạn quyền quản trị
 
-Nếu default và hard guardrail bị trộn lẫn, hai vấn đề thường xuất hiện.
+Một quy tắc có thể được thay đổi bởi **owner có thẩm quyền ở đúng cấp governance**, qua quy trình review/versioning phù hợp, nhưng **không được tenant-admin hoặc developer ghi đè từ một request hoặc child policy**. Đừng diễn giải “non-overridable” là không bao giờ có thể thay đổi tiêu chuẩn, bất kể chủ sở hữu quản trị và quy định; cũng đừng coi bất kỳ admin nào có tài khoản kỹ thuật là người có quyền thay.
 
-### 2.1. Biến mọi default thành quy tắc cứng
+Với một số quy định pháp lý hoặc tổ chức được xác định là **không có ngoại lệ**, policy owner cũng không được dùng tuyến exception thông thường để vượt nó; thay đổi chính sách gốc phải tuân theo cấp thẩm quyền cao hơn và quy trình hợp lệ, nếu có.
 
-Khi mọi giá trị đều bị khóa, platform team phải xử lý cả các yêu cầu hợp lệ như tăng replica, chọn storage class phù hợp hoặc thay đổi log retention theo nhu cầu dịch vụ. Developer phải xin exception cho các thay đổi bình thường. Kết quả là:
-- Nhiều ticket và approval không tạo thêm giá trị.
-- Team tìm cách né platform hoặc tạo resource bên ngoài.
-- Default không còn được cải tiến vì thay đổi đòi hỏi quy trình nặng.
-- Platform mất khả năng đáp ứng use case đặc thù.
+## 3. Một ví dụ xuyên bài: tạo managed PostgreSQL
 
-### 2.2. Biến hard guardrail thành default có thể bỏ qua
+Giả sử product tenant **checkout** có hai team **checkout-backend** và **checkout-frontend**. Nhóm backend dùng self-service API để cấp PostgreSQL ở staging, sau đó ở production.
 
-Nếu quy tắc bảo mật chỉ được điền sẵn trong template, một team có thể fork template, bỏ annotation hoặc gọi API khác để loại bỏ nó. Khi đó:
-- Cùng một service có thể được tạo theo nhiều mức bảo vệ.
-- Quy tắc bị bypass qua CI/CD hoặc provider API.
-- Audit không thể chứng minh mọi workload tuân thủ.
-- Shared platform chịu rủi ro từ cấu hình yếu nhất.
+### 3.1. Bảng chính sách minh họa
 
-### 2.3. Thiết kế theo mức độ bắt buộc
+| Thuộc tính | Safe default | Miền tùy chỉnh hợp lệ | Hard guardrail áp dụng |
+| --- | --- | --- | --- |
+| Database profile staging | postgres-small | small, medium | Không vượt entitlement và quota |
+| Encryption at rest | true | Không có tùy chọn false ở production | Production phải mã hóa |
+| Public endpoint | false | Staging có thể có rule riêng nếu thực sự cho phép | Production private-only |
+| Region | approved-region-1 | Những vùng đã được phê duyệt | Cấm vùng ngoài data residency |
+| Backup retention production | 14 ngày | 14–35 ngày theo profile | Không dưới 14 ngày |
+| Preview TTL | 24 giờ | 1–72 giờ | Không quá 72 giờ |
+| Storage staging | 50 GiB | 20–200 GiB | Không vượt profile/quota |
+| Resource labels | Tenant/service/cost IDs suy ra | Thêm labels không nhạy | Không xóa/sửa những labels bắt buộc |
+| Production approval | Không áp cho staging | Có thể chọn window được phép | Production action cần approval |
+| Secret handling | Secret reference | Chọn secret reference được phép | Không nhập raw secret vào Git/operation |
 
-Mỗi policy cần trả lời:
-- Giá trị hoặc điều kiện này có được áp dụng khi không có lựa chọn không?
-- Ai được thay đổi nó và trong phạm vi nào?
-- Override có cần lý do, ticket hoặc approval không?
-- Khi giá trị xung đột với hard guardrail, hệ thống xử lý thế nào?
-- Enforcement nằm ở đâu?
-- Evidence nào chứng minh policy đã được áp dụng?
+Tất cả con số là **giả định minh họa**, không phải chuẩn bắt buộc. Cần phê duyệt chính sách cụ thể dựa trên nhu cầu bảo mật, data classification, ngân sách và khả năng kỹ thuật.
 
-Một default có thể rất quan trọng, nhưng vẫn là default. Một hard guardrail có thể có giá trị cấu hình cụ thể, nhưng semantics của nó là invariant.
+### 3.2. Khi nào được thay?
 
-## 3. Phân loại policy theo semantics
+- Developer đổi postgres-small thành postgres-medium: có thể **PERMIT**, nếu role, quota, budget và entitlement cho phép.
+- Developer yêu cầu TTL 96 giờ: **DENY** hoặc yêu cầu một exception trong phạm vi cho phép, nếu TTL cap là rule có thể miễn trừ.
+- Developer đặt encryption=false trên production: **DENY** nếu encryption là non-overridable invariant.
+- Developer thay region sang vùng chưa được phê duyệt: **DENY** bất kể quota/budget còn.
+- Developer đổi nhãn tenantId sang một product khác: phải **xác minh owner**; không coi đây là “tùy chỉnh label” đơn giản.
 
-Không phải mọi chính sách chỉ có hai trạng thái. Một catalog policy có thể dùng các loại sau:
+**Cùng một form có thể chứa field editable, read-only, hidden hoặc derived**; nhưng quyết định thực sự phải do backend/provider guardrails thực hiện.
 
-| Loại | Semantics | Hành vi |
-|---|---|---|
-| Recommendation | Khuyến nghị để cải thiện chất lượng | Hiển thị hướng dẫn; không chặn request |
-| Safe default | Giá trị áp dụng khi thiếu input | Có thể thay đổi nếu được phép |
-| Constrained default | Default có miền giá trị cho phép | Override được nhưng phải nằm trong range hoặc allowlist |
-| Mandatory requirement | Điều kiện bắt buộc trong phạm vi đã xác định | Chặn khi không đáp ứng |
-| Non-overridable guardrail | Invariant không thể bị hạ cấp bởi consumer config | Deny mọi request vi phạm |
-| Conditional requirement | Điều kiện bắt buộc khi context thỏa predicate | Đánh giá theo classification, environment, region hoặc data type |
-| Prohibited action | Hành vi luôn bị cấm trong phạm vi policy | Deny và ghi audit |
-| Controlled exception | Quy trình ngoại lệ được policy định nghĩa rõ | Chỉ chấp nhận khi đủ điều kiện, approval và thời hạn |
+## 4. Vì sao chỉ đặt mặc định an toàn không đủ?
 
-### 3.1. Recommendation không phải default
+Một mặc định có thể bị vượt qua qua nhiều đường mà người dùng không cần nhìn thấy nút chỉnh.
 
-Recommendation cung cấp lời khuyên nhưng không tự động được gán vào request. Ví dụ, team nên bật tracing cho service có nhiều dependency. Nếu tracing là lựa chọn đề xuất, developer có thể quyết định theo nhu cầu. Nếu tổ chức bắt buộc telemetry cho production service, điều kiện đó phải được phân loại thành mandatory requirement và được kiểm tra.
+### 4.1. Các đường bypass
 
-### 3.2. Constrained default
+1. **Portal UI:** người dùng sửa payload trực tiếp hoặc dùng developer tools.
+2. **CLI/SDK:** gửi field ít được hiển thị trong portal.
+3. **CI bot:** payload của pipeline được sinh từ variables/repository metadata.
+4. **Git PR:** đổi Terraform variable, Helm values hoặc Kubernetes manifest.
+5. **IaC override:** một module cho phép biến enable_public hoặc encryption=false mà không có plan gate.
+6. **Cloud console/API:** người có quyền provider sửa resource trực tiếp sau khi IDP tạo.
+7. **GitOps/controller:** reconciliation áp cấu hình mới vào namespace ngoài scope.
+8. **Template drift:** template version mới đổi default thành giá trị kém an toàn.
+9. **Legacy resources:** tài nguyên cũ không được tạo qua golden path hiện tại.
+10. **Operational override:** operator dùng credential quyền rộng để “sửa nhanh” ngoài quy trình.
 
-Một constrained default cho phép lựa chọn trong một miền an toàn. Ví dụ:
-- Default replica là 2.
-- Team được chọn từ 2 đến 8.
-- Quota và capacity vẫn được đánh giá riêng.
-- Request 1 replica bị từ chối bởi minimum availability requirement nếu service thuộc production tier.
+Nếu một default chỉ được đặt trong form HTML, nó không ngăn được các đường trên.
 
-Ở đây, 2 là default; range [2,8] là constraint. Nếu range không thể thay đổi ở cấp team, constraint đó có thể là hard guardrail. Nếu range có thể được domain owner thay đổi theo governance, nó là constraint có thẩm quyền cao hơn team config nhưng không nhất thiết là bất biến toàn tổ chức.
+### 4.2. Hành vi “silently coerce” có thể gây hiểu nhầm
 
-### 3.3. Conditional hard guardrail
+Ví dụ user gửi publicEndpoint=true nhưng backend tự đổi thành false và báo 202 thành công. Điều này an toàn hơn việc cấp public DB, nhưng có thể làm user tưởng đã nhận được endpoint họ yêu cầu. Tùy API contract, có thể:
 
-Một rule có thể chỉ áp dụng khi điều kiện đúng. Ví dụ: dữ liệu classification confidential phải dùng storage encryption key thuộc approved key set. Workload sandbox không xử lý dữ liệu này có thể không cần cùng policy. Khi predicate được thỏa mãn, rule vẫn không thể bị override bởi consumer.
+- **Reject** request với reason FIELD_NOT_ALLOWED.
+- **Normalize có công bố**: trả effective spec và thông báo field được ép về giá trị cho phép.
+- **Require explicit acknowledgement** nếu thay đổi mang ý nghĩa sản phẩm.
 
-### 3.4. Controlled exception không đồng nghĩa với override
+Với ràng buộc an toàn nghiêm trọng, **deny có giải thích** thường dễ kiểm toán hơn việc lặng lẽ sửa payload. Nếu normalize, phải tránh việc user có thể suy ra sai về side effect đã xảy ra.
 
-Một số mandatory requirement có thể được governance cho phép waiver có điều kiện. Điều này phải được mô hình hóa rõ như một loại quyết định riêng, có authority, scope, expiry và compensating control. Nếu rule được định nghĩa là tuyệt đối không có exception, hệ thống phải từ chối mọi waiver. Không được thêm cờ skipPolicy hoặc role admin để lách semantics.
+## 5. Policy model: đừng chỉ lưu defaultValue và allowOverride
 
-## 4. Mô hình policy và các trường cần khai báo
+Một mô hình chỉ có hai thuộc tính default=true và allowOverride=false là quá thô. Một policy rule nên mô tả ít nhất:
 
-Một policy record cần mô tả cả nội dung lẫn cách policy được thực thi.
+- **Resource/action scope:** resource kind, environment, tenant tier, data classification, region.
+- **Field/condition:** thuộc tính cần kiểm tra và điều kiện hợp lệ.
+- **Default:** giá trị dùng nếu caller không chỉ định.
+- **Constraint:** allowed values, minimum/maximum, forbidden combinations hoặc required invariant.
+- **Override authority:** vai trò nào có thể thay default trong allowed domain.
+- **Change authority:** ai có quyền thay bản thân constraint.
+- **Exception policy:** rule có cho phép ngoại lệ không, ai cấp, phạm vi/thời hạn.
+- **Effective time:** áp cho requests mới, in-flight operations và resources hiện hữu ra sao.
+- **Enforcement points:** API, plan, provider, admission, runtime.
+- **Version/owner:** bundle hash, policy ID, review/audit.
 
-Các trường nên có:
-
-| Trường | Ý nghĩa |
-|---|---|
-| Policy ID | ID ổn định, duy nhất |
-| Name/description | Tên và giải thích dễ hiểu |
-| Policy type | Recommendation, default, requirement, guardrail... |
-| Scope | Organization, platform, domain, team, service, environment |
-| Predicate | Điều kiện xác định policy có áp dụng hay không |
-| Default value | Giá trị được dùng khi thiếu input |
-| Allowed values/range | Tập giá trị hoặc miền được phép |
-| Enforcement mode | Inform, warn, require-approval, deny |
-| Override capability | Có cho phép override default hay không |
-| Override scope | Những principal hoặc cấp cấu hình được phép thay đổi |
-| Authority/owner | Người hoặc team chịu trách nhiệm |
-| Priority/precedence | Cách giải quyết xung đột |
-| Version | Phiên bản policy |
-| Effective date | Thời điểm policy có hiệu lực |
-| Expiry/review date | Ngày review hoặc hết hiệu lực nếu có |
-| Evidence | Log, decision ID, approval và evaluation result |
-| Documentation | Hướng dẫn và ví dụ |
-| Test cases | Positive, negative và conflict tests |
-
-Không dùng một boolean locked duy nhất để thay thế toàn bộ semantics. Ví dụ, một default có thể không cho service owner thay đổi nhưng platform domain owner vẫn có thể cập nhật. Một hard guardrail có thể không cho bất kỳ runtime principal nào override, nhưng security governance vẫn có thể sửa chính sách bằng một release có kiểm soát.
-
-### 4.1. Phân tách policy metadata và request value
-
-Request của developer nên chứa giá trị mong muốn và context. Policy metadata phải nằm ở nguồn có thẩm quyền. Không để consumer gửi cả rule và kết quả đánh giá của rule như thể chúng đáng tin.
-
-Ví dụ:
-- Request: network exposure là public.
-- Context: environment production, data classification internal.
-- Policy engine: đánh giá rule prod-no-public-database.
-- Decision: deny, kèm policy ID và lý do.
-
-Nếu request có trường overrideGuardrail=true, policy engine phải bỏ qua trường đó hoặc từ chối request theo schema. Quyền quyết định không thể được cấp bởi chính payload đang được kiểm tra.
-
-## 5. Thứ bậc policy trong môi trường đa nhóm
-
-IDP thường có nhiều tầng cấu hình và policy:
-- Organization-wide.
-- Platform-wide.
-- Domain hoặc business unit.
-- Team.
-- Service.
-- Environment.
-- Request hoặc deployment operation.
-
-Không phải tầng thấp hơn luôn có quyền override tầng cao hơn. Cần xác định rõ quyền nào được kế thừa, quyền nào được siết chặt hơn và quyền nào không thể nới lỏng.
-
-### 5.1. Hai hướng kế thừa
-
-**Default inheritance:** giá trị mặc định có thể được kế thừa từ tầng cao xuống tầng thấp. Tầng thấp hơn có thể cung cấp giá trị cụ thể nếu policy cho phép.
-
-**Constraint inheritance:** giới hạn bắt buộc được truyền xuống các tầng con. Tầng con có thể bổ sung constraint chặt hơn nhưng không được nới lỏng constraint cha.
-
-Ví dụ:
-- Organization default: replicas bằng 2.
-- Team override: replicas bằng 3.
-- Service override: replicas bằng 4, nếu quota cho phép.
-- Organization hard guardrail: production replica count tối thiểu là 2.
-- Service config đặt replica bằng 1: bị deny.
-
-### 5.2. Không dùng một precedence chung cho mọi policy
-
-Nearest-wins có thể phù hợp với default value, nhưng không an toàn nếu áp dụng cho hard guardrail. Nếu service config nằm gần request hơn organization policy và luôn thắng, team có thể vô hiệu hóa ràng buộc cấp tổ chức.
-
-Nên dùng semantics khác nhau:
-- Default: lấy giá trị explicit hợp lệ theo precedence đã công bố; nếu không có thì dùng default gần nhất.
-- Allowlist: giá trị cuối cùng phải thuộc tập cho phép được kế thừa.
-- Minimum/maximum constraint: tổng hợp theo quy tắc siết chặt phù hợp.
-- Deny rule: một hard deny áp dụng thì request bị từ chối.
-- Required controls: tất cả control bắt buộc phải hiện diện.
-- Exception: chỉ có hiệu lực khi decision được cấp bởi authority được chỉ định.
-
-### 5.3. Ví dụ bảng quyền theo tầng
-
-| Tầng | Có thể đặt default | Có thể siết constraint | Có thể nới hard guardrail |
-|---|---:|---:|---:|
-| Organization | Có | Có | Chỉ qua policy governance nếu rule cho phép thay đổi |
-| Platform | Có trong phạm vi được giao | Có | Không qua cấu hình vận hành thông thường |
-| Domain | Có | Có | Không |
-| Team | Có nếu policy cho phép | Có | Không |
-| Service | Có nếu policy cho phép | Có trong phạm vi được giao | Không |
-| Environment | Có nếu policy cho phép | Có | Không |
-| Request | Chỉ gửi giá trị đầu vào | Không sửa policy | Không |
-
-Bảng này là mô hình tham khảo. Tổ chức cần công bố authority cụ thể cho từng policy domain, tránh cấp quyền dựa trên tên role chung như admin.
-
-## 6. Cách giải quyết xung đột policy
-
-Xung đột xảy ra khi nhiều tầng đưa ra giá trị hoặc điều kiện khác nhau. Policy engine phải giải quyết theo semantics, không dựa trên thứ tự file được đọc hoặc thứ tự request gửi lên.
-
-### 6.1. Thứ tự đánh giá đề xuất
-
-1. Xác thực principal và nguồn context.
-2. Xác định policy scope và predicate áp dụng.
-3. Nạp policy version có hiệu lực.
-4. Giải quyết default value theo precedence.
-5. Hợp nhất cấu hình request với giá trị default.
-6. Kiểm tra type, schema và allowed values.
-7. Đánh giá mandatory requirements và hard guardrails.
-8. Kiểm tra quota, capacity, authorization và approval.
-9. Tạo policy decision cùng reason code.
-10. Chỉ thực thi operation nếu mọi gate bắt buộc đều PASS.
-
-Việc resolve default trước khi đánh giá guardrail giúp request có giá trị đầy đủ. Tuy nhiên, việc chọn default không làm giảm độ ưu tiên của hard guardrail.
-
-### 6.2. Deny-overrides cho hard guardrail
-
-Nếu có một hard guardrail áp dụng và request vi phạm, kết quả phải là deny, kể cả khi một policy cấp thấp hơn cho phép. Không dùng last-write-wins hoặc most-specific-wins để xóa một deny ở cấp cao.
-
-### 6.3. Hợp nhất các constraint
-
-Một số constraint có thể được hợp nhất theo toán tử:
-- Allowlist: giao của các tập được phép.
-- Minimum: lấy giá trị minimum cao nhất nếu các policy đều đặt lower bound.
-- Maximum: lấy maximum thấp nhất nếu các policy đều đặt upper bound.
-- Required controls: hợp của các control bắt buộc.
-- Prohibited values: hợp của các giá trị bị cấm.
-- Default: precedence theo tầng và explicitness đã định nghĩa.
-
-Nếu hai constraint không thể cùng thỏa mãn, kết quả nên là policy-conflict hoặc unsatisfiable-policy, không tự chọn một bên rồi tiếp tục provision.
-
-### 6.4. Không nhầm policy deny với quota/capacity failure
-
-Request có thể bị từ chối vì:
-- Không được phép theo policy.
-- Principal không có quyền.
-- Quota đã hết.
-- Capacity không còn.
-- Dependency chưa sẵn sàng.
-- Input không hợp lệ.
-
-Mỗi nguyên nhân cần reason code riêng để developer biết hành động tiếp theo. Tăng quota không giải quyết được hard guardrail; xin exception bảo mật không giải quyết được thiếu capacity.
-
-## 7. Cách thiết kế safe default có thể override
-
-Một default cần có ranh giới rõ ràng để developer biết khi nào có thể thay đổi.
-
-### 7.1. Khai báo source và precedence
-
-Ví dụ, giá trị replica có thể được lấy theo thứ tự:
-1. Explicit service configuration nếu service owner có quyền.
-2. Team profile nếu service chưa khai báo.
-3. Platform default nếu team chưa khai báo.
-4. Schema fallback nếu chưa có giá trị nào khác.
-
-Thứ tự này phải được công bố và trả về trong effective configuration. Đừng để developer phải đoán giá trị được lấy từ đâu.
-
-### 7.2. Yêu cầu lý do theo risk
-
-Không phải mọi override đều cần approval:
-- Thay đổi replica trong range: có thể tự phục vụ.
-- Chọn storage class khác trong allowlist: có thể tự phục vụ.
-- Tăng resource size vượt team quota: cần quota workflow.
-- Thay đổi log retention theo yêu cầu data domain: cần domain owner.
-- Chọn public ingress cho service được phép public: có thể yêu cầu security review.
-- Thay đổi hard guardrail: không được cung cấp thao tác override thông thường.
-
-### 7.3. Ghi nhận effective value
-
-Portal và API nên hiển thị:
-- Giá trị người dùng yêu cầu.
-- Giá trị default ban đầu.
-- Giá trị hiệu lực sau khi merge.
-- Nguồn cung cấp giá trị.
-- Override principal và thời điểm.
-- Constraint đã áp dụng.
-- Policy version.
-- Lý do bị clamp, warning hoặc deny.
-
-Ví dụ: user yêu cầu replicas bằng 10, team quota cho phép tối đa 6, platform default là 2. Nếu policy cho phép clamp, effective value có thể là 6 và UI phải giải thích. Nếu policy yêu cầu explicit rejection, API trả quota-exceeded thay vì âm thầm thay đổi giá trị.
-
-### 7.4. Default thay đổi theo thời gian
-
-Default mới không nên tự động ghi đè mọi workload hiện hữu. Cần xác định:
-- Áp dụng cho request mới hay cả resource hiện tại?
-- Có migration campaign không?
-- Có compatibility window không?
-- Team có được pin profile/version không?
-- Khi profile cũ hết hỗ trợ, lifecycle policy xử lý thế nào?
-
-Default là đầu vào khi tạo hoặc tính effective config. Nó không phải cơ chế migration ngầm cho production.
-
-## 8. Thiết kế non-overridable rule đúng nghĩa
-
-Một hard guardrail cần được thiết kế như một invariant có thể kiểm chứng. Tên gọi “mandatory” hoặc “locked” không đủ nếu hệ thống vẫn cho phép request, template hay role cấp thấp hơn ghi đè kết quả.
-
-### 8.1. Viết rule dưới dạng điều kiện có thể kiểm tra
-
-Một rule nên mô tả:
-- **Subject:** workload, service, principal hoặc resource nào bị kiểm tra.
-- **Scope:** organization, account, environment, tenant, region hoặc data domain.
-- **Predicate:** khi nào rule áp dụng.
-- **Invariant:** điều kiện phải luôn đúng.
-- **Enforcement point:** nơi request bị chặn nếu vi phạm.
-- **Reason code:** mã lỗi ổn định để consumer xử lý.
-- **Evidence:** policy version, input context và decision.
-- **Owner:** team chịu trách nhiệm giải thích và thay đổi rule.
-
-Ví dụ, “production database không public” cần làm rõ database nào được xem là production, public endpoint được nhận diện qua field nào, account/region nào thuộc scope và adapter nào phải kiểm tra.
-
-### 8.2. Tách invariant khỏi cách triển khai
-
-Một invariant có thể được triển khai qua nhiều cơ chế. Ví dụ, điều kiện “secret không được truy cập cross-tenant” có thể cần:
-- Tenant identity trong request context.
-- Secret namespace hoặc provider boundary.
-- Authorization check ở API.
-- IAM policy tại secret manager.
-- Network isolation nếu có traffic path.
-- Audit event khi access bị từ chối.
-
-Không nên coi một annotation trong YAML là enforcement. Annotation có thể giúp truyền metadata, nhưng provider permission hoặc admission control phải bảo vệ resource thật.
-
-### 8.3. Chọn fail-closed hay degraded mode theo loại action
-
-Với hard security guardrail, nếu policy engine không thể đánh giá hoặc policy bundle không xác thực được, action nhạy cảm nên bị chặn. Ví dụ, không tạo public endpoint hoặc cấp secret khi không thể kiểm tra tenant boundary.
-
-Với một số thao tác ít rủi ro, platform có thể cho phép read-only hoặc degraded mode để duy trì khả năng quan sát. Cần phân loại rõ action:
-- Read-only lookup có thể tiếp tục nếu dữ liệu đủ tin cậy.
-- Tạo resource mới cần policy decision hợp lệ.
-- Thay đổi IAM, network exposure hoặc secret cần kiểm tra bắt buộc.
-- Delete/cleanup cần xác minh ownership và precondition.
-- Break-glass action chỉ được đi theo workflow đã định nghĩa.
-
-Không áp dụng fail-open chung cho toàn bộ platform chỉ để giữ availability. Cũng không biến mọi lỗi policy engine thành một lỗi chung không giải thích được.
-
-### 8.4. Hard guardrail phải được kiểm tra ở nơi có thẩm quyền
-
-Nếu portal chặn nhưng API không chặn, CLI hoặc automation có thể bypass. Nếu API chặn nhưng controller hoặc provider adapter chấp nhận resource đã bị thay đổi bên ngoài, invariant vẫn bị phá vỡ.
-
-Enforcement nên phân lớp:
-1. Portal/CLI: giải thích trước khi submit.
-2. Self-service API: validate và trả policy decision.
-3. Workflow/orchestrator: kiểm tra lại trước operation có side effect.
-4. Provider adapter: kiểm tra precondition và mapping trước khi gọi provider.
-5. Admission/runtime control: bảo vệ resource khi có thay đổi ngoài IDP.
-6. Audit/continuous evaluation: phát hiện drift sau khi resource đã tồn tại.
-
-Mỗi lớp cần có trách nhiệm rõ. Không phải rule nào cũng cần lặp nguyên vẹn ở mọi lớp, nhưng đường đi tới resource phải có một enforcement point có thẩm quyền và có thể kiểm chứng.
-
-## 9. Controlled exception và break-glass
-
-Từ “non-overridable” cần được dùng chính xác. Nếu một điều kiện có thể được waiver theo quy trình, đó là mandatory rule có controlled exception, không phải invariant tuyệt đối. Nếu một điều kiện thật sự không có ngoại lệ, hệ thống phải từ chối cả request thông thường lẫn yêu cầu break-glass vi phạm điều kiện đó.
-
-### 9.1. Khi nào có thể định nghĩa controlled exception
-
-Một số yêu cầu có thể cho phép ngoại lệ vì bối cảnh:
-- Legacy service cần một khoảng chuyển tiếp để thay dependency.
-- Region dự phòng chưa hỗ trợ đầy đủ capability tương đương.
-- Một incident cần tạm thời tăng quota hoặc thay đổi routing.
-- Một workload cần profile đặc biệt đã được risk owner đánh giá.
-
-Ngoại lệ phải được policy định nghĩa trước. Không tạo exception chỉ vì người dùng có role cao hoặc gửi một cờ tùy ý trong request.
-
-### 9.2. Trường thông tin của exception
-
-| Trường | Yêu cầu |
-|---|---|
-| Exception ID | Định danh duy nhất |
-| Policy ID/version | Rule mà exception tham chiếu |
-| Subject/scope | Service, resource, tenant và environment cụ thể |
-| Justification | Lý do và tác động nếu không cấp |
-| Risk assessment | Threat, impact và residual risk |
-| Compensating controls | Biện pháp giảm rủi ro |
-| Approver | Authority được policy chỉ định |
-| Start/end time | Thời gian có hiệu lực và tự hết hạn |
-| Owner | Người chịu trách nhiệm thực hiện migration hoặc khắc phục |
-| Review condition | Điều kiện thu hồi sớm |
-| Evidence | Ticket, approval, test và audit reference |
-
-Exception cần được cấp theo resource và thời hạn tối thiểu cần thiết. Không dùng một waiver toàn team nếu chỉ một service bị ảnh hưởng.
-
-### 9.3. Break-glass là đường vận hành khẩn cấp có kiểm soát
-
-Break-glass có thể cho phép một principal thực hiện action khẩn cấp khi workflow bình thường không khả dụng. Cơ chế này cần:
-- Identity mạnh và xác thực bổ sung.
-- Scope hẹp và thời hạn ngắn.
-- Justification và incident ID.
-- Dual control hoặc approval nếu tình huống cho phép.
-- Audit độc lập và cảnh báo.
-- Credential tự hết hạn hoặc được revoke sau action.
-- Post-incident review.
-- Xác nhận action không vi phạm invariant tuyệt đối.
-
-Break-glass không đồng nghĩa với superuser được phép làm mọi việc. Nó có thể thay đổi quy trình approval hoặc cấp quyền tạm thời trong phạm vi được policy cho phép, nhưng không tự động vô hiệu hóa hard guardrail.
-
-### 9.4. Nếu tổ chức cần thay đổi chính hard guardrail
-
-Đây là thay đổi policy, không phải override runtime. Cần quy trình governance riêng:
-1. Policy owner nêu lý do và phạm vi.
-2. Security/compliance hoặc authority liên quan đánh giá.
-3. Xác định impact và consumer bị ảnh hưởng.
-4. Viết policy version mới và test.
-5. Review/approve theo separation of duties.
-6. Rollout có kế hoạch.
-7. Giữ lịch sử version và effective date.
-8. Đánh giá lại resource hiện hữu.
-
-Nếu rule bắt nguồn từ luật, hợp đồng hoặc yêu cầu an toàn không thể miễn trừ, quy trình governance cũng không được phép tạo phiên bản vi phạm.
-
-## 10. Ví dụ policy-as-code cho IDP
-
-Policy-as-code giúp rule có thể review, test, version và triển khai nhất quán. Ví dụ dưới đây minh họa cách biểu diễn default riêng với guardrail.
-
-### 10.1. Khai báo policy record
+### 5.1. Schema minh họa
 
 ~~~yaml
-apiVersion: platform.example.internal/v1
-kind: PlatformPolicy
-metadata:
-  id: production-database-network
-  version: 3
+# Mô hình diễn giải chính sách, không phải cú pháp của một policy engine có sẵn.
+policy:
+  id: managed-db-production
+  version: 7
   owner: platform-security
-spec:
   scope:
-    environments:
-      - production
-    resourceTypes:
-      - database
+    resourceKind: ManagedPostgres
+    environment: production
+  fields:
+    encryptionEnabled:
+      default: true
+      constraint:
+        operator: equals
+        value: true
+      constraintClass: mandatory
+      tenantOverrideAllowed: false
+      exceptionAllowed: false
+    backupRetentionDays:
+      default: 14
+      constraint:
+        operator: betweenInclusive
+        min: 14
+        max: 35
+      constraintClass: mandatoryRange
+      tenantOverrideAllowed: true
+      exceptionAllowed: false
+    resourceProfile:
+      default: postgres-medium
+      constraint:
+        operator: in
+        values: [postgres-medium, postgres-ha-approved]
+      constraintClass: entitlementBound
+      tenantOverrideAllowed: true
+      exceptionAllowed: true
+  enforcement:
+    request: validateEffectiveSpec
+    execution: validateProviderPlan
+    runtime: detectDrift
+~~~
+
+**Giải thích:** backupRetentionDays được tenant tùy chỉnh **trong khoảng hợp lệ**, nhưng không được hạ dưới min. Từ tenantOverrideAllowed=true **không có nghĩa được đổi constraint**. Giá trị default có thể thay qua config cấp product, còn min=14 là ranh giới bắt buộc.
+
+Một production schema thực còn cần policy schema validation, nguồn tính constraints, precedence, exception authority, handling of unknown và audit. Không nên xem ví dụ trên là định nghĩa đã hoàn chỉnh cho một hệ thực thi.
+
+### 5.2. Ràng buộc có thể là quan hệ, không chỉ từng field
+
+Một số invariant liên quan nhiều field:
+
+- Public endpoint chỉ được phép với một loại service và có authentication, WAF/controls được duyệt.
+- Production DB backup retention phụ thuộc data classification.
+- Encryption key phải đến từ key authority được phê duyệt.
+- Region của data copy phải hợp residency rule.
+- Nếu environment=production, profile không được là experimental.
+- Network exposure của một service phải khớp ingress/domain ownership.
+
+Một bảng min/max riêng cho từng field có thể không phát hiện **tổ hợp nguy hiểm**. Cần policy evaluate cả resource spec hoặc IaC plan.
+
+## 6. Tách ownership của cấu hình: ai được viết giá trị nào?
+
+Trong IDP, cùng một resource spec có thể chứa nhiều trường do các chủ thể khác nhau sở hữu.
+
+| Trường | Source có thể sở hữu | Ai được sửa trực tiếp? | Cách áp đúng |
+| --- | --- | --- | --- |
+| serviceName | Người tạo + service registry | Owner có grant, theo lifecycle | Validate uniqueness |
+| tenantId | Tenant/resource registry | Quy trình chuyển ownership | Không tin payload tự khai |
+| ownerTeamId | Service ownership authority | Workflow chuyển giao có phê duyệt | Audit và grant recheck |
+| environment | Environment registry / resource identity | Thường immutable cho một resource | Không đổi staging thành prod bằng flag |
+| defaultReplicas | Template/profile | Team được override trong range | Enforce capacity/availability rules |
+| encryptionEnabled | Security baseline | Không cho tenant nới hard requirement | PEP/API + provider controls |
+| publicEndpoint | Network/security policy | Theo environment/approval | Prevent insecure plan |
+| deploymentImage | CI/release artifact | CD/GitOps owner | Digest và provenance |
+| storageSize | Tenant request + profile | Developer trong quota/constraints | Validate/reserve delta |
+| costCenter | Finance/resource registry | Authorized billing workflow | Không tự đổi để né budget |
+| operationState | Workflow/operation store | System-owned | Không cho client set SUCCEEDED |
+| complianceStatus | Observer/policy evaluator | System-owned | Không cho user tự đánh dấu COMPLIANT |
+
+### 6.1. Tránh “last writer wins” cho trường nhạy cảm
+
+Nếu portal, GitOps, IaC và cloud console cùng có quyền chỉnh publicEndpoint, trạng thái cuối phụ thuộc actor ghi sau. Điều này nguy hiểm: GitOps có thể bật endpoint mà security controller vừa tắt, hoặc ngược lại.
+
+Cần xác định **field ownership**:
+
+- Desired configuration thuộc Git hay một configuration API có thẩm quyền.
+- Security guardrails không được nới bởi owner của desired state.
+- Worker thực thi spec đã được policy validate.
+- Controller phát hiện drift đối với resource nằm ngoài desired/policy.
+- Emergency override chỉ theo runbook, có expiry và reconciled về nguồn sự thật.
+
+### 6.2. Tách “đề xuất” và “hiệu lực”
+
+Developer có thể **đề xuất** một storage profile lớn hơn trong pull request; điều đó không có nghĩa spec hiệu lực đã thay đổi. Cần thể hiện Proposed → Approved → Applied → Verified, với nguồn quyết định rõ và khả năng báo lỗi nếu bị chặn.
+
+## 7. Kế thừa chính sách đa cấp: parent không bị child nới
+
+Một IDP nhiều tenant thường có các cấp:
+
+- **Organization:** data residency, encryption, audit retention, required labels, forbidden services/regions.
+- **Product tenant:** allowed golden paths, approved profiles, quota/budget, change windows.
+- **Team:** preferences, lower quotas, ownership/on-call, staging defaults.
+- **Service:** replicas, autoscaling bounds, approved ingress, dependency references.
+- **Environment:** production stricter than sandbox trong một số rule.
+- **Provider/account:** limits/IAM/organization controls là ranh giới kỹ thuật bổ sung.
+
+### 7.1. Effective policy theo ranh giới
+
+Một cách suy nghĩ:
+
+**EffectiveAllowedSet = ParentAllowedSet ∩ ChildAllowedSet ∩ ResourceConstraints ∩ ProviderCapabilities**
+
+Nếu parent cho phép regions {A, B} và child chỉ cho phép {A}, effective là {A}. Child không thể thêm C nếu parent không cho. Cần lưu ý đây là **mô hình cho tập giá trị được phép**, không phải thuật toán trừu tượng áp được vào mọi policy engine có deny, priority, exceptions và obligations.
+
+### 7.2. Defaults có thể kế thừa hoặc thay
+
+Ví dụ organization defaultRegion=A, product checkout defaultRegion=B, cả A và B đều trong parent allowed list. Developer có thể chọn B nếu product được phép.
+
+Nhưng nếu organization **bắt buộc** region=A cho dữ liệu loại restricted, product không thể đổi default thành B cho resource loại restricted và hy vọng tạo B. Khi đó **effective default** phải là A hoặc request bị từ chối rõ.
+
+### 7.3. Bảng precedence ví dụ
+
+| Rule | Organization | Product checkout | Team backend | Giá trị hiệu lực |
+| --- | --- | --- | --- | --- |
+| Allowed regions | A, B | A | Không thay | A |
+| Default region | A | A | Muốn B | A; B bị product cấm |
+| Encryption production | Bắt buộc true | Muốn false | Không thay | Bắt buộc true |
+| Preview TTL maximum | 72 giờ | 48 giờ | Muốn 96 giờ | Tối đa 48 giờ |
+| Preview TTL default | 24 giờ | 12 giờ | 24 giờ | 24 giờ, vì trong max 48 |
+| Staging DB profiles | small, medium | Chỉ small | Muốn medium | Chỉ small |
+| Production approval | Required | Required | Muốn auto-approve | Vẫn required |
+| Logs retention minimum | 30 ngày | 60 ngày | Muốn 7 ngày | Tối thiểu 60 ngày |
+
+Bảng minh họa **sự khác biệt giữa tính mặc định và hạn chế**. Default team được chọn nếu hợp miền hợp lệ; mọi constraint của cấp trên vẫn ràng buộc.
+
+### 7.4. Không nhầm inheritance với quyền admin
+
+Một tenant-admin có quyền quản lý defaults của product không nhất thiết được thay organization guardrails. Tương tự, một SRE có quyền sửa resource production không tự động có quyền thay chính sách bảo mật của công ty.
+
+Cần **RBAC/ABAC cho policy administration**, phân biệt ai được sửa default, limit mềm, quota con, entitlement hay mandatory invariant, với approval và audit riêng.
+
+## 8. Mô hình rule types: bắt buộc, được nới trong miền và hướng dẫn
+
+Để tránh từ “guardrail” mơ hồ, có thể gắn loại quy tắc rõ ràng:
+
+| Rule type | Vai trò | Cách xử lý override |
+| --- | --- | --- |
+| **MANDATORY_REQUIREMENT** | Điều kiện bắt buộc | Deny nếu không đáp ứng; child không được nới |
+| **MANDATORY_PROHIBITION** | Điều kiện bị cấm | Deny nếu có; không thêm vào allowlist child |
+| **BOUND_RANGE** | Cho phép thay giá trị trong khoảng | Override default hợp lệ nếu vẫn trong range |
+| **ENUM_ALLOWLIST** | Tập lựa chọn hợp lệ | Child chỉ được thu hẹp trừ khi parent có delegation khác |
+| **SAFE_DEFAULT** | Giá trị được gợi chọn/áp khi bỏ trống | Có thể thay trong allowed domain |
+| **RECOMMENDATION** | Gợi ý không bắt buộc | Cảnh báo hoặc tài liệu giải thích |
+| **SOFT_LIMIT** | Ngưỡng cảnh báo/review | Có thể approval theo rule |
+| **HARD_QUOTA** | Capacity bound được kiểm tra khi admission | Chỉ tăng qua authority/quy trình có quyền |
+| **CONDITIONAL_REQUIREMENT** | Rule khi điều kiện match | Phải đánh giá toàn context |
+| **EXCEPTION_ELIGIBLE** | Rule có tuyến miễn trừ chính thức | Scope/expiry/approval, không vượt invariants không miễn |
+| **AUDIT_ONLY** | Quan sát để đánh giá chính sách mới | Không nhầm với deny có thực thi |
+
+Cách phân loại là gợi ý thiết kế nội bộ. Không phải mọi hệ policy đều có những enum trên; IDP cần **mapping thực thi cụ thể và contract tests**.
+
+### 8.1. “Default deny” có thể là policy bắt buộc?
+
+Cụm “deny by default” mô tả hành vi khi **không có grant hợp lệ**, thường là nguyên tắc authorization. Nó có thể là mandatory security posture, nhưng không phải cùng khái niệm với “database encryption mặc định bật”. Mỗi rule cần chỉ rõ **điều kiện**, không chỉ dựa vào nhãn default.
+
+### 8.2. Bảo vệ trước unknown và field không được nhận diện
+
+Nếu API nhận một field mới chưa có policy schema, không nên mặc nhiên bỏ qua và gửi nó nguyên vẹn sang cloud provider. Dựa trên contract có thể:
+
+- Reject unknown fields.
+- Chỉ cho phép extension fields trong namespace có schema/allowlist.
+- Log và đánh dấu unsupported, nhưng **không chuyển thẳng** sang provider.
+- Giới hạn bất kỳ custom overrides nào vào tập thuộc tính được duyệt.
+
+Điều này đặc biệt quan trọng với templates hỗ trợ free-form provider parameters hoặc Kubernetes patches.
+
+## 9. Policy-as-code: mô tả rõ rule và authority
+
+Một mẫu cấu hình có thể tách **defaults**, **bounds**, **immutable controls** và **metadata quản trị**.
+
+~~~yaml
+# Pseudo policy bundle cho tenant checkout, không phải cú pháp công cụ cụ thể.
+bundle:
+  id: org-retail-provisioning
+  version: 12
+  owner: organization-security
+  effectiveFrom: "2026-12-01T00:00:00Z"
+  appliesTo:
+    tenantTreeRoot: org-retail
+  mandatory:
+    productionDatabaseEncryption: true
+    productionDatabasePrivateOnly: true
+    allowedDataRegions: [approved-region-1, approved-region-2]
+    requiredResourceLabels:
+      - tenantId
+      - serviceId
+      - environment
+      - costCenterId
+    plaintextSecretsInGit: forbidden
+  configurableBounds:
+    previewTtlHours: {min: 1, max: 72}
+    stagingReplicas: {min: 1, max: 6}
+    stagingDbProfiles: [postgres-small, postgres-medium]
   defaults:
-    networkExposure:
-      value: private
-      overridable: true
-      overrideRoles:
-        - service-owner
-      allowedValues:
-        - private
-        - internal
-  guardrails:
-    - id: no-public-production-database
-      type: non-overridable
-      field: networkExposure
-      forbiddenValues:
-        - public
-      effect: deny
-      reasonCode: POLICY_PUBLIC_DATABASE_DENIED
-  audit:
-    recordDecision: true
-    includePolicyVersion: true
+    previewTtlHours: 24
+    stagingReplicas: 2
+    stagingDbProfile: postgres-small
+  governance:
+    mandatoryRulesEditableBy: [organization-security-policy-owner]
+    defaultDelegation: [product-admin, platform-template-owner]
+    exceptionsForMandatory:
+      productionDatabaseEncryption: forbidden
+      productionDatabasePrivateOnly: forbidden
+    rollout: canary-then-general
 ~~~
 
-Trong ví dụ, private là default và có thể được đổi sang internal bởi service owner. Guardrail cấm public ở production database luôn được đánh giá. Nếu tổ chức không muốn cho phép internal, allowlist của default có thể chỉ gồm private; hard deny vẫn cần tồn tại nếu policy phải cấm public bất kể đường cấu hình.
+### 9.1. Cú pháp cấu hình không đủ là enforcement
 
-### 10.2. Pseudocode cho evaluation
+Một file policy đẹp nhưng không được API, IaC plan gate hoặc cloud IAM đọc thì không bảo vệ gì. Cần phân biệt:
 
-~~~text
-function evaluateProvisioning(request, principal, context):
-    identity = authenticate(principal)
-    if identity is invalid:
-        return deny("AUTHENTICATION_REQUIRED")
+- **Authoring:** nơi viết và phê duyệt policy.
+- **Distribution:** cách phát hành version tới PDP/PEPs.
+- **Evaluation:** cách quyết định effective values.
+- **Enforcement:** cách chặn, áp obligations hoặc phát hiện violation.
+- **Observation:** cách xác minh provider đã phản ánh cấu hình.
+- **Audit:** ai sửa policy, rule nào được áp, kết quả thế nào.
 
-    policySet = loadVerifiedPolicy(context.scope)
-    if policySet is unavailable:
-        return deny("POLICY_EVALUATION_UNAVAILABLE")
+### 9.2. Kiểm thử chính sách như mã
 
-    effectiveConfig = resolveDefaults(
-        request.config,
-        policySet.defaults,
-        principal,
-        context
-    )
+Trước khi phát hành, kiểm tra những request hợp lệ và bất hợp lệ:
 
-    validateSchema(effectiveConfig)
-    validateAllowedValues(effectiveConfig, policySet.constraints)
+- Child default chọn vùng nằm trong parent allowed list → permit.
+- Child default chọn vùng cấm → reject policy config hoặc request.
+- Production encryption=false → deny bất kể role developer/tenant-admin.
+- Staging TTL 48 giờ trong giới hạn product → permit.
+- Staging TTL 96 giờ vượt hard cap → deny.
+- Unknown field customCloudParameters.allowPublic=true → reject nếu không có schema.
+- Product admin cố sửa mandatory guardrail → authorization deny.
+- Rule version lỗi/missing → fail-safe theo risk tier.
 
-    for rule in policySet.nonOverridableRules:
-        if rule.appliesTo(context, effectiveConfig):
-            if rule.isViolated(effectiveConfig):
-                return deny(rule.reasonCode, rule.id, policySet.version)
+Các tests nên dùng **decision output và provider plan**; test chỉ xác nhận YAML parse được chưa bảo đảm an toàn.
 
-    authorize(principal, request.action, context)
-    evaluateQuotaAndCapacity(effectiveConfig, context)
+## 10. Tính effective configuration trước khi nhận operation
 
-    return allow(effectiveConfig, policySet.version)
-~~~
+Một IDP nên hiển thị cho developer **cấu hình cuối cùng sẽ được đánh giá**, chứ không chỉ default của template.
 
-Pseudocode này chỉ minh họa thứ tự xử lý. Implementation thực tế cần xác minh signature của policy bundle, bảo vệ context khỏi giả mạo và thực hiện authorization/quota theo contract riêng.
+### 10.1. Chu trình normalize/validate
 
-### 10.3. Ví dụ rule dạng Rego
-
-~~~rego
-package idp.production.database
-
-default allow := false
-
-allow if {
-    input.resource.type == "database"
-    input.environment != "production"
-}
-
-allow if {
-    input.resource.type == "database"
-    input.environment == "production"
-    input.config.network_exposure != "public"
-    input.config.encryption.enabled == true
-    input.config.encryption.key_id in data.approved_key_ids
-}
-
-deny_reason := "POLICY_PUBLIC_DATABASE_DENIED" if {
-    input.resource.type == "database"
-    input.environment == "production"
-    input.config.network_exposure == "public"
-}
-~~~
-
-Đây là ví dụ rút gọn để minh họa ý tưởng. Trong policy package thực tế, cần xử lý input thiếu, kiểu dữ liệu, unknown value, policy version và rule composition đầy đủ. Một rule cho phép phải luôn được đánh giá cùng các hard deny áp dụng; không để nhánh allow tổng quát ghi đè deny.
-
-### 10.4. Policy decision response
-
-API nên trả decision có cấu trúc:
-
-~~~json
-{
-  "decision": "DENY",
-  "reasonCode": "POLICY_PUBLIC_DATABASE_DENIED",
-  "policy": {
-    "id": "production-database-network",
-    "version": 3
-  },
-  "field": "networkExposure",
-  "requestedValue": "public",
-  "effectiveValue": "public",
-  "message": "Production database cannot use public network exposure.",
-  "remediation": "Choose private or an approved internal endpoint."
-}
-~~~
-
-Response nên có reason code ổn định cho automation và message dễ hiểu cho developer. Không trả chi tiết nội bộ nhạy cảm như policy source, secret, key material hoặc thông tin tenant khác.
-
-## 11. Trải nghiệm developer: giải thích rõ điều chỉnh được và điều bắt buộc
-
-Policy chỉ có tác dụng khi developer hiểu cách dùng. Portal và CLI cần cho thấy sự khác nhau ngay lúc cấu hình.
-
-### 11.1. Hiển thị trạng thái của từng field
-
-Một field có thể mang một trong các nhãn:
-- **Default:** giá trị được điền sẵn; có thể thay đổi theo policy.
-- **Constrained:** có thể thay đổi trong range hoặc allowlist.
-- **Required:** bắt buộc phải cung cấp hoặc bật.
-- **Locked:** giá trị không được consumer thay đổi; cần giải thích lý do và owner.
-- **Denied:** giá trị request bị policy từ chối.
-- **Exception approved:** có exception được cấp cho scope và thời hạn cụ thể.
-
-Nhãn phải phản ánh semantics từ policy engine, không được hardcode riêng trong UI.
-
-### 11.2. Hiển thị nguồn giá trị
-
-Ví dụ:
-- Replicas: 2 — default từ platform profile.
-- Storage class: encrypted-standard — default từ team profile.
-- Region: ap-southeast-1 — được chọn từ approved region list.
-- Encryption: enabled — bắt buộc theo data classification.
-- Network exposure: private — default; internal được phép; public bị cấm ở production database.
-
-Developer cần biết một field bị khóa vì policy nào và ai là owner để hỏi khi có vướng mắc.
-
-### 11.3. Giải thích cách sửa request
-
-Khi request bị deny, thông báo nên gồm:
-- Giá trị đang bị từ chối.
-- Policy ID/version và reason code.
-- Phạm vi áp dụng.
-- Giá trị hoặc hành động hợp lệ.
-- Hướng dẫn migration hoặc tài liệu.
-- Support owner hoặc workflow cần dùng.
-
-Không chỉ trả “Forbidden” hoặc “Policy violation”. Một lỗi chung khiến developer không phân biệt được lỗi cấu hình, thiếu quyền, quota hay hard guardrail.
-
-### 11.4. Không để UI giả định policy
-
-Portal có thể cache schema hoặc default để hiển thị nhanh, nhưng quyết định cuối phải dựa trên policy version có thẩm quyền. Khi policy thay đổi giữa lúc mở form và submit:
-- API trả policy version hiện hành.
-- Request được đánh giá lại.
-- Nếu default đổi, trả effective value mới hoặc yêu cầu xác nhận theo mức ảnh hưởng.
-- Nếu hard guardrail mới áp dụng, deny request vi phạm.
-- UI hiển thị thay đổi và hướng dẫn tiếp theo.
-
-## 12. Enforce nhất quán qua các đường tạo resource
-
-Một IDP thường có nhiều entry point: portal, CLI, API, GitOps, CI/CD, controller và automation. Hard guardrail phải có hiệu lực bất kể entry point.
-
-### 12.1. Portal và CLI
-
-Dùng schema và policy metadata để validate sớm. Đây là lớp giúp giảm lỗi và cải thiện feedback, nhưng không thay thế enforcement ở backend.
-
-### 12.2. Self-service API
-
-API phải:
-- Xác thực principal và tenant context.
-- Không tin scope/owner do client tự khai nếu có nguồn authoritative.
-- Resolve default.
-- Evaluate guardrail.
-- Authorize action.
-- Check quota/capacity.
-- Ghi decision và policy version.
-- Chỉ tạo operation khi tất cả gate bắt buộc đạt.
-
-### 12.3. GitOps và CI/CD
-
-Pipeline cần kiểm tra manifest bằng policy bundle tương ứng. Kết quả phải gắn với commit, artifact digest, environment và policy version. Nếu deployment được áp dụng sau một khoảng chờ, policy cần được đánh giá lại tại thời điểm admission để tránh dùng decision đã cũ.
-
-### 12.4. Controller và provider adapter
-
-Controller phải kiểm tra lại desired state trước mutation. Provider adapter cần validate resource identity, scope, idempotency và precondition. Nếu resource được tạo trực tiếp ngoài IDP, admission policy hoặc periodic scan cần phát hiện vi phạm.
-
-### 12.5. Runtime enforcement
-
-Một số invariant chỉ có thể bảo vệ sau khi resource tồn tại:
-- Network policy và segmentation.
-- Admission control cho privileged workload.
-- IAM boundary và secret access.
-- Encryption configuration.
-- Audit và telemetry continuity.
-
-Provisioning-time validation không thay thế runtime enforcement khi resource có thể thay đổi ngoài workflow.
-
-### 12.6. Continuous compliance
-
-Periodic evaluation so sánh observed state với hard guardrail. Khi phát hiện drift:
-1. Tạo finding có resource ID và evidence.
-2. Xác định owner.
-3. Phân loại severity.
-4. Chặn action tiếp theo nếu cần.
-5. Tạo remediation task hoặc quarantine theo policy.
-6. Xác minh trạng thái sau xử lý.
-7. Đóng finding khi evidence đạt.
-
-Không tự động xóa resource production chỉ vì một scan thấy sai khác. Chọn remediation theo risk, data impact và recovery path.
-
-### 12.7. Sơ đồ luồng policy decision
+1. Xác thực principal và resolve tenant/resource.
+2. Chọn template/profile version có thẩm quyền.
+3. Tải organization/product/team/resource policy theo scope và version.
+4. Áp default precedence **chỉ trên những field chưa được cung cấp hợp lệ**.
+5. Kiểm tra field types, enum, range và cross-field constraints.
+6. Kiểm tra mandatory requirements/prohibitions.
+7. Kiểm tra entitlement, quotas, budget, approvals.
+8. Sinh **effective spec**, source/provenance của mỗi field và policy decision.
+9. Persist operation có immutable intent + effective spec/digest khi accepted.
+10. Khi thực thi, xác minh plan/provider mapping không làm hỏng constraints.
 
 ~~~mermaid
 flowchart TD
-    REQ[Portal / CLI / API / GitOps] --> AUTH[Authenticate principal and context]
-    AUTH --> LOAD[Load verified policy version]
-    LOAD --> DEFAULT[Resolve safe defaults]
-    DEFAULT --> SCHEMA[Validate schema and allowed values]
-    SCHEMA --> GUARD{Any applicable hard guardrail violated?}
-    GUARD -->|Yes| DENY[Deny with reason code and audit]
-    GUARD -->|No| AUTHZ[Authorize action]
-    AUTHZ --> LIMITS[Check quota and capacity]
-    LIMITS -->|Fail| BLOCK[Return quota or capacity result]
-    LIMITS -->|Pass| EXEC[Create controlled operation]
-    EXEC --> PROVIDER[Provider adapter / admission]
-    PROVIDER --> OBS[Observe and continuously evaluate]
-    OBS --> DRIFT{Guardrail drift?}
-    DRIFT -->|Yes| FINDING[Create finding and remediation workflow]
-    OBS -->|No| DONE[Record compliant state]
+    Input["Developer request / template parameters"] --> Resolve["Resolve verified tenant, service, environment"]
+    Resolve --> Default["Apply versioned safe defaults"]
+    Default --> Effective["Candidate effective specification"]
+    Parent["Organization mandatory policy"] --> Validate["Validate constraints and cross-field rules"]
+    Product["Product/team bounds and entitlements"] --> Validate
+    Effective --> Validate
+    Validate --> Decision{"All hard rules satisfied?"}
+    Decision -->|"No"| Deny["Deny with rule + field + remediation"]
+    Decision -->|"Yes"| Quota["Quota / budget / approval gates"]
+    Quota --> Persist["Durable operation + effective spec digest"]
+    Persist --> Plan["IaC / GitOps / provider plan validation"]
+    Plan --> Verify["Observed result / continuous compliance"]
 ~~~
 
-## 13. Versioning và thay đổi policy
+### 10.2. Phân biệt user intent, defaulted value và enforced value
 
-Policy là một phần của platform contract. Thay đổi policy có thể ảnh hưởng hàng trăm service, nên cần versioning, compatibility và rollout.
+Ví dụ:
 
-### 13.1. Version policy
+~~~json
+{
+  "request": {
+    "environment": "staging",
+    "databaseProfile": "postgres-medium",
+    "previewTtlHours": null
+  },
+  "effective": {
+    "databaseProfile": {
+      "value": "postgres-medium",
+      "source": "USER_OVERRIDE",
+      "constraint": "PRODUCT_ALLOWLIST"
+    },
+    "previewTtlHours": {
+      "value": 24,
+      "source": "ORGANIZATION_DEFAULT",
+      "constraint": "PRODUCT_MAX_48_HOURS"
+    },
+    "encryptionEnabled": {
+      "value": true,
+      "source": "MANDATORY_ORGANIZATION_POLICY",
+      "overrideAllowed": false
+    }
+  },
+  "policy": {
+    "decision": "PERMIT_WITH_OBLIGATIONS",
+    "bundleVersion": "org-retail-provisioning@v12"
+  }
+}
+~~~
 
-Mỗi decision nên ghi:
-- Policy ID.
-- Policy version hoặc immutable bundle digest.
-- Evaluation timestamp.
-- Principal và scope.
-- Request/resource identity.
-- Decision và reason code.
-- Effective config hash.
-- Exception ID nếu có.
-- Evaluator version.
+**Pseudo-response**, không phải API sản phẩm có sẵn. Khi lưu effective spec, cần bảo vệ secrets, hạn chế metadata nhạy cảm và versioning. Có thể chỉ lưu references/digests cho một số field.
 
-Không chỉ ghi tên policy. Nếu nội dung policy thay đổi nhưng ID giữ nguyên, cần version hoặc digest để tái dựng quyết định lịch sử.
+### 10.3. Preflight/preview endpoint không thay admission
 
-### 13.2. Thay đổi default
+Một endpoint “preview effective config” giúp UX, nhưng result có thể stale khi người dùng nhấn Create: grants bị thu hồi, quota đã hết, policy đổi. Backend phải **đánh giá lại khi ghi**, và có thể yêu cầu xác nhận nếu effective config đã đổi đáng kể. Không cấp permit vĩnh viễn dựa vào preflight đã hiển thị.
 
-Đổi default thường ảnh hưởng request mới. Cần xác định:
-- Giá trị cũ và mới.
-- Lý do.
-- Nhóm consumer.
-- Ngày hiệu lực.
-- Cách pin version.
-- Migration nếu muốn áp dụng cho workload hiện hữu.
-- Cách rollback nếu default mới gây vấn đề.
+## 11. Ngữ nghĩa deny, normalize, warn và approval
 
-Không sửa resource hiện hữu chỉ vì template default đã thay đổi, trừ khi có migration plan và approval riêng.
+Một chính sách thân thiện với developer cần có kết quả có thể hành động, không chỉ HTTP 403.
 
-### 13.3. Thay đổi hard guardrail
+| Trường hợp | Hành vi phù hợp | Ví dụ giải thích |
+| --- | --- | --- |
+| Caller không chỉ định TTL | Áp safe default | “Preview sẽ tự hết hạn sau 24 giờ” |
+| Caller chọn TTL hợp lệ | Cho phép override | “TTL 48 giờ nằm trong giới hạn 72 giờ” |
+| Caller chọn TTL ngoài giới hạn | Deny hoặc approval nếu rule có exception | “Tối đa 48 giờ cho product checkout” |
+| Caller tắt encryption bắt buộc | Deny | “Mã hóa là yêu cầu bắt buộc của organization” |
+| Caller chọn cost profile lớn hơn default nhưng hợp lệ | Warn/cost confirm nếu cần | “Chi phí dự kiến cao hơn cấu hình chuẩn” |
+| Caller xin production profile cần approval | WAITING_APPROVAL | “Cần người duyệt đã được ủy quyền” |
+| Parent policy authority unavailable | INDETERMINATE → fail-safe | “Không thể xác minh vùng hợp lệ lúc này” |
+| Resource đã vi phạm sau triển khai | Compliance finding | “Observed public endpoint trái rule v12” |
 
-Hard guardrail mới có thể làm request đang hợp lệ trở thành không hợp lệ. Trước enforcement:
-- Chạy impact analysis trên inventory.
-- Xác định resource hiện hữu bị ảnh hưởng.
-- Có warning hoặc audit-only phase nếu risk cho phép.
-- Chuẩn bị migration và exception workflow nếu rule có controlled exception.
-- Chọn enforcement date.
-- Thông báo owner và support.
-- Theo dõi violation sau rollout.
+### 11.1. Thiết kế reason code ổn định
 
-Nếu có rủi ro bảo mật nghiêm trọng, policy có thể cần enforcement ngay. Khi đó phải xác định containment và remediation path tương ứng.
+Ví dụ error:
 
-### 13.4. Policy bundle và cache
+~~~json
+{
+  "error": {
+    "code": "MANDATORY_GUARDRAIL_VIOLATION",
+    "ruleId": "production.db.encryption",
+    "field": "encryptionEnabled",
+    "requestedValue": false,
+    "requiredValue": true,
+    "overrideAllowed": false,
+    "message": "Database production bắt buộc mã hóa dữ liệu khi lưu.",
+    "documentationRef": "security/production-database",
+    "suggestedAction": "remove-unsupported-override"
+  },
+  "correlationId": "corr-902"
+}
+~~~
 
-Policy bundle cần được ký hoặc xác thực integrity, phân phối có version và hỗ trợ rollback. Cache cần có TTL, invalidation và hành vi khi không tải được policy mới. Không cho service tiếp tục dùng một bundle không xác thực chỉ vì cache đã hết hạn.
+Không đưa policy internals nhạy cảm hoặc danh sách tài nguyên tenant khác vào lỗi. CLI, portal và CI bot có thể dùng cùng code nhưng trình bày khác.
 
-## 14. Kiểm thử policy và kiểm soát regression
+### 11.2. Thông điệp lỗi không đổ lỗi người dùng vì policy service hỏng
 
-Policy test phải chứng minh cả đường cho phép và đường từ chối. Một test chỉ kiểm tra request hợp lệ không chứng minh hard guardrail không thể bị bypass.
+**POLICY_DENIED** khác **POLICY_EVALUATION_FAILED**. Nếu backend không đọc được rule, không nên trả “Bạn không được phép” như một kết luận đã xác minh. Cần phản ánh SYSTEM_UNAVAILABLE/INDETERMINATE và trạng thái có thể retry, nhưng vẫn **không thực hiện side effect nhạy cảm** khi thiếu quyết định cần thiết.
 
-### 14.1. Test matrix
+## 12. API contract: backend mới là nơi kiểm soát
 
-| Test case | Input | Kết quả mong đợi |
-|---|---|---|
-| Không khai báo field có default | Replica không được gửi | Áp dụng platform/team default |
-| Override default hợp lệ | Replica trong allowed range | Cho phép và ghi source |
-| Override vượt range | Replica ngoài allowed range | Reject hoặc xử lý theo constrained policy |
-| Hard guardrail violation | Production DB yêu cầu public | Deny |
-| Lower scope cho phép, upper guardrail cấm | Team config cho public | Deny |
-| Template fork bỏ default | Không có field | Default được resolve từ policy |
-| Template fork bỏ guardrail metadata | Public DB | Backend vẫn deny |
-| Gọi API trực tiếp | Bỏ qua portal | Cùng policy decision |
-| GitOps apply | Manifest vi phạm | Admission/pipeline deny |
-| Policy engine unavailable | Request tạo resource nhạy cảm | Fail closed theo action class |
-| Exception hết hạn | Request dùng waiver cũ | Deny hoặc yêu cầu exception mới |
-| Policy version đổi giữa submit và execution | Decision cũ | Re-evaluate theo policy hiện hành |
-| Context thiếu hoặc không đáng tin | Không xác định environment | Không suy diễn sang scope ít nghiêm ngặt hơn |
-| Resource drift sau provision | Public endpoint xuất hiện | Finding và remediation workflow |
+Một user có thể khởi tạo action từ portal, CLI hoặc pipeline, nhưng tất cả phải đi qua chính sách cùng ngữ nghĩa.
 
-### 14.2. Test theo cấp độ
+~~~http
+POST /v1/tenants/tnt-checkout/resources HTTP/1.1
+Authorization: Bearer <verified-token>
+Idempotency-Key: checkout-db-prod-spec-v3
+Content-Type: application/json
 
-- Unit test cho từng rule và predicate.
-- Policy composition test cho precedence và conflict.
-- Contract test giữa API và policy engine.
-- Integration test qua portal, CLI, GitOps và provider adapter.
-- Negative test cho bypass attempt.
-- Regression test trên policy bundle mới.
-- Shadow evaluation trên inventory hiện hữu.
-- Runtime conformance test sau deployment.
+{
+  "serviceId": "checkout/checkout-api",
+  "environment": "production",
+  "capabilityId": "managed-postgres",
+  "profileId": "postgres-ha-approved",
+  "region": "approved-region-1",
+  "options": {
+    "encryptionEnabled": true,
+    "publicEndpoint": false,
+    "backupRetentionDays": 21
+  }
+}
+~~~
 
-### 14.3. Property và invariant tests
+Một phản hồi accepted có thể là:
 
-Có thể kiểm tra các thuộc tính tổng quát:
-- Thay đổi default không thể làm hard deny biến mất.
-- Hạ scope từ organization xuống team không thể nới allowlist bắt buộc.
-- Thêm một hard deny áp dụng không thể biến decision deny thành allow.
-- Request thiếu context không được mặc định sang môi trường ít hạn chế hơn.
-- Expired exception không được tiếp tục có hiệu lực.
-- Mọi decision production đều gắn policy version.
-- Mọi mutation nhạy cảm đều có authorization và audit.
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/operations/op-902
+Content-Type: application/json
 
-### 14.4. Kiểm thử bypass
+{
+  "operationId": "op-902",
+  "status": "WAITING_APPROVAL",
+  "effectiveSpecRef": "spec-902-v1",
+  "policyBundleRef": "org-retail-provisioning@v12",
+  "approvalRequestId": "approval-217"
+}
+~~~
 
-Thử các đường:
-- Xóa hoặc đổi annotation.
-- Gửi thêm field không có trong schema.
-- Gửi override flag.
-- Dùng service account khác.
-- Fork template.
-- Gọi provider API trực tiếp.
-- Dùng stale policy bundle.
-- Replay request cũ.
-- Chạy controller từ region cũ.
-- Thay context tenant hoặc environment.
+Lưu ý: **202 chỉ nên trả khi ý định/operation đã được ghi bền vững**. Yêu cầu chưa được duyệt không được chạy provider side effects đòi hỏi approval. Nếu caller gửi encryptionEnabled=false, backend phải từ chối hoặc normalize có công bố theo contract, không để worker tự quyết dựa vào default.
 
-Kết quả phải cho thấy hard guardrail vẫn được thực thi ở lớp có thẩm quyền.
+### 12.1. Idempotency và scope
 
-## 15. Governance và trách nhiệm
+Một request key nên được scope theo actor/tenant/action/target và payload digest. Cùng key cùng payload trả cùng logical operation; cùng key payload khác phải conflict. Hai client sử dụng key khác nhau nhưng muốn tạo cùng resource phải có **logical resource uniqueness/claim** để không tạo trùng.
 
-Mỗi policy cần owner chịu trách nhiệm về semantics, không chỉ người viết rule.
+### 12.2. Server không tin tenantId trong URL là quyền
 
-| Vai trò | Trách nhiệm |
-|---|---|
-| Platform product owner | Xác định trải nghiệm default và nhu cầu self-service |
-| Platform engineering | Xây policy engine, integration và effective configuration |
-| Security owner | Định nghĩa security guardrail và threat rationale |
-| Compliance/data owner | Xác định requirement theo regulation và data classification |
-| Domain owner | Thiết lập profile/constraint trong phạm vi domain |
-| Team/service owner | Chọn cấu hình hợp lệ và chịu trách nhiệm resource |
-| Policy reviewer | Review logic, scope, test và impact |
-| Approver | Duyệt policy change hoặc controlled exception |
-| Auditor | Kiểm tra evidence, version và separation of duties |
+AuthN xác minh principal; AuthZ kiểm tra principal→tenant grants, service ownership và action. Nếu developer checkout thay tenantId sang fulfillment, IDP phải deny dù profile/guardrail giống nhau. **Mandatory controls và tenant permission là hai kiểm tra độc lập**.
 
-### 15.1. Separation of duties
+## 13. Khi nào dùng ràng buộc cứng ở template, API, IaC và provider?
 
-Người tạo policy change không nên tự phê duyệt thay đổi có impact cao. Người vận hành không được tự cấp exception cho resource mình sở hữu nếu policy yêu cầu independent approval. Quyền sửa policy catalog cần khác quyền submit request tạo resource.
+Chính sách cần được áp đúng nơi có thể quan sát và chặn side effect.
 
-### 15.2. Review định kỳ
+| Vị trí | Điều làm được | Giới hạn |
+| --- | --- | --- |
+| Template registry | Cung cấp safe defaults, schema, profile IDs | Có thể bị bypass bằng API/provider calls |
+| Portal/CLI | Giải thích options, preview effective spec | Chỉ là UX; không phải security boundary |
+| Self-service API | AuthZ, mandatory validation, entitlement, quota | Có thể chưa biết plan thực tế |
+| Workflow execution | Recheck, dùng pinned spec/approval | Có side effects không thể rollback atomically |
+| IaC plan policy | Kiểm tra resources sẽ create/change/destroy | Plan có thể thay trước apply |
+| CI/CD approval | Kiểm soát artifact/deploy target | Cần secure runners/workload identity |
+| GitOps pre-merge/sync | Kiểm tra desired changes | Existing resources có thể drift |
+| Kubernetes admission | Chặn Kubernetes objects/config trái policy | Không áp trực tiếp mọi cloud managed resource |
+| Cloud IAM/org policy | Ràng buộc quyền provider tại điểm ghi | Không tự đáp ứng mọi quy tắc nghiệp vụ/chi phí |
+| Runtime observer | Phát hiện vi phạm sau create/manual drift | Có độ trễ và cần remediation |
 
-Review policy để:
-- Xác định default nào không còn phù hợp.
-- Tìm hard guardrail không có owner.
-- Xác định rule trùng lặp hoặc xung đột.
-- Kiểm tra exception quá hạn.
-- Đo false positive và false negative.
-- Kiểm tra consumer còn dùng policy version cũ.
-- Cập nhật tài liệu và test.
+### 13.1. Layering không có nghĩa lặp không có kiểm soát
 
-### 15.3. Evidence và audit
+Cùng rule “production DB phải private” có thể được:
 
-Audit record cần đủ để trả lời:
-- Ai gửi request?
-- Context và scope nào được sử dụng?
-- Default nào được áp dụng?
-- Giá trị nào được override và bởi ai?
-- Policy version nào được đánh giá?
-- Hard guardrail nào áp dụng?
-- Decision là allow, deny hay exception?
-- Operation nào được thực thi?
-- Resource thực tế có khớp decision không?
+- Diễn giải trong catalog/profile.
+- Backend validate effective spec.
+- IaC plan gate kiểm tra public exposure.
+- Cloud provider permissions hoặc organization controls ngăn hành động bị cấm nếu hỗ trợ.
+- Runtime scanner phát hiện drift.
 
-Giữ evidence theo retention policy, giới hạn truy cập và tránh lưu secret value.
+Mỗi tầng làm **một vai trò khác nhau**. Nếu một bên lệch policy version, cần có test/telemetry để phát hiện. Không thể giả định mọi provider có primitive cấm public endpoint giống nhau.
 
-## 16. Ví dụ end-to-end: tạo service production
+## 14. Time-of-check và time-of-use: trước side effect phải kiểm tra lại
 
-Một team tạo service tên orders-api từ golden path. Request có runtime profile, replica count, database và network exposure.
+Một operation có thể được accepted lúc 09:00 nhưng worker đến 10:00 mới gọi provider. Trong khoảng đó:
 
-### 16.1. Safe defaults
+- Security bundle v12 đã lên v13.
+- Tenant bị suspend.
+- Approval đã hết hạn.
+- Cloud region bị cấm vì data residency.
+- Database profile bị deprecate.
+- Resource owner đã thay.
+- Giá/quota/budget đã biến động.
 
-Nếu team không khai báo:
-- Runtime profile dùng bản hardened hiện hành.
-- Replica count là 2.
-- Database storage dùng encrypted-standard.
-- Network exposure là private.
-- Workload identity được bật.
-- Logging và metrics baseline được cấu hình.
-- Owner và cost center được lấy từ service catalog/team profile.
+### 14.1. Pin intent, không pin permit vô thời hạn
 
-Team có thể đổi replica thành 4, chọn storage profile khác trong allowlist hoặc tăng resource size nếu quota/capacity cho phép.
+Nên pin:
 
-### 16.2. Hard guardrails
+- Action và target logical resource ID.
+- Effective spec và input digest.
+- Template/module version, IaC plan digest nếu có.
+- Approval reference và quota reservation.
+- Policy decision evidence tại request time.
 
-Với production:
-- Database không được public.
-- Encryption phải bật và dùng key được phê duyệt.
-- Workload không được truy cập secret ngoài tenant.
-- Service phải có owner và environment hợp lệ.
-- Artifact phải có provenance theo policy.
-- Network route phải tuân thủ segmentation.
-- Audit cho thay đổi quyền phải được ghi.
+Nhưng trước **execution side effect**, cần recheck:
 
-### 16.3. Request vi phạm
+- Mandatory security restrictions hiện hành.
+- Tenant status và critical permission revocations.
+- Approval scope/expiry.
+- Quota reservation validity.
+- Provider/account/resource owner bindings.
+- Plan/apply target và protected fields.
 
-Team submit request với database public. Portal có thể cảnh báo trước, nhưng API vẫn đánh giá policy. Policy engine trả deny với reason code và remediation: chọn private endpoint hoặc internal endpoint đã được phê duyệt.
+### 14.2. Pseudocode để chặn override sau khi accepted
 
-Nếu team thực sự cần public-facing API, họ có thể tạo ingress qua gateway pattern đã được platform phê duyệt. Điều này là một đường triển khai đáp ứng guardrail, không phải waiver cho database public.
+~~~ts
+// Pseudocode; không phải package có thể chạy nguyên xi.
+async function executeResourceOperation(operationId: string) {
+  const op = await operations.claimWithLease(operationId);
+  const target = await resourceRegistry.getVerified(op.logicalResourceId);
 
-### 16.4. Sau khi provision
+  const policy = await policyAuthority.evaluate({
+    phase: "EXECUTION",
+    actorRef: op.actorRef,
+    tenantId: op.tenantId,
+    action: op.action,
+    target,
+    effectiveSpec: op.pinnedEffectiveSpec
+  });
 
-Controller và runtime admission tiếp tục bảo vệ network, identity và encryption. Periodic scan phát hiện nếu ai đó thay đổi endpoint ngoài IDP. Finding được gắn service owner, evidence và remediation workflow.
+  if (policy.kind !== "PERMIT") {
+    return operations.blockWithPolicyReason(op.id, policy);
+  }
+
+  await approvals.verifyScopeAndExpiry(op.approvalRef, op.pinnedSpecDigest);
+  await quotas.verifyReservation(op.quotaReservationId);
+
+  const plan = await provider.createPlan(op.pinnedEffectiveSpec, target);
+  await policyAuthority.requireCompliantPlan(plan, policy);
+
+  // Bảo đảm plan identity/digest không đổi khi apply.
+  const result = await provider.applyApprovedPlan(plan);
+  await operations.checkpointExternalResult(op.id, result);
+}
+~~~
+
+Pseudocode chưa thể hiện transactions/outbox, lease fencing, provider idempotency, unknown outcome và retry budgets. Cần thiết kế riêng nếu triển khai production.
+
+### 14.3. Apply phải dùng đúng plan đã được duyệt
+
+Nếu IaC plan được kiểm tra rồi state thay đổi và pipeline sinh plan mới, quyết định cũ **không tự áp cho plan mới**. Cần digest/plan artifact hoặc cơ chế apply đã gắn kết quả policy, với re-plan/reapprove khi dữ liệu thay đổi.
+
+## 15. Chốt bảo vệ ở GitOps và Kubernetes
+
+Kubernetes/GitOps là ví dụ điển hình: một developer có thể chỉnh manifest trong Git mà không vào portal.
+
+### 15.1. Luồng chính sách đề xuất
 
 ~~~mermaid
-sequenceDiagram
-    participant Dev as Developer
-    participant Portal as IDP portal
-    participant API as Self-service API
-    participant Policy as Policy engine
-    participant Workflow as Provisioning workflow
-    participant Provider as Cloud provider
-
-    Dev->>Portal: Select golden path and configure service
-    Portal-->>Dev: Show defaults and locked requirements
-    Dev->>API: Submit orders-api request
-    API->>Policy: Resolve defaults and evaluate guardrails
-    Policy-->>API: Effective config and decision
-    alt Request complies
-        API->>Workflow: Create approved operation
-        Workflow->>Provider: Provision resources
-        Provider-->>Workflow: Resource IDs and status
-        Workflow-->>Dev: Service ready with evidence
-    else Hard guardrail violated
-        API-->>Dev: Deny with policy ID and remediation
-    end
+flowchart TD
+    Dev["Developer"] --> PR["Git PR changes desired manifest"]
+    Portal["Portal / CLI request"] --> Change["Generate approved config/PR"]
+    Change --> PR
+    PR --> PRGate["Policy-as-code pre-merge gate"]
+    PRGate --> Review["Review / approval"]
+    Review --> Merge["Merge approved desired revision"]
+    Merge --> GitOps["GitOps controller with scoped identity"]
+    GitOps --> Admission["Kubernetes admission + RBAC"]
+    Admission --> Runtime["Actual workload/resource"]
+    Runtime --> Scanner["Continuous compliance observer"]
+    Scanner --> Findings["Findings / remediation workflow"]
+    Findings -. "PR to source of truth" .-> PR
 ~~~
 
-## 17. Các anti-pattern thường gặp
+Một default như securityContext.runAsNonRoot=true trong Helm chart giúp người dùng. Nhưng nếu sản phẩm yêu cầu workload không privileged, cần thêm **admission policy** và quyền cluster phù hợp để chặn custom manifest trái rule, kể cả sau khi merge.
 
-### 17.1. Dùng template làm enforcement duy nhất
+### 15.2. Policy Kubernetes dùng đúng phạm vi
 
-Template có thể bị fork hoặc sửa. Enforcement phải nằm trong backend, admission hoặc provider boundary có thẩm quyền.
+Một số ví dụ nguyên tắc:
 
-### 17.2. Dùng role admin để bypass mọi policy
+- Tenant không được tạo privileged pod hoặc hostPath ngoài phạm vi được duyệt.
+- Namespace phải có owner labels do hệ thống xác minh.
+- Container image cần đến từ registry được phép.
+- Runtime workload không được dùng cluster-admin service account.
+- Network policy phải đáp ứng isolation tier.
+- Storage resources production có encryption/data policy tương ứng khi cơ chế provider hỗ trợ.
 
-Admin role thường có phạm vi quá rộng và không tạo audit đủ rõ. Tách quyền vận hành, policy governance và exception approval.
+Có thể dùng Kubernetes admission policy, policy controller hoặc công cụ admission tương đương; cần kiểm tra **phạm vi hỗ trợ, fail mode, version và actual enforcement** trong cluster, không chỉ lưu YAML trong repo.
 
-### 17.3. Một precedence áp dụng cho tất cả
+### 15.3. Tránh tranh chấp controller
 
-Nearest-wins có thể hợp lý cho default nhưng phá vỡ hard guardrail. Dùng composition theo semantics.
+Nếu GitOps giữ một value do tenant sở hữu còn security controller sửa trực tiếp cùng field, chúng có thể ghi đè lẫn nhau. **Hard guardrail tốt nhất được chặn trước hoặc tại admission**, còn remediation khi đã vi phạm phải xét field ownership/PR flow. Chỉ dùng emergency direct patch có approval/audit và kế hoạch reconcile.
 
-### 17.4. Không hiển thị nguồn của effective value
+## 16. Provider, IaC và secret: những nơi default dễ bị bypass
 
-Developer không biết tại sao giá trị thay đổi và không thể tự sửa request. Trả về source, policy version và reason.
+Một cloud provider thường có nhiều tham số hơn những field IDP portal hiển thị. Một template có default encryption=true, nhưng một IaC module hoặc provider API có thể cho phép giá trị false. Vì vậy cần kiểm soát **effective plan và quyền thật của executor**, thay vì chỉ tin form.
 
-### 17.5. Im lặng clamp mọi giá trị
+### 16.1. Kiểm tra IaC ở cấp resource diff
 
-Nếu user yêu cầu 10 replica nhưng hệ thống tự đổi thành 4, UI phải nói rõ. Với hành động có impact, reject rõ ràng có thể an toàn hơn silent mutation.
+Một plan gate cần xét:
 
-### 17.6. Coi mọi mandatory rule là tuyệt đối
+- Resource kind và logical resource ID.
+- Tenant, account/project, environment và region.
+- Thuộc tính mã hóa, network exposure, backup/retention và tags bắt buộc.
+- Những thay đổi create, update, replace, destroy.
+- Module version, state/backend và provider credentials.
+- Approval và cost/quota nếu thay đổi capacity.
+- Input/spec digest đã được chấp thuận.
 
-Một requirement có controlled exception phải có workflow và semantics rõ. Gọi nó non-overridable trong tài liệu nhưng cho phép waiver không audit sẽ gây hiểu sai.
+Ví dụ người dùng chọn profile postgres-small đã được phép, nhưng module update thay đổi publicAccessible thành true. Một policy chỉ kiểm tra profile sẽ bỏ sót; **plan-level validation** phải từ chối kết quả không an toàn.
 
-### 17.7. Dùng exception không có expiry
+### 16.2. IAM giới hạn ngay điểm ghi
 
-Waiver không thời hạn trở thành cấu hình lâu dài ngoài policy. Exception cần owner, expiry, review và compensating control.
+Provider IAM, organization policies, resource-level conditions và workload identities có thể chặn một phần rủi ro:
 
-### 17.8. Chỉ đánh giá policy lúc submit
+- Runner staging không có quyền thay production DB.
+- Workflow tạo database không được sửa organization IAM.
+- Controller GitOps bị giới hạn cluster và namespace.
+- Action xóa tài nguyên chỉ có role đặc biệt với scope/approval.
+- Credentials ngắn hạn và các tài khoản theo environment.
 
-Policy có thể đổi trước khi execution hoặc resource có thể drift sau provisioning. Re-evaluate trước mutation và continuous evaluation sau đó.
+Không phải provider nào cũng biểu diễn được mọi điều kiện của doanh nghiệp. Một guardrail cần **mapping cụ thể sang primitive của provider**, rồi kiểm thử đường ghi thật.
 
-### 17.9. Không phân biệt policy deny và quota
+### 16.3. Mặc định sử dụng secret reference là chưa đủ
 
-Developer bị hướng dẫn sai nếu thông báo quota hết khi thực tế là hard guardrail. Dùng reason code riêng.
+Nếu backend vẫn nhận plaintextPassword và ghi nó vào operation/log, việc UI mặc định chọn secret reference không bảo vệ dữ liệu. Với thông tin bí mật:
 
-### 17.10. Policy engine lỗi nhưng vẫn cho phép mọi action
+- Giới hạn schema để không nhận secret thô ở nơi cấm.
+- Bắt buộc secret manager/reference hoặc workload identity được duyệt.
+- Không lưu secret trong catalog, Git, IaC plan output hoặc telemetry.
+- Phân quyền đọc theo tenant/service/environment.
+- Có rotation/revocation và retention cho audit phù hợp.
 
-Fail-open có thể biến outage của policy service thành bypass. Phân loại action và chọn degraded behavior có chủ đích.
+**Non-overridable secret handling** cần được bảo vệ ở API, IaC, runtime credentials và permission policies; không chỉ ở template.
 
-### 17.11. Không kiểm thử đường bypass
+## 17. Ngoại lệ có kiểm soát và những giới hạn không được miễn
 
-Một rule chỉ được test qua portal có thể bị bypass bằng API hoặc GitOps. Test mọi entry point và provider path.
+Không phải mọi giá trị khác default đều là ngoại lệ. Một developer tăng TTL từ 24 lên 48 giờ **trong khoảng cho phép** chỉ là override hợp lệ. Chỉ khi cần vượt một hạn mức đã được định nghĩa là **exception-eligible** thì mới cần ngoại lệ.
 
-### 17.12. Không có owner cho policy
+### 17.1. Phân loại rule theo quyền miễn trừ
 
-Khi policy gây blocker, không ai có thẩm quyền giải thích hoặc sửa. Mỗi policy phải có owner và support route.
+| Rule | Có được ghi đè default? | Có thể xin ngoại lệ? | Ai có quyền quyết định? |
+| --- | --- | --- | --- |
+| Preview TTL default 24 giờ, max 72 | Có, trong 1–72 | Chỉ nếu max rule cho phép | Team/product cho default; authority được chỉ định cho max |
+| Staging DB profile small | Có, trong allowed list | Có thể theo entitlement governance | Product/platform owner theo scope |
+| Production encryption=true | Không được gửi false | Không nếu được phân loại non-exception | Organization policy owner quản lý rule gốc |
+| Data restricted region allowlist | Chỉ chọn vùng hợp lệ | Không nếu thuộc ràng buộc pháp lý không miễn | Governance/legal/security |
+| Staging soft budget warning | Có thể tạo trong hạn mức khác | Có thể review tăng ngân sách | Budget owner |
+| Production delete approval | Không tự bỏ | Không nếu rule bắt buộc | Authorized approver, không phải requester |
 
-## 18. Lộ trình triển khai trong IDP
+### 17.2. Ngoại lệ phải gắn đúng rule và tài nguyên
 
-1. **Kiểm kê policy hiện tại:** thu thập default, recommendation, mandatory rule và guardrail.
-2. **Phân loại semantics:** xác định policy nào override được, constrained hay non-overridable.
-3. **Gán owner và scope:** organization, platform, domain, team, service và environment.
-4. **Chuẩn hóa policy schema:** ID, version, predicate, default, constraint, enforcement, evidence.
-5. **Định nghĩa precedence:** default inheritance riêng với constraint inheritance.
-6. **Xây conflict resolution:** deny-overrides, constraint intersection và unsatisfiable result.
-7. **Xây effective configuration:** trả giá trị cuối cùng cùng source và policy version.
-8. **Tích hợp policy engine:** API, workflow, provider adapter, admission và CI/CD.
-9. **Xây exception workflow:** chỉ cho policy được định nghĩa có controlled exception.
-10. **Tạo test matrix:** positive, negative, conflict, bypass và stale-context.
-11. **Rollout theo giai đoạn:** shadow, warning, enforcement và monitoring.
-12. **Tích hợp portal/CLI:** hiển thị default, constrained, required, locked và remediation.
-13. **Thiết lập audit và dashboard:** policy decision, override, exception, violation và drift.
-14. **Review định kỳ:** false positive, policy age, exception expiry và default quality.
+~~~yaml
+# Exception mẫu chỉ dùng cho rule được phép miễn trừ.
+exception:
+  id: exc-preview-421
+  ruleId: preview.ttl.maximum
+  tenantId: tnt-checkout
+  serviceId: checkout/checkout-api
+  environment: staging
+  target:
+    previewTtlHours: 96
+  approvedBy: delegated-platform-approver
+  reason: integration-test-window
+  effectiveFrom: "2026-12-01T09:00:00Z"
+  expiresAt: "2026-12-05T09:00:00Z"
+  usageLimit: 1
+  safeguards:
+    - owner-notification
+    - budget-reservation
+    - verified-cleanup
+~~~
 
-Nên bắt đầu với một domain có rủi ro rõ như network exposure hoặc encryption. Chuẩn hóa default và hard guardrail, tích hợp vào API và provider adapter, kiểm thử đường bypass, sau đó mở rộng sang identity, runtime, data classification và multi-tenant isolation.
+**Ví dụ này chỉ hợp lệ nếu** rule max TTL được đánh dấu exception-eligible và người duyệt có authority để vượt mức 72 giờ. Nếu max TTL là mandatory và non-exception, ngoại lệ này **phải bị từ chối**. Việc viết YAML không tạo thẩm quyền.
 
-## 19. Checklist thiết kế và vận hành policy
+### 17.3. Không dùng ngoại lệ này để bypass rule khác
 
-### Trước khi công bố policy
+Một exception tăng TTL không miễn encryption, quota database, IAM hoặc region restrictions. Khi actor từ checkout cố áp exception cho fulfillment, backend phải từ chối vì **tenant/resource scope khác nhau**.
 
-- [ ] Policy có ID, owner, scope và version.
-- [ ] Semantics được phân loại rõ: recommendation, default, constrained, mandatory hoặc non-overridable.
-- [ ] Predicate và resource scope có thể kiểm tra.
-- [ ] Default có source, precedence và override capability.
-- [ ] Hard guardrail có invariant và reason code.
-- [ ] Controlled exception được phân biệt với hard guardrail tuyệt đối.
-- [ ] Conflict resolution được định nghĩa.
-- [ ] Effective configuration có thể giải thích.
-- [ ] Enforcement point được xác định.
-- [ ] Test positive, negative và bypass đã có.
-- [ ] Documentation nêu cách sửa request và support owner.
+Khi exception hết hạn mà preview/database còn hoạt động, cần đánh giá retention, cleanup và resource state. Không tự xóa DB có dữ liệu quan trọng chỉ vì một permission exception hết hiệu lực.
 
-### Khi triển khai
+## 18. Approval khác quyền thay chính sách và break-glass
 
-- [ ] Policy bundle có integrity/version verification.
-- [ ] Portal, CLI, API, GitOps và provider path nhất quán.
-- [ ] Request context và tenant identity đến từ nguồn đáng tin.
-- [ ] Hard deny không thể bị lower-scope config ghi đè.
-- [ ] Policy engine unavailable có degraded behavior rõ.
-- [ ] Policy decision và effective value được audit.
-- [ ] Stale decision được re-evaluate trước mutation.
+Có ba loại hành động khác nhau:
 
-### Khi vận hành
+1. **Phê duyệt một request** trong một quy tắc đã tồn tại.
+2. **Sửa policy rule** hoặc vùng giá trị được phép theo quyền policy administration.
+3. **Thực hiện thao tác khẩn cấp** khi hệ thống bình thường lỗi, với quyền hạn/ràng buộc riêng.
 
-- [ ] Theo dõi deny, warning, override và exception.
-- [ ] Review exception trước expiry.
-- [ ] Theo dõi resource drift sau provisioning.
-- [ ] Có owner xử lý false positive và policy conflict.
-- [ ] Policy version cũ được deprecate có kế hoạch.
-- [ ] Thay đổi default không tự động sửa workload hiện hữu.
-- [ ] Hard guardrail mới có impact analysis và rollout plan.
-- [ ] Evidence được giữ theo retention và access policy.
+### 18.1. Ai được sửa gì?
 
-## 20. Nguyên tắc thực hành
+| Vai trò | Có thể thay | Không tự được thay |
+| --- | --- | --- |
+| Developer | User preferences trong allowed range | Organization mandatory policy |
+| Team maintainer | Defaults của service/team trong scope | Parent hard cap hoặc cross-tenant permissions |
+| Product admin | Product defaults, quota con, entitlement trong delegation | Data residency, encryption invariant |
+| Template owner | Template implementation và defaults có review | Global security requirements |
+| Budget owner | Budget/approval theo cost center | Cloud IAM hoặc cryptographic requirements |
+| Security policy owner | Security rules theo governance | Quy định pháp lý ngoài quyền được trao |
+| Platform operator | Khôi phục operation có audit | Biến mọi DENY thành PERMIT |
+| Emergency approver | Hành động khẩn cấp trong scope định trước | Bypass âm thầm mọi non-exception rule |
 
-- Dùng safe default để tạo cấu hình ban đầu tốt cho phần lớn workload.
-- Dùng hard guardrail để giữ invariant về bảo mật, tuân thủ, tenant isolation và vận hành.
-- Phân biệt default value với allowed range và mandatory condition.
-- Không dùng một precedence duy nhất cho mọi loại policy.
-- Cho phép tầng thấp override default chỉ trong phạm vi được công bố.
-- Kế thừa constraint theo hướng siết chặt; không cho team/service nới hard guardrail.
-- Dùng deny-overrides cho hard deny áp dụng.
-- Không tin override flag hoặc policy metadata do request gửi lên.
-- Enforce ở backend và provider boundary; UI chỉ giúp feedback sớm.
-- Phân biệt hard guardrail tuyệt đối với mandatory rule có controlled exception.
-- Break-glass không phải superuser bypass; phải có scope, thời hạn, audit và post-review.
-- Trả về effective value, policy version, source và reason code.
-- Test cả portal, CLI, API, GitOps, controller và provider path.
-- Theo dõi drift và re-evaluate policy trước mutation.
-- Gán owner cho policy, exception và remediation.
+### 18.2. Approval phải gắn với input thực
 
-Phân biệt mặc định an toàn với quy tắc bắt buộc không được ghi đè giúp IDP vừa duy trì khả năng tự phục vụ vừa giữ được các invariant quan trọng. Safe default giảm quyết định lặp lại và có thể được thay đổi trong phạm vi cho phép; hard guardrail được đánh giá độc lập và chặn mọi cấu hình vi phạm. Khi policy có semantics rõ, precedence đúng, enforcement ở nơi có thẩm quyền, exception được quản trị và decision có evidence, các team có thể linh hoạt theo nhu cầu mà vẫn hoạt động trong ranh giới chung của nền tảng.
+Approval lưu operation/tenant/action/target, plan hoặc effective spec digest, policy version, expiry và người phê duyệt. Một approval cho postgres-medium staging không thể dùng cho postgres-ha production sau khi đổi payload.
 
+### 18.3. Break-glass không phải cờ skipPolicy
 
+Một nút allowUnsafe=true trong API không phải break-glass. Tuyến khẩn cấp cần:
+
+- Danh tính được ủy quyền riêng và thời hạn rất giới hạn.
+- Chỉ rõ action/resource/environment.
+- Escalation/approval và lý do.
+- Credentials với quyền nhỏ nhất có thể.
+- Audit không dễ bị xóa, kể cả khi portal hỏng.
+- Hậu kiểm, thu hồi quyền và đưa desired state về nguồn thẩm quyền.
+
+**Không dùng tuyến khẩn cấp để phá những quy định thực sự không được miễn.** Nếu khôi phục production xung đột với một invariant, phải tìm phương án phục hồi tuân thủ hoặc escalation lên authority có thẩm quyền thay đổi quy định, nếu hợp pháp.
+
+## 19. Quota và budget: default tiết kiệm khác hard limit
+
+Mặc định cấu hình thường hướng tới ít tài nguyên, nhưng quota và ngân sách là các ranh giới quản trị riêng.
+
+### 19.1. Tình huống thường gặp
+
+- Preview TTL default 24 giờ nhưng hard max 72.
+- PostgreSQL default small, cho phép medium nếu tenant có entitlement/quota.
+- Runner concurrency default 2, tối đa 4 cho team staging.
+- Soft budget 80% tạo cảnh báo.
+- Hard admission policy chặn resource mới nếu projected cost vượt ngưỡng đã duyệt.
+- Provider physical quota có thể thấp hơn tổng quota các tenants cộng lại.
+
+### 19.2. Quota phải giữ chỗ nguyên tử
+
+Hai request cùng xem dashboard “còn một slot” không được cùng tạo resource. Hệ quota cần **reserve-if-capacity** có tính nhất quán qua các scope liên quan (organization/product/team/provider pool), với idempotency và reconciliation. Display default hoặc check trước không thay thế ledger nguyên tử.
+
+Một resource đã tạo nhưng operation FAILED vẫn có thể chiếm quota. Khi yêu cầu xóa, chuyển RELEASING và chỉ release theo điều kiện/bằng chứng provider. Timeout không đồng nghĩa tài nguyên vắng mặt.
+
+### 19.3. Budget không bảo đảm hóa đơn thực dưới trần tuyệt đối
+
+Cost billing có thể trễ, estimate có sai số do region, storage, egress, backups và thời lượng. Một hard budget admission nên được mô tả là **giới hạn yêu cầu tăng chi tiêu mới theo mô hình đã duyệt**, không phải bảo đảm hóa đơn luôn dưới số tiền ấy.
+
+Khi vượt budget, nên cho phép **cleanup/scale-down an toàn** nếu policy chấp thuận. Chặn mọi API có thể làm resource tiếp tục sinh phí và không có cách khắc phục.
+
+## 20. Runtime compliance: sau khi tạo còn phải đúng chính sách
+
+Một service được triển khai an toàn hôm qua có thể bị thay đổi qua cloud console, Git PR, pipeline khác hoặc thay đổi provider. Vì vậy sự tuân thủ phải được đánh giá qua **observed resource state**, không chỉ kết quả admission ban đầu.
+
+### 20.1. Tách ba loại trạng thái
+
+- **Operation success:** việc tạo/sửa resource đạt điều kiện hoàn tất vào thời điểm kết thúc.
+- **Runtime healthy:** ứng dụng/resource đáp ứng điều kiện hoạt động.
+- **Policy compliant:** cấu hình thực đáp ứng effective policy đang được xét, theo bằng chứng đủ mới.
+
+Một DB có thể healthy nhưng public trái policy; một DB compliant có thể đang gặp sự cố hiệu năng. Không gộp thành một badge xanh.
+
+### 20.2. Vòng lặp kiểm tra
+
+~~~mermaid
+flowchart TB
+    Policy["Effective mandatory policy + bounds"] --> Eval["Compliance evaluator"]
+    Desired["Approved desired state"] --> Eval
+    Actual["Cloud / Kubernetes observed state"] --> Eval
+    Eval --> Result{"Outcome"}
+    Result -->|"Compliant"| Record["Record evidence and observedAt"]
+    Result -->|"Violation"| Find["Finding: tenant, rule, severity, owner"]
+    Result -->|"Unknown"| Stale["Stale alert + bounded retry"]
+    Find --> Decision{"Remediation safe?"}
+    Decision -->|"Low risk"| Change["Scoped automatic correction"]
+    Decision -->|"Requires review"| Approve["Ticket / approval workflow"]
+    Decision -->|"Unsafe"| Contain["Contain + manual runbook"]
+    Change --> Desired
+    Approve --> Desired
+    Stale --> Actual
+~~~
+
+### 20.3. Chọn detect, prevent hay remediate
+
+| Mode | Ví dụ | Điều phải tránh |
+| --- | --- | --- |
+| Prevent | Admission chặn privileged pod | Chỉ audit rồi vẫn cho apply |
+| Detect | Báo legacy DB không đủ backup | Tự coi phát hiện là đã sửa |
+| Auto-remediate | Thêm label không nhạy, có owner rõ | Ghi đè trường do controller khác sở hữu |
+| Approval-remediate | Di chuyển DB sang encrypted profile | Xóa/recreate dữ liệu không có migration plan |
+| Contain | Thu hẹp public exposure khi security incident | Dùng credential global root không audit |
+
+Nếu observer không liên lạc được với cloud, compliance là **UNKNOWN/STALE**, không phải COMPLIANT. Finding cần có source, policy version, observedAt, target resource ID và owner, nhưng bằng chứng nhạy cảm phải được bảo vệ.
+
+### 20.4. Không cho các controller đấu nhau
+
+GitOps sở hữu desired replicas, còn một remediation job trực tiếp sửa replicas để giảm budget, hai bên có thể ghi đè vô hạn. Xác định **field ownership**, ưu tiên remediation qua source of truth hoặc PR. Emergency override phải có expiry và quy trình reconcile.
+
+## 21. Chuyển đổi legacy resources sang mandatory standards
+
+Một doanh nghiệp có thể đã vận hành nhiều resource không đáp ứng chuẩn mới. Đưa rule thành mandatory cần kế hoạch chuyển đổi, không thể chỉ bật deny toàn bộ và yêu cầu mọi hệ sửa ngay.
+
+### 21.1. Cách áp hiệu lực theo thời gian
+
+| Chế độ | Áp dụng | Ví dụ |
+| --- | --- | --- |
+| Prospective | Chặn resource mới trái rule | DB mới phải mã hóa; DB cũ được theo dõi migration |
+| Grace period | Bắt đầu cảnh báo, áp deadline | 90 ngày chuyển backup chuẩn mới |
+| Immediate | Chặn/contain nhanh vì rủi ro nghiêm trọng | Không tạo public DB thêm; xử lý public endpoints hiện hữu |
+| Grandfathered có kiểm soát | Một resource cũ được vận hành đến migration date | Legacy service cần nâng phiên bản controller |
+
+**Mandatory không có nghĩa mọi resource cũ phải bị xóa tức thì**. Policy owner có thể định nghĩa transition rules và deadline có thẩm quyền; tenant không thể tự nới parent requirement.
+
+### 21.2. Quy trình migration
+
+1. Inventory resource và ownership ở provider, không chỉ catalog index.
+2. Phân loại data classification, risk, downtime và các dependency.
+3. Định nghĩa effectiveAt, deadline, exception class nếu được phép.
+4. Kiểm tra audit-only/shadow để ước lượng blast radius.
+5. Enforce create mới bằng API/plan/admission guardrails.
+6. Cho phép các action đưa resource cũ **về compliant state**.
+7. Với thay đổi gây gián đoạn, tạo migration workflow có backup/cutover/rollback.
+8. Dùng observer xác minh resource cuối cùng đạt policy.
+9. Thu hồi grants/legacy paths và đóng exceptions theo quy định.
+10. Ghi audit và DevEx friction cho lần nâng policy sau.
+
+### 21.3. Đừng chặn hành động sửa sai
+
+Một resource cũ public có thể bị policy cấm public mới. Một request chuyển thành private là **corrective change**, nên được xem xét theo resulting state; không tự DENY chỉ vì trạng thái ban đầu đang noncompliant. Ngược lại, request mở public thêm phải bị chặn.
+
+### 21.4. Tài nguyên có dữ liệu cần migration thật
+
+Một managed database không phải lúc nào cũng đổi encryption hoặc region in-place. Có thể cần replication, backup, network cutover, kiểm thử ứng dụng, credential rotation và window downtime. Không dùng “auto-remediation” để xóa dữ liệu thật.
+
+## 22. Tài nguyên shared và ranh giới giữa owning tenant với consumer
+
+Một Kafka cluster, artifact registry, observability backend hoặc ingress gateway có thể thuộc platform team nhưng phục vụ nhiều product tenants.
+
+### 22.1. Phân vai
+
+- **Owner:** quản lý lifecycle và cấu hình toàn resource, theo policy.
+- **Operator:** được ủy quyền thực hiện những operation cụ thể.
+- **Consumer:** dùng tài nguyên theo grant (topic prefix, namespace, rate limit, TTL).
+- **Cost sponsor:** có thể trả một phần chi phí nhưng không tự có quyền admin.
+
+Ví dụ checkout được tạo Kafka topics prefix checkout- và trong quota đã cấp, nhưng không thể tắt encryption của cluster. **Consumer preference** về topic retention phải nằm trong allowed bounds; **cluster mandatory policy** được owner/organization cưỡng chế.
+
+### 22.2. Cần kiểm tra ở ba thời điểm
+
+- Request: consumer grant, prefix, resource class và quota.
+- Execution: adapter identity bị giới hạn thao tác, owner binding và target account.
+- Runtime: observer phát hiện ACL drift, quota overrun hoặc cấu hình broker vi phạm.
+
+Một service dependency trong catalog không cấp quyền thay shared resource. Resource-sharing grant phải rõ scope, expiry và audit.
+
+## 23. Kiểm soát thay đổi policy: version, canary và rollback
+
+Một thay đổi default có thể làm tăng chi phí; một lỗi mandatory rule có thể chặn mọi team hoặc cho phép resource nguy hiểm diện rộng. Cần quản lý policy giống thay đổi production.
+
+### 23.1. Ma trận rủi ro thay đổi
+
+| Thay đổi | Rủi ro | Hướng xử lý |
+| --- | --- | --- |
+| TTL default 24 → 12 giờ | Developer có thể bất ngờ mất preview sớm | Version, docs, rollout có thông báo |
+| Default DB small → medium | Chi phí/quota tăng | Cost estimate, canary |
+| Thu hẹp allowed regions | Operation bị chặn, dữ liệu cần migration | Inventory, effectiveAt và migration plan |
+| Bắt buộc production backup 14 ngày | Legacy resources có thể vi phạm | New-create enforcement + transition |
+| Đổi logic deny precedence | Rủi ro cấp quyền sai | Contract/security tests, canary và rollback |
+| Global IAM policy đổi | Mất quyền worker hoặc privilege expansion | Scoped rollout và provider validation |
+| Bỏ deprecated profile | Tác động workflow đang chờ | Pin effective spec, deprecation period |
+
+### 23.2. Quy trình triển khai
+
+1. Xác định loại rule: default, bounds hay mandatory.
+2. Xác định owner và quyền sửa ở đúng cấp governance.
+3. Viết unit, integration và adversarial tests.
+4. Simulate/replay historical decisions hoặc chạy audit-only để ước lượng tác động.
+5. Review security/product/platform, phê duyệt policy bundle.
+6. Tạo immutable version/hash và effective time.
+7. Canary theo scope an toàn; theo dõi denial, error và submit-to-ready.
+8. Rollout dần, có tiêu chí dừng/rollback.
+9. Xử lý operation đang chờ và legacy resources theo transition rules.
+10. Cập nhật runbook, catalog và CLI error guidance.
+
+Shadow evaluation **chỉ quan sát**; nó không thay hard enforcement. Với security emergency, có thể cần áp ngăn nguy hiểm ngay nhưng vẫn phải audit/đánh giá blast radius.
+
+### 23.3. Nguy cơ policy version lệch
+
+Worker A dùng v12, worker B dùng v13. Nếu một operation chạy dưới permit v12 nhưng rule bảo mật v13 đã có hiệu lực, phải có cách re-evaluate critical changes hoặc dùng rollout barrier. Cần lưu **policy evidence** và xử lý unknown policy availability theo mức rủi ro.
+
+Không nên tự thay default của một operation đã accepted khi worker chạy muộn: **pin effective spec**, nhưng **recheck mandatory restrictions hiện hành** trước side effect theo contract.
+
+## 24. Audit, SLO và developer experience
+
+Muốn biết một hard guardrail thực sự bảo vệ hệ thống hay chỉ gây thêm thủ tục, phải đo cả correctness lẫn kết quả sử dụng.
+
+### 24.1. Trường audit quan trọng
+
+- Actor và verified tenant/resource context.
+- Template/profile version, user overrides và resolved defaults.
+- Mandatory rule IDs, policy bundle hash và decision reason.
+- Quota/budget/approval references, idempotency scope.
+- Operation ID, effective spec digest và provider plan ID.
+- Adapter identity, target account/region, external IDs.
+- Observed resource status, compliance findings, remediation.
+- Exception/break-glass activity với issuer, scope và expiry.
+
+Không ghi token, secret, raw customer data hoặc full sensitive IaC state vào audit.
+
+### 24.2. Chỉ số hữu ích
+
+| Metric | Ý nghĩa |
+| --- | --- |
+| Default adoption | Template defaults có phù hợp nhu cầu? |
+| Allowed override frequency | Team đang cần những tùy chỉnh nào? |
+| Mandatory guardrail denial rate | Những rule nào chặn request, vì sao? |
+| Policy evaluation error rate | Hệ policy có đáng tin không? |
+| Unauthorized provider write attempts | Có đường bypass hoặc scope sai? |
+| Policy rollout blast radius | Một rule mới ảnh hưởng bao nhiêu tenants? |
+| Runtime compliance coverage/freshness | Bao nhiêu resource có bằng chứng đủ mới? |
+| Violation age/severity | Những vi phạm tồn tại bao lâu? |
+| Exception count/expiry | Có miễn trừ hết hạn chưa đóng? |
+| Remediation success/failure | Khắc phục có an toàn không? |
+| Time-to-first-deploy | Safe defaults có rút onboarding không? |
+| Submit-to-ready | Policy gates có làm provisioning chậm? |
+| Policy-related support tickets | Denial có giải thích đủ rõ không? |
+
+Một denial rate bằng không không có nghĩa chính sách tốt nếu guardrails đang bị bỏ qua. Ngược lại, 100% requests bị deny cũng không phải thành công. Cần đo **được phục vụ nhanh trong miền an toàn**.
+
+## 25. Bộ kiểm thử xuyên kênh để chứng minh rule không thể nới
+
+### 25.1. Ma trận kiểm thử giá trị
+
+| Tình huống | Kỳ vọng |
+| --- | --- |
+| Không gửi TTL | Được default đúng version |
+| Chọn TTL trong bounds | Permit sau checks |
+| Chọn TTL vượt parent cap | Deny |
+| Product thay default trong allowed domain | Permit config change |
+| Product thêm region nằm ngoài parent allowlist | Deny policy administration |
+| Production encryption=false | Deny ở API và plan/admission |
+| Template version mới có default sai | Block rollout/plan |
+| Custom provider parameter không có schema | Reject, không pass-through |
+| Request đổi ownerTeamId sang tenant khác | AuthZ/binding deny |
+| Approval cho staging được dùng ở production | Deny |
+| Policy service unavailable | INDETERMINATE, không fail-open high-risk |
+| Resource vi phạm được sửa về compliant | Corrective action có kiểm soát |
+
+### 25.2. Ma trận đường bypass
+
+| Đường vào | Cần thử |
+| --- | --- |
+| Portal form | Developer tools sửa payload |
+| CLI/SDK | Gửi field ẩn khỏi UI |
+| CI bot | Token staging xin production |
+| Direct API | Forged tenant ID và target external ID |
+| Git PR | Sửa manifest/Helm values thành privileged |
+| IaC input | Custom variable bật public endpoint |
+| IaC plan/apply | Plan hash khác artifact đã approved |
+| GitOps controller | Apply ngoài namespace/cluster scope |
+| Kubernetes API | Service account cố bypass admission |
+| Cloud console | Operator chỉnh cấu hình sau create |
+| Cross-tenant | User checkout thử sửa DB fulfillment |
+| Break-glass | Emergency action có audit/scope, không vượt non-exception |
+
+### 25.3. Race và lỗi bất đồng bộ
+
+1. Quota còn một slot, hai requests đồng thời → chỉ một reservation.
+2. User rời team sau 202 → execution recheck theo policy.
+3. Approval hết hạn trước apply → block/reapprove.
+4. Provider create timeout sau side effect → observe-before-retry.
+5. Message queue delivery trùng → không tạo duplicate.
+6. Tenant bị suspend giữa provisioning → dừng future side effects phù hợp.
+7. Runtime scanner mất kết nối → UNKNOWN/STALE.
+8. Remediator và GitOps cùng sửa field → không endless loop.
+9. Policy rollout lỗi → canary và rollback.
+10. Resource legacy chưa compliant → không bị auto-delete dữ liệu.
+11. Exception hết hạn → re-evaluate/remediation có owner.
+12. Resource bị xóa ngoài IDP → inventory reconciliation và quota update an toàn.
+
+**Test policy trả DENY chưa đủ**: phải chứng minh **không có provider side effect trái quyền** bằng actual inventory/audit ở môi trường test được kiểm soát.
+
+## 26. Case study: Checkout, Fulfillment và cấu hình bị ghi đè
+
+### 26.1. Bối cảnh
+
+Công ty Northstar Retail có hai product tenants **checkout** và **fulfillment**, cùng sử dụng IDP để tạo HTTP APIs, managed databases và previews. Organization đặt rules:
+
+- Production DB encryption bắt buộc.
+- Production DB private endpoint.
+- Data classified restricted chỉ được đặt tại approved regions.
+- Tenant/service/environment/cost labels phải đúng authoritative registry.
+- Delete production DB cần approval và retention check.
+
+Checkout có default postgres-small, preview TTL=24 giờ. Fulfillment mặc định postgres-medium, TTL=12 giờ. Organization cho preview max 72 giờ. Team checkout-backend được tăng DB staging từ small lên medium nếu budget còn.
+
+### 26.2. Kịch bản thay đổi
+
+| Yêu cầu | Quyết định | Lý do |
+| --- | --- | --- |
+| Checkout chọn medium staging | Có thể Permit | Override default hợp lệ trong profile entitlement |
+| Checkout gửi production encryption=false | Deny | Mandatory non-overridable |
+| Checkout chọn region bị parent cấm | Deny | Child không nới allowlist |
+| Checkout xin preview TTL=96 khi cap 72 non-exception | Deny | Không có tuyến ngoại lệ hợp lệ |
+| CI bot đổi target account sau accepted | Conflict/re-evaluate | Immutable intent và account ownership |
+| Checkout cố sửa fulfillment service | Deny | Cross-tenant AuthZ |
+| Cloud console bật public endpoint | Runtime violation | Drift ngoài IDP cần detect/remediate |
+| Product-admin đổi global encryption rule | Deny | Policy-admin scope không đủ |
+| Operator rollback production khi portal hỏng | Emergency authorized route | Phải có scope/audit; không được bỏ hard invariant |
+
+### 26.3. Điểm cần suy luận
+
+- Nhiều lựa chọn khác default **không phải vi phạm**.
+- Một mặc định được áp đúng từ template không chứng minh invariant đã được cưỡng chế.
+- Quyền quản trị product không tự tạo quyền sửa global policy.
+- User có quyền trên resource không có nghĩa mọi trạng thái target đều hợp lệ.
+- Sau 202, policy/version/quota/approval có thể đổi; worker phải kiểm tra lại.
+- Runtime observer cần phát hiện một thay đổi thủ công mà request gate không bao giờ thấy.
+
+## 27. Bài tập thực hành thiết kế policy bundles
+
+Cho organization có ba product tenants checkout, fulfillment và analytics, một staging Kubernetes cluster dùng chung, production database accounts phân vùng, và golden paths HTTP API, PostgreSQL, PreviewEnvironment, KafkaTopic.
+
+### 27.1. Yêu cầu
+
+1. Production DB encryption và private network không được tenant bỏ.
+2. Data restricted chỉ ở approved regions.
+3. Preview TTL default 24 giờ, max 72 giờ.
+4. Staging replicas default 2, range 1–6.
+5. Product checkout chỉ cho small/medium DB staging.
+6. Production destructive action cần approval, retention check.
+7. Consumer Kafka chỉ tạo topic theo prefix/quota, không xóa cluster.
+8. CI bot chỉ được tạo preview của repo/tenant được grant.
+9. Resource phải có tenant/service/owner/cost labels từ authority.
+10. Tenant vượt budget vẫn được cleanup/scale-down an toàn.
+
+### 27.2. Nhiệm vụ
+
+1. Phân loại từng điều kiện là default, bounded choice, mandatory hoặc approval.
+2. Lập policy ownership table cho organization/product/team/service.
+3. Thiết kế YAML schema tách defaults, bounds và mandatory.
+4. Xác định effective configuration merge order và provenance.
+5. Định nghĩa reason codes cho deny, approval và unknown.
+6. Lập request/execution/runtime enforcement map.
+7. Chỉ ra các đường bypass nếu chỉ dùng portal.
+8. Viết policy tests cho child region expansion và encryption=false.
+9. Thiết kế quota reservation nguyên tử khi hai CI jobs tranh slot cuối.
+10. Mô tả xử lý khi đổi default trong lúc operation pending.
+11. Thiết kế exception có scope cho TTL nếu được phép; nêu rõ nếu max không có ngoại lệ thì phải deny.
+12. Đề xuất legacy migration cho DB production chưa mã hóa.
+13. Viết runtime finding schema và remediation decision.
+14. Lập game day security+DevEx metrics.
+
+### 27.3. Gợi ý giải
+
+Organization rules giữ encryption, private-only, data residency và labels. Product/team được chỉnh TTL/replicas/default profile trong parent bounds. API validate actor/tenant, effective spec và hard constraints. Worker pin spec và recheck mandatory restrictions. IaC plan kiểm tra actual config, provider IAM hạn chế account, GitOps/admission ngăn manifest ngoài scope. Runtime scanner phát drift. Ngoại lệ chỉ tồn tại nếu rule cho phép và phải có expiry/approval/audit. Không biến “bỏ qua kiểm tra” thành một field bình thường.
+
+## 28. Game day: thử vượt mandatory rule và rollout default lỗi
+
+### 28.1. Giả thuyết
+
+“Khi developer hoặc automation gửi cấu hình trái mandatory guardrail qua các kênh khác nhau, provider không tạo resource trái quy tắc; nếu default/template/policy version lỗi, canary phát hiện và rollback được; runtime drift được phát hiện mà không tự xóa dữ liệu.”
+
+### 28.2. Phạm vi an toàn
+
+- Chỉ staging/test accounts, resources nhỏ và identities riêng cho tenant A/B.
+- Không dùng dữ liệu khách hàng production.
+- Giới hạn chi phí, thời gian, cloud API requests.
+- Có owner trực, kill switch, rollback plan và audit.
+- Dừng ngay nếu có cross-tenant change, resource duplicate hoặc tác động production.
+
+### 28.3. Các bước
+
+1. Gửi request không TTL, xác nhận default và provenance.
+2. Gửi TTL hợp lệ và TTL vượt bound, so sánh decision.
+3. Gửi encryption=false qua CLI/API, xác minh DENY trước side effect.
+4. Tạo Git PR/manifest privileged trái policy, xác minh gates.
+5. Dùng CI bot staging thử production resource, kiểm tra provider IAM.
+6. Thử tenant-admin nới parent mandatory field, kiểm tra policy administration deny.
+7. Thay default DB profile ở canary từ small sang medium; đo cost estimate và UX.
+8. Phát hành policy bundle sai chỉ ở test canary; quan sát evaluation error, rollback.
+9. Tạo config drift an toàn bằng cloud console; xác minh finding/observedAt.
+10. Ngắt observer; dashboard chuyển UNKNOWN thay vì COMPLIANT.
+11. Reconcile quota, external IDs, resource ownership và audit, cleanup test resources.
+
+### 28.4. Tiêu chí đạt
+
+| Điều cần chứng minh | Bằng chứng |
+| --- | --- |
+| Defaults hoạt động | Effective spec + source/version |
+| Overrides hợp lệ | Được nhận trong allowed domain |
+| Hard constraints | Không provider action trái policy |
+| Cross-tenant isolation | Không đọc/sửa resource ngoài grant |
+| Policy-admin boundary | Child không nới parent invariant |
+| Canary/rollback | Không lan lỗi toàn tenant fleet |
+| Runtime drift | Finding có owner, policy version, observedAt |
+| Fail-safe unknown | Không báo compliant giả |
+| Operation correctness | Không duplicate và có trace/audit |
+| Developer guidance | Reason code + next action dễ hiểu |
+
+## 29. Những anti-pattern phổ biến
+
+### 29.1. Đặt field read-only trên UI rồi gọi là bắt buộc
+
+API/CLI có thể gửi giá trị khác. **Cần backend và provider enforcement**.
+
+### 29.2. Một cờ allowOverride cho mọi trường
+
+Không phân biệt chỉnh default và nới constraint. **Cần mô hình rule type, allowed domain và authority**.
+
+### 29.3. Child policy thêm giá trị bị parent cấm
+
+Một region cấm không được trở thành hợp lệ vì product có ngân sách lớn. **Cần intersection/deny precedence rõ**.
+
+### 29.4. Hard rule chỉ audit mà không prevent
+
+Rule tồn tại trong repo nhưng resource vẫn được tạo. **Cần thực thi tại PEP thích hợp**.
+
+### 29.5. Template an toàn, provider plan chưa kiểm
+
+IaC module bị lỗi tạo public DB. **Cần plan validation và least privilege IAM**.
+
+### 29.6. Admin được sửa mọi thứ vì có quyền kỹ thuật
+
+Người sửa defaults không nhất thiết có quyền security policy administration. **Cần separation of duties**.
+
+### 29.7. Ngoại lệ là một flag skipPolicy toàn cục
+
+Không có rule ID, scope, expiry, owner hoặc audit. **Cần exception contract chặt**.
+
+### 29.8. Break-glass là root token dùng chung
+
+Không thể truy vết, hạn chế hoặc thu hồi đúng. **Cần emergency access được kiểm soát**.
+
+### 29.9. Auto-remediation xóa resource có dữ liệu
+
+Một finding không tự biện minh destructive fix. **Cần data safety, owner và approval**.
+
+### 29.10. Đổi default làm đổi những operation đã accepted
+
+Intent bị biến dạng do worker dùng template mới. **Cần pin effective spec**.
+
+### 29.11. Observer mất dữ liệu vẫn báo COMPLIANT
+
+Trạng thái an toàn giả. **Cần freshness và UNKNOWN/STALE**.
+
+### 29.12. Quota/cost được dùng để miễn security rule
+
+Không hợp lệ: thêm ngân sách không mở data residency hoặc quyền cross-tenant. **Các gate phải độc lập**.
+
+## 30. Checklist trước khi cho team tùy chỉnh golden path
+
+1. Field nào là **safe default**, field nào là bounded override, field nào là hard invariant?
+2. Ai sở hữu và có quyền thay **default**?
+3. Ai có quyền thay **constraint** và có approval/versioning không?
+4. Parent organization rule có được child nới không? Nếu không, có test?
+5. Allowed values/ranges có xem xét cross-field relationships?
+6. Unknown provider parameters có bị reject hoặc validate?
+7. Tenant/service/environment/region được resolve từ authority?
+8. Backend AuthN/AuthZ độc lập portal UI?
+9. Request-time PEP áp mandatory rules và quota admission?
+10. Effective spec lưu value/provenance/version/digest?
+11. Operation accepted chỉ sau durable commit và idempotency?
+12. Worker recheck critical policy/approval trước side effect?
+13. IaC plan/apply dùng đúng approved artifact/target?
+14. CI bot không được dùng production authority?
+15. GitOps path/namespace/cluster có scope?
+16. Kubernetes admission và provider IAM thực sự block khi có thể?
+17. Defaults và mandatory standards được cập nhật nhất quán giữa các kênh?
+18. Legacy resources có transition deadlines và migration plan?
+19. Exception scope/expiry có đúng rule được phép miễn?
+20. Break-glass có quyền nhỏ, audit và hậu kiểm?
+21. Runtime observer có observedAt/policy version và UNKNOWN semantics?
+22. Remediation có xét mất dữ liệu và controller ownership?
+23. Quota/budget/permission không bị trộn làm một quyết định?
+24. Policy bundle có unit, integration, adversarial tests và canary?
+25. Cross-tenant API/CLI/CI/Git/provider bypass tests đã chạy?
+26. Policy errors khác policy DENY trong error reporting?
+27. Developer biết vì sao field bị khóa và con đường giải quyết?
+28. Security/cost/DevEx telemetry đủ để phát hiện các hiệu ứng ngoài ý muốn?
+29. Runbooks xử lý policy rollout lỗi và stale observation sẵn sàng?
+30. Có bằng chứng **không xảy ra unauthorized side effects**, ngoài kết quả test policy đơn lẻ?
+
+## 31. Tổng kết
+
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, **mặc định an toàn** làm golden paths dễ dùng và hướng developer đến cấu hình phù hợp; **quy tắc bắt buộc không được ghi đè** xác lập những điều kiện mà tenant và actor thường không được phá. Một field có thể vừa có default tốt, vừa có hard constraint; sự khác biệt nằm ở **authority, allowed domain, policy precedence và enforcement thực tế**, không ở trạng thái enable/disable của control trên portal.
+
+Một thiết kế hiệu quả là: **định nghĩa policy owner và rule type → áp defaults cho các trường chưa chỉ định → giới hạn mọi override trong miền hợp lệ → từ chối mandatory violations → lưu effective spec và decision evidence → kiểm tra lại trước side effect → enforce bằng IaC, GitOps, Kubernetes và provider IAM → đối soát runtime và khắc phục có kiểm soát**.
+
+Mục tiêu không phải cấm developer tùy chỉnh, mà là **cho phép tự chủ trong ranh giới được hiểu rõ**. Khi developer biết phần nào có thể sửa, phần nào không thể nới, lý do, chi phí và đường yêu cầu thay đổi hợp lệ, IDP vừa bảo vệ dữ liệu và quyền giữa nhiều nhóm, vừa giữ được tốc độ self-service và trải nghiệm phát triển tốt.

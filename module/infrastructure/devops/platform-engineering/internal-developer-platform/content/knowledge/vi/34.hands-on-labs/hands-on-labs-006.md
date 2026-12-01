@@ -1,492 +1,816 @@
-# Thực hành: Kiểm thử gửi lặp, lỗi một phần và dọn tài nguyên tạo chưa hoàn tất
+# Kiểm thử gửi lặp, lỗi một phần và dọn tài nguyên tạo chưa hoàn tất
 
-Một yêu cầu self-service trên Internal Developer Platform (IDP) thường tạo ra nhiều tài nguyên: repository, namespace, pipeline, cấu hình triển khai và bản ghi DNS. Các bước này có thể chạy qua nhiều dịch vụ và không nằm trong cùng một giao dịch cơ sở dữ liệu. Vì vậy, một yêu cầu có thể tạo được một phần tài nguyên rồi thất bại ở bước tiếp theo.
+## 1. Mục tiêu của bài thực hành
 
-Một tình huống khác xảy ra khi người dùng nhấn nút **Tạo dịch vụ** nhưng trình duyệt hết thời gian chờ. Người dùng gửi lại yêu cầu vì không biết lần đầu đã được hệ thống tiếp nhận hay chưa. Nếu IDP không xử lý gửi lặp đúng cách, hệ thống có thể tạo hai repository, hai namespace hoặc hai pipeline cho cùng một dịch vụ.
+Một **Internal Developer Platform (IDP)** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Một workflow self-service có thể tạo catalog record, repository, database, identity binding, DNS record và workload. Các bước này gọi nhiều hệ thống khác nhau; mỗi hệ thống có thể commit độc lập, timeout hoặc trả kết quả chậm.
 
-Trong bài thực hành này, bạn kiểm tra hai tình huống trên một môi trường IDP sandbox: gửi cùng một yêu cầu nhiều lần và cố ý làm quy trình cấp phát dừng giữa chừng. Bạn sẽ quan sát trạng thái yêu cầu, đối chiếu tài nguyên đã tạo, kiểm tra cơ chế chống tạo trùng và chạy quy trình dọn dẹp có kiểm soát.
+Bài lab này mô phỏng một tình huống thường gặp: developer gửi yêu cầu tạo service hai lần, provider đã tạo database nhưng response bị mất, bước deploy thất bại và một số tài nguyên cần được giữ lại hoặc dọn có kiểm soát. Bạn sẽ kiểm tra operation state, idempotency, provider readback, compensation và cleanup.
 
-## Mục tiêu
+Bài tập dùng API và tên trạng thái minh họa. Hãy ánh xạ chúng sang contract của IDP sandbox đang sử dụng; không giả định endpoint ví dụ là API có sẵn trong mọi nền tảng.
 
-Sau bài thực hành, bạn có thể:
+### Kết quả cần đạt
 
-- Giải thích vì sao thao tác tạo dịch vụ cần có tính idempotent khi client gửi lại yêu cầu.
-- Dùng idempotency key để nhận diện một ý định tạo tài nguyên và kiểm tra hành vi khi key được dùng lại với cùng hoặc khác payload.
-- Phân biệt yêu cầu đã được tiếp nhận, đang cấp phát, hoàn tất, thất bại và cần dọn dẹp.
-- Nhận diện tài nguyên được tạo trước khi một bước cấp phát thất bại.
-- Kiểm tra cơ chế bù trừ hoặc reconciliation để dọn tài nguyên còn sót lại.
-- Thu thập bằng chứng đủ để xác nhận không có tài nguyên trùng hoặc tài nguyên mồ côi thuộc phạm vi bài thực hành.
+Sau lab, bạn có thể:
 
-## Bối cảnh và nguyên tắc kiểm thử
+1. Tạo một service thử nghiệm với owner và operation ID có thể truy vết.
+2. Gửi lặp cùng một request và xác minh không tạo resource trùng.
+3. Phân biệt retry cùng idempotency key với request mới.
+4. Mô phỏng provider commit thành công nhưng response bị mất.
+5. Đưa operation ở trạng thái UNKNOWN về trạng thái xác định bằng reconciliation.
+6. Làm workflow thất bại sau khi một phần tài nguyên đã được tạo.
+7. Chọn giữ, adopt hoặc cleanup từng resource theo preconditions.
+8. Xử lý cleanup timeout mà không xóa nhầm resource.
+9. Xác minh provider inventory, catalog và operation state hội tụ.
+10. Thu thập evidence và đóng lab mà không để lại tài nguyên ngoài ý muốn.
 
-Giả sử IDP có quy trình cấp phát gồm các bước sau:
+## 2. Mô hình workflow sẽ kiểm thử
 
-1. Tiếp nhận yêu cầu từ cổng self-service.
-2. Tạo repository từ template.
-3. Tạo namespace trong môi trường lab.
-4. Tạo pipeline và liên kết với repository.
-5. Tạo cấu hình triển khai và hoàn tất yêu cầu.
+Lab sử dụng một service giả lập tên `orders-lab` với các thành phần:
 
-Các bước này có thể được thực hiện bởi những worker hoặc dịch vụ khác nhau. IDP cần lưu `request_id`, trạng thái từng bước và quan hệ giữa yêu cầu với tài nguyên đã tạo. Khi một bước thất bại, hệ thống phải thể hiện rõ phần việc đã hoàn tất và phần việc cần xử lý tiếp.
+| Thành phần | Mục đích | Nơi kiểm tra |
+| --- | --- | --- |
+| Catalog record | Lưu service identity và owner | IDP catalog |
+| Repository | Chứa source scaffold | Git sandbox hoặc provider simulator |
+| Database | Lưu dữ liệu thử nghiệm | Cloud sandbox/provider simulator |
+| Identity binding | Cho workload truy cập database | Identity sandbox |
+| Deployment | Chạy service trong namespace lab | Runtime sandbox |
+| Operation | Theo dõi toàn bộ workflow | Operation API/portal |
 
-Trong bài này, áp dụng các nguyên tắc sau:
+Workflow dự kiến:
 
-- **Một ý định, một khóa:** các lần gửi lại của cùng một ý định sử dụng cùng idempotency key.
-- **Payload nhất quán:** một key chỉ đại diện cho một payload đã chuẩn hóa. Dùng lại key với payload khác phải nhận được lỗi xung đột.
-- **Có thể truy vết:** mọi tài nguyên được tạo trong quy trình phải gắn với `request_id`, chủ sở hữu và namespace của bài lab.
-- **Trạng thái trung thực:** hệ thống không báo thành công khi vẫn còn bước cấp phát chưa hoàn tất.
-- **Dọn đúng phạm vi:** chỉ dọn tài nguyên được tạo bởi request của bài lab và đã xác minh quyền sở hữu.
-- **Không để lộ bí mật:** token chỉ được truyền qua biến môi trường hoặc secret store; không ghi token, mật khẩu hay giá trị secret vào bằng chứng.
-
-### Mô hình trạng thái tham chiếu
-
-Tên trạng thái có thể khác giữa các sản phẩm IDP. Trong môi trường thực hành, hãy ánh xạ trạng thái thực tế về ý nghĩa tương ứng dưới đây.
-
-| Trạng thái | Ý nghĩa | Hành động tiếp theo |
-|---|---|---|
-| `accepted` | IDP đã ghi nhận yêu cầu | Theo dõi tiến trình bằng `request_id` |
-| `provisioning` | Các bước tạo tài nguyên đang chạy | Theo dõi trạng thái từng bước |
-| `succeeded` | Tất cả bước bắt buộc đã hoàn tất | Kiểm tra tài nguyên và lưu bằng chứng |
-| `failed` | Có bước thất bại | Đọc lỗi và xác định tài nguyên đã tạo |
-| `cleanup_required` | Còn tài nguyên cần bù trừ hoặc dọn dẹp | Kiểm tra phạm vi rồi chạy cleanup |
-| `compensating` | Quy trình dọn dẹp đang chạy | Chờ và kiểm tra kết quả từng tài nguyên |
-| `cleaned` | Tài nguyên thuộc request đã được dọn | Xác minh không còn tài nguyên hoạt động |
-| `manual_review` | Tự động dọn dẹp không an toàn hoặc không thể hoàn tất | Dừng thao tác và chuyển cho người vận hành |
-
-Một cách nhìn về luồng xử lý:
-
-```mermaid
+~~~mermaid
 flowchart TD
-    A[Client gửi yêu cầu tạo dịch vụ] --> B{Idempotency key đã tồn tại?}
-    B -->|Chưa| C[Ghi request và payload hash]
-    B -->|Có, payload giống nhau| D[Trả lại request đã có]
-    B -->|Có, payload khác nhau| E[Trả lỗi 409]
-    C --> F[Provision từng tài nguyên]
-    F --> G{Tất cả bước thành công?}
-    G -->|Có| H[succeeded]
-    G -->|Không| I[failed hoặc cleanup_required]
-    I --> J[Đối chiếu tài nguyên theo request_id]
-    J --> K[Chạy compensation hoặc reconciliation]
-    K --> L[cleaned hoặc manual_review]
-```
+    A[Submit create-service] --> B[Validate owner and policy]
+    B --> C[Create catalog record]
+    C --> D[Create repository]
+    D --> E[Provision database]
+    E --> F[Create identity binding]
+    F --> G[Deploy workload]
+    G --> H[Verify health]
+    H --> I[Mark service READY]
+    G -->|Injected failure| J[Recovery decision]
+    J --> K[Reconcile, retain or compensate]
+~~~
 
-## Chuẩn bị
+Không phải mọi lab environment đều có đủ provider thật. Nếu chỉ có simulator, hãy xác minh simulator state và contract của adapter; ghi rõ phần nào chưa được kiểm tra với provider thật.
 
-### Môi trường và quyền truy cập
+## 3. Chuẩn bị sandbox an toàn
 
-Bạn cần:
+Chỉ thực hiện các thao tác tạo/xóa trong tenant, account hoặc namespace dành riêng cho lab.
 
-- Quyền sử dụng một IDP sandbox hoặc môi trường lab được cấp riêng cho người học.
-- Một token chỉ có quyền tạo và dọn tài nguyên trong namespace của bài lab.
-- URL API của sandbox, được cung cấp trong hướng dẫn môi trường.
-- `curl` và `jq` để gửi request và đọc JSON.
-- Một terminal Bash hoặc môi trường shell tương đương.
-- Tính năng fault injection dành riêng cho sandbox, hoặc một công tắc mô phỏng lỗi ở bước triển khai.
+### Điều kiện trước khi bắt đầu
 
-Không thực hiện bài này trên production, namespace dùng chung hoặc tài khoản có quyền xóa tài nguyên của nhóm khác. Nếu sandbox không hỗ trợ fault injection, hãy dùng môi trường mô phỏng được người quản trị cung cấp; không tự ý làm hỏng dịch vụ đang dùng chung để tạo lỗi.
+- Có quyền tạo resource trong sandbox.
+- Có một owner/team thử nghiệm được phép dùng.
+- Có quota và budget giới hạn.
+- Có thể xem operation history và provider inventory.
+- Có provider simulator hoặc fault-injection switch cho các bài timeout.
+- Có cách kiểm tra resource ID và tag.
+- Có cleanup owner và thời hạn hết hạn.
+- Không dùng production credentials, dữ liệu khách hàng hoặc secret thật.
 
-### API tham chiếu
+### Không tiếp tục nếu
 
-Các ví dụ sử dụng một API REST tham chiếu. Nếu sandbox của bạn dùng tên route hoặc tên trường khác, hãy ánh xạ sang API tương đương theo tài liệu môi trường. Các thao tác cần có cùng ngữ nghĩa.
+- Base URL đang trỏ tới production.
+- Không xác định được account/project/region.
+- Không biết resource nào được phép xóa.
+- Sandbox có shared database hoặc shared network resource mà chưa rõ owner.
+- Không có cách dừng fault injection.
+- Không có quyền đọc provider state để xác minh kết quả.
 
-| Thao tác | Endpoint tham chiếu | Mục đích |
-|---|---|---|
-| Tạo yêu cầu | `POST /v1/provisioning-requests` | Gửi ý định tạo dịch vụ |
-| Xem yêu cầu | `GET /v1/provisioning-requests/{request_id}` | Xem trạng thái và lịch sử bước |
-| Liệt kê tài nguyên | `GET /v1/resources?request_id={request_id}` | Tìm tài nguyên gắn với request |
-| Dọn tài nguyên | `POST /v1/provisioning-requests/{request_id}/reconcile` | Yêu cầu dọn tài nguyên thuộc request |
+### Lab variables
 
-API tạo yêu cầu nhận header `Idempotency-Key`. Hành vi mong đợi:
+Các giá trị dưới đây là placeholder. Thay bằng endpoint/token của sandbox theo hướng dẫn tại môi trường thực tế.
 
-- Lần đầu nhận key và payload hợp lệ: tạo một request, trả `202 Accepted` cùng `request_id`.
-- Nhận lại cùng key và cùng payload: trả về cùng `request_id`, không tạo request hoặc tài nguyên mới. API có thể trả `200 OK` hoặc `202 Accepted` tùy trạng thái hiện tại.
-- Nhận cùng key nhưng payload khác: trả `409 Conflict` với mã lỗi tương đương `idempotency_conflict`.
-- Nhận payload giống nhau nhưng key mới: xem đó là một ý định mới và tạo request mới. Vì thế, chỉ tạo key mới khi bạn thực sự muốn tạo một dịch vụ khác.
+~~~sh
+export IDP_BASE_URL="https://idp-sandbox.example.invalid"
+export SANDBOX_TOKEN="<sandbox-token>"
+export LAB_OWNER="group:default/platform-lab"
+export LAB_RUN_ID="lab-2026-12-01-a17"
+export LAB_SERVICE="orders-lab-a17"
+~~~
 
-API liệt kê tài nguyên cần trả tối thiểu các trường `id`, `kind`, `state`, `namespace` và `provisioning_request_id`. API xem request cần trả trạng thái tổng thể cùng trạng thái từng bước hoặc sự kiện liên quan.
+Không commit token vào repository, không dán token vào feedback hoặc log. Nếu môi trường cung cấp CLI, dùng CLI tương đương với các request HTTP trong bài.
 
-### Khởi tạo thư mục bằng chứng và biến môi trường
+## 4. Kiểm tra target và baseline inventory
 
-Thay URL và token bằng thông tin sandbox do người quản trị cấp. Dùng namespace duy nhất để tránh va chạm với bài thực hành khác.
+Trước khi tạo resource, xác minh target.
 
-```bash
-export IDP_API_URL="https://idp-sandbox.example"
-export LAB_TOKEN="<token-duoc-cap-cho-sandbox>"
-export LAB_OWNER="learner-01"
-export LAB_NAMESPACE="lab-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM"
-export IDEMPOTENCY_KEY="${LAB_NAMESPACE}-create-service-v1"
+~~~sh
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
+  "$IDP_BASE_URL/v1/sandbox"
+~~~
 
-mkdir -p evidence
-```
+Response minh họa:
 
-Không thay token thật vào file JSON hoặc commit thư mục `evidence/` lên repository. Nếu môi trường yêu cầu tenant hoặc project ID, khai báo chúng theo cơ chế cấu hình an toàn của sandbox.
-
-Tạo payload mẫu:
-
-```bash
-cat > request.json <<JSON
+~~~json
 {
-  "service_name": "hello-idp-${LAB_NAMESPACE}",
-  "template": {
-    "name": "service-basic",
-    "version": "1.0.0"
-  },
-  "target": {
-    "environment": "lab",
-    "namespace": "${LAB_NAMESPACE}"
-  },
-  "owner": "${LAB_OWNER}",
-  "components": [
-    "repository",
-    "namespace",
-    "pipeline",
-    "deployment"
-  ]
+  "environment": "sandbox",
+  "account": "lab-account",
+  "region": "region-a",
+  "allowProvisioning": true,
+  "allowDelete": true
 }
-JSON
+~~~
 
-jq . request.json
-```
+Nếu response không xác nhận sandbox, dừng lab. Lưu baseline inventory để phân biệt resource có sẵn với resource do bài thực hành tạo.
 
-Kiểm tra payload chỉ trỏ tới môi trường lab, namespace riêng và template được phép sử dụng. Không thêm giá trị secret trực tiếp vào payload; nếu pipeline cần credential, hãy tham chiếu secret đã được sandbox quản lý.
+~~~sh
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
+  "$IDP_BASE_URL/v1/resources?tag=lab-run:$LAB_RUN_ID"
+~~~
 
-## Hoạt động 1: Gửi yêu cầu tạo dịch vụ lần đầu
+Kết quả ban đầu nên rỗng. Nếu có resource trùng LAB_RUN_ID, chọn run ID mới; không tái sử dụng resource cũ hoặc xóa chúng theo phỏng đoán.
 
-Gửi payload với idempotency key đã khai báo. Lưu response và header để có thể đối chiếu.
+## 5. Ghi lại test plan và expected outcome
 
-```bash
-curl -sS \
-  -D evidence/create-first.headers \
-  -o evidence/create-first.json \
-  -w '%{http_code}\n' \
-  -X POST "${IDP_API_URL}/v1/provisioning-requests" \
-  -H "Authorization: Bearer ${LAB_TOKEN}" \
+Trước khi gửi request, tạo một test record trong ghi chú lab.
+
+| Trường | Giá trị |
+| --- | --- |
+| Lab run ID | Giá trị LAB_RUN_ID |
+| Service | Giá trị LAB_SERVICE |
+| Owner | Giá trị LAB_OWNER |
+| Environment | Sandbox |
+| Request intent | Create service |
+| Idempotency key | Một key ổn định cho logical request |
+| Expected resource count | Một catalog record, một repository và tối đa một resource mỗi kind |
+| Cleanup deadline | Theo TTL của sandbox |
+| Evidence location | Operation ID, resource IDs, provider readback |
+
+Mỗi bài tập cần ghi: thao tác, fault được inject, operation state kỳ vọng, provider state kỳ vọng và bằng chứng thực tế. Nếu actual result khác expected, dừng bước tiếp theo và điều tra.
+
+## 6. Bài 1 — Tạo service theo happy path
+
+Bắt đầu với request hợp lệ và không bật fault injection.
+
+### Gửi request
+
+~~~sh
+curl --fail --silent --show-error \
+  -X POST "$IDP_BASE_URL/v1/service-requests" \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
   -H "Content-Type: application/json" \
-  -H "Idempotency-Key: ${IDEMPOTENCY_KEY}" \
-  --data-binary @request.json
+  -H "Idempotency-Key: $LAB_RUN_ID-create-service" \
+  -d '{
+    "name": "orders-lab-a17",
+    "ownerRef": "group:default/platform-lab",
+    "template": "http-service-standard",
+    "environment": "sandbox",
+    "labRunId": "lab-2026-12-01-a17"
+  }'
+~~~
 
-jq . evidence/create-first.json
-```
+Endpoint, field và header là ví dụ. Dùng contract tương đương của môi trường thực tế.
 
-Ghi lại `request_id` trong response. Với API tham chiếu, response có dạng:
+Response có thể trả HTTP 202 cùng operation ID:
 
-```json
+~~~json
 {
-  "request_id": "req-7f31a2",
-  "status": "accepted",
-  "replayed": false
+  "operationId": "op-lab-a17-001",
+  "phase": "QUEUED",
+  "statusUrl": "/v1/operations/op-lab-a17-001"
 }
-```
+~~~
 
-Lấy ID vào biến môi trường:
+Lưu operation ID. Theo dõi operation cho tới terminal state.
 
-```bash
-export REQUEST_ID="$(jq -r '.request_id' evidence/create-first.json)"
-test -n "${REQUEST_ID}" && test "${REQUEST_ID}" != "null"
-```
+~~~sh
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
+  "$IDP_BASE_URL/v1/operations/op-lab-a17-001"
+~~~
 
-Nếu không có `request_id`, dừng bài thực hành và kiểm tra response cùng mã HTTP trước khi gửi lại. Đừng tự tạo key mới để thử lại một request chưa rõ kết quả.
+### Kết quả mong đợi
 
-Theo dõi trạng thái:
+- Operation chuyển từ QUEUED sang RUNNING rồi SUCCEEDED.
+- Catalog record có đúng service name và owner.
+- Repository có operation provenance.
+- Resource IDs được ghi vào operation/catalog.
+- Service chỉ hiển thị READY sau khi deployment health pass.
+- Provider inventory có resource đúng run ID.
 
-```bash
-curl -sS \
-  -H "Authorization: Bearer ${LAB_TOKEN}" \
-  "${IDP_API_URL}/v1/provisioning-requests/${REQUEST_ID}" \
-  | tee evidence/create-first-status.json \
-  | jq .
-```
+Nếu môi trường chưa hỗ trợ toàn bộ workflow, ghi lại step chưa được triển khai; không đánh dấu lab pass chỉ vì API trả 202.
 
-Chờ quy trình kết thúc hoặc đạt trạng thái cần quan sát. Không gửi POST liên tục để dò tiến độ; dùng endpoint GET để theo dõi. Kết quả mong đợi của request đầu tiên là `succeeded`. Nếu request chuyển sang `failed` hoặc `cleanup_required`, lưu trạng thái, điều tra nguyên nhân và dọn tài nguyên thuộc request này theo quy trình sandbox trước khi tạo request thử nghiệm tiếp theo.
+## 7. Bài 2 — Gửi lặp cùng request và cùng idempotency key
 
-## Hoạt động 2: Kiểm tra gửi lặp và xung đột idempotency key
+Đây là bài kiểm tra duplicate submission. Dùng lại chính payload và cùng idempotency key ở Bài 1.
 
-### Gửi lại nguyên vẹn cùng payload
-
-Giả lập trường hợp client không nhận được response lần đầu và gửi lại request. Dùng đúng key và đúng file payload ban đầu.
-
-```bash
-curl -sS \
-  -D evidence/create-retry.headers \
-  -o evidence/create-retry.json \
-  -w '%{http_code}\n' \
-  -X POST "${IDP_API_URL}/v1/provisioning-requests" \
-  -H "Authorization: Bearer ${LAB_TOKEN}" \
+~~~sh
+curl --fail --silent --show-error \
+  -X POST "$IDP_BASE_URL/v1/service-requests" \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
   -H "Content-Type: application/json" \
-  -H "Idempotency-Key: ${IDEMPOTENCY_KEY}" \
-  --data-binary @request.json
+  -H "Idempotency-Key: $LAB_RUN_ID-create-service" \
+  -d '{
+    "name": "orders-lab-a17",
+    "ownerRef": "group:default/platform-lab",
+    "template": "http-service-standard",
+    "environment": "sandbox",
+    "labRunId": "lab-2026-12-01-a17"
+  }'
+~~~
 
-jq . evidence/create-retry.json
-```
+### Kiểm tra
 
-So sánh ID của hai response:
+- API trả lại operation đã có hoặc chỉ ra request đang xử lý.
+- Không tạo catalog record thứ hai.
+- Không tạo repository thứ hai.
+- Không provision database thứ hai.
+- Operation history ghi nhận duplicate/replay nếu contract hỗ trợ.
+- Resource IDs vẫn giống lần gửi đầu.
 
-```bash
-FIRST_ID="$(jq -r '.request_id' evidence/create-first.json)"
-RETRY_ID="$(jq -r '.request_id' evidence/create-retry.json)"
-printf 'first=%s\nretry=%s\n' "${FIRST_ID}" "${RETRY_ID}"
-test "${FIRST_ID}" = "${RETRY_ID}"
-```
+Idempotency key phải đại diện cho cùng một logical intent. Cùng key nhưng payload khác cần bị từ chối bằng conflict, không âm thầm dùng kết quả cũ cho request mới.
 
-Kết quả đạt yêu cầu khi hai ID giống nhau và response lần gửi lại cho biết request đã được nhận diện là thao tác lặp, nếu API có trường này. Một request duy nhất phải đại diện cho hai lần gửi. Kiểm tra lại trạng thái request và số tài nguyên để xác nhận không có lần cấp phát thứ hai.
+### Bài kiểm tra bổ sung
 
-```bash
-curl -sS \
-  -H "Authorization: Bearer ${LAB_TOKEN}" \
-  "${IDP_API_URL}/v1/resources?request_id=${REQUEST_ID}" \
-  | tee evidence/resources-after-retry.json \
-  | jq .
-```
+Thay một field như template hoặc owner nhưng vẫn dùng key cũ. Expected outcome là conflict/validation error. Không tạo resource mới. Sau đó khôi phục payload đúng và xác minh operation gốc vẫn nguyên vẹn.
 
-Đếm tài nguyên theo loại và kiểm tra mỗi tài nguyên có cùng `provisioning_request_id`. Không mặc định số lượng tài nguyên phải bằng một: một request có thể hợp lệ tạo nhiều loại tài nguyên. Điều cần xác nhận là lần gửi lặp không tạo thêm một bộ tài nguyên thứ hai.
+## 8. Bài 3 — Gửi đồng thời hai request giống nhau
 
-### Dùng lại key với payload khác
+Nếu sandbox có concurrency test hoặc có thể chạy hai client, gửi hai request cùng payload và cùng idempotency key gần như đồng thời.
 
-Một key không được đại diện cho hai ý định khác nhau. Tạo payload có thay đổi ở trường `service_name`, nhưng vẫn dùng key cũ. Truyền tên mới vào `jq` bằng `--arg` để giá trị được xử lý an toàn:
+Ví dụ chạy trong hai terminal riêng, cùng dùng key:
 
-```bash
-CHANGED_NAME="${LAB_NAMESPACE}-different-intent"
-jq --arg name "${CHANGED_NAME}" '.service_name = $name' request.json \
-  > evidence/request-changed.json
-```
-
-Gửi payload đã đổi với key ban đầu:
-
-```bash
-curl -sS \
-  -D evidence/create-conflict.headers \
-  -o evidence/create-conflict.json \
-  -w '%{http_code}\n' \
-  -X POST "${IDP_API_URL}/v1/provisioning-requests" \
-  -H "Authorization: Bearer ${LAB_TOKEN}" \
+~~~sh
+curl --silent --show-error -X POST "$IDP_BASE_URL/v1/service-requests" \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
   -H "Content-Type: application/json" \
-  -H "Idempotency-Key: ${IDEMPOTENCY_KEY}" \
-  --data-binary @evidence/request-changed.json
+  -H "Idempotency-Key: $LAB_RUN_ID-concurrent-create" \
+  -d '{"name":"orders-lab-concurrent","ownerRef":"group:default/platform-lab","environment":"sandbox"}'
+~~~
 
-jq . evidence/create-conflict.json
-```
+### Expected outcome
 
-Kết quả mong đợi là HTTP `409 Conflict` và mã lỗi cho biết idempotency key đã được dùng với payload khác. `REQUEST_ID` ban đầu vẫn giữ nguyên; không có request mới hoặc tài nguyên mới được tạo từ payload xung đột.
+- Chỉ một logical operation được tạo.
+- Cả hai caller nhận cùng operation reference hoặc response tương đương.
+- Không có hai resource cùng logical identity.
+- State transition có một writer hợp lệ.
+- Audit có thể truy ra cả hai lần submit.
 
-Nếu API trả lại request cũ như thể payload giống nhau, hãy kiểm tra cách hệ thống tính payload hash. Hash cần được tính từ payload đã chuẩn hóa và bao gồm mọi trường ảnh hưởng đến kết quả cấp phát. Nếu API tạo request mới, hãy kiểm tra tính duy nhất của key trong phạm vi tenant, loại thao tác và khoảng thời gian lưu key.
+Nếu có hai operation hoặc hai resource, ghi lại evidence và dừng. Đây là lỗi concurrency/idempotency cần sửa trước khi bật retry tự động ở production.
 
-### Kiểm tra gửi đồng thời (mở rộng)
+## 9. Bài 4 — Provider commit thành công nhưng response bị mất
 
-Nếu sandbox cho phép, gửi cùng một payload và key từ nhiều request đồng thời để kiểm tra race condition. Tất cả response phải quy về cùng một `request_id`.
+Đây là failure mode quan trọng nhất của lab. Cần provider simulator hoặc fault proxy có khả năng thực hiện commit rồi drop response.
 
-```bash
-for n in 1 2 3 4 5; do
-  curl -sS \
-    -o "evidence/concurrent-${n}.json" \
-    -X POST "${IDP_API_URL}/v1/provisioning-requests" \
-    -H "Authorization: Bearer ${LAB_TOKEN}" \
-    -H "Content-Type: application/json" \
-    -H "Idempotency-Key: ${IDEMPOTENCY_KEY}" \
-    --data-binary @request.json &
-done
-wait
+### Cấu hình fault
 
-jq -r '.request_id' evidence/concurrent-*.json | sort -u
-```
+Bật fault cho đúng một operation/step:
+- Target: database provision.
+- Fault: commit resource, drop response.
+- Scope: LAB_RUN_ID hiện tại.
+- Count: một lần.
+- Auto-disable: sau khi fault được kích hoạt.
 
-Kết quả đạt yêu cầu là chỉ có một ID duy nhất. Nếu xuất hiện nhiều ID, kiểm tra ràng buộc unique trong kho idempotency, thao tác ghi nguyên tử và cách xử lý hai request đến đồng thời. Kiểm tra này có giá trị vì kiểm tra tuần tự đơn thuần có thể không phát hiện lỗi tranh chấp.
+Không inject fault vào provider dùng chung hoặc resource ngoài lab.
 
-## Hoạt động 3: Tạo lỗi một phần trong quy trình cấp phát
+### Gửi request
 
-Mục tiêu của hoạt động này là quan sát trạng thái khi một số bước đã tạo tài nguyên nhưng bước triển khai thất bại. Chỉ thực hiện trên sandbox có hỗ trợ fault injection.
+Dùng một service name mới, ví dụ `orders-lab-timeout`, và một idempotency key mới.
 
-Tạo key, namespace và payload riêng cho kịch bản lỗi. Request này đại diện cho một dịch vụ thử nghiệm khác, tránh trùng tên với dịch vụ được tạo ở Hoạt động 1.
-
-```bash
-export PARTIAL_NAMESPACE="${LAB_NAMESPACE}-partial"
-export PARTIAL_KEY="${LAB_NAMESPACE}-partial-failure-v1"
-
-jq \
-  --arg name "hello-idp-${PARTIAL_NAMESPACE}" \
-  --arg namespace "${PARTIAL_NAMESPACE}" \
-  '.service_name = $name | .target.namespace = $namespace' \
-  request.json > partial-request.json
-```
-
-Gửi yêu cầu với header mô phỏng lỗi tại bước triển khai. Header `X-Lab-Fail-At` là tiện ích của sandbox tham chiếu; nếu môi trường dùng công tắc fault injection trong giao diện, hãy bật lỗi tại đúng bước tương ứng và giữ nguyên payload.
-
-```bash
-curl -sS \
-  -D evidence/create-partial.headers \
-  -o evidence/create-partial.json \
-  -w '%{http_code}\n' \
-  -X POST "${IDP_API_URL}/v1/provisioning-requests" \
-  -H "Authorization: Bearer ${LAB_TOKEN}" \
+~~~sh
+curl --silent --show-error \
+  -X POST "$IDP_BASE_URL/v1/service-requests" \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
   -H "Content-Type: application/json" \
-  -H "Idempotency-Key: ${PARTIAL_KEY}" \
-  -H "X-Lab-Fail-At: deployment" \
-  --data-binary @partial-request.json
+  -H "Idempotency-Key: $LAB_RUN_ID-timeout-create" \
+  -d '{
+    "name": "orders-lab-timeout",
+    "ownerRef": "group:default/platform-lab",
+    "template": "http-service-standard",
+    "environment": "sandbox",
+    "labRunId": "lab-2026-12-01-a17"
+  }'
+~~~
 
-jq . evidence/create-partial.json
-```
+### Kết quả cần quan sát
 
-Lấy `request_id` của kịch bản lỗi:
+- Workflow không kết luận chắc chắn rằng database chưa được tạo.
+- Step chuyển UNKNOWN, PROVIDER_PENDING hoặc RECONCILING theo contract.
+- Provider simulator/inventory cho thấy một database đã được commit.
+- Operation chưa báo SUCCEEDED nếu các bước sau chưa hoàn tất.
+- Không gửi create request mới với idempotency key khác để “thử lại”.
 
-```bash
-export PARTIAL_REQUEST_ID="$(jq -r '.request_id' evidence/create-partial.json)"
-test -n "${PARTIAL_REQUEST_ID}" && test "${PARTIAL_REQUEST_ID}" != "null"
-```
+### Reconcile
 
-Theo dõi trạng thái tổng thể và trạng thái từng bước:
+Query provider bằng operation ID, idempotency key hoặc tag provenance.
 
-```bash
-curl -sS \
-  -H "Authorization: Bearer ${LAB_TOKEN}" \
-  "${IDP_API_URL}/v1/provisioning-requests/${PARTIAL_REQUEST_ID}" \
-  | tee evidence/partial-status.json \
-  | jq .
-```
+~~~sh
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
+  "$IDP_BASE_URL/v1/provider-resources?tag=lab-run:$LAB_RUN_ID"
+~~~
 
-Ghi nhận bước cuối cùng thành công, bước thất bại, thông báo lỗi đã được làm sạch thông tin nhạy cảm và trạng thái tổng thể. Tùy thiết kế, request có thể chuyển sang `failed` hoặc `cleanup_required`. Trạng thái `succeeded` là không hợp lệ nếu bước triển khai bắt buộc đã thất bại.
+Nếu tìm được resource phù hợp, adapter phải liên kết resource ID với operation hiện tại. Sau đó resume workflow hoặc chuyển sang recovery theo policy.
 
-Liệt kê các tài nguyên đã được tạo:
+### Assertion
 
-```bash
-curl -sS \
-  -H "Authorization: Bearer ${LAB_TOKEN}" \
-  "${IDP_API_URL}/v1/resources?request_id=${PARTIAL_REQUEST_ID}" \
-  | tee evidence/partial-resources.json \
-  | jq .
-```
+Một logical database intent chỉ có một provider resource ID. Gửi lại cùng request/key sau reconciliation không được tạo database thứ hai.
 
-Đối chiếu từng tài nguyên theo các câu hỏi:
+## 10. Bài 5 — Lỗi ở bước sau khi database đã được tạo
 
-1. Tài nguyên thuộc loại nào và được tạo ở bước nào?
-2. `provisioning_request_id` có trùng với `PARTIAL_REQUEST_ID` không?
-3. Namespace và owner có đúng với biến môi trường của bài lab không?
-4. Tài nguyên đang hoạt động, đang xóa hay đã được dọn?
-5. Có tài nguyên nào được tạo nhưng không xuất hiện trong inventory của request không?
+Mô phỏng identity binding hoặc deployment bị từ chối sau khi database đã tồn tại.
 
-Một kết quả có thể xảy ra là repository, namespace và pipeline đã tồn tại trong khi deployment chưa được tạo. Đây là trạng thái cấp phát một phần. Hệ thống cần giữ lại dấu vết để người vận hành biết chính xác những gì đã xảy ra.
+### Fault scenario
 
-## Hoạt động 4: Dọn tài nguyên chưa hoàn tất
+- Catalog create: success.
+- Repository create: success.
+- Database provision: success.
+- Identity binding: policy deny hoặc provider error.
+- Deployment: chưa chạy.
 
-Trước khi dọn, kiểm tra lại request và danh sách tài nguyên. Chỉ tiếp tục nếu tất cả tài nguyên trong phạm vi cleanup đều mang đúng `PARTIAL_REQUEST_ID`, owner và namespace của bài lab. Nếu phát hiện tài nguyên dùng chung, thiếu nhãn sở hữu hoặc có ID không khớp, dừng lại và yêu cầu người quản trị xác minh.
+Chọn một reason code có thể tái hiện, ví dụ `IDENTITY_POLICY_DENIED`. Không dùng lỗi ngẫu nhiên không thể kiểm soát.
 
-### Yêu cầu reconciliation
+### Theo dõi operation
 
-API tham chiếu nhận hành động `cleanup` và chỉ xử lý tài nguyên do request này tạo:
+~~~sh
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
+  "$IDP_BASE_URL/v1/operations/<operation-id>"
+~~~
 
-```bash
-curl -sS \
-  -D evidence/cleanup.headers \
-  -o evidence/cleanup.json \
-  -w '%{http_code}\n' \
-  -X POST "${IDP_API_URL}/v1/provisioning-requests/${PARTIAL_REQUEST_ID}/reconcile" \
-  -H "Authorization: Bearer ${LAB_TOKEN}" \
-  -H "Content-Type: application/json" \
-  --data '{"action":"cleanup","scope":"request-owned-resources"}'
+Expected:
+- Operation không được đánh dấu READY/SUCCEEDED.
+- Completed steps giữ nguyên evidence.
+- Failed step có reason code và retry classification.
+- Database vẫn có resource ID và owner.
+- Workflow ghi rõ recovery strategy: retry, compensate, retain hoặc manual review.
 
-jq . evidence/cleanup.json
-```
+### Quyết định xử lý database
 
-Nếu nền tảng dùng controller tự động compensation, hãy quan sát controller thực hiện việc dọn và dùng endpoint reconciliation để yêu cầu kiểm tra hoặc tiếp tục xử lý theo tài liệu sandbox. Không tự xóa trực tiếp resource trong cluster hoặc tài khoản cloud để thay thế quy trình của IDP.
+Trả lời các câu hỏi:
+1. Database có chứa dữ liệu không?
+2. Có consumer hoặc connection nào đã dùng không?
+3. Owner đã adopt resource chưa?
+4. Retention policy có cho phép xóa không?
+5. Có thể resume workflow sau khi sửa identity policy không?
 
-Theo dõi request cho đến khi đạt `cleaned` hoặc một trạng thái kết thúc tương đương:
+Nếu chưa có data và owner chưa adopt, policy có thể cho phép cleanup sau approval. Nếu có data/consumer hoặc không rõ, giữ resource và chuyển review.
 
-```bash
-curl -sS \
-  -H "Authorization: Bearer ${LAB_TOKEN}" \
-  "${IDP_API_URL}/v1/provisioning-requests/${PARTIAL_REQUEST_ID}" \
-  | tee evidence/cleanup-status.json \
-  | jq .
-```
+## 11. Bài 6 — Kiểm tra compensation khi deployment thất bại
 
-Liệt kê tài nguyên lần nữa:
+Tạo một operation mới và inject admission failure tại deployment, ví dụ image signature không hợp lệ.
 
-```bash
-curl -sS \
-  -H "Authorization: Bearer ${LAB_TOKEN}" \
-  "${IDP_API_URL}/v1/resources?request_id=${PARTIAL_REQUEST_ID}" \
-  | tee evidence/resources-after-cleanup.json \
-  | jq .
-```
+### Expected state
 
-Kết quả đạt yêu cầu khi:
+- Catalog record giữ lịch sử operation.
+- Repository không bị xóa nếu đã có commit hoặc retention requirement.
+- Database được giữ hoặc retire theo data/owner policy.
+- Identity binding chưa dùng có thể được revoke nếu preconditions đạt.
+- DNS chưa publish traffic hoặc được remove sau khi xác minh.
+- Deployment không được hiển thị READY.
+- Operation chuyển COMPENSATING, COMPENSATED hoặc RECOVERY_REQUIRED theo kết quả thực tế.
 
-- Request ghi nhận trạng thái cleanup đã hoàn tất hoặc các tài nguyên đã được đánh dấu không còn hoạt động.
-- Không còn tài nguyên hoạt động thuộc request trong namespace của bài lab.
-- Lịch sử request vẫn giữ được thông tin về lỗi ban đầu và các hành động compensation để phục vụ kiểm toán.
-- Gửi lại cùng yêu cầu cleanup không tạo tác dụng phụ hoặc xóa tài nguyên ngoài phạm vi. Nếu sandbox cho phép, gọi lại endpoint reconcile một lần và xác nhận kết quả vẫn ổn định.
+### Kiểm tra từng compensation
 
-Nếu một tài nguyên không thể xóa, request phải thể hiện rõ tài nguyên đó và chuyển sang `manual_review` hoặc trạng thái tương đương. Không đánh dấu cleanup thành công chỉ vì phần lớn tài nguyên đã được xóa.
+| Resource | Preconditions | Evidence sau hành động |
+| --- | --- | --- |
+| Identity binding | Đúng owner/operation, chưa có consumer | Provider xác nhận revoked |
+| DNS record | Đúng operation, không có traffic/consumer | Authoritative readback |
+| Database | Không data, không consumer, retention cho phép | Provider xác nhận deleted hoặc retained |
+| Repository | Không có developer commit, cleanup policy cho phép | Repo archived/deleted theo policy |
+| Catalog record | Giữ audit/lifecycle history | Phase phản ánh failure/recovery |
 
-## Bằng chứng cần nộp
+Compensation thất bại không được che bằng một trạng thái FAILED chung. Resource còn tồn tại phải có trạng thái và next action rõ.
 
-Lưu các tệp đã được làm sạch thông tin nhạy cảm trong thư mục `evidence/`. Có thể bổ sung một báo cáo ngắn `evidence/report.md` theo mẫu sau:
+## 12. Bài 7 — Cleanup timeout sau khi provider đã xóa resource
 
-| Bằng chứng | Nội dung cần thể hiện |
-|---|---|
-| `create-first.json` và header | Request đầu tiên được tiếp nhận, có `request_id` |
-| `create-retry.json` và header | Gửi lặp trả về cùng `request_id` |
-| `resources-after-retry.json` | Một bộ tài nguyên gắn với request ban đầu |
-| `create-conflict.json` và header | Cùng key, payload khác nhận `409 Conflict` |
-| `partial-status.json` | Trạng thái và bước thất bại của request lỗi một phần |
-| `partial-resources.json` | Tài nguyên được tạo trước khi lỗi xảy ra |
-| `cleanup.json` và `cleanup-status.json` | Kết quả reconciliation và trạng thái cuối |
-| `resources-after-cleanup.json` | Không còn tài nguyên hoạt động thuộc request lỗi |
+Một delete request cũng có thể commit nhưng response bị mất.
 
-Trong báo cáo, ghi rõ thời điểm kiểm thử, namespace, request ID, HTTP status, trạng thái cuối và kết luận đạt/không đạt cho từng kịch bản. Che token, thông tin định danh cá nhân, URL nội bộ nhạy cảm và giá trị secret trước khi chia sẻ bằng chứng.
+### Cấu hình fault
 
-## Tiêu chí xác nhận
+- Chọn một resource lab rỗng, được xác nhận thuộc LAB_RUN_ID.
+- Bật fault commit-delete-then-drop-response.
+- Chỉ áp dụng cho resource ID cụ thể.
+- Không dùng wildcard hoặc bulk delete.
 
-Đánh dấu từng tiêu chí sau khi có bằng chứng tương ứng:
+### Thực hiện cleanup
 
-- [ ] Lần gửi đầu tạo một request và trả về `request_id` có thể truy vấn.
-- [ ] Gửi lại cùng payload với cùng idempotency key trả về cùng `request_id`.
-- [ ] Số lượng tài nguyên không tăng do lần gửi lặp.
-- [ ] Cùng key với payload khác nhận `409 Conflict` và không tạo request mới.
-- [ ] Lỗi được kích hoạt tại bước triển khai trong sandbox và trạng thái request phản ánh thất bại.
-- [ ] Inventory chỉ ra được những tài nguyên đã tạo trước khi lỗi xảy ra.
-- [ ] Quy trình cleanup chỉ tác động lên tài nguyên thuộc request lỗi.
-- [ ] Sau cleanup không còn tài nguyên hoạt động ngoài dự kiến trong namespace của bài lab.
-- [ ] Lịch sử request vẫn truy vết được lỗi và kết quả compensation.
-- [ ] Bằng chứng không chứa token hoặc secret.
+~~~sh
+curl --silent --show-error \
+  -X POST "$IDP_BASE_URL/v1/resources/<resource-id>/cleanup" \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
+  -H "Idempotency-Key: $LAB_RUN_ID-cleanup-<resource-id>"
+~~~
 
-Nếu một tiêu chí không đạt, ghi lại response, request ID, bước liên quan và nguyên nhân nghi ngờ. Không sửa trực tiếp dữ liệu trạng thái để làm cho bài kiểm tra có vẻ thành công.
+### Expected outcome
 
-## An toàn và dọn môi trường sau bài lab
+- Operation cleanup chuyển UNKNOWN/RECONCILING.
+- Không gửi delete lặp với key mới.
+- Provider readback xác định resource đã biến mất hay vẫn tồn tại.
+- Nếu đã xóa, control plane cập nhật DELETED.
+- Nếu chưa xóa, retry cùng logical cleanup operation theo policy.
+- Catalog/IaC references được xử lý nhất quán.
 
-Trước khi kết thúc:
+Delete API trả 202 chỉ xác nhận request được nhận. Phải poll/readback tới trạng thái terminal.
 
-1. Kiểm tra cả request thành công ở Hoạt động 1 và request lỗi ở Hoạt động 3. Nếu sandbox giữ tài nguyên sau khi request thành công, dùng quy trình cleanup được cấp cho namespace của bài lab để xóa chúng.
-2. Xác minh owner, namespace và request ID trước mỗi thao tác xóa. Không dùng lệnh xóa rộng theo tên project, label chung hoặc toàn bộ cluster.
-3. Không xóa repository, namespace, secret, service account, pipeline hoặc DNS record dùng chung. Secret được tham chiếu từ hệ thống quản lý bí mật phải tuân theo quy trình riêng của sandbox.
-4. Nếu cleanup thất bại hoặc không xác định được chủ sở hữu tài nguyên, giữ nguyên hiện trạng, lưu bằng chứng và chuyển cho người vận hành.
-5. Xóa token khỏi phiên shell khi hoàn tất và lưu bằng chứng đã loại bỏ dữ liệu nhạy cảm.
+## 13. Bài 8 — Phát hiện resource mồ côi bằng inventory
 
-```bash
-unset LAB_TOKEN
-```
+Sau các bài fault, so sánh ba nguồn:
+1. Operation store.
+2. IDP catalog/IaC state.
+3. Provider inventory.
 
-## Xử lý sự cố thường gặp
+### Truy vấn minh họa
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
-|---|---|---|
-| Lần gửi lại tạo request mới | Client đổi key; key không được lưu bền vững; thiếu ràng buộc duy nhất | So sánh header, tenant và phạm vi key; kiểm tra kho idempotency và xử lý request đồng thời |
-| Cùng key, payload khác nhưng không có `409` | Payload hash bỏ sót trường ảnh hưởng cấp phát hoặc server chỉ tra key mà không so hash | Kiểm tra payload canonicalization và quy tắc xung đột; bổ sung kiểm thử trường bị bỏ sót |
-| Request ở `provisioning` quá lâu | Worker dừng, queue bị nghẽn, lease hết hạn hoặc callback thất lạc | Đọc sự kiện theo request ID; kiểm tra hàng đợi và heartbeat; dùng cơ chế retry/reconcile được hỗ trợ |
-| Request thất bại nhưng không thấy tài nguyên | Inventory bị trễ, quyền đọc thiếu hoặc bước lỗi xảy ra trước khi tạo tài nguyên | Kiểm tra sự kiện từng bước và truy vấn lại sau thời gian đồng bộ; không suy luận chỉ từ một màn hình |
-| Còn tài nguyên sau cleanup | Compensation thiếu handler, API xóa lỗi hoặc tài nguyên thiếu nhãn sở hữu | Xác định chính xác resource ID; xem log cleanup; chuyển `manual_review` nếu không thể xác minh an toàn |
-| Cleanup báo thành công nhưng tài nguyên vẫn hoạt động | Trạng thái được cập nhật trước khi xóa thực tế hoặc kiểm tra hậu điều kiện không đầy đủ | Đối chiếu inventory với control plane; yêu cầu reconciliation kiểm tra lại hậu điều kiện |
-| Nhận `401` hoặc `403` | Token hết hạn hoặc thiếu quyền trong namespace | Cấp lại token sandbox theo quy trình; kiểm tra quyền tối thiểu, không dùng token quản trị rộng hơn |
-| Nhận `429`, `502` hoặc timeout | Rate limit hoặc lỗi tạm thời ở gateway/dịch vụ phía sau | Dùng exponential backoff có jitter và giữ nguyên idempotency key; không đổi key chỉ vì timeout |
+~~~sh
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
+  "$IDP_BASE_URL/v1/resources?tag=lab-run:$LAB_RUN_ID"
 
-Khi retry sau timeout hoặc lỗi tạm thời, luôn giữ nguyên key cho cùng một ý định. Khi người dùng thay đổi cấu hình và thực sự muốn tạo một yêu cầu khác, hãy tạo key mới và giải thích rõ đó là một thao tác mới.
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
+  "$IDP_BASE_URL/v1/operations?labRunId=$LAB_RUN_ID"
 
-## Câu hỏi suy ngẫm
+curl --fail --silent --show-error \
+  -H "Authorization: Bearer $SANDBOX_TOKEN" \
+  "$IDP_BASE_URL/v1/catalog/components?labRunId=$LAB_RUN_ID"
+~~~
 
-1. Nếu client timeout sau khi server đã ghi request nhưng trước khi trả response, idempotency key giúp tránh tạo trùng như thế nào?
-2. Phạm vi duy nhất của key nên là gì: toàn hệ thống, tenant, người dùng hay loại thao tác? Vì sao?
-3. Những trường nào phải tham gia payload hash? Cách chuẩn hóa JSON xử lý thứ tự thuộc tính, giá trị mặc định và trường không ảnh hưởng kết quả ra sao?
-4. Nếu idempotency record hết thời hạn lưu nhưng client gửi lại một request cũ, hệ thống có thể tạo trùng không? Bạn sẽ đặt thời hạn và chính sách lưu dấu vết thế nào?
-5. Khi repository và namespace đã tạo nhưng pipeline thất bại, nên retry từ bước lỗi hay xóa toàn bộ rồi tạo lại? Quyết định phụ thuộc vào tính lặp an toàn và khả năng bù trừ của từng tài nguyên ra sao?
-6. Tài nguyên nào có thể tự động xóa, tài nguyên nào cần người vận hành phê duyệt? Hãy xét dữ liệu, DNS, credential và tài nguyên dùng chung.
-7. Bạn sẽ theo dõi những chỉ số nào để phát hiện vấn đề trong IDP, chẳng hạn tỷ lệ request bị gửi lặp, tỷ lệ cấp phát một phần, số tài nguyên mồ côi và thời gian cleanup?
+Endpoint chỉ là ví dụ. Nếu hệ thống không có filter labRunId, dùng operation IDs và provider IDs đã ghi.
 
-Một thiết kế IDP đáng tin cậy cần cho người dùng biết yêu cầu nào đã được tiếp nhận, tài nguyên nào đã được tạo và hệ thống sẽ xử lý phần việc còn lại ra sao. Kết quả của bài lab là bộ bằng chứng cho thấy luồng tạo dịch vụ có thể chịu được gửi lặp, biểu diễn lỗi một phần trung thực và dọn tài nguyên trong phạm vi đã xác minh.
+### Đối chiếu
+
+| Provider | Catalog/State | Nhận định |
+| --- | --- | --- |
+| Có | Có owner và operation | Managed resource |
+| Có | Không có mapping | Orphan candidate, cần verify |
+| Không | Có mapping | Dangling reference hoặc provider read chưa nhất quán |
+| Có | Operation FAILED | Có thể là partial side effect |
+| Không rõ | Bất kỳ | UNKNOWN, không cleanup |
+| Có | Owner khác hoặc shared | Không thuộc cleanup của lab |
+
+Không xóa resource chỉ vì một inventory query trả rỗng. Kiểm tra source freshness, provider account/region và direct readback.
+
+## 14. Bài 9 — Quarantine và owner review
+
+Chọn một resource được đánh dấu ORPHAN_SUSPECTED trong sandbox.
+
+### Thực hiện
+
+1. Ghi provider resource ID và operation ID liên quan.
+2. Xác minh account/project/region.
+3. Kiểm tra tags, owner, creation timestamp.
+4. Kiểm tra data, consumer và network exposure.
+5. Đánh dấu QUARANTINED nếu policy hỗ trợ.
+6. Chặn cleanup tự động trong lúc review.
+7. Chọn adopt, retain, retire hoặc manual review.
+
+Quarantine không nhất thiết phải disable resource. Với database đang có consumer, giữ nguyên data plane và chỉ hạn chế các thao tác destructive. Ghi rõ người chịu trách nhiệm trong thời gian quarantine.
+
+## 15. Bài 10 — Thực hiện adoption hoặc cleanup có precondition
+
+Chỉ thực hiện trên resource lab đã được xác minh.
+
+### Adoption
+
+Nếu resource cần giữ:
+- Tạo logical resource record.
+- Gắn provider ID.
+- Gắn owner và service reference.
+- Ghi source là orphan-recovery/adoption.
+- Import/rebind vào state backend theo contract.
+- Chạy read-only reconciliation.
+- Xác minh không có create/replace/delete ngoài dự kiến.
+
+### Cleanup
+
+Nếu resource đủ điều kiện xóa:
+- Kiểm tra không có data/consumer.
+- Kiểm tra không có legal hold/retention.
+- Xác minh owner chưa claim/adopt.
+- Xác minh resource ID và generation.
+- Tạo cleanup operation riêng.
+- Chạy dry-run/preview nếu có.
+- Thực hiện delete với idempotency key ổn định.
+- Provider readback xác nhận terminal state.
+
+Không dùng tên resource làm điều kiện xóa duy nhất. Nếu owner hoặc data state chưa rõ, chọn manual review.
+
+## 16. Bài 11 — Retry sau khi sửa nguyên nhân
+
+Một số failure có thể sửa được, ví dụ thiếu quyền hoặc policy input sai.
+
+### Quy trình
+
+1. Giữ operation history cũ.
+2. Xác định failed step và reason code.
+3. Sửa input/policy/permission theo quy trình được phép.
+4. Kiểm tra các completed resources còn hợp lệ.
+5. Chọn resume operation hoặc tạo operation mới có liên kết.
+6. Reuse resource bằng immutable provider ID nếu policy cho phép.
+7. Không chạy lại completed side effect.
+8. Xác minh deployment và service health.
+
+Nếu platform không hỗ trợ resume, tạo request mới có liên kết tới operation cũ và resource adoption plan rõ. Không xóa lịch sử cũ hoặc giả vờ request mới là retry của operation trước.
+
+## 17. Kiểm tra idempotency key và request identity
+
+Dùng bảng sau để đánh giá behavior:
+
+| Request | Payload | Idempotency key | Expected |
+| --- | --- | --- | --- |
+| A | P1 | K1 | Tạo operation/resource |
+| B | P1 | K1 | Replay/return operation A |
+| C | P2 khác P1 | K1 | Conflict |
+| D | P1 | K2 | Logical request mới; uniqueness policy quyết định |
+| E | P1, gửi đồng thời | K1 | Một logical operation |
+
+Lưu ý: key khác nhau có thể đại diện một intent mới. Nếu service name hoặc business identity phải unique, uniqueness constraint vẫn phải ngăn resource trùng. Idempotency và business uniqueness giải quyết hai vấn đề liên quan nhưng không giống nhau.
+
+## 18. Kiểm tra operation state machine
+
+Dùng operation history để xác minh transition.
+
+~~~text
+QUEUED
+  -> RUNNING
+  -> RECONCILING
+  -> RUNNING
+  -> SUCCEEDED
+
+QUEUED
+  -> RUNNING
+  -> COMPENSATING
+  -> COMPENSATED
+
+QUEUED
+  -> RUNNING
+  -> COMPENSATING
+  -> RECOVERY_REQUIRED
+~~~
+
+Không phải mọi workflow đều dùng đúng các tên state này. Điều cần kiểm tra:
+- Transition hợp lệ và monotonic.
+- Completed step có evidence.
+- Unknown outcome không bị coi là failure chắc chắn.
+- Terminal state không bị event cũ ghi đè.
+- Compensation state được theo dõi riêng.
+- Caller không thể tự khai operation SUCCEEDED.
+
+## 19. Ghi evidence cho mỗi bài
+
+Mỗi bài cần có bằng chứng trước/sau.
+
+### Evidence record
+
+~~~yaml
+labRunId: lab-2026-12-01-a17
+testCase: provider-commit-response-lost
+request:
+  idempotencyKey: lab-2026-12-01-a17-timeout-create
+  operationId: op-lab-a17-002
+fault:
+  type: commit-then-drop-response
+  targetStep: database-provision
+observed:
+  operationPhase: RECONCILING
+  providerResourceCount: 1
+  catalogResourceCount: 1
+assertions:
+  duplicateResource: false
+  ownerVerified: true
+  finalStateConsistent: true
+result: PASS
+~~~
+
+Không lưu token, secret, raw customer data hoặc nội dung request nhạy cảm vào evidence. Nếu test fail, ghi actual result và mở issue; không sửa evidence để khớp expected.
+
+## 20. Đối chiếu kết quả cuối cùng
+
+Sau khi hoàn tất các bài, tạo bảng reconciliation.
+
+| Resource kind | Expected | Actual | Owner verified | Action |
+| --- | ---: | ---: | --- | --- |
+| Catalog component | Theo test case | Ghi số thực tế | Có/Không | Retain/archive |
+| Repository | Tối đa một mỗi intent | Ghi số thực tế | Có/Không | Retain/archive |
+| Database | Tối đa một mỗi intent | Ghi provider IDs | Có/Không | Retain/delete theo policy |
+| Identity binding | Theo workflow | Ghi số thực tế | Có/Không | Revoke/retain |
+| DNS record | Theo workflow | Ghi số thực tế | Có/Không | Remove/retain |
+| Deployment | Theo workflow | Ghi observed state | Có/Không | Delete/retain |
+| Unknown resource | 0 khi đóng lab | Ghi số thực tế | Không áp dụng | Investigate |
+
+Đừng chỉ đếm số lượng. So sánh provider IDs, owner, operation provenance, lifecycle state và actual status.
+
+## 21. Dọn lab theo thứ tự dependency
+
+Cleanup cuối lab cần giữ đúng thứ tự và ownership.
+
+### Trước khi dọn
+
+- Dừng fault injection và xác minh đã disable.
+- Liệt kê tất cả resource theo LAB_RUN_ID.
+- Đối chiếu provider inventory với catalog và operation history.
+- Xác định resource nào cần retain để làm evidence.
+- Xác định resource nào đã được adopt hoặc shared.
+- Xác nhận data/retention policy.
+- Kiểm tra cleanup approval và quyền.
+
+### Thứ tự gợi ý
+
+1. Drain/scale down workload thử nghiệm.
+2. Gỡ DNS route/endpoint nếu thuộc lab và không còn traffic.
+3. Revoke identity binding không còn consumer.
+4. Xử lý secret/certificate references theo rotation/revoke policy.
+5. Archive/delete repository theo policy.
+6. Delete database/queue/storage chỉ khi rỗng, không consumer và được phép.
+7. Xóa network/load balancer artifacts theo dependency.
+8. Cập nhật catalog và operation lifecycle.
+9. Provider readback xác nhận trạng thái cuối.
+10. Lưu cleanup evidence rồi đóng lab.
+
+Thứ tự thực tế tùy dependency graph. Không xóa database trước khi xác minh workload đã dừng và không còn consumer.
+
+## 22. Cleanup verification
+
+Sau mỗi delete:
+- Poll provider operation tới terminal.
+- Query resource bằng immutable ID.
+- Kiểm tra catalog/IaC reference.
+- Kiểm tra finalizer/cleanup job.
+- Kiểm tra provider inventory sau convergence window.
+- Ghi timestamp và evidence.
+
+Sau toàn bộ cleanup, query lại theo LAB_RUN_ID. Kết quả phải là:
+- Không còn resource cần delete.
+- Resource được retain có owner, lý do và expiry/review date.
+- Không còn operation UNKNOWN.
+- Không còn compensation pending.
+- Không còn secret/identity binding ngoài dự kiến.
+- Không còn DNS/network artifact trỏ tới workload đã xóa.
+
+Nếu provider inventory có eventual consistency, chờ cửa sổ convergence được định nghĩa và direct-read resource trước khi kết luận.
+
+## 23. Troubleshooting các kết quả thường gặp
+
+| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| --- | --- | --- |
+| Hai operation cùng một request | Idempotency store/lock không hoạt động | Kiểm tra key, transaction và concurrency |
+| Hai database cùng service | Retry key thay đổi hoặc uniqueness thiếu | Đối chiếu operation/provider IDs |
+| Operation FAILED nhưng DB tồn tại | Provider commit trước timeout | Query provider và reconcile |
+| Operation READY nhưng deploy chưa healthy | Sai postcondition/state transition | Kiểm tra observed runtime state |
+| Cleanup báo success nhưng resource còn | API accepted chưa terminal hoặc stale read | Poll provider operation/direct read |
+| Resource biến mất khỏi catalog nhưng còn ở cloud | Control-plane mapping bị xóa trước | Inventory và adoption |
+| Finalizer stuck | Controller lỗi hoặc provider unavailable | Kiểm tra finalizer owner/events |
+| Resource bị xóa sau owner claim | Race giữa cleanup và adoption | Expected revision, lease/fencing |
+| Không tìm thấy resource sau create | Sai account/region hoặc inventory stale | Kiểm tra target và provider request ID |
+
+## 24. Các lỗi cần dừng lab ngay
+
+Dừng và báo sandbox owner nếu:
+- Request vô tình trỏ production.
+- Fault injection tác động ngoài LAB_RUN_ID.
+- Có resource không rõ owner hoặc chứa dữ liệu thật.
+- Cleanup preview cho thấy resource ngoài scope.
+- Resource shared bị đưa vào cleanup.
+- Có duplicate resource ở account ngoài lab.
+- Token/secret bị lộ trong output.
+- Provider state không thể xác minh.
+- Delete operation ảnh hưởng dependency không được phê duyệt.
+
+Không cố “dọn nhanh” khi không chắc resource thuộc ai. Chuyển manual review và giữ evidence.
+
+## 25. Reset lab và xác minh sạch
+
+Nếu sandbox hỗ trợ reset theo run ID, dùng chức năng được cung cấp và xác minh kết quả.
+
+~~~sh
+curl --fail --silent --show-error \
+  -X POST "$IDP_BASE_URL/v1/sandbox-runs/$LAB_RUN_ID/reset" \
+  -H "Authorization: Bearer $SANDBOX_TOKEN"
+~~~
+
+Đây là endpoint minh họa, không chạy nếu môi trường không công bố chức năng reset. Reset phải có semantics rõ và chỉ target resource do run này tạo.
+
+Sau reset, query lại provider inventory, catalog và operation store. Nếu resource retained, ghi rõ owner/reason và không đánh dấu sandbox sạch cho tới khi có người chịu trách nhiệm.
+
+## 26. Đánh giá pass/fail cho toàn lab
+
+### PASS khi
+
+- Duplicate request cùng key không tạo side effect trùng.
+- Same key/different payload bị conflict.
+- Commit-then-timeout được reconcile thành một resource.
+- Operation không báo READY trước health verification.
+- Partial failure giữ/cleanup resource theo policy.
+- Compensation timeout được reconcile trước retry.
+- Orphan candidate được quarantine và owner review.
+- Cleanup chỉ tác động resource có provenance và precondition hợp lệ.
+- Provider, catalog và operation state hội tụ.
+- Không còn unknown/pending cleanup ngoài recovery case được ghi nhận.
+
+### FAIL khi
+
+- Retry tạo resource trùng.
+- Timeout bị xem như chắc chắn chưa commit.
+- Operation báo success khi postcondition chưa đạt.
+- Cleanup xóa resource có owner/data/consumer chưa rõ.
+- Resource bị mất mapping mà không có recovery path.
+- Compensation lỗi nhưng operation bị đóng.
+- Không thể truy vết ai/operation nào tạo hoặc xóa resource.
+- Lab để lại resource không có owner và expiry.
+
+Một lab FAIL vẫn có giá trị nếu evidence đầy đủ và issue được ghi lại. Không chỉnh expected result chỉ để làm test pass.
+
+## 27. Bài tập mở rộng
+
+### Thử thách A — Owner claim trong lúc cleanup chờ
+
+1. Đánh dấu một resource lab là ORPHAN_SUSPECTED.
+2. Tạo cleanup plan ở trạng thái pending.
+3. Cho owner claim/adopt resource trước khi executor chạy.
+4. Resume cleanup worker.
+5. Xác minh expected revision/adoption state ngăn delete.
+
+### Thử thách B — Worker crash sau provider commit
+
+1. Bật fault crash sau create commit nhưng trước persist resource ID.
+2. Restart worker.
+3. Xác minh operation được load từ durable store.
+4. Query provider theo idempotency key.
+5. Rebind resource và tiếp tục workflow.
+6. Xác minh chỉ có một provider resource.
+
+### Thử thách C — Compensation thất bại
+
+1. Tạo database và identity binding.
+2. Làm deploy fail.
+3. Inject lỗi vào revoke identity.
+4. Xác minh operation ở COMPENSATING/RECOVERY_REQUIRED.
+5. Phục hồi identity provider.
+6. Retry compensation với cùng logical key.
+7. Verify binding cuối cùng revoked hoặc được owner giữ lại có lý do.
+
+### Thử thách D — Inventory stale
+
+1. Cho provider inventory trả snapshot cũ.
+2. Direct-read resource bằng provider ID.
+3. Xác minh classifier không đánh dấu resource là absent.
+4. Chờ inventory watermark cập nhật.
+5. So sánh kết quả sau convergence.
+
+## 28. Báo cáo kết quả lab
+
+Báo cáo ngắn nên gồm:
+
+~~~text
+LAB RUN
+  run_id:
+  environment:
+  owner:
+  start_time:
+  end_time:
+
+TESTS
+  duplicate_same_key:
+  same_key_different_payload:
+  concurrent_duplicate:
+  provider_commit_response_lost:
+  partial_workflow_failure:
+  compensation_failure:
+  cleanup_commit_response_lost:
+  orphan_detection:
+  adoption_or_cleanup:
+  final_reconciliation:
+
+RESOURCE SUMMARY
+  created:
+  retained:
+  adopted:
+  deleted:
+  unknown:
+  orphan_remaining:
+
+EVIDENCE
+  operation_ids:
+  provider_resource_ids:
+  audit_refs:
+  issues:
+
+RESULT
+  PASS / FAIL / BLOCKED
+  follow_up_owner:
+  cleanup_verified:
+~~~
+
+Không đưa access token, secret, email hoặc raw user data vào báo cáo. Nếu còn resource retained, báo cáo phải ghi owner và ngày review.
+
+## 29. Câu hỏi tự kiểm tra
+
+1. Vì sao gửi cùng payload hai lần chưa đủ để chứng minh idempotency?
+2. Khi nào cùng idempotency key phải trả conflict?
+3. Provider đã commit nhưng response mất thì operation nên ở trạng thái nào?
+4. Vì sao không retry create bằng key mới sau timeout?
+5. Khi deploy fail, tại sao database không nhất thiết phải bị xóa?
+6. Preconditions nào cần có trước khi revoke identity hoặc xóa database?
+7. Vì sao delete request accepted không chứng minh resource đã bị xóa?
+8. Làm thế nào phân biệt orphan thật với inventory stale?
+9. Tại sao adoption có thể an toàn hơn cleanup?
+10. Những nguồn nào cần đối chiếu trước khi đóng lab?
+11. Điều gì ngăn owner claim và cleanup worker xung đột?
+12. Bằng chứng nào chứng minh lab không để lại tài nguyên mồ côi?
+
+**Kết luận:** lab này kiểm tra một chuỗi failure thực tế của IDP: request gửi lặp, provider commit nhưng response bị mất, workflow thất bại sau khi một phần tài nguyên đã được tạo và cleanup có thể timeout. Hãy dùng idempotency key ổn định, operation state bền vững, provider readback và reconciliation trước retry; quyết định retain, adopt hoặc delete dựa trên owner, consumer, data và policy. Chỉ đóng lab khi provider inventory, catalog và operation history đã đối chiếu, mọi resource còn lại có owner/lý do rõ ràng và cleanup evidence xác nhận trạng thái cuối.

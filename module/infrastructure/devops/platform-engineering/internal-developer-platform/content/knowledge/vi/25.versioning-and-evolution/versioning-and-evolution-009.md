@@ -1,600 +1,1213 @@
 # Quản lý lối tùy biến để tránh mỗi nhóm trở thành một nhánh sản phẩm riêng
 
-Một Internal Developer Platform (IDP) cần phục vụ nhiều nhóm có kiến trúc, quy trình phát hành và yêu cầu vận hành khác nhau. Nhóm thanh toán có thể cần kiểm soát bảo mật nghiêm ngặt; nhóm phân tích dữ liệu cần batch workload; nhóm sản phẩm cần triển khai nhanh nhiều service nhỏ. Nếu nền tảng không có cách mở rộng phù hợp, các nhóm sẽ tự sửa template, sao chép pipeline, thêm script riêng hoặc fork thành phần nền tảng. Ban đầu những thay đổi này giải quyết nhu cầu cụ thể, nhưng theo thời gian chúng tạo ra nhiều biến thể khó nâng cấp và hỗ trợ.
+Một tổ chức có nhiều đội với nhu cầu khác nhau. Đội payments cần thêm bước phê duyệt trước khi cấp database; đội analytics muốn một template có Spark và object storage; đội mobile muốn pipeline riêng; một nhóm regulated cần lưu audit lâu hơn; một nhóm khác muốn thay giao diện portal và quy tắc đặt tên. Ban đầu, platform team đáp ứng từng yêu cầu bằng cách sao chép template, thêm nhánh code riêng hoặc sửa trực tiếp workflow cho một team. Sau vài quý, IDP có hàng chục biến thể: template gần giống nhau nhưng khác vài dòng, plugin phụ thuộc API nội bộ không được version, policy override không có owner và mỗi lần nâng cấp phải sửa thủ công từng nhánh.
 
-**Lối tùy biến (customization path)** là cách có chủ đích để một nhóm điều chỉnh hoặc mở rộng năng lực nền tảng trong phạm vi được hỗ trợ. Một lối tùy biến tốt có hợp đồng, owner, giới hạn, khả năng kiểm thử và vòng đời rõ ràng. Nó cho phép đáp ứng nhu cầu khác biệt mà vẫn giữ được phần lõi dùng chung và khả năng tiến hóa của nền tảng.
+Vấn đề không phải mọi đội đều cần giống hệt nhau. Vấn đề là khác biệt được triển khai ở những nơi không có contract và không có vòng đời. Khi mỗi yêu cầu tạo thêm một fork, nền tảng dần trở thành tập hợp các sản phẩm riêng: tính năng mới không đến được tất cả đội, bug phải sửa nhiều lần, security baseline bị lệch và platform team mất khả năng dự đoán tác động của release.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, quản lý lối tùy biến là một phần của quản trị sản phẩm nền tảng. Mục tiêu là cung cấp những điểm mở rộng có chủ đích, ưu tiên cấu hình và composition, tiếp nhận nhu cầu có giá trị cho nhiều nhóm, đồng thời kiểm soát fork và ngoại lệ riêng. Nền tảng cần biết đâu là cấu hình được hỗ trợ, đâu là extension có hợp đồng, đâu là thành phần do team tự sở hữu và đâu là thay đổi cần đưa ngược vào sản phẩm chung.
+Quản lý customization là thiết kế những cách mở rộng có chủ đích để IDP đáp ứng nhu cầu hợp lệ mà vẫn giữ được một lõi sản phẩm, một bộ contract và một lộ trình tiến hóa có thể vận hành. Khác biệt nên được thể hiện bằng cấu hình có schema, composition của template, policy có scope, plugin/API extension hoặc workflow hook được hỗ trợ. Fork chỉ nên là ngoại lệ có lý do, owner, chi phí và kế hoạch quay lại đường chuẩn.
 
-## Vì sao tùy biến dễ biến thành nhiều nhánh sản phẩm?
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Các điểm thường được yêu cầu tùy biến gồm service catalog, golden path, template, resource profile, approval, policy, pipeline, portal, provider adapter, secret integration và observability. Bài học này trình bày cách phân loại nhu cầu, thiết kế extension points, quản lý cấu hình và template, xây plugin/API contracts, kiểm soát tenant overlays, version compatibility, customization budget, governance, deprecation và migration khỏi fork.
 
-Nhu cầu khác biệt là bình thường. Vấn đề xuất hiện khi mỗi nhóm giải quyết khác biệt bằng cách sửa trực tiếp phần lõi hoặc sao chép toàn bộ quy trình của platform team.
+Các mô hình, schema và ngưỡng trong bài là ví dụ. Tổ chức cần điều chỉnh theo kiến trúc, mức criticality, compliance, số lượng tenant và năng lực vận hành. Một extension chỉ được xem là supported khi có owner, contract, version policy, test, telemetry, documentation và support path.
 
-Một số tình huống thường gặp:
+## 1. Vì sao customization sprawl làm IDP khó tiến hóa
 
-- Team A sao chép project template rồi tự sửa pipeline.
-- Team B fork module Terraform để thêm một tag hoặc một network rule.
-- Team C tạo script riêng để triển khai workload vì portal chưa có một trường cấu hình.
-- Team D duy trì một phiên bản service catalog riêng với metadata khác chuẩn.
-- Team E thêm bước approval thủ công vào pipeline nhưng không chia sẻ với các nhóm khác.
-- Team F sửa adapter nội bộ để gọi một API provider đặc thù rồi không cập nhật khi contract thay đổi.
+Một thay đổi riêng lẻ có thể hợp lý, nhưng tổng hợp nhiều thay đổi không được quản lý sẽ tạo ra product fragmentation.
 
-Mỗi biến thể có thể hoạt động tốt trong phạm vi một nhóm, nhưng tạo ra chi phí chung:
+### 1.1. Dấu hiệu của customization sprawl
 
-- Platform team phải hỗ trợ nhiều phiên bản của cùng một capability.
-- Bản vá bảo mật và cải tiến khó được áp dụng đồng đều.
-- Developer chuyển nhóm phải học lại cách dùng.
-- Tài liệu và runbook nhanh chóng lỗi thời.
-- Compatibility test phải kiểm tra nhiều nhánh.
-- Không rõ ai chịu trách nhiệm khi biến thể bị lỗi.
-- Nền tảng mất dữ liệu về nhu cầu thật vì mỗi nhóm tự giải quyết bên ngoài catalog.
+- Nhiều bản sao template gần giống nhau.
+- Team duy trì fork của portal, CLI hoặc workflow engine.
+- Một template cần patch riêng mỗi lần platform release.
+- Plugin dùng API private hoặc đọc trực tiếp database nội bộ.
+- Policy exception tồn tại vô thời hạn.
+- Cùng một capability có nhiều status semantics.
+- Tên field, labels và resource defaults khác nhau giữa team.
+- Không biết extension nào đang được dùng hoặc ai chịu trách nhiệm.
+- Platform release phải trì hoãn vì không tương thích với một fork ít người nhớ.
+- Bug fix được áp dụng không đồng đều.
+- Một team có thể deploy extension mới mà không có compatibility test.
+- Security baseline bị thay đổi âm thầm qua local override.
 
-Fork không phải lúc nào cũng sai. Một fork có thể hợp lý khi có yêu cầu pháp lý, môi trường bị cô lập hoặc sản phẩm có vòng đời độc lập. Nhưng fork cần được coi là một sản phẩm riêng có owner và ngân sách bảo trì, thay vì một bản sao không chính thức được kỳ vọng sẽ tự động hưởng mọi nâng cấp của platform.
+### 1.2. Chi phí ẩn
 
-## Phân biệt các cách tùy biến
+| Chi phí | Biểu hiện |
+|---|---|
+| Upgrade cost | Phải merge và test từng fork |
+| Support cost | On-call phải hiểu nhiều biến thể |
+| Security cost | Baseline và policy không đồng nhất |
+| Reliability cost | Extension lỗi làm hỏng workflow chung |
+| Product cost | Feature mới không thể rollout đồng loạt |
+| Knowledge cost | Logic nằm trong script của cá nhân/team |
+| Testing cost | Ma trận version × tenant × plugin tăng nhanh |
+| Exit cost | Không biết cách chuyển về standard path |
 
-Không phải mọi khác biệt đều cần viết code. Nền tảng nên cung cấp một thang lựa chọn từ đơn giản đến phức tạp, để mỗi nhu cầu được giải quyết ở mức nhỏ nhất đủ đáp ứng.
+Nếu có N fork và mỗi release cần effort kiểm tra/merge riêng, chi phí bảo trì thường tăng theo số nhánh và mức độ khác biệt, không chỉ theo số dòng code.
 
-| Cách tùy biến | Mô tả | Ví dụ | Chi phí tiến hóa |
+### 1.3. Không phải mọi khác biệt đều là vấn đề
+
+Một số khác biệt là cần thiết:
+- Region/provider khác nhau.
+- Compliance policy khác nhau.
+- Resource profile theo workload.
+- Approval theo risk.
+- Team ownership và naming convention.
+- Lifecycle và retention khác nhau.
+
+Mục tiêu là đưa những khác biệt này vào một mô hình được hỗ trợ và kiểm soát.
+
+## 2. Phân loại customization trước khi chọn giải pháp
+
+Không nên bắt đầu bằng câu hỏi “có thể fork không?”. Hãy phân loại nhu cầu theo mức can thiệp.
+
+| Loại | Mô tả | Ví dụ | Mức rủi ro |
 |---|---|---|---|
-| Configuration | Chọn giá trị trong schema được hỗ trợ | Resource profile, retention, replica count | Thấp |
-| Composition | Kết hợp các capability có sẵn | API + worker + database + queue | Thấp đến vừa |
-| Template parameter/overlay | Khởi tạo từ template chung với tham số hoặc overlay giới hạn | Thêm thư mục, dependency hoặc pipeline step được hỗ trợ | Vừa |
-| Extension point | Gắn implementation riêng qua interface/versioned contract | Policy hook, adapter, notification provider | Vừa đến cao |
-| Plugin | Đóng gói capability có manifest và lifecycle | Plugin tích hợp hệ thống hoặc kiểm tra release | Cao |
-| Fork | Tạo nhánh code riêng từ thành phần nền tảng | Fork generator hoặc controller | Rất cao |
+| Configuration | Chọn giá trị trong schema có sẵn | Region, size, quota profile | Thấp nếu validate |
+| Composition | Ghép các thành phần chuẩn | Template gồm API + database + dashboard | Thấp đến trung bình |
+| Policy variation | Thay rule theo scope có kiểm soát | Approval cho production | Trung bình |
+| Extension/plugin | Thêm behavior qua contract công khai | Custom validation hook | Trung bình đến cao |
+| Adapter/integration | Kết nối provider hoặc system khác | Internal artifact registry | Cao, cần contract |
+| Fork | Tách codebase hoặc logic khỏi release chính | Portal riêng | Rất cao |
 
-Thang này không phải thứ tự bắt buộc. Một plugin có thể là cách mở rộng đúng nếu nền tảng đã định nghĩa plugin contract và có hệ sinh thái hỗ trợ. Ngược lại, một template overlay nhỏ cũng có thể trở thành fork nếu nó sao chép và sửa toàn bộ file lõi.
+### 2.1. Configuration
 
-Nguyên tắc thực tế là ưu tiên cấu hình, sau đó composition và extension point có hợp đồng. Chỉ dùng fork khi nhu cầu thực sự cần quyền kiểm soát độc lập và tổ chức chấp nhận chi phí dài hạn.
+Dùng khi khác biệt chỉ là giá trị hoặc lựa chọn được dự kiến trước. Configuration nên:
+- Có schema và type.
+- Có default.
+- Có validation.
+- Có scope.
+- Có owner.
+- Có version.
+- Có audit.
+- Không cho phép vô hiệu hóa guardrail bắt buộc.
 
-## Xác định variation points trước khi mở rộng
+### 2.2. Composition
 
-Variation point là phần được thiết kế để có thể thay đổi giữa các nhóm mà không làm thay đổi semantics của platform contract. Nếu mọi trường đều có thể bị ghi đè, nền tảng khó bảo đảm hành vi và khó hỗ trợ.
+Dùng khi nhu cầu có thể tạo bằng cách ghép capability chuẩn. Ví dụ template API service kết hợp repository, pipeline, database profile và dashboard. Composition tái sử dụng thành phần nhưng không thay đổi core behavior.
 
-Một variation point tốt cần:
+### 2.3. Extension
 
-- Đại diện cho khác biệt thực sự có ý nghĩa với consumer.
-- Có kiểu dữ liệu và miền giá trị rõ ràng.
-- Có default an toàn.
-- Có giới hạn theo environment, tier hoặc owner.
-- Có semantics ổn định qua các phiên bản.
-- Có tài liệu và ví dụ.
-- Có thể kiểm thử tự động.
-- Có owner chịu trách nhiệm thay đổi contract.
+Dùng khi cần thêm behavior mà platform chưa cung cấp, nhưng behavior đó có thể chạy qua một contract được thiết kế trước. Ví dụ hook kiểm tra metadata trước khi request được chấp nhận.
 
-Ví dụ, template service có thể cho developer chọn runtime profile, port, health endpoint và số replica tối đa trong envelope được phép. Nó không nên cho phép nhập tùy ý cluster-admin role, tắt audit hoặc thay toàn bộ logic kiểm tra bảo mật.
+### 2.4. Fork
 
-### Phân loại variation point
+Fork tạo một nhánh behavior hoặc codebase độc lập. Nó có thể cần thiết khi:
+- Có yêu cầu pháp lý hoặc isolation mà core không thể đáp ứng trong thời gian hợp lý.
+- Một capability cần thay đổi kiến trúc lớn và không thể dùng extension contract hiện có.
+- Một team đang thử nghiệm một hướng sản phẩm chưa được chấp nhận vào core.
 
-| Nhóm | Ví dụ | Kiểm soát phù hợp |
-|---|---|---|
-| Presentation | Tên hiển thị, nhóm menu, tài liệu | Metadata schema và review |
-| Workload configuration | CPU, memory, port, health path | Typed schema, default, quota |
-| Workflow | Bước kiểm thử hoặc notification bổ sung | Hook có thứ tự và timeout |
-| Policy | Điều kiện approval theo service tier | Policy-as-code, owner và test |
-| Integration | Provider, webhook, adapter | Interface và credential boundary |
-| Runtime behavior | Scaling, rollout, retry | Capability contract và safety envelope |
-| Security boundary | Identity, network, secret access | Policy bắt buộc, không cho override tùy tiện |
+Fork cần được xem như một sản phẩm có owner và chi phí riêng, không phải một cách triển khai tùy tiện cho mọi request.
 
-Không phải variation point nào cũng nên được mở cho mọi developer. Có điểm chỉ platform owner được thay đổi; có điểm service owner được chọn; có điểm cần security approval. Contract phải mô tả quyền chỉnh sửa bên cạnh schema.
+## 3. Nguyên tắc thiết kế: một core, nhiều extension có contract
 
-## Cấu hình thay vì fork
+IDP nên có một core chịu trách nhiệm về những behavior cần nhất quán:
+- Identity và authorization enforcement.
+- Tenant isolation.
+- Workflow state machine và idempotency.
+- Audit và correlation.
+- Policy enforcement points.
+- Resource ownership/ledger.
+- API compatibility.
+- Observability conventions.
+- Upgrade và lifecycle management.
 
-Configuration-as-data giúp lưu khác biệt dưới dạng dữ liệu được kiểm tra và diễn giải bởi cùng một implementation. Cách này thường dễ review, validate, migrate và audit hơn việc sao chép code.
+Extension có thể bổ sung behavior trong ranh giới đã công bố. Nó không được tự ý thay thế security boundary, tạo writer thứ hai cho cùng resource hoặc sửa trực tiếp state store của core.
 
-Ví dụ, thay vì fork template để đổi runtime profile, developer khai báo:
-
-~~~yaml
-apiVersion: platform.example/v1
-kind: Service
-metadata:
-  name: invoice-api
-  owner: team-finance
-spec:
-  template:
-    ref: standard-http-service
-    version: 3.2
-  runtime:
-    profile: web-high-availability
-    replicas:
-      min: 2
-      max: 6
-  delivery:
-    strategy: rolling
-    healthCheck:
-      readinessPath: /health/ready
-  extensions:
-    notifications:
-      channel: team-finance-releases
+~~~mermaid
+flowchart TB
+    U["Developer / Team"] --> P["IDP Portal / API"]
+    P --> C["Platform Core"]
+    C --> I["Identity and policy enforcement"]
+    C --> W["Workflow and resource ledger"]
+    C --> A["Audit and observability"]
+    C --> X["Supported extension contracts"]
+    X --> T["Template composition"]
+    X --> H["Validation / workflow hooks"]
+    X --> D["Provider and system adapters"]
+    X --> G["Team configuration overlays"]
+    T --> R["Approved resource profiles"]
+    H --> C
+    D --> E["External systems/providers"]
+    G --> C
 ~~~
 
-Đây là manifest khái niệm. Nền tảng cần định nghĩa schema, default, quyền và giới hạn cho từng field. Trường extensions chỉ nên nhận những extension đã được catalog công bố; không nên trở thành một túi key-value không có kiểm soát.
+### 3.1. Extension boundary
 
-### Typed configuration
+Mỗi extension cần khai báo:
+- Input/output contract.
+- Capability và scope.
+- Permission required.
+- Timeout/deadline.
+- Retry/idempotency semantics.
+- Version compatibility.
+- Error mapping.
+- Data classification.
+- Resource side effects.
+- Telemetry.
+- Owner/support contact.
+- Deprecation policy.
 
-Một cấu hình được hỗ trợ cần khai báo:
+### 3.2. Không expose internal implementation như public contract
 
-- Kiểu dữ liệu: string, boolean, integer, duration, enum, list hoặc object.
-- Giá trị mặc định.
-- Miền giá trị và giới hạn.
-- Trường bắt buộc hay tùy chọn.
-- Quan hệ phụ thuộc giữa các trường.
-- Có thể thay đổi sau khi tạo resource hay chỉ lúc khởi tạo.
-- Tác động lên rollout, restart, cost và security.
-- Phiên bản schema và quy tắc migration.
+Không khuyến khích extension:
+- Query trực tiếp bảng database nội bộ.
+- Gọi private endpoint không có compatibility guarantee.
+- Import internal package của portal.
+- Patch workflow state trực tiếp.
+- Đọc secret store bằng quyền admin chung.
+- Dựa vào tên queue/topic nội bộ không được công bố.
 
-Ví dụ, field replica count có thể có min/max phụ thuộc service tier. Field public exposure có thể chỉ được chọn nếu owner có quyền và policy của environment cho phép. Một default không an toàn không được biến thành tùy chọn chỉ vì một nhóm muốn tiện hơn.
+Internal implementation có thể thay đổi trong minor release. Extension cần dùng API/schema/event được công bố và version hóa.
 
-### Configuration layering
+## 4. Xây customization catalog
 
-Nền tảng thường có nhiều lớp cấu hình: platform default, environment policy, team setting, service setting và operation override. Cần quy định thứ tự ưu tiên và những trường không thể bị ghi đè.
+Một platform product nên có catalog các điểm mở rộng được hỗ trợ, không để developer phải hỏi platform engineer mỗi lần muốn khác biệt.
+
+### 4.1. Extension catalog entry
+
+Một entry có thể gồm:
+- Extension ID và display name.
+- Category/capability.
+- Purpose và supported use cases.
+- Owner.
+- Contract/API version.
+- Supported platform versions.
+- Required permissions.
+- Data access.
+- Resource side effects.
+- Availability/criticality.
+- Test status.
+- Documentation.
+- Support/SLO.
+- Deprecation status.
+
+### 4.2. Extension registry schema
+
+~~~yaml
+extension:
+  id: team-metadata-validator
+  category: request-validation
+  owner: platform-governance
+  contractVersion: v1
+  compatiblePlatform:
+    min: 3.4.0
+    maxExclusive: 5.0.0
+  entrypoint: https://extensions.internal/metadata/validate
+  timeoutMs: 1500
+  permissions:
+    - catalog.metadata.read
+  sideEffects: none
+  dataClassification: internal
+  criticality: non-blocking
+  lifecycle:
+    state: supported
+    reviewAt: "2027-03-01"
+  telemetry:
+    required: true
+~~~
+
+Đây là pseudo-schema. Registry cần được validate và ký/approve theo trust model của tổ chức.
+
+### 4.3. Discovery và self-service
+
+Developer nên tìm được:
+- Extension nào có sẵn.
+- Extension phù hợp với task nào.
+- Input schema và ví dụ.
+- Compatibility range.
+- Permission cần cấp.
+- Owner và support.
+- Chi phí hoặc quota nếu có.
+- Cách test trong sandbox.
+- Cách disable/remove.
+
+## 5. Configuration over fork
+
+Nếu khác biệt chỉ là dữ liệu, hãy dùng configuration thay vì code fork.
+
+### 5.1. Configuration schema
+
+Một config tốt:
+- Có type và validation.
+- Có allowed values.
+- Có default an toàn.
+- Có description.
+- Có owner.
+- Có version.
+- Có deprecation metadata.
+- Có policy constraints.
+- Có migration rule.
+
+~~~yaml
+serviceProfile:
+  schemaVersion: 2
+  name: payments-api
+  owner: team-payments
+  environment: production
+  resources:
+    database:
+      class: managed-postgresql
+      sizeProfile: high-availability
+      backupPolicy: regulated
+    deployment:
+      replicas: 3
+      availabilityZoneSpread: true
+  controls:
+    approvalProfile: production-change
+    auditRetention: regulated
+~~~
+
+### 5.2. Scope và precedence
+
+Configuration có thể được đặt ở nhiều scope:
+- Platform default.
+- Organization.
+- Business unit.
+- Team.
+- Service.
+- Environment.
+
+Không để precedence ngầm. Một rule ví dụ:
+1. Platform mandatory constraints luôn áp dụng.
+2. Organization policy có thể siết chặt.
+3. Team config chọn giá trị trong allowed set.
+4. Service config override các giá trị được phép.
+5. Runtime secret/identity được quản lý qua dedicated systems.
+
+Không cho team override một platform deny hoặc tắt audit chỉ bằng config cấp thấp hơn.
+
+### 5.3. Config resolution phải giải thích được
+
+Khi một giá trị được resolve, người dùng/operator nên biết:
+- Giá trị hiệu lực.
+- Nguồn cấp cấu hình.
+- Rule precedence.
+- Policy constraint đã áp dụng.
+- Version/commit.
+- Thời điểm cập nhật.
+- Lý do override bị từ chối.
+
+Điều này giúp debug config drift và tránh “magic defaults”.
+
+## 6. Composition và template reuse
+
+Template là một trong các nơi dễ phát sinh fork nhất. Nhiều team bắt đầu bằng cách copy template chuẩn rồi sửa riêng.
+
+### 6.1. Ưu tiên composition
+
+Thay vì copy toàn bộ template:
+- Dùng module/component tái sử dụng.
+- Khai báo resource profile.
+- Chọn pipeline stages.
+- Thêm optional capability.
+- Gắn policy bundle.
+- Thêm documentation/metadata.
+- Chọn approved plugin/hook.
+
+Ví dụ một service template có thể compose:
+- Runtime skeleton.
+- CI pipeline.
+- Deployment profile.
+- Database capability.
+- Secret binding.
+- Observability defaults.
+- Ownership metadata.
+
+### 6.2. Hạn chế inheritance sâu
+
+Inheritance sâu tạo dependency khó hiểu: template C kế thừa B, B kế thừa A, mỗi tầng override vài field. Khi A thay đổi, khó biết C bị ảnh hưởng ra sao.
+
+Ưu tiên:
+- Composition rõ ràng.
+- Interface nhỏ.
+- Version pinning.
+- Explicit override.
+- Dependency graph.
+- Rendered output inspection.
+
+### 6.3. Template overlay
+
+Overlay có thể thêm metadata/team defaults nhưng cần giới hạn:
+- Chỉ override field được cho phép.
+- Không thay security baseline.
+- Không thay owner/tenant identity tùy ý.
+- Không chạy script tùy tiện với platform credentials.
+- Có schema validation.
+- Có diff và approval khi cần.
+- Có compatibility test.
+
+### 6.4. Ví dụ composition
+
+~~~yaml
+template:
+  id: http-service
+  version: 4.2.0
+  components:
+    - ref: runtime/node-service@3.1.0
+    - ref: pipeline/standard-ci@2.4.0
+    - ref: deployment/kubernetes-service@5.0.0
+    - ref: observability/golden-signals@2.2.0
+  optional:
+    - id: managed-postgresql
+      profiles: [standard, high-availability]
+    - id: async-worker
+      profiles: [worker]
+  constraints:
+    required:
+      - service-owner
+      - security-baseline
+      - audit-metadata
+~~~
+
+Composition phải pin version hoặc dùng version range có policy rõ. Không tự động lấy latest component trong production build.
+
+## 7. Thiết kế plugin và hook an toàn
+
+Plugin có thể thêm validation, enrichment, provisioning adapter hoặc notification. Đây là điểm mở rộng mạnh nên cần ranh giới chặt.
+
+### 7.1. Hook types
+
+| Hook | Khi chạy | Ví dụ |
+|---|---|---|
+| Validate | Trước khi accept request | Kiểm tra metadata |
+| Enrich | Bổ sung dữ liệu | Thêm cost center |
+| Approve | Trong approval flow | Route tới approver |
+| Provision adapter | Khi tạo resource | Gọi provider API |
+| Post-provision | Sau khi resource sẵn sàng | Register observability |
+| Notify | Khi state thay đổi | Gửi event tới team system |
+| Cleanup | Khi retire resource | Xóa dependency đã đăng ký |
+
+### 7.2. Synchronous và asynchronous hook
+
+Synchronous hook chỉ phù hợp cho logic ngắn, bounded và cần kết quả trước khi tiếp tục. Nó phải có timeout thấp và failure semantics rõ.
+
+Asynchronous hook phù hợp cho việc dài hoặc không critical. Nó cần operation ID, idempotency, retries, status, DLQ và reconciliation.
+
+Không đặt một webhook không ổn định vào đường critical synchronous nếu nó có thể làm tất cả create-service requests bị block.
+
+### 7.3. Plugin manifest
+
+~~~yaml
+plugin:
+  id: cost-center-enrichment
+  version: 1.3.0
+  contract: request-enrichment/v2
+  owner: finops-platform
+  permissions:
+    - request.metadata.read
+    - request.metadata.write:costCenter
+  network:
+    destinations:
+      - finops.internal
+  timeoutMs: 800
+  failureMode: non-blocking
+  idempotency:
+    required: true
+  data:
+    reads:
+      - serviceId
+      - ownerTeam
+    writes:
+      - costCenter
+~~~
+
+Manifest là khai báo minh họa. Platform cần enforce permission ở runtime; không chỉ tin vào nội dung manifest do plugin tự khai báo.
+
+### 7.4. Sandbox và resource limits
+
+- Isolate runtime/process.
+- CPU/memory limit.
+- Network egress allowlist.
+- No ambient credentials.
+- Scoped token.
+- Secret references thay vì secret export.
+- Timeout/deadline.
+- Concurrency limit.
+- Audit invocation.
+- Signed artifact.
+- Vulnerability scanning.
+- Kill switch/disable.
+- Version pinning.
+
+### 7.5. Failure semantics
+
+Mỗi hook cần chọn:
+- Fail closed: request bị chặn khi hook không chạy được.
+- Fail open: tiếp tục với dữ liệu hiện có.
+- Defer: chuyển workflow sang pending.
+- Manual review: NEEDS_ATTENTION.
+
+Lựa chọn phụ thuộc loại hook. Security policy validation thường cần fail closed; dashboard enrichment có thể fail open. Không dùng một behavior chung.
+
+## 8. Policy variation có kiểm soát
+
+Policy là nơi nhiều đội yêu cầu khác biệt. Cần phân biệt policy mandatory, policy profile và exception.
+
+### 8.1. Policy layers
+
+- Platform baseline: bắt buộc cho mọi tenant.
+- Organization policy: yêu cầu theo tổ chức.
+- Environment policy: khác nhau giữa dev/staging/production.
+- Workload profile: yêu cầu theo data/risk classification.
+- Team preference: chỉ chọn trong allowed options.
+- Exception: waiver có owner, reason, approval và expiry.
+
+### 8.2. Không cho customization hạ thấp guardrail bắt buộc
 
 Ví dụ:
+- Team có thể chọn retention dài hơn nhưng không thấp hơn minimum.
+- Team có thể chọn region trong allowlist.
+- Team có thể yêu cầu approval bổ sung.
+- Team không thể tắt encryption hoặc audit bắt buộc.
+- Team không thể mở network egress rộng hơn policy.
+- Team không thể bỏ owner metadata.
 
-1. Platform default cung cấp giá trị cơ bản.
-2. Environment policy áp đặt giới hạn production.
-3. Team profile đặt quota và convention của nhóm.
-4. Service config chọn giá trị trong phạm vi được phép.
-5. Operation override chỉ áp dụng tạm thời nếu policy cho phép.
+### 8.3. Policy decision trace
 
-Nếu team setting đặt max replicas là 20 nhưng production policy giới hạn 10, effective value phải là 10 hoặc request phải bị từ chối. Không nên để thứ tự merge không rõ ràng khiến một lớp ít tin cậy ghi đè policy bảo vệ.
+Mỗi quyết định nên ghi:
+- Policy bundle/version.
+- Input attributes.
+- Applicable scope.
+- Allow/deny/obligations.
+- Exception reference.
+- Reason code.
+- Evaluation timestamp.
+- Evaluator version.
 
-## Composition: ghép capability thay vì sao chép implementation
+Khi config hoặc policy thay đổi, cần biết vì sao cùng request có kết quả khác nhau.
 
-Nhiều nhu cầu đặc thù có thể được giải quyết bằng cách kết hợp các capability có sẵn. Một ứng dụng có thể gồm service runtime, message queue, database, secret binding và deployment pipeline. Nếu IDP cho phép khai báo thành phần và quan hệ giữa chúng, nhóm không cần fork một template lớn chỉ để thêm một dependency.
+## 9. Tenant overlays và bounded variants
 
-Composition cần xác định:
+Một số khác biệt cần cấu hình riêng theo team/tenant. Nếu không giới hạn dimensions, số biến thể sẽ tăng theo tích của chúng.
 
-- Các component type được phép kết hợp.
-- Quan hệ dependency và thứ tự provision.
-- Ownership và lifecycle của từng component.
-- Cách truyền reference giữa các component.
-- Điều kiện rollback và decommission.
-- Policy được áp dụng ở cấp component và toàn application.
-- Ai chịu trách nhiệm khi một component dùng chung cho nhiều workload.
+### 9.1. Bounded variant dimensions
 
-Ví dụ, một service có thể yêu cầu database bằng offering ID và plan, sau đó binding reference được cấp cho workload. Manifest không cần nhúng script tạo database hoặc provider credentials.
+Chọn một số dimensions được hỗ trợ:
+- Environment class.
+- Data classification.
+- Runtime family.
+- Region/provider.
+- Compliance profile.
+- Resource size profile.
+- Approval profile.
 
-Composition tốt giữ component độc lập và tái sử dụng được. Nếu một nhóm phải sao chép toàn bộ implementation chỉ để ghép hai capability, nền tảng có thể thiếu một composition primitive cần được phát triển.
+Không tạo variant riêng cho mọi team nếu khác biệt chỉ là naming convention hoặc một giá trị nhỏ.
 
-## Extension points cần có hợp đồng rõ ràng
+### 9.2. Tính số biến thể
 
-Extension point cho phép bổ sung hành vi tại một vị trí đã được nền tảng thiết kế. Nó cần interface, lifecycle, input/output, quyền và giới hạn thực thi rõ ràng.
+Nếu có:
+- 3 environment profiles.
+- 2 data classifications.
+- 4 runtime families.
+- 3 regions.
 
-Ví dụ extension point có thể gồm:
+Tổ hợp lý thuyết là 72. Không phải mọi tổ hợp đều cần support. Dùng compatibility constraints để chỉ cho phép những combination đã được test.
 
-- Pre-provision validation hook.
-- Post-provision notification hook.
-- Custom policy evaluator.
-- Provider adapter.
-- Deployment analysis plugin.
-- Catalog metadata provider.
-- Secret delivery integration.
-- Cost allocation exporter.
+### 9.3. Variant registry
 
-Một extension contract nên định nghĩa:
+Một variant cần:
+- Stable ID.
+- Purpose.
+- Allowed dimensions.
+- Compatibility matrix.
+- Owner.
+- Test coverage.
+- Default.
+- Deprecation date.
+- Migration path.
 
-| Thành phần | Nội dung |
-|---|---|
-| Identifier | Tên ổn định và namespace của extension |
-| Contract version | Phiên bản interface mà extension tuân theo |
-| Input schema | Dữ liệu extension được nhận |
-| Output schema | Kết quả và condition được phép trả về |
-| Lifecycle | Load, initialize, execute, health check, shutdown |
-| Permissions | API, resource và secret mà extension được truy cập |
-| Execution limits | Timeout, CPU, memory, concurrency và retry |
-| Failure semantics | Fail open, fail closed, retry hoặc manual intervention |
-| Compatibility | Platform version và capability tương thích |
-| Ownership | Team duy trì và kênh hỗ trợ |
-| Observability | Log, metrics, trace và health signals |
-| Deprecation | Quy tắc nâng cấp và thời hạn hỗ trợ |
+Không dùng tên team làm variant ID nếu có thể dùng profile capability tái sử dụng.
 
-Extension không được mặc nhiên có quyền của platform process. Nó cần identity riêng hoặc capability được giới hạn theo operation. Nếu extension xử lý dữ liệu nhạy cảm, policy phải xác định dữ liệu nào được gửi ra ngoài ranh giới của nó.
+## 10. Versioning cho extension contracts
 
-### Hook cần có semantics
+Một extension có thể được triển khai độc lập với core. Vì vậy contract version phải rõ ràng.
 
-Hook trước khi provision có thể từ chối yêu cầu hoặc bổ sung metadata. Hook sau provision có thể gửi notification hoặc đăng ký tài nguyên với một hệ thống khác. Hai hook này có mức ảnh hưởng khác nhau.
+### 10.1. Contract compatibility
 
-Cần quy định:
+Quản lý:
+- Platform API version.
+- Extension contract version.
+- Plugin artifact version.
+- Schema version.
+- Event version.
+- Provider adapter version.
+- Template version.
+- Policy bundle version.
 
-- Hook có chạy đồng bộ trong critical path không?
-- Timeout thì operation bị chặn hay chỉ ghi warning?
-- Hook có được retry không?
-- Hook có thể tạo side effect không?
-- Hook có idempotency key không?
-- Kết quả hook có được lưu và audit không?
-- Làm thế nào để dừng hoặc thay thế hook lỗi?
+Không gộp tất cả vào một version number nếu chúng có lifecycle khác nhau.
 
-Không nên để một notification hook không quan trọng làm toàn bộ provisioning thất bại. Ngược lại, một policy/security hook bắt buộc không được bỏ qua khi timeout. Failure semantics cần được phân loại theo mục đích và mức rủi ro.
+### 10.2. Semantic versioning và contract changes
 
-## Template overlay và tránh sao chép toàn bộ template
+Một quy ước phổ biến:
+- Patch: sửa lỗi tương thích, không đổi contract.
+- Minor: thêm capability tương thích ngược.
+- Major: thay đổi breaking contract.
 
-Template là một trong những nơi dễ phát sinh fork. Khi một nhóm cần thêm file, biến môi trường hoặc bước pipeline, họ thường sao chép template gốc rồi sửa trực tiếp. Vài tháng sau, template nền tảng đã được cập nhật nhưng bản sao không nhận được bản vá.
+Nhưng chỉ dùng SemVer là chưa đủ. Phải định nghĩa cụ thể field required/optional, enum evolution, error semantics, ordering và permission changes.
 
-Một template system tốt nên hỗ trợ:
-
-- Parameters có schema.
-- Conditional files hoặc fragments.
-- Composition từ reusable components.
-- Overlay nhỏ theo convention được hỗ trợ.
-- Extension hooks có contract.
-- Template version và migration guide.
-- Ownership và deprecation policy.
-
-### Overlay có giới hạn
-
-Overlay nên mô tả khác biệt so với template gốc, không sao chép toàn bộ template. Ví dụ overlay có thể thêm file cấu hình team, một workflow step đã được hỗ trợ hoặc metadata bổ sung.
-
-Một manifest minh họa:
+### 10.3. Compatibility matrix
 
 ~~~yaml
-apiVersion: platform.example/v1
-kind: TemplateInstance
-metadata:
-  name: risk-service
-  owner: team-risk
-spec:
-  template:
-    ref: standard-service
-    version: 4.1
-  parameters:
-    language: go
-    runtimeProfile: web-standard
-  overlays:
-    - ref: company-observability
-      version: 2.0
-    - ref: team-risk-metadata
-      version: 1.3
+compatibility:
+  platform:
+    version: 4.6.0
+  extensions:
+    - id: cost-center-enrichment
+      contract: request-enrichment/v2
+      version: 1.3.0
+      status: compatible
+    - id: team-metadata-validator
+      contract: request-validation/v1
+      version: 2.0.0
+      status: compatible
+  templates:
+    - id: http-service
+      version: 4.2.0
+      status: supported
+  policyBundles:
+    - id: platform-baseline
+      version: 12
+      status: active
 ~~~
 
-Nền tảng cần kiểm tra overlay có tương thích template version hay không, hai overlay có ghi đè cùng file hoặc field không và overlay có sửa vùng được bảo vệ không. Nếu conflict, hệ thống phải báo rõ thay vì âm thầm áp dụng theo thứ tự không xác định.
+Compatibility được xác định qua automated tests và policy, không chỉ dựa vào manifest claim.
 
-### Generated repository và nguồn gốc template
+### 10.4. Contract tests
 
-Sau khi tạo repository, code được sinh ra có thể trở thành tài sản do team sở hữu. Cần giữ metadata nguồn gốc:
+Provider/extension owner cần test:
+- Valid request.
+- Invalid request.
+- Missing optional field.
+- Unknown enum.
+- Timeout.
+- Retry.
+- Duplicate event.
+- Permission denied.
+- Schema evolution.
+- Idempotency.
+- Error mapping.
+- Data redaction.
 
-- Template ID và version.
-- Generator version.
-- Parameters và overlay IDs đã chọn.
-- Ngày tạo và owner.
-- Schema version.
-- Link đến migration guide hoặc update mechanism.
+## 11. Customization budget và product economics
 
-Không nhất thiết mọi thay đổi trong repository phải tự động đồng bộ ngược từ template. Generated code thường được team chỉnh sửa sau khi tạo. Nền tảng cần phân biệt file được quản lý, file do team sở hữu và file có thể được cập nhật bằng patch. Cơ chế update cần tạo diff và cho phép review.
+Mỗi customization tạo chi phí lâu dài. Cần làm chi phí đó hiển thị trước khi chấp nhận.
 
-## Quyết định khi nào nhu cầu nên trở thành capability chung
+### 11.1. Customization budget
 
-Một yêu cầu tùy biến có thể chỉ phục vụ một nhóm hoặc phản ánh nhu cầu của nhiều nhóm. Platform team cần một quy trình đánh giá để quyết định nên thêm config field, composition primitive, extension point hay capability mới.
+Có thể tính score theo:
+- Runtime coupling.
+- Security impact.
+- Upgrade effort.
+- Operational burden.
+- Test matrix growth.
+- Number of owners/dependencies.
+- Support criticality.
+- Divergence from standard path.
 
-Có thể xem xét:
+Một cách chấm điểm minh họa: 1 là thấp, 5 là cao.
 
-- Số nhóm gặp cùng vấn đề.
-- Giá trị và mức độ thường xuyên của use case.
-- Khả năng tái sử dụng qua nhiều service hoặc environment.
-- Chi phí bảo trì nếu đưa vào core.
-- Tác động tới security, reliability và support.
-- Có thể giải quyết bằng cấu hình hiện có hay không.
-- Có làm phức tạp contract cho mọi consumer không.
-- Nhu cầu có ổn định hay chỉ là một yêu cầu ngắn hạn.
-- Có owner sẵn sàng đóng góp và duy trì không.
+| Dimension | Score | Câu hỏi |
+|---|---:|---|
+| Core coupling | 1–5 | Có phụ thuộc internal API/state không? |
+| Upgrade burden | 1–5 | Mỗi platform release cần sửa bao nhiêu? |
+| Runtime risk | 1–5 | Extension lỗi có block workflow không? |
+| Security risk | 1–5 | Có đọc/ghi dữ liệu nhạy cảm không? |
+| Test complexity | 1–5 | Tăng bao nhiêu tổ hợp version/config? |
+| Ownership clarity | 1–5 | Có owner và on-call rõ không? |
 
-| Dấu hiệu | Hướng xử lý thường phù hợp |
-|---|---|
-| Chỉ khác một giá trị hợp lệ | Thêm hoặc dùng configuration field |
-| Nhiều component cần ghép lại | Composition primitive |
-| Một hành vi lặp lại tại điểm đã xác định | Extension point có contract |
-| Nhiều nhóm cần cùng capability | Đưa vào platform core/catalog |
-| Chỉ một nhóm có yêu cầu đặc thù lâu dài | Team-owned extension với boundary rõ |
-| Yêu cầu tạm thời hoặc chưa rõ giá trị | Time-bound exception |
-| Cần thay đổi semantics lõi hoặc vòng đời độc lập | Đánh giá fork như sản phẩm riêng |
+Score không nên được dùng máy móc để approve. Một extension security-critical cần review sâu dù score tổng thấp.
 
-Không nên thêm mọi yêu cầu vào core. Mỗi variation point làm tăng bề mặt cần tài liệu, kiểm thử, compatibility và hỗ trợ. Nếu một tính năng chỉ có một consumer và tạo nhiều nhánh logic cho mọi người khác, extension riêng có thể là lựa chọn tốt hơn.
+### 11.2. Cost of ownership
 
-## Quy trình tiếp nhận và quản trị yêu cầu tùy biến
+Ước lượng:
+- Build cost.
+- Test/upgrade cost mỗi release.
+- Runtime hosting.
+- On-call/support.
+- Security review.
+- Documentation.
+- Migration/exit cost.
 
-Một quy trình rõ giúp tránh việc thay đổi bắt đầu bằng một bản fork rồi mới tìm owner sau đó.
+So sánh với chi phí xây capability chuẩn dùng chung. Nếu nhiều đội cùng yêu cầu một extension, đó có thể là tín hiệu cần đưa capability vào core.
 
-1. **Submit need:** nhóm mô tả vấn đề, user journey và kết quả mong muốn.
-2. **Classify:** xác định đây là configuration, composition, extension, plugin, exception hay fork.
-3. **Check existing capability:** tìm capability hoặc extension đã có trong catalog.
-4. **Assess reuse:** xác định nhóm khác có nhu cầu tương tự và giá trị dùng chung.
-5. **Assess risk:** xem tác động security, reliability, cost, support và upgrade.
-6. **Choose owner:** platform team, consumer team hay joint ownership.
-7. **Design contract:** định nghĩa schema, API, version, permissions và failure semantics.
-8. **Prototype and test:** kiểm tra use case, compatibility và giới hạn.
-9. **Review and approve:** các owner liên quan review theo mức rủi ro.
-10. **Publish:** đăng ký capability/extension trong catalog kèm tài liệu.
-11. **Operate:** theo dõi adoption, lỗi, support và compatibility.
-12. **Evolve or retire:** nâng cấp, hợp nhất, deprecate hoặc xóa khi không còn phù hợp.
+### 11.3. Customization debt register
+
+Theo dõi:
+- ID và owner.
+- Reason/business value.
+- Type (config/composition/extension/fork).
+- Supported contract.
+- Compatibility.
+- Last tested platform version.
+- Known limitations.
+- Upgrade effort.
+- Review date.
+- Sunset/migration plan.
+
+## 12. Governance: quyết định yêu cầu tùy biến
+
+Một intake process ngắn giúp phân loại yêu cầu mà không biến mọi thay đổi thành hội đồng phê duyệt.
+
+### 12.1. Decision questions
+
+1. Nhu cầu có thể giải quyết bằng configuration hiện có?
+2. Có component/template/policy profile dùng lại được?
+3. Nhu cầu có phổ biến ở nhiều team?
+4. Có thể bổ sung extension point có giá trị lâu dài?
+5. Có ảnh hưởng security boundary hoặc resource ownership?
+6. Có thể chạy ngoài critical path?
+7. Có contract và testable acceptance criteria?
+8. Ai sở hữu và hỗ trợ?
+9. Chi phí upgrade/retire là bao nhiêu?
+10. Có thể chuyển về standard path trong tương lai không?
+
+### 12.2. Decision flow
 
 ~~~mermaid
 flowchart TD
-    A["Team submits customization need"] --> B["Classify the variation"]
-    B --> C{"Existing supported option?"}
-    C -->|Yes| D["Use configuration or composition"]
-    C -->|No| E["Assess reuse, risk and ownership"]
-    E --> F{"Reusable across teams?"}
-    F -->|Yes| G["Design shared capability or extension point"]
-    F -->|No| H["Team-owned extension or time-bound exception"]
-    G --> I["Contract, security and compatibility review"]
-    H --> I
-    I --> J["Test and publish in catalog"]
-    J --> K["Observe adoption and support cost"]
-    K --> L["Evolve, upstream or retire"]
+    A["Customization request"] --> B{"Giá trị chỉ là config?"}
+    B -->|Có| C["Schema-backed configuration"]
+    B -->|Không| D{"Có thể compose capability chuẩn?"}
+    D -->|Có| E["Template / profile composition"]
+    D -->|Không| F{"Có extension contract phù hợp?"}
+    F -->|Có| G["Supported extension/plugin"]
+    F -->|Không| H{"Có lý do business/security đủ mạnh để fork?"}
+    H -->|Có| I["Time-bound fork with owner and exit plan"]
+    H -->|Không| J["Từ chối hoặc đưa vào product roadmap"]
 ~~~
 
-### Decision record
+### 12.3. ADR cho quyết định lớn
 
-Với thay đổi ảnh hưởng nhiều nhóm, nên lưu decision record ngắn gồm vấn đề, phương án được chọn, phương án bị loại, lý do, owner, rủi ro, compatibility và thời điểm xem xét lại. Record này giúp người bảo trì sau hiểu vì sao một variation point tồn tại và giới hạn nào không nên bỏ.
+Architecture Decision Record nên ghi:
+- Context/problem.
+- Options considered.
+- Decision.
+- Contract and boundaries.
+- Security/reliability implications.
+- Ownership.
+- Compatibility/version plan.
+- Cost of ownership.
+- Exit/deprecation strategy.
 
-## Ownership và trách nhiệm hỗ trợ
+Không cần ADR dài cho mọi config field; dùng ADR cho extension point mới, fork hoặc thay đổi core boundary.
 
-Một extension không có owner sẽ trở thành nợ vận hành của platform team. Catalog cần công bố ai chịu trách nhiệm cho code, policy, dependency, security patch và support.
+## 13. Ownership và support model
 
-| Thành phần | Owner chính | Trách nhiệm |
-|---|---|---|
-| Platform core | Platform team | Contract, compatibility, security baseline và release |
-| Shared extension | Team được chỉ định hoặc joint owner | Code, test, support và migration |
-| Team overlay | Consumer team | Dữ liệu cấu hình, update và lỗi riêng |
-| Provider adapter | Integration/platform owner | API compatibility, credential và reconciliation |
-| Policy pack | Policy owner/security | Rule, test, exception và review |
-| Fork độc lập | Team sở hữu fork | Merge upstream, security patch và release riêng |
+Một extension không có owner là operational risk.
 
-Ranh giới hỗ trợ cần nêu rõ platform team bảo đảm contract nào, team sở hữu extension chịu trách nhiệm gì và cách escalation khi lỗi nằm ở ranh giới. Không nên công bố một plugin là supported nếu không có owner trực và cam kết hỗ trợ tối thiểu.
+### 13.1. Responsibility
 
-## Versioning và compatibility cho lối tùy biến
-
-Lối tùy biến có vòng đời độc lập với platform core nhưng vẫn phụ thuộc contract. Cần quản lý version cho:
-
-- Platform API và schema.
-- Template và generator.
-- Overlay và extension package.
-- Plugin interface.
-- Policy pack.
-- Provider adapter.
-- Runtime capability.
-- Dependency và SDK.
-
-Một manifest extension có thể khai báo:
-
-~~~yaml
-apiVersion: platform.example/v1
-kind: Extension
-metadata:
-  id: team-risk/deployment-check
-  version: 2.3.0
-spec:
-  contract:
-    name: deployment-policy-hook
-    version: 1
-  compatibility:
-    platform:
-      min: 4.2.0
-      maxExclusive: 6.0.0
-  permissions:
-    - release.read
-    - deployment.evaluate
-  execution:
-    timeout: 3s
-    maxConcurrency: 20
-  owner:
-    team: team-risk
-    support: "#team-risk-platform"
-~~~
-
-Ví dụ chỉ minh họa. Nền tảng cần định nghĩa versioning semantics và cách resolve dependency. Không nên chỉ khai báo range rộng rồi giả định extension tương thích với mọi bản platform nằm trong khoảng đó.
-
-### Compatibility matrix
-
-Catalog hoặc registry nên hiển thị extension version nào tương thích với platform version, runtime, template và provider adapter nào.
-
-| Extension | Platform | Contract | Trạng thái |
-|---|---|---|---|
-| deployment-check 2.3 | 4.2–5.x | Hook v1 | Supported |
-| deployment-check 3.0 | 5.x–6.x | Hook v2 | Preview |
-| legacy-notifier 1.4 | 3.x–4.x | Hook v1 | Deprecated |
-
-Ma trận này giúp developer chọn version có hỗ trợ và giúp platform team xác định phạm vi kiểm thử. Nếu extension chỉ tương thích với một phiên bản cũ, catalog cần cảnh báo và cung cấp hướng migration.
-
-## Deprecation và migration
-
-Một extension hoặc variation point có thể cần ngừng hỗ trợ khi contract cũ không còn an toàn, provider API bị loại bỏ hoặc chi phí bảo trì quá cao. Deprecation cần lộ trình và thời hạn, không nên xóa đột ngột.
-
-Một quy trình thường gồm:
-
-1. Công bố lý do và phiên bản bị deprecate.
-2. Xác định consumer đang sử dụng qua inventory.
-3. Đưa ra phiên bản thay thế hoặc migration guide.
-4. Công bố thời hạn hỗ trợ và ngày sunset.
-5. Cung cấp tool kiểm tra compatibility hoặc migration khi phù hợp.
-6. Theo dõi consumer đã chuyển đổi.
-7. Gửi cảnh báo cho owner còn dùng phiên bản cũ.
-8. Chặn tạo mới nếu cần, sau đó ngừng hỗ trợ và retire.
-
-Nên phân biệt:
-
-- **Deprecated:** không khuyến nghị dùng cho workload mới, vẫn được hỗ trợ trong thời gian chuyển đổi.
-- **Unsupported:** không còn nhận bản vá hoặc hỗ trợ theo cam kết.
-- **Retired:** đã bị loại khỏi catalog hoặc registry và không được triển khai mới.
-- **Removed:** implementation và đường tương thích đã được xóa theo quy trình.
-
-Migration có thể yêu cầu thay đổi config, cập nhật API hoặc thay extension. Nếu thay đổi có breaking semantics, cần version major hoặc contract version mới và hướng dẫn kiểm thử.
-
-## Quản lý exception và fork
-
-Có những nhu cầu không thể giải quyết bằng variation point hiện có. Nền tảng có thể cho phép exception hoặc fork nhưng phải xác định chi phí và trách nhiệm.
-
-### Exception có thời hạn
-
-Exception phù hợp khi nhu cầu tạm thời hoặc có lý do đặc biệt, ví dụ tích hợp với hệ thống legacy trong thời gian migration. Exception cần:
-
-- Scope cụ thể theo service, environment và capability.
-- Lý do và rủi ro được chấp nhận.
-- Owner chịu trách nhiệm.
-- Approval phù hợp.
-- Biện pháp giảm thiểu.
-- Ngày hết hạn và điều kiện đóng.
-- Kế hoạch chuyển sang capability được hỗ trợ.
-
-Exception hết hạn cần tự động cảnh báo hoặc chặn thao tác mới theo policy. Không nên biến exception thành cấu hình vĩnh viễn không có review.
-
-### Fork như một sản phẩm riêng
-
-Nếu fork thực sự cần thiết, team sở hữu phải chấp nhận:
-
-- Theo dõi upstream và merge bản vá.
-- Duy trì build, test, release và artifact provenance.
-- Kiểm tra compatibility với platform API.
-- Xử lý CVE và dependency update.
-- Có tài liệu, runbook và support channel.
-- Định nghĩa thời hạn hoặc điều kiện kết thúc fork.
-- Không yêu cầu platform team hỗ trợ mọi khác biệt không được công bố.
-
-Fork nên giữ càng ít thay đổi càng tốt. Có thể dùng patch nhỏ hoặc extension package tách biệt thay vì sửa sâu core. Mỗi lần đồng bộ upstream cần có diff review và regression test.
-
-## Security và isolation của extension
-
-Extension có thể chạy trong process của platform, dưới dạng service riêng hoặc sandbox/plugin runtime. Mức cô lập phải tương xứng với quyền và dữ liệu mà extension cần.
-
-Các nguyên tắc:
-
-- Mỗi extension có workload identity riêng.
-- Chỉ cấp API scope và resource permission cần thiết.
-- Không chia sẻ platform admin credential.
-- Giới hạn network egress và secret access.
-- Xác minh package signature và provenance.
-- Scan dependency và artifact.
-- Chạy trong sandbox hoặc process boundary khi cần.
-- Giới hạn CPU, memory, timeout và concurrency.
-- Audit hành động và version đang chạy.
-- Có cơ chế disable hoặc revoke extension khi phát hiện compromise.
-
-Một extension được tải từ registry nội bộ vẫn cần xác minh nguồn gốc. Quyền publish package không tự động đồng nghĩa quyền truy cập production resource. Review code, security test và approval cần dựa trên capability được cấp.
-
-## Testing và chất lượng extension
-
-Extension contract cần có bộ test chung để platform có thể kiểm tra implementation khác nhau theo cùng một cách.
-
-Các lớp test có thể gồm:
-
-| Loại test | Nội dung |
+| Area | Owner |
 |---|---|
-| Schema validation | Input/output, required field, default và boundary |
-| Contract test | Extension tuân thủ hook/interface và state semantics |
-| Compatibility test | Tương thích platform, template và runtime versions |
-| Security test | Scope, identity, secret access và cross-tenant isolation |
-| Failure test | Timeout, crash, duplicate invocation và unavailable dependency |
-| Performance test | Latency, concurrency và resource consumption |
-| Upgrade test | Upgrade extension, rollback và migration config |
-| End-to-end test | Portal/CLI tới extension và provider thực tế |
+| Core contract | Platform product/engineering |
+| Extension implementation | Extension owner team |
+| Plugin runtime/sandbox | Platform runtime team |
+| Policy baseline | Security/platform governance |
+| Tenant config | Tenant/team owner |
+| Template component | Component owner |
+| Compatibility tests | Core + extension owner |
+| Incident response | Owner theo failure domain |
+| Deprecation | Contract owner + consumer owners |
 
-Test cần kiểm tra cả tình huống lỗi. Ví dụ extension timeout ở bước notification không được làm hỏng provisioning nếu contract quy định hook đó là advisory. Ngược lại, policy hook bắt buộc phải fail closed nếu không thể đánh giá.
+### 13.2. Support requirements
 
-Nên có conformance suite được chạy khi extension publish và khi platform contract thay đổi. Kết quả cần lưu cùng package version để có thể truy vết.
+Mỗi extension production cần:
+- Primary/fallback owner.
+- Support channel/on-call expectation.
+- SLO hoặc criticality.
+- Runbook.
+- Dashboard/alerts.
+- Dependency list.
+- Security contact.
+- Disable/rollback mechanism.
+- Release notes.
 
-## Quan sát mức độ tùy biến và chi phí phân mảnh
+Không cho extension không có support path tham gia synchronous critical path.
 
-Nếu chỉ đo số lượng extension, platform team không biết hệ sinh thái đang khỏe hay đang phân mảnh. Cần đo adoption, độ lệch khỏi chuẩn và chi phí bảo trì.
+## 14. Testing strategy cho customization
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Configuration adoption | Tỷ lệ nhóm dùng cấu hình chuẩn thay vì fork |
-| Extension adoption | Số consumer và workload dùng mỗi extension |
-| Fork count | Số fork còn hoạt động và owner tương ứng |
-| Custom code ratio | Tỷ lệ code hoặc pipeline riêng so với phần chuẩn |
-| Version skew | Mức phân tán version của template, plugin và adapter |
-| Upgrade lag | Thời gian consumer chậm nâng cấp sau bản stable |
-| Unsupported variation count | Số tùy biến không có contract hoặc owner |
-| Exception age | Thời gian exception còn tồn tại |
-| Maintenance effort | Giờ công hỗ trợ, merge upstream và xử lý compatibility |
-| Failure rate | Tỷ lệ operation lỗi theo extension/version |
-| Reuse rate | Số nhóm dùng lại capability đã có |
-| Time to adopt | Thời gian một nhóm tích hợp capability chuẩn |
+Test không chỉ kiểm tra extension tự chạy; cần kiểm tra nó không làm hỏng core và các tenant khác.
 
-Fork count cao không tự động là xấu nếu các fork có lý do và owner rõ. Nhưng fork tăng nhanh cùng version skew, exception lâu hết hạn và support effort tăng là tín hiệu platform contract chưa đáp ứng nhu cầu hoặc governance chưa hiệu quả.
+### 14.1. Test layers
 
-## Ví dụ: nhóm muốn thêm bước kiểm tra release riêng
+- Schema validation cho config/manifest.
+- Unit tests cho extension logic.
+- Contract tests giữa core và extension.
+- Compatibility tests theo platform version.
+- Integration tests với provider sandbox.
+- Tenant isolation tests.
+- Security tests cho permission/network.
+- Failure injection cho timeout/error.
+- Upgrade tests từ version cũ.
+- End-to-end tests cho golden path.
+- Performance/concurrency tests nếu nằm trong critical path.
 
-Giả sử team-risk cần kiểm tra một policy nội bộ trước khi triển khai service. Ban đầu nhóm định fork pipeline template để thêm script. Platform team đánh giá thấy nhiều nhóm khác cũng có thể cần policy hook nhưng mỗi nhóm có quy tắc khác nhau.
+### 14.2. Compatibility test matrix
 
-Một lối tùy biến được quản lý:
+Không cần test mọi tổ hợp không được hỗ trợ. Tạo matrix có chủ đích:
+- Platform supported versions.
+- Extension versions.
+- Template versions.
+- Policy bundle versions.
+- API/event schemas.
+- Tenant config profiles.
 
-1. Team-risk gửi yêu cầu mô tả policy, dữ liệu cần đọc và hành động khi vi phạm.
-2. Platform team xác nhận nhu cầu phù hợp với một extension point trước deployment.
-3. Hai bên định nghĩa hook contract: input là release metadata và artifact digest; output là allow, deny hoặc warning cùng reason code.
-4. Extension được cấp identity riêng, chỉ đọc release metadata và không có quyền deploy.
-5. Policy pack có version, owner, timeout và compatibility range.
-6. Platform orchestrator gọi hook trong release gate.
-7. Nếu hook bắt buộc và timeout, release bị giữ ở trạng thái cần đánh giá; nếu chỉ là advisory, release có thể tiếp tục theo policy.
-8. Extension được contract test, security test và publish trong catalog.
-9. Team-risk duy trì rule riêng; platform team duy trì hook contract và execution runtime.
-10. Nếu nhiều nhóm dùng cùng rule, rule được đề xuất upstream thành policy pack dùng chung.
+Các combination ngoài matrix phải bị reject hoặc được đánh dấu unsupported, không chạy best-effort trong production.
+
+### 14.3. Test extension failure isolation
+
+Kiểm tra:
+- Extension timeout.
+- Extension 500/429.
+- Invalid response.
+- Duplicate callback.
+- Slow response.
+- Network unavailable.
+- Credential expired.
+- Extension version bị revoke.
+- Plugin memory/CPU limit.
+- Circuit breaker/disable.
+- Retry không tạo side effect trùng.
+
+Xác minh workflow độc lập vẫn chạy và developer nhận status có thể hành động.
+
+## 15. Security và trust model của customization
+
+Customization mở rộng quyền và bề mặt tấn công. Cần xác định ai có thể publish, invoke, configure và disable extension.
+
+### 15.1. Trust levels
+
+Có thể phân loại:
+- **Platform-managed:** do platform team phát hành và vận hành.
+- **Organization-approved:** do một team xây, được security/platform review.
+- **Team-scoped:** chỉ chạy trong tenant/team được duyệt.
+- **Experimental:** sandbox, không có production credentials.
+- **Deprecated/revoked:** không được kích hoạt mới.
+
+### 15.2. Least privilege
+
+- Plugin chỉ nhận permission cần thiết.
+- Token scoped theo tenant/capability.
+- Network egress allowlist.
+- Không dùng shared admin credentials.
+- Secret reference có scope/expiry.
+- Artifact signing/provenance.
+- Audit invocation và config change.
+- Quota CPU/memory/concurrency.
+- Review dependency/supply chain.
+
+### 15.3. Tenant isolation
+
+Một extension chạy cho team A không được:
+- Đọc catalog metadata của team B nếu không có quyền.
+- Dùng provider credential của team khác.
+- Ghi resource vào tenant khác.
+- Đưa secret vào log/telemetry.
+- Dùng cache key thiếu tenant scope.
+
+Test isolation tại cả API, storage, cache và event layer.
+
+## 16. Feature flags, variants và customization khác nhau thế nào
+
+Ba khái niệm thường bị trộn:
+
+- **Feature flag:** bật/tắt capability theo rollout hoặc điều kiện.
+- **Variant/profile:** lựa chọn một cấu hình được hỗ trợ.
+- **Customization/extension:** bổ sung behavior hoặc contract-specific integration.
+
+Feature flag không nên trở thành hệ thống cấu hình lâu dài. Mỗi flag cần owner, purpose, rollout state và removal date. Variant cần compatibility matrix. Extension cần contract và lifecycle.
+
+### 16.1. Flag debt
+
+Theo dõi:
+- Flag owner.
+- Creation date.
+- Default.
+- Cohort targeting.
+- Dependencies.
+- Expiry/removal date.
+- Test coverage.
+- Rollback behavior.
+
+Xóa flag sau khi rollout hoàn tất và behavior ổn định. Không giữ vô hạn hai nhánh code trong core.
+
+## 17. Upgrade và migration cho extension
+
+Platform release phải biết extension nào bị ảnh hưởng.
+
+### 17.1. Upgrade flow
+
+1. Publish platform release candidate.
+2. Generate compatibility report.
+3. Run contract tests.
+4. Run extension integration tests.
+5. Identify unsupported consumers.
+6. Notify owners.
+7. Upgrade in staging.
+8. Canary selected tenants.
+9. Observe failures/latency.
+10. Roll out or rollback.
+11. Remove deprecated compatibility path when safe.
+
+### 17.2. Migration adapter
+
+Khi contract cũ bị thay đổi, có thể cung cấp adapter tạm thời:
+- Map old request schema sang new.
+- Translate status/error semantics.
+- Preserve idempotency/correlation.
+- Emit deprecation telemetry.
+- Have sunset date.
+
+Adapter phải có owner và removal criteria. Không để adapter trở thành compatibility layer vĩnh viễn.
+
+### 17.3. Breaking changes
+
+Breaking change cần:
+- Major contract version.
+- Migration guide.
+- Consumer inventory.
+- Deprecation window.
+- Automated detection.
+- Test fixture.
+- Rollback plan.
+- Final removal approval.
+
+Không thay đổi meaning của enum/status trong cùng version mà không có migration path.
+
+## 18. Deprecation và retirement lifecycle
+
+Extension, template hoặc config option cần lifecycle rõ:
+- Draft.
+- Experimental.
+- Supported.
+- Deprecated.
+- Disabled for new use.
+- Sunset scheduled.
+- Retired.
 
 ~~~mermaid
-sequenceDiagram
-    participant Team as Team Risk
-    participant Catalog as Extension Catalog
-    participant IDP as Release Orchestrator
-    participant Hook as Policy Extension
-    participant Runtime as Deployment Runtime
-
-    Team->>Catalog: Publish policy extension v2.3
-    IDP->>Catalog: Resolve compatible extension
-    Catalog-->>IDP: Contract v1, permissions and owner
-    IDP->>Hook: Evaluate release metadata
-    Hook-->>IDP: Allow / Deny / Warning + reason
-    alt Policy allows
-        IDP->>Runtime: Continue deployment gate
-    else Policy denies
-        IDP-->>Team: Block with actionable reason
-    end
+stateDiagram-v2
+    [*] --> DRAFT
+    DRAFT --> EXPERIMENTAL
+    EXPERIMENTAL --> SUPPORTED
+    SUPPORTED --> DEPRECATED
+    DEPRECATED --> DISABLED_FOR_NEW_USE
+    DISABLED_FOR_NEW_USE --> SUNSET_SCHEDULED
+    SUNSET_SCHEDULED --> RETIRED
+    EXPERIMENTAL --> REJECTED
+    DEPRECATED --> SUPPORTED: Approved extension of support
 ~~~
 
-Nhóm có thể thay đổi rule trong phạm vi được giao mà không phải fork release pipeline. Platform team có thể nâng cấp runtime và contract với compatibility policy, còn extension owner chịu trách nhiệm nội dung rule.
+### 18.1. Deprecation notice
 
-## Những sai lầm thường gặp
+Thông báo cần:
+- Extension/template/config ID.
+- Current version.
+- Reason.
+- Affected consumers.
+- Replacement.
+- Migration guide.
+- Deadline.
+- Support contact.
+- Exception path.
 
-- **Cho phép tùy biến mọi thứ:** contract mất ý nghĩa và không thể bảo đảm hành vi.
-- **Fork template để đổi một vài giá trị:** tạo bản sao khó nhận cập nhật.
-- **Không có variation point:** developer phải dùng patch hoặc script không chính thức.
-- **Extension không có contract:** platform không biết input, output, timeout và failure semantics.
-- **Plugin dùng quyền của platform:** một extension lỗi có thể tác động toàn hệ thống.
-- **Overlay ghi đè tùy ý:** thay đổi có thể vượt qua security baseline hoặc gây conflict khó hiểu.
-- **Không có owner:** lỗi và CVE không có nhóm xử lý.
-- **Không version hóa extension:** nâng cấp platform làm integration hỏng ngoài dự kiến.
-- **Exception không hết hạn:** đường tạm thời trở thành nhánh riêng vĩnh viễn.
-- **Không theo dõi fork và version skew:** chi phí phân mảnh chỉ được phát hiện khi upgrade thất bại.
-- **Đưa mọi yêu cầu vào core:** platform trở nên phức tạp và khó sử dụng.
-- **Không upstream nhu cầu lặp lại:** nhiều nhóm tự xây cùng một capability.
-- **Không có migration path:** deprecation buộc consumer tự tìm cách chuyển đổi.
-- **Đánh giá extension chỉ qua happy path:** timeout hoặc crash có thể làm hỏng operation chính.
-- **Không phân biệt owner platform và owner extension:** support expectation không rõ ràng.
+### 18.2. Retire an extension safely
 
-## Checklist quản lý lối tùy biến
+Trước khi disable:
+- Xác minh usage telemetry.
+- Liệt kê consumers.
+- Migrate/disable dependent templates.
+- Xử lý in-flight invocations.
+- Revoke credentials.
+- Remove webhook/subscription.
+- Preserve audit/history.
+- Confirm no active workflow depends on it.
+- Verify rollback/restore options.
 
-| Nhóm | Câu hỏi cần xác nhận |
-|---|---|
-| Need | Vấn đề và kết quả mong muốn có được mô tả rõ không? |
-| Classification | Nhu cầu phù hợp với config, composition, overlay, extension, plugin, exception hay fork? |
-| Variation point | Điểm mở rộng có ý nghĩa, schema và default an toàn không? |
-| Contract | Input/output, version, permission, timeout và failure semantics có rõ không? |
-| Configuration | Có thể dùng typed config thay cho sửa code không? |
-| Composition | Có thể ghép capability hiện có thay vì sao chép implementation không? |
-| Template | Overlay có nhỏ, tương thích và tránh ghi đè vùng bảo vệ không? |
-| Ownership | Có owner code, policy, security patch và support không? |
-| Governance | Có review reuse, risk, cost và compatibility không? |
-| Security | Extension có identity, scope và isolation riêng không? |
-| Versioning | Có compatibility matrix, deprecation và migration guide không? |
-| Exception | Có scope, approver, mitigation và expiry không? |
-| Fork | Có upstream tracking, patch strategy, test và ngân sách bảo trì không? |
-| Testing | Có contract, compatibility, security, failure và performance tests không? |
-| Observability | Có adoption, fork count, version skew, exception age và support effort không? |
-| Evolution | Có quy trình upstream capability dùng chung và retire extension cũ không? |
+## 19. Observability cho customization ecosystem
 
-## Kết luận
+Platform team cần biết extension nào đang được dùng và gây tác động gì.
 
-Quản lý lối tùy biến giúp IDP đáp ứng nhu cầu khác nhau mà không biến mỗi nhóm thành một nhánh sản phẩm độc lập. Nền tảng cần cung cấp variation points có chủ đích, typed configuration, composition và extension contract rõ ràng. Những khác biệt đặc thù cần có owner, quyền, version, test, observability và vòng đời hỗ trợ.
+Theo dõi:
+- Active extensions by version.
+- Consumers/tenants.
+- Invocation count.
+- Success/failure/timeout rate.
+- p95/p99 latency.
+- Retry/circuit state.
+- Resource side effects.
+- Permission denials.
+- Compatibility test status.
+- Deprecated version usage.
+- Upgrade lag.
+- Support incidents.
+- Customization debt/ownership gaps.
 
-Đội platform engineering nên xem mỗi yêu cầu tùy biến là một quyết định sản phẩm: dùng capability hiện có, mở rộng contract chung, duy trì extension riêng hay chấp nhận fork với chi phí được xác định. Khi nhu cầu lặp lại được đưa ngược vào capability dùng chung, exception có thời hạn và fork có trách nhiệm, nền tảng có thể tiến hóa cùng các nhóm mà vẫn giữ được khả năng nâng cấp, hỗ trợ và vận hành nhất quán.
+### 19.1. Correlation
+
+Mỗi invocation nên gắn:
+- Request/workflow ID.
+- Extension ID/version.
+- Contract version.
+- Tenant scope.
+- Platform version.
+- Policy version.
+- Outcome/reason.
+- Duration.
+
+Không dùng tenant names, secrets hoặc arbitrary input làm metric labels.
+
+### 19.2. Detect extension as a bottleneck
+
+Nếu extension latency tăng:
+- Tách extension latency khỏi core workflow latency.
+- Có timeout và circuit riêng.
+- Xác định workflow nào critical.
+- Kiểm tra concurrency/queue.
+- Tạm disable hoặc chuyển sang manual review theo policy.
+- Không để extension chậm giữ shared worker slots.
+
+## 20. Developer experience và discoverability
+
+Customization chỉ hữu ích nếu developer biết capability nào đã được hỗ trợ.
+
+Portal/catalog nên cho biết:
+- Standard option.
+- Supported profile.
+- Extension/plugin.
+- Experimental capability.
+- Unsupported request.
+- Exception process.
+
+### 20.1. Không khuyến khích fork qua documentation
+
+Tài liệu nên hướng dẫn theo thứ tự:
+1. Chọn standard profile.
+2. Dùng config schema.
+3. Compose component.
+4. Dùng extension catalog.
+5. Yêu cầu extension point mới.
+6. Chỉ đề xuất fork khi có business case rõ.
+
+Cung cấp ví dụ tốt, migration guide và owner contact. Nếu developer phải đọc source code để biết cách tùy biến, contract chưa đủ rõ.
+
+### 20.2. Error và validation
+
+Khi config/extension không tương thích, thông báo:
+- Field/contract nào không hợp lệ.
+- Version nào được hỗ trợ.
+- Giá trị thay thế.
+- Owner/support path.
+- Cách validate trong sandbox.
+
+Không chỉ trả lỗi “unsupported customization”.
+
+## 21. Khi nào fork thật sự hợp lý
+
+Fork không bị cấm tuyệt đối. Nó cần có business case, ranh giới và exit strategy.
+
+### 21.1. Điều kiện chấp nhận
+
+- Requirement khác biệt có giá trị bền vững.
+- Không thể giải quyết bằng config/composition/extension trong thời gian hợp lý.
+- Có owner và funding.
+- Có security/reliability review.
+- Có test/upgrade strategy.
+- Có compatibility boundary.
+- Có migration/merge/retirement plan.
+- Không làm suy yếu tenant isolation hoặc audit.
+- Có sunset/review date.
+
+### 21.2. Fork agreement
+
+Một agreement cần ghi:
+- Fork repository và maintainer.
+- Upstream base version.
+- Patches và rationale.
+- Upstream sync cadence.
+- Security patch SLA.
+- Supported platform compatibility.
+- Test ownership.
+- Incident responsibility.
+- Exit criteria.
+- Sunset date/review date.
+
+### 21.3. Fork không được thay core safety boundary
+
+Dù fork portal hoặc template, vẫn phải dùng identity, authorization, audit, workflow idempotency và resource ownership contracts được platform quản lý. Không tạo một đường bypass vì fork “chỉ dành cho một team”.
+
+## 22. Chuyển fork về standard path
+
+Một fork có thể được thu hẹp qua các bước:
+1. Inventory patch và behavior riêng.
+2. Phân loại config, composition, extension candidate và obsolete logic.
+3. Xác định behavior nào thực sự cần giữ.
+4. Tạo config schema/extension contract.
+5. Implement trên standard path.
+6. Chạy parallel validation/shadow.
+7. So sánh output và side effects.
+8. Migrate tenant/team configuration.
+9. Disable fork writes.
+10. Verify workflow/resource ownership.
+11. Retire fork deployment/credentials.
+12. Archive source/audit theo policy.
+
+Không xóa fork trước khi chứng minh standard path tái tạo được behavior cần thiết.
+
+## 23. Runbook: đánh giá yêu cầu customization mới
+
+1. Ghi business problem và user journey.
+2. Xác định capability và team/tenant scope.
+3. Kiểm tra standard config/profile hiện có.
+4. Kiểm tra component/template composition.
+5. Tìm extension/plugin contract đã hỗ trợ.
+6. Xác định security/data/side-effect impact.
+7. Ước lượng upgrade/test/support cost.
+8. Xác định owner và support model.
+9. Chọn config/composition/extension/fork hoặc decline.
+10. Viết acceptance criteria và compatibility tests.
+11. Cập nhật extension/customization registry.
+12. Đặt review/deprecation date.
+
+## 24. Runbook: xử lý extension gây lỗi sau platform upgrade
+
+1. Xác định platform, extension và contract versions.
+2. Tìm invocation failure/latency theo request ID.
+3. Xác định affected tenants/capabilities.
+4. Kiểm tra breaking schema/status/permission change.
+5. Tạm disable extension hoặc chuyển behavior theo approved failure mode.
+6. Không bypass core policy/security enforcement.
+7. Reconcile in-flight side effects và UNKNOWN operations.
+8. Roll back extension version hoặc apply compatibility adapter.
+9. Chạy contract/integration tests.
+10. Canary tenant và quan sát latency/error.
+11. Thông báo extension owner/consumers.
+12. Cập nhật compatibility matrix và incident record.
+
+## 25. Kiểm thử customization và compatibility
+
+| Test | Kịch bản | Kết quả mong đợi |
+|---|---|---|
+| Config schema | Field sai type/unknown value | Validation fail rõ ràng |
+| Precedence | Team override platform mandatory value | Bị từ chối |
+| Template composition | Component version không tương thích | Build/validation fail trước release |
+| Deep inheritance | Dependency chain quá sâu | Policy cảnh báo hoặc reject |
+| Plugin contract | Required field thiếu | Contract test fail |
+| Plugin timeout | Hook vượt deadline | Failure mode đúng, core không treo |
+| Plugin 429/5xx | Extension unavailable | Retry budget/circuit áp dụng |
+| Idempotency | Callback duplicate | Không lặp side effect |
+| Tenant isolation | Plugin team A đọc tenant B | Authorization deny |
+| Secret handling | Plugin log credential | Redaction/security test fail |
+| Network egress | Plugin gọi destination ngoài allowlist | Runtime block |
+| Version compatibility | Extension không hỗ trợ platform release | Không enable |
+| Breaking change | Contract major mới | Consumer inventory/migration required |
+| Deprecated extension | New tenant cố enable | Bị chặn hoặc exception |
+| Flag cleanup | Flag hết rollout | Removal test pass |
+| Fork upgrade | Upstream security patch | Patch được merge/test hoặc exception |
+| Extension disable | In-flight invocation | State được disposition an toàn |
+| Resource ownership | Fork và core cùng mutate | Conflict được phát hiện |
+| Observability | Extension latency tăng | Alert đúng owner, core isolation giữ |
+| Recovery | Plugin state unavailable | Workflow vào safe state |
+| Migration | Fork chuyển sang extension | Output/postconditions tương đương |
+| Retirement | Extension không còn consumer | Credential/webhook được revoke |
+
+### 25.1. Release acceptance
+
+Một customization chỉ được release khi:
+- Contract/schema được version.
+- Owner/support path rõ.
+- Security review đạt.
+- Compatibility matrix có test.
+- Failure semantics được định nghĩa.
+- Telemetry/alert có mặt.
+- Documentation/migration guide hoàn chỉnh.
+- Disable/rollback path được kiểm chứng.
+
+## 26. Những sai lầm thường gặp
+
+| Sai lầm | Hậu quả | Cách sửa |
+|---|---|---|
+| Fork template cho mọi team | Nhiều bản gần giống nhau | Composition và profiles |
+| Dùng config không có schema | Override tùy ý, khó validate | Typed/versioned schema |
+| Inheritance quá sâu | Khó hiểu và upgrade | Composition, explicit dependency |
+| Plugin gọi private API | Upgrade dễ break | Public versioned contract |
+| Plugin có admin credentials | Mở rộng blast radius | Scoped identity/least privilege |
+| Hook synchronous không timeout | Workflow bị block | Bounded timeout hoặc async |
+| Extension fail open mặc định | Bypass security | Failure mode theo risk |
+| Extension fail closed mọi trường hợp | Một plugin lỗi block cả platform | Classify criticality |
+| Policy override tùy tiện | Guardrail không đồng nhất | Mandatory baseline + scoped exception |
+| Feature flag sống mãi | Branch complexity | Owner/expiry/removal |
+| Không có extension owner | Incident không ai xử lý | Registry/ownership gate |
+| Không có compatibility matrix | Platform release break consumers | Contract tests |
+| Chỉ test extension riêng | Không thấy cross-tenant impact | Integration/isolation tests |
+| Không đo extension latency | Bottleneck bị ẩn | Per-extension telemetry |
+| Fork không có upstream sync | Security/feature lag | Fork agreement |
+| Import plugin không có signature | Supply-chain risk | Signed artifacts/provenance |
+| Không có deprecation window | Consumers bị break đột ngột | Lifecycle và migration notice |
+| Không kiểm tra in-flight khi disable | Workflow bị orphan | Safe disposition |
+| Tùy biến naming bằng code | Core fragmentation | Config mapping |
+| Không có exit strategy | Fork tồn tại vĩnh viễn | Sunset/review date |
+
+## 27. Checklist quản lý customization
+
+Trước khi chấp nhận hoặc phát hành một customization, xác nhận:
+
+1. **Problem:** user/business need và task outcome có rõ?
+2. **Classification:** config, composition, policy, extension, adapter hay fork?
+3. **Reuse:** đã tìm capability/profile hiện có?
+4. **Core boundary:** core safety/identity/workflow/audit có được giữ?
+5. **Contract:** input/output, schema, error, timeout, idempotency và version?
+6. **Scope:** tenant/team/environment/resource scope rõ?
+7. **Configuration:** type/default/validation/precedence/audit?
+8. **Template:** composition, dependency pinning và output reproducibility?
+9. **Plugin:** permissions, sandbox, network, resource limits và signature?
+10. **Policy:** mandatory baseline, variation và exception expiry?
+11. **Compatibility:** platform/extension/template/policy matrix?
+12. **Testing:** contract, integration, isolation, failure, upgrade và E2E?
+13. **Security:** least privilege, secret handling, supply chain và audit?
+14. **Ownership:** primary/fallback owner, on-call và support?
+15. **Observability:** invocation, latency, failure, version và consumer?
+16. **Cost:** build, upgrade, support, test matrix và exit cost?
+17. **Lifecycle:** experimental/supported/deprecated/retired?
+18. **Migration:** adapter, rollout, rollback và fork exit plan?
+19. **Documentation:** discovery, examples, troubleshooting và migration guide?
+20. **Review:** review date, sunset date và acceptance evidence?
+
+### Bài tập thực hành: hợp nhất các biến thể template và workflow của nhiều đội
+
+Một IDP phục vụ 40 đội phát triển:
+- 12 đội fork template HTTP service.
+- 8 đội có pipeline deploy riêng.
+- 6 đội thêm script validation metadata.
+- 5 đội có policy exception production chưa hết hạn.
+- Một số plugin gọi private API và dùng shared service credential.
+- Platform core chuẩn bị nâng major version.
+- Các template fork khác nhau về owner field, database profile và observability setup.
+- Platform team muốn giữ golden path chung nhưng không làm mất các requirement hợp lệ.
+
+Hãy thiết kế:
+
+**A — Customization inventory:** phân loại mọi khác biệt thành config, composition, policy variation, extension, adapter hoặc fork; ghi owner và cost.
+
+**B — Target architecture:** xác định core invariants và supported extension points cho validation, template, provisioning, approval, notification và observability.
+
+**C — Config model:** thiết kế schema/scope/precedence cho team owner, resource profile, region, naming và compliance; bảo đảm mandatory baseline không bị override.
+
+**D — Template composition:** chuyển 12 fork thành reusable components/profile; pin dependency version và test rendered output.
+
+**E — Plugin model:** viết manifest/contract cho metadata validator; xác định permission, timeout, failure mode, sandbox, signature và telemetry.
+
+**F — Policy governance:** phân biệt baseline, profile và exception; đặt owner, approval, review date và expiry.
+
+**G — Compatibility:** tạo matrix platform major version × extension contract × template × policy; định nghĩa breaking-change/deprecation window.
+
+**H — Cost/ownership:** tính customization budget, support model, upgrade effort và fork agreement nếu còn fork cần thiết.
+
+**I — Migration:** chạy inventory, shadow/compare, canary, migrate config, disable fork writer, reconcile resources và retire old credentials.
+
+**J — Validation:** lập ít nhất 20 tests cho config precedence, plugin timeout, tenant isolation, private API rejection, contract break, extension disable, template composition, policy override, fork upgrade và retirement.
+
+Đầu ra cần có customization catalog, core/extension architecture, config schema, template composition model, plugin manifest, policy layering, compatibility matrix, customization debt register, governance decision flow, migration plan, test matrix và deprecation runbook. Đánh giá thành công khi các đội vẫn đáp ứng requirement hợp lệ nhưng **platform core có thể nâng cấp nhất quán, extension có contract/owner rõ, security baseline không bị suy yếu và không phát sinh fork mới chỉ để thay đổi một vài giá trị cấu hình**.
+
+**Customization tốt mở rộng lựa chọn mà không nhân bản sản phẩm.** Khi IDP có core invariants rõ, configuration có schema, template được compose, plugin dùng contract có version, policy có scope và mọi extension có owner/lifecycle, nền tảng có thể phục vụ nhiều nhóm mà vẫn giữ một đường tiến hóa chung.
 

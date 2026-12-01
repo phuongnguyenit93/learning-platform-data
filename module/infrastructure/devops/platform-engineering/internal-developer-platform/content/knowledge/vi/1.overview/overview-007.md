@@ -1,326 +1,577 @@
 # Ranh giới giữa nền tảng dùng chung và logic nghiệp vụ của ứng dụng
 
-Một Internal Developer Platform (IDP) giúp các nhóm phát triển tạo dịch vụ, cấp tài nguyên và đưa phần mềm đến môi trường chạy thông qua những lộ trình chuẩn. Để nền tảng thực sự hữu ích, tổ chức cần xác định rõ phần việc nào nên được cung cấp như năng lực dùng chung và phần việc nào phải thuộc về ứng dụng. Ranh giới này ảnh hưởng trực tiếp đến tốc độ phát triển, quyền tự chủ của nhóm, khả năng tái sử dụng và trách nhiệm vận hành.
+Khi xây dựng **Internal Developer Platform (IDP)**, một quyết định kiến trúc khó nhưng quan trọng là xác định **phần nào nên trở thành khả năng dùng chung của nền tảng** và **phần nào phải nằm trong quyền kiểm soát của nhóm phát triển ứng dụng**. Nếu ranh giới quá hẹp, mỗi nhóm lại tự cấu hình hạ tầng, pipeline, quan sát và chính sách, gây trùng lặp. Nếu ranh giới quá rộng, nền tảng có thể trở thành nơi tập trung logic nghiệp vụ của nhiều sản phẩm, khiến mọi thay đổi phải chờ platform team.
 
-Trong DEVOPS_INTERNAL_DEVELOPER_PLATFORM, nền tảng được thiết kế như một sản phẩm nội bộ phục vụ lập trình viên. Nền tảng cung cấp các cơ chế và quy trình nhất quán để tạo, triển khai, bảo vệ và quan sát dịch vụ. Ứng dụng vẫn chịu trách nhiệm giải quyết bài toán nghiệp vụ của mình. Platform team xây dựng con đường để nhóm ứng dụng đi nhanh và an toàn; nhóm ứng dụng quyết định phần mềm của họ phải làm gì để tạo ra giá trị cho khách hàng và tổ chức.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP là **sản phẩm nội bộ** giúp developer tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Các thành phần như **service catalog, software template, self-service API, golden path, guardrails và quan sát vận hành** làm việc hiệu quả nhất khi cung cấp **năng lực kỹ thuật dùng chung** mà không chiếm quyền quyết định về **nghiệp vụ, dữ liệu và trải nghiệm khách hàng** của ứng dụng.
 
-## 1. Hai lớp trách nhiệm khác nhau
+Nguyên tắc cốt lõi:
 
-Có thể hình dung hệ thống gồm hai lớp có liên hệ chặt chẽ:
+> **Nền tảng chuẩn hóa cách cung cấp và vận hành năng lực kỹ thuật lặp lại; nhóm ứng dụng sở hữu những quyết định làm cho sản phẩm của họ khác biệt.**
 
-- **Nền tảng dùng chung (platform):** cung cấp năng lực kỹ thuật và quy trình được nhiều nhóm sử dụng, chẳng hạn service catalog, template khởi tạo, self-service API, môi trường chạy, pipeline triển khai, quản lý secret, identity, logging, metrics, tracing và các guardrail.
-- **Ứng dụng (application):** hiện thực hóa năng lực nghiệp vụ cụ thể, chẳng hạn tính giá đơn hàng, kiểm tra điều kiện tín dụng, xử lý thanh toán, quản lý tồn kho hoặc gửi thông báo theo quy tắc của sản phẩm.
+Ranh giới này không nhất thiết trùng với ranh giới repository, cluster hoặc team. Có những năng lực nền tảng vận hành dưới dạng dịch vụ riêng, thư viện, API, pipeline hoặc policy; có những quyết định ứng dụng sử dụng hạ tầng dùng chung nhưng vẫn phải được xác định bởi owner nghiệp vụ.
 
-Platform hướng đến người dùng nội bộ là các nhóm phát triển. Application hướng đến người dùng và hệ thống tiêu thụ chức năng của sản phẩm. Một nền tảng tốt giúp lập trình viên tập trung vào logic tạo khác biệt cho sản phẩm, trong khi các công việc kỹ thuật lặp lại được thực hiện theo cách nhất quán.
+## 1. Vì sao cần phân định ranh giới?
 
-Sự phân chia này không có nghĩa platform chỉ làm hạ tầng còn application chỉ viết code nghiệp vụ. Nền tảng có thể cung cấp thư viện, API, công cụ phát triển và chính sách ở nhiều lớp. Ứng dụng cũng phải cấu hình hạ tầng, bảo mật, khả năng quan sát và độ tin cậy phù hợp với đặc điểm nghiệp vụ. Điểm quyết định là **ai sở hữu mục tiêu, hành vi và kết quả cuối cùng của một năng lực**.
+Giả sử tổ chức có mười nhóm backend. Mỗi nhóm tự viết manifest Kubernetes, pipeline CI/CD, dashboard, secret handling, backup và quy ước logging. Những khác biệt này thường không tạo lợi thế cạnh tranh, nhưng tiêu tốn công sức và gây rủi ro cấu hình. Đội Platform Engineering có thể chuẩn hóa chúng qua IDP.
 
-Ví dụ, nền tảng có thể cung cấp cơ chế tạo database, sao lưu, mã hóa và theo dõi dung lượng. Nhóm ứng dụng quyết định dữ liệu đơn hàng gồm những thực thể nào, quy tắc nhất quán ra sao và khi nào một đơn hàng được xem là hoàn tất. Platform quản lý cách cấp và vận hành năng lực database; ứng dụng quản lý ý nghĩa nghiệp vụ của dữ liệu.
+Ngược lại, nếu platform team bắt đầu quyết định quy tắc tính phí, điều kiện duyệt đơn hàng hoặc cách hoàn tiền cho mọi dịch vụ, họ đã đưa **domain logic** của nhiều ứng dụng vào một hệ thống dùng chung. Việc này làm tăng phụ thuộc giữa các nhóm và khiến nền tảng khó thay đổi an toàn.
 
-## 2. Nền tảng nên sở hữu những gì?
+| Khi ranh giới quá hẹp | Khi ranh giới quá rộng |
+| --- | --- |
+| Nhiều nhóm xây lại pipeline, template và cơ chế cấp tài nguyên. | Platform phải hiểu chi tiết nghiệp vụ của mọi sản phẩm. |
+| Bảo mật và quan sát thiếu nhất quán. | Mọi thay đổi domain phải xếp hàng chờ đội platform. |
+| Developer phải học quá nhiều công cụ hạ tầng. | API nền tảng bị biến thành danh sách ngoại lệ của từng ứng dụng. |
+| Mỗi dịch vụ có cách vận hành và khôi phục khác nhau. | Một thay đổi dùng chung có thể ảnh hưởng nhiều miền nghiệp vụ không liên quan. |
+| Khó đo và cải tiến trải nghiệm phát triển. | Team ứng dụng mất quyền sở hữu kết quả nghiệp vụ và tốc độ thử nghiệm. |
 
-Một năng lực phù hợp để đưa vào platform thường có một số đặc điểm: nhiều nhóm cần dùng; cách thực hiện có thể chuẩn hóa; việc tự xây dựng riêng ở từng nhóm gây lặp lại hoặc rủi ro; và có thể cung cấp qua một giao diện hoặc hợp đồng ổn định.
+**Mục tiêu không phải dồn mọi thứ về một đội**, mà là đặt **mỗi loại quyết định ở nơi có đủ ngữ cảnh và có trách nhiệm với hậu quả của quyết định đó**.
 
-Các năng lực phổ biến gồm:
+## 2. Hai câu hỏi để nhận diện trách nhiệm
 
-### 2.1. Khởi tạo và khám phá dịch vụ
+Khi xuất hiện một chức năng hoặc yêu cầu mới, hãy hỏi:
 
-Nền tảng cung cấp template để tạo cấu trúc repository, cấu hình build, kiểm tra chất lượng, khai báo metadata và tài liệu ban đầu. Service catalog giúp tìm kiếm dịch vụ, nhóm sở hữu, repository, quan hệ và trạng thái vòng đời.
+1. **Phần nào có thể lặp lại giữa nhiều dịch vụ mà không cần biết quy tắc nghiệp vụ?** Đó thường là ứng viên cho platform capability: tạo repository, cấp workload identity, quản lý secrets, dựng pipeline, cấp database theo plan, triển khai hay cung cấp telemetry.
+2. **Phần nào chỉ có thể quyết định đúng khi hiểu sản phẩm, khách hàng, dữ liệu hoặc quy tắc của miền nghiệp vụ?** Đó thường là trách nhiệm của ứng dụng: xử lý đơn hàng, tính thuế, chọn mức giá, xác nhận hoàn tiền, lựa chọn dữ liệu cần lưu và ngữ nghĩa trạng thái giao dịch.
 
-Platform team chịu trách nhiệm về chất lượng template, schema catalog, quy trình xác thực metadata và trải nghiệm khám phá. Nhóm ứng dụng điền thông tin mô tả, chọn owner, xác định domain, khai báo API và duy trì các quan hệ thuộc phạm vi service của mình.
+Một quy tắc hữu ích là **tách cơ chế (mechanism) khỏi chính sách/ngữ nghĩa quyết định (policy or business decision)**. Tuy vậy, từ “policy” có hai nghĩa:
 
-### 2.2. Cấp phát tài nguyên và môi trường
+- **Platform/security policy:** quy định kỹ thuật hoặc quản trị chung như quyền tối thiểu, mã hóa, quota, vùng dữ liệu, kiểm soát thay đổi production. Nền tảng có thể **cưỡng chế** theo chính sách đã được các bên có thẩm quyền phê duyệt.
+- **Business policy:** điều kiện giảm giá, thứ tự ưu tiên khách hàng, hạn mức giao dịch theo sản phẩm, quy tắc duyệt nghiệp vụ. Nhóm ứng dụng/domain thường **sở hữu** những quyết định này.
 
-Nền tảng cung cấp các API hoặc workflow để yêu cầu namespace, database, queue, object storage, tài khoản dịch vụ, môi trường kiểm thử hoặc tài nguyên tính toán. Các workflow có thể áp dụng quota, naming convention, tagging, mã hóa và chính sách chi phí.
+Đội nền tảng có thể cung cấp **cơ chế thực thi policy**, nhưng điều đó không tự biến họ thành chủ sở hữu **ý nghĩa nghiệp vụ** của mọi quy tắc.
 
-Nhóm ứng dụng chọn loại tài nguyên phù hợp với tải và yêu cầu nghiệp vụ, cung cấp cấu hình cần thiết, quản lý schema và sử dụng tài nguyên đúng mục đích. Nền tảng chịu trách nhiệm về cơ chế cấp phát, vòng đời kỹ thuật, giới hạn và các tiêu chuẩn dùng chung.
-
-### 2.3. Build, kiểm thử và triển khai
-
-Platform cung cấp pipeline mẫu, runner, artifact repository, cơ chế ký artifact, triển khai theo môi trường, quản lý cấu hình và các bước kiểm tra bảo mật. Nhờ vậy, nhóm ứng dụng không phải tự ghép một quy trình phân phối từ đầu.
-
-Nhóm ứng dụng vẫn sở hữu mã nguồn, kiểm thử hành vi nghiệp vụ, tiêu chí chấp nhận, cấu hình riêng của dịch vụ và quyết định phát hành phù hợp với rủi ro sản phẩm. Pipeline chung có thể định nghĩa các bước bắt buộc; ứng dụng bổ sung kiểm thử và điều kiện chuyên biệt.
-
-### 2.4. Identity, secret và chính sách bảo vệ
-
-Nền tảng cung cấp tích hợp identity, xác thực workload, phân phối secret, chứng thư, mã hóa, kiểm tra dependency và guardrail bảo mật. Platform cũng có thể đưa ra mặc định an toàn và chặn cấu hình vi phạm chính sách tổ chức.
-
-Ứng dụng xác định ai hoặc thành phần nào cần thực hiện hành động nghiệp vụ nào, dữ liệu nào cần được bảo vệ và quyền nào là cần thiết. Platform cung cấp cơ chế thực thi; application khai báo nhu cầu và áp dụng quyền đó đúng ngữ cảnh. Quyền truy cập tối thiểu cần được thể hiện ở cả hai lớp.
-
-### 2.5. Quan sát và vận hành nền tảng
-
-Platform cung cấp chuẩn tích hợp log, metrics, tracing, dashboard mẫu, cảnh báo kỹ thuật, thu thập telemetry và công cụ chẩn đoán. Nền tảng cũng có thể tạo liên kết từ service catalog đến dashboard, runbook và quy trình hỗ trợ.
-
-Ứng dụng phát ra telemetry có ý nghĩa, đặt tên chỉ số theo ngữ cảnh nghiệp vụ, xác định ngưỡng cảnh báo phù hợp và duy trì runbook xử lý lỗi của service. Ví dụ, nền tảng có thể thu thập thời gian phản hồi HTTP; ứng dụng cần bổ sung số đơn hàng được xử lý, tỷ lệ thanh toán thành công hoặc số giao dịch bị từ chối theo quy tắc nghiệp vụ.
-
-## 3. Ứng dụng phải sở hữu những gì?
-
-Logic nghiệp vụ mô tả cách sản phẩm thực hiện mục tiêu của mình. Nó gắn với domain, quy tắc của tổ chức, hợp đồng với khách hàng và quyết định sản phẩm. Do đó, nhóm phát triển ứng dụng cần sở hữu các phần sau:
-
-- **Quy tắc nghiệp vụ:** giá, chiết khấu, điều kiện đủ tư cách, trạng thái đơn hàng, hạn mức, quy trình phê duyệt và các quyết định thuộc domain.
-- **Mô hình dữ liệu nghiệp vụ:** thực thể, quan hệ, bất biến dữ liệu, cách chuyển trạng thái và ý nghĩa của từng trường.
-- **Hợp đồng chức năng:** API hoặc event mà sản phẩm cung cấp cho khách hàng và hệ thống khác, bao gồm ngữ nghĩa, tương thích và cách xử lý lỗi.
-- **Trải nghiệm sản phẩm:** giao diện khách hàng, thông báo, luồng tương tác và các quyết định ảnh hưởng trực tiếp đến người dùng cuối.
-- **Kiểm thử nghiệp vụ:** unit test, integration test, contract test và acceptance test chứng minh hành vi đáp ứng yêu cầu.
-- **Mức dịch vụ của ứng dụng:** SLO, ngân sách lỗi, mục tiêu phục hồi và ưu tiên xử lý dựa trên tác động nghiệp vụ.
-- **Dữ liệu và tuân thủ theo domain:** phân loại dữ liệu, thời hạn lưu trữ, quyền truy cập nghiệp vụ và quy trình xử lý dữ liệu theo quy định áp dụng.
-
-Platform có thể cung cấp framework hoặc cơ chế để triển khai các trách nhiệm này. Tuy nhiên, nó không thể tự quyết định thay nhóm ứng dụng rằng một giao dịch có hợp lệ hay không, một khách hàng có được hưởng ưu đãi hay không hoặc dữ liệu nào biểu thị trạng thái nghiệp vụ đã hoàn tất.
-
-Ví dụ, platform có thể cung cấp một thư viện gửi email và dịch vụ queue. Ứng dụng quyết định khi nào gửi email xác nhận, nội dung nào phù hợp, người nhận nào được phép nhận và cách xử lý khi một thông báo nghiệp vụ không thể gửi.
-
-## 4. Bảng phân định trách nhiệm theo năng lực
-
-Ranh giới rõ hơn khi xem từng năng lực qua hai câu hỏi: platform cung cấp cơ chế nào và ứng dụng quyết định hành vi nào?
-
-| Năng lực | Platform sở hữu | Application sở hữu |
-|---|---|---|
-| Service catalog | Schema, API, giao diện tìm kiếm, kiểm tra metadata | Mô tả service, owner, domain, API và dependency của service |
-| Template | Cấu trúc khởi tạo, công cụ và mặc định kỹ thuật | Lựa chọn template, mã nguồn và chức năng sản phẩm |
-| Compute/runtime | Cluster, scheduler, runtime, quota, baseline cấu hình | Sizing, cấu hình workload và hành vi khi quá tải |
-| Database | Cấp phát, backup, encryption, giám sát hạ tầng | Schema, transaction, retention nghiệp vụ và tính đúng đắn dữ liệu |
-| API gateway | Gateway, TLS, routing, rate limit cơ sở | Hợp đồng API, xác thực quyền nghiệp vụ và ngữ nghĩa lỗi |
-| Identity | Tích hợp identity, workload identity, secret broker | Vai trò nghiệp vụ, authorization theo tài nguyên và hành động |
-| CI/CD | Pipeline chuẩn, runner, artifact, kiểm tra bắt buộc | Build logic riêng, test nghiệp vụ, điều kiện phát hành |
-| Observability | Thu thập telemetry, nền tảng dashboard và alerting | Chỉ số nghiệp vụ, ngưỡng cảnh báo và runbook của ứng dụng |
-| Reliability | Cơ chế triển khai an toàn, health check, autoscaling | SLO của service, degradation behavior và ưu tiên phục hồi |
-| Cost management | Showback/chargeback, quota và báo cáo dùng tài nguyên | Dự báo nhu cầu, lựa chọn cấu hình và tối ưu chi phí của workload |
-
-Bảng này là điểm xuất phát. Một tổ chức có thể phân chia khác nhau tùy quy mô, mức độ tập trung và năng lực của các nhóm. Điều quan trọng là mỗi phần có một chủ sở hữu chịu trách nhiệm và có hợp đồng rõ ràng giữa hai phía.
-
-## 5. Những vùng giao nhau cần phối hợp
-
-Một số chủ đề không thể giao hoàn toàn cho một phía. Platform và application cùng tham gia, nhưng chịu trách nhiệm ở các lớp khác nhau.
-
-### 5.1. Bảo mật
-
-Platform định nghĩa baseline như xác thực workload, mã hóa, quét image, quản lý secret, network policy và kiểm soát quyền. Ứng dụng xác định dữ liệu và thao tác nghiệp vụ cần bảo vệ, kiểm tra quyền của người dùng và xử lý các tình huống lạm dụng.
-
-Ví dụ, platform cung cấp cơ chế workload identity và policy để service gọi một API nội bộ. Ứng dụng vẫn phải xác minh người dùng có quyền xem một đơn hàng cụ thể hay không. Xác thực service-to-service không thay thế authorization theo nghiệp vụ.
-
-### 5.2. Khả năng quan sát
-
-Platform định nghĩa cách phát telemetry, chuẩn nhãn, nơi lưu trữ, truy vấn và cảnh báo kỹ thuật. Ứng dụng bổ sung ngữ cảnh nghiệp vụ, trace qua các bước xử lý và liên kết lỗi kỹ thuật với kết quả sản phẩm.
-
-Một HTTP request có thể trả về mã 200 nhưng nghiệp vụ vẫn thất bại, ví dụ hệ thống nhận yêu cầu thanh toán nhưng từ chối giao dịch theo quy tắc. Nếu chỉ nhìn metric HTTP, nhóm vận hành sẽ không thấy đầy đủ chất lượng dịch vụ.
-
-### 5.3. Độ tin cậy và phục hồi
-
-Platform cung cấp cơ chế health check, autoscaling, rollout, rollback, backup, failover và chaos testing khi phù hợp. Ứng dụng xác định điều gì có thể tiếp tục khi dependency lỗi, thao tác nào có thể retry, cách tránh xử lý trùng và trạng thái nào cần được bảo toàn.
-
-Một nền tảng có thể tự động khởi động lại process, nhưng không thể tự quyết định một lệnh thanh toán có an toàn để gửi lại hay không. Quy tắc idempotency và tính nhất quán của giao dịch thuộc logic ứng dụng.
-
-### 5.4. Chi phí và năng lực
-
-Platform cung cấp quota, dữ liệu sử dụng, cảnh báo ngân sách, nhóm tài nguyên được phê duyệt và cơ chế phân bổ chi phí. Nhóm ứng dụng dự báo tải, chọn cấu hình, tối ưu truy vấn và quyết định mức chi phí phù hợp với giá trị nghiệp vụ.
-
-Platform có thể phát hiện một workload sử dụng CPU cao bất thường. Nhóm ứng dụng cần xác định nguyên nhân đến từ thuật toán, truy vấn, lưu lượng tăng hay một hành vi nghiệp vụ mới.
-
-### 5.5. Quản lý dữ liệu
-
-Platform cung cấp dịch vụ database, queue, object storage, mã hóa, backup, khôi phục và công cụ quan sát. Application sở hữu mô hình domain, phân quyền dữ liệu, tính đúng đắn, quy tắc lưu trữ và vòng đời thông tin theo nghiệp vụ.
-
-Nếu dữ liệu thuộc phạm vi tuân thủ đặc biệt, platform có thể cung cấp lựa chọn lưu trữ được phê duyệt và cơ chế thực thi. Nhóm ứng dụng cần phân loại dữ liệu đúng, chọn cấu hình tương ứng và đảm bảo luồng xử lý tuân thủ yêu cầu.
-
-## 6. Ví dụ thực tế: xây dựng dịch vụ checkout
-
-Giả sử một nhóm sản phẩm cần xây dựng dịch vụ checkout để tạo đơn hàng và phối hợp thanh toán. Nền tảng có thể cung cấp một template service, repository chuẩn, pipeline, namespace, secret integration, database được quản lý, queue, dashboard và bản ghi service catalog.
-
-Nhóm checkout sử dụng những năng lực đó để phát triển phần việc riêng:
-
-- Nhận yêu cầu đặt hàng và xác thực nội dung giỏ hàng.
-- Tính giá, thuế, phí giao hàng và khuyến mại.
-- Kiểm tra tồn kho và phối hợp với payment service.
-- Quản lý trạng thái đơn hàng và bảo đảm thao tác không bị thực hiện lặp.
-- Phát sự kiện khi đơn hàng được xác nhận hoặc bị hủy.
-- Xác định các chỉ số như tỷ lệ checkout thành công, tỷ lệ thanh toán bị từ chối và thời gian hoàn tất đơn hàng.
-
-Sơ đồ sau cho thấy cách hai lớp phối hợp:
+## 3. Bản đồ trách nhiệm tổng quan
 
 ~~~mermaid
 flowchart TB
-    subgraph APP["Application team: Checkout"]
-        A1[Business rules and domain model]
-        A2[Checkout API and event handling]
-        A3[Business tests and application SLO]
+    subgraph APP["Nhóm ứng dụng: quyết định theo domain"]
+      DOMAIN["Business rules và domain model"]
+      APPAPI["Application APIs và dữ liệu nghiệp vụ"]
+      APPCODE["Code, tests, cấu hình chức năng"]
+      APPREL["Service ownership và hành vi production"]
     end
-
-    subgraph PLATFORM["Platform team: Shared capabilities"]
-        P1[Service template and catalog]
-        P2[Self-service resource provisioning]
-        P3[CI/CD and deployment workflow]
-        P4[Identity, secrets and guardrails]
-        P5[Logs, metrics, traces and dashboards]
-        P6[Runtime, database and queue services]
+    subgraph CONTRACT["Ranh giới tự phục vụ"]
+      REQ["Template / Git / Portal / CLI"]
+      PLATFORMAPI["Platform API: capability contracts"]
+      POL["IAM, quota, policy, audit"]
     end
-
-    A1 --> A2
-    A2 --> A3
-    P1 --> A2
-    P2 --> P6
-    P3 --> A2
-    P4 --> A2
-    P5 --> A3
-    P6 --> A2
+    subgraph PLATFORM["Nền tảng dùng chung: cơ chế kỹ thuật"]
+      WF["Provisioning và deployment workflows"]
+      RUNTIME["Runtime / CI-CD / IaC"]
+      OBS["Logging, metrics, tracing primitives"]
+      CAT["Service catalog, docs, metadata"]
+    end
+    APPCODE --> REQ
+    APPAPI --> PLATFORMAPI
+    REQ --> PLATFORMAPI
+    PLATFORMAPI <--> POL
+    PLATFORMAPI --> WF
+    WF --> RUNTIME
+    WF --> OBS
+    WF --> CAT
+    DOMAIN --> APPCODE
+    APPREL -->|"quyết định phiên bản, cấu hình và rollback"| PLATFORMAPI
+    OBS -. "tín hiệu vận hành" .-> APPREL
+    CAT -. "owner và tài nguyên" .-> APPREL
 ~~~
 
-Trong ví dụ này, platform tạo ra con đường chuẩn để service được khởi tạo, cấp tài nguyên, kiểm tra và triển khai. Nhóm checkout quyết định hành vi nghiệp vụ và chịu trách nhiệm về kết quả checkout. Nếu payment provider gặp lỗi, platform có thể cung cấp telemetry và cơ chế retry ở mức hạ tầng; ứng dụng phải quyết định giao dịch nào được retry, khi nào cần chuyển trạng thái chờ và cách tránh trừ tiền hai lần.
+Sơ đồ là **mô hình khái niệm**, không phải một kiến trúc triển khai bắt buộc. Có tổ chức dùng PaaS, có tổ chức dùng Kubernetes; có nơi platform vận hành CI/CD tập trung, có nơi application team vận hành pipeline trên hạ tầng do platform chuẩn hóa. Các cơ chế **tạo, cấp tài nguyên, deploy và quan sát** vẫn cần hợp đồng và ranh giới sở hữu rõ ràng.
 
-Một cấu hình minh họa có thể thể hiện các năng lực nền tảng mà service yêu cầu và metadata mà nhóm ứng dụng chịu trách nhiệm:
+## 4. So sánh theo lớp kiến trúc
+
+| Lớp | Nền tảng thường cung cấp | Nhóm ứng dụng thường quyết định và sở hữu |
+| --- | --- | --- |
+| **Khởi tạo service** | Template, cấu trúc tối thiểu, CI mẫu, metadata và chuẩn repo. | Loại ứng dụng phù hợp, domain model, mã nguồn và các tính năng. |
+| **Build & CI** | Pipeline building blocks, runner, quản lý artifact, scan và tiêu chuẩn chung. | Bộ kiểm thử nghiệp vụ, chất lượng code, dependency và cách giải quyết lỗi build. |
+| **Deploy** | API/CI-CD/GitOps, chiến lược rollout được hỗ trợ, trạng thái và rollback mechanics. | Thời điểm phát hành, độ phù hợp thay đổi, feature flag và chấp nhận rủi ro nghiệp vụ. |
+| **Compute/runtime** | Cluster/PaaS, network baseline, workload identity, autoscaling capability. | Sizing đề xuất, hành vi tải, timeout nghiệp vụ, giới hạn phục vụ và cách xử lý lỗi ứng dụng. |
+| **Data services** | Cấp database/bucket/queue, backup primitives, secrets, quota và quyền. | Schema, chất lượng dữ liệu, migration, retention nghiệp vụ và dữ liệu nào được phép xử lý. |
+| **Security** | IAM, policy as code, audit, secret storage, encryption và kiểm tra cơ bản. | Phân quyền người dùng cuối, kiểm tra nghiệp vụ, phân loại dữ liệu thực tế của service. |
+| **Observability** | Telemetry pipeline, dashboard template, alerting framework. | Ngữ nghĩa SLI, cảnh báo nghiệp vụ, trace spans quan trọng và runbook đặc thù. |
+| **Catalog** | Cơ chế quản lý service ID, owner, liên kết repo/deployment/resource. | Mô tả service, owner chính xác, dependency thực tế và thông tin vận hành. |
+| **Reliability** | Mẫu health check, rollout safety, runtime SLO, cơ chế khôi phục. | SLO ứng dụng theo người dùng, ưu tiên sự cố, rủi ro nghiệp vụ và bản sửa phù hợp. |
+| **Support** | Hỗ trợ capability dùng chung, trạng thái workflow và đường escalation. | Điều tra code, dữ liệu, API và những lỗi thuộc miền nghiệp vụ. |
+
+Từ “thường” ở bảng quan trọng: quyền sở hữu thực tế phải được thỏa thuận theo loại dịch vụ, mô hình vận hành và tổ chức. Nếu đội hạ tầng quản trị database như một dịch vụ có quản lý, phần backup/patching có thể nằm ở họ; nếu một nhóm ứng dụng tự vận hành database đặc thù, trách nhiệm sẽ khác.
+
+## 5. Cơ chế dùng chung và quy tắc nghiệp vụ: ví dụ phân rã
+
+Một trường hợp dễ nhầm là **hàng đợi sự kiện (message queue)**. Platform có thể cung cấp queue, topic, quota, retry mechanics và dead-letter queue. Nhưng **ý nghĩa của một sự kiện** như OrderPaid hay RefundApproved, cách diễn giải và xử lý trùng lặp giao dịch thường thuộc domain.
+
+| Nhu cầu | Platform capability | Application/domain responsibility |
+| --- | --- | --- |
+| Phát sự kiện | Provision topic, IAM producer, telemetry, retention plan. | Nội dung event, thời điểm phát, version schema theo domain, nghiệp vụ khi thất bại. |
+| Tiêu thụ sự kiện | Consumer credentials, queue/stream runtime, retry/DLQ primitives. | Xử lý event đúng-nghĩa, idempotency nghiệp vụ, thứ tự xử lý và bù trừ giao dịch. |
+| Lưu dữ liệu | PostgreSQL instance, backup, encryption, network và secret reference. | Bảng, khóa, migration, invariant nghiệp vụ và truy vấn. |
+| API HTTP | Gateway/TLS/routing, rate-limit capability và logging mặc định. | Endpoint semantics, validation nghiệp vụ, authorization theo bản ghi. |
+| Cache | Managed cache, quota và quan sát tài nguyên. | Dữ liệu nào cache, khóa cache, TTL theo tính đúng nghiệp vụ và invalidation. |
+| Job chạy định kỳ | Scheduler/workload template, credentials và observability. | Quy tắc chọn dữ liệu, lịch nghiệp vụ, xử lý ngày lễ và tính đúng kết quả. |
+
+### Ví dụ payment processing
+
+Một nhóm thanh toán cần tính **tổng tiền cuối cùng** của một đơn hàng.
+
+**Ứng viên platform:** công cụ build, runtime, database, khóa mã hóa, secret manager, API gateway và hệ thống event delivery.
+
+**Không nên đưa vào platform dùng chung:** bảng giá theo khách hàng, quy tắc áp coupon, kiểm tra hạn mức hoàn tiền, điều kiện ghi nhận doanh thu, trạng thái nghiệp vụ của giao dịch.
+
+Nếu nhiều sản phẩm thật sự chia sẻ cùng một domain thanh toán, tổ chức có thể xây **dịch vụ thanh toán dùng chung**. Nhưng dịch vụ đó là một **domain service** có owner và hợp đồng nghiệp vụ riêng, không tự động là một chức năng của IDP chỉ vì nhiều nhóm cùng sử dụng.
+
+## 6. Domain service dùng chung không đồng nghĩa platform capability
+
+Điểm dễ gây lẫn lộn: cả hai đều “dùng chung”, nhưng mục đích khác nhau.
+
+| Tiêu chí | Platform capability | Shared domain service |
+| --- | --- | --- |
+| Người tiêu dùng | Developer, pipeline, nhóm vận hành hoặc workload. | Các ứng dụng cần một năng lực nghiệp vụ. |
+| Kết quả | Tạo/vận hành phần mềm, tài nguyên và quy trình kỹ thuật. | Thực hiện hành vi nghiệp vụ như tính thuế hoặc kiểm tra tồn kho. |
+| Ngôn ngữ hợp đồng | Service, environment, plan, deployment, resource, policy. | Order, payment, invoice, customer, inventory. |
+| Người quyết định thay đổi | Platform product owner với hạ tầng/bảo mật/SRE và người dùng nội bộ. | Domain/product owner và các nhóm nghiệp vụ liên quan. |
+| Chỉ số | Time to first deployment, provisioning success, DX, platform reliability. | Business correctness, conversion, xử lý đơn hàng, SLO của API nghiệp vụ. |
+
+Ví dụ:
+
+- **Cấp PostgreSQL có backup:** platform capability.
+- **Cung cấp tính toán thuế cho nhiều ứng dụng:** domain service dùng chung.
+- **Đăng nhập cho developer vào cloud:** thường là năng lực danh tính của nền tảng/IT.
+- **Đăng nhập khách hàng vào ứng dụng thương mại:** thường thuộc năng lực sản phẩm hoặc một shared identity domain service được sở hữu rõ ràng.
+
+Một nhóm có thể vận hành cả hai loại dịch vụ, nhưng không nên trộn backlog, contract và ownership đến mức không còn biết ai chịu trách nhiệm ý nghĩa nghiệp vụ.
+
+## 7. Thiết kế ranh giới qua hợp đồng (contract)
+
+Ranh giới bền vững không chỉ nằm trong sơ đồ team. Nó nằm ở **API và hợp đồng đầu vào/đầu ra**. Đội ứng dụng chỉ cần nêu **ý định kỹ thuật có thể khai báo**; platform kiểm tra và hiện thực theo những chính sách đã công bố.
+
+### Một hợp đồng tự phục vụ hợp lý
 
 ~~~yaml
-service:
-  name: checkout-api
-  owner: group:commerce
-  domain: commerce
-  description: Tạo đơn hàng và điều phối checkout
-
-platform:
-  template: backend-service
-  runtime: standard-container
+# Ví dụ minh họa; không phải chuẩn chung của một sản phẩm IDP.
+apiVersion: platform.example.org/v1alpha1
+kind: ServiceRequest
+metadata:
+  name: order-processing-api
+spec:
+  owner: team-orders
+  workloadType: http-service
+  environment: staging
+  template:
+    name: http-api
+    version: "4"
   resources:
-    database: managed-postgres
-    queue: managed-queue
-  delivery:
-    pipeline: standard-production
-  security:
-    workload_identity: enabled
-    secret_integration: enabled
+    database:
+      engine: postgresql
+      plan: small
+    messageQueue:
+      plan: standard
   observability:
-    logs: enabled
-    metrics: enabled
-    tracing: enabled
-
-application:
-  api_contract: openapi/checkout.yaml
-  business_tests: tests/checkout
-  slo:
-    availability: 99.9
-    successful_checkout_rate: defined-by-team
+    profile: default
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema bắt buộc của một sản phẩm cụ thể. Nó cho thấy sự khác nhau giữa việc chọn và cấu hình năng lực dùng chung với việc định nghĩa hợp đồng, kiểm thử và mục tiêu nghiệp vụ của service.
+Hợp đồng này **không yêu cầu platform hiểu thế nào là “đơn hàng hợp lệ”**. Nó chỉ truyền thông tin cần thiết để tạo workload, tài nguyên, quyền và telemetry cơ bản. Bản ghi cần lưu actor, owner, environment, request ID, policy decision và liên kết resource.
 
-## 7. Cách quyết định một năng lực thuộc platform hay application
+### Hợp đồng không nên trộn quy tắc nghiệp vụ
 
-Khi xuất hiện một yêu cầu mới, không nên chỉ hỏi công nghệ đó nằm ở tầng nào. Một thư viện chạy trong ứng dụng vẫn có thể là năng lực platform nếu nhiều nhóm dùng chung và có cách hỗ trợ ổn định. Ngược lại, một thành phần hạ tầng chỉ phục vụ một quy tắc đặc thù có thể vẫn cần do nhóm ứng dụng sở hữu.
+Ví dụ sau là dấu hiệu platform API đang bị kéo vào miền đơn hàng:
 
-Có thể đánh giá theo các câu hỏi sau:
+~~~yaml
+# Ví dụ thiết kế KHÔNG nên đưa vào một API tạo service chung.
+apiVersion: platform.example.org/v1alpha1
+kind: ServiceRequest
+metadata:
+  name: order-processing-api
+spec:
+  environment: staging
+  discountRule: "vip-customer-15-percent"
+  refundApprovalThreshold: 5000000
+  orderFulfillmentPolicy: "ship-after-payment"
+~~~
 
-1. **Có bao nhiêu nhóm cần năng lực này?** Nếu nhiều nhóm gặp cùng một nhu cầu, khả năng chuẩn hóa thường cao.
-2. **Phần nào có thể dùng chung mà không áp đặt domain?** Hãy tìm cơ chế chung, giữ các quyết định nghiệp vụ ở ứng dụng.
-3. **Có thể mô tả bằng hợp đồng ổn định không?** Platform cần API, cấu hình hoặc workflow mà người dùng hiểu và có thể tự phục vụ.
-4. **Ai là người dùng trực tiếp?** Nếu người dùng là lập trình viên đang tạo, triển khai hoặc vận hành service, năng lực có thể thuộc platform product.
-5. **Ai chịu trách nhiệm về kết quả?** Nhóm quyết định hành vi và tiêu chí thành công cần sở hữu phần logic tương ứng.
-6. **Chi phí vận hành và hỗ trợ nằm ở đâu?** Một năng lực dùng chung cần có đội ngũ, SLO, tài liệu và lộ trình phát triển rõ ràng.
-7. **Mức độ khác biệt giữa các ứng dụng có lớn không?** Nếu quy tắc thay đổi theo domain, platform nên cung cấp extension point hoặc cơ chế cấu hình thay vì mã hóa các biến thể vào lõi.
+Các trường về giảm giá, hoàn tiền và điều kiện giao hàng thuộc **ứng dụng hoặc domain service**. Platform API có thể truyền tham chiếu cấu hình chung mà không giải nghĩa business rule, nhưng không nên sở hữu schema chi tiết của mọi miền nghiệp vụ.
 
-Một quy tắc thực dụng là chuẩn hóa những phần lặp lại có ý nghĩa kỹ thuật và giữ lại quyền quyết định đối với hành vi sản phẩm. Platform nên cung cấp đường đi mặc định tốt, còn ứng dụng có thể mở rộng trong phạm vi được kiểm soát khi có yêu cầu hợp lệ.
+### Trả về kết quả rõ nhưng không chiếm quyền ứng dụng
 
-## 8. Thiết kế hợp đồng giữa platform và application
+Một API provisioning có thể trả:
 
-Ranh giới chỉ có tác dụng khi hai bên hiểu cách sử dụng và trách nhiệm của nhau. Một năng lực platform nên có hợp đồng thể hiện:
+~~~json
+{
+  "requestId": "req-demo-814",
+  "status": "succeeded",
+  "serviceId": "order-processing-api",
+  "environment": "staging",
+  "resources": {
+    "databaseId": "pg-stg-814",
+    "queueId": "mq-stg-814",
+    "secretRef": "secret://team-orders/order-processing-api"
+  },
+  "links": {
+    "catalog": "https://platform.example.org/catalog/order-processing-api",
+    "deployment": "https://platform.example.org/deployments/dep-814"
+  }
+}
+~~~
 
-- **Giao diện sử dụng:** API, CLI, portal, template hoặc cấu hình mà nhóm ứng dụng dùng để yêu cầu năng lực.
-- **Đầu vào và đầu ra:** tham số được hỗ trợ, tài nguyên hoặc trạng thái được tạo ra, định dạng metadata và lỗi có thể gặp.
-- **Mặc định và giới hạn:** quota, cấu hình chuẩn, vùng được phép, thời gian cung cấp và điều kiện sử dụng.
-- **Chính sách:** kiểm tra bắt buộc, quyền truy cập, yêu cầu bảo mật và cách xin ngoại lệ.
-- **Vận hành:** owner của năng lực, SLO, kênh hỗ trợ, thông báo thay đổi và quy trình xử lý sự cố.
-- **Khả năng mở rộng:** điểm cấu hình, plugin hoặc cơ chế bổ sung hành vi mà không làm mất tính nhất quán của nền tảng.
+Các URL và định danh chỉ là ví dụ. Platform công bố **tài nguyên và trạng thái sử dụng được**; application team phát triển **mô hình dữ liệu, logic xử lý đơn hàng và API nghiệp vụ** trên những tài nguyên đó.
 
-Ví dụ, self-service API tạo database cần công bố loại database hỗ trợ, kích thước được phép, cách đặt tên, chính sách backup, thời gian cấp phát và cách thu hồi. Ứng dụng cung cấp tên service, môi trường, nhu cầu dung lượng và cấu hình nghiệp vụ liên quan. API không nên yêu cầu nhóm ứng dụng biết chi tiết nội bộ của từng cluster hoặc tự quản lý credential của control plane.
+## 8. Abstraction: che bớt chi tiết, không che quyền quyết định quan trọng
 
-Hợp đồng cũng cần nói rõ điều gì xảy ra khi một yêu cầu thất bại, tài nguyên bị xóa hoặc phiên bản API thay đổi. Nếu giao diện platform thay đổi mà không có lộ trình tương thích, nhiều nhóm ứng dụng có thể bị ảnh hưởng cùng lúc.
+Một IDP có thể che cụ thể tên cluster, namespace, module IaC, câu lệnh tạo secret hoặc pipeline nội bộ. Developer muốn “PostgreSQL staging plan small” chứ không nhất thiết phải nhớ provider API hoặc từng tham số Terraform.
 
-## 9. Mô hình ownership và vận hành
+Nhưng abstraction cần giữ lại **những thông tin thay đổi hành vi hoặc rủi ro ứng dụng**:
 
-Phân định trách nhiệm cần được phản ánh trong cách tổ chức làm việc. Platform team chịu trách nhiệm về sản phẩm platform: mức độ sẵn sàng của các năng lực dùng chung, trải nghiệm self-service, tài liệu, hỗ trợ và vòng đời các API/template. Application team chịu trách nhiệm về service và kết quả nghiệp vụ: tính đúng đắn, SLO, bảo mật theo domain, dữ liệu và phản ứng khi service gặp sự cố.
+| Có thể được nền tảng chọn mặc định | Cần ứng dụng hiểu hoặc quyết định |
+| --- | --- |
+| Quy tắc đặt tên namespace và nhãn chi phí. | Mức tải và yêu cầu độ trễ của dịch vụ. |
+| Cơ chế cấp workload identity mặc định. | Những external service hoặc dataset mà nghiệp vụ cần truy cập. |
+| Cách gắn telemetry collector. | SLI nghiệp vụ và sự kiện nào cần quan sát. |
+| Pipeline build/container registry phù hợp. | Cách chạy kiểm thử domain, migration và phát hành tính năng. |
+| Cấu hình TLS và network baseline. | Khu vực lưu trữ dữ liệu bắt buộc, mức độ nhạy cảm, yêu cầu cô lập. |
+| Profile backup mặc định của plan. | RPO/RTO theo tác động nghiệp vụ, lưu giữ/xóa dữ liệu theo quy định. |
 
-| Hoạt động | Platform team | Application team |
-|---|---|---|
-| Thiết kế template | Thiết kế và duy trì template chuẩn | Đề xuất nhu cầu, sử dụng và phản hồi |
-| Tạo service | Cung cấp workflow và tự động hóa | Khai báo mục đích, owner, domain và mã nguồn |
-| Cấp tài nguyên | Vận hành control plane và chính sách cấp phát | Chọn nhu cầu, cấu hình và sử dụng tài nguyên |
-| Triển khai | Duy trì pipeline và cơ chế triển khai chung | Kiểm thử, phê duyệt và phát hành ứng dụng |
-| Bảo mật | Cung cấp guardrail và cơ chế kiểm soát | Xử lý quyền và dữ liệu theo nghiệp vụ |
-| Sự cố | Khắc phục lỗi năng lực platform | Khắc phục lỗi logic và vận hành service |
-| Thay đổi API platform | Công bố phiên bản, tương thích và lộ trình chuyển đổi | Nâng cấp consumer theo hướng dẫn |
-| Đo lường | Theo dõi độ tin cậy và trải nghiệm platform | Theo dõi kết quả và SLO ứng dụng |
+**Abstraction tốt làm giảm quyết định không cần thiết**, không làm biến mất những quyết định mà ứng dụng phải chịu trách nhiệm.
 
-Trong một sự cố có nhiều lớp, hai nhóm cần phối hợp theo bằng chứng. Ví dụ, request thất bại có thể bắt nguồn từ runtime, network, database, cấu hình secret hoặc logic xử lý. Catalog, tracing và runbook giúp xác định owner và lần theo dependency. Mỗi nhóm điều tra phần mình sở hữu, chia sẻ thông tin và cùng khôi phục dịch vụ.
+### Paved road và escape hatch
 
-Không nên hiểu rằng platform team chịu trách nhiệm cho mọi ứng dụng chỉ vì ứng dụng chạy trên platform. Đồng thời, platform team phải chịu trách nhiệm thực chất cho các năng lực mà họ công bố. Nếu pipeline chung hỏng hoặc API cấp phát không hoạt động, nhóm ứng dụng không thể tự sửa phần control plane mà không có quyền và kiến thức phù hợp.
+**Golden path** nên tối ưu cho những workload phổ biến. Một batch job cần xử lý GPU hoặc một dịch vụ chịu yêu cầu cách ly đặc biệt có thể không phù hợp với template HTTP tiêu chuẩn.
 
-## 10. Những sai lầm khi đặt ranh giới
+Khi đó cần cơ chế **ngoại lệ có kiểm soát**: yêu cầu mở rộng plan, capability riêng, mô hình tự vận hành được giám sát hoặc đánh giá kiến trúc/bảo mật. Ép tất cả nhóm vào cùng một mẫu thường dẫn đến “đường ngầm” và cấu hình ngoài quản trị.
 
-### 10.1. Đưa logic nghiệp vụ vào platform
+## 9. Cơ sở dữ liệu: platform sở hữu hạ tầng, ứng dụng sở hữu ý nghĩa dữ liệu
 
-Nếu platform bắt đầu chứa quy tắc giá, phê duyệt, thanh toán hoặc trạng thái đơn hàng, nó sẽ phụ thuộc vào một domain cụ thể. Các nhóm khác phải mang theo logic không liên quan hoặc yêu cầu platform hỗ trợ nhiều biến thể. Platform dần trở thành một ứng dụng nghiệp vụ khó phát triển và khó sở hữu.
+Ranh giới dữ liệu là nơi có rủi ro cao khi phân công sai.
 
-### 10.2. Mỗi nhóm tự xây mọi năng lực kỹ thuật
+| Hoạt động | Trách nhiệm thường thuộc platform/DB operations | Trách nhiệm thường thuộc application/domain |
+| --- | --- | --- |
+| Provision instance | Cấp máy/dịch vụ, network, backup, encryption, IAM, monitoring theo plan. | Khai báo nhu cầu, mức tải, vùng dữ liệu, owner và ràng buộc nghiệp vụ. |
+| Thiết kế schema | Có thể cung cấp công cụ migration, quy tắc naming và an toàn thay đổi. | Bảng, khóa, quan hệ dữ liệu và tính đúng domain. |
+| Migration | Cung cấp pipeline, cơ chế kiểm tra, thực thi và log. | Viết/kiểm thử migration, tính tương thích schema và khả năng rollback nghiệp vụ. |
+| Backup/restore | Công cụ tạo backup, snapshot, phục hồi và kiểm tra định kỳ. | Xác định RPO/RTO phù hợp, xác nhận tính đúng dữ liệu sau phục hồi. |
+| Data retention | Cung cấp TTL, policy engine, thao tác xóa/ẩn danh hóa khi có hợp đồng. | Phân loại dữ liệu, thời hạn lưu thực tế, quy tắc pháp lý/nghiệp vụ và xử lý yêu cầu dữ liệu. |
+| Query performance | Theo dõi tài nguyên, thông số DB, cảnh báo, khuyến nghị. | Thiết kế truy vấn, index, transaction, truy cập dữ liệu và kiểm thử tải. |
+| Xóa tài nguyên | Kiểm tra quyền, backup, dependency và vòng đời ở platform. | Xác nhận không còn dữ liệu cần giữ, các consumer và tác động nghiệp vụ. |
 
-Nếu mỗi nhóm tự tạo pipeline, cách quản lý secret, dashboard và cơ chế cấp tài nguyên, tổ chức sẽ có nhiều biến thể khó kiểm soát. Những khác biệt không tạo ra giá trị sản phẩm làm tăng chi phí bảo trì và rủi ro bảo mật.
+Nếu một developer yêu cầu backup 7 ngày nhưng quy trình nghiệp vụ đòi hỏi giữ hồ sơ dài hơn, platform không thể tự đoán nghĩa vụ dữ liệu. Ngược lại, nhóm ứng dụng cũng không nên tự vô hiệu hóa mã hóa hoặc backup để giảm chi phí khi các kiểm soát chung là bắt buộc.
 
-### 10.3. Chuẩn hóa quá mức
+### Trường hợp cơ sở dữ liệu dùng chung
 
-Không phải mọi service đều có cùng tải, yêu cầu độ trễ, mức độ quan trọng hoặc quy định dữ liệu. Một template duy nhất với cấu hình cứng có thể không đáp ứng được workload đặc thù. Nền tảng nên cung cấp lựa chọn có giới hạn và điểm mở rộng được quản lý, kèm tiêu chí rõ ràng.
+Một database có thể phục vụ nhiều service hoặc team. **Owner tài nguyên**, **owner schema**, **consumer**, **quyền truy cập** và **người chấp thuận xóa** có thể khác nhau. Service catalog nên biểu diễn các quan hệ này; decommission workflow không được xóa database chỉ vì service tạo yêu cầu đầu tiên bị ngừng.
 
-### 10.4. Nhầm lẫn giữa cơ chế và quyết định
+## 10. Bảo mật: guardrail chung và kiểm soát nghiệp vụ
 
-Một API gateway có thể thực thi rate limit, nhưng ngưỡng phù hợp với một API nghiệp vụ phụ thuộc vào năng lực xử lý và hợp đồng sản phẩm. Platform có thể cung cấp cơ chế đặt ngưỡng; nhóm ứng dụng xác định giá trị phù hợp, trong khuôn khổ chính sách chung.
+Security cũng có hai lớp quyết định:
 
-### 10.5. Không xác định owner cho vùng giao nhau
+**Platform/shared security controls** bảo vệ hạ tầng và thao tác kỹ thuật: xác thực người gọi API, giới hạn quyền IAM, secrets manager, kiểm tra image, network policy, quota, audit, encryption, chính sách vùng dữ liệu.
 
-Nếu không rõ ai chịu trách nhiệm về cảnh báo, dữ liệu hoặc thay đổi cấu hình, sự cố dễ bị chuyển qua lại giữa các nhóm. Mỗi năng lực cần owner chính, kênh phối hợp và quy trình chuyển giao rõ ràng.
+**Application/domain security controls** bảo vệ hành vi của sản phẩm: người dùng cuối nào được xem đơn hàng, ai được hoàn tiền, khách hàng nào được truy cập hợp đồng, bản ghi nào bị che thông tin, một thao tác có hợp lệ theo trạng thái giao dịch không.
 
-## 11. Tiến hóa ranh giới theo mức trưởng thành
+~~~mermaid
+flowchart LR
+    USER["Developer / Workload"]
+    PAPI["Platform API"]
+    IAM["IAM + policy + quota"]
+    RUNTIME["Runtime / resource"]
+    CLIENT["End-user"]
+    APP["Application API"]
+    DOMAIN["Business authorization + domain rules"]
+    USER --> PAPI --> IAM --> RUNTIME
+    CLIENT --> APP --> DOMAIN
+    APP --> RUNTIME
+~~~
 
-Ranh giới platform/application không phải quyết định bất biến. Khi số lượng nhóm tăng, một nhu cầu ban đầu chỉ xuất hiện ở một ứng dụng có thể trở thành năng lực dùng chung. Ngược lại, một năng lực từng được dùng rộng rãi có thể được thay thế bằng dịch vụ chuyên biệt hoặc giao diện mới.
+Một lời gọi **“Tạo database staging”** cần được platform kiểm quyền theo team và môi trường. Một lời gọi **“Hoàn tiền cho khách hàng”** cần được ứng dụng/domain kiểm tra danh tính, vai trò nghiệp vụ, hạn mức, trạng thái giao dịch và bằng chứng. Không thể thay business authorization bằng quyền truy cập Kubernetes hoặc cloud IAM.
 
-Có thể tiến hóa theo các bước:
+### Chỗ giao nhau cần hợp tác
 
-1. **Quan sát công việc lặp lại:** thu thập các thao tác mà nhiều nhóm phải tự thực hiện, như tạo repository, cấp database, thiết lập pipeline và cấu hình telemetry.
-2. **Xác định phần chung:** tìm phần có thể chuẩn hóa mà không đưa quy tắc domain vào platform.
-3. **Thử nghiệm với một nhóm người dùng:** xây template hoặc self-service workflow nhỏ, lấy phản hồi từ lập trình viên và đo thời gian hoàn thành.
-4. **Công bố hợp đồng và ownership:** xác định API, cấu hình, chính sách, SLO, hỗ trợ và lộ trình thay đổi.
-5. **Mở rộng có kiểm soát:** thêm lựa chọn khi có nhu cầu thực tế, theo dõi mức sử dụng và loại bỏ những đường đi cũ khi đã có lộ trình chuyển đổi.
-6. **Đánh giá lại ranh giới:** kiểm tra xem năng lực có còn phục vụ nhiều nhóm hay đã trở thành logic đặc thù của một sản phẩm.
+- Platform cung cấp **workload identity** và kết nối tới hệ thống danh tính.
+- Ứng dụng xác định **quyền dữ liệu và giao dịch** của người dùng cuối.
+- Security team đặt tiêu chuẩn kiểm soát tối thiểu, phân loại dữ liệu và đánh giá ngoại lệ.
+- Platform cưỡng chế control ở backend/IAM/runtime; application cưỡng chế kiểm tra domain trong API/logic của mình.
 
-Mức trưởng thành không chỉ được đo bằng số lượng dịch vụ platform cung cấp. Một năng lực có ít tính năng nhưng ổn định, dễ dùng và được nhiều nhóm tin cậy có thể tạo ra giá trị lớn hơn một portal chứa nhiều workflow nhưng khó hiểu và thiếu owner.
+**Không nên cho rằng ẩn nút trong portal là đủ**: những chính sách quan trọng phải được cưỡng chế tại điểm có thẩm quyền.
 
-## 12. Đo lường hiệu quả của sự phân định
+## 11. Quan sát và độ tin cậy: primitive chung, SLO theo ngữ cảnh
 
-Để biết ranh giới có hợp lý hay không, cần quan sát cả kết quả của platform và kết quả của application.
+IDP có thể cung cấp instrumentation mặc định, đường tới logs, metrics, traces, dashboard template, alert framework, health checks và rollout safety. Nhưng mục tiêu độ tin cậy thực tế phải bám vào **hành vi người dùng** của từng ứng dụng.
 
-**Đối với platform**, có thể đo:
+| Chủ đề | Nền tảng dùng chung | Nhóm ứng dụng/domain |
+| --- | --- | --- |
+| Telemetry | Collector, sampling policy cơ bản, lưu trữ, dashboard mẫu. | Business metrics, custom traces, nhãn domain, loại dữ liệu nhạy cảm cần loại khỏi logs. |
+| Health | Readiness/liveness template, rollout gates, runtime telemetry. | Điều kiện sẵn sàng thực sự của ứng dụng, dependency nào quan trọng và khi nào không nên nhận traffic. |
+| SLO | Công cụ tính SLI/SLO, alert routing, error-budget dashboard. | Chọn SLI/SLO từ nhu cầu người dùng và mức quan trọng của dịch vụ. |
+| Incident | Catalog owner, on-call integration, runbook template, hạ tầng phục hồi. | Chẩn đoán code/business data, quyết định mitigation/rollback theo rủi ro sản phẩm. |
+| Capacity | Resource plan, quota, autoscaling capability, báo cáo. | Performance profile, thử tải, dự báo tăng trưởng nghiệp vụ. |
+| Platform SLO | Độ tin cậy provisioning API, workflow engine, catalog, CI/CD dùng chung. | Không mặc nhiên chịu trách nhiệm SLA của mọi dịch vụ chạy trên nền tảng. |
 
-- Thời gian từ yêu cầu tạo service đến khi có repository và môi trường phát triển hoạt động.
-- Tỷ lệ workflow self-service hoàn tất mà không cần can thiệp thủ công.
-- Tỷ lệ sử dụng template và pipeline chuẩn.
-- Độ sẵn sàng, thời gian phản hồi và tỷ lệ lỗi của API platform.
-- Số lỗi cấu hình hoặc vi phạm guardrail được phát hiện trước khi triển khai.
-- Mức hài lòng và thời gian lập trình viên dành cho các công việc nền tảng.
+### Hai SLO khác nhau
 
-**Đối với application**, có thể đo:
+Một IDP có thể đặt mục tiêu rằng **99,9% yêu cầu provisioning hợp lệ** được tiếp nhận đúng hợp đồng trong một cửa sổ nhất định. Một ứng dụng orders-api có thể đặt mục tiêu riêng về **tỷ lệ request đặt hàng thành công**. Hai SLO có tác động qua lại nhưng không thể thay thế nhau.
 
-- Thời gian đưa thay đổi nghiệp vụ đến production.
-- Tỷ lệ phát hành thành công và tần suất triển khai.
-- SLO về độ sẵn sàng, độ trễ và tỷ lệ lỗi của service.
-- Chỉ số kết quả nghiệp vụ như tỷ lệ checkout thành công hoặc thời gian xử lý đơn hàng.
-- Thời gian khôi phục và tỷ lệ sự cố do thay đổi.
-- Chi phí vận hành trên mỗi giao dịch hoặc đơn vị giá trị phù hợp.
+Khi platform API hoạt động bình thường mà orders-api trả lỗi tính toán giá, đó không phải bằng chứng platform đã thất bại. Ngược lại, orders-api có thể đang phục vụ request tốt trong khi workflow tạo service mới bị gián đoạn; khi ấy platform có vấn đề dù ứng dụng hiện tại vẫn ổn.
 
-Khi thời gian tạo service giảm nhưng tỷ lệ sự cố tăng, có thể nền tảng đang tối ưu tốc độ mà thiếu guardrail hoặc hướng dẫn vận hành. Khi platform có nhiều tính năng nhưng lập trình viên vẫn tự tạo pipeline và secret integration, giao diện hoặc hợp đồng có thể chưa đáp ứng nhu cầu thực tế. Các chỉ số cần được đọc cùng nhau để tìm nguyên nhân thay vì tối ưu một con số riêng lẻ.
+## 12. Ranh giới thay đổi trong vòng đời: tạo, triển khai, chạy, ngừng hoạt động
 
-## 13. Nguyên tắc thực hành
+Một cách thực tế để phân định trách nhiệm là xem **ai quyết định, ai thực thi và ai chịu trách nhiệm** theo từng thời điểm.
 
-- Platform sở hữu năng lực dùng chung và trải nghiệm mà lập trình viên sử dụng để tạo, triển khai và vận hành service.
-- Application sở hữu quy tắc domain, dữ liệu nghiệp vụ, hợp đồng chức năng và kết quả sản phẩm.
-- Platform cung cấp cơ chế bảo mật, quan sát, độ tin cậy và chi phí; ứng dụng áp dụng chúng theo ngữ cảnh và chịu trách nhiệm về hành vi của service.
-- Mỗi năng lực cần có hợp đồng sử dụng, owner, giới hạn, SLO và lộ trình thay đổi.
-- Chuẩn hóa những phần lặp lại có ích; cho phép khác biệt có lý do và có kiểm soát.
-- Khi một nhu cầu trở nên phổ biến, đánh giá khả năng đưa phần cơ chế chung vào platform mà vẫn giữ quyết định nghiệp vụ ở ứng dụng.
-- Đo cả trải nghiệm lập trình viên, độ tin cậy của platform và kết quả của ứng dụng để điều chỉnh ranh giới.
+~~~mermaid
+sequenceDiagram
+    actor Dev as Application Developer
+    participant API as Platform API
+    participant Pol as Platform Policy
+    participant W as Platform Workflow
+    participant Infra as CI-CD / IaC / Runtime
+    participant Obs as Logs / Metrics / Catalog
 
-Ranh giới tốt giúp platform trở thành sản phẩm nội bộ đáng tin cậy và giúp các nhóm ứng dụng giữ quyền làm chủ domain của mình. Nền tảng cung cấp những năng lực kỹ thuật có thể tái sử dụng qua service catalog, template, self-service API, guardrail và công cụ vận hành. Ứng dụng kết hợp các năng lực đó để thực hiện logic nghiệp vụ, đáp ứng yêu cầu khách hàng và chịu trách nhiệm về chất lượng dịch vụ. Khi hai phía có hợp đồng và ownership rõ ràng, tổ chức có thể mở rộng số lượng nhóm và dịch vụ mà không nhân bản mọi công việc nền tảng hoặc tập trung toàn bộ quyết định sản phẩm vào một đội ngũ.
+    Dev->>API: Chọn template, owner và staging
+    API->>Pol: Kiểm tra quyền, quota, môi trường
+    alt Không hợp lệ
+      Pol-->>API: Từ chối + lý do
+      API-->>Dev: Cách sửa hoặc xin ngoại lệ
+    else Được phép
+      Pol-->>API: Cho phép
+      API->>W: Tạo workflow run có request ID
+      API-->>Dev: Accepted + trạng thái
+      W->>Infra: Tạo repo, cấp resource và deploy
+      Infra-->>W: Trạng thái theo bước
+      W->>Obs: Đăng ký service, owner, dashboard
+      W-->>API: Kết quả verified
+      API-->>Dev: Repo, endpoint, resource và logs
+      Dev->>Dev: Xây domain logic, test và quyết định release
+      Dev->>API: Yêu cầu deploy version mới
+      API->>Pol: Kiểm tra policy phát hành
+      API->>W: Rollout version đã được duyệt
+      W->>Infra: Triển khai và kiểm tra readiness
+      Infra-->>W: Deployment healthy hoặc failed
+      W-->>Dev: Status và đường phục hồi
+    end
+~~~
 
+Trong mô hình này:
+
+**Lúc tạo**, platform quyết định cơ chế khởi tạo và thực thi theo hợp đồng; application chọn đúng workload, owner và những tham số có ý nghĩa đối với dịch vụ.
+
+**Lúc phát triển**, application sở hữu code, schema, kiểm thử domain và cách xử lý dữ liệu; platform hỗ trợ pipeline, môi trường, identity và các công cụ.
+
+**Lúc triển khai**, application chịu trách nhiệm quyết định phát hành và ảnh hưởng sản phẩm; platform cung cấp cơ chế rollout/rollback và cưỡng chế guardrails chung.
+
+**Lúc vận hành**, hai bên phối hợp theo nguyên nhân sự cố và hợp đồng hỗ trợ. Nếu lỗi code/logic, application dẫn dắt; nếu workflow cấp resource hoặc runtime dùng chung lỗi, platform dẫn dắt; SRE/security tham gia theo vai trò đã thỏa thuận.
+
+**Lúc ngừng hoạt động**, application xác nhận tác động nghiệp vụ, dữ liệu cần giữ và consumer; platform cung cấp workflow thu hồi, kiểm tra dependency, backup, quyền và audit.
+
+## 13. Một ma trận trách nhiệm để tránh “đẩy ticket”
+
+Các chữ **C** (chủ trách nhiệm), **H** (hợp tác), **T** (thụ hưởng/sử dụng) trong bảng sau chỉ là ký hiệu giảng giải, không phải mẫu RACI bắt buộc. Với mỗi tổ chức phải phân công một owner thực sự theo từng capability và workload.
+
+| Hoạt động | Application team | Platform team | SRE / Security |
+| --- | --- | --- | --- |
+| Thiết kế domain API và business rule | **C** | T | H khi liên quan yêu cầu tin cậy/bảo mật |
+| Định nghĩa input/output của self-service capability | H | **C** | H |
+| Cấp database theo plan chuẩn | T: khai báo nhu cầu, owner, dữ liệu | **C:** provisioning và hỗ trợ | H: backup, security, capacity |
+| Quyết định schema và migration nghiệp vụ | **C** | H: cung cấp tooling | H khi rủi ro lớn |
+| Cung cấp runtime và CI/CD dùng chung | T, đồng sở hữu kiểm thử ứng dụng | **C** theo hợp đồng | H |
+| Định nghĩa SLO ứng dụng | **C** | H: dashboard và telemetry | H: phương pháp reliability |
+| Sự cố platform API/runner/IaC chung | T: mô tả ảnh hưởng | **C** | H |
+| Sự cố do tính sai giá/đơn hàng | **C** | H nếu lỗi có liên quan nền tảng | H |
+| Chính sách bảo mật tối thiểu | Tuân thủ và cung cấp ngữ cảnh | C: tích hợp cơ chế thực thi | **C/H:** security định nghĩa control |
+| Decommission service và dữ liệu | **C:** xác nhận nghiệp vụ và retention | **C:** thực thi workflow thu hồi kỹ thuật | H |
+
+Những trường có nhiều chữ “C” phải được làm rõ bằng **loại trách nhiệm khác nhau**: application có trách nhiệm **quyết định nghiệp vụ**, platform chịu trách nhiệm **thực hiện an toàn thao tác kỹ thuật**. Cần ghi chúng thành câu cụ thể trong tài liệu, không chỉ dùng chữ viết tắt.
+
+### Cách xác định trách nhiệm trong một sự cố
+
+Ví dụ staging deploy của orders-api thất bại. Không nên mặc định “có Kubernetes nên platform phải xử lý” hoặc “code của ứng dụng nên application tự xử lý mọi thứ”.
+
+Hãy xác định:
+
+1. **Lỗi phát sinh ở đâu?** Pipeline runner, container registry, policy, image, runtime quota, health check hay logic ứng dụng?
+2. **Ai sở hữu thành phần lỗi?** Runner dùng chung thuộc platform; migration và mã xử lý đơn hàng thuộc application.
+3. **Ai có quyền khôi phục?** Có thể cần platform sửa quota và application sửa cấu hình hoặc rollback phiên bản.
+4. **Ai giao tiếp với người bị ảnh hưởng?** Theo incident ownership, không phụ thuộc vào người đầu tiên nhận ticket.
+
+Đội cùng điều tra khi chưa có dữ liệu, nhưng phân quyền xử lý theo **nguyên nhân**, không theo cảm giác rằng một loại công cụ “thuộc DevOps”.
+
+## 14. Đánh giá một khả năng mới nên ở đâu
+
+Khi đề xuất đưa một chức năng vào IDP, có thể dùng **bảy tiêu chí**:
+
+| Tiêu chí | Câu hỏi | Tín hiệu nên đưa vào platform | Tín hiệu nên để ứng dụng/domain sở hữu |
+| --- | --- | --- | --- |
+| **Khả năng dùng lại** | Nhiều nhóm có cùng nhu cầu về cơ chế không? | Cùng loại provisioning, telemetry, rollout. | Chỉ một miền có quy tắc riêng. |
+| **Phụ thuộc domain** | Có cần hiểu hành vi khách hàng để quyết định đúng không? | Không cần, chỉ cần metadata kỹ thuật. | Cần định nghĩa order/payment/fulfillment. |
+| **Chuẩn hóa** | Có hợp đồng và giá trị mặc định đủ ổn định không? | Input/output, plan, quota, lỗi rõ. | Quyết định thường thay đổi theo chiến lược sản phẩm. |
+| **Kinh tế quy mô** | Làm dùng chung giúp giảm tổng chi phí không? | Giảm nhiều pipeline/CLI/script trùng nhau. | Tập trung hóa tạo nhiều ngoại lệ hơn lợi ích. |
+| **Rủi ro** | Có cần control chung được cưỡng chế? | IAM, audit, encryption, network baseline. | Quyết định chấp nhận giao dịch của khách hàng. |
+| **Tốc độ thay đổi** | Tính năng được thay đổi đồng bộ hay độc lập? | Cơ chế chung có thể version và hỗ trợ. | Domain cần phát hành độc lập theo roadmap. |
+| **Ownership vận hành** | Ai có đủ ngữ cảnh và khả năng hỗ trợ? | Platform có thể cam kết SLO, runbook và hỗ trợ. | Chỉ domain owner hiểu tính đúng của kết quả. |
+
+### Sơ đồ ra quyết định tham khảo
+
+~~~mermaid
+flowchart TD
+    NEED["Nhu cầu mới"]
+    Q1{"Có đòi hỏi hiểu business rules?"}
+    DOM["Application hoặc shared domain service sở hữu"]
+    Q2{"Lặp lại ở nhiều team và chuẩn hóa được?"}
+    APP["Application giữ; platform có thể cung cấp primitives"]
+    Q3{"Có contract, owner, quota, policy và lifecycle rõ?"}
+    READY["Xây platform capability có version và support"]
+    DESIGN["Làm rõ contract + thử nghiệm trước khi mở rộng"]
+    NEED --> Q1
+    Q1 -->|"Có"| DOM
+    Q1 -->|"Không, chủ yếu là cơ chế kỹ thuật"| Q2
+    Q2 -->|"Không"| APP
+    Q2 -->|"Có"| Q3
+    Q3 -->|"Có"| READY
+    Q3 -->|"Chưa"| DESIGN
+~~~
+
+Sơ đồ chỉ hỗ trợ thảo luận. Không phải chức năng nào có yếu tố domain cũng hoàn toàn loại khỏi platform: platform có thể cung cấp **điểm mở rộng (extension point)** hoặc framework để ứng dụng cắm logic riêng, nhưng owner domain vẫn kiểm soát ý nghĩa và kiểm thử của logic đó.
+
+## 15. Thiết kế extension points thay vì tích lũy ngoại lệ
+
+Một golden path tốt cung cấp **mặc định tốt và ít lựa chọn**, nhưng có điểm mở rộng cho những nhu cầu hợp lệ.
+
+Ví dụ platform cung cấp deploy workflow chuẩn:
+
+- Build và scan artifact.
+- Kiểm tra service owner, environment, quota, policy.
+- Triển khai theo chiến lược được hỗ trợ.
+- Chờ readiness và gửi telemetry.
+- Trả trạng thái cùng đường rollback.
+
+Ứng dụng có thể cần chạy **database migration** trước rollout, kiểm tra **contract tests** với dịch vụ phụ thuộc hoặc chạy **business smoke tests** sau deploy.
+
+Thay vì platform team viết logic migration theo từng domain, hãy cung cấp một **hook có hợp đồng**: command/image được khai báo, timeout, quyền hạn, đầu ra, retry policy, audit và điều kiện rollback. Application viết nội dung hook và chịu trách nhiệm tính đúng; platform quản lý cách chạy an toàn.
+
+### Ví dụ manifest minh họa
+
+~~~yaml
+# Ví dụ giả định: application tự cung cấp logic smoke test.
+apiVersion: platform.example.org/v1alpha1
+kind: DeploymentRequest
+metadata:
+  name: order-processing-api
+spec:
+  serviceId: order-processing-api
+  environment: staging
+  artifactDigest: "sha256:0123456789abcdef"
+  strategy: rolling
+  checks:
+    - type: standard-readiness
+    - type: application-smoke-test
+      command:
+        - "./scripts/check-order-flow.sh"
+      timeoutSeconds: 120
+~~~
+
+Đoạn code chỉ minh họa ý tưởng interface, không phải schema được hỗ trợ sẵn trong mọi IDP. Platform cần validate command/script và giới hạn quyền của bước mở rộng; application phải viết, review và kiểm thử smoke test. **Không nên chạy mã tùy ý với quyền quản trị cloud** chỉ vì nó được khai báo trong manifest.
+
+### Version và tương thích
+
+Khi template hoặc workflow nâng cấp, platform phải xem những service đã dùng version cũ có bị ảnh hưởng không. Những thay đổi như bỏ trường contract, thay semantics timeout hoặc yêu cầu quyền mới có thể làm hỏng nhiều ứng dụng. Cần có version, thông báo deprecation, thử nghiệm tương thích và đường migration.
+
+## 16. Dấu hiệu nền tảng đã vượt ranh giới
+
+| Dấu hiệu | Tác động | Điều chỉnh |
+| --- | --- | --- |
+| Platform API có trường discount, refund, shipping policy theo từng sản phẩm. | Core platform phụ thuộc vào business rule và roadmap domain. | Chuyển logic sang application/domain service; platform cung cấp primitives. |
+| Mỗi yêu cầu thêm tính năng nghiệp vụ phải sửa template/backend chung. | Nút thắt phát hành và tăng rủi ro liên nhóm. | Cung cấp extension points, library hoặc capability đủ tổng quát. |
+| Platform team quyết định migration schema mà không hiểu dữ liệu. | Rủi ro lỗi logic, mất dữ liệu hoặc tính tương thích. | App owner viết migration, platform cung cấp cơ chế chạy và kiểm soát. |
+| Nền tảng sở hữu mọi alert sản phẩm và phải diễn giải từng chỉ số business. | Alert noise, không có người đủ ngữ cảnh xử lý. | Platform cung cấp observability; domain owner chọn tín hiệu và hành động. |
+| Một bảng quy tắc chung chứa ngoại lệ tên của hàng chục service. | Coupling cao, không thể nâng cấp theo domain độc lập. | Định nghĩa profiles dùng chung và phần mở rộng có chủ. |
+| Platform nhận mọi incident khi một ứng dụng chạy trên Kubernetes. | Đội nền tảng quá tải, trách nhiệm ứng dụng mờ. | Phân quyền điều tra theo nguyên nhân và runbook. |
+
+### Dấu hiệu platform còn quá mỏng
+
+| Dấu hiệu | Hệ quả | Khả năng nên chuẩn hóa |
+| --- | --- | --- |
+| Mỗi team tự viết pipeline gần giống nhau. | Lặp lại và khó áp chính sách mới. | Reusable CI templates và deployment capability. |
+| Tạo staging database vẫn phải gửi nhiều ticket. | Chờ và thiếu trạng thái. | Self-service provisioning theo plan/quota. |
+| Mọi service có cấu hình logging/health khác nhau. | Khó chẩn đoán và hỗ trợ. | Telemetry và health defaults. |
+| Không biết ai sở hữu repository hoặc database. | Khó điều tra, tài nguyên mồ côi. | Service catalog và resource ownership metadata. |
+| Quyền được cấp thủ công qua chat không có audit. | Rủi ro sai quyền và khó truy vết. | Identity, IAM và approval workflow được quản lý. |
+
+Ranh giới tối ưu thường được khám phá **dần dần qua hành trình và dữ liệu sử dụng**, không chỉ bằng việc phân định trên giấy.
+
+## 17. Đo tác động của ranh giới rõ ràng
+
+Phân quyền trách nhiệm không chỉ để đẹp sơ đồ tổ chức; nó cần giúp developer **tự chủ hơn** mà không làm giảm an toàn hay khả năng vận hành.
+
+| Góc đo | Chỉ số tham khảo | Điều cần hiểu |
+| --- | --- | --- |
+| **Self-service** | Tỷ lệ tạo service, provisioning, deploy hoàn thành không cần ticket thủ công. | Platform có giải quyết công việc lặp lại không? |
+| **Time to first deployment** | p50/p90 thời gian từ yêu cầu hợp lệ đến deployment đầu tiên đạt tiêu chí. | Golden path có giảm thời gian chờ không? |
+| **Application autonomy** | Số thay đổi domain có thể phát hành độc lập, số lần chờ platform cho tính năng nghiệp vụ. | Ranh giới có tạo coupling và bottleneck không? |
+| **Platform support load** | Tỷ lệ ticket lặp, thời gian hỗ trợ và lỗi capability. | Đội platform có thời gian phát triển sản phẩm thay vì chỉ xử lý yêu cầu? |
+| **Reliability** | API/workflow success rate, SLO của platform và service theo owner. | Cả hai lớp có được vận hành đúng cam kết? |
+| **Guardrail compliance** | Resource có owner, IAM đúng, audit đầy đủ, quota/backup hợp lệ. | Self-service có giữ an toàn không? |
+| **Cognitive load / DX** | Khảo sát mức dễ sử dụng, số công cụ/bước cần nhớ cho hành trình. | Developer có tập trung nhiều hơn vào domain không? |
+| **Cost / resource lifecycle** | Tài nguyên mồ côi, chi phí không gắn owner, tỷ lệ thu hồi đúng. | Trách nhiệm tài nguyên có rõ không? |
+
+Chỉ số cần được tính **theo loại hành trình và môi trường**. Ví dụ database staging tự phục vụ khác production có dữ liệu nhạy cảm; không nên coi phê duyệt bắt buộc là một sự cố trải nghiệm chỉ vì nó làm tăng thời gian.
+
+### Hai phép đo bổ trợ
+
+**Đo platform tốt:** một developer có thể khởi tạo service từ template, có database và deploy staging bằng API với thời gian chờ thấp và kết quả đúng chính sách.
+
+**Đo application tự chủ:** cùng developer đó có thể thêm quy tắc xử lý đơn hàng, kiểm thử domain, triển khai và khôi phục bản phát hành **mà không phải yêu cầu platform team viết hoặc phê duyệt business logic**.
+
+Nếu kết quả thứ nhất cải thiện nhưng kết quả thứ hai xấu đi, nền tảng có thể đang tạo phụ thuộc mới thay cho những phụ thuộc cũ.
+
+## 18. Cách thiết lập ranh giới trong tổ chức
+
+Một phương pháp thực hành gồm sáu bước:
+
+1. **Chọn hành trình cụ thể.** Ví dụ “tạo HTTP service với PostgreSQL staging và triển khai phiên bản đầu tiên”.
+2. **Tách quyết định kỹ thuật chung khỏi quyết định domain.** Ghi những bước cần hiểu nghiệp vụ và những bước có thể chuẩn hóa dựa trên metadata.
+3. **Xác định ownership và source of truth.** Ai sở hữu service, database, deployment, IAM policy, schema dữ liệu, SLO và business rules?
+4. **Thiết kế capability contract.** Chỉ đưa input kỹ thuật cần thiết vào platform API, định nghĩa output, trạng thái, lỗi, retry, policy, audit và lifecycle.
+5. **Chọn extension points.** Để nhóm ứng dụng đưa logic đặc thù vào workflow qua interface có giới hạn, có version và có khả năng kiểm tra.
+6. **Đo và điều chỉnh.** Theo dõi lead time, support load, số lần handoff, tỷ lệ tự phục vụ, độ tin cậy và mức độc lập phát hành của application.
+
+### Bảng thỏa thuận tối thiểu
+
+| Hạng mục | Câu hỏi phải được ghi rõ |
+| --- | --- |
+| **Capability owner** | Ai chịu trách nhiệm API, template, workflow và tính sẵn sàng? |
+| **Service owner** | Ai chịu trách nhiệm logic, dữ liệu, SLO và tác động tới người dùng? |
+| **Policy authority** | Ai định nghĩa guardrails và quyết định ngoại lệ? |
+| **Input/output contract** | Developer khai báo gì; khi nào kết quả usable? |
+| **Failure escalation** | Lỗi code, policy, runtime, cloud hoặc API được chuyển tới đâu? |
+| **Change management** | Ai được thay contract; version cũ được hỗ trợ và nâng cấp thế nào? |
+| **Decommission** | Ai xác nhận dữ liệu/dependency, ai thực hiện thu hồi và audit? |
+
+Thỏa thuận trách nhiệm cần dễ tìm trong catalog, tài liệu capability và runbook. Nếu chỉ ghi trong sơ đồ tổ chức không được duy trì, khi xảy ra sự cố người dùng vẫn có thể bị chuyển qua lại.
+
+## 19. Bài tập tình huống: một nền tảng bắt đầu ôm quá nhiều việc
+
+Tổ chức A có một IDP cho sáu nhóm ứng dụng. Platform team xây template HTTP service, API cấp PostgreSQL và deploy staging khá tốt. Sau đó, để “chuẩn hóa mọi thứ”, họ thêm các tham số vào workflow tạo service:
+
+- Hạn mức hoàn tiền cho nhóm thanh toán.
+- Điều kiện xác nhận đơn hàng cho nhóm thương mại.
+- Quy tắc phân loại khách hàng VIP.
+- Lịch đối soát kế toán theo khu vực.
+
+Mỗi khi đội nghiệp vụ thay đổi chính sách, platform team phải chỉnh API và redeploy workflow chung. Đồng thời, một số service vẫn tự tạo secret không theo chuẩn và phải yêu cầu SRE qua chat để bật dashboard.
+
+**Yêu cầu:**
+
+1. Phân loại các tính năng trên thành **platform capabilities**, **application/domain responsibilities** và **các vấn đề giao thoa**.
+2. Giải thích vì sao tham số hoàn tiền/đối soát đặt trong API tạo service làm tăng coupling và rủi ro phát hành.
+3. Thiết kế lại một yêu cầu tạo HTTP service chỉ có metadata kỹ thuật: owner, environment, template, plan, workload identity và observability.
+4. Đề xuất extension point cho smoke test hoặc migration mà không yêu cầu platform team hiểu ngữ nghĩa nghiệp vụ.
+5. Phân định trách nhiệm khi (a) provisioning PostgreSQL lỗi; (b) mã ứng dụng tính sai tiền; (c) token workload bị cấp quá quyền; (d) dashboard thiếu business metric quan trọng.
+6. Chọn bốn chỉ số để chứng minh nền tảng bớt nhận ticket lặp và nhóm ứng dụng phát hành domain logic độc lập hơn.
+7. Nêu trường hợp một **shared domain service** thực sự hợp lý, và giải thích vì sao nó vẫn không phải là chức năng core IDP.
+
+**Tiêu chí đánh giá:** lời giải tốt chỉ ra **ai có ngữ cảnh ra quyết định**, **hợp đồng nào phải ổn định**, **cơ chế nào dùng chung**, **cách bảo vệ khỏi cấu hình nguy hiểm** và **ai chịu trách nhiệm vận hành sau khi tạo**.
+
+## 20. Ghi nhớ
+
+- **IDP** là sản phẩm nội bộ cung cấp service catalog, templates, golden paths, self-service API, guardrails và cơ chế vận hành; mục tiêu là giúp developer tập trung vào giá trị sản phẩm.
+- **Nền tảng sở hữu cơ chế kỹ thuật dùng chung** như provisioning, runtime, deployment, identity, telemetry primitives và lifecycle trong phạm vi hợp đồng đã công bố.
+- **Nhóm ứng dụng/domain sở hữu business logic** như quy tắc giao dịch, mô hình dữ liệu, semantics API, kiểm thử nghiệp vụ và quyết định sản phẩm.
+- **Dịch vụ domain dùng chung không tự động là platform capability.** Cần phân biệt hợp đồng nghiệp vụ với hợp đồng kỹ thuật và owner tương ứng.
+- **Abstraction tốt** che chi tiết không cần thiết nhưng giữ các lựa chọn tác động đến hành vi, bảo mật và độ tin cậy. Golden path có mặc định tốt và đường ngoại lệ rõ ràng.
+- **Guardrails thuộc nhiều lớp**: nền tảng cưỡng chế quyền/quota/IaC, ứng dụng kiểm soát authorization và invariant nghiệp vụ; các bên phối hợp khi rủi ro giao nhau.
+- **Ranh giới đúng có thể đo** qua tỷ lệ tự phục vụ, thời gian triển khai, mức độc lập thay đổi domain, độ tin cậy, support load và compliance.
+
+**Câu hỏi tự ôn tập:** Nếu application team muốn thêm quy tắc “đơn hàng trên một ngưỡng tiền phải được phê duyệt” và đồng thời cần một PostgreSQL production mới, **đội nào nên sở hữu từng quyết định**, platform API phải nhận dữ liệu gì, những guardrails nào cần cưỡng chế và làm sao triển khai thay đổi mà không biến IDP thành nơi chứa business rules?

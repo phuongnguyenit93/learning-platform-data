@@ -1,625 +1,891 @@
 # Gửi lại yêu cầu gây tạo trùng do thiếu kiểm soát lũy đẳng
 
-Trong Internal Developer Platform (IDP), developer thường khởi chạy các thao tác có side effect như tạo service, repository, namespace, database, secret reference hoặc deployment. Một request có thể mất nhiều giây hoặc vài phút để hoàn tất vì phải gọi nhiều hệ thống. Nếu trình duyệt, SDK, API gateway hoặc worker không nhận được response đúng hạn, chúng có thể gửi lại request. Khi server không nhận diện được đây là lần gửi lại của cùng một ý định, mỗi lần retry có thể tạo thêm một resource hoặc thực hiện lại một hành động đã thành công.
+> **Chương:** Sai lầm và sự cố  
+> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM  
+> **Bối cảnh:** Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua service catalog, template, self-service API, policy guardrails và golden paths. Provisioning thường đi qua API, queue, worker và provider bất đồng bộ. Khi client timeout, người dùng refresh hoặc gửi lại request vì không biết lần trước đã được xử lý chưa. Nếu platform không kiểm soát lũy đẳng, một ý định tạo service/database/namespace có thể sinh nhiều resource, nhiều chi phí và nhiều side effects. Idempotency giúp cùng một ý định được xử lý an toàn qua retry và delivery lặp.
 
-Sự cố này thường xuất hiện sau một timeout tưởng như vô hại: provider đã tạo database nhưng response bị mất; client gửi lại request; IDP tạo database thứ hai. Một workflow khác có thể tạo hai repository, hai namespace, hai deployment hoặc ghi nhận hai lần chi phí. Developer nhìn thấy trạng thái không nhất quán, platform team phải dọn resource trùng và đôi khi không thể xác định resource nào đang được ứng dụng sử dụng.
+## 1. Dấu hiệu: một lần bấm tạo ra hai hoặc nhiều tài nguyên
 
-Idempotency (tính lũy đẳng) là thuộc tính giúp một ý định được thực hiện nhiều lần nhưng tạo ra hiệu lực tương đương một lần theo contract. Bài viết phân tích cách sự cố phát sinh, dấu hiệu nhận biết, tác động, nguyên nhân gốc, cách thiết kế idempotency key và deduplication, xử lý side effect ở provider, ứng phó khi resource trùng đã xuất hiện và kiểm thử để ngăn tái diễn. Ví dụ xuyên suốt là thao tác tạo `ledger-api` qua golden path của IDP.
+Developer nhấn “Create database”. Portal quay vòng lâu rồi báo timeout. Developer không biết request đã tới server hay chưa nên bấm lại. Lần thứ hai trả 202 và portal hiển thị operation thành công. Vài phút sau, hai database cùng tên gần giống nhau xuất hiện trong cloud account; một database có backup policy, database còn lại thì không. Catalog chỉ tham chiếu một resource và chi phí phát sinh gấp đôi.
 
-## Sự cố điển hình: một thao tác tạo ra hai resource
+Những biểu hiện thường gặp:
 
-Developer mở portal và chọn tạo service `ledger-api` trong project `payments`, environment `staging`. IDP nhận request, tạo operation và gọi cloud API để provision database. Cloud provider tạo database thành công, nhưng response bị chậm hoặc mất trên đường truyền. API của IDP chờ quá timeout và trả lỗi cho trình duyệt. Người dùng nghĩ thao tác chưa được thực hiện nên bấm “Create” lần nữa. Nếu request thứ hai không mang định danh của cùng ý định, IDP có thể tạo operation mới và yêu cầu provider tạo database thứ hai.
+- Một lần submit tạo nhiều operation cho cùng ý định.
+- Refresh trang làm request create được gửi lại.
+- Client retry sau timeout dù server đã persist operation.
+- Queue redelivery khiến worker gọi provider create lần nữa.
+- Hai worker đồng thời xử lý cùng request.
+- Provider response bị mất nên adapter không biết resource đã tạo.
+- Browser double-click tạo hai idempotency contexts khác nhau.
+- API gateway retry POST mà không có contract idempotency.
+- Developer tạo lại resource vì portal không hiển thị trạng thái cũ.
+- Resource trùng tên nhưng khác ID, khác owner hoặc khác cấu hình.
+- Cleanup xóa nhầm resource đang được workload khác sử dụng.
+- Billing tăng dù catalog chỉ ghi nhận một resource.
 
-### Timeline minh họa
+Vấn đề không nằm ở việc người dùng bấm nhiều lần. Hệ thống phân tán có thể giao lại request, message hoặc callback; response có thể mất dù side effect đã xảy ra. API provisioning phải thiết kế để retry không làm lặp side effect ngoài ý muốn.
 
-```mermaid
+**Idempotency biến retry từ hành động rủi ro thành cơ chế phục hồi có kiểm soát.**
+
+## 2. Idempotency, retry và deduplication giải quyết vấn đề khác nhau
+
+Các thuật ngữ này liên quan nhưng không thay thế nhau.
+
+| Khái niệm | Câu hỏi | Cơ chế |
+|---|---|---|
+| Retry | Có nên thử lại thao tác? | Policy phân loại lỗi, backoff, deadline |
+| Deduplication | Event/request này đã thấy chưa? | Event ID, unique key, inbox/dedup store |
+| Idempotency | Thực hiện cùng ý định nhiều lần có tạo cùng kết quả logic không? | Stable key, atomic record, deterministic behavior |
+| Reconciliation | Side effect trước đó đã xảy ra chưa? | Lookup provider và so sánh desired/observed |
+| Compensation | Làm gì khi workflow đã tạo side effect một phần? | Action bù trừ có authorization |
+
+### Retry không tự an toàn
+
+Retry chỉ lặp lời gọi. Nếu endpoint create không idempotent, retry có thể tạo thêm resource. Nếu provider outcome chưa rõ, cần reconcile trước khi retry.
+
+### Deduplication không đủ cho mọi trường hợp
+
+Dedup event ID ngăn xử lý lại cùng message, nhưng hai request khác event ID vẫn có thể biểu diễn cùng một ý định. Idempotency cần định danh ý định nghiệp vụ và xử lý đồng thời.
+
+### Idempotency không có nghĩa bỏ qua mọi request sau
+
+Cùng key và cùng payload nên trả lại kết quả của operation đã có. Cùng key nhưng payload khác phải được phát hiện là conflict; không âm thầm trả kết quả cũ cho một yêu cầu khác.
+
+## 3. Vì sao response có thể mất trong khi side effect đã xảy ra?
+
+Một request đi qua nhiều thành phần. Không có một transaction nguyên tử bao trùm browser, gateway, IDP database, queue, worker và provider.
+
+### Kịch bản timeout kinh điển
+
+~~~mermaid
 sequenceDiagram
-    participant D as Developer browser
+    participant C as Client
     participant A as IDP API
-    participant W as Workflow worker
-    participant P as Cloud provider
-    D->>A: POST create database
-    A->>W: Start operation A
-    W->>P: Create database
-    P-->>W: Database db-101 created
-    Note over W,A: Response bị mất hoặc worker timeout trước khi lưu kết quả
-    A-->>D: 504 Gateway Timeout
-    D->>A: POST create database lần nữa
-    A->>W: Start operation B
-    W->>P: Create database
-    P-->>W: Database db-202 created
-    W-->>A: Operation B succeeded
-    A-->>D: 202/200 với db-202
-    Note over P: db-101 và db-202 cùng tồn tại
-```
+    participant DB as Operation Store
+    participant W as Worker
+    participant P as Provider
+    C->>A: POST create
+    A->>DB: Persist operation
+    DB-->>A: Commit
+    A-->>C: 202 Accepted
+    C--xA: Response lost / client timeout
+    W->>P: Create resource
+    P-->>W: Resource created
+    W->>DB: Store provider resource ID
+    Note over C: Client cannot know whether first request succeeded
+    C->>A: Retry POST
+    A->>DB: Lookup idempotency key
+    DB-->>A: Existing operation
+    A-->>C: Same operation ID and current state
+~~~
 
-Điểm quan trọng là timeout chỉ cho biết caller không nhận được kết quả trong thời gian chờ. Nó không chứng minh provider chưa thực hiện side effect. Nếu lần đầu đã tạo resource, request gửi lại có thể biến một lỗi giao tiếp thành duplicate resource.
+Client chỉ biết response không tới. Nó không biết server chưa nhận, đã persist, đã enqueue, provider đã tạo resource hay worker đã cập nhật operation.
 
-### Tác động có thể xảy ra
+### Ambiguous outcome
 
-- Hai repository hoặc service catalog entry cùng đại diện cho một ý định.
-- Hai database, bucket, namespace hoặc load balancer làm tăng chi phí.
-- Secret, service account hoặc credential được tạo nhiều lần.
-- Pipeline và webhook chạy hai lần, gây deploy cạnh tranh hoặc notification trùng.
-- Hai resource có cấu hình khác nhau khiến ứng dụng kết nối nhầm endpoint.
-- Quota bị tiêu thụ hai lần và các workflow sau bị từ chối.
-- Cleanup xóa nhầm resource đang được ứng dụng sử dụng.
-- Dashboard báo thành công nhưng inventory, billing và catalog không thống nhất.
+Sau timeout ở provider boundary, kết quả có thể là:
+- Request chưa tới provider.
+- Provider từ chối trước side effect.
+- Provider đã nhận nhưng đang xử lý.
+- Resource đã tạo, response bị mất.
+- Resource tạo một phần rồi provider lỗi.
+- Provider đã hoàn tất nhưng inventory chưa nhất quán.
 
-Tác động không chỉ là lãng phí tài nguyên. Duplicate có thể tạo rủi ro dữ liệu, quyền truy cập, tính toàn vẹn và khả năng phục hồi của service.
+Không thể phân loại mọi timeout thành failure. Cần giữ trạng thái Unknown/Reconciling cho tới khi có evidence.
 
-## Vì sao retry lại tạo ra side effect thứ hai?
+## 4. API create phải hỗ trợ idempotency key
 
-Retry là cơ chế bình thường trong hệ thống phân tán. Mạng có thể mất gói, process có thể restart, response có thể đến muộn và queue có thể giao lại message. Vấn đề xuất hiện khi mỗi lần nhận request đều được coi là một ý định mới.
+Client tạo một key ổn định cho một ý định nghiệp vụ và gửi key đó trên mọi lần retry.
 
-### Timeout tạo ra trạng thái không rõ kết quả
+### Request tham khảo
 
-Sau timeout, caller thường không biết request:
-
-- chưa tới server;
-- tới server nhưng chưa bắt đầu xử lý;
-- đã được chấp nhận và đang chạy;
-- đã thực hiện side effect nhưng chưa lưu kết quả;
-- đã hoàn tất nhưng response bị mất;
-- thất bại trước khi tạo side effect.
-
-Các trường hợp này cần cách xử lý khác nhau. Nếu caller mặc định timeout đồng nghĩa thất bại và gửi một request mới, server có thể lặp lại side effect đã thành công.
-
-### Các tầng retry có thể cộng dồn
-
-Một journey tạo service có thể có retry ở nhiều tầng:
-
-| Tầng | Vì sao retry | Nguy cơ nếu thiếu deduplication |
-| --- | --- | --- |
-| Browser/UI | Người dùng bấm lại sau khi spinner lâu | Tạo operation thứ hai |
-| SDK/client | Network timeout hoặc connection reset | Gửi lại request mà không giữ cùng key |
-| API gateway | Retry upstream khi timeout/5xx | API nhận nhiều request tương đương |
-| Workflow engine | Worker mất heartbeat hoặc lease hết hạn | Step chạy lại sau side effect |
-| Message broker | At-least-once delivery | Consumer xử lý cùng message nhiều lần |
-| Provider client | SDK tự retry create call | Tạo resource trùng nếu provider không idempotent |
-
-Nếu mỗi tầng retry độc lập, số lần gọi thực tế có thể lớn hơn số lần người dùng nhìn thấy. Cần xác định tầng nào chịu trách nhiệm retry, truyền cùng operation identity và giới hạn retry budget.
-
-### Duplicate request khác với hai ý định hợp lệ
-
-Hai request có payload giống nhau chưa chắc là duplicate. Developer có thể chủ ý tạo hai database độc lập với cùng cấu hình hoặc tạo hai môi trường khác nhau. Hệ thống cần biết chúng có thuộc cùng một ý định hay không.
-
-Idempotency key nhận diện một ý định cụ thể. Business uniqueness constraint bảo vệ invariant như “mỗi project chỉ có một service với slug `ledger-api`”. Hai cơ chế này bổ sung cho nhau:
-
-- cùng key và cùng payload: cùng một operation;
-- cùng key nhưng payload khác: conflict;
-- key khác và business identity khác: có thể là hai ý định hợp lệ;
-- key khác nhưng vi phạm uniqueness rule: từ chối hoặc trả resource hiện có theo contract.
-
-## Idempotency nghĩa là gì trong API self-service?
-
-Một thao tác idempotent có thể được gọi nhiều lần với cùng định danh ý định mà không tạo thêm hiệu lực ngoài kết quả đã xác định. Response không nhất thiết giống byte-for-byte: lần đầu có thể trả `ACCEPTED`, lần sau trả `RUNNING` hoặc `SUCCEEDED`, nhưng cả hai phải trỏ về cùng operation.
-
-### Idempotency key
-
-Client tạo một key duy nhất cho mỗi ý định nghiệp vụ và giữ nguyên key khi retry. Ví dụ:
-
-```http
-POST /v1/projects/payments/services
-Idempotency-Key: create-ledger-api-staging-2026-001
+~~~http
+POST /v1/databases
+Idempotency-Key: 7f3a9c2e-9d4f-4c21-a65e-3b2f6a1e9c10
 Content-Type: application/json
-```
+~~~
 
-```json
+~~~json
 {
-  "serviceName": "ledger-api",
+  "serviceId": "svc-invoice-api",
   "environment": "staging",
-  "templateVersion": "2.4.1",
-  "ownerTeam": "payments-platform"
+  "profile": "managed-postgres-private",
+  "name": "orders"
 }
-```
+~~~
 
-Nếu response bị timeout, client gửi lại đúng request với cùng `Idempotency-Key`. Server tìm record đã lưu và trả về operation ban đầu thay vì tạo operation mới.
+### Contract cần quy định
 
-Key phải được tạo trước lần gửi đầu tiên. Không tạo key mới cho mỗi retry. Không dùng timestamp ngẫu nhiên ở mỗi lần gửi lại, vì như vậy server không thể nhận ra cùng ý định.
+- Header/field chứa idempotency key và format hợp lệ.
+- Scope của key: tenant, principal, operation type hoặc endpoint.
+- Request fingerprint dùng để phát hiện payload khác.
+- Thời gian lưu key và kết quả.
+- Hành vi khi key mới, key trùng cùng payload, key trùng payload khác.
+- Hành vi khi operation đang chạy, đã hoàn tất hoặc thất bại.
+- Hành vi khi key hết hạn.
+- Authorization khi replay hoặc query operation.
+- Response status/body có nhất quán không.
+- Cách xử lý provider idempotency và unknown outcome.
 
-### Scope của key
+### Trả cùng operation reference
 
-Key nên được ràng buộc với principal/tenant và loại operation để tránh va chạm hoặc rò rỉ kết quả giữa người dùng:
+Nếu key đã được dùng với cùng request fingerprint, API trả operation ID cũ và trạng thái hiện tại. Không tạo operation mới chỉ vì client gửi lại.
 
-`scope = tenant + principal + operation_type + idempotency_key`
+## 5. Chọn key theo ý định nghiệp vụ, không theo từng lần bấm
 
-Tùy contract, scope có thể dùng tenant và operation type thay vì principal nếu một team có nhiều actor được phép tiếp tục cùng operation. Quy tắc phải nhất quán và được kiểm tra authorization trước khi trả lại operation cũ.
+Key phải được tạo một lần cho logical action và được giữ qua các lần retry.
 
-Không nên dùng key toàn cục không có scope. Hai tenant cùng dùng chuỗi `create-service-001` không được nhìn thấy hoặc dùng chung operation của nhau.
+### Nguồn tạo key
 
-### Request fingerprint
+- Client sinh UUID khi user bắt đầu một lần submit và lưu cho đến khi có kết quả rõ.
+- Server tạo key khi tiếp nhận một workflow đã được định danh trước.
+- SDK/CLI tạo key và giữ trong retry context.
+- Platform phát operation token khi client đã có draft/request ID ổn định.
 
-Server tính fingerprint từ payload đã canonicalize. Nếu cùng key được dùng với payload khác, trả `409 Conflict` thay vì âm thầm trả kết quả của request trước hoặc thay đổi operation đang chạy.
+### Không tạo key mới mỗi lần retry
 
-Ví dụ:
+Nếu browser refresh làm frontend tạo UUID mới, server sẽ thấy request mới. Key cần được lưu trong client state/draft hoặc do server cấp trước; khi user chủ động bắt đầu một ý định khác, tạo key mới.
 
-- lần đầu: `serviceName=ledger-api`, `environment=staging`;
-- lần sau cùng key: `serviceName=ledger-api`, `environment=production`.
+### Key không phải business ID
 
-Đây là hai nội dung khác nhau. Server cần từ chối reuse key và yêu cầu client tạo key mới cho ý định mới.
+Idempotency key nhận diện một lần intent submission trong một scope/time window. Service ID hoặc resource name có lifecycle dài hơn và có thể được dùng để tìm resource, nhưng không nên mặc nhiên thay thế key. Hai lần update hợp lệ trên cùng service cần hai operation khác nhau.
 
-Canonicalization phải ổn định: thứ tự field trong JSON không làm fingerprint thay đổi; giá trị mặc định, normalization tên và kiểu dữ liệu cần được xử lý theo contract. Không đưa secret raw vào fingerprint log; dùng hash hoặc reference an toàn.
+## 6. Scope key: tránh collision và replay giữa tenant/principal
 
-## Lưu idempotency record một cách nguyên tử
+Một key chỉ có ý nghĩa trong phạm vi được định nghĩa. Cùng chuỗi key từ hai tenant khác nhau không nên trỏ tới cùng operation.
 
-Server cần ghi idempotency key và operation trong storage bền vững. Nếu chỉ lưu key trong bộ nhớ process, restart hoặc request tới instance khác có thể tạo duplicate.
+### Scope gợi ý
 
-### Các field cần lưu
+- Tenant/account/project.
+- Authenticated principal hoặc authorized client.
+- Operation type/capability.
+- API version hoặc resource namespace khi semantics khác nhau.
+
+### Unique constraint
+
+Có thể định nghĩa unique key trên tuple `(tenant_id, principal_scope, operation_type, idempotency_key)`. Chọn principal scope cần cân nhắc delegation: nếu user submit thay team, retry từ workload/SDK hợp lệ có thể phải resolve cùng authorized client scope. Scope phải rõ trong contract và test.
+
+### Không dùng key làm credential
+
+Key không phải bearer token và không chứng minh quyền xem operation. Mọi replay/status lookup vẫn phải authenticate và authorize caller theo tenant, resource và operation scope.
+
+## 7. Request fingerprint: cùng key phải đại diện cùng nội dung
+
+Nếu cùng idempotency key được gửi với payload khác, API cần phát hiện thay đổi. Nếu không, server có thể trả operation cũ cho một yêu cầu mới hoặc áp dụng nhầm cấu hình.
+
+### Fingerprint cần canonicalize
+
+Tạo hash từ các field có ý nghĩa nghiệp vụ:
+- Resource type và capability.
+- Target service, tenant và environment.
+- Resource name/profile/region.
+- Configuration intent đã normalize.
+- Requested dependencies và policy-relevant options.
+
+Loại khỏi fingerprint các field thay đổi theo từng lần gửi nhưng không làm đổi ý định:
+- Request timestamp.
+- Trace/correlation ID.
+- Retry counter.
+- Client IP/user-agent nếu không phải policy input.
+- Field presentation như locale.
+
+### Canonicalization
+
+Chuẩn hóa JSON field order, default values, enum casing, whitespace và representation của số/units trước khi hash. Phải xác định semantics của omitted field so với explicit default. Nếu không, hai payload logic giống nhau có thể bị coi là khác.
+
+### Conflict response
+
+Cùng key nhưng fingerprint khác nên trả conflict (ví dụ 409) với reason code `IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST`. Không tiết lộ payload cũ nhạy cảm; có thể hướng dẫn tạo key mới nếu đây thực sự là ý định mới.
+
+## 8. Persistence phải atomic với việc claim key
+
+Kiểm tra key rồi mới insert operation bằng hai thao tác không có transaction/unique constraint tạo race condition.
+
+### Race condition
+
+Hai request đồng thời cùng key:
+1. Request A lookup và không thấy key.
+2. Request B lookup và cũng không thấy key.
+3. Cả hai tạo operation.
+4. Hai worker thực thi provider create.
+5. Hai resource được tạo.
+
+### Cách xử lý
+
+- Unique constraint ở datastore cho scope + key.
+- Insert idempotency record và operation trong một transaction.
+- Lưu request fingerprint và operation ID cùng commit.
+- Khi insert conflict, đọc record đã tồn tại và so sánh fingerprint.
+- Chỉ một operation được quyền khởi chạy side effect.
+- Dùng state/version guard khi claim step.
+
+### Tránh check-then-act
+
+Một mutex trong memory không đủ khi API chạy nhiều replicas hoặc process restart. Distributed lock có thể bổ sung, nhưng unique constraint và transactional state mới là nguồn bảo đảm bền vững.
+
+
+### Ví dụ transaction tạo operation
+
+~~~sql
+BEGIN;
+
+INSERT INTO idempotency_records (
+  tenant_id, principal_scope, operation_type,
+  idempotency_key, request_fingerprint, operation_id,
+  state, created_at, expires_at
+)
+VALUES (
+  :tenant, :principal, 'database.create',
+  :key, :fingerprint, :operation_id,
+  'ACCEPTED', CURRENT_TIMESTAMP, :expires_at
+);
+
+INSERT INTO operations (
+  operation_id, tenant_id, operation_type, state, state_version
+)
+VALUES (
+  :operation_id, :tenant, 'database.create', 'QUEUED', 1
+);
+
+INSERT INTO outbox_events (
+  event_id, aggregate_id, event_type, payload
+)
+VALUES (
+  :event_id, :operation_id, 'ProvisionDatabaseRequested', :payload
+);
+
+COMMIT;
+~~~
+
+Unique constraint trên scope/key là điểm quyết định khi hai transaction chạy đồng thời. Transaction thua unique conflict sẽ đọc record đã commit, so fingerprint và trả operation canonical. Nếu insert operation hoặc outbox lỗi, toàn bộ transaction rollback nên API không trả Accepted.
+
+Ví dụ trên minh họa boundary; schema, isolation level và cú pháp cần điều chỉnh theo datastore. Không dùng một distributed lock có TTL làm bằng chứng duy nhất rằng side effect chỉ chạy một lần.
+
+
+## 9. Idempotency record cần lưu gì?
+
+Record phải đủ để nhận diện request cũ, trả kết quả ổn định và xử lý operation chưa hoàn tất.
 
 | Field | Mục đích |
-| --- | --- |
-| `scope` | Tenant/principal/operation boundary |
-| `idempotency_key_hash` | Key đã chuẩn hóa hoặc hash an toàn |
-| `request_fingerprint` | Phát hiện reuse key với payload khác |
-| `operation_id` | Liên kết tới workflow duy nhất |
-| `state` | IN_PROGRESS, COMPLETED, FAILED hoặc OUTCOME_UNKNOWN theo contract |
-| `response_reference` | Kết quả có thể replay hoặc operation status URL |
-| `created_at` / `expires_at` | Retention và TTL |
-| `owner/tenant` | Authorization và audit |
+|---|---|
+| tenant/principal scope | Phân vùng key |
+| operationType | Phân biệt semantics |
+| idempotencyKey | Key do client/server cấp |
+| requestFingerprint | Xác nhận payload tương đương |
+| operationId | Operation canonical |
+| initialResponse/status | Replay response contract |
+| createdAt/expiresAt | Retention window |
+| state/version | Xử lý concurrency |
+| resourceRefs | Liên kết side effects |
+| lastOutcome/responseRef | Trả trạng thái đã biết |
+| source/client metadata | Điều tra và abuse detection |
 
-Tạo unique constraint trên `(scope, idempotency_key_hash)`. Đây là lớp bảo vệ cạnh tranh khi hai request cùng đến gần như đồng thời.
+Không cần lưu raw secret/token hoặc toàn bộ payload nhạy cảm trong idempotency store. Có thể lưu normalized safe fields, digest và reference tới request record được bảo vệ.
 
-### Luồng xử lý minh họa
+### Không xóa record khi operation còn chạy
 
-```text
-handle(request, principal):
-    scope = build_scope(principal, request.operation_type)
-    key = hash(request.idempotency_key)
-    fingerprint = hash(canonicalize(request.payload))
+TTL không được xóa key trong khi operation đang Pending/Running/Unknown. Nếu record bị purge sớm, retry có thể tạo operation mới trong lúc side effect đầu tiên chưa rõ.
 
-    begin transaction
-      existing = find(scope, key)
+## 10. Replay response phải nhất quán và có authorization
 
-      if existing exists:
-        if existing.fingerprint != fingerprint:
-          rollback
-          return 409 IDEMPOTENCY_KEY_REUSED
+Khi cùng key được gửi lại, API nên trả cùng operation reference. Nhưng body có thể phản ánh trạng thái mới nhất nếu contract định nghĩa như vậy.
 
-        authorize(principal, existing.operation_id)
-        result = load_current_operation(existing.operation_id)
-        commit
-        return result
+### Hai mẫu response hợp lệ
 
-      operation = insert_operation(state="ACCEPTED")
-      insert_idempotency_record(
-        scope, key, fingerprint, operation.id, state="IN_PROGRESS"
-      )
-      insert_outbox_event(operation.id)
-    commit
+- **Replay original response:** trả status/body ban đầu, kèm operation URL để query state.
+- **Replay current operation view:** trả operation ID cũ cùng current state.
 
-    return 202 with operation.id
-```
+Chọn một mẫu và document rõ. Không trả 202 trong lần đầu rồi 201 trong lần replay nếu điều đó khiến client hiểu là resource vừa được tạo lần hai.
 
-Đoạn pseudocode mô tả nguyên tắc. Khi hai request đồng thời cùng tìm thấy chưa có record, unique constraint chỉ cho phép một insert thành công. Request còn lại cần bắt unique conflict, đọc record vừa commit và trả operation hiện có.
+### Authorization vẫn bắt buộc
 
-### Transactional outbox
+Trước khi trả lại operation ID/resource reference:
+- Authenticate caller.
+- Kiểm tra tenant/principal scope.
+- Authorize xem operation và resource.
+- Redact fields theo quyền.
+- Audit replay/status access khi cần.
 
-Nếu API commit operation trong database rồi mới publish queue message, có thể xảy ra trường hợp operation được lưu nhưng message không được gửi. Ngược lại, message có thể được gửi trước khi transaction commit. Transactional outbox ghi operation và event vào cùng transaction; publisher riêng gửi event sau.
+Biết idempotency key không cấp quyền truy cập dữ liệu hoặc resource.
 
-Outbox publisher vẫn có thể gửi trùng nếu crash sau publish nhưng trước khi đánh dấu đã gửi. Vì vậy consumer cần inbox/deduplication và handler idempotent. Outbox giúp tránh mất event giữa database và broker, không tự bảo đảm exactly-once end-to-end.
+## 11. TTL và retention: giữ key đủ lâu cho toàn bộ retry window
 
-## Xử lý trạng thái operation khi request được gửi lại
+Idempotency record phải tồn tại lâu hơn khoảng thời gian client, gateway, queue và provider có thể retry hoặc trả kết quả muộn. TTL quá ngắn làm mất khả năng nhận diện request cũ.
 
-API cần có contract rõ cho từng trạng thái của key đã tồn tại.
+### Xác định retention window
 
-| Record hiện có | Request cùng key/payload | Response phù hợp |
-| --- | --- | --- |
-| IN_PROGRESS | Operation đang chạy | Trả cùng `operation_id`, status URL và trạng thái hiện tại |
-| COMPLETED | Operation đã hoàn tất | Trả kết quả đã lưu hoặc resource reference cũ |
-| FAILED | Operation đã thất bại | Trả failure đã ghi nhận; retry mới cần policy rõ |
-| OUTCOME_UNKNOWN | Side effect có thể đã xảy ra nhưng chưa xác minh | Trả trạng thái đang reconciliation, không tạo side effect mới |
-| Key hết hạn | Record không còn trong dedup window | Hành vi theo retention contract; business uniqueness vẫn cần bảo vệ |
-| Fingerprint mismatch | Payload khác với lần đầu | `409 Conflict` |
+Xem xét:
+- Thời gian client retry và thời gian người dùng có thể quay lại trang.
+- Gateway/proxy retry window.
+- Queue retention, visibility timeout và DLQ replay.
+- Provider operation duration và eventual consistency.
+- Workflow deadline và manual recovery window.
+- Business risk nếu resource bị tạo trùng.
 
-Không xóa idempotency record đang chạy hoặc có outcome chưa rõ. Nếu record bị xóa trong khi resource đã tạo nhưng chưa được ghi nhận, retry muộn có thể tạo duplicate.
+### Hết hạn không có nghĩa quên side effect
 
-### Failed có thể retry như thế nào?
+Sau khi key hết hạn, resource có thể vẫn tồn tại. Cần lưu operation/resource mapping lâu hơn idempotency response cache khi cần audit và reconciliation. Có thể purge response body nhưng giữ compact tombstone gồm key digest, fingerprint, operation/resource references và expiry marker theo policy.
 
-Phải phân biệt thất bại chắc chắn trước side effect với thất bại không rõ kết quả:
+### Không tái sử dụng key
 
-- Validation fail trước khi gọi provider: có thể trả lỗi cố định; request đã sửa payload là ý định mới và cần key mới.
-- Provider từ chối chắc chắn, chưa tạo resource: có thể cho phép retry theo contract.
-- Timeout sau khi gửi create: outcome chưa rõ; cần query/reconcile trước khi thử lại.
-- Resource đã tạo nhưng bước sau thất bại: giữ operation và resource reference; tiếp tục hoặc compensation theo policy.
+Client không nên tái sử dụng key cũ cho ý định mới. Server nên định nghĩa behavior khi key hết hạn và tránh trường hợp key cũ được dùng lại trong khi operation cũ vẫn còn side effect. Với destructive/high-cost operations, retention cần đủ dài hoặc có business-level uniqueness guard.
 
-Không dùng một trạng thái `FAILED` chung cho mọi tình huống nếu hệ thống vẫn chưa biết side effect có xảy ra hay không.
+## 12. Xử lý request đồng thời và double-submit
 
-### Retention và TTL
+Double-click hoặc nhiều tab có thể gửi cùng một intent gần như đồng thời. UI disable nút submit giúp giảm lỗi, nhưng không phải cơ chế correctness.
 
-TTL phải dài hơn cửa sổ retry thực tế của browser, SDK, gateway và workflow. Với operation provisioning lâu dài, giữ key mapping ít nhất trong vòng đời operation và một khoảng bảo vệ sau khi terminal. Nếu thao tác có nguy cơ tạo resource đắt tiền, business uniqueness record có thể cần giữ lâu hơn idempotency record.
+### Server-side concurrency control
 
-TTL quá ngắn làm retry muộn trở thành request mới. TTL vô hạn không phải lúc nào cũng cần thiết và có thể làm storage tăng liên tục. Chọn retention dựa trên contract, hậu quả duplicate, khả năng tìm lại resource và yêu cầu audit.
+- Unique constraint cho idempotency scope.
+- Transactional insert cho key + operation.
+- Compare-and-swap/state version khi claim operation.
+- Per-resource lock khi provider yêu cầu serialize.
+- Worker lease và fencing token.
+- Atomic state transition trước khi gọi side effect.
 
-## Idempotency phải bao phủ side effect ở provider
+### Một request thắng, request còn lại replay
 
-Chỉ deduplicate ở HTTP API là chưa đủ. Worker có thể nhận cùng message nhiều lần hoặc crash sau khi provider tạo resource nhưng trước khi lưu kết quả.
+Khi hai request cùng key tới đồng thời:
+1. Một transaction tạo idempotency record và operation.
+2. Transaction còn lại gặp unique conflict.
+3. Server đọc record đã commit.
+4. So sánh fingerprint và authorization scope.
+5. Trả cùng operation reference nếu request tương đương.
+6. Trả conflict nếu payload khác.
 
-### Các lớp bảo vệ side effect
+### UI vẫn cần chống thao tác nhầm
 
-1. **Provider idempotency token:** truyền token ổn định nếu API provider hỗ trợ.
-2. **Deterministic resource key:** dùng tên/reference duy nhất theo service, project và environment.
-3. **Create-if-absent:** provider hoặc storage layer thực hiện atomic create.
-4. **External operation lookup:** query operation/resource theo client token hoặc request reference.
-5. **Checkpoint:** lưu provider resource ID sau khi xác minh postcondition.
-6. **Reconciliation:** đối chiếu desired state với resource thực tế trước khi retry.
+Disable submit trong lúc request đang gửi, hiển thị operation ngay khi có response và giữ key trong draft. Nhưng nếu response mất, UI phải cho phép retry cùng key hoặc query operation, không tạo key mới.
 
-Ví dụ key cho database có thể được tạo từ tenant, service ID, environment và resource role. Không chỉ dùng display name nếu tên có thể được tái sử dụng hoặc đổi.
+## 13. Exactly-once là mục tiêu end-to-end khó bảo đảm
 
-### Unknown outcome sau provider timeout
+Queue thường cung cấp at-least-once hoặc at-most-once trong phạm vi cụ thể. Nhiều hệ thống tuyên bố exactly-once nhưng semantics thường chỉ áp dụng trong một transaction boundary.
 
-Khi worker gửi create và timeout:
+### Phân biệt guarantee
 
-- không lập tức gửi create lần nữa với token mới;
-- query provider operation ID nếu đã nhận được;
-- nếu không có operation ID, tìm resource theo deterministic key hoặc client token;
-- nếu provider có eventual consistency, poll theo deadline phù hợp;
-- nếu tìm thấy resource, kiểm tra owner, configuration và creation reference;
-- nếu xác minh không có resource và provider contract cho phép, retry cùng token;
-- nếu vẫn không thể xác định, giữ `OUTCOME_UNKNOWN` và chuyển reconciliation.
+- At-most-once: message không được xử lý lặp, nhưng có thể mất.
+- At-least-once: message được retry cho tới khi ack, có thể duplicate.
+- Effectively-once: delivery có thể lặp nhưng idempotent processing khiến logical side effect chỉ xảy ra một lần.
+- Exactly-once: cần định nghĩa boundary cụ thể; không mặc nhiên bao trùm database, queue và provider API.
 
-Không kết luận “không tồn tại” chỉ vì list API chưa thấy resource ngay sau create. Provider có thể cập nhật inventory trễ.
+### Thiết kế thực tế
 
-### Queue redelivery và checkpoint
+Chấp nhận duplicate delivery, dùng stable event ID, idempotent consumer, transactional state, provider idempotency token và reconciliation. Đừng dựa vào một queue setting để khẳng định resource chỉ được tạo một lần.
 
-Worker nên lưu step result/checkpoint bền vững trước khi acknowledge message. Nếu crash sau checkpoint nhưng trước ack, message có thể được giao lại; consumer đọc checkpoint và không thực hiện side effect lần nữa.
+### Side effect ngoài transaction
 
-Nếu crash sau provider side effect nhưng trước checkpoint, consumer phải dùng provider token/deterministic key/reconciliation để tìm lại resource. Chỉ có message dedup table không đủ nếu external side effect đã xảy ra ngoài transaction.
+Nếu worker ghi database rồi gọi cloud API, không có distributed transaction chung. Nếu cloud create thành công nhưng DB update thất bại, worker retry phải tìm resource đã tạo trước khi gọi create lại. Đây là lý do cần idempotency ở từng boundary.
 
-### Exactly-once không phải giả định mặc định
+## 14. Transactional outbox và inbox pattern
 
-Database, queue và provider thường không cùng một transaction coordinator. Hệ thống thực tế nên giả định at-least-once delivery, thiết kế handler idempotent, lưu state bền vững và reconcile side effect. Cụm từ “exactly once” chỉ nên dùng khi xác định chính xác boundary và guarantee của hệ thống cụ thể.
+Outbox bảo đảm ý định gửi message được lưu cùng transaction nghiệp vụ. Inbox/dedup store giúp consumer ghi nhận message đã xử lý.
 
-## Kết hợp idempotency với business uniqueness
+### Outbox flow
 
-Idempotency key bảo vệ retry của cùng ý định. Business uniqueness bảo vệ quy tắc nghiệp vụ ngay cả khi client tạo key mới hoặc hai actor gửi hai request độc lập.
+1. API mở transaction.
+2. Insert idempotency record.
+3. Insert operation.
+4. Insert outbox event chứa operation reference.
+5. Commit.
+6. Publisher đọc outbox và gửi broker.
+7. Publisher đánh dấu delivered sau acknowledgement.
 
-### Ví dụ invariant
+Nếu transaction commit thất bại, không có Accepted. Nếu broker tạm lỗi sau commit, publisher retry cùng event ID.
 
-Nếu mỗi project chỉ được có một service slug `ledger-api`, có thể enforce:
+### Inbox/consumer flow
 
-```sql
-CREATE UNIQUE INDEX uq_service_project_slug
-ON services(project_id, normalized_slug);
-```
+Consumer xử lý message trong transaction:
+- Insert event ID vào inbox với unique constraint.
+- Kiểm tra operation/step state.
+- Claim step theo version/lease.
+- Persist execution intent/checkpoint.
+- Commit rồi thực hiện side effect theo worker protocol.
 
-Application code có thể kiểm tra trước để đưa thông báo thân thiện, nhưng database unique constraint mới là lớp bảo vệ atomic khi request cạnh tranh.
+Inbox record không thay thế provider idempotency; nó chỉ ngăn cùng event được xử lý logic nhiều lần trong phạm vi consumer store.
 
-### Khi trả resource hiện có
+## 15. Idempotency qua provider boundary
 
-Nếu business contract cho phép “get or create”, request mới có thể trả resource đã tồn tại. Tuy nhiên cần xác minh resource thuộc đúng project, owner và environment. Không tự động gắn một resource có tên giống nhau nhưng khác owner vào operation hiện tại.
+IDP API có thể idempotent nhưng adapter vẫn tạo duplicate nếu gọi provider create nhiều lần. Cần truyền idempotency context xuyên qua từng capability boundary.
 
-Nếu duplicate là xung đột thật, trả `409 Conflict` kèm resource reference mà caller được phép xem và hướng dẫn tiếp theo. Không tiết lộ resource của tenant khác.
+### Ưu tiên theo thứ tự
 
-### Concurrency và unique race
+1. Dùng provider idempotency token nếu API hỗ trợ.
+2. Dùng deterministic client token/resource request ID nếu provider hỗ trợ.
+3. Dùng stable resource name trong đúng namespace và kiểm tra ownership.
+4. Lookup resource theo operation tags/reference trước khi create.
+5. Reconcile unknown outcome trước khi retry.
+6. Nếu không thể xác định outcome, dừng tự động và chuyển manual review.
 
-Hai request khác idempotency key có thể cùng chạy:
+### Giữ provider token ổn định
 
-1. Cả hai cùng đọc “service chưa tồn tại”.
-2. Cả hai cùng gọi create.
-3. Nếu không có unique constraint/provider key, hai resource được tạo.
+Provider idempotency token phải được tạo từ operation/step identity và giữ qua retries. Không tạo token mới mỗi attempt. Lưu provider request ID và token reference trong step record để điều tra.
 
-Kiểm tra trước không thay thế atomic constraint. Dùng unique index, compare-and-swap, lease/fencing hoặc provider-side create-if-absent tùy invariant.
+### Adapter contract
 
-## Phát hiện sự cố duplicate resource
+Adapter cần khai báo idempotency support, token scope, retention, duplicate response semantics, lookup API, consistency window và error mapping. Orchestrator chọn retry behavior theo capability, không giả định mọi provider giống nhau.
 
-Khi duplicate đã xảy ra, việc đầu tiên là xác định phạm vi và ngăn phát sinh thêm. Không xóa ngay resource có vẻ dư thừa trước khi biết resource nào đang được sử dụng.
 
-### Dấu hiệu nhận biết
+### Ví dụ provider token ổn định theo step
 
-- hai operation ID có cùng requester, service, environment và thời điểm gần nhau;
-- nhiều resource có cùng tag/owner/creation intent;
-- provider billing tăng bất thường sau retry/timeout;
-- catalog có entry trùng hoặc một entry không có owner rõ;
-- workflow history có cùng payload nhưng khác operation ID;
-- webhook/pipeline chạy nhiều lần với cùng event intent;
-- queue delivery count hoặc retry count tăng cao;
-- resource inventory khác với catalog desired state.
+~~~text
+logicalOperation = op-271
+stepIdentity = database.create
+providerToken = HMAC(platformKey, tenantId || logicalOperation || stepIdentity)
+~~~
 
-### Correlation cần thu thập
+Token được tạo một lần và persist trong step record. Mọi retry của cùng step dùng lại token. Nếu operation được replan thành một side effect mới, tạo step identity mới theo version/plan revision; không tái sử dụng token cũ cho một ý định khác.
 
-- tenant, principal và request ID;
-- idempotency key fingerprint nếu có;
-- operation ID, step ID, attempt ID;
-- service/project/environment và resource key;
-- provider request/operation/resource ID;
-- event/message ID và delivery count;
-- timestamp theo event time và ingestion time;
-- retry reason, timeout boundary và gateway trace;
-- resource owner, tag, creation time và observed configuration.
+HMAC giúp token không để lộ trực tiếp internal IDs nếu provider logs bị chia sẻ rộng. Key material phải được quản lý riêng và rotation cần giữ khả năng tra cứu token của operation còn active. Không đưa secret key vào client hoặc log.
 
-Không log raw secret hoặc token chỉ để điều tra. Dùng identifier/fingerprint và truy cập evidence theo quyền.
 
-### Phân biệt duplicate thật với resource hợp lệ
+## 16. Deterministic resource identity và ownership tags
 
-Hai resource cùng tên hiển thị có thể thuộc hai environment hoặc hai tenant khác nhau. Trước khi kết luận duplicate, đối chiếu stable ID, scope, owner, creation operation, configuration và usage. Tên giống nhau không đủ để xóa một resource.
+Khi provider không có idempotency token, deterministic naming và resource tags giúp tìm side effect trước đó. Tuy nhiên, tên ổn định không tự bảo đảm không có collision.
 
-## Ứng phó incident khi đã tạo trùng
+### Resource identity
 
-Ứng phó cần vừa dừng lỗi đang tiếp diễn, vừa bảo vệ resource/dữ liệu đã tạo và khôi phục trạng thái nhất quán.
+Có thể derive logical resource key từ tenant, service, environment, capability và logical name. Provider name có thể được tạo từ key đã normalize/hash để đáp ứng giới hạn naming.
 
-### Bước 1: Contain
+### Ownership metadata
 
-- tạm dừng retry tự động hoặc disable workflow/connector đang tạo duplicate nếu cần;
-- bật rate limit/admission control cho operation bị ảnh hưởng;
-- giữ operation log và provider evidence;
-- không xóa resource hoặc xóa idempotency record;
-- thông báo owner/incident channel theo quy trình nội bộ.
+Gắn tags/labels:
+- platform service ID.
+- tenant/environment.
+- operation ID.
+- capability/profile.
+- owner team ID.
+- creation timestamp/template version.
 
-Containment phải giới hạn phạm vi. Không tắt toàn bộ IDP nếu chỉ một operation type bị lỗi và có cách chặn an toàn ở scope nhỏ hơn.
+### Kiểm tra trước khi reuse
 
-### Bước 2: Xác định blast radius
+Nếu resource name đã tồn tại:
+- So sánh tenant, service owner và operation reference.
+- Kiểm tra resource type/profile/configuration.
+- Xác minh provider ID và lifecycle.
+- Reuse chỉ khi resource đúng ownership và desired intent.
+- Nếu khác owner/tenant hoặc config, trả conflict và yêu cầu review.
 
-- tìm các operation cùng fingerprint/payload trong cửa sổ sự cố;
-- tìm resource được tạo từ cùng service/project/environment;
-- kiểm tra nhiều tenant/team có bị ảnh hưởng không;
-- kiểm tra pipeline, secret, IAM role, database và network resource liên quan;
-- xác định resource nào đang được workload tham chiếu;
-- ước lượng cost/quota và rủi ro dữ liệu.
+Không được coi “cùng tên” là “cùng resource”. Tránh takeover hoặc xóa resource của team khác chỉ vì tên trùng.
 
-### Bước 3: Chọn canonical resource
+## 17. Retry policy ở client, SDK, gateway và worker
 
-Xác định resource nào sẽ tiếp tục được sử dụng dựa trên creation operation, owner, state, configuration, data và workload reference. Không chọn chỉ theo timestamp sớm nhất. Resource được tạo đầu tiên có thể đã thất bại một phần hoặc có cấu hình sai.
+Nhiều tầng có thể tự retry. Nếu mỗi tầng retry độc lập mà không chia sẻ key/deadline, số lần gọi provider có thể tăng theo cấp số nhân.
 
-### Bước 4: Reconcile và cleanup có kiểm soát
+### Một retry budget chung
 
-- cập nhật catalog để trỏ tới canonical resource;
-- xác minh application connection và deployment reference;
-- snapshot/backup dữ liệu trước destructive action nếu cần;
-- kiểm tra dependency và consumer trước khi xóa resource dư;
-- revoke credential/role không còn cần;
-- cleanup theo approval và policy;
-- ghi nhận chi phí, quota và adjustment nếu cần.
+- Client gửi cùng idempotency key.
+- SDK retry theo retryable status/network errors.
+- Gateway không retry POST tùy tiện nếu thiếu idempotency contract.
+- Worker retry step theo classification và provider semantics.
+- Reconciler xử lý unknown outcome, không phải một retry loop vô hạn.
+- Tất cả tầng tôn trọng operation deadline và retry budget.
 
-Nếu không thể xác định resource dư một cách an toàn, cô lập và giữ lại để điều tra thay vì xóa mù quáng. Một database trùng có thể đã nhận dữ liệu khác nhau sau khi được tạo.
+### Backoff và jitter
 
-### Bước 5: Restore service và verify
+Dùng exponential backoff có jitter, maximum delay, maximum attempts và overall deadline. Tôn trọng Retry-After. Với quota hard limit, policy denial hoặc validation error, không retry tự động.
 
-- kiểm tra catalog, resource inventory và operation state;
-- xác minh workload kết nối đúng endpoint;
-- chạy smoke test và health check;
-- xác nhận không còn retry loop hoặc duplicate operation;
-- mở lại workflow theo từng bước và theo dõi metrics.
+### Retry không được đổi intent
 
-### Bước 6: Ghi nhận và theo dõi
+Không tự sửa region, profile, size, network exposure hoặc backup policy để làm request thành công. Nếu cần thay đổi request, tạo intent/operation mới hoặc replan có policy/approval mới.
 
-Incident record nên có timeline, affected operations/resources, root cause, containment, cleanup, data/cost impact, owner, corrective action và deadline. Theo dõi action cho tới khi test regression và reconciliation đều đạt.
+## 18. HTTP semantics và error response cho idempotency
 
-## Phân tích nguyên nhân gốc
+API nên dùng status code và reason code nhất quán để client biết nên replay, sửa payload hay chờ operation.
 
-Không dừng ở kết luận “user bấm hai lần” hoặc “network timeout”. Người dùng retry sau khi không nhận được kết quả là hành vi dự kiến. Hệ thống cần xử lý hành vi đó an toàn.
+| Tình huống | HTTP gợi ý | Hành vi |
+|---|---:|---|
+| Request mới được nhận async | 202 | Trả operation ID |
+| Request đồng bộ hoàn tất | 200/201 theo resource contract | Trả resource/result |
+| Cùng key, cùng payload | 200/202 theo replay contract | Trả operation cũ |
+| Cùng key, payload khác | 409 | Conflict, không tạo side effect |
+| Payload invalid | 400/422 | Sửa request, không retry |
+| Unauthorized/forbidden | 401/403 | Không retry cùng quyền |
+| Rate limited | 429 | Retry theo Retry-After nếu safe |
+| Provider unavailable trước acceptance | 503 | Retry cùng key khi contract cho phép |
+| Outcome chưa rõ sau acceptance | 202/current operation state | Query/reconcile, không tạo key mới |
 
-### Các nguyên nhân thường gặp
+### Error body
 
-| Nguyên nhân | Vì sao tạo duplicate | Biện pháp |
-| --- | --- | --- |
-| API không nhận idempotency key | Mỗi request được coi là ý định mới | Idempotency contract và persistent record |
-| Client tạo key mới khi retry | Server không nhận ra cùng intent | Giữ key qua toàn bộ retry window |
-| Dedup record chỉ nằm trong memory | Restart/scale-out làm mất record | Durable store và unique constraint |
-| Check-then-create không atomic | Hai request cùng vượt qua kiểm tra | Unique constraint hoặc create-if-absent |
-| Provider call không có stable token | Retry sau timeout tạo resource mới | Provider idempotency token hoặc reconciliation |
-| Worker ack/checkpoint sai thứ tự | Redelivery lặp side effect hoặc mất state | Persist checkpoint trước ack |
-| Gateway retry không kiểm soát | API nhận request trùng | Tắt retry không an toàn hoặc truyền cùng key |
-| TTL quá ngắn | Retry muộn không còn record | Retention theo operation lifecycle |
-| Key scope sai | Collision hoặc cross-tenant lookup | Scope theo tenant/principal/operation |
-| Không kiểm tra fingerprint | Cùng key dùng cho payload khác | Canonical request fingerprint và conflict |
-| Không có business uniqueness | Key mới vẫn tạo resource trùng về nghiệp vụ | Enforce invariant ở database/provider |
-| Không reconcile unknown outcome | Tạo mới khi resource cũ chưa được phát hiện | Query provider và deterministic resource identity |
+Error response nên có code ổn định, message an toàn, operation ID nếu đã tạo, retryable flag, retryAfter, correlation ID và next action. Không gửi provider stack trace hoặc sensitive request data.
 
-### Phân tích theo timeline
+### Replay semantics cần document
 
-Tái dựng từng boundary:
+Nếu response replay dùng 200 cho operation đang chạy, body phải nói rõ operation vẫn Running/Queued. HTTP status của replay không được bị hiểu là resource đã hoàn tất.
 
-1. Request đầu được gửi lúc nào và có key gì?
-2. API commit operation ở thời điểm nào?
-3. Provider nhận request và tạo resource khi nào?
-4. Response bị mất ở đâu?
-5. Client/gateway/worker retry lúc nào và với key nào?
-6. Dedup lookup có xảy ra không?
-7. Resource ID có được checkpoint trước retry không?
-8. Khi nào duplicate được phát hiện?
+## 19. Idempotency trong workflow nhiều step
 
-Timeline giúp phân biệt lỗi client, API, worker, broker hay provider. Tuy nhiên, corrective action thường cần nhiều lớp: client giữ key, API dedup, worker checkpoint và provider reconciliation.
+Một operation tạo service có thể tạo repository, namespace, identity, database, DNS và monitoring. Idempotency phải áp dụng ở cấp operation lẫn từng step.
 
-## Thiết kế phòng ngừa theo từng lớp
+### Hai cấp key
 
-Phòng ngừa hiệu quả cần bảo vệ từ lúc người dùng tạo ý định tới khi side effect được xác minh.
+- Operation key nhận diện toàn bộ ý định tạo service.
+- Step key nhận diện side effect cụ thể trong operation, ví dụ `op-271/database/create`.
 
-### UI/client
+Step key nên ổn định qua worker retries nhưng khác nhau giữa capability/resource actions khác nhau.
 
-- tạo idempotency key một lần khi user xác nhận intent;
-- lưu key cùng pending operation cho tới khi có operation ID;
-- khi timeout, query status hoặc retry cùng key;
-- disable thao tác submit trùng để giảm nhầm lẫn, nhưng không dựa vào UI làm lớp bảo vệ duy nhất;
-- hiển thị “đang xử lý/chưa rõ kết quả” thay vì khuyến khích bấm lại;
-- khi người dùng đổi payload, yêu cầu xác nhận đó là ý định mới và tạo key mới.
+### Step completion protocol
 
-### API
+1. Claim step với state version.
+2. Resolve provider idempotency token.
+3. Lookup existing side effect nếu outcome cũ chưa rõ.
+4. Call provider nếu chắc chắn cần.
+5. Persist provider request/resource reference.
+6. Verify postconditions.
+7. Mark step Succeeded với evidence.
+8. Chỉ mở downstream dependency sau khi commit.
 
-- yêu cầu key cho POST có side effect;
-- validate scope và fingerprint;
-- lưu operation + key atomically;
-- trả operation hiện có cho retry hợp lệ;
-- conflict khi key/payload mismatch;
-- authorization trước khi trả kết quả cũ;
-- công bố retention, retry và response semantics.
+### Partial failure và replay toàn operation
 
-### Workflow/worker
+Khi client replay operation key, trả cùng operation và tiếp tục trạng thái hiện tại. Không chạy lại tất cả step từ đầu. Orchestrator chỉ resume step chưa hoàn tất theo dependency/state guard.
 
-- dùng operation/step/attempt identity ổn định;
-- lưu durable state và checkpoint;
-- handler idempotent;
-- ack message sau commit;
-- lease/fencing ngăn worker cũ ghi;
-- phân loại transient/permanent/unknown outcome;
-- retry có backoff, jitter, budget và deadline.
+## 20. Destructive actions và non-idempotent business operations
 
-### Provider/adapter
+Không phải mọi hành động đều có thể lặp lại an toàn. Tạo resource, charge billing, rotate key, gửi notification, publish event và delete có semantics khác nhau.
 
-- truyền provider idempotency token;
-- dùng deterministic resource key;
-- query operation/resource trước retry;
-- kiểm tra postcondition;
-- giữ provider resource ID;
-- xử lý eventual consistency;
-- có reconciliation job phát hiện orphan/duplicate.
+### Phân loại action
 
-### Governance và operations
+- Naturally idempotent: set một field về giá trị cụ thể.
+- Conditionally idempotent: create với provider token hoặc deterministic identity.
+- Non-idempotent: increment counter, charge payment, append event, rotate key sinh secret mới.
+- Destructive: delete, revoke, purge, destroy database.
 
-- inventory operation type có side effect;
-- quy định key scope/TTL/versioning;
-- dashboard duplicate hit, retry và resource count;
-- alert khi duplicate rate hoặc cost anomaly tăng;
-- runbook containment/cleanup;
-- review provider contract khi SDK/API version thay đổi.
+### Dùng desired-state API khi phù hợp
 
-## Kiểm thử để ngăn tái diễn
+`Set replicas = 3` thường idempotent hơn `Increase replicas by 1`. `Ensure policy binding exists` dễ retry hơn `Append a new binding`. API theo desired state giúp controller reconcile tới một trạng thái xác định.
 
-Kiểm thử phải chứng minh side effect thực tế chỉ xảy ra theo contract, không chỉ xác nhận response JSON giống nhau.
+### Destructive action cần guard riêng
 
-### Ma trận idempotency
+Dù DELETE có thể idempotent về HTTP semantics, side effect vẫn cần xác minh ownership, dependency, retention và approval. Retry delete sau timeout phải lookup resource state, tránh xóa resource mới được tạo lại cùng tên.
 
-| Test | Cách thực hiện | Kết quả mong đợi |
-| --- | --- | --- |
-| Cùng key, cùng payload tuần tự | Gửi hai lần | Cùng operation ID và một side effect |
-| Cùng key, cùng payload đồng thời | Gửi nhiều request song song | Một operation thắng unique constraint |
-| Cùng key, payload khác | Đổi environment hoặc service name | `409 Conflict`, operation cũ không đổi |
-| Key khác, business identity giống | Hai ý định cùng slug trong một project | Business uniqueness xử lý conflict |
-| Timeout sau API commit | Drop response sau transaction | Retry trả operation ban đầu |
-| Timeout sau provider create | Provider tạo resource nhưng response bị drop | Reconciliation tìm resource cũ |
-| Worker crash trước checkpoint | Kill sau side effect | Recovery không tạo resource thứ hai |
-| Queue redelivery | Giao lại cùng message | Consumer đọc checkpoint/dedup |
-| Retry sau terminal success | Gửi lại cùng key | Trả kết quả cũ, không chạy lại |
-| Retry sau TTL | Gửi lại key đã hết hạn | Contract rõ; business uniqueness vẫn giữ invariant |
-| Tenant khác dùng cùng key | Gửi key trùng ở tenant khác | Scope tách biệt, không lộ operation |
+### External side effects
 
-### Fault injection
+Email, webhook, billing event và notification có thể được gửi nhiều lần. Dùng outbox, stable event ID và consumer deduplication; nếu downstream không hỗ trợ, phải công bố at-least-once semantics và thiết kế receiver idempotent.
 
-Đặt fault tại các boundary:
+## 21. Sự cố 1: double-click tạo hai database
 
-- trước khi operation transaction commit;
-- sau commit, trước khi publish outbox;
-- sau provider side effect, trước response;
-- sau response, trước checkpoint;
-- sau checkpoint, trước queue acknowledgement;
-- khi lease hết hạn và worker khác takeover;
-- khi provider list API chưa đồng bộ;
-- khi database dedup store tạm unavailable.
+### Triệu chứng
 
-Mỗi test cần kiểm tra operation record, provider resource inventory, catalog và cost record. Nếu chỉ mock provider, test có thể bỏ lỡ tình huống provider commit side effect rồi response bị mất.
+Developer bấm Create hai lần vì nút không phản hồi. Hai request có idempotency key khác nhau do frontend tạo key ở mỗi click. Hai operation được tạo và hai database xuất hiện.
 
-### Concurrency test
+### Nguyên nhân gốc
 
-Dùng barrier/latch để hai request cùng đọc trạng thái “chưa tồn tại” trước khi cùng ghi. Xác minh unique constraint chỉ cho phép một record/resource theo invariant. Tránh dùng sleep cố định để đồng bộ test vì dễ flaky.
+- Frontend tạo key theo HTTP attempt thay vì logical intent.
+- Nút submit không có pending state.
+- API không có business uniqueness check cho service/environment/logical name.
+- Workflow không reconcile resource đã tồn tại.
+- Catalog chỉ giữ reference của operation hoàn tất sau cùng.
 
-### Regression test sau incident
+### Khôi phục
 
-Giữ một test tái hiện chính xác timeline sự cố: provider tạo resource, response timeout, client retry cùng key, worker restart và message redelivery. Test chỉ pass khi một resource canonical được giữ và mọi operation retry trỏ về cùng kết quả.
+1. Tìm cả hai operation theo tenant, service, environment và thời điểm.
+2. Xác minh resource IDs, owner, config, data và consumer.
+3. Chọn resource canonical theo owner/approval; không chỉ dựa vào tên.
+4. Chuyển traffic/connection sang resource canonical nếu cần.
+5. Backup/verify dữ liệu trước khi cleanup duplicate.
+6. Xóa resource dư theo destructive approval và cost policy.
+7. Sửa frontend key lifecycle và thêm server-side uniqueness guard phù hợp.
 
-## Observability và cảnh báo
+### Phòng ngừa
 
-Để phát hiện duplicate sớm, log và metric cần liên kết request, operation, step và provider resource.
+Key được tạo khi bắt đầu intent và giữ qua double-click/retry. Server vẫn phải bảo vệ bằng unique constraint, business key và provider reconciliation.
 
-### Metrics hữu ích
+## 22. Sự cố 2: timeout sau create khiến client retry và provider tạo trùng
 
-- idempotency request count và dedup hit rate;
-- key/payload conflict count;
-- duplicate operation/resource detected;
-- retry attempt theo tầng và error class;
-- timeout sau provider request;
-- unknown outcome age;
-- worker recovery và queue redelivery count;
-- orphan resource count;
-- resource create count theo service/project/environment;
-- cost bất thường theo operation type;
-- reconciliation mismatch và cleanup failure.
+### Triệu chứng
 
-### Alert nên gắn với tác động
+IDP worker gọi provider create database. Provider tạo resource nhưng response timeout. Worker đánh dấu transient failure rồi retry với token mới. Resource thứ hai được tạo.
 
-Ví dụ alert:
+### Nguyên nhân gốc
 
-- một idempotency key tạo nhiều hơn một operation;
-- một business identity có nhiều resource active trái invariant;
-- `OUTCOME_UNKNOWN` tồn tại quá deadline;
-- retry rate tăng đồng thời với provider 5xx/timeout;
-- orphan resource hoặc unowned resource tăng;
-- cost/resource count tăng bất thường sau release mới.
+- Timeout bị coi là failure chắc chắn.
+- Provider idempotency token thay đổi theo attempt.
+- Không lưu provider request reference trước khi chờ kết quả.
+- Adapter không có lookup/reconciliation path.
+- Retry policy không phân biệt unknown outcome.
 
-Dedup hit rate cao không nhất thiết là xấu; nó có thể phản ánh client retry bình thường. Cần theo dõi duplicate side effect và unknown outcome, không chỉ số lần request được gửi lại.
+### Khôi phục
 
-## Ví dụ khắc phục: ledger-api tạo hai database
+- Dừng retries của step và giữ operation ở Reconciling.
+- Query provider bằng request token, tags và deterministic resource name.
+- Xác định resource thuộc operation và resource nào đang được dùng.
+- Kiểm tra backup, data và consumer trước cleanup.
+- Cập nhật canonical resource mapping và audit evidence.
+- Chỉ resume workflow sau khi duplicate đã được xử lý.
 
-Một developer tạo `ledger-api` trong `payments/staging`. Provider tạo `db-101`, nhưng worker bị timeout trước khi lưu resource ID. UI nhận lỗi và developer submit lại. Request thứ hai tạo `op-202` và database `db-202`.
+### Phòng ngừa
 
-### 1. Containment
+Provider token phải ổn định theo operation/step. Timeout sau side effect chuyển Unknown; reconciler lookup trước khi retry. Không tạo token mới chỉ vì attempt number tăng.
 
-Platform team tạm dừng retry tự động cho step `provision-database` và giới hạn request mới cho service/environment bị ảnh hưởng. Hai operation cùng payload được đánh dấu cần reconciliation.
+## 23. Sự cố 3: queue redelivery chạy lại side effect sau worker crash
 
-### 2. Điều tra
+### Triệu chứng
 
-Team đối chiếu provider request log, resource tag, creation timestamp, operation history và deployment configuration. Xác nhận `db-101` và `db-202` đều thuộc cùng ý định nhưng không có dữ liệu production. `db-202` chưa được ứng dụng tham chiếu.
+Worker tạo namespace thành công rồi crash trước khi ack message. Queue redeliver; worker khác gọi create namespace lần nữa. Provider trả conflict hoặc tạo namespace với suffix khác tùy adapter.
 
-### 3. Chọn canonical resource
+### Nguyên nhân gốc
 
-Sau khi xác minh configuration và owner, team quyết định giữ `db-101` vì resource này được tạo bởi operation đầu và đã được workflow kiểm tra cấu hình. Catalog và operation record được cập nhật để trỏ tới `db-101`.
+- Consumer không deduplicate event.
+- Worker không claim step bằng lease/state version.
+- Không persist provider resource ID ngay sau response.
+- Provider create không có idempotency token.
+- Reconciler không tìm side effect chưa được ghi nhận.
 
-### 4. Cleanup
+### Khôi phục
 
-Team xác nhận `db-202` không có connection hoặc dữ liệu cần giữ, thu hồi credential liên quan rồi xóa theo approval. Billing/quota được ghi nhận để FinOps đối soát.
+1. Tìm event ID, operation ID và các execution attempts.
+2. Query provider theo stable resource name, tags và owner.
+3. Xác định resource canonical.
+4. Cập nhật operation step bằng conditional state transition.
+5. Đưa duplicate vào cleanup review nếu có.
+6. Reprocess message sau khi dedup/lease guard được sửa.
+7. Xác minh downstream steps chỉ chạy một lần logic.
 
-### 5. Sửa thiết kế
+### Phòng ngừa
 
-- UI giữ idempotency key khi retry;
-- API lưu key, fingerprint và operation atomically;
-- worker truyền cùng provider token hoặc deterministic resource key;
-- timeout chuyển step sang `OUTCOME_UNKNOWN` và query provider;
-- checkpoint lưu resource ID trước khi ack message;
-- unique constraint bảo vệ service/resource identity.
+Dùng at-least-once consumer với idempotent processing, lease/fencing, stable provider token và provider reconciliation. Không dựa vào ack timing để bảo đảm side effect exactly-once.
 
-### 6. Regression và rollout
+## 24. Sự cố 4: idempotency key bị tái sử dụng với payload khác
 
-Team chạy fault injection sau provider create, trước checkpoint; chạy duplicate request đồng thời; kiểm tra queue redelivery và provider eventual consistency. Sau khi pass, rollout fix cho một cohort nhỏ, theo dõi duplicate resource, retry và cost anomaly rồi mới mở rộng.
+### Triệu chứng
 
-## Những anti-pattern cần tránh
+Developer tạo database staging với key K, sau đó sửa profile thành production nhưng frontend vẫn giữ key K. API trả lại operation staging cũ. Developer nghĩ request production đã được xử lý và tiếp tục deploy.
 
-| Anti-pattern | Vì sao nguy hiểm | Cách xử lý |
-| --- | --- | --- |
-| Tạo idempotency key mới mỗi retry | Mất liên kết giữa các lần gửi | Giữ key theo user intent |
-| Chỉ disable nút submit | Không chặn SDK, gateway hoặc worker retry | Dedup ở server và provider boundary |
-| Dedup bằng memory cache | Restart/scale-out làm mất state | Durable record và unique constraint |
-| Retry create sau timeout ngay lập tức | Outcome lần trước chưa rõ | Query/reconcile trước khi retry |
-| Chỉ check-then-create ở application | Race condition vẫn xảy ra | Atomic uniqueness constraint |
-| Cùng key nhưng payload khác vẫn chấp nhận | Kết quả cũ bị dùng sai ngữ cảnh | Fingerprint và conflict |
-| TTL quá ngắn | Retry muộn tạo side effect mới | Retention theo operation lifecycle |
-| Ack trước checkpoint | Message có thể mất khi worker crash | Commit state rồi mới ack |
-| Coi 202 là thành công cuối | Resource chưa chắc tồn tại/healthy | Theo dõi operation tới verified terminal state |
-| Xóa resource trùng ngay | Có thể xóa nhầm resource đang được dùng | Reconcile owner, data và consumer trước cleanup |
-| Chỉ kiểm tra response, không kiểm tra provider | Test không thấy duplicate side effect | Assert resource inventory thật/fake provider có state |
-| Gọi mọi duplicate là lỗi người dùng | Bỏ qua thiết kế retry không an toàn | Xử lý retry như behavior bình thường |
+### Nguyên nhân gốc
 
-## Checklist phòng ngừa duplicate request
+- Key bị gắn với form/session quá lâu.
+- API không lưu request fingerprint.
+- Cùng key nhưng payload khác bị coi là duplicate hợp lệ.
+- UI không giải thích conflict.
+- API replay operation cũ mà không hiển thị target/configuration.
 
-Trước khi phát hành API hoặc workflow có side effect, platform team nên xác nhận:
+### Khôi phục
 
-- mỗi ý định có idempotency key ổn định;
-- key có scope tenant/principal/operation type phù hợp;
-- client giữ nguyên key qua timeout và retry;
-- server tính request fingerprint và reject payload mismatch;
-- idempotency record được lưu bền vững;
-- unique constraint bảo vệ concurrent insert;
-- operation record và outbox event được commit nguyên tử;
-- response retry trỏ về cùng operation/result;
-- authorization được kiểm tra trước khi trả kết quả cũ;
-- retention/TTL dài hơn retry window và phù hợp hậu quả duplicate;
-- worker handler và queue consumer idempotent;
-- checkpoint được lưu trước queue acknowledgement;
-- provider token hoặc deterministic resource key được sử dụng khi có thể;
-- unknown outcome được query/reconcile trước khi tạo lại;
-- business uniqueness được enforce độc lập với idempotency key;
-- retry có budget, backoff, jitter và deadline;
-- dashboard theo dõi dedup, duplicate side effect và orphan resource;
-- runbook containment/reconciliation/cleanup có owner;
-- fault injection tái hiện timeout sau side effect;
-- regression test kiểm tra provider resource count và catalog consistency.
+- Dừng downstream deployment dựa trên giả định production database đã tồn tại.
+- Đọc operation cũ và request fingerprint.
+- Xác nhận resource/environment thực tế.
+- Nếu production là intent mới, tạo key mới và operation mới sau authorization.
+- Cập nhật UI hiển thị request summary gắn với key.
+- Audit việc sử dụng key sai và kiểm tra các request liên quan.
 
-Gửi lại request là hành vi bình thường khi client không nhận được kết quả. IDP cần biến hành vi đó thành thao tác an toàn bằng operation identity ổn định, idempotency record bền vững, kiểm soát cạnh tranh và xác minh side effect ở provider. Khi timeout được xử lý như một kết quả chưa rõ, resource được đối chiếu trước khi retry và duplicate được phát hiện bằng telemetry cùng invariant nghiệp vụ, một lần mất response sẽ không còn dễ biến thành hai database, hai repository hoặc hai lần tính phí.
+### Phòng ngừa
+
+Cùng key, khác fingerprint phải trả 409 conflict. Thay đổi intent có ý nghĩa tạo key mới; replay phải hiển thị operation/resource target đã được liên kết.
+
+## 25. Runbook xử lý nghi vấn tạo trùng
+
+### Triage
+
+1. Nhận resource/service/tenant reference và khoảng thời gian.
+2. Tìm các operation cùng logical intent, idempotency scope và request fingerprint.
+3. So sánh operation IDs, event IDs, attempts và provider request IDs.
+4. Query provider inventory để tìm resource theo tags/name/owner.
+5. Xác định resource canonical và consumer thực tế.
+6. Đánh giá data, traffic, access, backup và cost impact.
+7. Ngăn retry/worker concurrency tiếp tục tạo thêm side effect.
+8. Chọn giữ/reuse, migrate hoặc cleanup theo owner và approval.
+9. Cập nhật catalog và operation mappings.
+10. Reconcile dependency, identity, network và monitoring references.
+11. Thu hồi credential/resource dư theo policy.
+12. Ghi incident, root cause, evidence và remediation owner.
+
+### Trước khi xóa resource trùng
+
+- Xác minh đúng tenant và owner.
+- Kiểm tra có workload/consumer đang kết nối không.
+- So sánh data và thời điểm tạo.
+- Kiểm tra backup/restore và retention.
+- Kiểm tra resource có phải shared dependency không.
+- Xác nhận destructive approval và rollback/restore plan.
+
+Tên giống nhau không chứng minh resource có thể xóa an toàn.
+
+## 26. Kiểm thử idempotency và retry behavior
+
+Test cần chứng minh cùng intent không tạo side effect lặp qua client retry, concurrent requests, queue redelivery và provider timeout.
+
+### Ma trận API/key
+
+| Case | Thử nghiệm | Kết quả mong đợi |
+|---|---|---|
+| I01 | Request mới với key mới | Một operation được tạo |
+| I02 | Cùng key/cùng payload | Trả cùng operation |
+| I03 | Cùng key/khác payload | 409, không tạo operation mới |
+| I04 | Cùng key từ tenant khác | Scope độc lập, không lộ operation |
+| I05 | Hai request đồng thời cùng key | Một canonical operation |
+| I06 | Client timeout rồi retry | Không duplicate side effect |
+| I07 | Key hết hạn khi operation đang chạy | Record không bị purge |
+| I08 | Replay bởi principal không có quyền | Deny, không lộ resource |
+| I09 | Canonical JSON khác thứ tự field | Fingerprint tương đương |
+| I10 | Omitted default và explicit default | Semantics được định nghĩa rõ |
+
+### Ma trận worker/provider
+
+| Case | Thử nghiệm | Kết quả mong đợi |
+|---|---|---|
+| W01 | Queue duplicate delivery | Một logical step effect |
+| W02 | Worker crash sau provider create | Reconcile resource đã tồn tại |
+| W03 | Provider timeout, response mất | Unknown rồi lookup trước retry |
+| W04 | Provider idempotency token replay | Cùng provider operation/resource |
+| W05 | Provider không hỗ trợ token | Deterministic lookup/ownership guard |
+| W06 | Hai worker claim cùng step | Lease/fencing chỉ cho một owner hợp lệ |
+| W07 | DB commit fail sau provider success | Recovery không tạo resource mới |
+| W08 | DLQ replay | State guard ngăn duplicate |
+| W09 | Same name, different owner | Conflict, không takeover |
+| W10 | Destructive retry | Ownership/dependency/approval revalidated |
+
+### End-to-end chaos test
+
+Trong sandbox provider, tạo request, drop response ở nhiều boundary, kill worker sau provider success, redeliver message và retry client. Xác minh chỉ có một logical resource, operation timeline có đầy đủ attempts, provider references và reconciliation evidence.
+
+## 27. Observability: phát hiện duplicate trước khi chi phí và blast radius tăng
+
+Idempotency cần telemetry ở API, datastore, queue, worker và provider adapter.
+
+### Metrics quan trọng
+
+- Idempotency hit rate: số replay trên tổng request.
+- Key fingerprint conflict count.
+- Concurrent key conflict count.
+- Duplicate operation prevented.
+- Duplicate provider resource detected.
+- Unknown provider outcome count/age.
+- Retry attempts per operation/step.
+- Provider idempotency token reuse/failure.
+- Queue redelivery và DLQ replay rate.
+- Idempotency record lookup latency.
+- Expired key reuse attempts.
+- Orphan/duplicate resource count.
+- Duplicate cleanup cost/time.
+- False positive conflict rate.
+
+### Alert
+
+Alert khi:
+- Duplicate provider resource được xác nhận.
+- Unknown outcome vượt deadline.
+- Idempotency store hoặc unique constraint unavailable.
+- Key fingerprint conflict tăng bất thường.
+- Queue redelivery hoặc retry rate tăng đột biến.
+- Idempotency record bị purge khi operation chưa terminal.
+- Provider adapter tạo resource không có operation/tag reference.
+- Cleanup backlog hoặc duplicate cost vượt ngưỡng.
+
+### Audit và privacy
+
+Ghi key digest/reference thay vì raw key nếu key có thể bị lộ qua log. Lưu operation/resource IDs, fingerprint digest, scope, outcome và reason. Không ghi secret hoặc toàn bộ payload nhạy cảm.
+
+## 28. Lộ trình triển khai idempotency cho IDP
+
+### Giai đoạn A — Đánh giá side-effect inventory
+
+- Liệt kê create/update/delete actions ở API, worker và provider adapters.
+- Phân loại naturally/conditionally/non-idempotent actions.
+- Đo duplicate, retry, timeout và unknown outcome hiện tại.
+- Xác định provider idempotency/lookup support.
+- Chọn journey có volume/risk cao để pilot.
+
+**Đầu ra:** Side-effect inventory và idempotency coverage baseline.
+
+### Giai đoạn B — Chuẩn hóa API và persistence
+
+- Định nghĩa key format/scope/fingerprint.
+- Thêm unique constraint và transactional operation record.
+- Chốt replay response và conflict semantics.
+- Thiết lập TTL/retention và key lifecycle.
+- Thêm outbox/inbox và contract tests.
+- Cập nhật SDK/portal giữ key qua retries.
+
+**Đầu ra:** API replay an toàn và operation identity ổn định.
+
+### Giai đoạn C — Bảo vệ worker và provider boundary
+
+- Thêm lease, fencing và state version guard.
+- Truyền provider token ổn định.
+- Dùng deterministic resource identity/tags.
+- Thêm lookup-before-create và reconciliation.
+- Phân loại unknown outcome, retry và compensation.
+- Diễn tập duplicate delivery, timeout và worker crash.
+
+**Đầu ra:** Logical side effect không lặp khi delivery/retry lặp.
+
+### Giai đoạn D — Vận hành và mở rộng
+
+- Đặt SLO cho duplicate prevention và unknown outcome recovery.
+- Theo dõi duplicate resource/cost.
+- Mở rộng idempotency cho từng capability.
+- Xây runbook và incident review.
+- Version API/adapter contracts và migration.
+- Review TTL, retention và provider limitations định kỳ.
+
+**Đầu ra:** Idempotency trở thành thuộc tính mặc định của self-service API và workflow.
+
+## 29. Anti-pattern và dấu hiệu trưởng thành
+
+| Anti-pattern | Dấu hiệu | Cách cải thiện |
+|---|---|---|
+| New key per retry | Retry tạo operation mới | Giữ key theo logical intent |
+| UI-only protection | Disable button nhưng API vẫn duplicate | Server-side atomic uniqueness |
+| Check then insert | Concurrent request tạo hai operation | Unique constraint/transaction |
+| Timeout means failure | Retry create ngay | Unknown outcome + reconcile |
+| Token per attempt | Provider không deduplicate retries | Stable provider token |
+| Event ID as intent key | Hai submit khác event ID tạo cùng resource | Business intent idempotency |
+| Exactly-once assumption | Queue redelivery gây duplicate | Effectively-once processing |
+| TTL too short | Key mất khi operation chưa xong | Retention theo lifecycle/retry window |
+| Same key, new payload | Replay nhầm request cũ | Fingerprint + 409 |
+| Name equals identity | Reuse nhầm resource của team khác | Stable ID + ownership verification |
+| Blind cleanup | Xóa nhầm shared/active resource | Owner/data/dependency review |
+| Unbounded retry | Retry storm và quota exhaustion | Retry budget, backoff, deadline |
+
+### Maturity progression
+
+1. **No protection:** mọi request được thực thi độc lập.
+2. **Client mitigation:** UI/SDK hạn chế double-click và retry.
+3. **API idempotency:** key, scope, fingerprint và replay contract.
+4. **Atomic operation store:** unique constraint, transaction và concurrency guard.
+5. **Provider-aware:** stable provider token, deterministic identity và lookup.
+6. **Recoverable workflow:** outbox/inbox, lease, reconciliation và partial recovery.
+7. **Measured reliability:** SLO, duplicate detection, chaos tests và incident learning.
+
+Mức trưởng thành cần đánh giá theo từng side-effect boundary. Một API có key nhưng adapter provider không an toàn vẫn chưa bảo đảm resource không bị tạo trùng.
+
+## 30. Checklist nghiệm thu: gửi lại request không tạo side effect ngoài ý muốn
+
+- [ ] API định nghĩa rõ idempotency contract cho từng create/update action.
+- [ ] Key được tạo theo logical intent và giữ qua mọi retry.
+- [ ] Key scope theo tenant/principal/operation semantics.
+- [ ] Key không được dùng làm credential hoặc authorization proof.
+- [ ] Request fingerprint canonicalize đúng field có ý nghĩa.
+- [ ] Cùng key/cùng payload trả cùng operation reference.
+- [ ] Cùng key/khác payload trả conflict rõ ràng.
+- [ ] Key + operation được persist atomically.
+- [ ] Unique constraint ngăn concurrent duplicate requests.
+- [ ] UI/SDK giữ key sau timeout/refresh.
+- [ ] Replay response semantics được document.
+- [ ] Status/replay lookup vẫn authenticate và authorize.
+- [ ] TTL không xóa record khi operation còn active/unknown.
+- [ ] Retention phù hợp client, queue, provider và recovery windows.
+- [ ] Queue consumer deduplicate event và xử lý at-least-once.
+- [ ] Worker có lease, fencing và state version guard.
+- [ ] Provider token ổn định qua attempts.
+- [ ] Adapter có lookup/reconciliation cho unknown outcome.
+- [ ] Deterministic resource identity có tenant/owner verification.
+- [ ] Không coi resource cùng tên là cùng resource.
+- [ ] Retry classification phân biệt transient, permanent và unknown.
+- [ ] Retry có backoff, jitter, maximum attempts và deadline.
+- [ ] Gateway không retry POST thiếu contract.
+- [ ] Outbox/inbox bảo vệ database-message boundary.
+- [ ] Partial failure resume từ step chưa hoàn tất.
+- [ ] Destructive/non-idempotent action có guard và approval riêng.
+- [ ] Compensation có audit và không xóa shared resource.
+- [ ] Metrics phát hiện duplicate, conflict, retry storm và unknown outcome.
+- [ ] Tests bao gồm concurrent submit, lost response, worker crash và provider timeout.
+- [ ] Runbook xác định canonical resource và cleanup an toàn.
+
+### Kết luận
+
+**Gửi lại yêu cầu gây tạo trùng do thiếu kiểm soát lũy đẳng** là hệ quả phổ biến của việc coi mỗi HTTP request hoặc queue delivery là một ý định mới. Trong hệ thống provisioning bất đồng bộ, response có thể mất sau khi operation đã persist hoặc provider đã tạo resource; client và worker phải retry để phục hồi. Nếu không có idempotency xuyên suốt, một thao tác tự phục vụ có thể tạo nhiều tài nguyên, quyền truy cập, chi phí và trạng thái catalog mâu thuẫn.
+
+Một IDP đáng tin cậy cần **key theo logical intent, scope và request fingerprint, atomic persistence, replay contract, retention phù hợp, outbox/inbox, worker lease, provider idempotency token, deterministic resource identity, reconciliation và retry policy có giới hạn**. Khi cùng một ý định được nhận diện nhất quán qua client, API, queue, worker và provider, retry có thể diễn ra an toàn mà không nhân đôi side effect hoặc làm developer mất niềm tin vào self-service.
+
+
+

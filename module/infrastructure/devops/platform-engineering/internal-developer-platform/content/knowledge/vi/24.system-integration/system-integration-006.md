@@ -1,619 +1,852 @@
 # Chống xử lý trùng và xác minh tính xác thực của sự kiện nhận vào
 
-## Sự kiện đến nhiều lần không được tạo ra nhiều tác động
+Một **Internal Developer Platform (IDP)** tích hợp Git, CI, Kubernetes, cloud, identity provider và broker. Các hệ thống này gửi webhook hoặc event khi repository, pipeline, tài nguyên hay danh tính thay đổi. Thông báo thường được giao theo mô hình **at-least-once**: cùng một event có thể đến nhiều lần, đến muộn hoặc sai thứ tự.
 
-Internal Developer Platform (IDP) thường nhận sự kiện từ nhiều hệ thống bên ngoài và bên trong: Git provider gửi webhook khi pull request thay đổi, CI gửi build result, artifact registry thông báo image được publish, hệ thống identity gửi membership update, cloud provider gửi event tài nguyên và workflow engine phát trạng thái provisioning. Các sự kiện này kích hoạt hành động tự động như tạo workspace, chạy pipeline, cấp quyền, triển khai hoặc thu hồi tài nguyên.
+IDP phải trả lời hai câu hỏi trước khi cho một thông điệp làm thay đổi hệ thống:
 
-Trong hệ thống phân tán, một sự kiện có thể được gửi nhiều lần. Sender có thể không nhận được phản hồi do timeout dù receiver đã xử lý xong; queue có thể redeliver message; người dùng có thể retry request; hai worker có thể nhận cùng một event gần như đồng thời. Vì vậy, receiver phải được thiết kế để xử lý lặp an toàn.
+1. **Thông điệp có thực sự đến từ integration/provider đã đăng ký không?** Đây là xác minh tính xác thực (authenticity/authentication).
+2. **Nếu thông điệp được giao lại hoặc xử lý đồng thời, làm sao không lặp side effect?** Đây là chống xử lý trùng (deduplication/idempotency).
 
-Bên cạnh việc chống xử lý trùng, receiver cần xác minh sự kiện thực sự đến từ nguồn được tin cậy và nội dung không bị thay đổi trên đường truyền. Một webhook giả mạo có thể kích hoạt pipeline, cấp quyền hoặc triển khai artifact ngoài ý muốn. Một webhook hợp lệ nhưng bị phát lại nhiều lần cũng có thể gây ra side effect lặp nếu hệ thống không có replay protection và idempotency.
+Một webhook có chữ ký hợp lệ vẫn có thể chứa dữ liệu cũ, nhắc đến tenant khác hoặc không có thẩm quyền thay đổi service owner. Một event đã xác thực vẫn có thể được giao lại sau khi consumer crash. Ngược lại, dedup theo event ID không cứu được hệ thống nếu kẻ tấn công có thể giả mạo event ID hoặc thay đổi nội dung.
 
-Hai nhóm kiểm soát này giải quyết hai câu hỏi khác nhau:
+Bài thuộc chương **Tích hợp hệ thống**, mô-đun `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`. Trong bối cảnh thiết kế Internal Developer Platform **như một sản phẩm nội bộ**, mục tiêu là xây service catalog, template, self-service API, policy guardrails và vận hành nền tảng sao cho các tích hợp gửi tín hiệu an toàn, được xử lý bền vững và có thể kiểm toán.
 
-- **Authenticity và integrity**: sự kiện có đến từ sender được tin cậy và nội dung có toàn vẹn không?
-- **Idempotency và deduplication**: nếu cùng một sự kiện được nhận nhiều lần, hệ thống có tránh lặp lại tác động không?
+**Nguyên tắc chính:** xác minh nguồn và phạm vi trước khi tin payload; lưu sự kiện bền vững trước khi ACK; dùng khóa duy nhất và transaction để chống delivery trùng; dùng idempotency ở cả side effect bên ngoài; xác minh trạng thái có thẩm quyền trước khi kết luận thành công.
 
-Trong IDP, cần kết hợp xác minh chữ ký hoặc danh tính kết nối, chống replay, kiểm tra schema và quyền, lưu receipt bền vững, xử lý idempotent và ghi audit. Chỉ khi các bước này hoàn tất, sự kiện mới được phép kích hoạt workflow có tác động tới tài nguyên.
+## 1. Vì sao cần cả authenticity và idempotency?
 
-## Phân biệt event delivery, event identity và business operation
+Một CI provider gửi webhook `BuildCompleted`. IDP nhận, cập nhật operation thành SUCCEEDED và kích hoạt deploy. Provider retry cùng webhook vì ACK trước bị mất. Nếu consumer không chống trùng, IDP có thể tạo hai release hoặc gửi hai lệnh deploy.
 
-Một hệ thống nhận sự kiện cần phân biệt ba khái niệm:
+Một kẻ tấn công có thể gửi POST giả mạo với `operationId=op-71` và `status=SUCCEEDED`. Nếu IDP tin payload, workflow có thể bỏ qua kiểm tra artifact hoặc approval. Một webhook hợp lệ từ Git cũng không được phép đổi owner của service nếu service catalog là nguồn thẩm quyền.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
-|---|---|---|
-| Delivery attempt | Một lần sender hoặc broker chuyển sự kiện tới receiver | Webhook attempt lần 2 sau timeout |
-| Event identity | Định danh logic của sự kiện trong hệ thống nguồn | event ID của pull request update |
-| Business operation | Tác động nghiệp vụ mà Platform cần thực hiện | Tạo preview environment cho commit |
+| Lớp kiểm soát | Câu hỏi | Bảo đảm |
+| --- | --- | --- |
+| Transport security | Kết nối có được bảo vệ trên đường truyền? | TLS/mTLS bảo vệ kênh và peer theo cấu hình |
+| Authenticity | Thông điệp có do integration đã đăng ký ký/gửi? | Chữ ký, MAC hoặc danh tính mTLS hợp lệ |
+| Freshness/replay defense | Thông điệp có bị phát lại? | Timestamp/nonce/event identity và replay store |
+| Schema validation | Payload có đúng định dạng? | Parse/validate theo schema/version |
+| Scope binding | Event thuộc provider account/tenant nào? | Mapping server-side từ integration registry |
+| Authorization | Nguồn/actor được phép yêu cầu gì? | Policy decision ở đúng boundary |
+| Authority validation | Nguồn nào có quyền quyết định field/trạng thái? | Đọc nguồn sự thật hoặc kiểm domain owner |
+| Deduplication | Event occurrence đã được nhận/xử lý chưa? | Unique key/inbox |
+| Side-effect idempotency | Retry lệnh ghi có tạo resource trùng? | Stable operation key và provider protection |
 
-Một event có thể có nhiều delivery attempt. Một event có thể kích hoạt một business operation hoặc nhiều bước trong một workflow. Một business operation cũng có thể được yêu cầu từ nhiều event khác nhau.
+**TLS không thay chữ ký sự kiện; chữ ký không thay authorization; event ID không thay idempotency của provider API.**
 
-Ví dụ, Git provider gửi event pull request opened, sau đó gửi pull request synchronize khi commit mới được push. Hai event có ID khác nhau nhưng có thể cùng cập nhật một preview environment. Ngược lại, cùng một event ID được retry nhiều lần chỉ nên được ghi nhận là một event logic.
+## 2. Delivery ID, event ID và business occurrence ID
 
-### Event ID không thay thế idempotency key cho mọi thao tác
+Ba định danh giải quyết các câu hỏi khác nhau:
 
-Event ID là định danh do sender cung cấp hoặc do receiver tạo sau khi xác thực. Idempotency key xác định phạm vi của một yêu cầu nghiệp vụ sao cho các lần retry tương đương không tạo nhiều tác động.
+| Định danh | Đại diện cho | Có thể đổi khi retry? | Ví dụ |
+| --- | --- | --- | --- |
+| Delivery/attempt ID | Một lần provider giao webhook | Thường có | delivery-9001, delivery-9002 |
+| Event ID | Một sự kiện nguồn đã phát sinh | Thường không nếu provider bảo đảm | evt-71 |
+| Business occurrence ID | Một sự thật nghiệp vụ cần áp dụng một lần | Không theo domain | pipeline-71-completed |
+| Operation/idempotency key | Một lệnh side effect do IDP yêu cầu | Phải ổn định | op-71:provision-db |
+| Correlation ID | Liên kết các bước trong workflow | Giữ xuyên luồng | corr-71 |
 
-Ví dụ:
-
-- Event ID: `evt-7f31`.
-- Idempotency key: `tenant-commerce:preview:repo-42:pr-184`.
-- Business operation ID: `op-preview-9921`.
-
-Event ID giúp phát hiện cùng một event được giao lại. Idempotency key giúp ngăn tạo hai preview environment cho cùng một PR và commit trong cùng một scope, kể cả khi sender phát ra hai event khác ID nhưng cùng biểu diễn một yêu cầu nghiệp vụ.
-
-Không nên dùng một khóa duy nhất cho mọi lớp. Hãy xác định rõ khóa nào phục vụ delivery deduplication, khóa nào phục vụ business idempotency và thời gian lưu của từng khóa.
-
-### Exactly-once processing là mục tiêu ở cấp tác động
-
-Nhiều message broker hỗ trợ at-least-once delivery: message có thể được giao lại cho tới khi consumer xác nhận. Một số hệ thống có cơ chế exactly-once trong phạm vi nhất định, nhưng điều đó không tự bảo đảm một side effect bên ngoài chỉ xảy ra một lần.
-
-Ví dụ, consumer có thể commit offset thành công nhưng API cloud timeout sau khi đã tạo resource. Khi retry, consumer không biết resource đã được tạo hay chưa. Do đó, cần thiết kế business operation có idempotency, lưu trạng thái và đối chiếu với hệ thống đích.
-
-Thay vì hứa hẹn exactly-once end-to-end, hãy xây dựng:
-
-- Delivery có retry và acknowledgement rõ ràng.
-- Event receipt bền vững.
-- Deduplication có ràng buộc duy nhất.
-- Business operation idempotent.
-- Reconciliation để xác minh trạng thái thực tế.
-
-## Xác minh nguồn gửi và tính toàn vẹn của sự kiện
-
-### Xác minh chữ ký webhook
-
-Webhook thường gửi một chữ ký hoặc message authentication code (MAC) được tạo từ secret dùng chung. Receiver tính lại chữ ký trên đúng payload và so sánh với giá trị sender gửi.
-
-Với HMAC-SHA256, quy trình khái quát:
-
-1. Nhận raw HTTP request body và header chữ ký.
-2. Lấy secret tương ứng với webhook endpoint hoặc sender.
-3. Tính HMAC-SHA256 trên đúng byte của raw body theo quy ước provider.
-4. Parse chữ ký từ header theo định dạng provider.
-5. So sánh chữ ký bằng hàm constant-time.
-6. Chỉ tiếp tục parse và xử lý event nếu xác minh thành công.
-
-Ví dụ pseudocode:
+Ví dụ cùng một event được provider giao ba lần:
 
 ~~~text
-rawBody = request.readRawBody()
-providedSignature = request.header("X-Webhook-Signature")
-
-expectedSignature = HMAC_SHA256(webhookSecret, rawBody)
-
-if not constantTimeEqual(expectedSignature, parse(providedSignature)):
-    rejectRequest(401)
-else:
-    continueToValidation(rawBody)
+delivery-1 -> eventId=evt-71 -> businessOccurrence=run-71-completed
+delivery-2 -> eventId=evt-71 -> businessOccurrence=run-71-completed
+delivery-3 -> eventId=evt-71 -> businessOccurrence=run-71-completed
 ~~~
 
-Đây là pseudocode minh họa. Header, chuỗi ký, encoding và thuật toán phụ thuộc nhà cung cấp. Một số provider ký raw body; một số ký timestamp kết hợp body; một số dùng asymmetric signature. Phải làm theo đặc tả chính thức của sender.
+Nếu provider tạo delivery ID mới mỗi lần retry, dedup theo delivery ID sẽ thất bại. Dùng event ID ổn định theo contract; nếu provider không cung cấp event ID đáng tin, cần xác định business key từ trường có thẩm quyền và ghi rõ giới hạn.
 
-### Phải xác minh trên raw body
+**Không dùng payload hash làm event identity mặc định.** Hai event hợp lệ có thể có payload giống nhau nhưng là hai lần xảy ra khác nhau. Ngược lại, cùng event ID nhưng payload khác nhau phải là conflict/tampering hoặc provider contract defect, không được âm thầm bỏ qua.
 
-Nếu sender ký byte gốc của request body, receiver phải tính chữ ký trên chính các byte đó. Parse JSON rồi serialize lại có thể làm thay đổi khoảng trắng, thứ tự field, escape sequence hoặc cách biểu diễn số, khiến chữ ký không còn khớp.
+## 3. Delivery duplicate và business duplicate
 
-Vì vậy:
+**Delivery duplicate:** cùng một event được gửi lại do provider retry, network timeout, broker redelivery hoặc consumer crash.
 
-- Đọc raw body trước khi JSON parser biến đổi nội dung.
-- Giới hạn kích thước body.
-- Tính chữ ký trên byte theo đặc tả.
-- Chỉ parse JSON sau khi chữ ký hợp lệ.
-- Không tự chuẩn hóa payload trước bước xác minh nếu provider không yêu cầu.
+**Business duplicate:** hai thông điệp khác ID nhưng yêu cầu cùng một hành động, ví dụ:
+- Hai webhook khác nhau cùng báo pipeline run đã hoàn tất.
+- Một webhook và một periodic poll cùng xác nhận một build.
+- Hai người dùng nhấn Create Service với cùng service key.
+- Hai event version khác nhau mô tả cùng lần ownership transfer.
+- Workflow retry sau timeout trong khi provider đã tạo database.
 
-Nếu framework tự động parse body trước middleware xác minh, cần cấu hình raw-body capture hoặc đặt middleware ở đúng vị trí.
+Dedup theo event ID chỉ xử lý delivery duplicate. Business duplicate cần:
+- Business occurrence key hoặc aggregate revision có ý nghĩa.
+- Idempotency key của command/side effect.
+- Unique constraint ở domain store.
+- Conditional state transition.
+- Đọc trạng thái có thẩm quyền khi hai tín hiệu mô tả cùng đối tượng.
 
-### So sánh chữ ký constant-time
+Ví dụ event ID `evt-a` và `evt-b` khác nhau nhưng cùng mô tả một pipeline run chuyển sang terminal success. Domain key có thể gồm source, project, run và loại transition nếu contract bảo đảm định danh đó.
 
-Không nên so sánh chữ ký bằng phép so sánh chuỗi thông thường nếu thời gian thực thi phụ thuộc vị trí byte đầu tiên khác nhau. Dùng thư viện crypto có hàm constant-time comparison để giảm nguy cơ timing side channel.
+## 4. Chọn khóa dedup đúng scope
 
-Receiver cũng cần xác thực định dạng chữ ký, độ dài, encoding và key ID. Nếu header thiếu, sai định dạng hoặc có nhiều chữ ký không được hỗ trợ, request phải bị từ chối theo chính sách.
-
-### Xoay vòng webhook secret
-
-Secret webhook cần có vòng đời:
-
-- Tạo secret với entropy đủ mạnh.
-- Lưu trong secret manager.
-- Chỉ cấp cho sender và receiver cần thiết.
-- Không ghi secret vào log hoặc trả về trong API.
-- Hỗ trợ rotation có khoảng chuyển tiếp nếu provider hỗ trợ nhiều secret.
-- Thu hồi secret cũ sau khi xác nhận sender đã chuyển.
-- Audit thao tác tạo, đọc, rotate và revoke.
-
-Không nên dùng cùng một webhook secret cho nhiều integration không liên quan. Secret riêng theo sender hoặc endpoint giúp giới hạn blast radius khi một credential bị lộ.
-
-### Xác minh danh tính qua TLS, mTLS hoặc OAuth
-
-Không phải mọi integration đều dùng HMAC. Một số nguồn gửi event qua API được bảo vệ bằng OAuth 2.0 client credentials, mTLS hoặc chữ ký bất đối xứng.
-
-Các phương thức có thể kết hợp:
-
-- TLS để bảo vệ kênh truyền và xác minh certificate của server.
-- mTLS để xác thực certificate của client.
-- OAuth access token để xác định client và scope được phép gọi API.
-- HMAC hoặc digital signature để xác minh tính toàn vẹn của payload.
-- Network allowlist như một lớp giảm bề mặt truy cập, không thay thế xác thực mật mã.
-
-Nếu dùng OAuth, cần xác minh issuer, audience, expiry, signature và scope. Nếu dùng mTLS, cần kiểm tra certificate chain, validity, revocation policy và mapping certificate identity tới integration record.
-
-Không nên coi IP allowlist là bằng chứng duy nhất về nguồn gốc. IP có thể thay đổi, bị chia sẻ qua proxy hoặc không phản ánh chính xác workload gửi request.
-
-## Chống replay attack
-
-### Vì sao chữ ký hợp lệ vẫn có thể bị phát lại?
-
-Một chữ ký hợp lệ chứng minh payload được tạo bởi bên có secret hoặc private key tương ứng và không bị sửa đổi. Tuy nhiên, kẻ tấn công có thể lấy một request hợp lệ rồi gửi lại nguyên vẹn. Nếu receiver không kiểm tra freshness hoặc event identity, request cũ vẫn có thể kích hoạt hành động.
-
-Replay có thể gây:
-
-- Tạo nhiều workspace hoặc resource.
-- Gửi lặp một lệnh deploy hoặc rollback.
-- Cấp lại entitlement đã hết hạn.
-- Lặp thao tác rotate hoặc revoke.
-- Ghi nhận trạng thái cũ đè lên trạng thái mới.
-- Kích hoạt workflow tốn chi phí nhiều lần.
-
-### Timestamp và cửa sổ thời gian
-
-Nếu provider ký timestamp cùng payload, receiver có thể kiểm tra timestamp nằm trong một cửa sổ cho phép, ví dụ vài phút tùy đặc tả và độ lệch đồng hồ. Request quá cũ hoặc timestamp ở tương lai vượt ngưỡng cần bị từ chối.
-
-Timestamp chỉ giúp giới hạn thời gian replay; nó không ngăn replay nhiều lần trong cùng cửa sổ. Cần kết hợp timestamp với nonce, event ID hoặc replay cache.
-
-Receiver cần đồng bộ thời gian, thường dùng NTP hoặc cơ chế time synchronization của nền tảng. Nên ghi nhận clock skew và có ngưỡng phù hợp, tránh cửa sổ quá rộng làm giảm hiệu quả chống replay.
-
-### Nonce hoặc event ID duy nhất
-
-Nonce là giá trị duy nhất cho một lần gửi. Sender đưa nonce vào nội dung được ký; receiver lưu nonce đã dùng và từ chối lần xuất hiện tiếp theo trong thời hạn hợp lệ.
-
-Nếu provider cung cấp event ID ổn định, receiver có thể dùng event ID làm replay key. Cần lưu key theo sender/integration để tránh hai sender khác nhau có cùng ID gây xung đột.
-
-Ví dụ replay key:
+Khóa dedup nên phân biệt integration và tenant:
 
 ~~~text
-replayKey = integrationId + ":" + providerEventId
+dedupKey = tenantId + integrationId + source + eventId
 ~~~
 
-Kho replay key cần có TTL ít nhất bằng cửa sổ retry/replay mà hệ thống muốn bảo vệ. Với thao tác nhạy cảm hoặc event có thể được gửi lại sau thời gian dài, cần retention dài hơn hoặc dựa trên business operation state.
+Không dùng mỗi eventId nếu provider chỉ bảo đảm uniqueness trong một account, organization hoặc event type.
 
-### Timestamp, nonce và idempotency bổ trợ nhau
+| Thành phần | Lý do |
+| --- | --- |
+| tenantId | Cách ly khóa giữa tenants |
+| integrationId | Phân biệt credential/configuration đã đăng ký |
+| source/provider | Tránh collision giữa nguồn |
+| eventId | Nhận diện event occurrence theo provider contract |
+| account/project scope | Cần nếu provider uniqueness chỉ trong scope đó |
 
-Ba cơ chế giải quyết các vấn đề khác nhau:
+`tenantId` phải được resolve từ integration binding trong database, **không tin tenant ID do payload tự khai**. Nếu payload nói tenant B nhưng integration được bind tenant A, reject/quarantine và audit.
 
-| Cơ chế | Mục đích | Giới hạn |
-|---|---|---|
-| Timestamp | Giới hạn tuổi của request | Không ngăn nhiều lần gửi trong cửa sổ |
-| Nonce/event ID | Phát hiện cùng một delivery/event bị gửi lại | Không ngăn event mới biểu diễn cùng một business action |
-| Idempotency key | Ngăn lặp tác động nghiệp vụ | Cần định nghĩa scope và lưu trạng thái đủ lâu |
+### Unique key là ranh giới chống race
 
-Một webhook có chữ ký hợp lệ, timestamp mới và event ID chưa từng thấy vẫn có thể biểu diễn một hành động nghiệp vụ đã được thực hiện bởi event khác. Vì vậy, receiver cần cả dedup event lẫn idempotency ở lớp business.
+Không làm theo kiểu SELECT kiểm tra rồi mới xử lý và INSERT sau. Hai workers có thể cùng thấy “chưa tồn tại” rồi cùng thực hiện side effect. Dùng unique constraint hoặc atomic insert/claim để chỉ một worker thắng quyền nhận event.
 
-## Thiết kế idempotency key và deduplication
+## 5. Inbox pattern: lưu bền vững trước khi ACK
 
-### Chọn khóa theo phạm vi nghiệp vụ
-
-Idempotency key cần đại diện cho một thao tác logic. Cấu trúc có thể gồm:
-
-- Integration hoặc sender ID.
-- Tenant ID.
-- Event type hoặc operation type.
-- Business object ID.
-- Version/sequence hoặc change revision nếu cần.
-
-Ví dụ:
-
-~~~text
-tenant-commerce:preview:repository-42:pull-request-184
-~~~
-
-Nếu mục tiêu là tạo một preview environment cho mỗi pull request, khóa có thể không cần commit SHA; event synchronize sau đó sẽ cập nhật preview hiện có. Nếu mục tiêu là tạo một preview độc lập cho từng commit, khóa phải bao gồm commit SHA.
-
-Định nghĩa sai key có thể tạo hai kiểu lỗi:
-
-- **Key quá rộng**: hai thao tác hợp lệ bị coi là trùng và một thao tác bị bỏ qua.
-- **Key quá hẹp**: retry hoặc event tương đương có key khác nhau, dẫn tới side effect lặp.
-
-Hãy viết rõ invariant nghiệp vụ trước khi chọn key.
-
-### Lưu dedup record bền vững
-
-Không nên chỉ dùng bộ nhớ của một process hoặc cache local làm nguồn sự thật cho deduplication. Khi service restart hoặc request đến instance khác, bản ghi đã xử lý sẽ biến mất.
-
-Một bảng inbox/dedup có thể chứa:
-
-| Trường | Ý nghĩa |
-|---|---|
-| integration_id | Nguồn gửi đã xác thực |
-| event_id | ID event từ provider |
-| idempotency_key | Khóa business operation |
-| payload_hash | Hash payload đã xác minh, dùng phát hiện cùng ID nhưng nội dung khác |
-| received_at | Thời điểm nhận |
-| status | RECEIVED, PROCESSING, PROCESSED, FAILED hoặc QUARANTINED |
-| attempt_count | Số lần thử xử lý |
-| operation_id | Business operation được liên kết |
-| completed_at | Thời điểm hoàn tất |
-
-Nên có unique constraint phù hợp, chẳng hạn unique theo integration_id và event_id; business idempotency có thể có unique constraint riêng theo tenant và idempotency_key. Constraint ở database giúp xử lý race condition khi hai worker cùng insert.
-
-### Xử lý cùng event ID nhưng payload khác nhau
-
-Nếu cùng integration và event ID nhưng payload hash khác, không nên coi đó là duplicate bình thường. Đây có thể là lỗi sender, bug serialization hoặc dấu hiệu giả mạo.
-
-Hành vi nên là:
-
-1. Giữ nguyên receipt đầu tiên đã xác minh.
-2. Ghi nhận lần nhận có nội dung khác.
-3. Không chạy side effect từ payload mới.
-4. Đưa vào security/operations review hoặc quarantine.
-5. Ghi audit với integration, event ID và hai hash, không cần lưu secret.
-
-Không ghi đè payload gốc bằng nội dung mới vì sẽ phá vỡ khả năng điều tra.
-
-### Trạng thái dedup cần phân biệt
-
-Một event đã được nhận không có nghĩa đã xử lý thành công. Cần phân biệt:
-
-- RECEIVED: xác thực và lưu receipt thành công.
-- PROCESSING: worker đang xử lý.
-- PROCESSED: business operation hoàn tất hoặc đã được xác nhận.
-- RETRYABLE_FAILED: lỗi tạm thời, có thể thử lại.
-- PERMANENT_FAILED: lỗi không thể tự retry.
-- QUARANTINED: event bị giữ lại để kiểm tra.
-
-Nếu duplicate đến khi event gốc đang PROCESSING, receiver nên trả acknowledgement phù hợp và để worker hiện tại tiếp tục. Không nên khởi chạy một workflow song song chỉ vì request HTTP retry.
-
-Nếu event đã PROCESSED, receiver có thể trả success/accepted theo contract của provider mà không lặp side effect. Nếu event gốc FAILED, hành vi phụ thuộc loại lỗi và retry policy.
-
-## Xử lý đồng thời và transaction
-
-### Race condition khi hai worker nhận cùng event
-
-Hai request có thể tới hai instance cùng lúc. Cả hai cùng kiểm tra “chưa có record” rồi cùng bắt đầu xử lý. Một câu lệnh SELECT trước INSERT không đủ bảo vệ.
-
-Các cách kiểm soát:
-
-- Unique constraint ở database.
-- Atomic insert-if-absent hoặc upsert có điều kiện.
-- Transaction để tạo receipt và operation record.
-- Row lock hoặc lease khi cần điều phối xử lý.
-- Compare-and-swap/version check cho trạng thái chuyển tiếp.
-
-Ví dụ logic:
-
-~~~sql
-INSERT INTO event_inbox (
-    integration_id, event_id, payload_hash, status, received_at
-)
-VALUES (
-    :integration_id, :event_id, :payload_hash, 'RECEIVED', CURRENT_TIMESTAMP
-)
-ON CONFLICT (integration_id, event_id) DO NOTHING;
-~~~
-
-Sau thao tác này, worker kiểm tra kết quả insert và receipt hiện có. Nếu insert không tạo dòng mới, event đã được nhận trước đó; cần đọc trạng thái và payload hash để quyết định duplicate, retry hay quarantine.
-
-SQL trên chỉ minh họa cho database hỗ trợ cú pháp tương tự PostgreSQL. Cần dùng cơ chế tương đương theo datastore thực tế.
-
-### Ghi receipt trước khi trả acknowledgement
-
-Nếu receiver trả HTTP 2xx trước khi lưu event bền vững, process có thể crash ngay sau đó và sender sẽ không retry vì đã nhận acknowledgement. Event bị mất.
-
-Một trình tự an toàn thường là:
-
-1. Xác minh kết nối/chữ ký và giới hạn request.
-2. Kiểm tra timestamp, nonce và schema cơ bản.
-3. Tạo event receipt trong storage bền vững với unique constraint.
-4. Commit receipt.
-5. Trả acknowledgement theo contract.
-6. Worker xử lý event từ inbox/queue.
-
-Không nên giữ kết nối webhook mở trong thời gian chạy provisioning hoặc deployment dài. Receiver nên xác nhận đã nhận bền vững, sau đó xử lý bất đồng bộ.
-
-### Transactional inbox
-
-Inbox pattern lưu event đã nhận vào database trước khi worker xử lý. Worker đọc các record đủ điều kiện, claim một record bằng transaction/lease, thực hiện logic và cập nhật trạng thái.
-
-Ưu điểm:
-
-- Không mất event khi process restart sau khi đã acknowledgement.
-- Có thể retry và quan sát trạng thái từng event.
-- Có thể kiểm tra duplicate bằng unique key.
-- Có thể quarantine event lỗi hoặc không hợp lệ.
-
-Inbox không tự bảo đảm side effect bên ngoài chỉ chạy một lần. Nếu worker gọi cloud API tạo resource rồi crash trước khi cập nhật inbox thành PROCESSED, lần retry có thể gọi API lần nữa. Cần business operation idempotency hoặc đối chiếu resource bằng deterministic key.
-
-### Transactional outbox cho event phát ra
-
-Sau khi xử lý event nhận vào, Platform có thể cần phát event khác, ví dụ `workspace.provisioning.started` hoặc `deployment.requested`. Nếu cập nhật database thành công nhưng publish message thất bại, các hệ thống phía sau sẽ không biết trạng thái mới.
-
-Outbox pattern ghi business state và outgoing event trong cùng database transaction. Một publisher đọc outbox và gửi event tới broker; sau khi gửi, record được đánh dấu published. Nếu publisher gửi thành công nhưng crash trước khi đánh dấu, event có thể được gửi lại, vì vậy consumer vẫn cần idempotency.
-
-~~~text
-BEGIN TRANSACTION
-    update business_operation
-       set status = 'PROVISIONING'
-     where operation_id = :operation_id;
-
-    insert into outbox(event_id, event_type, payload, status)
-    values (:event_id, 'workspace.provisioning.started', :payload, 'PENDING');
-COMMIT
-~~~
-
-Outbox giúp tránh khoảng trống giữa commit business state và publish event. Nó không loại bỏ duplicate delivery; consumer phải tiếp tục áp dụng deduplication.
-
-## Xác thực payload và quyền thực hiện
-
-### Chữ ký hợp lệ chưa đủ để cho phép mọi event
-
-Một sender được xác thực chỉ chứng minh nguồn gửi thuộc integration đã đăng ký. Receiver vẫn cần kiểm tra:
-
-- Integration được phép gửi event type nào?
-- Event có thuộc tenant hoặc repository đã đăng ký không?
-- Actor nguồn có quyền thực hiện hành động được mô tả không?
-- Resource có tồn tại và đang ở trạng thái phù hợp không?
-- Event có đúng schema và version được hỗ trợ không?
-- Action có nằm trong policy và environment scope không?
-
-Ví dụ, Git provider có thể gửi webhook hợp lệ từ một repository, nhưng repository đó không được phép kích hoạt production deployment. Sự kiện hợp lệ về mật mã không thay thế authorization.
-
-### Schema validation và event type allowlist
-
-Sau khi xác minh chữ ký, receiver cần parse payload và kiểm tra schema:
-
-- Event type nằm trong allowlist.
-- Required fields có mặt và đúng kiểu.
-- Event version được hỗ trợ.
-- Identifier có định dạng hợp lệ.
-- Payload không vượt giới hạn kích thước và độ sâu.
-- Enum và trạng thái nằm trong tập giá trị cho phép.
-- URL hoặc resource reference không dẫn tới endpoint ngoài phạm vi.
-
-Không nên tin field tự khai như tenantId, owner hoặc actor role nếu chúng không được ký hoặc không được đối chiếu với nguồn có thẩm quyền. Dữ liệu từ event nên được xem là input cần xác minh.
-
-### Chống confused deputy
-
-Một Platform worker có thể có quyền rộng để tạo tài nguyên cho nhiều tenant. Nếu worker tin tenantId hoặc resource path do event cung cấp, attacker có thể gửi event hợp lệ từ tenant A nhưng yêu cầu worker tác động tài nguyên tenant B.
-
-Để giảm rủi ro:
-
-- Ánh xạ integration identity tới repository/tenant scope đã đăng ký.
-- Xác minh resource thuộc tenant mà integration được phép tác động.
-- Tạo workload identity hoặc delegated credential theo tenant và action.
-- Không cho worker dùng credential admin toàn cục khi có thể cấp scope hẹp.
-- Ghi lại requester, integration principal và executor riêng.
-- Kiểm tra authorization ngay trước side effect.
-
-### Bảo vệ khỏi SSRF và payload nguy hiểm
-
-Event có thể chứa URL để Platform fetch artifact, manifest hoặc callback. Không nên tải URL tùy ý từ payload. Cần allowlist scheme/host, chặn private/internal address nếu không được phép, giới hạn redirect, timeout, response size và content type.
-
-Nếu event chứa command, template parameter hoặc manifest, cần validate theo schema và policy; không nối trực tiếp dữ liệu vào shell command hoặc truy vấn. Dùng API và thư viện có tham số hóa, giới hạn quyền worker và sandbox khi phải thực thi nội dung không tin cậy.
-
-## Retry, backoff, ordering và poison event
-
-### Retry có giới hạn
-
-Lỗi mạng, rate limit hoặc dependency tạm thời có thể được retry. Dùng exponential backoff cùng jitter để tránh nhiều worker retry đồng thời và tạo tải đột biến.
-
-Retry policy cần có:
-
-- Loại lỗi được retry.
-- Số lần hoặc thời gian tối đa.
-- Backoff và jitter.
-- Deadline tổng thể của operation.
-- Cách xử lý HTTP 429/5xx và retry-after.
-- Dead-letter queue hoặc quarantine sau khi hết retry.
-- Cơ chế operator replay sau khi khắc phục nguyên nhân.
-
-Không retry vô hạn lỗi vĩnh viễn như signature invalid, event schema không hỗ trợ hoặc sender không có quyền. Những event này cần bị từ chối hoặc quarantine theo chính sách.
-
-### Không giả định event đến đúng thứ tự
-
-Webhook và message broker có thể giao event không theo thứ tự phát sinh. Ví dụ, event pull request synchronize có thể tới trước event opened do retry hoặc network delay. Một event status cũ có thể tới sau event status mới.
-
-Nếu thứ tự quan trọng:
-
-- Dùng sequence number hoặc version từ nguồn.
-- Lưu last processed version cho business object.
-- Chỉ áp dụng event mới hơn trạng thái đã xử lý.
-- Dùng optimistic concurrency hoặc conditional update.
-- Xử lý gap bằng cách query trạng thái hiện tại từ source of truth nếu được phép.
-
-Không nên dựa vào timestamp của receiver để xác định thứ tự logic; timestamp chỉ phản ánh thời điểm nhận. Timestamp của sender cũng có thể bị lệch hoặc không bảo đảm monotonic.
-
-### Dead-letter và quarantine
-
-Event không thể xử lý sau retry cần được giữ lại cùng nguyên nhân, số lần thử và metadata. Dead-letter queue dành cho lỗi xử lý có thể cần operator xem xét; quarantine có thể dành cho chữ ký, schema hoặc tính toàn vẹn đáng ngờ.
-
-Khi replay event:
-
-- Xác minh lại nguồn và quyền theo policy hiện hành.
-- Giữ nguyên event ID và liên kết tới lần xử lý trước.
-- Ghi actor yêu cầu replay và lý do.
-- Không bỏ qua idempotency guard.
-- Có thể tạo operation mới chỉ khi business owner xác nhận đây là thao tác mới.
-
-Không nên xóa event lỗi chỉ để làm queue sạch. Cần giữ bằng chứng đủ cho điều tra và có retention phù hợp.
-
-## Quản lý vòng đời idempotency và event receipt
-
-### Chọn thời hạn lưu dedup record
-
-Dedup record cần tồn tại ít nhất trong khoảng sender có thể retry hoặc event có thể bị phát lại. Thời hạn phụ thuộc provider, broker, loại operation và yêu cầu kiểm toán.
-
-Với webhook retry trong vài giờ hoặc vài ngày, retention có thể dài hơn cửa sổ đó. Với operation như tạo tenant, cấp quyền production hoặc xóa resource, business operation record có thể cần giữ lâu hơn event inbox để ngăn một request logic cũ được thực hiện lại sau khi dedup TTL hết hạn.
-
-Không nên xóa idempotency key quá sớm nếu sender có thể gửi lại event lịch sử. Với thao tác quan trọng, lưu operation tombstone hoặc trạng thái đã hoàn tất theo thời hạn vòng đời nghiệp vụ.
-
-### Phân biệt retention event và retention payload
-
-Không nhất thiết giữ toàn bộ payload lâu như dedup metadata. Có thể:
-
-- Giữ event ID, integration ID, payload hash và kết quả lâu hơn.
-- Lưu payload đầy đủ trong thời gian ngắn hơn theo privacy policy.
-- Mask hoặc loại bỏ trường nhạy cảm.
-- Lưu archive có kiểm soát nếu cần điều tra.
-- Giữ operation record và audit event theo retention riêng.
-
-Điều này giảm chi phí và dữ liệu nhạy cảm trong kho sự kiện nhưng vẫn bảo đảm có thể phát hiện replay.
-
-### Idempotency key cần được phân vùng
-
-Nếu nhiều tenant dùng cùng integration provider, key nên được scope theo tenant hoặc integration. Không nên để một tenant có thể cố tình tạo key trùng và ảnh hưởng event của tenant khác.
-
-Một unique key có thể gồm integration ID, tenant ID và business idempotency key. Việc xác định tenant phải dựa trên mapping đã xác thực, không dựa hoàn toàn vào payload.
-
-## Quan sát, audit và vận hành event ingestion
-
-### Metrics cần theo dõi
-
-Một receiver có thể theo dõi:
-
-| Chỉ số | Ý nghĩa |
-|---|---|
-| events_received_total | Tổng event nhận theo integration và event type |
-| signature_verification_failures_total | Số lần xác minh chữ ký thất bại |
-| replay_rejections_total | Số request bị từ chối do replay |
-| duplicate_events_total | Số event ID đã được nhận trước đó |
-| idempotency_conflicts_total | Số business operation trùng key |
-| event_processing_duration | Thời gian xử lý event |
-| inbox_backlog | Số event đang chờ xử lý |
-| retry_attempts_total | Số lần retry |
-| dead_letter_events | Số event vào dead-letter/quarantine |
-| outbox_publish_lag | Độ trễ publish event đầu ra |
-| reconciliation_mismatches | Số operation lệch giữa desired và actual state |
-
-Metric labels nên giới hạn ở integration, event type, environment và kết quả có cardinality kiểm soát. Không đưa raw event ID, request ID hoặc tenant ID không giới hạn vào metric label; dùng log, trace hoặc bảng audit để truy vấn chi tiết.
-
-### Log và trace có correlation
-
-Mỗi delivery attempt nên có request ID riêng; event logic có event ID; business operation có operation ID. Gắn các ID này vào log và trace để đi từ HTTP receiver tới inbox worker, API cloud và trạng thái tài nguyên.
-
-Không log webhook secret, chữ ký đầy đủ nếu không cần, access token hoặc raw payload có dữ liệu nhạy cảm. Có thể ghi payload hash, sender ID, event type và kết quả xác minh.
-
-### Audit các quyết định quan trọng
-
-Audit nên ghi:
-
-- Integration identity và authentication method.
-- Event ID, event type và payload hash.
-- Timestamp/nonce validation result.
-- Signature verification result và key version reference.
-- Deduplication decision.
-- Authorization decision và policy version.
-- Business operation ID.
-- Actor/executor và resource scope.
-- Retry, quarantine, replay hoặc manual override.
-- Kết quả thực thi và reconciliation.
-
-Nếu một event bị từ chối, vẫn cần ghi lý do như invalid signature, stale timestamp, unknown integration, unauthorized tenant hoặc schema mismatch. Các event này có thể hỗ trợ phát hiện integration misconfiguration và tấn công.
-
-### Dashboard vận hành
-
-Dashboard có thể chia theo:
-
-- Tình trạng từng integration.
-- Tỷ lệ signature verification thành công.
-- Tỷ lệ duplicate/replay.
-- Inbox backlog và tuổi event lâu nhất.
-- Retry và dead-letter.
-- Thời gian từ receive tới operation complete.
-- Outbox publish lag.
-- Số operation chưa reconcile.
-
-Alert nên phản ánh điều kiện cần hành động. Ví dụ, signature failure tăng đột biến có thể là secret rotation sai hoặc nguồn gửi bị tấn công; inbox backlog tăng có thể là worker hoặc dependency bị lỗi; outbox lag tăng có thể làm các hệ thống tích hợp nhìn thấy trạng thái cũ.
-
-## Ví dụ xuyên suốt: webhook tạo preview environment cho pull request
-
-Một developer mở pull request trong repository `commerce/orders-api`. Git provider gửi webhook tới IDP để tạo preview environment.
-
-**1. Nhận request:** API Gateway nhận HTTPS POST, xác định integration endpoint và giới hạn body size. Receiver lưu raw body để xác minh chữ ký.
-
-**2. Xác minh sender:** Receiver lấy secret theo integration ID, kiểm tra signature theo thuật toán provider, xác minh timestamp nằm trong cửa sổ cho phép và kiểm tra event ID chưa xuất hiện trong replay store.
-
-**3. Kiểm tra nội dung:** Sau khi chữ ký hợp lệ, receiver parse JSON, kiểm tra event type pull request opened/synchronize, schema version, repository ID và action được hỗ trợ. Integration record xác nhận repository thuộc tenant-commerce.
-
-**4. Ghi receipt:** Receiver tạo inbox record với integration ID, event ID, payload hash và trạng thái RECEIVED. Unique constraint ngăn hai delivery attempt cùng event tạo hai record. Sau khi commit, receiver trả acknowledgement nhanh cho provider.
-
-**5. Tạo operation:** Worker đọc inbox event. Business idempotency key là tenant-commerce + repository ID + pull request number. Nếu preview đã tồn tại, event synchronize cập nhật commit revision; nếu chưa có, operation tạo preview mới.
-
-**6. Provision:** Workflow ghi operation state và outbox event trong transaction. Provisioner dùng workload identity giới hạn trong namespace tenant-commerce, kiểm tra quota và policy trước khi tạo resource.
-
-**7. Xử lý retry:** Nếu cloud API timeout sau khi resource được tạo, worker retry bằng operation ID và deterministic resource name. Provisioner query trạng thái resource trước khi tạo mới, tránh tạo bản thứ hai.
-
-**8. Hoàn tất:** Inbox event chuyển sang PROCESSED; operation record liên kết preview ID, commit SHA và deployment. Outbox publisher phát event preview.ready. Consumer phía Portal cũng dùng event ID/idempotency key để tránh thông báo trùng.
-
-**9. Điều tra:** Dashboard cho thấy delivery attempt, signature result, duplicate count, operation duration và preview state. Nếu cùng event ID đến với payload hash khác, event mới bị quarantine và không kích hoạt provisioning.
+**Inbox** lưu event đã xác minh để consumer xử lý bền vững. Ingress không nên giữ HTTP request mở cho đến khi workflow hoàn tất.
 
 ~~~mermaid
 sequenceDiagram
-    participant Git as Git Provider
-    participant API as Webhook Receiver
-    participant Verify as Signature and Replay Check
-    participant DB as Inbox and Operation Store
-    participant Worker as Event Worker
-    participant Policy as Tenant Policy Engine
-    participant Cloud as Runtime Provisioner
-    participant Outbox as Outbox Publisher
-    participant Bus as Platform Event Bus
-    participant Portal as Developer Portal
-    Git->>API: Signed pull_request event
-    API->>Verify: Raw body, signature, timestamp
-    Verify-->>API: Authentic and fresh
-    API->>DB: Insert receipt with unique event key
-    DB-->>API: Receipt committed
-    API-->>Git: 2xx acknowledgement
-    Worker->>DB: Claim RECEIVED event
-    Worker->>DB: Resolve business idempotency key
-    Worker->>Policy: Check tenant, repo, quota and action
-    Policy-->>Worker: Allow scoped provisioning
-    Worker->>Cloud: Ensure preview resource for operation
-    Cloud-->>Worker: Resource state
-    Worker->>DB: Commit operation and outbox event
-    Outbox->>Bus: Publish preview.ready
-    Bus-->>Portal: Deliver preview.ready
+    participant S as Provider
+    participant I as Webhook ingress
+    participant DB as Durable inbox
+    participant W as Worker
+    participant D as Domain store
+
+    S->>I: POST signed event
+    I->>I: Verify signature, timestamp, schema, scope
+    I->>DB: Atomic insert if new
+    DB-->>I: Committed
+    I-->>S: 2xx ACK
+    W->>DB: Claim pending event
+    W->>D: Apply conditional transition
+    D-->>W: Commit result
+    W->>DB: Mark processed
 ~~~
 
-Trong sơ đồ, provider không chờ quá trình provision hoàn tất. Receiver chỉ xác nhận event đã được lưu bền vững. Worker thực hiện side effect bất đồng bộ và dùng idempotency ở cả event lẫn business operation.
+Trình tự:
+1. Nhận request có giới hạn kích thước và timeout.
+2. Xác minh transport/authenticity/freshness.
+3. Validate schema/version và scope binding.
+4. Insert inbox record bằng unique key trong transaction.
+5. Chỉ ACK sau khi inbox commit bền vững.
+6. Worker xử lý async và ghi kết quả.
+7. Khi worker crash, event vẫn ở inbox để resume/retry.
 
-## Những sai lầm thường gặp
+Nếu database chưa commit inbox, trả lỗi phù hợp để provider retry. Nếu inbox đã commit nhưng ACK bị mất, provider có thể gửi lại; unique key nhận ra duplicate và ingress trả 2xx mà không tạo inbox mới.
 
-- **Tin mọi webhook gửi tới endpoint**: endpoint public có thể bị gọi giả mạo. Hãy xác minh chữ ký hoặc danh tính client trước khi xử lý.
-- **Parse JSON rồi mới xác minh HMAC raw body**: nội dung có thể thay đổi do serialization. Hãy xác minh đúng byte theo đặc tả sender.
-- **Chỉ dùng IP allowlist**: IP không chứng minh payload do sender tạo. Hãy dùng xác thực mật mã và authorization.
-- **Chữ ký hợp lệ nhưng không chống replay**: request cũ vẫn có thể kích hoạt thao tác. Hãy kiểm tra timestamp, nonce/event ID và idempotency.
-- **Dùng event ID làm business idempotency duy nhất**: hai event khác ID có thể yêu cầu cùng operation. Hãy định nghĩa business key riêng.
-- **Chỉ kiểm tra duplicate trong memory**: restart hoặc nhiều replica làm mất bảo vệ. Hãy dùng store bền vững và unique constraint.
-- **SELECT rồi INSERT không có constraint**: hai worker có thể cùng xử lý. Hãy dùng atomic insert hoặc transaction.
-- **Acknowledgement trước khi lưu receipt**: event có thể mất nếu process crash. Hãy commit inbox trước khi trả success.
-- **Gọi side effect rồi không lưu operation state**: retry có thể tạo resource lần hai. Hãy dùng deterministic operation/resource identity và reconciliation.
-- **Coi queue exactly-once là exactly-once end-to-end**: API bên ngoài vẫn có thể bị gọi lặp. Hãy làm business operation idempotent.
-- **Tin tenantId trong payload**: event từ tenant này có thể tác động tenant khác. Hãy ánh xạ integration identity và xác minh resource scope.
-- **Retry mọi lỗi vô hạn**: event sai schema hoặc signature không thể tự hồi phục. Hãy phân loại lỗi, giới hạn retry và quarantine.
-- **Giả định event đến đúng thứ tự**: trạng thái cũ có thể ghi đè trạng thái mới. Hãy dùng sequence/version và conditional update.
-- **Replay thủ công bỏ qua dedup**: có thể lặp side effect. Hãy ghi actor, lý do và giữ idempotency guard khi replay.
-- **Lưu toàn bộ raw payload vô thời hạn**: tăng chi phí và rủi ro dữ liệu nhạy cảm. Hãy tách retention payload, receipt và audit.
+## 6. Schema inbox và trạng thái xử lý
 
-## Checklist bảo vệ event ingestion
+~~~sql
+CREATE TABLE inbound_event_inbox (
+    tenant_id          TEXT NOT NULL,
+    integration_id     TEXT NOT NULL,
+    source             TEXT NOT NULL,
+    event_id           TEXT NOT NULL,
+    event_type         TEXT NOT NULL,
+    event_version      INTEGER NOT NULL,
+    business_key       TEXT,
+    received_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    occurred_at        TIMESTAMPTZ,
+    payload_hash       TEXT NOT NULL,
+    payload            JSONB NOT NULL,
+    processing_status  TEXT NOT NULL DEFAULT 'RECEIVED',
+    attempts           INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at    TIMESTAMPTZ,
+    lease_owner        TEXT,
+    lease_until        TIMESTAMPTZ,
+    fencing_token      BIGINT NOT NULL DEFAULT 0,
+    processed_at       TIMESTAMPTZ,
+    last_error_code    TEXT,
+    PRIMARY KEY (tenant_id, integration_id, source, event_id)
+);
+~~~
 
-- [ ] Mỗi integration có định danh và credential riêng.
-- [ ] TLS được bật; mTLS/OAuth/signature được chọn theo trust model.
-- [ ] Signature được xác minh trên raw body đúng đặc tả provider.
-- [ ] Chữ ký được so sánh constant-time và secret có quy trình rotation.
-- [ ] Timestamp, nonce hoặc event ID được dùng để chống replay.
-- [ ] Event type, schema version, body size và required fields được kiểm tra.
-- [ ] Integration identity được ánh xạ tới repository/tenant/resource scope hợp lệ.
-- [ ] Event ID và business idempotency key được phân biệt.
-- [ ] Dedup record được lưu bền vững với unique constraint.
-- [ ] Payload hash được kiểm tra để phát hiện cùng event ID nhưng nội dung khác.
-- [ ] Inbox được commit trước khi acknowledgement.
-- [ ] Worker xử lý concurrency bằng atomic claim/transaction/lease.
-- [ ] Side effect có operation ID hoặc resource identity idempotent.
-- [ ] Outbox được dùng khi cần đồng bộ business transaction với event phát ra.
-- [ ] Retry có backoff, jitter, deadline và phân loại lỗi.
-- [ ] Ordering được kiểm soát bằng sequence/version nếu nghiệp vụ yêu cầu.
-- [ ] Dead-letter/quarantine có quy trình review và replay an toàn.
-- [ ] Retention của event, payload, dedup key và audit được định nghĩa riêng.
-- [ ] Log, metric, trace và audit có correlation nhưng không lộ secret.
-- [ ] Reconciliation xác minh desired state và actual state sau side effect.
+| Trạng thái | Ý nghĩa |
+| --- | --- |
+| RECEIVED | Event đã xác minh và lưu bền vững |
+| PROCESSING | Worker đang sở hữu lease |
+| RETRY_WAIT | Lỗi tạm thời, có next_attempt_at |
+| PROCESSED | Domain effect đã commit |
+| QUARANTINED | Signature/schema/scope/semantics có vấn đề |
+| NEEDS_REVIEW | Cần con người hoặc domain owner |
+| DEAD_LETTERED | Hết retry budget hoặc lỗi không tự phục hồi |
 
-Chống xử lý trùng và xác minh tính xác thực của sự kiện nhận vào là nền tảng để tự động hóa IDP an toàn. Khi receiver xác minh sender, chống replay, kiểm tra tenant scope, lưu receipt bền vững và thực hiện business operation idempotent, việc retry hoặc giao event nhiều lần không còn tạo ra tài nguyên hay quyền truy cập trùng lặp. Audit và reconciliation giúp Platform chứng minh điều gì đã xảy ra và khôi phục trạng thái khi một bước xử lý gặp lỗi.
+Schema chỉ minh họa; cần index theo trạng thái/thời điểm retry, retention, encryption, partitioning và tenant access control. Nếu lưu raw body để verify/audit, giới hạn kích thước, thời hạn và quyền truy cập.
+
+### Payload hash phát hiện cùng ID nhưng khác nội dung
+
+- Cùng event ID và cùng payload hash: duplicate delivery bình thường.
+- Cùng event ID nhưng hash khác: conflict cần quarantine/alert; không overwrite event cũ.
+- Khác event ID nhưng cùng business key: có thể là business duplicate; xử lý qua domain state/idempotency.
+
+Hash nên tính trên byte representation đã xác minh hoặc canonical representation do contract định nghĩa. Không hash JSON đã parse rồi stringify tùy tiện vì thứ tự field, number formatting và Unicode có thể khác.
+
+## 7. Atomic insert và concurrency
+
+Một insert chống trùng có thể dùng:
+
+~~~sql
+INSERT INTO inbound_event_inbox (
+    tenant_id, integration_id, source, event_id,
+    event_type, event_version, payload_hash, payload
+)
+VALUES (
+    :tenant_id, :integration_id, :source, :event_id,
+    :event_type, :event_version, :payload_hash, :payload
+)
+ON CONFLICT DO NOTHING;
+~~~
+
+Sau insert, kiểm row count. Một row mới nghĩa là event được nhận lần đầu; không có row mới thì đọc row cũ để so hash/status. Hash khác phải quarantine/conflict.
+
+**Unique constraint là quyết định cuối cùng**, không dựa vào SELECT trước INSERT. Nhiều worker claim event cần atomic lease:
+
+~~~sql
+WITH candidate AS (
+    SELECT tenant_id, integration_id, source, event_id
+    FROM inbound_event_inbox
+    WHERE processing_status IN ('RECEIVED', 'RETRY_WAIT')
+      AND (next_attempt_at IS NULL OR next_attempt_at <= now())
+      AND (lease_until IS NULL OR lease_until < now())
+    ORDER BY received_at
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+)
+UPDATE inbound_event_inbox AS i
+SET processing_status = 'PROCESSING',
+    lease_owner = :worker_id,
+    lease_until = now() + interval '60 seconds',
+    fencing_token = fencing_token + 1,
+    attempts = attempts + 1
+FROM candidate AS c
+WHERE i.tenant_id = c.tenant_id
+  AND i.integration_id = c.integration_id
+  AND i.source = c.source
+  AND i.event_id = c.event_id
+RETURNING i.*;
+~~~
+
+SQL minh họa. Worker phải kiểm lease owner và fencing token khi commit. Lease hết hạn không chứng minh worker cũ đã dừng; fencing token chặn worker cũ ghi đè sau khi worker mới tiếp quản.
+
+## 8. Transaction boundary: commit domain state cùng inbox status
+
+Nếu inbox được đánh dấu PROCESSED trước khi domain effect commit, crash có thể làm event bị bỏ qua vĩnh viễn. Nếu domain effect commit trước rồi worker crash trước khi đánh dấu processed, event được giao lại và cần dedup.
+
+Khi inbox và domain state nằm trong cùng database, có thể dùng transaction:
+
+~~~sql
+BEGIN;
+
+SELECT *
+FROM inbound_event_inbox
+WHERE tenant_id = :tenant
+  AND integration_id = :integration
+  AND source = :source
+  AND event_id = :event
+FOR UPDATE;
+
+UPDATE pipeline_runs
+SET status = 'SUCCEEDED',
+    verified_revision = :revision
+WHERE provider_run_id = :run_id
+  AND current_revision <= :revision;
+
+UPDATE inbound_event_inbox
+SET processing_status = 'PROCESSED',
+    processed_at = now(),
+    lease_owner = NULL,
+    lease_until = NULL
+WHERE tenant_id = :tenant
+  AND integration_id = :integration
+  AND source = :source
+  AND event_id = :event;
+
+COMMIT;
+~~~
+
+Ví dụ cần kiểm row count và semantics revision. Nếu domain effect nằm ở hệ thống ngoài, không thể tạo transaction ACID xuyên database và provider. Khi đó dùng durable operation, outbox/command record và provider idempotency/verification ở bước riêng.
+
+## 9. Inbox + outbox
+
+Một event inbound có thể làm đổi domain state và cần phát event nội bộ `PipelineVerified`. Nếu commit domain state rồi publish broker riêng, process có thể chết giữa hai bước.
+
+Dùng **transactional outbox**: trong cùng transaction ghi domain state, mark inbox processed và insert outbox event. Relay publish sau đó. Relay có thể publish trùng nếu crash sau broker ACK trước khi mark sent; consumer downstream cũng cần dedup.
+
+~~~mermaid
+flowchart TD
+    IN["Verified inbound event"] --> IB[("Inbox")]
+    IB --> W["Consumer worker"]
+    W --> TX["DB transaction"]
+    TX --> DOM[("Domain state")]
+    TX --> OUT[("Outbox event")]
+    OUT --> RELAY["Outbox relay"]
+    RELAY --> BUS[("Internal event broker")]
+    BUS --> C1["Catalog projection"]
+    BUS --> C2["Notification"]
+    BUS --> C3["Audit / analytics"]
+~~~
+
+Outbox không tạo exactly-once toàn hệ thống. Nó bảo đảm **sự thật và ý định publish được ghi cùng transaction**; giao nhận và side effects downstream vẫn phải idempotent.
+
+## 10. Exactly-once: nói rõ phạm vi
+
+Trong hệ phân tán, một bên có thể đã commit side effect nhưng ACK bị mất. Bên gửi không biết nên retry hay dừng. Vì vậy “exactly-once delivery” xuyên HTTP, broker, database và cloud API thường không thể được bảo đảm chỉ bằng một flag.
+
+| Bảo đảm | Có thể đạt bằng | Giới hạn |
+| --- | --- | --- |
+| At-most-once attempt | Không retry | Có thể mất công việc |
+| At-least-once delivery | Retry cho đến ACK trong retention | Có thể giao trùng |
+| Effectively-once domain transition | Unique inbox + transaction + conditional update | Trong boundary database/domain đã kiểm |
+| Effectively-once external effect | Stable idempotency key hoặc lookup/reconcile tại provider | Phụ thuộc provider contract |
+| Exactly-once end-to-end | Mọi boundary cùng tham gia protocol phù hợp | Hiếm; không mặc định có |
+
+Cách diễn đạt thực tế: **at-least-once delivery, idempotent processing và effectively-once effect trong từng boundary được kiểm soát**. Nếu provider không có idempotency token hoặc query để xác minh, công bố giới hạn và xử lý UNKNOWN_OUTCOME, không hứa exactly-once.
+
+## 11. Idempotency key cho side effect bên ngoài
+
+Khi inbound event đã xác minh yêu cầu IDP tạo deployment, worker gọi provider. Dùng khóa ổn định theo business action:
+
+~~~text
+idempotencyKey = tenant + service + environment + desiredRevision + action
+~~~
+
+Ví dụ:
+
+~~~http
+POST /v1/deployments
+Authorization: Bearer <workload-token>
+Idempotency-Key: tenant-a:orders-api:staging:release-41:deploy
+Content-Type: application/json
+~~~
+
+Contract cần nêu:
+- Cùng key + cùng payload: trả cùng operation/result hoặc resource reference.
+- Cùng key + payload khác: conflict, không ghi đè âm thầm.
+- Key scope theo tenant/account/operation.
+- TTL của key dài hơn retry/recovery window.
+- Cách tra operation sau timeout.
+- Điều kiện khi key hết hạn và resource vẫn tồn tại.
+
+Nếu provider không hỗ trợ idempotency key, adapter có thể dùng deterministic resource key + owner/UID validation và read-before-retry, nhưng cần tính eventual consistency và race. Không tuyên bố tương đương token provider nếu bảo đảm yếu hơn.
+
+## 12. Idempotency fingerprint
+
+Đối với API self-service hoặc command nội bộ, lưu fingerprint của request đã normalize:
+
+~~~json
+{
+  "tenantId": "tenant-a",
+  "serviceId": "orders-api",
+  "environment": "staging",
+  "desiredRevision": "release-41",
+  "action": "deploy",
+  "profileVersion": "runtime-v3"
+}
+~~~
+
+Fingerprint có thể là SHA-256 của normalized intent; canonicalization phải định nghĩa defaults, field ordering, number/string types và version. Không hash raw JSON rồi giả định hai request tương đương nếu một request bỏ field default.
+
+| Request | Cùng idempotency key? | Kết quả |
+| --- | --- | --- |
+| Cùng normalized intent | Có | Trả operation cũ/đang chạy |
+| Intent khác desired revision | Có | 409 IDEMPOTENCY_KEY_REUSED |
+| Intent giống nhưng key mới | Không | Có thể là command mới; domain uniqueness/policy quyết định |
+| Cùng payload nhưng tenant khác | Có chuỗi key giống | Scope tenant phải tách; không chia sẻ kết quả |
+
+Idempotency registry lưu actor/integration, key scope, fingerprint, operation reference, trạng thái và retention. Không trả dữ liệu operation cũ cho caller khác tenant hoặc thiếu quyền.
+
+## 13. Dedup retention và TTL
+
+Nếu inbox record bị xóa sau 24 giờ nhưng provider có thể retry trong 7 ngày, event cũ có thể được xử lý lại. Workflow chờ approval 30 ngày có thể retry side effect sau khi idempotency key đã hết hạn.
+
+Retention cần căn cứ:
+- Provider retry horizon và delivery retry policy.
+- Broker retention/replay window.
+- DLQ retention và manual re-drive window.
+- Workflow lifetime/deadline/approval waiting.
+- Backup restore/disaster recovery.
+- Provider idempotency token TTL.
+- Audit/legal retention và data minimization.
+
+
+## 14. Xác minh chữ ký webhook: HMAC và chữ ký bất đối xứng
+
+### HMAC/shared secret
+
+Provider và IDP chia sẻ secret. Provider tính MAC trên bytes được quy định; IDP tính lại và so sánh constant-time. HMAC phù hợp khi provider hỗ trợ và mỗi integration có secret riêng.
+
+Ví dụ khái niệm:
+
+~~~text
+signature = HMAC-SHA256(secret, timestamp + "." + rawRequestBody)
+~~~
+
+Định dạng header thực tế tùy provider; không tự áp cú pháp trên nếu provider quy định khác. Secret phải được lưu trong secret manager, tách theo integration/tenant/environment, có quyền tối thiểu và không log.
+
+### Chữ ký bất đối xứng
+
+Provider ký bằng private key; IDP xác minh bằng public key. Điều này giảm việc IDP giữ secret có thể dùng để tạo chữ ký giả. Cần quản lý key ID, trust root, thuật toán được phép, key expiry và rotation theo contract.
+
+### mTLS
+
+mTLS xác minh certificate peer trong TLS handshake. Nó có thể xác thực client/service tại transport layer, nhưng nếu webhook đi qua proxy/load balancer, phải cấu hình xác thực certificate và chuyển tiếp identity an toàn. mTLS không tự xác minh body nếu payload có thể bị sửa bởi một thành phần trung gian được tin cậy quá rộng; cân nhắc message signature theo threat model.
+
+| Phương thức | Xác minh | Điểm cần chú ý |
+| --- | --- | --- |
+| HMAC | Shared secret MAC | Hai bên đều có khả năng ký; quản lý secret/rotation |
+| Asymmetric signature | Public key verify | Trust key, key ID, thuật toán và rotation |
+| mTLS | Client certificate/peer | Termination point, certificate mapping và proxy trust |
+| OAuth bearer token | Token issuer/audience/scope | Token không mặc nhiên ký từng payload hoặc chống replay |
+| IP allowlist | Địa chỉ nguồn | Chỉ là lớp bổ sung; IP có thể thay đổi/chia sẻ |
+
+Dùng cơ chế provider hỗ trợ chính thức. Không tự thiết kế crypto protocol hoặc thay thuật toán mà không có security review.
+
+## 15. Ký raw body và canonicalization
+
+Nhiều webhook ký trên **raw request body**. Nếu middleware parse JSON rồi stringify lại trước khi verify, bytes có thể thay đổi:
+- Khoảng trắng và newline.
+- Thứ tự keys.
+- Escape Unicode.
+- Cách biểu diễn số.
+- Compression/content encoding.
+- Encoding/character set.
+
+Chữ ký của payload ban đầu sẽ không khớp. Quy trình đúng:
+1. Đọc raw bytes với body-size limit.
+2. Lấy signature/timestamp/key ID từ header theo provider contract.
+3. Verify trên đúng bytes và canonical input được provider quy định.
+4. Chỉ sau verify mới parse JSON và validate schema.
+5. Nếu provider ký canonical JSON thay vì raw body, dùng đúng canonicalization spec và version.
+
+Không tự parse rồi stringify JSON để verify trừ khi contract yêu cầu chính xác cách đó. Nếu có reverse proxy, bảo đảm nó không rewrite body hoặc header signature.
+
+## 16. Timestamp, nonce và replay protection
+
+Một request có chữ ký hợp lệ có thể bị bắt lại và gửi lại. Chữ ký chỉ chứng minh payload đã được ký, không chứng minh request chưa từng được dùng.
+
+Một số provider ký cả timestamp:
+
+~~~text
+signedPayload = timestamp + "." + rawBody
+signature = HMAC(secret, signedPayload)
+~~~
+
+IDP kiểm:
+- Timestamp nằm trong cửa sổ chấp nhận theo contract và clock skew.
+- Event ID chưa được xử lý trong dedup store.
+- Nonce chưa từng được dùng nếu protocol cung cấp nonce.
+- Integration key còn active và đúng environment.
+- Event chưa quá hạn theo source policy.
+
+**Timestamp window không thay dedup.** Provider có thể retry một event hợp lệ sau vài phút; nếu event ID chưa được xử lý thì nhận, nếu đã xử lý thì ACK duplicate. Timestamp quá cũ có thể reject hoặc chuyển quy trình resync theo retry contract, không tự thực hiện side effect.
+
+### Replay cache
+
+Nếu provider cung cấp nonce riêng cho mỗi request, lưu nonce bằng unique constraint với TTL lớn hơn cửa sổ replay. Nếu provider chỉ có event ID ổn định, inbox unique key đóng vai trò dedup occurrence. Nếu delivery ID mới mỗi lần retry, không dùng delivery ID làm khóa event occurrence.
+
+## 17. Constant-time compare, key IDs và secret rotation
+
+- So sánh MAC/signature bytes bằng hàm constant-time của thư viện chuẩn.
+- Kiểm tra độ dài/encoding signature trước khi compare.
+- Không tự viết thuật toán HMAC/EdDSA/RSA.
+- Chỉ chấp nhận thuật toán được cấu hình; không để payload/header tự chọn thuật toán yếu.
+- Key ID (kid) chỉ là hint để tìm key trong registry đã tin cậy; không cho header chỉ định URL để tải public key tùy ý.
+- Mỗi integration/environment có key set riêng.
+- Không lưu secret trong source code, config plaintext, logs hoặc error messages.
+
+### Rotation có giai đoạn overlap
+
+Một chu kỳ rotation an toàn:
+1. Tạo key mới trong secret manager/registry.
+2. Cấu hình verifier chấp nhận key cũ và mới trong cửa sổ chuyển đổi.
+3. Cập nhật provider gửi chữ ký bằng key mới.
+4. Theo dõi tỷ lệ chữ ký theo key ID và xác minh không còn traffic key cũ.
+5. Thu hồi key cũ sau thời gian grace theo contract.
+6. Có quy trình emergency revoke khi key bị lộ.
+
+Nếu phát hiện key compromised, thu hồi ngay theo incident policy; không giữ key yếu chỉ để tương thích. Cần re-delivery/resync hợp lệ cho event bị từ chối trong thời gian xoay khóa.
+
+## 18. Xác thực nguồn, authorization và authority không giống nhau
+
+Một webhook từ CI provider có chữ ký hợp lệ có thể nói build successful. Điều đó không có nghĩa:
+- CI được quyền approve release production.
+- Event được quyền đổi owner của service catalog.
+- Artifact trong event đã được scan/provenance verify.
+- Run ID thuộc repository/tenant đang được đề cập.
+- Desired revision vẫn là revision hiện hành.
+
+| Khái niệm | Câu hỏi | Ví dụ |
+| --- | --- | --- |
+| Authentication | Ai gửi? | Integration git-prod đã ký event |
+| Authorization | Nguồn/actor được phép yêu cầu gì? | CI được gửi build status cho project đã bind |
+| Authority | Nguồn nào quyết định field/trạng thái? | Git quyết định commit; catalog quyết định owner |
+| Validation | Dữ liệu có hợp lệ? | Run ID, digest, revision đúng format |
+| Freshness | Thông tin còn mới? | Event revision không cũ hơn trạng thái đã áp |
+
+**Chữ ký hợp lệ không cấp quyền admin cho payload.** IDP phải map integration → provider account/project → tenant/service bằng cấu hình server-side; rồi kiểm policy và authority cho từng hành động.
+
+## 19. Ràng buộc tenant, account và resource scope
+
+Không tin các trường sau chỉ vì payload có chữ ký:
+- tenantId, teamId, ownerTeamId.
+- cloudAccountId, cluster, namespace.
+- repositoryUrl, projectId, environment.
+- callbackUrl, targetUrl, endpoint.
+- operationId, resourceName hoặc trạng thái terminal.
+
+Cần:
+1. Resolve integration ID và key đã xác minh.
+2. Tra registry binding tới provider installation/account/project.
+3. Map scope đó tới tenant/service được phép.
+4. Kiểm resource ID/run ID có thuộc scope đó.
+5. Lấy owner và policy facts từ authority.
+6. Kiểm desired generation/attempt hiện hành.
+7. Chỉ áp field mà source được quyền sở hữu.
+
+Nếu event tham chiếu resource ngoài scope, quarantine và audit; không cố “tìm thấy cùng tên” trong tenant khác.
+
+## 20. Schema validation, size limits và parser safety
+
+Sau xác minh chữ ký, vẫn cần validate payload:
+- Content-Type, encoding, schema version và event type.
+- Body size, nesting depth, array lengths và string limits.
+- Required fields, enum, numeric ranges và timestamp format.
+- Unknown critical fields theo policy.
+- Duplicate JSON keys nếu parser cho phép nhập nhằng.
+- Compression ratio và decompression limits nếu nhận compressed body.
+- Maximum event age và payload retention.
+- Event type allowlist cho integration.
+
+Parse một lần theo một parser thống nhất; tránh các tầng gateway/worker diễn giải JSON khác nhau. Không dùng eval, dynamic class loading hoặc unsafe deserialization trên payload. Không ghi toàn bộ body vào log.
+
+### Schema evolution và unknown event types
+
+- Event type đã biết nhưng version chưa hỗ trợ: quarantine hoặc defer đến decoder phù hợp.
+- Event type không được integration đăng ký: reject/quarantine.
+- Optional field mới: có thể bỏ qua nếu contract nói không ảnh hưởng quyết định an toàn.
+- Field làm thay đổi authority/permission/completion: cần version/approval rõ.
+- Không hiểu status thì không tự coi là SUCCEEDED.
+
+## 21. Chống SSRF và confused deputy từ payload inbound
+
+Webhook payload có thể chứa URL, artifact link, repository URL hoặc callback. Nếu worker dùng cloud credential truy cập URL tùy ý, payload có thể biến IDP thành proxy có quyền cao.
+
+Kiểm soát:
+- Không fetch URL tùy ý từ payload.
+- Resolve host/provider endpoint từ integration registry và allowlist.
+- Chặn loopback, link-local, private metadata endpoints nếu không thuộc thiết kế hợp lệ.
+- Kiểm DNS resolution và redirect; không gửi credential qua redirect sang host khác.
+- Dùng egress policy/network segmentation.
+- Giới hạn response size, timeout và content type khi tải artifact.
+- Không dùng webhook body để chọn secret/key/credential.
+- Tách ingress role chỉ ghi inbox khỏi worker role có quyền provider.
+
+Đây là lớp chống **confused deputy**: nguồn ngoài không được mượn quyền cloud của IDP bằng cách khiến worker gọi đích do nó chỉ định.
+
+## 22. ACK semantics: khi nào trả 2xx, 4xx và 5xx?
+
+| Tình huống | Phản hồi thường phù hợp | Lý do |
+| --- | --- | --- |
+| Signature sai | 401/403 theo provider contract | Không chấp nhận nguồn không xác thực |
+| Timestamp/nonce replay bất hợp lệ | Reject/quarantine theo contract | Chống replay |
+| Schema/type không hỗ trợ | 4xx hoặc quarantine + ACK theo contract | Retry không sửa được payload |
+| Scope không khớp | Reject/quarantine và audit | Không áp cross-tenant |
+| Event mới, inbox commit thành công | 2xx | Đã nhận bền vững |
+| Event duplicate đã commit trước | 2xx | Không cần provider retry vô hạn |
+| Inbox/database unavailable trước commit | 5xx/timeout | Chưa tiếp nhận bền vững |
+| Worker xử lý async đang pending | 2xx sau inbox commit | ACK không có nghĩa domain effect hoàn tất |
+| Provider API downstream tạm lỗi sau inbox commit | 2xx cho ingress; worker retry nội bộ | Không để provider delivery retry điều khiển toàn workflow |
+
+Phải theo đúng retry semantics của provider. Một số provider chỉ retry 5xx; một số có giới hạn thời gian hoặc không retry 4xx. Quarantine một event đã xác thực nhưng không thể xử lý có thể cần ACK sau khi lưu bền vững để tránh bão retry, đồng thời phát alert và giữ re-drive path.
+
+**2xx có nghĩa đã tiếp nhận theo contract của ingress**, không nhất thiết build/deploy/resource đã thành công. Portal lấy trạng thái từ workflow/domain store.
+
+## 23. Xử lý event đến sai thứ tự và callback cũ
+
+Một pipeline có thể gửi RUNNING revision 8, SUCCEEDED revision 10, rồi RUNNING revision 9 đến trễ. Không dùng “last received wins”. Dùng source sequence/revision có ý nghĩa nếu provider cung cấp; nếu không, đọc run state hiện hành qua API. State machine chặn transition lùi và kiểm workflow attempt/generation.
+
+~~~mermaid
+flowchart TD
+    E["Authenticated event"] --> S["Resolve source and aggregate"]
+    S --> V{"Revision / attempt current?"}
+    V -->|Stale| IGN["Record stale; no state regression"]
+    V -->|Current| A{"Source authoritative for field?"}
+    A -->|No| DRIFT["Record signal / drift proposal"]
+    A -->|Yes| P["Re-read or validate state"]
+    P --> T{"Allowed transition?"}
+    T -->|Yes| APPLY["Atomic conditional update"]
+    T -->|No| QUAR["Quarantine / needs review"]
+~~~
+
+Event cũ vẫn là evidence rằng một side effect có thể đã xảy ra. Không bỏ nó nếu cần reconcile resource, nhưng không để nó hồi sinh job đã canceled hoặc ghi đè desired revision mới.
+
+## 24. Broker events: xác thực publisher và cô lập consumer
+
+Với event broker nội bộ, kiểm soát cần bao gồm:
+- Producer identity/workload identity.
+- TLS/mTLS hoặc SASL/OAuth theo nền tảng.
+- Topic/stream ACL theo producer và consumer.
+- Schema registry và subject permissions.
+- Tenant partitioning/isolation và encryption.
+- Consumer group identity, offset management và replay permissions.
+- Retention/DLQ ACL và audit cho re-drive.
+
+Nếu broker và ACL là trust boundary đủ mạnh, có thể không cần chữ ký ở từng message. Nhưng khi event đi qua nhiều trust domain, lưu trữ lâu hoặc có khả năng bị chuyển tiếp qua hệ thống không tin cậy, message-level signature có thể cần thiết. Quyết định dựa trên threat model, không mặc định mọi event phải ký hoặc broker ACL là đủ.
+
+## 25. Ví dụ IDP: CI webhook xác nhận build hoàn tất
+
+Một webhook CI báo run `run-71` thành công:
+
+~~~json
+{
+  "eventId": "evt-71",
+  "eventType": "pipeline.completed",
+  "eventVersion": 2,
+  "projectId": "payments",
+  "runId": "run-71",
+  "commitSha": "abc123",
+  "status": "SUCCEEDED",
+  "artifactDigest": "sha256:...",
+  "occurredAt": "2026-12-01T10:00:00Z"
+}
+~~~
+
+Quy trình:
+1. Xác minh chữ ký trên raw body, timestamp và key ID.
+2. Resolve integration → CI installation/project → tenant/service.
+3. Kiểm runId thuộc project/repository đã bind.
+4. Insert inbox bằng tenant, integration, source và eventId.
+5. Worker đọc CI API để xác minh run hiện hành, commit, conclusion và artifact digest.
+6. Kiểm workflow attempt, desired revision và policy.
+7. Atomic transition build step; phát outbox BuildVerified nếu đủ điều kiện.
+8. Consumer release tiếp tục kiểm approval/provenance trước deploy.
+
+Webhook SUCCEEDED là tín hiệu để xác minh. Nó **không tự approve production** và không chứng minh Deployment đã Ready.
+
+## 26. Ví dụ IDP: Git webhook và service ownership
+
+Git provider gửi repository.transferred hoặc repository.renamed. IDP cần xác thực integration, map repository ID đến catalog entity, rồi kiểm nguồn nào có authority cho owner:
+
+- Nếu catalog governance là authority của owner, webhook chỉ tạo drift/proposal và workflow chuyển owner.
+- Nếu Git organization là authority được chọn, adapter có thể cập nhật projection owner sau khi đọc lại API và kiểm mapping team.
+- Không lấy email trong payload để tự suy team nếu directory/catalog không xác nhận.
+- Không nhận repository cùng tên nhưng khác immutable provider ID là cùng resource.
+- Event duplicate chỉ được ghi nhận một lần; ownership transition phải có revision/precondition.
+
+Sau xử lý, có thể phát domain event ServiceOwnershipSyncObserved, không nhất thiết ServiceOwnerChanged nếu authority vẫn chưa commit thay đổi.
+
+## 27. Ví dụ IDP: cloud callback cho long-running provision
+
+Cloud provider callback báo database AVAILABLE. Quy trình an toàn:
+1. Verify signature/mTLS theo provider contract.
+2. Map account/region từ integration binding.
+3. Resolve provider request ID về operation ID đã lưu.
+4. Inbox insert và ACK sau commit.
+5. Worker gọi DescribeDatabase/operation API.
+6. Kiểm resource UID, account, region, owner tags, encryption/network profile và requested spec.
+7. Chỉ khi completion policy đạt mới ghi DATABASE_READY_VERIFIED.
+8. Publish event nội bộ qua outbox; nếu callback mất, durable reconciliation vẫn xác minh.
+
+Một callback AVAILABLE không chứng minh resource thuộc tenant đúng hoặc network/security settings đạt yêu cầu.
+
+## 28. Khi provider không ký webhook
+
+Không phải provider nào cũng hỗ trợ signature. Không tự bịa chữ ký cho họ. Có thể kết hợp:
+- mTLS hoặc OAuth client authentication theo khả năng provider.
+- Private ingress endpoint/network allowlist như lớp bổ sung.
+- Integration-specific secret header nếu provider hỗ trợ.
+- Pull verification qua provider API sau khi nhận notification.
+- Strict source/account/project mapping.
+- Dedup và replay controls.
+- Giảm quyền ingress, không cho webhook tự gây side effect đặc quyền.
+- Audit và alert khi có tín hiệu bất thường.
+
+Nếu chỉ có IP allowlist, đánh giá giới hạn: IP có thể thay đổi, dùng chung hoặc đi qua proxy. Với thao tác nhạy cảm, callback chỉ nên đánh thức verifier; authoritative read và policy decision phải diễn ra trước mutation/terminal success.
+
+## 29. Observability và audit: đo cả xác thực lẫn tác dụng
+
+| Metric | Câu hỏi |
+| --- | --- |
+| inbound_events_received_total{source,type} | Nguồn nào gửi nhiều event? |
+| inbound_signature_failures_total{integration,reason} | Key/signature/timestamp có vấn đề? |
+| inbound_replay_rejected_total{source} | Replay attempts có tăng? |
+| inbound_scope_mismatch_total{source} | Event ngoài tenant/account binding? |
+| inbound_schema_rejected_total{source,version} | Provider schema drift? |
+| inbox_duplicates_total{source,type} | Duplicate delivery có tăng? |
+| inbox_payload_conflicts_total{source} | Cùng event ID nhưng payload khác? |
+| inbox_processing_lag_seconds{source} | Event đã nhận nhưng chưa xử lý? |
+| inbox_retry_total{reason} | Consumer lỗi tạm thời? |
+| inbox_quarantined_total{reason} | Bao nhiêu event cần điều tra? |
+| business_duplicate_suppressed_total{domain} | Bao nhiêu business duplicate đã chặn? |
+| stale_event_ignored_total{source,type} | Callback cũ bị chặn? |
+| outbox_publish_lag_seconds{event_type} | Domain commit → event publish chậm? |
+| unknown_side_effects_total{provider,operation} | Side effect cần verify? |
+
+Audit record nên giữ:
+- Integration ID, source, tenant đã resolve.
+- Event ID, event type/version và payload hash.
+- Signature key ID, verification result và timestamp decision.
+- Received/processed timestamps, dedup outcome.
+- Actor/worker identity, policy decision reference.
+- Correlation/causation ID, provider request ID và resource UID.
+- Domain transition/evidence reference và lý do quarantine.
+
+Không log secret, signature raw nếu không cần, authorization header hoặc toàn bộ payload nhạy cảm. Metric labels có cardinality thấp; event ID/tenant/resource chi tiết để trong log/trace có kiểm soát.
+
+## 30. Runbook: chữ ký webhook thất bại tăng đột biến
+
+1. Xác định integration/source, key ID, algorithm và thời điểm bắt đầu.
+2. Kiểm tra key rotation gần đây, secret version, provider configuration và clock skew.
+3. Xác minh proxy có rewrite raw body, encoding hoặc signature/timestamp headers không.
+4. So sánh payload bytes và provider signing contract bằng fixture an toàn; không log secret.
+5. Kiểm key ID có thuộc registry đã tin cậy; không tải key từ URL do request chỉ định.
+6. Nếu nghi key compromise, revoke theo incident process và cô lập integration.
+7. Giữ event bị từ chối trong audit/quarantine phù hợp; không bypass verify để “khôi phục nhanh”.
+8. Yêu cầu provider redelivery hoặc resync qua API sau khi key/config được sửa.
+9. Theo dõi signature failure, replay rejection và event delivery lag.
+10. Ghi regression test cho raw body, timestamp, key rotation và proxy path.
+
+## 31. Runbook: event trùng gây side effect lặp
+
+1. Lấy event ID, delivery ID, business key, operation key và correlation ID.
+2. Kiểm inbox unique key, payload hash, trạng thái và số lần giao.
+3. Xác định duplicate ở delivery, event occurrence hay business operation.
+4. Kiểm worker leases/fencing: có hai worker cùng claim hoặc lease hết hạn trong khi worker cũ còn chạy?
+5. Kiểm side effect provider: resource IDs, idempotency keys và request IDs.
+6. Nếu effect đã xảy ra, reconcile trạng thái; không retry create chỉ để làm trạng thái xanh.
+7. Chặn duplicate bằng unique constraint, atomic state transition hoặc side-effect idempotency.
+8. Nếu hai event ID khác nhau cùng business key, xử lý qua domain uniqueness/revision.
+9. Nếu cùng event ID nhưng payload hash khác, quarantine và điều tra source/key.
+10. Sửa retention và metrics; test crash sau commit trước ACK, ACK mất và concurrent delivery.
+
+## 32. Ma trận fault tests và security tests
+
+| Tình huống | Kết quả mong đợi |
+| --- | --- |
+| Cùng event được giao hai lần cùng ID/hash | Một inbox row, một domain transition |
+| ACK mất sau inbox commit | Redelivery nhận ra duplicate và trả 2xx |
+| Worker crash trước domain transaction | Event còn pending để retry |
+| Worker crash sau domain commit | Inbox/domain transaction không tạo transition lần hai |
+| Hai workers cùng claim | Unique/lease/fencing chỉ một owner hợp lệ |
+| Lease hết hạn, worker cũ tỉnh lại | Fencing chặn stale worker commit |
+| Cùng event ID nhưng payload khác | Conflict/quarantine, không overwrite |
+| Delivery ID khác nhưng event ID giống | Dedup theo event occurrence |
+| Event IDs khác nhưng business key giống | Domain idempotency ngăn side effect trùng |
+| HMAC sai | Reject, không insert trusted inbox |
+| Signature hợp lệ nhưng timestamp quá cũ | Replay policy xử lý; không tự áp side effect |
+| Nonce đã dùng | Reject replay |
+| Raw body có whitespace khác | Signature verify theo đúng provider contract |
+| Key rotation overlap | Key cũ/mới được xử lý trong cửa sổ đã định |
+| Key cũ bị revoke | Không chấp nhận chữ ký key đã thu hồi |
+| kid trỏ URL lạ | Không fetch key tùy ý |
+| Tenant ID payload không khớp integration | Quarantine/scope reject |
+| Event chữ ký hợp lệ nhưng owner không thuộc authority | Không đổi owner; ghi drift/proposal |
+| CI event báo SUCCEEDED nhưng run API chưa hoàn tất | Chưa phát BuildVerified |
+| Event stale revision đến sau revision mới | Không state regression |
+| Payload quá lớn/deep nesting | Reject trước khi tiêu tốn tài nguyên quá mức |
+| Unknown event type/version | Quarantine/defer, không default success |
+| Payload chứa callback URL nội bộ | Không fetch URL tùy ý |
+| Inbox DB down trước commit | Không ACK như đã nhận bền vững |
+| Downstream provider 503 sau inbox commit | ACK ingress; worker retry nội bộ |
+| Outbox relay crash sau publish | Consumer downstream dedup |
+| DLQ re-drive sau retention | Kiểm event age, idempotency và current policy |
+
+Test phải kiểm cả **inbox/domain state và side effect bên ngoài**, không chỉ HTTP status hoặc chữ ký verify trả true.
+
+## 33. Bài tập tình huống
+
+### Bài 1 — Delivery ID đổi mỗi lần retry
+
+Provider gửi cùng event ba lần với delivery IDs khác nhau nhưng event ID không đổi. Khóa dedup nào phù hợp?
+
+**Gợi ý:** `(tenant,integration,source,eventId)` theo scope provider bảo đảm; delivery ID dùng quan sát attempt, không dùng làm occurrence identity.
+
+### Bài 2 — Cùng event ID, payload khác
+
+Hai webhook cùng integration và event ID nhưng status khác nhau, cả hai signature đều verify.
+
+**Gợi ý:** không overwrite. So payload hash, quarantine/alert; kiểm provider contract, event version, key/config và khả năng collision/bug.
+
+### Bài 3 — Hai event khác ID cùng hoàn tất một pipeline
+
+Webhook và poller đều phát tín hiệu completion cho cùng run.
+
+**Gợi ý:** event inbox chống delivery duplicate; domain key theo project/run/terminal transition hoặc conditional state machine chống business duplicate. Xác minh run qua CI API.
+
+### Bài 4 — Worker crash sau cloud Create
+
+Worker đã gửi CreateDatabase, provider tạo resource nhưng worker crash trước khi mark inbox processed.
+
+**Gợi ý:** durable operation key, provider request ID/resource lookup, idempotency key và verify owner/UID; không gửi Create mới mù.
+
+### Bài 5 — Signature hợp lệ nhưng tenant sai
+
+Webhook có chữ ký đúng nhưng body nói tenant B trong khi integration được bind tenant A.
+
+**Gợi ý:** tenant từ server-side binding thắng; reject/quarantine và audit. Authenticity không thay scope authorization.
+
+### Bài 6 — Timestamp hợp lệ nhưng event đã xử lý
+
+Một event ký đúng được phát lại trong cửa sổ timestamp hợp lệ.
+
+**Gợi ý:** inbox unique key/event ID chống replay occurrence. Timestamp chỉ kiểm freshness, không thay dedup.
+
+### Bài 7 — Key rotation bị lệch
+
+Provider đã chuyển sang key mới nhưng ingress chỉ biết key cũ.
+
+**Gợi ý:** có overlap rotation, theo dõi key ID; cấu hình verifier trước khi provider chuyển. Không tắt signature check để giải quyết.
+
+### Bài 8 — Callback cloud báo AVAILABLE
+
+Provider callback ký hợp lệ, nhưng DescribeDatabase cho thấy account/region khác requested intent.
+
+**Gợi ý:** event chỉ đánh thức verifier. Scope/UID/spec mismatch phải quarantine/needs review, không đánh dấu READY.
+
+### Bài 9 — Hai workers cùng xử lý
+
+Worker A claim event, lease hết hạn do provider chậm; worker B claim lại. Worker A tỉnh dậy và ghi kết quả sau B.
+
+**Gợi ý:** lease + fencing token, conditional commit và stable provider idempotency key. Không chỉ dựa vào timeout lease.
+
+### Bài 10 — Consumer downstream gửi hai email
+
+Outbox relay publish cùng domain event hai lần sau crash, email consumer gửi hai lần.
+
+**Gợi ý:** downstream inbox dedup và email side-effect idempotency key theo business occurrence; outbox không tạo exactly-once end-to-end.
+
+## 34. Checklist triển khai inbound event an toàn
+
+1. Đăng ký integration, provider account/project, tenant binding và key/certificate trong registry.
+2. Dùng TLS; áp mTLS/signature theo provider contract và threat model.
+3. Verify trên raw bytes hoặc canonical representation chính thức trước khi tin payload.
+4. Dùng thư viện crypto chuẩn, constant-time compare và thuật toán allowlist.
+5. Quản lý key ID/rotation/expiry/revoke; không tải key từ URL trong request.
+6. Kiểm timestamp/nonce/replay theo contract; không dùng timestamp thay dedup.
+7. Tách delivery ID, event ID, business occurrence ID và operation idempotency key.
+8. Chọn dedup scope theo tenant/integration/source/event identity.
+9. Dùng unique constraint/atomic insert, không SELECT-then-INSERT.
+10. Cùng event ID nhưng payload hash khác phải conflict/quarantine.
+11. Commit inbox bền vững trước khi trả ACK thành công.
+12. Dùng worker lease/fencing để xử lý đồng thời và crash/restart.
+13. Commit inbox status cùng domain state khi ở chung transaction.
+14. Dùng outbox cho event tiếp theo; downstream consumer vẫn dedup.
+15. Dùng provider idempotency/lookup/verify cho external side effects.
+16. Giữ dedup tombstone lâu hơn retry/replay/DLQ/workflow window.
+17. Map tenant/account/resource từ integration registry; không tin scope payload tự khai.
+18. Phân biệt authentication, authorization và source authority.
+19. Validate schema, version, size, depth, event type và parser behavior.
+20. Chống SSRF/confused deputy; không fetch URL hoặc credential do payload chỉ định.
+21. Xử lý stale/out-of-order event bằng revision/attempt hoặc authoritative read.
+22. ACK semantics rõ: 2xx sau durable accept, không có nghĩa domain operation đã hoàn tất.
+23. Có quarantine/DLQ, replay có kiểm soát và runbook.
+24. Đo signature failures, replay, duplicates, conflicts, processing lag, side effects và time-to-verified-ready.
+25. Kiểm thử duplicate, concurrent delivery, crash, lease expiry, key rotation, replay, scope mismatch và provider timeout.
+26. Công bố giới hạn khi provider không hỗ trợ signature, stable event ID hoặc idempotency.
+
+## Ghi nhớ
+
+**Chống xử lý trùng và xác minh tính xác thực là hai lớp độc lập nhưng phải phối hợp.** Chữ ký/mTLS xác minh nguồn gửi theo trust contract; timestamp/nonce và event identity chống replay; integration binding, authorization và authority ngăn payload hợp lệ nhưng vượt phạm vi; inbox, unique constraint và atomic transitions chống delivery/business duplicate; idempotency và reconciliation bảo vệ side effect bên ngoài.
+
+Với Internal Developer Platform, hãy **xác minh raw message → resolve integration và tenant scope → validate schema/freshness/authority → insert inbox nguyên tử → ACK sau durable commit → process bằng lease/fencing → áp domain transition idempotent → dùng outbox và provider idempotency cho side effects tiếp theo**. Cách làm này giúp webhook và event có thể được giao lại, xử lý đồng thời hoặc đến sai thứ tự mà không biến một tín hiệu lặp hay giả mạo thành deployment, cấp phát tài nguyên hoặc thay đổi quyền ngoài ý muốn.

@@ -1,364 +1,531 @@
 # Ngăn một nhóm gây cạn tài nguyên hoặc làm gián đoạn nhóm khác
 
-## Nhiều nhóm dùng chung nền tảng cần có giới hạn và cơ chế công bằng
+## 1. Bài toán noisy neighbor trong Internal Developer Platform
 
-Internal Developer Platform (IDP) thường phục vụ nhiều team, product và tenant trên cùng control plane, Kubernetes cluster, cloud account, database, network, CI runner, artifact registry và observability backend. Dùng chung hạ tầng giúp giảm chi phí và tăng tốc cung cấp năng lực, nhưng cũng tạo ra rủi ro một nhóm tiêu thụ quá nhiều tài nguyên hoặc tạo quá nhiều request khiến nhóm khác bị chậm, lỗi hoặc mất khả năng triển khai.
+**Internal Developer Platform (IDP)** là sản phẩm nội bộ giúp các nhóm lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những **lộ trình chuẩn (golden paths)**. Một IDP thường dùng chung nhiều thành phần: API gateway, service catalog, policy engine, workflow workers, build runners, Kubernetes clusters, database platforms, artifact registries, observability backends và cloud accounts.
 
-Hiện tượng một workload hoặc tenant ảnh hưởng tiêu cực tới tenant khác thường được gọi là noisy neighbor. Nguyên nhân có thể là một batch job chiếm CPU và memory, một pipeline tạo hàng nghìn build đồng thời, một service phát sinh quá nhiều request, một tenant lưu log không giới hạn, hoặc một controller retry liên tục khi dependency gặp lỗi. Sự cố không nhất thiết xuất phát từ hành vi cố ý; cấu hình sai, traffic tăng đột biến hoặc vòng lặp tự động cũng có thể gây cạn tài nguyên.
+Dùng chung giúp giảm chi phí và tăng tốc độ cung cấp năng lực. Tuy nhiên, nếu một tenant hoặc team có thể tiêu thụ tài nguyên không giới hạn, họ có thể làm chậm hoặc ngăn nhóm khác sử dụng cùng nền tảng. Đây là vấn đề **noisy neighbor**.
 
-Ngăn một nhóm gây cạn tài nguyên là bài toán kết hợp giữa capacity planning, quota, admission control, scheduling, rate limiting, isolation, observability và incident response. Mục tiêu không phải cấm sử dụng tài nguyên, mà bảo đảm mỗi nhóm có phần capacity phù hợp, có thể mở rộng theo policy và không làm mất khả năng phục vụ của các nhóm còn lại.
+Hãy hình dung một buổi sáng có ba nhóm cùng triển khai:
 
-Trong DEVOPS_INTERNAL_DEVELOPER_PLATFORM, policy đa nhóm cần được áp dụng xuyên suốt từ lúc developer tạo request, workflow xếp hàng, provisioner cấp tài nguyên, runtime thực thi cho tới khi cost và usage được báo cáo. Nếu chỉ đặt quota ở một lớp, workload có thể làm nghẽn lớp khác như API gateway, queue, database connection pool hoặc network.
+- Team checkout chạy một đợt load test, tạo hàng trăm preview environments và tăng số lượng database.
+- Team fulfillment cần phát hành bản sửa lỗi production.
+- Team analytics chạy một pipeline lớn để nạp dữ liệu.
 
-Một mô hình bảo vệ cần trả lời:
+Nếu mọi request dùng chung một queue, cùng một worker pool và cùng provider account mà không có giới hạn, checkout có thể chiếm hết worker slots; analytics có thể làm đầy storage hoặc băng thông; fulfillment phải chờ dù deployment của họ có mức độ khẩn cấp cao hơn. Một nhóm không cần có ý định xấu để gây ra sự cố này: retry storm, vòng lặp CI, cấu hình sai hoặc workload tăng đột biến cũng đủ tạo ra hiệu ứng tương tự.
 
-- Những tài nguyên dùng chung nào có nguy cơ bị một tenant chiếm hết?
-- Mức tiêu thụ nào được tính theo request, usage, concurrency hay capacity reservation?
-- Quota được áp dụng ở organization, tenant, product, team, service và workload ra sao?
-- Khi vượt giới hạn, request bị từ chối, xếp hàng hay giảm ưu tiên?
-- Workload quan trọng được bảo vệ thế nào khi hệ thống quá tải?
-- Làm sao phân biệt burst hợp lệ với hành vi gây cạn tài nguyên?
-- Ai có quyền nâng quota, tạo exception và xử lý sự cố?
-- Sau khi sự cố kết thúc, làm sao khôi phục fairness mà không gây thêm overload?
+Bài **“Ngăn một nhóm gây cạn tài nguyên hoặc làm gián đoạn nhóm khác”** thuộc chương **Chính sách đa nhóm** của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Bài học xem isolation và fairness như yêu cầu kiến trúc xuyên suốt control plane, workflow, compute, storage, network, provider APIs và vận hành.
 
-## Hiểu các dạng cạn tài nguyên và ảnh hưởng chéo
+Sau bài học, người đọc có thể:
 
-### Noisy neighbor không chỉ là CPU
+1. Nhận diện noisy neighbor trong control plane và data plane.
+2. Phân biệt quota, rate limit, concurrency limit, capacity reservation và fair scheduling.
+3. Thiết kế quota đa cấp theo organization, product, team, service và environment.
+4. Chọn cơ chế admission control, queue isolation, weighted fair share, backpressure và bulkheads.
+5. Giới hạn tác động của một tenant trên Kubernetes, CI runners, workflow workers, databases, storage và cloud APIs.
+6. Thiết kế priority/preemption mà không làm mất fairness hoặc phá workload đang chạy.
+7. Đo saturation, queue delay, throttling, starvation và tenant-level SLO.
+8. Kiểm thử cạnh tranh tài nguyên, retry storms, dependency outages và phục hồi sau sự cố.
 
-Một nhóm có thể gây ảnh hưởng qua nhiều loại tài nguyên:
+> **Nguyên tắc:** Mỗi tenant phải có một miền sử dụng tài nguyên và một mức dịch vụ được xác định; một tenant có thể tăng tốc trong phần capacity được phép, nhưng không được chiếm toàn bộ năng lực dùng chung hoặc làm suy giảm những tenant khác vượt ngưỡng đã cam kết.
 
-| Tài nguyên | Dấu hiệu tiêu thụ quá mức | Ảnh hưởng tới nhóm khác |
-|---|---|---|
-| CPU | CPU usage cao, throttling, run queue dài | Request latency tăng, worker xử lý chậm |
-| Memory | Working set tăng, OOM kill, cache chiếm hết | Pod restart, node pressure, workload bị evict |
-| Storage capacity | Volume đầy, object tăng không kiểm soát | Ghi dữ liệu thất bại, backup không hoàn tất |
-| Storage IOPS/throughput | Read/write burst hoặc latency cao | Database và workload khác bị chậm |
-| Network bandwidth | Egress/ingress lớn, packet loss | Timeout, queueing và giảm throughput |
-| Connections | Cạn DB connection, file descriptor hoặc socket | Request mới không được phục vụ |
-| API rate | Gọi control plane/cloud API quá nhanh | Throttling, quota provider bị dùng hết |
-| Queue capacity | Message backlog và consumer lag | Workflow của tenant khác phải chờ |
-| CI concurrency | Nhiều build/runner chiếm worker | Pipeline quan trọng bị xếp hàng |
-| Control plane | Quá nhiều object, watch hoặc reconciliation | API server và controller chậm |
-| Observability | Log/trace/metric volume tăng mạnh | Ingestion chậm, chi phí tăng, tín hiệu quan trọng bị mất |
+## 2. Noisy neighbor xuất hiện ở đâu?
 
-CPU và memory thường dễ quan sát, nhưng các nút thắt như connection pool, IOPS, API rate và queue partition có thể gây gián đoạn dù node vẫn còn CPU. Vì vậy, cần inventory các shared bottleneck thay vì chỉ đặt giới hạn compute.
+Không chỉ CPU hay RAM mới gây tranh chấp. Một IDP có nhiều tài nguyên hữu hạn, và một thành phần có thể trở thành điểm nghẽn dù compute vẫn còn.
 
-### Phân biệt capacity exhaustion và contention
+| Tài nguyên | Hành vi gây nhiễu | Ảnh hưởng tới tenant khác |
+| --- | --- | --- |
+| API request capacity | Một client retry hoặc poll liên tục | API latency tăng, request hợp lệ bị throttling |
+| Workflow worker slots | Một team tạo nhiều provisioning jobs | Deployment hoặc resource requests khác nằm queue |
+| Build runners | Pipeline dài giữ runner lâu | CI feedback và release chậm |
+| Kubernetes CPU/memory | Pod burst hoặc memory leak | CPU throttling, eviction, node pressure |
+| Pod count/IP addresses | Tạo quá nhiều preview workloads | Không thể schedule pod mới hoặc cấp IP |
+| Storage/IOPS | Một DB hoặc pipeline đọc ghi quá lớn | Latency tăng, volume/provider throttling |
+| Network bandwidth | Egress, artifact transfer hoặc replication lớn | Throughput giảm, packet loss hoặc cost tăng |
+| Database connections | Một service mở connection không giới hạn | Connection pool cạn, tenant khác timeout |
+| Cloud provider API quota | Nhiều workers cùng gọi provider | HTTP 429, operation chậm trên account dùng chung |
+| Queue partitions/visibility | Một tenant phát message dồn dập | Consumer lag, message age tăng |
+| Catalog/search backend | Một tenant truy vấn lớn hoặc scan rộng | Search chậm, portal khó dùng |
+| Observability ingestion | Log/trace volume tăng bất thường | Ingestion delay, dropped telemetry, cost tăng |
+| Secrets/KMS API | Rotation hoặc bootstrap storm | Provisioning và workload startup bị chậm |
+| IP, load balancer, DNS quotas | Tạo nhiều endpoint cùng lúc | Không thể tạo endpoint cho service khác |
+| Human on-call capacity | Alert noise từ một tenant | Sự cố quan trọng của tenant khác bị bỏ sót |
 
-Capacity exhaustion xảy ra khi tổng nhu cầu vượt năng lực cung cấp, ví dụ storage pool đã đầy. Contention xảy ra khi nhiều workload tranh chấp cùng một tài nguyên, dù tổng capacity chưa cạn; ví dụ một workload có burst lớn làm tăng latency của disk hoặc network.
+### 2.1. Control plane và data plane
 
-Hai tình huống cần biện pháp khác nhau:
+**Control plane** điều phối request, policy, scheduling, provisioning và trạng thái. Ví dụ API gateway, catalog, workflow engine, controllers và deployment orchestrator.
 
-- Exhaustion cần giới hạn tổng, mở rộng capacity hoặc giảm nhu cầu.
-- Contention cần scheduling, isolation, shaping, reservation hoặc phân tách workload.
+**Data plane** xử lý traffic hoặc workload thực tế: application pods, database queries, object storage, Kafka topics, network flows và build artifacts.
 
-### Ảnh hưởng trực tiếp và gián tiếp
+Một tenant có thể làm cạn control plane mà không sử dụng nhiều CPU data plane: ví dụ tạo hàng nghìn operation nhỏ, poll status liên tục hoặc khiến controller reconcile không ngừng. Ngược lại, một workload data plane có thể dùng hết IOPS nhưng control plane vẫn khỏe.
 
-Một tenant có thể không trực tiếp sử dụng CPU của tenant khác nhưng vẫn gây ảnh hưởng qua dependency chung. Ví dụ:
+Vì vậy cần quan sát cả hai miền, với quota và isolation ở các lớp thích hợp.
 
-- Pipeline tạo quá nhiều image khiến artifact registry bị đầy.
-- Một service ghi log quá lớn làm observability ingestion chậm.
-- Controller retry cloud API liên tục khiến account-wide rate limit bị chạm.
-- Batch job tạo nhiều connection làm database pool cạn.
-- Một tenant tạo nhiều namespace khiến catalog, policy evaluation và Kubernetes API tăng tải.
+### 2.2. Tranh chấp trực tiếp và tranh chấp gián tiếp
 
-Do đó, quota cần được đặt ở cả resource plane lẫn control plane. Một request tạo workload nhỏ vẫn có thể kích hoạt nhiều API call, policy evaluation và event.
+- **Trực tiếp:** hai tenant cùng dùng một CPU pool, queue hoặc API quota.
+- **Gián tiếp:** workload của tenant A làm tăng garbage collection, lock contention, cache eviction hoặc retry ở shared service, khiến tenant B chậm.
+- **Theo chuỗi phụ thuộc:** một tenant làm cạn KMS/provider API, dẫn tới workflow workers chờ và giữ slot, sau đó queue chung bị nghẽn.
+- **Theo con người:** alert noise hoặc incident workload chiếm thời gian đội platform, kéo dài xử lý sự cố của tenant khác.
 
-### Blast radius và failure domain
+Một quota chỉ trên tài nguyên cuối cùng có thể bỏ sót những tác động lan truyền này.
 
-Blast radius là phạm vi bị ảnh hưởng khi một thành phần hoặc tenant gặp lỗi. Nếu mọi team dùng chung một cluster, database, queue hoặc cloud credential, một sự cố có thể lan rộng. Có thể giảm blast radius bằng:
+## 3. Fairness không đồng nghĩa chia đều
 
-- Namespace, project hoặc account riêng.
-- Queue partition hoặc worker pool riêng.
-- Connection pool và rate limit theo tenant.
-- Resource quota và priority class.
-- Cluster hoặc node pool riêng cho workload quan trọng.
-- Circuit breaker và bulkhead giữa dependency.
+Nếu ba team cùng chia một pool 100 worker slots, chia đều 33/33/34 có thể dễ hiểu nhưng không phải lúc nào cũng công bằng. Team có workload nền lớn, team có burst ngắn và team chạy production remediation có nhu cầu khác nhau.
 
-Không cần tách mọi thứ thành hạ tầng riêng. Cần chọn lớp cô lập theo mức độ rủi ro, chi phí và khả năng vận hành.
+**Fairness** cần phản ánh hợp đồng dịch vụ và mức độ ưu tiên được tổ chức chấp thuận, không đơn thuần là mỗi tenant có số tài nguyên bằng nhau.
 
-## Xây dựng mô hình quota phân cấp
+### 3.1. Các khái niệm cần phân biệt
 
-### Quota giới hạn mức sử dụng trong một phạm vi
+| Cơ chế | Trả lời câu hỏi | Ví dụ |
+| --- | --- | --- |
+| Quota | Tenant được sở hữu/sử dụng tối đa bao nhiêu? | Team có tối đa 10 preview active |
+| Rate limit | Trong một khoảng thời gian được tạo bao nhiêu request? | 30 create requests/phút |
+| Concurrency limit | Có bao nhiêu operation chạy đồng thời? | Tối đa 4 provisioning jobs |
+| Reservation | Capacity nào đã được giữ trước cho một tenant? | 20 worker slots dành cho critical releases |
+| Fair share | Khi nhiều tenant cạnh tranh, chia capacity khả dụng thế nào? | Weighted share theo tier |
+| Priority | Workload nào được phục vụ trước khi capacity thiếu? | Production incident cao hơn preview build |
+| Backpressure | Khi hệ thống gần bão hòa, làm sao giảm đầu vào? | Trả 429/Retry-After hoặc queue |
+| Bulkhead | Làm sao ngăn lỗi một miền lan sang miền khác? | Worker pool riêng cho production |
+| Burst allowance | Tenant được dùng tạm thời vượt mức nền đến đâu? | Token bucket cho spike ngắn |
+| Circuit breaker | Khi dependency lỗi, làm sao ngừng gọi gây thêm tải? | Tạm ngừng provider calls khi 5xx tăng |
 
-Quota là giới hạn lượng tài nguyên hoặc hoạt động mà một đơn vị được phép sử dụng trong một khoảng thời gian hoặc tại một thời điểm. Ví dụ:
+Một hệ thống thường cần kết hợp nhiều cơ chế. Quota không thay rate limit; rate limit không ngăn một operation dài giữ worker slot; priority không tạo thêm capacity.
 
-- Tổng vCPU được cấp cho tenant.
-- Số namespace hoặc database được tạo.
-- Số build đồng thời của team.
-- Số request mỗi phút cho một API.
-- Dung lượng storage tối đa của service.
-- Số workflow đang chạy của một tenant.
+### 3.2. Fairness theo trọng số
 
-Quota cần gắn với resource dimension và scope cụ thể. Giới hạn 100 CPU-hours mỗi ngày khác với giới hạn 20 vCPU đồng thời. Giới hạn 1.000 API request/phút khác với giới hạn 10 operation đang chạy.
+Giả sử pool worker có 100 slots và các tenants được phân bổ trọng số:
 
-### Quota ở nhiều cấp
+- checkout: 5
+- fulfillment: 3
+- analytics: 2
 
-Một mô hình phân cấp có thể gồm:
+Trong giai đoạn tất cả đều có backlog, weighted fair share có thể hướng tới 50/30/20 slots. Nếu analytics không dùng hết phần của mình, capacity nhàn rỗi có thể được mượn tạm thời, miễn là tenant khác vẫn giữ được minimum reservation hoặc reclaim rule.
 
-- Organization: giới hạn tổng capacity hoặc chi phí.
-- Tenant/product: phần capacity được phân bổ.
-- Team: giới hạn sử dụng trong product.
-- Service: giới hạn theo workload và criticality.
-- Environment: giới hạn riêng cho production, staging, development hoặc preview.
-- Operation: giới hạn burst, concurrency và retry.
+Trọng số là **chính sách phân phối**, không phải bảo đảm tenant luôn được chính xác tỷ lệ đó trong mọi thời điểm. Cần xác định min guarantee, max cap, burst và preemption semantics.
 
-Ví dụ, organization có pool 500 vCPU; tenant-commerce được phân bổ tối đa 180 vCPU; team-orders có 70 vCPU; orders-api production có request budget riêng và preview environment có quota nhỏ hơn.
+### 3.3. Fairness cần được đánh giá theo thời gian
 
-Khi cấp resource, Platform cần kiểm tra tất cả ancestor quota liên quan. Một team còn quota không có nghĩa product hoặc organization còn capacity. Ngược lại, tenant có quota tổng nhưng một team con đã chạm quota thì request của team đó vẫn phải bị giới hạn.
+Một team có thể nhận ít worker slots trong 5 phút nhưng nhiều hơn trong 1 giờ. Nếu một workload liên tục chiếm phần capacity mượn được, tenant khác có thể bị starvation dài hạn. Metrics nên đo **queue wait, service share và starvation windows** theo từng tenant, không chỉ CPU average toàn cluster.
 
-### Hard quota và soft quota
+## 4. Xây dựng resource model và tenant attribution
 
-Hard quota là giới hạn không được vượt trong điều kiện bình thường. Khi chạm hard quota, request mới bị từ chối hoặc phải chờ capacity được giải phóng.
+Muốn áp quota/fairness, nền tảng phải biết ai sở hữu resource hoặc operation, và chi phí/usage được ghi cho tenant nào.
 
-Soft quota là ngưỡng cảnh báo hoặc ngưỡng khuyến nghị. Có thể cho phép vượt tạm thời trong một khoảng thời gian, nhưng cần alert, owner và chính sách xử lý.
+### 4.1. Tenant context phải được xác minh
 
-Ví dụ:
+Mỗi operation cần một context có nguồn tin cậy:
 
-| Loại | Ngưỡng minh họa | Hành vi |
-|---|---:|---|
-| Soft CPU allocation | 70 vCPU | Cảnh báo owner và hiển thị forecast |
-| Hard CPU allocation | 80 vCPU | Không cấp thêm request vượt giới hạn |
-| Burst allowance | 10 vCPU trong 15 phút | Cho phép spike ngắn nếu pool có capacity |
-| Storage hard limit | 2 TB | Từ chối mở rộng volume nếu không có approval |
+- Organization ID.
+- Product tenant ID.
+- Team ID.
+- Service ID.
+- Environment.
+- Capability/resource class.
+- Action và requested profile.
+- Actor/workload identity.
+- Resource logical ID và provider binding.
 
-Soft quota không nên bị coi là hard quota trong code. Nếu hệ thống chỉ hiển thị cảnh báo nhưng không có owner xử lý, soft quota có thể trở thành một giới hạn vô nghĩa.
+Không tin tenantId do frontend tự gửi. Backend phải xác minh quan hệ principal → team → service → tenant từ authority phù hợp. CI bot phải được gắn repo/environment grants rõ ràng.
 
-### Quota theo rate, concurrency và tổng lượng
+### 4.2. Gắn ownership ngay khi tạo
 
-Các giới hạn thường bị nhầm lẫn:
+Mỗi resource nên có immutable logical identity và metadata owner. Ví dụ:
 
-- **Rate limit**: số request trong một đơn vị thời gian.
-- **Concurrency limit**: số công việc đồng thời.
-- **Capacity quota**: tổng tài nguyên được giữ hoặc cấp.
-- **Usage budget**: lượng tiêu thụ tích lũy trong kỳ.
-- **Object quota**: số lượng resource/object được tạo.
-
-Ví dụ, một team có thể được phép tạo 100 workspace trong tháng nhưng chỉ chạy tối đa 10 workspace đồng thời. Một pipeline có thể tạo 20 build/phút nhưng không chạy quá 5 build cùng lúc.
-
-### Reservation, limit và burst
-
-Reservation dành trước capacity cho một workload hoặc tenant. Limit đặt mức tối đa. Burst cho phép sử dụng vượt mức cơ bản trong một thời gian ngắn nếu pool còn tài nguyên.
-
-Ví dụ:
-
-- Guaranteed reservation: 20 vCPU cho service critical.
-- Baseline limit: 40 vCPU.
-- Burst ceiling: 50 vCPU trong 10 phút.
-- Organization hard cap: 500 vCPU.
-
-Reservation giúp bảo vệ workload quan trọng nhưng có thể tạo idle capacity. Cần theo dõi utilization và review định kỳ để tránh giữ capacity mà không sử dụng.
-
-### Quota phải có owner và vòng đời
-
-Mỗi quota nên có:
-
-- Scope và resource dimension.
-- Giá trị, đơn vị và cửa sổ thời gian.
-- Loại hard/soft/reservation/burst.
-- Owner chịu trách nhiệm.
-- Nguồn cấp và approval reference.
-- Ngày hiệu lực và ngày hết hạn nếu là exception.
-- Usage hiện tại và thời điểm cập nhật.
-- Lịch sử thay đổi.
-
-Không nên tạo quota exception vô thời hạn mà không có owner. Khi team đổi tenant hoặc service decommission, quota cần được rà soát và giải phóng.
-
-## Admission control trước khi cấp tài nguyên
-
-### Kiểm tra request trước khi đưa vào hệ thống
-
-Admission control quyết định request có được tiếp nhận hoặc thực thi dựa trên policy và capacity. Nó có thể kiểm tra:
-
-- Danh tính và membership.
-- Tenant, team và service ownership.
-- Resource type, size và environment.
-- Quota hiện tại và capacity còn lại.
-- Budget hoặc spending guardrail.
-- Priority và workload criticality.
-- Policy về region, data classification và isolation.
-- Số operation đang chạy và dependency health.
-
-Admission control nên được thực hiện trước side effect. Nếu request chưa đủ điều kiện, trả lý do rõ ràng để developer có thể thay đổi size, chọn môi trường khác hoặc yêu cầu quota increase.
-
-### Admission không chỉ là kiểm tra quota một lần
-
-Giữa thời điểm kiểm tra và lúc cấp resource, request khác có thể tiêu thụ phần capacity còn lại. Đây là race condition.
-
-Có thể xử lý bằng:
-
-- Reservation record được tạo atomically.
-- Transaction hoặc compare-and-swap trên quota counter.
-- Lease có thời hạn cho capacity reservation.
-- Queue và scheduler quyết định tuần tự.
-- Recheck trước bước thực thi nếu reservation hết hạn.
-
-Không nên thực hiện SELECT usage, so sánh với limit rồi tạo resource mà không có cơ chế atomic reservation. Hai request đồng thời có thể cùng thấy còn capacity và vượt quota.
-
-### Admission theo dependency health
-
-Khi database hoặc cloud API đang bị quá tải, Platform có thể tạm giảm hoặc dừng nhận request mới cho loại resource phụ thuộc vào thành phần đó. Đây là load shedding có chủ đích.
-
-Ví dụ:
-
-- Khi cloud API trả 429, giảm concurrency provisioner.
-- Khi queue lag vượt ngưỡng, tạm dừng nhận preview request.
-- Khi database connection pool gần cạn, từ chối tác vụ reporting nặng.
-- Khi artifact registry lỗi, giữ pipeline ở trạng thái waiting thay vì retry dồn dập.
-
-Admission control cần phân biệt request critical với best-effort. Một incident rollback có thể được ưu tiên hơn việc tạo workspace mới.
-
-### Lý do từ chối và retry guidance
-
-Response nên chỉ ra:
-
-- Quota nào đã chạm.
-- Usage hiện tại và limit.
-- Scope bị áp dụng.
-- Thời điểm có thể thử lại nếu là rate limit.
-- Cách yêu cầu quota increase.
-- Request ID hoặc operation ID.
-
-Không nên trả lỗi chung như “platform unavailable” cho mọi trường hợp. Thông tin rõ giúp developer không retry liên tục và giúp Platform giảm tải.
-
-## Scheduling công bằng và ưu tiên workload
-
-### Fair scheduling
-
-Fair scheduling phân chia năng lực xử lý giữa nhiều tenant hoặc queue theo chính sách. Thay vì để tenant có nhiều request chiếm toàn bộ worker, scheduler có thể luân phiên hoặc phân bổ concurrency theo trọng số.
-
-Các cách thường dùng:
-
-- Round-robin giữa tenant.
-- Weighted fair queueing.
-- Per-tenant concurrency cap.
-- Deficit round robin cho job có thời gian xử lý khác nhau.
-- Separate queue cho priority class.
-- Reservation cho workload cần SLA.
-
-Ví dụ, ba team có trọng số 5:3:2 có thể được chia capacity worker tương ứng khi cùng có backlog. Trọng số phải được công bố và review theo mức độ quan trọng, không chỉ theo số lượng request.
-
-### Priority class
-
-Có thể phân loại workload:
-
-- Critical production recovery.
-- Production deployment thường lệ.
-- Platform maintenance.
-- Staging/test.
-- Development workspace.
-- Preview/batch/best-effort.
-
-Priority cao hơn có thể được xử lý trước khi capacity khan hiếm. Tuy nhiên, cần tránh starvation của queue ưu tiên thấp. Có thể dùng aging để request chờ lâu dần được tăng ưu tiên hoặc dành một phần capacity tối thiểu cho best-effort.
-
-### Không dùng priority để bỏ qua mọi quota
-
-Một request critical có thể được ưu tiên scheduling nhưng vẫn cần giới hạn bảo vệ organization. Nếu priority cao có thể vượt mọi quota, nhiều nhóm sẽ gắn nhãn critical để được ưu tiên.
-
-Nên định nghĩa:
-
-- Ai được gán priority.
-- Điều kiện và evidence cần có.
-- Resource/action nào được ưu tiên.
-- Mức capacity có thể reserve.
-- Thời hạn priority.
-- Audit và review sau khi sử dụng.
-
-### Queue isolation
-
-Một queue dùng chung có thể bị tenant gửi nhiều message chiếm backlog hoặc partition. Có thể dùng:
-
-- Queue/partition theo tenant hoặc priority.
-- Per-tenant message quota.
-- Consumer concurrency cap.
-- Fair polling.
-- Dead-letter và retry queue riêng.
-- Backpressure khi backlog vượt ngưỡng.
-
-Nếu dùng queue riêng hoàn toàn cho mọi tenant, chi phí vận hành có thể tăng. Có thể bắt đầu bằng logical partition và consumer fairness, sau đó tách queue vật lý cho tenant critical hoặc workload có đặc tính khác biệt.
-
-## Giới hạn request và bảo vệ control plane
-
-### Rate limiting theo nhiều chiều
-
-Rate limit có thể áp dụng theo:
-
-- Principal hoặc user.
-- Tenant hoặc team.
-- Integration/client ID.
-- API endpoint và operation type.
-- Resource hoặc service.
-- IP/network source như tín hiệu bổ sung.
-
-Một giới hạn toàn cục không đủ khi một tenant có thể dùng hết token bucket. Nên có cả global limit và per-tenant limit để bảo vệ hệ thống và giữ fairness.
-
-### Token bucket và leaky bucket
-
-Token bucket cho phép burst trong giới hạn token tích lũy. Khi request tới, hệ thống tiêu thụ token; nếu không còn token, request bị delay hoặc từ chối. Leaky bucket xử lý request theo tốc độ ổn định, làm phẳng burst.
-
-Ví dụ token bucket:
-
-~~~text
-capacity = 100 tokens
-refill = 20 tokens/second
-request cost = 1 token
+~~~json
+{
+  "logicalResourceId": "tnt-checkout/checkout-api/staging/postgres",
+  "tenantId": "tnt-checkout",
+  "teamId": "team-checkout-backend",
+  "serviceId": "checkout/checkout-api",
+  "environment": "staging",
+  "resourceClass": "managed-postgres",
+  "costCenterId": "cc-checkout",
+  "createdByOperationId": "op-710"
+}
 ~~~
 
-Tenant có thể gửi burst tối đa 100 request nếu bucket đầy, sau đó duy trì trung bình 20 request/giây. Với thao tác provisioning nặng, request cost có thể lớn hơn 1 token theo resource size hoặc số bước workflow.
+Metadata là ví dụ. Các labels ở provider cần được áp và xác minh; catalog projection không phải nguồn duy nhất chứng minh ownership. Nếu provider resource không có owner tags, cần registry mapping đáng tin cậy và quy trình reconciliation.
 
-Rate limit cần gắn với operation cost. Một API đọc catalog và một API tạo cluster không nên tiêu thụ cùng một token cost nếu mức tài nguyên khác nhau đáng kể.
+### 4.3. Resource không rõ owner là rủi ro
 
-### Bảo vệ API và database
+Nếu một resource được tạo thủ công và không có tenant binding, đừng tự gán vào tenant dựa trên tên hoặc người cuối cùng sửa. Đưa vào inventory/unowned state, yêu cầu xác minh owner trước khi tính quota, xóa hoặc chuyển giao.
 
-Control plane cần giới hạn:
+### 4.4. Đo usage theo đúng đơn vị
 
-- Request body size và pagination.
-- Query complexity và thời gian query.
-- Số connection theo tenant/service.
-- Số operation đang chạy.
-- Số subscription/watch.
-- Retry và timeout.
-- Batch size.
-- Concurrent schema validation hoặc policy evaluation.
+Không thể cộng CPU cores, API calls và GiB thành một quota chung. Mỗi resource class cần unit và semantics:
 
-Database có thể dùng connection pool riêng hoặc pool có giới hạn theo workload class. Reporting và search query nặng không nên chiếm hết connection cần cho provisioning và authorization.
+- CPU: cores hoặc millicores, requested/used/limit.
+- Memory: bytes/GiB, request/working set/limit.
+- Storage: provisioned GiB, consumed GiB, IOPS, throughput.
+- Network: bytes/s, packets/s, egress bytes.
+- API: requests/second, requests/minute, concurrent calls.
+- Workflow: active jobs, worker-seconds, queue depth.
+- Database: connections, transactions/s, IOPS, storage.
+- Preview: active environment count, age, cost estimate.
+- Cloud provider: API operations per account/region/service.
 
-### Circuit breaker và load shedding
+Usage aggregation phải ghi rõ **window**, sampling, delayed billing và cách xử lý missing data.
 
-Circuit breaker tạm ngừng gọi dependency khi lỗi liên tục vượt ngưỡng. Sau thời gian cooldown, hệ thống thử lại có kiểm soát. Load shedding chủ động từ chối hoặc giảm request ít quan trọng khi capacity sắp cạn.
+## 5. Quota đa cấp: organization, product, team, service và environment
 
-Hai cơ chế giúp tránh retry storm và bảo vệ phần còn khỏe. Khi circuit mở, response cần thông báo retry-after hoặc trạng thái pending phù hợp; không nên khiến client retry ngay lập tức.
+Một quota có thể tồn tại ở nhiều scope. Team không thể dùng vượt giới hạn team, dù product còn capacity; product không thể vượt organization cap, dù provider account còn quota.
 
-## Cô lập tài nguyên ở runtime
+### 5.1. Ví dụ quota hierarchy
 
-### Kubernetes ResourceQuota và LimitRange
+| Scope | Ví dụ giới hạn | Mục đích |
+| --- | --- | --- |
+| Organization | 500 vCPU, 2 TiB storage cho pool | Bảo vệ tổng capacity |
+| Product checkout | 120 vCPU, 500 GiB database storage | Phân bổ product budget/capacity |
+| Team checkout-backend | 40 vCPU, 10 active previews | Ngăn một team chiếm product |
+| Service checkout-api | 20 vCPU, 5 preview instances | Giới hạn một service |
+| Environment production | Tối đa 8 replicas theo profile | Giới hạn blast radius |
+| Provider account | Cloud API/service quota | Tôn trọng giới hạn upstream |
 
-Trong Kubernetes, ResourceQuota giới hạn tổng resource trong namespace, ví dụ CPU, memory, số Pod, Service, PVC hoặc object. LimitRange đặt default request/limit và giới hạn cho từng container hoặc Pod.
+Một request cần pass **tất cả quota scopes**. Một scope có thể có soft threshold, scope khác hard cap. Policy engine phải trả rõ quota nào thiếu và hướng xử lý.
 
-Ví dụ minh họa:
+### 5.2. Hard quota và soft quota
+
+- **Hard quota:** không nhận thêm resource/usage vượt mức.
+- **Soft quota:** cảnh báo, yêu cầu approval hoặc tăng theo policy.
+- **Reserved quota:** capacity đã giữ cho một tenant hoặc workload class.
+- **Burst quota:** phần vượt tạm thời có giới hạn và điều kiện thu hồi.
+- **Provider quota:** giới hạn do cloud/service provider áp; IDP không thể tự nâng bằng cách sửa local ledger.
+
+Một soft quota không được hiển thị như hard guarantee; hard quota không được áp theo số liệu stale mà không có semantics rõ.
+
+### 5.3. Reservation phải nguyên tử
+
+Một lỗi phổ biến là đọc usage hiện tại, so với limit, rồi tạo resource. Hai request đồng thời có thể cùng nhìn thấy còn một slot và cùng được phép.
+
+Dùng **atomic reserve-if-capacity** trong quota ledger:
+
+~~~sql
+-- SQL minh họa: transaction giữ chỗ một đơn vị khi còn capacity.
+BEGIN;
+
+UPDATE quota_counters
+SET reserved_units = reserved_units + 1,
+    version = version + 1
+WHERE scope_id = :scope_id
+  AND resource_class = :resource_class
+  AND active_units + reserved_units + 1 <= hard_limit;
+
+-- Nếu affected_rows = 0 thì scope đã hết quota.
+-- Chỉ commit nếu mọi scope bắt buộc đều reserve thành công.
+
+COMMIT;
+~~~
+
+Nếu phải reserve ở organization, product và team, cần một transaction nhất quán hoặc protocol reservation/compensation có idempotency. Không giữ reservation ở một scope khi scope khác thất bại mà không có cleanup/reconciliation.
+
+### 5.4. Reservation lifecycle
+
+- **RESERVED:** giữ chỗ cho operation đang chờ.
+- **ACTIVE:** resource được xác minh tồn tại và chiếm usage.
+- **RELEASING:** đã yêu cầu cleanup, chưa xác minh provider đã xóa.
+- **RELEASED:** resource không còn tồn tại theo evidence.
+- **UNCERTAIN:** provider timeout/unknown outcome, chưa biết side effect.
+
+Operation FAILED không tự động giải phóng quota. Nếu provider có thể đã tạo resource trước timeout, phải observe-before-retry và đối soát actual state.
+
+### 5.5. Quota theo nhiều chiều
+
+Một team có thể còn 10 vCPU nhưng đã hết số preview environments; một DB nhỏ có thể dùng ít storage nhưng nhiều connections. Hãy đặt quota theo **resource class và bottleneck unit**, tránh chỉ có một quota tổng.
+
+## 6. Rate limit, concurrency và queue admission
+
+Ba cơ chế này bảo vệ những thứ khác nhau.
+
+### 6.1. Rate limit
+
+Rate limit giới hạn số request trong một cửa sổ. Ví dụ token bucket cho phép burst 20 requests, sau đó refill 5 tokens/giây.
+
+- Hợp với API create/delete, catalog search, status polling, webhook delivery.
+- Có thể theo principal, tenant, route và resource class.
+- Nên trả 429 cùng Retry-After hoặc quota metadata.
+- Tránh rate limit toàn cục khiến một tenant gây throttle tất cả.
+
+Rate limit bảo vệ API ingress, nhưng một request hợp lệ vẫn có thể khởi tạo workflow dài giữ capacity. Cần concurrency limit ở phía sau.
+
+### 6.2. Concurrency limit
+
+Giới hạn số operation đang chạy đồng thời:
+
+- Tối đa 4 DB provisioning jobs cho mỗi team.
+- Tối đa 20 active builds cho một product.
+- Tối đa 2 production changes đồng thời trong một account.
+- Tối đa 10 cloud provider calls in-flight cho một service class.
+
+Concurrency nên được reserve atomically, có lease/heartbeat và release khi operation terminal hoặc handoff có bằng chứng. Nếu worker chết, lease timeout và recovery phải tránh cả slot leak lẫn double execution.
+
+### 6.3. Queue admission
+
+Không phải request nào vượt concurrency cũng phải bị từ chối. Có thể nhận operation vào queue nếu:
+
+- Queue có bound và tenant attribution.
+- Estimated wait được hiển thị.
+- TTL/deadline còn hợp lệ.
+- Request chưa gây side effect hoặc giữ resource đắt tiền.
+- Cancel và expiry semantics rõ.
+
+Nếu queue đầy, trả 429/503 hoặc trạng thái overload có retry guidance. Không nhận vô hạn rồi để hàng triệu job chờ.
+
+### 6.4. Admission decision
+
+Một admission controller có thể kiểm tra:
+
+1. Identity/tenant/entitlement hợp lệ.
+2. Request schema và capability được hỗ trợ.
+3. Hard quota/reservation có capacity.
+4. Rate/concurrency limits không bị vượt.
+5. Queue budget còn chỗ và deadline phù hợp.
+6. Priority class được phép.
+7. Dependency/circuit breaker đang healthy đủ để nhận việc.
+8. Cost/approval/security guardrails đáp ứng.
+
+Kết quả có thể là ACCEPT, QUEUE, THROTTLE hoặc DENY, kèm reason code và thời điểm thử lại.
+
+## 7. Fair scheduling: không để một tenant chiếm queue
+
+Một FIFO queue toàn cục đơn giản nhưng dễ bị một tenant có backlog lớn chiếm đầu queue. Scheduling cần biết tenant, class, priority, deadline và resource cost ước lượng.
+
+### 7.1. Per-tenant queues
+
+Một pattern dễ hiểu:
+
+- Mỗi tenant hoặc tenant class có logical queue riêng.
+- Scheduler chọn tenant theo weighted round-robin hoặc deficit round-robin.
+- Mỗi tenant có max in-flight jobs và backlog limit.
+- Job có priority trong queue của tenant, nhưng không được vượt hard fairness policy.
+- Một tenant queue bị lỗi không làm consumer loop của tenants khác dừng.
+
+### 7.2. Weighted fair queuing
+
+Giả sử scheduler có 10 slots và weights checkout=5, fulfillment=3, analytics=2. Trong lúc tất cả có backlog, scheduler phân bổ theo trọng số, có thể gần 5/3/2 slots. Nếu một tenant không dùng hết, phần dư có thể được mượn theo borrowing policy.
+
+**Deficit round-robin** hữu ích khi job có cost khác nhau: job tạo namespace nhỏ không nên bị coi giống job provision database mất 20 phút. Scheduler cấp deficit credits theo vòng; job chỉ được dispatch khi cost estimate phù hợp ngân sách credits.
+
+### 7.3. Ước lượng cost job
+
+| Job | Cost units minh họa |
+| --- | ---: |
+| Catalog metadata refresh | 1 |
+| Create preview namespace | 2 |
+| Build container image | 5 |
+| Provision managed PostgreSQL | 12 |
+| Create production network change | 15 |
+| Delete database có retention checks | 10 |
+
+Cost units là heuristic, cần hiệu chỉnh bằng duration/worker consumption thực tế. Nếu ước lượng sai, scheduler có thể unfair; đo prediction error và cập nhật profile.
+
+### 7.4. Queue isolation và poison messages
+
+- Retry của một tenant không nên chặn partition/queue chung vô hạn.
+- Dùng retry budgets, exponential backoff, jitter và dead-letter queue.
+- Phân loại permanent policy denial khỏi transient provider failure.
+- Một message độc hại/không parse được không làm crash consumer liên tục.
+- Giới hạn message size và payload expansion.
+- Giữ correlation/tenant context qua retries.
+
+### 7.5. Không để polling trở thành workload chính
+
+Portal/CLI có thể poll operation status mỗi giây cho hàng nghìn operations. Dùng long polling, server-sent events/webhooks, backoff, cache và tenant rate limits. Status read path nên tách capacity khỏi provisioning write path.
+
+~~~mermaid
+flowchart TD
+    Ingress[Incoming tenant jobs] --> Admission[Admission and quota checks]
+    Admission --> TenantQueues[Bounded per-tenant queues]
+    TenantQueues --> Fair[Weighted fair scheduler]
+    Fair --> Reserve{Critical capacity needed?}
+    Reserve -->|Yes| Critical[Reserved production pool]
+    Reserve -->|No| Shared[Shared worker pool]
+    Shared --> Limits[Per-provider concurrency limits]
+    Critical --> Limits
+    Limits --> Execute[Execute and checkpoint]
+    Admission -->|Overload| Pressure[Throttle or queue with retry guidance]
+    Pressure --> TenantQueues
+    Execute --> Observe[Measure service share and queue wait]
+    Observe --> Fair
+~~~
+
+## 8. Bulkheads: cô lập failure domains
+
+**Bulkhead pattern** chia hệ thống thành các miền có tài nguyên riêng hoặc giới hạn rõ, để lỗi/burst trong một miền không lan toàn nền tảng.
+
+### 8.1. Những nơi nên đặt bulkhead
+
+- Worker pools riêng cho production changes và preview provisioning.
+- Queue partitions hoặc consumer groups theo tenant class.
+- Connection pools riêng cho tenant hoặc workload class.
+- API thread/connection pools cho interactive portal và background jobs.
+- Build runners tách trusted release builds khỏi untrusted pull request builds.
+- Storage classes và IOPS limits theo workload.
+- Kubernetes namespaces/node pools/priority classes theo criticality.
+- Cloud provider adapters có semaphore theo account/service.
+
+### 8.2. Logical isolation và physical isolation
+
+| Mức | Cách làm | Khi phù hợp |
+| --- | --- | --- |
+| Logical quota | Một pool chung, mỗi tenant có max usage | Workload nhỏ, ít rủi ro |
+| Queue isolation | Queue/partition riêng, shared workers | Tránh backlog của tenant khác |
+| Pool isolation | Worker/connection pool riêng | Workload có profile khác nhau |
+| Node/account isolation | Node pools hoặc provider accounts riêng | Workload critical, security/capacity boundary |
+| Dedicated infrastructure | Cluster/database/account riêng | Rủi ro cao hoặc yêu cầu SLA/cost rõ |
+
+Physical isolation tăng chi phí và operational complexity. Chọn theo blast radius, criticality, utilization và khả năng provider, không tách cluster chỉ vì mọi tenant muốn có tài nguyên riêng.
+
+### 8.3. Bulkhead không tự bảo đảm fairness
+
+Một tenant có worker pool riêng nhưng vẫn dùng shared provider account quota; họ có thể gây 429 cho tenant khác. Cần đặt giới hạn ở **mọi shared dependency** và theo dõi upstream capacity.
+
+## 9. Priority, preemption và workload classes
+
+Không phải tất cả operations đều có mức độ quan trọng như nhau. Một production rollback cần ưu tiên hơn một preview build; nhưng nếu mọi tenant gắn nhãn P0, priority sẽ mất ý nghĩa.
+
+### 9.1. Workload classes minh họa
+
+| Class | Ví dụ | Priority | Chính sách |
+| --- | --- | --- | --- |
+| P0 Emergency | Containment/rollback production được ủy quyền | Cao nhất | Pool/reserve riêng, audit/break-glass |
+| P1 Production delivery | Release production đã qua approval | Cao | Bảo đảm capacity tối thiểu |
+| P2 Standard provisioning | Tạo DB/service staging | Bình thường | Weighted fair share |
+| P3 Preview/ephemeral | Preview environments, test resources | Thấp | Burst khi còn capacity, TTL |
+| P4 Batch/analytics | Bulk scans, non-urgent rebuild | Thấp hoặc deadline-based | Off-peak, throttled |
+
+Priority cần được gán từ **trusted policy context**, không nhận tùy ý từ request body. CI bot không được tự gắn P0.
+
+### 9.2. Preemption là lựa chọn có chi phí
+
+Khi capacity thiếu, scheduler có thể preempt workload thấp hơn. Nhưng không phải job nào cũng có thể dừng:
+
+- Preview build có thể cancel/retry.
+- Batch job có thể checkpoint.
+- Database migration có thể ở giữa bước không an toàn để dừng.
+- Production deploy có thể cần rollback thay vì kill worker.
+- Resource đã tạo không thể coi là job disposable.
+
+Preemption policy cần chỉ rõ **preemptible class**, checkpoint, grace period, compensation và owner. Không tự xóa resource chỉ để giải phóng slot.
+
+### 9.3. Aging chống starvation
+
+Một job priority thấp chờ quá lâu có thể được tăng scheduling weight dần (aging), nhưng không vượt safety gates hoặc production reservation. Aging cần giới hạn để không làm mất ý nghĩa priority.
+
+### 9.4. Reservation cho critical workloads
+
+Có thể dành trước một phần worker capacity cho production operations. Khi pool production rảnh, phần dư được cho workload khác mượn; khi critical backlog xuất hiện, scheduler reclaim capacity từ jobs preemptible hoặc không cấp thêm slot mới.
+
+Phải xác định:
+- Mức reserve.
+- Ai được dùng.
+- Điều kiện mượn.
+- Thời gian reclaim.
+- Workload nào có thể bị preempt.
+- Cách đo unused reserved capacity.
+
+## 10. Backpressure và overload handling
+
+Khi hệ thống gần bão hòa, tăng tốc độ nhận request làm queue lớn hơn và latency dài hơn. **Backpressure** giúp giới hạn đầu vào để hệ thống có cơ hội phục hồi.
+
+### 10.1. Các tín hiệu overload
+
+- Queue depth/oldest message age vượt threshold.
+- Worker saturation hoặc active slots gần max.
+- Provider 429/5xx tăng.
+- Database connection pool cạn.
+- API p95/p99 latency vượt SLO.
+- Memory pressure, event loop lag, CPU throttling.
+- Reconciliation lag tăng.
+- Error budget burn rate cao.
+
+### 10.2. Các phản ứng
+
+- Trả 429 kèm Retry-After cho tenant vượt rate limit.
+- Trả 503/overloaded khi service-wide capacity thiếu.
+- Queue có bound và estimated wait.
+- Giảm concurrency đối với dependency đang lỗi.
+- Pause batch/preview jobs, giữ capacity cho production.
+- Dùng circuit breaker khi provider liên tục lỗi.
+- Giảm status polling và background refresh.
+- Cancel/expire jobs chưa bắt đầu nếu deadline/TTL đã qua.
+
+### 10.3. Retry storm
+
+Khi provider trả 429, nếu mọi worker retry ngay sau một giây, tải tăng thêm. Dùng exponential backoff, full jitter, retry budget và tôn trọng Retry-After. Chỉ retry lỗi transient; policy denial, invalid request và permission error thường cần sửa input/authority chứ không retry.
+
+### 10.4. Không che overload bằng queue vô hạn
+
+Queue vô hạn làm lỗi xuất hiện muộn: người dùng nhận 202 nhưng đợi nhiều giờ, worker slots và storage cho messages cũng bị chiếm. Cần queue bound theo tenant/class, TTL, cancellation và visibility về estimated wait.
+
+## 11. Sơ đồ kiến trúc quota và scheduling
+
+~~~mermaid
+flowchart TD
+    Client["Portal / CLI / CI / GitOps"] --> API["IDP API gateway"]
+    API --> Identity["Verified identity + tenant context"]
+    Identity --> Admission["Admission controller"]
+    Admission --> Policy["Entitlement / priority / policy"]
+    Admission --> Quota["Atomic quota ledger"]
+    Admission --> Rate["Tenant rate + concurrency limits"]
+    Admission --> Queue["Bounded per-tenant queues"]
+    Queue --> Scheduler["Weighted fair scheduler"]
+    Scheduler --> Pools["Bulkhead worker pools"]
+    Pools --> Adapter["Scoped provider adapters"]
+    Adapter --> Shared["Cloud / Kubernetes / DB / Registry"]
+    Shared --> Observer["Usage and health observers"]
+    Observer --> Ledger["Usage reconciliation"]
+    Ledger --> Quota
+    Observer --> Metrics["Tenant-level SLO and saturation"]
+    Metrics --> Admission
+~~~
+
+Sơ đồ minh họa các trách nhiệm. Trong implementation, admission, quota và queue có thể là các service riêng hoặc module trong một control plane. Dù triển khai thế nào, **quota reservation phải nhất quán, queue phải bounded và provider adapters phải có per-dependency limits**.
+
+## 12. Kubernetes: resource requests, limits và isolation
+
+Kubernetes cung cấp nhiều primitive để tránh một workload dùng hết node capacity, nhưng chỉ khai CPU/memory limits chưa đủ để bảo đảm tenant isolation.
+
+### 12.1. Requests và limits
+
+- requests.cpu/requests.memory: lượng scheduler dùng để đặt pod.
+- limits.cpu: giới hạn CPU time; pod có thể bị throttling.
+- limits.memory: vượt ngưỡng có thể dẫn đến OOM kill.
+- ephemeral-storage: giới hạn local ephemeral usage nếu cấu hình.
+- Pod count/resource quotas: giới hạn số lượng object và tổng requests theo namespace.
+
+Nếu requests quá thấp, scheduler overcommit; workload thực tế có thể tranh CPU/memory. Nếu limits quá chặt, application latency tăng hoặc OOM. Profile phải dựa trên workload class và telemetry.
+
+### 12.2. Namespace ResourceQuota
 
 ~~~yaml
 apiVersion: v1
 kind: ResourceQuota
 metadata:
-  name: team-orders-quota
-  namespace: team-orders
+  name: team-checkout-quota
+  namespace: checkout-staging
 spec:
   hard:
-    requests.cpu: "40"
-    requests.memory: 80Gi
-    limits.cpu: "80"
-    limits.memory: 160Gi
-    persistentvolumeclaims: "20"
-    pods: "100"
+    requests.cpu: "20"
+    requests.memory: 40Gi
+    limits.cpu: "40"
+    limits.memory: 80Gi
+    pods: "60"
+    persistentvolumeclaims: "12"
+    requests.storage: 500Gi
 ~~~
+
+Ví dụ minh họa. ResourceQuota giới hạn namespace, nhưng không thay quota cấp product/organization hoặc provider capacity. Nếu team có nhiều namespaces, cần tổng hợp ở tầng cao hơn.
+
+### 12.3. LimitRange và admission
 
 ~~~yaml
 apiVersion: v1
 kind: LimitRange
 metadata:
   name: default-container-limits
-  namespace: team-orders
+  namespace: checkout-staging
 spec:
   limits:
     - type: Container
@@ -366,381 +533,781 @@ spec:
         cpu: 250m
         memory: 256Mi
       default:
-        cpu: "2"
-        memory: 2Gi
+        cpu: "1"
+        memory: 1Gi
       max:
-        cpu: "8"
-        memory: 16Gi
+        cpu: "4"
+        memory: 8Gi
 ~~~
 
-Các giá trị chỉ là ví dụ. ResourceQuota và LimitRange không tự bảo đảm performance isolation tuyệt đối; node-level contention, storage, network và shared control plane vẫn cần kiểm soát riêng.
+LimitRange có thể đặt default requests/limits và min/max per container. Admission policy có thể kiểm tra privileged mode, hostPath, image sources, labels, namespace ownership và resource profiles.
 
-### Requests, limits và throttling
+### 12.4. Node pools và taints/tolerations
 
-CPU request giúp scheduler đặt Pod trên node có đủ allocatable capacity. CPU limit giới hạn mức CPU tối đa; workload có thể bị throttling khi vượt. Memory limit là ngưỡng quan trọng; container vượt giới hạn có thể bị OOM kill.
+Tách node pools cho production, general workloads và batch có thể giảm noisy neighbor. Taints/tolerations, node affinity và topology spread giúp kiểm soát placement, nhưng cần kiểm tra capacity thực tế. Nếu mọi workload có toleration cho mọi node, isolation chỉ tồn tại trên giấy.
 
-Đặt request quá thấp khiến scheduler overpack node và workload thiếu tài nguyên. Đặt request quá cao làm capacity bị giữ chỗ và gây lãng phí. Đặt limit không phù hợp có thể gây throttling hoặc OOM.
+### 12.5. PriorityClass và preemption
 
-Platform nên cung cấp resource profile theo workload type, ví dụ small/standard/large, và cho phép override có kiểm soát. Profile cần dựa trên dữ liệu usage thực tế, không chỉ đặt con số mặc định tùy ý.
+PriorityClass cho phép scheduler ưu tiên pod quan trọng. Cần tránh cấp priority cao cho mọi team; policy admission phải kiểm tra ai được dùng class nào. Preemption có thể ảnh hưởng workload đang chạy, nên cần disruption budgets, graceful shutdown và workload-specific safeguards.
 
-### Namespace, node pool và cluster isolation
+### 12.6. Những giới hạn cần nhớ
 
-Namespace và quota phù hợp với nhiều workload cùng trust domain. Node pool riêng có thể bảo vệ workload cần CPU/memory profile hoặc hardware đặc biệt. Cluster riêng hoặc cloud account riêng phù hợp với yêu cầu isolation cao, compliance hoặc blast radius lớn.
+- Namespace không phải ranh giới bảo mật tuyệt đối.
+- CPU limits không giới hạn mọi kernel/network/storage contention.
+- ResourceQuota không giới hạn mọi provider API hoặc managed service capacity.
+- Pod requests không đo chính xác mọi workload burst.
+- Shared node vẫn có thể có noisy neighbor qua cache, disk/network và kernel resources.
 
-Mức isolation tăng chi phí và vận hành. Cần đánh giá:
+## 13. CI runners và workflow workers
 
-- Mức tin cậy giữa tenant.
-- Loại dữ liệu và secret.
-- Yêu cầu network boundary.
-- Khả năng noisy neighbor.
-- Quyền cluster administrator.
-- Chi phí capacity idle.
-- Khả năng backup và disaster recovery.
+IDP thường cấp resource qua asynchronous workflows và build pipelines. Nếu runner/worker pool không có tenant attribution, một nhóm có thể chiếm mọi slot.
 
-Không nên xem namespace là ranh giới bảo mật duy nhất cho workload không tin cậy. Cần kết hợp RBAC, network policy, admission policy, runtime security và node hardening.
+### 13.1. Runner pools
 
-### PriorityClass và preemption
+- Tách trusted release runner và untrusted pull-request runner.
+- Giới hạn concurrent builds theo tenant/repository.
+- Có maximum job duration, cancellation và idle timeout.
+- Giới hạn CPU/memory/disk/network theo runner class.
+- Cache và artifact storage có quota/retention.
+- Tách secrets/credentials theo repository/environment.
+- Dọn workspace sau job và tránh shared mutable cache.
 
-Kubernetes PriorityClass cho phép scheduler ưu tiên Pod có priority cao hơn. Preemption có thể evict Pod ưu tiên thấp để tạo chỗ cho Pod ưu tiên cao, nếu cấu hình cho phép.
+### 13.2. Workflow workers
 
-Preemption cần được dùng cẩn thận:
+Mỗi job cần tenant ID, class, estimated cost, deadline, retry budget và idempotency key. Scheduler không nên chỉ dispatch theo FIFO.
 
-- Chỉ workload có criticality rõ mới được cấp priority cao.
-- Tránh preempt các Pod không thể gián đoạn hoặc stateful workload.
-- Dùng PodDisruptionBudget và rollout policy phù hợp.
-- Theo dõi số lần preemption và tenant bị ảnh hưởng.
-- Không cấp priority cao cho toàn bộ workload production nếu mọi thứ đều trở thành ưu tiên cao.
+Worker concurrency nên có ít nhất:
+- Global cap bảo vệ process.
+- Per-provider cap bảo vệ upstream.
+- Per-tenant cap bảo vệ fairness.
+- Per-action cap cho resource class đắt.
+- Critical reserved slots cho recovery/prod operations.
 
-PriorityClass không thay thế quota; một tenant vẫn cần giới hạn tổng tài nguyên.
+### 13.3. Một tenant tạo job lỗi liên tục
 
-## Cô lập database, storage và network
+Dùng circuit breaker/quarantine theo tenant hoặc capability khi failure rate vượt ngưỡng. Không pause toàn bộ workflow platform nếu chỉ một tenant có invalid requests. Nhưng trước khi quarantine, phân biệt **tenant misconfiguration** với provider outage ảnh hưởng mọi tenant.
 
-### Database connection và workload pools
+### 13.4. Queue visibility và cancellation
 
-Một service có thể mở quá nhiều connection, query dài hoặc transaction lớn làm ảnh hưởng tenant khác. Biện pháp:
+Developer cần biết:
+- Job đang queued hay running.
+- Queue class/priority.
+- Estimated wait (nếu có dữ liệu).
+- Tenant concurrency limit đã đạt chưa.
+- Có thể cancel không.
+- Nếu cancel, resource/quota nào đã được tạo.
+- Khi nào nên retry.
 
-- Connection pool cap theo service/tenant.
-- Query timeout và statement limit.
-- Workload class riêng cho interactive và batch.
-- Read replica hoặc database riêng cho workload nặng.
-- Resource group hoặc workload management nếu database hỗ trợ.
-- Rate limit cho migration và reporting query.
-- Giới hạn số job đồng thời.
+Không hiển thị thông tin backlog hoặc operation IDs của tenant khác.
 
-Không nên để một batch analytics dùng chung pool với request production mà không có giới hạn. Khi database quá tải, cần ưu tiên query phục vụ traffic quan trọng và giới hạn tác vụ có thể chạy lại.
+## 14. Shared provider APIs và capacity pools
 
-### Storage quota và I/O isolation
+Nhiều cloud APIs áp quota theo account, region hoặc service, không theo tenant của IDP. IDP cần chia sẻ giới hạn upstream một cách an toàn.
 
-Storage cần giới hạn cả dung lượng lẫn IOPS/throughput khi nền tảng hỗ trợ. Một tenant ghi lượng dữ liệu lớn có thể làm volume đầy hoặc gây latency cho workload khác.
+### 14.1. Provider token bucket/semaphore
 
-Có thể:
+Adapter có thể dùng:
+- Rate token bucket theo account/service/region.
+- Semaphore cho concurrent provider calls.
+- Per-tenant sub-limits.
+- Global safety headroom để không chạm hard provider quota.
+- Retry budgets và circuit breakers.
+- Queue phân tầng theo operation criticality.
 
-- Quota dung lượng theo tenant/service.
-- Storage class theo performance tier.
-- Snapshot và backup retention policy.
-- IOPS cap hoặc throughput reservation.
-- Lifecycle policy cho object và log.
-- Alert volume usage và latency.
-- Tách workload write-intensive sang pool riêng.
+Nếu provider account có 100 calls/second nhưng platform dùng đủ 100 cho một tenant, tenant khác vẫn bị provider throttle. Giữ headroom và phân phối nội bộ trước giới hạn upstream.
 
-Quota dung lượng không ngăn được một workload gây I/O contention trước khi volume đầy. Cần theo dõi latency, queue depth và throughput.
+### 14.2. Capacity reservation
 
-### Network policy và bandwidth
+Với resource hiếm (IP addresses, load balancers, GPU, database instances), có thể cần reserve pool hoặc quota theo product. Reservation phải có owner, expiry, release semantics và reconciliation.
 
-NetworkPolicy giới hạn Pod được phép giao tiếp với workload nào, giúp giảm lateral movement và broadcast không cần thiết. Nó không nhất thiết giới hạn bandwidth; cần CNI, service mesh, gateway hoặc cloud network control hỗ trợ traffic shaping nếu cần.
+### 14.3. Shared dependency có thể làm nghẽn cả control plane
 
-Biện pháp gồm:
+Nếu KMS hoặc secrets manager chậm, workers chờ và giữ concurrency slots. Có thể tách semaphore theo dependency, timeout budgets, bounded retries và worker pools. Không để mọi job cùng chờ một dependency mà không có bulkhead.
 
-- Per-tenant egress policy.
-- API gateway rate limit.
-- Service mesh concurrency/connection limit.
-- Network bandwidth shaping ở lớp hỗ trợ.
-- Quota load balancer, NAT và public IP.
-- Theo dõi egress, packet loss và connection count.
+### 14.4. Multi-account partitioning
 
-Không nên cho phép tenant tự tạo vô hạn LoadBalancer hoặc public IP. Resource count và chi phí network cần nằm trong admission policy.
+Tách provider accounts/projects theo environment, product hoặc risk class có thể giảm blast radius và tạo quota độc lập. Nhưng cần quản lý network, identity, cost allocation, inventory và operational overhead. Tách account không tự động tạo fairness nếu một service vẫn có global queue/worker pool chung.
 
-## Bảo vệ CI/CD và hệ thống tích hợp
+## 15. Storage, database và network isolation
 
-### CI runner concurrency
+### 15.1. Storage
 
-Một team có thể tạo nhiều build song song khiến runner pool bị chiếm hết. Cần:
+- Quota provisioned capacity và consumed capacity riêng.
+- Giới hạn IOPS/throughput nếu provider hỗ trợ.
+- Snapshot/backup concurrency limits.
+- Lifecycle/retention cho preview artifacts.
+- Dùng storage class phù hợp với workload tier.
+- Theo dõi capacity fragmentation và volume attach limits.
 
-- Per-team concurrent job limit.
-- Queue fairness và priority.
-- Timeout cho job không hoạt động.
-- Giới hạn CPU/memory/disk cho runner.
-- Cache quota và artifact retention.
-- Tách runner cho production release nếu cần.
-- Giới hạn job retry khi lỗi cấu hình.
+Một team có thể không vượt GiB nhưng tạo snapshot liên tục khiến API/storage IOPS bị nghẽn. Đo cả **control operations và data throughput**.
 
-Build có thể tiêu thụ disk và network lớn dù CPU thấp. Cần theo dõi cả cache, artifact storage và image pull.
+### 15.2. Database
 
-### Artifact registry và package storage
+- Connection pools có max per service/tenant.
+- Statement/query timeouts và workload groups nếu hỗ trợ.
+- Per-tenant schemas/roles/quotas theo kiến trúc.
+- Giới hạn long-running transactions và connection storms.
+- Tách read replicas/analytics workloads khi cần.
+- Provisioning/migration concurrency limits.
 
-Một repository có thể publish image hoặc package với tốc độ cao, giữ nhiều tag không được dọn và làm đầy storage. Cần:
+Một database dùng chung có thể bị một tenant chạy query scan lớn làm tăng lock/IO contention. Chỉ quota số database không giải quyết được; cần workload isolation và query/resource governance.
 
-- Quota storage theo tenant/project.
-- Retention và garbage collection.
-- Image size policy.
-- Rate limit cho push/pull.
-- Immutable artifact và tag policy cho release.
-- Audit delete và retention exception.
+### 15.3. Network
 
-Garbage collection cần hiểu tag, digest và dependency deployment; không xóa artifact đang được production tham chiếu.
+- Network policies và namespace isolation.
+- Egress budgets/rate limits theo workload.
+- Load balancer/IP quota theo tenant.
+- DNS query/record limits nếu shared service cần bảo vệ.
+- Connection tracking, NAT ports và bandwidth metrics.
+- Tách bulk data transfer khỏi critical control traffic.
 
-### Webhook và event processing
+Network bandwidth thường khó chia cứng theo tenant nếu không có CNI/provider support. Khi đó dùng workload classes, traffic shaping, dedicated endpoints hoặc capacity headroom.
 
-Một integration có thể gửi webhook hoặc event với tốc độ cao. Cần:
+## 16. Observability theo tenant: đo saturation và fairness
 
-- Authentication và signature validation.
-- Per-integration rate limit.
-- Event deduplication và idempotency.
-- Queue partition/fairness.
-- Bounded retry và dead-letter queue.
-- Payload size limit.
-- Worker concurrency cap.
+Một dashboard chỉ hiển thị CPU trung bình của cluster có thể xanh trong khi một tenant cụ thể liên tục bị queue delay hoặc throttling. Cần quan sát theo **tenant, resource class, workload class và dependency**.
 
-Retry storm có thể gây cạn queue và API rate limit. Dùng exponential backoff, jitter và circuit breaker; không retry vô hạn.
+### 16.1. Những metrics nền tảng
 
-## Quan sát mức tiêu thụ và phát hiện noisy neighbor
+| Nhóm | Metrics | Câu hỏi |
+| --- | --- | --- |
+| Capacity | allocatable, reserved, used, free, headroom | Còn bao nhiêu năng lực thực? |
+| Queue | depth, oldest age, wait time, dispatch delay | Tenant phải chờ bao lâu? |
+| Worker | active slots, saturation, duration, retries | Một job giữ worker bao lâu? |
+| Quota | active, reserved, limit, rejection | Tenant đang gần hoặc vượt quota nào? |
+| Rate limit | allowed, throttled, retry-after, burst use | Request có bị giới hạn quá thường xuyên? |
+| Fairness | service share, weighted share, starvation windows | Tenant có nhận phần capacity công bằng? |
+| Provider | 429/5xx, latency, concurrency, account quota | Upstream có đang là bottleneck? |
+| Kubernetes | CPU throttling, memory pressure, eviction, pending pods | Workload có tranh chấp node? |
+| Storage/DB | IOPS, latency, connections, throughput, volume queue | Một workload có làm chậm data plane? |
+| Runtime | readiness, error rate, saturation, SLO burn | Workload có đang làm ảnh hưởng dịch vụ? |
+| Cost | spend/forecast theo tenant và resource class | Usage có vượt budget hoặc bất thường? |
 
-### Theo dõi theo tenant và workload
+### 16.2. Đo fairness thay vì chỉ đo utilization
 
-Metrics cần có dimensions phù hợp:
+Một hệ thống có thể đạt CPU utilization 90% rất hiệu quả nhưng một tenant chiếm 80% capacity và các tenant khác bị starvation. Theo dõi:
 
-- Tenant, team, product và service.
-- Environment và cluster/node pool.
-- Resource type và workload class.
-- Requested, limited, allocated và actual usage.
-- Queue depth, request rate và concurrency.
-- Error rate, throttling, eviction và latency.
+- Share thực tế của tenant so với weighted fair share.
+- Thời gian chờ p50/p95/p99 theo tenant và class.
+- Số lần bị preempt/throttle.
+- Thời gian liên tục không được dispatch khi có backlog.
+- Burst borrowing và thời gian reclaim.
+- Minimum reserved capacity được đáp ứng hay không.
 
-Không nên chỉ quan sát tổng cluster. Tổng CPU 60% có thể che giấu một node bị quá tải hoặc một tenant chiếm 90% I/O của storage pool.
+Có thể dùng Jain's fairness index để xem phân bổ giữa những tenant có cùng quyền lợi:
 
-### Chỉ số cảnh báo
+\[
+J(x_1,\ldots,x_n)=\frac{(\sum_i x_i)^2}{n\sum_i x_i^2}
+\]
 
-| Chỉ số | Dấu hiệu cần điều tra |
-|---|---|
-| CPU throttling ratio | Workload bị giới hạn CPU kéo dài |
-| Memory pressure/OOM | Node hoặc container thiếu memory |
-| Node allocatable headroom | Capacity còn lại thấp |
-| PVC usage và I/O latency | Storage gần đầy hoặc contention |
-| Network egress/packet loss | Một tenant tạo traffic lớn hoặc network suy giảm |
-| API 429/5xx | Provider hoặc control plane bị throttling |
-| DB connection utilization | Pool gần cạn |
-| Queue lag/oldest message age | Một workload tạo backlog |
-| Per-tenant concurrency | Tenant chạm giới hạn hoặc chiếm nhiều worker |
-| CI queue wait time | Build của nhóm phải chờ lâu |
-| Resource creation rate | Tenant tạo object quá nhanh |
-| Retry rate | Vòng lặp retry gây thêm tải |
+Chỉ số gần 1 thể hiện mức chia đều hơn, nhưng **không tự nói lên fairness đúng** nếu tenants có weights hoặc workload requirements khác nhau. Hãy chuẩn hóa theo entitlement/weight trước khi so sánh.
 
-Alert nên xét thời lượng và baseline. Một spike ngắn trong deployment có thể bình thường; throttling kéo dài cùng latency tăng là tín hiệu mạnh hơn.
+### 16.3. Tenant attribution và cardinality
 
-### Phân biệt nguyên nhân và triệu chứng
+Tenant IDs hữu ích trong logs/traces và dashboards, nhưng đưa operationId/resourceId/userId thành metric labels có thể tạo cardinality rất lớn. Dùng bounded labels như tenant tier, resource class, workload class; dùng traces/logs có correlation ID để điều tra chi tiết.
 
-Nếu nhiều team cùng bị chậm, nguyên nhân có thể là shared dependency hoặc cluster capacity. Nếu chỉ một tenant bị ảnh hưởng, có thể quota hoặc workload của tenant đó. Nếu API latency tăng nhưng runtime khỏe, vấn đề có thể nằm ở control plane.
+Dashboard và API hiển thị usage/cost của tenant phải có server-side authorization. Không chỉ ẩn series ở frontend.
 
-Điều tra nên đối chiếu:
+### 16.4. Freshness và missing telemetry
 
-- Resource usage theo tenant.
-- Node/pool utilization.
-- Dependency latency.
-- Queue backlog và worker concurrency.
-- Recent deployment/config changes.
-- Quota decisions và admission rejects.
-- Audit event cho thay đổi resource.
+Nếu usage observer mất kết nối, không nên coi usage bằng 0. Gắn lastObservedAt, data source, sampling interval và confidence. Khi dữ liệu stale, admission có thể dùng conservative headroom hoặc tạm ngừng tăng usage mới tùy risk tier.
 
-Không nên tự động kết luận team có usage cao là nguyên nhân; usage có thể tăng do traffic hợp lệ hoặc incident.
+## 17. SLO và error budgets theo workload class
 
-### Cost và capacity signals
+Một IDP cần cung cấp mức dịch vụ khác nhau cho operation classes. Preview creation có thể chờ vài phút; production rollback cần phản hồi nhanh hơn.
 
-Cost anomaly có thể là tín hiệu noisy neighbor nhưng không thay thế runtime metrics. Chi phí tăng có thể do giá, discount thay đổi hoặc billing adjustment. Kết hợp cost với usage, latency, error và resource inventory để tìm nguyên nhân.
+### 17.1. SLO dimensions
 
-Portal nên hiển thị quota usage, forecast, reservation và trạng thái exception theo tenant. Điều này giúp owner tự phát hiện tiêu thụ bất thường trước khi gây ảnh hưởng chéo.
+- API admission latency.
+- Time-to-queue và queue wait.
+- Submit-to-start.
+- Submit-to-ready theo capability.
+- Success rate của provisioning.
+- Thời gian phục hồi sau provider outage.
+- Tỷ lệ operation bị throttled do tenant self-limit.
+- Cross-tenant impact incidents.
+- Runtime service SLO cho workload đã triển khai.
 
-## Xử lý khi một tenant gây quá tải
+### 17.2. Ví dụ SLO minh họa
 
-### Triage và giảm tải có kiểm soát
+| Workload class | SLO gợi ý | Lưu ý |
+| --- | --- | --- |
+| P0 recovery | 99% operation được dispatch trong 30 giây khi reserved pool healthy | Không bảo đảm provider hoàn tất trong 30 giây |
+| P1 production delivery | 95% được dispatch trong 2 phút | Chỉ tính operation đã qua approval |
+| P2 standard provisioning | 90% bắt đầu trong 5 phút | Theo capability/resource class |
+| P3 preview | 90% bắt đầu trong 10 phút | Có thể chờ khi capacity bão hòa |
+| P4 batch | Hoàn thành trước deadline được khai báo | Ưu tiên off-peak |
 
-Khi có dấu hiệu noisy neighbor:
+Các con số là ví dụ để thiết kế SLO, không phải benchmark phổ quát. Phân biệt **dispatch latency** với **provider completion time**; nếu gộp, IDP có thể bị đánh giá sai vì upstream outage.
 
-1. Xác định shared bottleneck và failure domain.
-2. Xác định tenant/workload có liên quan bằng metrics và trace.
-3. Kiểm tra traffic hợp lệ, thay đổi gần đây và retry behavior.
-4. Bảo vệ workload critical bằng reservation hoặc priority.
-5. Giảm concurrency/rate hoặc tạm dừng workload best-effort.
-6. Tránh thao tác destructive trước khi xác định owner và dependency.
-7. Theo dõi các tenant khác có phục hồi không.
+### 17.3. Error budget và fairness
 
-Giải pháp đầu tiên thường là load shedding, rate limit hoặc giảm concurrency. Scale up có thể giúp nếu capacity thực sự thiếu, nhưng không giải quyết vòng lặp request hoặc workload runaway.
+Nếu một tenant có workload vượt quota liên tục, throttling của chính tenant đó không nhất thiết là platform SLO failure. Nhưng nếu scheduler hoặc shared dependency làm tenant khác vi phạm SLO, đó là vấn đề platform.
 
-### Throttle, queue, reject hoặc isolate
+SLO nên có:
+- Tenant-level view.
+- Platform-wide view.
+- Workload class.
+- Excluded causes được định nghĩa minh bạch.
+- Cách tính degraded/unknown state.
 
-Tùy loại workload:
+### 17.4. Không tạo SLO giả bằng cách loại request bị throttle
 
-- Throttle: giảm tốc độ tiếp nhận hoặc thực thi.
-- Queue: trì hoãn request có thể chờ.
-- Reject: từ chối request vượt hard quota.
-- Shed load: loại bỏ request best-effort khi hệ thống quá tải.
-- Isolate: chuyển workload sang pool hoặc cluster riêng.
-- Suspend: tạm dừng workload gây rủi ro theo policy và approval.
+Nếu tính SLO chỉ trên requests đã được dispatch, một tenant có thể bị throttle 99% nhưng platform vẫn báo latency tốt. Theo dõi cả **admission rejection/throttling** và end-to-end request experience.
 
-Response cần có reason code và retry guidance. Nếu tenant bị throttle, Portal nên hiển thị quota và thời điểm đánh giá lại.
+## 18. Capacity planning, autoscaling và headroom
 
-### Escalation và quota exception
+Autoscaling tăng capacity khi tải tăng, nhưng không thể giải quyết mọi tranh chấp. Nếu tenant A liên tục tạo thêm workload, autoscaling có thể chỉ làm hóa đơn tăng mà không bảo vệ tenant B.
 
-Nếu workload cần vượt quota để xử lý incident hoặc release quan trọng, owner có thể yêu cầu exception. Exception cần:
+### 18.1. Capacity planning theo resource class
 
-- Scope tenant/service/environment.
-- Resource dimension và mức tăng.
-- Lý do và incident/change reference.
-- Người phê duyệt.
-- Thời gian hiệu lực và expiry.
-- Tác động tới tenant khác.
-- Kế hoạch thu hồi hoặc giảm capacity sau sự kiện.
+Dự báo:
+- Baseline usage và peak/burst.
+- Tenant growth và onboarding pipeline.
+- Resource request/limit distribution.
+- Queue throughput và job duration.
+- Provider quotas và lead time tăng quota.
+- Failure/retry amplification.
+- Reserved production capacity.
+- Maintenance, upgrade và failure-domain loss.
+- Cost budget và unit economics.
 
-Không nên cấp quota vô hạn để giải quyết một đợt spike. Khi exception hết hạn, Platform cần kiểm tra usage và thu hồi reservation hoặc giới hạn bổ sung.
+### 18.2. Headroom có mục đích
 
-### Không tự động xử phạt chỉ dựa trên usage
+Không nên chạy shared worker pool sát 100% liên tục. Headroom cần phục vụ:
+- Burst hợp lệ.
+- Production recovery.
+- Node/worker failure.
+- Rolling upgrades.
+- Provider rate limit fluctuations.
+- Reconciliation backlog sau outage.
 
-Một service critical có thể có usage cao vì phục vụ nhiều người dùng. Một batch job hợp lệ có thể tạo burst đã được phê duyệt. Enforcement nên dựa trên quota, priority, policy và tác động thực tế, không dựa trên một ngưỡng usage tùy tiện.
+Headroom có thể được chia theo class/tenant, không chỉ là một phần capacity chung không ai sở hữu.
 
-## Thiết kế policy đa nhóm trong IDP
+### 18.3. Autoscaling không thay quota
 
-### Policy as code
+Một team có thể scale từ 10 lên 100 pods nếu quota không giới hạn, làm tăng cost và tranh node/IP. Áp hard quota/admission trước khi autoscaling; autoscaler chỉ tăng capacity trong phạm vi node pool/account được cấp.
 
-Guardrail nên được định nghĩa thành policy có version và được thực thi nhất quán tại API/admission point/runtime. Policy có thể gồm:
+### 18.4. Scale-out có thể làm nặng dependency
 
-- Quota mặc định theo tenant tier.
-- Giới hạn resource profile theo environment.
-- Max replicas và max concurrent jobs.
-- Allowed storage/network classes.
-- Rate limit theo operation type.
-- Priority class được phép sử dụng.
-- Điều kiện exception và expiry.
+Tăng worker replicas có thể làm tăng provider API concurrency, database connections và KMS calls. Cần **downstream concurrency caps** và per-dependency bulkheads. Autoscaling phải nhìn bottleneck downstream, không chỉ CPU worker.
 
-Policy cần có owner, version, test case và audit. Không nên chỉ viết hướng dẫn trong tài liệu mà không có enforcement ở nơi request được thực thi.
+### 18.5. Capacity theo failure scenarios
 
-### Tenant tier và service criticality
+Kiểm tra nếu:
+- Mất một node pool hoặc availability zone.
+- Provider API quota giảm.
+- Worker pool production cần tăng đột biến.
+- Một region mất kết nối.
+- Queue backlog cần drain sau outage.
+- Observability/KMS/database dependency chậm.
 
-Có thể định nghĩa tenant tier hoặc service tier để áp dụng baseline:
+Không hứa mọi tenant giữ full quota trong mọi failure mode nếu capacity thực không đủ. Định nghĩa degraded service allocation và ưu tiên phục hồi minh bạch.
 
-- Sandbox: quota thấp, best-effort, TTL ngắn.
-- Standard: quota và concurrency tiêu chuẩn.
-- Critical: reservation và priority có điều kiện.
-- Dedicated: pool riêng hoặc isolation cao hơn.
+## 19. API contract cho quota, throttling và operation status
 
-Tier phải dựa trên tiêu chí rõ ràng như business criticality, SLO, data classification và budget. Không nên để developer tự chọn tier cao hơn mà không có approval.
+Developer cần biết request bị từ chối, xếp hàng hay được chấp nhận; bao nhiêu capacity còn và khi nào có thể thử lại.
 
-Service criticality cũng khác tenant tier. Một tenant có thể có service critical và service thử nghiệm; policy cần đánh giá theo service/environment thay vì gán một mức ưu tiên cho mọi workload trong tenant.
+### 19.1. Request ví dụ
 
-### Policy inheritance và override
+~~~http
+POST /v1/tenants/tnt-checkout/previews HTTP/1.1
+Authorization: Bearer <verified-token>
+Idempotency-Key: checkout-pr-482-preview
+Content-Type: application/json
 
-Organization có thể đặt hard cap tổng. Tenant nhận quota phân bổ. Team có thể chia quota nội bộ. Service có resource profile cụ thể. Cấp dưới không được vượt hard cap của cấp trên.
-
-Override cần:
-
-- Người có quyền phê duyệt.
-- Lý do và phạm vi.
-- Thời hạn.
-- Audit event.
-- Đánh giá tác động capacity.
-- Kế hoạch revert.
-
-Không nên có flag bỏ qua toàn bộ quota cho tenant. Có thể tạo emergency reservation hoặc temporary pool có giới hạn.
-
-### Công bố quota và quyền tự phục vụ
-
-Developer Portal nên hiển thị:
-
-- Quota limit và current usage.
-- Reservation, burst allowance và remaining capacity.
-- Lý do request bị từ chối.
-- Thời gian reset nếu quota theo kỳ.
-- Cách yêu cầu increase.
-- Owner và approver.
-- Exception đang hoạt động và expiry.
-
-Minh bạch giúp team tự điều chỉnh resource request và giảm số ticket hỏi Platform.
-
-## Ví dụ xuyên suốt: một team tạo build và preview quá mức
-
-Một nhóm phát triển thay đổi pipeline để tạo preview environment cho mọi commit. Trong một giờ, hệ thống nhận hàng nghìn webhook; CI runner pool bị chiếm, artifact registry tăng nhanh và Kubernetes cluster bắt đầu thiếu CPU. Các team khác không thể chạy deployment staging đúng lịch.
-
-**1. Phát hiện:** Dashboard cho thấy webhook rate và build concurrency của tenant-commerce tăng đột biến; CI queue wait time tăng; node pool có CPU pressure. Production orders-api vẫn khỏe nhưng staging của nhiều team bị chậm.
-
-**2. Triage:** Platform xác định pipeline preview mới là nguồn tạo tải. Đây là hoạt động hợp lệ nhưng policy chưa có per-tenant concurrency và preview TTL đủ chặt.
-
-**3. Giảm tải:** Admission control giới hạn build concurrency của tenant ở mức đã công bố, áp dụng rate limit cho webhook và tạm queue preview mới. Deployment production và incident recovery có priority riêng.
-
-**4. Giới hạn tài nguyên:** Preview namespace có ResourceQuota, LimitRange, TTL và storage cap. CI runner dùng pool best-effort, không chiếm reservation của release pipeline. Artifact registry áp dụng retention theo PR.
-
-**5. Khôi phục fairness:** Scheduler phân phối runner theo weighted fair queue. Các team staging khác được xử lý backlog theo priority và aging. Platform theo dõi queue lag, node headroom và error rate.
-
-**6. Sửa nguyên nhân:** Team thay đổi pipeline để chỉ tạo preview khi cần, debounce event synchronize và hủy preview khi PR đóng. Policy mới đặt max active preview theo repository và tenant.
-
-**7. Review:** Platform và team đánh giá chi phí, usage, wait time và tác động tới tenant khác. Quota exception tạm thời được đóng sau khi backlog xử lý xong.
-
-~~~mermaid
-flowchart TD
-    A[Webhook burst from one team] --> B[Per-tenant rate limit]
-    B --> C[Admission and concurrency check]
-    C --> D{Within quota?}
-    D -->|No| E[Queue, throttle or reject]
-    D -->|Yes| F[Fair scheduler]
-    F --> G[Dedicated priority pools]
-    G --> H[Resource quota and runtime limits]
-    H --> I[Preview environment]
-    E --> J[Notify owner with retry guidance]
-    I --> K[Usage and noisy-neighbor monitoring]
-    K --> L[TTL cleanup and reconciliation]
+{
+  "serviceId": "checkout/checkout-api",
+  "environment": "preview",
+  "profile": "preview-small",
+  "ttlHours": 24
+}
 ~~~
 
-Ví dụ cho thấy fairness cần nhiều lớp. Rate limit bảo vệ webhook receiver; concurrency cap bảo vệ runner; ResourceQuota bảo vệ cluster; TTL và retention bảo vệ storage; scheduler bảo đảm nhóm khác vẫn có cơ hội sử dụng capacity.
+Một response accepted có thể là:
 
-## Những sai lầm thường gặp
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/operations/op-820
+Content-Type: application/json
 
-- **Chỉ đặt CPU limit**: storage, network, connection và API quota vẫn có thể cạn. Hãy inventory mọi shared bottleneck.
-- **Chỉ có quota toàn cluster**: một tenant vẫn có thể chiếm phần lớn pool. Hãy áp dụng quota phân cấp.
-- **Kiểm tra quota không atomic**: request đồng thời có thể cùng vượt giới hạn. Hãy reserve capacity bằng transaction hoặc scheduler.
-- **Dùng rate limit thay cho concurrency limit**: job chạy lâu vẫn chiếm hết worker. Hãy kiểm soát cả rate và in-flight work.
-- **Đặt hard limit quá thấp**: workload hợp lệ bị từ chối và developer tìm đường bypass. Hãy dùng usage history, forecast và exception có kiểm soát.
-- **Đặt quota quá rộng rồi chỉ cảnh báo**: không bảo vệ được capacity. Hãy xác định hard/soft quota và owner xử lý.
-- **Dùng priority để bỏ qua mọi giới hạn**: tenant gắn nhãn critical có thể chiếm hết pool. Hãy ràng buộc priority với approval và reservation.
-- **Không dành capacity cho platform overhead**: control plane và agent có thể thiếu tài nguyên. Hãy tính system workload trong capacity plan.
-- **Dùng namespace như ranh giới isolation duy nhất**: không bảo vệ hết network, storage và control plane. Hãy kết hợp nhiều lớp.
-- **Không phân biệt request với usage**: quota có thể không phản ánh capacity đã giữ chỗ. Hãy hiển thị reservation và actual usage.
-- **Retry vô hạn khi dependency lỗi**: tạo retry storm và làm quá tải nặng hơn. Hãy dùng backoff, jitter, circuit breaker và retry budget.
-- **Scale up mọi khi quá tải**: runaway workload tiếp tục tiêu thụ capacity mới. Hãy xác định nguyên nhân và load shed trước.
-- **Không có fairness giữa queue**: tenant có backlog lớn chặn các nhóm khác. Hãy dùng per-tenant concurrency và fair scheduling.
-- **Tự động xóa resource khi vượt quota**: có thể mất dữ liệu hoặc gián đoạn production. Hãy throttle/reject trước và cleanup theo lifecycle policy.
-- **Không hiển thị quota trong Portal**: developer không biết vì sao request bị từ chối và tiếp tục retry. Hãy công bố usage, limit và hướng dẫn.
+{
+  "operationId": "op-820",
+  "status": "QUEUED",
+  "queueClass": "P3_PREVIEW",
+  "quotaReservationRef": "reserve-921",
+  "estimatedWaitSeconds": 180
+}
+~~~
 
-## Checklist ngăn một nhóm gây cạn tài nguyên hoặc làm gián đoạn nhóm khác
+Estimated wait chỉ nên hiển thị nếu có mô hình dự báo đáng tin; nếu không, trả trạng thái queue và cập nhật sau. 202 chứng minh operation đã được ghi bền vững, không phải resource đã sẵn sàng.
 
-- [ ] Inventory shared bottleneck gồm CPU, memory, storage, IOPS, network, connection, API, queue và control plane.
-- [ ] Phân biệt capacity exhaustion, contention và dependency failure.
-- [ ] Xác định blast radius và isolation tier theo tenant/workload.
-- [ ] Có quota phân cấp từ organization tới tenant, team, service và environment.
-- [ ] Phân biệt hard quota, soft quota, reservation, burst và usage budget.
-- [ ] Giới hạn rate, concurrency, capacity và object count theo đúng loại operation.
-- [ ] Quota reservation được tạo atomically để tránh race condition.
-- [ ] Admission control kiểm tra identity, policy, quota, budget và dependency health.
-- [ ] Có fair scheduler, queue isolation và priority class có kiểm soát.
-- [ ] Tránh starvation bằng aging hoặc capacity tối thiểu cho workload best-effort.
-- [ ] API gateway có per-tenant rate limit và global protection.
-- [ ] Database có connection/query limits và workload class.
-- [ ] Kubernetes có ResourceQuota, LimitRange, request/limit và node capacity policy.
-- [ ] Storage có quota dung lượng, IOPS/throughput và retention.
-- [ ] Network có policy, rate/bandwidth control và giới hạn resource count.
-- [ ] CI runner, artifact registry và webhook có concurrency, retention và retry controls.
-- [ ] Metrics theo tenant/service phản ánh requested, allocated và actual usage.
-- [ ] Alert noisy neighbor dựa trên duration, baseline và impact.
-- [ ] Runbook có throttle, queue, reject, isolate, suspend và escalation.
-- [ ] Quota exception có owner, approval, scope, expiry và kế hoạch revert.
-- [ ] Portal hiển thị usage, limit, remaining capacity và retry guidance.
-- [ ] Reconciliation phát hiện resource drift, orphaned resource và quota counter sai.
-- [ ] Capacity review định kỳ điều chỉnh quota theo usage, SLO và tăng trưởng.
+### 19.2. Throttle response
 
-Ngăn một nhóm gây cạn tài nguyên hoặc làm gián đoạn nhóm khác là điều kiện để IDP mở rộng self-service mà vẫn giữ được độ tin cậy. Khi quota phân cấp, admission control, scheduling công bằng, isolation runtime và observability được kết hợp, mỗi team có thể sử dụng capacity theo trách nhiệm của mình trong khi workload quan trọng và các tenant còn lại vẫn được bảo vệ.
+~~~http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 30
+Content-Type: application/json
+
+{
+  "error": {
+    "code": "TENANT_CONCURRENCY_LIMIT",
+    "message": "Team đã đạt giới hạn provisioning đồng thời.",
+    "scope": "team-checkout-backend",
+    "limit": 4,
+    "current": 4,
+    "retryAfterSeconds": 30,
+    "suggestedAction": "wait-or-cancel-an-existing-operation"
+  }
+}
+~~~
+
+Không lộ usage/identity của tenant khác. Với global overload, có thể dùng 503 và retry guidance; phân biệt tenant quota exhaustion với platform-wide saturation.
+
+### 19.3. Quota status API
+
+Có thể cung cấp:
+- Scope hiện tại và limit.
+- Active/reserved units.
+- Remaining capacity nếu số liệu đủ mới.
+- Reset/refill window cho rate limit.
+- Pending operations.
+- Resource class và unit.
+- Freshness timestamp và source.
+- Cách yêu cầu quota increase nếu được phép.
+
+Không cho client tự set usage counters hoặc release reservation. Những thay đổi ledger cần operation/audit authority.
+
+### 19.4. Polling và event delivery
+
+Ưu tiên event/webhook/long polling có backoff thay vì status polling liên tục. Nếu dùng webhook, cần retry budget, signature, delivery deduplication và tenant isolation. Webhook storm của một tenant không nên chặn queue event của các tenant khác.
+
+## 20. Security: fairness không được làm yếu tenant isolation
+
+Giới hạn tài nguyên không thay authorization và isolation. Một scheduler công bằng nhưng dispatch job bằng credential global có thể tạo lỗi cross-tenant nghiêm trọng.
+
+### 20.1. Các nguyên tắc
+
+- Tenant context lấy từ nguồn đã xác minh.
+- Queue message chỉ chứa references; worker load operation từ authoritative store.
+- Không tin tenantId, priority, provider account hoặc resource ID từ message chưa được xác thực.
+- Workload identity scoped theo tenant/account/environment/action.
+- Provider adapters kiểm tra ownership trước destructive operations.
+- Secrets, caches và artifacts được phân vùng theo access policy.
+- Logs/traces không lộ tenant payload.
+- Quota APIs không cho phép tenant đọc usage nhạy cảm của tenant khác.
+- Scheduler metadata không cho phép caller tự nâng priority.
+
+### 20.2. Queue poisoning và tenant spoofing
+
+Một attacker có thể gửi message chứa tenant khác hoặc priority P0. Consumer phải xác minh signature/source, operation reference, tenant binding và action. Dead-letter queue cũng cần ACL và retention; không để payload nhạy cảm bị lộ qua tooling.
+
+### 20.3. Noisy neighbor do abuse và do bug
+
+Cùng một control plane cần xử lý:
+- Hành vi cố tình tạo tải.
+- Vòng lặp CI do cấu hình sai.
+- Retry storm từ SDK cũ.
+- Workload bình thường tăng đột biến.
+- Provider outage tạo queue buildup.
+
+Không nên lập tức khóa tenant mà không phân biệt nguyên nhân. Dùng thresholds, quarantine có scope, owner notification và appeal/escalation path.
+
+## 21. Incident response khi một tenant gây ảnh hưởng các nhóm khác
+
+Một runbook nên giúp operator khống chế blast radius mà vẫn giữ hoạt động quan trọng.
+
+### 21.1. Quy trình phản ứng
+
+1. Xác định shared bottleneck: API, queue, worker, provider, storage, network, DB hay human on-call.
+2. Xác định tenants/workload classes có usage, retries và latency bất thường.
+3. Xác minh telemetry freshness và tenant attribution.
+4. Áp rate/concurrency throttle cho nguồn gây tải nếu đủ bằng chứng.
+5. Bảo vệ reserved capacity cho production/recovery.
+6. Pause hoặc quarantine jobs preemptible có retry storm.
+7. Mở circuit breaker với dependency lỗi.
+8. Giữ cleanup/rollback paths có thẩm quyền hoạt động.
+9. Thông báo tenant owner và platform on-call bằng kênh incident đã định.
+10. Khôi phục từ từ, drain queue theo fair scheduler.
+11. Reconcile quota/resource usage sau sự cố.
+12. Ghi post-incident actions vào template, policy, SDK hoặc capacity plan.
+
+### 21.2. Không khóa nhầm tenant
+
+Nếu provider account trả 429 cho mọi tenant, tenant có nhiều requests chưa chắc là nguyên nhân gốc; có thể provider giảm quota hoặc một shared workflow retry storm. Kiểm tra **causal chain** trước khi áp tenant quarantine.
+
+### 21.3. Quarantine phải có scope và expiry
+
+Một quarantine có thể áp cho tenant + action + resource class trong một khoảng ngắn. Nó cần reason, owner, start/end, affected operations, allowed recovery actions và review. Không biến incident throttle thành deny vĩnh viễn.
+
+### 21.4. Recovery cần tránh thundering herd
+
+Khi dependency hồi phục, không release toàn bộ backlog cùng lúc. Drain theo tenant fair share, rate ramp-up và provider limits. Nếu không, sự phục hồi có thể tạo một đợt outage thứ hai.
+
+## 22. Cost allocation và chargeback/showback
+
+Một tenant cần nhìn thấy usage/cost để tự điều chỉnh. Nhưng showback sai hoặc trễ có thể tạo tranh chấp và quyết định quota sai.
+
+### 22.1. Gắn chi phí với ownership
+
+Dùng tenant/service/environment/cost center metadata từ registry. Nếu provider billing không có tag chính xác, cần mapping resource ID và allocation rule minh bạch.
+
+### 22.2. Tách actual, forecast và reservation
+
+- **Actual:** dữ liệu billing đã được provider ghi nhận, có kỳ và freshness.
+- **Forecast:** ước lượng dựa trên usage/pricing assumptions.
+- **Reservation:** capacity/chi phí dự kiến được giữ cho operation.
+- **Commitment:** chi phí đã cam kết theo hợp đồng hoặc reserved capacity.
+
+Không cộng lẫn hoặc hiển thị forecast như actual. Billing lag cần có lastUpdatedAt.
+
+### 22.3. Cost không thay fairness
+
+Tenant có budget lớn không tự được chiếm mọi shared worker slots nếu platform có fairness policy. Ngược lại, tenant ít cost nhưng chạy production recovery có thể có priority cao hơn batch workload. **Budget, priority và quota là các policy dimensions khác nhau.**
+
+### 22.4. Showback giúp developer tối ưu
+
+Hiển thị cost theo service, environment và resource class; giải thích drivers như storage, egress, idle preview age và database profile. Có thể đề xuất cleanup hoặc resize, nhưng không tự xóa resource có dữ liệu.
+
+## 23. Multi-tenant data stores và observability backends
+
+Một shared database cho catalog, operations hoặc telemetry cũng có thể trở thành noisy-neighbor hotspot.
+
+### 23.1. Database isolation
+
+- Per-tenant query budgets hoặc workload groups nếu DB hỗ trợ.
+- Connection pool limits theo service.
+- Query timeout và statement resource governance.
+- Indexing/partitioning theo access pattern.
+- Pagination và result size caps.
+- Background maintenance windows.
+- Read/write separation nếu cần.
+- Tách tenant hot partitions hoặc shard khi có evidence.
+
+### 23.2. Queue và event stores
+
+- Tenant-aware partitions/keys.
+- Bounded retention và payload size.
+- Consumer group isolation.
+- Backpressure và max in-flight messages.
+- DLQ quotas và replay controls.
+- Partition hot-key monitoring.
+
+Một tenant có thể tạo một hot partition dù tổng throughput chưa cao. Cần xem phân bố theo key, không chỉ tổng message rate.
+
+### 23.3. Observability
+
+Log/trace volume có thể tăng gấp nhiều lần khi incident xảy ra. Dùng per-tenant ingestion budgets, sampling, retention classes và emergency telemetry reserve. Không drop security/audit events bắt buộc chỉ vì tenant khác gửi quá nhiều debug logs.
+
+### 23.4. Cache isolation
+
+Một tenant query nhiều có thể evict cache entries của tenant khác. Cân nhắc per-tenant cache quotas, cache key partitioning, TTL, admission/eviction policy và protection cho hot shared metadata. Cache không phải source of truth cho authorization/quota.
+
+## 24. Kiểm thử fairness và isolation
+
+Unit test cho quota function không đủ để chứng minh một tenant không thể làm gián đoạn tenant khác. Cần test scheduler, provider adapters, queue và observed impact.
+
+### 24.1. Test matrix
+
+| Tình huống | Kỳ vọng |
+| --- | --- |
+| Tenant A gửi burst create requests | Rate/concurrency limit của A được áp |
+| Tenant B có backlog bình thường | B vẫn nhận fair share tối thiểu |
+| A queue đầy | A bị backpressure; B không bị block |
+| Một tenant có poison messages | Message bị DLQ/quarantine, consumer khác tiếp tục |
+| Provider 429 | Adapter backoff và giữ headroom, không retry storm |
+| Worker A chết giữa operation | Lease recovery không leak/double consume |
+| Hai requests tranh quota slot cuối | Chỉ một atomic reservation |
+| Tenant cố giả mạo tenantId | AuthZ/ownership validation deny |
+| Caller tự gán priority P0 | Admission policy từ chối/normalize |
+| Preview workload burst | Production reserved pool không bị chiếm |
+| Shared DB connection storm | Per-tenant pool cap bảo vệ tenant khác |
+| Observability debug log burst | Audit/security ingestion vẫn còn capacity |
+| Autoscaler scale-out | Downstream provider concurrency vẫn bounded |
+| Tenant bị quarantine | Recovery actions và other tenants vẫn hoạt động |
+| Provider outage hồi phục | Queue drain fair, không thundering herd |
+| Usage observer stale | Không hiển thị quota remaining giả |
+| Resource không owner | Không tự gán quota/xóa |
+| Cost budget vượt | Cleanup path an toàn vẫn được phép |
+
+### 24.2. Load test cạnh tranh
+
+Chạy ít nhất ba workload đồng thời:
+- Tenant A: burst 10x bình thường trong thời gian ngắn.
+- Tenant B: steady traffic với SLO bình thường.
+- Tenant C: production-like urgent operations.
+
+Đo queue wait, submit-to-start, throughput, throttles, fairness share và provider API usage. Kiểm tra B/C không vượt degradation budget khi A burst.
+
+### 24.3. So sánh với baseline
+
+Không chỉ hỏi test có pass hay không. So sánh:
+- Latency p95/p99 trước và trong burst.
+- Throughput của tenants không gây tải.
+- Queue starvation windows.
+- Provider 429 và retry amplification.
+- CPU/memory/IOPS saturation.
+- Cost tăng do autoscaling.
+- Thời gian phục hồi sau burst.
+
+### 24.4. Chaos scenarios
+
+- Kill worker pool.
+- Slow provider API.
+- Drop queue consumer.
+- Fill one tenant DLQ.
+- Exhaust one storage class.
+- Pause usage observer.
+- Simulate node pool loss.
+- Trigger retry storm từ SDK.
+- Revoke tenant workload identity.
+- Fail policy/quota authority.
+
+Từng thử nghiệm cần blast radius, stop conditions và cleanup rõ; không chạy destructive chaos trên production nếu chưa có phê duyệt/runbook.
+
+## 25. Tình huống xuyên suốt: checkout gây queue saturation
+
+### 25.1. Bối cảnh
+
+IDP có ba tenants:
+
+- **checkout:** 10 team services, nhiều preview deployments.
+- **fulfillment:** workload production quan trọng, ít operation nhưng deadline ngắn.
+- **analytics:** batch pipelines và catalog scans.
+
+Shared provisioning pool có 30 workers và provider account quota 50 calls/second. Ban đầu mọi operation vào một FIFO queue.
+
+Một pull request automation lỗi khiến checkout tạo 400 preview requests trong 3 phút. Mỗi request gọi catalog, reserve quota, tạo namespace, build image, tạo ingress và cập nhật status. Queue tăng nhanh; workers gọi provider song song, chạm 429. Retry không jitter khiến backlog tăng thêm. Fulfillment cần rollback production nhưng operation nằm sau hàng trăm preview jobs.
+
+### 25.2. Điều tra
+
+Metrics cho thấy:
+- checkout chiếm phần lớn queue depth và worker active slots.
+- Provider 429 tăng sau khi concurrency vượt account limit.
+- fulfillment queue wait vượt SLO.
+- analytics status polling tăng, nhưng không phải nguyên nhân chính.
+- Một số preview requests của checkout đã hết TTL trước khi được dispatch.
+
+### 25.3. Các biện pháp khống chế
+
+1. Giới hạn checkout preview create rate và active concurrency.
+2. Pause các preview jobs chưa bắt đầu đã quá deadline/TTL.
+3. Mở provider adapter semaphore thấp hơn quota upstream, giữ headroom.
+4. Bật retry backoff với jitter và retry budget.
+5. Chuyển production recovery vào reserved worker pool.
+6. Dùng per-tenant queues và weighted fair scheduler.
+7. Giảm status polling, chuyển sang event updates.
+8. Quarantine automation lỗi ở repository gây burst, không khóa toàn checkout.
+9. Drain backlog theo fair share sau khi provider ổn định.
+10. Reconcile quota và cleanup các preview đã tạo dở.
+
+### 25.4. Thiết kế sau sự cố
+
+- Golden path preview có batch/concurrency cap.
+- CI bot có per-repository rate limits.
+- Queue bounded theo tenant/workload class.
+- Provider adapter có per-account rate/semaphore.
+- P0/P1 priority được cấp từ policy/approval.
+- Production reserved capacity có reclaim rules.
+- Metrics cảnh báo queue wait và starvation theo tenant.
+- Preview expiry được kiểm tra trước dispatch.
+- Retry storm được bảo vệ ở SDK và worker.
+- Tenant owner nhận notification và hướng dẫn sửa automation.
+
+### 25.5. Kết quả mong đợi
+
+Checkout vẫn có thể tạo preview theo quota và fair share; fulfillment giữ được đường phục hồi production; analytics không bị status polling làm nghẽn catalog; provider quota được dùng dưới ngưỡng an toàn; backlog sau sự cố giảm có kiểm soát.
+
+## 26. Bài tập kiến trúc: fairness cho một IDP nhiều nhóm
+
+**Bối cảnh:** Organization Northstar Retail có tenants checkout, fulfillment và analytics. IDP dùng một shared Kubernetes staging cluster, hai provider accounts cho production, 30 workflow workers, shared CI runners, artifact registry và observability backend. Các tenant có quota/budget riêng. Checkout có nhiều preview environments; fulfillment cần production deployment nhanh; analytics chạy batch jobs dài.
+
+### 26.1. Yêu cầu
+
+1. Một tenant không được vượt hard quota hoặc làm cạn toàn bộ shared worker pool.
+2. Production rollback có reserved capacity và priority.
+3. Preview workloads được burst khi có capacity nhưng có TTL và cap.
+4. Provider API rate limits không bị một tenant chiếm hết.
+5. CI jobs của một repository không thể làm runner pool bão hòa.
+6. Database connection storms phải được cô lập.
+7. Queue backlog có bound và tenant attribution.
+8. Usage/cost được phân bổ theo tenant/service/environment.
+9. Resource không owner phải được inventory/reconcile.
+10. Portal/CLI hiển thị throttle reason, queue status và next action.
+11. Autoscaling không được bỏ qua downstream limits.
+12. Tenant quarantine không chặn cleanup hoặc recovery được ủy quyền.
+
+### 26.2. Nhiệm vụ
+
+1. Vẽ resource map của control plane/data plane.
+2. Định nghĩa quota hierarchy theo organization/product/team/service/environment.
+3. Chọn rate limits, concurrency limits và burst allowance cho từng workload class.
+4. Thiết kế weighted fair scheduler và minimum reserved capacity.
+5. Xác định job nào preemptible, checkpoint được và không thể dừng an toàn.
+6. Thiết kế bulkheads cho workers, CI runners, DB pools và provider adapters.
+7. Định nghĩa backpressure/429/503 và retry budgets.
+8. Thiết kế Kubernetes ResourceQuota/LimitRange/NodePool/priority classes.
+9. Đặt downstream caps cho autoscaling.
+10. Thiết kế tenant attribution, quota ledger và reconciliation.
+11. Lập tenant-level SLO và fairness metrics.
+12. Mô phỏng checkout burst và chứng minh fulfillment không vượt degradation budget.
+13. Viết runbook khi provider 429 và retry storm.
+14. Đề xuất cách drain queue sau outage mà không tạo thundering herd.
+
+### 26.3. Gợi ý hướng giải
+
+- Admission xác thực actor/tenant và reserve quota đa cấp trước side effect.
+- Per-tenant queues + weighted fair scheduler ngăn FIFO head-of-line blocking.
+- Worker pools/priority reservations bảo vệ production recovery.
+- Per-provider token buckets/semaphores giữ upstream headroom.
+- Preview TTL và cancellation loại bỏ job hết giá trị trước dispatch.
+- Kubernetes quotas và node pools giới hạn workload data plane.
+- Connection pools/workload groups giới hạn shared DB contention.
+- Usage observer đối soát actual state; unknown không được coi bằng zero.
+- Quarantine chỉ áp cho tenant/action gây lỗi, có expiry và recovery path.
+- SLO đo cả throttle và queue wait, không chỉ latency của jobs đã dispatch.
+
+## 27. Game day: một tenant tạo burst và provider bắt đầu throttle
+
+### 27.1. Giả thuyết
+
+“Khi tenant A tăng tải đột biến, các tenant B/C vẫn nhận minimum fair share và production recovery giữ được SLO; khi provider trả 429, IDP backoff, giới hạn concurrency và drain backlog an toàn.”
+
+### 27.2. Chuẩn bị
+
+- Staging/test tenants A, B, C với identities riêng.
+- Workload profiles nhỏ và giới hạn cost.
+- Bật tenant-level queue, worker, provider và Kubernetes metrics.
+- Thiết lập stop conditions nếu cross-tenant impact vượt ngưỡng.
+- Có on-call, rollback và cleanup plan.
+- Không dùng dữ liệu khách hàng production.
+
+### 27.3. Các bước
+
+1. Chạy steady baseline cho tenant B/C.
+2. Tăng burst preview requests của tenant A lên 10 lần trong thời gian giới hạn.
+3. Quan sát admission rate, quota reservations và queue fairness.
+4. Tạo provider 429/latency injection ở adapter test.
+5. Kiểm tra retry budget, exponential backoff và circuit breaker.
+6. Gửi production-like recovery operation của tenant C.
+7. Xác minh reserved pool/priority dispatch.
+8. Pause một worker và kiểm tra lease recovery.
+9. Làm đầy queue/DLQ riêng của tenant A, xác minh B/C vẫn tiến triển.
+10. Ngắt usage observer và kiểm tra quota state hiển thị stale/unknown.
+11. Khôi phục provider, drain backlog theo fair share và headroom.
+12. Reconcile resource/usage, cleanup preview và đối chiếu cost.
+13. Ghi post-game-day actions vào limits, scheduler và golden paths.
+
+### 27.4. Tiêu chí đạt
+
+| Điều cần chứng minh | Bằng chứng |
+| --- | --- |
+| Quota atomic | Không vượt hard cap khi request đồng thời |
+| Tenant fairness | B/C nhận minimum share và queue wait trong SLO |
+| Production recovery | Reserved dispatch giữ được latency mục tiêu |
+| Provider protection | 429/retry không tạo amplification storm |
+| Bulkhead | Queue/DLQ của A không chặn B/C |
+| Cancellation | Preview hết TTL không được dispatch mù quáng |
+| Recovery | Queue drain có rate ramp và không thundering herd |
+| Attribution | Usage/cost gắn đúng tenant/resource |
+| Stale data | Observer outage không báo remaining quota giả |
+| Audit | Admission, scheduling, throttle, provider và cleanup có correlation |
+
+## 28. Những anti-pattern cần tránh
+
+### 28.1. Một FIFO queue cho tất cả tenants
+
+Một tenant có backlog lớn chặn job khác. **Dùng tenant-aware queues và fair scheduling**.
+
+### 28.2. Chỉ có quota tổng
+
+Team còn CPU nhưng hết IP, DB connections hoặc provider API quota. **Đặt quota theo resource class và bottleneck unit**.
+
+### 28.3. Chỉ rate limit ở API
+
+Một request hợp lệ tạo workflow dài giữ worker slots. **Thêm concurrency, queue và provider limits**.
+
+### 28.4. Priority do caller tự khai
+
+Mọi CI job tự gắn P0. **Gán priority từ trusted policy context**.
+
+### 28.5. Preempt mọi workload thấp
+
+Có thể dừng migration giữa chừng hoặc mất state. **Phân loại preemptible, checkpoint và compensation**.
+
+### 28.6. Autoscaling không giới hạn
+
+Tenant burst làm hóa đơn tăng và upstream cạn quota. **Quota/admission và downstream caps phải đi cùng autoscaling**.
+
+### 28.7. Retry ngay sau provider 429
+
+Tạo retry storm. **Exponential backoff, jitter và retry budgets**.
+
+### 28.8. Queue vô hạn
+
+Nhận 202 cho job có thể chờ hàng giờ. **Bound queue, TTL, cancel và estimated wait**.
+
+### 28.9. Quota release khi operation FAILED
+
+Resource có thể đã được tạo. **Dùng reservation lifecycle và provider reconciliation**.
+
+### 28.10. Coi namespace là isolation hoàn chỉnh
+
+Shared nodes, network, storage và provider API vẫn tranh chấp. **Defense in depth theo dependency**.
+
+### 28.11. Dashboard chỉ có cluster average
+
+Tenant bị starvation nhưng utilization trung bình xanh. **Đo fairness và latency theo tenant/class**.
+
+### 28.12. Tenant quarantine không có expiry
+
+Một incident throttle thành deny vĩnh viễn. **Scope, reason, expiry và review**.
+
+### 28.13. Cost budget quyết định mọi priority
+
+Tenant có ngân sách lớn chiếm hết production slots. **Tách budget, quota, priority và service class**.
+
+### 28.14. Observer outage được coi usage bằng zero
+
+Admission nhận thêm resource quá giới hạn. **Freshness, conservative headroom và UNKNOWN**.
+
+## 29. Checklist review chống noisy neighbor
+
+1. Tenant/resource ownership được xác minh ở backend?
+2. Control plane và data plane bottlenecks đã được lập inventory?
+3. Quota có theo organization/product/team/service/environment?
+4. Resource classes và units có định nghĩa rõ?
+5. Hard/soft/reserved/burst quotas có semantics riêng?
+6. Quota reservation có atomic/idempotent?
+7. Usage actual và reserved có được tách?
+8. Rate limit theo tenant/route/resource class?
+9. Concurrency limit theo tenant/action/provider?
+10. Queue bounded và có tenant attribution?
+11. Fair scheduler có weights/minimum share?
+12. Borrowing/reclaim rules có rõ?
+13. Priority được cấp từ trusted policy?
+14. Preemption có checkpoint/grace/compensation?
+15. Production recovery có reserved capacity?
+16. Bulkheads đặt tại workers, runners, DB pools và adapters?
+17. Provider API headroom/semaphores/retry budgets?
+18. Kubernetes ResourceQuota/LimitRange/NodePool/Admission phù hợp?
+19. Storage/IOPS/network/connection pools có isolation?
+20. Autoscaling có downstream caps và budget?
+21. Status polling/webhooks có backoff/rate limits?
+22. Usage observer có freshness và reconciliation?
+23. Metrics theo tenant có queue wait, fairness và starvation?
+24. SLO có tính cả throttle/admission experience?
+25. Incident runbook có quarantine scoped và recovery path?
+26. Queue drain sau outage có tránh thundering herd?
+27. Cost attribution đúng tenant/resource?
+28. Resource không owner được xử lý an toàn?
+29. Cross-tenant abuse, retry storm và dependency outage đã test?
+30. Có bằng chứng tenant A burst không làm tenant B/C vượt degradation budget?
+
+## 30. Tổng kết
+
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, ngăn một nhóm làm cạn tài nguyên hoặc gián đoạn nhóm khác đòi hỏi **isolation, fairness và capacity governance xuyên suốt control plane lẫn data plane**. Quota đặt giới hạn sử dụng; rate limit bảo vệ tốc độ request; concurrency limit và queue bounds bảo vệ công việc đang chạy/chờ; fair scheduler chia capacity theo trọng số; bulkheads cô lập failure domains; backpressure và retry budgets giúp hệ thống phục hồi khi quá tải.
+
+Một kiến trúc thực dụng đi theo chuỗi **verified tenant attribution → atomic quota reservation → rate/concurrency admission → bounded per-tenant queues → weighted fair scheduling → workload-specific bulkheads → scoped provider/Kubernetes limits → usage reconciliation → tenant-level SLO and incident response**. Autoscaling, priority và preemption chỉ hữu ích khi có giới hạn, quyền sử dụng và semantics rõ; chúng không thay thế quota hoặc downstream protection.
+
+Mục tiêu không phải giữ mọi pool luôn nhàn rỗi hay chia tài nguyên bằng nhau. Mục tiêu là **tận dụng capacity hiệu quả trong khi bảo vệ mức dịch vụ đã cam kết**, để burst hoặc lỗi của một tenant không lan sang tenant khác, và developer hiểu vì sao request bị queue/throttle cũng như cách phục hồi. Khi fairness được đo theo tenant và kiểm chứng bằng tải cạnh tranh, IDP có thể phục vụ nhiều nhóm trên nền tảng dùng chung mà vẫn giữ được độ tin cậy và trải nghiệm self-service.

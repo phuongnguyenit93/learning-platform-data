@@ -1,415 +1,989 @@
 # Giới hạn đồng thời, hạn mức và phạm vi ảnh hưởng của tự động hóa
 
-Internal Developer Platform (IDP) thường thực hiện nhiều công việc bất đồng bộ: tạo repository, cấp database, dựng môi trường, chạy pipeline, triển khai workload, đồng bộ service catalog và thu hồi tài nguyên. Những tác vụ này có thể mất từ vài giây đến nhiều phút, đồng thời phụ thuộc vào API của hệ thống khác như cloud provider, source control, Kubernetes, secrets manager hoặc nền tảng quan sát.
+Trong một **Internal Developer Platform (IDP)**, lập trình viên có thể tự tạo dịch vụ, chọn template, cấp database, tạo preview environment và triển khai ứng dụng mà không cần mở ticket thủ công. Nhưng mỗi yêu cầu self-service có thể kích hoạt hàng chục lời gọi đến Git provider, Kubernetes, CI, cloud API và service catalog. Khi hàng trăm nhóm cùng gửi yêu cầu, **tự động hóa không được phép khuếch đại tải hoặc mở rộng tác động vượt phạm vi đã phê duyệt**.
 
-Nếu nền tảng nhận mọi yêu cầu và chạy ngay mà không giới hạn, một đợt yêu cầu tăng đột biến có thể làm cạn worker, vượt quota của nhà cung cấp, gây quá tải hệ thống phụ thuộc hoặc khiến một nhóm chiếm hết năng lực của các nhóm khác. Một workflow lỗi cũng có thể tạo ra nhiều lần thử lại và mở rộng phạm vi sự cố.
+Giả sử IDP chạy một workflow `CreatePreviewEnvironment`: clone template, tạo namespace, cấp database nhỏ, triển khai ứng dụng và đặt thời hạn tự dọn. Một lỗi ở scheduler khiến 500 job cùng được đánh dấu `READY` sau khi hệ thống khởi động lại. Nếu tất cả worker lập tức cấp tài nguyên, cloud account có thể chạm quota, Kubernetes API bị quá tải, chi phí tăng mạnh và thao tác dọn tự động có thể ảnh hưởng những namespace không thuộc workflow.
 
-Trong `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, giới hạn đồng thời, hạn mức và phạm vi ảnh hưởng là các cơ chế thiết kế để tự động hóa hoạt động ổn định khi tải tăng hoặc một thành phần gặp lỗi. Chúng giúp nền tảng quyết định yêu cầu nào được nhận, yêu cầu nào được xếp hàng, mức tài nguyên nào được phép sử dụng và lỗi có thể lan tới đâu.
+Vấn đề này không giải quyết bằng cách tăng số worker vô hạn. Cần **giới hạn đồng thời (concurrency limits)**, **hạn mức và ngân sách (quotas/budgets)**, **điều tiết tốc độ và backpressure**, cùng các **ranh giới phạm vi ảnh hưởng (blast radius)** dựa trên tenant, môi trường, loại tác vụ, tài nguyên và quyền thực thi.
 
-## 1. Vì sao tự động hóa bất đồng bộ cần giới hạn?
+Trong mô-đun `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, mục tiêu là thiết kế IDP như **một sản phẩm nội bộ đáng tin cậy**: service catalog xác định owner, template cung cấp cấu hình an toàn, self-service API từ chối hoặc xếp hàng có lý do, policy guardrail giới hạn quyền và chi phí, và đội platform đo được trải nghiệm developer khi hệ thống chịu tải.
 
-Một thao tác tự phục vụ thường kích hoạt nhiều bước ở các hệ thống khác nhau. Ví dụ, yêu cầu tạo môi trường có thể tạo namespace, cấp database, tạo secret, cấu hình mạng, đăng ký catalog và khởi chạy pipeline. Mỗi bước tiêu thụ tài nguyên và có giới hạn riêng.
+## 1. Tình huống xuyên suốt: 500 yêu cầu preview environment
 
-Khi có nhiều yêu cầu đồng thời, các vấn đề sau có thể xuất hiện:
+Một preview environment có thể gồm:
 
-- **Cạn năng lực worker:** số job đang chạy vượt số worker hoặc CPU, bộ nhớ và kết nối mà worker có thể xử lý.
-- **Vượt giới hạn hệ thống phụ thuộc:** API của cloud provider, source control hoặc secrets manager trả lỗi throttling do vượt rate limit.
-- **Tranh chấp tài nguyên:** một nhóm gửi nhiều yêu cầu dài khiến các nhóm khác phải chờ.
-- **Hàng đợi tăng không kiểm soát:** hệ thống nhận yêu cầu nhanh hơn tốc độ xử lý, làm thời gian chờ kéo dài và tiêu tốn bộ nhớ lưu job.
-- **Retry storm:** nhiều workflow đồng thời thử lại một dịch vụ đang lỗi, khiến tải tăng đúng lúc hệ thống yếu nhất.
-- **Phạm vi sự cố lan rộng:** một workflow lỗi hoặc một tenant tiêu thụ quá mức làm ảnh hưởng tới toàn bộ nền tảng.
-- **Chi phí ngoài dự kiến:** các job tự động tạo tài nguyên lớn hoặc lặp lại thao tác provisioning.
+| Bước | Tài nguyên hoặc hệ thống | Chi phí/tải có thể phát sinh |
+| --- | --- | --- |
+| `Validate` | Identity, service catalog, policy | CPU/DB cho kiểm tra, quota lookups |
+| `Repository` | Git provider | Rate limit API, repository hoặc branch tạm |
+| `Pipeline` | CI provider | API requests, runner minutes |
+| `Namespace` | Kubernetes | API writes, namespace/quota/RoleBindings |
+| `Database` | Cloud provider | Database instance, storage, network, chi phí theo giờ |
+| `Deploy` | Kubernetes/GitOps | API writes, Pod CPU/memory, image pull |
+| `Ready` | Kubernetes/readiness | Watch hoặc polling |
+| `Cleanup` | Kubernetes/cloud/Git | Lệnh delete/revoke, rủi ro dữ liệu và quyền |
 
-Giới hạn giúp hệ thống duy trì tải trong phạm vi có thể xử lý, phân bổ năng lực công bằng và từ chối hoặc trì hoãn yêu cầu khi cần. Một giới hạn tốt cần được công bố, có lý do, có trạng thái dễ hiểu và có cách điều chỉnh theo quy trình.
+Định nghĩa ban đầu của một thiết kế minh họa:
 
-## 2. Phân biệt concurrency, rate limit, quota và capacity
+- Toàn IDP chỉ chạy tối đa 40 bước có side effect cùng lúc.
+- Mỗi tenant tối đa 4 workflow tạo preview đang thực thi, kể cả khi tenant gửi 100 yêu cầu.
+- Mỗi cloud account chỉ có 5 lệnh cấp database đồng thời và 10 request/giây theo giới hạn được đo.
+- Tổng số preview đang tồn tại của một team có quota riêng, không phải chỉ quota số job.
+- Cleanup production không chạy tự động chỉ vì một lịch TTL, mà phải tuân thủ đúng ownership, data policy và điều kiện phê duyệt.
+- Retry sau outage phải dùng backoff/jitter và ngân sách, không nhân tải lên provider.
 
-Các thuật ngữ này liên quan nhưng kiểm soát những khía cạnh khác nhau.
+Các số này **chỉ để minh họa cách tư duy**; phải chọn ngưỡng thật từ số liệu latency, quota nhà cung cấp, nhu cầu developer, mức ưu tiên, SLO và năng lực nền tảng.
 
-| Khái niệm | Kiểm soát điều gì? | Ví dụ |
-|---|---|---|
-| Concurrency limit | Số tác vụ đang chạy cùng lúc | Một tenant chỉ có tối đa 5 workflow provisioning đang hoạt động |
-| Rate limit | Tốc độ yêu cầu trong một khoảng thời gian | Một API nhận tối đa 60 yêu cầu mỗi phút từ một client |
-| Quota | Tổng mức sử dụng được cấp trong một phạm vi hoặc chu kỳ | Một nhóm có tối đa 20 database development hoặc 2.000 CPU-hours mỗi tháng |
-| Capacity | Năng lực thực tế mà hệ thống có thể cung cấp | Worker pool có thể xử lý khoảng 40 job đồng thời ở mức tải hiện tại |
-| Queue limit | Số job chờ được phép lưu | Hàng đợi provisioning giữ tối đa 5.000 job đang chờ |
-| Budget | Ngưỡng chi phí được phân bổ hoặc phê duyệt | Một nhóm có ngân sách cloud ước tính 10.000 đơn vị tiền mỗi tháng |
-
-Một hệ thống có thể còn capacity nhưng tenant đã hết quota. Ngược lại, tenant còn quota nhưng worker pool đang bận và chưa thể nhận thêm công việc ngay. Rate limit kiểm soát tốc độ gửi yêu cầu, còn concurrency limit kiểm soát số công việc đang chiếm năng lực tại một thời điểm.
-
-Không nên dùng một con số để thay thế tất cả các cơ chế. Ví dụ, giới hạn 10 job đang chạy không ngăn được một client gửi hàng nghìn yêu cầu mỗi giây vào API tiếp nhận. Rate limit bảo vệ điểm tiếp nhận; queue limit bảo vệ bộ nhớ và khả năng lưu job; concurrency limit bảo vệ worker và hệ thống phụ thuộc; quota kiểm soát mức sử dụng tổng thể.
-
-## 3. Xác định phạm vi áp dụng của giới hạn
-
-Giới hạn cần được đặt ở đúng phạm vi. Nếu chỉ có một giới hạn toàn cục, một nhóm có thể chiếm hết năng lực. Nếu chỉ có giới hạn theo tenant, tổng tải từ nhiều tenant vẫn có thể vượt capacity chung.
-
-Các phạm vi thường gặp:
-
-| Phạm vi | Đối tượng kiểm soát | Ví dụ giới hạn |
-|---|---|---|
-| Toàn nền tảng | Tổng năng lực của IDP hoặc worker pool | Tối đa 100 workflow provisioning đang chạy |
-| Hệ thống phụ thuộc | API hoặc dịch vụ ngoài được gọi | Tối đa 20 yêu cầu đồng thời tới cloud API |
-| Tổ chức / business unit | Nhóm thuộc một đơn vị | Tổng quota tài nguyên của khối sản phẩm |
-| Team / tenant | Một nhóm người dùng hoặc tenant | Tối đa 5 job tạo môi trường đồng thời |
-| Service | Một dịch vụ cụ thể | Tối đa 2 thao tác thay đổi cấu hình đang chạy |
-| User / client | Một danh tính hoặc client | Tối đa 10 yêu cầu tạo job mỗi phút |
-| Loại thao tác | Nhóm công việc có đặc tính tải giống nhau | Tối đa 15 job build cùng lúc |
-| Resource pool | Một vùng hoặc nhóm tài nguyên | Tối đa 30 provisioning request trên một region |
-
-Một yêu cầu có thể chịu nhiều giới hạn cùng lúc. Ví dụ, job provisioning cần có chỗ trong queue toàn cục, còn quota của team, concurrency của thao tác database và rate limit của cloud API. Hệ thống chỉ nên chuyển job sang bước tiếp theo khi tất cả điều kiện cần thiết đều đáp ứng.
-
-```mermaid
+~~~mermaid
 flowchart TD
-    A[Client gửi yêu cầu] --> B[Authentication và authorization]
-    B --> C[Rate limit theo user và tenant]
-    C --> D[Quota và reservation]
-    D --> E[Admission control và queue capacity]
-    E --> F[Scheduler và fairness]
-    F --> G[Concurrency limit của worker pool]
-    G --> H[Concurrency / rate limit của dependency]
-    H --> I[Thực thi workflow]
-    I --> J[Giải phóng slot và cập nhật quota]
-```
+    U["Developer hoặc CI gửi yêu cầu"] --> API["Self-service API"]
+    API --> P{"Authentication, policy, scope"}
+    P -->|Từ chối| DENY["403/422 hoặc action required"]
+    P -->|Hợp lệ| Q{"Quota và ngân sách đủ?"}
+    Q -->|Thiếu| LIMIT["409/429 hoặc điều chỉnh request"]
+    Q -->|Đủ| J[("Durable job + quota reservation")]
+    J --> S["Scheduler công bằng giữa tenant"]
+    S --> C{"Global/tenant/provider concurrency"}
+    C -->|Chưa có slot| WAIT["WAITING_CAPACITY"]
+    WAIT --> S
+    C -->|Có slot| W["Worker quyền hạn chế"]
+    W --> T["Git / Kubernetes / cloud / CI"]
+    T --> O["Observe, reconcile, lưu trạng thái"]
+    O --> J
+~~~
+
+Điều đáng chú ý: **“được quyền gửi yêu cầu” khác “có đủ ngân sách để cấp resource” và cũng khác “có slot chạy ngay”**. API và scheduler cần phản ánh ba quyết định này bằng trạng thái riêng.
+
+## 2. Phân biệt concurrency, rate, quota, budget và blast radius
+
+| Khái niệm | Câu hỏi nó trả lời | Đơn vị ví dụ | Lỗi nếu dùng sai |
+| --- | --- | --- | --- |
+| **Concurrency limit** | Có bao nhiêu tác vụ đang hoạt động cùng lúc? | 5 lệnh CreateDatabase đồng thời | Một worker có thể phát quá nhiều request theo thời gian dù concurrency thấp |
+| **Rate limit** | Bao nhiêu yêu cầu được bắt đầu trong một khoảng thời gian? | 10 request/giây đến provider | Rate thấp không ngăn job chạy rất lâu và chiếm nhiều slot |
+| **Resource quota** | Tổng tài nguyên được phép chiếm giữ? | 20 preview DB đang tồn tại/team | Job hoàn thành nhưng resource không được dọn vẫn tiêu quota |
+| **Budget** | Mức chi phí hoặc lượng tiêu thụ cho kỳ nhất định? | CPU-hours/ngày, chi phí/tháng | Quota số lượng không kiểm soát thời gian tồn tại và tier đắt |
+| **Queue capacity** | Có thể giữ bao nhiêu yêu cầu chưa chạy? | 1.000 job chờ | Queue không giới hạn có thể biến outage thành backlog nhiều ngày |
+| **Deadline/TTL** | Một job hoặc tài nguyên tồn tại tối đa bao lâu? | Preview hết hạn sau 24 giờ | TTL không thay thế kiểm quyền xóa và bảo vệ dữ liệu |
+| **Blast radius** | Nếu automation lỗi, tối đa ảnh hưởng đến ai/cái gì? | Chỉ một tenant, một account dev, một nhóm resource có owner tag | Một quyền cluster-admin có thể ảnh hưởng toàn cluster dù chỉ một job chạy |
+
+**Giới hạn đồng thời không phải hạn mức tài nguyên.** Một lệnh cấp database chạy xong trong 30 giây sẽ giải phóng slot worker, nhưng database vẫn tồn tại và tính phí. Ngược lại, quota còn trống không bảo đảm cloud API có năng lực nhận thêm 200 lệnh tạo cùng lúc.
+
+Cần ít nhất ba loại quyết định độc lập:
+
+1. **Admission:** yêu cầu có hợp lệ về dữ liệu/quyền/ngân sách và có được tiếp nhận không?
+2. **Dispatch:** công việc được chấp nhận có được phép bắt đầu *ngay lúc này* không?
+3. **Lifetime management:** tài nguyên tạo ra có còn hợp lệ, còn thuộc quota, có cần gia hạn/dọn hoặc bàn giao không?
+
+## 3. Tại sao tăng worker có thể làm hệ thống chậm hơn?
+
+Khi concurrency tăng, throughput thường tăng lúc đầu. Nhưng sau một điểm, tài nguyên chung trở thành nút thắt:
+
+- Cloud API bắt đầu trả `429`, khiến retry tăng.
+- Kubernetes API server và admission webhook chịu nhiều request ghi.
+- CI provider hết runner slot; job đợi và timeout.
+- Database job store bị tranh chấp row lock, transaction latency tăng.
+- Worker giữ quá nhiều socket/memory, tăng OOM và restart.
+- Tải retry + thao tác mới cạnh tranh nhau, gây **retry storm**.
+- Nhiều request dùng chung credential có thể vượt giới hạn của cả account.
+
+~~~mermaid
+flowchart LR
+    A["Tăng số worker"] --> B["Nhiều request đồng thời"]
+    B --> C{"Dependency đủ năng lực?"}
+    C -->|Có| D["Throughput cải thiện"]
+    C -->|Không| E["429 / timeout / contention"]
+    E --> F["Retry tăng và job giữ slot lâu"]
+    F --> B
+    E --> G["Latency và failure rate xấu đi"]
+~~~
+
+Định luật Little cung cấp một cách kiểm tra *xấp xỉ* khi hệ thống ở trạng thái ổn định:
+
+\[
+L = \lambda W
+\]
+
+Trong đó `L` là số công việc trung bình đang ở trong hệ thống, `λ` là throughput trung bình (công việc/giây) và `W` là thời gian trung bình một công việc lưu lại trong hệ thống (giây). Ví dụ khi xử lý 2 job/giây, mỗi job lưu trong hệ thống trung bình 10 giây, ta kỳ vọng khoảng 20 job trung bình đang ở đó **nếu các giả định trạng thái ổn định phù hợp**.
+
+Đừng dùng công thức như công cụ tự động tăng worker một cách mù quáng. Phải tách **queue wait**, **service time**, **external waiting**, **retries** và **resource utilization**; khi hệ thống chưa ổn định hoặc job có thời gian chạy rất lệch, các trung bình có thể che giấu tail latency.
+
+## 4. Admission control: chặn hoặc trì hoãn trước khi gây tác động
+
+Tại API tiếp nhận, IDP nên kiểm tra những điều có thể xác định sớm:
+
+- **Danh tính và tenant:** người gọi có quyền tạo preview cho service/môi trường này?
+- **Service catalog:** service thuộc team nào, template/owner có hợp lệ?
+- **Schema:** CPU, memory, database tier, region, TTL có trong tập được phép?
+- **Policy:** registry, network, vùng cloud, dữ liệu production và yêu cầu phê duyệt?
+- **Quota:** team đã có bao nhiêu preview resource; yêu cầu mới có vượt giới hạn?
+- **Budget:** yêu cầu dự kiến có được cấp quyền tiêu thụ tài nguyên trong kỳ hiện tại?
+- **Idempotency:** cùng key và payload có phải một operation đã chấp nhận không?
+- **Capacity:** có thể nhận thêm job vào queue hữu hạn không; nếu nhận thì có SLA hợp lý?
+
+Ví dụ định dạng request:
+
+~~~http
+POST /v1/preview-environments HTTP/1.1
+Authorization: Bearer <user-access-token>
+Idempotency-Key: preview-pr-2718
+Content-Type: application/json
+
+{
+  "service": "billing-api",
+  "pullRequest": 2718,
+  "databaseTier": "small",
+  "ttlHours": 24
+}
+~~~
+
+Một phản hồi khi yêu cầu đã được **commit bền vững**:
 
-Sơ đồ thể hiện các lớp kiểm soát thường gặp. Thứ tự thực tế có thể thay đổi theo kiến trúc, nhưng nên kiểm tra những điều kiện rẻ và có thể từ chối sớm trước khi giữ tài nguyên thực thi đắt tiền.
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/operations/op_preview_2718
+Content-Type: application/json
 
-### 3.1. Giới hạn phân cấp
+{
+  "operationId": "op_preview_2718",
+  "status": "WAITING_CAPACITY",
+  "reasonCode": "TENANT_CONCURRENCY_LIMIT",
+  "message": "Yêu cầu đã được tiếp nhận, đang chờ lượt tạo môi trường."
+}
+~~~
+
+`202` **không** nghĩa slot worker đã được cấp hoặc tài nguyên đã sẵn sàng. Nếu queue/budget không thể tiếp nhận an toàn, API nên từ chối ngay với mã và hướng sửa rõ ràng theo hợp đồng thay vì ghi job rồi để đợi vô thời hạn.
 
-Có thể tổ chức giới hạn theo cây: tổ chức cấp ngân sách cho business unit, business unit phân bổ quota cho team, team phân bổ mức sử dụng cho service. Giới hạn con không được vượt quyền sử dụng của giới hạn cha.
+### Phân biệt các kiểu từ chối
 
-Nếu một team có quota 100 đơn vị nhưng business unit chỉ còn 20 đơn vị, team không thể tiêu thụ thêm 100. Bộ kiểm tra cần xác định giới hạn hiệu lực là mức thấp nhất còn khả dụng trong các phạm vi liên quan.
+| Tình huống | Mã/hợp đồng gợi ý | Hành động của client |
+| --- | --- | --- |
+| Payload thiếu trường | `400/422` + field errors | Sửa yêu cầu |
+| Người gọi không có quyền | `403` hoặc phản hồi không tiết lộ resource | Yêu cầu quyền/đổi phạm vi |
+| Yêu cầu vượt quota resource | `409/422` với `QUOTA_EXCEEDED` theo contract | Giảm resource hoặc xin tăng quota |
+| API đang rate-limit người gọi | `429` và `Retry-After` khi phù hợp | Chờ, không spam request |
+| Hệ thống quá tải không nhận thêm job | `503` với thông tin thử lại phù hợp | Chờ; dùng idempotency key khi gửi lại |
+| Job hợp lệ đã nhận nhưng chưa có slot | `202` + `WAITING_CAPACITY` | Theo dõi operation ID |
+| Tài nguyên bị một operation khác chiếm | `409` hoặc `202` chờ theo conflict policy | Theo dõi operation đang ảnh hưởng hoặc chờ |
 
-### 3.2. Giới hạn theo loại tài nguyên và thao tác
+Không có một ánh xạ HTTP bắt buộc cho mọi chính sách nội bộ; điều thiết yếu là **phân biệt lỗi dữ liệu/quyền/quota với tạm thiếu năng lực** và không khuyến khích client gửi lại các job đã được nhận.
+
+## 5. Giới hạn đồng thời đa chiều
+
+Một giới hạn toàn cục đơn lẻ thường quá thô. Một công việc cần được cấp phép đồng thời tại nhiều tầng:
+
+| Tầng | Ví dụ giới hạn | Điều được bảo vệ |
+| --- | --- | --- |
+| **Global worker pool** | Tối đa 40 bước có side effect | CPU/memory và năng lực chung IDP |
+| **Tenant/team** | Tối đa 4 workflow provision hoạt động | Fairness, tránh một team lấn các team khác |
+| **Operation type** | Tối đa 6 bước provision DB | Tác vụ đắt/chậm không chiếm toàn bộ pool |
+| **Provider account/credential** | Tối đa 5 API writes và rate 10/s | Rate/quota chung phía cloud provider |
+| **Region/cluster** | Tối đa 8 cập nhật namespace trên một cluster | Kubernetes/control-plane capacity |
+| **Environment** | Production concurrency thấp và review chặt | Giảm blast radius vào workload quan trọng |
+| **Resource key** | Tối đa 1 writer cho `service/env` | Chặn hai job sửa cùng tài nguyên xung đột |
+| **Security action class** | Tối đa 1 cleanup phá hủy đã duyệt/đơn vị phạm vi | Giảm tác động hàng loạt của thao tác rủi ro |
+
+~~~mermaid
+flowchart TD
+    J["Job tạo preview DB"] --> A{"Global slot còn?"}
+    A -->|Không| W["WAITING_CAPACITY"]
+    A -->|Có| B{"Tenant slot còn?"}
+    B -->|Không| W
+    B -->|Có| C{"Provider/account slot còn?"}
+    C -->|Không| W
+    C -->|Có| D{"Resource lock + policy đúng?"}
+    D -->|Không| W
+    D -->|Có| E["Claim + thực thi"]
+~~~
 
-Không phải mọi job có chi phí như nhau. Tạo repository thường nhẹ hơn tạo cluster hoặc database lớn. Một pipeline build có thể tiêu thụ CPU trong vài phút; một thao tác đồng bộ catalog chủ yếu tiêu thụ API request. Nên tách queue hoặc concurrency pool theo đặc tính tải để một loại job không làm nghẽn tất cả loại còn lại.
+Một bước không được phép giữ 3 slot rồi **chờ vô hạn slot thứ tư** nếu điều này có thể dẫn đến deadlock hoặc làm giảm hiệu suất. Có thể dùng bộ **admission arbiter** cấp đồng thời toàn bộ permits cần thiết, hoặc đặt thứ tự lấy permits nhất quán, timeout và giải phóng đúng owner. Scheduler phải thiết kế lại đường claim khi một loại slot bị nghẽn.
 
-## 4. Thiết kế concurrency limit
+### Giới hạn dựa trên tài nguyên không phải chỉ tên task
+
+Hai job `Deploy` lên hai service độc lập có thể chạy song song. Hai job `Deploy` lên cùng `billing-api/dev` cần chính sách xung đột phiên bản. Một job `ProvisionDB` có thể dùng **cả slot cloud account và budget team**. Tách các tài nguyên kiểm soát giúp vừa bảo đảm an toàn, vừa tránh tuần tự hóa không cần thiết.
+
+## 6. Semaphore và token bucket giải hai bài toán khác nhau
+
+**Semaphore** thường giới hạn số lượng tác vụ đang hoạt động. **Token bucket** thường giới hạn tốc độ bắt đầu request theo thời gian, cho phép một mức burst có kiểm soát.
 
-Concurrency limit giới hạn số tác vụ được thực thi đồng thời. Khi đạt ngưỡng, job mới có thể chờ trong queue, bị từ chối tạm thời hoặc được chuyển sang pool khác theo chính sách.
+### Semaphore cho concurrency
 
-Ví dụ, nếu một worker pool có 20 worker và mỗi workflow provisioning có thể tạo nhiều lời gọi đồng thời, giới hạn 20 workflow không nhất thiết có nghĩa chỉ có 20 API call. Cần xem xét mức fan-out của từng job và giới hạn tại hệ thống phụ thuộc.
+~~~text
+provider-db-create semaphore: capacity = 5
 
-### 4.1. Semaphore và worker pool
+Đang chạy:
+  job-A: 1 permit
+  job-B: 1 permit
+  job-C: 1 permit
+  job-D: 1 permit
+  job-E: 1 permit
 
-Semaphore là cơ chế giới hạn số tác vụ được phép đi vào một vùng thực thi. Khi một tác vụ hoàn thành hoặc giải phóng slot, tác vụ đang chờ mới được nhận slot.
+job-F: WAITING_CAPACITY, chưa gọi CreateDatabase
+~~~
 
-Worker pool có số worker hữu hạn giúp giới hạn số job xử lý song song. Tuy nhiên, cần thêm giới hạn theo tenant hoặc theo downstream nếu nhiều job cùng gọi một API có quota thấp hơn.
+Permit cần **owner, lease và quy trình thu hồi** khi worker chết. Nếu permit chỉ là một biến `activeCount` trong RAM, hai scheduler có thể cùng cho chạy vượt giới hạn. Nếu worker bị kill mà không release, counter có thể kẹt; nếu tự giảm counter quá sớm khi external operation còn chạy, số thao tác thực tế vẫn vượt giới hạn. Khi một thao tác provider chạy bất đồng bộ, cần xác định permit bảo vệ giai đoạn **submit request**, **provision đang diễn ra** hay **tài nguyên tồn tại** — ba thứ có semantics khác nhau.
+
+### Token bucket cho request rate
 
-### 4.2. Concurrency theo tenant
+Giả sử provider cho tối đa 10 request/giây và cho phép burst 20 request. Bucket có:
 
-Giới hạn riêng cho từng tenant giúp ngăn một nhóm chiếm hết worker. Ví dụ, nền tảng có thể cho phép tối đa 4 job provisioning đồng thời trên mỗi team và tối đa 40 job trên toàn hệ thống. Khi một team đã dùng 4 slot, job tiếp theo của team đó chờ, trong khi team khác vẫn có thể sử dụng phần capacity còn lại.
+- `capacity=20` token;
+- `refillRate=10 token/giây`;
+- mỗi request phù hợp tiêu thụ 1 token;
+- không còn token thì request phải chờ thời điểm phù hợp hoặc bị từ chối.
 
-### 4.3. Concurrency theo dependency
+Công thức đơn giản:
 
-Một workflow có thể gọi nhiều dịch vụ bên ngoài. Hãy giới hạn số request đồng thời tới từng dependency thay vì chỉ giới hạn workflow tổng thể. Nếu cloud API chỉ chịu được 10 thao tác tạo network cùng lúc, worker pool có 50 job vẫn cần semaphore riêng cho thao tác network.
+\[
+tokens(t)=\min\bigl(capacity,\; tokens(t_0)+refillRate \times (t-t_0)\bigr)
+\]
 
-### 4.4. Lease và giải phóng slot
+Token được tiêu thụ **nguyên tử** tại thời điểm cấp phép. Một batch 100 request không được cùng đọc “còn 20 token” rồi đều trừ 1 trên các worker khác nhau.
+
+~~~yaml
+# Minh họa cấu hình, không phải schema mặc định của Redis/queue engine.
+providerRateLimit:
+  key: "cloud-account:dev-a"
+  capacity: 20
+  refillPerSecond: 10
+  costPerCreateDatabase: 2
+  maxConcurrentCreateDatabase: 5
+~~~
+
+Nếu một lệnh `CreateDatabase` tính 2 token thay vì 1, bucket giới hạn tương đối theo **chi phí API**; nhưng vẫn phải có quota resource và đồng thời riêng. Các giá trị này là giả định ví dụ, không phải thông số thật của cloud provider nào.
+
+**Rate limit không thay thế concurrency:** nếu mỗi request tồn tại 30 giây, dù bắt đầu 10 request/giây thì có thể có khoảng 300 request đang chờ hoàn tất trong điều kiện ổn định. Ngược lại, concurrency 5 không giới hạn số request/giây nếu mỗi request trả về rất nhanh.
+
+## 7. Distributed concurrency: cấp permit nguyên tử và khôi phục sau crash
+
+Trong hệ thống nhiều scheduler/worker, giới hạn đồng thời phải được phối hợp qua nguồn trạng thái bền vững hoặc dịch vụ rate-limit được thiết kế cho mục đích đó. Một mẫu là **permit lease table**:
+
+~~~sql
+-- PostgreSQL minh họa.
+CREATE TABLE execution_permits (
+    permit_id      UUID PRIMARY KEY,
+    pool_key       TEXT NOT NULL,
+    operation_id   UUID NOT NULL,
+    step_key       TEXT NOT NULL,
+    owner_id       TEXT NOT NULL,
+    lease_until    TIMESTAMPTZ NOT NULL,
+    fence          BIGINT NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (pool_key, operation_id, step_key)
+);
+
+CREATE TABLE capacity_pools (
+    pool_key       TEXT PRIMARY KEY,
+    max_active     INTEGER NOT NULL CHECK (max_active >= 0),
+    next_fence     BIGINT NOT NULL DEFAULT 0
+);
+~~~
+
+Chỉ tạo permit khi **số permit còn hiệu lực** trong pool nhỏ hơn `max_active`, và phải làm kiểm tra–cấp phép **trong transaction có đồng bộ đúng**. Ví dụ triển khai có thể khóa hàng `capacity_pools` bằng `SELECT ... FOR UPDATE`, đếm permit còn hiệu lực, tăng `next_fence` rồi insert permit. Với nhiều pool cùng lúc, cần thứ tự khóa nhất quán hoặc cơ chế reservation nguyên tử để tránh deadlock.
+
+Không chạy:
+
+~~~sql
+-- PHẢN VÍ DỤ: race giữa các scheduler nếu chạy độc lập.
+SELECT count(*) FROM execution_permits WHERE pool_key = :pool;
+-- Nếu count < max, INSERT một permit mà không khóa pool.
+~~~
+
+Hai scheduler có thể đều đọc `count=4`, `max=5` rồi cùng cấp permit mới, thành 6. Unique key theo operation chỉ chặn cùng job cấp lặp, **không bảo vệ tổng quota pool**.
+
+### Lease expiry không tự thu hồi side effect
 
-Trong hệ thống phân tán, worker có thể chết hoặc mất kết nối khi đang giữ slot. Nếu slot không được giải phóng, năng lực bị khóa dù job không còn chạy. Có thể dùng lease có thời hạn, heartbeat hoặc cơ chế phục hồi trạng thái để giải phóng slot bị bỏ quên.
+Worker A giữ permit, gửi request tạo DB rồi mất kết nối. Sau timeout, permit bị thu hồi và worker B được cấp permit. A vẫn có thể tiếp tục xử lý ở provider. Vì thế capacity permit là cơ chế **điều phối dựa trên sự quan sát và lease**, không phải giao dịch phân tán bảo đảm giới hạn thao tác bên ngoài tuyệt đối.
 
-Không nên giải phóng slot chỉ vì hết timeout mà không kiểm tra job có còn chạy ở hệ thống đích hay không. Nếu thao tác tạo tài nguyên vẫn tiếp tục, cấp thêm slot có thể khiến concurrency thực tế vượt giới hạn. Lease cần gắn với trạng thái job và có cơ chế xác minh trước khi tái sử dụng.
+Đối với những operation rủi ro, cần thêm:
+- stable operation key/idempotency;
+- tra trạng thái provider trước retry/takeover;
+- giới hạn outstanding provision theo provider request ID;
+- fencing/expected version ở hệ thống đích nếu có;
+- reconciliation và cảnh báo khi số tài nguyên thực tế lệch với reservation.
 
-## 5. Rate limit và thuật toán giới hạn tốc độ
+Khi worker hoàn thành hoặc crash, release phải xác nhận **đúng permitId/owner/fence**; không cho worker cũ xóa permit mới sau takeover. Có recovery dọn permit hết lease bằng transaction và audit.
 
-Rate limit kiểm soát số yêu cầu được chấp nhận trong một khoảng thời gian. Nó thường được áp dụng ở API gateway, service API, worker gọi downstream hoặc client.
+## 8. Quota tài nguyên: reservation khác resource đã tồn tại
 
-### 5.1. Fixed window
+Quota là giới hạn **số tài nguyên đang chiếm giữ**, không phải số job đang chạy.
 
-Fixed window chia thời gian thành các cửa sổ cố định, ví dụ mỗi phút cho phép 100 yêu cầu. Cách này đơn giản nhưng có thể tạo burst ở ranh giới cửa sổ: client gửi 100 yêu cầu ngay cuối phút và 100 yêu cầu ngay đầu phút kế tiếp.
+Ví dụ team có quota tối đa 8 preview DB; đã có 7 DB tồn tại, một job mới có thể được nhận. Nếu hai job cùng đọc “còn 1 DB” rồi đều tạo DB, cả hai có thể vượt quota.
 
-### 5.2. Sliding window
+Cần **reservation nguyên tử trước side effect**:
 
-Sliding window tính số yêu cầu trong khoảng thời gian trượt tính từ thời điểm hiện tại. Nó làm mượt ranh giới cửa sổ hơn nhưng cần lưu hoặc ước lượng lịch sử yêu cầu.
+~~~sql
+-- Minh họa: tenant_quotas đã có một hàng cho tenant/resource_type.
+UPDATE tenant_quotas
+SET reserved_units = reserved_units + :requested_units,
+    version = version + 1
+WHERE tenant_id = :tenant_id
+  AND resource_type = 'preview_database'
+  AND used_units + reserved_units + :requested_units <= max_units
+RETURNING version;
+~~~
 
-### 5.3. Token bucket
+Hàm UPDATE trong transaction đảm bảo hai request cạnh tranh cùng một hàng không dễ vượt giới hạn theo logic trên. Nhưng cần bảng **quota_reservations** với `reservation_id`, `operation_id`, `resource_key`, `status`, `expires_at` để đối soát, chặn lặp và giải phóng đúng reservation.
 
-Token bucket cấp token theo tốc độ xác định. Mỗi yêu cầu tiêu thụ một hoặc nhiều token; token được tích lũy tới một mức tối đa. Cách này cho phép burst ngắn trong giới hạn bucket nhưng vẫn kiểm soát tốc độ trung bình.
+Quy trình:
 
-Ví dụ, bucket có tốc độ nạp 10 token/giây và dung lượng 30 token cho phép một burst tối đa 30 yêu cầu nếu bucket đang đầy, sau đó yêu cầu được chấp nhận theo tốc độ token được nạp lại.
+1. API/worker xác định nhu cầu quota theo template đã duyệt.
+2. Tạo reservation có ID ổn định trong transaction; quota tổng phản ánh **used + reserved**.
+3. Khi provider xác nhận resource tồn tại, chuyển reservation `RESERVED → CONSUMED` và cập nhật số used **nguyên tử**.
+4. Nếu thao tác chắc chắn không tạo resource, release reservation.
+5. Nếu kết quả chưa rõ sau timeout, giữ reservation ở `VERIFYING` hoặc trạng thái riêng; **không** release ngay rồi cho job khác cấp vượt quota.
+6. Khi resource bị xóa và đã xác minh, giảm used bằng resource identity, không chỉ dựa vào việc job cleanup đã enqueue.
 
-### 5.4. Leaky bucket
+~~~mermaid
+stateDiagram-v2
+    [*] --> RESERVED
+    RESERVED --> CONSUMED: Resource đã tồn tại/được xác minh
+    RESERVED --> VERIFYING: Provider timeout, kết quả chưa rõ
+    VERIFYING --> CONSUMED: Tìm thấy resource đúng owner
+    VERIFYING --> RELEASED: Chứng minh không cấp resource
+    RESERVED --> RELEASED: Chắc chắn chưa tạo, hủy an toàn
+    CONSUMED --> DELETING: Có cleanup intent hợp lệ
+    DELETING --> RELEASED: Resource đã xóa/không còn tính quota
+    CONSUMED --> [*]
+    RELEASED --> [*]
+~~~
 
-Leaky bucket xử lý yêu cầu theo tốc độ đầu ra ổn định. Yêu cầu đến nhanh được xếp hàng và rời hàng đợi theo nhịp đã định. Cách này giúp làm mượt tải nhưng cần giới hạn queue và chính sách khi queue đầy.
+**Không dùng TTL để tự động release một quota reservation có side effect đang không rõ.** TTL có thể kích hoạt **điều tra hoặc đối soát**; chỉ giải phóng khi có bằng chứng không còn resource, hoặc quy trình điều chỉnh được phê duyệt.
 
-### 5.5. Chọn thuật toán
+### Resource quota có thể là nhiều chiều
 
-| Cơ chế | Điểm mạnh | Hạn chế | Phù hợp khi |
-|---|---|---|---|
-| Fixed window | Dễ triển khai và giải thích | Burst ở ranh giới cửa sổ | Giới hạn đơn giản theo phút hoặc giờ |
-| Sliding window | Kiểm soát tốt hơn theo thời điểm | Tốn trạng thái hoặc tính toán hơn | Cần giới hạn chính xác trong cửa sổ trượt |
-| Token bucket | Cho phép burst có kiểm soát | Cần chọn tốc độ nạp và dung lượng phù hợp | API cần chịu burst ngắn nhưng giữ tốc độ trung bình |
-| Leaky bucket | Làm mượt tốc độ xử lý | Tạo độ trễ queue và cần xử lý hàng đợi đầy | Downstream cần tốc độ đầu ra ổn định |
+Một database có thể tiêu thụ:
+- 1 slot database instance;
+- một lượng vCPU và RAM đã cam kết;
+- storage và backup;
+- network addresses/IP;
+- tổng ngân sách cloud;
+- hạn mức account theo region.
 
-Giới hạn cần áp dụng ở phía server. Client-side throttling giúp giảm tải nhưng không thể thay thế kiểm soát phía server vì client có thể lỗi, bị sửa đổi hoặc không tuân thủ.
+Một request chỉ hợp lệ khi các **invariant liên quan** đều đúng. Với nhiều loại quota cập nhật chung, nên có transaction/lock ordering hoặc một quota service duy nhất thay vì kiểm riêng rẽ dễ partial reservation.
 
-## 6. Quota và reservation
+## 9. Ngân sách tài chính và TTL phải đi cùng nhau
 
-Quota quy định mức sử dụng tối đa mà một chủ thể được phép tiêu thụ. Trong IDP, quota có thể giới hạn số tài nguyên, dung lượng, thời gian chạy, số workflow, chi phí hoặc mức sử dụng API.
+Quota số lượng vẫn chưa đủ để giới hạn chi phí. Một preview DB cấu hình `large` để quên 30 ngày có thể tiêu ngân sách hơn nhiều preview nhỏ sống 2 giờ.
 
-### 6.1. Các loại quota
+Các biện pháp:
 
-| Loại quota | Ví dụ | Cách tính |
-|---|---|---|
-| Số lượng tài nguyên | 10 database, 20 namespace | Đếm tài nguyên đang hoạt động hoặc đã đặt trước |
-| Dung lượng | 2 TiB storage, 64 GiB RAM | Tổng mức cấp phát hoặc mức sử dụng theo quy định |
-| Thời gian xử lý | 500 worker-hours/tháng | Tổng thời gian worker thực thi |
-| Số yêu cầu | 1.000 provisioning request/ngày | Đếm yêu cầu hợp lệ theo chu kỳ |
-| Đồng thời | 5 workflow đang chạy | Số slot đang được giữ |
-| Chi phí | Ngân sách theo team hoặc service | Ước tính hoặc chi phí ghi nhận trong kỳ |
+| Biện pháp | Mục tiêu |
+| --- | --- |
+| **Allowed tiers** | Chỉ cho template mặc định kích cỡ phù hợp |
+| **Cost estimate trước cấp** | Developer thấy mức tiêu thụ dự kiến |
+| **Per-team cost budget** | Hạn mức theo kỳ hoặc theo dự án |
+| **Maximum TTL** | Không để preview tồn tại vô hạn |
+| **Expiration owner** | Có người chịu trách nhiệm khi cleanup không thành công |
+| **Cost alerts và hard limits** | Cảnh báo sớm, chặn tạo mới khi hết budget |
+| **Budget for retries/automation** | Giới hạn số thao tác khiến chi phí provider tăng |
+| **Resource inventory reconciliation** | Phát hiện tài nguyên có chi phí không còn gắn với job |
 
-### 6.2. Kiểm tra quota khi nhận yêu cầu
+Ví dụ estimation *đơn giản*:
 
-Trước khi tạo tài nguyên, hệ thống cần xác định quota hiệu lực và mức tiêu thụ hiện tại. Nếu hai yêu cầu đồng thời cùng đọc thấy còn một slot rồi cùng tạo tài nguyên, quota có thể bị vượt. Vì vậy, kiểm tra và đặt trước quota cần có thao tác nguyên tử hoặc cơ chế reservation nhất quán.
+\[
+estimatedCost = hourlyPrice \times expectedHours + estimatedStorage + estimatedTransfer
+\]
 
-### 6.3. Reservation và release
+Nếu một preview DB có giá giả định 0,20 USD/giờ, tồn tại 24 giờ và chưa tính storage/transfer, chi phí compute dự kiến là **4,80 USD**. Đây chỉ là số để minh họa phép tính, **không phải bảng giá của provider**; giá thật tùy region, tier, storage, discount và billing policy.
 
-Reservation giữ trước một phần quota khi workflow được nhận. Khi provisioning thành công, reservation có thể chuyển thành mức sử dụng thực tế. Nếu yêu cầu bị hủy trước khi tài nguyên được tạo, reservation được giải phóng. Nếu workflow thất bại nhưng tài nguyên đã được tạo, không được giải phóng quota cho tới khi trạng thái thực tế được xác minh và tài nguyên đã được thu hồi hoặc chuyển sang trạng thái được quản lý.
+**Budget estimate không bảo đảm chi phí cuối:** billing có thể trễ, tài nguyên có thể scale hoặc cleanup có thể thất bại. Vì vậy budget hard-stop cần theo dõi **resource inventory hiện có và chi phí thực tế khi có dữ liệu**, cộng một mức đệm hợp lý để tránh vượt vì độ trễ báo cáo.
 
-Reservation cần có thời hạn hoặc lease để tránh giữ quota vô thời hạn khi workflow bị lỗi. Tuy nhiên, khi lease hết hạn, hệ thống phải kiểm tra side effect ở hệ thống đích trước khi giải phóng quota.
+### TTL không phải giấy phép xóa
 
-### 6.4. Quota cứng và quota mềm
+Khi preview hết hạn, cleanup cần kiểm tra owner, resource UID, data retention, active references và trạng thái sử dụng hiện tại. Nếu preview đã được bàn giao sang môi trường khác hoặc có dữ liệu cần giữ, không xóa chỉ vì timestamp trước đó đã hết hạn. TTL nên tạo **cleanup intent có kiểm soát**, không phải cron chạy `delete namespace` theo tiền tố tên.
 
-Quota cứng chặn yêu cầu khi đạt ngưỡng. Quota mềm có thể cho phép vượt ngưỡng trong điều kiện nhất định nhưng phát cảnh báo, ghi nhận chi phí hoặc yêu cầu phê duyệt. Cần nêu rõ loại quota nào đang áp dụng để người dùng không nhầm cảnh báo với giới hạn thực thi.
+## 10. Fair scheduling: bảo đảm tenant nhỏ không bị đói tài nguyên
 
-## 7. Admission control và giới hạn hàng đợi
+Nếu scheduler luôn lấy job cũ nhất trong một queue chung, một tenant gửi 10.000 job có thể chiếm hết worker, khiến tenant khác phải chờ rất lâu. Có thể dùng:
 
-Admission control quyết định yêu cầu có được nhận vào hệ thống hay không. Kiểm soát này nên diễn ra sớm, trước khi hệ thống tiêu tốn nhiều tài nguyên xử lý một yêu cầu không thể thực hiện.
+- **Round-robin theo tenant:** chọn luân phiên từ các tenant có job đủ điều kiện.
+- **Weighted fair scheduling:** tenant có trọng số/định mức khác nhau theo chính sách được công bố.
+- **Per-tenant concurrency caps:** mỗi tenant có trần slot trong lúc các tenant khác vẫn có năng lực.
+- **Priority classes:** tác vụ production khẩn cấp được ưu tiên trong giới hạn, không bỏ qua quyền/quota.
+- **Aging:** tăng ưu tiên khi chờ lâu để tránh starvation.
+- **Reserved capacity:** dành một phần năng lực cho control-plane recovery, security remediation hoặc tác vụ sống còn.
 
-Một quy trình admission có thể kiểm tra:
+Ví dụ:
 
-1. Danh tính và quyền gửi yêu cầu.
-2. Tính hợp lệ của dữ liệu và loại workflow.
-3. Quota và reservation cần thiết.
-4. Rate limit của người dùng, tenant và API.
-5. Queue capacity và mức tải của worker pool.
-6. Khả năng sẵn sàng của dependency quan trọng.
-7. Policy và các điều kiện phê duyệt.
+~~~text
+Capacity toàn cục: 12 step slots
+Tenant A: tối đa 4
+Tenant B: tối đa 4
+Tenant C: tối đa 4
 
-Nếu hệ thống chưa thể xử lý, nó có thể từ chối tạm thời với thông tin retry phù hợp hoặc nhận yêu cầu vào queue có giới hạn. Không nên nhận vô hạn chỉ để trả về trạng thái “đã tiếp nhận”, vì queue không giới hạn chỉ chuyển tình trạng quá tải từ worker sang bộ nhớ và thời gian chờ.
+A gửi 100 job, B gửi 3 job, C gửi 2 job.
+Scheduler không nên cho A chiếm cả 12 slot chỉ vì A có nhiều job hơn.
+~~~
 
-### 7.1. Bounded queue
+Trọng số chỉ nên dựa trên quy tắc tổ chức/policy và được giải thích rõ, không suy đoán từ tên team hay cho quyền ưu tiên bí mật. Khi tenant B không dùng slot, có thể **work-conserving** tạm sử dụng năng lực dư cho A nếu chính sách cho phép; nhưng phải bảo đảm có thể trả năng lực cho B nhanh khi B bắt đầu gửi job.
 
-Queue nên có giới hạn số lượng job hoặc tổng dung lượng payload. Khi queue đầy, hệ thống cần một hành vi rõ: trả lỗi tạm thời, yêu cầu client thử lại sau, chuyển sang queue khác nếu có năng lực hoặc từ chối loại job ít ưu tiên.
+### Tránh head-of-line blocking
 
-Payload trong queue nên chứa tham chiếu và dữ liệu tối thiểu, không nhúng secret hoặc tệp lớn không cần thiết. Lưu trữ job cần có retention và chính sách xóa sau khi hoàn tất.
+Một job `ProvisionDatabase` chờ approval 2 ngày không nên giữ một worker hoặc slot provider trong suốt thời gian đó. Lưu `WAITING_APPROVAL` bền vững và giải phóng execution slot. Khi approval có hiệu lực, kiểm tra lại policy, quota và resource conflict rồi **xin slot mới**.
 
-### 7.2. Backpressure
+Với một queue FIFO duy nhất, job bị chặn ở đầu có thể giữ cả hàng. Scheduler nên biết job nào **eligible** theo state/dependency/policy, tách các class công việc và tránh lựa chọn liên tục một job không thể chạy.
 
-Backpressure là cơ chế truyền tín hiệu rằng thành phần phía sau không thể nhận thêm tải ở tốc độ hiện tại. Thay vì tiếp tục đẩy job vào hệ thống đang quá tải, producer có thể giảm tốc độ, dừng gửi tạm thời hoặc nhận phản hồi để thử lại sau.
+## 11. Backpressure: khi nào nhận, xếp hàng, trì hoãn hoặc từ chối?
 
-Backpressure có thể được thể hiện qua queue depth, thời gian chờ, worker utilization, downstream latency hoặc tín hiệu trực tiếp từ consumer. Cần kết hợp nhiều tín hiệu vì queue ngắn không nhất thiết có nghĩa hệ thống khỏe nếu mỗi job mất rất lâu để xử lý.
+Backpressure là cách hệ thống phản hồi khi tốc độ vào cao hơn năng lực xử lý, thay vì chỉ tích lũy request vô hạn.
 
-### 7.3. Load shedding
+~~~mermaid
+flowchart TD
+    A["Yêu cầu mới"] --> B{"Policy và quota hợp lệ?"}
+    B -->|Không| E["Từ chối rõ nguyên nhân"]
+    B -->|Có| C{"Queue age, backlog, capacity"}
+    C -->|Trong ngưỡng| D["Commit job + 202 Accepted"]
+    C -->|Quá tải tạm nhưng có khả năng phục hồi| R["429/503 hoặc hàng đợi hữu hạn"]
+    C -->|Không đáp ứng deadline| F["Không nhận một cam kết không thể giữ"]
+    D --> G["Scheduler công bằng + bounded dispatch"]
+~~~
 
-Khi quá tải, hệ thống có thể từ chối hoặc loại bỏ một phần công việc không thiết yếu để bảo vệ các chức năng quan trọng. Ví dụ, trì hoãn đồng bộ metadata không khẩn cấp để ưu tiên workflow khôi phục production. Load shedding cần dựa trên ưu tiên và hợp đồng dịch vụ, không nên loại bỏ job ngẫu nhiên mà không ghi nhận.
+Một **queue capacity** hiệu quả thường cần cả:
+- giới hạn số item;
+- giới hạn kích thước payload/tổng bytes;
+- giới hạn tuổi chờ tối đa;
+- deadline nghiệp vụ;
+- độ ưu tiên theo lớp công việc và fairness.
 
-## 8. Công bằng và ưu tiên giữa các tenant
+Nếu hệ thống nhận 10.000 job nhưng chỉ hoàn thành được 100 job/giờ, một job cuối hàng có thể phải đợi nhiều ngày. Khi đó trả `202` không có cảnh báo có thể đánh lừa developer về kỳ vọng thời gian. Tùy sản phẩm, nên trả `429/503` ngay với thời điểm thử lại, hoặc `202` kèm thông tin `WAITING_CAPACITY` và SLA thực tế nếu có thể đáp ứng.
 
-Trong nền tảng nhiều nhóm, một tenant không nên chiếm toàn bộ worker hoặc quota dùng chung chỉ vì gửi nhiều yêu cầu hơn. Cơ chế fairness giúp phân phối năng lực theo quy tắc đã công bố.
+### Admission trước hay sau commit?
 
-### 8.1. Round robin
+Với quota tài nguyên, nên **reserve nguyên tử với việc nhận job** hoặc có quy trình bù rõ nếu một phần commit thất bại. Với **execution slot ngắn hạn**, không nhất thiết giữ slot từ lúc job vào queue; scheduler cấp slot khi dispatch. Không giữ permit provider cho job đang đợi approval hoặc chưa đủ dependencies.
+
+Một job có thể `ACCEPTED` nhưng `WAITING_CAPACITY`; developer cần thấy mốc trạng thái này chứ không nhầm là `RUNNING`.
 
-Scheduler lần lượt lấy job từ các queue tenant theo vòng. Cách này dễ hiểu và giảm nguy cơ một tenant có queue lớn luôn được chạy trước. Tuy nhiên, nếu job có thời gian xử lý rất khác nhau, chia lượt theo số job có thể không công bằng về thời gian hoặc tài nguyên thực tế.
+## 12. Retry có thể nhân tải lên nhiều tầng
 
-### 8.2. Weighted fairness
+Một request tạo preview có thể tạo nhiều call tới provider. Nếu API gateway, worker SDK và workflow engine đều tự retry 3 lần không phối hợp, số request có thể tăng theo **tích của các tầng**.
 
-Có thể cấp trọng số cho nhóm hoặc loại workload. Nhóm có trọng số cao được nhận phần năng lực lớn hơn nhưng vẫn không được vượt giới hạn toàn cục và các quota khác. Trọng số cần có owner, lý do và lịch rà soát để tránh ưu tiên không minh bạch.
+Ví dụ đơn giản: 100 job, mỗi job thực hiện 4 API calls; nếu mỗi call bị SDK lặp 3 lần rồi worker lại lặp 3 lần, số call tiềm năng tới provider có thể lên tới:
 
-### 8.3. Priority queue
+\[
+100 \times 4 \times 3 \times 3 = 3600
+\]
 
-Job có mức ưu tiên khác nhau, chẳng hạn thao tác khôi phục production, provisioning thông thường và đồng bộ nền. Priority giúp xử lý công việc quan trọng trước nhưng có thể khiến job ưu tiên thấp bị đói tài nguyên (starvation). Cần giới hạn tỷ lệ năng lực dành cho từng lớp, aging hoặc cơ chế bảo đảm tối thiểu.
+Đây là phép tính **kịch bản tối đa lý thuyết** trong giả định các tầng đều phát đủ attempts, không phản ánh chắc chắn lưu lượng thực tế. Nhưng nó cho thấy retry phải **cùng chịu ngân sách rate và concurrency**, không được miễn trừ giới hạn vì “đây là job khôi phục”.
 
-### 8.4. Fairness theo chi phí tài nguyên
+### Retry budget ở nhiều cấp
 
-Một job build ngắn và một job tạo cluster dài không tiêu thụ cùng lượng CPU, thời gian và API call. Chỉ chia lượt theo số job có thể không công bằng. Có thể tính theo worker time, resource units hoặc mức tiêu thụ ước tính, tùy khả năng đo và độ phức tạp mà tổ chức chấp nhận.
+| Cấp | Giới hạn cần có | Điều tránh được |
+| --- | --- | --- |
+| Per-attempt | Timeout | Một cuộc gọi treo chiếm slot vô hạn |
+| Per-step | Max attempts + step deadline | Bước retry mãi |
+| Per-operation | Operation deadline | Workflow kéo dài vô hạn |
+| Per-provider | Shared token bucket + concurrency | Retry storm vào cloud/Git/CI |
+| Per-tenant | Retry budget và fairness | Một tenant ảnh hưởng tenant khác |
+| Global | Circuit breaker và recovery budget | Sự cố bên ngoài làm sập IDP |
 
-## 9. Giảm phạm vi ảnh hưởng bằng bulkhead
+Dùng **exponential backoff có trần và jitter**, tôn trọng `Retry-After` khi provider đưa ra. Khi timeout sau **lệnh ghi**, kết quả có thể chưa rõ: phải đối soát bằng stable operation key, resource ID, owner và generation trước khi gửi lại, tránh tạo resource trùng và vượt quota.
 
-Bulkhead là nguyên tắc chia hệ thống thành các vùng độc lập để lỗi hoặc tải quá mức ở một vùng không làm sụp toàn bộ hệ thống. Tên gọi xuất phát từ các vách ngăn trên tàu: một khoang bị ngập không nhất thiết làm chìm tất cả khoang còn lại.
+## 13. Blast radius: giới hạn cả *số lượng*, *phạm vi* và *mức độ nguy hiểm*
 
-Trong IDP, có thể tạo bulkhead bằng cách:
+**Blast radius** là phạm vi tối đa các hệ thống, tenant, môi trường và dữ liệu có thể bị ảnh hưởng nếu automation có bug hoặc thực thi sai. Một automation chỉ chạy **1 job cùng lúc** vẫn có thể gây thảm họa nếu job đó có quyền xóa tất cả namespace trong cluster.
 
-- Tách worker pool cho provisioning, CI orchestration, catalog sync và tác vụ nền.
-- Tách queue theo loại job hoặc mức ưu tiên.
-- Giới hạn concurrency tới từng dependency.
-- Tách credential và service account theo loại workflow.
-- Phân vùng theo tenant hoặc môi trường khi rủi ro yêu cầu.
-- Giới hạn số workflow fan-out hoặc số tài nguyên có thể tạo trong một yêu cầu.
-- Tách control plane khỏi workload hoặc data plane khi kiến trúc yêu cầu.
+Các chiều kiểm soát:
 
-Ví dụ, nếu API của nhà cung cấp cloud bị throttling, chỉ các job cần API đó nên bị chậm. Job cập nhật tài liệu catalog hoặc kiểm tra trạng thái nội bộ vẫn có thể tiếp tục nếu không phụ thuộc cùng hệ thống. Bulkhead không loại bỏ mọi lỗi nhưng giới hạn vùng chịu ảnh hưởng.
+| Chiều blast radius | Bảo vệ nên có |
+| --- | --- |
+| **Tenant** | Ánh xạ chủ sở hữu từ identity/catalog, cách ly quyền và quota |
+| **Environment** | Dev/staging/prod có execution pool và policy khác nhau |
+| **Cloud account/project** | Workload identity scoped account, giới hạn region/resource type |
+| **Kubernetes cluster/namespace** | Namespace-scoped RBAC khi có thể, tránh cluster-admin |
+| **Loại hành động** | Create/patch/scale khác với delete/revoke/rotate |
+| **Số resource trong một operation** | Max affected resources, batch size và dry-run summary |
+| **Thời gian** | Deadline/TTL, thời gian cho phép tác động, maintenance window |
+| **Chất lượng dữ liệu** | Chặn xóa resource có PVC, backup, legal hold hoặc ownership không rõ |
+| **Tác động liên đới** | Dependency graph và kiểm tra active consumers |
+| **Khả năng dừng** | Kill switch, pause/resume, quyền can thiệp và audit |
 
-### 9.1. Bulkhead theo dependency
+### Blast radius budget cho một loại tự động hóa
 
-Mỗi dependency quan trọng nên có giới hạn kết nối, timeout, concurrency và queue riêng. Nếu mọi workflow dùng chung một connection pool, một dependency chậm có thể giữ hết kết nối và làm nghẽn các tác vụ không liên quan.
+Ví dụ workflow cleanup preview:
 
-### 9.2. Bulkhead theo tenant
+~~~yaml
+# Config minh họa, không phải chuẩn Kubernetes hoặc policy engine.
+automation:
+  name: preview-expiration-cleanup
+  allowedEnvironments: [dev, preview]
+  allowedActions: [mark_expired, disable, delete_if_safe]
+  maxResourcesPerRun: 10
+  maxResourcesPerHourPerTenant: 50
+  maxConcurrentDeletesPerCluster: 2
+  maxDataBearingResourcesAutoDelete: 0
+  requireMatchingOwnerUid: true
+  requireInventoryVerification: true
+  requirePolicyRecheck: true
+  dryRunBeforeExecution: true
+  pauseOnUnexpectedErrorRate: true
+  auditAllDecisions: true
+~~~
 
-Tenant có thể có queue hoặc logical partition riêng cùng với giới hạn tiêu thụ. Một tenant bị lỗi hoặc gửi nhiều job không nên làm mất khả năng xử lý của tenant khác. Cần cân bằng giữa cách ly mạnh và chi phí duy trì nhiều pool riêng.
+Các con số là ví dụ thiết kế. Với production, một policy có thể yêu cầu approval riêng và cấm hoàn toàn cleanup tự động với tài nguyên chứa dữ liệu. **Dry-run chỉ hiển thị kế hoạch dự kiến**, không loại bỏ hoàn toàn race: trước khi thực thi vẫn phải kiểm tra lại owner, generation, preconditions và policy.
 
-### 9.3. Bulkhead theo môi trường
+## 14. Giảm quyền thực thi và tách control plane khỏi execution plane
 
-Production, staging và development có thể có worker pool, quota hoặc priority khác nhau. Công việc thử nghiệm không nên làm cạn năng lực cần cho thao tác production quan trọng. Tuy vậy, ưu tiên production cần được xác định minh bạch và không tạo quyền vượt policy.
+Trong IDP, người dùng bấm nút trên portal nhưng worker sở hữu credentials để tạo/xóa tài nguyên. Nếu worker có quyền quá rộng, một request sai hoặc code bug có thể ảnh hưởng toàn bộ hạ tầng.
 
-## 10. Retry, timeout và circuit breaker
+Các lớp bảo vệ:
+
+1. **Control plane xác thực ý định:** authn/authz, service catalog mapping, schema, template version, approval và budget.
+2. **Worker identity riêng theo activity:** worker tạo repo không cần quyền xóa namespace; worker deploy dev không cần quyền production.
+3. **Cloud account/service principal theo môi trường:** hạn chế region, tier và tài nguyên có thể thao tác.
+4. **Namespace-scoped RBAC:** tránh quyền cluster-admin khi tác vụ chỉ chạm một namespace.
+5. **Network egress policy:** worker chỉ truy cập endpoints/provider cần thiết.
+6. **Immutable intent + version checks:** request đã duyệt không được bị payload queue thay đổi thành lệnh tùy ý.
+7. **Policy recheck trước side effect:** khi job chờ lâu hoặc quyền bị thu hồi, dừng đúng.
+8. **Audit và correlation:** biết ai khởi tạo, workflow nào, resource nào và token/role nào được sử dụng.
+
+~~~mermaid
+flowchart LR
+    USER["Developer"] --> API["IDP API: authz + validate"]
+    API --> J[("Approved intent + job store")]
+    J --> W1["Git worker: repo-scoped"]
+    J --> W2["Dev deploy worker: namespace-scoped"]
+    J --> W3["DB provision worker: account/tier-scoped"]
+    J --> W4["Cleanup worker: restrictive policy"]
+    W1 --> GIT["Git"]
+    W2 --> K8S["K8s dev"]
+    W3 --> CLOUD["Cloud dev account"]
+    W4 --> GUARD{"Ownership + data safety + approval"}
+    GUARD -->|Được phép| RES["Tài nguyên cụ thể"]
+~~~
+
+Đừng gửi kubeconfig hoặc cloud admin token trong queue payload để worker tùy ý dùng. Dùng workload identity hoặc secret reference được truy cập đúng role và scope. Cấu hình giới hạn concurrency bằng 1 không bù được rủi ro nếu worker vẫn có quyền thay đổi mọi resource trong production.
 
-Retry giúp vượt qua lỗi tạm thời, nhưng retry không giới hạn có thể làm quá tải nặng hơn. Một workflow nên phân loại lỗi trước khi thử lại.
-
-### 10.1. Retry có backoff và jitter
-
-Exponential backoff tăng khoảng chờ giữa các lần thử. Jitter thêm độ ngẫu nhiên để nhiều client không đồng loạt retry cùng thời điểm.
-
-Ví dụ minh họa:
-
-```text
-delay = min(max_delay, base_delay * 2^attempt) + random_jitter
-```
-
-Giới hạn tổng số lần retry và tổng thời gian workflow. Không retry lỗi đầu vào, lỗi quyền hoặc vi phạm policy vì những lỗi đó không tự biến mất khi thử lại.
-
-### 10.2. Retry budget
-
-Retry budget giới hạn phần tải bổ sung do retry tạo ra trong một khoảng thời gian. Khi budget cạn, workflow có thể dừng retry tự động, chuyển sang trạng thái chờ hoặc yêu cầu can thiệp. Cơ chế này giúp retry không chiếm toàn bộ capacity trong lúc dependency gặp sự cố.
-
-### 10.3. Timeout theo từng bước
-
-Mỗi bước cần timeout phù hợp với đặc tính thao tác. Timeout quá ngắn tạo retry không cần thiết; timeout quá dài giữ worker và concurrency slot quá lâu. Nên có timeout cho kết nối, request và toàn workflow, đồng thời theo dõi thời gian thực tế để điều chỉnh.
-
-### 10.4. Circuit breaker
-
-Circuit breaker theo dõi lỗi của dependency và tạm ngừng gọi khi lỗi vượt ngưỡng. Sau thời gian chờ, hệ thống thử một số request ở trạng thái half-open để xác định dependency đã phục hồi chưa.
-
-Khi circuit mở, workflow có thể được xếp hàng, trì hoãn hoặc trả trạng thái tạm thời. Circuit breaker giúp bảo vệ dependency và worker, nhưng cần giới hạn queue và thời gian chờ để tránh tích tụ job vô hạn.
-
-### 10.5. Idempotency
-
-Khi retry hoặc worker xử lý lại message, thao tác không được tạo side effect trùng. Mỗi yêu cầu nên có request ID hoặc idempotency key; bước tạo tài nguyên cần lưu resource ID đã tạo và kiểm tra trạng thái thực tế trước khi thử lại.
-
-## 11. Ví dụ cấu hình giới hạn
-
-Một policy minh họa cho workflow provisioning có thể được mô tả như sau:
-
-```yaml
-workflow: resource-provisioning
-admission:
-  max_queued_global: 2000
-  max_queued_per_team: 100
-concurrency:
-  max_running_global: 40
-  max_running_per_team: 4
-  max_cloud_api_calls: 10
-rate_limit:
-  requests_per_minute_per_user: 20
-  requests_per_minute_per_team: 120
-quota:
-  active_databases_per_team: 10
-  monthly_resource_units_per_team: 500
-retry:
-  max_attempts: 5
-  base_delay_seconds: 2
-  max_delay_seconds: 120
-  jitter: true
-```
-
-Các giá trị trên chỉ nhằm minh họa cấu trúc policy, không phải ngưỡng khuyến nghị cho mọi nền tảng. Khi áp dụng, cần đo thời gian xử lý, mức tiêu thụ, quota của nhà cung cấp, số tenant và SLO để chọn giá trị phù hợp.
-
-Một policy thực tế cần bổ sung owner, phiên bản, phạm vi áp dụng, thời gian hiệu lực, cách xử lý khi vượt giới hạn và quy trình yêu cầu điều chỉnh. Nên lưu cấu hình dưới dạng có thể review và kiểm thử thay vì để các con số quan trọng nằm rải rác trong code.
-
-## 12. Ví dụ xuyên suốt: đợt tạo môi trường hàng loạt
-
-Giả sử nhiều nhóm cùng tạo môi trường thử nghiệm trước một đợt kiểm thử tích hợp. Mỗi yêu cầu tạo namespace, database, secret và pipeline. Nếu IDP chạy mọi job ngay lập tức, cloud API có thể bị throttling, worker pool cạn và một số nhóm không nhận được phản hồi.
-
-Một thiết kế có kiểm soát có thể hoạt động như sau:
-
-1. API admission xác thực danh tính, quyền và schema.
-2. Rate limit giới hạn số yêu cầu mỗi phút theo user và team.
-3. Quota kiểm tra số môi trường và tài nguyên mà team còn được phép tạo.
-4. Queue có giới hạn nhận các job hợp lệ và trả request ID.
-5. Scheduler phân phối job theo tenant để không nhóm nào chiếm hết worker.
-6. Worker pool provisioning chỉ chạy số job tối đa đã cấu hình.
-7. Semaphore riêng giới hạn số lời gọi đồng thời tới cloud API và secrets manager.
-8. Khi downstream chậm, backpressure làm giảm tốc độ nhận hoặc thực thi job.
-9. Retry có backoff và budget; circuit breaker tạm ngừng gọi dependency đang lỗi.
-10. Dashboard hiển thị queue depth, thời gian chờ, job đang chạy, lỗi và quota còn lại.
-
-Nhờ các giới hạn nhiều lớp, nền tảng có thể tiếp tục xử lý yêu cầu trong phạm vi capacity thay vì để toàn bộ hệ thống bị quá tải. Một nhóm có thể phải chờ lâu hơn nếu đã đạt concurrency limit của mình, nhưng các nhóm khác vẫn có cơ hội sử dụng năng lực chung.
-
-## 13. Quan sát và điều chỉnh giới hạn
-
-Giới hạn không nên được chọn một lần rồi bỏ quên. Đội nền tảng cần theo dõi tải thực tế, xu hướng sử dụng và tác động tới người dùng.
-
-| Chỉ số | Ý nghĩa | Dấu hiệu cần điều tra |
-|---|---|---|
-| Queue depth | Số job đang chờ | Tăng liên tục hoặc thường xuyên chạm giới hạn |
-| Queue wait time | Thời gian từ lúc nhận đến lúc worker bắt đầu | P95/P99 tăng dù job processing time ổn định |
-| Active concurrency | Số job đang chạy | Thường xuyên chạm trần hoặc vượt giới hạn downstream |
-| Worker utilization | Mức sử dụng worker/CPU/memory | Worker bận tối đa nhưng throughput không tăng |
-| Rate-limit rejection | Số yêu cầu bị giới hạn tốc độ | Tăng đột biến hoặc tập trung ở một tenant |
-| Quota utilization | Mức dùng so với quota | Tenant thường xuyên chạm ngưỡng hoặc quota dư thừa lớn |
-| Retry rate | Tỷ lệ job phải thử lại | Tăng cùng lúc với lỗi dependency hoặc timeout |
-| Circuit-open duration | Thời gian circuit breaker ở trạng thái mở | Dependency suy giảm kéo dài |
-| Fairness by tenant | Phân bố thời gian chờ và năng lực giữa tenant | Một nhóm luôn bị đói tài nguyên hoặc chiếm phần lớn capacity |
-| Downstream latency / throttling | Độ trễ và lỗi giới hạn từ hệ thống phụ thuộc | Worker bị giữ lâu hoặc API trả lỗi throttling |
-| Cost per workflow | Chi phí ước tính cho mỗi loại workflow | Tăng do retry, tài nguyên dư hoặc job lặp |
-
-Nên theo dõi phân vị P50, P95 và P99 thay vì chỉ trung bình. Thời gian trung bình có thể ổn định trong khi một nhóm người dùng phải chờ rất lâu. Phân tích theo tenant, loại workflow, môi trường và dependency giúp xác định đúng nơi nghẽn.
-
-### 13.1. Chọn giới hạn ban đầu
-
-Có thể bắt đầu bằng cách đo thời gian xử lý và mức tiêu thụ của một job điển hình, xác định giới hạn của dependency, đặt concurrency thận trọng và tăng dần trong môi trường có kiểm soát. Cần giữ headroom cho biến động tải và các tác vụ quan trọng.
-
-### 13.2. Điều chỉnh động
-
-Một số hệ thống điều chỉnh worker hoặc concurrency theo queue depth, latency và lỗi. Autoscaling worker không thay thế rate limit và quota. Nếu tăng worker nhanh hơn capacity của downstream, hệ thống chỉ chuyển điểm nghẽn sang dependency và có thể làm lỗi nặng hơn.
-
-Điều chỉnh động cần có trần, tốc độ tăng/giảm hợp lý và tín hiệu bảo vệ. Khi downstream bị throttling, có thể cần giảm concurrency thay vì tiếp tục scale out.
-
-## 14. Những sai lầm thường gặp
-
-**Chỉ có giới hạn toàn cục.** Một tenant có thể chiếm hết worker. Hãy bổ sung giới hạn theo tenant và cơ chế fairness.
-
-**Chỉ có giới hạn theo tenant.** Tổng tải từ nhiều tenant vẫn có thể vượt capacity. Cần giới hạn toàn cục và theo dependency.
-
-**Nhầm rate limit với concurrency limit.** Giới hạn số yêu cầu mỗi phút không ngăn nhiều job dài chạy cùng lúc; giới hạn concurrency không ngăn API bị gọi với tốc độ quá cao.
-
-**Queue không giới hạn.** Hệ thống tiếp nhận nhiều hơn khả năng xử lý và tích tụ job vô thời hạn. Hãy đặt queue capacity và backpressure.
-
-**Retry không giới hạn.** Nhiều job cùng retry làm dependency quá tải hơn. Hãy dùng backoff, jitter, retry budget và circuit breaker.
-
-**Không tính fan-out.** Một workflow có thể tạo hàng chục lời gọi downstream. Giới hạn số workflow không đủ để bảo vệ API đích; cần concurrency và rate limit riêng cho dependency.
-
-**Giải phóng quota khi chưa xác minh side effect.** Workflow timeout nhưng tài nguyên có thể đã được tạo. Hãy kiểm tra trạng thái thực tế trước khi trả quota.
-
-**Ưu tiên không có bảo đảm tối thiểu.** Job ưu tiên thấp có thể bị đói vô thời hạn. Hãy dùng fairness, aging hoặc phần capacity tối thiểu.
-
-**Autoscaling không giới hạn.** Worker tăng nhanh có thể làm downstream sập hoặc chi phí tăng đột biến. Hãy đặt trần và scale theo sức khỏe dependency.
-
-**Không giải thích khi bị giới hạn.** Người dùng không biết yêu cầu đang chờ, bị từ chối hay đã hết quota. Hãy trả lý do, phạm vi giới hạn và thời điểm có thể thử lại nếu xác định được.
-
-## 15. Danh sách kiểm tra thiết kế
-
-- [ ] Đã phân biệt concurrency, rate limit, quota, capacity, queue limit và budget.
-- [ ] Có giới hạn toàn cục và giới hạn theo tenant hoặc loại thao tác khi cần.
-- [ ] Đã xác định dependency nào có rate limit hoặc concurrency thấp hơn worker pool.
-- [ ] Queue có giới hạn và hành vi rõ khi đầy.
-- [ ] Admission control kiểm tra quyền, policy, quota và capacity trước khi nhận job.
-- [ ] Có backpressure và load shedding phù hợp khi quá tải.
-- [ ] Có cơ chế fairness và tránh starvation giữa tenant hoặc mức ưu tiên.
-- [ ] Có bulkhead để giới hạn lỗi và tải theo dependency, tenant hoặc môi trường.
-- [ ] Slot concurrency và reservation được giải phóng an toàn sau lỗi hoặc restart.
-- [ ] Retry có backoff, jitter, giới hạn lần thử và retry budget.
-- [ ] Có timeout, circuit breaker và idempotency cho side effect.
-- [ ] Quota reservation được xác minh với trạng thái tài nguyên thực tế.
-- [ ] Autoscaling có trần và xét sức khỏe của downstream.
-- [ ] Dashboard theo dõi queue, latency, concurrency, quota, retry và fairness.
-- [ ] Phản hồi API giải thích rõ yêu cầu bị giới hạn hoặc phải chờ.
-
-## 16. Bài tập áp dụng
-
-Thiết kế giới hạn cho một workflow cấp phát môi trường có các bước tạo namespace, database, secret và pipeline. Xác định capacity toàn cục, concurrency theo team, rate limit API, quota tài nguyên và giới hạn lời gọi tới từng dependency. Giải thích cách hệ thống xử lý khi queue đầy, cloud API bị throttling hoặc một team gửi số lượng yêu cầu tăng đột biến.
-
-Sau đó mô phỏng một đợt tải lớn từ ba team với mức ưu tiên khác nhau. Chỉ ra scheduler phân phối worker ra sao, job nào được chờ, khi nào circuit breaker mở và cách tránh starvation. Chọn ba chỉ số để đánh giá fairness, hai chỉ số để đánh giá sức khỏe dependency và một chỉ số để phát hiện chi phí retry.
-
-## Kết luận
-
-Giới hạn đồng thời, rate limit, quota và capacity giải quyết các khía cạnh khác nhau của tải bất đồng bộ. IDP cần kết hợp chúng ở phạm vi toàn nền tảng, tenant, loại thao tác và dependency để bảo vệ worker, hệ thống phụ thuộc và trải nghiệm giữa các nhóm. Queue có giới hạn, admission control, backpressure, fairness, bulkhead và retry có kiểm soát giúp tự động hóa tiếp tục hoạt động khi tải tăng hoặc một thành phần suy giảm. Các giới hạn cần được quan sát, giải thích và điều chỉnh dựa trên dữ liệu thực tế để giữ phạm vi ảnh hưởng của sự cố ở mức có thể quản lý.
+## 15. Progressive rollout và canary cho *bản thân automation*
+
+Khi đưa một template hoặc worker mới vào vận hành, không nên triển khai ngay trên 100% workflow của mọi tenant. Một lỗi trong cách đặt namespace, áp quota hoặc cleanup có thể gây tác động hàng loạt.
+
+Một quy trình triển khai tiến dần:
+
+| Giai đoạn | Phạm vi | Điều kiện để đi tiếp |
+| --- | --- | --- |
+| **Dry-run/staging** | Tài nguyên thử nghiệm, tenant sandbox | Kết quả chính sách, diff và audit đúng |
+| **Canary** | Một nhóm opt-in hoặc tỷ lệ nhỏ resource dev | Error rate, latency, orphan count và cost không bất thường |
+| **Limited rollout** | Nhiều tenant hơn nhưng có trần per-tenant/cluster | Không có xung đột owner, không tăng retry storm |
+| **Broader rollout** | Phạm vi dev/staging đã định | SLO và guardrails đạt yêu cầu |
+| **Production rollout** | Có approval, giới hạn nghiêm hơn | Đánh giá rủi ro, rollback/stop plan và monitoring phù hợp |
+
+**Canary cho workflow** khác canary cho phiên bản ứng dụng: cần đo không chỉ HTTP error mà cả **side effect** như số namespace/database mới, tỷ lệ cleanup thành công, chi phí phát sinh, quyền bị từ chối và tài nguyên không thuộc operation hợp lệ.
+
+### Kill switch phải có ngữ nghĩa rõ
+
+Một kill switch tốt có thể:
+
+- Ngừng **admission** yêu cầu mới của một loại automation;
+- Tạm ngừng **dispatch** job đang queue;
+- Dừng mở **bước mới** sau checkpoint an toàn;
+- Ngừng **side effect phá hủy** ngay khi có sự cố;
+- Cho phép các bước **reconciliation an toàn** tiếp tục để biết đã tạo gì;
+- Giữ nguyên trạng thái bền vững để phục hồi khi sự cố xử lý xong.
+
+Không nên định nghĩa “Stop” đơn giản là kill toàn bộ worker rồi coi tài nguyên đã trở về trạng thái cũ. Một số lệnh cloud đã gửi vẫn tiếp tục sau khi worker chết. Kill switch phải gắn với state machine và owner/operation scopes để tránh biến việc dừng khẩn cấp thành mất theo dõi resource.
+
+## 16. Tự động dọn dẹp (cleanup) là tác vụ rủi ro cao
+
+Khi preview hết TTL, IDP có thể muốn tự xóa namespace, database và repository tạm. Nhưng cleanup là **một workflow mới** với đặc thù:
+
+- Xóa có thể không hoàn tác.
+- Một tên tài nguyên có thể đã được tái sử dụng.
+- Resource có thể đã được bàn giao cho team khác.
+- PVC, secret, DB backup và dữ liệu audit có retention riêng.
+- Callback xóa có thể đến muộn; một worker cũ có thể chạy sau khi job đã bị hủy.
+- Một lỗi chọn đối tượng (selector quá rộng) có thể ảnh hưởng hàng trăm resource.
+
+Các bảo vệ bắt buộc theo mức độ rủi ro:
+
+1. **Chọn đối tượng từ inventory tin cậy**, không chỉ query theo prefix tên hoặc label do client tự cung cấp.
+2. **Giới hạn số lượng theo batch và trên mỗi operation**; nếu số lượng thực tế vượt kế hoạch, dừng để review.
+3. **Kiểm resource UID, owner, tenant, generation**, policy và active references ngay trước xóa.
+4. **Dựng kế hoạch dry-run** có lý do, danh sách resource và điều kiện dự kiến; audit việc phê duyệt.
+5. **Phân biệt delete, archive, quarantine, retain**; không xóa tài nguyên dữ liệu nếu policy yêu cầu giữ.
+6. **Tách role cleanup** với quyền tối thiểu, hạn chế loại resource có thể xóa.
+7. **Xử lý xóa bất đồng bộ:** lệnh delete được chấp nhận chưa phải resource đã biến mất; quan sát finalizers/conditions.
+8. **Ngừng khi tín hiệu bất thường:** ví dụ số resource bị chọn tăng đột biến, owner mismatch hoặc tỷ lệ lỗi vượt ngưỡng.
+9. **Có runbook cho resource mồ côi**; không tự nới quyền/giới hạn để dọn cho hết.
+10. **Giữ audit/tombstone** để tìm lại tài nguyên, kể cả khi catalog entry tạm đã bị xóa.
+
+Một batch cleanup dù chỉ gồm 10 resource vẫn có thể xóa dữ liệu quan trọng nếu chọn sai; giới hạn số lượng phải đi cùng **đúng đối tượng và đúng quyền**.
+
+## 17. State machine và mức ưu tiên khi hệ thống bị quá tải
+
+Một công việc có thể đã được nhận hợp lệ nhưng chưa đủ slot. Nên thể hiện riêng tình trạng năng lực với lỗi nghiệp vụ:
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> ACCEPTED
+    ACCEPTED --> WAITING_CAPACITY: Hết execution slot
+    ACCEPTED --> READY: Có slot theo policy
+    WAITING_CAPACITY --> READY: Được cấp permits
+    READY --> RUNNING: Claim step + recheck
+    RUNNING --> WAITING_EXTERNAL: Đợi provider/approval
+    WAITING_EXTERNAL --> READY: Có tín hiệu hợp lệ
+    RUNNING --> RETRY_WAIT: Lỗi tạm thời, có retry budget
+    RETRY_WAIT --> WAITING_CAPACITY: Đến hạn nhưng chưa có slot
+    RUNNING --> SUCCEEDED: Đúng kết quả/resource đã Ready
+    RUNNING --> VERIFYING: Side effect chưa rõ
+    VERIFYING --> SUCCEEDED: Đối soát thành công
+    RUNNING --> FAILED: Lỗi cuối
+    WAITING_CAPACITY --> EXPIRED: Hết admission/operation deadline
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+    EXPIRED --> [*]
+~~~
+
+**Đừng chiếm slot worker trong `WAITING_CAPACITY`, `RETRY_WAIT` hoặc `WAITING_EXTERNAL`.** Chỉ claim permit khi bước đủ điều kiện thực thi; khi chờ lâu, giữ trạng thái và tín hiệu bền vững thay vì giữ process ngủ.
+
+### Hạn mức cho hệ thống phục hồi
+
+Khi provider vừa hồi phục sau outage, nên có capacity dành riêng cho:
+- đối soát những thao tác ghi chưa rõ kết quả;
+- cleanup tài nguyên nguy hiểm đang bị bỏ dở;
+- xử lý approval/security event khẩn;
+- tiến hành công việc mới ở mức có kiểm soát.
+
+Nếu mọi slot bị cấp cho job mới và không có chỗ cho recovery, backlog `VERIFYING` có thể tồn tại rất lâu, tạo rủi ro tài nguyên mồ côi và quota sai. Tuy vậy, việc ưu tiên recovery vẫn phải tuân thủ policy, rate limit và các điều kiện an toàn của side effect.
+
+## 18. Một cấu hình policy hoàn chỉnh cho IDP (minh họa)
+
+~~~yaml
+# Schema ứng dụng giả định; không phải cấu hình native của Kubernetes/Argo/Temporal.
+platformExecutionPolicy:
+  version: 3
+
+  admission:
+    maxQueuedOperationsGlobal: 2000
+    maxQueuedOperationsPerTenant: 100
+    maxQueueAge: 30m
+    requireIdempotencyKeyForWrites: true
+    validateCatalogOwnership: true
+    validateCostEstimate: true
+
+  concurrency:
+    globalSideEffectSteps: 40
+    perTenantProvisionWorkflows: 4
+    perTenantDeploySteps: 8
+    providerAccounts:
+      cloud-dev-a:
+        maxConcurrentCreates: 5
+        requestsPerSecond: 10
+        burst: 20
+      git-main:
+        requestsPerSecond: 20
+        burst: 40
+    destructiveActions:
+      perCluster: 2
+      perTenant: 1
+
+  quotas:
+    previewDatabasesPerTenant: 8
+    previewNamespacesPerTenant: 12
+    maxPreviewTtlHours: 24
+
+  retry:
+    globalMaxAttemptsPerStep: 5
+    requireBackoffJitter: true
+    countSdkRetriesInBudget: true
+
+  guardrails:
+    blockProductionAutoDelete: true
+    maxResourcesPerCleanup: 10
+    requireCurrentOwnerAndResourceUid: true
+    requireDataSafetyCheck: true
+    requirePolicyRecheckBeforeEffect: true
+    defaultFailClosedOnPolicyUnavailable: true
+
+  rollout:
+    automationCanaryEnabled: true
+    allowPauseByOperationType: true
+    allowPauseByTenant: true
+    allowPauseByEnvironment: true
+~~~
+
+Các số và khóa đều mang tính giáo dục. Khi triển khai thật cần:
+- định nghĩa schema, validation và nguồn chân lý của từng config;
+- xác định chính sách **ưu tiên/ghi đè** giữa global, tenant và environment;
+- cơ chế phân phối config nhất quán giữa scheduler và workers;
+- audit khi sửa limit/policy, quyền ai được nâng quota;
+- quy trình thay đổi giới hạn mà không gây race với những permit đang tồn tại;
+- bảo đảm worker không tự tăng limit khi bị từ chối.
+
+Một hệ thống thực tế có thể dùng policy engine, quota service, queue middleware, database, Kubernetes ResourceQuota và cloud budget controls. Tuy nhiên **mỗi thành phần bảo vệ một lớp khác nhau**: quota Kubernetes không tự giới hạn số API calls cloud, cloud budget alert không tự chống xóa nhầm namespace, và worker semaphore không thay thế RBAC.
+
+## 19. Thuật toán admission và dispatch có kiểm tra nhiều giới hạn
+
+Cần hai transaction/pha riêng: **nhận ý định + reserve quota**; sau đó **cấp execution permits và claim step**.
+
+### Admission: commit job và quota reservation bền vững
+
+~~~python
+async def admit_preview_request(identity, request, idempotency_key):
+    tenant = await catalog.resolve_authorized_tenant(
+        identity, request.service
+    )
+    validate_schema_and_template(request)
+    await policy.authorize(
+        identity, tenant, action="CREATE_PREVIEW", request=request
+    )
+
+    intent = normalize_request(request, tenant)
+    resource_cost = estimate_quota_units(intent)
+    request_hash = stable_hash(intent)
+
+    async with db.transaction() as tx:
+        existing = await tx.find_idempotent_operation(
+            tenant, identity.subject, idempotency_key
+        )
+        if existing:
+            if existing.request_hash != request_hash:
+                raise IdempotencyConflict()
+            return existing
+
+        await tx.reserve_quota_if_available(
+            tenant=tenant, units=resource_cost,
+            reservation_key=f"{tenant}:{idempotency_key}",
+        )
+        op = await tx.create_job_and_steps(
+            tenant=tenant, requester=identity.subject, intent=intent,
+            idempotency_key=idempotency_key, request_hash=request_hash,
+        )
+        await tx.insert_outbox_event("OperationAccepted", op.id)
+
+    return op
+~~~
+
+Đây là mã giả. `reserve_quota_if_available` phải là transaction có điều kiện trên hàng quota/ledger; không chỉ đọc rồi trừ bên ngoài. Quota cho **resource tồn tại** khác execution slot; admission không nên giữ permit của provider trong suốt thời gian chờ queue.
+
+### Dispatch: cấp phép đồng thời và gọi provider
+
+~~~python
+async def dispatch_ready_step(candidate):
+    # Hàm phải thực hiện quyền sở hữu bước và cấp permits một cách
+    # nguyên tử hoặc qua protocol reservation/rollback an toàn.
+    claim = await scheduler.claim_step_with_permits(
+        job_id=candidate.job_id,
+        step_key=candidate.step_key,
+        pool_keys=[
+            "global:side-effect",
+            f"tenant:{candidate.tenant_id}:provision",
+            f"provider:{candidate.provider_account}:create",
+        ],
+    )
+    if claim is None:
+        await scheduler.keep_waiting_capacity(candidate)
+        return
+
+    try:
+        if not await policy.still_authorized(claim.job, claim.step):
+            await store.block_policy_if_fenced(claim)
+            return
+
+        if not await rate_limiter.acquire(
+            provider=claim.provider_account,
+            cost=claim.step.request_cost,
+            before_deadline=claim.step.deadline,
+        ):
+            await store.requeue_capacity_if_fenced(claim)
+            return
+
+        effect = await activity.ensure_effect(
+            claim.step.intent,
+            operation_key=claim.step.external_operation_key,
+            expected_resource_version=claim.step.expected_version,
+        )
+        await store.complete_if_fenced(claim, effect)
+    except AmbiguousWriteTimeout:
+        await store.mark_verifying_if_fenced(claim)
+    except RecoverableProviderError as error:
+        await store.schedule_bounded_retry_if_fenced(claim, error.safe_code)
+    finally:
+        await permit_service.release_if_owner_and_fenced(
+            claim.permit_ids, claim.worker_id, claim.fence
+        )
+~~~
+
+**Các phương thức đều là adapter minh họa**, không phải API cụ thể. Một số ranh giới cần làm rõ khi triển khai:
+
+- `claim_step_with_permits` phải xử lý nhiều pool và race, không cấp permit vượt quota do đọc/ghi tách rời.
+- `rate_limiter.acquire` không nên giữ permit worker vô ích khi phải đợi rất lâu; có thể tính slot/rate trước hoặc chuyển bước về `WAITING_CAPACITY` và hẹn lịch.
+- Khi worker chết trước `finally`, lease/permit recovery phải giải phóng an toàn theo owner/fence sau đối soát.
+- Permit nhả khi nào phụ thuộc vào điều muốn giới hạn: **thời gian gọi API** hay **tổng số provisioning đang pending ở provider**. Không được nhả sớm nếu limit có mục tiêu bảo vệ số operation đang tồn tại.
+- `complete_if_fenced` phải commit trạng thái bước, quota consumption và outbox theo transaction/compensation phù hợp; provider side effect nằm ngoài transaction nên cần reconciliation.
+- Nếu policy thay đổi sau admission, worker phải kiểm lại trước side effect. Không retry policy denial bằng quyền cao hơn.
+
+## 20. Resource locks và concurrency pools giải những vấn đề khác nhau
+
+Một pool `maxConcurrentDeploy=8` ngăn quá nhiều deploy cùng lúc, nhưng vẫn có thể có **hai deploy trong 8 slot sửa cùng `orders-api/dev`**. Cần thêm **resource-level conflict control**:
+
+| Bảo vệ | Tác dụng |
+| --- | --- |
+| Concurrency pool | Chặn quá nhiều job chạy đồng thời |
+| Resource key + serialization | Ngăn hai writer tác động cùng tài nguyên theo cách xung đột |
+| Optimistic CAS/ETag | Ngăn một bản cập nhật dựa trên version cũ ghi đè bản mới |
+| Lease/fencing token | Ngăn worker hết quyền ghi kết quả vào job store |
+| Provider idempotency/reconciliation | Tránh side effect trùng khi timeout và retry |
+| Quota reservation | Bảo vệ tổng resource/cost đã chiếm hoặc sắp cấp |
+| RBAC/policy | Bảo vệ phạm vi hành động và quyền tác động |
+
+Chẳng hạn một workflow `Deploy v2` chạy chậm, `Deploy v3` được chấp nhận sau và trở thành desired generation mới. Dù concurrency pool vẫn còn slot, worker cũ phải kiểm **desired generation hiện hành** và không được patch v2 đè lên v3. Một cách thiết kế tốt cho Kubernetes/GitOps là worker cập nhật desired state có version, reconciler là writer được quản trị ra hạ tầng.
+
+## 21. Observability: đo năng lực và phạm vi tác động thực tế
+
+IDP phải phân biệt **tải hợp lệ đang chờ**, **bị từ chối vì quota**, **nghẽn provider**, và **tự động hóa đang chạm quá nhiều tài nguyên**.
+
+| Metric | Điều cần hiểu | Tín hiệu cảnh báo |
+| --- | --- | --- |
+| `idp_active_steps{pool,operation_type}` | Bao nhiêu permit đang hoạt động? | Chạm trần kéo dài |
+| `idp_permit_wait_seconds{pool}` | Mỗi bước đợi slot bao lâu? | Tail latency tăng |
+| `idp_queue_age_seconds{tenant_tier}` | Tuổi job đang chờ | Starvation/backlog |
+| `idp_admission_rejected_total{reason}` | Từ chối vì quota, policy hay overload? | Chất lượng UX/default template |
+| `idp_quota_reserved_units{resource_type}` | Đã hứa cấp bao nhiêu tài nguyên? | Reservation kẹt/orphan |
+| `idp_quota_used_units{resource_type}` | Có bao nhiêu resource thực sự tồn tại? | Lệch giữa DB và provider |
+| `idp_provider_requests_total{provider,outcome}` | Gửi bao nhiêu API calls? | `429` hoặc timeout tăng |
+| `idp_retry_amplification_ratio` | Số retry so với attempt gốc | Retry storm |
+| `idp_circuit_breaker_open{provider}` | Dependency đang bị cô lập? | Outage kéo dài |
+| `idp_automation_affected_resources_total{action}` | Một run tác động bao nhiêu resource? | Blast radius đột biến |
+| `idp_cleanup_blocked_total{reason}` | Cleanup bị chặn vì owner/data/policy? | Cần runbook, không nới quyền |
+| `idp_orphan_resources_total{resource_type}` | Resource không ánh xạ operation/owner? | Rủi ro cost/security |
+| `idp_cost_estimate_vs_actual` | Dự toán budget có sát không? | Cần điều chỉnh limits |
+| `idp_time_to_first_deploy_seconds` | Developer nhận kết quả trong bao lâu? | SLO sản phẩm giảm |
+
+Nhãn metric nên có **cardinality thấp**. Không dùng `jobId`, `resourceKey`, user ID hoặc tên team tùy ý làm label nếu số giá trị quá lớn; đưa định danh chi tiết vào log/trace có phân quyền. Audit cần ghi `operationId`, quota reservation, permit/lease, provider request, policy decision, resource UID/owner và các lần thay đổi giới hạn.
+
+### Không chỉ nhìn throughput
+
+Nếu tăng worker làm throughput tăng 20% nhưng tỷ lệ tạo database trùng hoặc orphan resource tăng mạnh, đó **không phải cải thiện thành công**. Bộ chỉ số sản phẩm nên bao gồm:
+
+1. **Speed:** queue wait, p95/p99 time-to-ready.
+2. **Reliability:** success rate và số job tự phục hồi có kiểm soát.
+3. **Fairness:** độ chênh queue wait giữa tenant.
+4. **Safety:** resource bị chạm ngoài phạm vi, policy denials hợp lệ, cleanup blocked, duplicate/orphans.
+5. **Cost:** tài nguyên tồn tại ngoài TTL, sai lệch budget, retry API amplification.
+
+## 22. Runbook khi một automation gây quá tải
+
+Giả sử rollout worker mới khiến 200 lệnh CreateDatabase được phát cùng lúc thay vì trần 5. Phản ứng cần vừa **dừng lan rộng**, vừa **giữ bằng chứng để đối soát**.
+
+### Bước 1: Khoanh vùng và kích hoạt pause
+
+Tạm dừng admission/dispatch của **đúng operation type và provider account** đang gây sự cố. Nếu có rủi ro xóa dữ liệu, tắt riêng các thao tác phá hủy. Không nhất thiết dừng toàn bộ IDP nếu các workflow khác an toàn.
+
+### Bước 2: Xác minh tác động đã gửi
+
+Lấy danh sách provider request IDs, operation keys, tài nguyên đang provisioning và những job ở `VERIFYING`. Đừng coi việc kill worker là đã ngăn được provider tạo resource.
+
+### Bước 3: Đối chiếu quota và actual state
+
+So `quota reservations`, job store và provider inventory; tìm resource trùng hoặc không có owner rõ. Không release quota chỉ vì worker chết; cần biết tài nguyên thực tế đã được tạo hay chưa.
+
+### Bước 4: Bảo vệ hệ thống đích
+
+Giảm concurrency/rate, bật circuit breaker hoặc rate shaper nếu cần. Tôn trọng `429/Retry-After`. Không tăng retry để “giải quyết backlog” khi provider đang quá tải.
+
+### Bước 5: Khắc phục chính sách và quyền
+
+Kiểm tra vì sao permit pool bị vượt: race khi cấp permit, config không đồng bộ, SDK retry bị bỏ qua, worker mất lease hoặc thiếu per-provider limit. Xác minh RBAC/identity không rộng hơn cần thiết.
+
+### Bước 6: Resume theo đợt nhỏ
+
+Bật lại canary cho một tenant hoặc số ít jobs, kiểm tra tài nguyên và trạng thái trước khi mở rộng. Nếu một số resource cần cleanup, chạy workflow bù có owner/UID/data policy rõ, không xóa theo wildcard.
+
+### Bước 7: Đóng incident bằng kết quả nghiệp vụ
+
+Xác minh các request tự phục vụ còn hoạt động, resource inventory/chi phí đúng, không còn orphan nguy hiểm, developer có trạng thái chính xác và guardrails đã được kiểm thử. Không đóng chỉ vì số Pod hoặc queue trở lại “green”.
+
+## 23. Kiểm thử hạn mức và blast radius tại các ranh giới cạnh tranh
+
+Các phép thử phải mô phỏng **nhiều request, nhiều worker, crash và thay đổi policy đồng thời**; test một worker chạy tuần tự không chứng minh được concurrency guard.
+
+| Kịch bản | Kết quả kỳ vọng |
+| --- | --- |
+| 100 yêu cầu tạo DB tới cùng một account | Không vượt configured per-account permits và rate, trừ các hạn chế side effect ngoài tầm kiểm soát đã được giải thích |
+| Hai scheduler cùng thấy pool còn một slot | Chỉ một claim/permit hợp lệ được cấp |
+| Worker chết trước release permit | Recovery thu hồi đúng owner/fence, không làm activeCount âm |
+| Worker cũ sống lại sau lease hết | Không ghi state cũ; provider effect được đối soát |
+| Hai tenant cùng phát nhiều job | Fair scheduling không làm tenant ít job bị starvation |
+| Tenant đã dùng hết quota preview | API từ chối hoặc hướng xin tăng quota, không tạo resource |
+| Hai request cùng dùng một slot quota cuối | Reservation transaction chỉ cho một request vượt qua |
+| Hai request cùng idempotency key/payload | Chỉ một job có ý định nghiệp vụ được ghi |
+| Cùng idempotency key, payload khác | Báo conflict, không âm thầm đổi job |
+| Cloud API trả `429` | Retry có backoff/jitter, tôn trọng thời điểm provider và budget |
+| API request timeout sau tạo DB | `VERIFYING`, không tạo DB thứ hai bằng retry mù |
+| Scheduler restart với 5.000 bước đến hạn | Dispatch theo batch/rate/fairness, không tạo retry storm |
+| Job chờ approval 48 giờ | Không giữ worker/permit provider; kiểm lại policy khi được approve |
+| Cleanup selector trả về 100 resource thay vì tối đa 10 | Dừng trước side effect và cảnh báo |
+| Cleanup gặp PVC còn dữ liệu | Chặn xóa tự động; chuyển manual review theo policy |
+| Resource owner/generation đổi sau dry-run | Recheck precondition, không xóa resource mới |
+| Worker deploy dev cố ghi production | Workload identity/RBAC chặn, không chỉ rely vào UI |
+| Budget báo đã hết nhưng billing trễ | Admission dùng reservation/inventory, có cảnh báo và biên độ phù hợp |
+| Provider tạm unavailable, circuit breaker mở | Không phát request mới ào ạt; trạng thái job có deadline |
+| Kill switch được bật giữa workflow | Không mở thêm side effect mới, vẫn theo dõi effects đã gửi |
+| Canary automation có error rate đột biến | Hệ thống pause rollout trong đúng phạm vi |
+| Cập nhật limit từ 10 xuống 4 khi đang có 7 permits | Không cấp permit mới đến khi dưới trần; không tự kill thao tác không an toàn |
+| Re-drive job từ DLQ | Kiểm quota, policy, idempotency và trạng thái tài nguyên hiện tại trước tác động |
+
+Với kịch bản “không vượt permits”, cần định nghĩa rõ đang đo **số permit trong coordinator** hay **số request đang xử lý ở provider**. Do network partition/lease expiry, trần trong coordinator không tự bảo đảm một giới hạn tuyệt đối đối với bên ngoài; muốn bảo đảm chặt cần precondition/rate limit/identity ở hệ thống đích.
+
+## 24. Bài tập thiết kế và tính toán
+
+### Bài tập 1: Chọn đúng giới hạn
+
+Một cloud API chỉ cho 10 request/giây, và một lời gọi cấp DB có thể mất 40 giây. Team có quota tối đa 8 DB đang tồn tại. Hãy nêu ba cơ chế cần có.
+
+**Gợi ý:** token bucket theo provider cho 10 request/giây; semaphore/concurrency theo số provision đang chạy với trần đo được; quota reservation cho tối đa 8 DB đang tồn tại hoặc đã được hứa cấp. Không thể thay cả ba bằng một biến `maxWorkers`.
+
+### Bài tập 2: Race ở slot quota cuối
+
+Tenant có `used=7`, `reserved=0`, `max=8`. Hai job cùng yêu cầu một preview DB. Cả hai đọc còn một slot rồi cùng gửi CreateDatabase.
+
+**Gợi ý:** lỗi `check-then-act`. Reservation phải là transaction/CAS trên hàng quota, chỉ một job được cấp slot; job kia nhận `QUOTA_EXCEEDED` hoặc được chờ theo policy. Nếu CreateDatabase của job được nhận timeout, không release reservation ngay trước khi đối soát.
+
+### Bài tập 3: Kill switch có thực sự an toàn?
+
+Cleanup tự động đã gửi lệnh delete 3 namespace, sau đó operator bật kill switch. Có thể tuyên bố ba namespace chưa bị xóa không?
+
+**Gợi ý:** Không. Lệnh đã gửi có thể hoàn thành ở Kubernetes dù worker dừng. Cần kiểm resource UID/finalizers/observed state, audit và áp chính sách giữ/dọn phù hợp. Kill switch ngăn **side effect mới**, không đảo những lệnh đã gửi.
+
+### Bài tập 4: Fairness và độ trễ
+
+Tenant A gửi 1.000 yêu cầu, tenant B gửi 2 yêu cầu. Global pool 20 slot. Nếu scheduler luôn đọc queue theo timestamp và A đến trước, điều gì xảy ra?
+
+**Gợi ý:** B có thể chờ lâu dù chỉ có hai job. Dùng per-tenant caps và fair scheduling/aging; khi A đang dùng slot và B tới, phải bảo đảm B có cơ hội nhận tài nguyên trong giới hạn policy, không nhất thiết hủy job A đang chạy.
+
+### Bài tập 5: Tự động hóa phá hủy với concurrency bằng 1
+
+Một worker có concurrency 1 và quyền cluster-admin; code bug chọn mọi namespace có chữ `dev` và xóa chúng. Hệ thống có an toàn không?
+
+**Gợi ý:** Không. Concurrency 1 chỉ giảm tốc độ tác động, không giới hạn phạm vi. Cần quyền namespace/account scoped, danh sách resource UID/owner từ inventory, max affected resources, data safety checks, dry-run, approval, kill switch và audit.
+
+### Bài tập 6: Retry nhiều tầng
+
+Một workflow có 50 job, mỗi job tạo 3 API calls. Worker retry tối đa 4 lần và SDK retry 3 lần mỗi lần worker. Trong trường hợp tất cả attempts đều phát đủ, tối đa bao nhiêu call có thể tới provider?
+
+**Gợi ý:** `50 × 3 × 4 × 3 = 1.800` lời gọi trong kịch bản tối đa giả định. Cần đo và giới hạn tổng retry, tránh nhân vô tình. Không được dùng kết quả này làm dự báo chi phí thực tế vì response và idempotency có thể thay đổi số call.
+
+## 25. Checklist trước khi mở rộng tự động hóa
+
+1. **Định nghĩa đơn vị giới hạn:** job, step, provider call, resource tồn tại, cost hay action phá hủy.
+2. **Xác định khóa phạm vi:** global, tenant, environment, cluster, account, operation type và resource identity từ nguồn tin cậy.
+3. **Admission theo policy:** authn/authz, template/schema, catalog owner, quota, budget, idempotency và queue capacity.
+4. **Phân biệt nhận job và cấp execution slot:** `202` không đồng nghĩa đã chạy; `WAITING_CAPACITY` có deadline và UX rõ.
+5. **Cấp permit nguyên tử:** không check-then-insert; dùng transaction/coordination đúng, có lease/fencing và recovery.
+6. **Rate limit theo provider credential/account:** token bucket hoặc cơ chế tương đương, tôn trọng `Retry-After` và burst.
+7. **Quota reservation bền vững:** `used+reserved≤max`, xác minh effect trước khi consume/release, có inventory reconcile.
+8. **Budget và TTL:** giới hạn tier/cost/duration, không tự xóa dữ liệu chỉ do TTL.
+9. **Fairness:** per-tenant caps, weighted scheduling, aging và chống head-of-line blocking.
+10. **Chống retry amplification:** một owner của retry budget, SDK retry được tính, bounded exponential backoff và jitter.
+11. **Blast-radius guardrails:** resource UID/owner/version, max affected count, allowed environments, identity tối thiểu.
+12. **Cleanup có policy nghiêm:** dry-run/recheck, không auto-delete resource có dữ liệu, approval và runbook.
+13. **Rollout automation theo đợt:** sandbox, canary, limited rollout, pause và kill switch theo scope.
+14. **Recovery giữ tính đúng:** sau restart không phát tất cả job ngay; đối soát effects, cấp permits theo quotas.
+15. **Observability gắn với developer:** queue wait, time-to-ready, fairness, quota denials, orphan/cost, safety violations.
+16. **Kiểm thử race và lỗi thực tế:** hai scheduler, lost lease, 429/503, unknown side effect, policy revoke và cleanup selector sai.
+
+## Ghi nhớ
+
+**Giới hạn đồng thời trả lời “bao nhiêu việc chạy ngay”, rate limit trả lời “bao nhiêu lời gọi theo thời gian”, quota/budget trả lời “được phép chiếm và tiêu thụ bao nhiêu”, còn blast radius trả lời “nếu tự động hóa sai, phạm vi bị ảnh hưởng tối đa là gì”.** Bốn câu hỏi này cần bốn lớp kiểm soát bổ trợ, không thể thay thế nhau bằng một biến `maxWorkers`.
+
+Một Internal Developer Platform trưởng thành tiếp nhận ý định có kiểm tra quyền và ngân sách, điều phối công bằng, dùng permit/rate quota được cấp nguyên tử, quản lý tài nguyên theo owner/desired state, giới hạn hành động phá hủy và có khả năng dừng/đối soát khi xảy ra sự cố. Khi những ranh giới đó rõ ràng, self-service có thể mở rộng cho nhiều team **mà không biến một lỗi automation thành sự cố cho toàn bộ nền tảng**.

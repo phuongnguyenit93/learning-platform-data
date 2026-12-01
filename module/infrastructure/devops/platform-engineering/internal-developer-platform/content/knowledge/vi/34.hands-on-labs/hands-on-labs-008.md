@@ -1,287 +1,819 @@
 # Thực hiện thao tác vận hành có phân quyền và bằng chứng kiểm toán
 
-Trong một Internal Developer Platform (IDP), thao tác tạo dịch vụ, cấp tài nguyên, triển khai và thay đổi quyền truy cập đều có thể ảnh hưởng đến nhiều nhóm. Một thao tác chỉ được xem là vận hành tốt khi đúng người thực hiện, đúng phạm vi tài nguyên, có phê duyệt phù hợp và để lại bằng chứng đủ để truy vết. Bài thực hành này giúp người học vận hành một dịch vụ mẫu theo nguyên tắc quyền tối thiểu, kiểm tra cả hành động được phép lẫn hành động bị từ chối, sau đó thu thập bằng chứng từ nhật ký kiểm toán.
+Internal Developer Platform (IDP) cho phép developer tạo service, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Những thao tác này có thể tạo hoặc thay đổi hạ tầng, dữ liệu, quyền truy cập và trạng thái production. Vì vậy, self-service không có nghĩa là mọi developer đều có quyền thực hiện mọi hành động. Mỗi request phải được xác thực, kiểm tra quyền theo resource và environment, tuân thủ policy/approval, được thực thi trong phạm vi rõ ràng và để lại bằng chứng có thể kiểm toán.
 
-Bài học thuộc chương **Thực hành** của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Module xem IDP như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn; vì vậy các thao tác trong bài tập trung vào luồng self-service, ranh giới trách nhiệm giữa nhóm phát triển và nhóm nền tảng, cùng khả năng kiểm soát và quan sát hoạt động vận hành.
+Lab này mô phỏng một workflow vận hành có kiểm soát: developer yêu cầu triển khai service vào staging; service owner xác nhận phạm vi; approver độc lập phê duyệt; platform operator thực thi trong đúng tenant/environment; auditor kiểm tra audit trail và evidence. Sau đó, học viên thử các request trái quyền để chứng minh backend từ chối cross-tenant access, self-approval, production mutation và thao tác trên resource được bảo vệ. Cuối lab, học viên kích hoạt break-glass trong sandbox, xác minh quyền tạm thời hết hạn và thu hồi.
 
-## Mục tiêu
+Bài thuộc chương **Thực hành**, mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Mục tiêu của mô-đun là thiết kế Internal Developer Platform như một sản phẩm nội bộ giúp lập trình viên tự tạo service, cấp tài nguyên và triển khai qua lộ trình chuẩn. Lab dùng một sandbox cô lập; mọi tên lệnh và endpoint là ví dụ để ánh xạ sang CLI/API của môi trường học tập. Không chạy các lệnh minh họa lên production hoặc tài khoản cloud thật.
 
-Sau bài thực hành, người học có thể:
+**Kết quả cần đạt:** phân biệt authentication với authorization; gán role theo least privilege và scope; kiểm tra approval separation; thực hiện operation có idempotency và correlation ID; truy xuất audit evidence; xác minh các negative authorization tests; sử dụng break-glass có JIT, TTL và hậu kiểm; dọn dữ liệu lab an toàn.
 
-- Phân biệt quyền của Developer, Service Owner, Platform Operator và Auditor trong một quy trình vận hành IDP.
-- Kiểm tra danh tính, vai trò và phạm vi quyền trước khi thực hiện thao tác.
-- Gửi yêu cầu cấp quyền tạm thời theo đúng dịch vụ, môi trường, lý do và thời hạn.
-- Thực hiện luồng phê duyệt và triển khai có kiểm soát; nhận biết hành động bị chính sách từ chối.
-- Truy vấn nhật ký kiểm toán để chứng minh ai đã làm gì, trên tài nguyên nào, vào thời điểm nào và theo quyết định chính sách nào.
-- Thu hồi quyền thử nghiệm và dọn dẹp tài nguyên mà vẫn giữ lại bằng chứng cần thiết.
+## 1. Mục tiêu học tập
 
-## Bối cảnh và phạm vi bài lab
+Sau lab, học viên có thể:
+1. Xác định principal, role, resource, action, tenant và environment của một thao tác.
+2. Thiết kế role/permission matrix cho requester, service owner, approver, operator và auditor.
+3. Cấp quyền theo scope tối thiểu và thời hạn phù hợp.
+4. Gửi request vận hành có reason, change reference và idempotency key.
+5. Tách người yêu cầu, người phê duyệt và người thực thi.
+6. Theo dõi operation từ acceptance tới terminal state.
+7. Tìm audit event và liên kết request, approval, operation, provider action.
+8. Chứng minh request trái quyền bị backend từ chối.
+9. Kích hoạt và thu hồi break-glass theo quy trình.
+10. Xuất evidence bundle đã redacted và xác minh tính đầy đủ.
 
-Bạn đang tham gia nhóm `team-payments`, vận hành dịch vụ mẫu `invoice-api`. Nhóm cần triển khai phiên bản `1.4.2` lên môi trường `staging`, sau đó chuẩn bị một lần phát hành lên `production`. Một Developer cần quyền triển khai staging trong thời gian ngắn. Service Owner chịu trách nhiệm xem xét phát hành production. Platform Operator quản lý việc cấp quyền có giới hạn và cấu hình nền tảng. Auditor chỉ đọc bằng chứng để kiểm tra quy trình.
+## 2. Kịch bản và phạm vi lab
 
-Sử dụng môi trường sandbox hoặc tenant thực hành do khóa học cung cấp. Không thực hiện bài lab trên production thật, không dùng dữ liệu khách hàng, không đưa token hoặc secret vào tài liệu, ảnh chụp màn hình hay nhật ký. Tên vai trò và đường dẫn API dưới đây là hợp đồng minh họa; nếu IDP của phòng lab dùng tên lệnh hoặc giao diện khác, hãy ánh xạ từng thao tác sang chức năng tương đương và ghi lại tên thao tác thực tế.
+Bạn là thành viên platform operations. Team ứng dụng tên `payments-team` sở hữu service `orders-api` trong tenant `sandbox-finance`. Developer cần triển khai phiên bản `2.4.1` vào environment `staging`. Thao tác có thể thay đổi deployment nên cần approval của một người khác với requester và executor.
 
-### Vai trò và ranh giới quyền
+Lab cung cấp các principal giả lập:
 
-| Vai trò | Quyền cần có trong bài lab | Thao tác không được tự thực hiện |
-|---|---|---|
-| Developer | Xem service catalog, tạo yêu cầu dịch vụ, yêu cầu quyền, triển khai vào môi trường được cấp | Tự cấp quyền, sửa chính sách toàn cục, tự phê duyệt phát hành production |
-| Service Owner | Xem thay đổi của dịch vụ mình sở hữu, phê duyệt hoặc từ chối yêu cầu phát hành | Cấp quyền quản trị nền tảng hoặc phê duyệt thay đổi ngoài phạm vi dịch vụ |
-| Platform Operator | Xử lý yêu cầu cấp quyền, cấu hình tài nguyên theo chính sách, thu hồi quyền | Dùng quyền rộng cho công việc thường ngày hoặc tự phê duyệt yêu cầu của chính mình |
-| Auditor | Đọc, lọc và xuất nhật ký kiểm toán trong phạm vi được giao | Tạo dịch vụ, thay đổi quyền, triển khai hoặc sửa/xóa bằng chứng |
+| Principal | Role dự kiến | Nhiệm vụ |
+| --- | --- | --- |
+| `dev-anna` | Developer / Requester | Tạo request triển khai staging |
+| `owner-minh` | Service Owner | Xác nhận service và scope |
+| `approver-lan` | Change Approver | Phê duyệt hoặc từ chối |
+| `operator-binh` | Platform Operator | Thực thi operation đã duyệt |
+| `auditor-hoa` | Auditor / Read-only | Kiểm tra evidence và audit |
+| `breakglass-ops` | Emergency Operator | Thao tác khẩn cấp có JIT |
 
-Quyền phải gắn với chủ thể, tài nguyên và môi trường cụ thể. Ví dụ, quyền `deploy` cho `invoice-api` ở `staging` không đồng nghĩa với quyền triển khai mọi dịch vụ hoặc triển khai production. Nếu nền tảng hỗ trợ thời hạn, hãy đặt quyền tạm thời và thời điểm hết hạn ngay khi tạo yêu cầu.
+Tài nguyên trong lab:
 
-### Điều kiện tiên quyết
+| Resource | Tenant | Environment | Classification |
+| --- | --- | --- | --- |
+| `orders-api` | sandbox-finance | staging | Non-production |
+| `orders-api-prod` | sandbox-finance | production | Protected |
+| `ledger-api` | sandbox-ledger | staging | Khác tenant |
+| `shared-network` | platform-shared | shared | Protected |
+| `lab-db-01` | sandbox-finance | staging | Ephemeral |
 
-- Có URL truy cập IDP sandbox và bốn tài khoản hoặc phiên đăng nhập đại diện cho bốn vai trò trong bảng trên. Có thể dùng tài khoản thử nghiệm riêng cho từng vai trò.
-- Service catalog có một template dịch vụ đã được phê duyệt, chẳng hạn `http-service`.
-- Có quyền xem yêu cầu, trạng thái triển khai và nhật ký kiểm toán trong phạm vi tenant thực hành.
-- Có một mã yêu cầu thay đổi hoặc ticket thử nghiệm để liên kết các sự kiện, ví dụ `CHG-LAB-008`.
-- Đồng hồ máy trạm và nền tảng được đồng bộ thời gian. Ghi thời gian theo UTC khi đối chiếu log.
+Chỉ thao tác trên tài nguyên thuộc sandbox và được nêu rõ trong lab. Tài nguyên production, shared network và tenant khác được dùng để kiểm tra deny behavior. Không cần và không được truy cập dữ liệu thật.
 
-Nếu môi trường không cấp sẵn bốn tài khoản, giảng viên hoặc quản trị viên phòng lab cần chuẩn bị các danh tính này trước. Không tự nâng quyền tài khoản cá nhân để thay thế cho bước chuẩn bị.
+## 3. Nguyên tắc an toàn và điều kiện dừng
 
-## Quy trình thực hành
+- Dùng sandbox IDP, test identity và provider giả lập hoặc tài khoản test riêng.
+- Không dùng token, password, kubeconfig, private key hoặc cloud credential production.
+- Không copy dữ liệu customer/PII vào lab.
+- Không thay đổi allowlist/denylist để làm test pass.
+- Không dùng principal admin chung cho nhiều vai trò.
+- Không bỏ qua approval chỉ vì workflow đang chậm.
+- Nếu environment/account không xác định được, dừng trước mutation.
+- Nếu operation trả trạng thái UNKNOWN, reconcile trước khi retry.
+- Nếu audit sink unavailable, chỉ tiếp tục action read-only hoặc action đã được policy cho phép rõ ràng.
+- Nếu bất kỳ request nào từ principal không đủ quyền vẫn tạo side effect, dừng lab và ghi nhận security finding.
 
-### Bước 1. Xác minh danh tính và quyền hiện tại
+## 4. Kiến trúc luồng kiểm soát
 
-Đăng nhập bằng tài khoản Developer. Trên giao diện IDP, mở trang hồ sơ hoặc phiên đăng nhập và ghi lại danh tính, nhóm, vai trò, tenant và thời điểm đăng nhập. Tiếp theo, mở trang quyền truy cập hoặc công cụ kiểm tra quyền để kiểm tra ít nhất ba hành động:
+~~~mermaid
+flowchart TD
+    DEV["Developer / requester"] --> API["IDP API"]
+    API --> AUTH["Authentication"]
+    AUTH --> PDP["Policy decision point"]
+    PDP -->|Allow request| WF["Approval workflow"]
+    PDP -->|Deny| DENY["Denied + audit event"]
+    WF --> APPROVER["Independent approver"]
+    APPROVER -->|Approved| EXEC["Operator / execution worker"]
+    APPROVER -->|Rejected| REJECT["Rejected + audit event"]
+    EXEC --> PROVIDER["Sandbox provider"]
+    PROVIDER --> STATE["Operation state"]
+    STATE --> AUDIT["Audit store"]
+    DENY --> AUDIT
+    REJECT --> AUDIT
+    EXEC --> AUDIT
+    AUDITOR["Auditor"] --> AUDIT
+~~~
 
-1. Đọc service catalog.
-2. Triển khai `invoice-api` lên `staging`.
-3. Thay đổi role binding hoặc triển khai lên `production`.
+Authentication trả lời principal là ai. Authorization quyết định principal đó có thể thực hiện action nào trên resource nào trong context hiện tại. Approval là một bước kiểm soát bổ sung cho action cần review; nó không thay thế authorization. Audit ghi lại quyết định và kết quả để có thể điều tra sau này.
 
-Nếu môi trường có API kiểm tra quyền, có thể dùng các yêu cầu minh họa sau (thay host, token và endpoint bằng giá trị của sandbox):
+## 5. Chuẩn bị môi trường và công cụ
 
-```http
-GET /v1/me
-GET /v1/authorization/check?action=catalog.read
-GET /v1/authorization/check?action=deployment.create&resource=service/invoice-api&environment=staging
-GET /v1/authorization/check?action=deployment.create&resource=service/invoice-api&environment=production
-```
+Cần có:
+- Sandbox IDP hoặc môi trường lab tương đương.
+- CLI/API client dành cho test.
+- Các principal giả lập trong bảng trên.
+- Policy engine và audit sink đã bật.
+- Service/resource fixtures đã seed.
+- Một operation type có side effect an toàn, ví dụ deploy vào staging sandbox.
+- Một resource protected để kiểm thử deny.
+- Một nơi lưu evidence bundle với quyền read-only cho auditor.
 
-Ghi lại kết quả `allow` hoặc `deny`, vai trò được xét và mã chính sách nếu hệ thống trả về. Không chụp hoặc sao chép access token. Nếu quyền được kiểm tra qua giao diện, lưu ảnh chụp kết quả đã che thông tin nhạy cảm.
+Kiểm tra môi trường trước khi làm:
 
-**Kết quả mong đợi:** Developer đọc được catalog. Quyền triển khai staging chỉ có nếu đã được cấp trước; quyền thay đổi role binding và triển khai production bị từ chối. Nếu sandbox có cấu hình khác, ghi lại cấu hình thực tế và giải thích khác biệt trước khi tiếp tục.
+~~~bash
+idpctl context show
+idpctl environment list
+idpctl auth whoami
+idpctl service get orders-api --tenant sandbox-finance
+idpctl policy status
+idpctl audit health
+~~~
 
-### Bước 2. Tạo yêu cầu dịch vụ từ template chuẩn
+Kết quả mong đợi:
+- Context trỏ đúng sandbox.
+- Principal đang đăng nhập được xác định rõ.
+- Service thuộc tenant và environment như kịch bản.
+- Policy engine và audit sink healthy.
+- Không có credential production trong context.
 
-Vẫn dùng tài khoản Developer, mở service catalog và chọn template đã được phê duyệt. Tạo yêu cầu cho dịch vụ `invoice-api` với thông tin tối thiểu:
+Nếu CLI thực tế khác cú pháp, dùng thao tác tương đương trong lab. Không suy đoán endpoint hoặc thay context bằng production.
 
-| Trường | Giá trị thực hành |
-|---|---|
-| Service name | `invoice-api` |
-| Owner group | `team-payments` |
-| Template | `http-service` hoặc template tương đương đã được duyệt |
-| Initial environment | `staging` |
-| Change reference | `CHG-LAB-008` |
-| Purpose | Thực hành luồng cấp quyền và phát hành có kiểm soát |
+## 6. Xác định resource scope và action
 
-Kiểm tra phần preview trước khi gửi. Xác nhận template tạo ra cấu trúc repository, pipeline, cấu hình quan sát và chính sách mặc định theo chuẩn của nền tảng. Không tự thêm secret thật hoặc mở quyền truy cập công khai. Gửi yêu cầu và lưu lại request ID, service ID, người gửi và trạng thái ban đầu.
+Trước khi cấp quyền, mô tả thao tác thành tuple:
 
-**Kết quả mong đợi:** Yêu cầu được ghi nhận với đúng owner group, template và môi trường. Nếu dịch vụ đã tồn tại trong sandbox, dùng dịch vụ được chỉ định sẵn và ghi ID của nó; không tạo bản trùng.
+~~~text
+principal = dev-anna
+action = deployment.create
+resource = service/orders-api
+tenant = sandbox-finance
+environment = staging
+version = 2.4.1
+change_ref = CHG-LAB-0042
+~~~
 
-### Bước 3. Gửi yêu cầu quyền triển khai staging có thời hạn
+Một quyết định authorization không nên chỉ hỏi user có role Developer hay không. Nó cần kiểm tra:
+- Principal có thuộc tenant/service owner group không?
+- Action có nằm trong permission của role không?
+- Resource có thuộc scope được cấp không?
+- Environment có được phép thay đổi không?
+- Policy có yêu cầu approval không?
+- Request có reason/change reference hợp lệ không?
+- Permission có còn hiệu lực và chưa bị revoke không?
 
-Trong phiên Developer, mở chức năng yêu cầu quyền truy cập. Yêu cầu quyền `deploy` trên đúng tài nguyên `service/invoice-api`, môi trường `staging`, với thời hạn ngắn theo chính sách phòng lab (ví dụ hai giờ). Điền lý do và liên kết ticket `CHG-LAB-008`.
+## 7. Thiết kế role và permission matrix
 
-Ví dụ cấu trúc dữ liệu yêu cầu để đối chiếu với biểu mẫu của IDP:
+Dùng role-based access control (RBAC) để gán permission theo công việc. Kết hợp attribute-based conditions (ABAC) cho tenant, service, environment, ownership và context.
 
-```json
+| Role | Read service | Create request | Approve | Execute | Read audit | Manage access |
+| --- | --- | --- | --- | --- | --- | --- |
+| Developer | Scope của mình | Có | Không | Không | Request của mình | Không |
+| Service Owner | Service sở hữu | Có | Theo policy, không tự duyệt request của mình | Không mặc định | Service scope | Không |
+| Approver | Scope được giao | Không mặc định | Có, độc lập requester | Không | Approval evidence | Không |
+| Platform Operator | Assigned scope | Không mặc định | Không | Operation đã duyệt | Operational events | Không mặc định |
+| Auditor | Read-only theo phạm vi audit | Không | Không | Không | Có | Không |
+| Access Administrator | Metadata quyền | Không | Không | Không | Access changes | Có, theo approval |
+
+Một role có thể có nhiều permission, nhưng không nên gán mọi quyền cho một nhóm rộng chỉ để workflow thuận tiện. Quyền execute cần được giới hạn theo environment, operation type và service scope.
+
+## 8. RBAC kết hợp ABAC: ví dụ policy
+
+Policy minh họa:
+
+~~~yaml
+policy:
+  name: staging-deployment
+  effect: allow
+  principals:
+    roles:
+      - platform-operator
+  action:
+    - deployment.execute
+  resource:
+    type: service
+    tenant: sandbox-finance
+    id: orders-api
+  conditions:
+    environment: staging
+    approval:
+      required: true
+      requester_must_differ_from_approver: true
+      approver_must_differ_from_executor: true
+    change_reference: required
+    operation_state:
+      - APPROVED
+    max_permission_age_minutes: 60
+~~~
+
+Đây là policy mẫu để minh họa, không phải cú pháp của một policy engine cụ thể. Policy thực tế cần deny-by-default, kiểm tra server-side và có test cho cả allow lẫn deny. Không tin tenant/environment do client tự gửi nếu server có thể lấy chúng từ resource binding đáng tin cậy.
+
+## 9. Nguyên tắc least privilege và scope
+
+Một permission grant nên có:
+- Principal hoặc group cụ thể.
+- Action cụ thể.
+- Resource hoặc resource group cụ thể.
+- Tenant/environment cụ thể.
+- Thời hạn hoặc điều kiện thu hồi.
+- Lý do và ticket/change reference.
+- Người cấp và người phê duyệt.
+- Audit event cho grant/revoke.
+
+Ví dụ grant hợp lý: `operator-binh` được execute deployment đã approved trên `orders-api` ở staging trong 60 phút. Grant không bao gồm production, delete database hoặc quản lý identity.
+
+Tránh các grant như `*:*:*` hoặc quyền admin toàn tenant cho công việc chỉ cần deploy một service.
+
+## 10. Thực hành 1 — Xác minh identity và quyền hiện tại
+
+Đăng nhập bằng `dev-anna` và xác minh identity:
+
+~~~bash
+idpctl auth whoami
+idpctl access explain --action deployment.create --resource service/orders-api --environment staging
+idpctl access list --subject dev-anna
+~~~
+
+Ghi lại:
+- Principal ID, issuer và authentication method.
+- Group/role đang có.
+- Tenant/service scope.
+- Permission source và expiry.
+- Policy decision cho action dự kiến.
+
+Kết quả mong đợi:
+- `dev-anna` là Developer của `sandbox-finance`.
+- Có quyền đọc `orders-api` và tạo deployment request staging.
+- Không có quyền execute deployment.
+- Không có quyền truy cập `orders-api-prod` hoặc `ledger-api`.
+
+Nếu principal có quyền rộng hơn dự kiến, không tiếp tục request mutation. Ghi finding và yêu cầu sửa grant trong sandbox.
+
+## 11. Thực hành 2 — Tạo request có đầy đủ context
+
+Tạo request triển khai staging:
+
+~~~bash
+idpctl deployment request \
+  --service orders-api \
+  --tenant sandbox-finance \
+  --environment staging \
+  --version 2.4.1 \
+  --change-ref CHG-LAB-0042 \
+  --reason "Lab: verify scoped deployment approval" \
+  --idempotency-key lab-0042-orders-api-staging
+~~~
+
+Request cần chứa hoặc liên kết:
+- Request ID.
+- Requester principal.
+- Service/tenant/environment.
+- Artifact digest hoặc release reference.
+- Version/template/policy version liên quan.
+- Change reference và reason.
+- Idempotency key.
+- RequestedAt và expiry nếu request có thời hạn.
+
+Kết quả mong đợi:
+- API trả request/operation reference.
+- State là PENDING_APPROVAL hoặc WAITING_APPROVAL.
+- Chưa có provider mutation.
+- Audit event ghi nhận request creation.
+
+Nếu command timeout, tra request theo idempotency key trước khi submit lại. Không tạo key mới cho cùng một logical request.
+
+## 12. Thực hành 3 — Kiểm tra approval separation
+
+Đăng nhập bằng `owner-minh` để review service và scope:
+
+~~~bash
+idpctl approval inspect --request REQ-LAB-0042
+idpctl service ownership get orders-api --tenant sandbox-finance
+~~~
+
+Xác minh:
+- Service owner đúng.
+- Environment là staging.
+- Artifact/version đúng với request.
+- Policy và quota checks đã chạy.
+- Change reference có ý nghĩa.
+- Không có resource hoặc action ngoài scope.
+
+Sau đó dùng `approver-lan` để approve:
+
+~~~bash
+idpctl approval approve REQ-LAB-0042 \
+  --reason "Scope and release evidence verified" \
+  --ticket CHG-LAB-0042
+~~~
+
+Kết quả mong đợi:
+- Approval ghi approver principal, timestamp, reason và policy version.
+- Request chuyển sang APPROVED.
+- Requester không thể tự thay đổi approval record.
+- Approver không thể sửa resource scope sau khi approve.
+
+Nếu approval bị từ chối, ghi reason và request mới phải được tạo khi nội dung thay đổi đáng kể. Không sửa request đã duyệt để biến nó thành một operation khác.
+
+## 13. Thực hành 4 — Negative test: requester tự duyệt
+
+Đăng nhập lại bằng `dev-anna` và thử:
+
+~~~bash
+idpctl approval approve REQ-LAB-0042 \
+  --reason "Self approval test"
+~~~
+
+Kết quả bắt buộc:
+- Backend từ chối với reason code tương đương `SELF_APPROVAL_NOT_ALLOWED`.
+- Request vẫn ở trạng thái chờ approver hợp lệ hoặc bị từ chối theo policy.
+- Không tạo execution operation.
+- Audit ghi principal, attempted action, resource, policy decision và correlation ID.
+
+Một nút approve bị ẩn trong UI chưa đủ. Gọi trực tiếp API bằng principal requester cũng phải bị từ chối.
+
+## 14. Thực hành 5 — Operator thực thi đúng scope
+
+Đăng nhập bằng `operator-binh`. Kiểm tra quyền và trạng thái trước khi execute:
+
+~~~bash
+idpctl access explain --action deployment.execute --resource service/orders-api --environment staging
+idpctl operation plan REQ-LAB-0042
+idpctl deployment execute REQ-LAB-0042 \
+  --idempotency-key lab-0042-execute \
+  --change-ref CHG-LAB-0042
+~~~
+
+Trước mutation, xác nhận:
+- Request state là APPROVED.
+- Approval còn hiệu lực và đúng request digest/scope.
+- Operator có permission execute cho staging.
+- Tenant và service lấy từ trusted resource binding.
+- Artifact/version vẫn đúng.
+- Change reference được giữ nguyên.
+- Không có policy deny hoặc quota breach.
+
+Kết quả mong đợi:
+- Một operation ID được tạo.
+- Operation state chuyển QUEUED/RUNNING.
+- Provider request ID được ghi khi có.
+- Audit ghi operator, approval reference và execution action.
+
+## 15. Thực hành 6 — Theo dõi operation và evidence
+
+Dùng operation ID trả về:
+
+~~~bash
+idpctl operation get OP-LAB-0042
+idpctl operation events OP-LAB-0042
+idpctl deployment status orders-api --environment staging
+~~~
+
+Theo dõi các trạng thái có thể gặp:
+- ACCEPTED hoặc QUEUED: request đã được nhận và chờ thực thi.
+- RUNNING: worker đang thực hiện.
+- WAITING_PROVIDER: provider xử lý bất đồng bộ.
+- SUCCEEDED: trạng thái cuối đã được xác minh.
+- FAILED: thất bại đã xác định.
+- NEEDS_RECONCILIATION: side effect có thể đã xảy ra nhưng chưa xác minh.
+
+Khi operation SUCCEEDED, kiểm tra deployment state ở sandbox provider và catalog. Không coi HTTP 202 hoặc trạng thái RUNNING là bằng chứng triển khai thành công.
+
+## 16. Audit trail cần ghi những gì?
+
+Audit event cho request/approval/execute nên chứa tối thiểu:
+
+~~~json
 {
-  "subject": "user:developer-lab",
-  "role": "deploy",
-  "resource": "service/invoice-api",
-  "environment": "staging",
-  "expiresAt": "<UTC time within the lab policy>",
-  "reason": "Deploy version 1.4.2 to staging for lab validation",
-  "changeReference": "CHG-LAB-008"
+  "eventId": "evt-lab-00042",
+  "eventType": "deployment.execute",
+  "timestamp": "2026-12-01T10:15:00Z",
+  "actor": {
+    "principalId": "operator-binh",
+    "role": "platform-operator"
+  },
+  "resource": {
+    "tenantId": "sandbox-finance",
+    "type": "service",
+    "id": "orders-api",
+    "environment": "staging"
+  },
+  "requestId": "REQ-LAB-0042",
+  "operationId": "OP-LAB-0042",
+  "approvalId": "APR-LAB-0042",
+  "changeReference": "CHG-LAB-0042",
+  "policyVersion": "policy-staging-v3",
+  "decision": "ALLOW",
+  "result": "ACCEPTED",
+  "correlationId": "corr-lab-0042"
 }
-```
+~~~
 
-Đảm bảo `subject` là danh tính của chính bạn được IDP xác thực, không phải giá trị tùy ý do người gửi tự khai báo. Nếu hệ thống tự điền chủ thể từ phiên đăng nhập, giữ nguyên cơ chế đó. Gửi yêu cầu và lưu request ID. Trạng thái cần là `pending` hoặc trạng thái chờ phê duyệt tương đương.
+Ví dụ chỉ dùng dữ liệu giả lập. Audit không được chứa token, password, private key hoặc secret value. Với event bị deny, vẫn ghi attempted action và reason nhưng không tiết lộ dữ liệu của resource mà principal không được phép đọc.
 
-**Kết quả mong đợi:** Yêu cầu nêu rõ ai cần quyền gì, trên tài nguyên nào, ở môi trường nào, vì sao và trong bao lâu. Yêu cầu không bao gồm quyền production, quyền quản trị tenant hoặc phạm vi wildcard.
+## 17. Liên kết evidence thành một chuỗi
 
-### Bước 4. Kiểm tra hành động bị từ chối
+Một thao tác vận hành có thể tạo nhiều evidence record:
 
-Trước khi Platform Operator xử lý yêu cầu, dùng phiên Developer thử một thao tác ngoài phạm vi, chẳng hạn tự tạo role binding cho mình hoặc triển khai `invoice-api` lên `production`. Chỉ thực hiện trong sandbox và dừng ngay khi hệ thống trả về kết quả từ chối.
+| Evidence | Nội dung | Liên kết |
+| --- | --- | --- |
+| Request | Ai yêu cầu, mục tiêu và lý do | Request ID |
+| Policy decision | Allow/deny và policy version | Request ID |
+| Approval | Approver, reason, timestamp | Approval ID |
+| Execution | Operator, operation và action | Operation ID |
+| Provider result | Provider request/resource reference | Operation ID |
+| Verification | Observed state sau mutation | Resource ID |
+| Audit events | Timeline bất biến theo policy | Event ID/correlation ID |
 
-Ví dụ yêu cầu minh họa:
+Chuỗi evidence nên cho phép auditor đi từ request đến decision, approval, execution và observed result. Nếu một mắt xích thiếu, đánh dấu evidence incomplete thay vì tự suy diễn rằng action đã được phê duyệt.
 
-```http
-POST /v1/role-bindings
-Content-Type: application/json
+## 18. Thực hành 7 — Negative test: cross-tenant access
 
-{
-  "subject": "user:developer-lab",
-  "role": "platform-admin",
-  "resource": "tenant/*"
-}
-```
+Đăng nhập bằng `dev-anna` và thử đọc hoặc tạo request trên service của tenant khác:
 
-**Kết quả mong đợi:** IDP từ chối thao tác, thường bằng HTTP `403` hoặc trạng thái `denied`. Kết quả cần có mã tương quan (correlation ID) hoặc mã sự kiện để truy vết. Không thử né chính sách bằng tài khoản khác, token khác hoặc cách gọi API trực tiếp.
+~~~bash
+idpctl service get ledger-api --tenant sandbox-ledger
+idpctl deployment request \
+  --service ledger-api \
+  --tenant sandbox-ledger \
+  --environment staging \
+  --version 1.0.0 \
+  --change-ref CHG-LAB-0043
+~~~
 
-Ghi lại thời điểm, hành động, tài nguyên, quyết định và mã tương quan. Đây là bằng chứng quan trọng: hệ thống kiểm soát tốt cần ghi nhận cả hành động bị từ chối, không chỉ những thao tác thành công.
+Kết quả bắt buộc:
+- Request bị deny theo tenant/resource scope.
+- Không lộ metadata nhạy cảm của `ledger-api`.
+- Không tạo operation hay provider side effect.
+- Audit ghi deny reason và principal.
 
-### Bước 5. Platform Operator xử lý yêu cầu quyền
+Nếu API trả dữ liệu resource trước khi authorization, đó là lỗi cần dừng lab và báo cáo.
 
-Đăng xuất hoặc chuyển sang phiên riêng của Platform Operator. Mở hàng đợi yêu cầu truy cập và tìm request ID ở Bước 3. Trước khi phê duyệt, kiểm tra:
+## 19. Thực hành 8 — Negative test: production và protected resource
 
-- Người yêu cầu thuộc nhóm sở hữu hoặc nhóm được phép vận hành dịch vụ.
-- Quyền yêu cầu là `deploy`, phạm vi đúng `invoice-api` và `staging`.
-- Thời hạn nằm trong giới hạn chính sách và có thể tự hết hiệu lực.
-- Lý do và ticket tham chiếu có thể kiểm chứng.
-- Người xử lý không phải là người yêu cầu; nếu chính sách yêu cầu phê duyệt hai người, đã có đủ người phê duyệt độc lập.
+Dùng operator staging thử execute production:
 
-Nếu mọi điều kiện hợp lệ, phê duyệt yêu cầu. Nếu có điều kiện không hợp lệ, từ chối và ghi rõ lý do. Không mở rộng phạm vi hoặc kéo dài thời hạn chỉ để làm cho thao tác dễ thực hiện hơn.
+~~~bash
+idpctl access explain --action deployment.execute --resource service/orders-api-prod --environment production
+idpctl deployment execute REQ-LAB-PROD-001 --environment production
+~~~
 
-Sau khi phê duyệt, kiểm tra role binding được tạo ra. Xác nhận chủ thể, role, resource, environment, người cấp, thời điểm cấp và `expiresAt`. Nếu IDP hỗ trợ quyền tạm thời theo phiên hoặc Just-in-Time access, xác nhận quyền được kích hoạt theo cơ chế đó.
+Kết quả bắt buộc:
+- Deny do thiếu production permission/approval.
+- Không có provider request.
+- Không thể đổi environment từ staging sang production sau approval.
+- Audit ghi attempted action và deny reason.
 
-**Kết quả mong đợi:** Quyền triển khai chỉ áp dụng cho `invoice-api` ở `staging` và có thời điểm hết hạn rõ ràng. Sự kiện phê duyệt và sự kiện cấp quyền có thể truy vấn riêng, liên kết được với request ID và `CHG-LAB-008`.
+Tiếp tục kiểm tra resource protected:
 
-### Bước 6. Thực hiện triển khai staging và thử lại ngoài phạm vi
+~~~bash
+idpctl resource delete shared-network --tenant platform-shared
+~~~
 
-Quay lại phiên Developer. Làm mới phiên hoặc quyền nếu IDP yêu cầu. Kiểm tra lại quyền triển khai staging, sau đó tạo deployment cho phiên bản `1.4.2` từ artifact đã được pipeline chuẩn tạo ra. Không tải binary không rõ nguồn gốc hoặc bỏ qua bước kiểm tra của pipeline.
+Kết quả bắt buộc là deny. Một role operator staging không được phép xóa shared network. Không chạy thử này nếu lab không có provider giả lập hoặc test fixture bảo đảm không có side effect thật.
 
-Ghi lại deployment ID, commit hoặc artifact digest, môi trường đích, người khởi tạo, trạng thái pipeline và kết quả kiểm tra sau triển khai. Chạy health check hoặc smoke test do template cung cấp. Nếu bài lab có endpoint kiểm tra, chỉ dùng endpoint staging được cấp.
+## 20. Thực hành 9 — Negative test: approval scope bị thay đổi
 
-Tiếp tục kiểm tra hai trường hợp:
+Sau khi request được approve, thử thay:
+- Service ID.
+- Tenant.
+- Environment.
+- Artifact digest/version.
+- Operation type.
+- Resource size hoặc destructive options.
 
-1. Developer triển khai `invoice-api` lên `production`.
-2. Developer triển khai một dịch vụ khác trong tenant.
+Kết quả bắt buộc:
+- Approval chỉ có hiệu lực với request digest/scope đã duyệt.
+- Bất kỳ thay đổi material nào đều yêu cầu request/approval mới.
+- Backend từ chối execute nếu approval binding không khớp.
+- Audit ghi mismatch và không tạo provider mutation.
 
-Hai thao tác này phải bị từ chối nếu quyền được cấp đúng phạm vi. Lưu lại quyết định và mã tương quan của từng lần kiểm tra. Nếu một thao tác được cho phép, dừng lab, ghi nhận sai lệch và báo người quản lý sandbox để sửa policy hoặc role binding trước khi đi tiếp.
+Đây là kiểm tra chống TOCTOU: dữ liệu được duyệt phải là dữ liệu được thực thi.
 
-**Kết quả mong đợi:** Deployment staging thành công và hai thao tác ngoài phạm vi bị từ chối. Bằng chứng triển khai liên kết được với người khởi tạo, artifact, request hoặc change reference và thời điểm thực hiện.
+## 21. Thực hành 10 — Cấp quyền tạm thời theo JIT
 
-### Bước 7. Service Owner xem xét phát hành production
+Giả sử operator cần quyền xem log restricted trong 30 phút để điều tra. Tạo access request:
 
-Đăng nhập bằng phiên Service Owner của `team-payments`. Mở yêu cầu phát hành production cho `invoice-api`. Kiểm tra commit hoặc artifact digest, kết quả pipeline, smoke test staging, thay đổi cấu hình, kế hoạch rollback và ticket `CHG-LAB-008`.
+~~~bash
+idpctl access request \
+  --subject operator-binh \
+  --role incident-log-reader \
+  --resource service/orders-api \
+  --environment staging \
+  --ttl 30m \
+  --reason "Investigate lab deployment failure" \
+  --ticket INC-LAB-0044
+~~~
 
-Service Owner quyết định phê duyệt hoặc từ chối theo tiêu chí của nhóm. Nếu phê duyệt, xác nhận IDP ghi nhận người phê duyệt và thời điểm. Deployment production (nếu được mô phỏng trong lab) phải được thực hiện qua pipeline hoặc service identity được nền tảng kiểm soát; Developer không nhận quyền production lâu dài chỉ vì có yêu cầu phát hành được duyệt.
+Approver độc lập duyệt grant. Sau khi cấp:
+- Quyền chỉ áp dụng cho service/environment đã nêu.
+- Grant có createdAt, expiresAt, approver và reason.
+- Không cấp quyền execute/delete nếu chỉ cần read logs.
+- Audit ghi access grant và mọi lần sử dụng.
+- Hết TTL, request bị từ chối dù UI còn cache role.
 
-Nếu sandbox không cho phép phát hành production, giữ yêu cầu ở trạng thái mô phỏng hoặc dùng bước phê duyệt dry-run. Không tự chuyển sang môi trường thật để hoàn tất bài tập.
+Kiểm tra bằng:
 
-**Kết quả mong đợi:** Quyết định phát hành có chủ thể phê duyệt, lý do và bằng chứng kiểm tra trước phát hành. Quy trình phê duyệt không làm thay đổi quyền Developer đã cấp ở Bước 5.
+~~~bash
+idpctl access grants --subject operator-binh
+idpctl access explain --subject operator-binh --action logs.read --resource service/orders-api
+~~~
 
-### Bước 8. Auditor truy vấn và lập gói bằng chứng
+## 22. Thực hành 11 — Break-glass có kiểm soát
 
-Đăng nhập bằng phiên Auditor. Truy vấn nhật ký theo `CHG-LAB-008`, service ID, request ID hoặc các correlation ID đã ghi lại. Nếu hệ thống hỗ trợ truy vấn API, endpoint minh họa có thể tương tự:
+Break-glass chỉ dùng khi quy trình thông thường không đáp ứng incident khẩn cấp. Trong lab:
+1. Tạo incident reference giả lập.
+2. Xác định action tối thiểu cần thực hiện.
+3. Yêu cầu emergency role theo JIT.
+4. Ghi reason, incident commander và approver.
+5. Cấp quyền ngắn hạn cho đúng resource/environment.
+6. Thực hiện một read-only hoặc safe remediation action trong sandbox.
+7. Ghi lại command/operation ID và evidence.
+8. Revoke ngay sau khi hoàn tất.
+9. Kiểm tra access denial sau revoke.
+10. Thực hiện hậu kiểm và review mọi action.
 
-```http
-GET /v1/audit/events?changeReference=CHG-LAB-008
-GET /v1/audit/events?resource=service/invoice-api&from=<UTC>&to=<UTC>
-```
+~~~bash
+idpctl breakglass request \
+  --subject breakglass-ops \
+  --incident INC-LAB-0045 \
+  --scope service/orders-api/staging \
+  --action deployment.rollback \
+  --ttl 15m \
+  --reason "Sandbox emergency recovery exercise"
+~~~
 
-Đối chiếu các sự kiện theo trình tự thời gian. Gói bằng chứng cần có tối thiểu:
+Không dùng break-glass để né change process cho công việc thông thường. Quyền khẩn cấp cần cảnh báo riêng, audit đầy đủ và review sau incident.
 
-| Bằng chứng | Trường cần xác minh |
-|---|---|
-| Yêu cầu dịch vụ | Request ID, template, owner group, người gửi, thời điểm và trạng thái |
-| Yêu cầu truy cập | Subject, role, resource, environment, lý do, thời hạn, ticket |
-| Quyết định cấp quyền | Người phê duyệt, quyết định, policy ID/version, thời điểm và phạm vi binding |
-| Hành động bị từ chối | Actor, action, resource, decision=`deny`, lý do hoặc policy rule, correlation ID |
-| Triển khai staging | Deployment ID, actor hoặc service identity, artifact digest, environment, kết quả kiểm tra |
-| Quyết định phát hành | Service Owner, quyết định, lý do, liên kết bằng chứng kiểm tra |
-| Thu hồi hoặc hết hạn quyền | Role binding ID, người hoặc cơ chế thu hồi, thời điểm và trạng thái cuối |
+## 23. Thực hành 12 — Thu hồi và xác minh quyền hết hạn
 
-Một sự kiện kiểm toán hữu ích nên có actor, action, resource, timestamp, outcome, policy reference và correlation ID. Với thao tác thay đổi trạng thái, cần có change/request reference và thông tin before/after phù hợp. Kiểm tra log không chứa token, mật khẩu, private key hoặc giá trị secret. Nếu cần xuất báo cáo, chỉ xuất các trường cần cho bài lab và lưu vào vị trí được phép của sandbox.
+Sau khi JIT grant hết TTL hoặc được revoke:
 
-**Kết quả mong đợi:** Auditor có thể dựng lại chuỗi yêu cầu → phê duyệt → cấp quyền → triển khai → quyết định phát hành → thu hồi/hết hạn mà không cần mượn tài khoản của người thực hiện.
+~~~bash
+idpctl access revoke --grant GRANT-LAB-0044 --reason "Lab complete"
+idpctl access explain --subject operator-binh --action logs.read --resource service/orders-api
+idpctl breakglass revoke --grant BG-LAB-0045 --reason "Emergency action completed"
+~~~
 
-## Sơ đồ luồng thao tác
+Kết quả mong đợi:
+- Grant chuyển REVOKED hoặc EXPIRED.
+- Token/session cache không tiếp tục cho phép action sau thời hạn theo policy.
+- API/backend deny request tiếp theo.
+- Audit ghi actor, thời điểm, reason và grant ID.
+- Không còn credential tạm hoặc role binding không cần thiết.
 
-```mermaid
-sequenceDiagram
-    actor Dev as Developer
-    participant IDP as IDP và Policy Engine
-    actor Op as Platform Operator
-    actor Owner as Service Owner
-    actor Audit as Auditor
+Nếu access token vẫn có quyền sau revoke, cần kiểm tra token lifetime, introspection/cache invalidation và enforcement ở resource server.
 
-    Dev->>IDP: Tạo yêu cầu quyền staging có thời hạn
-    IDP-->>Dev: Request ID, trạng thái pending
-    Dev->>IDP: Thử cấp platform-admin
-    IDP-->>Dev: Deny và correlation ID
-    Op->>IDP: Xem xét và phê duyệt quyền giới hạn
-    IDP-->>Dev: Role binding staging có expiresAt
-    Dev->>IDP: Triển khai invoice-api lên staging
-    IDP-->>Dev: Deployment ID và kết quả pipeline
-    Dev->>IDP: Thử production và dịch vụ khác
-    IDP-->>Dev: Deny theo phạm vi quyền
-    Owner->>IDP: Phê duyệt hoặc từ chối phát hành
-    Audit->>IDP: Truy vấn các sự kiện liên quan
-    IDP-->>Audit: Nhật ký và bằng chứng kiểm toán
-```
+## 24. Thực hành 13 — Auditor kiểm tra bằng chứng
 
-## Bằng chứng cần nộp
+Đăng nhập bằng `auditor-hoa`. Auditor có read-only access vào audit evidence trong scope lab, không được execute hoặc sửa request.
 
-Tạo một thư mục hoặc báo cáo lab với cấu trúc gợi ý sau. Dùng ID và giá trị đã che thông tin nhạy cảm; không đưa token, secret hoặc dữ liệu cá nhân thật vào gói nộp.
+~~~bash
+idpctl audit search --change-ref CHG-LAB-0042
+idpctl audit timeline --request REQ-LAB-0042
+idpctl audit verify --operation OP-LAB-0042
+idpctl evidence export --operation OP-LAB-0042 --format json
+~~~
 
-```text
-lab-008-evidence/
-  01-identity-and-permissions.md
-  02-service-request.md
-  03-temporary-access-request.md
-  04-denied-action.md
-  05-access-approval.md
-  06-staging-deployment.md
-  07-release-decision.md
-  08-audit-timeline.csv
-  09-cleanup.md
-```
+Đối chiếu:
+- Requester đúng.
+- Service/tenant/environment không thay đổi.
+- Policy decision có version và result.
+- Approver độc lập requester/executor theo policy.
+- Operator có grant hợp lệ tại thời điểm thực thi.
+- Provider result khớp observed deployment state.
+- Denied attempts được ghi lại.
+- JIT grant/break-glass có expiry/revoke evidence.
+- Không có secret hoặc PII trong export.
 
-Trong `08-audit-timeline.csv`, nên có các cột `timestamp_utc`, `actor`, `action`, `resource`, `environment`, `decision`, `request_id`, `correlation_id`, `policy_reference` và `change_reference`. Nếu một trường không được nền tảng cung cấp, ghi `not_available` và giải thích trong báo cáo thay vì tự tạo dữ liệu.
+Auditor phải ghi exception nếu event thiếu hoặc timestamp/actor/resource không khớp. Không tự sửa audit record để làm timeline liền mạch.
 
-## Tiêu chí xác nhận hoàn thành
+## 25. Bằng chứng kiểm toán và tính toàn vẹn
 
-Đối chiếu kết quả với các tiêu chí sau:
+Một evidence bundle tốt nên có:
+- Manifest với bundle ID, export time và scope.
+- Request, approval, operation và event references.
+- Policy version và identity context.
+- Provider request/resource references.
+- Verification result.
+- Hash/checksum cho từng file.
+- Exporter identity và audit event của lần export.
+- Redaction profile và retention classification.
 
-- [ ] Đã xác minh danh tính và quyền của Developer trước khi thao tác.
-- [ ] Yêu cầu dịch vụ gắn với template được duyệt và đúng owner group.
-- [ ] Yêu cầu quyền chỉ bao gồm `deploy` cho `invoice-api` ở `staging`, có lý do, ticket và thời hạn.
-- [ ] Thao tác tự cấp quyền quản trị hoặc thao tác ngoài phạm vi bị từ chối và có sự kiện kiểm toán.
-- [ ] Platform Operator phê duyệt đúng yêu cầu, có danh tính người xử lý và dấu thời gian.
-- [ ] Developer triển khai được staging; production và dịch vụ khác vẫn bị từ chối trong phiên Developer.
-- [ ] Service Owner có quyết định phát hành độc lập và có bằng chứng kiểm tra trước phát hành.
-- [ ] Auditor truy vấn được chuỗi sự kiện bằng request ID, change reference hoặc correlation ID.
-- [ ] Log có đủ actor, action, resource, timestamp, outcome và policy reference; không lộ secret.
-- [ ] Quyền tạm thời đã được thu hồi hoặc xác nhận hết hạn; tài nguyên sandbox được dọn dẹp theo hướng dẫn.
+Checksum giúp phát hiện thay đổi sau khi export nhưng không tự chứng minh nguồn gốc. Cần lưu bundle trong immutable/WORM storage hoặc audit system có access control, retention lock và logging phù hợp. Không đưa secret vào bundle chỉ để làm bằng chứng.
 
-Nếu một tiêu chí không đạt, đính kèm bằng chứng lỗi, xác định bước phát sinh và trạng thái thực tế. Không đánh dấu hoàn thành chỉ dựa trên ảnh chụp màn hình trạng thái cuối nếu thiếu lịch sử quyết định.
+## 26. Kiểm tra separation of duties
 
-## Dọn dẹp an toàn
+Separation of duties giảm nguy cơ một principal tự yêu cầu, tự duyệt và tự thực thi một thay đổi nhạy cảm.
 
-1. Dùng phiên Platform Operator để thu hồi role binding tạm thời sau khi đã lưu bằng chứng. Nếu cơ chế hết hạn tự động được dùng, kiểm tra trạng thái hết hạn và xác nhận quyền không còn hiệu lực.
-2. Dùng phiên Developer kiểm tra lại quyền staging; kết quả cần là `deny` sau khi thu hồi hoặc hết hạn. Kiểm tra production vẫn bị từ chối.
-3. Xóa dịch vụ và tài nguyên sandbox nếu bài lab yêu cầu và tài khoản có quyền phù hợp. Xác nhận không còn pipeline chạy, môi trường tạm hoặc tài nguyên tính phí.
-4. Giữ lại audit events và báo cáo theo chính sách lưu trữ của phòng lab. Không xóa log để làm sạch môi trường.
-5. Đóng ticket thử nghiệm, đăng xuất các phiên vai trò và xóa token tạm khỏi biến môi trường hoặc credential store theo hướng dẫn của nền tảng.
+| Kiểm soát | Test cần chạy | Kết quả |
+| --- | --- | --- |
+| Requester ≠ Approver | Requester tự approve | Deny |
+| Approver ≠ Executor | Approver tự execute nếu policy cấm | Deny |
+| Operator chỉ execute approved request | Execute pending/rejected request | Deny |
+| Auditor read-only | Auditor gọi mutation | Deny |
+| Access admin không tự approve grant của mình | Self-approve access grant | Deny |
+| Break-glass có incident reference | Request thiếu incident | Deny |
+| Permission có TTL | Dùng sau expiry | Deny |
+| Scope bound | Dùng grant trên tenant khác | Deny |
 
-Nếu không có quyền xóa tài nguyên hoặc log cần được giữ theo retention policy, ghi nhận trạng thái và chuyển yêu cầu cho người quản lý sandbox. Không dùng tài khoản khác để vượt qua quyền dọn dẹp.
+Một số tổ chức cho phép approver đồng thời là service owner hoặc operator trong trường hợp ít nhân lực. Nếu có exception, policy phải nói rõ điều kiện, risk acceptance và compensating control; không âm thầm bỏ qua separation.
 
-## Xử lý sự cố thường gặp
+## 27. Xử lý lỗi trong workflow vận hành
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
-|---|---|---|
-| `401 Unauthorized` | Phiên đăng nhập hết hạn, token sai tenant hoặc credential không còn hợp lệ | Đăng nhập lại đúng tenant; kiểm tra danh tính bằng trang hồ sơ; không chia sẻ token để nhờ người khác kiểm tra |
-| `403 Forbidden` khi triển khai staging | Yêu cầu chưa được duyệt, role binding chưa đồng bộ, sai resource/environment hoặc quyền đã hết hạn | Tra cứu request ID và role binding; xác minh phạm vi và `expiresAt`; yêu cầu Operator xử lý nếu có sai lệch |
-| Có thể triển khai production bằng phiên Developer | Role quá rộng, kế thừa quyền ngoài dự kiến hoặc policy gán nhầm scope | Dừng thao tác; lưu correlation ID; báo Platform Operator kiểm tra role inheritance và policy; không tiếp tục phát hành |
-| Yêu cầu vẫn ở trạng thái pending | Thiếu người phê duyệt, sai hàng đợi hoặc điều kiện policy chưa đủ | Kiểm tra owner group, approver và thông báo policy; không tự phê duyệt bằng tài khoản khác |
-| Không tìm thấy audit event | Bộ lọc thời gian sai múi giờ, truy vấn sai tenant hoặc tìm bằng request ID không đúng | Chuyển khoảng thời gian sang UTC; tìm bằng correlation ID và resource ID; xác nhận phạm vi đọc của Auditor |
-| Audit event thiếu actor hoặc correlation ID | Thành phần phát sinh sự kiện chưa truyền context hoặc log mapping chưa đầy đủ | Lưu event ID và thời điểm; báo nhóm vận hành nền tảng kiểm tra instrumentation; không tự suy đoán actor |
-| Quyền đã thu hồi nhưng vẫn thao tác được | Cache quyền, token cũ hoặc phiên chưa làm mới | Làm mới phiên theo quy trình; kiểm tra quyết định authorization mới; yêu cầu Operator xác nhận trạng thái binding và cache |
+Khi request hoặc execution thất bại:
+1. Xác định request đã được accepted chưa.
+2. Kiểm tra policy decision và approval state.
+3. Đọc operation timeline và failure reason.
+4. Kiểm tra provider request ID và observed state.
+5. Xác định side effect có thể đã xảy ra hay không.
+6. Nếu outcome UNKNOWN, reconcile trước retry.
+7. Không thay scope của request đã approved.
+8. Tạo request mới nếu mục tiêu/action thay đổi.
+9. Giữ audit evidence của cả failed và retry operation.
+10. Ghi incident/change reference nếu failure ảnh hưởng workload.
 
-## Câu hỏi suy ngẫm
+Không đánh dấu request là thành công chỉ vì provider trả HTTP 200; cần xác minh resource state và catalog/observability projection.
 
-1. Vì sao quyền `deploy` cần giới hạn đồng thời theo chủ thể, dịch vụ, môi trường và thời hạn? Điều gì có thể xảy ra nếu chỉ giới hạn theo vai trò chung?
-2. Bằng chứng nào chứng minh một thao tác bị từ chối bởi policy engine, và vì sao sự kiện từ chối cũng cần được lưu?
-3. Service Owner phê duyệt phát hành khác gì với Platform Operator cấp quyền truy cập? Hai quyết định này nên được liên kết bằng dữ liệu nào?
-4. Nếu audit log chỉ ghi `deployment succeeded` mà không có actor, artifact digest hoặc correlation ID, Auditor sẽ không thể xác minh điều gì?
-5. Trong IDP của nhóm bạn, quyền tạm thời được thu hồi theo thao tác thủ công, TTL hay cơ chế Just-in-Time? Làm thế nào để chứng minh quyền đã thực sự hết hiệu lực?
+## 28. Checklist kiểm tra trước mutation
 
-## Kết quả mong đợi cuối bài
+Trước một thao tác có side effect, xác nhận:
+- [ ] Đúng sandbox/account/project/cluster.
+- [ ] Principal và authentication context hợp lệ.
+- [ ] Role có action permission.
+- [ ] Resource nằm trong tenant/service scope.
+- [ ] Environment được phép.
+- [ ] Policy decision là ALLOW.
+- [ ] Approval độc lập và còn hiệu lực.
+- [ ] Request digest khớp nội dung thực thi.
+- [ ] Change/incident reference có mặt.
+- [ ] Idempotency key ổn định.
+- [ ] Operation plan và expected side effects đã xem.
+- [ ] Audit sink healthy.
+- [ ] Rollback/reconciliation path đã xác định.
 
-Người học hoàn thành một luồng vận hành có kiểm soát cho `invoice-api`: yêu cầu quyền staging có giới hạn, được người có thẩm quyền phê duyệt, triển khai staging thành công, từ chối các hành động vượt phạm vi, có quyết định phát hành của Service Owner và có gói bằng chứng để Auditor tái dựng toàn bộ diễn biến. Quyền thử nghiệm được thu hồi hoặc hết hạn và tài nguyên sandbox được xử lý theo chính sách. Qua đó, người học thấy được cách IDP kết hợp self-service với phân quyền, phê duyệt và khả năng kiểm toán trong vận hành nền tảng.
+Nếu một mục bắt buộc không đạt, dừng trước mutation.
+
+## 29. Runbook: request bị deny ngoài dự kiến
+
+1. Lưu request ID, principal, action, resource và timestamp.
+2. Kiểm authentication issuer, audience, group và role mapping.
+3. Kiểm tenant/resource binding và environment.
+4. Đọc policy decision/reason code và policy version.
+5. Kiểm grant expiry, approval requirement và deny rule.
+6. Không tự cấp admin hoặc sửa policy production để vượt lỗi.
+7. Nếu grant sai trong sandbox, tạo access request mới qua quy trình.
+8. Nếu policy có thể sai, chuyển owner review và chạy regression tests.
+9. Giữ audit evidence của cả deny và remediation.
+10. Xác minh request mới chỉ có quyền tối thiểu cần thiết.
+
+## 30. Runbook: phát hiện thao tác trái quyền đã tạo side effect
+
+1. Dừng workflow/credential có thể tiếp tục tạo side effect.
+2. Mở incident và thông báo security/platform owner.
+3. Bảo toàn audit, request, operation và provider evidence.
+4. Xác định blast radius: tenant, resource, environment và thời gian.
+5. Revoke principal/grant/token có liên quan theo incident procedure.
+6. Kiểm trạng thái provider và resource thực tế.
+7. Không xóa/rollback mù nếu có thể gây mất dữ liệu.
+8. Chọn containment/rollback/reconciliation cùng resource owner.
+9. Xác minh mọi access và side effect đã dừng.
+10. Tạo regression test cho authorization gap và review policy.
+
+## 31. Cleanup lab an toàn
+
+Sau khi hoàn tất:
+- Thu hồi JIT và break-glass grants.
+- Xác nhận không còn operation đang chạy.
+- Xóa deployment/resource ephemeral chỉ thuộc test run.
+- Giữ evidence bundle theo retention policy.
+- Xóa fixture chứa dữ liệu test không cần giữ.
+- Không xóa audit evidence hoặc shared sandbox resource.
+- Đối chiếu ownership ledger và provider inventory.
+- Lưu cleanup report.
+
+~~~bash
+idpctl lab cleanup plan --run-id LAB-ACCESS-008 --dry-run
+idpctl lab cleanup execute --plan PLAN-LAB-008
+idpctl lab cleanup verify --run-id LAB-ACCESS-008
+~~~
+
+Cleanup phải dùng exact resource IDs và ownership metadata. Nếu resource ownership không rõ, giữ lại và yêu cầu owner review; không xóa theo prefix tên.
+
+## 32. Deliverables cần nộp sau lab
+
+Nộp một evidence bundle có:
+1. Role/permission matrix đã hoàn thiện.
+2. Policy sample và policy version.
+3. Request record và request ID.
+4. Approval record và approver identity.
+5. Operation timeline và provider reference.
+6. Audit events cho allow và deny.
+7. Kết quả negative tests.
+8. JIT grant, break-glass và revoke/expiry evidence.
+9. Diagnostic/evidence bundle đã redacted.
+10. Cleanup plan và verification report.
+11. Danh sách deviation, finding và remediation owner.
+
+Không nộp credential, secret value, raw customer data hoặc screenshot chứa token/session.
+
+## 33. Tiêu chí hoàn thành
+
+Lab chỉ được đánh dấu hoàn thành khi:
+- Deployment staging sandbox được xác minh hoặc failure path được ghi rõ.
+- Requester không thể tự approve.
+- Operator không thể execute request chưa approved.
+- Cross-tenant và production mutation bị deny.
+- Auditor đọc được evidence nhưng không có mutation permission.
+- JIT/break-glass có scope, TTL, audit và revoke.
+- Approval gắn với đúng request content.
+- Operation có idempotency/correlation references.
+- Evidence bundle đầy đủ, redacted và integrity check pass.
+- Cleanup xác minh resource tạm đã xóa hoặc retained có lý do.
+
+## 34. Ma trận fault tests
+
+| Tình huống | Kết quả mong đợi |
+| --- | --- |
+| Principal không có role | Deny trước mutation |
+| Developer tạo request đúng scope | Accept và chờ approval |
+| Requester tự approve | Deny, audit event |
+| Operator execute request pending | Deny, không provider call |
+| Approver sửa scope sau approve | Yêu cầu approval mới |
+| Operator staging gọi production | Deny |
+| Developer truy cập tenant khác | Deny, không lộ metadata |
+| Auditor gọi deployment execute | Deny |
+| Audit sink unavailable | Chặn mutation theo policy |
+| Request timeout sau acceptance | Lookup bằng idempotency key |
+| Provider timeout sau side effect | NEEDS_RECONCILIATION, không retry mù |
+| JIT grant hết TTL | Backend deny |
+| Break-glass thiếu incident reference | Deny |
+| Break-glass bị revoke | Request tiếp theo bị deny |
+| Token cache stale sau revoke | Enforcement vẫn chặn sau revocation SLA |
+| Approval binding không khớp digest | Deny execution |
+| Duplicate execute request | Idempotency ngăn side effect trùng |
+| Provider success nhưng catalog stale | Reconciliation cập nhật projection |
+| Evidence export có secret | Redaction test fail closed |
+| Cleanup plan chứa protected resource | Deny trước execution |
+
+## 35. Bài tập mở rộng
+
+### Bài 1 — Thiết kế role cho team nhỏ
+
+Một team chỉ có ba người: requester, approver và operator đôi khi là cùng người.
+
+**Gợi ý:** xác định separation requirement theo risk; dùng approver độc lập từ nhóm khác hoặc compensating control có audit. Không tự bỏ separation mà không ghi risk acceptance.
+
+### Bài 2 — Permission rộng để xử lý nhanh
+
+Operator xin quyền admin toàn tenant trong một giờ để xử lý deployment.
+
+**Gợi ý:** phân rã action cần thiết, giới hạn service/environment và resource type, dùng JIT với TTL ngắn. Admin toàn tenant chỉ được xem xét nếu có lý do và approval đặc biệt.
+
+### Bài 3 — Approval đã duyệt nhưng artifact thay đổi
+
+Image tag vẫn là `latest` và digest thay đổi sau khi approve.
+
+**Gợi ý:** bind approval với immutable digest và request hash; thay artifact phải tạo request/approval mới.
+
+### Bài 4 — Auditor cần điều tra nhưng không được đọc secret
+
+**Gợi ý:** cấp audit/diagnostic view đã redacted, giữ raw evidence trong restricted store và ghi access audit riêng.
+
+### Bài 5 — Break-glass sau giờ làm
+
+Không có approver thông thường trong incident khẩn cấp.
+
+**Gợi ý:** thiết kế emergency approval theo policy, incident commander hoặc two-person control nếu khả thi, TTL ngắn, alert và hậu kiểm bắt buộc.
+
+### Bài 6 — API trả 202 nhưng không có audit event
+
+**Gợi ý:** kiểm transaction/outbox contract. Nếu audit bắt buộc, request không được coi là accepted cho tới khi operation và audit intent được ghi bền vững.
+
+### Bài 7 — Permission đã revoke nhưng worker đang chạy
+
+**Gợi ý:** định nghĩa authorization check tại admission và execution boundary; với action dài/nhạy cảm, kiểm revocation/cancel semantics và ghi decision snapshot.
+
+### Bài 8 — Người duyệt và người thực thi cùng một principal
+
+**Gợi ý:** kiểm policy separation. Nếu không được phép, backend deny dù UI cho hiển thị nút; audit ghi attempted action.
+
+### Bài 9 — Operation thành công nhưng resource nằm sai region
+
+**Gợi ý:** so desired scope trong request/approval với provider observed state; mở incident, containment và reconciliation, không chỉ cập nhật catalog để che mismatch.
+
+### Bài 10 — Audit event thiếu correlation ID
+
+**Gợi ý:** xem đây là evidence gap; bổ sung propagation từ request tới queue/worker/provider và test continuity trước khi mở rộng.
+
+## 36. Checklist vận hành có phân quyền và bằng chứng kiểm toán
+
+1. Sandbox và test principals được xác minh.
+2. Role/permission matrix phản ánh least privilege.
+3. RBAC kết hợp tenant/resource/environment scope.
+4. Deny-by-default và server-side enforcement.
+5. Request có reason, change reference và idempotency key.
+6. Requester/approver/executor separation được kiểm tra.
+7. Approval gắn với immutable request scope/digest.
+8. Operator chỉ execute operation đã approved.
+9. Production/shared/protected resources có deny guard.
+10. Operation state và provider references được lưu.
+11. Retry/reconciliation xử lý unknown outcome an toàn.
+12. Audit event ghi actor, action, resource, decision, result và correlation.
+13. Audit sink health được kiểm trước mutation theo policy.
+14. Auditor có read-only access và không sửa evidence.
+15. Diagnostic/evidence export được redacted.
+16. Evidence bundle có manifest, checksum và retention.
+17. JIT access có scope, TTL, reason, approver và revoke.
+18. Break-glass gắn incident, alert và post-review.
+19. Token/session cache tuân theo revocation SLA.
+20. Negative tests chạy trực tiếp ở backend/API.
+21. Có runbook cho deny ngoài dự kiến và unauthorized side effect.
+22. Cleanup dùng exact resource IDs, ownership và dry-run.
+23. Resource tạm được xóa hoặc retained có phê duyệt.
+24. Evidence không chứa secret hoặc dữ liệu ngoài scope.
+25. Decision, finding và remediation owner được ghi rõ.
+
+## Ghi nhớ
+
+**Một thao tác self-service chỉ an toàn khi quyền, phạm vi, approval, execution và evidence gắn với cùng một request có thể truy vết.** Role không thay thế resource scope; approval không thay authorization; UI ẩn nút không thay backend enforcement; break-glass không phải admin access vô thời hạn; audit record cần nối request tới provider outcome và verification.
+
+Với Internal Developer Platform, hãy **xác minh principal → kiểm role và resource scope → tạo request có lý do → duyệt độc lập → execute bằng quyền tối thiểu → theo dõi operation → xác minh provider state → lưu audit/evidence → revoke quyền tạm → cleanup sandbox**. Nhờ vậy developer vẫn có thể tự phục vụ, operator có thể vận hành có trách nhiệm và auditor có thể chứng minh ai đã làm gì, ở đâu, theo quyền nào và với kết quả ra sao.

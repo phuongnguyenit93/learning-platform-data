@@ -1,834 +1,1599 @@
 # Xây tiêu chí lựa chọn từ hành trình người dùng và yêu cầu tích hợp
 
-Lựa chọn giải pháp cho Internal Developer Platform (IDP) không nên bắt đầu bằng việc so sánh danh sách sản phẩm hoặc chọn công cụ đang phổ biến. Platform team cần hiểu developer đang cố hoàn thành công việc gì, các bước hiện tại bị cản trở ở đâu và hệ thống nào phải phối hợp để tạo ra kết quả. Từ hành trình đó, team mới xác định yêu cầu, ranh giới tích hợp, tiêu chí đánh giá và bằng chứng cần thu thập.
+## 1. Bắt đầu từ công việc developer cần hoàn thành
 
-Một giải pháp có giao diện đẹp nhưng không tích hợp được với source control, identity, CI/CD, cloud provisioning hoặc service catalog hiện tại có thể làm quy trình phức tạp hơn. Ngược lại, một nền tảng có nhiều connector nhưng không hỗ trợ hành trình developer thực sự cần cũng khó tạo adoption. Quyết định tốt cần cân bằng trải nghiệm, mức độ phù hợp, khả năng tích hợp, bảo mật, độ tin cậy, chi phí vòng đời và khả năng thay đổi trong tương lai.
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, **Internal Developer Platform (IDP)** là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn (*golden paths*). Một IDP có thể bao gồm service catalog, software templates, self-service API, workflow orchestration, policy guardrails, integrations và các capability vận hành. Khi lựa chọn hoặc xây dựng giải pháp, câu hỏi đầu tiên không phải là công cụ nào có nhiều tính năng nhất, mà là **developer đang cố hoàn thành công việc gì, đang mắc ở đâu và hệ thống cần kết nối với những gì để hoàn thành công việc đó**.
 
-Bài viết trình bày cách chuyển hành trình người dùng thành yêu cầu có thể kiểm chứng, mô tả integration contract, so sánh các hướng build/buy/adapt/compose, xây dựng tiêu chí và trọng số, kiểm tra fit-gap, thực hiện proof of concept (PoC), tính total cost of ownership (TCO), đánh giá lock-in và ghi lại quyết định. Ví dụ xuyên suốt là lựa chọn giải pháp giúp developer tạo một service mới, đăng ký catalog, cấp môi trường và triển khai staging.
+Ví dụ, một developer muốn tạo một service mới. Hành trình hiện tại có thể gồm xin repository, tìm template, yêu cầu namespace, tạo database, xin secret, cấu hình pipeline, đăng ký DNS, thêm dashboard, xin quyền production và chờ nhiều nhóm xử lý. Mỗi bước có portal, biểu mẫu và owner khác nhau. Một IDP có thể kết nối các bước này thành một luồng có hướng dẫn, trạng thái rõ ràng và policy nhất quán.
 
-## Bắt đầu từ quyết định cần đưa ra
+Nếu chỉ lựa chọn theo danh sách tính năng như “có catalog, có template, có Kubernetes integration”, tổ chức có thể chọn một sản phẩm có nhiều checkbox nhưng vẫn không hoàn thành được hành trình của developer. Catalog có thể không phản ánh owner thật; template có thể không tích hợp hệ thống cấp quyền; pipeline có thể không nhận workload identity; self-service API có thể tạo resource nhưng không đăng ký observability hoặc support ownership.
 
-Trước khi thu thập sản phẩm để so sánh, cần viết rõ quyết định. Một câu hỏi như “Chúng ta nên dùng công cụ IDP nào?” quá rộng vì không nêu người dùng, phạm vi capability, hệ thống hiện hữu và kết quả mong muốn.
+Vì vậy, tiêu chí lựa chọn cần bắt đầu từ **user journey, outcomes và integration requirements**, sau đó mới chuyển thành capability, quality attributes, constraints và bằng chứng kiểm chứng được.
 
-Một câu hỏi tốt hơn có thể là: “Giải pháp nào giúp team backend tạo service Go mới từ một yêu cầu đã được validate, tự động tạo repository và pipeline, đăng ký service catalog, cấp namespace staging và xác minh deployment, đồng thời tích hợp với identity, Git và Kubernetes hiện có?”
+### Mục tiêu học tập
 
-### Xác định decision boundary
+Sau bài này, người học có thể:
+
+1. Xác định persona, job-to-be-done và hành trình developer cần cải thiện.
+2. Thu thập pain points, baseline và outcome có thể đo lường.
+3. Chuyển journey thành functional requirements và quality attributes.
+4. Lập bản đồ tích hợp với source control, CI/CD, cloud, Kubernetes, IAM, secrets, observability và ITSM.
+5. Phân biệt điều kiện bắt buộc, tiêu chí chấm điểm và giả định cần kiểm chứng.
+6. Xây scoring model có trọng số, ngưỡng loại và nguồn bằng chứng.
+7. So sánh build, buy, adopt và compose theo TCO, risk, capability và operating model.
+8. Thiết kế PoC dựa trên journey thật và lập decision record có thể kiểm tra.
+
+## 2. Vì sao lựa chọn theo hành trình người dùng
+
+IDP là một sản phẩm nội bộ. Giá trị của nó thể hiện ở việc developer hoàn thành công việc nhanh hơn, ít phải chờ và ít phải hiểu chi tiết của từng nền tảng hạ tầng. Nếu thiết kế lựa chọn chỉ từ góc nhìn của platform team, giải pháp có thể tối ưu cho quản trị nhưng tạo thêm bước cho người dùng.
+
+### 2.1. Feature checklist không mô tả outcome
+
+Hai giải pháp đều có “service catalog”, nhưng một giải pháp có thể:
+
+- Chỉ lưu metadata và link tới hệ thống khác.
+- Có ownership, dependency, lifecycle, scorecard và action tích hợp.
+- Đồng bộ từ repository và cloud resources.
+- Hỗ trợ self-service workflow theo service context.
+
+Tên tính năng giống nhau không có nghĩa capability và trải nghiệm giống nhau. Tiêu chí cần hỏi **developer có thể làm gì, trong bao lâu, với bao nhiêu bước và có cần rời khỏi hành trình hay không**.
+
+### 2.2. Journey làm rõ điểm giao giữa nhiều hệ thống
+
+Một hành trình tạo service thường đi qua:
+
+1. Khám phá template và chuẩn kỹ thuật.
+2. Khởi tạo repository và service metadata.
+3. Cấp runtime, database, queue hoặc storage.
+4. Tạo identity và secret bindings.
+5. Tạo pipeline, build và deploy.
+6. Thiết lập observability, alert và ownership.
+7. Xin promotion/production access theo policy.
+8. Vận hành, thay đổi, scale và decommission.
+
+Mỗi bước có một hoặc nhiều hệ thống sở hữu. Journey giúp thấy nơi cần integration, dữ liệu nào phải trao đổi và ai là source of truth.
+
+### 2.3. Giải pháp tốt không nhất thiết tự làm mọi thứ
+
+Một IDP có thể điều phối công cụ chuyên biệt hiện có thay vì thay thế tất cả. Ví dụ:
+
+- Source control tiếp tục quản lý repository và review.
+- CI/CD tiếp tục build/test/deploy.
+- Cloud provider tiếp tục quản lý resource.
+- Secret manager tiếp tục lưu credential.
+- Identity provider tiếp tục xác thực user/workload.
+- Observability platform tiếp tục lưu metrics/logs/traces.
+
+IDP cung cấp một experience và policy layer thống nhất, gọi API/automation của các hệ thống này. Tiêu chí lựa chọn phải đánh giá khả năng tích hợp và điều phối, không chỉ khả năng thay thế.
+
+## 3. Xác định phạm vi quyết định lựa chọn
+
+Trước khi chấm điểm, phải nói rõ tổ chức đang lựa chọn điều gì. “Chọn IDP” có thể có nhiều phạm vi khác nhau.
+
+### 3.1. Các kiểu quyết định
+
+| Phạm vi | Câu hỏi cần trả lời |
+| --- | --- |
+| **Platform product** | Mua/adopt một developer portal hay tự xây experience layer? |
+| **Catalog** | Chọn catalog nào, hay dùng catalog hiện tại và mở rộng? |
+| **Template/scaffolding** | Dùng template engine nào và quản lý version ra sao? |
+| **Workflow/orchestration** | Dùng workflow engine, GitOps hay self-service API? |
+| **Provisioning** | Dùng Terraform/OpenTofu, Crossplane, cloud APIs hay platform-specific controller? |
+| **Policy** | Policy-as-code, admission controls, approval workflow và exception management thế nào? |
+| **Integration layer** | Connector framework, event bus, API gateway hay adapter riêng? |
+| **Operating model** | Team nào sở hữu platform, connectors, golden paths và support? |
+
+### 3.2. Xác định in-scope và out-of-scope
+
+Ví dụ một quyết định có thể chỉ chọn developer portal và catalog, trong khi CI/CD, cloud provisioning và secret manager đã được chuẩn hóa. Nếu không ghi rõ, nhà cung cấp có thể chấm điểm dựa trên tính năng không nằm trong quyết định, hoặc PoC bị mở rộng thành thay toàn bộ toolchain.
 
 Ghi rõ:
 
-- **Decision owner:** ai chịu trách nhiệm đưa ra quyết định cuối cùng?
-- **Users:** developer, tech lead, platform operator, security, SRE hay finance?
-- **Capability scope:** journey hoặc capability nào cần giải quyết?
-- **System boundary:** hệ thống nào thuộc giải pháp, hệ thống nào là dependency hiện hữu?
-- **Constraints:** policy, data residency, network, identity, procurement, deadline và budget nào bắt buộc?
-- **Decision horizon:** giải pháp được đánh giá cho pilot, production hay roadmap nhiều năm?
-- **Success evidence:** bằng chứng nào cho thấy giải pháp phù hợp?
+- Capability sẽ được lựa chọn.
+- Hệ thống hiện có sẽ giữ vai trò gì.
+- Tích hợp nào là bắt buộc.
+- Phần nào sẽ do tổ chức tự phát triển.
+- Các environment/team nằm trong pilot.
+- Những thay đổi tổ chức hoặc migration không thuộc phạm vi.
 
-Phạm vi rõ giúp tránh so sánh một sản phẩm portal hoàn chỉnh với một thư viện API đơn lẻ như thể chúng thay thế trực tiếp cho nhau. Nếu các lựa chọn giải quyết những phần khác nhau, hãy chia thành capability layer hoặc tổ hợp giải pháp.
+### 3.3. Phân biệt quyết định chiến lược và quyết định kỹ thuật
 
-### Phân biệt problem, requirement và solution
+Quyết định chiến lược có thể chọn hướng adopt managed platform, build internal product hoặc compose nhiều thành phần. Quyết định kỹ thuật tiếp theo mới chọn API model, plugin, database, workflow engine, deployment pattern và integration adapters. Không nên chốt chi tiết kỹ thuật trước khi thống nhất outcomes và operating model.
 
-| Thành phần | Câu hỏi | Ví dụ |
+## 4. Xác định persona và job-to-be-done
+
+Một IDP phục vụ nhiều nhóm. Mỗi nhóm có mục tiêu, quyền hạn và kỳ vọng khác nhau. Tiêu chí lựa chọn cần phản ánh các persona chính, nhưng không cần xây một portal riêng cho từng người.
+
+### 4.1. Persona thường gặp
+
+| Persona | Công việc chính | Nhu cầu/điểm đau thường gặp |
 | --- | --- | --- |
-| Problem | Developer đang gặp khó khăn gì? | Tạo service mới cần nhiều ticket và nhập lại metadata |
-| User outcome | Developer cần đạt kết quả nào? | Có repository, pipeline và staging deployment sẵn sàng |
-| Requirement | Điều kiện nào giải pháp phải đáp ứng? | Một request tạo được operation có thể theo dõi và retry an toàn |
-| Constraint | Điều gì không được vi phạm? | Phải dùng corporate identity và không lưu secret trong portal |
-| Solution option | Có cách nào đáp ứng? | Mua platform, mở rộng catalog hiện tại hoặc compose API và workflow |
+| **Application developer** | Tạo, chạy, thay đổi và debug service | Không biết bắt đầu ở đâu; chờ resource/access; thiếu hướng dẫn |
+| **Tech lead/architect** | Chọn pattern, review design và chuẩn kỹ thuật | Khó biết service nào tuân chuẩn; khó tái sử dụng mẫu tốt |
+| **Platform engineer** | Xây và vận hành platform capabilities | Ticket thủ công, connector rời rạc, khó quản lý drift |
+| **SRE/operations** | Đảm bảo reliability, capacity và incident readiness | Thiếu owner, runbook, telemetry và lifecycle visibility |
+| **Security/IAM** | Quản lý identity, policy, secrets và audit | Quyền không nhất quán, thiếu bằng chứng và exception tracking |
+| **Engineering manager** | Quản lý năng suất, chi phí và delivery risk | Không có số liệu journey, adoption và bottleneck |
+| **Service owner** | Chịu trách nhiệm service trong production | Khó tìm dependency, người trực và trạng thái lifecycle |
 
-Không đưa tên sản phẩm vào requirement nếu chưa có lý do. “Phải dùng Product X” là một quyết định hoặc constraint, không phải nhu cầu người dùng. Nếu đã có quyết định đó, ghi nhận như assumption để tránh giả vờ rằng việc đánh giá vẫn trung lập.
+### 4.2. Viết job-to-be-done
 
-## Khám phá hành trình người dùng
+Một job-to-be-done nên mô tả bối cảnh, động lực và outcome, ví dụ:
 
-Hành trình người dùng mô tả công việc từ trigger đến outcome. Nó cho thấy các điểm chờ, handoff, thao tác lặp, quyết định và hệ thống tham gia. Đây là cơ sở để xác định giải pháp cần làm gì và cần tích hợp ở đâu.
+> Khi cần tạo một service mới cho một sản phẩm, developer muốn khởi tạo từ một template được hỗ trợ, có repository, runtime, secret bindings, pipeline và ownership đúng chuẩn, để có thể triển khai một thay đổi đầu tiên mà không phải tự tìm owner của từng hệ thống nền tảng.
 
-### Chọn actor và job-to-be-done
+Job này tốt hơn một yêu cầu như “cần portal có template wizard”, vì nó không áp đặt một giao diện hoặc công nghệ cụ thể.
 
-Một journey thường có nhiều actor. Với hành trình tạo service, developer là người khởi tạo; team owner xác nhận ownership; security/policy engine đánh giá quyền; platform workflow provision tài nguyên; SRE vận hành shared capability.
+### 4.3. Viết job theo nhóm người dùng
 
-Mô tả job theo ngôn ngữ công việc:
+**Developer**
 
-> Khi team cần một service mới, developer muốn tạo service theo chuẩn của tổ chức, biết trạng thái từng bước và có thể bắt đầu phát triển ngay khi môi trường staging được xác minh.
+- Tìm template phù hợp với ngôn ngữ/runtime.
+- Tạo service và môi trường.
+- Cấp dependency theo policy.
+- Triển khai và xem trạng thái.
+- Tìm hướng dẫn xử lý lỗi.
 
-Job này không phụ thuộc vào việc tổ chức dùng portal, CLI hay API. Nó tập trung vào kết quả mà người dùng cần.
+**Platform engineer**
 
-### Lập bản đồ current journey
+- Tạo và version golden paths.
+- Quản lý connector, policy và template.
+- Quan sát workflow failures.
+- Phát hành thay đổi an toàn.
 
-Ghi lại từng bước thực tế:
+**Security/SRE**
 
-1. Developer tìm tài liệu và chọn mẫu phù hợp.
-2. Tạo repository hoặc sao chép project mẫu.
-3. Nhập owner, project, environment và metadata vào catalog/ticket.
-4. Chờ approval hoặc nhờ platform team kiểm tra.
-5. Yêu cầu namespace, database, secret và network.
-6. Cấu hình CI/CD và quyền truy cập repository.
-7. Build artifact, deploy staging và xử lý lỗi.
-8. Kiểm tra service health, catalog ownership và support path.
+- Xem owner, access, dependency và compliance evidence.
+- Áp dụng guardrails.
+- Xử lý exception và incident.
+- Thu hồi resource/identity khi decommission.
 
-Ở mỗi bước, ghi actor, input/output, hệ thống, thời gian active, thời gian chờ, lỗi thường gặp và bằng chứng hoàn tất. Phân biệt thời gian người dùng thao tác với thời gian chờ approval hoặc provider.
+### 4.4. Tránh persona chung chung
 
-```mermaid
-flowchart TD
-    A[Developer cần service mới] --> B[Tìm tài liệu và template]
-    B --> C[Tạo repository và điền metadata]
-    C --> D[Gửi catalog / resource request]
-    D --> E[Chờ owner hoặc platform approval]
-    E --> F[Provision namespace và dependency]
-    F --> G[Cấu hình pipeline và identity]
-    G --> H[Build và deploy staging]
-    H --> I[Kiểm tra rollout và health]
-    I --> J[Service sẵn sàng]
-```
+“Developer” không phải một persona duy nhất. Một team mới tạo service, một team migrate legacy app và một team vận hành hàng trăm workload có nhu cầu khác nhau. Cần phân biệt novice/expert, greenfield/migration, stateless/stateful, cloud-native/legacy và mức criticality.
 
-### Xác định target journey
+## 5. Khám phá hành trình hiện tại
 
-Target journey có thể bắt đầu từ portal hoặc CLI, nhưng cần giữ các bước kiểm soát:
+Journey mapping phải dựa trên công việc thực tế. Phỏng vấn và workshop hữu ích, nhưng cần đối chiếu ticket, pipeline logs, provisioning timestamps, support requests và quan sát người dùng.
 
-- chọn golden path theo workload;
-- nhập metadata một lần;
-- validate owner, naming, policy và dependency;
-- tạo repository, pipeline và catalog record;
-- provision resource theo profile được phép;
-- theo dõi operation và retry an toàn;
-- xác minh deployment và health;
-- trả về resource link, evidence, owner và next step.
+### 5.1. Thu thập bằng chứng
 
-Giải pháp không nhất thiết tự động hóa mọi bước. Với quyết định production nhạy cảm, approval của con người có thể là yêu cầu hợp lệ. Mục tiêu là giảm thao tác không tạo giá trị và làm rõ handoff, không bỏ qua control bắt buộc.
+- Phỏng vấn developer, tech lead, platform, SRE và security.
+- Quan sát một developer thực hiện task từ đầu tới cuối.
+- Xem ticket/request và thời gian chờ approval.
+- Đo thời gian tạo repository/resource/pipeline.
+- Phân tích pipeline failures và manual retries.
+- Xem số lần chuyển hệ thống hoặc đổi context.
+- Thu thập pain points theo service type và environment.
 
-### Phân loại journey và biến thể
+Không chỉ hỏi “bạn muốn tính năng gì?”. Hỏi lần gần nhất họ hoàn thành tác vụ, bước nào chậm, phải hỏi ai, lỗi gì xuất hiện và họ dùng workaround nào.
 
-Một hành trình có thể có biến thể theo:
+### 5.2. Journey map mẫu: tạo service mới
 
-- greenfield service hoặc migration;
-- API, worker, batch hoặc event consumer;
-- development, staging hoặc production;
-- dữ liệu public, internal hoặc nhạy cảm;
-- workload stateless hoặc có database;
-- team mới với platform hoặc team đã có automation;
-- một region hoặc multi-region.
-
-Không gom mọi biến thể vào một requirement chung nếu chúng có policy, integration hoặc acceptance khác nhau. Xác định profile chính cho lựa chọn đầu tiên và ghi các biến thể nằm ngoài phạm vi.
-
-## Chuyển hành trình thành yêu cầu có thể kiểm chứng
-
-Requirement tốt mô tả hành vi hoặc chất lượng cần đạt, có mức ưu tiên, owner và cách kiểm tra. Tránh yêu cầu mơ hồ như “dễ dùng”, “tích hợp tốt” hoặc “enterprise-ready” mà không có tiêu chí quan sát.
-
-### Functional requirements
-
-Functional requirements mô tả việc giải pháp phải làm:
-
-- khám phá template/golden path theo loại service;
-- thu thập và validate service metadata;
-- kiểm tra owner, project, environment và naming;
-- tạo repository hoặc mở pull request từ template;
-- tạo pipeline và cấu hình build/test;
-- provision namespace và resource profile;
-- liên kết secret reference và workload identity;
-- đăng ký service catalog và dependency;
-- khởi chạy deployment và theo dõi operation;
-- hiển thị trạng thái, lỗi, evidence và next action;
-- hỗ trợ update, deprecation và lifecycle của template/service.
-
-### Non-functional requirements
-
-| Nhóm | Câu hỏi | Ví dụ tiêu chí có thể kiểm tra |
-| --- | --- | --- |
-| Availability | Capability cần sẵn sàng khi nào? | Portal/API đáp ứng SLO đã xác định |
-| Performance | Thao tác và truy vấn mất bao lâu? | P95 catalog search hoặc request acceptance dưới ngưỡng |
-| Scalability | Số team/service/operation tăng thì sao? | Đạt tải dự kiến với queue backlog trong giới hạn |
-| Reliability | Lỗi dependency có làm mất operation không? | Retry/idempotency/recovery không tạo duplicate resource |
-| Security | Ai có thể làm gì và dữ liệu đi đâu? | SSO, least privilege, audit và secret isolation |
-| Usability | Developer có tự hoàn thành journey không? | Tỷ lệ hoàn tất không cần platform intervention |
-| Operability | Ai theo dõi và xử lý khi lỗi? | Dashboard, alert, runbook và ownership rõ |
-| Portability | Có thể đổi provider/runtime không? | Contract không phụ thuộc implementation không cần thiết |
-| Maintainability | Ai nâng cấp và mở rộng? | Có versioning, test và release ownership |
-| Accessibility | Người dùng có thể tiếp cận bằng các phương thức cần thiết? | UI/CLI/API phù hợp môi trường sử dụng |
-
-Tiêu chí định lượng cần có scope và điều kiện đo. Ví dụ “99,9% availability” phải nói rõ API nào, cửa sổ đo, loại lỗi bị loại trừ và cách tính. Không so sánh SLO của portal với availability của toàn bộ workflow nếu chúng có boundary khác nhau.
-
-### Phân loại MoSCoW hoặc mức ưu tiên
-
-- **Must:** điều kiện bắt buộc để journey an toàn và hoàn tất.
-- **Should:** quan trọng nhưng có workaround chấp nhận được trong pilot.
-- **Could:** cải thiện trải nghiệm hoặc hiệu quả, chưa cần cho lựa chọn đầu tiên.
-- **Won't now:** chủ động để ngoài phạm vi hiện tại.
-
-Có thể dùng thêm priority score theo impact, frequency và confidence. Tuy nhiên, security, compliance, data ownership hoặc integration contract bắt buộc nên là hard constraint thay vì bị bù điểm bởi tính năng khác.
-
-### Viết acceptance criteria
-
-Ví dụ requirement: “Developer có thể tạo service từ golden path và theo dõi provisioning.” Acceptance criteria:
-
-- request hợp lệ tạo một operation ID duy nhất;
-- gửi lại cùng idempotency key không tạo operation/resource thứ hai;
-- owner và service metadata được validate trước khi provision;
-- trạng thái hiển thị riêng operation, resource và health;
-- partial failure liệt kê resource đã tạo và bước cần xử lý;
-- developer có thể tìm log/evidence qua correlation ID;
-- terminal success chỉ được hiển thị sau khi deployment postcondition đạt.
-
-Acceptance criteria biến yêu cầu thành test có thể chạy trong PoC và production acceptance.
-
-## Xác định yêu cầu tích hợp trước khi so sánh sản phẩm
-
-Tích hợp thường là nơi một giải pháp IDP phù hợp trên slide nhưng thất bại khi đưa vào môi trường thật. Cần xác định hệ thống nào là source of truth, hệ thống nào thực thi action, dữ liệu nào được trao đổi và contract nào phải được giữ.
-
-### Lập integration inventory
-
-| Hệ thống | Vai trò trong journey | Dữ liệu/action | Câu hỏi cần xác minh |
+| Stage | Developer làm gì | Hệ thống/đội liên quan | Pain point có thể gặp |
 | --- | --- | --- | --- |
-| Identity provider | Authentication và group/role | User, group, token, claims | SSO, SCIM/JIT, MFA, token audience và revoke? |
-| Source control | Repository và source revision | Repo, branch, PR, webhook | Org boundary, app installation, branch protection? |
-| CI/CD | Build, test và deployment workflow | Pipeline, artifact, release status | API, runner model, secret scope, webhook và retry? |
-| Service catalog | Ownership và service metadata | Service ID, owner, lifecycle, dependency | Ai là authoritative source cho từng field? |
-| Cloud/Kubernetes | Resource provisioning và runtime state | Namespace, database, cluster, rollout | Provider API, quota, policy và observed state? |
-| Secrets/KMS | Credential và key lifecycle | Secret reference, token, certificate | Workload identity, rotation, audit và access boundary? |
-| Observability | Metrics, logs, traces và alert | Telemetry, health, incident | Correlation, retention, SLO và data access? |
-| Ticket/approval | Human decision và exception | Request, approver, state, reason | Workflow, SLA, escalation và audit? |
-| Finance/FinOps | Cost allocation và budget | Cost center, usage, chargeback/showback | Resource mapping, effective date và cost basis? |
+| Discover | Tìm chuẩn và template | Wiki, portal, platform team | Không biết mẫu nào được hỗ trợ |
+| Bootstrap | Tạo repo và metadata | Source control, catalog | Nhập lại thông tin nhiều lần |
+| Provision | Xin namespace/database/queue | Cloud, Kubernetes, ticketing | Chờ nhiều owner, thiếu status |
+| Secure | Xin identity và secret | IAM, PKI, secret manager | Credential thủ công, scope khó hiểu |
+| Build | Tạo pipeline và test | CI/CD, registry | Cấu hình khác nhau giữa repo |
+| Deploy | Đẩy lên environment | CD/GitOps, cloud | Không biết lỗi nằm ở đâu |
+| Operate | Dashboard, alert, ownership | Observability, on-call | Thiếu metadata và runbook |
+| Retire | Xóa service/resource | Cloud, IAM, data owners | Credential và resource bị bỏ sót |
 
-Integration inventory cần owner kỹ thuật và business owner cho mỗi hệ thống. Không nên giả định một connector “có sẵn” nghĩa là integration đã được hỗ trợ trong phiên bản, license và deployment model đang đánh giá.
+### 5.3. Đo từng stage
 
-### Vẽ data flow và trust boundary
+Với mỗi stage, ghi:
 
-Với mỗi luồng, ghi:
+- Start/end event có thể quan sát.
+- Active time và waiting time.
+- Số lần chuyển hệ thống.
+- Số lần nhập lại dữ liệu.
+- Manual intervention và approval.
+- Failure/retry rate.
+- Owner và dependency.
+- Mức độ hài lòng hoặc perceived effort.
 
-- producer và consumer;
-- direction và protocol;
-- data classification;
-- identity/credential được dùng;
-- authorization scope;
-- sync/async semantics;
-- event ordering, retry và idempotency;
-- network path, TLS/mTLS và egress;
-- audit, retention và data residency;
-- failure mode và owner xử lý.
+Tách active time khỏi elapsed time. Một thao tác mất 10 phút nhưng chờ approval 2 ngày cần được ưu tiên khác với thao tác mất 2 giờ nhưng hoàn toàn tự động.
 
-```mermaid
-flowchart LR
-    DEV[Developer] -->|SSO| IDP[Identity provider]
-    DEV --> PORTAL[IDP portal / API]
-    PORTAL -->|validated request| WF[Workflow engine]
-    WF -->|create repo| GIT[Source control]
-    WF -->|configure build| CI[CI/CD]
-    WF -->|provision| CLOUD[Cloud / Kubernetes]
-    WF -->|register metadata| CAT[Service catalog]
-    WF -->|secret reference| SEC[Secret manager]
-    CI -->|artifact digest| REG[Artifact registry]
-    CI -->|deploy request| WF
-    CLOUD -->|observed state| OBS[Observability]
-    OBS --> PORTAL
-    CAT --> PORTAL
-```
+### 5.4. Journey tương lai
 
-Sơ đồ cần được tinh chỉnh theo kiến trúc thật. Mục đích là làm rõ trust boundary, nơi dữ liệu đi qua và hệ thống nào có quyền thực hiện side effect.
+Thiết kế target journey từ outcome:
 
-## Đánh giá integration contract
+1. Developer chọn loại service và environment.
+2. IDP hiển thị template/policy phù hợp.
+3. Developer cung cấp thông tin tối thiểu.
+4. IDP xác thực identity và quyền.
+5. Workflow gọi connector cấp repository/resource/secret.
+6. Pipeline được cấu hình và deploy.
+7. Catalog cập nhật owner/dependency/status.
+8. Developer nhận trạng thái, lỗi và next action.
 
-Một integration không chỉ là kết nối mạng thành công. Contract cần mô tả semantics để hai hệ thống hiểu cùng một request, event, state và lỗi.
+Không bắt buộc tất cả phải là một click. Một approval có kiểm soát vẫn có thể nằm trong golden path nếu người dùng biết lý do, owner và trạng thái chờ.
 
-### API contract
+## 6. Chuyển pain points thành outcomes và measures
 
-Kiểm tra:
+Tiêu chí lựa chọn cần gắn với một outcome có thể kiểm chứng. Nếu không có baseline, nhóm có thể đánh giá dựa trên cảm nhận hoặc demo đẹp.
 
-- authentication: OAuth, workload identity, mTLS hoặc cơ chế được phê duyệt;
-- authorization: scope, role, resource boundary và delegated access;
-- schema: field, type, required/optional, validation;
-- semantics: ý nghĩa status, error code và postcondition;
-- pagination/filtering và API rate limit;
-- timeout, retryability và `Retry-After`;
-- idempotency key và conflict behavior;
-- versioning, backward compatibility và deprecation;
-- audit, correlation ID và support diagnostics.
-
-Một connector gọi được endpoint nhưng không hỗ trợ idempotency có thể tạo resource trùng khi timeout. Một API trả `202 Accepted` không thể được hiểu là resource đã sẵn sàng. Cần kiểm tra behavior, không chỉ endpoint availability.
-
-### Event và webhook contract
-
-Nếu integration dùng event, cần đánh giá:
-
-- event ID và schema version;
-- publisher identity và signature;
-- delivery semantics at-least-once hoặc best-effort;
-- ordering guarantee và partition key;
-- deduplication và replay handling;
-- retry/backoff và dead-letter queue;
-- schema evolution và unknown field behavior;
-- event time so với ingestion time;
-- consumer ownership và recovery process.
-
-Đặc biệt, event có thể đến trùng hoặc sai thứ tự. Consumer cần version check và idempotent handler. Không coi webhook delivery một lần là bảo đảm nếu provider không cam kết điều đó.
-
-### Data contract và source of truth
-
-Với mỗi field, xác định nguồn chuẩn. Ví dụ:
-
-| Field | Nguồn có thẩm quyền | Vai trò của IDP |
-| --- | --- | --- |
-| User identity | Corporate IdP/HR system theo field | Đọc và map principal |
-| Team membership | Directory/group authority | Dùng để authorize và hiển thị |
-| Service owner | Service catalog hoặc ownership registry đã chọn | Validate và hiển thị owner |
-| Repository URL | Source control | Lưu reference và trạng thái sync |
-| Deployment desired state | Git/config hoặc release system theo mô hình | Gửi request/hiển thị revision |
-| Runtime observed state | Cluster/provider controller | Đọc và tổng hợp evidence |
-| Cost allocation | FinOps ledger/policy engine | Hiển thị và liên kết explanation |
-
-Nếu hai hệ thống cùng có thể sửa một field, cần quy tắc conflict resolution, effective date và audit. Tránh để portal trở thành nguồn chuẩn mới cho mọi metadata chỉ vì nó là giao diện trung tâm.
-
-### Identity và delegated authorization
-
-Đánh giá giải pháp có phân biệt user identity, service identity và workload identity hay không. Một portal có thể thực hiện thao tác thay mặt developer; cần lưu actor, delegated context, approver và operation ID. Không dùng một admin token dùng chung cho mọi team nếu có thể giới hạn theo user/team/resource.
-
-Các tiêu chí cần kiểm tra:
-
-- SSO và MFA;
-- group/role synchronization;
-- service principal hoặc workload federation;
-- token audience và scope;
-- credential rotation/revocation;
-- audit ai yêu cầu, ai phê duyệt và ai thực thi;
-- quyền theo environment và data classification;
-- break-glass và emergency access.
-
-### Network và data residency
-
-Giải pháp có thể cần kết nối private network, proxy, private registry hoặc cluster trong nhiều region. Xác định nơi control plane và metadata được lưu, nơi plugin thực thi, log/telemetry đi đâu và vendor/subprocessor nào có thể truy cập dữ liệu.
-
-Kiểm tra TLS/mTLS, egress allowlist, DNS, firewall, proxy support, certificate rotation và khả năng vận hành khi kết nối gián đoạn. Một connector cần inbound public webhook có thể không phù hợp với network policy hiện tại nếu không có phương án bảo vệ.
-
-### Integration lifecycle
-
-Connector cần có versioning, health check, rate limit, retry, alert, owner, support và deprecation policy. Cần biết ai nâng connector khi API đích đổi, ai xử lý credential expiry và cách khôi phục khi integration bị revoke.
-
-## So sánh các hướng giải pháp
-
-Thông thường có bốn hướng chính: build, buy, adapt hoặc compose. Chúng có thể kết hợp theo capability layer.
-
-### Build
-
-Tự phát triển portal, workflow engine, API hoặc plugin.
-
-Phù hợp khi:
-
-- journey có yêu cầu đặc thù tạo lợi thế nội bộ;
-- integration hoặc governance không được giải pháp hiện có đáp ứng;
-- tổ chức có năng lực phát triển và vận hành lâu dài;
-- cần kiểm soát sâu data model, policy hoặc user experience.
-
-Rủi ro: thời gian xây dựng, chi phí bảo trì, thiếu feature phụ trợ, phụ thuộc nhân sự và tự chịu trách nhiệm security/reliability.
-
-### Buy
-
-Mua sản phẩm thương mại hoặc managed service.
-
-Phù hợp khi:
-
-- capability phổ biến và có sản phẩm trưởng thành;
-- vendor có integration, support, roadmap và SLA phù hợp;
-- thời gian triển khai quan trọng;
-- chi phí subscription thấp hơn chi phí tự xây/vận hành trong TCO.
-
-Rủi ro: license/seat/usage cost, data residency, vendor roadmap, hạn chế customization, lock-in và chi phí thoát.
-
-### Adapt
-
-Mở rộng hoặc cấu hình nền tảng/tool hiện có như source control portal, service catalog, workflow engine hoặc CI/CD platform.
-
-Phù hợp khi:
-
-- tổ chức đã vận hành tool và có owner;
-- API/extension point đủ ổn định;
-- journey có thể hoàn thiện mà không tạo quá nhiều custom code;
-- reuse identity, audit và operational model hiện có.
-
-Rủi ro: extension bị giới hạn, upgrade conflict, phụ thuộc plugin ecosystem hoặc biến công cụ hiện tại thành monolith.
-
-### Compose
-
-Kết hợp nhiều capability chuyên biệt qua API/event contract, ví dụ portal + catalog + workflow engine + IaC controller + CI/CD.
-
-Phù hợp khi:
-
-- không có một sản phẩm đáp ứng toàn bộ journey;
-- các hệ thống hiện hữu đã làm tốt từng phần;
-- platform team có năng lực integration và observability;
-- cần thay thế từng component độc lập.
-
-Rủi ro: nhiều integration boundary, ownership phân tán, failure propagation và trải nghiệm không nhất quán nếu thiếu orchestration.
-
-### So sánh tổng quát
-
-| Hướng | Time to initial value | Control/customization | Operational burden | Lock-in profile |
-| --- | --- | --- | --- | --- |
-| Build | Thường dài hơn | Cao | Tổ chức chịu phần lớn | Internal code/knowledge/personnel |
-| Buy | Có thể nhanh nếu fit tốt | Theo khả năng sản phẩm | Chia sẻ với vendor nhưng vẫn cần owner | Vendor data/API/workflow |
-| Adapt | Trung bình hoặc nhanh nếu extension phù hợp | Trung bình | Phụ thuộc tool owner và extension | Tool/plugin ecosystem |
-| Compose | Tùy số integration | Cao ở cấp kiến trúc | Cao hơn nếu contract không chuẩn hóa | Phân tán qua nhiều provider |
-
-Không có hướng nào luôn tốt nhất. Quyết định có thể là buy catalog capability, adapt workflow hiện tại và build một adapter nhỏ cho hệ thống nội bộ; cần đánh giá theo journey và capability, không theo nhãn giải pháp.
-
-## Xây dựng bộ tiêu chí lựa chọn
-
-Tiêu chí phải xuất phát từ requirement và decision boundary. Nên phân biệt hard gate với weighted criteria để một điểm số cao không che lấp điều kiện bắt buộc bị vi phạm.
-
-### Hard gates
-
-Ví dụ hard gate:
-
-- hỗ trợ corporate identity và authorization model bắt buộc;
-- đáp ứng data residency/classification policy;
-- không lưu hoặc lộ secret ngoài approved boundary;
-- tích hợp được với source control và runtime target bắt buộc;
-- có audit trail cho privileged action;
-- có cách xử lý operation timeout, duplicate và partial failure;
-- có owner/support model đáp ứng yêu cầu production;
-- đáp ứng license/procurement/compliance constraints.
-
-Nếu một lựa chọn không đạt hard gate, ghi `not eligible` hoặc yêu cầu remediation có owner/deadline. Không cộng điểm UX hoặc giá rẻ để bù.
-
-### Weighted criteria
-
-| Nhóm tiêu chí | Câu hỏi đánh giá | Ví dụ trọng số |
-| --- | --- | ---: |
-| Journey fit | Có hoàn thành trọn hành trình và hỗ trợ exception path không? | 20% |
-| Integration fit | Contract, identity, API/event và data mapping có phù hợp không? | 20% |
-| Security/governance | Permission, audit, policy và trust controls tốt đến đâu? | 15% |
-| Operability/reliability | Monitoring, recovery, support, SLO và lifecycle ra sao? | 15% |
-| Developer experience | Discoverability, usability, feedback và self-service thế nào? | 10% |
-| Extensibility/portability | Có thể thay đổi, mở rộng và di chuyển không? | 8% |
-| TCO/value | Tổng chi phí vòng đời so với giá trị đạt được? | 8% |
-| Delivery risk/time | Có thể đưa vào pilot đúng thời gian và với nguồn lực hiện có? | 4% |
-| **Tổng** |  | **100%** |
-
-Trọng số chỉ là ví dụ. Trước khi chấm, stakeholder cần thống nhất trọng số và định nghĩa từng mức điểm. Không thay trọng số sau khi đã biết lựa chọn nào đang dẫn đầu nếu không ghi lý do và tính lại toàn bộ phương án.
-
-### Thang điểm có anchor
-
-Một thang 1–5 có thể định nghĩa:
-
-| Điểm | Ý nghĩa |
-| ---: | --- |
-| 1 | Không đáp ứng; cần workaround lớn hoặc không có bằng chứng |
-| 2 | Đáp ứng một phần; gap đáng kể, rủi ro hoặc custom work cao |
-| 3 | Đáp ứng yêu cầu chính; có gap có thể quản lý |
-| 4 | Đáp ứng tốt; integration và vận hành đã được chứng minh |
-| 5 | Đáp ứng đầy đủ, có evidence mạnh và ít dependency bổ sung |
-
-Điểm cần kèm evidence link, assumption, confidence và owner xác minh. Không cho điểm 5 chỉ vì vendor nói có feature; cần demo hoặc PoC trên use case thực tế.
-
-### Fit-gap analysis
-
-Với từng requirement, phân loại:
-
-- **Native fit:** có sẵn và đáp ứng contract;
-- **Configurable fit:** cần cấu hình trong capability được hỗ trợ;
-- **Extension fit:** cần plugin/adapter/custom code;
-- **Process workaround:** phải thay đổi quy trình hoặc yêu cầu người dùng làm thêm;
-- **Gap:** không đáp ứng hoặc cần thay đổi lớn.
-
-Ghi thêm mức độ effort, owner, upgrade impact, supportability và security review cho mỗi gap. Một giải pháp có nhiều extension fit có thể phù hợp nhưng chi phí bảo trì phải được đưa vào TCO.
-
-## Đánh giá kiến trúc và integration fit
-
-Ngoài feature checklist, cần đánh giá giải pháp có khớp với kiến trúc và operating model của tổ chức không.
-
-### Architecture fit
-
-- control plane nằm ở đâu và ai vận hành;
-- data plane/plugin/runner chạy ở đâu;
-- có hỗ trợ private deployment hoặc hybrid topology không;
-- multi-tenancy và tenant isolation thế nào;
-- API gateway, event bus và policy engine tích hợp ra sao;
-- có hỗ trợ region/cluster/environment boundary;
-- scaling model và failure domain là gì;
-- có thể export data/config và migrate khỏi nền tảng không.
-
-### Integration fit matrix
-
-| Integration | Native connector | API/event coverage | Auth model | Operational ownership | PoC evidence |
-| --- | --- | --- | --- | --- | --- |
-| Identity | Có/Không/Partial | Groups, roles, lifecycle | OIDC/OAuth/SCIM/workload identity | Team identity | Login, revoke, group change |
-| Source control | Có/Không/Partial | Repo, PR, webhook | App installation/OAuth | Developer platform + Git owner | Repo create, permission, webhook replay |
-| CI/CD | Có/Không/Partial | Pipeline, artifact, status | Service identity | CI owner | Build, failure, retry, deploy |
-| Catalog | Có/Không/Partial | Metadata, ownership, dependency | Scoped API | Catalog owner | Create/update/read and source-of-truth |
-| Runtime/cloud | Có/Không/Partial | Provision, observe, delete | Workload/service identity | Infrastructure owner | Idempotent provision and observed state |
-| Secrets | Có/Không/Partial | Reference, rotation, audit | Workload identity | Security/secrets owner | No secret leakage, revoke/rotate |
-| Observability | Có/Không/Partial | Logs, metrics, traces, health | Scoped read/API | SRE/observability | Correlation and stale status |
-
-“Native connector” không tự động bằng “fit”. Cần kiểm tra connector hỗ trợ đúng phiên bản, authentication, field mapping, event semantics và failure behavior trong môi trường thực tế.
-
-### Failure-mode fit
-
-Hãy thử các trường hợp:
-
-- identity provider unavailable;
-- Git API timeout sau khi repository đã tạo;
-- webhook gửi trùng hoặc sai thứ tự;
-- cloud API rate limit;
-- secret manager revoke credential;
-- catalog update conflict;
-- deployment operation accepted nhưng rollout chưa hoàn tất;
-- plugin/connector version không tương thích;
-- một integration bị mất mạng trong khi workflow đang chạy.
-
-Giải pháp cần hiển thị trạng thái trung thực, retry an toàn, giữ operation history và có recovery path. Một demo happy path không chứng minh integration đủ tin cậy cho production.
-
-## Đánh giá security, governance và trust
-
-IDP có quyền tạo resource, truy cập repository, gọi API và khởi chạy deployment. Lựa chọn giải pháp cần đánh giá cả control plane, plugin, connector, build system và runtime permission.
-
-### Security criteria
-
-- SSO, MFA và lifecycle identity;
-- RBAC/ABAC và least privilege;
-- delegated user action so với machine identity;
-- secret management, rotation và redaction;
-- encryption in transit/at rest;
-- audit log có actor, resource, operation và correlation;
-- tenant/environment isolation;
-- plugin sandbox và egress control;
-- signed artifact, provenance và dependency scanning;
-- vulnerability response và patch cadence;
-- backup, recovery và incident support.
-
-### Governance criteria
-
-- ai sở hữu template, plugin và integration;
-- ai approve policy và exception;
-- versioning/deprecation/retirement;
-- data retention và export;
-- audit evidence và legal hold nếu cần;
-- vendor/subprocessor access;
-- support tier, escalation và incident notification;
-- khả năng disable hoặc revoke component bị compromise.
-
-Security questionnaire hoặc chứng chỉ vendor có thể là evidence ban đầu, nhưng không thay thế test permission và data flow trong context thực tế. Đặc biệt, cần xác minh plugin hoặc hosted control plane có thể truy cập dữ liệu gì và ai có quyền quản trị.
-
-## Proof of concept có mục tiêu
-
-PoC nên kiểm tra những giả định có rủi ro cao nhất, không phải trình diễn mọi tính năng của sản phẩm. Một PoC có phạm vi rõ giúp so sánh lựa chọn dựa trên evidence.
-
-### Chọn giả định cần kiểm chứng
+### 6.1. Outcome statement
 
 Ví dụ:
 
-- giải pháp có thể dùng corporate SSO và group mapping đúng;
-- tạo repository và pipeline bằng service identity có scope hẹp;
-- provision namespace qua API hiện có;
-- operation có idempotency khi client retry sau timeout;
-- catalog metadata được ghi đúng source of truth;
-- deployment status phản ánh observed state;
-- plugin không đọc được secret ngoài scope;
-- có thể export metadata và workflow definition khi rời sản phẩm.
+- Giảm elapsed time từ service request tới deploy đầu tiên.
+- Giảm số ticket thủ công cần để tạo service chuẩn.
+- Tăng tỷ lệ service có owner, dashboard và runbook ngay khi provision.
+- Giảm lỗi do cấu hình pipeline/identity không nhất quán.
+- Tăng tỷ lệ resource được decommission cùng credential liên quan.
+- Giảm thời gian platform team xử lý request lặp lại.
 
-Ưu tiên giả định có xác suất sai hoặc tác động lớn. Nếu license cost là rủi ro lớn, PoC cũng cần xác minh pricing unit và scaling assumptions.
+### 6.2. Metric gắn với journey
 
-### PoC test plan
-
-| Test | Cách thực hiện | Evidence/acceptance |
+| Outcome | Metric gợi ý | Cách diễn giải |
 | --- | --- | --- |
-| User journey | Developer mới tạo service từ đầu tới staging | Journey hoàn tất, steps và time được ghi |
-| Identity | Login, group change, revoke access | Quyền được cập nhật trong SLA đã định |
-| Source control | Tạo repo, branch protection, webhook | Repo đúng owner, event có signature/dedup |
-| CI/CD | Build/test và tạo artifact | Digest, log, failure/retry behavior |
-| Provisioning | Tạo namespace/resource | Operation ID, resource ID, idempotent retry |
-| Catalog | Đăng ký owner và dependency | Field đúng authority, conflict được xử lý |
-| Secrets | Cấp reference và rotate/revoke | Secret không lộ trong log/portal |
-| Deployment | Deploy staging và verify rollout | Desired/observed state và health evidence |
-| Failure recovery | Inject timeout và dependency outage | Workflow recover, không tạo duplicate |
-| Export/exit | Export config, metadata và audit | Dữ liệu đọc được ở định dạng đã thỏa thuận |
+| Onboarding nhanh hơn | Time to first successful deploy | Tính từ request/creation tới deploy đạt |
+| Ít thao tác thủ công | Manual handoffs per service | Số lần chuyển cho người/đội khác |
+| Self-service tốt hơn | Self-service completion rate | Tỷ lệ workflow hoàn tất không cần ticket thủ công ngoài policy |
+| Ít lỗi hơn | Provisioning failure/retry rate | Lỗi theo stage và nguyên nhân |
+| Vận hành tốt hơn | Owner/observability coverage | Service có owner, dashboard, alert và runbook |
+| Security tốt hơn | Policy compliance at creation | Tỷ lệ resource đáp ứng guardrails ngay từ đầu |
+| Lifecycle tốt hơn | Decommission completeness | Credential/resource riêng được thu hồi có bằng chứng |
+| Developer effort thấp hơn | Developer satisfaction/effort score | Cảm nhận theo tác vụ, không chỉ khảo sát chung |
 
-### PoC không phải production rollout
+### 6.3. Định nghĩa metric rõ ràng
 
-PoC có thể dùng test tenant, fake credential và workload không nhạy cảm. Ghi rõ điều gì chưa được kiểm chứng: scale, HA, DR, production support, compliance review, data residency hoặc operational staffing. Không biến “PoC thành công” thành “đã sẵn sàng production” nếu còn gate chưa đạt.
+Với mỗi metric, ghi:
 
-### So sánh cùng điều kiện
+- Event bắt đầu và kết thúc.
+- Population và exclusion.
+- Environment/service type.
+- Data source và owner.
+- Sampling/aggregation.
+- Baseline, target và review period.
+- Các yếu tố có thể làm metric sai lệch.
 
-Nếu đánh giá nhiều sản phẩm, dùng cùng journey, test data, workload profile và acceptance criteria. Ghi phiên bản sản phẩm, cấu hình, connector/license và mức hỗ trợ vendor trong PoC. Nếu một lựa chọn được vendor engineer hỗ trợ sát còn lựa chọn khác tự triển khai, phải ghi nhận khác biệt này.
+Ví dụ **time_to_first_deploy** không nên tính từ lúc tạo repository nếu một số team đã có repository trước đó. Cần định nghĩa một điểm bắt đầu nhất quán và phân biệt deploy đầu tiên thành công với deploy đầu tiên được thử.
 
-## Tính total cost of ownership
+### 6.4. Không tối ưu metric gây hại
 
-Giá license hoặc phí subscription chỉ là một phần chi phí. TCO cần bao gồm triển khai, tích hợp, vận hành, thay đổi, hỗ trợ và thoát khỏi giải pháp.
+Nếu chỉ tối ưu tốc độ provision, platform có thể bỏ qua security approval hoặc cấp quyền quá rộng. Nếu chỉ tối ưu adoption, team có thể bị ép dùng golden path không phù hợp. Cần cân bằng developer speed, reliability, security, operability, cost và user autonomy.
 
-### Các thành phần TCO
+## 7. Chuyển journey thành yêu cầu có thể kiểm chứng
 
-| Nhóm | Chi phí cần tính |
+Sau khi hiểu journey và outcome, chuyển từng pain point thành requirement. Requirement tốt mô tả hành vi hoặc thuộc tính có thể quan sát; tránh mô tả implementation quá sớm.
+
+### 7.1. Functional requirements
+
+Functional requirements mô tả capability mà giải pháp cần cung cấp:
+
+- Tìm và xem service/template theo loại, owner, maturity và supported runtime.
+- Khởi tạo service từ template có version và lifecycle.
+- Tạo repository, metadata và ownership.
+- Provision infrastructure qua API hoặc IaC.
+- Cấp workload identity, secret binding và certificate theo policy.
+- Khởi tạo CI/CD và deploy theo environment.
+- Hiển thị workflow state, logs đã redact và next action.
+- Quản lý approval, exception và policy decision.
+- Đồng bộ dependency, resource status và owner vào catalog.
+- Hỗ trợ update, scale, rotate, decommission và audit.
+
+### 7.2. Quality attributes
+
+Quality attributes mô tả giải pháp phải hoạt động tốt như thế nào:
+
+| Attribute | Câu hỏi lựa chọn |
 | --- | --- |
-| License/subscription | Seat, active user, service, environment, feature tier, API call hoặc usage fee |
-| Infrastructure | Compute, storage, network, database, backup, logging và monitoring |
-| Implementation | Setup, migration, connector, customization, data import |
-| Integration maintenance | API changes, credential rotation, webhook, schema evolution |
-| Operations | On-call, upgrades, incident response, capacity và support |
-| Security/compliance | Review, audit, scan, penetration test và evidence retention |
-| Training/adoption | Documentation, onboarding, office hour và change management |
-| Opportunity cost | Platform engineer time và developer time bị tiêu tốn |
-| Exit/migration | Export, rewrite adapter, chuyển workflow/data và dual-run |
+| Usability | Developer có hoàn thành task mà không cần biết internals không? |
+| Reliability | Workflow có retry, recovery và idempotency không? |
+| Availability | Portal/API/control plane có đáp ứng mục tiêu vận hành không? |
+| Performance | Search, catalog và self-service action có latency phù hợp không? |
+| Security | Identity, authorization, secrets và audit có đáp ứng threat model không? |
+| Scalability | Có phục vụ số service, team, workflow và event dự kiến không? |
+| Extensibility | Có thể thêm template/connector mà không fork core không? |
+| Operability | Có metrics, logs, traces, runbook và upgrade path không? |
+| Portability | Có giảm phụ thuộc không cần thiết vào một vendor/platform không? |
+| Accessibility | Giao diện và CLI/API có thể dùng được với nhóm người dùng đa dạng không? |
 
-### TCO theo thời gian
+### 7.3. Constraint và assumption
 
-Có thể tính theo 3 năm hoặc 5 năm tùy horizon:
+Constraint là giới hạn phải tuân thủ, ví dụ:
 
-`TCO = initial_cost + sum(periodic_license + infrastructure + operations + integration_maintenance + support + change_cost) + exit_cost`
+- Chỉ được chạy trong network/region nhất định.
+- Phải tích hợp identity provider hiện tại.
+- Không được đưa secret plaintext qua control plane.
+- Phải hỗ trợ Kubernetes và một số legacy deployment.
+- Dữ liệu catalog/audit phải lưu ở vị trí được phép.
 
-Nếu so sánh các phương án có thời điểm chi phí khác nhau, cân nhắc discount rate hoặc net present value theo phương pháp Finance chấp nhận. Ghi rõ assumption về số developer, service, operation volume và growth rate.
+Assumption là điều đang giả định nhưng cần xác minh, ví dụ API của một hệ thống nội bộ sẽ ổn định, team IAM có thể cung cấp workload federation hoặc vendor hỗ trợ plugin version hiện tại. Không biến assumption thành requirement đã được xác nhận.
 
-### Chi phí theo unit economics
+### 7.4. Requirement có acceptance criteria
 
-Ngoài tổng TCO, xem:
+Ví dụ:
 
-- cost per active developer;
-- cost per managed service;
-- cost per successful provisioning journey;
-- cost per deployment;
-- cost per integration/connector;
-- platform support hours per 100 journeys.
+**Requirement:** Developer có thể tạo service web từ template được hỗ trợ và triển khai staging mà không tạo ticket thủ công cho từng hệ thống nền tảng.
 
-Unit economics giúp thấy giải pháp có hiệu quả khi adoption tăng hay chi phí tăng tuyến tính theo user/operation. Không chọn mẫu số chỉ để phương án trông rẻ; cần cùng scope và quality level.
+**Acceptance criteria:**
 
-### Hidden cost và pricing risk
+- Developer được xác thực bằng identity tổ chức.
+- Template tạo repository và catalog entity có owner.
+- Provisioning gọi API/IaC đã được duyệt.
+- Secret được tham chiếu qua binding, không xuất hiện trong output.
+- Pipeline build/test/deploy thành công.
+- Catalog hiển thị status, owner và links tới logs/dashboard.
+- Lỗi có reason code, correlation ID và hướng xử lý.
 
-Hỏi rõ:
+### 7.5. Phân biệt requirement và solution
 
-- user inactive có bị tính seat không;
-- service account, bot và contractor có tính license không;
-- API call, workflow run, storage hoặc plugin có giới hạn/overage không;
-- production/non-production có tier khác nhau không;
-- premium connector hoặc support tier có tính thêm không;
-- price có thay đổi theo region hoặc data egress không;
-- vendor có quyền thay đổi pricing hoặc deprecate feature thế nào.
-
-Đánh giá sensitivity theo adoption thấp, expected và cao. Một giải pháp có giá ban đầu thấp nhưng tăng mạnh theo API calls có thể trở nên đắt khi self-service thành công.
-
-## Đánh giá extensibility, portability và lock-in
-
-Một lựa chọn tốt cần đáp ứng hiện tại và cho phép thay đổi khi nhu cầu phát triển. Lock-in không chỉ là dữ liệu không export được; còn có workflow definition, plugin API, policy model, identity mapping, event schema và kỹ năng vận hành.
-
-### Các dạng lock-in
-
-- **Data lock-in:** metadata, audit, workflow history không export đầy đủ.
-- **API lock-in:** logic phụ thuộc API proprietary hoặc schema khó thay thế.
-- **Workflow lock-in:** business process chỉ chạy trong engine/vendor format.
-- **Extension lock-in:** plugin phải viết bằng SDK hoặc runtime riêng.
-- **Identity lock-in:** permission và principal mapping khó chuyển.
-- **Operational lock-in:** chỉ vendor mới có thể debug/upgrade hoặc restore.
-- **Commercial lock-in:** pricing, renewal hoặc contract tạo chi phí chuyển đổi cao.
-
-### Tiêu chí portability
-
-- export service metadata và dependency;
-- export template, pipeline và workflow definition;
-- API có versioning và tài liệu rõ;
-- hỗ trợ standard protocol/format khi phù hợp;
-- có thể thay connector mà không đổi toàn bộ journey;
-- giữ source of truth ở hệ thống phù hợp;
-- có backup/restore và test migration;
-- có exit assistance, data deletion và audit export.
-
-Không cần tránh mọi proprietary feature. Nếu feature tạo giá trị rõ, có thể chấp nhận lock-in có chủ đích. Điều quan trọng là hiểu chi phí, phạm vi và cách giảm rủi ro trước khi ký hoặc xây sâu.
-
-### Adapter boundary
-
-Nếu compose nhiều hệ thống hoặc dùng vendor platform, có thể đặt adapter layer cho các integration quan trọng. Adapter giúp giữ contract nội bộ ổn định khi provider API thay đổi. Tuy nhiên, không nên xây abstraction quá sớm cho mọi API; chỉ tạo boundary khi có nhu cầu thay thế, kiểm thử hoặc chuẩn hóa thực tế.
-
-## Ra quyết định và ghi lại rationale
-
-Lựa chọn giải pháp thường liên quan nhiều stakeholder. Cần có quy trình để tiêu chí, evidence, trade-off và owner được thống nhất.
-
-### Stakeholder tham gia
-
-| Stakeholder | Trách nhiệm trong đánh giá |
+| Requirement | Implementation có thể có |
 | --- | --- |
-| Developer/design partner | Xác nhận journey, usability và pain point |
-| Platform product owner | Xác định outcome, scope và roadmap |
-| Platform engineering | Đánh giá architecture, extensibility và integration |
-| Security | Đánh giá identity, permission, data flow và trust |
-| SRE/operations | Đánh giá SLO, recovery, support và on-call |
-| Enterprise architecture | Kiểm tra fit với architecture principles và system boundaries |
-| Procurement/legal | Contract, license, data processing và vendor risk |
-| Finance/FinOps | TCO, pricing model, budget và unit economics |
-| Application owner | Xác nhận khả năng áp dụng vào workload thực |
+| Developer tìm service và owner | Catalog, search index, metadata ingestion |
+| Tạo service theo chuẩn | Template/scaffolder |
+| Cấp resource theo policy | Terraform/OpenTofu, Crossplane, cloud API |
+| Theo dõi workflow | Workflow engine, event model, status API |
+| Kiểm soát quyền | OIDC, RBAC/ABAC, policy engine |
+| Quan sát service | Metrics/logs/traces integration |
 
-Một người hoặc body có thẩm quyền cần chịu trách nhiệm quyết định cuối cùng. Ý kiến stakeholder là input có trọng lượng, nhưng không nên để việc đồng thuận không có owner làm quyết định kéo dài vô hạn.
+Không nên viết requirement là “phải dùng sản phẩm X” trừ khi đó là constraint đã được quyết định từ trước.
 
-### Architecture Decision Record (ADR)
+## 8. Lập bản đồ yêu cầu tích hợp
 
-ADR ghi lại quyết định, bối cảnh và hệ quả để team sau hiểu vì sao giải pháp được chọn.
+IDP hiếm khi thay thế toàn bộ toolchain. Khả năng tích hợp quyết định liệu platform có nối được các hệ thống hiện có thành một hành trình nhất quán hay không.
 
-```markdown
-# ADR-012: Chọn giải pháp orchestration cho service provisioning
+### 8.1. Integration map tổng thể
 
-## Status
-Accepted
+~~~mermaid
+flowchart LR
+    D[Developer] --> P[IDP Portal / CLI / API]
+    P --> C[Service Catalog]
+    P --> W[Workflow Orchestrator]
+    W --> SCM[Source Control]
+    W --> CI[CI/CD]
+    W --> IAC[Provisioning / IaC]
+    IAC --> K8S[Kubernetes / Cloud]
+    W --> IAM[Identity / IAM]
+    W --> SM[Secret Manager / PKI]
+    W --> POL[Policy Engine]
+    C --> OBS[Observability]
+    C --> ITSM[ITSM / Change]
+    W --> AUD[Audit / Event Store]
+    CI --> REG[Artifact Registry]
+    CI --> K8S
+~~~
 
-## Context
-- Developer cần tạo service mới từ golden path.
-- Existing systems: corporate IdP, Git, CI/CD, Kubernetes và service catalog.
-- Constraints: least privilege, audit, idempotent provisioning.
+Sơ đồ là mô hình khái niệm. Trong thực tế, hệ thống có thể trao đổi trực tiếp qua API, event bus, GitOps hoặc provider controllers. Điều quan trọng là xác định data owner, authentication, failure semantics và cách đối soát.
 
-## Decision
-- Dùng workflow engine hiện có để orchestrate.
-- Giữ catalog làm authority cho service ownership.
-- Xây adapter cho cloud provisioning API.
+### 8.2. Source control integration
 
-## Alternatives considered
-- Build custom orchestrator.
-- Buy full IDP suite.
-- Extend current portal without workflow engine.
+Đánh giá:
 
-## Evidence
-- Journey PoC results, integration test, security review, TCO model.
+- Tạo repository/project và cấu hình branch protections.
+- Tạo webhook/app installation với scope hẹp.
+- Đồng bộ catalog metadata từ repository.
+- Hỗ trợ monorepo, multi-repo, fork và template repository.
+- Quản lý deploy keys/tokens/OIDC trust.
+- Nhận event từ PR, merge, branch delete và release.
+- Hỗ trợ audit và ownership transfer.
 
-## Consequences
-- Reuse được identity và workflow operations hiện tại.
-- Platform team chịu trách nhiệm adapter và workflow lifecycle.
-- Cần theo dõi vendor/API dependency và export path.
+### 8.3. CI/CD và artifact integration
 
-## Review triggers
-- Workflow volume vượt capacity.
-- API/contract không còn đáp ứng requirement.
-- TCO hoặc support model thay đổi đáng kể.
-```
+- Tạo pipeline từ template hoặc reusable workflow.
+- Trigger build/test/deploy và theo dõi status.
+- Truyền workload identity hoặc short-lived token.
+- Quản lý artifact registry, provenance và SBOM metadata.
+- Hỗ trợ approval/promotion theo environment.
+- Thu thập logs/metrics mà không lộ secrets.
+- Xử lý cancellation, retry, timeout và rerun.
+- Đồng bộ deployment state về catalog.
 
-Nội dung là ví dụ cấu trúc. ADR thực tế phải ghi phương án đã đánh giá, evidence, người phê duyệt, ngày quyết định và trigger xem xét lại. Không ghi `Accepted` trước khi decision owner phê duyệt.
+### 8.4. Cloud, Kubernetes và provisioning
 
-### Ghi lại assumption và open question
+- Tạo namespace/project/account/resource qua API/IaC.
+- Quản lý quota, capacity và region constraints.
+- Hỗ trợ multiple clusters/cloud accounts nếu cần.
+- Drift detection và reconciliation.
+- Teardown theo dependency.
+- Quản lý state backend và provider credentials.
+- Hỗ trợ workload identity và resource tagging.
+- Hiển thị provision status và chi phí/owner metadata.
 
-Mỗi assumption cần owner, cách kiểm chứng và deadline. Ví dụ “vendor hỗ trợ SCIM group sync” cần được xác minh trên phiên bản/license được mua; “API có idempotency” cần test timeout và retry; “export đầy đủ” cần thử export và import, không chỉ dựa vào tài liệu marketing.
+### 8.5. Identity, IAM, secrets và PKI
 
-## Ví dụ end-to-end: lựa chọn giải pháp cho hành trình tạo service
+- OIDC/SSO và group/team mapping.
+- RBAC/ABAC và delegation.
+- Workload identity federation.
+- Secret references/bindings và runtime delivery.
+- Certificate issuance/renewal/revocation.
+- KMS/HSM key references và permissions.
+- Audit events và least privilege.
+- Rotation, decommission và emergency revoke.
 
-Tổ chức muốn developer tạo service Go API mới và deploy staging. Các hệ thống hiện có gồm corporate IdP, Git organization, CI/CD, Kubernetes, secret manager và service catalog.
+### 8.6. Observability, incident và ITSM
 
-### 1. Journey và outcome
+- Tự động đăng ký service với monitoring/logging/tracing.
+- Gắn service/environment/owner labels.
+- Tạo dashboard, alert và SLO templates.
+- Liên kết runbook, on-call và incident management.
+- Tạo change/request record khi policy yêu cầu.
+- Đồng bộ incident/deployment status.
+- Tránh ghi credential hoặc dữ liệu nhạy cảm vào telemetry.
 
-Developer chọn golden path, nhập service name/owner/environment; IDP validate, tạo repository/pipeline, provision namespace, đăng ký catalog và deploy staging. Terminal success là rollout đã xác minh và service có owner/support link.
+### 8.7. Developer communication và documentation
 
-### 2. Requirements
+- Hiển thị docs theo template/version.
+- Hướng dẫn next action và troubleshooting.
+- Notification có link tới operation và owner.
+- Tích hợp chat/ticket theo policy.
+- Không gửi secret hoặc raw provider response qua notification.
 
-- SSO và group-based authorization;
-- repo creation qua Git app identity;
-- workflow async có idempotency và retry;
-- catalog ownership giữ source of truth;
-- provisioning qua Kubernetes/cloud API;
-- secret reference qua secret manager;
-- deployment state lấy từ runtime observed state;
-- audit/correlation và support diagnostics;
-- developer có thể theo dõi operation và lỗi.
+## 9. Đánh giá chất lượng integration, không chỉ số lượng connector
 
-### 3. Các phương án
+Một sản phẩm có nhiều connector vẫn có thể tích hợp yếu nếu connector chỉ đọc dữ liệu, không hỗ trợ lifecycle hoặc không xử lý lỗi.
 
-| Option | Mô tả | Điểm cần xác minh |
+### 9.1. Các chiều đánh giá
+
+| Chiều | Câu hỏi |
+| --- | --- |
+| Coverage | Có kết nối hệ thống bắt buộc và use case thực tế không? |
+| Depth | Chỉ read-only hay hỗ trợ create/update/rotate/revoke? |
+| Authentication | OAuth/OIDC, workload identity, mTLS hay static token? |
+| Authorization | Có scope theo team/service/environment/resource không? |
+| Data model | Mapping metadata, owner, status và relationship có rõ không? |
+| Eventing | Webhook/event có retry, signature, ordering và replay không? |
+| Failure handling | Timeout, rate limit, partial failure và provider outage được xử lý ra sao? |
+| Reconciliation | Có phát hiện drift và đối soát trạng thái provider không? |
+| Audit | Có actor, operation ID, correlation ID và result không? |
+| Maintainability | Ai cập nhật connector khi API thay đổi? |
+
+### 9.2. Integration contract
+
+Với mỗi hệ thống, ghi:
+
+- System of record và data owner.
+- Objects/entities được đồng bộ.
+- Read/write operations.
+- API version và authentication.
+- Authorization scopes.
+- Rate limits, quotas và pagination.
+- Event/webhook semantics.
+- Retry/idempotency behavior.
+- Error mapping và support owner.
+- Audit/observability requirements.
+
+### 9.3. Source of truth và data ownership
+
+Không nên để nhiều hệ thống cùng ghi một trường mà không có quy tắc. Ví dụ owner của service có thể đến từ catalog hoặc source control CODEOWNERS; environment status có thể đến từ deployment controller; cost owner có thể đến từ cloud tags. Phải xác định:
+
+- Trường nào do hệ thống nào sở hữu.
+- Hệ thống nào được phép ghi.
+- Cách xử lý conflict.
+- Cách phát hiện stale metadata.
+- Cách đồng bộ lại sau outage.
+
+### 9.4. Eventual consistency và lifecycle
+
+Catalog có thể cập nhật trễ sau khi resource provision hoặc deploy. Tiêu chí cần quy định freshness target, event lag, reconciliation frequency và cách hiển thị các trạng thái **ready**, **pending**, **stale** hoặc **unknown**. Không hiển thị ready khi chỉ mới nhận request.
+
+### 9.5. Connector lifecycle
+
+Connector cũng là phần mềm cần owner và lifecycle:
+
+- Versioning và compatibility.
+- Credential rotation cho connector.
+- API deprecation handling.
+- Contract/integration tests.
+- Rate limiting và circuit breaker.
+- Observability và on-call.
+- Security review và dependency updates.
+- Rollback/disable connector khi lỗi.
+
+## 10. Xác định yêu cầu bảo mật và governance
+
+IDP thường được cấp quyền tạo resource và credential. Nếu platform có quyền rộng nhưng không enforce authorization theo context, nó có thể trở thành đường tắt vượt qua controls hiện tại.
+
+### 10.1. Identity và access model
+
+Tiêu chí lựa chọn nên xem:
+
+- SSO/OIDC/SAML support theo hệ thống tổ chức.
+- User, group, team và service identity mapping.
+- RBAC/ABAC theo service, environment, action và resource.
+- Delegation và ownership transfer.
+- Workload identity và short-lived credentials.
+- Break-glass và dual approval.
+- Access review và deprovisioning.
+
+### 10.2. Policy-as-code và guardrails
+
+- Policy versioning và test.
+- Evaluation trước khi provision/deploy.
+- Enforcement ở API/provider boundary.
+- Exception có owner, lý do, expiry và audit.
+- Policy decision trace có reason code.
+- Policy rollout theo environment/cohort.
+- Fail-open/fail-closed behavior được định nghĩa.
+
+### 10.3. Secret handling
+
+- Secret values không xuất hiện trong catalog, logs, traces hoặc workflow history.
+- Connector dùng workload identity hoặc scoped credentials.
+- Secret delivery hỗ trợ runtime và rotation.
+- Output redaction và marker tests.
+- KMS/HSM integration nếu cần.
+- Decommission/revoke có bằng chứng.
+
+### 10.4. Audit và compliance
+
+- Ai khởi tạo request và ai approve?
+- Policy nào được áp dụng?
+- Provider action nào đã chạy?
+- Operation thành công/thất bại ra sao?
+- Resource/credential version nào bị thay đổi?
+- Có thể truy vấn theo service, owner, environment và incident không?
+- Audit retention và integrity được bảo vệ thế nào?
+
+### 10.5. Multi-tenancy và blast radius
+
+Đánh giá tenant/team isolation, namespace/account boundaries, data access, plugin permissions và connector credentials. Một lỗi plugin không nên cho phép truy cập secrets hoặc resources của mọi team. Scope của platform operator cũng cần được giới hạn.
+
+## 11. Yêu cầu vận hành và độ tin cậy
+
+Một IDP có thể trở thành critical dependency cho developer workflows. Cần đánh giá cách nó vận hành khi các hệ thống nền tảng hoặc chính IDP gặp sự cố.
+
+### 11.1. Reliability của workflow
+
+- Idempotent operations.
+- Durable workflow state.
+- Retry với exponential backoff và jitter.
+- Timeout/cancellation semantics.
+- Partial failure và compensation.
+- Reconciliation sau provider outage.
+- Queue/backpressure và rate limiting.
+- Correlation ID xuyên các connector.
+
+### 11.2. Availability và degradation
+
+Hỏi:
+
+- Nếu portal down, CLI/API còn dùng được không?
+- Nếu catalog search down, developer có thể deploy service hiện có không?
+- Nếu workflow engine down, operation đang chạy được phục hồi thế nào?
+- Nếu cloud provider API down, state có được đánh dấu pending/unknown không?
+- Nếu secret manager down, workload hiện tại tiếp tục chạy ra sao?
+- Có break-glass path được kiểm soát không?
+
+IDP không nên làm mọi hoạt động runtime phụ thuộc vào portal luôn sẵn sàng. Phân biệt control plane actions với data plane/runtime behavior.
+
+### 11.3. Operability
+
+- Health/readiness và dependency checks.
+- Metrics cho workflow duration, failures, queue age.
+- Logs/traces có redaction và correlation.
+- Runbooks và on-call ownership.
+- Backup/restore và disaster recovery.
+- Upgrade/rollback strategy.
+- Capacity planning và cost monitoring.
+
+### 11.4. Scalability và performance
+
+Đánh giá:
+
+- Số developer/team/service/environment.
+- Catalog entities và event volume.
+- Concurrent workflows và provisioning rate.
+- Connector API quotas.
+- Search latency và page load.
+- Workflow queue throughput.
+- Multi-region/tenant growth.
+
+Không chỉ dùng số service hiện tại; hãy mô hình hóa tăng trưởng và burst, ví dụ sau đợt onboarding hoặc migration.
+
+### 11.5. Lifecycle của platform
+
+Giải pháp cần hỗ trợ versioning/migration cho:
+
+- Platform core và plugin.
+- Template và golden path.
+- Policy bundle.
+- Connector/API integration.
+- Catalog schema.
+- Workflow definitions.
+
+Một template cũ có thể tạo ra service không còn an toàn. Cần deprecation, migration guidance và compatibility policy.
+
+## 12. Phân loại tiêu chí: bắt buộc, quan trọng và tùy chọn
+
+Không nên đưa mọi mong muốn vào một bảng weighted scoring rồi để điểm cao bù cho một lỗ hổng bảo mật hoặc integration bắt buộc. Cần tách **gates** khỏi **scored criteria**.
+
+### 12.1. Mandatory gates
+
+Mandatory gate là điều kiện pass/fail. Nếu không đạt, phương án bị loại hoặc phải có remediation được chấp thuận trước khi tiếp tục. Ví dụ:
+
+- SSO/identity integration đáp ứng security baseline.
+- Không yêu cầu lưu secret plaintext trong IDP control plane.
+- Tích hợp được source control và CI/CD đang sử dụng.
+- Có khả năng giới hạn quyền theo service/environment.
+- Audit được privileged actions.
+- Có data residency/hosting phù hợp.
+- Có cách export metadata và tài sản cần giữ.
+- Đáp ứng legal/compliance constraints áp dụng.
+
+Gate phải có acceptance test hoặc evidence. Tránh dùng từ “hỗ trợ” mà không nói rõ hỗ trợ tới mức nào.
+
+### 12.2. Scored criteria
+
+Scored criteria là yếu tố có thể so sánh theo mức độ đáp ứng:
+
+- Mức giảm effort trong journey.
+- Chất lượng catalog và discovery.
+- Template lifecycle và extensibility.
+- Workflow UX và status visibility.
+- Integration depth.
+- Reliability/operability.
+- Customization và developer autonomy.
+- TCO và tốc độ triển khai.
+- Khả năng migration và portability.
+
+### 12.3. Desirable capabilities
+
+Các capability có thể hữu ích trong tương lai nhưng không cần cho quyết định hiện tại:
+
+- AI-assisted template selection.
+- Advanced scorecards.
+- Multi-region catalog federation.
+- Custom analytics.
+- Marketplace nội bộ.
+
+Đưa chúng vào roadmap hoặc future option, không để chúng làm lệch lựa chọn khỏi journey ưu tiên.
+
+### 12.4. Ghi lý do cho mỗi gate
+
+| Gate | Lý do | Cách kiểm |
 | --- | --- | --- |
-| A. Build custom | Tự xây portal và workflow orchestration | TCO, time to value, on-call và maintenance |
-| B. Buy full suite | Mua IDP product có portal/catalog/workflow | Connector depth, data residency, pricing và export |
-| C. Adapt existing tools | Mở rộng portal/catalog hiện có và CI workflow | Có thể hoàn thiện async lifecycle và UX không? |
-| D. Compose | Dùng portal/catalog hiện tại, workflow engine và adapter API | Integration ownership, failure handling và consistency |
+| OIDC/SSO | Tích hợp identity tổ chức | Login, group mapping, logout/session test |
+| Scoped authorization | Tránh quyền cross-team | Negative test giữa hai team |
+| Secret-safe workflow | Không làm lộ credential | Marker test trên logs/output/history |
+| API lifecycle | Provision/cleanup phải thực thi thật | Create/update/revoke test |
+| Audit | Truy vết privileged action | Query theo actor/operation/resource |
+| Exportability | Tránh mất metadata khi thay giải pháp | Export sample và import/read test |
 
-### 4. Hard gates
+## 13. Xây bộ tiêu chí từ journey
 
-Tất cả lựa chọn phải hỗ trợ SSO, least privilege, audit, operation tracking, idempotency cho provisioning và data residency phù hợp. Option nào không đạt thì không đi tiếp nếu không có remediation được phê duyệt.
+Một tiêu chí nên có tên, mô tả, lý do, mức ưu tiên, cách đo và bằng chứng. Điều này giúp các reviewer hiểu cùng một điều.
 
-### 5. Weighted scoring minh họa
+### 13.1. Mẫu criterion card
 
-Giả sử sau khi xác minh sơ bộ, team chấm theo thang 1–5 và trọng số đã thống nhất:
+~~~yaml
+criterion:
+  id: INT-04
+  name: Provisioning integration depth
+  journey_stage: provision
+  user_outcome: developer can create approved resources without manual tickets
+  requirement: platform invokes the approved provisioning API and tracks result
+  priority: mandatory
+  acceptance:
+    - supports scoped workload identity
+    - records operation and resource references
+    - reconciles timeout and partial failure
+  evidence:
+    - live integration test
+    - audit event
+    - recovery demonstration
+  owner: platform-engineering
+~~~
 
-| Tiêu chí | Trọng số | A: Build | B: Buy | C: Adapt | D: Compose |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Journey fit | 20% | 4 | 4 | 3 | 4 |
-| Integration fit | 20% | 4 | 3 | 4 | 4 |
-| Security/governance | 15% | 4 | 4 | 4 | 4 |
-| Operability/reliability | 15% | 2 | 4 | 3 | 3 |
-| Developer experience | 10% | 4 | 4 | 3 | 4 |
-| Extensibility/portability | 8% | 5 | 2 | 3 | 4 |
-| TCO/value | 8% | 2 | 3 | 4 | 3 |
-| Delivery risk/time | 4% | 2 | 4 | 4 | 3 |
-| **Weighted score / 5** | **100%** | **3,54** | **3,56** | **3,47** | **3,73** |
+Mẫu chỉ minh họa cấu trúc. Trong bộ tiêu chí thật, dùng ngôn ngữ và ngưỡng phù hợp với tổ chức.
 
-Điểm giả định chỉ minh họa cách tổ chức đánh giá. Chênh lệch nhỏ không đủ để chọn D nếu evidence yếu hoặc hard gate chưa đạt. Team cần dùng PoC và TCO thực tế để cập nhật score, đồng thời giữ record về độ tin cậy của từng điểm.
+### 13.2. Tiêu chí cần kiểm chứng bằng hành vi
 
-### 6. PoC tập trung vào rủi ro tích hợp
+Thay vì hỏi “có workflow engine không?”, hãy kiểm:
 
-Thử cùng một journey trên các option đủ điều kiện: tạo repository, retry request sau timeout, provision namespace, ghi catalog metadata, deploy staging, revoke identity và kiểm tra audit. Với option D, đặc biệt kiểm tra workflow engine và adapter khi cloud API rate limit hoặc webhook gửi trùng.
+- Có thể provision một resource qua connector thật không?
+- Timeout sau khi provider đã tạo resource có được reconcile không?
+- Có thể cancel operation và xử lý resource đã tạo một phần không?
+- Có thể hiển thị reason code và owner cho bước bị block không?
+- Có thể retry mà không tạo duplicate resource không?
 
-### 7. Quyết định có điều kiện
+### 13.3. Không đếm trùng một capability
 
-Nếu compose option đạt acceptance, team có thể chọn nó vì tận dụng hệ thống đã vận hành và cho phép thay adapter độc lập. Quyết định phải kèm điều kiện: owner workflow/adapter rõ, SLO và runbook được thiết lập, export metadata có thể kiểm chứng và TCO được cập nhật theo adoption. Nếu PoC cho thấy failure recovery hoặc support ownership không đạt, cần iterate hoặc chọn option khác.
+Ví dụ usability có thể đã được đo qua task completion time và task success rate. Nếu đưa cùng một hiệu ứng vào “developer experience”, “ease of use” và “workflow simplicity” với trọng số lớn, scoring sẽ đếm trùng. Mỗi criterion nên đo một khía cạnh riêng, có mô tả khác biệt.
 
-### 8. Review sau pilot
+### 13.4. Phân biệt coverage và depth
 
-Sau một cohort pilot, đo journey completion, time to verified staging, manual intervention, failure/retry, security exception, support effort và cost per successful journey. Dùng kết quả để xác nhận hoặc mở lại quyết định nếu giả định chính không đúng.
+Một giải pháp có 20 connector read-only không nhất thiết tốt hơn giải pháp có 8 connector nhưng hỗ trợ create, update, revoke và reconcile cho các hệ thống cốt lõi. Chấm riêng coverage và depth theo journey thực tế.
 
-## Theo dõi quyết định sau khi triển khai
+## 14. Xây weighted scoring model
 
-Lựa chọn giải pháp không kết thúc ở ngày ký hợp đồng hoặc go-live. Cần theo dõi liệu giải pháp có tiếp tục đáp ứng journey và integration contract khi adoption, volume và hệ thống xung quanh thay đổi.
+Sau khi loại phương án không đạt mandatory gates, có thể dùng weighted scoring để so sánh phần còn lại. Điểm số giúp cấu trúc thảo luận; nó không thay thế judgement hoặc evidence.
 
-### Metrics sau triển khai
+### 14.1. Chọn nhóm tiêu chí
 
-| Nhóm | Metric | Mục đích |
+Một bộ nhóm tham khảo:
+
+| Nhóm | Nội dung |
+| --- | --- |
+| Developer journey | Task completion, discoverability, status, docs, accessibility |
+| Functional fit | Catalog, templates, workflows, lifecycle, scorecards |
+| Integration | Coverage, depth, API/event model, identity, reconciliation |
+| Security/governance | AuthN/AuthZ, secrets, policy, audit, isolation |
+| Reliability/operations | Availability, workflow resilience, observability, DR |
+| Extensibility | Plugin model, APIs, SDK, customization, upgrade compatibility |
+| Economics | License, implementation, operations, migration, support |
+| Strategic fit | Skills, roadmap, portability, vendor dependency |
+
+### 14.2. Thang điểm
+
+Ví dụ thang 1–5:
+
+| Điểm | Ý nghĩa |
+| --- | --- |
+| 1 | Không đáp ứng hoặc cần custom work lớn |
+| 2 | Đáp ứng một phần, có gap/risk đáng kể |
+| 3 | Đáp ứng yêu cầu cơ bản với workaround chấp nhận được |
+| 4 | Đáp ứng tốt, integration/operation đã chứng minh |
+| 5 | Đáp ứng đầy đủ, có bằng chứng mạnh và ít operational burden |
+
+Có thể dùng N/A khi criterion không áp dụng, nhưng phải ghi lý do và quy tắc tính lại trọng số. Không đổi N/A thành điểm 5.
+
+### 14.3. Tính điểm
+
+Với trọng số \(w_i\) và điểm \(s_i\) trên thang 1–5:
+
+\[
+\text{Weighted Score}=\frac{\sum_i w_i s_i}{\sum_i w_i}
+\]
+
+Trọng số có thể biểu diễn bằng phần trăm, tổng bằng 100. Nếu có mandatory gates, phương án fail gate không được cứu bởi weighted score.
+
+### 14.4. Ví dụ trọng số
+
+| Nhóm | Trọng số minh họa |
+| --- | ---: |
+| Developer journey | 25% |
+| Integration | 20% |
+| Security/governance | 15% |
+| Reliability/operations | 15% |
+| Functional fit | 10% |
+| Extensibility | 5% |
+| Economics | 5% |
+| Strategic fit | 5% |
+| **Tổng** | **100%** |
+
+Đây chỉ là ví dụ. Một tổ chức có regulatory constraints mạnh có thể nâng security/governance và data residency thành mandatory gates. Tổ chức có toolchain phức tạp có thể tăng trọng số integration.
+
+### 14.5. Ví dụ so sánh minh họa
+
+Giả sử ba phương án A, B và C đều qua mandatory gates:
+
+| Nhóm | Trọng số | A | B | C |
+| --- | ---: | ---: | ---: | ---: |
+| Developer journey | 25 | 4 | 3 | 5 |
+| Integration | 20 | 4 | 5 | 3 |
+| Security/governance | 15 | 4 | 4 | 3 |
+| Reliability/operations | 15 | 4 | 3 | 4 |
+| Functional fit | 10 | 4 | 5 | 4 |
+| Extensibility | 5 | 3 | 4 | 5 |
+| Economics | 5 | 4 | 3 | 4 |
+| Strategic fit | 5 | 4 | 4 | 3 |
+
+Kết quả điểm tổng có thể giúp sắp xếp thứ tự, nhưng reviewer vẫn cần xem criterion nào tạo ra chênh lệch và bằng chứng nào hỗ trợ điểm. Không dùng bảng minh họa này để khẳng định sản phẩm cụ thể nào tốt hơn.
+
+### 14.6. Ghi confidence cùng điểm
+
+Điểm 4 dựa trên demo của vendor có confidence thấp hơn điểm 4 đã được chứng minh qua integration test và reference deployment. Ghi confidence/evidence grade riêng:
+
+- **High:** test độc lập trong môi trường đại diện, có log/evidence.
+- **Medium:** PoC giới hạn hoặc reference được xác minh.
+- **Low:** slide, roadmap promise hoặc lời khẳng định chưa kiểm.
+
+## 15. Trọng số phải phản ánh ưu tiên chiến lược
+
+Trọng số không phải con số khách quan tự xuất hiện. Nó thể hiện trade-off của tổ chức. Cần có stakeholder đại diện và ghi lại lý do.
+
+### 15.1. Xây trọng số từ pain points
+
+1. Xếp hạng pain points theo tần suất và impact.
+2. Ước lượng số persona/service chịu ảnh hưởng.
+3. Đánh giá rủi ro nếu không giải quyết.
+4. Liên hệ với outcome chiến lược.
+5. Chuyển thành nhóm criterion và trọng số.
+6. Kiểm tra sensitivity khi trọng số thay đổi.
+
+### 15.2. Ai tham gia đặt trọng số
+
+- Developer đại diện các loại service/team.
+- Platform engineering.
+- SRE/operations.
+- Security/IAM.
+- Architecture.
+- Engineering management/finance khi TCO quan trọng.
+- Procurement/legal khi lựa chọn vendor.
+
+Không để vendor tự đặt trọng số hoặc tự chấm điểm phần lớn tiêu chí.
+
+### 15.3. Sensitivity analysis
+
+Nếu chỉ thay trọng số integration từ 20% lên 25% là thứ hạng đảo ngược, quyết định nhạy với assumption này. Hãy:
+
+- Tính lại với một số kịch bản trọng số hợp lý.
+- Xác định nhóm tiêu chí tạo thay đổi.
+- Tăng bằng chứng cho các tiêu chí nhạy cảm.
+- Thảo luận trade-off với decision owner.
+
+Nếu kết quả thay đổi mạnh khi điểm một criterion dịch một mức, criterion đó cần PoC sâu hơn.
+
+### 15.4. Không dùng điểm tổng che gap quan trọng
+
+Luôn kèm:
+
+- Mandatory gate result.
+- Top strengths và gaps.
+- High-risk assumptions.
+- Cost/risk range.
+- Confidence/evidence level.
+- Remediation effort.
+
+Một giải pháp đạt 4.2 điểm nhưng cần custom adapter bảo mật lớn có thể kém phù hợp hơn giải pháp 3.9 điểm với integration chuẩn và vận hành đơn giản.
+
+## 16. So sánh build, buy, adopt và compose
+
+Không phải lựa chọn nào cũng là mua sản phẩm hoàn chỉnh hoặc tự viết toàn bộ. Có thể adopt một nền tảng có sẵn, build một số capability khác biệt hoặc compose các thành phần chuyên biệt.
+
+### 16.1. Build
+
+Phù hợp khi:
+
+- Journey hoặc policy có yêu cầu đặc thù khó đáp ứng bằng sản phẩm có sẵn.
+- Tổ chức cần kiểm soát sâu data model, workflow hoặc UX.
+- Có đội ngũ product/platform engineering đủ năng lực sở hữu lâu dài.
+- Lợi ích khác biệt lớn hơn chi phí duy trì.
+
+Rủi ro:
+
+- Phải tự xây catalog, auth, workflow, connector, audit và upgrade.
+- Dễ tạo một portal nội bộ chỉ có vài owner hiểu.
+- Chi phí vận hành và security maintenance bị đánh giá thấp.
+
+### 16.2. Buy
+
+Phù hợp khi:
+
+- Sản phẩm có capability phù hợp và integration cần thiết.
+- Tốc độ triển khai quan trọng.
+- Vendor có support, roadmap và security posture đáp ứng yêu cầu.
+- Tổ chức chấp nhận licensing và dependency.
+
+Rủi ro:
+
+- Feature/roadmap phụ thuộc vendor.
+- Customization có thể bị giới hạn.
+- License hoặc pricing thay đổi theo scale.
+- Export/migration có thể khó.
+
+### 16.3. Adopt open-source hoặc platform hiện có
+
+Phù hợp khi:
+
+- Có dự án trưởng thành đáp ứng phần lớn journey.
+- Tổ chức có năng lực vận hành, upgrade và security patch.
+- Ecosystem/plugin phù hợp.
+- License và community/maintainer model chấp nhận được.
+
+Rủi ro:
+
+- Cần tự tích hợp, nâng cấp và support.
+- Plugin cộng đồng có chất lượng không đồng đều.
+- Fork sâu có thể làm tăng chi phí upgrade.
+- Community roadmap không bảo đảm SLA nội bộ.
+
+### 16.4. Compose
+
+Compose kết hợp catalog, workflow engine, IaC, policy engine, identity, secrets và observability hiện có thành experience layer thống nhất.
+
+Ưu điểm:
+
+- Tận dụng investment và system of record hiện có.
+- Chọn công cụ phù hợp từng capability.
+- Giảm thay thế đồng loạt.
+
+Rủi ro:
+
+- Nhiều integration boundary và owner.
+- Data model/event semantics có thể không thống nhất.
+- Platform team phải duy trì connector và workflow.
+- End-to-end experience có thể bị phân mảnh nếu orchestration yếu.
+
+### 16.5. Ma trận build/buy/adopt/compose
+
+| Yếu tố | Build | Buy | Adopt | Compose |
+| --- | --- | --- | --- | --- |
+| Time to initial value | Thường dài | Có thể nhanh | Trung bình | Tùy integration |
+| Customization | Cao | Theo product limits | Cao trong giới hạn source | Cao theo từng component |
+| Internal ownership | Rất cao | Thấp hơn ở core | Cao | Cao ở integration layer |
+| Vendor dependency | Thấp hơn, nhưng có dependency khác | Cao | Thấp hơn hoặc phụ thuộc maintainer | Phân tán |
+| Operational burden | Cao | Có thể thấp hơn | Cao | Cao ở integration |
+| Upgrade responsibility | Nội bộ | Chia sẻ theo contract | Nội bộ | Nhiều component |
+| Exit/migration | Nội bộ kiểm soát nhưng phải tự xây | Cần kiểm portability/export | Phụ thuộc data model | Phụ thuộc coupling |
+
+Không có phương án mặc định tốt nhất. Chọn theo capability gap, journey, integration complexity, operating model và TCO.
+
+## 17. Tính Total Cost of Ownership
+
+Giá license hoặc chi phí hạ tầng không phản ánh toàn bộ chi phí IDP. TCO cần bao gồm triển khai, integration, vận hành, migration và chi phí developer tiếp tục chịu khi platform chưa giải quyết được journey.
+
+### 17.1. Thành phần chi phí
+
+| Nhóm | Ví dụ |
+| --- | --- |
+| License/subscription | Theo user, service, execution, environment hoặc feature |
+| Infrastructure | Compute, storage, database, network, logging và backup |
+| Implementation | Setup, integration, migration và customization |
+| Platform team | Product management, engineering, SRE, security và support |
+| Connector maintenance | API changes, auth updates, tests và incident handling |
+| Training/change | Onboarding, docs, workshops và adoption support |
+| Vendor support | Premium support, consulting và professional services |
+| Exit/migration | Data export, replacement integration và contract termination |
+| Developer time | Manual work, waiting, context switching và workaround còn lại |
+
+### 17.2. Chi phí trực tiếp và chi phí ẩn
+
+Một giải pháp rẻ license nhưng cần nhiều custom connector có thể đắt hơn managed option. Một platform có giá cao nhưng giảm nhiều ticket lặp lại và thời gian onboarding có thể có business case tốt hơn. Phải ước lượng cả chi phí vận hành lẫn effort developer.
+
+### 17.3. Công thức TCO đơn giản
+
+\[
+\text{TCO}_{năm} =
+\text{License}+\text{Infrastructure}+\text{Operations}+
+\text{Integration}+\text{Support}+\text{Migration}
+\]
+
+Để so sánh dài hạn, tính theo khoảng thời gian nhất quán, ví dụ 3 năm, và đưa tăng trưởng user/service, pricing tier, inflation và refresh cycle vào assumption.
+
+### 17.4. Ước lượng benefit
+
+Có thể ước lượng:
+
+- Số giờ developer tiết kiệm trên mỗi service onboarding.
+- Số ticket provisioning giảm.
+- Thời gian platform engineer dành cho manual requests giảm.
+- Tỷ lệ lỗi cấu hình và rework giảm.
+- Thời gian phát hiện owner/dependency trong incident giảm.
+- Chi phí resource idle do decommission thiếu sót giảm.
+
+Không quy đổi mọi phút tiết kiệm thành tiền mặt nếu chưa có giả định hợp lý. Nêu range và confidence.
+
+### 17.5. Cost per onboarded service
+
+Một metric tham khảo:
+
+\[
+\text{Cost per onboarded service} =
+\frac{\text{Platform cost in period}}{\text{Services successfully onboarded}}
+\]
+
+Metric này cần đi cùng service complexity và quality. Onboard nhanh nhiều service nhưng không có owner, monitoring hoặc security guardrails không phải outcome tốt.
+
+## 18. Rủi ro, lock-in và khả năng rời giải pháp
+
+Một lựa chọn IDP thường gắn với catalog schema, template, workflow definitions, plugin và resource metadata. Exit strategy cần được xem ngay khi chọn, không đợi tới lúc hợp đồng sắp hết.
+
+### 18.1. Các dạng lock-in
+
+- **Data lock-in:** catalog metadata, workflow history hoặc scorecards ở proprietary format.
+- **Workflow lock-in:** template/workflow chỉ chạy trên một engine.
+- **Integration lock-in:** connector dùng API/SDK đặc thù.
+- **Identity lock-in:** service identity hoặc authorization phụ thuộc vendor.
+- **Operational lock-in:** chỉ vendor có thể debug hoặc upgrade.
+- **Commercial lock-in:** pricing, renewal hoặc egress cost khó dự đoán.
+
+### 18.2. Portability criteria
+
+- Export service catalog và relationships.
+- Export template/source/workflow definitions.
+- API có versioning và documentation.
+- Secret values không bị khóa trong platform; platform chỉ giữ reference/binding.
+- Audit data export được theo retention.
+- Resource ownership và provider IDs được giữ.
+- Có thể thay connector hoặc workflow engine theo từng capability.
+- Có migration path cho user/group/permission mappings.
+
+### 18.3. Không cần tránh mọi lock-in
+
+Một mức dependency có thể chấp nhận nếu tạo ra giá trị và giảm burden. Mục tiêu là biết mình phụ thuộc vào điều gì, mức độ thay thế và chi phí exit. Không đánh đổi trải nghiệm chỉ để đạt portability tuyệt đối.
+
+### 18.4. Risk register
+
+| Risk | Xác suất/impact | Mitigation | Owner |
+| --- | --- | --- | --- |
+| Connector API không ổn định | Medium/High | Contract tests, version pinning, adapter isolation | Integration owner |
+| Vendor pricing tăng theo scale | Medium/High | Pricing scenarios, cap/exit clauses | Procurement |
+| Plugin thiếu security maintenance | Medium/High | Plugin review, allowlist, ownership | Platform security |
+| Catalog data không portable | Low/High | Export test và schema documentation | Platform product |
+| Workflow outage chặn onboarding | Medium/High | Durable state, retry, manual fallback | Platform SRE |
+| Customization gây upgrade drift | Medium/Medium | Extension points, avoid core forks | Platform engineering |
+
+## 19. Thiết kế Proof of Concept dựa trên journey
+
+PoC cần chứng minh một số journey quan trọng end-to-end. Một demo giao diện hoặc một connector giả lập không đủ để xác minh tích hợp và vận hành.
+
+### 19.1. Chọn journey đại diện
+
+Một pilot có thể gồm:
+
+**Journey A — tạo service web mới**
+
+- Developer chọn template.
+- Tạo repository và catalog entity.
+- Provision namespace/resource.
+- Tạo workload identity và secret binding.
+- Tạo pipeline, deploy staging.
+- Catalog hiển thị owner, status, dashboard và runbook.
+
+**Journey B — thay đổi và vận hành**
+
+- Developer cập nhật service metadata/template.
+- Thực hiện deploy mới.
+- Xem workflow status và lỗi.
+- Kiểm tra audit và policy.
+
+**Journey C — decommission**
+
+- Dừng workload.
+- Thu hồi identity/secret riêng.
+- Deprovision resource.
+- Giữ audit/tombstone.
+- Xác minh credential cũ không còn hiệu lực.
+
+### 19.2. PoC phải dùng integration thật ở điểm quan trọng
+
+Mock có thể dùng cho hệ thống chưa được phép kết nối, nhưng không chứng minh API authentication, permission, rate limit, webhook semantics hoặc provider failure handling. Ghi rõ phần nào mocked, phần nào real.
+
+### 19.3. Thiết kế test cases
+
+| Test | Mục đích | Evidence |
 | --- | --- | --- |
-| Journey | Completion rate, time to verified outcome | Giải pháp có hoàn thành công việc không? |
-| Adoption | Eligible team/service activation và repeat usage | Capability có được dùng đúng đối tượng không? |
-| Integration | Connector success, sync lag, API error, webhook replay | Contract có hoạt động ổn định không? |
-| Reliability | Operation failure, recovery time, duplicate resource | Workflow có đáng tin không? |
-| Security | Permission exception, audit coverage, secret incident | Guardrail có được duy trì không? |
-| Operability | Support hours, MTTR, upgrade effort | Chi phí vận hành có chấp nhận được không? |
-| Economics | TCO actual, cost per journey, license utilization | Business case có còn đúng không? |
-| Portability | Export test, adapter replacement effort | Exit path còn khả thi không? |
+| Happy path service creation | Kiểm end-to-end journey | Workflow trace và resource refs |
+| Unauthorized request | Kiểm access boundary | Deny result và audit |
+| Provider timeout | Kiểm retry/reconciliation | State history, không duplicate |
+| Partial provision failure | Kiểm compensation | Resource inventory và cleanup |
+| Secret marker | Kiểm secret-safe output | Scan logs/history/artifacts |
+| Catalog drift | Kiểm sync/reconcile | Before/after state |
+| Decommission | Kiểm lifecycle closure | Revoke/provider state và tombstone |
+| Template upgrade | Kiểm version/migration | Compatibility and migration result |
 
-### Trigger xem xét lại lựa chọn
+### 19.4. Kiểm tra usability với developer thật
 
-- vendor thay đổi pricing hoặc deprecate connector quan trọng;
-- API contract không còn đáp ứng semantics cần thiết;
-- adoption tăng làm capacity hoặc cost vượt ngưỡng;
-- security posture hoặc data residency thay đổi;
-- support/SLO không đáp ứng production need;
-- platform roadmap thay đổi và có option mới phù hợp hơn;
-- exit/export test thất bại;
-- custom extension trở thành phần lõi khó nâng cấp.
+Giao task cho người dùng đại diện, không hướng dẫn từng click. Quan sát:
 
-Review trigger giúp quyết định được quản lý như một tài sản có vòng đời, thay vì một lần chọn công cụ rồi không xem lại.
+- Có tìm được template đúng không?
+- Có hiểu field/policy/approval không?
+- Có biết operation đang ở đâu không?
+- Có tự xử lý được lỗi hoặc tìm owner không?
+- Có cần rời portal để hoàn thành tác vụ không?
+- Thời gian, số bước và mức effort so với baseline?
 
-## Những lỗi lựa chọn giải pháp thường gặp
+Ghi cả task success và perceived effort. Một demo do vendor dẫn dắt có thể che giấu độ phức tạp thật.
 
-| Lỗi | Hệ quả | Cách cải thiện |
+### 19.5. Exit criteria của PoC
+
+- Tất cả mandatory gates được test hoặc có evidence rõ.
+- Journey ưu tiên đạt acceptance criteria.
+- Critical integrations chạy qua auth/permission thật.
+- Failure/recovery cases được thử.
+- Security review không còn blocker chưa được chấp thuận.
+- TCO/operating model có estimate.
+- Developer feedback được thu thập.
+- Gaps/remediation và assumptions được ghi.
+
+## 20. Đánh giá bằng chứng và quản lý vendor claims
+
+Mỗi điểm trong scoring phải có nguồn. Phân biệt khả năng đã chứng minh, khả năng có trong roadmap và khả năng chỉ được mô tả trong marketing.
+
+### 20.1. Evidence hierarchy
+
+Từ mạnh tới yếu:
+
+1. Test độc lập trong môi trường đại diện.
+2. PoC end-to-end với integration thật và failure tests.
+3. Reference customer được xác minh và phù hợp use case.
+4. Tài liệu kỹ thuật/API chính thức và architecture review.
+5. Demo có kịch bản giới hạn.
+6. Slide, brochure hoặc roadmap statement.
+
+### 20.2. Vendor questionnaire
+
+Hỏi cụ thể:
+
+- API nào được dùng cho từng integration?
+- Connector do vendor, partner hay khách hàng duy trì?
+- Có hỗ trợ write operations, revoke và reconciliation không?
+- Authentication/authorization scope hoạt động thế nào?
+- Plugin có quyền truy cập gì?
+- Data nào lưu trong SaaS/control plane?
+- Audit export và retention ra sao?
+- Upgrade/deprecation policy?
+- SLA/support escalation?
+- Pricing theo user, service, workflow hay connector?
+- Exit/export format và migration support?
+
+### 20.3. Reference checks
+
+Trao đổi với khách hàng tham chiếu về:
+
+- Thời gian triển khai thực tế.
+- Số integration phải custom.
+- Effort vận hành hàng tháng.
+- Upgrade/incident history.
+- Developer adoption và feedback.
+- Pricing thay đổi theo scale.
+- Những capability không như kỳ vọng.
+
+Ưu tiên tổ chức có quy mô, toolchain và governance tương tự.
+
+### 20.4. Ghi gap và remediation
+
+Với mỗi gap, ghi:
+
+- Requirement bị ảnh hưởng.
+- Mức độ nghiêm trọng.
+- Workaround/custom build cần thiết.
+- Effort, owner và timeline.
+- Risk sau remediation.
+- Có ảnh hưởng upgrade/vendor support không.
+
+Không chấm điểm 5 cho một tính năng “có thể custom” nếu chưa ước lượng chi phí và chứng minh khả năng triển khai.
+
+## 21. Ra quyết định và governance
+
+Lựa chọn giải pháp là quyết định liên chức năng. Cần một decision owner, reviewer có trách nhiệm và hồ sơ ghi rõ trade-off. Không nên quyết định chỉ bằng một bảng điểm do một nhóm tự điền.
+
+### 21.1. Vai trò trong decision process
+
+| Vai trò | Trách nhiệm |
+| --- | --- |
+| Decision owner | Chịu trách nhiệm cuối cùng về lựa chọn và trade-off |
+| Platform product owner | Định nghĩa journey, outcomes và roadmap |
+| Platform engineering | Đánh giá architecture, integration và operability |
+| Developer representatives | Kiểm chứng usability và workflow thực tế |
+| Security/IAM | Mandatory gates, identity, secrets, policy và audit |
+| SRE/operations | Reliability, support, DR và incident model |
+| Architecture | Fit với architecture principles và target state |
+| Finance/procurement | TCO, commercial terms và vendor risk |
+| Legal/compliance | Contract, data handling và regulatory constraints |
+
+### 21.2. Quy trình lựa chọn
+
+~~~mermaid
+flowchart TD
+    A[Define scope and decision owner] --> B[Research personas and current journeys]
+    B --> C[Set outcomes and baseline]
+    C --> D[Write requirements and integration map]
+    D --> E[Define mandatory gates and weights]
+    E --> F[Longlist and shortlist options]
+    F --> G[PoC and evidence collection]
+    G --> H[Score, sensitivity and TCO]
+    H --> I[Risk and architecture review]
+    I --> J[Decision record and approval]
+    J --> K[Pilot, rollout and measure outcomes]
+~~~
+
+### 21.3. Longlist và shortlist
+
+Longlist có thể gồm:
+
+- Developer portal/platform products.
+- Open-source portal/catalog.
+- Existing internal portal extension.
+- Workflow/provisioning platform.
+- Composed architecture.
+
+Shortlist nên giữ số phương án đủ nhỏ để có PoC sâu, nhưng vẫn đủ đa dạng để so sánh các mô hình. Đừng đưa một giải pháp chỉ để tạo vẻ cạnh tranh nếu nó đã fail mandatory gate.
+
+### 21.4. Decision review
+
+Trước khi phê duyệt, trình bày:
+
+- Journey và outcomes cần cải thiện.
+- Mandatory gate results.
+- Weighted scores và evidence confidence.
+- TCO range và assumptions.
+- Architecture/integration fit.
+- Security, operational và vendor risks.
+- Gaps/remediation.
+- Exit strategy.
+- Pilot scope và success criteria.
+
+### 21.5. Decision record
+
+Một decision record có thể gồm:
+
+~~~yaml
+decision:
+  id: idp-solution-001
+  title: Select an internal developer platform approach
+  status: proposed
+context:
+  primary_journey: create-and-deploy-a-new-service
+  target_users:
+    - application-developers
+    - platform-engineers
+    - sre
+  outcomes:
+    - reduce_time_to_first_successful_deploy
+    - reduce_manual_provisioning_handoffs
+    - improve_owner_and_observability_coverage
+scope:
+  in_scope:
+    - catalog
+    - templates
+    - self_service_workflows
+    - core_integrations
+  out_of_scope:
+    - replacing_existing_ci_engine
+mandatory_gates:
+  - organization_sso
+  - scoped_authorization
+  - secret_safe_workflows
+  - audit_export
+  - required_integrations
+selected_approach: compose_with_managed_portal
+risks:
+  - connector_maintenance
+  - catalog_data_consistency
+next_step: pilot
+~~~
+
+Đây là mẫu minh họa. Decision record thật cần có owner, reviewer, date, alternatives considered, evidence references, TCO, risk acceptance và approval.
+
+## 22. Lập kế hoạch pilot và rollout
+
+Lựa chọn không kết thúc khi ký hợp đồng hoặc deploy portal. Cần xác minh giải pháp trong môi trường thực, đo outcomes và điều chỉnh trước khi mở rộng.
+
+### 22.1. Chọn pilot cohort
+
+Chọn một nhóm đủ đại diện:
+
+- Một hoặc hai service type phổ biến.
+- Team developer có mức kinh nghiệm khác nhau.
+- Một platform engineer và SRE owner.
+- Staging hoặc sandbox environment.
+- Hệ thống integration thực nhưng phạm vi an toàn.
+
+Tránh chọn duy nhất một team có kiến thức sâu về platform hoặc một service quá đơn giản.
+
+### 22.2. Success criteria
+
+- Journey task completion đạt mục tiêu.
+- Time to first successful deploy cải thiện so với baseline.
+- Manual handoffs giảm.
+- Provisioning success và recovery đạt ngưỡng.
+- Security gates/audit đạt.
+- Catalog metadata và ownership đủ chính xác.
+- Developer feedback đạt mức chấp nhận.
+- Platform team có thể vận hành và hỗ trợ.
+
+### 22.3. Rollout stages
+
+1. **Sandbox:** thử integration và guardrails.
+2. **Pilot:** chạy journey thực với một nhóm nhỏ.
+3. **Early adopters:** mở rộng service type và template.
+4. **General availability:** công bố supported golden paths và support model.
+5. **Optimization:** đo adoption, retire manual paths và cải thiện bottleneck.
+
+### 22.4. Migration và coexistence
+
+Không phải team nào cũng migrate cùng lúc. Cần:
+
+- Cho phép service hiện hữu tiếp tục dùng toolchain phù hợp.
+- Có onboarding path cho legacy services.
+- Đồng bộ catalog từ nguồn hiện có.
+- Tránh ép migrate chỉ để tăng adoption metric.
+- Có thời hạn và owner cho manual path sẽ retire.
+- Có kế hoạch rollback nếu platform chưa đạt reliability.
+
+### 22.5. Feedback loop
+
+Thu thập feedback từ:
+
+- Task observation và user interviews.
+- Support tickets và search queries.
+- Workflow failure reasons.
+- Template adoption/version distribution.
+- Time-to-outcome metrics.
+- Developer satisfaction và effort score.
+
+Đưa feedback vào backlog theo impact và frequency, không chỉ theo yêu cầu của người có tiếng nói lớn nhất.
+
+## 23. Tình huống A: lựa chọn giải pháp cho journey tạo service mới
+
+### 23.1. Bối cảnh
+
+Một tổ chức có nhiều team phát triển microservices trên Kubernetes. Developer phải tạo repository, yêu cầu namespace, cấu hình pipeline, xin secret và đăng ký dashboard qua các hệ thống riêng. Thời gian từ yêu cầu tới deploy đầu tiên dao động nhiều ngày.
+
+### 23.2. Journey và outcomes
+
+**Journey ưu tiên:** developer tạo một service web từ template và triển khai staging.
+
+**Outcomes:**
+
+- Giảm elapsed time tới deploy đầu tiên.
+- Giảm ticket provisioning lặp lại.
+- Đảm bảo owner, secret binding và observability có ngay khi tạo.
+- Tăng khả năng tự xử lý workflow failures.
+
+### 23.3. Mandatory gates
+
+- Tích hợp SSO/organization identity.
+- Source control và CI/CD thật.
+- Provisioning qua IaC/API được tổ chức phê duyệt.
+- Workload identity/secret references, không truyền plaintext.
+- Audit cho privileged operations.
+- Catalog metadata có owner và environment.
+
+### 23.4. Scored criteria
+
+| Criterion | Trọng số ví dụ | Cách kiểm |
+| --- | ---: | --- |
+| Task completion | 20 | Developer tự thực hiện journey |
+| Integration depth | 20 | Provision, deploy và status sync |
+| Workflow resilience | 15 | Timeout, retry, partial failure |
+| Catalog quality | 10 | Owner, dependency, lifecycle |
+| Security/governance | 15 | Policy, secrets, audit |
+| Extensibility | 10 | Thêm template/connector |
+| TCO/operability | 10 | Estimate và runbook review |
+
+### 23.5. PoC
+
+Cho developer đại diện tạo service. Dùng repository, Kubernetes sandbox, secret manager và CI/CD thật. Test cả happy path và provider timeout. Quan sát họ có hiểu trạng thái và xử lý lỗi không. Đo baseline và kết quả sau pilot.
+
+### 23.6. Quyết định
+
+Chọn phương án có thể điều phối hệ thống hiện có, giảm handoffs và đáp ứng security gates. Nếu một sản phẩm có catalog đẹp nhưng không provision/track resource, phải ghi rõ integration gap và cost custom.
+
+## 24. Tình huống B: tổ chức có nhiều cloud và nhiều CI/CD
+
+### 24.1. Bối cảnh
+
+Một tổ chức có một phần workload trên cloud A, một phần trên cloud B, Kubernetes self-managed và một số ứng dụng legacy. Các team dùng hai CI/CD engines khác nhau. Mục tiêu là thống nhất discovery và self-service mà không thay toàn bộ toolchain trong một lần.
+
+### 24.2. Journey cần hỗ trợ
+
+- Developer tìm service, owner, environment và dependencies.
+- Developer chọn golden path phù hợp với runtime/cloud.
+- IDP tạo metadata và gọi provisioning adapter tương ứng.
+- Pipeline engine được chọn theo service/team policy.
+- Identity và secrets được cấp theo trust boundary.
+- Catalog đồng bộ deployment/resource state.
+
+### 24.3. Tiêu chí tích hợp quan trọng
+
+- API/event abstraction không khóa vào một provider.
+- Connector có auth scope theo account/project/namespace.
+- Mapping metadata nhất quán giữa cloud và CI systems.
+- Retry/reconciliation khi provider API khác nhau.
+- Catalog có thể hiển thị resource và owner thống nhất.
+- Template có thể chọn pipeline/runtime theo policy.
+- Có thể thêm provider mới mà không fork platform core.
+
+### 24.4. Rủi ro
+
+Abstraction quá sớm có thể che mất khác biệt của provider và làm mất khả năng dùng capability riêng. Connector tùy biến có thể tăng chi phí support. Cần bắt đầu từ những journey chung, giữ provider-specific options có kiểm soát và chỉ trừu tượng hóa nơi có giá trị.
+
+## 25. Tình huống C: mở rộng IDP cho legacy services
+
+### 25.1. Bối cảnh
+
+Một số service chạy trên VM, database on-premises và pipeline tự quản lý. Team chưa thể chuyển sang Kubernetes hoặc cloud-native templates ngay.
+
+### 25.2. Journey
+
+- Đăng ký service hiện hữu vào catalog.
+- Khai báo owner, runtime, environment và dependencies.
+- Liên kết pipeline/deployment hiện tại.
+- Tích hợp observability và runbook.
+- Tạo access/secret bindings theo policy.
+- Bổ sung lifecycle và decommission metadata.
+
+### 25.3. Tiêu chí lựa chọn
+
+- Catalog ingestion từ API/file/repository.
+- Hỗ trợ custom entity/schema.
+- Plugin/connector tới legacy systems.
+- Không ép mọi service dùng cùng provisioning engine.
+- Có cách đo maturity/compliance mà không giả định mọi capability đã tự động hóa.
+- Có migration roadmap và deprecation path.
+
+### 25.4. Cách rollout
+
+Bắt đầu bằng discoverability, ownership và operational metadata. Sau đó tự động hóa các bước lặp lại có giá trị cao. Không biến việc đăng ký catalog thành một dự án nhập liệu lớn mà không có owner hoặc nguồn đồng bộ.
+
+## 26. Các sai lầm thường gặp khi xây tiêu chí lựa chọn
+
+| Sai lầm | Hệ quả | Cách điều chỉnh |
 | --- | --- | --- |
-| Chọn sản phẩm trước khi hiểu journey | Tối ưu feature thay vì outcome | Bắt đầu từ job-to-be-done và current journey |
-| Viết requirement theo tên vendor | So sánh thiên lệch | Mô tả hành vi và acceptance criteria |
-| Chỉ demo happy path | Không phát hiện integration failure | Test timeout, retry, revoke, partial failure và recovery |
-| Coi connector có sẵn là integration hoàn chỉnh | Thiếu auth, mapping hoặc semantics | Kiểm tra contract/version/license thực tế |
-| Không xác định source of truth | Dữ liệu owner/deployment mâu thuẫn | Field-level authority và conflict rule |
-| Dùng điểm trung bình thay hard gate | Security hoặc compliance gap bị che | Gate bắt buộc trước weighted scoring |
-| Chấm điểm không có evidence | Kết quả chủ quan và khó audit | Evidence link, confidence và owner cho từng score |
-| Chỉ tính license fee | TCO bị đánh giá thấp | Tính implementation, integration, operations và exit |
-| Bỏ qua lock-in | Chi phí chuyển đổi tăng ngoài dự kiến | Export test, adapter boundary và exit plan |
-| PoC không cùng điều kiện | So sánh không công bằng | Cùng journey, data, workload và acceptance |
-| Không ghi assumption | Rủi ro bị quên sau quyết định | Owner, deadline và validation record |
-| Không có decision owner | Quyết định kéo dài | RACI/decision authority rõ |
-| Coi PoC pass là production ready | Thiếu HA, DR, support và scale evidence | Production readiness gate riêng |
-| Không review sau rollout | Giải pháp lệch khỏi nhu cầu theo thời gian | Metrics và review triggers |
+| Bắt đầu từ danh sách sản phẩm | Journey và pain points bị điều chỉnh để khớp công cụ | Bắt đầu từ task và outcome |
+| Chỉ phỏng vấn platform team | Bỏ qua effort thực của developer | Quan sát người dùng đại diện |
+| Dùng persona “developer” chung chung | Bỏ sót greenfield, legacy và service criticality | Phân nhóm theo job và context |
+| Viết requirement theo tên tính năng | Demo checkbox nhưng không chứng minh hành vi | Viết acceptance criteria |
+| Đếm số connector | Bỏ qua depth, auth và failure handling | Đánh giá integration contract |
+| Không xác định source of truth | Catalog drift và ownership conflict | Gán data owner cho từng field |
+| Weighted score bù cho security gap | Chọn phương án fail constraint | Dùng mandatory gates |
+| Trọng số không có lý do | Điểm số phản ánh ý kiến cá nhân | Liên hệ với impact/outcome |
+| Đếm trùng usability | Một lợi ích được nhân trọng số nhiều lần | Định nghĩa criterion không chồng lấn |
+| Chấm điểm từ slide/demo | Confidence thấp nhưng được xem như evidence | PoC và reference checks |
+| PoC chỉ happy path | Không biết behavior khi timeout/outage | Test partial failure và recovery |
+| Dùng mock cho integration bắt buộc | Không chứng minh auth/permission thật | Phân biệt mock và real integration |
+| Bỏ qua connector ownership | API thay đổi làm workflow hỏng | Gán owner, tests và support |
+| Chỉ tính license | TCO bị đánh giá thấp | Tính integration, operations và exit |
+| Không xem lock-in | Khó export/migrate khi thay đổi | Kiểm portability sớm |
+| Ép tất cả service dùng golden path | Tạo workaround và phản kháng | Cho phép supported paths theo archetype |
+| Chỉ đo adoption | Dùng nhiều nhưng journey không tốt | Đo outcome, success và effort |
+| Không có exit criteria | Pilot kéo dài mà không quyết định | Định nghĩa pass/fail và deadline |
+| Không có decision owner | Không ai chịu trách nhiệm trade-off | Gán decision owner rõ |
+| Không xem operating model | Tool được mua nhưng không ai vận hành | Đánh giá staffing/on-call/upgrades |
 
-## Checklist xây tiêu chí lựa chọn từ journey và integration
+## 27. Worksheet: từ journey tới decision criteria
 
-Trước khi đưa ra quyết định, team nên xác nhận:
+Worksheet này có thể dùng trong workshop để chuyển một journey cụ thể thành tiêu chí có thể đánh giá.
 
-- decision question, owner, scope và horizon rõ;
-- user/job-to-be-done và current journey có evidence;
-- target journey và terminal outcome được định nghĩa;
-- actor, system, handoff, approval và failure path được lập bản đồ;
-- functional, non-functional và integration requirements được tách;
-- requirement có priority, acceptance criteria và source;
-- integration inventory có owner và data flow;
-- API/event/data contract, identity, network và trust boundary được đánh giá;
-- source of truth và conflict resolution được xác định;
-- build/buy/adapt/compose options được xem xét công bằng;
-- hard gates được thống nhất trước scoring;
-- weighted criteria, trọng số và thang điểm có anchor;
-- fit-gap có effort, risk và upgrade impact;
-- PoC tập trung vào giả định/rủi ro lớn nhất và dùng acceptance thống nhất;
-- TCO gồm license, infrastructure, integration, operations, training và exit;
-- lock-in, portability, export và migration path được kiểm chứng;
-- security, support, SLA, ownership và procurement được review;
-- decision record ghi alternatives, evidence, assumptions và consequences;
-- post-deployment metrics và review triggers được xác định.
+### 27.1. Mẫu journey statement
 
-Tiêu chí lựa chọn có chất lượng khi chúng bắt nguồn từ hành trình developer và các contract tích hợp cần thiết. Khi team mô tả rõ outcome, kiểm chứng fit bằng cùng một journey, tách hard gate khỏi weighted score, tính đủ chi phí vòng đời và ghi lại trade-off, quyết định sẽ dễ giải thích, có thể kiểm tra và có đường xem xét lại khi nhu cầu hoặc hệ sinh thái thay đổi.
+~~~yaml
+journey:
+  name: create-and-deploy-a-service
+  persona: application-developer
+  trigger: a team needs a new web service
+  desired_outcome: first successful staging deployment
+  current_blockers:
+    - manual_repository_request
+    - separate_resource_approval
+    - secret_setup_by_ticket
+    - pipeline_configuration_repeated
+  baseline:
+    elapsed_time: measured_in_days
+    manual_handoffs: to_be_measured
+    failure_rate: to_be_measured
+  target:
+    elapsed_time: agreed_after_baseline
+    self_service_completion: agreed_target
+    policy_compliance: required
+~~~
+
+### 27.2. Mẫu requirement backlog
+
+| ID | Journey stage | Requirement | Priority | Acceptance evidence | Owner |
+| --- | --- | --- | --- | --- | --- |
+| J-01 | Discover | Tìm template theo runtime và maturity | Scored | Developer task test | Product |
+| J-02 | Bootstrap | Tạo repo và catalog entity có owner | Mandatory | Live integration | Platform |
+| J-03 | Provision | Cấp resource qua approved API/IaC | Mandatory | Provider audit | Platform |
+| J-04 | Secure | Secret binding không lộ plaintext | Mandatory | Marker test | Security |
+| J-05 | Deploy | Pipeline deploy staging và sync status | Mandatory | End-to-end run | CI/CD owner |
+| J-06 | Operate | Catalog liên kết dashboard/runbook/on-call | Scored | Service review | SRE |
+| J-07 | Retire | Thu hồi identity/resource riêng có evidence | Scored/Mandatory | Decommission test | Platform |
+
+### 27.3. Mẫu integration inventory
+
+| System | System of record | Operations | Auth model | Failure/reconcile | Owner |
+| --- | --- | --- | --- | --- | --- |
+| Source control | Repository platform | Create/read/webhook | App/OIDC | Webhook replay | SCM owner |
+| CI/CD | Pipeline platform | Create/trigger/status | Workload identity | Retry/status poll | CI owner |
+| Cloud/IaC | Cloud provider/state backend | Provision/update/delete | Scoped role | State reconcile | Cloud platform |
+| IAM | Identity provider | User/workload mapping | OIDC/federation | Token expiry | IAM owner |
+| Secrets/PKI | Secret manager/CA | Bind/rotate/revoke | Workload identity | Version reconcile | Security platform |
+| Observability | Telemetry platform | Register/link/query | Service identity | Metadata resync | SRE |
+
+### 27.4. Mẫu scoring record
+
+~~~yaml
+score:
+  option: option-a
+  criterion: integration-depth
+  weight: 20
+  score_1_to_5: 4
+  evidence_grade: medium
+  evidence_refs:
+    - poc-run-17
+    - api-contract-review
+  gaps:
+    - external_partner_webhook_replay_not_tested
+  remediation:
+    owner: integration-team
+    estimate: medium
+  reviewer: platform-architecture
+~~~
+
+### 27.5. Cách sử dụng worksheet
+
+1. Chọn một journey có tần suất và impact cao.
+2. Xác định persona, trigger và desired outcome.
+3. Đo baseline từ dữ liệu thực.
+4. Liệt kê stage, pain point và dependency.
+5. Viết requirement và acceptance criteria.
+6. Gắn system of record, integration owner và failure behavior.
+7. Đánh dấu mandatory/scored/desirable.
+8. Chọn trọng số và evidence plan.
+9. Chạy PoC với developer đại diện.
+10. Ghi decision, gaps và next steps.
+
+## 28. Câu hỏi tự kiểm tra
+
+1. Vì sao lựa chọn IDP nên bắt đầu từ user journey thay vì feature checklist?
+2. Job-to-be-done khác một yêu cầu giao diện như thế nào?
+3. Vì sao cần phân biệt active time và waiting time?
+4. Làm thế nào chuyển pain point thành outcome đo được?
+5. Functional requirement khác quality attribute ra sao?
+6. Vì sao phải xác định source of truth cho catalog metadata?
+7. Integration coverage khác integration depth như thế nào?
+8. Tại sao connector cần idempotency, reconciliation và owner?
+9. Mandatory gate khác scored criterion như thế nào?
+10. Vì sao weighted score không được bù cho security gate fail?
+11. Cách chọn trọng số và sensitivity analysis?
+12. Vì sao confidence/evidence grade cần tách khỏi score?
+13. Build, buy, adopt và compose có trade-off nào?
+14. TCO cần bao gồm những chi phí nào ngoài license?
+15. Lock-in có những dạng nào và kiểm portability ra sao?
+16. PoC cần test những failure cases nào?
+17. Vì sao developer thật cần tự thực hiện task trong usability test?
+18. Khi nào một platform nên hỗ trợ legacy service?
+19. Ai nên là decision owner và những stakeholder nào cần tham gia?
+20. Điều kiện nào cho phép chuyển từ pilot sang general availability?
+
+## 29. Checklist nghiệm thu bộ tiêu chí lựa chọn
+
+### 29.1. User journey và outcomes
+
+- [ ] Có persona đại diện developer, platform, SRE và security.
+- [ ] Job-to-be-done mô tả context và desired outcome.
+- [ ] Journey hiện tại được quan sát hoặc đối chiếu với bằng chứng.
+- [ ] Active time, waiting time, handoffs và failure points được phân biệt.
+- [ ] Baseline và target metric có định nghĩa, source và owner.
+- [ ] Target journey không ép một implementation cụ thể khi chưa có lý do.
+
+### 29.2. Requirements và integration
+
+- [ ] Functional requirements và quality attributes được tách.
+- [ ] Constraints và assumptions được ghi rõ.
+- [ ] Requirement có acceptance criteria kiểm chứng được.
+- [ ] Integration map bao gồm hệ thống cần thiết cho journey.
+- [ ] System of record và data owner được xác định.
+- [ ] Integration depth, authentication, authorization và event semantics được đánh giá.
+- [ ] Retry, timeout, partial failure, idempotency và reconciliation được kiểm.
+- [ ] Connector có owner, support và upgrade lifecycle.
+
+### 29.3. Security, reliability và governance
+
+- [ ] Mandatory security/compliance gates có test/evidence.
+- [ ] Identity, scoped authorization và multi-tenancy được đánh giá.
+- [ ] Secret handling và audit đáp ứng policy.
+- [ ] Workflow reliability, availability và degradation được kiểm.
+- [ ] Observability, on-call, backup/DR và upgrade path được đánh giá.
+- [ ] Shared resource, decommission và incident paths được xem xét.
+
+### 29.4. Scoring và economics
+
+- [ ] Mandatory gates tách khỏi weighted scoring.
+- [ ] Criteria không đếm trùng capability.
+- [ ] Trọng số có lý do và stakeholder đồng thuận.
+- [ ] Score có evidence/confidence grade.
+- [ ] Sensitivity analysis được thực hiện.
+- [ ] TCO gồm license, infrastructure, integration, operations, support và exit.
+- [ ] Lock-in, exportability và migration cost được đánh giá.
+- [ ] Risk register có owner và mitigation.
+
+### 29.5. PoC và decision
+
+- [ ] PoC bao gồm journey end-to-end với integration thật ở điểm bắt buộc.
+- [ ] Có negative tests và failure/recovery scenarios.
+- [ ] Developer đại diện tự thực hiện usability tasks.
+- [ ] Gaps/custom work có estimate và owner.
+- [ ] Reference checks và vendor claims được xác minh.
+- [ ] Decision owner, alternatives và trade-offs được ghi.
+- [ ] Pilot success criteria và rollout stages được xác định.
+- [ ] Có kế hoạch coexistence/migration/exit.
+
+## 30. Kết luận ứng dụng
+
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, lựa chọn giải pháp là quyết định về trải nghiệm developer, khả năng điều phối toolchain và mô hình vận hành nền tảng. Bắt đầu từ hành trình thật giúp xác định nơi developer mất thời gian, phải chờ hoặc dùng workaround. Chuyển pain points thành outcomes và requirements có acceptance criteria giúp nhóm đánh giá giải pháp theo hành vi thực tế thay vì số lượng tính năng.
+
+Yêu cầu tích hợp cần xem coverage, depth, authentication, authorization, source of truth, event semantics, failure handling và connector lifecycle. Security, reliability và compliance nên có mandatory gates; weighted scoring dùng để so sánh các phương án đã qua gate, đi kèm evidence confidence, TCO, risk và sensitivity analysis. PoC phải dùng developer thật, hệ thống tích hợp thật và failure scenarios đại diện.
+
+Một lựa chọn tốt không nhất thiết thay thế mọi công cụ hiện có. Nó có thể điều phối những hệ thống chuyên biệt qua service catalog, templates, self-service API và policy layer, đồng thời làm cho journey có trạng thái rõ, ownership rõ và lifecycle có thể kiểm soát. **Tiêu chí cuối cùng là developer hoàn thành công việc tốt hơn, còn platform team có thể vận hành, bảo vệ và phát triển giải pháp một cách bền vững.**
+

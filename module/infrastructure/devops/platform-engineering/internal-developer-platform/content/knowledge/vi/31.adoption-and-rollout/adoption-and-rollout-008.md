@@ -1,600 +1,1179 @@
 # Quản lý thời gian cùng tồn tại giữa quy trình cũ và quy trình nền tảng
 
-Khi một tổ chức đưa Internal Developer Platform (IDP) vào sử dụng, các nhóm phát triển hiếm khi chuyển toàn bộ quy trình sang nền tảng mới trong cùng một ngày. Một số service mới có thể được tạo bằng golden path, trong khi service lâu năm vẫn dùng script riêng, pipeline cũ, ticket cấp tài nguyên hoặc thao tác thủ công. Có team đã dùng catalog nhưng vẫn deploy bằng pipeline cũ; team khác đã chuyển provisioning nhưng còn giữ cách quản lý secret trước đây. Giai đoạn hai mô hình cùng hoạt động là điều thường gặp và cần được quản lý có chủ đích.
+Một tổ chức triển khai Internal Developer Platform (IDP) để chuẩn hóa cách tạo service, cấp tài nguyên và triển khai. Tuy nhiên, ngay sau ngày ra mắt, các đội vẫn còn nhiều cách làm: một số developer tạo service qua portal mới; một số dùng pipeline Jenkins cũ; một số yêu cầu database qua ticket; một số đội có Terraform repository riêng; nhóm vận hành tiếp tục xử lý thay đổi production qua quy trình phê duyệt hiện hữu. Nếu tắt quy trình cũ quá sớm, công việc bị gián đoạn. Nếu giữ cả hai con đường mà không quy định quyền sở hữu, cùng một service có thể bị thay đổi từ hai nơi, catalog không khớp resource thực tế và on-call không biết hệ thống nào là nguồn sự thật.
+
+Thời gian cùng tồn tại là một giai đoạn chuyển đổi có chủ đích, trong đó quy trình cũ và quy trình nền tảng cùng phục vụ các nhóm người dùng hoặc capability khác nhau. Đây không phải trạng thái tạm thời có thể để mặc vô hạn. Nó cần có phạm vi, owner, cách định tuyến request, source of truth, giới hạn thay đổi, điều kiện chuyển nhóm, kế hoạch rollback và tiêu chí kết thúc. Mỗi capability cần có câu trả lời rõ ràng: ai được phép thay đổi, thay đổi đi qua đâu, hệ thống nào giữ trạng thái chuẩn và cách phát hiện khi hai con đường lệch nhau.
+
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Việc áp dụng thường diễn ra theo từng capability như service catalog, template, repository, database, Kubernetes, CI/CD, secrets, policy và observability. Một tổ chức có thể chuyển service creation trước, nhưng vẫn giữ một số quy trình cấp quyền hoặc production change ở hệ thống cũ trong thời gian có kiểm soát. Bài học này trình bày cách quản lý coexistence: lập bản đồ capability và quy trình, thiết kế operating model, định tuyến request, chọn chiến lược shadow/parallel/strangler/cutover, bảo đảm source of truth, xử lý dữ liệu và quyền, chuyển đổi theo wave, quản lý exception, hỗ trợ developer, đo adoption và đóng quy trình cũ an toàn.
+
+Các wave, thời hạn, ngưỡng và mô hình trong bài là ví dụ. Cần điều chỉnh theo mức criticality, compliance, mức trưởng thành của từng đội, khả năng tích hợp và rủi ro thay đổi. Không có một ngày chuyển đổi chung phù hợp cho mọi capability; điều quan trọng là mọi giai đoạn cùng tồn tại đều có owner và điều kiện kết thúc.
+
+## 1. Coexistence là một trạng thái vận hành có quản trị
+
+Coexistence xảy ra khi hai hoặc nhiều con đường có thể phục vụ cùng một mục tiêu công việc trong một khoảng thời gian. Ví dụ:
+- Portal IDP và ticket queue cùng nhận yêu cầu tạo database.
+- Template mới và repository starter cũ cùng tạo service.
+- Deployment workflow của IDP và Jenkins pipeline cũ cùng triển khai một ứng dụng.
+- Catalog mới và spreadsheet cũ cùng ghi owner/dependency.
+- Policy engine mới và approval workflow cũ cùng kiểm soát production changes.
+- Cloud resource được tạo qua self-service API và Terraform module do team tự vận hành.
+
+Nếu không xác định ranh giới, hai con đường có thể cùng ghi vào một resource. Hậu quả thường xuất hiện muộn: drift, duplicate, owner conflict, permission không đồng nhất, audit thiếu và rollback khó.
+
+### 1.1. Các nguyên tắc
+
+1. **Một owner cho mỗi capability:** biết ai chịu trách nhiệm về behavior, support và migration.
+2. **Một authority cho mỗi thuộc tính:** tránh hai hệ thống cùng là source of truth cho cùng một field.
+3. **Định tuyến request có thể giải thích:** người dùng biết request đang đi theo quy trình nào.
+4. **Không dual-write tùy tiện:** nếu hai hệ thống cần đồng bộ, dùng một writer và một cơ chế projection/event rõ ràng.
+5. **Bảo toàn workflow đang chạy:** không chuyển giữa hai hệ thống khi side effect còn chưa xác minh.
+6. **Exception có thời hạn:** legacy path cần owner, lý do và ngày xem xét.
+7. **Đo outcome, không chỉ số lần đăng nhập:** adoption phải gắn với task completion và chất lượng.
+8. **Có rollback và sunset criteria:** coexistence cần lộ trình đi tới một trạng thái đích.
+
+### 1.2. Những câu hỏi phải trả lời
+
+- Capability nào đã được IDP hỗ trợ?
+- Đội nào đủ điều kiện chuyển?
+- Request mới được gửi qua đâu?
+- Workflow đang chạy ở hệ thống nào?
+- Dữ liệu cũ được import hay chỉ tham chiếu?
+- Ai được phép sửa resource sau cutover?
+- Nếu IDP unavailable, fallback nào an toàn?
+- Làm sao phát hiện một thay đổi đi ngoài nền tảng?
+- Khi nào legacy path bị read-only?
+- Ai phê duyệt exception và khi nào exception hết hạn?
+
+## 2. Lập bản đồ capability và quy trình hiện tại
+
+Đừng bắt đầu migration bằng việc đổi giao diện hoặc gửi thông báo “từ nay dùng portal”. Trước hết, lập bản đồ cách công việc thực sự đang diễn ra.
+
+### 2.1. Capability inventory
+
+| Capability | Quy trình cũ thường gặp | IDP target | Rủi ro coexistence |
+|---|---|---|---|
+| Service registration | Spreadsheet/wiki | Service catalog | Owner và ID không đồng nhất |
+| Repository creation | Ticket/script cá nhân | Template self-service | Repo thiếu metadata hoặc policy |
+| Database provisioning | Ticket + manual cloud console | Provisioning API | Duplicate database và drift |
+| Kubernetes namespace | YAML/manual request | Golden path/controller | Hai controller cùng quản lý |
+| CI/CD onboarding | Pipeline copy/paste | Template pipeline | Pipeline cũ và mới cùng deploy |
+| Secrets | Ticket/email/manual vault | Secret integration | Credential trùng hoặc rotation lệch |
+| Production approval | Change board/ticket | Policy + approval workflow | Bỏ qua approval hoặc duyệt hai lần |
+| Observability | Dashboard thủ công | Auto onboarding | Service không có owner/SLO |
+| Cleanup/retirement | Ticket và script | Lifecycle workflow | Resource bị xóa nhầm hoặc orphan |
+
+### 2.2. Map theo journey, không chỉ theo tool
+
+Một journey có thể đi qua nhiều hệ thống. Ví dụ tạo service:
+1. Developer gửi ticket để xin service name.
+2. Team platform tạo repository.
+3. Developer tự tạo pipeline.
+4. DBA cấp database.
+5. Security cấp secret.
+6. Operator đăng ký service vào catalog.
+7. Developer tự deploy.
+
+IDP có thể thay thế một số bước nhưng chưa thay thế các bước còn lại. Nếu chỉ nói “service creation đã migrate”, developer có thể nghĩ toàn bộ journey đã được tự động hóa trong khi vẫn phải mở ticket cho database và secret.
+
+### 2.3. Phân loại trạng thái từng capability
+
+Dùng các trạng thái rõ ràng:
+- **LEGACY_ONLY:** chỉ quy trình cũ được hỗ trợ.
+- **IDP_PILOT:** IDP phục vụ nhóm thử nghiệm.
+- **DUAL_AVAILABLE:** cả hai path có thể được chọn theo policy.
+- **IDP_PREFERRED:** IDP là path mặc định, legacy còn ngoại lệ.
+- **IDP_ONLY:** request mới chỉ qua IDP.
+- **LEGACY_READ_ONLY:** dữ liệu cũ còn xem được nhưng không nhận thay đổi mới.
+- **RETIRED:** path cũ đã đóng và có bằng chứng cleanup.
+
+Một capability có thể có trạng thái khác nhau theo tenant, environment hoặc region. Không gán một trạng thái chung cho cả module nếu mức sẵn sàng không đồng đều.
+
+## 3. Xác định target operating model
+
+Trước khi chuyển, định nghĩa cách vận hành sau khi IDP trở thành path chính.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Quản lý thời gian cùng tồn tại giữa quy trình cũ và quy trình nền tảng giúp tổ chức duy trì hoạt động, kiểm soát rủi ro và chuyển đổi theo từng nhóm mà không tạo ra hai hệ thống vận hành không có ranh giới. Bài viết trình bày cách lập bản đồ quy trình cũ, chọn mô hình coexistence, xác định nguồn dữ liệu có thẩm quyền, điều phối ownership, đồng bộ thay đổi, đặt guardrail, hỗ trợ người dùng, đo tiến độ và kết thúc quy trình cũ an toàn.
+### 3.1. Responsibility matrix
 
-## 1. Vì sao cần giai đoạn cùng tồn tại?
+| Hoạt động | Application team | Platform team | Provider/central ops |
+|---|---|---|---|
+| Khai báo service owner | Accountable | Cung cấp schema/guardrail | Có thể xác minh group |
+| Chọn template/profile | Responsible | Quản lý template | - |
+| Cấp resource qua IDP | Requester/owner | Vận hành workflow/adapter | Provider thực hiện |
+| Quản lý application config | Responsible | Cung cấp pattern | - |
+| Quản lý platform policy | Consulted | Accountable | Security review |
+| Production approval | Theo policy | Enforce workflow | Change authority nếu cần |
+| Incident ứng dụng | Accountable | Hỗ trợ platform dependency | Hỗ trợ provider |
+| Retirement resource | Requester/owner | Điều phối lifecycle | Provider thực hiện |
 
-IDP thường được triển khai theo từng capability hoặc nhóm service. Trong khi đó, hệ thống hiện hữu có thể gồm nhiều thế hệ công cụ và quy trình: ticket cấp VM, script Terraform riêng, Jenkins job, pipeline do từng team duy trì, repository template nội bộ, spreadsheet theo dõi owner hoặc quy trình approval qua email.
+RACI thực tế cần chỉ định người accountable, responsible, consulted và informed cho từng capability. Không để “platform team” trở thành owner mặc định của mọi resource chỉ vì resource được tạo qua IDP.
 
-Chuyển đổi ngay lập tức có thể làm gián đoạn release, mất lịch sử vận hành hoặc buộc team thay đổi quá nhiều thành phần cùng lúc. Giữ quy trình cũ vô thời hạn lại tạo chi phí kép, phân tán ownership và khiến developer không biết nên dùng đường nào.
+### 3.2. Support boundary
 
-### 1.1. Các lý do chính đáng để coexist
+Định nghĩa rõ:
+- Application team chịu trách nhiệm code, runtime behavior và service data.
+- Platform team chịu trách nhiệm portal, workflow, template, provider adapter và shared capabilities.
+- Provider/central ops chịu trách nhiệm dịch vụ nền tảng bên ngoài theo contract.
+- Security/IAM chịu trách nhiệm policy, identity và exception theo governance.
+- Incident commander quyết định freeze/cutover trong incident.
 
-- Service hiện hữu có dependency hoặc cấu hình chưa được golden path hỗ trợ.
-- Team cần thời gian đánh giá IDP, đào tạo và chuyển giao trách nhiệm.
-- Quy trình cũ đang phục vụ production và cần migration được kiểm chứng.
-- Một số provider, region hoặc environment chưa có integration tương đương.
-- Regulatory, security hoặc change window yêu cầu chuyển đổi theo đợt.
-- Nền tảng mới cần chạy shadow mode để so sánh kết quả trước khi nhận quyền thực thi.
+Developer cần biết ticket/incident nên đi đến đâu. Một portal mới mà support path vẫn mơ hồ sẽ làm adoption giảm.
 
-### 1.2. Coexistence là trạng thái có thời hạn
+### 3.3. Operating contract
 
-Mỗi luồng cũ được giữ lại cần có lý do, phạm vi, owner, guardrail và điều kiện kết thúc. Nếu không có các yếu tố này, coexistence dễ trở thành trạng thái mặc định kéo dài: team vừa duy trì script cũ vừa vận hành IDP, dữ liệu bị lệch và không ai chịu trách nhiệm loại bỏ phần trùng lặp.
+Mỗi capability cần mô tả:
+- Supported request types.
+- Inputs/outputs và schema.
+- SLO/availability.
+- Ownership.
+- Approval requirements.
+- Failure/retry/cancel semantics.
+- Data retention.
+- Audit.
+- Support hours/escalation.
+- Legacy compatibility.
+- Deprecation notice.
 
-### 1.3. Mục tiêu của giai đoạn chuyển tiếp
+## 4. Chọn chiến lược coexistence phù hợp
 
-1. Giữ service hiện hữu hoạt động ổn định.
-2. Cho phép service mới đi theo quy trình chuẩn khi đủ điều kiện.
-3. Tránh hai hệ thống cùng ghi hoặc cùng điều khiển một resource ngoài ý muốn.
-4. Bảo đảm dữ liệu ownership, policy, deployment và resource mapping nhất quán.
-5. Cung cấp đường migration có thể kiểm chứng và rollback.
-6. Đưa từng nhóm đến trạng thái vận hành đích với chi phí kép giảm dần.
+Không phải capability nào cũng cần chạy song song. Chọn pattern theo side effect, data authority và khả năng rollback.
 
-## 2. Xác định phạm vi quy trình cũ và quy trình nền tảng
+| Pattern | Mô tả | Phù hợp khi | Rủi ro |
+|---|---|---|---|
+| Shadow/read-only | IDP quan sát hoặc tính kết quả, chưa ghi side effect | Đối chiếu policy/inventory | Kết quả shadow có thể khác do input |
+| Dual-run compare | Hai implementation tính kết quả, chỉ một bên được ghi | So sánh plan/config | Tuyệt đối không để cả hai cùng mutate |
+| Parallel isolated | Hai path chạy trên resource/test scope riêng | Pilot và benchmark | Chi phí và vận hành tăng |
+| Strangler by capability | Chuyển từng capability/nhóm request | Migration dài hạn | Cần ranh giới và routing rõ |
+| Cutover | Chuyển writer/path chính tại thời điểm xác định | Capability đã đạt readiness | Rollback cần data reconciliation |
+| Legacy read-only | Giữ lịch sử và tra cứu, khóa thay đổi | Sau khi IDP đã tiếp quản | Cần migration/export hoàn chỉnh |
+| Adapter/facade | Một API nhận request và route tới backend cũ/mới | Client không thể đổi cùng lúc | Facade có thể trở thành coupling mới |
 
-Trước khi chọn chiến lược migration, cần biết hiện có những luồng nào, chúng làm việc gì và ai sở hữu. Không nên coi một pipeline cũ là một đơn vị duy nhất nếu nó bao gồm build, deploy, secret rotation, approval và cleanup do các nhóm khác nhau quản lý.
+### 4.1. Shadow mode
 
-### 2.1. Lập inventory theo capability
+IDP đọc cùng input với quy trình cũ và tạo ra:
+- Proposed resource plan.
+- Policy decision.
+- Quota calculation.
+- Metadata mapping.
+- Expected workflow steps.
 
-| Capability | Quy trình cũ thường gặp | Quy trình IDP mục tiêu |
-|---|---|---|
-| Tạo service | Ticket, copy repository, script thủ công | Service catalog và project template |
-| Cấp compute/database | Ticket hạ tầng, Terraform riêng | Self-service API và resource profile |
-| Cấu hình identity | Tạo user/token thủ công | Workload identity và policy chuẩn |
-| Quản lý secret | File cấu hình, vault path do team tự đặt | Secret reference và integration chuẩn |
-| Build/test | CI pipeline riêng theo repository | Pipeline template hoặc reusable workflow |
-| Deploy | Jenkins job, script hoặc thao tác trực tiếp | Golden path deployment và promotion gate |
-| Observability | Dashboard/alert tự tạo | Baseline dashboard, alert và service metadata |
-| Ownership | Wiki, spreadsheet hoặc metadata rời rạc | Service catalog có owner và lifecycle |
-| Decommission | Ticket và script riêng | Workflow cleanup/retirement có audit |
+Không thực hiện side effect. So sánh output với kết quả của legacy process. Ghi diff, lý do và false positive. Shadow mode hữu ích để phát hiện thiếu field, policy mismatch và provider assumptions trước khi cho IDP ghi.
 
-### 2.2. Ghi nhận trạng thái thực tế, không chỉ tài liệu
+### 4.2. Dual-run nhưng chỉ một writer
 
-Quy trình được mô tả trong wiki có thể khác cách team thực sự vận hành. Hãy kiểm tra pipeline, repository, script, cloud resource tags, ticket history và phỏng vấn người trực tiếp làm việc. Tìm cả workaround không được ghi lại, chẳng hạn lệnh chạy từ laptop hoặc credential dùng chung.
+Nếu cần chạy hai implementation để so sánh, hãy xác định một writer có thẩm quyền. Ví dụ:
+- Legacy pipeline thực hiện deploy.
+- IDP chạy dry-run và so sánh rendered manifest.
+- Kết quả diff được ghi lại.
+- Không cho IDP deploy cho đến khi acceptance criteria đạt.
 
-### 2.3. Phân loại service theo mức sẵn sàng chuyển đổi
+Không gọi hai lần create database chỉ để xem provider trả kết quả giống nhau.
 
-- **Greenfield:** service mới, ít dependency lịch sử và có thể bắt đầu bằng IDP.
-- **Standard existing:** service hiện hữu có kiến trúc tương thích với golden path.
-- **Customized:** service có pipeline, runtime hoặc policy riêng cần mapping.
-- **Legacy/critical:** service có dependency khó thay đổi, yêu cầu availability hoặc compliance cao.
-- **Unsupported:** service dùng công nghệ hoặc provider chưa được IDP hỗ trợ.
+### 4.3. Parallel isolated
 
-Phân loại giúp chọn wave và migration path. Không nên ép service critical hoặc unsupported vào một template chỉ để tăng adoption count.
+Pilot có thể chạy trên sandbox hoặc tenant riêng, có quota và cleanup. Không dùng resource production thật làm bản sao thử nghiệm nếu chưa có data/traffic plan. Parallel isolated cho phép đo hiệu năng, nhưng không chứng minh hoàn toàn hành vi production vì policy, quota và dependency có thể khác.
 
-### 2.4. Lập bản đồ dependency và ownership
+### 4.4. Strangler theo capability
 
-Với mỗi capability, ghi hệ thống nguồn, hệ thống đích, dữ liệu được đọc/ghi, service owner, platform owner, approval owner và support route. Đặc biệt đánh dấu resource nào đang được quản lý bởi IaC, controller, pipeline hay thao tác thủ công.
+Chuyển từng capability độc lập:
+- Service registration trước.
+- Repository creation tiếp theo.
+- CI/CD onboarding sau.
+- Resource provisioning theo provider.
+- Secrets/identity sau khi security controls sẵn sàng.
+- Production deployment cuối cùng nếu yêu cầu cao.
 
-## 3. Chọn mô hình coexistence phù hợp
+Mỗi capability có routing, owner và source of truth riêng. Một team có thể dùng IDP cho repository nhưng tiếp tục quy trình cũ cho database trong thời gian giới hạn.
 
-Không có một cách cùng tồn tại áp dụng cho mọi capability. Có thể chọn mô hình theo mức rủi ro, khả năng tương thích và khả năng xác định nguồn có thẩm quyền.
+## 5. Định tuyến request giữa path cũ và IDP
 
-### 3.1. Parallel operation có ranh giới
+Developer không nên tự đoán nên dùng ticket hay portal. Routing phải dựa trên policy, eligibility và migration state.
 
-Quy trình cũ và IDP cùng hoạt động nhưng phục vụ các tập service hoặc environment khác nhau. Ví dụ service mới dùng IDP, service legacy tiếp tục dùng pipeline cũ. Mỗi service chỉ có một luồng điều khiển được chỉ định.
+### 5.1. Routing decision
 
-### 3.2. Shadow mode
-
-IDP nhận cùng input hoặc đọc trạng thái hiện hữu để tính ra hành động dự kiến, nhưng không thực thi side effect. Kết quả được so sánh với quy trình cũ để đánh giá mapping, policy và output. Shadow mode phù hợp với provisioning plan, policy evaluation hoặc deployment diff.
-
-### 3.3. Assisted migration
-
-IDP tạo plan hoặc scaffold; operator/team owner xem xét và xác nhận trước khi áp dụng. Cách này hữu ích khi migration cần quyết định thủ công hoặc có rủi ro cao.
-
-### 3.4. Strangler migration
-
-Từng capability được chuyển dần sang IDP. Ví dụ đầu tiên chuyển catalog/ownership, tiếp theo chuyển provisioning, sau đó chuyển secret integration và deployment. Một facade hoặc routing layer giúp consumer gọi một entry point ổn định trong lúc backend được thay thế.
-
-### 3.5. Cutover theo wave
-
-Chọn một nhóm service hoặc team đủ đại diện, chuyển toàn bộ luồng đã xác định trong một cửa sổ, xác minh và mở rộng sang wave kế tiếp. Mô hình này phù hợp khi một service cần các capability chuyển cùng nhau để tránh trạng thái nửa cũ nửa mới.
-
-### 3.6. Khi nào không nên coexist lâu dài?
-
-Nếu hai pipeline cùng deploy một workload, hai controller cùng quản lý một resource hoặc hai hệ thống cùng sửa một catalog field, coexistence có thể tạo race condition. Cần chọn một owner duy nhất cho mỗi loại side effect hoặc thiết kế cơ chế handoff rõ ràng.
-
-## 4. Xác định source of truth và quyền ghi
-
-Đây là nguyên tắc quan trọng nhất trong giai đoạn hai mô hình cùng hoạt động. Mỗi loại dữ liệu hoặc resource cần có nguồn có thẩm quyền và writer được chỉ định.
-
-### 4.1. Source of truth theo domain
-
-Không nhất thiết một hệ thống là nguồn có thẩm quyền cho mọi dữ liệu. Ví dụ:
-
-| Domain | Source of truth có thể chọn | Hệ thống còn lại |
-|---|---|---|
-| Service ownership | IDP service catalog | Hệ thống cũ đọc qua sync/API |
-| Infrastructure desired state | Git/IaC repository được chỉ định | IDP hiển thị và điều phối |
-| Cloud actual resource state | Cloud provider API | Catalog lưu reference/projection |
-| Deployment intent | GitOps repository hoặc release system | Portal hiển thị trạng thái |
-| Identity/policy | Identity provider và policy service | Pipeline/IDP tiêu thụ decision |
-| Secret value | Secrets manager | IDP chỉ lưu reference/version metadata |
-| Legacy operational history | Hệ thống cũ trong giai đoạn migration | IDP liên kết hoặc import history |
-
-### 4.2. Một writer cho mỗi side effect
-
-Nếu pipeline cũ và IDP đều có thể tạo database, cần xác định service thuộc controller nào tại mỗi thời điểm. Có thể dùng ownership marker, lock/lease, namespace boundary hoặc explicit mode. Không dựa vào quy ước miệng.
-
-### 4.3. Read-only integration trong giai đoạn đầu
-
-IDP có thể đọc metadata từ hệ thống cũ để hiển thị catalog mà chưa ghi ngược. Đây là bước giảm rủi ro tốt: trước tiên xây dựng visibility và mapping, sau đó mới cấp quyền mutation khi contract đã được kiểm chứng.
-
-### 4.4. Đồng bộ hai chiều cần quy tắc conflict
-
-Nếu thật sự cần sync hai chiều, định nghĩa field ownership, version, conflict resolution, ordering và audit. Không dùng “last write wins” một cách mù quáng cho owner, policy, resource state hoặc deployment intent.
-
-### 4.5. Ghi nhận provenance của dữ liệu
-
-Catalog nên biết record đến từ IDP, import từ hệ thống cũ hay sync từ provider; thời điểm đồng bộ và nguồn tham chiếu. Điều này giúp phân biệt dữ liệu đã xác minh với dữ liệu legacy chưa được đối chiếu.
-
-## 5. Phân chia phạm vi theo service, environment và capability
-
-Coexistence cần có boundary mà hệ thống có thể thực thi. Các boundary phổ biến là service, namespace, account, environment, repository hoặc capability.
-
-### 5.1. Boundary theo service
-
-Service A được quản lý bởi IDP; service B tiếp tục dùng pipeline cũ. Catalog lưu `managementMode` và owner để routing đúng. Cách này dễ hiểu nhưng cần quản lý migration khi service chuyển owner.
-
-### 5.2. Boundary theo environment
-
-Một service có thể dùng IDP ở development/staging nhưng production vẫn qua change process cũ. Cách này hỗ trợ thử nghiệm nhưng dễ tạo khác biệt cấu hình giữa môi trường. Cần kiểm tra promotion parity và ghi rõ ai có quyền thay đổi production.
-
-### 5.3. Boundary theo capability
-
-IDP có thể sở hữu service catalog và provisioning trong khi legacy pipeline tiếp tục deploy. Đây là mô hình strangler theo chức năng. Cần xác định contract giữa các phần và tránh metadata drift.
-
-### 5.4. Boundary theo account/namespace
-
-Có thể dành project/account/namespace riêng cho workload đã chuyển sang IDP. Isolation rõ nhưng có thể tăng chi phí và phức tạp network, identity hoặc billing. Chỉ chọn khi boundary kỹ thuật thực sự giúp giảm rủi ro.
-
-### 5.5. Tránh boundary mơ hồ
-
-Không để một resource “có thể do cả hai bên quản lý tùy tình huống”. Catalog hoặc control plane cần hiển thị mode, owner và quyền mutation hiện tại. Khi handoff, cập nhật ownership một cách nguyên tử hoặc theo quy trình có xác nhận.
-
-## 6. Xây dựng migration inventory và readiness assessment
-
-Trước khi chuyển một service, cần biết service đó có đủ điều kiện, phụ thuộc nào chưa sẵn sàng và công việc nào cần hoàn thành.
-
-### 6.1. Các chiều đánh giá
-
-- Runtime, language và deployment model có được hỗ trợ không?
-- Resource có được quản lý bằng IaC hoặc provider API ổn định không?
-- Ownership và dependency metadata có đầy đủ không?
-- Secrets/certificates có thể chuyển sang workload identity/reference không?
-- Pipeline có thể map sang reusable workflow/golden path không?
-- Policy, approval và audit requirements có được đáp ứng không?
-- Observability và rollback có đủ bằng chứng không?
-- Có data migration hoặc schema change không?
-- Team có thời gian, người phụ trách và change window không?
-- Support model sau cutover đã sẵn sàng chưa?
-
-### 6.2. Readiness classification
-
-| Mức | Điều kiện | Hành động |
-|---|---|---|
-| Ready | Contract, ownership, test và rollback đã rõ | Có thể đưa vào pilot/cutover |
-| Ready with actions | Còn một số việc nhỏ có owner/deadline | Hoàn tất trước cutover gate |
-| Conditional | Có dependency hoặc risk cần approval | Shadow/assisted migration, giới hạn scope |
-| Not ready | Thiếu owner, không rõ source of truth hoặc rollback không an toàn | Giữ legacy và xử lý blocker trước |
-
-### 6.3. Migration record
-
-Mỗi service nên có record gồm service ID, team owner, current mode, target mode, legacy systems, resource inventory, dependency, migration wave, readiness status, risks, approvers, rollback plan và target date. Record cần được cập nhật khi scope thay đổi.
-
-### 6.4. Ước lượng effort theo dependency
-
-Không chỉ tính thời gian đổi pipeline. Migration có thể cần chuyển secret, rotate credential, import history, sửa network policy, tạo dashboard, cập nhật alert, đào tạo team và chạy validation. Hãy tách effort platform, consumer và dependency teams.
-
-## 7. Lộ trình chuyển đổi theo giai đoạn
-
-Một lộ trình thực tế thường bắt đầu bằng visibility, sau đó shadow/assisted mode, pilot, cutover và cuối cùng retirement.
-
-### 7.1. Phase 0 — Discover và baseline
-
-- Inventory service, workflow, tool và owner.
-- Đo baseline time-to-usable, failure, manual steps và support load.
-- Phân loại service theo readiness và criticality.
-- Xác định source of truth và boundary.
-- Chọn pilot cohort và success criteria.
-
-### 7.2. Phase 1 — Visibility/read-only
-
-IDP đọc metadata từ hệ thống hiện hữu, hiển thị service catalog và trạng thái. Không thay đổi resource. Xác minh mapping owner, provider ID, repository và deployment reference.
-
-### 7.3. Phase 2 — Shadow/assisted mode
-
-IDP tính desired plan hoặc đề xuất action, so sánh với kết quả của quy trình cũ. Với assisted mode, người có thẩm quyền xác nhận trước khi thực thi. Đo mismatch, false positive và thao tác cần can thiệp.
-
-### 7.4. Phase 3 — Pilot cutover
-
-Chọn một số service/team có độ phức tạp đại diện nhưng blast radius có thể kiểm soát. Chuyển ownership cho capability đã sẵn sàng, chạy E2E, xác minh readiness và giữ rollback window.
-
-### 7.5. Phase 4 — Expand by wave
-
-Mở rộng theo cohort dựa trên readiness, không chỉ theo số lượng. Mỗi wave có entry criteria, owner, migration window, support coverage và exit criteria.
-
-### 7.6. Phase 5 — Legacy retirement
-
-Chặn onboarding mới qua đường cũ, chuyển consumer còn lại, archive history, revoke credential và tắt automation sau khi xác nhận không còn dependency. Giữ đường khôi phục phù hợp trong thời hạn đã định.
-
-### 7.7. Sơ đồ chuyển đổi
-
-```mermaid
+~~~mermaid
 flowchart TD
-    A[Inventory legacy workflows] --> B[Baseline and readiness assessment]
-    B --> C[IDP read-only visibility]
-    C --> D[Shadow or assisted mode]
-    D --> E{Parity and safety gates pass?}
-    E -->|No| F[Fix mapping, policy or integration]
-    F --> D
-    E -->|Yes| G[Pilot cutover]
-    G --> H{Pilot success and rollback window clear?}
-    H -->|No| I[Rollback or hold wave]
-    I --> F
-    H -->|Yes| J[Expand by migration waves]
-    J --> K[Legacy freeze and consumer migration]
-    K --> L[Retire legacy workflow]
-```
-
-## 8. Thiết kế integration bridge giữa cũ và mới
-
-Trong thời gian chuyển đổi, IDP có thể cần kết nối với hệ thống cũ để đọc state, khởi chạy workflow hoặc hiển thị kết quả. Bridge cần có contract rõ và không trở thành một hệ thống thứ ba khó quản lý.
-
-### 8.1. Adapter cho legacy API
-
-Adapter chuyển request từ contract IDP sang API/script cũ. Nó cần chuẩn hóa error, timeout, retry, idempotency và audit. Không expose trực tiếp mọi chi tiết legacy vào public self-service API.
-
-### 8.2. Event bridge
-
-Event bridge có thể chuyển deployment status, resource change hoặc ownership update từ hệ thống cũ sang IDP. Cần event ID, schema version, source, occurred time và deduplication.
-
-### 8.3. Read model/projection
-
-IDP có thể xây read model từ legacy inventory để catalog hiển thị thống nhất. Cần freshness timestamp và provenance. Projection bị stale không được dùng để ra quyết định destructive hoặc quyền truy cập nhạy cảm.
-
-### 8.4. Compatibility facade
-
-Facade giữ contract ổn định cho consumer trong lúc backend chuyển dần từ legacy sang IDP. Facade nên có sunset plan; nếu tồn tại mãi, nó có thể giữ lại coupling với legacy và làm chậm việc retirement.
-
-### 8.5. Bridge có owner và lifecycle
-
-Mỗi adapter/bridge cần owner, dashboard, runbook, supported versions, permission scope và điều kiện xóa. Tạo bridge để giảm rủi ro chuyển đổi nhưng phải tính cả chi phí duy trì nó.
-
-## 9. Di chuyển dữ liệu và resource ownership
-
-Migration không chỉ chuyển lệnh tạo resource. Nó có thể phải chuyển metadata, state, ownership và lịch sử để IDP hiểu đúng tài nguyên đang tồn tại.
-
-### 9.1. Phân loại dữ liệu cần chuyển
-
-- Service metadata và owner/team mapping.
-- Repository, pipeline và deployment references.
-- Cloud resource IDs, tags, region và account/project.
-- IaC state hoặc controller ownership metadata.
-- Secret/certificate references và identity bindings.
-- Policy assignments, approval history và exception records.
-- Operational links: dashboard, alert, runbook và support route.
-- Audit/history cần giữ theo retention policy.
-
-### 9.2. Import trước, adopt sau
-
-Với resource hiện hữu, có thể import metadata vào catalog trước. Sau khi mapping và owner được xác minh, mới cho IDP adopt resource vào desired-state management. Import một record không đồng nghĩa IDP đã có quyền thay đổi hoặc xóa resource đó.
-
-### 9.3. IaC state handoff
-
-Nếu legacy pipeline dùng Terraform hoặc công cụ IaC khác, cần xác định state backend, lock, workspace, module version và resource address. Chỉ một state owner được phép mutate resource tại một thời điểm. Handoff phải có backup state, lock và validation plan.
-
-### 9.4. Secret migration
-
-Không copy secret value vào catalog hoặc migration ticket. Tạo secret reference mới, kiểm tra workload identity, rotate credential và xác minh consumer đã dùng credential mới trước khi revoke credential cũ. Giữ rollback plan có thời hạn và audit.
-
-### 9.5. Ownership transfer
-
-Ownership gồm quyền quản lý desired state, quyền thực hiện operation và trách nhiệm support. Handoff cần xác nhận cả ba. Nếu chỉ chuyển metadata owner mà legacy automation vẫn giữ quyền deploy, quyền điều khiển thực tế chưa được chuyển.
-
-### 9.6. Reconciliation sau import
-
-Đối chiếu catalog với provider actual state, IaC state và deployment system. Record không khớp cần được đưa vào reconciliation queue, có owner và quyết định xử lý. Không tự động xóa resource chỉ vì import không tìm thấy một mapping.
-
-## 10. Đồng bộ thay đổi trong giai đoạn coexistence
-
-Khi hai hệ thống cùng đọc dữ liệu, cần đảm bảo update không bị mất hoặc ghi đè lẫn nhau.
-
-### 10.1. Field ownership
-
-Chỉ định hệ thống được phép ghi từng field. Ví dụ IDP quản lý service owner và lifecycle; legacy pipeline chỉ đọc các giá trị đó. Deployment status có thể do CI/CD phát ra và IDP consume thành projection.
-
-### 10.2. Version và optimistic concurrency
-
-Dùng version/ETag/resource revision để phát hiện update dựa trên dữ liệu cũ. Nếu version thay đổi, client phải đọc lại và xử lý conflict thay vì ghi đè im lặng.
-
-### 10.3. Eventual consistency
-
-Catalog projection có thể cập nhật sau event từ legacy. Hiển thị `lastSyncedAt`, nguồn dữ liệu và trạng thái sync. Với action cần consistency mạnh, đọc nguồn authoritative hoặc chờ sync xác nhận.
-
-### 10.4. Reconciliation loop
-
-Job định kỳ so sánh source of truth với các projection/hệ thống liên quan. Reconcile phải idempotent, có rate limit và không tự ý sửa dữ liệu ngoài quyền owner. Drift được phân loại thành expected, transient hoặc actionable.
-
-### 10.5. Tránh dual-write không có transaction
-
-Nếu một request phải ghi vào IDP database và legacy system, lỗi giữa hai lần ghi có thể tạo trạng thái lệch. Dùng outbox/workflow state, retry có idempotency và reconciliation; không giả định hai hệ thống có chung transaction.
-
-## 11. Guardrails để coexistence không tạo rủi ro
-
-Giai đoạn hai quy trình cần kiểm soát chặt quyền, side effect và trạng thái. Những guardrail sau nên được thiết kế trước pilot.
-
-### 11.1. Single-writer guard
-
-Mỗi resource hoặc capability có controller owner rõ. Có thể dùng ownership annotation, lease, lock hoặc policy gate để ngăn pipeline cũ và IDP cùng thực thi mutation.
-
-### 11.2. Freeze window và change control
-
-Trước cutover, xác định khoảng thời gian không thay đổi resource hoặc chỉ cho phép thay đổi qua coordinator. Freeze không nên kéo dài không cần thiết; cần communication và exception path.
-
-### 11.3. Permission separation
-
-Credential legacy và IDP nên có scope riêng. Khi cutover, chuyển quyền theo thứ tự: cấp quyền mới, xác minh hoạt động, chuyển owner, sau đó revoke quyền cũ. Không giữ hai credential admin cùng hoạt động vô thời hạn.
-
-### 11.4. Policy parity
-
-So sánh security, network, backup, encryption, approval và audit behavior giữa hai quy trình. Nếu policy mới nghiêm ngặt hơn, đánh giá tác động và chuẩn bị migration. Không duy trì ngoại lệ vô thời hạn chỉ để tránh sửa legacy service.
-
-### 11.5. Blast radius và rollback boundary
-
-Pilot giới hạn theo team/service/namespace. Xác định rõ phần nào có thể rollback tự động, phần nào cần restore hoặc compensation. Với resource có data mutation, rollback code không đồng nghĩa rollback dữ liệu.
-
-### 11.6. Audit và traceability
-
-Ghi actor, operation ID, management mode, source system, target resource, approval và result. Nếu có hai pipeline, log phải cho biết pipeline nào thực hiện side effect.
-
-## 12. Quản lý trải nghiệm developer trong giai đoạn hai quy trình
-
-Coexistence dễ gây nhầm lẫn nếu developer không biết service của mình đang thuộc luồng nào hoặc cần yêu cầu thay đổi ở đâu.
-
-### 12.1. Hiển thị management mode trong catalog
-
-Service detail nên thể hiện:
-
-- `legacy-managed`, `idp-managed`, `hybrid` hoặc `migration-in-progress`.
-- Capability nào do IDP quản lý và capability nào còn ở legacy.
-- Owner và support route.
-- Hành động được phép trong mode hiện tại.
-- Migration status, blocker và target wave nếu phù hợp.
-
-### 12.2. Hướng dẫn theo trạng thái service
-
-Portal nên đưa ra hướng dẫn khác nhau cho service legacy và IDP-managed. Không hiển thị nút self-service có thể tạo duplicate resource nếu service vẫn do legacy pipeline quản lý.
-
-### 12.3. Một điểm hỗ trợ
-
-Developer nên có một điểm bắt đầu để báo vấn đề. Intake routing có thể chuyển tới platform, legacy owner hoặc dependency team nhưng vẫn giữ một ticket/coordinator và correlation context.
-
-### 12.4. Training theo công việc thực tế
-
-Hướng dẫn nên dùng task cụ thể: tạo service mới, chuyển service hiện hữu, rollback deployment hoặc rotate secret. Tài liệu cần nói rõ phần nào còn dùng legacy và khi nào cần liên hệ owner.
-
-### 12.5. Không tạo hai chuẩn không giải thích được
-
-Nếu development dùng IDP nhưng production dùng quy trình cũ, giải thích lý do, khác biệt và bước promotion. Tránh để developer phát hiện sự khác nhau chỉ khi release bị chặn.
-
-## 13. Quản lý thay đổi tổ chức và hỗ trợ migration
-
-Migration là thay đổi về quyền, trách nhiệm và cách làm việc, không chỉ thay công cụ. Cần phối hợp platform team, consumer team, SRE, security và các owner của hệ thống cũ.
-
-### 13.1. Stakeholder map
-
-- Executive/product sponsor: mục tiêu, phạm vi và quyết định trade-off.
-- Platform product owner: roadmap, migration wave và developer experience.
-- Platform engineering: integration, tooling, automation và reliability.
-- Legacy owner: kiến thức hệ thống, handoff và retirement.
-- Consumer/service owner: xác nhận readiness, test và acceptance.
-- Security/compliance: policy parity, identity và audit.
-- SRE/operations: runbook, SLO, on-call và incident transition.
-- Finance/FinOps: cost allocation và budget impact nếu có.
-
-### 13.2. Migration champion
-
-Mỗi wave có thể có champion từ consumer team để hỗ trợ đồng nghiệp, thu thập friction và xác nhận tài liệu. Champion không thay thế service owner hoặc support team.
-
-### 13.3. Migration office hours
-
-Office hours giúp giải đáp mapping, pipeline, secret và policy. Các quyết định quan trọng cần ghi vào migration record hoặc RFC, tránh chỉ lưu trong chat.
-
-### 13.4. Communication plan
-
-Thông báo trước capability nào thay đổi, service nào nằm trong wave, deadline, action cần làm, support channel và rollback path. Gửi reminder theo mốc và thông báo kết quả sau cutover.
-
-### 13.5. Đào tạo theo persona
-
-Developer cần biết cách tạo/deploy service; service owner cần biết ownership và lifecycle; platform operator cần biết reconcile/rollback; security reviewer cần hiểu policy evidence. Không dùng một tài liệu chung cho mọi vai trò.
-
-## 14. Cutover, validation và rollback
-
-Cutover là thời điểm chuyển quyền điều khiển từ legacy sang IDP cho một scope cụ thể. Cần có checklist, coordinator và tiêu chí go/no-go.
-
-### 14.1. Trước cutover
-
-- Inventory và migration record đã được xác nhận.
-- Source of truth và writer ownership rõ.
-- Data/resource import đã đối chiếu.
-- Credential/permission mới đã được kiểm tra.
-- E2E test và policy parity đạt.
-- Backup/export/restore plan sẵn sàng.
-- Consumer owner và approver xác nhận.
-- Change window, communication và support coverage đã đặt.
-- Rollback trigger và người có quyền quyết định được công bố.
-
-### 14.2. Trong cutover
-
-1. Thông báo bắt đầu change window.
-2. Freeze mutation từ legacy trong scope.
-3. Xác minh operation đang chạy đã hoàn tất hoặc được xử lý.
-4. Đồng bộ/import final state.
-5. Chuyển ownership/management mode.
-6. Enable IDP write path và chạy smoke/E2E tests.
-7. Xác minh catalog, provider state, deployment và observability.
-8. Theo dõi trong rollback window.
-
-### 14.3. Go/no-go criteria
-
-Go khi resource mapping đúng, không có dual writer, authorization/policy đạt, operation test thành công, monitoring có tín hiệu và consumer owner chấp nhận. No-go khi source of truth không rõ, drift không giải thích được, permission quá rộng hoặc rollback không khả thi.
-
-### 14.4. Rollback
-
-Rollback có thể chuyển management mode về legacy, restore config hoặc chuyển lại credential/ownership. Trước đó phải xác định IDP đã tạo side effect nào. Không để legacy pipeline chạy lại ngay nếu IDP đã tạo resource hoặc thay đổi state mà legacy không hiểu.
-
-### 14.5. Roll forward thay vì rollback
-
-Với schema/data migration hoặc resource mutation khó đảo ngược, roll-forward fix có thể an toàn hơn. Quyết định cần dựa trên data integrity và side effect, không chỉ thời gian khôi phục UI.
-
-### 14.6. Sau cutover
-
-Ghi kết quả, lỗi, thời gian, exception và follow-up. Cập nhật catalog, runbook, support owner và migration status. Chỉ đóng wave khi các issue critical đã xử lý hoặc có owner/plan được chấp thuận.
-
-## 15. Điều kiện đóng băng và retirement quy trình cũ
-
-Không nên tắt legacy workflow chỉ vì một số service đã chuyển. Cần bằng chứng rằng consumer, dependency và automation không còn dựa vào nó.
-
-### 15.1. Freeze legacy onboarding
-
-Khi IDP đã hỗ trợ use case chính, có thể ngừng nhận service mới qua legacy path. Ngoại lệ cần owner, lý do, expiry và migration plan. Điều này ngăn số consumer legacy tiếp tục tăng.
-
-### 15.2. Inventory consumer còn lại
-
-Tìm repository, pipeline, scheduled job, credential, webhook, DNS, cloud resource, ticket automation và tài liệu còn gọi legacy endpoint. Kiểm tra cả account/service không có traffic gần đây.
-
-### 15.3. Retirement criteria
-
-- Không còn consumer active hoặc exception đã có kế hoạch.
-- Tất cả resource ownership đã chuyển hoặc có owner mới.
-- State/history cần thiết đã archive và có thể tra cứu.
-- Credential/token cũ đã revoke.
-- Webhook, scheduled jobs và integration bridge đã tắt.
-- Monitoring không còn ghi nhận request hợp lệ vào legacy.
-- Support/on-call và runbook đã cập nhật.
-- Chi phí, license và infrastructure dư thừa đã được xử lý.
-- Có thông báo retirement và đường hỗ trợ nếu phát hiện dependency sót.
-
-### 15.4. Archive trước khi xóa
-
-Giữ release history, audit, migration record và tài liệu theo retention policy. Archive cần có owner và khả năng truy xuất. Xóa code hoặc database legacy trước khi xác nhận retention có thể làm mất bằng chứng vận hành.
-
-### 15.5. Theo dõi sau retirement
-
-Trong một khoảng thời gian đã định, theo dõi traffic đến endpoint cũ, job fail, ticket và resource orphan. Có thể giữ một response/redirect thông báo legacy đã nghỉ và chỉ dẫn sang IDP, nhưng không giữ mutation path mở.
-
-## 16. Đo lường tiến độ và chất lượng coexistence
-
-Adoption không chỉ là số service được gắn nhãn IDP. Cần đo migration progress, chất lượng vận hành và chi phí duy trì hai mô hình.
-
-| Mục tiêu | Chỉ số gợi ý | Cách diễn giải |
+    A["Developer gửi request"] --> B["Xác định tenant, capability, environment"]
+    B --> C{"Đã đủ điều kiện dùng IDP?"}
+    C -->|Có| D["Định tuyến tới IDP workflow"]
+    C -->|Chưa| E{"Có legacy exception hợp lệ?"}
+    E -->|Có| F["Định tuyến legacy path và ghi exception"]
+    E -->|Không| G["Chặn request và tạo migration/support action"]
+    D --> H["Ghi operation ID và source of truth"]
+    F --> I["Ghi legacy request ID và owner"]
+~~~
+
+Điều kiện eligibility có thể gồm:
+- Team đã có owner/catalog metadata.
+- Template/profile phù hợp.
+- Provider/region được hỗ trợ.
+- Quota và policy đủ.
+- Identity mapping hợp lệ.
+- Team đã hoàn thành onboarding/training cần thiết.
+- Support/on-call đã biết quy trình.
+
+### 5.2. Một request chỉ có một execution owner
+
+Mỗi logical request cần:
+- Request ID.
+- Execution path: IDP hoặc LEGACY.
+- Capability.
+- Tenant/team/environment.
+- Owner.
+- Idempotency/correlation key.
+- Routing decision và policy version.
+- Timestamp.
+- State.
+- Migration cohort.
+
+Nếu request được route qua facade, facade phải ghi backend target và giữ idempotency identity xuyên suốt. Không để request timeout rồi client submit lại qua path còn lại.
+
+### 5.3. Legacy request đã tồn tại
+
+Khi chuyển một team:
+- Không tự động import và chạy lại mọi ticket cũ.
+- Phân loại queued, approved, in-progress, completed và cancelled.
+- Giữ request đang chạy ở execution owner hiện tại đến terminal state, trừ khi có migration protocol.
+- Request mới sau cutover đi theo IDP.
+- Link legacy record với catalog/workflow ID khi có thể.
+- Reconcile resource side effects trước khi đóng ticket.
+
+### 5.4. Routing phải hiển thị được cho người dùng
+
+Portal có thể nêu:
+- “Team của bạn đã chuyển sang IDP cho repository creation.”
+- “Database production vẫn yêu cầu approval path hiện tại.”
+- “Request này đang được xử lý bởi quy trình cũ; theo dõi tại mã yêu cầu…”
+- “Bạn cần hoàn tất owner registration trước khi dùng self-service.”
+
+Thông điệp phải chỉ rõ next action và support owner.
+
+## 6. Source of truth khi hai hệ thống cùng tồn tại
+
+Đây là phần quan trọng nhất của coexistence. Cần xác định authority theo từng loại dữ liệu và từng field.
+
+| Data/attribute | Authority trong giai đoạn chuyển đổi | Hệ thống còn lại |
 |---|---|---|
-| Coverage | Tỷ lệ service/capability đã inventory và có owner | Đánh giá độ đầy đủ của bản đồ |
-| Migration progress | Số service theo legacy/hybrid/IDP-managed và wave | Đo tiến độ theo scope |
-| Cutover quality | Success rate, rollback rate, post-cutover incidents | Đo độ an toàn |
-| Dual-control risk | Số resource có nhiều writer hoặc ownership conflict | Phát hiện rủi ro chính |
-| Data consistency | Catalog/provider/IaC drift và unresolved mapping | Đánh giá integrity |
-| Developer experience | Time-to-usable, manual steps, support tickets, feedback | Đánh giá tác động lên consumer |
-| Reliability | SLO, deployment failure, recovery time | Đảm bảo không suy giảm vận hành |
-| Cost of coexistence | Chi phí license, worker, bridge, support và maintenance kép | Đo chi phí chuyển tiếp |
-| Retirement | Legacy traffic, credential còn sống, automation còn active | Xác nhận khả năng đóng hệ thống cũ |
+| Service ID | Catalog primary | Legacy registry giữ reference |
+| Owner/team | Catalog hoặc ownership registry đã chọn | Legacy record tham chiếu |
+| Resource existence/state | Provider/runtime | Catalog ghi observed state |
+| Desired configuration | Git/config repo hoặc approved IDP spec | Legacy config chỉ read/reference |
+| Workflow status | Hệ thống đang execution request | Hệ thống kia hiển thị projection |
+| Approval decision | Approved change/approval service | IDP enforce hoặc link |
+| IAM effective access | Identity/policy authority | Portal hiển thị decision |
+| Deployment revision | Runtime/controller evidence | CI/CD history tham chiếu |
+| Audit actor/action | Audit authority | Legacy/IDP giữ correlation |
 
-### 16.1. Theo dõi trạng thái theo service
+Không dùng “hệ thống mới luôn đúng” làm nguyên tắc chung. Provider là authority về resource existence; catalog là authority về owner; workflow engine là authority về operation lifecycle; IAM là authority về effective access.
 
-Dashboard nên cho biết service nào legacy, hybrid, migration-in-progress hoặc IDP-managed; owner; wave; blocker; exception expiry và last validation. Không chỉ hiển thị phần trăm tổng hợp.
+### 6.1. Field-level authority
 
-### 16.2. Đo chi phí kép
+Một record có thể có nhiều field từ các authority khác nhau. Ví dụ catalog record:
+- serviceId: catalog.
+- ownerTeam: ownership registry.
+- providerResourceId: provider adapter/ledger sau verify.
+- desiredProfile: IDP request.
+- observedStatus: provider/runtime.
+- workflowId: orchestrator.
+- approvalRef: approval service.
 
-Chi phí coexistence gồm duy trì pipeline cũ, IDP, bridge, support hai cách làm, license và cognitive load của developer. Có thể theo dõi theo wave để thấy chi phí giảm khi legacy được retire.
+Ghi nguồn, timestamp và version cho các field quan trọng. Khi conflict, dùng field-level rule thay vì ghi đè cả record.
 
-### 16.3. Đo outcome thay vì ép adoption
+### 6.2. Không dual-write hai source of truth
 
-Một service được chuyển sang IDP nhưng developer phải làm nhiều bước thủ công hơn chưa phải migration thành công. Kết hợp adoption với time-to-usable, failure rate, support effort và developer feedback.
+Nếu hai hệ thống đều có thể sửa owner hoặc resource config:
+- Một bên phải là writer chính.
+- Bên kia nhận event/projection.
+- Nếu cần chuyển ownership, có explicit transfer operation.
+- Transfer có precondition, version, audit và reconciliation.
+- Không dùng last-write-wins nếu hai thay đổi có ý nghĩa khác nhau.
 
-### 16.4. Đặt guardrail cho mỗi wave
+### 6.3. Eventual consistency và reconciliation
 
-Ví dụ không mở rộng wave nếu rollback rate vượt ngưỡng, dual-writer conflict xuất hiện, security baseline chưa đạt hoặc support load vượt năng lực. Guardrail cần được xác định trước khi xem kết quả.
+Trong thời gian coexistence, projection có thể trễ. Định nghĩa:
+- Event schema/version.
+- Correlation ID.
+- Ordering/sequence.
+- Retry/DLQ.
+- Freshness budget.
+- Conflict handling.
+- Reconciliation cadence.
+- Owner khi drift vượt threshold.
 
-## 17. Ví dụ end-to-end: chuyển service từ pipeline cũ sang IDP
+UI cần đánh dấu stale/unknown thay vì hiển thị trạng thái cũ như current.
 
-Giả sử `orders-api` đang dùng Jenkins pipeline và Terraform script do team sở hữu. IDP đã có golden path cho repository, database, Kubernetes deployment, workload identity và catalog.
+## 7. Quản lý workflow đang chạy trong lúc cutover
 
-### 17.1. Discover và inventory
+Chuyển path khi workflow còn side effect là rủi ro cao.
 
-Team lập danh sách repository, pipeline jobs, cloud resources, Terraform state, secrets, DNS, deployment environment, alerts và runbook. Platform team phỏng vấn service owner và người trực để tìm các bước không được ghi trong tài liệu.
+### 7.1. Cutover boundary
 
-### 17.2. Import read-only
+Một cách an toàn:
+1. Xác định thời điểm T và cohort chuyển.
+2. Ngừng nhận request mới qua legacy path trong scope.
+3. Giữ worker cũ xử lý request đã nhận.
+4. Theo dõi đến terminal state hoặc đưa vào migration queue.
+5. Reconcile external side effects.
+6. Import metadata/reference cần thiết.
+7. Enable IDP routing cho request mới.
+8. Verify không còn legacy writer ngoài exception.
+9. Chuyển legacy path sang read-only khi điều kiện đạt.
 
-IDP import service metadata và resource references vào catalog. Catalog đánh dấu `legacy-managed`, ghi nguồn dữ liệu và `lastSyncedAt`. IDP chỉ đọc provider state, chưa có quyền mutate.
+### 7.2. In-flight workflow disposition
 
-### 17.3. Shadow mode
+| Legacy state | Cách xử lý gợi ý |
+|---|---|
+| Draft/not submitted | Yêu cầu tạo lại qua IDP sau khi eligibility đạt |
+| Submitted/queued | Giữ legacy owner hoặc cancel an toàn trước khi re-submit |
+| Approved/not started | Giữ approval nếu payload/scope không đổi và policy cho phép; nếu không re-approve |
+| Running | Để path hiện tại hoàn tất hoặc dùng migration protocol riêng |
+| Partial/unknown | Reconcile side effects trước mọi retry |
+| Succeeded | Import/reference metadata, không chạy lại |
+| Failed terminal | Phân loại nguyên nhân và quyết định retry path |
+| Cancelled | Giữ history và tạo request mới nếu cần |
 
-IDP tạo provisioning/deployment plan từ metadata hiện tại. Team so sánh plan với Terraform/Jenkins behavior. Các khác biệt về network, replicas, secret reference, deployment order và policy được xử lý trước khi cutover.
+Không chuyển một workflow RUNNING sang IDP bằng cách copy state string. Cần chuyển operation identity, provider references, attempts, checkpoint và idempotency contract nếu execution engine hỗ trợ.
 
-### 17.4. Chuẩn bị handoff
+### 7.3. Draining legacy queue
 
-Team backup Terraform state, xác nhận resource address và lock. Workload identity được tạo và thử kết nối; secret reference mới được kiểm tra. Security reviewer xác nhận policy parity. Support team cập nhật runbook và dashboard.
+Đặt:
+- Queue owner.
+- Maximum drain deadline.
+- Retry/dead-letter policy.
+- Priority.
+- Backpressure.
+- Manual review cho unknown.
+- Điều kiện queue empty có ý nghĩa.
 
-### 17.5. Cutover
+Queue empty không chứng minh không còn side effect chưa được ghi. Phải đối chiếu workflow store và provider inventory.
 
-Trong change window, team freeze Jenkins/Terraform mutation, kiểm tra không còn operation chạy dở, import final state và chuyển management mode sang `idp-managed`. Legacy credentials được thu hồi sau khi smoke test và deployment test đạt.
+## 8. Giữ tương thích API, schema và client
 
-### 17.6. Validation
+Trong giai đoạn migration, portal, CLI, API clients và legacy scripts có thể phát hành theo nhịp khác nhau.
 
-Developer tạo một release qua IDP. Test xác minh artifact digest, deployment rollout, endpoint readiness, catalog state, secret access, alert và rollback. Service owner xác nhận workflow đáp ứng nhu cầu.
+### 8.1. Compatibility contract
 
-### 17.7. Rollback nếu cần
+Cần quản lý:
+- API version.
+- Request/response schema.
+- Stable resource IDs.
+- Enum/status semantics.
+- Error codes.
+- Idempotency behavior.
+- Authentication/authorization.
+- Pagination/filtering.
+- Event schema.
+- Deprecation date.
+- Supported client versions.
 
-Nếu IDP không thể deploy do mapping sai, coordinator dừng write path, đánh giá side effect và chỉ mở lại Jenkins sau khi xác nhận state tương thích. Nếu IDP đã thay đổi resource schema không thể đảo ngược, thực hiện roll-forward hoặc migration fix.
+### 8.2. Adapter/facade
 
-### 17.8. Retire pipeline cũ
+Facade có thể giữ contract ổn định trong khi route tới legacy hoặc IDP backend. Nhưng facade cần:
+- Explicit routing policy.
+- One execution owner.
+- Stable correlation/idempotency.
+- Audit target.
+- Error normalization.
+- Timeout/unknown semantics.
+- Capability-level migration state.
+- Sunset plan.
 
-Sau rollback window và thời gian theo dõi, archive Jenkins job history, xóa scheduled triggers, revoke credential, đóng Terraform automation cũ và cập nhật tài liệu. Giữ audit/history theo retention policy.
+Không để facade chứa business logic và exceptions vô hạn; nếu logic tăng liên tục, nó trở thành platform thứ hai cần vận hành.
 
-## 18. Những sai lầm thường gặp
+### 8.3. Backward-compatible evolution
 
-- **Chạy hai pipeline cùng deploy một service:** tạo race và trạng thái khó dự đoán. Chỉ định writer và management mode.
-- **Import catalog rồi cho rằng đã chuyển ownership:** metadata có thể đúng nhưng legacy vẫn có quyền mutation. Handoff quyền thực thi riêng.
-- **Đồng bộ hai chiều không có field ownership:** update ghi đè lẫn nhau. Chỉ định source of truth và conflict rules.
-- **Cutover không có backup state:** rollback có thể không khôi phục được IaC ownership. Export/backup và kiểm tra restore trước.
-- **Chuyển production trước khi shadow test:** lỗi mapping xuất hiện trong giờ release. So sánh plan và policy trước cutover.
-- **Giữ credential admin cũ và mới vô thời hạn:** tăng blast radius. Chuyển quyền theo thứ tự và revoke credential cũ.
-- **Ép mọi service vào một wave:** bỏ qua criticality và dependency. Chọn cohort theo readiness.
-- **Không có migration owner phía consumer:** platform team không biết ai xác nhận kết quả. Gán consumer owner cho từng service.
-- **Không hiển thị management mode:** developer gọi nhầm API hoặc tạo resource trùng. Hiển thị mode và action được phép trong catalog.
-- **Không tính bridge maintenance:** adapter chuyển tiếp trở thành dependency lâu dài. Gắn owner và retirement condition.
-- **Đóng legacy path trước khi inventory đủ:** scheduled job hoặc integration ẩn bị gãy. Quét consumer và theo dõi traffic.
-- **Rollback tự động mọi thay đổi:** có thể xóa dữ liệu hoặc resource đã được sử dụng. Đánh giá side effect và chọn roll-forward khi phù hợp.
-- **Đo adoption bằng số service chuyển nhãn:** bỏ qua trải nghiệm và chất lượng. Theo dõi time-to-usable, support, reliability và drift.
-- **Không thông báo exception expiry:** service legacy tồn tại vô thời hạn. Mỗi exception cần owner, lý do và ngày xem xét.
+Một quy trình:
+1. Thêm field optional hoặc endpoint version mới.
+2. Consumer cũ tiếp tục hoạt động.
+3. Consumer mới đọc field mới.
+4. Emit metrics về client versions.
+5. Chuyển writer/authority.
+6. Deprecate old field/endpoint.
+7. Gỡ sau khi usage và exception về zero theo policy.
 
-## 19. Checklist quản lý thời gian cùng tồn tại
+Không đổi enum hoặc status meaning tại chỗ nếu client cũ hiểu sai. Dùng version hoặc mapping rõ ràng.
 
-Trước khi bắt đầu một migration wave, hãy xác nhận:
+## 9. Data migration và identity mapping
 
-- [ ] Đã inventory quy trình, tool, script, resource, dependency và owner hiện hữu.
-- [ ] Đã phân loại service theo greenfield, standard, customized, legacy/critical hoặc unsupported.
-- [ ] Có baseline về time-to-usable, failure, manual work và support load.
-- [ ] Mô hình coexistence được chọn rõ: parallel, shadow, assisted, strangler hoặc wave cutover.
-- [ ] Source of truth được chỉ định theo domain và field.
-- [ ] Mỗi resource/capability có một writer được phép thực hiện side effect tại một thời điểm.
-- [ ] Management mode hiển thị trong catalog và được enforce ở API/control plane.
-- [ ] Migration inventory có owner, readiness, dependency, risk, wave và rollback plan.
-- [ ] Data/resource import được đối chiếu với provider và IaC state.
-- [ ] Secret/identity handoff có rotation, validation và revoke plan.
-- [ ] Integration bridge có contract, owner, observability và lifecycle.
-- [ ] Policy/security/backup/observability parity được kiểm tra.
-- [ ] Consumer team có migration champion, support route và change window.
-- [ ] Cutover có freeze, go/no-go criteria, coordinator và rollback/roll-forward decision path.
-- [ ] E2E tests xác minh provisioning, deployment, readiness và catalog consistency.
-- [ ] Có guardrail cho dual-writer conflict, drift, rollback rate và post-cutover incident.
-- [ ] Legacy onboarding được freeze khi IDP đủ khả năng hỗ trợ use case.
-- [ ] Retirement inventory gồm credential, jobs, webhook, integration, license và documentation.
-- [ ] Audit/history được archive theo retention policy trước khi xóa hệ thống cũ.
-- [ ] Metrics theo dõi migration progress, developer outcome và cost of coexistence.
-- [ ] Exception legacy có owner, rationale, expiry và review cadence.
+Dữ liệu legacy có thể không sạch hoặc thiếu stable identifiers.
 
-Quản lý thời gian cùng tồn tại giữa quy trình cũ và quy trình nền tảng giúp tổ chức chuyển đổi có kiểm soát mà vẫn duy trì hoạt động của service hiện hữu. Điều kiện quan trọng là xác định rõ phạm vi, source of truth, writer ownership và management mode cho từng capability; sau đó chuyển từ visibility/read-only sang shadow, pilot, mở rộng theo wave và retirement. Khi migration có readiness assessment, guardrail, rollback, support và metrics theo outcome, IDP có thể tiếp nhận dần quyền điều phối mà không tạo hai hệ thống cùng điều khiển một tài nguyên hoặc để quy trình cũ tồn tại vô thời hạn.
+### 9.1. Data mapping
+
+Ví dụ:
+- Legacy application name → serviceId.
+- Cost center → owner/team.
+- Repository URL → repository reference.
+- Cloud account/resource name → provider resource ID.
+- Ticket ID → request/workflow correlation.
+- Environment label → canonical environment.
+- Approval record → approval reference.
+- Legacy status → normalized lifecycle state.
+
+### 9.2. Migration quality gates
+
+- Unique service IDs.
+- Owner resolution coverage.
+- Tenant/account/region mapping.
+- Resource identity exactness.
+- Dependency references.
+- Lifecycle/tombstone handling.
+- Timestamp/timezone normalization.
+- Duplicate detection.
+- Invalid/unknown field report.
+- Privacy/security review.
+
+Không auto-map owner dựa trên tên gần giống. Mapping mơ hồ cần owner xác nhận.
+
+### 9.3. Import không đồng nghĩa ownership transfer
+
+Một resource có thể được import vào catalog nhưng vẫn được quản lý bởi Terraform repository của team. Ghi rõ:
+- Catalog visibility.
+- Desired-state owner.
+- Execution owner.
+- Drift/remediation authority.
+- Retirement owner.
+
+Chỉ chuyển ownership sau khi có handoff và xác nhận controller cũ đã ngừng quản lý hoặc được cấu hình để không tranh chấp.
+
+## 10. Tránh hai controller cùng quản lý một resource
+
+Coexistence dễ gây conflict khi Terraform, Kubernetes operator, IDP controller hoặc script đều reconcile cùng field.
+
+### 10.1. Ownership boundary theo resource/field
+
+Ví dụ:
+- IDP quản lý namespace labels, quota và baseline policies.
+- Application team quản lý deployment spec trong namespace.
+- Cloud IaC quản lý network foundation.
+- IDP adapter tạo database instance nhưng team quản lý schema/migration.
+- Secret manager quản lý secret version; workload chỉ consume reference.
+
+Ghi rõ resource-level hoặc field-level ownership. Một resource có thể có nhiều contributor nhưng chỉ một authority cho mỗi mutable field.
+
+### 10.2. Drift detection
+
+Phát hiện:
+- Terraform state drift.
+- Controller reconciliation loop.
+- Manual console changes.
+- Legacy pipeline overwrites.
+- Config repo change chưa apply.
+- IDP desired state khác actual provider state.
+
+Không auto-reconcile nếu hai controller đang tranh chấp. Trước hết xác định owner và chuyển một bên sang observe/read-only.
+
+### 10.3. Handoff protocol
+
+Một handoff có thể gồm:
+1. Inventory current resource.
+2. Xác định controller/identity đang quản lý.
+3. Capture desired/actual config.
+4. Import resource vào target state.
+5. Verify target controller chỉ quản lý field được giao.
+6. Disable old writer hoặc narrow scope.
+7. Reconcile và monitor.
+8. Ghi owner, generation và rollback plan.
+
+## 11. Policy, approval và security trong giai đoạn cùng tồn tại
+
+Hai path không được tạo ra hai mức bảo vệ khác nhau cho cùng một action.
+
+### 11.1. Policy parity
+
+So sánh:
+- Identity authentication.
+- Tenant/team scope.
+- Role and permission.
+- Approval requirement.
+- Quota/cost guardrail.
+- Network/security baseline.
+- Encryption/secret handling.
+- Audit fields.
+- Data retention.
+- Break-glass behavior.
+
+Legacy path không được trở thành bypass cho policy mới. Nếu IDP enforce policy nhưng ticket/manual path không có equivalent control, migration phải giữ approval gate hoặc bổ sung control trước cutover.
+
+### 11.2. Approval mapping
+
+Approval cũ có thể gắn với ticket/payload cụ thể. Không tự động tái sử dụng khi:
+- Resource type/region thay đổi.
+- Configuration diff thay đổi.
+- Owner/tenant thay đổi.
+- Policy version mới yêu cầu review.
+- Approval đã hết hạn hoặc bị revoke.
+
+Lưu approval reference, payload hash, scope, actor và policy version.
+
+### 11.3. Least privilege
+
+- Dùng identity riêng cho legacy và IDP path.
+- Giới hạn provider permissions theo capability.
+- Thu hồi credential cũ sau cutover.
+- Không chia sẻ token giữa hai execution systems.
+- Audit mọi action từ adapter/facade.
+- Kiểm tra cross-tenant isolation.
+- Có break-glass nhưng time-bound và review sau sử dụng.
+
+## 12. Fallback và behavior khi IDP unavailable
+
+Trong thời gian coexistence, legacy path có thể là fallback nhưng không phải lúc nào cũng an toàn.
+
+### 12.1. Fallback decision
+
+Trước khi route sang legacy, xác minh:
+- Request chưa được IDP accepted hay đã có operation ID?
+- Side effect có thể đã xảy ra không?
+- Legacy path có cùng policy/approval?
+- Có cùng idempotency identity hoặc correlation mapping?
+- Resource ownership có rõ?
+- Có nguy cơ duplicate?
+- Fallback được phép theo migration state?
+
+Nếu IDP trả UNKNOWN sau provider timeout, không gửi cùng yêu cầu qua legacy path bằng một request ID mới. Reconcile trước.
+
+### 12.2. Fallback matrix
+
+| IDP condition | Legacy fallback | Behavior |
+|---|---|---|
+| Portal UI unavailable, API healthy | Có thể dùng approved API/CLI | Giữ cùng contract |
+| IDP API unavailable trước accept | Chỉ nếu policy cho phép | Route một lần, ghi audit |
+| Request accepted, status query lỗi | Không tạo request legacy mới | Tra operation/reconcile |
+| Provider side effect UNKNOWN | Không | Giữ UNKNOWN, điều tra |
+| Policy engine unavailable | Không bypass | Fail-safe theo action |
+| Catalog read-only | Có thể xem snapshot | Không sửa ownership bằng legacy |
+| IDP degraded một capability | Chỉ capability độc lập/exception | Hiển thị route và owner |
+| Security incident | Tùy incident commander | Freeze mutation hoặc emergency path |
+
+### 12.3. Fallback cần được diễn tập
+
+Test cả trường hợp chuyển sang legacy và quay lại IDP. Xác minh:
+- Không có hai writer.
+- Request ID/idempotency được giữ.
+- Approval/policy không bị bỏ qua.
+- Resource state reconcile được.
+- Developer biết request đang ở đâu.
+
+## 13. Migration waves và eligibility
+
+Chuyển theo wave giúp giới hạn blast radius và học từ nhóm đầu.
+
+### 13.1. Wave selection
+
+Chọn cohort dựa trên:
+- Service criticality.
+- Architecture complexity.
+- Team readiness.
+- Template/provider coverage.
+- Ownership/data quality.
+- Compliance requirements.
+- Change frequency.
+- Legacy dependency count.
+- Support/on-call maturity.
+- Business calendar/change freeze.
+
+Pilot đầu tiên nên đủ đại diện để tìm lỗi, nhưng có rollback path và owner sẵn sàng.
+
+### 13.2. Wave readiness scorecard
+
+| Dimension | Evidence |
+|---|---|
+| Ownership | Team/service owner đã xác minh |
+| Metadata | Catalog record và dependencies đầy đủ |
+| Template | Golden path phù hợp |
+| Provider | Resource types/regions được hỗ trợ |
+| IAM | Roles, groups và identity mapping đúng |
+| Policy | Policy/approval parity đạt |
+| Workflow | In-flight request đã disposition |
+| Data | Legacy records đã map/reconcile |
+| Support | Runbook, escalation và on-call |
+| Observability | SLI, dashboards và alerts |
+| Rollback | Cutback/fallback đã test |
+| Training | Developer/owner đã biết path mới |
+
+Không dùng tổng điểm cao để che một blocker critical. Ví dụ IAM chưa đúng là no-go dù các dimension khác đạt.
+
+### 13.3. Wave lifecycle
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> DISCOVERY
+    DISCOVERY --> SHADOW
+    SHADOW --> PILOT
+    PILOT --> DUAL_AVAILABLE
+    DUAL_AVAILABLE --> IDP_PREFERRED
+    IDP_PREFERRED --> IDP_ONLY
+    IDP_ONLY --> LEGACY_READ_ONLY
+    LEGACY_READ_ONLY --> RETIRED
+    SHADOW --> BLOCKED
+    PILOT --> ROLLBACK
+    DUAL_AVAILABLE --> ROLLBACK
+    ROLLBACK --> DISCOVERY
+    BLOCKED --> DISCOVERY
+~~~
+
+Một wave có thể dừng ở BLOCKED nếu thiếu capability hoặc policy. Rollback đưa wave về trạng thái an toàn đã xác định; không nhất thiết quay toàn bộ tổ chức về legacy.
+
+## 14. Lập migration plan theo capability
+
+Một migration plan nên chia theo capability, team cohort và environment.
+
+| Phase | Việc cần làm | Exit criteria |
+|---|---|---|
+| Discovery | Inventory, owner, path, dependencies | Scope và source of truth rõ |
+| Shadow | So sánh policy/plan/output | Sai lệch được giải thích và chấp nhận |
+| Pilot | Chuyển một cohort nhỏ | Task success và safety đạt |
+| Dual available | Cho phép chọn path theo eligibility | Routing và audit hoạt động |
+| Preferred | IDP là mặc định, legacy exception | Adoption/quality ổn định |
+| IDP only | Chặn request mới qua legacy | Không còn legacy writer ngoài exception |
+| Read-only | Giữ history và tra cứu | Data/reference export verified |
+| Retired | Gỡ integration/credential/job | Cleanup và audit hoàn tất |
+
+### 14.1. Không chuyển mọi capability cùng lúc
+
+Một đội có thể chuyển catalog và repository trước nhưng giữ production approval ở hệ thống cũ. Điều đó hợp lệ nếu:
+- Ranh giới rõ.
+- Request link được giữa hai hệ thống.
+- Owner không bị mất.
+- Không có dual-write conflict.
+- Có target date/exit condition.
+
+### 14.2. Dependency-aware sequencing
+
+Ví dụ:
+1. Identity/team mapping.
+2. Catalog and ownership.
+3. Template/repository.
+4. CI pipeline.
+5. Non-production resources.
+6. Secrets and observability.
+7. Deployment.
+8. Production promotion.
+9. Retirement/cleanup.
+
+Thứ tự phụ thuộc architecture; không thể deploy service từ template nếu chưa có owner, identity và policy.
+
+## 15. Cutover và rollback
+
+Cutover là thay đổi execution authority, không chỉ thay link trong portal.
+
+### 15.1. Cutover checklist
+
+- Cohort và capability được xác định.
+- Eligibility/owner verified.
+- In-flight requests đã disposition.
+- Legacy queue/worker boundary rõ.
+- Source of truth được chốt.
+- Resource inventory baseline được capture.
+- Policy/approval parity đạt.
+- API/client compatibility được kiểm tra.
+- Routing rule và feature flag sẵn sàng.
+- Monitoring, support và rollback owner sẵn sàng.
+- Communication đã gửi.
+- Cutover window và abort criteria đã duyệt.
+
+### 15.2. Rollback trigger
+
+Có thể rollback nếu:
+- Critical task success giảm dưới threshold.
+- Duplicate/unsafe side effect xuất hiện.
+- Cross-tenant authorization failure.
+- Policy/approval bypass.
+- Workflow UNKNOWN tăng quá budget.
+- Provider adapter gây outage.
+- Data mapping sai hoặc catalog integrity fail.
+- Support/on-call không thể xử lý incident trong RTO.
+
+Rollback phải theo capability/cohort. Không tự động mở legacy writer cho tất cả nếu state đã thay đổi qua IDP.
+
+### 15.3. Rollback sequence
+
+1. Freeze request mới trong cohort.
+2. Ghi operation/resource state và current version.
+3. Xác định side effects đã xảy ra.
+4. Reconcile provider và catalog.
+5. Quyết định request nào tiếp tục ở IDP, request nào quay legacy.
+6. Chuyển routing bằng feature flag/policy.
+7. Đảm bảo chỉ một writer cho từng resource.
+8. Verify policy/approval và ownership.
+9. Thông báo developer.
+10. Theo dõi và ghi incident/recovery evidence.
+
+Rollback không có nghĩa xóa mọi resource được tạo qua IDP. Giữ resource hợp lệ và chuyển ownership có kiểm soát.
+
+## 16. Exception và legacy path có thời hạn
+
+Một số capability chưa thể chuyển vì:
+- Provider chưa được hỗ trợ.
+- Regulatory/compliance constraint.
+- Legacy application không tương thích.
+- Data migration chưa đủ tin cậy.
+- Team chưa có owner hoặc metadata.
+- Production change window bị giới hạn.
+- Business dependency yêu cầu quy trình hiện hữu.
+
+Exception là hợp lệ nếu có kiểm soát.
+
+### 16.1. Exception record
+
+~~~yaml
+migrationException:
+  id: exc-legacy-db-prod-042
+  capability: database-provisioning
+  team: team-payments
+  environment: production
+  reason: provider-feature-not-supported-by-idp
+  owner: platform-and-dba
+  approvedBy: change-authority
+  legacyPath: database-request-queue
+  controls:
+    - existing-approval-policy
+    - audit-correlation
+    - resource-owner-tag
+  createdAt: "2026-12-01T00:00:00Z"
+  reviewAt: "2027-01-15T00:00:00Z"
+  expiresAt: "2027-02-01T00:00:00Z"
+  exitCriteria:
+    - provider-adapter-supports-required-feature
+    - end-to-end-test-passes
+~~~
+
+Đây là pseudo-schema. Không để exception không có owner, review date hoặc exit criteria.
+
+### 16.2. Exception lifecycle
+
+- Requested.
+- Risk reviewed.
+- Approved/denied.
+- Active.
+- Review due.
+- Renewed with reason.
+- Expired.
+- Closed after migration.
+
+Exception hết hạn cần chuyển sang review/blocked state; không âm thầm tiếp tục legacy path.
+
+### 16.3. Exception debt
+
+Theo dõi:
+- Số exception theo capability/team.
+- Tuổi exception.
+- Lý do phổ biến.
+- Owner và review overdue.
+- Risk exposure.
+- Effort để hỗ trợ.
+- Nguyên nhân IDP chưa đáp ứng.
+
+Nếu nhiều exception có cùng nguyên nhân, có thể đó là gap của platform product chứ không phải thiếu adoption của team.
+
+## 17. Developer experience, training và communication
+
+Coexistence tạo ra câu hỏi “tôi nên dùng đường nào?”. Cần trả lời ngay trong portal và tài liệu.
+
+### 17.1. Communication plan
+
+Thông báo:
+- Capability nào đã chuyển.
+- Team/tenant nào thuộc wave.
+- Ngày hiệu lực.
+- Request nào còn ở legacy.
+- Link tới path mới.
+- Cách xử lý in-flight requests.
+- Support/owner.
+- Exception process.
+- Cutover/rollback status.
+- Ngày legacy path chuyển read-only/retired.
+
+### 17.2. Training theo nhiệm vụ
+
+Không chỉ tổ chức buổi giới thiệu portal. Hãy hướng dẫn:
+- Tìm template.
+- Tạo service và chọn profile.
+- Chọn owner/environment.
+- Đọc policy/quota feedback.
+- Theo dõi workflow và hiểu UNKNOWN/DEGRADED.
+- Tìm logs/dashboard.
+- Yêu cầu exception.
+- Retire resource.
+- Tìm support và runbook.
+
+### 17.3. In-product guidance
+
+Portal nên:
+- Hiển thị migration state theo capability.
+- Nêu path chính và path exception.
+- Link legacy record khi đang in-flight.
+- Cảnh báo nếu request bị gửi sai path.
+- Không tạo form mới nếu capability đã IDP_ONLY.
+- Nêu deadline và owner cho exception.
+- Hiển thị trạng thái migration mà không lộ internal-only details.
+
+### 17.4. Support readiness
+
+Chuẩn bị:
+- FAQ và known limitations.
+- Support routing.
+- On-call playbook.
+- Troubleshooting guide.
+- Escalation matrix.
+- Feedback channel.
+- Office hours/clinic.
+- Migration dashboard cho platform team.
+
+## 18. Quản lý dữ liệu và trạng thái trong coexistence
+
+Data migration không chỉ là copy record. Cần bảo đảm semantics và provenance.
+
+### 18.1. Preserve provenance
+
+Với mỗi imported record, lưu:
+- Legacy system/source ID.
+- Import batch/run ID.
+- ImportedAt.
+- Mapping version.
+- Original status.
+- Normalized status.
+- Validation result.
+- Owner confirmation.
+- Reconciliation result.
+
+Không ghi đè nguồn gốc; provenance giúp điều tra và rollback.
+
+### 18.2. Tombstone và deletion
+
+Nếu record bị xóa ở legacy, không nhất thiết xóa catalog record ngay. Cần phân biệt:
+- Retired theo business intent.
+- Deleted do operator error.
+- Missing do export gap.
+- Archived.
+- Unknown.
+
+Dùng tombstone/version để tránh một import cũ resurrect record đã retire.
+
+### 18.3. Sync contract
+
+Nếu cần sync:
+- Direction rõ: one-way hay controlled bidirectional.
+- Field ownership.
+- Conflict rule.
+- Event ordering.
+- Retry/DLQ.
+- Idempotency.
+- Freshness budget.
+- Reconciliation.
+- Audit.
+- Decommission date.
+
+Bidirectional sync làm tăng complexity; chỉ dùng khi business requirement thực sự cần và conflict semantics đã rõ.
+
+## 19. Migration metrics và adoption signals
+
+Đo mức chuyển đổi theo capability và cohort.
+
+### 19.1. Adoption funnel
+
+- Eligible teams.
+- Onboarded teams.
+- First successful task.
+- Repeat usage.
+- Critical workflow adoption.
+- Legacy exception rate.
+- Legacy new-request volume.
+- Legacy in-flight backlog.
+- Legacy writer count.
+- Retired path count.
+
+Không dùng số login làm adoption. Team chỉ được coi active khi hoàn thành task có outcome đã xác minh.
+
+### 19.2. Metrics
+
+| Metric | Cách tính/ý nghĩa |
+|---|---|
+| Eligible adoption | Team đã dùng IDP / team đủ điều kiện |
+| Task completion | Task IDP đạt postconditions / task bắt đầu |
+| First-value time | Thời gian từ onboarding tới task đầu tiên thành công |
+| Repeat usage | Team quay lại dùng IDP trong kỳ |
+| Legacy request share | Request mới đi legacy / tổng request đủ điều kiện |
+| Exception rate | Active exceptions / eligible teams hoặc capabilities |
+| Migration lead time | Thời gian từ discovery tới IDP_ONLY |
+| In-flight drain time | Thời gian xử lý hết request legacy đã nhận |
+| Drift rate | Resources có mismatch / resources được đối chiếu |
+| Duplicate side effects | Số logical operation tạo resource trùng |
+| Support burden | Tickets/office-hour contacts theo task volume |
+| Developer satisfaction | SEQ/SUS hoặc survey theo journey |
+
+### 19.3. Segment và guardrails
+
+Segment theo:
+- Capability.
+- Team cohort.
+- Environment/criticality.
+- Provider/region.
+- Persona/experience.
+- Template/profile.
+
+Guardrails:
+- Không tăng policy bypass.
+- Không tăng duplicate/orphan.
+- Không giảm deployment reliability.
+- Không tăng incident rate.
+- Không mất audit/ownership.
+- Không làm task success của nhóm người dùng đặc thù giảm mạnh.
+
+### 19.4. Định nghĩa migration completion
+
+Một team không được tính là migrated chỉ vì đã đăng nhập portal. Completion có thể yêu cầu:
+- Critical journeys dùng IDP.
+- New requests qua IDP.
+- In-flight legacy requests đã disposition.
+- Resource ownership được xác minh.
+- Legacy writers đã disabled/read-only.
+- Exceptions còn lại có owner/expiry.
+- Support/on-call sẵn sàng.
+- Metrics ổn định trong observation window.
+
+## 20. Governance và migration register
+
+Duy trì một migration register có thể tra cứu theo capability/team.
+
+Các trường gợi ý:
+- Capability.
+- Team/cohort.
+- Current state.
+- Target state.
+- Eligibility.
+- Legacy path.
+- IDP path.
+- Source of truth.
+- In-flight request count.
+- Exception count/expiry.
+- Owner.
+- Cutover date.
+- Rollback trigger.
+- Readiness evidence.
+- Last review.
+- Sunset criteria.
+
+### 20.1. Governance review
+
+Theo cadence:
+- Review readiness của wave sắp chuyển.
+- Review exception sắp hết hạn.
+- Review legacy request volume.
+- Review drift/duplicate findings.
+- Review platform capability gaps.
+- Review support burden và developer feedback.
+- Approve cutover/read-only/retirement.
+
+### 20.2. Không biến governance thành ticket approval cho mọi thao tác
+
+Governance đặt policy và kiểm tra evidence. Các request thông thường vẫn nên self-service theo guardrails. Chỉ escalate exception, high-risk production changes hoặc ownership conflict.
+
+## 21. Decommission legacy path an toàn
+
+Legacy path chỉ được đóng khi không còn workload phụ thuộc hoặc có migration/retention plan.
+
+### 21.1. Sunset criteria
+
+- IDP capability đạt functional/security acceptance.
+- Eligible teams đã onboard.
+- New legacy request volume bằng zero trong observation window.
+- In-flight queue đã drained hoặc disposition.
+- Resource ownership và metadata được reconcile.
+- Legacy integrations/writers đã disabled.
+- Audit/history được export/retained.
+- Credentials/service accounts được revoke.
+- Scheduled jobs/webhooks không còn gọi legacy path.
+- Support documentation đã cập nhật.
+- Rollback window kết thúc.
+- Business/technical owner sign-off.
+
+### 21.2. Read-only trước khi delete
+
+Chuyển legacy UI/API sang read-only trong khoảng thời gian phù hợp:
+- Cho phép tra cứu lịch sử.
+- Link tới IDP record/workflow.
+- Export evidence.
+- Chặn mutation.
+- Hiển thị ngày shutdown.
+- Theo dõi access còn lại.
+
+Sau khi xác nhận không có consumer, mới gỡ:
+- Credentials.
+- Webhooks.
+- Scheduled jobs.
+- Queue subscriptions.
+- Firewall rules.
+- Database/compute.
+- DNS/routes.
+- Monitoring alerts.
+- License/subscription.
+
+### 21.3. Archive và retention
+
+Giữ request history, approvals, audit và mapping theo retention policy. Decommission service không đồng nghĩa xóa audit/legal records. Archive cần access control, integrity và retrieval test.
+
+## 22. Runbook: chuyển một capability từ legacy sang IDP
+
+1. Xác định capability, team cohort và current legacy path.
+2. Inventory inputs, outputs, data, permissions và dependencies.
+3. Chọn source of truth cho từng field/resource.
+4. Xác nhận IDP support, policy parity và provider coverage.
+5. Chạy shadow mode và so sánh output.
+6. Fix gaps; lập migration exception nếu cần.
+7. Chọn pilot team và environment.
+8. Capture baseline resource/workflow inventory.
+9. Disposition in-flight legacy requests.
+10. Chốt cutover time, routing rule và rollback trigger.
+11. Chuyển request mới sang IDP.
+12. Giữ legacy worker cho request đã nhận.
+13. Reconcile provider/resource/catalog state.
+14. Verify task completion và support readiness.
+15. Chuyển legacy path sang read-only sau exit criteria.
+16. Revoke legacy writer credentials và cleanup integration.
+17. Archive evidence và cập nhật migration register.
+18. Review metrics trong observation window.
+
+## 23. Runbook: xử lý conflict giữa legacy và IDP
+
+1. Freeze mutation cho resource/capability bị conflict.
+2. Ghi resource ID, tenant, owner, generation và cả hai operation IDs.
+3. Xác định writer nào được policy cho phép.
+4. Thu thập desired/recorded/actual state.
+5. Kiểm tra provider audit và workflow history.
+6. Xác định side effects đã xảy ra.
+7. Không dùng last-write-wins để chọn state.
+8. Tạo reconciliation plan và impact assessment.
+9. Chỉ định owner/approver.
+10. Apply một writer/authority duy nhất.
+11. Verify provider, catalog, workflow và audit.
+12. Sửa routing/guardrail để ngăn conflict lặp lại.
+13. Cập nhật exception/migration register.
+
+## 24. Kiểm thử coexistence trước cutover
+
+| Test | Scenario | Expected result |
+|---|---|---|
+| Routing eligibility | Team đã onboard | Request đi IDP |
+| Legacy exception | Team có exception hợp lệ | Request đi legacy và audit exception |
+| Expired exception | Exception hết hạn | Legacy request bị chặn hoặc review |
+| Single writer | Hai path cùng nhận logical request | Chỉ một execution owner |
+| Duplicate submit | Client retry qua path khác | Idempotency/reconciliation ngăn duplicate |
+| In-flight legacy | Workflow đang RUNNING khi cutover | Giữ execution owner hoặc migration protocol |
+| Legacy queue drain | Queue có job cũ | Không skip/duplicate |
+| Source of truth | Owner thay đổi từ một path | Projection cập nhật, không dual-write |
+| Field conflict | Hai path đổi cùng field | Conflict được phát hiện, không last-write-wins |
+| Resource ownership | Terraform và IDP controller cùng tồn tại | Field/resource boundary rõ |
+| Policy parity | Cùng action qua hai path | Equivalent security/approval controls |
+| Approval mapping | Legacy approval payload thay đổi | Approval cũ không được tái sử dụng |
+| Fallback before accept | IDP unavailable trước durable accept | Fallback theo policy, một request |
+| Unknown after accept | IDP timeout sau provider call | Không route sang legacy request mới |
+| Rollback | Pilot có unsafe side effect | Freeze, reconcile và cutback theo cohort |
+| Read-only legacy | Legacy path đã cutover | History đọc được, mutation bị chặn |
+| Client compatibility | CLI cũ gọi API version cũ | Contract/version behavior đúng |
+| Data import | Legacy records thiếu owner | Unresolved mapping, không auto-assign |
+| Tombstone | Record đã retire xuất hiện trong import cũ | Không resurrect |
+| Multi-tenant routing | Request team A truy cập resource team B | Authorization deny |
+| Metrics | Task hoàn tất qua IDP | Event/funnel đúng, không double count |
+| Sunset | Không còn legacy consumers | Credentials/jobs/integrations có thể gỡ |
+| Archive retrieval | Legacy app đã retired | Audit/history truy xuất được |
+
+### 24.1. Cutover acceptance tests
+
+Trước khi chuyển production cohort:
+- New request route đúng.
+- In-flight request có disposition.
+- Một writer cho mỗi resource.
+- Owner/tenant/policy đúng.
+- Workflow status có correlation.
+- Provider side effects được verify.
+- Fallback không tạo duplicate.
+- Support/on-call có thể tra cứu.
+- Rollback path đã diễn tập.
+- Developer hoàn thành critical task.
+
+## 25. Những sai lầm thường gặp
+
+| Sai lầm | Hậu quả | Cách sửa |
+|---|---|---|
+| Giữ hai path không có thời hạn | Legacy tiếp tục tồn tại vô hạn | Migration register và sunset date |
+| Cho hai hệ thống cùng ghi | Drift và lost update | One writer, field-level authority |
+| Chuyển mọi team cùng lúc | Blast radius lớn | Wave và eligibility |
+| Tắt legacy trước khi xử lý in-flight | Workflow bị mất hoặc side effect mồ côi | Drain/disposition |
+| Chuyển workflow bằng cách copy status | Mất attempts/provider IDs/idempotency | Migration protocol hoặc để path cũ hoàn tất |
+| Fallback sau UNKNOWN | Duplicate resource | Reconcile trước route khác |
+| Legacy path bypass policy | Security control không đồng nhất | Policy parity và audit |
+| Approval cũ dùng cho payload mới | Change không được duyệt | Approval hash/scope/version |
+| Import record không có owner | Catalog sai ownership | Unresolved state và owner confirmation |
+| Catalog import bị coi là ownership transfer | Hai controller tranh chấp | Explicit handoff |
+| Không đo legacy volume | Không biết migration có tiến triển | Funnel và request share |
+| Chỉ đo login/adoption | Usage không đồng nghĩa task success | Verified completion |
+| Exception không có expiry | Permanent bypass | Owner/review/exit criteria |
+| Facade chứa quá nhiều special case | Tạo platform coupling mới | Keep routing thin, retire adapters |
+| Không kiểm tra rollback | Không thể cut back an toàn | Rehearse per cohort/capability |
+| Xóa legacy ngay sau cutover | Mất audit và reference | Read-only/archive phase |
+| Revoke credentials quá muộn | Legacy path tiếp tục mutate | Sunset checklist |
+| Revoke credentials quá sớm | In-flight jobs fail | Drain and verify first |
+
+## 26. Checklist quản lý coexistence
+
+Trước mỗi migration wave, xác nhận:
+
+1. **Capability scope:** biết chính xác workflow nào chuyển và workflow nào còn legacy?
+2. **Current-state map:** tools, owners, data, approvals và dependencies đã inventory?
+3. **Target operating model:** responsibility/support boundary rõ?
+4. **Authority:** source of truth theo field/resource được chốt?
+5. **Routing:** eligibility, exception và one execution owner?
+6. **In-flight:** queued/running/partial/unknown requests có disposition?
+7. **Compatibility:** API/schema/status/client versions tương thích?
+8. **Data:** stable IDs, mapping, provenance, tombstone và reconciliation?
+9. **Resource control:** legacy controller/writer đã handoff hoặc narrow scope?
+10. **Security:** IAM, policy, approval, audit và secret parity?
+11. **Shadow:** output differences đã được giải thích?
+12. **Pilot:** cohort, canary, support và rollback owner sẵn sàng?
+13. **Developer experience:** portal nói rõ path, state, next action và help?
+14. **Metrics:** task completion, legacy share, exception, drift và support burden?
+15. **Fallback:** chỉ route khi request chưa accepted hoặc có migration contract?
+16. **Cutover:** time, freeze, queue drain và exit criteria?
+17. **Rollback:** trigger, state reconciliation và single-writer restore?
+18. **Exception:** owner, reason, approval, review date, expiry, exit criteria?
+19. **Sunset:** read-only, archive, credential revoke, jobs/webhooks cleanup?
+20. **Evidence:** decision log, test result, sign-off và migration register?
+
+### Bài tập thực hành: chuyển service creation từ ticket và script sang IDP theo từng wave
+
+Một tổ chức có 40 đội phát triển:
+- 15 đội tạo repository qua script riêng.
+- 12 đội yêu cầu database bằng ticket.
+- 8 đội deploy qua Jenkins pipeline tự quản lý.
+- 5 đội đã dùng portal IDP pilot.
+- Service catalog mới chỉ có metadata của một nửa số service.
+- Terraform state do từng đội sở hữu.
+- Production changes cần approval của change authority.
+- Một số provider/region chưa được IDP hỗ trợ.
+
+Hãy thiết kế:
+
+**A — Capability map:** mô tả current journey, legacy tools, owners, dependencies và target IDP capability cho repository, database, deployment, catalog và approval.
+
+**B — Operating model:** xác định responsibility, support boundary, source of truth và writer cho từng field/resource.
+
+**C — Coexistence pattern:** chọn shadow, dual-run compare, parallel isolated, strangler hoặc cutover cho từng capability; giải thích rủi ro.
+
+**D — Routing:** thiết kế eligibility, team cohort, capability state và exception path; bảo đảm một logical request chỉ có một execution owner.
+
+**E — In-flight handling:** phân loại draft/queued/running/partial/unknown/succeeded/failed legacy requests; định nghĩa drain, resume, reconcile và re-submit.
+
+**F — Data/resource handoff:** map service IDs, owner, provider resource IDs, Terraform state, workflow IDs, approval references và tombstones; xác định khi nào import không đồng nghĩa ownership transfer.
+
+**G — Policy/security parity:** so sánh IAM, approval, quota, secrets, audit và production controls giữa hai path.
+
+**H — Cutover/rollback:** xây readiness scorecard, cutover checklist, rollback triggers, state reconciliation và read-only/sunset criteria.
+
+**I — Adoption metrics:** đo eligible adoption, verified task completion, legacy request share, exception age, drift, duplicate side effects, support burden và migration lead time.
+
+**J — Validation:** lập ít nhất 20 test cho routing, exception expiry, single writer, in-flight workflow, unknown outcome, fallback, approval mapping, policy parity, field conflict, Terraform handoff, tombstone, rollback, read-only legacy và sunset.
+
+Đầu ra cần có capability inventory, target operating model, source-of-truth matrix, routing decision flow, wave plan, exception register, in-flight disposition, cutover/rollback runbooks, migration dashboard, test matrix và sunset plan. Đánh giá thành công khi mỗi team biết **quy trình nào đang có hiệu lực, request mới đi đâu, ai sở hữu resource, cách xử lý công việc đang chạy và điều kiện để đóng hẳn path cũ** mà không tạo duplicate hoặc làm suy yếu policy.
+
+**Coexistence là một giai đoạn chuyển đổi có thời hạn và có authority rõ ràng.** Khi IDP và quy trình cũ được phân ranh theo capability, request có một execution owner, dữ liệu có source of truth, workflow đang chạy được xử lý có chủ đích và từng wave có tiêu chí cutover/sunset, tổ chức có thể chuyển đổi dần mà vẫn giữ hoạt động ổn định, audit đầy đủ và trải nghiệm developer nhất quán.
+

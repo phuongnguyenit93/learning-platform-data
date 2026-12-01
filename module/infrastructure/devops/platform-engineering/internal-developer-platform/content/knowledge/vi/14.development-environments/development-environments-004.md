@@ -1,477 +1,1180 @@
 # Kết nối môi trường phát triển với dịch vụ phụ trợ cần thiết
 
-## Ứng dụng chỉ chạy được khi các phụ thuộc cần thiết sẵn sàng
+## Mục tiêu học tập
 
-Một môi trường phát triển không chỉ gồm mã nguồn và runtime của ứng dụng. Trong quá trình chạy, một service thường cần database, cache, message broker, object storage, dịch vụ xác thực, API nội bộ hoặc hệ thống giả lập của bên thứ ba. Nếu mỗi lập trình viên phải tự tìm endpoint, xin quyền, tạo dữ liệu và cấu hình kết nối theo cách riêng, việc khởi động dự án sẽ mất nhiều thời gian và dễ phát sinh sai khác giữa máy cá nhân, môi trường dùng chung và CI.
+Sau bài học, bạn có thể:
 
-Internal Developer Platform (IDP) có thể chuẩn hóa việc kết nối này như một phần của trải nghiệm phát triển. Nền tảng giúp người dùng khám phá dependency được hỗ trợ, chọn cách sử dụng phù hợp, cấp hoặc liên kết dịch vụ phụ trợ, cung cấp cấu hình kết nối an toàn và hướng dẫn kiểm tra. Mục tiêu là để lập trình viên có thể chạy và kiểm thử ứng dụng với những phụ thuộc cần thiết mà không phải tự ghép các hệ thống hạ tầng.
+1. Phân loại những **dịch vụ phụ trợ (supporting services)** mà một ứng dụng cần để lập trình và kiểm thử: cơ sở dữ liệu, cache, queue/stream, object storage, hệ thống danh tính, API nội bộ và observability.
+2. Thiết kế **hợp đồng phụ thuộc và service binding** cho mỗi project type, làm rõ endpoint, credential, quyền, schema, phiên bản, health, dữ liệu thử nghiệm và vòng đời.
+3. Lựa chọn hợp lý giữa **container cục bộ**, **mock/emulator**, **sandbox được quản lý**, **dịch vụ chia sẻ** và **môi trường ephemeral** theo mức độ trung thực, chi phí và rủi ro.
+4. Kết nối ứng dụng chạy trên host, trong Dev Container hoặc remote workspace với dịch vụ phụ trợ qua cơ chế khám phá địa chỉ, DNS, port forwarding, TLS và quyền mạng phù hợp.
+5. Tạo một ví dụ dùng **Docker Compose, biến môi trường và migration/fixture**, đồng thời thiết kế workflow self-service để cấp sandbox và thu hồi tài nguyên an toàn.
+6. Vận hành các kết nối bằng **readiness, retry/backoff, dữ liệu cô lập, quan sát, xử lý sự cố, guardrail và KPI Developer Experience** trong Internal Developer Platform (IDP).
 
-Một kết nối phát triển tốt cần trả lời được các câu hỏi:
+## 1. Kết nối phụ thuộc là phần thiết yếu của môi trường lập trình
 
-- Ứng dụng cần dịch vụ phụ trợ nào và phiên bản hoặc giao thức nào?
-- Nên chạy dependency ngay trên máy, trong container, trong cluster dùng chung hay cấp riêng cho từng người dùng?
-- Endpoint và thông tin xác thực được phát hiện, phân phối và xoay vòng như thế nào?
-- Môi trường có quyền truy cập đúng phạm vi và dữ liệu phù hợp không?
-- Khi dependency chưa sẵn sàng hoặc bị lỗi, người phát triển có thể chẩn đoán ra sao?
-- Ai chịu trách nhiệm tạo, cập nhật, hỗ trợ và thu hồi dịch vụ phụ trợ?
+Giả sử developer mới được giao sửa chức năng đặt hàng trong **checkout-api**. Repository đã có source, runtime được chuẩn hóa và lệnh build đã hoạt động. Nhưng khi chạy test tích hợp, ứng dụng báo không kết nối được PostgreSQL; khi thử tạo đơn thì không tìm thấy Redis; khi gửi sự kiện thì thiếu message broker; khi đăng nhập thì cần identity provider. Một môi trường chỉ có compiler và source **chưa đủ để thực hiện tác vụ phát triển thực tế**.
 
-Kết nối được thiết kế như một hợp đồng giúp cùng một ứng dụng có thể chạy trong nhiều kiểu môi trường mà không phải thay đổi mã nguồn theo từng máy.
+Các khó khăn thường gặp:
 
-## Xác định dependency của ứng dụng
+- README ghi `localhost:5432`, trong khi API chạy trong container và `localhost` của container không phải host.
+- Một database dùng chung bị nhóm khác reset schema, làm test của developer bất ngờ thất bại.
+- Developer sao chép chuỗi kết nối production vào `.env` vì không có sandbox để dùng.
+- Container đã chạy nhưng database chưa sẵn sàng, khiến ứng dụng bị lỗi ngay lúc khởi động.
+- Object storage mock không mô phỏng được policy/behavior quan trọng của managed cloud service.
+- Worker gửi được message vào queue nhưng không biết consumer nhận trùng hoặc message bị chuyển vào dead-letter queue.
+- Remote workspace có đủ CPU/RAM nhưng không được phép kết nối tới DNS/region của database thử nghiệm.
 
-### Phân biệt service chính và dịch vụ phụ trợ
+Vì vậy, **development environment** nên được hiểu là **toolchain + source + cấu hình có phiên bản + các phụ thuộc có thể sử dụng và kiểm chứng**. Một dự án không nhất thiết cần bản sao production; nó cần các phụ thuộc đủ trung thực cho mục tiêu test, có thể cấp nhanh, bảo vệ dữ liệu và dọn dẹp rõ ràng.
 
-Service chính là ứng dụng mà nhóm đang phát triển, ví dụ `orders-api`. Dịch vụ phụ trợ (*backing service*) là thành phần mà ứng dụng sử dụng để lưu dữ liệu, trao đổi thông điệp, xác thực hoặc thực hiện một chức năng bên ngoài.
+Chủ đề này nằm trong chương **Môi trường lập trình** của mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Theo định hướng mô-đun, Internal Developer Platform là **sản phẩm nội bộ** giúp lập trình viên tự tạo service, cấp tài nguyên và triển khai qua golden path, kết hợp **service catalog, template, self-service API, chính sách bảo vệ, vận hành nền tảng và đo Developer Experience**. Khả năng kết nối phụ thuộc biến nút “Create development environment” thành một trải nghiệm **thực sự chạy và kiểm thử được** thay vì chỉ tạo một container hoặc VM.
 
-Các loại dependency thường gặp:
+## 2. Phân biệt các loại phụ thuộc và mức độ cần thiết
 
-| Loại | Công việc hỗ trợ | Ví dụ |
+| Loại phụ thuộc | Ví dụ | Nhiệm vụ phát triển cần nó | Rủi ro khi kết nối sai |
+|---|---|---|---|
+| **Database quan hệ** | PostgreSQL, MySQL | Migration, transaction, query, test dữ liệu | Sai schema, dùng nhầm DB chung/prod, xóa dữ liệu |
+| **NoSQL hoặc search** | Document DB, search index | Index, query, mapping, consistency | Khác biệt analyzer/index, dữ liệu cũ |
+| **Cache/session** | Redis | TTL, cache invalidation, rate limit, session | Key collision, eviction, dữ liệu stale |
+| **Message queue/stream** | RabbitMQ, Kafka, cloud queue | Async jobs, retry, event consumer, ordering | Message trùng, topic/queue chung, DLQ không theo dõi |
+| **Object/file storage** | S3-compatible storage, blob store | Upload/download, pre-signed URL, metadata | Lộ object, quyền sai, dữ liệu thật lọt vào sandbox |
+| **Identity/authentication** | OIDC provider, JWT test issuer | Login, role, token verification | Bypass auth, token production, cấu hình redirect sai |
+| **API nội bộ/đối tác** | Pricing API, payment gateway sandbox | Contract, error handling, circuit breaker | Gọi endpoint thật, thay đổi state ngoài ý muốn |
+| **Observability** | Collector, logging/tracing backend | Debug, trace, kiểm tra correlation | PII/secret bị ghi log, telemetry trộn tenant |
+| **Feature/config service** | Feature flag, config registry | Hành vi theo flag, test rollout | Sai environment hoặc default |
+| **Provisioning/IAM** | Secret broker, sandbox cloud resources | Cấp account, quyền thử nghiệm | Quota, tài nguyên mồ côi, đặc quyền quá rộng |
+
+### 2.1. Phân loại theo quan hệ với ứng dụng
+
+Một API có thể **cần PostgreSQL** để chạy chức năng chính, **cần Redis** chỉ khi test cache, và **cần payment gateway sandbox** khi thực hiện end-to-end test. Không nên buộc mọi developer khởi tạo tất cả phụ thuộc chỉ để sửa một unit test.
+
+Có thể phân tầng:
+
+- **Required for boot:** thiếu dependency thì ứng dụng không thể khởi động ở chế độ đã công bố.
+- **Required for functional smoke:** thiếu dependency thì một tác vụ người dùng cơ bản không hoàn thành.
+- **Required for integration tests:** cần cho một tập test có quy định riêng.
+- **Optional/local substitute:** có thể thay bằng mock hoặc fake cho vòng lặp code nhanh.
+- **External-only:** dịch vụ chỉ tồn tại ở sandbox được quản lý vì chi phí, quyền, license hoặc hạn chế dữ liệu.
+
+Hợp đồng cần chỉ rõ **tập phụ thuộc theo từng chế độ chạy** như `unit`, `local-dev`, `integration`, `e2e`, không gom chung vào một danh sách khổng lồ.
+
+### 2.2. Không đồng nhất Component, Resource và instance
+
+Trong service catalog kiểu Backstage, một `Component` có thể khai báo phụ thuộc vào một `Resource` logic, chẳng hạn `resource:default/orders-db`. Tuy nhiên:
+
+- Resource logic không phải mật khẩu, hostname hay một database instance cụ thể.
+- Một Component có thể được nối tới PostgreSQL local, sandbox per-user và managed PostgreSQL staging theo **environment binding** khác nhau.
+- Một resource có thể được provision nhiều instance có identity, TTL và quota riêng.
+- Một dependency được khai báo không tự tạo endpoint hoặc chứng minh kết nối hiện đang hoạt động.
+
+**Service catalog mô tả phụ thuộc/ownership; provisioning và discovery cấp instance/binding; ứng dụng tiêu thụ thông tin kết nối**. Cần giữ các ranh giới này khi thiết kế IDP.
+
+## 3. Mô hình kết nối: từ yêu cầu phụ thuộc tới một binding có thể sử dụng
+
+~~~mermaid
+flowchart LR
+    Dev["Developer / Dev Container / Remote IDE"] --> Portal["IDP Portal / Template"]
+    Portal --> Policy["Identity + Policy + Quota"]
+    Policy --> Broker["Sandbox Provisioner / Binding API"]
+    Broker --> DB["Database sandbox"]
+    Broker --> Cache["Cache service"]
+    Broker --> Queue["Queue / Stream namespace"]
+    Broker --> Store["Object storage sandbox"]
+    Broker --> Secret["Credential broker"]
+    Broker --> Binding["Binding metadata + DNS + Lease"]
+    Binding --> App["Application / Test runner"]
+    App --> DB
+    App --> Cache
+    App --> Queue
+    App --> Store
+~~~
+
+Sơ đồ mô tả **kiến trúc tham khảo**, không phải mọi môi trường đều phải dùng một broker trung tâm. Với local Compose, broker có thể chỉ là scripts và cấu hình container. Với remote workspace hoặc managed service, control plane thực sự cần xử lý IAM, network, TTL, quota và audit.
+
+### 3.1. Các thành phần của service binding
+
+Một **service binding** là bộ thông tin và khả năng cho phép một workload dev/test sử dụng đúng instance dịch vụ phụ trợ. Tối thiểu nên có:
+
+| Trường | Ví dụ khái niệm | Ý nghĩa |
 |---|---|---|
-| Database quan hệ | Lưu dữ liệu giao dịch và truy vấn có cấu trúc | PostgreSQL, MySQL |
-| Database NoSQL | Lưu tài liệu, key-value hoặc dữ liệu phân tán | MongoDB, Redis |
-| Cache | Giảm độ trễ và tải cho hệ thống phía sau | Redis, Memcached |
-| Message broker | Gửi và nhận sự kiện bất đồng bộ | RabbitMQ, Kafka |
-| Object storage | Lưu tệp, ảnh và artifact | S3-compatible storage |
-| Identity provider | Xác thực người dùng hoặc workload | OAuth 2.0/OIDC provider |
-| Email/SMS sandbox | Kiểm thử gửi thông báo mà không tác động người dùng thật | Mail sandbox, SMS test gateway |
-| API nội bộ | Cung cấp dữ liệu hoặc chức năng dùng chung | Catalog API, pricing API |
-| Search engine | Tìm kiếm và lập chỉ mục | OpenSearch, Elasticsearch |
-| Observability backend | Nhận log, metric và trace | OpenTelemetry collector, metrics backend |
+| **Consumer identity** | Workspace ID hoặc workload identity | Ai đang yêu cầu và sử dụng |
+| **Dependency kind** | postgres, redis, queue, object-storage | Loại dịch vụ cần |
+| **Resource ID** | sandbox-db-273 | Instance đã được provision và quản lý |
+| **Scope** | user/team, project, dev environment | Tránh cross-tenant |
+| **Endpoint** | Host/port hoặc service DNS nội bộ | Định tuyến tới instance đúng |
+| **Protocol/TLS** | PostgreSQL TLS, HTTPS, AMQPS nếu yêu cầu | Cách thiết lập kết nối an toàn |
+| **Credential reference** | Secret lease / workload identity | Không phải plaintext password lưu trong catalog |
+| **Schema/namespace** | database, schema, queue, bucket prefix | Tách dữ liệu kiểm thử |
+| **Version/capability** | PostgreSQL 16, tính năng extension cần có | Tương thích test contract |
+| **Lifecycle** | READY, STALE, REVOKED, DELETING | Binding còn dùng được hay không |
+| **Lease/expiry** | Thời điểm hết hạn hoặc policy TTL | Thu hồi/cleanup |
+| **Owner/provenance** | Team, operation ID, nguồn provisioning | Audit và hỗ trợ xử lý lỗi |
 
-Không phải mọi ứng dụng đều cần tất cả các loại này. Hãy xác định dependency từ kiến trúc và luồng nghiệp vụ thực tế, sau đó mô tả chúng trong tài liệu hoặc metadata của service catalog. Tránh thêm một database hoặc broker chỉ vì template có sẵn tùy chọn đó.
+Trong nhiều hệ thống, endpoint và credential phải được **lấy động**; không nên hardcode một IP hoặc token trong code. Một binding không chỉ là URL: nó là **định danh, quyền sử dụng, khả năng truy cập mạng, trạng thái, vòng đời và nguồn chịu trách nhiệm**.
 
-### Mô tả dependency theo hợp đồng
+### 3.2. Phân biệt endpoint, secret và quyền
 
-Với mỗi dependency, nhóm phát triển cần biết ít nhất:
+- **Endpoint:** nơi kết nối, có thể công bố cho developer trong phạm vi được phép.
+- **Credential:** thông tin xác thực, có thể là password ngắn hạn, token hoặc identity của workload; không ghi vào logs.
+- **Authorization:** quyền đọc/ghi dữ liệu, queue, bucket hoặc role; có thể khác dù cùng kết nối một endpoint.
+- **Network access:** có đường đi từ môi trường dev tới endpoint; chưa chắc được cấp khi có credential.
+- **Service readiness:** server thực sự nhận được request theo protocol; không được suy từ việc container đã chạy.
 
-- Tên và loại dịch vụ.
-- Giao thức hoặc API được hỗ trợ.
-- Phiên bản hoặc mức tương thích cần thiết.
-- Cách khám phá endpoint và cổng kết nối.
-- Cơ chế xác thực và quyền truy cập.
-- Cấu hình dữ liệu, schema hoặc topic cần có.
-- Cách khởi tạo dữ liệu thử nghiệm và reset trạng thái.
-- Cách kiểm tra sức khỏe và xử lý khi không khả dụng.
-- Owner và kênh hỗ trợ.
+Một lỗi `connection refused` khác với `authentication failed`, `permission denied`, `certificate verify failed` hoặc `wrong schema`. Doctor và thông báo lỗi của IDP phải phân biệt để người dùng sửa đúng nơi.
 
-Ví dụ, `orders-api` có thể cần PostgreSQL để lưu đơn hàng, Redis để cache thông tin phiên và một message broker để phát sự kiện. Mỗi dependency có thể có cách chạy local khác nhau, nhưng ứng dụng nên dùng một cấu trúc cấu hình thống nhất và không gắn cứng tên host hoặc credential vào mã nguồn.
+## 4. Kiểm kê phụ thuộc theo project type và nhiệm vụ
 
-### Khám phá dependency từ service catalog
+Trước khi tích hợp, platform team nên cùng service owner lập **dependency inventory**.
 
-Service catalog có thể cung cấp metadata về dịch vụ phụ trợ được tổ chức hỗ trợ: loại dịch vụ, môi trường khả dụng, phiên bản, region, owner, cách yêu cầu, mức hỗ trợ và tài liệu kết nối. Quan hệ dependency trong catalog cũng giúp người phát triển hiểu ứng dụng đang dùng dịch vụ nào và ai cần được liên hệ khi có sự cố.
+### 4.1. Ví dụ checkout-api
 
-Catalog không nên công khai secret hoặc endpoint nội bộ nhạy cảm cho mọi người. Nó có thể công bố tên logical service và hợp đồng kết nối; endpoint cụ thể và credential được cấp sau khi hệ thống xác thực quyền của người dùng hoặc workload.
+| Dependency | Chế độ cần | Hình thức trong local | Hình thức trong remote | Bên duy trì |
+|---|---|---|---|---|
+| PostgreSQL | Local API + integration | Compose DB và migration | Database sandbox per-workspace | Service owner + DB platform |
+| Redis | Cache-related tests | Compose Redis, namespace riêng | Cache namespace/sandbox có TTL | Service owner + platform |
+| Message broker | Async integration | Queue local container hoặc fake | Broker sandbox, queue per-user | Messaging platform |
+| Pricing API | API contract/integration | Stub/mock server có version | Sandbox endpoint hoặc contract test | Pricing API owner |
+| Identity issuer | Auth tests | Fake OIDC/JWT issuer cho unit tests | Test IdP tenant/realm cô lập | Identity platform |
+| Object storage | Upload tests | Emulator/object-store local | Bucket/prefix dev theo policy | Storage platform |
+| Observability | Debug/local trace | Logs/collector local nếu cần | Collector dev có tenant và quota | SRE/observability |
 
-## Chọn nơi chạy dịch vụ phụ trợ
+**Bảng là một ví dụ thiết kế**, không tuyên bố checkout-api thật sự cần mọi dịch vụ ở mọi project. Một yêu cầu “sửa phần tính giá” có thể chỉ cần Pricing API mock và unit tests; một yêu cầu migration đơn hàng cần PostgreSQL và có thể cần queue.
 
-Không có một cách chạy dependency phù hợp với mọi trường hợp. Cần cân bằng tốc độ khởi động, độ giống môi trường thật, khả năng cô lập, chi phí và mức độ dễ vận hành.
+### 4.2. Phân loại các mức độ trung thực
 
-### Chạy local trên máy phát triển
+Tổ chức thường có những lựa chọn:
 
-Database, cache hoặc broker có thể được cài trực tiếp trên máy. Cách này có thể hữu ích khi cần khởi động nhanh hoặc làm việc ngoại tuyến, nhưng người dùng phải tự quản lý phiên bản, cấu hình, dữ liệu và cập nhật. Khác biệt giữa máy của từng thành viên cũng dễ xuất hiện.
+1. **Pure fake/stub:** kiểm soát câu trả lời và lỗi, chạy trong process; nhanh nhưng dễ bỏ sót khác biệt behavior.
+2. **Mock/contract server:** mô phỏng HTTP/gRPC theo schema; giúp test consumer contract, không mô phỏng toàn bộ backend.
+3. **Emulator:** mô phỏng API của cloud-managed service ở mức hỗ trợ; có thể thiếu chính sách, timeout hoặc consistency.
+4. **Local real engine:** PostgreSQL/Redis/RabbitMQ chạy thực trong container với data dev.
+5. **Ephemeral managed sandbox:** dùng managed engine thực, cấp tạm, có quota/TTL và quyền hạn chế.
+6. **Shared integration/staging:** nhiều team sử dụng cùng environment; gần thực tế hơn ở một số phần nhưng khó cô lập.
 
-Nếu chọn cách này, nên cung cấp script cài đặt hoặc công cụ quản lý phiên bản, cấu hình mặc định và lệnh kiểm tra. Tránh hướng dẫn mỗi người cài một phiên bản bất kỳ rồi tự sửa cấu hình.
+Không có phương án nào tốt cho mọi test. **Unit tests** nên nhanh và không cần network khi có thể; **integration/contract tests** dùng service đủ trung thực; **E2E tests** dùng topology phù hợp để xác minh hành vi xuyên hệ thống.
 
-### Chạy trong container cùng môi trường ứng dụng
+### 4.3. Các tiêu chí lựa chọn
 
-Docker Compose hoặc công cụ tương đương có thể khởi chạy ứng dụng cùng database, cache và broker trong một stack dùng chung file cấu hình. Cách này dễ tái tạo và phù hợp với dự án có dependency phổ biến.
+| Tiêu chí | Câu hỏi |
+|---|---|
+| **Behavior fidelity** | Test có cần đúng transaction, ordering, TTL, IAM hoặc failure semantics không? |
+| **Setup latency** | Môi trường sẵn sàng trong bao lâu để developer bắt đầu sửa code? |
+| **Isolation** | Hai developer có thể chạy cùng bộ test mà không giẫm dữ liệu không? |
+| **Cost** | Engine/license/compute/storage và egress tốn bao nhiêu? |
+| **Security** | Dataset, secrets, region và network có cho phép local không? |
+| **Reliability** | Registry/sandbox/host outage có chặn cả team không? |
+| **Offline support** | Developer có cần chạy thử khi mất mạng không? |
+| **Observability** | Có thể xem logs, metrics, traces của dependency theo tenant không? |
+| **Lifecycle** | Ai xóa resource sau khi workspace/PR hết thời gian sống? |
 
-Ví dụ `compose.yaml`:
+**Một dịch vụ thật không mặc định là lựa chọn tốt nhất cho unit tests.** Nếu phải chờ tạo cloud database mười phút để chạy kiểm thử nhỏ, nền tảng nên cung cấp fake/ephemeral local cho vòng lặp nhanh và giữ managed sandbox cho bài test cần độ trung thực cao.
 
-```yaml
+## 5. Quy tắc địa chỉ: localhost không có cùng nghĩa ở mọi nơi
+
+Kết nối sai địa chỉ là một trong những vấn đề phổ biến nhất khi chuyển từ máy host sang Dev Container hoặc remote workspace.
+
+### 5.1. Bốn topology điển hình
+
+| Ứng dụng chạy ở đâu | Database chạy ở đâu | Địa chỉ ứng dụng nên dùng |
+|---|---|---|
+| Process trên host laptop | PostgreSQL container có publish port tới loopback host | `127.0.0.1:<host-port>` |
+| Container app trong cùng Compose network | Service `postgres` trong Compose | `postgres:5432` qua DNS nội bộ |
+| Remote workspace Pod/VM | Database sandbox cùng network/region | DNS nội bộ được provisioning cấp, kèm TLS và IAM nếu cần |
+| Local host hoặc Dev Container | Managed sandbox qua private endpoint | DNS/port do binding cấp và kết nối mạng được cho phép |
+
+Đây là **ví dụ topology**, cần xác minh trong môi trường triển khai thật. `localhost` luôn quy chiếu tới namespace mạng nơi process đang chạy. Nó **không tự động có nghĩa “máy laptop của developer”** khi process nằm trong container hoặc remote workspace.
+
+### 5.2. DNS, port mapping và port forwarding
+
+- **Container-to-container** trên cùng Compose network: truy cập service name như `postgres`; thông thường không cần publish port để app container kết nối.
+- **Host-to-container:** publish port chỉ tới `127.0.0.1` khi chỉ host cần truy cập, tránh phơi database ra toàn bộ mạng.
+- **Remote IDE port forwarding:** đường tunnel thường đi qua gateway hoặc client; port URL và quyền truy cập phải được cấp theo identity, mặc định private.
+- **Remote-to-managed sandbox:** dùng DNS/private network của vùng được phép; không tạo public endpoint chỉ vì kết nối khó.
+- **Kubernetes:** service DNS có scope namespace/cluster; từ laptop không tự resolve như khi chạy trong cluster.
+
+**Port forwarding không tương đương authorization.** Nếu cổng API/DB được forward, vẫn cần kiểm tra người được xem, token thời hạn ngắn và chính sách lưu lượng; đặc biệt cẩn thận với dữ liệu nhạy cảm.
+
+### 5.3. Mạng đi được nhưng ứng dụng vẫn không hoạt động
+
+Một kiểm tra TCP thành công chỉ chứng minh có thể thiết lập kết nối tới cổng, chưa xác minh:
+
+1. Dịch vụ thực sự xử lý protocol mong muốn.
+2. TLS/certificate và hostname verification hợp lệ.
+3. Credential được chấp nhận.
+4. User/role có quyền trên database/schema/queue.
+5. Schema, migration, topic/bucket cần thiết tồn tại.
+6. Test data đúng và dependency đủ mới/không stale.
+
+Vì vậy `doctor` nên tách **DNS → TCP → TLS → AuthN → AuthZ → Capability → Data readiness** thay vì trả một dấu “Database reachable”.
+
+## 6. Ví dụ phát triển local: PostgreSQL, Redis và message broker
+
+Một mẫu cho dự án API có thể dùng **Docker Compose** để cấp các dịch vụ cần cho integration tests. Bản dưới đây là ví dụ **development-only**, không phải triển khai production.
+
+### 6.1. Compose mẫu
+
+~~~yaml
+# compose.dev.yaml - ví dụ sandbox cục bộ
 services:
-  db:
-    image: postgres:16
+  postgres:
+    image: postgres:16.6
     environment:
-      POSTGRES_DB: orders
-      POSTGRES_USER: orders_dev
-      POSTGRES_PASSWORD: local-only-password
+      POSTGRES_DB: checkout_local
+      POSTGRES_USER: checkout_dev
+      POSTGRES_PASSWORD: local-example-only
     ports:
-      - "5432:5432"
-    volumes:
-      - orders-db-data:/var/lib/postgresql/data
+      - "127.0.0.1:55432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U orders_dev -d orders"]
+      test: ["CMD-SHELL", "pg_isready -U checkout_dev -d checkout_local"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 15
+    volumes:
+      - pg_dev_data:/var/lib/postgresql/data
 
   redis:
-    image: redis:7
+    image: redis:7.4
     ports:
-      - "6379:6379"
+      - "127.0.0.1:56379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
 
+  broker:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: checkout_dev
+      RABBITMQ_DEFAULT_PASS: local-example-only
+    ports:
+      - "127.0.0.1:55672:5672"
+      - "127.0.0.1:55673:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
 volumes:
-  orders-db-data:
-```
+  pg_dev_data:
+~~~
 
-Đây là ví dụ local, không phải cấu hình production. Mật khẩu chỉ dùng cho môi trường trên máy cá nhân và không được tái sử dụng ở môi trường dùng chung. Trong mạng Compose, ứng dụng chạy trong container có thể kết nối tới host `db` và `redis`; ứng dụng chạy trực tiếp trên máy host thường dùng `localhost` cùng cổng được publish.
+**Cần xác minh** image tag, policy registry, kiến trúc máy và các bản vá trước khi dùng trong dự án thật. Các credential `local-example-only` chỉ dùng cho **sandbox cá nhân trên máy phát triển**, không phù hợp với staging, production hoặc môi trường dùng chung. Không đưa dữ liệu thật hoặc bí mật nội bộ vào những container này.
 
-Không nên mặc định publish mọi cổng ra toàn bộ network. Chỉ mở cổng cần thiết và giới hạn phạm vi bind nếu công cụ hỗ trợ. Dữ liệu volume local cần có cách reset để người phát triển có thể tạo lại trạng thái sạch.
+Ví dụ publish cả giao diện quản trị broker lên loopback local để developer có thể quan sát; khi không cần, bỏ publish port `15672`. Redis trong ví dụ không cấu hình xác thực, vì vậy **chỉ nên dùng trong sandbox local được cô lập** và không được expose ra mạng; với remote/shared environment phải dùng network policy và cơ chế auth phù hợp.
 
-### Dùng dịch vụ phát triển dùng chung
+### 6.2. Khởi động, kiểm tra và dừng
 
-Tổ chức có thể cung cấp database, broker hoặc API dùng chung trong một development cluster. Người phát triển kết nối qua endpoint nội bộ, VPN, proxy hoặc service mesh. Cách này giảm thời gian tạo tài nguyên và giúp nhiều nhóm dùng cùng phiên bản dịch vụ.
+~~~bash
+# Chạy từ thư mục repository có compose.dev.yaml
+docker compose -f compose.dev.yaml up -d
+docker compose -f compose.dev.yaml ps
 
-Tuy nhiên, dịch vụ dùng chung cần có ranh giới dữ liệu và quyền rõ ràng. Không nên cho nhiều người ghi vào cùng schema hoặc topic mà không có cơ chế phân vùng. Cần quota, namespace, database/schema riêng hoặc tenant ID phù hợp. Khi một người reset dữ liệu, thao tác đó không được ảnh hưởng người khác.
+# Xem logs phục vụ chẩn đoán (kiểm tra không chứa secret)
+docker compose -f compose.dev.yaml logs --tail=50 postgres
 
-Dịch vụ dùng chung phù hợp với dependency có thể chia sẻ an toàn, chẳng hạn một số API reference read-only hoặc môi trường sandbox. Database có ghi, queue chứa dữ liệu riêng hoặc dependency cần cấu hình đặc thù có thể cần cấp riêng.
+# Khi kết thúc vòng làm việc
+docker compose -f compose.dev.yaml down
+~~~
 
-### Cấp dependency riêng theo người dùng hoặc workspace
+Lệnh `down` thường không xóa named volume; `pg_dev_data` có thể vẫn giữ dữ liệu/schema từ phiên trước. Nếu muốn test từ trạng thái sạch, tạo lệnh **reset development-only** có xác nhận rõ nó xóa gì. Không dùng cờ xóa volume bừa bãi để “sửa lỗi môi trường” khi chưa biết volume có dữ liệu quan trọng không.
 
-Platform có thể tạo database, namespace, queue hoặc bucket riêng cho từng developer, branch hay workspace. Cách này tăng tính cô lập và cho phép reset độc lập, nhưng làm tăng chi phí provision, capacity và cleanup.
+### 6.3. Cấu hình ứng dụng chạy trực tiếp trên laptop
 
-Một mô hình phổ biến là tạo dependency ephemeral khi người dùng khởi động workspace, gắn chúng với owner và TTL, rồi tự động thu hồi khi workspace bị xóa hoặc hết hạn. Với dependency tốn kém, có thể dùng profile nhỏ hoặc tái sử dụng pool đã được làm sạch theo quy trình an toàn.
+Một file `.env.example` có thể chỉ khai báo biến và các giá trị local không nhạy cảm:
 
-### So sánh các mô hình
+~~~dotenv
+APP_PORT=3000
+DATABASE_HOST=127.0.0.1
+DATABASE_PORT=55432
+DATABASE_NAME=checkout_local
+DATABASE_USER=checkout_dev
+DATABASE_PASSWORD=SET_LOCAL_ONLY
+REDIS_HOST=127.0.0.1
+REDIS_PORT=56379
+BROKER_HOST=127.0.0.1
+BROKER_PORT=55672
+BROKER_USERNAME=checkout_dev
+BROKER_PASSWORD=SET_LOCAL_ONLY
+LOG_LEVEL=debug
+~~~
 
-| Mô hình | Ưu điểm | Hạn chế | Phù hợp khi |
-|---|---|---|---|
-| Local native | Có thể chạy nhanh, không cần cluster | Khác biệt phiên bản và cấu hình giữa máy | Dependency nhẹ hoặc cần làm việc ngoại tuyến |
-| Local container | Tái tạo dễ, có thể pin phiên bản | Cần tài nguyên máy và quản lý volume | Database/cache/broker phổ biến |
-| Shared development service | Ít thời gian provision, dễ vận hành tập trung | Cần cô lập tenant và tránh ảnh hưởng chéo | API hoặc dependency chia sẻ an toàn |
-| Per-developer/workspace | Dữ liệu và cấu hình độc lập | Chi phí và số lượng tài nguyên tăng | Cần reset riêng hoặc kiểm thử tích hợp |
-| Ephemeral per branch | Gắn với thay đổi cụ thể, dễ teardown theo vòng đời | Cần workflow và cleanup đáng tin cậy | Preview hoặc thử nghiệm song song |
-| Mock/stub | Nhanh, kiểm soát kết quả và không phụ thuộc hạ tầng thật | Không phản ánh đầy đủ hành vi hệ thống thật | Unit/component test hoặc kiểm tra hợp đồng |
+Các biến này minh họa **hợp đồng cấu hình**. App thực tế phải có code đọc, kiểm tra kiểu dữ liệu và tạo client kết nối, chứ Compose không tự gắn config vào mọi ứng dụng. Không commit `.env` chứa secret thật. File `.env.example` chỉ nêu những key bắt buộc và cách cấp giá trị development an toàn.
 
-Có thể kết hợp nhiều mô hình trong cùng một môi trường. Ví dụ, database chạy local, identity provider dùng sandbox chung, còn API thanh toán được thay bằng stub. Cần công bố rõ dependency nào là thật, dependency nào được mô phỏng và giới hạn của kết quả kiểm thử.
+### 6.4. Nếu ứng dụng chạy trong container khác thì sao?
 
-## Chuẩn hóa cấu hình kết nối
+Trong cùng Compose network, ứng dụng thường dùng:
 
-### Tách cấu hình khỏi mã nguồn
-
-Ứng dụng nên đọc cấu hình từ environment variables, file cấu hình được mount hoặc cơ chế service binding do nền tảng cung cấp. Mã nguồn không nên chứa endpoint, username, password hoặc token cố định cho từng môi trường.
-
-Ví dụ ứng dụng đọc cấu hình database:
-
-```text
-DATABASE_HOST=localhost
+~~~text
+DATABASE_HOST=postgres
 DATABASE_PORT=5432
-DATABASE_NAME=orders
-DATABASE_USER=orders_dev
-DATABASE_PASSWORD=<injected-secret>
-```
+REDIS_HOST=redis
+REDIS_PORT=6379
+BROKER_HOST=broker
+BROKER_PORT=5672
+~~~
 
-Trong mã nguồn, có thể đọc các biến này và tạo connection pool. Tên biến, giá trị mặc định và quy tắc bắt buộc cần được tài liệu hóa. Không nên ghi password vào `.env` đã commit hoặc in toàn bộ environment variables ra log khi ứng dụng khởi động.
+Địa chỉ `127.0.0.1:55432` từ ví dụ host **không dùng được theo cùng nghĩa** bên trong app container. Một Dev Container có thể kết nối tới các service Compose qua service name nếu nó nằm trong network phù hợp; nếu chạy ngoài network, cần cấu hình mạng/địa chỉ riêng.
 
-File `.env.example` chỉ nên chứa tên biến và giá trị minh họa không nhạy cảm:
+Không nên copy `host.docker.internal` như một giải pháp phổ quát cho mọi OS, Docker engine hoặc remote workspace. Đây là cơ chế có hỗ trợ tùy môi trường, phải kiểm tra đường triển khai được công bố.
 
-```dotenv
-DATABASE_HOST=localhost
-DATABASE_PORT=5432
-DATABASE_NAME=orders
-DATABASE_USER=orders_dev
-DATABASE_PASSWORD=
-REDIS_URL=redis://localhost:6379
-```
+### 6.5. Compose healthcheck và hạn chế
 
-File `.env` thật nên nằm trong `.gitignore`, có quyền file phù hợp và không được đưa vào artifact. Với môi trường dùng chung hoặc remote, secret cần được inject qua secret manager hoặc identity-based binding thay vì yêu cầu người dùng sao chép mật khẩu thủ công.
+Healthcheck `pg_isready` có thể xác nhận server PostgreSQL chấp nhận kết nối, **chưa khẳng định schema đã chạy migration và account ứng dụng có quyền query đúng**. Redis `PING` không kiểm tra TTL/key prefix hoặc chính sách namespace. Broker `ping` không chứng minh exchange, binding và consumer đã được khai báo.
 
-### Dùng service binding để giảm cấu hình thủ công
+Để đạt READY cho project, cần thêm **application-level checks**: kết nối bằng credential thật của sandbox, kiểm tra migration version, chạy query vô hại, kiểm tra queue/bucket cần thiết và dùng fixture kiểm thử.
 
-Service binding là cơ chế liên kết một ứng dụng hoặc workspace với dependency và cung cấp thông tin kết nối theo hợp đồng. Binding có thể chứa endpoint, port, database name, username hoặc tham chiếu secret. Cách triển khai phụ thuộc nền tảng, nhưng cần bảo đảm thông tin nhạy cảm được phân phối qua kênh an toàn và có thể thu hồi.
+## 7. Kết nối ứng dụng qua cấu hình và kiểm tra hợp đồng
 
-Ví dụ cấu trúc binding minh họa:
+Một ứng dụng nên có **một lớp cấu hình rõ ràng**, không để mỗi module tự ghép hostname hoặc đọc secret theo cách khác nhau. Với project TypeScript, ví dụ pseudocode:
 
-```json
-{
-  "name": "orders-db",
-  "type": "postgresql",
-  "endpoint": "db.dev.internal",
-  "port": 5432,
-  "database": "orders_dev",
-  "credentialsRef": "secret://developer/orders-api/db"
+~~~typescript
+// Minh họa: lớp cấu hình cần được kiểm tra trước khi khởi tạo clients.
+// Không phải ứng dụng có thể chạy độc lập nếu thiếu package/framework.
+type DevBindingConfig = {
+  dbHost: string;
+  dbPort: number;
+  dbName: string;
+  dbUser: string;
+  dbPassword: string;
+  redisHost: string;
+  redisPort: number;
+  brokerHost: string;
+  brokerPort: number;
+};
+
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error("Missing required configuration: " + name);
+  return value;
 }
-```
 
-Ứng dụng hoặc công cụ khởi chạy nhận endpoint và secret reference, sau đó lấy credential theo quyền được cấp. Không nên lưu password trực tiếp trong metadata catalog hoặc file binding có thể đọc công khai.
+function parsePort(name: string): number {
+  const value = Number(requiredEnv(name));
+  if (!Number.isInteger(value) || value < 1 || value > 65535) {
+    throw new Error("Invalid port configuration: " + name);
+  }
+  return value;
+}
 
-Binding nên có định danh và vòng đời. Khi dependency được thay thế, endpoint hoặc secret reference thay đổi, Platform cần cập nhật binding và cho biết ứng dụng cần restart hay có thể reload cấu hình. Khi workspace bị xóa, binding và quyền truy cập liên quan cần được thu hồi.
+function loadConfig(): DevBindingConfig {
+  return {
+    dbHost: requiredEnv("DATABASE_HOST"),
+    dbPort: parsePort("DATABASE_PORT"),
+    dbName: requiredEnv("DATABASE_NAME"),
+    dbUser: requiredEnv("DATABASE_USER"),
+    dbPassword: requiredEnv("DATABASE_PASSWORD"),
+    redisHost: requiredEnv("REDIS_HOST"),
+    redisPort: parsePort("REDIS_PORT"),
+    brokerHost: requiredEnv("BROKER_HOST"),
+    brokerPort: parsePort("BROKER_PORT")
+  };
+}
+~~~
 
-### Tránh hard-code host và môi trường
+Điều quan trọng:
 
-Không nên viết điều kiện trong mã như `if local then localhost else db-prod.internal`. Cách đó làm ứng dụng biết quá nhiều về môi trường và dễ dẫn tới cấu hình nhầm production.
+- Fail sớm với thông báo **tên biến sai hoặc thiếu**, không in giá trị secret.
+- Phân biệt cấu hình local, remote và CI qua **binding được inject**; code ứng dụng không hardcode environment.
+- Dùng client libraries với **timeout, connection pooling, TLS, retry phù hợp** và đóng kết nối khi shutdown.
+- Không chuyển secret thành URL rồi ghi nguyên URL vào logs hoặc exception.
+- Với deployment production, sử dụng credential/workload identity và chính sách khác, không tự tái sử dụng các biến local-only.
 
-Thay vào đó, dùng một contract cấu hình chung và cung cấp giá trị khác nhau theo môi trường. Ứng dụng đọc `DATABASE_URL` hoặc cấu trúc config tương đương. Công cụ phát triển, Compose, dev container, Kubernetes hoặc Platform API chịu trách nhiệm cung cấp giá trị đúng.
+### 7.1. Connection string cần được xử lý như dữ liệu nhạy cảm
 
-Nếu có nhiều profile, hãy đặt tên rõ như `local`, `shared-dev`, `workspace` và `preview`. Không nên dùng một biến `ENV=dev` để suy ra mọi endpoint và quyền nếu các môi trường có topology khác nhau.
+Một `DATABASE_URL` có thể chứa username và password trong chuỗi, rất dễ bị log khi ứng dụng ném lỗi. Hệ thống debug nên in **host đã được phép hiển thị, database name/schema, protocol, trạng thái kết nối và error code** sau khi đã redact credential; không ghi toàn bộ secret-bearing URL.
 
-## Kết nối mạng và khám phá endpoint
+Khi có TLS, cần xác minh certificate chain/hostname theo chính sách. Không nên khắc phục lỗi bằng cách tắt kiểm tra certificate một cách mặc định, đặc biệt với sandbox cloud hoặc remote workspace.
 
-### Kết nối từ máy host tới container
+### 7.2. Một contract môi trường cho nhiều topology
 
-Khi dependency chạy trong container và publish cổng, ứng dụng chạy trực tiếp trên host thường kết nối qua `localhost:<published-port>`. Nếu ứng dụng cũng chạy trong cùng mạng container, nó thường dùng DNS service name như `db:5432`.
-
-Nhầm lẫn giữa hai ngữ cảnh là nguyên nhân phổ biến khiến kết nối thất bại. `localhost` bên trong container chỉ chính container đó, không phải máy host hoặc container database khác. Cần công bố rõ ứng dụng được chạy ở đâu và endpoint tương ứng.
-
-### Kết nối tới dịch vụ trong cluster
-
-Với dependency trong Kubernetes, lập trình viên có thể dùng port-forward để truy cập tạm thời từ máy cá nhân, hoặc chạy ứng dụng trong cùng cluster. Ví dụ:
-
-```bash
-kubectl -n developer-alice port-forward svc/orders-db 15432:5432
-```
-
-Sau đó ứng dụng trên máy host có thể kết nối tới `localhost:15432`. Port-forward hữu ích cho phát triển và chẩn đoán, nhưng không nên được xem là cơ chế kết nối lâu dài cho workload. Ứng dụng chạy trong cluster cần dùng service discovery và network policy phù hợp.
-
-Quyền chạy `kubectl port-forward` cần được kiểm soát theo namespace và resource. Không nên cấp quyền rộng trên cluster chỉ để người dùng truy cập một database phát triển.
-
-### VPN, proxy và service mesh
-
-Dịch vụ dùng chung có thể nằm trong mạng nội bộ. Truy cập từ máy cá nhân cần qua VPN, zero-trust access proxy hoặc cơ chế kết nối được tổ chức hỗ trợ. Cần xác định DNS, route, certificate và danh tính được dùng ở từng chặng.
-
-Service mesh có thể cung cấp mTLS, service identity, telemetry và policy giữa các workload trong cluster. Tuy nhiên, ứng dụng chạy local không tự động tham gia mesh. Nếu cần kết nối local tới service mesh, phải có gateway hoặc tunnel được thiết kế và cấp quyền rõ ràng.
-
-Không nên mở database hoặc broker trực tiếp ra Internet để thuận tiện cho phát triển. Ưu tiên endpoint private, xác thực mạnh, network allowlist và tunnel có thời hạn khi cần truy cập từ máy cá nhân.
-
-### Kiểm tra DNS, TLS và firewall
-
-Khi kết nối không thành công, cần phân biệt lỗi phân giải tên, lỗi route, lỗi TLS, lỗi xác thực và lỗi ứng dụng. Endpoint có thể resolve được nhưng cổng bị chặn; TCP có thể kết nối nhưng chứng thư không hợp lệ; TLS có thể thành công nhưng user không có quyền database.
-
-Với dịch vụ dùng TLS, môi trường phát triển nên dùng CA hoặc certificate chain được tin cậy. Không khuyến khích tắt certificate verification để “chạy cho được”, vì cấu hình đó có thể bị sao chép sang môi trường khác và tạo lỗ hổng.
-
-## Danh tính, quyền và bí mật kết nối
-
-### Cấp quyền theo người dùng và workload
-
-Người phát triển có thể cần quyền truy cập database dev, nhưng ứng dụng chạy trong workspace nên có một danh tính riêng. Không nên dùng tài khoản quản trị database chung cho mọi thành viên.
-
-Có thể áp dụng:
-
-- Database user riêng cho workspace hoặc nhóm.
-- Role chỉ cho phép đọc/ghi schema phát triển cần thiết.
-- Service account riêng cho ứng dụng hoặc worker.
-- Quyền read-only cho dependency tham chiếu dùng chung.
-- Token ngắn hạn hoặc credential có thể xoay vòng.
-- Phân quyền theo namespace, tenant, service và environment.
-
-Nếu nhiều người cùng dùng một database phát triển, cần xác định quyền schema và dữ liệu để tránh một thành viên xóa hoặc sửa dữ liệu của người khác. Với dữ liệu riêng, database hoặc schema riêng thường dễ reset và truy vết hơn.
-
-### Quản lý secret an toàn
-
-Credential có thể được cấp qua secret manager, workload identity hoặc token exchange. Quy trình nên có:
-
-1. Xác thực người dùng hoặc workload.
-2. Kiểm tra quyền trên dependency và môi trường.
-3. Cấp secret hoặc token có scope tối thiểu và thời hạn phù hợp.
-4. Phân phối qua kênh an toàn, không ghi vào log.
-5. Xoay vòng hoặc thu hồi khi hết hạn, đổi owner hoặc xóa workspace.
-
-Không lưu secret trong Git, template, image container, command history hoặc tài liệu. Không gửi secret qua chat hay ticket để chia sẻ thủ công. Nếu cần cung cấp file cấu hình local, hãy tạo file từ secret manager và bảo đảm file không được commit.
-
-### Tránh tái sử dụng credential production
-
-Môi trường phát triển nên dùng danh tính và secret riêng. Không nên cấp credential production cho ứng dụng local chỉ để gọi một API thật. Thay vào đó, dùng sandbox, mock hoặc một môi trường dev được giới hạn dữ liệu và quyền.
-
-Nếu có trường hợp cần truy cập dữ liệu production đã được phê duyệt, hãy dùng cơ chế read-only, masking, audit và phạm vi tối thiểu theo chính sách tổ chức. Đây là ngoại lệ có kiểm soát, không phải cấu hình mặc định của môi trường phát triển.
-
-## Chuẩn bị dữ liệu và trạng thái cho dịch vụ phụ trợ
-
-Kết nối thành công chưa có nghĩa ứng dụng có thể chạy đúng. Database có thể chưa có schema, queue chưa có topic hoặc object storage chưa có bucket. Môi trường phát triển cần cách khởi tạo trạng thái ban đầu.
-
-### Migration và schema
-
-Schema database nên được quản lý bằng migration có phiên bản. Khi workspace khởi động, công cụ có thể kiểm tra schema hiện tại và áp dụng migration trong phạm vi quyền được cấp. Không nên yêu cầu lập trình viên tự sửa database bằng thao tác thủ công không được lưu lại.
-
-Migration cần có quy tắc rõ về thứ tự, tính lặp an toàn, rollback hoặc forward fix. Với môi trường dùng chung, không để mỗi workspace tự chạy migration có thể phá vỡ schema của người khác. Nên có owner và quy trình nâng cấp riêng cho shared service.
-
-### Seed dữ liệu thử nghiệm
-
-Seed data tạo trạng thái đủ để phát triển và kiểm thử. Dữ liệu nên:
-
-- Có thể tái tạo từ script hoặc fixture có phiên bản.
-- Không chứa dữ liệu cá nhân hoặc bí mật thật.
-- Đủ đại diện cho các trường hợp nghiệp vụ quan trọng.
-- Có thể reset mà không ảnh hưởng người dùng khác.
-- Được phân biệt với dữ liệu do lập trình viên tạo trong lúc làm việc.
-
-Với database riêng cho workspace, có thể reset toàn bộ và chạy lại seed. Với shared database, cần schema hoặc tenant riêng, tránh lệnh reset toàn cục.
-
-### Khởi tạo queue, topic và bucket
-
-Một workflow bootstrap có thể tạo queue/topic, subscription, bucket và policy truy cập. Tên tài nguyên cần gắn với service hoặc workspace để tránh xung đột. Script bootstrap nên idempotent: chạy nhiều lần không tạo bản ghi hoặc tài nguyên trùng và có thể báo trạng thái hiện tại.
-
-Nếu dùng broker chung, cần quota cho số topic/queue, retention và kích thước message. Nếu dùng bucket riêng, cần lifecycle rule để xóa dữ liệu sau khi workspace hết hạn.
-
-## Đồng bộ cấu hình giữa local, remote và CI
-
-Một mục tiêu quan trọng là giảm khác biệt giữa các môi trường. Không nhất thiết endpoint phải giống nhau, nhưng contract, cách cung cấp cấu hình và hành vi ứng dụng cần nhất quán.
-
-Ví dụ cùng một service có thể chạy theo ba cách:
-
-| Ngữ cảnh | Database endpoint | Credential | Nguồn cấu hình |
+| Nội dung ứng dụng cần | Local host | App trong Compose | Remote workspace |
 |---|---|---|---|
-| Local Compose | `localhost:5432` từ host | Local-only user | Compose và `.env` không commit |
-| Remote workspace | Service DNS trong namespace | Secret binding hoặc workload identity | Workspace controller |
-| CI integration test | Container service hoặc ephemeral DB | Credential tạm của job | CI service binding |
+| Database endpoint | `127.0.0.1:55432` | `postgres:5432` | DNS nội bộ do binding cấp |
+| Queue endpoint | `127.0.0.1:55672` | `broker:5672` | Queue sandbox/namespace cụ thể |
+| Credential | Local-only | Local-only | Credential ngắn hạn từ broker |
+| TLS | Tùy sandbox local cô lập | Tùy topology thử nghiệm | Theo policy của remote/managed service |
+| Data ownership | Developer local | Compose project volume | Workspace/team sandbox ID |
+| Cleanup | Script local có xác nhận | Compose/volume policy | Self-service operation/TTL |
 
-Ứng dụng vẫn đọc cùng contract như `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME` và credential được inject. Điều này giúp test và mã nguồn không phải biết mình đang ở môi trường nào.
+Các ví dụ endpoint chỉ áp dụng **cho cấu hình minh họa ở mục trước**; tuyệt đối không coi chúng là địa chỉ sẵn có trong một hệ thống bất kỳ. Contract thực tế phải lấy từ profile và response provisioning.
 
-### Dev container và workspace bootstrap
+## 8. Cấp phụ thuộc bằng self-service API thay vì gửi thông tin thủ công
 
-Dev container hoặc remote workspace có thể mô tả runtime, toolchain, extension và các bước khởi động dependency. Khi người dùng mở workspace, bootstrap có thể:
+Khi phụ thuộc không thể chạy local hoặc cần một managed engine có quyền riêng, IDP có thể cung cấp **dịch vụ cấp sandbox**.
 
-1. Kiểm tra công cụ và phiên bản runtime.
-2. Cài dependency của ứng dụng.
-3. Khởi động local services hoặc yêu cầu binding từ Platform.
-4. Lấy secret reference và tạo cấu hình runtime.
-5. Chạy migration và seed dữ liệu thử nghiệm.
-6. Kiểm tra health của dependency.
-7. Khởi động ứng dụng và mở cổng truy cập phù hợp.
+### 8.1. Hành trình đề xuất
 
-Bootstrap cần có timeout, log dễ đọc và khả năng chạy lại. Nếu dependency đã sẵn sàng, script không nên tạo thêm instance. Nếu một bước thất bại, thông báo cần nêu dependency và cách khắc phục.
+1. Developer mở Component trong service catalog hoặc tạo project qua template.
+2. IDP đọc **dependency requirements**, project type, owner, profile và data classification.
+3. Developer chọn `postgres-dev`, `queue-dev` hoặc `object-storage-dev`, scope per-user/per-workspace/team, thời hạn và resource class.
+4. Backend kiểm tra **identity, quyền, policy, quota và region**; không tin metadata từ client một cách mặc định.
+5. Provisioning workflow tạo resource theo IaC/operator/API của provider, cấp principal/role hạn chế.
+6. Network policy và DNS/binding được tạo; secret broker phát credential theo thời hạn hoặc cho workload identity.
+7. Workflow kiểm tra connectivity, authentication, schema/quyền và trả trạng thái READY cùng thông tin binding được phép công bố.
+8. Developer chạy setup/migration/fixtures và test; resource có TTL, audit, chi phí và cleanup rõ.
 
-### Không để cấu hình local làm sai môi trường CI
+Một nút “Create database” trong portal không được tự cấp quyền production rộng cho người dùng. Phần cấp tài nguyên và quyền nằm ở **backend có policy**, không ở browser hay metadata catalog.
 
-Một ứng dụng có thể hoạt động trên máy vì dùng database local đã có dữ liệu, nhưng CI chạy trong môi trường sạch sẽ thất bại. Vì vậy, các dependency cần được khai báo rõ và pipeline phải tạo hoặc kết nối tới chúng theo contract. Không nên dựa vào dịch vụ đang chạy ngầm trên runner.
+### 8.2. HTTP API minh họa yêu cầu sandbox
 
-CI cần dùng credential tạm, database hoặc broker ephemeral và cleanup sau job. Các test có thể chạy song song cần có database/schema riêng hoặc tên tài nguyên duy nhất để tránh đụng dữ liệu.
+Đây là **API giả định do tổ chức tự thiết kế**, không phải endpoint chuẩn của Backstage hoặc nhà cung cấp cloud:
 
-## Kiểm tra readiness và chẩn đoán kết nối
+~~~http
+POST /platform/v1/development-bindings
+Authorization: Bearer <short-lived-user-token>
+Idempotency-Key: create-checkout-postgres-dev-unique
+Content-Type: application/json
 
-### Phân biệt liveness và readiness
+{
+  "consumer": {
+    "catalogRef": "component:default/checkout-api",
+    "workspaceId": "workspace-174"
+  },
+  "dependency": {
+    "kind": "postgresql",
+    "profile": "postgres-dev-small",
+    "majorVersionPolicy": "organization-approved"
+  },
+  "scope": "per-workspace",
+  "region": "approved-dev-region-a",
+  "requestedTtlHours": 24,
+  "purpose": "integration-testing"
+}
+~~~
 
-Ứng dụng có thể khởi động được nhưng chưa kết nối được database. Liveness thường cho biết process còn sống và có thể tiếp tục chạy; readiness cho biết ứng dụng đã sẵn sàng nhận công việc dựa trên những dependency bắt buộc.
+**Yêu cầu trả về `202 Accepted`** có thể chỉ báo thao tác đã được chấp nhận, chưa chứng minh database sẵn sàng:
 
-Không nên để một dependency tùy chọn làm readiness thất bại nếu ứng dụng vẫn có thể phục vụ chức năng chính. Ngược lại, nếu database là dependency bắt buộc, ứng dụng không nên báo sẵn sàng khi chưa thể truy cập. Cần xác định rõ dependency bắt buộc, tùy chọn và hành vi suy giảm.
+~~~json
+{
+  "operationId": "sandbox-op-402",
+  "bindingId": "binding-checkout-postgres-174",
+  "state": "PROVISIONING",
+  "statusUrl": "/platform/v1/development-bindings/binding-checkout-postgres-174"
+}
+~~~
 
-### Health check cho dependency
+Backend phải dùng `Idempotency-Key` cùng identity/parameters để xử lý request retry, tránh tạo nhiều resource ngoài ý muốn khi mạng bị gián đoạn. Cần **operation ID, checkpoint, kết quả từng bước và cơ chế reconcile**; chỉ ghi SUCCESS sau khi binding đạt điều kiện acceptance được công bố.
 
-Health check nên kiểm tra kết nối ở mức vừa đủ, có timeout và giới hạn tần suất. Ví dụ:
+### 8.3. Mô hình binding khi đã sẵn sàng
 
-- Database: mở kết nối và chạy truy vấn nhẹ.
-- Redis: kiểm tra `PING` hoặc thao tác tương đương.
-- Broker: xác minh quyền truy cập và khả năng publish/consume trên test channel phù hợp.
-- API nội bộ: gọi endpoint health hoặc contract check.
-- Object storage: kiểm tra quyền trên bucket test, tránh ghi/xóa dữ liệu thật.
+~~~json
+{
+  "bindingId": "binding-checkout-postgres-174",
+  "consumerRef": "component:default/checkout-api",
+  "workspaceId": "workspace-174",
+  "resourceId": "sandbox-db-273",
+  "kind": "postgresql",
+  "state": "READY",
+  "network": {
+    "endpoint": "checkout-db.dev.internal.example",
+    "port": 5432,
+    "tlsRequired": true
+  },
+  "dataScope": {
+    "databaseName": "checkout_ws174",
+    "tenant": "workspace-174"
+  },
+  "credential": {
+    "delivery": "workload-identity-or-secret-broker",
+    "secretRef": "secret-broker-reference-only"
+  },
+  "expiresAt": "2026-12-02T08:00:00Z",
+  "lastValidatedAt": "2026-12-01T08:03:00Z",
+  "source": "platform-dev-sandbox-provisioner"
+}
+~~~
 
-Không nên chạy truy vấn nặng hoặc tạo message liên tục trong health check. Health endpoint cũng không nên tiết lộ credential, hostname nhạy cảm hoặc toàn bộ cấu hình.
+Đây là **hợp đồng JSON minh họa**; `secretRef` chỉ là tham chiếu tượng trưng, không phải secret dùng được. Dữ liệu trả về phải được lọc theo quyền của caller. `READY` có thể có hạn độ mới: nếu connector không còn xác minh được endpoint, portal phải hiển thị trạng thái stale/unknown thay vì bảo đảm kết nối đang hoạt động.
 
-### Quy trình chẩn đoán theo lớp
+### 8.4. Điểm cần chính xác về quyền
 
-Khi ứng dụng không kết nối được dependency, kiểm tra theo thứ tự:
+- `catalogRef` nói service logic nào cần phụ thuộc, **không cấp quyền**.
+- `workspaceId` xác định consumer và lifecycle, không tự chứng minh user được vào resource.
+- `resourceId` dùng để theo dõi/quản trị, khác với hostname có thể đổi.
+- `secretRef` trỏ tới cơ chế giao credential có ACL, không truyền credential dạng plaintext trong catalog.
+- `expiresAt` là hạn thuê hoặc thời điểm cần quyết định gia hạn; không đồng nghĩa xóa dữ liệu tức thời khi có legal hold/retention.
+- `state: READY` có thể chỉ chứng minh provision/binding, còn **schema readiness cho application** cần migration hoặc kiểm tra riêng.
 
-1. **Cấu hình**: hostname, port, database name, profile và biến môi trường có đúng không?
-2. **DNS**: tên host có phân giải được trong ngữ cảnh chạy ứng dụng không?
-3. **Network**: route, VPN, port mapping, firewall hoặc network policy có cho phép không?
-4. **TLS**: chứng thư, hostname và CA có hợp lệ không?
-5. **Authentication**: credential hoặc workload identity có còn hiệu lực không?
-6. **Authorization**: danh tính có quyền đọc/ghi đúng schema, topic hoặc bucket không?
-7. **Readiness**: dependency đã khởi động và hoàn tất bootstrap chưa?
-8. **Compatibility**: driver, protocol, version hoặc schema có tương thích không?
-9. **Capacity**: connection pool, quota hoặc giới hạn kết nối có bị vượt không?
+## 9. Các mô hình cô lập dữ liệu và tài nguyên
 
-Thứ tự này giúp phân biệt lỗi kết nối mạng với lỗi quyền hoặc lỗi ứng dụng. Không nên giải quyết lỗi xác thực bằng cách tắt authentication hoặc mở network rộng hơn mức cần thiết.
+Một sai lầm thường thấy là dùng **một database, một bucket và một queue chung** cho mọi developer mà không có ranh giới dữ liệu.
 
-## Quản lý vòng đời và thu hồi dependency
+| Mô hình | Ưu điểm | Hạn chế | Khi nào phù hợp |
+|---|---|---|---|
+| **Per-developer instance** | Cô lập rõ, dễ reset | Chi phí, nhiều instance, khởi tạo | DB nhỏ, test cần thay schema |
+| **Per-workspace instance** | Lifecycle gắn workspace, cleanup dễ theo ID | Không linh hoạt khi đổi workspace; dữ liệu cần giữ riêng | Remote development |
+| **Shared engine, per-user database/schema** | Tiết kiệm compute, có ranh giới logic | IAM, quota, backup, noisy neighbor | DB engine quản lý chung và test không phá cấp engine |
+| **Shared broker, per-user queue/vhost/topic prefix** | Tiết kiệm tài nguyên | Không cô lập hoàn toàn capacity/metadata | Messaging sandbox có policy rõ |
+| **Shared object store, per-tenant bucket/prefix** | Dễ quản trị và audit | Policy prefix/bucket dễ cấu hình sai | Dữ liệu synthetic, IAM riêng |
+| **Fully shared staging resource** | Hữu ích khi thử tích hợp nhiều service | Dễ nhiễm dữ liệu, không ổn định, tranh chấp | E2E có lịch/tenant được kiểm soát |
 
-Dependency local hoặc remote cần có owner và vòng đời. Nếu Platform cấp database riêng cho workspace, cần biết ai sở hữu, workspace nào sử dụng, được tạo lúc nào và khi nào hết hạn.
+Không nên coi **schema name/prefix** là cơ chế bảo mật đủ nếu database user hoặc object storage IAM vẫn có quyền truy cập toàn bộ dữ liệu. Isolation phải xét **quyền thật, network, quota và behavior** của engine.
 
-Một quy trình vòng đời có thể gồm:
+### 9.1. Tránh collision trên cache và queue
 
-- **Requested**: người dùng hoặc bootstrap yêu cầu dependency.
-- **Provisioning**: Platform tạo tài nguyên và binding.
-- **Ready**: endpoint và quyền đã được xác minh.
-- **In use**: workspace hoặc ứng dụng đang sử dụng.
-- **Updating**: thay đổi phiên bản, schema hoặc credential.
-- **Expired**: TTL hết hạn hoặc owner không còn hợp lệ.
-- **Deleting**: thu hồi binding, credential và tài nguyên.
-- **Deleted**: đã xác minh thu hồi hoặc chuyển sang lưu trữ theo policy.
+Với cache chia sẻ, nếu chỉ dùng key `session:123`, hai developer hoặc hai môi trường có thể ghi đè nhau. Có thể dùng key prefix theo scope:
 
-Khi workspace bị xóa, cần thu hồi service binding, token, secret và tài nguyên riêng. Với shared service, chỉ thu hồi quyền hoặc namespace của workspace; không xóa dịch vụ dùng chung. Teardown cần idempotent và có thể retry khi một bước thất bại.
+~~~text
+dev:workspace-174:checkout-api:session:123
+dev:workspace-175:checkout-api:session:123
+~~~
 
-Nên có TTL cho tài nguyên tạm, cảnh báo trước khi hết hạn và cơ chế gia hạn có kiểm soát. Với dữ liệu cần lưu giữ, quy trình xóa phải tuân theo policy; không nên xóa database chỉ vì workspace không còn hoạt động nếu dữ liệu có yêu cầu lưu trữ riêng.
+Nhưng key prefix là **quy ước tổ chức**, không phải ranh giới security độc lập. Cần TLS/auth, ACL và quota phù hợp. Với queue, dùng tên/vhost/topic được provision và ghi rõ lifecycle để consumer không nhận message của developer khác.
 
-## Bảo mật và vận hành dịch vụ phụ trợ
+### 9.2. Managed sandbox và dữ liệu
 
-Kết nối phát triển cần được bảo vệ theo nguyên tắc least privilege và không làm giảm an toàn của hệ thống dùng chung.
+- Dùng **synthetic fixtures** hoặc dữ liệu đã được cho phép, không sao chép dữ liệu khách hàng thực về workspace.
+- Ghi rõ retention của sandbox và snapshot/backup; một database test có thể có dữ liệu cần giữ cho debugging nhưng không phải mọi instance được backup.
+- Với data residency, cấp resource trong vùng được phê duyệt, kiểm tra replica, backup và egress.
+- Khi xóa, đối chiếu volume, secret, IAM role, bucket, queue và network endpoint theo resource ID; không xóa tài nguyên chỉ bằng tên prefix mơ hồ.
+- Khi cần database persistent dài hơn workspace, tách **ownership/TTL** của database khỏi workspace và công bố hệ quả của việc giữ dữ liệu.
 
-Các nguyên tắc nên áp dụng:
+## 10. Migrations, fixtures và chuẩn bị trạng thái cho test
 
-- Dùng danh tính riêng cho developer, workspace và workload.
-- Cấp quyền theo dependency, schema, topic, bucket và môi trường.
-- Tách credential local, shared-dev, preview và production.
-- Dùng secret manager hoặc workload identity; không commit secret.
-- Mã hóa kết nối khi đi qua network không tin cậy.
-- Hạn chế network ingress/egress theo nhu cầu.
-- Dùng dữ liệu synthetic hoặc đã làm sạch.
-- Áp dụng quota và giới hạn connection để bảo vệ shared service.
-- Ghi audit cho việc cấp quyền, tạo binding, xoay secret và thu hồi.
-- Theo dõi version, patch và vòng đời của dependency được cung cấp.
+**Một database container Healthy chưa chứng minh môi trường checkout-api sẵn sàng**: có thể schema cũ, migration chưa chạy, role không có quyền hoặc fixture thiếu.
 
-Đội Platform cần có owner cho từng dịch vụ phụ trợ, dashboard sức khỏe, cảnh báo capacity, quy trình backup/restore nếu có dữ liệu cần giữ và hướng dẫn xử lý sự cố. Người phát triển cần biết dịch vụ đang ở trạng thái nào và kênh hỗ trợ khi dependency không khả dụng.
+### 10.1. Một thứ tự khởi tạo có kiểm chứng
 
-## Ví dụ xuyên suốt: kết nối `orders-api` với database, cache và broker
+~~~text
+1. Xác minh binding/resource ID và quyền network
+2. Chờ database sẵn sàng theo protocol
+3. Kiểm tra credential và quyền tối thiểu
+4. Kiểm tra schema/version hiện tại
+5. Áp migrations có lịch sử và cơ chế lock
+6. Tạo/seed synthetic fixture theo version
+7. Khởi tạo cache keys/topic/exchange/bucket test nếu cần
+8. Chạy application-level smoke tests
+9. Chỉ báo môi trường READY cho mục tiêu integration
+~~~
 
-Giả sử lập trình viên mở workspace cho `orders-api`. Ứng dụng cần PostgreSQL để lưu đơn hàng, Redis để cache và broker để phát sự kiện.
+Các bước phải có **lệnh và owner rõ ràng**, ví dụ `dev db migrate`, `dev fixtures seed`, `dev doctor`. Đây là CLI đề xuất cho IDP; không phải lệnh mặc định của Docker Compose hay mọi project.
 
-**1. Khám phá:** Service catalog mô tả ba dependency, phiên bản được hỗ trợ, owner và cách kết nối. Template của `orders-api` đã khai báo các binding cần thiết.
+### 10.2. Schema drift và trạng thái có từ lần chạy trước
 
-**2. Chọn profile:** Người dùng chọn local development. PostgreSQL và Redis chạy bằng Compose; broker dùng sandbox phát triển chung vì nhóm cần kiểm tra consumer cùng một số service khác. Nếu cần test độc lập, họ có thể yêu cầu broker ephemeral.
+Hai môi trường cùng PostgreSQL version vẫn có thể khác schema nếu một database có migration thiếu hoặc chứa state cũ. Kiểm soát qua:
 
-**3. Bootstrap:** Compose khởi động database và cache, health check chờ chúng sẵn sàng. Platform cấp quyền truy cập sandbox broker và trả endpoint cùng secret reference. Bootstrap tạo file cấu hình local từ các giá trị được cấp, không commit file đó.
+- Migration được version-control, có migration history table và kiểm tra version.
+- Môi trường test từ empty database hoặc schema cô lập được tạo lại theo policy.
+- Fixture có định danh ổn định, không phụ thuộc dữ liệu thật hoặc dữ liệu ngẫu nhiên không thể tái hiện.
+- Có lệnh reset **scope dev-only** rõ dữ liệu bị xóa, yêu cầu xác nhận nếu mất state.
+- CI tạo database mới hoặc namespace test riêng, dọn sau test.
+- Cảnh báo khi database version/extension không tương thích với ứng dụng.
 
-**4. Khởi tạo dữ liệu:** Migration tạo schema `orders`; fixture nạp một số sản phẩm và khách hàng giả lập. Topic `orders-events-dev` được tạo hoặc xác nhận tồn tại theo quy trình idempotent.
+**Không tự chạy migration production từ một lệnh setup local.** Nếu developer cần thử migration trên managed sandbox, dùng principal và database ID được xác minh riêng; đối với môi trường chung, schema changes phải đi qua quy trình phù hợp.
 
-**5. Khởi chạy:** Ứng dụng đọc cấu hình chung, mở connection pool PostgreSQL, kết nối Redis và broker. Health check báo database và cache là dependency bắt buộc; broker có thể là dependency bắt buộc đối với luồng phát sự kiện nhưng không nhất thiết chặn mọi endpoint đọc.
+### 10.3. Fixtures và tính nhất quán
 
-**6. Kiểm tra:** Lập trình viên chạy test tạo đơn hàng, xác nhận bản ghi trong database và message trong broker. Log hiển thị dependency name và trạng thái, không in credential.
+Một fixture tốt nên:
 
-**7. Kết thúc:** Khi workspace bị xóa, Platform thu hồi quyền broker, secret binding và tài nguyên ephemeral nếu có. Compose volume local được giữ hoặc xóa theo lựa chọn của người dùng. Shared broker vẫn hoạt động cho các workspace khác.
+1. Có source version, dữ liệu tổng hợp và mục đích test rõ.
+2. Không chứa PII hoặc secret.
+3. Tạo cùng trạng thái logic từ database rỗng khi chạy ở cùng revision.
+4. Có thể seed idempotent hoặc reset theo quy trình có kiểm soát.
+5. Có trường hợp edge cases mà unit tests cần: bản ghi hết hạn, giao dịch lỗi, khóa thiếu, retries.
+6. Không dùng thời gian hiện hành hoặc random không kiểm soát làm giả định quan trọng; khi cần thì inject clock hoặc ghi seed.
 
-Sơ đồ dưới đây minh họa các kiểu kết nối trong cùng một môi trường:
+Ví dụ pseudocode:
 
-```mermaid
-flowchart TD
-    Dev[Developer workspace] --> App[orders-api]
-    App -->|local connection| DB[(PostgreSQL local container)]
-    App -->|local connection| Cache[(Redis local container)]
-    App -->|secured remote binding| Broker[(Shared dev broker)]
-    Catalog[Service catalog] --> Binding[Dependency metadata and contract]
-    Binding --> Bootstrap[Workspace bootstrap]
-    Bootstrap --> DB
-    Bootstrap --> Cache
-    Bootstrap --> Broker
-    Secrets[Secret manager / workload identity] --> Binding
-    Policy[Access policy and quota] --> Binding
-```
+~~~text
+Given: sandbox-db-273 được provision và rỗng
+When:
+  apply migration set checkout@commit-abc123
+  seed fixture version checkout-fixture-v4
+  run checkout integration tests
+Then:
+  schema_version hợp lệ
+  test orders có ID cố định và trạng thái expected
+  không gọi payment API thật
+  cleanup chỉ tác động sandbox-db-273
+~~~
 
-Mô hình này giúp nhóm chọn cách chạy phù hợp cho từng dependency mà vẫn giữ cấu hình ứng dụng nhất quán và quyền truy cập có kiểm soát.
+## 11. Retry, readiness và hành vi khi dependency gặp lỗi
 
-## Những sai lầm thường gặp
+### 11.1. Lỗi đến từ nhiều tầng
 
-- **Hard-code endpoint trong mã nguồn**: ứng dụng phụ thuộc vào máy hoặc môi trường cụ thể. Hãy dùng cấu hình và binding.
-- **Dùng cùng credential ở mọi môi trường**: secret local có thể mở đường tới production. Hãy tách danh tính và quyền theo môi trường.
-- **Chia sẻ database có ghi mà không cô lập**: dữ liệu và migration của người này ảnh hưởng người khác. Hãy dùng database/schema/tenant riêng hoặc dependency ephemeral.
-- **Coi localhost giống nhau ở host và container**: ứng dụng kết nối sai địa chỉ. Hãy mô tả endpoint theo network context.
-- **Mở cổng dependency ra Internet**: tăng bề mặt tấn công. Hãy dùng network private, VPN hoặc proxy được bảo vệ.
-- **Dùng dữ liệu production không làm sạch**: rủi ro lộ thông tin. Hãy dùng fixture synthetic hoặc dữ liệu đã được xử lý theo policy.
-- **Chỉ kiểm tra process khởi động**: ứng dụng có thể chạy nhưng dependency chưa sẵn sàng. Hãy phân biệt liveness và readiness.
-- **Không có bootstrap và reset**: mỗi developer tạo trạng thái khác nhau. Hãy version hóa migration, seed và script khởi tạo.
-- **Không quản lý vòng đời**: tài nguyên tạm và quyền truy cập tồn tại sau khi workspace bị xóa. Hãy có TTL, teardown và reconciliation.
-- **Dùng mock cho mọi kiểm tra**: một số lỗi tích hợp thật không được phát hiện. Hãy kết hợp mock, container và sandbox theo mục tiêu test.
-- **Đưa secret vào log hoặc `.env` đã commit**: credential bị lộ qua repository và artifact. Hãy inject secret từ nguồn an toàn và lọc log.
+Một chuỗi kết nối thất bại có thể do:
 
-## Checklist kết nối môi trường phát triển
+| Tầng | Tín hiệu | Cách kiểm tra |
+|---|---|---|
+| **DNS** | Không resolve được hostname | Kiểm tra scope mạng và DNS của app |
+| **Routing/firewall** | Timeout hoặc không có route | Network policy, private network, VPN |
+| **Port/process** | Connection refused | Port đúng, process/healthcheck |
+| **TLS** | Certificate/hostname verification fail | CA chain, server name, TLS policy |
+| **Authentication** | Credential invalid/expired | Secret broker, principal, rotation |
+| **Authorization** | Permission denied | DB role, queue ACL, bucket IAM |
+| **Schema/capability** | Table/topic/bucket không tồn tại | Migration, initializer, environment |
+| **Data/business behavior** | Query sai, message format mismatch | Fixture, contract test, logs/traces |
+| **Resource pressure** | Rate limited/too many connections | Pool limits, quotas, capacity |
 
-- [ ] Dependency được xác định và mô tả trong service catalog hoặc tài liệu service.
-- [ ] Mỗi dependency có loại, giao thức, phiên bản, owner và cách hỗ trợ rõ ràng.
-- [ ] Mô hình local, container, shared, per-workspace hoặc mock được chọn theo mục tiêu.
-- [ ] Endpoint được cung cấp theo network context và không hard-code trong mã nguồn.
-- [ ] Cấu hình có schema, giá trị mặc định và file mẫu không chứa secret.
-- [ ] Service binding và secret reference có quyền cùng vòng đời rõ ràng.
-- [ ] Danh tính developer và workload được tách biệt, quyền theo least privilege.
-- [ ] TLS, DNS, VPN, proxy và network policy được cấu hình phù hợp.
-- [ ] Database schema, queue/topic, bucket và seed data có quy trình bootstrap/reset.
-- [ ] Dữ liệu phát triển là synthetic hoặc đã được làm sạch theo policy.
-- [ ] Health check phân biệt liveness, readiness và dependency bắt buộc/tùy chọn.
-- [ ] CI có thể tạo dependency sạch và chạy test mà không dựa vào máy cá nhân.
-- [ ] Có TTL, cleanup, thu hồi secret và quyền khi workspace kết thúc.
-- [ ] Có log, metric, hướng dẫn chẩn đoán và owner hỗ trợ.
+Các lỗi này cần **hướng khắc phục khác nhau**. “Tắt TLS để kiểm tra”, “xin token admin production” hoặc “mở public DB” không phải cách sửa hợp lý cho một sandbox có thiết kế bảo mật.
 
-Kết nối môi trường phát triển với dịch vụ phụ trợ là một phần quan trọng của trải nghiệm lập trình. Khi dependency được khám phá qua catalog, cấp theo mô hình phù hợp, cấu hình qua binding an toàn và khởi tạo bằng quy trình có thể tái tạo, lập trình viên có thể tập trung vào mã nguồn và nghiệp vụ. Platform đồng thời giữ được quyền truy cập, dữ liệu, chi phí và vòng đời của các dịch vụ dùng chung trong phạm vi kiểm soát.
+### 11.2. Startup order không đủ
+
+Một thuộc tính như Compose `depends_on` giúp điều phối startup, đặc biệt khi kết hợp health conditions, nhưng **không bảo đảm dịch vụ luôn sẵn sàng trong suốt thời gian test**. Database có thể restart, broker có thể mất kết nối, credential có thể hết hạn.
+
+Ứng dụng cần thiết kế:
+
+- **Connection timeout** và error messages rõ.
+- **Retry có giới hạn** cho lỗi tạm thời, theo backoff + jitter.
+- **Không retry vô điều kiện** các lỗi validation/authz hoặc thao tác có side effect không idempotent.
+- **Circuit breaker/bulkhead** cho đường gọi ngoại vi nếu phù hợp kiến trúc.
+- **Health/readiness** phân biệt app đang chạy và app có thể xử lý một tác vụ đã định nghĩa.
+- **Graceful shutdown** để đóng connection pool, flush tác vụ và tránh làm hỏng dữ liệu test.
+
+### 11.3. Pseudocode retry có backoff
+
+~~~python
+import random
+import time
+
+def connect_with_retry(connect_once, max_attempts=5):
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return connect_once()
+        except TransientConnectionError:
+            if attempt == max_attempts:
+                raise
+            # Thời gian minh họa; cần điều chỉnh theo profile/test.
+            backoff = min(2 ** (attempt - 1), 8)
+            jitter = random.uniform(0, 0.25)
+            time.sleep(backoff + jitter)
+~~~
+
+Pseudocode giả định `TransientConnectionError` và `connect_once` do ứng dụng cung cấp, **không phải đoạn có thể chạy độc lập**. Cần phân loại rõ lỗi tạm thời; không retry lỗi quyền, sai schema hay query nguy hiểm. Với một test có deadline, nên giới hạn tổng thời gian chờ, không tạo vòng lặp làm treo CI.
+
+### 11.4. Đọciness và liveness của môi trường
+
+- **Liveness:** process có còn hoạt động hay không; không nên phụ thuộc quá nhiều vào external services để tránh restart liên tục khi DB bị lỗi.
+- **Readiness:** app đủ điều kiện nhận request/test theo mục tiêu; có thể cần kết nối một số dependency bắt buộc.
+- **Dependency readiness:** DB/broker/cache chấp nhận thao tác phù hợp.
+- **Environment readiness:** source, toolchain, dependencies, network, credentials, schema và fixture đủ để hoàn thành workflow development đã hứa.
+
+Một môi trường có `postgres: healthy` nhưng `migration missing` vẫn không thể báo **integration-ready**.
+
+## 12. Queue, stream và object storage cần test đúng ngữ nghĩa
+
+### 12.1. Message broker không chỉ là host và port
+
+Những thuộc tính quan trọng khi test consumer:
+
+- Exchange/topic/queue name, vhost/namespace và quyền publish/consume.
+- Delivery semantics: at-most-once, at-least-once hoặc cơ chế do provider định nghĩa.
+- Consumer group, partition/ordering nếu dùng stream.
+- Ack, retry, visibility timeout, dead-letter queue và poison message.
+- Message schema/version, correlation ID, TTL và retention.
+- Kiểm thử **idempotent consumer** khi nhận message trùng; tránh gửi email/thanh toán thật.
+
+Trong nhiều hệ thống, **giao message thành công vào broker không đồng nghĩa consumer đã xử lý thành công**. Developer cần logs/metrics hoặc một test harness để quan sát message end-to-end.
+
+### 12.2. Ví dụ tên queue theo workspace
+
+~~~text
+Environment: dev
+Workspace ID: workspace-174
+Component: checkout-api
+
+Queue name: dev.workspace-174.checkout-events
+DLQ name:   dev.workspace-174.checkout-events.dlq
+~~~
+
+Đây là **quy ước minh họa**; một số broker có giới hạn độ dài/ký tự hoặc namespace riêng. Hệ thống cấp queue cần ghi lại resource ID và quyền, không dựa vào quy tắc tên như biện pháp bảo mật duy nhất.
+
+### 12.3. Object storage local và managed
+
+Một số bài test upload có thể dùng object-store emulator hoặc fake. Nhưng các hành vi sau có thể khác hệ thống quản lý thật:
+
+- Chính sách IAM/bucket/prefix và encryption.
+- Pre-signed URL, CORS, expiry và clock skew.
+- Multipart upload, versioning, lifecycle/retention.
+- Event notification, replication và regional consistency.
+- Error codes, throttling và quota.
+
+Vì vậy có thể test **logic xử lý object** ở local, rồi chạy một tập **contract/integration tests** trên managed sandbox đúng engine và quyền. Không kiểm thử bằng bucket production nếu không có lý do được phê duyệt và biện pháp bảo vệ cần thiết.
+
+### 12.4. Dùng API mock sao cho không tạo cảm giác tương thích giả
+
+Với payment/pricing API:
+
+1. Định nghĩa contract từ OpenAPI/AsyncAPI/protobuf hoặc schema được quản lý.
+2. Mock những response và error paths quan trọng: timeout, 4xx/5xx, retry, idempotency.
+3. Test consumer contract và kiểm tra tính tương thích với provider.
+4. Trong sandbox, dùng credentials môi trường thử nghiệm để xác minh behavior thật theo policy.
+5. Không tự gửi giao dịch hoặc thông báo khách hàng thật từ local/remote workspace.
+
+Một mock trả `200 OK` cho mọi request có thể khiến developer tin integration đúng trong khi hợp đồng thực đã thay đổi.
+
+## 13. Kết nối identity provider và cấu hình xác thực an toàn
+
+Auth là một loại phụ thuộc đặc biệt: **hành vi sai có thể khiến test đi qua nhưng production không an toàn**.
+
+### 13.1. Ba chế độ kiểm thử
+
+| Chế độ | Hình thức | Dùng để kiểm chứng |
+|---|---|---|
+| **Unit auth tests** | Fake principal/JWT verifier hoặc dependency injection được cô lập | Logic quyền trong process, không cần network |
+| **Integration auth** | Test OIDC issuer/realm có JWKS và claims đã xác định | Token validation, issuer/audience, role mapping |
+| **E2E sandbox** | IdP test tenant với user/group giả định | Redirect/login flow, session, SSO policy trong phạm vi thử nghiệm |
+
+Không dùng “disable auth khi chạy dev” như lộ trình duy nhất, vì nó bỏ qua các điều kiện quan trọng như audience, scope, expiry và role mapping. Có thể cho phép mock xác thực trong unit test nhưng cần kiểm tra **fail-closed** ở môi trường thực thi có network theo chính sách.
+
+### 13.2. Những dữ liệu có thể cấu hình
+
+~~~yaml
+# Chỉ là cấu hình minh họa cho test OIDC, không phải schema chuẩn.
+authTestProfile:
+  mode: test-issuer
+  expectedIssuer: https://auth-test.example.org/realms/checkout
+  expectedAudience: checkout-api-dev
+  requiredScopes:
+    - checkout:read
+    - checkout:write
+  tokenValidation:
+    verifySignature: true
+    verifyExpiry: true
+    verifyAudience: true
+  principals:
+    - fixtureUser: buyer-example
+      permissions: [checkout:read]
+    - fixtureUser: checkout-developer
+      permissions: [checkout:read, checkout:write]
+~~~
+
+Đây **không phải một cấu hình tự hoạt động trong mọi OIDC library**. Cần tích hợp issuer/JWKS test thật, kiểm thử claims và quyền. Token/secret không lưu trong đoạn YAML này. Khi sử dụng remote workspace, test issuer chỉ được truy cập qua network và ACL phù hợp với tenant dữ liệu test.
+
+### 13.3. Phân biệt ba nhóm quyền
+
+- **Quyền của developer:** được tạo workspace, xem repo, cấp sandbox.
+- **Quyền của app chạy trong workspace:** được query database/queue hoặc gọi API sandbox dưới principal phù hợp.
+- **Quyền production:** độc lập, do CI/CD/GitOps/IAM kiểm tra theo policy; không được ngầm cấp vì developer có quyền làm việc trên source.
+
+Nguyên tắc này cũng áp dụng cho Git, registry, observability và feature flag service.
+
+## 14. Observability giúp developer nhìn thấy phụ thuộc nào đang gặp lỗi
+
+Không nên yêu cầu developer chỉ nhìn vào log ứng dụng rồi đoán database, queue hay API nào bị lỗi. **Phụ thuộc phát triển** cũng cần quan sát tối thiểu, nhưng không cần sao chép toàn bộ hệ thống production.
+
+### 14.1. Tín hiệu cho mỗi dependency
+
+| Tín hiệu | Ví dụ | Câu hỏi trả lời |
+|---|---|---|
+| **Connectivity** | DNS lookup, TCP connect, TLS handshake | Có thể đến endpoint không? |
+| **Authentication/authorization** | Kết quả kết nối/query với principal dev | Credential/permission có dùng được? |
+| **Readiness** | DB query, queue declare, object HEAD/LIST theo quyền | Dịch vụ có đủ cho bài test? |
+| **Latency/errors** | Thời gian query, timeout, retry, HTTP status | Dependency chậm hay app xử lý sai? |
+| **Resource pressure** | Connection pool, memory, quota, disk | Có bị nghẽn vì giới hạn sandbox không? |
+| **Lifecycle** | Lease expiry, restart, pending delete | Resource còn tồn tại và hợp lệ không? |
+| **Data version** | Schema revision, fixture version, topic schema | Dữ liệu thử nghiệm có đúng không? |
+| **Trace correlation** | Trace ID, service/workspace ID được phép | Request đi qua những thành phần nào? |
+
+Khi hiển thị logs/traces, phải áp **redaction và data classification**. Token, database password, signed URL, dữ liệu cá nhân và request body chứa dữ liệu nhạy cảm không nên được ghi chỉ để debug.
+
+### 14.2. Quy ước correlation
+
+Với một request chạy trong workspace `workspace-174`, có thể gắn metadata phù hợp vào telemetry:
+
+~~~text
+environment       = dev
+component_ref     = component:default/checkout-api
+workspace_id      = workspace-174
+sandbox_binding   = binding-checkout-postgres-174
+trace_id          = <generated-trace-id>
+schema_revision   = checkout-migration-014
+~~~
+
+Không dùng raw access token hoặc email cá nhân làm correlation key. Các field này cần được phân quyền, kiểm soát cardinality và retention; giá trị `workspace_id` có thể đủ để trace trong hệ thống được cho phép mà không cần đưa tên developer vào log.
+
+### 14.3. Định nghĩa health đủ hẹp
+
+Một bảng trong portal có thể hiển thị:
+
+| Dependency | Connectivity | Capability check | Freshness | Hành động |
+|---|---|---|---|---|
+| PostgreSQL sandbox | PASS | Schema cần migration | 2 phút trước | Chạy migration dev |
+| Redis local | PASS | Cache PING thành công | 30 giây trước | Xem Redis logs |
+| Broker sandbox | PASS | Consumer queue chưa có | 1 phút trước | Initialize broker topology |
+| Pricing API mock | PASS | Contract version cũ | 5 phút trước | Cập nhật mock contract |
+| OIDC test issuer | UNKNOWN | Không kiểm tra được JWT | Dữ liệu cũ | Kiểm tra IdP/gateway |
+
+**Các dữ liệu trên chỉ minh họa**, không phải trạng thái runtime thực tế. Một dấu PASS có timestamp không bảo đảm service sẽ tiếp tục khỏe; một connector không thể kiểm tra phải hiện **Unknown/Stale**, không được tự gán healthy hoặc unhealthy nếu không có chứng cứ.
+
+## 15. Kết nối qua local, Dev Container, remote workspace và CI
+
+### 15.1. Cùng một ứng dụng, nhiều môi trường mạng
+
+Một project phải phân biệt:
+
+| Execution mode | Cơ chế cấp phụ thuộc | Phương thức kết nối | Ai chịu trách nhiệm cleanup |
+|---|---|---|---|
+| **Local host** | Compose hoặc emulator | Loopback host hoặc DNS sandbox | Developer + script local |
+| **Local Dev Container** | Compose cùng network hoặc sandbox | Service DNS, network routing, credential dev | Dev Container/Compose scripts |
+| **Remote workspace** | Sandbox provisioner, managed engine hoặc sidecars | Private network/DNS, identity theo workspace | Workspace platform + resource owner |
+| **CI unit test** | Mock/fake trong process | In-process, không cần external service | Test runner |
+| **CI integration test** | Ephemeral DB/queue/container | Isolated CI network, secret test scope | CI job cuối cùng/garbage collector |
+| **PR preview** | Ephemeral services theo PR | Endpoint có authentication và TTL | Preview environment controller |
+| **Shared staging** | Dịch vụ quản lý có quy trình | IAM/network và service discovery theo staging | SRE/platform owner |
+
+**Không dùng lại tài khoản production trong CI hoặc local chỉ vì cùng source code.** Environment parity cần tập trung vào behavior, phiên bản và contract, trong khi quyền và dữ liệu phải được tách theo môi trường.
+
+### 15.2. Phụ thuộc của local không thể tự truy cập từ remote
+
+Một PostgreSQL đang chạy ở `127.0.0.1:55432` trên laptop **không xuất hiện** dưới cùng địa chỉ trong remote workspace. Nếu cần debug cùng trạng thái:
+
+- Xuất dữ liệu tổng hợp được phép hoặc tạo fixture tương đương trên remote sandbox.
+- Dùng provisioning API cấp database trong region đúng policy.
+- Không mở database local ra Internet qua tunnel công khai thiếu kiểm soát.
+- Nếu tổ chức hỗ trợ tunnel được quản trị, xác minh identity, TLS, scope, expiration và dữ liệu được phép truyền.
+
+Ngược lại, một sandbox chỉ có private DNS trong cluster remote có thể không truy cập được từ máy local. IDP phải công bố những **topology được hỗ trợ**, không hứa rằng binding nào cũng hoạt động từ mọi nơi.
+
+### 15.3. CI không nên phụ thuộc dữ liệu sandbox cá nhân
+
+Một pipeline ổn định cần:
+
+1. Dùng source revision, toolchain/profile và dependency lock đã định nghĩa.
+2. Tạo dependency resources **cô lập theo job hoặc test run** khi có thể.
+3. Chạy migration/fixtures và test suite từ trạng thái xác định.
+4. Giới hạn network và credential theo scope test.
+5. Dọn resource sau thành công và thất bại, có reconciliation nếu cleanup không hoàn tất.
+6. Lưu test artifacts cần thiết với retention và quyền phù hợp, không giữ secret/data test dài hạn vô ích.
+
+Nếu CI phải dùng shared integration service, cần tenant/namespace và kiểm tra collision; không dựa vào dữ liệu của developer khác để bảo đảm test xanh.
+
+## 16. Vòng đời sandbox, TTL, quota và xử lý xóa
+
+Một sandbox có thể được cấp nhanh nhưng tạo ra **nợ tài nguyên** nếu không có owner, hạn sử dụng và cleanup.
+
+### 16.1. Mô hình vòng đời đề xuất
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> Requested
+    Requested --> Validating
+    Validating --> Rejected: Thiếu quyền/policy/quota
+    Validating --> Provisioning: Đủ điều kiện
+    Provisioning --> Configuring: Instance đã cấp
+    Configuring --> Verifying: Network/credential/binding
+    Verifying --> Ready: Capability checks đạt
+    Verifying --> NeedsAction: Thiếu schema/fixture
+    NeedsAction --> Verifying: Developer hoặc workflow sửa
+    Ready --> Expiring: Sắp hết lease
+    Expiring --> Ready: Gia hạn theo policy
+    Ready --> Deleting: Hết hạn hoặc yêu cầu thu hồi
+    Expiring --> Deleting: Không được gia hạn
+    Deleting --> Deleted: Cleanup xác minh
+    Provisioning --> Failed: Hạ tầng lỗi
+    Failed --> Provisioning: Retry có kiểm soát
+    Deleted --> [*]
+    Rejected --> [*]
+~~~
+
+Sơ đồ là **state machine tham khảo của IDP**, không phải enum mặc định của Backstage, Docker Compose hay cloud provider. Có thể cần thêm `WAITING_FOR_CAPACITY`, `DEGRADED`, `AUTH_FAILED`, `DELETE_FAILED`, `RETAINED_BY_POLICY` tùy hệ thống.
+
+### 16.2. Các trạng thái phải có ý nghĩa
+
+- **PROVISIONING:** yêu cầu được chấp thuận nhưng instance hoặc binding chưa thể dùng.
+- **CONFIGURING:** đang cài network, quyền, schema hoặc credential.
+- **READY:** đáp ứng **capability checks được định nghĩa**, có thể có tầng app-ready riêng.
+- **NEEDS_ACTION:** có vấn đề developer có thể sửa như migration chưa áp hoặc quota đã dùng hết.
+- **DEGRADED/STALE:** nguồn mất kết nối hoặc dữ liệu trạng thái quá hạn.
+- **EXPIRING:** gần hết lease, có hành động gia hạn/di chuyển dữ liệu nếu được phép.
+- **DELETING:** tác vụ cleanup đang diễn ra, chưa tuyên bố xóa hoàn tất.
+- **DELETED:** resource được thu hồi theo chính sách và phần retention hợp lệ được ghi nhận.
+
+Không trả `READY` ngay khi API cloud báo “resource created” nếu DNS, quyền và schema chưa kiểm tra. Tương tự, không trả `DELETED` khi còn volume, network policy hoặc credential chưa được xử lý theo workflow.
+
+### 16.3. TTL và workspace lifecycle không hoàn toàn trùng nhau
+
+Một database sandbox có thể cần giữ qua nhiều lần rebuild workspace. Ngược lại, một database test từ CI chỉ sống trong vài phút. Phải xác định:
+
+- **Binding scope:** per-job, per-workspace, per-user, per-team hay per-project.
+- **Lease:** giờ/ngày, ai có quyền gia hạn, giới hạn tối đa.
+- **Retention:** dữ liệu nào cần giữ vì policy, đâu là cache hoặc fixture có thể tái tạo.
+- **Quyền xử lý khi delete:** ai có thể thu hồi và có cần xác nhận hay không.
+- **Chi phí và quota:** sử dụng/không sử dụng có tính phí như thế nào.
+- **Tương quan owner:** khi workspace bị xóa, resource nào được giữ và resource nào cần dọn.
+
+**Xóa workspace không đồng nghĩa tự xóa database** trừ khi hợp đồng lifecycle nêu rõ. **Xóa binding trong catalog không nhất thiết deprovision instance**; việc dọn tài nguyên thật thuộc hệ thống provisioning có thẩm quyền.
+
+### 16.4. Cleanup và reconciliation
+
+Một runbook cleanup an toàn:
+
+1. Tra cứu binding ID → resource ID → external provider ID → owner/scope.
+2. Kiểm tra TTL, lease, retention và có yêu cầu legal hold hoặc bảo toàn dữ liệu không.
+3. Xác minh không có workspace/CI job khác còn được phép dùng resource.
+4. Thu hồi credential và network access theo kế hoạch.
+5. Xóa/retain dữ liệu theo policy, có audit.
+6. Deprovision instance và những resource phụ thuộc đúng identity.
+7. Kiểm tra provider thực tế không còn tài nguyên mồ côi ngoài phạm vi giữ hợp lệ.
+8. Cập nhật trạng thái operation, cost attribution và alert nếu cleanup chưa hoàn tất.
+
+Không xóa tài nguyên chỉ vì hostname có tiền tố `dev-`: tên có thể va chạm và không chứng minh ownership. Dùng resource ID và provider ID được xác minh.
+
+## 17. Các guardrail bắt buộc khi kết nối phụ thuộc
+
+| Rủi ro | Guardrail |
+|---|---|
+| Dev dùng nhầm production endpoint | Environment classification, deny-by-default, allowlist resource theo profile |
+| Credential hardcode trong repo | Secret scanner, broker, short-lived token, rotate/revoke |
+| Sandbox có quyền admin không cần thiết | IAM/database role tối thiểu, phân biệt test read/write và provisioning admin |
+| DB/queue expose ra mạng | Private by default, port bind loopback, network policy, TLS theo context |
+| Dữ liệu cá nhân chảy vào local | Synthetic fixture, data policy, vùng cho phép, kiểm tra export |
+| Một developer truy cập dữ liệu người khác | Per-tenant identity, ACL, namespace và kiểm thử isolation |
+| Image phụ thuộc không đáng tin | Approved registry, version/digest, provenance, vulnerability review |
+| API sandbox thực hiện giao dịch thật | Tài khoản test, giới hạn chức năng, contract test và outbound policy |
+| Resource không được dọn sau TTL | Lease, owner tag, reconciliation, cost alert, cleanup verified |
+| Token xuất hiện trong error log | Redaction, logging policy, permission và retention |
+| Retry khiến tạo trùng resource | Idempotency key, operation checkpoint và unique resource mapping |
+| Control plane bị workspace thực thi code không đáng tin truy cập | Tách identity, network, sandbox permissions và admission control |
+
+### 17.1. Một nguyên tắc bảo mật quan trọng
+
+**Đọc được thông tin trong service catalog không đồng nghĩa có quyền truy cập dependency.** Catalog có thể hiển thị `orders-db` là một Resource logic, nhưng quyền kết nối tới instance PostgreSQL development, xem dữ liệu, thao tác schema hay quản trị production phải được xác thực tại **hệ thống có thẩm quyền**.
+
+Ngoài ra, **một local container không được coi là biên bảo mật mạnh** nếu người dùng có quyền host cao và volume chứa dữ liệu nhạy cảm; một remote workspace không được coi là an toàn mặc nhiên nếu dùng privileged container, host socket hoặc token admin chung.
+
+### 17.2. Network policy cần phục vụ cả bảo mật và UX
+
+Policy quá hẹp khiến developer không tải được dependencies, không kết nối broker và tìm cách mở quyền rộng. Policy hiệu quả nên có:
+
+- Tập endpoint được hỗ trợ theo project/profile.
+- Lý do từ chối rõ, mã lỗi và đường yêu cầu quyền.
+- Tùy chọn DNS/CA/proxy được quản trị, docs hướng dẫn kiểm tra.
+- Logging metadata cần thiết, không thu bí mật.
+- Cơ chế exception có owner, scope và thời hạn, không cần bypass mọi kiểm soát.
+- Kiểm thử hợp đồng network khi tạo workspace/sandbox, tránh fail chỉ khi chạy test cuối cùng.
+
+## 18. Runbook chẩn đoán các vấn đề thường gặp
+
+### 18.1. API trong container không kết nối được PostgreSQL local
+
+**Triệu chứng:** `ECONNREFUSED 127.0.0.1:5432` hoặc application timeout.
+
+**Kiểm tra:**
+
+1. App chạy trên host hay trong Compose/Dev Container?
+2. Database thực sự publish port nào ra host? Ví dụ là `55432`, không phải `5432`.
+3. Nếu app trong cùng Compose network, thử service DNS `postgres:5432`.
+4. Kiểm tra Compose `ps`, healthcheck, process log và schema readiness.
+5. Không tắt firewall toàn máy hoặc expose DB công khai để giải quyết lỗi topology.
+
+**Nguyên nhân điển hình:** dùng nhầm `localhost` và port giữa hai network namespace.
+
+### 18.2. DNS resolve được nhưng authentication failed
+
+**Triệu chứng:** PostgreSQL báo sai user/password hoặc database role không hợp lệ.
+
+**Kiểm tra:**
+
+1. Binding trỏ đúng resource ID và environment không?
+2. Principal và secret lease còn hiệu lực không?
+3. Config application có đang lấy biến cũ/cache connection string không?
+4. Nếu Compose có named volume từ lần cũ, cần xem giá trị user/password được khởi tạo ở thời điểm tạo DB. Đổi biến environment ở Compose có thể **không tự sửa credential trong database đã tồn tại**.
+5. Nếu remote sandbox, refresh credential theo broker và quyền được cấp; không lấy admin password từ người khác.
+
+**Không làm:** in plaintext connection string vào ticket.
+
+### 18.3. PostgreSQL Healthy nhưng integration tests vẫn lỗi
+
+**Triệu chứng:** `relation does not exist`, thiếu bảng hoặc data test không đúng.
+
+**Kiểm tra:**
+
+1. Migration history và schema version tại resource thực tế.
+2. DB name/schema của client test và role có quyền.
+3. Fixture version, dữ liệu chưa reset và test ordering.
+4. Nếu dùng shared database, team khác có vừa thay đổi schema không?
+5. Chạy migration/fixture theo workflow dev đã được phép, không tự sửa shared/production schema.
+
+### 18.4. Queue nhận message nhưng consumer không xử lý
+
+**Triệu chứng:** publisher báo success, worker không tạo kết quả.
+
+**Kiểm tra:**
+
+1. Queue/exchange/topic/vhost có đúng tên/scope không?
+2. Routing key/binding/consumer group đúng không?
+3. Consumer có quyền đọc và đã subscribe chưa?
+4. Message có bị đưa vào DLQ, hết TTL hoặc retry nhiều lần không?
+5. Payload schema có tương thích không, có correlation ID trong logs/traces không?
+6. Test idempotent behavior khi message được giao lại; tránh gọi payment thật.
+
+### 18.5. Remote workspace không đến được managed sandbox
+
+**Triệu chứng:** local sandbox connectivity bình thường, remote timeout hoặc TLS error.
+
+**Kiểm tra:**
+
+1. Region/VPC/network/namespace nào đang dùng?
+2. Private DNS có được cấu hình cho workspace không?
+3. IAM/workload identity và network policy cho đúng consumer scope chưa?
+4. TLS hostname/CA có khớp không?
+5. Secret broker có cấp đúng lease và môi trường không?
+6. Nếu dữ liệu bắt buộc ở region nhất định, không chuyển sang public endpoint/region khác để né policy.
+
+### 18.6. Resource hết TTL nhưng vẫn tính phí
+
+**Triệu chứng:** IDP báo binding deleted, nhà cung cấp vẫn hiển thị database/bucket/volume.
+
+**Kiểm tra:**
+
+1. Operation ID, binding ID, provider resource ID.
+2. Tài nguyên nào thuộc retention hợp lệ, tài nguyên nào bị orphan.
+3. Cleanup có lỗi IAM, retry hoặc phụ thuộc resource nào đang chặn?
+4. Có principal/secret/network rule chưa revoke không?
+5. Reconcile với inventory nguồn, thực thi cleanup có dry-run và xác minh kết quả; không xóa theo tên tương tự.
+
+## 19. Đo hiệu quả kết nối dịch vụ phụ trợ
+
+**Các chỉ số kỹ thuật và chỉ số Developer Experience cần đi cùng nhau.** Một API cấp database có tỷ lệ thành công cao nhưng developer vẫn phải chờ migration thủ công hoặc không có quyền mạng thì chưa phải sản phẩm self-service tốt.
+
+| Chỉ số | Định nghĩa gợi ý | Giá trị |
+|---|---|---|
+| **Dependency-ready time** | Từ yêu cầu tới khi dịch vụ + binding + capability checks sẵn sàng | Mất bao lâu để bắt đầu làm việc |
+| **First integration test time** | Từ mở repo tới integration test đầu tiên thành công | Trải nghiệm toàn hành trình |
+| **Provisioning success rate** | Yêu cầu hợp lệ đạt trạng thái provisioned theo hợp đồng / tổng yêu cầu hợp lệ | Độ tin cậy control plane |
+| **Binding readiness rate** | Binding có DNS/TLS/auth/capability đạt / binding đã provision trong phạm vi | Tránh chỉ đếm tạo instance |
+| **Sandbox setup ticket rate** | Ticket về phụ thuộc / developer hoặc số setup hợp lệ | Mức cần hỗ trợ thủ công |
+| **Dependency-related test failure** | Test lỗi do dependency setup/drift / tổng test thất bại được phân loại | Phân biệt lỗi môi trường và code |
+| **Data isolation incidents** | Sự cố collision/leak giữa sandbox/team theo kỳ | An toàn và tính độc lập |
+| **Credential failure rate** | Lỗi cấp/gia hạn quyền không chủ đích / số lần thao tác tương ứng | Chất lượng IAM/secret broker |
+| **Resource cleanup completion** | Resource hết hạn được xử lý đúng policy / tổng resource phải cleanup | Bền vững vòng đời |
+| **Orphaned resource count/cost** | Tài nguyên không còn owner/lease nhưng vẫn tồn tại, chi phí tương ứng | Kiểm soát chi phí |
+| **Dev sandbox utilization** | Compute/storage/connection usage so với quota cấp | Sizing và resource efficiency |
+| **Developer task completion** | Tác vụ “clone → start deps → migrate → test → sửa lỗi” hoàn thành / tổng tác vụ thử | Giá trị thực với người dùng |
+
+### 19.1. Ví dụ minh họa
+
+Trong pilot giả định có **60 yêu cầu cấp PostgreSQL sandbox hợp lệ**:
+
+- **54** yêu cầu tạo instance thành công.
+- Trong số 54 đó, **48** đạt capability checks về network, auth, schema và có thể dùng cho integration test đúng hạn.
+- **6** instance đã được tạo nhưng còn thiếu quyền hoặc migration.
+- **6** yêu cầu bị lỗi provisioning.
+
+~~~text
+Provisioning success = 54 / 60 × 100% = 90%
+Binding ready for intended test = 48 / 60 × 100% = 80%
+Created but not test-ready = 6 / 60 × 100% = 10%
+Provisioning failure = 6 / 60 × 100% = 10%
+~~~
+
+Nếu chỉ đo **resource created**, platform team sẽ báo 90% thành công trong khi **chỉ 80% có thể chạy test được**. Mẫu số và điều kiện READY phải được công bố trước, tách những yêu cầu bị từ chối đúng policy khỏi lỗi hệ thống để không bóp méo số liệu.
+
+### 19.2. Cắt lát KPI theo ngữ cảnh
+
+Phân nhóm theo:
+
+- **Project type:** frontend, Java backend, Python data, worker.
+- **Execution mode:** host, Dev Container, remote workspace, CI.
+- **Dependency type:** DB, cache, queue, object storage, auth, external API.
+- **Profile/image revision:** tìm lỗi xuất hiện sau update.
+- **Region/OS/architecture:** xác định network hoặc image incompatibility.
+- **Sandbox scope:** per-user, per-workspace, shared.
+- **Lần tạo mới và lần dùng lại:** cold start khác warm start.
+
+Đo theo P50/P95 và **tác vụ thật**. Một hệ thống có median setup ngắn nhưng P95 rất cao vì registry outage hoặc policy approval không rõ vẫn tạo nhiều ma sát cho developer.
+
+## 20. Lộ trình triển khai trong Internal Developer Platform
+
+Một kế hoạch giảm rủi ro:
+
+1. **Khảo sát hành trình developer:** những project type nào gặp lỗi “thiếu database/queue”, phải xin quyền ở đâu, bao nhiêu lần setup?
+2. **Xây dependency contract:** kind, profile, required/optional, version, source of truth, scope, readiness, TTL, owner.
+3. **Chuẩn một local path:** Compose/test containers/mock với scripts, migrations/fixtures, doctor và hướng dẫn network đúng topology.
+4. **Tích hợp service catalog:** mô tả Resource/Component dependencies, link tới tài liệu, owner và đường vào provisioning; không lưu secret trong entity.
+5. **Tạo sandbox self-service tối thiểu:** bắt đầu với PostgreSQL hoặc queue có nhu cầu cao, API bất đồng bộ, IAM, quota, private DNS, audit.
+6. **Chuẩn binding injection:** ứng dụng đọc cấu hình qua env/secret reference/workload identity, không hardcode host/prod secret.
+7. **Chạy thử local, remote và CI:** xác minh DNS, TLS, auth, schema, fixtures, failure paths và cleanup.
+8. **Bổ sung guardrail:** resource classification, data residency, allowlist registry/network, expiry, secret rotation, role tối thiểu.
+9. **Đặt observability và runbook:** nguyên nhân lỗi theo tầng, capability checks, timeouts, source timestamps và người hỗ trợ.
+10. **Đo giá trị rồi mở rộng:** first integration test time, binding readiness, support tickets, orphan cost; thêm object storage/IdP/stream khi có nhu cầu thực.
+
+### 20.1. Định nghĩa MVP có ích
+
+Một MVP không nhất thiết cấp được tất cả database, stream, cloud account và identity tenant. Có thể bắt đầu với:
+
+- Một project type `node-api` hoặc `java-api`.
+- Một **PostgreSQL local sandbox** dễ tái tạo và một **managed sandbox** khi local không phù hợp.
+- Một contract biến môi trường/secret rõ, migration + fixture và doctor.
+- Một self-service API/portal có tạo, xem trạng thái, gia hạn và xóa, cùng quota và audit.
+- Một bài kiểm tra “developer mới có thể chạy integration test” và dashboard đo thời gian thực hiện.
+
+Nếu các năng lực này đáng tin và an toàn, mở rộng sang cache, queue, object storage và test IdP sẽ dễ hơn việc tạo hàng chục nút “Provision” nhưng không có cơ chế cleanup hoặc support.
+
+## 21. Bài tập tình huống: kết nối phụ thuộc cho checkout-api
+
+**Bối cảnh:** công ty có 100 developer trong nhóm Commerce và Platform. Một checkout API viết bằng Node.js/TypeScript cần:
+
+- PostgreSQL cho orders và migrations.
+- Redis cho cache TTL.
+- RabbitMQ hoặc broker tương đương cho sự kiện tạo đơn.
+- Pricing API phục vụ tính giá.
+- OIDC test issuer cho đăng nhập.
+- Object storage cho file đính kèm.
+
+Một nửa developer dùng local Dev Container; số còn lại dùng remote workspace Linux. CI chạy test trên Linux runner, còn dữ liệu khách hàng thật không được phép ra khỏi production. Workspace có TTL, sandbox managed có quota và cleanup riêng.
+
+### Yêu cầu
+
+1. **Dependency inventory:** phân loại sáu phụ thuộc theo loại, độ trung thực cần cho unit/integration/E2E và owner phụ trách.
+2. **Topology:** vẽ đường kết nối từ app chạy trên host, từ app container cùng Compose network và từ remote workspace tới PostgreSQL. Giải thích `localhost` ở ba vị trí.
+3. **Compose:** xây ví dụ cấp PostgreSQL, Redis và broker local, có healthcheck, port bind phù hợp và credential chỉ cho local.
+4. **Binding contract:** nêu các trường của binding PostgreSQL managed: consumer ID, resource ID, endpoint, scope, credential reference, TTL, region, trạng thái.
+5. **Security:** chỉ ra cách tránh dùng production database/payment token, quản lý credentials và cô lập developer data.
+6. **Migrations/fixtures:** định nghĩa các bước để một database rỗng trở thành test-ready, và cách reset không xóa nhầm dữ liệu ngoài sandbox.
+7. **Queue semantics:** viết test gửi cùng một message hai lần và nêu yêu cầu idempotent consumer.
+8. **Identity:** nêu sự khác nhau giữa unit fake principal và E2E OIDC sandbox; những validation nào không được bỏ qua?
+9. **Failure diagnosis:** nếu app container kết nối được Redis nhưng PostgreSQL lỗi `relation does not exist`, điều gì đã đạt và điều gì chưa?
+10. **Resource lifecycle:** thiết kế create/extend/delete và xử lý một database bị orphan sau khi workspace đã bị xóa.
+11. **KPI:** chọn tối thiểu ba chỉ số DX, ba chỉ số reliability/security và một chỉ số cost; định nghĩa mẫu số.
+
+### Gợi ý lời giải
+
+Các unit tests nên dùng fake/mock để chạy nhanh; integration tests dùng PostgreSQL và broker cô lập; E2E cần sandbox có contract với API và test issuer khi được cấp quyền. App host kết nối qua port được publish tới loopback; app container dùng service DNS; remote dùng DNS/private binding từ provisioner. Credential lấy theo identity và chỉ cho dev.
+
+Database `pg_isready` đạt không có nghĩa migrations/fixtures đã sẵn sàng; cần kiểm tra schema version và khả năng query bằng application role. Consumer queue phải xử lý idempotent theo message ID hoặc business key đã thiết kế. Sandbox có resource ID, lease, quota và cleanup, không tự xóa database có retention chỉ vì workspace hết hạn. Đo time-to-first-integration-test, binding readiness, support tickets, credential failures, orphan cost và task completion.
+
+### Tiêu chí đánh giá
+
+| Khía cạnh | Bài làm đạt khi |
+|---|---|
+| **Đúng topology** | Không nhầm địa chỉ host với container/remote, nêu rõ DNS/port |
+| **Đúng ngữ nghĩa** | Phân biệt service declared, instance, binding và readiness |
+| **Đủ test context** | Có migration, fixtures và test level phù hợp |
+| **An toàn** | Không dùng production secret/data, policy cấp quyền và network được kiểm tra |
+| **Có thể vận hành** | Retry, TTL, quota, cleanup, audit và runbook cụ thể |
+| **Có giá trị cho developer** | Từ mở repo tới integration test thành công mà ít thao tác thủ công |
+
+## 22. Câu hỏi tự kiểm tra
+
+1. Vì sao môi trường đã cài đầy đủ compiler/runtime vẫn có thể chưa đủ để phát triển checkout-api?
+2. Phân biệt dependency logic trong service catalog, sandbox resource instance và service binding.
+3. Database là “required for boot” khác “required for integration tests” thế nào?
+4. Tại sao không nên dùng managed sandbox cho mọi unit test?
+5. Địa chỉ `localhost` có nghĩa gì khi ứng dụng chạy trong container?
+6. Tại sao DB `postgres:5432` có thể hoạt động trong Compose network nhưng không truy cập được từ host?
+7. Một TCP connection thành công chứng minh và không chứng minh điều gì?
+8. Vì sao `pg_isready` không chứng minh schema và fixture của ứng dụng đã đầy đủ?
+9. Connection string chứa password có được ghi vào debug log không?
+10. Các trường tối thiểu nào cần có ở một service binding từ xa?
+11. Vì sao xem được Resource `orders-db` trên catalog không tự cấp quyền đọc database?
+12. TTL của sandbox và TTL của remote workspace có luôn giống nhau không?
+13. Khi xóa workspace, cần kiểm tra những gì để không bỏ sót hoặc xóa nhầm các resource phụ trợ?
+14. Khi nào dùng fake OIDC principal, khi nào cần issuer thật trong test sandbox?
+15. Vì sao publish thành công message không đồng nghĩa consumer xử lý thành công?
+16. Redis key prefix đã đủ cô lập dữ liệu giữa hai tenant chưa? Vì sao?
+17. Local Compose healthcheck và application-level smoke test khác nhau ở đâu?
+18. Nếu DNS đúng nhưng TLS certificate không khớp, tại sao không nên tắt xác minh TLS mặc định?
+19. Một backend tạo database thành công 100% nhưng binding readiness chỉ 75% cho thấy điều gì?
+20. Những dấu hiệu nào giúp phân biệt lỗi dependency với bug logic ứng dụng?
+21. Khi sandbox có dữ liệu từ lần test trước, làm sao tạo lại trạng thái kiểm thử có thể tin cậy?
+22. Cách tích hợp dependency provisioning vào golden path mà không biến portal thành công cụ có quyền production quá rộng là gì?
+
+## Kết luận
+
+**Kết nối môi trường phát triển với dịch vụ phụ trợ cần thiết** là khả năng cung cấp không chỉ source và toolchain mà còn **database, cache, queue, storage, identity và API sandbox** đủ đúng để developer hoàn thành công việc. Thiết kế tốt cần phân biệt dependency logic, resource instance và binding; chọn đúng mức mô phỏng; khai báo network/endpoint; cấp quyền theo identity; chuẩn bị schema/fixtures; kiểm tra readiness thực sự và quản lý vòng đời tài nguyên có quota/TTL/audit.
+
+Trong **Internal Developer Platform**, những năng lực đó gắn chặt với **service catalog, template, self-service API, golden path, guardrail và hoạt động vận hành nền tảng**. Trải nghiệm thành công không phải “đã tạo database” mà là **developer có thể mở dự án, kết nối đúng phụ thuộc, chạy kiểm thử, phát hiện và sửa lỗi an toàn**, đồng thời hệ thống biết ai sở hữu, dữ liệu nằm ở đâu, resource nào còn cần thiết và khi nào phải thu hồi.

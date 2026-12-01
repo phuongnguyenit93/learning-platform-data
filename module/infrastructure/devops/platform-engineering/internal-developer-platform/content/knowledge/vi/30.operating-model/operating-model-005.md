@@ -1,660 +1,1106 @@
 # Quản lý yêu cầu đóng góp từ nhóm dùng nền tảng
 
-Khi nhiều nhóm phát triển cùng sử dụng Internal Developer Platform (IDP), họ sẽ phát hiện nhu cầu mới, lỗi trong golden path, thiếu tính năng, tài liệu chưa rõ hoặc cơ hội cải thiện workflow. Nếu mỗi nhóm gửi yêu cầu qua một kênh khác nhau, platform team khó biết vấn đề nào lặp lại, yêu cầu nào có tác động lớn và ai chịu trách nhiệm xử lý. Nếu mọi yêu cầu đều được đưa thẳng vào backlog, backlog sẽ nhanh chóng trở thành danh sách mong muốn không có thứ tự và không phản ánh năng lực vận hành thực tế.
+> **Chương:** Tổ chức vận hành  
+> **Ngữ cảnh module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM — thiết kế Internal Developer Platform như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Nền tảng kết hợp service catalog, software templates, self-service APIs, guardrails, vận hành shared services và đo trải nghiệm nhà phát triển.  
+> **Trọng tâm:** Thiết kế quy trình tiếp nhận, đánh giá, ưu tiên, phát triển, review, phát hành và duy trì các đóng góp từ application teams/consumer teams cho platform capabilities, templates, plugins, integrations, documentation và paved roads.  
+> **Quy ước:** Tên team, repository, trạng thái, thời hạn và ví dụ trong bài là giả định để học tập. Mỗi tổ chức cần điều chỉnh theo governance, security policy và năng lực maintainers thực tế.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP được xem như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Vì vậy, quản lý yêu cầu đóng góp cần có cách tiếp nhận thống nhất, phân loại rõ, đánh giá tác động, chọn hình thức tham gia phù hợp và phản hồi minh bạch cho nhóm gửi yêu cầu. Bài viết trình bày operating model từ lúc một nhóm nêu nhu cầu đến khi thay đổi được triển khai, đo lường và duy trì lâu dài.
+## Mục tiêu học tập
 
-## 1. Vì sao cần mô hình quản lý yêu cầu đóng góp?
+Sau bài này, bạn có thể:
 
-Platform team thường nhận yêu cầu từ nhiều nguồn: developer portal, ticket, chat, incident review, roadmap workshop, office hours hoặc pull request trực tiếp. Những yêu cầu này có mức độ khẩn cấp và phạm vi rất khác nhau. Một lỗi khiến toàn bộ nhóm không thể deploy cần được xử lý khác với đề xuất thêm một tùy chọn template cho một use case hiếm.
+1. Giải thích vì sao consumer contributions là một phần của platform operating model.
+2. Phân biệt bug report, support request, feature request, contribution proposal và incident.
+3. Phân loại các loại đóng góp: template, plugin, integration, documentation, policy, automation và capability extension.
+4. Xác định contribution boundary và những thay đổi không được consumer tự thực hiện.
+5. Thiết kế một intake channel và request template đủ thông tin.
+6. Triage, đánh giá impact, shared value, reuse potential, risk, effort và maintenance cost.
+7. Phân biệt nhu cầu chung với custom one-off request.
+8. Thiết lập product/capability/integration owner, maintainer và decision rights.
+9. Viết RFC/proposal và yêu cầu design/security/reliability review theo risk.
+10. Thiết kế contribution lifecycle từ proposal đến acceptance, release và maintenance.
+11. Định nghĩa quality gates, testing, code review, documentation và compatibility.
+12. Quản lý ownership, support, funding và lifecycle sau khi merge.
+13. Xử lý contribution bị từ chối, hoãn, thử nghiệm hoặc chuyển thành self-service extension.
+14. Xây dựng governance cho community contribution và federated platform.
+15. Đo lead time, acceptance, adoption, quality, maintenance burden và developer experience.
+16. Áp dụng quy trình vào case study có nhiều application teams cùng đóng góp.
+17. Lập checklist để mở và duy trì contribution program an toàn.
 
-Mô hình intake tốt giúp biến phản hồi rời rạc thành tín hiệu sản phẩm có thể hành động. Nó cũng giúp các nhóm tiêu thụ biết cách đóng góp mà không cần tự đoán quy trình nội bộ của platform team.
+## 1. Vì sao cần quản lý đóng góp từ consumer teams?
 
-### 1.1. Các kết quả mà operating model cần tạo ra
+Một Internal Developer Platform được sử dụng bởi nhiều application teams. Trong quá trình dùng portal, templates, provisioning APIs và deployment workflows, các nhóm sẽ phát hiện:
+- Thiếu một trường trong template.
+- Paved road chưa hỗ trợ runtime hoặc framework mới.
+- API chưa có thao tác cần thiết.
+- Integration chưa kết nối được một provider.
+- Documentation không mô tả một failure mode.
+- Policy feedback khó hiểu.
+- Workflow cần thêm readiness check.
+- Một capability có thể tái sử dụng cho nhiều nhóm.
 
-- Nhóm dùng nền tảng biết gửi yêu cầu ở đâu và cần cung cấp thông tin gì.
-- Platform team phân biệt được incident, defect, support question, feature request và contribution proposal.
-- Yêu cầu được gắn owner, trạng thái, mức ưu tiên và next action.
-- Quyết định ưu tiên dựa trên tác động tới nhiều nhóm, rủi ro và chi phí duy trì.
-- Nhóm tiêu thụ có thể đóng góp tài liệu, template, plugin hoặc code theo guardrail rõ ràng.
-- Thay đổi được review, kiểm thử, phát hành và có owner vận hành sau khi merge.
-- Người gửi nhận được phản hồi ngay cả khi yêu cầu bị hoãn hoặc từ chối.
+Consumer teams hiểu domain và friction trong công việc hàng ngày. Họ có thể đóng góp code, tests, documentation, examples, plugins hoặc đề xuất thay đổi. Nếu được tổ chức tốt, contributions giúp platform mở rộng nhanh, phản ánh nhu cầu thật và phân tán chuyên môn.
 
-### 1.2. Đóng góp là một phần của sản phẩm nền tảng
+Nếu không có quy trình, platform team dễ rơi vào hai thái cực:
+- Mọi request đều thành ticket chờ central team, làm chậm roadmap.
+- Mọi consumer tự thay đổi platform, gây drift, security gaps và không ai duy trì.
 
-IDP phục vụ nhiều team nhưng không có nghĩa platform team phải tự viết mọi capability. Các nhóm dùng nền tảng có thể hiểu rõ domain, framework hoặc workflow riêng và đóng góp giải pháp dùng chung. Platform team vẫn chịu trách nhiệm về product direction, architecture, security baseline, quality bar và lifecycle của capability được chấp nhận.
+### 1.1. Contribution là một phần của product strategy
 
-### 1.3. Không phải mọi yêu cầu đều là feature
+Platform-as-a-product không có nghĩa platform team phải tự viết mọi thứ. Platform team giữ product direction, contracts, guardrails và quality bar; consumer teams có thể tham gia discovery, prototype, implementation và documentation.
 
-Một báo cáo lỗi có thể là incident cần khôi phục ngay; câu hỏi cấu hình có thể cần tài liệu; một yêu cầu lặp lại có thể chỉ ra thiếu capability; một pull request có thể chưa giải quyết đúng vấn đề. Phân loại đúng ngay từ đầu giúp chọn quy trình và owner phù hợp.
+Contribution program cần trả lời:
+- Ai được đề xuất hoặc gửi thay đổi?
+- Những gì consumer có thể sửa?
+- Ai quyết định contribution có phù hợp roadmap?
+- Ai review security/reliability?
+- Ai duy trì sau khi merge?
+- Consumer có được quyền release không?
+- Ai hỗ trợ khi contribution gây incident?
+- Chi phí maintenance được phân bổ thế nào?
 
-## 2. Xác định phạm vi và nguyên tắc tiếp nhận
+### 1.2. Merge không đồng nghĩa ownership đã hoàn tất
 
-Trước khi mở intake, platform team cần công bố phạm vi dịch vụ mà mình sở hữu và những hệ thống do nhóm khác quản lý. Điều này giúp tránh việc một yêu cầu bị chuyển qua nhiều nhóm mà không ai nhận trách nhiệm.
+Một pull request có thể được merge nhưng capability vẫn chưa có maintainer, support route hoặc release plan. Contribution chỉ hoàn tất khi:
+- Có owner chấp nhận trách nhiệm.
+- Contract và documentation được cập nhật.
+- Tests và quality gates đạt.
+- Version/release được công bố.
+- Consumer biết cách sử dụng.
+- Maintenance/support được xác định.
 
-### 2.1. Phạm vi thường thuộc platform team
+## 2. Phân biệt các loại yêu cầu
 
-- Developer portal, service catalog và self-service API.
-- Golden paths, project templates và plugin runtime.
-- Provisioning workflow, resource profiles và provider adapters.
-- Identity integration, policy guardrails và platform-level secrets integration.
-- Observability mặc định, deployment integration và platform documentation.
-- Platform reliability, support model và developer experience.
+Không phải mọi yêu cầu từ consumer đều là contribution.
 
-### 2.2. Phạm vi cần phối hợp hoặc chuyển tuyến
+| Loại yêu cầu | Mục tiêu | Cách xử lý |
+| --- | --- | --- |
+| Incident | Khôi phục service đang bị ảnh hưởng | Incident process/on-call |
+| Bug report | Báo behavior sai so với contract | Triage defect, reproduce, fix |
+| Support question | Cần hướng dẫn sử dụng | Knowledge base/service desk |
+| Feature request | Đề xuất capability hoặc behavior mới | Product discovery/backlog |
+| Contribution proposal | Consumer đề xuất và có thể thực hiện thay đổi | Contribution workflow |
+| Extension/plugin | Bổ sung integration hoặc capability có boundary rõ | Plugin/extension governance |
+| Policy exception | Xin ngoại lệ có thời hạn | Risk/approval process |
+| Security report | Báo lỗ hổng hoặc exposure | Restricted security process |
+| Documentation correction | Sửa hướng dẫn hoặc example | Docs contribution flow |
 
-- Business logic của ứng dụng do service team sở hữu.
-- API behavior của cloud provider hoặc SaaS vendor.
-- Security policy cấp tổ chức do security/compliance owner phê duyệt.
-- Network, identity provider hoặc shared infrastructure do nhóm chuyên trách vận hành.
-- Quyết định ngân sách, hợp đồng và procurement do finance/procurement owner quản lý.
+### 2.1. Incident không đi vào backlog contribution
 
-Nếu yêu cầu nằm ngoài phạm vi, intake owner vẫn cần giúp người gửi xác định nhóm phù hợp hoặc cung cấp đường dẫn chuyển tuyến. Không đóng yêu cầu chỉ bằng câu “không thuộc platform”.
+Nếu production workflow đang fail, consumer cần incident route. Sau khi khôi phục, post-incident action có thể tạo bug/feature/contribution proposal.
 
-### 2.3. Nguyên tắc vận hành
+Không yêu cầu consumer mở pull request để xử lý P1. Incident commander giữ coordination; contribution program xử lý cải tiến sau đó.
 
-1. **Một điểm vào dễ tìm:** mọi loại yêu cầu đều bắt đầu từ một portal hoặc queue được công bố.
-2. **Phân loại theo bản chất:** incident, defect, support, feature và contribution có flow riêng.
-3. **Minh bạch trạng thái:** người gửi biết ai đang xử lý, bước tiếp theo và khi nào có cập nhật.
-4. **Ưu tiên theo tác động:** xem xét số nhóm bị ảnh hưởng, mức độ nghiêm trọng, rủi ro và effort.
-5. **Owner rõ ràng:** mỗi yêu cầu có một người hoặc nhóm chịu trách nhiệm điều phối.
-6. **Đóng vòng phản hồi:** người gửi nhận kết quả và lý do quyết định.
-7. **Thiết kế cho bảo trì:** không nhận code hoặc capability nếu chưa có kế hoạch owner, support và lifecycle.
+### 2.2. Bug và feature request
 
-## 3. Phân loại yêu cầu trước khi đưa vào backlog
+- Bug: platform behavior không đúng contract đã công bố.
+- Feature: consumer cần behavior mới hoặc supported use case mới.
+- Contribution: consumer đề xuất cung cấp implementation/test/docs cho bug hoặc feature đã được chấp nhận.
 
-Taxonomy nhất quán giúp routing đúng và tạo dữ liệu để hiểu nhu cầu của developer.
+Việc consumer sẵn sàng code không tự động biến request thành priority cao hơn.
 
-| Loại yêu cầu | Mục đích | Ví dụ | Flow chính |
-|---|---|---|---|
-| Incident | Khôi phục dịch vụ hoặc capability đang gián đoạn | Không thể tạo service trên diện rộng | Incident management |
-| Defect/bug | Sửa behavior sai so với contract | Template tạo sai quyền workload identity | Bug triage và fix |
-| Support question | Giải đáp cách dùng hoặc cấu hình | Cách thêm dependency vào template | Support/documentation |
-| Feature request | Đề xuất capability hoặc behavior mới | Thêm profile database read replica | Product discovery và prioritization |
-| Improvement | Cải thiện usability, performance hoặc vận hành | Rút ngắn bước approval | Product backlog |
-| Contribution proposal | Nhóm dùng nền tảng đề xuất tự thực hiện thay đổi | Đóng góp plugin hoặc template | Contribution workflow |
-| Documentation change | Sửa hoặc bổ sung nội dung hướng dẫn | Thêm migration guide | Docs review |
-| Security/compliance report | Báo rủi ro hoặc vi phạm chính sách | Token scope quá rộng | Security response |
+### 2.3. Security report cần kênh riêng
 
-### 3.1. Incident không đi qua hàng đợi feature thông thường
+Không gửi vulnerability details, credentials hoặc exploit steps vào issue công khai nội bộ nếu kênh đó không có access control. Dùng security reporting route và để security owner quyết định disclosure/triage.
 
-Nếu capability production bị gián đoạn, cần dùng incident channel và severity model. Sau khi khôi phục, có thể tạo follow-up improvement hoặc problem record để xử lý nguyên nhân gốc. Không để incident chờ trong backlog feature chỉ vì người gửi chọn sai loại.
+## 3. Phạm vi contribution trong Internal Developer Platform
 
-### 3.2. Defect và feature request
+### 3.1. Các loại đóng góp thường gặp
 
-Defect là behavior không đáp ứng contract đã công bố. Feature request đề xuất behavior mới hoặc thay đổi contract. Nếu chưa rõ, intake owner có thể hỏi thêm hoặc tạo một discovery task, nhưng cần giữ nguyên vấn đề mà người dùng báo cáo.
+| Contribution area | Ví dụ | Owner cần tham gia |
+| --- | --- | --- |
+| Software templates | Java/Node/Python starter, service skeleton | Template capability owner |
+| Documentation | Setup guide, troubleshooting, examples | Docs/service owner |
+| CI/CD extensions | Pipeline action, reusable workflow | Build/deploy capability owner |
+| Provider adapters | Cloud database, queue, object storage plugin | Integration owner |
+| Portal plugins | Catalog card, action, resource view | Portal/plugin owner |
+| Self-service workflows | Provisioning, binding, decommission step | Capability owner |
+| Policy rules | Validation rule, policy message | Policy/security owner |
+| Observability packs | Dashboard, alert, instrumentation | Observability owner |
+| Tests/fixtures | Contract tests, sample projects | Maintainer/test owner |
+| Migration tools | Template upgrade, config conversion | Capability and consumer owners |
 
-### 3.3. Contribution proposal không phải cam kết merge
+### 3.2. Contribution types theo mức ảnh hưởng
 
-Người gửi có thể đề xuất tự triển khai, nhưng platform team cần xác nhận phạm vi, architecture, security và maintenance owner trước khi đầu tư code. Một pull request đã mở không tạo nghĩa vụ phải merge.
+- **Low risk:** typo/docs, examples, test fixture.
+- **Moderate risk:** template default, plugin metadata, non-production workflow.
+- **High risk:** provisioning behavior, identity, network, production policy, shared provider integration.
+- **Restricted:** security baseline, trust policy, secrets handling, privileged control-plane code.
 
-## 4. Thiết kế kênh intake thống nhất
+Risk tier quyết định review, approval, test coverage và release strategy. Không áp dụng cùng một quy trình nặng cho mọi thay đổi, nhưng mọi thay đổi đều phải có owner.
 
-Một điểm vào thống nhất có thể là mục “Request a platform change” trong developer portal. Portal có thể tạo ticket trong hệ thống quản lý công việc và liên kết với service catalog, team owner hoặc operation liên quan.
+### 3.3. Contribution boundary
 
-### 4.1. Những kênh nên hỗ trợ
+Consumer teams có thể:
+- Đề xuất use case và requirement.
+- Gửi docs/tests/examples.
+- Sửa extension/plugin trong published interface.
+- Gửi pull request theo contribution guide.
+- Prototype trong sandbox.
+- Đề xuất template hoặc integration mới.
 
-- Portal/form: kênh chính cho feature, improvement và contribution proposal.
-- Incident/on-call: kênh khẩn cấp cho production impact.
-- Support queue/office hours: câu hỏi và vấn đề cần hướng dẫn.
-- Pull request: đóng góp code/docs theo repository và contribution guide.
-- Roadmap review: thảo luận nhu cầu liên team và ưu tiên dài hạn.
+Consumer teams không mặc nhiên được:
+- Thay đổi production policy hoặc trust boundary.
+- Cấp quyền rộng cho chính mình.
+- Sửa shared provider credentials.
+- Release core platform component không qua maintainer.
+- Thay đổi public contract mà không có compatibility review.
+- Vận hành production capability nếu chưa nhận ownership/on-call.
+- Bỏ qua security/data governance.
 
-Các kênh phụ cần trỏ về record chính. Một yêu cầu gửi trong chat chỉ được xem là đã intake khi có ticket hoặc issue ID và owner.
+## 4. Contribution model và nguyên tắc thiết kế
 
-### 4.2. Biểu mẫu cần ngắn nhưng đủ thông tin
+### 4.1. Contribution model
 
-Form nên dùng câu hỏi có điều kiện theo loại yêu cầu. Không bắt developer điền các trường kỹ thuật không liên quan. Những trường nền tảng gồm:
+Một contribution model tốt gồm:
+- **Open intake:** nơi consumer gửi nhu cầu.
+- **Transparent triage:** lý do accept/defer/reject.
+- **Published boundaries:** phạm vi có thể đóng góp.
+- **Named maintainers:** người review và duy trì.
+- **Risk-based controls:** review theo blast radius.
+- **Predictable workflow:** trạng thái và next step.
+- **Recognition:** ghi nhận đóng góp.
+- **Sustainable maintenance:** funding/capacity sau merge.
 
-- Tiêu đề và mô tả vấn đề.
-- Loại yêu cầu và capability liên quan.
-- Team/service/environment bị ảnh hưởng.
-- Kết quả mong muốn và cách người dùng đang làm hiện tại.
-- Số nhóm hoặc workflow bị ảnh hưởng, nếu biết.
-- Mức độ ảnh hưởng và deadline có lý do.
-- Workaround hiện tại.
-- Log, screenshot, operation ID hoặc link tài liệu phù hợp.
-- Người liên hệ và người chịu trách nhiệm phía consumer.
-- Có sẵn sàng đóng góp code/docs/test hay không.
+### 4.2. Nguyên tắc
 
-### 4.3. Hỏi về vấn đề trước khi hỏi giải pháp
+1. **Consumer proximity:** ưu tiên người hiểu use case tham gia discovery và implementation.
+2. **One accountable maintainer:** mỗi contribution có một owner cuối cùng.
+3. **Contract first:** public interface được thống nhất trước implementation.
+4. **Security by design:** identity, secrets, data và trust được review sớm.
+5. **Small changes:** chia contribution thành phần có thể review và rollback.
+6. **No owner, no merge:** không merge thay đổi cần vận hành nếu chưa có maintainer.
+7. **Upstream reusable improvements:** ưu tiên cải tiến chung thay vì giữ fork riêng.
+8. **Explicit lifecycle:** preview, supported, deprecated và retired phải rõ.
+9. **Feedback transparency:** contributor biết kết quả và lý do.
+10. **Measure maintenance:** tính cả chi phí sau release.
 
-Người gửi thường đề xuất một cách làm cụ thể, ví dụ “thêm field X vào API”. Intake nên hỏi thêm vấn đề nào đang xảy ra và outcome cần đạt. Có thể tồn tại giải pháp đơn giản hơn hoặc một capability đã có nhưng chưa được khám phá.
+### 4.3. Contribution không phải outsourcing miễn phí
 
-### 4.4. Không yêu cầu dữ liệu nhạy cảm trong form
+Consumer có thể cung cấp implementation, nhưng platform owner vẫn chịu trách nhiệm về acceptance, architecture, quality và product outcome trong phạm vi sản phẩm. Không đẩy maintenance vô thời hạn cho contributor sau khi merge nếu không có thỏa thuận.
 
-Không yêu cầu paste token, password, private key, customer data hoặc toàn bộ production payload. Nếu cần điều tra, dùng kênh incident/security được kiểm soát và hướng dẫn redaction.
+## 5. Intake channel và request template
 
-## 5. Thông tin cần có trong một contribution request
+### 5.1. Một entry point có thể định tuyến
 
-Một yêu cầu tốt mô tả được bối cảnh, người dùng bị ảnh hưởng, outcome và cách kiểm chứng. Mức chi tiết có thể tăng theo độ phức tạp của thay đổi.
+Dùng một contribution portal hoặc issue template liên kết service catalog. Intake cần phân biệt:
+- Product feedback.
+- Bug.
+- Feature proposal.
+- Code contribution.
+- Docs contribution.
+- Security report.
+- Incident.
 
-### 5.1. Cấu trúc request
+Không buộc consumer điền một biểu mẫu dài cho mọi loại yêu cầu. Thu thập thông tin tối thiểu trước, sau đó yêu cầu chi tiết tùy risk và contribution type.
 
-| Nhóm thông tin | Câu hỏi cần trả lời |
-|---|---|
-| Problem | Vấn đề cụ thể là gì? Hiện tượng quan sát được? |
-| Context | Team, service, template, plugin hoặc environment nào liên quan? |
-| Users | Ai gặp vấn đề? Một team hay nhiều team? |
-| Impact | Công việc bị chậm, lỗi, tăng cost hoặc tăng risk ra sao? |
-| Current workaround | Hiện đang giải quyết thế nào? Có tốn công hoặc tạo rủi ro gì? |
-| Desired outcome | Khi hoàn tất, người dùng có thể làm gì tốt hơn? |
-| Acceptance criteria | Bằng chứng nào cho biết yêu cầu đã được đáp ứng? |
-| Constraints | Security, compliance, compatibility, deadline hoặc budget? |
-| Contribution | Consumer có thể đóng góp code, test, docs hoặc domain expertise không? |
-| Ownership | Ai sẽ phối hợp, thử nghiệm và hỗ trợ sau khi phát hành? |
+### 5.2. Request fields
 
-### 5.2. Ví dụ request YAML
+| Field | Câu hỏi |
+| --- | --- |
+| Title | Muốn thay đổi điều gì? |
+| Request type | Bug, feature, docs hay contribution? |
+| Consumer/team | Ai gặp nhu cầu? |
+| Service/capability | Phần platform nào liên quan? |
+| Current behavior | Hiện tại điều gì xảy ra? |
+| Desired outcome | Kết quả mong muốn là gì? |
+| Evidence | Logs, screenshots, examples đã sanitize? |
+| Affected users | Một team hay nhiều consumer? |
+| Workaround | Có cách tạm thời không? |
+| Proposed solution | Có đề xuất implementation không? |
+| Contributor | Ai có thể tham gia? |
+| Risk/data | Có production, identity, data hoặc security impact? |
+| Reuse potential | Team khác có dùng được không? |
+| Deadline/context | Có business event hoặc dependency nào? |
 
-```yaml
-apiVersion: platform.example.io/v1
-kind: PlatformContributionRequest
-metadata:
-  requestId: PCR-1042
-  submittedByTeam: team-commerce
-  submittedAt: "2026-12-01T09:00:00Z"
-spec:
-  type: feature
-  capability: database-provisioning
-  title: "Hỗ trợ profile PostgreSQL có read replica"
-  problem: >-
-    Một số service đọc nhiều cần tách tải truy vấn đọc khỏi primary.
-    Hiện nhóm phải tạo replica và cập nhật connection config thủ công.
-  affectedServices:
-    - orders-api
-    - catalog-api
-  desiredOutcome: >-
-    Developer có thể chọn profile read-replica được hỗ trợ và nhận
-    endpoint read-only cùng policy kết nối phù hợp.
-  impact:
-    teamsAffected: 3
-    frequency: recurring
-    risk: manual-configuration
-  acceptanceCriteria:
-    - "Read endpoint được đăng ký trong service catalog"
-    - "Workload identity chỉ truy cập đúng endpoint và database"
-    - "Backup, failover và cost impact được mô tả"
-  contribution:
-    code: true
-    tests: true
-    documentation: true
-  consumerOwner: team-commerce-platform
-```
+### 5.3. Request template mẫu
 
-Ví dụ minh họa cấu trúc request, không phải schema bắt buộc. Không đưa secret hoặc production payload vào record.
+~~~text
+Title:
+Request type:
+Requesting team:
+Service / capability:
+Current behavior:
+Desired outcome:
+Who is affected:
+Evidence / reproduction:
+Workaround:
+Proposed contribution:
+Potential maintainers:
+Dependencies:
+Security / data impact:
+Target environment:
+Urgency / business context:
+Related issue or incident:
+~~~
 
-### 5.3. Acceptance criteria phải kiểm chứng được
+Không yêu cầu token, secret, production dump hoặc customer data trong form.
 
-“Dễ dùng hơn” là mục tiêu tốt nhưng chưa đủ để xác nhận hoàn tất. Có thể chuyển thành tiêu chí: profile xuất hiện trong catalog, estimate hiển thị cost, quota được kiểm tra, resource được tạo trong sandbox, endpoint được ghi vào catalog và workload identity kết nối thành công.
+### 5.4. Intake validation
 
-## 6. Triage và xác nhận yêu cầu
+Tự động kiểm tra:
+- Service/capability ID có tồn tại?
+- Request type có hợp lệ?
+- Có duplicate issue?
+- Có incident đang mở liên quan?
+- Consumer có quyền xem resource?
+- Sensitive information có bị đính kèm?
+- Owner/support route có sẵn?
 
-Triage là bước xác định yêu cầu thuộc loại nào, có đủ thông tin không, ai cần tham gia và bước tiếp theo là gì. Triage không nhất thiết quyết định ngay yêu cầu có được triển khai hay không.
+Nếu request thiếu thông tin, trả về câu hỏi cụ thể và giữ trạng thái NEEDS_INFORMATION.
 
-### 6.1. Quy trình triage
+## 6. Triage và phân loại yêu cầu
 
-1. Xác nhận đã nhận request và tạo ID.
-2. Kiểm tra trùng với issue, incident hoặc capability đã có.
-3. Phân loại request type và mức độ ảnh hưởng.
-4. Xác định capability owner và consumer owner.
-5. Làm rõ problem statement, desired outcome và acceptance criteria.
-6. Kiểm tra security/compliance/cost dependency nếu có.
-7. Chọn flow: incident, support, bug, discovery, contribution hoặc reject/redirect.
-8. Gửi trạng thái, owner và next update cho người gửi.
+### 6.1. Triage flow
 
-### 6.2. Triage cadence
+~~~mermaid
+flowchart TD
+    A["Consumer submits request"] --> B["Validate type, scope and evidence"]
+    B --> C{"Incident or security report?"}
+    C -->|Incident| I["Route to incident process"]
+    C -->|Security| S["Restricted security intake"]
+    C -->|No| D{"Bug, feature, docs or contribution?"}
+    D --> E["Resolve product/capability owner"]
+    E --> F["Assess impact, reuse, risk and effort"]
+    F --> G{"In scope and viable?"}
+    G -->|No| R["Reject with reason or redirect"]
+    G -->|Defer| H["Backlog / needs discovery"]
+    G -->|Yes| J["Accept proposal and assign maintainer"]
+~~~
+
+### 6.2. Triage checklist
+
+- Request thuộc product scope không?
+- Có phải incident hoặc security report?
+- Contract hiện tại có bị vi phạm?
+- Có thể reproduce?
+- Bao nhiêu consumer bị ảnh hưởng?
+- Có workaround?
+- Có duplicate hoặc existing roadmap item?
+- Có shared value?
+- Có owner/maintainer?
+- Risk/security/data boundary nào bị ảnh hưởng?
+- Dependencies và external approvals?
+- Ongoing maintenance cost?
+- Consumer có thể đóng góp theo published extension point?
+
+### 6.3. Trạng thái intake
+
+| State | Ý nghĩa | Next action |
+| --- | --- | --- |
+| SUBMITTED | Request đã nhận | Validate |
+| NEEDS_INFORMATION | Thiếu thông tin | Hỏi contributor |
+| TRIAGED | Đã phân loại | Product/capability assessment |
+| DISCOVERY | Cần xác thực use case | Phỏng vấn/pilot |
+| ACCEPTED | Được chấp nhận | Assign owner/plan |
+| DEFERRED | Có giá trị nhưng chưa ưu tiên | Backlog/review date |
+| REJECTED | Không phù hợp/không khả thi | Gửi lý do/alternative |
+| IN_PROGRESS | Đang triển khai | Review/progress |
+| IN_REVIEW | Đang review | Resolve comments |
+| READY_TO_RELEASE | Đạt acceptance | Release |
+| RELEASED | Đã publish | Observe/adoption |
+| CLOSED | Đã hoàn tất | Feedback/recognition |
+
+## 7. Đánh giá giá trị: nhu cầu chung hay custom one-off?
+
+### 7.1. Shared value signals
+
+Một contribution có giá trị chung khi:
+- Nhiều teams gặp cùng friction.
+- Use case lặp lại.
+- Giảm thao tác thủ công hoặc incident risk.
+- Tăng security/reliability.
+- Có thể hỗ trợ qua interface ổn định.
+- Không gắn chặt vào một business domain.
+- Có maintainer và capacity.
+- Phù hợp product direction.
+
+### 7.2. One-off request signals
+
+- Chỉ một workload dùng.
+- Yêu cầu phụ thuộc business logic riêng.
+- Không có use case tái sử dụng.
+- Tạo branch/fork khó maintain.
+- Cần bypass shared policy.
+- Chi phí hỗ trợ cao hơn giá trị.
+- Không có owner sau delivery.
+
+One-off không tự động bị từ chối. Có thể xử lý qua application-owned extension, plugin riêng hoặc assisted service nếu boundary và support rõ.
+
+### 7.3. Shared value matrix
+
+| Dimension | Câu hỏi | Evidence |
+| --- | --- | --- |
+| Reach | Có bao nhiêu team bị ảnh hưởng? | Request count, interviews |
+| Frequency | Nhu cầu xuất hiện thường xuyên? | Workflow/ticket data |
+| Impact | Tiết kiệm thời gian/giảm risk bao nhiêu? | Before/after baseline |
+| Reuse | Có thể chuẩn hóa? | Common interface |
+| Strategic fit | Có phục vụ product mission? | Product charter |
+| Maintenance | Ai duy trì? | Named owner/capacity |
+| Risk | Có mở rộng attack/failure surface? | Threat/impact review |
+| Cost | Ongoing cost có hợp lý? | Estimate/funding |
+
+### 7.4. Đừng dùng số lượng vote làm quyết định duy nhất
+
+Một yêu cầu từ một consumer critical có thể quan trọng hơn feature được nhiều người vote. Kết hợp reach, severity, strategic fit, risk, cost và commitments.
+
+## 8. Prioritization và product backlog
+
+### 8.1. Các tiêu chí
+
+- Customer/developer impact.
+- Severity của defect.
+- Shared reuse potential.
+- Security/compliance risk reduction.
+- Reliability/operability.
+- Strategic alignment.
+- Number of consumers.
+- Time sensitivity.
+- Implementation effort.
+- Maintenance burden.
+- Dependencies/readiness.
+- Opportunity cost.
+
+### 8.2. Ví dụ scoring hỗ trợ
+
+| Tiêu chí | Weight ví dụ | Điểm 1–5 |
+| --- | ---: | --- |
+| Developer impact | 25% | 1 thấp – 5 rất cao |
+| Reuse potential | 20% | 1 riêng lẻ – 5 dùng chung |
+| Risk reduction | 20% | 1 thấp – 5 cao |
+| Strategic fit | 15% | 1 thấp – 5 cao |
+| Time sensitivity | 10% | 1 có thể chờ – 5 khẩn |
+| Effort/maintenance | 10% | 1 thấp – 5 rất cao |
+
+Scoring chỉ hỗ trợ so sánh, không thay thế hard security gates hoặc product judgment. Có thể đảo chiều effort score khi tính tổng để effort cao không tự động tăng ưu tiên.
+
+### 8.3. Backlog classes
+
+- Expedite: critical security/reliability issue hoặc incident corrective action.
+- Fixed date: regulatory/provider/deprecation deadline.
+- Standard: feature/bug có value và effort rõ.
+- Discovery: cần xác thực use case.
+- Maintenance: upgrade, docs, tests, debt.
+- Deferred: có lý do và review date.
+
+### 8.4. Công bố lý do ưu tiên
+
+Consumer cần thấy:
+- Accepted / deferred / rejected.
+- Decision owner.
+- Rationale.
+- Dependencies.
+- Next review date.
+- Alternative/workaround.
+- Whether contribution is welcome.
+- Expected release window nếu đã cam kết.
+
+Không hứa ngày release trước khi capacity và dependencies được xác nhận.
+
+## 9. Ownership và maintainer model
+
+### 9.1. Các vai trò
+
+| Role | Trách nhiệm |
+| --- | --- |
+| Product owner | Scope, outcome, roadmap priority |
+| Capability owner | Contract, quality, lifecycle và consumer experience |
+| Integration owner | Adapter/API/event boundary |
+| Maintainer | Review, merge, release và maintenance |
+| Contributor | Đề xuất, code/docs/tests và evidence |
+| Consumer representative | Xác thực use case và acceptance |
+| Security reviewer | Security/data/trust assessment |
+| Release owner | Version, rollout và release communication |
+
+Một người có thể giữ nhiều role ở team nhỏ, nhưng cần ghi rõ authority.
+
+### 9.2. Maintainer acceptance
+
+Trước khi chấp nhận contribution:
+- Có maintainer chính và backup.
+- Có support route.
+- Có quyền merge/release rõ.
+- Có capacity cho maintenance.
+- Có trách nhiệm security patch.
+- Có lifecycle/review date.
+- Có ownership nếu contributor rời team.
+
+### 9.3. Không phụ thuộc một contributor duy nhất
+
+Nếu chỉ contributor biết cách vận hành:
+- Yêu cầu docs/runbook.
+- Pair review với maintainer.
+- Chuyển knowledge vào repository.
+- Có backup maintainer.
+- Test handoff.
+- Tránh merge code không có support path.
+
+## 10. Contribution proposal và RFC
+
+### 10.1. Khi nào cần RFC?
+
+Dùng RFC/design proposal khi thay đổi:
+- Public API/contract.
+- Shared template defaults.
+- Provisioning behavior.
+- Identity/security/network boundary.
+- Event schema.
+- Data flow.
+- Multiple capabilities.
+- Breaking change.
+- Significant maintenance/cost commitment.
+
+Docs typo hoặc test-only change thường không cần RFC đầy đủ.
+
+### 10.2. RFC structure
+
+~~~markdown
+# Proposal: <change title>
+
+## Problem and context
+## Consumers and use cases
+## Current behavior and evidence
+## Desired outcome
+## Scope and non-goals
+## Proposed design
+## API / schema / contract changes
+## Security and data impact
+## Reliability and failure modes
+## Compatibility and migration
+## Alternatives considered
+## Ownership and maintenance
+## Rollout and rollback
+## Metrics and acceptance criteria
+## Open questions
+~~~
+
+### 10.3. RFC review
+
+- Product owner: scope, value, roadmap.
+- Capability owner: contract and lifecycle.
+- Integration/system owners: boundary compatibility.
+- Security/data/network: risk review.
+- Consumer representatives: usability and use case.
+- Maintainers: implementation and ongoing cost.
+
+Review cần có deadline hợp lý và decision owner. Không biến RFC thành vòng phê duyệt vô hạn.
+
+## 11. Quality gates và acceptance criteria
+
+### 11.1. Functional quality
+
+- Reproducible test hoặc use case.
+- Behavior phù hợp contract.
+- Error handling rõ.
+- Idempotency/retry nếu workflow cần.
+- Backward compatibility.
+- Multi-tenant isolation.
+- Supported configuration.
+- Failure/recovery behavior.
+
+### 11.2. Engineering quality
+
+- Code review.
+- Unit/integration/contract tests.
+- Static analysis/lint.
+- Dependency/license checks theo policy.
+- Secrets scanning.
+- SBOM/supply-chain checks nếu áp dụng.
+- Performance/load test theo risk.
+- Documentation/examples.
+- Runbook/observability.
+- Version/changelog.
+
+### 11.3. Security and reliability gates
+
+High-risk contributions cần xem xét:
+- Authentication/authorization.
+- Least privilege.
+- Secret lifecycle.
+- Data classification/retention.
+- Network exposure.
+- Tenant isolation.
+- Auditability.
+- Rate limits/abuse.
+- Failure domain.
+- Rollback/recovery.
+- Alert ownership.
+
+### 11.4. Acceptance checklist
+
+- Problem/use case được xác nhận.
+- Product/capability scope đúng.
+- Maintainer chấp nhận ownership.
+- Contract/documentation cập nhật.
+- Tests đạt.
+- Security/reliability review đạt.
+- Telemetry/runbook sẵn sàng.
+- Compatibility/migration rõ.
+- Release plan được duyệt.
+- Support route được công bố.
+
+## 12. Contribution implementation workflow
+
+~~~mermaid
+flowchart TD
+    A["Proposal accepted"] --> B["Assign maintainer and reviewers"]
+    B --> C["Agree contract and acceptance criteria"]
+    C --> D["Contributor implements in branch/fork"]
+    D --> E["Automated tests and security checks"]
+    E --> F["Maintainer and domain review"]
+    F --> G{"All gates pass?"}
+    G -->|No| D
+    G -->|Yes| H["Merge and prepare release"]
+    H --> I["Canary / preview rollout"]
+    I --> J{"Healthy and accepted?"}
+    J -->|No| K["Rollback or fix forward"]
+    J -->|Yes| L["Publish, document and observe"]
+    L --> M["Transfer to ongoing maintenance"]
+~~~
+
+### 12.1. Before implementation
+
+- Confirm proposal state ACCEPTED.
+- Assign maintainer.
+- Agree contract and acceptance criteria.
+- Identify reviewers.
+- Create branch/fork/sandbox.
+- Confirm test environment and credentials.
+- Record risk and rollout plan.
+
+### 12.2. During implementation
+
+- Keep change small and scoped.
+- Follow repository contribution guide.
+- Add tests and docs alongside code.
+- Do not commit secrets.
+- Use sandbox/non-production resources.
+- Preserve compatibility.
+- Update RFC if scope changes.
+- Ask for review early on high-risk design.
+
+### 12.3. Review and merge
+
+- Automated gates pass.
+- Maintainer reviews implementation.
+- Domain owners approve boundary changes.
+- Security review completes where required.
+- Required approvals are recorded.
+- Merge permissions follow branch policy.
+- Contributor receives review feedback.
+
+### 12.4. Release and observe
+
+- Release notes/changelog.
+- Version/tag.
+- Preview/canary if appropriate.
+- Monitor errors, adoption and SLO.
+- Rollback/forward plan.
+- Consumer communication.
+- Ownership registry update.
+- Maintenance acceptance.
+
+## 13. Documentation, examples và developer experience
+
+### 13.1. Documentation là deliverable
+
+Contribution cần cập nhật tài liệu liên quan:
+- What it does / supported use cases.
+- Prerequisites and permissions.
+- How to use.
+- Configuration/options.
+- Error messages and troubleshooting.
+- Limits/quotas.
+- Security/data handling.
+- Support route.
+- Version compatibility.
+- Migration/deprecation.
+
+### 13.2. Examples cần được kiểm thử
+
+Ví dụ có thể copy/paste thường trở thành production config. Vì vậy:
+- Dùng placeholder an toàn.
+- Không chứa secret thật.
+- CI kiểm tra syntax.
+- Version pinning rõ.
+- Có expected output.
+- Ghi supported version.
+- Xác minh examples theo release.
+
+### 13.3. Docs contribution path
+
+Cho phép consumer gửi docs PR đơn giản với review nhẹ. Nếu docs chứa security advice, recovery steps hoặc policy instructions, cần owner chuyên môn review.
+
+## 14. Plugin và extension governance
+
+### 14.1. Extension points
+
+Platform có thể cung cấp:
+- Template catalog.
+- Plugin interface.
+- Provider adapter interface.
+- Policy pack interface.
+- CI/CD reusable actions.
+- Catalog annotations.
+- Observability integration hooks.
+
+Extension point cần contract và compatibility policy. Không khuyến khích consumer sửa trực tiếp core code nếu plugin interface đáp ứng use case.
+
+### 14.2. Plugin admission
+
+Trước khi publish:
+- Plugin owner/maintainer.
+- Source/repository.
+- Permissions requested.
+- Data flow.
+- Supported versions.
+- Dependencies.
+- Security scan.
+- Runtime/resource limits.
+- Support and lifecycle.
+- Compatibility tests.
+
+### 14.3. Isolate plugin failures
+
+- Least privilege.
+- Timeout/resource limits.
+- API boundaries.
+- Version pinning.
+- Audit.
+- Kill switch/disable path.
+- Rollback.
+- Tenant isolation.
+
+Một plugin lỗi không nên làm sập portal hoặc compromise toàn bộ control plane.
+
+## 15. Policy và security review cho contributions
+
+### 15.1. Risk-based review
+
+| Risk | Ví dụ | Review |
+| --- | --- | --- |
+| Low | Docs typo, isolated example | Maintainer/docs review |
+| Medium | Template, plugin metadata, non-prod workflow | Capability owner + automated checks |
+| High | Provisioning, provider adapter, production deployment | Capability/integration owner + security/reliability |
+| Critical/restricted | IAM trust, secret handling, policy bypass, privileged control plane | Security authority + designated platform/infrastructure approvers |
+
+### 15.2. Security questions
+
+- Contribution có mở quyền mới?
+- Có đọc/ghi data nhạy cảm?
+- Có xử lý secret/token/certificate?
+- Có thay đổi network exposure?
+- Có thể cross tenant?
+- Có external dependency?
+- Có nguy cơ command/code injection?
+- Có logging sensitive values?
+- Có supply-chain/dependency risk?
+- Có audit trail và revocation?
+
+### 15.3. Policy exceptions
+
+Contribution không được dùng để âm thầm bypass guardrails. Exception cần:
+- Business justification.
+- Risk owner.
+- Compensating controls.
+- Scope.
+- Expiry/review date.
+- Audit record.
+- Migration/exit plan.
+
+## 16. Versioning, compatibility và release management
+
+### 16.1. Version policy
+
+Version hóa phù hợp với artifact:
+- Template version.
+- Plugin/API version.
+- Provider adapter version.
+- Policy pack version.
+- Workflow schema/version.
+- Documentation version.
+
+Không nhất thiết toàn IDP dùng một version nếu components có lifecycle độc lập.
+
+### 16.2. Breaking changes
+
+Breaking change cần:
+- Impacted consumer inventory.
+- Deprecation notice.
+- Migration guide.
+- Compatibility window.
+- Test matrix.
+- Rollout plan.
+- Rollback/forward strategy.
+- Sunset date và support route.
+
+### 16.3. Release ownership
+
+- Product owner quyết định release scope/priorities.
+- Capability owner chấp nhận capability readiness.
+- Integration owner xác nhận boundary compatibility.
+- Release owner điều phối rollout.
+- Consumer owners kiểm thử workload-specific behavior.
+- Support/on-call nhận handoff và release notes.
+
+## 17. Maintenance, funding và support sau merge
+
+### 17.1. Ongoing maintenance
+
+Contribution có chi phí sau khi merge:
+- Dependency updates.
+- Security patches.
+- API/provider changes.
+- Compatibility tests.
+- Support tickets.
+- Documentation.
+- On-call.
+- Capacity/performance.
+- Deprecation/migration.
+
+### 17.2. Ownership options
+
+- Platform team nhận maintenance nếu thuộc core product.
+- Domain capability team nhận nếu thuộc domain offering.
+- Consumer team giữ ownership nếu là extension riêng.
+- Shared maintenance với một accountable maintainer và contribution agreement.
+
+### 17.3. Maintenance agreement
+
+Ghi:
+- Maintainer/backup.
+- Support tier.
+- SLO/expectations.
+- Patch responsibility.
+- Compatibility window.
+- Funding/capacity.
+- Review date.
+- End-of-life criteria.
+- Escalation.
+
+### 17.4. Nếu maintainer không còn khả năng duy trì
+
+- Tìm receiving owner.
+- Giảm support tier hoặc chuyển preview.
+- Freeze new features.
+- Công bố deprecation.
+- Transfer repository/runbook/access.
+- Retire extension nếu không có owner.
+- Không để production capability orphaned.
+
+## 18. Consumer participation và community governance
+
+### 18.1. Contribution community
 
 Có thể tổ chức:
-
-- Intake review hằng ngày cho incident, blocker và request mới.
-- Weekly triage cho feature, improvement và contribution.
-- Monthly/quarterly planning để xem nhu cầu liên team và capacity.
-
-Cadence cần phù hợp volume. Request critical không chờ buổi review định kỳ.
-
-### 6.3. Duplicate và related requests
-
-Nếu nhiều team yêu cầu cùng một capability, liên kết chúng vào một parent initiative hoặc problem record. Giữ lại các requester/cohort liên quan để đo độ phổ biến và thông báo khi có tiến triển. Không đóng duplicate mà mất dấu nhu cầu của nhóm gửi.
-
-### 6.4. Thiếu thông tin
-
-Yêu cầu bổ sung thông tin cụ thể, nêu lý do và trạng thái `needs_information`. Không để request ở trạng thái pending không có owner hoặc thời hạn phản hồi.
-
-### 6.5. Chuyển tuyến
-
-Nếu vấn đề thuộc cloud provider, network, identity hoặc security team, tạo handoff có context và giữ một coordinator cho đến khi nhóm nhận xác nhận. Người gửi không nên phải kể lại toàn bộ câu chuyện từ đầu.
-
-## 7. Vòng đời và trạng thái request
-
-Một state model rõ giúp người gửi hiểu yêu cầu đang ở đâu và platform team có thể đo lead time.
-
-### 7.1. Trạng thái tham khảo
-
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `submitted` | Request đã được gửi và có ID |
-| `triage` | Đang phân loại, xác định owner và scope |
-| `needs_information` | Chờ người gửi bổ sung thông tin |
-| `discovery` | Đang xác minh vấn đề, user need và lựa chọn giải pháp |
-| `accepted` | Đã được đưa vào phạm vi công việc có owner |
-| `planned` | Đã có vị trí dự kiến trong roadmap/backlog |
-| `in_progress` | Đang thiết kế hoặc triển khai |
-| `review` | Đang qua design, security, code hoặc acceptance review |
-| `released` | Capability đã phát hành theo phạm vi công bố |
-| `monitoring` | Đang theo dõi adoption, lỗi và phản hồi sau release |
-| `completed` | Tiêu chí hoàn tất và follow-up đã đạt |
-| `declined` | Không thực hiện, có lý do và hướng thay thế nếu có |
-| `withdrawn` | Người gửi rút yêu cầu |
-| `deferred` | Hoãn đến điều kiện hoặc thời điểm xem xét sau |
-
-### 7.2. Trạng thái không phải cam kết lịch phát hành
-
-`accepted` nghĩa là yêu cầu được chấp nhận để xử lý hoặc discovery theo phạm vi đã nêu. Nó không mặc nhiên có nghĩa đã được xếp lịch release. `planned` có thể chỉ là cửa sổ dự kiến và cần được cập nhật nếu roadmap thay đổi.
-
-### 7.3. Mỗi trạng thái cần có owner và next action
-
-Ví dụ `needs_information` phải nêu câu hỏi cần trả lời; `review` phải nêu nhóm reviewer; `deferred` phải có trigger hoặc thời điểm xem xét lại. Không dùng trạng thái như nhãn trang trí.
-
-### 7.4. Audit trail
-
-Lưu người thay đổi trạng thái, timestamp, lý do, quyết định và liên kết tài liệu. Với yêu cầu security hoặc policy, cần lưu review evidence theo retention policy.
-
-## 8. Đánh giá tác động và ưu tiên
-
-Không thể triển khai mọi yêu cầu. Ưu tiên cần phản ánh tác động lên developer, độ rộng ảnh hưởng, rủi ro, chiến lược nền tảng và effort duy trì.
-
-### 8.1. Các tiêu chí đánh giá
-
-- **Reach:** số team, service hoặc journey bị ảnh hưởng.
-- **Frequency:** vấn đề xảy ra thường xuyên hay chỉ một lần.
-- **Severity:** mức độ chặn công việc, ảnh hưởng production hoặc security.
-- **Developer impact:** thời gian, thao tác thủ công, context switching và frustration.
-- **Strategic fit:** có hỗ trợ golden path, platform capability hoặc mục tiêu roadmap không.
-- **Risk reduction:** giảm misconfiguration, security exposure hoặc operational toil.
-- **Cost impact:** chi phí xây dựng, vận hành và resource usage.
-- **Effort/complexity:** engineering effort, dependency và migration burden.
-- **Maintenance ownership:** ai sẽ hỗ trợ và cập nhật sau release.
-- **Evidence confidence:** dữ liệu đủ mạnh hay mới là giả thuyết từ một request.
-
-### 8.2. Ma trận impact/effort
-
-| | Effort thấp | Effort cao |
-|---|---|---|
-| Impact cao | Ưu tiên xử lý sớm nếu dependency sẵn sàng | Discovery/roadmap initiative, chia nhỏ milestone |
-| Impact thấp | Có thể đưa vào maintenance batch | Hoãn, từ chối hoặc tìm phương án đơn giản hơn |
-
-Ma trận giúp thảo luận nhưng không thay thế security/compliance gate hoặc incident severity.
-
-### 8.3. Dùng scoring có trách nhiệm
-
-Có thể dùng RICE (Reach, Impact, Confidence, Effort) hoặc WSJF như công cụ hỗ trợ so sánh. Điểm số không phải quyết định tự động. Một yêu cầu ít người dùng nhưng xử lý lỗ hổng nghiêm trọng có thể cần ưu tiên cao hơn một feature có reach lớn.
-
-Ví dụ scorecard đơn giản:
-
-| Tiêu chí | Điểm 1–5 | Ghi chú |
-|---|---:|---|
-| Reach | 4 | Nhiều service trong một domain dùng |
-| Impact | 4 | Giảm thao tác cấu hình thủ công |
-| Risk reduction | 3 | Giảm sai cấu hình endpoint |
-| Strategic fit | 4 | Phù hợp roadmap database self-service |
-| Confidence | 3 | Có usage data và một số phỏng vấn |
-| Effort | 3 | Cần provider adapter và catalog changes |
-
-Điểm minh họa cần đi kèm rationale. Không cộng các tiêu chí tùy tiện thành một con số duy nhất nếu trọng số chưa được thống nhất.
-
-### 8.4. Phân biệt urgency và priority
-
-Urgency nói về thời điểm cần hành động; priority phản ánh giá trị tương đối so với công việc khác. Một request có deadline do team tự đặt không tự động trở thành P0. Cần xác minh dependency, business event và impact nếu trễ.
-
-### 8.5. Chọn từ chối cũng là quyết định sản phẩm
-
-Có thể decline nếu yêu cầu chỉ phục vụ một use case rất riêng, làm tăng complexity không tương xứng, vi phạm guardrail hoặc đã có cách giải quyết phù hợp. Cần giải thích rationale và đưa lựa chọn thay thế hoặc điều kiện để xem xét lại.
-
-## 9. Quản lý capacity và cam kết roadmap
-
-Ưu tiên không có ý nghĩa nếu không liên kết với năng lực thực hiện. Platform team cần cân bằng feature work, reliability, security, support và maintenance.
-
-### 9.1. Phân bổ capacity
-
-Một mô hình minh họa:
-
-| Work type | Phần capacity tham khảo |
-|---|---:|
-| Reliability, security và maintenance | 30% |
-| Roadmap capability | 40% |
-| Consumer contributions và enablement | 20% |
-| Unplanned support/incident buffer | 10% |
-
-Tỷ lệ thực tế tùy maturity và incident load. Đây không phải quota cố định cho mọi tổ chức. Nếu incident tăng, capacity roadmap cần được điều chỉnh công khai.
-
-### 9.2. Không cam kết ngày release quá sớm
-
-Trong discovery, chưa biết đủ dependency và effort. Có thể cam kết ngày phản hồi hoặc thời điểm quyết định tiếp theo trước khi cam kết ngày phát hành. Khi đã có scope, owner và dependency rõ hơn mới đưa vào roadmap.
-
-### 9.3. Roadmap theo outcome
-
-Nhóm yêu cầu liên quan có thể được gom thành initiative, ví dụ “giảm thời gian tạo database” thay vì tạo một ticket riêng cho mỗi option. Roadmap nên mô tả outcome, cohort, metric và milestone.
-
-### 9.4. WIP limits
-
-Giới hạn số initiative đang triển khai giúp giảm context switching và tăng khả năng hoàn tất. Khi vượt WIP limit, team cần hoàn tất hoặc dừng một việc trước khi nhận thêm công việc mới, trừ incident có ưu tiên cao.
-
-### 9.5. Review backlog định kỳ
-
-Đóng hoặc gộp request trùng, cập nhật nhu cầu đã thay đổi, xem lại dependency và xác minh owner. Backlog không nên giữ yêu cầu vô thời hạn chỉ vì chưa ai đưa ra quyết định.
-
-## 10. Các mô hình đóng góp từ nhóm tiêu thụ
-
-Không phải mọi team đều cần hoặc có thể đóng góp code. Operating model nên cung cấp nhiều mức tham gia.
-
-| Mức đóng góp | Việc consumer có thể làm | Vai trò platform team |
-|---|---|---|
-| Feedback | Mô tả vấn đề, nhu cầu và tác động | Triage, discovery, quyết định roadmap |
-| Documentation | Sửa hướng dẫn, ví dụ, FAQ | Review tính chính xác và ownership |
-| Test contribution | Thêm test case, fixture, contract test | Duy trì test architecture và quality gate |
-| Template contribution | Đề xuất hoặc sửa template/profile | Review security, compatibility và support |
-| Plugin/adapter contribution | Bổ sung integration hoặc capability | Review API contract, runtime, permission và lifecycle |
-| Core code contribution | Sửa IDP API, workflow hoặc controller | Kiểm soát architecture, compatibility và release |
-| Domain ownership | Duy trì capability thuộc domain chuyên biệt | Công bố support boundary và governance |
-
-### 10.1. Contribution tiers
-
-Có thể chia thành:
-
-- **Tier 1 — Feedback:** không cần quyền repository; tập trung vào problem statement và evidence.
-- **Tier 2 — Docs/tests:** thay đổi có blast radius thấp, có review và preview rõ.
-- **Tier 3 — Template/plugin:** cần contract, security review, compatibility và owner.
-- **Tier 4 — Core platform:** cần design review, migration plan, rollout/rollback và platform owner approval.
-
-Tier giúp xác định guardrail, không dùng để đánh giá mức độ quan trọng của người đóng góp.
-
-### 10.2. Consumer contribution không chuyển toàn bộ trách nhiệm sang platform team
-
-Nếu team đóng góp một plugin nhưng không thể duy trì nó, hai bên cần thống nhất owner sau release. Có thể platform team nhận ownership, consumer team giữ domain support, hoặc plugin được công bố best-effort. Không merge khi trách nhiệm vận hành chưa rõ.
-
-## 11. Quy trình đề xuất và review thay đổi
-
-Thay đổi lớn nên có design proposal trước khi code. Mục tiêu là phát hiện incompatibility, security issue và maintenance cost sớm.
-
-### 11.1. Khi nào cần RFC/design review?
-
-- Thay đổi public API hoặc resource schema.
-- Thay đổi workflow/state machine hoặc plugin contract.
-- Thêm provider, permission scope hoặc external dependency.
-- Thay đổi default security/cost policy.
-- Tạo capability được nhiều team dùng.
-- Breaking change hoặc migration/deprecation.
-- Thay đổi có ảnh hưởng đến reliability hoặc data ownership.
-
-Thay đổi docs nhỏ hoặc test fixture thường không cần RFC đầy đủ.
-
-### 11.2. Nội dung design proposal
-
-- Problem statement và affected personas.
-- Current behavior và desired outcome.
-- Proposed design và alternatives.
-- API/data model/contract changes.
-- Security, identity, privacy và threat considerations.
-- Cost/capacity impact.
-- Reliability, failure mode và observability.
-- Compatibility, migration và rollback.
-- Ownership, support và lifecycle.
-- Test strategy và acceptance criteria.
-
-### 11.3. Reviewers cần đúng chuyên môn
-
-Không phải mọi thay đổi đều cần tất cả reviewer. Chọn platform architecture owner, capability owner, security, SRE, finance hoặc target-system owner theo tác động. Reviewer cần có thời hạn phản hồi và cơ chế escalation nếu review bị chặn.
-
-### 11.4. Quyết định phải được ghi lại
-
-Ghi decision, rationale, reviewer và điều kiện còn mở. Nếu có ý kiến không đồng thuận, lưu trade-off thay vì chỉ giữ trạng thái “approved”.
-
-## 12. Guardrails chất lượng cho contribution
-
-Contribution cần đáp ứng cùng quality bar như code do platform team viết. Quy trình review nên tương xứng với blast radius và capability tier.
-
-### 12.1. Code và test
-
-- Lint, unit/component và contract tests phù hợp.
-- Integration/E2E test cho các boundary quan trọng.
-- Test negative path, retry, timeout và idempotency khi có side effect.
-- Không giảm coverage hoặc vô hiệu hóa guardrail để làm CI pass.
-- Test có thể chạy lại và không phụ thuộc thứ tự.
-
-### 12.2. API và compatibility
-
-- Contract có schema và version.
-- Backward compatibility được đánh giá.
-- Breaking change có migration/deprecation plan.
-- Error semantics, timeout, retry và idempotency rõ.
-- Feature flag hoặc staged rollout nếu blast radius lớn.
-
-### 12.3. Security và compliance
-
-- Least privilege và workload identity.
-- Secret handling đúng policy, không ghi plaintext vào logs/config.
-- Input validation và authorization phía server.
-- Dependency/artifact scanning, SBOM/provenance/signature theo yêu cầu.
-- Data classification, retention và privacy được xem xét.
-- Threat model cho capability có quyền tạo/sửa/xóa resource.
-
-### 12.4. Documentation và operability
-
-- README/usage guide và example được cập nhật.
-- Runbook, dashboard, alert và support route nếu cần.
-- Owner, lifecycle state và compatibility matrix được khai báo.
-- Metrics đo adoption, success/failure và operational impact.
-- Limitations và unsupported scenarios được nêu rõ.
-
-### 12.5. Definition of Done
-
-Một contribution chỉ hoàn tất khi code được review/merge, test đạt, tài liệu và metadata cập nhật, owner xác nhận, release được công bố và có cách theo dõi sau phát hành. “Merged” không đồng nghĩa “available to consumers” hoặc “supported”.
-
-## 13. Phối hợp và hỗ trợ contributor
-
-Contributor thường không quen codebase hoặc quy trình platform. Hướng dẫn tốt giảm vòng review và giúp nhiều team có thể tham gia an toàn.
-
-### 13.1. Contribution guide
-
-Guide nên giải thích:
-
-- Repository nào nhận loại thay đổi nào.
-- Cách tạo issue/proposal và chọn owner.
-- Local setup và cách chạy test.
-- Code style, branching và pull request template.
-- Review policy và expected response time.
-- Security disclosure và cách xử lý dữ liệu nhạy cảm.
-- Release, changelog và compatibility rules.
-- Cách nhận hỗ trợ và escalation.
-
-### 13.2. Office hours và pairing
-
-Platform team có thể tổ chức office hours, design clinic hoặc pairing session cho thay đổi khó. Đây là cách giảm rào cản cho consumer team nhưng cần ghi lại quyết định vào issue/RFC để tránh kiến thức chỉ tồn tại trong cuộc trò chuyện.
-
-### 13.3. Review feedback có thể hành động
-
-Reviewer nên phân biệt blocker, suggestion và optional improvement. Comment cần chỉ rõ contract/rule bị vi phạm và cách sửa hoặc tài liệu tham khảo. Tránh review theo sở thích cá nhân khi không ảnh hưởng maintainability.
-
-### 13.4. Acknowledge contribution
-
-Ghi nhận contributor trong changelog hoặc release note theo chính sách tổ chức. Quan trọng hơn, thông báo khi thay đổi được phát hành và giải thích nó tác động đến workflow nào.
-
-## 14. Quy trình phát hành và chuyển giao ownership
-
-Sau khi contribution được chấp nhận, cần đưa nó vào release process thống nhất. Một capability mới phải có trạng thái rõ trong catalog và support model.
-
-### 14.1. Trước release
-
-- Xác nhận acceptance criteria.
-- Chạy test và security gates.
-- Kiểm tra compatibility và migration.
-- Cập nhật docs, examples và release notes.
-- Xác định rollout cohort và feature flag.
-- Chuẩn bị dashboard, alert và runbook.
-- Xác nhận owner/support team và escalation.
-
-### 14.2. Rollout
-
-Có thể phát hành cho internal users, preview consumers, một cohort production nhỏ rồi mở rộng. Theo dõi adoption, error rate, latency, cost và support tickets. Dừng rollout khi guardrail vi phạm.
-
-### 14.3. Ownership sau merge
-
-Record capability cần ghi:
-
-- Product/technical owner.
-- Consumer support contact.
-- Supported versions và dependencies.
-- SLO hoặc operating target nếu áp dụng.
-- Security contact và permission scope.
-- Runbook, dashboard và lifecycle dates.
-
-### 14.4. Maintenance budget
-
-Mỗi capability thêm vào đều tạo chi phí bảo trì: dependency update, security patch, compatibility, support và documentation. Roadmap cần tính chi phí vòng đời, không chỉ effort ban đầu.
-
-### 14.5. Khi contributor không còn duy trì
-
-Nếu consumer team đổi ưu tiên hoặc giải thể, cần chuyển ownership, giảm support tier, tìm maintainer mới hoặc deprecate capability. Không để thành phần không owner tiếp tục được dùng như thể được hỗ trợ đầy đủ.
-
-## 15. Giao tiếp trạng thái và kỳ vọng
-
-Minh bạch không chỉ là cập nhật trạng thái ticket. Người gửi cần biết điều gì sẽ xảy ra tiếp theo và khi nào nên quay lại.
-
-### 15.1. Service expectation
-
-Platform team có thể công bố mục tiêu phản hồi tham khảo theo loại yêu cầu:
-
-| Loại | Mục tiêu phản hồi ban đầu tham khảo | Ghi chú |
-|---|---|---|
-| Critical incident | Theo incident on-call policy | Không dùng intake SLA thông thường |
-| High-impact defect | 1 ngày làm việc | Triage và xác định workaround/owner |
-| Standard support | 2 ngày làm việc | Phản hồi hướng dẫn hoặc yêu cầu thêm thông tin |
-| Feature/contribution request | 5 ngày làm việc | Xác nhận scope và next step, chưa phải cam kết delivery |
-| Docs contribution | 3 ngày làm việc | Triage/review sơ bộ |
-
-Các thời hạn chỉ minh họa; cần điều chỉnh theo quy mô và support capacity. Phải phân biệt first response với resolution/delivery.
-
-### 15.2. Nội dung cập nhật
-
-Mỗi cập nhật nên nêu:
-
-- Trạng thái hiện tại.
-- Owner hoặc nhóm đang xử lý.
-- Điều đã biết và điều còn chưa rõ.
-- Việc tiếp theo và người cần hành động.
-- Thời điểm cập nhật kế tiếp.
-- Liên kết RFC, PR, release hoặc workaround nếu có.
-
-### 15.3. Khi hoãn hoặc từ chối
-
-Nêu lý do cụ thể: impact thấp hơn ưu tiên khác, thiếu owner, rủi ro không chấp nhận được, capability đã có, effort duy trì quá lớn hoặc dependency chưa sẵn sàng. Đưa ra lựa chọn khác nếu có.
-
-### 15.4. Khi roadmap thay đổi
-
-Thông báo sớm nếu scope hoặc thời gian dự kiến thay đổi. Không để request ở trạng thái `planned` nhiều tháng mà không có cập nhật.
-
-## 16. Đo lường hiệu quả của intake và contribution model
-
-Metrics giúp phát hiện backlog tắc nghẽn, nhu cầu lặp lại và chất lượng phối hợp. Không nên chỉ tối ưu số lượng request đóng.
-
-| Mục tiêu | Chỉ số gợi ý | Ý nghĩa |
-|---|---|---|
-| Accessibility | Số team gửi request, tỷ lệ request đủ thông tin | Đánh giá khả năng tiếp cận intake |
-| Responsiveness | Time to first response, time to triage | Đánh giá tốc độ tiếp nhận |
-| Flow efficiency | Lead time theo trạng thái, WIP age | Tìm nơi yêu cầu bị chờ |
-| Decision quality | Accepted/declined/deferred mix và lý do | Hiểu nhu cầu và lựa chọn sản phẩm |
-| Consumer impact | Số team/service hưởng lợi, workflow cải thiện | Đánh giá phạm vi tác động |
-| Contribution health | Số consumer contributors, PR cycle time, review rounds | Đánh giá khả năng tham gia |
-| Quality | Post-release defect, rollback, incident | Đánh giá chất lượng thay đổi |
-| Sustainability | Capability không owner, maintenance backlog, stale dependency | Đánh giá khả năng duy trì |
-| Feedback loop | Tỷ lệ request có update/decision và satisfaction | Đánh giá minh bạch và niềm tin |
-
-### 16.1. Đo lead time theo trạng thái
-
-Tách thời gian chờ triage, discovery, approval, implementation, review và release. Tổng lead time cho biết trải nghiệm; breakdown chỉ ra phần có thể cải thiện. Không loại bỏ thời gian chờ requester hoặc reviewer mà không nêu rõ.
-
-### 16.2. Đo demand signal
-
-Theo dõi yêu cầu trùng, số team đề cập cùng một vấn đề, loại capability được yêu cầu và các workaround phổ biến. Một yêu cầu đơn lẻ có thể đại diện cho một use case chiến lược; tần suất không phải tiêu chí duy nhất.
-
-### 16.3. Đo contributor experience
-
-Hỏi contributor về độ rõ của guide, tốc độ review, khả năng chạy test, chất lượng feedback và mức độ hiểu ownership sau merge. Nếu contribution quá khó, platform team có thể cải thiện SDK, template repository hoặc preview environment.
-
-### 16.4. Tránh gaming metrics
-
-Không đặt mục tiêu “đóng 90% request” mà không phân biệt chất lượng. Điều đó có thể khiến team decline nhanh hoặc đóng ticket khi chưa giải quyết vấn đề. Kết hợp flow metrics với consumer outcome, post-release quality và feedback.
-
-## 17. Ví dụ end-to-end: consumer team đóng góp plugin database
-
-Giả sử ba nhóm phát triển muốn có plugin PostgreSQL hỗ trợ read replica. Họ hiện tự tạo replica và cập nhật connection string thủ công, dẫn đến cấu hình không đồng nhất.
-
-### 17.1. Intake và discovery
-
-Một team gửi contribution request với service IDs, workflow hiện tại, tác động và desired outcome. Intake owner liên kết hai yêu cầu tương tự từ các team khác. Platform team xác nhận đây là nhu cầu dùng chung và tạo discovery item.
-
-### 17.2. Đánh giá
-
-Nhóm đánh giá reach, risk reduction, cost, provider API support, policy và maintenance. Security reviewer xem xét workload identity và quyền read-only. SRE xem xét failover, monitoring và operational burden. Capability owner xác định có thể đưa vào roadmap.
-
-### 17.3. Thống nhất contribution model
-
-Consumer team đề xuất implementation adapter và contract tests. Platform team sở hữu plugin runtime, API contract và release; consumer team đóng góp code và duy trì provider-specific test fixtures trong thời gian đã thỏa thuận.
-
-### 17.4. RFC và triển khai
-
-RFC mô tả profile, endpoint read-only, resource mapping, quota/cost impact, failure mode và migration. Sau design review, contributor mở PR. CI chạy unit, contract, sandbox integration và security checks.
-
-### 17.5. Release và đo lường
-
-Plugin được phát hành preview cho ba team. Platform team theo dõi provisioning success, read endpoint usage, configuration drift, support tickets và actual cost. Developer được hỏi về độ rõ của profile và mức độ dễ sử dụng.
-
-### 17.6. Hoàn tất và ownership
-
-Sau khi acceptance criteria đạt, plugin chuyển sang supported theo support contract đã công bố. Catalog ghi owner, compatibility, runbook và lifecycle. Consumer teams nhận thông báo và migration guide. Nếu plugin không có maintainer sau này, operating model có đường chuyển ownership hoặc deprecate.
-
-## 18. Những sai lầm thường gặp
-
-- **Nhận yêu cầu qua nhiều kênh nhưng không có record chính:** mất ngữ cảnh và khó đo lead time. Tạo một intake record và liên kết các kênh phụ.
-- **Đưa mọi thứ vào feature backlog:** incident và support bị xử lý chậm. Phân loại trước khi ưu tiên.
-- **Hỏi giải pháp mà không hiểu vấn đề:** xây capability chỉ phục vụ một cách làm. Thu thập problem statement và desired outcome.
-- **Để request không có owner:** người gửi không biết liên hệ ai. Gán intake owner và capability owner.
-- **Xem accepted là đã lên lịch:** tạo kỳ vọng release sai. Phân biệt accepted, planned và committed.
-- **Ưu tiên theo người gửi lớn tiếng nhất:** bỏ qua tác động toàn nền tảng. Dùng evidence, reach, risk và strategy.
-- **Dùng scoring như quyết định tự động:** điểm số che các constraint quan trọng. Giữ rationale và human review.
-- **Nhận PR trước khi thống nhất design:** tăng rework và tranh luận muộn. Dùng RFC cho thay đổi có blast radius.
-- **Merge code không có maintainer:** tạo capability không được hỗ trợ. Yêu cầu ownership trước release.
-- **Chỉ review code:** bỏ sót security, docs, operability và migration. Dùng definition of done đầy đủ.
-- **Không hỗ trợ contributor:** chỉ platform team mới có thể thay đổi. Cung cấp guide, test harness và office hours.
-- **Không phản hồi khi decline/defer:** làm giảm niềm tin. Giải thích lý do và next option.
-- **Đo số ticket đóng:** khuyến khích đóng nhanh hơn giải quyết tốt. Đo outcome và quality sau release.
-- **Không review capability sau phát hành:** dependency stale và support burden tích tụ. Có periodic lifecycle review.
-
-## 19. Checklist quản lý yêu cầu đóng góp từ nhóm dùng nền tảng
-
-Trước khi vận hành intake model, hãy xác nhận:
-
-- [ ] Phạm vi ownership của IDP và các nhóm dependency được công bố.
-- [ ] Có một điểm vào chính và liên kết từ các kênh phụ.
-- [ ] Taxonomy phân biệt incident, defect, support, feature, improvement, contribution và security report.
-- [ ] Form thu thập problem, context, affected users, impact, workaround và desired outcome.
-- [ ] Không yêu cầu secret hoặc dữ liệu nhạy cảm trong intake.
-- [ ] Request có ID, requester, consumer owner và intake owner.
-- [ ] Duplicate/related requests được liên kết mà không mất dấu requester.
-- [ ] Triage có cadence và đường xử lý khẩn cấp riêng.
-- [ ] State model có owner, next action và audit trail.
-- [ ] Acceptance criteria có thể kiểm chứng.
-- [ ] Prioritization xem reach, frequency, impact, risk, strategic fit, effort và maintenance.
-- [ ] Urgency được phân biệt với priority.
-- [ ] Backlog và WIP được review định kỳ; request stale được xử lý.
-- [ ] Roadmap cam kết outcome và cập nhật khi thay đổi.
-- [ ] Có nhiều contribution tiers cho feedback, docs, tests, template, plugin và core.
-- [ ] RFC/design review được yêu cầu tương xứng với blast radius.
-- [ ] Quality gates gồm tests, compatibility, security, docs và operability.
-- [ ] Contribution có owner/support model trước khi phát hành.
-- [ ] Rollout có cohort, monitoring, rollback và feedback path.
-- [ ] Consumer được thông báo về trạng thái, quyết định và release.
-- [ ] Metrics đo responsiveness, flow, consumer impact, quality và sustainability.
-- [ ] Contributor feedback được dùng để cải thiện guide, SDK và review process.
-
-Quản lý yêu cầu đóng góp từ nhóm dùng nền tảng giúp IDP phát triển theo nhu cầu thực tế mà vẫn giữ được định hướng sản phẩm và trách nhiệm vận hành. Một intake thống nhất, taxonomy rõ, triage có owner, ưu tiên dựa trên impact và nhiều mức đóng góp giúp các team tham gia hiệu quả. Khi design review, quality gates, ownership, release communication và lifecycle được nối thành một quy trình liên tục, đóng góp từ consumer có thể mở rộng năng lực nền tảng mà không tạo thêm capability thiếu người duy trì hoặc làm suy yếu độ tin cậy chung.
+- Office hours.
+- Design clinics.
+- Community backlog review.
+- Contributor guide.
+- Demo days.
+- Release notes.
+- Maintainer rotation.
+- Working groups theo capability domain.
+
+### 18.2. Transparent decisions
+
+Mỗi proposal nên có:
+- Status.
+- Decision owner.
+- Rationale.
+- Reviewers.
+- Dependencies.
+- Expected next step.
+- Target review date.
+- Release link khi hoàn tất.
+
+### 18.3. Recognition
+
+Ghi nhận:
+- Contributor/team.
+- Problem solved.
+- Consumer adoption.
+- Docs/test quality.
+- Maintenance ownership.
+- Follow-up impact.
+
+Recognition không thay thế funding hoặc maintainer commitment.
+
+### 18.4. Avoid contribution gatekeeping
+
+Review phải dựa trên contract, quality và risk. Cung cấp docs, examples và sandbox để consumer có thể đóng góp. Giải thích rõ khi từ chối; không để tiêu chuẩn review thay đổi tùy contributor.
+
+## 19. Từ chối, defer và redirect một contribution
+
+### 19.1. Lý do từ chối có thể gồm
+
+- Ngoài product scope.
+- Chỉ phục vụ một use case không phù hợp extension model.
+- Có giải pháp hiện tại.
+- Trùng proposal khác.
+- Security/risk không thể chấp nhận.
+- Không có maintainer hoặc capacity.
+- Maintenance cost vượt value.
+- Thay đổi phá contract không có migration.
+- Consumer cần application-owned customization.
+
+### 19.2. Một quyết định từ chối tốt
+
+Thông báo cần:
+- Trạng thái và decision owner.
+- Lý do cụ thể.
+- Evidence/risk nếu có thể chia sẻ.
+- Alternative/workaround.
+- Cách điều chỉnh proposal.
+- Review date nếu deferred.
+- Link tới docs/extension point.
+
+### 19.3. Không giữ request ở trạng thái chờ vô hạn
+
+Deferred request cần:
+- Backlog owner.
+- Revisit date hoặc trigger.
+- Priority context.
+- Dependency.
+- Consumer update.
+
+Nếu không còn phù hợp, close với rationale.
+
+## 20. Contribution metrics và program health
+
+### 20.1. Intake and flow
+
+- Request volume by type.
+- Time to first triage.
+- Time in NEEDS_INFORMATION.
+- Acceptance/defer/rejection rate.
+- Time from accepted to first review.
+- Contribution lead time.
+- Review wait time.
+- Queue age.
+
+### 20.2. Quality and sustainability
+
+- Change failure rate.
+- Revert/rollback rate.
+- Security findings.
+- Defects after release.
+- Documentation completeness.
+- Maintainer coverage.
+- Orphaned contribution count.
+- Maintenance hours.
+- Dependency update lag.
+- Support tickets per contribution.
+
+### 20.3. Adoption and value
+
+- Number of consuming teams.
+- Active consumers.
+- Adoption after release.
+- Reuse across domains.
+- Developer time saved.
+- Manual steps removed.
+- Incident reduction.
+- Satisfaction of contributors/consumers.
+
+### 20.4. Fairness and community health
+
+- Contributor diversity across teams.
+- First-time contributor success.
+- Review response time by team.
+- Proposal outcomes transparency.
+- Contribution abandonment rate.
+- Recognition and repeat contributions.
+
+### 20.5. Không tối ưu số lượng PR
+
+Nhiều PR không chứng minh platform tốt hơn. Đo giá trị, adoption, quality, maintenance cost và developer outcomes. Một contribution lớn có thể có impact cao hơn nhiều docs-only changes.
+
+## 21. Anti-patterns trong quản lý contributions
+
+| Anti-pattern | Hậu quả | Cách khắc phục |
+| --- | --- | --- |
+| Mọi request đều thành ticket cho platform team | Bottleneck | Contribution paths và extension points |
+| Merge vì consumer đã viết code | Nợ maintenance/security | Product fit và quality gates |
+| Không có maintainer sau merge | Capability orphaned | No owner, no merge |
+| Custom one-off được đưa vào core | Platform complexity tăng | Extension hoặc app-owned solution |
+| Contributor tự release production | Risk và compatibility issues | Maintainer/release authority |
+| RFC cho mọi typo | Process quá nặng | Risk-based governance |
+| Không có RFC cho breaking API | Consumer bị break | Contract review |
+| Review không có SLA/queue visibility | Contributor bỏ cuộc | Review ownership/cadence |
+| Security review đến cuối | Rework và risk | Early threat/data review |
+| Docs tách khỏi code | Hướng dẫn stale | Docs acceptance gate |
+| Không có sandbox | Consumer thử trên production | Safe test environment |
+| Plugin chạy quyền rộng | Blast radius lớn | Least privilege/isolation |
+| PR merge là kết thúc | Không ai vận hành | Release/maintenance handoff |
+| Không tính maintenance funding | Core team quá tải | Lifecycle cost model |
+| Không công bố lý do reject | Mất trust | Transparent decision |
+| Backlog không có review date | Request bị quên | Named backlog owner |
+| Fork riêng không upstream | Drift và duplicated work | Contribution upstream path |
+| Một maintainer duy nhất | Bus factor | Primary/backup maintainers |
+| Recognition thay funding | Volunteer burnout | Capacity commitment |
+| Chỉ đo PR count | Không thấy value | Outcome/adoption/quality metrics |
+
+## 22. Case study: consumer team đóng góp database template
+
+**Bối cảnh giả định:** Công ty An Phú có 22 application teams dùng IDP. Team-payments cần database template hỗ trợ PostgreSQL extension và migration check. Họ gửi request và đề xuất tự triển khai template.
+
+Các facts ban đầu:
+- 5 teams khác cũng cần migration check.
+- Template hiện tại chỉ tạo database và secret binding.
+- Cloud DB adapter đã hỗ trợ extension đó.
+- Migration check có thể chạy trong CI, không cần quyền production.
+- Team-payments sẵn sàng viết code nhưng không có capacity on-call lâu dài.
+- Platform template owner có thể duy trì nếu contract chuẩn hóa được.
+
+### 22.1. Triage
+
+- Request type: feature + contribution proposal.
+- Shared value: 6 teams.
+- Risk: medium; CI validation, không thay production DB engine.
+- Scope: template and CI workflow.
+- Dependencies: database offering contract và CI runner.
+- Maintainer candidate: platform template owner.
+- Contributor: team-payments.
+
+### 22.2. Proposal
+
+RFC xác định:
+- Input: database engine/version, migration directory.
+- Output: CI migration validation result.
+- No production credentials.
+- Test DB ephemeral.
+- Timeout/resource limit.
+- Error report không chứa data nhạy cảm.
+- Supported framework/version matrix.
+- Rollback/disable flag.
+- Maintainer và support route.
+
+### 22.3. Delivery
+
+1. Platform owner chấp nhận proposal.
+2. Team-payments implement trong branch.
+3. Maintainer review contract và code.
+4. Security review xác nhận CI không dùng production secret.
+5. Contract tests chạy với representative repositories.
+6. Docs và examples được cập nhật.
+7. Preview cho 2 teams.
+8. Theo dõi failure/latency và feedback.
+9. Publish template version mới.
+10. Platform owner nhận maintenance; team-payments được ghi nhận contributor.
+
+### 22.4. Kết quả
+
+- 6 teams có migration validation theo cùng contract.
+- Developer phát hiện schema issues trước deployment.
+- Không tạo thêm production permission.
+- Platform giữ ownership và release control.
+- Contribution có maintainer, docs và lifecycle.
+
+### 22.5. Nếu chỉ team-payments cần
+
+Có thể giữ migration check trong repository của payments như application-owned extension. Không nhất thiết đưa mọi use case vào core platform.
+
+## 23. Bài tập thực hành: mở contribution program
+
+**Bối cảnh giả định:** IDP có 40 consumer teams và 5 platform capabilities. Consumer teams gửi 60 requests trong một quý:
+- 15 docs/template issues.
+- 12 provider integration requests.
+- 10 feature requests.
+- 8 bug reports.
+- 5 security reports.
+- 6 custom one-off requests.
+- 4 requests chưa rõ loại.
+
+Hiện trạng:
+- Không có intake taxonomy.
+- Platform team có 2 maintainers.
+- Một plugin được merge nhưng không có owner.
+- Nhiều request trùng nhau.
+- Security reports gửi vào public issue tracker.
+- Consumer muốn tự release template.
+- Backlog không có review date.
+
+### 23.1. Nhiệm vụ
+
+1. Phân loại 60 requests theo intake route.
+2. Thiết kế contribution request template.
+3. Xác định incident, bug, feature, security và contribution flows.
+4. Xây scoring/prioritization model.
+5. Chọn shared requests để discovery.
+6. Xác định extension points cho custom needs.
+7. Chỉ định product/capability/integration owners.
+8. Thiết kế maintainer/backup coverage.
+9. Viết RFC cho provider integration có thay đổi IAM.
+10. Định nghĩa low/medium/high/critical review gates.
+11. Xây acceptance checklist và release workflow.
+12. Xác định ai có quyền merge và release.
+13. Tạo maintenance/funding model.
+14. Thiết kế deferred/rejected response.
+15. Đưa security report sang restricted channel.
+16. Xây dashboard contribution metrics.
+17. Lập 90-day rollout plan.
+
+### 23.2. Gợi ý hướng giải
+
+- 5 security reports phải chuyển ngay sang restricted security process; nếu đang có exploit/impact thì incident response.
+- 8 bug reports cần reproduce và kiểm tra contract.
+- Docs/template issues có thể đi theo lightweight review.
+- Provider integrations cần integration owner và system/security review theo risk.
+- Feature requests được gom duplicate, đánh giá shared value và đưa discovery.
+- Custom one-off chuyển sang extension/app-owned path nếu không phù hợp core.
+- Plugin không owner phải dừng promotion hoặc tìm maintainer.
+- Consumer không tự release core template; họ có thể đề xuất hoặc publish extension theo governance.
+- Backlog cần owner, state, rationale và revisit date.
+- 90-day rollout nên bắt đầu bằng intake taxonomy, maintainer coverage, contribution guide, security route và pilot.
+
+## 24. Checklist quản lý consumer contributions
+
+| Câu hỏi | Bằng chứng cần có |
+| --- | --- |
+| Request type được phân biệt? | Intake taxonomy |
+| Incident/security có route riêng? | Incident/security channels |
+| Consumer biết entry point? | Portal/contribution guide |
+| Request template có đủ context? | Required fields |
+| Sensitive evidence được bảo vệ? | Upload/data policy |
+| Duplicate được phát hiện? | Search/linked issues |
+| Product/capability owner rõ? | Ownership registry |
+| Shared value được đánh giá? | Consumer evidence |
+| One-off có alternative? | Extension/custom path |
+| Prioritization minh bạch? | Decision rationale |
+| Accepted request có maintainer? | Named owner/backup |
+| RFC cần thiết theo risk? | Review policy |
+| Security/data/network review đúng scope? | Review evidence |
+| Contract/compatibility được ghi? | API/template/schema docs |
+| Tests và quality gates đạt? | CI/check results |
+| Documentation được cập nhật? | Docs PR/examples |
+| Merge/release authority rõ? | Branch/release policy |
+| Rollout/rollback có kế hoạch? | Release record |
+| Consumer pilot/acceptance có? | Pilot feedback |
+| Support route được công bố? | Catalog/runbook |
+| Maintenance funding/capacity có? | Capacity/budget plan |
+| Contribution lifecycle rõ? | Version/deprecation |
+| Rejected/deferred request có rationale? | Decision record |
+| Backlog có review date? | Backlog ownership |
+| Maintainer backup có? | Maintainer roster |
+| Metrics được theo dõi? | Contribution dashboard |
+| Recognition có? | Release notes/community |
+| Post-release review có? | Adoption/quality evidence |
+
+## 25. Ghi nhớ
+
+- Consumer teams là nguồn discovery và contribution quan trọng vì họ hiểu developer friction trong công việc thật.
+- Phân biệt incident, bug, support question, feature request, contribution proposal, security report và policy exception; mỗi loại cần intake route riêng.
+- Contribution có thể là template, plugin, integration, workflow, policy, docs, tests hoặc migration tool.
+- Product owner giữ product direction; capability/integration owners giữ contract và operational quality; contributor không tự có quyền merge/release.
+- Đánh giá shared value, reuse, strategic fit, risk, effort và maintenance cost. Custom one-off có thể đi theo extension hoặc application-owned path.
+- Mỗi contribution cần maintainer/backup, support route, acceptance criteria, version và lifecycle; **no owner, no merge** cho thay đổi cần vận hành.
+- RFC và review depth phải theo blast radius. Identity, secrets, network, data và production policy cần security/domain review.
+- Quality gates bao gồm tests, compatibility, security scanning, documentation, observability, runbook và rollout/rollback.
+- Merge chỉ là một bước; release, adoption, maintenance và support handoff mới hoàn tất contribution lifecycle.
+- Công bố lý do accept/defer/reject, decision owner và review date để giữ niềm tin consumer.
+- Funding phải tính maintenance, support, security patches và provider changes, không chỉ effort viết code.
+- Đo lead time, adoption, quality, maintenance burden và developer outcomes; không tối ưu số lượng pull requests.
+- Contribution program bền vững giúp consumer tham gia xây platform trong các boundary rõ, trong khi platform vẫn giữ chất lượng, consistency và product accountability.
+
+**Câu hỏi tự kiểm tra:** Một consumer team gửi pull request thêm custom database workflow mà chỉ họ dùng, workflow yêu cầu quyền production rộng và không có maintainer sau merge. Bạn sẽ phân loại, triage, quyết định core hay extension, yêu cầu review nào và điều kiện nào phải đạt trước khi chấp nhận?

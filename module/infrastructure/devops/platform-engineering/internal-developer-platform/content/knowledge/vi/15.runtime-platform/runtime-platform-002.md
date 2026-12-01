@@ -1,749 +1,835 @@
 # Ánh xạ nhu cầu ứng dụng với container, máy ảo hoặc dịch vụ được quản lý
 
-Một Internal Developer Platform (IDP) cần giúp nhóm phát triển chọn cách chạy ứng dụng phù hợp mà không buộc họ phải tự giải quyết mọi chi tiết hạ tầng. Một service có thể chạy trong container trên Kubernetes, trong máy ảo (VM), trên nền tảng ứng dụng được quản lý hoặc bằng cách kết hợp nhiều mô hình. Mỗi lựa chọn tạo ra ranh giới bảo mật, cách mở rộng, trách nhiệm vận hành và cấu trúc chi phí khác nhau.
+## 1. Bắt đầu từ nhu cầu ứng dụng, không bắt đầu từ tên công nghệ
 
-Không có một mô hình runtime tối ưu cho mọi workload. API stateless cần scale nhanh có thể phù hợp với container; ứng dụng cũ phụ thuộc hệ điều hành hoặc kernel riêng có thể cần VM; database, queue hoặc object storage thường phù hợp với dịch vụ được quản lý nếu yêu cầu về dữ liệu, mạng và nhà cung cấp cho phép. Một hệ thống thực tế thường kết hợp các mô hình này.
+Trong một **Internal Developer Platform (IDP)**, developer muốn tạo dịch vụ, tác vụ nền, công việc theo lịch hoặc kho dữ liệu với những yêu cầu rõ ràng: phản hồi request đúng thời hạn, xử lý message không trùng, giữ dữ liệu an toàn và vận hành được ở môi trường đã chọn. Người dùng không nhất thiết muốn tự chọn cluster, máy ảo, network subnet, image host hay quy trình vá hệ điều hành.
 
-Trong DEVOPS_INTERNAL_DEVELOPER_PLATFORM, platform team nên chuyển các nhu cầu ứng dụng thành những runtime profile có hợp đồng rõ ràng. Developer khai báo đặc tính workload và chọn profile được hỗ trợ; platform áp dụng baseline về bảo mật, mạng, quan sát, backup, triển khai và chi phí. Nhóm ứng dụng vẫn chịu trách nhiệm về mã nguồn, dữ liệu và hành vi nghiệp vụ; platform cung cấp đường chạy được chuẩn hóa và vận hành nhất quán.
+**Bài toán của runtime platform** là biến các yêu cầu đó thành một lựa chọn triển khai hợp lý: chạy ứng dụng trong container được điều phối, trên máy ảo (VM) hoặc trên một dịch vụ thực thi/quản lý do nhà cung cấp vận hành. Đây là một phần của việc thiết kế Internal Developer Platform như **sản phẩm nội bộ**: tập trung trải nghiệm developer vào ý định của workload, còn đội nền tảng xây dựng golden paths, guardrails, API tự phục vụ, service catalog và khả năng quan sát.
 
-## 1. Bắt đầu từ đặc tính workload
+Ví dụ, một tổ chức cần triển khai:
 
-Chọn runtime bằng tên công nghệ trước khi hiểu workload thường dẫn đến cấu hình không phù hợp. Cần mô tả ứng dụng theo các thuộc tính ảnh hưởng trực tiếp đến cách triển khai.
+- `orders-api`: HTTP API stateless, triển khai thường xuyên, phụ thuộc database và đòi hỏi độ trễ có thể dự đoán.
+- `payment-events-worker`: consumer bất đồng bộ với queue, tự mở rộng theo backlog, có logic idempotency và dead-letter.
+- `daily-reconciliation`: công việc đối soát chạy theo lịch, có deadline, dùng nhiều CPU trong khoảng ngắn.
+- `legacy-reporting`: ứng dụng cũ chỉ hỗ trợ một phiên bản hệ điều hành, thư viện native và license theo máy.
+- PostgreSQL hoặc message broker dùng chung: cần backup, replication, bản vá, khả năng phục hồi và người vận hành có năng lực.
 
-Các câu hỏi ban đầu:
+Đưa mọi thứ lên Kubernetes vì “đã có cluster”, hoặc mặc định chọn VM vì “đội ứng dụng quen SSH”, đều bỏ qua hợp đồng thực thi và tổng chi phí vận hành. Ngược lại, dùng dịch vụ managed cho mọi việc cũng không luôn khả thi nếu workload có yêu cầu về kernel, runtime, mạng hoặc dữ liệu đặc thù.
 
-- Ứng dụng là API, worker nền, web frontend, batch job, database hay thành phần hạ tầng?
-- Process có thể khởi động và dừng nhanh không?
-- Ứng dụng có lưu state trên local disk hoặc phụ thuộc vào session trong bộ nhớ không?
-- Cần hệ điều hành, kernel, driver hoặc package native đặc biệt không?
-- Có yêu cầu quyền quản trị OS hoặc privileged execution không?
-- Tải có ổn định, tăng đột biến hay chạy theo lịch?
-- Cần scale ngang, scale dọc hay cả hai?
-- Dữ liệu có cần lưu bền vững, backup, replication hoặc retention dài hạn không?
-- Có yêu cầu latency, throughput, availability hoặc recovery time cụ thể không?
-- Dữ liệu có phân loại nhạy cảm, yêu cầu residency hoặc kiểm soát truy cập đặc biệt không?
-- Team có đủ năng lực vận hành OS, cluster, database và patching không?
-- Có phụ thuộc vào dịch vụ hoặc API riêng của một cloud provider không?
+**Nguyên tắc trọng tâm:** chọn mô hình chạy từ **ràng buộc bắt buộc → nhu cầu phi chức năng → trách nhiệm vận hành → bằng chứng thử nghiệm**. Không chọn công nghệ chỉ từ sở thích của người xây platform.
 
-### 1.1. Workload profile
+### Mục tiêu học tập
 
-Một workload profile là bản mô tả có cấu trúc để platform quyết định runtime và các guardrail tương ứng.
+Sau bài học, bạn có thể:
 
-| Thuộc tính | Ví dụ giá trị | Ảnh hưởng đến runtime |
-|---|---|---|
-| Workload type | HTTP API, worker, batch, database | Xác định cách chạy, scale và health check |
-| Execution duration | ngắn, liên tục, theo lịch | Ảnh hưởng đến container, job hoặc serverless |
-| State model | stateless, session, persistent state | Quyết định storage và placement |
-| Resource pattern | CPU-bound, memory-bound, IO-bound | Chọn size và scaling signal |
-| OS dependency | Linux, Windows, custom kernel | Có thể cần VM hoặc runtime đặc biệt |
-| Isolation level | standard, elevated, dedicated | Ảnh hưởng đến node, VM và tenancy |
-| Availability | single zone, multi-zone | Quyết định topology và failover |
-| Data class | public, internal, confidential, regulated | Quyết định network, encryption và provider |
-| Traffic pattern | steady, bursty, scheduled | Chọn autoscaling hoặc scale-to-zero |
-| Operations capability | platform-managed, team-managed | Phân chia trách nhiệm vận hành |
+1. Phân biệt container, VM và các dạng dịch vụ được quản lý về **ranh giới trách nhiệm**, không chỉ về kiểu đóng gói.
+2. Thu thập yêu cầu workload đủ để chọn runtime và ghi rõ các yếu tố chưa biết.
+3. Xây quy trình ra quyết định có hard constraints, đánh đổi, review và ngoại lệ.
+4. Ánh xạ HTTP service, queue worker, scheduled job, ứng dụng legacy và dữ liệu có trạng thái vào các golden paths phù hợp.
+5. Thiết kế hợp đồng API và catalog hiển thị ý định, placement, policy và trạng thái thực tế.
+6. Thử nghiệm, ước lượng chi phí, theo dõi SLO và tái đánh giá khi nhu cầu thay đổi.
 
-Profile cần được xác nhận với owner và kiến trúc ứng dụng. Các giá trị như latency hoặc availability không nên được chọn theo cảm tính; chúng cần xuất phát từ yêu cầu sản phẩm và được chuyển thành cấu hình có thể kiểm tra.
+## 2. Phân biệt lớp đóng gói, lớp thực thi và mức độ managed
 
-## 2. Ba mô hình runtime chính
+Từ “container”, “máy ảo” và “managed service” thường xuất hiện trong một danh sách lựa chọn, nhưng **chúng không phải ba nhóm loại trừ nhau**.
 
-### 2.1. Container
+- **Container** là cách đóng gói tiến trình và dependency; container vẫn cần chạy trên host (có thể là VM). Container có thể chạy dưới một orchestration cluster do tổ chức vận hành hoặc trong dịch vụ container managed.
+- **VM** cung cấp môi trường hệ điều hành/compute ảo hóa. VM có thể chạy ứng dụng trực tiếp, chạy container runtime, hoặc là worker node của Kubernetes.
+- **Managed service** mô tả **phần trách nhiệm do nhà cung cấp hoặc đội platform nhận vận hành**. Ví dụ managed container runtime, application hosting, function-as-a-service, managed database, managed queue và Kubernetes control plane được quản lý có các ranh giới trách nhiệm khác nhau.
 
-Container đóng gói ứng dụng cùng runtime và dependency ở cấp user space, sau đó chạy các process dùng chung kernel của host. Container image tạo ra artifact nhất quán giữa build và runtime, giúp triển khai nhanh và hỗ trợ scale theo workload.
+Vì vậy một workload có thể đồng thời là **containerized application chạy trên managed container service**, còn một database managed vẫn được xây trên tài nguyên tính toán ở tầng dưới mà application team không quản trị trực tiếp.
 
-Container phù hợp khi:
-- Ứng dụng có thể đóng gói thành image.
-- Runtime tương thích với kernel và container engine được platform hỗ trợ.
-- Workload có thể được quản lý qua scheduler hoặc container platform.
-- Nhóm cần deploy thường xuyên và scale theo replica.
-- Các dependency của ứng dụng có thể mô tả trong image hoặc volume/configuration.
+### Bốn trục cần mô tả độc lập
 
-Ưu điểm:
-- Khởi động nhanh hơn VM trong nhiều trường hợp.
-- Mật độ workload cao vì nhiều container chia sẻ kernel.
-- Artifact có thể version, scan, ký và promotion giữa môi trường.
-- Phù hợp với immutable deployment và autoscaling.
-- Tích hợp tốt với orchestration, service discovery và telemetry.
+| Trục | Các giá trị điển hình | Câu hỏi |
+| --- | --- | --- |
+| **Đóng gói** | Container image, VM image, application bundle, function package | Artifact được xây, pin và phát hành thế nào? |
+| **Môi trường tính toán** | VM, container host, Kubernetes, managed execution runtime | Ai kiểm soát OS, process lifecycle và scheduling? |
+| **Mức dịch vụ được quản lý** | Self-managed, managed control plane, managed application runtime, fully managed data service | Ai patch, scale, backup và khôi phục? |
+| **Loại workload** | Online service, worker, scheduled/batch job, stateful data service | Hành vi request, message, lịch và dữ liệu ra sao? |
 
-Giới hạn:
-- Container thông thường không có kernel riêng; isolation phụ thuộc kernel, namespace, cgroup và runtime configuration.
-- Workload cần kernel module, custom driver hoặc quyền OS sâu có thể không phù hợp.
-- Stateful workload cần thiết kế storage, backup và recovery rõ ràng.
-- Scheduler, cluster, network overlay và container runtime vẫn cần vận hành.
-- Một image lớn hoặc process khởi động chậm có thể làm giảm lợi ích scale nhanh.
+Điều này tránh nhầm lẫn quan trọng: **nâng mức managed thường giảm việc vận hành hạ tầng của đội mình nhưng không chuyển trách nhiệm tính đúng đắn ứng dụng, dữ liệu, IAM hay cấu hình bảo mật cho nhà cung cấp**.
 
-Container chia sẻ kernel của host nên mặc định không tạo ranh giới kernel riêng như VM. Cần giới hạn capabilities, chạy non-root, dùng seccomp/AppArmor hoặc cơ chế tương đương, tránh privileged container, quản lý secret và cô lập node cho workload có mức tin cậy khác nhau. Với workload cần boundary mạnh hơn nhưng vẫn muốn giữ image interface, có thể đánh giá dedicated node, sandboxed container runtime hoặc VM-backed container; mỗi lựa chọn cần kiểm tra compatibility và overhead.
+## 3. Bản đồ các lựa chọn runtime thường gặp
 
-### 2.2. Máy ảo (VM)
+| Lựa chọn | Developer cung cấp | Platform/provider đảm nhận | Điểm cần kiểm chứng |
+| --- | --- | --- | --- |
+| **Container orchestrator** (ví dụ Kubernetes) | Image, resource profile, probes, identity, deployment intent | Scheduling, rollout, service routing và cluster services theo hợp đồng | Cluster operations, policy, capacity, network, observability |
+| **Managed container execution** | Container image, entrypoint, service/job config | Tùy sản phẩm: cấp compute, route, scale, patch host | Cold start, execution duration, network, state, quota, region |
+| **VM với image chuẩn** | Application bundle/container và cấu hình cần thiết | Hypervisor/VM provisioning; tổ chức thường giữ trách nhiệm guest OS và app | OS patch, hardening, reboot, backup, autoscaling, agent |
+| **Managed application/PaaS** | Code hoặc artifact, runtime config | Build/run/route/scale theo capability dịch vụ | Runtime version, file system, connection limits, portability |
+| **Functions/event execution** | Handler, dependencies, event binding | Runtime scheduling/invocation theo platform | Timeout, cold start, concurrency, delivery/retry semantics |
+| **Managed database/queue/cache** | Schema, client config, data policy, capacity tier | Một phần hoặc phần lớn engine vận hành, patch/backup/replication theo gói dịch vụ | Data ownership, HA/DR, access, migration, quotas, restore |
+| **Specialized VM/host** | Native binary, OS/driver và application lifecycle | VM/host orchestration, network/backup tùy ranh giới | Kernel/driver/licensing và kỹ năng vận hành |
 
-VM mô phỏng hoặc ảo hóa phần cứng để chạy một hệ điều hành khách riêng. Hypervisor phân chia CPU, memory, storage và network giữa các VM. Mỗi VM có kernel riêng và ranh giới isolation khác với container chia sẻ kernel.
+Các tên ở bảng là **nhóm khả năng**, không phải cam kết sản phẩm. Một managed container service có thể hỗ trợ job dài, một dịch vụ khác có giới hạn thời gian; một PaaS có thể cho cấu hình private networking, dịch vụ khác không. Quyết định cuối phải dựa trên feature/region/version và điều kiện hợp đồng của nhà cung cấp đang được tổ chức phê duyệt.
 
-VM phù hợp khi:
-- Ứng dụng cần OS hoặc kernel cụ thể.
-- Có dependency legacy khó đóng gói thành container.
-- Cần cài agent, driver hoặc phần mềm cấp hệ điều hành.
-- Workload yêu cầu quyền quản trị OS.
-- Có yêu cầu tenancy hoặc isolation phù hợp với VM boundary.
-- Phần mềm thương mại được cấp phép theo host, core hoặc instance.
-
-Ưu điểm:
-- Hỗ trợ hệ điều hành và runtime đa dạng.
-- Kernel guest tách biệt với workload khác.
-- Có thể chạy ứng dụng legacy mà không cần tái cấu trúc ngay.
-- Cho phép kiểm soát OS package, service và cấu hình cấp máy.
-- Có thể dùng image chuẩn để tạo VM nhất quán.
-
-Giới hạn:
-- Thời gian boot và scale thường dài hơn container.
-- Mỗi VM có overhead cho OS và agent.
-- Cần patch, hardening, backup và theo dõi hệ điều hành.
-- Quản lý image, network, disk và capacity có thể phức tạp.
-- Mật độ workload thường thấp hơn khi so với container trên cùng hạ tầng.
-
-VM vẫn có thể chạy container bên trong. Mô hình này hữu ích khi tổ chức muốn ranh giới VM giữa tenant hoặc workload nhưng vẫn muốn dùng container để đóng gói ứng dụng. Tuy nhiên, cần tính cả lớp vận hành VM lẫn lớp orchestration container.
-
-Kernel riêng tạo một ranh giới isolation khác với container chia sẻ kernel, nhưng không bảo đảm an toàn tuyệt đối. Hypervisor, host management plane, firmware, network và cấu hình guest vẫn cần được harden, cập nhật và giám sát.
-
-### 2.3. Dịch vụ được quản lý
-
-Dịch vụ được quản lý (managed service) là năng lực hạ tầng mà provider hoặc platform operator vận hành phần lớn control plane và một phần hoặc toàn bộ data plane. Ví dụ gồm managed database, message queue, object storage, cache, search, identity, secrets và managed application runtime.
-
-Managed service phù hợp khi:
-- Chức năng đó là năng lực phổ biến, có dịch vụ đáng tin cậy để cung cấp.
-- Nhóm không cần kiểm soát sâu hệ điều hành hoặc tiến trình bên dưới.
-- Provider đáp ứng yêu cầu dữ liệu, mạng, region, availability và compliance.
-- Chi phí dịch vụ phù hợp với tải và mức sử dụng.
-- Có API, automation và observability đủ để tích hợp vào IDP.
-
-Ưu điểm:
-- Giảm công việc cài đặt, patch và vận hành phần hạ tầng mà provider đảm nhiệm.
-- Có thể tích hợp sẵn backup, replication, failover hoặc scaling.
-- Cung cấp API và control plane để self-service.
-- Giúp nhóm tập trung vào dữ liệu và hành vi ứng dụng.
-- Có thể rút ngắn thời gian đưa capability vào sử dụng.
-
-Giới hạn:
-- Control và khả năng tùy chỉnh thấp hơn tự vận hành.
-- Có thể phụ thuộc API, semantics, pricing và region của provider.
-- Quota, giới hạn kết nối, throughput hoặc maintenance window cần được hiểu rõ.
-- Provider vẫn có thể yêu cầu khách hàng cấu hình backup, encryption, network, identity và retention.
-- Chi phí có thể tăng nhanh khi vượt ngưỡng request, storage, throughput hoặc data transfer.
-
-Managed không có nghĩa là provider chịu mọi trách nhiệm. Mô hình trách nhiệm chia sẻ cần được đọc theo từng dịch vụ. Platform vẫn phải cấu hình identity, network, data protection, backup retention, alert, quota và quyền truy cập theo yêu cầu tổ chức.
-
-## 3. So sánh container, VM và managed service
-
-| Tiêu chí | Container | VM | Managed service |
-|---|---|---|---|
-| Đơn vị triển khai | Image và process/container | VM image và guest OS | Resource/service instance qua API |
-| Kernel | Dùng kernel host | Kernel guest riêng | Provider quyết định |
-| Isolation | OS-level isolation, phụ thuộc cấu hình | Ranh giới VM/hypervisor | Theo semantics của dịch vụ và provider |
-| Startup | Thường nhanh | Thường chậm hơn | Phụ thuộc provisioning API |
-| Scale | Replica, pod, task hoặc instance | VM instance/scale set | API/service tier/partition |
-| OS control | Hạn chế | Cao | Thấp |
-| Operational burden | Cluster/runtime và app | OS, VM và app | Cấu hình dịch vụ và trách nhiệm phía khách hàng |
-| Portability | Tương đối cao nếu image và dependency portable | Có thể di chuyển image nhưng phụ thuộc hypervisor/OS | Thường phụ thuộc API và semantics provider |
-| State | Cần external storage hoặc volume | Có thể dùng disk, nhưng vẫn cần backup | Provider cung cấp cơ chế lưu trữ theo dịch vụ |
-| Cost model | Node capacity, resource request và platform cost | VM size, disk, license và operations | Instance/tier, request, storage, I/O và transfer |
-| Phù hợp điển hình | API, worker, web app, microservice | Legacy, custom OS, agent đặc biệt | Database, queue, cache, object storage |
-
-Bảng này chỉ nêu xu hướng. Một container có thể cần node riêng; VM có thể được cung cấp như managed VM service; managed Kubernetes có thể chuyển một phần control-plane operations cho provider. Cần xem hợp đồng dịch vụ thực tế thay vì suy ra trách nhiệm chỉ từ tên công nghệ.
-
-## 4. Ma trận quyết định theo đặc tính ứng dụng
-
-Một quy trình lựa chọn nên đánh giá yêu cầu bắt buộc trước, sau đó mới so sánh chi phí và sự thuận tiện.
-
-| Nhu cầu hoặc ràng buộc | Hướng lựa chọn ban đầu | Điều cần xác minh |
-|---|---|---|
-| HTTP API stateless, deploy thường xuyên | Container platform hoặc managed application runtime | Startup, autoscaling, ingress, health checks |
-| Worker chạy liên tục | Container hoặc VM | Concurrency, graceful shutdown, queue semantics |
-| Batch ngắn theo lịch | Container job hoặc serverless job | Timeout, retry, startup overhead và cost |
-| Cần custom kernel/driver | VM | Image, patching, license và host compatibility |
-| Ứng dụng Windows legacy | VM hoặc managed Windows runtime | License, domain integration và patch policy |
-| Database quan hệ phổ biến | Managed database | Extension, version, backup, failover và data residency |
-| Queue/pub-sub | Managed messaging service | Ordering, delivery semantics, retention và quota |
-| Cache có thể tái tạo | Managed cache hoặc containerized cache | Persistence, eviction, network và failover |
-| Object/file storage | Managed storage service | Encryption, lifecycle, consistency và access policy |
-| Workload cần isolation cao | Dedicated VM/node hoặc managed isolated tier | Threat model, tenancy và cost |
-| Phần mềm appliance/vendor đóng gói | VM hoặc vendor-managed service | Support matrix, license và update path |
-| Workload chưa rõ đặc tính | Sandbox/pilot profile | Đo tải, failure mode và vận hành trước khi chuẩn hóa |
-
-Ma trận không thay thế đánh giá kiến trúc. Nếu một ràng buộc là bắt buộc, ví dụ custom kernel hoặc data residency, nó có thể loại một số lựa chọn trước khi tính chi phí.
-
-### 4.1. Cây quyết định tham khảo
+### Trách nhiệm vận hành nhìn theo tầng
 
 ~~~mermaid
 flowchart TD
-    START[Describe workload] --> OS{Needs custom OS, kernel or driver?}
-    OS -->|Yes| VM[Evaluate VM runtime]
-    OS -->|No| PROC{Can package as an image/process?}
-    PROC -->|Yes| ISO{Needs dedicated isolation or OS boundary?}
-    PROC -->|No| MANAGED{Suitable managed capability exists?}
-    ISO -->|No| CONT[Evaluate container platform]
-    ISO -->|Yes| DED[Dedicated VM or isolated node]
-    MANAGED -->|Yes| MS[Evaluate managed service]
-    MANAGED -->|No| VM
-    CONT --> CHECK[Validate security, state, scale and cost]
-    VM --> CHECK
-    DED --> CHECK
-    MS --> CHECK
-    CHECK --> PILOT[Run representative pilot]
-    PILOT --> APPROVE[Publish supported runtime profile]
+    A[Nhu cầu ứng dụng] --> B[Contract: kind, SLO, state, policy]
+    B --> C{Điều kiện bắt buộc?}
+    C -->|Kernel/OS/native control| D[VM hoặc môi trường chuyên biệt]
+    C -->|Có hỗ trợ trên managed runtime| E[Managed execution]
+    C -->|Cần orchestration/custom controllers| F[Container orchestrator]
+    B --> G[Dependency dữ liệu riêng]
+    G --> H{Managed DB/queue đủ điều kiện?}
+    H -->|Có| I[Managed data service]
+    H -->|Không| J[Self-managed với trách nhiệm rõ]
+    D --> K[Policy + identity + telemetry]
+    E --> K
+    F --> K
+    I --> K
+    J --> K
 ~~~
 
-Cây này giúp định hướng cuộc trao đổi. Kết quả cuối cùng vẫn cần pilot trên tải đại diện và xác nhận trách nhiệm vận hành.
+Sơ đồ mang tính **gợi ý đường khảo sát**; không có quy tắc chung rằng mọi ứng dụng cần kiểm soát OS đều phải dùng VM chuyên biệt. Nếu một managed runtime đã đáp ứng đầy đủ yêu cầu và policy, nó vẫn có thể được chọn.
 
-## 5. Phân biệt runtime cho ứng dụng và managed data services
+## 4. Thu thập yêu cầu bằng workload profile
 
-Một ứng dụng thường không cần cùng một mô hình runtime cho tất cả thành phần. Web API có thể chạy trong container, database dùng managed database, file lưu trong object storage và event đi qua managed queue.
+Nền tảng nên yêu cầu developer khai báo một số **thuộc tính ý định** thay vì chọn tên nhà cung cấp quá sớm. Mỗi thuộc tính phải có ý nghĩa và cách xác minh.
+
+### Bộ câu hỏi đầu vào
+
+| Nhóm yêu cầu | Câu hỏi cần hỏi | Ảnh hưởng tới placement |
+| --- | --- | --- |
+| Loại chạy | HTTP/gRPC, consumer, scheduled job, long-running process? | Chọn service/job/worker contract phù hợp |
+| Thời gian thực thi | Tiến trình luôn bật hay một invocation có điểm kết thúc? | Phân biệt continuous runtime với job/function |
+| Lưu trạng thái | Có cần disk bền vững, state trên host hoặc database bên ngoài? | Hạn chế ephemeral execution; yêu cầu volume/data service |
+| OS và dependency | Cần kernel module, Windows/Linux cụ thể, driver, license? | Có thể loại trừ runtime bị giới hạn |
+| Lưu lượng | QPS, request burst, queue backlog, batch size và pattern | Autoscale, capacity, cold-start và quota |
+| Hiệu năng | Latency p95/p99, throughput, GPU, I/O, network jitter? | Placement, warm capacity, phần cứng chuyên biệt |
+| Độ tin cậy | SLO, RTO, RPO, thời gian bảo trì cho phép? | HA, multi-zone, failover, backup/restore |
+| Dữ liệu | Classification, residency, encryption, audit? | Region, IAM, network và dịch vụ được phép |
+| Kết nối | Public/private ingress, egress, IP cố định, hybrid/on-prem? | Managed network support, proxy và routing |
+| Phát hành | Tần suất deploy, canary/blue-green, downtime tolerance? | Runtime có rollout và rollback phù hợp |
+| Kỹ năng sở hữu | Đội app có năng lực OS/cluster/DB vận hành không? | Mức managed và hỗ trợ của platform |
+| Chi phí | Ngân sách, peak/idle, yêu cầu predictability? | Pay-per-use, reserved capacity, vận hành |
+| Tuân thủ | Có control bắt buộc, phê duyệt vendor và thời hạn lưu dữ liệu? | Policy gate và trách nhiệm báo cáo |
+
+Không cần hiển thị tất cả câu hỏi cho mọi người. Ví dụ project template worker chỉ hiển thị thêm queue binding, idempotency, concurrency; còn template API chỉ cần exposure, port và profile. Những thuộc tính kỹ thuật chi tiết có thể được suy từ **golden path đã qua review**, nhưng phải cho developer xem preview và giới hạn hợp lệ.
+
+### Ghi rõ giả định chưa có bằng chứng
+
+Nếu workload chưa có số liệu production, có thể chọn profile thử nghiệm đã được duyệt trong dev và đo thực tế. Không tự bịa “5.000 RPS”, “99,99% SLA” hoặc vùng dữ liệu đã được cấp phép. Khi một thuộc tính là **hard constraint**, thiếu thông tin phải dẫn tới trạng thái cần xác minh thay vì chấm điểm như thể đã biết.
+
+## 5. Phân biệt ràng buộc bắt buộc với tiêu chí đánh đổi
+
+Một số yêu cầu không thể được bù bằng lợi ích chi phí:
+
+- Dữ liệu bắt buộc ở region hoặc hệ thống đã được phép.
+- Runtime phải hỗ trợ một OS/driver, hoặc có chứng nhận/phạm vi tuân thủ yêu cầu.
+- Sản phẩm không được dùng public ingress hoặc chỉ được kết nối bằng private network.
+- Workload phải có identity, encryption, retention và khả năng audit đúng policy.
+- Deadline, giới hạn thời gian chạy hoặc nhu cầu persistent state mà runtime không hỗ trợ.
+- Nhà cung cấp chưa được tổ chức duyệt hoặc không có đường hỗ trợ incident thích hợp.
+
+Nếu một lựa chọn **không đáp ứng ràng buộc bắt buộc**, loại nó khỏi shortlist. Không dùng điểm giá rẻ để “cân bằng” vi phạm bảo mật hoặc residency.
+
+Sau đó mới so sánh những tiêu chí có thể đánh đổi: tốc độ tạo mới, mức tùy chỉnh, chi phí, cold start, portability, công sức vận hành, tính năng rollout và DX. Một phương án phù hợp còn cần bằng chứng từ POC, benchmarks hoặc tài liệu capability đã được kiểm tra.
+
+### Cách ra quyết định hai cổng
+
+~~~mermaid
+flowchart TD
+    A[Input workload profile] --> B[Validate owner, policy, dữ liệu]
+    B --> C{Hard constraints rõ và đáp ứng?}
+    C -->|Không| D[BLOCKED hoặc cần assessment]
+    C -->|Có| E[Shortlist runtime đủ điều kiện]
+    E --> F[Đánh giá SLO, cost, ops, DX, portability]
+    F --> G[POC với tải và failure modes thực]
+    G --> H{Evidence đạt acceptance?}
+    H -->|Không| I[Đổi profile/placement, xin ngoại lệ có kiểm soát]
+    I --> E
+    H -->|Có| J[Approved placement + decision record]
+    J --> K[Provision qua IDP self-service]
+    K --> L[Observed state + reassessment]
+~~~
+
+Quyết định có thể thay đổi khi tải, yêu cầu dữ liệu hoặc tính năng provider thay đổi. Vì vậy hãy lưu **lý do và bằng chứng**, không chỉ lưu một chuỗi `runtime=kubernetes`.
+
+## 6. Container orchestrator: khi cần tính nhất quán và kiểm soát ở quy mô lớn
+
+Một container orchestrator như Kubernetes phù hợp khi platform đã có năng lực vận hành và nhiều ứng dụng cần **scheduling, rollout, service discovery, policy, workload identity, autoscaling và observability** thống nhất.
+
+### Đặc tính thường hữu ích
+
+- Ứng dụng đã đóng gói container và phần lớn state có thể tách khỏi process.
+- Nhiều service cùng chia sẻ cơ sở hạ tầng theo quota, namespace và security boundaries.
+- Cần triển khai lặp lại bằng manifest/GitOps, canary, rollout, rollback và health check.
+- Có các kiểu workload thường xuyên, background consumer hoặc batch jobs cần điều phối.
+- Đội platform có khả năng xử lý cluster upgrades, network plugin, storage, admission và incident.
+
+### Đánh đổi
+
+Container giúp đóng gói, **không tự cung cấp isolation tuyệt đối**. Các container có thể chia sẻ kernel của host, nên security profile, runtime isolation, cgroups, RBAC, network policy và quyền node quan trọng. Ứng dụng vẫn phải xử lý config, graceful shutdown, health và dữ liệu đúng cách.
+
+Tổ chức còn chịu chi phí vận hành: node capacity, cluster upgrade, add-ons, network, storage, certificate, quan sát và khắc phục sự cố. Managed Kubernetes control plane có thể giảm gánh nặng ở control plane nhưng không tự loại bỏ trách nhiệm node, workload, cấu hình và ứng dụng.
+
+### Khi không nên chọn chỉ vì đã có cluster
+
+- Workload rất nhỏ, ít traffic, có managed runtime đơn giản hơn thỏa đầy đủ yêu cầu.
+- Ứng dụng buộc dùng OS/driver/kernel không tương thích node pools hiện có.
+- Khối lượng data stateful cần kỹ năng và quy trình phục hồi mà platform chưa có.
+- Ứng dụng cần cô lập mạnh mà cấu hình multi-tenant cluster hiện tại chưa đáp ứng.
+- Team chưa có runbook hoặc SLO vận hành cluster đúng mức rủi ro.
+
+Đây là lý do để **đánh giá**, không phải kết luận “Kubernetes không phù hợp” cho mọi trường hợp tương tự.
+
+## 7. Máy ảo: khi quyền kiểm soát môi trường thực thi là yêu cầu cốt lõi
+
+Máy ảo có thể là lựa chọn hợp lý khi ứng dụng cần **guest OS, kernel/driver, hệ thống file hoặc phần mềm bên ngoài phạm vi runtime container/managed đang hỗ trợ**. Nó cũng có thể là điểm dừng có kiểm soát cho các hệ thống legacy chưa thể đóng gói lại ngay.
+
+### Trường hợp thường cân nhắc VM
+
+- Ứng dụng cũ phụ thuộc Windows/Linux version cụ thể hoặc binary/installer không hỗ trợ runtime khác.
+- Cần driver, agent, kernel feature hoặc license gắn với môi trường hệ điều hành.
+- Cần kiểm soát sâu quá trình khởi động, filesystem, process supervisor hoặc network stack.
+- Có yêu cầu chạy phần mềm thương mại với danh sách môi trường hỗ trợ hạn chế.
+- Cần phân tách hoặc isolation ở cấp VM theo mô hình rủi ro và nhà cung cấp hạ tầng cụ thể.
+
+### Nghĩa vụ vận hành không được bỏ qua
+
+Với VM do tổ chức quản lý guest OS, đội platform hoặc ứng dụng phải có **golden image**, hardening, quản lý package, vá bảo mật, quét lỗ hổng, inventory, backup, monitoring, configuration management và quy trình cập nhật/reboot. Chỉ “cấp VM rồi giao SSH” không phải một runtime platform đủ chuẩn.
+
+Ví dụ hợp đồng VM có thể yêu cầu:
+
+~~~yaml
+# internal-vm-workload.yaml - schema minh họa, không phải API cloud có sẵn
+apiVersion: idp.example/v1
+kind: VirtualMachineWorkload
+metadata:
+  name: legacy-reporting
+  ownerRef: group:default/team-finance
+spec:
+  environment: dev
+  baseImageProfile: approved-linux-legacy-compat
+  computeProfile: vm-medium
+  networkProfile: private-only
+  access:
+    interactiveLogin: restricted
+    managementIdentity: managed-agent
+  operations:
+    patchWindowProfile: monthly-reviewed
+    backupProfile: service-stateful
+    monitoringProfile: vm-and-process
+~~~
+
+Các giá trị profile là placeholder và phải map sang image/VM size và control do tổ chức phê duyệt. Ví dụ không có nghĩa “vá mỗi tháng” là đủ đối với mọi CVE; bản vá khẩn có thể phải áp theo quy trình mức độ nghiêm trọng.
+
+### VM không đồng nghĩa “an toàn hơn mọi container”
+
+VM thường có boundary ảo hóa khác với container chia sẻ kernel, nhưng độ an toàn thực tế còn phụ thuộc hypervisor, guest patching, IAM, network, backup và hardening. Một VM mở SSH công khai hoặc giữ private key lâu dài có thể có rủi ro cao hơn một managed container được cấu hình tốt. Quyết định cần dựa trên **threat model và các control thật**, không dùng khẩu hiệu.
+
+## 8. Managed container runtime, PaaS và function execution
+
+Dịch vụ được quản lý có thể giúp developer giao image/code và nhận endpoint hoặc job run mà không vận hành node/cluster trực tiếp. Nó đặc biệt hấp dẫn khi platform muốn cung cấp **golden path ít tham số** cho các ứng dụng phù hợp.
+
+### Khi managed runtime có lợi
+
+- Workload dùng ngôn ngữ/OS và cấu hình được provider hỗ trợ.
+- Không cần kernel control hoặc local disk bền vững ngoài hợp đồng.
+- Có thể externalize state vào database/object store/queue và xử lý restart.
+- Traffic có burst hoặc workload không chạy liên tục; billing theo mức sử dụng phù hợp.
+- Provider có network, IAM, artifact policy, logging, deployment và region cần thiết.
+- Tổ chức chấp nhận ranh giới trách nhiệm và mức phụ thuộc vào provider.
+
+### Các giới hạn phải đo hoặc kiểm tra
+
+| Chủ đề | Điều cần xác minh trên dịch vụ cụ thể |
+| --- | --- |
+| Thời gian thực thi | Max request/job duration, idle timeout, background process restrictions |
+| Khởi động | Cold start, image pull, startup latency và warm capacity |
+| Concurrency | Số request/invocation mỗi instance, scale limit và quota |
+| Mạng | Private ingress/egress, VPC connectivity, egress IP, DNS/TLS |
+| Storage | Ephemeral filesystem, volume support, file descriptor limits |
+| Runtime | OS base, supported languages, custom image và native libraries |
+| Identity | Workload identity, IAM mapping, secret integration, audit |
+| Phát hành | Traffic splitting, deployment revisions, rollback và health |
+| Quan sát | Logs/traces, per-instance visibility, queue/job metrics |
+| Chi phí | Per request/CPU-second, idle/warm instances, egress và pricing tiers |
+
+Không được khẳng định **mọi** managed runtime đều scale-to-zero hoặc hỗ trợ long-running worker. Một số sản phẩm chỉ xử lý invocation ngắn, một số hỗ trợ container service liên tục, và một số job có giới hạn riêng. IDP cần duy trì **capability catalog có phiên bản** cho những lựa chọn thực sự được phê duyệt.
+
+### Function-as-a-service không phải mặc định cho mọi worker
+
+Function execution thích hợp với các tác vụ nhỏ và event-driven trong giới hạn provider, nhưng cần xem delivery semantics, concurrency burst, thời gian chạy, kết nối database và chi phí invocation. Nếu một tác vụ xử lý kéo dài nhiều giờ, giữ kết nối lâu hoặc cần checkpoint/worker loop, container job hoặc worker runtime khác có thể hợp lý hơn. Cần đánh giá thực nghiệm, không dựa vào tên “serverless”.
+
+## 9. Managed data service: quyết định riêng với nơi chạy mã ứng dụng
+
+Một lỗi kiến trúc thường gặp là gộp “database chạy trên Kubernetes” hoặc “database chạy trên VM” vào cùng quyết định với nơi chạy HTTP API. **Data plane có đặc tính khác compute plane**: bền vững, recovery, schema migration, replication, lưu trữ, encryption và audit.
+
+### Bài toán chọn nơi vận hành dữ liệu
+
+| Thành phần | Lựa chọn thường gặp | Vấn đề chính |
+| --- | --- | --- |
+| Database giao dịch | Managed relational DB, self-managed DB trên VM/cluster | Durability, HA, backup/restore, schema, IAM, throughput |
+| Cache | Managed cache, cache container/VM, local in-process cache | Eviction, consistency, persistence, cost |
+| Queue/stream | Managed broker/stream, broker self-managed | Delivery, partition, retention, DLQ, replay, lag |
+| Object storage | Managed object store hoặc hệ thống tương đương | Data locality, access policy, retention, lifecycle |
+| Search/analytics | Managed engine hoặc self-hosted cluster | Sharding, indexing, upgrade, ingestion, recovery |
+
+Managed database có thể giảm phần việc patching/HA infrastructure, nhưng **đội ứng dụng vẫn sở hữu schema, query, transaction, data quality, phân quyền phù hợp và kiểm tra khả năng phục hồi**. Backup có sẵn không có nghĩa restore đã được kiểm nghiệm; SLA của provider không đảm bảo SLO nghiệp vụ nếu connection pool, query hoặc migration ứng dụng lỗi.
+
+### Nguyên tắc với dữ liệu có trạng thái
+
+- Không đặt dữ liệu quan trọng trong **ephemeral container filesystem** rồi tin rằng restart sẽ giữ nguyên.
+- Chọn RPO/RTO cùng business owner và xác minh backup/restore hoặc replication đáp ứng phạm vi.
+- Quy định rõ region, encryption, retention và deletion policy.
+- Theo dõi sự phát triển dung lượng, throughput, connection count và chi phí lưu trữ.
+- Phân biệt **backup**, **high availability** và **disaster recovery**; ba khái niệm giải quyết các dạng sự cố khác nhau.
+- Với self-managed data services, phải chứng minh đội vận hành đủ năng lực triển khai/upgrade/backup/failover/incident; không chọn self-managed chỉ vì phí thuê dịch vụ có vẻ thấp.
+
+### Một kiến trúc pha trộn thường hợp lý
 
 ~~~mermaid
 flowchart LR
-    DEV[Developer] --> IDP[Developer portal]
-    IDP --> PROFILE[Runtime profile]
-    PROFILE --> APP[Container or VM workload]
-    APP --> DB[Managed database]
-    APP --> QUEUE[Managed queue]
-    APP --> OBJ[Managed object storage]
-    APP --> OBS[Logging and telemetry]
-    APP --> ID[Workload identity]
-    ID --> DB
-    ID --> QUEUE
-    ID --> OBJ
+    A[HTTP API - managed container] --> B[Managed relational database]
+    A --> C[Managed event queue]
+    C --> D[Background worker - container orchestrator]
+    D --> B
+    E[Scheduled job - managed batch execution] --> B
+    F[Legacy reporting - private VM] --> B
+    G[IDP identity, policy, catalog, observability] --- A
+    G --- D
+    G --- E
+    G --- F
 ~~~
 
-Cách phân tách này giúp platform áp dụng guardrail phù hợp cho từng loại resource. Application runtime xử lý process và traffic; data service chịu trách nhiệm lưu trữ, consistency và durability; identity cấp quyền giao tiếp giữa các thành phần.
+Đây là **ví dụ mô hình hỗn hợp**, không khẳng định tất cả các kết nối được phép mặc định. Network, identity, data classification, quotas và latency phải được kiểm tra; một database không nhất thiết nên bị truy cập trực tiếp bởi mọi workload.
 
-### 5.1. Không đóng gói mọi thứ vào một container
+## 10. Online service: chọn runtime theo latency, traffic và rollout
 
-Đưa database, queue và ứng dụng vào cùng một container thường làm vòng đời, backup, scaling và failure isolation khó quản lý. Container của ứng dụng nên tập trung vào process ứng dụng; state bền vững cần một dịch vụ hoặc storage được thiết kế riêng.
+Với HTTP API như `orders-api`, đầu vào quan trọng gồm traffic shape, p95/p99 latency, private/public exposure, connection behavior, state, tần suất deploy và SLO.
 
-Có thể chạy database trong container cho development, test hoặc một số workload đặc thù, nhưng cần có storage, backup, upgrade và recovery rõ ràng. Không nên xem container restart là cơ chế backup hoặc durability.
+### Đánh giá ba đường
 
-## 6. Chọn container platform phù hợp
+**Managed container/PaaS:** có thể tốt khi service stateless, kết nối với managed data services, cần nhanh có endpoint, tự mở rộng phù hợp và chấp nhận giới hạn provider. Cần đo cold start, request timeout, concurrent requests, private networking và chi phí khi load tăng.
 
-Container có thể chạy trên Kubernetes, managed container service, application platform hoặc một scheduler khác. IDP không nhất thiết phải yêu cầu mọi team dùng Kubernetes trực tiếp.
+**Container orchestrator:** thường thuận tiện khi tổ chức có nhiều API, cần routing/policy nhất quán, custom rollout, service mesh hoặc advanced scheduling. Cần tính công sức cluster/add-on operation và capacity theo SLO.
 
-### 6.1. Kubernetes
+**VM:** phù hợp khi API phụ thuộc OS/driver/vendor stack cụ thể hoặc chưa thể containerize an toàn. Cần chiến lược image/patch, multi-instance, load balancing, rollout và health. Nếu chỉ có một VM mà yêu cầu availability cao, cấu hình đó khó đáp ứng dù hiệu năng một máy rất tốt.
 
-Kubernetes phù hợp khi tổ chức cần orchestration đa dạng, scheduling, service discovery, rollout, autoscaling, policy và hệ sinh thái controller phong phú.
+### Yêu cầu không đổi theo runtime
 
-Những năng lực cần platform quản lý:
-- Cluster lifecycle và version upgrades.
-- Node pools, capacity và workload isolation.
-- Namespace, quota và network policy.
-- Ingress/gateway, service discovery và certificate.
-- Storage class và persistent volume.
-- Admission policy, RBAC và workload identity.
-- Observability, backup cho control-plane configuration và recovery.
-- Upgrade compatibility của operator và CRD.
+- Ứng dụng xử lý request đúng semantics, timeout và backpressure.
+- Liveness/readiness hoặc health signal phù hợp; không coi process tồn tại là business healthy.
+- Graceful shutdown khi thay phiên bản hoặc scale down.
+- Identity, TLS, private networking, rate limit và secret references theo policy.
+- Artifact pin bằng digest/immutable revision, CI/CD có quyền tối thiểu.
+- Có log/metric/trace cho lỗi, độ trễ và saturation.
 
-Kubernetes có nhiều capability nhưng cũng có chi phí học và vận hành. Developer portal nên đưa ra template và profile để team không cần tự cấu hình cluster primitives cho mỗi service.
+**Kết luận:** nếu hai runtime đều đáp ứng hard constraints và SLO, IDP có thể ưu tiên đường managed dễ vận hành hơn; nhưng phải chứng minh không bị giới hạn bởi networking, cold start hoặc sự phụ thuộc provider đặc thù.
 
-### 6.2. Managed container service hoặc application platform
+## 11. Background worker: mapping theo queue, thời gian xử lý và backpressure
 
-Một managed container runtime có thể giảm công việc vận hành cluster và node. Developer thường cung cấp image, CPU/memory, port, scaling rule và identity; provider hoặc platform quản lý scheduler và host.
+Đối với `payment-events-worker`, câu hỏi không phải “có endpoint HTTP không?” mà là: worker có thể đọc queue được cấp quyền, xử lý side effect đúng, thừa nhận message đúng thời điểm, scale theo backlog và drain khi rollout hay không.
 
-Mô hình này phù hợp khi workload tương đối chuẩn và tổ chức muốn giảm operational surface. Cần kiểm tra giới hạn networking, sidecar, storage, startup, scale-to-zero, deployment strategy và observability.
+### So sánh khả năng
 
-### 6.3. Serverless execution
+| Khía cạnh | Container orchestrator | Managed worker/event runtime | VM |
+| --- | --- | --- | --- |
+| Long-running consumer | Tự quản lý Deployment/worker contract | Tùy capability sản phẩm | Có thể chạy process thường trực |
+| Scale theo queue | Custom/external metrics hoặc integration | Có thể có event-driven scaling | Cần autoscaling/process orchestration riêng |
+| Broker binding | Tự tích hợp IAM/network/SDK | Tùy supported triggers/connectors | Tự cấu hình agent, IAM/network |
+| Shutdown/drain | Hook, termination grace, consumer coordination | Cần xác minh invoke/termination semantics | Process supervisor + lifecycle scripting |
+| Backpressure | Điều chỉnh replicas/concurrency | Concurrency limits và quota | Application/pool controls |
+| Vận hành | Cluster + worker | Phụ thuộc provider contract | Guest OS + worker process |
 
-Function hoặc serverless container có thể phù hợp với event-driven task, API tải không đều hoặc job ngắn. Mô hình tính phí theo invocation, duration hoặc resource usage có thể hiệu quả khi utilization thấp.
+### Ràng buộc không được bỏ qua
 
-Cần đánh giá:
-- Cold start và latency tail.
-- Maximum execution duration.
-- Concurrency và throttling.
-- Retry, duplicate delivery và idempotency.
-- VPC/network access.
-- Local disk và state persistence.
-- Giới hạn runtime, package size và execution model.
-- Khả năng debug và local development.
+- **Delivery semantics:** at-least-once/redelivery cần idempotent business logic; nhà cung cấp compute không giải quyết hộ.
+- **Ack/visibility timeout:** phải phù hợp thời gian xử lý và thứ tự commit side effect.
+- **DLQ/replay:** ai kiểm tra poison message, lưu bao lâu và ai được replay?
+- **Concurrency:** tăng worker có thể gây overload downstream hoặc phá thứ tự xử lý.
+- **Scale-to-zero:** chỉ dùng nếu cơ chế wakeup từ broker và latency/retention cho phép.
+- **Stateful local processing:** cần checkpoint, durable state hoặc kế hoạch phục hồi; không phụ thuộc disk cục bộ dễ mất.
 
-Serverless là một kiểu runtime managed; nó không loại bỏ trách nhiệm thiết kế retry, identity, data handling và observability.
+**Ví dụ chọn:** một consumer ngắn, không giữ kết nối lâu và có event trigger được hỗ trợ có thể phù hợp managed event execution. Một worker duy trì session với broker, xử lý liên tục và cần điều phối partition có thể thích hợp trên orchestrator. Một chương trình legacy gắn thư viện native chưa containerize có thể dùng VM có giám sát và runbook, rồi lập kế hoạch chuyển đổi.
 
-## 7. Khi nào nên chọn VM?
+## 12. Scheduled job và batch: tính theo run chứ không theo tiến trình luôn bật
 
-VM phù hợp với workload cần quyền kiểm soát OS hoặc có dependency khó chuyển sang container. Một số ứng dụng enterprise cũ cần cài đặt agent, service Windows, driver hoặc phần mềm vendor có support matrix cố định.
+Một công việc như `daily-reconciliation` chạy mỗi ngày, xử lý khối dữ liệu nhất định rồi kết thúc. Chạy một VM 24/7 chỉ để thực hiện công việc vài giờ mỗi ngày có thể tốn tài nguyên không cần thiết, nhưng managed jobs vẫn phải đáp ứng deadline, network, dữ liệu và thời lượng chạy.
 
-VM profile của IDP nên chuẩn hóa:
-- Approved base image và image version.
-- OS hardening và patch cadence.
-- Instance family và sizing range.
-- Disk encryption, disk type và backup policy.
-- Network segment, firewall và inbound access.
-- Workload identity hoặc machine identity.
-- Endpoint protection và vulnerability scanning.
-- Monitoring agent, log forwarding và time synchronization.
-- Configuration management và drift detection.
-- Decommission và image retirement.
+### Những yếu tố quyết định
 
-### 7.1. Golden image và image lifecycle
+| Yêu cầu | Hàm ý lựa chọn |
+| --- | --- |
+| Chạy không liên tục, khởi động theo lịch | Managed job, Kubernetes Job/CronJob hoặc batch scheduler đều có thể |
+| Deadline chặt, thời gian chạy dài | Kiểm tra execution cap, queue wait time, priority và capacity |
+| Cần GPU hoặc CPU/memory rất cao | Xem specialized batch pool, VM size, quota và region |
+| Dữ liệu lớn nằm trong mạng riêng | Đánh giá network/egress, data locality và IAM |
+| Job có khả năng chạy lại | Dùng logical period/run key và idempotency cho kết quả |
+| Không được chạy chồng nhau | Concurrency policy phải thực sự được scheduler hỗ trợ |
+| Cần backfill nhiều kỳ | Định nghĩa quota, lịch sử run và mức tải khi backfill |
 
-Golden image là image VM đã được kiểm tra, harden và cấu hình baseline. Image cần có owner, version, build provenance, scan result và support window. Không nên dùng một image mutable không biết thời điểm cập nhật cho mọi production workload.
+### Lịch chạy có thể bị lặp hoặc bỏ qua
 
-Khi image mới được phát hành, platform cần có quy trình rollout: test image, tạo VM canary, kiểm tra compatibility, mở rộng theo nhóm và rollback khi cần. Image cũ cần được deprecate với thời hạn rõ ràng để tránh duy trì vô hạn các OS dễ bị tổn thương.
+Không được dựa vào tên “scheduler” để khẳng định job sẽ chạy **chính xác một lần**. Trong thực tế cần xét missed schedule, retry, downtime, DST, overlap và manual trigger. Ứng dụng nên dùng **business period key**, ví dụ `reconciliation:2026-12-01`, để một lần chạy lặp không nhân đôi kết quả. Runtime contract cần lưu scheduled time, actual start/end, attempt, final status và output verification.
 
-### 7.2. Không biến VM thành máy chủ thủ công không thể tái tạo
+### Điều kiện bàn giao
 
-Nếu kỹ sư cài package hoặc sửa file trực tiếp trên VM mà không cập nhật image hoặc configuration source, môi trường trở nên khó tái tạo. Dùng image build pipeline và configuration management; ghi lại mọi thay đổi cần giữ vào nguồn khai báo. SSH/RDP nên được giới hạn, audit và cấp theo thời gian khi có nhu cầu.
+Một schedule được đăng ký chưa chứng minh công việc đã thành công. Portal nên phân biệt `SCHEDULED`, `RUNNING`, `LAST_RUN_SUCCEEDED`, `LAST_RUN_FAILED`, `MISSED_DEADLINE`, với ý nghĩa được công bố. Khi lịch đầu tiên chưa tới, không thể gắn “job success” từ một cron expression hợp lệ.
 
-## 8. Khi nào nên chọn managed service?
+## 13. Legacy và ứng dụng đặc thù: chấp nhận ngoại lệ có thời hạn
 
-Managed service thường có giá trị cao với capability phổ biến mà việc tự vận hành đòi hỏi chuyên môn và trực ca riêng, ví dụ database, queue, cache, object storage và identity provider.
+Không phải mọi ứng dụng có thể chuyển sang golden path container trong một sprint. VM hoặc môi trường riêng có thể là lựa chọn có trách nhiệm khi:
 
-### 8.1. Database
+- Code chưa hỗ trợ container hoặc phụ thuộc ứng dụng thương mại theo OS.
+- Yêu cầu kernel/driver/hardware không có trên managed runtimes được duyệt.
+- Thay đổi lớn có thể phá nghiệp vụ hoặc dữ liệu, cần một giai đoạn ổn định.
+- Chi phí chuyển đổi ngay vượt lợi ích, nhưng có kế hoạch giảm rủi ro rõ.
 
-Managed database có thể cung cấp provisioning, patch, backup, replication và failover. Tuy nhiên, nhóm ứng dụng vẫn cần:
-- Chọn engine và version tương thích.
-- Thiết kế schema, index và query.
-- Quản lý connection pool và connection limit.
-- Chọn backup retention và kiểm thử restore.
-- Định nghĩa encryption và key management.
-- Chọn network/private endpoint.
-- Theo dõi storage growth, replication lag và query latency.
-- Xây migration và rollback plan.
+**Ngoại lệ không phải bỏ quản trị.** IDP vẫn phải tạo/sửa VM qua self-service API có authorization, image chuẩn, audit, secret management, networking, backup, agent giám sát và lifecycle. Một ticket “xin VM rồi tùy bạn SSH” làm đứt service catalog, ownership và khả năng đo DX.
 
-Một database managed chưa chắc tự động đáp ứng RPO/RTO mong muốn. Cần đọc semantics backup, point-in-time recovery, failover và restore của đúng service tier.
+### Phiếu ngoại lệ cần có
 
-### 8.2. Messaging
+| Thông tin | Nội dung |
+| --- | --- |
+| Lý do không dùng golden path mặc định | Ràng buộc OS/driver/vendor hoặc bằng chứng kỹ thuật |
+| Owner và người phê duyệt | Nhóm ứng dụng, platform/security theo quyền |
+| Phạm vi | Môi trường, cloud account, region, tài nguyên và dữ liệu |
+| Kiểm soát bù trừ | Network isolation, patch cadence, EDR, backup, audit |
+| Hỗ trợ | Runbook, on-call/escalation, SLO và giới hạn hỗ trợ |
+| Thời hạn tái đánh giá | Mốc review, điều kiện tiếp tục hoặc migration |
+| Exit strategy | Khi có thể containerize/chuyển managed, lộ trình và rollback |
 
-Managed queue hoặc event broker giúp giảm công việc vận hành broker cluster. Nhưng application vẫn cần hiểu delivery semantics, ordering, retention, visibility timeout, dead-letter, retry và idempotency.
+Không áp một thời hạn tùy ý cho mọi trường hợp. Thời hạn phải dựa vào mức rủi ro, khả năng chuyển đổi và chính sách có thẩm quyền.
 
-Không nên chọn queue chỉ theo throughput danh nghĩa. Hãy kiểm tra message size, ordering key, consumer concurrency, retention, replay và khả năng xử lý poison message.
+## 14. Bảo mật và shared responsibility là một phần của placement
 
-### 8.3. Cache
+Sự khác biệt giữa các runtime không chỉ là giá hoặc hiệu năng. Mỗi lựa chọn phân chia **trách nhiệm vận hành và bảo mật** khác nhau.
 
-Cache managed giảm việc vận hành cluster cache, nhưng ứng dụng vẫn phải chịu được eviction, failover và cache miss. Không nên lưu dữ liệu duy nhất trong cache nếu dịch vụ được cấu hình theo mô hình volatile.
+| Lớp | Container cluster do tổ chức vận hành | VM ứng dụng | Managed application/data service |
+| --- | --- | --- | --- |
+| Host/guest OS | Platform vận hành node và cấu hình runtime | Chủ sở hữu VM hoặc platform vận hành guest OS | Provider đảm nhiệm một phần/đa phần theo dịch vụ |
+| Runtime patching | Platform và application chia theo container/base image | Guest OS + libraries phải có owner rõ | Provider patch runtime trong giới hạn hỗ trợ; app vẫn quản dependency riêng |
+| Application code | Service owner | Service owner | Service owner |
+| Identity & access | Platform cấp primitives, owner chọn scopes hợp lệ | IAM/network/agent cần quản lý | Customer vẫn cấu hình IAM, accounts, policies |
+| Secrets | Secret manager/integration và app usage | Secret manager/agent + app usage | Integration với secrets và quyền do customer định nghĩa |
+| Data schema/access | Service owner | Service owner | Service owner, dù DB engine được quản lý |
+| Backup/restore | Phân theo loại data service | Phải chỉ định người thực hiện, kiểm thử restore | Provider có capability; customer chọn policy và xác minh |
+| Observability | Agent/collector + app instrumentation | Agent + app instrumentation | Provider metrics + app telemetry, quyền/retention |
+| Compliance evidence | Platform và các teams cùng cung cấp | Chủ VM và teams liên quan | Provider assurance + bằng chứng cấu hình/usage của customer |
 
-### 8.4. Object storage
+Không nên gọi một managed service “không cần quản lý” hoặc xem VM “hoàn toàn tự chủ”. Hợp đồng phải nêu rõ ai quản lý encryption key, IAM role, schema, networking, log retention, upgrades và incident triage.
 
-Object storage managed phù hợp với artifact, upload và backup. Cần xác định lifecycle, versioning, encryption, access policy, replication và data egress. Public access nên bị chặn theo mặc định trừ khi use case được phê duyệt.
+### Phân quyền theo điểm thực thi
 
-## 9. Bảo mật và isolation
+Một manifest sinh từ template có cấu hình tốt vẫn có thể bị sửa. Các guardrail cần tồn tại tại **self-service API**, CI/CD, provider/IAM, network và admission/policy engine phù hợp. Không cấp credential cluster-admin, VM admin hay database admin đại trà chỉ để đơn giản hóa scaffold.
 
-Runtime lựa chọn ảnh hưởng đến threat model, nhưng không thay thế các kiểm soát ở cấp ứng dụng và dữ liệu.
+### Data residency và yêu cầu kết nối
 
-### 9.1. Container security
+Một managed service có thể không hiện diện ở region được phép hoặc không hỗ trợ private connectivity cần thiết. Khi đó **không chọn**, dù giao diện rất tiện. Nếu dùng VM để vượt hạn chế, phải chứng minh VM thực sự đáp ứng residency và controls; “tự quản” không miễn trừ nghĩa vụ tuân thủ.
 
-- Dùng image từ registry được phê duyệt.
-- Pin image digest cho workload cần tính tái lập.
-- Scan image và dependency.
-- Chạy non-root và bỏ Linux capabilities không cần thiết.
-- Không dùng privileged mode nếu không có ngoại lệ được phê duyệt.
-- Dùng read-only root filesystem khi ứng dụng hỗ trợ.
-- Giới hạn CPU, memory, process và ephemeral storage.
-- Dùng seccomp, AppArmor hoặc cơ chế tương đương.
-- Cô lập workload theo node pool hoặc cluster khi trust boundary yêu cầu.
-- Quản lý secret qua secret manager hoặc workload identity.
+## 15. Performance và độ tin cậy: chọn theo bằng chứng
 
-### 9.2. VM security
+**Yêu cầu phi chức năng (NFR)** phải được diễn đạt thành phép kiểm tra có thể thực hiện, không chỉ câu “dịch vụ cần nhanh và ổn định”.
 
-- Dùng image đã harden và còn support.
-- Bật disk encryption và secure boot nếu nền tảng hỗ trợ.
-- Hạn chế SSH/RDP, dùng bastion hoặc access broker.
-- Áp dụng patch management và vulnerability scanning.
-- Dùng host firewall và network segmentation.
-- Tách machine identity theo workload.
-- Theo dõi drift và cấu hình OS.
-- Thu hồi key, certificate và machine identity khi retire.
+### Những phép thử nên có
 
-### 9.3. Managed service security
+- **Online:** p95/p99 latency, error rate, throughput và saturation ở traffic đại diện; cold start và scale-up delay nếu có.
+- **Worker:** throughput, oldest message age, lag, retry/DLQ, behavior khi broker redeliver và tải downstream.
+- **Batch:** queue wait, run duration, deadline miss, cold-start overhead và concurrency.
+- **Stateful data:** query latency, backup window, restore test, replication lag, failover behavior và integrity.
+- **VM/OS-specific:** reboot/patch recovery, process supervisor, network disruption và agent health.
 
-- Dùng private endpoint hoặc network policy khi phù hợp.
-- Bật encryption at rest và in transit.
-- Quản lý key và rotation theo policy.
-- Dùng identity-based access thay credential dùng chung.
-- Giới hạn database role, bucket policy và queue permission.
-- Cấu hình backup, retention và deletion protection.
-- Theo dõi audit log và administrative access.
-- Kiểm tra region, data residency và subprocessors theo yêu cầu tổ chức.
+Không dùng benchmark “Hello World” để suy luận latency production khi workload thật phụ thuộc database, mạng, dữ liệu lớn và authorization. POC cần dữ liệu đã làm sạch, tải có hình dạng phù hợp và kiểm tra kịch bản lỗi.
 
-### 9.4. Workload identity
+### SLO thuộc tầng nào?
 
-Mỗi workload nên có identity riêng để truy cập database, queue hoặc storage. Tránh nhúng static cloud key vào image hoặc repository. Dùng federation hoặc workload identity để cấp credential ngắn hạn và giới hạn scope.
+| Tầng | Ví dụ hợp đồng | Chủ thể |
+| --- | --- | --- |
+| Provider | Availability của dịch vụ managed theo gói cụ thể | Provider theo hợp đồng dịch vụ |
+| Platform | Thời gian cấp workload, deploy path, quota API, telemetry availability | Platform Team |
+| Application | Request success/latency, queue processing time, batch deadline | Service Owner |
+| Business | Đơn hàng hoàn tất, đối soát đúng kỳ, dữ liệu nhất quán | Product/Application Team |
 
-Ví dụ, checkout-api chỉ cần quyền đọc/ghi một schema và publish vào một queue cụ thể; nó không cần quyền quản trị toàn bộ database account hoặc cloud project.
+Không cộng hoặc lấy một con số SLA nhà cung cấp làm SLO của cả ứng dụng mà không phân tích dependency. Một API có thể phụ thuộc database và queue; mỗi tầng có failure modes khác nhau. SLO và error budget cần do team có trách nhiệm quyết định, không bịa mục tiêu số trong template.
 
-## 10. Networking và service connectivity
+### RTO/RPO với dữ liệu
 
-Runtime phải phù hợp với topology mạng của ứng dụng và data services.
+**RTO** (Recovery Time Objective) là mục tiêu thời gian phục hồi; **RPO** (Recovery Point Objective) là mức mất dữ liệu tối đa có thể chấp nhận theo thời gian. Cần xác định với business owner trước khi lựa chọn DB hoặc volume. Managed backup và replica không tự chứng minh RTO/RPO đã đạt; phải có bài thử phục hồi phù hợp.
 
-Các yếu tố cần xác định:
-- Inbound traffic: public, private, internal-only hoặc qua gateway.
-- Outbound traffic: internet, private service, partner network.
-- Service discovery và DNS.
-- TLS termination và certificate lifecycle.
-- Network segmentation giữa tenant, environment và service.
-- Egress control và data exfiltration risk.
-- Private connectivity đến managed services.
-- Cross-zone hoặc cross-region traffic.
-- Load balancing và health checks.
+## 16. Chi phí: tổng sở hữu quan trọng hơn giá máy theo giờ
 
-Container platform có thể cung cấp service mesh hoặc network policy; VM có thể dùng subnet, security group và host firewall; managed service có private endpoint và service-specific access policy. IDP cần biến các lựa chọn này thành profile dễ hiểu, ví dụ internal-api, public-web hoặc restricted-data.
+Một lựa chọn placement có chi phí từ nhiều nguồn. Đừng chỉ so mức compute công bố.
 
-Không nên cấp public IP hoặc public endpoint mặc định cho mọi service. Public exposure cần được khai báo, policy kiểm tra và có owner.
+| Thành phần chi phí | Container orchestrator | VM | Managed runtime/service |
+| --- | --- | --- | --- |
+| Compute idle | Node capacity, system pods, overprovision | VM chạy khi idle | Có thể tính theo provisioned/warm capacity hoặc usage |
+| Theo tải | Autoscale node/pod, storage/network | VM scale set hoặc tăng instance | Invocation/CPU-memory time/throughput tiers |
+| Vận hành | Cluster upgrades, networking, observability | Guest patch, golden image, backups | Quản cấu hình, quota, vendor features; ít OS ops hơn |
+| Mạng | Cross-zone/region, load balancer, egress | Tương tự, NAT/LB | Private connector, egress, data transfer tùy dịch vụ |
+| Dữ liệu | Storage/backup/snapshot/IOPS | Disk/snapshot/backup | Storage, backup, operations, replicas |
+| Rủi ro | Outage/incident, kỹ năng khan hiếm | OS drift, patching toil | Lock-in, quota, migration và incident từ provider |
 
-## 11. State, storage và durability
+### Mô hình chi phí để ước lượng, không phải bảng giá
 
-Runtime và storage là hai quyết định liên quan nhưng không nên bị gộp thành một.
+Có thể tính theo các hạng mục: **compute + network + storage + observability + backup + license + vận hành con người + dự phòng rủi ro**, với đơn giá thực tế lấy từ pricing calculator/hợp đồng đã được tổ chức duyệt. Ước lượng tối thiểu cần ba kịch bản: **idle**, **typical**, **peak**; thêm workload growth và outage/failover khi có ý nghĩa.
 
-Container có thể chạy process stateless trong khi dữ liệu nằm ở managed database hoặc object storage. VM có thể dùng block disk nhưng vẫn cần backup và replication. Managed database có durability do provider cung cấp theo tier, nhưng ứng dụng vẫn phải xử lý transaction, consistency và restore.
+Các ngộ nhận thường gặp:
 
-Cần xác định:
-- Dữ liệu nào có thể tái tạo?
-- Dữ liệu nào phải tồn tại sau restart hoặc reschedule?
-- Có cần shared filesystem không?
-- Backup frequency và retention là gì?
-- RPO/RTO yêu cầu bao nhiêu?
-- Restore có được kiểm thử định kỳ không?
-- Có yêu cầu immutable backup hoặc cross-region copy không?
-- Khi xóa environment, dữ liệu nào bị xóa và dữ liệu nào được giữ?
+- Serverless tính theo sử dụng **không chắc luôn rẻ** khi workload chạy liên tục, cần warm instances hoặc mạng riêng đắt.
+- VM có đơn giá compute thấp **không chắc tổng chi phí thấp** nếu đội phải vá OS, restore, trực incident.
+- Cluster có capacity sẵn không có nghĩa mỗi workload “miễn phí”; vẫn có opportunity cost, quotas và shared capacity.
+- Chi phí chuyển dữ liệu lớn giữa các region hoặc qua managed service có thể chi phối tổng tiền.
 
-Không dùng local container filesystem làm nơi lưu dữ liệu cần durability. Với VM, không giả định disk tồn tại vĩnh viễn hoặc có backup chỉ vì nó gắn với instance.
+Khi có nhiều phương án vượt qua hard constraints, trình bày **dải chi phí dự kiến và giả định**, không dùng một con số “rẻ nhất” không có nguồn.
 
-## 12. Availability, scaling và failure handling
+## 17. Developer experience: ẩn phức tạp nhưng vẫn cho phép giải thích
 
-Runtime phải đáp ứng cách ứng dụng chịu lỗi và mở rộng.
+Một runtime platform được cung cấp như sản phẩm nội bộ nên có **golden path theo loại ứng dụng**, không phải bắt developer điền manifest Kubernetes, VM launch form và cloud console rồi tự nối kết.
 
-### 12.1. Container scaling
+### Đề xuất giao diện tự phục vụ
 
-Container orchestrator có thể scale replica theo CPU, memory, request rate, queue depth hoặc custom metric. Cần cấu hình readiness/liveness/startup probes, resource requests/limits, disruption budget và graceful termination.
+Portal/API có thể yêu cầu:
 
-Autoscaling không tự giải quyết capacity. Node pool phải có đủ headroom; nếu mọi workload scale cùng lúc, cluster có thể hết capacity hoặc provider quota.
+1. **Workload kind:** HTTP service, background worker, scheduled job, VM-specialized hoặc data dependency.
+2. **Owner, environment, data classification** đã đối chiếu identity.
+3. **Artifact:** source/repository hoặc image digest từ pipeline chuẩn.
+4. **Runtime profile:** kích thước/latency/capacity tier được duyệt.
+5. **Bindings:** database, queue, secret, network và schedule phù hợp.
+6. **Constraints:** residency, GPU, OS, public ingress hay yêu cầu compliance có thẩm quyền.
+7. **Preview:** lựa chọn runtime, lý do, tài nguyên dự kiến, quota, chi phí ước lượng và các kiểm soát.
+8. **Create:** operation ID, trạng thái, resource IDs và links thực tế.
 
-### 12.2. VM scaling
+Nếu API chọn managed runtime, điều đó không bắt developer chuyển sang làm quen từng cloud API. Nếu yêu cầu đặc thù phải dùng VM, portal vẫn cần đưa owner, patch/backup profile, IAM, monitoring và kênh hỗ trợ vào cùng trải nghiệm.
 
-VM workload thường scale theo instance group hoặc scale set. Thời gian boot, image pull, application startup và warm-up ảnh hưởng đến khả năng đáp ứng burst. Cần health check, rolling replacement, capacity buffer và patch strategy.
+### Chọn runtime tự động có phải mục tiêu bắt buộc?
 
-### 12.3. Managed service scaling
+Không nhất thiết. **Auto-placement** chỉ hữu ích khi constraints và capability registry đủ tin cậy. Trong giai đoạn đầu, platform có thể hỗ trợ **một default path** cho mỗi workload và cho phép **một số lựa chọn đặc thù có review**. Tối ưu cho tính giải thích và an toàn trước khi tối ưu tự động hóa xếp hạng phức tạp.
 
-Managed database có thể scale compute, storage hoặc read replicas theo khả năng service. Queue có thể scale throughput hoặc partition. Nhưng mỗi service có giới hạn riêng và thay đổi tier có thể gây restart, failover hoặc chi phí tăng.
+## 18. Thiết kế một bản khai báo ý định trung lập nhà cung cấp
 
-### 12.4. Failure domain
-
-Một deployment có nhiều replica nhưng tất cả nằm cùng zone vẫn có thể mất toàn bộ khi zone gặp sự cố. Availability cần được đánh giá theo failure domain: process, node, zone, region và provider dependency.
-
-Không mặc định multi-region luôn cần thiết. Nó tăng chi phí và độ phức tạp consistency, failover và data replication. Chọn topology theo SLO, RTO/RPO và impact của outage.
-
-## 13. Hiệu năng và sizing
-
-Sizing nên bắt đầu bằng quan sát tải đại diện và benchmark, sau đó điều chỉnh theo production telemetry.
-
-Các chỉ số quan trọng:
-- CPU utilization và throttling.
-- Memory working set, OOM và garbage collection.
-- Disk IOPS, throughput và latency.
-- Network throughput, packet loss và connection count.
-- Request rate, latency percentile và error rate.
-- Queue depth, consumer lag và processing time.
-- Database connection, query latency, lock và replication lag.
-
-Container resource request giúp scheduler đặt workload; limit có thể gây throttling hoặc OOM nếu đặt quá thấp. VM size thường gắn với một tập vCPU/memory cố định. Managed service có thể dùng tier, provisioned IOPS, throughput unit hoặc serverless capacity.
-
-Không chọn size chỉ dựa trên CPU trung bình. Cần xem peak, burst, tail latency, warm-up và failure mode. Dùng load test và capacity test cho workload quan trọng.
-
-## 14. Chi phí và hiệu quả sử dụng
-
-Mỗi mô hình có cost driver khác nhau.
-
-| Cost driver | Container | VM | Managed service |
-|---|---|---|---|
-| Compute | Node capacity, requests, utilization | Instance size và uptime | Tier, vCPU, memory hoặc execution time |
-| Idle capacity | Node không dùng hết | VM chạy nhàn rỗi | Minimum tier/capacity |
-| Storage | Volume, image registry, ephemeral disk | OS/data disk và snapshot | Storage, backup và I/O |
-| Network | Load balancer, egress, overlay | IP, bandwidth và egress | Request, endpoint và egress |
-| Operations | Cluster, platform team, on-call | OS patch, image và host ops | Service config, monitoring và support |
-| License | Runtime/software license | OS hoặc commercial software license | License bundled hoặc usage based |
-
-So sánh TCO (total cost of ownership), không chỉ hóa đơn compute. Một VM có thể có giá thuê cao hơn container nhưng cần ít thay đổi ứng dụng; managed database có thể đắt hơn tự vận hành về instance price nhưng giảm trực ca, patch và failover work.
-
-IDP nên cung cấp:
-- Cost estimate trước khi tạo resource.
-- Quota theo team, service và environment.
-- Tagging và allocation theo owner.
-- Budget alert và anomaly detection.
-- Hướng dẫn rightsizing.
-- Report tài nguyên idle và orphan.
-- Chi phí của platform shared services được phân bổ minh bạch.
-
-## 15. Phân chia trách nhiệm vận hành
-
-Runtime profile phải nói rõ ai chịu trách nhiệm với từng lớp.
-
-| Hoạt động | Container platform | VM platform | Managed service |
-|---|---|---|---|
-| Host/hypervisor | Platform/provider | Provider/platform | Provider |
-| OS/runtime nền | OS của node do platform quản lý; user-space image do app team quản lý | Guest OS do platform hoặc VM owner quản lý | Provider |
-| Application runtime | Application team với baseline platform | Application team | Application team |
-| Image/package | Platform cung cấp baseline, app team build app image | Platform cung cấp golden image, owner quản lý app | Provider quản lý service software |
-| Network policy | Platform cung cấp guardrail; app team khai báo nhu cầu | Platform/network team và VM owner | Provider config + platform policy |
-| Data/schema | Application/data owner | Application/data owner | Application/data owner |
-| Backup/restore | Tùy storage và platform profile | VM/data owner theo policy | Provider capability + customer configuration |
-| Monitoring | Platform telemetry và app instrumentation | Host + app monitoring | Provider metrics + app monitoring |
-| Patching | Node platform và app image pipeline | OS owner và app owner | Provider patch service; customer kiểm tra compatibility |
-| Incident response | Platform và app team theo layer | VM/platform/app owners | Provider và customer theo shared responsibility |
-
-Bảng này là điểm khởi đầu. RACI cụ thể phải được công bố cho từng runtime profile và managed service.
-
-## 16. Runtime profile trong Internal Developer Platform
-
-Developer không nên phải chọn hàng chục tham số cloud để chạy một service. IDP có thể cung cấp một tập profile được hỗ trợ, mỗi profile đại diện cho một hợp đồng runtime.
-
-Ví dụ:
-- standard-container: API hoặc worker stateless chạy container.
-- isolated-container: container trên node pool riêng hoặc cluster boundary phù hợp.
-- windows-vm: ứng dụng phụ thuộc Windows hoặc OS agent.
-- linux-vm: workload cần OS-level control.
-- managed-postgres: database quan hệ được quản lý.
-- managed-queue: hàng đợi hoặc messaging.
-- managed-object-storage: bucket với encryption và lifecycle.
-- scheduled-job: batch hoặc task chạy theo lịch.
-- event-function: xử lý event ngắn theo serverless model.
-
-Một profile cần công bố:
-- Workload type và use case.
-- Input schema và default.
-- Resource range và quota.
-- Network exposure.
-- Identity model.
-- Storage/data policy.
-- Observability baseline.
-- Backup/retention nếu có state.
-- Scaling và availability behavior.
-- Support level và owner.
-- Cost estimate.
-- Version và deprecation policy.
-
-### 16.1. Profile là hợp đồng có version
-
-Profile thay đổi có thể làm thay đổi runtime, network, scaling hoặc security behavior. Mỗi profile cần version, changelog và compatibility rule. Dự án nên ghi profile version trong manifest hoặc catalog để biết môi trường được tạo theo baseline nào.
-
-Không nên âm thầm thay đổi profile đang được production sử dụng. Có thể phát hành profile mới, mở migration window và tạo pull request nâng cấp cho consumer.
-
-### 16.2. Ví dụ khai báo workload
+Lớp self-service có thể dùng **intent contract** để tách nhu cầu ứng dụng khỏi cơ chế cấp tài nguyên. Đây là **schema nội bộ minh họa**, không phải CRD hay API chuẩn của Kubernetes, Backstage hoặc cloud provider.
 
 ~~~yaml
-apiVersion: platform.example.internal/v1
-kind: Workload
+apiVersion: idp.example/v1
+kind: WorkloadIntent
 metadata:
-  service: checkout-api
-  owner: commerce
+  name: orders-api
+  ownerRef: group:default/team-checkout
 spec:
-  runtime:
-    profile: standard-container
-    version: 2
-  image:
-    repository: registry.example.internal/commerce/checkout-api
-    digest: sha256:<approved-image-digest>
-  resources:
-    cpu: 500m
-    memory: 1Gi
-  scaling:
-    minReplicas: 2
-    maxReplicas: 8
-    metric: cpu
-    targetUtilization: 65
-  network:
-    exposure: internal
-  identity:
-    mode: workload
-  dependencies:
-    database: managed-postgres
-    queue: managed-queue
+  workload:
+    kind: onlineService
+    artifactRef: registry.example.internal/checkout/orders-api@sha256:REPLACE_DIGEST
+    ports:
+      - name: http
+        containerPort: 8080
+  environment: dev
+  requirements:
+    networkExposure: internal
+    dataClassification: internal
+    regionPolicy: approved-region-set
+    latencyProfile: interactive
+    availabilityProfile: standard
+    execution:
+      needsKernelCustomization: false
+      persistentLocalFilesystem: false
+  capacity:
+    profile: small
+    scalingProfile: http-standard
+  bindings:
+    databaseRef: checkout-orders-dev
+  operations:
+    deploymentProfile: rolling
+    monitoringProfile: standard-http
 ~~~
 
-Đây là ví dụ minh họa cho platform API; schema thực tế cần validate enum, range, ownership và policy. Người dùng khai báo nhu cầu, còn platform profile chuyển các giá trị này thành cấu hình của container platform, VM hoặc provider service.
+Một input như `needsKernelCustomization: false` **không phải bằng chứng** rằng mã có thể chạy an toàn ở bất kỳ runtime nào. Các điều kiện phải được xác minh từ workload contract, image/test và policy. Caller cũng không tự có quyền vào `approved-region-set` hoặc database binding chỉ vì khai báo đúng tên.
 
-## 17. Ánh xạ yêu cầu sang cấu hình thực thi
+### Từ intent sang quyết định có thể giải thích
 
-IDP cần một lớp adapter hoặc controller để chuyển workload specification thành resource tương ứng.
+~~~yaml
+# placement-decision.yaml - output minh họa của placement policy
+operationId: op-8127
+workloadRef: component:default/orders-api
+decision:
+  selectedProfile: managed-container-dev
+  placementClass: managed-container-execution
+  status: approved
+  reasons:
+    - Stateless HTTP request path đáp ứng profile đã duyệt
+    - Private network và workload identity đã được kiểm chứng
+    - Không yêu cầu quyền kiểm soát guest OS
+  verifiedConstraints:
+    - organization-policy-v5
+    - runtime-capability-profile-v3
+  evidence:
+    capabilityRevision: cap-rev-42
+    validationRunRef: sandbox-run-123
+~~~
 
-Ví dụ:
-- standard-container tạo deployment/service/ingress hoặc container app.
-- linux-vm chọn golden image, instance family, disk và network.
-- managed-postgres tạo database instance, subnet attachment, parameter group, secret reference và backup policy.
-- managed-queue tạo queue/topic, retention, encryption và consumer permission.
-- scheduled-job tạo cron/schedule, execution identity và retry policy.
+Mọi giá trị trên chỉ dùng để minh họa cấu trúc **audit/giải thích**. Nếu chưa có POC, `status` phải thể hiện chưa được xác minh thay vì ghi `approved` giả. Trong triển khai thật, lưu version policy, capability, chủ thể quyết định và timestamp.
+
+## 19. Cơ chế lựa chọn: hard filters rồi so sánh ưu tiên
+
+Một placement engine có thể thực hiện trình tự đơn giản:
+
+~~~typescript
+// Pseudocode; các interface phải được hiện thực bằng inventory/policy thật.
+async function decidePlacement(intent: WorkloadIntent, caller: Identity) {
+  const owner = await identity.resolveOwner(intent.metadata.ownerRef);
+  await authorization.assertCanDeploy(caller, owner, intent.spec.environment);
+
+  const requirements = validateIntent(intent);
+  const candidates = await capabilityRegistry.listApprovedRuntimeProfiles();
+
+  const eligible = [];
+  for (const candidate of candidates) {
+    const check = await policy.checkHardConstraints({
+      intent: requirements,
+      candidate,
+      owner
+    });
+    if (check.allowed && check.evidenceComplete) {
+      eligible.push(candidate);
+    }
+  }
+
+  if (eligible.length === 0) {
+    return {
+      status: "ASSESSMENT_REQUIRED",
+      reasons: ["No approved runtime meets all verified hard constraints"]
+    };
+  }
+
+  const ranked = await evaluator.rankWithDeclaredPriorities(
+    eligible, requirements
+  );
+  return approval.createExplainableDecision(ranked, requirements);
+}
+~~~
+
+Điểm quan trọng trong ví dụ:
+
+- Không để **chi phí thấp** ghi đè một hard constraint bị deny.
+- Không chấm điểm ứng viên thiếu bằng chứng như thể đã đạt yêu cầu.
+- Không lấy `ownerRef` từ payload làm bằng chứng quyền của người gọi.
+- Không biến function trên thành quyền deploy: **provisioning backend/provider** vẫn xác thực lại khi tạo resource.
+
+### So sánh với trọng số khi đã qua cổng bắt buộc
+
+Có thể đánh giá theo các tiêu chí như phù hợp latency, effort vận hành, tổng chi phí, độ phức tạp migration, khả năng mở rộng và DX. Điểm số nếu dùng phải công bố **thang điểm, trọng số, giả định, nguồn số liệu**. Kết quả là đầu vào quyết định, **không thay POC và review** khi workload rủi ro cao.
+
+Ví dụ cho một API stateless: managed container và Kubernetes đều đáp ứng policy; managed container đơn giản hơn để vận hành, Kubernetes có nhiều cơ chế canary tùy chỉnh hơn. Phương án cuối phụ thuộc SLO, tần suất deploy, chi phí, network và năng lực đội platform ở thời điểm đánh giá. Không có bảng “Kubernetes luôn tốt hơn managed” hoặc ngược lại.
+
+## 20. Policy, provisioning và hiện trạng chạy phải khớp
+
+Sau khi chọn placement, IDP cần đảm bảo **thao tác cấp tài nguyên thực tế** tuân theo quyết định được phê duyệt. Hệ thống có thể dùng API, IaC/GitOps hoặc orchestrator controller, nhưng cần operation record và idempotency.
 
 ~~~mermaid
-flowchart TD
-    SPEC[Workload specification] --> VALIDATE[Schema and policy validation]
-    VALIDATE --> PROFILE[Resolve runtime profile and version]
-    PROFILE --> PLAN[Build resource plan]
-    PLAN --> APPROVAL{Approval required?}
-    APPROVAL -->|Yes| REVIEW[Owner or platform approval]
-    APPROVAL -->|No| APPLY[Provision through adapter]
-    REVIEW --> APPLY
-    APPLY --> VERIFY[Post-provision verification]
-    VERIFY --> CATALOG[Register resources and dependencies]
-    CATALOG --> READY[Publish runtime endpoint and status]
+sequenceDiagram
+    participant D as Developer Portal
+    participant A as IDP API
+    participant P as Identity + Policy
+    participant C as Capability Registry
+    participant E as Placement Engine
+    participant R as Runtime Provider
+    participant S as Service Catalog
+    D->>A: Submit workload intent
+    A->>P: Validate owner, policy, quota
+    A->>C: List approved profiles and limits
+    C-->>A: Versioned capability data
+    A->>E: Select eligible placement
+    E-->>A: Decision + evidence
+    A->>R: Provision with scoped identity
+    R-->>A: Resource IDs + observed state
+    A->>S: Register owner, runtime and links
+    A-->>D: Operation status + real URLs
 ~~~
 
-Adapter nên idempotent, có state bền vững và kiểm tra resource ownership trước khi update hoặc delete. Nếu provider API timeout, cần truy vấn operation status hoặc resource identity trước khi tạo lại.
+### Idempotency và lỗi một phần
 
-### 17.1. Không để platform API phụ thuộc vào một provider cụ thể
+Nếu API tạo workload thành công nhưng catalog registration timeout, đừng báo “không có tài nguyên” rồi tạo mới vô điều kiện. Lưu provider IDs và step states, reconcile trước khi retry. Nếu user hủy khi chưa bàn giao, áp quy tắc cleanup theo resource ownership; **không tự xóa database có dữ liệu chỉ vì một operation tạo project thất bại**.
 
-Workload specification nên mô tả ý định ở mức có ý nghĩa với developer, ví dụ internal exposure, backup retention hoặc memory range. Adapter ánh xạ sang provider-specific setting.
+### Hợp đồng trạng thái đầu ra
 
-Tuy nhiên, abstraction không nên che mất những khác biệt quan trọng như consistency model, failover semantics, connection limit hoặc data residency. Khi một profile không thể đáp ứng yêu cầu, IDP cần báo rõ giới hạn và hướng chọn profile khác.
+| Trạng thái | Ý nghĩa |
+| --- | --- |
+| `VALIDATED` | Input và policy cơ bản hợp lệ, chưa có nghĩa đã provision |
+| `PLACEMENT_APPROVED` | Profile được chọn và có bằng chứng đủ theo hợp đồng |
+| `PROVISIONING` | Đang tạo/cập nhật resource ở provider |
+| `CONFIGURED` | Desired configuration đã được ghi |
+| `RUNTIME_VERIFIED` | Đã đọc lại trạng thái provider và vượt qua smoke test tương ứng |
+| `PARTIAL_FAILURE` | Có resource tạo được, bước còn lại chưa hoàn tất |
+| `BLOCKED` | Policy/capability/approval hoặc quyền chưa đáp ứng |
+| `READY` | Các điều kiện bàn giao đã công bố đều đạt |
 
-## 18. Portability và mức độ phụ thuộc nhà cung cấp
+Với scheduled job, “schedule registered” và “run đầu tiên thành công” có thể là **hai mốc khác nhau**. Portal không được dùng một badge `READY` để giả định một job chưa tới lịch đã xử lý thành công.
 
-Container image thường dễ di chuyển giữa môi trường hơn VM image hoặc managed service configuration, nhưng portability không tự động. Ứng dụng có thể phụ thuộc vào cloud identity, load balancer annotation, storage class, DNS, managed database extension hoặc provider-specific API.
+## 21. Migration giữa container, VM và managed runtime
 
-Nên phân biệt:
-- **Artifact portability:** có thể chạy cùng image hoặc binary ở nơi khác.
-- **Configuration portability:** có thể chuyển cấu hình mà không viết lại nhiều.
-- **Data portability:** có thể export/import dữ liệu với chi phí và downtime chấp nhận được.
-- **Operational portability:** đội ngũ có thể triển khai, quan sát và xử lý sự cố ở môi trường khác.
-- **Contract portability:** semantics của queue, database, identity hoặc storage tương đương.
+Placement không phải một quyết định bất biến. Lưu lượng tăng, giới hạn nhà cung cấp thay đổi, ứng dụng được refactor hoặc yêu cầu dữ liệu mới xuất hiện có thể dẫn tới migration.
 
-Portability cần được đánh giá theo nhu cầu thực tế. Một dịch vụ managed có thể tạo giá trị lớn hơn chi phí lock-in; quan trọng là biết dependency nào đang được chấp nhận và có kế hoạch thoát khi cần.
+### Các bước chuyển đổi có kiểm soát
 
-### 18.1. Giảm lock-in ở ranh giới phù hợp
+1. **Xác định lý do:** hiệu năng, chi phí, OS hết hỗ trợ, security, portability hoặc toil vận hành.
+2. **Đo trạng thái trước:** latency/throughput, queue lag, RTO/RPO, resource usage, failure rate và TCO.
+3. **Đánh giá khác biệt runtime:** filesystem, process signals, env/config, identity, network, health, scheduler và telemetry.
+4. **Tách state khi cần:** chuyển file local, database, session, caches sang dịch vụ/volume có hợp đồng bền vững.
+5. **Xây artifact và IaC mới:** pin digest/version, scan, test startup/shutdown và policy.
+6. **Chạy contract tests:** API consumer, message delivery, scheduled run, dữ liệu và idempotency.
+7. **Canary hoặc song song có kiểm soát:** tránh double writes/duplicate message side effects; quyết định traffic hoặc ownership của consumer group.
+8. **Cutover và quan sát:** xác minh route, queue binding, run schedule, provider IDs và dữ liệu mới.
+9. **Rollback/roll-forward:** có kế hoạch cho code, state và downstream; không giả định dữ liệu tự đảo ngược.
+10. **Dọn tài nguyên cũ:** chỉ sau khi kiểm tra ownership, retention, dependency và phê duyệt.
 
-- Dùng adapter và interface ở những capability có nhiều provider khả thi.
-- Giữ business logic độc lập với API provider khi chi phí hợp lý.
-- Chuẩn hóa telemetry và identity contract.
-- Dùng export/backup format có thể khôi phục.
-- Ghi rõ provider-specific feature trong service catalog.
-- Kiểm thử migration định kỳ cho dữ liệu quan trọng.
-- Không xây abstraction quá rộng khiến mất khả năng sử dụng feature có giá trị.
+### Tình huống có trạng thái cần chú ý
 
-## 19. Migration giữa runtime
+| Di chuyển | Nguy cơ | Biện pháp |
+| --- | --- | --- |
+| VM API → managed container | File/session local bị mất | Externalize state và kiểm tra session behavior |
+| Container worker → managed event runtime | Ack/retry/concurrency khác nhau | Contract test, idempotency, bounded retries |
+| VM cron → managed scheduler | Timezone, missed runs, overlapping trigger | Logical period key, rehearsal và backfill |
+| Self-managed DB → managed DB | Schema, replication cutover, downtime | Backup/restore test, CDC/migration plan và cutover có rollback |
+| Kubernetes service → VM | Health/routing/scaling khác | New deployment/HA/patch policy và runbooks |
 
-Ứng dụng có thể bắt đầu trên VM rồi chuyển sang container; database tự vận hành có thể chuyển sang managed service; một worker có thể chuyển từ container thường sang event-driven runtime.
+Với database hoặc job xử lý side effects, rollback không chỉ là đổi image cũ. Cần tránh split-brain, double consumption, dữ liệu thất lạc hoặc duplicate processing. Nếu rủi ro không thể giảm bằng canary, cần maintenance window và phê duyệt phù hợp.
 
-Migration cần đánh giá:
-- Runtime dependency và OS-specific behavior.
-- State và data migration.
-- Network, DNS và identity.
-- Observability và alert continuity.
-- Performance baseline.
-- Deployment/rollback strategy.
-- Cost và operational ownership.
-- Downtime, RPO và RTO.
-- Compatibility của client, protocol và version.
+## 22. Kiểm thử và nghiệm thu placement bằng sandbox
 
-### 19.1. Ví dụ chuyển VM sang container
+Một quyết định “runtime này hỗ trợ Docker image” chưa đủ chứng minh workload thật hoạt động. Đội nền tảng cần các bài kiểm tra **chung cho golden path** và **riêng cho từng runtime**.
 
-1. Kiểm kê package, daemon, filesystem, port và OS dependency.
-2. Tách cấu hình khỏi VM và chuyển sang environment/configuration source.
-3. Tách persistent data khỏi local disk.
-4. Đóng gói ứng dụng thành image và scan.
-5. Tạo container runtime profile.
-6. Kiểm thử startup, health, graceful shutdown và resource limit.
-7. Chạy song song trên môi trường thử nghiệm.
-8. So sánh latency, throughput và error rate.
-9. Chuyển traffic theo canary hoặc weighted routing.
-10. Giữ VM rollback path trong thời gian xác nhận.
-11. Thu hồi VM sau khi xác minh dữ liệu và traffic đã chuyển.
+### Ma trận nghiệm thu
 
-Không nên containerize chỉ để chạy theo xu hướng. Nếu ứng dụng phụ thuộc sâu vào OS hoặc lợi ích vận hành không bù được chi phí thay đổi, giữ VM với golden image và patch lifecycle tốt có thể là lựa chọn hợp lý.
+| Kiểm thử | Container orchestrator | VM | Managed runtime |
+| --- | --- | --- | --- |
+| Artifact deploy đúng revision | Image digest/manifest và rollout | VM image/app revision | Deployment revision/image mapping |
+| Identity và secrets | ServiceAccount/workload identity, secret refs | Agent/IAM/secret manager | Provider identity và secret integration |
+| Network | Ingress/egress, DNS, policy | Firewall/SG, route/DNS | Private connector, ingress/egress |
+| Health/lifecycle | Readiness, restart, graceful termination | Agent, supervisor, reboot recovery | Health, startup/cold start, platform termination |
+| Scale/capacity | Replicas, autoscale, node quotas | Scale group, image boot time | Concurrency/scale limits |
+| Failures | Node loss, rollout failure | Guest crash/reboot, disk/full | Provider throttle, quota, invocation timeout |
+| Observability | Logs/metrics/traces/alerts | VM agent + app telemetry | Native telemetry + app instrumentation |
+| Data durability | PV/managed DB backup & restore | Disk/snapshot/backup | Managed data backup/restore |
+| Cost | Idle, peak, network/add-ons | Idle, patching, backup, licenses | Per usage/tiers, warm/egress |
+| Policy | Admission/IAM/ruleset | Guest hardening/IAM/network | Provider policy + permissions |
 
-### 19.2. Ví dụ chuyển database tự vận hành sang managed database
+### BDD cho online service
 
-Cần kiểm tra engine/version, extension, collation, replication, backup, encryption, network, authentication, connection pool và maintenance window. Chọn phương án migration như dump/restore, replication hoặc logical migration theo quy mô dữ liệu và downtime cho phép. Chạy kiểm thử consistency, cutover và rollback trước khi thực hiện production.
+~~~text
+Given: orders-api đã khai báo private HTTP workload và profile small
+And:   image digest đã được phê duyệt
+When:  IDP triển khai vào runtime candidate
+Then:  identity và private route đúng scope được cấp
+And:   request thử đáp ứng theo contract ở tải đại diện
+And:   observed revision trùng artifact đã chọn
+When:  một instance bị dừng hoặc rollout phiên bản mới
+Then:  khả năng nhận traffic và shutdown được quan sát theo SLO thử nghiệm
+~~~
 
-## 20. Kiểm thử runtime profile trước khi công bố
+### BDD cho worker
 
-Một profile chỉ nên được công bố khi đã được thử trên workload đại diện và có người chịu trách nhiệm.
+~~~text
+Given: payment-events-worker nhận một sự kiện có business key K
+When:  worker commit side effect rồi bị restart trước Ack
+Then:  runtime/broker có thể redeliver theo contract đã xác minh
+And:   handler không tạo side effect trùng đối với K
+When:  backlog tăng dưới giới hạn downstream
+Then:  scaling và retry/DLQ behavior phù hợp profile đã duyệt
+~~~
 
-Kiểm tra:
-- Provisioning time và time-to-ready.
-- Startup/shutdown behavior.
-- Resource limit và autoscaling.
-- Network reachability và isolation.
-- Identity và permission.
-- Secret delivery và rotation.
-- Logs, metrics và traces.
-- Backup/restore nếu có state.
-- Failure injection và recovery.
-- Quota, cost estimate và billing tags.
-- Upgrade, deprecation và rollback.
-- Developer onboarding và documentation.
+### BDD cho scheduled job
 
-Dùng một ứng dụng mẫu để kiểm tra end-to-end: tạo service, deploy artifact, gọi dependency, xem telemetry, rotate credential, nâng version profile và retire environment. Các bài kiểm tra này cần phản ánh hành vi thực tế của profile, không chỉ kiểm tra API tạo resource trả về thành công.
+~~~text
+Given: daily-reconciliation có lịch 02:00 UTC mỗi ngày
+And:   business period được xác định bằng logical run key
+When:  scheduler khởi động run và thử trigger lặp
+Then:  không có duplicate business result
+And:   trạng thái, duration và deadline được ghi nhận
+And:   run quá hạn hoặc bị bỏ được cảnh báo theo contract
+~~~
 
-## 21. Anti-patterns khi chọn runtime
+POC nên dùng môi trường sandbox, danh tính ít quyền, test data đã làm sạch và quota rõ. Không tự làm fault injection có tác dụng phá hủy trên production. **Kết quả phải được gắn với phiên bản profile/capability**, vì một provider thay đổi giới hạn hoặc nền tảng nâng version có thể làm giả định cũ không còn đúng.
 
-### 21.1. Chọn container cho mọi workload
+## 23. Tình huống tổng hợp: kiến trúc Checkout trên một IDP
 
-Workload cần kernel, driver hoặc quyền OS đặc biệt có thể khó chạy an toàn trong container chuẩn. Hãy cung cấp VM profile hoặc isolated runtime có owner rõ.
+**Bối cảnh minh họa:** doanh nghiệp muốn vận hành API đặt hàng, xử lý event thanh toán, job đối soát, ứng dụng báo cáo legacy và các thành phần dữ liệu dùng chung. Một nhóm đã có container orchestrator; tổ chức cũng phê duyệt một số managed services và hỗ trợ VM.
 
-### 21.2. Dùng VM cho mọi ứng dụng vì quen thuộc
+### Khuyến nghị sơ bộ có điều kiện
 
-VM cho từng service có thể làm tăng chi phí OS patching, idle capacity và quản lý image. Với workload stateless có thể đóng gói, container platform thường hỗ trợ mật độ và rollout tốt hơn.
+| Workload | Ràng buộc được giả định cho ví dụ | Shortlist | Phương án thử đầu tiên và lý do |
+| --- | --- | --- | --- |
+| `orders-api` | Stateless HTTP, private, deploy thường xuyên | Managed container; Kubernetes | **Managed container** nếu private network, startup latency và SLO đạt để giảm overhead |
+| `payment-events-worker` | Consumer dài hạn, queue lag scaling, drain | Kubernetes worker; managed worker | **Kubernetes worker** nếu consumer group/long-lived session thuận tiện và cluster đã hỗ trợ |
+| `daily-reconciliation` | Batch theo lịch, run độc lập, có deadline | Managed job; Kubernetes CronJob | **Managed job** nếu duration/quota/network/period semantics đạt |
+| `legacy-reporting` | Native library và OS version cố định | VM; runtime container đặc thù | **VM chuẩn được harden** nếu managed/container profile không hỗ trợ |
+| Orders database | Dữ liệu giao dịch, backup và restore bắt buộc | Managed relational DB; self-managed DB | **Managed DB** khi residency, RTO/RPO, connectivity và chi phí hợp lệ |
+| Payment queue | Delivery semantics, DLQ, retention, replay | Managed queue; self-managed broker | **Managed queue** khi semantics và access policy phù hợp |
 
-### 21.3. Tự vận hành database mà không có năng lực trực ca
+**Đây không phải một danh sách “best practice” tuyệt đối.** Các ràng buộc trong bảng là giả định để luyện phương pháp; cần xác minh capability, tải và chính sách thực của môi trường trước khi phê duyệt hoặc cấp tài nguyên.
 
-Database cần backup, patch, failover, tuning, restore test và incident response. Nếu không có lý do kỹ thuật rõ, managed database có thể giảm gánh nặng vận hành.
+### Từng bước ra quyết định
 
-### 21.4. Chọn managed service chỉ theo giá niêm yết
+**Bước 1 — Ghi workload profile.** Đội Checkout mô tả service behavior, state, network và yêu cầu latency/lag/deadline. Đội Finance xác nhận period, dữ liệu và quyền đối soát. Application owner không cần chọn tên cloud service ngay.
 
-Cần tính storage, I/O, backup, data transfer, request, support tier, quota và chi phí migration. So sánh TCO theo tải đại diện.
+**Bước 2 — Hard constraint screening.** IDP kiểm tra owner, region, classification, runtime/OS capability, private connectivity, approval và quotas. Nếu managed job không hỗ trợ thời lượng yêu cầu, loại phương án này mà không dùng điểm “dễ sử dụng” để bù.
 
-### 21.5. Coi container là security boundary hoàn chỉnh
+**Bước 3 — So sánh trade-off.** Giữa managed containers và Kubernetes cho API, ước lượng cold start, rollout, cost, network và công sức platform. Với worker, đo queue lag, rebalance, drain và concurrency. Với job, đo thời gian chờ, deadline và duplicate trigger.
 
-Container dùng chung kernel host. Cần runtime hardening, node isolation, least privilege và network policy theo threat model.
+**Bước 4 — POC.** Build artifact đã pin, triển khai sandbox, chạy smoke/contract tests, fault injection và cost observation. Lưu bằng chứng vào decision record với version của runtime profile.
 
-### 21.6. Đưa provider-specific detail vào mọi repository
+**Bước 5 — Publish golden path.** Portal hiển thị runtime đã duyệt, profile và các điều kiện rõ. Khi user bấm Create/Deploy, API kiểm tra quyền và trả operation ID, resource IDs, links thật.
 
-Nếu mỗi team tự viết cấu hình cloud, platform khó nâng cấp baseline và kiểm soát drift. Dùng profile và adapter, nhưng vẫn công bố giới hạn và provider-specific behavior quan trọng.
+**Bước 6 — Bàn giao và quan sát.** Catalog phản ánh owner, placement, artifact revision và dashboard. Với API theo dõi request SLI; worker theo dõi lag/DLQ; job theo dõi last successful logical period. VM có patch/backup trạng thái và runbook.
 
-### 21.7. Không tính storage và state
+**Bước 7 — Xem lại định kỳ.** Nếu traffic API tăng, managed service lộ giới hạn hoặc VM hết hỗ trợ OS, đội sở hữu cùng platform mở decision record mới và đánh giá migration, không đổi runtime âm thầm.
 
-Ứng dụng có thể chạy tốt trong container nhưng mất dữ liệu khi pod reschedule nếu ghi vào local filesystem. Thiết kế storage, backup và recovery cùng lúc với runtime.
+## 24. Những phản mẫu nên tránh
 
-### 21.8. Chỉ kiểm tra happy path
+| Phản mẫu | Tại sao có hại | Thay bằng |
+| --- | --- | --- |
+| “Mọi thứ phải lên Kubernetes” | Bỏ qua feature fit, toil và managed options | Phân loại workload + constraints |
+| “Dùng managed luôn rẻ/an toàn hơn” | Chi phí/feature/tuân thủ và customer configuration vẫn quan trọng | TCO, capability, threat model, POC |
+| “VM là cách nhanh nhất, cứ SSH sửa” | Drift, secret, thiếu reproducibility và patch control | Golden image, IaC, agent, audit |
+| “Container = VM, chọn cái nào cũng vậy” | Khác boundary và OS control | Xác định isolation và trách nhiệm |
+| “Tự chạy database trong app pod” | Dữ liệu không có durability/restore contract | Data service riêng, backup/RTO/RPO |
+| “Provider có SLA nên app đạt SLO” | App/dependencies vẫn có thể lỗi | SLI/SLO nhiều tầng, test end-to-end |
+| “Function phù hợp mọi task” | Duration, cold start và delivery constraints | Chọn theo workload behavior |
+| “Autoscale vô hạn sẽ xử lý queue lag” | Có thể phá downstream và chi phí | Limit concurrency + backpressure |
+| “Đã render manifest là deployed” | Desired và observed state có thể khác | Readback, smoke, readiness |
+| “Chỉ lưu runtimeType trong catalog” | Không có owner/revision/profile/evidence | Versioned placement decision + links |
+| “Chọn rẻ nhất theo CPU giờ” | Bỏ ops, network, data, backup, risk | TCO theo idle/typical/peak |
+| “Khóa provider bằng cách tránh managed” | Tốn ops, chưa chắc giảm migration cost | Đánh giá portability có mục tiêu |
+| “Nâng template là nâng tất cả VM/app cũ” | Snapshot/repo/runtime có vòng đời riêng | Inventory và migration riêng |
+| “Không có đường ngoại lệ” | Developer đi vòng ngoài IDP, mất policy và audit | Exception process rõ, có expiry/review |
 
-Runtime profile cần được kiểm thử khi node mất, provider timeout, credential hết hạn, autoscaling và cleanup. Nếu không, developer sẽ phát hiện giới hạn đầu tiên trong production.
+## 25. Checklist thiết kế golden path và bản ghi quyết định
 
-## 22. Lộ trình xây dựng runtime catalog cho IDP
+### Trước khi chọn runtime
 
-1. **Kiểm kê workload:** phân loại API, worker, batch, legacy, data service và workload đặc biệt.
-2. **Thu thập yêu cầu:** runtime, OS, isolation, state, scaling, availability, security và compliance.
-3. **Định nghĩa profile ban đầu:** chọn một container profile chuẩn, một VM profile cần thiết và các managed service phổ biến.
-4. **Công bố hợp đồng:** schema, defaults, resource range, identity, network, observability, owner và support level.
-5. **Xây adapter:** ánh xạ workload spec sang provider resources với idempotency và state tracking.
-6. **Tạo golden path:** template, sample app, CI/CD workflow và service catalog integration.
-7. **Pilot:** triển khai trên workload đại diện, đo time-to-ready, reliability, performance và cost.
-8. **Đưa guardrail vào policy:** kiểm tra resource, public exposure, data class, quota và approval.
-9. **Vận hành lifecycle:** upgrade profile, patch, backup, renewal, deprecation và cleanup.
-10. **Mở rộng có kiểm soát:** thêm profile khi có nhu cầu lặp lại và owner đủ năng lực hỗ trợ.
+- [ ] Workload đã được phân loại: online, worker, scheduled/batch, stateful, legacy hoặc specialized.
+- [ ] Đã xác định owner, environment, data classification, residency, network và phần state cần bền vững.
+- [ ] Các hard constraints được kiểm tra trước khi xếp hạng lựa chọn.
+- [ ] Capability registry ghi các managed/orchestrator/VM profiles thực sự được tổ chức hỗ trợ và version của chúng.
+- [ ] Đã tách quyết định chạy ứng dụng với quyết định DB/queue/cache/object store.
+- [ ] Có yêu cầu SLO, RTO/RPO hoặc trạng thái “chưa xác minh” rõ ràng, không tự bịa số liệu.
 
-Không cần hỗ trợ mọi loại runtime ngay từ đầu. Một tập profile nhỏ, được vận hành tốt, thường tạo trải nghiệm tốt hơn một catalog nhiều lựa chọn nhưng thiếu tài liệu và ownership.
+### Khi đánh giá và triển khai
 
-## 23. Checklist chọn runtime cho một service
+- [ ] Có shortlist kèm lý do, đánh đổi về cost, operational effort, portability và security.
+- [ ] Chi phí được ước lượng với giả định idle/typical/peak, network và dữ liệu.
+- [ ] POC hoặc kiểm thử tương thích theo tải thật có kết quả lưu được.
+- [ ] Self-service API kiểm tra owner, quyền, profile, quota và policy ở backend.
+- [ ] Provisioning dùng credential giới hạn, image/VM refs được duyệt và IaC/GitOps theo chuẩn.
+- [ ] Output trả resource IDs/observed state từ provider, không bịa link từ tên.
+- [ ] Service catalog có owner, placement profile, artifact revision, monitoring và support route.
+- [ ] Có tiêu chí test riêng cho API, worker, job, VM và data service.
+- [ ] Có quy trình rollback, data migration và decommission theo ranh giới trách nhiệm.
+- [ ] Trường hợp ngoài golden path có review, compensating controls và lịch tái đánh giá.
 
-- [ ] Đã mô tả workload type, execution duration và traffic pattern.
-- [ ] Đã xác định state, storage, backup và recovery requirements.
-- [ ] Đã kiểm tra OS, kernel, driver và license dependencies.
-- [ ] Đã đánh giá isolation và threat model.
-- [ ] Đã xác định network exposure, identity và secret handling.
-- [ ] Đã chọn scaling signal và failure domain.
-- [ ] Đã xác định SLO, RPO và RTO cần thiết.
-- [ ] Đã so sánh operational responsibility và support model.
-- [ ] Đã tính TCO gồm compute, storage, network, license và operations.
-- [ ] Đã đánh giá provider dependency và data portability.
-- [ ] Đã thử nghiệm profile trên tải đại diện.
-- [ ] Đã ghi runtime profile/version vào service catalog.
-- [ ] Đã có owner và quy trình upgrade, rollback, deprecation.
+### Câu hỏi tự luyện
 
-## 24. Nguyên tắc thực hành
+1. Một HTTP API chạy ít traffic và yêu cầu private networking: bạn cần xác minh điều gì trước khi chọn managed container?
+2. Worker cần giữ kết nối broker nhiều giờ, xử lý message có thể lặp: vì sao function invocation ngắn có thể không phù hợp?
+3. Ứng dụng legacy chạy trên VM có thể coi là “đã hoàn thành platform engineering” sau khi cấp máy không? Còn thiếu hợp đồng gì?
+4. Một managed database có backup định kỳ: để chứng minh RTO/RPO của hệ thống cần kiểm tra những gì?
+5. API sinh từ template mới nhưng production vẫn chạy digest cũ: catalog nên hiển thị trạng thái ra sao?
+6. Khi container orchestrator và managed runtime đều đủ điều kiện, những tiêu chí nào đáng đưa vào so sánh TCO và DX?
+7. Một worker được autoscale mạnh khiến database quá tải: đó là lỗi của capacity control, business logic hay cả hai?
+8. Khi region được phép không có dịch vụ managed được đề xuất, vì sao không thể cho nó thắng bằng điểm chi phí?
 
-- Bắt đầu từ đặc tính workload và ràng buộc vận hành trước khi chọn công nghệ.
-- Dùng container cho ứng dụng có thể đóng gói và hưởng lợi từ orchestration, rollout và scale.
-- Dùng VM khi cần OS/kernel control, legacy compatibility hoặc isolation phù hợp.
-- Dùng managed service cho capability phổ biến khi semantics, data policy và cost phù hợp.
-- Kết hợp nhiều runtime trong một hệ thống khi mỗi thành phần có yêu cầu khác nhau.
-- Không xem container là security boundary hoàn chỉnh hoặc managed service là dịch vụ không cần quản trị.
-- Tách application runtime khỏi stateful data service khi điều đó cải thiện durability và lifecycle.
-- Công bố runtime profile có version, schema, defaults, quota, identity, network và support owner.
-- Dùng adapter để chuyển workload intent thành provider resource, nhưng không che các khác biệt quan trọng.
-- Đo TCO và operational burden, không chỉ giá compute.
-- Kiểm thử failure, backup/restore, scaling, patching và cleanup trước khi đưa profile vào catalog.
-- Ghi nhận dependency và migration path để quản lý portability và lock-in có chủ đích.
-
-Ánh xạ đúng nhu cầu ứng dụng với container, VM hoặc managed service giúp IDP cung cấp lựa chọn runtime rõ ràng và có thể vận hành. Developer mô tả workload theo một hợp đồng nhất quán; platform chuyển hợp đồng đó thành cấu hình thực thi, identity, network, storage và telemetry; service owner hiểu phần trách nhiệm của mình. Khi profile được kiểm thử, version hóa và gắn với chi phí cùng support model, tổ chức có thể mở rộng self-service mà vẫn giữ được bảo mật, độ tin cậy và quyền tự chủ của nhóm phát triển.
-
+**Kết luận:** ánh xạ nhu cầu ứng dụng với container, máy ảo hoặc dịch vụ được quản lý là một **quyết định thiết kế hợp đồng và phân chia trách nhiệm**, không phải thao tác chọn nhãn công nghệ. IDP nên bắt đầu từ workload profile, loại những lựa chọn vi phạm policy, kiểm chứng hiệu năng và chi phí, rồi cung cấp một golden path có thể tự phục vụ, quan sát và hỗ trợ. Container giúp chuẩn hóa đóng gói và orchestration, VM hữu ích khi cần kiểm soát OS hoặc hỗ trợ legacy, còn managed services giảm một phần gánh nặng vận hành khi capability phù hợp. Điều quan trọng nhất là developer hiểu **vì sao runtime được chọn, điều gì được bảo đảm và ai chịu trách nhiệm khi thực tế khác mong đợi**.

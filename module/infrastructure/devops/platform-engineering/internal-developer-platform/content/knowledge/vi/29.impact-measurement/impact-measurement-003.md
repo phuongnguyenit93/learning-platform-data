@@ -1,623 +1,1222 @@
 # Đo thời gian tiếp nhận thành viên mới và tạo dịch vụ đầu tiên
 
-Internal Developer Platform (IDP) được kỳ vọng giúp một lập trình viên mới tham gia tổ chức nhanh chóng hiểu cách làm việc, có đủ quyền truy cập và tạo được dịch vụ đầu tiên theo quy trình chuẩn. Tuy nhiên, việc cấp một tài khoản đăng nhập thành công chưa có nghĩa thành viên đã sẵn sàng phát triển. Họ còn cần tìm đúng team, được cấp quyền vào repository và môi trường, hiểu template, cấu hình pipeline, nhận secret hoặc dependency, triển khai workload và xác minh dịch vụ hoạt động.
+Một developer vừa gia nhập team Rentals. Tài khoản công ty đã tồn tại, nhưng người đó chưa được thêm vào đúng nhóm, chưa nhìn thấy service catalog của team, chưa có quyền dùng template và chưa biết ai sở hữu golden path. Ba ngày sau, quyền truy cập portal mới hoạt động. Một ngày nữa trôi qua để tìm template phù hợp; repository được tạo trong vài phút, nhưng CI bootstrap lỗi vì thiếu secret binding. Sau một tuần, developer mới deploy được service mẫu lên môi trường development và chạy smoke test thành công.
 
-Để biết IDP có cải thiện trải nghiệm đó hay không, platform team cần đo thời gian từ lúc thành viên bắt đầu onboarding đến những kết quả có thể kiểm chứng. **Time to first service** cần được định nghĩa theo các mốc rõ ràng: dịch vụ được khởi tạo, pipeline chạy thành công, workload đạt trạng thái Ready và ứng dụng thực hiện được một hành động có giá trị. Các mốc này không đồng nghĩa và cần được đo riêng.
+Nếu chỉ đo từ lúc bấm “Create service” đến khi repository xuất hiện, platform có thể báo 90 giây. Nhưng developer đã mất nhiều ngày để có thể tự tạo và sử dụng dịch vụ đầu tiên. Để hiểu trải nghiệm onboarding, cần nhìn cả hành trình từ khi thành viên đủ điều kiện tham gia team, có quyền truy cập, hiểu lộ trình, tạo service và đạt kết quả đầu tiên có thể sử dụng.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, phép đo onboarding kết nối service catalog, project template, identity and access, self-service API, golden paths, runtime platform và software delivery. Mục tiêu là tìm ra thời gian chờ, thao tác thủ công, điểm rơi trong hành trình và khác biệt giữa các nhóm, sau đó ưu tiên cải tiến có thể rút ngắn thời gian đạt giá trị mà vẫn giữ các yêu cầu bảo mật và độ tin cậy.
+Bài này tập trung vào **đo thời gian tiếp nhận thành viên mới và tạo dịch vụ đầu tiên** trong Internal Developer Platform (IDP). Hai kết quả cần được đo riêng nhưng liên kết với nhau:
 
-## Xác định hành trình onboarding
+- **Member onboarding time:** thời gian từ mốc thành viên bắt đầu thuộc phạm vi onboarding tới khi họ có thể truy cập và thực hiện những tác vụ nền tảng cần thiết trong vai trò được giao.
+- **Time to first service:** thời gian từ lúc bắt đầu nhu cầu tạo service đầu tiên tới khi service đạt tiêu chí hoàn thành đã định nghĩa, ví dụ repository, catalog ownership và CI bootstrap hợp lệ.
+- **Time to first usable service:** nếu mục tiêu là developer có thể chạy hoặc deploy service, đo tiếp tới khi workload được provision/deploy và verification đạt.
 
-Onboarding là hành trình đưa một thành viên mới từ trạng thái chưa có đủ ngữ cảnh hoặc quyền truy cập đến trạng thái có thể đóng góp vào một service. Hành trình có thể bắt đầu trước ngày đầu tiên làm việc và kết thúc sau khi dịch vụ đầu tiên được triển khai.
+Một **Internal Developer Platform** là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM** khám phá service catalog, template, self-service API, guardrail, vận hành nền tảng và cách đo trải nghiệm nhà phát triển. Bài thuộc chương **Đo hiệu quả**, hướng dẫn định nghĩa mốc thời gian, instrument các bước, phân tích cohort và cải thiện trải nghiệm onboarding.
 
-Cần phân biệt ba khái niệm:
+Các event, metric, schema và số liệu dưới đây là ví dụ kiến trúc. Mỗi tổ chức cần điều chỉnh theo quy trình identity, HR/team directory, quyền truy cập và service lifecycle của mình.
 
-- **Member onboarding:** chuẩn bị danh tính, team membership, quyền truy cập, công cụ, tài liệu và môi trường làm việc.
-- **First service creation:** khởi tạo service repository hoặc resource từ catalog/template.
-- **First service value:** service được triển khai, đạt trạng thái sẵn sàng và thực hiện được một hành động kiểm chứng theo mục tiêu của workload.
+> **Nguyên tắc:** Không gộp “đã có tài khoản”, “đã vào được portal”, “đã tạo repository” và “đã có service dùng được” thành một trạng thái onboarding duy nhất. Mỗi milestone cần một contract, nguồn xác nhận và đồng hồ riêng; metric tổng hợp phải chỉ rõ start/end và nhóm thành viên đủ điều kiện.
 
-Nếu chỉ đo từ lần đăng nhập đầu tiên đến lúc tạo repository, platform có thể báo onboarding rất nhanh dù thành viên vẫn phải chờ quyền production, pipeline hoặc database trong nhiều ngày. Ngược lại, nếu dùng mốc production traffic cho mọi service, metric có thể bị kéo dài bởi lịch phát hành hoặc approval ngoài phạm vi onboarding.
+## 1. Mục tiêu học tập
 
-### Mô hình các giai đoạn
+Sau bài học, bạn có thể:
 
-Một hành trình phổ biến gồm:
+1. Phân biệt member onboarding, access readiness, first-service creation và first usable service.
+2. Định nghĩa start/end events cho từng đồng hồ thời gian.
+3. Xây dựng onboarding journey từ team membership tới first value.
+4. Xác định eligible population, cohort và cách xử lý transfer/rehire/existing account.
+5. Đo time-to-access, time-to-first-service và time-to-first-deploy riêng biệt.
+6. Phân rã thời gian theo identity, access, learning, template, provisioning, CI và verification.
+7. Thiết kế funnel, milestone, stage timing và completion criteria.
+8. Xử lý pending, blocked, failed, cancelled, abandoned và censored journeys.
+9. Thiết kế event taxonomy, schema, correlation IDs và authoritative sources.
+10. Phân tích median, p75, p90, tail latency và cohort theo persona/team/service class.
+11. Thiết lập SLO/targets cho onboarding và first-service journey.
+12. Bảo vệ quyền riêng tư, không biến analytics thành bảng xếp hạng cá nhân.
+13. Xác định bottleneck và ưu tiên cải tiến theo tác động tới developer.
+14. Thiết kế dashboard, runbooks và metric governance.
+15. Đánh giá thay đổi onboarding bằng cohort/experiment và guardrail metrics.
 
-1. **Invitation and identity:** thành viên nhận lời mời, kích hoạt tài khoản và xác thực.
-2. **Team context:** được gắn vào team, service domain và người hướng dẫn.
-3. **Access readiness:** có quyền vào source control, issue tracker, artifact registry, CI/CD và môi trường phù hợp.
-4. **Developer setup:** cài công cụ, CLI, SDK, certificate và cấu hình local.
-5. **Discover a path:** tìm service catalog, golden path, template và tài liệu đúng.
-6. **Create first service:** khai báo owner, tên service, runtime, dependency và tạo repository.
-7. **Build and validate:** pipeline cài dependency, chạy test, scan và build artifact.
-8. **Provision dependencies:** cấp database, queue, secret, DNS, certificate hoặc network binding.
-9. **Deploy first workload:** triển khai vào môi trường được phép.
-10. **Verify readiness:** health check, smoke test và endpoint được xác nhận.
-11. **First useful action:** thành viên hoặc hệ thống kiểm thử thực hiện thành công hành động đại diện cho giá trị của service.
+## 2. Ba kết quả cần đo riêng
 
-Không phải mọi team đều cần mọi bước. Một service documentation-only có thể không cần runtime; một API có thể cần database và network approval. Journey definition nên dựa trên service type và golden path được chọn.
+Onboarding không phải một thao tác duy nhất. Một thành viên có thể hoàn tất identity provisioning nhưng chưa thể làm việc với platform; có thể truy cập portal nhưng chưa tạo service; có thể tạo repository nhưng chưa có pipeline hoặc môi trường để chạy ứng dụng.
+
+| Kết quả | Câu hỏi | End condition ví dụ |
+| --- | --- | --- |
+| **Access ready** | Thành viên có thể truy cập những công cụ cần thiết cho vai trò không? | SSO/role/team scope hợp lệ, portal và catalog truy cập được |
+| **Onboarding ready** | Thành viên đã sẵn sàng thực hiện tác vụ platform cơ bản chưa? | Access ready + hiểu golden path + biết owner/support route |
+| **First service created** | Thành viên đã tạo service đầu tiên theo chuẩn chưa? | Repo, catalog entry, owner metadata và bootstrap checks hợp lệ |
+| **First service usable** | Thành viên có thể chạy/deploy service đầu tiên không? | Environment/resource, deployment và smoke/health verification đạt |
+| **Independent first success** | Thành viên tự hoàn thành journey trong phạm vi quyền được cấp chưa? | Journey hoàn tất qua self-service, không có thao tác hộ ngoài quy trình |
+
+### 2.1. Không dừng onboarding ở tài khoản
+
+Tài khoản active chỉ chứng minh identity tồn tại. Nó không chứng minh user thuộc đúng team, có quyền vào catalog, thấy template phù hợp hoặc có thể dùng self-service API.
+
+### 2.2. Không dừng first service ở repository
+
+Repository được tạo có thể thiếu owner, CI, policy checks, secrets binding hoặc deploy configuration. Nếu mục tiêu là tạo một service có thể tiếp tục phát triển, phải nêu các điều kiện cần đạt.
+
+### 2.3. Tách first created khỏi first usable
+
+Có thể cần hai metric:
+- **Time to first service created:** đo scaffold và metadata.
+- **Time to first usable service:** đo thêm resource, deploy và verification.
+
+Sự tách này giúp xác định platform đang nhanh ở bước tạo code nhưng chậm ở bước làm cho service hoạt động.
+
+## 3. Mô hình hành trình thành viên mới
+
+Một journey tham khảo:
 
 ~~~mermaid
 flowchart TD
-    A["Member invited"] --> B["Identity activated"]
-    B --> C["Team and access ready"]
-    C --> D["Developer environment ready"]
-    D --> E["Find catalog and golden path"]
-    E --> F["Create first service"]
-    F --> G["Build and validate"]
-    G --> H["Provision dependencies"]
-    H --> I["Deploy workload"]
-    I --> J["Readiness and smoke checks"]
-    J --> K["First useful service action"]
+    MEMBER["Team membership effective"] --> ID["Identity and group provisioning"]
+    ID --> ACCESS["Portal / catalog access verified"]
+    ACCESS --> ORIENT["Role guidance and golden path discovery"]
+    ORIENT --> TEMPLATE["Choose service template"]
+    TEMPLATE --> REQUEST["Submit first service request"]
+    REQUEST --> REPO["Repository created"]
+    REPO --> CATALOG["Catalog owner and metadata valid"]
+    CATALOG --> CI["CI / policy bootstrap ready"]
+    CI --> ENV["Development resource/environment ready"]
+    ENV --> DEPLOY["First deployment"]
+    DEPLOY --> VERIFY["Smoke / health verification"]
+    VERIFY --> VALUE["First usable service"]
 ~~~
 
-## Chọn điểm bắt đầu và kết thúc
+Không phải mọi role cần toàn bộ bước. Một SRE có thể cần catalog, observability và operational access; một application developer có thể cần template, CI và development environment. Journey phải được chọn theo persona/role và nhiệm vụ.
 
-Một chỉ số thời gian chỉ có ý nghĩa khi mọi người đo cùng một khoảng. Cần định nghĩa event bắt đầu, event kết thúc, điều kiện hợp lệ và trường hợp bị loại.
+### 3.1. Một số milestone có thể chạy song song
 
-### Các mốc bắt đầu có thể dùng
+Identity group assignment và laptop setup có thể diễn ra song song; repository scaffold có thể bắt đầu trước khi database được cấp. Khi phân tích end-to-end duration, dùng wall-clock và critical path, không cộng duration của các bước song song.
 
-| Mốc | Ý nghĩa | Khi phù hợp |
-|---|---|---|
-| Invitation sent | Tổ chức bắt đầu quy trình tiếp nhận | Đo toàn bộ quy trình HR/IT và platform |
-| Invitation accepted | Thành viên chủ động chấp nhận lời mời | Đo từ lúc thành viên tham gia |
-| First authenticated login | Thành viên đăng nhập thành công lần đầu | Đo trải nghiệm từ góc nhìn người dùng |
-| Team assignment completed | Thành viên đã được gán team và manager | Đo thời gian sau khi tổ chức đã xác định ownership |
-| Onboarding task started | Thành viên bắt đầu checklist hoặc journey | Đo một quy trình có thể điều khiển trong IDP |
+### 3.2. Onboarding có thể tiếp diễn sau first service
 
-Không có mốc bắt đầu duy nhất phù hợp mọi câu hỏi. Nếu muốn đánh giá cả quy trình cấp tài khoản, dùng invitation sent. Nếu muốn đo trải nghiệm developer sau khi có tài khoản, dùng first authenticated login hoặc onboarding task started. Dashboard cần ghi rõ metric nào đang dùng mốc nào.
+First service không có nghĩa developer đã thành thạo toàn bộ IDP. Onboarding có thể có các capability milestones khác: deploy staging, request production approval, setup observability, rollback và incident workflow. Đừng kéo tất cả vào một end event duy nhất.
 
-### Các mốc kết thúc cần tách riêng
+## 4. Định nghĩa start event cho member onboarding
 
-| Mốc | Điều kiện | Điều metric thể hiện |
-|---|---|---|
-| Access ready | Các quyền bắt buộc đã được cấp và xác minh | Thành viên có thể truy cập công cụ |
-| First repository created | Repository đầu tiên tồn tại và có owner | Đã bắt đầu tạo service |
-| First build passed | Pipeline hoàn thành build/test bắt buộc | Có thể tạo artifact hợp lệ |
-| First deployment succeeded | Deployment được runtime chấp nhận và rollout hoàn tất | Service đã được triển khai |
-| Service Ready | Readiness condition đạt theo contract | Workload có thể nhận traffic hoặc request |
-| First useful action | Smoke test hoặc hành động nghiệp vụ đại diện thành công | Service đã tạo ra giá trị kiểm chứng được |
+Mốc bắt đầu quyết định thời gian được tính. Có nhiều lựa chọn hợp lệ, tùy câu hỏi:
 
-Đối với metric chính, nên chọn một mốc kết thúc phản ánh giá trị mà platform cam kết. Ví dụ với golden path tạo HTTP service, có thể định nghĩa First Service Ready là workload đạt Ready và smoke test truy cập endpoint thành công. Mốc first useful action vẫn được theo dõi riêng nếu service cần một bước nghiệp vụ cụ thể.
+| Start event | Dùng khi muốn đo | Hạn chế |
+| --- | --- | --- |
+| Employment/contract start | Trải nghiệm từ ngày bắt đầu làm việc | Nhiều yếu tố ngoài IDP |
+| Team membership effective | Thời điểm thành viên thuộc team có nhu cầu dùng IDP | Cần nguồn directory đáng tin |
+| Onboarding task created | Quy trình onboarding được mở | Có thể tạo muộn so với membership |
+| Access request submitted | Thời gian xử lý yêu cầu quyền | Bỏ qua thời gian trước khi request |
+| First portal visit | Trải nghiệm từ lần đầu mở IDP | Không đo thời gian chờ cấp quyền trước đó |
+| First onboarding action | Từ lúc developer chủ động bắt đầu | Không phản ánh readiness trước hành động |
 
-### Không gộp các metric khác nhau
+### 4.1. Khuyến nghị: đo hai đồng hồ onboarding
 
-Nên đặt tên metric thể hiện rõ điểm bắt đầu và kết thúc:
+Để tránh đổ mọi delay vào IDP, đo:
+1. **Membership-to-access-ready:** từ khi membership có hiệu lực tới khi các quyền nền tảng cần thiết hoạt động.
+2. **Onboarding-start-to-ready:** từ lúc member/onboarding journey bắt đầu tới khi đạt onboarding-ready contract.
 
-- Invitation-to-access-ready.
-- First-login-to-first-repository.
-- Onboarding-start-to-first-build.
-- Onboarding-start-to-first-deployment.
-- Onboarding-start-to-first-service-ready.
-- First-service-ready-to-first-useful-action.
+Nếu access request được tạo trễ, hai metric sẽ cho thấy khoảng chờ nằm trước hay trong workflow.
 
-Không nên dùng tên chung như onboarding time nếu không nói rõ boundary. Hai dashboard có cùng tên nhưng khác mốc sẽ tạo ra so sánh sai.
+### 4.2. Không dùng first login làm start duy nhất
 
-## Định nghĩa Time to First Service
+Nếu user phải chờ ba ngày mới có quyền login, first-login-to-ready sẽ báo gần bằng không. Đó là metric hữu ích cho thời gian làm quen sau đăng nhập, nhưng không đại diện tổng thời gian onboarding.
 
-Time to First Service (TTFS) là khoảng thời gian từ mốc bắt đầu onboarding được chọn đến khi thành viên đạt một trạng thái service được định nghĩa trước. Có thể triển khai nhiều phiên bản:
+### 4.3. Effective time và recorded time
 
-- **TTFS-Created:** từ onboarding start đến khi repository/resource đầu tiên được tạo.
-- **TTFS-Built:** từ onboarding start đến khi build đầu tiên thành công.
-- **TTFS-Deployed:** từ onboarding start đến deployment đầu tiên thành công.
-- **TTFS-Ready:** từ onboarding start đến service Ready và qua health/smoke check.
-- **TTFS-Value:** từ onboarding start đến hành động hữu ích đầu tiên được xác minh.
+Team directory có thể ghi membership hôm nay nhưng effective date là ngày trước đó. Lưu:
+- <code>effectiveAt</code>: membership có hiệu lực.
+- <code>recordedAt</code>: hệ thống ghi nhận thay đổi.
+- <code>ingestedAt</code>: analytics nhận event.
 
-TTFS-Ready hoặc TTFS-Value thường phản ánh trải nghiệm end-to-end tốt hơn TTFS-Created. Tuy nhiên, không nên loại bỏ các mốc sớm vì chúng giúp tìm bottleneck trong hành trình.
+Chọn mốc nào cho metric và giải thích rõ. Không dùng timestamp ghi nhận muộn thay cho effective time nếu đang đo trải nghiệm thực.
 
-Một định nghĩa có thể được ghi thành metric contract:
+### 4.4. Start theo persona
 
-~~~yaml
-metric:
-  id: onboarding.time_to_first_service_ready
-  version: 1
-  start:
-    event: member.onboarding_started
-    timestamp: occurredAt
-  end:
-    event: service.first_ready_verified
-    timestamp: occurredAt
-  population:
-    memberType: human
-    employmentState: active
-    journeyType: new-developer
-  unit: minutes
-  aggregation:
-    percentiles: [p50, p75, p90]
-  incompleteJourney:
-    treatment: report-separately
-  owner: developer-experience
-~~~
+Một intern, contractor, transfer và senior hire có thể có quy trình khác nhau. Ghi cohort/persona cần thiết, nhưng không thu thập thông tin cá nhân nhạy cảm không phục vụ phân tích.
 
-Đây là ví dụ định nghĩa. Tổ chức cần xác định rõ event source, population, timezone, quy tắc deduplication và version. Metric contract nên được quản lý như một sản phẩm dữ liệu để dashboard, alert và báo cáo dùng cùng một semantics.
+## 5. Định nghĩa end event cho onboarding-ready
 
-## Tách thời gian tổng, thời gian xử lý và thời gian chờ
+Onboarding-ready là một contract có thể kiểm chứng, không phải “đã xem tài liệu”.
 
-Thời gian từ start đến end là elapsed time. Nó gồm thời gian thành viên thực hiện thao tác, hệ thống xử lý, chờ approval và chờ dependency. Nếu chỉ xem tổng thời gian, platform team khó biết nên cải thiện giao diện, automation hay quy trình của một nhóm khác.
+Một end condition có thể gồm:
+- Identity provider xác nhận principal active.
+- Thành viên nằm trong team/group phù hợp.
+- Portal đăng nhập được.
+- Service catalog scope đúng và có thể đọc.
+- Template/capability cần thiết được hiển thị.
+- Self-service API trả lời theo permission đã cấp.
+- Developer biết cách tìm owner/support route.
+- Có hướng dẫn golden path theo role.
+- Các prerequisite bắt buộc cho tác vụ đầu tiên đã đạt.
 
-Có thể phân rã:
+### 5.1. Readiness theo role
 
-\[
-T_{elapsed} = T_{active} + T_{system} + T_{approval} + T_{external} + T_{blocked}
-\]
+| Persona | Onboarding-ready contract gợi ý |
+| --- | --- |
+| Application developer | Portal/catalog access, template phù hợp, repo/CI path và support route |
+| Service owner | Component ownership, lifecycle metadata, deployment path và health expectations |
+| SRE/operator | Operational catalog, runbooks, observability và scoped operational access |
+| Platform engineer | Platform docs, non-production sandbox, API/tooling access và change governance |
+| Approver | Approval queue, policy semantics, scope/SoD và audit guidance |
 
-Trong thực tế, một số bước chạy song song nên không thể cộng tất cả duration stage một cách trực tiếp. Công thức trên phù hợp khi các khoảng được phân loại không chồng lấn trên critical path. Với workflow song song, cần tính tổng elapsed theo đường găng và báo thêm duration theo stage.
+Không bắt mọi persona có quyền production để được coi là onboarding-ready.
 
-### Các loại thời gian
+### 5.2. Tài liệu đã đọc không đồng nghĩa sẵn sàng
 
-| Loại | Mô tả | Ví dụ |
-|---|---|---|
-| Active human time | Thành viên thực sự thao tác hoặc xử lý | Điền manifest, sửa pipeline |
-| System processing time | Platform hoặc provider đang xử lý | Provision database, build image |
-| Approval wait | Chờ người có quyền duyệt | Chờ network/security approval |
-| Access wait | Chờ cấp quyền hoặc đồng bộ identity | Chờ group membership |
-| External dependency wait | Chờ hệ thống ngoài platform | Repository provisioning hoặc license |
-| Blocked time | Hành trình dừng vì lỗi hoặc thiếu thông tin | Secret chưa có, owner chưa rõ |
-| Idle/unknown time | Không có event đủ để xác định hoạt động | Thành viên không quay lại portal |
+Có thể đo documentation engagement, nhưng end condition nên xác nhận khả năng thực hiện một tác vụ hoặc access contract. Đừng buộc developer xem hết video nếu họ đã hoàn thành đúng nhiệm vụ bằng cách khác.
 
-Không nên suy luận active human time chỉ từ thời gian giữa hai click. Người dùng có thể đang đọc tài liệu hoặc xử lý công việc ngoài portal. Nếu cần đo effort, nên dùng event tác vụ rõ ràng, checklist step hoặc khảo sát; ghi rõ đây là estimate.
+### 5.3. Có thể dùng readiness checklist theo capability
 
-### Phân tích critical path
+Một checklist giúp platform hiển thị bước nào thiếu, ai sở hữu và next action. Mỗi item cần source/status, không chỉ checkbox do user tự đánh dấu.
 
-Giả sử một journey có hai nhánh chạy song song: tạo repository mất 4 phút và provision database mất 18 phút. Sau đó pipeline build mất 6 phút. Tổng elapsed có thể là 24 phút, không phải 28 phút, nếu pipeline chỉ bắt đầu khi cả hai nhánh hoàn tất.
+## 6. Định nghĩa first-service journey
 
-~~~mermaid
-flowchart LR
-    A["Create service"] --> B["Start parallel work"]
-    B --> C["Create repository: 4m"]
-    B --> D["Provision database: 18m"]
-    C --> E["Build and deploy: 6m"]
-    D --> E
-    E --> F["Service Ready"]
-~~~
+First-service journey bắt đầu khi developer có intent hợp lệ để tạo service đầu tiên trong scope. Journey có thể gồm:
 
-Critical path giúp xác định bước đang quyết định tổng thời gian. Tối ưu repository creation từ 4 xuống 1 phút không làm TTFS giảm nếu database provisioning vẫn mất 18 phút và nằm trên đường găng.
+1. Khám phá catalog và chọn service type.
+2. Chọn template/golden path.
+3. Cung cấp tên, owner, runtime và dependency metadata.
+4. Validation và policy checks.
+5. Repository được tạo từ template.
+6. Catalog component được đăng ký.
+7. Ownership/support metadata được xác nhận.
+8. CI workflow và required checks được bootstrap.
+9. Development configuration/resources được tạo nếu cần.
+10. Developer truy cập repository và chạy bước xác minh đầu tiên.
 
-## Thiết kế event instrumentation
-
-Để đo journey, IDP cần phát event tại các điểm chuyển trạng thái quan trọng. Event nên được phát từ hệ thống có thẩm quyền xác nhận trạng thái, không chỉ từ giao diện người dùng.
+### 6.1. First-service-created contract
 
 Ví dụ:
+- Repository tồn tại và user/team có quyền truy cập.
+- Component ID canonical được tạo.
+- Owner/team/support metadata hợp lệ.
+- Template version được ghi.
+- CI bootstrap workflow được cấu hình và validation pass.
+- Required security/policy files hiện diện.
+- Service xuất hiện trong catalog với links đúng.
 
-| Event | Producer đáng tin cậy | Ý nghĩa |
-|---|---|---|
-| member.invited | Identity/onboarding service | Lời mời đã được gửi |
-| member.invitation_accepted | Identity provider | Thành viên chấp nhận |
-| member.first_login | Authentication service | Đăng nhập đầu tiên thành công |
-| member.team_assigned | Directory/access service | Team assignment hoàn tất |
-| access.grant_verified | Access controller | Quyền cần thiết đã được kiểm tra |
-| developer.environment_ready | Developer environment service | Môi trường phát triển sẵn sàng |
-| catalog.path_viewed | Portal analytics | Thành viên xem golden path |
-| service.creation_requested | Self-service API | Yêu cầu tạo service được nhận |
-| service.repository_created | Repository integration | Repository tồn tại |
-| pipeline.first_success | CI/CD platform | Build/test đầu tiên thành công |
-| dependency.ready | Resource controller | Dependency đã sẵn sàng |
-| deployment.succeeded | Delivery controller | Deployment thành công |
-| service.ready_verified | Runtime/health checker | Readiness và smoke test đạt |
-| service.first_useful_action | Application telemetry/test | Hành động giá trị đầu tiên thành công |
+### 6.2. First-usable-service contract
 
-Một số event như path_viewed chỉ phản ánh tương tác, không phải tiến độ hoàn tất. Không nên dùng event click để kết luận service đã sẵn sàng. Event kết thúc cần có bằng chứng từ runtime, pipeline hoặc application check.
+Nếu mục tiêu là service chạy được, thêm:
+- Development resource/environment Ready.
+- Workload identity/network/secrets bindings đúng.
+- Build artifact được tạo.
+- Deploy vào target được phép.
+- Observed revision khớp desired revision.
+- Smoke/health check đạt.
+- Developer nhận được connection/run instructions.
 
-### Event envelope
+### 6.3. Không mặc định cần production deploy
 
-Một event có thể có cấu trúc:
+First usable service thường có thể được xác nhận ở development/staging. Production access là capability riêng theo role/risk. Không kéo approval production vào mẫu số onboarding của mọi developer.
+
+## 7. Các đồng hồ thời gian cần theo dõi
+
+Một metric tổng có thể che nhiều loại delay. Nên tách:
+
+| Metric | Start | End |
+| --- | --- | --- |
+| Membership-to-access-ready | Team membership effective | Required portal/API access verified |
+| Access request lead time | Access request accepted | Required permissions effective |
+| Onboarding-ready time | Onboarding journey start | Role-specific onboarding contract passed |
+| Time to first service request | Membership/onboarding start | First valid create-service request |
+| First service creation time | First valid service request | Service-created contract passed |
+| First usable service time | First valid service request | Usable-service contract passed |
+| Membership-to-first-service | Membership effective | First service-created |
+| Membership-to-first-usable-service | Membership effective | First service usable |
+| First deploy time | First service request or service-created | First deployment health verified |
+
+### 7.1. Chọn primary metric
+
+Một nhóm sản phẩm có thể chọn:
+- Primary onboarding: membership-to-onboarding-ready p90.
+- Primary first-service: first valid request-to-service-created p90.
+- Outcome metric: membership-to-first-usable-service p90.
+
+Các diagnostic metrics giải thích sự thay đổi. Đừng gộp mọi thứ thành một “onboarding duration” không có semantics.
+
+### 7.2. Đo cả pre-request friction
+
+Nếu developer mất hai ngày để tìm đúng template trước khi gửi request, request-to-service-created không phản ánh discovery friction. Có thể đo onboarding-start-to-first-valid-request riêng.
+
+### 7.3. Đo assisted và self-service separately
+
+Nếu platform operator tạo repository hộ, service có thể hoàn tất nhanh nhưng developer chưa tự phục vụ. Ghi assisted journey và phân tích TTFS self-service riêng.
+
+## 8. Funnel: tìm bước onboarding và first service bị mắc
+
+### 8.1. Member onboarding funnel
+
+~~~mermaid
+flowchart TD
+    M["Membership effective"] --> I["Identity active"]
+    I --> G["Correct team/group assigned"]
+    G --> P["Portal access verified"]
+    P --> C["Catalog and template visible"]
+    C --> O["Role guidance completed"]
+    O --> R["Onboarding ready"]
+    I --> B1["Identity/group blocked"]
+    P --> B2["Permission denied"]
+~~~
+
+### 8.2. First-service funnel
+
+~~~mermaid
+flowchart TD
+    START["First service intent"] --> DISCOVER["Template discovered"]
+    DISCOVER --> SELECT["Template selected"]
+    SELECT --> VALIDATE["Inputs and policy valid"]
+    VALIDATE --> CREATE["Repository created"]
+    CREATE --> CATALOG["Catalog metadata valid"]
+    CATALOG --> CI["CI bootstrap verified"]
+    CI --> DEV["Developer access verified"]
+    DEV --> DONE["First service created"]
+    DONE --> DEPLOY["First dev deployment"]
+    DEPLOY --> HEALTH["Smoke / health check"]
+    HEALTH --> USABLE["First service usable"]
+~~~
+
+### 8.3. Conversion theo từng bước
+
+\[
+\text{Step conversion}_i =
+\frac{\text{Unique journeys reaching step } i+1}
+{\text{Unique journeys reaching step } i} \times 100\%
+\]
+
+\[
+\text{First-service completion rate} =
+\frac{\text{Eligible first-service journeys completed}}
+{\text{Eligible first-service journeys started}} \times 100\%
+\]
+
+Denominator cần được xác định rõ: member cohort, onboarding starts hay first-service requests. Những funnel khác nhau trả lời câu hỏi khác nhau.
+
+### 8.4. Optional steps và role-specific branches
+
+Một service không cần database; một developer chỉ cần catalog read access; một role có thể cần approval training. Bước không áp dụng phải được đánh dấu <code>NotApplicable</code>, không tính là failure.
+
+### 8.5. Funnel không thay root-cause analysis
+
+Funnel cho biết điểm rơi. Cần reason code, timestamps, interviews và support data để biết nguyên nhân là permission mapping, template mismatch, CI failure hay hướng dẫn không rõ.
+
+## 9. Phân rã thời gian theo stage
+
+Một first-service journey có thể phân rã:
+
+\[
+T_{\text{first-service}} =
+T_{\text{discovery}} + T_{\text{input}} + T_{\text{validation}} +
+T_{\text{repository}} + T_{\text{catalog}} + T_{\text{CI}} +
+T_{\text{access}} + T_{\text{verification}}
+\]
+
+Đây là mô hình khi stage tuần tự. Nếu một số stage chạy song song, end-to-end wall-clock được quyết định bởi critical path.
+
+| Stage | Nội dung | Owner thường gặp |
+| --- | --- | --- |
+| Identity/group | Account, team membership, group sync | Identity/IAM |
+| Portal access | SSO, role, tenant scope | IDP/IAM |
+| Discovery | Catalog, docs, template discovery | Developer Experience |
+| Template selection | Chọn đúng service archetype | Service/platform owner |
+| Validation | Input/schema/policy checks | Template/IDP service |
+| Repository creation | Repo, permissions, bootstrap | SCM integration |
+| Catalog registration | Component ID, owner, metadata | Catalog service |
+| CI bootstrap | Workflow, runner, checks, secrets refs | CI/platform delivery |
+| Resource provisioning | DB/queue/storage/environment | Provisioning platform |
+| First deployment | Build, release, controller sync | CI/CD/GitOps |
+| Verification | Smoke, health, access check | Service/runtime owner |
+| Handoff | Links, docs, support route | Portal/Developer Experience |
+
+### 9.1. Queue time và processing time
+
+Repository có thể tạo trong 20 giây nhưng chờ worker 12 phút. Tách:
+- Queue/scheduler wait.
+- Actual processing.
+- External API wait.
+- Retry/rework.
+- User input/approval wait.
+
+### 9.2. Stage ownership không đồng nghĩa blame
+
+Gắn owner để tìm nhóm có thể cải thiện. Một stage chậm do dependency ngoài quyền kiểm soát của owner vẫn cần được ghi đúng và escalated theo contract.
+
+### 9.3. Parallel stage và critical path
+
+Identity group sync và docs access có thể song song. CI bootstrap có thể chạy song song với catalog metadata validation nếu repository ID đã có. Dùng span/dependency graph để tính critical path, không cộng durations song song.
+
+## 10. Activation: khi nào thành viên mới nhận giá trị đầu tiên?
+
+Activation là first-value milestone. Với IDP, activation cần được chọn theo persona.
+
+| Persona | First-value event gợi ý |
+| --- | --- |
+| Developer | First service-created hoặc first usable service |
+| Service owner | Component ownership/catalog/operational metadata hợp lệ |
+| SRE | Tìm đúng service owner/runbook và thực hiện một operational task |
+| Platform engineer | Tạo hoặc thay đổi platform resource trong sandbox qua API |
+| Approver | Xử lý một approval request theo scope/policy đúng |
+
+### 10.1. Activation rate
+
+\[
+\text{Activation rate} =
+\frac{\text{New eligible members reaching first value within window}}
+{\text{New eligible members with a complete observation window}}
+\times 100\%
+\]
+
+Người mới onboard chưa đủ thời gian theo activation window cần được đánh dấu incomplete/censored.
+
+### 10.2. Time to first value
+
+Có thể đo membership-to-first-value và onboarding-start-to-first-value. Chúng trả lời khác nhau:
+- Membership-to-first-value cho thấy toàn bộ delay từ khi thuộc team.
+- Journey-start-to-first-value cho thấy platform workflow sau khi user bắt đầu.
+
+### 10.3. Activation không đồng nghĩa proficiency
+
+Một developer tạo service đầu tiên thành công chưa chắc đã biết vận hành, rollback hay xử lý incident. Đo các capability milestones khác nếu chúng thuộc mục tiêu onboarding.
+
+## 11. Cohort và eligible population
+
+### 11.1. Ai thuộc cohort new member?
+
+Cần quy định:
+- Người mới gia nhập tổ chức.
+- Người chuyển team nhưng đã có account.
+- Contractor/vendor được cấp quyền.
+- Người quay lại sau thời gian nghỉ.
+- Người đổi role từ non-engineering sang engineering.
+- Existing developer bắt đầu dùng IDP lần đầu.
+
+Không trộn các nhóm này nếu quy trình và baseline khác nhau.
+
+### 11.2. Effective-dated eligibility
+
+Lưu:
+- membership effective date.
+- role/capability eligibility date.
+- access grant date.
+- onboarding journey start.
+- first value date.
+
+Team membership không nhất thiết đồng nghĩa đủ điều kiện dùng mọi capability. Một developer chưa được cấp quyền production vẫn có thể eligible cho service creation.
+
+### 11.3. Denominator
+
+Ví dụ:
+\[
+\text{First-service activation rate} =
+\frac{\text{Eligible new developers with first service completed}}
+{\text{Eligible new developers}}
+\times 100\%
+\]
+
+Không đưa bot identities, non-developer personas hoặc người không có use case tạo service vào mẫu số nếu metric định nghĩa cho application developers.
+
+### 11.4. Exclusions công khai
+
+Nếu loại transfer/rejoin hoặc người chưa đủ observation window, ghi rule và số lượng. Không loại những người có onboarding lâu để làm p90 đẹp hơn.
+
+## 12. Segmentation: so sánh đúng nhóm
+
+Các dimension hữu ích:
+
+| Dimension | Vì sao cần |
+| --- | --- |
+| New hire / transfer / rehire | Access và orientation khác nhau |
+| Persona/role | Required capabilities khác nhau |
+| Team maturity | Team mới có thể chưa có golden path owner |
+| Team/platform ownership | Tìm stage owner và dependency |
+| Service class | API, worker, batch, stateful có scaffold khác nhau |
+| Template/version | Phát hiện template gây rework |
+| Region/tenant | Identity/provider latency khác nhau |
+| Platform version | Đánh giá cải tiến release |
+| Access path | Standard role, elevated/JIT, contractor |
+| Assisted/self-service | Đo independence |
+| Environment | Development/staging/production |
+| Journey outcome | Completed, blocked, failed, pending, unknown |
+
+### 12.1. Không xếp hạng cá nhân
+
+Mục tiêu là cải thiện quy trình onboarding và platform, không chấm điểm tốc độ của từng developer. Dashboard mặc định aggregate theo cohort/team đủ lớn.
+
+### 12.2. Team size và sample size
+
+Team nhỏ có thể có p90 biến động lớn. Hiển thị volume và khoảng tin cậy/uncertainty; tránh kết luận từ một vài trường hợp.
+
+### 12.3. Workload mix
+
+Một tháng có nhiều service API đơn giản có thể làm TTFS giảm dù template stateful không cải thiện. Phân tầng theo service class và complexity.
+
+## 13. Pending, blocked, failed và censored onboarding
+
+Không phải mọi hành trình chưa hoàn tất đều là failure.
+
+| State | Ví dụ | Cách đo |
+| --- | --- | --- |
+| Pending | Chờ group sync hoặc CI bootstrap | Pending age |
+| Blocked | Thiếu approval hoặc permission | Blocked duration/reason |
+| Failed | Repo creation/CI job terminal failure | Time-to-failure và retry |
+| Cancelled | User không còn nhu cầu | Cancellation reason |
+| Abandoned | Không có tiến triển sau timeout và reconciliation | Abandonment rate |
+| Unknown | Event/source không xác định | Reconcile, không gán success/fail |
+| NotApplicable | Bước không cần cho role/service | Không tính fail |
+| Completed | Contract đạt | Duration hoàn chỉnh |
+| Right-censored | Chưa kết thúc tại thời điểm snapshot | Giữ elapsed age, không bỏ mẫu |
+
+### 13.1. Censoring
+
+Một member onboard hôm qua và chưa tạo service chưa thể bị kết luận không activation nếu window là 30 ngày. Họ là cohort chưa đủ observation. Báo tỷ lệ matured cohort riêng.
+
+### 13.2. Pending không được biến mất
+
+Một developer chờ quyền ba ngày vẫn là một journey đang mở. Dashboard cần pending count/age và stage owner.
+
+### 13.3. Abandonment cần bằng chứng
+
+Không có event mới có thể do telemetry mất. Chỉ đánh abandoned sau timeout đã công bố và reconciliation từ nguồn domain.
+
+### 13.4. Blocked không luôn là platform defect
+
+Production permission bị từ chối có thể đúng policy. Nhưng nếu developer đang tạo service development mà group mapping sai, đó là access/onboarding friction. Reason code phải phân biệt.
+
+## 14. Time-to-first-service và first usable service
+
+Hai metric thường được dùng:
+
+\[
+TTFS_{\text{created}} =
+t_{\text{first service created}} - t_{\text{first valid create request}}
+\]
+
+\[
+TTFS_{\text{usable}} =
+t_{\text{first service usable}} - t_{\text{first valid create request}}
+\]
+
+Có thể bổ sung:
+\[
+T_{\text{membership-to-first-service}} =
+t_{\text{first service created}} - t_{\text{membership effective}}
+\]
+
+### 14.1. Ví dụ
+
+Một member được thêm vào team lúc 09:00 ngày thứ Hai:
+- Identity/group ready: thứ Hai 10:00.
+- Portal access verified: thứ Hai 10:30.
+- Onboarding-ready: thứ Hai 11:00.
+- First valid service request: thứ Ba 09:00.
+- Repository/catalog/CI ready: thứ Ba 09:08.
+- First dev deploy healthy: thứ Ba 09:25.
+
+Kết quả:
+- Membership-to-access-ready: 90 phút.
+- Membership-to-onboarding-ready: 120 phút.
+- First-service creation: 8 phút.
+- First usable service: 25 phút từ request.
+- Membership-to-first usable service: 24 giờ 25 phút.
+
+Không thể nói platform mất 8 phút hoặc 24 giờ mà không ghi rõ metric nào.
+
+### 14.2. Tách time-to-request khỏi request-to-created
+
+Nếu developer mất một ngày tìm template, đó là discovery/decision delay. Nếu repository tạo trong 8 phút, đó là execution duration. Cả hai đều quan trọng.
+
+### 14.3. First service phải thực sự là first
+
+Dùng canonical member/service ownership và event history để tránh tính một service đã được platform engineer tạo hộ trước khi member gia nhập. Có thể phân biệt first service for member, first service for team và first service through IDP.
+
+### 14.4. Reuse service có thể là outcome hợp lệ
+
+Một developer mới có thể tham gia team và tiếp tục một service hiện có thay vì tạo service mới. Với họ, first-service creation không phải activation phù hợp. Chọn first-value task theo persona và nhiệm vụ thực tế.
+
+## 15. Event taxonomy cho onboarding và first service
+
+Event nên phản ánh lifecycle:
+
+| Domain | Event examples |
+| --- | --- |
+| Membership | team.membership.effective, team.membership.ended |
+| Identity | identity.provision.requested, identity.provision.ready |
+| Access | access.grant.requested, access.grant.effective, portal.access.verified |
+| Onboarding | onboarding.started, onboarding.milestone.completed, onboarding.ready |
+| Discovery | catalog.discovered, template.viewed, template.selected |
+| Service creation | service.create.requested, service.repository.created, service.catalog.registered, service.create.completed |
+| CI/bootstrap | ci.bootstrap.started, ci.bootstrap.ready, ci.bootstrap.failed |
+| Provisioning | resource.provision.started, resource.provision.ready, resource.access.verified |
+| Delivery | deployment.requested, deployment.rollout.ready, service.smoke.verified |
+| Support | onboarding.support.requested, manual.assistance.started, manual.assistance.completed |
+
+### 15.1. Domain event và UI event
+
+<code>template.card.clicked</code> là interaction; <code>template.selected</code> là domain intent; <code>service.create.completed</code> là kết quả. Dùng UI events để tìm discovery friction, domain events để tính milestone/completion.
+
+### 15.2. Source có thẩm quyền
+
+- Membership: team directory/identity authority.
+- Access: authorization/IAM service.
+- Repository: source control provider.
+- Catalog: catalog service.
+- CI: pipeline engine.
+- Provisioning: resource controller/provider.
+- Deployment/health: CD/runtime/verification.
+- Support: ticket/workflow system.
+
+Không để browser tự phát <code>onboarding.ready</code> nếu backend chưa xác minh các điều kiện.
+
+### 15.3. Event naming ổn định
+
+Chọn convention như <code>domain.object.action</code>, version schema và giữ meaning ổn định. Đổi label UI không được đổi nghĩa event.
+
+## 16. Event schema và correlation
+
+Một event envelope minh họa:
 
 ~~~json
 {
-  "eventId": "evt-7a19",
-  "eventName": "service.ready_verified",
+  "eventId": "evt-onboarding-00042",
+  "eventName": "service.create.completed",
   "schemaVersion": 1,
-  "journeyId": "journey-204",
-  "memberKey": "member-pseudo-82",
-  "teamId": "team-commerce",
-  "serviceId": "svc-orders-api",
-  "occurredAt": "2026-12-01T03:14:25Z",
-  "ingestedAt": "2026-12-01T03:14:27Z",
-  "source": "runtime-health-controller",
-  "correlationId": "corr-5d10",
-  "outcome": "success",
-  "attributes": {
-    "environment": "development",
-    "goldenPath": "http-service",
-    "templateVersion": "4.2",
-    "readinessCheck": "passed",
-    "smokeTest": "passed"
+  "occurredAt": "2026-12-01T09:08:00Z",
+  "ingestedAt": "2026-12-01T09:08:02Z",
+  "source": "idp-service-orchestrator",
+  "actor": {
+    "principalType": "human",
+    "pseudonymousId": "usr_8f12"
+  },
+  "beneficiary": {
+    "teamId": "team-rentals"
+  },
+  "context": {
+    "onboardingJourneyId": "onb-42",
+    "serviceJourneyId": "svcj-42",
+    "componentId": "cmp-booking-api",
+    "templateVersion": "api-template-v4",
+    "platformVersion": "2026.12",
+    "persona": "application-developer"
+  },
+  "outcome": {
+    "status": "completed",
+    "reasonCode": null
   }
 }
 ~~~
 
-Các trường minh họa. Event schema cần quy định:
+### 16.1. Correlation IDs
 
-- Event name và schema version.
-- Event ID duy nhất để deduplicate.
-- Journey ID để nối các bước.
-- Member key giả danh hoặc định danh được kiểm soát.
-- Team, service và environment scope.
-- Occurred time và ingestion time.
-- Source system và correlation ID.
-- Outcome, reason code và duration nếu có.
-- Attributes đã được allowlist.
+Dùng:
+- <code>memberJourneyId</code> cho onboarding tổng.
+- <code>accessRequestId</code> cho quyền truy cập.
+- <code>serviceJourneyId</code> cho lần tạo service.
+- <code>operationId</code> cho từng backend operation.
+- <code>componentId</code> cho service đã tạo.
+- <code>traceId</code> cho distributed trace.
 
-Không đưa access token, secret, source code, nội dung ticket hoặc dữ liệu cá nhân không cần thiết vào event. Team/member key phải có chính sách truy cập và retention.
+Một member journey có thể có nhiều service journeys. Không gộp chúng thành một request.
 
-### Event time và ingestion time
+### 16.2. Actor, beneficiary và executor
 
-Occurred time là thời điểm sự kiện thực sự xảy ra theo clock của producer. Ingestion time là lúc hệ thống phân tích nhận event. Hai thời điểm khác nhau khi queue bị trễ hoặc producer offline.
+Người gửi request, người được onboard, team nhận service và machine executor có thể khác nhau. Ghi rõ để phân biệt self-service với thao tác hộ.
 
-Nếu tính journey duration bằng ingestion time, một event bị trễ 10 phút có thể làm metric tăng giả. Nên dùng occurred time đã chuẩn hóa, đồng thời theo dõi event lateness để phát hiện nguồn dữ liệu chậm. Đồng hồ hệ thống cần được đồng bộ; nếu clock skew lớn, thứ tự event có thể sai.
+### 16.3. Timestamp semantics
 
-### Deduplication và event ordering
+Giữ <code>occurredAt</code>, <code>recordedAt</code>, <code>ingestedAt</code> và effective date khi cần. Dùng UTC, đồng bộ clock và không thay occurrence time bằng ingestion time.
 
-Một operation có thể phát event nhiều lần do retry, webhook hoặc consumer redelivery. Event ID, operation ID và idempotency key giúp loại trùng. Cần xác định event nào là state transition thực sự và event nào chỉ là progress update.
+### 16.4. Deduplication
 
-Không giả định event luôn đến đúng thứ tự. Ví dụ deployment.succeeded có thể được ingest trước dependency.ready do queue khác nhau. Journey processor cần dùng occurredAt, sequence/version hoặc đọc trạng thái authoritative khi cần reconcile.
+Dùng event ID và idempotency/canonical journey key. Retry webhook không được tạo thêm một first service hoặc làm activation tăng gấp đôi.
 
-## Theo dõi journey và correlation ID
+## 17. Data model cho onboarding journey
 
-Một thành viên có thể tạo nhiều service, retry cùng một operation hoặc bỏ dở rồi bắt đầu lại. Nếu chỉ nối event bằng member ID, nhiều journey sẽ bị trộn.
+Một fact record theo member journey có thể là:
 
-Nên phân biệt:
+~~~yaml
+apiVersion: analytics.idp.example/v1
+kind: MemberOnboardingFact
+metadata:
+  id: onb-42
+spec:
+  memberRef: member:pseudonymous/usr_8f12
+  teamRef: team:org-rental/team-rentals
+  persona: application-developer
+  cohort: 2026-12
+  timestamps:
+    membershipEffectiveAt: "2026-12-01T09:00:00Z"
+    identityReadyAt: "2026-12-01T10:00:00Z"
+    portalAccessReadyAt: "2026-12-01T10:30:00Z"
+    onboardingReadyAt: "2026-12-01T11:00:00Z"
+    firstServiceRequestedAt: "2026-12-02T09:00:00Z"
+    firstServiceCreatedAt: "2026-12-02T09:08:00Z"
+    firstServiceUsableAt: "2026-12-02T09:25:00Z"
+  status:
+    onboarding: ready
+    firstService: usable
+  contractVersions:
+    onboarding: developer-onboarding-v2
+    serviceCreation: service-created-v3
+    usableService: dev-service-usable-v1
+~~~
 
-- **Member:** người đang onboarding.
-- **Journey:** một lần thực hiện hành trình onboarding hoặc tạo service.
-- **Attempt:** một lần thử một bước cụ thể.
-- **Operation:** công việc kỹ thuật có thể chạy bất đồng bộ.
-- **Service:** tài nguyên được tạo ra và có lifecycle riêng.
+Dữ liệu minh họa. Analytics store có thể dùng pseudonymous member key; mapping về identity thật nằm trong hệ thống có quyền riêng.
 
-Một journey ID được tạo khi bắt đầu hành trình tạo service. Retry một operation giữ cùng operation ID hoặc attempt relationship theo contract; bắt đầu một service khác tạo journey mới. Điều này giúp tính tỷ lệ hoàn tất và thời gian theo đúng đơn vị.
+### 17.1. Một row cho một member journey
 
-Correlation ID nên đi qua portal, self-service API, orchestrator, adapter, CI/CD và runtime. Khi một bước mất nhiều thời gian, operator có thể tra cứu cùng correlation ID để xác định event nào đang chờ.
+Member fact có grain một onboarding journey. Service journey fact có grain một lần tạo service. Stage fact có nhiều records cho từng bước/attempt. Không join trực tiếp raw event stream mà không deduplicate.
 
-## Chỉ số cốt lõi
+### 17.2. Effective-dated dimensions
 
-Không nên chỉ báo một con số TTFS. Một bộ metric cần giải thích được tốc độ, mức độ hoàn tất và chất lượng kết quả.
+Team, persona, role, eligibility và ownership có thể thay đổi. Lưu snapshot/effective dates để phân tích lịch sử đúng bối cảnh.
 
-| Metric | Cách hiểu | Mục tiêu |
-|---|---|---|
-| Invitation-to-first-login | Từ lời mời đến đăng nhập đầu tiên | Phát hiện vướng mắc tài khoản |
-| Time to access ready | Từ start đến quyền bắt buộc được xác minh | Đo identity/access setup |
-| Time to first repository | Từ start đến repository đầu tiên | Đo khởi tạo service |
-| Time to first build | Từ start đến build thành công đầu tiên | Đo template và CI path |
-| Time to first deployment | Từ start đến deployment thành công | Đo delivery path |
-| Time to first service ready | Từ start đến readiness/smoke test đạt | Đo kết quả end-to-end |
-| Time to first useful action | Từ start đến hành động giá trị đầu tiên | Đo time-to-value |
-| Journey completion rate | Journey đạt terminal success / journey đủ điều kiện | Đo khả năng hoàn tất |
-| Drop-off rate | Journey bỏ dở tại từng stage | Tìm điểm rơi |
-| Retry rate | Số lần thử lại trên mỗi journey/step | Tìm friction và lỗi |
-| Manual intervention rate | Journey cần hỗ trợ thủ công | Đo mức self-service |
-| Support touch rate | Journey có ticket/chat/support | Đo mức cần trợ giúp |
-| First-week service success | Service đầu tiên vẫn hoạt động theo tiêu chí sau một tuần | Kiểm tra chất lượng onboarding |
+### 17.3. Một member có thể tạo nhiều service
 
-Cần ghi rõ denominator và thời gian quan sát. Journey chưa hoàn tất không được âm thầm loại khỏi báo cáo nếu điều đó làm TTFS trông tốt hơn. Có thể báo riêng completed, in-progress, abandoned và censored journeys.
+Chỉ service đầu tiên được tính first-service activation; những service tiếp theo là repeat-use hoặc team adoption. Không cộng mọi service creation vào first-service count.
 
-### Percentiles quan trọng hơn average
+## 18. Tính thời gian và percentile
 
-Thời gian onboarding thường có phân phối lệch: nhiều người hoàn tất nhanh, một số ít bị chặn nhiều ngày. Average dễ bị ảnh hưởng bởi outlier.
+Ví dụ pseudo SQL:
 
-Nên báo:
+~~~sql
+SELECT
+  persona,
+  team_maturity,
+  PERCENTILE_CONT(0.50) WITHIN GROUP (
+    ORDER BY EXTRACT(EPOCH FROM (onboarding_ready_at - membership_effective_at))
+  ) AS p50_seconds,
+  PERCENTILE_CONT(0.90) WITHIN GROUP (
+    ORDER BY EXTRACT(EPOCH FROM (onboarding_ready_at - membership_effective_at))
+  ) AS p90_seconds,
+  COUNT(*) AS completed_members
+FROM member_onboarding_fact
+WHERE onboarding_status = 'ready'
+  AND membership_effective_at >= :cohort_start
+  AND membership_effective_at < :cohort_end
+  AND onboarding_contract_version = 'developer-onboarding-v2'
+GROUP BY persona, team_maturity;
+~~~
 
-- p50: trải nghiệm điển hình.
-- p75: phần lớn thành viên đã hoàn tất trước mốc này.
-- p90 hoặc p95: trải nghiệm của nhóm chậm.
-- Minimum/maximum chỉ dùng để điều tra, không dùng làm mục tiêu duy nhất.
+Cú pháp percentile khác nhau giữa warehouse engines; đây là SQL minh họa.
 
-Ví dụ p50 TTFS-Ready là 3 giờ nhưng p90 là 4 ngày. Điều này cho thấy một nhóm đáng kể đang bị mắc ở approval hoặc quyền truy cập. Nếu chỉ xem average hoặc p50, platform team có thể bỏ qua vấn đề ở đuôi phân phối.
+### 18.1. Chọn cohort theo start time
 
-### Completion rate và thời gian phải đi cùng nhau
+Nếu câu hỏi là “những người gia nhập team trong tháng này mất bao lâu”, lọc theo membershipEffectiveAt. Nếu lọc theo onboardingReadyAt, các member bắt đầu từ kỳ trước có thể làm lệch cohort.
 
-Một thay đổi có thể làm thời gian hoàn tất giảm vì chỉ những người dễ onboarding mới hoàn thành, trong khi người gặp khó khăn bỏ dở. Vì vậy luôn xem TTFS cùng completion rate, drop-off và support touch.
+### 18.2. Completed-only bias
 
-Ví dụ sau khi rút gọn checklist, p50 giảm 20%, nhưng completion rate giảm từ 90% xuống 72%. Đây không phải cải thiện tổng thể; có thể checklist mới bỏ sót bước cần thiết khiến người dùng dừng ở giai đoạn deploy.
+p90 trên những người đã onboarding-ready không phản ánh những người vẫn pending lâu. Luôn báo pending age/count, failure, blocked và incomplete cohort.
 
-## Định nghĩa cohort và denominator
+### 18.3. Percentile cần volume
 
-Một cohort là nhóm thành viên bắt đầu onboarding trong một khoảng thời gian hoặc cùng điều kiện. Cohort giúp so sánh những người có cùng thời điểm bắt đầu và có đủ thời gian quan sát.
+p95 của 8 người mới không ổn định. Hiển thị sample size, dùng cửa sổ dài hơn hoặc báo distribution thô khi cohort nhỏ.
 
-Các cohort hữu ích:
+### 18.4. Không average percentile
 
-- Tuần/tháng gia nhập.
-- Team hoặc business unit.
-- Role: backend, frontend, data, platform.
-- Kinh nghiệm với công nghệ hoặc tổ chức.
-- Golden path/template được chọn.
-- Runtime hoặc service type.
-- Region và identity provider.
-- Internal transfer so với new hire.
-- Thành viên có mentor so với không có mentor.
+Không average p90 từng team để tạo p90 organization. Tính trên raw duration population hoặc phương pháp phân phối phù hợp.
 
-Denominator phải gồm những người thực sự đủ điều kiện cho metric. Ví dụ, nếu đo first service trong 14 ngày, chỉ đưa vào cohort các thành viên đã bắt đầu onboarding ít nhất 14 ngày trước ngày báo cáo, hoặc dùng phương pháp xử lý censoring.
+## 19. Stage timing và bottleneck analysis
 
-Không nên loại thành viên thất bại, nghỉ giữa chừng hoặc không hoạt động mà không nêu rõ. Các nhóm này phản ánh friction thực tế. Có thể tách:
+Khi onboarding hoặc first-service time tăng, kiểm tra theo thứ tự:
 
-- Completed: đã đạt mốc kết thúc.
-- In progress: còn trong cửa sổ quan sát.
-- Abandoned: đã quá hạn không có tiến triển theo rule.
-- Censored: chưa đủ thời gian quan sát hoặc rời tổ chức vì lý do ngoài phạm vi.
-- Excluded: không thuộc population metric theo định nghĩa công bố.
+1. Membership event được phát đúng thời điểm?
+2. Identity/group provisioning có chậm?
+3. Role mapping/tenant scope có sai?
+4. Portal/catalog access có được xác minh?
+5. Developer có tìm được template phù hợp?
+6. Form/schema validation có gây rework?
+7. Repository/SCM API có queue hoặc rate limit?
+8. Catalog ownership/metadata có chờ owner?
+9. CI bootstrap có thiếu runner/secret/config?
+10. Provisioning/resource dependencies có chậm?
+11. First deployment/health verification có fail?
+12. Notification/handoff có khiến developer không biết bước tiếp theo?
 
-### Survival analysis cho journey chưa hoàn tất
+### 19.1. Pareto theo delay contribution
 
-Nếu nhiều thành viên chưa hoàn tất tại thời điểm báo cáo, chỉ tính median trên completed journeys sẽ thiên lệch về những người hoàn tất nhanh. Survival analysis có thể ước tính xác suất hoàn tất theo thời gian trong khi xử lý các quan sát chưa có kết quả cuối.
+Xếp hạng stage theo:
+- Tổng wall-clock delay.
+- p90 duration.
+- Số member/journey bị ảnh hưởng.
+- Retry/rework.
+- Manual intervention.
+- Owner và remediation path.
 
-Một đường Kaplan-Meier có thể trả lời: sau 1 ngày, 3 ngày hoặc 1 tuần, tỷ lệ thành viên vẫn chưa đạt First Service Ready là bao nhiêu? Cần xác định censoring hợp lệ và không coi mọi journey bị bỏ dở là censored nếu họ thực sự abandon theo định nghĩa.
+Một stage có p90 cao nhưng chỉ ảnh hưởng một loại service hiếm có thể ưu tiên khác với một bước access gây chậm cho mọi member.
 
-Với team nhỏ, sample size thấp làm percentile và survival curve biến động. Dashboard nên hiển thị số journey, khoảng thời gian và cảnh báo khi sample không đủ để kết luận.
+### 19.2. Queue vs processing
 
-## Phân tích bottleneck theo stage
+Nếu repo create worker xử lý 15 giây nhưng queue 20 phút, tăng tốc API không giải quyết vấn đề. Nếu CI bootstrap mất 18 phút do runner capacity, cần xem scheduler/runner utilization và cache.
 
-TTFS tổng cho biết hành trình chậm; stage duration cho biết chậm ở đâu. Mỗi stage nên có start, end, outcome và owner.
+### 19.3. Discovery friction
 
-Ví dụ:
+Nếu thời gian từ onboarding-ready tới first valid service request dài, nguyên nhân có thể là:
+- Không biết bắt đầu ở đâu.
+- Template không khớp use case.
+- Docs thiếu ví dụ.
+- Catalog search khó hiểu.
+- Ownership/support route không rõ.
+- Developer chưa có task thực tế.
 
-| Stage | p50 | p90 | Tỷ lệ phải hỗ trợ | Hướng điều tra |
-|---|---:|---:|---:|---|
-| Identity activation | 8 phút | 2 giờ | 4% | Invitation, SSO, MFA |
-| Team/access setup | 25 phút | 1,5 ngày | 22% | Group sync, approval |
-| Developer setup | 35 phút | 4 giờ | 15% | Toolchain, certificate |
-| Service creation | 4 phút | 12 phút | 2% | Template, catalog |
-| First build | 7 phút | 45 phút | 9% | Dependency, runner, cache |
-| Provision dependency | 18 phút | 3 giờ | 18% | Quota, provider, approval |
-| First deployment | 12 phút | 2 giờ | 13% | Policy, rollout, environment |
+Không mặc định user chậm; xem interview và task context.
 
-Các con số minh họa. Không cộng p50 của từng stage để suy ra p50 tổng, vì các stage có thể chạy song song và phân phối thời gian khác nhau. Phải tính duration của từng journey rồi mới tổng hợp percentile.
+### 19.4. Manual assistance
 
-### Dùng Pareto để ưu tiên
+Ghi khi platform operator hoặc teammate làm thay một phần. Nếu assisted journey nhanh hơn self-service, cần tìm phần platform chưa thực sự tự phục vụ được.
 
-Có thể xếp hạng stage theo:
+## 20. SLO và target cho onboarding/first service
 
-- Tổng thời gian chờ cộng dồn.
-- Số journey bị ảnh hưởng.
-- Tỷ lệ journey phải retry hoặc cần support.
-- Mức độ ảnh hưởng đến critical path.
-- Mức độ có thể kiểm soát bởi platform team.
-- Rủi ro khi thay đổi quy trình.
+SLO có thể định nghĩa tỷ lệ member/journey đạt milestone trong thời gian mục tiêu:
 
-Một stage mất 2 giờ nhưng chỉ ảnh hưởng 1% thành viên có thể ít ưu tiên hơn stage mất 30 phút và ảnh hưởng 80% cohort. Tuy nhiên, một lỗi hiếm nhưng chặn production hoặc vi phạm bảo mật vẫn có thể cần ưu tiên cao.
+\[
+\text{Onboarding SLO compliance} =
+\frac{\text{Eligible members onboarding-ready within target}}
+{\text{Eligible members in matured cohort}}
+\times 100\%
+\]
 
-### Phân biệt bottleneck và symptom
+\[
+\text{First-service SLO compliance} =
+\frac{\text{Eligible first-service journeys completed within target}}
+{\text{Eligible first-service journeys started}}
+\times 100\%
+\]
 
-Nếu first deployment chậm, nguyên nhân có thể nằm ở access, image build, quota, approval hoặc runtime capacity. Không nên mặc định deployment controller là nơi cần tối ưu chỉ vì event cuối xảy ra ở đó.
+Ví dụ mục tiêu minh họa:
+- 90% member có portal/catalog access trong 4 giờ làm việc sau khi membership có hiệu lực.
+- 90% developer hoàn tất onboarding-ready trong một ngày làm việc.
+- 90% standard API service scaffolds hợp lệ trong 10 phút từ valid request.
+- 85% first development service deployments usable trong 60 phút từ valid service request.
 
-Dùng correlation ID và event timeline để truy ngược critical path. Kết hợp telemetry của hệ thống với feedback của developer để hiểu họ phải chờ ai hoặc tự sửa điều gì.
+Đây không phải benchmark chung. Target cần dựa baseline, role, dependency, service class và kỳ vọng nội bộ.
 
-## Phân đoạn và so sánh công bằng
+### 20.1. SLO cần population và clock rõ
 
-Không nên so sánh trực tiếp team có service đơn giản với team có database, network isolation và compliance approval bắt buộc. Phân đoạn giúp tìm chênh lệch có thể giải thích.
+Ghi:
+- Persona/capability.
+- Start/end contract.
+- Eligible cohort.
+- Business hours hay wall-clock.
+- Observation window.
+- Treatment của transfer, pending, denied, cancelled và unknown.
+- Contract version.
 
-Có thể so sánh:
+### 20.2. Không loại người pending để làm đẹp
 
-- Cùng service type và golden path.
-- Cùng environment và security tier.
-- Cùng identity/access model.
-- Cùng giai đoạn platform release.
-- New hire với internal transfer.
-- Team có quyền self-service đầy đủ với team cần approval.
-- Region/provider có latency tương tự.
+Matured cohort giúp xử lý censoring, nhưng pending vẫn cần dashboard age và count. Đừng loại những member chậm nhất khỏi báo cáo mà không công bố.
 
-Khi báo cáo leadership, cần nêu mix của cohort. Nếu tháng này có nhiều service đơn giản hơn, TTFS giảm có thể do thay đổi mix chứ không phải platform tốt hơn.
+### 20.3. Guardrails
 
-### Benchmark nội bộ
+Cải thiện onboarding không được:
+- Cấp quyền rộng quá mức.
+- Bỏ MFA/approval/security checks.
+- Tạo service thiếu owner hoặc policy metadata.
+- Bỏ qua CI/security checks.
+- Đánh dấu usable khi verification chưa đạt.
+- Dùng machine identity để giả self-service.
 
-Mục tiêu nên bắt đầu từ baseline thực tế và mức độ cần thiết cho developer. Ví dụ:
+Theo dõi unauthorized access, policy bypass, bootstrap failure, false Ready và security findings.
 
-- 90% thành viên có quyền truy cập cơ bản trong ngày đầu.
-- p75 từ onboarding start đến repository dưới 30 phút.
-- p75 đến first build dưới 2 giờ.
-- p75 đến First Service Ready dưới 1 ngày làm việc cho golden path tiêu chuẩn.
+## 21. Dashboard cho onboarding và first service
 
-Đây là ví dụ để thảo luận, không phải benchmark phổ quát. Target cần dựa trên service class, approval policy và mức độ phức tạp. Không nên đặt target ngắn đến mức tạo áp lực bỏ qua kiểm soát bảo mật.
+### 21.1. Member onboarding overview
 
-## Phân biệt thời gian platform kiểm soát và thời gian ngoài platform
+- Eligible new members.
+- Membership-to-access-ready p50/p90.
+- Onboarding-ready p50/p90.
+- % đạt access/onboarding target.
+- Pending/blocked age.
+- Access denial reasons.
+- Manual assistance rate.
 
-Một phần journey phụ thuộc HR, manager, identity provider, security team hoặc provider bên ngoài. Platform team vẫn nên đo các khoảng đó, nhưng cần phân loại ownership để tránh quy trách nhiệm sai.
+### 21.2. First-service overview
 
-| Khoảng thời gian | Owner có thể liên quan | Cách dùng |
-|---|---|---|
-| Chờ invitation/HR data | HR/manager | Phân tích upstream onboarding |
-| Chờ team assignment | Manager/directory owner | Cải thiện ownership metadata |
-| Chờ group sync | Identity team/platform integration | Tối ưu access automation |
-| Chờ approval | Security/network/service owner | Review policy và SLA |
-| Chờ provisioning | Platform/provider adapter | Tối ưu controller/provider |
-| Chờ developer action | Developer experience | Cải thiện docs, template và feedback |
-| Chờ first useful action | Service team/application | Xác định readiness contract |
+- First valid service requests.
+- First-service-created p50/p90.
+- First-usable-service p50/p90.
+- Completion rate.
+- First-deploy success.
+- Template/version adoption.
+- Assisted vs self-service.
+- CI/bootstrap failure rate.
 
-Một dashboard tốt có thể hiển thị total elapsed cùng breakdown theo owner và controllability. Platform team không nên xóa thời gian approval khỏi TTFS tổng nếu thành viên thực sự phải chờ; nhưng cũng không nên gán toàn bộ thời gian đó thành platform processing time.
+### 21.3. Funnel and stage breakdown
 
-## Đo tác động của golden path và automation
+- Membership → identity → portal → onboarding ready.
+- Discovery → template → request → repo → catalog → CI → usable.
+- Stage duration, queue time, retry và owner.
+- Top blocked/failure reasons.
+- Cohort maturity and sample size.
 
-Golden path, template và self-service API được thiết kế để giảm số quyết định lặp lại và thao tác thủ công. Để đánh giá tác động, cần so sánh trước/sau hoặc nhóm dùng path mới với nhóm tương đồng.
+### 21.4. Segmentation
 
-Các outcome có thể đo:
+- Persona, team maturity, service class.
+- New hire/transfer/rehire.
+- Template/platform version.
+- Region/tenant.
+- Self-service/assisted.
+- Environment/risk class.
 
-- TTFS-Ready p50/p75/p90.
-- Completion rate trong 1 ngày, 3 ngày hoặc 1 tuần.
-- Số bước thủ công mỗi journey.
-- Số lần cần support.
-- Số lần retry build/deploy.
-- Tỷ lệ service phải sửa template sau khi tạo.
-- Tỷ lệ service đạt security/quality gate ngay lần đầu.
-- First-week service reliability.
-- Developer satisfaction sau khi hoàn tất.
+### 21.5. Ví dụ dashboard summary
 
-Không chỉ đo tốc độ. Nếu template tạo service nhanh nhưng thiếu observability, ownership hoặc security controls, platform đã giảm thời gian khởi tạo bằng cách chuyển chi phí sang giai đoạn sau.
+| Metric | Kỳ này | Kỳ trước | Diễn giải |
+| --- | ---: | ---: | --- |
+| New eligible members | 32 | 28 | Cohort tăng |
+| Membership-to-access-ready p90 | 5,2 giờ | 7,1 giờ | Access provisioning cải thiện |
+| Onboarding-ready p90 | 1,4 ngày | 1,8 ngày | Giảm thời gian tổng |
+| First-service-created p50 | 9 phút | 11 phút | Scaffold nhanh hơn |
+| First-service-created p90 | 48 phút | 42 phút | Tail xấu đi |
+| First usable service within 1 day | 72% | 75% | Giảm nhẹ |
+| CI bootstrap failure rate | 6% | 4% | Cần điều tra |
+| Manual assistance rate | 18% | 23% | Giảm thao tác hộ |
+| Pending access over 4 hours | 7 | 3 | IAM backlog tăng |
+| Unknown/incomplete journeys | 2,1% | 1,5% | Data quality concern |
 
-### Thiết kế rollout và so sánh
+Số liệu minh họa. p50 cải thiện nhưng p90 xấu đi có thể cho thấy phần lớn journey nhanh hơn trong khi tail còn bottleneck.
 
-Một cách đánh giá:
+## 22. Privacy và responsible onboarding analytics
 
-1. Chọn cohort đủ tương đồng về role, team và service type.
-2. Đo baseline trước khi thay đổi golden path.
-3. Rollout path mới theo team hoặc theo tỷ lệ người dùng.
-4. Giữ nguyên định nghĩa event và metric qua hai nhóm.
-5. So sánh TTFS percentiles, completion, support và quality outcomes.
-6. Kiểm tra thay đổi về cohort mix, seasonality và policy.
-7. Thu thập feedback định tính.
-8. Mở rộng rollout nếu cải thiện có ý nghĩa và guardrails không xấu đi.
+Dữ liệu onboarding liên quan thời điểm gia nhập team, quyền truy cập và hành vi công việc. Cần tránh biến metric sản phẩm thành công cụ giám sát cá nhân.
 
-Nếu có thể, dùng randomized rollout hoặc phased rollout có nhóm so sánh. Nếu không, dùng matched cohorts và ghi rõ giới hạn causal inference. Một thay đổi diễn ra cùng lúc với việc tăng runner capacity có thể khiến TTFS giảm; không nên quy toàn bộ tác động cho template mới.
+### 22.1. Data minimization
 
-## Dashboard cho Developer Experience và Platform Team
+Analytics thường chỉ cần:
+- Pseudonymous member ID.
+- Team/persona/capability.
+- Effective/recorded timestamps.
+- Milestone/status/reason code.
+- Template/platform version.
+- Journey/operation IDs.
 
-Dashboard nên phục vụ hai câu hỏi: thành viên mới đạt giá trị nhanh đến đâu, và bước nào đang làm chậm hành trình?
+Không thu thập:
+- Nội dung source code.
+- Secret/token.
+- Customer payload.
+- Keystrokes/screen recordings.
+- Personal location.
+- Nội dung chat/terminal không cần thiết.
+- Thông tin nhân sự nhạy cảm không phục vụ phân tích.
 
-### Dashboard leadership
+### 22.2. Purpose limitation
 
-- p50/p75/p90 TTFS-Ready và TTFS-Value.
-- Completion rate theo cohort.
-- Tỷ lệ đạt first build/deploy trong ngày đầu.
-- Tỷ lệ journey cần manual intervention.
-- So sánh theo team, role và service type.
-- Trend theo tuần/tháng và sample size.
+Nêu rõ mục tiêu là cải thiện quy trình onboarding, self-service và platform reliability. Không dùng time-to-first-service để xếp hạng năng suất từng nhân viên.
 
-### Dashboard vận hành platform
+### 22.3. Aggregate by default
 
-- Stage duration và queue/wait time.
-- Approval backlog và age.
-- Access provisioning failures.
-- Template creation errors.
-- Build/deploy failure và retry.
-- Dependency provisioning latency.
-- Journey stuck/abandoned.
-- Event freshness và missing event rate.
-- Correlation ID để điều tra từng journey.
+Dashboard mặc định ở cấp cohort/team/capability với minimum group size. Tránh hiển thị chi tiết cá nhân cho quản lý không có purpose/authority phù hợp.
 
-### Dashboard cho developer/team lead
+### 22.4. Access và retention
 
-- Checklist còn thiếu.
-- Quyền nào đã được cấp/chưa xác minh.
-- Service creation status.
-- Pipeline và deployment progress.
-- Dependency đang chờ.
-- Owner/approver của bước bị chặn.
-- Hướng dẫn xử lý lỗi và link tới runbook.
+Raw events, identity mapping, team membership history và security audit có quyền/retention khác nhau. Pseudonymous mapping nên được giữ trong hệ thống identity riêng; raw analytics chỉ giữ đủ thời gian cần thiết.
 
-Dashboard không nên chỉ hiển thị thứ hạng team. So sánh không có ngữ cảnh có thể khuyến khích nhóm bỏ qua approval hoặc chọn service đơn giản để đạt chỉ số đẹp. Mục tiêu là tìm friction và cải thiện quy trình.
+## 23. Data quality và metric governance
 
-## Chất lượng dữ liệu và độ tin cậy của metric
+Các kiểm tra cần có:
+- Membership effective date và recorded date hợp lệ.
+- Canonical member/team IDs.
+- Principal type (human/bot/service account).
+- Unique journey IDs và deduplication.
+- Event schema/version.
+- Timestamp ordering và clock skew.
+- Start/end event source có thẩm quyền.
+- State transition hợp lệ.
+- Team/persona eligibility snapshots.
+- Contract version.
+- Reconciliation với identity, SCM, catalog, CI và deployment sources.
+- Dashboard freshness/completeness.
 
-Metric onboarding phụ thuộc vào nhiều hệ thống phát event. Dữ liệu thiếu hoặc sai có thể làm TTFS tốt giả tạo hoặc xấu giả tạo.
+### 23.1. Late/out-of-order events
 
-Các vấn đề cần kiểm tra:
+Membership event có thể đến sau access event do đồng bộ chậm. Dùng effective time và authoritative source để tái dựng timeline; không kết luận event ordering sai chỉ theo ingestion order.
 
-- Event start không được phát cho một số loại thành viên.
-- End event chỉ phát khi portal mở, không phản ánh runtime.
-- Event bị duplicate do retry.
-- Event đến trễ hoặc sai thứ tự.
-- Timestamp dùng timezone không thống nhất.
-- Một member có nhiều journey bị gộp nhầm.
-- Internal transfer bị tính như new hire.
-- Service bị xóa hoặc reset nhưng event cũ vẫn được tính hoàn tất.
-- Bot hoặc automation bị tính như developer.
-- Một event success không có bằng chứng health/smoke test.
-- Journey bị bỏ dở bị loại khỏi denominator.
+### 23.2. Missing end event
 
-### Data quality metrics
+Nếu repository đã tạo nhưng service.create.completed bị mất, reconcile với SCM/catalog/CI source. Không lấy event browser toast làm bằng chứng thay thế.
 
-Nên theo dõi:
+### 23.3. Metric versioning
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Event coverage | Tỷ lệ journey có đủ event bắt buộc |
-| Event lateness | Độ trễ giữa occurredAt và ingestedAt |
-| Duplicate rate | Tỷ lệ event bị trùng |
-| Orphan event rate | Event không gắn được journey/member/service |
-| Invalid transition rate | Event tạo ra state transition không hợp lệ |
-| Unknown end-state rate | Journey không xác định được kết quả |
-| Source availability | Tỷ lệ nguồn event hoạt động |
-| Identity match rate | Tỷ lệ member được resolve đúng cohort |
+Nếu onboarding-ready chuyển từ “portal access” sang “portal + catalog + template + support route”, metric series thay đổi semantics. Version contract/metric và ghi break in series hoặc backfill có kiểm soát.
 
-Không nên công bố TTFS như số liệu đáng tin nếu event coverage thấp hoặc end event không có authoritative source. Dashboard cần hiển thị freshness, sample size và data quality status.
+### 23.4. Ownership
 
-## Quyền riêng tư và sử dụng dữ liệu onboarding
+Product/platform team sở hữu định nghĩa và hành động; identity, SCM, CI và catalog owners xác nhận event/source; analytics team quản lý model/quality. Mỗi stage cần owner và escalation route.
 
-Onboarding metrics liên quan đến hành vi cá nhân. Mục tiêu là cải thiện platform experience, không tạo bảng xếp hạng năng suất cá nhân.
+## 24. Experimentation: cải thiện first-service journey
 
-Nên áp dụng:
+Ví dụ hypothesis:
 
-- Chỉ thu thập event cần thiết để đo journey.
-- Dùng member key giả danh trong analytics.
-- Giới hạn quyền xem dữ liệu cấp cá nhân.
-- Báo cáo leadership theo cohort/team khi sample đủ lớn.
-- Đặt retention cho raw event và aggregate.
-- Không thu thập nội dung source code, secret, terminal command hoặc nội dung trao đổi riêng.
-- Công bố mục đích sử dụng metric cho developer.
-- Không dùng thời gian hoàn tất đơn lẻ để đánh giá hiệu suất nhân sự.
-- Cho phép kiểm tra và sửa metadata sai qua owner phù hợp.
+“Hiển thị template được đề xuất theo service class, kèm owner/support route và ví dụ generated output, sẽ giảm thời gian onboarding-ready-to-first-request và tăng first-service completion, không làm tăng template mismatch hoặc policy violations.”
 
-Nếu cần điều tra một journey cụ thể, quyền truy cập raw timeline nên có lý do, audit và thời hạn. Dashboard aggregate thường đủ cho phân tích xu hướng.
+### 24.1. Các thay đổi có thể thử
 
-## Ví dụ: đo onboarding của Team Commerce
+- Role-based onboarding checklist.
+- Catalog landing page theo team/service class.
+- Template chooser có comparison và preview.
+- Pre-filled metadata từ catalog/identity.
+- Validation sớm trước submit.
+- Progress timeline theo stage.
+- Hướng dẫn lỗi có owner/next action.
+- CI bootstrap diagnostics.
+- First deploy smoke test tự động.
 
-Giả sử Team Commerce có 40 thành viên mới trong một cohort tháng. Journey bắt đầu tại first authenticated login và kết thúc ở First Service Ready: repository được tạo, build thành công, deployment hoàn tất và smoke test đạt.
+### 24.2. Primary metrics
 
-Trong cửa sổ theo dõi 30 ngày tính từ ngày bắt đầu của từng journey:
+- Onboarding-ready-to-first-valid-request.
+- First-service completion rate.
+- First-service-created p90.
+- First-usable-service within target.
+- Manual assistance rate.
 
-- 36 thành viên đạt access ready.
-- 34 thành viên tạo repository đầu tiên.
-- 31 thành viên có build thành công.
-- 28 thành viên đạt First Service Ready.
-- 4 journey vẫn đang tiến hành.
-- 8 journey đã quá hạn và được đánh dấu abandoned theo rule công bố.
+### 24.3. Guardrails
 
-Các tỷ lệ cần dùng denominator rõ:
+- Wrong owner/template rate.
+- Missing policy/security metadata.
+- CI bootstrap failure.
+- Unauthorized access.
+- Production policy bypass.
+- False usable/health.
+- Developer confusion feedback.
 
-- Access-ready rate: 36/40 = 90%.
-- Repository creation rate: 34/40 = 85%.
-- First-build rate: 31/40 = 77,5%.
-- First-Service-Ready completion: 28/40 = 70%.
+### 24.4. Experiment unit
+
+Team thường chia sẻ template và docs; randomize theo team/cohort hoặc staged rollout để giảm contamination. Với thay đổi nhỏ ở nội dung help, usability testing có thể phù hợp hơn A/B test.
+
+### 24.5. Attribution
+
+Onboarding time có thể thay đổi do HR/team-directory sync, IAM provider, laptop readiness hoặc team workload. Ghi những yếu tố này để không gán toàn bộ cải thiện cho IDP.
 
-Không lấy 28/36 làm completion rate toàn cohort nếu metric định nghĩa population là 40 người bắt đầu. Có thể báo thêm 28/36 = 77,8% trong nhóm đã access-ready để phân tích conditional conversion, nhưng phải ghi rõ denominator.
+## 25. Runbooks khi onboarding hoặc first service chậm
+
+### 25.1. Membership đã effective nhưng portal chưa truy cập được
+
+1. Kiểm tra identity principal active.
+2. Kiểm tra team/group sync và effective time.
+3. Xác minh role binding/tenant scope.
+4. Kiểm tra SSO/session và API authorization.
+5. Xác định owner của identity/IDP adapter.
+6. Ghi blocked reason và access-ready time sau khi xác minh.
+
+### 25.2. Portal truy cập được nhưng không thấy template
+
+1. Resolve team/component ownership.
+2. Kiểm tra catalog visibility/eligibility.
+3. Kiểm tra persona/role filters.
+4. Kiểm tra template lifecycle/version.
+5. Xác minh permission và region/tenant scope.
+6. Cung cấp next action/owner.
+
+### 25.3. Repository tạo nhưng CI bootstrap lỗi
+
+1. Xác nhận repo và permission.
+2. Kiểm tra workflow files/template version.
+3. Kiểm tra runner availability/quota.
+4. Kiểm tra secret references và workload identity, không in plaintext.
+5. Xem policy check và build logs đã redacted.
+6. Retry idempotently hoặc tạo remediation action.
+7. Chỉ đánh first-service-created khi contract đã đạt.
+
+### 25.4. First deployment không usable
+
+1. Kiểm tra artifact/build provenance.
+2. Kiểm tra target/environment/config.
+3. Kiểm tra provisioning/identity/network bindings.
+4. Xem sync/rollout/health.
+5. Chạy smoke test từ consumer context.
+6. Ghi rõ technical status và user handoff status.
+
+### 25.5. p50 giảm nhưng p90 tăng
+
+1. Phân nhóm theo persona/team/template/service class.
+2. Kiểm tra pending/blocked tail.
+3. Xem stage queue, IAM và CI bootstrap.
+4. So sánh assisted/self-service.
+5. Kiểm tra cohort mới có workload phức tạp hơn.
+6. Ưu tiên bottleneck ảnh hưởng nhiều member và tail.
+
+## 26. Anti-pattern thường gặp
+
+| Anti-pattern | Hậu quả | Cách cải thiện |
+| --- | --- | --- |
+| Bắt đầu đồng hồ từ first login | Bỏ qua chờ cấp quyền | Membership-to-access-ready |
+| Kết thúc ở account active | Onboarding-ready giả | Role-specific readiness contract |
+| Kết thúc first service ở repo created | Thiếu catalog/CI/ownership | Service-created contract |
+| Gộp created và usable | Không thấy bottleneck deploy/resource | Hai metric riêng |
+| Tính production access cho mọi developer | Mẫu số sai và cấp quyền thừa | Eligibility theo role/capability |
+| Chỉ đo completed members | Người pending lâu biến mất | Pending age/censoring |
+| Coi transfer như new hire | Cohort không đồng nhất | Segment member type |
+| Đếm operator-created như self-service | Adoption giả | Actor/beneficiary/executor |
+| Retry reset timer | TTFS thấp giả | Giữ original journey start |
+| Không lưu template version | Không tìm được regression | Versioned attribution |
+| Team mapping theo profile hiện tại | Lịch sử sai | Effective-dated dimensions |
+| Gộp các role khác nhau | Readiness criteria sai | Persona-specific contract |
+| Dùng docs viewed làm onboarding ready | Không chứng minh capability | Task/access verification |
+| Bỏ security checks để nhanh hơn | Rủi ro tăng | Tối ưu orchestration, giữ guardrails |
+| Không có owner cho stage | Bottleneck không được xử lý | Stage ownership |
+| Không đo manual assistance | Self-service giả | Assisted journey event |
+| Chỉ xem median | Tail onboarding vẫn rất chậm | p90/pending age |
+| Event frontend xác nhận completion | False success | Authoritative domain events |
+| Không dedupe | First service đếm trùng | Canonical journey/event IDs |
+| Đánh abandoned khi event im lặng | False churn/failure | Timeout + reconciliation |
+| Xếp hạng developer theo TTFS | Tạo động cơ và privacy harm | Aggregate product analytics |
+| Đổi end condition âm thầm | Mất comparability | Contract/metric versioning |
+| Không ghi no-opportunity | Retention/activation sai | Opportunity-aware cohort |
 
-Thời gian TTFS-Ready của 28 journey hoàn tất có p50 là 6,2 giờ, p75 là 1,4 ngày và p90 là 4,8 ngày. Stage breakdown cho thấy p90 access wait là 2,5 ngày, chủ yếu do group membership cần approval; database provisioning p90 là 2 giờ; build p90 là 40 phút.
+## 27. Bài thực hành: đo onboarding và first service cho Rental App
 
-Platform team nên ưu tiên điều tra group assignment và approval workflow vì chúng chi phối đuôi phân phối. Tự động hóa database provisioning có thể vẫn có giá trị, nhưng không phải bottleneck lớn nhất của cohort này.
+**Bối cảnh:** Rental App có IDP phục vụ 40 team. Trong một tháng có 30 developer mới đủ điều kiện onboarding:
+- 24 người có portal access trong 4 giờ.
+- 21 người đạt onboarding-ready trong một ngày làm việc.
+- 18 người gửi first valid service request.
+- 16 service được tạo với repo/catalog/owner/CI bootstrap hợp lệ.
+- 12 service có first development deployment và smoke test pass.
+- 5 journey cần platform operator hỗ trợ.
+- 3 member vẫn pending access tại thời điểm báo cáo.
+- 2 member chuyển team trước khi có nhu cầu tạo service.
 
-Một cải tiến được thử nghiệm: đồng bộ team membership từ directory đã được phê duyệt và cho phép manager xác nhận access package ngay trong onboarding checklist. Cohort sau có p75 access-ready giảm từ 1,5 ngày xuống 3 giờ; p75 TTFS-Ready giảm từ 1,4 ngày xuống 9 giờ; completion rate trong cửa sổ 7 ngày tăng từ 70% lên 82%. Trước khi kết luận tác động, cần kiểm tra cohort mix, số lượng thành viên, thay đổi template và capacity của CI/runtime trong cùng giai đoạn.
+### 27.1. Nhiệm vụ A — Định nghĩa population và clocks
 
-## Những sai lầm thường gặp
+1. Xác định eligible member cohort.
+2. Định nghĩa membership-to-access-ready.
+3. Định nghĩa onboarding-ready theo persona.
+4. Định nghĩa first-service-created và first-usable-service.
+5. Phân loại 2 member chuyển team và 3 member pending.
+6. Chọn observation window.
 
-- **Dùng first login làm kết quả onboarding:** thành viên có thể đăng nhập nhưng chưa có quyền làm việc.
-- **Dùng repository created làm first service:** service có thể chưa build, deploy hoặc chạy được.
-- **Không định nghĩa start/end boundary:** các team đo khoảng thời gian khác nhau.
-- **Chỉ báo average:** che giấu nhóm thành viên bị chậm nhiều ngày.
-- **Chỉ tính completed journeys:** làm metric đẹp giả tạo khi nhiều người bỏ dở.
-- **Cộng duration của stage song song:** tổng thời gian bị tính cao hơn elapsed thực.
-- **Coi mọi khoảng idle là active work:** ước lượng effort không chính xác.
-- **Dùng event từ browser làm bằng chứng readiness:** click không chứng minh runtime hoạt động.
-- **Không deduplicate event:** retry làm tăng số journey hoặc tạo mốc sai.
-- **Gộp nhiều journey của một member:** lần tạo service thứ hai làm sai TTFS đầu tiên.
-- **So sánh team không cùng service mix:** kết luận thiếu công bằng.
-- **Chỉ tối ưu tốc độ:** vô tình bỏ qua security, quality và reliability.
-- **Không đo manual intervention và support:** không thấy chi phí ẩn trong onboarding.
-- **Không theo dõi event freshness:** dữ liệu đến trễ làm metric biến động.
-- **Dùng metric cá nhân để xếp hạng developer:** tạo động cơ sai và xâm phạm quyền riêng tư.
-- **Không có nhóm so sánh khi rollout:** khó quy tác động cho thay đổi của platform.
+### 27.2. Nhiệm vụ B — Tính metric
 
-## Checklist đo thời gian onboarding và tạo dịch vụ đầu tiên
+1. Tính access-ready within target trên 30 member nếu 30 người đều mature cohort.
+2. Tính onboarding-ready rate.
+3. Tính first-service request rate.
+4. Tính first-service completion trên 18 requests.
+5. Tính first usable service trên 18 requests.
+6. Tính manual assistance rate nếu 5 journey là unique.
+7. Giải thích vì sao không nên gọi 12/30 là toàn bộ activation nếu một số role không cần tạo service.
 
-| Nhóm | Câu hỏi cần xác nhận |
-|---|---|
-| Journey | Có mô tả các stage từ invitation/login đến first useful action không? |
-| Start boundary | Mốc bắt đầu là invitation, first login hay onboarding task? |
-| End boundary | Phân biệt repository, build, deploy, Ready và first useful action chưa? |
-| Metric contract | Có version, population, unit, aggregation và owner không? |
-| Event source | Mỗi milestone có authoritative producer không? |
-| Correlation | Có journey ID, operation ID và correlation ID xuyên hệ thống không? |
-| Timing | Có occurredAt, ingestedAt và timezone semantics không? |
-| Duration | Có tách active, system, approval, external wait và blocked time không? |
-| Critical path | Có xử lý stage song song và xác định bottleneck không? |
-| Completion | Có completed, in-progress, abandoned và censored states không? |
-| Cohort | Có phân đoạn theo role, team, service type, golden path và environment không? |
-| Statistics | Có p50/p75/p90, sample size và completion rate không? |
-| Data quality | Có kiểm tra missing, duplicate, late và orphan events không? |
-| Attribution | Có phân biệt platform-controlled và external wait không? |
-| Impact | Có baseline, cohort comparison và quality guardrails không? |
-| Privacy | Có pseudonymization, access control, retention và purpose limitation không? |
-| Dashboard | Developer, platform operator và leadership có đúng góc nhìn cần thiết không? |
-| Action | Mỗi bottleneck có owner, next action và cách đo lại sau cải tiến không? |
+### 27.3. Nhiệm vụ C — Bottleneck và segmentation
 
-## Kết luận
+1. Phân rã identity/access/discovery/template/repo/CI/deploy.
+2. Đề xuất cohort riêng cho new hire và transfer.
+3. Xác định metric nào cần p50/p90.
+4. Thiết kế pending age và unknown reconciliation.
+5. Chọn 3 cải tiến first-service journey.
+6. Xác định guardrails cần giữ.
 
-Đo thời gian tiếp nhận thành viên mới và tạo dịch vụ đầu tiên giúp IDP đánh giá liệu developer có thể chuyển từ trạng thái mới gia nhập sang khả năng đóng góp thực tế nhanh đến đâu. Một metric có giá trị phải xác định start/end boundary, đo cả các milestone trung gian, phân biệt thời gian xử lý với thời gian chờ và theo dõi completion cùng percentile.
-
-Đội platform engineering nên dùng event có nguồn xác thực, journey ID và correlation ID xuyên identity, catalog, template, CI/CD, adapter và runtime. Khi phân đoạn cohort công bằng, kiểm tra chất lượng dữ liệu và kết hợp TTFS với support, manual intervention, security và reliability outcomes, platform team có thể tìm đúng bottleneck, cải thiện golden paths và chứng minh tác động bằng dữ liệu có thể kiểm chứng.
-
+### 27.4. Nhiệm vụ D — Instrumentation
+
+1. Thiết kế event schema với memberJourneyId/serviceJourneyId.
+2. Nêu source authority cho membership, access, repo, catalog, CI và runtime.
+3. Thiết kế member/service fact tables.
+4. Xử lý duplicate/late events và effective dates.
+5. Chọn privacy controls.
+6. Đề xuất dashboard cho platform product owner.
+
+### 27.5. Đáp án định hướng
+
+- Access-ready within target = 24/30 = **80%**, với giả định 30 người đều eligible và đủ observation window.
+- Onboarding-ready = 21/30 = **70%**.
+- First-service request rate = 18/30 = **60%**; đây là tỷ lệ bắt đầu journey, không phải completion.
+- First-service-created completion = 16/18 = **88,9%**.
+- First usable service = 12/18 = **66,7%** theo mẫu số request; nếu đo trên member cohort thì là 12/30 = 40%, một câu hỏi khác.
+- Manual assistance rate = 5/18 = **27,8%** nếu năm journey không overlap.
+- 3 pending cần báo riêng; 2 transfer cần segment theo eligibility/opportunity và không tự động tính churn.
+- Nếu có role không cần tạo service, first-service activation phải dùng đúng eligible developer population hoặc persona-specific first-value event.
+
+## 28. Câu hỏi tự kiểm tra
+
+**Câu 1.** Tài khoản active có nghĩa onboarding hoàn tất?  
+**Đáp án:** Không. Cần access/readiness contract theo role.
+
+**Câu 2.** Có nên bắt đầu onboarding clock từ first login?  
+**Đáp án:** Không nếu muốn đo cả thời gian chờ cấp quyền; dùng membership/access start phù hợp.
+
+**Câu 3.** Repository created có đồng nghĩa first service usable?  
+**Đáp án:** Không. Còn catalog, ownership, CI, resources và verification.
+
+**Câu 4.** First-service-created và first-usable-service có nên là hai metric?  
+**Đáp án:** Có, vì chúng phản ánh hai milestone khác nhau.
+
+**Câu 5.** Mọi developer có cần production access để onboarding-ready?  
+**Đáp án:** Không. Readiness theo role và capability.
+
+**Câu 6.** Một platform engineer tạo service hộ có phải self-service?  
+**Đáp án:** Không. Cần phân biệt actor và beneficiary.
+
+**Câu 7.** Người chuyển team có nên trộn với new hire?  
+**Đáp án:** Không nếu access/account baseline khác; segment riêng.
+
+**Câu 8.** Member pending hôm qua có phải onboarding failure?  
+**Đáp án:** Chưa thể kết luận; có thể là censored/pending.
+
+**Câu 9.** Retry có reset TTFS không?  
+**Đáp án:** Không nếu cùng journey; giữ original start và attempts.
+
+**Câu 10.** Có thể cộng duration các stage chạy song song?  
+**Đáp án:** Không để suy ra wall-clock; cần critical path.
+
+**Câu 11.** Event frontend có đủ xác nhận repo/CI ready?  
+**Đáp án:** Không. Cần SCM/CI/catalog source có thẩm quyền.
+
+**Câu 12.** Vì sao cần template version?  
+**Đáp án:** Để xác định template change có ảnh hưởng first-service time/failure hay không.
+
+**Câu 13.** First-service request rate có phải completion rate?  
+**Đáp án:** Không. Nó đo tỷ lệ bắt đầu journey.
+
+**Câu 14.** Có nên tính người không có use case tạo service vào first-service denominator?  
+**Đáp án:** Không nếu metric định nghĩa cho eligible service creators; cần công bố eligibility.
+
+**Câu 15.** Vì sao đo manual assistance?  
+**Đáp án:** Để không nhầm platform operator làm hộ với self-service.
+
+**Câu 16.** p50 giảm nhưng p90 tăng nghĩa là gì?  
+**Đáp án:** Phần lớn nhanh hơn nhưng tail có thể đang tệ; cần segment và stage analysis.
+
+**Câu 17.** Có nên xếp hạng developer theo thời gian tạo service?  
+**Đáp án:** Không. Dùng aggregate để cải thiện sản phẩm.
+
+**Câu 18.** Có thể bỏ CI/security checks để đạt onboarding target?  
+**Đáp án:** Không. Cần giảm rework/queue và giữ guardrails.
+
+**Câu 19.** Metric có cần contract version?  
+**Đáp án:** Có. Thay end condition làm thay đổi ý nghĩa time series.
+
+**Câu 20.** First usable service có nhất thiết phải production deployment?  
+**Đáp án:** Không. Development/staging có thể đủ nếu đúng mục tiêu và contract.
+
+## 29. Checklist đo onboarding và first service
+
+- [ ] Tách membership-to-access-ready, onboarding-ready, first-service-created và first-service-usable.
+- [ ] Start/end events có semantics, owner và authoritative source.
+- [ ] Membership effective date và recorded/ingested timestamps được phân biệt.
+- [ ] Persona/role có readiness contract riêng.
+- [ ] Production access không phải prerequisite mặc định của onboarding.
+- [ ] Eligible population, exclusions và observation window được công bố.
+- [ ] New hire, transfer, rehire và existing-account first-time users được segment.
+- [ ] First-service journey có template, repo, catalog, owner, CI và access milestones.
+- [ ] First-usable contract có resource/deploy/verification nếu phù hợp.
+- [ ] Actor, requester, beneficiary và executor được phân biệt.
+- [ ] Assisted journey không bị tính nhầm thành self-service.
+- [ ] Funnel có optional branches và role-specific steps.
+- [ ] Pending/blocked/failed/cancelled/abandoned/unknown/censored được tách.
+- [ ] Retry không reset original journey clock.
+- [ ] Stage timing tách queue, processing, approval, dependency và user wait.
+- [ ] Parallel stages được phân tích theo critical path.
+- [ ] Percentiles đi kèm sample size, cohort maturity và pending age.
+- [ ] Event schema có memberJourneyId/serviceJourneyId/operationId.
+- [ ] Identity, SCM, catalog, CI, provisioning và runtime events được reconcile.
+- [ ] Team/persona/template/platform dimensions có effective dates/version.
+- [ ] Privacy purpose, minimization, aggregation, access và retention được định nghĩa.
+- [ ] Dashboard có access, onboarding, first-service, first-usable và guardrails.
+- [ ] SLO targets dựa baseline và không khuyến khích bỏ security controls.
+- [ ] Metric contract/version và owner được quản trị.
+- [ ] Improvement experiments có primary metric và guardrail metrics.
+- [ ] Runbooks có owner/next action cho mỗi blocked stage.
+- [ ] STEP 4/readback không đồng nghĩa onboarding analytics đã triển khai hoặc QA học thuật.
+
+## 30. Tổng kết
+
+**Đo thời gian tiếp nhận thành viên mới và tạo dịch vụ đầu tiên** cần nhiều đồng hồ có ý nghĩa riêng. Membership-to-access-ready đo thời gian có quyền cần thiết; onboarding-ready đo khả năng bắt đầu công việc theo role; first-service-created đo thời gian tạo scaffold và metadata hợp lệ; first-usable-service đo tới khi developer có thể chạy/deploy và xác minh kết quả. Gộp các mốc này sẽ che mất nơi developer thực sự phải chờ.
+
+Một metric đáng tin cần eligible cohort, effective start time, end contract, journey IDs, event source có thẩm quyền và cách xử lý pending/blocked/failed/unknown. Phân rã identity, access, discovery, template, repository, catalog, CI, resource provisioning và verification. Đọc p50 cùng p90, pending age và manual assistance để thấy cả trải nghiệm phổ biến lẫn tail.
+
+Mục tiêu không phải làm developer “điền onboarding nhanh” hoặc tạo repository trong vài giây bằng cách bỏ qua ownership, policy và CI checks. Mục tiêu là giúp thành viên mới tìm được golden path, có đúng quyền, tạo service đúng chuẩn và đạt first value với ít chờ đợi, ít thao tác hộ và ít rework hơn.
+
+Khi service catalog xác định ownership, template tạo scaffold có chuẩn, self-service API kết nối identity/SCM/CI/provisioning, event contracts ghi lại milestone, analytics bảo vệ privacy và dashboard chỉ ra bottleneck có owner, **Internal Developer Platform trở thành sản phẩm nội bộ giúp developer mới đi từ thành viên của team tới service đầu tiên có thể sử dụng một cách rõ ràng, an toàn và đo lường được**.

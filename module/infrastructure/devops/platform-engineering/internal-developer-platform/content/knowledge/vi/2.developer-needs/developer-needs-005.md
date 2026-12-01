@@ -1,480 +1,800 @@
 # Thu thập phản hồi bằng phỏng vấn, quan sát và dữ liệu sử dụng
 
-Một Internal Developer Platform (IDP) chỉ tạo ra giá trị khi giải quyết được những công việc mà developer thực sự cần hoàn thành. Service catalog có thể chứa hàng trăm dịch vụ, template có thể được chuẩn hóa rất kỹ và self-service API có thể phản hồi nhanh, nhưng các năng lực đó vẫn không hữu ích nếu developer không tìm thấy chúng, không hiểu cách dùng hoặc phải quay lại nhờ nhóm nền tảng xử lý thủ công.
+## 1. Tại sao Internal Developer Platform cần nghiên cứu người dùng liên tục?
 
-Vì vậy, nhóm sản phẩm nền tảng cần tìm hiểu cách developer làm việc, nơi họ gặp trở ngại, điều gì khiến họ tin tưởng hoặc né tránh nền tảng và kết quả nào họ đang cố đạt được. Ba nguồn bằng chứng bổ sung cho nhau là **phỏng vấn**, **quan sát công việc thực tế** và **dữ liệu sử dụng**. Phỏng vấn giúp hiểu mục tiêu, động cơ và cách người dùng diễn giải vấn đề. Quan sát cho thấy hành vi và các bước thực tế, kể cả những khó khăn người dùng không nhớ hoặc không nghĩ cần kể. Dữ liệu sử dụng cho biết quy mô, tần suất, xu hướng và khác biệt giữa các nhóm người dùng trong môi trường thật.
+**Internal Developer Platform (IDP)** là một **sản phẩm nội bộ** giúp developer tạo dịch vụ, yêu cầu tài nguyên, triển khai ứng dụng và vận hành theo những lộ trình chuẩn (*golden paths*). Các năng lực thường gặp gồm **service catalog, software template, self-service API, CI/CD integration, policy/guardrail và observability**. Tuy nhiên, sự tồn tại của các năng lực này chưa chứng minh người dùng đang làm việc hiệu quả.
 
-Kết hợp ba nguồn này giúp đội IDP tránh xây dựng sản phẩm dựa trên một vài yêu cầu lớn tiếng, một giả định của nhóm kỹ thuật hoặc một biểu đồ lượt truy cập thiếu ngữ cảnh. Mục tiêu của hoạt động nghiên cứu là đưa ra quyết định sản phẩm có căn cứ: nên cải thiện bước nào trong golden path, bổ sung template nào, thay đổi API ra sao, cần tài liệu hay hỗ trợ nào và tác động có thể đo bằng chỉ số nào.
+Ví dụ, một dashboard báo rằng 90% yêu cầu tạo service qua portal đều trả về thành công. Con số đó chưa cho biết:
 
-## Bắt đầu từ quyết định cần đưa ra
+- Developer có tìm được đúng template phù hợp với workload không?
+- Service tạo ra có chạy và deploy được hay phải sửa cấu hình bằng tay?
+- Người dùng có gặp lỗi, đi hỏi chat hoặc nhờ platform engineer hỗ trợ không?
+- Những người không sử dụng portal đã bỏ cuộc, bị thiếu quyền hay dùng script riêng?
+- Service sau khi khởi tạo có đủ owner, cảnh báo và cơ chế vận hành theo chính sách không?
 
-Trước khi đặt lịch phỏng vấn hoặc viết truy vấn analytics, hãy xác định quyết định mà nhóm đang cần hỗ trợ. Câu hỏi nghiên cứu nên mô tả điều chưa biết và ảnh hưởng của nó tới sản phẩm. Ví dụ:
+Để hiểu đầy đủ, đội platform cần kết hợp ba lăng kính:
 
-- Developer mất nhiều thời gian ở bước nào khi tạo dịch vụ mới từ service catalog?
-- Vì sao một số nhóm tiếp tục dùng pipeline riêng dù IDP đã cung cấp golden path?
-- Template hiện tại có phù hợp với các loại dịch vụ đang được phát triển không?
-- Khi yêu cầu cấp database, developer có hiểu các lựa chọn về môi trường, kích thước, backup và chi phí không?
-- Tại sao một tỷ lệ đáng kể yêu cầu self-service bị bỏ dở trước khi triển khai thành công?
-- Developer có thể tự xử lý lỗi phổ biến hay vẫn phải nhờ đội nền tảng can thiệp?
+1. **Phỏng vấn:** biết người dùng đang cố đạt kết quả gì, tại sao họ chọn cách làm hiện tại, điều gì khiến họ tin hoặc không tin nền tảng.
+2. **Quan sát:** thấy trình tự thao tác thực, chuyển ngữ cảnh, vấp lỗi, yêu cầu trợ giúp và đường vòng mà người dùng có thể không nhớ hoặc không kể.
+3. **Dữ liệu sử dụng:** biết điều gì xảy ra ở quy mô lớn, tần suất và thời gian của từng bước, phân phối lỗi và kết quả hoàn tất.
 
-Một câu hỏi quá rộng như “Developer có thích IDP không?” thường tạo ra câu trả lời chung chung và khó chuyển thành hành động. Hãy thu hẹp thành hành vi, tình huống và kết quả cụ thể: “Khi một nhóm tạo dịch vụ HTTP mới cho môi trường development, họ dùng đường đi nào, phải chờ ở đâu và điều gì khiến họ rời khỏi quy trình tự phục vụ?”.
+Không có phương pháp nào tự đủ. Phỏng vấn có thể thiếu chính xác về thời gian; quan sát có thể làm người tham gia thay đổi hành vi; số liệu telemetry có thể thể hiện một hiện tượng mà không giải thích được nguyên nhân. Kết hợp cả ba giúp chuyển phản hồi rời rạc thành **quyết định sản phẩm có bằng chứng**.
 
-Nên phân biệt ba khái niệm:
+Sau bài này, người học có thể lập kế hoạch nghiên cứu cho một công việc của developer, thực hiện phỏng vấn và quan sát có cấu trúc, thiết kế event telemetry phù hợp, phân tích và đối chiếu bằng chứng, rồi biến phát hiện thành giả thuyết cải tiến có tiêu chí thành công và rào chắn an toàn.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
-| --- | --- | --- |
-| Nhu cầu (need) | Người dùng cần hoàn thành công việc gì và vì sao? | Tạo môi trường thử nghiệm an toàn mà không phải chờ cấp quyền thủ công |
-| Vấn đề (problem) | Điều gì đang cản trở họ đạt kết quả? | Form yêu cầu thiếu thông tin về quota nên yêu cầu bị trả lại nhiều lần |
-| Giải pháp (solution) | Năng lực hoặc thay đổi nào có thể tháo gỡ trở ngại? | Hiển thị quota còn lại, mặc định hợp lý và kiểm tra trước khi gửi |
+## 2. Phản hồi không chỉ là một ý kiến hoặc phiếu hài lòng
 
-Không nên bắt đầu bằng việc hỏi người dùng muốn thêm tính năng gì. Hãy tìm hiểu công việc, bối cảnh và hậu quả trước; giải pháp có thể là một API, template, thay đổi quy trình, hướng dẫn, quyền truy cập hoặc cải thiện khả năng quan sát.
+Phản hồi có nhiều dạng, và cần phân biệt **điều người dùng nói**, **điều họ làm** và **điều hệ thống đo được**.
 
-## Xác định người cần lắng nghe
-
-Developer không phải một nhóm đồng nhất. Nhu cầu có thể khác nhau theo vai trò, kinh nghiệm, loại dịch vụ, quy mô tổ chức, môi trường triển khai và giai đoạn vòng đời phần mềm. Nhóm nghiên cứu cần chọn người tham gia dựa trên câu hỏi nghiên cứu, không chỉ dựa trên người dễ liên hệ hoặc những người thường xuyên góp ý.
-
-Các nhóm có thể cần tìm hiểu gồm:
-
-| Nhóm người tham gia | Bối cảnh cần hiểu |
-| --- | --- |
-| Developer mới tham gia tổ chức | Onboarding, quyền truy cập, tìm tài liệu, tạo dịch vụ đầu tiên và hiểu các tiêu chuẩn |
-| Developer đã sử dụng IDP thường xuyên | Công việc lặp lại, tốc độ, khả năng tự phục vụ và các điểm gây gián đoạn |
-| Tech lead hoặc engineering manager | Chuẩn hóa giữa các nhóm, trách nhiệm vận hành, rủi ro và khả năng dự đoán tiến độ |
-| Platform engineer | Cách tiếp nhận yêu cầu, hỗ trợ, vận hành template, API và các tích hợp |
-| SRE hoặc security engineer | Độ tin cậy, quyền hạn, policy, audit và các bước kiểm soát bắt buộc |
-| Nhóm đang dùng giải pháp riêng | Lý do không áp dụng golden path, chi phí chuyển đổi và nhu cầu chưa được đáp ứng |
-| Người dùng đã bỏ dở hoặc gặp lỗi | Rào cản, thông tin thiếu, thông báo lỗi và điểm đứt trong hành trình |
-
-Một mẫu nghiên cứu tốt có sự đa dạng về hành vi. Chỉ phỏng vấn những người dùng tích cực sẽ làm đội sản phẩm đánh giá quá cao mức độ phù hợp của nền tảng. Cần chủ động tìm người dùng ít hoạt động, người mới, nhóm dùng giải pháp thay thế và người đã gặp sự cố. Với nghiên cứu định tính, mục tiêu là bao phủ các tình huống quan trọng và tìm hiểu sâu, không phải tạo một tỷ lệ đại diện thống kê bằng một mẫu nhỏ.
-
-Có thể bắt đầu bằng một ma trận phân nhóm đơn giản:
-
-| Trục phân nhóm | Các giá trị gợi ý |
-| --- | --- |
-| Mức độ sử dụng | Chưa dùng, mới dùng, dùng định kỳ, dùng thường xuyên, đã ngừng dùng |
-| Kinh nghiệm | Mới với tổ chức, có kinh nghiệm với hệ thống nội bộ, chuyên gia vận hành |
-| Loại công việc | Tạo service, cấp compute/storage, triển khai, quan sát, xử lý sự cố |
-| Loại workload | API, worker, batch, data pipeline, frontend, service stateful |
-| Mức độ tự chủ | Tự hoàn thành, cần hỗ trợ một phần, phụ thuộc nhóm nền tảng |
-
-Không nhất thiết phải có đủ mọi tổ hợp. Hãy ưu tiên những phân nhóm có khả năng làm thay đổi quyết định thiết kế.
-
-## Phỏng vấn: hiểu mục tiêu, ngữ cảnh và cách người dùng suy nghĩ
-
-Phỏng vấn bán cấu trúc thường phù hợp với nghiên cứu nhu cầu developer. Người phỏng vấn chuẩn bị một số chủ đề và câu hỏi mở, nhưng có thể hỏi tiếp dựa trên câu chuyện của người tham gia. Cách này giữ được sự nhất quán giữa các buổi mà vẫn cho phép khám phá vấn đề bất ngờ.
-
-### Chuẩn bị buổi phỏng vấn
-
-Trước buổi phỏng vấn, hãy:
-
-1. Viết câu hỏi nghiên cứu và nêu rõ quyết định sản phẩm mà kết quả có thể ảnh hưởng.
-2. Chọn người tham gia có trải nghiệm liên quan, bao gồm cả người dùng gặp khó khăn hoặc không còn sử dụng tính năng.
-3. Gửi lời mời nêu mục đích, thời lượng, cách sử dụng ghi chú và lựa chọn từ chối ghi âm.
-4. Chuẩn bị hướng dẫn phỏng vấn, ví dụ hoặc artefact cần xem; tránh gửi trước một danh sách giải pháp để người tham gia không bị dẫn dắt.
-5. Phân công người dẫn dắt và người ghi chú nếu có thể. Người ghi chú giúp người phỏng vấn tập trung lắng nghe.
-
-Buổi phỏng vấn thường kéo dài 30–60 phút. Có thể bắt đầu bằng việc làm quen và xin phép, dành phần lớn thời gian cho một công việc cụ thể gần đây, rồi kết thúc bằng câu hỏi về mức độ ưu tiên và điều chưa được hỏi. Hãy tôn trọng thời gian và không yêu cầu người tham gia tiết lộ dữ liệu khách hàng, secret hoặc thông tin bảo mật của tổ chức.
-
-### Hỏi về hành vi đã xảy ra
-
-Câu hỏi về một tình huống cụ thể trong quá khứ thường có giá trị hơn câu hỏi giả định. Thay vì hỏi “Bạn có thích template mới không?”, hãy hỏi “Lần gần nhất bạn tạo một service mới, bạn bắt đầu từ đâu và đã làm những bước nào?”.
-
-Một số câu hỏi gợi mở:
-
-- Hãy kể về lần gần nhất bạn cần tạo hoặc triển khai một dịch vụ.
-- Điều gì khiến bạn bắt đầu công việc đó? Bạn cần đạt kết quả gì?
-- Bạn tìm hướng dẫn hoặc template ở đâu? Vì sao chọn nguồn đó?
-- Bạn đã thử những cách nào trước khi hoàn tất?
-- Có bước nào phải chờ người khác, xin quyền hoặc chuyển sang công cụ khác không?
-- Bạn biết công việc đã thành công bằng cách nào?
-- Nếu có lỗi, bạn đã tìm nguyên nhân và khắc phục ra sao?
-- Điều gì khiến bạn chọn quy trình hiện tại thay vì quy trình do platform team cung cấp?
-- Bạn có thể cho xem artefact đã dùng, chẳng hạn manifest, pipeline hoặc trang trạng thái đã bỏ thông tin nhạy cảm không?
-
-Khi nghe một câu trả lời như “quy trình triển khai rất chậm”, hãy hỏi tiếp: “Lần gần nhất xảy ra việc đó là khi nào?”, “Bạn chờ bao lâu?”, “Trong lúc chờ bạn làm gì?” và “Bước nào phụ thuộc vào người khác?”. Những câu hỏi này chuyển một nhận xét chung thành bằng chứng có thể kiểm tra.
-
-### Tránh câu hỏi dẫn dắt
-
-| Câu hỏi kém hữu ích | Cách hỏi trung lập hơn |
-| --- | --- |
-| Bạn có thấy self-service API rất tiện không? | Bạn đã dùng API này trong công việc nào? Điều gì xảy ra khi dùng? |
-| Bạn có muốn chúng tôi thêm template Kubernetes không? | Khi cần tạo workload Kubernetes, bạn đang dùng quy trình nào và điều gì còn thiếu? |
-| Tại sao bạn không dùng golden path? | Lần gần nhất bạn chọn cách triển khai, những yếu tố nào ảnh hưởng tới lựa chọn đó? |
-| Bạn có đồng ý rằng form quá phức tạp không? | Có phần nào trong form khiến bạn phải dừng lại hoặc tìm thêm thông tin không? |
-| Nếu có nút tự động tạo database thì bạn sẽ dùng chứ? | Khi cần database, bạn đang thực hiện những bước nào và bước nào tốn công nhất? |
-
-Tránh tranh luận hoặc giải thích để bảo vệ sản phẩm trong lúc phỏng vấn. Nếu người tham gia chỉ ra lỗi, hãy hỏi về tác động và bằng chứng. Mục tiêu là hiểu trải nghiệm của họ, không phải thuyết phục họ rằng thiết kế hiện tại là đúng.
-
-### Ví dụ hướng dẫn phỏng vấn
-
-```text
-Mục tiêu: Hiểu cách developer tạo và triển khai một service mới.
-Thời lượng: 45 phút
-
-1. Bối cảnh (5 phút)
-   - Vai trò của bạn trong service này là gì?
-   - Bạn thường tham gia những bước nào từ lúc bắt đầu đến khi deploy?
-
-2. Kể lại công việc gần nhất (15 phút)
-   - Lần gần nhất bạn tạo service mới diễn ra như thế nào?
-   - Bạn bắt đầu ở đâu? Vì sao?
-   - Bạn đã dùng catalog, template, API hoặc tài liệu nào?
-   - Có bước chờ, lỗi hoặc phải nhờ hỗ trợ không?
-
-3. Khám phá điểm khó (15 phút)
-   - Bước nào khó hiểu hoặc tốn thời gian nhất?
-   - Bạn đã xử lý hoặc tìm cách thay thế ra sao?
-   - Hậu quả đối với tiến độ, chất lượng hoặc vận hành là gì?
-
-4. Kết thúc (10 phút)
-   - Nếu có thể cải thiện một bước, bạn sẽ chọn bước nào? Vì sao?
-   - Có điều gì quan trọng tôi chưa hỏi không?
-```
-
-Đây là khung tham khảo, không phải kịch bản cần đọc nguyên văn. Hãy điều chỉnh theo vai trò và câu hỏi nghiên cứu.
-
-## Quan sát: xem công việc diễn ra trong thực tế
-
-Người dùng có thể quên một bước nhỏ, coi một thao tác vòng vo là bình thường hoặc không nhận ra rằng họ đang dùng một quy trình thay thế. Quan sát giúp nhìn thấy công việc trong ngữ cảnh thật: công cụ đang mở, thông tin cần tra cứu, sự phối hợp giữa các nhóm, thời gian chờ và cách người dùng phản ứng khi hệ thống không hoạt động như mong đợi.
-
-Với IDP, một buổi quan sát có thể theo dõi developer thực hiện một nhiệm vụ như:
-
-- tìm một service trong catalog và hiểu ai sở hữu nó;
-- tạo project hoặc repository từ template;
-- yêu cầu namespace, database hoặc secret;
-- cấu hình pipeline và triển khai bản đầu tiên;
-- tìm log, metric hoặc trace để điều tra lỗi;
-- nâng cấp template hoặc chuyển service sang golden path mới.
-
-### Quan sát theo nhiệm vụ
-
-Đề nghị người tham gia thực hiện một nhiệm vụ thật hoặc gần với công việc thật, ví dụ “Hãy tạo một service HTTP mới cho môi trường development bằng cách bạn thường làm”. Không hướng dẫn từng bước ngay từ đầu. Hãy quan sát cách họ tìm thông tin, lựa chọn, kiểm tra kết quả và xử lý trở ngại.
-
-Người quan sát nên ghi lại:
-
-- **Bước thực hiện:** người dùng làm gì, dùng công cụ nào và chuyển giữa các hệ thống ra sao.
-- **Suy nghĩ được nói ra:** điều gì họ đang tìm, dự đoán hoặc chưa hiểu.
-- **Điểm quyết định:** vì sao chọn một template, API hoặc cách làm.
-- **Trở ngại:** lỗi, thông tin thiếu, thuật ngữ khó hiểu, quyền bị từ chối hoặc phải nhờ người khác.
-- **Thời gian:** thời gian thao tác, thời gian chờ và số lần quay lại bước trước.
-- **Kết quả:** nhiệm vụ hoàn tất, hoàn tất một phần, bỏ dở hay dùng giải pháp thay thế.
-
-Có thể dùng kỹ thuật think-aloud: mời người tham gia nói ra điều họ đang nghĩ trong lúc thực hiện. Không nên yêu cầu họ giải thích mọi thao tác liên tục vì điều đó có thể làm thay đổi cách họ làm việc. Khi cần hỏi, đợi tới điểm dừng tự nhiên và dùng câu hỏi trung lập như “Bạn đang tìm thông tin gì ở bước này?”.
-
-### Ghi nhận mà không làm sai lệch hành vi
-
-Người quan sát nên hạn chế can thiệp, không sửa lỗi thay người tham gia và không biến buổi quan sát thành buổi đào tạo. Nếu người tham gia mắc lỗi, hãy ghi nhận cách họ nhận ra và xử lý. Nếu cần hỗ trợ để tránh ảnh hưởng công việc thật, ghi rõ thời điểm và mức hỗ trợ đã cung cấp.
-
-Ví dụ ghi chú:
-
-| Thời điểm | Quan sát | Diễn giải ban đầu | Câu hỏi cần xác minh |
+| Loại tín hiệu | Ví dụ | Nó giúp trả lời | Giới hạn |
 | --- | --- | --- | --- |
-| 09:05 | Developer tìm service bằng tên nhóm trong catalog nhưng không thấy | Bộ lọc hoặc metadata có thể không khớp cách người dùng tìm | Người dùng thường tìm theo tên service, team hay capability? |
-| 09:08 | Mở README trong repository khác để tìm ví dụ manifest | Catalog chưa cung cấp đủ thông tin để bắt đầu | Ví dụ hiện có có lỗi thời hay thiếu trường? |
-| 09:14 | Gửi yêu cầu database rồi chuyển sang chat hỏi platform team | Trạng thái và thời gian chờ có thể chưa rõ | Người dùng cần thông tin gì trong lúc chờ? |
-| 09:21 | Pipeline chạy thành công nhưng người dùng không biết URL môi trường | Kết quả triển khai chưa được trình bày rõ | URL được công bố ở đâu và ai có quyền xem? |
+| Ý kiến được nói ra | “Tạo service mới rất khó” | Cảm nhận, ngữ cảnh và động cơ | Dễ chịu ảnh hưởng bởi sự kiện gần nhất |
+| Hành vi được quan sát | Người dùng mở năm trang để tìm cách cấp secret | Thao tác thật và điểm chuyển ngữ cảnh | Mẫu nhỏ, có thể bị tác động bởi người quan sát |
+| Dữ liệu sự kiện | Nhiều phiên kết thúc sau bước chọn template | Tỷ lệ, phân phối, xu hướng, điểm bỏ dở | Không tự giải thích lý do |
+| Yêu cầu hỗ trợ | Ticket “Không có quyền deploy lên staging” | Nơi cần trợ giúp và loại lỗi thường gặp | Không bao gồm người bỏ cuộc không mở ticket |
+| Phản hồi sau tác vụ | “Tôi biết bước tiếp theo nhưng không biết ai đang duyệt” | Nhận định ngay sau trải nghiệm | Người trả lời có thể khác nhóm im lặng |
+| Kết quả công việc | Service deploy thành công và có owner/telemetry | Giá trị đầu cuối đã tạo | Phải định nghĩa đúng mốc hoàn tất |
 
-Các diễn giải trong bảng chỉ là giả thuyết. Cần kiểm tra bằng phỏng vấn, dữ liệu sử dụng hoặc quan sát thêm trước khi coi chúng là nguyên nhân.
+Người dùng nói “cần thêm một công cụ” là thông tin quan trọng nhưng là **đề xuất giải pháp**. Nghiên cứu phải đi sâu vào **Jobs-to-be-Done (JTBD)**: khi nào công việc xuất hiện, kết quả cần đạt, bối cảnh kỹ thuật, hạn chế quyền, chính sách và những bước đang cản trở.
 
-### Bản đồ hành trình và value stream
+Một mô tả JTBD có thể viết:
 
-Sau quan sát, có thể tổng hợp công việc thành các bước từ lúc developer có nhu cầu đến khi đạt kết quả. Với mỗi bước, ghi lại hành động, hệ thống, người chịu trách nhiệm, thông tin đầu vào, thời gian xử lý, thời gian chờ và điểm lỗi. Bản đồ này giúp phân biệt thời gian tạo giá trị với thời gian chờ, bàn giao và làm lại.
+> **Khi** đội bắt đầu một HTTP API mới, **tôi muốn** có service chạy được trên môi trường thử nghiệm theo chuẩn tổ chức, **để** viết tính năng nghiệp vụ mà không phải tự lắp pipeline, quyền và observability.
 
-Ví dụ hành trình tạo dịch vụ:
+Từ đây, câu hỏi nghiên cứu không còn là “bạn thích portal nào?” mà là **người dùng có đạt được kết quả đó không, vì sao, và điều gì cần thay đổi**.
 
-```mermaid
-flowchart LR
-    A[Nhận ra nhu cầu] --> B[Tìm service catalog]
-    B --> C[Chọn template]
-    C --> D[Tạo repository và cấu hình]
-    D --> E[Yêu cầu tài nguyên]
-    E --> F[Chạy pipeline]
-    F --> G[Kiểm tra deployment]
-    G --> H[Theo dõi và vận hành]
-```
+## 3. Bắt đầu bằng câu hỏi nghiên cứu và giả thuyết rõ ràng
 
-Với mỗi bước, nhóm nghiên cứu có thể đánh dấu:
+Trước khi chọn kỹ thuật thu thập, cần định nghĩa **quyết định sản phẩm** mà kết quả nghiên cứu sẽ hỗ trợ. Nếu không, đội platform có thể gom rất nhiều phản hồi nhưng khó biết phải làm gì.
 
-- nơi người dùng phải rời khỏi IDP để dùng công cụ khác;
-- điểm cần phê duyệt hoặc chờ nhóm khác;
-- dữ liệu phải nhập lặp lại;
-- lỗi khiến phải quay lại bước trước;
-- thông tin trạng thái còn thiếu;
-- bước mà người dùng không hiểu ai chịu trách nhiệm.
+### 3.1. Từ vấn đề chung đến câu hỏi có thể trả lời
 
-Không phải mọi bước thủ công đều là lãng phí. Một phê duyệt bảo mật có thể cần thiết. Câu hỏi là liệu mục đích của bước đó có rõ, dữ liệu có được cung cấp đầy đủ, thời gian có thể dự đoán và mức kiểm soát có tương xứng với rủi ro hay không.
-
-## Dữ liệu sử dụng: hiểu hành vi ở quy mô rộng
-
-Phỏng vấn và quan sát cung cấp chiều sâu nhưng thường chỉ bao phủ một số ít người và tình huống. Dữ liệu sử dụng cho biết một hành vi xảy ra bao nhiêu lần, thay đổi ra sao theo thời gian và khác biệt giữa các nhóm. Với IDP, nguồn dữ liệu có thể đến từ portal, catalog, self-service API, hệ thống workflow, CI/CD, deployment controller, ticket hỗ trợ và telemetry của nền tảng.
-
-Các câu hỏi phù hợp với dữ liệu sử dụng gồm:
-
-- Bao nhiêu developer bắt đầu và hoàn tất quy trình tạo service?
-- Ở bước nào người dùng thường rời khỏi workflow?
-- Template nào được sử dụng, template nào ít được chọn và phiên bản nào còn hoạt động?
-- Thời gian từ lúc gửi yêu cầu tới khi tài nguyên sẵn sàng là bao lâu?
-- Tỷ lệ yêu cầu phải retry, bị từ chối hoặc cần can thiệp thủ công là bao nhiêu?
-- Nhóm nào thường phải mở ticket sau khi dùng self-service?
-- Developer có quay lại dùng năng lực sau lần đầu hay chỉ thử một lần?
-
-### Xây dựng event taxonomy
-
-Trước khi đo, cần thống nhất sự kiện và ý nghĩa của chúng. Một event nên có tên rõ ràng, thời điểm, đối tượng, ngữ cảnh và định danh liên kết. Ví dụ:
-
-| Event | Thời điểm phát sinh | Thuộc tính hữu ích |
+| Vấn đề được nêu | Câu hỏi nghiên cứu hữu ích | Bằng chứng cần thu |
 | --- | --- | --- |
-| `catalog.search_submitted` | Người dùng gửi truy vấn tìm kiếm | `query_category`, `result_count`, `surface` |
-| `catalog.entity_viewed` | Người dùng mở chi tiết một service | `entity_type`, `owner_team`, `source` |
-| `template.selected` | Người dùng chọn template | `template_id`, `template_version`, `project_type` |
-| `service.request_submitted` | Yêu cầu tạo service được gửi | `job_id`, `template_id`, `environment` |
-| `job.started` | Worker bắt đầu xử lý | `job_id`, `operation`, `queue_wait_ms` |
-| `job.completed` | Job hoàn tất thành công | `job_id`, `duration_ms`, `result_type` |
-| `job.failed` | Job kết thúc thất bại | `job_id`, `error_category`, `attempt` |
-| `deployment.verified` | Developer hoặc hệ thống xác nhận deployment sẵn sàng | `service_id`, `environment`, `verification_type` |
-| `support.request_created` | Tạo yêu cầu hỗ trợ liên quan workflow | `category`, `related_job_id`, `severity` |
+| “Developer ít dùng golden path” | Nhóm nào đủ điều kiện nhưng không dùng, tại bước nào họ rời khỏi lộ trình và vì sao? | Phỏng vấn người không dùng, quan sát, funnel theo cohort |
+| “Tạo database mất quá lâu” | Bao nhiêu thời gian chờ duyệt/cấp phát/kiểm thử kết nối? Đâu là điều kiện gây chờ? | Journey, ticket, timestamp của provisioning, phỏng vấn |
+| “Catalog khó sử dụng” | Người dùng thường muốn tìm owner, docs hay runbook? Có tìm ra thông tin đúng không? | Quan sát tác vụ tìm kiếm, click/search events, độ đúng metadata |
+| “Template thường lỗi” | Lỗi xuất hiện ở loại workload và phiên bản template nào; người dùng khắc phục ra sao? | Pipeline run, event lỗi, walkthrough, ticket |
+| “Platform hỗ trợ quá nhiều” | Hỗ trợ lặp lại tập trung ở tác vụ nào, nguyên nhân là thiếu hướng dẫn hay thiếu năng lực self-service? | Phân loại ticket, phỏng vấn, telemetry |
 
-Các tên event trên là ví dụ; tổ chức cần định nghĩa theo hệ thống thực tế. Nên dùng tên và schema ổn định, có phiên bản, tài liệu về điều kiện phát event và quy tắc chống ghi nhận trùng. Không nên đổi nghĩa một event đang được dashboard sử dụng mà không thông báo.
+Ví dụ giả thuyết ban đầu: “Người mới không dùng template chuẩn vì họ không biết chọn loại nào”. Đây là giả thuyết **cần kiểm chứng**, không phải kết luận. Dữ liệu có thể cho thấy họ biết template nhưng không có quyền tạo repository, hoặc template không đáp ứng workload.
 
-Một event mẫu:
+### 3.2. Xác định đơn vị đo: một công việc đầu cuối
 
-```json
-{
-  "event_name": "job.completed",
-  "event_version": 1,
-  "occurred_at": "2026-11-30T09:42:13Z",
-  "job_id": "job_01JABCDEF",
-  "operation": "provision-service",
-  "project_id": "payments",
-  "template_id": "http-service",
-  "template_version": "3.2.1",
-  "duration_ms": 18400,
-  "outcome": "succeeded",
-  "trace_id": "trace_7f..."
-}
-```
+Với IDP, điểm kết thúc có ý nghĩa thường là **công việc đã hoàn thành và được xác minh**, không chỉ là thao tác giao diện thành công.
 
-Event không nên chứa access token, secret, nội dung mã nguồn, dữ liệu khách hàng hoặc chuỗi tìm kiếm tự do nếu không có mục đích và biện pháp bảo vệ phù hợp. Ưu tiên phân loại truy vấn hoặc lưu thuộc tính đã giảm định danh thay vì thu thập toàn bộ nội dung người dùng nhập.
-
-### Chọn chỉ số có ý nghĩa
-
-Chỉ số cần gắn với kết quả của developer, không chỉ với hoạt động của giao diện. Lượt xem trang hoặc số lần gọi API có thể cho biết mức sử dụng nhưng không chứng minh công việc đã hoàn tất.
-
-| Nhóm chỉ số | Ví dụ | Cách diễn giải |
+| Công việc | Bắt đầu | Kết thúc nên kiểm chứng |
 | --- | --- | --- |
-| Khám phá | Tỷ lệ tìm kiếm có kết quả, tỷ lệ mở service detail sau tìm kiếm | Developer có tìm thấy năng lực hoặc service cần dùng không? |
-| Hoàn thành công việc | Tỷ lệ job hoàn tất, tỷ lệ tạo service thành công | Developer có đạt kết quả mong muốn không? |
-| Thời gian | p50/p95 từ gửi yêu cầu đến tài nguyên sẵn sàng; queue wait riêng | Công việc nhanh và có thể dự đoán không? |
-| Chất lượng | Tỷ lệ retry, lỗi theo operation, tỷ lệ job phải can thiệp thủ công | Quy trình có ổn định và tự phục hồi không? |
-| Tự chủ | Tỷ lệ workflow hoàn tất không cần ticket hỗ trợ | Người dùng có thể tự hoàn thành công việc không? |
-| Áp dụng | Tỷ lệ service đủ điều kiện dùng golden path đã áp dụng | Năng lực chuẩn có được sử dụng trong phạm vi phù hợp không? |
-| Trải nghiệm | Mức độ dễ hoàn thành nhiệm vụ, phản hồi định tính sau workflow | Người dùng cảm nhận quy trình ra sao và vì sao? |
+| Tạo service | Developer bắt đầu tạo service cho workload cụ thể | Service có owner, chạy/deploy được trên môi trường mục tiêu và có tín hiệu vận hành cần thiết |
+| Cấp database | Người dùng gửi yêu cầu hợp lệ | Tài nguyên được cấp đúng policy và ứng dụng kiểm thử kết nối thành công |
+| Deploy thay đổi | Thay đổi đủ điều kiện được đưa vào quy trình triển khai | Phiên bản mục tiêu chạy và qua bước xác minh sau deploy |
+| Tìm owner khi có sự cố | Người trực bắt đầu xác định trách nhiệm dịch vụ | Tìm được owner hiện tại và đường liên hệ/runbook hợp lệ |
+| Xử lý lỗi pipeline | Người dùng gặp lần chạy thất bại | Hiểu lỗi, có hành động sửa phù hợp và có kết quả chạy lại đã xác minh |
 
-Hãy định nghĩa mẫu số và điều kiện loại trừ. Ví dụ, “tỷ lệ job thành công” có thể là số job kết thúc `SUCCEEDED` chia cho số job đã kết thúc, hoặc chia cho tổng job được gửi trong một khoảng thời gian. Hai cách trả lời hai câu hỏi khác nhau. Cần xử lý job còn chạy, job bị hủy, job hết hạn và job trùng idempotency nhất quán.
+Nếu đo chỉ đến lúc API trả **accepted** hoặc repository được tạo, các phần khó nhất của hành trình có thể bị bỏ sót.
 
-Thời gian cũng cần tách thành các phần: thời gian chờ queue, thời gian worker thực thi, thời gian chờ phê duyệt và thời gian chờ hệ thống đích. Một con số end-to-end duy nhất không chỉ ra điểm cần cải thiện.
+### 3.3. Lập kế hoạch nghiên cứu ngắn gọn
 
-### Phân tích funnel và cohort
+Một kế hoạch trước khi thu thập nên ghi:
 
-Funnel cho thấy tỷ lệ chuyển tiếp giữa các bước. Ví dụ, với workflow tạo service:
+1. **Mục tiêu quyết định:** chọn năng lực cần cải tiến hoặc loại bỏ giả thuyết nào.
+2. **JTBD/công việc:** người dùng làm gì, mốc bắt đầu và hoàn tất.
+3. **Nhóm mục tiêu:** vai trò, mức kinh nghiệm, loại workload, môi trường và mức rủi ro.
+4. **Câu hỏi nghiên cứu:** điều chưa biết cần phỏng vấn, quan sát, telemetry trả lời.
+5. **Phương pháp và mẫu:** người tham gia, kênh, dữ liệu, thời gian quan sát.
+6. **Tiêu chí bằng chứng:** điều gì cho phép tin vào phát hiện, điều gì phải kiểm chứng thêm.
+7. **Cách bảo vệ người tham gia:** quyền riêng tư, dữ liệu nhạy cảm, mục đích và thời hạn lưu.
+8. **Đầu ra:** insight, mức tin cậy, cơ hội ưu tiên, phép thử tiếp theo.
 
-1. Developer mở trang catalog.
-2. Developer xem một template.
-3. Developer gửi yêu cầu.
-4. Job bắt đầu.
-5. Job hoàn tất.
-6. Deployment được xác minh.
+Kế hoạch này không cần dài, nhưng nên được thống nhất trước để giảm nguy cơ chỉ chọn ví dụ ủng hộ giải pháp đội platform đã thích.
 
-Nếu tỷ lệ giảm mạnh giữa bước 2 và 3, có thể template thiếu thông tin hoặc không phù hợp. Nếu giảm giữa bước 4 và 5, cần xem lỗi worker và hệ thống phụ thuộc. Nếu job hoàn tất nhưng deployment không được xác minh, kết quả có thể chưa được công bố rõ hoặc bước xác minh chưa thuận tiện. Funnel chỉ chỉ ra vị trí cần điều tra; nó không tự chứng minh nguyên nhân.
+## 4. Tuyển chọn người tham gia: nghiên cứu đúng người, đúng bối cảnh
 
-Phân tích cohort theo thời điểm onboarding, team, loại template hoặc loại workload giúp xem trải nghiệm có cải thiện theo thời gian không. Ví dụ, nhóm onboard sau khi cập nhật template có hoàn thành deployment đầu tiên nhanh hơn nhóm trước đó không? Cần so sánh các nhóm có bối cảnh tương đồng và xem xét các thay đổi đồng thời như năng lực hạ tầng, mùa cao điểm hoặc chính sách mới.
+“Developer” không phải một nhóm đồng nhất. Một người mới nhận service, một người bảo trì production và một platform engineer dùng API hàng loạt có thể trải nghiệm khác hẳn dù đều biết lập trình.
 
-### Ví dụ truy vấn tổng hợp
+### 4.1. Những chiều phân nhóm hữu ích
 
-Ví dụ SQL dưới đây minh họa cách tính tỷ lệ job thành công theo operation. Tên bảng và cú pháp có thể cần điều chỉnh theo hệ thống analytics của tổ chức.
+| Chiều | Giá trị cần cân nhắc | Vì sao quan trọng |
+| --- | --- | --- |
+| Mức kinh nghiệm với IDP | Chưa dùng, dùng lần đầu, quen thuộc, dùng tự động | Khác nhau về khả năng khám phá và thao tác |
+| Vai trò | Developer, tech lead, SRE, security, platform | Mục tiêu, quyền và trách nhiệm khác nhau |
+| Workload | HTTP API, worker, batch, streaming, dữ liệu/ML | Template, hạ tầng và policy có thể khác |
+| Giai đoạn vòng đời | Khởi tạo, phát triển, phát hành, vận hành, ngừng dịch vụ | Trải nghiệm không kết thúc khi tạo repository |
+| Môi trường và mức rủi ro | Sandbox, staging, production nhạy cảm | Ràng buộc quota, xét duyệt và audit khác |
+| Cách dùng | Portal, CLI, API, pipeline, ticket, script riêng | Người dùng ngoài portal cũng chịu ma sát |
+| Hành vi | Thành công, lỗi, bỏ dở, dùng workaround | Chỉ khảo sát người thành công sẽ lệch kết quả |
 
-```sql
-SELECT
-    operation,
-    COUNT(*) AS completed_jobs,
-    SUM(CASE WHEN outcome = 'succeeded' THEN 1 ELSE 0 END) AS succeeded_jobs,
-    1.0 * SUM(CASE WHEN outcome = 'succeeded' THEN 1 ELSE 0 END)
-        / NULLIF(COUNT(*), 0) AS success_rate
-FROM platform_job_events
-WHERE occurred_at >= :start_time
-  AND occurred_at < :end_time
-  AND outcome IN ('succeeded', 'failed')
-GROUP BY operation
-ORDER BY completed_jobs DESC;
-```
+Tuyển chọn có chủ đích để **bao phủ những bối cảnh ảnh hưởng quyết định thiết kế**, không cần tạo persona cho mọi tổ hợp. Một nhóm nhỏ đủ đa dạng có thể cho thông tin khám phá sâu, nhưng không đại diện thống kê cho toàn bộ tổ chức; muốn ước lượng tỷ lệ và mức độ phổ biến phải dùng mẫu và phương pháp định lượng phù hợp.
 
-Truy vấn này chỉ tính job đã kết thúc thành công hoặc thất bại; job đang chạy, bị hủy và hết hạn chưa được tính. Dashboard cần công bố định nghĩa đó để người xem không diễn giải tỷ lệ thành công như tỷ lệ của mọi yêu cầu được gửi.
+### 4.2. Tránh các dạng thiên lệch mẫu
 
-## Kết hợp ba nguồn bằng chứng
+- **Chỉ phỏng vấn người nhiệt tình:** họ có thể đã vượt được khó khăn và biết lối đi tắt.
+- **Chỉ phỏng vấn người gửi ticket:** bỏ sót người tự giải quyết và người bỏ cuộc.
+- **Chỉ hỏi người sử dụng portal:** không thấy nhu cầu của nhóm dùng CLI/API hoặc từ chối sử dụng.
+- **Chỉ mời người trong đội platform:** dễ đánh giá thấp khó khăn của người không có kiến thức nội bộ.
+- **Chỉ hỏi người mới:** thiếu góc nhìn về tự động hóa, nâng cấp và vận hành dài hạn.
+- **Chỉ chọn workload tiêu chuẩn:** có thể bỏ sót ngoại lệ hợp lệ cần lộ trình rõ ràng.
 
-Không có một phương pháp nào trả lời được mọi câu hỏi. Phỏng vấn cho biết người dùng nói gì và vì sao họ nghĩ như vậy; quan sát cho thấy họ làm gì trong tình huống cụ thể; dữ liệu sử dụng cho biết hành vi đó phổ biến đến đâu và thay đổi như thế nào. Đối chiếu các nguồn giúp tăng độ tin cậy và phát hiện mâu thuẫn cần tìm hiểu thêm.
+Nên ghi số người được mời, tham gia, không tham gia và những nhóm không tiếp cận được. Không coi số lượng phỏng vấn là thước đo chất lượng duy nhất; quan trọng là **chủ đề đã có bằng chứng đủ đa dạng để ảnh hưởng quyết định hay chưa**.
 
-| Phát hiện ban đầu | Phỏng vấn | Quan sát | Dữ liệu sử dụng | Hướng kiểm tra |
-| --- | --- | --- | --- | --- |
-| Developer nói catalog khó tìm | Hỏi cách họ mô tả service và tiêu chí tìm | Quan sát truy vấn, bộ lọc và cách đọc kết quả | Tỷ lệ tìm kiếm không có kết quả, truy vấn lặp, lượt mở chi tiết | Cải thiện metadata, synonym, owner và search ranking |
-| Developer cho rằng provisioning chậm | Tìm hiểu thời gian chờ ảnh hưởng công việc ra sao | Theo dõi bước chờ và việc chuyển sang kênh khác | p50/p95 queue wait và execution time | Xác định bottleneck ở queue, phê duyệt hay API đích |
-| Team bỏ qua golden path | Hỏi lý do chọn pipeline riêng | So sánh các bước và cấu hình thực tế | Tỷ lệ áp dụng theo loại workload, lỗi và ticket | Tìm năng lực thiếu, ràng buộc không phù hợp hoặc chi phí chuyển đổi |
-| Nhiều job bị bỏ dở | Hỏi người dùng đã dừng ở đâu và vì sao | Quan sát form, lỗi và thông tin trạng thái | Funnel, thời điểm rời workflow, error category | Kiểm tra độ rõ của đầu vào, quyền và phản hồi lỗi |
+## 5. Phỏng vấn có cấu trúc: nghe câu chuyện công việc, không hỏi danh sách tính năng
 
-Khi các nguồn không đồng thuận, đừng chọn nguồn phù hợp với giả định sẵn có. Ví dụ, người dùng nói họ hiếm khi gặp lỗi nhưng telemetry cho thấy tỷ lệ retry cao. Có thể retry được xử lý tự động và người dùng không nhận ra; cũng có thể dữ liệu ghi nhận trùng. Hãy kiểm tra định nghĩa event, phỏng vấn theo một job cụ thể và quan sát workflow để hiểu sự khác biệt.
+Phỏng vấn là cách hiểu **mục đích, động cơ, bối cảnh, điểm đau và cách người dùng tự xoay xở**. Với IDP, phỏng vấn theo một sự kiện thật gần đây thường cho dữ liệu tốt hơn câu hỏi “bạn nghĩ portal cần có gì?”.
 
-Một chu trình nghiên cứu thực tế:
+### 5.1. Chuẩn bị
 
-```mermaid
+Trước buổi nói chuyện, người nghiên cứu cần:
+
+- Biết mục tiêu JTBD và nhóm người tham gia nhưng không mặc định giải pháp.
+- Chuẩn bị một **discussion guide** gồm câu hỏi chính và câu đào sâu.
+- Xin phép ghi chú/ghi âm theo chính sách nội bộ; nói rõ mục đích và cách dùng thông tin.
+- Nếu sẽ xem pipeline/ticket/log, yêu cầu che secrets, dữ liệu khách hàng và thông tin nhạy cảm.
+- Có người điều phối và người ghi chú khi có điều kiện; hạn chế để quá nhiều người quan sát làm người tham gia mất tự nhiên.
+- Dành thời gian xem sự kiện thực thay vì thảo luận các tính năng tương lai.
+
+Không cần khiến phỏng vấn giống một cuộc kiểm tra năng lực developer. Người nghiên cứu đang đánh giá trải nghiệm sản phẩm và hệ thống công việc.
+
+### 5.2. Kịch bản phỏng vấn tham khảo
+
+| Giai đoạn | Câu hỏi mở | Mục đích |
+| --- | --- | --- |
+| Bối cảnh | “Bạn thường làm gì với nền tảng? Workload nào?” | Hiểu vai trò và tần suất |
+| Tình huống gần nhất | “Lần gần nhất bạn tạo service hoặc cấp tài nguyên là khi nào?” | Chọn một sự kiện thực |
+| Kết quả mong muốn | “Khi bắt đầu, bạn muốn hoàn tất điều gì?” | Xác định JTBD và điểm kết thúc |
+| Hành trình | “Bạn đi qua những bước nào từ đầu tới cuối?” | Dựng quy trình thực tế |
+| Trở ngại | “Bước nào bạn phải dừng lại, hỏi thêm hoặc làm lại?” | Nhận diện điểm nghẽn và handoff |
+| Workaround | “Bạn đã dùng script riêng, copy repo cũ hoặc nhắn ai?” | Phát hiện nhu cầu chưa được hỗ trợ |
+| Kết quả | “Bạn biết công việc thành công bằng cách nào?” | Xác định tiêu chí kiểm chứng |
+| Giải pháp | “Nếu sửa được một điều, điều gì làm công việc dễ hơn?” | Thu giả thuyết giải pháp sau khi hiểu vấn đề |
+| Kết thúc | “Tôi hiểu thế này có đúng không? Còn điều gì quan trọng bị bỏ sót?” | Kiểm tra lại cách diễn giải |
+
+### 5.3. Cách đào sâu mà không dẫn dắt
+
+Khi nghe “pipeline tệ”, có thể hỏi tiếp:
+
+1. “Lần gần nhất điều đó xảy ra là khi nào?”
+2. “Thông báo lỗi ghi gì? Bạn hiểu nó như thế nào?”
+3. “Bạn đã thử bước nào tiếp theo?”
+4. “Có nhờ ai hỗ trợ không? Họ đã làm gì?”
+5. “Bạn coi việc sửa xong khi nào?”
+
+Tránh câu hỏi như “nếu dùng công cụ X thì đã ổn, đúng không?”. Khi người dùng đề xuất công cụ, hỏi **tình huống nào khiến họ chọn giải pháp đó và kết quả họ kỳ vọng**, rồi mới thảo luận phương án.
+
+### 5.4. Ghi chú đúng bản chất bằng chứng
+
+Không gộp lời kể, quan sát và nhận định của nhà nghiên cứu thành một “sự thật”.
+
+| Trường | Ví dụ |
+| --- | --- |
+| Người tham gia và bối cảnh | Developer mới, lần đầu tạo API staging |
+| Trích ý chính | “Tôi không biết template nào được hỗ trợ” |
+| Sự kiện được kể | Dùng repository cũ để sao chép cấu hình CI |
+| Điều người nghiên cứu suy luận | Khả năng khám phá và bảo trì template có thể chưa tốt |
+| Bằng chứng cần đối chiếu | Event chọn template, liên kết catalog, lỗi build |
+| Câu hỏi còn mở | Template có bị thiếu, khó tìm hay không phù hợp workload? |
+
+Chỉ dùng trích dẫn đủ ngắn và cần thiết; lưu câu nói nguyên văn khi được phép, tránh viết lại ý kiến như thể là câu nói chính xác của người tham gia.
+
+## 6. Quan sát tác vụ: nhìn người dùng tương tác với hệ thống thật
+
+Quan sát (*shadowing/contextual inquiry/usability testing*) giúp phát hiện những bước người dùng xem là “đương nhiên” nên không nhắc tới khi phỏng vấn: copy lệnh từ chat, sửa file cấu hình không có trong tài liệu, tìm secret sai vị trí, chờ quyền mà không biết ai duyệt.
+
+### 6.1. Ba hình thức quan sát
+
+| Hình thức | Cách tổ chức | Dùng khi nào |
+| --- | --- | --- |
+| **Quan sát trong công việc thực (shadowing)** | Người tham gia làm công việc như thường ngày; người nghiên cứu ghi nhận bối cảnh và câu hỏi sau thao tác | Cần hiểu quy trình thực, công cụ ngoài IDP, handoff |
+| **Khảo sát thao tác theo ngữ cảnh** | Người dùng trình diễn sự kiện gần đây và giải thích lựa chọn | Không tiện quan sát live hoặc công việc hiếm |
+| **Kiểm thử khả dụng theo tác vụ** | Cho tình huống và mục tiêu, yêu cầu người dùng thực hiện bằng phiên bản hiện tại/prototype | Cần biết người mới tự khám phá và hoàn tất được không |
+
+Trong kiểm thử, nên mô tả **mục tiêu** như “tạo một HTTP API deploy được ở staging” thay vì hướng dẫn “bấm nút Create Service ở góc phải”. Nếu người nghiên cứu chỉ đường, kết quả dễ đánh giá quá cao khả năng tự phục vụ.
+
+### 6.2. Quy trình quan sát từng bước
+
+1. **Đặt nhiệm vụ và giới hạn:** mục tiêu, quyền hiện có, môi trường thử nghiệm, các thao tác được phép.
+2. **Nêu nguyên tắc an toàn:** không yêu cầu chia sẻ mật khẩu/token; che dữ liệu khách hàng và những màn hình nhạy cảm.
+3. **Quan sát hành động:** ghi các bước, thời điểm, trang/công cụ, điểm nhầm lẫn, lỗi và các lần chuyển ngữ cảnh.
+4. **Chỉ hỏi ngắn khi cần:** “Bạn đang tìm gì?”; tránh giải thích hộ hoặc dẫn dắt trong lúc đo.
+5. **Để người dùng tự xử lý:** ghi lúc họ dùng tài liệu, hỏi trợ giúp, bỏ dở hoặc dùng workaround.
+6. **Phỏng vấn ngắn sau tác vụ:** hỏi quyết định chưa rõ, cảm giác tin tưởng và những bước họ cho là bất thường.
+7. **Đánh dấu tác động của người quan sát:** nơi được người điều phối trợ giúp, không tính tác vụ đó là hoàn thành độc lập.
+
+Có thể mời người dùng “nghĩ thành tiếng” (*think-aloud*) để hiểu các quyết định, nhưng điều này có thể làm thay đổi tốc độ và cách thao tác; ghi nhận rõ điều kiện đo, đặc biệt khi so sánh thời lượng.
+
+### 6.3. Bảng ghi nhận khi quan sát
+
+Ví dụ minh họa tình huống tạo service:
+
+| Mốc/hoạt động | Điều người dùng làm | Tín hiệu quan sát | Câu hỏi cần theo |
+| --- | --- | --- | --- |
+| Tìm điểm bắt đầu | Mở wiki rồi tìm từ khóa “new API” | Không nhận ra catalog có template | Có vấn đề discoverability? |
+| Chọn template | Đọc hai template có tên gần giống | Không biết cái nào còn hỗ trợ | Owner/phiên bản template có rõ? |
+| Chạy tạo repo | Form báo thiếu quyền | Chuyển sang nhắn chat | Lỗi có hướng khắc phục hoặc owner không? |
+| Chạy pipeline | Build thành công, deploy thất bại | Dò nhiều log không có liên kết | Pipeline có trả lỗi đủ ngữ cảnh? |
+| Hoàn tất | Repo có rồi nhưng chưa có staging endpoint | Người dùng nói “tạm xong” | Định nghĩa hoàn tất có bị lệch? |
+
+**Quan sát khác diễn giải:** “người dùng chuyển sang chat” là hành vi; “do portal không hữu ích” là diễn giải cần kiểm chứng. Bảng giúp tránh biến giả thuyết thành kết luận quá sớm.
+
+### 6.4. Đo trong quan sát
+
+Một phiên quan sát có thể ghi:
+
+- **Tỷ lệ hoàn thành tác vụ độc lập**, hoàn thành có hỗ trợ, thất bại hoặc bỏ dở.
+- **Thời gian từ đầu đến kết quả đã xác minh**, kèm mô tả các khoảng chờ không kiểm soát được.
+- **Số lần chuyển ngữ cảnh**, lặp thao tác, lỗi, xin quyền và tìm hỗ trợ.
+- **Mức dễ tìm điểm vào**, tính rõ ràng của trạng thái và độ tin tưởng của người tham gia.
+- **Điều kiện thử nghiệm**, mức kinh nghiệm, workaround được cho phép và tác động của người quan sát.
+
+Một vài phiên quan sát cho **chiều sâu hiểu vấn đề**, chưa đủ để suy ra tỷ lệ lỗi của toàn công ty. Dùng telemetry để biết vấn đề phổ biến đến mức nào.
+
+## 7. Dữ liệu sử dụng: đo hành trình thay vì đếm lượt nhấp
+
+**Product analytics** của IDP nên phản ánh những công việc cần hoàn thành. Không nên chỉ đo số lần mở portal, số lượt tạo repository hoặc số request API. Chúng là **chỉ số hoạt động**; giá trị của nền tảng xuất hiện khi developer đạt được kết quả với mức tự chủ, thời gian, độ tin cậy và an toàn phù hợp.
+
+### 7.1. Thiết kế chuỗi sự kiện gắn với công việc
+
+Với JTBD “tạo HTTP API mới trên staging”, có thể instrument hành trình:
+
+~~~mermaid
 flowchart TD
-    A[Đặt câu hỏi nghiên cứu] --> B[Chọn nhóm developer và nhiệm vụ]
-    B --> C[Phỏng vấn để hiểu bối cảnh]
-    B --> D[Quan sát công việc thực tế]
-    B --> E[Phân tích dữ liệu sử dụng]
-    C --> F[Tổng hợp bằng chứng]
-    D --> F
-    E --> F
-    F --> G[Phân biệt phát hiện và giả thuyết]
-    G --> H[Ưu tiên vấn đề và thử nghiệm cải tiến]
-    H --> I[Đo lại kết quả]
-    I --> A
-```
+    A[Job bắt đầu: người dùng muốn tạo HTTP API] --> B[Khám phá và chọn template]
+    B --> C[Đăng ký service và owner]
+    C --> D[Khởi tạo repository và pipeline]
+    D --> E[Chạy build, test và policy checks]
+    E --> F[Deploy lên staging]
+    F --> G[Xác minh endpoint và telemetry]
+    G --> H[Job hoàn tất]
+    B --> X[Chờ / bỏ dở / chuyển ra ngoài lộ trình]
+    C --> X
+    D --> X
+    E --> X
+    F --> X
+    F --> Y[Phát hiện lỗi và thử lại]
+    Y --> E
+~~~
 
-## Phân tích và tổng hợp phát hiện
+Mỗi bước cần sự kiện **bắt đầu**, **kết thúc/thay đổi trạng thái**, và **lý do lỗi/chờ** khi có. Không nhất thiết phải tạo một event cho mọi click; chỉ instrument những mốc cần cho câu hỏi nghiên cứu và vận hành.
 
-Sau khi thu thập, hãy biến ghi chú và event thành các phát hiện có thể hành động. Một phát hiện tốt mô tả nhóm người dùng, tình huống, trở ngại, bằng chứng và tác động. Tránh viết kết luận mơ hồ như “developer cần UX tốt hơn” hoặc “cần thêm automation”.
+| Sự kiện mẫu | Ý nghĩa | Kiểm tra quan trọng |
+| --- | --- | --- |
+| **service_creation_started** | Công việc tạo service bắt đầu | Có phát sinh từ portal, CLI hay API? |
+| **template_selected** | Người dùng chọn mẫu cụ thể | Template/version nào, phù hợp workload nào? |
+| **repository_created** | Mã nguồn đã khởi tạo | Có service ID và owner không? |
+| **pipeline_validation_failed** | Kiểm tra build/test/policy không đạt | Mã lỗi nào, bước nào, có thể tự khắc phục không? |
+| **deployment_started** | Deploy vào môi trường mục tiêu được khởi động | Ai/đâu chịu trách nhiệm, có quyền đúng không? |
+| **deployment_verified** | Workload chạy và qua kiểm tra đầu cuối | Không chỉ dựa vào HTTP 202 hay trạng thái “submitted” |
+| **service_creation_completed** | Công việc đã hoàn tất theo định nghĩa chung | Đã có owner và tín hiệu vận hành bắt buộc chưa? |
+| **service_creation_abandoned** | Người dùng hủy hoặc bỏ quy trình | Có lý do xác định hay chỉ suy ra do hết thời gian? |
 
-### Mã hóa dữ liệu định tính
+**Lưu ý:** Một dịch vụ có thể được khởi tạo qua API mà không hề mở portal. Để nghiên cứu adoption toàn nền tảng, nên kết hợp dấu vết từ portal, CLI, API, CI/CD và hệ thống cấp phát. Nếu chỉ instrument portal, những luồng khác sẽ “biến mất” khỏi báo cáo.
 
-Đọc lại ghi chú phỏng vấn và quan sát, đánh dấu các đoạn liên quan tới hành vi, mục tiêu, trở ngại, cách xử lý, cảm xúc và hậu quả. Có thể bắt đầu bằng bộ mã ban đầu rồi bổ sung mã mới khi xuất hiện chủ đề chưa dự đoán.
+### 7.2. Thiết kế mô hình dữ liệu sự kiện
 
-Ví dụ bộ mã:
+Một event telemetry minh họa:
 
-| Mã | Dùng khi ghi nhận |
+~~~json
+{
+  "event_id": "evt-7821",
+  "event_type": "deployment_verified",
+  "occurred_at": "2026-11-17T03:12:00Z",
+  "case_id": "job-291",
+  "service_id": "billing-api",
+  "workload_type": "http-api",
+  "environment": "staging",
+  "entry_channel": "portal",
+  "template_id": "http-service",
+  "template_version": "2.3.0",
+  "developer_segment": "first-time-user",
+  "outcome": "success",
+  "error_code": null,
+  "correlation_id": "trace-3d11",
+  "schema_version": 1
+}
+~~~
+
+Đây là **ví dụ schema để học**, không phải định dạng API/telemetry bắt buộc của IDP.
+
+Các trường quan trọng:
+
+- **event_id:** nhận diện sự kiện duy nhất để xử lý trùng.
+- **case_id / job_id:** nối tất cả bước của **một công việc người dùng**, xuyên qua nhiều request.
+- **occurred_at:** thời điểm xảy ra, nhất quán múi giờ; phân biệt thời điểm event được nhận vào kho.
+- **event_type / outcome / error_code:** mô tả trạng thái và lý do có quy ước rõ.
+- **service_id, workload_type, environment:** phân nhóm tác vụ theo ngữ cảnh.
+- **entry_channel / template_version:** hiểu người dùng tới từ đâu và có gặp vấn đề ở phiên bản nào.
+- **schema_version:** hỗ trợ khi event contract thay đổi.
+
+Không đưa token, private key, secret, nội dung cấu hình nhạy cảm, mã nguồn hay dữ liệu khách hàng vào telemetry. Nếu cần phân tích nhóm người dùng, ưu tiên **nhãn nhóm hoặc định danh giả danh có quyền quản lý**, không xây bộ theo dõi hiệu suất cá nhân.
+
+### 7.3. Chất lượng dữ liệu quan trọng hơn dashboard đẹp
+
+Một báo cáo chính xác cần:
+
+1. **Sự kiện có định nghĩa ổn định:** “completed” của portal có cùng nghĩa với “completed” của API không?
+2. **Nối được các hệ thống:** cùng case ID đi qua template, CI/CD, provisioning và bước xác minh.
+3. **Phân biệt retry với case mới:** một người deploy ba lần không được tự động tính là ba công việc.
+4. **Ghi nhận cả thất bại/bỏ dở:** chỉ gửi success event sẽ thổi phồng tỷ lệ hoàn thành.
+5. **Xử lý event trùng, đến muộn, thiếu hoặc sai thứ tự:** có kiểm tra và tái xử lý dữ liệu.
+6. **Tách công việc đang mở:** chưa hoàn tất không đồng nghĩa lỗi hoặc bỏ dở.
+7. **Kiểm tra quyền truy cập và thời hạn lưu:** dữ liệu nghiên cứu là dữ liệu sử dụng nội bộ có giới hạn.
+8. **So khớp với nguồn vận hành:** số deploy được xác minh nên phù hợp về bản chất với pipeline/service inventory.
+
+Ví dụ, khi browser bị đóng giữa hành trình, thiếu sự kiện “abandoned” không chứng minh người dùng hoàn tất ở kênh khác. Cần quy tắc timeout có đánh dấu **suy luận**, hoặc liên kết tiếp với API/CI/CD trước khi phân loại.
+
+## 8. Xây chỉ số trả lời đúng câu hỏi nghiên cứu
+
+Với IDP, nên kết hợp **kết quả tác vụ**, **trải nghiệm**, **mức sử dụng đúng nhóm** và **guardrail**.
+
+| Câu hỏi nghiên cứu | Chỉ số gợi ý | Cách diễn giải |
+| --- | --- | --- |
+| Người dùng có làm xong không? | Task completion rate, first-pass success | “Hoàn tất” phải là kết quả sử dụng được |
+| Người dùng tự làm đến đâu? | Self-service completion rate, số lần cần trợ giúp | Định nghĩa rõ thế nào là “can thiệp thủ công” |
+| Công việc mất bao lâu? | P50/P90 end-to-end lead time | Đo cả chờ người, chờ hệ thống và xác minh |
+| Bước nào thường bị bỏ dở? | Funnel theo event và cohort | Một bước rơi nhiều chưa tự chỉ ra nguyên nhân |
+| Lỗi nào thường lặp? | Tỷ lệ case gặp mã lỗi, số retry/case | Phân biệt lỗi theo request và theo công việc |
+| Nhóm nào chưa được phục vụ tốt? | Outcome theo mức kinh nghiệm, workload, entry channel | Mức độ khó và policy phải được kiểm soát khi so sánh |
+| Lộ trình chuẩn có được chọn không? | Tỷ lệ **eligible** case dùng golden path | Không ép ngoại lệ vào mẫu số |
+| Platform có giảm gánh nặng? | Ticket/100 tác vụ hợp lệ, thời gian hỗ trợ thủ công | Đo cả công việc chuyển sang SRE/security |
+| Có duy trì an toàn? | Policy violation, resource orphan, deployment failure | Phải đánh giá cùng chỉ số tốc độ |
+| Người dùng cảm thấy thế nào? | Điểm dễ hoàn tất tác vụ, nhận định sau tác vụ | Kết hợp với hành vi và tỷ lệ phản hồi |
+
+**Task completion rate** có thể định nghĩa:
+
+\[
+\text{Completion rate} =
+\frac{\text{số case hoàn tất theo tiêu chí đã thống nhất}}
+{\text{số case bắt đầu hợp lệ trong cohort và cửa sổ quan sát}}
+\]
+
+Ví dụ: trong 40 công việc đủ điều kiện đã kết thúc hoặc đến hạn đánh giá, có 30 thành công, 6 thất bại và 4 bỏ dở. Completion rate = 30/40 = **75%**, nếu 40 case đều là mẫu số hợp lệ theo quy tắc đã công bố. Nếu một số case vẫn đang chạy, phải xử lý riêng thay vì mặc định chúng thất bại.
+
+**Self-service completion rate** = số case đạt kết quả mà không cần can thiệp thủ công ngoài quy trình được định nghĩa / số case đủ điều kiện self-service theo cùng cách chọn mẫu.
+
+Tỷ lệ đăng nhập portal, số lượt tạo repository, số API call là chỉ số sử dụng hoặc vận hành; chúng không thay thế **kết quả của công việc**.
+
+### 8.1. Funnel phải nối cùng một case
+
+Giả sử dữ liệu 40 case:
+
+| Mốc | Số case đạt mốc | Tỷ lệ trên case bắt đầu |
+| --- | ---: | ---: |
+| Bắt đầu tạo service | 40 | 100% |
+| Chọn template | 38 | 95% |
+| Repository được tạo | 36 | 90% |
+| Deploy staging thành công | 32 | 80% |
+| Xác minh service đủ điều kiện hoàn tất | 30 | 75% |
+
+Bảng **giả định** chỉ mô tả tiến triển của cùng cohort. Hai case tạo được repository nhưng không xác minh deployment thành công có thể đang chờ, thất bại hoặc bỏ dở: cần dữ liệu bổ sung để phân loại. Cũng phải xét những case sử dụng đường CLI/API mà không qua trang chọn template của portal.
+
+Mỗi bước của funnel nên có **định nghĩa điểm vào, cách chọn case, thời hạn tính chuyển đổi và cách xử lý nhánh thay thế**. Nếu không, thay đổi giao diện có thể làm số liệu tăng/giảm chỉ vì event được phát ở nơi khác.
+
+### 8.2. Phân nhóm và đừng để số trung bình che khuất vấn đề
+
+Một golden path có thể có P50 deploy đầu tiên là 20 phút nhưng P90 là 4 giờ vì nhóm mới phải chờ quyền. Thay vì báo duy nhất “trung bình 45 phút”, tách theo:
+
+- Người dùng mới/lặp lại, đội và loại workload phù hợp.
+- Production/staging hoặc policy khác nhau.
+- Template/version, portal/CLI/API, lần đầu hoặc tác vụ định kỳ.
+- Case thành công, thất bại, bỏ dở, đang mở và cần trợ giúp.
+
+Không dùng kết quả theo nhóm nhỏ để gắn nhãn năng lực cá nhân. Mục tiêu là nhận diện **các điều kiện sản phẩm tạo ma sát**, không xếp hạng nhân viên.
+
+### 8.3. Ví dụ truy vấn để kiểm tra event theo case
+
+Giả sử có bảng **events đã chuẩn hóa** với các cột **case_id, event_type, occurred_at**, trong đó một case có thể phát nhiều event cùng loại và các luồng đều dùng cùng case ID. Truy vấn PostgreSQL minh họa đếm số case có event bắt đầu và event hoàn tất, bắt đầu trong một khoảng thời gian:
+
+~~~sql
+WITH started_cases AS (
+    SELECT
+        case_id,
+        MIN(occurred_at) AS started_at
+    FROM idp_events
+    WHERE event_type = 'service_creation_started'
+    GROUP BY case_id
+),
+eligible_cases AS (
+    SELECT case_id, started_at
+    FROM started_cases
+    WHERE started_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
+      AND started_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
+),
+completed_cases AS (
+    SELECT DISTINCT
+        e.case_id
+    FROM idp_events AS e
+    JOIN eligible_cases AS c ON c.case_id = e.case_id
+    WHERE e.event_type = 'service_creation_completed'
+      AND e.occurred_at >= c.started_at
+      AND e.occurred_at < c.started_at + INTERVAL '14 days'
+)
+SELECT
+    COUNT(*) AS started_cases,
+    COUNT(done.case_id) AS completed_cases,
+    ROUND(
+        100.0 * COUNT(done.case_id) / NULLIF(COUNT(*), 0),
+        1
+    ) AS completion_percent
+FROM eligible_cases AS started
+LEFT JOIN completed_cases AS done ON done.case_id = started.case_id;
+~~~
+
+**Giả định và giới hạn:** truy vấn sử dụng event hoàn tất có ý nghĩa đúng với JTBD, cửa sổ chuyển đổi 14 ngày và dữ liệu đã qua xử lý trùng/đến muộn. Nó chưa tự lọc case không hợp lệ, môi trường, ngoại lệ, hủy hay workflow đang mở; tỷ lệ thực tế cần các điều kiện đó theo **measurement plan**. Nếu thời điểm báo cáo chưa đủ 14 ngày cho case mới nhất, các case sẽ bị **right-censored** và việc so sánh tỷ lệ có thể sai. Ví dụ mang tính học thuật, không nên chạy trực tiếp trên dữ liệu tổ chức khi chưa xác nhận schema.
+
+## 9. Thu thập phản hồi ngay trong trải nghiệm sử dụng
+
+Ngoài phỏng vấn định kỳ, IDP có thể thu phản hồi **đúng thời điểm hoàn thành hoặc gặp trở ngại**. Điều này giúp nhớ chính xác hơn và liên kết lời kể với một tác vụ cụ thể.
+
+### 9.1. Những điểm kích hoạt phù hợp
+
+- Sau khi hoàn tất tạo service, cấp tài nguyên hoặc deploy: hỏi tác vụ có đạt mục tiêu và bước nào khó nhất.
+- Sau lỗi mà người dùng đã thử tự khắc phục: hỏi thông báo có hướng dẫn đúng hành động tiếp theo không.
+- Khi người dùng chủ động bỏ tác vụ: cho phép nêu lý do bằng vài lựa chọn và ghi chú tùy ý.
+- Sau khi đóng ticket hỗ trợ: hỏi người dùng có thực sự làm tiếp được hay chỉ hết lỗi trước mắt.
+- Trong pilot golden path mới: cho phép gửi nhận xét có gắn template/version/workload và case ID.
+
+Không hiển thị biểu mẫu dài sau mọi thao tác. Một câu hỏi đơn giản theo ngữ cảnh và trường “có điều gì khiến bạn không hoàn tất?” thường có tác dụng hơn khảo sát dày đặc.
+
+### 9.2. Câu hỏi ngắn sau tác vụ
+
+| Khi nào hỏi? | Câu hỏi | Dữ liệu bổ sung |
+| --- | --- | --- |
+| Thành công | “Bạn có hoàn tất mục tiêu mà không cần nhờ người khác không?” | Có/không và loại hỗ trợ |
+| Thành công | “Bước nào tốn công nhất?” | Bước, lý do tự do |
+| Thất bại | “Thông báo lỗi có giúp bạn biết cần làm gì tiếp không?” | Mức rõ ràng, link lỗi |
+| Bỏ dở | “Điều chính khiến bạn dừng lại?” | Thiếu quyền, thiếu thông tin, sai workload, lỗi, thay đổi ưu tiên, khác |
+| Khám phá catalog | “Bạn có tìm thấy thông tin đang tìm không?” | Loại thông tin và đường truy cập |
+
+Lưu ý **selection bias**: người trả lời khảo sát thường là người đặc biệt hài lòng hoặc bất mãn. Luôn đi kèm tỷ lệ phản hồi, phân bố người được hỏi và dữ liệu hành vi của toàn bộ cohort, không coi nhận xét từ vài cá nhân là tỷ lệ của cả tổ chức.
+
+### 9.3. Kênh hỗ trợ là nguồn khám phá, không phải toàn bộ người dùng
+
+Ticket, chat hỗ trợ và buổi office hours có thể bộc lộ lỗi lặp lại, thiếu tài liệu, mâu thuẫn quyền hoặc lộ trình không phù hợp. Có thể gắn nhãn theo:
+
+- JTBD/tác vụ, service/workload, môi trường và kênh.
+- Bước gặp khó: khám phá, template, quyền, cấp phát, deploy, quan sát, ngừng dịch vụ.
+- Nguyên nhân sau xác minh: metadata, hướng dẫn, chính sách, capacity, lỗi kỹ thuật, ownership.
+- Trạng thái kết quả: khắc phục, workaround, chuyển nhóm, bỏ dở.
+- Khả năng tự phục vụ: có thể tự xử lý bằng tài liệu, cần sửa sản phẩm hay cần ngoại lệ.
+
+Không tự động coi **ít ticket** là sản phẩm tốt: đôi khi người dùng không biết gửi ở đâu hoặc đã bỏ cuộc. Phải xem thêm số task, completion rate và quan sát hành vi.
+
+## 10. Đối chiếu ba nguồn bằng chứng để tìm ra nhu cầu thật
+
+**Triangulation** là việc kiểm tra cùng một câu hỏi từ nhiều nguồn hoặc phương pháp độc lập. Đây là phần quan trọng nhất của nghiên cứu người dùng IDP: nó giúp phân biệt vấn đề phổ biến, cảm nhận chủ quan và giới hạn của dữ liệu đo.
+
+### 10.1. Ví dụ phát hiện cần đối chiếu
+
+Giả sử đội platform đang tìm hiểu lý do developer không hoàn thành lộ trình tạo service.
+
+| Nguồn | Phát hiện minh họa | Cách diễn giải thận trọng |
+| --- | --- | --- |
+| Phỏng vấn | Người mới nói “Tôi không biết dùng template nào” | Có thể là discoverability hoặc cách giải thích phạm vi template |
+| Quan sát | Họ thử hai template, quay về repository cũ và sửa file bằng tay | Có hành vi chuyển lộ trình; lý do có thể là template không phù hợp |
+| Telemetry | Funnel giảm mạnh từ chọn template sang tạo repo thành công | Có điểm rơi ở bước khởi tạo; chưa biết là lỗi quyền, schema hay khó hiểu |
+| Ticket | Một số yêu cầu nói thiếu quyền tạo repository | Quyền có thể là một nguyên nhân góp phần |
+| Đối chiếu tiếp | Event cho thấy lỗi quyền tập trung ở người mới, còn người dùng lâu năm vướng version template | Có ít nhất hai vấn đề khác nhau, không nên giải bằng một hướng dẫn chung |
+
+Một phát hiện tốt thường gồm ba lớp:
+
+1. **Bằng chứng:** điều đã quan sát hoặc đo; nêu rõ nguồn, cohort và giới hạn.
+2. **Giải thích giả định:** cơ chế nào có thể gây ra hiện tượng.
+3. **Hành động kiểm chứng:** phân tích hoặc thử nghiệm nào xác nhận/bác bỏ cơ chế đó.
+
+### 10.2. Khi các nguồn có vẻ mâu thuẫn
+
+Nếu người dùng phỏng vấn nói “không ai dùng catalog” nhưng telemetry ghi nhiều lượt mở, cần kiểm tra:
+
+- Họ có dùng catalog để **hoàn tất công việc** hay chỉ mở rồi rời đi?
+- Log đang đếm **page view**, người dùng duy nhất hay case?
+- Các lượt mở có thể do automation, tải lại trang hoặc điều hướng bắt buộc?
+- Nhóm được phỏng vấn có phải nhóm dùng thường xuyên trong dữ liệu không?
+- “Dùng” trong lời kể nghĩa là **tin cậy và giải quyết được vấn đề**, khác với chỉ truy cập?
+
+Không chọn dữ liệu định lượng vì trông khách quan hơn, cũng không mặc nhiên chọn lời kể vì nghe thuyết phục. Phải kiểm tra **định nghĩa, độ tin cậy, phạm vi và cơ chế đo** của từng nguồn.
+
+### 10.3. Phân biệt tương quan với nguyên nhân
+
+Ví dụ, sau khi triển khai portal mới, thời gian deploy giảm. Điều đó **chưa đủ** để quy toàn bộ cải thiện cho portal: cùng thời điểm tổ chức có thể mở rộng runner, chỉnh policy hoặc thay đổi workload. Các cách củng cố suy luận:
+
+- So sánh nhóm dùng tính năng mới với nhóm đủ điều kiện nhưng chưa dùng, khi có thể và phù hợp.
+- Xem xu hướng trước/sau theo cùng định nghĩa và nhóm công việc.
+- Ghi các thay đổi đồng thời: người trực, capacity, template, quyền, chính sách.
+- Đọc case thành công và thất bại để xem cơ chế cải thiện có phù hợp giả thuyết.
+- Dùng thử nghiệm có nhóm đối chứng khi thực tế vận hành và đạo đức cho phép.
+
+Nếu không đủ dữ liệu để chứng minh nguyên nhân, báo **mối liên hệ quan sát được** và giới hạn kết luận thay vì gán chắc chắn cho một sản phẩm.
+
+## 11. Tổng hợp phát hiện thành insight và cơ hội sản phẩm
+
+Sau các buổi nghiên cứu, đội platform không nên chuyển nguyên văn mọi lời phàn nàn thành backlog. Cần tổng hợp các ghi nhận, phân nhóm theo công việc, kiểm chứng mức ảnh hưởng rồi xác định **cơ hội giải quyết vấn đề**.
+
+### 11.1. Quy trình tổng hợp có thể lặp lại
+
+1. **Chuẩn hóa ghi chú:** gắn mã người tham gia, cohort, JTBD, thời điểm, nguồn và phạm vi được phép chia sẻ.
+2. **Đánh dấu đoạn có ý nghĩa:** thời gian chờ, lỗi, hành vi tự cứu, chuyển ngữ cảnh, thiếu quyền, vấn đề tìm kiếm, rào cản policy.
+3. **Gom theo chủ đề:** ví dụ “không biết owner”, “không chọn được template”, “API báo xong nhưng chưa dùng được”.
+4. **Kiểm tra sự khác biệt nhóm:** vấn đề chỉ xảy ra với người mới, hay cả người có kinh nghiệm; staging khác production thế nào?
+5. **Đối chiếu telemetry và ticket:** sự kiện này thường gặp đến đâu, ở bước nào, kéo dài bao lâu?
+6. **Tách quan sát khỏi giả thuyết:** nguyên nhân đã xác minh hay mới suy đoán?
+7. **Viết insight có giá trị hành động:** nêu rõ người dùng, hoàn cảnh, hậu quả và bằng chứng.
+8. **Liên kết đến cơ hội và phép thử:** không chọn tool trước khi hiểu năng lực cần thiết.
+
+Một câu insight có cấu trúc:
+
+> **Đối với** [nhóm người dùng], **khi** [bối cảnh], họ **gặp trở ngại** [hiện tượng có bằng chứng], khiến [tác động công việc]. **Chúng tôi tin rằng** [nguyên nhân cần kiểm chứng]; **tiếp theo sẽ** [thử nghiệm/phân tích].
+
+### 11.2. Mẫu thẻ phát hiện
+
+~~~yaml
+insight_id: onboarding-template-selection
+segment: "Developer tạo HTTP API lần đầu"
+job: "Tạo service staging có thể deploy theo chuẩn"
+observation: >
+  Người dùng mất nhiều bước tìm template, một số chuyển sang
+  sao chép repository cũ trước khi khởi tạo thành công.
+supporting_evidence:
+  - "Phỏng vấn theo sự kiện từ nhóm dùng lần đầu"
+  - "Quan sát tác vụ chọn template và tạo repository"
+  - "Funnel theo template, version và mã lỗi"
+open_questions:
+  - "Bước rơi do khó chọn template hay do thiếu quyền?"
+  - "Loại workload nào chưa được template hỗ trợ?"
+candidate_opportunities:
+  - "Mô tả rõ phạm vi và owner của mỗi template"
+  - "Kiểm tra quyền trước khi người dùng vào workflow"
+confidence: "Chưa đủ: cần đối chiếu theo cohort"
+next_validation: "Quan sát và phân tích thêm case ở từng nhánh lỗi"
+~~~
+
+Đây là **mẫu nghiên cứu minh họa**, không phải schema hệ thống hiện có. Trường **confidence** nên dựa trên độ phong phú của bằng chứng, chất lượng thu thập và mức nhất quán, thay vì đặt điểm chính xác giả tạo cho một vài cuộc phỏng vấn.
+
+### 11.3. Ưu tiên cơ hội dựa trên giá trị, không dựa trên ai phát biểu mạnh nhất
+
+| Yếu tố | Câu hỏi đánh giá |
 | --- | --- |
-| `DISCOVERY` | Không tìm thấy service, template hoặc tài liệu |
-| `UNCLEAR_CONCEPT` | Không hiểu thuật ngữ, trạng thái hoặc lựa chọn |
-| `ACCESS_BLOCKED` | Thiếu quyền hoặc không rõ cách xin quyền |
-| `WAITING` | Phải chờ worker, phê duyệt hoặc hệ thống phụ thuộc |
-| `REWORK` | Nhập lại dữ liệu hoặc làm lại bước đã hoàn thành |
-| `WORKAROUND` | Dùng script, chat, ticket hoặc công cụ ngoài IDP |
-| `LOW_CONFIDENCE` | Không chắc thao tác có an toàn hoặc thành công không |
-| `SUPPORT_DEPENDENCY` | Cần platform team hoặc team khác can thiệp |
+| **Tác động đến công việc** | Vấn đề gây bỏ dở, chờ lâu, lỗi hay rủi ro nghiêm trọng thế nào? |
+| **Độ phủ** | Có bao nhiêu người/tác vụ gặp, trong các cohort nào? |
+| **Tần suất** | Công việc xảy ra hàng ngày hay hiếm nhưng thiết yếu? |
+| **Độ tin cậy** | Có quan sát và dữ liệu độc lập hỗ trợ không? |
+| **Khả năng giải quyết** | Có năng lực dùng lại hoặc thay đổi quy trình khả thi không? |
+| **Chi phí và vận hành** | Cần tích hợp, bảo trì, người trực và hỗ trợ ra sao? |
+| **Ràng buộc bắt buộc** | Yêu cầu bảo mật, pháp lý, policy có tạo điều kiện tối thiểu không thể bỏ qua? |
 
-Với nhóm nghiên cứu có nhiều người mã hóa, hãy thống nhất định nghĩa và cùng mã hóa thử một phần dữ liệu. Thảo luận các trường hợp bất đồng để làm rõ cách hiểu. Mục tiêu là giảm diễn giải tùy tiện, không phải tạo ra một con số đồng thuận giả tạo.
+Không dùng một công thức điểm để gạt bỏ lỗi bảo mật nghiêm trọng chỉ vì xuất hiện ít. Với cơ hội còn ít bằng chứng, **ưu tiên một nghiên cứu nhỏ tiếp theo** có thể phù hợp hơn việc lập kế hoạch phát triển sản phẩm lớn.
 
-### Tách quan sát khỏi diễn giải
+## 12. Chuyển phản hồi thành thử nghiệm cải tiến IDP
 
-Trong ghi chú, phân biệt điều đã thấy hoặc đã nghe với ý nghĩa nhóm nghiên cứu suy ra. Ví dụ:
+Giả sử bằng chứng cho thấy nhóm mới phải hỏi đội platform để biết secret nên cấu hình thế nào. Có ít nhất ba phương án:
 
-- Quan sát: “Developer mở ba trang tài liệu, sao chép một manifest cũ rồi sửa thủ công tên namespace.”
-- Diễn giải: “Thông tin khởi tạo trong template có thể chưa đủ hoặc khó tìm.”
-- Câu hỏi tiếp theo: “Manifest cũ được tìm ở đâu và vì sao người dùng tin nó còn đúng?”
+1. Sửa hướng dẫn và thông báo lỗi đúng nơi người dùng gặp vướng mắc.
+2. Cập nhật software template để tạo sẵn secret reference và validation trong phạm vi quyền cho phép.
+3. Xây workflow self-service tích hợp catalog, policy và secrets manager.
 
-Việc tách này giúp nhóm không biến một suy đoán hợp lý thành sự thật trước khi có bằng chứng bổ sung.
+Mỗi phương án đều có thể hữu ích ở mức khác nhau. Không nên chọn phương án lớn nhất trước khi biết phần ma sát thực sự nằm ở đâu.
 
-### Viết problem statement
+### 12.1. Viết giả thuyết thử nghiệm
 
-Một problem statement hữu ích thường nêu người dùng, tình huống, nhu cầu và tác động:
+Mẫu:
 
-> Khi developer của một team cần tạo service mới cho môi trường development, họ phải ghép thông tin từ catalog, repository mẫu và tài liệu rời rạc vì template chưa giải thích rõ các lựa chọn bắt buộc. Việc này làm tăng thời gian khởi tạo, tạo cấu hình không nhất quán và khiến developer phải hỏi platform team để xác nhận.
-
-Problem statement không cần nhắc tới giải pháp cụ thể. Sau khi thống nhất vấn đề, nhóm có thể khám phá nhiều cách xử lý như cải thiện metadata, bổ sung ví dụ, thay đổi schema, thêm validation hoặc thiết kế lại workflow.
-
-### Đánh giá mức độ ưu tiên
-
-Không nên ưu tiên chỉ dựa vào số người phàn nàn. Hãy cân nhắc tần suất, mức độ ảnh hưởng, số nhóm bị tác động, mức độ nghiêm trọng, chi phí khắc phục và độ tin cậy của bằng chứng.
-
-| Tiêu chí | Câu hỏi gợi ý |
-| --- | --- |
-| Tần suất | Vấn đề xảy ra mỗi ngày, mỗi lần onboarding hay chỉ trong trường hợp hiếm? |
-| Tác động | Làm chậm delivery, tăng lỗi, tăng chi phí hay tạo rủi ro vận hành? |
-| Phạm vi | Một team, một loại workload hay nhiều nhóm cùng gặp? |
-| Mức độ nghiêm trọng | Có workaround an toàn hay công việc bị chặn hoàn toàn? |
-| Bằng chứng | Có quan sát trực tiếp, lời kể cụ thể và telemetry hỗ trợ không? |
-| Khả năng cải thiện | Nhóm nền tảng có thể tác động và đo kết quả trong thời gian hợp lý không? |
-
-Có thể dùng mô hình chấm điểm để hỗ trợ thảo luận, nhưng không nên biến điểm số thành sự chính xác giả tạo. Ghi rõ giả định và điều chưa biết để nhóm có thể điều chỉnh khi có bằng chứng mới.
-
-## Từ phát hiện tới cải tiến IDP
-
-Phát hiện nghiên cứu chỉ có giá trị khi được chuyển thành quyết định và kiểm tra lại. Mỗi cải tiến nên có giả thuyết, nhóm người dùng, thay đổi dự kiến, chỉ số kết quả và thời gian đánh giá.
+> Nếu [thay đổi cụ thể] cho [cohort đủ điều kiện], thì [kết quả người dùng] sẽ cải thiện, vì [cơ chế được suy ra từ bằng chứng], trong khi [chỉ số guardrail] vẫn đạt yêu cầu.
 
 Ví dụ:
 
-| Phát hiện | Giả thuyết cải tiến | Thay đổi có thể thử | Chỉ số đánh giá |
-| --- | --- | --- | --- |
-| Developer tìm kiếm service theo tên team nhưng catalog chỉ hỗ trợ từ khóa service | Thêm metadata owner và bộ lọc theo team sẽ giúp tìm đúng service nhanh hơn | Bổ sung owner metadata, synonym và filter | Tỷ lệ tìm kiếm có kết quả, thời gian tới khi mở đúng service |
-| Developer sao chép manifest cũ vì template thiếu ví dụ | Ví dụ có thể chạy được sẽ giảm cấu hình sai | Thêm sample manifest đã kiểm chứng và validation | Tỷ lệ lỗi đầu vào, số lần chỉnh sửa trước khi tạo job |
-| Người dùng không biết job đang chờ hay bị treo | Trạng thái và thời gian dự kiến rõ ràng sẽ giảm yêu cầu hỗ trợ | Hiển thị trạng thái, bước hiện tại và liên kết log phù hợp | Ticket hỏi trạng thái, số lần refresh, thời gian hoàn tất |
-| Team dùng pipeline riêng vì thiếu bước kiểm tra cần thiết | Bổ sung hook hoặc extension được hỗ trợ sẽ làm golden path phù hợp hơn | Thêm điểm mở rộng có policy và tài liệu | Tỷ lệ áp dụng, tỷ lệ bypass, lỗi triển khai |
+> Nếu bổ sung kiểm tra quyền và hướng dẫn khắc phục ngay khi người dùng chọn template, tỷ lệ tạo repository thành công ở lần đầu của nhóm mới sẽ tăng, vì họ biết trước điều kiện và cách sửa lỗi; không tăng số quyền cấp sai hoặc yêu cầu hỗ trợ phải chuyển nhóm.
 
-Nên bắt đầu bằng thử nghiệm nhỏ nếu rủi ro thấp: prototype nội dung, thay đổi một template, cải thiện một bước trong portal hoặc thử một workflow với vài team. Với thay đổi ảnh hưởng tới quyền, bảo mật hoặc dữ liệu production, cần đánh giá kỹ policy và phạm vi trước khi mở rộng.
+### 12.2. Định nghĩa phép đo trước khi phát hành
 
-Sau khi phát hành, đo lại cùng định nghĩa chỉ số và quan sát phản ứng ngoài dự kiến. Nếu số lượt sử dụng tăng nhưng tỷ lệ hoàn thành giảm, cải tiến có thể làm người dùng bắt đầu nhiều hơn nhưng gặp khó ở bước sau. Nếu ticket giảm nhưng thời gian hoàn tất tăng, người dùng có thể tự xử lý nhiều hơn nhưng quy trình phức tạp hơn. Luôn đọc chỉ số cùng bằng chứng định tính.
+| Thành phần thử nghiệm | Ví dụ |
+| --- | --- |
+| Đối tượng | Developer lần đầu tạo HTTP API trên staging |
+| Baseline | Tỷ lệ hoàn tất tạo service, P50/P90 thời gian đến deploy được xác minh |
+| Can thiệp | Kiểm tra quyền sớm, mô tả template, hướng dẫn lỗi trong workflow |
+| Chỉ số chính | Tỷ lệ tạo và triển khai service thành công độc lập |
+| Chỉ số phụ | Số lần bỏ dở, số lần tìm hỗ trợ, thời gian tìm template |
+| Guardrail | Quyền sai, policy violation, service không có owner/cảnh báo |
+| Bằng chứng định tính | Quan sát nhóm mới sau khi thử; phỏng vấn lý do còn vướng |
+| Tiêu chí quyết định | Có cải thiện phù hợp mục tiêu mà không làm tăng rủi ro và chi phí hỗ trợ? |
 
-## Quyền riêng tư, đạo đức và quản trị dữ liệu
+Có thể thử trên một nhóm nhỏ hoặc lần lượt mở rộng. Khi so sánh trước/sau, giữ cùng định nghĩa công việc, loại workload và giai đoạn quan sát; ghi nhận các thay đổi xảy ra đồng thời. Nếu mẫu ít hoặc không có đối chứng, kết luận nên hạn chế tương ứng.
 
-Nghiên cứu trải nghiệm developer diễn ra trong môi trường làm việc và có thể chạm tới mã nguồn, thông tin hệ thống, dữ liệu khách hàng, danh tính hoặc hoạt động cá nhân. Việc thu thập phải có mục đích rõ, giới hạn dữ liệu và minh bạch với người tham gia.
+### 12.3. Khép vòng phản hồi với người dùng
 
-Các nguyên tắc thực hành:
+Một sản phẩm nội bộ đáng tin cần cho người dùng thấy phản hồi được sử dụng ra sao. Có thể công bố ngắn gọn:
 
-- Giải thích mục tiêu, loại dữ liệu, người được truy cập, thời gian lưu và cách sử dụng kết quả trước khi bắt đầu.
-- Xin sự đồng ý phù hợp trước khi ghi âm, ghi hình hoặc thu thập artefact. Cho phép người tham gia từ chối ghi âm mà vẫn tham gia buổi nghiên cứu.
-- Chỉ thu thập thông tin cần thiết cho câu hỏi nghiên cứu; không sao chép secret, token, dữ liệu khách hàng hoặc nội dung repository không liên quan.
-- Ẩn danh hoặc giả danh khi tổng hợp; loại bỏ chi tiết có thể nhận diện người hoặc team nếu không cần thiết.
-- Giới hạn quyền truy cập, thời hạn lưu trữ và nơi lưu ghi chú, bản ghi, log hoặc dữ liệu phân tích.
-- Không dùng telemetry nghiên cứu để xếp hạng cá nhân, giám sát năng suất hoặc tạo đánh giá hiệu suất ngoài mục đích đã thông báo.
-- Phân biệt lỗi của hệ thống với hành vi của người dùng; tránh ngôn ngữ đổ lỗi như “developer dùng sai” khi thiết kế có thể chưa rõ ràng.
+- **Chúng tôi đã nghe:** nhóm mới khó xác định template được hỗ trợ.
+- **Chúng tôi quan sát/đo:** các case bỏ dở sau bước chọn và nhiều lỗi quyền ở lần đầu.
+- **Chúng tôi đang thử:** mô tả phạm vi template, kiểm tra quyền sớm và liên kết hướng dẫn.
+- **Chúng tôi sẽ đo:** completion rate, số yêu cầu hỗ trợ, lỗi quyền và policy.
+- **Chúng tôi cần kiểm chứng tiếp:** mức độ phù hợp của template với các workload đặc thù.
 
-Số liệu tổng hợp vẫn có thể nhận diện một cá nhân trong team nhỏ hoặc trong một khoảng thời gian hiếm. Cần đánh giá khả năng tái nhận diện trước khi chia sẻ dashboard hoặc báo cáo. Tuân thủ chính sách bảo mật, lưu trữ và pháp lý hiện hành của tổ chức.
+Không công bố tên người phản hồi khi không cần thiết, và không hứa phát triển mọi tính năng được đề xuất. Khép vòng phản hồi là giải thích **điều đã hiểu, quyết định và căn cứ**, kể cả khi quyết định là không bổ sung công cụ.
 
-## Những sai lầm thường gặp
+## 13. Tình huống xuyên suốt: cải thiện hành trình tạo service đầu tiên
 
-| Sai lầm | Vì sao gây sai lệch | Cách cải thiện |
+Phần này dùng **số liệu giả định để minh họa phương pháp**; không phải số liệu của Rental App hoặc bất kỳ hệ thống cụ thể nào.
+
+### 13.1. Vấn đề ban đầu
+
+Nhóm platform nghe nhận xét “portal tạo service khó dùng”, trong khi dashboard ghi lượng repository được tạo khá cao. Product team muốn biết có cần thiết kế lại portal hay nên cải thiện phần khác.
+
+**Câu hỏi nghiên cứu:** “Developer mới có thể tạo và deploy một HTTP API staging có owner, pipeline và telemetry theo golden path mà không cần hỗ trợ thủ công không? Nếu không, bước nào cản trở?”
+
+### 13.2. Ba nguồn bằng chứng
+
+**Phỏng vấn:** một số người mới nói họ không biết chọn template nào; những người khác nói đã chọn được nhưng gặp lỗi quyền và nhờ chat. Người có kinh nghiệm cho biết thường dùng CLI vì portal không tiện cho thao tác lặp lại.
+
+**Quan sát:** các phiên tạo service cho thấy người dùng tìm tài liệu ngoài portal, có lần dừng để xin quyền, rồi tạo repository thành công nhưng không biết phải làm gì để xem endpoint và dashboard. Ghi nhận từng trường hợp cùng bối cảnh; không suy rộng tỷ lệ từ các phiên ít người.
+
+**Telemetry:** với cohort giả định 40 case bắt đầu trong cửa sổ đo đủ dài, 38 chọn template, 36 tạo repository, 32 deploy staging, 30 có kết quả cuối đã xác minh. Các case còn lại cần phân loại là lỗi, hủy, bỏ dở hoặc đang mở theo dữ liệu trạng thái. Như vậy, tỷ lệ hoàn tất được xác minh tối đa từ các mốc này là **30/40 = 75%**, nếu mọi case đều hợp lệ và đã đến hạn đánh giá.
+
+### 13.3. Phân tích và lựa chọn
+
+Các dữ liệu cùng gợi ý ít nhất ba cơ hội:
+
+| Cơ hội | Bằng chứng hỗ trợ | Thử nghiệm thích hợp |
 | --- | --- | --- |
-| Chỉ hỏi người dùng tích cực | Bỏ qua nhóm đã bỏ dở hoặc dùng cách thay thế | Tuyển cả người mới, ít dùng và đã ngừng dùng |
-| Hỏi người dùng chọn giải pháp có sẵn | Câu trả lời bị dẫn dắt và không làm rõ nhu cầu | Hỏi về công việc gần nhất, trở ngại và hậu quả |
-| Chỉ nghe ý kiến mà không xem hành vi | Người dùng có thể quên hoặc mô tả khác với thao tác thực tế | Kết hợp phỏng vấn với quan sát nhiệm vụ |
-| Chỉ nhìn dashboard | Biểu đồ cho biết điều gì xảy ra nhưng thường không giải thích vì sao | Dùng telemetry để chọn tình huống cần phỏng vấn và quan sát |
-| Dùng page view làm thước đo thành công | Lượt xem không chứng minh công việc hoàn tất | Đo outcome, thời gian, chất lượng và nhu cầu hỗ trợ |
-| Coi tương quan là nguyên nhân | Nhiều yếu tố có thể thay đổi cùng lúc | Kiểm tra giả thuyết bằng dữ liệu bổ sung hoặc thử nghiệm phù hợp |
-| Thu thập quá nhiều telemetry | Tăng rủi ro riêng tư và chi phí mà không tạo insight | Định nghĩa event theo câu hỏi và mục đích sử dụng |
-| Không ghi lại định nghĩa metric | Các nhóm hiểu cùng một chỉ số theo cách khác nhau | Công bố mẫu số, cửa sổ thời gian, loại trừ và nguồn dữ liệu |
-| Chỉ báo cáo vấn đề, không đề xuất bước tiếp theo | Nghiên cứu không đi vào quyết định sản phẩm | Viết problem statement, giả thuyết và cách đo cải tiến |
-| Không kiểm tra lại sau phát hành | Không biết thay đổi có tạo ra kết quả mong muốn không | Đo lại và tiếp tục phỏng vấn/quan sát sau cải tiến |
+| Khó chọn template | Lời kể và quan sát trong hành trình đầu tiên | Cải thiện mô tả workload, trạng thái hỗ trợ, example và tìm kiếm |
+| Lỗi quyền bị phát hiện muộn | Ticket và event lỗi tại bước tạo repository | Kiểm tra quyền ngay từ đầu, chỉ dẫn yêu cầu đúng owner |
+| Không nhận ra điểm kết thúc công việc | Quan sát sau repository, khác biệt giữa repo và deploy_verified | Hướng dẫn lộ trình deploy, liên kết endpoint, log và dashboard |
 
-## Một kế hoạch nghiên cứu mẫu
+Không vội kết luận “phải thay portal” vì khả năng chính là **hợp đồng đầu vào và hướng dẫn liền mạch của golden path**. Tuy nhiên, nếu sau thử nghiệm những vấn đề khám phá vẫn còn và dữ liệu cho thấy người dùng phải chuyển nhiều hệ thống, có thể cần thiết kế điểm vào tốt hơn.
 
-Giả sử nhóm IDP muốn tìm hiểu vì sao developer mất nhiều thời gian để đưa service mới lên môi trường development. Một kế hoạch ngắn có thể triển khai như sau:
+### 13.4. Đo lại sau thay đổi
 
-| Giai đoạn | Hoạt động | Đầu ra |
+Trong vòng thử nghiệm tiếp, giữ:
+
+- Cùng loại workload được hỗ trợ và chính sách staging.
+- Định nghĩa từ **bắt đầu tạo service** đến **deploy được xác minh, đủ owner và telemetry**.
+- Phân nhóm người dùng mới/quen, portal/CLI/API.
+- Tỷ lệ hoàn tất độc lập, thời gian P50/P90, hỗ trợ thủ công và lỗi.
+- Guardrail: không tăng thiếu owner, quyền sai, lỗ hổng policy hay service không được vận hành.
+
+Nếu completion rate tăng nhưng số ticket security tăng mạnh, phải kiểm tra việc **chuyển gánh nặng** trước khi mở rộng. Nếu telemetry báo thành công nhưng phỏng vấn cho thấy người dùng không tìm được endpoint, cần rà soát lại định nghĩa “completed” và chất lượng instrument.
+
+## 14. Bảo vệ người tham gia và dữ liệu nội bộ
+
+Nghiên cứu developer experience thường đụng tới repository, hệ thống production, pipeline, thông tin tài khoản và cách nhân viên làm việc. Để thu thập hữu ích, đội platform phải tạo sự tin cậy rõ ràng.
+
+### 14.1. Nguyên tắc thiết kế nghiên cứu
+
+1. **Minh bạch mục đích:** nói rõ nghiên cứu dùng để cải thiện IDP, dữ liệu nào thu và ai được quyền xem.
+2. **Thu thập tối thiểu:** chỉ lưu thông tin cần trả lời câu hỏi nghiên cứu; ưu tiên nhóm/cohort và số liệu tổng hợp.
+3. **Có sự đồng ý phù hợp:** hỏi quyền ghi hình/ghi âm, tôn trọng giới hạn do người tham gia và chính sách nội bộ đặt ra.
+4. **Tách phản hồi sản phẩm khỏi đánh giá cá nhân:** không dùng số lần lỗi, chậm deploy hay cần trợ giúp để chấm điểm nhân viên.
+5. **Không thu secrets:** tránh token, private key, mật khẩu, payload dữ liệu khách hàng và URL có thông tin đăng nhập.
+6. **Phân quyền và thời hạn lưu:** chỉ người cần nghiên cứu mới truy cập bản ghi thô; xác định khi nào xóa/ẩn danh.
+7. **Dùng môi trường an toàn:** thử nghiệm thao tác có nguy cơ với sandbox/staging và tài nguyên được phép.
+8. **Công bố insight ở mức phù hợp:** trích dẫn và ví dụ được làm mờ định danh, tránh gắn lỗi với cá nhân.
+
+Nếu chính sách nội bộ không cho phép thu một loại dữ liệu, có thể dùng cách khác như dữ liệu tổng hợp, walkthrough tái hiện trong môi trường thử nghiệm hoặc mẫu ẩn danh; không tự ý vượt quyền chỉ vì mục đích nghiên cứu.
+
+### 14.2. Phân biệt observability phục vụ sản phẩm và giám sát cá nhân
+
+IDP cần quan sát được việc một workflow cấp phát lỗi hoặc phải chờ duyệt, nhưng không cần thu tất cả thao tác cá nhân. Định nghĩa event theo **tác vụ, trạng thái và kết quả**, ghi nhóm người dùng khi phù hợp và giới hạn truy xuất định danh. Mục đích là thấy **hệ thống nào gây ma sát**, không phải truy tìm ai làm chậm.
+
+## 15. Xây nhịp thu thập phản hồi thành một phần vận hành IDP
+
+Nghiên cứu người dùng hiệu quả không chỉ diễn ra một lần khi khởi động platform. Nhu cầu thay đổi theo số lượng đội, loại workload, quy định, phiên bản template và trải nghiệm vận hành.
+
+### 15.1. Vòng phản hồi liên tục
+
+~~~mermaid
+flowchart LR
+    A[Chọn một JTBD và câu hỏi nghiên cứu] --> B[Phỏng vấn và quan sát]
+    B --> C[Thu dữ liệu sự kiện, hỗ trợ và phản hồi tại chỗ]
+    C --> D[Đối chiếu, tổng hợp và kiểm tra nguyên nhân]
+    D --> E[Ưu tiên cơ hội và thử nghiệm]
+    E --> F[Đo outcome, guardrail và thông báo kết quả]
+    F --> A
+~~~
+
+### 15.2. Nhịp hoạt động tham khảo
+
+| Thời điểm | Hoạt động | Đầu ra |
 | --- | --- | --- |
-| Xác định vấn đề | Xem ticket hỗ trợ và telemetry hiện có; chọn câu hỏi nghiên cứu | Câu hỏi, phạm vi, giả thuyết ban đầu |
-| Tuyển người tham gia | Chọn developer mới, developer thường xuyên dùng IDP và team dùng pipeline riêng | Danh sách mẫu có chủ đích và lịch hẹn |
-| Phỏng vấn | Trao đổi về lần tạo service gần nhất và các quyết định trong quy trình | Ghi chú về mục tiêu, động cơ, trở ngại và workaround |
-| Quan sát | Theo dõi một nhiệm vụ tạo service, ghi bước và thời gian chờ | Bản đồ hành trình và điểm ma sát |
-| Phân tích dữ liệu | Tính funnel, queue wait, execution time, lỗi và ticket theo operation | Baseline định lượng và các điểm cần điều tra |
-| Tổng hợp | Đối chiếu ba nguồn, nhóm chủ đề và viết problem statement | Các phát hiện kèm bằng chứng, độ tin cậy và câu hỏi còn mở |
-| Ưu tiên | Đánh giá tần suất, tác động, phạm vi và khả năng cải thiện | Danh sách vấn đề ưu tiên và quyết định |
-| Thử nghiệm | Cải thiện template hoặc trạng thái job với một nhóm pilot | Giả thuyết, thay đổi, metric và kết quả thử nghiệm |
-| Đánh giá lại | So sánh trước/sau và phỏng vấn người tham gia | Quyết định mở rộng, điều chỉnh hoặc dừng |
+| Khi một nhu cầu mới được nêu | Phỏng vấn theo sự kiện và xem trường hợp thật | JTBD, vấn đề cần xác minh |
+| Trong pilot template/golden path | Quan sát người mới, đọc lỗi, thu feedback sau tác vụ | Các bước gây nhầm lẫn và mục tiêu cải tiến |
+| Định kỳ trong vận hành | Xem funnel, lead time, error rate, ticket và guardrail theo cohort | Xu hướng và điểm bất thường để điều tra |
+| Khi có tăng lỗi hoặc rơi funnel | Khoanh cohort, xem trace, gọi người dùng phù hợp | Giả thuyết nguyên nhân có bằng chứng |
+| Sau mỗi cải tiến | So sánh với baseline, xem case thất bại và cập nhật insight | Quyết định giữ, sửa, mở rộng hoặc quay lui |
+| Khi thay đổi policy/workload | Nghiên cứu tác động đến nhóm bị ảnh hưởng | Ranh giới golden path và quy trình ngoại lệ cập nhật |
 
-Kết quả bàn giao không chỉ là một báo cáo dài. Nên có bản tóm tắt cho người ra quyết định, bản đồ hành trình, các phát hiện được liên kết với bằng chứng, định nghĩa metric, danh sách giả thuyết và các hành động tiếp theo có người phụ trách.
+Nhịp cụ thể nên điều chỉnh theo quy mô và nguồn lực; không có một số buổi phỏng vấn hay số dashboard cố định cho mọi tổ chức.
 
-## Checklist cho nhóm IDP
+### 15.3. Ai chịu trách nhiệm?
 
-Trước khi kết thúc một vòng nghiên cứu, hãy xác nhận:
+- **Platform product owner/đầu mối sản phẩm:** định nghĩa vấn đề, ưu tiên nghiên cứu, tổng hợp quyết định và khép vòng phản hồi.
+- **Platform engineer:** kiểm tra tính khả thi, instrument event, phân tích lỗi và thử thay đổi nhỏ.
+- **Developer/SRE/security đại diện:** tham gia cung cấp bối cảnh và kiểm chứng các ràng buộc thực tế.
+- **Người phụ trách dữ liệu/analytics (nếu có):** giúp định nghĩa metric, kiểm tra event và tránh sai lệch.
+- **Service owner:** xác nhận tiêu chí thành công cho service, trách nhiệm hậu triển khai và policy phù hợp.
 
-- câu hỏi nghiên cứu gắn với quyết định sản phẩm cụ thể;
-- nhóm tham gia bao phủ các hành vi quan trọng, kể cả người dùng ít hoạt động hoặc đã bỏ dở;
-- câu hỏi phỏng vấn trung lập và tập trung vào công việc đã xảy ra;
-- quan sát ghi lại hành động, thời gian chờ, bàn giao, lỗi và workaround;
-- event taxonomy có schema, định nghĩa và mục đích sử dụng rõ ràng;
-- metric có mẫu số, cửa sổ thời gian và cách xử lý trạng thái ngoại lệ;
-- phát hiện phân biệt bằng chứng, diễn giải và giả thuyết;
-- các nguồn phỏng vấn, quan sát và dữ liệu sử dụng được đối chiếu;
-- dữ liệu nghiên cứu được thu thập và lưu trữ theo nguyên tắc tối thiểu, có thông báo và kiểm soát truy cập;
-- cải tiến có giả thuyết, chỉ số kết quả và kế hoạch đo lại.
+Phân vai rõ ràng giúp tránh tình trạng mọi người ghi nhận phản hồi nhưng **không ai chịu trách nhiệm xử lý hoặc thông báo kết quả**.
 
-Phỏng vấn giúp đội nền tảng hiểu lý do đằng sau lựa chọn của developer; quan sát làm lộ ra các bước và trở ngại trong công việc thật; dữ liệu sử dụng cho thấy mức độ phổ biến và xu hướng. Khi kết hợp có kỷ luật, ba nguồn bằng chứng tạo thành một vòng học liên tục: hiểu nhu cầu, chọn vấn đề, cải thiện IDP và kiểm tra xem developer có hoàn thành công việc dễ dàng, an toàn và đáng tin cậy hơn hay không.
+## 16. Sai lầm thường gặp khi thu thập phản hồi developer
+
+| Sai lầm | Hệ quả | Cách điều chỉnh |
+| --- | --- | --- |
+| Chỉ hỏi “bạn muốn tính năng gì?” | Backlog thành danh sách công cụ | Phỏng vấn công việc gần nhất và kết quả cần đạt |
+| Chỉ hỏi nhóm đã sử dụng platform | Bỏ sót non-user, ngoại lệ và người bỏ cuộc | Tuyển mẫu theo hành vi và hoàn cảnh |
+| Coi một lời phàn nàn là tỷ lệ toàn tổ chức | Ưu tiên theo mức độ nổi bật | Đối chiếu ticket, event, phỏng vấn nhóm khác |
+| Dùng khảo sát thay cho quan sát | Không thấy workaround hoặc thao tác ngầm | Quan sát một số hành trình thực hoặc mô phỏng có kiểm soát |
+| Người điều phối chỉ người dùng đúng nút | Tỷ lệ thành công của usability test bị thổi phồng | Giao mục tiêu, ghi cả những lần được trợ giúp |
+| Đo page view thay cho thành công | Portal đông truy cập nhưng công việc vẫn khó | Định nghĩa event kết quả đầu cuối |
+| Không nối được case xuyên hệ thống | Funnel lệch, retry bị tính thành task mới | Dùng case ID, event contract và kiểm tra dữ liệu |
+| Loại bỏ mọi công việc chưa hoàn tất | Chỉ còn mẫu thành công nhanh | Báo backlog, case đang mở và cửa sổ đo |
+| Chỉ báo trung bình | Che giấu nhóm chờ lâu hoặc khó khăn của người mới | Xem P50/P90, phân phối và cohort |
+| Gộp hành vi với nguyên nhân suy đoán | Chọn giải pháp sai | Tách observation, hypothesis và validation |
+| Thu quá nhiều dữ liệu cá nhân | Giảm niềm tin, tăng rủi ro riêng tư | Tối thiểu hóa, phân quyền, ẩn danh phù hợp |
+| Không nói lại kết quả cho người dùng | Mất động lực đóng góp ý kiến | Khép vòng phản hồi, nêu quyết định và bằng chứng |
+| Đo tốc độ nhưng bỏ policy | Tự phục vụ nhanh nhưng rủi ro tăng | Chỉ số chính luôn đi kèm guardrail |
+
+## 17. Bài tập thực hành: nghiên cứu trải nghiệm self-service của IDP
+
+**Tình huống:** các developer phàn nàn rằng cần một công cụ mới để cấp database staging. Đội platform chưa biết vấn đề là form, quyền, chờ duyệt, thiếu capacity hay không rõ trạng thái.
+
+### 17.1. Nhiệm vụ
+
+1. Viết JTBD với điểm bắt đầu và kết thúc: từ lúc yêu cầu hợp lệ được khởi tạo đến khi ứng dụng **kết nối thành công** với database đúng policy.
+2. Xác định ba nhóm cần khảo sát: developer mới, developer đã làm thường xuyên và người xử lý/phê duyệt yêu cầu; thêm nhóm khác nếu bối cảnh yêu cầu.
+3. Chuẩn bị ít nhất sáu câu hỏi phỏng vấn về tình huống gần nhất, thao tác, thời gian chờ, nguồn thông tin và cách tự xử lý.
+4. Quan sát một lần cấp tài nguyên trong môi trường thử nghiệm; ghi từng bước, chuyển ngữ cảnh, lỗi, người được hỏi và mốc hoàn tất.
+5. Đề xuất những event tối thiểu để đo được yêu cầu, trạng thái chờ, bắt đầu cấp phát, kết quả cấp phát, kiểm thử kết nối và các trường hợp bỏ dở.
+6. Phân tích các case hợp lệ theo môi trường, profile, quyền và kênh; ghi rõ case chưa xong và dữ liệu thiếu.
+7. Viết ít nhất hai insight có bằng chứng, mức tin cậy và điều chưa biết; không ghi tên công cụ như kết luận sớm.
+8. Đề xuất một phép thử cải tiến nhỏ, outcome cần đạt, cách đo trước/sau và một số guardrail như quota, quyền, owner, audit.
+9. Soạn phản hồi ngắn cho người tham gia: đã học được gì, định thử gì và cách theo dõi kết quả.
+
+### 17.2. Mẫu worksheet quan sát
+
+| Bước | Người/hệ thống thực hiện | Mốc bắt đầu/kết thúc | Hành vi/lỗi quan sát | Bằng chứng | Điều cần hỏi thêm |
+| --- | --- | --- | --- | --- | --- |
+| Gửi yêu cầu | Developer | ... | ... | Event / ticket | Đầu vào có rõ không? |
+| Kiểm tra quyền | Policy/approver | ... | ... | Audit/trạng thái | Vì sao phải duyệt? |
+| Cấp phát | API/worker | ... | ... | Trace/job | Có phải chờ capacity? |
+| Kiểm thử kết nối | Developer/workload | ... | ... | Health check/log đã che bí mật | Kết quả có dùng được? |
+| Đóng công việc | Workflow/người dùng | ... | ... | Completion event | Đã đủ owner, quota, hướng dẫn? |
+
+Các dấu ba chấm là chỗ điền khi khảo sát thực, **không phải dữ liệu đã được thu thập**.
+
+### 17.3. Mẫu thẻ tổng hợp phát hiện
+
+| Mục | Câu trả lời cần có |
+| --- | --- |
+| Người dùng và hoàn cảnh | Nhóm nào, loại workload, môi trường và quyền nào? |
+| JTBD | Họ cần hoàn tất việc gì, trong điều kiện nào? |
+| Quan sát | Điều gì đã xảy ra thực tế trong phỏng vấn/quan sát? |
+| Telemetry | Tần suất, thời gian, lỗi, completion và cohort nào? |
+| Sự nhất quán/khác biệt | Nguồn nào hỗ trợ hoặc mâu thuẫn nhau? |
+| Giả thuyết nguyên nhân | Có cơ chế nào giải thích và điều gì chưa được chứng minh? |
+| Cơ hội | Sửa bước, khả năng khám phá, dữ liệu, quyền hay năng lực nền tảng? |
+| Phép thử | Can thiệp nhỏ nào có khả năng phân biệt phương án? |
+| Outcome và guardrail | Biết cải thiện khi nào; rủi ro nào phải không tăng? |
+
+### 17.4. Câu hỏi tự kiểm tra
+
+1. Vì sao một developer nói “portal khó dùng” chưa đủ để kết luận cần xây portal mới?
+2. Nếu telemetry ghi 1.000 lần API được gọi nhưng chỉ 200 case, cần báo cáo theo đơn vị nào để đo completion?
+3. Vì sao phải đưa người không sử dụng nền tảng và người bỏ dở vào kế hoạch nghiên cứu?
+4. Trong quan sát, khi nào người điều phối nên giúp, và sự trợ giúp đó ảnh hưởng phép đo ra sao?
+5. Nếu phỏng vấn và dashboard cho hai kết luận trái nhau, cần kiểm tra những định nghĩa và cohort nào?
+6. Thế nào là tiêu chí kết thúc phù hợp cho job “cấp database dùng được”?
+7. Làm sao thu telemetry để phân tích lỗi mà không ghi lại secrets và dữ liệu cá nhân thừa?
+8. Làm thế nào chứng minh cải tiến trải nghiệm developer không chuyển thêm tải hỗ trợ sang SRE hoặc security?
+
+## 18. Checklist trước khi chuyển phát hiện thành backlog
+
+- [ ] Câu hỏi nghiên cứu gắn với **một quyết định sản phẩm hoặc JTBD rõ ràng**.
+- [ ] Đã nhận diện nhóm người dùng trực tiếp, non-user và các vai trò liên quan.
+- [ ] Có bằng chứng từ **phỏng vấn theo sự kiện**, không chỉ yêu cầu tính năng giả định.
+- [ ] Có **quan sát tác vụ** hoặc bằng chứng quy trình thật, ghi rõ tác động của người quan sát.
+- [ ] Event telemetry đo **công việc đầu cuối**, có case ID, trạng thái lỗi/chờ và kết quả hoàn tất.
+- [ ] Định nghĩa mẫu số, cohort, cửa sổ thời gian và trường hợp hủy/đang mở rõ ràng.
+- [ ] Phát hiện được đối chiếu qua các nguồn; nêu giới hạn và điều chưa xác minh.
+- [ ] Đã tách **quan sát, nguyên nhân giả định, cơ hội và giải pháp đề xuất**.
+- [ ] Insight có người dùng, bối cảnh, ảnh hưởng, nguồn bằng chứng và mức tin cậy.
+- [ ] Có phép thử nhỏ, baseline, chỉ số outcome và **guardrail về vận hành/bảo mật**.
+- [ ] Dữ liệu được thu tối thiểu, được phân quyền và không phục vụ chấm điểm cá nhân.
+- [ ] Có owner chịu trách nhiệm quyết định, theo dõi tác động và thông báo lại cho người dùng.
+
+Đối với **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, việc thu thập phản hồi không kết thúc ở một cuộc phỏng vấn hay dashboard. Đội platform cần kết hợp **điều developer nói, cách họ thực sự làm việc và kết quả hệ thống ghi nhận** để hiểu nhu cầu khi tạo service, cấp tài nguyên và triển khai qua golden path. Các phát hiện đó định hướng cách cải thiện **service catalog, software template, self-service API, chính sách bảo vệ và vận hành nền tảng**, đồng thời tạo ra thước đo đáng tin về **trải nghiệm nhà phát triển và kết quả công việc đã hoàn thành**.

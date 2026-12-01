@@ -1,363 +1,670 @@
 # Vai trò của catalog, danh tính, chính sách và dữ liệu trạng thái
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Để các thao tác self-service có thể khám phá, an toàn và đáng tin cậy, nền tảng cần phối hợp bốn năng lực xuyên suốt: **service catalog**, **quản lý danh tính**, **chính sách** và **dữ liệu trạng thái**.
+## 1. Bốn năng lực tạo nên phần lõi đáng tin cậy của IDP
 
-Service catalog trả lời câu hỏi dịch vụ nào tồn tại, ai sở hữu và chúng liên quan với nhau ra sao. Danh tính cho biết ai hoặc thành phần nào đang gửi yêu cầu. Chính sách quyết định hành động đó có được phép thực hiện trong điều kiện hiện tại hay không. Dữ liệu trạng thái cho biết yêu cầu, workflow và tài nguyên đang ở đâu trong vòng đời. Bốn năng lực này kết hợp để biến một nút “Tạo dịch vụ” thành một quy trình có thể kiểm soát và truy vết.
+Một **Internal Developer Platform (IDP)** là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai thông qua những **lộ trình chuẩn (golden paths)**. Nếu chỉ cung cấp portal có nút “Tạo dịch vụ” và một số script hạ tầng, nền tảng sẽ nhanh chóng gặp các câu hỏi khó: dịch vụ này thuộc nhóm nào, ai có quyền yêu cầu database, giới hạn cấp phát nằm ở đâu, tác vụ đã hoàn tất hay mới chỉ được nhận, và khi tài nguyên thực tế khác với thông tin trên portal thì phải tin bên nào?
 
-Chúng không nhất thiết là bốn dịch vụ độc lập. Một triển khai có thể dùng chung cơ sở dữ liệu hoặc thư viện, miễn là trách nhiệm, nguồn dữ liệu có thẩm quyền và hợp đồng giữa các thành phần được xác định rõ.
+Trong phạm vi **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, bốn năng lực sau giải quyết các câu hỏi đó:
 
-## 1. Bức tranh phối hợp
+- **Service catalog** cho biết *đối tượng nào đang tồn tại và có ý nghĩa gì*: service, owner, repository, tài liệu, hệ thống phụ thuộc, môi trường và các liên kết vận hành.
+- **Danh tính (identity)** cho biết *ai hoặc workload nào đang thực hiện hành động*: lập trình viên, team, ứng dụng, job điều phối, resource adapter và danh tính của hệ thống đích.
+- **Chính sách (policy)** quyết định *hành động nào được phép và dưới điều kiện nào*: phân quyền, quota, môi trường, chuẩn bảo mật, phê duyệt và vòng đời tài nguyên.
+- **Dữ liệu trạng thái (state data)** cho biết *điều gì được yêu cầu, điều gì đã xảy ra và hệ thống hiện quan sát được gì*: desired state, trạng thái operation, tiến độ từng bước, external resource ID và observed state.
 
-Khi lập trình viên yêu cầu tạo một dịch vụ mới, IDP cần biết người đó thuộc team nào, team có quyền dùng template nào, tên dịch vụ có hợp lệ không, quota còn đủ không và workflow đã tạo được những tài nguyên nào. Service catalog cung cấp ngữ cảnh về owner, template và phụ thuộc; hệ thống danh tính cung cấp principal và nhóm; policy engine đánh giá điều kiện; kho trạng thái lưu yêu cầu và tiến độ thực thi.
+Bốn thành phần có quan hệ chặt chẽ nhưng không thể thay thế nhau. Catalog chứa trường owner không tự nó chứng minh danh tính người đang gọi. Policy chấp thuận một yêu cầu không chứng minh đã cấp phát thành công. Operation báo thành công không đủ để kết luận ứng dụng vẫn khỏe ở thời điểm hiện tại. Một kiến trúc tốt cần ghép các bằng chứng đúng loại vào đúng thời điểm.
 
-```mermaid
-flowchart TB
-    DEV["Lập trình viên / hệ thống tự động"] --> API["Self-service API"]
-    API --> ID["Danh tính và quyền<br/>User · Group · Workload identity"]
-    API --> POL["Policy engine<br/>Quyền · Quota · Guardrail"]
-    API --> CAT["Service catalog<br/>Owner · Template · Dependency"]
-    API --> REQ["Kho request và job"]
-    REQ --> ORCH["Workflow / Controller"]
-    ORCH --> RES["Cloud · Cluster · CI/CD · Data services"]
-    RES --> ORCH
-    ORCH --> STATE["Dữ liệu trạng thái và sự kiện"]
-    STATE --> CAT
-    STATE --> API
-    API --> DEV
-    ID --> AUDIT["Audit và telemetry"]
-    POL --> AUDIT
-    ORCH --> AUDIT
-```
+### Ví dụ xuyên suốt
 
-Luồng trong sơ đồ là một mô hình logic. Trong triển khai thực tế, policy có thể được đánh giá ở API gateway, service backend, workflow worker hoặc admission controller. Catalog có thể tổng hợp dữ liệu từ nhiều hệ thống. Điều quan trọng là mỗi quyết định có thể truy về danh tính, dữ liệu và phiên bản chính sách đã sử dụng.
+Nhóm **payments** muốn dùng template chuẩn để tạo dịch vụ **billing-api**, môi trường **staging**, với PostgreSQL cấu hình nhỏ. IDP cần trả lời tuần tự:
 
-## 2. Service catalog: ngữ cảnh và bản đồ dịch vụ
+1. **Catalog:** đã tồn tại service tên billing-api chưa; service thuộc hệ thống và nhóm nào; repository nào liên quan?
+2. **Identity:** ai đang yêu cầu; người đó thuộc team payments không; worker nào sẽ thực thi?
+3. **Policy:** team này được cấp PostgreSQL trên staging không; quota đủ không; có cần phê duyệt không?
+4. **State:** một operation nào đã được nhận; những bước nào đã chạy; database ID nào đã tạo; Kubernetes và database đã sẵn sàng chưa?
 
-Service catalog là danh mục có cấu trúc về các dịch vụ, thành phần phần mềm, nhóm sở hữu và mối quan hệ trong hệ sinh thái kỹ thuật. Catalog giúp lập trình viên khám phá dịch vụ hiện có, tìm owner, đọc tài liệu, hiểu phụ thuộc và lựa chọn template phù hợp khi tạo dịch vụ mới.
+Đó là các câu hỏi có thể kiểm chứng độc lập. Bài này tập trung vào thiết kế bốn năng lực làm nền móng cho **service catalog, template, self-service API, guardrails, vận hành và trải nghiệm nhà phát triển**, không phụ thuộc vào một bộ công cụ thương mại cụ thể.
 
-Một catalog hữu ích thường lưu hoặc liên kết các loại thông tin sau:
+## 2. Kiến trúc logic và luồng trách nhiệm
 
-- **Định danh:** tên, ID ổn định, loại thực thể và mô tả.
-- **Ownership:** team hoặc cá nhân chịu trách nhiệm, kênh hỗ trợ và đơn vị liên quan.
-- **Vòng đời:** trạng thái thử nghiệm, đang hoạt động, ngừng phát triển hoặc đã ngừng hỗ trợ.
-- **Mã nguồn và build:** repository, đường dẫn pipeline, artifact hoặc container image.
-- **Môi trường và triển khai:** các môi trường đã đăng ký, workload, cluster hoặc deployment liên quan.
-- **Quan hệ:** phụ thuộc giữa service, API, database, queue, thư viện và các thành phần khác.
-- **Tài liệu vận hành:** runbook, dashboard, log, metrics, tracing và hướng dẫn xử lý sự cố.
-- **Metadata quản trị:** phân loại dữ liệu, criticality, compliance scope hoặc nhãn phục vụ policy.
+~~~mermaid
+flowchart TD
+    Dev["Developer / CLI / Portal"] --> API["Self-service API"]
+    API --> ID["Identity verification + team context"]
+    API --> CAT["Service catalog"]
+    API --> PDP["Policy decision point"]
+    ID --> PDP
+    CAT --> PDP
+    API --> OPS["Operation store + desired state"]
+    PDP -->|"Permit / Deny / Require approval"| API
+    OPS --> WF["Workflow / orchestration"]
+    WF --> PDP
+    WF --> AD["Provider adapters"]
+    AD --> TARGET["Git / CI-CD / Kubernetes / cloud / database"]
+    TARGET --> OBS["Observed state + external references"]
+    OBS --> OPS
+    OPS --> API
+    API --> Dev
+    WF --> AUD["Audit events"]
+    PDP --> AUD
+    API --> AUD
+    CAT -. "Cập nhật metadata từ nguồn đáng tin cậy" .-> TARGET
+~~~
 
-Catalog không nhất thiết phải sao chép toàn bộ dữ liệu từ source control, cloud hay hệ thống quan sát. Nó có thể lưu định danh và liên kết đến nguồn có thẩm quyền. Ví dụ, repository URL có thể được đồng bộ từ hệ thống quản lý mã nguồn; trạng thái deployment có thể được lấy từ hệ thống triển khai; owner có thể được quản lý qua một nguồn dữ liệu tổ chức đã xác định.
+Sơ đồ thể hiện **phụ thuộc logic**, không đòi hỏi một microservice riêng cho mỗi ô. Trong triển khai nhỏ, catalog, API và policy có thể cùng một ứng dụng nhưng vẫn phải có hợp đồng và trách nhiệm dữ liệu riêng. Khi mở rộng đến nhiều team hoặc cloud account, các ranh giới này giúp tách phạm vi truy cập và khả năng vận hành mà không buộc giao diện thay đổi.
 
-### Catalog entity và ownership
+| Năng lực | Câu hỏi chính | Dữ liệu tiêu biểu | Chủ thể sử dụng | Sai lầm phổ biến |
+| --- | --- | --- | --- | --- |
+| Catalog | Đây là service/tài nguyên gì, thuộc ai, liên quan đến gì? | Entity ID, kind, owner, system, tags, links, dependency | Portal, API, đội vận hành, policy | Coi metadata là trạng thái runtime chính xác tuyệt đối |
+| Identity | Ai gọi và hệ thống có thể xác minh người/workload đó bằng gì? | Subject, team/group claims, service identity, credential metadata | API, worker, provider, policy | Tin role/owner do client tự truyền |
+| Policy | Action này có được thực thi trong ngữ cảnh hiện tại? | Rule, input, quyết định, phiên bản policy, approval, quota | API, workflow, provider boundary | Chỉ kiểm tra ở frontend hoặc lần gọi đầu |
+| State | Ý định, tiến độ và trạng thái tài nguyên là gì? | Operation, step, desired revision, resource binding, observed condition | Workflow, portal, reconciler, support | Trộn bản ghi dịch vụ với log tiến độ tác vụ |
 
-Mỗi entity cần có một định danh ổn định và owner rõ ràng. Tên hiển thị có thể thay đổi, nhưng ID dùng trong quan hệ và audit nên ổn định. Owner có thể là team thay vì một cá nhân để trách nhiệm không biến mất khi nhân sự thay đổi.
+Điểm quan trọng là **quyền sở hữu dữ liệu (data ownership)**. Mỗi trường phải có nguồn chịu trách nhiệm cập nhật và quy tắc đồng bộ rõ ràng. Trường owner trong catalog có thể được quản lý từ Git; tư cách thành viên team có thể nằm ở identity provider; trạng thái pod Ready thuộc Kubernetes; quyết định cấp phát nằm trong policy/audit; kết quả một lần yêu cầu nằm trong operation store.
 
-Ví dụ metadata rút gọn cho một dịch vụ:
+## 3. Service catalog: bản đồ dịch vụ và quan hệ sở hữu
 
-```yaml
-apiVersion: platform.example/v1
+### 3.1. Catalog giải quyết vấn đề gì?
+
+Khi tổ chức có nhiều dịch vụ, repository, môi trường, pipeline và nhóm phụ trách, lập trình viên cần một nơi để:
+
+- Tìm **service** theo tên, domain, system, owner, tag hoặc vòng đời.
+- Biết **đội chịu trách nhiệm** khi gặp sự cố, ai duyệt thay đổi, liên hệ qua đâu.
+- Đi từ service tới **source code, CI/CD pipeline, runbook, dashboard, API specification, tài liệu**.
+- Xem service **phụ thuộc** vào database, messaging, dịch vụ khác và tài nguyên nào.
+- Khám phá **template và golden path** phù hợp để tạo mới hoặc mở rộng dịch vụ.
+- Kiểm kê dịch vụ không có owner, tài liệu cũ hoặc môi trường không còn được sử dụng.
+
+Catalog là **mô hình dữ liệu sản phẩm** phục vụ khả năng khám phá và quản trị. Nó không chỉ là trang danh bạ; owner và quan hệ phụ thuộc còn có thể là đầu vào khi API quyết định một yêu cầu có đúng đối tượng hay không.
+
+### 3.2. Entity model tối thiểu
+
+Không có một chuẩn duy nhất cho mọi IDP. Một mô hình khái niệm hữu ích:
+
+| Loại entity | Ví dụ | Trường và quan hệ quan trọng |
+| --- | --- | --- |
+| Team / Group | payments | Group ID, mô tả, nguồn đồng bộ thành viên, contact |
+| User | người phát triển trong payments | Subject ID, team mapping theo nguồn danh tính |
+| System / Domain | payment-platform | Hệ thống nghiệp vụ, owner team, các service liên quan |
+| Component / Service | billing-api | Service ID, type, lifecycle, repo, owner, system, docs |
+| API | billing-public-api | Interface/specification, producer service, consumers |
+| Resource | billing-db-staging | Logical resource ID, kind, owner, environment, provider link |
+| Environment | staging | Đơn vị triển khai, vùng, scope và chính sách áp dụng |
+| Template | java-web-api | Template ID, version, schema, action, quy tắc sử dụng |
+
+Ví dụ bản ghi service **minh họa** theo định dạng YAML tự định nghĩa:
+
+~~~yaml
+apiVersion: idp.example.internal/v1
 kind: Service
 metadata:
-  name: orders-api
-  id: svc-commerce-orders
-  description: API xử lý đơn hàng
-  owner: team-commerce
-  lifecycle: production
+  id: payments/billing-api
+  name: billing-api
+  tags:
+    - java
+    - api
 spec:
-  repository: https://git.example/commerce/orders-api
-  tier: critical
+  ownerTeam: payments
+  system: payment-platform
+  lifecycle: experimental
+  repository: https://git.example.internal/payments/billing-api
+  docs: https://docs.example.internal/payments/billing-api
+  environments:
+    - staging
   dependsOn:
-    - resource: postgres-orders
-    - service: customer-profile
-  documentation:
-    runbook: https://docs.example/runbooks/orders-api
-    dashboard: https://observe.example/d/orders-api
-```
+    - service: payments/customer-api
+    - resource: payments/billing-db-staging
+~~~
 
-Đây là ví dụ minh họa một schema nội bộ; tên field và cấu trúc cụ thể phụ thuộc vào nền tảng. Điều quan trọng là metadata phải có quy ước, owner và quy trình cập nhật. Nếu mỗi team tự dùng tên field hoặc giá trị lifecycle khác nhau, catalog sẽ khó tìm kiếm và khó dùng trong policy.
+Đây là **schema mô phỏng để học kiến trúc**, không phải schema bắt buộc của Backstage, Kubernetes hay bất kỳ hệ thống thực tế nào. Có thể triển khai catalog bằng Backstage, cơ sở dữ liệu riêng hoặc nguồn metadata có thể đồng bộ, miễn các định danh và quan hệ được quản lý nhất quán.
 
-### Catalog cần dữ liệu có chất lượng
+### 3.3. Catalog là nguồn sự thật của cái gì?
 
-Catalog chỉ hữu ích khi thông tin đủ mới và đáng tin cậy. Một service không có owner khiến yêu cầu hỗ trợ bị gửi sai nơi. Quan hệ phụ thuộc lỗi thời làm người vận hành đánh giá sai phạm vi ảnh hưởng khi có sự cố. Một service đã ngừng hoạt động nhưng vẫn hiển thị là production có thể dẫn đến quyết định sai về bảo trì hoặc bảo mật.
+Một lỗi kiến trúc hay gặp là nói “catalog là nguồn sự thật cho mọi thứ”. Thực tế phải phân tách:
 
-Nhóm nền tảng nên định nghĩa:
+- **Metadata service** như tên, owner, repository, system có thể có nguồn quản trị từ file cấu hình versioned trong Git, từ UI catalog có kiểm soát hoặc hệ thống tổ chức khác. Chọn **một nguồn có thẩm quyền** cho mỗi thuộc tính.
+- **Thành viên team và quyền người dùng** lấy từ identity provider hoặc hệ thống quản trị tổ chức được chỉ định; catalog có thể lưu bản sao phục vụ tìm kiếm nhưng bản sao đó không mặc nhiên có quyền quyết định truy cập.
+- **Trạng thái workload** như pod Ready, số replica, database available lấy từ hệ thống quản lý thực tế hoặc observer.
+- **Trạng thái yêu cầu self-service** như pending/failed/succeeded lấy từ operation store.
+- **Lịch sử thao tác và phê duyệt** thuộc audit/approval records, không nên chỉ lưu trong entity hiện tại.
 
-1. Ai có quyền tạo và sửa từng loại entity.
-2. Trường nào bắt buộc, trường nào có thể suy ra từ hệ thống nguồn.
-3. Hệ thống nào là nguồn có thẩm quyền cho owner, repository, deployment và lifecycle.
-4. Cách đồng bộ, xử lý xung đột và phát hiện metadata lỗi thời.
-5. Cách xác nhận entity không còn tồn tại và chuyển trạng thái ngừng hoạt động.
+Do đó catalog nên lưu **liên kết** tới nguồn trạng thái, cập nhật các projection cần thiết và hiển thị thời điểm đồng bộ. Khi người dùng bấm “Xem service”, portal có thể kết hợp metadata từ catalog với live health từ observability; cần thể hiện rõ dữ liệu nào là bản sao có thể trễ.
 
-Catalog có thể được cập nhật qua API, event, controller định kỳ hoặc workflow tạo dịch vụ. Khi một workflow tạo service thành công, nó cần đăng ký entity và các liên kết quan trọng. Nếu bước đăng ký thất bại, trạng thái job cần thể hiện rõ để có thể retry hoặc xử lý thủ công.
+### 3.4. Quan hệ owner và vòng đời
 
-### Catalog hỗ trợ khám phá và policy
+Mọi service nên có **stable ID** và **owner** có thể kiểm chứng. Display name có thể đổi theo thời gian, còn ID nên ổn định hoặc có cơ chế alias/migration. Những ràng buộc hữu ích:
 
-Catalog không chỉ là danh sách để tìm kiếm. Metadata như owner, tier, môi trường, loại dữ liệu và quan hệ phụ thuộc có thể được dùng để đưa ra quyết định. Ví dụ, policy có thể yêu cầu service tier cao phải có runbook và dashboard; dịch vụ xử lý dữ liệu nhạy cảm chỉ được tạo trong một số vùng; hoặc template production phải được owner của team phê duyệt.
+- Tạo service mới phải chỉ định team tồn tại và được phép sở hữu.
+- Thay owner cần quyền và quy trình cập nhật; không cho mọi người tự nhận service tùy ý.
+- Tài nguyên được tạo từ golden path nên được gắn owner, service ID, environment, cost center nếu có.
+- Ngừng service cần xử lý dependencies, dữ liệu, thời hạn lưu giữ và các resource bindings.
+- Service “orphan” do đồng bộ metadata lỗi cần được đánh dấu thay vì âm thầm xóa tài nguyên.
 
-Không nên xem metadata do người dùng tự khai báo là bằng chứng duy nhất cho một quyết định bảo mật quan trọng. Với thuộc tính có ảnh hưởng đến quyền hoặc tuân thủ, nền tảng cần xác thực từ nguồn tin cậy, kiểm tra tính nhất quán hoặc yêu cầu phê duyệt phù hợp.
+Catalog thúc đẩy **khả năng tìm kiếm và trách nhiệm sở hữu**, nhưng vẫn cần hệ thống danh tính và policy để xác minh liệu người yêu cầu có thực sự được tác động lên đối tượng đó.
 
-## 3. Danh tính: ai đang yêu cầu và thành phần nào đang hành động?
+## 4. Danh tính: con người, nhóm, workload và hệ thống đích
 
-Quản lý danh tính trong IDP cần phân biệt **xác thực** và **ủy quyền**. Xác thực (authentication) xác định principal đang gửi yêu cầu. Ủy quyền (authorization) quyết định principal đó được phép thực hiện hành động nào trên tài nguyên nào, trong điều kiện nào.
+### 4.1. Xác thực khác với phân quyền
 
-Principal có thể là:
+**Authentication (AuthN)** trả lời “bạn là ai?” và thường dựa vào identity provider (**IdP**, nghĩa là *Identity Provider*; không nên nhầm với **IDP = Internal Developer Platform**). Ví dụ: công ty sử dụng OIDC để portal/CLI nhận token xác thực của người đăng nhập.
 
-- Người dùng cá nhân đăng nhập qua hệ thống identity của tổ chức.
-- Nhóm hoặc team đại diện cho phạm vi ownership và quyền dùng chung.
-- Workload identity của một pipeline, controller hoặc service tự động.
-- Tài khoản dịch vụ được cấp quyền giới hạn cho một tích hợp cụ thể.
+**Authorization (AuthZ)** trả lời “với danh tính đó, bạn được thực hiện hành động nào trên đối tượng nào?”. Quyết định cần thêm owner team, environment, resource type, action, các điều kiện policy và ngữ cảnh yêu cầu.
 
-Không nên dùng danh tính cá nhân cho mọi workflow tự động. Khi một worker gọi cloud API bằng credential cá nhân của người yêu cầu, việc thu hồi quyền, luân chuyển nhân sự và truy vết hành động trở nên khó khăn. Nền tảng nên dùng workload identity hoặc service account với quyền tối thiểu, đồng thời giữ lại thông tin người hoặc hệ thống đã khởi tạo workflow để audit.
+Một người đăng nhập thành công vào portal không đồng nghĩa họ được cấp production database. Ngược lại, một worker có quyền tạo Kubernetes namespace không có nghĩa người dùng gọi nó cũng có quyền đó.
 
-### Xác thực người dùng và workload
+### 4.2. Các loại danh tính phải được phân biệt
 
-Đối với người dùng, IDP thường tích hợp với hệ thống đăng nhập tập trung, sử dụng session hoặc token có thời hạn. API cần kiểm tra issuer, audience, chữ ký, thời hạn và các claim cần thiết theo cấu hình tin cậy. Không nên chỉ dựa vào một header do client tự gửi để xác định người gọi.
+| Loại principal | Ví dụ | Quyền hợp lý | Cạm bẫy |
+| --- | --- | --- | --- |
+| Human identity | User thuộc team payments | Yêu cầu tài nguyên trong scope team, xem status | Đưa user token trực tiếp cho cloud provider |
+| Group / team identity | payments | Scope ownership, danh sách quyền và approval | Tin tên team người dùng gửi mà không xác minh |
+| IDP API identity | Service account của self-service API | Ghi operation, đọc catalog/policy context | Dùng service account có quyền admin hạ tầng |
+| Workflow identity | Worker chạy action tạo database | Gọi provider qua quyền giới hạn | Dùng chung quyền rộng cho mọi environment |
+| Provider adapter identity | Workload identity cho cloud account staging | Tạo/sửa resource loại được phép trong scope | Lẫn quyền staging với production |
+| Application runtime identity | billing-api trên Kubernetes | Đọc secret hợp lệ, truy cập database cần thiết | Kế thừa quyền cấp phát hạ tầng của worker |
+| Automation identity | Bot PR, deploy pipeline, schedule cleanup | Thao tác cụ thể có lịch sử và scope | Không phân biệt bot request với người đã phê duyệt |
 
-Đối với workload, nên ưu tiên cơ chế định danh ngắn hạn và có thể xác minh, chẳng hạn workload identity của nền tảng cloud hoặc token được cấp cho service account. Credential dài hạn cần được quản lý, luân chuyển và giới hạn phạm vi nếu chưa thể loại bỏ.
+**Nguyên tắc:** quyền của *người yêu cầu* và quyền của *hệ thống thực thi* phải được kiểm tra và lưu tách biệt. Worker thực thi thay mặt một operation đã được xét quyền, bằng danh tính kỹ thuật phù hợp, không nhận toàn bộ quyền của người dùng hoặc sử dụng mã thông báo có quyền không giới hạn.
 
-### Mô hình quyền
+### 4.3. Luồng định danh trong một self-service action
 
-Các mô hình phổ biến gồm:
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    participant Portal
+    participant Iden as Identity Provider
+    participant API as Self-service API
+    participant PDP as Policy Engine
+    participant WF as Workflow
+    participant Cloud as Cloud / Kubernetes
 
-- **RBAC (Role-Based Access Control):** gán quyền theo vai trò, ví dụ `developer`, `platform-operator` hoặc `service-owner`.
-- **ABAC (Attribute-Based Access Control):** quyết định dựa trên thuộc tính của principal, tài nguyên và ngữ cảnh, ví dụ team, môi trường, vùng hoặc mức phân loại dữ liệu.
-- **Relationship-based authorization:** đánh giá quyền dựa trên quan hệ, ví dụ người dùng thuộc team đang sở hữu service hoặc được chỉ định là maintainer của repository.
+    Dev->>Portal: Đăng nhập / chọn action
+    Portal->>Iden: OIDC authorization flow
+    Iden-->>Portal: Token cho client
+    Portal->>API: Gửi action + access token
+    API->>API: Xác thực issuer, audience, chữ ký, thời hạn
+    API->>PDP: subject + team + action + resource
+    PDP-->>API: Quyết định + điều kiện
+    API-->>Dev: Operation ID hoặc lý do từ chối
+    API->>WF: Operation đã ghi nhận
+    WF->>PDP: Recheck điều kiện nhạy cảm trước khi áp dụng
+    PDP-->>WF: Permit / Deny / Approval
+    WF->>Cloud: Gọi bằng workload identity có scope
+    Cloud-->>WF: Resource ID / trạng thái
+~~~
 
-Một nền tảng có thể kết hợp các cách tiếp cận này. RBAC giúp quản lý vai trò chung; thuộc tính và quan hệ giúp biểu diễn quyền theo team, service và môi trường. Mô hình càng linh hoạt càng cần được tài liệu hóa và kiểm thử để tránh tạo ra các quy tắc khó hiểu.
+Để đơn giản, sơ đồ không biểu diễn các bước redirect và kiểm tra token chi tiết của OIDC. **Identity provider** có thể trả group claims, nhưng cần xác nhận độ tin cậy và tuổi của dữ liệu nhóm, nhất là khi quyền nhạy cảm vừa bị thu hồi.
 
-Ví dụ về ma trận quyền đơn giản:
+### 4.4. Các yêu cầu bảo mật cơ bản
 
-| Hành động | Developer thuộc team | Service owner | Platform operator |
-|---|---:|---:|---:|
-| Xem catalog công khai nội bộ | Có | Có | Có |
-| Tạo dịch vụ development cho team | Có, nếu đủ quota | Có | Có |
-| Sửa metadata owner của service | Không mặc định | Có, theo phạm vi được giao | Có, có audit |
-| Yêu cầu tài nguyên production | Theo policy và phê duyệt | Theo policy và phê duyệt | Theo quyền vận hành |
-| Thay đổi policy toàn nền tảng | Không | Không | Vai trò chuyên biệt |
+- **Token validation:** kiểm tra chữ ký qua khóa đáng tin cậy, issuer, audience, expiration, các yêu cầu scope và chống replay phù hợp. Không chỉ parse JWT rồi tin claims.
+- **Least privilege:** tách danh tính cho staging/production hoặc nhóm provider có mức rủi ro khác nhau.
+- **Workload identity:** ưu tiên credential ngắn hạn hoặc cơ chế federation, tránh access key tĩnh trong biến môi trường, pipeline log và file cấu hình.
+- **Service-to-service authentication:** kiểm soát API nội bộ và webhook; callback cần có xác thực và correlation ID.
+- **Approval identity:** lưu người phê duyệt thực tế và thời điểm, không chỉ giá trị chuỗi “approved”.
+- **Offboarding:** khi user rời team hoặc tài khoản bị vô hiệu hóa, quyền thực hiện action mới phải cập nhật đúng hạn; operation đang chờ cần chính sách xử lý riêng.
 
-Ma trận chỉ minh họa. Quyền thực tế cần được thiết kế theo phân loại tài nguyên, mức độ rủi ro và quy định của tổ chức. Nguyên tắc quan trọng là quyền được cấp tối thiểu, theo phạm vi và có thể thu hồi.
+Danh tính trả lời ai chịu trách nhiệm; còn **policy** mới biến danh tính và ngữ cảnh thành quyết định có thể thực thi.
 
-### Giữ ngữ cảnh người yêu cầu xuyên suốt workflow
+## 5. Chính sách: guardrails trở thành quyết định có thể thực thi
 
-Khi API nhận yêu cầu, nó nên ghi nhận principal, team, nguồn gọi, thời điểm và mã tương quan. Workflow có thể thực thi bằng danh tính dịch vụ, nhưng audit phải giữ được quan hệ giữa job và người khởi tạo. Nhờ vậy, khi một namespace hoặc repository được tạo, người vận hành biết hành động bắt nguồn từ yêu cầu nào và ai chịu trách nhiệm về yêu cầu đó.
+### 5.1. Guardrails là gì?
 
-Không đưa token, mật khẩu hoặc secret vào metadata catalog, thông điệp event hay log. Chỉ truyền định danh và tham chiếu secret cần thiết; việc lấy secret thực tế phải diễn ra qua cơ chế được bảo vệ và theo quyền tối thiểu.
+**Guardrails** là các ràng buộc để lập trình viên tự phục vụ an toàn trong phạm vi đã định. Chúng nên được thể hiện bằng những lựa chọn rõ ràng và giải thích có ích, không phải toàn bộ yêu cầu đều chuyển thành ticket thủ công.
 
-## 4. Chính sách: guardrail có thể thực thi
+Những nhóm chính sách thường gặp:
 
-Chính sách (policy) mô tả điều kiện mà một hành động hoặc trạng thái tài nguyên phải tuân thủ. Trong IDP, policy giúp tổ chức cho phép self-service mà vẫn kiểm soát quyền truy cập, chi phí, bảo mật, vị trí dữ liệu và tiêu chuẩn vận hành.
+| Nhóm policy | Ví dụ |
+| --- | --- |
+| Ownership | Chỉ thành viên team sở hữu service hoặc nhóm được ủy quyền mới thay cấu hình |
+| Environment | Developer được tạo staging; production yêu cầu quyền hoặc phê duyệt bổ sung |
+| Resource quota | Tối đa 3 preview environments và 2 database nhỏ hoạt động cho mỗi team |
+| Security baseline | Database phải bật mã hóa, backup và private networking theo profile |
+| Cost control | Profile lớn cần xác nhận ngân sách hoặc gắn cost center |
+| Change / compliance | Production deploy cần image đạt kiểm thử và có approved change |
+| Lifecycle | Preview resource có TTL, resource chứa dữ liệu cần retention khi xóa |
+| Region / data placement | Dữ liệu thuộc loại nhất định chỉ được tạo tại vùng cho phép |
 
-Một số nhóm policy thường gặp:
+**Policy-as-code** là cách biểu diễn và kiểm thử quy tắc như mã, chẳng hạn qua một engine chính sách hoặc các rule có cấu trúc. Công cụ cụ thể có thể là Open Policy Agent, Cedar hoặc giải pháp riêng; điểm cốt lõi là versioning, quyết định minh bạch và có thể kiểm thử.
 
-- **Identity và access:** ai có thể tạo, đọc, sửa, xóa hoặc triển khai tài nguyên.
-- **Naming và metadata:** quy tắc tên, owner bắt buộc, nhãn môi trường và thông tin phân loại.
-- **Quota và cost:** số lượng tài nguyên, CPU, memory, storage, giới hạn ngân sách hoặc thời gian tồn tại.
-- **Location và data residency:** vùng cloud, cluster hoặc vị trí dữ liệu được phép.
-- **Security:** image registry được tin cậy, yêu cầu scan, mã hóa, network boundary và secret handling.
-- **Runtime và deployment:** phiên bản runtime, cấu hình container, resource requests/limits, health check và cách phát hành.
-- **Approval:** điều kiện cần phê duyệt cho production, dữ liệu nhạy cảm hoặc tài nguyên có chi phí cao.
-- **Lifecycle:** yêu cầu backup, retention, owner, lịch rà soát hoặc quy tắc thu hồi tài nguyên.
+### 5.2. Policy enforcement point và decision point
 
-### Policy là guardrail, không chỉ là hướng dẫn
+Hai vai trò thường được tách ở mức logic:
 
-Một tài liệu nói rằng “mọi service phải có owner” không đảm bảo metadata owner tồn tại. Nếu đây là yêu cầu bắt buộc, API hoặc workflow phải kiểm tra và từ chối yêu cầu thiếu owner, hoặc đưa nó vào trạng thái cần bổ sung trước khi tiếp tục.
+- **Policy enforcement point (PEP)**: thành phần chặn/cho phép hành động, ví dụ API gateway, self-service API, workflow step hoặc provider boundary.
+- **Policy decision point (PDP)**: thành phần tính toán quyết định dựa trên subject, action, resource và context.
 
-Policy có thể được áp dụng ở nhiều thời điểm:
+API có thể là PEP đầu tiên, nhưng còn cần **recheck** tại bước nhạy cảm vì điều kiện có thể đã thay đổi giữa lúc người dùng gửi yêu cầu và lúc workflow thực thi. Ví dụ quota đủ khi nhận request nhưng đã đầy khi bước tạo database bắt đầu. Quyết định cuối cùng còn phải phù hợp với quyền enforced tại cloud/Kubernetes.
 
-1. **Khi người dùng nhập yêu cầu:** kiểm tra sớm để chỉ hiển thị lựa chọn hợp lệ và giải thích điều kiện.
-2. **Khi API tiếp nhận:** xác thực lại dữ liệu và quyền ở phía server; không tin kết quả kiểm tra chỉ ở giao diện.
-3. **Khi workflow thực thi:** đánh giá lại những điều kiện có thể thay đổi như quota, quyền hoặc trạng thái phê duyệt.
-4. **Khi tài nguyên được tạo hoặc cập nhật:** dùng admission control, controller hoặc cơ chế kiểm tra tương ứng để ngăn trạng thái không hợp lệ.
-5. **Trong vận hành:** phát hiện drift, vi phạm mới hoặc tài nguyên vượt giới hạn và áp dụng quy trình khắc phục.
+### 5.3. Hợp đồng đánh giá policy
 
-Kiểm tra ở giao diện cải thiện trải nghiệm, nhưng enforcement cần nằm ở ranh giới tin cậy phía server hoặc hệ thống thực thi. Nếu chỉ ẩn nút “Deploy production” trên portal, người dùng vẫn có thể gọi API trực tiếp.
+Một input minh họa:
 
-### Policy as Code
-
-Policy as Code biểu diễn quy tắc dưới dạng cấu hình hoặc mã có thể kiểm tra, version hóa, review và tự động thực thi. Điều này giúp giảm cách diễn giải khác nhau giữa portal, API và workflow. Policy nên có owner, tài liệu, ví dụ hợp lệ và không hợp lệ, bộ kiểm thử cũng như quy trình phát hành.
-
-Ví dụ pseudo-policy:
-
-```yaml
-policy: service-metadata-required
-version: 1
-appliesTo: service.create
-rules:
-  - require: metadata.owner
-  - require: metadata.name
-  - allowedValues:
-      field: spec.environment
-      values: [development, staging]
-decision:
-  onViolation: deny
-  message: "Cần owner hợp lệ và môi trường được hỗ trợ."
-```
-
-Đây là ví dụ mô tả cấu trúc, không phải cú pháp của một policy engine cụ thể. Policy engine thực tế cần xác định schema, cách nạp dữ liệu, ngữ nghĩa deny/allow và cách xử lý lỗi khi engine không khả dụng.
-
-### Giải thích quyết định policy
-
-Khi từ chối một yêu cầu, IDP nên trả thông tin đủ để người dùng biết điều kiện nào chưa đạt và cách khắc phục. Ví dụ, thay vì chỉ trả `403 Forbidden`, API có thể cho biết team chưa được cấp quyền trên môi trường production hoặc quota storage đã vượt ngưỡng. Thông tin phản hồi không được làm lộ cấu hình nhạy cảm hay chi tiết có thể hỗ trợ kẻ tấn công.
-
-Các quyết định policy cần có audit record gồm principal, hành động, tài nguyên, kết quả, lý do, phiên bản policy và mã yêu cầu. Khi policy thay đổi, thông tin phiên bản giúp giải thích vì sao cùng một yêu cầu có thể được chấp nhận ở thời điểm trước nhưng bị từ chối ở thời điểm sau.
-
-## 5. Dữ liệu trạng thái: biết yêu cầu và tài nguyên đang ở đâu
-
-IDP xử lý nhiều tác vụ bất đồng bộ. Một yêu cầu tạo dịch vụ có thể kéo dài qua nhiều bước và phụ thuộc vào hệ thống bên ngoài. Vì vậy, nền tảng cần dữ liệu trạng thái đủ tin cậy để người dùng theo dõi, worker khôi phục công việc và người vận hành điều tra sự cố.
-
-Cần phân biệt ít nhất ba loại trạng thái:
-
-- **Request state:** trạng thái yêu cầu của người dùng, ví dụ đã tiếp nhận, bị từ chối, đang chờ phê duyệt hoặc đã hoàn tất.
-- **Workflow/job state:** trạng thái điều phối và từng bước thực thi, ví dụ đang tạo repository, đang cấp namespace hoặc đang retry.
-- **Resource state:** trạng thái tài nguyên thực tế và trạng thái mong muốn, ví dụ namespace tồn tại, deployment sẵn sàng hoặc database đang được provision.
-
-Ba loại trạng thái có liên quan nhưng không đồng nhất. Request có thể được tiếp nhận thành công trong khi workflow đang chạy. Workflow có thể báo một bước hoàn tất nhưng tài nguyên vẫn chưa đạt trạng thái sẵn sàng. API cần công bố trạng thái đúng cấp để người dùng không hiểu nhầm.
-
-### Vòng đời request và job
-
-Một request thường có các trạng thái như:
-
-```mermaid
-stateDiagram-v2
-    [*] --> Submitted
-    Submitted --> Rejected: validation / policy fail
-    Submitted --> Accepted: accepted
-    Accepted --> Queued
-    Queued --> Running
-    Running --> WaitingApproval
-    WaitingApproval --> Running: approved
-    WaitingApproval --> Cancelled: denied / cancelled
-    Running --> Succeeded
-    Running --> Failed
-    Failed --> Queued: retry / resume
-    Succeeded --> [*]
-    Rejected --> [*]
-    Cancelled --> [*]
-```
-
-Tên trạng thái và chuyển tiếp phụ thuộc hợp đồng của IDP. Một mô hình cần xác định rõ trạng thái kết thúc, điều kiện retry, quyền hủy, timeout và cách tiếp tục sau phê duyệt. Không nên để client tự suy luận trạng thái từ một thông báo lỗi hoặc từ việc endpoint chưa trả kết quả.
-
-### Trạng thái mong muốn và trạng thái thực tế
-
-Với tài nguyên được quản lý liên tục, cần phân biệt:
-
-- **Desired state:** cấu hình mà người dùng hoặc workflow yêu cầu, chẳng hạn namespace phải tồn tại với quota và label cụ thể.
-- **Observed state:** trạng thái controller đọc được từ hệ thống đích tại thời điểm gần nhất.
-- **Reconciliation status:** kết quả so sánh và hành động đưa observed state về gần desired state.
-
-Ví dụ, IDP đã lưu mong muốn tạo namespace `team-commerce-dev`. Controller gửi lệnh tạo tới cluster, nhưng API Kubernetes tạm thời không phản hồi. Desired state vẫn là “cần có namespace”; observed state có thể là “chưa xác định”; reconciliation status thể hiện đang retry. Khi kết nối phục hồi, controller kiểm tra lại tài nguyên trước khi tạo để tránh trùng lặp.
-
-Không nên hiển thị “đã tạo thành công” chỉ vì yêu cầu đã được gửi tới provider. Trạng thái hoàn tất nên dựa trên tín hiệu xác nhận phù hợp, chẳng hạn tài nguyên tồn tại và đạt điều kiện sẵn sàng đã định nghĩa.
-
-### Mô hình dữ liệu trạng thái tối thiểu
-
-Một record job có thể chứa:
-
-```json
+~~~json
 {
-  "jobId": "job-51ac",
-  "requestId": "req-8f31",
-  "correlationId": "corr-2d90",
-  "requestedBy": "user-184",
-  "team": "team-commerce",
-  "operation": "service.create",
-  "status": "running",
-  "currentStep": "provision-namespace",
-  "createdAt": "2026-12-01T09:00:00Z",
-  "updatedAt": "2026-12-01T09:02:15Z",
-  "attempt": 2,
-  "resultRef": null,
-  "errorCode": null
+  "subject": {
+    "id": "user-204",
+    "verifiedTeams": ["payments"],
+    "roles": ["developer"]
+  },
+  "action": "database.create",
+  "resource": {
+    "serviceId": "payments/billing-api",
+    "ownerTeam": "payments",
+    "environment": "staging",
+    "profile": "postgres-small"
+  },
+  "context": {
+    "teamActiveDatabases": 1,
+    "teamDatabaseLimit": 2,
+    "requestSource": "developer-portal"
+  }
 }
-```
+~~~
 
-Ví dụ trên chỉ minh họa các trường hữu ích. Hệ thống thực tế có thể cần thêm phiên bản schema, thời hạn lưu, bước thực thi, thông tin retry, trạng thái phê duyệt và liên kết tài nguyên. Không lưu access token, mật khẩu hay secret thô trong record job.
+Một kết quả policy minh họa:
 
-### Sự kiện và tính nhất quán
+~~~json
+{
+  "decision": "PERMIT",
+  "policyVersion": "database-staging-v5",
+  "reasonCode": "WITHIN_TEAM_SCOPE_AND_QUOTA",
+  "constraints": {
+    "requireEncryptedStorage": true,
+    "requirePrivateEndpoint": true,
+    "maxRetentionDaysForPreview": 7
+  }
+}
+~~~
 
-Các lớp có thể giao tiếp bằng request đồng bộ, event hoặc kết hợp cả hai. Event như `ServiceCreationRequested`, `RepositoryCreated`, `NamespaceReady` và `ServiceRegistered` giúp tách producer khỏi consumer và hỗ trợ xử lý bất đồng bộ. Tuy nhiên, event có thể đến trễ, lặp lại hoặc sai thứ tự; consumer cần idempotent và có cơ chế kiểm tra phiên bản hoặc thứ tự sự kiện.
+Đây là **mẫu hợp đồng mang tính thiết kế**, không phải API mặc định của công cụ policy. Quyết định thực tế có thể có ba nhánh **PERMIT / DENY / REQUIRE_APPROVAL**, hoặc biểu diễn theo hệ thống khác. Nếu từ chối, API nên trả mã lý do nhất quán, thông điệp có thể hành động và liên kết tài liệu phù hợp, nhưng không tiết lộ cấu trúc IAM hay tài nguyên nhạy cảm.
 
-Khi API ghi request vào database rồi phát event, cần tránh tình trạng database đã lưu nhưng event bị mất. Một cách tiếp cận là transactional outbox: ghi trạng thái request và bản ghi event trong cùng transaction, sau đó một publisher gửi event và đánh dấu đã phát. Cách triển khai cụ thể phụ thuộc hệ thống lưu trữ và message broker.
+Một điểm cần chú ý: nếu quota chỉ được **đọc rồi kiểm tra** nhưng không giữ chỗ hoặc kiểm tra nguyên tử, hai operation đồng thời có thể cùng thấy còn một suất và cùng tạo vượt giới hạn. Với quota có yêu cầu cứng, phải thiết kế **reservation / lock / atomic compare-and-update** hoặc kiểm tra giới hạn cuối tại provider. Policy quyết định điều kiện, còn **state store và cơ chế concurrency** quyết định điều kiện có được bảo toàn khi nhiều yêu cầu chạy cùng lúc hay không.
 
-Catalog và trạng thái tài nguyên có thể cập nhật trễ so với provider. Giao diện nên thể hiện thời điểm cập nhật hoặc trạng thái “đang đồng bộ” khi dữ liệu chưa mới. Với quyết định bảo mật, quota hoặc quyền, không nên dựa vào một bản sao catalog có thể lỗi thời nếu cần dữ liệu mới nhất từ nguồn có thẩm quyền.
+### 5.4. Không nhầm policy cho trải nghiệm và policy bắt buộc
 
-## 6. Kết nối catalog, identity, policy và state trong một luồng self-service
+Portal có thể ẩn lựa chọn production đối với người không có quyền, gợi ý cấu hình đã được duyệt hoặc báo quota còn lại. Đây là **hỗ trợ trải nghiệm**. Quyền thật phải được thực thi trong API/workflow/provider. CLI, webhook hoặc kẻ gọi API trực tiếp không đi qua màn hình portal.
 
-Xét yêu cầu tạo dịch vụ `orders-api` cho `team-commerce` trong môi trường development.
+Các kiểm soát nên được phân bố có mục đích:
 
-1. **Khám phá:** lập trình viên tìm template API trong catalog và xem điều kiện sử dụng, owner hỗ trợ, phiên bản cùng tài liệu.
-2. **Xác thực:** người dùng đăng nhập; API xác minh token và xác định principal cùng các nhóm liên quan.
-3. **Ủy quyền và policy:** API kiểm tra người dùng thuộc team được phép tạo service, template còn được hỗ trợ, tên hợp lệ và quota còn đủ.
-4. **Tạo request:** hệ thống lưu request, principal, tham số đã chuẩn hóa, policy version và correlation ID.
-5. **Điều phối:** workflow tạo repository, pipeline và namespace bằng workload identity có quyền tối thiểu.
-6. **Cập nhật state:** từng bước ghi trạng thái, kết quả và sự kiện; lỗi tạm thời được retry theo quy tắc.
-7. **Đăng ký catalog:** khi tài nguyên đã được xác nhận, workflow tạo hoặc cập nhật service entity, owner, repository và liên kết vận hành.
-8. **Trả kết quả:** API công bố trạng thái cuối, repository URL, resource reference và hướng dẫn tiếp theo cho người dùng.
+1. **Ở portal:** hướng dẫn, lựa chọn hợp lệ, dự kiến chi phí, phản hồi sớm.
+2. **Ở API:** xác thực, kiểm tra payload, ownership, policy preflight, giới hạn request.
+3. **Ở workflow:** kiểm tra lại policy/phê duyệt khi thay đổi thực sự được áp dụng.
+4. **Ở provider:** IAM/RBAC, quota, network boundary, resource tags và trạng thái thực tế.
+5. **Sau khi cấp phát:** quét drift, policy compliance và cảnh báo khi cấu hình lệch chuẩn.
 
-Ở mỗi bước, các năng lực có vai trò riêng nhưng cần dùng chung định danh. Request ID và correlation ID giúp liên kết API log, workflow log, audit event và provider operation. Service ID giúp nối catalog với tài nguyên thực tế. Principal và team giúp xác định quyền cùng trách nhiệm.
+Chính sách nên có **owner, version, quy trình thay đổi và test case**. Một thay đổi policy mới có thể cần áp dụng cho yêu cầu mới, workflow đang chờ hoặc tài nguyên đã tạo; đây là quyết định nghiệp vụ/vận hành phải nói rõ, không mặc nhiên áp một quy tắc cho mọi trường hợp.
 
-## 7. Nguồn dữ liệu có thẩm quyền và đồng bộ
+## 6. Dữ liệu trạng thái: ba câu hỏi không được gộp làm một
 
-Một vấn đề thiết kế quan trọng là xác định nơi nào là nguồn dữ liệu có thẩm quyền cho từng thuộc tính. Nếu portal, catalog, source control và hệ thống danh tính đều cho phép sửa owner, có thể xuất hiện nhiều giá trị khác nhau.
+Để theo dõi hành động tự phục vụ và điều hành hạ tầng, IDP cần ít nhất ba góc nhìn trạng thái:
 
-Một bảng ownership dữ liệu minh họa:
+1. **Desired state:** hệ thống *được yêu cầu trở thành* như thế nào, ví dụ billing-api staging cần 2 replica, database profile nhỏ, image version cụ thể.
+2. **Operation state:** *một yêu cầu thay đổi* đang ở bước nào, ai khởi tạo, đã thử bao nhiêu lần, chờ gì, đã thành công hay thất bại.
+3. **Observed state:** hệ thống đích *đang thực sự báo điều gì*, ví dụ Deployment Available=False, database provisioning, endpoint đã có địa chỉ.
 
-| Dữ liệu | Nguồn có thẩm quyền có thể chọn | Catalog / IDP sử dụng như thế nào |
-|---|---|---|
-| Danh tính người dùng | Identity provider của tổ chức | Xác thực principal và đồng bộ thuộc tính cần thiết |
-| Thành viên team | Hệ thống quản lý nhóm hoặc directory | Đánh giá quan hệ owner và quyền truy cập |
-| Repository | Source control | Liên kết mã nguồn và đồng bộ metadata |
-| Trạng thái deployment | CI/CD hoặc control plane triển khai | Hiển thị liên kết và trạng thái quan sát |
-| Desired resource config | API hoặc kho cấu hình của IDP | Lưu ý định và điều phối reconcile |
-| Observed resource state | Cloud API, Kubernetes API hoặc provider tương ứng | Hiển thị trạng thái thực tế và phát hiện drift |
-| Policy version | Kho policy đã được review và phát hành | Ghi nhận quyết định cùng phiên bản áp dụng |
+Đây là những bản ghi có **vòng đời và nguồn sự thật khác nhau**:
 
-Đây chỉ là một cách phân công. Tổ chức có thể chọn nguồn khác, nhưng cần ghi rõ owner và quy tắc đồng bộ. Khi có xung đột, hệ thống phải biết dữ liệu nào thắng và cần báo lỗi hay ghi nhận ngoại lệ.
+| Loại state | Trường tiêu biểu | Nguồn/cơ chế cập nhật | Câu hỏi dùng để trả lời |
+| --- | --- | --- | --- |
+| Desired | resource spec, revision, template version, owner | API, Git config, công cụ quản trị có thẩm quyền | Ta muốn trạng thái nào? |
+| Operation | operation ID, actor, action, status, step, checkpoint, retries | Workflow engine và operation store | Lần yêu cầu này tiến đến đâu? |
+| Observed | external ID, ready conditions, actual version, last observed time | Kubernetes/cloud provider, observer/controller | Tài nguyên hiện đang ra sao? |
+| Catalog projection | link environment, owner, resource reference, lifecycle | Đồng bộ từ nguồn metadata và kết quả cấp phát | Cần hiển thị và tìm thấy cái gì? |
+| Audit trail | decision, actor, policy version, action outcome, timestamp | API, policy, workflow, provider event | Ai đã quyết định và hệ thống làm gì? |
 
-## 8. Bảo mật, audit và quyền riêng tư dữ liệu
+**Ví dụ:** operation tạo database đã **SUCCEEDED** lúc 10:00, catalog đã gắn liên kết database, nhưng lúc 11:30 database gặp sự cố. Operation lịch sử vẫn thành công vì lần tạo đã hoàn tất; observed state lúc 11:30 phải báo degraded. Nếu mọi thứ chỉ có một cờ **status=success**, UI và đội hỗ trợ sẽ không phân biệt được hai câu chuyện này.
 
-Catalog và state thường chứa thông tin nhạy cảm về kiến trúc, owner, phụ thuộc, môi trường và hoạt động triển khai. Không phải mọi người dùng đều cần xem mọi chi tiết. IDP cần áp dụng quyền đọc và ghi theo phạm vi, đồng thời tránh để metadata trở thành nơi lưu bí mật.
+### 6.1. Vòng đời operation đề xuất
 
-Các nguyên tắc thiết kế quan trọng gồm:
+~~~mermaid
+stateDiagram-v2
+    [*] --> PENDING
+    PENDING --> RUNNING
+    RUNNING --> WAITING_APPROVAL
+    WAITING_APPROVAL --> RUNNING: Approved
+    WAITING_APPROVAL --> FAILED: Rejected / expired
+    RUNNING --> WAITING_EXTERNAL
+    WAITING_EXTERNAL --> RUNNING: Provider event / retry
+    RUNNING --> SUCCEEDED
+    RUNNING --> FAILED
+    RUNNING --> NEEDS_ATTENTION
+    PENDING --> CANCELLED
+    RUNNING --> CANCELLED: Cancel safe to apply
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+    CANCELLED --> [*]
+    NEEDS_ATTENTION --> [*]
+~~~
 
-- Chỉ thu thập thuộc tính cần thiết cho chức năng và policy.
-- Phân quyền cả thao tác đọc catalog, xem job và truy cập log; dữ liệu trạng thái cũng có thể tiết lộ cấu trúc hệ thống.
-- Dùng workload identity và quyền tối thiểu cho worker, controller và adapter.
-- Không lưu secret thô trong catalog, event, request payload đã lưu hoặc log.
-- Ghi audit cho thay đổi owner, policy, quyền, trạng thái lifecycle và thao tác cấp phát nhạy cảm.
-- Xác định thời hạn lưu request, event và audit phù hợp với yêu cầu vận hành và tuân thủ.
-- Bảo vệ API nội bộ và kênh giao tiếp giữa các thành phần bằng xác thực dịch vụ.
-- Kiểm soát quyền truy cập vào dữ liệu lỗi và telemetry để tránh lộ thông tin cá nhân hoặc cấu hình nội bộ.
+Sơ đồ chỉ là **mô hình ví dụ**: tên trạng thái và cạnh chuyển thực tế phải được định nghĩa theo nền tảng. Không phải action nào cũng hỗ trợ cancel khi đã bắt đầu; operation chờ xử lý thủ công có thể tiếp tục sau khi được sửa lỗi. Cần định nghĩa terminal states, hành động cho phép khi retry và các quy tắc lưu lịch sử.
 
-Audit cần trả lời được ai đã làm gì, trên tài nguyên nào, vào thời điểm nào, bằng danh tính nào và quyết định policy nào đã được áp dụng. Log vận hành có thể chứa stack trace hoặc dữ liệu kỹ thuật chi tiết; cần lọc và che dữ liệu nhạy cảm trước khi lưu.
+Các nguyên tắc quan trọng:
 
-## 9. Các lỗi thiết kế thường gặp
+- **Operation bền vững:** API ghi nhận action vào storage bền vững trước khi trả operation ID. Khi backend restart vẫn truy vấn được.
+- **Step-level checkpoint:** mỗi bước lưu input reference, attempt, output, error class và external resource ID đủ để tiếp tục.
+- **Idempotency:** request gửi lặp với cùng idempotency key và payload được xử lý như cùng một ý định trong phạm vi định nghĩa; lệnh provider lặp cũng phải an toàn.
+- **Reconciliation:** so sánh desired và observed state, có cơ chế retry/backoff hoặc sửa drift đã được phép.
+- **Lỗi từng phần:** lưu resource nào đã cấp, resource nào chưa cấp; không xóa tài nguyên chứa dữ liệu mà không đánh giá chính sách.
+- **Concurrency:** cập nhật version/compare-and-swap hoặc lock để tránh hai worker cùng thay một operation hoặc resource.
+- **Audit bền vững:** không thay đổi/làm mất lịch sử quyết định sau khi operation kết thúc; có cơ chế retention theo quy định.
 
-| Lỗi | Hệ quả | Cách cải thiện |
-|---|---|---|
-| Catalog không có owner hoặc owner không được cập nhật | Yêu cầu hỗ trợ và sự cố bị chuyển sai nhóm | Bắt buộc owner, đồng bộ nguồn tổ chức và kiểm tra định kỳ |
-| Catalog được dùng như nguồn duy nhất cho mọi dữ liệu | Dữ liệu triển khai hoặc quyền có thể lỗi thời | Xác định source of truth theo từng thuộc tính |
-| Chỉ xác thực người dùng mà không kiểm tra quyền trên tài nguyên | Người dùng hợp lệ vẫn có thể thực hiện hành động ngoài phạm vi | Thực thi authorization theo principal, action, resource và context |
-| Workflow dùng credential cá nhân dài hạn | Khó thu hồi, audit và quản lý quyền | Dùng workload identity và quyền tối thiểu |
-| Policy chỉ chạy ở giao diện | Có thể bị bỏ qua khi gọi API trực tiếp | Enforce ở server và lớp thực thi thích hợp |
-| Policy không có version hoặc audit | Khó giải thích quyết định theo thời gian | Version hóa, review và ghi lại policy version |
-| Gộp request, job và resource state thành một trường status | Người dùng thấy “thành công” dù tài nguyên chưa sẵn sàng | Tách các trạng thái theo đối tượng và công bố quan hệ rõ ràng |
-| Coi event chỉ phát một lần và theo đúng thứ tự | Xử lý lặp hoặc sai thứ tự gây trạng thái sai | Thiết kế consumer idempotent và kiểm tra phiên bản sự kiện |
-| Đánh dấu hoàn tất ngay sau khi gửi lệnh provider | Giao diện báo thành công trước khi tài nguyên sẵn sàng | Chờ xác nhận theo điều kiện readiness đã định nghĩa |
-| Lưu secret trong catalog hoặc log | Tăng nguy cơ lộ credential | Chỉ lưu secret reference và kiểm soát truy cập |
+### 6.2. Một operation record minh họa
 
-## 10. Câu hỏi kiểm tra thiết kế
+~~~json
+{
+  "operationId": "op-4812",
+  "requester": "user-204",
+  "action": "service.create",
+  "target": "payments/billing-api",
+  "environment": "staging",
+  "template": {
+    "id": "java-web-api",
+    "version": "3.1.0"
+  },
+  "desiredRevision": "rev-19",
+  "status": "WAITING_EXTERNAL",
+  "currentStep": "wait-database-ready",
+  "steps": [
+    {
+      "name": "create-repository",
+      "status": "SUCCEEDED",
+      "externalId": "repo-711"
+    },
+    {
+      "name": "ensure-database",
+      "status": "SUCCEEDED",
+      "externalId": "db-921"
+    },
+    {
+      "name": "wait-database-ready",
+      "status": "RUNNING",
+      "attempt": 2
+    }
+  ],
+  "correlationId": "corr-billing-4812"
+}
+~~~
 
-Khi đánh giá kiến trúc IDP, có thể dùng các câu hỏi sau:
+Đây là biểu diễn để phân tích thiết kế; hệ thống thật có thể tách operation, steps và resource bindings thành nhiều bảng hoặc event. **Không lưu access token, database password hoặc secret thô trong record**. Output nên chỉ chứa ID hoặc reference đủ để truy cập hệ thống bí mật bằng quyền thích hợp.
 
-1. Catalog cho biết owner, lifecycle, phụ thuộc và tài liệu của một service bằng dữ liệu nào? Ai cập nhật chúng?
-2. Thuộc tính nào có nguồn dữ liệu có thẩm quyền, và hệ thống xử lý xung đột hoặc dữ liệu lỗi thời ra sao?
-3. API xác thực người dùng và workload như thế nào? Quyền được đánh giá theo principal, action, resource và context nào?
-4. Những policy nào được kiểm tra khi tiếp nhận, khi thực thi workflow và khi tài nguyên tồn tại?
-5. Khi policy từ chối yêu cầu, người dùng nhận được lý do và hướng dẫn khắc phục nào?
-6. Request, job và resource state được lưu ở đâu, có thể khôi phục sau khi worker khởi động lại không?
-7. Hệ thống phân biệt desired state với observed state và phát hiện drift bằng cách nào?
-8. Có thể truy vết từ người khởi tạo yêu cầu đến từng hành động của workload identity và tài nguyên được tạo không?
-9. Catalog, event và log có tránh lưu secret hoặc tiết lộ dữ liệu vượt quá quyền của người xem không?
+## 7. Thiết kế ownership và storage cho bốn loại dữ liệu
 
-Catalog giúp IDP hiểu hệ sinh thái dịch vụ; danh tính xác định ai đang hành động; policy đặt ra điều kiện an toàn; dữ liệu trạng thái cho biết kết quả thực tế. Khi bốn năng lực được thiết kế cùng nhau, nền tảng có thể cung cấp self-service thuận tiện mà vẫn giữ được ownership, kiểm soát và khả năng giải thích cho từng thay đổi.
+### 7.1. Một ranh giới lưu trữ tham khảo
+
+Không cần chọn cơ sở dữ liệu ngay để hiểu kiến trúc. Hãy phân rã theo **người chịu trách nhiệm cập nhật** và **khả năng truy vấn**:
+
+| Bản ghi / kho | Entity chính | Ghi bởi | Đọc bởi | Lưu ý |
+| --- | --- | --- | --- | --- |
+| Catalog store | Service, Team, System, ResourceIndex | Catalog importer / API quản trị được phép | Portal, policy context, search | Có thể là projection từ Git/nguồn tổ chức |
+| Identity directory / IdP | User, Group, Membership | Hệ thống quản lý danh tính | API, policy, audit enrichment | Không để catalog tự đóng vai IdP |
+| Policy registry | Rule, Version, Evaluation config | Platform/security owner qua quy trình duyệt | PDP, PEP, workflow | Thử nghiệm và version policy |
+| Operation store | Operation, Step, Checkpoint, IdempotencyRecord | API, orchestrator | Portal, support, worker | Cần độ bền, consistency và atomic update |
+| Desired state store | ResourceSpec, Revision, Owner binding | API được phép hoặc GitOps | Reconciler, workflow | Phân quyền sửa theo trường |
+| Observed state projection | Actual resource conditions, lastObservedAt | Observer/provider event | Portal, reconciler, alerting | Có thể stale; luôn mang thời điểm quan sát |
+| Audit store | Actor, Decision, Change, Result | Các PEP và workflow | Security, operations | Append-only hoặc bảo vệ chống chỉnh sửa |
+| Secret manager | Credentials, tokens, keys | Cơ chế quản lý bí mật được cấp quyền | Workload có quyền | Không gộp với catalog hay operation |
+
+Những kho này có thể dùng chung một hệ thống database ở giai đoạn đầu, nhưng **không nên coi chúng có cùng nghĩa, cùng người ghi và cùng yêu cầu nhất quán**. Ví dụ thư mục danh tính của tổ chức là nguồn quyền, còn bảng group trong catalog chỉ là một bản sao có thể trễ.
+
+### 7.2. Khóa và định danh ổn định
+
+Một hệ IDP cần thiết kế ít nhất các định danh:
+
+- **Service ID:** chẳng hạn payments/billing-api, ổn định qua lần deploy và có thể dùng làm khóa catalog.
+- **Operation ID:** duy nhất cho một yêu cầu thay đổi; một service có thể có nhiều operation.
+- **Resource logical ID:** ví dụ payments/billing-api/staging/postgres; xác định mục tiêu logic độc lập cloud provider.
+- **External resource ID:** ID thực tế từ Kubernetes/cloud/Git provider, dùng cho observe, retry, cleanup và audit.
+- **Subject ID:** định danh người/workload có nguồn xác minh rõ, tránh dùng display name làm khóa quyền.
+- **Policy/template version:** giúp biết chính xác cấu hình nào được đánh giá và áp dụng.
+- **Correlation/trace ID:** nối log giữa API, queue, workflow và provider.
+
+Không nên dùng tên hiển thị có thể sửa làm khóa đồng nhất. Khi đổi owner hoặc di chuyển repository, cần migration liên kết và quy trình chuyển quyền, không khiến tài nguyên cũ bị hiểu là tài nguyên mới.
+
+### 7.3. Mô hình quan hệ tối thiểu
+
+Ví dụ DDL mang tính khái niệm:
+
+~~~sql
+CREATE TABLE operations (
+    id                  TEXT PRIMARY KEY,
+    requester_subject   TEXT NOT NULL,
+    target_service_id   TEXT NOT NULL,
+    action              TEXT NOT NULL,
+    environment         TEXT NOT NULL,
+    status              TEXT NOT NULL,
+    template_version    TEXT NOT NULL,
+    desired_revision    TEXT,
+    idempotency_scope   TEXT NOT NULL,
+    idempotency_key     TEXT NOT NULL,
+    request_hash        TEXT NOT NULL,
+    row_version         BIGINT NOT NULL DEFAULT 0,
+    created_at          TIMESTAMP NOT NULL,
+    updated_at          TIMESTAMP NOT NULL,
+    UNIQUE (idempotency_scope, idempotency_key)
+);
+
+CREATE TABLE resource_bindings (
+    logical_resource_id TEXT PRIMARY KEY,
+    service_id          TEXT NOT NULL,
+    environment         TEXT NOT NULL,
+    provider            TEXT NOT NULL,
+    external_resource_id TEXT,
+    desired_revision    TEXT,
+    observed_phase      TEXT,
+    last_observed_at    TIMESTAMP
+);
+~~~
+
+Cú pháp được đơn giản hóa cho mục đích học tập. Hệ thống thật còn cần foreign key, partition/index, lịch sử step, audit, lifecycle, concurrency strategy, bảo vệ dữ liệu và policy retention. **UNIQUE** trên idempotency key phải có scope và chiến lược hết hạn hợp lý; cùng key nhưng payload hash khác phải bị từ chối để tránh biến yêu cầu cũ thành hành động mới.
+
+## 8. Kết hợp bốn năng lực trong luồng tự phục vụ hoàn chỉnh
+
+Hãy theo dõi luồng **tạo billing-api với PostgreSQL staging**:
+
+| Bước | Thành phần chính | Dữ liệu được dùng hoặc tạo | Kết quả mong đợi |
+| --- | --- | --- | --- |
+| 1. Chọn golden path | Portal + template registry | Template ID/version, schema, lựa chọn của developer | Payload rõ ràng, profile được hỗ trợ |
+| 2. Xác minh người gọi | API + identity provider | Subject ID, token đã kiểm tra, team membership | Caller context đáng tin cậy |
+| 3. Kiểm tra đối tượng | API + catalog | Service ID, owner, hệ thống liên quan, tên có trùng không | Đối tượng có nghĩa và thuộc scope hợp lệ |
+| 4. Kiểm tra guardrails | Policy engine + quota state | Subject, action, resource, environment, quota | Permit, Deny hoặc Approval kèm reason |
+| 5. Ghi ý định | API + operation store | Operation ID, desired revision, template version, idempotency | Trả 202 và URL theo dõi |
+| 6. Điều phối | Workflow + policy recheck | Step status, checkpoint, approval, credentials của worker | Các bước được thực thi theo điều kiện |
+| 7. Cấp tài nguyên | Provider adapters | Logical ID, external ID, actual result | Repository/namespace/database đã được tạo hoặc lỗi rõ |
+| 8. Quan sát readiness | Reconciler / observer | Observed condition, revision, time | Xác nhận mức hoàn tất được công bố |
+| 9. Công bố và lưu dấu | Catalog + operation + audit | Links, owner, outputs, decision trail | Developer thấy kết quả và đội vận hành truy vết được |
+
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    participant API as Self-service API
+    participant Identity as Identity provider
+    participant Catalog as Service catalog
+    participant Policy as Policy engine
+    participant State as Operation / desired state
+    participant WF as Workflow
+    participant Target as Cloud / Kubernetes
+
+    Dev->>API: Create billing-api staging
+    API->>Identity: Verify subject and team
+    Identity-->>API: Verified caller context
+    API->>Catalog: Lookup service / owner / name
+    Catalog-->>API: Metadata or name available
+    API->>Policy: Evaluate caller + action + resource + quota
+    Policy-->>API: Permit with constraints
+    API->>State: Persist operation + desired spec
+    State-->>API: operationId
+    API-->>Dev: 202 Accepted + operationId
+    State-->>WF: Durable work notification
+    WF->>Policy: Re-evaluate before sensitive step
+    Policy-->>WF: Permit / approval decision
+    WF->>Target: Create resources using workload identity
+    Target-->>WF: External IDs + conditions
+    WF->>State: Update steps and resource bindings
+    WF->>Catalog: Publish service metadata links
+    Dev->>API: Get operation status
+    API->>State: Read progress
+    State-->>API: Status and actionable outcome
+    API-->>Dev: Progress / links / errors
+~~~
+
+**Đường cập nhật danh tính, policy và trạng thái không nhất thiết đồng bộ tức thì.** Vì vậy cần xác định tại bước nào dữ liệu phải mới, tại bước nào cho phép bản sao cũ, và tại bước nào phải từ chối an toàn khi nguồn quyết định bị gián đoạn.
+
+### Những tình huống minh họa
+
+**Tình huống A – Caller không thuộc owner team:** catalog cho biết service thuộc payments, identity cho biết caller chỉ thuộc marketing. Policy từ chối action thay cấu hình; portal có thể hiển thị cách xin quyền. Không tin giá trị ownerTeam người dùng tự sửa trong request.
+
+**Tình huống B – Hai request cùng dùng suất quota cuối:** cả hai đi qua validation nhưng cùng muốn tạo database cuối cùng được phép. Cần reservation/cập nhật quota nguyên tử hoặc kiểm tra điều kiện cuối có khóa, tránh race condition.
+
+**Tình huống C – Cloud timeout sau khi nhận lệnh:** operation đang RUNNING/WAITING_EXTERNAL; resource binding có logical ID. Workflow truy vấn provider xem tài nguyên đã được tạo chưa trước khi retry ensure. Không kết luận thất bại và tạo thêm một database mới một cách mù quáng.
+
+**Tình huống D – Resource đã Ready nhưng catalog cập nhật chậm:** operation và observed state ghi nhận thành công; UI có thể hiển thị “đang đồng bộ catalog” cùng liên kết tài nguyên. Không chạy lại toàn bộ workflow chỉ vì entity chưa xuất hiện trong kết quả tìm kiếm.
+
+**Tình huống E – Quyền người dùng thay đổi khi chờ phê duyệt:** cần quy tắc rõ action có tiếp tục dựa vào quyền lúc gửi, phải recheck quyền lúc approve, hay từ chối khi quyền bị thu hồi. Không giữ mã thông báo người dùng lâu dài trong queue để dùng thay cho quyết định chính sách mới.
+
+## 9. Tính nhất quán, sự kiện và phục hồi sau lỗi
+
+### 9.1. Không thể giả định một giao dịch bao phủ mọi hệ thống
+
+Self-service API, operation database, message broker, Git provider, cloud và Kubernetes là những hệ thống độc lập. Một thao tác nhiều bước không thể mặc nhiên có transaction ACID xuyên qua tất cả. Kiến trúc cần chấp nhận **eventual consistency** và quy định cách bù trừ (*compensation*) khi xảy ra lỗi từng phần.
+
+Một vấn đề cụ thể: API ghi operation vào database rồi chết trước khi gửi job vào queue. Người dùng nhận operation ID nhưng không có worker xử lý. Có thể giải bằng **transactional outbox** hoặc cơ chế ghi bền vững và chuyển giao công việc có thể khôi phục tương đương:
+
+1. Trong cùng transaction với operation, ghi một outbox event.
+2. Một dispatcher đọc outbox và phát message đến queue.
+3. Sau khi phát thành công, đánh dấu event đã xử lý.
+4. Consumer sử dụng operation/step ID để chống tác động lặp.
+
+Message thường có thể đến **ít nhất một lần**; consumer phải idempotent. Không nên đồng nhất “đã publish event” với “tài nguyên đã tạo thành công”.
+
+### 9.2. Metadata và observed state trễ nhau
+
+Giả sử database đã lên trạng thái available nhưng catalog vẫn đang hiển thị pending. Nếu không thiết kế thời điểm cập nhật và nguồn sở hữu từng trường, người dùng có thể bấm tạo lại tài nguyên.
+
+Các cách xử lý:
+
+- Lưu **lastObservedAt**, **observedRevision** và freshness indicator cho trạng thái đồng bộ.
+- Truy vấn trực tiếp authoritative source khi cần quyết định nhạy cảm.
+- Tách trạng thái **operation** và **resource health** trong UI.
+- Chấp nhận projection trễ ở trang tìm kiếm, nhưng không dùng dữ liệu trễ làm quyết định quota cứng nếu không có kiểm tra lại.
+- Có cơ chế resync định kỳ hoặc theo event để tự sửa mất message.
+
+### 9.3. Phê duyệt và policy version trong workflow dài
+
+Một operation có thể chờ phê duyệt vài giờ hoặc vài ngày. Đến lúc thực thi, template, quota hoặc điều kiện tổ chức đã thay đổi. IDP nên:
+
+- Lưu snapshot **template version, request payload hash, policy decision và thời điểm đánh giá** để giải thích quá khứ.
+- Xác định rõ chính sách nào được **đánh giá lại tại thời điểm thực thi**.
+- Khi yêu cầu approval, lưu **người duyệt, vai trò được xác minh, phạm vi và thời hạn**.
+- Recheck những điều kiện thay đổi nhanh như quota, ownership, môi trường/permission trước bước nhạy cảm.
+- Không mặc nhiên coi policy cũ đã “cho phép mãi mãi” trong khi quyền hoặc giới hạn đã bị thu hồi.
+
+Nếu một nguồn policy/identity tạm thời không truy cập được, quyết định **fail open hay fail closed** phải được cân nhắc theo rủi ro và action. Tác vụ cấp quyền production hoặc xóa dữ liệu nên có cách xử lý bảo thủ và có thể quan sát; đọc metadata công khai nội bộ có thể có yêu cầu sẵn sàng khác.
+
+## 10. Bảo mật, quyền riêng tư và quản trị dữ liệu
+
+Bốn năng lực trên mang thông tin nhạy cảm khác nhau. Phân loại dữ liệu và giới hạn quyền đọc/ghi là yêu cầu kiến trúc, không phải việc bổ sung sau.
+
+| Dữ liệu | Mức nhạy cảm thường gặp | Quy tắc thiết kế |
+| --- | --- | --- |
+| Service metadata | Nội bộ; một số liên kết hoặc topology có thể nhạy cảm | RBAC theo tổ chức, tránh lộ endpoint không được phép |
+| User/team membership | Thông tin danh tính và quan hệ tổ chức | Chỉ truy vấn trường cần thiết, thời hạn đồng bộ rõ |
+| Token / credential | Bí mật truy cập | Không lưu trong catalog/operation/audit; secret manager và rotation |
+| Policy decision | Có thể chứa lý do từ chối và chi tiết bảo vệ | Log mã lý do phù hợp, che chi tiết nội bộ nhạy cảm |
+| Operation payload | Có tên resource, thông số hạ tầng và owner | Validation, encryption, retention, redaction |
+| External resource IDs | Có thể tiết lộ cấu trúc cloud/account | Kiểm soát truy cập và không đưa ra nơi công khai |
+| Audit event | Lịch sử thao tác có thể dùng cho điều tra | Bảo vệ chỉnh sửa, truy cập giới hạn, thời hạn lưu trữ |
+
+Không nên nhúng chuỗi kết nối database, kubeconfig, private key hoặc secret raw vào entity YAML, event message hay kết quả trả về portal. Nếu client cần sử dụng secret, cung cấp **secret reference** và quy trình cấp quyền phù hợp; ứng dụng truy cập bằng workload identity tại runtime.
+
+Một catalog liên kết tới nhiều công cụ không có nghĩa user tự động có quyền truy cập các công cụ ấy. Mỗi công cụ vẫn phải áp phân quyền của chính nó; UI có thể ẩn hành động hoặc liên kết nhạy cảm dựa trên quyền.
+
+### Audit một yêu cầu self-service
+
+Audit nên đủ để trả lời:
+
+- **Ai** khởi tạo action, thuộc team nào tại thời điểm đánh giá?
+- **Cái gì** được yêu cầu: loại action, target, environment, template version?
+- **Quyết định** policy/approval là gì, version nào và lý do nào?
+- **Khi nào** operation/step được thực thi và bởi workflow/workload identity nào?
+- **Thay đổi** nào được gửi tới hệ thống đích, external resource ID nào bị tác động?
+- **Kết quả** operation và phần việc dang dở là gì?
+
+Lưu **ID tham chiếu và dữ liệu có kiểm soát** thay vì sao chép toàn bộ token, secret hoặc dữ liệu khách hàng vào audit log.
+
+## 11. Quan sát và đo trải nghiệm nhà phát triển
+
+Catalog, identity, policy và state không chỉ để backend hoạt động; chúng còn quyết định developer có hiểu chuyện gì đang xảy ra và tự xử lý được bao nhiêu phần trăm công việc.
+
+| Chỉ số | Bằng chứng lấy từ đâu | Vấn đề phát hiện |
+| --- | --- | --- |
+| Catalog coverage | Service/resource có owner, docs, repo và lifecycle | Các đối tượng thiếu trách nhiệm và khó tìm |
+| Catalog freshness | Lần đồng bộ cuối, tỷ lệ entity lỗi hoặc stale | Metadata không phản ánh thay đổi thực tế |
+| Self-service completion rate | Operation terminal states theo action/template | Golden path có thực sự hoàn tất được không |
+| Provisioning lead time | CreatedAt, startedAt, readyAt | Tác vụ tạo dịch vụ chậm ở đâu |
+| Approval wait time | WAITING_APPROVAL và audit approval | Rào cản tổ chức làm developer phải chờ |
+| Policy deny reason distribution | Decision reason codes | Chỗ nào UX hoặc hướng dẫn đang khó hiểu |
+| Identity/auth failure rate | API auth errors, token verification failures | Trục trặc SSO, group synchronization hoặc quyền |
+| Stuck operations / retry volume | Operation steps, queue age, attempts | Workflow không phục hồi được hoặc provider không ổn định |
+| Drift / reconciliation lag | Desired vs observed revision | Cấu hình chưa được áp hoặc thay đổi ngoài luồng |
+| Support tickets per action | Operation liên kết ticket và phản hồi | Phần trải nghiệm còn cần can thiệp thủ công |
+
+Nên phân biệt **policy denial hợp lệ** với **lỗi hệ thống** khi đo độ tin cậy. Ví dụ request production bị từ chối vì người dùng không có quyền không nên tự động tính là workflow failure; nhưng thông báo mơ hồ hoặc người dùng phải mở ticket để hiểu quyền lại là tín hiệu cần cải thiện trải nghiệm.
+
+Portal nên cho developer tự trả lời: “Tôi đang chờ bước nào?”, “Tài nguyên đã được cấp ở đâu?”, “Ai có thể duyệt?”, “Tôi có thể sửa tham số và gửi lại thế nào?”, “Nếu operation thất bại, tôi có bị tính chi phí/tồn tài nguyên không?”. Các câu trả lời chỉ khả thi khi identity, policy decision và state được thiết kế đủ chi tiết và có thể truy vết.
+
+## 12. Quyết định thiết kế và những bẫy thường gặp
+
+### 12.1. Checklist trước khi triển khai
+
+1. **Ai sở hữu từng field?** Owner service, group membership, desired revision, quota và observed phase đến từ nguồn nào?
+2. **ID ổn định là gì?** Service, principal, operation, logical resource và external resource có cách ánh xạ ra sao?
+3. **Quyền được kiểm tra ở đâu?** API, workflow, approval, provider có thực thi chính sách tương ứng không?
+4. **Policy có version và test không?** Có giải thích được vì sao action hôm qua được phép nhưng hôm nay bị từ chối?
+5. **Quota có chống race condition không?** Hai request đồng thời có thể vượt mức cho phép không?
+6. **Operation có bền vững không?** API chết, queue giao message lặp hoặc worker restart thì có mất job/tạo trùng không?
+7. **Metadata có thể trễ đến mức nào?** UI phân biệt projection stale và trạng thái hệ thống đích bằng cách nào?
+8. **Làm sao truy vết?** Có nối operation, resource binding, policy version, audit và log provider không?
+9. **Thông tin nào là secret?** Có điểm nào ghi thẳng secret/token vào payload/log/catalog không?
+10. **Đo trải nghiệm thực tế thế nào?** Golden path có giảm thời gian tự phục vụ và nhu cầu hỗ trợ không?
+
+### 12.2. Các lỗi kiến trúc cần tránh
+
+- **Dùng catalog như hệ thống quản lý mọi state:** status khai báo có thể không phản ánh resource hiện hữu và lịch sử operation.
+- **Dùng ownerTeam do client tự nhập để cấp quyền:** dữ liệu chưa xác thực có thể mở đường vượt quyền.
+- **Chỉ kiểm tra policy khi mở form:** API trực tiếp và thay đổi điều kiện trong workflow có thể bỏ qua kiểm soát.
+- **Lưu một cờ success duy nhất:** không biết đây là trạng thái của request, workflow hay tài nguyên đang chạy.
+- **Coi token của người dùng là credential chạy worker dài hạn:** không ổn định, khó rotation và làm sai ranh giới quyền.
+- **Đồng bộ mọi thứ bằng một transaction giả định:** cloud/Git/Kubernetes không tham gia transaction của database nội bộ.
+- **Retry mà không có logical resource ID:** tạo trùng database, namespace hoặc repository sau timeout.
+- **Bỏ qua audit quyết định bị từ chối:** mất khả năng giải thích hành vi policy và cải thiện trải nghiệm.
+- **Tin bản sao group/catalog quá cũ ở action nhạy cảm:** quyền đã thu hồi vẫn có thể được dùng sai.
+- **Để policy version đổi âm thầm:** không tái hiện được quyết định của một operation lịch sử.
+
+## 13. Bài tập thiết kế: tự tạo preview environment có quota
+
+**Bối cảnh:** IDP cần thêm golden path “Tạo preview environment từ pull request”. Mỗi team chỉ có tối đa ba preview đang hoạt động; environment chứa Kubernetes namespace, ứng dụng, database thử nghiệm và URL riêng; hết 72 giờ phải tự dọn. Nhóm có quyền yêu cầu staging; production được quản lý theo approval riêng.
+
+Hãy thiết kế mô hình theo bốn năng lực:
+
+1. **Catalog:** entity và quan hệ tối thiểu nào biểu diễn service, team, PR, preview environment và resource? Ai cập nhật owner và liên kết tới runtime?
+2. **Identity:** xác thực người phát triển, bot tạo PR, worker dọn môi trường và runtime application bằng những principal nào? Quyền của từng principal khác nhau ra sao?
+3. **Policy:** diễn đạt quota ba môi trường, giới hạn TTL 72 giờ, quyền team và policy mạng/database; làm thế nào ngăn hai request đồng thời vượt quota?
+4. **State:** thiết kế desired state, operation lifecycle, observed state, resource bindings và lịch dọn; khi worker chết sau khi tạo namespace nhưng trước khi tạo database thì phục hồi ra sao?
+5. **Consistency:** nếu cloud đã cấp database nhưng API nhận timeout, workflow kiểm tra gì trước khi retry? Nếu catalog chưa đồng bộ kịp, UI hiển thị ra sao?
+6. **Observability:** chọn các chỉ số xác minh preview thực sự giúp developer nhanh hơn, đồng thời không để orphaned resources gây chi phí.
+
+### Một lời giải tham khảo ở mức kiến trúc
+
+- Catalog giữ **Service** và liên kết tới **PreviewEnvironment** bằng logical ID, owner, PR number và link truy cập; resource binding trỏ đến external IDs.
+- API xác thực subject và nguồn PR; policy kiểm tra quyền team, quota và TTL, rồi **giữ slot quota theo cơ chế nguyên tử** trước khi thực thi.
+- Một operation có các bước reserve quota, tạo namespace/database, cấu hình GitOps, chờ URL Ready, cập nhật catalog và xác nhận kết thúc.
+- Các resource được gắn owner, expiry time và operation ID. Worker cleanup chạy theo lịch độc lập với việc có người mở portal; trước khi xóa vẫn kiểm tra policy/lifecycle.
+- Mỗi ensure step có logical resource ID ổn định và checkpoint; cloud timeout được giải quyết bằng cách quan sát resource hiện có.
+- Quota slot được giải phóng khi cleanup xác nhận đã xử lý theo quy tắc nền tảng; trạng thái lỗi và partial cleanup được đưa vào hàng đợi hỗ trợ.
+- Đo thời gian từ PR đến preview Ready, tỷ lệ cấp phát thành công, tỷ lệ cleanup đúng hạn và số ticket can thiệp thủ công.
+
+## 14. Tổng kết
+
+Trong kiến trúc **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, **catalog** giải thích dịch vụ là gì và ai sở hữu; **identity** xác minh ai đang yêu cầu hoặc thực thi; **policy** biến quyền và ngữ cảnh thành quyết định kiểm soát; **state** lưu ý định, tiến trình, kết quả và trạng thái thực tế. Một golden path đáng tin cậy cần cả bốn thành phần phối hợp theo ranh giới dữ liệu rõ ràng.
+
+Khi thiết kế IDP như một sản phẩm nội bộ, hãy ưu tiên **nguồn dữ liệu có thẩm quyền, phân quyền ở đúng thời điểm, định danh ổn định, operation có thể phục hồi và trạng thái giải thích được cho developer**. Đó là cơ sở để self-service API hoạt động an toàn, giảm công việc thủ công, hỗ trợ vận hành và đo lường thực chất trải nghiệm phát triển.

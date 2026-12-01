@@ -1,619 +1,637 @@
 # Thiết kế luồng tạo, kiểm thử, triển khai và quan sát dịch vụ hoàn chỉnh
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, Internal Developer Platform (IDP) được xây dựng như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai theo những lộ trình chuẩn. Một Golden Path có giá trị khi đưa developer từ ý tưởng ban đầu đến một dịch vụ có thể chạy, được kiểm tra, phát hành và quan sát trong môi trường thật. Vì vậy, Golden Path cần bao phủ toàn bộ hành trình: tạo dịch vụ, chuẩn bị repository, kiểm thử mã, tạo artifact, cấp hạ tầng, triển khai, xác minh sức khỏe và tiếp nhận phản hồi vận hành.
+## Mục tiêu bài học
 
-Golden Path là luồng được nền tảng thiết kế và hỗ trợ như con đường mặc định cho một loại công việc phổ biến. Nó kết hợp template, cấu hình pipeline, module hạ tầng, policy, hướng dẫn, quan sát và hỗ trợ vận hành thành một trải nghiệm có thể lặp lại. Developer vẫn có thể xử lý nhu cầu đặc thù qua cơ chế mở rộng hoặc ngoại lệ có kiểm soát, nhưng luồng chuẩn giúp phần lớn nhóm bắt đầu nhanh với các lựa chọn đã được kiểm thử.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, Internal Developer Platform (IDP) được thiết kế như **một sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai theo lộ trình chuẩn (golden path). Các năng lực như service catalog, template, self-service API, chính sách bảo vệ và hệ thống vận hành chỉ tạo giá trị khi chúng liên kết thành một hành trình làm việc xuyên suốt.
 
-## Golden Path giải quyết vấn đề gì?
+Bài này tập trung thiết kế luồng **tạo → kiểm thử → triển khai → quan sát**. Kết thúc bài, bạn có thể:
 
-Nếu mỗi nhóm tự khởi tạo repository, viết pipeline, tạo môi trường, cấu hình quyền và thiết lập dashboard, tổ chức sẽ có nhiều cách làm khác nhau. Những khác biệt này làm tăng chi phí bảo trì, tạo lỗ hổng bảo mật và khiến đội vận hành khó hỗ trợ. Một pipeline có thể thiếu kiểm tra dependency, một dịch vụ có thể không khai báo owner, một môi trường có thể không có backup hoặc cảnh báo, và một lần triển khai có thể không truy được artifact nào đang chạy.
+1. Xác định đầu vào, đầu ra, điều kiện chuyển bước và người chịu trách nhiệm của từng giai đoạn.
+2. Thiết kế hợp đồng giữa developer portal, service catalog, template, API tự phục vụ, hệ thống cấp tài nguyên, CI/CD và quan sát.
+3. Đặt kiểm thử, chính sách bảo mật và cơ chế khôi phục vào đúng vị trí trong hành trình.
+4. Truy ngược từ sự cố production về deployment, artifact, commit và kết quả kiểm thử.
+5. Kiểm chứng golden path bằng một dịch vụ mẫu và đo trải nghiệm người phát triển.
 
-Golden Path gom những quyết định phổ biến thành một quy trình được nền tảng duy trì. Nó giúp:
+**Tình huống xuyên suốt:** Nhóm **team-inventory** muốn tạo dịch vụ HTTP **inventory-api**, đưa lên môi trường **dev**, sau đó phát hành sang **staging** và **production**. Tên API, các manifest và công cụ trong ví dụ mang tính minh họa thiết kế; chúng không phải schema chính thức của một sản phẩm cụ thể.
 
-- **Rút ngắn thời gian bắt đầu:** developer chọn template và cung cấp một số thông tin cốt lõi thay vì tự ghép nhiều công cụ.
-- **Tạo chuẩn chất lượng:** test, kiểm tra bảo mật, artifact và tiêu chí phát hành được tích hợp ngay trong pipeline.
-- **Cấp hạ tầng nhất quán:** profile compute, network, database và storage được tạo từ module đã kiểm thử.
-- **Bảo vệ production:** quyền, phê duyệt, policy và kiểm soát phát hành được đặt đúng thời điểm.
-- **Tăng khả năng truy vết:** commit, build, artifact, cấu hình triển khai, tài nguyên và operation có liên kết định danh.
-- **Cải thiện khả năng vận hành:** dịch vụ có metric, log, trace, dashboard, cảnh báo, owner và hướng dẫn xử lý.
-- **Tạo vòng phản hồi:** dữ liệu sử dụng và sự cố giúp đội nền tảng cải thiện template và lộ trình.
+## 1. Định nghĩa kết quả mong muốn trước khi xây công cụ
 
-Một Golden Path không chỉ là repository mẫu hoặc pipeline mẫu. Nó là hợp đồng sản phẩm cho một hành trình hoàn chỉnh, trong đó người dùng biết đầu vào cần cung cấp, hệ thống thực hiện những gì, điều kiện nào phải đạt và kết quả cuối cùng gồm những gì.
+Một lần nhấn nút tạo repo không đồng nghĩa dịch vụ đã sẵn sàng phục vụ người dùng. Vì vậy, trước khi chọn portal, CI tool hay bộ quản lý Kubernetes, cần định nghĩa **Definition of Done (DoD) theo góc nhìn lập trình viên**.
 
-## Phạm vi của một luồng dịch vụ hoàn chỉnh
+Với golden path tạo HTTP API, một kết quả tối thiểu có thể kiểm chứng gồm:
 
-Trước khi thiết kế, hãy xác định loại dịch vụ mà Golden Path hỗ trợ. Ví dụ: một API nội bộ chạy trên Kubernetes, một worker xử lý hàng đợi, một web service có database được quản lý hoặc một job chạy theo lịch. Mỗi loại có yêu cầu runtime, network, dữ liệu, độ sẵn sàng và quan sát khác nhau.
+- Repository được khởi tạo từ một template còn được hỗ trợ; mã mẫu build và chạy được.
+- Có kiểm thử cơ bản, cấu hình pipeline, tài liệu bắt đầu và hướng dẫn vận hành.
+- Service catalog có bản ghi dịch vụ, team sở hữu, repository và liên kết vận hành.
+- Môi trường dev đã được cấp với quyền, quota, network và secret reference phù hợp.
+- Một commit đi qua các kiểm tra cần thiết để tạo artifact có định danh bất biến.
+- Một deployment sử dụng artifact đó, vượt readiness/smoke test và phục vụ request thử.
+- Người dùng xem được trạng thái tạo dịch vụ, phiên bản đang chạy, logs và dashboard.
+- Khi lỗi, giao diện cho biết bước nào lỗi, nguyên nhân và cách thử lại hoặc liên hệ hỗ trợ.
 
-Một luồng hoàn chỉnh thường có các giai đoạn:
+Với production, DoD bổ sung điều kiện phát hành theo mức rủi ro, bảo mật, chủ sở hữu cảnh báo, chiến lược rollback, sự tương thích dữ liệu và quy trình ứng cứu.
 
-1. Khám phá Golden Path và chọn loại dịch vụ.
-2. Khai báo tên, owner, môi trường, dữ liệu và yêu cầu vận hành.
-3. Tạo repository, cấu trúc dự án, metadata và tài liệu.
-4. Thiết lập môi trường phát triển và kiểm tra cục bộ.
-5. Chạy CI để kiểm thử, phân tích chất lượng và kiểm tra bảo mật.
-6. Đóng gói artifact bất biến, lưu metadata và provenance.
-7. Yêu cầu và cấp phát hạ tầng theo hợp đồng.
-8. Triển khai vào môi trường kiểm thử hoặc staging.
-9. Xác minh rollout, health check và tiêu chí chấp nhận.
-10. Promotion lên production theo policy và chiến lược phát hành.
-11. Quan sát dịch vụ, cảnh báo, xử lý sự cố và rollback khi cần.
-12. Thu thập phản hồi, quản lý vòng đời và cải tiến Golden Path.
+### Hai vòng đời cần phân biệt
 
-Không phải mọi loại dịch vụ đều cần tất cả bước theo cùng một thứ tự. Chẳng hạn, môi trường development có thể được tạo đồng thời với repository, trong khi production cần phê duyệt và kiểm tra bổ sung. Golden Path cần mô tả các nhánh theo môi trường và mức rủi ro thay vì giả định một luồng duy nhất cho mọi tình huống.
+**Provisioning lifecycle** tạo repo, ownership, môi trường, quyền và tài nguyên. Nó được kích hoạt khi tạo dịch vụ hoặc thay đổi nhu cầu hạ tầng.
 
-## Vai trò của các thành phần
+**Delivery lifecycle** chạy lặp lại với mỗi thay đổi mã: commit, build, kiểm thử, publish artifact, promote, deploy, giám sát sau phát hành.
 
-| Thành phần | Trách nhiệm trong Golden Path |
-| --- | --- |
-| Service catalog và IDP portal | Giúp khám phá, chọn template, nhập thông tin, xem trạng thái và truy cập tài liệu |
-| Template generator | Tạo repository, cấu trúc mã, cấu hình ban đầu, metadata và tài liệu |
-| Source control | Lưu mã nguồn, lịch sử thay đổi, pull request và cấu hình khai báo |
-| CI pipeline | Build, test, scan, đóng gói và xuất bản artifact |
-| Artifact registry | Lưu image/package bất biến cùng digest và metadata |
-| IaC workflow | Plan, phê duyệt và cấp network, compute, database, storage hoặc cluster |
-| Secrets và identity platform | Cấp danh tính workload và truy cập secret theo quyền tối thiểu |
-| CD/GitOps controller | Promotion và đồng bộ trạng thái triển khai vào môi trường |
-| Runtime platform | Chạy workload và cung cấp các primitive như service discovery, ingress, autoscaling |
-| Observability platform | Thu thập metric, log, trace, dashboard và cảnh báo |
-| Incident/change workflow | Hỗ trợ xử lý sự cố, phê duyệt thay đổi và ghi nhận quyết định |
+Hai vòng đời gặp nhau qua metadata dịch vụ, hợp đồng môi trường, quyền và chính sách. Tách chúng giúp một lỗi deploy ứng dụng không kéo theo việc cấp lại toàn bộ hạ tầng, đồng thời giữ được lịch sử riêng của mỗi thao tác.
 
-IDP đóng vai trò lớp trải nghiệm và điều phối. Các hệ thống chuyên biệt vẫn thực thi công việc trong phạm vi của chúng: CI xây dựng artifact, IaC quản lý hạ tầng, GitOps đồng bộ cấu hình mong muốn và observability thu thập tín hiệu. IDP kết nối các bước bằng request ID, service ID, owner, environment và liên kết đến trạng thái chi tiết.
-
-## Giai đoạn 1: Khám phá và chọn Golden Path
-
-Developer bắt đầu từ service catalog. Mỗi lựa chọn cần mô tả loại workload, trường hợp sử dụng, runtime được hỗ trợ, năng lực đi kèm, mức vận hành và giới hạn.
-
-Ví dụ, catalog có thể cung cấp:
-
-- Internal API: dịch vụ HTTP nội bộ có health endpoint, ingress nội bộ, CI/CD và dashboard mặc định.
-- Public web service: dịch vụ có ingress công khai, TLS, WAF hoặc cơ chế bảo vệ tương ứng và quy trình phê duyệt.
-- Background worker: tiến trình xử lý queue, cấu hình concurrency, retry và dead-letter handling.
-- Scheduled job: tác vụ chạy theo lịch với giới hạn thời gian, tài nguyên và cơ chế thông báo lỗi.
-
-Tên Golden Path cần nói rõ kết quả. Các tên như “Basic Service” hoặc “Template 3” không giúp developer chọn đúng. Catalog nên công bố điều kiện phù hợp, dữ liệu đầu vào, tài nguyên được tạo, hệ thống tích hợp và trách nhiệm vận hành sau khi khởi tạo.
-
-Một trang chi tiết Golden Path có thể trả lời:
-
-| Câu hỏi | Nội dung cần công bố |
-| --- | --- |
-| Dùng khi nào? | Loại ứng dụng, workload và trường hợp phù hợp |
-| Cần chuẩn bị gì? | Nhóm sở hữu, tên dịch vụ, môi trường, dữ liệu và dependency |
-| Nền tảng tạo gì? | Repository, pipeline, hạ tầng, endpoint, dashboard và alert |
-| Mặc định là gì? | Profile compute, network exposure, logging, backup và policy |
-| Giới hạn ra sao? | Runtime, quota, vùng, kích thước, concurrency và thời gian chạy |
-| Ai hỗ trợ? | Owner của Golden Path, nhóm nền tảng và kênh hỗ trợ |
-| Có thể mở rộng thế nào? | Extension point, cấu hình nâng cao và quy trình xin ngoại lệ |
-
-## Giai đoạn 2: Thu thập thông tin và kiểm tra đầu vào
-
-Form hoặc API tạo dịch vụ nên hỏi những thông tin cần thiết để nền tảng tạo được cấu hình có trách nhiệm. Không nên bắt developer nhập mọi tham số hạ tầng. Các lựa chọn nên biểu diễn ý định như profile compute, phạm vi truy cập, lớp dữ liệu và mức độ sẵn sàng.
-
-Thông tin thường cần:
-
-- Tên dịch vụ và mô tả ngắn.
-- Nhóm sở hữu và người liên hệ vận hành.
-- Loại workload và runtime.
-- Môi trường cần tạo: development, staging, production.
-- Phân loại dữ liệu và yêu cầu residency nếu có.
-- Phạm vi network: internal, partner hoặc public.
-- Nhu cầu database, storage, queue hoặc dependency khác.
-- Profile tài nguyên, khả năng mở rộng và mức phục hồi.
-- Yêu cầu backup, retention, RPO/RTO nếu có dữ liệu bền vững.
-- Mức độ quan sát, SLO hoặc mức hỗ trợ dự kiến.
-
-Trước khi tạo repository hoặc tài nguyên, IDP cần xác thực danh tính, kiểm tra quyền tạo dịch vụ, kiểm tra tên có bị trùng, xác nhận owner tồn tại và đánh giá quota/policy. Lỗi đầu vào cần chỉ rõ trường nào sai và cách sửa. Nếu một yêu cầu public endpoint cần phê duyệt, giao diện nên thông báo ngay thay vì đợi đến cuối quá trình.
-
-Ví dụ request metadata:
-
-~~~yaml
-apiVersion: platform.example/v1
-kind: ServiceBootstrap
-metadata:
-  name: order-api
-  owner: team-commerce
-spec:
-  template: internal-http-service
-  runtime: container
-  environments:
-    - development
-    - staging
-    - production
-  network:
-    exposure: internal
-  resources:
-    computeProfile: standard
-    database: managed-relational
-  data:
-    classification: confidential
-  operations:
-    tier: standard
-    backup: daily
-~~~
-
-Đây là schema minh họa, không phải API cụ thể của một nền tảng. Catalog cần định nghĩa rõ giá trị như standard, confidential và daily có ý nghĩa gì, cùng các lựa chọn hợp lệ theo từng môi trường.
-
-## Giai đoạn 3: Tạo repository và cấu trúc dự án
-
-Sau khi yêu cầu vượt qua kiểm tra đầu vào, template generator tạo repository từ phiên bản template đã được quản lý. Template nên tạo một dự án có thể build và chạy ngay, đồng thời bao gồm những thành phần cần thiết để dịch vụ có thể vận hành.
-
-Một cấu trúc tham khảo:
-
-~~~text
-order-api/
-  src/                         # Mã nguồn ứng dụng
-  tests/
-    unit/
-    integration/
-  docs/
-    README.md
-    runbook.md
-    architecture.md
-  deploy/
-    base/
-    overlays/
-      development/
-      staging/
-      production/
-  infra/
-    modules/
-    environments/
-  .ci/
-    pipeline.yml
-  observability/
-    dashboards/
-    alerts/
-  service.yaml
-  CODEOWNERS
-  Makefile
-~~~
-
-Template cần tạo hoặc liên kết:
-
-- README hướng dẫn build, chạy local, test và debug.
-- Service metadata có tên, owner, lifecycle, repository và dependency.
-- CODEOWNERS hoặc cơ chế review tương đương.
-- Pipeline CI ban đầu và quy tắc bảo vệ nhánh.
-- Cấu hình triển khai theo môi trường.
-- Module IaC hoặc tham chiếu đến module được nền tảng quản lý.
-- Health endpoint, cấu hình logging và telemetry mẫu.
-- Runbook cho các lỗi thường gặp và hướng dẫn rollback.
-- Dashboard và alert mặc định theo loại workload.
-
-Template phải được version hóa. Khi template thay đổi, dịch vụ đã tạo cần có cách xem phiên bản hiện tại, đọc changelog và nâng cấp theo lộ trình. Không nên âm thầm sửa repository của mọi nhóm khi một template được phát hành phiên bản mới.
-
-## Giai đoạn 4: Phát triển và kiểm tra cục bộ
-
-Golden Path nên giúp developer chạy dịch vụ trên máy cá nhân bằng các lệnh quen thuộc và có kết quả dự đoán được. Một môi trường local tốt giảm vòng phản hồi trước khi mã đi vào CI.
-
-Template có thể cung cấp các lệnh chuẩn như:
-
-~~~bash
-make setup
-make run
-make test
-make lint
-make build
-~~~
-
-Các lệnh trên là ví dụ. Dự án thực tế có thể dùng npm, Gradle, Maven, Go, Python hoặc công cụ phù hợp với runtime. Điều quan trọng là README mô tả rõ yêu cầu môi trường, cách cài dependency, biến cấu hình, cách chạy test và cách khởi động dịch vụ.
-
-Developer cần có:
-
-- Cấu hình mẫu không chứa secret thật.
-- Cách lấy credential qua cơ chế identity hoặc secret store được hỗ trợ.
-- Test fixture và dữ liệu giả lập an toàn.
-- Dependency local hoặc mock service khi có thể.
-- Quy tắc format, lint và static analysis nhất quán với CI.
-- Hướng dẫn kiểm tra health endpoint và log.
-
-Local development không nhất thiết phải mô phỏng toàn bộ production. Nhưng khác biệt giữa local và môi trường chạy cần được ghi rõ, đặc biệt với database, message broker, network policy và identity.
-
-## Giai đoạn 5: CI kiểm thử và kiểm soát chất lượng
-
-CI chạy mỗi khi có pull request hoặc thay đổi theo quy tắc repository. Mục tiêu là phát hiện lỗi sớm và tạo bằng chứng trước khi mã được đóng gói.
-
-Một pipeline phổ biến có các nhóm bước:
-
-1. **Checkout và chuẩn bị:** lấy commit chính xác, cài dependency từ lockfile và xác định phiên bản toolchain.
-2. **Kiểm tra cấu trúc:** format, lint, type check và kiểm tra cấu hình.
-3. **Unit test:** kiểm tra logic thành phần với tốc độ nhanh.
-4. **Integration/contract test:** kiểm tra tương tác với database, API hoặc dependency bằng môi trường test có kiểm soát.
-5. **Security scan:** SAST, dependency scan, secret scan và kiểm tra cấu hình.
-6. **Build:** biên dịch hoặc đóng gói ứng dụng thành artifact.
-7. **Container/image scan:** kiểm tra base image, package và lỗ hổng theo policy.
-8. **Publish candidate:** tạo artifact ứng với commit, lưu metadata và kết quả kiểm tra.
-
-Pipeline cần phân biệt kiểm tra bắt buộc và cảnh báo. Một lỗ hổng vượt ngưỡng policy có thể chặn phát hành; một cảnh báo có mức rủi ro thấp có thể được ghi nhận để xử lý theo SLA. Ngoại lệ cần owner, lý do, phạm vi và thời hạn.
-
-Ví dụ pipeline khái quát:
-
-~~~yaml
-stages:
-  - validate
-  - test
-  - security
-  - build
-  - publish
-
-validate:
-  script:
-    - make format-check
-    - make lint
-    - make typecheck
-
-unit-tests:
-  needs: [validate]
-  script:
-    - make test-unit
-
-integration-tests:
-  needs: [unit-tests]
-  script:
-    - make test-integration
-
-security:
-  needs: [validate]
-  script:
-    - run-sast
-    - scan-dependencies
-    - scan-secrets
-
-build:
-  needs: [integration-tests, security]
-  script:
-    - build-application
-    - build-container
-
-publish:
-  needs: [build]
-  script:
-    - publish-image-with-commit-digest
-    - generate-sbom
-    - sign-artifact
-    - publish-provenance
-~~~
-
-Đây là pseudo configuration để mô tả thứ tự và phụ thuộc, không phải cú pháp hoàn chỉnh của một CI vendor. Pipeline thật cần khóa phiên bản action/plugin, runner image và dependency; bảo vệ secret; giới hạn quyền ghi registry; và lưu log theo chính sách.
-
-## Giai đoạn 6: Tạo artifact bất biến và có thể truy vết
-
-Sau khi test và scan đạt, CI tạo artifact để triển khai. Với container, artifact thường là image được tham chiếu bằng digest. Với ứng dụng khác, có thể là package, binary hoặc bundle được lưu trong artifact repository.
-
-Một artifact phát hành nên liên kết được với:
-
-- Source repository và commit đã tạo artifact.
-- Pipeline run và phiên bản cấu hình pipeline.
-- Kết quả test và security scan.
-- SBOM hoặc metadata dependency khi được yêu cầu.
-- Chữ ký và provenance để xác minh nguồn gốc.
-- Artifact digest và registry location.
-- Thời điểm tạo, người hoặc danh tính máy khởi chạy và trạng thái phê duyệt.
-
-Nên build một lần rồi promotion cùng artifact qua staging và production. Nếu mỗi môi trường build lại từ source, artifact production có thể khác artifact đã được kiểm thử. Tag dễ thay đổi như latest không đủ để chứng minh chính xác phiên bản nào đang chạy; dùng digest hoặc định danh bất biến cho release.
-
-Artifact registry cũng cần lifecycle policy, quyền pull/push, retention và cơ chế xóa an toàn. Không nên để pipeline có quyền quản trị toàn bộ registry nếu chỉ cần ghi vào một namespace của dịch vụ.
-
-## Giai đoạn 7: Cấp phát hạ tầng theo hợp đồng
-
-Sau khi metadata và nhu cầu tài nguyên được xác nhận, IDP gọi workflow provisioning hoặc module IaC đã được phê duyệt. Developer khai báo ý định, chẳng hạn profile compute standard, network internal và database managed-relational. Nền tảng ánh xạ lựa chọn đó sang implementation cụ thể.
-
-Một workflow hạ tầng có thể:
-
-- Kiểm tra quota, vùng, budget và policy.
-- Tạo hoặc liên kết network, subnet, route và security policy.
-- Cấp compute hoặc namespace/runtime phù hợp.
-- Tạo database, storage, queue hoặc dịch vụ phụ trợ.
-- Gắn identity và quyền truy cập cho workload.
-- Cấu hình backup, mã hóa, tagging và logging.
-- Ghi mapping giữa logical resource ID và physical resource ID.
-- Xác minh tài nguyên và công bố endpoint hoặc reference cần thiết.
-
-Infrastructure as Code nên quản lý trạng thái hạ tầng. Mọi thay đổi production cần plan, review hoặc approval theo mức rủi ro. Hệ thống phải hỗ trợ idempotency, retry có kiểm soát và xử lý cấp phát một phần. Nếu network đã tạo nhưng database thất bại, operation cần thể hiện rõ tài nguyên nào tồn tại và cách tiếp tục hoặc thu hồi.
-
-Không đưa secret trực tiếp vào manifest, log hoặc output pipeline. Workload nhận quyền truy cập thông qua workload identity hoặc secret reference được cấp theo chính sách.
-
-## Giai đoạn 8: Triển khai vào development và staging
-
-Sau khi artifact và môi trường sẵn sàng, luồng triển khai cập nhật cấu hình workload. Nếu dùng GitOps, pipeline hoặc release workflow tạo pull request hoặc commit vào repository cấu hình với artifact digest đã xác minh. GitOps controller theo dõi revision và đồng bộ desired state vào cluster.
-
-Nếu dùng cơ chế CD khác, hệ thống cần có cùng nguyên tắc: triển khai artifact bất biến, quyền hạn giới hạn, trạng thái có thể truy vấn, audit trail và cơ chế rollback.
-
-Một lộ trình thường gặp:
-
-1. Deploy vào development để kiểm tra tích hợp ban đầu.
-2. Deploy vào staging với cấu hình gần production.
-3. Chạy smoke test, integration test và kiểm tra dependency.
-4. Xác minh cấu hình, quyền, network, secret và telemetry.
-5. Đánh giá readiness gate trước khi cho phép promotion.
-
-Staging nên phản ánh những đặc tính quan trọng của production, nhưng có thể khác về quy mô hoặc dữ liệu. Nếu môi trường staging không có khả năng kiểm tra một tính năng production như multi-zone failover, Golden Path phải nêu rõ giới hạn đó.
-
-## Giai đoạn 9: Promotion và triển khai production
-
-Production cần điều kiện phát hành rõ ràng. Các điều kiện có thể gồm:
-
-- CI bắt buộc đã thành công trên đúng commit.
-- Artifact digest đã được ký và provenance hợp lệ.
-- Security policy đạt hoặc ngoại lệ còn hiệu lực.
-- Integration/smoke test staging đạt.
-- Owner và approval phù hợp đã xác nhận.
-- Thay đổi hạ tầng có plan và phê duyệt riêng nếu cần.
-- SLO, rollback và người chịu trách nhiệm được xác định.
-
-Chiến lược rollout phụ thuộc loại dịch vụ và khả năng runtime:
-
-| Chiến lược | Cách hoạt động | Khi phù hợp | Rủi ro cần quản lý |
-| --- | --- | --- | --- |
-| Rolling update | Thay từng nhóm instance/pod theo cấu hình rollout | Dịch vụ stateless, tương thích phiên bản | Có thể tồn tại hai phiên bản đồng thời; cần tương thích API và dữ liệu |
-| Canary | Chuyển một tỷ lệ nhỏ traffic sang phiên bản mới rồi tăng dần | Dịch vụ có metric và traffic đủ để so sánh | Cần phân tích tín hiệu và ngưỡng dừng đáng tin cậy |
-| Blue-green | Chuẩn bị môi trường mới rồi chuyển traffic | Cần chuyển đổi nhanh và có khả năng duy trì hai môi trường | Tốn thêm tài nguyên; dữ liệu và session cần xử lý |
-| Recreate | Dừng phiên bản cũ rồi tạo phiên bản mới | Workload ngắn hạn hoặc không yêu cầu phục vụ liên tục | Có downtime và cần lịch bảo trì phù hợp |
-
-Không có chiến lược rollout nào tự bảo đảm an toàn. Cần readiness/liveness probe, giới hạn tốc độ rollout, timeout, tiêu chí health và hành vi khi vượt ngưỡng. Với canary, hệ thống có thể tự dừng hoặc rollback khi error rate, latency hoặc saturation xấu hơn baseline đã định nghĩa.
-
-Promotion nên dùng cùng artifact digest giữa các môi trường. Cấu hình môi trường có thể khác, nhưng artifact phải truy vết được về cùng một build đã kiểm tra.
-
-## Giai đoạn 10: Quan sát dịch vụ ngay từ đầu
-
-Observability phải là một phần của Golden Path, không phải công việc tùy chọn sau khi xảy ra sự cố. Template nên tích hợp instrumentation, logging convention, metric và trace context ngay từ lúc tạo dự án.
-
-### Metrics
-
-Metric giúp trả lời dịch vụ đang hoạt động tốt đến đâu và có xu hướng suy giảm hay không. Một dịch vụ HTTP thường cần theo dõi:
-
-- Request rate hoặc throughput.
-- Error rate theo mã trạng thái và loại lỗi.
-- Latency ở các phân vị như P50, P90 và P99.
-- Saturation của CPU, memory, connection pool, queue hoặc worker.
-- Dependency health và tỷ lệ timeout.
-- Các chỉ số nghiệp vụ quan trọng nếu phù hợp.
-
-Không nên chỉ đo CPU và memory. Tài nguyên có thể bình thường trong khi người dùng gặp lỗi do database chậm hoặc dependency timeout.
-
-### Logs
-
-Log cần có cấu trúc, timestamp chuẩn, mức độ nghiêm trọng và correlation ID. Log nên giúp truy vết request qua nhiều thành phần mà không chứa password, token, secret hoặc dữ liệu nhạy cảm không cần thiết. Quy định retention và quyền truy cập cần phù hợp với phân loại dữ liệu.
-
-### Traces
-
-Distributed tracing giúp nối một request qua API gateway, service, database và dependency. Context propagation cần được duy trì qua HTTP, message queue hoặc RPC. Trace giúp nhận diện span chậm và dependency gây lỗi.
-
-### Health và readiness
-
-Readiness cho biết workload có thể nhận traffic hay chưa. Liveness giúp phát hiện tiến trình bị kẹt cần khởi động lại. Hai loại kiểm tra có mục đích khác nhau; liveness không nên phụ thuộc vào một dịch vụ bên ngoài chập chờn nếu điều đó có thể tạo vòng lặp restart.
-
-### Dashboard và alert
-
-Golden Path có thể tạo dashboard mặc định theo service metadata, hiển thị traffic, error, latency, saturation, deployment và dependency. Alert cần gắn với triệu chứng ảnh hưởng người dùng hoặc nguy cơ vi phạm SLO, có owner, mức độ ưu tiên và runbook.
-
-Một cảnh báo tốt cho biết:
-
-- Điều gì đang bất thường và bắt đầu từ khi nào.
-- Dịch vụ, môi trường và nhóm chịu trách nhiệm.
-- Tác động đến người dùng hoặc SLI nào.
-- Dashboard, trace hoặc log nào cần xem.
-- Runbook và hành động đầu tiên được khuyến nghị.
-
-## SLI, SLO và tiêu chí vận hành
-
-Golden Path nên giúp developer xác định những chỉ số phản ánh trải nghiệm thực tế. Service Level Indicator (SLI) là phép đo, chẳng hạn tỷ lệ request thành công hoặc latency dưới ngưỡng. Service Level Objective (SLO) là mục tiêu cho SLI trong một cửa sổ thời gian.
-
-Ví dụ minh họa cho một API nội bộ:
-
-| SLI | Định nghĩa ví dụ | SLO minh họa |
-| --- | --- | --- |
-| Availability | Tỷ lệ request hợp lệ không gặp lỗi dịch vụ | 99,9% trong 30 ngày |
-| Latency | Tỷ lệ request hoàn tất dưới ngưỡng đã chọn | 95% dưới 300 ms |
-| Error rate | Tỷ lệ request lỗi do dịch vụ | Dưới 0,1% |
-| Provisioning time | Thời gian từ request đến khi môi trường Ready | P90 dưới 15 phút cho profile chuẩn |
-
-Các con số trên chỉ là ví dụ, không phải cam kết của module hay tổ chức. SLO thực tế cần dựa trên nhu cầu người dùng, kiến trúc, chi phí và dữ liệu vận hành. Không nên đặt mục tiêu mà hệ thống không có khả năng đo hoặc không có hành động khi vi phạm.
-
-Với dịch vụ có SLO, dashboard nên hiển thị error budget và xu hướng tiêu thụ. Khi error budget giảm nhanh, nhóm có thể giảm tốc độ phát hành hoặc ưu tiên độ ổn định. Golden Path có thể cung cấp mặc định và hướng dẫn, nhưng owner dịch vụ vẫn chịu trách nhiệm xác nhận mục tiêu phù hợp.
-
-## Giai đoạn 11: Xử lý lỗi, rollback và phục hồi
-
-Luồng chuẩn cần mô tả trước cách xử lý khi một giai đoạn thất bại. Những trường hợp phổ biến:
-
-| Sự cố | Phản ứng trong Golden Path |
-| --- | --- |
-| Template tạo repository thất bại | Ghi trạng thái operation, cho phép retry idempotent và tránh tạo repository trùng |
-| CI test thất bại | Chặn artifact release, hiển thị test report và chỉ dẫn sửa lỗi |
-| Security gate thất bại | Chặn promotion theo policy, hiển thị finding và quy trình ngoại lệ có owner |
-| Artifact publish thất bại | Kiểm tra registry và quyền, retry có giới hạn, giữ liên kết với build |
-| IaC apply thất bại một phần | Đọc state và tài nguyên thực tế, tiếp tục an toàn hoặc thực hiện compensation |
-| Deployment rollout không khỏe | Dừng rollout, giữ phiên bản đang phục vụ nếu có thể và kích hoạt rollback |
-| SLO suy giảm sau phát hành | Đánh giá canary/health signal, rollback hoặc giảm traffic theo quy trình |
-| Observability không nhận dữ liệu | Cảnh báo telemetry gap, không kết luận dịch vụ khỏe chỉ vì không có alert |
-
-Rollback ứng dụng thường đưa workload về artifact digest trước đó hoặc revert thay đổi cấu hình GitOps. Rollback hạ tầng phức tạp hơn: một thay đổi database schema hoặc dữ liệu có thể không đảo ngược an toàn. Vì vậy, migration cần chiến lược tương thích ngược, backup và kế hoạch phục hồi dữ liệu.
-
-Mỗi bước dài hạn cần có operation ID, trạng thái, idempotency, retry policy và timeout. Nếu người dùng gửi lại yêu cầu sau khi client timeout, hệ thống phải truy vấn operation cũ hoặc dùng idempotency key để tránh tạo tài nguyên trùng.
-
-## Giai đoạn 12: Bàn giao vận hành và vòng đời dịch vụ
-
-Khi dịch vụ đi vào hoạt động, Golden Path cần để lại thông tin đủ cho owner và đội hỗ trợ:
-
-- Service catalog record và owner hiện tại.
-- Repository, pipeline, artifact digest và release history.
-- Tài nguyên hạ tầng và dependency.
-- Endpoint, môi trường, cấu hình runtime và secret reference.
-- Dashboard, SLO, alert và runbook.
-- Lịch backup, retention và hướng dẫn phục hồi.
-- Quy trình thay đổi, phê duyệt, rollback và escalation.
-- Phiên bản template và Golden Path đã dùng.
-
-Service metadata nên là nguồn liên kết giữa các hệ thống. Ví dụ:
-
-~~~yaml
-apiVersion: platform.example/v1
-kind: Service
-metadata:
-  name: order-api
-  owner: team-commerce
-  lifecycle: production
-spec:
-  repository: scm.example/team-commerce/order-api
-  runtime: kubernetes
-  delivery:
-    pipeline: standard-container
-    deployment: gitops
-  operations:
-    tier: standard
-    dashboard: observability.example/services/order-api
-    runbook: docs/runbook.md
-~~~
-
-Đây là metadata minh họa. Catalog cần xác định trường nào do developer khai báo, trường nào do hệ thống đồng bộ và ai có quyền cập nhật. Owner phải được giữ chính xác khi nhóm thay đổi tổ chức hoặc dịch vụ được chuyển giao.
-
-Vòng đời không kết thúc ở lần deploy đầu tiên. Golden Path cần hỗ trợ nâng cấp template, runtime, base image, dependency, module IaC và policy; đồng thời nhắc owner xử lý tài nguyên hết hạn hoặc không còn sử dụng. Khi decommission, cần kiểm tra dependency, backup, retention, DNS, quyền và tài nguyên còn sót trước khi thu hồi.
-
-## Sơ đồ luồng end-to-end
-
-Sơ đồ dưới đây thể hiện các thành phần chính và vòng phản hồi:
+## 2. Sơ đồ kiến trúc và các hợp đồng giữa thành phần
 
 ~~~mermaid
 flowchart TD
-    D[Developer] --> C[IDP service catalog]
-    C --> F[Chọn Golden Path và khai báo service]
-    F --> V[Identity, schema, quota và policy]
-    V --> T[Template tạo repository và metadata]
-    T --> S[Source control]
-    S --> CI[CI: lint, test, scan, build]
-    CI --> G{Quality gates đạt?}
-    G -- Không --> FB[Feedback cho developer]
-    FB --> S
-    G -- Có --> A[Artifact registry: digest, SBOM, signature]
-    F --> I[IaC provisioning]
-    I --> H[Compute, network, storage, database]
-    A --> ST[Staging deployment]
-    H --> ST
-    ST --> Q[Smoke test và readiness checks]
-    Q --> R{Promotion gate đạt?}
-    R -- Không --> FB
-    R -- Có --> P[Production rollout]
-    P --> O[Metrics, logs, traces, alerts]
-    O --> M{SLO và health đạt?}
-    M -- Không --> RB[Rollback hoặc incident workflow]
-    M -- Có --> RUN[Service vận hành]
-    RB --> O
-    RUN --> O
-    O --> IDP[Service catalog và platform feedback]
-    IDP --> C
+    U["Developer"] --> Entry["Portal / CLI / Self-service API"]
+    Entry --> Validate["Authentication + Schema + Policy"]
+    Validate --> Orchestrator["Orchestrator: operation có trạng thái"]
+    Orchestrator --> Scaffold["Scaffolder / Template"]
+    Orchestrator --> Provision["IaC / Resource provider"]
+    Scaffold --> Repo["Repository + Catalog descriptor"]
+    Provision --> Env["Runtime / IAM / Network / Secret references"]
+    Repo --> CI["CI: kiểm tra, test, scan, build"]
+    CI --> Artifact["Artifact registry + metadata"]
+    Artifact --> CD["CD / GitOps: promote, rollout"]
+    Env --> CD
+    CD --> Runtime["Dịch vụ đang chạy"]
+    Runtime --> Obs["Logs / Metrics / Traces / Alerts"]
+    Repo --> Catalog["Service catalog: owner + links"]
+    CD --> Catalog
+    Obs --> Catalog
+    Catalog --> Feedback["Trải nghiệm, phản hồi, cải tiến"]
+    Feedback --> Entry
 ~~~
 
-Luồng này là mô hình khái quát. Một số bước có thể song song, ví dụ tạo repository và cấp môi trường development. Production promotion có thể cần phê duyệt riêng. Điểm quan trọng là mọi bước đều có trạng thái, owner và kết quả có thể truy vết.
+Có ba luồng thông tin cùng tồn tại:
 
-## Ví dụ: tạo và phát hành order-api
+1. **Control plane:** Ai yêu cầu, được phép làm gì, cấp phát tài nguyên nào và tác vụ đang ở trạng thái gì.
+2. **Software delivery:** Commit → test result → artifact → deployment ở một môi trường cụ thể.
+3. **Operations:** Dịch vụ phát ra tín hiệu sức khỏe; alert và telemetry dẫn người vận hành tới log, trace, runbook và thao tác khôi phục.
 
-Một nhóm thương mại điện tử cần một API nội bộ để xử lý đơn hàng. Họ chọn Golden Path “Internal HTTP Service” trong IDP và khai báo:
+Muốn điều tra một lỗi production hiệu quả, hệ thống cần cho phép đi theo cả hai chiều: từ catalog tìm pipeline và dashboard; từ một deployment/sự cố tìm artifact, commit, kết quả test và owner.
 
-- Tên: order-api.
-- Owner: team-commerce.
-- Runtime: container trên Kubernetes.
-- Network: internal, chỉ cho phép các dịch vụ được chỉ định gọi.
-- Database: managed relational.
-- Môi trường: development, staging và production.
-- Dữ liệu: confidential, mã hóa khi lưu trữ và backup theo policy.
-- Quan sát: HTTP metrics, structured logs, traces và dashboard chuẩn.
+### Ma trận trách nhiệm
 
-IDP kiểm tra owner, quyền và quota. Template tạo repository có README, health endpoint, test, pipeline, service metadata, cấu hình deploy và runbook. Developer clone repository, chạy local test rồi tạo pull request. CI chạy lint, unit test, integration test, scan dependency và secret. Khi gate đạt, pipeline tạo container image, gắn digest, SBOM, chữ ký và provenance.
+| Thành phần | Đội nền tảng cung cấp | Đội phát triển chịu trách nhiệm |
+|---|---|---|
+| Portal/CLI/API | Hành trình UX, xác thực, hợp đồng API, trạng thái lỗi | Nhập thông tin đúng, chọn template đáp ứng nhu cầu |
+| Template & catalog | Cấu trúc chuẩn, integration và metadata schema | Mã nghiệp vụ, mô tả, owner, các phụ thuộc thực tế |
+| Môi trường & cấp phát | Runtime, IaC, quota, mạng, quyền, secret integration | Khai báo nhu cầu tài nguyên, phân loại dữ liệu |
+| CI/CD | Pipeline chuẩn, runner, cơ chế phát hành/rollback | Test nghiệp vụ, xem xét thay đổi, quyết định phát hành |
+| Quan sát | Telemetry pipeline, dashboard và alerting platform | Instrumentation nghiệp vụ, SLI/SLO, runbook, phản ứng sự cố |
+| Vòng đời | Version golden path, cải tiến và hỗ trợ | Nâng phiên bản ứng dụng và theo hướng dẫn migration |
 
-Đồng thời, workflow IaC tạo network nội bộ, database và runtime theo profile đã chọn. Sau khi tài nguyên vượt qua kiểm tra cấu hình, IDP công bố logical resource ID và endpoint cần thiết. Pipeline hoặc release workflow cập nhật image digest vào cấu hình staging. GitOps controller đồng bộ workload, sau đó smoke test kiểm tra endpoint, database connection và health.
+Cần quy định rõ ranh giới hỗ trợ. Lỗi platform API cấp namespace thuộc đội nền tảng; bug tính tồn kho thuộc đội dịch vụ. Lỗi có nhiều nguyên nhân phải có quy trình phối hợp, không để nhà phát triển tự dò tìm nhiều nhóm hỗ trợ.
 
-Khi staging đạt tiêu chí, owner mở promotion cho production. Policy kiểm tra approval, artifact signature, security findings và thay đổi hạ tầng. Release dùng chiến lược canary; hệ thống theo dõi error rate, latency và saturation. Nếu các tín hiệu giữ trong ngưỡng, rollout tiếp tục; nếu error rate tăng vượt ngưỡng, rollout dừng và phiên bản trước được khôi phục.
+## 3. Giai đoạn A — Tạo dịch vụ bằng hợp đồng tự phục vụ
 
-Sau phát hành, dashboard và alert được liên kết trong service catalog. Owner nhận runbook và thông tin dependency. Dữ liệu provisioning time, deployment frequency, change failure rate, MTTR và phản hồi developer được dùng để cải thiện Golden Path.
+### 3.1. Xác định input tối thiểu, mặc định hữu ích
 
-## Quy tắc thiết kế để Golden Path có thể duy trì
+Với loại workload HTTP stateless, người dùng có thể khai báo:
 
-**Giữ mặc định an toàn.** Network nội bộ, quyền tối thiểu, secret store, image được kiểm tra, log có cấu trúc và owner rõ ràng nên là baseline cho trường hợp phổ biến.
+~~~yaml
+# Ví dụ manifest ý định, KHÔNG phải schema chuẩn Kubernetes hay Backstage.
+apiVersion: idp.example/v1
+kind: ServiceRequest
+metadata:
+  name: inventory-api
+spec:
+  template: http-api
+  templateVersion: "1.4"
+  owner: team-inventory
+  runtime:
+    type: container
+    language: java
+  environments: [dev, staging, production]
+  resources:
+    profile: small
+  network:
+    exposure: internal
+  data:
+    classification: internal
+  deployment:
+    strategy: rolling
+  observability:
+    profile: standard
+~~~
 
-**Đặt kiểm soát tại đúng bước.** Schema và quota kiểm tra khi tiếp nhận; security scan kiểm tra trước publish; phê duyệt production trước promotion; readiness và SLO kiểm tra sau rollout.
+Manifest là **ý định cần đạt**, không phải toàn bộ chi tiết triển khai. Đội nền tảng ánh xạ profile và chính sách thành namespace, service account, quota, network policy, secret reference, pipeline và dashboard. Người dùng không cần biết tên subnet, node pool hay địa chỉ secret store nếu các giá trị đó thuộc cấu hình nội bộ.
 
-**Tạo artifact một lần.** Cùng artifact digest đi qua các môi trường để bảo đảm phiên bản production chính là phiên bản đã được kiểm tra.
+| Trường | Vì sao cần | Ví dụ kiểm tra |
+|---|---|---|
+| Tên dịch vụ | Định danh nhất quán trong Git, catalog, deployment | Hợp quy ước và không xung đột |
+| Owner | Quy trách nhiệm phát triển và vận hành | Team tồn tại và người yêu cầu có quyền |
+| Template/version | Đảm bảo đầu ra có thể tái lập | Phiên bản còn được hỗ trợ |
+| Runtime | Chọn bộ khung build và môi trường thực thi | Thuộc danh sách runtime được hỗ trợ |
+| Environments | Xác định phạm vi cấp phát | Người dùng có quyền cho từng môi trường |
+| Resource profile | Cấp CPU/memory/quota theo chuẩn | Nằm trong hạn mức team |
+| Exposure & data classification | Chọn policy mạng và dữ liệu | Không tạo endpoint public trái quy định |
 
-**Giữ trạng thái xuyên suốt.** Dùng request ID, service ID, commit, build ID, artifact digest, IaC operation và deployment revision để liên kết sự kiện.
+**Kiểm tra đầu vào càng sớm càng tốt.** Nếu team chưa có quyền hoặc tên dịch vụ đã tồn tại, portal nên thông báo ngay. Không nên khởi chạy provisioning hàng phút rồi mới phát hiện lỗi có thể kiểm tra trước.
 
-**Thiết kế cho lỗi và retry.** Mỗi operation cần timeout, idempotency, retry policy, trạng thái một phần và quy trình compensation phù hợp.
+### 3.2. Trạng thái operation và idempotency
 
-**Cho phép mở rộng có kiểm soát.** Golden Path nên có extension point, profile nâng cao và cơ chế ngoại lệ có owner, lý do, phạm vi và thời hạn.
+Tạo repo, môi trường hay database thường mất nhiều thời gian. API nên trả **mã tác vụ**, rồi cho phép truy vấn tiến độ:
 
-**Version hóa các thành phần.** Template, pipeline, module IaC, policy và schema cần version, changelog, compatibility rule và lộ trình deprecation.
+~~~http
+POST /platform/v1/services
+Idempotency-Key: inventory-team-inventory-001
+Content-Type: application/json
 
-**Đặt observability vào template.** Metric, log, trace, health endpoint, dashboard, alert và runbook cần có ngay khi dịch vụ được tạo.
+{ "name": "inventory-api", "owner": "team-inventory", "template": "http-api" }
 
-**Giữ quyền sở hữu ở nhóm ứng dụng.** Đội nền tảng duy trì con đường và năng lực dùng chung; nhóm ứng dụng sở hữu mã, dữ liệu, SLO và vận hành dịch vụ của mình.
+HTTP/1.1 202 Accepted
+Location: /platform/v1/operations/op-5721
+Content-Type: application/json
 
-## Đo lường hiệu quả của Golden Path
+{ "operationId": "op-5721", "state": "PENDING" }
+~~~
 
-Không nên chỉ đo số lượng repository được tạo. Cần đo cả mức độ sử dụng, chất lượng kỹ thuật và kết quả developer nhận được.
+**Idempotency key** giúp tránh tạo hai dịch vụ khi người dùng gửi lại yêu cầu sau lỗi mạng. API cần xác định phạm vi hiệu lực và quy tắc so sánh payload cho key này. Mỗi operation nên lưu requester, owner, thời điểm, trạng thái từng bước, tài nguyên đã cấp, mã lỗi có thể hành động và liên kết chẩn đoán.
 
-| Nhóm chỉ số | Chỉ số ví dụ | Ý nghĩa |
-| --- | --- | --- |
-| Adoption | Số nhóm và dịch vụ sử dụng Golden Path; tỷ lệ dịch vụ mới đi theo lộ trình | Mức độ chấp nhận |
-| Time to first deploy | Thời gian từ yêu cầu tạo dịch vụ đến lần deploy đầu tiên thành công | Tốc độ bắt đầu |
-| Provisioning | P50/P90 thời gian cấp môi trường và tỷ lệ provisioning thành công | Chất lượng self-service |
-| CI quality | First-pass CI success, thời gian pipeline, tỷ lệ flaky test | Độ tin cậy của kiểm thử |
-| Delivery | Deployment frequency, lead time for changes | Khả năng phát hành |
-| Stability | Change failure rate, rollback rate, MTTR | Độ an toàn và phục hồi |
-| Operations | SLO attainment, alert noise, telemetry coverage | Khả năng vận hành |
-| Security | Tỷ lệ artifact có provenance/signature, policy compliance, thời gian xử lý finding | Mức bảo vệ chuỗi cung ứng |
-| Developer experience | Mức hài lòng, số ticket hỗ trợ, tỷ lệ thao tác thủ công | Mức giảm ma sát |
+~~~mermaid
+stateDiagram-v2
+    [*] --> PENDING
+    PENDING --> VALIDATING
+    VALIDATING --> REJECTED: Không có quyền / sai schema / vi phạm policy
+    VALIDATING --> PROVISIONING: Đầu vào hợp lệ
+    PROVISIONING --> BOOTSTRAPPING: Cấp môi trường xong
+    PROVISIONING --> FAILED: Lỗi cấp phát
+    BOOTSTRAPPING --> READY: Repo và catalog hoàn tất
+    BOOTSTRAPPING --> FAILED: Lỗi bootstrap
+    FAILED --> RETRYING: Lỗi có thể thử lại
+    RETRYING --> PROVISIONING
+    READY --> [*]
+    REJECTED --> [*]
+~~~
 
-Định nghĩa mẫu số và cửa sổ đo cần nhất quán. Ví dụ, deployment frequency phải tính những lần triển khai có tác động đến môi trường nào; change failure rate cần xác định thế nào là deployment gây suy giảm hoặc rollback; MTTR cần thống nhất thời điểm bắt đầu và kết thúc sự cố. Nên phân đoạn theo loại dịch vụ và môi trường để so sánh công bằng.
+Ở đây, **READY** chỉ có nghĩa phần *khởi tạo và cấp môi trường* xong. Nó không bảo đảm phiên bản ứng dụng đã chạy. Nếu UI hứa “dịch vụ đã triển khai”, phải theo dõi thêm **FIRST_DEPLOYMENT_HEALTHY** sau pipeline và smoke test. Việc công bố sai trạng thái làm mất lòng tin của lập trình viên.
 
-Khi một chỉ số xấu đi, cần xem cả hành trình. Pipeline chạy nhanh không bù được thời gian chờ phê duyệt kéo dài. Tạo môi trường nhanh không có ý nghĩa nếu workload thiếu dashboard hoặc không thể rollback. Mục tiêu là rút ngắn thời gian để developer có một dịch vụ hoạt động an toàn và có thể vận hành.
+### 3.3. Sinh repo, catalog và môi trường
 
-## Anti-pattern cần tránh
+Một template có thể tạo:
 
-- **Golden Path chỉ dừng ở template:** tạo repository nhưng bỏ mặc pipeline, hạ tầng, quan sát và vòng đời.
-- **Một luồng áp dụng cho mọi workload:** ép API, worker và batch job dùng cùng cấu hình dù nhu cầu khác nhau.
-- **Pipeline quá phức tạp:** một file pipeline duy nhất chứa logic hạ tầng, phát hành, policy và xử lý sự cố khó bảo trì.
-- **Build lại ở mỗi môi trường:** artifact production không còn giống artifact đã qua test.
-- **Không có readiness gate:** rollout báo thành công dù endpoint hoặc dependency chưa sử dụng được.
-- **Observability là phần bổ sung:** dịch vụ được tạo mà thiếu metric, log, trace, alert hoặc runbook.
-- **Quyền máy quá rộng:** pipeline hoặc controller dùng credential quản trị cho nhiều môi trường.
-- **Không có owner:** catalog không biết ai chịu trách nhiệm khi dịch vụ lỗi hoặc cần thu hồi.
-- **Tự động hóa thiếu khả năng phục hồi:** retry tạo tài nguyên trùng hoặc hủy operation để lại tài nguyên mồ côi.
-- **Không nâng cấp template:** dịch vụ cũ tiếp tục dùng base image, dependency hoặc policy đã lỗi thời.
-- **Đo adoption thay cho kết quả:** số lượng dịch vụ tăng nhưng time to first deploy, failure rate hoặc developer satisfaction không cải thiện.
+~~~text
+inventory-api/
+├── src/
+│   ├── main/
+│   └── test/
+├── deploy/
+│   ├── base/
+│   └── overlays/
+│       ├── dev/
+│       ├── staging/
+│       └── production/
+├── .ci/
+│   └── pipeline.yml
+├── catalog-info.yaml
+├── Dockerfile
+├── README.md
+└── docs/
+    ├── runbook.md
+    └── service-contract.md
+~~~
 
-## Lộ trình xây dựng Golden Path
+Cấu trúc thực tế có thể khác. Điều quan trọng là **mã mẫu, test, pipeline, manifest, owner và hướng dẫn vận hành** có vị trí rõ ràng. Đội nền tảng cần định kỳ kiểm thử template bằng cách tạo dịch vụ mới, build và triển khai thử đến khi health check hoạt động.
 
-Đội nền tảng nên bắt đầu với một loại dịch vụ phổ biến và một nhóm ứng dụng sẵn sàng thử nghiệm.
+**Service catalog** nên chứa tên, mô tả, owner, repository, pipeline, environment, artifact/deployment, dashboard, runbook và dependency. Metadata sở hữu có thể nằm trong descriptor version-controlled; trạng thái runtime phải được đồng bộ từ nguồn thực tế thay vì nhập tay và sớm lỗi thời.
 
-1. **Nghiên cứu hành trình hiện tại:** tìm điểm chờ, thao tác lặp, lỗi và yêu cầu vận hành của nhóm ứng dụng.
-2. **Chọn phạm vi pilot:** xác định workload, môi trường, dependency và kết quả cần đạt.
-3. **Định nghĩa hợp đồng:** metadata, profile, policy, đầu vào, đầu ra và điều kiện Ready.
-4. **Tạo template tối thiểu hoàn chỉnh:** repository, test, pipeline, artifact, cấu hình triển khai và quan sát.
-5. **Tích hợp cấp phát:** dùng module IaC và provider adapter đã được kiểm thử.
-6. **Thiết lập release gate:** promotion, approval, rollout, health check và rollback.
-7. **Chạy thử với developer:** quan sát thao tác, thu thập phản hồi và đo time to first deploy.
-8. **Cải thiện và công bố:** sửa lỗi, viết tài liệu, công bố version và hỗ trợ migration.
-9. **Mở rộng theo nhu cầu:** thêm Golden Path cho workload khác khi có bằng chứng về nhu cầu và năng lực vận hành.
+**Provisioning** nên dùng IaC/controller/provider API có quản lý trạng thái để tạo namespace, quyền IAM, quota, network và secret reference. Không trả plaintext password, token hoặc private key trong kết quả của API tạo dịch vụ. Hệ thống nên hỗ trợ retry an toàn, phát hiện drift và thu hồi tài nguyên theo vòng đời khi dịch vụ ngừng hoạt động.
 
-Golden Path cần có owner sản phẩm và nhịp phát hành. Đội nền tảng nên theo dõi lỗi template, tỷ lệ bỏ dở, thời gian tạo dịch vụ, số lần cần hỗ trợ và phản hồi người dùng. Một lộ trình ít được dùng hoặc liên tục tạo ticket có thể cần thiết kế lại thay vì tiếp tục thêm tính năng.
+### 3.4. Mô tả output để nhà phát triển tự xác minh
 
-## Checklist đánh giá một Golden Path
+Một operation thành công có thể cung cấp dữ liệu dạng:
 
-Trước khi công bố, hãy kiểm tra:
+~~~json
+{
+  "service": "inventory-api",
+  "owner": "team-inventory",
+  "operationId": "op-5721",
+  "provisioningState": "READY",
+  "firstDeploymentState": "PENDING",
+  "links": {
+    "repository": "https://git.example/org/inventory-api",
+    "catalog": "https://portal.example/catalog/inventory-api",
+    "pipeline": "https://ci.example/projects/inventory-api",
+    "environment": "https://portal.example/environments/inventory-api/dev",
+    "dashboard": "https://observe.example/d/inventory-api"
+  }
+}
+~~~
 
-1. Developer có tìm thấy và hiểu đúng trường hợp sử dụng của Golden Path không?
-2. Form có thu thập đủ owner, môi trường, dữ liệu, network và nhu cầu tài nguyên không?
-3. Repository có thể build và chạy local theo hướng dẫn không?
-4. CI có test, quality gate và security scan phù hợp không?
-5. Artifact có định danh bất biến, SBOM/provenance và chữ ký theo policy không?
-6. IaC có plan, quyền giới hạn, state và xử lý lỗi một phần không?
-7. Staging có tiêu chí smoke test và readiness rõ ràng không?
-8. Production có approval, rollout strategy, health gate và rollback không?
-9. Dịch vụ có metric, log, trace, dashboard, alert và runbook không?
-10. Service catalog có owner, dependency, endpoint và liên kết đến công cụ vận hành không?
-11. Có cách nâng cấp template, runtime, module và policy không?
-12. Có chỉ số để đo time to first deploy, reliability, adoption và developer experience không?
+Các URL có đuôi **example** là minh họa. Với tài nguyên chưa sẵn sàng, link có thể dẫn tới tiến độ hoặc mô tả phần đang chờ. Không báo “hoàn tất” khi còn bước quan trọng đang thất bại.
+
+## 4. Giai đoạn B — Thiết kế kiểm thử và quality gates
+
+Golden path phải khởi tạo pipeline có các kiểm tra mặc định và cho phép đội dịch vụ bổ sung kiểm thử nghiệp vụ. Hai yêu cầu cần cân bằng là **phản hồi nhanh cho người viết mã** và **đủ bằng chứng an toàn trước khi phát hành**.
+
+### 4.1. Các lớp kiểm thử
+
+| Lớp | Vị trí trong luồng | Mục đích | Ghi chú |
+|---|---|---|---|
+| Format/lint/static analysis | Pull request, commit | Phát hiện lỗi hiển nhiên nhanh | Phản hồi vị trí và cách sửa cụ thể |
+| Unit tests | Pull request, commit | Kiểm tra logic trong đơn vị nhỏ | Chạy độc lập, ổn định |
+| Contract/component tests | CI hoặc môi trường tạm | Phát hiện thay đổi API/phụ thuộc không tương thích | Định nghĩa hợp đồng giữa consumer/provider |
+| Integration tests | CI có dependency hoặc staging | Kiểm tra database, queue, API thật | Dùng dữ liệu test cô lập |
+| Security & supply-chain | CI, trước release | Secret, dependency, image, policy và provenance | Ngưỡng chặn theo rủi ro và quy định |
+| Smoke/health tests | Ngay sau deploy | Xác nhận dịch vụ thực sự khởi chạy và phục vụ | Ít case trọng yếu, thời gian ngắn |
+| End-to-end tests | Staging/môi trường tương đương | Kiểm tra nghiệp vụ xuyên nhiều dịch vụ | Giảm test dễ flake, quản lý test data |
+| Load/resilience tests | Theo kế hoạch hoặc trước thay đổi lớn | Kiểm tra tải, độ bền và hành vi lỗi | Cần baseline và giới hạn chi phí |
+
+Không phải tất cả loại test đều phải chạy và chặn mọi commit. Các kiểm tra nhanh nên ở luồng phản hồi sớm; bài test dài có thể chạy định kỳ hoặc trước phát hành trọng yếu. Tuy nhiên, đường lên production phải có bằng chứng đủ theo mức rủi ro dịch vụ.
+
+### 4.2. Pipeline mang theo từ template
+
+Đây là **pseudo-YAML mô tả ý định**; không phải cấu hình chạy trực tiếp của một nhà cung cấp CI:
+
+~~~yaml
+pipeline:
+  triggers: [pull_request, merge_to_main]
+  stages:
+    - name: validate
+      tasks: [format, lint, unit_test, contract_test]
+    - name: security
+      tasks: [secret_scan, dependency_scan, policy_check]
+    - name: build
+      tasks: [build_image, generate_sbom, record_provenance]
+      produces: immutable_artifact
+    - name: integrate
+      tasks: [integration_test]
+    - name: publish
+      onlyWhen: main_and_required_checks_pass
+      tasks: [push_artifact, publish_build_metadata]
+    - name: deploy_dev
+      onlyWhen: publish_success
+      tasks: [deploy_by_digest, wait_for_readiness, smoke_test]
+    - name: notify
+      tasks: [update_catalog, publish_links_and_status]
+~~~
+
+Một build/release record nên liên kết **commit SHA, build ID, template version, test reports, artifact digest, các kiểm tra bảo mật và người/automation khởi chạy**. Dùng artifact bất biến, chẳng hạn một container image theo digest. Artifact đã được kiểm thử ở staging nên là **đúng artifact được promote lên production**, thay vì build lại với phụ thuộc hoặc môi trường khác.
+
+### 4.3. Quality gate phải minh bạch
+
+Một gate cần trả lời: điều kiện nào bắt buộc, bằng chứng nằm đâu, ai chịu trách nhiệm và làm gì khi vi phạm. Ví dụ:
+
+- Unit tests và các kiểm tra quan trọng bắt buộc pass trước merge.
+- Scan không phát hiện secret trong repository; sự cố liên quan secret phải xử lý theo quy trình.
+- Artifact được tạo bởi pipeline tin cậy và có định danh rõ ràng.
+- Manifest đáp ứng giới hạn quyền, network và cấu hình runtime theo policy.
+- Production chỉ nhận release có bằng chứng và phê duyệt theo mức rủi ro.
+
+Có thể cần cơ chế ngoại lệ có người quyết định và lưu audit để xử lý false positive, legacy constraint hoặc tình huống khẩn cấp. Không nên coi mọi cảnh báo từ công cụ quét là lỗi tuyệt đối mà không đánh giá mức nghiêm trọng và tác động.
+
+## 5. Giai đoạn C — Triển khai có kiểm soát và có đường khôi phục
+
+### 5.1. Phân biệt build, release, deploy và rollout
+
+- **Build** biến source code thành artifact, ví dụ image hoặc package.
+- **Release** quyết định artifact/phiên bản nào đủ điều kiện đưa tới môi trường hoặc người dùng.
+- **Deploy** đưa artifact và cấu hình vào runtime cụ thể.
+- **Rollout** mở rộng dần mức phục vụ của phiên bản mới; có thể tiến hành theo đợt hoặc theo tỷ lệ traffic.
+
+Trong luồng tốt, mỗi bước tạo ra bằng chứng truy vết, nhưng không mặc định xảy ra ngay cùng một thời điểm. Đặc biệt, quyết định release production có thể đòi hỏi điều kiện bổ sung dù artifact đã build thành công.
+
+### 5.2. Promote qua các môi trường
+
+~~~mermaid
+flowchart LR
+    Commit["Commit / Pull request"] --> CI["CI + policy checks"]
+    CI --> Artifact["Artifact bất biến"]
+    Artifact --> Dev["Deploy dev + smoke test"]
+    Dev --> Staging["Promote staging + integration tests"]
+    Staging --> Gate{"Đủ điều kiện production?"}
+    Gate -- "Chưa" --> Fix["Sửa lỗi / bổ sung bằng chứng"]
+    Fix --> Commit
+    Gate -- "Đủ" --> Rollout["Rollout production"]
+    Rollout --> Verify{"Health / SLI đạt?"}
+    Verify -- "Đạt" --> Record["Ghi nhận release"]
+    Verify -- "Không" --> Recover["Dừng rollout / rollback / xử lý sự cố"]
+~~~
+
+Mỗi môi trường thường khác nhau về quyền, quota, dữ liệu và guardrails:
+
+| Môi trường | Mục tiêu | Kiểm tra chủ yếu | Quyết định chuyển bước |
+|---|---|---|---|
+| Dev | Phản hồi nhanh cho người viết mã | Health, smoke, integration cơ bản | Tự động nếu đủ điều kiện |
+| Staging | Kiểm chứng tích hợp, tương thích và vận hành | E2E, policy, khả năng rollback, kiểm thử theo rủi ro | Dựa vào bằng chứng của release |
+| Production | Phục vụ người dùng thật với kiểm soát rủi ro | Readiness, từng bước rollout, telemetry và SLO | Chính sách triển khai và xác minh sau deploy |
+
+**Điểm quan trọng:** phát hành cùng **digest artifact** qua các môi trường để giữ tính nhất quán. Cấu hình môi trường có thể khác, nhưng mọi khác biệt nên được khai báo, truy vết và kiểm tra.
+
+### 5.3. Chọn mô hình triển khai
+
+Hai cách triển khai phổ biến:
+
+| Cách thực hiện | Dòng thao tác | Điểm mạnh | Điều cần kiểm soát |
+|---|---|---|---|
+| CD trực tiếp | Pipeline gọi API của deployer/runtime để cập nhật workload | Tận dụng hệ thống triển khai đã có | Quyền của pipeline, khả năng audit và drift |
+| GitOps | Pipeline cập nhật cấu hình mong muốn trong Git; controller đồng bộ runtime | Lịch sử thay đổi và reconciliation dễ quan sát | Đồng bộ trạng thái thực tế, quyền cập nhật Git và bảo vệ branch |
+
+Golden path có thể chọn một mô hình phù hợp theo môi trường. Tiêu chí chung là **trạng thái mong muốn rõ ràng, triển khai lặp lại được, audit và rollback có kế hoạch**.
+
+### 5.4. Chiến lược rollout
+
+**Rolling update:** thay dần instance cũ bằng instance mới. Phù hợp với nhiều API stateless, nhưng yêu cầu readiness chính xác và tương thích giữa phiên bản cũ/mới trong thời gian chuyển tiếp.
+
+**Blue/green:** duy trì hai nhóm runtime rồi chuyển traffic. Hữu ích khi cần chuyển đổi nhanh nhưng đòi hỏi tài nguyên và hiểu rõ vấn đề dữ liệu/chia sẻ trạng thái.
+
+**Canary:** gửi một phần request đến phiên bản mới, so sánh tín hiệu trước khi mở rộng. Cần phân tích theo phiên bản, đủ lưu lượng đo và điều kiện dừng rollout tin cậy.
+
+Bất kể cách triển khai:
+
+1. Kiểm tra artifact sẽ chạy có đúng digest được phê duyệt.
+2. Chờ trạng thái readiness với timeout phù hợp.
+3. Chạy smoke test cho đường nghiệp vụ quan trọng.
+4. Theo dõi tỷ lệ lỗi, độ trễ, sự bão hòa và tín hiệu nghiệp vụ cần thiết.
+5. Dừng hoặc lùi rollout khi ngưỡng rủi ro đã định bị vi phạm.
+6. Ghi deployment ID, artifact/commit, môi trường, thời điểm và kết quả.
+
+**Rollback mã ứng dụng không tự động hoàn tác dữ liệu.** Với migration database, cần thiết kế tương thích tiến/lùi hoặc theo chuỗi *expand → migrate → contract*: bổ sung cấu trúc mới, hỗ trợ song song phiên bản cũ/mới, chuyển dữ liệu an toàn rồi mới loại bỏ phần cũ. Backup/restore là một bài toán khôi phục riêng, có thể mất dữ liệu nếu áp dụng thiếu đánh giá.
+
+### 5.5. Điều kiện xác nhận deploy thành công
+
+Một job nói “đã áp manifest” chưa chứng minh dịch vụ hoạt động. Trạng thái **HEALTHY** nên dựa trên:
+
+- Artifact đã chỉ định thực sự có mặt trên runtime.
+- Số instance/replica sẵn sàng đạt yêu cầu trong thời gian giới hạn.
+- Health và smoke test có kết quả chấp nhận được.
+- Không có dấu hiệu bất thường đáng kể trong khoảng kiểm tra sau deploy.
+- Lịch sử rollout và catalog cập nhật đúng bản phát hành thực tế.
+
+Nếu telemetry đang gián đoạn, hệ thống phải nhận biết **độ tin cậy thấp của kết quả kiểm tra**. Có thể dừng rollout, sử dụng kiểm tra thay thế hoặc yêu cầu người vận hành quyết định theo policy; không giả định “không có metric lỗi” nghĩa là “không có lỗi”.
+
+## 6. Giai đoạn D — Quan sát dịch vụ từ lúc đầu
+
+**Observability** là khả năng suy ra và điều tra trạng thái bên trong hệ thống thông qua tín hiệu nó phát ra. Template và runtime nên trang bị các tín hiệu cốt lõi ngay từ lần deploy đầu tiên, đồng thời cho phép đội dịch vụ bổ sung chỉ số nghiệp vụ.
+
+### 6.1. Tối thiểu cần quan sát điều gì?
+
+| Tín hiệu | Ví dụ inventory-api | Khi dùng |
+|---|---|---|
+| **Logs** | Lỗi truy vấn tồn kho, timeout phụ thuộc, thay đổi trạng thái | Điều tra nguyên nhân của sự kiện cụ thể |
+| **Metrics** | Request rate, error rate, latency histogram, CPU, memory | Nhìn xu hướng, dashboard, alert |
+| **Traces** | HTTP request → inventory-api → database hoặc downstream API | Tìm nút thắt độ trễ và lỗi xuyên dịch vụ |
+| **Health/synthetic checks** | Readiness, request thử chức năng chính | Xác minh ứng dụng phục vụ được |
+| **Deployment events** | Thời điểm rollout, môi trường, artifact và commit | Liên hệ thay đổi với biến động hệ thống |
+| **SLI/SLO** | Tỷ lệ request thành công, độ trễ theo mục tiêu | Theo dõi độ tin cậy từ góc nhìn người dùng |
+| **Alert + runbook** | Tỷ lệ lỗi tăng kéo dài, queue lag hay tài nguyên bão hòa | Chủ sở hữu biết cần làm gì khi phát sinh vấn đề |
+
+Với HTTP API, bốn **golden signals** thường được xem xét là **latency**, **traffic**, **errors** và **saturation**. Với worker hoặc batch job, tín hiệu hữu ích có thể là số message chờ, thời gian xử lý, retry, dead-letter count hoặc độ trễ hoàn tất job.
+
+### 6.2. Chuẩn metadata để nối các hệ thống
+
+Một khó khăn thực tế: pipeline biết commit, registry biết image digest, runtime biết pod, còn dashboard chỉ biết một tên ứng dụng khác. Golden path nên thống nhất các trường định danh:
+
+| Trường | Nguồn và nơi sử dụng | Mục đích |
+|---|---|---|
+| **service.name** | Catalog, deployment, telemetry | Ghép tín hiệu theo một định danh dịch vụ |
+| **environment** | Deployment, telemetry, portal | Phân biệt dev, staging, production |
+| **service.version** | Artifact, runtime, dashboard | Biết lỗi thuộc bản phát hành nào |
+| **commit.sha** | CI, artifact metadata, deployment event | Truy ngược tới source code |
+| **artifact.digest** | Registry, release và runtime | Xác nhận đúng artifact đang chạy |
+| **deployment.id** | CD, dashboard annotation | Liên kết sự cố với lần deploy |
+| **owner** | Catalog, alert routing | Xác định người/nhóm chịu trách nhiệm |
+| **trace_id** | Trace, logs liên quan | Điều tra một request xuyên thành phần |
+
+Tên thuộc tính cụ thể có thể được ánh xạ theo semantic conventions mà hệ telemetry của tổ chức sử dụng. Giữ định danh ổn định qua các công cụ quan trọng hơn việc áp cùng một tên field cho mọi sản phẩm.
+
+**Quy tắc dữ liệu:** không ghi secret, access token hoặc dữ liệu cá nhân nhạy cảm vào logs/traces. Không đưa định danh không giới hạn như user ID, order ID, request ID vào label metric có cardinality rất cao; dùng trace/log với phân quyền, sampling và retention thích hợp để điều tra chi tiết.
+
+### 6.3. Tích hợp instrumentation trong template
+
+Template có thể gắn SDK/agent hoặc cấu hình tự động thu thập telemetry. Ví dụ **manifest ý định**, không phải file cấu hình thực thi của một OpenTelemetry SDK/Collector:
+
+~~~yaml
+telemetry:
+  serviceName: inventory-api
+  environment: staging
+  resourceAttributes:
+    service.version: "1.8.2"
+    team: team-inventory
+  signals:
+    traces: enabled
+    metrics: enabled
+    logs: enabled
+  export:
+    via: platform-collector
+~~~
+
+Ở runtime thật, platform sẽ ánh xạ các giá trị cần thiết sang cơ chế tích hợp cụ thể và quản lý endpoint, certificate/quyền truy cập bằng cấu hình an toàn.
+
+Log có cấu trúc giúp truy vấn và liên kết với trace:
+
+~~~json
+{
+  "timestamp": "2026-12-01T08:30:12Z",
+  "severity": "ERROR",
+  "service": "inventory-api",
+  "environment": "staging",
+  "version": "1.8.2",
+  "trace_id": "52a1e3d43ad24da0bc2827072a4c4b19",
+  "event": "inventory_lookup_failed",
+  "dependency": "inventory-db",
+  "error_type": "timeout"
+}
+~~~
+
+**Template nên có instrumented health và dashboard mẫu**; đội dịch vụ vẫn phải thêm tín hiệu nghiệp vụ để phát hiện lỗi “HTTP 200 nhưng kết quả kinh doanh sai”.
+
+### 6.4. SLI, SLO và cảnh báo
+
+**SLI (Service Level Indicator)** là phép đo chất lượng cụ thể. **SLO (Service Level Objective)** là mức mục tiêu trong khoảng thời gian xác định.
+
+Ví dụ minh họa với inventory-api:
+
+~~~text
+Availability SLI =
+    số request hợp lệ có kết quả thành công
+    / tổng số request hợp lệ
+
+Latency SLI =
+    số request hợp lệ hoàn tất dưới ngưỡng độ trễ
+    / tổng số request hợp lệ
+
+SLO availability, ví dụ giả định:
+    ít nhất 99,9% request hợp lệ thành công trong 30 ngày
+~~~
+
+Phải định nghĩa rõ request nào được tính, trạng thái nào là thành công, phạm vi người dùng, trường hợp loại trừ và nguồn đo. Con số **99,9% chỉ là ví dụ**, không phải ngưỡng chung cho mọi loại dịch vụ.
+
+Alert nên kích hoạt khi có vấn đề cần hành động, có owner và runbook. Ví dụ cảnh báo burn rate error budget hoặc tỷ lệ lỗi tăng bền vững có thể hữu ích hơn việc gửi hàng chục thông báo mỗi lần một instance khởi động lại. Cần tránh cảnh báo gây nhiễu.
+
+### 6.5. Dashboard nối thẳng với hoạt động triển khai
+
+Dashboard mặc định nên hiển thị:
+
+- Traffic, error rate, latency, saturation và trạng thái các dependency quan trọng.
+- Phiên bản đang chạy và mốc deployment/rollback dưới dạng annotation.
+- SLO/SLI và cảnh báo đang hoạt động, có người nhận.
+- Nút/đường liên kết lọc logs và traces theo service, environment, version, thời gian.
+- Runbook và thông tin team chịu trách nhiệm.
+
+Ví dụ: sau deploy, p95 latency tăng. Developer mở catalog → dashboard production → mốc deploy → trace của phiên bản mới → nhận ra truy vấn database chậm → rollback hoặc triển khai sửa lỗi theo chính sách. Đây là điểm chứng minh việc liên kết **deploy** với **observe** tạo ra giá trị thực tế.
+
+## 7. Một hành trình cụ thể với inventory-api
+
+| Bước | Hành động của developer | Hành động của nền tảng | Bằng chứng thành công |
+|---|---|---|---|
+| 1. Chọn golden path | Chọn template HTTP API, nhập tên và owner | Hiển thị phạm vi, chi phí/quota khi có, policy áp dụng | Input hợp lệ và có bản xem trước |
+| 2. Khởi tạo | Xác nhận yêu cầu | API xác thực và tạo operation; scaffolder sinh repo | Repo và catalog entry đã liên kết |
+| 3. Cấp môi trường | Theo dõi trạng thái | IaC/controller cấp quyền, quota, secret reference | Môi trường ready và có audit record |
+| 4. Viết code | Tạo endpoint nghiệp vụ, unit tests | CI cung cấp runner, tiêu chuẩn test và scan | Pull request qua kiểm tra |
+| 5. Build | Merge khi đủ điều kiện | CI build, sinh artifact, ghi commit/digest | Artifact bất biến được công bố |
+| 6. Deploy dev | Xem kết quả và sửa lỗi nếu có | CD deploy, kiểm tra readiness/smoke | Endpoint hoạt động, deployment healthy |
+| 7. Promote staging | Xác nhận integration test và thay đổi hợp đồng | Đưa **cùng artifact** lên staging | Test và release record |
+| 8. Production | Thực hiện trách nhiệm phê duyệt khi cần | Policy gate, rollout, giám sát, rollback | Phiên bản đúng, SLI và health đạt |
+| 9. Vận hành | Xem dashboard, xử lý cảnh báo | Telemetry và alert routing | Có thông tin để điều tra |
+| 10. Cải tiến | Góp ý bước vướng mắc | Đo hoàn tất và nâng version lộ trình | Golden path cải tiến có kiểm chứng |
+
+### Ví dụ API nghiệp vụ
+
+Nhóm thêm endpoint tra cứu:
+
+~~~http
+GET /api/inventory/SKU-1001
+Accept: application/json
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{ "sku": "SKU-1001", "available": 42 }
+~~~
+
+Kiểm thử tự động nên xác minh ít nhất: response đúng hợp đồng, mã SKU không tồn tại được xử lý rõ, lỗi dependency không làm hỏng toàn hệ thống và log không chứa dữ liệu nhạy cảm. Sau deploy, smoke test thực hiện request an toàn với dữ liệu thử và ghi liên kết tới trace của lần kiểm tra đó.
+
+### Những liên kết người dùng nhận được
+
+Khi mọi bước đầu tiên hoàn tất, portal/catalog nên có một trang nơi developer tìm thấy:
+
+- Repository và commit hiện hành.
+- Các job CI, test report, policy gate và image digest.
+- Deployment ID, môi trường, trạng thái rollout và version.
+- Endpoint, logs, dashboard, traces, alerts và runbook.
+- Owner dịch vụ, kênh hỗ trợ, các tài nguyên phụ thuộc.
+- Lịch sử thay đổi, liên kết rollback và cách xin mở rộng tài nguyên.
+
+Không nên yêu cầu developer ghi nhớ một danh sách URL rời rạc. Catalog là điểm định tuyến tới các hệ thống nguồn có dữ liệu đáng tin.
+
+## 8. Thiết kế đường lỗi từ đầu
+
+Đường chuẩn đáng tin phải có hành vi có chủ đích khi thất bại, kể cả thất bại một phần.
+
+| Tình huống | Nền tảng cần làm | Người dùng cần biết |
+|---|---|---|
+| Tên dịch vụ trùng | Từ chối trước khi cấp tài nguyên | Tên trùng với entry nào và cách đổi |
+| Thiếu quyền/team owner không hợp lệ | Nêu policy và quyền bị thiếu | Cách được cấp quyền hoặc chọn đúng owner |
+| Không đủ quota | Dừng có kiểm soát, không tạo resource thừa | Mức quota, profile khác hoặc kênh xin mở rộng |
+| Gửi request tạo hai lần | Dùng idempotency key, kiểm tra payload | Trạng thái của operation đã tồn tại |
+| Repo tạo xong nhưng IaC lỗi | Lưu trạng thái từng bước và tài nguyên đã tạo | Bước lỗi, khả năng retry và hỗ trợ |
+| CI test hoặc scan fail | Không publish release thiếu điều kiện | Link test report, hướng sửa, ngoại lệ nếu được phép |
+| Deploy timeout/không ready | Không xác nhận healthy, ghi sự kiện lỗi | Logs/sự kiện và điều kiện rollback |
+| Canary gây lỗi | Dừng tăng traffic, rollback khi cần | Phạm vi ảnh hưởng, phiên bản trước, owner |
+| Telemetry mất dữ liệu | Báo độ tin cậy kiểm tra thấp | Kiểm tra thay thế và trạng thái hệ quan sát |
+| Migration dữ liệu không tương thích | Không tự rollback schema tùy tiện | Kế hoạch migration, backup/restore và người quyết định |
+
+### Sáu nguyên tắc phục hồi
+
+1. **Idempotency:** retry cùng một yêu cầu không tạo tài nguyên trùng ngoài ý muốn.
+2. **Bounded retries:** có backoff và giới hạn số lần; chỉ retry lỗi có khả năng phục hồi.
+3. **Bù trừ có phân loại:** có thể dọn tài nguyên thử không có dữ liệu theo policy; dữ liệu cần xem xét trước khi xóa.
+4. **Trạng thái chi tiết:** mỗi bước có thời điểm, kết quả, mã lỗi, nguyên nhân có thể hành động.
+5. **Không làm lộ bí mật:** logs của pipeline/provisioner ẩn dữ liệu nhạy cảm, tài khoản máy có quyền tối thiểu.
+6. **Can thiệp con người khi cần:** thao tác hủy dữ liệu, đảo migration hoặc xử lý production không thể thực hiện mù quáng.
+
+## 9. Chính sách bảo vệ tại từng điểm của hành trình
+
+| Thời điểm | Guardrails cần xem xét |
+|---|---|
+| Khai báo dịch vụ | Owner hợp lệ, authorization, phân loại dữ liệu, naming, quota |
+| Khởi tạo repository | Branch protection, cấu hình an toàn, không nhúng secret, template version |
+| CI và đóng gói | Test, scan, policy, artifact origin và định danh bản build |
+| Provisioning | IaC policy, IAM ít quyền, network, resource limits, audit |
+| Promote/production | Artifact đủ bằng chứng, phê duyệt theo rủi ro, quyền deploy |
+| Rollout | Readiness, giới hạn tác động, quan sát SLI, đường rollback |
+| Vận hành | Alert owner, quyền xem telemetry, retention, bảo vệ dữ liệu |
+| Ngừng dịch vụ | Thu hồi quyền, backup/retention và dọn tài nguyên có kiểm soát |
+
+Nên phân biệt **mặc định khuyến nghị**, **cảnh báo chấp nhận được với điều kiện**, và **quy tắc bắt buộc**. Chính sách được áp ở nhiều lớp: kiểm tra đầu vào giúp phản hồi sớm; kiểm tra lúc cấp tài nguyên và triển khai giúp ngăn thay đổi không phù hợp; audit giúp truy vết.
+
+## 10. Đo end-to-end thay vì chỉ đếm số repo đã tạo
+
+IDP là sản phẩm nội bộ, nên đội nền tảng phải đo cả **khả năng hoàn tất nhiệm vụ** và **chất lượng trải nghiệm**.
+
+| Chỉ số | Định nghĩa thực hành | Dùng để |
+|---|---|---|
+| Time to first healthy deployment | Từ yêu cầu tạo dịch vụ hợp lệ tới deployment đầu tiên đạt DoD và health/smoke | Phát hiện bước chờ và ma sát |
+| Self-service completion rate | Yêu cầu hợp lệ hoàn tất không cần ticket thủ công / tổng yêu cầu hợp lệ | Đánh giá năng lực tự phục vụ |
+| Thất bại theo giai đoạn | Tỷ lệ operation lỗi ở bootstrap, provisioning, test, deploy, observe | Ưu tiên sửa nguyên nhân lặp lại |
+| Pipeline feedback time | Từ commit/PR đến kết quả kiểm tra cần thiết đầu tiên | Cải thiện tốc độ vòng phản hồi |
+| Deployment reliability | Tỷ lệ rollout thành công và thời gian khôi phục khi lỗi | Cải thiện guardrail và khả năng rollback |
+| Golden-path adoption | Tỷ lệ use case thuộc phạm vi hỗ trợ dùng lộ trình chuẩn | Kiểm tra đường chuẩn có hấp dẫn và đủ tính năng |
+| Developer satisfaction | Khảo sát và phỏng vấn về khả năng tìm, dùng, debug, hỗ trợ | Điều chỉnh trải nghiệm như một sản phẩm |
+
+Để số liệu có ý nghĩa, hãy định nghĩa **start = yêu cầu hợp lệ được nhận**, **end = deploy đầu tiên đạt health check theo DoD**. Phân biệt request bị hủy, policy reject, lỗi nền tảng và lỗi ứng dụng. Theo dõi cả trung vị và phân vị cao (chẳng hạn p90) để nhận ra những hành trình mất thời gian bất thường.
+
+Nhóm chỉ số DORA có thể hỗ trợ đánh giá năng lực phân phối phần mềm rộng hơn, nhưng các thay đổi về deployment frequency, lead time, change failure hoặc recovery time còn chịu ảnh hưởng từ quy trình và đặc điểm đội sản phẩm; không nên quy toàn bộ cho golden path.
+
+### Vòng phản hồi
+
+1. Xem bước nào người dùng bỏ dở, phải mở ticket hoặc retry nhiều lần.
+2. Đối chiếu telemetry của nền tảng với phản hồi từ developer.
+3. Phân nhóm nguyên nhân: UX/tài liệu, template, quota/policy, CI, provisioning, observability.
+4. Sửa theo mức ảnh hưởng, đưa vào backlog và phát hành phiên bản có ghi chú thay đổi.
+5. Dùng dịch vụ mẫu để kiểm chứng lại hành trình, theo dõi các chỉ số trước/sau.
+
+Đội nền tảng cần quản lý version và migration path của template: một template mới **không tự động cập nhật các repository đã sinh trước đây**. Phải có cơ chế nâng cấp và thời gian hỗ trợ hợp lý.
+
+## 11. Lộ trình triển khai theo độ trưởng thành
+
+| Mốc | Phạm vi thực hiện | Tiêu chí đạt |
+|---|---|---|
+| **MVP từ đầu đến cuối** | Một template HTTP API, repo, dev environment, CI, first deploy, log link | Developer thực đi hết luồng; có thể xác minh thành công/lỗi |
+| **Tăng độ tin cậy** | Idempotency, policy, operation status, retries, catalog, dashboard | Tỷ lệ hoàn tất tăng, ticket hỗ trợ giảm |
+| **Sẵn sàng production** | Promotion artifact bất biến, rollout có kiểm soát, alert/runbook và phân vai | Diễn tập rollback và ứng cứu được |
+| **Mở rộng use case** | Worker, database/queue, nhiều runtime, template version/migration | Mỗi golden path mới có owner, DoD và chỉ số riêng |
+
+Không cần xây mọi tích hợp từ ngày đầu, nhưng **MVP phải chạy hết một vòng nhỏ**: tạo → test → deploy → quan sát → xử lý lỗi phổ biến. Sau đó mới mở rộng số loại dịch vụ và độ phức tạp.
+
+## 12. Checklist nghiệm thu và bài tập
+
+### Checklist cho luồng tạo dịch vụ hoàn chỉnh
+
+- [ ] Golden path ghi rõ đối tượng, use case, phạm vi hỗ trợ và cơ chế ngoại lệ.
+- [ ] Portal/API có input contract, authorization, policy check và thông báo lỗi dễ hiểu.
+- [ ] Provisioning có operation ID, idempotency, trạng thái từng bước, audit và retry có kiểm soát.
+- [ ] Template tạo repo build được, có test, pipeline, descriptor catalog và tài liệu.
+- [ ] Catalog có owner và liên kết Git, CI, môi trường, deployment, dashboard, runbook.
+- [ ] Provisioning cấp quyền, quota, network và secret reference an toàn.
+- [ ] CI chạy quality gates, cung cấp test report và tạo artifact bất biến có metadata.
+- [ ] Môi trường tiếp theo dùng đúng artifact đã được xác minh.
+- [ ] CD kiểm tra readiness/smoke và có phương án rollout/rollback theo rủi ro.
+- [ ] Có kế hoạch tương thích dữ liệu khi deployment kèm migration.
+- [ ] Logs, metrics, traces và deployment events đủ metadata để truy vết.
+- [ ] Có owner của alert, SLI/SLO phù hợp, dashboard và runbook.
+- [ ] Đã diễn tập ít nhất các tình huống: trùng request, thiếu quota, CI fail và deploy không ready.
+- [ ] Có DoD và đo thời gian từ yêu cầu tới first healthy deployment.
+- [ ] Golden path có owner sản phẩm, kênh hỗ trợ, version, changelog và kế hoạch cải tiến.
+
+### Bài tập thiết kế
+
+Hãy áp dụng cùng quy trình cho **notification-worker** nhận message từ hàng đợi và gửi thông báo. Hãy trả lời:
+
+1. API tạo dịch vụ cần những đầu vào nào về queue, quyền, owner, môi trường, resource profile và phân loại dữ liệu?
+2. Template nên sinh những test gì để kiểm tra xử lý lặp, retry và dead-letter?
+3. Dịch vụ không phục vụ HTTP request của người dùng thì **first healthy deployment** cần được xác minh bằng những tín hiệu nào?
+4. Thay vì HTTP latency, dashboard nên hiển thị queue lag, processing duration, retry rate và dead-letter count ra sao?
+5. Nếu phiên bản mới làm số message bị retry tăng nhanh, pipeline, alert, dashboard và runbook phối hợp thế nào để dừng rollout và khôi phục?
+6. Làm sao đo số lần developer phải nhờ người hỗ trợ trong hành trình đầu tiên?
+
+**Tiêu chí đạt:** bản thiết kế cho thấy được đầu vào → provisioning → test → artifact → deploy → quan sát → xử lý lỗi; có owner và bằng chứng xác minh tại các điểm chuyển bước.
 
 ## Kết luận
 
-Golden Path biến quy trình tạo, kiểm thử, triển khai và quan sát dịch vụ thành một hành trình self-service có chuẩn và có thể lặp lại. Developer bắt đầu từ catalog, khai báo nhu cầu, nhận repository và cấu hình ban đầu, phát triển mã, chạy CI, tạo artifact bất biến, cấp hạ tầng, triển khai qua staging và production, rồi quan sát dịch vụ bằng metric, log, trace, dashboard và alert.
+Thiết kế golden path là thiết kế một **hành trình làm việc đầy đủ, lặp lại được và có thể hỗ trợ** cho lập trình viên trên Internal Developer Platform. Dòng công việc phải nối service catalog, template, self-service API, cấp tài nguyên, CI/CD, chính sách bảo vệ và quan sát thành một hệ thống nhất quán. Mỗi giai đoạn đều cần điều kiện thành công, đường lỗi và bằng chứng kiểm tra; mỗi deployment cần truy vết tới artifact/commit; telemetry cần giúp xác định ảnh hưởng release và hướng dẫn khôi phục. Khi đội nền tảng đo được việc người dùng thực sự tạo, kiểm thử, triển khai và vận hành dịch vụ dễ dàng hơn, golden path mới tạo ra giá trị như một sản phẩm nội bộ.
 
-Một Golden Path hoàn chỉnh kết nối công cụ chuyên biệt bằng hợp đồng và trạng thái có thể truy vết; đặt policy và kiểm tra chất lượng ở đúng giai đoạn; cung cấp cơ chế rollout, rollback và phục hồi; đồng thời giữ owner dịch vụ và đội nền tảng cùng chịu trách nhiệm cho trải nghiệm. Khi được đo lường và cải tiến liên tục, Golden Path giúp developer đưa dịch vụ vào vận hành nhanh hơn mà vẫn duy trì chất lượng, bảo mật và khả năng hỗ trợ lâu dài.
+

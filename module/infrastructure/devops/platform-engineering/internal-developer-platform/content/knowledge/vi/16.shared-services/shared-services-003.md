@@ -1,503 +1,1654 @@
 # Cấp danh tính, kết nối và quyền sử dụng tài nguyên cho ứng dụng
 
-Ứng dụng trong một tổ chức hiếm khi hoạt động độc lập. Một API có thể cần gọi dịch vụ thanh toán, đọc database, ghi message vào queue, lấy secret, tải artifact hoặc gửi telemetry tới nền tảng quan sát. Để những tương tác này hoạt động an toàn, mỗi ứng dụng cần danh tính có thể xác minh, đường kết nối phù hợp và quyền truy cập được giới hạn theo mục đích.
+> **Chương:** Dịch vụ phụ trợ  
+> **Bối cảnh:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM — thiết kế Internal Developer Platform (IDP) như một sản phẩm nội bộ để lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua golden path; tích hợp service catalog, template, self-service API, guardrail, vận hành và đo trải nghiệm nhà phát triển.  
+> **Trọng tâm:** Cấp đúng danh tính workload, thiết lập kết nối và quyền tối thiểu cho ứng dụng sử dụng database, cache, hàng đợi, object storage và các dịch vụ phụ trợ khác; quản lý quyền đó an toàn suốt vòng đời tài nguyên.
 
-Internal Developer Platform (IDP) có thể cung cấp các năng lực này dưới dạng dịch vụ phụ trợ dùng chung. Thay vì để mỗi nhóm tự tạo tài khoản kỹ thuật, quản lý key, mở firewall và cấu hình quyền theo cách riêng, đội nền tảng cung cấp các API, workflow và thành phần đã được chuẩn hóa. Nhóm phát triển khai báo ứng dụng cần kết nối tới đâu và thực hiện hành động gì; IDP xác minh owner, môi trường, policy và cấp các liên kết hoặc quyền cần thiết.
+## Mục tiêu học tập
 
-Trong `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, cấp danh tính, kết nối và quyền sử dụng tài nguyên là ba trách nhiệm liên quan nhưng khác nhau. Danh tính trả lời ứng dụng là ai; kết nối xác định ứng dụng có thể giao tiếp với thành phần nào; authorization xác định ứng dụng được phép làm gì trên thành phần đó. Kết hợp ba lớp giúp nền tảng hỗ trợ service-to-service communication mà không phát tán bí mật dùng chung hoặc mở quyền quá rộng.
+Sau khi hoàn thành bài này, bạn có thể:
 
-## 1. Ba năng lực nền tảng cần cung cấp
+1. Phân biệt **xác thực (authentication)**, **phân quyền (authorization)**, **quyền mạng (network connectivity)** và **service binding**, không coi các khái niệm này có thể thay thế nhau.
+2. Tách danh tính **developer**, **IDP control plane**, **workflow provisioning**, **workload runtime** và **resource provider**; xác định đúng trust boundary.
+3. Thiết kế danh tính cho workload theo nguyên tắc least privilege, identity federation, token ngắn hạn và ràng buộc rõ với application/service owner.
+4. Định nghĩa hợp đồng self-service để một ứng dụng yêu cầu quyền sử dụng database/cache/queue/bucket mà không phải xin credential quản trị hoặc tự cấu hình mạng bằng tay.
+5. Thực thi chính sách theo subject, action, resource, environment, team, phân loại dữ liệu và scope; phân biệt default, hạn mức, policy denial và yêu cầu ngoài phạm vi hỗ trợ.
+6. Thiết kế các bước cấp binding qua IAM, network, DNS/TLS, secret/identity reference và kiểm tra kết nối thực đến trạng thái READY.
+7. Áp dụng các mẫu hình phù hợp trên Kubernetes và cloud mà không gắn cứng ứng dụng vào một provider hoặc giả định mọi hệ thống hỗ trợ cùng cơ chế IAM.
+8. Quản lý rotation, refresh token, thu hồi quyền, đổi owner, nâng cấp, migration, break-glass và xóa tài nguyên theo audit và vòng đời.
+9. Xử lý lỗi một phần, timeout, IAM propagation, idempotency, reconciliation và tránh cấp trùng quyền.
+10. Đo thời gian đến kết nối thành công, tỷ lệ self-service, lỗi IAM/network và các guardrail về rò rỉ credential, quyền thừa và tài nguyên không có owner.
 
-### 1.1. Danh tính workload
+## 1. Bài toán: tài nguyên đã tạo nhưng ứng dụng chưa thể dùng
 
-Danh tính workload (workload identity) là danh tính được gán cho một ứng dụng, job hoặc tiến trình tự động. Danh tính này giúp hệ thống khác xác minh caller mà không phải dựa vào tên máy, địa chỉ IP hoặc một mật khẩu được chia sẻ.
+Giả sử một lập trình viên tạo service **order-api** qua software template của IDP. Golden path cấp PostgreSQL để lưu đơn hàng, cache để giảm độ trễ, queue để gửi email và bucket private để lưu hóa đơn.
 
-Một workload identity nên gắn với các thuộc tính ổn định như service ID, môi trường, namespace, workload hoặc pipeline. Ví dụ, `invoice-api` trong production và `invoice-api` trong staging cần có danh tính phân biệt để quyền staging không tự động áp dụng cho production.
+Provisioning trả rằng cả bốn resource đã tồn tại. Tuy vậy, order-api vẫn thất bại:
 
-### 1.2. Kết nối giữa các dịch vụ
+- Database có endpoint nhưng workload không có tài khoản/role hoặc không vào được mạng private.
+- Cache yêu cầu TLS/authentication, trong khi ứng dụng đang dùng endpoint hoặc credential sai.
+- Queue tồn tại nhưng producer chưa được cấp quyền publish; consumer bị thiếu quyền receive/ack.
+- Bucket private nhưng role gắn vào ứng dụng chưa được phép ghi đúng prefix.
+- Credential được gửi qua chat để “sửa nhanh”, gây rủi ro lâu dài.
+- IAM policy đã cập nhật nhưng token cũ hoặc connection pool chưa nhận quyền mới.
+- Catalog ghi service đã READY trong khi không có kiểm tra truy cập từ đúng identity ứng dụng.
 
-Kết nối (connectivity) xác định đường giao tiếp giữa consumer và provider. Nó bao gồm discovery, DNS hoặc endpoint, routing, network policy, TLS, service mesh hoặc API gateway tùy kiến trúc.
+Đây không chỉ là lỗi cấu hình đơn lẻ. Nó cho thấy năng lực **cấp tài nguyên** và năng lực **cấp quyền sử dụng tài nguyên** là hai phần khác nhau của sản phẩm nền tảng.
 
-Có đường mạng tới một endpoint không có nghĩa ứng dụng được phép sử dụng API hoặc dữ liệu phía sau. Network connectivity là một lớp kiểm soát; xác thực và authorization ở lớp ứng dụng vẫn cần được thực hiện.
+**Kết quả đúng của golden path:** Ứng dụng có thể truy cập **chính xác tài nguyên được phép**, với **quyền cần thiết**, qua **đường kết nối được kiểm soát**, có **bằng chứng trạng thái** và một **vòng đời thu hồi** rõ ràng.
 
-### 1.3. Quyền sử dụng tài nguyên
+### 1.1. Điều kiện cần để ứng dụng dùng được resource
 
-Quyền tài nguyên (resource authorization) xác định workload được phép thực hiện hành động nào trên database, object storage, queue, cloud API hoặc dịch vụ khác. Quyền nên được cấp theo resource, action, environment và thời hạn cần thiết.
+Một access path chỉ thực sự sử dụng được khi đồng thời đáp ứng:
 
-Ví dụ, `invoice-api` có thể được phép đọc và ghi schema hóa đơn trong database production, nhưng không được quản trị toàn bộ database instance hoặc đọc schema của dịch vụ khác. Một worker có thể được phép consume từ queue cụ thể nhưng không có quyền tạo hoặc xóa mọi queue trong broker.
+| Lớp | Câu hỏi | Ví dụ |
+| --- | --- | --- |
+| **Identity** | Hệ thống có nhận biết đúng workload không? | order-api có danh tính workload riêng |
+| **Trust** | Bên cấp quyền có tin nguồn danh tính và các claim không? | Issuer, subject, audience được kiểm tra |
+| **Authorization** | Workload được làm hành động gì trên resource nào? | Chỉ đọc/ghi schema của order-api |
+| **Connectivity** | Workload có đường mạng tới endpoint không? | Private DNS, route, egress/network policy |
+| **Transport** | Kết nối có được bảo vệ và xác minh server không? | TLS, certificate chain, hostname verification |
+| **Binding/configuration** | Ứng dụng biết resource reference/endpoint và cách lấy credential hợp lệ không? | Workload identity + endpoint reference |
+| **Readiness** | Đã kiểm tra bằng đúng ngữ cảnh hay chỉ thấy provider available? | Probe tối thiểu qua app identity |
+| **Lifecycle** | Khi đổi quyền/xóa app, access có được cập nhật và thu hồi không? | Reconcile IAM, revoke, remove binding |
 
-Ba năng lực thường được điều phối cùng nhau trong một workflow nhưng cần có nguồn dữ liệu, policy và audit riêng. Tách chúng giúp điều tra lỗi và giới hạn quyền chính xác hơn.
+Có network access **không có nghĩa** có quyền truy cập dữ liệu. Có IAM permission **không có nghĩa** DNS/route/TLS hoạt động. Và có cả hai vẫn chưa chứng minh SDK/driver ứng dụng dùng được cơ chế xác thực tương ứng.
 
-## 2. Vì sao nên cung cấp dưới dạng dịch vụ phụ trợ dùng chung?
+### 1.2. Ba lớp không được đánh đồng
 
-Nếu mỗi nhóm tự xây dựng identity, kết nối và cấp quyền, tổ chức thường gặp nhiều biến thể khó quản lý: service account dùng chung, token dài hạn, firewall rule không có owner, quyền database rộng, certificate hết hạn và không có quy trình thu hồi thống nhất.
+- **Authentication (Authn):** Xác nhận ai đang gọi; ví dụ token chứng minh danh tính của service account.
+- **Authorization (Authz):** Quyết định danh tính đã xác thực có được thực hiện hành động trên resource trong ngữ cảnh nhất định không.
+- **Connectivity:** Có thể đi tới endpoint qua mạng và thiết lập transport phù hợp.
 
-Dịch vụ phụ trợ dùng chung (shared platform services) tạo ra một cách tiếp cận nhất quán:
+Service binding liên kết các lớp trên với một **consumer/application** cụ thể, không chỉ lưu một chuỗi kết nối.
 
-- Một quy trình đăng ký service và workload identity có định danh ổn định.
-- Một nơi quản lý trust, certificate, token và secret theo policy.
-- Một cách khai báo quan hệ consumer-provider và yêu cầu kết nối.
-- Một cơ chế cấp quyền tài nguyên dựa trên role hoặc policy được kiểm soát.
-- Một workflow cấp, gia hạn, thu hồi và kiểm tra trạng thái.
-- Một mô hình audit liên kết yêu cầu với danh tính và hành động thực tế.
-- Một catalog giúp người dùng khám phá dịch vụ, endpoint, owner và điều kiện sử dụng.
+## 2. Danh tính con người và danh tính máy phải tách biệt
 
-Lợi ích không chỉ là giảm thao tác. Nền tảng có thể áp dụng tiêu chuẩn bảo mật nhất quán, phát hiện quyền dư thừa, giảm thời gian onboarding và hỗ trợ thay đổi credential hoặc endpoint mà không yêu cầu từng nhóm tự thiết kế lại.
+Một lập trình viên có quyền tạo database **không đồng nghĩa** mọi ứng dụng của họ được quyền quản trị database đó.
 
-Shared service cũng tạo ra trách nhiệm vận hành tập trung. Đội nền tảng phải duy trì độ sẵn sàng, khả năng mở rộng, backward compatibility, quy trình hỗ trợ và cách xử lý khi thành phần phụ trợ gặp sự cố.
+Các chủ thể cần phân biệt:
 
-## 3. Mô hình danh tính cho ứng dụng
+| Principal/Actor | Việc được phép | Việc không nên mặc định |
+| --- | --- | --- |
+| **Developer / human user** | Gửi self-service request trong quyền team | Nhận database admin password để dùng khi runtime |
+| **IDP API/control plane** | Xác thực request, kiểm tra policy, điều phối quy trình | Được truy cập mọi dữ liệu nghiệp vụ |
+| **Provisioning automation identity** | Tạo/đổi resource trong phạm vi đã phê duyệt | Dùng trực tiếp làm identity của ứng dụng |
+| **Application workload identity** | Connect/read/write/publish theo binding | Create IAM roles, xóa mọi resource, cấp quyền cho app khác |
+| **Operations/on-call identity** | Diagnose/restore theo quyền, audit và tình huống | Truy cập dữ liệu tùy ý ngoài phạm vi công việc |
+| **Resource provider identity/service** | Thực thi API/quản lý tài nguyên theo dịch vụ | Bỏ qua tenant isolation hoặc audit |
 
-### 3.1. Phân biệt service identity và user identity
+### 2.1. Tách control plane và data plane
 
-User identity đại diện cho một con người. Service identity hoặc workload identity đại diện cho một ứng dụng hay tiến trình tự động. Không nên dùng danh tính cá nhân của người tạo dịch vụ làm danh tính runtime cho ứng dụng.
+**Control plane** quyết định ai được cấp tài nguyên và tạo binding; **data plane** là nơi ứng dụng dùng resource trong runtime.
 
-Nếu `invoice-api` sử dụng token của một nhân viên để gọi database, quyền của ứng dụng sẽ phụ thuộc vào vòng đời tài khoản cá nhân đó. Khi nhân viên chuyển nhóm hoặc rời tổ chức, ứng dụng có thể mất quyền hoặc tiếp tục sử dụng một credential không phù hợp. Workload identity tách vòng đời của ứng dụng khỏi vòng đời nhân sự.
+~~~mermaid
+flowchart TB
+    Dev["Developer SSO identity"] --> Portal["Portal / CLI / API"]
+    Portal --> Policy["Authn/Authz, offering scope, policy"]
+    Policy --> Workflow["IDP provisioning workflow"]
+    Workflow --> Admin["Scoped provisioning identity"]
+    Admin --> Provider["Provider APIs + resource IAM"]
 
-### 3.2. Định danh ổn định
+    App["order-api workload identity"] --> Token["Federated identity / token broker"]
+    Token --> Access["Short-lived scoped credential or direct identity"]
+    Access --> Network["Private DNS / route / TLS"]
+    Network --> Resource["DB / Cache / Queue / Bucket"]
+    Provider --> Resource
+    Workflow --> Binding["Service binding + catalog reference"]
+    Binding -. "References and scope" .-> App
+~~~
 
-Một workload identity nên được liên kết với các định danh được quản lý:
+Không nên đặt runtime của order-api phụ thuộc trực tiếp vào việc IDP portal đang online. IDP cần quản lý **cấp quyền và vòng đời**, còn khi ứng dụng chạy, đường nhận token/kết nối phải dựa trên những hệ thống danh tính và provider đáp ứng độ tin cậy đã cam kết.
 
-- `service_id`: dịch vụ trong service catalog.
-- `environment_id`: môi trường mà workload đang chạy.
-- `workload_id`: deployment, job hoặc component cụ thể nếu cần phân biệt.
-- `namespace` hoặc project: phạm vi chạy trong nền tảng.
-- `owner_team`: nhóm chịu trách nhiệm.
-- `issuer` và `subject`: thông tin danh tính do hệ thống tin cậy phát hành.
+### 2.2. Confused deputy: nguy cơ dùng quyền nền tảng thay người khác
+
+Một service IDP có quyền tạo IAM policy cho nhiều team. Nếu API chỉ tin tham số ownerTeam do client gửi, developer của team A có thể thử yêu cầu cấp quyền cho workload của team B.
+
+Để ngăn kiểu lạm dụng **confused deputy**:
+
+1. Xác thực actor từ nguồn đáng tin (SSO/token), không tin tên team tự nhập.
+2. Xác minh actor được phép quản lý application/owner theo registry.
+3. Kiểm tra requester, target workload, target resource và action cùng một lần.
+4. Giới hạn quyền automation của IDP, không cấp quyền quản trị toàn tổ chức nếu không cần.
+5. Ràng buộc request ID, policy version, owner và approval.
+6. Kiểm tra lại tại điểm thực thi IAM/provider; không dựa duy nhất vào frontend.
 
-Không nên dùng IP address hoặc hostname làm định danh chính vì chúng có thể thay đổi khi scale, reschedule hoặc chuyển vùng. Các thuộc tính runtime có thể được dùng làm điều kiện xác minh, nhưng cần liên kết với service và environment ID ổn định.
+## 3. Nguyên tắc thiết kế danh tính workload
 
-### 3.3. Một dịch vụ có thể có nhiều identity
+Một identity nên đại diện cho **một ứng dụng hoặc một workload có trách nhiệm xác định**, không đại diện mơ hồ cho toàn bộ nhóm hay toàn namespace.
 
-Một ứng dụng có thể gồm API server, worker, migration job và scheduled task. Nếu các thành phần có nhu cầu truy cập khác nhau, nên cấp identity riêng cho từng workload class. API server có thể cần đọc/ghi database; migration job có thể cần quyền thay đổi schema trong một cửa sổ triển khai; worker chỉ cần consume một queue.
+### 3.1. Tiêu chí của identity tốt
+
+- **Duy nhất trong phạm vi đáng tin:** phân biệt order-api dev với order-api production.
+- **Có owner:** liên kết service catalog/application team và điểm liên hệ.
+- **Có audience/scope:** credential chỉ có ý nghĩa với hệ thống đích được phép.
+- **Ngắn hạn khi có thể:** giảm thời gian khai thác khi token bị lộ.
+- **Có thể thu hồi/rotate:** khi app bị xâm phạm hoặc dịch vụ retired.
+- **Có bằng chứng:** ai tạo binding, policy nào và quyền nào được cấp.
+- **Có giới hạn môi trường:** tránh dùng identity dev để truy cập resource production.
+- **Không chứa thông tin nhạy cảm không cần thiết** trong tên/claims được phát tán.
 
-Tách identity giúp giảm blast radius khi một thành phần bị xâm nhập và cho phép thu hồi quyền của một workload mà không ảnh hưởng toàn bộ dịch vụ.
+### 3.2. Ba cách phổ biến để chứng minh workload identity
 
-## 4. Cấp workload identity
+| Cách | Ý tưởng | Ưu điểm | Lưu ý |
+| --- | --- | --- | --- |
+| **Static credential được quản lý** | Secret/password/API key lưu trong secret manager, được workload lấy qua cơ chế được phép | Phù hợp hệ thống cũ chưa hỗ trợ federation | Rotation, scope, lifetime và rủi ro lộ secret |
+| **Workload identity federation** | Workload trình token từ issuer đáng tin; bên nhận/STS đổi lấy quyền hoặc credential ngắn hạn | Tránh lưu access key lâu dài, ràng buộc claims | Trust policy, issuer, audience, subject và refresh |
+| **Platform-native identity** | Runtime/provider cấp danh tính theo service/workload | Tích hợp tốt và có thể tránh quản lý password | Vendor/runtime-specific, không áp dụng cho mọi resource |
 
-IDP có thể cung cấp một workflow để đăng ký và cấp identity cho ứng dụng. Quy trình nên bắt đầu từ service catalog và môi trường, sau đó tạo liên kết với hệ thống identity provider hoặc runtime platform.
+Không phải database hoặc cache nào cũng xác thực trực tiếp bằng token OIDC/IAM. Một mô hình federation có thể dùng để **truy cập secret manager**, sau đó lấy credential database xoay vòng. Cần công bố cơ chế thực tế thay vì gọi chung mọi trường hợp là “passwordless”.
 
-Một luồng điển hình:
+### 3.3. Đặt identity theo workload thay vì dùng chung
 
-1. Nhóm chọn service và environment đã đăng ký trong catalog.
-2. Người yêu cầu xác thực và chứng minh quyền quản lý dịch vụ.
-3. IDP xác minh owner, namespace, workload type và policy.
-4. Hệ thống tạo hoặc liên kết workload identity với service ID và environment ID.
-5. Runtime platform nhận cấu hình để workload chứng minh danh tính.
-6. Resource policy được gắn với identity hoặc role tương ứng.
-7. Catalog ghi nhận identity, owner, phạm vi và trạng thái.
-8. Audit lưu yêu cầu, quyết định và kết quả cấp phát.
+Ví dụ cách đặt tên logic:
+
+| Workload | Environment | Logical identity |
+| --- | --- | --- |
+| order-api | dev | workload/team-orders/order-api/dev |
+| order-worker | dev | workload/team-orders/order-worker/dev |
+| order-api | production | workload/team-orders/order-api/production |
+| billing-job | production | workload/team-billing/billing-job/production |
+
+order-api có thể cần quyền đọc/ghi đơn hàng, trong khi order-worker chỉ cần nhận queue và gửi email. Nếu cả hai dùng chung một role quyền cao, sự cố ở worker có thể lan sang dữ liệu đơn hàng.
+
+**Không nên dùng account mặc định toàn namespace cho mọi workload** chỉ vì dễ cấu hình. Một namespace có thể chứa workload với quyền và mức rủi ro khác nhau.
+
+## 4. Federation và token ngắn hạn
+
+Với một hệ thống federation, bên cung cấp danh tính ban đầu (issuer) xác nhận workload; bên được tin cậy kiểm tra token/claims trước khi cấp quyền đến resource.
+
+### 4.1. Các khái niệm cốt lõi
+
+- **Issuer (iss):** hệ thống phát hành token đáng tin.
+- **Subject (sub):** danh tính workload được khẳng định.
+- **Audience (aud):** token dành cho bên nhận nào, tránh sử dụng token sai mục đích.
+- **Issued at / expiry:** thời điểm phát và hết hạn.
+- **Signature and key rotation:** xác minh token không bị sửa và khóa còn hợp lệ.
+- **Trust policy:** bên nhận chỉ chấp nhận issuer/subject/audience/claim combinations đã cho phép.
+- **Role/policy binding:** mapping workload identity đến quyền sử dụng tài nguyên.
+- **STS hoặc token exchange:** cơ chế cấp credential khác dựa trên chứng cứ danh tính, khi provider hỗ trợ.
+
+**Token hợp lệ về chữ ký chưa đủ.** Nếu token của workload A có thể dùng để nhận quyền của workload B vì trust policy khớp quá rộng, hệ thống vẫn không an toàn.
+
+### 4.2. Sơ đồ trao đổi danh tính
+
+~~~mermaid
+sequenceDiagram
+    participant App as Workload order-api
+    participant Iss as Trusted workload issuer
+    participant Broker as Federation / STS
+    participant IAM as IAM policy
+    participant DB as Data resource
+    App->>Iss: Yêu cầu chứng thực workload
+    Iss-->>App: Token ngắn hạn với iss/sub/aud/exp
+    App->>Broker: Trình token đúng audience
+    Broker->>IAM: Xác minh issuer, subject, audience, role trust
+    alt Trust và quyền hợp lệ
+      IAM-->>Broker: Allow scoped role
+      Broker-->>App: Credential có thời hạn
+      App->>DB: TLS + authenticate + authorized action
+      DB-->>App: Response theo quyền resource
+    else Không hợp lệ
+      IAM-->>Broker: Deny
+      Broker-->>App: Refuse + audit
+    end
+~~~
+
+Sơ đồ mang tính khái niệm: một số provider hợp nhất các bước thành API riêng; một số resource vẫn cần database user hoặc secret do chính sách engine quản lý. Không áp một sequence duy nhất lên mọi công nghệ.
+
+### 4.3. Sai cấu hình trust thường gặp
+
+| Sai sót | Hệ quả | Cách kiểm soát |
+| --- | --- | --- |
+| Chấp nhận mọi subject của issuer | Workload khác có thể mạo nhận role quá rộng | Match subject cụ thể, namespace/service account và môi trường |
+| Không kiểm tra audience | Token cho dịch vụ khác có thể bị dùng sai | Audience ràng buộc với bên nhận |
+| Token có lifetime dài | Tăng thời gian lạm dụng khi lộ | Short-lived token, rotate, renew |
+| Trust dùng chung dev/prod | Dev có khả năng chạm production | Boundary theo account/project, identity và policy |
+| Cấp role admin thay vì action cụ thể | Blast radius lớn khi app bị xâm phạm | Least privilege theo resource/action |
+| Không kiểm tra nguồn token qua TLS/chữ ký | Giả mạo identity | Trust anchor, JWKS/certificate và cấu hình xác minh |
+| Không ghi audit đổi policy | Khó truy trách nhiệm | Versioned policy, actor và change event |
+
+### 4.4. Refresh và token expiration là một phần của reliability
+
+Khi token hết hạn, application SDK/sidecar phải có đường refresh phù hợp với runtime. Nếu không, mọi app có thể mất quyền sau một giờ dù resource vẫn healthy.
+
+Cần thiết kế:
+
+1. Credential lifetime và thời gian làm mới trước expiry.
+2. Cách SDK lấy credential mới không phải restart toàn bộ ứng dụng khi không cần.
+3. Retry/backoff hợp lý khi issuer hoặc STS tạm gián đoạn.
+4. Clock skew và kiểm tra thời gian token.
+5. Revocation/trust change và các token còn hiệu lực.
+6. Connection pool đã mở có cần reconnect khi credential hoặc role đổi không.
+7. Telemetry phân biệt lỗi token expired, permission denied và network timeout.
+
+Không tăng token lifetime vô hạn chỉ để che vấn đề refresh.
+
+## 5. Kubernetes ServiceAccount và runtime identity
+
+Trên Kubernetes, **ServiceAccount** là danh tính ở cấp Kubernetes API cho workload/pod. Cloud workload identity hoặc service-to-resource authentication có thể dựa trên ServiceAccount cùng token/binding bổ sung, tùy runtime và provider.
+
+### 5.1. Không nhầm ServiceAccount với quyền cloud
+
+Khai báo ServiceAccount **không tự cấp quyền tới PostgreSQL, queue hoặc bucket**. Quyền cloud/provider phụ thuộc federation/trust mapping hoặc cơ chế identity tương ứng; quyền database còn phụ thuộc chính hệ thống dữ liệu.
+
+~~~yaml
+# Kubernetes manifest minh họa, chưa chứa cấu hình provider federation.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: order-api
+  namespace: team-orders-dev
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-api
+  namespace: team-orders-dev
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: order-api
+  template:
+    metadata:
+      labels:
+        app: order-api
+    spec:
+      serviceAccountName: order-api
+      containers:
+        - name: app
+          image: registry.example.org/orders/order-api:sample
+          env:
+            - name: DB_ENDPOINT_REF
+              value: "internal/db-orders-dev"
+~~~
+
+Ví dụ cố ý tắt auto-mount token Kubernetes vì ứng dụng ở cấu hình này chưa cần gọi Kubernetes API. **Nếu dùng cloud identity federation dựa trên token ServiceAccount, phải có cơ chế cấp projected token đúng audience được kiểm soát**; không thể vừa tắt mọi token vừa giả định SDK cloud vẫn dùng được. Chính xác cần cấu hình gì phụ thuộc cluster/provider.
+
+### 5.2. Projected token theo audience
+
+Một thiết kế workload identity có thể sử dụng token dự kiến cho một service account và **audience riêng**. Token nên:
+
+- Được cấp cho đúng workload/pod theo cơ chế runtime.
+- Có lifetime ngắn và cách refresh.
+- Không đi vào image hoặc Git repository.
+- Chỉ được bên nhận tin khi trust claims đúng.
+- Được mount/truy cập theo phạm vi cần thiết.
+- Không dùng một bearer token có audience rộng cho nhiều service không liên quan.
+
+Ví dụ minh họa nguyên tắc projected token trong Pod (không phải cấu hình hoàn chỉnh của một cloud integration):
+
+~~~yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: order-api-identity-demo
+  namespace: team-orders-dev
+spec:
+  serviceAccountName: order-api
+  automountServiceAccountToken: false
+  containers:
+    - name: app
+      image: registry.example.org/orders/order-api:sample
+      volumeMounts:
+        - name: workload-token
+          mountPath: /var/run/workload-identity
+          readOnly: true
+  volumes:
+    - name: workload-token
+      projected:
+        sources:
+          - serviceAccountToken:
+              path: token
+              audience: "resource-federation.example.org"
+              expirationSeconds: 3600
+~~~
+
+Đây là cú pháp minh họa một token do Kubernetes cấp; cần cấu hình trust phía nhận, quyền resource và SDK/token exchange tương ứng. Không nên sao chép vào production mà không kiểm tra threat model và yêu cầu của provider.
+
+### 5.3. Phân biệt Kubernetes RBAC và dữ liệu ứng dụng
+
+- **Kubernetes RBAC:** quyết định pod/controller có thể gọi các hành động lên Kubernetes API như xem/configure resource nào.
+- **Cloud IAM:** quyết định danh tính có thể dùng cloud API/resource nào.
+- **Database grants:** quyết định connect, query, update/schema operation ở database.
+- **NetworkPolicy/CNI:** quyết định những luồng mạng nào được phép (khi nền tảng mạng có thực thi tương ứng).
+- **Application authorization:** quyết định người dùng nghiệp vụ nào được truy xuất một đơn hàng/hóa đơn.
+
+Một RoleBinding Kubernetes cho quyền đọc Pod **không tự tạo** quyền SQL SELECT hay ghi object. Ngược lại, workload có SQL privileges vẫn không nhất thiết cần quyền gọi Kubernetes API.
+
+## 6. Resource identity và quyền theo hành động
+
+Một binding tốt phải xác định được bộ:
+
+\[
+\text{Allow} = f(\text{subject}, \text{action}, \text{resource}, \text{context}, \text{policy})
+\]
+
+Trong đó:
+
+- **Subject:** identity của workload hoặc caller.
+- **Action:** connect, select, insert, publish, consume, read object, delete object...
+- **Resource:** database/schema/table, queue, topic, bucket/prefix, cache namespace...
+- **Context:** environment, region, service/team ownership, data classification, TTL, network profile.
+- **Policy:** quy tắc đang có hiệu lực, bao gồm hard guardrail và ngoại lệ được phép.
+
+### 6.1. RBAC và ABAC trong IDP
+
+**RBAC (Role-Based Access Control)** gom quyền theo role, ví dụ db-reader/db-writer hoặc queue-producer/consumer.
+
+**ABAC (Attribute-Based Access Control)** xét thuộc tính identity, resource và context, ví dụ ownerTeam khớp với resource, environment=dev, dataClass được phép.
+
+Thực tế nhiều hệ thống kết hợp cả hai:
+
+1. Developer có role được tạo resource ở environment nhất định.
+2. IDP kiểm tra ownerTeam và entitlement.
+3. Workload nhận một role quyền cụ thể trên đúng resource.
+4. Provider/database dùng IAM, ACL hoặc grants để thực thi.
+5. Hệ thống lưu approval và thời hạn khi quyền nhạy cảm.
+
+### 6.2. Ma trận hành động minh họa
+
+| Resource | Consumer identity | Quyền cần thiết | Quyền không mặc định |
+| --- | --- | --- | --- |
+| PostgreSQL orders | order-api | Connect, đọc/ghi schema ứng dụng | SUPERUSER, CREATE ROLE, DROP DATABASE |
+| PostgreSQL orders | reporting-job | Connect, SELECT vào bảng/role được cấp | INSERT/UPDATE vào nghiệp vụ |
+| Cache product | product-api | Đọc/ghi key-space đã phân | Quản trị cluster, flush all |
+| Queue email | order-api | Publish vào email-job queue | Consume/ack và quản trị mọi queue |
+| Queue email | email-worker | Receive/ack của email-job queue | Publish topic khác hoặc xóa broker |
+| Object invoices | invoice-service | Write/read prefix thuộc service | List/modify mọi bucket trong account |
+| Object invoices | audit-reader | Read object thuộc scope audit | Write/delete, đổi encryption policy |
+
+Đừng buộc ứng dụng có quyền quản trị để tự tạo schema hoặc queue khi runtime không cần. Nếu migration thực sự đòi quyền cao hơn, có thể tạo **identity migration riêng** trong CI/CD và thu hồi sau công việc hoặc giới hạn nó theo schema và approval.
+
+## 7. Cấp quyền không chỉ là kiểm tra người tạo resource
+
+Giả sử developer của team-orders tạo PostgreSQL instance. Việc tạo thành công không tự đồng nghĩa order-api được phép đọc dữ liệu. Cần ba hành động có trách nhiệm riêng:
+
+1. **Create instance:** Actor có quyền tạo resource trong offering.
+2. **Create binding:** Actor/automation có quyền gắn workload thuộc owner/team hợp lệ với instance.
+3. **Use instance:** Runtime workload có identity được provider/database xác thực và được cấp hành động đúng.
+
+Tách các bước giúp chặn tình huống một developer có quyền tạo instance nhưng cố gắng ràng buộc workload khác hoặc gắn quyền production vượt scope.
+
+### 7.1. Precondition cho việc tạo binding
+
+Trước khi cấp một binding:
+
+- Resource tồn tại và thuộc offering/environment cho phép.
+- Consumer service đã đăng ký và owner đáng tin.
+- Người yêu cầu được quyền thao tác trên cả consumer và resource, hoặc có approval hợp lệ.
+- Workload identity được xác minh là thuộc service/environment.
+- Requested permissions nằm trong danh sách action được offering hỗ trợ.
+- Network profile và data classification cho phép đường kết nối.
+- Không có conflict với quyền đã cấp, quota, chính sách separation of duties.
+- Có cơ chế revoke/rotate/audit cho vòng đời sau khi bind.
+
+### 7.2. Ví dụ: quyền developer khác quyền runtime
+
+| Quyết định | Chủ thể | Câu hỏi |
+| --- | --- | --- |
+| Tạo database dev | Developer → IDP API | Developer thuộc team-orders và có quyền tạo trong quota? |
+| Gắn database với order-api | IDP workflow | Application và resource cùng owner, environment và policy? |
+| Cấp database role | IAM/DB provisioning | Quyền gì cần thiết cho order-api ở schema nào? |
+| Runtime kết nối | order-api identity | Token/secret/TLS và DB privileges hợp lệ? |
+| Audit thay đổi | Operations / Security | Có ai nâng quyền hoặc xoá binding trái chính sách không? |
+
+Không dùng một user database do developer sở hữu làm runtime credential nếu điều đó gây khó kiểm soát quyền khi developer chuyển team.
+
+## 8. Kết nối mạng: DNS, route, firewall và TLS
+
+Danh tính chỉ giải quyết **ai** được phép; để sử dụng resource, ứng dụng còn cần **đường kết nối** thích hợp.
+
+### 8.1. Thành phần của đường kết nối
+
+| Thành phần | Câu hỏi quan trọng |
+| --- | --- |
+| Endpoint/service discovery | Workload lấy hostname/IP/port nào? |
+| DNS resolution | DNS trong môi trường nguồn có giải được tên private? |
+| Route/peering/private endpoint | Có đường đi thật tới vùng/account của resource? |
+| Network policy/security groups/firewall | Egress/ingress có cho phép đúng nguồn và đích? |
+| Proxy/service mesh nếu có | Có can thiệp mTLS, identity hoặc port không? |
+| TLS/client verification | Có xác minh certificate/server name hoặc mTLS đúng không? |
+| Provider ACL/IAM | Đã qua mạng rồi có quyền action theo identity không? |
+| Timeout/retry | Lỗi kết nối được giới hạn và nhận diện như thế nào? |
+
+Một database không thể coi là private chỉ vì địa chỉ được đặt tên “internal”. Cần xác minh mạng và policy provider thực sự không tạo đường public ngoài ý định.
+
+### 8.2. Nguyên tắc least-privilege cho mạng
+
+- Chỉ mở egress tới resource/port và environment cần thiết.
+- Giới hạn ingress theo nguồn đáng tin và phạm vi tenant.
+- Không sử dụng wildcard tới mọi database hoặc mọi subnet vì để “tránh lỗi”.
+- Giữ phân tách dev/test và production theo kiến trúc tổ chức.
+- Không cho một workload dùng mạng private của workload khác làm đường vòng vượt quyền.
+- Hạn chế mở port quản trị cho application runtime.
+- Có đường kiểm tra mạng từ đúng runtime, không chỉ từ laptop engineer.
+
+### 8.3. Kubernetes NetworkPolicy cần CNI thực thi
+
+Một NetworkPolicy chỉ có tác dụng nếu triển khai mạng/CNI của cluster hỗ trợ và thực thi các policy liên quan; các môi trường cũng có thể dùng service mesh, cloud firewall hoặc network controls khác.
+
+Ví dụ minh họa ý tưởng **egress allow-list** cho ứng dụng (không phải policy hoàn chỉnh cho production):
+
+~~~yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: order-api-egress-db
+  namespace: team-orders-dev
+spec:
+  podSelector:
+    matchLabels:
+      app: order-api
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 10.30.0.0/24
+      ports:
+        - protocol: TCP
+          port: 5432
+~~~
+
+**Giới hạn của ví dụ:** Đây là một allow-rule với IP CIDR giả định. Nếu là policy egress duy nhất áp cho Pod, DNS, OIDC/STS, secret manager, telemetry hoặc các kết nối khác có thể bị chặn. CIDR không chứng minh danh tính của database và có thể thay đổi theo kiến trúc; nên dùng endpoint/policy được nền tảng quản lý khi có thể. Cũng cần network-level isolation ở phía database.
+
+### 8.4. TLS và xác minh server
+
+Không chỉ bật một biến “ssl=true”. Kết nối phải phù hợp chính sách:
+
+- Dùng transport encryption tới provider/backend.
+- Xác minh certificate chain và hostname/server identity.
+- Quản lý CA trust hoặc secret/mTLS client certificate nếu cần.
+- Theo dõi certificate expiry và rotation.
+- Không tắt xác minh TLS để sửa lỗi cấp phát.
+- Tránh ghi connection string có password vào log, tracing hoặc error report.
+
+Nếu dùng mTLS qua service mesh, vẫn cần xem resource backend có yêu cầu TLS hoặc IAM/database auth riêng không. “Mesh đã mã hóa” không tự thay quyền ứng dụng.
+
+## 9. Service binding là hợp đồng nối consumer với resource
+
+**Service binding** mô tả cách một application identity được kết nối tới một resource theo quyền và scope đã xác định. Nó khác **service offering** (gói có thể tạo) và **service instance** (resource đã tồn tại).
+
+Một binding cần ít nhất:
+
+| Trường | Ý nghĩa |
+| --- | --- |
+| Binding ID/version | Định danh và khả năng reconcile |
+| Consumer service / workload ID | Ứng dụng nào được quyền dùng |
+| Consumer identity | Identity ở runtime, environment |
+| Resource ID/offering | Resource cụ thể, không chỉ loại dịch vụ |
+| Permission set | Action/resource scope, ví dụ DB read-write app schema |
+| Network profile | Nguồn/đích, route/private endpoint |
+| Credential/identity reference | Cách lấy credential, không nhất thiết là password |
+| Connection references | Endpoint/port/protocol hoặc secret ref phù hợp |
+| Status/condition | PENDING/BOUND/FAILED/REVOKED và lý do |
+| Owner/approval/policy version | Quyền và trách nhiệm đã được kiểm tra |
+| Lifecycle | Rebind, rotate, revoke, delete |
+| Audit | Ai yêu cầu, khi nào, kết quả và thay đổi |
+
+### 9.1. Schema YAML khái niệm
+
+~~~yaml
+# Đây là mô hình minh họa, không phải Kubernetes CRD có sẵn.
+apiVersion: platform.example.org/v1
+kind: PlatformServiceBinding
+metadata:
+  name: order-api-postgres-dev
+  ownerTeam: team-orders
+spec:
+  consumer:
+    serviceId: order-api
+    environment: dev
+    identityRef: workload/team-orders/order-api/dev
+  target:
+    offeringId: postgresql-dev-standard
+    instanceRef: db-orders-dev-01
+  requestedPermissions:
+    - connect
+    - read-write-application-schema
+  network:
+    profile: private-dev
+    destinationRef: internal/db-orders-dev-01
+  access:
+    type: federated-or-managed-credential
+    credentialReference: secrets/team-orders/db-orders-app
+    tls: required
+  lifecycle:
+    revokeWithConsumer: true
+    revokeWithResource: true
+  status:
+    phase: PENDING
+~~~
+
+YAML trên minh họa thông tin contract, **không khẳng định** một provider cụ thể hỗ trợ quyền “read-write-application-schema” như một action IAM duy nhất. Adapter phải ánh xạ sang DB roles/grants, cloud IAM và network controls thực tế.
+
+### 9.2. Binding không nên chứa giá trị secret
+
+Sai:
+
+~~~text
+IDP tạo DB -> in mật khẩu admin ra CI log
+-> developer chép vào chat
+-> commit CONNECTION_STRING vào repo
+-> mọi pod dùng chung credential lâu dài
+~~~
+
+Đúng hơn:
+
+~~~text
+IDP tạo resource và scoped role
+-> lưu secret ngắn hạn/rotate được nếu engine cần password
+-> cấp secret reference hoặc workload federation
+-> ứng dụng nhận theo identity được phép
+-> kiểm tra kết nối
+-> audit và hỗ trợ revoke khi không còn dùng
+~~~
+
+**Secret reference cũng cần được phân quyền**; tránh suy rằng mọi người nhìn thấy đường dẫn secret thì an toàn tuyệt đối. Metadata có thể tiết lộ tên tài nguyên hoặc cấu trúc nội bộ, nên API/catalog cần áp quyền đọc.
+
+### 9.3. Binding có thể dùng resource đã tồn tại
+
+Không phải mọi ứng dụng cần tạo resource mới. Ví dụ nhóm analytics cần **read-only binding** vào reporting database đã có owner.
+
+Quy trình phải xác nhận:
+
+- Ai sở hữu database và có quyền chấp thuận consumer mới?
+- Dữ liệu thuộc class nào, có phù hợp tenant/region không?
+- Có quyền SELECT ở schema/bảng nào?
+- Cần network path nào, có thể dùng endpoint read replica không?
+- Quyền có thời hạn hay phải review định kỳ?
+- Ai chịu trách nhiệm khi database schema đổi hoặc consumer gây tải lớn?
+
+**Tạo binding** là một sản phẩm self-service quan trọng ngang với **tạo instance**.
+
+## 10. Mô hình quyền riêng cho database
+
+Database có thể xác thực bằng database username/password, IAM database authentication, client certificate hoặc cơ chế khác tùy engine và provider. Không mặc định engine nào cũng chấp nhận JWT của pod trực tiếp.
+
+### 10.1. Phân quyền theo vai trò công việc
+
+| Vai trò logic | Công việc | Quyền nên có |
+| --- | --- | --- |
+| **Application runtime** | Đọc/ghi bản ghi nghiệp vụ | Connect và DML trên schema/tables thuộc scope |
+| **Migration job** | Thay đổi schema | DDL theo scope được phê duyệt, không dùng role admin nếu tránh được |
+| **Read-only reporting** | Truy vấn báo cáo | SELECT trên views/tables được phép |
+| **DB operator** | Backup/restore/tuning/incident | Quyền quản trị được kiểm soát và audit |
+| **Provisioner** | Create/modify database resource | Provider IAM riêng, không dùng trong runtime |
+
+### 10.2. Ví dụ GRANT trong PostgreSQL
+
+Ví dụ minh họa cấu trúc quyền SQL; cần điều chỉnh theo quyền, schema owner, phiên bản engine và quy tắc tổ chức:
+
+~~~sql
+-- Chỉ minh họa; role cần được tạo và quản lý riêng.
+GRANT CONNECT ON DATABASE orders TO order_app_runtime;
+GRANT USAGE ON SCHEMA app TO order_app_runtime;
+
+GRANT SELECT, INSERT, UPDATE, DELETE
+  ON ALL TABLES IN SCHEMA app TO order_app_runtime;
+
+GRANT USAGE, SELECT
+  ON ALL SEQUENCES IN SCHEMA app TO order_app_runtime;
+
+-- Quyền cho đối tượng được tạo sau này phải do role tạo đối tượng
+-- hoặc role thích hợp thực thi; không tự áp cho mọi owner.
+ALTER DEFAULT PRIVILEGES FOR ROLE order_schema_owner IN SCHEMA app
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO order_app_runtime;
+~~~
+
+**Lưu ý an toàn:** GRANT trên các bảng hiện có khác với quyền mặc định cho bảng mới. PostgreSQL default privileges phụ thuộc **role tạo đối tượng**, không chỉ tên schema; sequence permissions cũng cần xem xét. Tổ chức cần bảo đảm role app không có quyền tạo extension, quản trị role, xóa database hoặc truy cập schema khác nếu không được phép.
 
-### 4.1. Danh tính cho workload trên Kubernetes
+### 10.3. Không dùng admin role để tránh lỗi permission
 
-Trên Kubernetes, service account có thể đại diện cho workload trong namespace. Token được cấp có thể được sử dụng để xác minh workload hoặc trao đổi lấy credential ở hệ thống bên ngoài. Cần giới hạn audience, thời hạn và quyền truy cập API server; không nên cấp token có quyền cluster-admin cho mọi pod.
+Nếu một migration cần DDL mà runtime chỉ có DML:
 
-Service account nên được tạo theo ứng dụng hoặc thành phần có cùng nhu cầu quyền. Tránh sử dụng default service account cho tất cả workload nếu policy yêu cầu phân tách. Role và RoleBinding cần giới hạn trong namespace hoặc tài nguyên cần thiết.
+- Chạy migration bằng một identity/pipeline chuyên trách với quyền DDL giới hạn.
+- Tách DDL job khỏi application runtime.
+- Có review, backup/migration plan và đường rollback theo dữ liệu.
+- Không cấp SUPERUSER lâu dài cho runtime để một deployment “chạy cho nhanh”.
+
+### 10.4. Kết nối database đúng ngữ cảnh
 
-### 4.2. Workload identity ngoài Kubernetes
+Một READY check nên dùng identity hoặc credential **tương đương quyền ứng dụng**, thực hiện thao tác probe an toàn trong schema/DB được phép, kết nối bằng TLS và kiểm tra hostname.
 
-VM, serverless function, CI runner hoặc job trên nền tảng khác cũng cần danh tính máy. Có thể dùng cloud instance identity, certificate, OIDC federation hoặc credential broker. Cơ chế cụ thể phụ thuộc nền tảng, nhưng nguyên tắc vẫn là danh tính có thể xác minh, scope hẹp và thời hạn phù hợp.
+Test bằng DB admin từ bastion có thể pass trong khi ứng dụng bị chặn vì network policy hoặc thiếu role. Như vậy không phải bằng chứng READY đối với consumer.
 
-### 4.3. Không tạo identity bằng tay ngoài catalog
+## 11. Cache: quyền thao tác và giới hạn dữ liệu
 
-Nếu identity được tạo trực tiếp trong cloud console hoặc database mà catalog không biết, quan hệ owner và resource dễ bị mất. Những identity ngoại lệ cần được import hoặc đăng ký vào inventory, có owner và lý do. Với identity do IDP quản lý, ưu tiên tạo và thay đổi qua API/workflow để duy trì audit và policy.
+Cache thường vận hành qua protocol/client riêng, có thể hỗ trợ username/password, ACL hoặc IAM integration tùy engine/provider.
 
-## 5. Trust, token và certificate
+### 11.1. Mô hình quyền cache
 
-Danh tính chỉ có ý nghĩa khi bên nhận có thể xác minh nguồn phát hành và phạm vi của bằng chứng.
+- Ứng dụng được phép GET/SET trên key space liên quan.
+- Không mặc định cho lệnh thay đổi config, FLUSHALL hoặc quản trị node/cluster.
+- Giới hạn endpoint private, transport protection và auth.
+- Có size quota, policy TTL/eviction và runtime fallback.
+- Nếu nhiều team dùng shared cache, cần tenant isolation đủ mạnh; **key prefix một mình chưa chắc là cơ chế cách ly bảo mật**.
+- Khi app đổi owner hoặc retired, revoke credential và dọn key theo chính sách.
 
-### 5.1. Identity provider và issuer
+### 11.2. Lưu ý về tên miền key và ACL
 
-Identity provider phát hành token hoặc certificate cho user và workload sau khi xác thực. Hệ thống nhận cần tin cậy đúng issuer, kiểm tra chữ ký hoặc chain, audience, subject và thời hạn.
+Một số cache engine hỗ trợ ACL theo key pattern và command, số khác chỉ có quyền ở cấp instance. Vì vậy gói có thể cần **dedicated instance** cho workload nhạy cảm hoặc nhiều tenant không thể cách ly an toàn bằng các primitive hiện có.
 
-Không nên chấp nhận token chỉ vì nó có định dạng JWT. Cần xác minh chữ ký bằng key đáng tin cậy, issuer được cấu hình, audience dành cho service nhận và thời gian hiệu lực. Claim về repository, branch, namespace hoặc environment chỉ được dùng nếu issuer bảo đảm caller không thể tự giả mạo chúng.
+Không ghi vào catalog rằng “mọi team chỉ truy cập key prefix của mình” nếu backend thực tế không enforce được điều đó.
 
-### 5.2. OIDC và token exchange
+### 11.3. Readiness của cache
 
-OpenID Connect (OIDC) có thể cung cấp token mang danh tính workload. Một hệ thống đích có thể xác minh token và trao đổi nó lấy session credential ngắn hạn.
+READY không chỉ là ping endpoint. Với offering có ACL/namespace, nên kiểm tra:
 
-Ví dụ, CI job có token OIDC chứng minh repository và workflow. Cloud provider xác minh claim rồi cấp role deploy staging có thời hạn. Pipeline không cần lưu cloud access key dài hạn.
+1. App identity truy cập được endpoint qua mạng được phép.
+2. TLS/authentication đúng theo tier.
+3. Có thể đọc/ghi key kiểm thử trong phạm vi đã cấp.
+4. Thao tác bị cấm quan trọng (ví dụ admin/other namespace) bị từ chối trong test không phá hoại.
+5. Resource có owner, metric và alert phù hợp.
 
-Các claim thường cần kiểm tra:
+Phần **đúng đắn của cache invalidation** vẫn thuộc logic ứng dụng, không được hiểu là lợi ích sẵn có của service binding.
 
-- `iss`: issuer đã được tin cậy.
-- `sub`: subject đại diện đúng workload.
-- `aud`: token dành cho hệ thống nhận.
-- `exp` và `nbf`: thời điểm hết hạn và bắt đầu có hiệu lực.
-- Claim về repository, branch, environment hoặc workflow nếu policy sử dụng.
+## 12. Queue và event stream: quyền producer/consumer khác nhau
 
-### 5.3. Mutual TLS
+Một queue thường cần các hành động publish/send, receive/consume, ack/delete-message và các tác vụ quản trị. Event stream có thêm topic/partition, consumer group và schema access tùy provider.
 
-Mutual TLS (mTLS) cho phép cả client và server xác thực certificate của nhau trong quá trình thiết lập kết nối TLS. Nó giúp xác minh danh tính ở lớp kết nối và mã hóa dữ liệu truyền.
+### 12.1. Hai identity cho hai loại ứng dụng
 
-mTLS không tự quyết định ứng dụng được phép gọi API nào. Sau khi xác thực certificate, server hoặc service mesh vẫn cần authorization policy dựa trên service identity, method, path hoặc resource. Certificate cần có vòng đời cấp, rotate, renew và revoke rõ ràng.
+| Workload | Quyền trên email-jobs | Không mặc định |
+| --- | --- | --- |
+| order-api | Publish vào queue | Receive/ack, purge, delete queue |
+| email-worker | Receive và ack/delete message đã xử lý | Publish vào mọi topic, quản trị broker |
+| incident-operator | Xem DLQ/lag và replay có kiểm soát | Sử dụng lâu dài account admin không audit |
+| platform-provisioner | Tạo queue/config theo offering | Xử lý email nghiệp vụ |
 
-### 5.4. Certificate lifecycle
+Producer không cần khả năng xóa message đang chờ của consumer. Worker cũng không cần xóa cả queue.
 
-Certificate cần được cấp từ CA được tin cậy, gắn với subject/SAN phù hợp, có thời hạn, được rotate trước khi hết hạn và có cách thu hồi khi bị lộ. Tự động hóa renewal giảm lỗi do certificate hết hạn nhưng cần giám sát thất bại và thời gian còn lại.
+### 12.2. Ngữ nghĩa xử lý không đến từ IAM
 
-Không nên đưa private key vào repository hoặc image. Private key nên được tạo và giữ trong runtime hoặc hệ thống quản lý key phù hợp; workload chỉ nhận phần cần thiết để chứng minh danh tính.
+Dù có quyền đúng, message vẫn có thể:
 
-## 6. Kết nối service-to-service
+- Được giao lặp khi timeout/visibility window kết thúc.
+- Đến khác thứ tự mong đợi.
+- Chứa schema version cũ hoặc không tương thích.
+- Vào DLQ khi retry nhiều lần.
+- Bị tồn lâu khi consumer lag.
 
-Kết nối giữa các dịch vụ gồm nhiều lớp. Một ứng dụng cần tìm được provider, có đường mạng tới endpoint, thiết lập kênh an toàn và được provider cho phép thực hiện hành động.
-
-### 6.1. Service discovery
-
-Service discovery giúp consumer tìm endpoint của provider mà không phải hard-code địa chỉ IP. Có thể dùng DNS, service registry, Kubernetes Service, cloud service discovery hoặc API catalog.
-
-Catalog nên lưu service ID, owner, environment, endpoint hoặc cách discovery và trạng thái hỗ trợ. Endpoint cần được phân biệt theo môi trường để consumer staging không vô tình gọi provider production.
-
-### 6.2. DNS và endpoint
-
-DNS tạo tên ổn định cho dịch vụ và cho phép endpoint thay đổi mà consumer không phải cập nhật địa chỉ IP thủ công. Cần xác định zone nội bộ, TTL, split-horizon nếu có và cách xử lý khi endpoint được chuyển.
-
-Không nên xem DNS là kiểm soát truy cập. Biết hoặc resolve được tên dịch vụ không có nghĩa caller được phép kết nối hay sử dụng dữ liệu.
-
-### 6.3. Network policy và segmentation
-
-Network policy, firewall, security group, subnet và private endpoint xác định luồng mạng được phép. Có thể áp dụng nguyên tắc mặc định từ chối, sau đó mở các luồng cụ thể theo quan hệ consumer-provider.
-
-Yêu cầu kết nối nên nêu source identity hoặc workload, destination service/resource, port/protocol, môi trường, mục đích và thời hạn nếu là luồng tạm. Rule cần owner và được rà soát khi quan hệ dependency thay đổi.
-
-### 6.4. API gateway
-
-API gateway có thể cung cấp điểm vào thống nhất cho API, xử lý TLS termination, authentication, rate limit, routing và logging. Gateway giúp chuẩn hóa truy cập bên ngoài hoặc giữa các miền, nhưng không thay thế authorization ở service provider nếu API cần kiểm tra quyền chi tiết.
-
-### 6.5. Service mesh
-
-Service mesh cung cấp các năng lực như mTLS, service discovery, traffic routing, retry, timeout, telemetry và policy giữa workload. Nó có thể giảm việc mỗi ứng dụng tự triển khai các chức năng mạng lặp lại.
-
-Mesh không tự động làm cho mọi giao tiếp an toàn. Cần cấu hình identity, authorization policy, trust domain, certificate lifecycle và cách xử lý khi control plane hoặc sidecar gặp lỗi. Không nên bật retry vô hạn vì có thể khuếch đại tải khi provider suy giảm.
-
-## 7. Kết nối không đồng nghĩa với quyền truy cập
-
-Một mô hình an toàn cần nhiều lớp kiểm soát:
-
-1. **Discovery:** consumer tìm được provider và endpoint.
-2. **Network reachability:** route và policy cho phép thiết lập kết nối.
-3. **Transport security:** TLS hoặc mTLS bảo vệ kênh và có thể xác thực peer.
-4. **Authentication:** provider xác minh danh tính caller.
-5. **Authorization:** provider quyết định caller được thực hiện action nào trên resource nào.
-6. **Application validation:** provider kiểm tra dữ liệu và quy tắc nghiệp vụ.
-
-Nếu một lớp cho phép nhưng lớp khác từ chối, request vẫn không được thực hiện. Ví dụ, firewall cho phép kết nối từ namespace `finance`, nhưng database chỉ cấp quyền cho identity `invoice-api-staging` đọc schema staging. Một pod khác trong cùng namespace không được thừa hưởng quyền đó.
-
-Không nên chỉ dựa vào IP allowlist để xác định ứng dụng. IP có thể được chia sẻ hoặc thay đổi; workload identity và authorization ở lớp ứng dụng giúp gắn quyết định với chủ thể cụ thể hơn.
-
-## 8. Cấp quyền sử dụng tài nguyên
-
-IDP có thể cung cấp một resource access workflow để nhóm khai báo ứng dụng cần sử dụng tài nguyên nào và hành động gì.
-
-Ví dụ:
-
-| Tài nguyên | Quyền có thể cấp | Nguyên tắc giới hạn |
-|---|---|---|
-| Database | Connect, select, insert, update, execute | Giới hạn database/schema/table và role |
-| Object storage | List, read, write, delete object | Giới hạn bucket/prefix và action |
-| Message queue | Publish, consume, acknowledge | Giới hạn queue/topic và consumer group |
-| Cloud resource | Describe, create, update, delete | Giới hạn account, project, region và resource type |
-| API provider | Gọi method hoặc scope cụ thể | Giới hạn audience, scope, route và rate |
-| Secrets manager | Read secret path, renew hoặc revoke lease | Chỉ cấp path và thao tác cần thiết |
-
-### 8.1. Role-based access control
-
-RBAC gom quyền thành role có ý nghĩa, ví dụ `invoice-db-reader`, `invoice-db-writer` hoặc `queue-consumer`. Workload identity được gán role phù hợp theo môi trường.
-
-Role nên có owner, mô tả, phạm vi và quy trình review. Tránh tạo role chung như `admin` rồi gán cho nhiều workload chỉ vì tiện. Nếu role chứa nhiều quyền không cần thiết, hãy tách role nhỏ hơn theo nhiệm vụ.
-
-### 8.2. Attribute-based access control
-
-ABAC quyết định quyền dựa trên thuộc tính của subject, resource và context. Ví dụ, chỉ workload có `service_id=svc-invoice-api`, `environment=staging` và owner hợp lệ mới được đọc secret path của database staging.
-
-ABAC hữu ích khi cần policy nhất quán trên nhiều resource, nhưng thuộc tính đầu vào phải đáng tin cậy. Không lấy owner hoặc environment từ chuỗi do caller tự gửi nếu chưa xác minh với catalog hoặc identity provider.
-
-### 8.3. Policy theo môi trường
-
-Quyền cần được phân tách giữa development, staging và production. Workload staging không được dùng identity production; role production không được tự động gán cho branch thử nghiệm. Quyền production có thể cần phê duyệt, workload provenance và điều kiện triển khai bổ sung.
-
-### 8.4. Quyền theo thời hạn
-
-Một số quyền chỉ cần trong lúc migration, debug hoặc vận hành sự cố. Có thể cấp grant có TTL, lease hoặc JIT approval. Với quyền runtime thường xuyên, role có thể tồn tại lâu hơn nhưng cần giới hạn scope và rà soát định kỳ.
-
-## 9. Workflow yêu cầu danh tính, kết nối và quyền
-
-Một yêu cầu có thể được thực hiện qua portal, CLI hoặc API. Workflow nên xác định quan hệ consumer-provider và kiểm tra các lớp liên quan trước khi tạo grant.
-
-```mermaid
+Quyền **consume/ack** không chứng minh ứng dụng xử lý “exactly once”. Business handler nên idempotent và có cách quản lý retry/replay.
+
+### 12.3. Kiểm tra quyền ở mức tác vụ
+
+READY của producer binding: có thể publish test message được nhận biết và không bị route tới business consumer ngoài ý định.
+
+READY của consumer binding: có thể receive/ack một message kiểm thử trong môi trường an toàn, không cần quyền delete toàn queue.
+
+Để thử negative authorization, dùng action an toàn hoặc test fixture, không gọi purge/delete resource thật chỉ để chứng minh denial.
+
+## 13. Object storage: quyền theo bucket, prefix và hành động
+
+Object storage thường phân tách quyền list, get, put, delete object và thay đổi policy của bucket/account.
+
+### 13.1. Ma trận quyền minh họa
+
+| Consumer | Resource scope | Quyền |
+| --- | --- | --- |
+| invoice-writer | Bucket invoice, prefix uploads/team-orders | Put object theo policy |
+| invoice-reader | Prefix thuộc owner và data class | Get object theo quyền |
+| lifecycle-controller | Đối tượng hết hạn trong scope | Delete theo retention/hold |
+| audit-reader | Audit logs hoặc object audit theo policy | Read metadata/log theo quyền |
+| bucket-provisioner | Tạo bucket, mã hóa, policy | Control plane riêng, không dùng làm app runtime |
+
+**Prefix không thay thế application authorization.** Nếu nhiều khách hàng của một ứng dụng có file trong cùng bucket, ứng dụng vẫn phải kiểm tra người dùng nghiệp vụ được phép xem file nào.
+
+### 13.2. Presigned URL là một hình thức ủy quyền có thời hạn
+
+Một ứng dụng có thể cấp URL có chữ ký để client tải lên hoặc tải xuống object trực tiếp. Điều kiện:
+
+1. Người dùng đã được ứng dụng xác thực và phân quyền.
+2. URL gắn với đúng key/prefix, action, thời hạn và giới hạn khi provider hỗ trợ.
+3. Không dùng access key quản trị để ký tùy ý mọi bucket.
+4. Không ghi URL còn hiệu lực vào log công khai hoặc chia sẻ ngoài phạm vi.
+5. Cân nhắc revoke/khóa nếu URL bị lộ; nhiều URL chỉ hết hiệu lực theo TTL hoặc credential.
+6. Kiểm tra file thực tế sau upload và bảo vệ ứng dụng khỏi dữ liệu không tin cậy.
+
+Giá trị chữ ký trao quyền truy cập cho người cầm URL trong điều kiện token còn hợp lệ; **không coi URL này như một liên kết công khai bình thường**.
+
+### 13.3. Binding READY cho bucket
+
+Có thể kiểm tra bucket private, encryption, region, scoped app identity, network/policy access và một cặp put/get/delete trên object test an toàn nếu offering cho phép. Nếu app chỉ cần read-only, không dùng quyền write để test nếu không thuộc contract.
+
+Không xóa object nghiệp vụ để kiểm tra quyền delete; thử với đối tượng có vòng đời kiểm thử riêng.
+
+## 14. Mô hình API: yêu cầu cấp binding cho resource
+
+API self-service nên cho developer diễn đạt **intent** thay vì nhập tên IAM policy, security group, subnet và password.
+
+Ví dụ: “Gắn order-api dev vào db-orders-dev-01 với quyền app-read-write”.
+
+### 14.1. Request giả định
+
+~~~http
+POST /v1/service-bindings
+Idempotency-Key: bind-order-api-db-dev-01
+Content-Type: application/json
+Authorization: Bearer <user-credential-from-trusted-client>
+
+{
+  "consumerServiceId": "order-api",
+  "consumerEnvironment": "dev",
+  "resourceId": "db-orders-dev-01",
+  "accessProfile": "app-read-write",
+  "requestedByTeam": "team-orders"
+}
+~~~
+
+Đây là API minh họa; không phải định dạng chuẩn của một sản phẩm cụ thể. Token trên chỉ là placeholder. Trong triển khai thật, owner/team của requester phải được kiểm tra từ nguồn đáng tin, không chỉ tin trường requestedByTeam.
+
+### 14.2. Response bất đồng bộ
+
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/binding-requests/br-008
+Content-Type: application/json
+
+{
+  "bindingRequestId": "br-008",
+  "state": "PENDING",
+  "consumerServiceId": "order-api",
+  "resourceId": "db-orders-dev-01",
+  "statusUrl": "/v1/binding-requests/br-008"
+}
+~~~
+
+**202 Accepted không có nghĩa quyền đã được cấp, network đã mở hoặc app kết nối được.** Đừng dùng trạng thái này làm numerator của metric binding success.
+
+### 14.3. Response READY
+
+~~~json
+{
+  "bindingRequestId": "br-008",
+  "state": "READY",
+  "bindingId": "bind-orders-db-dev",
+  "consumerIdentity": "workload/team-orders/order-api/dev",
+  "resourceId": "db-orders-dev-01",
+  "accessProfile": "app-read-write",
+  "connection": {
+    "endpointReference": "internal/db-orders-dev-01",
+    "credentialReference": "secrets/team-orders/orders-db-app",
+    "transport": "tls-required"
+  },
+  "checks": {
+    "identityVerified": true,
+    "authorizationVerified": true,
+    "networkVerified": true,
+    "connectionVerified": true
+  },
+  "policyBundleVersion": "demo-1",
+  "operations": {
+    "documentationUrl": "https://docs.example.org/bindings/postgresql",
+    "supportRoute": "platform-data-help"
+  }
+}
+~~~
+
+Cần bảo vệ bản ghi này theo owner/role; credentialReference không chứa secret nhưng vẫn cần kiểm soát truy cập.
+
+### 14.4. Error response hữu ích
+
+~~~json
+{
+  "bindingRequestId": "br-008",
+  "state": "REJECTED",
+  "error": {
+    "code": "BINDING_OWNER_MISMATCH",
+    "message": "Consumer va resource khong cung owner/approval hop le",
+    "retryable": false,
+    "policyId": "cross-team-data-access",
+    "remediation": "Yeu cau owner resource phe duyet theo quy trinh chia se du lieu"
+  }
+}
+~~~
+
+Báo lỗi không được lộ policy nội bộ nhạy cảm hoặc danh tính/metadata không được phép xem, nhưng nên đủ để người dùng biết **họ cần làm gì tiếp theo**.
+
+## 15. Workflow cấp quyền có thể kiểm chứng và khôi phục
+
+Một binding có thể cần nhiều hệ thống: IAM, provider ACL, DNS/network, secret manager, catalog và workload config. Các bước không có transaction phân tán chung.
+
+### 15.1. Các bước hợp lý
+
+~~~mermaid
 flowchart TD
-    A[Chọn service và environment] --> B[Chọn provider hoặc resource]
-    B --> C[Khai báo action, scope và mục đích]
-    C --> D[Xác thực người yêu cầu và owner]
-    D --> E[Kiểm tra policy và dependency]
-    E -->|Không hợp lệ| F[Từ chối và giải thích]
-    E -->|Cần phê duyệt| G[Owner/security review]
-    G -->|Từ chối| F
-    G -->|Chấp thuận| H[Cấp identity, network và resource grant]
-    E -->|Được phép tự động| H
-    H --> I[Cập nhật catalog và runtime config]
-    I --> J[Kiểm tra kết nối và authorization]
-    J --> K[Ghi audit và trạng thái]
-```
+    A["Nhận binding request + idempotency"] --> B["Xác thực caller + quyền quản lý consumer"]
+    B --> C["Xác minh instance và resource owner"]
+    C --> D["Policy: action, data class, environment, quota"]
+    D -->|DENY| X["REJECTED + reason + audit"]
+    D -->|ALLOW| E["Tạo/nhận diện workload identity"]
+    E --> F["Cấp scoped IAM / DB ACL"]
+    F --> G["Thiết lập private network, DNS, TLS profile"]
+    G --> H["Secret/credential reference nếu cần"]
+    H --> I["Probe bằng consumer context"]
+    I -->|PASS| J["READY + binding/catalog + audit"]
+    I -->|FAIL| K["FAILED/PENDING + step + remediation"]
+    K --> L["Reconcile, safe retry hoặc revoke phần thừa"]
+    L --> I
+~~~
 
-### 9.1. Đầu vào của yêu cầu
+Sơ đồ khái niệm không có nghĩa retry vô hạn: cần giới hạn, timeout, backoff và đường support. Một resource có thể chưa thực sự nhận quyền do IAM propagation delay; trạng thái PENDING có ý nghĩa cho đến khi kiểm chứng đạt hoặc hết thời hạn.
 
-Yêu cầu nên có:
+### 15.2. Idempotency và reconciliation
 
-- Consumer service ID và environment ID.
-- Provider service ID hoặc resource ID.
-- Workload/component cụ thể nếu service có nhiều identity.
-- Action hoặc role cần thiết.
-- Mục đích nghiệp vụ và thời hạn.
-- Protocol, port hoặc endpoint nếu cần mở kết nối.
-- Phân loại dữ liệu hoặc mức độ quan trọng khi liên quan.
-- Owner và approver theo policy.
+Giả sử API trả timeout sau khi đã cấp DB role. Client gửi lại cùng request:
 
-Không nên yêu cầu người dùng nhập thủ công secret hoặc credential. Họ khai báo nhu cầu; hệ thống tạo identity, grant hoặc secret reference qua cơ chế được quản lý.
+1. Kiểm tra idempotency key và payload.
+2. Tra binding ID/desired state đã ghi nhận.
+3. Đối chiếu IAM/DB grants/network policy thực tế.
+4. Nếu quyền đã cấp đúng, tiếp tục bước thiếu và trả trạng thái tương ứng.
+5. Nếu policy đã đổi, đánh giá lại theo hợp đồng và ghi decision.
+6. Nếu tồn tại quyền rộng hơn mong muốn, không coi đó là success; thu hồi phần thừa theo quy trình.
 
-### 9.2. Tự động hóa và phê duyệt
+Không tạo credential, IAM role hoặc ACL trùng mỗi lần người dùng bấm Retry.
 
-Quyền đọc một API staging trong cùng domain có thể được tự động cấp sau khi kiểm tra owner và policy. Quyền quản trị database production, kết nối mạng liên vùng hoặc quyền truy cập dữ liệu nhạy cảm có thể cần approval.
+### 15.3. Lỗi một phần
 
-Approval không thay thế policy. Sau khi được duyệt, workflow cần kiểm tra lại quyền, trạng thái resource và phạm vi yêu cầu trước khi thực thi. Nếu nội dung thay đổi, cần đánh giá lại.
+| Tình huống | Hành vi đúng |
+| --- | --- |
+| DB role đã cấp nhưng network mở thất bại | Giữ trạng thái chưa READY; reconcile hoặc thu hồi role thừa khi an toàn |
+| Network đã mở nhưng IAM bị từ chối | Không báo READY; đóng đường tạm không cần thiết |
+| Secret tạo thành công nhưng không gắn workload | Giữ reference có owner và TTL; xử lý resume/revoke an toàn |
+| IAM đã cập nhật nhưng token/connection chưa refresh | Kiểm tra propagation/expiry, hướng reconnect/refresh |
+| Catalog ghi READY nhưng provider policy drift | Detect drift, đánh dấu DEGRADED và xử lý |
+| Resource bị xóa trong lúc binding | Ngừng/rollback phần cấp quyền, không tạo access orphan |
+| Caller mất quyền giữa quá trình | Recheck khi cần, dừng action mới và audit |
 
-### 9.3. Idempotency và xử lý một phần
+Không tự xóa **database chứa dữ liệu** chỉ vì cấp một binding thất bại. Đó là resource lifecycle khác với binding lifecycle.
 
-Workflow có thể tạo identity thành công nhưng network rule thất bại, hoặc cấp grant xong nhưng catalog chưa cập nhật. Cần lưu trạng thái từng bước, request ID và resource ID; retry phải idempotent. Nếu không thể tiếp tục, workflow cần thu hồi phần đã cấp hoặc đánh dấu trạng thái một phần để xử lý.
+## 16. Tách provisioning, binding và sử dụng runtime
 
-## 10. Vòng đời của grant và credential
+Một nguyên tắc thiết kế quan trọng là **quyền provisioning không đi vào container ứng dụng**.
 
-Quyền truy cập không nên tồn tại lâu hơn nhu cầu. Vòng đời thường gồm request, validate, approve, provision, use, renew, revoke và audit.
+### 16.1. Ba contract tách biệt
 
-### 10.1. Cấp quyền
+| Contract | Mục đích | Ví dụ |
+| --- | --- | --- |
+| **Resource provisioning** | Tạo PostgreSQL instance, queue hoặc bucket | POST data-service instances |
+| **Service binding** | Cấp quyền và cấu hình cho một workload | POST service-bindings |
+| **Runtime access** | Kết nối, lấy token/secret và thực hiện hành động | SDK DB/queue/object-store client |
 
-Khi grant được tạo, ghi lại subject, resource, action, scope, owner, nguồn policy, thời hạn và request ID. Không chỉ ghi một cờ `enabled`; cần biết quyền cụ thể nào đã được cấp và ở hệ thống nào.
+Tách chúng giúp một resource phục vụ nhiều app được cấp quyền khác nhau, một app có thể đổi resource hoặc ngừng quyền mà không phải xóa resource.
 
-### 10.2. Gia hạn
+### 16.2. Quyền share resource giữa hai team
 
-Credential hoặc grant có thể được gia hạn khi workload còn hoạt động. Việc renew cần xác minh identity và policy hiện tại. Không nên tự động gia hạn vô hạn nếu owner, environment hoặc nhu cầu đã thay đổi.
+Giả sử analytics-service cần đọc database do team-orders quản lý. IDP cần một offering/binding chia sẻ có điều kiện:
 
-### 10.3. Thu hồi
+- Nhóm orders vẫn là **resource owner**.
+- Team analytics là **consumer owner**.
+- Có mục đích sử dụng và data classification hợp lệ.
+- Owner hoặc data steward có thể cần phê duyệt.
+- Quyền SELECT giới hạn theo schema/view, thời hạn và môi trường.
+- Audit/usage theo consumer identity riêng.
+- Revocation khi hợp đồng chia sẻ kết thúc.
 
-Khi service bị retired, workload bị xóa hoặc quan hệ dependency không còn hợp lệ, workflow cần thu hồi grant, token, certificate, network rule và secret lease liên quan. Xóa bản ghi catalog không đủ nếu quyền vẫn tồn tại ở provider.
+Không sao chép password database của order-api sang analytics-service vì muốn triển khai nhanh. Cách đó làm mất khả năng phân biệt và thu hồi quyền.
 
-### 10.4. Rotation
+## 17. Kiểm tra negative authorization và readiness
 
-Certificate và credential cần được rotate theo TTL hoặc policy. Nên có giai đoạn overlap có kiểm soát nếu hệ thống cần thời gian chuyển consumer. Sau khi xác minh credential mới hoạt động, thu hồi credential cũ.
+Một số hệ thống chỉ kiểm tra “đăng nhập thành công” rồi coi là hoàn tất. Nhưng security contract phải chứng minh **những điều không được phép vẫn bị ngăn**.
 
-### 10.5. Phát hiện grant mồ côi
+### 17.1. Bốn nhóm kiểm tra
 
-Grant mồ côi là quyền không còn owner hoặc consumer hợp lệ. Có thể phát hiện khi service bị retired, identity không còn được phát hành, resource đã xóa hoặc quan hệ dependency bị gỡ. Quy trình dọn dẹp cần kiểm tra trạng thái thực tế và ghi audit.
+1. **Positive access:** workload có thể thực hiện action được cho phép trên đúng resource.
+2. **Negative access:** workload không thể thực hiện action cấm, dùng test fixture không phá hoại.
+3. **Network isolation:** workload ngoài scope không thể tới endpoint qua đường không được phép.
+4. **Lifecycle:** khi binding bị thu hồi, token mới/connection mới không tiếp tục được cấp quyền theo hợp đồng.
 
-## 11. Service catalog và dependency registry
+### 17.2. Bảng kiểm thử
 
-Service catalog nên lưu quan hệ giữa consumer, provider, environment, identity và resource. Ví dụ:
+| Test case | Expected result |
+| --- | --- |
+| order-api dev kết nối db-orders-dev qua TLS và role DML | ALLOW |
+| order-api dev gọi CREATE ROLE nếu không được cấp | DENY |
+| order-api dev thử truy cập db-billing-prod | DENY |
+| email-worker nhận message email-jobs theo quyền | ALLOW |
+| email-worker thử purge queue ngoài quyền | DENY, dùng phương pháp test an toàn |
+| invoice-service ghi object vào prefix được phép | ALLOW |
+| invoice-service truy cập prefix của team khác | DENY |
+| Developer của team khác cố bind resource không có approval | REJECTED |
+| Ứng dụng đã retire yêu cầu credential mới | DENY sau khi revoke có hiệu lực |
+| IAM grant đúng nhưng DNS không resolve | NOT_READY, network failure |
+| Provider resource available nhưng secret binding thiếu | NOT_READY |
+| Token hết hạn nhưng SDK làm mới hợp lệ | Kết nối tiếp tục theo policy |
+| Token hết hạn và không thể refresh | Lỗi được phân loại, không mở rộng đặc quyền |
 
-```yaml
-consumer:
-  service_id: svc-invoice-api
-  environment_id: env-invoice-prod
-  workload_identity: wi-invoice-api-prod
-provider:
-  service_id: svc-customer-api
-  environment_id: env-customer-prod
-connection:
-  protocol: https
-  discovery: customer-api.internal
-  authentication: mtls
-authorization:
-  role: customer-profile-reader
-  actions:
-    - profile.read
-  scope: tenant-bound
-owner_team: team-finance
-status: active
-```
+### 17.3. Đừng thử negative access bằng thao tác nguy hiểm trên production
 
-Đây là metadata minh họa, không phải schema bắt buộc. Catalog nên lưu định danh, quan hệ, owner, môi trường, trạng thái và tham chiếu tới policy hoặc hệ thống cấp quyền. Không lưu private key, token hoặc mật khẩu trong catalog.
+Không chạy DROP DATABASE, DELETE toàn bucket hoặc purge thật như phép thử quyền. Dùng test environment, sandbox resources hoặc policy simulation/probe được công bố. Negative test phải tạo bằng chứng không gây hại.
 
-### 11.1. Quan hệ consumer-provider
+### 17.4. READY khác với HEALTHY dài hạn
 
-Quan hệ cần có chiều và loại rõ ràng: `calls`, `publishes-to`, `consumes-from`, `reads-from` hoặc `writes-to`. Một provider có thể có nhiều consumer; một consumer có thể dùng nhiều provider. Quan hệ này giúp phân tích ảnh hưởng khi thay endpoint, thu hồi quyền hoặc ngừng dịch vụ.
+- **READY:** Consumer được cấp đúng quyền, có đường kết nối và kiểm tra sử dụng đầu tiên đạt.
+- **HEALTHY:** Resource và đường truy cập còn hoạt động theo monitoring/SLO trong thời gian.
+- **DEGRADED:** Một phần kết nối/quyền hoặc service quality bị suy giảm, có hỗ trợ theo hợp đồng.
+- **REVOKED:** Binding không còn hợp lệ; các token/connection còn tồn cần được xử lý theo semantics thực tế.
 
-### 11.2. Nguồn có thẩm quyền
+READY một lần không đảm bảo token refresh và IAM propagation sẽ luôn thành công. Cần có giám sát day-2.
 
-Catalog có thể là nguồn có thẩm quyền cho service ID, owner và metadata khai báo. Identity provider là nguồn cho danh tính và group claims; certificate authority hoặc workload identity platform cấp chứng thư; network controller phản ánh rule thực tế; resource provider hoặc IAM backend phản ánh grant đã được áp dụng.
+## 18. Day-2: rotation, renewal, revoke và thay đổi quyền
 
-Catalog có thể tạo read model tổng hợp nhưng cần phân biệt desired access với observed grant. Một yêu cầu đã được duyệt không chứng minh grant đã được tạo thành công. Trạng thái cần được đồng bộ từ hệ thống đích.
+Quyền được cấp ngày đầu có thể trở nên quá rộng, hết hạn hoặc không còn cần thiết khi ứng dụng phát triển. Vì vậy service binding là một **đối tượng có vòng đời**, không phải cấu hình “set and forget”.
 
-## 12. Bảo mật và ranh giới tin cậy
+### 18.1. Bốn hoạt động khác nhau
 
-### 12.1. Least privilege
+| Hoạt động | Mục đích | Hệ quả cần quản lý |
+| --- | --- | --- |
+| **Renew/refresh** | Cấp token/credential mới cho cùng quyền đang hợp lệ | SDK, cache credential, STS rate, token expiry |
+| **Rotate** | Thay credential/key hoặc certificate | Giai đoạn overlap, reload, pool, kiểm tra sau đổi |
+| **Modify access** | Tăng/giảm action/resource scope có phê duyệt | Re-evaluate policy, cập nhật grants, drift |
+| **Revoke** | Chấm dứt quyền hoặc binding | Token còn hạn, session/connection đang mở, DNS/network và cleanup |
 
-Chỉ cấp đúng action và resource cần thiết. Nếu ứng dụng chỉ đọc một bucket prefix, không cấp quyền quản trị toàn bộ storage account. Nếu worker chỉ consume queue, không cấp quyền publish hoặc xóa topic.
+Khi credential của DB được rotate, một số connection pool giữ connection cũ cho đến khi được tạo lại; thay password không tự ngắt mọi session đang tồn tại ở mọi engine. Phải xác định **semantics thực tế của hệ thống đích**, không hứa “thu hồi tức thì” nếu provider vẫn chấp nhận token/session đã cấp trước đó.
 
-### 12.2. Default deny
+### 18.2. Luồng rotate có kiểm soát
 
-Mặc định từ chối kết nối hoặc quyền chưa được khai báo, sau đó mở theo quan hệ đã được xác thực. Điều này giảm nguy cơ mọi workload trong cùng network hoặc namespace có thể truy cập lẫn nhau.
+Ví dụ database dùng password qua secret manager:
 
-### 12.3. Tách trust domain
+1. Xác minh người yêu cầu/automation đủ thẩm quyền và resource owner.
+2. Sinh credential mới có scope tối thiểu, lưu an toàn.
+3. Cập nhật secret reference/version mà application runtime được phép lấy.
+4. Đảm bảo ứng dụng refresh secret hoặc reconnect trong khoảng overlap được phép.
+5. Kiểm tra app kết nối bằng credential mới.
+6. Thu hồi credential cũ theo mốc và sự đồng thuận nếu cần.
+7. Ghi audit, thông báo và theo dõi connection/auth errors.
 
-Development, staging và production nên có trust boundary phù hợp. Certificate, issuer, role và secret của môi trường này không nên được chấp nhận tự động ở môi trường khác. Với hệ thống nhiều tổ chức hoặc tenant, cần phân tách trust domain và kiểm tra subject mapping.
+Một số engine chỉ cho phép đổi password của cùng một user mà không có overlap tự nhiên. Khi đó cần thiết kế dual user, connection drain hoặc maintenance phù hợp; **không coi mọi provider có hai credential hoạt động đồng thời**.
 
-### 12.4. Bảo vệ control plane
+### 18.3. Token ngắn hạn không đồng nghĩa revocation tức thời
 
-API cấp identity, network rule và resource grant có quyền lớn. Chúng cần authentication mạnh, authorization theo vai trò, validation, rate limit, audit và service account riêng. Không để ứng dụng thông thường gọi API quản trị nền tảng bằng một token có quyền rộng.
+Nếu một bearer token đã được cấp có hạn 30 phút, việc xóa trust binding hoặc ngừng phát token mới chưa chắc vô hiệu hóa token đã cấp đối với mọi service ngay lập tức. Cần hiểu:
 
-### 12.5. Secret hygiene
+- Resource xác minh token offline hay gọi introspection.
+- Token/STS credential còn hiệu lực bao lâu.
+- Connection/session có tiếp tục được sử dụng sau khi quyền thay đổi không.
+- Provider có cơ chế revoke active sessions hoặc credentials không.
+- Giới hạn trễ chấp nhận được khi thu hồi theo loại dữ liệu.
+- Khi có compromise, phải thực hiện bước cô lập mạng/tài nguyên bổ sung nào.
 
-Không commit secret, nhúng credential vào image hoặc ghi token vào log. Dùng workload identity và secrets manager để lấy credential lúc runtime. Nếu secret bị lộ, revoke/rotate và điều tra các bản sao có thể tồn tại trong history, cache hoặc artifact.
+Đối với quyền nhạy cảm, thiết kế phải có phương án **incident revoke** phù hợp với provider và mục tiêu giảm thời gian phơi nhiễm.
 
-### 12.6. Bảo vệ metadata và policy input
+### 18.4. Thay owner/team và chuyển môi trường
 
-Các thuộc tính như owner, environment, service ID và data classification có thể ảnh hưởng trực tiếp tới quyết định cấp quyền. Chỉ lấy chúng từ nguồn có thẩm quyền hoặc xác minh chữ ký/claim. Không tin giá trị do caller tự gửi chỉ vì request đã xác thực.
+Khi một application chuyển team:
 
-## 13. Vận hành shared services
+1. Cập nhật owner trong nguồn sở hữu đáng tin.
+2. Xác minh resource và consumer nào đang phụ thuộc.
+3. Đánh giá lại quyền của người quản lý và workload.
+4. Chuyển chargeback/alert/support route theo kế hoạch.
+5. Thu hồi entitlement cũ và cấp entitlement mới theo policy.
+6. Tránh làm gián đoạn runtime nếu đang có giao dịch; có lịch chuyển cụ thể.
+7. Ghi audit và xác nhận không còn binding mồ côi.
 
-Khi nhiều ứng dụng phụ thuộc vào identity provider, certificate authority, service mesh hoặc access broker, những thành phần này trở thành critical dependencies của nền tảng.
+Khi chuyển từ dev lên production, **không sao chép credential hoặc nâng quyền của identity dev**. Nên tạo hoặc ràng buộc production identity và production resource theo offering, data class, backup/SLO và chính sách tương ứng.
 
-Đội nền tảng cần xác định:
+## 19. Thu hồi binding an toàn khi xóa ứng dụng hoặc resource
 
-- SLO về độ sẵn sàng và latency của API cấp quyền hoặc token.
-- Capacity và rate limit cho identity, certificate và authorization requests.
-- Cách hoạt động khi control plane tạm thời không khả dụng.
-- Cách cache policy hoặc token mà không kéo dài quyền quá mức.
-- Kế hoạch rotate signing key, CA certificate và trust bundle.
-- Backup, recovery và quy trình khôi phục control plane.
-- Kênh thông báo và hỗ trợ khi thay đổi hoặc gián đoạn.
-- Tương thích API, schema và client library.
+Self-service cần hoạt động hai chiều: tạo quyền được và thu hồi quyền được.
 
-### 13.1. Control plane và data plane
+### 19.1. Triggers để revoke
 
-Control plane quản lý policy, identity registration, certificate issuance, network configuration và grant. Data plane là đường request thực tế giữa các workload hoặc tới resource.
+- Ứng dụng/worker đã retired.
+- Service binding bị owner hoặc security thu hồi.
+- Resource bị deprovision hoặc chuyển owner.
+- Credential bị nghi lộ.
+- Quyền tạm thời/exception đã hết hạn.
+- Namespace/project/account đã xóa.
+- Application đổi identity, runtime hoặc environment.
+- Cơ chế kiểm tra phát hiện quyền drift hoặc không còn phù hợp.
 
-Nếu control plane tạm thời ngừng hoạt động, một số kết nối đang chạy có thể tiếp tục với credential còn hiệu lực, nhưng việc cấp mới hoặc thu hồi có thể bị ảnh hưởng tùy kiến trúc. Cần xác định hành vi rõ ràng cho token expiry, certificate rotation, policy update và emergency revoke.
+### 19.2. Thứ tự thu hồi có trách nhiệm
 
-Không nên cache quyền vô thời hạn chỉ để giữ availability. Thời gian cache phải cân bằng độ sẵn sàng với tốc độ thu hồi quyền khi có sự cố.
+Một quy trình mẫu:
 
-### 13.2. Quan sát
+1. Đánh dấu binding **REVOKING** và ngăn tạo session/credential mới trong khả năng provider.
+2. Xác minh action có quyền và dữ liệu không bị xóa nhầm.
+3. Thu hồi IAM grant, DB role/ACL, queue permissions, bucket policy hoặc secret entitlement.
+4. Xem các session/token còn hiệu lực và áp bước bổ sung theo tier.
+5. Đóng network path chỉ thuộc binding đó khi không ảnh hưởng consumer khác.
+6. Cập nhật service catalog/instance dependency graph.
+7. Thu hồi hoặc rotate secret khi các consumer đã chuyển xong.
+8. Xác nhận negative access và trạng thái **REVOKED**, ghi audit.
+9. Xử lý phần quyền không thể thu hồi tự động qua incident/support owner.
 
-Theo dõi:
+**Không xóa một database chứa dữ liệu chỉ để thu hồi một ứng dụng dùng database đó.** Binding lifecycle và resource lifecycle là hai quy trình khác nhau.
 
-- Tỷ lệ cấp token/certificate thành công và latency.
-- Lỗi xác thực và authorization theo provider.
-- Certificate sắp hết hạn hoặc rotation thất bại.
-- Số grant đang hoạt động, hết hạn và revoke lỗi.
-- Network connection failure, TLS handshake error và policy deny.
-- API rate limit, queue depth và workflow provisioning latency.
-- Grant mồ côi và dependency không còn owner.
+### 19.3. Dependency graph giúp tránh “xóa nhầm”
 
-Không ghi token hoặc private key vào log. Correlation ID, subject ID, service ID, environment ID và grant ID thường đủ để truy vết mà không tiết lộ bí mật.
+Ví dụ database **orders-reporting** có hai bindings: order-api có read-write, analytics-job chỉ read-only. Khi analytics-job retired, chỉ thu hồi binding analytics; không thay đổi quyền order-api hoặc xóa database.
 
-## 14. Xử lý lỗi và tình huống đặc biệt
+Service catalog/metadata cần liên kết consumer–resource đủ đáng tin để bảo vệ thay đổi có tác động rộng. Nếu dependency registry chưa đầy đủ, hệ thống nên báo rủi ro và yêu cầu kiểm tra, thay vì tuyên bố “không có consumer” chỉ dựa vào danh sách thiếu dữ liệu.
 
-### 14.1. Workload không lấy được identity
+### 19.4. Một state machine binding
 
-Kiểm tra service account, token projection, audience, issuer, trust policy và thời gian hệ thống. Giao diện nên hiển thị lỗi có thể hành động thay vì chỉ báo “unauthorized”. Không khắc phục bằng cách gắn một admin key chung vào pod.
+~~~mermaid
+stateDiagram-v2
+    [*] --> Requested
+    Requested --> Validating
+    Validating --> Rejected: Policy denied
+    Validating --> Granting: Allowed
+    Granting --> Verifying
+    Granting --> Failed: Step failed
+    Verifying --> Ready: Checks passed
+    Verifying --> Failed: Checks failed
+    Failed --> Granting: Reconcile/retry allowed
+    Ready --> Updating: Change permission/identity
+    Updating --> Verifying
+    Ready --> Revoking: Delete/expiry/incident
+    Updating --> Revoking: Authorized revoke
+    Revoking --> Revoked: Negative access verified
+    Revoking --> FailedRevocation: Partial failure
+    FailedRevocation --> Revoking: Reconcile
+    Revoked --> [*]
+~~~
 
-### 14.2. TLS handshake thất bại
+Nếu revoke một quyền khẩn cấp bị thất bại, đó là **security/operational concern** cần escalation, không phải một lỗi giao diện có thể ẩn đi.
 
-Kiểm tra certificate chain, SAN, expiry, trust bundle, thời gian hệ thống và cấu hình mTLS hai phía. Không tắt xác minh certificate như giải pháp lâu dài. Nếu cần workaround khẩn cấp, phải có phạm vi, thời hạn và người chịu trách nhiệm.
+## 20. Break-glass và quyền khẩn cấp
 
-### 14.3. Kết nối thành công nhưng bị từ chối quyền
+Một số sự cố production cần quyền điều tra hoặc phục hồi vượt quyền thông thường. Giải pháp không phải để mọi engineer giữ credential admin vĩnh viễn.
 
-Network path và authentication có thể đã thành công nhưng authorization policy không cho phép action. Kiểm tra role, resource scope, environment và policy version. Không mở rộng quyền toàn cục chỉ để xử lý một request lỗi.
+### 20.1. Mục tiêu break-glass
 
-### 14.4. Quyền đã thu hồi nhưng session vẫn hoạt động
+- Quyền chỉ dùng khi đáp ứng điều kiện khẩn cấp.
+- Có danh tính con người được xác thực mạnh theo chính sách.
+- Có lý do/incident ID, phê duyệt khi khả thi.
+- Scope, thời hạn, hành động và resource rõ.
+- Có log/audit đủ để review sau sự kiện.
+- Có cơ chế tự hết hạn hoặc thu hồi, không mở cửa vĩnh viễn.
+- Không phụ thuộc hoàn toàn vào một thành phần đang có thể bị sự cố, nếu thiết kế vận hành yêu cầu đường khẩn cấp độc lập.
 
-Hệ thống đích có thể cache authorization hoặc giữ connection đã xác thực. Cần kiểm tra session, connection pool, token expiry và cơ chế revoke của backend. Với quyền nhạy cảm, có thể phải đóng session hoặc rotate credential.
+### 20.2. Khi nào được phép?
 
-### 14.5. Provider không khả dụng
+Ví dụ quyền tạm thời restore database production có thể được cấp theo runbook và người phê duyệt được chỉ định. Không nên dùng break-glass để thực hiện công việc phát triển hằng ngày hoặc tránh một policy đáng lẽ phải sửa sản phẩm.
 
-Không nên tự động chuyển sang credential dùng chung hoặc bỏ qua authorization. Có thể retry có giới hạn, circuit breaker, queue request hoặc thông báo tạm thời không cấp được quyền. Quy trình break-glass nếu tồn tại phải được kiểm soát riêng.
+Quyền khẩn cấp cũng cần có **kiểm soát bù** như review sau sự cố, cảnh báo thời gian thực hoặc hạn chế đường mạng.
 
-## 15. Ví dụ xuyên suốt: `invoice-api` gọi database và `customer-api`
+### 20.3. Một bảng quyết định
 
-Giả sử `invoice-api` chạy trong production, cần ghi hóa đơn vào database và đọc hồ sơ khách hàng từ `customer-api`.
+| Tình huống | Cách xử lý |
+| --- | --- |
+| Developer muốn xem log của service mình | Quyền bình thường qua catalog/observability |
+| Workload cần thêm DB SELECT trong schema đã được phép | Modify binding theo scope và approval phù hợp |
+| Production bị mất dữ liệu, cần restore theo runbook | Incident/change path với quyền tạm và audit |
+| Nhóm muốn admin role để tránh lỗi DDL | Tách migration role và sửa permission contract |
+| Người dùng muốn tắt audit để tăng tốc | Từ chối nếu mandatory policy; không cấp break-glass tùy tiện |
 
-**Đăng ký workload.** Catalog có `svc-invoice-api`, owner `team-finance` và environment `env-invoice-prod`. Runtime cấp workload identity `wi-invoice-api-prod` cho deployment production. Staging có identity riêng.
+## 21. Multi-tenancy và phân tách môi trường
 
-**Cấp quyền database.** IDP tạo role chỉ cho phép kết nối và đọc/ghi schema hóa đơn. Credential được cấp qua workload identity hoặc secrets manager theo cơ chế database hỗ trợ. Ứng dụng không nhận mật khẩu quản trị instance.
+Một IDP có thể phục vụ nhiều nhóm, namespace, account và cluster. Vì vậy logical identity phải đi cùng **ranh giới tenant và environment**.
 
-**Thiết lập kết nối.** Catalog khai báo `invoice-api` sử dụng endpoint database production và gọi `customer-api` qua endpoint nội bộ. Network policy chỉ cho phép các luồng cần thiết. TLS hoặc mTLS bảo vệ kết nối theo tiêu chuẩn của tổ chức.
+### 21.1. Những chiều cô lập cần xem
 
-**Cấp quyền API.** `customer-api` xác minh workload identity của `invoice-api` và cấp scope `profile.read`. Nó không cấp quyền sửa hồ sơ hoặc truy cập các API quản trị.
+- Team/owner và service/application ID.
+- Dev/test/staging/production.
+- Cloud account/project/subscription.
+- Namespace/cluster hoặc private network segment.
+- Data classification và vùng dữ liệu.
+- Loại resource: dedicated/shared database, broker, cache hoặc bucket.
+- Workload/pod/service account cụ thể.
+- Bên cung cấp quyền: IAM trust, database ACL, messaging ACL, storage policy.
 
-**Quan sát và thu hồi.** Catalog lưu quan hệ consumer-provider, owner và trạng thái grant. Audit ghi subject, resource, action và kết quả. Khi `invoice-api` bị retire, workflow thu hồi role database, scope API, certificate và network rule sau khi xác minh không còn consumer.
+Không được xem tên namespace giống nhau trên hai cluster là danh tính giống nhau. Identity federation cần đưa cluster issuer/subject hoặc các claims đáng tin khác vào trust decision.
 
-Trong mô hình này, có đường mạng tới database không tự cấp quyền đọc/ghi; có workload identity không tự động cấp quyền tới mọi resource; và có grant database không cho phép gọi API của `customer-api`. Mỗi lớp có trách nhiệm riêng và được liên kết bằng định danh ổn định.
+### 21.2. Shared resource cần quyền theo tenant thực sự
 
-## 16. Đo lường chất lượng shared services
+Ví dụ shared cache có thể cho nhiều team dùng cùng cluster. Cần bảo đảm:
 
-Các chỉ số cần phản ánh cả trải nghiệm onboarding lẫn độ tin cậy và mức độ an toàn.
+- Provider hỗ trợ phân quyền theo database/key pattern, user, command hoặc tenant theo hợp đồng.
+- Một consumer không thể đọc/xóa dữ liệu của tenant khác.
+- Resource exhaustion của một tenant được giới hạn theo capacity/quota.
+- Monitoring và audit phân biệt được consumer/tenant.
+- Rotation/revocation của tenant A không ngắt quyền tenant B.
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Workload identity provisioning time | Thời gian từ yêu cầu hợp lệ tới khi identity sẵn sàng |
-| Identity coverage | Tỷ lệ workload có identity riêng được quản lý |
-| Long-lived credential count | Số credential dài hạn còn hoạt động |
-| Authorization decision latency | Thời gian đánh giá quyền ở provider hoặc policy service |
-| Grant provisioning success rate | Tỷ lệ yêu cầu quyền được áp dụng thành công ở hệ thống đích |
-| Orphaned grant count | Số quyền không còn consumer hoặc owner hợp lệ |
-| Certificate expiry incidents | Sự cố do certificate hết hạn hoặc rotation lỗi |
-| Service connection success rate | Tỷ lệ kết nối service-to-service thành công |
-| Unauthorized access attempts | Số lần truy cập bị từ chối theo loại policy và resource |
-| Revocation latency | Thời gian từ yêu cầu revoke tới khi quyền mất hiệu lực thực tế |
-| Dependency onboarding lead time | Thời gian từ yêu cầu kết nối tới khi consumer được xác minh hoạt động |
-| Shared service availability | Độ sẵn sàng của identity, certificate, broker hoặc control plane |
+Nếu backend không có primitive đủ cách ly theo dữ liệu, có thể cần shared cluster nhưng dedicated logical database/role, hoặc dedicated instance, hoặc tuyên bố **không hỗ trợ multi-tenant shared access**.
 
-Phân tích theo môi trường, team, loại workload và provider. Ví dụ, identity provisioning time thấp nhưng orphaned grant tăng có thể cho thấy cấp quyền dễ nhưng thu hồi không tốt. Connection success cao nhưng unauthorized attempt tăng có thể phản ánh policy chưa rõ hoặc caller cấu hình sai.
+### 21.3. Cross-account và cross-region
 
-Không nên tối ưu số lượng kết nối hoặc grant được tạo. Mục tiêu là các workload hợp lệ có thể kết nối nhanh, với quyền tối thiểu, có thể truy vết và thu hồi khi không còn cần.
+Kết nối resource qua account/project/region khác có thêm:
 
-## 17. Những sai lầm thường gặp
+- Trust boundaries giữa hai identity domain.
+- Quyền resource policy và caller policy có thể phải cùng thỏa.
+- Network peering/private endpoint và DNS resolution.
+- Encryption/key management, data residency và egress cost.
+- Ownership và incident/escalation giữa nhóm.
+- Khả năng revoke và audit xuyên account.
 
-**Dùng danh tính cá nhân cho workload.** Ứng dụng phụ thuộc vòng đời tài khoản nhân viên và khó quy trách nhiệm runtime. Hãy cấp workload identity riêng.
+Một gói có thể hỗ trợ một vùng dev/test trước, sau đó mở thêm khi đã kiểm tra đủ rủi ro. **Out of scope** khác với **policy violation**; không mở đường vòng thủ công mà không có trách nhiệm.
 
-**Dùng một service account cho nhiều ứng dụng.** Một workload bị xâm nhập có thể kế thừa quyền của các workload khác. Hãy tách identity theo service, environment hoặc component có nhu cầu khác nhau.
+## 22. Service catalog và software template là nơi dẫn dắt lựa chọn
 
-**Nhầm network reachability với authorization.** Mở firewall không có nghĩa caller được phép đọc dữ liệu. Hãy xác thực và phân quyền ở lớp dịch vụ/resource.
+Developer không nên phải biết IAM policy JSON, subnet ID hoặc secret engine trước khi tạo service.
 
-**Dùng IP làm danh tính duy nhất.** IP thay đổi và có thể được chia sẻ. Hãy dùng identity có thể xác minh, kết hợp network policy.
+### 22.1. Thông tin cần thấy tại trang offering
 
-**Cấp role quá rộng.** Quyền quản trị toàn bộ database hoặc cloud account vượt nhu cầu của ứng dụng. Hãy giới hạn action, resource và scope.
+| Trường | Nội dung người dùng cần |
+| --- | --- |
+| Resource category | Database, cache, queue, object storage |
+| Intended use | Công việc, kết quả và điều kiện sử dụng |
+| Eligibility | Team, environment, data class, workload hợp lệ |
+| Binding profiles | Read-only, app read-write, publisher, consumer, object write... |
+| Network model | Private, TLS, region và điều kiện khác |
+| Credential method | Federated identity, managed secret hoặc provider-specific |
+| Limitations | Không hỗ trợ public DB, cross-region, special engine... |
+| Lifecycle | Create, bind, rotate, revoke, delete |
+| Support | Owner, hours, incident route và tài liệu |
+| Cost | Chi phí resource/egress/connection khi có |
+| Version | Offering, profile và policy version |
 
-**Dùng credential dài hạn trong image hoặc pipeline.** Credential có thể bị sao chép qua artifact, log hoặc runner. Hãy dùng federation và short-lived credentials khi có thể.
+### 22.2. Template tạo dịch vụ có thể tự khai dependency
 
-**Không phân tách staging và production.** Credential hoặc role staging có thể truy cập production. Hãy tách identity, trust, secret và policy theo môi trường.
+Một developer khởi tạo order-api từ template và chọn:
 
-**Chỉ xóa grant trong catalog.** Quyền vẫn có thể còn hiệu lực ở IAM hoặc database. Hãy revoke ở hệ thống đích và xác minh trạng thái thực tế.
+~~~yaml
+# Ví dụ dữ liệu khai báo intent, không phải chuẩn Kubernetes.
+service:
+  id: order-api
+  ownerTeam: team-orders
+  environment: dev
+  workloadIdentity: workload/team-orders/order-api/dev
 
-**Không quản lý certificate lifecycle.** Certificate hết hạn gây lỗi diện rộng. Hãy tự động renew, giám sát và có quy trình xử lý rotation thất bại.
+dependencies:
+  - offering: postgresql-dev-standard
+    instanceAlias: orders-db
+    accessProfile: app-read-write
+    bindingRequired: true
+  - offering: work-queue-dev
+    instanceAlias: email-jobs
+    accessProfile: publisher
+    bindingRequired: true
+  - offering: private-object-storage-dev
+    instanceAlias: invoices
+    accessProfile: object-writer
+    bindingRequired: false
+~~~
 
-**Đưa secret vào metadata catalog.** Catalog có thể được nhiều người hoặc hệ thống đọc. Chỉ lưu reference và thông tin quản lý, không lưu giá trị secret.
+Template nên **đưa ra mặc định tốt** và giới hạn trường được thay hợp lệ; IAM, policy, network và secret được cấu hình qua workflow. Không sao chép toàn bộ provider-specific access key vào Git.
 
-## 18. Danh sách kiểm tra thiết kế
+### 22.3. Tài liệu kết nối theo runtime
 
-- [ ] Mỗi workload có identity riêng và liên kết với service/environment ID.
-- [ ] Danh tính người dùng và workload được tách biệt.
-- [ ] Issuer, subject, audience, signature và thời hạn token được xác minh.
-- [ ] Credential ngắn hạn hoặc federation được ưu tiên khi phù hợp.
-- [ ] Certificate có quy trình cấp, renew, rotate và revoke.
-- [ ] Discovery và endpoint được quản lý theo môi trường.
-- [ ] Network policy giới hạn source, destination, port và protocol.
-- [ ] TLS/mTLS được cấu hình theo trust model.
-- [ ] Authentication và authorization được thực hiện ở lớp phù hợp.
-- [ ] Resource grant giới hạn action, resource, scope và environment.
-- [ ] Role và policy có owner, mô tả và quy trình review.
-- [ ] Grant tạm có TTL/lease và được thu hồi ở hệ thống đích.
-- [ ] Workflow xử lý idempotency, retry và trạng thái một phần.
-- [ ] Service catalog lưu quan hệ consumer-provider và desired/observed grant.
-- [ ] Audit liên kết request, subject, resource và action mà không lưu secret.
-- [ ] Có quy trình xử lý lỗi identity, TLS, authorization và provider outage.
-- [ ] Có chỉ số provisioning, availability, revocation và grant mồ côi.
+Một trang hướng dẫn tốt cho Node.js, Java hoặc Python nên nói:
 
-## 19. Bài tập áp dụng
+1. Ứng dụng lấy endpoint/config ref từ đâu.
+2. SDK/driver xác thực bằng identity nào.
+3. Cách lấy/refresh credential nếu cần.
+4. TLS và timeout/retry phải cấu hình ra sao.
+5. Cách debug lỗi permission/network/token.
+6. Cách chạy local dev an toàn mà không dùng production secret.
+7. Cách rotate và revoke khi retire.
+8. Ai hỗ trợ nếu provider-specific behavior xảy ra.
 
-Chọn một dịch vụ trong IDP và hai dependency mà dịch vụ cần sử dụng, chẳng hạn database và API nội bộ. Xác định service ID, environment ID, workload identity, issuer, endpoint, network rule, authentication method và resource role. Giải thích vì sao từng quyền là tối thiểu cho tác vụ của ứng dụng.
+Đừng để người dùng phải đoán một lỗi “connection refused” là do NetworkPolicy, DNS, IAM hay driver.
 
-Sau đó thiết kế workflow để một nhóm yêu cầu kết nối tới dependency mới. Mô tả dữ liệu đầu vào, bước xác thực owner, policy, approval, cấp identity/grant, kiểm tra kết nối và cập nhật catalog. Mô phỏng trường hợp certificate hết hạn, quyền đã revoke nhưng session còn hoạt động và provider tạm thời không khả dụng. Xác định cách khôi phục mà không dùng credential chung hoặc mở rộng quyền không cần thiết.
+## 23. Xử lý phát triển cục bộ và môi trường CI/CD
 
-## Kết luận
+Một thách thức của golden path là ứng dụng chạy trong cluster dùng workload identity, nhưng developer chạy local hoặc CI pipeline không có cùng runtime.
 
-IDP cần cung cấp các dịch vụ phụ trợ để ứng dụng có danh tính workload có thể xác minh, kết nối service-to-service an toàn và quyền truy cập tài nguyên đúng phạm vi. Danh tính xác định caller; connectivity tạo đường giao tiếp; authentication và authorization bảo vệ hành động ở hệ thống đích. Khi các năng lực này được cấp qua workflow có owner, policy, credential lifecycle, audit và service catalog, nhóm phát triển có thể tích hợp dependency nhanh hơn mà không phải phát tán bí mật dùng chung hoặc tự quản lý những cơ chế nền tảng rời rạc.
+### 23.1. Local development
+
+Một số lựa chọn:
+
+- Dùng local database/cache/queue emulator hoặc container cho dữ liệu giả.
+- Cấp sandbox resource dev riêng có TTL và quota.
+- Dùng SSO/developer credential ngắn hạn theo quyền riêng, chỉ cho dev scope.
+- Dùng port forwarding/bastion có kiểm soát nếu chính sách cho phép.
+- Test bằng credential reference được quản lý, không chép static password vào repository.
+
+Không cho developer dùng production workload identity trên laptop chỉ vì thuận tiện. Danh tính con người và workload có vai trò và threat model khác nhau.
+
+### 23.2. CI/CD identity khác runtime identity
+
+Pipeline có thể cần:
+
+- Quyền build image và publish artifact.
+- Quyền triển khai workload đã được phê duyệt.
+- Quyền chạy database migration trong scope.
+- Quyền đọc secret/config cho test theo chính sách.
+
+Những quyền này không mặc định được truyền vào Pod runtime. CI/CD automation nên có identity riêng, short-lived credentials khi có thể, audit và policy theo môi trường.
+
+### 23.3. Branch preview environment
+
+Nếu mỗi pull request tạo một môi trường:
+
+- Identity và resource names được phân theo preview scope.
+- Quyền không tràn sang main/prod.
+- Secret/test data không sao chép trực tiếp từ production ngoài chính sách.
+- Có TTL, cost quota và auto cleanup.
+- Khi pull request đóng, binding và resource được thu hồi có kiểm soát.
+- Các token vẫn còn hiệu lực được xử lý theo hạn/semantics provider.
+
+Đây là một bài toán vòng đời: tạo nhanh nhưng cũng phải **hủy sạch và có thể kiểm chứng**.
+
+## 24. Observability, audit và điều tra lỗi truy cập
+
+Một nền tảng có thể có nhiều loại log; cần liên kết chúng bằng **correlation ID** thay vì yêu cầu developer đưa secret vào ticket.
+
+### 24.1. Phân biệt telemetry cho control plane và data plane
+
+| Lớp | Tín hiệu hữu ích |
+| --- | --- |
+| IDP API | Request ID, caller team, offering, action, policy decision, status |
+| IAM/federation | Trust denials, STS/token failures, token refresh errors |
+| Secret manager | Secret reference access, rotation/revoke events |
+| Network | DNS failures, dropped connections, TLS failures, denied egress |
+| Provider resource | DB auth failed, queue permission denied, bucket 403, cache ACL |
+| App runtime | Connection failures, retries, credential refresh, request latency |
+| Catalog/lifecycle | Binding owner, version, age, stale or revoked references |
+| Audit | Actor, resource, old/new policy, approval, timestamp |
+
+Không lưu token, password, private key, presigned URL còn hiệu lực hoặc dữ liệu cá nhân nhạy cảm trong log sự kiện sản phẩm.
+
+### 24.2. Error taxonomy để giảm hỗ trợ thủ công
+
+| Error code minh họa | Có nghĩa | Hướng giải quyết |
+| --- | --- | --- |
+| IDENTITY_NOT_REGISTERED | Consumer chưa có identity hợp lệ | Đăng ký service/identity theo offering |
+| TRUST_SUBJECT_MISMATCH | Claims không khớp trust policy | Kiểm tra issuer/sub/audience mapping |
+| TOKEN_EXPIRED | Credential đã hết hạn | Refresh/restart client nếu cần, không dùng static token |
+| BINDING_OWNER_MISMATCH | Consumer/resource khác owner mà chưa có approval | Xin quyền từ resource owner |
+| RESOURCE_SCOPE_DENIED | Sai environment/data class/action | Chọn scope hợp lệ hoặc đường hỗ trợ |
+| NETWORK_UNREACHABLE | Route/firewall/DNS không cho kết nối | Kiểm tra network profile và endpoint |
+| TLS_VERIFICATION_FAILED | Certificate/hostname không hợp lệ | Sửa trust/certificate, không tắt verify |
+| RESOURCE_PERMISSION_DENIED | Provider/DB ACL không cho action | Kiểm tra resource grants và role mapping |
+| IAM_PROPAGATION_PENDING | Quyền đang lan truyền | Theo dõi, retry an toàn với timeout |
+| SECRET_REFERENCE_UNAVAILABLE | Workload không lấy được secret | Xác minh secret entitlement và trạng thái |
+| BINDING_DRIFT_DETECTED | Thực tế lệch desired policy | Reconcile hoặc escalation |
+| REVOKE_INCOMPLETE | Một phần quyền vẫn còn tồn tại | Incident/ops owner xử lý, không báo đã revoke |
+
+Không phải mọi lỗi 403 là mạng. Không phải mọi timeout là IAM. Tách mã lỗi giúp người dùng tự khắc phục và giúp nhóm platform xác định đúng hệ thống gây lỗi.
+
+### 24.3. Trace một hành trình cấp binding
+
+~~~text
+journey-id: journey-814
+binding-request: br-008
+consumer: order-api/dev
+resource: db-orders-dev-01
+policy-version: policy-bundle-12
+steps:
+  - identity verified: PASS
+  - requester authorized: PASS
+  - resource ownership verified: PASS
+  - DB role grant: PASS
+  - private network route: PASS
+  - credential reference: PASS
+  - connection probe: FAIL (TLS hostname mismatch)
+final-state: FAILED
+remediation: check endpoint DNS/certificate, do not disable TLS verification
+~~~
+
+Thông tin nên được quyền hóa theo người dùng, tránh phơi topology/resource không thuộc quyền.
+
+## 25. Đo trải nghiệm và chất lượng bảo vệ
+
+Một feature cấp quyền được xem là hữu ích khi developer đạt kết quả **được phép và dùng được**, đồng thời bảo vệ dữ liệu và tài nguyên.
+
+### 25.1. Định nghĩa các mẫu số
+
+- **Demand:** yêu cầu sử dụng resource độc lập, đã loại duplicate retry.
+- **Eligible:** yêu cầu consumer–resource–permission trong phạm vi offering và policy.
+- **Adopted:** yêu cầu đủ điều kiện được thực hiện qua self-service IDP.
+- **Bound/Ready:** binding đã được xác minh bằng consumer context và đủ điều kiện READY.
+- **Self-served:** không cần kỹ sư platform cấp quyền thủ công.
+- **Denied:** bị từ chối theo policy.
+- **Out of scope:** IDP chưa có khả năng/hợp đồng cho nhu cầu hợp lệ.
+- **Revoke completed:** grant/token/session theo cơ chế đã được xác nhận thu hồi trong phạm vi cam kết.
+
+### 25.2. Ví dụ tính toán
+
+Trong một kỳ có 120 nhu cầu kết nối ứng dụng với dịch vụ phụ trợ sau khi khử trùng retry:
+
+- 90 nhu cầu nằm trong scope self-service.
+- 72 trong 90 chọn IDP để tạo binding.
+- 60 trong 72 đạt READY không cần platform thao tác thay.
+- 12 trong 72 thất bại hoặc phải can thiệp.
+- 30 nhu cầu nằm ngoài phạm vi.
+
+| Chỉ số | Công thức | Kết quả |
+| --- | --- | ---: |
+| **Coverage** | 90 / 120 | **75%** |
+| **Adoption trong scope** | 72 / 90 | **80%** |
+| **Binding success trong các IDP starts** | 60 / 72 | **83,3%** |
+| **Self-service completion trong scope** | 60 / 90 | **66,7%** |
+| **Tổng nhu cầu được self-service** | 60 / 120 | **50%** |
+
+Chỉ số 83,3% không có nghĩa hầu hết mọi nhu cầu đều được phục vụ. Coverage và adoption giúp phân biệt **giới hạn sản phẩm** với **khả năng sử dụng gói đang có**.
+
+### 25.3. Scorecard có cả outcome và guardrail
+
+| Góc nhìn | Chỉ số | Câu hỏi |
+| --- | --- | --- |
+| Developer | p75 từ request đến binding READY | Bao lâu app mới kết nối được? |
+| Developer | Tỷ lệ lỗi tự khắc phục sau thông báo | UX lỗi có đủ rõ không? |
+| Developer | Số handoff/ticket trên 100 binding jobs | Cần can thiệp bao nhiêu? |
+| Product | Coverage theo resource và cohort | Loại dữ liệu/workload nào ngoài scope? |
+| Reliability | IAM propagation, token refresh, failed/stuck binding | Quy trình day-2 có đáng tin? |
+| Security | Excessive privilege, policy bypass, credential leak | Quyền tối thiểu được giữ? |
+| Governance | Bindings không có owner, quyền hết hạn chưa revoke | Có tồn tại access mồ côi không? |
+| FinOps | Số resource không consumer, TCO hỗ trợ | Binding có dẫn đến cost waste? |
+| Operations | Incident auth/connectivity và thời gian phục hồi | Đội platform có hỗ trợ đúng mức? |
+
+### 25.4. Không tự động coi nhiều deny là thất bại
+
+Policy denial có thể tăng vì hệ thống đang phát hiện vi phạm tốt hơn. Cần phân tích:
+
+- Bao nhiêu trường hợp bị chặn đúng?
+- Bao nhiêu false positive do metadata/trust mapping sai?
+- Bao nhiêu yêu cầu ngoài scope không hề vi phạm policy?
+- Người dùng có được hướng dẫn sang access profile đúng không?
+- Có loophole nào khiến request không đi qua IDP mà vẫn nhận quyền không?
+
+Không tối ưu tỷ lệ allow bằng cách mở role rộng hơn; cũng không đặt mục tiêu có càng nhiều deny càng tốt.
+
+## 26. Threat modeling cho một hành trình cấp quyền
+
+Trước khi công bố golden path, đội platform nên mô tả tài sản, chủ thể, trust boundaries và các điểm attacker có thể lợi dụng.
+
+### 26.1. Một threat model tối thiểu
+
+| Tài sản/đường | Mối đe dọa | Biện pháp |
+| --- | --- | --- |
+| IDP API | Người dùng sửa teamId/resourceId để bind trái quyền | Server-side authorization và trusted ownership |
+| Provisioner identity | Role quá rộng bị lạm dụng | Scoped permissions, split duties, audit |
+| OIDC federation | Token của workload khác được tin | Issuer/subject/audience exact matching |
+| Service account token | Token bị đánh cắp từ Pod | Short lifetime, hạn chế mount/access, runtime hardening |
+| Secret manager | Workload đọc secret của team khác | Secret access policy theo identity/resource |
+| Database | App role có quyền admin | DB grants tối thiểu, migration identity riêng |
+| Queue | Producer có thể purge hoặc consumer đọc dữ liệu tenant khác | ACL theo action/resource, tenancy isolation |
+| Object storage | Bucket public hoặc presigned URL quá rộng | Private policy, scoped signer và TTL |
+| Network | Route tắt segmentation | Egress/ingress controls, private endpoints |
+| Lifecycle | Quên revoke identity khi app retired | Reconcile, expiry, periodic access review |
+| Observability | Log chứa token hoặc URL có chữ ký | Redaction, retention và least-privilege log access |
+
+### 26.2. Defense in depth
+
+Không có một lớp duy nhất đủ bảo vệ:
+
+- Portal giúp người dùng hiểu scope.
+- IDP API xác thực và kiểm tra policy.
+- Provisioner thực thi theo IAM được giới hạn.
+- Provider resource ACL ngăn action trái quyền.
+- Network controls giới hạn đường tới.
+- TLS xác minh server và bảo vệ transport.
+- Workload runtime giữ token/secret có kiểm soát.
+- Audit và drift detection phát hiện sai khác.
+- Revocation và incident response giảm tác động khi có compromise.
+
+Các lớp phải bổ trợ nhau, không thay thế nhau. Ví dụ **NetworkPolicy không sửa được DB role admin quá rộng** và **DB role đúng không bảo vệ được token bị log công khai**.
+
+## 27. Tình huống xuyên suốt: ứng dụng đặt hàng dùng bốn dịch vụ phụ trợ
+
+**Bối cảnh giả định:** Công ty Nam Hà có IDP cấp HTTP service, PostgreSQL dev/test, cache dev, work queue và private bucket. Nhóm team-orders phát triển **order-api** và **email-worker**. IDP phục vụ nhiều team, có SSO, service catalog, secret manager, IaC, private network và cloud provider.
+
+### 27.1. Thiết kế identity
+
+| Ứng dụng | Identity | Environment | Mục đích |
+| --- | --- | --- | --- |
+| order-api | workload/team-orders/order-api/dev | dev | API nghiệp vụ |
+| email-worker | workload/team-orders/email-worker/dev | dev | Xử lý email từ queue |
+| invoice-service | workload/team-orders/invoice-service/dev | dev | Ghi/đọc hóa đơn thử |
+| schema-migrator | workload/team-orders/schema-migrator/dev | dev | Chạy DB migrations theo CI/CD |
+
+Không dùng chung production principal, không dùng credential admin của developer làm runtime identity.
+
+### 27.2. Thiết kế bindings
+
+| Consumer | Resource | Access profile | Network/credential |
+| --- | --- | --- | --- |
+| order-api | orders-db-dev | SQL connect + DML app schema | Private/TLS, DB role theo workload |
+| schema-migrator | orders-db-dev | DDL migration trong scope | Identity CI/CD riêng, có review |
+| order-api | product-cache-dev | Key/value operations được phép | Private endpoint + cache ACL |
+| order-api | email-jobs-dev | Publish only | Scoped queue permission |
+| email-worker | email-jobs-dev | Receive/ack only | Scoped consumer permission |
+| invoice-service | invoices-dev | Put/Get trong prefix được cấp | Bucket private, identity scoped |
+
+### 27.3. Golden path từ request tới kết nối
+
+~~~mermaid
+flowchart TB
+    A["Developer chọn order-api template"] --> B["Xác minh owner + eligibility"]
+    B --> C["Provision DB, cache, queue, bucket"]
+    C --> D["Đăng ký workload identities"]
+    D --> E["Grant DB/Cache/Queue/Storage permissions"]
+    E --> F["Network + DNS + TLS + secret refs"]
+    F --> G["Deploy apps theo service accounts"]
+    G --> H["Probe access bằng đúng app identities"]
+    H --> I{"Tất cả binding bắt buộc READY?"}
+    I -->|Có| J["READY + catalog + runbooks"]
+    I -->|Không| K["FAILED/PARTIAL + step + recovery"]
+    K --> L["Reconcile hoặc rollback quyền thừa"]
+~~~
+
+### 27.4. Các lỗi xuất hiện trong pilot
+
+Giả định có bốn lỗi:
+
+1. **PostgreSQL:** IAM grants hoàn tất nhưng ứng dụng bị TLS hostname mismatch.
+2. **Cache:** Workload đọc/ghi được nhưng role cũng có quyền flush toàn instance.
+3. **Queue:** order-api được cấp consume dù chỉ cần publish.
+4. **Bucket:** invoice-service có thể list toàn bộ bucket thay vì prefix được phép.
+
+Nếu chỉ dùng positive connectivity tests, ba quyền thừa sau có thể bị bỏ qua. Cần negative authorization tests và review entitlement diff theo access profile.
+
+### 27.5. Quyết định cải tiến
+
+Đội platform thực hiện:
+
+- Sửa DNS/certificate mapping và bổ sung lỗi TLS rõ ràng; **không tắt TLS verify**.
+- Thu hẹp ACL cache và quyền queue theo từng consumer.
+- Giới hạn bucket prefix và kiểm tra negative access phù hợp.
+- Thêm kiểm tra quyền thừa trước khi đánh dấu READY.
+- Phân tách identity schema-migrator khỏi order-api.
+- Theo dõi IAM propagation/token refresh và owner changes.
+- Trả kết quả cho nhóm ứng dụng, không quảng cáo production readiness từ pilot dev.
+
+### 27.6. Kết quả giả định
+
+Trong 30 hành trình cấp binding thuộc phạm vi pilot:
+
+- 24 đạt READY không cần can thiệp.
+- 3 lỗi vì network/TLS.
+- 2 lỗi vì identity/trust.
+- 1 lỗi do provider IAM propagation vượt timeout.
+- Có hai binding thừa quyền phát hiện khi kiểm tra.
+
+Tỷ lệ hoàn tất là:
+
+\[
+24/30=80\%
+\]
+
+Không nên chỉ báo “80% success, chuẩn bị mở rộng” mà bỏ qua hai binding quyền thừa. Việc phát hiện và sửa excessive privilege có thể là điều kiện bắt buộc để tiếp tục pilot, bất kể completion tốt.
+
+### 27.7. Chuyển lên production cần thêm gì?
+
+Trước khi mở production:
+
+- Tier data services, data class và region được phê duyệt.
+- Tách identity và trust domain production với dev.
+- Network segmentation, TLS, secret lifecycle đã kiểm thử.
+- IAM/DB/queue/storage authorization và negative tests.
+- Audit, incident/on-call, monitoring và access review.
+- Backup/restore, RPO/RTO khi gói resource hứa hỗ trợ.
+- Token refresh/revoke behavior phù hợp với SLO.
+- Rollback/migration khi đổi identity hoặc quyền.
+- Ownership và support route rõ.
+- Chi phí/TCO và giới hạn số resource/permission phù hợp.
+
+**Không chỉ copy YAML dev sang namespace production** rồi coi như đã đáp ứng các yêu cầu này.
+
+## 28. Lộ trình triển khai năng lực binding theo bước
+
+Một tổ chức có thể khởi đầu với ít nguồn lực. Thay vì cố tạo hệ thống IAM universal cho mọi công nghệ, hãy triển khai từng lát giá trị.
+
+### 28.1. Giai đoạn đề xuất
+
+| Giai đoạn | Phạm vi | Điều kiện nghiệm thu |
+| --- | --- | --- |
+| **Discovery** | JTBD, resource phổ biến, ticket access, security requirements | Có problem statement, owner và scope |
+| **MVP database binding** | Một engine, dev/test, một identity profile | Tạo role, private network, secret ref, READY và revoke |
+| **Golden path pilot** | Một template HTTP với DB và queue theo nhu cầu | End-to-end deploy, quyền đúng, audit, lỗi có remediation |
+| **Multi-resource profiles** | Cache, producer/consumer queue, bucket prefix | Action scope và negative tests theo loại |
+| **Day-2 access lifecycle** | Rotate/refresh, modify, owner transfer, revoke | Reconcile, tokens/sessions xử lý theo policy |
+| **Reliability & operations** | Drift detection, metrics, runbook, stuck jobs | SLO/alert và support contract trong scope |
+| **Production evaluation** | Data policy, on-call, credential revoke, segmentation | Threat model, recovery tests, approval |
+| **Versioning/deprecation** | Profile/identity migration và retire | Không bỏ lại bindings và service consumers |
+
+### 28.2. Khi nào cần abstraction mới?
+
+Không xây một identity broker mới chỉ vì muốn một facade thống nhất. Có thể tái sử dụng:
+
+- SSO/identity provider hiện có.
+- Kubernetes ServiceAccount và projected tokens nếu phù hợp.
+- Cloud workload identity/federation theo provider.
+- Secret manager, database role automation và IAM.
+- Network policy tooling, service mesh khi có.
+- IaC/operator/workflow engine đã được tổ chức sử dụng.
+
+Chỉ thêm lớp control plane khi có bằng chứng về nhu cầu thống nhất contract, policy, audit, lifecycle và khả năng hỗ trợ.
+
+## 29. Những anti-pattern phổ biến
+
+| Anti-pattern | Hậu quả | Cách sửa |
+| --- | --- | --- |
+| Cấp admin password chung cho mọi ứng dụng | Không phân biệt quyền và khó revoke | Workload identity riêng, least privilege |
+| Developer có quyền tạo DB nên app có quyền root | Trộn control plane và runtime | Tách actor/provisioner/workload |
+| Tin team/resource ID do client gửi | Confused deputy, truy cập chéo team | Trusted ownership + server-side authorization |
+| Một service account cho mọi pod namespace | Quyền tràn giữa workload | Identity riêng theo service/role |
+| Chỉ cấu hình Kubernetes ServiceAccount rồi coi như cloud IAM sẵn sàng | Không đủ trust/role binding | Federation/trust/provider mapping rõ |
+| Trust OIDC chỉ kiểm tra issuer, bỏ sub/aud | Role assumption quá rộng | Match issuer, subject, audience, context |
+| Dùng long-lived cloud access key trong repo | Lộ secret khó thu hồi | Short-lived federation hoặc secret manager |
+| Auto-mount token vào mọi Pod | Tăng bề mặt đánh cắp token | Mount khi cần, audience và lifetime phù hợp |
+| Chỉ cho network access rồi nghĩ đã cấp quyền dữ liệu | DB ACL/provider IAM có thể vẫn sai | Network + authorization + app probe |
+| Chỉ cấp IAM rồi không cấu hình DNS/TLS | App không kết nối được | Full connectivity contract |
+| Tắt TLS verification để sửa lỗi | Dễ MITM hoặc kết nối nhầm backend | Sửa CA, hostname, endpoint |
+| Test READY bằng credential admin từ laptop | Báo sai trạng thái consumer | Probe bằng identity và network tương đương app |
+| Cấp quyền queue publish và consume cho mọi client | Blast radius lớn | Producer/consumer profiles riêng |
+| Bucket ACL mở cả account hoặc mọi prefix | Rò dữ liệu khác tenant | Scoped permissions và app-level authorization |
+| Ghi presigned URL còn hạn vào log | Lộ khả năng truy cập | Treat URL như bearer credential |
+| Refresh token bằng cách cấp token không hết hạn | Tăng rủi ro compromise | Credential lifecycle chuẩn |
+| Hứa revoke tức thời khi token vẫn còn hạn | Kỳ vọng không thực tế | Công bố semantics, xử lý session/incident |
+| Retry tạo role/secret mỗi lần timeout | Grant trùng, drift và chi phí | Idempotency + reconcile |
+| Xóa resource vì binding lỗi | Mất dữ liệu stateful | Tách binding và instance lifecycle |
+| Không theo dõi IAM drift | Quyền thừa tồn lâu | Desired vs actual, alerts, access review |
+| Coi denial rate thấp là bảo mật tốt | Có thể bỏ sót đường bypass | Negative tests, audit, risk review |
+| Không kiểm tra quyền sau owner transfer | User/role cũ giữ access | Re-evaluate và revoke có kế hoạch |
+| Đo API accepted như access success | App vẫn không kết nối được | Verified READY và self-service completion |
+
+## 30. Bài tập thực hành: cấp quyền cho một hệ thống đặt hàng
+
+**Bối cảnh:** IDP của một công ty có 12 nhóm ứng dụng, managed PostgreSQL, cache, queue, private object storage, Kubernetes, IAM, secret manager, service catalog và một workflow API tự phục vụ. Nhóm **team-sales** xây hai workload: **sales-api** và **email-worker** trên dev/test.
+
+Tổng hợp một tháng có 160 nhu cầu tạo binding độc lập sau khi loại trùng retry:
+
+- 120 nhu cầu nằm trong offering và policy đã hỗ trợ.
+- 96 trong 120 nhu cầu đủ điều kiện chọn IDP.
+- 78 trong 96 binding đạt READY bằng consumer identity, không cần platform thao tác thay.
+- 18 binding còn lại chưa hoàn tất: 7 lỗi mạng/TLS, 5 lỗi permission/trust, 4 IAM propagation timeout và 2 workflow state không nhất quán.
+- Có 6 binding thuộc ứng dụng đã retired nhưng chưa được thu hồi.
+- Một ứng dụng dùng role database có quyền tạo role khác vì provisioning module đã cấp dư.
+
+### Yêu cầu
+
+1. Vẽ sơ đồ phân biệt developer identity, IDP API, provisioner identity, workload identity và provider/backend.
+2. Chọn logical identity riêng cho sales-api dev, email-worker dev và một migration job; giải thích vì sao không dùng chung.
+3. Thiết kế ma trận quyền PostgreSQL, queue và object storage theo từng consumer; phân biệt read/write, publish/consume và admin.
+4. Phân biệt **Authn**, **Authz**, **network connectivity**, **TLS** và **binding READY** với các ví dụ lỗi.
+5. Viết một request/response API tạo binding bất đồng bộ, dùng idempotency key và không chứa secret plaintext.
+6. Đề xuất kiểm tra positive và negative authorization không gây phá hoại resource.
+7. Mô tả xử lý khi provider đã tạo DB role nhưng network policy chưa đồng bộ.
+8. Thiết kế luồng revoke sau khi email-worker retired; giải thích token còn hạn và session cần xử lý thế nào.
+9. Nêu các guardrail cần có khi một team khác xin read-only access vào reporting database của team-sales.
+10. Tính coverage, adoption trong scope, IDP binding success, completion trong scope và overall self-served demand.
+11. Đặt bốn outcome/operational metrics và bốn security guardrails cho pilot.
+12. Đề xuất quyết định sau pilot khi completion tương đối tốt nhưng tồn tại role quyền thừa và bindings mồ côi.
+
+### 30.1. Gợi ý tính toán
+
+\[
+\text{Coverage}=120/160=75\%
+\]
+
+\[
+\text{Adoption trong scope}=96/120=80\%
+\]
+
+\[
+\text{IDP binding success}=78/96=81{,}25\%
+\]
+
+\[
+\text{Self-service completion trong scope}=78/120=65\%
+\]
+
+\[
+\text{Overall self-served demand}=78/160=48{,}75\%
+\]
+
+Tỷ lệ success 81,25% chỉ dành cho những hành trình đã chọn IDP. Không thể gọi đó là mức phục vụ 81,25% toàn nhu cầu.
+
+### 30.2. Gợi ý lời giải
+
+- sales-api có thể có quyền DB DML ở schema nghiệp vụ và publish queue, nhưng **không** có SUPERUSER hoặc queue purge.
+- email-worker có quyền nhận/ack queue, không mặc định được đọc database hoặc bucket nếu không cần.
+- migration job có quyền DDL giới hạn và identity CI/CD riêng.
+- Network private, TLS server verification và IAM/DB ACL đều phải đúng; thiếu một lớp thì binding chưa READY.
+- Quyền thừa và 6 binding mồ côi là **guardrail failures** cần giải quyết trước khi mở rộng. Không chấp nhận bằng cách tăng IAM role rộng hơn.
+- Khi quyền được revoke, phải xử lý token/session còn hiệu lực theo engine/provider và kiểm tra negative access thích hợp; không tự tuyên bố tức thì.
+- Tổ chức nên sửa RBAC mapping, tích hợp reconcile/revoke theo lifecycle và kiểm chứng negative authorization, sau đó lặp lại pilot trên cohort rộng hơn.
+
+## 31. Checklist phát hành năng lực cấp danh tính và kết nối
+
+| Câu hỏi | Bằng chứng cần có |
+| --- | --- |
+| Phân biệt human, provisioner và workload identities? | Trust boundary được mô tả rõ |
+| Identity gắn đúng service owner/environment? | Service catalog/registry được kiểm tra |
+| Có least-privilege role/action profiles? | Permission matrix và DB/queue/storage ACL |
+| Federation trust có kiểm tra iss/sub/aud? | Negative trust tests và policy review |
+| Có cơ chế secret/reference an toàn? | Không plaintext credential trong API/log/repo |
+| Token lifetime, refresh và revoke rõ? | Hợp đồng credential lifecycle, thử expiry |
+| Không mở Kubernetes API permission vô cớ? | ServiceAccount và RBAC review |
+| Network private, DNS, route và egress đúng? | Connectivity test từ runtime |
+| TLS và server identity được xác minh? | Không tắt certificate verification |
+| Binding khác provisioning resource? | Separate lifecycle và ID |
+| Caller có quyền với cả consumer và resource? | Authz/trusted ownership checks |
+| Có approval cho cross-team/data-class sensitive? | Audit, resource owner/data steward |
+| Có idempotency và reconciliation? | Retry không tạo grant/role trùng |
+| Có xử lý lỗi một phần? | FAILED/PENDING + step + remediation |
+| READY được probe bằng consumer context? | Không chỉ provider available |
+| Positive và negative access được thử? | Test artifacts không phá hoại |
+| Policy được thực thi ở server/provider? | Bypass portal vẫn bị chặn |
+| Quyền data-plane không vượt provisioning cần thiết? | Separation of duties |
+| Có identity cho CI/CD/migration riêng? | Không reuse app runtime admin |
+| Có revoke khi app/resource retired? | Lifecycle hooks, owner và expiry |
+| Token/session còn hiệu lực được tính đến? | Revocation semantics và incident path |
+| Có drift/permission creep detection? | Desired state và actual grants được so sánh |
+| Có monitoring cho auth/connectivity? | Correlation IDs, mã lỗi và dashboard |
+| Support route có owner rõ? | Escalation IAM/network/DB provider |
+| Có metrics và guardrails? | Coverage, READY, privilege violations, stale bindings |
+| Có runbook break-glass? | Thẩm quyền, thời hạn và audit |
+| Có phiên bản policy/binding/identity? | Migration và backward compatibility |
+| Pilot đã được kiểm chứng? | Người dùng thật hoàn tất job và an toàn |
+
+## 32. Ghi nhớ
+
+- **Cấp tài nguyên** và **cấp quyền để ứng dụng dùng tài nguyên** là hai năng lực khác nhau. Resource tồn tại chưa chứng minh app sử dụng được.
+- Một access path hợp lệ cần đồng thời có **identity, trust, authorization, network, transport protection, configuration/binding và readiness verification**.
+- Phân biệt **developer identity**, **IDP/provisioner identity** và **workload runtime identity**; không chuyển quyền quản trị cloud/database vào container ứng dụng.
+- Áp **least privilege** theo subject, action, resource và context; database runtime, migration, queue producer/consumer, cache và bucket writer cần các profile khác nhau.
+- Workload identity federation và token ngắn hạn có thể giảm phụ thuộc static secret nhưng vẫn phải kiểm tra **issuer, subject, audience**, refresh và semantics thu hồi.
+- Kubernetes ServiceAccount, cloud IAM, database grants, NetworkPolicy và application authorization có phạm vi độc lập. Không coi một lớp tự bao hàm các lớp còn lại.
+- **Service binding** là hợp đồng consumer–resource có quyền, network, credential reference, trạng thái, owner và vòng đời. Binding nên được tạo, sửa và thu hồi độc lập với instance.
+- API trả **202 Accepted không phải READY**. READY cần xác minh đúng danh tính và đường kết nối của ứng dụng; positive và negative authorization đều quan trọng.
+- IAM/network/secret thay đổi có thể bất đồng bộ. Cần **idempotency, reconciliation, retry có giới hạn, audit và xử lý partial failure**.
+- Rotation, token renewal, owner transfer, revoke, break-glass và lifecycle cleanup là một phần của sản phẩm, không phải việc sửa tay về sau.
+- Đo tỷ lệ tự phục vụ hoàn tất tới READY cùng **quyền thừa, binding mồ côi, token/secret rò rỉ, false denials, chi phí và sự cố**. Không đánh đổi bảo mật lấy con số completion.
+- Golden path thành công khi ứng dụng **truy cập đúng tài nguyên, với đúng quyền, qua đúng mạng, có khả năng vận hành và thu hồi đáng tin** trong phạm vi hỗ trợ được công bố.
+
+**Câu hỏi tự kiểm tra:** Một workload có thể kết nối PostgreSQL qua TLS, nhưng đang dùng role SUPERUSER, token không hết hạn và binding vẫn còn sau khi service bị retired. Bạn có thể gọi trạng thái đó là READY theo hợp đồng IDP an toàn không? Hãy chỉ ra từng ranh giới sai, phương án sửa và cách kiểm chứng hiệu lực của thay đổi.

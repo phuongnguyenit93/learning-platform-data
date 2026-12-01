@@ -1,713 +1,809 @@
 # Catalog sai chủ sở hữu hoặc hiển thị trạng thái nguồn đã cũ
 
-Service catalog là điểm khám phá và tra cứu quan trọng của Internal Developer Platform (IDP). Developer dùng catalog để tìm service, biết ai chịu trách nhiệm, xem quan hệ phụ thuộc, tìm repository, tài liệu vận hành và hiểu service đang ở giai đoạn nào. Platform team và operator dựa vào catalog để định tuyến support, review ownership, quản lý lifecycle và điều tra sự cố. Khi catalog gán sai owner hoặc hiển thị trạng thái cũ, người dùng có thể liên hệ nhầm team, gửi thay đổi sai nơi, hiểu nhầm service đã sẵn sàng hoặc bỏ lỡ một rủi ro đang xảy ra.
+> **Chương:** Sai lầm và sự cố  
+> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM  
+> **Bối cảnh:** Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua service catalog, template, self-service API, policy guardrails và golden paths. Catalog là lớp ngữ cảnh để tìm service, xác định owner, hiểu dependency, xem trạng thái vận hành và khởi tạo workflow. Nếu catalog gán sai owner hoặc hiển thị trạng thái cũ như thể còn đúng, platform có thể route incident sai người, cấp quyền sai team, triển khai nhầm môi trường hoặc bỏ sót tài nguyên đã bị thay đổi ở provider.
 
-Hai lỗi này thường xuất hiện cùng nhau nhưng có nguyên nhân khác nhau. **Sai chủ sở hữu** xảy ra khi trường owner không phản ánh người hoặc team thực sự chịu trách nhiệm tại thời điểm hiện tại. **Trạng thái nguồn đã cũ (stale source status)** xảy ra khi catalog hiển thị trạng thái được đồng bộ từ repository, deployment system, runtime hoặc provider nhưng dữ liệu đó không còn phản ánh trạng thái mới nhất. Một record có thể đúng về mặt cú pháp nhưng sai về mặt vận hành.
+## 1. Dấu hiệu: catalog nói một đằng, hệ thống thực tế nói một nẻo
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, catalog cần được xem là một sản phẩm dữ liệu có owner, contract, freshness expectation và quy trình sửa lỗi. Catalog không nhất thiết là nguồn sự thật cho mọi field. Nó thường tổng hợp dữ liệu từ service owner, source control, CI/CD, runtime, identity directory và các hệ thống vận hành. Vì vậy, thiết kế tốt phải xác định nguồn có thẩm quyền theo từng field, thể hiện độ mới của dữ liệu và cung cấp đường xử lý khi các nguồn mâu thuẫn.
+Một service invoice-api đã chuyển từ team Payments sang team Billing sau một đợt tái tổ chức. Repository CODEOWNERS đã đổi, nhóm on-call cũng đã đổi, nhưng catalog vẫn hiển thị Payments là owner. Khi incident xảy ra, alert được gửi tới team cũ. Một developer khác nhìn thấy database là Ready trong catalog và tiếp tục deploy, trong khi provider đã chuyển resource sang trạng thái maintenance.
 
-## Catalog sai gây ra những hậu quả gì?
+Những biểu hiện thường gặp:
 
-Catalog sai không chỉ là vấn đề giao diện. Metadata được dùng trong nhiều workflow tự động và quyết định vận hành.
+- Service owner không còn tồn tại hoặc không còn chịu trách nhiệm.
+- Catalog hiển thị team cũ sau khi service chuyển giao.
+- Repository, cloud resource, Kubernetes namespace và catalog có owner khác nhau.
+- Catalog báo Ready dù provider đã xóa, suspend hoặc thay đổi resource.
+- Catalog báo Healthy dù health check mới nhất đã quá hạn.
+- Dependency list thiếu resource mới hoặc vẫn giữ dependency đã retired.
+- Approval được route tới team không còn authority.
+- Access policy dựa vào owner/team membership đã cũ.
+- Search và dashboard đưa người dùng tới endpoint hoặc runbook không còn hợp lệ.
+- Không biết dữ liệu nào là authoritative và ai được phép sửa khi nguồn xung đột.
 
-- Incident được gửi tới team cũ hoặc một cá nhân đã rời service.
-- Developer mất thời gian tìm người có thể duyệt quyền, quota hoặc thay đổi production.
-- Security review bị bỏ sót vì service gắn sai owner hoặc sai lifecycle.
-- Service đã ngừng hoạt động vẫn được hiển thị như đang được hỗ trợ.
-- Service đang degraded vẫn hiển thị trạng thái khỏe mạnh do health signal không được cập nhật.
-- Dependency map thiếu hoặc sai khiến blast radius bị đánh giá thấp.
-- Chi phí và quota được phân bổ vào cost center không còn chịu trách nhiệm.
-- Automation tạo quyền, secret binding hoặc policy exception theo owner cũ.
-- Audit không xác định được ai chịu trách nhiệm cho một thay đổi.
-- Onboarding và self-service bị chậm vì developer phải xác minh metadata thủ công.
+Đây không chỉ là lỗi hiển thị. Catalog có thể tham gia quyết định authorization, routing, incident response, cost allocation và lifecycle. Metadata sai có thể trở thành lỗi điều khiển platform.
 
-Ví dụ, service orders-api đã chuyển từ team-commerce sang team-order-platform sau một lần tái cấu trúc. Repository CODEOWNERS và deployment manifest đã được cập nhật, nhưng catalog vẫn ghi owner team-commerce. Khi có incident lúc nửa đêm, alert được gửi vào kênh cũ; team mới không nhận được thông tin kịp thời. Nếu catalog còn được dùng để phê duyệt production access, sai owner có thể dẫn tới quyết định truy cập sai thẩm quyền.
+**Catalog phải thể hiện nguồn dữ liệu, thời điểm cập nhật, mức độ tin cậy và owner của từng thuộc tính.** Một trạng thái cũ không được trình bày như trạng thái hiện tại đã xác minh.
 
-Một tình huống khác: deployment controller đã báo rollout thất bại, nhưng catalog vẫn hiển thị lần deploy gần nhất thành công từ hôm trước. Developer nhìn trạng thái “Ready” cũ và tiếp tục điều tra sai hướng. Vấn đề không phải catalog phải thay thế hệ thống monitoring; vấn đề là catalog phải thể hiện đúng nguồn, thời điểm và ý nghĩa của trạng thái đang hiển thị.
+## 2. Catalog là control-plane metadata, không chỉ là danh sách service
 
-## Phân biệt các loại dữ liệu trong catalog
+Service catalog tập hợp các thực thể và quan hệ giúp platform hiểu hệ thống nội bộ. Một catalog hữu ích có thể chứa:
 
-Một lỗi thiết kế phổ biến là dùng một field status cho nhiều khái niệm. Service có thể đang ở lifecycle production, runtime đang degraded, deployment mới nhất failed và API endpoint vẫn trả lời một phần request. Đây là các chiều khác nhau.
+- Service, application, component và system/domain.
+- Team, individual contact, on-call schedule và escalation.
+- Repository, artifact, deployment và runtime workload.
+- Cloud account/project, cluster, namespace và resource.
+- Database, queue, API, network và secret reference.
+- Environment, lifecycle, criticality và data classification.
+- SLO, dashboard, alert, runbook và incident references.
+- Template version, capability profile và operation history.
 
-### Ownership, lifecycle, desired state, observed state và health
+### Catalog hỗ trợ nhiều quyết định
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Use case | Metadata được dùng |
+|---|---|
+| Service discovery | Name, description, tags, domain |
+| Ownership routing | Owner team, on-call, escalation |
+| Authorization | Owner, tenant, environment, resource scope |
+| Provisioning | Runtime profile, dependencies, capability |
+| Incident response | Service map, dependency, runbook, contacts |
+| Cost allocation | Team, cost center, resource references |
+| Governance | Lifecycle, data class, criticality, exceptions |
+| Retirement | Consumers, resources, owner, retention |
+
+Catalog sai có thể ảnh hưởng nhiều workflow cùng lúc. Vì vậy cần quản trị metadata như một sản phẩm dữ liệu có schema, authority, freshness và reconciliation.
+
+## 3. Phân biệt source of truth, catalog projection và observed state
+
+Một lỗi phổ biến là coi catalog là nguồn duy nhất cho mọi thuộc tính. Thực tế, mỗi domain có thể có một hệ thống authoritative khác nhau.
+
+| Dữ liệu | Nguồn có thể authoritative | Catalog nên làm gì |
 |---|---|---|
-| Ownership | Ai chịu trách nhiệm? | team-order-platform |
-| Lifecycle | Service đang ở giai đoạn nào? | experimental, production, deprecated |
-| Desired state | Hệ thống được yêu cầu ở trạng thái nào? | replicas=3, version 2.4 |
-| Observed state | Controller/provider quan sát thấy gì? | 2/3 replicas Ready |
-| Operational health | Service có đáp ứng tiêu chí vận hành không? | degraded, healthy, unavailable |
-| Deployment status | Lần rollout gần nhất kết thúc ra sao? | succeeded, failed, in progress |
-| Source freshness | Dữ liệu được cập nhật lần cuối khi nào? | observed 2 phút trước |
+| Team membership | Identity provider / HRIS | Lưu reference và projection |
+| Service ownership | Service registry hoặc ownership workflow | Hiển thị owner và provenance |
+| Repository permissions | Git provider | Đồng bộ observed access |
+| Deployment status | Deployment controller/provider | Hiển thị condition và last observed |
+| Cloud resource state | Cloud API/inventory | Lưu resource reference và observation |
+| Kubernetes workload health | Cluster/controller/health observer | Tổng hợp condition có timestamp |
+| On-call schedule | Paging/on-call system | Link và cache có TTL |
+| Data classification | Data governance registry | Áp policy theo authoritative classification |
+| Cost | Billing provider | Hiển thị kỳ dữ liệu và ingest time |
 
-Không nên suy ra lifecycle production từ việc workload đang chạy; một preview environment cũng có thể có pod healthy. Cũng không nên suy ra service healthy từ việc deployment succeeded; ứng dụng có thể lỗi sau khi rollout hoàn tất.
+### Source of truth không đồng nghĩa catalog vô dụng
 
-### Trạng thái lifecycle không phải trạng thái runtime
+Catalog là projection có thể join dữ liệu từ nhiều nguồn và cung cấp một góc nhìn thống nhất. Nhưng mỗi field phải biết nguồn nào có quyền quyết định. Catalog không được âm thầm ghi đè team membership hoặc provider status bằng dữ liệu do người dùng nhập.
 
-Lifecycle thường thay đổi theo quyết định của owner và quy trình quản trị: experimental, active, production, deprecated, retired. Runtime state thay đổi theo hoạt động của hệ thống: pending, provisioning, ready, degraded, failed, unavailable.
+### Desired và observed là hai loại thông tin khác nhau
 
-Một service đã deprecated vẫn có thể đang chạy và cần support cho tới ngày retire. Một service production có thể đang unavailable. Catalog nên lưu các chiều này riêng biệt, đặt tên rõ và chỉ hiển thị một trạng thái tổng hợp nếu có rule xác định, có thể giải thích.
+Desired state mô tả điều platform hoặc owner mong muốn. Observed state mô tả điều provider/observer thực sự thấy tại một thời điểm. Catalog cần giữ cả hai khi chúng có ý nghĩa, cùng condition và timestamp. Không suy ra observed Ready từ desired profile đã được lưu.
 
-### Desired state không phải observed state
+## 4. Ownership là một quan hệ có lifecycle và bằng chứng
 
-Desired state là điều người vận hành hoặc controller muốn hệ thống đạt. Observed state là điều controller quan sát được ở provider. Hai trạng thái có thể khác nhau trong quá trình reconcile.
+Một field owner không nên chỉ là chuỗi tên team. Ownership liên quan đến authority, trách nhiệm vận hành, data stewardship và khả năng nhận escalation.
 
-Ví dụ desired replicas=4 nhưng observed ready replicas=3. Catalog nên hiển thị rollout/provisioning hoặc degraded theo policy, không tự gắn Ready chỉ vì manifest mong muốn có bốn replicas.
+### Phân biệt các vai trò
 
-## Xác định source of truth theo từng field
+- Business owner: chịu trách nhiệm business purpose và quyết định vòng đời.
+- Service owner: team chịu trách nhiệm service và acceptance.
+- Technical owner: đầu mối kỹ thuật hiện tại.
+- On-call owner: nhóm nhận page và xử lý incident.
+- Data owner/steward: authority cho data access, retention và classification.
+- Platform capability owner: chịu trách nhiệm adapter/provider capability.
+- Resource owner: chịu trách nhiệm resource cụ thể nếu khác service owner.
 
-Không có một hệ thống duy nhất nên được coi là nguồn sự thật cho mọi catalog field. Cần xác định source of truth theo domain và field.
+Một team có thể giữ nhiều vai trò, nhưng catalog phải thể hiện semantics rõ. Không suy ra on-call owner từ repository creator hoặc data owner từ cloud billing tag.
 
-| Field | Nguồn có thẩm quyền thường gặp | Catalog giữ vai trò |
+### Ownership cần reference ổn định
+
+Dùng team ID từ team registry thay vì display name tự do. Display name có thể đổi; stable ID vẫn giữ liên kết. Ghi source, valid-from, valid-to, last-verified và transfer event. Với service critical, yêu cầu team owner và backup contact thay vì một cá nhân.
+
+## 5. Vì sao ownership trong catalog bị sai?
+
+Các nguyên nhân phổ biến:
+
+- Team tái tổ chức nhưng catalog không nhận event.
+- Repository chuyển group nhưng service metadata không đổi.
+- Service được fork/rename và record mới trùng tên record cũ.
+- Người tạo project mặc định thành owner vĩnh viễn.
+- Team bị disable nhưng record vẫn active.
+- Ownership chỉ cập nhật ở một hệ thống, không có transfer workflow.
+- Nhiều nguồn cùng ghi owner nhưng không có precedence.
+- Team registry hoặc identity sync bị gián đoạn.
+- Manual edit bypass approval và audit.
+- Service merge/split không cập nhật quan hệ component/system.
+- On-call schedule đổi nhưng catalog giữ cache cũ.
+- Resource được chuyển tenant/account nhưng reference cũ vẫn còn.
+
+### Root cause thường là thiếu lifecycle event
+
+Ownership thay đổi là một sự kiện nghiệp vụ cần được xử lý. Nếu chỉ dựa vào người dùng nhớ sửa một field trong portal, catalog sẽ drift theo thời gian. Cần ownership transfer workflow, source authority và reconciliation.
+
+## 6. Ownership transfer phải có quy trình acceptance
+
+Chuyển owner không chỉ là đổi team string. Team mới cần nhận trách nhiệm, hiểu dependency, có quyền cần thiết và xác nhận support readiness.
+
+### Transfer workflow
+
+1. Initiator yêu cầu chuyển service/resource và nêu lý do/effective date.
+2. Catalog resolve current owner và proposed owner từ team registry.
+3. Policy kiểm tra authority, service criticality, tenant và data ownership.
+4. Current owner xác nhận handoff; team mới accept responsibility.
+5. Chuyển on-call route, escalation và operational contacts.
+6. Review repository/cloud/Kubernetes/resource access.
+7. Cập nhật cost center, data steward và support contracts nếu cần.
+8. Reconcile các nguồn authoritative và ghi transfer event.
+9. Xác minh alert route, access và catalog projection.
+10. Đóng transfer chỉ khi evidence bắt buộc đã đạt.
+
+### Không khóa transfer vào một người đã rời tổ chức
+
+Nếu current owner team không còn hoạt động, dùng fallback authority theo policy: domain owner, platform governance hoặc designated service steward. Ghi rõ exception, approver và evidence; không để record vô chủ vô thời hạn.
+
+### Transfer không tự động chuyển mọi quyền
+
+Resource owner, data owner, cloud account boundary và compliance responsibility có thể khác nhau. Mỗi quyền phải được đánh giá riêng; tránh copy toàn bộ quyền cũ sang team mới.
+
+## 7. Freshness: trạng thái đúng cũng có thể trở thành sai theo thời gian
+
+Một dữ liệu chính xác lúc 10:00 có thể không còn đúng lúc 10:30. Catalog cần biểu diễn freshness, không chỉ giá trị.
+
+### Freshness metadata
+
+Mỗi field/observation nên có:
+
+- sourceSystem và sourceRecordRef.
+- observedAt hoặc sourceUpdatedAt.
+- ingestedAt.
+- lastVerifiedAt.
+- freshnessTTL hoặc policy class.
+- syncStatus và lastSyncError.
+- confidence/verification state nếu có.
+- sourceVersion/ETag/resource generation.
+- validFrom/validTo khi dữ liệu có hiệu lực theo thời gian.
+
+### Không dùng một TTL cho mọi field
+
+| Dữ liệu | Freshness cần cân nhắc |
+|---|---|
+| Team membership | Đồng bộ nhanh theo joiner/mover/leaver event |
+| On-call schedule | Cache ngắn, refresh trước khi route critical page |
+| Deployment health | Observation liên tục hoặc gần thời gian thực |
+| Cloud resource state | Poll/event theo criticality và provider capability |
+| Cost allocation | Theo billing period và ingest delay |
+| Service description | Có thể chấp nhận refresh chậm hơn |
+| Data classification | Thay đổi cần governance workflow và effective date |
+| Owner transfer | Cần event-driven update và verification |
+
+TTL là chính sách hiển thị và hành động, không phải bằng chứng dữ liệu vẫn đúng. Field critical hết freshness phải chuyển sang Unknown/Stale và có thể chặn workflow phụ thuộc.
+
+## 8. State model: Ready, Stale, Unknown và Unavailable không giống nhau
+
+Nếu UI chỉ có xanh/đỏ, người dùng sẽ hiểu nhầm dữ liệu cũ thành trạng thái tốt hoặc xem outage của source như service failure.
+
+| State | Ý nghĩa | Hành vi |
 |---|---|---|
-| Service owner/team | Service catalog governance hoặc ownership directory được tổ chức chỉ định | Projection có validation |
-| Individual maintainer | Team directory/identity group | Hiển thị danh sách đã đồng bộ |
-| Repository URL | Source control hoặc service registration workflow | Discovery reference |
-| Lifecycle | Service owner theo policy và approval | Current lifecycle projection |
-| Desired runtime config | Git/IaC hoặc platform API | Link/reference và snapshot |
-| Deployment result | CI/CD hoặc delivery controller | Recent deployment projection |
-| Runtime health | Health monitor/runtime controller | Summary có timestamp |
-| Cloud resource state | Provider API/controller | Observed resource summary |
-| Cost allocation | Billing/FinOps source và ownership mapping | Cost view |
-| Security findings | Security scanner/policy service | Finding summary và link tới source |
-| Documentation link | Documentation repository/catalog metadata | Discovery reference |
+| Current | Observation mới trong freshness policy | Có thể dùng theo policy |
+| Stale | Có giá trị nhưng quá TTL | Hiển thị tuổi dữ liệu; hạn chế quyết định nhạy cảm |
+| Unknown | Chưa có observation đáng tin | Không suy diễn Ready/Healthy |
+| Unavailable | Source tạm thời không truy cập được | Giữ last-known value kèm cảnh báo |
+| Conflict | Các nguồn authoritative mâu thuẫn | Chuyển review/reconciliation |
+| Deleted/Tombstoned | Source xác nhận record đã bị xóa | Giữ tombstone và xử lý liên kết |
+| Unverified | Có dữ liệu nhưng chưa kiểm tra | Không dùng làm evidence cho policy |
+| Current-Degraded | Source báo trạng thái degraded nhưng observation mới | Hiển thị condition thực tế |
 
-Tổ chức có thể chọn nguồn khác nhau tùy kiến trúc. Điều quan trọng là không để nhiều hệ thống cùng có quyền sửa một field mà không có quy tắc giải quyết conflict.
+### Last-known-good không phải current
 
-### Field ownership và write authority
+Khi source outage, có thể hiển thị last-known-good để hỗ trợ discovery, nhưng phải ghi rõ timestamp và trạng thái unavailable. Không cho phép last-known-good tự động cấp production access hoặc xác nhận readiness nếu policy yêu cầu current observation.
 
-Mỗi field quan trọng cần có:
+## 9. Synchronization: event-driven, polling và reconciliation
 
-- Owner chịu trách nhiệm về semantics.
-- System of record.
-- Ai được phép ghi.
-- Cách thay đổi hợp lệ.
-- Validation rule.
-- Sync direction.
-- Freshness expectation.
-- Cách xử lý khi source unavailable.
-- Audit requirement.
+Catalog có thể cập nhật từ webhook/event bus, polling API hoặc kết hợp cả hai. Mỗi phương pháp có giới hạn riêng.
 
-Ví dụ owner có thể được cập nhật qua catalog registration workflow nhưng chỉ người thuộc team hoặc approver được ủy quyền mới được thay đổi. Runtime health chỉ được cập nhật bởi health integration đã xác thực; developer không thể tự đặt service thành healthy bằng cách sửa annotation.
+### Event-driven sync
 
-### Không dùng một field làm fallback cho mọi thứ
+Ưu điểm:
+- Độ trễ thấp khi source phát event đáng tin.
+- Có thể phản ứng nhanh với owner transfer, revoke hoặc resource change.
+- Giảm polling không cần thiết.
 
-Nếu owner không tìm thấy, không nên tự gán team mặc định như platform-team rồi coi record hợp lệ. Giá trị fallback có thể khiến incident routing sai. Tốt hơn là hiển thị “owner chưa xác minh”, tạo data quality finding và gửi yêu cầu tới service registration owner hoặc governance queue.
+Rủi ro:
+- Event có thể duplicate, reorder, trễ hoặc mất.
+- Webhook có thể bị giả mạo hoặc retry.
+- Consumer có thể down trong thời gian source phát event.
+- Event payload có thể thiếu field hoặc schema thay đổi.
 
-Tương tự, nếu không nhận được health update, không nên giữ nguyên “healthy” vô thời hạn. Cần đánh dấu signal stale hoặc unknown theo freshness policy.
+### Polling sync
 
-## Vì sao owner trong catalog bị sai?
+Ưu điểm:
+- Có thể phát hiện thay đổi bị miss.
+- Không phụ thuộc hoàn toàn vào webhook.
+- Hỗ trợ periodic full reconciliation.
 
-Sai ownership có thể phát sinh trong cả quy trình khởi tạo lẫn thay đổi vòng đời.
+Rủi ro:
+- Có ingest lag và rate limit.
+- Có thể tạo tải lớn.
+- Snapshot giữa các lần poll không phản ánh thay đổi tạm thời.
+- Pagination/incremental cursor có thể bị dùng sai.
 
-### Nguyên nhân ở thời điểm tạo service
+### Mô hình kết hợp
 
-- Template sinh owner mặc định nhưng developer không thay.
-- Owner được nhập bằng tên tự do, không kiểm tra team tồn tại.
-- Repository được tạo trước khi team ownership được thiết lập.
-- Service được fork từ template của team khác và giữ lại metadata cũ.
-- Một cá nhân được gán làm owner duy nhất thay vì team chịu trách nhiệm.
-- Catalog ingest owner từ file cấu hình không có validation.
-- API nhận owner ID nhưng không kiểm tra caller có quyền gán team đó.
+Dùng event để cập nhật nhanh và polling/reconciliation để phát hiện gap. Consumer cần idempotency, sequence/version checks, retry/backoff, dead-letter queue và metrics cho lag. Không coi webhook delivery thành công là bằng chứng catalog đã cập nhật đúng.
 
-### Nguyên nhân khi ownership thay đổi
+## 10. Event ordering, duplicate và stale update
 
-- Team đổi tên hoặc hợp nhất nhưng mapping cũ không được cập nhật.
-- Service chuyển team nhưng repository, catalog và alert routing cập nhật ở các thời điểm khác nhau.
-- Người owner rời tổ chức hoặc chuyển nhóm.
-- Team bị giải thể mà không có transfer plan cho service.
-- Ownership được cập nhật trong directory nhưng sync job thất bại.
-- Team nhận service chưa xác nhận trách nhiệm.
-- Catalog có nhiều bản ghi trùng và chỉ một bản được cập nhật.
-- Một workflow migration thay owner ID nhưng không cập nhật references.
+Một event cũ có thể đến sau event mới và ghi đè giá trị đúng nếu consumer chỉ xử lý theo thời điểm nhận.
 
-### Nguyên nhân ở mô hình dữ liệu
+### Ví dụ
 
-- Owner lưu dưới dạng display name thay vì stable team identifier.
-- Không phân biệt owning team, supporting team và individual contact.
-- Một field owner bị dùng đồng thời cho code review, incident routing và cost allocation.
-- Không có effective date hoặc ownership history.
-- Team ID bị tái sử dụng hoặc alias cũ không được quản lý.
-- Catalog không kiểm tra team membership và lifecycle.
-- API cho phép owner rỗng hoặc arbitrary string.
+- 09:00: event owner = team Payments, version 41.
+- 09:05: transfer hoàn tất, owner = team Billing, version 42.
+- 09:07: webhook version 42 tới catalog.
+- 09:09: retry chậm của event version 41 tới catalog.
+- Catalog ghi Payments trở lại nếu không kiểm tra source version.
 
-### Nguyên nhân ở quy trình quản trị
+### Kiểm soát
 
-- Không có owner cho chính service catalog.
-- Không có định kỳ attestation xác nhận ownership.
-- Không có SLA xử lý record owner missing.
-- Team không biết họ được gán ownership khi service được tạo.
-- Ownership transfer không có checklist và approval.
-- Không đo số service orphaned hoặc owner resolution failure.
+- Dùng source version, sequence hoặc generation làm ordering key.
+- Chỉ apply update mới hơn theo semantics của source.
+- Dedupe theo event ID và source record version.
+- Không so sánh timestamp của hai clock không đồng bộ như nguồn ordering duy nhất.
+- Với event thiếu version, đọc lại authoritative source trước khi overwrite field critical.
+- Giữ audit event bị reject vì stale để điều tra.
+- Xử lý out-of-order theo entity key để tránh race giữa consumers.
 
-## Vì sao trạng thái nguồn bị cũ?
+### Idempotency
 
-Stale status thường liên quan tới đồng bộ bất đồng bộ giữa catalog và hệ thống phát sinh trạng thái.
+Apply cùng một event nhiều lần phải cho cùng một projection. Dùng event ID/version, transactional upsert và deterministic mapping. Duplicate event không được tạo duplicate service/resource hoặc gửi nhiều approval task.
 
-### Lỗi event delivery
 
-- Webhook bị mất, bị retry quá lâu hoặc bị provider ngừng gửi.
-- Consumer queue bị backlog.
-- Event handler crash khi parse schema mới.
-- Event bị dead-letter nhưng không có alert.
-- Duplicate hoặc out-of-order event làm state bị ghi lùi.
-- Consumer checkpoint được commit trước khi projection được lưu.
-- Event được ingest nhưng lỗi khi cập nhật catalog.
+## 11. Reconciliation: sửa drift bằng cách đối chiếu nguồn authoritative
 
-### Lỗi polling và API integration
+Event sync giúp cập nhật nhanh, nhưng không thể bảo đảm mọi event đều được nhận. Reconciliation định kỳ so sánh catalog projection với source of truth và observed provider state.
 
-- Polling job dừng hoặc chạy chậm hơn lịch.
-- Rate limit từ provider khiến refresh bị trì hoãn.
-- Token hết hạn hoặc permission bị thu hồi.
-- API response thay đổi schema nhưng adapter chưa nâng cấp.
-- Timeout bị coi như “không có thay đổi”.
-- Cache TTL quá dài.
-- Pagination không đọc hết resource.
-- Incremental cursor bị mất hoặc nhảy qua event.
-- Provider trả partial response nhưng integration coi là complete.
+### Reconciliation loop
 
-### Lỗi semantics và state mapping
+1. Chọn entity/domain và source authority.
+2. Lấy snapshot hoặc incremental cursor từ source.
+3. Chuẩn hóa ID, field semantics và source version.
+4. So sánh projection với authoritative record.
+5. Phân loại difference: missing, stale, conflict, invalid mapping hoặc deleted.
+6. Áp dụng update tự động khi policy cho phép.
+7. Đưa conflict nhạy cảm vào review queue.
+8. Ghi reconciliation result, source version và action.
+9. Xác minh projection sau update.
+10. Theo dõi unresolved drift theo owner và age.
 
-- Provider status mới chưa được map.
-- Trạng thái “unknown” bị chuyển thành “healthy”.
-- Deployment success bị hiểu nhầm là runtime health.
-- Stopped workload bị coi là retired service.
-- Controller ghi desired state vào field observed state.
-- Một service có nhiều workload nhưng chỉ đọc một workload.
-- Một environment degraded làm status toàn service bị gắn nhầm.
-- Event cũ đến sau event mới và ghi đè trạng thái hiện tại.
+Không overwrite mọi khác biệt. Một field khác nhau có thể do source lag, manual override hợp lệ hoặc mapping bug. Trước khi sửa, xác định authority và policy. Provider observed state không nên ghi đè desired state; nó phải cập nhật condition tương ứng.
 
-### Lỗi cache và projection
+Reconciliation phải idempotent: chạy lại cùng snapshot không tạo thêm event nghiệp vụ, duplicate task hoặc side effect. Dùng source version, projection version và deterministic diff.
 
-- Cache invalidation không hoạt động.
-- Search index chưa nhận update từ primary database.
-- Read replica lag.
-- Materialized view không được refresh.
-- Catalog UI giữ dữ liệu trong browser state quá lâu.
-- Một API trả dữ liệu mới nhưng search page hiển thị projection cũ.
-- Sync watermark không được lưu cùng record.
+## 12. Conflict resolution: khi nhiều nguồn cùng khai một giá trị
 
-## Thiết kế trạng thái có freshness rõ ràng
+Một service owner có thể xuất hiện trong service registry, repository metadata, team registry và cloud tags. Khi các nguồn không khớp, catalog cần rule precedence và quy trình giải quyết.
 
-Catalog nên phân biệt giá trị trạng thái và độ mới của signal. Một status không có timestamp hoặc nguồn dữ liệu khiến người xem không biết nó có đáng tin hay không.
+| Thuộc tính | Authority chính | Nguồn phụ | Khi xung đột |
+|---|---|---|---|
+| Team identity/status | Team registry | HRIS/IdP projection | Theo registry, đánh dấu sync lag |
+| Service owner | Ownership workflow/registry | Repository CODEOWNERS | Review transfer hoặc mapping |
+| Repository path | Git provider | Catalog link | Refresh source reference |
+| Runtime health | Runtime observer/provider | Dashboard cache | Current observer có precedence |
+| Resource existence | Provider inventory/API | IaC state | Reconcile, không dựa riêng IaC |
+| Desired configuration | Approved platform config/IaC | Provider observed config | Giữ desired, tạo drift finding |
+| Data classification | Governance registry | Repository label | Governance authority quyết định |
+| On-call schedule | Paging system | Catalog cache | Refresh schedule trước routing |
 
-Một record trạng thái có thể chứa:
+### Field-level authority
+
+Không nhất thiết một source thắng cho toàn bộ entity. Service registry có thể là authority cho owner, Git provider cho repository existence và runtime observer cho health. Cần authority matrix theo field/domain.
+
+### Manual override có kiểm soát
+
+Một số nguồn chưa có API hoặc workflow transfer. Có thể cho phép override có lý do, requester, approver, expiry và source reference. Override phải được lưu riêng; không giả làm dữ liệu authoritative. Khi source chính thức sẵn sàng, reconciliation xử lý override theo policy.
+
+## 13. Rename, merge, split và delete: quản lý identity ổn định
+
+Tên service, repository hoặc team có thể thay đổi. Nếu catalog dùng display name làm primary key, rename có thể tạo duplicate record hoặc làm đứt dependency.
+
+### Stable identity
+
+- Dùng immutable service ID/resource ID khi source hỗ trợ.
+- Display name và slug là thuộc tính có thể thay đổi.
+- Lưu alias và redirect từ identifier cũ.
+- Ghi rename event với previous/current value.
+- Giữ lineage khi service merge hoặc split.
+- Không tái sử dụng ID đã retire cho service mới.
+
+### Merge và split
+
+Khi hai service hợp nhất, cần xác định canonical service, chuyển dependency, ownership, dashboard, cost và resource references. Khi một service tách thành hai, tạo identity mới và xác định resource/data nào thuộc service nào. Không chỉ đổi tên một record để biểu diễn mọi thay đổi.
+
+### Delete và tombstone
+
+Nếu source báo record bị xóa, catalog nên ghi tombstone với source, deletion time, reason/version và retention policy. Tombstone giúp xử lý event cũ đến trễ và ngăn record bị resurrect ngoài ý muốn.
+
+### Không xóa liên kết ngay khi source mất tạm thời
+
+404, permission denied và timeout có semantics khác nhau. Một lần fetch 404 có thể do eventual consistency hoặc sai endpoint; cần confirm theo provider contract trước khi tombstone. Không biến outage thành deletion.
+
+## 14. Data contract và schema evolution
+
+Catalog integration cần contract rõ giữa producer và consumer. Nếu mỗi adapter tự đặt tên field hoặc diễn giải trạng thái khác nhau, dữ liệu sẽ mất nhất quán.
+
+### Contract cần định nghĩa
+
+- Entity type và stable identifier.
+- Field name, type, semantics và sensitivity.
+- Authority/source system cho từng field.
+- Required/optional và default behavior.
+- Timestamp/version/freshness semantics.
+- Allowed values và enum evolution.
+- Deletion/tombstone semantics.
+- Compatibility và deprecation policy.
+- Error/retry behavior và rate limits.
+- Ownership của producer, consumer và mapping.
+
+### Schema versioning
+
+Breaking change cần version mới và migration window. Consumer phải bỏ qua field mới không bắt buộc nhưng không được hiểu sai field cũ. Thay đổi enum cần quy định unknown value behavior; không map unknown state thành Ready.
+
+### Contract tests
+
+Producer kiểm tra payload đúng schema. Consumer kiểm tra backward compatibility, null/missing fields, unknown enum, duplicate event, out-of-order version và deletion semantics. Schema registry hoặc contract test pipeline giúp phát hiện thay đổi trước production.
+
+## 15. Cache và degraded mode: giữ khả dụng mà không đánh lừa người dùng
+
+Cache giúp portal nhanh và giảm tải source APIs. Nhưng cache có thể khiến dữ liệu cũ tiếp tục được dùng sau khi owner hoặc resource state đã đổi.
+
+### Cache metadata
+
+Mỗi cache entry nên có value, source reference, fetchedAt/observedAt, sourceVersion/ETag, TTL, freshness class, last refresh status/error, staleSince, refresh attempt và invalidation key/event.
+
+### Stale-while-revalidate
+
+Với discovery metadata ít rủi ro, portal có thể hiển thị last-known value trong lúc refresh. UI phải đánh dấu Stale và cho biết timestamp. Với authorization, owner routing critical hoặc destructive operation, phải revalidate authoritative source hoặc từ chối/chuyển pending nếu dữ liệu quá hạn.
+
+### Không dùng cache để cấp quyền
+
+Cache của group membership hoặc owner có thể trễ sau offboarding/transfer. Authorization engine cần freshness policy riêng, authoritative lookup hoặc event-driven revocation. Cache hit không phải bằng chứng current membership.
+
+### Degraded mode phải theo risk
+
+- Discovery: có thể hiển thị last-known data kèm warning.
+- Documentation: có thể dùng cache dài hơn.
+- Incident routing: refresh on-call source; nếu unavailable dùng escalation fallback.
+- Production authorization: fail closed hoặc require explicit approved fallback.
+- Destructive operation: yêu cầu current ownership/resource state.
+- Billing: hiển thị period/source lag thay vì tuyên bố số liệu real-time.
+
+## 16. Ownership và status không được cập nhật bằng một transaction tưởng tượng
+
+Catalog thường tổng hợp nhiều hệ thống độc lập. Không thể giả định cập nhật owner, IAM, on-call và provider resources xảy ra atomically.
+
+### Saga cho ownership transfer
+
+- Tạo transfer operation và ghi snapshot current state.
+- Validate owner mới và approval.
+- Cập nhật catalog authority.
+- Đồng bộ repository teams/permissions.
+- Cập nhật on-call/escalation.
+- Review resource access và data stewardship.
+- Reconcile từng system và verify.
+- Nếu một step fail, giữ operation Partial/RecoveryRequired và giao owner xử lý.
+
+### Không rollback về owner cũ một cách mù quáng
+
+Nếu catalog update thành công nhưng Git permission update lỗi, có thể cần giữ owner transfer ở trạng thái partial và tiếp tục remediation. Rollback có thể tạo thêm drift nếu team mới đã bắt đầu nhận trách nhiệm. Quyết định compensation phải dựa trên current observed state và authority.
+
+### Effective date
+
+Một transfer có thể có effectiveAt trong tương lai. Cần phân biệt proposed owner, accepted owner và active owner. Trước effectiveAt, current owner vẫn chịu trách nhiệm; sau effectiveAt, policy áp dụng owner mới theo workflow đã xác nhận.
+
+## 17. Data quality: đo độ đầy đủ, chính xác và freshness
+
+Catalog quality không thể đánh giá chỉ bằng số lượng record. Một record đầy đủ field nhưng owner sai hoặc health cũ vẫn gây rủi ro.
+
+- Completeness: field bắt buộc có giá trị.
+- Validity: giá trị đúng schema và allowed set.
+- Accuracy: khớp authoritative source hoặc evidence.
+- Consistency: không mâu thuẫn giữa các projection có authority.
+- Freshness: được cập nhật trong TTL.
+- Uniqueness: không có duplicate entity.
+- Lineage: biết nguồn và biến đổi dữ liệu.
+- Timeliness: độ trễ từ source change tới catalog update.
+- Accountability: có owner xử lý quality issue.
+
+### Quality rules
+
+- Service production phải có active owner team và on-call route.
+- Owner team phải tồn tại trong team registry.
+- Critical service phải có verified dependency graph.
+- Runtime status phải có observedAt trong freshness window.
+- Retired service không được có active deployment hoặc credential mà chưa có exception.
+- Mọi resource reference phải map tới tenant/account đúng.
+- Duplicate stable IDs phải được quarantine.
+
+Không dùng completeness thay accuracy. Một field owner luôn có giá trị không có nghĩa owner đúng. Quality score nên tách từng chiều và gắn evidence.
+
+## 18. Authorization và workflow phải phản ứng với metadata stale
+
+Catalog metadata có thể được dùng để quyết định ai được approve, ai được deploy và resource thuộc tenant nào. Vì vậy, stale metadata phải có semantics trong policy.
+
+### Policy theo freshness
+
+- Owner field stale: không tự route approval tới owner cũ.
+- Team membership stale: revalidate với IdP hoặc hold request.
+- Resource tenant conflict: deny/hold operation và mở reconciliation.
+- Health stale: không tuyên bố service Ready; kiểm tra observer.
+- Data classification unknown: áp mức bảo vệ cao hơn hoặc yêu cầu steward review.
+- On-call cache stale: dùng paging source/fallback escalation.
+
+### Revalidation points
+
+Revalidate khi tạo hoặc thay đổi production resource, cấp/renew privileged access, approve/execute operation, chuyển ownership, xóa/retire resource, cross-tenant access hoặc destructive action.
+
+Không biến mọi stale field thành hard failure. Description stale có thể chỉ cần cảnh báo; owner stale khi cấp production permission cần hold. Policy nên ghi reason code, freshness threshold và fallback path để developer hiểu bước tiếp theo.
+
+## 19. Observability cho catalog synchronization
+
+Catalog cần tự quan sát chất lượng ingestion và reconciliation, không chỉ hiển thị trạng thái của service được catalog hóa.
+
+### Metrics
+
+- Sync lag theo source/domain.
+- Event delivery success/retry/dead-letter rate.
+- Stale field/entity count và age.
+- Conflict count và unresolved conflict age.
+- Reconciliation drift count.
+- Duplicate/orphan entity count.
+- Tombstone/resurrection attempts.
+- Source API error/rate-limit.
+- Projection update latency.
+- Owner routing failure.
+- Critical action blocked vì stale metadata.
+- Last successful full reconciliation.
+
+### Dashboard và alert
+
+Phân đoạn theo source, entity type, criticality và team. Hiển thị oldest stale record, conflict queue, source outage, event lag và reconciliation backlog. Alert khi critical source vượt freshness SLO, owner transfer không propagate, event sequence gap không được reconcile, production service không có active owner/on-call hoặc provider state khác catalog quá ngưỡng.
+
+## 20. Catalog API và user experience
+
+Portal nên giúp người dùng phân biệt dữ liệu hiện tại, dữ liệu cache và dữ liệu chưa xác minh. Không che giấu uncertainty sau một badge xanh.
+
+### UI cần hiển thị
+
+- Owner team và role của owner.
+- Source/provenance cho field quan trọng.
+- Last verified/observed time.
+- Freshness state: Current, Stale, Unknown, Unavailable, Conflict.
+- Desired state tách khỏi observed state.
+- Dependency và source links.
+- Ownership transfer action hoặc report issue workflow.
+- Error/next action khi sync bị lỗi.
+
+### API response nên mang freshness
 
 ~~~json
 {
-  "serviceId": "svc-orders-api",
-  "environment": "production",
-  "observedStatus": "degraded",
-  "desiredStatus": "ready",
-  "source": "runtime-health-controller",
-  "sourceVersion": "health-schema-v3",
-  "sourceEventId": "evt-98122",
-  "observedAt": "2026-12-01T04:10:00Z",
-  "ingestedAt": "2026-12-01T04:10:02Z",
-  "lastSuccessfulSyncAt": "2026-12-01T04:10:02Z",
-  "freshness": "fresh",
-  "reasonCode": "READY_REPLICA_BELOW_DESIRED",
-  "correlationId": "corr-71a4"
+  "serviceId": "svc-271",
+  "owner": {
+    "teamId": "team://billing",
+    "source": "ownership-registry",
+    "sourceVersion": 42,
+    "observedAt": "2026-12-01T11:00:00Z",
+    "freshness": "CURRENT"
+  },
+  "runtime": {
+    "desired": "RUNNING",
+    "observed": "HEALTHY",
+    "observedAt": "2026-12-01T10:59:30Z",
+    "freshness": "STALE"
+  }
 }
 ~~~
 
-Ví dụ chỉ minh họa. Thời điểm observedAt thể hiện khi source quan sát trạng thái; ingestedAt thể hiện khi catalog nhận được dữ liệu. Nếu source không gửi event trong ngưỡng, catalog có thể chuyển freshness thành stale dù observedStatus cuối cùng vẫn là degraded hoặc healthy.
+Ví dụ này cho thấy owner hiện tại nhưng runtime observation đã stale. Consumer phải dùng freshness theo từng field; không suy luận toàn bộ service Current chỉ từ một field.
 
-### Fresh, stale, unknown và unavailable
+### Error message
 
-| Freshness | Ý nghĩa | Cách hiển thị |
-|---|---|---|
-| Fresh | Signal được cập nhật trong freshness window | Hiển thị status và thời điểm |
-| Stale | Signal đã quá hạn | Gắn nhãn stale, không trình bày như trạng thái hiện tại |
-| Unknown | Chưa có đủ dữ liệu để xác định | Hiển thị unknown và lý do |
-| Unavailable | Không thể truy vấn source hiện tại | Giữ last known value kèm unavailable/stale |
-| Not applicable | Loại service không có signal này | Không áp dụng |
+Thông báo cần nêu source nào không đồng bộ, field nào bị ảnh hưởng, timestamp gần nhất, workflow nào đang bị hold và ai chịu trách nhiệm. Không đưa provider token hoặc dữ liệu nhạy cảm vào UI.
 
-Freshness window cần khác nhau theo nguồn. Runtime health có thể cần cập nhật mỗi phút; lifecycle metadata có thể hợp lệ trong nhiều tháng nếu không có thay đổi. Không dùng cùng TTL cho mọi field.
 
-### Hiển thị last known value có điều kiện
+## 21. Sự cố 1: incident được route tới team owner cũ
 
-Khi source unavailable, last known value vẫn có ích cho điều tra nhưng phải có nhãn rõ:
+### Triệu chứng
 
-- Giá trị cuối cùng.
-- Thời điểm source quan sát.
-- Thời điểm catalog đồng bộ.
-- Nguồn phát sinh.
-- Tuổi dữ liệu.
-- Trạng thái freshness.
-- Lý do không có dữ liệu mới.
+Service invoice-api đã chuyển từ Payments sang Billing. Catalog vẫn hiển thị Payments, nên alert, access request và incident ticket được gửi tới team cũ. Team cũ không còn trực service; team mới không thấy sự kiện.
 
-Không nên đổi last known healthy thành healthy hiện tại nếu signal đã stale. Có thể hiển thị “Last observed healthy 42 minutes ago — current status unavailable”.
+### Nguyên nhân gốc
 
-## Thiết kế pipeline đồng bộ catalog
+- Ownership transfer chỉ đổi trong repository hoặc chat.
+- Catalog không có authoritative ownership registry.
+- Team rename/disable không phát event tới consumer.
+- On-call schedule và service owner bị gộp thành một field.
+- Không có freshness check khi route alert hoặc approval.
 
-Một pipeline đồng bộ đáng tin cậy thường có các thành phần:
+### Khôi phục
 
-1. Source systems phát event hoặc cung cấp API.
-2. Ingestion layer xác thực nguồn, schema và event identity.
-3. Queue/buffer hấp thụ burst và cho phép retry.
-4. Normalizer chuyển dữ liệu về canonical model.
-5. Validator kiểm tra reference, owner, version và semantics.
-6. Projection updater ghi catalog theo version/sequence.
-7. Cache/search index được refresh.
-8. Reconciliation job so sánh projection với source.
-9. Data quality monitor phát hiện stale, orphan và conflict.
-10. Dashboard/alert thông báo owner và operator.
+1. Xác định business/service owner có authority tại thời điểm incident.
+2. Đối chiếu ownership workflow, team registry và on-call source.
+3. Route incident tới team đang chịu trách nhiệm, dùng escalation fallback nếu cần.
+4. Sửa ownership bằng transfer workflow có acceptance.
+5. Đồng bộ repository, access bindings, cost allocation và support route.
+6. Reconcile catalog projection và xác minh owner/on-call.
+7. Ghi audit event về sai lệch và các request/alert bị route sai.
 
-~~~mermaid
-flowchart TD
-    A["Identity / Git / CI / Runtime / Cloud"] --> B["Webhook or polling ingestion"]
-    B --> C["Validate identity and schema"]
-    C --> D["Queue with retry and DLQ"]
-    D --> E["Normalize to canonical model"]
-    E --> F["Field-level validation"]
-    F --> G["Versioned catalog projection"]
-    G --> H["Cache and search index"]
-    I["Periodic reconciliation"] --> J["Compare source and projection"]
-    J --> F
-    J --> K["Data quality findings"]
-    K --> L["Owner remediation and alert"]
-~~~
+### Phòng ngừa
 
-### Event-driven và polling
+Ownership transfer phải là workflow có effective date, acceptance, audit và reconciliation. Critical routing phải đọc nguồn on-call hiện tại hoặc dùng fallback rõ ràng khi source unavailable.
 
-Event-driven sync thường giảm độ trễ nhưng phụ thuộc khả năng giao event của source. Polling dễ triển khai với source không có webhook nhưng có thể tốn quota và tạo khoảng trễ.
+## 22. Sự cố 2: catalog báo Ready nhưng resource đã bị xóa ở provider
 
-Có thể kết hợp:
+### Triệu chứng
 
-- Webhook/event để cập nhật nhanh.
-- Polling định kỳ để phát hiện event bị mất.
-- Full reconciliation theo chu kỳ để kiểm tra completeness.
-- Manual refresh có audit cho incident điều tra.
+Catalog hiển thị database Ready. Developer tiếp tục deploy và ứng dụng lỗi kết nối. Provider inventory cho thấy database đã bị xóa trong một thao tác cleanup trước đó.
 
-Không nên coi webhook là nguồn duy nhất nếu provider không cam kết delivery semantics. Cũng không nên polling quá dày đến mức bị rate-limit hoặc gây tải lên hệ thống nguồn.
+### Nguyên nhân gốc
 
-### Idempotency và ordering
+- Catalog cập nhật Ready khi nhận response create, không có observer verification.
+- Provider deletion event bị mất.
+- Polling job dừng nhưng UI không đánh dấu data stale.
+- Cache không có timestamp/freshness state.
+- Workflow downstream tin catalog boolean mà không revalidate resource existence.
 
-Event consumer phải xử lý duplicate an toàn. Dùng event ID hoặc source object version để deduplicate. Nếu source có monotonic sequence, chỉ áp dụng update mới hơn sequence hiện tại. Nếu event đến sai thứ tự và không có version, cần truy vấn lại source authoritative thay vì ghi theo thời điểm nhận.
+### Khôi phục
 
-Ví dụ:
+- Chuyển observed state thành Unknown/Stale hoặc Deleted sau khi xác minh provider.
+- Chặn workflow phụ thuộc database cho tới khi resource được khôi phục hoặc tạo lại theo policy.
+- Kiểm tra backup/restore và data loss exposure.
+- Reconcile IaC, catalog, provider inventory và dependency graph.
+- Gửi incident tới resource owner và service owner.
+- Cập nhật Ready chỉ sau khi connectivity và postconditions được verify.
 
-~~~text
-Current projection version: 108
-Incoming event version:     106
-Decision: ignore as stale event; retain version 108
+### Phòng ngừa
 
-Current projection version: 108
-Incoming event version:     109
-Decision: validate and apply version 109
-~~~
+Tách desired/observed state, ghi observedAt và source. Production workflow phải kiểm tra freshness/existence tại thời điểm dùng; không dựa vào badge Ready không có timestamp.
 
-Nếu source không cung cấp sequence, có thể dùng source updatedAt kết hợp tie-breaker, nhưng cần xử lý clock skew và độ chính xác timestamp. Ingestion time không phải lúc nào cũng phản ánh thứ tự thay đổi tại source.
+## 23. Sự cố 3: event owner cũ đến muộn ghi đè transfer mới
 
-### Atomic projection và cache invalidation
+### Triệu chứng
 
-Projection update và checkpoint nên được ghi theo cách tránh mất event. Nếu consumer đánh dấu event đã xử lý trước khi lưu catalog record, crash giữa hai thao tác có thể khiến event bị bỏ qua vĩnh viễn.
+Ownership transfer sang Billing hoàn tất. Vài phút sau catalog hiển thị lại Payments. Mỗi lần reconciliation chạy, owner lại đổi qua lại và approval task được gửi sai team.
 
-Có thể dùng transaction, outbox/inbox pattern hoặc checkpoint sau commit. Cache và search index cần có version hoặc invalidation event để UI không hiển thị bản cũ sau khi primary record đã được cập nhật.
+### Nguyên nhân gốc
 
-## Quy trình ownership transfer an toàn
+- Consumer xử lý event theo receivedAt thay vì source version.
+- Không deduplicate event.
+- Các worker cập nhật cùng entity song song không có per-entity ordering.
+- Manual edit và webhook cùng ghi một field.
+- Không giữ audit event stale bị reject.
 
-Ownership transfer là thay đổi có ảnh hưởng đến support, approval, security và cost. Không nên chỉ sửa chuỗi owner trong catalog.
+### Khôi phục
 
-Một quy trình chuẩn:
+1. Pause consumer gây ghi đè nếu đang tạo thêm side effect.
+2. Xác định authoritative owner/version hiện tại.
+3. Sửa projection bằng source version mới nhất.
+4. Dọn approval/notification duplicate theo operation state.
+5. Reprocess event sau khi thêm version guard và idempotency.
+6. Chạy reconciliation full cho entity bị ảnh hưởng.
+7. Kiểm tra các workflow đã dùng owner sai trong khoảng thời gian đó.
 
-1. Owner hiện tại hoặc người có thẩm quyền khởi tạo transfer request.
-2. Xác định service, environment, repository, dependency và tài nguyên liên quan.
-3. Xác nhận team đích tồn tại và có khả năng nhận trách nhiệm.
-4. Team đích chấp nhận ownership.
-5. Kiểm tra quyền truy cập source control, runtime, secret, dashboard và incident tooling.
-6. Cập nhật source of truth theo thứ tự được định nghĩa.
-7. Cập nhật catalog projection và các integration.
-8. Chuyển alert routing, on-call và support ownership.
-9. Cập nhật cost center, quota và approval mapping nếu có.
-10. Ghi audit record với effective time.
-11. Reconcile tất cả references và xác nhận không còn owner cũ ngoài ý muốn.
+### Phòng ngừa
 
-### Ownership model
+Dùng monotonic version/generation, per-entity ordering, deduplication và conflict queue. Timestamp nhận event không được dùng thay source ordering khi clock hoặc delivery không đảm bảo.
 
-Nên phân biệt:
+## 24. Sự cố 4: source identity outage làm catalog cấp quyền theo membership cũ
 
-- Owning team: chịu trách nhiệm cuối cùng về service.
-- Supporting team: hỗ trợ một capability cụ thể.
-- Individual contact: người liên hệ, không thay thế team ownership.
-- Platform owner: chịu trách nhiệm cho capability nền tảng.
-- Data owner: chịu trách nhiệm về dữ liệu và policy của data domain.
+### Triệu chứng
 
-Một service có thể có nhiều supporting team nhưng cần một owning team rõ ràng. Nếu trách nhiệm được chia sẻ, phải mô tả boundary và escalation path.
+Một thành viên đã bị remove khỏi team nhưng identity sync bị outage. Catalog cache vẫn cho thấy người đó là service owner/approver. Request production được approve dựa trên membership cũ.
 
-### Effective date và history
+### Nguyên nhân gốc
 
-Ownership transfer có thể có thời điểm hiệu lực trong tương lai để team đích chuẩn bị. Lưu lịch sử gồm:
+- Authorization dùng catalog projection làm nguồn duy nhất.
+- Membership cache không có TTL/freshness policy theo risk.
+- Sync failure không phát cảnh báo.
+- Workflow không revalidate trước privileged action.
+- UI không thể hiện membership đang stale.
 
-- Owner trước và owner sau.
-- Ai yêu cầu và ai phê duyệt.
-- Thời điểm yêu cầu, chấp nhận và hiệu lực.
-- Lý do thay đổi.
-- Scope resource được chuyển.
-- Các integration đã cập nhật.
-- Bằng chứng kiểm tra sau chuyển.
+### Khôi phục
 
-Không xóa history vì incident hoặc audit trong tương lai có thể cần xác định ai chịu trách nhiệm tại thời điểm xảy ra sự cố.
+- Hold/revoke grant và pending operations phụ thuộc membership cũ.
+- Revalidate actor/approver trực tiếp với identity authority khi phục hồi.
+- Kiểm tra provider actions đã thực hiện và đánh giá impact.
+- Cập nhật owner/membership projection từ authoritative source.
+- Thu hồi session/credential theo provider semantics nếu cần.
+- Mở incident audit và ghi lại thời gian source stale.
 
-## Phát hiện sai ownership và stale status
+### Phòng ngừa
 
-Phát hiện nên kết hợp kiểm tra theo sự kiện, reconciliation định kỳ và feedback từ người dùng.
+Membership dùng cho authorization phải có freshness policy nghiêm. Khi source unavailable, production privilege request fail closed hoặc chuyển PendingRevalidation; discovery có thể dùng last-known value kèm cảnh báo.
 
-### Ownership checks
-
-- Owner ID có tồn tại trong directory không?
-- Team có đang active không?
-- Service có owning team hay chỉ có cá nhân?
-- Owner có xác nhận service thuộc phạm vi của team không?
-- Repository CODEOWNERS có mâu thuẫn với catalog owner không?
-- On-call route có trỏ tới team hiện tại không?
-- Owner có quyền truy cập repository và runtime không?
-- Cost center có khớp với ownership policy không?
-- Team đã được thông báo khi nhận ownership chưa?
-
-Một số nguồn có thể cố ý khác nhau. CODEOWNERS thường xác định reviewer cho code path, không nhất thiết là owning team của toàn service. Vì vậy, mismatch cần tạo finding để review thay vì tự động đổi owner theo một nguồn phụ.
-
-### Freshness checks
-
-- Thời điểm cập nhật cuối có nằm trong freshness window?
-- Source sync job có chạy đúng lịch?
-- Event queue có backlog hoặc DLQ tăng?
-- API token còn hiệu lực?
-- Source schema/version có được adapter hỗ trợ?
-- Projection version có tụt so với source version?
-- Search index có version mới nhất?
-- Last successful sync có gần thời điểm observedAt?
-- Có field nào bị null hoặc giữ giá trị cũ sau lỗi sync?
-- Provider có trả partial result không?
-
-### Reconciliation
-
-Reconciliation so sánh catalog projection với source of truth và tạo finding có thể xử lý. Nó không nên ghi đè mọi khác biệt một cách tự động.
-
-Các loại kết quả:
-
-- Match: source và catalog nhất quán.
-- Missing: source có entity nhưng catalog không có.
-- Orphan: catalog có reference nhưng source entity không còn tồn tại.
-- Drift: cùng entity nhưng field khác nhau.
-- Stale: catalog chưa nhận version mới.
-- Conflict: nhiều source đưa ra giá trị mâu thuẫn.
-- Unverifiable: không thể truy vấn source hoặc thiếu quyền.
-
-Với ownership, conflict thường cần owner/approver xác nhận. Với runtime status, có thể tự động cập nhật nếu source authoritative và version hợp lệ.
-
-## Xử lý incident: catalog hiển thị sai owner
-
-Khi phát hiện sai owner, mục tiêu đầu tiên là khôi phục định tuyến và trách nhiệm đúng, sau đó tìm nguyên nhân và sửa dữ liệu gốc.
+## 25. Runbook xử lý catalog drift và stale state
 
 ### Triage
 
-1. Xác định service ID và các environment bị ảnh hưởng.
-2. Kiểm tra catalog record, owner ID và thời điểm cập nhật.
-3. Tra cứu source of truth đã được định nghĩa cho ownership.
-4. Xác nhận team hiện tại qua directory và owner acceptance.
-5. Kiểm tra alert routing, access policy, approval và cost mapping có bị ảnh hưởng không.
-6. Xác định phạm vi service khác có cùng template/import path.
-7. Ghi incident timeline và correlation ID.
+1. Xác định entity ID, field sai và workflow/incident bị ảnh hưởng.
+2. Xem source, source version, observedAt, ingestedAt và sync status.
+3. Kiểm tra authority matrix cho field đó.
+4. So sánh source record, catalog projection và provider observed state.
+5. Xác định event gap, out-of-order, mapping bug, manual override hay source outage.
+6. Đánh giá risk: discovery, routing, authorization, destructive action hay billing.
+7. Hold workflow nhạy cảm nếu evidence không đủ mới.
+8. Sửa mapping/consumer hoặc cập nhật qua authoritative workflow.
+9. Chạy reconciliation và verify projection.
+10. Kiểm tra side effects đã phát sinh từ metadata sai.
+11. Thông báo owner/requester và cập nhật incident record.
+12. Đóng incident khi freshness, consistency và downstream workflow đã được xác minh.
 
-Không tự động chuyển owner dựa trên suy đoán từ tên repository hoặc commit gần nhất. Sai owner có thể làm lộ thông tin hoặc chuyển quyền phê duyệt sang team không có thẩm quyền.
+### Không sửa projection trực tiếp để đóng incident
 
-### Containment
+Manual database edit có thể che symptom nhưng không sửa nguồn hoặc mapping. Nếu cần emergency override, ghi reason, actor, approver, expiry và remediation task; sau đó reconcile với authority.
 
-- Đặt record vào trạng thái ownership unverified nếu chưa xác định được owner.
-- Định tuyến alert tới incident commander hoặc fallback group đã được governance phê duyệt.
-- Tạm dừng automation nhạy cảm dựa trên owner sai nếu có nguy cơ cấp quyền hoặc phê duyệt sai.
-- Thông báo team hiện tại và team nghi ngờ là owner mới qua quy trình nội bộ.
-- Ghi nhận mọi thay đổi tạm thời trong audit log.
+### Evidence cần giữ
 
-Fallback routing cần được thiết kế trước. Không nên gửi toàn bộ incident vào một kênh công khai hoặc một cá nhân mặc định.
+Lưu source snapshot/version, event IDs, timestamps, rejected stale updates, before/after projection, affected decisions/operations, provider state và verification result. Không lưu raw secret/token.
 
-### Remediation
+## 26. Lộ trình xây catalog đáng tin cậy
 
-- Xác nhận owning team với team đích.
-- Cập nhật source of truth.
-- Chạy sync hoặc reconcile.
-- Kiểm tra catalog projection và search index.
-- Cập nhật alert, approval, quota, cost center và support references.
-- Kiểm tra quyền của team đích.
-- Xác nhận owner mới chấp nhận trách nhiệm.
-- Đóng finding chỉ sau khi các hệ thống liên quan đã đồng bộ.
+### Giai đoạn A — Inventory và authority
 
-### Root cause và prevention
+- Liệt kê entity types và field đang được catalog hóa.
+- Gán authoritative source theo từng field.
+- Xác định owner, consumer và risk khi dữ liệu sai.
+- Đo baseline stale, conflict, duplicate và orphan records.
+- Chọn critical fields: owner, tenant, membership, resource existence, runtime health.
 
-Điều tra xem lỗi bắt nguồn từ template, API validation, ownership transfer, directory sync, manual edit hay migration. Thêm kiểm tra tự động vào đúng điểm gây lỗi. Nếu nhiều record cùng sai do một template, cần xác định phạm vi bị ảnh hưởng và sửa theo batch có review, không chỉ sửa record đang được báo cáo.
+**Đầu ra:** Authority matrix và data quality baseline.
 
-## Xử lý incident: trạng thái nguồn đã cũ
+### Giai đoạn B — Contract và freshness
 
-Khi catalog hiển thị status cũ, trước tiên cần xác định nguồn nào phát sinh status, giá trị cuối cùng còn đáng tin tới đâu và người dùng đã dựa vào nó để quyết định gì.
+- Chuẩn hóa stable IDs, schema, enum và timestamps.
+- Thêm source reference, version, observedAt và ingestedAt.
+- Định nghĩa freshness class/TTL theo use case.
+- Chuẩn hóa event ID, sequence, idempotency và tombstone.
+- Thêm contract tests và schema compatibility.
 
-### Triage freshness
+**Đầu ra:** Catalog projection có provenance và freshness.
 
-1. Xác định field status, source system và freshness policy.
-2. So sánh observedAt, ingestedAt, lastSuccessfulSyncAt và source version.
-3. Kiểm tra sync worker, queue backlog, DLQ, API rate limit và credentials.
-4. Truy vấn trực tiếp source authoritative bằng quyền phù hợp.
-5. So sánh source state với catalog projection.
-6. Xác định số service/environment bị ảnh hưởng.
-7. Kiểm tra UI cache và search index.
-8. Đánh giá quyết định hoặc workflow đã dùng status stale.
+### Giai đoạn C — Sync và reconciliation
 
-Nếu source không truy cập được, catalog nên chuyển freshness sang unavailable/stale và giữ last known value với timestamp. Không tự suy diễn status mới.
+- Kết hợp event-driven update với periodic polling.
+- Thêm per-entity ordering, deduplication và retry/DLQ.
+- Xây reconciliation loop và conflict queue.
+- Tách desired state khỏi observed state.
+- Thêm owner transfer workflow và audit.
+- Alert sync lag, stale critical fields và reconciliation gap.
 
-### Containment
+**Đầu ra:** Drift được phát hiện và sửa có kiểm soát.
 
-- Gắn nhãn stale hoặc unknown thay vì trình bày last known value như hiện tại.
-- Tạm dừng automation phụ thuộc status nếu dữ liệu stale có thể gây side effect nguy hiểm.
-- Thông báo operator về độ mới của signal.
-- Dùng source trực tiếp cho quyết định khẩn cấp theo runbook.
-- Giới hạn manual refresh để không tạo thêm tải hoặc rate limit.
-- Giữ nguyên raw event và log phục vụ điều tra.
+### Giai đoạn D — Policy và operations integration
 
-### Remediation
+- Enforce freshness policy tại authorization và privileged workflows.
+- Revalidate owner/membership/resource trước action nhạy cảm.
+- Hiển thị Current/Stale/Unknown/Conflict trong portal/API.
+- Route incident/approval theo authority và on-call source.
+- Diễn tập source outage, out-of-order event và provider mismatch.
+- Đo SLO cho catalog freshness và owner routing.
 
-- Khôi phục webhook/polling credential hoặc consumer.
-- Xử lý DLQ theo thứ tự và kiểm tra schema.
-- Replay event an toàn bằng idempotency/version check.
-- Chạy reconciliation với source.
-- Refresh projection, cache và search index.
-- Xác minh status và freshness trên UI/API.
-- Theo dõi queue lag và update latency trở lại bình thường.
+**Đầu ra:** Catalog đáng tin cậy cho discovery, workflow và operations.
 
-Không replay event cũ theo thứ tự tùy ý nếu state update không idempotent. Với event thiếu sequence, có thể phải query current source state và tái tạo projection thay vì replay mù quáng.
+## 27. Developer experience: hiển thị nguồn và độ mới đúng ngữ cảnh
 
-## Ví dụ incident: runtime khỏe nhưng catalog báo degraded
+Developer cần biết liệu họ có thể tin dữ liệu đang xem và phải làm gì khi catalog chưa xác minh được.
 
-Giả sử catalog cho orders-api/production hiển thị degraded từ 09:10. Runtime dashboard hiện tại cho thấy tất cả replicas Ready. Service owner nhận nhiều câu hỏi vì developer nghĩ service đang lỗi.
+### Trải nghiệm nên có
 
-Timeline:
+- Owner hiển thị team ID/name và role rõ ràng.
+- Field quan trọng có source/provenance và last verified time.
+- Desired state và observed state tách riêng.
+- Stale/Unknown/Conflict có lời giải thích và next action.
+- Nút report issue hoặc request ownership transfer tạo workflow có audit.
+- Deep link tới authoritative source nếu người dùng có quyền.
+- Search không trả record tombstoned như service active.
+- Catalog API trả freshness metadata để CLI và automation xử lý giống portal.
 
-| Thời điểm | Sự kiện |
-|---|---|
-| 09:10 | Runtime phát event degraded version 410 |
-| 09:12 | Catalog cập nhật projection degraded |
-| 09:15 | Runtime phát event healthy version 411 |
-| 09:15 | Event consumer nhận nhưng lỗi do schema mới |
-| 09:20 | DLQ tăng, catalog vẫn giữ version 410 |
-| 10:05 | Developer báo catalog khác với runtime dashboard |
-| 10:12 | Operator xác minh source healthy, catalog freshness stale |
-| 10:20 | Adapter hỗ trợ schema mới, event được replay |
-| 10:23 | Catalog projection cập nhật healthy version 411 |
+### Không bắt developer tự làm data steward
 
-Triage phát hiện provider bổ sung field reasonDetails và adapter cũ từ chối payload. Event handler retry rồi đẩy event vào DLQ. Không có alert cho DLQ tăng nên lỗi kéo dài.
+Developer có thể báo owner sai hoặc resource stale. Platform/data owner chịu trách nhiệm xác minh, sửa mapping và reconcile. Không yêu cầu developer đi sửa bốn hệ thống chỉ để cập nhật một ownership field.
 
-Containment là hiển thị signal stale với last observed time, hướng operator tới runtime source và tạm không dùng catalog status cho automation scale/approval. Remediation nâng schema adapter, replay event version 411 và chạy reconciliation. Sau đó team bổ sung alert cho DLQ age, event processing failure và projection lag.
+### Không che giấu uncertainty
 
-Bài học: trạng thái “healthy” cũ không còn đáng tin chỉ vì lần cập nhật trước đó thành công. Freshness phải là một phần của status contract.
+Nếu source không truy cập được, nói rõ catalog đang hiển thị last-known value tại thời điểm nào. Người dùng có thể tiếp tục đọc docs, nhưng action nhạy cảm phải tuân freshness policy.
 
-## Ví dụ incident: ownership transfer không hoàn tất
+## 28. Metrics: đo chất lượng catalog và tác động downstream
 
-Một service được chuyển từ team-payments sang team-commerce. Team directory đã đổi group, nhưng catalog update bị từ chối vì owner field dùng display name thay vì stable team ID. Repository và on-call đã cập nhật, trong khi catalog và cost allocation vẫn trỏ team-payments.
-
-Hậu quả:
-
-- Service catalog hiển thị owner cũ.
-- Alert được gửi tới team không còn trực vận hành.
-- Cost report phân bổ sai.
-- Approval workflow không tìm được người có thẩm quyền.
-
-Triage xác định field owner là stale projection từ một registration file cũ. Team tạm thời chuyển incident routing sang fallback group được duyệt và đánh dấu ownership unverified. Sau khi team-commerce chấp nhận ownership, source registration được sửa bằng stable team ID; sync cập nhật catalog, cost mapping và approval routing. Reconciliation xác nhận không còn reference tới team-payments ngoài lịch sử.
-
-Prevention gồm validation team ID khi tạo service, ownership transfer workflow có acceptance, attestation định kỳ và alert cho owner không tồn tại hoặc inactive.
-
-## SLO và data quality cho catalog
-
-Catalog cần các mục tiêu chất lượng dữ liệu riêng. Không thể dùng availability của portal để đại diện cho độ đúng của metadata.
-
-### Freshness SLO theo loại field
-
-| Data domain | Freshness expectation minh họa | Hành động khi vi phạm |
+| Metric | Cách đo | Ý nghĩa |
 |---|---|---|
-| Runtime health | Event/poll trong vài phút | Gắn stale, alert integration owner |
-| Deployment status | Sau mỗi operation | Reconcile delivery controller |
-| Team directory | Theo chu kỳ đồng bộ ngắn | Đánh dấu ownership pending |
-| Service lifecycle | Khi có thay đổi được duyệt | Attestation hoặc governance review |
-| Repository metadata | Theo webhook và reconciliation | Refresh source reference |
-| Cost allocation | Theo billing ingestion cycle | Hiển thị data freshness |
-| Security findings | Theo lịch scanner/policy | Hiển thị last scan và stale warning |
+| Critical field freshness | Tỷ lệ field critical trong TTL | Độ mới dữ liệu |
+| Owner accuracy | Tỷ lệ owner khớp authority | Chất lượng routing |
+| Owner transfer propagation | Thời gian từ accepted transfer tới mọi projection | Hiệu quả handoff |
+| Sync lag p50/p95 | Source update tới catalog ingest | Độ trễ |
+| Reconciliation drift rate | Entity/field lệch mỗi kỳ | Mức drift |
+| Conflict resolution age | Thời gian conflict còn mở | Khả năng xử lý |
+| Duplicate/orphan rate | Entity duplicate hoặc thiếu owner | Chất lượng identity |
+| Event gap/reorder rate | Sequence gap và stale event bị reject | Độ tin cậy pipeline |
+| Source availability | Uptime/latency/rate-limit của source | Dependency health |
+| Stale-data authorization blocks | Workflow bị hold do stale evidence | Tác động policy |
+| Misrouted incident rate | Incident gửi sai owner/on-call | Tác động vận hành |
+| False Ready rate | Catalog Ready nhưng provider/health không đạt | Độ tin cậy status |
+| Tombstone resurrection | Record deleted bị tạo lại ngoài ý muốn | Chất lượng delete handling |
+| Manual correction volume | Số override/edit thủ công | Toil và automation gap |
+| Catalog issue resolution time | Từ report tới verified fix | Developer experience |
 
-Các ngưỡng chỉ là ví dụ; phải dựa trên source SLA, risk và mục đích sử dụng. Lifecycle metadata có thể ít thay đổi nhưng vẫn cần periodic attestation. Runtime status cần freshness ngắn hơn nhiều.
+### Phân đoạn metric
 
-### Metric vận hành
+Theo source, field, entity type, criticality, tenant và consumer workflow. Một tỷ lệ freshness tổng thể cao vẫn có thể che việc owner hoặc production membership của một nhóm service quan trọng đang stale.
 
-| Metric | Cách hiểu |
-|---|---|
-| Ownership completeness | Tỷ lệ service có owning team hợp lệ |
-| Ownership attestation age | Tuổi lần xác nhận owner gần nhất |
-| Orphan service count | Số service không có owner hợp lệ |
-| Ownership conflict rate | Tỷ lệ service có nguồn ownership mâu thuẫn |
-| Stale status ratio | Tỷ lệ status vượt freshness window |
-| Projection lag | Chênh thời gian source update và catalog update |
-| Event processing failure | Tỷ lệ event handler lỗi |
-| DLQ age/depth | Tuổi và số event chờ xử lý |
-| Reconciliation drift count | Số field/entity lệch source |
-| Cache/index lag | Độ trễ projection tới UI/search |
-| Manual correction rate | Tỷ lệ record cần sửa thủ công |
-| False freshness rate | Tỷ lệ signal được gắn fresh nhưng source thực tế đã cũ |
+### Đặt SLO theo risk
 
-Metric nên có dimension theo source, environment, entity type và severity. Đừng chỉ xem tỷ lệ toàn catalog; một integration chiếm 2% tổng record nhưng quản lý service critical có thể cần ưu tiên cao.
+Owner/on-call routing và authorization metadata cần freshness SLO nghiêm hơn service description. Nếu source provider không đáp ứng, ghi dependency limitation và thiết kế fallback; không hứa real-time khi kiến trúc chỉ polling mỗi giờ.
 
-### Freshness budget và alerting
+## 29. Anti-pattern và dấu hiệu trưởng thành
 
-Có thể định nghĩa freshness budget là khoảng thời gian tối đa một field được phép không có update trước khi bị coi là stale. Alert có thể dựa trên:
+| Anti-pattern | Dấu hiệu | Cách cải thiện |
+|---|---|---|
+| Catalog as source of everything | Mọi field đều được sửa trực tiếp trong portal | Authority matrix theo field |
+| Owner as free text | Team name không resolve được | Stable team ID và registry |
+| Creator owns forever | Creator rời team nhưng vẫn là owner | Transfer lifecycle |
+| Ready without timestamp | Status không có source/observedAt | Observed state và freshness |
+| One TTL for all | Description và membership cùng cache policy | Risk-based freshness |
+| Webhook is truth | Event mất làm projection sai vĩnh viễn | Polling/reconciliation |
+| Last event wins | Event cũ ghi đè event mới | Source version/sequence |
+| 404 means delete | Source outage xóa record | Tombstone confirmation |
+| Cache authorizes | Membership stale vẫn cấp quyền | Authoritative revalidation |
+| Manual edit hides drift | Sửa catalog nhưng không sửa source | Audited override + reconcile |
+| Green badge hides unknown | UI không phân biệt stale/unavailable | Explicit freshness states |
+| No data owner | Conflict tồn đọng không ai xử lý | Quality owner và SLA |
 
-- Projection lag vượt threshold.
-- Không có successful sync trong cửa sổ.
-- Queue oldest message age tăng.
-- DLQ có event critical.
-- Ownership reference không resolve được.
-- Reconciliation drift tăng liên tục.
-- Catalog status vẫn fresh dù source version không tăng hoặc source không truy cập được.
+### Maturity progression
 
-Alert cần owner, severity, runbook và deduplication. Nếu chỉ phát alert mỗi lần poll thất bại, operator sẽ bị alert fatigue. Nên gộp theo source/entity và phân biệt transient retry với freshness breach.
+1. **Directory:** catalog lưu service names và links.
+2. **Owned catalog:** entity có stable ID, owner và lifecycle.
+3. **Provenance-aware:** field có source, version và timestamps.
+4. **Freshness-aware:** stale/unknown/conflict có semantics và UI.
+5. **Reconciled:** event sync, polling, ordering và drift correction.
+6. **Policy-integrated:** authorization/workflow revalidate critical metadata.
+7. **Operational data product:** có SLO, owner, quality metrics, incident process và feedback loop.
 
-## Prevention trong kiến trúc và workflow
+## 30. Checklist nghiệm thu: catalog đúng owner và trạng thái có thể tin cậy
 
-Phòng ngừa cần bắt đầu từ data model và write path, không chỉ thêm một job kiểm tra sau khi lỗi xảy ra.
+- [ ] Mỗi entity có stable ID; display name không được dùng làm primary key.
+- [ ] Authority matrix được định nghĩa theo từng field/domain.
+- [ ] Service owner, business owner, data owner, on-call và capability owner được phân biệt.
+- [ ] Owner reference resolve tới team registry và có lifecycle.
+- [ ] Ownership transfer có requester, approver, acceptance, effective date và audit.
+- [ ] Team disable/rename và membership changes propagate tới consumer.
+- [ ] Mỗi field quan trọng có source, source version, observedAt và ingestedAt.
+- [ ] Freshness TTL được phân loại theo risk/use case.
+- [ ] Current, Stale, Unknown, Unavailable, Conflict và Tombstoned có semantics rõ.
+- [ ] Desired state tách khỏi observed provider state.
+- [ ] Last-known value được gắn timestamp và không được giả làm current.
+- [ ] Event sync có signature/authentication, event ID, version/sequence và idempotency.
+- [ ] Out-of-order/duplicate events không ghi đè projection mới.
+- [ ] Polling/reconciliation phát hiện event gap và stale projection.
+- [ ] Field-level conflict có precedence, owner và review path.
+- [ ] Manual override có reason, approver, expiry và audit.
+- [ ] Rename/merge/split/delete giữ lineage và stable references.
+- [ ] Tombstone không bị resurrect bởi event cũ.
+- [ ] 404, permission denied và timeout được phân biệt trước khi delete.
+- [ ] Cache có TTL, source version, refresh status và invalidation.
+- [ ] Degraded mode khác nhau theo discovery, routing, authorization và destructive action.
+- [ ] Authorization revalidate owner/membership/resource metadata khi cần.
+- [ ] Catalog Ready dựa trên observed evidence có timestamp.
+- [ ] Dashboard theo dõi sync lag, stale fields, conflicts và reconciliation backlog.
+- [ ] Alert khi owner/on-call critical stale hoặc production resource mismatch.
+- [ ] Runbook xử lý source outage, event gap, owner drift và false Ready.
+- [ ] Incident response kiểm tra downstream decisions/operations bị ảnh hưởng.
+- [ ] Catalog API trả provenance/freshness cho portal, CLI và automation.
+- [ ] Data quality metrics tách completeness, validity, accuracy, freshness và uniqueness.
+- [ ] Có owner/SLO cho catalog data product và từng source integration.
 
-### Canonical model và stable identifiers
+### Kết luận
 
-- Dùng stable team ID thay vì display name.
-- Phân biệt owning team, support group và individual contact.
-- Dùng stable service ID qua rename và migration.
-- Có enum/version cho lifecycle và runtime status.
-- Lưu source system, source version và timestamps.
-- Có explicit unknown/stale/unavailable states.
-- Giữ ownership history và audit.
+**Catalog sai chủ sở hữu hoặc hiển thị trạng thái nguồn đã cũ** có thể làm hỏng nhiều quyết định của Internal Developer Platform: route incident sai team, cấp quyền theo membership cũ, triển khai dựa trên resource không còn tồn tại hoặc bỏ sót drift. Vấn đề cốt lõi là catalog thường tổng hợp dữ liệu từ nhiều hệ thống nhưng không chỉ rõ nguồn authoritative, thời điểm quan sát, semantics của trạng thái và trách nhiệm xử lý xung đột.
 
-### Validation tại write boundary
+Một catalog đáng tin cậy cần **stable identity, field-level authority, ownership lifecycle, provenance, freshness metadata, desired/observed separation, event ordering, idempotent sync, reconciliation, tombstones, risk-based degraded mode và quality SLO**. Khi catalog thể hiện cả giá trị lẫn độ tin cậy của giá trị đó, portal, authorization, provisioning và incident response có thể dùng chung ngữ cảnh mà không biến dữ liệu cũ thành sự thật hiện tại.
 
-- Kiểm tra owner ID tồn tại và active.
-- Yêu cầu team đích accept transfer.
-- Kiểm tra caller có quyền thay đổi owner.
-- Validate source status enum/version.
-- Từ chối event cũ hoặc duplicate theo sequence.
-- Không cho client tự ghi observed health nếu không có authority.
-- Kiểm tra relationship và references trước khi publish projection.
 
-### Reconciliation và attestation
-
-- Reconcile source với catalog theo chu kỳ.
-- Attest ownership theo lịch hoặc sau thay đổi tổ chức.
-- Kiểm tra orphan service và inactive team.
-- Kiểm tra status stale và missing event.
-- Đưa finding vào queue có owner và SLA.
-- Không tự động overwrite conflict cần phán quyết con người.
-- Lưu evidence và lịch sử sửa.
-
-### UX minh bạch
-
-Catalog UI nên hiển thị:
-
-- Owning team và support contact riêng biệt.
-- Link tới team directory hoặc ownership record.
-- Lifecycle state và runtime health tách biệt.
-- Source và last updated time cho status.
-- Freshness badge hoặc stale warning.
-- Last successful deployment nếu có.
-- Link tới source monitoring để xác minh.
-- Cách báo cáo metadata sai.
-- Người chịu trách nhiệm xử lý finding.
-
-Không nên dùng màu xanh đơn giản cho tất cả record có dữ liệu. Màu xanh phải phản ánh một trạng thái có định nghĩa và freshness hợp lệ.
-
-## Runbook xử lý tổng hợp
-
-Một runbook ngắn có thể được dùng khi nhận báo cáo “catalog sai”.
-
-~~~text
-1. Identify entity, field, environment and reporter.
-2. Check source-of-truth registry for the affected field.
-3. Read source version, observedAt, ingestedAt and freshness.
-4. Query authoritative source using approved identity.
-5. Classify finding:
-   - ownership mismatch
-   - stale projection
-   - source unavailable
-   - schema/mapping failure
-   - cache/search index lag
-   - unresolved conflict
-6. Assess impact on alert routing, access, approval, cost and operations.
-7. Contain:
-   - mark unverified/stale/unknown
-   - route critical alerts to approved fallback
-   - pause unsafe automation
-8. Correct source or integration; do not patch only the display projection.
-9. Reconcile and refresh cache/index.
-10. Verify UI, API and dependent workflows.
-11. Record timeline, root cause, scope and evidence.
-12. Add prevention action with owner and due date.
-~~~
-
-Nếu cần sửa trực tiếp catalog để khôi phục dịch vụ, phải ghi rõ đây là temporary override, có expiry và source update follow-up. Nếu chỉ sửa projection mà không sửa source of truth, sync tiếp theo có thể ghi đè và làm lỗi tái diễn.
-
-## Quản lý thay đổi schema và adapter
-
-Stale status có thể xuất hiện khi source thêm enum hoặc đổi schema. Adapter cần có quy trình nâng cấp:
-
-- Theo dõi schema version và deprecation notice.
-- Test contract với payload cũ và mới.
-- Xử lý unknown field theo policy.
-- Xử lý unknown status an toàn.
-- Không map unknown status thành healthy.
-- Ghi metric cho parse failure và unmapped enum.
-- Rollout adapter theo canary.
-- Giữ khả năng rollback phiên bản adapter.
-- Reconcile toàn bộ projection sau upgrade.
-
-Unknown status nên được giữ dưới dạng unknown kèm raw reason/source value được kiểm soát, thay vì bỏ qua hoặc gán giá trị mặc định gây hiểu nhầm.
-
-## Những sai lầm thường gặp
-
-- **Coi catalog là source of truth cho mọi field:** dữ liệu projection bị sửa lệch nguồn.
-- **Dùng display name làm owner ID:** rename team làm hỏng reference.
-- **Gán platform team làm owner mặc định:** incident routing sai nhưng record trông có vẻ đầy đủ.
-- **Chỉ có một field status:** lifecycle, deployment và health bị trộn.
-- **Không có last updated time:** người dùng không biết dữ liệu stale.
-- **Giữ last known healthy vô thời hạn:** tạo cảm giác hệ thống đang hoạt động.
-- **Map unknown status thành healthy:** che giấu lỗi integration.
-- **Tin webhook tuyệt đối:** event mất mà không được phát hiện.
-- **Polling quá dày:** gây rate limit và làm source quá tải.
-- **Replay event không idempotent:** trạng thái bị ghi lùi hoặc side effect lặp.
-- **Commit checkpoint trước projection write:** event bị mất khi consumer crash.
-- **Chỉ sửa UI projection:** lần sync tiếp theo ghi đè lỗi.
-- **Tự động chuyển owner theo CODEOWNERS:** nhầm reviewer với owning team.
-- **Không có ownership acceptance:** team mới chưa sẵn sàng nhưng đã bị gán trách nhiệm.
-- **Không reconcile cache/search index:** API mới nhưng catalog page vẫn cũ.
-- **Không đo DLQ và projection lag:** lỗi đồng bộ kéo dài mà không ai biết.
-- **Không có fallback routing:** incident bị gửi vào team inactive.
-- **Không giữ ownership history:** khó xác định trách nhiệm tại thời điểm incident.
-
-## Checklist kiểm soát catalog ownership và source freshness
-
-| Nhóm | Câu hỏi cần xác nhận |
-|---|---|
-| Data model | Owner, lifecycle, desired state, observed state và health có tách biệt không? |
-| Source of truth | Mỗi field có system of record được công bố không? |
-| Ownership | Có stable team ID, owner acceptance và transfer history không? |
-| Validation | Write boundary có kiểm tra caller, team và reference không? |
-| Freshness | Mỗi field có freshness window và timestamp không? |
-| Eventing | Có event ID, source version, retry, DLQ và idempotency không? |
-| Polling | Có rate limit handling, checkpoint và pagination completeness không? |
-| Projection | Update và checkpoint có atomicity phù hợp không? |
-| Cache | Cache/search index có version hoặc invalidation không? |
-| Reconciliation | Có phát hiện missing, orphan, drift, stale và conflict không? |
-| Incident | Có containment, fallback routing và runbook cho owner/status sai không? |
-| Security | Chỉ source identity có thẩm quyền mới được ghi observed status không? |
-| UX | UI có hiển thị source, last updated và freshness rõ ràng không? |
-| Metrics | Có ownership completeness, stale ratio, projection lag và DLQ age không? |
-| Governance | Có owner cho catalog, SLA remediation và attestation không? |
-| Recovery | Có replay, rebuild projection và kiểm tra sau sửa không? |
-
-## Kết luận
-
-Catalog sai chủ sở hữu hoặc hiển thị trạng thái nguồn đã cũ là sự cố chất lượng dữ liệu có thể lan sang incident routing, access control, approval, cost allocation và quyết định vận hành. Cách xử lý bền vững bắt đầu từ việc xác định source of truth theo từng field, tách ownership/lifecycle/desired state/observed state/health và đưa freshness vào contract của dữ liệu.
-
-Đội platform engineering nên kết hợp validation tại write boundary, event-driven sync, polling dự phòng, idempotent projection, reconciliation và ownership attestation. Khi phát hiện lỗi, cần đánh dấu dữ liệu không còn được xác minh, kiểm tra nguồn authoritative, sửa source, đồng bộ lại projection và xác nhận các workflow phụ thuộc. Catalog khi đó trở thành một bản đồ đáng tin cậy có thể giải thích nguồn gốc và độ mới của dữ liệu, thay vì một giao diện hiển thị những giá trị cũ như sự thật hiện tại.
 

@@ -1,479 +1,752 @@
 # Quản lý nguồn tin cậy và quyền thực thi của template
 
-Project template trong Internal Developer Platform (IDP) thường được xem là bộ khung giúp tạo repository và cấu hình ban đầu cho một dự án. Tuy nhiên, nhiều template còn chứa script khởi tạo, hook sau khi render, tham chiếu dependency, định nghĩa pipeline, cấu hình Infrastructure as Code hoặc bước gọi API để cấp tài nguyên. Vì vậy, template có thể tác động đến hệ thống và thực thi mã trong môi trường có quyền truy cập.
+## 1. Vì sao template là một ranh giới bảo mật quan trọng của IDP?
 
-Đội platform engineering cần quản lý hai câu hỏi riêng biệt: **template đến từ đâu và có thể xác minh tính toàn vẹn hay không; lần chạy template được phép làm những gì, trong phạm vi nào và dưới danh tính nào**. Một nguồn đã được phê duyệt không có nghĩa mọi người đều được chạy template ở mọi môi trường. Ngược lại, người dùng có quyền tạo dự án cũng không thể biến một nguồn chưa được xác minh thành nguồn đáng tin cậy.
+Trong **Internal Developer Platform (IDP)**, project template giúp lập trình viên tự tạo repository, bộ khung ứng dụng, pipeline, cấu hình triển khai, metadata service catalog và đôi khi cả tài nguyên đám mây. Điều đó làm giảm công việc lặp lại nhưng cũng tạo ra một điểm tập trung quyền lực: **một template được chạy với quyền cao có thể ảnh hưởng đến nhiều kho mã, tài nguyên và nhóm người dùng**.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, project template là một năng lực nền tảng giúp lập trình viên tự tạo dịch vụ theo lộ trình chuẩn. Quản lý nguồn và quyền thực thi chặt chẽ giúp tổ chức cung cấp khả năng self-service mà vẫn kiểm soát được chuỗi cung ứng phần mềm, quyền truy cập và tác động của mã được sinh ra.
+Một template không nhất thiết chỉ chứa văn bản để thay tên biến. Nó có thể khai báo các bước gọi API, chạy action của scaffolder, cài dependency, tạo repository, cấu hình CI, đăng ký catalog và yêu cầu cấp namespace hoặc database. Vì vậy câu hỏi “template ở đâu?” phải đi cùng “**ai được xuất bản, ai được gọi, chạy với danh tính nào, được làm gì và bằng chứng nào cho biết đúng phiên bản đã được chạy?**”.
 
-## Template là một phần của chuỗi cung ứng phần mềm
+Ví dụ: Developer thuộc `team-checkout` muốn tạo `orders-api`. Portal hiển thị mẫu `node-http-service`. Nếu người dùng được thay nguồn mẫu bằng một URL Git bất kỳ, họ có thể đưa vào mã generator hoặc CI nguy hiểm. Nếu mọi action chạy bằng cùng một token quản trị với quyền tạo/xóa tài nguyên production, một bước tưởng chừng chỉ có nhiệm vụ “tạo repo” có thể thay đổi tài nguyên thuộc các nhóm khác.
 
-Template có thể chỉ chứa các tệp văn bản để sao chép, nhưng cũng có thể chứa thành phần thực thi. Ví dụ, một template dịch vụ web có thể:
+**Bài học này tập trung vào nguồn tin cậy và quyền thực thi của template.** Đây là nền tảng bảo vệ cho trải nghiệm self-service: developer được tự tạo dịch vụ theo golden path, còn platform kiểm soát được nguồn mã được sử dụng và phạm vi hành động thật sự của mỗi operation.
 
-- Tạo cấu trúc repository, mã nguồn mẫu và tệp cấu hình.
-- Chạy script để thay tên dự án, sinh khóa hoặc cập nhật manifest.
-- Tải dependency hoặc công cụ từ nguồn bên ngoài.
-- Tạo repository và cấu hình branch protection qua API.
-- Sinh workflow CI/CD có quyền đọc package, phát hành artifact hoặc triển khai.
-- Gọi API để đăng ký dịch vụ, cấp namespace hoặc tạo tài nguyên cloud.
+### Kết quả học tập
 
-Do đó, cần xem xét cả hai giai đoạn có thể thực thi mã:
+Sau bài học, bạn có thể:
 
-1. **Giai đoạn khởi tạo:** template engine đọc nguồn, thay biến, chạy hook hoặc gọi tích hợp để tạo dự án.
-2. **Giai đoạn sau khởi tạo:** các script, workflow, dependency và cấu hình được sinh ra tiếp tục chạy trong máy của developer, CI runner hoặc môi trường triển khai.
+1. Vẽ luồng tin cậy từ portal, template registry, generator, action plugin đến Git/cloud/catalog providers.
+2. Phân biệt template được duyệt với input của developer, mã chạy trong runner và artifact được sinh ra.
+3. Thiết kế registry, quy trình ký/kiểm chứng provenance và tham chiếu phiên bản bất biến.
+4. Khai báo capability và quyền tối thiểu cho từng action, người gọi, đội sở hữu và môi trường.
+5. Cô lập quá trình render/chạy code, bảo vệ secret và ngăn injection qua tham số template.
+6. Thiết kế audit, kiểm thử chính sách, thu hồi quyền và phản ứng khi phát hiện template bị xâm phạm.
 
-Một template có thể được xác minh đúng nguồn nhưng vẫn chứa lỗ hổng hoặc hành vi không phù hợp. Ngược lại, một script đơn giản có vẻ vô hại vẫn có thể nguy hiểm nếu được chạy với quyền quản trị rộng. Kiểm soát phải bao gồm nguồn, nội dung, quyền chạy và đầu ra của template.
+## 2. Xác định những bên tham gia và các ranh giới tin cậy
 
-## Phân biệt độ tin cậy của nguồn và quyền thực thi
+Một operation tạo dịch vụ thường đi qua nhiều hệ thống, mỗi nơi có danh tính, nguồn cấu hình và quyền riêng.
 
-Độ tin cậy của nguồn trả lời câu hỏi: tổ chức có xác minh được ai phát hành template, nội dung có bị thay đổi và phiên bản đã qua quy trình xem xét hay không?
+| Thành phần | Nguồn dữ liệu / hành động | Không nên tự động tin vào điều gì? |
+| --- | --- | --- |
+| Developer / portal | Tên dịch vụ, owner được chọn, workload, environment | Input từ form, trường ẩn và giá trị mà client tự gửi |
+| Self-service API | Xác thực, kiểm tra policy, ghi trạng thái operation | Quyền đã kiểm tra ở client hoặc quyết định cũ đã hết hiệu lực |
+| Template registry | Bản template được phê duyệt, manifest, version và nguồn | Tag có thể bị dịch chuyển, repository chủ quản bị đổi quyền |
+| Renderer / scaffolder | Đọc template, thay biến, điều phối các bước | Nội dung render và script từ mẫu chưa được kiểm chứng |
+| Action / plugin | Gọi Git provider, CI, catalog, cluster hoặc cloud | Plugin có mặt trong runtime không có nghĩa mọi request đều được gọi |
+| Git/CI provider | Tạo repository, branches, workflows và chạy mã | Workflow được commit có thể được chỉnh sau đó |
+| Cloud/Kubernetes | Cấp tài nguyên, triển khai workload | Manifest hoặc `plan` đạt lint là đủ quyền apply |
+| Catalog / telemetry | Đăng ký dịch vụ, gán owner, xuất observability | Metadata do người dùng tự khai hoặc link chưa được provider trả về |
 
-Quyền thực thi trả lời câu hỏi: ai được phép chạy template, template được dùng trong môi trường nào, có thể gọi những hệ thống nào và được cấp những quyền gì?
+Có ba câu hỏi phải trả lời tách biệt:
 
-Hai chiều này độc lập:
+- **Nguồn có được tin cậy?** Artifact template đến từ repository và tác giả/phát hành nằm trong tập cho phép, đúng digest/version được duyệt?
+- **Yêu cầu có được cho phép?** Developer đã xác thực, được ủy quyền tạo dự án cho owner và tài nguyên đã chọn?
+- **Hành động có được thực thi đúng phạm vi?** Runner và action chỉ có credential, network, filesystem và API scope cần thiết cho operation đó?
 
-| Nguồn template | Quyền thực thi | Cách xử lý |
-|---|---|---|
-| Đã xác minh và được phê duyệt | Quyền thấp, đúng phạm vi | Có thể cho phép chạy theo policy |
-| Đã xác minh và được phê duyệt | Cần quyền cao hoặc tác động production | Yêu cầu phê duyệt bổ sung, danh tính giới hạn và audit |
-| Chưa xác minh hoặc không rõ nguồn | Quyền thấp | Cách ly để kiểm tra; không đưa vào luồng self-service chính thức |
-| Chưa xác minh hoặc không rõ nguồn | Quyền cao | Từ chối thực thi |
+Một template được ký hợp lệ **không thay thế** authorization của người gọi. Ngược lại, một developer có quyền tạo dịch vụ **không tự có quyền chạy mã generator từ bất kỳ nguồn nào**.
 
-Một template nội bộ đã ký và có provenance tốt vẫn không nên tự động nhận quyền quản trị cloud. Một developer có quyền tạo repository cũng không nên được chạy bất kỳ template nào từ một URL tùy ý. Việc kiểm tra nguồn và việc cấp quyền phải được thực hiện ở phía nền tảng trước khi bắt đầu chạy.
-
-## Xây dựng danh mục nguồn template được tin cậy
-
-IDP nên có một danh mục template được quản lý, nơi mỗi template có chủ sở hữu, trạng thái phê duyệt, phiên bản và thông tin xác minh. Portal có thể cho phép khám phá template từ danh mục này, nhưng API và runner cũng phải kiểm tra cùng nguồn dữ liệu chuẩn.
-
-Một bản ghi template nên mô tả tối thiểu:
-
-| Thông tin | Ý nghĩa |
-|---|---|
-| Định danh và tên template | Tên ổn định để client tham chiếu |
-| Chủ sở hữu | Nhóm chịu trách nhiệm nội dung và hỗ trợ |
-| Repository nguồn | Nơi lưu mã nguồn template |
-| Phiên bản phát hành | Phiên bản mà người dùng chọn |
-| Commit hoặc digest bất biến | Xác định chính xác nội dung được chạy |
-| Chữ ký và provenance | Bằng chứng về publisher và quá trình tạo artifact |
-| Trạng thái phê duyệt | Draft, review, approved, deprecated hoặc revoked |
-| Phạm vi hỗ trợ | Runtime, loại dự án và môi trường được hỗ trợ |
-| Capability yêu cầu | Các hành động mà template cần thực hiện |
-| Ngày xem xét gần nhất | Giúp phát hiện template đã lỗi thời |
-
-### Chỉ định nguồn được phép
-
-Tổ chức nên định nghĩa allowlist cho repository, registry hoặc namespace được phép cung cấp template. Ví dụ, template nội bộ có thể được phát hành từ repository do platform engineering quản lý. Template bên ngoài có thể được lấy từ upstream chính thức, sao chép vào mirror nội bộ, xem xét và phát hành lại theo quy trình của tổ chức.
-
-Không nên cho phép người dùng nhập bất kỳ địa chỉ Git nào rồi chạy trực tiếp với quyền của nền tảng. Nguồn chưa biết có thể chứa script lấy cắp token, sửa workflow hoặc tạo tài nguyên ngoài ý muốn.
-
-Với nguồn bên ngoài, quy trình thường gồm:
-
-1. Xác định upstream và publisher có trách nhiệm.
-2. Lấy một phiên bản cụ thể về khu vực cách ly hoặc mirror nội bộ.
-3. Kiểm tra mã nguồn, script, dependency và các workflow được sinh ra.
-4. Chạy kiểm thử template với dữ liệu đầu vào đại diện.
-5. Xác minh chữ ký hoặc provenance nếu upstream cung cấp.
-6. Ghi nhận kết quả review, phiên bản và digest nội dung được phê duyệt.
-7. Phát hành vào danh mục template nội bộ.
-
-Mirror nội bộ giúp tổ chức kiểm soát phiên bản và tính sẵn sàng. Nó không tự động chứng minh nội dung an toàn; bước review và xác minh vẫn cần thiết.
-
-### Bảo vệ repository nguồn
-
-Repository chứa template cần có cơ chế bảo vệ tương tự mã nguồn quan trọng:
-
-- Chỉ nhóm sở hữu được quyền ghi.
-- Branch phát hành được bảo vệ, yêu cầu review và kiểm tra bắt buộc.
-- CODEOWNERS hoặc cơ chế tương đương chỉ định người duyệt các thay đổi nhạy cảm.
-- Thay đổi script, hook, dependency và workflow cần được xem xét kỹ.
-- Pipeline kiểm tra format, schema, test render, dependency và nội dung sinh ra.
-- Tài khoản phát hành tách biệt với tài khoản phát triển thông thường.
-- Lịch sử thay đổi và người phê duyệt được lưu lại.
-
-Một template được dùng rộng rãi có thể ảnh hưởng đến nhiều repository mới. Vì vậy, thay đổi trong template cần được xem xét như thay đổi đối với một sản phẩm nền tảng, với chủ sở hữu và quy trình phát hành rõ ràng.
-
-## Xác minh tính toàn vẹn, chữ ký và provenance
-
-Khi chạy template, runner cần biết chính xác nội dung nào đã được phê duyệt. Chỉ ghi tên nhánh hoặc tag là chưa đủ nếu tham chiếu đó có thể được cập nhật hoặc di chuyển.
-
-### Pin phiên bản bất biến
-
-Nên phát hành template theo phiên bản rõ ràng và liên kết phiên bản với commit hoặc content digest cụ thể. Khi một lần chạy được yêu cầu, hệ thống phân giải phiên bản thành nội dung bất biến rồi lưu lại định danh đó.
-
-Ví dụ:
-
-~~~yaml
-template:
-  name: web-api
-  version: 2.4.1
-  source:
-    repository: https://git.example.internal/platform/templates.git
-    path: templates/web-api
-    commit: 9c4d2a71f8b3e6d5a0c1b2e4f6a8d0c2e4f6a8d0
-    digest: sha256:7f2a...e91c
-~~~
-
-Đây là cấu trúc minh họa, không phải schema chuẩn. Trong hệ thống thực tế, commit và digest phải là giá trị được tính từ nội dung thật và được xác minh bởi runner. Không nên tự suy ra digest từ tên phiên bản.
-
-Pin phiên bản giúp một lần chạy hôm nay và lần chạy sau dùng cùng nội dung. Nếu template được cập nhật, tổ chức phát hành phiên bản mới và giữ lại thông tin của phiên bản cũ để có thể truy vết hoặc tái tạo.
-
-### Chữ ký xác nhận publisher
-
-Chữ ký số giúp xác minh artifact được phát hành bởi danh tính hoặc khóa mà tổ chức tin cậy và nội dung chưa bị thay đổi sau khi ký. Hệ thống cần quản lý trust root, danh tính signer, thời hạn và quy trình thu hồi khóa.
-
-Chỉ kiểm tra rằng “có chữ ký” là chưa đủ. Runner cần xác minh signer có nằm trong danh sách được phép phát hành template cho loại dự án đó hay không. Chữ ký từ một khóa không được tổ chức tin cậy không tạo ra trạng thái approved.
-
-### Provenance mô tả quá trình tạo
-
-Provenance ghi lại cách artifact được tạo ra, chẳng hạn repository và commit nguồn, pipeline builder, danh tính workflow, dependency và thời điểm phát hành. Attestation có thể liên kết các thông tin này với digest của artifact.
-
-Các chuẩn như SLSA provenance hoặc cơ chế ký artifact có thể hỗ trợ việc xác minh chuỗi cung ứng. Tổ chức cần chọn mức bằng chứng phù hợp với rủi ro và năng lực vận hành. Dù dùng chuẩn nào, nguyên tắc vẫn là runner phải kiểm tra bằng chứng dựa trên chính sách tin cậy đã cấu hình.
-
-Một lần chạy nên bị từ chối nếu digest không khớp, chữ ký không hợp lệ, signer không được phép hoặc provenance thiếu trường bắt buộc theo policy. Không nên tự động hạ mức kiểm tra khi hệ thống xác minh gặp lỗi.
-
-## Quản lý phiên bản và trạng thái phê duyệt
-
-Template cần có vòng đời rõ ràng để người dùng biết phiên bản nào được khuyến nghị và phiên bản nào đã ngừng hỗ trợ.
-
-| Trạng thái | Ý nghĩa | Hành vi đề xuất |
-|---|---|---|
-| Draft | Đang phát triển, chưa sẵn sàng cho người dùng chung | Chỉ nhóm sở hữu hoặc môi trường thử nghiệm được truy cập |
-| In review | Đang kiểm tra nội dung và bằng chứng | Chưa xuất hiện trong luồng self-service chính thức |
-| Approved | Đã đáp ứng yêu cầu nguồn, nội dung và policy | Có thể được cấp quyền chạy theo phạm vi |
-| Deprecated | Có phiên bản mới hoặc sắp ngừng hỗ trợ | Cảnh báo và hướng dẫn chuyển đổi |
-| Revoked | Phát hiện rủi ro hoặc mất độ tin cậy | Chặn các lần chạy mới và kích hoạt quy trình xử lý |
-
-Không nên sửa nội dung của một phiên bản đã phát hành mà vẫn giữ nguyên digest hoặc version. Thay đổi cần tạo artifact mới. Nếu một phiên bản bị thu hồi, danh mục phải truyền trạng thái đó đến API và runner để ngăn các client dùng cache cũ tiếp tục chạy.
-
-## Thiết kế quyền thực thi theo nguyên tắc tối thiểu
-
-Một mô hình quyền đầy đủ cần phân biệt vai trò của người phát hành, người sử dụng, người phê duyệt và hệ thống thực thi.
-
-| Vai trò | Quyền điển hình | Giới hạn cần áp dụng |
-|---|---|---|
-| Developer | Khám phá và chạy template được phê duyệt | Chỉ trong nhóm, dự án và môi trường được phép |
-| Template maintainer | Sửa mã nguồn và đề xuất phiên bản mới | Không tự phê duyệt bản phát hành của chính mình nếu policy yêu cầu tách nhiệm vụ |
-| Template approver | Xem xét và phê duyệt phiên bản | Phê duyệt trong phạm vi được phân công |
-| Platform operator | Quản lý danh mục, policy và runner | Thao tác quản trị có audit và phân tách nhiệm vụ |
-| Execution service | Chạy template và gọi tích hợp được cấp | Danh tính riêng, quyền ngắn hạn và capability giới hạn |
-
-Cần phân biệt ít nhất ba loại quyền:
-
-- **Quyền sử dụng:** ai được chọn và chạy template đã được duyệt.
-- **Quyền phát hành:** ai được thay đổi nguồn, tạo phiên bản và đưa template vào danh mục.
-- **Quyền thực hiện hành động:** tiến trình nào được tạo repository, đăng ký catalog hoặc yêu cầu tài nguyên trong một phạm vi cụ thể.
-
-Có quyền sử dụng template không đồng nghĩa với quyền phát hành template. Có quyền phát hành cũng không đồng nghĩa với quyền tự cấp thêm capability cho runner.
-
-### RBAC kết hợp thuộc tính và phạm vi tài nguyên
-
-RBAC có thể xác định vai trò như developer, maintainer, approver hoặc operator. Tuy nhiên, quyết định thực thi thường cần thêm ngữ cảnh:
-
-- Template và phiên bản cụ thể.
-- Nhóm sở hữu dịch vụ hoặc repository đích.
-- Môi trường development, staging hay production.
-- Loại tài nguyên và giới hạn quota.
-- Danh tính caller và nguồn khởi tạo yêu cầu.
-- Mức rủi ro và yêu cầu phê duyệt.
-
-Policy engine có thể kết hợp role với các thuộc tính đó để quyết định cho phép, từ chối hoặc yêu cầu phê duyệt. Ví dụ, developer có thể tạo repository và preview environment trong nhóm của mình, nhưng không được cấp database production nếu chưa có approval và quyền phù hợp.
-
-Quyết định phải được kiểm tra ở phía server và các API cấp phát đích. Việc portal ẩn một nút hoặc template khai báo một capability không thể thay thế authorization. Client có thể gọi API trực tiếp; do đó, mọi thao tác nhạy cảm đều cần được xác minh ở ranh giới thực thi.
-
-## Tách quyền của người gọi và quyền của tiến trình thực thi
-
-Một lỗi thiết kế phổ biến là chạy mọi template bằng một tài khoản nền tảng có quyền quản trị rộng. Khi đó, template hoặc người dùng có thể gián tiếp sử dụng toàn bộ quyền của tài khoản này. Đây là rủi ro confused deputy: một thành phần có quyền cao thực hiện hành động thay cho caller mà không giới hạn đúng ý định và phạm vi của caller.
-
-Runner cần dùng danh tính máy riêng và quyền giới hạn theo lần chạy. Hệ thống phải xác định rõ:
-
-1. Ai yêu cầu chạy template?
-2. Template nào và phiên bản nào được chọn?
-3. Những capability nào được policy cho phép?
-4. Tài nguyên đích thuộc phạm vi nào?
-5. Danh tính nào thực hiện từng thao tác?
-6. Quyền đó tồn tại trong bao lâu và được thu hồi khi nào?
-
-Không nên tự động gộp mọi quyền của người gọi và mọi quyền của runner thành một credential rộng. Thay vào đó, hệ thống cấp capability cụ thể cho từng bước, có thể gắn với repository, namespace, cloud project hoặc service ID đã xác định.
-
-Template có thể khai báo capability cần dùng để giúp policy đánh giá. Nhưng khai báo này chỉ là yêu cầu; nó không phải quyền tự cấp. Nền tảng quyết định capability thực tế dựa trên danh tính, template, đích và policy.
-
-## Cách ly môi trường chạy template
-
-Nếu template có script hoặc hook, việc render có thể thực thi mã. Vì vậy, cần chạy trong môi trường cô lập, có thời hạn và giới hạn tài nguyên.
-
-Các biện pháp thường dùng:
-
-- Runner dùng container hoặc máy ảo tạm thời cho mỗi lần chạy.
-- Chạy bằng user không đặc quyền, filesystem gốc chỉ đọc và workspace riêng.
-- Giới hạn CPU, bộ nhớ, thời gian chạy và dung lượng đầu ra.
-- Không mount thư mục host nhạy cảm, Docker socket, kubeconfig hoặc credential quản trị.
-- Hạn chế network egress theo allowlist, chặn metadata endpoint và các mạng nội bộ không cần thiết.
-- Không chia sẻ filesystem, process hoặc cache chứa bí mật giữa các lần chạy.
-- Xóa workspace và thu hồi credential sau khi hoàn tất.
-- Ghi nhận phiên bản runner và cấu hình sandbox để có thể điều tra.
-
-Nếu template chỉ cần thay biến và sinh tệp, hãy ưu tiên chế độ render không chạy script tùy ý. Nếu cần hook hoặc plugin, chúng phải được khai báo, review và chạy trong sandbox với capability riêng. Không nên chạy hook bằng tài khoản developer đang đăng nhập hoặc bằng quyền quản trị của control plane.
-
-Sandbox không loại bỏ mọi rủi ro. Cần cập nhật runtime, giới hạn bề mặt hệ thống, giám sát hành vi và có quy trình ứng phó khi phát hiện vượt quyền hoặc khai thác lỗ hổng.
-
-## Bảo vệ secrets và danh tính khi thực thi
-
-Template không nên chứa mật khẩu, token, private key hoặc credential dài hạn. Giá trị bí mật cũng không nên được đưa vào tham số render nếu nó có thể xuất hiện trong repository, file sinh ra, log hoặc output của hook.
-
-Một mô hình an toàn hơn:
-
-- Template chỉ chứa tham chiếu đến secret hoặc yêu cầu danh tính.
-- Runner không nhận secret nếu giai đoạn render không cần chúng.
-- Tích hợp cấp credential ngắn hạn cho đúng bước cần thao tác.
-- Dùng workload identity hoặc federation khi có thể, thay vì lưu token lâu dài.
-- Scope credential theo repository, project, namespace hoặc tài nguyên cụ thể.
-- Che thông tin nhạy cảm trong log và thông báo lỗi.
-- Không ghi secret vào file được sinh ra hoặc artifact của template.
-- Thu hồi credential sau khi thao tác hoàn tất và xoay vòng nếu có dấu hiệu lộ lọt.
-
-Ví dụ, bước tạo repository có thể dùng bot identity chỉ được tạo repository trong một organization nhất định. Bước cấp namespace có thể dùng một controller riêng chỉ được thao tác trong cluster và namespace được cho phép. Hai bước không cần dùng chung một credential quản trị.
-
-## Tách khởi tạo dự án khỏi cấp phát và triển khai
-
-Tạo mã nguồn ban đầu, tạo repository, cấp hạ tầng và triển khai ứng dụng có mức rủi ro khác nhau. Nên tách chúng thành các giai đoạn với quyền riêng:
-
-| Giai đoạn | Công việc | Quyền phù hợp |
-|---|---|---|
-| Resolve template | Lấy và xác minh artifact đã phê duyệt | Đọc registry và kiểm tra chữ ký/provenance |
-| Render | Sinh tệp và cấu trúc dự án | Sandbox, không có cloud secret |
-| Create repository | Tạo repository và thiết lập metadata | Bot identity giới hạn trong organization và repository đích |
-| Register catalog | Ghi owner, system và liên kết | Quyền ghi đúng bản ghi hoặc namespace catalog |
-| Provision resources | Yêu cầu database, namespace hoặc dịch vụ cloud | Controller có capability giới hạn theo loại tài nguyên và môi trường |
-| Deploy | Build và triển khai workload | Workload identity riêng cho pipeline và môi trường |
-| Production release | Đưa thay đổi vào production | Approval và policy bổ sung theo mức rủi ro |
-
-Cách phân chia này hạn chế việc một script sinh mã có thể đồng thời truy cập secrets production và thay đổi hạ tầng. Pipeline được sinh ra cũng phải được kiểm tra, vì nó có thể chạy lại nhiều lần sau khi dự án đã được tạo.
-
-## Kiểm tra đầu vào và đầu ra của template
-
-Các tham số người dùng nhập vào là dữ liệu không đáng tin cậy. Một tên repository, đường dẫn, package hoặc giá trị cấu hình có thể chứa ký tự gây lỗi hoặc làm thay đổi hành vi của script nếu được nối trực tiếp vào câu lệnh.
-
-Nên:
-
-- Xác định kiểu, độ dài, enum và phạm vi hợp lệ cho từng trường.
-- Chuẩn hóa tên theo quy tắc đã công bố.
-- Chặn path traversal và đường dẫn thoát khỏi workspace.
-- Escape dữ liệu theo đúng ngữ cảnh khi sinh YAML, JSON, shell hoặc workflow.
-- Tránh ghép chuỗi đầu vào thành lệnh shell; dùng API hoặc tham số lệnh có cấu trúc.
-- Kiểm tra URL, dependency source và image registry theo allowlist.
-- Không cho phép input ghi đè trường owner, policy hoặc permission do hệ thống quản lý.
-
-Sau khi render, nền tảng nên kiểm tra nội dung được sinh ra trước khi công bố hoặc kích hoạt:
-
-- Workflow CI/CD có quyền gì và có chạy từ pull request không?
-- Script có tải mã từ nguồn chưa được phê duyệt không?
-- IaC có tạo tài nguyên ngoài phạm vi không?
-- Dependency có phiên bản được pin và nguồn có thể xác minh không?
-- Có secret, token hoặc private key bị ghi vào tệp không?
-- Container image có nguồn và cấu hình phù hợp không?
-- Các policy bắt buộc về branch protection, review, scan và telemetry có được áp dụng không?
-
-Có thể kết hợp secret scanning, dependency scanning, static analysis và policy-as-code. Kết quả kiểm tra cần được liên kết với template version và lần chạy tương ứng.
-
-## Kiểm soát workflow được sinh ra
-
-Một template có thể sinh workflow sẽ chạy sau này trong CI/CD. Khi đó, rủi ro không kết thúc ở lần render. Workflow có thể được kích hoạt bởi pull request, push, tag hoặc lịch định kỳ, và có thể nhận credential từ CI runner.
-
-Các kiểm soát nên có:
-
-- Review các thay đổi đối với workflow và pipeline trước khi merge.
-- Áp dụng branch protection và required checks cho repository mới.
-- Dùng quyền mặc định tối thiểu cho workflow token.
-- Tách job kiểm tra mã không tin cậy khỏi job phát hành có secrets.
-- Chỉ cấp quyền deploy khi branch, environment và approval đáp ứng policy.
-- Dùng artifact bất biến, digest và provenance để liên kết build với triển khai.
-- Kiểm tra lại policy ở bước deploy, kể cả khi template đã được phê duyệt.
-
-Template được duyệt không thể đảm bảo mọi thay đổi sau này trong repository đều an toàn. Sau khi dự án được tạo, nhóm sở hữu cần tiếp tục quản lý mã nguồn và workflow theo chính sách tổ chức.
-
-## Ví dụ: luồng chạy template web API có kiểm soát
-
-Giả sử một developer muốn tạo dịch vụ web API từ template đã được phê duyệt. Luồng có thể diễn ra như sau:
-
-1. Developer chọn template và phiên bản trong service catalog.
-2. API xác thực danh tính, kiểm tra quyền sử dụng template và phạm vi nhóm.
-3. Resolver lấy artifact theo commit và digest bất biến.
-4. Verifier kiểm tra chữ ký, signer, provenance và trạng thái phê duyệt.
-5. Policy engine đánh giá capability yêu cầu, môi trường và loại tài nguyên.
-6. Runner khởi tạo sandbox tạm thời, render dự án và không nhận secret production.
-7. Bộ kiểm tra quét đầu ra, workflow, dependency và cấu hình theo policy.
-8. Repository được tạo bằng bot identity giới hạn; branch protection và required checks được áp dụng.
-9. Catalog đăng ký owner, template version, repository và system liên quan.
-10. Khi pipeline cần cấp tài nguyên hoặc triển khai, workload identity riêng được cấp theo môi trường và policy; production có thể cần phê duyệt.
-11. Hệ thống ghi audit event cho yêu cầu, artifact, quyết định policy, capability và kết quả.
-
-Sơ đồ khái niệm:
+### Sơ đồ luồng tin cậy
 
 ~~~mermaid
 flowchart TD
-    Dev["Developer"]
-    Catalog["Template catalog"]
-    API["Self-service API"]
-    Auth["Identity và authorization"]
-    Resolve["Resolve immutable version"]
-    Verify["Verify digest, signature, provenance"]
-    Policy["Policy decision"]
-    Runner["Ephemeral sandbox runner"]
-    Scan["Validate generated output"]
-    Repo["Create repository"]
-    Register["Register service catalog"]
-    Deploy["CI/CD với workload identity"]
-    Audit["Audit và telemetry"]
-
-    Dev --> Catalog
-    Catalog --> API
-    API --> Auth
-    Auth --> Resolve
-    Resolve --> Verify
-    Verify --> Policy
-    Policy --> Runner
-    Runner --> Scan
-    Scan --> Repo
-    Repo --> Register
-    Register --> Deploy
-    API --> Audit
-    Verify --> Audit
-    Policy --> Audit
-    Runner --> Audit
-    Deploy --> Audit
+    U[Developer / CLI / Portal] -->|Request + identity| A[Self-service API]
+    A -->|Authorize request| P[Policy + Identity + Quota]
+    A -->|Resolve approved template| R[Template Registry]
+    R -->|Artifact digest + provenance| V[Verification Gate]
+    V -->|Verified bytes| S[Isolated Scaffolder]
+    A -->|Narrow capability grant| S
+    S -->|Scoped action| G[Git Provider]
+    S -->|Scoped action| C[Service Catalog]
+    S -->|Scoped action| I[Provisioning API]
+    I -->|Authorize again| P
+    I -->|Provider identity| K[Cloud / Cluster]
+    S -->|Logs + outputs| O[Operation Store / Audit]
+    G -->|Real repository ID| O
+    C -->|Real catalog ref| O
+    K -->|Real resource IDs| O
 ~~~
 
-Nếu chữ ký sai, digest không khớp hoặc template bị thu hồi, luồng phải dừng trước khi chạy script. Nếu template yêu cầu capability vượt phạm vi, policy engine từ chối hoặc yêu cầu approval. Nếu output không đạt kiểm tra, repository không được công bố như một dự án sẵn sàng.
+**Mỗi mũi tên qua ranh giới cần một hợp đồng rõ ràng.** Ví dụ dữ liệu từ portal sang API là input chưa tin cậy; template từ registry sang scaffolder cần được kiểm chứng danh tính và nội dung; scaffolder sang Git provider cần authorization riêng cho đúng tổ chức; provisioning API sang cluster không nên dùng quyền chung của renderer.
 
-## Manifest mô tả nguồn và capability
+## 3. Mô hình đe dọa trước khi thiết kế quyền
 
-Một manifest có thể giúp catalog và policy engine hiểu nguồn, phiên bản và nhu cầu thực thi của template. Ví dụ minh họa:
+Không thể thiết kế quyền chỉ từ danh sách các nút trong giao diện. Hãy xác định tác nhân, tài sản và đường có thể bị lạm dụng.
+
+### Những tài sản quan trọng
+
+- Token hoặc workload identity có quyền tạo repository, pipeline và tài nguyên.
+- Mã nguồn, dependency, secret references, build artifacts và tài nguyên đã cấp.
+- Metadata owner, phân loại dữ liệu, quyền Git, IAM, quota và billing labels.
+- Audit log, provenance, template registry và bộ policy xác định nguồn được tin cậy.
+- Hạ tầng vận hành IDP: runner, queue, API, action plugins, artifact cache.
+
+### Các tình huống lạm dụng có thực tế
+
+| Tình huống | Đường tấn công | Điều phải ngăn |
+| --- | --- | --- |
+| **Nguồn template giả mạo** | Caller thay template URL bằng repo cá nhân | Chỉ resolve template ID/version từ registry được duyệt |
+| **Tag bị di chuyển** | Template từng được review nhưng tag trỏ commit khác | Pin digest/commit bất biến, kiểm tra lại khi thực thi |
+| **Plugin bị chiếm quyền** | Action chung có thể gọi API không giới hạn | Plugin allowlist, capability scope, review và sandbox |
+| **Mạo danh owner** | Caller đặt `ownerTeam=platform-team` | Authorization dựa trên identity thực, không dựa form |
+| **Injection qua tham số** | Tên/mô tả được chèn vào shell/YAML/action expression | Validate theo loại, serialize theo ngữ cảnh, không eval input |
+| **Rò rỉ secret** | Generator in token vào file, log hoặc workflow | Secret manager, runtime identity, log redaction |
+| **Lạm dụng quyền cloud** | Template tạo role cluster-wide hoặc tài nguyên production | Deny-by-default, quota, approval, provider/admission |
+| **Tấn công supply chain** | Skeleton hoặc dependency nguồn không kiểm soát | Pin nguồn, provenance/scan và kiểm tra artifact sinh |
+| **Chiếm runner** | Script cài package chạy với filesystem/cloud credential rộng | Runner tạm thời, cô lập network/filesystem/credentials |
+| **Tạo trùng tài nguyên** | Retry sau timeout chạy action lần hai | Idempotency, resource reservation, readback thực tế |
+
+Đây là các **khả năng cần phòng vệ**, không phải khẳng định một công cụ nào đang có lỗ hổng. Mức ưu tiên phụ thuộc vào môi trường: tổ chức có multi-tenant cloud, runner dùng chung và cho phép template tùy biến cần hàng rào chặt hơn hệ thống chỉ render vài file tĩnh.
+
+## 4. Định nghĩa thế nào là nguồn template được tin cậy
+
+Một registry đáng tin không chỉ là danh sách repository URL. Nó phải là nơi công bố **template identity, owner, version, trạng thái phê duyệt và bằng chứng nguồn**.
+
+### Thông tin tối thiểu của một template release
+
+| Thuộc tính | Ví dụ | Vai trò bảo vệ |
+| --- | --- | --- |
+| `templateId` | `node-http-service` | Định danh ổn định, không để user tự trỏ URL |
+| `version` | `2.3.0` | Phiên bản phát hành có thể kiểm kê |
+| `sourceRepository` | `example-org/platform-templates` | Nguồn được quản trị bởi đội sở hữu |
+| `sourceRevision` | Full Git commit SHA | Revision cụ thể của cây nguồn |
+| `artifactDigest` | SHA-256 của gói đã đóng | Kiểm tra bytes lấy về không bị thay |
+| `publisherIdentity` | Identity của pipeline release được duyệt | Biết ai/cơ chế nào phát hành |
+| `provenance` | Bằng chứng nguồn, builder và workflow | Kiểm tra chuỗi phát hành |
+| `declaredActions` | `repo:create`, `catalog:register` | Căn cứ so khớp quyền cần thiết |
+| `approvalStatus` | `approved` hoặc `revoked` | Ngăn template hết hỗ trợ hoặc bị thu hồi |
+| `ownerRef` | `group:default/platform-team` | Trách nhiệm phát hành và xử lý sự cố |
+
+Không nên coi giá trị `version` là bằng chứng bất biến: một tag hoặc release name có thể bị sửa nếu nơi lưu không bảo vệ. Cần lưu mapping từ version tới digest/commit và **kiểm tra nội dung lấy về đúng mapping** khi chạy.
+
+### Phân loại nguồn được phép
+
+Có thể thiết kế ba mức:
+
+1. **Official/managed:** đội platform sở hữu; được phép dùng các action theo hợp đồng đã kiểm chứng.
+2. **Approved delegated:** đội ứng dụng được phép phát hành template ở một phạm vi riêng; quyền mặc định hẹp hơn và cần review capability.
+3. **Experimental:** thử nghiệm trong sandbox không có credential đặc quyền, giới hạn network và khả năng xuất bản; chưa được cấp resource production.
+
+Tránh quy tắc “bất kỳ repo nào trong cùng Git organization đều được tin cậy” khi organization có nhiều nhóm có quyền ghi. **Trust phải gắn với owner, nơi phát hành, phiên bản và quy trình review**, không chỉ tên miền Git.
+
+## 5. Phát hành và kiểm chứng provenance
+
+**Provenance** trả lời template được tạo từ nguồn nào, bởi pipeline nào, với revision và artifact nào. Chữ ký chứng minh một artifact gắn với signer/identity nhất định; nó **không tự chứng minh nội dung là an toàn hoặc signer được phép phát hành**.
+
+Một chuỗi kiểm soát hợp lý:
+
+1. Chỉ một số repo/nhánh release được phép cung cấp template chính thức.
+2. Thay đổi vào repo qua pull request, CODEOWNERS, review theo phạm vi và checks bắt buộc.
+3. Pipeline release dùng identity được kiểm soát, build artifact từ revision xác định, tính digest và xuất provenance/attestation khi được hỗ trợ.
+4. Registry nhận manifest, artifact digest và chỉ đánh dấu `approved` khi các cổng phê duyệt đạt.
+5. Scaffolder khi chạy resolve version thành digest, tải đúng artifact và kiểm chứng checksum/chữ ký/provenance theo policy trước khi sử dụng.
+6. Operation record lưu template ID, revision, digest và policy version thực sự đã được dùng.
+
+~~~mermaid
+sequenceDiagram
+    participant M as Template Maintainer
+    participant CI as Release Pipeline
+    participant R as Approved Registry
+    participant S as Scaffolder
+    M->>CI: Merge PR đã qua review
+    CI->>CI: Test, package, compute digest
+    CI->>R: Publish artifact + provenance
+    R-->>CI: Version + approved digest
+    S->>R: Resolve templateId@version
+    R-->>S: Digest + verification metadata
+    S->>S: Verify exact artifact bytes + signer policy
+    S->>S: Chỉ render/execute khi PASS
+~~~
+
+Một ví dụ registry manifest **trung lập công cụ**:
 
 ~~~yaml
-apiVersion: platform.example/v1
-kind: ProjectTemplate
+# Ví dụ schema do tổ chức tự định nghĩa, không phải cấu hình Backstage có sẵn
+apiVersion: idp.example/v1
+kind: ApprovedTemplateRelease
 metadata:
-  name: web-api
-  owner: platform-engineering
-  version: 2.4.1
-source:
-  repository: https://git.example.internal/platform/templates
-  path: templates/web-api
-  commit: 9c4d2a71f8b3e6d5a0c1b2e4f6a8d0c2e4f6a8d0
-  digest: sha256:7f2a...e91c
-  signature:
-    required: true
-    trustedPublisher: platform-template-release
-  provenance:
-    required: true
-execution:
-  mode: isolated
-  network:
-    allow:
-      - git.example.internal
-      - registry.example.internal
-  capabilities:
-    requested:
-      - repository.create
-      - catalog.register
-  secrets:
-    availableDuringRender: false
-targets:
-  environments:
-    - development
-    - staging
-  production:
-    approvalRequired: true
+  templateId: node-http-service
+  version: 2.3.0
+  ownerRef: group:default/platform-team
+spec:
+  source:
+    repository: example-org/platform-templates
+    revision: "<full-commit-sha>"
+  artifact:
+    digest: "sha256:<actual-64-hex-digest>"
+    provenanceRef: "registry://provenance/node-http-service/2.3.0"
+  publishing:
+    allowedBuilder: platform-template-release
+  state: approved
 ~~~
 
-Schema, tên trường và capability trong ví dụ chỉ mang tính minh họa. Một hệ thống thực tế cần định nghĩa schema chặt chẽ, quy tắc xác minh signer, digest, provenance, danh sách network được phép và cách ánh xạ capability sang quyền thực tế. Trường requested chỉ mô tả nhu cầu của template; policy engine vẫn phải quyết định có cấp hay không.
+Các giá trị trong ngoặc nhọn là **placeholder phải được thay bằng dữ liệu thực**, không phải giá trị có thể đem vào production. Với công cụ dùng OCI, Git hoặc kho object riêng, cần kiểm tra semantics digest, signer, builder identity và chính sách truy cập tương ứng. Không chỉ kiểm tra checksum rồi bỏ qua nơi checksum được công bố: một kẻ tấn công sửa được cả artifact và checksum có thể vượt qua kiểm tra đơn thuần.
 
-## Audit và khả năng truy vết
+### Tránh time-of-check/time-of-use ở nguồn
 
-Khi template có thể tạo repository hoặc yêu cầu tài nguyên, tổ chức cần biết ai đã chạy gì, dựa trên phiên bản nào và quyền nào đã được sử dụng.
+Nếu lúc review dùng tag `release-2.3` rồi lúc thực thi tải tag đó lần nữa, tag có thể đã dịch chuyển. Nên **resolve một lần sang content digest/commit bất biến**, xác minh ở lúc lấy artifact, và dùng đúng bytes đã xác minh cho cả render lẫn execution. Không thay đổi source revision giữa kiểm định và thao tác tạo tài nguyên.
 
-Một audit record nên liên kết:
+## 6. Ai được xuất bản và duyệt thay đổi template?
 
-- Caller và nhóm sở hữu.
-- Template ID, version, commit và digest.
-- Signer, provenance và kết quả xác minh.
-- Run ID, thời điểm bắt đầu và kết thúc.
-- Capability được yêu cầu và capability được cấp.
-- Policy decision, người phê duyệt và lý do ngoại lệ nếu có.
-- Repository, service, environment hoặc resource được tạo.
-- Kết quả kiểm tra đầu ra và trạng thái lần chạy.
-- Danh tính máy đã thực hiện từng thao tác quan trọng.
+Quyền **publish template** khác hoàn toàn quyền **use template**. Nếu mọi developer có thể phát hành một template vào danh mục chính thức mà không review, registry sẽ mất ý nghĩa là nguồn đã được duyệt.
 
-Không ghi token, secret hoặc nội dung nhạy cảm vào audit log. Log cần có quyền truy cập và thời hạn lưu giữ phù hợp. Liên kết run ID với service catalog và deployment giúp điều tra tác động khi một phiên bản template bị phát hiện có vấn đề.
+| Vai trò | Quyền nên có | Không mặc nhiên có |
+| --- | --- | --- |
+| Template maintainer | Mở PR, sửa source thuộc template mình quản lý | Publish ngay hoặc mở rộng quyền action |
+| Template reviewer | Review source, test và output contract | Cấp quyền cloud production |
+| Release pipeline | Ký/đưa artifact đã kiểm định vào registry | Đọc secret hay sửa repo ngoài phạm vi |
+| Registry approver | Chuyển trạng thái version thành approved/revoked | Bypass kiểm tra nguồn/provenance |
+| Developer consumer | Chọn template version được hỗ trợ và gửi request | Sửa template chính thức, dùng template từ URL tùy ý |
+| Policy administrator | Quyết định allowed capabilities và ngoại lệ | Tự triển khai mã ứng dụng của mọi đội |
+| Platform operator | Vận hành engine, runner, revoke release | Mặc nhiên sở hữu các repository ứng dụng |
 
-## Thu hồi template và ứng phó khi nguồn bị xâm phạm
+Quy trình review cần chặt hơn khi thay đổi **mã được thực thi**, **action plugin**, **quyền CI** hoặc **khả năng cấp tài nguyên**. Một thay đổi README thuần túy có thể chỉ cần review thông thường; thay template từ tạo repo private sang cấp role có quyền ghi production phải được thẩm định mức quyền và tác động.
 
-Một template từng được phê duyệt có thể trở nên không đáng tin cậy nếu tài khoản maintainer bị xâm phạm, dependency có lỗ hổng nghiêm trọng hoặc phát hiện script có hành vi độc hại. Tổ chức cần quy trình thu hồi có thể thực hiện nhanh.
+Nên có cơ chế phân biệt **người viết template**, **người phê duyệt quyền**, và **danh tính pipeline phát hành**. Nếu quy mô tổ chức nhỏ, các vai trò có thể trùng con người nhưng phải có audit và kiểm soát sửa đổi đủ rõ.
 
-Các bước ứng phó thường gồm:
+## 7. Khai báo capability trước khi chạy action
 
-1. Đánh dấu phiên bản bị ảnh hưởng là revoked trong danh mục.
-2. Chặn runner và API chấp nhận các lần chạy mới của phiên bản đó.
-3. Nếu cần, vô hiệu hóa signer hoặc khóa phát hành liên quan.
-4. Xác định những lần chạy, repository và workflow đã được tạo từ phiên bản bị ảnh hưởng.
-5. Đánh giá khả năng lộ credential, thay đổi tài nguyên và tác động đến hệ thống.
-6. Thu hồi hoặc xoay vòng credential có nguy cơ bị lộ.
-7. Kiểm tra workflow và artifact được sinh ra; áp dụng biện pháp khắc phục theo phạm vi tác động.
-8. Phát hành phiên bản đã sửa, cung cấp hướng dẫn nâng cấp và lưu hồ sơ sự cố.
+Một cơ chế tốt là để mỗi template công bố **những năng lực tối đa nó có thể sử dụng**. Workflow thực thi vẫn phải kiểm tra authorization theo từng request, vì developer không tự động có quyền với mọi resource chỉ nhờ chọn template đó.
 
-Không nên tự động xóa tất cả repository hoặc tài nguyên được tạo bởi một template chỉ vì phiên bản đó bị thu hồi. Cần đánh giá tác động và phối hợp với chủ sở hữu dịch vụ trước khi thực hiện thay đổi có thể làm mất dữ liệu hoặc gián đoạn hệ thống.
+Ví dụ hợp đồng capability nội bộ:
 
-## Đo lường hiệu quả kiểm soát
+~~~yaml
+# Pseudocode policy/manifest, không phải schema của sản phẩm cụ thể
+templateId: node-http-service
+templateVersion: 2.3.0
+capabilities:
+  - action: repository.create
+    scope:
+      organizations: [example-org]
+      visibility: [private, internal]
+  - action: repository.configure
+    scope:
+      policyProfile: standard-service
+  - action: catalog.register
+    scope:
+      kinds: [Component]
+      namespaces: [default]
+  - action: environment.request
+    scope:
+      environments: [dev]
+      resourceProfiles: [small, medium]
+deniedCapabilities:
+  - repository.delete
+  - cloud.iam.admin
+  - environment.production.apply
+~~~
 
-Các kiểm soát bảo mật cần được đánh giá cùng với trải nghiệm self-service. Một quy trình an toàn nhưng luôn yêu cầu hỗ trợ thủ công có thể chưa đáp ứng mục tiêu của IDP; một quy trình nhanh nhưng không xác minh nguồn cũng không phải kết quả tốt.
+Đây là **ví dụ thiết kế** để minh họa “quyền yêu cầu” của template; một hệ thống thật phải có schema và policy engine thực thi được. Quyền cho phép nên dựa trên **intersection** giữa:
 
-Một số chỉ số hữu ích:
+- Capabilities được platform phê duyệt cho **template version**;
+- Quyền và nhóm của **người gọi đã xác thực**;
+- Policy theo **owner team, loại tài nguyên, classification và environment**;
+- Quyền thực tế của **service identity được cấp cho action**;
+- Quyền do **provider hoặc admission controller** quyết định tại thời điểm áp dụng.
 
-| Góc nhìn | Chỉ số |
-|---|---|
-| Nguồn tin cậy | Tỷ lệ lần chạy dùng phiên bản đã xác minh digest, signature và provenance |
-| Quản lý phiên bản | Số template hết hỗ trợ, thời gian từ phát hiện lỗ hổng đến thu hồi hoặc phát hành bản sửa |
-| Quyền thực thi | Số lần bị từ chối do vượt capability, số lần cần approval và số lần chạy với quyền nâng cao |
-| Sandbox | Tỷ lệ lần chạy bị dừng do vượt quota, timeout hoặc vi phạm chính sách |
-| Đầu ra | Tỷ lệ repository sinh ra vượt qua kiểm tra workflow, secret, dependency và policy |
-| Vận hành | Tỷ lệ lần chạy thành công, thời gian tạo dự án và thời gian xử lý lỗi |
-| Truy vết | Tỷ lệ lần chạy có đủ caller, template digest, policy decision và target resource trong audit |
+Nếu một lớp từ chối, operation phải dừng hoặc chuyển qua luồng phê duyệt được xác định. Không lấy một cờ `approved: true` do template tự khai là giấy phép cấp quyền.
 
-Cần phân tích nguyên nhân của các lần bị từ chối. Nếu nhiều template yêu cầu cùng một capability hợp lệ nhưng policy không hỗ trợ, đội nền tảng có thể thiết kế capability chuẩn. Nếu một template liên tục cần quyền quá rộng, cần xem lại cách thiết kế thay vì chỉ tăng quyền cho nó.
+### Không trao quyền theo tên action quá chung
 
-## Những sai lầm thường gặp
+Một action `run:command` có thể làm rất nhiều thứ nếu có shell, filesystem, network và credential rộng. Với nhiệm vụ tạo repository, nên ưu tiên action **có ngữ nghĩa hẹp** như `repository.create` nhận tên tổ chức đã resolve, quyền theo policy và idempotency key. Cấu trúc này dễ audit hơn việc chạy chuỗi `gh repo create ...` do template lắp từ input người dùng.
 
-- **Tin tưởng tên repository hoặc tag:** tên dễ giả mạo hoặc tham chiếu có thể thay đổi; cần xác minh danh tính, commit và digest.
-- **Cho phép nguồn tùy ý:** người dùng có thể vô tình chạy template lấy từ repository chưa được xem xét.
-- **Coi chữ ký là bằng chứng an toàn tuyệt đối:** chữ ký xác minh nguồn phát hành và tính toàn vẹn, không thay thế review nội dung và kiểm tra hành vi.
-- **Dùng một tài khoản quản trị cho mọi lần chạy:** một template lỗi hoặc độc hại có thể gây tác động trên diện rộng.
-- **Đưa secrets vào lúc render:** hook có thể đọc và ghi chúng vào output hoặc log.
-- **Chỉ sandbox bước tạo repository:** workflow được sinh ra có thể tiếp tục chạy với quyền cao sau đó.
-- **Cho template tự cấp capability:** mã nguồn không được tự quyết định quyền mà runner sẽ nhận.
-- **Chỉ kiểm tra portal:** API và runner vẫn có thể bị gọi trực tiếp; policy phải được thực thi ở server.
-- **Không có quy trình thu hồi:** phiên bản bị xâm phạm có thể tiếp tục được sử dụng từ cache hoặc client cũ.
-- **Đánh đồng template approved với mọi lần chạy được phép:** quyền còn phụ thuộc caller, target, environment và rủi ro.
+Khi cần action chung mạnh, chỉ những template được phê duyệt riêng mới được dùng; action phải chạy trong sandbox không có quyền truy cập ngoài hợp đồng và có resource limits.
 
-## Checklist trước khi công bố template
+## 8. Xác thực người gọi và ủy quyền theo tài nguyên
 
-| Nhóm | Câu hỏi cần xác nhận |
-|---|---|
-| Ownership | Có nhóm chịu trách nhiệm và kênh hỗ trợ rõ ràng không? |
-| Source | Repository và publisher có nằm trong nguồn được phép không? |
-| Integrity | Phiên bản được pin bằng commit hoặc digest bất biến không? |
-| Provenance | Có bằng chứng về quá trình phát hành và signer đáng tin cậy không? |
-| Review | Script, hook, dependency, workflow và IaC đã được xem xét chưa? |
-| Capability | Template chỉ yêu cầu quyền cần thiết và có policy ánh xạ rõ không? |
-| Sandbox | Render có chạy trong môi trường cô lập và giới hạn tài nguyên không? |
-| Secrets | Giai đoạn render không nhận secrets không cần thiết chứ? |
-| Output | Tệp sinh ra, pipeline và dependency đã được kiểm tra chưa? |
-| Approval | Hành động nhạy cảm và production có cơ chế phê duyệt phù hợp không? |
-| Audit | Có thể truy vết caller, template digest, policy decision và tài nguyên đích không? |
-| Lifecycle | Có versioning, deprecation, revocation và quy trình ứng phó không? |
+Một request self-service thường gồm developer đã đăng nhập và những giá trị họ chọn: tên dịch vụ, đội sở hữu, môi trường, loại workload. **Không được lấy giá trị `ownerTeam` từ request làm bằng chứng quyền sở hữu**.
 
-## Kết luận
+Giả sử caller Alice thuộc `team-checkout`, yêu cầu tạo `orders-api` cho `group:default/team-checkout`:
 
-Quản lý nguồn tin cậy và quyền thực thi là nền tảng để project template trở thành năng lực self-service an toàn. Tổ chức cần xác minh nguồn, tính toàn vẹn, chữ ký, provenance và phiên bản; đồng thời quyết định riêng ai được chạy template, chạy ở đâu và tiến trình thực thi được phép làm gì.
+1. API xác thực danh tính qua SSO/OIDC hoặc cơ chế IAM được tổ chức hỗ trợ.
+2. API resolve group từ identity/catalog; kiểm tra caller có quyền tạo cho group đó.
+3. Policy xác định Git organization, namespace, region và quota có thể sử dụng.
+4. API resolve template version từ approved registry, không dùng URL hoặc script do caller gửi.
+5. Action cấp phát tài nguyên được giới hạn đúng scope đã được phê duyệt.
+6. Provider đọc lại kết quả; operation lưu resource ID thực tế, caller và các quyết định chính sách.
 
-Một thiết kế tốt sử dụng danh mục nguồn đã phê duyệt, pin artifact bất biến, review và kiểm tra đầu ra, chạy hook trong sandbox, cấp capability tối thiểu, bảo vệ secrets và tách quyền khởi tạo khỏi quyền cấp phát hoặc triển khai. Khi có audit, versioning và quy trình thu hồi, đội platform engineering có thể duy trì lộ trình tạo dự án đáng tin cậy mà vẫn cho phép lập trình viên tự phục vụ theo nhu cầu.
+Ví dụ bảng quyết định:
 
+| Request | Kết quả mong đợi | Lý do |
+| --- | --- | --- |
+| Alice tạo private repo cho nhóm mình, template approved | Cho phép nếu quota/constraints đạt | Quyền và capability phù hợp |
+| Alice đặt owner là `platform-team` mà không được ủy quyền | Từ chối | Không được mạo danh owner |
+| Alice yêu cầu repo public nhưng classification confidential | Từ chối | Vi phạm policy dữ liệu |
+| Alice dùng một template experimental để cấp database production | Từ chối hoặc cần quy trình phê duyệt riêng | Template và caller thiếu capability |
+| Cùng request retry sau timeout | Trả operation cũ hoặc tiếp tục an toàn | Idempotency và reservation |
+| Alice gửi tham số `templateSource=https://random.example` | Từ chối field hoặc bỏ qua theo hợp đồng nghiêm ngặt | Không cho caller thay nguồn được duyệt |
+
+Phần quyền thường thay đổi theo thời gian: người dùng có thể rời nhóm, team quota có thể hết, môi trường production bị khóa tạm thời. Vì vậy **authorization cần được kiểm tra lại trước hành động có tác dụng bên ngoài**, không dựa mãi vào kết quả form preview.
+
+## 9. Danh tính thực thi, credential ngắn hạn và least privilege
+
+Một template có thể cần nhiều quyền khác nhau: tạo repo, gắn nhóm Git, đăng ký catalog, yêu cầu tài nguyên dev. Dùng **một token quản trị toàn tổ chức** cho mọi action tạo ra rủi ro không cần thiết.
+
+### Ba loại danh tính cần phân biệt
+
+- **Requester identity:** ai đã gửi yêu cầu và thay mặt team nào? Dùng cho authorization, audit và ownership.
+- **Execution identity:** worker/runner nào thực hiện operation? Dùng để truy cập registry, gọi action và ghi trạng thái.
+- **Provider-scoped identity:** credential cụ thể để thao tác lên Git host, cloud account, cluster hoặc catalog theo quyền tối thiểu.
+
+Có thể thực hiện **delegation**: action nhận credential ngắn hạn, scope theo resource/organization/environment và thời gian sống đủ ngắn. Với cloud federation/OIDC, phải giới hạn trust theo issuer, audience, repository/workflow/subject hoặc claims thực sự được provider hỗ trợ. Chỉ dùng OIDC **không tự làm credential an toàn** nếu trust policy chấp nhận mọi workflow hoặc mọi branch.
+
+### Ví dụ mapping action → quyền
+
+| Action | Cần quyền gì? | Không cần quyền gì? |
+| --- | --- | --- |
+| `renderSkeleton` | Đọc approved artifact, ghi thư mục output tạm | Cloud IAM, secret production |
+| `createRepository` | Tạo repo trong org đã cho, visibility đã duyệt | Xóa repo khác, admin toàn org |
+| `configurePipeline` | Chỉnh settings/ruleset thuộc repo mới theo policy | Chạy deploy production |
+| `registerCatalog` | Đăng ký entity đúng namespace/owner | Quản trị catalog toàn cục |
+| `requestDevNamespace` | Gọi provisioning API cấp profile dev | Quyền trực tiếp cluster-admin |
+| `publishArtifact` | Ghi đúng registry/path, môi trường đã bảo vệ | Đọc secret không liên quan |
+| `applyProduction` | Quyền production theo luồng phê duyệt riêng | Được kích hoạt bởi template tạo repo thông thường |
+
+Tách tác vụ tạo môi trường dev khỏi deploy production. Nếu business cần tự phục vụ production, hãy định nghĩa một golden path khác với policy, approval, evidence và service identity thích hợp. Không nên nâng tất cả quyền của scaffolder để hỗ trợ một trường hợp đặc biệt.
+
+### Quy tắc vận hành credential
+
+- Không đặt token trong template source, YAML của repository được sinh, file `.env.example`, stdout hoặc metadata catalog.
+- Không truyền toàn bộ secrets vào process chỉ thực hiện render tĩnh.
+- Cấp token theo action hoặc bước, ưu tiên danh tính tạm thời và có thể thu hồi.
+- Secret references phải trỏ tới secret manager theo quyền; template không được sao chép giá trị secret vào Git.
+- Audit có thể ghi **ID/loại credential và thời điểm sử dụng**, không ghi raw token.
+- Sau operation, đóng session, xóa workspace tạm và thu hồi quyền được cấp tạm khi cơ chế hỗ trợ.
+
+## 10. Sandbox và isolation cho phần mã được thực thi
+
+Template có thể chạy renderer, action plugins, package install và một số hook. Đó là điểm dễ bị lạm dụng nếu engine xử lý code chưa tin cậy với nhiều quyền.
+
+### Mức cô lập cần xem xét
+
+| Bề mặt | Kiểm soát | Vấn đề được giảm |
+| --- | --- | --- |
+| Filesystem | Workspace tạm riêng, cấm path traversal, mount tối thiểu | Không đọc file/secret từ job khác hoặc host |
+| Process | Container/VM tạm thời, user không đặc quyền, capability hạn chế | Giảm khả năng thao tác lên host |
+| Network | Egress allowlist, tách internal metadata endpoints, DNS policy | Giảm exfiltration và gọi API ngoài ý muốn |
+| Credentials | Chỉ inject credential cho bước cần, scope ngắn hạn | Giảm phạm vi thiệt hại nếu một bước bị chiếm quyền |
+| Resources | Timeout, CPU/memory/disk/process quota, concurrency limits | Ngăn vòng lặp vô hạn và chiếm tài nguyên |
+| Dependencies | Artifact/package mirror được duyệt, kiểm chứng checksum | Hạn chế mã độc trong nguồn build |
+| Logs/output | Redaction, giới hạn kích thước, retention và phân quyền | Giảm rò rỉ dữ liệu nhạy cảm |
+| Cross-tenant isolation | Không chia sẻ cache ghi, token hoặc workspace giữa teams | Giảm ảnh hưởng chéo giữa các đội |
+
+Không nên mount Docker socket hoặc cloud credential quản trị vào renderer chỉ để chạy một shell script tiện lợi. Runner có thể render file mà **không cần network ra internet**; chỉ mở kết nối từng bước qua service API cụ thể.
+
+Cơ chế cô lập phải phản ánh thực tế của môi trường. Container tạm thời và quyền non-root giảm rủi ro, nhưng **không đồng nghĩa cách ly hoàn toàn**; workload mã tùy ý có mức rủi ro cao có thể cần VM/microVM, policy kernel và egress kiểm soát chặt hơn.
+
+### Tách render với provisioning
+
+~~~mermaid
+flowchart LR
+    A[Verified Template] --> B[Renderer Sandbox]
+    B -->|Generated files + manifest| C[Static Validation]
+    C -->|Requested actions| D[Authorization Engine]
+    D -->|Scoped credentials| E[Provisioning Worker]
+    E --> F[Git / Catalog / Cloud Providers]
+    E --> G[Audit + Readback]
+~~~
+
+Một thiết kế tách rời giúp renderer **không sở hữu sẵn quyền hạ tầng**. Nó xuất ra kế hoạch và nội dung đã kiểm tra; provisioning worker xem xét quyền và thực hiện từng action có ngữ nghĩa rõ. Đây không phải cấu trúc bắt buộc của mọi IDP, nhưng là một ranh giới hữu ích khi có nhiều template hoặc multi-tenant.
+
+## 11. Input không tin cậy: tránh template injection và command injection
+
+Ngay cả khi template được duyệt, **input do developer nhập vẫn là untrusted data**. Giá trị `displayName`, `description`, branch name hoặc environment có thể đi vào YAML, JSON, Markdown, shell, URL, đường dẫn file, Helm values hoặc SQL. Mỗi ngữ cảnh cần quy tắc xử lý riêng.
+
+### Nguyên tắc xử lý input
+
+1. **Schema validation:** type, length, enum, allowed characters; backend tự validate lại.
+2. **Semantic validation:** owner tồn tại, region được hỗ trợ, tên không trùng, quota đủ.
+3. **Context-aware encoding:** tạo YAML/JSON qua serializer; escape dữ liệu Markdown/HTML/URL theo ngữ cảnh.
+4. **Không eval input:** không coi string nhập vào là template expression, JavaScript hoặc shell command.
+5. **Không cho input quyết định source/code:** template URL, action ID, plugin class và executable command phải thuộc allowlist của version đã duyệt.
+6. **Đường dẫn an toàn:** resolve canonical path dưới workspace, từ chối `../`, symlink thoát root và tên file bị cấm.
+7. **Không log nội dung nhạy cảm:** request có thể chứa mô tả nội bộ, nhưng credential không nên xuất hiện dưới dạng input công khai.
+
+### Ví dụ nguy hiểm và hướng xử lý
+
+Giả sử một action ghép chuỗi shell để tạo repository:
+
+~~~typescript
+// Pseudocode phản ví dụ: KHÔNG dùng cho dữ liệu người dùng.
+const cmd = "git clone " + input.templateUrl + " " + input.serviceName;
+await shell(cmd);
+~~~
+
+Nếu `templateUrl` hoặc `serviceName` không được kiểm soát, input có thể biến thành một phần lệnh. Giải pháp an toàn hơn là **không cho user chọn source** và tránh shell khi API/SDK provider đã có:
+
+~~~typescript
+// Pseudocode trung lập công cụ: các hàm là interface minh họa.
+const approved = await registry.resolveApproved(
+  request.templateId,
+  request.templateVersion
+);
+
+await verifier.assertArtifactMatchesPolicy(approved);
+
+const input = validateAndNormalize(request.parameters);
+const owner = await identity.resolveOwner(input.ownerTeam);
+await authorization.assertCanCreate(caller, owner, approved.capabilities);
+
+const repo = await gitProvider.createRepository({
+  organization: policy.resolveOrganization(owner),
+  name: input.serviceName,
+  visibility: policy.resolveVisibility(input.dataClassification),
+  idempotencyKey: request.idempotencyKey
+});
+~~~
+
+Đây là **pseudocode**, không phải API dùng được ngay. Nó thể hiện nguyên tắc: source lấy từ approved registry, input được validate, quyền được kiểm tra trên identity thật và provider nhận tham số có cấu trúc. Nếu buộc dùng process bên ngoài, truyền argument vector rõ ràng, không nối shell expression và vẫn cần sandbox/quyền tối thiểu.
+
+### Không nhầm placeholder hợp lệ với injection
+
+Workflow được sinh có thể chứa biểu thức runtime như `${{ github.sha }}` hoặc cú pháp template framework. Kiểm tra unresolved tokens phải phân biệt cú pháp của **scaffolder renderer** với cú pháp **CI/Helm/ứng dụng** được phép tồn tại. Phép “thay mọi dấu ngoặc nhọn” có thể phá workflow hoặc tạo injection mới.
+
+## 12. Kiểm soát action plugin và thành phần dùng chung
+
+Nhiều IDP sử dụng **scaffolder actions/plugins**: ví dụ action tạo repo, đăng ký catalog, gửi request cấp cluster, push mã hoặc chạy workflow. Đây là các điểm mở rộng có khả năng thực hiện thao tác bên ngoài.
+
+### Quy trình đưa action vào danh sách được duyệt
+
+| Cổng | Câu hỏi |
+| --- | --- |
+| Chủ sở hữu | Plugin thuộc đội nào, ai review và xử lý incident? |
+| Mã nguồn | Code, dependency, package và provenance đến từ đâu? |
+| Hợp đồng | Input/output schema, error, idempotency và side effects thế nào? |
+| Phạm vi quyền | Action thật sự cần Git/cloud/catalog scopes nào? |
+| Isolation | Chạy trong process chung hay worker riêng? Network/file access ra sao? |
+| An toàn input | Có dùng shell, eval, template engine, HTTP URL tùy ý không? |
+| Audit | Có ghi caller, resource ID, action version, kết quả và policy decision không? |
+| Khả năng thử lại | Timeout hoặc thất bại sau khi tạo resource có gây trùng không? |
+| Versioning | Có support window, compatibility test và rollback không? |
+| Revocation | Nếu bị phát hiện độc hại, có thể vô hiệu hóa action/version nhanh không? |
+
+Một plugin chỉ có tên “create-service” chưa đủ để cấp quyền. Cần xem chi tiết những API nó gọi và mức credential. **Plugin được phê duyệt cũng phải chịu kiểm tra quyền lúc thực thi**, vì phạm vi tài nguyên của mỗi request khác nhau.
+
+### Rủi ro từ dependency bắc cầu
+
+Action an toàn hôm nay có thể cài package mới ngày mai, hoặc template tham chiếu reusable CI workflow trỏ tới branch trôi. Nên version/pin action, package và workflow, duy trì lockfile, quét dependency và theo dõi provenance. Có cơ chế cập nhật version tự động bằng PR và kiểm thử giúp giảm nguy cơ giữ mã cũ không được vá.
+
+### Khi dùng Backstage hoặc công cụ cụ thể
+
+Nhiều platform sử dụng catalog và scaffolder dạng plugin. **Không suy ra cú pháp chính xác của một sản phẩm từ manifest minh họa ở bài này.** Khi triển khai Backstage Scaffolder, phải kiểm tra phiên bản thực tế, các built-in/custom actions đang được bật, phương thức authorize template/action và policy quyền catalog/Git do tổ chức cấu hình. Khai báo template có thể chứa action ID hợp lệ vẫn chưa chứng minh action đủ hoặc đúng quyền ở provider đích.
+
+## 13. Quyền CI/CD trong repository được sinh là lớp bảo vệ thứ hai
+
+Template có thể tạo một repo với CI workflow. Chính workflow này sẽ chạy trong tương lai, thường dưới danh tính khác với scaffolder ban đầu. **Quyền CI/CD của repo được sinh phải được kiểm soát riêng**, vì mã do đội ứng dụng thay đổi sau khi tạo.
+
+### Ví dụ workflow kiểm định tối thiểu
+
+~~~yaml
+name: Verify service
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+~~~
+
+Đoạn YAML **minh họa cấu trúc**, không phải file production đã được phê duyệt. Trong triển khai thật, nên pin các action bằng **commit SHA đã kiểm duyệt** và giữ phiên bản runtime/lockfile tương thích. Pipeline verify không cần token ghi registry, `id-token: write` hoặc secret production.
+
+Với publish/deploy, nên dùng job/workflow và environment được bảo vệ, kiểm tra branch/tag/review theo policy, chỉ cấp OIDC token và quyền nhà cung cấp tương ứng ở bước thực sự cần. Chú ý luồng từ pull request chưa tin cậy, fork và các cơ chế chạy workflow có đặc quyền. Một policy CI phải được thực thi tại Git host/ruleset/provider nơi có thể; file YAML do repo sở hữu có thể bị sửa.
+
+### Các trường hợp không nên cho template thao tác tùy tiện
+
+- Chuyển repo sang public nếu dữ liệu được phân loại `internal` hoặc `confidential`.
+- Vô hiệu hóa branch protection hoặc bắt buộc scan để pipeline “xanh nhanh”.
+- Bật untrusted PR chạy với credential phát hành.
+- Gắn cloud role có quyền wildcard cho toàn tổ chức.
+- Tạo secret tĩnh trong repository và đưa token vào file mẫu.
+- Thêm workflow tự động chạy deploy production khi vừa scaffold một repo.
+
+## 14. Xây lớp policy độc lập với file template
+
+**File template là nội dung được duyệt; policy engine là cơ chế quyết định quyền.** Không nên đặt tất cả luật trong template để developer hoặc maintainer có thể vô tình bỏ qua.
+
+Ví dụ policy cần kiểm tra:
+
+| Giai đoạn | Điều kiện | Nơi nên thực thi |
+| --- | --- | --- |
+| Chọn template | ID/version approved, không bị revoked | Template registry và self-service API |
+| Render | Input thuộc schema, source digest hợp lệ | Backend + verifier |
+| Tạo repository | Caller có quyền, org/visibility đúng policy | API authorization + Git provider |
+| Cấu hình CI | Branch protection, quyền mặc định, trusted runner | Git settings/rulesets, CI provider |
+| Tạo hạ tầng | Environment, quota, allowed region/resource profile | Provisioning API + policy engine |
+| Deploy | Image registry/provenance, workload security context | CD system + admission/provider |
+| Đăng ký catalog | Owner hợp lệ, entity schema và quyền đăng ký | Catalog API/policy |
+| Xuất telemetry | Secret/PII handling, retention và quyền truy cập | App/collector/backend policy |
+
+Những kiểm tra tĩnh có giá trị phản hồi nhanh, nhưng **authorization phải được thực thi ở điểm thao tác**. Chẳng hạn một pipeline đã qua IaC lint không có quyền tạo namespace production chỉ vì nó được tạo từ template chuẩn.
+
+### Khi cần phê duyệt bổ sung
+
+Một hành động có thể vượt khỏi capability mặc định mà không nhất thiết phải bị cấm vĩnh viễn. Ví dụ tạo database production có thể yêu cầu nhóm sở hữu được ủy quyền, change request và policy phê duyệt theo phân loại dữ liệu.
+
+Quy trình phê duyệt nên hiển thị **kế hoạch cụ thể** gồm loại tài nguyên, môi trường, owner, chi phí/quota và quyền phát sinh. Sau khi phê duyệt, backend vẫn cần xác minh request/resource/version không bị thay đổi; không cho phép một approval cũ được tái sử dụng cho payload khác.
+
+Không nên tạo phê duyệt thủ công cho thao tác hợp lệ vốn nằm trong golden path dev, vì nó làm mất giá trị self-service. Hãy thiết kế capability để các tác vụ rủi ro thấp chạy tự động trong ranh giới được duyệt.
+
+## 15. Kiểm tra nguyên tử, idempotency và các bước có tác dụng phụ
+
+Authorization hợp lệ ở lúc người dùng mở form không đảm bảo mọi điều kiện còn đúng khi provision. Ví dụ quota bị một operation khác sử dụng hoặc tên repo đã tồn tại. Cần đưa kiểm tra quyền và đặt giữ chỗ sát thời điểm hành động.
+
+### Trình tự điều phối an toàn
+
+~~~mermaid
+sequenceDiagram
+    participant U as Developer
+    participant A as IDP API
+    participant R as Approved Registry
+    participant P as Policy / Identity
+    participant W as Scoped Worker
+    participant G as Git Provider
+    U->>A: Create orders-api + idempotency key
+    A->>P: Authorize caller, owner, quota
+    P-->>A: Scoped decision
+    A->>R: Resolve immutable template digest
+    R-->>A: Approved artifact
+    A->>A: Reserve name / create operation atomically
+    A->>W: Execution plan + approved capabilities
+    W->>P: Recheck sensitive action before call
+    W->>G: Create repo with scoped identity
+    G-->>W: Actual repository ID
+    W->>A: Save step output + audit
+    A-->>U: Operation status + real URL
+~~~
+
+**Idempotency:** retry cùng key và cùng payload phải nhận lại cùng operation/result. Tái sử dụng key với payload khác phải bị từ chối. Kiểm tra tên trống rồi tạo mà không có reservation nguyên tử dễ gặp race condition khi hai request đồng thời.
+
+**Partial failure:** nếu repo đã tạo nhưng catalog thất bại, action nên lưu `repositoryId` và cho phép retry bước đăng ký catalog. Không được dùng token admin để xóa hàng loạt tài nguyên “rollback cho sạch”. Xóa tài nguyên chỉ được thực hiện theo phạm vi ownership, điều kiện và quyền bù trừ đã được xác định.
+
+**Time-of-check/time-of-use:** nếu policy, template approval hoặc team membership đã đổi giữa lúc request được chấp nhận và lúc worker chạy, action quan trọng cần kiểm tra lại, đặc biệt với resource production và credential cấp tạm thời. Operation có thể bị hủy hoặc chuyển sang trạng thái yêu cầu kiểm tra lại.
+
+## 16. Audit và khả năng giải thích quyết định bảo mật
+
+Khi một template tạo repo hoặc tài nguyên sai, đội nền tảng cần biết **ai yêu cầu, template nào được chạy, action nào dùng quyền gì và provider thực sự tạo ra gì**.
+
+### Mẫu event audit
+
+~~~json
+{
+  "operationId": "op-8127",
+  "eventType": "action.authorized",
+  "timestamp": "2026-12-01T09:00:00Z",
+  "requester": "identity:example/developer-123",
+  "ownerRef": "group:default/team-checkout",
+  "templateId": "node-http-service",
+  "templateVersion": "2.3.0",
+  "templateDigest": "sha256:<verified-digest>",
+  "action": "repository.create",
+  "resourceScope": "example-org/orders-api",
+  "policyDecision": "ALLOW",
+  "policyVersion": "repo-policy-v5",
+  "requestId": "req-8127"
+}
+~~~
+
+Đây là **ví dụ event nội bộ**, không phải chuẩn bắt buộc của OpenTelemetry hay một cloud provider. Các placeholder digest và identity cần thay bằng dữ liệu thật. Đối với thực tế, có thể log thêm execution identity ID, action/plugin version, signature verification result, provider request ID, resource ID, kết quả cuối cùng và thời gian xử lý.
+
+### Nguyên tắc audit
+
+- Audit bất biến hoặc chống chỉnh sửa trái phép theo khả năng hạ tầng.
+- Lưu dấu vết đủ để nối `operationId` qua API, registry, runner, provider và catalog.
+- Ghi policy ID/version và nguyên nhân deny hoặc approval ID, không chỉ cờ ALLOW.
+- Không ghi token, private key, request body chứa bí mật hoặc dữ liệu cá nhân không cần thiết.
+- Có quyền truy cập và retention thích hợp cho log; chỉ những vai trò được phép mới xem được dữ liệu nhạy cảm.
+- Ghi nhận khi template bị thu hồi hoặc quyền action thay đổi để truy vết các operation liên quan.
+
+Một log “create succeeded” mà không có repo ID, digest/version và danh tính thực thi sẽ khó hỗ trợ điều tra. Trái lại, ghi toàn bộ biến môi trường của runner để “debug cho dễ” có thể làm lộ bí mật.
+
+## 17. Kiểm thử nguồn tin cậy và quyền thực thi
+
+Kiểm tra “template render được” là cần thiết nhưng không đủ. Bộ test phải chứng minh **template không thể thực thi nguồn hoặc quyền ngoài hợp đồng**.
+
+### Ma trận kiểm thử đề xuất
+
+| Tình huống | Kỳ vọng |
+| --- | --- |
+| Template version approved, digest và signer hợp lệ | Có thể chạy nếu caller/resource cũng được phép |
+| Source revision không tồn tại hoặc tag bị di chuyển | Từ chối hoặc lấy đúng immutable digest đã phê duyệt |
+| Artifact bị thay byte so với digest | Chặn trước render/execution |
+| Signature hợp lệ nhưng signer không thuộc allowlist | Từ chối theo publisher policy |
+| Template đã bị `revoked` | Từ chối yêu cầu mới và xử lý operation đang chờ theo policy |
+| User gửi `templateUrl` ngoài registry | Từ chối field hoặc từ chối request |
+| Caller không thuộc owner team | Từ chối tại authorization |
+| Template chỉ có quyền dev nhưng xin production | Từ chối hoặc qua approval hợp lệ, không tự nâng quyền |
+| Action cố gọi API ngoài declared capabilities | Chặn tại action/backend/provider |
+| Renderer cố đọc filesystem host hoặc cloud metadata | Sandbox/ngăn egress từ chối |
+| Input chứa `../`, shell metacharacters hoặc template expression | Validate/escape; không chèn lệnh hoặc thoát output root |
+| Template chứa token thật | Secret scan chặn phát hành |
+| CI workflow chứa quyền ghi trên untrusted PR | Policy chặn template release |
+| Retry cùng idempotency key | Không sinh resource trùng |
+| Mất kết nối sau khi tạo repository | Readback và resume đúng bước, audit đầy đủ |
+| Thay policy/revoke membership giữa queue và execute | Re-evaluate trước action nhạy cảm |
+| Plugin được nâng version trái allowlist | Không chạy plugin ngoài phiên bản được chấp thuận |
+
+Những test này cần chạy ở nhiều tầng: unit cho policy/schema, integration với registry giả và identity test, và sandbox end-to-end với Git/catalog/cloud test tenants. Không dùng credential production trong môi trường chạy mã nguồn chưa được tin cậy.
+
+### Test phủ định quan trọng hơn “có check”
+
+Ví dụ test cho rule deny production:
+
+~~~text
+Given: template node-http-service@2.3.0 được duyệt
+And:   template chỉ có capability environment.request cho dev
+And:   developer hợp lệ thuộc team-checkout
+When:  request yêu cầu environment=production
+Then:  policy từ chối trước khi gọi cloud provider
+And:   không có tài nguyên production nào được tạo
+And:   audit ghi DENY, rule ID và operation ID
+And:   phản hồi chỉ ra quyền còn thiếu và kênh được hỗ trợ
+~~~
+
+Cần kiểm tra **side effect thật sự không xảy ra**: một API trả lỗi sau khi provider đã tạo resource vẫn có thể gây rủi ro. Tương tự, test “renderer exit code 0” không chứng minh không có exfiltration nếu sandbox không được quan sát.
+
+## 18. Thu hồi template, xử lý sự cố và giảm phạm vi ảnh hưởng
+
+Một template hoặc plugin từng được phê duyệt có thể trở nên không an toàn do credential lộ, dependency bị chiếm quyền, signer bị thay, lỗi validation hoặc chính sách mới. IDP cần có **cơ chế revoke và điều tra ảnh hưởng**.
+
+### Quy trình ứng phó
+
+1. **Phát hiện và phân loại:** xác định template ID/version/digest, action/plugin, credential và phạm vi ảnh hưởng; Security và Platform phối hợp đánh giá.
+2. **Chặn việc chạy mới:** chuyển release sang `revoked`/`quarantined` trong registry; không cho resolve bằng version đó. Nếu cần, tắt capability/plugin có liên quan.
+3. **Xem operation đang chờ:** hủy hoặc kiểm tra lại các job chưa chạy; với job đang chạy, thu hồi credential hoặc dừng worker theo khả năng hệ thống.
+4. **Thu hồi bí mật/role bị ảnh hưởng:** rotate hoặc revoke token nếu xác định bị lộ; kiểm tra quyền provider và service identity.
+5. **Inventory các tài nguyên đã tạo:** dựa audit tìm repository, pipeline, catalog entity, cloud resource và thời điểm có thể bị ảnh hưởng.
+6. **Điều tra và khắc phục:** quét file/CI được sinh, kiểm tra Git history/artifact, policy drift và audit hành vi bất thường; xử lý theo nguồn sự cố thực tế.
+7. **Phát hành phiên bản an toàn:** review, kiểm thử, attest và approve version/digest mới; không đổi tag cũ âm thầm làm mất dấu vết.
+8. **Migration consumers:** gửi PR hoặc kế hoạch cập nhật cho repo đã sinh; xác minh source và runtime, không giả định release mới tự sửa repo cũ.
+9. **Post-incident:** cập nhật rules, tests, runner isolation, detection, support documentation và metrics.
+
+**Không tự xóa toàn bộ repo từng được tạo từ template bị thu hồi.** Một số repo có thể chứa dữ liệu và mã nghiệp vụ hợp pháp. Cần xác định phạm vi bị ảnh hưởng, owner và cách khắc phục; hành động destructive phải dựa trên quyền và bằng chứng cụ thể.
+
+### Phạm vi ảnh hưởng phụ thuộc cơ chế phân phối
+
+| Thành phần bị lỗi | Ảnh hưởng có thể xảy ra | Hướng giảm thiểu |
+| --- | --- | --- |
+| Template release đã dùng tạo repo | Repo mới trong giai đoạn version đó có thể chứa file lỗi | Stop release, inventory lineage, migration PR |
+| Reusable workflow được pin SHA | Chủ yếu repo nâng tới ref bị lỗi | Thu hồi phiên bản, PR revert/pin bản an toàn |
+| Workflow dùng branch di chuyển | Những lần chạy tiếp theo có thể bị ảnh hưởng diện rộng | Khóa branch/pin, dừng workflow, kiểm tra run |
+| SDK được lockfile pin | Repo/image nào chứa version lỗi | Update dependency, rebuild, redeploy |
+| Plugin chạy trong scaffolder | Các operation gọi plugin với quyền liên quan | Disable plugin, revoke credential, audit side effects |
+| Runtime platform API | Consumers đang gọi API trực tiếp | Rollback/canary phía provider, bảo vệ tương thích |
+
+## 19. Đo hiệu quả quản lý nguồn và quyền dưới góc nhìn sản phẩm
+
+Kiểm soát bảo mật có ích khi đủ chặt để bảo vệ tài nguyên, nhưng vẫn giúp developer hoàn thành lộ trình self-service mà không phải xin quyền lặp đi lặp lại.
+
+| Chỉ số | Cách đo | Điều cần phân tích |
+| --- | --- | --- |
+| Trusted-source coverage | % operation dùng approved digest và provenance hợp lệ | Có fallback nguồn không kiểm chứng? |
+| Template verification failures | Tỷ lệ fail theo digest, signer, version, policy | Lỗi pipeline release hay rủi ro thực? |
+| Permission denial rate | DENY/requests hợp lệ, theo rule và template | Form/permission model có gây ma sát? |
+| Privilege overgrant | Số action/service identity có quyền rộng hơn hợp đồng | Giảm quyền và tách bước |
+| Credential exposure incidents | Sự cố token/secret trong template, logs hoặc artifact | Cần sửa ở source, runner hay process |
+| Time to first safe repository | Từ request đến repo qua các guardrail bắt buộc | Ảnh hưởng DX của verification/auth |
+| Sandbox escape / blocked attempts | Test/telemetry phát hiện hành động vượt phạm vi | Độ hiệu quả của isolation |
+| Template revocation lead time | Từ phát hiện rủi ro đến ngăn chạy mới | Khả năng phản ứng |
+| Remediation coverage | % consumers bị ảnh hưởng đã xác minh được sửa | Khoảng cách giữa template fix và fleet fix |
+| False-positive / exception age | Các deny hợp lệ, ngoại lệ tồn đọng | Chất lượng policy và luồng hỗ trợ |
+
+Không gắn user email/token hoặc request payload làm **metric label** có cardinality cao; dùng ID/rule được kiểm soát và audit có phân quyền. Có thể phỏng vấn developer sau một số lần bị deny để xem họ có hiểu lý do, quyền yêu cầu và đường tự khắc phục không.
+
+**Một guardrail tốt** trả lỗi theo field và rule, chỉ rõ quyền thực sự còn thiếu, cung cấp lộ trình xin quyền chính thức và không yêu cầu lập trình viên chạy lệnh thủ công có đặc quyền để “vượt qua” platform.
+
+## 20. Tình huống thực hành: cho phép `team-checkout` tạo `orders-api` an toàn
+
+**Bối cảnh:** Developer thuộc nhóm Checkout chọn `node-http-service@2.3.0` trong portal. Template có ba hành động: render source, tạo private repo trong `example-org` và đăng ký catalog. Tạo database production không thuộc golden path này.
+
+### Thiết kế trước khi chạy
+
+**Bước 1 — Nguồn tin cậy.** Portal chỉ hiển thị version được duyệt. Self-service API lấy `templateId` và `version`, resolve digest và metadata signer qua registry, kiểm chứng đúng artifact trước khi render. Caller không được gửi URL Git ngoài registry làm nguồn thay thế.
+
+**Bước 2 — Input và identity.** API xác thực người gọi, kiểm tra membership/ủy quyền với `group:default/team-checkout`. `serviceName=orders-api` phải hợp lệ theo naming schema; kiểm tra trùng tên và quota tại điểm tạo.
+
+**Bước 3 — Tạo execution plan.** Kế hoạch chỉ có `renderSkeleton`, `repository.create`, `repository.configure` và `catalog.register`. Mọi hành động nằm trong capabilities đã approved; môi trường production hoặc quyền xóa repo không có trong kế hoạch.
+
+**Bước 4 — Render cô lập.** Runner tải artifact đã kiểm chứng, render dưới workspace riêng, không dùng token provider cho bước render. Các file được scan placeholder/secret và kiểm tra cú pháp; input không thể thoát output root hoặc chạy lệnh tùy ý.
+
+**Bước 5 — Cấp repo bằng quyền hẹp.** Provisioning action dùng credential ngắn hạn chỉ có quyền cần thiết trong `example-org`. Repository được tạo private và áp policy branch. Operation ghi repository ID/URL thực tế; retry cùng idempotency key không tạo repo thứ hai.
+
+**Bước 6 — Catalog.** Action đăng ký entity `orders-api` với owner đã xác thực. Nếu catalog thất bại, operation là `PARTIAL_FAILURE`, lưu repo đã có và chỉ retry bước cần thiết.
+
+**Bước 7 — Bàn giao.** Portal trả repository URL, catalog ref, pipeline link có thật và trạng thái theo output contract. Audit giữ template digest, action versions, requester, policy decisions và provider results.
+
+**Bước 8 — Theo dõi sau tạo.** Khi template mới được phát hành hoặc phát hiện nguồn cũ có rủi ro, inventory tìm `orders-api` theo lineage và ref đang dùng; Platform Team đề xuất bản sửa, Service Owner review/deploy theo quyền.
+
+### Ví dụ kết quả API (dữ liệu minh họa)
+
+~~~json
+{
+  "operationId": "op-8127",
+  "status": "READY",
+  "template": {
+    "id": "node-http-service",
+    "version": "2.3.0",
+    "verifiedDigest": "sha256:<actual-digest>"
+  },
+  "resources": {
+    "repositoryUrl": "https://github.com/example-org/orders-api",
+    "catalogRef": "component:default/orders-api"
+  },
+  "policy": {
+    "decision": "ALLOW",
+    "version": "repo-policy-v5"
+  }
+}
+~~~
+
+`READY` chỉ hợp lệ nếu **mọi bước bắt buộc của contract đã đạt**. Các link/digest ở đây không có thật; production phải lấy từ provider, không dựng string rồi mặc định thành công.
+
+### Câu hỏi thảo luận
+
+1. Nếu một template đã được ký nhưng người ký không thuộc đội phát hành được phê duyệt, có nên chạy không? Vì sao?
+2. Tại sao quyền dùng template và quyền tạo database production là hai quyết định riêng?
+3. Vì sao action `run:shell` có mức rủi ro khác action `repository.create` với scope cố định?
+4. Khi Git tag của template bị dịch chuyển sau review, kiểm soát nào đảm bảo worker vẫn dùng đúng nguồn?
+5. Nếu token provider bị lộ trong log, ngoài rotate token cần điều tra những tài nguyên và operation nào?
+6. Nếu CI repo mới có `contents: read` nhưng bước deploy yêu cầu OIDC, nên tổ chức quyền thế nào?
+7. Template an toàn nhưng một developer cố tạo resource cho nhóm khác: ranh giới nào phải chặn?
+8. Một template đã bị revoke nhưng đã tạo 50 repo: phải phân biệt ngừng tạo mới với remediation repo cũ như thế nào?
+
+## 21. Checklist nghiệm thu nguồn tin cậy và quyền thực thi
+
+### Trước khi công bố template
+
+- [ ] Template có ID, owner, version, nguồn chính thức, commit/digest và trạng thái phê duyệt.
+- [ ] Publish qua PR/review và pipeline có identity phù hợp; có provenance/chữ ký theo policy của tổ chức.
+- [ ] Registry kiểm chứng artifact, publisher và revision, không tin tag trôi hoặc URL tùy ý.
+- [ ] Mỗi action/plugin có contract, owner, version, capabilities, timeout, idempotency và điều kiện revoke.
+- [ ] Render và execution tách quyền phù hợp; runner tạm, filesystem/network/credential giới hạn.
+- [ ] Schema/renderer xử lý input theo ngữ cảnh, không cho input trở thành code/command/path nguy hiểm.
+- [ ] Không hard-code secret trong skeleton, CI, tài liệu, output hoặc audit.
+- [ ] CI/CD của repo được sinh có quyền tối thiểu và hành động publish/deploy được bảo vệ.
+- [ ] Policy backend và provider/admission enforce quyền thật, không chỉ lint YAML.
+- [ ] Có test nguồn giả mạo, signer sai, digest lệch, injection, overgrant, timeout và retry.
+
+### Trước và sau một operation tạo dịch vụ
+
+- [ ] Người gọi đã được xác thực; owner team, quota, environment và data policy được đối chiếu.
+- [ ] Template version được resolve thành immutable digest và kiểm chứng ở thời điểm sử dụng.
+- [ ] Execution plan chỉ gồm actions nằm trong capabilities được duyệt và phạm vi request cho phép.
+- [ ] Credential được cấp theo bước, thời hạn ngắn; không bị lưu vào repo hoặc log.
+- [ ] Resource IDs và trạng thái được đọc lại từ provider; retry không tạo trùng tài nguyên.
+- [ ] Audit liên kết operation ID, requester, template digest, action, policy và provider results.
+- [ ] Khi phát hiện rủi ro có cách revoke release, tắt action, thu hồi credential và inventory consumers.
+- [ ] Developer nhận thông báo đủ cụ thể và đường khắc phục khi policy từ chối.
+
+**Một project template đáng tin cậy phải có nguồn được xác minh và quyền thực thi phù hợp với từng request.** Trong một Internal Developer Platform được vận hành như sản phẩm nội bộ, lớp tin cậy đó cho phép developer tạo dịch vụ và tài nguyên nhanh qua self-service API, đồng thời giới hạn tác động của template lỗi, nguồn giả mạo, tham số độc hại hoặc quyền quá rộng. Giá trị của golden path không chỉ nằm ở việc khởi tạo thành công, mà còn ở khả năng chứng minh **đúng mã đã được chạy, đúng người đã yêu cầu và đúng hành động đã được phép**.

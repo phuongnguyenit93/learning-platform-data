@@ -1,710 +1,815 @@
 # Thiết kế ranh giới tích hợp với dịch vụ nội bộ và nhà cung cấp bên ngoài
 
-Internal Developer Platform (IDP) kết nối nhiều thành phần để lập trình viên có thể tạo, cấp phát và triển khai dịch vụ qua những lộ trình chuẩn. Một ứng dụng thường gọi các dịch vụ nội bộ như identity, payment, notification, database hoặc event broker; đồng thời có thể phụ thuộc vào nhà cung cấp bên ngoài như cloud provider, cổng thanh toán, dịch vụ email, hệ thống định danh hoặc API dữ liệu. Mỗi kết nối đều tạo ra một ranh giới về quyền sở hữu, dữ liệu, bảo mật, độ tin cậy và vận hành.
+## 1. Vì sao ranh giới tích hợp quyết định chất lượng Internal Developer Platform?
 
-Thiết kế ranh giới tích hợp tốt giúp các nhóm sử dụng dịch vụ qua hợp đồng rõ ràng, giới hạn ảnh hưởng khi một dependency thay đổi hoặc gặp sự cố, và bảo vệ hệ thống trước các rủi ro từ bên trong lẫn bên ngoài. Trong DEVOPS_INTERNAL_DEVELOPER_PLATFORM, nền tảng cần cung cấp các cơ chế dùng chung để tạo, quản lý và quan sát những kết nối này; nhóm ứng dụng chịu trách nhiệm về ý nghĩa nghiệp vụ và cách ứng dụng sử dụng từng dependency.
+Một **Internal Developer Platform (IDP)** không tồn tại độc lập. Lập trình viên tương tác với portal hoặc CLI để tạo dịch vụ, cấp tài nguyên và triển khai theo những **lộ trình chuẩn (golden paths)**, nhưng hoạt động thật diễn ra ở nhiều hệ thống: directory danh tính, Git, CI/CD, secret manager, dịch vụ quản lý chi phí nội bộ, Kubernetes, cloud provider, cơ sở dữ liệu được quản lý, hệ thống DNS và hệ thống quan sát.
 
-## 1. Ranh giới tích hợp là gì?
+Nếu IDP gọi trực tiếp tất cả API này từ một handler hoặc cho phép từng template tự giữ credentials và diễn giải lỗi provider, nền tảng rất dễ gặp các vấn đề:
 
-Ranh giới tích hợp là phần giao tiếp được xác định giữa hai thành phần có thể được phát triển, triển khai hoặc quản lý độc lập. Hai phía trao đổi thông tin qua một hợp đồng, ví dụ HTTP API, gRPC, message, event, file, database interface hoặc SDK.
+- Một nhà cung cấp đổi định dạng API khiến nhiều golden paths đồng loạt hỏng.
+- Cùng thao tác “tạo database” có ý nghĩa khác nhau ở hai provider.
+- Developer thấy “thành công” khi hệ thống ngoài mới **nhận yêu cầu**, chưa cấp tài nguyên.
+- Một request bị gửi lại sau timeout có thể tạo hai tài nguyên và phát sinh chi phí.
+- Một service account quá rộng có thể thay đổi resource của team hoặc môi trường khác.
+- Sự cố của một dịch vụ nội bộ làm nghẽn toàn bộ self-service API.
+- Dữ liệu danh tính, bí mật hoặc resource IDs bị gửi ra ngoài phạm vi cần thiết.
+- Khi workflow lỗi, đội platform không biết lỗi ở IDP, API nội bộ hay hệ thống nhà cung cấp.
 
-Ranh giới cần trả lời các câu hỏi:
+Thiết kế đúng đòi hỏi một **ranh giới tích hợp (integration boundary)** với trách nhiệm, dữ liệu, danh tính và hợp đồng lỗi rõ ràng.
 
-- **Ai sở hữu mỗi phía?** Nhóm nào chịu trách nhiệm về service gọi và service được gọi?
-- **Giao tiếp bằng cách nào?** Giao thức, định dạng dữ liệu, endpoint, topic hoặc cơ chế xác thực nào được sử dụng?
-- **Hợp đồng quy định điều gì?** Schema, ngữ nghĩa, giới hạn, lỗi, timeout, version và yêu cầu tương thích.
-- **Dữ liệu nào đi qua ranh giới?** Dữ liệu công khai nội bộ, dữ liệu nhạy cảm, dữ liệu cá nhân hay dữ liệu bị giới hạn theo hợp đồng.
-- **Quyền nào được cấp?** Thành phần gọi được phép thực hiện hành động nào trên tài nguyên nào?
-- **Điều gì xảy ra khi lỗi?** Retry, timeout, fallback, dead-letter, khôi phục và thông báo sự cố.
-- **Ai theo dõi và thay đổi?** Metrics, log, trace, owner, lịch deprecation và quy trình hỗ trợ.
+**Mục tiêu học tập:** sau bài này, người học có thể vẽ bản đồ các dependency, thiết kế port/adapter, chuẩn hóa contract, phân ranh giới tin cậy, lựa chọn synchronous API/event/webhook, xử lý retry/idempotency và kiểm chứng độ tin cậy của tích hợp trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**.
 
-Một ranh giới rõ ràng giúp hai nhóm phối hợp mà không cần biết toàn bộ chi tiết triển khai bên trong của nhau. Consumer phụ thuộc vào hợp đồng được công bố; provider có thể thay đổi nội bộ trong giới hạn tương thích.
+> **Cần phân biệt hai chữ viết tắt:** IDP ở đây là *Internal Developer Platform*. Khi đề cập hệ thống xác thực người dùng, bài dùng **identity provider** hoặc **IdP danh tính** để tránh nhầm vai trò.
 
-## 2. Phân biệt dịch vụ nội bộ và nhà cung cấp bên ngoài
+## 2. Ranh giới tích hợp là gì và không phải là gì?
 
-Dịch vụ nội bộ thường được vận hành trong cùng tổ chức hoặc theo mô hình ownership có thể phối hợp trực tiếp. Nhà cung cấp bên ngoài do một tổ chức khác quản lý, với điều khoản dịch vụ, cơ chế hỗ trợ, lịch thay đổi và giới hạn vận hành riêng.
+**Integration boundary** là hợp đồng và tập kiểm soát nằm giữa một năng lực của nền tảng với hệ thống do thành phần khác sở hữu. Ranh giới xác định:
 
-| Khía cạnh | Dịch vụ nội bộ | Nhà cung cấp bên ngoài |
-|---|---|---|
-| Ownership | Có thể xác định nhóm provider và kênh phối hợp trong tổ chức | Phụ thuộc vào nhà cung cấp và hợp đồng dịch vụ |
-| Hợp đồng | Có thể được đồng thiết kế và điều chỉnh theo quy trình nội bộ | Thường bị giới hạn bởi API, SLA và chính sách của provider |
-| Xác thực | Workload identity, service account, mTLS hoặc token nội bộ | API key, OAuth client, signed request, mTLS hoặc cơ chế provider hỗ trợ |
-| Mạng | Private network, service discovery, gateway hoặc mesh | Internet, private link, VPN, dedicated connection hoặc endpoint công khai |
-| Dữ liệu | Chịu chính sách phân loại và quản trị nội bộ | Cần xét thêm vị trí lưu trữ, xử lý, chuyển giao và điều khoản dữ liệu |
-| Thay đổi | Có thể phối hợp qua roadmap và thông báo nội bộ | Phụ thuộc lịch phát hành, thông báo và khả năng tương thích của provider |
-| Hỗ trợ | Có thể dùng quy trình incident và escalation chung | Theo support plan, SLA và kênh escalation của nhà cung cấp |
-| Khả năng quan sát | Có thể chia sẻ trace và dashboard theo quyền | Thường chỉ quan sát được phía consumer và dữ liệu provider công bố |
+1. **Mục đích nghiệp vụ:** IDP cần khả năng gì: xác minh team, tạo repository, cấp database hay lấy trạng thái deployment?
+2. **Chủ thể có thẩm quyền:** bên nào sở hữu dữ liệu, quyền ra quyết định và trạng thái cuối?
+3. **Hợp đồng gọi:** endpoint, sự kiện, version, schema, authentication, latency và retry semantics.
+4. **Chuyển đổi dữ liệu:** ý định logic của IDP ánh xạ thành API/schema đặc thù thế nào và phản hồi được chuẩn hóa ra sao?
+5. **Kiểm soát tin cậy:** dữ liệu nào được truyền, credential nào sử dụng, scope nào được phép?
+6. **Vận hành:** có cách quan sát, khôi phục, xử lý drift, thay phiên bản và tắt tích hợp khi lỗi không?
 
-Ranh giới nội bộ không có nghĩa là mặc định đáng tin cậy. Một service nội bộ vẫn có thể bị cấu hình sai, bị xâm nhập hoặc xử lý dữ liệu vượt quyền. Ngược lại, nhà cung cấp bên ngoài có thể đáp ứng yêu cầu bảo mật và độ sẵn sàng cao nếu được đánh giá và cấu hình đúng. Thiết kế nên dựa trên danh tính, quyền, dữ liệu và rủi ro cụ thể thay vì chỉ dựa vào vị trí mạng.
+Tách ranh giới **không đồng nghĩa** tạo một microservice hoặc proxy riêng cho mọi API. Trong sản phẩm nhỏ, một module adapter với interface rõ, test và quyền riêng có thể đã đủ. Khi cần cô lập tải, bí mật, nhà cung cấp hoặc quyền quản trị, adapter mới có lý do trở thành service/worker riêng.
 
-## 3. Xác định các vùng tin cậy và luồng dữ liệu
+Một ranh giới cũng **không mặc nhiên chuyển trách nhiệm lỗi** sang bên ngoài: IDP vẫn chịu trách nhiệm giải thích với developer liệu hành động tự phục vụ đã hoàn tất hay chưa, dù công việc được thực thi bởi nhà cung cấp.
 
-Trước khi chọn công nghệ tích hợp, cần vẽ các vùng tin cậy (trust zones) và luồng dữ liệu. Một vùng tin cậy là phạm vi mà trong đó các thành phần chia sẻ một số giả định về quản lý, danh tính, chính sách và khả năng kiểm soát. Các vùng có thể bao gồm:
+## 3. Lập bản đồ hệ sinh thái tích hợp và nguồn sự thật
 
-- Môi trường phát triển cục bộ của lập trình viên.
-- Hệ thống CI/CD và kho artifact.
-- Runtime production của ứng dụng.
-- Nền tảng dịch vụ nội bộ dùng chung.
-- Mạng hoặc tài khoản cloud do tổ chức quản lý.
-- Mạng và hệ thống của nhà cung cấp bên ngoài.
+Trước khi chọn giao thức hay SDK, liệt kê các hệ thống IDP cần hợp tác và ai sở hữu từng loại dữ liệu.
 
-Khi dữ liệu đi từ vùng này sang vùng khác, cần xác định ai khởi tạo kết nối, danh tính nào được dùng, dữ liệu nào được truyền và điểm nào thực thi chính sách. Ví dụ, CI pipeline có thể cần lấy artifact từ registry và triển khai workload vào cluster. Workload production có thể gọi API thanh toán bên ngoài. Hai luồng này có danh tính, quyền và secret khác nhau; không nên dùng chung một credential có phạm vi quá rộng.
+| Hệ thống tích hợp | Năng lực IDP sử dụng | Nguồn sự thật | Rủi ro đặc trưng |
+| --- | --- | --- | --- |
+| Directory/SSO nội bộ | Xác minh danh tính, nhóm, trạng thái tài khoản | Identity provider/directory | Membership trễ, quyền bị thu hồi |
+| Service catalog/CMDB nội bộ | Tìm service, owner, dependency và liên kết | Catalog hoặc metadata source đã được chỉ định | Entity stale, ID không ổn định |
+| Git server | Tạo repository, mở PR, đọc commit | Git repository và provider API | Tên trùng, webhook lặp, quyền repo |
+| CI/CD nội bộ | Kích hoạt pipeline, đọc run/test/release result | Pipeline engine, artifact registry | Queue backlog, artifact sai revision |
+| Secret manager nội bộ | Tạo secret reference và cấp quyền runtime | Secret manager và IAM tương ứng | Lộ bí mật, rotation, token hết hạn |
+| Quota/cost service nội bộ | Duyệt chi phí, kiểm tra hoặc giữ quota | Quota ledger có kiểm soát | Race condition, hai request vượt quota |
+| Kubernetes/GitOps | Tạo/cập nhật workload hoặc đọc observed state | Kubernetes API, Git desired state, controller | Drift, quyền quản trị, sync chậm |
+| Cloud provider bên ngoài | Cấp database, network, compute, DNS | Cloud resource management API | Rate limit, eventual consistency, sai account/region |
+| SaaS bên ngoài | Ticket/approval, monitoring, alert hoặc DNS | API và dữ liệu của SaaS liên quan | SLA, thay API, dữ liệu rời tổ chức |
+| Notification service | Gửi trạng thái operation hoặc yêu cầu approval | Event/delivery status của hệ gửi | Gửi lặp, hệ ngoài chậm, mất callback |
 
-### 3.1. Lập danh mục luồng tích hợp
+**“Nội bộ” không tự động đồng nghĩa “đáng tin hoàn toàn”.** Một API chạy trong cùng mạng vẫn có thể trả dữ liệu chưa xác minh, có quyền quá rộng hoặc triển khai độc lập. **“Bên ngoài” không đồng nghĩa “không dùng được”**, nhưng thường có trust domain, điều kiện pháp lý, giá thành, quota, khả năng hỗ trợ và chu kỳ thay đổi khác.
 
-Một bản đồ tích hợp tối thiểu nên ghi:
+### 3.1. Bốn loại ownership phải được ghi riêng
 
-| Trường | Nội dung cần ghi |
-|---|---|
-| Consumer | Service hoặc workflow khởi tạo yêu cầu |
-| Provider | Service nội bộ hoặc nhà cung cấp nhận yêu cầu |
-| Mục đích | Nghiệp vụ hoặc tác vụ kỹ thuật được hỗ trợ |
-| Giao thức | HTTPS, gRPC, AMQP, Kafka, SFTP hoặc giao thức khác |
-| Dữ liệu | Loại dữ liệu, phân loại và chiều truyền |
-| Identity | Danh tính workload hoặc client được sử dụng |
-| Quyền | Scope, role hoặc action được phép |
-| Criticality | Mức quan trọng đối với service consumer |
-| SLO/dependency | Mục tiêu độ trễ, độ sẵn sàng và giới hạn phụ thuộc |
-| Owner | Nhóm chịu trách nhiệm ở mỗi phía |
-| Quan sát | Dashboard, log, trace, alert và runbook |
+- **Product owner:** nhóm chịu trách nhiệm trải nghiệm và API tự phục vụ ở IDP.
+- **Data owner:** hệ nào là nguồn có thẩm quyền cho owner, membership, desired state hoặc resource state.
+- **Execution owner:** hệ nào thực sự tạo, sửa, xóa resource.
+- **Incident owner:** nhóm nào trực xử lý khi tích hợp lỗi hoặc nhà cung cấp không đáp ứng cam kết.
 
-Bản đồ này có thể được lưu trong service catalog dưới dạng quan hệ giữa service, API, resource và provider. Khi một dependency thay đổi, các owner liên quan có thể được tìm thấy và thông báo theo quy trình.
+Ví dụ action cấp PostgreSQL từ cloud:
 
-### 3.2. Phân loại dữ liệu trước khi truyền
+- IDP sở hữu contract “tạo database staging cho team logistics”.
+- Directory sở hữu tư cách thành viên team.
+- Policy/quota ledger sở hữu quyết định giới hạn.
+- Cloud provider sở hữu API tạo instance và actual resource ID.
+- IDP operation store sở hữu lịch sử lần yêu cầu.
+- Nhóm platform có trách nhiệm hỗ trợ developer, có thể phối hợp support của cloud provider khi cần.
 
-Không nên chỉ dựa vào tên endpoint để quyết định một kết nối có an toàn hay không. Cần phân loại dữ liệu thực tế đi qua kết nối, ví dụ:
+Đừng ghi “owner = IDP” cho mọi cột: cách đó khiến không xác định được hệ nào đáng tin khi trạng thái mâu thuẫn.
 
-- Dữ liệu công khai hoặc dữ liệu kỹ thuật không nhạy cảm.
-- Dữ liệu nội bộ chỉ dành cho nhân viên hoặc service được phép.
-- Dữ liệu mật của tổ chức, cấu hình bảo mật hoặc thông tin vận hành.
-- Dữ liệu cá nhân, tài chính hoặc dữ liệu chịu yêu cầu tuân thủ đặc biệt.
-- Secret, credential và khóa mật mã cần được xử lý qua cơ chế chuyên dụng.
+## 4. Kiến trúc ports-and-adapters: giữ ngôn ngữ IDP độc lập provider
 
-Mỗi loại dữ liệu cần chính sách về mục đích sử dụng, quyền truy cập, mã hóa, lưu trữ, thời hạn giữ, audit và cách xóa. Nếu dữ liệu được chuyển đến nhà cung cấp bên ngoài, cần xác định vị trí xử lý, thời gian lưu giữ, bên xử lý phụ, khả năng xuất dữ liệu và quy trình xử lý khi chấm dứt hợp đồng.
-
-## 4. Thiết kế hợp đồng API và giao tiếp
-
-Hợp đồng tích hợp mô tả cách consumer sử dụng provider. Hợp đồng cần đủ rõ để hai phía có thể phát triển độc lập và phát hiện lỗi sớm.
-
-### 4.1. Các thành phần của hợp đồng
-
-Một API contract thường định nghĩa:
-
-- Endpoint, method hoặc RPC và phiên bản.
-- Schema request/response, kiểu dữ liệu, trường bắt buộc và giới hạn kích thước.
-- Ngữ nghĩa của thao tác và các side effect.
-- Cơ chế xác thực và quyền được yêu cầu.
-- Mã lỗi, cấu trúc lỗi và cách xử lý.
-- Timeout, rate limit, quota và giới hạn tải.
-- Idempotency và quy tắc retry nếu thao tác có thể được gửi lại.
-- Quy tắc tương thích, deprecation và thời hạn hỗ trợ.
-- SLO hoặc kỳ vọng vận hành.
-
-Ví dụ, một API nội bộ tạo yêu cầu cấp database có thể nhận tên service, môi trường, loại database và dung lượng. Provider trả về định danh tài nguyên, trạng thái workflow, endpoint sau khi sẵn sàng và liên kết đến thông tin vận hành. Consumer không nên phải biết control plane đã gọi cloud API nào hoặc tạo tài nguyên trên cluster nào.
-
-### 4.2. Ví dụ OpenAPI rút gọn
-
-~~~yaml
-openapi: 3.1.0
-info:
-  title: Resource Provisioning API
-  version: 1.0.0
-paths:
-  /v1/databases:
-    post:
-      operationId: requestDatabase
-      summary: Request a managed database
-      security:
-        - workloadOAuth:
-            - resource:provision
-      parameters:
-        - in: header
-          name: Idempotency-Key
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - service
-                - environment
-                - size
-              properties:
-                service:
-                  type: string
-                environment:
-                  type: string
-                  enum: [development, staging, production]
-                size:
-                  type: string
-                  enum: [small, medium, large]
-      responses:
-        "202":
-          description: Provisioning request accepted
-        "400":
-          description: Invalid request
-        "403":
-          description: Caller is not authorized
-        "409":
-          description: Conflicting request
-        "429":
-          description: Quota or rate limit exceeded
-        "503":
-          description: Provisioning service unavailable
-components:
-  securitySchemes:
-    workloadOAuth:
-      type: oauth2
-      flows:
-        clientCredentials:
-          tokenUrl: https://identity.example.internal/oauth/token
-          scopes:
-            resource:provision: Request approved platform resources
-~~~
-
-Đây là ví dụ minh họa cấu trúc hợp đồng, không phải API có thật. Trong triển khai thực tế, cần mô tả thêm schema lỗi, timeout, quota, callback hoặc endpoint truy vấn trạng thái. Với thao tác cấp phát bất đồng bộ, phản hồi **202 Accepted** cho biết yêu cầu đã được nhận; consumer cần truy vấn trạng thái hoặc nhận sự kiện hoàn tất theo hợp đồng.
-
-### 4.3. Tương thích và quản lý phiên bản
-
-Thay đổi hợp đồng có thể ảnh hưởng nhiều consumer. Các nguyên tắc thường dùng:
-
-- Thêm trường tùy chọn thường dễ tương thích hơn việc đổi ý nghĩa trường hiện có.
-- Không xóa trường hoặc thay đổi kiểu dữ liệu khi vẫn còn consumer sử dụng.
-- Phân biệt thay đổi tương thích và thay đổi phá vỡ (breaking change).
-- Có thời gian deprecation, tài liệu migration và thời điểm ngừng hỗ trợ rõ ràng.
-- Theo dõi phiên bản consumer và kiểm thử contract trong pipeline.
-- Dùng schema registry hoặc cơ chế tương đương cho event contract nếu hệ thống cần.
-
-Với dịch vụ nội bộ, provider và consumer có thể phối hợp rollout theo giai đoạn. Với nhà cung cấp bên ngoài, cần theo dõi lịch API version, thông báo thay đổi và khả năng provider ngừng hỗ trợ một phiên bản trước thời hạn dự kiến.
-
-## 5. Chọn kiểu giao tiếp: đồng bộ hay bất đồng bộ
-
-Kiểu giao tiếp quyết định mức phụ thuộc thời gian chạy, cách xử lý lỗi và độ phức tạp của hệ thống.
-
-### 5.1. Giao tiếp đồng bộ
-
-Trong giao tiếp đồng bộ, consumer gửi request và chờ response trước khi tiếp tục. HTTP/REST và gRPC là các lựa chọn phổ biến.
-
-Phù hợp khi:
-
-- Người gọi cần kết quả ngay để hoàn thành một bước.
-- Thao tác có thời gian phản hồi ngắn và giới hạn rõ.
-- Consumer cần biết request thành công hay thất bại trước khi tiếp tục.
-
-Rủi ro cần quản lý:
-
-- Consumer bị ảnh hưởng khi provider chậm hoặc không sẵn sàng.
-- Chuỗi gọi đồng bộ có thể khuếch đại độ trễ.
-- Retry không kiểm soát có thể làm tăng tải hoặc lặp side effect.
-- Timeout của các tầng có thể không nhất quán.
-
-Ví dụ: checkout service gọi inventory service để kiểm tra khả năng giữ hàng. Nếu provider không phản hồi trong giới hạn thời gian, checkout cần có quy tắc nghiệp vụ rõ: từ chối tạm thời, đưa yêu cầu vào trạng thái chờ hoặc dùng một kết quả đã được xác nhận trước đó.
-
-### 5.2. Giao tiếp bất đồng bộ
-
-Trong giao tiếp bất đồng bộ, consumer gửi message hoặc event và không cần chờ toàn bộ xử lý hoàn tất. Provider hoặc consumer khác xử lý sau thông qua queue, event broker hoặc callback.
-
-Phù hợp khi:
-
-- Công việc có thể hoàn thành sau.
-- Cần hấp thụ tải tăng đột biến.
-- Nhiều consumer cần nhận cùng một sự kiện.
-- Muốn giảm phụ thuộc trực tiếp giữa thời điểm hoạt động của các service.
-
-Rủi ro cần quản lý:
-
-- Message có thể đến trễ, lặp hoặc sai thứ tự.
-- Consumer có thể xử lý thất bại nhiều lần.
-- Cần theo dõi queue depth, tuổi message và dead-letter queue.
-- Người dùng cần hiểu trạng thái pending hoặc eventual consistency.
-
-Ví dụ: sau khi đơn hàng được tạo, checkout service phát OrderCreated. Notification service gửi email, analytics service cập nhật báo cáo và fulfillment service chuẩn bị giao hàng. Checkout không cần chờ tất cả consumer hoàn thành.
-
-### 5.3. So sánh
-
-| Tiêu chí | Đồng bộ | Bất đồng bộ |
-|---|---|---|
-| Kết quả | Có response trong cùng request | Kết quả đến sau qua trạng thái, event hoặc callback |
-| Phụ thuộc thời gian | Consumer phụ thuộc provider đang sẵn sàng | Có thể tiếp tục khi consumer/provider tạm thời không hoạt động, tùy broker |
-| Độ trễ | Thường thấp hơn cho một thao tác đơn giản | Có thêm thời gian xếp hàng và xử lý |
-| Tải đột biến | Cần kiểm soát concurrency và backpressure | Queue có thể hấp thụ tải trong giới hạn |
-| Thứ tự | Theo luồng request/response | Cần xác định ordering semantics |
-| Lặp thao tác | Retry có thể lặp side effect | Redelivery có thể làm consumer nhận message nhiều lần |
-| Quan sát | Trace request qua chuỗi gọi | Cần correlation ID, trace context và theo dõi message lifecycle |
-
-Không có kiểu giao tiếp tốt nhất cho mọi tình huống. Có thể kết hợp hai kiểu: API đồng bộ nhận yêu cầu, sau đó trả về operation ID; workflow chạy bất đồng bộ và cung cấp endpoint hoặc event để consumer nhận trạng thái.
-
-## 6. Đặt lớp adapter và bảo vệ mô hình domain
-
-Một ứng dụng không nên để logic nghiệp vụ phụ thuộc trực tiếp vào mọi chi tiết riêng của nhà cung cấp bên ngoài. Một adapter hoặc integration layer có thể chuyển đổi giữa mô hình nội bộ và giao diện của provider.
-
-Ví dụ, ứng dụng cần thực hiện thanh toán. Nhà cung cấp A dùng trạng thái authorized, captured, declined; nhà cung cấp B có các mã trạng thái và cấu trúc response khác. Nếu mọi phần của ứng dụng hiểu trực tiếp các mã riêng đó, việc đổi provider sẽ ảnh hưởng rộng và logic domain bị trộn với chi tiết tích hợp.
-
-Adapter có thể:
-
-- Chuẩn hóa request/response về mô hình nội bộ.
-- Chuyển mã lỗi bên ngoài thành lỗi có ý nghĩa trong domain.
-- Quản lý header, chữ ký request, token và phiên bản API.
-- Áp dụng timeout, retry có kiểm soát và circuit breaker.
-- Che giấu khác biệt về giao thức hoặc SDK.
-- Ghi nhận correlation ID và thông tin chẩn đoán.
-- Hỗ trợ chuyển provider hoặc chạy song song trong giai đoạn migration.
-
-### 6.1. Ví dụ adapter thanh toán
-
-~~~typescript
-type PaymentResult =
-  | { status: "authorized"; transactionId: string }
-  | { status: "declined"; reason: string }
-  | { status: "pending"; operationId: string };
-
-interface PaymentPort {
-  authorize(orderId: string, amountMinor: number): Promise<PaymentResult>;
-}
-
-class ProviderPaymentAdapter implements PaymentPort {
-  constructor(private readonly client: ExternalPaymentClient) {}
-
-  async authorize(orderId: string, amountMinor: number): Promise<PaymentResult> {
-    const response = await this.client.createAuthorization({
-      reference: orderId,
-      amountMinor,
-      currency: "VND"
-    });
-
-    if (response.state === "approved") {
-      return {
-        status: "authorized",
-        transactionId: response.authorizationCode
-      };
-    }
-
-    if (response.state === "rejected") {
-      return {
-        status: "declined",
-        reason: mapProviderReason(response.reasonCode)
-      };
-    }
-
-    return {
-      status: "pending",
-      operationId: response.requestId
-    };
-  }
-}
-~~~
-
-Ví dụ dùng TypeScript giả định để minh họa ý tưởng. PaymentPort là hợp đồng mà logic checkout sử dụng; adapter ánh xạ hợp đồng đó sang SDK và trạng thái riêng của provider. Mã thật cần xử lý timeout, lỗi mạng, idempotency, xác thực response và log an toàn.
-
-Adapter không nên trở thành nơi chứa toàn bộ quy tắc thanh toán. Quyết định nghiệp vụ như khi nào được capture, có cho phép retry giao dịch hay phải yêu cầu người dùng xác nhận lại vẫn thuộc domain application.
-
-## 7. Bảo mật tại ranh giới tích hợp
-
-Mỗi ranh giới là một điểm cần xác thực, kiểm tra quyền, bảo vệ dữ liệu và ghi nhận hoạt động. Việc service nằm trong private network không đủ để chứng minh request hợp lệ.
-
-### 7.1. Xác thực danh tính
-
-Xác thực (authentication) trả lời câu hỏi “ai đang gọi?”. Có thể dùng:
-
-- Workload identity hoặc service account cho service nội bộ.
-- OAuth 2.0 client credentials cho machine-to-machine.
-- Mutual TLS để xác thực hai đầu kết nối.
-- Signed request hoặc cơ chế token do provider hỗ trợ.
-- Short-lived token thay cho credential dài hạn khi có thể.
-
-Mỗi workload nên có danh tính riêng. Không nên dùng chung một API key hoặc service account cho nhiều ứng dụng nếu không thể phân biệt nguồn gọi và thu hồi quyền theo từng consumer.
-
-### 7.2. Phân quyền
-
-Phân quyền (authorization) trả lời “danh tính đó được làm gì?”. Hãy áp dụng least privilege:
-
-- Scope chỉ bao gồm hành động cần thiết.
-- Quyền được giới hạn theo tài nguyên, môi trường và domain.
-- Production credential tách khỏi development và staging.
-- Quyền quản trị control plane không được cấp cho workload thông thường.
-- Quyền được rà soát và thu hồi khi service hoặc owner thay đổi.
-
-Một token hợp lệ không có nghĩa mọi request từ token đó đều được phép. Provider cần kiểm tra scope, tenant, resource và điều kiện nghiệp vụ tương ứng.
-
-### 7.3. Bảo vệ secret và credential
-
-Secret phải được lưu trong secret manager hoặc cơ chế chuyên dụng, phân phối đến workload theo danh tính và được xoay vòng. Không đặt API key trong source code, image, file cấu hình được commit hoặc log.
-
-Với nhà cung cấp bên ngoài, cần xác định:
-
-- Ai có quyền tạo và xem credential.
-- Credential có thời hạn hoặc có thể xoay vòng tự động không.
-- Cách thu hồi khi lộ lọt hoặc thay đổi provider.
-- Môi trường test và production dùng credential riêng hay không.
-- Có giới hạn IP, scope, quota hoặc audience hay không.
-
-### 7.4. Mã hóa và kiểm soát mạng
-
-Mã hóa khi truyền thường sử dụng TLS; dữ liệu lưu trữ cần được mã hóa theo phân loại và chính sách. Với kết nối nhạy cảm, có thể dùng mTLS, private connectivity hoặc gateway có kiểm soát.
-
-Network policy và egress control giúp giới hạn nơi workload có thể kết nối. Nếu một service chỉ cần gọi một số API được phê duyệt, không nên cho phép outbound tùy ý. Tuy nhiên, allowlist cần có quy trình cập nhật và kiểm tra để tránh gián đoạn khi provider thay đổi endpoint.
-
-### 7.5. Audit và chống rò rỉ dữ liệu
-
-Ghi nhận ai đã gọi hành động nào, trên tài nguyên nào, vào thời điểm nào và kết quả ra sao. Log cần đủ để điều tra nhưng không ghi token, secret, dữ liệu thanh toán đầy đủ hoặc thông tin cá nhân không cần thiết. Cần áp dụng masking, redaction, retention và quyền đọc log theo mức nhạy cảm.
-
-## 8. Độ tin cậy: timeout, retry, circuit breaker và fallback
-
-Một provider có thể chậm, trả lỗi, giới hạn tải hoặc ngừng hoạt động. Consumer cần bảo vệ chính mình và các dependency khác.
-
-### 8.1. Timeout
-
-Mỗi request ra ngoài cần có timeout hữu hạn. Timeout phải phù hợp với SLO của consumer và provider. Nếu một request đi qua nhiều service, ngân sách thời gian cần được chia cho từng bước; timeout của tầng dưới thường không nên dài hơn toàn bộ deadline của request bên trên.
-
-Timeout quá dài làm giữ connection và worker, tăng số request đang chờ. Timeout quá ngắn làm từ chối cả những request có thể hoàn thành bình thường. Cần dựa trên phân bố latency thực tế và mức độ quan trọng của thao tác.
-
-### 8.2. Retry có kiểm soát
-
-Retry có thể hữu ích với lỗi tạm thời như timeout hoặc một số mã phản hồi 5xx. Tuy nhiên:
-
-- Chỉ retry lỗi được xác định là có khả năng phục hồi.
-- Giới hạn số lần và tổng thời gian retry.
-- Dùng exponential backoff và jitter để tránh nhiều consumer retry cùng lúc.
-- Tôn trọng Retry-After nếu provider gửi và hợp đồng yêu cầu.
-- Không retry vô hạn hoặc retry mọi lỗi 4xx.
-- Với thao tác tạo/cập nhật có side effect, dùng idempotency key hoặc cơ chế chống trùng.
-
-Nếu một service có ba lần retry và downstream cũng retry ba lần, số request thực tế có thể tăng nhanh. Cần tránh khuếch đại số request do retry lồng nhau, chỉ đặt retry ở lớp phù hợp và theo dõi tải phát sinh.
-
-### 8.3. Circuit breaker
-
-Circuit breaker tạm ngừng gửi request khi dependency liên tục thất bại. Sau một khoảng thời gian, nó cho phép một số request thử lại để kiểm tra provider đã phục hồi hay chưa.
-
-Các trạng thái phổ biến:
-
-- **Closed:** request được gửi bình thường và lỗi được theo dõi.
-- **Open:** request bị chặn nhanh để tránh tiếp tục làm quá tải dependency và consumer.
-- **Half-open:** cho phép một số request thử nghiệm; nếu thành công thì đóng lại, nếu thất bại thì mở lại.
-
-Circuit breaker cần ngưỡng, thời gian mở và cách xử lý fallback phù hợp. Không nên dùng một cấu hình chung cho mọi provider vì đặc điểm latency và mức độ quan trọng khác nhau.
-
-### 8.4. Fallback và graceful degradation
-
-Fallback là hành vi thay thế khi dependency không sẵn sàng. Nó phải giữ đúng ngữ nghĩa nghiệp vụ.
-
-Ví dụ:
-
-- Dịch vụ hiển thị thông tin sản phẩm có thể dùng cache trong thời gian ngắn.
-- Dịch vụ gửi email có thể đưa thông báo vào queue và gửi sau.
-- Hệ thống thanh toán không nên giả vờ giao dịch thành công khi provider không phản hồi; cần giữ trạng thái chưa xác định và đối soát sau.
-- Một chức năng gợi ý có thể tạm thời không hiển thị nếu dependency phân tích bị lỗi, trong khi luồng mua hàng chính vẫn tiếp tục.
-
-Fallback không phù hợp có thể tạo ra dữ liệu sai hoặc che giấu sự cố. Cần xác định rõ thao tác nào có thể degraded, thao tác nào phải fail closed và cách khôi phục trạng thái sau đó.
-
-## 9. Quản lý bất đồng bộ, sự kiện và tính nhất quán
-
-Tích hợp qua message broker giúp tách thời điểm hoạt động của provider và consumer, nhưng cần có hợp đồng sự kiện và cơ chế vận hành.
-
-### 9.1. Thiết kế event contract
-
-Một event nên có:
-
-- Event type và version.
-- Event ID duy nhất.
-- Thời điểm phát sinh và schema.
-- Aggregate hoặc entity ID liên quan.
-- Correlation ID và causation ID khi cần theo dõi chuỗi hành động.
-- Dữ liệu tối thiểu cần thiết cho consumer.
-- Quy tắc tương thích và thời gian lưu message.
-
-Event nên mô tả một sự kiện đã xảy ra, ví dụ OrderConfirmed, thay vì mô tả một lệnh mơ hồ như DoSomething. Consumer cần hiểu ngữ nghĩa và không suy diễn trạng thái từ tên event.
-
-### 9.2. At-least-once và idempotent consumer
-
-Nhiều hệ thống message broker cung cấp delivery at-least-once: một message có thể được gửi lại nếu broker không nhận được acknowledgement. Consumer phải có khả năng xử lý trùng an toàn.
-
-Một cách phổ biến là lưu event ID đã xử lý cùng kết quả trong một transaction phù hợp. Nếu event ID đã tồn tại, consumer nhận diện message lặp và không thực hiện lại side effect. Với thao tác gọi provider ngoài, cần phối hợp idempotency key và trạng thái workflow vì transaction database nội bộ không thể bao trùm giao dịch của nhà cung cấp.
-
-### 9.3. Outbox pattern
-
-Nếu ứng dụng cập nhật database và phát event, hai thao tác riêng rẽ có thể tạo ra trạng thái không nhất quán: dữ liệu đã commit nhưng event không được gửi, hoặc event được gửi dù transaction bị rollback. Outbox pattern ghi thay đổi nghiệp vụ và event cần phát vào cùng transaction; một publisher đọc outbox và gửi message sau đó.
-
-~~~mermaid
-sequenceDiagram
-    participant App as Application
-    participant DB as Database
-    participant Outbox as Outbox Publisher
-    participant Broker as Event Broker
-    participant Consumer as Consumer
-
-    App->>DB: Begin transaction
-    App->>DB: Update business record
-    App->>DB: Insert event into outbox
-    App->>DB: Commit
-    Outbox->>DB: Read unpublished events
-    Outbox->>Broker: Publish event
-    Broker->>Consumer: Deliver event
-    Consumer->>Consumer: Process idempotently
-    Consumer-->>Broker: Acknowledge
-~~~
-
-Publisher có thể gửi lại event nếu không chắc broker đã nhận. Vì vậy, consumer vẫn cần idempotency. Outbox giải quyết tính nhất quán giữa database và ý định phát event; nó không tự đảm bảo mọi consumer xử lý thành công đúng một lần.
-
-### 9.4. Saga và quy trình nhiều bước
-
-Một workflow có thể gọi nhiều provider hoặc service với các bước không nằm trong cùng transaction. Ví dụ tạo môi trường cần cấp namespace, tạo database, cấp secret và cấu hình DNS. Nếu bước sau thất bại, hệ thống cần quyết định tiếp tục thử, giữ trạng thái chờ hay chạy hành động bù (compensation).
-
-Saga mô hình hóa chuỗi bước và hành động bù cho những bước có thể hoàn tác. Không phải mọi thao tác đều có thể đảo ngược; ví dụ email đã gửi hoặc khoản thanh toán đã capture có thể cần một giao dịch bù riêng thay vì rollback đơn giản.
-
-## 10. Tích hợp với nhà cung cấp bên ngoài
-
-Khi dùng dịch vụ của bên thứ ba, tổ chức cần quản lý thêm rủi ro hợp đồng, dữ liệu, chi phí, phụ thuộc và thay đổi từ nhà cung cấp.
-
-### 10.1. Đánh giá trước khi tích hợp
-
-Các câu hỏi cần xem xét:
-
-- Provider có đáp ứng nhu cầu chức năng và hiệu năng không?
-- API có versioning, tài liệu, sandbox và cơ chế kiểm thử không?
-- SLA, support hours và quy trình escalation như thế nào?
-- Dữ liệu được xử lý và lưu trữ ở khu vực nào?
-- Có bên xử lý phụ hoặc luồng chia sẻ dữ liệu nào?
-- Cách mã hóa, xác thực, audit và thông báo sự cố ra sao?
-- Quota, rate limit, giới hạn payload và chi phí phát sinh thế nào?
-- Có khả năng xuất dữ liệu và chuyển sang provider khác không?
-- Quy trình chấm dứt hợp đồng, xóa dữ liệu và thu hồi credential là gì?
-
-Đánh giá kỹ thuật cần đi cùng đánh giá pháp lý, bảo mật, privacy, procurement và tài chính theo quy trình của tổ chức. Một API có tài liệu tốt vẫn có thể không phù hợp nếu điều khoản xử lý dữ liệu hoặc mô hình chi phí không đáp ứng yêu cầu.
-
-### 10.2. Giới hạn phạm vi phụ thuộc
-
-Không nên để mọi service truy cập trực tiếp vào provider nếu có thể dùng một integration service hoặc adapter dùng chung. Một lớp tích hợp tập trung có thể chuẩn hóa xác thực, quota, logging, mapping lỗi, cache, retry và theo dõi chi phí.
-
-Tuy nhiên, một gateway hoặc adapter dùng chung cũng có thể trở thành điểm nghẽn hoặc điểm lỗi tập trung. Cần xác định capacity, SLO, cách mở rộng, ownership và blast radius. Với một số provider, tích hợp trực tiếp từ từng service có thể hợp lý nếu có hợp đồng, credential và chính sách egress được quản lý thống nhất.
-
-### 10.3. Kiểm soát quota và chi phí
-
-Provider thường giới hạn số request, tốc độ gọi hoặc dung lượng. Consumer cần hiểu quota và xử lý phản hồi giới hạn như **429 Too Many Requests**. Cần phân bổ ngân sách theo workload, theo dõi mức sử dụng và cảnh báo trước khi chạm ngưỡng.
-
-Nếu chi phí tính theo request, dữ liệu, thời gian chạy hoặc số người dùng, cần theo dõi đơn vị chi phí gắn với hoạt động nghiệp vụ. Cache có thể giảm chi phí nhưng phải xét độ mới dữ liệu và điều kiện hợp đồng. Không cache dữ liệu nhạy cảm hoặc response có phạm vi người dùng khác nhau nếu không có kiểm soát phù hợp.
-
-### 10.4. Sandbox và kiểm thử contract
-
-Dùng sandbox hoặc mock provider để kiểm tra luồng tích hợp mà không tạo giao dịch thật. Kiểm thử cần bao gồm:
-
-- Request hợp lệ và không hợp lệ.
-- Credential hết hạn hoặc không đủ scope.
-- Timeout, lỗi mạng, 5xx và rate limit.
-- Response thiếu trường hoặc schema mới.
-- Duplicate request và idempotency.
-- Provider trả trạng thái pending hoặc không xác định.
-- Webhook sai chữ ký, trễ hoặc gửi lặp.
-
-Mock không thể thay thế hoàn toàn kiểm thử với sandbox vì nó có thể phản ánh sai hành vi thật. Nên dùng cả contract test, mock để kiểm thử nhanh và sandbox theo lịch hoặc trước các đợt phát hành quan trọng.
-
-## 11. Webhook và kết nối từ bên ngoài vào hệ thống
-
-Một số provider chủ động gửi webhook khi có sự kiện, ví dụ thanh toán hoàn tất hoặc chứng thư sắp hết hạn. Luồng inbound này cần được bảo vệ khác với request outbound do ứng dụng khởi tạo.
-
-Các kiểm soát quan trọng:
-
-- Xác minh chữ ký hoặc cơ chế xác thực webhook theo tài liệu provider.
-- Kiểm tra timestamp và chống replay nếu giao thức hỗ trợ.
-- Giới hạn kích thước payload, loại nội dung và tốc độ nhận.
-- Kiểm tra event ID để chống xử lý trùng.
-- Xác minh dữ liệu và trạng thái bằng API provider khi sự kiện có giá trị cao.
-- Đưa xử lý nặng vào queue sau khi xác thực và ghi nhận request.
-- Không để webhook trực tiếp kích hoạt quyền quản trị rộng.
-- Ghi log đủ correlation nhưng không lưu secret hoặc payload nhạy cảm không cần thiết.
-
-Một webhook có chữ ký hợp lệ vẫn có thể được gửi nhiều lần hoặc đến sai thứ tự. Consumer cần xử lý idempotent và kiểm tra chuyển trạng thái hợp lệ trước khi cập nhật dữ liệu nghiệp vụ.
-
-## 12. Quan sát, tracing và xử lý sự cố xuyên ranh giới
-
-Khi request đi qua nhiều service hoặc provider, mỗi nhóm chỉ nhìn thấy một phần hệ thống. Correlation ID và distributed tracing giúp nối các phần đó thành một hành trình có thể điều tra.
-
-### 12.1. Những dữ liệu cần theo dõi
-
-Với kết nối đồng bộ:
-
-- Request rate và response rate.
-- Latency theo percentile như P50, P95 và P99.
-- Tỷ lệ lỗi theo loại và provider.
-- Timeout, retry, circuit breaker state.
-- Rate limit và quota còn lại nếu có.
-- Số kết nối, pool saturation và queueing tại client.
-
-Với kết nối bất đồng bộ:
-
-- Queue depth và tuổi message lâu nhất.
-- Consumer lag và processing duration.
-- Delivery retry, duplicate, dead-letter count.
-- Tỷ lệ xử lý thành công và thời gian từ publish đến consume.
-- Số workflow ở trạng thái pending hoặc stuck.
-
-Với provider bên ngoài, cần kết hợp telemetry phía consumer với status page, support notice hoặc số liệu provider cung cấp. Không nên mặc định status page của nhà cung cấp phản ánh đầy đủ tác động đến workload của tổ chức.
-
-### 12.2. Propagate trace context an toàn
-
-Khi gọi service nội bộ, consumer có thể truyền trace context theo chuẩn đã thống nhất để provider nối span. Với provider bên ngoài, chỉ truyền các header được provider hỗ trợ và đã đánh giá; không gửi thông tin nội bộ, token hoặc dữ liệu nhạy cảm trong baggage hay header tùy ý.
-
-Log nên chứa service name, operation, provider, outcome, latency, correlation ID và mã lỗi đã chuẩn hóa. Không log toàn bộ request/response nếu chúng có thể chứa dữ liệu cá nhân hoặc credential.
-
-### 12.3. Runbook và escalation
-
-Mỗi dependency quan trọng nên có runbook mô tả:
-
-- Cách xác định lỗi thuộc consumer, mạng hay provider.
-- Dashboard và truy vấn cần mở.
-- Cách kiểm tra credential, quota, DNS, TLS và endpoint.
-- Cách bật fallback hoặc giới hạn traffic nếu được phép.
-- Cách đối soát giao dịch hoặc message chưa rõ kết quả.
-- Owner nội bộ, kênh liên hệ provider và thông tin cần cung cấp khi mở ticket.
-- Điều kiện phục hồi và cách xác nhận dữ liệu nhất quán.
-
-Service catalog nên liên kết service đến dependency, owner, dashboard, runbook và support information. Khi provider thay đổi endpoint hoặc thông báo incident, đội ngũ có thể xác định nhanh những service bị ảnh hưởng.
-
-## 13. Quản lý thay đổi, deprecation và khả năng thay thế provider
-
-Một tích hợp cần được quản lý trong suốt vòng đời. Provider có thể đổi endpoint, chứng thư, quota, schema, thuật toán xác thực hoặc chính sách giá. Service nội bộ cũng có thể thay đổi API, chuyển ownership hoặc ngừng hoạt động.
-
-Quy trình thay đổi nên gồm:
-
-1. Ghi nhận thay đổi và xác định consumer bị ảnh hưởng.
-2. Phân loại mức độ tương thích và rủi ro.
-3. Thông báo owner, thời hạn và hành động cần thực hiện.
-4. Kiểm thử trên môi trường phù hợp.
-5. Triển khai theo giai đoạn và theo dõi lỗi.
-6. Xác nhận consumer đã di chuyển trước khi ngừng phiên bản cũ.
-7. Cập nhật catalog, tài liệu, runbook và dependency graph.
-
-Với provider bên ngoài, cần đánh giá khả năng chuyển đổi (portability). Không phải lúc nào cũng cần hỗ trợ nhiều provider, nhưng nên biết dữ liệu nào có thể xuất, nghiệp vụ nào phụ thuộc API riêng và chi phí chuyển đổi sẽ là bao nhiêu.
-
-Adapter giúp giảm sự lan truyền của chi tiết provider vào domain. Tuy nhiên, không nên giả định hai provider có semantics giống hệt nhau. Các khác biệt về trạng thái, phí, settlement, giới hạn và thời gian xử lý có thể ảnh hưởng đến nghiệp vụ. Khi thay provider, cần kiểm thử hành vi và dữ liệu, không chỉ đổi URL hoặc SDK.
-
-## 14. Tích hợp trong kiến trúc Internal Developer Platform
-
-IDP có thể chuẩn hóa nhiều bước liên quan đến tích hợp để nhóm ứng dụng không phải tự thiết kế mọi cơ chế từ đầu.
-
-Năng lực platform có thể bao gồm:
-
-- Service catalog ghi nhận provider, API, dependency, owner, criticality và liên kết vận hành.
-- Template chứa cấu trúc adapter, contract test, telemetry và cấu hình retry mặc định.
-- Self-service API tạo credential hoặc đăng ký client theo scope được phê duyệt.
-- Policy kiểm tra egress, TLS, secret handling, data classification và quota.
-- Runtime cung cấp service discovery, workload identity, network policy và certificate lifecycle.
-- Observability thu thập metrics, logs, traces và cảnh báo theo chuẩn.
-- Workflow deprecation thông báo consumer và theo dõi việc chuyển đổi.
-
-Một luồng tích hợp điển hình có thể được mô tả như sau:
+Một cách thiết kế là đặt **domain API/port** tại ranh giới của IDP và triển khai **adapter** cho từng hệ đích. Kiểu thiết kế này gần với *hexagonal architecture* hoặc *anti-corruption layer (ACL)*: chi tiết và thuật ngữ nhà cung cấp không tràn vào business workflow và giao diện developer.
 
 ~~~mermaid
 flowchart TD
-    DEV[Developer] --> CAT[Service catalog and template]
-    CAT --> META[Declare dependency and data classification]
-    META --> POLICY[Validate identity, policy and network access]
-    POLICY --> PROVISION[Provision credentials and connectivity]
-    PROVISION --> APP[Application workload]
-    APP --> ADAPTER[Integration adapter or client]
-    ADAPTER --> INTERNAL[Internal service]
-    ADAPTER --> EXTERNAL[External provider]
-    APP --> OBS[Logs, metrics and traces]
-    ADAPTER --> OBS
-    INTERNAL --> OBS
-    OBS --> RUNBOOK[Dashboard and runbook]
+    Dev["Developer / Portal / CLI"] --> API["IDP self-service API"]
+    subgraph Core["IDP product / domain"]
+        API --> Policy["Identity, ownership & policy"]
+        API --> Workflow["Operation + workflow"]
+        Workflow --> Port["ResourceProvisioningPort"]
+        Workflow --> Status["Canonical operation state"]
+    end
+    subgraph Adapters["Integration adapters / anti-corruption layer"]
+        Port --> Internal["Internal service adapter"]
+        Port --> CloudA["Cloud provider A adapter"]
+        Port --> CloudB["Cloud provider B adapter"]
+        Workflow --> Git["Git / CI adapter"]
+        Workflow --> Secret["Secret manager adapter"]
+    end
+    Internal --> InternalSvc["Internal platform service"]
+    CloudA --> ProviderA["External API A"]
+    CloudB --> ProviderB["External API B"]
+    Git --> GitSvc["Git / CI system"]
+    Secret --> SecretSvc["Secret manager"]
+    InternalSvc -. "Normalized result" .-> Status
+    ProviderA -. "Normalized result" .-> Status
+    ProviderB -. "Normalized result" .-> Status
 ~~~
 
-Trong luồng này, catalog và template giúp khai báo dependency ngay từ đầu. Policy kiểm tra yêu cầu; cơ chế provisioning cấp quyền và kết nối phù hợp. Khi workload chạy, adapter giao tiếp với provider và telemetry giúp vận hành. Cách triển khai cụ thể có thể khác nhau, nhưng các trách nhiệm và hợp đồng cần được thể hiện rõ.
+### 4.1. Vì sao cần một mô hình canonical?
 
-### 14.1. Metadata dependency minh họa
+Một provider có thể trả HTTP 201 với ID và trạng thái CREATING, provider khác trả HTTP 202 kèm operation URL, dịch vụ nội bộ có thể trả event sau vài phút. Từ góc nhìn developer, cả ba đều là yêu cầu **“đảm bảo có PostgreSQL theo profile staging đã duyệt”**.
 
-~~~yaml
-service:
-  name: checkout-api
-  owner: group:commerce
-  criticality: high
-  dependencies:
-    - name: inventory-service
-      type: internal-api
-      protocol: https
-      data_classification: internal
-      auth: workload-identity
-      owner: group:inventory
-    - name: payment-provider
-      type: external-api
-      protocol: https
-      data_classification: confidential
-      auth: oauth-client
-      credential_ref: secret://commerce/payment-client
-      timeout_ms: 2500
-      retry:
-        max_attempts: 2
-        idempotency_required: true
-      owner: group:commerce
-      provider_support: payment-operations
+IDP nên chuẩn hóa những khái niệm thực sự chung:
+
+- **Logical resource ID:** mục tiêu ổn định, ví dụ payments/billing-api/staging/postgres.
+- **Resource type/profile:** ManagedPostgres với profile small hoặc medium.
+- **Desired attributes:** owner, environment, region class, backup policy và network tier.
+- **Provisioning handle:** provider, external resource ID hoặc remote operation reference.
+- **Lifecycle phase:** ACCEPTED, PROVISIONING, READY, DEGRADED, FAILED, UNKNOWN theo ngữ nghĩa được định nghĩa.
+- **Observed conditions:** dữ liệu có bằng chứng, revision và thời điểm quan sát.
+- **Error classification:** INVALID_INPUT, FORBIDDEN, QUOTA_EXCEEDED, CONFLICT, RATE_LIMITED, TRANSIENT, UNKNOWN_OUTCOME.
+
+**Không cố che giấu mọi khác biệt.** Nếu provider B không hỗ trợ backup profile mà golden path yêu cầu, adapter phải từ chối hoặc công bố capability thiếu. Giả vờ hai provider tương đương sẽ tạo ra “tính di động” không có thật.
+
+### 4.2. Một port minh họa
+
+~~~ts
+// Interface kiến trúc minh họa, không phải SDK sản phẩm.
+type ProvisionIntent = {
+  logicalId: string;
+  ownerTeam: string;
+  environment: "development" | "staging" | "production";
+  profile: "postgres-small" | "postgres-medium";
+  regionClass: string;
+  desiredRevision: string;
+};
+
+type ProvisionHandle = {
+  providerId: string;
+  logicalId: string;
+  externalId?: string;
+  remoteOperationId?: string;
+  phase: "ACCEPTED" | "PROVISIONING" | "READY" | "FAILED" | "UNKNOWN";
+};
+
+type ObservedResource = {
+  logicalId: string;
+  phase: "PROVISIONING" | "READY" | "DEGRADED" | "FAILED" | "UNKNOWN";
+  externalId?: string;
+  observedRevision?: string;
+  observedAt: string;
+  conditions: Array<{ type: string; status: string; reason?: string }>;
+};
+
+interface ManagedDatabasePort {
+  ensure(intent: ProvisionIntent, operationId: string): Promise<ProvisionHandle>;
+  observe(handle: ProvisionHandle): Promise<ObservedResource>;
+  capabilities(environment: string): Promise<string[]>;
+}
 ~~~
 
-Đây là metadata minh họa. Secret chỉ được tham chiếu bằng định danh trong secret manager; giá trị secret không được lưu trong catalog. Schema thực tế cần phân biệt owner của consumer, owner của provider, owner tích hợp và kênh hỗ trợ bên ngoài nếu chúng là các trách nhiệm khác nhau.
+Cần thiết kế thêm phương thức **update/delete** khi action và lifecycle đòi hỏi, với kiểm soát retention và tác động dữ liệu. Interface ở trên chỉ mô tả quá trình **ensure/observe** và phải được hiện thực bằng adapter bảo vệ concurrency, idempotency và authorization.
 
-## 15. Những sai lầm thường gặp
+### 4.3. Chọn mức trừu tượng vừa đủ
 
-### 15.1. Tin cậy mọi traffic trong mạng nội bộ
+Đừng gom cloud database, Git repository và DNS record vào một hàm trừu tượng createResource không có semantics. Chúng có vòng đời, quyền và tiêu chí Ready khác nhau. Nên tổ chức các port theo **capability cụ thể** như RepositoryProvisioning, ManagedDatabase, DNSRecordManagement, ApprovalRequest hoặc DeploymentStatus, và dùng workflow để ghép thành golden path.
 
-Private network giảm một số rủi ro tiếp xúc nhưng không chứng minh danh tính hoặc quyền. Cần xác thực workload, phân quyền theo hành động và áp dụng network policy phù hợp.
+## 5. Thiết kế hợp đồng: đầu vào, đầu ra, phiên bản và lỗi
 
-### 15.2. Để logic provider lan vào domain
+Một hợp đồng tích hợp nên viết rõ hơn phương thức HTTP.
 
-Nếu mã nghiệp vụ kiểm tra trực tiếp các mã lỗi hoặc trạng thái riêng của nhà cung cấp ở nhiều nơi, việc thay đổi provider sẽ khó và dễ tạo hành vi không nhất quán. Dùng adapter và mô hình nội bộ có ngữ nghĩa rõ.
+### 5.1. Hợp đồng tối thiểu
 
-### 15.3. Retry mọi lỗi
+| Nhóm thuộc tính | Câu hỏi cần trả lời |
+| --- | --- |
+| Business action | Tạo/cập nhật/xóa tài nguyên gì và vì sao? |
+| Subject và scope | Team, environment, account/project, owner nào? |
+| Validation | Trường bắt buộc, kiểu dữ liệu, phạm vi profile, giới hạn kích thước? |
+| Authentication | Ai gọi, credential/identity nào, audience nào? |
+| Authorization | Rule nào được IDP kiểm tra và hệ đích còn kiểm tra gì? |
+| Idempotency | Key/token nào bảo vệ request lặp, trong scope nào, có TTL không? |
+| Response semantics | Accepted, created, ready hay đang chờ? |
+| Error contract | 4xx/5xx, retryability, rate limit, reason code, unknown outcome? |
+| Timeout | Deadline tổng, connect/read timeout và điều kiện dừng? |
+| State lookup | Làm sao truy vấn remote job/resource sau timeout? |
+| Version | Schema/API/adapter version, thời hạn deprecation? |
+| Audit | Operation ID, actor, target, policy decision, external request ID nào? |
 
-Retry không giới hạn có thể tạo tải lớn hơn, lặp giao dịch và làm sự cố lan rộng. Cần timeout, backoff, jitter, idempotency và phân loại lỗi.
+Hợp đồng phải cho phép IDP **tách việc yêu cầu được nhận khỏi resource thực sự sẵn sàng**.
 
-### 15.4. Không có quy trình cho trạng thái không xác định
+### 5.2. Ví dụ request nội bộ theo capability
 
-Một request thanh toán timeout không chứng minh provider chưa thực hiện giao dịch. Hệ thống cần trạng thái pending/unknown, cơ chế truy vấn hoặc đối soát và quy tắc tránh gửi lại tùy tiện.
+~~~http
+POST /v1/database-requests HTTP/1.1
+Authorization: Bearer <service-access-token>
+Idempotency-Key: op-827:db-staging
+X-Correlation-ID: corr-827
+Content-Type: application/json
 
-### 15.5. Chia sẻ credential giữa nhiều service
+{
+  "logicalId": "payments/billing-api/staging/postgres",
+  "ownerTeam": "payments",
+  "environment": "staging",
+  "profile": "postgres-small",
+  "regionClass": "approved-region",
+  "desiredRevision": "rev-12"
+}
+~~~
 
-Credential dùng chung làm giảm khả năng truy vết và thu hồi có chọn lọc. Tách identity theo workload và cấp scope tối thiểu.
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/database-requests/req-71
+Retry-After: 5
+Content-Type: application/json
 
-### 15.6. Không quản lý dependency trong catalog
+{
+  "requestId": "req-71",
+  "phase": "PROVISIONING",
+  "externalResourceId": null
+}
+~~~
 
-Khi không có danh sách consumer và owner, việc deprecate API hoặc xử lý sự cố provider trở nên chậm. Metadata dependency cần được duy trì và xác thực định kỳ.
+Các endpoint và IDs là **minh họa**. Adapter cần hiểu rằng 202 mới chứng minh dịch vụ đích đã nhận yêu cầu, và IDP phải lấy trạng thái tiếp theo qua polling/event. Không tự chuyển operation của IDP sang SUCCEEDED.
 
-### 15.7. Không tính đến chi phí và điều khoản provider
+### 5.3. Error mapping phải bảo toàn nguyên nhân
 
-Một API dễ tích hợp có thể phát sinh chi phí cao khi lưu lượng tăng, hoặc điều khoản dữ liệu không phù hợp. Cần đánh giá quota, billing, data processing và exit plan trước khi phụ thuộc sâu.
+| Lỗi từ hệ tích hợp | Mã chuẩn hóa IDP | Retry? | Trải nghiệm developer |
+| --- | --- | --- | --- |
+| 400 do profile không được hỗ trợ | INVALID_INPUT | Không, trừ khi đổi input | Hiển thị profile hợp lệ |
+| 401 do credential worker hết hạn | INTEGRATION_AUTH_FAILURE | Sau khi sửa cơ chế xác thực | Thông báo sự cố nền tảng, không đổ lỗi developer |
+| 403 do resource scope bị cấm | FORBIDDEN / POLICY_DENIED | Thường không | Hướng dẫn quyền/approval nếu phù hợp |
+| 404 khi đọc remote job ngay sau khi tạo | NOT_YET_VISIBLE hoặc NOT_FOUND tùy semantics | Có điều kiện | Chờ trong giới hạn nếu provider eventual consistent |
+| 409 resource name thuộc owner khác | RESOURCE_CONFLICT | Không tự ghi đè | Yêu cầu chọn tên/xử lý ownership |
+| 429 rate limited | RATE_LIMITED | Có giới hạn, theo Retry-After | Hiển thị đang chờ hệ cung cấp |
+| 5xx và network transient | TRANSIENT_UPSTREAM | Có giới hạn | Có thể retry/backoff |
+| Timeout sau create | UNKNOWN_OUTCOME | Không create lại mù quáng | Tra trạng thái remote theo ID trước |
+| Remote job FAILED | PROVIDER_OPERATION_FAILED | Tùy lý do | Nêu bước lỗi và partial resources |
 
-## 16. Checklist thiết kế một ranh giới tích hợp
+Không phải mọi 404 hoặc 409 đều có cùng ý nghĩa: cần biết provider và operation type. Mapping nên lưu **raw provider code** trong log bảo vệ, đồng thời trả **reason code ổn định** cho API/portal. Tránh hiển thị lỗi thô có thể chứa account IDs, token hoặc thông tin hạ tầng nhạy cảm.
 
-Trước khi đưa một tích hợp vào production, nhóm có thể kiểm tra:
+## 6. Chọn hình thức tích hợp theo công việc
 
-- [ ] Consumer, provider và owner hai phía đã được xác định.
-- [ ] Mục đích tích hợp và dữ liệu đi qua đã được mô tả.
-- [ ] Phân loại dữ liệu và yêu cầu lưu trữ/chuyển giao đã được xem xét.
-- [ ] API hoặc event contract có schema, version và quy tắc tương thích.
-- [ ] Authentication và authorization được thiết kế theo least privilege.
-- [ ] Secret được lưu và xoay vòng qua cơ chế chuyên dụng.
-- [ ] Network path, TLS, egress và webhook ingress được kiểm soát.
-- [ ] Timeout, retry, idempotency, circuit breaker và fallback phù hợp với nghiệp vụ.
-- [ ] Quota, rate limit, chi phí và giới hạn payload đã được biết.
-- [ ] Metrics, logs, traces, dashboard và alert có owner.
-- [ ] Runbook, escalation và quy trình đối soát đã sẵn sàng.
-- [ ] Có kế hoạch versioning, deprecation và xử lý khi provider ngừng dịch vụ.
-- [ ] Dependency được ghi nhận trong service catalog hoặc hệ thống quản lý tương đương.
+Ba hình thức phổ biến là **request/response**, **job bất đồng bộ** và **event/webhook**. Ngoài ra, **pull/reconciliation qua Git** là lựa chọn hữu ích cho desired state.
 
-## 17. Nguyên tắc thực hành
+| Hình thức | Phù hợp với | Điểm mạnh | Giới hạn phải xử lý |
+| --- | --- | --- | --- |
+| API đồng bộ | Lookup owner, template, quyền, metadata nhỏ | Phản hồi nhanh, dễ hiểu | Timeout, độ sẵn sàng dependency, stale cache |
+| Async API + remote job ID | Tạo database/cloud resource, export/import | Không giữ request dài, theo dõi tiến trình | Polling, remote job expiry, unknown outcome |
+| Event bus | Thay đổi metadata, operation progress, inventory | Tách coupling thời gian giữa producer/consumer | At-least-once, order, schema version, lost event |
+| Webhook callback | Pipeline hoàn tất, provider resource event | Tín hiệu nhanh khi state đổi | Xác thực nguồn, replay, thứ tự đến muộn |
+| Git PR + controller pull | GitOps/IaC có review | Audit, desired state rõ, ít quyền push trực tiếp | Merge conflict, sync lag, approval |
+| Batch/periodic sync | Catalog inventory, drift scan, đối soát dữ liệu | Khôi phục missed event | Freshness và chi phí truy vấn |
+| Message queue + workflow | Nhiều bước nhiều hệ thống | Checkpoint và điều phối lâu dài | State machine, retry, partial failure |
 
-- Xem mỗi tích hợp là một hợp đồng giữa các owner độc lập, có mục đích, dữ liệu, quyền và kỳ vọng vận hành rõ ràng.
-- Thiết kế theo trust boundary và identity; không dùng vị trí mạng làm bằng chứng duy nhất cho độ tin cậy.
-- Phân loại dữ liệu trước khi chia sẻ, đặc biệt khi dữ liệu đi ra ngoài tổ chức.
-- Dùng API và event contract có version, schema, semantics và quy tắc tương thích.
-- Chọn đồng bộ hoặc bất đồng bộ theo nhu cầu về kết quả, latency, tải và mức phụ thuộc.
-- Dùng adapter để cô lập khác biệt provider khỏi logic domain; giữ quyết định nghiệp vụ trong ứng dụng.
-- Bảo vệ mọi request bằng xác thực, phân quyền tối thiểu, secret management, mã hóa và audit.
-- Thiết kế timeout, retry, idempotency, circuit breaker và fallback theo hành vi thực tế của nghiệp vụ.
-- Theo dõi dependency qua service catalog, tracing, dashboard và runbook để xử lý thay đổi hoặc sự cố.
-- Đánh giá provider theo bảo mật, SLA, chi phí, quota, data processing và khả năng chuyển đổi.
+### 6.1. Tránh chuỗi gọi đồng bộ nhiều tầng
 
-Ranh giới tích hợp tốt giúp các service nội bộ và nhà cung cấp bên ngoài phối hợp qua những hợp đồng có thể kiểm soát. Nền tảng cung cấp cơ chế dùng chung để khai báo dependency, cấp identity và kết nối, áp dụng policy, quan sát và quản lý vòng đời. Nhóm ứng dụng sở hữu logic nghiệp vụ, dữ liệu và quyết định xử lý khi dependency thay đổi hoặc thất bại. Khi các ranh giới được thiết kế rõ, tổ chức có thể mở rộng hệ sinh thái dịch vụ mà vẫn giữ được bảo mật, độ tin cậy và khả năng thay đổi của từng thành phần.
+Một anti-pattern là portal gọi IDP API, IDP đợi directory, directory đợi hệ nhóm, IDP đợi cost service, rồi đợi cloud provider và Git trong cùng request. Chỉ cần một dependency chậm là toàn bộ handler timeout.
 
+Thay vào đó:
+
+- Giữ **preflight đồng bộ** cho các kiểm tra có latency thấp và giới hạn.
+- Ghi **operation bền vững** để nhận một yêu cầu provisioning dài.
+- Dùng **worker/queue** để gọi hệ ngoài, quan sát kết quả và checkpoint.
+- Dùng **reconciliation** để giữ resource đúng với desired state sau khi workflow kết thúc.
+- Phân biệt dữ liệu **cần chính xác ngay** (quyền/quota cho action nhạy cảm) với dữ liệu **cho phép bản sao trễ** (catalog search/projection).
+
+Một hệ có thể dùng cách lai: API đồng bộ kiểm tra quyền rồi trả 202, worker gọi provider asynchronous, sau đó webhook đẩy sự kiện và reconciler kiểm tra lần cuối.
+
+## 7. Phân ranh giới tin cậy (trust boundary)
+
+Một **trust boundary** là nơi yêu cầu hoặc dữ liệu đi từ miền có quyền/trách nhiệm này sang miền khác. Trong IDP, có thể có ít nhất bốn ranh giới:
+
+1. **Con người → IDP:** developer đăng nhập; input từ client không đáng tin, kể cả khi giao diện chỉ hiển thị lựa chọn hợp lệ.
+2. **IDP → dịch vụ nội bộ:** các service có thể ở chung tổ chức nhưng deploy/permission/data owner khác nhau; vẫn phải xác thực và phân quyền.
+3. **IDP → nhà cung cấp bên ngoài:** request đi ra ngoài mạng/quyền quản trị, sử dụng credential và hợp đồng SLA khác.
+4. **Nhà cung cấp → IDP callback:** webhook/event là đầu vào có thể chứa dữ liệu không tin cậy; phải xác thực nguồn và chống replay.
+
+~~~mermaid
+flowchart LR
+    Human["Developer"] -->|"OIDC + untrusted input"| Edge["IDP public/internal API"]
+    subgraph IDPZone["IDP controlled boundary"]
+        Edge --> Auth["AuthN/AuthZ + policy"]
+        Auth --> Work["Operation store + workflow"]
+        Work --> Gateway["Integration adapters"]
+    end
+    Gateway -->|"mTLS / service identity"| Internal["Internal service"]
+    Gateway -->|"egress allowlist + scoped token"| External["External cloud/SaaS API"]
+    External -->|"signed webhook"| Hook["Isolated callback endpoint"]
+    Hook --> Verify["Verify signature + replay + correlate"]
+    Verify -->|"durable event / status re-check"| Work
+    Runtime["Application runtime"] -->|"runtime identity"| Data["Application data plane"]
+~~~
+
+Dữ liệu đi qua ranh giới phải được xác thực, tối thiểu hóa và có khả năng audit. **Không dùng một API key admin của toàn bộ công ty** cho mọi adapter nếu có thể chia quyền theo account, project, environment hoặc workload.
+
+## 8. Danh tính dịch vụ và quyền hạn theo lớp
+
+### 8.1. Tách danh tính con người và danh tính thực thi
+
+| Principal | Cần được phép làm gì? | Không nên được phép làm gì? |
+| --- | --- | --- |
+| Developer | Tạo resource trong team/environment hợp lệ | Nhận cloud admin credential từ portal |
+| IDP API | Xác thực user, áp policy, ghi operation | Sở hữu quyền admin trên mọi cloud account |
+| Workflow worker | Gọi các adapter cho operation đã chấp nhận | Lấy toàn bộ quyền của user qua token lưu lâu dài |
+| Internal adapter | Gọi service nội bộ theo capability/scope | Tự mở rộng quyền quản trị khác |
+| External provider adapter | Gọi cloud API trong account/region/resource scope | Tạo resource production từ yêu cầu staging |
+| Webhook receiver | Nhận/kiểm tra event, ghi inbox | Tin callback là lý do duy nhất để cấp quyền/xóa tài nguyên |
+| Application runtime | Truy cập dữ liệu và secret cần thiết | Thừa hưởng quyền provisioning của IDP |
+
+**Quyền của người yêu cầu** dùng để quyết định action có hợp lệ không. **Quyền của worker/adapter** dùng để thực hiện action được chấp thuận. Hai lớp phải được kiểm soát độc lập; nếu không, IDP có thể trở thành *confused deputy*: hệ có quyền cao bị lợi dụng để tác động resource mà caller không được phép.
+
+### 8.2. Tích hợp nội bộ
+
+Có thể dùng **service-to-service OAuth2/OIDC**, workload identity, mTLS hoặc cơ chế của service mesh phù hợp. Cần kiểm tra issuer/audience, service identity, scope, expiration và resource authorization. Gọi từ IP nội bộ hoặc đang dùng VPN **không đủ** để mặc định tin request.
+
+Nếu IDP cần tra group membership từ directory, phải dùng nguồn có thẩm quyền và quy tắc freshness. Một cache cũ của catalog không nên là căn cứ duy nhất để cấp tài nguyên production khi membership vừa bị thu hồi.
+
+### 8.3. Tích hợp nhà cung cấp bên ngoài
+
+Ưu tiên **short-lived federated credentials** hoặc workload identity nếu provider hỗ trợ. Nếu phải dùng API key, lưu trong secret manager, giới hạn scope, xoay vòng và audit. Tách credentials theo environment/account, không lưu key vào template/repository/log hoặc trả về browser.
+
+Trong quy trình cần user consent/authorization delegation, phải phân biệt **hành động thay mặt người dùng** với **hành động của service account nền tảng**. Không dùng token người dùng để chạy workflow nhiều giờ mà không có cơ chế quản lý vòng đời/ủy quyền thích hợp.
+
+### 8.4. Phân quyền tài nguyên ở hệ đích
+
+Policy của IDP có thể nói “team payments được tạo PostgreSQL small ở staging”, nhưng adapter/provider cũng phải hạn chế account, project, profile và quyền create/update/delete. Không dựa vào việc UI đã giấu nút production. Đường API, job tự động và hệ thống đích phải có **defense in depth**.
+
+## 9. Hợp đồng webhook và event an toàn
+
+Sự kiện từ nhà cung cấp có lợi vì tránh polling liên tục, nhưng không nên mặc định rằng một HTTP POST từ internet là đáng tin.
+
+### 9.1. Quy trình nhận webhook
+
+1. Dùng một endpoint chuyên nhận callback, có giới hạn kích thước payload và rate limit.
+2. Xác minh danh tính nguồn bằng cơ chế provider công bố: chữ ký HMAC, chữ ký bất đối xứng, mTLS hoặc OAuth phù hợp.
+3. Với signed request, kiểm tra **trên raw body** theo cách provider yêu cầu, kiểm tra timestamp trong cửa sổ cho phép và chống replay qua event ID/nonce.
+4. Kiểm tra loại sự kiện, schema version, operation ID và resource/account scope.
+5. Ghi **inbox event** bền vững, deduplicate; trả acknowledgment theo hợp đồng.
+6. Xử lý bất đồng bộ, kiểm tra current operation state và **không chấp nhận event cũ ghi đè revision mới**.
+7. Nếu event báo tác vụ quan trọng đã hoàn tất, quan sát lại từ provider authoritative API khi rủi ro hoặc hợp đồng đòi hỏi.
+8. Log correlation và mã lỗi an toàn, không log secret/chữ ký đầy đủ.
+
+~~~mermaid
+sequenceDiagram
+    participant Provider as External provider
+    participant Hook as Webhook receiver
+    participant Security as Signature + replay validator
+    participant Inbox as Durable inbox
+    participant WF as IDP workflow
+    participant API as Provider status API
+    participant Store as Operation state
+
+    Provider->>Hook: Signed event resource.ready
+    Hook->>Security: Validate signature, timestamp, audience
+    Security-->>Hook: Verified source + event ID
+    Hook->>Inbox: Persist and deduplicate event
+    Hook-->>Provider: 2xx acknowledgment
+    Inbox->>WF: Event delivery (may repeat)
+    WF->>Store: Check operation, target and revision
+    WF->>API: Read authoritative resource state
+    API-->>WF: Ready / Pending / Failed
+    WF->>Store: Conditional state update + audit
+~~~
+
+### 9.2. Chú ý đến thứ tự sự kiện
+
+Giả sử provider gửi sự kiện **CREATING**, sau đó **READY**, nhưng vì mạng, READY đến IDP trước CREATING. Nếu workflow chỉ gán phase theo event cuối nhận, state có thể bị lùi về CREATING. Nên sử dụng **resource version/timestamp từ nguồn có thẩm quyền**, kiểm tra allowed state transition và truy vấn current state khi không chắc chắn.
+
+Event cũng có thể đến sau khi operation đã bị hủy hoặc tài nguyên được thay thế. Không được dùng webhook cũ để khôi phục operation hoặc đánh dấu resource mới thành Ready.
+
+## 10. Độ tin cậy: timeout, rate limit, bulkhead và circuit breaker
+
+Dịch vụ nội bộ và provider bên ngoài đều có thể chậm, ngừng hoạt động hoặc giới hạn số lần gọi. IDP cần giữ API trải nghiệm đủ ổn định, không để lỗi một integration gây tắc nghẽn toàn bộ nền tảng.
+
+### 10.1. Thiết lập timeout và deadline theo cấp
+
+- **Connect timeout:** tránh chờ thiết lập kết nối quá lâu.
+- **Per-attempt timeout:** giới hạn một lần gọi provider.
+- **Step deadline:** giới hạn tổng thời gian cho một bước.
+- **Operation deadline:** giới hạn toàn bộ workflow hoặc mốc cần người can thiệp.
+- **Backoff/jitter:** giãn retry khi lỗi tạm thời, tránh nhiều worker cùng retry một lúc.
+
+Timeout không chứng minh provider **chưa** thực hiện thay đổi. Với create/delete, phải đánh dấu **UNKNOWN_OUTCOME** nếu chưa thể xác minh và sử dụng observe-before-retry thay vì gửi lệnh lặp mù quáng.
+
+### 10.2. Các cơ chế cô lập sự cố
+
+| Cơ chế | Tác dụng | Rủi ro nếu áp dụng sai |
+| --- | --- | --- |
+| Rate limit | Bảo vệ provider/API và ngăn lạm dụng | Chặn mọi team vì một tenant tải lớn |
+| Per-provider queue/concurrency | Tách tài nguyên xử lý theo dependency | Queue không có kiểm soát có thể gây backlog vô hạn |
+| Bulkhead | Giới hạn số worker/kết nối một integration dùng | Quá nhỏ gây nghẽn, quá lớn gây lan lỗi |
+| Circuit breaker | Ngừng gửi đến provider đang lỗi liên tiếp | Mở lại không kiểm soát gây bão |
+| Retry with jitter | Phục hồi lỗi transient | Retry nhiều tầng gây khuếch đại tải |
+| Timeout budget | Không kẹt vô hạn | Timeout quá ngắn tạo nhiều unknown outcomes |
+| Cached metadata | Portal vẫn tìm kiếm khi nguồn đọc chậm | Dữ liệu stale không phù hợp để quyết định quyền nhạy cảm |
+| Fallback provider | Tăng khả năng hoàn tất khi có phương án tương đương | Có thể vi phạm vùng dữ liệu/chi phí/khả năng |
+| Dead-letter/needs-attention | Giữ lỗi cần xử lý thủ công | Không có owner/runbook thì job vẫn bị bỏ quên |
+
+**Circuit breaker không phải “tắt mọi kiểm soát”.** Khi service quota hoặc policy không truy cập được, việc tự động **fail open** cho action production có thể không chấp nhận được. Chiến lược fail-open/fail-closed phải được đánh giá theo rủi ro và từng action.
+
+### 10.3. Không tự động đổi provider giữa một create chưa rõ kết quả
+
+Ví dụ adapter A timeout sau khi gửi lệnh tạo database. Nếu IDP ngay lập tức chuyển sang provider B để tạo mới mà chưa xác minh kết quả ở A, có thể tồn tại **hai database**, tạo chi phí và rủi ro dữ liệu. Fallback chỉ nên xảy ra theo policy, capability và ngữ nghĩa idempotency được định nghĩa; với unknown outcome, thường cần quan sát/làm rõ trạng thái trước.
+
+## 11. Idempotency và tính nhất quán xuyên ranh giới
+
+Một thao tác provisioning kéo dài qua IDP database, queue, Git, cloud và callback không thể dựa vào một transaction ACID duy nhất. Cần chấp nhận **eventual consistency** và thiết kế cho thực thi lặp.
+
+### 11.1. Ba tầng chống trùng
+
+1. **API tự phục vụ:** idempotency key scoped theo caller/tenant/action; cùng key + cùng payload trả về cùng operation logic; khác payload bị conflict.
+2. **Workflow step:** step ID, checkpoint, lease/optimistic lock để tránh hai worker thực thi trái phép cùng một bước.
+3. **Provider adapter:** logical ID, request token được provider hỗ trợ, external ID/tag ownership và cơ chế observe trước khi create.
+
+Ví dụ pseudo-code:
+
+~~~ts
+// Pseudo-code, cần bổ sung lock/reservation và authz trong triển khai thật.
+async function ensureDatabase(intent, operationId) {
+  const binding = await bindingStore.find(intent.logicalId);
+
+  if (binding?.externalId) {
+    return adapter.observe(binding.externalId);
+  }
+
+  const existing = await adapter.findOwnedResource(
+    intent.logicalId,
+    intent.ownerTeam,
+    intent.environment
+  );
+
+  if (existing) {
+    await bindingStore.record(intent.logicalId, existing.id, operationId);
+    return adapter.observe(existing.id);
+  }
+
+  const requestToken = operationId + ":" + intent.logicalId;
+  const handle = await adapter.ensure(intent, requestToken);
+  await bindingStore.recordHandle(intent.logicalId, handle, operationId);
+  return handle;
+}
+~~~
+
+**Cảnh báo về race condition:** thao tác find-then-create không nguyên tử khi hai worker chạy đồng thời. Cần reservation/lock trên logical ID hoặc primitive idempotent của provider, và cơ chế khôi phục nếu worker chết sau khi provider tạo resource nhưng trước lúc ghi binding.
+
+### 11.2. Outbox và inbox
+
+- **Transactional outbox:** cùng transaction ghi operation và event cần gửi, để một crash giữa database và message broker không làm mất việc.
+- **Durable inbox:** lưu webhook/event đến, ghi event ID để chống replay và xử lý lại có kiểm soát.
+- **Reconciliation định kỳ:** kiểm tra desired và observed state để sửa trường hợp callback thất lạc, status projection stale hoặc provider trả kết quả chậm.
+
+Không được tuyên bố “exactly once effect” chỉ vì dùng outbox/inbox. Message vẫn có thể được giao nhiều lần; tính đúng phụ thuộc idempotency end-to-end và điều kiện cập nhật state.
+
+### 11.3. Một source of truth cho từng loại trạng thái
+
+| Trạng thái | Nguồn có thẩm quyền | Bản sao mà IDP có thể lưu |
+| --- | --- | --- |
+| Ai thuộc team nào | Directory/identity provider | Verified caller context và thời điểm xác minh |
+| Policy hiện hành | Policy registry có owner | Version và quyết định đã dùng cho operation |
+| Yêu cầu tạo dịch vụ | IDP operation store | Bản gốc operation/history |
+| Git repository có tồn tại | Git provider | Repo ID, owner và link |
+| IaC resource đã apply | IaC run/state + provider | IaC run ID, external ref, phase |
+| Database Ready | Provider observed status và kiểm tra cần thiết | Condition, lastObservedAt |
+| Kubernetes workload Ready | Cluster/observability | Observed revision và condition |
+| Service metadata | Catalog metadata source được chỉ định | Entity/projection hiển thị |
+
+Projection có thể trễ. Không suy luận “resource chưa được tạo” chỉ vì catalog chưa được cập nhật. Ngược lại, catalog ghi database đang hoạt động không chứng minh provider vẫn báo available ở thời điểm hiện tại.
+
+## 12. Bảo vệ dữ liệu khi đi qua bên thứ ba
+
+Ranh giới integration cũng là **ranh giới dữ liệu**. Tạo resource cloud không nhất thiết cần gửi toàn bộ metadata người dùng hoặc dữ liệu nghiệp vụ ra ngoài.
+
+### 12.1. Nguyên tắc tối thiểu hóa dữ liệu
+
+Trước khi gửi payload tới external API, phân loại:
+
+| Loại dữ liệu | Ví dụ | Nguyên tắc |
+| --- | --- | --- |
+| Metadata tối thiểu | Logical ID, resource class, approved region | Chỉ gửi trường provider cần |
+| Internal business metadata | Team name, cost center, system name | Kiểm tra khả năng lộ thông tin qua tags/labels |
+| Personal data | User subject, email, tên người duyệt | Chỉ gửi khi có mục đích hợp lệ và quyền xử lý dữ liệu |
+| Secrets | Password, API key, private key | Không đưa vào URL, log, template; secret manager/short-lived token |
+| Customer data | PII và dữ liệu giao dịch | Không gửi vào provisioning API nếu không bắt buộc |
+| Provider reference | Cloud project, account ID, resource ARN/ID | Kiểm soát quyền đọc, tránh trả không cần thiết |
+
+Cần xem xét **data residency, retention, subprocessor và điều khoản hợp đồng/SLA** với SaaS/cloud khi nội dung dữ liệu có thể rời mạng tổ chức. Một hệ ticket ngoài có thể không nên nhận toàn bộ log, payload chứa resource topology hoặc kết quả policy nhạy cảm.
+
+### 12.2. Egress, DNS và URL do người dùng nhập
+
+Nếu IDP cho phép developer chỉ định URL callback, Git server, webhook hoặc provider endpoint tùy ý, adapter có thể trở thành đường **Server-Side Request Forgery (SSRF)** tới hệ nội bộ hoặc metadata endpoint. Do đó:
+
+- Không cho client quyết định arbitrary management API URL/host khi không cần.
+- Dùng registry/allowlist endpoint đã duyệt theo provider và môi trường.
+- Kiểm soát DNS resolution, private ranges, redirect policy và HTTP methods.
+- Giới hạn outbound egress theo identity/workload.
+- Không cho phép API key/secret đi theo redirect tới host khác.
+- Theo dõi request tới endpoint mới hoặc hành vi egress bất thường.
+
+**Tên provider trong request nên là một lựa chọn có kiểm soát**, không phải một URL mà người dùng tự điền để IDP gửi credential tới.
+
+### 12.3. Secret rotation và xử lý token hết hạn
+
+Credential không nên có vòng đời lâu bằng operation. Worker có thể nhận token mới khi thực thi step thông qua workload identity hoặc secret manager, thay vì cất token của developer trong queue. Khi secret bị rotate, adapter phải phân biệt lỗi auth tạm do propagation với lỗi quyền/policy thực sự, có cảnh báo và runbook.
+
+## 13. Chuẩn hóa state và chứng minh mức hoàn tất
+
+Hãy xét một request tạo managed database:
+
+1. IDP API chấp nhận yêu cầu và tạo operation.
+2. Provider API nhận lệnh, trả remote job ID.
+3. Provider báo resource object đã tồn tại nhưng đang provisioning.
+4. Provider báo available.
+5. Adapter hoặc verifier xác nhận network/identity và thử kết nối bằng tài khoản thích hợp.
+6. IDP kết thúc operation khi các điều kiện đã hứa trong golden path đạt.
+
+| Tín hiệu | Ý nghĩa | Không thể tự kết luận |
+| --- | --- | --- |
+| HTTP 202 ở IDP | Operation đã được nhận | Provider đã xử lý |
+| HTTP 202/201 ở provider | Provider nhận lệnh hoặc tạo object | Database có thể kết nối |
+| Resource ID có trong inventory | Đối tượng tồn tại | Trạng thái Ready hoặc quyền truy cập đúng |
+| Provider status = available | Provider báo sẵn sàng theo định nghĩa của họ | App runtime truy cập thành công |
+| Connectivity check thành công | Một đường kết nối thử đã hoạt động | Toàn bộ nghiệp vụ hoặc SLO về sau đạt |
+| Catalog đã cập nhật | Metadata được công bố | Resource không bao giờ suy giảm |
+
+Một **verification contract** tốt nêu rõ điều kiện và bằng chứng (provider state, timestamp, revision, smoke test), định nghĩa timeout và điều kiện fail. Đừng biến mọi trạng thái thành một cờ success mơ hồ.
+
+### 13.1. Status model có thể giải thích
+
+~~~json
+{
+  "operationId": "op-827",
+  "target": "payments/billing-api/staging/postgres",
+  "status": "WAITING_EXTERNAL",
+  "provider": {
+    "name": "cloud-db-adapter",
+    "remoteOperationId": "remote-71",
+    "externalResourceId": "db-104",
+    "phase": "PROVISIONING"
+  },
+  "conditions": [
+    {
+      "type": "ProviderResourceCreated",
+      "status": "True"
+    },
+    {
+      "type": "DatabaseAvailable",
+      "status": "False",
+      "reason": "StillProvisioning"
+    },
+    {
+      "type": "ConnectivityVerified",
+      "status": "Unknown",
+      "reason": "WaitingForAvailability"
+    }
+  ],
+  "observedAt": "2026-12-01T10:00:00Z"
+}
+~~~
+
+IDs và thời điểm trên chỉ là ví dụ. **Operation của IDP không được chuyển SUCCEEDED** chỉ vì adapter đã nhận một remote operation ID. Ngược lại, operation tạo DB đã thành công trong quá khứ không tự chuyển FAILED khi database gặp incident nhiều giờ sau; đó là **resource health hiện tại** cần được quan sát riêng.
+
+## 14. Một luồng thực tế: tạo service qua dịch vụ nội bộ và cloud ngoài
+
+### 14.1. Bối cảnh
+
+Developer thuộc team **payments** muốn tạo **billing-api staging**. Golden path cần:
+
+- Xác minh membership qua **identity directory nội bộ**.
+- Kiểm tra tên/owner qua **service catalog nội bộ**.
+- Giữ quota qua **quota ledger nội bộ**.
+- Tạo repository qua **Git service nội bộ**.
+- Cấp managed PostgreSQL qua **cloud provider bên ngoài**.
+- Tạo workload identity và secret reference qua **secret manager nội bộ**.
+- Cập nhật GitOps desired config và chờ Kubernetes Ready.
+- Công bố link repository, database, staging URL và runbook.
+
+### 14.2. Chuỗi hoạt động
+
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    participant API as IDP API
+    participant Dir as Internal identity directory
+    participant Quota as Internal quota service
+    participant Store as Operation store
+    participant WF as Workflow
+    participant Git as Internal Git
+    participant DB as External cloud DB API
+    participant Sec as Internal secret manager
+    participant GitOps as GitOps / Kubernetes
+
+    Dev->>API: Create billing-api staging
+    API->>Dir: Verify subject + team membership
+    Dir-->>API: Verified team context
+    API->>Quota: Check and reserve quota atomically
+    Quota-->>API: Reservation ID
+    API->>Store: Operation + desired spec + outbox
+    API-->>Dev: 202 Accepted + operationId
+    Store-->>WF: Durable trigger
+    WF->>Git: Ensure repository by logical ID
+    Git-->>WF: Repo ID + commit
+    WF->>DB: Ensure PostgreSQL with scoped credential
+    DB-->>WF: Remote operation ID / pending
+    WF->>Store: Save checkpoint and remote handle
+    loop Event or bounded polling
+        WF->>DB: Observe current DB state
+        DB-->>WF: Pending / Available / Failed
+    end
+    WF->>Sec: Create workload secret reference
+    Sec-->>WF: Authorized secret reference
+    WF->>GitOps: Submit desired config revision
+    GitOps-->>WF: Sync + Ready conditions
+    WF->>Store: Completion conditions + outputs
+    Dev->>API: GET operation
+    API->>Store: Read authorized result
+    Store-->>API: SUCCEEDED / FAILED + links
+    API-->>Dev: Actionable status
+~~~
+
+Sơ đồ này không biểu diễn mọi nhánh lỗi và không có nghĩa worker phải gửi toàn bộ metadata người dùng đến cloud. IDP thực hiện policy trước, adapter chỉ gửi các trường tối thiểu. **Quota reservation** phải bảo đảm concurrency và có cơ chế release/đối soát nếu operation thất bại.
+
+### 14.3. Ma trận chi tiết cho một operation
+
+| Bước | Ranh giới | Bằng chứng cần giữ | Xử lý khi lỗi |
+| --- | --- | --- | --- |
+| Verify owner | IDP → directory/catalog | Subject, team ID, lookup version/time | Từ chối hoặc dừng an toàn nếu nguồn quyền không khả dụng |
+| Reserve quota | IDP → quota ledger | Reservation ID, scope, TTL | Không để hai operation dùng cùng slot |
+| Create repository | Worker → internal Git API | Repo ID, owner, commit | Query tên/owner trước retry sau timeout |
+| Provision database | Worker → external cloud API | Remote job ID, external ID, region/account | Observe-before-create, không fallback mù quáng |
+| Configure runtime secret | Worker → secret manager | Secret reference, binding ID | Không lưu giá trị secret trong operation |
+| Deploy | Workflow → GitOps/Kubernetes | Desired revision, observed revision, Ready conditions | Chờ có deadline, báo lỗi theo revision |
+| Publish catalog | Workflow → catalog importer | Service/entity ID, links | Retry projection riêng, không tạo lại tài nguyên |
+| Close operation | Workflow → operation store | Completion conditions, timestamps, audit | Terminal status theo hợp đồng golden path |
+
+### 14.4. Khi một dependency lỗi
+
+Giả sử directory vẫn hoạt động, Git repository đã tạo, nhưng cloud trả timeout khi tạo DB:
+
+- Operation không được tuyên bố thành công.
+- Workflow lưu **unknown outcome** và những resource references đã có.
+- Adapter tra cloud theo remote job ID/request token, account, owner và logical ID; không tạo DB thứ hai ngay.
+- Nếu provider không thể xác định tình trạng trong deadline, chuyển **NEEDS_ATTENTION** hoặc trạng thái đã thiết kế, kèm lý do và runbook.
+- Repo đã tạo có thể được giữ để developer tiếp tục, hoặc cleanup có điều kiện; không mặc nhiên xóa mọi resource.
+- IDP không gửi thông tin vượt quyền từ provider ra portal và không đánh đồng lỗi cloud với lỗi danh tính của developer.
+
+## 15. Quan sát, SLO và trách nhiệm xử lý sự cố
+
+Một IDP có thể có API khỏe nhưng integration cloud bị rate limit; hoặc provider khỏe nhưng quota service nội bộ đang khóa tất cả operation. Vì vậy telemetry cần tách **tín hiệu IDP**, **từng dependency** và **kết quả developer thực nhận**.
+
+| Góc đo | Chỉ số | Ý nghĩa |
+| --- | --- | --- |
+| IDP self-service | Request acceptance latency, 5xx, operation creation failures | API có nhận yêu cầu được không? |
+| Integration latency | p50/p95/p99 theo adapter và action | Nút nghẽn nằm ở hệ nào? |
+| Provider resilience | Timeout, 429, transient errors, circuit-open, retry attempts | Dependency đang suy giảm thế nào? |
+| Async work | Queue age, job duration, stuck operations | Công việc có bị bỏ chờ? |
+| Provisioning | Submit-to-ready, completion rate theo golden path/provider | Developer có nhận resource dùng được không? |
+| Reconciliation | Drift/convergence lag, lastObservedAt | Trạng thái có phản ánh thực tế? |
+| Security | Auth failures, denied actions, abnormal egress, webhook reject | Có vấn đề quyền hoặc tín hiệu tấn công? |
+| Data protection | Secret leakage incidents, unexpected payload fields | Có gửi dữ liệu không cần thiết qua ranh giới? |
+| DevEx | Support tickets per action, time-to-first-deploy, user feedback | Tích hợp có giảm thao tác thủ công không? |
+| Resource lifecycle | Orphan resources, cleanup backlog, quota reservation age | Có phát sinh chi phí ngoài dự kiến? |
+
+### 15.1. Correlation không được phá vỡ phân quyền
+
+Gắn **operation ID, step ID, logical resource ID, provider ID, external request/run ID và correlation/trace ID** khi phù hợp. Dùng operation IDs trong **logs/traces** thay vì metric labels có cardinality vô hạn. Không gắn secret, email cá nhân hoặc toàn bộ payload vào traces/metrics.
+
+Từ một operation ID, đội platform nên tìm được:
+
+1. Ai gửi và policy nào chấp nhận.
+2. Adapter nào được gọi, bằng service identity nào.
+3. Provider trả request ID nào, trạng thái ra sao và timestamp nào.
+4. Có retry, timeout hoặc callback trùng không.
+5. Resource nào đã tồn tại và ai là owner.
+6. Vì sao operation kết thúc hoặc đang chờ.
+7. Runbook và nhóm chịu trách nhiệm bước tiếp theo.
+
+### 15.2. SLO phải đo đúng điều người dùng cần
+
+Có thể chọn ba nhóm SLO:
+
+- **API availability/latency:** IDP tiếp nhận yêu cầu hợp lệ nhanh và đáng tin.
+- **Provisioning completion:** tỷ lệ và thời gian để operation đạt **completion conditions** đã hứa.
+- **Integration recoverability:** thời gian phát hiện dependency lỗi, chuyển sang trạng thái có thể hành động, và tỷ lệ operation hồi phục mà không tạo trùng.
+
+Ví dụ “95% request cấp PostgreSQL staging hợp lệ đạt Ready trong 15 phút khi dependency trong điều kiện vận hành đã định” chỉ là **ngưỡng minh họa**. SLO thực cần được chọn từ dữ liệu quan sát, gói tài nguyên, quota, nhà cung cấp và kỳ vọng developer.
+
+## 16. Kiểm thử contract và khả năng chịu lỗi của adapter
+
+Một integration không nên chỉ có test “gọi sandbox API trả 200”. Cần kiểm tra cả **ngữ nghĩa lỗi** và **khả năng chạy lại**.
+
+### 16.1. Các lớp kiểm thử
+
+- **Unit test canonical mapping:** input IDP → request provider, provider response → normalized status/error.
+- **Schema/contract test:** yêu cầu tối thiểu, kiểu dữ liệu, version và backward compatibility.
+- **Consumer-driven contract:** IDP và hệ service nội bộ thống nhất điều consumer thật cần.
+- **Adapter integration test:** chạy với sandbox/test account và quyền giới hạn, có cleanup.
+- **End-to-end golden path test:** developer tạo resource, đạt Ready, thấy links và có thể dùng.
+- **Fault injection:** 429, timeout, 503, callback trùng/đến muộn, read-after-write 404, worker crash.
+- **Security test:** access scope sai, forged webhook, replay, unauthorized tenant, SSRF-like URL, secret exposure.
+- **Recovery/cleanup test:** partial resource tồn tại, operation resume, TTL và xóa theo retention.
+- **Migration test:** provider API v1 → v2, template/adapter version và rollout có rollback.
+
+### 16.2. Ma trận tình huống chấp nhận
+
+| Tình huống test | Kết quả mong đợi |
+| --- | --- |
+| Client gửi ownerTeam không thuộc caller | API từ chối; không gọi provider |
+| Hai request tranh slot quota cuối | Chỉ số lượng hợp lệ giữ reservation |
+| Cùng idempotency key và payload gửi lại | Không có operation/resource trùng |
+| Same key nhưng payload khác | Conflict có lý do |
+| Provider trả 202 rồi job pending | IDP không báo SUCCEEDED |
+| Provider timeout sau create | Kiểm tra external status trước retry |
+| Remote API trả 429 | Backoff theo budget/Retry-After, không bão request |
+| Webhook giả hoặc chữ ký sai | Reject, log an toàn, không đổi operation |
+| Webhook READY đến hai lần | Dedup/conditional update, không gây side effect mới |
+| READY đến trước CREATING | State không bị lùi |
+| Provider API version đổi field | Contract test phát hiện, adapter xử lý hoặc fail rõ |
+| Catalog stale nhưng resource tồn tại | Không tạo lại resource chỉ vì projection thiếu |
+| Tenant A gọi operation của tenant B | Deny/che thông tin |
+| Worker restart sau provider create | Resume từ checkpoint/lookup, không create trùng |
+| Cloud region không được policy cho phép | Từ chối trước side effect, không fallback sang vùng cấm |
+| Cleanup gặp DB có dữ liệu | Không xóa tự động trái retention policy |
+
+### 16.3. Test seam cho adapter
+
+Không để unit test gọi cloud ngoài trực tiếp. Domain workflow phụ thuộc vào **port** và mock/fake có trạng thái có thể điều khiển; integration test riêng dùng sandbox với quota/cleanup rõ. Fake provider nên mô phỏng cả pending, duplicate, rate limit và out-of-order event, không chỉ luôn trả READY.
+
+Đối với provider thật, có thể chạy một golden path canary với profile nhỏ và tự dọn theo quy tắc. Giới hạn ngân sách và account để test không tạo chi phí hoặc rủi ro production.
+
+## 17. Quản lý vòng đời tích hợp và thay đổi nhà cung cấp
+
+Các external API, library, SLA và giá có thể thay đổi, còn golden path của IDP cần ổn định về trải nghiệm. Vì vậy một integration registry có thể quản lý:
+
+| Metadata tích hợp | Ví dụ |
+| --- | --- |
+| Capability | ManagedPostgresProvisioning |
+| Provider/adapter ID | cloud-db-v2 |
+| API/adapter version | v2.1 / adapter 4.0 |
+| Environment/account/region | staging-project / approved-region |
+| Authentication method | Federated workload identity |
+| Supported profiles | postgres-small, postgres-medium |
+| Rate/timeout budget | Giới hạn theo provider contract |
+| Data classification | Internal metadata only |
+| Owner/on-call | Platform integrations team |
+| Health/SLO | Error ratio, p95, last successful probe |
+| Deprecation/migration | Ngày ngừng hỗ trợ và đường chuyển |
+
+### 17.1. Không đổi provider mà đánh mất identity tài nguyên
+
+Một resource hiện đã tồn tại ở provider A có **external ID, state và dữ liệu**. Khi đổi sang provider B, không thể chỉ đổi tên adapter rồi tuyên bố cùng một logical ID đã di chuyển. Cần mô hình migration:
+
+1. Đánh giá compatibility: profile, backup, network, region, cost và security.
+2. Xác định **data migration**, downtime và đường rollback (nếu có dữ liệu).
+3. Tạo plan và yêu cầu approval theo mức rủi ro.
+4. Giữ resource bindings của cả nguồn và đích với trạng thái rõ.
+5. Xác minh dữ liệu, connectivity và ứng dụng qua target.
+6. Chuyển ownership/traffic có kiểm soát; không xóa nguồn trước thời hạn an toàn.
+7. Cập nhật catalog, audit, runbook và chi phí.
+
+**Khả năng thay adapter** giúp thay cách giao tiếp; nó **không tự bảo đảm khả năng chuyển dịch stateful resource**.
+
+### 17.2. API deprecation và version pinning
+
+Một operation dài nên ghi rõ adapter/template/profile version đã chọn. Khi provider ra API v3, triển khai adapter mới theo canary, chạy contract tests, giám sát lỗi rồi chuyển dần new operations. Các operation đang chạy cần quy tắc tương thích/resume; không được âm thầm thay schema khiến checkpoint cũ không đọc được.
+
+## 18. Bài tập thiết kế: ba tích hợp, một golden path
+
+**Bối cảnh:** Công ty muốn mở hành động **“Tạo service kèm database và DNS staging”**. Thông tin nhóm đến từ directory nội bộ; quota service nội bộ quản lý số database tối đa; PostgreSQL cấp bằng cloud provider ngoài; DNS dùng SaaS khác; Git và pipeline nằm trong mạng nội bộ. Yêu cầu **không gửi email hoặc dữ liệu cá nhân của developer** tới cloud/DNS nếu không cần.
+
+### 18.1. Nhiệm vụ
+
+1. Vẽ sơ đồ các **trust boundaries** giữa browser, IDP, directory/quota/Git, cloud và DNS SaaS.
+2. Định nghĩa **logical request contract** cho ManagedPostgres và DNSRecord, bao gồm owner, scope, version và idempotency key.
+3. Quyết định adapter nào cần gọi đồng bộ, job bất đồng bộ, callback hoặc reconcile; giải thích theo latency và semantics.
+4. Thiết kế các danh tính **developer, API, worker, cloud adapter, DNS adapter, runtime workload** với quyền tối thiểu.
+5. Xử lý **quota race** khi hai developer cùng yêu cầu slot cuối.
+6. Giải quyết trường hợp cloud đã tạo DB nhưng response timeout; DNS provider lại gửi webhook READY hai lần.
+7. Định nghĩa completion conditions: DatabaseAvailable, DatabaseConnectivityVerified, DNSResolved, RuntimeReady, SmokeTestPassed; nguồn bằng chứng của mỗi điều kiện là gì?
+8. Đưa ra cách cô lập lỗi DNS SaaS để việc xem catalog và chạy pipeline khác không ngừng hoạt động.
+9. Thiết kế bảng tracing liên kết operation, cloud remote job, DB external ID, DNS record và Git revision.
+10. Chọn bốn chỉ số vận hành và hai chỉ số DevEx; nêu cảnh báo nào cần báo platform on-call.
+
+### 18.2. Gợi ý lời giải
+
+- **IDP API** xác minh caller/team, kiểm tra policy, giữ quota bằng reservation nguyên tử và ghi operation/outbox.
+- **Internal adapters** gọi directory, quota và Git bằng service identity; dữ liệu team/subject không do client tự quyết.
+- **Cloud DB adapter** chỉ nhận logical ID, resource profile, vùng được duyệt và owner reference tối thiểu; dùng workload identity riêng và remote request token.
+- **DNS adapter** chỉ nhận zone, record name, target và verified ownership; không dùng arbitrary URL từ client.
+- **Async workflow** thực hiện các bước dài; mỗi step có checkpoint và external ID. Callback được xác thực, dedup và kiểm tra current status.
+- **Observer** xác minh database, DNS, Kubernetes và smoke test trước khi SUCCEEDED. Nếu provider timeout không rõ kết quả, không retry create ngay.
+- **Bulkhead/rate limit** cho cloud và DNS; sự cố một adapter không làm nghẽn chức năng catalog read.
+- **Audit/telemetry** nối operation ID với provider IDs, scope, policy version và status; không log secret hoặc dữ liệu cá nhân.
+- **Cleanup** kiểm tra owner, TTL/retention và trạng thái thực; quota giải phóng theo bằng chứng thu hồi đã được định nghĩa.
+
+## 19. Checklist review trước khi đưa integration vào production
+
+1. **Capability:** adapter phục vụ yêu cầu sản phẩm cụ thể nào và vì sao cần tích hợp?
+2. **Ownership:** nguồn có thẩm quyền cho metadata, permissions, desired/observed state và operation history?
+3. **Canonical model:** tên trường, state và error semantics có được chuẩn hóa vừa đủ, không che mất khác biệt quan trọng?
+4. **Contracts:** schema, API version, idempotency, timeout, status và compatibility được mô tả?
+5. **Authentication:** service-to-service identity đáng tin, credential ngắn hạn hoặc secret manager?
+6. **Authorization:** caller/team và provider resource scope được kiểm tra ở đúng ranh giới?
+7. **Data protection:** payload có dữ liệu cá nhân/secret không cần thiết, region/residency đã xét?
+8. **Network egress:** endpoint có allowlist, redirect và SSRF được kiểm soát?
+9. **Async handling:** queue/outbox/inbox, retry/backoff, timeout và unknown outcome được định nghĩa?
+10. **Callback security:** xác thực chữ ký/danh tính, chống replay, schema validation và event ordering?
+11. **Concurrency:** reservation, lease hoặc provider idempotency chống tạo trùng?
+12. **Isolation:** rate limit, bulkhead, circuit breaker và dependency degradation không làm lan lỗi?
+13. **Verification:** accepted, created, ready và business smoke test được phân biệt?
+14. **Operations:** log, tracing, SLO, alert và runbook có owner trực?
+15. **Testing:** có contract test, sandbox test, fault injection, permission test và cleanup test?
+16. **Lifecycle:** deprecation, version pinning, API migration và provider fallback có chiến lược an toàn?
+
+## 20. Tổng kết
+
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, ranh giới tích hợp chính là nơi một yêu cầu tự phục vụ của lập trình viên được chuyển thành hành động có kiểm soát ở hệ thống khác. **IDP** nên sở hữu trải nghiệm, danh tính người yêu cầu, chính sách, operation và điều kiện hoàn tất; **dịch vụ nội bộ** và **nhà cung cấp bên ngoài** sở hữu dữ liệu cùng khả năng thực thi trong phạm vi của họ. Adapter đảm nhiệm chuyển đổi hợp đồng, quyền kỹ thuật, lỗi và trạng thái theo ngữ nghĩa ổn định.
+
+Thiết kế đáng tin cậy là **port/adapter rõ chức năng → quyền và dữ liệu tối thiểu → API/event có hợp đồng → idempotency và trạng thái bền vững → quan sát actual state → xác minh trước khi công bố kết quả**. Nhờ đó, service catalog, golden path, self-service API và nền tảng vận hành có thể phát triển mà không biến mỗi thay đổi provider thành một cuộc khủng hoảng của developer.

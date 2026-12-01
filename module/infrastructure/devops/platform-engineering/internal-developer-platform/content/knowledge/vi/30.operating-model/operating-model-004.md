@@ -1,505 +1,1182 @@
 # Tách lỗi nền tảng khỏi lỗi ứng dụng để định tuyến hỗ trợ đúng nơi
 
-Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Khi một hành trình thất bại, người dùng thường chỉ thấy một biểu hiện như tạo service không thành công, deployment bị kẹt hoặc ứng dụng không truy cập được. Nguyên nhân có thể nằm ở portal, API, workflow engine, runner, policy, integration adapter, cloud provider, cấu hình của service hoặc chính mã ứng dụng.
+> **Chương:** Tổ chức vận hành  
+> **Ngữ cảnh module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM — thiết kế Internal Developer Platform như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. IDP kết nối service catalog, templates, self-service APIs, guardrails, shared infrastructure, deployment workflows và developer support.  
+> **Trọng tâm:** Phân loại sự cố theo service boundary và bằng chứng kỹ thuật để phân biệt lỗi platform, application, infrastructure/provider, integration, identity/security và data; định tuyến đúng owner, giữ incident ownership xuyên suốt và khôi phục developer/user journey.  
+> **Quy ước:** Tên service, log, mã lỗi, sơ đồ và tình huống trong bài là ví dụ giả định. Mỗi tổ chức cần điều chỉnh taxonomy, severity và routing theo hệ thống thực tế.
 
-Nếu mọi lỗi đều được chuyển cho nhóm nền tảng, nhóm này sẽ trở thành điểm nghẽn và phải điều tra cả những vấn đề nằm ngoài phạm vi kiểm soát. Nếu mọi lỗi đều được đẩy về nhóm ứng dụng, lỗi ở control plane hoặc dịch vụ dùng chung có thể kéo dài và ảnh hưởng nhiều team. Mô hình vận hành cần giúp người tiếp nhận xác định phạm vi ảnh hưởng, thu thập bằng chứng và định tuyến đến đúng owner, đồng thời giữ trách nhiệm điều phối cho đến khi có nhóm nhận xử lý rõ ràng.
+## Mục tiêu học tập
 
-Phân biệt lỗi nền tảng và lỗi ứng dụng là một quy trình dựa trên ranh giới dịch vụ, quyền kiểm soát thay đổi và bằng chứng kỹ thuật. Triệu chứng đơn lẻ không đủ để kết luận owner; một incident có thể liên quan đồng thời đến IDP, ứng dụng và nhà cung cấp bên ngoài.
+Sau bài này, bạn có thể:
 
-## 1. Xác định ranh giới trách nhiệm vận hành
+1. Phân biệt lỗi platform với lỗi application dựa trên component và contract bị lỗi.
+2. Nhận diện các nhóm lỗi infrastructure/provider, integration, identity/security, data và configuration.
+3. Phân biệt symptom, trigger, contributing factor và root cause.
+4. Xác định service boundary, primary owner, resolver và incident commander.
+5. Thu thập evidence từ operation IDs, logs, metrics, traces, events, deployment history và provider status.
+6. Dùng decision tree để định tuyến mà không bắt developer tự đoán team.
+7. Phân biệt lỗi portal/control plane với lỗi workload/data plane.
+8. Xác định khi nào lỗi platform gây ra lỗi ứng dụng và cần phối hợp nhiều nhóm.
+9. Chuẩn hóa error taxonomy, API response, correlation IDs và user-facing messages.
+10. Thiết kế triage, escalation, handoff và verification runbooks.
+11. Tránh misrouting, ticket ping-pong và đóng incident khi user journey chưa phục hồi.
+12. Đo routing accuracy, time to assign, MTTR, recurrence và developer effort.
+13. Áp dụng mô hình vào các tình huống portal, provisioning, deployment, identity và runtime.
+14. Xây checklist vận hành để incident được giao đúng owner ngay từ lần đầu.
 
-Trước khi định tuyến incident, tổ chức cần mô tả những thành phần nào do nhóm nền tảng quản lý, những thành phần nào do nhóm ứng dụng quản lý và những dependency nào được chia sẻ.
+## 1. Vì sao cần tách lỗi platform khỏi lỗi application?
 
-| Phạm vi | Ví dụ | Owner chính thường gặp |
-|---|---|---|
-| IDP control plane | Portal, self-service API, service catalog, policy engine, request orchestration | Platform engineering |
-| Platform execution | Workflow engine, queue, worker pool, runner image dùng chung, controller provision | Platform engineering hoặc nhóm runtime/platform ops |
-| Golden path và template | Service template, pipeline template, reusable workflow, runtime profile | Platform engineering; service team tham gia xác nhận contract |
-| Shared infrastructure | Cluster, network, registry, observability, secret manager, shared database service | Nhóm nền tảng hoặc nhóm hạ tầng chuyên trách theo ownership map |
-| Application workload | Mã ứng dụng, cấu hình riêng, dependency runtime, business logic, application health | Application/service team |
-| Application-owned resource | Schema, query, connection pool, application-specific queue/topic và config | Application/service team trong phạm vi được cấp |
-| External provider | Git hosting, cloud API, identity SaaS, CI/CD SaaS | Provider chịu trách nhiệm dịch vụ; integration owner chịu trách nhiệm tích hợp và điều phối |
+Một developer dùng IDP tạo service và deploy lên Kubernetes. Pipeline báo thành công nhưng application không nhận traffic. Developer báo “platform bị lỗi” vì họ thao tác qua portal. Platform team kiểm tra portal và thấy API vẫn healthy. Application team cho rằng cluster hoặc network có vấn đề. Infrastructure team lại thấy cluster xanh.
 
-Ranh giới cần gắn với service catalog và support catalog. Mỗi thành phần nên có owner, kênh liên hệ, mức độ quan trọng, dependency, runbook và escalation path. Tên nhóm chung chung như “DevOps” không đủ để định tuyến khi có nhiều nhóm cùng vận hành các lớp khác nhau.
+Cả ba nhận định có thể đúng ở phạm vi riêng, nhưng chưa trả lời được câu hỏi quan trọng: **đâu là boundary đầu tiên không thực hiện đúng contract và ai phải hành động tiếp theo?**
 
-## 2. Phân biệt lỗi nền tảng và lỗi ứng dụng
+Nếu không phân biệt rõ, tổ chức thường gặp:
+- Ticket bị chuyển qua lại giữa platform, infrastructure và application teams.
+- Incident commander không được chỉ định vì mỗi team chờ team khác nhận.
+- Developer phải cung cấp lại cùng thông tin cho nhiều nhóm.
+- Symptom được xử lý tạm thời nhưng root cause nằm ở integration hoặc template.
+- Application bị ảnh hưởng bởi platform change nhưng incident bị gán nhầm cho app owner.
+- Platform team bị kéo vào debug business logic không thuộc phạm vi.
+- Infrastructure team nhận ticket thiếu resource ID, evidence và scope.
+- Báo cáo incident phân loại sai, làm metrics và cải tiến sai hướng.
 
-**Lỗi nền tảng** xảy ra khi một capability hoặc thành phần do platform/shared-service owner cung cấp không đáp ứng contract đã công bố. Ví dụ: portal không đăng nhập được cho nhiều team, service catalog không trả dữ liệu, workflow engine không xử lý request, runner dùng chung không khởi động hoặc policy service từ chối sai hàng loạt request hợp lệ.
+### 1.1. Mục tiêu là định tuyến theo bằng chứng
 
-**Lỗi ứng dụng** xảy ra khi mã, cấu hình hoặc dependency thuộc phạm vi một service không đáp ứng hành vi mong đợi, trong khi capability nền tảng liên quan vẫn hoạt động theo contract. Ví dụ: ứng dụng trả HTTP 500 do lỗi business logic, thiếu biến cấu hình riêng hoặc query database không hiệu quả.
+Phân loại tốt cần trả lời:
+1. Người dùng thấy symptom gì?
+2. Service hoặc user journey nào bị ảnh hưởng?
+3. Operation/component nào thực hiện bước thất bại?
+4. Contract nào bị vi phạm?
+5. Evidence nào xác nhận boundary đó?
+6. Ai sở hữu boundary và có quyền khắc phục?
+7. Có nhiều layer cùng lỗi hay không?
+8. Làm sao xác minh toàn bộ journey đã phục hồi?
 
-Có những trường hợp nằm giữa hai phạm vi. Template IDP có thể tạo cấu hình ứng dụng sai; runtime profile có thể áp resource limit quá thấp; ứng dụng có thể dùng sai contract của secret manager; hoặc một shared cluster có thể hoạt động nhưng một namespace bị cấu hình network policy không đúng. Khi đó cần xác định ai sở hữu thay đổi gây lỗi và ai có khả năng khắc phục, không chỉ nhìn nơi lỗi biểu hiện.
+### 1.2. Nơi phát hiện lỗi không nhất thiết là nơi gây lỗi
 
-## 3. Dùng bằng chứng thay vì suy đoán từ triệu chứng
+Portal có thể hiển thị error từ cloud provider. CI pipeline có thể báo lỗi do application test. Application có thể trả HTTP 503 vì database shared outage. Alert phát ra từ Kubernetes nhưng root cause là image do application team build.
 
-Một lỗi nhìn thấy ở portal chưa chắc do portal. Ví dụ, portal hiển thị “provision failed” có thể vì cloud API trả quota exceeded, policy engine từ chối, worker hết capacity hoặc manifest do ứng dụng cung cấp không hợp lệ.
+**Kênh phát hiện, nơi hiển thị symptom và component gây lỗi có thể khác nhau.** Định tuyến theo nơi developer bấm nút thường dẫn tới sai owner.
 
-Khi tiếp nhận, cần thu thập tối thiểu:
+## 2. Xác định các service boundary trong IDP
 
-- Journey hoặc operation bị ảnh hưởng: tạo service, provision resource, deploy, lấy credential hay truy cập runtime.
-- `requestId`, `operationId`, `serviceId`, project, environment và resource ID liên quan.
-- Thời điểm bắt đầu, thời điểm lỗi và trạng thái cuối cùng.
-- Error code, reason code và bước workflow thất bại.
-- Trace/correlation ID để liên kết portal, API, worker và provider call.
-- Thay đổi gần nhất: release ứng dụng, template, policy, runner image hoặc cấu hình hạ tầng.
-- Phạm vi ảnh hưởng: một user, một service, một team, một region hay nhiều tenant.
-- Kết quả so sánh với journey/service khác trong cùng thời điểm.
+Một IDP thường có nhiều lớp độc lập nhưng liên kết với nhau.
 
-Không yêu cầu người dùng gửi token, password, private key hoặc payload chứa secret. Log và trace phải dùng reference ID hoặc dữ liệu đã che phù hợp. Nếu thiếu dữ liệu, nhóm tiếp nhận nên ghi rõ bằng chứng nào cần bổ sung và chủ động truy vấn hệ thống quan sát.
+| Layer | Thành phần điển hình | Contract chính |
+| --- | --- | --- |
+| Developer experience | Portal, catalog, docs, search | UI/API và khả năng tìm kiếm |
+| Platform control plane | Provisioning workflow, orchestration, policy | Operation lifecycle và state |
+| Platform capability | Template, deployment, resource provisioning | Capability input/output và SLO |
+| Integration | Provider adapters, webhooks, API clients | Protocol, schema, auth, retry |
+| Infrastructure | Cloud account, network, cluster, storage | Capacity, availability, network/runtime |
+| Identity/security | IAM, secrets, certificates, policy engine | Authentication, authorization, trust |
+| Application | Code, runtime, API, business logic | Application contract và user behavior |
+| Data | Database, queue, object storage, data pipeline | Data integrity, retention, delivery |
 
-## 4. Phân loại theo phạm vi ảnh hưởng
+~~~mermaid
+flowchart TB
+    DEV["Developer / product team"] --> UX["Developer experience: portal and catalog"]
+    UX --> CP["Platform control plane: workflow and policy"]
+    CP --> INT["Integration: provider and system adapters"]
+    INT --> INF["Infrastructure: network, cluster and storage"]
+    INF --> APP["Application workload and data plane"]
+    APP --> DATA["Business APIs and data behavior"]
+    IAM["Identity and security controls"] -.-> UX
+    IAM -.-> CP
+    IAM -.-> INF
+    IAM -.-> APP
+~~~
 
-Blast radius là tín hiệu quan trọng để phân biệt lỗi cục bộ và lỗi dùng chung, nhưng không phải bằng chứng kết luận duy nhất.
+### 2.1. Control plane và data plane
 
-| Phạm vi quan sát | Giả thuyết cần kiểm tra đầu tiên |
-|---|---|
-| Một request hoặc một user | Input, permission, session, cấu hình cá nhân hoặc lỗi ứng dụng cục bộ |
-| Một service trong một environment | Release/configuration riêng, quota, resource hoặc dependency của service đó |
-| Nhiều service trong cùng team | Project quota, shared resource trong team hoặc cấu hình team-level |
-| Nhiều team dùng cùng capability | IDP component, shared service, policy rollout hoặc provider integration |
-| Nhiều region/tenant cùng lúc | Control plane, identity, network, provider outage hoặc thay đổi diện rộng |
-| Chỉ một loại operation | Workflow template, worker pool, provider adapter hoặc resource-specific policy |
+- **Control plane:** nhận request, kiểm tra policy, điều phối provisioning, ghi trạng thái và quản lý lifecycle.
+- **Data plane:** thực thi workload, xử lý request người dùng, truyền dữ liệu và chạy business logic.
 
-Ví dụ, nếu nhiều service không thể tạo repository cùng lúc, Git integration hoặc credential của platform adapter đáng được kiểm tra. Nếu chỉ một repository không thể được tạo do tên đã tồn tại, nguyên nhân có thể là dữ liệu đầu vào hoặc trạng thái riêng của service.
+Ví dụ:
+- Portal và provisioning API thuộc control plane.
+- Kubernetes workload và application traffic thuộc data plane.
+- Kubernetes API/control plane có thể là infrastructure/runtime service; application pod là workload.
+- Một control-plane operation có thể thành công trong khi data-plane readiness chưa đạt.
 
-## 5. Định tuyến theo lớp trong hành trình IDP
+Không đồng nhất “resource đã tạo” với “application đã hoạt động”.
 
-Hành trình tự phục vụ thường đi qua nhiều lớp. Xác định bước thất bại giúp định tuyến chính xác hơn.
+### 2.2. Boundary phải có owner và evidence
 
-```mermaid
+Mỗi boundary cần:
+- Service/capability ID.
+- Owner và support route.
+- Input/output contract.
+- SLI/SLO.
+- Dependency list.
+- Logs/metrics/traces.
+- Error taxonomy.
+- Runbook.
+- Change/version history.
+
+Nếu thiếu các trường này, routing sẽ phụ thuộc vào kiến thức cá nhân.
+
+## 3. Phân loại lỗi platform
+
+Lỗi platform xảy ra khi một capability hoặc control-plane component không thực hiện đúng contract mà developer tiêu thụ.
+
+### 3.1. Developer portal và catalog
+
+Ví dụ:
+- Portal không đăng nhập được dù identity provider healthy.
+- Catalog search trả kết quả sai hoặc không tìm thấy service tồn tại.
+- Owner/dependency metadata hiển thị stale.
+- Portal gọi API sai hoặc không render operation state.
+- Permission check của portal bị lỗi.
+- UI báo thành công dù backend operation thất bại.
+
+Primary owner thường là portal/catalog capability owner. Nếu symptom do upstream identity hoặc catalog source system, cần route thêm integration/system owner.
+
+### 3.2. Provisioning workflow và orchestration
+
+Ví dụ:
+- Workflow không chuyển state sau provider response.
+- Retry tạo duplicate resources.
+- Operation treo ở WAITING hoặc FAILED nhưng không có reason.
+- Compensation/cleanup không chạy.
+- Idempotency key xử lý sai.
+- Resource tạo xong nhưng binding không được ghi.
+- Policy evaluation dùng metadata sai.
+- Workflow báo COMPLETE trước khi readiness checks đạt.
+
+Primary owner là capability/workflow owner; provider adapter hoặc infrastructure owner tham gia khi evidence chỉ ra boundary tương ứng.
+
+### 3.3. Template và paved road
+
+Ví dụ:
+- Template sinh cấu hình sai hoặc thiếu required files.
+- Generated pipeline dùng action/version không còn hỗ trợ.
+- Default resource request vi phạm policy.
+- Health check hoặc observability instrumentation bị thiếu.
+- Upgrade template làm breaking change ngoài compatibility policy.
+
+Template owner chịu trách nhiệm artifact/template contract. Application owner vẫn phải review code/config được sinh ra và chịu trách nhiệm business logic; nhưng lỗi mặc định do template tạo ra cần được xử lý ở platform/template boundary.
+
+### 3.4. Deployment capability
+
+Ví dụ:
+- Platform deployment workflow không submit manifest.
+- Promotion state không cập nhật.
+- Rollback action gọi sai revision.
+- Environment approval không được thực thi.
+- Workflow báo deploy thành công trước khi rollout hoàn tất.
+- Platform adapter gửi sai namespace hoặc service account.
+
+Nếu workflow đúng nhưng application image crash do code, route tới app owner. Nếu cluster không schedule pod do node/capacity failure, route tới infrastructure/runtime owner.
+
+## 4. Phân loại lỗi application
+
+Application error xảy ra khi workload hoặc business service không thực hiện đúng behavior mà application team sở hữu.
+
+### 4.1. Code và business logic
+
+Ví dụ:
+- Unhandled exception.
+- Invalid business calculation.
+- API trả response sai schema.
+- Request validation lỗi.
+- Deadlock hoặc race condition trong application.
+- Feature flag bật nhầm.
+- Application tự trả 500 dù dependency healthy.
+
+Primary owner là application/service owner.
+
+### 4.2. Application configuration
+
+Ví dụ:
+- Sai environment variable.
+- Connection string sai nhưng resource/binding hợp lệ.
+- App trỏ nhầm database/schema.
+- Timeout/retry config không phù hợp.
+- Feature flag hoặc route config sai.
+- App dùng image tag hoặc secret reference cũ.
+
+Nếu platform binding contract trả đúng output nhưng app cấu hình sai cách sử dụng, application owner xử lý. Nếu platform tạo output sai hoặc tài liệu/template hướng dẫn sai, capability owner cùng tham gia.
+
+### 4.3. Dependencies do application chọn
+
+Ví dụ:
+- Library upgrade gây regression.
+- Driver không tương thích với engine version được support.
+- Application query làm database quá tải.
+- Retry storm từ client.
+- Memory leak trong application process.
+- Consumer xử lý message không idempotent.
+
+Application team chịu trách nhiệm chọn, kiểm thử và vận hành dependency usage trong supported contract. Infrastructure/data team hỗ trợ nếu backend behavior vi phạm contract.
+
+### 4.4. Business data correctness
+
+Ví dụ:
+- Schema migration sai.
+- Duplicate transaction.
+- Data mapping lỗi.
+- Business invariant bị phá vỡ.
+- Application ghi nhầm tenant.
+- Restore xong nhưng app không reconcile state.
+
+Data/platform infrastructure có thể cung cấp backup và restore capability; application/data owner xác nhận business correctness.
+
+## 5. Phân loại lỗi infrastructure và provider
+
+Infrastructure error xảy ra ở lớp cloud/runtime/network/storage/compute hoặc shared service mà infrastructure team sở hữu.
+
+### 5.1. Compute và Kubernetes runtime
+
+Ví dụ:
+- Node unavailable.
+- Cluster API outage.
+- Scheduler không có capacity.
+- CNI/plugin lỗi.
+- CSI/storage mount lỗi.
+- Node pressure hoặc runtime daemon lỗi.
+- Shared ingress/load balancer outage.
+- Cluster upgrade gây disruption ngoài maintenance contract.
+
+Primary owner là runtime/infrastructure team. Application owner cung cấp workload context và xác minh sau mitigation.
+
+### 5.2. Network, DNS và connectivity
+
+Ví dụ:
+- Route/firewall/security group chặn traffic.
+- DNS resolver lỗi.
+- Private endpoint không reachable.
+- Load balancer backend health fail.
+- Certificate chain ở network ingress không hợp lệ.
+- Egress/NAT quota exhausted.
+
+Network owner xử lý infrastructure boundary. Nếu application gọi sai hostname/port hoặc dùng protocol không đúng, application owner xử lý.
+
+### 5.3. Storage và shared data services
+
+Ví dụ:
+- Persistent volume không attach.
+- Shared PostgreSQL cluster failover.
+- Broker cluster mất quorum.
+- Object storage provider outage.
+- Shared cache cluster unavailable.
+- Backup service không tạo recovery point theo contract.
+
+Primary owner theo service catalog. Nếu issue chỉ ở schema/query/client usage, app/data owner tham gia.
+
+### 5.4. Provider-managed service
+
+Provider API có thể trả 429/5xx hoặc thay đổi behavior. Integration owner xác minh adapter/retry/error mapping; infrastructure/provider owner quản lý provider relationship, support case và backend impact.
+
+Không tự gán provider error thành platform bug khi request vượt quota hoặc provider có incident đã công bố.
+
+## 6. Phân loại lỗi integration
+
+Integration failure xảy ra tại boundary kết nối hai hệ thống, kể cả khi hai hệ thống riêng lẻ vẫn healthy.
+
+### 6.1. API/client integration
+
+- Endpoint hoặc API version thay đổi.
+- Token scope thiếu.
+- Timeout quá ngắn.
+- Retry policy tạo duplicate.
+- Error mapping làm mất provider detail.
+- Rate limit/throttling.
+- Pagination hoặc schema parsing sai.
+- TLS handshake/certificate mismatch.
+
+Integration owner chịu trách nhiệm adapter/client contract; system owners chịu trách nhiệm API/service phía mình.
+
+### 6.2. Event/webhook integration
+
+- Webhook delivery thất bại.
+- Signature verification lỗi.
+- Event schema không tương thích.
+- Consumer lag tăng.
+- Message bị đưa vào DLQ.
+- Ordering/partition assumption sai.
+- Retry/replay tạo duplicate effects.
+- Event được publish nhưng consumer không nhận.
+
+Phải xác định producer, broker/transport và consumer boundaries. Publish success không chứng minh business processing success.
+
+### 6.3. CI/CD integration
+
+- Source control webhook không tới pipeline.
+- Runner không lấy được artifact.
+- Registry authentication lỗi.
+- Deployment action gọi API sai.
+- Artifact digest/tag mapping sai.
+- Pipeline service healthy nhưng project-specific pipeline definition fail.
+
+Platform CI integration owner xử lý shared integration. Application team xử lý project-specific build/test script. Infrastructure team xử lý runner/registry/network backend theo ownership.
+
+## 7. Identity, security, policy và access errors
+
+### 7.1. Authentication failure
+
+Authentication trả lời “principal là ai?”. Ví dụ:
+- Token expired hoặc issuer không được tin cậy.
+- OIDC federation config sai.
+- Certificate hết hạn.
+- Service account không được tạo.
+- Identity provider outage.
+
+Route tới identity integration/system owner; nếu application tự xử lý token sai thì application owner tham gia.
+
+### 7.2. Authorization failure
+
+Authorization trả lời “principal có quyền làm việc này không?”. Ví dụ:
+- IAM role thiếu permission.
+- RBAC binding sai.
+- Namespace policy chặn action.
+- User không thuộc group được phép.
+- Secret access policy deny.
+
+Cần phân biệt policy deny đúng với policy engine/config bug. Một deny hợp lệ không phải incident platform; một policy evaluation sai hoặc identity mapping sai có thể là platform/security incident.
+
+### 7.3. Security incident
+
+Credential compromise, unauthorized access, data exposure hoặc suspected exfiltration phải dùng security incident route. Không đưa raw secret hoặc forensic details vào ticket thông thường.
+
+Security authority điều phối containment; platform/infrastructure/application owners thực hiện remediation trong layer của mình.
+
+## 8. Configuration và ownership mistakes
+
+Một số lỗi khó phân loại vì config có thể được sinh bởi platform nhưng được chỉnh bởi consumer.
+
+| Nguồn config | Ví dụ | Primary owner |
+| --- | --- | --- |
+| Platform default/template | Template sinh sai port hoặc health path | Template/capability owner |
+| Platform workflow output | Binding trả sai endpoint | Capability/integration owner |
+| Infrastructure baseline | Network policy mặc định sai | Infrastructure/security owner |
+| Application manifest | App chọn sai port/replica/env | Application owner |
+| Consumer override | Team sửa template-generated config sai | Application owner |
+| Shared policy | Rule áp dụng nhầm tenant | Policy owner và affected system owner |
+
+### 8.1. Provenance của configuration
+
+Để route đúng, cần biết:
+- Config do ai tạo?
+- Có nguồn authoritative nào?
+- Version nào sinh ra?
+- Ai chỉnh sau đó?
+- Drift có được phát hiện không?
+- Supported override boundary là gì?
+
+Nếu không có provenance, team có thể tranh cãi ai đã thay đổi giá trị.
+
+### 8.2. Không mặc định consumer luôn sai
+
+Một developer có thể sửa config vì template thiếu khả năng cần thiết. Nếu supported path không thể biểu diễn use case hợp lệ, đó có thể là capability gap. Triage cần xác định contract có đủ rõ và implementation có đúng contract không.
+
+## 9. Symptom, trigger, contributing factor và root cause
+
+Không dùng một error message làm kết luận root cause.
+
+| Khái niệm | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| Symptom | Điều người dùng/monitor quan sát | Application trả 503 |
+| Trigger | Sự kiện kích hoạt | Cluster node restart |
+| Contributing factor | Điều làm sự cố nặng hơn | Pod disruption budget sai |
+| Root cause | Lý do hệ thống cho phép failure xảy ra | Runtime upgrade không tương thích với plugin |
+| Detection gap | Vì sao phát hiện chậm | Không có alert cho provisioning readiness |
+| Recovery gap | Vì sao khôi phục chậm | Không có runbook hoặc rollback path |
+
+### 9.1. Một incident có thể có nhiều root causes
+
+Ví dụ:
+- Platform template tạo timeout quá thấp.
+- Application retry không có backoff.
+- Shared database capacity đã gần giới hạn.
+- Alert chỉ theo dõi database CPU, không theo dõi queueing.
+
+Không ép incident vào một nhãn duy nhất nếu có nhiều contributing failures. Chọn primary cause để thống kê, nhưng giữ liên kết với các corrective actions khác.
+
+### 9.2. Phân biệt root cause với owner
+
+Root cause có thể nằm ở một component, nhưng owner cần phối hợp nhiều nhóm để khôi phục. Ownership không phải là phán xét lỗi cá nhân; nó là quyền và trách nhiệm hành động trong boundary.
+
+## 10. Evidence cần thu thập trước khi định tuyến
+
+### 10.1. Request và operation context
+
+- Service/resource ID.
+- Operation/request ID.
+- Environment, region, namespace.
+- Timestamp và timezone.
+- Actor/service identity.
+- API endpoint/action.
+- Operation state và last successful step.
+- Error code và sanitized message.
+- Recent deployment/configuration version.
+
+### 10.2. Runtime evidence
+
+- Application logs.
+- Platform workflow logs.
+- Infrastructure/provider events.
+- Metrics và SLI.
+- Distributed traces.
+- Kubernetes events/pod status.
+- Network flow/DNS logs.
+- IAM audit events.
+- Queue depth/consumer lag.
+- Database connection/query metrics.
+- CI/CD run and artifact IDs.
+
+### 10.3. Change correlation
+
+Kiểm tra thay đổi gần thời điểm bắt đầu:
+- Platform release/template version.
+- Infrastructure maintenance/cluster upgrade.
+- Provider API/region incident.
+- Application deployment/config change.
+- IAM/secret/certificate rotation.
+- Network/policy update.
+- Schema/event contract change.
+
+Thời điểm trùng nhau là clue, không tự động chứng minh causation.
+
+### 10.4. Evidence hygiene
+
+- Mask secrets/tokens.
+- Không đính kèm raw customer data nếu không cần.
+- Giữ timestamps và correlation IDs.
+- Ghi source và thời điểm thu thập.
+- Tách confirmed facts khỏi hypotheses.
+- Dùng restricted security channel cho sensitive evidence.
+
+## 11. Decision tree để phân loại và route
+
+~~~mermaid
 flowchart TD
-    U[Developer reports a failure] --> J[Identify journey and operation ID]
-    J --> S[Check scope and blast radius]
-    S --> P{Which step failed?}
-    P -->|Portal / API / Catalog| C[Platform control-plane owner]
-    P -->|Workflow / Queue / Runner| E[Platform execution owner]
-    P -->|Shared network / identity / secret| H[Shared-service owner + platform integrator]
-    P -->|App build / runtime / business logic| A[Application owner]
-    P -->|External provider API| X[Integration owner coordinates provider]
-    C --> V[Verify recovery and user outcome]
-    E --> V
-    H --> V
-    A --> V
-    X --> V
-```
-
-Sơ đồ là điểm khởi đầu cho triage. Nếu bằng chứng chưa đủ hoặc có nhiều lớp cùng lỗi, incident coordinator giữ trách nhiệm điều phối và mời các owner liên quan cùng điều tra. Không chuyển ticket qua lại chỉ dựa trên tên thành phần hoặc nhóm đầu tiên nhìn thấy lỗi.
-
-## 6. Phân loại theo loại tín hiệu kỹ thuật
-
-Các tín hiệu sau giúp xác định lớp cần điều tra:
-
-| Tín hiệu | Có thể chỉ ra | Bằng chứng cần xem |
-|---|---|---|
-| Portal/API 5xx diện rộng | Control plane hoặc dependency dùng chung | API gateway logs, service health, dependency traces |
-| Request được nhận nhưng queue age tăng | Workflow engine, broker hoặc worker capacity | Queue depth/age, consumer lag, worker saturation |
-| Worker chạy nhưng provider trả 429 | Provider quota hoặc concurrency quá cao | Provider response, rate limit headers, retry metrics |
-| Policy deny cho nhiều request hợp lệ | Policy rollout, identity mapping hoặc policy input | Policy decision log, policy version, principal claims |
-| Chỉ một workload crash sau deploy | Application release hoặc runtime config riêng | Deployment revision, pod/container events, application logs |
-| Nhiều workload mất kết nối cùng shared database | Shared database/network/platform dependency | Connection errors, database health, network flow |
-| Image không pull được ở nhiều cluster | Registry, network hoặc image credential dùng chung | Registry status, pull error, credential validity |
-| Một image cụ thể không chạy | Image/application packaging hoặc runtime compatibility | Digest, image config, runtime events |
-
-Không có tín hiệu nào tự động xác định root cause. Cần kiểm tra correlation theo thời gian, scope và thay đổi gần nhất trước khi gán incident cho một owner.
-
-## 7. Phân biệt lỗi do platform contract và lỗi do cách sử dụng
-
-IDP công bố contract cho API, template, runtime profile, resource offering và workflow. Triage cần so sánh request thực tế với contract.
-
-- Nếu API tuân thủ contract nhưng client gửi thiếu field bắt buộc hoặc sai schema, đó thường là lỗi tích hợp/client hoặc cách sử dụng.
-- Nếu request hợp lệ theo schema nhưng API trả kết quả trái contract, đó là lỗi nền tảng.
-- Nếu template tạo cấu hình không đúng tài liệu hoặc không an toàn, owner của template/golden path cần điều tra.
-- Nếu template đúng contract nhưng team sửa cấu hình sau khi tạo và gây lỗi, service team thường sở hữu phần thay đổi đó.
-- Nếu tài liệu hoặc ví dụ do platform cung cấp gây hiểu nhầm và dẫn đến cấu hình sai, nhóm nền tảng cần sửa guidance và đánh giá mức ảnh hưởng.
-
-Contract cần có version, schema, compatibility policy và trạng thái hỗ trợ. Khi không có contract rõ ràng, việc phân định trách nhiệm dễ trở thành tranh luận; đó là một khoảng trống operating model cần được khắc phục.
-
-## 8. Xử lý lỗi ở shared dependency
-
-Một shared dependency có thể phục vụ nhiều service nhưng do nhóm chuyên trách quản lý. Ví dụ, nhóm platform engineering tích hợp secret manager, còn nhóm security vận hành secret manager; nhóm runtime quản lý cluster, còn nhóm network quản lý routing.
-
-Trong trường hợp này cần tách ba vai trò:
-
-1. **Service owner:** nhóm vận hành dependency và chịu trách nhiệm availability của dịch vụ đó.
-2. **Integration owner:** nhóm tích hợp dependency vào IDP, quản lý adapter, credential, retry và contract.
-3. **Consumer owner:** nhóm ứng dụng sử dụng dependency theo contract.
-
-Nếu secret manager không khả dụng, security/shared-service owner điều tra dịch vụ nguồn; platform integration owner kiểm tra adapter, authentication và hành vi fallback; application owner xác minh workload không có lỗi cấu hình riêng. Một incident coordinator thống nhất cập nhật và quyết định mitigation.
-
-Không nên giả định lỗi của nhà cung cấp bên ngoài tự động miễn trách nhiệm cho IDP. Nếu IDP cam kết một hành trình đầu-cuối phụ thuộc provider, nhóm nền tảng vẫn cần điều phối, hiển thị trạng thái, áp dụng retry/backpressure và giúp người dùng hiểu tác động.
-
-## 9. Sử dụng ownership map và support catalog
-
-Support catalog là danh sách dịch vụ và thành phần có owner, phạm vi hỗ trợ và cách escalation. Nó nên liên kết với service catalog để người dùng và người trực có thể tra cứu từ service hoặc capability.
-
-Mỗi entry nên có:
-
-- Tên capability hoặc component và mô tả ngắn.
-- Owner team và primary/secondary contact theo lịch trực.
-- Service tier, criticality và giờ hỗ trợ.
-- Dependencies và consumer chính.
-- SLI/SLO hoặc health dashboard.
-- Runbook, troubleshooting guide và known issues.
-- Kênh incident/escalation và điều kiện gọi on-call.
-- Change/release history và maintenance window.
-- Contract version và phạm vi trách nhiệm.
-
-Ownership map cần được cập nhật khi team, provider hoặc kiến trúc thay đổi. Nếu catalog chỉ có tên component mà không có owner hoặc runbook, quy trình định tuyến vẫn phụ thuộc vào trí nhớ của người trực.
-
-## 10. Thiết kế quy trình triage thống nhất
-
-Một quy trình triage nên bắt đầu từ tác động người dùng và kết thúc khi có owner nhận việc cùng bước tiếp theo rõ ràng.
-
-1. **Ghi nhận:** lưu người báo, journey, service, environment, thời điểm và mô tả tác động.
-2. **Xác định mức độ:** số team/service bị ảnh hưởng, production impact, data/security risk và workaround.
-3. **Thu thập bằng chứng:** operation ID, trace, error code, deployment/change history và dependency health.
-4. **Phân loại sơ bộ:** platform, application, shared dependency, external provider hoặc chưa xác định.
-5. **Định tuyến:** gán owner chính và mời nhóm phối hợp nếu incident nhiều lớp.
-6. **Mitigate:** khôi phục hành trình hoặc giảm tác động theo runbook.
-7. **Xác minh:** chạy lại journey đại diện và kiểm tra outcome thực tế.
-8. **Đóng incident:** ghi root cause, owner sửa triệt để, action item và liên kết post-incident review nếu cần.
-
-Phân loại ban đầu có thể thay đổi khi có bằng chứng mới. Hệ thống ticket cần cho phép cập nhật component/owner mà không làm mất timeline và thông tin điều tra.
-
-## 11. Định nghĩa severity theo tác động, không chỉ theo loại lỗi
-
-Severity nên phản ánh ảnh hưởng đến hoạt động và mức khẩn cấp. Lỗi nền tảng không phải lúc nào cũng nghiêm trọng hơn lỗi ứng dụng; một lỗi ứng dụng production có thể gây mất dữ liệu, trong khi lỗi portal phụ trợ chỉ ảnh hưởng một tính năng ít dùng.
-
-Một khung tham khảo:
-
-| Mức độ | Tác động | Ví dụ |
-|---|---|---|
-| SEV1 | Nhiều team hoặc production-critical journey bị gián đoạn; có rủi ro dữ liệu/bảo mật nghiêm trọng | Không thể deploy/rollback production diện rộng; cấp nhầm quyền đặc quyền |
-| SEV2 | Một nhóm service quan trọng bị ảnh hưởng lớn hoặc workaround rất hạn chế | Provisioning production bị lỗi cho một business unit |
-| SEV3 | Một số người dùng hoặc capability bị suy giảm, có workaround | Một template không tạo được service mới nhưng template khác hoạt động |
-| SEV4 | Tác động thấp, không khẩn cấp hoặc lỗi hiển thị | Metadata catalog sai ở một trường không chặn công việc |
-
-Tổ chức cần định nghĩa thời gian phản hồi, người chỉ huy, kênh thông báo và tần suất cập nhật cho từng severity. Severity có thể được nâng/hạ khi blast radius thay đổi.
-
-## 12. Xác định owner chính và tránh chuyển trách nhiệm vòng quanh
-
-Mỗi incident cần một owner chính chịu trách nhiệm điều phối đến khi khôi phục hoặc bàn giao có xác nhận. Owner chính không nhất thiết là nhóm gây lỗi; đó có thể là nhóm đang sở hữu journey hoặc incident commander.
-
-Các quy tắc vận hành:
-
-- Nhóm đầu tiên nhận incident thực hiện triage ban đầu và không đóng ticket chỉ bằng cách đổi assignment.
-- Khi chuyển cho nhóm khác, đính kèm bằng chứng, giả thuyết đã kiểm tra và hành động cần owner mới thực hiện.
-- Nhóm nhận phải xác nhận tiếp nhận hoặc nêu rõ thiếu thông tin.
-- Nếu có nhiều dependency, chỉ định một incident coordinator để duy trì timeline và cập nhật người dùng.
-- Khi root cause chưa rõ, giữ trạng thái `investigating` và phối hợp thay vì gán trách nhiệm quá sớm.
-- Sau khi khôi phục, chuyển action item khắc phục lâu dài đến đúng owner component.
-
-Mục tiêu là giảm thời gian từ phát hiện đến đúng nhóm có khả năng hành động, không tạo cơ chế né tránh trách nhiệm.
-
-## 13. RACI cho vận hành nền tảng và ứng dụng
-
-RACI giúp làm rõ ai thực hiện, ai chịu trách nhiệm cuối cùng, ai cần tham vấn và ai cần được thông báo. Bảng dưới đây là mẫu cần điều chỉnh theo cơ cấu thực tế.
-
-| Hoạt động | Platform team | Application team | Shared-service owner | Incident coordinator |
-|---|---|---|---|---|
-| Portal/API/catalog availability | A/R | I | C | I |
-| Application code/runtime defect | C | A/R | C | I |
-| Shared cluster/network outage | C | I | A/R | I |
-| Platform integration adapter failure | A/R | C | C | I |
-| Service-specific configuration | C | A/R | C | I |
-| End-to-end incident coordination | C | C | C | A/R |
-| Platform template defect | A/R | C | C | I |
-| Remediation sau incident nhiều nhóm | R theo component | R theo component | R theo component | A điều phối |
-
-`A` là Accountable, `R` là Responsible, `C` là Consulted và `I` là Informed. Mỗi hoạt động nên có một accountable owner rõ ràng. Incident coordinator không thay thế trách nhiệm sửa lỗi của component owner.
-
-## 14. Phân biệt platform regression với application regression
-
-Một thay đổi gần thời điểm sự cố là manh mối quan trọng. Cần xem cả thay đổi nền tảng và ứng dụng.
-
-Platform regression có thể đến từ:
-
-- Release portal/API hoặc workflow engine.
-- Thay đổi policy, role mapping hoặc identity federation.
-- Cập nhật runner image, pipeline template hoặc reusable workflow.
-- Thay đổi runtime profile, network policy hoặc default resource limit.
-- Thay đổi integration credential, provider API version hoặc retry behavior.
-
-Application regression có thể đến từ:
-
-- Release code hoặc dependency mới.
-- Thay đổi application configuration, secret reference hoặc database schema.
-- Thay đổi resource request/limit riêng của workload.
-- Migration dữ liệu hoặc feature flag.
-- Thay đổi cách ứng dụng sử dụng API/contract của platform.
-
-Nếu nhiều service cùng bị lỗi sau một platform rollout, cần kiểm tra regression dùng chung. Nếu chỉ một service bị lỗi sau application deployment và rollback khôi phục được, khả năng cao owner ứng dụng cần điều tra. Đây vẫn là giả thuyết cần kiểm chứng bằng change correlation và telemetry.
-
-## 15. Dùng change history để tăng tốc điều tra
-
-IDP nên liên kết incident với thay đổi gần đây ở cả platform và application. Change record có thể gồm release ID, commit SHA, config revision, template version, policy version, deployment time và người phê duyệt.
-
-Khi điều tra, so sánh:
-
-- Thời điểm bắt đầu lỗi với thời điểm release.
-- Service bị ảnh hưởng có cùng template/runtime profile không.
-- Các service không bị ảnh hưởng đang dùng version nào.
-- Rollback có làm symptom biến mất không.
-- Có thay đổi quota, provider status hoặc identity mapping đồng thời không.
-- Policy decision có thay đổi sau một lần publish không.
-
-Không nên rollback ngay chỉ vì một release gần thời điểm lỗi. Nếu thay đổi không liên quan, rollback có thể tạo thêm rủi ro. Dùng canary, feature flag hoặc rollback có kiểm soát khi bằng chứng cho thấy thay đổi là nguyên nhân hoặc mitigation phù hợp.
-
-## 16. Xử lý incident có nhiều owner
-
-Một incident có thể bắt đầu từ platform và gây lỗi ứng dụng, hoặc bắt đầu từ ứng dụng làm quá tải shared platform. Ví dụ, một service phát sinh số lượng request bất thường khiến shared database đạt connection limit; nhiều service khác sau đó cũng bị ảnh hưởng.
-
-Trong incident liên chức năng:
-
-- Chỉ định incident commander hoặc coordinator.
-- Tách symptom, contributing factor và root cause.
-- Mở các workstream theo component owner nhưng duy trì một timeline chung.
-- Ưu tiên mitigation giảm blast radius trước khi tranh luận ownership.
-- Ghi rõ dependency và giả thuyết cần kiểm chứng.
-- Xác nhận owner cho từng action item sau incident.
-
-Không nên ép incident vào một nhãn platform/application nếu có nhiều nguyên nhân. Có thể ghi primary domain và contributing domains, sau đó phân công remediation theo từng owner.
-
-## 17. Runbook hỗ trợ phân loại và khắc phục
-
-Runbook cần hướng dẫn người trực kiểm tra bằng chứng và hành động an toàn. Một runbook tốt không chỉ liệt kê lệnh mà còn nêu điều kiện áp dụng, kết quả mong đợi và cách rollback.
-
-Runbook nền tảng có thể gồm:
-
-- Kiểm tra portal/API, catalog và identity integration.
-- Kiểm tra queue age, worker saturation và workflow failure reason.
-- Kiểm tra policy decision, policy version và identity claims đã được xác minh.
-- Kiểm tra provider status, rate limit, quota và integration credential health.
-- Kiểm tra shared cluster, network, registry, secret manager và database.
-- Tạm dừng hoặc giảm concurrency nếu retry storm đang khuếch đại lỗi.
-- Chạy journey synthetic hoặc request kiểm tra an toàn sau mitigation.
-
-Runbook ứng dụng có thể gồm:
-
-- Xác định release/deployment revision và feature flag.
-- Kiểm tra application logs, traces, runtime events và health probes.
-- Kiểm tra cấu hình riêng, dependency và database migration.
-- So sánh workload với service baseline hoặc replica khỏe.
-- Rollback/disable feature theo quy trình đã được phê duyệt.
-- Xác nhận hành vi business sau khôi phục.
-
-Không nên đưa secret, token hoặc lệnh phá hủy không có guardrail vào runbook. Hành động production cần nêu quyền yêu cầu, approval và cách xác minh hậu điều kiện.
-
-## 18. Định tuyến hỗ trợ theo journey và service tier
-
-Support model cần phân biệt người dùng đang gặp lỗi ở hành trình nào và service nào bị ảnh hưởng. Một service tier cao có thể cần escalation nhanh hơn, kể cả khi số lượng người dùng ít.
-
-Thông tin định tuyến nên gồm:
-
-- Service ID và owner team từ catalog.
-- Environment và service tier.
-- Journey/operation type.
-- Component hoặc dependency thất bại nếu đã xác định.
-- Incident severity và blast radius.
-- On-call rotation của owner.
-- Runbook và escalation path.
-
-Portal có thể tự gợi ý owner dựa trên service catalog và component map, nhưng người trực cần có quyền sửa routing khi thông tin catalog cũ hoặc incident liên quan nhiều lớp. Định tuyến tự động cần có fallback khi owner không tồn tại hoặc không phản hồi.
-
-## 19. Phân biệt yêu cầu hỗ trợ, lỗi vận hành và incident
-
-Không phải mọi ticket đều là incident. Phân loại đúng giúp giữ khả năng phản ứng cho sự cố thực sự.
-
-| Loại yêu cầu | Ví dụ | Luồng xử lý |
-|---|---|---|
-| How-to/request | Hỏi cách dùng template hoặc cấu hình service | Documentation, service desk hoặc office hours |
-| Access request | Yêu cầu quyền vào project hoặc môi trường | Approval và access workflow |
-| Defect | Một chức năng không đáp ứng contract nhưng chưa gây outage lớn | Product backlog/bug triage, có severity |
-| Operational incident | Một journey hoặc service đang suy giảm ngoài dự kiến | Incident response, owner và timeline |
-| Security incident | Credential lộ, cấp quyền sai hoặc truy cập trái phép | Security response và containment theo policy |
-| Provider incident | Git/cloud/identity provider outage | Integration owner điều phối với provider, thông báo tác động |
-
-Một defect có thể trở thành incident nếu tác động tăng. Một access denial đúng policy không phải lỗi availability, nhưng trải nghiệm yêu cầu quyền có thể cần cải thiện nếu quy trình không rõ hoặc quá chậm.
-
-## 20. Gắn SLI/SLO với trách nhiệm và trải nghiệm
-
-SLI/SLO giúp xác định mức dịch vụ cần bảo vệ. Nên có cả chỉ số end-to-end của journey và chỉ số thành phần để biết lỗi phát sinh ở đâu.
+    A["Report symptom and capture IDs"] --> B["Identify affected journey and scope"]
+    B --> C{"Security or data exposure suspected?"}
+    C -->|Yes| SEC["Security incident route"]
+    C -->|No| D{"Which contract failed first?"}
+    D -->|Portal/catalog/workflow| P["Platform capability owner"]
+    D -->|API/webhook/provider adapter| I["Integration owner"]
+    D -->|Cluster/network/storage/provider| INF["Infrastructure/provider owner"]
+    D -->|Code/schema/business behavior| APP["Application owner"]
+    D -->|Identity/access/policy| ID["Identity/security/policy owner"]
+    D -->|Unknown| TRIAGE["Intake owner keeps incident and gathers evidence"]
+    P --> E["Check dependent boundaries and recent changes"]
+    I --> E
+    INF --> E
+    APP --> E
+    ID --> E
+    TRIAGE --> E
+    SEC --> F["Contain, coordinate and preserve evidence"]
+    E --> G{"Multiple layers or broad impact?"}
+    G -->|Yes| IC["Assign incident commander"]
+    G -->|No| H["Primary resolver continues"]
+    IC --> J["Mitigate and verify end-to-end journey"]
+    H --> J
+    F --> J
+~~~
+
+### 11.1. Câu hỏi đầu tiên: contract nào fail đầu tiên?
 
 Ví dụ:
+- Portal API trả 500 trước khi gửi provisioning request → platform portal boundary.
+- Workflow gọi provider API và nhận 429 → provider/integration boundary, kiểm tra quota/retry.
+- Database được tạo nhưng binding API trả endpoint sai → provisioning/binding capability hoặc integration.
+- Pod chạy nhưng app trả business 500 → application boundary, kiểm tra dependencies.
+- Pod không schedule vì node capacity → infrastructure/runtime.
+- App nhận 403 vì IAM role thiếu scope → identity/policy boundary hoặc consumer configuration.
 
-| Journey/capability | SLI end-to-end | SLI thành phần hỗ trợ |
-|---|---|---|
-| Đăng nhập IDP | Tỷ lệ user hợp lệ hoàn tất login | IdP callback success, token exchange latency |
-| Tạo service | Tỷ lệ request hợp lệ tạo service usable | Repository API success, workflow completion, provisioning latency |
-| Provision database | Tỷ lệ resource đạt ready trong deadline | Cloud API error/throttle, worker queue age |
-| Deploy release | Tỷ lệ rollout đúng digest và đạt health gate | CI status, deployment controller reconciliation, runtime readiness |
-| Lấy credential | Tỷ lệ workload hợp lệ nhận credential đúng scope | Secret manager availability, authorization decision latency |
+### 11.2. Khi chưa biết boundary
 
-Nếu journey SLO suy giảm nhưng component SLO đều xanh, có thể thiếu instrumentation hoặc có vấn đề ở orchestration/contract giữa các thành phần. Nếu component SLO suy giảm nhưng journey vẫn đạt nhờ fallback, cần đánh giá khả năng dự phòng và rủi ro tích lũy.
+Không yêu cầu developer tự phân loại. Intake owner giữ ticket, thu thập evidence và mời primary resolver phù hợp. Nếu P1/P2 hoặc impact rộng, chỉ định incident commander sớm.
 
-Không nên dùng SLO để đổ lỗi cho một nhóm. Mục tiêu là làm rõ cam kết, ưu tiên đầu tư và xác định nơi cần cải thiện phối hợp.
+## 12. Symptom-to-owner routing matrix
 
-## 21. Phân loại lỗi do quota, capacity và policy
+| Symptom | Evidence đầu tiên | Primary route |
+| --- | --- | --- |
+| Portal 5xx diện rộng | Portal logs, gateway metrics | Platform portal on-call |
+| Catalog sai owner/dependency | Catalog source, sync job | Catalog capability owner |
+| Provisioning operation treo | Operation state, workflow logs | Provisioning capability owner |
+| Provider API 429/5xx | Provider response, quota, status | Integration/provider owner |
+| Database create thành công, app không connect | Binding, DNS, network, IAM | Capability + network/identity/app owners |
+| Pod không schedule | Scheduler events, node capacity | Runtime/infrastructure |
+| Pod chạy nhưng process crash | Container logs, exit code | Application owner |
+| App trả 500 với DB healthy | App traces/query/errors | Application owner |
+| Secret access denied | Principal, policy decision, audit | Identity/secrets owner |
+| Policy deny hợp lệ | Policy rule, request metadata | Consumer owner nếu request sai |
+| Policy engine đánh giá sai | Policy version, evaluation trace | Policy capability/security owner |
+| Webhook không tới pipeline | Delivery logs, signature, endpoint | Integration owner |
+| CI test fail do assertion | Test output và commit | Application owner |
+| Shared cluster mất quorum | Cluster/provider telemetry | Infrastructure owner |
+| Một tenant bị lỗi do shared policy | Tenant metadata, policy evaluation | Policy/infrastructure owner |
+| Data sai sau restore | Restore record, app invariants | Data owner + application owner |
 
-Một request bị từ chối có thể là hành vi đúng của nền tảng hoặc lỗi cấu hình. Cần đọc reason code và policy decision.
+### 12.1. Routing không phải chuyển ticket rồi quên
 
-- **Quota của tenant đã hết:** có thể là hành vi đúng; định tuyến đến owner service/project để xem xét nhu cầu và policy quota.
-- **Quota toàn account/provider hết:** platform/shared-infrastructure owner điều phối tăng quota hoặc phân bổ lại capacity.
-- **Worker pool bão hòa:** platform execution owner điều tra capacity, queue và backpressure.
-- **Policy từ chối đúng điều kiện:** hướng dẫn requester hoặc approver xử lý theo workflow.
-- **Policy từ chối sai do mapping/version:** policy/identity owner điều tra regression.
-- **Application vượt resource limit do cấu hình riêng:** application owner điều chỉnh request/limit hoặc profiling.
-- **Runtime profile mặc định không phù hợp hoặc bị áp sai:** platform runtime owner điều tra template/profile.
+Primary route nhận trách nhiệm triage và phải:
+- Acknowledge.
+- Xác nhận impact/scope.
+- Ghi evidence và hypothesis.
+- Chỉ định resolver.
+- Gọi owner khác nếu boundary liên quan.
+- Cập nhật reporter.
+- Giữ incident tới khi receiving owner chấp nhận handoff.
 
-Reason code cần đủ chi tiết để người dùng biết hành động tiếp theo, nhưng không tiết lộ nội dung policy nhạy cảm hoặc thông tin nội bộ không cần thiết.
+## 13. Chẩn đoán theo từng layer
 
-## 22. Mẫu thông tin cần có khi mở incident
+### 13.1. Portal/catalog
 
-Một incident report chuẩn giúp tránh hỏi đi hỏi lại và giảm thời gian định tuyến.
+Kiểm tra:
+- Portal availability và frontend errors.
+- API gateway status.
+- Auth/session/token.
+- Catalog query/source sync.
+- Browser/client compatibility.
+- Recent UI/API release.
+- Feature flag.
+- Tenant/permission filter.
 
-```text
-Summary: [mô tả ngắn triệu chứng]
-Service ID:
-Owner team:
-Environment / Region:
-Journey / Operation:
-Request ID / Operation ID:
-Trace or Correlation ID:
-First observed at:
-Last known good at:
-Impact / affected users or services:
-Expected behavior:
-Actual behavior / error code:
+Không kết luận portal lỗi nếu chỉ một user thiếu quyền hợp lệ.
+
+### 13.2. Platform workflow
+
+Kiểm tra:
+- Operation ID và state transitions.
+- Queue/worker health.
+- Idempotency key.
+- Last successful step.
+- Retry count/backoff.
+- Compensation/cleanup.
+- Provider response.
+- Workflow schema/version.
+- Correlation giữa portal, orchestrator và adapter.
+
+### 13.3. Integration/provider
+
+Kiểm tra:
+- Endpoint/API version.
+- Authentication scopes.
+- Provider request ID.
+- Rate limit/quota.
+- Timeout/retry.
+- Schema response.
+- TLS/DNS/network.
+- Provider status/case.
+- Adapter release và compatibility.
+
+### 13.4. Infrastructure/runtime
+
+Kiểm tra:
+- Cluster/node health.
+- Scheduler events.
+- CNI/CSI/ingress.
+- Capacity/quota.
+- Network flow.
+- DNS resolver.
+- Storage backend.
+- Shared service SLO.
+- Maintenance/change events.
+
+### 13.5. Application
+
+Kiểm tra:
+- Release/commit/image digest.
+- App logs and stack traces.
+- Config/feature flags.
+- Health/readiness probes.
+- Dependency calls.
+- Resource limits.
+- Query/transaction behavior.
+- Business metrics.
+- Application SLO.
+
+### 13.6. Identity/security
+
+Kiểm tra:
+- Principal/issuer/audience.
+- Token expiry.
+- Role bindings/scopes.
+- Policy decision and version.
+- Secret/certificate status.
+- Audit events.
+- Trust relationship.
+- Recent rotation/change.
+
+## 14. Error taxonomy và API response contract
+
+### 14.1. Error fields
+
+Một platform API response nên có:
+- Stable error code.
+- Safe human-readable message.
+- Category/layer.
+- Retryability.
+- Correlation/operation ID.
+- Remediation hint.
+- Documentation reference.
+- Support route hoặc owner ID nếu phù hợp.
+
+Không trả stack trace, secret hoặc provider credential cho developer.
+
+### 14.2. Error taxonomy mẫu
+
+| Code | Category | Meaning | Typical route |
+| --- | --- | --- | --- |
+| PLATFORM_VALIDATION_FAILED | Platform | Request metadata không hợp lệ | Consumer/platform docs |
+| PLATFORM_WORKFLOW_FAILED | Platform | Orchestration step thất bại | Capability owner |
+| PLATFORM_STATE_CONFLICT | Platform | Operation/resource state conflict | Capability owner |
+| PROVIDER_RATE_LIMITED | Integration/provider | Provider throttling | Integration owner |
+| PROVIDER_UNAVAILABLE | Integration/provider | Provider không sẵn sàng | Integration/provider owner |
+| NETWORK_UNREACHABLE | Infrastructure | Endpoint/route không reachable | Network owner |
+| RUNTIME_CAPACITY_EXHAUSTED | Infrastructure | Không có capacity | Runtime owner |
+| IDENTITY_AUTHENTICATION_FAILED | Identity | Principal/token không hợp lệ | Identity owner/consumer |
+| AUTHORIZATION_DENIED | Security/policy | Policy từ chối action | Policy owner/consumer |
+| APPLICATION_HEALTH_FAILED | Application | Workload không healthy | Application owner |
+| APPLICATION_CONFIGURATION_INVALID | Application | Runtime config sai | Application owner |
+| DEPENDENCY_TIMEOUT | Depends on evidence | App/integration/backend dependency timeout | Trace tới boundary |
+| DATA_INTEGRITY_VIOLATION | Data | Data invariant bị vi phạm | Data/application owner |
+
+Một error code không thể thay thế evidence. Ví dụ DEPENDENCY_TIMEOUT cần trace để xác định dependency nào và boundary nào hết timeout.
+
+### 14.3. HTTP status semantics
+
+- 400: request syntax/validation sai.
+- 401: authentication cần thiết hoặc không hợp lệ.
+- 403: authenticated nhưng không được phép.
+- 404: resource không tồn tại hoặc không được phép tiết lộ.
+- 409: state conflict/idempotency conflict.
+- 422: request hợp lệ về cú pháp nhưng không thỏa business/policy validation.
+- 429: rate limit/quota.
+- 500: lỗi nội bộ không dự kiến.
+- 502/503/504: upstream/service unavailable/gateway timeout tùy contract.
+
+Không dùng HTTP 500 cho mọi lỗi để developer không phân biệt được input, policy, provider và internal failures.
+
+### 14.4. Response example
+
+~~~json
+{
+  "error": {
+    "code": "PROVIDER_RATE_LIMITED",
+    "category": "integration",
+    "message": "The database provider is temporarily throttling requests.",
+    "retryable": true,
+    "retryAfterSeconds": 30,
+    "operationId": "op-2048",
+    "correlationId": "corr-9f31",
+    "remediation": "Wait for the retry window or contact the database platform support route if the operation remains pending."
+  }
+}
+~~~
+
+Message phải giúp developer biết bước tiếp theo, nhưng không đổ lỗi cho provider nếu chưa có evidence.
+
+## 15. Observability và correlation xuyên boundary
+
+### 15.1. Correlation IDs
+
+Mỗi workflow nên mang:
+- Request ID từ portal.
+- Operation ID từ provisioning.
+- Trace ID qua service calls.
+- Provider request ID.
+- Deployment/run ID.
+- Resource ID.
+- Incident ID.
+
+ID phải được truyền qua logs, events và support tickets theo quy ước. Không dùng token hoặc user secret làm correlation identifier.
+
+### 15.2. Distributed traces
+
+Trace có thể cho biết:
+- Portal API latency.
+- Orchestrator queue wait.
+- Policy evaluation time.
+- Provider API latency.
+- Network/binding step.
+- Readiness check.
+- Application startup/health.
+
+Một span lỗi là clue về boundary, nhưng cần kết hợp metrics/logs và contract semantics.
+
+### 15.3. Metrics theo layer
+
+| Layer | Useful signals |
+| --- | --- |
+| Portal | Request rate, 4xx/5xx, latency, login failures |
+| Workflow | Queue age, state duration, retry, stuck operations |
+| Capability | Success rate, provisioning time, readiness failures |
+| Integration | Provider error, throttling, timeout, schema failures |
+| Infrastructure | Node/network/storage/database health, capacity |
+| Identity/security | Auth failures, policy denies, token/cert expiry |
+| Application | Error rate, latency, saturation, business success |
+
+### 15.4. Alert phải chỉ ra action owner
+
+Một alert tốt có:
+- Service/capability ID.
+- Severity.
+- Impact signal.
+- Runbook.
+- Primary owner/on-call.
+- Relevant dashboard.
+- Correlation/resource IDs.
+- Escalation route.
+
+Alert “CPU high” không đủ nếu không nói workload/service nào và ai cần hành động.
+
+## 16. Ownership, triage và handoff
+
+### 16.1. Vai trò
+
+- **Reporter:** mô tả symptom, impact và cung cấp evidence an toàn.
+- **Intake owner:** tạo record, xác nhận nhận, phân loại sơ bộ và route.
+- **Primary resolver:** nhận trách nhiệm điều tra boundary đầu tiên.
+- **Component owner:** sửa component thuộc phạm vi.
+- **Incident commander:** điều phối nhiều team và communication.
+- **Service owner:** xác minh user journey và quyết định service restored.
+- **Problem owner:** theo dõi root-cause corrective actions.
+
+### 16.2. RACI tham chiếu
+
+| Hoạt động | Intake | Platform | Infrastructure | Application | Security |
+| --- | --- | --- | --- | --- | --- |
+| Create incident record | A/R | I | I | I | I |
+| Initial classification | R | C | C | C | C |
+| Portal/workflow triage | C | A/R | C | I | C |
+| Provider adapter triage | C | A/R hoặc R theo charter | R/C | I | C |
+| Cluster/network triage | C | C | A/R | C | C |
+| Application behavior triage | C | C | C | A/R | C |
+| Security incident command | I | R/C | R/C | R/C | A |
+| Cross-team coordination | R/C | R | R | R | C |
+| End-to-end restoration verification | C | R/C | R/C | A/R theo service | C |
+| Post-incident actions | C | A/R theo action | A/R theo action | A/R theo action | A/R theo action |
+
+RACI phải được điều chỉnh để mỗi quyết định có một accountable owner. Incident commander là vai trò điều phối, không thay thế component accountability.
+
+### 16.3. Handoff acceptance
+
+Handoff chỉ hoàn tất khi receiving team:
+- Xác nhận nhận ownership.
+- Có incident ID, severity và impact.
+- Có timeline, evidence và changes.
+- Biết action đã thử.
+- Biết workaround và residual risk.
+- Có next update deadline.
+
+Không chuyển ticket chỉ vì một team cho rằng lỗi “có vẻ” thuộc team khác.
+
+~~~mermaid
+sequenceDiagram
+    participant R as Reporter / intake
+    participant P as Primary resolver
+    participant I as Incident commander
+    participant S as Supporting owner
+    participant O as Service owner
+    R->>P: Incident ID, impact and evidence
+    P->>P: Confirm first failing boundary
+    alt Single boundary
+        P-->>R: Acknowledge ownership and next update
+    else Multiple boundaries or broad impact
+        P->>I: Request cross-team coordination
+        I->>S: Assign supporting investigation
+        S-->>I: Findings, mitigation and evidence
+        I->>O: Coordinate end-to-end restoration check
+        O-->>I: User journey verified
+        I-->>R: Status and next update / resolution
+    end
+~~~
+
+## 17. Shared incident và platform-induced application failure
+
+### 17.1. Platform có thể gây lỗi trong application
+
+Ví dụ:
+- Template sinh liveness probe sai khiến pod restart liên tục.
+- Deployment workflow truyền sai environment variable.
+- Secret binding cấp reference sai version.
+- Network policy update chặn traffic.
+- Runtime upgrade thay đổi behavior.
+- Provisioning tạo database tier không đủ capacity.
+- Policy engine áp nhầm namespace.
+
+Application là nơi symptom xuất hiện, nhưng cause có thể thuộc platform/infrastructure. App owner vẫn có vai trò bảo vệ người dùng và cung cấp evidence; platform/infrastructure owner sửa nguồn gây lỗi.
+
+### 17.2. Application có thể gây tải lên platform
+
+Ví dụ:
+- Retry storm làm provisioning API quá tải.
+- Một pipeline gửi hàng nghìn requests.
+- Application tạo quá nhiều resources.
+- Log volume làm telemetry backend quá tải.
+- Client polling quá nhanh.
+
+Có thể có trách nhiệm shared: app team sửa client behavior; platform team bổ sung rate limit, quota, backpressure và feedback.
+
+### 17.3. Một incident, nhiều component owners
+
+Đặt một incident commander, nhưng tạo actions theo layer:
+- Mitigate immediate user impact.
+- Fix platform/infrastructure boundary.
+- Fix application usage.
+- Add guardrails/observability.
+- Update contract/docs.
+- Verify no recurrence.
+
+Không gán blame cho team chỉ vì component của họ nằm trong trace path.
+
+## 18. Ví dụ thực tế: phân loại các tình huống thường gặp
+
+### 18.1. Portal không đăng nhập được
+
+Evidence:
+- Portal frontend trả 502.
+- Identity provider health bình thường.
+- Portal backend không kết nối được session store.
+
+Route:
+- Platform portal owner là primary resolver.
+- Infrastructure/session-store owner tham gia nếu backend dependency lỗi.
+- Identity team chỉ tham gia nếu token/issuer evidence chỉ ra auth issue.
+
+### 18.2. Provisioning database báo FAILED
+
+Evidence:
+- Workflow log cho thấy provider trả 429.
+- Provider request ID và quota response có.
+- Retry queue tăng.
+
+Route:
+- Database provisioning capability owner điều phối.
+- Cloud DB integration owner xử lý throttling/retry/backoff.
+- Provider/infrastructure owner kiểm tra quota và support case.
+- Developer không cần mở ticket riêng cho từng layer.
+
+### 18.3. Database tạo thành công nhưng application không kết nối
+
+Evidence cần phân biệt:
+- Binding endpoint đúng không?
+- DNS resolve được từ workload không?
+- Network flow có bị deny?
+- IAM principal có grant?
+- TLS certificate trust đúng?
+- Application dùng đúng port/database name không?
+
+Route:
+- Capability owner kiểm tra output/binding contract.
+- Network/identity owners xử lý nếu boundary tương ứng fail.
+- Application owner xử lý client/config nếu platform output đúng.
+- Incident commander điều phối nếu production impact rộng.
+
+### 18.4. Deployment thành công nhưng pod crash
+
+Evidence:
+- Image pull thành công.
+- Pod được schedule.
+- Container exit code 1.
+- Stack trace chỉ ra missing application config.
+
+Route: application owner. Nếu missing config do template hoặc binding contract không cung cấp field đã cam kết, platform owner tham gia.
+
+### 18.5. Pod pending do cluster capacity
+
+Evidence:
+- Scheduler events: insufficient CPU.
+- Node pool hết capacity.
+- Application request nằm trong quota đã công bố.
+
+Route: infrastructure/runtime owner. Nếu app request vượt quota hoặc sizing sai, application owner xử lý. Nếu platform hiển thị quota sai, capability owner tham gia.
+
+### 18.6. Policy từ chối tạo production resource
+
+Evidence:
+- Policy engine trả deny với rule ID.
+- Request thiếu owner hoặc data classification.
+
+Route: consumer/application owner bổ sung metadata nếu deny đúng. Nếu metadata có nhưng engine mapping sai, policy capability/security owner xử lý. Deny đúng không phải platform outage.
+
+### 18.7. Một webhook không kích hoạt pipeline
+
+Evidence:
+- Source control ghi delivery 200.
+- IDP webhook receiver không có event.
+- Gateway logs cho thấy TLS failure.
+
+Route: integration owner và network/certificate owner. CI pipeline owner chỉ tham gia nếu event đã tới nhưng pipeline không chạy.
+
+## 19. Runbook định tuyến lỗi
+
+### 19.1. Intake checklist
+
+1. Tạo incident/ticket ID.
+2. Ghi service/capability/resource ID.
+3. Ghi environment, region và thời điểm.
+4. Xác định user/business impact.
+5. Thu operation/request/trace IDs.
+6. Hỏi recent changes.
+7. Kiểm tra security/data risk.
+8. Gán severity sơ bộ.
+9. Tra owner và support tier trong catalog.
+10. Route tới primary resolver.
+11. Đặt next update time.
+12. Giữ ticket nếu chưa có owner nhận.
+
+### 19.2. Resolver checklist
+
+- Boundary nào được kiểm tra?
+- Contract nào không đạt?
+- Evidence confirmed là gì?
+- Hypothesis nào chưa xác nhận?
+- Recent changes liên quan?
+- Có consumer khác bị ảnh hưởng?
+- Có workaround an toàn?
+- Cần owner nào tham gia?
+- Cần rollback/forward fix?
+- Điều kiện để verify restoration?
+
+### 19.3. Runbook template
+
+~~~text
+Incident ID:
+Service / capability:
+Primary owner:
+Environment / region:
+Severity:
+User/business impact:
+Symptom:
+First failing boundary:
+Evidence:
 Recent changes:
-Evidence collected:
-Workaround attempted:
-Security or data impact suspected:
-Current owner / next action:
-```
+Confirmed facts:
+Open hypotheses:
+Mitigation:
+Supporting owners:
+Next action and owner:
+Next update time:
+Restoration verification:
+Follow-up actions:
+~~~
 
-Không yêu cầu mọi trường phải có ngay khi mở incident. Nếu người báo chỉ biết triệu chứng, người trực có thể bổ sung qua telemetry. Trường thông tin nhạy cảm cần được loại bỏ hoặc che trước khi đưa vào ticket.
+### 19.4. Không thực hiện hành động phá hoại chỉ để phân loại
 
-## 23. Ví dụ: tạo service thất bại do platform workflow
+Không drop resource, revoke credential, purge queue, restart shared cluster hoặc disable policy trong production chỉ để xem lỗi có hết không. Dùng read-only diagnostics, policy simulation, staging, canary hoặc change process đã phê duyệt.
 
-Một developer tạo service từ template chuẩn. Portal trả `202 Accepted`, nhưng operation ở trạng thái `Running` trong 15 phút rồi thất bại. Nhiều service khác cũng có queue age tăng trong cùng thời điểm.
+## 20. Escalation khi chưa xác định được owner
 
-Người trực tra `operationId`, thấy request đã qua validation và repository creation, nhưng không có worker bắt đầu bước provisioning. Queue dashboard cho thấy consumer lag tăng, worker pool đã chạm max replica và database connection pool gần đầy. Các request từ nhiều team đều bị ảnh hưởng.
+Nếu catalog thiếu owner hoặc evidence chưa đủ:
+- Intake/service desk giữ incident.
+- Platform service owner chỉ định interim coordinator.
+- Tra dependency graph và ownership registry.
+- Gọi các resolver theo symptom/evidence.
+- Nếu impact lớn, chỉ định incident commander.
+- Escalate tới engineering manager/domain owner.
+- Cập nhật registry sau khi xác định boundary.
 
-Đây là dấu hiệu của lỗi platform execution/capacity. Platform owner kiểm tra worker deployment và database connection, giảm batch concurrency để ổn định state store, sau đó scale capacity theo giới hạn downstream. Incident coordinator cập nhật các team bị ảnh hưởng. Khi backlog giảm, nhóm chạy lại journey synthetic và xác nhận operation mới hoàn tất. Các operation cũ được reconcile để tránh tạo tài nguyên trùng.
+Không đóng incident với lý do “wrong team” trước khi receiving team chấp nhận.
 
-Service team không cần sửa application code trong trường hợp này. Nếu sau khi platform phục hồi, một service vẫn lỗi ở bước cấu hình riêng, incident đó có thể được tách thành defect thuộc application owner.
+## 21. Anti-patterns trong phân loại và routing
 
-## 24. Ví dụ: deployment thành công nhưng ứng dụng trả lỗi
+| Anti-pattern | Hậu quả | Cách khắc phục |
+| --- | --- | --- |
+| Lỗi xuất hiện qua portal thì luôn là platform | Misroute application/provider issues | Route theo failing contract |
+| Lỗi runtime thì luôn là application | Bỏ sót cluster/network/template cause | Kiểm tra pod, node, config provenance |
+| HTTP 500 là đủ để route | Không biết layer và retryability | Error taxonomy + correlation |
+| Developer phải tự tìm team | Tăng toil và delay | Catalog-driven routing |
+| Chuyển ticket ngay khi nghi ngờ | Ticket ping-pong | Intake giữ ownership tới accepted handoff |
+| Symptom bị coi là root cause | Fix sai layer | Tách symptom/trigger/contributing/root cause |
+| Không có operation ID | Không trace workflow | Correlation xuyên boundary |
+| Chỉ đọc app logs | Bỏ sót provider/network/policy | Multi-layer evidence |
+| Provider 429 bị retry liên tục | Amplify outage | Backoff, quota và circuit breaker |
+| Policy deny bị coi là incident | Bypass guardrails | Phân biệt deny đúng và evaluation bug |
+| Platform-induced app failure bị đổ cho app | Không sửa nguồn lỗi | Trace config/template provenance |
+| App retry storm bị coi là platform outage | Không xử lý consumer behavior | Shared remediation |
+| Không có incident commander | Nhiều team triage rời rạc | Chỉ định command khi multi-layer |
+| Đóng incident khi pod healthy | Business journey vẫn lỗi | End-to-end verification |
+| Alert không có owner/runbook | Page không hành động được | Alert ownership metadata |
+| Không liên kết change history | Mất clue quan trọng | Change correlation |
+| Không bảo vệ sensitive evidence | Secret/data exposure | Sanitization và restricted channel |
+| Một incident bị tách thành nhiều ticket không liên kết | Mất impact picture | Canonical incident và child links |
+| Metrics chỉ đo MTTR | Bỏ qua routing và recurrence | Đo assign time, misroute, reopen |
+| Không cập nhật catalog sau incident | Lặp lại misrouting | Ownership/contract corrective action |
 
-Một service owner triển khai release mới. IDP xác nhận artifact digest đúng, deployment controller đã rollout đủ replica và health gate hạ tầng đạt. Tuy nhiên, người dùng cuối nhận HTTP 500 khi gọi một API nghiệp vụ.
+## 22. Metrics đánh giá chất lượng routing
 
-Telemetry cho thấy pod sẵn sàng, CPU/memory trong giới hạn, platform API và cluster health bình thường. Application trace cho thấy exception trong business handler sau khi schema migration không tương thích. Chỉ service này bị ảnh hưởng và lỗi bắt đầu ngay sau release.
+### 22.1. Routing accuracy
 
-Đây là lỗi ứng dụng. Application owner kiểm tra migration, thực hiện rollback hoặc forward-fix theo runbook và xác minh business transaction. Platform team hỗ trợ cung cấp deployment timeline, runtime events và trace correlation nếu cần. Không nên chuyển incident sang platform chỉ vì deployment được thực hiện qua IDP.
+- First assignment accuracy.
+- Misrouted ticket rate.
+- Reassignment count.
+- Time to identify primary owner.
+- Time to accepted handoff.
+- Percentage incidents with owner at creation.
+- Percentage alerts with runbook/owner.
 
-## 25. Ví dụ: shared dependency gây lỗi chéo nhiều service
+### 22.2. Incident effectiveness
 
-Nhiều workload không thể lấy credential từ secret manager. Portal và workflow engine vẫn khỏe; request đã được authorize nhưng adapter nhận timeout khi gọi secret manager endpoint. Các service ở nhiều team và region cùng bị ảnh hưởng.
+- Time to acknowledge.
+- Time to triage.
+- Time to mitigation.
+- Time to restore end-to-end journey.
+- Reopen/recurrence rate.
+- Cross-team incident duration.
+- Provider-dependent waiting time.
+- Post-incident action completion.
 
-Incident coordinator mở incident liên chức năng. Secret manager owner kiểm tra availability và network; platform integration owner kiểm tra adapter, connection pool, retry và circuit breaker; application teams xác minh workload identity và scope không có thay đổi riêng. Nếu secret manager là nguồn có thẩm quyền và đang outage, nhóm nền tảng thông báo rõ capability bị ảnh hưởng, áp dụng retry/backpressure và theo dõi recovery. Sau khi provider phục hồi, các operation pending được xử lý idempotent và credential issuance được xác minh.
+### 22.3. Developer experience
 
-Incident có thể có primary owner là shared-service owner, nhưng IDP integration owner vẫn chịu trách nhiệm khôi phục contract đầu-cuối và xác nhận developer journey hoạt động lại.
+- Number of contacts required per incident.
+- Time spent collecting repeated evidence.
+- Developer effort score.
+- Support satisfaction.
+- Percentage incidents with useful status updates.
+- Self-service diagnostics success.
+- Time from report to actionable next step.
 
-## 26. Xử lý incident khi chưa xác định được owner
+### 22.4. Platform/infrastructure/application quality
 
-Đôi khi telemetry thiếu, catalog chưa cập nhật hoặc lỗi nằm ở ranh giới giữa nhiều hệ thống. Không nên để incident đứng yên vì chưa thể gán đúng nhóm.
+- Platform workflow failure rate.
+- Infrastructure SLO impact.
+- Application SLO impact.
+- Integration error/timeout rate.
+- Policy false-positive/false-negative rate.
+- Config drift incidents.
+- Shared dependency incident count.
+- Change-related incidents.
 
-Quy trình khi owner chưa rõ:
+### 22.5. Không tối ưu routing accuracy đơn độc
 
-1. Gán tạm cho incident coordinator hoặc nhóm vận hành đầu mối đã công bố.
-2. Ghi symptom, scope, thời gian và bằng chứng hiện có.
-3. Chạy các kiểm tra read-only để khoanh vùng; tránh thay đổi production khi chưa hiểu tác động.
-4. Mời owner của các dependency có khả năng liên quan cùng tham gia.
-5. Chỉ định một người cập nhật timeline và thông tin người dùng.
-6. Khi có bằng chứng, gán primary owner và giữ các nhóm khác ở vai trò hỗ trợ.
-7. Sau incident, cập nhật ownership map hoặc telemetry nếu việc thiếu owner gây chậm xử lý.
+Một ticket có thể được route đúng ngay lần đầu nhưng mất nhiều giờ để restore. Cần nối routing metrics với impact, mitigation, recovery và recurrence.
 
-Nếu incident có nguy cơ bảo mật hoặc mất dữ liệu, chuyển ngay theo security/data incident path ngay cả khi root cause chưa rõ.
+## 23. Case study: production deployment fail sau platform template update
 
-## 27. Escalation và chuyển cấp hỗ trợ
+**Bối cảnh giả định:** Công ty Bình Minh có 28 application teams sử dụng IDP. Platform team vừa phát hành template version 4.2. Sau deployment, 6 services không nhận traffic; pods vẫn Running nhưng readiness probe fail.
 
-Escalation cần dựa trên tác động, thời gian chưa khôi phục, thiếu năng lực xử lý hoặc rủi ro vượt quyền của nhóm hiện tại.
+Evidence:
+- Cluster/node health bình thường.
+- Image digest và application code không đổi.
+- 6 services dùng template v4.2.
+- Readiness path trong generated manifest đổi từ /healthz sang /ready.
+- Một số app chỉ expose /healthz.
+- Rollout bắt đầu ngay sau template release.
 
-Các điều kiện thường gặp:
+### 23.1. Phân loại ban đầu
 
-- Blast radius mở rộng sang nhiều team, region hoặc production-critical service.
-- Journey SLO bị vi phạm hoặc có nguy cơ cạn error budget nhanh.
-- Có dấu hiệu credential exposure, authorization bypass hoặc data loss.
-- Owner không phản hồi trong thời gian quy định.
-- Cần thay đổi policy, quota hoặc resource có quyền đặc biệt.
-- Dependency provider outage cần liên hệ support/escalation contract.
-- Mitigation hiện tại làm tăng rủi ro hoặc không có rollback rõ ràng.
+Symptom là application readiness failure. Nhưng bằng chứng cho thấy config được template sinh ra đã thay đổi. Đây là platform/template regression gây application impact.
 
-Escalation path nên chỉ rõ primary/backup on-call, incident commander, security contact, provider support contact và người có quyền phê duyệt hành động khẩn cấp. Thông tin liên hệ cần được lưu ở nơi có thể truy cập khi IDP chính bị gián đoạn.
+### 23.2. Routing
 
-## 28. Xác minh phục hồi bằng journey, không chỉ bằng component health
+- Platform template owner: primary resolver và rollback template.
+- Application owners: xác nhận health endpoint thực tế và validate service.
+- Runtime/infrastructure: kiểm tra readiness probe behavior và ingress nếu cần.
+- Incident commander: điều phối vì 6 production services bị ảnh hưởng.
 
-Sau mitigation, component có thể chuyển sang trạng thái healthy nhưng người dùng vẫn chưa hoàn thành được công việc. Cần chạy kiểm tra đầu-cuối phù hợp với phạm vi incident.
+### 23.3. Mitigation
 
-Ví dụ:
+1. Xác nhận affected template version và rollout window.
+2. Stop further rollout.
+3. Revert template default hoặc publish compatible patch.
+4. Rollout lại manifests đã được review.
+5. Verify readiness và traffic cho từng service.
+6. Kiểm tra không có application-specific config khác bị thay đổi.
+7. Thông báo impacted teams và next update.
 
-- Sau lỗi login: xác minh user test hoàn tất SSO và nhận đúng quyền.
-- Sau lỗi catalog: tìm và mở được service metadata hợp lệ.
-- Sau lỗi provisioning: tạo một resource sandbox và xác nhận ready.
-- Sau lỗi deploy: triển khai artifact thử nghiệm và xác minh đúng digest cùng health gate.
-- Sau lỗi secret integration: workload test lấy được credential đúng scope mà không lộ giá trị.
-- Sau lỗi cleanup: xác minh tài nguyên test đã bị xóa hoặc được retain có chủ đích.
+### 23.4. Corrective actions
 
-Kiểm tra nên dùng account/resource test và không tạo side effect production ngoài kế hoạch. Khi có nhiều tenant/region, chọn sample đại diện theo blast radius. Chỉ đóng incident khi outcome được xác minh và trạng thái người dùng được cập nhật.
+- Contract test template với representative application profiles.
+- Versioned template release và canary adoption.
+- Breaking-change/deprecation notice.
+- Generated config provenance trong catalog.
+- Readiness validation trước khi báo deploy complete.
+- Ownership và support route trên template entry.
 
-## 29. Post-incident review và cải thiện định tuyến
+Không kết luận application team gây lỗi chỉ vì pod readiness là symptom ở runtime.
 
-Sau incident đáng kể, cần xem lại không chỉ root cause mà cả thời gian định tuyến và chất lượng phối hợp.
+## 24. Bài tập thực hành: phân loại và định tuyến incident
 
-Các câu hỏi:
+**Bối cảnh giả định:** IDP có portal, provisioning workflow, Kubernetes deployment, cloud database, secrets manager, network và observability. Trong một buổi release xảy ra các báo cáo:
 
-- Người báo có xác định được journey và service ID không?
-- Incident được gán đúng owner ở lần đầu hay phải chuyển nhiều lần?
-- Bằng chứng cần thiết có sẵn trong trace, log và catalog không?
-- Ownership map và support catalog có chính xác không?
-- Runbook có hướng dẫn đúng thứ tự và điều kiện an toàn không?
-- Platform/application/shared-service boundary có được hiểu thống nhất không?
-- Workaround có giảm tác động mà không tạo rủi ro mới không?
-- SLI/SLO có phản ánh trải nghiệm người dùng và phát hiện sự cố đủ sớm không?
-- Có action item cho instrumentation, contract, template hoặc training không?
+1. Portal trả 502 cho mọi developer.
+2. Một provisioning operation ở trạng thái RUNNING hơn 40 phút.
+3. Provider API trả 429.
+4. Một service deploy thành công nhưng pod crash do missing environment variable.
+5. Một service khác không schedule được vì insufficient CPU.
+6. Một workload nhận 403 khi đọc secret.
+7. Policy engine deny một request production vì thiếu data classification.
+8. Một webhook đã được source control gửi nhưng IDP không nhận.
+9. Một app trả 500 do schema migration sai.
+10. Shared database cluster có failover và nhiều applications tăng latency.
 
-Review nên tập trung vào hệ thống và quy trình, không đổ lỗi cá nhân. Action item cần owner, due date và cách xác minh hoàn tất.
+### 24.1. Nhiệm vụ
 
-## 30. Đo chất lượng hỗ trợ và hiệu quả định tuyến
+1. Gán layer/category cho từng symptom.
+2. Xác định primary resolver và supporting owners.
+3. Chọn evidence cần thu trước khi route.
+4. Phân biệt lỗi do request/consumer với lỗi platform/backend.
+5. Xác định incident nào cần incident commander.
+6. Viết status update đầu tiên cho incident ảnh hưởng nhiều services.
+7. Đề xuất error codes và retryability cho từng loại.
+8. Xây runbook intake và handoff.
+9. Chọn end-to-end verification cho từng incident.
+10. Đề xuất 8 routing metrics.
+11. Viết post-incident actions để giảm misrouting và recurrence.
 
-Một số chỉ số có thể cho biết operating model có đưa incident đến đúng nơi và khôi phục kịp thời không:
+### 24.2. Gợi ý hướng giải
 
-- Time to acknowledge: thời gian từ khi mở incident đến khi có người nhận.
-- Time to route: thời gian từ tiếp nhận đến khi xác định owner chính.
-- First assignment accuracy: tỷ lệ incident được định tuyến đúng ở lần đầu.
-- Handoff count: số lần chuyển nhóm trước khi có owner xử lý.
-- Time to mitigate và time to restore journey.
-- Tỷ lệ incident thiếu service ID, operation ID hoặc trace correlation.
-- Tỷ lệ component có owner, runbook và on-call rõ ràng.
-- Tỷ lệ incident có post-incident action được hoàn tất.
-- Số lỗi lặp lại do contract hoặc ownership không rõ.
+| # | Primary route | Evidence then chốt |
+| --- | --- | --- |
+| 1 | Platform portal | Gateway/backend logs, identity health |
+| 2 | Provisioning capability | Operation state, worker queue, last step |
+| 3 | Cloud integration/provider | Provider request ID, quota, retry |
+| 4 | Application, trừ khi template/binding sinh thiếu biến | Manifest provenance, app logs |
+| 5 | Infrastructure/runtime hoặc app sizing | Scheduler events, node capacity, quota |
+| 6 | Identity/secrets hoặc consumer config | Principal, secret policy, audit |
+| 7 | Consumer owner nếu deny đúng; policy owner nếu evaluation sai | Rule ID, request metadata |
+| 8 | Integration/network/certificate | Webhook delivery, gateway/TLS logs |
+| 9 | Application/data owner | Migration logs, schema diff, invariants |
+| 10 | Infrastructure/database owner; incident commander | Failover events, DB/network metrics, app SLO |
 
-Không nên tối ưu first assignment accuracy bằng cách giữ incident ở một nhóm không có khả năng sửa. Chỉ số cần kết hợp với time to restore, chất lượng điều tra và phản hồi của người dùng. Handoff count thấp cũng không tốt nếu incident bị giữ sai owner quá lâu.
+Không nhất thiết mỗi symptom là một incident riêng. Nếu cùng root cause hoặc shared failure domain, tạo một canonical incident và liên kết các affected services.
 
-## 31. Mẫu rà soát operating model và support routing
+## 25. Checklist định tuyến lỗi platform và application
 
-Trước khi công bố quy trình hỗ trợ cho một capability của IDP, nhóm nền tảng có thể rà soát:
+| Câu hỏi | Evidence cần có |
+| --- | --- |
+| Service/user journey nào bị ảnh hưởng? | Service ID, environment, impact |
+| Symptom và thời điểm bắt đầu? | Timestamp/timezone |
+| Operation/request/trace ID có chưa? | Correlation IDs |
+| Boundary nào fail đầu tiên? | Trace, logs, state transitions |
+| Portal/control plane có healthy? | Portal/API/workflow SLI |
+| Provider/integration có lỗi? | Provider request ID, API response |
+| Infrastructure/runtime có healthy? | Cluster/network/storage events |
+| Application code/config có thay đổi? | Commit, image digest, config version |
+| Template/config provenance rõ? | Template version, generated manifest |
+| Identity/authz/policy có liên quan? | Principal, audit, rule ID |
+| Có data/security risk? | Safe evidence, restricted route |
+| Recent change nào tương quan? | Deployment/change/provider timeline |
+| Error code có stable category? | API error contract |
+| Primary owner và support route rõ? | Catalog/ownership registry |
+| Severity/coverage được xác nhận? | Impact/urgency/tier |
+| Incident commander cần thiết? | Multi-layer/broad impact |
+| Handoff được receiving team chấp nhận? | Incident timeline/ack |
+| Workaround an toàn? | Runbook/change approval |
+| User journey đã phục hồi? | End-to-end smoke/SLI |
+| Root cause và contributing factors được tách? | Post-incident review |
+| Corrective actions có owner/deadline? | Action tracker |
+| Catalog/runbook/error taxonomy cần cập nhật? | Ownership/contract changes |
+| Developer đã nhận status update? | Communication record |
 
-| Thành phần | Câu hỏi cần xác định |
-|---|---|
-| Service boundary | Thành phần, contract và dữ liệu nào thuộc platform, application hoặc shared service? |
-| Ownership | Mỗi component có owner, backup owner và on-call không? |
-| Support catalog | Có mô tả, dependency, tier, runbook và escalation path không? |
-| Journey | Các hành trình quan trọng và điều kiện hoàn tất được định nghĩa thế nào? |
-| Intake | Incident cần request ID, service ID, environment và impact nào? |
-| Evidence | Trace, logs, metrics, policy decision và change history có liên kết không? |
-| Blast radius | Có thể xác định một user, một service hay nhiều tenant bị ảnh hưởng không? |
-| Classification | Có tiêu chí phân biệt platform, application, provider và shared dependency không? |
-| Severity | Tác động và thời gian phản hồi theo SEV được định nghĩa ra sao? |
-| Routing | Ai là primary owner, incident coordinator và nhóm cần tham vấn? |
-| Escalation | Khi nào gọi on-call, security hoặc provider support? |
-| Runbook | Có precondition, bước read-only, mitigation, rollback và verification không? |
-| Recovery | Journey đầu-cuối nào xác nhận người dùng đã phục hồi? |
-| Review | Handoff, time to route và action item được xem xét thế nào? |
+## 26. Ghi nhớ
 
-Tách lỗi nền tảng khỏi lỗi ứng dụng để định tuyến hỗ trợ đúng nơi giúp IDP vận hành như một sản phẩm có ranh giới và cam kết rõ ràng. Khi ownership map, contract, telemetry, severity và runbook được kết nối, nhóm tiếp nhận có thể khoanh vùng bằng chứng, đưa incident đến đúng owner và giữ trách nhiệm điều phối đến khi hành trình người dùng được phục hồi. Điều này giảm thời gian chuyển ticket, tránh đổ lỗi giữa các nhóm và giúp những cải tiến sau incident tập trung vào đúng thành phần hoặc quy trình cần thay đổi.
+- **Định tuyến theo boundary và contract bị lỗi, không theo nơi developer nhìn thấy symptom.**
+- Platform lỗi khi portal, catalog, template, orchestration hoặc capability không thực hiện đúng contract.
+- Application lỗi khi code, configuration, schema, dependency usage hoặc business behavior của workload sai.
+- Infrastructure/provider, integration, identity/security và data là các boundary riêng; cần route theo evidence và ownership.
+- Một lỗi platform có thể biểu hiện thành application failure; một application có thể gây tải ngược lên platform. Giữ nhiều owners khi có nhiều layer liên quan.
+- Phân biệt symptom, trigger, contributing factor, root cause, detection gap và recovery gap.
+- Thu thập operation/resource/request IDs, timestamps, traces, logs, metrics, provider events và recent changes trước khi kết luận.
+- Error taxonomy cần category, stable code, retryability, correlation ID và remediation hint; không lộ secret/stack trace.
+- Intake owner giữ ticket tới khi resolver nhận handoff. Multi-layer/broad incident cần incident commander.
+- Khôi phục phải được xác minh bằng developer/user journey end-to-end, không chỉ bằng health của một component.
+- Đo first assignment accuracy, misroute, time to owner, handoff delay, restoration, recurrence và developer effort.
+- Incident review phải cập nhật service catalog, contracts, templates, runbooks và alert ownership để giảm lỗi lặp lại.
+
+**Câu hỏi tự kiểm tra:** Một application bắt đầu trả 503 ngay sau khi platform template được nâng version. Pod vẫn Running, cluster healthy, database reachable, nhưng readiness probe path trong manifest đã đổi. Bạn sẽ thu thập evidence nào, route incident cho ai, ai giữ incident ownership và xác minh khôi phục ở cấp nào?

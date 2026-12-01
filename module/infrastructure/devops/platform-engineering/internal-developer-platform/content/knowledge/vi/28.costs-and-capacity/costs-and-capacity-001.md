@@ -1,690 +1,1172 @@
 # Liên kết chi phí hạ tầng với dịch vụ, môi trường và chủ sở hữu
 
-## Chi phí chỉ hữu ích khi biết dịch vụ nào tạo ra và ai chịu trách nhiệm
+Một tổ chức nhận hóa đơn cloud hàng tháng với tổng chi phí tăng 28%. Dashboard cho thấy compute, database, storage và network đều tăng, nhưng không trả lời được câu hỏi quan trọng: service nào tạo ra mức tăng, team nào chịu trách nhiệm, môi trường nào đang tiêu tốn tiền và đâu là phần chi phí dùng chung? Một database cluster phục vụ nhiều service, Kubernetes cluster chứa workloads của nhiều team, còn log platform và NAT gateway được cả tổ chức sử dụng. Nếu chỉ nhìn theo cloud account hoặc resource type, kỹ sư và quản lý không biết nên tối ưu ở đâu.
 
-Internal Developer Platform (IDP) giúp nhiều nhóm tự tạo service, workspace, database, queue, storage, pipeline và môi trường triển khai. Khi số lượng workload tăng, hóa đơn cloud hoặc Kubernetes thường chỉ cho biết chi phí theo account, project, cluster hay loại tài nguyên. Các con số đó chưa trả lời được câu hỏi mà product owner và engineering manager cần: dịch vụ nào đang tiêu thụ chi phí, chi phí thuộc môi trường nào, nhóm nào chịu trách nhiệm và đơn vị nghiệp vụ nhận được giá trị gì?
+Đây là bài toán **cost attribution**: liên kết khoản chi phí hạ tầng với service, environment, team và owner có trách nhiệm. Trong một Internal Developer Platform (IDP), cost attribution cần xuất hiện xuyên suốt từ lúc developer chọn template, tạo môi trường, cấp tài nguyên, deploy và vận hành, cho tới lúc xem usage, nhận cảnh báo và kết thúc môi trường.
 
-Liên kết chi phí hạ tầng (infrastructure cost attribution) là quá trình gắn chi phí phát sinh với service, environment, tenant, product và owner theo quy tắc nhất quán. Kết quả giúp Platform và các nhóm phát triển hiểu mức tiêu thụ, lập ngân sách, phát hiện lãng phí, dự báo capacity và lựa chọn cách tối ưu phù hợp.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP được thiết kế như **một sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các golden paths. Service catalog, software templates, self-service API, guardrails, vận hành nền tảng và đo trải nghiệm developer phải kết nối với FinOps để trả lời: **chi phí này thuộc service nào, environment nào, team nào và ai chịu trách nhiệm hành động?**
 
-Một hóa đơn được phân bổ sai có thể dẫn tới quyết định sai. Nếu toàn bộ chi phí cluster dùng chung bị tính cho một team, team đó có thể thu hẹp workload cần thiết. Nếu chi phí không có owner, tài nguyên bị bỏ quên có thể tồn tại lâu dài. Nếu môi trường preview không được gắn nhãn và tự động hết hạn, chi phí thử nghiệm có thể tăng mà không ai nhận ra.
+Nguyên tắc cốt lõi:
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, service catalog cung cấp service identity và ownership; resource inventory cho biết tài nguyên thực tế; cloud billing và Kubernetes usage cung cấp dữ liệu tiêu thụ; cost allocation engine áp dụng quy tắc phân bổ; Portal hiển thị showback hoặc chargeback. Các hệ thống cần dùng chung định danh và mốc thời gian để tạo ra số liệu có thể đối chiếu.
+> **Mỗi khoản chi phí cần có một đường truy nguyên tới resource, service hoặc nhóm tiêu thụ, môi trường, owner và quy tắc phân bổ. Phần chưa thể xác định phải được hiển thị là unallocated/shared với lý do và kế hoạch xử lý, không được âm thầm chia tùy ý.**
 
-Một mô hình cost attribution cần trả lời:
+## 1. Vì sao cần liên kết chi phí với service và owner?
 
-- Chi phí nào có thể gắn trực tiếp với service và chi phí nào phải phân bổ?
-- Service chạy trong nhiều environment được tách chi phí ra sao?
-- Resource dùng chung được chia theo usage, capacity hay quy tắc cố định?
-- Ai là owner của service, tenant, product và cost center?
-- Chi phí được tính theo giá niêm yết, giá thực trả hay giá sau discount/commitment?
-- Làm thế nào xử lý tài nguyên thiếu metadata, shared cost và idle capacity?
-- Số liệu có thể đối chiếu với hóa đơn gốc và được truy vết về nguồn không?
+Cloud billing thường tổ chức theo account, subscription, project, region, SKU, resource ID và usage type. Cách nhóm này hữu ích cho kế toán và nhà cung cấp, nhưng chưa đủ để một team quyết định tối ưu ứng dụng.
 
-## Phân biệt cost attribution, showback và chargeback
+Developer thường nghĩ theo:
 
-Ba khái niệm thường được sử dụng cùng nhau nhưng có mục đích khác nhau:
+- **Service:** orders-api, checkout-worker, customer-profile.
+- **Environment:** development, preview, integration, staging, production.
+- **Owner:** team-checkout hoặc team-customer-platform.
+- **Workload:** API, worker, database, scheduled job, batch.
+- **Mục đích:** review PR, kiểm thử migration, load test, release candidate.
 
-| Khái niệm | Ý nghĩa | Kết quả |
-|---|---|---|
-| Cost attribution | Xác định chi phí phát sinh liên quan tới service, environment, tenant hoặc owner nào | Dữ liệu chi phí đã được gắn chiều phân tích |
-| Showback | Hiển thị chi phí cho nhóm sử dụng để họ hiểu và quản lý tiêu thụ | Báo cáo minh bạch, không nhất thiết chuyển ngân sách |
-| Chargeback | Phân bổ chi phí vào ngân sách, cost center hoặc đơn vị tài chính chịu trách nhiệm | Số liệu phục vụ hạch toán nội bộ |
+Finance thường cần:
 
-Cost attribution là nền tảng dữ liệu. Showback và chargeback là cách tổ chức sử dụng dữ liệu đó. Một tổ chức có thể bắt đầu bằng showback để cải thiện chất lượng metadata và thói quen theo dõi trước khi áp dụng chargeback.
+- Cost center, legal entity, project code và budget owner.
+- Currency, billing period, invoice, tax và credits.
+- Actual, committed spend, forecast và variance.
+- Chargeback/showback và quy tắc phân bổ.
 
-### Không đồng nhất owner kỹ thuật với cost owner
+FinOps kết nối hai góc nhìn để tổ chức có thể:
 
-Service owner chịu trách nhiệm về độ tin cậy, thay đổi và vận hành service. Cost owner chịu trách nhiệm về ngân sách hoặc phân bổ chi phí. Hai vai trò có thể cùng thuộc một team nhưng không phải lúc nào cũng vậy.
+1. Xác định service/team tạo ra chi phí và mức thay đổi theo thời gian.
+2. So sánh chi phí giữa preview, staging và production.
+3. Phát hiện resource không có owner hoặc không gắn được với workload.
+4. Phân bổ shared platform costs minh bạch.
+5. Đánh giá unit economics và hiệu quả tối ưu.
+6. Đặt budget/quota theo service hoặc team có trách nhiệm.
+7. Đưa cost signals vào quyết định template, capacity và architecture.
 
-Ví dụ, team-orders sở hữu orders-api, product-commerce chịu ngân sách sản phẩm, còn Platform chịu chi phí cluster và observability dùng chung. Cost report cần thể hiện rõ các vai trò này thay vì gán mọi khoản cho một owner duy nhất.
+**Tổng chi phí cloud giảm không tự động có nghĩa sản phẩm hiệu quả hơn.** Một tối ưu có thể giảm compute nhưng tăng network egress, latency hoặc toil của developer. Cost attribution cần đi cùng reliability, performance, security và developer experience.
 
-Các thuộc tính nên được phân biệt:
+## 2. Phân biệt cost allocation, attribution, showback và chargeback
 
-- Service ID: định danh dịch vụ.
-- Environment: development, test, staging, production hoặc preview.
-- Tenant ID: phạm vi quản lý và chính sách tenancy.
-- Product ID: sản phẩm hoặc miền nghiệp vụ.
-- Owner team ID: nhóm chịu trách nhiệm kỹ thuật.
-- Cost center hoặc budget owner: đơn vị tài chính chịu trách nhiệm.
-- Resource ID: tài nguyên thực tế phát sinh chi phí.
+Các khái niệm liên quan nhưng không giống nhau:
 
-### Chi phí không đồng nghĩa với usage
+| Khái niệm | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| **Cost attribution** | Gắn chi phí với đối tượng tiêu thụ/owner dựa trên evidence. | Resource DB thuộc orders-api, staging, team-checkout. |
+| **Cost allocation** | Phân chia khoản chi phí giữa nhiều đối tượng theo một quy tắc. | Chi phí cluster chia theo CPU/memory usage của workloads. |
+| **Showback** | Hiển thị chi phí cho team để họ hiểu và tối ưu. | Dashboard team-checkout xem chi phí preview và production. |
+| **Chargeback** | Ghi nhận hoặc tính chi phí vào cost center/budget của đơn vị. | Chi phí service được hạch toán cho cost center checkout. |
+| **Unit economics** | Đo chi phí trên một đơn vị đầu ra/nghiệp vụ. | USD trên 1.000 đơn hàng hoặc một lần build. |
+| **FinOps** | Hoạt động phối hợp giữa engineering, finance và business để tạo giá trị từ cloud spend. | Forecast, tối ưu, governance và đo kết quả. |
 
-Usage mô tả mức tiêu thụ như vCPU-hour, GB-month, request hoặc network bytes. Cost là giá trị tiền tệ sau khi áp dụng đơn giá, discount, commitment, credit, thuế hoặc quy tắc phân bổ.
+Attribution trả lời **chi phí liên quan tới ai/cái gì**. Allocation xử lý phần không thể gắn trực tiếp. Showback/chargeback là cách trình bày hoặc ghi nhận kết quả cho tổ chức.
 
-Một service có usage cao chưa chắc có cost cao nếu dùng loại tài nguyên rẻ hoặc được hưởng commitment discount. Một service có usage thấp có thể vẫn có cost đáng kể do database provisioned, load balancer, IP, license hoặc minimum capacity.
+Một khoản chi phí có thể được attribution chính xác tới shared platform nhưng allocation xuống service consumers chỉ là ước tính. Dashboard nên thể hiện nguồn và độ tin cậy thay vì biến một phép chia ước lượng thành con số có vẻ tuyệt đối.
 
-Vì vậy, nên lưu cả usage và cost, cùng đơn vị đo, giá áp dụng và nguồn dữ liệu.
+## 3. Mô hình quan hệ: resource → environment → service → team → cost center
 
-## Xây dựng mô hình định danh chi phí
+Một mô hình đơn giản:
 
-### Dùng service catalog làm nguồn ownership
-
-Service catalog cần có định danh ổn định và metadata đủ để liên kết với resource inventory:
-
-- Service ID không phụ thuộc tên hiển thị.
-- Owner team và owner contact.
-- Product, system và tenant.
-- Lifecycle: active, experimental, retiring hoặc archived.
-- Environment được hỗ trợ.
-- Cost center hoặc budget owner.
-- Criticality và data classification nếu cần áp dụng policy chi phí.
-
-Tên service có thể đổi; service ID nên ổn định để lịch sử chi phí không bị chia thành nhiều service giả. Nếu service được chuyển owner, cần giữ lịch sử hiệu lực theo thời gian để báo cáo tháng trước vẫn thuộc owner tại thời điểm phát sinh.
-
-### Chuẩn hóa resource metadata
-
-Resource được tạo qua IDP nên nhận metadata từ service catalog hoặc provisioning context. Một tập thuộc tính tham khảo:
-
-| Thuộc tính | Mục đích |
-|---|---|
-| service_id | Liên kết resource với service |
-| environment | Tách chi phí theo môi trường |
-| tenant_id | Xác định phạm vi tenant |
-| product_id | Tổng hợp theo sản phẩm |
-| owner_team_id | Định tuyến trách nhiệm kỹ thuật |
-| cost_center | Phân bổ tài chính |
-| managed_by | Xác định Platform, team hay controller quản lý |
-| resource_kind | Phân loại database, compute, storage, network |
-| lifecycle | Phân biệt tài nguyên lâu dài và tạm thời |
-| expires_at | Hỗ trợ quản lý preview hoặc workspace có thời hạn |
-
-Tên key và định dạng cần thống nhất giữa Kubernetes labels, cloud tags, billing export, catalog và cost pipeline. Tránh dùng nhiều cách viết cho cùng một chiều như team, owner, owner_team và team_name nếu không có mapping rõ ràng.
-
-### Tagging và labeling
-
-Cloud provider thường hỗ trợ tags; Kubernetes dùng labels và annotations. Có thể dùng:
-
-~~~yaml
-metadata:
-  labels:
-    platform.example.io/service-id: svc-commerce-orders-api
-    platform.example.io/environment: production
-    platform.example.io/tenant-id: tenant-commerce
-    platform.example.io/owner-team-id: team-orders
-    platform.example.io/cost-center: CC-420
+~~~mermaid
+flowchart TB
+    RESOURCE["Cloud / Kubernetes resource"]
+    ENV["Environment"]
+    SERVICE["Service / workload"]
+    TEAM["Owning team"]
+    COST["Cost center / budget"]
+    RESOURCE -->|"owned by or consumed by"| ENV
+    ENV -->|"belongs to"| SERVICE
+    SERVICE -->|"owned by"| TEAM
+    TEAM -->|"accountable through"| COST
 ~~~
 
-Đây là ví dụ minh họa. Cần tuân thủ giới hạn ký tự, số lượng tag và quy tắc naming của từng nền tảng. Với Kubernetes label, giá trị phải đáp ứng cú pháp label; dữ liệu dài hoặc giàu cấu trúc có thể nằm trong annotation hoặc catalog reference.
+Trong thực tế quan hệ có thể nhiều-nhiều:
 
-Không nên để developer tự do nhập cost center hoặc tenant ID trên form mà không xác minh. Provisioner nên lấy giá trị từ catalog và policy, sau đó gắn vào resource. Nếu metadata bị thay đổi thủ công, inventory reconciliation cần phát hiện drift.
+- Một service có nhiều environments.
+- Một environment có nhiều resources.
+- Một resource shared có nhiều consumer services.
+- Một service có thể do nhiều teams cùng vận hành theo ownership model.
+- Một team có thể phục vụ nhiều cost centers.
+- Một resource có thể được chuyển owner trong kỳ billing.
 
-### Phân biệt metadata bắt buộc và metadata suy ra
+Vì vậy đừng thiết kế một cột owner duy nhất trên cloud resource rồi giả định mọi quan hệ đều một-một. Nên có **resource inventory và relationship records** với thời gian hiệu lực.
 
-Một số thuộc tính có thể được suy ra từ quan hệ:
+### Các thực thể chính
 
-- Resource nằm trong namespace thuộc service nào.
-- Namespace thuộc tenant nào.
-- Cluster hoặc cloud project thuộc environment nào.
-- Workload identity gắn với service nào.
+| Thực thể | Định danh nên ổn định | Metadata quan trọng |
+| --- | --- | --- |
+| Service | serviceId | name, domain, ownerTeamId, criticality, lifecycle |
+| Environment | environmentId | serviceId, class, purpose, owner, lease |
+| Incarnation | incarnationId | environmentId, generation, createdAt, deletedAt |
+| Resource | provider + account + region + providerResourceId | resourceType, SKU, region, tags, createdAt |
+| Workload | workloadId | serviceId, environmentId, runtime, deployment |
+| Team | teamId | manager, contact, costCenter, active status |
+| Cost center | costCenterId | finance owner, legal entity, currency |
+| Allocation rule | ruleId + version | driver, scope, effective dates, fallback |
+| Billing line item | provider billing identifier | usage, rate, amount, period, currency |
 
-Metadata suy ra có thể giúp bổ sung dữ liệu thiếu, nhưng cần lưu nguồn và độ tin cậy. Nếu một namespace chứa workload của nhiều service, không thể gán toàn bộ chi phí namespace cho service đầu tiên tìm thấy.
+Resource name hoặc tag có thể thay đổi. Dùng stable IDs và lưu alias/history để tránh mất liên kết khi rename, move account hoặc recreate resource.
 
-### Quản lý lịch sử owner
+## 4. Một khoản chi phí cần những chiều dữ liệu nào?
 
-Cost report cần phản ánh ai chịu trách nhiệm tại thời điểm phát sinh chi phí. Nếu owner thay đổi giữa tháng, có thể phân bổ theo ngày hiệu lực hoặc theo resource lifecycle event.
+Một cost record hữu ích thường có nhiều dimensions:
 
-Nên lưu:
+- **Provider/billing:** provider, account, subscription, invoice, billing period, SKU, usage type.
+- **Resource:** resource ID, resource type, region, zone, project/account.
+- **Product:** service ID, workload ID, environment ID/class, incarnation.
+- **Ownership:** team ID, resource owner, cost center, business unit.
+- **Lifecycle:** createdAt, expiresAt, deletedAt, retainedUntil.
+- **Usage:** quantity, unit, metering interval, utilization/consumption driver.
+- **Financial:** gross cost, discounts, credits, amortized cost, currency.
+- **Allocation:** direct/shared/unallocated, allocation rule/version, confidence.
+- **Governance:** source, observedAt, mapping status, exception and approval.
 
-- Giá trị owner cũ và mới.
-- Thời điểm bắt đầu/kết thúc hiệu lực.
-- Actor hoặc quy trình thực hiện thay đổi.
-- Ticket hoặc lý do chuyển giao.
-- Service/resource scope bị ảnh hưởng.
+Không phải billing provider nào cũng cung cấp tất cả dimensions. IDP cần kết hợp billing exports với registry, deployment, IaC, Kubernetes, identity và finance mapping.
 
-Không nên ghi đè owner hiện tại rồi dùng giá trị đó cho toàn bộ lịch sử. Điều này sẽ làm sai báo cáo và gây tranh cãi khi đối soát ngân sách.
+### Ví dụ một record đã được enrich
 
-## Nguồn dữ liệu chi phí và quy trình xử lý
+~~~json
+{
+  "billingLineItemId": "line-2026-12-001",
+  "billingPeriod": "2026-12",
+  "provider": "cloud-provider",
+  "accountId": "sandbox-account-a",
+  "resourceId": "db-628",
+  "resourceType": "managed-database",
+  "region": "region-a",
+  "usageType": "db-instance-hours",
+  "quantity": 720,
+  "unit": "hours",
+  "currency": "USD",
+  "cost": 86.40,
+  "serviceId": "orders-api",
+  "environmentId": "orders-staging",
+  "environmentClass": "staging",
+  "ownerTeamId": "team-checkout",
+  "costCenterId": "CC-042",
+  "allocationType": "direct",
+  "mappingStatus": "verified",
+  "source": "billing-export-plus-resource-registry"
+}
+~~~
 
-### Các nguồn chính
+Đây là dữ liệu minh họa. Không nên coi tên service, team hoặc cost center do resource tag tự khai là nguồn có thẩm quyền nếu chưa đối chiếu registry.
 
-Một pipeline cost attribution thường thu thập:
+## 5. Service catalog là điểm nối quan trọng
 
-- Cloud billing export hoặc cost and usage report.
-- Kubernetes node, pod và container usage.
-- Resource inventory từ cloud API và cluster.
-- Service catalog và tenant registry.
-- Storage, network, database và managed service metrics.
-- Commitment, reservation, discount và credit.
-- Exchange rate hoặc quy tắc quy đổi tiền tệ nếu cần.
+Service catalog giúp IDP hiểu resource đang phục vụ sản phẩm nào và ai chịu trách nhiệm. Catalog nên lưu:
 
-Cloud billing thường là nguồn chính thức cho số tiền bị tính. Kubernetes metrics giải thích workload tiêu thụ tài nguyên trong cluster, nhưng không thay thế hóa đơn. Catalog và inventory cung cấp quan hệ ownership, không tự xác định đơn giá.
+- Stable service ID và tên hiển thị.
+- Owner team và contact/escalation.
+- Domain/product capability.
+- Criticality và lifecycle.
+- Environment profiles và resource bindings.
+- Cost center/budget mapping.
+- Shared dependencies và platform services.
+- Runbooks, SLOs và links tới cost dashboards.
 
-### Pipeline cost data
+Catalog không cần lưu mọi billing line item. Nó cung cấp **metadata và relationships** để cost pipeline enrich billing records. Billing platform vẫn là nguồn số liệu chi phí; provider inventory là nguồn resource state; catalog là nguồn service ownership.
 
-Một luồng tham khảo:
+### Owner phải có hiệu lực theo thời gian
 
-1. Ingest billing export và usage telemetry.
-2. Chuẩn hóa currency, timestamp, SKU, account, project và resource ID.
-3. Enrich bằng cloud inventory và service catalog.
-4. Map resource tới service, environment, tenant và cost center.
-5. Tính direct cost, shared cost và unallocated cost.
-6. Áp dụng discount, commitment và allocation policy.
-7. Reconcile tổng phân bổ với nguồn billing.
-8. Lưu dữ liệu chi tiết và aggregate theo ngày/tháng.
-9. Xuất dashboard, budget report và alert.
+Nếu service chuyển từ team A sang team B vào ngày 15, chi phí trước ngày 15 không nên tự động bị gán lại cho B. Lưu effectiveFrom/effectiveTo của ownership mapping và áp dụng theo thời điểm usage hoặc quy tắc finance đã thống nhất.
+
+## 6. Tagging và labeling: đưa context vào resource từ lúc tạo
+
+Tags/labels là một cơ chế phổ biến để đưa metadata tới cloud billing và inventory.
+
+### Bộ tags gợi ý cho IDP
+
+~~~yaml
+platform.service-id: orders-api
+platform.environment-id: orders-staging
+platform.incarnation-id: run-04
+platform.owner-team: team-checkout
+platform.cost-center: CC-042
+platform.environment-class: staging
+platform.lifecycle: temporary
+platform.created-by: idp-controller
+platform.managed-by: platform
+platform.expires-at: "2026-12-08T09:00:00Z"
+~~~
+
+Tên keys chỉ là quy ước minh họa; tổ chức cần chuẩn hóa theo giới hạn của provider. Không đưa secrets, PII hoặc dữ liệu nhạy cảm vào tags.
+
+### Tagging phải được enforce
+
+1. Template/blueprint sinh metadata từ service registry và actor context.
+2. Self-service API kiểm tra service/team/environment hợp lệ.
+3. Provisioning controller gắn tags vào resources.
+4. Admission/policy kiểm tra resource thiếu tags hoặc tag sai.
+5. Inventory scanner phát hiện resource ngoài IDP hoặc tag drift.
+6. Cost pipeline enrich lại bằng authoritative mapping.
+
+Tag do người dùng tự nhập có thể sai hoặc bị sửa. **Tag là tín hiệu liên kết, không phải bằng chứng duy nhất của ownership hay deletion authority.**
+
+### Required và optional tags
+
+Required cho resource có thể quản lý:
+
+- service ID hoặc platform service reference.
+- owner team.
+- environment class/ID nếu resource thuộc environment.
+- cost center hoặc allocation scope.
+- managed-by/source.
+
+Optional theo resource:
+
+- purpose, project/ticket/PR reference.
+- expiry/retention.
+- data classification.
+- workload/component.
+- shared-service flag.
+
+Nếu resource không thể gắn tag, cần một binding record hoặc inventory mapping thay thế.
+
+## 7. Nguồn dữ liệu và hệ thống có thẩm quyền
+
+Không nên lấy mọi field từ cùng một nơi. Mỗi loại thông tin cần source of truth rõ:
+
+| Thông tin | Nguồn phù hợp | Vai trò trong cost attribution |
+| --- | --- | --- |
+| Actual billed amount/usage | Provider billing export/API | Số liệu chi phí gốc. |
+| Provider resource ID/state | Cloud inventory/API | Xác nhận resource tồn tại và thuộc account/region nào. |
+| Resource provisioning source | IaC state/IDP provisioning records | Liên kết resource với request/run. |
+| Service owner | Service catalog | Team chịu trách nhiệm service. |
+| Environment/incarnation | Environment registry | Phân loại environment và vòng đời. |
+| Workload usage | Kubernetes/runtime/observability | Driver cho shared allocation. |
+| Team membership | Identity/team directory | Xác thực owner và contact. |
+| Cost center/legal entity | Finance system | Hạch toán và chargeback. |
+| Allocation rules | FinOps governance/config | Cách chia shared costs. |
+| Budget/forecast | Finance/FinOps planning | Đánh giá actual so với kế hoạch. |
+
+Nếu nguồn mâu thuẫn, cần ghi mapping status là conflict/unknown và đưa vào reconciliation queue. Không tự chọn field nào có vẻ hợp lý nhất.
+
+## 8. Cost attribution pipeline
+
+Một pipeline phổ biến:
 
 ~~~mermaid
 flowchart LR
-    Billing[Cloud billing export] --> Normalize[Normalize and validate]
-    Usage[Kubernetes and service usage] --> Normalize
-    Inventory[Resource inventory] --> Enrich[Enrich ownership metadata]
-    Catalog[Service catalog and tenant registry] --> Enrich
-    Normalize --> Enrich
-    Enrich --> Attribute[Direct and shared cost attribution]
-    Policy[Allocation and discount policy] --> Attribute
-    Attribute --> Reconcile[Reconcile totals and exceptions]
-    Reconcile --> Store[Cost data store]
-    Store --> Portal[Showback and chargeback views]
-    Store --> Alert[Budget and anomaly alerts]
+    BILL["Provider billing exports"]
+    INV["Cloud / Kubernetes inventory"]
+    IDP["IDP registry + service catalog"]
+    IAC["IaC / provisioning records"]
+    FIN["Finance: teams + cost centers"]
+    NORM["Normalize and validate"]
+    ENRICH["Enrich resource/service/environment/owner"]
+    ALLOC["Direct attribution + shared allocation"]
+    QA["Quality checks / unknown queue"]
+    MART["Cost data mart / API"]
+    UI["Service catalog / team dashboards"]
+    BILL --> NORM
+    INV --> ENRICH
+    IDP --> ENRICH
+    IAC --> ENRICH
+    FIN --> ENRICH
+    NORM --> ENRICH --> ALLOC --> QA --> MART --> UI
 ~~~
 
-Mỗi bước cần có batch ID, source timestamp, ingestion time và trạng thái xử lý. Khi dữ liệu billing đến muộn hoặc được điều chỉnh, pipeline phải có khả năng cập nhật kỳ đã mở theo quy tắc rõ ràng.
-
-### Chuẩn hóa thời gian và kỳ tính phí
-
-Billing record có thể sử dụng UTC, timezone của account hoặc ngày chốt theo provider. Cần xác định:
-
-- Thời điểm usage xảy ra.
-- Thời điểm provider ghi nhận hoặc điều chỉnh.
-- Kỳ billing được áp dụng.
-- Timezone dùng cho báo cáo nội bộ.
-- Cách xử lý record đến muộn và credit hồi tố.
-
-Không nên nhóm dữ liệu theo ngày local trước khi chuẩn hóa timestamp. Điều này có thể làm lệch usage gần nửa đêm hoặc khi có daylight saving ở region khác.
-
-### Resource ID và mapping khi resource không có ID ổn định
-
-Một số chi phí được ghi theo SKU, account hoặc cluster mà không có resource ID cụ thể. Khi đó cần mapping theo project, namespace, node pool, label hoặc usage window.
-
-Mapping phải ghi phương pháp và độ tin cậy. Ví dụ:
-
-- Exact resource ID: độ tin cậy cao.
-- Kubernetes namespace/pod usage: dựa trên allocation model.
-- Project-level charge: cần phân bổ xuống service.
-- Shared network egress: dùng usage share hoặc driver được công bố.
-- Unknown resource: đưa vào unallocated queue.
-
-Không nên giả vờ có độ chính xác resource-level nếu nguồn billing chỉ cung cấp số liệu account-level.
-
-## Phân biệt direct cost, shared cost và unallocated cost
-
-### Direct cost
-
-Direct cost có thể gắn trực tiếp với một service hoặc environment thông qua resource ID hoặc metadata:
-
-- Database riêng của service.
-- Bucket riêng.
-- Load balancer riêng.
-- Dedicated node pool hoặc cloud project.
-- Managed queue/topic chỉ phục vụ service.
-- License hoặc SaaS seat được gán cho team cụ thể.
-
-Nếu resource chỉ phục vụ một service và ownership được xác minh, có thể phân bổ trực tiếp. Tuy nhiên, vẫn cần xử lý discount, shared support fee hoặc chi phí nền tảng nếu hóa đơn gộp.
-
-### Shared cost
-
-Shared cost phát sinh từ tài nguyên phục vụ nhiều service hoặc tenant:
-
-- Kubernetes control plane và worker node dùng chung.
-- Observability backend.
-- Shared ingress, NAT gateway hoặc network gateway.
-- Artifact registry và CI runners.
-- Service mesh control plane.
-- Platform database, queue hoặc cache dùng chung.
-- Chi phí hỗ trợ, license hoặc subscription cấp tổ chức.
-
-Không có một công thức chia phù hợp cho mọi loại shared cost. Driver phân bổ nên phản ánh yếu tố tạo ra chi phí hoặc mức sử dụng tương đối.
-
-### Unallocated cost
-
-Unallocated cost là khoản chưa xác định được service, owner hoặc driver đủ tin cậy. Ví dụ resource thiếu tag, billing record không có resource ID hoặc inventory chưa đồng bộ.
-
-Unallocated không nên bị âm thầm chia đều cho các team. Cần hiển thị riêng, phân loại nguyên nhân và giao owner khắc phục metadata hoặc mapping. Có thể tạm giữ ở cost center Platform theo chính sách, nhưng phải ghi rõ đó là quyết định phân bổ tạm thời.
-
-### Bảng phân loại
-
-| Loại chi phí | Ví dụ | Cách xử lý |
-|---|---|---|
-| Direct | Database riêng của orders-api | Gán trực tiếp cho service/environment |
-| Shared measurable | Node CPU/memory, network egress | Phân bổ theo usage hoặc driver phù hợp |
-| Shared fixed | Control plane, base license | Phân bổ theo capacity, tenant count hoặc giữ ở Platform |
-| Unallocated | Resource thiếu ownership | Đưa vào exception queue và xử lý |
-| Credit/discount | Commitment discount, cloud credit | Phân bổ theo policy nhất quán và đối soát |
-
-## Phương pháp phân bổ shared cost
-
-### Theo usage
-
-Phân bổ theo usage phù hợp khi đo được mức tiêu thụ có liên quan trực tiếp tới chi phí:
-
-- CPU core-seconds hoặc vCPU-hours.
-- Memory GB-hours.
-- Storage GB-month.
-- Network bytes hoặc egress volume.
-- Request count hoặc transaction volume.
-- Build minutes hoặc runner execution time.
-
-Ví dụ, nếu một shared service có tổng chi phí 1.000 đơn vị tiền tệ và orders-api chiếm 30% usage được chọn, phần phân bổ theo usage là 300. Công thức:
-
-    Allocated Cost(i) = Shared Cost * Usage(i) / Sum(Usage of all consumers)
-
-Usage driver phải phù hợp với cấu trúc chi phí. Chia chi phí database theo request count có thể không phản ánh storage hoặc memory. Chia chi phí network gateway theo CPU usage thường không hợp lý nếu chi phí chủ yếu theo bytes.
-
-### Theo capacity reservation
-
-Nếu team được giữ capacity riêng, có thể phân bổ theo reserved capacity thay vì usage thực tế. Ví dụ, một tenant được giữ 20% node pool dù chỉ dùng 5%; phần capacity nhàn rỗi vẫn có thể được tính vào tenant vì tổ chức đã dành tài nguyên cho họ.
-
-Reservation attribution phù hợp khi:
-
-- Capacity được giữ độc quyền.
-- Có SLA hoặc yêu cầu bảo đảm headroom.
-- Một team yêu cầu node pool hoặc database size riêng.
-- Chi phí phát sinh do lựa chọn overprovision của owner.
-
-Cần phân biệt reserved capacity với actual consumption để developer hiểu vì sao chi phí phân bổ cao hơn usage.
-
-### Theo driver cố định
-
-Một số chi phí shared khó đo usage chính xác. Có thể dùng driver cố định:
-
-- Số service active.
-- Số tenant.
-- Số developer seat.
-- Số môi trường production.
-- Tỷ lệ ngân sách đã thỏa thuận.
-
-Driver cần được công bố và review định kỳ. Không nên giữ công thức cố định mãi khi usage hoặc cấu trúc tổ chức thay đổi đáng kể.
-
-### Theo mô hình kết hợp
-
-Một khoản shared cost có thể gồm phần cố định và phần biến đổi. Ví dụ, chi phí observability backend có thể chia:
-
-- Phần nền tảng cố định được giữ ở Platform.
-- Phần storage theo GB-day được phân bổ theo log/metric/trace volume.
-- Phần query hoặc ingestion vượt ngưỡng được tính theo usage.
-
-Mô hình kết hợp phản ánh thực tế tốt hơn khi chi phí có nhiều driver. Tuy nhiên, cần tránh công thức quá phức tạp khiến team không thể giải thích hoặc kiểm tra kết quả.
-
-### Xử lý idle capacity và headroom
-
-Hệ thống cần dự phòng capacity để xử lý spike, failover hoặc tăng trưởng. Idle capacity không tự động là lãng phí; nó có thể là một phần của SLO hoặc resilience design.
-
-Cần quyết định ai chịu chi phí headroom:
-
-- Platform chịu phần capacity dự phòng toàn cluster.
-- Product chịu phần capacity được reserve riêng.
-- Service owner chịu phần overprovision do cấu hình service.
-- Chi phí unused shared pool được giữ ở cost center chung.
-
-Không nên phân bổ toàn bộ idle capacity cho service có usage lớn nhất nếu service đó không tạo ra nhu cầu dự phòng.
-
-## Chi phí Kubernetes và tài nguyên dùng chung
-
-### Phân bổ node cost xuống workload
-
-Kubernetes node thường chạy nhiều pod từ nhiều service. Billing ghi chi phí node/instance, trong khi usage được đo ở pod/container. Cost allocation cần một mô hình để chia node cost.
-
-Các yếu tố có thể gồm:
-
-- CPU request và CPU usage.
-- Memory request và memory usage.
-- Storage request/actual storage.
-- GPU request/usage.
-- Pod overhead và system daemon.
-- Node idle capacity.
-- Node pool hoặc taint dành riêng.
-
-CPU/memory request phản ánh capacity được scheduler bảo đảm hoặc giữ chỗ; usage phản ánh tiêu thụ thực tế. Hai chỉ số phục vụ câu hỏi khác nhau. Nếu chỉ dùng usage, workload khai báo request lớn nhưng dùng ít có thể không chịu phần chi phí capacity mà nó chiếm. Nếu chỉ dùng request, workload có request quá thấp nhưng sử dụng thực tế cao có thể bị đánh giá thấp.
-
-Có thể hiển thị hai góc nhìn:
-
-- Allocated/reserved cost theo request hoặc capacity reservation.
-- Usage-based cost theo mức tiêu thụ thực tế.
-
-### Chi phí system và platform overhead
-
-Node còn chạy kubelet, CNI, CSI, ingress agent, service mesh sidecar, log/metric collector và daemonset. Những thành phần này không thuộc riêng một application service.
-
-Có thể:
-
-- Giữ overhead ở cost center Platform.
-- Phân bổ theo tỷ lệ workload usage.
-- Tính vào từng node pool hoặc tenant theo quy tắc đã công bố.
-
-Không nên bỏ qua system overhead vì tổng phân bổ service sẽ thấp hơn hóa đơn thực tế. Cũng không nên phân bổ hai lần nếu overhead đã nằm trong node cost được chia theo tỷ lệ.
-
-### Namespace không phải lúc nào cũng là đơn vị service
-
-Một namespace có thể chứa nhiều service hoặc workload dùng chung. Một service cũng có thể chạy trên nhiều namespace. Namespace label chỉ là một nguồn mapping.
-
-Nên ưu tiên:
-
-1. Workload label có service ID hợp lệ.
-2. Owner metadata từ catalog và workload inventory.
-3. Namespace-to-service mapping đã được xác nhận.
-4. Unallocated khi không đủ bằng chứng.
-
-Nếu pod thiếu label, có thể suy ra từ controller owner reference hoặc deployment metadata, nhưng cần lưu phương pháp và kết quả kiểm tra.
-
-### Persistent volume và storage
-
-Storage cost có thể tiếp tục phát sinh sau khi Pod bị xóa. Persistent Volume, snapshot, backup và object storage có vòng đời riêng. Cost attribution cần gắn volume với service và environment, đồng thời phát hiện volume không còn workload tham chiếu.
-
-Các thành phần cần xem xét:
-
-- Provisioned capacity và actual used bytes.
-- Storage class và performance tier.
-- Snapshot/backup retention.
-- Replication và cross-region copy.
-- IOPS/throughput provisioned.
-- Volume unattached hoặc orphaned.
-
-Không nên chỉ tính theo dung lượng dữ liệu đang dùng nếu provider tính tiền theo dung lượng đã provision.
-
-### Network và egress
-
-Network cost thường khó gắn trực tiếp với service vì flow đi qua NAT, gateway, load balancer hoặc shared network. Có thể dùng flow logs, gateway metrics hoặc request telemetry để ước lượng usage theo tenant/service.
-
-Nếu dữ liệu chỉ có ở cấp VPC/project, hãy công bố phần nào là direct và phần nào là shared allocation. Network egress tới Internet, cross-zone và cross-region có thể có đơn giá khác nhau; cần giữ dimension location và SKU trong dữ liệu cost.
-
-## Tách chi phí theo environment
-
-### Environment là một chiều phân tích quan trọng
-
-Một service thường chạy trong nhiều môi trường:
-
-- Development: phục vụ phát triển hàng ngày.
-- Test/QA: phục vụ kiểm thử.
-- Staging: gần production để xác nhận release.
-- Production: phục vụ người dùng thực.
-- Preview: môi trường tạm theo pull request hoặc branch.
-
-Cost report nên tách environment để nhóm biết chi phí production, non-production và temporary environment. Tuy nhiên, không nên mặc định mọi non-production đều có thể tắt hoặc dùng cấu hình nhỏ nhất; một số staging cần capacity đủ để kiểm tra hiệu năng hoặc tương thích.
-
-### Chuẩn hóa environment name
-
-Các tên như prod, prd, live và production có thể chỉ cùng một môi trường. Cần canonical value trong catalog và provisioning API. Resource tagging phải dùng cùng quy tắc.
-
-Nếu không chuẩn hóa, báo cáo có thể chia một service thành nhiều nhóm giả và bỏ sót chi phí.
-
-### Chi phí preview và workspace tạm thời
-
-Preview environment thường được tạo tự động và có số lượng biến động. Cần gắn:
-
-- Service/repository và pull request ID.
-- Tenant và owner team.
-- Environment type là preview.
-- CreatedAt và expiresAt.
-- TTL policy.
-- Operation ID hoặc resource group.
-
-Khi PR đóng hoặc TTL hết hạn, controller có thể dọn tài nguyên theo policy. Cost report nên hiển thị chi phí theo preview/workspace và tuổi tài nguyên để tìm môi trường bị bỏ quên.
-
-### Shared non-production
-
-Một test cluster có thể phục vụ nhiều service. Chi phí node, control plane, test data và observability cần phân bổ theo usage hoặc giữ ở cost center QA/Platform. Không nên gán toàn bộ chi phí cluster cho service được triển khai gần nhất.
-
-## Tính giá thực tế, discount và commitment
-
-### List price và effective cost
-
-Cloud billing có thể chứa list price, negotiated price, savings plan/reservation discount, credit, tax và adjustment. Cần quyết định dashboard đang hiển thị:
-
-- List cost: chi phí theo giá niêm yết.
-- Amortized cost: phân bổ chi phí commitment theo thời gian sử dụng.
-- Effective cost: chi phí thực tế được phân bổ sau discount/credit theo phương pháp xác định.
-- Billed cost: số tiền provider tính trên hóa đơn kỳ đó.
-
-Các cách nhìn này trả lời câu hỏi khác nhau. List cost giúp so sánh mức tiêu thụ trước discount; effective cost gần với chi phí kinh tế của workload; billed cost phục vụ đối soát hóa đơn.
-
-### Reservation và commitment discount
-
-Nếu tổ chức mua reservation hoặc savings commitment, discount có thể được phân bổ theo mức sử dụng đủ điều kiện hoặc theo quy tắc tài chính nội bộ. Cần tránh:
-
-- Tính list cost cho service rồi cộng thêm toàn bộ commitment fee.
-- Phân bổ discount cho workload không đủ điều kiện.
-- Ghi nhận commitment ở cost center Platform nhưng không giải thích benefit xuống service.
-- Đếm cùng discount ở nhiều lớp.
-
-Nên lưu cả gross cost, discount/credit allocation và net/effective cost để có thể giải thích phép tính.
-
-### Credit, refund và điều chỉnh hồi tố
-
-Cloud provider có thể phát credit hoặc điều chỉnh hóa đơn ở kỳ sau. Chính sách cần xác định credit được phân bổ theo service đã tạo usage, giữ ở Platform hoặc phân bổ theo tỷ lệ. Khi billing record cũ được điều chỉnh, báo cáo kỳ trước có thể thay đổi.
-
-Hãy lưu billing source version và thời điểm ingest để có thể tái tạo báo cáo trước/sau điều chỉnh. Không ghi đè dữ liệu gốc mà không giữ lineage.
-
-## Đối soát và xử lý metadata thiếu
-
-### Reconcile với hóa đơn gốc
-
-Tổng chi phí sau phân bổ cần đối chiếu với tổng nguồn billing trong cùng scope, currency, kỳ và cách tính. Công thức kiểm tra:
-
-    Billing Total = Direct Allocated + Shared Allocated + Unallocated + Adjustments
-
-Các khoản có thể được giữ ngoài phạm vi, ví dụ thuế hoặc support fee, nhưng cần được phân loại rõ. Không được bỏ chúng khỏi tổng mà không ghi nhận.
-
-### Unallocated queue
-
-Khi resource thiếu service ID hoặc owner, pipeline nên tạo exception record:
-
-- Resource hoặc billing line reference.
-- Account/project/cluster.
-- Amount và currency.
-- Usage period.
-- Metadata thiếu hoặc xung đột.
-- Nguồn mapping đã thử.
-- Owner cần xử lý.
-- Trạng thái và thời hạn khắc phục.
-
-Exception có thể được gán cho Platform FinOps hoặc resource owner. Khi metadata được sửa, pipeline có thể reprocess kỳ liên quan theo policy.
-
-### Phát hiện orphaned resource
-
-Orphaned resource là tài nguyên vẫn phát sinh chi phí nhưng không còn service, owner hoặc workload hợp lệ. Ví dụ:
-
-- Persistent volume không còn Pod tham chiếu.
-- Load balancer không còn backend.
-- Snapshot cũ không còn retention owner.
-- Public IP hoặc NAT gateway không còn consumer.
-- Database thử nghiệm không còn service catalog record.
-- Preview namespace đã quá TTL.
-
-Không nên tự động xóa chỉ dựa vào chi phí hoặc thiếu tag. Cần xác minh owner, dependency, backup và retention trước khi cleanup.
-
-### Xung đột ownership
-
-Nếu catalog nói owner là team A nhưng resource tag nói team B, pipeline không nên tự chọn một giá trị. Có thể ưu tiên catalog cho owner service và dùng resource tag để phát hiện drift, nhưng phải ghi rõ precedence và tạo exception.
-
-Với lịch sử, cần biết conflict bắt đầu từ lúc nào. Một thay đổi tag thủ công giữa tháng không nên tự động chuyển toàn bộ chi phí tháng đó sang owner mới.
-
-## Hiển thị chi phí trong Developer Portal
-
-### Service cost view
-
-Một trang service cost có thể hiển thị:
-
-- Tổng chi phí theo ngày/tháng.
-- Chi phí theo environment.
-- Direct/shared/unallocated breakdown.
-- Compute, memory, storage, network và managed services.
-- Usage, reserved capacity và idle allocation.
-- Gross, discount, credit và effective cost.
-- Cost trend và forecast.
-- Cost per request hoặc per transaction nếu có mẫu số đáng tin cậy.
-- Owner, budget và liên kết tới resource inventory.
-
-Số liệu cần có timestamp cập nhật và billing period. Nếu billing export có độ trễ, Portal phải hiển thị data freshness để người dùng không hiểu số liệu tạm thời là hóa đơn cuối cùng.
-
-### Team, product và tenant view
-
-Team view tổng hợp service thuộc team. Product view tổng hợp nhiều team và shared service liên quan. Tenant view có thể tổng hợp chi phí theo ranh giới quản lý và budget.
-
-Các tổng số cần tránh double counting. Nếu product view cộng cả service cost và shared cost đã được phân bổ xuống service, không cộng thêm toàn bộ shared pool lần nữa.
-
-### Cost per unit
-
-Cost per unit giúp liên hệ chi phí với giá trị hoặc hoạt động:
-
-- Cost per request.
-- Cost per transaction.
-- Cost per active user.
-- Cost per build.
-- Cost per deployment.
-- Cost per GB stored.
+### Các bước pipeline
+
+1. Ingest billing records và provider usage.
+2. Chuẩn hóa timestamps, currency, resource identifiers và units.
+3. Deduplicate line items, xử lý corrections/credits.
+4. Join với provider inventory và resource metadata.
+5. Resolve service/environment/owner bằng registry và provisioning history.
+6. Tính direct costs.
+7. Phân bổ shared costs bằng rules có version.
+8. Ghi unallocated/unknown costs và lý do.
+9. Chạy quality checks, reconciliation và anomaly detection.
+10. Publish aggregates/API cho catalog, dashboard và finance.
+
+Pipeline cần hỗ trợ billing corrections đến muộn, resource rename/move, owner changes và allocation-rule revisions. Mỗi kết quả nên giữ **lineage tới source record và rule version**.
+
+## 9. Direct cost: gắn chi phí khi resource có owner rõ
+
+Direct cost là chi phí có thể liên kết đáng tin cậy với một service/environment/consumer cụ thể.
 
 Ví dụ:
 
-    Cost per Request = Service Cost in Period / Successful Requests in Period
+- Database instance được cấp riêng cho orders-staging.
+- Bucket riêng của checkout performance test.
+- Compute pool chuyên dụng cho một workload.
+- Public IP hoặc load balancer chỉ phục vụ một preview.
+- CI runner dedicated cho một team/project.
 
-Chỉ số này cần cùng kỳ, cùng phạm vi service và mẫu số đáng tin cậy. Nếu request count không bao gồm background job hoặc retry, cost per request có thể gây hiểu lầm. Không nên dùng cost per unit để xếp hạng service nếu workload hoặc SLA khác nhau đáng kể.
+Direct attribution nên dùng resource ID và binding từ provisioning/registry. Nếu chỉ dựa trên tên hoặc tag không xác minh, ghi confidence thấp hoặc cần review.
 
-### Budget và cảnh báo
+### Công thức direct cost
 
-Portal có thể hiển thị:
+\[
+\text{Direct cost}_{s,e,p}
+=\sum_{r\in R(s,e)}\text{Billed cost}_{r,p}
+\]
 
-- Budget kỳ hiện tại.
-- Actual cost tới thời điểm báo cáo.
-- Forecast cuối kỳ.
-- Reserved/committed cost.
-- Variance so với kỳ trước.
-- Alert khi vượt ngưỡng hoặc tốc độ tiêu thụ bất thường.
+Trong đó:
 
-Budget alert cần có owner, mức độ, ngưỡng và hành động đề xuất. Một alert không nên tự động scale down production hoặc xóa resource trừ khi có policy riêng đã được phê duyệt.
+- \(s\): service.
+- \(e\): environment.
+- \(p\): billing period.
+- \(R(s,e)\): tập resource được xác minh thuộc service/environment.
 
-## Governance và trách nhiệm chi phí
+Nếu resource được tạo giữa kỳ, billing line item theo giờ/giây vẫn được gán theo thời gian sử dụng, không nhất thiết toàn bộ tháng cho environment mới.
 
-### FinOps là trách nhiệm chung
+## 10. Shared cost: khi một resource phục vụ nhiều services
 
-Platform team cung cấp dữ liệu, chuẩn metadata và công cụ. Service team tối ưu workload và xử lý tài nguyên không cần thiết. Product owner quản lý trade-off chi phí với mục tiêu sản phẩm. Finance xác nhận quy tắc chargeback và kỳ kế toán. Security/compliance có thể đặt guardrail về region, retention hoặc loại dịch vụ.
+Một số chi phí không thể gắn trực tiếp cho một consumer:
 
-Một mô hình trách nhiệm rõ ràng có thể là:
+- Kubernetes control plane và node pools dùng chung.
+- Database cluster/managed instance chứa nhiều databases.
+- Shared messaging broker, cache hoặc API gateway.
+- NAT gateway, transit network và egress services.
+- Observability/logging platform.
+- CI runners, artifact registry và build cache.
+- Platform control plane, developer portal và policy services.
 
-| Vai trò | Trách nhiệm |
-|---|---|
-| Platform Engineering | Resource tagging, inventory, cost pipeline, shared cost model |
-| Service owner | Kiểm tra usage, sizing, orphaned resource và cost anomaly |
-| Product owner | Budget, forecast và trade-off giữa cost, performance, reliability |
-| FinOps/Finance | Billing reconciliation, discount policy, chargeback và reporting |
-| Tenant owner | Quota, membership và phân bổ chi phí trong tenant |
-| Procurement/Cloud admin | Commitment, account structure và negotiated pricing |
+Không nên bỏ shared costs khỏi service economics. Nếu không phân bổ, các service tiêu thụ platform nhiều có thể trông rẻ giả tạo, còn platform team phải chịu toàn bộ chi phí dù đang phục vụ nhiều consumers.
 
-### Policy bắt buộc metadata
+### Các phương pháp allocation
 
-IDP có thể yêu cầu các trường cost attribution khi tạo resource:
+| Phương pháp | Driver | Khi phù hợp | Giới hạn |
+| --- | --- | --- | --- |
+| **Measured usage** | CPU-seconds, GB-hours, requests, bytes, DB I/O. | Có telemetry đủ tin cậy. | Đo usage không phải lúc nào cũng tương ứng cost driver. |
+| **Reserved capacity** | Requested CPU/memory, provisioned storage, reserved throughput. | Capacity được giữ sẵn cho workload. | Có thể phạt over-request hoặc không phản ánh actual use. |
+| **Equal split** | Chia đều giữa consumers. | Chi phí nhỏ, consumers tương đương. | Sai lệch nếu mức dùng khác nhau. |
+| **Fixed percentage** | Tỷ lệ được duyệt theo business/engineering model. | Chưa có telemetry tốt hoặc thỏa thuận rõ. | Cần review và tránh giữ tỷ lệ tùy tiện. |
+| **Transaction/request volume** | Số requests, messages hoặc jobs. | Chi phí tăng theo volume. | Request có thể có cost khác nhau. |
+| **Hybrid** | Kết hợp base fee và variable usage. | Shared service có fixed capacity + usage. | Cần giải thích và version hóa rule. |
 
-- Service ID hợp lệ.
-- Environment canonical.
-- Owner team.
-- Tenant/product.
-- Cost center nếu áp dụng.
-- Expiration cho resource tạm thời.
+### Ví dụ measured allocation
 
-Policy có thể chặn provisioning nếu thiếu metadata bắt buộc hoặc tạo resource vào trạng thái pending review. Với resource do cloud provider tự sinh hoặc hệ thống legacy, cần có quy trình enrichment thay vì giả định mọi resource đều được tạo qua IDP.
+Giả sử shared cache có chi phí 300 USD trong tháng. Ba services có mức sử dụng đo được lần lượt 50%, 30% và 20%.
 
-### Review định kỳ
+\[
+\text{Allocated cost}_i
+=300\times\text{Usage share}_i
+\]
 
-Cost owner và service owner có thể review:
+| Service | Usage share | Allocated cost |
+| --- | ---: | ---: |
+| orders-api | 50% | 150 USD |
+| catalog-api | 30% | 90 USD |
+| profile-api | 20% | 60 USD |
+| **Tổng** | **100%** | **300 USD** |
 
-- Service có cost tăng bất thường.
-- Resource không có owner.
-- Preview/workspace quá hạn.
-- Capacity request vượt usage dài hạn.
-- Shared cost driver không còn phản ánh usage.
-- Commitment utilization thấp.
-- Budget forecast vượt ngưỡng.
-- Chi phí không được reconcile.
+Ví dụ giả định. Cần xác định usage driver có phù hợp với cost driver của cache không; nếu service có nhiều memory footprint nhưng ít requests, request count có thể chia sai.
 
-Review nên tạo action có owner và thời hạn. Ví dụ, giảm request CPU, chuyển storage tier, đặt TTL cho preview, thay đổi retention hoặc phân bổ lại shared pool.
+## 11. Shared platform costs và trách nhiệm của platform team
 
-## Ví dụ xuyên suốt: phân bổ chi phí cho Commerce
+IDP itself là một platform service có cost riêng:
 
-Product Commerce có ba service: orders-api, payment-api và checkout-web. Các service chạy development, staging và production trên một Kubernetes cluster dùng chung. Platform cũng cung cấp observability backend và CI runner.
+- Developer portal, catalog API và control plane.
+- Provisioning controllers và automation workers.
+- Policy engine, secrets integrations và identity federation.
+- Shared Kubernetes clusters, databases, brokers và observability.
+- Build runners, artifact storage và cache.
+- On-call, support tooling và platform operations.
 
-**1. Định danh:** Service catalog lưu service ID, owner team, product Commerce, tenant-commerce và cost center CC-420. Provisioner gắn metadata lên namespace, workload và cloud resource.
+Có thể phân nhóm:
 
-**2. Thu thập:** Billing export cung cấp node, storage, network và managed database cost. Kubernetes usage cung cấp CPU/memory request và usage theo pod. Catalog và inventory bổ sung service/environment ownership.
+1. **Platform baseline:** chi phí tối thiểu để cung cấp nền tảng.
+2. **Consumer-driven variable cost:** tăng theo số service, deployment, request hoặc resource.
+3. **Dedicated tenant cost:** một team/service sử dụng riêng.
+4. **Enablement/governance cost:** security, compliance, audit và shared guardrails.
 
-**3. Direct cost:** Database riêng của payment-api và load balancer riêng của orders-api được gán trực tiếp cho service cùng environment. Persistent volume của staging được tách khỏi production.
+Platform team nên hiển thị chi phí theo capability (build, deploy, catalog, environment provisioning, observability), không chỉ theo một account tổng. Điều này giúp biết capability nào đang đắt và team nào hưởng lợi.
 
-**4. Shared cost:** Node pool có tổng chi phí 4.500 đơn vị tiền tệ trong kỳ. Trong đó, 600 đơn vị system overhead được giữ ở Platform; phần workload cost còn lại được phân bổ theo mô hình request/usage đã công bố. Observability cost được chia theo ingestion volume; CI runner cost theo build minutes.
+### Phân bổ platform baseline
 
-**5. Non-production:** Preview environment của checkout-web được gắn PR ID và expiresAt. Dashboard phát hiện một preview đã quá TTL nhưng vẫn có volume và load balancer. Owner xác nhận không còn dependency trước khi cleanup.
+Tùy mô hình tổ chức, baseline có thể được:
 
-**6. Reconcile:** Tổng direct, shared, unallocated và adjustment được đối chiếu với billing export. Một resource thiếu service ID được đưa vào unallocated queue, không chia đều cho ba team.
+- Giữ ở central platform budget.
+- Chia theo số services/teams được hỗ trợ.
+- Chia theo mức sử dụng hoặc tier.
+- Kết hợp central funding cho baseline và allocation theo usage cho variable costs.
 
-**7. Showback:** Portal hiển thị cost theo service/environment, usage, discount và budget. Team-orders thấy production database/load balancer cost; product owner thấy tổng Commerce và phần shared allocation.
+Không có một công thức bắt buộc. Rule cần được finance và platform owners đồng thuận, công bố và review định kỳ.
 
-Ví dụ bảng phân bổ minh họa:
+## 12. Kubernetes cost allocation
 
-| Khoản chi | Orders | Payments | Checkout | Platform/unallocated |
-|---|---:|---:|---:|---:|
-| Direct resource | 1.200 | 1.800 | 700 | 0 |
-| Shared compute allocation | 1.600 | 1.400 | 900 | 600 |
-| Observability allocation | 350 | 420 | 230 | 200 |
-| CI runner allocation | 180 | 260 | 310 | 50 |
-| Unallocated exception | 0 | 0 | 0 | 120 |
-| Tổng minh họa | 3.330 | 3.880 | 2.140 | 970 |
+Kubernetes tạo ra khoảng cách giữa billing resource và workload consumer:
 
-Các con số chỉ minh họa cách trình bày. Trong thực tế, tổng các dòng phải khớp với billing scope và allocation policy; phần unallocated cần có owner xử lý.
+- Cloud bill có thể tính node/instance hours.
+- Nhiều pods của nhiều teams cùng chạy trên một node.
+- Requests/limits, actual usage và idle capacity khác nhau.
+- DaemonSets, system pods và control-plane overhead cần được tính.
+- Persistent volumes và load balancers có thể nằm ngoài compute allocation.
 
-~~~mermaid
-flowchart TD
-    Billing[Cloud and Kubernetes cost data] --> Pipeline[Cost attribution pipeline]
-    Catalog[Service catalog ownership] --> Pipeline
-    Inventory[Resource inventory and labels] --> Pipeline
-    Pipeline --> Direct[Direct cost by service and environment]
-    Pipeline --> Shared[Shared cost pools]
-    Shared --> Drivers[Usage, reservation or fixed drivers]
-    Drivers --> Allocation[Allocated cost by tenant/product/team]
-    Direct --> Reconcile[Billing reconciliation]
-    Allocation --> Reconcile
-    Reconcile --> Exceptions[Unallocated and ownership exceptions]
-    Reconcile --> Portal[Portal showback and budget views]
+### Những cách phân bổ phổ biến
+
+| Driver | Ý nghĩa | Hạn chế |
+| --- | --- | --- |
+| CPU request | Capacity đã reserve cho pod. | Over-request làm team bị charge cao dù không dùng. |
+| CPU usage | CPU thực tế tiêu thụ. | Không phản ánh reserved capacity và burst headroom. |
+| Memory request | Memory capacity được khai báo. | Memory usage có thể thấp hơn nhiều. |
+| Memory usage | Memory thực tế. | Peak/working set và eviction risk cần xem xét. |
+| Node allocation | Chia node cost theo resource allocation. | Cần xử lý system overhead và idle capacity. |
+| Pod-hours | Thời gian workload tồn tại. | Pod nhỏ/lớn bị tính như nhau nếu không có weight. |
+
+### Ví dụ node cost
+
+Một node có chi phí 100 USD/ngày. Trong ngày, workloads chiếm 70% capacity theo một allocation model đã thống nhất; phần còn lại là platform/system overhead và idle capacity.
+
+- Nếu phân bổ toàn bộ 100 USD theo CPU/memory requests, workloads có thể nhận 70 USD và platform overhead 30 USD.
+- Nếu actual usage thấp hơn requests, có thể báo thêm idle/reserved capacity để team nhận ra over-request.
+- Không được tính cả node cost và pod usage cost như hai khoản độc lập rồi cộng lại; pod usage chỉ là driver phân bổ node bill, không phải một invoice thứ hai.
+
+Điểm quan trọng: **allocation phải bảo toàn tổng chi phí**. Tổng phần phân bổ cho consumers cộng phần platform/unallocated phải bằng tổng chi phí nguồn trong cùng scope và period.
+
+## 13. Database và storage: allocation theo capacity lẫn usage
+
+Database costs có thể gồm:
+
+- Instance/vCPU/RAM hours.
+- Storage provisioned/used.
+- IOPS/throughput.
+- Backup/snapshot storage.
+- Replication/cross-region.
+- License và support tiers.
+
+Nếu mỗi service có database riêng, direct attribution tương đối rõ. Nếu dùng shared database cluster, có thể kết hợp:
+
+- Database/schema storage size.
+- CPU/IO/query usage theo tenant.
+- Connection count hoặc workload metrics.
+- Reserved capacity hoặc minimum share.
+- Backup/snapshot footprint.
+
+Không dùng query count đơn lẻ nếu các query có cost khác nhau rất lớn. Cần chọn driver phản ánh tốt tài nguyên thực tế.
+
+Storage có thể phát sinh chi phí từ object versions, lifecycle archive, replication, retrieval và egress. Một bucket shared nên phân bổ theo bytes/GB-month hoặc request/transfer metrics phù hợp, đồng thời giữ phần bucket baseline nếu có.
+
+## 14. Network và data transfer costs
+
+Network costs thường khó gắn với service vì bill có thể xuất hiện ở NAT, gateway, inter-zone, inter-region, peering hoặc egress resources.
+
+Các chiều cần đo:
+
+- Bytes sent/received theo service/workload.
+- Source/destination account, region, zone hoặc endpoint.
+- NAT gateway/egress path.
+- Cross-zone/cross-region transfer.
+- CDN/cache hit ratio và origin traffic.
+- Public internet egress.
+
+### Allocation model
+
+Nếu gateway shared phục vụ nhiều services, có thể dùng bytes theo source workload hoặc flow logs đã được map. Nếu telemetry không đủ, ghi shared network pool với rule rõ và confidence phù hợp.
+
+Không nên phân bổ theo số pod nếu chi phí chủ yếu do bytes transfer. **Chọn driver gần với nguyên nhân tạo cost nhất**, và ghi rõ giới hạn dữ liệu.
+
+## 15. Observability, logs và build infrastructure
+
+Các platform capabilities dùng chung thường bị bỏ sót trong service cost:
+
+| Capability | Cost drivers có thể dùng |
+| --- | --- |
+| Logs | Ingested GB, indexed GB, retention days, query volume. |
+| Metrics | Active series, samples, retention, query load. |
+| Traces | Spans, sampled bytes, retention, ingestion volume. |
+| CI/build | Runner minutes, vCPU minutes, cache/storage, artifact size. |
+| Registry | Stored GB, pulls, retention, replication. |
+| Developer portal | Request volume, tenant count, baseline capacity. |
+| Policy/identity | Request volume, active workload identities, baseline service cost. |
+
+Một team log quá nhiều có thể làm shared observability bill tăng. Cost attribution giúp service owner thấy ingest volume và retention, từ đó giảm debug noise hoặc điều chỉnh sampling.
+
+Tuy nhiên, không được khuyến khích giảm logs/traces đến mức mất khả năng điều tra hoặc vi phạm SLO. Cost cần được tối ưu trong ràng buộc observability và reliability.
+
+## 16. Preview và temporary environments: chi phí theo vòng đời
+
+Preview environments có đặc điểm:
+
+- Số lượng biến động theo PR.
+- Lifetime ngắn nhưng có thể tạo nhiều resource.
+- Có thể giữ database, IP, DNS, snapshots và logs sau khi workload dừng.
+- Nhiều PR có thể chạy đồng thời.
+
+Mỗi preview nên có:
+
+- Service/team/PR reference.
+- Environment ID và incarnation.
+- CreatedAt, expiresAt, TTL và owner.
+- Resource inventory và cost attribution tags.
+- Resource profile/size.
+- Cleanup policy và status.
+
+### Cost per preview
+
+\[
+\text{Preview cost}
+=\sum \text{direct resource costs}
++\text{allocated shared costs}
+\]
+
+Có thể hiển thị:
+
+- Cost theo ngày/giờ.
+- Cost tích lũy của PR.
+- Chi phí database/storage còn lại sau khi workload stop.
+- Estimated cost tới expiry.
+- Chi phí cleanup/retained artifacts.
+
+Điều này giúp developer chọn profile vừa đủ, dùng scale-to-zero và cleanup đúng lúc.
+
+## 17. Chi phí idle, orphan và resource leakage
+
+Một resource không có traffic vẫn có thể tính phí. Các ví dụ:
+
+- Database provisioned nhưng không có active connections.
+- Persistent volume còn sau khi PVC/namespace bị xóa.
+- Load balancer/public IP không còn target.
+- Snapshot/backup tồn tại sau decommission.
+- NAT gateway hoặc disk snapshot giữ chi phí nền.
+- IAM role/secret không trực tiếp tạo bill lớn nhưng vẫn tăng security risk.
+
+### Phân loại tín hiệu
+
+| Tín hiệu | Cách diễn giải |
+| --- | --- |
+| Resource không có owner mapping | Unallocated ownership; điều tra. |
+| Owner hợp lệ, no usage, TTL còn | Idle candidate. |
+| TTL hết, không consumer, cleanup được xác minh | Có thể decommission theo policy. |
+| Metrics missing/stale | Unknown; không kết luận idle. |
+| Resource retained theo hold | Chi phí có chủ đích, cần owner/cost center. |
+| Shared resource còn consumers | Không được xóa vì một environment đã hết hạn. |
+
+Cost pipeline có thể phát hiện idle spend, nhưng lifecycle controller cần xác minh ownership, retention và dependency trước khi xóa.
+
+## 18. Discounts, commitments và credits
+
+Cloud bill có thể gồm on-demand charges, reservations/commitments, savings plans, negotiated discounts, credits, taxes và support fees. Nếu chỉ phân bổ gross usage hoặc chỉ net invoice total, team có thể không hiểu chi phí thật.
+
+### Cần thống nhất financial view
+
+- **Gross/on-demand equivalent:** giá trước discounts hoặc commitment benefit theo định nghĩa báo cáo.
+- **Net billed cost:** số tiền sau discounts/credits theo invoice.
+- **Amortized cost:** phân bổ upfront/commitment cost qua thời gian sử dụng theo phương pháp được chọn.
+- **Effective cost:** chi phí được phân bổ cho workload sau benefit/commitment.
+- **Shared discount benefit:** cách phân bổ phần tiết kiệm do commitment mua tập trung.
+
+Không có một metric cost duy nhất đúng cho mọi câu hỏi. Dashboard nên ghi rõ đang dùng net, amortized hay unblended cost và tránh trộn các cách tính trong cùng một phép so sánh.
+
+### Ví dụ commitment
+
+Một team mua commitment một năm để giảm giá compute. Hóa đơn có thể thu upfront hoặc theo lịch, nhưng workload sử dụng capacity hàng tháng. Với showback, có thể dùng amortized cost để phản ánh usage theo thời gian. Với finance reconciliation, vẫn cần đối chiếu invoice cash flow và commitment balance.
+
+Nếu shared commitment benefit được chia cho nhiều teams, rule cần công khai để tránh một team chịu toàn bộ upfront cost trong khi nhiều teams hưởng discount.
+
+## 19. Currency, billing period và thời điểm ghi nhận
+
+Cost data cần nhất quán:
+
+- Currency nguồn và currency báo cáo.
+- FX rate source, rate date và conversion method.
+- Billing period/timezone.
+- Usage timestamp và invoice timestamp.
+- Corrections, refunds, credits và late-arriving usage.
+- Tax/support fees có đưa vào service allocation hay không.
+
+Một resource có thể được tạo cuối tháng nhưng invoice record đến kỳ sau. Không dùng thời điểm ingest record làm thời điểm tiêu thụ. Giữ cả **usage time, billing time và ingestion time**.
+
+### Corrections và restatements
+
+Billing provider có thể cập nhật lại line items. Pipeline cần upsert/deduplicate theo provider identifiers và lưu lịch sử revision để dashboard tháng trước không thay đổi âm thầm mà không có dấu vết.
+
+## 20. Unallocated cost: hiển thị phần chưa biết
+
+Không phải mọi khoản chi phí đều map được ngay. Những nguyên nhân phổ biến:
+
+- Resource thiếu tags hoặc tags sai.
+- Provider resource ID không có trong registry.
+- Shared cost chưa có driver.
+- Team/service ownership thay đổi nhưng mapping chưa cập nhật.
+- Billing line item không chứa resource ID.
+- Credit/tax/support fee cấp account-level.
+- Provider billing export đến trước inventory snapshot.
+
+### Trạng thái mapping
+
+| Trạng thái | Ý nghĩa | Hành động |
+| --- | --- | --- |
+| **Verified** | Mapping được xác nhận từ nguồn có thẩm quyền. | Dùng cho showback/chargeback theo policy. |
+| **Inferred** | Suy ra từ tag/relationship có confidence nhất định. | Hiển thị mức confidence và review. |
+| **SharedAllocated** | Được chia theo allocation rule. | Hiển thị driver và rule version. |
+| **Unallocated** | Chưa xác định được consumer/owner. | Đưa vào queue điều tra. |
+| **Conflict** | Nhiều nguồn mâu thuẫn. | Reconcile, không tự chọn. |
+| **Excluded** | Được loại theo policy có lý do. | Lưu exclusion reason và approver. |
+
+**Unallocated không phải một cost center mặc định để giấu vấn đề.** Nên có owner xử lý, age, amount và SLA. Phần unallocated giảm dần khi provisioning metadata và inventory được cải thiện.
+
+## 21. Allocation rules phải minh bạch và có version
+
+Một allocation rule nên nêu:
+
+- Rule ID/version.
+- Scope: provider/account/resource class/cost pool.
+- Driver và nguồn telemetry.
+- Consumer set và cách xử lý consumer mới/rời đi.
+- Effective dates.
+- Rounding/remainder policy.
+- Fallback khi driver thiếu.
+- Owner/approver và review cadence.
+- Confidence/limitations.
+
+### Ví dụ rule
+
+~~~yaml
+allocationRule:
+  id: shared-cache-by-memory
+  version: 3
+  scope:
+    resourcePool: shared-cache-prod
+    billingPeriod: monthly
+  driver:
+    metric: memory-gb-hours
+    source: workload-telemetry
+  fallback:
+    mode: unallocated
+    reason: missing-consumer-usage
+  effectiveFrom: "2026-12-01"
+  ownerTeamId: team-platform
+  reviewEveryDays: 90
 ~~~
 
-Mô hình này cho phép xem chi phí theo nhiều chiều mà vẫn giữ được khả năng đối chiếu. Service owner chịu trách nhiệm về usage và cấu hình; product owner quản lý ngân sách; Platform giải thích shared overhead; Finance xác nhận số tiền được hạch toán.
+Ví dụ minh họa. Nếu driver bị thiếu, fallback sang unallocated có thể trung thực hơn chia đều tùy tiện. Rule version giúp tái tạo báo cáo lịch sử.
 
-## Những sai lầm thường gặp
+### Bảo toàn tổng chi phí
 
-- **Chỉ xem hóa đơn theo cloud account**: không biết service nào tạo chi phí. Hãy liên kết billing với inventory và service catalog.
-- **Dùng tên service làm khóa**: đổi tên làm đứt lịch sử. Hãy dùng service ID ổn định.
-- **Gán mọi resource theo namespace**: namespace có thể chứa nhiều service hoặc workload dùng chung. Hãy kiểm tra owner ở cấp workload/resource.
-- **Coi service owner là cost owner**: trách nhiệm kỹ thuật và ngân sách có thể khác nhau. Hãy lưu riêng owner team và cost center.
-- **Chia đều shared cost cho mọi team**: không phản ánh usage hoặc reservation. Hãy chọn driver có lý do và công bố.
-- **Chỉ dùng CPU usage để chia mọi chi phí**: storage và network có driver khác. Hãy chọn usage metric phù hợp với cost source.
-- **Bỏ qua system overhead và idle capacity**: tổng phân bổ thấp hơn hóa đơn hoặc đổ chi phí sai. Hãy xác định phần Platform/headroom rõ ràng.
-- **Gộp staging và production**: che khuất môi trường tạo ra chi phí. Hãy chuẩn hóa environment.
-- **Không gắn TTL cho preview**: resource tạm tồn tại lâu hơn cần thiết. Hãy theo dõi expiresAt và orphaned resource.
-- **Dùng list price như số tiền phải trả**: bỏ qua discount, commitment và credit. Hãy phân biệt gross, effective và billed cost.
-- **Ghi đè dữ liệu billing cũ**: mất khả năng giải thích điều chỉnh. Hãy giữ source version và lineage.
-- **Âm thầm phân bổ unallocated**: che giấu vấn đề metadata. Hãy hiển thị exception và giao owner xử lý.
-- **Double count shared cost**: tổng service cộng với shared pool vượt hóa đơn. Hãy xác định quy tắc tổng hợp.
-- **Tự động xóa resource chỉ vì cost cao**: có thể ảnh hưởng production hoặc retention. Hãy yêu cầu xác minh owner, dependency và policy.
-- **Không hiển thị data freshness**: người dùng hiểu số liệu tạm thời là hóa đơn cuối. Hãy hiển thị thời điểm cập nhật và trạng thái reconcile.
+Với một cost pool:
 
-## Checklist liên kết chi phí hạ tầng
+\[
+\text{Source cost}
+=\sum_i\text{Allocated cost}_i+\text{Unallocated remainder}
+\]
 
-- [ ] Service catalog có service ID ổn định, owner team, product, tenant và cost center.
-- [ ] Resource được gắn metadata chuẩn khi provisioning.
-- [ ] Cloud tags và Kubernetes labels dùng cùng canonical dimensions.
-- [ ] Có lịch sử owner và hiệu lực theo thời gian.
-- [ ] Billing export là nguồn tiền tệ chính thức; usage telemetry dùng để giải thích phân bổ.
-- [ ] Cost pipeline lưu source timestamp, ingestion time và lineage.
-- [ ] Direct, shared, unallocated, credit và adjustment được phân loại riêng.
-- [ ] Mỗi shared cost pool có allocation driver và owner.
-- [ ] Kubernetes node, pod, system overhead, storage và network được tính theo driver phù hợp.
-- [ ] Environment được chuẩn hóa và tách non-production, production, preview.
-- [ ] Preview/workspace có owner, TTL và expiresAt.
-- [ ] List price, effective cost, amortized cost và billed cost được phân biệt.
-- [ ] Discount, reservation, commitment và credit không bị tính trùng.
-- [ ] Tổng direct/shared/unallocated/adjustment reconcile với billing source.
-- [ ] Resource thiếu metadata vào exception queue có owner và deadline.
-- [ ] Portal hiển thị cost theo service, environment, team, product và tenant.
-- [ ] Budget, forecast và cost per unit có phạm vi và mẫu số rõ ràng.
-- [ ] Showback/chargeback có policy được Finance và Platform thống nhất.
-- [ ] Cost anomaly và orphaned resource có alert cùng quy trình review.
-- [ ] Cost report hiển thị freshness và kỳ dữ liệu.
+Rounding phải có quy tắc để không tạo hoặc làm mất tiền. Có thể giữ precision nội bộ rồi làm tròn khi hiển thị/invoice.
 
-Liên kết chi phí hạ tầng với dịch vụ, môi trường và chủ sở hữu giúp IDP biến dữ liệu billing thành thông tin có thể hành động. Khi định danh ổn định, resource metadata, allocation driver và reconciliation được thiết kế nhất quán, các nhóm có thể hiểu chi phí của mình, quản lý capacity và tối ưu tài nguyên mà vẫn giữ được trách nhiệm rõ ràng với service và người dùng.
+## 22. Allocation theo thời gian và thay đổi owner
+
+Một resource có thể đổi team, environment hoặc account trong kỳ:
+
+- Service chuyển owner.
+- Database được migrate sang cluster khác.
+- Environment được recreate với incarnation mới.
+- Resource được chuyển từ dedicated sang shared.
+- Team split/merge hoặc cost center đổi.
+
+Lưu effective-dated mappings:
+
+| Resource | Service | Owner team | Hiệu lực |
+| --- | --- | --- | --- |
+| db-628 | orders-api | team-checkout | 01–14 Dec |
+| db-628 | orders-api | team-commerce | 15–31 Dec |
+
+Ví dụ minh họa. Billing usage theo ngày/giờ có thể được phân bổ theo khoảng hiệu lực. Nếu line item chỉ có tổng tháng, cần quy tắc finance để phân chia; không tự gán toàn tháng cho owner hiện tại.
+
+## 23. Cost allocation trong Kubernetes và shared clusters
+
+Đối với shared cluster, nên tách:
+
+1. **Workload costs:** CPU/memory requests hoặc usage, pod runtime, GPU.
+2. **Storage/network costs:** PVC, disk, load balancer, egress.
+3. **Cluster overhead:** system pods, daemonsets, control plane, monitoring agents.
+4. **Idle/unallocated capacity:** capacity không được workload sử dụng.
+5. **Platform services:** ingress, service mesh, policy agents và shared controllers.
+
+Một cách phân bổ có thể:
+
+\[
+\text{Workload allocation}
+=\text{Node cost}\times
+\frac{\text{Workload weighted usage}}
+{\text{Total weighted workload usage}}
+\]
+
+Sau đó phần cluster overhead/idle được phân bổ theo một rule khác hoặc giữ ở platform cost pool.
+
+### Requests hay usage?
+
+- Dùng **requests** nếu muốn charge capacity mà team đã yêu cầu và platform phải giữ.
+- Dùng **actual usage** nếu muốn charge consumption thực tế.
+- Dùng **hybrid** nếu có fixed reservation cộng variable usage.
+
+Hiển thị cả requests và usage giúp team nhận ra over-provisioning. Không nên chỉ charge usage nếu team có thể giữ capacity lớn nhưng không dùng, khiến platform phải trả chi phí idle.
+
+## 24. Unit economics: chi phí trên một đơn vị giá trị
+
+Cost per service cho biết service tốn bao nhiêu, nhưng chưa cho biết hiệu quả theo sản lượng.
+
+Một số unit metrics:
+
+- Cost trên 1.000 API requests.
+- Cost trên một đơn hàng hoàn tất.
+- Cost trên một user active.
+- Cost trên một GB dữ liệu được xử lý.
+- Cost trên một CI build/deployment.
+- Cost trên một preview environment-hour.
+- Cost trên một lần tạo service thành công qua IDP.
+
+### Ví dụ cost per order
+
+Giả sử orders-api có direct + allocated cost là 1.200 USD trong tháng và xử lý 240.000 đơn hàng hoàn tất.
+
+\[
+\text{Cost per order}
+=\frac{1{,}200}{240{,}000}
+=0.005\text{ USD}
+\]
+
+Tức khoảng 0,5 cent mỗi đơn. Đây là ví dụ giả định; cần xác định cost scope có gồm database, queue, network và shared platform chưa. Nếu service xử lý nhiều request lỗi hoặc retry, nên xem cost per successful order cùng reliability/quality.
+
+### Unit cost cần giữ đúng denominator
+
+Không so sánh cost per request giữa hai service nếu một bên tính tất cả requests, bên kia chỉ tính successful requests. Không so sánh tháng có traffic thấp với tháng cao mà không xem seasonality, data volume và workload mix.
+
+## 25. Budget, forecast và quota
+
+Budget là kế hoạch tài chính; quota là giới hạn sử dụng tài nguyên hoặc chi tiêu theo policy. Chúng liên quan nhưng không thay thế nhau.
+
+### Budget dimensions
+
+- Team/cost center.
+- Service/domain.
+- Environment class.
+- Provider/account/region.
+- Shared platform pool.
+- Project/experiment.
+
+### Forecast
+
+Forecast có thể kết hợp:
+
+- Historical usage và seasonality.
+- Planned launches/migrations.
+- Expected preview/build volume.
+- Capacity commitments.
+- Pricing/discount changes.
+- Known cleanup/optimization initiatives.
+
+### Quota và guardrails
+
+IDP có thể giới hạn:
+
+- Số preview đồng thời/team.
+- Maximum database size hoặc instance tier.
+- CPU/memory/GPU request.
+- Storage retention và artifact size.
+- TTL/maximum lifetime.
+- Estimated cost per environment hoặc monthly budget threshold.
+
+Quota phải được hiển thị trước khi developer tạo environment, có reason code khi bị từ chối và đường request exception. Không đặt quota chỉ theo budget nếu workload có SLO/capacity requirement riêng.
+
+## 26. Cost signals trong self-service flow
+
+Chi phí nên được hiển thị ngay lúc developer chọn profile:
+
+1. Chọn service và environment class.
+2. Chọn resource profile (small/medium/large).
+3. IDP ước lượng cost range theo assumptions.
+4. Hiển thị budget/quota còn lại và TTL.
+5. Developer xác nhận purpose/owner.
+6. Controller tạo resource với tags/bindings.
+7. Cost pipeline cập nhật actual usage sau khi billing data đến.
+8. Catalog hiển thị actual, estimate, shared allocation và freshness.
+
+### Estimate khác actual
+
+Estimate dựa trên profile, expected lifetime và pricing snapshot. Actual dựa trên billing/usage đã ghi nhận. UI cần phân biệt:
+
+- Estimated hourly/daily/monthly cost.
+- Actual cost-to-date.
+- Forecast tới expiry.
+- Shared allocation và confidence.
+- Billing data last updated.
+
+Không hiển thị estimate như hóa đơn cuối cùng. Resource usage, discounts, egress và billing lag có thể làm actual khác đáng kể.
+
+## 27. API và data contract cho cost attribution
+
+IDP có thể cung cấp:
+
+- Service cost summary.
+- Environment cost detail.
+- Resource inventory/cost mapping.
+- Shared allocation breakdown.
+- Budget/forecast/quota status.
+- Unallocated cost queue.
+- Cost trend và unit economics.
+
+### Ví dụ API response
+
+~~~json
+{
+  "serviceId": "orders-api",
+  "period": "2026-12",
+  "currency": "USD",
+  "cost": {
+    "direct": 820.00,
+    "sharedAllocated": 210.00,
+    "unallocated": 15.00,
+    "totalAttributed": 1045.00
+  },
+  "environments": [
+    {"environmentId": "orders-staging", "cost": 310.00},
+    {"environmentId": "orders-production", "cost": 735.00}
+  ],
+  "quality": {
+    "verifiedShare": 0.91,
+    "sharedRuleVersion": 3,
+    "lastUpdatedAt": "2026-12-02T04:00:00Z"
+  }
+}
+~~~
+
+Response minh họa. Cần định nghĩa rõ unallocated có nằm trong total hay không. Trong ví dụ, totalAttributed là tổng direct + sharedAllocated; unallocated được hiển thị riêng để tránh giả định nó đã thuộc service.
+
+### Contract cần quy định
+
+- Currency và cost basis (net, amortized, gross).
+- Billing period/timezone.
+- Direct/shared/unallocated semantics.
+- Mapping confidence/status.
+- Rule version và source lineage.
+- Data freshness và correction policy.
+- Rounding/reconciliation.
+
+## 28. Showback và chargeback: chọn cách phù hợp với maturity
+
+### Showback
+
+Phù hợp khi tổ chức mới xây cost visibility:
+
+- Hiển thị service/team cost.
+- Giải thích direct/shared/unallocated.
+- Chỉ ra top cost drivers và trends.
+- Đưa khuyến nghị tối ưu có owner.
+- Cho team phản hồi mapping sai.
+
+### Chargeback
+
+Khi muốn hạch toán:
+
+- Finance phê duyệt cost center mapping.
+- Allocation rules và cost basis được version hóa.
+- Billing corrections và close process rõ.
+- Shared costs có policy công khai.
+- Disputes có quy trình và thời hạn.
+
+Nên bắt đầu bằng showback có chất lượng tốt, sau đó tiến tới chargeback khi mapping, ownership và reconciliation đủ trưởng thành. Chargeback trên dữ liệu không đáng tin dễ làm giảm niềm tin giữa engineering và finance.
+
+## 29. Cost governance và policy-as-code
+
+Cost governance có thể tích hợp vào golden paths:
+
+- Resource bắt buộc có owner/service/environment/cost center.
+- Profile có size tiers và estimated cost.
+- Temporary environment bắt buộc TTL và cleanup policy.
+- Resource không tag được phải có binding record.
+- Shared resource cần allocation rule hoặc central cost owner.
+- High-cost resource cần approval/quota.
+- Budget threshold tạo cảnh báo hoặc hạn chế theo policy.
+- Unallocated resources được đưa vào remediation queue.
+
+### Guardrails không chỉ là deny
+
+Một policy tốt có thể:
+
+- **Inform:** hiển thị estimate và cost driver.
+- **Warn:** cảnh báo vượt budget hoặc resource size lớn.
+- **Require approval:** với GPU/DB tier lớn hoặc retention dài.
+- **Constrain:** giới hạn profile/TTL/region.
+- **Deny:** khi không có owner, quota hoặc policy authority.
+
+Không nên tự động scale down production chỉ vì budget threshold vượt nếu chưa đánh giá SLO, incident và business impact. Cost guardrails phải có context vận hành.
+
+## 30. Phát hiện cost anomalies và spend spikes
+
+Anomaly detection tìm biến động bất thường:
+
+- Database instance tier tăng ngoài kế hoạch.
+- Egress tăng do cache miss hoặc loop.
+- Log ingestion tăng sau release.
+- Preview count tăng mạnh.
+- Snapshot/volume không được cleanup.
+- GPU/compute workload chạy lâu hơn dự kiến.
+- Shared platform costs tăng nhưng không có consumer mapping.
+
+### Một cảnh báo hữu ích
+
+Alert nên có:
+
+- Service/team/environment.
+- Cost driver thay đổi.
+- Baseline và actual/forecast.
+- Resource IDs hoặc billing line items liên quan.
+- Confidence và data freshness.
+- Owner và hành động đề xuất.
+
+Không gửi alert chỉ vì tổng bill tăng theo seasonality. Kết hợp expected usage, release calendar, budget và historical patterns để giảm noise.
+
+## 31. Reconciliation và chất lượng dữ liệu attribution
+
+Cost attribution chỉ đáng tin khi dữ liệu được đối chiếu:
+
+- Billing total với invoice/provider exports.
+- Resource inventory với registry bindings.
+- Tags với service catalog ownership.
+- Kubernetes allocation với node/provider cost.
+- Allocation outputs với source cost pools.
+- Cost center mappings với finance records.
+- Deleted resources với residual billing/inventory.
+
+### Quality checks
+
+1. Tổng line items khớp provider billing scope sau khi xử lý credits/tax theo basis.
+2. Resource IDs được normalize đúng account/region/provider.
+3. Không có resource mapping đồng thời tới hai owners không tương thích.
+4. Ownership effective dates không overlap hoặc gap ngoài policy.
+5. Shared allocation bảo toàn tổng source cost.
+6. Unallocated amount được ghi nhận và có queue owner.
+7. Cost basis/currency/period nhất quán trong dashboard.
+8. Late corrections có audit/revision.
+
+### Confidence score
+
+Có thể phân loại:
+
+- **High:** provider ID + verified provisioning binding + active registry mapping.
+- **Medium:** tags/labels nhất quán và owner mapping hợp lệ.
+- **Low:** inferred từ tên, account hoặc resource type.
+- **Unknown:** nguồn thiếu/mâu thuẫn.
+
+Không dùng confidence score để tự động chargeback nếu finance policy yêu cầu verified mapping.
+
+## 32. Cost ownership khi service hoặc team thay đổi
+
+Khi service transfer owner:
+
+1. Cập nhật service catalog và effective date.
+2. Xác định resource nào chuyển owner cùng service.
+3. Xác định resource shared/dedicated và bindings hiện hành.
+4. Cập nhật cost center theo finance approval.
+5. Recompute future allocations theo effective date.
+6. Giữ lịch sử mapping cho báo cáo kỳ trước.
+7. Thông báo team cũ/mới và xử lý disputes.
+
+Nếu một resource dùng chung giữa team cũ và team mới, cần consumer-level allocation thay vì chuyển toàn bộ cost sang owner mới.
+
+## 33. Dashboard cho developer, team lead và finance
+
+Không nên hiển thị cùng một dashboard cho mọi persona.
+
+| Persona | Cần xem | Câu hỏi họ muốn trả lời |
+| --- | --- | --- |
+| Developer | Cost của preview/build/environment hiện tại, TTL, resource profile. | Môi trường này đang tốn bao nhiêu và khi nào hết hạn? |
+| Service owner | Cost trend theo environment/resource/workload, anomalies, unit cost. | Service tăng chi phí ở đâu và có tối ưu được không? |
+| Team lead | Team spend, budget, shared allocation, top services. | Team đang ở đâu so với budget và ai cần hành động? |
+| Platform team | Shared platform cost, cluster utilization, allocation quality. | Platform capability nào đắt và consumers nào sử dụng? |
+| Finance | Cost center, invoice reconciliation, amortization, forecast. | Actual/forecast và chargeback có khớp chính sách? |
+| Engineering leadership | Cost per business outcome, reliability, adoption. | Chi phí có tạo giá trị tương xứng? |
+
+### Một thẻ service cost hữu ích
+
+~~~text
+Service: orders-api
+Owner: team-checkout
+Cost center: CC-042
+Period: 2026-12 (USD, amortized)
+Direct cost: 820 USD
+Shared allocation: 210 USD
+Unallocated: 15 USD (not included in attributed total)
+Total attributed: 1,030 USD
+Environments:
+  preview: 85 USD
+  staging: 210 USD
+  production: 735 USD
+Top drivers: database, compute, network egress
+Data freshness: updated 04:00 UTC
+Mapping quality: 91% verified
+Actions: inspect resources | review forecast | view allocation rules
+~~~
+
+Các con số chỉ minh họa. UI cần giải thích cost basis, period, source freshness và phần unallocated.
+
+## 34. Metrics để đo FinOps và trải nghiệm developer
+
+| Nhóm | Metric | Ý nghĩa |
+| --- | --- | --- |
+| **Attribution coverage** | Tỷ lệ cost được map tới service/environment/owner. | Đo khả năng truy nguyên. |
+| **Verified mapping share** | Tỷ lệ spend có mapping verified. | Đo chất lượng evidence. |
+| **Unallocated spend** | Giá trị/tỷ lệ cost chưa có owner/consumer. | Theo dõi backlog governance. |
+| **Shared allocation coverage** | Tỷ lệ shared pool có driver/rule được duyệt. | Tránh cost bị bỏ sót. |
+| **Reconciliation variance** | Chênh lệch giữa source billing và cost mart. | Đo chất lượng pipeline. |
+| **Cost per environment-hour** | Chi phí trên giờ environment hoạt động. | So sánh profile/lifecycle. |
+| **Cost per successful build/deploy** | Chi phí CI/CD trên một outcome thành công. | Tìm build waste. |
+| **Cost per business unit** | Cost per order/request/user/GB. | Đo unit economics. |
+| **Budget variance** | Actual/forecast so với budget. | Quản lý kế hoạch. |
+| **Idle/orphan spend** | Chi phí resource idle/orphan đã xác minh. | Tìm waste có thể hành động. |
+| **Cost anomaly MTTR** | Thời gian phát hiện tới xử lý spend spike. | Đo khả năng vận hành. |
+| **DX cost task success** | Developer xem/hiểu/kiểm soát chi phí self-service thành công. | Đo usability và adoption. |
+
+### Ví dụ attribution coverage
+
+Giả sử tổng cloud spend trong kỳ là 50.000 USD. Trong đó:
+
+- 42.000 USD có mapping verified tới service/environment/owner.
+- 5.000 USD được phân bổ shared theo rule đã duyệt.
+- 3.000 USD chưa xác định được owner/consumer.
+
+\[
+\text{Attribution coverage}
+=\frac{42{,}000+5{,}000}{50{,}000}\times100\%=94\%
+\]
+
+Trong báo cáo nên hiển thị riêng 84% verified direct và 10% shared allocated, cùng 6% unallocated. Không gộp allocation ước lượng vào verified direct.
+
+## 35. Tình huống thực tế: chi phí cloud tăng nhưng không rõ team nào chịu trách nhiệm
+
+Một công ty có mười nhóm backend và một IDP dùng chung Kubernetes, database, messaging và observability platforms. Tháng này bill tăng 25%:
+
+- Compute tăng vì preview environments được tạo nhiều hơn sau khi mở CI parallelism.
+- Một số preview đã hết PR nhưng database và load balancer vẫn tồn tại.
+- Shared Kubernetes cluster chỉ gắn tag cluster-level; pod không có service/environment metadata nhất quán.
+- Shared database cluster có nhiều databases nhưng không có usage mapping theo service.
+- Log ingestion tăng gấp đôi sau khi một service bật debug logging.
+- NAT gateway và cross-zone traffic tăng nhưng billing chỉ gắn account/region.
+- Team checkout vừa chuyển cost center, nhưng catalog vẫn giữ mapping cũ.
+- Một commitment compute được mua tập trung; finance phân bổ upfront cost cho platform team.
+- Có 2.500 USD billing line items không map được resource ID.
+- Developer không xem được cost estimate khi chọn preview profile.
+
+### Nhiệm vụ
+
+1. Xây mô hình service/environment/team/cost-center với stable IDs và effective dates.
+2. Xác định nguồn có thẩm quyền cho billing, inventory, ownership, usage và finance.
+3. Thiết kế tag/label contract và policy enforcement trong provisioning path.
+4. Phân bổ Kubernetes node costs theo requests/usage/overhead; bảo toàn tổng chi phí.
+5. Chọn driver cho shared DB, broker, NAT, network egress và observability.
+6. Phân biệt direct, shared allocated và unallocated costs.
+7. Xử lý preview idle/orphan resources bằng lifecycle inventory trước khi xóa.
+8. Định nghĩa cách phân bổ commitment/discount/credits.
+9. Cập nhật cost center checkout theo effective date, giữ lịch sử kỳ trước.
+10. Xây unallocated queue cho 2.500 USD và quy trình owner resolution.
+11. Thiết kế cost estimate, actual, forecast và budget signals trong portal.
+12. Chọn metrics về attribution coverage, reconciliation, unit economics, idle spend và DX.
+
+### Một hướng giải quyết tham khảo
+
+Giữ provider billing export làm nguồn billed cost; join resource inventory với IDP provisioning records và service catalog bằng provider IDs, environment/incarnation IDs. Bắt buộc tags/labels từ template, nhưng xác minh owner/team/cost center qua registry và finance mappings. Kubernetes node bill được phân bổ theo workload requests hoặc usage cộng phần platform overhead/idle minh bạch; shared DB/NAT/logging dùng drivers gần cost drivers nhất, ghi version và confidence. Direct cost gắn với dedicated resource; shared allocation hiển thị riêng; 2.500 USD chưa map đi vào unallocated queue có owner/SLA. Preview hết hạn được đối chiếu resource graph trước cleanup. Commitment được amortize theo finance policy và chia benefit minh bạch. Team checkout mapping mới có effective date; historical spend không bị rewrite. Portal hiển thị estimate trước khi tạo, actual sau billing ingestion và freshness.
+
+**Không thể giải quyết bill tăng chỉ bằng cách gắn thêm tag sau khi resource đã tồn tại.** Cần liên kết provisioning, ownership, usage, lifecycle và finance ngay từ đầu.
+
+## 36. Lộ trình triển khai cost attribution trong IDP
+
+### Giai đoạn 1 — Chuẩn hóa identity và metadata
+
+- Stable service/environment/incarnation/resource/team/cost-center IDs.
+- Ownership effective dates và source-of-truth mapping.
+- Tag/label schema và required fields.
+- Resource inventory và relationship graph.
+
+### Giai đoạn 2 — Xây pipeline direct attribution
+
+- Ingest billing exports và provider inventory.
+- Normalize currency, usage, resource IDs và periods.
+- Join với IDP/service catalog/IaC provisioning records.
+- Tạo direct cost view và unallocated queue.
+
+### Giai đoạn 3 — Shared allocation
+
+- Chọn shared cost pools.
+- Chọn drivers có quan hệ với cost causation.
+- Version rules và effective dates.
+- Reconcile tổng cost và công bố confidence/limitations.
+
+### Giai đoạn 4 — Developer-facing cost experience
+
+- Cost estimate ở profile selection.
+- Actual/forecast theo service/environment.
+- Budget/quota và lifecycle alerts.
+- Links tới resource inventory và allocation explanations.
+
+### Giai đoạn 5 — Governance và tối ưu
+
+- Showback trước, chargeback sau khi data quality đạt yêu cầu.
+- Budget ownership, anomaly alerts và approval tiers.
+- Unit economics, idle/orphan spend và commitment optimization.
+- Đo attribution coverage, reconciliation variance và DX task success.
+
+~~~mermaid
+flowchart LR
+    META["Stable IDs + tags + ownership"]
+    SRC["Billing + inventory + usage + finance"]
+    DIRECT["Verified direct attribution"]
+    SHARED["Versioned shared allocation"]
+    QUALITY["Reconcile + unknown queue"]
+    UX["Portal showback + estimate + budgets"]
+    ACTION["Optimize resources and platform"]
+    META --> SRC --> DIRECT --> SHARED --> QUALITY --> UX --> ACTION
+    ACTION -. "feedback to profiles and policies" .-> META
+~~~
+
+## 37. Những sai lầm thường gặp
+
+| Anti-pattern | Hậu quả | Cách cải thiện |
+| --- | --- | --- |
+| **Chỉ nhóm bill theo cloud account.** | Không biết service/team tạo chi phí. | Join resource ID với catalog và environment registry. |
+| **Dùng resource name làm identity.** | Rename/recreate làm mapping sai. | Provider IDs và incarnation/binding records. |
+| **Tag do user tự khai là nguồn sự thật.** | Owner/cost center sai hoặc bị sửa. | Resolve qua authoritative registry và finance mapping. |
+| **Không có owner effective dates.** | Team mới nhận nhầm chi phí lịch sử. | Temporal ownership mapping. |
+| **Bỏ shared costs khỏi service view.** | Unit cost thấp giả tạo. | Shared allocation minh bạch hoặc central pool có chủ đích. |
+| **Chia đều mọi shared costs.** | Không phản ánh mức tiêu thụ. | Chọn usage/capacity driver theo cost causation. |
+| **Charge cả node bill và pod usage như hai khoản.** | Double-counting. | Pod usage là driver phân bổ node bill, không phải invoice thứ hai. |
+| **Không có unallocated bucket.** | Gán tùy tiện hoặc làm mất chi phí. | Unknown queue, owner, age và SLA. |
+| **Trộn net, gross và amortized cost.** | So sánh sai giữa teams/kỳ. | Công bố cost basis và giữ financial lineage. |
+| **Không xử lý billing corrections.** | Dashboard và invoice lệch. | Upsert/revision và reconciliation. |
+| **Chỉ đo CPU cho idle cost.** | Bỏ sót DB, disks, NAT, snapshots và IPs. | Cost theo toàn resource graph. |
+| **Estimate được hiển thị như actual.** | Developer hiểu sai bill. | Tách estimate, actual, forecast và freshness. |
+| **Budget vượt là auto-stop mọi workload.** | Gây downtime và vi phạm SLO. | Risk-aware guardrails và approval. |
+| **Chargeback trước khi mapping đáng tin.** | Mất niềm tin giữa finance và engineering. | Showback, quality gates rồi chargeback. |
+| **Không version allocation rules.** | Không tái lập báo cáo lịch sử. | Rule IDs, versions và effective dates. |
+
+## 38. Checklist vận hành
+
+### Metadata và ownership
+
+- [ ] Service, environment, incarnation, resource, team và cost center có stable IDs.
+- [ ] Owner/team mapping có effective dates và source of truth.
+- [ ] Resource có tags hoặc binding record được xác minh.
+- [ ] Shared, dedicated, external và unallocated resources được phân biệt.
+- [ ] Service catalog có owner, purpose, cost center và resource links.
+
+### Billing và allocation
+
+- [ ] Billing exports được normalize, deduplicate và reconcile.
+- [ ] Cost basis, currency, timezone và billing period được công bố.
+- [ ] Direct costs dùng provider resource IDs/provisioning lineage.
+- [ ] Shared costs có driver, rule version, owner và fallback.
+- [ ] Allocation bảo toàn tổng source cost.
+- [ ] Credits, commitments, amortization, taxes và late corrections có policy.
+- [ ] Unallocated/conflict costs có queue, SLA và remediation owner.
+
+### Developer experience và governance
+
+- [ ] Profile hiển thị cost estimate, TTL, quota và assumptions.
+- [ ] Portal tách estimated, actual, forecast, direct, shared và unallocated.
+- [ ] Team/service dashboards có top drivers và anomaly links.
+- [ ] Budget/guardrails không tự gây downtime ngoài policy.
+- [ ] Showback/chargeback được finance và engineering thống nhất.
+- [ ] Metrics gồm coverage, verified share, variance, idle spend, unit cost và DX.
+
+## 39. Ghi nhớ
+
+- **Cost attribution nối billing với ngôn ngữ engineering:** service, environment, workload, team và owner.
+- **Service catalog và environment registry cung cấp ownership/context; billing provider cung cấp actual cost; inventory/IaC/runtime cung cấp resource và usage evidence; finance cung cấp cost center.**
+- **Stable IDs và effective-dated relationships quan trọng hơn tên resource.** Resource, environment và incarnation cần danh tính riêng.
+- **Tagging phải được sinh và enforce từ golden path**, rồi xác minh bằng registry/provider inventory.
+- **Direct, shared allocated và unallocated costs cần hiển thị riêng.** Không giấu phần chưa biết bằng một phép chia tùy tiện.
+- **Shared allocation phải dùng driver phù hợp với cost causation**, có rule version, owner, fallback và bảo toàn tổng chi phí.
+- **Kubernetes, database, network, observability và CI/CD có cost drivers khác nhau.** Không dùng một metric đơn lẻ cho mọi resource.
+- **Net, gross, amortized, credits và commitments là các financial views khác nhau.** Dashboard phải nói rõ đang dùng cách nào.
+- **Estimate, actual và forecast không giống nhau.** Developer cần thấy cost signals trước khi tạo resource và actual sau khi billing được cập nhật.
+- **Cost governance phải cân bằng budget, reliability, security và developer experience.** Tối ưu bill không được tạo downtime hoặc làm mất khả năng vận hành.
+- **FinOps trong IDP là vòng lặp liên tục:** metadata → billing/usage → attribution/allocation → showback → hành động → cải thiện template và policy.
+
+**Câu hỏi tự ôn tập:** Một Kubernetes cluster và database platform dùng chung phục vụ nhiều services; preview environments tạo theo PR; cloud bill có resource-level records nhưng tags thiếu; một service chuyển owner giữa tháng; shared network egress tăng; finance muốn chargeback. Hãy thiết kế **mô hình dữ liệu, nguồn có thẩm quyền, tag contract, direct/shared/unallocated allocation rules, effective-dated ownership, cost basis, reconciliation, portal showback và quality gates trước chargeback**. Làm thế nào chứng minh tổng allocated cost khớp billing source và mỗi team hiểu được phần chi phí mình chịu?

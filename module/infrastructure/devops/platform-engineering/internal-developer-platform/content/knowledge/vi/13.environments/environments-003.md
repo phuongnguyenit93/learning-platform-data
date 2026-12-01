@@ -1,465 +1,916 @@
 # Tạo môi trường xem trước cho đề xuất thay đổi khi có nhu cầu
 
-## Môi trường xem trước giúp đánh giá thay đổi trong bối cảnh gần thực tế
+Một nhóm phát triển đang xem xét pull request (PR) thay đổi quy trình đặt hàng. Người review không chỉ muốn đọc mã nguồn hay xem ảnh chụp màn hình: họ muốn mở một địa chỉ riêng, đi qua luồng đặt hàng thử, nhận xét ngay trên PR và biết chính xác bản mã nào đã được triển khai. Nếu phải gửi ticket cho đội hạ tầng để tạo namespace, database, cấu hình DNS và cấp quyền cho từng PR, phần lớn thời gian review sẽ bị mất trong phối hợp thủ công.
 
-Khi lập trình viên đề xuất một thay đổi, việc chỉ xem diff mã nguồn hoặc chạy unit test đôi khi chưa đủ để hiểu tác động. Một thay đổi có thể ảnh hưởng giao diện, cấu hình, tích hợp giữa các service, migration database hoặc hành vi khi triển khai. Môi trường xem trước (*preview environment*) cho phép nhóm chạy một phiên bản ứng dụng gắn với đề xuất thay đổi trong một môi trường tạm thời, để người phát triển, reviewer hoặc người dùng nghiệp vụ kiểm tra trước khi hợp nhất.
+Giải pháp thường được gọi là **preview environment**, **review app** hoặc **ephemeral environment**: một môi trường triển khai tạm thời gắn với đề xuất thay đổi, cho phép kiểm chứng hành vi trước khi merge và có cơ chế thu hồi khi không còn cần. Nhưng nếu mọi PR đều tự động dựng môi trường đầy đủ mà không xét nhu cầu, tổ chức có thể tạo hàng trăm resource đắt tiền, triển khai mã chưa tin cậy với quyền quá rộng và để lại dữ liệu, DNS, volumes hay service accounts sau khi PR đóng.
 
-Trong Internal Developer Platform (IDP), preview environment là một khả năng tự phục vụ có vòng đời ngắn. Người dùng có thể yêu cầu tạo môi trường khi cần, thường gắn với pull request (PR), merge request hoặc một change request. Nền tảng chuẩn bị tài nguyên, triển khai đúng phiên bản mã nguồn, cung cấp URL truy cập và thông tin kiểm tra. Khi đề xuất được hợp nhất, đóng hoặc hết thời hạn, môi trường có thể được thu hồi theo chính sách.
+Chủ đề **“Tạo môi trường xem trước cho đề xuất thay đổi khi có nhu cầu”** đặt trọng tâm vào ba yếu tố:
 
-Khả năng này giúp:
+1. **Khi có nhu cầu:** preview được tạo theo sự kiện hoặc yêu cầu hợp lệ, có điều kiện rõ ràng; không nhất thiết tạo cho mọi PR.
+2. **Có thể sử dụng và đáng tin:** người review nhận đúng artifact, endpoint, bộ dữ liệu kiểm thử, trạng thái và bằng chứng tương ứng với revision của PR.
+3. **An toàn và có vòng đời:** profile cô lập, quyền, quota, dữ liệu, bảo vệ code chưa tin cậy, TTL, cleanup và đối soát được thực thi bởi nền tảng.
 
-- Reviewer kiểm tra hành vi của thay đổi trên một phiên bản có thể truy cập.
-- Nhóm sản phẩm xem giao diện hoặc luồng nghiệp vụ trước khi phát hành.
-- Nhiều đề xuất được kiểm tra song song mà không phải chia sẻ một môi trường staging duy nhất.
-- Phát hiện sớm lỗi cấu hình, tích hợp và migration trước khi thay đổi đi vào môi trường dùng chung.
-- Giảm thao tác thủ công để tạo và thu hồi môi trường thử nghiệm.
+Đây là một năng lực của **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**: Internal Developer Platform (IDP) là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua **golden paths**. **Service catalog, software templates, self-service API, CI/CD, guardrails, quan sát vận hành và đo trải nghiệm developer** cùng tạo ra một hành trình preview, thay vì chỉ là nút “Deploy PR”.
 
-Preview environment không thay thế unit test, integration test, staging hay production. Nó bổ sung một điểm kiểm tra có phạm vi và vòng đời rõ ràng cho từng đề xuất thay đổi. Mục tiêu là tạo đủ bối cảnh để đánh giá thay đổi, đồng thời giới hạn chi phí, dữ liệu và rủi ro vận hành.
+## 1. Preview environment là gì và không phải gì?
 
-## Khi nào nên tạo môi trường xem trước?
+**Preview environment** là một môi trường có mục đích, owner, quyền truy cập, tài nguyên, dữ liệu và vòng đời gắn với một phiên bản đề xuất thay đổi. Nó thường tồn tại trong quá trình PR được xem xét, có thể tái sử dụng khi PR cập nhật, và được xóa theo yêu cầu, khi PR đóng hoặc khi hết hạn.
 
-Không phải mọi commit đều cần một môi trường riêng. Việc tạo môi trường có thể tốn thời gian, tài nguyên và chi phí, đặc biệt khi ứng dụng cần database, queue hoặc nhiều service phụ thuộc.
+Một preview hoàn chỉnh có thể bao gồm:
 
-Các tình huống phù hợp gồm:
+- **Danh tính ổn định:** repository ID, PR ID, environment ID, owner team và revision đã triển khai.
+- **Workload:** image hoặc artifact xác định bằng digest, cấu hình theo profile và trạng thái runtime.
+- **Phụ thuộc:** database, queue, API giả lập, sandbox service và dữ liệu fixtures phù hợp.
+- **Địa chỉ truy cập:** preview URL/DNS/TLS, xác thực và phân quyền người được xem.
+- **Bằng chứng:** kết quả build/test, trạng thái rollout, logs, traces, smoke tests và link catalog.
+- **Vòng đời:** TTL, giới hạn thời gian gia hạn, xóa khi không còn nhu cầu, audit và thu hồi quyền.
 
-- Thay đổi giao diện hoặc trải nghiệm cần reviewer kiểm tra trực tiếp.
-- Thay đổi API hoặc luồng tích hợp cần kiểm tra với một phiên bản cụ thể.
-- Thay đổi cấu hình triển khai hoặc dependency cần xác minh trong môi trường gần thực tế.
-- Thay đổi nghiệp vụ có nhiều bước mà unit test khó thể hiện đầy đủ.
-- Đề xuất cần người dùng sản phẩm hoặc nhóm khác xem xét trước khi hợp nhất.
+Không nhất thiết một PR phải có **một cluster riêng**, một database instance riêng hay mọi service phụ thuộc được sao chép. Độ cô lập và độ đầy đủ phải được lựa chọn theo rủi ro, mục tiêu kiểm thử và chi phí.
 
-Với thay đổi tài liệu, comment hoặc sửa lỗi nhỏ đã được kiểm tra đầy đủ bằng test tự động, một preview environment có thể không mang lại giá trị tương xứng. Nền tảng nên cho phép tạo theo yêu cầu, theo nhãn hoặc theo quy tắc của repository thay vì mặc định cấp phát cho mọi thay đổi.
+### Các khái niệm khác nhau
 
-### Phân biệt preview, development và staging
+| Khái niệm | Ý nghĩa | Tại sao cần tách biệt |
+| --- | --- | --- |
+| **Pull request / merge request** | Đề xuất thay đổi vào nhánh mục tiêu. | Một PR có thể có nhiều commit/revisions và không phải PR nào cũng cần preview. |
+| **Preview environment instance** | Ngữ cảnh chạy tạm thời cho một PR hoặc phiên review. | Có environment ID và lifecycle độc lập với từng build. |
+| **Artifact** | Kết quả build cụ thể, tốt nhất có digest bất biến. | Cần xác định đúng mã được xem xét, không dựa vào tag mutable. |
+| **Deployment/revision** | Một phiên triển khai artifact vào instance. | PR cập nhật có thể tạo rollout mới mà không tạo environment mới. |
+| **Preview URL** | Điểm truy cập được cấp hoặc ánh xạ tới môi trường. | Có thể thay đổi routing mà không đổi identity môi trường. |
+| **Review evidence** | Test result, health, logs và phiên bản đã kiểm chứng. | Người review cần biết URL hiện hiển thị bản nào, không chỉ “nó chạy”. |
 
-| Môi trường | Mục đích | Vòng đời | Người sử dụng chính |
-|---|---|---|---|
-| Development | Phát triển và thử nghiệm thường xuyên của một cá nhân hoặc nhóm | Có thể tồn tại lâu hơn, được cập nhật liên tục | Lập trình viên |
-| Preview | Đánh giá một đề xuất thay đổi hoặc một phiên bản cụ thể | Tạm thời, gắn với change/PR và có TTL | Lập trình viên, reviewer, product owner |
-| Staging | Kiểm tra bản phát hành tích hợp trước production | Thường dùng chung hoặc theo release, được quản lý ổn định hơn | Nhóm phát triển, QA, vận hành |
-| Production | Cung cấp chức năng thật cho người dùng | Dài hạn, có kiểm soát thay đổi nghiêm ngặt | Người dùng và hệ thống nghiệp vụ |
+**Preview không tương đương production.** Nó hỗ trợ review chức năng, giao diện, tích hợp và một phần kiểm chứng vận hành; không bảo đảm hiệu năng, bảo mật, khả năng mở rộng hoặc hành vi với dữ liệu thực giống production.
 
-Preview thường có phạm vi nhỏ hơn staging. Nó có thể dùng database riêng với dữ liệu tổng hợp, một số dependency giả lập hoặc dịch vụ dùng chung đã được kiểm soát. Không nên mặc định preview có độ sẵn sàng, quy mô hay dữ liệu giống production. Những giới hạn này cần được công bố để reviewer hiểu kết quả kiểm tra phản ánh điều gì.
+## 2. “Khi có nhu cầu” là quyết định sản phẩm, không chỉ tối ưu hạ tầng
 
-## Mô hình kiến trúc cho preview environment
+Có ba cách kích hoạt thường gặp:
 
-Một luồng phổ biến bắt đầu từ PR hoặc yêu cầu thủ công. Platform xác thực nguồn yêu cầu, kiểm tra policy và quota, sau đó điều phối cấp phát tài nguyên, triển khai artifact và xác minh môi trường. Khi sẵn sàng, nền tảng công bố URL và liên kết tới trạng thái. Khi PR đóng, được hợp nhất hoặc TTL hết hạn, workflow thu hồi tài nguyên.
+| Chiến lược | Cách hoạt động | Điểm mạnh | Đánh đổi |
+| --- | --- | --- | --- |
+| **Always-on per PR** | Mọi PR đủ điều kiện đều được tự tạo preview. | Phản hồi nhanh, trải nghiệm đơn giản. | Nhiều resource nhàn rỗi; chi phí và rủi ro tăng theo số PR. |
+| **On-demand explicit** | Người có quyền gắn nhãn, ra lệnh qua chat/CLI hoặc bấm nút yêu cầu. | Chỉ cấp khi cần review/test; dễ quản lý quota. | Có thêm một thao tác và cần trạng thái yêu cầu rõ. |
+| **Conditional automation** | Tạo theo loại thay đổi, nhãn, nhánh, team hoặc quy tắc policy. | Tự động cho trường hợp giá trị cao, tránh tài nguyên không cần thiết. | Rule phức tạp; cần minh bạch vì sao có/không có preview. |
 
-```mermaid
-flowchart TD
-    A[PR hoặc yêu cầu tạo preview] --> B[Webhook / Portal / CLI]
-    B --> C[Platform API]
-    C --> D[Xác thực requester và repository]
-    D --> E[Kiểm tra policy, quota và trigger]
-    E --> F[Tạo preview request và operation]
-    F --> G[Provision workflow]
-    G --> H[Tạo namespace / database / dependency]
-    H --> I[Deploy artifact theo commit SHA]
-    I --> J[Smoke test và kiểm tra sẵn sàng]
-    J --> K[Công bố URL và trạng thái]
-    K --> L[Reviewer kiểm tra thay đổi]
-    L --> M{PR đóng, merge hoặc TTL hết?}
-    M -->|Chưa| L
-    M -->|Rồi| N[Teardown và xác minh thu hồi]
-    N --> O[Cập nhật catalog, audit và chi phí]
-```
+Một IDP thực tế có thể **kết hợp**: PR thay đổi UI được tạo preview tự động; PR backend thay đổi tài liệu thì không; PR cần test tích hợp đặc biệt được tạo khi reviewer yêu cầu. Điều quan trọng là quyết định phải dựa trên **giá trị của review, loại workload, quyền và giới hạn tài nguyên**, không dựa trên việc portal có sẵn nút hay chưa.
 
-Các thành phần có thể gồm:
+### Các câu hỏi khám phá người dùng
 
-| Thành phần | Trách nhiệm |
-|---|---|
-| Trigger adapter | Nhận sự kiện PR, webhook hoặc yêu cầu từ Portal/CLI |
-| Platform API | Chuẩn hóa request, xác thực, phân quyền và tạo operation |
-| Policy engine | Kiểm tra repository, branch, loại thay đổi, quota, dữ liệu và exposure |
-| Workflow engine | Điều phối provision, deploy, verify, update và teardown |
-| Environment controller | Quản lý trạng thái mong muốn và đối soát tài nguyên thực tế |
-| Infrastructure adapter | Tạo namespace, database, queue, DNS hoặc tài nguyên cloud |
-| Deployment system | Triển khai artifact đúng commit hoặc image digest |
-| Identity/secrets | Cấp danh tính workload và secret reference có phạm vi giới hạn |
-| Catalog/notification | Ghi nhận preview, owner, URL, TTL và trạng thái |
-| Observability | Thu thập log, metric, trace và chi phí theo preview ID |
+1. Người review thường cần nhìn thấy điều gì mà unit/integration tests hiện tại không cho biết?
+2. Preview có giúp phát hiện lỗi trước khi merge, giảm thời gian QA/UAT hay cải thiện giao tiếp với product/design không?
+3. Tỷ lệ PR nào thực sự có người mở preview, sử dụng trong bao lâu và làm gì ở đó?
+4. Phụ thuộc nào bắt buộc chạy thật, phụ thuộc nào có thể giả lập hoặc dùng sandbox chung?
+5. Những rủi ro nếu chạy mã PR chưa được review là gì?
+6. Mức chi phí tối đa hợp lý cho mỗi giờ preview có thể sử dụng là bao nhiêu?
 
-Không nhất thiết phải triển khai mỗi vai trò thành một dịch vụ riêng. Điều quan trọng là hợp đồng và trách nhiệm của từng bước được xác định rõ, để có thể theo dõi một preview từ lúc yêu cầu tới lúc thu hồi.
+Nếu nhu cầu chủ yếu là lint/unit test, việc tạo đầy đủ môi trường cho mọi thay đổi có thể là giải pháp quá nặng. **Chọn hành trình có người dùng thật và kết quả đo được** trước khi đầu tư lớn.
 
-## Thiết kế request và định danh môi trường
+## 3. Ai có quyền yêu cầu và ai là chủ sở hữu preview?
 
-### Gắn preview với một thay đổi cụ thể
+Một PR chứa thông tin về tác giả và reviewer, nhưng **người tạo PR không nhất thiết có quyền cấp tài nguyên cloud**. Tác giả cũng có thể là người đóng góp bên ngoài tổ chức. Hệ thống phải phân biệt:
 
-Preview cần gắn với repository, PR hoặc change request và phiên bản mã nguồn bất biến. Nên dùng commit SHA hoặc artifact digest làm định danh nội dung triển khai. Không nên chỉ lưu branch name vì branch có thể được cập nhật sau khi môi trường đã được tạo.
+| Vai trò / định danh | Trách nhiệm |
+| --- | --- |
+| **PR author** | Đề xuất code; có thể yêu cầu preview theo quyền đã được cấp. |
+| **Preview requester** | Người hoặc automation đưa ra ý định tạo/cập nhật môi trường. |
+| **Authorizer/approver** | Chủ thể được trao thẩm quyền quyết định có cho phép yêu cầu không. |
+| **Service owner team** | Chịu trách nhiệm mã và mục đích nghiệp vụ của service. |
+| **Environment owner** | Chịu trách nhiệm lifecycle, ngân sách, dữ liệu và việc ngừng sử dụng instance. |
+| **Platform capability owner** | Duy trì API, workflow, templates, quota, isolation và support. |
+| **Machine identity** | Danh tính có quyền cụ thể để build/provision/deploy; không đồng nhất với PR author. |
+| **Reviewer/user** | Truy cập bản preview theo quyền phù hợp, đưa nhận xét và kiểm thử. |
 
-Một request có thể chứa:
+Một environment nên lưu được **actor yêu cầu**, **lý do chấp thuận**, **owner chịu chi phí**, **PR và revision**, **mức cô lập**, **thời điểm hết hạn** và **lịch sử các lần triển khai**.
 
-- Repository hoặc service ID đã đăng ký trong catalog.
-- PR/change ID và URL tham chiếu.
-- Commit SHA hoặc artifact digest.
-- Người hoặc workload yêu cầu và nhóm sở hữu.
-- Profile môi trường và các dependency cần thiết.
-- Chế độ dữ liệu: synthetic, seeded hoặc sanitized theo policy.
-- Exposure: internal-only hoặc lựa chọn khác được cho phép.
-- TTL và lý do gia hạn nếu có.
+Khi một developer rời nhóm hoặc PR được chuyển ownership, quy tắc cập nhật owner phải rõ. Không nên duy trì tài nguyên không giới hạn chỉ vì tài khoản tạo ban đầu đã mất quyền truy cập.
 
-Ví dụ request minh họa:
+## 4. Tách PR identity, môi trường và revision
 
-```json
+Đây là điểm thiết kế quyết định cách xử lý push thêm commit, force-push, đổi nhánh và retry webhook.
+
+~~~mermaid
+erDiagram
+    REPOSITORY ||--o{ PROPOSAL : contains
+    PROPOSAL ||--o{ REVISION : has
+    PROPOSAL ||--o{ PREVIEW_ENVIRONMENT : requests
+    PREVIEW_ENVIRONMENT ||--o{ DEPLOYMENT : receives
+    REVISION ||--o{ ARTIFACT : produces
+    ARTIFACT ||--o{ DEPLOYMENT : used_by
+    PREVIEW_ENVIRONMENT ||--o{ RESOURCE_BINDING : uses
+    TEAM ||--o{ PREVIEW_ENVIRONMENT : owns
+    PREVIEW_ENVIRONMENT ||--o{ LIFECYCLE_EVENT : tracks
+~~~
+
+Ví dụ:
+
+| Field | Ý nghĩa | Giá trị giả định |
+| --- | --- | --- |
+| **repositoryId** | ID bền vững do hệ thống Git cấp. | repo-9821 |
+| **proposalId** | ID PR bền vững trong repository, không chỉ branch name. | 217 |
+| **environmentId** | Instance logic dùng cho PR và scope tương ứng. | orders-pr-217 |
+| **sourceRevision** | Commit SHA hoặc ref bất biến được xác minh. | commit-sha-abc123 |
+| **artifactDigest** | Digest image/artifact thực sự triển khai. | sha256:... |
+| **deploymentRunId** | Lần rollout cụ thể của revision. | deploy-run-134 |
+| **environmentClass** | Loại môi trường. | testing-preview |
+| **ownerTeamId** | Team chịu trách nhiệm resource. | team-checkout |
+| **expiresAt** | Thời điểm hết hạn theo policy. | Mốc UTC có timezone. |
+
+**Không dùng tên nhánh như khóa định danh duy nhất.** Branch có thể đổi tên, trùng giữa forks hoặc chứa ký tự không phù hợp DNS/resource names. Nếu hai kho mã có PR #217, chúng không được chia sẻ resource identity hoặc quyền truy cập chỉ vì cùng số PR.
+
+### Một PR, nhiều preview có được không?
+
+Có thể. Một PR có thể cần:
+
+- Preview frontend bình thường.
+- Preview chạy kịch bản migration.
+- Preview riêng cho mobile/backend integration.
+- Một session có dữ liệu test đặc thù.
+
+Vì vậy khóa identity có thể gồm **repository ID + proposal ID + preview purpose/profile/scope**. Đừng giả định toàn tổ chức chỉ có đúng một môi trường cho mỗi số PR.
+
+## 5. Hợp đồng kích hoạt: tạo, cập nhật, ngủ, đánh thức và xóa
+
+Nếu mục tiêu là **on-demand**, API phải hỗ trợ vòng đời theo nhu cầu thay vì chỉ Create và Delete:
+
+| Hành động | Ý nghĩa | Điều kiện |
+| --- | --- | --- |
+| **Request preview** | Đề xuất tạo instance mới. | PR còn hợp lệ, actor được ủy quyền, profile trong policy. |
+| **Refresh/update** | Đưa revision/artifact mới vào instance hiện có. | Yêu cầu không stale, policy và quota còn hợp lệ. |
+| **Pause/scale-to-zero** | Giảm tiêu thụ compute khi không có người dùng. | Không làm mất dữ liệu cần giữ ngoài chính sách. |
+| **Resume/wake** | Khởi động lại instance đang tạm dừng. | Còn TTL, quota/capacity phù hợp; health verified. |
+| **Extend TTL** | Duy trì preview thêm thời gian. | Owner, lý do, budget và hạn gia hạn hợp lệ. |
+| **Recreate** | Tạo lại một instance sạch nếu lỗi dữ liệu/config. | Có khả năng thu hồi an toàn và không làm mất bằng chứng cần lưu. |
+| **Delete** | Thu hồi tất cả resource thuộc sở hữu instance. | Quyền xóa, dependency/data retention và cleanup checks. |
+
+Không phải loại resource nào cũng có thể **pause** an toàn; managed database có thể vẫn tính phí storage hoặc không hỗ trợ scale-to-zero. Cần công bố rõ profile hỗ trợ thao tác nào, thời gian đánh thức và ảnh hưởng đối với state.
+
+### Một UX đơn giản nhưng không đánh lừa
+
+Developer có thể thấy các nút **Create Preview**, **Update to latest PR revision**, **Extend**, **Delete** cùng quota và TTL; reviewer thấy **Open Preview** khi Ready. Các thao tác phải dẫn đến **hành động backend thật** có request ID và trạng thái, không phải chỉ sửa metadata trong catalog.
+
+## 6. Điều kiện nào cho phép tạo preview?
+
+Một yêu cầu nên qua **admission policy**:
+
+1. Repository/service có được phép dùng golden path này không?
+2. PR đang mở? Revision có tồn tại trong repository đúng ID?
+3. Actor có quyền yêu cầu hoặc chấp thuận môi trường ở team/tenant này không?
+4. Code từ **nhánh đáng tin** hay fork/contribution chưa tin cậy?
+5. Profile có phù hợp loại workload và phân loại dữ liệu không?
+6. Team còn quota về số previews, CPU/memory/storage, managed services và ngân sách không?
+7. Target còn capacity thực; có policy vùng, network và identity không?
+8. Có conflict với yêu cầu khác cùng PR/profile không?
+9. TTL, retention và cleanup rule có hợp lệ không?
+10. Có bước approval nào thực sự cần theo rủi ro không?
+
+Trạng thái **denied** cần nêu lý do mà không rò rỉ dữ liệu bảo mật; với quota/capacity, có thể đưa ra lựa chọn profile nhỏ hơn, dọn môi trường cũ hoặc quy trình xin gia hạn theo quyền.
+
+### Yêu cầu bị từ chối vẫn có giá trị tự phục vụ
+
+Một hệ thống cho phép developer xem **“Không thể tạo preview do team đã có 5/5 instances; môi trường X sắp hết hạn; xem chính sách quota tại đây”** giúp giảm việc hỏi người hỗ trợ. Self-service không có nghĩa mọi request đều tự động được chấp nhận.
+
+## 7. Kiến trúc tham khảo: control plane tách workload chưa tin cậy
+
+Một kiến trúc an toàn nên phân biệt **phần điều khiển có quyền** và **mã đang được review**.
+
+~~~mermaid
+flowchart TB
+    USER["Developer / Reviewer"]
+    SCM["SCM: PR events, commit IDs"]
+    CTRL["IDP Preview API / Controller"]
+    POL["Identity, admission, quota, policy"]
+    BUILD["Controlled build / artifact provenance"]
+    WF["Provision / deploy workflow"]
+    INV["Environment inventory + TTL"]
+    BOX["Sandbox runtime: preview workload"]
+    DATA["Synthetic DB / mock dependencies"]
+    OBS["Monitoring, logs, catalog links"]
+
+    USER -->|"request / open"| CTRL
+    SCM -->|"verified event"| CTRL
+    CTRL <--> POL
+    CTRL --> WF
+    SCM --> BUILD
+    BUILD -->|"artifact ref + digest"| WF
+    WF -->|"scoped identity"| BOX
+    WF --> DATA
+    WF --> INV
+    WF --> OBS
+    BOX --> DATA
+    BOX --> OBS
+    INV -. "expiry / reconcile" .-> WF
+~~~
+
+**Controller và runner có quyền provision không được thực thi mã PR chưa tin cậy trong cùng context/credential đặc quyền.** Việc build code có thể chạy script từ dependency hoặc repository; vì vậy build worker cũng phải được xem là môi trường thực thi mã có thể không tin cậy, với quyền và network được hạn chế.
+
+Các đối tượng có thể được triển khai qua portal, API, CI job, GitOps controller hoặc workflow engine; không có công nghệ nào bắt buộc. Điều quan trọng là **ranh giới tin cậy, giao thức yêu cầu, quyền và khả năng khôi phục**.
+
+## 8. Một contract self-service cho PR preview
+
+Thay vì để developer nhập namespace, IAM policy và DNS thủ công, một profile đã được kiểm chứng nên che phần lớn quyết định hạ tầng.
+
+~~~yaml
+# Ví dụ giả định, không phải CRD/API chuẩn sẵn có.
+apiVersion: platform.example.org/v1alpha1
+kind: PreviewRequest
+metadata:
+  name: orders-pr-217
+spec:
+  serviceId: orders-api
+  ownerTeamId: team-checkout
+  source:
+    repositoryId: repo-9821
+    proposalId: 217
+    revision: abc123def456
+  trigger:
+    mode: manual-approved
+    requestedBy: developer-42
+  profile:
+    name: preview-web-small
+  environment:
+    class: testing
+    region: sandbox-region-a
+    dataProfile: synthetic-orders-v3
+  access:
+    audience: project-reviewers
+  lifecycle:
+    ttlHours: 24
+    deleteOnProposalClosed: true
+  deployment:
+    artifactDigestRef: "registry.example.org/orders-api@sha256:example"
+~~~
+
+Tên, digest, ID và các trường trong manifest chỉ để minh họa cách thiết kế contract; digest giả trong ví dụ **không phải một digest image hợp lệ để thực thi**. API thực phải xác minh repository/PR/revision, artifact provenance và quyền actor **qua nguồn có thẩm quyền**, không tin dữ liệu client tự khai.
+
+### Input và output tối thiểu
+
+| Hạng mục | Contract đề xuất |
+| --- | --- |
+| **Input** | Stable repo/proposal ID, desired revision, profile, mục đích, owner, TTL trong phạm vi cho phép. |
+| **Kiểm tra** | Actor, PR status, source trust, image policy, quota, isolation, region, data, resource ownership. |
+| **Output sau tiếp nhận** | Request ID, environment ID, trạng thái accepted/queued/rejected và status link. |
+| **Output khi Ready** | Preview URL có kiểm soát, deployed revision/digest, test links, logs, resources, expiry. |
+| **Output khi lỗi** | Bước lỗi, reason code, có retry được không, nguồn hỗ trợ và resource đã tạo. |
+| **Lifecycle** | Update, suspend/resume nếu hỗ trợ, extend, delete, cleanup verification và audit. |
+
+**Không cho phép một trường “allowProductionSecrets: true” do user tự đặt** phá vỡ chính sách bảo vệ. Profile và policy phải là nguồn quyết định mức quyền thực.
+
+### Ví dụ phản hồi khi preview đã sẵn sàng
+
+~~~json
 {
-  "serviceId": "orders-api",
-  "change": {
-    "provider": "git.example.com",
-    "repository": "commerce/orders-api",
-    "pullRequest": 184,
-    "commitSha": "a1b2c3d4e5f6"
+  "requestId": "preview-req-217",
+  "environmentId": "orders-pr-217",
+  "status": "ready",
+  "source": {
+    "repositoryId": "repo-9821",
+    "proposalId": 217,
+    "requestedRevision": "abc123def456",
+    "observedRevision": "abc123def456"
   },
-  "profile": "web-service-preview",
-  "dependencies": ["orders-db-preview", "orders-events-mock"],
-  "dataMode": "synthetic",
-  "exposure": "internal",
-  "ttlHours": 48
+  "deploymentRunId": "deploy-run-134",
+  "profile": "preview-web-small",
+  "previewUrl": "https://pr-217.orders.preview.example.org",
+  "expiresAt": "2026-12-02T18:00:00Z",
+  "ownerTeamId": "team-checkout",
+  "verification": {
+    "runtimeReady": true,
+    "smokeTestsPassed": true
+  },
+  "statusUrl": "https://platform.example.org/previews/orders-pr-217"
 }
-```
+~~~
 
-Các trường cụ thể tùy hợp đồng của Platform. Backend cần xác minh repository thuộc tổ chức được phép, service ID tồn tại, commit thuộc repository đó và requester có quyền tạo preview. Không nên tin URL hoặc tên repository do client gửi nếu chúng chưa được đối chiếu với danh mục nguồn được phép.
+Các ID, URL, thời điểm và kết quả trong ví dụ là **dữ liệu giả định**. Trạng thái Ready chỉ có giá trị theo các điều kiện đã định nghĩa trong contract; muốn dùng response này cho mục đích review, client vẫn phải kiểm tra **requestedRevision trùng observedRevision** và quyền xem preview phù hợp.
 
-### Tạo tên và ID không xung đột
+## 9. Tích hợp sự kiện Git/SCM và yêu cầu thủ công
 
-Tên preview có thể được tạo từ service, PR và một phần định danh duy nhất, ví dụ `orders-api-pr-184`. Tuy nhiên, không nên chỉ dựa vào tên để xác định quyền sở hữu hoặc vòng đời. Nên có `previewId` ổn định do Platform tạo và lưu liên kết tới request, service, repository, commit, owner cùng tài nguyên thực tế.
+Tùy workflow, những sự kiện sau có thể tác động môi trường:
 
-Tên tài nguyên phải tuân thủ giới hạn DNS, Kubernetes hoặc cloud provider. Nếu nhiều repository có thể dùng cùng PR number, cần đưa repository ID hoặc một suffix duy nhất vào định danh. Tên hiển thị có thể ngắn và thân thiện, còn ID nội bộ cần duy nhất.
+| Sự kiện | Ý định có thể sinh ra | Lưu ý |
+| --- | --- | --- |
+| PR opened | Ghi nhận nhu cầu; có thể auto-request nếu đạt điều kiện. | Không nên cấp toàn bộ resource khi chưa có nhu cầu thực. |
+| PR label/comment/command | Request preview theo quyền người yêu cầu. | Xác thực actor và event, không coi comment là lệnh admin. |
+| New commit / synchronize | Cập nhật revision cần triển khai. | Cancel/supersede rollout cũ để không deploy sai thứ tự. |
+| Review requested | Có thể thông báo link hoặc kích hoạt theo policy. | Không tự cấp quyền người review vượt phạm vi repository. |
+| PR converted to draft | Có thể pause/cancel theo quy tắc. | Phải giữ trạng thái và thông báo trước khi xóa dữ liệu. |
+| PR reopened | Có thể tạo lại hoặc resume nếu hợp lệ. | Không khôi phục quyền cũ đã hết hạn một cách mù quáng. |
+| PR merged/closed | Yêu cầu cleanup. | Cần xử lý webhook mất, trùng, tới sai thứ tự. |
+| Timer/expiry | Thu hồi hoặc cảnh báo hết hạn. | Reconciler định kỳ phải hoạt động khi SCM webhook không đến. |
 
-### Xử lý nhiều commit trên cùng PR
+### Webhook là dữ liệu đầu vào, không là quyền
 
-Khi người dùng push commit mới lên PR đang có preview, Platform cần có chính sách cập nhật:
+- Xác minh nguồn webhook (chữ ký, secret/verification theo nhà cung cấp).
+- Lấy **repository/PR ID và trạng thái mới nhất** từ API có thẩm quyền khi quyết định tác vụ nhạy cảm.
+- Kiểm tra actor thực, quyền theo thời điểm và policy.
+- Dedupe sự kiện theo event ID, repository/PR/revision; chống replay trong phạm vi cho phép.
+- Không tin tùy ý branch name, URL, command hoặc tham số từ đóng góp bên ngoài.
+- Ghi audit: sự kiện nào, actor nào, rule nào và quyết định nào làm thay đổi môi trường.
 
-- Cập nhật môi trường hiện có sang artifact của commit mới.
-- Tạo deployment revision mới trong cùng preview resource.
-- Hoặc giữ preview cũ và tạo preview riêng nếu cần so sánh.
+Nếu người dùng bấm Create Preview từ portal, backend vẫn phải thực hiện **cùng kiểm tra và quota** như khi yêu cầu đến từ CI/webhook.
 
-Thông thường, một preview cho mỗi PR giúp giảm chi phí. Workflow cần tránh hai lần cập nhật đồng thời làm ghi đè trạng thái của nhau. Có thể dùng generation/version, lock theo preview ID hoặc cơ chế reconcile để chỉ triển khai revision mới nhất theo chính sách. Mỗi lần deploy cần ghi commit SHA để reviewer biết phiên bản đang xem.
+## 10. Bảo mật với PR chưa tin cậy và đóng góp từ fork
 
-## Chọn trigger và kiểm soát tạo theo nhu cầu
+Đây là ranh giới rất quan trọng: **mã trong PR có thể chạy lệnh tùy ý trong build hoặc lúc service khởi động**. Một contributor bên ngoài có thể thay đổi Dockerfile, build scripts, test scripts, package lifecycle hooks, startup command hoặc HTTP endpoints.
 
-### Các cách khởi tạo
+### Threat model tối thiểu
 
-Preview có thể được tạo theo nhiều cách:
+| Mối đe dọa | Cách thất bại | Biện pháp thiết kế |
+| --- | --- | --- |
+| **Exfiltrate secret** | PR code đọc token CI/cloud rồi gửi ra ngoài. | Không cấp production secrets cho build/preview; scoped identity và egress controls. |
+| **Privilege escalation** | Mã PR chạy trên runner có quyền provision account. | Tách trusted controller khỏi untrusted build/runtime, không chia sẻ admin tokens. |
+| **Cross-environment access** | Preview gọi database production hoặc secrets của team khác. | IAM, network isolation, data boundaries và kiểm thử chặn. |
+| **Supply-chain attack** | Dependency/build scripts thực thi code độc hại. | Build isolation, provenance, dependency/image scanning, không tin build stage. |
+| **Abuse compute** | PR tạo crypto-mining, vòng lặp hoặc workload nặng. | Quota, rate limits, timeouts, policy và giám sát sử dụng bất thường. |
+| **Malicious preview URL** | PR triển khai phishing hoặc thu thập credential của reviewer. | Domain và auth phù hợp, cảnh báo môi trường không tin cậy, hạn chế dữ liệu. |
+| **Persistence after deletion** | Token, volume hoặc cloud resource tồn tại sau PR close. | Cleanup và revoke identity có kiểm chứng, reconcile định kỳ. |
 
-- **On-demand từ Portal**: người dùng chọn service, PR và profile rồi yêu cầu tạo.
-- **Lệnh hoặc comment trong PR**: ví dụ `/preview create`, sau khi webhook được xác minh.
-- **Nhãn PR**: thêm label như `preview:enabled` để bắt đầu workflow.
-- **Tự động theo quy tắc**: chỉ tạo cho một số repository, branch hoặc loại thay đổi.
-- **API từ pipeline**: CI gọi Platform khi build artifact đã sẵn sàng.
+### Điều kiện bắt buộc khi chạy mã chưa được tin cậy
 
-Với yêu cầu “khi có nhu cầu”, nên hỗ trợ trigger rõ ràng và có thể quan sát. Người dùng cần biết request đã được nhận, bị từ chối hay đang chờ quota. Không nên để một comment không hợp lệ hoặc webhook giả mạo có thể tạo tài nguyên.
+1. Không cho code PR chạy trực tiếp trong một workflow có **token ghi repository hoặc cloud administrator**.
+2. Không truyền secrets hoặc access tokens nhạy cảm vào process/container chạy code PR.
+3. Hạn chế quyền, egress, storage và runtime; dùng môi trường cô lập phù hợp threat model.
+4. Áp dụng policy cho registry, artifact, image execution, container privilege và resource limits.
+5. Với fork PR hoặc nguồn không tin cậy, có thể cần **chấp thuận bởi maintainer** hoặc chỉ build/test trong sandbox rất hạn chế; không tự tạo môi trường có truy cập hệ thống nội bộ.
+6. Không coi một lệnh từ comment của PR author là đủ để cấp quyền vượt chuẩn.
 
-### Xác minh webhook và nguồn sự kiện
+Các workflow CI chạy trong ngữ cảnh đặc quyền và checkout code từ PR không tin cậy là một mẫu rủi ro. **Không chạy nội dung PR với credential quyền cao chỉ để tạo preview nhanh hơn.** Nên tách công việc xác nhận yêu cầu/provision có quyền khỏi công việc build và chạy mã chưa được review.
 
-Webhook cần được xác thực bằng chữ ký hoặc cơ chế tin cậy do nhà cung cấp Git hỗ trợ. Nền tảng nên kiểm tra repository ID, event type, PR state, commit SHA và timestamp/event ID nếu có. Sự kiện trùng cần được xử lý idempotent để một lần gửi lại không tạo nhiều preview.
+## 11. Artifact và revision fidelity: reviewer đang xem bản nào?
 
-Không nên chạy script từ fork hoặc nguồn không tin cậy với credential có quyền truy cập nội bộ. Với PR từ fork, cần policy riêng: có thể chỉ chạy test cô lập không secret, yêu cầu maintainer kích hoạt bước đặc quyền hoặc từ chối tạo môi trường có quyền truy cập tài nguyên nội bộ.
+Một preview giúp review chỉ khi người dùng biết **nó đang chạy đúng thay đổi nào**.
 
-### Quy tắc tự động tạo và giới hạn
+| Tín hiệu | Công dụng |
+| --- | --- |
+| **Repository ID + PR ID** | Truy nguyên đề xuất thay đổi. |
+| **Commit SHA** | Xác định revision chính xác của PR. |
+| **Build run ID** | Dẫn tới log và kết quả build/test. |
+| **Artifact digest** | Xác định chính xác thứ được triển khai. |
+| **Deployment ID** | Biết rollout nào đã áp dụng artifact. |
+| **Observed revision/digest** | Kiểm tra runtime thật đã hội tụ đến bản mong muốn. |
+| **Readiness + smoke test result** | Xác định bản deploy có thể dùng cho review hay chưa. |
+| **Last updated / source** | Tránh nhầm dữ liệu cũ hoặc build pending. |
 
-Tổ chức có thể đặt điều kiện như:
+Một tag kiểu pr-217 có thể được gắn lại khi PR push commit mới. Nếu chỉ hiển thị tag, reviewer khó biết lần nào đang chạy. Nên pin digest và hiển thị **desired revision** so với **observed deployment revision**.
 
-- Chỉ cho phép preview trên repository đã đăng ký.
-- Chỉ tạo từ branch hoặc PR đáp ứng chính sách nguồn.
-- Giới hạn số preview đồng thời theo user, team hoặc service.
-- Chỉ cấp profile và dependency đã được phê duyệt.
-- Yêu cầu approval khi preview cần endpoint public hoặc dữ liệu nhạy cảm.
-- Từ chối hoặc xếp hàng khi quota hoặc capacity đã đạt ngưỡng.
+### Khi PR có commit mới
 
-Nên có thông báo khi request bị từ chối, kèm lý do và cách khắc phục. Việc giới hạn cần dựa trên danh tính đã xác thực và owner trong catalog, không dựa vào label hoặc trường metadata không đáng tin cậy.
+Nếu đang có một rollout A, rồi commit B xuất hiện:
 
-## Provisioning và mức độ cô lập
+1. Ghi nhận B là revision mong muốn mới.
+2. Đánh dấu deployment A là cũ hoặc hủy/supersede nếu an toàn.
+3. Build B trong context phù hợp và kiểm chứng artifact.
+4. Chạy rollout B theo workflow, không để event cũ deploy A sau B.
+5. Chỉ công bố **Ready for revision B** khi runtime và checks xác nhận B.
+6. Nếu B thất bại, hiển thị rõ **“last healthy revision A; latest requested B failed”**, không gọi A là preview của B.
 
-### Chọn mô hình tài nguyên phù hợp
+Như vậy người review không vô tình ký duyệt một revision chưa được xem.
 
-Có nhiều cách triển khai preview, từ dùng chung hạ tầng tới tạo một tập tài nguyên riêng cho từng thay đổi:
+## 12. Preview URL và quyền truy cập của người review
 
-| Mô hình | Đặc điểm | Phù hợp khi |
-|---|---|---|
-| Namespace riêng trên cluster dùng chung | Mỗi preview có namespace, quota và policy riêng | Workload có thể cô lập tốt ở cấp namespace và cần tiết kiệm tài nguyên |
-| Runtime hoặc cluster riêng | Mỗi preview dùng môi trường thực thi tách biệt hơn | Cần ranh giới bảo mật hoặc cấu hình cluster đặc thù |
-| Tài nguyên cloud riêng | Tạo database, queue, bucket hoặc service riêng | Cần kiểm tra tích hợp thực tế hoặc dữ liệu độc lập |
-| Dependency dùng chung có kiểm soát | Nhiều preview dùng chung service giả lập hoặc dependency read-only | Dependency tốn kém và có thể chia sẻ mà không làm nhiễu dữ liệu |
-| Mô phỏng hoặc stub | Thay dependency thật bằng mock server hoặc contract stub | Cần kiểm tra luồng ứng dụng mà không cần tạo toàn bộ hệ thống phụ thuộc |
+Preview URL là đầu ra rất hữu ích nhưng cũng có thể mở rộng bề mặt tấn công.
 
-Không có mô hình duy nhất phù hợp mọi service. Có thể kết hợp namespace riêng với database ephemeral, queue giả lập và một số API dùng chung. Quyết định cần cân bằng tính đại diện của môi trường, mức cô lập, thời gian cấp phát và chi phí.
+### Các cách truy cập
 
-### Cô lập namespace chưa chắc đã đủ
+| Cách truy cập | Lợi ích | Rủi ro / điều kiện |
+| --- | --- | --- |
+| **Private VPN/internal network** | Dễ giới hạn người trong tổ chức. | Không phải reviewer bên ngoài nào cũng truy cập được. |
+| **SSO-gated URL** | Quyền theo danh tính, nhóm review và thời hạn. | Phải xác thực ở gateway, không chỉ trong UI ứng dụng. |
+| **Signed expiring link** | Có thể chia sẻ review có giới hạn. | Link dễ bị lộ nếu chuyển tiếp; TTL, audience và audit phải phù hợp. |
+| **Public random URL** | Truy cập đơn giản, thuận tiện với demo không nhạy cảm. | URL khó đoán không phải cơ chế bảo mật; không phù hợp dữ liệu nhạy cảm. |
 
-Namespace riêng giúp phân chia resource và áp dụng quota, nhưng không tự động bảo đảm cô lập bảo mật hoàn chỉnh. Cần xem xét thêm:
+**DNS ngẫu nhiên và HTTPS không tự bảo đảm authorization.** Nếu preview chứa dữ liệu nội bộ hoặc logic chưa phát hành, cần quyền truy cập phù hợp. Không dùng cookie, session hoặc token production một cách mặc định cho preview.
 
-- Network policy ngăn preview truy cập tùy ý sang namespace hoặc dịch vụ khác.
-- Service account riêng và RBAC theo nguyên tắc least privilege.
-- Resource quota, limit range và giới hạn số lượng object.
-- Node isolation hoặc runtime isolation khi workload có mức tin cậy thấp.
-- Secret riêng cho preview, không dùng credential production.
-- Ingress, DNS và certificate được cấp theo phạm vi có kiểm soát.
-- Pod security, container capability và image policy.
-- Giới hạn egress để tránh truy cập hệ thống nội bộ không cần thiết.
+### Thiết kế URL và TLS
 
-Nếu chạy mã từ PR không tin cậy, cần đánh giá khả năng mã đó truy cập metadata service, credential runner hoặc các workload khác. Trong trường hợp rủi ro cao, nên dùng cluster, account hoặc sandbox mạnh hơn thay vì chỉ dựa vào namespace.
+- Dùng domain phụ chuyên cho preview, ví dụ https://pr-217.orders.preview.example.org.
+- Tạo mapping từ environment ID đến ingress/runtime target một cách ổn định.
+- Cấp TLS theo cơ chế đáng tin; không bỏ kiểm tra certificate cho nhanh.
+- Xóa ingress, certificate/DNS mapping theo lifecycle; kiểm tra còn tài nguyên không.
+- Dùng host isolation/cookie scope đúng để tránh session lẫn giữa preview và sản phẩm chính.
+- Cân nhắc robots/noindex, CSP và giới hạn truy cập khi cần; **noindex không thay thế xác thực**.
+- Không để một preview chiếm hostname của preview khác hay của production.
 
-### Quản lý tài nguyên theo profile
+Một UI có thể hiển thị “Protected preview · PR #217 · revision abc123 · expires 18:00 UTC” để reviewer biết ngữ cảnh và tính tạm thời.
 
-Profile preview nên có giới hạn rõ về CPU, memory, replica, storage, thời gian tồn tại và dependency. Ví dụ, profile `web-service-preview` có thể dùng một replica, database nhỏ và TTL 48 giờ. Profile này không nên được hiểu là cam kết hiệu năng production.
+## 13. Dữ liệu preview: tái lập được và không gây side effect thật
 
-Các giá trị cần được áp dụng ở backend và xác minh sau provision. Nếu người dùng yêu cầu vượt giới hạn, API trả lỗi có thể hành động hoặc yêu cầu chọn profile khác. Không nên chỉ ẩn lựa chọn trong Portal rồi bỏ qua kiểm tra ở API.
+Preview của hệ thống đặt hàng có thể cần cơ sở dữ liệu, queue, mock payment gateway, email/sms sandbox và các đơn hàng giả. Dữ liệu phải hỗ trợ review nhưng không làm phát sinh giao dịch thật hoặc vi phạm chính sách.
 
-## Chiến lược cho dependency và dữ liệu
+| Nhu cầu | Phương án an toàn thường phù hợp |
+| --- | --- |
+| Review màn hình và luồng cơ bản | Synthetic fixtures có version, seeded deterministic data. |
+| Test migration schema | Database tạm với schema/cấu trúc đại diện, kịch bản migrate được kiểm chứng. |
+| Test API đối tác | Sandbox endpoint hoặc contract mock; khóa riêng của test. |
+| Kiểm tra edge cases | Generator tạo tình huống thiếu dữ liệu, đơn hàng lớn, lỗi thanh toán giả. |
+| Test hiệu năng | Dataset và capacity theo mục tiêu; không suy diễn từ preview-small. |
+| Tái hiện lỗi chỉ xảy ra với dữ liệu thật | Quy trình dữ liệu có kiểm soát, phân loại, xử lý/ẩn danh và phê duyệt cần thiết. |
 
-### Chọn dependency thật, dùng chung hay mô phỏng
+### Fixture và test versioning
 
-Một preview có thể cần database, queue, API nội bộ hoặc hệ thống thanh toán. Tạo bản riêng cho mọi dependency có thể rất tốn kém. Dùng chung tất cả dependency lại có nguy cơ dữ liệu bị lẫn hoặc một preview ảnh hưởng preview khác.
+Bộ fixtures nên gắn **version/seed** với build hoặc test suite. Nếu ngày hôm nay reviewer mở URL thấy một đơn hàng khác ngày hôm qua, khó biết do code mới hay do dữ liệu đã thay đổi.
 
-Có thể chọn theo từng loại dependency:
+Nên công bố:
 
-- **Ephemeral instance riêng**: dùng cho database hoặc queue khi cần dữ liệu độc lập và kiểm tra tích hợp thật.
-- **Shared read-only service**: dùng cho catalog hoặc reference data nếu không có thao tác ghi và quyền truy cập được kiểm soát.
-- **Mock/stub**: dùng khi chỉ cần kiểm tra hợp đồng hoặc hành vi caller.
-- **Sandbox của nhà cung cấp**: dùng cho payment, email hoặc dịch vụ ngoài có môi trường thử nghiệm.
-- **Synthetic fixture**: dùng dữ liệu được tạo mới để kiểm tra nghiệp vụ.
+- Cách reset dữ liệu preview.
+- Dữ liệu có bị xóa khi update revision không.
+- Dependency nào dùng shared sandbox và dữ liệu nào riêng từng PR.
+- Mức lưu giữ logs và bằng chứng khi preview bị xóa.
+- Cách xử lý khi schema migration thất bại hoặc không thể đảo ngược.
 
-Quyết định nên dựa trên câu hỏi kiểm thử. Nếu thay đổi liên quan tới transaction hoặc migration database, mock có thể không đủ. Nếu chỉ kiểm tra UI hiển thị trạng thái thanh toán, sandbox hoặc stub có thể phù hợp hơn việc kết nối hệ thống thật.
+**Không mặc định database production có thể sao chép nguyên vẹn sang preview.** Khi tổ chức cho phép dùng dữ liệu đã xử lý từ production, phải đánh giá quyền, rủi ro tái nhận dạng, lưu giữ và cách xóa thực tế.
 
-### Dữ liệu preview không phải bản sao production tùy tiện
+## 14. Tập hợp phụ thuộc: clone mọi service hay dùng shared sandbox?
 
-Không nên sao chép dữ liệu production nguyên trạng vào preview. Dữ liệu có thể chứa thông tin cá nhân, bí mật kinh doanh hoặc token. Preview thường có nhiều người truy cập hơn và vòng đời ngắn, nên rủi ro rò rỉ càng cần được kiểm soát.
+Một PR frontend có thể cần backend; một PR backend có thể cần database, queue, search và thanh toán. Clone toàn bộ một hệ thống microservices cho từng PR dễ làm chi phí tăng gấp bội và thời gian cấp chậm.
 
-Các lựa chọn an toàn hơn gồm:
+### Ba mô hình phụ thuộc
 
-- Dữ liệu tổng hợp được tạo từ schema và quy tắc nghiệp vụ.
-- Fixture cố định, không chứa thông tin thật.
-- Snapshot đã được làm sạch hoặc ẩn danh theo quy trình được phê duyệt.
-- Dataset chỉ đọc với quyền tối thiểu khi có lý do rõ ràng.
+| Mô hình | Khi dùng | Đánh đổi |
+| --- | --- | --- |
+| **Full isolated stack** | Tác vụ yêu cầu thay đổi nhiều service có tác động qua lại. | Phức tạp, tốn compute/storage và cần dữ liệu nhất quán. |
+| **Changed service + shared sandbox dependencies** | Phần lớn PR của một service độc lập tương đối. | Cần test data isolation và bảo vệ môi trường chia sẻ. |
+| **Changed service + mocks/stubs/contracts** | Review UI, hành vi cục bộ, tests nhanh. | Không xác nhận được toàn bộ tương tác runtime thật. |
 
-Nếu dùng dữ liệu đã làm sạch, cần xác minh quy trình masking đủ loại bỏ khả năng tái nhận diện theo chính sách. Secret, credential và dữ liệu nhạy cảm không được đưa vào fixture hoặc log. Mỗi preview cần có data namespace hoặc database riêng khi có thao tác ghi để tránh nhiễm chéo.
+Một golden path nên chọn **mức fidelity đủ cho mục tiêu**, không mặc định một mô hình duy nhất. Nếu shared dependencies có dữ liệu hoặc side effects thay đổi từ nhiều PR, cần tách namespace dữ liệu, test tenant, schema hoặc dùng fixtures cô lập.
 
-### Migration và dữ liệu có vòng đời
+### Preview xuyên nhiều repository
 
-Một PR có thể thay đổi schema database. Preview nên chạy migration trên database tạm hoặc bản sao đã làm sạch, sau đó kiểm tra ứng dụng với schema mới. Không chạy migration thử nghiệm trên database dùng chung hoặc production.
+Với thay đổi có cả frontend và backend, cần làm rõ **composition manifest**:
 
-Khi nhiều commit cập nhật cùng preview, migration cần có chiến lược reset, forward-only hoặc tạo database mới theo commit. Nếu migration không thể đảo ngược, việc cập nhật preview có thể cần tái tạo database. Quy tắc này nên được công bố trong khả năng và workflow.
+- PR/revision nào của mỗi service được ghép vào preview?
+- Những service còn lại lấy version nền nào?
+- Ai sở hữu việc chọn version và rollback?
+- Khi một PR đóng, có làm hỏng preview vẫn được team khác dùng không?
 
-## Triển khai artifact đúng phiên bản
+Không nên thay deployment shared sandbox một cách toàn cục chỉ để review một PR nếu hành động đó ảnh hưởng các team khác.
 
-### Build một lần và triển khai theo digest
+## 15. Quota, thời gian sống và quyết định chi phí
 
-Preview cần phản ánh chính xác commit mà reviewer muốn đánh giá. Tốt nhất, pipeline build artifact từ commit SHA, gắn provenance và cung cấp image digest cho Platform. Deployment sử dụng digest bất biến thay vì tag có thể bị ghi đè như `latest`.
+Môi trường tự tạo chỉ thật sự bền vững nếu quota và vòng đời được mô tả ngay trong contract.
 
-Nếu Platform tự build lại từ branch sau khi request được tạo, nội dung có thể đã thay đổi. Khi đó URL preview không còn đại diện cho commit mà người yêu cầu nghĩ rằng họ đang kiểm tra. Nền tảng cần ghi rõ commit SHA và image digest trong operation/resource metadata.
+| Kiểm soát | Ví dụ minh họa | Mục đích |
+| --- | --- | --- |
+| **Concurrent preview count** | Tối đa 4 previews active/team. | Tránh một nhóm chiếm hết sandbox. |
+| **Per-preview CPU/memory/storage** | 1 vCPU request, 2 GiB memory request, 10 GiB PVC. | Tối ưu nhu cầu review thông thường. |
+| **Aggregate quota** | Tổng 6 vCPU requests/team cho previews. | Kiểm soát nhiều PR cùng chạy. |
+| **Managed resources quota** | Số database, load balancer, IP theo team. | Tránh vượt chi phí ngoài cluster. |
+| **Rate limit** | Tối đa một số yêu cầu tạo mỗi giờ. | Tránh abuse và request storms. |
+| **TTL** | 24 giờ, gia hạn tối đa theo policy. | Không giữ resource sau khi hết nhu cầu. |
+| **Idle suspension** | Có thể ngủ sau khoảng không sử dụng. | Giảm compute cost khi phù hợp loại resource. |
+| **Budget notification** | Cảnh báo owner khi vượt ngưỡng dự đoán. | Cung cấp minh bạch chi phí và xử lý sớm. |
 
-### Cập nhật preview khi có commit mới
+**Quota khác capacity.** Team có thể còn 2 vCPU trong quota nhưng cluster không còn node thích hợp; đó là lỗi **capacity**, không phải quota. **Budget** là ràng buộc tài chính có thể dựa trên dữ liệu billing đến chậm; không thay thế admission quota.
 
-Khi PR nhận commit mới, hệ thống có thể cập nhật preview hiện có. Workflow cần:
+### Ví dụ tính nhu cầu
 
-1. Nhận event và xác minh commit mới thuộc PR.
-2. Kiểm tra preview còn hoạt động và owner vẫn hợp lệ.
-3. Tạo deployment revision cho digest mới.
-4. Chạy health check và smoke test.
-5. Chỉ đánh dấu revision mới sẵn sàng sau khi kiểm tra đạt.
-6. Ghi lịch sử revision và commit đang phục vụ URL.
+Giả sử 8 team, mỗi team có tối đa 4 previews đồng thời, mỗi preview request 1 vCPU và 2 GiB RAM. Mức yêu cầu tối đa theo giả định tất cả dùng hết là **32 vCPU requests và 64 GiB RAM requests**, chưa tính system overhead, headroom, database, network và logs. Đây là **ước tính phân bổ**, không phải actual utilization hay chi phí thực tế.
 
-Nếu deployment mới thất bại, có thể giữ revision trước trong một khoảng thời gian hoặc chuyển trạng thái preview thành `DEGRADED` theo chính sách. Reviewer cần nhìn thấy commit đang chạy để không đánh giá nhầm phiên bản.
+Một pilot có thể thu utilization và thời gian thực sự có người review để quyết định giảm quota, dùng scale-to-zero hoặc tạo preview chỉ khi có nhãn/command.
 
-## URL truy cập, xác thực và chia sẻ preview
+## 16. Quota admission phải an toàn khi có nhiều yêu cầu đồng thời
+
+Nếu còn một slot nhưng hai PR cùng tạo preview, kiểm tra quota ở UI rồi cấp sau có thể khiến cả hai vượt giới hạn.
+
+Hành trình admission cần:
+
+1. Kiểm tra identity/authorization và policy.
+2. Kiểm tra class/profile, data classification và target.
+3. Kiểm tra quota theo instance, team, managed services và concurrency.
+4. **Reserve** tài nguyên/quota một cách an toàn với các yêu cầu đồng thời.
+5. Bắt đầu workflow; theo dõi reserved/allocated/used và resource IDs.
+6. Chuyển reservation thành allocation khi resource tồn tại và được kiểm chứng.
+7. Khi thất bại, cleanup và giải phóng reservation có kiểm soát.
+
+Không nhất thiết tự viết một quota ledger nếu có native quota/admission phù hợp. Nhưng **kiểm tra phải diễn ra tại backend có thẩm quyền**, không chỉ trong portal hoặc comment bot.
+
+### Khi hết quota
+
+Hệ thống nên trả rõ:
+
+> Team-checkout đang có 4/4 previews hoạt động. Có thể xóa một preview đã hết nhu cầu, chờ đến thời điểm hết TTL, hoặc yêu cầu quota bổ sung có thời hạn theo chính sách.
+
+Thông tin này hữu ích hơn việc mở ticket chung “platform lỗi” và bắt người hỗ trợ tự tìm lý do.
+
+## 17. Luồng tạo preview từ yêu cầu của reviewer
+
+~~~mermaid
+sequenceDiagram
+    actor Review as Developer / Reviewer
+    participant SCM as Git/SCM
+    participant API as IDP Preview API
+    participant POL as AuthZ + Policy + Quota
+    participant CI as Isolated build + artifact registry
+    participant WF as Provision / Deploy workflow
+    participant ENV as Preview runtime
+    participant CAT as Catalog / status
+
+    Review->>SCM: Yêu cầu preview trên PR 217
+    SCM->>API: Verified event (repo, PR, actor)
+    API->>SCM: Verify PR state, revision và actor context
+    API->>POL: Authorize + admit + quota reservation
+    alt Không hợp lệ
+      POL-->>API: Denied + reason
+      API-->>Review: Lý do và phương án hợp lệ
+    else Hợp lệ
+      POL-->>API: Allowed, reserved
+      API->>CI: Build revision trong sandbox
+      CI-->>API: Build result + digest
+      API->>WF: Provision/refresh preview theo profile
+      API-->>Review: Request ID + status link
+      WF->>ENV: Cấp identity, network, DB, deploy digest
+      ENV-->>WF: Readiness + resource IDs
+      WF->>ENV: Seed synthetic fixtures + smoke checks
+      ENV-->>WF: Verification result
+      WF->>CAT: Publish owner, revision, URL, TTL
+      WF-->>API: Ready for revision
+      API-->>Review: Preview link + evidence
+      Review->>ENV: Mở preview theo quyền
+    end
+~~~
 
-Một preview thường cần URL dễ nhận biết, ví dụ `orders-api-pr-184.preview.example.internal`. DNS và ingress cần được tạo theo định danh duy nhất, gắn với đúng preview và tự thu hồi khi teardown.
+Sơ đồ là mô hình khái niệm. Trong thực tế CI có thể build trước khi request preview được phê duyệt nếu build được cô lập và quyền phù hợp; hoặc build trong khi quota đang được giữ. Cần quyết định **khi nào giữ quota** để tránh giữ lâu cho build thất bại, đồng thời tránh tạo resource khi chưa được ủy quyền.
 
-### Kiểm soát ai có thể truy cập
+### Điều kiện “Ready for review”
 
-Preview không mặc nhiên là public. Có thể dùng:
+Không đủ nếu container đang Running. Tùy profile, cần kiểm chứng:
 
-- Internal ingress chỉ truy cập qua mạng công ty hoặc VPN.
-- SSO hoặc identity-aware proxy trước ứng dụng.
-- Access policy theo repository, team hoặc nhóm reviewer.
-- URL có token ngắn hạn chỉ khi phù hợp và có thể thu hồi.
-- Public preview có approval, TLS, rate limit và giới hạn dữ liệu.
+- Artifact digest đúng revision được yêu cầu.
+- Rollout đạt readiness và endpoint/TLS/routing hoạt động.
+- Auth/RBAC cho reviewer đúng policy.
+- Database/dependencies và fixtures ở trạng thái phù hợp.
+- Smoke tests quan trọng hoàn tất thành công.
+- Catalog/status có owner, TTL, source/time và runbook liên quan.
+- Nếu một điều kiện không thể kiểm tra, trạng thái ghi **Unknown hoặc Partial**, không tự báo Ready.
+
+Một preview có thể **Ready nhưng chưa có acceptance testing**; ngữ nghĩa trạng thái cần được định nghĩa trước để người review không suy diễn quá mức.
+
+## 18. Quản lý trạng thái khi PR tiếp tục thay đổi
+
+Preview là môi trường sống trong quá trình review, không phải snapshot bất biến một lần rồi bỏ.
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> NotRequested
+    NotRequested --> Validating: request
+    Validating --> Rejected: policy/authorization
+    Validating --> Queued: admitted
+    Queued --> Building
+    Building --> Provisioning: artifact accepted
+    Provisioning --> Verifying
+    Verifying --> Ready: checks passed
+    Building --> Failed: build error
+    Provisioning --> Failed: resource error
+    Verifying --> Failed: health/test error
+    Failed --> Building: corrected revision or safe retry
+    Ready --> Updating: new PR revision
+    Updating --> Verifying: deployed
+    Updating --> Failed: rollout error
+    Ready --> Paused: idle/owner request
+    Paused --> Updating: resume
+    Ready --> Expiring: TTL/PR closed
+    Paused --> Expiring: TTL/PR closed
+    Failed --> Expiring: cleanup authorized
+    Expiring --> Deleting
+    Deleting --> Deleted: cleanup verified
+    Deleting --> CleanupFailed: partial cleanup
+    CleanupFailed --> Deleting: reconcile/retry
+    Deleted --> [*]
+    Rejected --> [*]
+~~~
 
-Không nên xem URL khó đoán là cơ chế xác thực. Một URL bị chia sẻ trong PR hoặc chat có thể bị truy cập bởi người không được phép nếu endpoint public không có lớp bảo vệ. Nếu preview có dữ liệu nhạy cảm hoặc thao tác ghi, cần xác thực và phân quyền ở ứng dụng hoặc proxy.
+Các trạng thái mang tính gợi ý; hệ thống thật cần **phân biệt request status, environment status và deployment status**. Khi build mới fail, environment có thể vẫn đang chạy revision cũ. UI phải nói rõ: **environment runtime healthy cho revision cũ** không đồng nghĩa **PR revision mới đã được review thành công**.
 
-### Tách quyền tạo với quyền truy cập
+### Hiển thị theo bước
 
-Người có quyền tạo preview không nhất thiết được quyền xem mọi preview. Người reviewer có thể được cấp quyền truy cập một preview cụ thể trong thời gian cần thiết. Khi PR đóng hoặc người dùng mất quyền, access grant cần được thu hồi theo chính sách.
+| Giai đoạn | Điều developer nên thấy |
+| --- | --- |
+| Validation | PR/revision có hợp lệ, actor có quyền, profile nào sẽ dùng? |
+| Queued | Đang chờ capacity, quota reservation hoặc approval nào? |
+| Building | Build run ID, kết quả test/scan và artifact digest. |
+| Provisioning | Namespace/resource/database/identity đã tạo đến đâu? |
+| Verifying | Health, routing, smoke tests và fixtures có đạt không? |
+| Ready | URL, revision quan sát được, expiry, owner, logs và links. |
+| Updating | Revision mới đang triển khai; revision hiện đang phục vụ là gì? |
+| Deleting | Resource nào đã xóa, resource nào đang chờ? |
+| Failed/CleanupFailed | Reason code, bước lỗi, hướng retry và owner hỗ trợ. |
 
-Portal nên hiển thị URL, commit SHA, trạng thái, TTL và nhóm có quyền truy cập. Không hiển thị secret hoặc credential trong trang preview. Link cần có thể thu hồi khi môi trường bị xóa hoặc policy thay đổi.
+## 19. Idempotency, webhook trùng và phiên bản cũ đến muộn
 
-## Vòng đời preview và tự động thu hồi
+Webhook được gửi lại hoặc đến không theo thứ tự là hiện tượng cần chuẩn bị. PR cũng có thể bị force-push, close rồi reopen, hoặc nhiều reviewer cùng bấm tạo.
 
-Preview là tài nguyên tạm thời. Nếu chỉ tập trung tạo mà không thiết kế thu hồi, hệ thống sẽ tích lũy namespace, database, IP, DNS record và chi phí.
+### Trường hợp cạnh tranh phổ biến
 
-### Các trạng thái vòng đời
+Một PR đi qua ba revision **A → B → C**. Build C hoàn tất nhanh nhưng build B bị chậm và trả kết quả muộn. Nếu controller lấy artifact “hoàn thành gần nhất” thay vì kiểm tra **desired revision**, B có thể ghi đè môi trường đang chạy C.
 
-Một mô hình trạng thái tham khảo:
+Thiết kế an toàn:
 
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `REQUESTED` | Yêu cầu đã được ghi nhận |
-| `VALIDATING` | Đang xác minh requester, repository và policy |
-| `PROVISIONING` | Đang tạo tài nguyên |
-| `DEPLOYING` | Đang triển khai artifact |
-| `VERIFYING` | Đang chạy health check và smoke test |
-| `READY` | Preview sẵn sàng để truy cập |
-| `UPDATING` | Đang chuyển sang commit mới |
-| `DEGRADED` | Có tài nguyên nhưng một phần chức năng không đạt |
-| `EXPIRED` | TTL đã hết và môi trường chờ thu hồi hoặc đang thu hồi |
-| `DELETING` | Đang thực hiện teardown |
-| `DELETED` | Tài nguyên đã được thu hồi và xác minh |
-| `FAILED` | Workflow không thể hoàn tất theo chính sách |
+1. Dùng stable environment ID cho **PR + profile + scope**.
+2. Mỗi request có idempotency key và run ID rõ ràng.
+3. Ghi desired revision cùng thế hệ/generation của yêu cầu.
+4. Event/worker hoàn thành phải xác minh generation còn hợp lệ trước khi áp dụng.
+5. Khi generation cũ bị supersede, bỏ qua kết quả cũ hoặc xử lý cleanup an toàn.
+6. Chỉ cập nhật catalog “ready for revision X” từ observed deployment đã kiểm chứng.
+7. Khi request retry, đối soát resource đã tạo trước khi tạo lại.
 
-Đây là trạng thái tham khảo; Platform cần xác định chuyển đổi hợp lệ và phân biệt trạng thái operation với trạng thái resource. Một preview có thể có deployment revision mới đang lỗi trong khi revision trước vẫn hoạt động. Mô hình cần thể hiện điều đó nếu reviewer vẫn có thể truy cập phiên bản trước.
+### API timeout sau khi resource đã tạo
 
-### Các sự kiện kết thúc vòng đời
+Nếu cloud API đã nhận lệnh tạo database rồi connection timeout, lần retry không được gọi create mới vô điều kiện. Workflow nên truy vấn resource bằng **request/resource identity**, xác minh trạng thái và tiếp tục từ bước thích hợp. Nếu không thể xác định, phải báo trạng thái **Unknown/Reconciling** thay vì tạo resource thứ hai.
 
-Preview có thể được thu hồi khi:
+**Idempotency không có nghĩa mọi bước thực thi đều tự động rollback được.** Schema migration, email đã gửi hoặc tạo giao dịch bên ngoài có thể có hiệu ứng không thể đảo ngược; preview nên dùng sandbox và dữ liệu giả để giảm rủi ro.
 
-- PR được merge.
-- PR bị đóng mà không merge.
-- Người tạo hoặc owner yêu cầu xóa.
-- TTL hết hạn.
-- Quota hoặc policy yêu cầu thu hồi.
-- Repository hoặc service bị ngừng hỗ trợ.
-- Có sự cố bảo mật cần cô lập ngay.
+## 20. Thu hồi môi trường: đóng PR chỉ là một trigger
 
-Khi PR đóng hoặc merge, webhook có thể kích hoạt teardown. Tuy nhiên, webhook có thể bị mất hoặc đến trễ. Vì vậy, cần có TTL và một bộ reconciler định kỳ đối chiếu trạng thái PR với tài nguyên đang tồn tại. Không nên chỉ dựa vào một sự kiện duy nhất để thu hồi.
+Một lỗi dễ gặp là xóa namespace khi PR đóng và coi như mọi tài nguyên đã biến mất. Preview có thể còn **database, backups, storage volumes, DNS, load balancers, public IP, IAM, secret references, logs và external sandbox accounts**.
 
-### TTL và gia hạn
+### Lifecycle triggers
 
-Mỗi preview nên có TTL mặc định và giới hạn gia hạn tối đa. Ví dụ, môi trường có thể hết hạn sau 48 giờ và cho phép owner gia hạn nếu PR vẫn mở, có hoạt động gần đây và quota còn đủ.
+- PR merged/closed.
+- TTL hết hạn; không có gia hạn hợp lệ.
+- Người có quyền nhấn Delete.
+- PR chuyển trạng thái theo rule; ví dụ draft quá lâu được pause.
+- Tài nguyên không còn owner hoặc vượt chính sách đã công bố.
+- Hệ thống phát hiện preview orphaned sau khi mất webhook.
 
-Gia hạn cần ghi actor, lý do, thời điểm hết hạn mới và policy được áp dụng. Không nên cho phép gia hạn vô hạn vì preview có thể biến thành môi trường staging không được quản lý theo quy trình tương ứng.
+### Luồng cleanup có xác minh
 
-### Teardown phải có thể thử lại
+~~~mermaid
+flowchart TD
+    EVENT["PR close / TTL / authorized delete"]
+    VALIDATE["Xác minh actor, source, scope và dependency"]
+    DRAIN["Thông báo / ngừng routing và workloads"]
+    REVOKE["Thu hồi identity, tokens và secrets access"]
+    RET["Kiểm tra retention và resource ownership"]
+    DEL["Xóa compute, DB, storage, DNS, LB..."]
+    CHECK{"Provider inventory xác nhận cleanup?"}
+    DONE["Mark Deleted + release quota + audit"]
+    RETRY["CleanupFailed, retry / escalate"]
+    EVENT --> VALIDATE --> DRAIN --> REVOKE --> RET --> DEL --> CHECK
+    CHECK -->|"Có"| DONE
+    CHECK -->|"Chưa"| RETRY
+    RETRY -. "reconcile" .-> DEL
+~~~
 
-Thu hồi tài nguyên thường gồm nhiều bước: dừng workload, xóa ingress/DNS, thu hồi secret, xóa database hoặc queue, giải phóng IP và cập nhật catalog. Một bước có thể thất bại hoặc timeout. Teardown cần idempotent để có thể chạy lại mà không gây lỗi thêm.
+Nếu data backup phải giữ theo policy, record phải ghi **resource được giữ hợp lệ, owner và thời hạn**. Không nên xóa shared database chỉ vì một preview hết TTL, cũng không nên giải phóng quota trước khi biết resource thuộc quota thực tế đã được dọn.
 
-Sau khi xóa, hệ thống nên xác minh tài nguyên thực tế đã biến mất hoặc được chuyển sang trạng thái lưu giữ có chủ đích. Nếu một database không thể xóa do chính sách lưu giữ, cần ghi rõ trạng thái và owner chịu trách nhiệm. Không đánh dấu `DELETED` chỉ vì API xóa đã nhận request.
+### Webhook mất thì sao?
 
-### Phát hiện tài nguyên bị bỏ quên
+Một **reconciler định kỳ** cần so sánh:
 
-Một job định kỳ có thể tìm tài nguyên mang nhãn preview nhưng không còn request hoặc owner hợp lệ, TTL đã quá hạn hoặc PR đã đóng. Job cần đối chiếu catalog với inventory hạ tầng, sau đó cảnh báo hoặc thu hồi theo policy.
+- Environment registry và TTL.
+- PR status từ SCM có thẩm quyền.
+- Inventory resource thực tại runtime/cloud.
+- Các reservations, allocations và owner mappings.
 
-Không nên xóa mọi tài nguyên không có tag ngay lập tức. Có thể có tài nguyên được tạo bởi quy trình khác hoặc đang chờ đồng bộ. Cần có chế độ quarantine, thông báo owner và khoảng chờ nếu rủi ro cho phép.
+Khi phát hiện resource mồ côi, controller xử lý theo policy hoặc chuyển escalation cho owner có quyền. Cleanup phải **idempotent** để retry không gây lỗi phá hủy nhầm resource khác.
 
-## Quản lý chi phí và capacity
+## 21. Reuse, suspend và đánh thức để giảm chi phí
 
-Preview tạo thêm tải cho cluster, database, network, registry và hệ thống quan sát. Nếu nhiều PR chạy đồng thời, tổng tài nguyên có thể vượt năng lực dù từng môi trường riêng lẻ rất nhỏ.
+Không phải mọi preview đều được xem ngay sau khi tạo. Mô hình on-demand có thể tối ưu:
 
-Các biện pháp kiểm soát gồm:
+### Reuse cùng môi trường khi PR push thêm commit
 
-- Quota theo user, team, service hoặc repository.
-- Giới hạn số preview hoạt động đồng thời.
-- Giới hạn CPU, memory, storage, replica và số dependency.
-- TTL mặc định, gia hạn có kiểm soát và cleanup tự động.
-- Chia sẻ dependency chỉ khi có thể bảo đảm cô lập dữ liệu và tải.
-- Tự động scale xuống hoặc sleep môi trường không có hoạt động nếu phù hợp.
-- Ưu tiên hoặc xếp hàng request theo policy khi capacity thiếu.
-- Gắn cost allocation tag với preview ID, owner và service.
-- Theo dõi chi phí trung bình mỗi preview và chi phí của môi trường hết hạn chưa được xóa.
+Giữ environment ID, DNS và resource bindings nếu profile cho phép, rồi triển khai artifact revision mới. Điều này giảm thời gian tạo resource và số địa chỉ mới, nhưng migration dữ liệu phải được kiểm soát.
 
-Không nên giảm chi phí bằng cách bỏ kiểm tra bảo mật hoặc dùng chung database có ghi giữa nhiều PR. Hãy chọn profile nhỏ, dùng stub khi phù hợp và thu hồi đúng hạn. Nếu preview cần nhiều tài nguyên để phản ánh hành vi thật, có thể yêu cầu người dùng nêu lý do hoặc dùng một tier có giới hạn riêng.
+### Pause/scale-to-zero khi nhàn rỗi
 
-## Bảo mật cho mã nguồn và môi trường không tin cậy
+Giảm compute khi không có request hoặc reviewer; khi người dùng mở URL, hệ thống đánh thức hoặc cho phép nhấn Resume. Cần nêu rõ:
 
-PR có thể đến từ fork hoặc contributor chưa có quyền nội bộ. Mã được chạy trong preview có thể thực hiện lệnh tùy ý trong phạm vi workload. Vì vậy, không nên cấp cho preview quyền giống môi trường production.
+- Cold-start latency.
+- Data có còn giữ không?
+- Database, storage, load balancer có tiếp tục tính phí không?
+- Cách nhận biết idle mà không xóa nhầm test dài đang chạy.
+- TTL có tiếp tục đếm trong thời gian paused hay không.
 
-Các nguyên tắc bảo vệ:
+### Pool hoặc shared dependencies
 
-- Xác minh webhook, repository và commit nguồn.
-- Dùng runner và workload identity riêng cho preview.
-- Không cấp secret production hoặc quyền truy cập production data.
-- Dùng secret sandbox có phạm vi và thời hạn ngắn nếu cần tích hợp.
-- Giới hạn network egress và quyền truy cập service nội bộ.
-- Áp dụng resource quota, pod security và image policy.
-- Dùng dữ liệu tổng hợp hoặc đã làm sạch.
-- Bảo vệ URL bằng SSO/proxy và giới hạn đối tượng truy cập.
-- Quét image, dependency và cấu hình trước khi deploy theo mức rủi ro.
-- Thu hồi credential và access grant khi preview kết thúc.
-- Ghi audit requester, commit, executor, policy và các hành động quan trọng.
+Một số resource tốn chi phí có thể dùng chung nếu dữ liệu và quyền được cô lập: mock server, registry, test identity provider, một phần cache hoặc sandbox endpoints. Nhưng shared dependencies phải có owner và giới hạn blast radius; không nên biến preview này thành nguyên nhân làm test của preview khác sai.
 
-Nếu preview chạy mã từ fork, có thể dùng hai giai đoạn: bước đầu chạy test không có secret và quyền nội bộ; bước sau chỉ được kích hoạt bởi maintainer đã xác thực sau khi kiểm tra nguồn và policy. Cách làm này giảm nguy cơ mã không tin cậy đánh cắp credential trong pipeline.
+## 22. Golden path, template và service catalog đóng vai trò gì?
 
-## Quan sát và hỗ trợ preview
+Preview cần gắn vào hành trình developer của IDP chứ không trở thành một hệ thống tách biệt:
 
-Một preview hữu ích cần cho biết nó đang ở đâu trong vòng đời và vì sao chưa sẵn sàng. Portal hoặc PR status nên hiển thị:
+| Năng lực IDP | Vai trò trong preview |
+| --- | --- |
+| **Software template** | Cấu hình mặc định health checks, pipeline, test harness, telemetry, resource metadata. |
+| **Service catalog** | Ghi service owner, PR/environment links, preview status, expiry, deployment và support contacts. |
+| **Self-service API/CLI/portal** | Nhận Create/Update/Extend/Delete theo contract có validation và quyền. |
+| **Golden path** | Nối code → build → isolated runtime → test data → endpoint → review evidence → cleanup. |
+| **Policy/guardrails** | Kiểm quyền actor, code trust, resource profile, quota, data/network policy, audit. |
+| **CI/CD và artifact registry** | Build revision, kiểm tra provenance, scan/test, quản lý digest và rollout. |
+| **Observability** | Logs, metrics, traces, provisioning status, SLI của capability và incident support. |
+| **Environment controller** | Quản lý logical identity, resources, TTL, retry, cleanup và reconciliation. |
 
-- Preview ID, service và PR/change ID.
-- Commit SHA hoặc image digest đang chạy.
-- Trạng thái operation và bước hiện tại.
-- URL và điều kiện truy cập.
-- Thời điểm tạo, TTL và thời hạn hết hiệu lực.
-- Dependency được cấp hoặc dùng chung.
-- Kết quả health check và smoke test.
-- Owner, liên kết log, dashboard và runbook phù hợp.
-- Lý do thất bại cùng hành động có thể thực hiện.
+Catalog **không nên tự trở thành nguồn sự thật** của health/deployment nếu runtime/CI là nơi có thẩm quyền. Catalog có thể hiển thị trạng thái tóm tắt kèm **source, observedAt, freshness** và liên kết sang hệ thống nguồn.
 
-Log và metric nên gắn nhãn `previewId`, `serviceId`, `repositoryId`, `changeId` và `commitSha` để lọc. Không nên dùng branch name làm định danh duy nhất vì branch có thể đổi. Trace có thể giúp theo dõi request qua các service phụ thuộc trong preview.
+### Template nên tạo những gì?
 
-Các chỉ số vận hành hữu ích:
+Một service template hỗ trợ preview có thể cung cấp:
 
-| Chỉ số | Ý nghĩa |
-|---|---|
-| Time to preview ready | Thời gian từ yêu cầu tới lúc URL có thể sử dụng |
-| Provision success rate | Tỷ lệ workflow cấp phát thành công |
-| Deployment success rate | Tỷ lệ artifact triển khai thành công |
-| Preview utilization | Tỷ lệ thời gian môi trường được sử dụng hoặc có hoạt động |
-| Average lifetime | Thời gian tồn tại trung bình của preview |
-| Expired resource count | Số tài nguyên quá hạn chưa được thu hồi |
-| Cost per preview | Chi phí trung bình theo preview hoặc theo giờ |
-| Cleanup success rate | Tỷ lệ teardown hoàn tất và được xác minh |
-| Policy denial rate | Tỷ lệ request bị từ chối theo từng policy |
+- Health/readiness endpoints và smoke test mẫu.
+- Metadata serviceId, owner và artifact provenance.
+- CI job build trong context đúng quyền.
+- Tham chiếu tới preview profile tiêu chuẩn.
+- Manifest cấu hình test, fixtures và dependency contracts.
+- Observability labels gắn serviceId, environmentId và revision.
+- README hướng dẫn yêu cầu preview, xem trạng thái và cleanup.
 
-Nếu thời gian tạo preview cao, cần phân tích từng bước: chờ quota, tạo database, kéo image hay chạy smoke test. Nếu cleanup thất bại, cần xác định adapter hoặc resource type nào thường bị bỏ sót. Các chỉ số này giúp đội nền tảng cải thiện khả năng tự phục vụ và kiểm soát chi phí.
+**Template tạo điểm bắt đầu**, nhưng không tự bảo đảm các service đã tạo từ template cũ sẽ được nâng cấp. Cần version, deprecation và hướng migration cho những thay đổi về bảo mật/contract.
 
-## Ví dụ xuyên suốt: preview cho PR của `orders-api`
+## 23. Giao diện preview trên PR và trong portal
 
-Một lập trình viên mở PR số 184 để thay đổi quy trình tạo đơn hàng. Nhóm muốn reviewer kiểm tra API và giao diện quản trị trước khi merge.
+Người review cần **ít thao tác, thông tin rõ và ít nhầm bản**.
 
-**1. Yêu cầu tạo:** Người dùng chọn tạo preview từ Portal hoặc thêm label được hỗ trợ vào PR. Webhook được xác minh, Platform kiểm tra repository, requester, commit SHA và quota. Request gắn với `orders-api`, PR 184 và commit `a1b2c3d4e5f6`.
+Một trạng thái PR hữu ích có thể nói:
 
-**2. Provision:** Workflow tạo preview ID `pv-184`, namespace riêng, quota và service account. Database preview được tạo riêng với dữ liệu synthetic; `orders-events` được thay bằng broker sandbox. Network policy chỉ cho phép những kết nối cần thiết.
+~~~text
+Preview: READY FOR REVIEW
+Service: orders-api
+PR: #217
+Environment: orders-pr-217
+Profile: preview-web-small
+Deployed revision: abc123def456
+Artifact: sha256:<verified-digest>
+Access: project reviewers (SSO)
+URL: https://pr-217.orders.preview.example.org
+Smoke tests: 12 passed / 0 failed
+Expires: 2026-12-02 18:00 UTC
+Owner: team-checkout
+Links: build | deployment | logs | request status | delete
+~~~
 
-**3. Deploy:** CI cung cấp image digest được build từ commit đã xác minh. Platform triển khai digest đó, cấu hình ingress nội bộ và gắn SSO proxy. Không có secret production được đưa vào môi trường.
+Đây là **ví dụ hiển thị**, không phải trạng thái thực tế. UI phải đọc trạng thái từ nguồn và xác minh revision. Nếu build mới fail nhưng bản cũ còn chạy, nên dùng:
 
-**4. Verify:** Workflow kiểm tra deployment Ready, database migration hoàn tất, health endpoint phản hồi và một smoke test tạo đơn hàng thành công. Khi đạt, Portal và PR status hiển thị URL, commit SHA và TTL 48 giờ.
+> **Update failed for revision B. Preview is still serving revision A.**
 
-**5. Cập nhật:** Lập trình viên push commit mới. Platform nhận event, tạo revision mới và cập nhật preview. Reviewer nhìn thấy commit SHA mới sau khi smoke test đạt. Nếu deploy thất bại, trạng thái chuyển `DEGRADED` và hiển thị log phù hợp.
+Thông điệp như vậy hữu ích hơn nút “Open preview” xanh mà không có ngữ cảnh.
 
-**6. Teardown:** PR được merge. Webhook kích hoạt cleanup, thu hồi ingress, secret, database, namespace và catalog reference. Reconciler kiểm tra inventory để xác nhận không còn tài nguyên preview bị bỏ quên. Audit ghi requester, commit, executor và kết quả thu hồi.
+### Khi chưa có preview
 
-Nếu webhook đóng PR bị mất, TTL hoặc reconciler vẫn phát hiện preview đã hết hạn hoặc PR không còn mở và đưa môi trường vào teardown. Nhờ vậy, chi phí và tài nguyên không phụ thuộc hoàn toàn vào một sự kiện bên ngoài.
+Có thể hiển thị:
 
-## Những sai lầm thường gặp
+- **Not requested:** Create Preview (kèm profile, quota và dự kiến giới hạn).
+- **Not eligible:** lý do/đường xử lý, không có nút gây hiểu lầm.
+- **Quota exhausted:** quota team và các previews đang dùng có thể thu hồi.
+- **Awaiting approval:** người quyết định, trạng thái và hướng theo dõi.
+- **Expired:** có thể Recreate nếu PR còn hợp lệ và policy cho phép.
 
-- **Tạo preview cho mọi thay đổi**: tăng chi phí và làm cạn capacity dù nhiều thay đổi không cần môi trường. Hãy dùng trigger theo nhu cầu và policy.
-- **Dùng branch name làm phiên bản triển khai**: branch có thể thay đổi sau khi preview được tạo. Hãy ghi commit SHA và image digest.
-- **Dùng chung database có ghi cho nhiều PR**: dữ liệu và migration có thể ảnh hưởng lẫn nhau. Hãy tạo database riêng hoặc dùng fixture/stub phù hợp.
-- **Sao chép dữ liệu production nguyên trạng**: tăng rủi ro rò rỉ. Hãy dùng dữ liệu synthetic hoặc đã làm sạch theo policy.
-- **Coi namespace là ranh giới bảo mật đầy đủ**: workload có thể truy cập network hoặc credential ngoài dự kiến. Hãy kết hợp RBAC, network policy, secret isolation và sandbox phù hợp.
-- **Cấp secret production cho preview**: mã từ PR có thể làm lộ credential. Hãy dùng secret sandbox có scope hẹp.
-- **Để URL preview public không có xác thực**: người ngoài có thể truy cập dữ liệu hoặc chức năng thử nghiệm. Hãy dùng SSO/proxy và policy truy cập.
-- **Chỉ cleanup khi nhận webhook đóng PR**: webhook có thể mất hoặc đến trễ. Hãy dùng TTL và reconciler định kỳ.
-- **Đánh dấu xóa ngay khi API nhận lệnh delete**: tài nguyên có thể còn tồn tại. Hãy xác minh inventory sau teardown.
-- **Cho phép gia hạn không giới hạn**: preview có thể trở thành môi trường dài hạn không có owner rõ. Hãy đặt TTL và giới hạn gia hạn.
-- **Không hiển thị commit đang chạy**: reviewer có thể đánh giá nhầm phiên bản. Hãy công bố commit SHA và deployment revision.
-- **Không gắn chi phí với owner**: khó tìm nguồn tiêu thụ và xử lý tài nguyên bỏ quên. Hãy gắn preview ID, service và team vào cost metadata.
+Tùy hệ thống nguồn, PR comment/status check/commit deployment link có thể là giao diện đủ tốt cho pilot; **không cần dựng portal hoàn chỉnh trước khi có giá trị**.
 
-## Checklist thiết kế khả năng preview environment
+## 24. Đo tác động: tốc độ review, chất lượng và chi phí
 
-- [ ] Preview gắn với service, repository, change ID và commit SHA bất biến.
-- [ ] Có trigger on-demand hoặc quy tắc tự động rõ ràng.
-- [ ] Webhook được xác minh và xử lý idempotent.
-- [ ] Requester, owner, quota và policy được kiểm tra ở backend.
-- [ ] Mô hình tài nguyên và ranh giới cô lập phù hợp với mức tin cậy của mã.
-- [ ] Workload identity, RBAC, network và secret có phạm vi tối thiểu.
-- [ ] Dependency thật, dùng chung hoặc stub được chọn theo mục tiêu kiểm thử.
-- [ ] Dữ liệu là synthetic hoặc đã được làm sạch theo policy.
-- [ ] Artifact được triển khai theo commit SHA hoặc digest bất biến.
-- [ ] URL có xác thực, exposure và quyền chia sẻ rõ ràng.
-- [ ] Có health check, smoke test và trạng thái sẵn sàng có thể quan sát.
-- [ ] TTL, gia hạn, teardown và reconciler được định nghĩa.
-- [ ] Cleanup có thể retry và được xác minh bằng trạng thái tài nguyên thực tế.
-- [ ] Chi phí, quota, capacity và tài nguyên bỏ quên được theo dõi.
-- [ ] Audit liên kết requester, operation, executor, resource và kết quả.
-- [ ] Portal hoặc PR status hiển thị commit, URL, trạng thái và thời hạn.
+Một preview có nhiều lượt mở không tự chứng minh cải thiện trải nghiệm developer. Cần đo **tác vụ review thực tế**, độ tin cậy và chi phí vận hành.
 
-Preview environment tạo ra một điểm kiểm tra thực tế cho từng đề xuất thay đổi khi nhóm cần. Khi request được gắn với commit cụ thể, tài nguyên được cô lập, dữ liệu và quyền được kiểm soát, còn TTL cùng cleanup được tự động hóa, Platform có thể cung cấp môi trường nhanh mà vẫn giữ được an toàn và chi phí trong giới hạn. Đây là một khả năng tự phục vụ giúp nhóm phát triển đánh giá thay đổi trước khi hợp nhất và đưa chúng vào lộ trình phát hành chung.
+| Nhóm | Chỉ số | Điều cần làm rõ |
+| --- | --- | --- |
+| **Adoption hữu ích** | Tỷ lệ PR phù hợp có preview được yêu cầu và thực sự được sử dụng. | Không xem mọi PR thiếu preview là thất bại. |
+| **Time to usable preview** | Từ yêu cầu hợp lệ đến Ready for specified revision. | Tách queue, build, provisioning, deployment và verification. |
+| **Reviewer task success** | Tỷ lệ người review hoàn tất kịch bản trên preview. | Ghi lý do: auth, data, stale revision, lỗi ứng dụng. |
+| **Update fidelity** | Tỷ lệ previews khớp desired PR revision khi công bố Ready. | Phải đối chiếu observed digest, không chỉ tag. |
+| **Lead time review** | Thời gian từ yêu cầu review đến khi có thể kiểm chứng thay đổi. | Phân nhóm PR có nhu cầu preview và không có. |
+| **Provisioning reliability** | Tỷ lệ request thành công, lỗi và stuck theo bước. | Policy rejection đúng quy tắc không phải lỗi hệ thống. |
+| **Isolation incidents** | Vi phạm IAM/network/data được xác minh. | Không đánh đổi an toàn để giảm vài phút. |
+| **Cleanup timeliness** | Tỷ lệ instance hết hạn được thu hồi theo mục tiêu. | Kiểm tra resource ngoài namespace, quota và secrets. |
+| **Orphan resource rate** | Resource không còn owner/instance hợp lệ. | Phân biệt retained resource có policy với leak. |
+| **Cost efficiency** | Tổng chi phí, cost per used preview-hour hoặc per successful review. | Billing lag, shared cost và định nghĩa “used” rõ. |
+| **DX** | Mức dễ mở, dễ debug, ít hỏi hỗ trợ và sự hài lòng. | Phỏng vấn cả reviewer lẫn developer tạo PR. |
+
+### Thời gian tạo và thời gian chờ review là hai chỉ số
+
+Nếu preview chỉ được tạo khi reviewer có nhu cầu, **time to Ready** bắt đầu từ thời điểm **yêu cầu hợp lệ**, không từ thời điểm PR mở. Nhưng muốn biết người review có phải chờ quá lâu không, cũng nên xem lúc review được yêu cầu và lúc preview đủ điều kiện sử dụng. Tách các mốc giúp phân biệt chờ do chưa ai bấm Create với chờ do backend.
+
+### Ví dụ số liệu giả định
+
+Giả sử một tuần có **120 PR**, trong đó **45 PR cần xem preview**, **40 PR đã yêu cầu preview**, và **36 preview thực sự được mở**. Khi đó:
+
+- **Request adoption among eligible PRs:** 40/45 ≈ 88,9%.
+- **Actual preview use among requested PRs:** 36/40 = 90%.
+
+Những tỷ lệ này không chứng minh môi trường an toàn, review hiệu quả hoặc đáng chi phí. Cần đối chiếu với lead time, lỗi, bug phát hiện trước merge, cleanup và phản hồi. Các số trên hoàn toàn là **dữ liệu giả định để minh họa cách đo**.
+
+## 25. Vận hành capability preview như sản phẩm nội bộ
+
+Preview tạo ra trách nhiệm hỗ trợ thường xuyên. Một nhóm cần được chỉ định quản lý:
+
+1. **Product ownership:** biết nhu cầu review, chọn profile và ưu tiên cải tiến theo outcome.
+2. **Platform/API ownership:** contract, CI integration, provisioning, quota, policy, versioning.
+3. **Runtime/infra ownership:** capacity, network/identity, môi trường thực thi và lỗi provider.
+4. **Security ownership:** phân loại code/data, quyền, audit, chính sách ngoại lệ.
+5. **Application ownership:** logic nghiệp vụ, test scenarios, fixture schema và tính đúng của service.
+6. **On-call/support contract:** kênh liên hệ, runbook, thời gian phản hồi thích hợp với class và ảnh hưởng.
+
+Không nhất thiết cần 24/7 support cho một preview sandbox có SLA nội bộ giới hạn; nhưng người dùng cần biết điều đó. Nếu preview lỗi khi một buổi demo quan trọng đang diễn ra, phải xác định **owner hỗ trợ và đường khôi phục** chứ không chuyển qua chat nhiều đội.
+
+### Runbook cho những lỗi phổ biến
+
+| Triệu chứng | Kiểm tra đầu tiên | Chủ thể thường phối hợp |
+| --- | --- | --- |
+| Request bị từ chối | Actor, repo/PR state, profile, policy decision. | Platform API + owner nếu cần exception. |
+| Build failure | Revision, build log, dependency, test và artifact provenance. | Application developer; platform nếu runner dùng chung lỗi. |
+| Preview 404 | DNS/ingress mapping, deployment readiness, auth gateway, TTL. | Platform/runtime và application. |
+| Bản preview cũ | Desired vs observed revision/generation, stale events. | Platform controller và CI owner. |
+| Database migration lỗi | DB readiness, schema version, migration log, fixture. | Application/database owner với platform hỗ trợ. |
+| Một PR thấy dữ liệu PR khác | Isolation/data tenant binding, identity, shared dependency. | Security + platform + application; ưu tiên xử lý rủi ro. |
+| Cleanup stuck | Resource inventory, owner/consumer, provider errors, quota ledger. | Platform/infra owner, security nếu credential còn sống. |
+
+Một tính năng preview được vận hành tốt giúp **giảm ticket lặp** và tăng khả năng developer tự chẩn đoán. Nếu mọi lỗi đều yêu cầu kỹ sư platform chạy lệnh bí mật, self-service chỉ mới hoàn thành phần giao diện.
+
+## 26. Các anti-pattern thường gặp
+
+| Sai lầm | Hệ quả | Hướng điều chỉnh |
+| --- | --- | --- |
+| **Mọi PR tự tạo full stack.** | Chi phí, capacity và cleanup áp lực lớn, nhiều instance không ai mở. | On-demand/conditional triggers, chọn profile theo mục tiêu. |
+| **Mã fork PR chạy với admin cloud token.** | Nguy cơ đánh cắp secrets hoặc chiếm quyền. | Trusted controller tách untrusted build/runtime, least privilege. |
+| **Chỉ dùng branch name để định danh.** | Collisions, rename/force-push và mapping sai. | Stable repository/PR IDs và generation cho revision. |
+| **Dùng mutable tag mà không ghi digest.** | Reviewer không biết đang xem commit nào. | Artifact provenance, desired/observed digest và timestamp. |
+| **Preview công khai chỉ vì URL khó đoán.** | Lộ tính năng, dữ liệu hoặc phiên đăng nhập. | Auth gateway, audience, isolation và TLS đúng policy. |
+| **Dùng secrets hoặc database production trong preview.** | Rủi ro rò rỉ và side effects nghiệp vụ. | Synthetic data, sandbox integrations và scoped identities. |
+| **Một preview ghi đè service dùng chung.** | PR này làm test PR khác sai hoặc ảnh hưởng staging. | Isolated instance hoặc sandbox dependency có dữ liệu tách biệt. |
+| **Phản hồi accepted nhưng hiển thị Ready.** | Reviewer gặp endpoint lỗi và hỏi hỗ trợ. | Kiểm chứng conditions thực và công bố trạng thái theo bước. |
+| **Webhook nào đến sau thì thắng.** | Revision cũ ghi đè revision mới. | Generation, idempotency, order-aware reconciliation. |
+| **Không xử lý sự kiện PR close bị mất.** | Môi trường tồn tại vô hạn. | TTL và đối soát registry/SCM/cloud định kỳ. |
+| **Chỉ xóa namespace.** | DB, IP, LB, storage, tokens còn tồn tại. | Inventory-based cleanup và kiểm chứng trước release quota. |
+| **Quota chỉ ở UI.** | Workflow/CI khác vẫn tạo vượt hạn mức. | Backend admission và enforcement có thẩm quyền. |
+| **Dùng một profile cho cả load test và UI preview.** | Quá đắt hoặc không đáp ứng yêu cầu test. | Profile theo rủi ro, workload và resource plan. |
+| **Không có owner, support hoặc budget.** | Resource mồ côi, nền tảng thành nút thắt mới. | Product/capability owner, resource attribution và runbook. |
+| **Báo “preview success” chỉ bằng số URL tạo.** | Bỏ qua review usability, stale builds, bảo mật và cleanup. | Đo task completion, fidelity, reliability, cost và DX. |
+
+## 27. Bài tập tình huống: preview cho thay đổi quy trình checkout
+
+Một công ty có **tám nhóm backend/frontend**, trung bình 120 PR mỗi tuần. Đội product/design muốn mở bản chạy thử cho các thay đổi UI và quy trình checkout, nhưng hiện staging được chia sẻ và mọi PR đều phải xếp hàng. Một nhóm đề xuất tạo Kubernetes namespace cho từng PR, copy database staging và cấu hình tự động một URL public.
+
+Những vấn đề hiện có:
+
+- Không phải PR nào cũng cần preview; nhiều PR chỉ sửa tài liệu hoặc unit tests.
+- Một số PR được gửi từ fork bên ngoài.
+- Runner CI đang có token ghi repository và quyền cloud quá rộng.
+- Staging chứa dữ liệu có khả năng liên quan người dùng thật.
+- Mỗi PR có thể push liên tiếp nhiều commit; đôi khi build cũ hoàn tất sau build mới.
+- Managed DB và load balancer tiếp tục tồn tại ngay cả sau khi namespace được xóa.
+- Team cần giới hạn chi phí nhưng muốn reviewer tạo preview dễ dàng.
+
+### Yêu cầu phân tích
+
+1. **Nhu cầu:** xác định PR nào cần preview và điều kiện tạo tự động, thủ công hoặc theo nhãn.
+2. **Thiết kế identity:** đề xuất stable repo/PR/environment ID, revision generation, artifact digest và deployment ID.
+3. **Bảo mật:** trình bày cách tách trusted control plane khỏi untrusted PR code, đặc biệt với fork PR và CI token.
+4. **Data:** thay việc copy staging database bằng fixture/synthetic data và sandbox dependencies; nêu ngoại lệ cần kiểm soát.
+5. **Quyền reviewer:** chọn giữa SSO-gated URL, private network và public access; giải thích trade-off.
+6. **Contract:** xác định input/output, profile, quota, TTL, trạng thái Ready và cách dùng API/CLI/SCM events.
+7. **Concurrency:** khi team chỉ còn một preview slot, hai request cùng lúc phải xử lý quota reservation ra sao?
+8. **Revision fidelity:** build B hoàn tất sau C; controller phải làm gì để người review không xem nhầm B?
+9. **Failure:** database đã tạo nhưng workflow timeout; phải đối soát thế nào trước retry?
+10. **Cleanup:** mô tả các bước xử lý PR close, lost webhook, backup, IP, DNS, secrets và quota.
+11. **Measurement:** chọn chỉ số tốc độ tới Ready, tỷ lệ preview thực sự được dùng, review task success, isolation incidents, orphaned resource rate và chi phí.
+12. **Ownership:** ai xử lý lỗi code checkout, lỗi runner/provisioning, sai phân quyền, dữ liệu fixtures và cleanup?
+
+### Phương án tham khảo
+
+Một lựa chọn hợp lý là **on-demand preview cho PR có thay đổi giao diện hoặc luồng nghiệp vụ**, được kích hoạt bởi maintainer/reviewer đã xác thực hoặc quy tắc đáng tin. API kiểm tra nguồn PR và actor, chọn **preview-web-small** với namespace/network/IAM cô lập trong sandbox, dùng synthetic checkout fixtures và payment sandbox; PR code không được truy cập token đặc quyền. Artifact được gắn digest với revision/generation, chỉ công bố Ready khi rollout và smoke tests đạt. URL được kiểm soát quyền, có expiry và catalog links; TTL kết hợp cleanup-on-close và reconciliation xóa tài nguyên ngoài cluster.
+
+Không nhất thiết full stack riêng cho mọi PR. Nếu ứng dụng phức tạp, có thể kết hợp isolated changed service với shared sandbox dependencies; nếu dữ liệu/threat model không cho phép shared runtime, tăng cấp cô lập. **Giá trị chính là review có thể thực hiện nhanh và an toàn theo yêu cầu**, không phải tạo thật nhiều namespaces.
+
+## 28. Checklist trước khi mở preview cho nhóm khác
+
+### Nhu cầu và trải nghiệm
+
+- [ ] Có nhóm dùng thử, loại PR cần preview và kịch bản review rõ ràng.
+- [ ] Biết trigger tạo/cập nhật/xóa và ai được yêu cầu.
+- [ ] Người review nhìn thấy PR, revision, environment, URL, owner, status và expiry.
+- [ ] Có thông báo khi build mới fail nhưng preview vẫn đang chạy revision cũ.
+
+### An toàn và guardrails
+
+- [ ] Phân biệt PR author, actor yêu cầu và machine identity có quyền.
+- [ ] Không chạy mã chưa tin cậy với CI/cloud credentials đặc quyền.
+- [ ] Có isolation về network, IAM, data, compute, storage và quota.
+- [ ] Không dùng production secrets hoặc dữ liệu thật ngoài chính sách.
+- [ ] URL và logs được bảo vệ theo đối tượng review phù hợp.
+- [ ] Policy được cưỡng chế ở API/backend/IAM/runtime, không chỉ UI.
+
+### Quản lý revision và vòng đời
+
+- [ ] Stable IDs cho repo/PR/environment; artifact digest và observed revision rõ.
+- [ ] Xử lý webhook trùng/sai thứ tự, retries và request concurrency.
+- [ ] Có idempotency, resource inventory và partial-failure recovery.
+- [ ] Có TTL, cleanup-on-close, lost-event reconciliation và xác nhận resource đã xóa.
+- [ ] Release quota theo kết quả cleanup thực, không chỉ sau khi xóa namespace.
+
+### Vận hành và đo kết quả
+
+- [ ] Có platform capability owner, runbook, kênh hỗ trợ và giới hạn hỗ trợ.
+- [ ] Có metrics provisioning, update fidelity, review usage, failures, cleanup và cost.
+- [ ] Có feedback từ reviewer và developer về độ dễ dùng, sai dữ liệu và thời gian chờ.
+- [ ] Có điều kiện mở rộng hoặc dừng pilot dựa trên outcome và rủi ro thực tế.
+
+## 29. Ghi nhớ
+
+- **On-demand PR preview** tạo môi trường phục vụ review/test khi có nhu cầu thực; không bắt buộc tạo full stack cho mọi pull request.
+- **Preview là ngữ cảnh logic tạm thời**, có environment ID, owner, artifact/revision, quyền truy cập, tài nguyên, trạng thái và vòng đời.
+- **Tách code chưa tin cậy khỏi control plane đặc quyền**: mã PR, đặc biệt từ fork, không được mặc nhiên có cloud tokens, secrets hoặc quyền production.
+- **Reviewer phải biết chính xác revision đang chạy.** Gắn commit, build run, artifact digest và observed deployment; không gọi bản cũ là Ready cho revision mới.
+- **Tự phục vụ phải có contract và guardrails**: actor, policy, quota, isolation, data, URL authorization, idempotency, retry và error status.
+- **Synthetic fixtures và sandbox integrations** là lựa chọn mặc định hữu ích để tránh side effects và rò rỉ dữ liệu thật.
+- **TTL và cleanup là phần của tính năng tạo**. Webhook close không đủ; cần đối soát resource, xóa secret/DNS/DB phù hợp và release quota có kiểm chứng.
+- **Đo giá trị qua tác vụ review**, không chỉ số môi trường tạo: time to Ready, use rate, fidelity, test success, DX, reliability, isolation incidents và cost.
+- **Golden path, API, CI, catalog và observability** nên kết nối thành một hành trình dễ khám phá, được vận hành như sản phẩm nội bộ.
+
+**Câu hỏi tự ôn tập:** Nếu một contributor từ fork gửi PR #217 và reviewer muốn xem bản chạy thử, nhưng build cần secrets, PR mới được force-push và quota preview đang gần hết, bạn sẽ thiết kế **quyết định cấp quyền, build cô lập, revision tracking, profile tài nguyên, trạng thái Ready, URL có kiểm soát và cleanup** như thế nào để reviewer có thể dùng preview mà không tạo đường truy cập trái phép hoặc tài nguyên mồ côi?

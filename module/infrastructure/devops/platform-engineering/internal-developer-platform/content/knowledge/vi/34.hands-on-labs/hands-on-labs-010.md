@@ -1,324 +1,999 @@
 # Nâng phiên bản một khả năng mà vẫn giữ tương thích với dịch vụ đang dùng
 
-## Bối cảnh
+Một Internal Developer Platform (IDP) cung cấp capability self-service để tạo database cho các service. API hiện tại cho phép developer chọn profile, environment và owner. Nhiều dịch vụ đã tích hợp API này trong pipeline, template hoặc automation riêng. Platform team muốn bổ sung backup policy, encryption profile và thời hạn tự động cleanup. Nếu thay đổi contract hiện tại trực tiếp, client cũ có thể gửi request thiếu field mới, parse response theo schema cũ hoặc không hiểu event mới. Một lần nâng cấp có thể làm hỏng hàng chục service dù portal mới hoạt động bình thường.
 
-Một Internal Developer Platform (IDP) thường cung cấp API self-service để nhóm phát triển tạo dịch vụ từ template, chọn môi trường và yêu cầu tài nguyên. Sau khi nhiều nhóm đã tích hợp API này vào pipeline, CLI hoặc cổng nội bộ, một thay đổi nhỏ ở hợp đồng cũng có thể làm gián đoạn việc tạo dịch vụ.
+Bài thực hành này đưa bạn qua một lần nâng cấp capability từ phiên bản v1 lên v2 mà vẫn phục vụ được các consumer đang dùng. Bạn sẽ kiểm kê consumer, xác định compatibility promise, mở rộng contract theo hướng additive, triển khai expand-migrate-contract, kiểm thử nhiều phiên bản, rollout theo cohort, quan sát lỗi và chỉ ngừng v1 khi có đủ bằng chứng. Lab dùng ví dụ database provisioning, nhưng phương pháp áp dụng cho service catalog, template, deployment workflow, self-service API và platform events.
 
-Trong bài lab này, bạn sẽ nâng cấp khả năng tạo dịch vụ bằng cách cho phép người dùng chọn **runtime profile**. Profile `standard` đáp ứng cấu hình thông thường; profile `high-throughput` dành cho dịch vụ cần thông lượng cao hơn. API hiện tại đã được nhiều consumer sử dụng, vì vậy yêu cầu là bổ sung khả năng mới mà không buộc các consumer cũ phải sửa ngay.
+Một **Internal Developer Platform** là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM** khám phá service catalog, template, self-service API, chính sách bảo vệ, vận hành nền tảng và cách đo trải nghiệm nhà phát triển. Bài thuộc chương **Thực hành**, giúp thực hiện một lần nâng version capability có kiểm soát mà không làm gián đoạn dịch vụ đang dùng.
 
-API hiện có nhận yêu cầu tại `POST /api/v1/services`:
+Đây là lab hướng dẫn. Tên endpoint, payload, dữ liệu, command và policy là ví dụ minh họa; hãy thay bằng sandbox và contract của tổ chức. Không chạy lệnh tạo/xóa resource trên production. Trước mọi migration có side effect, cần có môi trường thử nghiệm, owner, backup/restore plan và quyền thực hiện phù hợp.
 
-```json
+> **Nguyên tắc:** Một capability có thể được nâng cấp nhiều lần trong khi consumer chuyển đổi theo nhịp riêng. Giữ contract cũ hoạt động trong thời gian chuyển tiếp, thêm khả năng mới theo cách an toàn, đo mức sử dụng từng version và chỉ loại bỏ đường cũ sau khi đã xác minh consumer migration, owner sign-off và rollback/contingency plan.
+
+## 1. Mục tiêu và kết quả của lab
+
+Sau lab, bạn có thể:
+
+1. Phân biệt platform release, capability version, API version, schema version, template version và event version.
+2. Lập inventory các consumer của một capability IDP.
+3. Xác định backward compatibility và compatibility window.
+4. Đánh giá breaking và non-breaking changes.
+5. Thiết kế contract v2 có thể coexist với v1.
+6. Áp dụng expand-migrate-contract cho API, database schema và event consumers.
+7. Viết contract tests và compatibility tests cho nhiều phiên bản.
+8. Dùng adapter/translation layer để giữ consumer cũ hoạt động.
+9. Rollout theo feature flag, canary và cohort.
+10. Theo dõi adoption, errors, latency, fallback và consumer migration.
+11. Thiết kế deprecation notice và retirement gate.
+12. Xây dựng rollback plan có xét tới thay đổi không thể đảo ngược.
+13. Hoàn thành một change plan và release record có thể review.
+
+**Kết quả mong đợi:** một contract v2 được đề xuất, ma trận tương thích, inventory consumer, test matrix, rollout plan, dashboard/alert criteria và điều kiện deprecate v1. Lab không yêu cầu triển khai lên production.
+
+## 2. Bối cảnh và kiến trúc giả định
+
+Rental App có IDP capability tên **database-provisioning**. Capability cho phép developer yêu cầu database development theo profile đã được phê duyệt. Consumer hiện tại gồm:
+
+- Portal UI gọi API.
+- CLI nội bộ dùng bởi developer.
+- Service template tạo workflow bootstrap.
+- Pipeline automation tạo database cho integration tests.
+- Một số service gọi API trực tiếp.
+- Event consumer nhận trạng thái provisioning để cập nhật catalog.
+
+API v1 đã hoạt động ổn định. Platform team muốn thêm:
+- **backupPolicy:** profile backup được phê duyệt.
+- **encryptionProfile:** cấu hình mã hóa theo data class.
+- **expiresAt:** thời điểm resource development hết hạn.
+- **ownerRef:** định danh owner canonical thay cho chuỗi tên tự do trong một số workflow.
+
+Các consumer cũ không gửi các field mới. Một số parse response bằng schema đã lưu; event consumer có thể reject event nếu gặp field hoặc event type không biết.
+
+### 2.1. Sơ đồ hiện trạng
+
+~~~mermaid
+flowchart LR
+    P[Portal] --> API[Database Provisioning API v1]
+    C[CLI] --> API
+    T[Service Templates] --> API
+    CI[CI Pipelines] --> API
+    S[Existing Services] --> API
+    API --> O[Provisioning Orchestrator]
+    O --> DB[Database Provider]
+    O --> E[Provisioning Events]
+    E --> CAT[Service Catalog Consumer]
+~~~
+
+### 2.2. Ranh giới của lab
+
+Lab tập trung vào contract giữa consumer và capability, cùng các workflow liên quan. Provider có thể được mock hoặc sandbox. Không thay đổi identity model, production IAM hay dữ liệu thật.
+
+### 2.3. Các giả định cần xác nhận trước khi áp dụng thực tế
+
+- Consumer có thể được xác định qua gateway logs, client registry, repository search và owner records.
+- v1 vẫn có thể được phục vụ trong giai đoạn chuyển tiếp.
+- Provider hỗ trợ các profile mới hoặc có phương án mapping.
+- Có staging environment và test data.
+- Event consumers có thể được nâng cấp độc lập.
+- Có người chịu trách nhiệm approve deprecation.
+
+Nếu một giả định không đúng, điều chỉnh kế hoạch trước khi rollout.
+
+## 3. Phân biệt các loại version
+
+Không phải mọi version number đều biểu thị cùng một thứ.
+
+| Version | Phạm vi | Ví dụ |
+| --- | --- | --- |
+| Platform release | Bản phát hành IDP tổng thể | 2026.12 |
+| Capability version | Hành vi/contract của capability | database-provisioning v2 |
+| API version | Contract endpoint | /api/v2/databases |
+| Request/response schema | Cấu trúc payload | DatabaseRequestV2 |
+| Event schema | Cấu trúc message | DatabaseReady.v2 |
+| Template version | Scaffold/workflow được sinh | database-service-template 3.1 |
+| Provider adapter version | Mapping tới cloud/provider | managed-db-adapter 2.4 |
+
+### 3.1. Version độc lập có chủ đích
+
+Platform release có thể chứa nhiều capability versions. Template version có thể thay đổi mà API version không đổi. Event schema có thể tiến hóa theo consumer contract riêng.
+
+### 3.2. Đừng tăng version chỉ để biểu thị mọi thay đổi
+
+Một field optional được thêm vào response có thể là additive change theo policy compatibility của tổ chức. Một thay đổi meaning hoặc default có thể phá behavior dù schema không đổi. Version decision phải dựa vào contract semantics và compatibility promise.
+
+### 3.3. Ghi version trong metadata
+
+Mỗi request, job và event cần đủ metadata để xác định contract/capability version đã dùng. Điều này giúp điều tra lỗi và phân tích migration.
+
+## 4. Xác định compatibility promise
+
+Trước khi thiết kế v2, ghi rõ hệ thống cam kết điều gì với consumer.
+
+Ví dụ compatibility policy:
+- v1 consumer tiếp tục hoạt động trong thời gian chuyển tiếp đã công bố.
+- Field mới trong response không được làm hỏng consumer tuân theo contract tolerant-reader.
+- Field mới trong request là optional hoặc có default được xác định rõ trong v1-compatible path.
+- Semantics của field hiện tại không đổi âm thầm.
+- Không xóa/rename field v1 trước khi hoàn tất deprecation.
+- Event v1 tiếp tục được publish hoặc có adapter trong thời gian hỗ trợ.
+- Breaking changes cần version boundary và migration guide.
+
+### 4.1. Compatibility theo chiều nào?
+
+- **Backward compatibility:** implementation mới tiếp tục hiểu request/data cũ.
+- **Forward compatibility:** consumer cũ có thể xử lý một số dữ liệu mới chưa biết, nếu contract được thiết kế cho tolerant reading.
+- **Source compatibility:** code consumer vẫn compile sau khi SDK thay đổi.
+- **Behavioral compatibility:** kết quả và side effects vẫn đúng như consumer kỳ vọng.
+- **Operational compatibility:** SLO, retry, idempotency và support behavior không bị thay đổi ngoài dự kiến.
+
+Không giả định một change tương thích ở mọi chiều.
+
+### 4.2. Compatibility matrix
+
+| Producer | Consumer | Câu hỏi |
+| --- | --- | --- |
+| API v1 | Client v1 | Client cũ gọi endpoint/parse response được không? |
+| API v2 | Client v2 | Client mới có thể dùng contract mới không? |
+| API v2 adapter | Client v1 | Client cũ còn hoạt động trong compatibility window không? |
+| Event v2 | Consumer v1 | Consumer cũ có reject unknown fields/type không? |
+| Template v3 | Service generated trước đó | Service hiện hữu có cần regenerate không? |
+| Provider adapter v2 | Orchestrator v1 | Internal contract có giữ semantics không? |
+
+### 4.3. Hỗ trợ nhiều phiên bản có chi phí
+
+Mỗi version được hỗ trợ làm tăng test matrix, docs, observability và maintenance. Compatibility window phải có owner, end condition và retirement plan.
+
+## 5. Kiểm kê consumer trước khi thay đổi
+
+Không bắt đầu bằng việc sửa API. Bắt đầu bằng việc tìm ai đang dùng capability và dùng theo cách nào.
+
+### 5.1. Nguồn inventory
+
+- API gateway/client ID logs.
+- Internal developer portal configuration.
+- CLI release/installation telemetry.
+- Template catalog và generated repository metadata.
+- CI/CD pipeline definitions.
+- Repository search và dependency manifests.
+- Event bus subscriptions.
+- Service catalog ownership.
+- Support tickets và integration documentation.
+
+### 5.2. Consumer inventory mẫu
+
+| Consumer | Owner | Current version | Criticality | Migration approach |
+| --- | --- | --- | --- | --- |
+| Portal UI | Developer Experience | v1 | High | Update client to v2 |
+| Internal CLI | Tooling team | v1 | Medium | Release compatible CLI |
+| Template generator | IDP team | v1 | High | Publish new template version |
+| Integration pipeline | Team Alpha | v1 | High | Coordinate pipeline update |
+| Existing service A | Team A | v1 | Medium | Migrate with owner |
+| Catalog event consumer | Catalog team | Event v1 | High | Tolerant reader/adapter |
+
+### 5.3. Ghi cả consumer không còn owner rõ ràng
+
+Client cũ có thể nằm trong repository ít hoạt động hoặc job schedule. Nếu không xác định owner, không thể coi migration hoàn tất chỉ vì dashboard active usage thấp.
+
+### 5.4. Phân biệt direct và transitive consumers
+
+Portal có thể gọi API trực tiếp; template lại sinh ra pipeline gọi API. Một consumer có thể ẩn sau SDK, shared library hoặc automation khác. Lập dependency chain khi cần.
+
+### 5.5. Xác định consumer không quan sát được
+
+Nếu không có client ID hoặc telemetry đủ, dùng repository search và owner attestation. Ghi unknown consumers như một rủi ro, không mặc định bằng zero.
+
+## 6. Định nghĩa v1 contract
+
+Giả sử v1 nhận request như sau:
+
+~~~json
 {
-  "name": "orders-api",
-  "template": "java-service",
-  "owner": "team-commerce"
+  "serviceId": "svc-rentals-api",
+  "environment": "development",
+  "profile": "standard",
+  "region": "region-a"
 }
-```
+~~~
 
-Consumer cũ nhận phản hồi `202 Accepted` với cấu trúc ổn định:
+Response v1:
 
-```json
+~~~json
 {
-  "id": "svc-042",
-  "name": "orders-api",
+  "requestId": "req-1001",
   "status": "provisioning",
-  "url": "/services/svc-042"
+  "databaseId": "db-rentals-dev",
+  "connectionStatus": "pending"
 }
-```
+~~~
 
-Thay đổi cần thực hiện có ba phần: chấp nhận trường `runtimeProfile` tùy chọn trong yêu cầu tạo dịch vụ; dùng `standard` khi consumer không gửi trường này; cung cấp cách tra cứu profile hiệu lực cho consumer mới. Phản hồi tạo dịch vụ hiện tại tiếp tục giữ nguyên các trường và ý nghĩa của chúng.
+### 6.1. Ghi semantics, không chỉ schema
 
-Trong bài lab, `runtimeProfile` là ví dụ đại diện cho một khả năng nền tảng. Bạn có thể thay tên profile bằng loại worker, lớp tài nguyên, chính sách triển khai hoặc một lựa chọn cấu hình khác của IDP, miễn là vẫn áp dụng các nguyên tắc tương thích trong bài.
+- **serviceId:** canonical service ID.
+- **environment:** chỉ nhận environment được policy cho phép.
+- **profile:** profile đã publish trong catalog.
+- **region:** region được hỗ trợ.
+- **status:** trạng thái workflow, chưa đồng nghĩa database usable.
+- **connectionStatus:** trạng thái verification riêng.
 
-## Mục tiêu học tập
+### 6.2. Ghi invariants
 
-Hoàn thành bài lab, bạn có thể:
+Ví dụ:
+- Mỗi request có idempotency key.
+- requestId không đổi qua retry của cùng logical request.
+- databaseId chỉ xuất hiện khi provider resource đã được tạo.
+- status=ready chỉ sau khi health/connection verification pass.
+- Resource phải có owner và TTL theo policy.
 
-- Phân biệt thay đổi bổ sung tương thích với thay đổi phá vỡ hợp đồng API.
-- Ghi nhận các giả định mà consumer hiện tại đang phụ thuộc vào.
-- Mở rộng hợp đồng API theo hướng tùy chọn, có giá trị mặc định ổn định và có khả năng khám phá.
-- Thiết kế kiểm thử hợp đồng cho consumer cũ và consumer mới.
-- Triển khai theo thứ tự giảm rủi ro, quan sát kết quả và chuẩn bị phương án quay lui.
+### 6.3. Ghi behavior của lỗi
 
-## Điều kiện tiên quyết
+Consumer cần biết:
+- HTTP status.
+- Stable error code.
+- Retryable hay non-retryable.
+- Retry-after/backoff guidance.
+- Correlation ID.
+- Cách kiểm tra final state.
 
-- Có quyền truy cập môi trường phát triển hoặc staging của IDP, cùng tài liệu API hiện hành.
-- Có một consumer cũ để kiểm thử, chẳng hạn pipeline, CLI, template hoặc đoạn tích hợp đang gọi `POST /api/v1/services`.
-- Có thể gửi HTTP request bằng `curl`, Postman hoặc công cụ tương đương.
-- Có quyền tạo và xóa dịch vụ thử nghiệm trong namespace hoặc project riêng.
-- Nắm được JSON, HTTP status code và khái niệm kiểm thử hợp đồng API.
+Thay đổi error semantics cũng có thể là breaking change.
 
-Nếu chưa có môi trường IDP chạy được, hãy thực hiện các bước thiết kế và kiểm thử trên hợp đồng giả lập. Ghi rõ phần nào đã kiểm thử bằng fixture và phần nào cần xác nhận lại trên staging; không coi fixture là bằng chứng cho hành vi của hệ thống thật.
+## 7. Thiết kế contract v2 theo hướng additive
 
-## Quy tắc an toàn cho bài lab
+Một lựa chọn là tạo API v2 riêng với schema rõ ràng, đồng thời giữ v1 facade trong giai đoạn chuyển tiếp.
 
-Chỉ tạo tài nguyên trong môi trường thử nghiệm được cấp quyền. Đặt tên tài nguyên có tiền tố riêng, ví dụ `lab-compat-orders-api`, và dùng token thử nghiệm có phạm vi quyền tối thiểu. Không đưa token, khóa bí mật hoặc dữ liệu khách hàng vào fixture, log hay tài liệu bằng chứng.
+Request v2 minh họa:
 
-Không chạy thử nghiệm tạo, cập nhật hàng loạt hoặc xóa dịch vụ trên production. Không tự động chuyển profile của các dịch vụ đang tồn tại. Khi cần quay lui, hãy tắt khả năng tạo mới bằng profile mới và xử lý các dịch vụ thử nghiệm đã tạo theo quy trình vòng đời được nền tảng công bố.
-
-## Hoạt động 1 — Ghi nhận hợp đồng và consumer hiện tại
-
-Trước khi thay đổi API, hãy xác định chính xác consumer đang sử dụng điều gì. Đọc tài liệu hoặc mã tích hợp hiện hành và ghi lại ít nhất các thông tin sau:
-
-| Thành phần | Điều cần ghi nhận |
-|---|---|
-| Endpoint và phương thức | Đường dẫn, HTTP method, phiên bản API |
-| Yêu cầu | Trường bắt buộc, trường tùy chọn, kiểu dữ liệu và quy tắc kiểm tra |
-| Phản hồi thành công | Status code, tên trường, kiểu dữ liệu và ý nghĩa |
-| Phản hồi lỗi | Status code, cấu trúc lỗi và mã lỗi consumer đang xử lý |
-| Xác thực | Cách truyền token, quyền cần có và hành vi khi thiếu quyền |
-| Tính lặp an toàn | Cách xử lý request lặp, idempotency key nếu có |
-| Consumer | Pipeline, CLI, template hoặc dịch vụ nào đang gọi API |
-
-Lưu một fixture cho yêu cầu cũ và một fixture cho phản hồi thành công. Có thể dùng ví dụ dưới đây nếu môi trường lab chưa cung cấp fixture thật:
-
-```json
+~~~json
 {
-  "name": "lab-compat-orders-api",
-  "template": "java-service",
-  "owner": "team-commerce"
+  "serviceId": "svc-rentals-api",
+  "environment": "development",
+  "profile": "standard",
+  "region": "region-a",
+  "backupPolicy": "dev-basic",
+  "encryptionProfile": "managed-default",
+  "expiresAt": "2026-12-15T00:00:00Z",
+  "ownerRef": "team-rentals"
 }
-```
+~~~
 
-Chạy fixture qua consumer cũ hoặc kiểm thử hợp đồng hiện có. Xác nhận consumer đọc được `id`, `name`, `status` và `url`; đồng thời ghi nhận consumer có yêu cầu thứ tự trường, từ chối trường lạ hay giả định một giá trị status cụ thể hay không. JSON object không đảm bảo thứ tự trường, vì vậy consumer nên truy cập theo tên trường.
+Response v2:
 
-Tạo một bảng tương thích ban đầu. Với mỗi consumer, ghi phiên bản đang chạy, endpoint được gọi, các trường được đọc và cách xử lý lỗi. Nếu chưa xác định được consumer nào đang dùng API, đánh dấu là **chưa biết** và yêu cầu chủ sở hữu service catalog hoặc nhóm nền tảng xác minh trước khi mở rộng rollout.
-
-**Bằng chứng cần lưu:** fixture request/response, kết quả chạy consumer cũ, danh sách consumer đã xác nhận và các giả định tương thích phát hiện được.
-
-## Hoạt động 2 — Thiết kế thay đổi theo hướng bổ sung
-
-Thiết kế hợp đồng mới theo các quyết định sau:
-
-1. Giữ endpoint `POST /api/v1/services` và các trường bắt buộc hiện tại.
-2. Thêm `runtimeProfile` dưới dạng trường tùy chọn. Giá trị được hỗ trợ là `standard` và `high-throughput`.
-3. Nếu trường bị bỏ qua, API phải chọn `standard`, tương đương hành vi trước khi nâng cấp.
-4. Giữ nguyên status code và cấu trúc phản hồi tạo dịch vụ để consumer cũ tiếp tục xử lý.
-5. Cung cấp endpoint tra cứu profile riêng cho consumer mới, ví dụ `GET /api/v1/services/{serviceId}/runtime-profile`.
-6. Cung cấp khả năng khám phá để consumer mới biết server có hỗ trợ lựa chọn profile hay không. Ví dụ `GET /api/v1/capabilities` trả về danh sách tính năng đang bật.
-
-Đoạn schema rút gọn sau minh họa hợp đồng yêu cầu sau khi mở rộng:
-
-```yaml
-CreateServiceRequest:
-  type: object
-  required:
-    - name
-    - template
-    - owner
-  properties:
-    name:
-      type: string
-      minLength: 1
-    template:
-      type: string
-      minLength: 1
-    owner:
-      type: string
-      minLength: 1
-    runtimeProfile:
-      type: string
-      enum:
-        - standard
-        - high-throughput
-      default: standard
-```
-
-Schema này vẫn chấp nhận request cũ vì `runtimeProfile` không nằm trong danh sách `required`. Ví dụ không áp đặt lại chính sách `additionalProperties`; schema thực tế phải giữ đúng quy tắc xử lý trường lạ mà API hiện tại đang công bố. Server mới phải nhận biết trường mới; nếu server cũ từ chối trường lạ, consumer mới cần kiểm tra khả năng trước khi gửi trường đó.
-
-Ví dụ phản hồi của `GET /api/v1/capabilities`:
-
-```json
+~~~json
 {
-  "capabilities": {
-    "runtimeProfileSelection": true,
-    "runtimeProfiles": ["standard", "high-throughput"],
-    "runtimeProfileLookup": true
+  "requestId": "req-2001",
+  "capabilityVersion": "2",
+  "status": "provisioning",
+  "database": {
+    "id": "db-rentals-dev",
+    "profile": "standard",
+    "backupPolicy": "dev-basic",
+    "encryptionProfile": "managed-default",
+    "expiresAt": "2026-12-15T00:00:00Z"
+  },
+  "verification": {
+    "connectionStatus": "pending"
   }
 }
-```
+~~~
 
-Ví dụ phản hồi của endpoint tra cứu profile:
+### 7.1. Field optional cần semantics rõ
 
-```json
-{
-  "serviceId": "svc-042",
-  "runtimeProfile": "high-throughput",
-  "source": "requested"
-}
-```
+Nếu field mới không được gửi:
+- Dùng default nào?
+- Default có khác theo environment/data class không?
+- Có an toàn theo policy không?
+- Consumer có nhận được effective value trong response không?
 
-Với bản ghi dịch vụ cũ chưa lưu profile, endpoint tra cứu trả về `standard` và `source` là `legacy-default`. Với dịch vụ mới không truyền profile, `source` có thể là `default`. Hãy thống nhất các giá trị `source` trong schema và tài liệu API trước khi triển khai.
+Không dùng default mơ hồ hoặc phụ thuộc UI state.
 
-**Phân biệt phiên bản tài liệu và phiên bản API:** có thể tăng phiên bản mô tả hợp đồng theo quy tắc semver, chẳng hạn `1.1.0`, trong khi đường dẫn `/api/v1` vẫn giữ nguyên. Đường dẫn phiên bản lớn chỉ cần thay đổi khi có thay đổi phá vỡ tương thích.
+### 7.2. Server-side default
 
-Các thay đổi sau thường có nguy cơ phá vỡ consumer và cần được xem xét cho phiên bản lớn mới hoặc một giai đoạn chuyển đổi có kiểm soát: xóa hoặc đổi tên trường; đổi kiểu dữ liệu; đổi ý nghĩa trường; biến trường tùy chọn thành bắt buộc; thay đổi giá trị mặc định; thay status code hoặc cấu trúc lỗi; thay đổi cách xác thực hay quyền truy cập. Việc thêm trường vào response cũng có thể làm hỏng consumer dùng schema validator nghiêm ngặt. Trong bài lab này, response cũ được giữ nguyên và dữ liệu mới được cung cấp qua endpoint bổ sung.
+Default phải được tính ở backend từ policy/catalog trusted sources, không tin client tự khai. Response nên trả effective configuration để consumer biết resource thực sự được tạo thế nào.
 
-**Bằng chứng cần lưu:** bản hợp đồng trước/sau, bảng quyết định tương thích và danh sách các thay đổi được xác định là phá vỡ tương thích.
+### 7.3. Field mới không được làm thay đổi field cũ
 
-## Hoạt động 3 — Triển khai phần mở rộng và giữ hành vi cũ
+Nếu profile=standard trước đây có backup behavior cụ thể, không âm thầm thay đổi semantics khi v2 thêm backupPolicy. Nếu muốn đổi behavior, document và version riêng.
 
-Triển khai server trước khi cập nhật consumer. Phần xử lý request cần áp dụng mặc định một cách tường minh:
+### 7.4. Không dùng null và absent tùy tiện
 
-```typescript
-const supportedProfiles = new Set(["standard", "high-throughput"]);
-const runtimeProfile = request.runtimeProfile ?? "standard";
+Phân biệt:
+- Absent: consumer không cung cấp.
+- Null: consumer chủ động yêu cầu không có giá trị, nếu contract cho phép.
+- Empty string: giá trị rỗng, thường nên reject nếu không hợp lệ.
+- Defaulted: server đã chọn giá trị.
 
-if (!supportedProfiles.has(runtimeProfile)) {
-  return badRequest({
-    code: "INVALID_RUNTIME_PROFILE",
-    message: "runtimeProfile must be standard or high-throughput"
-  });
-}
+Schema và implementation cần thống nhất.
 
-const service = await createService({
-  name: request.name,
-  template: request.template,
-  owner: request.owner,
-  runtimeProfile
-});
+## 8. Phân loại breaking và non-breaking changes
 
-return accepted({
-  id: service.id,
-  name: service.name,
-  status: service.status,
-  url: service.url
-});
-```
+| Change | Thường là | Điều cần kiểm tra |
+| --- | --- | --- |
+| Thêm optional request field | Non-breaking nếu default an toàn | Server cũ/SDK behavior |
+| Thêm response field | Có thể non-breaking | Strict JSON/schema parsers |
+| Thêm enum value | Có thể breaking | Exhaustive switch/enum validation |
+| Rename/remove field | Breaking | Consumer migration |
+| Đổi field type | Breaking | Serialization/SDK |
+| Đổi meaning của field | Behavioral breaking | Business logic |
+| Đổi default | Có thể behavioral breaking | Existing consumers |
+| Đổi error code/status | Có thể breaking | Retry/error handling |
+| Thay sync thành async | Behavioral/API breaking | Timeout, polling, idempotency |
+| Thêm required field | Breaking | Existing requests |
+| Siết validation | Có thể breaking | Historical payloads |
+| Đổi event ordering | Behavioral breaking | Consumer state machine |
 
-Đây là mã minh họa cho luồng xử lý; hãy chuyển nó sang ngôn ngữ và framework của dịch vụ đang thực hành. Giữ nguyên xử lý xác thực, phân quyền, idempotency và các trường response đã công bố. Không thêm profile vào response cũ nếu chưa đánh giá các consumer có validator nghiêm ngặt.
+### 8.1. Enum mở
 
-Với bản ghi cũ chưa có `runtimeProfile`, dùng lớp tương thích khi đọc:
+Consumer nên có nhánh xử lý unknown enum values khi contract cho phép. Ví dụ unknown status có thể được hiển thị như unknown và yêu cầu refresh, thay vì crash.
 
-```typescript
-function getEffectiveRuntimeProfile(service) {
-  return service.runtimeProfile ?? "standard";
-}
-```
+### 8.2. Unknown fields
 
-Không cần cập nhật hàng loạt bản ghi cũ chỉ để điền giá trị mặc định. Lớp tương thích giúp hành vi đọc dữ liệu cũ nhất quán mà không tạo một đợt migration có rủi ro ngoài phạm vi bài lab. Nếu nền tảng bắt buộc phải lưu profile vật lý, hãy thiết kế migration riêng, có backup, kiểm thử và kế hoạch quay lui.
+Tolerant reader có thể bỏ qua field không dùng. Nhưng strict schema validation hoặc generated clients có thể reject. Kiểm tra consumer thực tế trước khi dựa vào tolerant behavior.
 
-Triển khai thêm hai endpoint đã thiết kế ở Hoạt động 2. Endpoint capabilities chỉ quảng bá `runtimeProfileSelection: true` sau khi server có thể xử lý request mới. Endpoint tra cứu phải trả về profile hiệu lực cho cả bản ghi cũ và bản ghi mới. Nếu dùng feature flag, mặc định flag tắt trong lần triển khai đầu; chỉ bật sau khi kiểm thử tương thích cũ đạt yêu cầu.
+### 8.3. Semantic compatibility
 
-Consumer mới nên gọi endpoint capabilities trước. Nếu server chưa hỗ trợ tính năng hoặc endpoint capabilities không tồn tại, consumer gửi request cũ mà không có `runtimeProfile`. Khi server xác nhận hỗ trợ, consumer mới mới gửi profile đã chọn. Cách này giúp một consumer mới hoạt động trong giai đoạn các môi trường chưa được nâng cấp đồng thời.
+Thêm field không tự động an toàn nếu field làm thay đổi resource lifecycle hoặc side effects. Compatibility review cần cả schema và behavior.
 
-**Bằng chứng cần lưu:** thay đổi schema/API, logic mặc định, logic đọc bản ghi cũ, cấu hình feature flag và kết quả triển khai server trên môi trường thử nghiệm.
+## 9. Expand-migrate-contract
 
-## Hoạt động 4 — Kiểm thử hợp đồng và hồi quy
+Một cách an toàn để nâng cấp contract là chia thành ba giai đoạn.
 
-Chạy kiểm thử trên server đã nâng cấp. Dùng tên dịch vụ riêng cho từng ca và idempotency key khác nhau. Nếu môi trường không hỗ trợ idempotency key, ghi nhận cơ chế tương đương mà API đang dùng.
+~~~mermaid
+flowchart LR
+    E[Expand: add v2 and additive fields] --> M[Migrate: update consumers gradually]
+    M --> C[Contract: retire v1 after evidence]
+    E --> OLD[Keep v1 path working]
+    M --> OLD
+    C --> DONE[Single supported contract]
+~~~
 
-| Ca kiểm thử | Request hoặc điều kiện | Kết quả mong đợi |
-|---|---|---|
-| Consumer cũ | Gửi request chỉ có `name`, `template`, `owner` | Vẫn nhận `202`; consumer đọc được các trường response cũ |
-| Mặc định | Bỏ qua `runtimeProfile` | Dịch vụ có profile hiệu lực `standard` |
-| Profile mới | Gửi `runtimeProfile: high-throughput` sau khi capabilities quảng bá tính năng | Dịch vụ được tạo với profile đã yêu cầu |
-| Tra cứu dịch vụ mới | Gọi endpoint runtime-profile với ID vừa tạo | Trả về đúng profile và nguồn giá trị đã thống nhất |
-| Tra cứu bản ghi cũ | Dùng fixture hoặc dịch vụ cũ chưa có trường profile | Trả về `standard` với nguồn `legacy-default` |
-| Giá trị không hợp lệ | Gửi `runtimeProfile: ultra` | Nhận lỗi `400` với mã `INVALID_RUNTIME_PROFILE`; không tạo dịch vụ |
-| Tính lặp an toàn | Gửi lại request với cùng idempotency key | Không tạo thêm dịch vụ ngoài hành vi đã công bố |
-| Xác thực | Gửi request thiếu hoặc sai token | Hành vi xác thực cũ vẫn được giữ nguyên |
-| Consumer cũ sau nâng cấp | Chạy lại pipeline/CLI/fixture cũ | Không cần sửa consumer và không phát sinh lỗi parse response |
+### 9.1. Expand
 
-Ví dụ gửi request cũ:
+- Thêm v2 endpoint/schema.
+- Giữ v1 endpoint hoạt động.
+- Thêm fields mới ở internal model.
+- Thêm adapters/default mapping.
+- Publish docs và SDK tương thích.
+- Thêm metrics phân biệt version.
 
-```bash
-curl -i -X POST "$IDP_BASE_URL/api/v1/services" \
-  -H "Authorization: Bearer $IDP_TOKEN" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: lab-compat-legacy-001" \
-  --data '{"name":"lab-compat-legacy","template":"java-service","owner":"team-commerce"}'
-```
+### 9.2. Migrate
 
-Ví dụ gửi request có profile mới:
+- Chuyển portal/CLI/templates trước theo thứ tự ưu tiên.
+- Mời owners của consumer quan trọng migrate.
+- Rollout theo cohort.
+- Chạy contract tests với v1/v2.
+- Theo dõi error, latency, fallback và usage.
 
-```bash
-curl -i -X POST "$IDP_BASE_URL/api/v1/services" \
-  -H "Authorization: Bearer $IDP_TOKEN" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: lab-compat-profile-001" \
-  --data '{"name":"lab-compat-throughput","template":"java-service","owner":"team-commerce","runtimeProfile":"high-throughput"}'
-```
+### 9.3. Contract
 
-Thay `IDP_BASE_URL` và `IDP_TOKEN` bằng thông tin môi trường thử nghiệm. Không ghi giá trị token vào lịch sử lệnh được chia sẻ hoặc tài liệu bằng chứng. Nếu dùng Postman hoặc công cụ khác, giữ nguyên nội dung request và các điều kiện kiểm thử.
+- Xác minh không còn consumer hợp lệ dùng v1.
+- Xử lý unknown/ownerless consumers.
+- Gửi deprecation notice theo policy.
+- Có exception process với expiry.
+- Ngừng v1 theo lịch đã công bố.
+- Xóa adapter/code cũ sau khi retirement hoàn tất.
 
-Đối chiếu response của ca consumer cũ với fixture ở Hoạt động 1. So sánh status code, tên trường, kiểu dữ liệu và ý nghĩa; không chỉ kiểm tra rằng request trả về thành công. Với ca lỗi, xác nhận không có tài nguyên dở dang được tạo. Với ca idempotency, kiểm tra cả số lượng tài nguyên và ID được trả về.
+### 9.4. Vì sao không làm tất cả trong một release?
 
-Nếu consumer cũ có schema validator nghiêm ngặt, chạy chính validator đó trên response mới. Việc server trả thêm một trường JSON có thể hợp lệ theo một số hợp đồng nhưng vẫn làm hỏng consumer kiểm tra chính xác tập trường; vì vậy response của endpoint cũ trong bài lab không được tự ý mở rộng.
+Consumer có lifecycle khác nhau. Một pipeline có thể được cập nhật trong vài ngày; một service release theo quý. Coexistence giảm việc phải nâng cấp đồng loạt và tránh coordinated deployment quá lớn.
 
-**Bằng chứng cần lưu:** ma trận test có trạng thái PASS/FAIL, request/response đã ẩn thông tin nhạy cảm, log correlation ID và kết quả chạy lại consumer cũ. Mọi ca FAIL phải có nguyên nhân, người xử lý và trạng thái khắc phục.
+## 10. Adapter và translation layer
 
-## Hoạt động 5 — Rollout theo từng bước
+Adapter cho phép consumer cũ tiếp tục dùng contract v1 trong khi backend nội bộ đã chuyển sang model mới.
 
-Lập kế hoạch phát hành theo thứ tự server trước, consumer sau:
+~~~mermaid
+flowchart TD
+    V1[Client v1] --> A[Compatibility adapter]
+    V2[Client v2] --> B[v2 API handler]
+    A --> N[Canonical capability model]
+    B --> N
+    N --> O[Orchestrator]
+    O --> P[Provider adapter]
+~~~
 
-1. **Triển khai server tương thích:** phát hành server có thể nhận request cũ và mới, nhưng giữ feature flag tắt. Chạy toàn bộ kiểm thử consumer cũ.
-2. **Kiểm tra khả năng:** xác nhận endpoint capabilities chỉ quảng bá profile khi phần xử lý, lưu trữ và tra cứu đã sẵn sàng.
-3. **Bật nhóm thử nghiệm:** bật tính năng cho một team hoặc namespace không quan trọng. Tạo một dịch vụ `standard` và một dịch vụ `high-throughput`.
-4. **Cập nhật consumer mới:** chỉ sau khi server đã hỗ trợ, cập nhật template, CLI hoặc pipeline để kiểm tra capabilities và gửi trường mới khi được hỗ trợ.
-5. **Theo dõi:** quan sát tỷ lệ lỗi tạo dịch vụ, lỗi `4xx`/`5xx`, thời gian provisioning, số lần request lặp, phân bố profile và lỗi từ consumer cũ. So sánh với baseline trước rollout.
-6. **Mở rộng:** tăng dần phạm vi khi các chỉ số ổn định và chủ sở hữu consumer xác nhận không có hồi quy.
-7. **Ghi nhận phát hành:** cập nhật tài liệu API, changelog, nhóm consumer đã nâng cấp, thời điểm bật flag và người chịu trách nhiệm xử lý sự cố.
+### 10.1. Adapter responsibilities
 
-Đặt ngưỡng dừng rollout trước khi bắt đầu, ví dụ tỷ lệ lỗi tạo dịch vụ tăng vượt ngưỡng SLO đã thống nhất hoặc xuất hiện lỗi ở consumer cũ. Không tự chọn một ngưỡng chung cho mọi nền tảng; dùng baseline, SLO và mức độ ảnh hưởng của môi trường đang vận hành.
+- Validate v1 payload.
+- Resolve default values theo policy.
+- Map v1 request sang canonical internal model.
+- Giữ error semantics đã cam kết.
+- Convert response về v1 schema.
+- Ghi version/client telemetry.
+- Không nâng quyền hoặc bỏ qua policy.
 
-Nếu tính năng mới gây sự cố, tắt khả năng chọn profile mới cho các request tạo dịch vụ tiếp theo và giữ nguyên endpoint cũ. Các dịch vụ đã tạo với `high-throughput` vẫn cần được xử lý theo quy trình chuyển đổi cấu hình được nền tảng hỗ trợ; tắt feature flag không tự động đổi cấu hình runtime của chúng. Chỉ tắt endpoint tra cứu sau khi xác nhận không còn consumer phụ thuộc vào endpoint đó.
+### 10.2. Không để adapter trở thành business logic thứ hai
 
-**Bằng chứng cần lưu:** kế hoạch rollout, phạm vi pilot, số liệu trước/sau, quyết định mở rộng hoặc dừng, trạng thái feature flag và phương án xử lý dịch vụ đã tạo.
+Business rules nên nằm trong canonical service/domain layer. Adapter chỉ chuyển đổi contract. Nếu logic tách đôi, v1 và v2 có thể tạo resource với behavior khác nhau ngoài dự kiến.
 
-## Sản phẩm bàn giao
+### 10.3. Mapping phải có test
 
-Hoàn thành bài lab bằng một gói bằng chứng có thể được reviewer khác kiểm tra:
+Ví dụ v1 không gửi backupPolicy; adapter map sang policy default đã được phê duyệt. Test rằng v1 và v2 với effective configuration tương đương tạo cùng expected behavior khi inputs tương đương.
 
-| Sản phẩm | Nội dung tối thiểu |
-|---|---|
-| Baseline hợp đồng | Request/response cũ, status code, xác thực và danh sách consumer |
-| Bản thiết kế thay đổi | Schema mới, mặc định, endpoint bổ sung và quy tắc phiên bản |
-| Ma trận tương thích | Consumer cũ/mới, hành vi trước/sau và rủi ro còn lại |
-| Bộ kiểm thử | Ca legacy, default, profile mới, lỗi, idempotency và xác thực |
-| Bằng chứng rollout | Môi trường, phạm vi pilot, số liệu theo dõi và quyết định phát hành |
-| Kế hoạch quay lui | Cách tắt tính năng mới và cách xử lý tài nguyên đã tạo |
+### 10.4. Adapter cần sunset plan
 
-Mỗi bằng chứng cần có thời điểm, môi trường, phiên bản server/consumer và kết quả. Che token, thông tin cá nhân, URL nội bộ nhạy cảm hoặc dữ liệu không cần thiết trước khi chia sẻ.
+Ghi owner, usage, error rate, cost và retirement trigger. Không giữ adapter vĩnh viễn vì không có ai chịu trách nhiệm xóa.
 
-## Tiêu chí xác nhận hoàn thành
+## 11. Nâng cấp database schema an toàn
 
-- [ ] Request cũ vẫn được chấp nhận mà không cần thay đổi consumer.
-- [ ] Trường mới là tùy chọn và khi bị bỏ qua có hành vi tương đương trước nâng cấp.
-- [ ] Consumer mới có thể khám phá khả năng, chọn profile và tra cứu profile hiệu lực.
-- [ ] Dữ liệu dịch vụ cũ không có trường profile vẫn được đọc an toàn.
-- [ ] Response và hành vi lỗi của endpoint cũ giữ đúng hợp đồng đã ghi nhận.
-- [ ] Kiểm thử giá trị không hợp lệ, idempotency và xác thực đạt yêu cầu.
-- [ ] Có kết quả chạy lại consumer cũ trên server mới.
-- [ ] Có kế hoạch rollout, ngưỡng dừng và phương án xử lý khi quay lui.
-- [ ] Tài nguyên thử nghiệm đã được ghi nhận để cleanup.
+Nếu capability có schema lưu trữ nội bộ, schema migration cũng cần tương thích với code cũ/mới.
 
-## Dọn dẹp sau thực hành
+Ví dụ cần thêm backup_policy và encryption_profile vào bảng database request.
 
-Liệt kê các dịch vụ được tạo bằng tiền tố `lab-compat-`, kiểm tra chủ sở hữu và xác nhận không có consumer nào đang dùng chúng. Xóa hoặc thu hồi tài nguyên bằng workflow vòng đời chính thức của IDP; không tự gọi một endpoint xóa chưa được tài liệu hóa. Nếu cần giữ lại để reviewer kiểm tra, chuyển chủ sở hữu và thời hạn lưu giữ theo quy định của môi trường.
+### 11.1. Expand phase
 
-Tắt feature flag thử nghiệm nếu bài lab không dẫn tới rollout thật. Thu hồi token tạm, xóa dữ liệu xác thực khỏi biến môi trường và nơi lưu log theo quy trình của nhóm. Giữ lại fixture đã làm sạch và báo cáo kiểm thử; chúng là bằng chứng của bài lab.
+- Thêm cột nullable hoặc có default an toàn theo migration strategy.
+- Deploy code đọc được cả dữ liệu cũ và mới.
+- Chưa xóa/rename cột đang được code cũ dùng.
+- Backfill theo batch có giới hạn.
+- Theo dõi lock, replication lag và error.
 
-## Xử lý sự cố thường gặp
+### 11.2. Migrate phase
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
-|---|---|---|
-| Request cũ bị `400` sau nâng cấp | Trường cũ bị đổi thành bắt buộc, schema mới sai hoặc validator thay đổi | So sánh schema trước/sau; xác nhận chỉ `runtimeProfile` là tùy chọn và các trường bắt buộc cũ không đổi |
-| Consumer cũ không parse được response | Response endpoint cũ bị thêm trường, đổi kiểu hoặc đổi tên | So sánh với fixture; khôi phục cấu trúc response đã công bố và chuyển dữ liệu mới sang endpoint bổ sung |
-| Consumer mới gửi profile nhưng server báo lỗi | Server chưa hỗ trợ, feature flag chưa bật hoặc consumer bỏ qua capabilities | Kiểm tra capabilities, phiên bản server và trạng thái flag; chỉ gửi trường mới khi server xác nhận hỗ trợ |
-| Dịch vụ cũ không có profile | Bản ghi được tạo trước khi có trường mới | Xác nhận lớp tương thích trả `standard` với nguồn `legacy-default`; không chạy migration hàng loạt để che lỗi đọc |
-| Profile không hợp lệ vẫn tạo được dịch vụ | Kiểm tra enum ở sai lớp hoặc diễn ra sau khi tạo tài nguyên | Chuyển validation lên trước thao tác tạo; kiểm tra không có tài nguyên dở dang sau lỗi |
-| Request lặp tạo nhiều dịch vụ | Idempotency key không được truyền hoặc server thay đổi cách xử lý | Kiểm tra header, phạm vi lưu key và hành vi retry; giữ nguyên hợp đồng idempotency hiện tại |
-| Rollback làm dịch vụ đang chạy đổi cấu hình | Quy trình rollback đã gắn việc tắt tính năng với việc thay đổi profile của tài nguyên hiện có | Tách việc ngừng tạo mới khỏi việc chuyển đổi tài nguyên; xử lý từng dịch vụ theo workflow có kiểm soát |
+- Code mới ghi field mới.
+- Đọc field mới, fallback có kiểm soát cho record cũ.
+- Backfill dữ liệu lịch sử nếu cần.
+- Verify counts và effective values.
+- Chạy dual-read/dual-write chỉ khi có lý do, idempotency và reconciliation rõ.
 
-## Câu hỏi suy ngẫm
+### 11.3. Contract phase
 
-1. Consumer nào trong hệ thống của bạn có khả năng bị ảnh hưởng cao nhất khi API thay đổi? Bạn đã có bằng chứng nào về cách consumer đó parse request và response?
-2. Vì sao thêm trường vào request thường dễ tương thích hơn thêm trường vào response đối với hệ thống có validator nghiêm ngặt?
-3. Trong tình huống nào thay đổi giá trị mặc định có thể phá vỡ tương thích dù không đổi tên hay kiểu dữ liệu?
-4. Nếu một môi trường chưa được nâng cấp server, consumer mới nên phát hiện và xử lý ra sao?
-5. Những thay đổi nào trong bài lab vẫn có thể được phát hành trong `/api/v1`, và thay đổi nào buộc bạn phải thiết kế `/api/v2`?
-6. Bạn sẽ dùng chỉ số hoặc tín hiệu nào để quyết định tiếp tục rollout, dừng rollout hay quay lui?
+- Xác nhận mọi instance cũ đã ngừng dùng cột cũ.
+- Xác nhận backfill hoàn tất.
+- Chỉ sau đó mới xóa/rename cột legacy trong release riêng.
+- Có backup/restore và rollback strategy.
 
-Kết thúc bài lab, hãy viết một đoạn ngắn nêu quyết định phiên bản API, các consumer đã kiểm chứng, rủi ro còn lại và điều kiện để mở rộng rollout. Đoạn này cùng ma trận kiểm thử sẽ giúp nhóm nền tảng đánh giá liệu khả năng mới đã sẵn sàng cho các nhóm phát triển sử dụng hay chưa.
+### 11.4. Không giả định rollback đơn giản
+
+Sau khi ghi dữ liệu mới hoặc xóa cột cũ, rollback binary có thể không đủ. Migration phải tương thích với cả code phiên bản trước và sau trong giai đoạn chuyển tiếp.
+
+## 12. Event schema evolution
+
+Capability có thể phát event như DatabaseProvisioningRequested, DatabaseReady, DatabaseFailed để catalog, notification hoặc automation tiêu thụ.
+
+### 12.1. Thêm field vào event
+
+Nếu thêm backupPolicy, consumer cũ có thể:
+- Bỏ qua field unknown.
+- Reject theo strict schema.
+- Deserialize fail.
+- Xử lý sai do generated enum/schema.
+
+Kiểm tra actual consumer contracts.
+
+### 12.2. Envelope ổn định
+
+Một event envelope có thể chứa:
+- eventId.
+- eventType.
+- schemaVersion.
+- occurredAt.
+- producer.
+- correlationId.
+- subject/resourceRef.
+- data.
+
+Giữ metadata chung ổn định để routing và audit không phụ thuộc payload chi tiết.
+
+### 12.3. Version event khi semantics đổi
+
+Nếu DatabaseReady đổi nghĩa từ provider-created sang connection-verified, đây là semantic change. Có thể tạo event type/version mới hoặc giữ event cũ và bổ sung event verification riêng.
+
+### 12.4. Consumer tolerant reader
+
+Consumer nên:
+- Ignore field không biết khi an toàn.
+- Xử lý unknown enum/state.
+- Không giả định field optional luôn hiện diện.
+- Validate required fields.
+- Quarantine message không hợp lệ thay vì làm sập toàn consumer.
+
+### 12.5. Schema registry và compatibility mode
+
+Nếu dùng schema registry, chọn compatibility mode phù hợp (ví dụ backward/full theo contract và serialization format). Đừng chọn mode chỉ vì nó cho phép publish; test với consumer thật và version history.
+
+## 13. Template và generated services
+
+Template là một loại consumer đặc biệt: nó tạo ra code/configuration sẽ sống lâu sau khi template được cập nhật.
+
+### 13.1. Version template riêng
+
+Ví dụ database-service-template từ 2.x lên 3.x. Service đã được scaffold không tự động thay đổi khi template catalog publish version mới.
+
+### 13.2. Generated code dependency
+
+Inventory:
+- SDK/package version.
+- API endpoint version.
+- Event schema.
+- Workflow actions.
+- CI pipeline step.
+- Configuration fields.
+- Runtime library.
+
+### 13.3. Không regenerate toàn bộ service mù quáng
+
+Generated repositories có local customization. Migration cần patch có kiểm soát, diff review, codemod nếu phù hợp và owner approval.
+
+### 13.4. Template migration guide
+
+Nêu:
+- Điều gì thay đổi.
+- Consumer/service nào cần migrate.
+- Các field/config cần thêm.
+- Lệnh/patch ví dụ.
+- Test cần chạy.
+- Rollback path.
+- Hỗ trợ đến ngày nào.
+
+## 14. Compatibility tests
+
+Test matrix cần cover producer và consumer versions đang được hỗ trợ.
+
+| Producer | Consumer | Expected |
+| --- | --- | --- |
+| API v1 | Client v1 | Pass |
+| API v2 | Client v2 | Pass |
+| API v2 adapter | Client v1 | Pass trong compatibility window |
+| Event v2 | Consumer tolerant v1 | Pass nếu contract cho phép |
+| Event v2 | Consumer strict v1 | Phải xác định trước; thường cần adapter/dual publish |
+| Template v3 | New generated service | Pass |
+| Template v2 | Existing generated service | Existing workflow vẫn pass |
+| DB schema expanded | Old application instance | Pass |
+| DB schema expanded | New application instance | Pass |
+
+### 14.1. Consumer-driven contract tests
+
+Consumer mô tả request/response/event behavior mà họ phụ thuộc. Provider chạy contract tests trước release để phát hiện incompatibility.
+
+### 14.2. Golden fixtures
+
+Lưu payload v1/v2 đại diện và expected behavior. Dùng fixtures để test serialization/deserialization, defaults và error mapping.
+
+### 14.3. Negative tests
+
+- Missing required fields.
+- Unknown enum.
+- Invalid profile.
+- Unsupported region.
+- Expired expiresAt.
+- Wrong owner scope.
+- Duplicate idempotency key.
+- Retry after timeout.
+- Consumer sends old schema.
+
+### 14.4. Test behavior, không chỉ schema validation
+
+Một payload có thể hợp lệ về JSON nhưng tạo resource với TTL/backup behavior sai. Kiểm tra effective configuration tại provider sandbox.
+
+## 15. Thực hành: lập compatibility matrix
+
+Tạo bảng trong issue/change record với các cột:
+
+| Consumer | Owner | Current version | Target version | Criticality | Test evidence | Migration status |
+| --- | --- | --- | --- | --- | --- | --- |
+| Portal | DX team | v1 | v2 | High | Contract + E2E | Planned |
+| CLI | Tooling | v1 | v2 | Medium | CLI integration | Planned |
+| Template | IDP | v1 | v2 | High | Generated repo test | Planned |
+| Pipeline | Team Alpha | v1 | v2 | High | Sandbox pipeline | Pending |
+| Catalog event consumer | Catalog team | Event v1 | Event v2 | High | Schema contract | Pending |
+| Legacy service | Team Beta | v1 | v2 | Medium | Owner attestation | Unknown |
+
+### 15.1. Bài tập
+
+1. Liệt kê tất cả consumer của database-provisioning.
+2. Gắn owner và criticality.
+3. Phân biệt consumer active, dormant và unknown.
+4. Xác định version hiện tại và dependency path.
+5. Ghi test evidence cần thiết.
+6. Đặt trạng thái migration.
+7. Xác định consumer nào cần manual coordination.
+
+### 15.2. Điều kiện hoàn thành inventory
+
+Không để dòng Unknown tự động biến thành Migrated. Mỗi unknown cần investigation, owner hoặc documented risk acceptance.
+
+## 16. Rollout theo feature flag và cohort
+
+Khi v2 đã có contract tests, rollout có thể tiến hành từng bước.
+
+~~~mermaid
+flowchart TD
+    DEV[Internal dev sandbox] --> INT[Platform integration tests]
+    INT --> PILOT[Small pilot cohort]
+    PILOT --> CANARY[Canary consumers]
+    CANARY --> WIDE[Broader rollout]
+    WIDE --> DEPRECATE[Deprecation window]
+    DEPRECATE --> RETIRE[Retire v1]
+    PILOT -->|Guardrail breach| STOP[Pause / rollback]
+    CANARY -->|Error or latency regression| STOP
+    WIDE -->|Critical incident| STOP
+~~~
+
+### 16.1. Feature flag scope
+
+Có thể flag theo:
+- Team.
+- Consumer client ID.
+- Capability.
+- Environment.
+- Service class.
+- Percentage/cohort.
+
+Flag phải được enforce ở server, không chỉ UI.
+
+### 16.2. Canary selection
+
+Chọn một số consumer có owner hợp tác, có test coverage và đại diện cho workload. Không chỉ chọn consumer dễ nhất; thêm một consumer có integration path khác để kiểm tra tính tổng quát.
+
+### 16.3. Shadow validation
+
+Nếu an toàn, có thể tính v2 effective configuration song song mà chưa thực hiện side effect, rồi so sánh với v1 result. Không gửi hai provisioning commands tạo hai resource thật nếu không có idempotency và cleanup rõ.
+
+### 16.4. Dual-run và dual-publish
+
+Chỉ dùng khi cần và có kiểm soát:
+- Tránh tạo duplicate resources.
+- Correlation IDs phải liên kết.
+- Consumer phải idempotent.
+- Có source of truth cho state.
+- Có thời điểm dừng dual-run.
+
+### 16.5. Rollout gate
+
+Mỗi cohort chỉ mở rộng khi test, error rate, latency, task success và guardrails đạt tiêu chí đã thống nhất.
+
+## 17. Telemetry và dashboard migration
+
+Cần quan sát cả hoạt động capability lẫn tiến trình migration.
+
+### 17.1. Version usage
+
+- Request count theo API/capability version.
+- Unique consumer IDs theo version.
+- Event consumer/schema version.
+- Template version được scaffold.
+- CLI/SDK version.
+- Legacy adapter request count.
+
+### 17.2. Reliability
+
+- 4xx/5xx theo client/version.
+- Contract validation failures.
+- Provider failure/retry.
+- p50/p90 latency.
+- Queue age.
+- Idempotency conflict.
+- Event lag/dead-letter count.
+- Resource verification failures.
+
+### 17.3. Compatibility signals
+
+- Unknown field/enum handling.
+- Consumer parse errors.
+- Fallback/default usage.
+- Adapter conversion errors.
+- Missing required v2 values.
+- Consumers chưa được inventory.
+- v1 traffic từ client không xác định.
+
+### 17.4. Business/workflow outcomes
+
+- Request-to-usable.
+- Manual intervention.
+- Task success.
+- Rework.
+- Support contacts.
+- Resource cleanup compliance.
+
+### 17.5. Dashboard segmentation
+
+Segment theo consumer, owner, environment, capability version, region và service class. Tổng traffic có thể che một consumer critical đang fail.
+
+## 18. Deprecation và retirement v1
+
+Deprecation là thông báo một version sẽ ngừng được khuyến nghị/hỗ trợ theo lịch. Retirement là thời điểm endpoint/event/contract thực sự ngừng hoạt động.
+
+### 18.1. Trước khi thông báo
+
+- Inventory có owner.
+- Migration guide sẵn sàng.
+- Replacement path đã chạy.
+- Contract tests pass.
+- Support channel và exception process rõ.
+- Timeline được phê duyệt.
+
+### 18.2. Deprecation notice
+
+Thông báo cần nêu:
+- Version bị deprecate.
+- Lý do.
+- Consumer bị ảnh hưởng.
+- Replacement version.
+- Breaking changes.
+- Migration steps.
+- Support end date.
+- Retirement date.
+- Liên hệ/owner.
+- Cách xin exception.
+
+### 18.3. Deprecation headers/metadata
+
+Với HTTP API có thể dùng headers hoặc API catalog metadata để báo deprecated/sunset theo convention tổ chức. Đảm bảo client và gateway không strip metadata quan trọng.
+
+### 18.4. Retirement gate
+
+Không retire v1 chỉ vì tỷ lệ traffic thấp. Cần:
+- Không còn critical consumer active.
+- Consumer owners xác nhận migration hoặc exception.
+- Unknown consumers được điều tra.
+- v2 capacity/SLO đủ.
+- No unresolved compatibility incident.
+- Rollback/contingency được duyệt.
+- Audit/log retention đáp ứng yêu cầu.
+
+### 18.5. Exception có expiry
+
+Nếu một consumer chưa thể migrate, exception cần owner, reason, risk, compensating controls và ngày hết hạn. Tránh exception vô thời hạn.
+
+## 19. Rollback và recovery
+
+Rollback strategy phải được thiết kế trước rollout.
+
+### 19.1. Rollback application
+
+- Tắt feature flag cho cohort.
+- Route consumer về v1 adapter/path.
+- Revert API deployment nếu schema tương thích.
+- Giữ v1 traffic path trong compatibility window.
+
+### 19.2. Rollback data/schema
+
+Nếu đã thêm cột, thường có thể giữ cột mới và chạy code cũ nếu migration expand tương thích. Không vội drop cột hoặc reverse destructive migration.
+
+### 19.3. Rollback provider behavior
+
+Nếu v2 thay đổi backup/encryption/TTL defaults, không tự động xóa resource hoặc reset cấu hình. Có thể cần corrective migration riêng và owner approval.
+
+### 19.4. Rollback không phải luôn reverse
+
+Một số side effects không thể đảo ngược như tạo external resource, rotate credential hoặc thay đổi data format. Dùng forward-fix/reconciliation khi reverse không an toàn.
+
+### 19.5. Recovery checklist
+
+- Stop rollout.
+- Preserve logs/correlation IDs.
+- Identify affected consumers/resources.
+- Restore compatible routing.
+- Reconcile resource state.
+- Verify permissions/data/backup.
+- Notify owners.
+- Record incident and follow-up.
+
+## 20. Lab execution: các bước thực hành
+
+Thực hiện trong sandbox. Ghi kết quả vào change record hoặc tài liệu lab.
+
+### Bước 1 — Chụp hiện trạng
+
+1. Xác định API/capability v1 contract.
+2. Lấy một số request/response fixtures đã được sanitize.
+3. Ghi endpoint, auth model, error codes và idempotency behavior.
+4. Liệt kê event types và schema versions.
+5. Ghi template/SDK/CLI versions liên quan.
+6. Xác định metric baseline và dashboard hiện tại.
+
+**Deliverable:** v1 contract snapshot và baseline notes.
+
+### Bước 2 — Lập consumer inventory
+
+1. Kiểm tra gateway/client logs.
+2. Tìm SDK/API references trong repositories.
+3. Liệt kê templates, pipelines và event subscribers.
+4. Gán owner, criticality và version.
+5. Đánh dấu dormant/unknown consumers.
+6. Chốt compatibility window đề xuất.
+
+**Deliverable:** consumer inventory và dependency map.
+
+### Bước 3 — Thiết kế v2 contract
+
+1. Thêm backupPolicy, encryptionProfile, expiresAt và ownerRef.
+2. Xác định required/optional/default semantics.
+3. Xác định error/status semantics.
+4. Chọn endpoint/version boundary.
+5. Xác định event schema/version behavior.
+6. Review breaking-change matrix.
+7. Viết migration guide draft.
+
+**Deliverable:** v2 request/response/event contract.
+
+### Bước 4 — Xây adapter và implementation
+
+1. Giữ v1 handler.
+2. Tạo v2 handler.
+3. Chuyển cả hai về canonical internal model.
+4. Map default v1 từ policy trusted source.
+5. Giữ error semantics v1.
+6. Ghi client/capability version.
+7. Thêm idempotency và policy enforcement cho cả hai path.
+
+**Deliverable:** compatibility adapter và canonical model.
+
+### Bước 5 — Viết tests
+
+1. Contract tests v1/v2.
+2. Consumer-driven tests cho client critical.
+3. Schema/event compatibility tests.
+4. Unknown field/enum tests.
+5. Idempotency/retry tests.
+6. Policy/authorization tests.
+7. Provider sandbox verification.
+8. Rollback smoke test.
+
+**Deliverable:** test matrix với evidence và known gaps.
+
+### Bước 6 — Rollout canary
+
+1. Enable v2 cho internal sandbox.
+2. Chọn cohort pilot.
+3. Theo dõi error/latency/fallback.
+4. Kiểm tra effective configuration ở provider.
+5. Mở rộng từng cohort khi gate pass.
+6. Pause nếu guardrail breach.
+7. Ghi issue và decision.
+
+**Deliverable:** canary report và rollout decision.
+
+### Bước 7 — Migrate consumers
+
+1. Update portal.
+2. Publish CLI/SDK mới.
+3. Publish template version mới.
+4. Coordinate pipeline/service owners.
+5. Migrate event consumers.
+6. Theo dõi v1 traffic và owner confirmations.
+7. Xử lý unknown/exception consumers.
+
+**Deliverable:** migration tracker.
+
+### Bước 8 — Deprecate/retire decision
+
+1. Kiểm tra retirement gate.
+2. Gửi notice theo policy.
+3. Xác nhận exceptions có expiry.
+4. Review SLO/incident history.
+5. Approve retirement.
+6. Disable v1 trong sandbox.
+7. Xác minh không còn dependency.
+8. Chỉ sau đó lập change riêng cho production retirement.
+
+**Deliverable:** deprecation/retirement decision record.
+
+## 21. Acceptance criteria
+
+Lab hoàn thành khi các điều kiện sau được đáp ứng:
+
+- [ ] Consumer inventory có owner, version và criticality.
+- [ ] Unknown consumers được ghi rõ, có kế hoạch xác minh.
+- [ ] v1 contract snapshot được lưu.
+- [ ] v2 contract có semantics cho field optional/default/null.
+- [ ] Breaking/non-breaking review hoàn tất.
+- [ ] v1 path vẫn hoạt động trong compatibility window.
+- [ ] v1 và v2 map tới canonical internal model.
+- [ ] Event consumer behavior với unknown fields/types đã được kiểm thử.
+- [ ] Database schema migration dùng expand-migrate-contract nếu cần.
+- [ ] Contract/consumer/provider tests có evidence.
+- [ ] Rollout có cohort, gates và pause conditions.
+- [ ] Dashboard phân biệt version và consumer.
+- [ ] Rollback/recovery plan được review.
+- [ ] Deprecation notice có migration guide và dates.
+- [ ] Retirement gate có owner approval và exception process.
+- [ ] Không có policy/security guardrail bị giảm để giữ compatibility.
+
+## 22. Bài tập mở rộng
+
+### 22.1. Thêm một breaking change có chủ đích
+
+Giả sử v3 muốn đổi profile thành object databasePlan và đổi status model. Hãy:
+1. Viết breaking-change rationale.
+2. Chọn API version boundary.
+3. Thiết kế adapter v1/v2 sang canonical model.
+4. Lập migration order.
+5. Đặt retirement gates.
+
+### 22.2. Event consumer strict schema
+
+Một consumer cũ reject unknown fields. Hãy so sánh:
+- Dual publish event type v1/v2.
+- Topic riêng.
+- Adapter/transformer.
+- Consumer update trước producer update.
+
+Nêu trade-off ordering, duplication, operational complexity và deprecation.
+
+### 22.3. Template đã được fork
+
+Một team đã fork template v1 và chỉnh sửa sâu. Hãy:
+- Xác định dependency còn lại.
+- So sánh generated repository với upstream.
+- Chọn manual migration hay codemod.
+- Viết test sau migration.
+- Ghi owner approval.
+
+### 22.4. Consumer không có owner
+
+Một client v1 vẫn phát traffic nhưng không tìm được owner. Đề xuất cách:
+- Correlate client ID với source/repository.
+- Phân biệt traffic automation và user.
+- Contact escalation theo governance.
+- Giới hạn risk và exception.
+- Tránh retire khi chưa hiểu side effect.
+
+## 23. Các lỗi thường gặp khi nâng version
+
+| Lỗi | Hậu quả | Cách phòng ngừa |
+| --- | --- | --- |
+| Sửa contract v1 tại chỗ | Client cũ fail | Version boundary/coexistence |
+| Chỉ inventory portal | Bỏ sót API/CLI/pipeline | Multi-source consumer discovery |
+| Thêm required field | Request cũ invalid | Optional/default hoặc new version |
+| Đổi default âm thầm | Behavior drift | Effective config và explicit contract |
+| Thêm enum mà consumer strict | Deserialize failure | Unknown enum tests/versioning |
+| Xóa field quá sớm | Consumer runtime failure | Deprecation gate |
+| Không giữ error semantics | Retry storm hoặc silent failure | Stable error contract |
+| Chỉ test schema | Side effect sai | Provider behavior tests |
+| Chỉ test consumer mới | Consumer cũ bị phá | Compatibility matrix |
+| Dual-run không idempotent | Duplicate resource | Idempotency/reconciliation |
+| Template update nhưng quên generated repos | Service cũ không migrate | Generated consumer inventory |
+| Event schema không version | Consumer khó evolve | Envelope/schema policy |
+| Rollback sau destructive migration | Không phục hồi được | Expand-first/forward recovery |
+| Không đo version usage | Không biết ai còn v1 | Per-client telemetry |
+| Retire dựa trên traffic thấp | Bỏ sót dormant consumer | Owner attestation/unknown handling |
+| Adapter không có owner | Legacy path tồn tại mãi | Sunset trigger |
+| Flag chỉ ở frontend | API bypass rollout gate | Server-side feature control |
+| Không có exception expiry | Legacy support vô thời hạn | Time-bound exception |
+| Không công bố sunset | Consumer bị bất ngờ | Deprecation notice |
+| Trộn platform và capability version | Khó debug compatibility | Independent version metadata |
+
+## 24. Mẫu release/change record
+
+~~~yaml
+change:
+  id: idp-database-capability-v2
+  capability: database-provisioning
+  fromVersion: "1"
+  toVersion: "2"
+  compatibility:
+    v1Supported: true
+    coexistenceWindow: "90 days (example)"
+    deprecationNoticeAt: "2027-01-15"
+    plannedRetirementAt: "2027-04-15"
+  rollout:
+    strategy: cohort
+    initialCohort:
+      - platform-sandbox
+      - team-alpha-dev
+    pauseConditions:
+      - critical-authorization-failure
+      - provider-error-budget-breach
+      - duplicate-resource-detected
+  validation:
+    contractTests: pending
+    consumerTests: pending
+    providerSandbox: pending
+    rollbackExercise: pending
+  ownership:
+    capabilityOwner: team-idp
+    apiOwner: team-platform-api
+    consumerCoordination: team-developer-experience
+  decision: proposed
+~~~
+
+Các ngày và trạng thái là ví dụ. Không dùng change record minh họa như lịch deprecation thực tế.
+
+## 25. Tổng kết
+
+Nâng version một capability IDP không chỉ là thay endpoint hoặc thêm field. Consumer có thể tồn tại trong portal, CLI, template, generated repository, pipeline, service và event subscriber; mỗi consumer có owner, lifecycle và tốc độ nâng cấp khác nhau. Vì vậy cần inventory trước, xác định compatibility promise và tách platform release, capability, API, schema, event và template versions.
+
+Expand-migrate-contract giúp capability mới coexist với contract cũ: mở rộng backend và adapter, migrate consumer theo cohort, rồi chỉ retire v1 khi đã có evidence về usage, owner sign-off, test coverage, exception handling và rollback readiness. Schema/API/event evolution phải giữ semantics rõ ràng; field optional, default, unknown enum, error behavior và async workflow đều có thể tạo breaking behavior dù payload trông tương thích.
+
+Trong lab, bạn đã lập consumer inventory, chụp v1 contract, thiết kế v2, tạo compatibility matrix, định nghĩa test và rollout gates, rồi xây retirement decision. Khi áp dụng thực tế, hãy theo dõi lỗi theo từng consumer/version, giữ guardrails bảo mật và reliability, và không dùng traffic thấp làm bằng chứng duy nhất rằng không còn consumer.
+
+Khi service catalog, template, self-service API và các workflow triển khai có version policy rõ ràng, consumer migration có owner và compatibility được kiểm chứng bằng tests cùng telemetry, **Internal Developer Platform có thể tiến hóa liên tục mà vẫn giữ dịch vụ đang dùng hoạt động ổn định, giảm rủi ro nâng cấp đồng loạt và tạo đường chuyển đổi có thể kiểm soát**.

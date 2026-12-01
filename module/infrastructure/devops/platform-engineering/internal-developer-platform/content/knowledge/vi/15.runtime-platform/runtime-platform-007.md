@@ -1,706 +1,1129 @@
 # Tách cấu hình ứng dụng khỏi cấu hình vận hành cụm dùng chung
 
-Internal Developer Platform (IDP) cung cấp môi trường thực thi để các nhóm phát triển triển khai dịch vụ trên hạ tầng được quản lý tập trung. Trong một cluster Kubernetes dùng chung, nhiều service có thể cùng sử dụng node, network, storage, ingress, DNS, identity integration, observability agent và các thành phần nền tảng. Mỗi service cũng có cấu hình riêng như image, số replica, feature flag, endpoint dependency, timeout và giới hạn tài nguyên. Nếu hai nhóm cấu hình này bị trộn lẫn, một thay đổi nhỏ của ứng dụng có thể vô tình tác động tới toàn cluster; ngược lại, thay đổi vận hành cluster có thể làm ứng dụng ngừng hoạt động mà không có hợp đồng tương thích rõ ràng.
+## 1. Bài toán: một ứng dụng thay đổi, vì sao cả cụm có thể bị ảnh hưởng?
 
-Tách cấu hình ứng dụng khỏi cấu hình vận hành cụm dùng chung là cách xác định ranh giới trách nhiệm, quyền thay đổi và vòng đời cho từng lớp cấu hình. Nhóm ứng dụng quản lý hành vi của service và những thuộc tính triển khai thuộc phạm vi service. Đội nền tảng quản lý cluster, add-on, network, storage, policy và năng lực dùng chung. IDP kết nối hai phía thông qua các capability và contract được công bố, để developer yêu cầu những gì ứng dụng cần mà không phải tự quản trị thành phần hạ tầng cấp cluster.
+Trong một **Internal Developer Platform (IDP)**, đội nền tảng xây dựng các lộ trình chuẩn để developer tự tạo dịch vụ, cấp tài nguyên và triển khai với những chính sách bảo vệ nhất quán. Khi hệ thống còn ít workload, việc để chart của mỗi ứng dụng chứa cả cấu hình Deployment, DNS, ingress controller, chính sách mạng, logging agent và node pool có thể trông tiện lợi. Nhưng cách này nhanh chóng tạo ra **ranh giới sở hữu mơ hồ**.
 
-Sự phân tách này không chỉ là đặt file vào hai repository khác nhau. Nó cần schema cấu hình rõ ràng, quyền sở hữu có thể kiểm tra, quy trình GitOps, cơ chế promotion, thứ tự rollout, kiểm soát secret, policy và khả năng quan sát. Mục tiêu là để mỗi thay đổi được thực hiện ở đúng phạm vi, có thể review, rollback và truy vết.
+Giả sử đội Checkout quản lý `orders-api`, một HTTP API chạy trong cụm Kubernetes dùng chung. Một developer muốn tăng memory limit và sửa `/readyz`. Tuy nhiên, Helm chart của ứng dụng đang chứa cả `ClusterRole` dùng chung, cấu hình gateway, collector logging và các rule mặc định của cluster. Chỉ một lần chạy pipeline triển khai ứng dụng có thể ghi đè các rule mà những đội khác phụ thuộc.
 
-## 1. Hai lớp cấu hình có mục đích khác nhau
+Có ba hậu quả đáng chú ý:
 
-Một hệ thống chạy trên cluster thường có nhiều lớp cấu hình. Có thể gom chúng thành hai nhóm chính:
+1. **Blast radius lớn hơn nhu cầu:** thay một cấu hình workload có thể tác động cả môi trường.
+2. **Quyền thực thi quá rộng:** pipeline ứng dụng phải có cluster-admin hoặc quyền tương đương để cài những tài nguyên dùng chung.
+3. **Khó quản trị và phục hồi:** không biết team nào có thẩm quyền chỉnh field, revision nào là nguồn sự thật và rollback nào sẽ ảnh hưởng tới các service khác.
 
-**Application configuration** mô tả ứng dụng cần chạy như thế nào và hành vi của ứng dụng trong một môi trường cụ thể. Ví dụ: image version, command, replica count, environment variables, feature flags, timeout, connection reference, resource requests/limits và health probe.
+**Nguyên tắc trọng tâm:** tách cấu hình theo **phạm vi tác động, quyền sở hữu và vòng đời thay đổi**, không chỉ theo đuôi file YAML. Ứng dụng được sở hữu các quyết định nghiệp vụ và các thông số runtime nằm trong hợp đồng hỗ trợ; platform sở hữu cơ chế vận hành hạ tầng dùng chung, policy bắt buộc và khả năng thực thi các hợp đồng đó.
 
-**Shared cluster operations configuration** mô tả cluster và các dịch vụ nền tảng dùng chung được xây dựng, bảo vệ, mở rộng và vận hành ra sao. Ví dụ: Kubernetes version, CNI, CSI, ingress controller, DNS integration, node pool, cluster autoscaler, admission policy, cluster-wide observability agent và cơ chế identity federation.
+### Kết quả học tập
 
-| Thuộc tính | Cấu hình ứng dụng | Cấu hình vận hành cluster |
-|---|---|---|
-| Mục tiêu | Điều khiển hành vi và cách chạy của một service | Duy trì năng lực, bảo mật và độ tin cậy của cluster |
-| Phạm vi ảnh hưởng | Một workload, service hoặc nhóm service | Một namespace, nhiều namespace hoặc toàn cluster |
-| Owner chính | Application team/service owner | Platform engineering hoặc cluster operations |
-| Nhịp thay đổi | Theo release và nhu cầu sản phẩm | Theo lịch vận hành, nâng cấp, capacity và policy |
-| Cách review | Code review và test của service | Platform review, compatibility test và change control |
-| Quyền thực thi | Deploy vào phạm vi được cấp | Thay đổi cluster/add-on và tài nguyên cấp cao |
-| Rollback | Thường theo release hoặc revision của service | Có thể cần rollback theo cluster, node pool hoặc add-on |
-| Rủi ro chính | Hành vi sai hoặc lỗi của một ứng dụng | Ảnh hưởng chéo và blast radius rộng |
+Sau bài học, bạn có thể:
 
-Ranh giới này là ranh giới trách nhiệm, không nhất thiết là hai loại file tuyệt đối tách biệt. Một manifest Deployment chứa cấu hình workload nhưng được Kubernetes lưu trong API server của cluster. Điều quan trọng là ai sở hữu nội dung, ai được phép thay đổi và thay đổi đó ảnh hưởng tới phạm vi nào.
+- Phân biệt application configuration, workload/runtime configuration, tenant configuration và cluster/platform configuration.
+- Xây ma trận owner, quyền cập nhật, nguồn sự thật, kiểm tra và rollback cho từng loại cấu hình.
+- Thiết kế project template, self-service API và GitOps repositories để developer tự phục vụ nhưng không cần cluster-admin.
+- Hiểu các ranh giới Kubernetes namespace-scoped/cluster-scoped, RBAC, admission, NetworkPolicy, quota, secrets và các tài nguyên dùng chung.
+- Tách chu kỳ phát hành ứng dụng khỏi nâng cấp CNI, DNS, gateway, autoscaler và observability stack.
+- Phát hiện drift, xử lý thay đổi đồng thời và kiểm chứng observed state mà không xóa customization hợp lệ.
+- Đo tác động đến độ tin cậy, an toàn và trải nghiệm developer.
 
-## 2. Phân loại cấu hình theo lớp
+## 2. Bốn lớp cấu hình nên được mô hình hóa riêng
 
-Để tránh nhầm lẫn, nên phân loại cấu hình theo đối tượng được điều khiển và vòng đời của nó.
+Một IDP trưởng thành thường phải xử lý **bốn lớp** thay vì chỉ “app YAML” và “cluster YAML”:
 
-### 2.1. Cấu hình ứng dụng
+| Lớp | Ví dụ | Owner quyết định | Phạm vi tác động |
+| --- | --- | --- | --- |
+| **Ứng dụng/nghiệp vụ** | Feature flags, timeout client, API route, business rules, log level của app | Service Owner | Hành vi service/consumer |
+| **Workload runtime** | Image digest, CPU/memory requests, min/max replicas, health, shutdown, secret references | Service Owner trong profile do platform hỗ trợ | Workload và dependency đã khai báo |
+| **Tenant/environment** | Namespace/project, ResourceQuota, RBAC mapping, network egress bindings, deployment allowance | Platform + team owner theo hợp đồng | Một team/môi trường hoặc tập workloads |
+| **Shared platform/cluster operations** | CNI, CoreDNS, Gateway controller, admission, node pools, certificate issuer chung, telemetry collector | Platform/Security/SRE có thẩm quyền | Nhiều team, nhiều namespaces, có thể cả cluster |
 
-Những cấu hình thường thuộc application team:
+Đây là **phân loại về trách nhiệm**, không phải khẳng định rằng mọi resource namespace-scoped đều thuộc application team. Một `ConfigMap` trong namespace có thể chứa cấu hình platform-managed; ngược lại một yêu cầu tạo endpoint riêng của service có thể được platform reconcile thành một route với controller chung.
 
-- Image repository, image digest hoặc release version.
-- Command, arguments và application-specific environment variables.
-- Replica count hoặc autoscaling target trong giới hạn policy.
-- Resource requests và limits của container.
-- Liveness, readiness và startup probe.
-- Feature flag, timeout, retry policy và concurrency của ứng dụng.
-- Endpoint hoặc service binding tới dependency.
-- ConfigMap/Secret reference theo contract được IDP cung cấp.
-- Ingress route hoặc service exposure được yêu cầu qua API chuẩn.
-- Pod labels và annotations phục vụ catalog, ownership và telemetry.
+### Những đối tượng thường gây nhầm
 
-Application team có thể khai báo nhu cầu tài nguyên hoặc capability, nhưng không nhất thiết có quyền tự tạo node pool, thay đổi CNI hay cài cluster add-on.
+- `Service`, `Deployment` hay `HTTPRoute` có thể là tài nguyên của **workload**, dù nền tảng tạo theo template.
+- `NetworkPolicy` vừa có thể chứa rule isolation chung do platform sở hữu vừa có rule egress cụ thể của ứng dụng được platform phê duyệt.
+- `ResourceQuota` thường thuộc **tenant policy**, không nên để pipeline ứng dụng tự sửa chỉ vì object nằm trong namespace của nó.
+- `ClusterRole`, `CustomResourceDefinition`, node configuration và cluster-scoped webhook là **khả năng nền tảng**, không nên được một project chart bất kỳ cập nhật.
+- Một `ConfigMap` có thể chứa dữ liệu không nhạy cảm nhưng vẫn tác động ứng dụng ngay; tên loại resource không quyết định quyền thay đổi.
 
-### 2.2. Cấu hình vận hành cluster
+**Mục tiêu là một bản đồ ownership chi tiết theo tài nguyên, field hoặc capability**, không áp quy tắc sơ sài “cái gì trong namespace thì developer được sửa hết”.
 
-Những cấu hình thường thuộc platform team:
+## 3. Ba ranh giới: quyết định, thực thi và trách nhiệm sự cố
 
-- Kubernetes control plane version và node operating system.
-- Node pool, instance type, taints, labels và autoscaler.
-- CNI, network routing, cluster DNS và egress gateway.
-- CSI driver, storage class và snapshot controller.
-- Ingress controller, gateway controller và certificate integration.
-- Service mesh control plane và cấu hình mặc định cấp cluster.
-- Admission controller, Pod Security policy và policy engine.
-- Cluster RBAC baseline, identity integration và audit settings.
-- Metrics/logging/tracing agents và telemetry pipeline.
-- Cluster autoscaler, node maintenance và upgrade strategy.
-- Quota baseline, priority class và cấu hình scheduler.
+Tách cấu hình thành công phải phân biệt:
 
-Những thành phần này có thể phục vụ nhiều service. Thay đổi cần được đánh giá theo compatibility, capacity, blast radius và thứ tự rollout.
+1. **Decision ownership:** ai được quyết định giá trị? Ví dụ developer chọn memory trong dải; Security quyết định privileged workload có được chạy không.
+2. **Execution ownership:** ai có credential/automation để thực thi? Developer có thể yêu cầu một private route nhưng gateway controller mới là thành phần lập trình dataplane.
+3. **Operational ownership:** ai chịu trách nhiệm bảo trì và khắc phục khi lỗi? App team quản logic readiness; platform team quản DNS/gateway/controller chung.
 
-### 2.3. Cấu hình thuộc vùng giao tiếp
+Một người có quyền đưa ra **yêu cầu** không cần và không nên sở hữu token để sửa trực tiếp toàn bộ hạ tầng.
 
-Một số cấu hình nằm ở ranh giới giữa hai nhóm. Ví dụ, application team muốn public một HTTP endpoint; platform team vận hành ingress controller, certificate issuer và gateway. Application team khai báo hostname, path và backend service theo contract; platform team duy trì controller, policy và chứng thư.
+### Ma trận trách nhiệm tham khảo
 
-Tương tự, application team yêu cầu một database hoặc queue; platform team quản lý operator, cluster add-on hoặc dịch vụ cloud dùng chung. Ứng dụng chỉ nhận service binding, endpoint và secret reference được cấp. Nó không cần quyền quản trị operator hoặc backend storage.
+| Bề mặt | Application Team | Platform Team | Security/Policy | Đường thay đổi |
+| --- | --- | --- | --- | --- |
+| Application feature flags | Chọn/kiểm thử | Cấp config delivery khi cần | Đặt giới hạn nhạy cảm | App repo/config service |
+| Image và rollout intent | Build, chọn revision, phê duyệt deploy | Cung cấp CD/GitOps controller | Image/provenance policy | App pipeline + workload contract |
+| CPU/memory, scaling trong dải | Đề xuất/chỉnh | Cấp profile và quota | Constraint về an toàn | Self-service/PR đã validate |
+| Namespace/resource quota | Gửi yêu cầu capacity | Quản tenant boundary | Điều kiện môi trường | Platform tenant API/policy |
+| DNS/ingress của dịch vụ | Khai báo hostname, path, consumer | Quản gateway/issuer và route reconciliation | Duyệt public exposure | Endpoint intent |
+| CNI/CoreDNS/gateway controllers | Tiêu thụ capability | Cài/upgrade/operate | Review rủi ro bảo mật | Platform infrastructure repo |
+| Cluster RBAC/admission | Không tự sửa | Cung cấp enforcement | Sở hữu policy yêu cầu | Platform/security change process |
+| Logs/traces app | Instrument, quản SLI nghiệp vụ | Collector/backend và default agents | Retention/redaction policy | App + platform contracts |
+| Incident | Điều tra code/service behavior | Điều tra shared cluster dependencies | Hỗ trợ sự cố policy | Runbook và escalation |
 
-Một nguyên tắc hữu ích là: application team khai báo nhu cầu và các thuộc tính riêng của service; platform team cung cấp capability, schema, giới hạn và cơ chế thực thi.
+**Bảng chỉ là gợi ý phân chia; người chịu trách nhiệm thực tế phải được tổ chức công bố.** Nhiều vai trò có thể do cùng nhóm đảm nhận nhưng phải giữ ranh giới quyền trong automation.
 
-## 3. Xác định quyền sở hữu và ranh giới trách nhiệm
+## 4. Kiến trúc tổng quan: hai vòng đời độc lập qua một hợp đồng chung
 
-Nếu không có owner rõ ràng, cấu hình sẽ bị sửa bởi nhiều nhóm hoặc không ai chịu trách nhiệm khi có lỗi. IDP nên gắn owner với từng đối tượng cấu hình và từng capability.
-
-| Đối tượng | Owner đề xuất | Người tiêu thụ |
-|---|---|---|
-| Application config và release values | Service owner | Deployment controller/runtime |
-| Application image và build metadata | Application team | Registry và deployment pipeline |
-| Namespace request và workload manifests | Application team theo policy | Kubernetes API |
-| Namespace baseline, quota và default policy | Platform team | Các service trong namespace |
-| CNI, CSI, ingress và DNS add-on | Platform team | Cluster workloads |
-| Node pool và cluster autoscaler | Platform/cluster operations | Scheduler và workloads |
-| Cluster RBAC baseline và admission | Platform/security | Developer và workload identities |
-| Service binding contract | Platform capability owner | Application team |
-| Secret value | Secret owner hoặc security-approved system | Workload được cấp quyền |
-| Cluster upgrade plan | Platform operations | Tất cả workload trên cluster |
-
-### 3.1. RACI tham khảo
-
-RACI giúp phân biệt người thực hiện, người chịu trách nhiệm cuối cùng, người cần tham vấn và người cần được thông báo.
-
-| Hoạt động | Application team | Platform team | Security | SRE/Operations |
-|---|---|---|---|---|
-| Thay feature flag và app timeout | A/R | I | C nếu liên quan policy | C |
-| Cập nhật image và release | A/R | C | C | I |
-| Cấp namespace theo profile | C | A/R | C | I |
-| Nâng cấp Kubernetes | I | A/R | C | R/C |
-| Thay CNI hoặc CSI | I | A/R | C | R/C |
-| Thay cluster-wide admission policy | C | R | A/C | C |
-| Cấu hình service binding | R | A/R theo capability | C | I |
-| Xử lý incident do app config | A/R | C | I | R/C |
-| Xử lý incident cluster-wide | C | A/R | C | R |
-
-RACI thực tế cần phù hợp cơ cấu tổ chức. Một người hoặc một nhóm có thể đảm nhiệm nhiều vai trò, nhưng phải biết ai có quyền phê duyệt cuối cùng cho thay đổi có blast radius lớn.
-
-### 3.2. Quyền sở hữu phải được thực thi
-
-Ghi tên owner trong README hoặc YAML là chưa đủ. Quyền cần được thực thi qua:
-
-- Repository permissions và CODEOWNERS.
-- Kubernetes RBAC theo namespace và API group.
-- Cloud IAM và workload identity.
-- Policy engine kiểm tra resource type, namespace và field được phép.
-- Admission control ngăn thay đổi cluster-scoped từ workload team.
-- Approval rules cho production và shared infrastructure.
-- Audit log liên kết actor, commit, pipeline và operation.
-
-Developer có thể được phép tạo Deployment trong namespace của mình nhưng không được phép sửa ClusterRole, StorageClass, CRD hoặc cluster-wide NetworkPolicy. Cơ chế này giúp self-service vẫn an toàn khi số lượng team tăng.
-
-## 4. Contract giữa ứng dụng và nền tảng
-
-Ứng dụng không nên phụ thuộc vào chi tiết triển khai nội bộ của cluster. Nó nên tiêu thụ capability qua contract ổn định.
-
-Một contract có thể định nghĩa:
-
-- Tên capability và phiên bản API.
-- Các trường request và response.
-- Giá trị mặc định và giới hạn.
-- Cách xác thực và phân quyền.
-- SLA/SLO hoặc mức hỗ trợ.
-- Cách xử lý lỗi và retry.
-- Thời hạn deprecation.
-- Tương thích ngược và quy trình nâng cấp.
-
-Ví dụ, ứng dụng yêu cầu một endpoint HTTP thông qua resource route. Contract có thể cung cấp hostname, TLS mode và backend service name. Platform team có thể thay ingress controller hoặc gateway implementation mà không bắt từng ứng dụng sửa manifest, miễn là contract công bố không thay đổi.
-
-### 4.1. Capability thay cho quyền quản trị cluster
-
-Các capability thường được IDP công bố:
-
-| Capability | Yêu cầu từ ứng dụng | Platform quản lý |
-|---|---|---|
-| HTTP exposure | Hostname, path, service port | Ingress/gateway, TLS, DNS, policy |
-| Database binding | Engine, size profile, backup class | Operator/provider, network, backup, identity |
-| Message queue | Queue/topic name, retention profile | Broker cluster, quota, authentication |
-| Object storage | Bucket purpose, lifecycle profile | Storage account, encryption, IAM |
-| Secret binding | Secret reference và access purpose | Secret manager, rotation, access policy |
-| Observability | Service metadata và telemetry intent | Agent, collector, backend và retention |
-| Autoscaling | Target metric và min/max replicas trong policy | HPA/VPA integration, cluster capacity |
-
-Application team yêu cầu capability qua portal, API hoặc manifest. Platform team có thể thay cách triển khai phía sau mà không làm lộ các chi tiết như subnet ID, controller namespace hoặc credentials quản trị.
-
-### 4.2. Version hóa contract
-
-Contract cần có version và quy tắc thay đổi. Thêm trường tùy chọn có default hợp lý thường dễ tương thích hơn đổi ý nghĩa một trường đang dùng. Xóa field, đổi enum, đổi default hoặc siết giới hạn có thể là breaking change.
-
-Khi contract thay đổi:
-
-1. Công bố phiên bản và migration guide.
-2. Kiểm tra consumer đang sử dụng.
-3. Hỗ trợ giai đoạn chuyển tiếp nếu có breaking change.
-4. Theo dõi adoption.
-5. Ngừng phiên bản cũ sau thời hạn đã công bố.
-
-Không nên để ứng dụng phụ thuộc vào field nội bộ của chart hoặc CRD do platform team có thể thay đổi mà không có compatibility promise.
-
-## 5. Tổ chức repository và nguồn cấu hình chuẩn
-
-Repository structure nên phản ánh ownership và vòng đời. Không có một cấu trúc duy nhất, nhưng cần tránh để app team và platform team cùng sửa một nguồn cấu hình mà không có quy tắc.
-
-Một mô hình tham khảo:
-
-~~~text
-application-repo/
-  src/
-  Dockerfile
-  deploy/
-    base/
-      deployment.yaml
-      service.yaml
-      configmap.yaml
-    overlays/
-      dev/
-        kustomization.yaml
-        values.yaml
-      staging/
-        kustomization.yaml
-        values.yaml
-      production/
-        kustomization.yaml
-        values.yaml
-
-platform-config-repo/
-  clusters/
-    dev/
-      cluster-addons/
-      policies/
-      namespaces/
-    staging/
-      cluster-addons/
-      policies/
-      namespaces/
-    production/
-      cluster-addons/
-      policies/
-      namespaces/
-  capabilities/
-    ingress/
-    database/
-    messaging/
-  fleet/
-    upgrade-waves/
-    node-pools/
+~~~mermaid
+flowchart TD
+    D[Developer / Application Team] --> A[Application source + WorkloadIntent]
+    A --> C[Application CI: test, build, artifact]
+    C --> G[App deployment desired state]
+    P[Platform Team] --> I[Platform infra/config source]
+    I --> O[Platform GitOps / Infrastructure controllers]
+    O --> S[Shared runtime: DNS, CNI, gateway, nodes, admission]
+    G --> V[Validation + auth + workload policy]
+    S --> V
+    V --> W[Namespace workload resources]
+    W --> R[Observed health / logs / metrics]
+    S --> R
+    R --> K[Service catalog + status links]
+    E[Self-service API / runtime profiles] --> V
+    E --> G
 ~~~
 
-Application repository chứa code, build và cấu hình triển khai của service. Platform repository chứa cấu hình vận hành cluster, add-on, policy, capability implementation và fleet lifecycle. Một số tổ chức có thể dùng nhiều repository hoặc mono-repo; điều quan trọng là quyền sở hữu và pipeline được phân tách rõ.
+Sơ đồ nhấn mạnh: **platform thiết lập khả năng**, còn **ứng dụng khai báo nhu cầu** sử dụng những khả năng đó. Hai bên gặp nhau ở contract/schema/policy và thông tin observed state; không cần dùng một quyền triển khai hoặc cùng một đường sync cho mọi thứ.
 
-### 5.1. Tách file không thay thế tách quyền
+### Hai lời hứa khác nhau
 
-Đặt app config và cluster config trong hai folder khác nhau nhưng dùng chung một credential quản trị vẫn không tạo ra boundary. Cần kết hợp:
+- **Application delivery contract:** với image/config hợp lệ, hệ thống triển khai đúng workload, identity, route và health trong phạm vi được hỗ trợ.
+- **Platform capability contract:** với các shared services như DNS, CNI, ingress và telemetry, platform vận hành phiên bản, capacity, policy, compatibility và incident response đã công bố.
 
-- CODEOWNERS hoặc reviewer theo đường dẫn.
-- Branch protection và required checks.
-- CI identity khác nhau cho application và platform pipeline.
-- Backend state và cloud account/project tách theo phạm vi.
-- Kubernetes RBAC theo namespace và cluster scope.
-- Approval riêng cho thay đổi production hoặc cluster-wide.
+Application Team có thể rollback image của `orders-api` mà không rollback CoreDNS; Platform Team có thể nâng collector có canary riêng mà không đẩy commit mới tới từng repository ứng dụng.
 
-### 5.2. Tránh sao chép cấu hình
+## 5. Tách theo blast radius, không chỉ theo thư mục hoặc namespace
 
-Nếu mọi service tự copy cấu hình ingress, monitoring agent hoặc network policy, các bản sao sẽ lệch nhau. Platform nên cung cấp template, module hoặc capability version hóa. Application repository chỉ khai báo tham số thuộc service và reference tới capability đã được hỗ trợ.
+Một namespace là phạm vi quản trị hữu ích nhưng **không tự trở thành security boundary tuyệt đối**. Một Pod có host-level privilege, một RoleBinding rộng hoặc một NetworkPolicy sai vẫn có thể tác động ra ngoài phạm vi mong muốn. Kubernetes còn có nhiều cluster-scoped resource và cơ chế mạng/node dùng chung.
 
-Không nên để một chart platform chứa mọi giá trị riêng của từng ứng dụng. Tương tự, không nên đưa node pool, CNI hoặc cluster version vào values file của một service.
+### Phân loại theo mức ảnh hưởng
 
-## 6. Ví dụ Kubernetes: workload config và cluster config
+| Phạm vi | Ví dụ thay đổi | Cần ai kiểm tra? |
+| --- | --- | --- |
+| Một process | Log level hoặc feature flag chỉ một instance | App owner và app tests |
+| Một workload | CPU limit, health path, Deployment image | App owner + platform validation |
+| Một namespace/team | Shared quota, default network policy | Platform tenant operator + team owner |
+| Một cluster | Admission webhook, CoreDNS, CNI, node plugin | Platform change process với test rộng |
+| Nhiều cluster/organization | Root certificate trust, global DNS zone, org policy | Platform/Security với rollout và incident plan |
 
-Kubernetes là ví dụ rõ về ranh giới giữa workload và cluster. Một Deployment, Service và ConfigMap có thể thuộc application team trong namespace được cấp. ClusterRole, CRD, StorageClass, CNI configuration và node pool thuộc phạm vi quản trị cluster.
+**Quy tắc quản trị:** càng lớn blast radius, càng cần độc lập về repository/change review, quyền và tiến trình rollout. Một thay đổi CNI không nên bị kích hoạt ngẫu nhiên chỉ vì developer cập nhật chart của một HTTP service.
 
-### 6.1. Cấu hình workload thuộc ứng dụng
+## 6. Định nghĩa nguồn sự thật cho từng loại cấu hình
+
+“Cấu hình trong Git” là một khởi đầu tốt nhưng chưa đủ. Cần biết **Git nào**, **đường dẫn nào**, **controller nào** và **field nào** được quyền reconcile.
+
+### Một cấu trúc nguồn tham khảo
+
+~~~text
+# Sơ đồ logic; không phải yêu cầu tổ chức phải có đúng các repository này.
+application repository (team-checkout)
+  source/
+  tests/
+  app-config/
+  workload-intent/
+  docs/
+
+application delivery repository hoặc nhánh triển khai do platform quản
+  workloads/
+    dev/
+    staging/
+    production/
+
+platform configuration repository
+  clusters/
+    cluster-a/
+      networking/
+      dns/
+      gateway-controller/
+      node-pools/
+      observability/
+      admission-policies/
+  tenants/
+    team-checkout/
+      quotas/
+      identity-bindings/
+      namespace-baselines/
+  profiles/
+    runtime/
+    endpoint/
+    scaling/
+~~~
+
+Những thư mục trên biểu diễn **phạm vi trách nhiệm**; triển khai thực có thể chia thành nhiều repository hoặc tổ chức khác. Điểm quan trọng là ứng dụng **không có quyền sửa tùy ý** phần `clusters/...` qua pipeline deploy app. Một số nhu cầu của team như tăng quota được gửi qua **self-service API** hoặc PR có owner approval đến đúng nguồn platform, không phải vì team được cấp quyền cluster-admin.
+
+### Không dựa hoàn toàn vào quyền Git
+
+Git branch protection giúp review source nhưng không bảo đảm runtime an toàn nếu CD service account có quá nhiều quyền. Phải kết hợp **scope của credential**, admission/policy, secret management và reconciliation ở môi trường đích.
+
+## 7. Tách loại file khỏi loại trách nhiệm
+
+Một số phản mẫu rất phổ biến:
+
+- `values.yaml` của ứng dụng chứa `clusterRole.create=true` và `installCni=true`; mọi deploy ứng dụng có quyền điều chỉnh quyền cluster.
+- Một monolithic GitOps Application vừa quản Deployment `orders-api` vừa quản CoreDNS và node autoscaler; sync app có thể xóa shared resources.
+- Tất cả các team ghi chung một `ConfigMap` dùng cho gateway toàn cụm vì “cấu hình nằm trong YAML”.
+- Developer chỉ định `serviceAccountName: cluster-admin` từ một form tự phục vụ.
+- Platform thay shared logging agent bằng cách tự commit vào từng app repo, làm các đội phải chờ PR và khó xác định version đang chạy.
+
+**Tên file không tạo ranh giới bảo mật.** Một Helm chart có thể tạo cluster-scoped resources; một resource namespace-scoped có thể chứa policy quan trọng. Ranh giới phải được kiểm tra bằng **rendered manifests, permissions và field ownership**.
+
+### Bản câu hỏi khi gặp một tài nguyên mới
+
+1. Có bao nhiêu workload/team phụ thuộc vào resource này?
+2. Ai có quyền định nghĩa lifecycle của nó?
+3. Nếu delete/rollback resource, service nào bị ảnh hưởng?
+4. Resource có thể được tái tạo từ source nào?
+5. Ai có quyền áp thay đổi và có controller khác cùng ghi không?
+6. Điều gì sẽ xuất hiện trong audit và service catalog khi nó drift?
+
+## 8. Hợp đồng cấu hình ứng dụng: ý nghĩa nghiệp vụ do đội sở hữu
+
+Ứng dụng nên quản các giá trị gắn với logic của nó: feature toggles, timeout khi gọi dependency, log level, business retry rules, API settings và các tham số đầu vào.
+
+### Ví dụ ứng dụng khai báo
+
+~~~yaml
+# app-config.yaml - schema ứng dụng tự định nghĩa
+apiVersion: app.example/v1
+kind: ApplicationConfig
+service: orders-api
+settings:
+  paymentClientTimeoutMs: 1500
+  featureFlags:
+    useNewValidation: false
+  logLevel: info
+dependencies:
+  inventoryServiceRef: component:default/inventory-api
+  ordersDatabaseRef: database:checkout-prod/orders
+~~~
+
+Các field có nghĩa **chỉ trong contract của ứng dụng**. `paymentClientTimeoutMs` là quyết định của team Checkout dựa trên SLO và retry budget. `inventoryServiceRef` hay `ordersDatabaseRef` là **tham chiếu**; nó không tự cấp quyền mạng hoặc database. Backend/secret manager/network control plane phải xác thực các bindings tương ứng.
+
+### Nên xử lý thế nào với cấu hình thay đổi động?
+
+- Một số giá trị được nạp lúc process start và cần rollout/restart.
+- Một số feature flags có thể được cập nhật động qua config service.
+- Các giá trị ảnh hưởng tính đúng đắn nghiệp vụ cần validation, audit và rollback semantics.
+- Config delivery có thể dùng file, environment variables hoặc remote config, nhưng phải công bố độ trễ, cache, failure behavior và cách rollback.
+- Không đưa secrets hoặc các policy bảo mật bắt buộc vào một feature flag mà developer có thể tự tắt.
+
+**Application Team sở hữu ý nghĩa của giá trị, platform sở hữu cơ chế vận chuyển phù hợp và reliability của cơ chế đó.**
+
+## 9. Workload intent: developer yêu cầu khả năng runtime, không quản cụm
+
+Bên cạnh application config, developer cần cấu hình **cách chương trình chạy**: image, port, health contract, resource profile, replicas, secret references, endpoint exposure và observability.
+
+### Ví dụ WorkloadIntent trung lập provider
+
+~~~yaml
+# Đây là schema IDP minh họa, KHÔNG phải CRD Kubernetes có sẵn.
+apiVersion: idp.example/v1
+kind: WorkloadIntent
+metadata:
+  name: orders-api
+  ownerRef: group:default/team-checkout
+spec:
+  environment: production
+  workloadType: onlineService
+  artifact:
+    imageRef: registry.example.internal/checkout/orders-api
+    digest: "sha256:REPLACE_WITH_REAL_DIGEST"
+  runtime:
+    profileRef: http-standard@3.2.0
+    port: 8080
+    resources:
+      memoryLimit: 1Gi
+    scaling:
+      minReplicas: 2
+      maxReplicas: 8
+    health:
+      readinessPath: /readyz
+      livenessPath: /healthz
+    lifecycle:
+      terminationGraceSeconds: 60
+  access:
+    exposureProfileRef: org-private-http@2.1.0
+    dependencyBindings:
+      - component:default/inventory-api
+  observability:
+    profileRef: standard-http
+~~~
+
+**Phần quan trọng là trường nào KHÔNG có**: không có `clusterAdminRole`, `cniConfig`, `nodePoolCredentials`, `rawAdmissionWebhook` hay `helmExtraClusterResources`. Người dùng khai báo yêu cầu; runtime control plane lựa chọn provider và áp guardrails.
+
+### Một manifest hợp lệ chưa phải một yêu cầu được cấp quyền
+
+`ownerRef` có thể đúng syntax nhưng caller không thuộc đội đó. `dependencyBindings` có thể trỏ resource có thật nhưng owner chưa cấp quyền. `maxReplicas=8` có thể nằm trong profile nhưng team quota không đủ. Self-service API cần validate identity, scope, policy và provider capabilities **trước khi** tạo side effects và **kiểm tra lại** khi apply.
+
+## 10. Platform cluster configuration: phiên bản và owner riêng
+
+Cấu hình platform thường gồm những thành phần do nhiều workload cùng sử dụng.
+
+| Nhóm | Năng lực được cung cấp | Owner và cách nâng |
+| --- | --- | --- |
+| Network dataplane | CNI, policy enforcement, pod/service routing | Platform networking |
+| DNS | Cluster DNS, private zones, forwarding | Platform/network |
+| Gateway/ingress | Listener, routing controller, certificates/issuers | Platform edge/network |
+| Node & capacity | Node images, pools, autoscaler, taints, upgrade | Platform infrastructure |
+| Admission & RBAC | Namespace guardrails, authorization, constraints | Platform/security |
+| Observability | Metrics/logs/traces pipeline, collectors, alert substrate | Platform/SRE |
+| Storage primitives | CSI/storage classes/volume policy | Platform storage |
+| Workload identity | OIDC federation, service account integration, secrets | Platform/security |
+| Cluster lifecycle | Control plane/version upgrades, backup/DR of control services | Platform infrastructure |
+
+**Một shared component có thể được quản lý ở ngoài Kubernetes**, ví dụ cloud DNS, IAM, private gateway hoặc managed database. Tách ownership vẫn cần thiết dù không có YAML trong cluster.
+
+### Ví dụ platform-owned config, chỉ mang tính minh họa
+
+~~~yaml
+# platform-cluster-policy.yaml: DSL nội bộ, không phải policy engine chuẩn
+apiVersion: platform.example/v1
+kind: ClusterCapabilityBundle
+metadata:
+  name: cluster-a-shared-runtime
+  ownerRef: group:default/platform-team
+spec:
+  clusterRef: cluster-a
+  capabilities:
+    dnsProfileRef: cluster-dns@5
+    networkProfileRef: restricted-cni@4
+    gatewayControllerRef: internal-gateway@3
+    telemetryCollectorRef: otel-platform@6
+    workloadIdentityRef: workload-oidc@2
+  guards:
+    allowPrivilegedWorkloads: false
+    requireApprovedImage: true
+    enforceOwnerQuota: true
+~~~
+
+Không áp trực tiếp ví dụ trên bằng `kubectl apply`; đây là cách mô tả **hợp đồng version** mà platform duy trì. Triển khai thật cần các API/IaC/controller riêng và validation để xác minh capability hiện có trên cluster.
+
+## 11. Tenant configuration: lớp trung gian không được bỏ qua
+
+Có những cấu hình không thuộc riêng ứng dụng nhưng cũng không cần áp cho mọi namespace. Chúng thuộc **tenant/team/environment**: tạo namespace, giới hạn resource, RoleBindings, default egress, workload identity trust và budget.
+
+### Vì sao cần lớp tenant?
+
+Một team có thể chạy năm service trên cùng môi trường. Nếu mỗi service chart tự tạo `ResourceQuota` và namespace RBAC, các lần deploy sẽ ghi đè lẫn nhau. Nếu tất cả quota nằm hoàn toàn trong global cluster config, self-service tăng quota cho một team lại đòi thay cấu hình chung. Tách **tenant configuration** cho phép platform cấp quyền và giới hạn theo đúng scope.
+
+| Quyết định | Người yêu cầu | Người áp dụng | Scope |
+| --- | --- | --- | --- |
+| Tạo namespace/team project | Team owner | Tenant provisioner | Team + environment |
+| Tăng CPU request quota | Team owner, kèm nhu cầu | Capacity/tenant controller có quyền | Namespace/team |
+| Đăng ký workload identity binding | Service/team owner | Identity provisioner | Workload và resource bindings |
+| Mở egress tới approved dependency | Service Owner | Network policy controller | App/namespace theo profile |
+| Đổi default-deny cho namespace | Không là lựa chọn tùy ý của app | Platform/security | Namespace baseline |
+| Cập nhật CNI toàn cluster | Không thuộc self-service app | Platform ops | Cluster |
+
+### Namespace là phạm vi, không phải bằng chứng sở hữu
+
+Kubernetes RBAC có thể cho một service account quyền tạo Deployment trong namespace nhưng không nhất thiết cho quyền sửa RoleBinding, Secret của team khác hay NetworkPolicy baseline. Hãy định nghĩa quyền chính xác. **Đừng cấp quyền `*` trên mọi resource trong namespace** chỉ vì team “sở hữu namespace”; có thể dẫn đến escalation và phá guardrails.
+
+## 12. RBAC, service accounts và least privilege tại điểm áp dụng
+
+Bảo vệ cấu hình không thể chỉ dựa vào cảnh báo trong portal. Quyền của pipeline ứng dụng phải đủ cho **workload deployment đã được duyệt**, không đủ để thay đổi shared cluster control plane.
+
+### Tách danh tính
+
+- **Requester identity:** người dùng SSO đã yêu cầu deploy; dùng để authorization.
+- **Workload identity:** ứng dụng lúc chạy; chỉ dùng để gọi dependency được cấp.
+- **Application deploy identity:** controller/CI triển khai workload với quyền giới hạn tài nguyên và namespace.
+- **Tenant provisioner identity:** tạo namespace/quota/binding trong scope.
+- **Platform operator identity:** áp thay đổi CNI, DNS, node pool, admission hoặc shared controllers.
+- **Break-glass identity:** quyền khẩn cấp có kiểm soát chặt, audit và thời hạn; không phải token deployment mặc định.
+
+### Role ví dụ cho deployer với phạm vi hẹp
+
+~~~yaml
+# Ví dụ tham khảo: cần review trước khi áp dụng.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: orders-api-deployer
+  namespace: checkout-prod
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["orders-api"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["orders-api"]
+    verbs: ["get", "patch", "update"]
+~~~
+
+Đây là **một phần của thiết kế RBAC**, không phải pipeline triển khai hoàn chỉnh: quyền `create` với `resourceNames` có giới hạn riêng trong API authorization và có thể cần provisioner tạo resource ban đầu; controller có thể cần đọc namespace/ReplicaSets/Events để quan sát; quyền update/patch vẫn đủ làm hỏng deployment nếu không có admission policy. Cần tách action tạo mới, cập nhật, đọc trạng thái và rollback theo model thực tế.
+
+**Không cấp `ClusterRoleBinding cluster-admin` cho pipeline ứng dụng** để giải quyết mọi lỗi triển khai. Nếu một action cần quyền cấp namespace hoặc route, hãy cung cấp một API/automation có scope và kiểm tra phù hợp.
+
+## 13. Admission, policy-as-code và validation ở nhiều lớp
+
+Một golden path có thể sinh manifest an toàn ban đầu, nhưng developer hoặc automation khác có thể sửa YAML sau đó. Các kiểm soát bắt buộc phải tồn tại **ở nơi thực thi**.
+
+~~~mermaid
+sequenceDiagram
+    participant D as Developer
+    participant A as Self-service API
+    participant P as Identity / Policy
+    participant G as Workload GitOps Controller
+    participant K as Kubernetes / Runtime Provider
+    participant O as Observability
+    D->>A: Submit WorkloadIntent + override
+    A->>P: Validate owner, profile, quota, bindings
+    P-->>A: Decision + policy version
+    A->>G: Approved desired workload revision
+    G->>K: Apply with scoped identity
+    K->>K: Admission, quota, RBAC, provider checks
+    K-->>G: Resource IDs + admission/result
+    G->>O: Observe rollout, health and config revision
+    O-->>A: Ready, partial failure or denied
+    A-->>D: Actual status + remediation
+~~~
+
+### Các lớp kiểm tra nên phối hợp
+
+| Lớp | Thế mạnh | Giới hạn |
+| --- | --- | --- |
+| Portal/form | Giúp user chọn đúng path, giải thích | Dễ bypass; không phải security boundary |
+| Schema/lint trong repo | Phản hồi sớm cho type, enum, range | Chưa biết quota và provider state hiện tại |
+| CI policy | Kiểm tra artifact, manifest, provenance | Có thể stale tới lúc apply |
+| Self-service API | Quyền requester/owner, quota, intent validation | Không thay provider RBAC/admission |
+| Admission/provider | Chặn object thực sự được tạo/sửa | Không biết tất cả logic nghiệp vụ |
+| Reconciler/observer | Phát hiện drift và kiểm chứng observed state | Có độ trễ, cần quyền và logs rõ |
+
+Một người gửi `ownerRef=team-platform` không được phép vượt quota chỉ vì field hợp lệ. Một GitOps controller có quyền cluster-admin cũng không thể dựa vào “CI đã qua” nếu có khả năng bị lạm dụng để áp resource chưa kiểm chứng.
+
+## 14. ConfigMap, Secret và cơ chế chuyển cấu hình vào tiến trình
+
+Cấu hình không nhạy cảm có thể được chuyển qua environment variables, file được mount hoặc remote config service. Nhưng cần xác định **ai sửa**, **thay đổi có hiệu lực lúc nào** và **app có cần restart**.
+
+### Ví dụ ConfigMap application-owned
+
+~~~yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orders-api-app-settings
+  namespace: checkout-prod
+  labels:
+    app.kubernetes.io/name: orders-api
+data:
+  LOG_LEVEL: "info"
+  PAYMENT_TIMEOUT_MS: "1500"
+  INVENTORY_SERVICE_REF: "component:default/inventory-api"
+~~~
+
+Một application team có thể quản giá trị qua source repo được bảo vệ. Nhưng **ConfigMap không dành cho secret**, và nếu ConfigMap mount theo `subPath` hoặc nạp vào environment variables, cách cập nhật hiệu lực khác nhau. Với biến môi trường, pod thường phải restart/rollout để nhận giá trị mới; với volume mount có thể có cập nhật chậm và ứng dụng phải reload; không được giả định mọi thay đổi ConfigMap làm app tự nạp lại ngay.
+
+### Reference, không chép secret value
+
+~~~yaml
+env:
+  - name: PAYMENT_TIMEOUT_MS
+    valueFrom:
+      configMapKeyRef:
+        name: orders-api-app-settings
+        key: PAYMENT_TIMEOUT_MS
+  - name: PAYMENT_API_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: orders-api-payment-credentials
+        key: token
+~~~
+
+Ví dụ này trình bày **cơ chế tham chiếu** Kubernetes; để an toàn còn cần encryption at rest, RBAC, rotation, secret manager/controller và audit. Một bí mật không nên xuất hiện trong Git, log/plan hoặc catalog. Với workload identity federation phù hợp, ưu tiên tránh long-lived static token khi có thể.
+
+### Không để app sở hữu secret store và IAM policy dùng chung
+
+Application Team có thể đề xuất “workload A cần đọc secret B”, nhưng quyền phải được quyết định bởi cả **owner của workload**, **owner nguồn dữ liệu/secret** và **policy**. Đội ứng dụng không được tự cấp cho mình quyền đọc toàn secret namespace bằng cách sửa RoleBinding.
+
+## 15. Deployment mẫu: app sở hữu workload, platform giữ control plane
+
+Dưới đây là một phần manifest ứng dụng có phạm vi namespace. **Đây là ví dụ phục vụ bài học**, chưa đủ để deploy production một mình.
 
 ~~~yaml
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: order-api
-  namespace: team-commerce
+  name: orders-api
+  namespace: checkout-prod
   labels:
-    app.kubernetes.io/name: order-api
-    platform.example/service-id: svc-order
+    app.kubernetes.io/name: orders-api
 spec:
-  replicas: 3
+  replicas: 2
   selector:
     matchLabels:
-      app.kubernetes.io/name: order-api
+      app.kubernetes.io/name: orders-api
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: order-api
+        app.kubernetes.io/name: orders-api
     spec:
-      serviceAccountName: order-api
+      serviceAccountName: orders-api-runtime
+      terminationGracePeriodSeconds: 45
       containers:
-        - name: app
-          image: registry.example.internal/commerce/order-api@sha256:abc123
+        - name: api
+          image: registry.example.internal/checkout/orders-api@sha256:REPLACE_WITH_VERIFIED_DIGEST
           ports:
             - name: http
               containerPort: 8080
-          env:
-            - name: APP_ENV
-              value: staging
-            - name: DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: order-database
-                  key: connection-url
+          envFrom:
+            - configMapRef:
+                name: orders-api-app-settings
           resources:
             requests:
               cpu: 250m
               memory: 256Mi
             limits:
-              cpu: "1"
-              memory: 1Gi
+              memory: 768Mi
+          startupProbe:
+            httpGet:
+              path: /startupz
+              port: http
+            failureThreshold: 24
+            periodSeconds: 5
           readinessProbe:
             httpGet:
-              path: /ready
+              path: /readyz
               port: http
+            periodSeconds: 5
           livenessProbe:
             httpGet:
-              path: /live
+              path: /healthz
               port: http
+            periodSeconds: 10
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
 ~~~
 
-Manifest này mô tả workload và những nhu cầu của service. Nó không tự định nghĩa node pool, CNI hoặc ingress controller. Namespace, service account và secret phải được cấp theo contract và policy của nền tảng.
+Ở đây `serviceAccountName` **chỉ tham chiếu** một identity do cơ chế đáng tin đã cấp. Application chart không cần quyền tạo cluster-level OIDC federation hoặc IAM role. `runAsNonRoot` cần image tương thích; các probe cần endpoint thật; digest phải là giá trị hợp lệ. `replicas` nếu có HPA cần có **field ownership** rõ để GitOps không liên tục ghi đè autoscaler.
 
-### 6.2. Cấu hình baseline thuộc nền tảng
+### Platform tạo những gì trước?
 
-Ví dụ ResourceQuota và LimitRange cho namespace có thể được quản lý bởi platform repository hoặc controller của IDP:
+- Namespace `checkout-prod` với owner, quota, RBAC boundary.
+- Service account và identity binding được duyệt.
+- Default network isolation cùng dependency bindings.
+- Runtime controllers, DNS, gateway, admission, observability và node capacity.
+- Profile/schema/limits mà deployer dùng để validate workload.
 
-~~~yaml
-apiVersion: v1
-kind: ResourceQuota
-metadata:
-  name: team-commerce-quota
-  namespace: team-commerce
-spec:
-  hard:
-    requests.cpu: "20"
-    requests.memory: 40Gi
-    limits.cpu: "40"
-    limits.memory: 80Gi
-    persistentvolumeclaims: "20"
-    requests.storage: 500Gi
+Không cần để Deployment YAML của `orders-api` tạo lại tất cả shared services đó.
+
+## 16. Mạng: phân biệt yêu cầu kết nối với cấu hình CNI/DNS chung
+
+Một app có thể cần private ingress và kết nối tới `inventory-api`. Đó là **workload intent**. Cài CNI, sửa cluster DNS forwarding hoặc đổi gateway controller không phải thay đổi của ứng dụng.
+
+### Hai loại quyết định
+
+| Workload intent | Platform-managed mechanism |
+| --- | --- |
+| “Cho `orders-api` gọi `inventory-api` qua HTTPS” | Policy/gateway/DNS xử lý identity, route và egress |
+| “Cho một đối tác gọi `/v1/orders`” | External exposure approval, ingress gateway, TLS issuer, rate limits |
+| “Worker đọc queue `payment-events`” | Binding, identity, broker network connectivity |
+| “API chạy port 8080” | Service routing, LB/controller và namespace isolation |
+| “Service cần metrics endpoint nội bộ” | Scrape/collector policy, RBAC, backend telemetry |
+
+Không cho client tùy ý nhập raw `NetworkPolicy` cho toàn namespace hoặc sửa CoreDNS ConfigMap để gọi được một domain. Nếu tổ chức hỗ trợ egress theo FQDN, dùng một **egress binding/connector** đã được review; bản thân Kubernetes NetworkPolicy tiêu chuẩn không có field FQDN.
+
+### Một thay đổi dễ gây sự cố
+
+Nếu developer không gọi được `inventory-api` vì DNS resolver cấu hình sai, không nên thêm `hostAliases` hoặc `/etc/hosts` vào từng pod làm “giải pháp chuẩn”. Điều này che lỗi platform, tạo drift và có thể sai khi endpoint thay đổi. Đội nền tảng phải sửa root cause ở đường DNS/discovery được quản lý.
+
+## 17. Identity và TLS: application yêu cầu, platform cấp và vận hành
+
+Một dịch vụ có thể yêu cầu mTLS, secret hoặc token để gọi dependency. Nhưng **cơ chế phát hành, rotation và trust roots** là shared capability.
+
+### Nguyên tắc
+
+- Application Team sở hữu nhu cầu và quy tắc authorization nghiệp vụ.
+- Platform/Security sở hữu issuer, workload identity trust, chính sách rotation và quyền cấp.
+- Kết nối dependency dựa trên **approved binding**, không phải arbitrary IAM role.
+- Secret manager và token broker ghi audit, không đưa plaintext credential vào manifest.
+- Certificate rotation cần thử với app/client trust stores trước khi thay shared root.
+- Một CA/root trust change có thể ảnh hưởng hàng trăm service, vì vậy có release riêng và compatibility window.
+
+### Ví dụ phân tầng
+
+~~~text
+Application intent:
+  needs: call inventory-api with service identity
+  scope: production, group team-checkout
+
+Platform resolve:
+  caller authorization + dependency owner approval
+  -> workload identity orders-api-prod
+  -> scoped audience/permission
+  -> TLS trust profile + network path
+  -> audited binding and provider resources
+
+Runtime:
+  application receives short-lived credential/identity
+  application calls inventory-api with authorization
 ~~~
 
-~~~yaml
-apiVersion: v1
-kind: LimitRange
-metadata:
-  name: default-container-limits
-  namespace: team-commerce
-spec:
-  limits:
-    - type: Container
-      defaultRequest:
-        cpu: 100m
-        memory: 128Mi
-      default:
-        cpu: 500m
-        memory: 512Mi
-~~~
+Đừng xem certificate “hợp lệ” là đã đủ quyền nghiệp vụ. mTLS chứng minh một identity theo trust model; app/API policy vẫn phải quyết định identity đó được phép làm gì.
 
-Các giá trị chỉ là ví dụ. Quota thực tế cần được tính theo capacity cluster, số service, mức ưu tiên và nhu cầu đã thống nhất. Platform team chịu trách nhiệm áp dụng và điều chỉnh baseline; service owner khai báo requests/limits phù hợp với workload trong phạm vi quota.
+## 18. Observability: app phát tín hiệu, platform vận hành đường thu thập
 
-### 6.3. Cluster-scoped configuration
+Đội ứng dụng cần log, metrics và tracing để đo request latency, worker lag hoặc job deadline. Nhưng không nên để mỗi app tự cài cluster-wide collector với `DaemonSet` quyền node và cấu hình export tùy ý.
 
-Các đối tượng như ClusterRole, StorageClass, CustomResourceDefinition, node pool, CNI và cluster-wide admission policy thường có phạm vi rộng hơn namespace. Chúng nên được quản lý trong platform pipeline với review và quyền riêng. Không cấp quyền tạo hoặc sửa những đối tượng này cho application service account.
+### Trách nhiệm hai phía
 
-## 7. Cấu hình ứng dụng theo môi trường
+| App Team | Platform Team |
+| --- | --- |
+| Instrument span/metric có ý nghĩa nghiệp vụ | Cung cấp SDK guidance, collector/backend availability |
+| Đặt service name, trace context và attribute được duyệt | Chuẩn hóa telemetry metadata, routing và retention |
+| Xây SLI/SLO, alert nghiệp vụ và runbook | Cấp default dashboards, platform SLI, alert substrate |
+| Redact payload nhạy cảm trước khi log | Áp retention, RBAC, pipeline filtering và storage policy |
+| Điều tra lỗi app, downstream và code | Điều tra collector, ingestion và shared telemetry outage |
 
-Ứng dụng thường cần giá trị khác nhau giữa development, staging và production. Tuy nhiên, việc thay đổi giá trị môi trường không nên buộc build lại cùng một image nếu code và artifact không thay đổi.
+Nếu app muốn thêm một metric, không cần sửa collector DaemonSet. Nếu platform thay endpoint exporter hoặc nâng collector, thay đổi nên được thử nghiệm độc lập với các app deployments. Quan sát có độ trễ; catalog phải cho biết `observedAt` và không suy “không có metric” tức ứng dụng đã chết.
 
-Nên phân biệt:
+### Không tạo metric labels vô hạn
 
-- **Build-time configuration:** tham số thực sự cần trong quá trình build; nên giới hạn vì làm artifact phụ thuộc môi trường.
-- **Deploy-time configuration:** replica, resource requests, probe, route và các thuộc tính gắn với deployment.
-- **Runtime configuration:** feature flag, endpoint, timeout, business limit và hành vi có thể thay đổi khi service đang chạy.
-- **Secret configuration:** credentials, token, certificate private key; cần secret manager và access control.
-- **Platform binding:** tham chiếu tới capability do nền tảng cung cấp như database, queue, storage hoặc identity.
+Không đưa user email, order ID, request ID, raw URL path hoặc secret vào metric labels vì cardinality và dữ liệu nhạy cảm. App owner nên chọn thuộc tính có số lượng giá trị hữu hạn, còn platform áp policy/observability defaults theo phạm vi hỗ trợ.
 
-Một nguyên tắc hữu ích là build một artifact bất biến, sau đó đưa cấu hình phù hợp vào lúc deploy hoặc runtime. Điều này giúp cùng một image được kiểm thử và promote qua các môi trường.
+## 19. Capacity, quota và autoscaling: trách nhiệm chồng nhau có giới hạn
 
-### 7.1. Environment overlay
+Application Team có thể chọn resource profile, min/max replicas và scaling trigger đã được duyệt. Platform Team chịu trách nhiệm pool, quota, scheduler/autoscaler configuration và tính công bằng giữa các tenant.
 
-Kustomize hoặc Helm có thể dùng base configuration và overlay theo môi trường. Overlay chỉ nên chứa giá trị thay đổi hợp lệ theo service, chẳng hạn replica, hostname hoặc profile. Cấu hình cluster-wide vẫn thuộc platform repository.
+### Các trường cần tách
 
-Ví dụ values:
+| Điều chỉnh ứng dụng | Ràng buộc/cơ chế nền tảng | Rủi ro nếu nhập nhằng |
+| --- | --- | --- |
+| `cpuRequest=500m` | Quota và node allocatable | Pod pending, overcommit |
+| `memoryLimit=1Gi` | LimitRange, policy, node pressure | OOM hoặc thiếu capacity |
+| `maxReplicas=8` | Team quota, node capacity, service SLO | Trần scale vượt điều kiện thật |
+| Worker backlog scaling | Broker metric adapter, permissions | Scale sai hoặc rò quyền broker |
+| Batch parallelism | Namespace/job quota, priority | Starvation và load downstream |
+| Production capacity reservation | Cluster capacity allocator, approval | Nhầm quota với capacity guaranteed |
 
-~~~yaml
-application:
-  name: order-api
-  image:
-    repository: registry.example.internal/commerce/order-api
-    digest: sha256:abc123
-  replicas: 3
-  runtime:
-    logLevel: info
-    requestTimeout: 2s
-  resources:
-    requests:
-      cpu: 250m
-      memory: 256Mi
-    limits:
-      cpu: "1"
-      memory: 1Gi
-platformBindings:
-  database:
-    claim: order-database
-  ingress:
-    exposure: internal
-    routeProfile: standard
-~~~
+**Quota không phải capacity reservation tự động**. Kubernetes ResourceQuota có thể chặn resource tạo mới khi vượt hạn nhưng không bảo đảm node đủ để chạy toàn bộ pods tối đa mà HPA có thể yêu cầu. Nền tảng nên thông báo requested/allowed/available/observed tách biệt.
 
-Đây là hợp đồng minh họa giữa ứng dụng và IDP. Chart hoặc controller sẽ kiểm tra schema, giới hạn và quyền của caller trước khi tạo resource. Không nên để một giá trị do developer gửi có thể tự chọn privileged mode hoặc tắt policy bảo mật.
+### Không để ứng dụng sửa node autoscaler
 
-### 7.2. Không nhúng cấu hình môi trường vào image
+Một team cần tăng `maxReplicas` không nên thay node autoscaler flags hay cloud instance group size trực tiếp. Nó có thể yêu cầu thêm capacity, nhưng platform quyết định cách cấp theo cluster SLO, budget, topology và các team khác.
 
-Nếu build riêng image cho staging và production chỉ để thay endpoint hoặc log level, pipeline sẽ tạo nhiều artifact khó kiểm soát. Tốt hơn là giữ image bất biến và inject cấu hình lúc deploy/runtime.
+## 20. GitOps: hai luồng đồng bộ và quyền riêng
 
-Một số cấu hình có thể cần build-time như feature compile hoặc frontend public configuration. Khi đó phải công bố rõ vì thay đổi sẽ tạo artifact mới và cần promotion lại.
-
-## 8. ConfigMap, Secret và cách ứng dụng nhận cấu hình
-
-Trong Kubernetes, ConfigMap phù hợp với dữ liệu cấu hình không bí mật; Secret hoặc external secret integration dùng cho dữ liệu nhạy cảm. Tuy nhiên, Kubernetes Secret mặc định không nên được xem là một kho bí mật hoàn chỉnh nếu chưa cấu hình encryption at rest, RBAC và quy trình quản lý phù hợp.
-
-### 8.1. Cấu hình không bí mật
-
-ConfigMap có thể được mount thành file hoặc đưa vào environment variables. Hai cách có semantics cập nhật khác nhau:
-
-- Environment variables thường chỉ được đọc khi container khởi động; thay đổi ConfigMap không tự cập nhật process đang chạy.
-- Volume mount có thể được cập nhật theo cơ chế kubelet, nhưng ứng dụng phải đọc lại file và xử lý reload.
-- Một số ứng dụng cần restart có kiểm soát để nhận cấu hình mới.
-
-IDP và deployment pipeline nên định nghĩa rõ thay đổi config có trigger rollout hay cần runtime reload. Không nên giả định mọi service đều tự reload an toàn.
-
-### 8.2. Secret
-
-Secret nên được lấy từ secret manager hoặc cơ chế external secrets đã được platform phê duyệt. Application manifest chỉ tham chiếu secret name/key hoặc binding ID. Secret value không nên nằm trong Git, values file, ticket hoặc log.
-
-Quy trình secret cần xác định:
-
-- Ai là owner và ai được đọc.
-- Cách tạo và rotation.
-- Thời hạn và cách thu hồi.
-- Cách workload nhận secret.
-- Hành vi khi secret thay đổi.
-- Audit truy cập.
-- Cách xử lý khi secret bị lộ.
-
-### 8.3. Runtime config và reload
-
-Với cấu hình cần thay đổi mà không deploy image mới, ứng dụng có thể đọc từ config service hoặc mounted file. Cần có schema validation, version, audit, rollout strategy và rollback.
-
-Một config update không hợp lệ có thể làm service không khởi động hoặc thay đổi hành vi ngoài ý muốn. Nên validate trước khi publish, hỗ trợ canary hoặc gradual rollout và giữ phiên bản cấu hình trước đó để rollback.
-
-## 9. GitOps và nguồn sự thật cho từng lớp
-
-GitOps dùng Git làm nguồn khai báo mong muốn và controller liên tục đối chiếu trạng thái cluster với cấu hình đã được phê duyệt. Trong mô hình tách lớp, có thể có application delivery pipeline và platform operations pipeline riêng.
-
-**Application GitOps** quản lý workload manifests, release values, service route request và runtime config thuộc service. **Platform GitOps** quản lý cluster add-ons, policies, namespaces baseline, node pools, storage/network capabilities và fleet configuration.
-
-Hai pipeline có thể chạy độc lập nhưng cần contract để phối hợp. Ví dụ platform pipeline phải cài ingress controller và cấp gateway class trước khi application pipeline tạo route sử dụng capability đó.
-
-### 9.1. Thứ tự bootstrap và triển khai
-
-Một thứ tự phổ biến:
-
-1. Cluster foundation: network, identity, control plane và node pools.
-2. Cluster add-ons: CNI/CSI integration, DNS, ingress/gateway, metrics/logging agents.
-3. Platform policy: admission, RBAC baseline, quota, network policy defaults.
-4. Tenant namespace và service bindings.
-5. Application workloads.
-6. Application-specific config và route.
-
-Thứ tự thực tế phụ thuộc kiến trúc. Một số controller có thể được cài sau cluster bootstrap; một số capability được tạo theo từng service. Cần định nghĩa dependency rõ để GitOps không liên tục báo lỗi vì resource nền tảng chưa sẵn sàng.
-
-### 9.2. Drift và reconciliation
-
-Nếu một người sửa trực tiếp cluster ngoài GitOps, trạng thái thực tế sẽ khác desired state. Controller có thể phát hiện và reconcile theo policy. Với cluster config, cần hạn chế thao tác thủ công vì một thay đổi có thể ảnh hưởng nhiều service.
-
-Không phải mọi drift đều nên tự động revert ngay. Trong incident, operator có thể áp dụng hotfix tạm thời. Hệ thống cần ghi nhận exception, thời hạn, owner và kế hoạch đưa thay đổi trở lại nguồn chuẩn.
-
-### 9.3. Tách pipeline và identity
-
-Application pipeline không nên dùng credentials có quyền sửa cluster add-ons. Platform pipeline không cần quyền sửa source code hoặc business config của mọi service.
-
-Nên dùng:
-
-- Workload identity riêng cho mỗi pipeline.
-- RBAC theo namespace cho app deployment.
-- Cluster-scoped role chỉ cho platform operations.
-- Approval và protected branch cho cluster-wide changes.
-- Environment-specific credentials hoặc federation.
-- Audit log liên kết commit, actor, pipeline run và operation.
-
-## 10. Rollout cấu hình ứng dụng và cấu hình cluster
-
-Hai loại thay đổi có blast radius khác nhau nên cần quy trình rollout khác nhau.
-
-| Loại thay đổi | Cách rollout phù hợp | Kiểm soát chính |
-|---|---|---|
-| Feature flag hoặc runtime value | Config rollout, canary hoặc gradual update | Validation, owner, rollback |
-| App image và deployment values | Rolling/canary/blue-green deployment | Health checks, SLO, release approval |
-| Namespace quota hoặc policy | Rollout theo tenant/namespace | Capacity, exception và impact analysis |
-| Ingress controller hoặc service mesh | Canary theo cluster hoặc node pool | Compatibility và traffic health |
-| CNI/CSI hoặc Kubernetes version | Upgrade wave, maintenance window | Conformance, backup và recovery |
-| Cluster-wide admission policy | Shadow/audit mode rồi enforce theo giai đoạn | False positive và exception |
-
-### 10.1. Compatibility trước khi rollout
-
-Trước khi nâng cấp platform capability, cần biết consumer nào đang sử dụng. Ví dụ, thay đổi ingress controller có thể ảnh hưởng annotation, TLS behavior, timeout hoặc routing. Thay đổi CNI có thể ảnh hưởng network policy, IP allocation hoặc node restart.
-
-Quy trình nên:
-
-1. Thu thập inventory consumer từ catalog và cluster.
-2. Kiểm tra contract/version đang được dùng.
-3. Chạy conformance và integration test trên cluster thử nghiệm.
-4. Rollout theo canary hoặc upgrade wave.
-5. Theo dõi lỗi và SLO của workload.
-6. Dừng rollout nếu có tín hiệu bất thường.
-7. Rollback hoặc forward-fix theo runbook.
-
-### 10.2. Tránh thay đổi cluster trong release của ứng dụng
-
-Một deployment application nên được kiểm soát như một release service. Nâng cấp cluster add-on nên có change window và kế hoạch riêng, trừ trường hợp security fix khẩn cấp. Khi hai thay đổi lớn xảy ra đồng thời, việc xác định nguyên nhân lỗi trở nên khó hơn.
-
-Nếu bắt buộc phối hợp, release plan cần nêu rõ dependency và thứ tự: platform capability được nâng cấp và xác minh trước, sau đó application mới chuyển sang contract mới.
-
-## 11. Bảo vệ cluster dùng chung
-
-Cluster dùng chung cần nhiều lớp bảo vệ vì workload của các nhóm có mức tin cậy và mức quan trọng khác nhau.
-
-### 11.1. Namespace và RBAC
-
-Namespace tạo ranh giới tổ chức và scope cho nhiều policy. RBAC nên giới hạn developer vào namespace/team được giao. Không cấp quyền đọc secret toàn cluster hoặc sửa ClusterRole cho service account của ứng dụng.
-
-### 11.2. Admission policy
-
-Admission policy có thể kiểm tra:
-
-- Container image đến từ registry được phép.
-- Không dùng privileged container nếu không có ngoại lệ.
-- Không mount hostPath tùy tiện.
-- Resource requests/limits được khai báo.
-- Security context và runAsUser phù hợp.
-- Labels/annotations bắt buộc cho ownership và cost allocation.
-- Namespace, service account và secret reference hợp lệ.
-- Pod không dùng host network hoặc host PID ngoài policy.
-
-Policy cần có chế độ audit hoặc dry-run trước khi enforce để phát hiện workload cũ có thể bị chặn. Ngoại lệ phải có owner, lý do, phạm vi và thời hạn.
-
-### 11.3. Network và identity boundary
-
-Network policy mặc định deny có thể giới hạn luồng east-west giữa namespace. Workload identity giúp service chỉ nhận quyền tới dependency cần thiết. Không nên coi namespace là ranh giới đủ mạnh cho workload không tin cậy nếu cluster chưa được harden và các shared component có quyền rộng.
-
-### 11.4. Resource isolation
-
-ResourceQuota, LimitRange, requests/limits, priority class và node placement giúp giảm noisy neighbor. Platform team cần theo dõi capacity tổng thể và tránh đặt quota cao hơn nhiều so với capacity có thể phục vụ.
-
-## 12. Cấu hình autoscaling: trách nhiệm ở đâu?
-
-Autoscaling là ví dụ thường gây nhầm lẫn giữa ứng dụng và cluster.
-
-- Application team hiểu tải và latency của service, nên đề xuất metric, target, min/max replicas và behavior phù hợp.
-- Platform team cung cấp metric pipeline, HPA/VPA support, cluster autoscaler, node pool và guardrail.
-- SRE/operations theo dõi capacity, saturation và tác động lên các workload khác.
-
-Ứng dụng có thể khai báo HPA trong namespace nếu được phép. Nhưng nó không nên tự thay đổi cluster autoscaler hoặc cấu hình node pool. Một HPA tăng replica không tạo ra node capacity nếu cluster không còn khả năng mở rộng.
-
-Quy trình cần kết hợp app-level scaling với cluster-level capacity planning. HPA target quá thấp có thể tạo nhiều pod; cluster autoscaler phản ứng chậm có thể gây pending pods; quota thấp có thể ngăn scale dù node còn trống.
-
-## 13. Quản lý thay đổi và cấu hình nhạy cảm
-
-Mọi cấu hình cần được phân loại theo mức độ nhạy cảm và tác động:
-
-| Loại cấu hình | Ví dụ | Kiểm soát |
-|---|---|---|
-| Public/non-sensitive | Log level, display name | Review và schema validation |
-| Operational | Timeout, replica, resource profile | Owner review, test và rollout |
-| Security-sensitive | Network allow-list, RBAC, Pod security | Platform/security approval |
-| Secret | Password, token, private key | Secret manager, access audit, rotation |
-| Cluster-critical | CNI, CSI, control plane, admission | Change management, canary, recovery plan |
-
-Không lưu secret trong Git hoặc plan artifact công khai. Không đưa private key hoặc token vào annotation, ConfigMap hay log. Khi secret bị lộ, cần thu hồi credential, rotation, kiểm tra access history và đánh giá các bản sao có thể còn tồn tại.
-
-### 13.1. Policy và approval theo blast radius
-
-Thay đổi application config trong một service staging có thể chỉ cần review của service owner. Thay đổi network policy trong namespace production có thể cần platform/security review. Nâng cấp CNI hoặc cluster version cần đánh giá toàn bộ workload và có maintenance plan.
-
-Approval nên dựa trên:
-
-- Phạm vi tài nguyên bị ảnh hưởng.
-- Mức criticality và môi trường.
-- Thay đổi quyền hoặc security boundary.
-- Khả năng rollback.
-- Mức độ tương thích với consumer.
-- Thời gian và mức độ gián đoạn dự kiến.
-
-## 14. Quan sát và truy vết cấu hình
-
-Khi xảy ra lỗi, đội vận hành cần biết service đang chạy image nào, cấu hình nào, profile nào và cluster capability version nào. Nếu thiếu metadata, khó phân biệt lỗi do app release hay do platform rollout.
-
-Mỗi workload nên có metadata liên kết:
-
-- Service ID và system ID.
-- Environment ID và namespace.
-- Owner team.
-- Application release/image digest.
-- Application config revision hoặc checksum.
-- Platform profile/capability version.
-- Cluster ID và region.
-- Git commit, pipeline run và operation ID.
-
-Không ghi giá trị secret vào metadata hoặc telemetry. Chỉ ghi version/reference hoặc checksum an toàn.
-
-### 14.1. Metrics và signals
-
-Application team theo dõi:
-
-- Request rate, error rate và latency.
-- Saturation của process, thread pool và connection pool.
-- Crash/restart, readiness và liveness.
-- Config reload failures.
-- Feature flag evaluation hoặc dependency errors.
-
-Platform team theo dõi:
-
-- Node capacity, pending pods và scheduling latency.
-- API server health và admission latency.
-- CNI/CSI errors, DNS latency và ingress health.
-- Cluster autoscaler activity.
-- Add-on version và conformance.
-- Policy denials, quota pressure và cross-namespace traffic findings.
-
-Khi có incident, correlation ID và revision metadata giúp liên kết application release với platform change.
-
-## 15. Ví dụ end-to-end: ứng dụng yêu cầu capability database
-
-Giả sử team Commerce phát triển order-api và cần PostgreSQL cho staging.
-
-**Bước 1: Application team khai báo nhu cầu.** Service manifest chỉ nêu database capability, engine, size profile, backup class và môi trường. Nhóm không khai báo subnet, node pool hoặc quyền quản trị cluster.
-
-**Bước 2: IDP kiểm tra contract.** Nền tảng xác minh service owner, quota, data classification, environment policy và quyền yêu cầu database.
-
-**Bước 3: Platform capability xử lý.** Database platform controller hoặc provider adapter chọn backend phù hợp, tạo database, network access, backup policy và identity binding.
-
-**Bước 4: Cấp service binding.** IDP đăng ký endpoint và secret reference trong secret manager, sau đó cung cấp binding name cho namespace của order-api.
-
-**Bước 5: Application deploy.** Application pipeline triển khai image và cấu hình app tham chiếu tới binding. Nó không cần quyền thay đổi database operator hoặc cluster storage driver.
-
-**Bước 6: Verify.** Health check xác nhận ứng dụng kết nối được database. Catalog ghi quan hệ service-resource và owner.
-
-**Bước 7: Nâng cấp nền tảng.** Platform team nâng database operator hoặc CSI driver qua quy trình riêng, kiểm thử tương thích và rollout theo wave. Application team chỉ cần thay đổi nếu contract hoặc version capability yêu cầu.
+Một mô hình phổ biến là tách **platform GitOps** khỏi **application GitOps**.
 
 ~~~mermaid
-sequenceDiagram
-    participant App as Application Team
-    participant IDP as Internal Developer Platform
-    participant Platform as Platform Capability
-    participant Cluster as Shared Cluster
-    participant Secret as Secret Manager
-    App->>IDP: Request PostgreSQL capability
-    IDP->>IDP: Validate owner, quota and policy
-    IDP->>Platform: Create database binding
-    Platform->>Cluster: Apply approved platform resources
-    Platform->>Secret: Create scoped credential
-    Secret-->>IDP: Secret reference
-    Platform-->>IDP: Endpoint and binding metadata
-    IDP-->>App: Database service binding
-    App->>Cluster: Deploy order-api using binding
-    Cluster-->>App: Workload becomes Ready
+flowchart TD
+    PR1[Platform change PR] --> REV1[Platform/Security review]
+    REV1 --> SYNC1[Platform GitOps Controller]
+    SYNC1 --> SHARED[CNI, DNS, Gateway, admission, telemetry, nodes]
+    PR2[App change PR] --> REV2[Team review + contract/policy checks]
+    REV2 --> SYNC2[Application GitOps Controller]
+    SYNC2 --> APP[Deployment, Service, ConfigMap trong scope]
+    SHARED --> APP
+    APP --> OBS[Observed status + catalog]
+    SHARED --> OBS
 ~~~
 
-Ví dụ cho thấy ứng dụng khai báo capability và tiêu thụ binding; nền tảng sở hữu cách capability được cung cấp và vận hành trên cluster.
+Hai controller có thể cùng sản phẩm GitOps nhưng dùng **AppProjects, service accounts, destinations, repository allowlists và policy** khác nhau. Điều quan trọng là không để app deployment trở thành một con đường thực thi tùy ý cluster-scoped resource.
 
-## 16. Những anti-pattern thường gặp
+### Trách nhiệm của controller
 
-- **Một repository chứa mọi thứ nhưng không có ownership:** mọi nhóm có thể sửa cả app config lẫn cluster config.
-- **Application pipeline dùng cluster-admin:** một lỗi pipeline hoặc credential leak có thể ảnh hưởng toàn cluster.
-- **Nhúng node pool hoặc CNI vào values của service:** ứng dụng phụ thuộc vào chi tiết vận hành và có thể thay đổi phạm vi cluster.
-- **Mỗi service tự cài ingress controller hoặc metrics agent:** tạo nhiều bản triển khai và xung đột tài nguyên dùng chung.
-- **Platform team quản lý cả business feature flags:** thay đổi sản phẩm bị nghẽn qua đội nền tảng.
-- **Không có contract cho capability:** service phụ thuộc vào annotation hoặc field nội bộ không được version hóa.
-- **Build image riêng cho từng môi trường:** khó chứng minh artifact đã test chính là artifact được phát hành.
-- **Dùng ConfigMap cho secret:** thông tin nhạy cảm có thể bị đọc qua quyền không phù hợp.
-- **Thay cluster add-on cùng lúc với nhiều app release:** khó khoanh vùng nguyên nhân khi có lỗi.
-- **Reconcile drift không có exception:** hotfix trong incident bị ghi đè.
-- **Không theo dõi consumer trước platform upgrade:** thay đổi cluster làm hỏng workload không được chuẩn bị.
-- **Coi namespace là security boundary tuyệt đối:** bỏ qua kernel, node, control plane và quyền cluster-scoped.
+- **Platform sync:** thay các capabilities dùng chung, có kiểm thử tương thích, canary/maintenance và rollback rõ.
+- **Application sync:** thay artifacts/config/workload theo schema, giới hạn namespace và có policy/runtime readback.
+- **Tenant sync:** có thể là luồng thứ ba cho namespaces, quotas, RBAC/identity mappings để không làm app pipeline quá quyền.
 
-## 17. Checklist tách cấu hình
+### Anti-pattern: một sync quản cả cụm
 
-Trước khi đưa một capability hoặc service vào vận hành, hãy kiểm tra:
+Nếu một GitOps Application do app team quản lý chứa path `clusters/cluster-a/**` hoặc có khả năng dùng chart hook tạo arbitrary ClusterRole, quyền GitOps quá rộng có thể bypass review. Cần chặn bằng destination/resource allowlists, permissions và admission; chỉ phân repo nhưng dùng một admin token chung chưa đủ.
 
-- [ ] Mỗi trường cấu hình có owner và nguồn sự thật rõ ràng.
-- [ ] Application config chỉ điều khiển phạm vi service được cấp.
-- [ ] Cluster config chỉ được thay đổi qua platform workflow.
-- [ ] Contract giữa app và platform có schema, version và compatibility rule.
-- [ ] Repository và CODEOWNERS phản ánh đúng trách nhiệm.
-- [ ] Application pipeline không có cluster-admin hoặc quyền provider rộng.
-- [ ] Platform pipeline dùng workload identity và approval phù hợp.
-- [ ] Secrets nằm trong secret manager và có rotation/audit.
-- [ ] ConfigMap/Secret reload semantics đã được xác định.
-- [ ] Platform capabilities có version và deprecation policy.
-- [ ] GitOps dependencies và bootstrap order đã rõ.
-- [ ] Cluster-wide changes có canary, upgrade wave và rollback/recovery plan.
-- [ ] Workload có metadata revision để truy vết app và platform version.
-- [ ] Có metrics riêng cho app health và cluster health.
-- [ ] Drift và emergency exception có owner, audit và expiry.
+## 21. Field ownership: một field không nên có hai controller tranh quyền
 
-## 18. Lộ trình triển khai
+Khi app manifests, HPA, rollout controller và platform mutation webhook cùng thay một field, trạng thái có thể dao động.
 
-IDP có thể thực hiện việc tách cấu hình theo các giai đoạn:
+### Ma trận field owner
 
-1. **Kiểm kê cấu hình:** thu thập manifest, Helm values, Terraform, cluster add-ons, scripts và pipeline hiện tại.
-2. **Phân loại theo owner:** đánh dấu application, platform, shared capability, secret và cluster-critical config.
-3. **Xác định contract:** chuẩn hóa schema, defaults, versioning, giới hạn và cách request capability.
-4. **Tách quyền:** thiết lập repository permission, RBAC, IAM và workload identity theo phạm vi.
-5. **Tổ chức GitOps:** tạo application delivery flow và platform operations flow có dependency rõ.
-6. **Chuẩn hóa runtime config:** dùng immutable artifact, environment overlay và secret reference.
-7. **Áp dụng policy:** ngăn app team sửa cluster-scoped resource và kiểm tra workload theo baseline.
-8. **Thiết lập rollout:** canary, upgrade wave, maintenance window và rollback cho platform changes.
-9. **Bổ sung observability:** liên kết app revision, config revision, platform capability version và cluster.
-10. **Đánh giá định kỳ:** đo số thay đổi cross-team, thời gian chờ, policy violations, failed rollouts và incident blast radius.
+| Field/resource | Owner nguồn sự thật | Ngoại lệ / ghi chú |
+| --- | --- | --- |
+| App image digest | Application delivery revision | Chỉ artifact đã được duyệt |
+| App runtime env/config refs | App workload intent | Secrets value nằm ngoài app repo |
+| Deployment resources | Workload profile + app override hợp lệ | Admission có thể deny |
+| Deployment replicas khi HPA chạy | HPA qua scale subresource | GitOps tránh liên tục ghi đè |
+| HPA bounds và signal | Approved scaling intent | Provider/controller support |
+| Namespace quota | Tenant/capacity controller | App chỉ yêu cầu qua API |
+| Default-deny network baseline | Platform/security | App không được xóa |
+| Per-app egress binding | Network capability controller | App khai báo dependency |
+| CoreDNS/CNI config | Platform controller | Không có app override trực tiếp |
+| Telemetry collector | Platform controller | App chỉ cấu hình instrumentation được hỗ trợ |
 
-Nên bắt đầu với một capability có ranh giới rõ như ingress hoặc database binding. Chuẩn hóa contract và quyền trước, sau đó tách pipeline và repository theo nhu cầu. Mở rộng từng capability giúp giảm rủi ro và tạo ví dụ chuẩn cho các nhóm khác áp dụng.
+Kubernetes **Server-Side Apply** có managed fields giúp theo dõi một số quyền sở hữu field giữa field managers nhưng **không phải thay thế cho authorization/policy**. Không nên cố “force conflict” chỉ để thắng controller khác mà không hiểu ranh giới. Thiết kế source of truth phải rõ trước khi chọn công cụ đồng bộ.
 
-## 19. Kết luận
+### Một drift hợp lệ không nên bị “sửa”
 
-Tách cấu hình ứng dụng khỏi cấu hình vận hành cụm dùng chung giúp mỗi nhóm kiểm soát đúng phần trách nhiệm của mình. Application team quản lý image, runtime behavior, deployment values và service-specific configuration. Platform team quản lý cluster, add-on, network, storage, identity baseline, policy và capability dùng chung. IDP kết nối hai phía qua contract ổn định, service binding và workflow có phân quyền.
+HPA tăng `currentReplicas` từ 2 lên 6 là hành vi bình thường, không phải ứng dụng bị cấu hình sai. Nếu app repo giữ `minReplicas=2` và `maxReplicas=8`, GitOps nên quản HPA spec chứ không reset Deployment replica mỗi vòng.
 
-Khi ownership được thực thi trong repository, pipeline, IAM và Kubernetes RBAC; khi GitOps tách application delivery khỏi platform operations; và khi rollout được điều phối theo blast radius, các nhóm có thể phát hành ứng dụng độc lập hơn mà vẫn giữ cluster dùng chung an toàn, nhất quán và có thể vận hành.
+## 22. Validation và preview: cùng một request phải có kế hoạch có thể giải thích
+
+Developer có thể thay memory, health hoặc endpoint profile; trước apply, portal nên tạo một **resolved plan**:
+
+| Trường | Ví dụ | Tác dụng |
+| --- | --- | --- |
+| Requester/owner | User được ủy quyền, `team-checkout` | Tránh giả mạo owner |
+| App config revision | `app-rev-24` | Tái lập hành vi |
+| Workload profile | `http-standard@3.2.0` | Mặc định/dải hỗ trợ |
+| Cluster capability | `cluster-a-capabilities@6` | Có provider feature cần thiết |
+| Source of truth | App GitOps revision | Biết nơi ghi cuối |
+| Override diff | Memory 768Mi → 1Gi | Xác định phạm vi |
+| Policy decision | ALLOW/DENY/APPROVAL_REQUIRED | Quyền và rule cụ thể |
+| Expected side effects | Rolling restart Deployment, không đổi CNI | Giảm bất ngờ |
+| Quota/cost preview | Dải sử dụng dự kiến | Tránh vượt ngân sách |
+| Validation | Schema + quota + env + provider | Không chỉ parse YAML |
+
+### JSON plan minh họa
+
+~~~json
+{
+  "planId": "plan-orders-612",
+  "serviceRef": "component:default/orders-api",
+  "environment": "production",
+  "source": {
+    "appRevision": "app-rev-24",
+    "runtimeProfile": "http-standard@3.2.0",
+    "clusterCapabilityRevision": "cluster-a-cap-6"
+  },
+  "changes": [
+    {
+      "field": "runtime.resources.memoryLimit",
+      "from": "768Mi",
+      "to": "1Gi",
+      "owner": "application-runtime",
+      "effect": "rolling-update"
+    }
+  ],
+  "outOfScope": [
+    "cluster.network.cni",
+    "cluster.dns.coreDns",
+    "cluster.admission"
+  ],
+  "policyDecision": "ALLOW",
+  "status": "PREVIEW_ONLY"
+}
+~~~
+
+Đây là **schema nội bộ minh họa**. `PREVIEW_ONLY` không có nghĩa cluster đã đổi; `ALLOW` dựa trên dữ liệu có thể hết hạn, vì vậy backend phải re-evaluate ở Apply. Không được bỏ qua lỗi provider chỉ vì plan đã thành công.
+
+## 23. Self-service API: chuyển yêu cầu app thành operation có kiểm soát
+
+API có thể hỗ trợ các thao tác như:
+
+~~~text
+POST /v1/workloads/validate
+POST /v1/workloads/plan
+POST /v1/workloads/apply
+GET  /v1/workload-operations/{operationId}
+
+POST /v1/tenants/quota-requests
+GET  /v1/platform-capabilities/{clusterRef}
+~~~
+
+Các endpoint trên là **ví dụ**, không phải API bắt buộc hoặc có sẵn. Hai nhóm thao tác có quyền khác nhau:
+
+- **Workload operation** áp image/config/scaling của một workload do team quản lý.
+- **Tenant/capacity request** xin điều chỉnh giới hạn chung theo chính sách với capacity approver.
+- **Platform capability query** trả danh sách profile/version và giới hạn, **không cho quyền sửa CoreDNS/CNI** chỉ vì có quyền xem.
+
+### Quy trình Apply an toàn
+
+1. Xác thực caller và quyền sửa workload/tenant thực tế.
+2. Resolve immutable workload/owner identity và profile versions.
+3. Validate toàn bộ trường, deny unknown passthrough và kiểm tra cross-field constraints.
+4. Kiểm tra quota, downstream bindings, provider capability và policy.
+5. Dùng expected revision/idempotency key để tránh race và replay.
+6. Ghi operation + plan trước side effects; tách identities theo action.
+7. Apply bằng GitOps/API có quyền hẹp; provider/admission tiếp tục kiểm tra.
+8. Readback actual resources, readiness, health, config revision và audit.
+9. Trả READY hoặc PARTIAL_FAILURE/BLOCKED kèm resource IDs và remediation.
+
+Nếu provider đã tạo Deployment nhưng catalog registration timeout, **không tạo deployment thứ hai** khi retry. Reconcile theo provider ID và operation ledger; không xóa dữ liệu/resource được tiếp quản chỉ vì lỗi đăng ký catalog.
+
+## 24. Config precedence và môi trường: giới hạn override theo đúng scope
+
+Một hệ thống có thể nhận cấu hình từ template default, app repo, runtime profile, environment overlay, policy và provider. Nếu không quy định precedence và owner, staging/production có thể nhận giá trị ngoài ý muốn.
+
+### Một precedence minh họa
+
+1. **Application schema/default:** ý nghĩa nghiệp vụ.
+2. **Runtime profile default:** cách chạy tiêu chuẩn theo workload kind.
+3. **Application override hợp lệ:** giá trị explicit trong dải hỗ trợ.
+4. **Environment constraint:** quota, exposure, residency và runtime availability.
+5. **Security/policy:** có thể **deny** thay đổi; không lặng lẽ biến ý định thành giá trị khác.
+6. **Provider capability:** không được giả định field có hiệu lực nếu adapter không hỗ trợ.
+7. **Observed state:** đọc lại để biết điều gì thực sự chạy.
+
+**Policy là hàng rào, không phải “đè một giá trị lên cuối cùng rồi báo thành công”**. Nếu app xin public ingress trái policy, nên trả lỗi hoặc approval path, không lặng lẽ chuyển internal mà giữ trạng thái request là thành công.
+
+### Môi trường phải có ranh giới thật
+
+- Dev/staging/production nên tách namespace/accounts/credentials/quota phù hợp risk.
+- Chỉ đổi hậu tố tên môi trường không tạo isolation.
+- Production có thể dùng cùng runtime profile semantic nhưng khác bounds và approvals.
+- Staging cần đủ tương đồng production để kiểm thử rollout, health và policy behavior, song không dùng secret production tùy tiện.
+- Dữ liệu nhạy cảm cần môi trường/region được phê duyệt; không cho một app override để thay data residency.
+
+## 25. Nâng cấp platform capability không tự nâng phiên bản ứng dụng
+
+Platform có thể nâng CoreDNS, gateway controller, CNI, CSI, autoscaler, admission hoặc collector. Các thay đổi này có **vòng đời khác** với application release.
+
+| Thay đổi | Owner | Phạm vi test | Ảnh hưởng có thể xảy ra |
+| --- | --- | --- | --- |
+| App image mới | Service Owner | App/contract/rollout tests | Request errors, behavior, message compatibility |
+| App health config | Service Owner | Probe/drain/smoke | Availability của một workload |
+| Namespace quota | Platform tenant/capacity | Capacity/fairness | Pod Pending của một team |
+| CoreDNS upgrade | Platform DNS | DNS/latency/cross-namespace | Resolution của nhiều workloads |
+| CNI upgrade | Platform network | NetworkPolicy/routing/MTU | Pod connectivity toàn cụm |
+| Gateway controller upgrade | Platform edge | Host/path/TLS/routing | Nhiều public/private APIs |
+| Collector upgrade | Platform SRE | Telemetry compatibility/retention | Mất log/trace/metric diện rộng |
+| Admission policy change | Platform/Security | Allow/deny regression | Workload deployment bị chặn |
+| Node image upgrade | Platform infra | App compatibility, drain, capacity | Reschedule/pod disruption |
+
+**Một PR nâng CNI không nên buộc tất cả team sửa application manifests theo cùng ngày** nếu compatibility contract đã được platform công bố. Ngược lại, nếu app phụ thuộc hành vi không được hỗ trợ, phải có quá trình thông báo, migration và test trước khi breaking change.
+
+### Versioning có thể tách
+
+- Project template version: mã/manifest sinh ở lần khởi tạo.
+- Application config schema version: cú pháp/semantics của tham số app.
+- Runtime profile version: defaults và extension points.
+- Cluster capability bundle version: shared controllers và policy.
+- Provider adapter version: mapping intent sang runtime.
+- Workload desired revision và observed revision: đang khai báo gì và chạy gì.
+
+Không nên nói “đã nâng template nên mọi dự án cũ đã được nâng CNI/health/identity”. Những đối tượng này có owner và vòng đời độc lập.
+
+## 26. Rollout và rollback cho shared config: không áp như một app release
+
+Một thay đổi shared cluster như CoreDNS hoặc gateway controller có thể làm gián đoạn nhiều service. Cần mức kiểm thử và khả năng khôi phục tương xứng với blast radius.
+
+### Quy trình rollout đề xuất
+
+1. **Inventory consumers:** ai phụ thuộc DNS/gateway/admission/collector và profile versions nào?
+2. **Tính compatibility:** API schemas, CRDs, RBAC, config deprecations, behavior và required node/runtime versions.
+3. **Chạy tests:** lab/sandbox, smoke của workload mẫu online/worker/batch, negative policy tests.
+4. **Canary theo cluster/zone/node pool:** giới hạn phạm vi lỗi, giám sát error budget và telemetry.
+5. **Phê duyệt:** owner và người trực vận hành có phương án rollback/roll-forward.
+6. **Triển khai theo đợt:** health checks cho shared controller và representative consumers.
+7. **Theo dõi sau rollout:** DNS failures, ingress errors, pod readiness, events, telemetry ingestion.
+8. **Cập nhật catalog/capability registry:** version mới và trạng thái thực.
+9. **Xử lý consumers cũ:** migration có thời gian, tránh bỏ qua breaking changes.
+
+### Rollback không luôn là revert YAML
+
+Một CRD/schema migration, storage controller upgrade, certificate trust root rotation hoặc thay network dataplane có thể làm trạng thái cũ không còn tương thích. Phải có backup/restore hoặc roll-forward plan tùy hệ thống; không hứa `git revert` tự khôi phục mọi trạng thái.
+
+### App rollback riêng
+
+Khi `orders-api` deploy revision lỗi, app team có thể rollback digest/flags/config trong **phạm vi workload**, giữ nguyên platform controller hiện hành. Đây chính là một lợi ích thiết thực của việc tách vòng đời.
+
+## 27. Drift: cấu hình nào lệch và ai có trách nhiệm sửa?
+
+**Configuration drift** không chỉ là hai file YAML khác nhau. Nó là sự không nhất quán giữa intent, nguồn sự thật, desired resource và observed runtime; hoặc một thay đổi ngoài đường được hỗ trợ.
+
+### Phân loại drift
+
+| Trường hợp | Có phải drift cần xử lý? | Owner |
+| --- | --- | --- |
+| HPA tăng replica từ 2 lên 6 theo tải | Không, nếu nằm trong policy | Scaler/Workload Owner theo contract |
+| App chọn memory 1Gi hợp lệ, khác default 768Mi | Không | Service Owner |
+| Git desired là 1Gi, provider observed vẫn 768Mi | Có thể là reconciliation/rollout delay hoặc lỗi | App delivery + platform |
+| Developer sửa CoreDNS bằng cluster-admin ngoài pipeline | Có, vi phạm boundary | Platform/Security incident |
+| Shared gateway được platform nâng đúng revision | Không | Platform |
+| Namespace quota bị chart app ghi đè | Có, ownership conflict | Tenant/platform controller |
+| Collector configuration hiện hành khác version đã phê duyệt | Có | Platform/SRE |
+| Provider thêm default field đã được document | Có thể bình thường, cần xét semantics | Platform adapter |
+
+### Hướng giải quyết
+
+1. Xác định **source of truth và field owner** trước khi sửa.
+2. Đọc revision/timestamp của desired và observed state.
+3. Xác minh controller đang healthy và quyền reconcile còn hợp lệ.
+4. Phân biệt thay đổi có phê duyệt với console/manual mutation.
+5. Không dùng force-reconcile xóa resource có dữ liệu hoặc sửa cấu hình app hợp lệ.
+6. Báo owner, reason code, blast radius và cơ chế khôi phục.
+7. Ghi audit và cập nhật catalog theo kết quả kiểm chứng.
+
+## 28. Incident: tách root cause app khỏi shared platform
+
+Một lỗi từ shared component có thể xuất hiện như lỗi ứng dụng: API 503, timeout database, pod không ready hoặc worker lag tăng. Tách ownership giúp **điều tra đúng tầng**.
+
+### Bảng điều tra nhanh
+
+| Triệu chứng | Dấu hiệu app-local | Dấu hiệu shared-platform |
+| --- | --- | --- |
+| Chỉ `orders-api` lỗi sau deploy | Image/config revision mới, logs app | Cần kiểm tra thêm nhưng có thể là app |
+| Nhiều namespace cùng `NXDOMAIN` | Một service name không hợp lệ | CoreDNS/forwarding/zone/network |
+| Nhiều service 502/503 cùng lúc | Một backend readiness fail | Gateway/controller/TLS/route |
+| Chỉ pod mới bị deny | Resource/profile hoặc image policy | Admission policy/cluster release mới |
+| Không có metrics từ nhiều service | Instrumentation của từng app | Collector/ingestion/backend shared |
+| Worker tăng lag sau deploy | Code xử lý message, broker binding | Shared broker network/identity/metrics |
+| Pod Pending diện rộng | Quota của một team | Node capacity, cloud quota, scheduler plugin |
+
+**Một dấu hiệu không thay thế bằng chứng.** Root cause cần logs/traces, events, provider state, thời điểm rollout app/platform và các phép kiểm tra phủ định.
+
+### Phân chia first response
+
+- Service Owner: xác minh app revision, config, readiness, dependency calls, business SLI.
+- Platform On-call: xác minh CNI/DNS, gateway, nodes, quota/admission, shared telemetry.
+- Security/Identity: quyền, certificate, authn/authz, policy deny hoặc compromised credential.
+- Incident Commander/SRE nếu có: điều phối, quyết định blast radius, recovery và truyền thông.
+
+Nếu shared cluster đang lỗi, không khuyến khích mọi team tự “fix” bằng cách sửa CoreDNS, mở egress hoặc tắt mTLS trong repository.
+
+## 29. Self-service yêu cầu shared capability mới thế nào?
+
+Tách ownership không có nghĩa developer **không được yêu cầu** tính năng mới. Nó có nghĩa thay đổi được đưa qua **API và quy trình đúng owner**.
+
+### Ví dụ nhu cầu
+
+Developer nói: “`orders-api` cần gọi một đối tác qua private egress, endpoint dùng DNS động”. Nếu profile hiện tại không có connector phù hợp, nên có:
+
+1. Tập thông tin nhu cầu: destination, protocol, data classification, latency, quota, owner và expected traffic.
+2. Kiểm tra capabilities hiện hành và lý do chưa đáp ứng.
+3. Product intake cho platform/network/Security đánh giá một **egress capability**.
+4. Prototype sandbox, policy/cost review và failure tests.
+5. Publish capability version và binding API có schema.
+6. Developer chọn binding mới trong WorkloadIntent, **không chỉnh CNI/CoreDNS trực tiếp**.
+7. Đo adoption, support incidents và xem có nên mở rộng golden path.
+
+### Lộ trình tự phục vụ nên có ba mức
+
+| Mức | Ví dụ | Cách dùng |
+| --- | --- | --- |
+| Preset | Internal HTTP endpoint/standard logging | Chọn profile, triển khai tự động |
+| Supported override | Memory trong dải, thêm dependency binding đã duyệt | Validate và apply |
+| Exception/new capability | Custom network driver, GPU pool, egress đặc thù | Review, thử nghiệm, version, có thời hạn khi cần |
+
+**Mục tiêu không phải biến mọi thay đổi thành ticket**, mà là giữ shared changes có owner và tạo thêm extension points khi một nhu cầu lặp lại có bằng chứng.
+
+## 30. Tích hợp service catalog: mô tả cả service lẫn capability
+
+Service catalog không chỉ liệt kê repository. Trong IDP, nó nên giúp trả lời: dịch vụ nào dùng runtime profile nào, đang ở environment nào, và những shared platform capabilities nào có thể ảnh hưởng nó.
+
+### Gợi ý metadata
+
+~~~yaml
+# Ví dụ khái niệm; không phải schema Backstage bắt buộc.
+serviceRef: component:default/orders-api
+ownerRef: group:default/team-checkout
+environment: production
+application:
+  sourceRevision: app-rev-24
+  imageDigest: "sha256:EXAMPLE_DIGEST"
+runtime:
+  workloadProfile: http-standard@3.2.0
+  clusterRef: cluster-a
+  desiredRevision: workload-rev-52
+  observedRevision: workload-rev-52
+  lastObservedAt: "2026-12-01T09:00:00Z"
+platformCapabilities:
+  network: restricted-cni@4
+  dns: cluster-dns@5
+  gateway: internal-gateway@3
+  telemetry: otel-platform@6
+links:
+  runbookRef: runbook:checkout/orders-api
+  dashboardRef: dashboard:orders-api-prod
+~~~
+
+**Không sao chép bí mật/endpoint nhạy cảm hoặc metadata ngoài quyền** lên catalog. Các refs là minh họa; hệ thống thật cần schema phù hợp, liên kết đến nguồn có thẩm quyền và thông tin thời điểm quan sát để tránh trạng thái stale.
+
+### Lợi ích vận hành
+
+Khi platform lên kế hoạch nâng `cluster-dns@5`, có thể truy inventory các workloads/regions bị ảnh hưởng và chọn representative consumers để canary. Khi ứng dụng muốn nâng `http-standard`, thấy rõ phiên bản đang dùng và có migration path; không cần đọc toàn bộ cluster manifest bằng tay.
+
+## 31. Kiểm thử tách quyền và ngăn app sửa shared resources
+
+Kiểm thử cần chứng minh **một app delivery có thể làm đủ việc hợp lệ và không thể làm việc vượt thẩm quyền**.
+
+### Ma trận test
+
+| Tình huống | Kết quả mong đợi |
+| --- | --- |
+| Đổi app feature flag được duyệt | App config cập nhật theo contract, không đổi CNI |
+| Đổi image digest hợp lệ | Deploy đúng revision, admission pass |
+| Tăng memory trong dải, quota đủ | Plan/rollout success và observed đúng |
+| Vượt quota team | Deny với lý do, không sửa quota |
+| App chart cố tạo ClusterRoleBinding | CI/policy/admission/provider deny |
+| App chart cố sửa CoreDNS ConfigMap | Deployer RBAC deny và platform audit phát hiện |
+| App chart yêu cầu privileged host mount | Admission/policy chặn |
+| App thử đọc secret team khác | Workload identity/RBAC deny |
+| App tự thay NetworkPolicy baseline | RBAC/field ownership hoặc policy deny |
+| Platform nâng gateway controller | Representative app HTTP traffic test pass |
+| Platform thay DNS forwarding | DNS tests từ nhiều namespaces/network views pass |
+| Collector upgrade lỗi | Có rollback/roll-forward và telemetry gap alert |
+| HPA tăng replicas | GitOps không reset về số cố định |
+| Hai PR cùng sửa một field | Conflict/re-plan, không ghi đè lặng lẽ |
+| Preview pass nhưng provider policy đổi trước apply | Re-evaluate và deny nếu cần |
+| CD apply timeout sau khi resource đã tạo | Reconcile theo provider ID, không tạo duplicate |
+| App rollout lỗi khi platform ổn | Rollback app riêng, không rollback shared capabilities |
+| Cluster upgrade phá compatibility | Platform rollout dừng/canary fail, có thông báo consumers |
+
+### BDD: application không thể cập nhật cluster-wide DNS
+
+~~~text
+Given: app deploy identity được giới hạn vào orders-api trong checkout-prod
+And:   CoreDNS được quản lý bởi platform GitOps/controller riêng
+When:  pipeline ứng dụng cố apply thay đổi lên CoreDNS ConfigMap
+Then:  provider authorization hoặc policy từ chối
+And:   current CoreDNS configuration không thay đổi
+And:   operation/audit ghi actor, target và denial reason
+And:   pipeline ứng dụng báo lỗi có remediation chính thức
+~~~
+
+### BDD: app config thay nhưng shared platform giữ nguyên
+
+~~~text
+Given: orders-api sử dụng profile http-standard@3.2.0
+And:   cluster network/dns/gateway capabilities đã được phê duyệt
+When:  Service Owner thay memoryLimit từ 768Mi thành 1Gi trong dải
+Then:  self-service API xác thực owner, quota và profile
+And:   resolved plan chỉ thay workload-scoped resources
+And:   platform-owned CNI, CoreDNS, gateway controller không bị sửa
+And:   observed Deployment revision và memory limit đúng sau rollout
+~~~
+
+### BDD: platform nâng gateway không cần sửa app source
+
+~~~text
+Given: nhiều online services dùng internal-gateway@3
+And:   platform có compatibility contract và canary environment
+When:  platform rollout internal-gateway@4
+Then:  route/TLS/authorization/smoke tests đạt trên representative workloads
+And:   app image revisions không bị thay vô cớ
+And:   nếu có regression, platform dừng rollout và thực hiện recovery plan
+And:   catalog capability version cập nhật theo observed state
+~~~
+
+Test phải chạy trong sandbox/quyền giới hạn hoặc môi trường thử nghiệm phù hợp. Không thử leo quyền hoặc sửa shared controller production để “chứng minh” guardrail.
+
+## 32. Case study: `orders-api` điều chỉnh ứng dụng mà không làm ảnh hưởng cụm
+
+**Bối cảnh:** Platform Team vận hành cluster `cluster-a` với network CNI, CoreDNS, gateway, node autoscaler và OpenTelemetry collector do platform GitOps quản. Team Checkout sở hữu `orders-api`, `payment-events-worker`; Finance sở hữu `daily-reconciliation`. Mỗi team dùng project templates và self-service runtime API.
+
+### Bước 1 — Developer muốn tăng memory và sửa timeout nghiệp vụ
+
+Checkout sửa `PAYMENT_TIMEOUT_MS` trong app config và đề xuất `memoryLimit=1Gi` qua WorkloadIntent. Đây là hai lớp khác nhau: business timeout do app định nghĩa; memory runtime bị giới hạn bởi profile và quota.
+
+**Kết quả mong đợi:** ứng dụng chạy revision/config mới sau rollout; Platform Team không phải sửa CoreDNS hay node pool.
+
+### Bước 2 — API tạo plan có nguồn giá trị rõ
+
+Resolver lấy app config, `http-standard@3.2.0`, tenant quota, identity và capability bundle `cluster-a`. Plan hiển thị changed fields, source revision, rollout effect và SLO test. Nếu quota thiếu, API trả lý do và đường xin thêm quota, không tăng namespace budget bằng token app.
+
+### Bước 3 — GitOps triển khai workload có quyền giới hạn
+
+Application GitOps chỉ áp `Deployment`/`ConfigMap` và các resources trong scope đã được duyệt. Admission kiểm tra image, security context, resource policy; workload identity và network bindings vẫn được platform quản.
+
+**Điểm học:** tự phục vụ có thể thực hiện đầy đủ mà không cấp cluster-admin cho team Checkout.
+
+### Bước 4 — Quan sát và rollback
+
+Dashboard thấy memory limit và observed revision mới, request error/latency sau rollout. Nếu app xử lý timeout sai, rollback app revision; không thay gateway/controller. Nếu Deployment không nhận giá trị mới do GitOps reconcile lỗi, Platform Team điều tra delivery layer dựa operation ID.
+
+### Bước 5 — Nhu cầu DNS khác thường
+
+Checkout yêu cầu private DNS forwarding tới một domain đối tác. Yêu cầu này **không còn là app config thuần túy** nếu cần thay DNS hạ tầng chung. Platform đánh giá egress/DNS capability, security, ownership, caching, failover; xây connector hoặc profile mới rồi cho Checkout khai dependency binding. Không cho team sửa CoreDNS ConfigMap trực tiếp.
+
+### Bước 6 — Platform nâng CoreDNS
+
+Platform thực hiện upgrade với representative DNS tests cho API, worker và job, theo dõi resolution failure và error budget. Checkout không cần rebuild image chỉ vì CoreDNS patch, nhưng có thể được thông báo nếu một dependency đang dùng DNS behavior không nằm trong contract.
+
+### Ma trận quyết định trong tình huống
+
+| Yêu cầu | Đường xử lý | Người quyết định cuối |
+| --- | --- | --- |
+| Đổi `PAYMENT_TIMEOUT_MS` | Application config PR | Checkout |
+| Tăng memory trong dải | Runtime override API/PR | Checkout, policy kiểm tra |
+| Tăng team quota | Tenant capacity request | Platform/capacity approver |
+| Chuyển private hostname được duyệt | Endpoint intent | App yêu cầu, platform controller áp |
+| Sửa CoreDNS forwarding chung | Platform change/capability intake | Platform networking |
+| Nâng gateway controller | Platform release | Platform/SRE |
+| Tắt admission security policy | Không qua app override | Security/policy process |
+
+## 33. Đo trải nghiệm developer và hiệu quả của sự tách biệt
+
+Một thiết kế tốt phải đem lại **giảm toil mà không mất kiểm soát**.
+
+| Chỉ số | Ý nghĩa |
+| --- | --- |
+| Time from app config PR to verified deployment | Vòng phản hồi developer có nhanh không? |
+| % app deploys không cần platform admin intervention | Tính tự phục vụ thực tế |
+| Unauthorized shared-resource mutation attempts | Có app pipeline đang tìm đường vượt quyền không? |
+| Shared-platform incident blast radius | Cluster changes ảnh hưởng bao nhiêu workloads? |
+| Quota request/approval lead time | Tenant capability có tạo bottleneck không? |
+| Configuration drift age | Desired/observed mismatch được xử lý nhanh không? |
+| Profile adoption vs unsupported overrides | Golden path có đáp ứng yêu cầu không? |
+| App rollback independence | Một app có thể khôi phục mà không đổi shared components không? |
+| Platform upgrade compatibility failures | Chất lượng compatibility contract và canary |
+| Mean time to identify fault domain | Có phân biệt app lỗi với DNS/CNI/gateway lỗi nhanh hơn không? |
+| Developer satisfaction/support tickets | Ownership và thông báo lỗi có dễ hiểu không? |
+| Audit completeness | Ai đổi cấu hình nào, ở scope nào, đã apply ra sao? |
+
+Các metric labels nên dùng profile version, workload kind, environment, provider, reason code; tránh user email, request ID, resource ID ngẫu nhiên, raw token hoặc dữ liệu nhạy cảm làm labels high-cardinality. Chi tiết có thể nằm trong audit logs được phân quyền và có retention.
+
+### Diễn giải tín hiệu
+
+Nếu developer thường xin sửa cluster DNS để kết nối dịch vụ, có thể platform thiếu **supported dependency binding**. Nếu một App CI vẫn cần cluster-admin để deploy, điều đó chỉ ra ranh giới automation chưa đúng. Nếu mỗi lần nâng collector phải sửa hàng trăm app repositories, có thể shared capability và application instrumentation đang bị coupling quá chặt.
+
+## 34. Checklist thiết kế ranh giới cấu hình cho IDP
+
+### Phân loại và trách nhiệm
+
+- [ ] Đã phân loại rõ app config, workload runtime config, tenant config và shared platform config.
+- [ ] Mỗi loại có owner quyết định, owner thực thi, support route và blast radius.
+- [ ] Project templates chỉ sinh những trường app/workload cần dùng hoặc reference đến capabilities.
+- [ ] Có runtime profiles, approved bindings và extension points thay vì raw cluster-admin pass-through.
+- [ ] Có versioning độc lập cho app schema, runtime profile, platform capability và observed revision.
+
+### Quyền và bảo mật
+
+- [ ] App deploy identity không thể sửa CNI/CoreDNS/admission/nodes/cluster roles dùng chung.
+- [ ] Tenant quota/RoleBinding và workload identity được cấp bởi cơ chế có thẩm quyền.
+- [ ] Backend kiểm tra caller/owner thực, quota, schema, policy và provider capability.
+- [ ] Admission/RBAC/provider chặn các manifest độc hại hoặc vượt scope, kể cả bypass portal.
+- [ ] Secret value không nằm trong repo/log/catalog; có rotation và reference có quyền.
+- [ ] Network egress/ingress được yêu cầu qua bindings/profiles; platform giữ shared controllers.
+
+### GitOps và vận hành
+
+- [ ] Application và platform changes có source of truth, quyền sync và review tách biệt.
+- [ ] HPA/GitOps và các controllers không tranh nhau ownership cùng field.
+- [ ] Preview chỉ rõ changes/out-of-scope, chi phí, policy và rollout effect.
+- [ ] Apply có expected revision, idempotency, audit và provider readback.
+- [ ] Catalog hiện app/cluster capability versions, desired/observed, owner và links.
+- [ ] Có thử nghiệm app deploy riêng, platform upgrade canary và negative policy tests.
+- [ ] Shared changes có compatibility, blast radius, rollback/roll-forward plan.
+- [ ] Có runbooks phân biệt app incident với shared cluster incident.
+
+### Câu hỏi tự luyện
+
+1. Vì sao một `ConfigMap` nằm trong namespace ứng dụng chưa chắc là resource do app team sở hữu?
+2. Vì sao pipeline cập nhật Deployment không nên có quyền sửa `ClusterRoleBinding`?
+3. Khi cần kết nối tới API mới, điều gì nên được biểu diễn bằng dependency binding thay vì sửa CNI/CoreDNS?
+4. HPA tăng replica từ 2 lên 6 có phải drift không? Cần xác định field owner nào?
+5. Nếu platform nâng gateway và API bị 503, trách nhiệm điều tra của app và platform khác nhau thế nào?
+6. Khi app config cập nhật trong ConfigMap, những trường hợp nào yêu cầu restart/reload để có hiệu lực?
+7. Vì sao thay quota của team không nên được thực hiện bằng chính chart của một service?
+8. GitOps app và platform nằm ở hai repo khác nhau đã đủ bảo mật chưa nếu cùng dùng cluster-admin token?
+9. Khi cần thay root CA, tại sao đó là platform release có compatibility plan chứ không phải app feature flag?
+10. Điều gì chứng minh developer đã thực sự nhận cấu hình mới: PR merged, desired state hay observed state?
+
+**Kết luận:** tách cấu hình ứng dụng khỏi cấu hình vận hành cụm dùng chung là một **ranh giới sản phẩm và quyền hạn** của Internal Developer Platform. Developer tự quản nghiệp vụ, artifact và runtime overrides trong phạm vi được hỗ trợ; đội nền tảng quản cụm, bảo mật, hạ tầng chia sẻ và cấp các capability có hợp đồng. GitOps, self-service API, service catalog, policy, identity và observability phải cùng phản ánh sự phân tách này. Khi đó một bản phát hành ứng dụng không còn đồng nghĩa với một thay đổi cluster, còn platform có thể nâng cấp hạ tầng theo quy trình độc lập mà không đánh mất quyền tự chủ và độ tin cậy của các đội phát triển.

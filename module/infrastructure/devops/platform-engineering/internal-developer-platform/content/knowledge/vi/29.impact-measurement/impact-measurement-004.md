@@ -1,695 +1,1205 @@
 # Theo dõi số bước thủ công và nhu cầu hỗ trợ còn lại
 
-Một Internal Developer Platform (IDP) được xây dựng để giúp lập trình viên tự hoàn thành các công việc thường gặp: tạo service, khởi tạo repository, cấp database, cấu hình pipeline, triển khai môi trường và truy cập dịch vụ dùng chung. Tuy nhiên, việc có portal hoặc API tự phục vụ chưa chứng minh rằng công việc đã thực sự tự động hóa. Developer vẫn có thể phải gửi ticket để xin quyền, nhờ platform team chạy lệnh, sửa cấu hình thủ công hoặc chờ một người xác nhận ngoài workflow.
+Một developer muốn tạo service mới từ golden path. Họ mở portal, chọn template, điền form và gửi request. Sau đó họ phải nhắn platform engineer để xin quyền repository, hỏi ai sở hữu database provisioning, chờ người khác thêm secret reference, tự sửa CI workflow và mở ticket vì không biết deployment bị chặn ở đâu. Cuối cùng service chạy được, nhưng journey đó chưa phải self-service theo nghĩa platform đã giúp developer tự hoàn thành công việc.
 
-Để đánh giá tác động của IDP, cần theo dõi số bước thủ công còn lại và nhu cầu hỗ trợ mà developer vẫn cần. Các phép đo này cho biết hành trình nào đã tự phục vụ được, điểm nào vẫn cần con người, thời gian hỗ trợ đang tiêu tốn ở đâu và cơ hội cải thiện tiếp theo nằm ở bước nào. Chúng cũng giúp phân biệt “đã tự động hóa thao tác” với “đã loại bỏ công việc cho người dùng”.
+Một dashboard chỉ ghi “service creation succeeded” có thể bỏ sót phần lớn công sức con người ở phía sau. Ngược lại, đếm mọi lần developer trao đổi với platform team như một bước thủ công cũng có thể phóng đại vấn đề: có những quyết định cần review chuyên môn, approval theo policy hoặc hỗ trợ có chủ đích. Muốn cải thiện IDP, cần biết **bước thủ công nào còn tồn tại, ai phải thực hiện, vì sao cần làm, mất bao nhiêu công sức và nhu cầu hỗ trợ nào lặp lại**.
 
-Trong `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, đo lường cần bao phủ toàn bộ hành trình từ lúc developer bắt đầu yêu cầu tới khi họ sử dụng được kết quả. Bài học này trình bày cách xác định baseline, phân loại manual touchpoint, đo support demand, xây dựng event taxonomy, tính các chỉ số phù hợp và dùng dữ liệu để ưu tiên cải tiến golden path.
+Bài này tập trung vào **theo dõi số bước thủ công và nhu cầu hỗ trợ còn lại** trong Internal Developer Platform (IDP). Hai nhóm chỉ số liên quan nhưng khác nhau:
 
-## 1. Vì sao cần đo bước thủ công và nhu cầu hỗ trợ?
+- **Manual steps:** các hành động con người phải thực hiện trong journey để hoàn thành công việc, bao gồm thao tác ngoài platform, nhập lại dữ liệu, xin quyền, chạy script, handoff hoặc kiểm tra thủ công.
+- **Support demand:** nhu cầu trợ giúp phát sinh khi developer không thể tự tìm hiểu, hoàn tất hoặc khắc phục journey bằng self-service và tài liệu hiện có.
 
-Một workflow có thể hoàn tất nhanh ở phía hệ thống nhưng vẫn tạo nhiều việc cho developer. Ví dụ, API tạo database chỉ mất vài phút nhưng người dùng phải tìm tài liệu, điền form, nhờ approver, gửi ticket cho network team, trao đổi để lấy connection string và nhờ platform team cập nhật catalog. Nếu chỉ đo thời gian provisioning, tổ chức sẽ bỏ sót phần lớn ma sát.
+Mục tiêu không phải loại bỏ mọi tương tác con người. Mục tiêu là làm rõ công việc nào có thể được chuẩn hóa hoặc tự động hóa, công việc nào cần quyết định chuyên môn, và developer có nhận được hướng dẫn đủ tốt để tiếp tục hay không.
 
-Đo manual steps và support demand giúp trả lời:
+Một **Internal Developer Platform** là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM** khám phá service catalog, template, self-service API, guardrail, vận hành nền tảng và cách đo trải nghiệm nhà phát triển. Bài thuộc chương **Đo hiệu quả**, hướng dẫn xây dựng taxonomy, event, denominator, dashboard và vòng lặp cải tiến cho manual effort và support demand.
 
-- Developer cần thực hiện bao nhiêu thao tác ngoài luồng tự phục vụ?
-- Bao nhiêu lần một người phải can thiệp để hoàn tất hành trình?
-- Những yêu cầu nào vẫn cần ticket hoặc hỗ trợ trực tiếp?
-- Developer đang chờ phê duyệt, chờ platform team hay tự xử lý lỗi?
-- Công việc nào bị lặp lại do form, template hoặc tài liệu chưa rõ?
-- Mức hỗ trợ cần thiết có giảm sau khi ra mắt một golden path mới không?
-- Team nào hoặc loại service nào vẫn gặp nhiều bước thủ công?
-- Automation có giảm effort tổng thể hay chỉ chuyển công việc từ developer sang platform team?
+Các event, công thức, schema, bảng số liệu và tình huống trong bài là ví dụ minh họa. Cần điều chỉnh theo quy trình support, identity, change governance và hệ thống telemetry của tổ chức.
 
-Các chỉ số này giúp đánh giá kết quả từ góc nhìn người dùng và đội vận hành. Chúng cũng giúp phát hiện tự động hóa chưa hoàn chỉnh: workflow báo `success` nhưng vẫn cần một người làm bước cuối.
+> **Nguyên tắc:** Đếm công việc con người thực sự phải làm, không đếm mọi click; phân biệt manual work bắt buộc với workaround có thể loại bỏ; đo cả số lần, thời gian, effort và kết quả; kết hợp support demand với completion, quality và guardrails để không tối ưu bằng cách từ chối trợ giúp hoặc bỏ kiểm soát.
 
-## 2. Phân biệt manual step, human touch, support request và effort
+## 1. Mục tiêu học tập
 
-Không nên gộp mọi tương tác với con người thành một con số. Một bước thủ công, một lần liên hệ hỗ trợ và thời gian thực hiện là các khía cạnh khác nhau.
+Sau bài học, bạn có thể:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
-|---|---|---|
-| Manual step | Một hành động mà developer hoặc operator phải tự thực hiện ngoài phần tự động của hành trình | Tự tạo DNS record sau khi provision service |
-| Human touchpoint | Một điểm trong workflow cần người xem xét, quyết định hoặc thao tác | Approver xác nhận quyền production |
-| Support request | Một yêu cầu trợ giúp được gửi tới platform/support team | Ticket hỏi cách cấu hình pipeline |
-| Support interaction | Một lần trao đổi hoặc can thiệp trong quá trình xử lý | Comment hỏi thêm thông tin hoặc phiên hỗ trợ trực tiếp |
-| Active effort | Thời gian con người thực sự dành để thực hiện công việc | 12 phút đọc log và sửa manifest |
-| Waiting time | Thời gian chờ người khác hoặc hệ thống xử lý | Chờ approval 4 giờ |
-| Rework | Công việc phải làm lại do lỗi, thiếu thông tin hoặc kết quả không đạt | Gửi lại request vì chọn sai environment |
-| Self-service completion | Developer hoàn thành hành trình mà không cần hỗ trợ thủ công ngoài các kiểm soát chuẩn đã công bố | Tạo staging database từ portal và nhận kết quả dùng được |
+1. Phân biệt manual step, human decision, approval, support interaction và automated operation.
+2. Xây dựng taxonomy cho manual work và support demand trong IDP.
+3. Xác định journey, stage, actor, beneficiary và executor.
+4. Định nghĩa manual-step rate, assisted journey rate, support contact rate và support resolution.
+5. Chọn denominator theo eligible journeys, completed journeys, service hoặc opportunity.
+6. Đo số bước, thời gian, effort, handoff, rework và repeat contacts.
+7. Thu thập tín hiệu hỗ trợ từ ticket, chat, office hours, escalation và operator intervention.
+8. Phân biệt support demand được ghi nhận với nhu cầu chưa được ghi nhận.
+9. Thiết kế event taxonomy, correlation IDs và data model.
+10. Phân tích theo capability, persona, team maturity, service class và platform version.
+11. Bảo vệ privacy và tránh dùng metric để đánh giá năng suất cá nhân.
+12. Đo self-service success và deflection mà không khuyến khích giấu ticket.
+13. Thiết lập dashboard, baseline, SLO và quality guardrails.
+14. Ưu tiên cải tiến theo effort, frequency, impact và automation feasibility.
+15. Đánh giá thay đổi bằng cohort, experiment và feedback định tính.
 
-Một approval bắt buộc vì rủi ro production không nhất thiết là dấu hiệu IDP kém. Nhưng nếu developer phải nhắn riêng cho approver vì workflow không hiển thị trạng thái hoặc không định tuyến đúng người, đó là ma sát cần đo. Cần phân biệt human control có chủ đích với hỗ trợ phát sinh do thiết kế chưa tốt.
+## 2. Manual work và support demand là gì?
 
-### 2.1. Manual step không đồng nghĩa với số click
+### 2.1. Manual step
 
-Một lần click có thể khởi động công việc kéo dài nhiều giờ; một thao tác dòng lệnh có thể mất vài giây nhưng đòi hỏi kiến thức chuyên sâu. Đếm click đơn thuần không phản ánh effort. Nên ghi nhận hành động có ý nghĩa trong workflow và đo thời gian hoạt động riêng.
+Một manual step là hành động cần người thực hiện để journey tiến tới kết quả. Ví dụ:
 
-### 2.2. Support request không đồng nghĩa với số ticket
+- Gửi ticket để được cấp quyền repository.
+- Nhờ platform engineer tạo database thay vì dùng provisioning form.
+- Sao chép thông tin từ catalog sang một hệ thống khác.
+- Chạy script thủ công để bootstrap CI.
+- Tự tìm secret owner và xin binding.
+- Nhập lại thông tin đã có trong service catalog.
+- Gửi bằng chứng qua chat để approver xem xét.
+- Nhờ operator sửa cấu hình sau khi policy check thất bại.
+- Thực hiện smoke test bằng tay vì platform chưa có verification.
 
-Một ticket có thể chứa nhiều lần trao đổi, nhiều người tham gia và nhiều lần chuyển nhóm. Một câu hỏi được giải quyết qua chat hoặc cuộc gọi có thể không tạo ticket. Cần định nghĩa các kênh hỗ trợ nằm trong phạm vi đo và tránh coi ticket count là toàn bộ support demand.
+Không phải mọi thao tác người dùng đều là manual step cần loại bỏ. Developer chọn template, xem diff hoặc xác nhận destructive action có thể là thao tác tương tác cần thiết của sản phẩm. Cần đo **công việc ngoài luồng chuẩn hoặc phần việc con người phải làm thêm để đạt outcome**.
 
-### 2.3. Phân biệt hỗ trợ cần thiết và hỗ trợ do ma sát
+### 2.2. Support demand
 
-Một số công việc luôn cần người có thẩm quyền như production approval hoặc risk acceptance. Những tương tác này có thể là control được thiết kế có chủ đích. Ngược lại, yêu cầu hỏi lại vì form thiếu trường, hướng dẫn không rõ hoặc quyền mặc định sai là support demand có thể giảm bằng cải tiến sản phẩm.
+Support demand là nhu cầu người dùng cần một người hoặc nhóm khác giúp họ hiểu, thực hiện, khắc phục hoặc quyết định một vấn đề liên quan tới platform.
 
-## 3. Xác định hành trình và đơn vị đo
+Các dạng thường gặp:
+- Hỏi cách bắt đầu hoặc chọn template.
+- Xin quyền hoặc nhờ giải thích access denied.
+- Hỏi trạng thái request đang pending.
+- Nhờ sửa lỗi provisioning/CI/deployment.
+- Hỏi ai là owner hoặc approver.
+- Nhờ thực hiện thao tác mà portal/API chưa hỗ trợ.
+- Escalate incident hoặc yêu cầu exception.
+- Yêu cầu tài liệu, ví dụ hoặc capability mới.
 
-Để đếm bước thủ công, trước hết phải xác định hành trình bắt đầu và kết thúc ở đâu. Nếu ranh giới không rõ, hai nhóm có thể đếm cùng một công việc theo cách khác nhau.
+Support demand có thể được giải quyết qua ticket, chat, office hours, incident bridge, pair-debugging hoặc trao đổi trực tiếp. Nếu chỉ đếm ticket, platform sẽ bỏ qua phần lớn hỗ trợ phi chính thức.
 
-Ví dụ hành trình tạo service mới:
+### 2.3. Human decision không đồng nghĩa toil
 
-1. Developer chọn template.
-2. Điền tên service, owner và runtime.
-3. Gửi yêu cầu tạo repository.
-4. Xác nhận metadata hoặc approval nếu policy yêu cầu.
-5. Pipeline khởi tạo repository và cấu hình CI.
-6. Developer cấu hình secret hoặc dependency bổ sung.
-7. Build và test thành công.
-8. Service xuất hiện trong catalog và sẵn sàng deploy.
+Một production approver xem xét risk evidence có thể là control có chủ đích. Một security engineer đánh giá exception có thể là quyết định chuyên môn cần thiết. Ngược lại, một operator copy-paste YAML cho mỗi request thường là công việc lặp có khả năng tự động hóa.
 
-Đơn vị đo có thể là:
+### 2.4. Phân biệt các loại hoạt động
 
-- **Journey:** toàn bộ hành trình từ ý định tới kết quả sử dụng được.
-- **Request:** một yêu cầu cụ thể như provision database.
-- **Task:** một công việc con trong journey như cấu hình DNS.
-- **Support case:** một vấn đề cần hỗ trợ.
-- **Developer cohort:** nhóm người dùng theo team, vai trò hoặc mức kinh nghiệm.
-- **Service cohort:** nhóm dịch vụ theo template, runtime, environment hoặc mức độ quan trọng.
+| Hoạt động | Ví dụ | Cách xem xét |
+| --- | --- | --- |
+| User interaction | Chọn template, điền form | UX behavior; không tự động coi là toil |
+| Required human decision | Approve production change | Governance work; đo wait/effort riêng |
+| Manual workaround | Chạy script ngoài portal | Toil/friction cần điều tra |
+| Support contact | Hỏi cách sửa lỗi CI | Support demand |
+| Operator execution | Platform engineer tạo resource hộ | Assisted journey |
+| Automated operation | Controller provision resource | Automation; vẫn cần theo dõi reliability |
+| Verification | Smoke test do service owner chạy tay | Manual verification nếu chưa tự động hóa |
+| Incident response | Người trực xử lý outage | Operational response; phân loại riêng |
 
-### 3.1. Định nghĩa start và end event
+## 3. Vì sao chỉ đếm ticket là chưa đủ?
 
-Start event có thể là `journey.started` khi developer chọn một capability hoặc gửi request. End event cần biểu thị kết quả thực sự dùng được, ví dụ `service.ready`, `database.connected` hoặc `first_deployment.succeeded`.
+Support có thể diễn ra qua nhiều kênh:
 
-Không nên kết thúc journey ở `request.accepted` nếu developer vẫn phải thực hiện bước quan trọng để sử dụng kết quả. Với workflow bất đồng bộ, `202 Accepted` chỉ xác nhận đã tiếp nhận yêu cầu.
-
-### 3.2. Journey có nhánh song song
-
-Một hành trình có thể chờ approval và provisioning song song, hoặc có nhiều dependency. Không nên cộng thời gian chờ của các nhánh song song như thể chúng xảy ra nối tiếp. Cần phân biệt tổng elapsed time với thời gian trên critical path.
-
-### 3.3. Chọn cohort phù hợp
-
-So sánh các hành trình tương đồng. Tạo database production có approval và security control khác tạo preview database. Nếu gộp chung, nhóm có thể kết luận sai rằng self-service giảm hoặc tăng chỉ vì cơ cấu yêu cầu thay đổi.
-
-## 4. Xây dựng taxonomy cho các bước thủ công
-
-Một taxonomy nhất quán giúp phân tích nguyên nhân và chọn đúng giải pháp.
-
-| Nhóm bước | Ví dụ | Cơ hội cải thiện |
-|---|---|---|
-| Discovery | Tìm tài liệu, hỏi service owner, tìm template phù hợp | Catalog search, metadata và hướng dẫn rõ |
-| Data entry | Nhập lại thông tin service/team/environment | Prefill từ identity và catalog, schema validation |
-| Approval | Nhắn approver, nhắc duyệt, chuyển tiếp yêu cầu | Approval routing, SLA và trạng thái minh bạch |
-| Access | Xin quyền, tạo token, cập nhật role | Entitlement chuẩn, workload identity và self-service access |
-| Provisioning | Chạy script, tạo resource qua console | API/workflow automation và golden path |
-| Configuration | Sửa file, DNS, network, secret hoặc manifest | Template, policy defaults và configuration automation |
-| Validation | Tự kiểm tra health, quyền hoặc kết nối | Automated smoke test và readiness check |
-| Recovery | Nhờ platform team retry, sửa trạng thái hoặc cleanup | Retry/idempotency, reconciliation và self-service recovery |
-| Documentation | Hỏi lại cách deploy, rollback hoặc vận hành | Runbook gắn trong portal và docs-as-code |
-| Handoff | Chuyển ticket giữa platform, security và application team | Ownership rõ, workflow tích hợp và queue chung |
-
-### 4.1. Phân loại theo lý do
-
-Mỗi manual touchpoint nên có reason code như:
-
-- `MISSING_CAPABILITY`: nền tảng chưa có chức năng tự phục vụ.
-- `POLICY_APPROVAL`: approval bắt buộc theo policy.
-- `ACCESS_GAP`: requester thiếu quyền hoặc entitlement chưa được cấp.
-- `INPUT_CLARIFICATION`: thông tin đầu vào không đầy đủ.
-- `DOCUMENTATION_GAP`: người dùng cần hỏi vì hướng dẫn chưa rõ.
-- `AUTOMATION_FAILURE`: workflow tự động thất bại và cần người xử lý.
-- `EXTERNAL_DEPENDENCY`: phải chờ team/provider ngoài phạm vi IDP.
-- `USER_ERROR`: thao tác sai hoặc lựa chọn không phù hợp.
-- `EXCEPTION_REQUIRED`: nhu cầu vượt policy chuẩn.
-- `MANUAL_VALIDATION`: cần kiểm tra thủ công vì chưa có automated assertion.
-
-Taxonomy nên đủ ổn định để so sánh theo thời gian nhưng có thể mở rộng qua quy trình quản trị. Tránh tạo quá nhiều reason code gần giống nhau khiến người ghi nhận khó chọn.
-
-### 4.2. Phân biệt control với friction
-
-Approval bảo vệ production có thể là control cần giữ. Nhắc approver qua chat do workflow không gửi notification là friction. Cả hai đều có thể có human touchpoint, nhưng chỉ friction là mục tiêu giảm trực tiếp. Nên gắn thêm thuộc tính `intentional_control=true/false` hoặc nhóm tương đương.
-
-## 5. Đo số bước thủ công trên một hành trình
-
-Có thể bắt đầu bằng số manual step trung bình hoặc median trên mỗi journey hoàn tất.
-
-\[
-ManualStepsPerJourney=\frac{\sum ManualSteps}{CompletedJourneys}
-\]
-
-Ví dụ, trong một tháng có 200 journey tạo service hoàn tất và ghi nhận 340 bước thủ công. Trung bình là 1,7 bước mỗi journey.
-
-Tuy nhiên, average có thể bị ảnh hưởng bởi một số journey phức tạp. Nên báo cáo thêm median, p75/p90 và phân phối số bước. Một cohort có median 0 nhưng p90 là 5 cho thấy phần lớn người dùng tự phục vụ được, nhưng vẫn có một nhóm đáng kể gặp ma sát.
-
-### 5.1. Đếm theo journey thay vì theo người
-
-Một developer có thể tạo nhiều service; nếu chỉ đếm số người đã từng gặp manual step, sẽ không phản ánh tần suất. Hãy đếm cả số journey bị ảnh hưởng và số developer duy nhất, tùy câu hỏi.
-
-### 5.2. Đếm bước lặp lại
-
-Nếu developer phải gửi lại form ba lần vì thiếu thông tin, đó là ba lần thực hiện nhưng có thể chỉ là một loại manual task. Nên lưu `step_attempt` và `step_type` để phân biệt rework với các bước khác nhau.
-
-### 5.3. Đặt trọng số cho bước phức tạp
-
-Một lần approval và một lần chạy lệnh đơn giản không có cùng effort. Có thể tạo effort score dựa trên thời gian hoạt động hoặc mức độ phức tạp, nhưng phải công bố cách tính. Không dùng trọng số chủ quan nếu chưa có dữ liệu.
-
-## 6. Đo thời gian effort và thời gian chờ
-
-Số bước cho biết có bao nhiêu thao tác; effort cho biết con người đã dành bao nhiêu thời gian; waiting time cho biết quy trình bị chậm ở đâu.
-
-Phân tách:
-
-- **Elapsed time:** tổng thời gian từ start tới end.
-- **Active effort:** thời gian con người thực sự làm việc.
-- **System processing time:** thời gian automation/provider thực thi.
-- **Queue/wait time:** thời gian chờ người, queue hoặc dependency.
-- **Rework effort:** thời gian sửa và làm lại do lỗi/thiếu thông tin.
-
-Không nên suy ra active effort từ thời gian giữa hai event. Một ticket mở 3 ngày có thể chỉ cần 15 phút làm việc. Có thể đo effort qua worklog, session timer tự nguyện, survey ước lượng hoặc mẫu nghiên cứu quan sát. Nếu không có dữ liệu đáng tin, ghi rõ đó là ước lượng.
-
-### 6.1. Tổng effort trên mỗi journey
-
-\[
-EffortPerJourney=\frac{DeveloperEffort+SupportEffort+OperatorEffort}{CompletedJourneys}
-\]
-
-Tùy mục tiêu, có thể báo cáo riêng effort của developer và support team. Nếu automation giảm effort developer nhưng tăng effort vận hành, tổng effort có thể không giảm.
-
-### 6.2. Waiting time và handoff
-
-Đo thời gian từ lúc request vào queue tới lúc được xử lý, thời gian chờ approval và thời gian giữa các lần handoff. Những khoảng chờ này thường tạo cảm giác “platform chậm” dù hệ thống provisioning chỉ xử lý trong vài phút.
-
-### 6.3. Rework
-
-Đo số lần request phải sửa, gửi lại hoặc workflow phải retry do lỗi. Phân biệt retry tự động không ảnh hưởng người dùng với việc developer phải làm lại. Rework do form thiếu validation là cơ hội cải tiến UX; retry do provider transient error là cơ hội cải thiện reliability.
-
-## 7. Đo self-service completion và assisted completion
-
-Tỷ lệ self-service completion cho biết bao nhiêu hành trình được hoàn tất mà không cần hỗ trợ thủ công ngoài các control đã định nghĩa.
-
-\[
-SelfServiceRate=\frac{SelfServiceCompletedJourneys}{EligibleCompletedJourneys}\times100\%
-\]
-
-Assisted completion là hành trình hoàn tất sau khi có một hoặc nhiều can thiệp hỗ trợ. Có thể báo cáo riêng:
-
-- `self_service`: hoàn tất tự động theo golden path.
-- `assisted`: có support interaction hoặc manual operation ngoài control chuẩn.
-- `abandoned`: người dùng bỏ dở trước khi hoàn tất.
-- `failed`: không hoàn tất do lỗi người dùng, nền tảng hoặc dependency.
-- `exceptional`: hoàn tất qua exception được duyệt.
-
-### 7.1. Approval có chủ đích
-
-Nếu approval production là bước bắt buộc theo policy, không nên mặc định coi mọi approval là assisted support. Có thể báo cáo hai chỉ số: self-service without unplanned help và human-control touchpoints. Điều này giữ được phân biệt giữa governance cần thiết và ma sát không mong muốn.
-
-### 7.2. Abandoned journey
-
-Không bỏ journey chưa hoàn tất khỏi phân tích. Nếu chỉ tính các journey đã hoàn tất, tỷ lệ self-service có thể tăng giả tạo khi những request khó bị người dùng bỏ dở. Hãy theo dõi abandonment rate, thời điểm bỏ dở và bước cuối cùng đã đạt.
-
-### 7.3. Eligible journey
-
-Mẫu số chỉ nên gồm journey mà capability và policy cho phép tự phục vụ. Nếu một use case vốn yêu cầu thiết kế riêng hoặc approval đặc biệt, cần phân loại cohort riêng thay vì đưa vào mẫu số chuẩn rồi coi là thất bại.
-
-## 8. Đo nhu cầu hỗ trợ còn lại
-
-Support demand là khối lượng yêu cầu trợ giúp phát sinh khi người dùng sử dụng IDP. Có thể đo số case, số tương tác, effort, thời gian giải quyết và tỷ lệ phải chuyển cấp.
-
-Các chỉ số cơ bản:
-
-- Số support case theo capability, template, service và team.
-- Support cases trên 100 journey hoặc 100 developer active.
-- Tỷ lệ journey cần hỗ trợ.
-- Số interaction trung bình trên mỗi case.
-- Active support effort theo giờ.
-- Time to first response và time to resolution.
-- Reopen rate và escalation rate.
-- Tỷ lệ case lặp lại cùng một nguyên nhân.
-- Tỷ lệ case được giải quyết bằng tài liệu hoặc self-service recovery.
-- Tỷ lệ support case do automation failure.
-
-### 8.1. Support rate chuẩn hóa
-
-\[
-SupportRate=\frac{SupportCases}{EligibleJourneys}\times100
-\]
-
-Ví dụ, 30 case hỗ trợ trên 200 journey tạo service tương đương 15 case trên 100 journey. Chỉ nhìn số case tuyệt đối có thể gây hiểu nhầm khi lượng sử dụng IDP tăng nhanh.
-
-### 8.2. Support effort trên mỗi journey
-
-\[
-SupportEffortPerJourney=\frac{TotalSupportEffortMinutes}{EligibleJourneys}
-\]
-
-Chỉ số này giúp so sánh giữa các capability có số lượng request khác nhau. Nên phân tích median và p90 vì một số incident lớn có thể làm average tăng đột biến.
-
-### 8.3. Tỷ lệ hỗ trợ lặp lại
-
-Nếu nhiều người hỏi cùng một câu hỏi hoặc gặp cùng một lỗi, nguyên nhân thường nằm ở template, tài liệu, default hoặc UX. Nhóm platform nên nhóm case theo root cause thay vì chỉ xử lý từng ticket.
-
-### 8.4. Kênh hỗ trợ ngoài ticket
-
-Chat, office hour, pair debugging, cuộc gọi và trao đổi trực tiếp cũng tạo effort. Có thể dùng sampling hoặc worklog để ước tính. Không nên giả định ticket system phản ánh đầy đủ toàn bộ support demand.
-
-## 9. Phân loại support demand theo nguyên nhân
-
-Phân loại nguyên nhân giúp chuyển từ xử lý ticket sang cải tiến sản phẩm.
-
-| Nguyên nhân | Dấu hiệu | Hướng xử lý |
-|---|---|---|
-| Capability gap | Người dùng phải nhờ platform làm việc chưa có API/UI | Xây capability hoặc cung cấp workflow chuẩn |
-| Discoverability | Không tìm thấy template, service hoặc hướng dẫn | Cải thiện catalog, search và metadata |
-| Documentation | Câu hỏi lặp lại về cùng một bước | Cập nhật docs, ví dụ và hướng dẫn theo ngữ cảnh |
-| Usability | Form khó hiểu, nhiều trường hoặc validation muộn | Thiết kế lại form, defaults và error messages |
-| Access/entitlement | Request bị chặn do role hoặc group chưa đúng | Cải thiện identity mapping và entitlement workflow |
-| Policy complexity | Người dùng không hiểu lý do deny hoặc approval | Giải thích policy và cung cấp đường xử lý rõ |
-| Automation reliability | Workflow timeout, retry hoặc stuck | Cải thiện idempotency, observability và recovery |
-| External dependency | Phải chờ network, security hoặc provider | Tích hợp workflow và thống nhất SLA nội bộ |
-| Training/knowledge | Người dùng chưa quen capability | Onboarding, tutorial và example project |
-| Product mismatch | Golden path không hỗ trợ use case thực tế | Mở rộng template hoặc cung cấp alternate path |
-
-Mỗi support case nên có một primary reason và có thể có secondary reason. Nếu cho phép nhiều reason mà không quy định primary, tổng số nguyên nhân có thể vượt tổng case và gây nhầm lẫn.
-
-## 10. Instrumentation và event taxonomy
-
-Để đo xuyên suốt journey, các thành phần IDP cần phát event có correlation ID ổn định. Không nhất thiết thu thập mọi thao tác UI; ưu tiên event có ý nghĩa nghiệp vụ.
-
-Ví dụ event:
-
-| Event | Ý nghĩa |
-|---|---|
-| `journey.started` | Người dùng bắt đầu hành trình |
-| `template.selected` | Chọn template/version |
-| `request.submitted` | Gửi yêu cầu |
-| `request.accepted` | IDP tiếp nhận request |
-| `approval.requested` | Gửi approval |
-| `approval.completed` | Approval có quyết định |
-| `manual_step.started` | Bắt đầu thao tác thủ công được ghi nhận |
-| `manual_step.completed` | Hoàn tất thao tác thủ công |
-| `support.case.created` | Mở support case liên kết journey |
-| `support.interaction.recorded` | Ghi nhận tương tác hỗ trợ |
-| `automation.started` | Workflow bắt đầu |
-| `automation.failed` | Workflow lỗi cần phân loại |
-| `resource.ready` | Resource đạt điều kiện sử dụng |
-| `first_successful_use` | Người dùng hoàn thành lần sử dụng đầu tiên |
-| `journey.completed` | Hành trình kết thúc |
-| `journey.abandoned` | Hành trình bị bỏ dở hoặc hết hạn |
-
-### 10.1. Event envelope
-
-Một event có thể chứa:
-
-```json
-{
-  "event_id": "evt-01JXYZ",
-  "event_name": "manual_step.completed",
-  "occurred_at": "2026-12-01T09:15:00Z",
-  "journey_id": "journey-2048",
-  "request_id": "req-2048",
-  "service_id": "invoice-api",
-  "team_id": "team-finance",
-  "capability": "database-provisioning",
-  "actor_type": "developer",
-  "actor_id_pseudonymous": "user-hash-81",
-  "step_type": "network-configuration",
-  "step_attempt": 1,
-  "reason_code": "MISSING_CAPABILITY",
-  "intentional_control": false,
-  "source": "portal"
-}
-```
-
-Đây là event minh họa, không phải schema bắt buộc. Event thực tế cần schema version, producer, correlation context và quy tắc xử lý duplicate. Không đưa nội dung ticket, secret hoặc dữ liệu cá nhân không cần thiết vào event.
-
-### 10.2. Correlation ID xuyên hệ thống
-
-`journey_id` nên được truyền từ portal qua API, workflow, ticketing integration và catalog event. Nếu mỗi hệ thống tạo ID riêng mà không có mapping, khó biết một support case có liên quan tới request nào.
-
-### 10.3. Event time và ingestion time
-
-Lưu thời điểm hành động xảy ra và thời điểm hệ thống nhận event. Event có thể đến trễ hoặc sai thứ tự. Dùng event time để đo journey, ingestion time để theo dõi độ trễ telemetry và xử lý dữ liệu đến muộn.
-
-### 10.4. Manual step cần ghi nhận đúng
-
-Một thao tác ngoài hệ thống có thể không phát event tự động. Có thể ghi qua ticket integration, approval workflow, worklog hoặc form ngắn cho support engineer. Với thao tác không thể instrument trực tiếp, dùng sampling hoặc khảo sát có phương pháp và đánh dấu nguồn dữ liệu.
-
-## 11. Kết hợp dữ liệu từ portal, workflow và hệ thống hỗ trợ
-
-Không một hệ thống đơn lẻ nào thường có đầy đủ bức tranh.
-
-| Nguồn | Dữ liệu hữu ích | Hạn chế thường gặp |
-|---|---|---|
-| Portal/API analytics | Journey start, form submit, validation, navigation | Không thấy thao tác ngoài portal |
-| Workflow engine | Approval, automation, retries, state transition | Không biết developer tự làm gì ngoài workflow |
-| Ticketing/helpdesk | Case, category, response, resolution, assignee | Không bao phủ chat hoặc hỗ trợ trực tiếp |
-| Chat/office hours | Chủ đề hỏi đáp, thời lượng hỗ trợ | Khó chuẩn hóa, cần bảo vệ privacy |
-| CI/CD | Build, deploy, failure và retry | Không biết nguyên nhân manual intervention nếu thiếu correlation |
-| Service catalog | Owner, service type, template, environment | Metadata có thể cũ hoặc thiếu |
-| Developer survey | Effort cảm nhận, điểm ma sát, mức hài lòng | Subjective và có response bias |
-| Worklog/sampling | Active effort của developer/support | Có thể tốn công ghi nhận và không đầy đủ |
-
-### 11.1. Identity mapping
-
-Các hệ thống có thể dùng user ID khác nhau. Dùng mapping được kiểm soát hoặc pseudonymous ID để liên kết event. Chỉ nhóm có thẩm quyền mới được truy ngược danh tính khi có lý do hợp lệ.
-
-### 11.2. Ticket correlation
-
-Khi tạo support case từ portal, tự động đính kèm journey ID, request ID, capability và trạng thái workflow. Nếu case được mở thủ công, cho phép liên kết với service/request hiện có để giảm nhập liệu và tăng chất lượng dữ liệu.
-
-### 11.3. Hợp nhất dữ liệu và xử lý duplicate
-
-Một support case có thể được đồng bộ qua webhook nhiều lần. Dùng case ID và event ID để deduplicate. Không đếm mỗi comment như một case mới; tách case count, interaction count và effort.
-
-## 12. Phân đoạn kết quả để tìm đúng điểm ma sát
-
-Số trung bình toàn tổ chức có thể che khuất nhóm gặp khó khăn. Hãy phân đoạn theo:
-
-- Capability: template, database, deployment, secrets, access.
-- Template ID và version.
-- Team/business unit.
-- Developer cohort: người mới, người dùng thường xuyên hoặc vai trò khác nhau.
-- Environment: development, staging, production, preview.
-- Request type và resource profile.
-- Region/provider hoặc dependency.
-- Outcome: self-service, assisted, abandoned, failed, exceptional.
-- Reason code và support channel.
-
-### 12.1. So sánh cohort tương đồng
-
-Khi so sánh trước và sau cải tiến, giữ cohort tương đồng về loại request, environment và độ phức tạp. Nếu sau khi ra mắt template mới, nhiều team bắt đầu dùng IDP cho workload production phức tạp hơn, support rate có thể tăng dù trải nghiệm với từng loại request đã tốt hơn.
-
-### 12.2. Theo dõi phân phối, không chỉ trung bình
-
-Báo cáo median, p75, p90 và tỷ lệ journey có ít nhất một manual step. Nhóm nhỏ có support effort rất cao có thể cần ưu tiên dù average toàn tổ chức thấp.
-
-### 12.3. Cohort người mới
-
-Người mới thường cần onboarding nhiều hơn. Phân tích riêng first-week/first-month journey giúp phân biệt nhu cầu học ban đầu với ma sát thường trực của nền tảng.
-
-## 13. Đo thay đổi trước và sau khi tự động hóa
-
-Để chứng minh tác động, cần baseline trước khi thay đổi và phép đo sau khi rollout.
-
-Quy trình:
-
-1. Chọn journey và cohort mục tiêu.
-2. Đo baseline trong một khoảng thời gian đủ đại diện.
-3. Ghi nhận manual step, support case, effort, waiting và completion outcome.
-4. Ra mắt automation/template/documentation mới cho một nhóm hoặc một phần traffic.
-5. Đo cùng định nghĩa và cùng cohort sau rollout.
-6. So sánh thay đổi tuyệt đối và tương đối.
-7. Kiểm tra guardrail như error rate, rework, security findings và developer satisfaction.
-8. Xác định liệu tác động có duy trì qua nhiều chu kỳ hay chỉ là hiệu ứng ban đầu.
-
-### 13.1. Absolute change
-
-\[
-\Delta ManualSteps=ManualSteps_{after}-ManualSteps_{before}
-\]
-
-Nếu manual steps/journey giảm từ 3,0 xuống 1,2, thay đổi tuyệt đối là -1,8 bước mỗi journey.
-
-### 13.2. Relative reduction
-
-\[
-Reduction=\frac{Before-After}{Before}\times100\%
-\]
-
-Với ví dụ trên, mức giảm tương đối là 60%.
-
-### 13.3. Không quy mọi thay đổi cho IDP
-
-Volume, staffing, policy, seasonality hoặc thay đổi team mix có thể ảnh hưởng kết quả. Nếu có thể, dùng rollout theo cohort, nhóm so sánh hoặc interrupted time series. Ghi rõ yếu tố khác xảy ra trong cùng giai đoạn.
-
-### 13.4. Đo cả chuyển dịch công việc
-
-Nếu developer không còn tạo ticket nhưng platform engineer phải làm thủ công phía sau, support demand ở phía người dùng có thể giảm trong khi tổng effort không giảm. Cần đo effort của cả developer, platform support và operator để phát hiện công việc chỉ bị chuyển nơi.
-
-## 14. Đo nhu cầu hỗ trợ chưa được đáp ứng
-
-Không phải mọi nhu cầu hỗ trợ đều tạo thành ticket. Một số developer bỏ cuộc, tự tìm workaround hoặc hỏi đồng nghiệp. Nếu chỉ đo case đã mở, nhu cầu thực có thể bị đánh giá thấp.
-
-Các tín hiệu bổ sung:
-
-- Journey abandoned sau một bước validation hoặc permission.
-- Người dùng quay lại cùng form nhiều lần.
-- Tìm kiếm catalog không có kết quả.
-- Nhiều lần đọc cùng một trang troubleshooting.
-- Copy/paste lệnh hoặc cấu hình ngoài golden path.
-- Gọi API không được hỗ trợ hoặc dùng credential thủ công.
-- Survey ghi nhận không biết liên hệ ai hoặc không hiểu trạng thái request.
-- Office hour có cùng chủ đề lặp lại.
-
-### 14.1. Workaround không chính thức
-
-Workaround có thể giúp developer hoàn thành việc nhưng làm giảm governance: tạo resource bằng console, dùng token cá nhân hoặc bỏ qua catalog. Nếu có telemetry hợp pháp và phù hợp, tìm tín hiệu như resource không có service ID, manual cloud console action hoặc credential không thuộc workload identity. Cần dùng dữ liệu này để cải thiện trải nghiệm và kiểm soát, không để giám sát cá nhân ngoài mục đích công bố.
-
-### 14.2. Khảo sát ngắn sau journey
-
-Có thể hỏi developer liệu họ có cần nhờ người khác, phải làm bước nào ngoài hướng dẫn và mất bao lâu. Giữ khảo sát ngắn, không yêu cầu câu trả lời bắt buộc cho mọi journey và tránh survey fatigue.
-
-### 14.3. Nhu cầu chưa được đáp ứng
-
-Phân biệt “không cần hỗ trợ” với “không biết cách yêu cầu hỗ trợ”. Theo dõi abandonment, failed journey và phản hồi định tính để không diễn giải support ticket thấp thành trải nghiệm tốt một cách tự động.
-
-## 15. Dashboard đo manual work và support demand
-
-Dashboard nên giúp platform product owner xác định bước nào cần cải tiến tiếp theo.
-
-Các góc nhìn nên có:
-
-| Nhóm | Chỉ số |
-|---|---|
-| Self-service | Self-service completion rate, assisted rate, abandonment rate |
-| Manual work | Manual steps/journey, journeys with manual touch, rework count |
-| Effort | Developer effort, support effort, operator effort, effort/journey |
-| Waiting | Approval wait, support queue wait, external dependency wait |
-| Support demand | Cases/100 journeys, interactions/case, resolution time, reopen rate |
-| Root cause | Capability gap, documentation, access, policy, automation failure |
-| Quality guardrail | Completion success, build failure, SLO, security finding, satisfaction |
-| Adoption | Active teams, active developers, journeys per capability |
-
-### 15.1. Funnel theo hành trình
-
-Hiển thị số lượng journey ở từng bước: started, submitted, accepted, approved, provisioned, first use và completed. Đánh dấu nơi nhiều journey dừng hoặc cần hỗ trợ.
-
-### 15.2. Support heatmap
-
-Heatmap theo capability và reason code giúp tìm điểm nóng. Ví dụ, template API có support demand cao do documentation gap; database provisioning có support demand cao do access gap; deployment có nhiều manual recovery do automation reliability.
-
-### 15.3. Trend và cohort
-
-Hiển thị xu hướng theo tuần/tháng, so sánh template version và nhóm người dùng. Cần hiển thị sample size để tránh kết luận từ một cohort rất nhỏ.
-
-### 15.4. Action queue
-
-Mỗi nhóm nguyên nhân lớn nên liên kết với backlog item, owner và trạng thái cải tiến. Dashboard không chỉ báo “có nhiều ticket” mà cần giúp chuyển dữ liệu thành công việc cụ thể.
-
-## 16. Quy trình cải tiến dựa trên dữ liệu
-
-Một vòng lặp thực tế có thể gồm:
-
-```mermaid
+~~~mermaid
 flowchart TD
-    A[Thu thập journey và support events] --> B[Chuẩn hóa manual step và reason code]
-    B --> C[Đo baseline theo cohort]
-    C --> D[Tìm bottleneck và support demand lặp lại]
-    D --> E[Chọn cải tiến: UX, docs, policy hoặc automation]
-    E --> F[Thử nghiệm với cohort nhỏ]
-    F --> G[Đo manual effort và support sau thay đổi]
-    G --> H{Kết quả tốt và guardrail đạt?}
-    H -->|Có| I[Mở rộng golden path]
-    H -->|Không| J[Điều chỉnh hoặc rollback]
-    I --> K[Cập nhật baseline và backlog]
-    J --> K
-    K --> D
-```
+    DEV["Developer encounters friction"] --> PORTAL["Portal feedback / help"]
+    DEV --> TICKET["Support ticket"]
+    DEV --> CHAT["Chat / team channel"]
+    DEV --> OFFICE["Office hours / pairing"]
+    DEV --> INCIDENT["Incident / escalation"]
+    PORTAL --> DEMAND["Support demand record"]
+    TICKET --> DEMAND
+    CHAT --> DEMAND
+    OFFICE --> DEMAND
+    INCIDENT --> DEMAND
+    DEMAND --> TRIAGE["Classify reason and journey"]
+    TRIAGE --> RESOLVE["Resolve / workaround / product fix"]
+~~~
 
-### 16.1. Ưu tiên theo tác động
+### 3.1. Ticket volume có thể giảm vì nhiều lý do
 
-Ưu tiên cải tiến dựa trên số journey bị ảnh hưởng, effort tiết kiệm tiềm năng, mức độ thường xuyên, rủi ro và chi phí triển khai. Một bước mất 10 phút nhưng xảy ra ở 1.000 journey/tháng có thể đáng ưu tiên hơn một bước mất 2 giờ nhưng chỉ xuất hiện một lần mỗi quý.
+- Portal đã dễ dùng hơn.
+- Developer hỏi trong chat thay vì mở ticket.
+- Team không biết kênh support.
+- Ticket bị đóng tự động hoặc bị chuyển sang backlog khác.
+- Developer tự workaround và không báo lại.
+- Nhu cầu bị dồn vào một platform champion.
 
-### 16.2. Không tự động hóa mọi human touch
+Vì vậy ticket count giảm không tự chứng minh support demand giảm.
 
-Một approval hoặc security review có thể là kiểm soát cần thiết. Có thể cải thiện bằng cách tự động định tuyến, cung cấp context và SLA rõ ràng thay vì loại bỏ kiểm soát. Mục tiêu là giảm ma sát và effort không cần thiết trong khi giữ đúng quyết định quản trị.
+### 3.2. Support demand có thể tăng khi platform adoption tăng
 
-### 16.3. Đưa feedback vào product backlog
+Khi nhiều team onboard, số support contacts có thể tăng dù tỷ lệ support trên mỗi journey giảm. Luôn xem cả volume tuyệt đối và normalized rate.
 
-Support case lặp lại cần được nhóm thành problem statement, gắn với capability owner và theo dõi đến khi cải tiến được phát hành. Không nên để support team xử lý mãi cùng một lỗi mà không chuyển thành yêu cầu cải tiến nền tảng.
+### 3.3. Contact không phải case
 
-## 17. Chất lượng dữ liệu và giới hạn đo lường
+Một vấn đề có thể tạo nhiều contact: ticket, chat follow-up, office hours và escalation. Cần phân biệt:
+- **Contact:** một lần người dùng tìm trợ giúp.
+- **Case/issue:** một vấn đề cần giải quyết.
+- **Journey:** công việc mà vấn đề ảnh hưởng.
+- **Intervention:** một hành động hỗ trợ cụ thể.
+- **Resolution:** kết quả khắc phục hoặc hướng dẫn.
 
-Đo lường manual work có thể thiếu chính xác nếu thao tác ngoài hệ thống không được ghi nhận hoặc người dùng không muốn khai báo effort.
+Không cộng tất cả thành số issue duy nhất.
 
-Các vấn đề thường gặp:
+## 4. Taxonomy cho manual steps
 
-- Ticket thiếu journey ID hoặc service ID.
-- Manual step được ghi nhận không nhất quán giữa các team.
-- Chat/meeting support không được đưa vào dữ liệu.
-- Active effort bị nhầm với elapsed time.
-- Event đến trễ hoặc duplicate.
-- Một journey có nhiều request ID do retry.
-- Người dùng bỏ dở nhưng không phát event kết thúc.
-- Reason code bị chọn theo thói quen thay vì nguyên nhân thực.
-- Team có thể không muốn ghi nhận workaround vì sợ bị đánh giá.
+Một taxonomy hữu ích phân loại theo nguyên nhân và loại công việc:
 
-### 17.1. Kiểm tra completeness
+| Nhóm | Ví dụ | Cơ hội cải tiến |
+| --- | --- | --- |
+| Identity/access | Xin group, role, repo permission | Role mapping, delegated access workflow |
+| Discovery/navigation | Hỏi template, owner, docs | Catalog metadata, search, guided path |
+| Data re-entry | Nhập lại service/team/environment info | Reuse canonical metadata |
+| Provisioning | Operator tạo resource hộ | Self-service API/controller |
+| Configuration | Copy/paste YAML, env vars | Template, validated form, config generation |
+| CI/CD | Chỉnh pipeline, runner, secret refs | Golden pipeline, diagnostics |
+| Policy/approval | Tìm approver, gom evidence | Policy explanation, routing, evidence automation |
+| Integration | Tạo DNS, network, IAM binding thủ công | Orchestration/API integration |
+| Verification | Chạy smoke test bằng tay | Automated verification |
+| Recovery | Operator sửa trạng thái hoặc retry | Idempotency, reconciliation, runbook |
+| Handoff | Chuyển việc giữa nhiều team | Ownership, status, workflow orchestration |
+| Documentation | Hỏi lại vì docs thiếu hoặc cũ | Contextual docs, examples, feedback loop |
 
-Đo tỷ lệ journey có start/end event, tỷ lệ support case có correlation ID, tỷ lệ manual touchpoint có reason code và tỷ lệ event đến trong giới hạn freshness. Dashboard nên thể hiện data coverage bên cạnh KPI.
+### 4.1. Phân loại theo khả năng thay thế
 
-### 17.2. Ước lượng có kiểm soát
+Có thể thêm nhãn:
+- **Automatable:** có thể thực hiện qua API/controller theo policy.
+- **Guidable:** cần con người nhưng có thể làm rõ bằng checklist/evidence.
+- **Delegatable:** cần người có quyền, nhưng có thể route tới đúng owner.
+- **Irreducible decision:** cần judgment chuyên môn hoặc approval độc lập.
+- **Legacy workaround:** tồn tại do thiếu integration hoặc contract.
+- **Unknown:** chưa đủ dữ liệu để phân loại.
 
-Nếu effort chỉ được thu thập từ sampling, báo cáo đó là estimate và nêu sample size, cách chọn mẫu và khoảng thời gian. Không trình bày ước lượng như số liệu chính xác tuyệt đối.
+### 4.2. Không gán nhãn “manual” chỉ vì có người bấm nút
 
-### 17.3. Đồng bộ định nghĩa
+Một người submit request là actor, nhưng controller thực hiện phần lớn công việc. Hành động submit là interaction; manual work có thể là chuẩn bị file, xin quyền, hoặc thao tác hậu kiểm ngoài workflow.
 
-Platform team và support team cần thống nhất manual step, support case, interaction và resolution. Version hóa taxonomy và thông báo khi thay đổi để so sánh lịch sử đúng cách.
+### 4.3. Taxonomy phải ổn định
 
-## 18. Privacy và sử dụng dữ liệu có trách nhiệm
+Định nghĩa category/subcategory và owner. Khi thay đổi taxonomy, version nó và map category cũ sang category mới để giữ trend.
 
-Mục tiêu của các phép đo là cải thiện sản phẩm và quy trình, không xếp hạng cá nhân hoặc theo dõi hoạt động của developer ngoài kỳ vọng đã công bố.
+## 5. Định nghĩa manual-step metrics
 
-Nguyên tắc nên áp dụng:
+### 5.1. Manual steps per journey
 
-- Thu thập event cần thiết cho journey và capability, tránh ghi nội dung công việc nhạy cảm.
-- Dùng pseudonymous identifier hoặc tổng hợp theo team/cohort khi phù hợp.
-- Công bố mục đích, dữ liệu thu thập và nhóm người có quyền xem.
-- Giới hạn retention và quyền truy cập theo vai trò.
-- Không ghi secret, token, payload ticket hoặc nội dung chat vào event analytics.
-- Không dùng số manual step để đánh giá năng suất cá nhân.
-- Tránh so sánh team mà không xét độ phức tạp và mức độ quan trọng của workload.
-- Cho phép người dùng phản hồi khi taxonomy hoặc event không phản ánh đúng công việc.
+Số manual interventions cần thiết để hoàn thành một journey:
 
-## 19. Ví dụ: giảm hỗ trợ khi tạo service từ template
+~~~text
+Manual steps per journey =
+  total qualifying manual interventions
+  / unique eligible journeys
+~~~
 
-Giả sử trước khi có golden path chuẩn, developer tạo service bằng cách sao chép repository cũ và nhờ platform team cấu hình pipeline.
+Báo median, p90 và phân phối; average có thể bị một số journey rất nhiều bước kéo lệch.
 
-**Baseline trong 100 journey:**
+### 5.2. Manual-step journey rate
 
-- 100 journey được bắt đầu.
-- 82 journey hoàn tất.
-- 65 journey cần ít nhất một support case.
-- Tổng 160 manual step.
-- Developer effort 1.200 phút.
-- Support/operator effort 900 phút.
-- Median elapsed time tới first successful build là 2 ngày.
+Tỷ lệ journey cần ít nhất một manual step ngoài tương tác chuẩn:
 
-Sau khi ra mắt template mới có pipeline, CODEOWNERS, security scan và catalog metadata được tạo tự động, đo một cohort tương đồng:
+~~~text
+Manual-step journey rate =
+  journeys with one or more qualifying manual steps
+  / eligible started journeys
+  * 100%
+~~~
 
-**Sau cải tiến trong 100 journey:**
+### 5.3. Manual effort
 
-- 94 journey hoàn tất.
-- 24 journey cần ít nhất một support case.
-- Tổng 55 manual step.
-- Developer effort 420 phút.
-- Support/operator effort 300 phút.
-- Median elapsed time tới first successful build là 3 giờ.
+Số bước không nói được mức công sức. Hai journey đều có một manual step nhưng một bước mất 2 phút, bước khác cần 3 giờ của nhiều chuyên gia.
 
-### 19.1. Tính thay đổi
+~~~text
+Manual effort =
+  sum of human active-work minutes across interventions
+~~~
 
-Support case incidence giảm từ 65/100 xuống 24/100 journey, tức giảm 41 điểm phần trăm. Manual step giảm từ 160 xuống 55, tương đương giảm 65,6%. Tổng active effort giảm từ 2.100 phút xuống 720 phút, tương đương giảm khoảng 65,7%.
+Có thể báo effort theo role/team và category, không dùng để đánh giá cá nhân.
 
-Tỷ lệ hoàn tất tăng từ 82% lên 94%. Điều này quan trọng vì support demand giảm không phải do người dùng bỏ dở nhiều hơn. Tuy vậy, cần kiểm tra security finding, build failure và mức độ hài lòng để xác nhận chất lượng không suy giảm.
+### 5.4. Handoff count
 
-### 19.2. Phân tích phần hỗ trợ còn lại
+Số lần một journey chuyển từ một người/nhóm sang nhóm khác để tiếp tục. Handoff nhiều có thể tạo queue và mất ngữ cảnh.
 
-24 journey vẫn cần hỗ trợ có thể được phân loại:
+### 5.5. Rework rate
 
-- 8 do access/entitlement.
-- 6 do documentation/discoverability.
-- 5 do dependency hoặc provider issue.
-- 3 do use case chưa được template hỗ trợ.
-- 2 do automation failure.
+Tỷ lệ intervention phải làm lại do thiếu input, lỗi hướng dẫn, sai owner hoặc automation không idempotent.
 
-Đội nền tảng có thể ưu tiên entitlement và documentation vì đây là 14/24 case còn lại, sau đó làm rõ các use case ngoài phạm vi template. Provider issue cần phối hợp owner dependency; automation failure cần xử lý theo reliability backlog.
+### 5.6. Manual intervention intensity
 
-## 20. Ví dụ: đo workflow database provisioning
+Một score tổng hợp có thể dùng để phân tích, nhưng không nên thay các metric gốc. Nếu xây score, công bố trọng số, normalization và version; giữ số bước, effort, handoffs và outcome riêng.
 
-Một developer gửi yêu cầu database staging qua IDP. Hành trình có các bước: request, policy check, approval, provisioning, network configuration, connection validation và first successful connection.
+## 6. Định nghĩa support-demand metrics
 
-Các phép đo nên gồm:
+| Metric | Công thức/định nghĩa | Câu hỏi |
+| --- | --- | --- |
+| Support contact rate | Unique journeys with support contact / eligible journeys | Bao nhiêu journey cần trợ giúp? |
+| Support contacts per 100 journeys | Contacts / journeys × 100 | Tần suất liên hệ chuẩn hóa |
+| Support cases per 100 services | Unique cases / services × 100 | Vấn đề theo service base |
+| Assisted journey rate | Journeys with human assistance / started journeys | Bao nhiêu việc cần người làm hộ? |
+| First-contact resolution | Cases resolved at first contact / resolved cases | Có cần nhiều vòng trao đổi? |
+| Repeat-contact rate | Cases with 2+ contacts / cases | Vấn đề có kéo dài? |
+| Time to first response | First response time - contact time | Người dùng chờ phản hồi bao lâu? |
+| Time to resolution | Resolved time - case opened time | Bao lâu mới giải quyết xong? |
+| Support effort | Active human support minutes | Tốn bao nhiêu công sức? |
+| Escalation rate | Cases escalated / cases | Tỷ lệ cần chuyên gia/owner |
+| Self-service resolution rate | Eligible issues resolved without human intervention / eligible issues | Khả năng tự xử lý |
+| Unmet support demand | Observed unresolved/friction signals without recorded case | Có nhu cầu chưa được ghi nhận? |
 
-- Số bước manual ngoài approval bắt buộc.
-- Tỷ lệ request cần developer liên hệ support.
-- Số lần yêu cầu bổ sung thông tin.
-- Thời gian chờ approval và thời gian chờ network team.
-- Active effort của developer và platform operator.
-- Tỷ lệ workflow hoàn tất self-service.
-- Tỷ lệ first connection thành công.
-- Support reason code theo access, policy, provider hoặc documentation.
+### 6.1. Normalize theo cơ hội
 
-Nếu workflow provisioning mất 8 phút nhưng developer chờ 5 giờ để network team cập nhật rule thủ công, tối ưu worker performance sẽ không giải quyết bottleneck chính. Dữ liệu cần cho thấy phần chờ và bước can thiệp đó để platform team tự động hóa network policy hoặc tích hợp approval vào workflow.
+Support contact rate trên 100 journeys thường hữu ích hơn ticket count. Với tác vụ hiếm, có thể đo trên service onboarding opportunities, deployment operations hoặc resource requests.
 
-## 21. Các chỉ số tổng hợp nên theo dõi
+### 6.2. First-contact resolution cần định nghĩa
 
-| Chỉ số | Công thức/định nghĩa | Câu hỏi quản trị |
-|---|---|---|
-| Manual steps per journey | Tổng manual steps / completed journeys | Còn bao nhiêu thao tác ngoài golden path? |
-| Journeys with manual touch | Journey có manual touch / eligible journeys | Bao nhiêu hành trình cần người can thiệp? |
-| Self-service completion rate | Journey tự phục vụ hoàn tất / eligible completed journeys | Mức độ tự phục vụ thực tế ra sao? |
-| Assisted completion rate | Journey hoàn tất có hỗ trợ / eligible completed journeys | Hành trình nào còn phụ thuộc support? |
-| Support cases per 100 journeys | Cases / eligible journeys × 100 | Nhu cầu hỗ trợ chuẩn hóa theo usage là bao nhiêu? |
-| Support effort per journey | Support active minutes / eligible journeys | Mỗi hành trình tiêu tốn bao nhiêu effort hỗ trợ? |
-| Rework rate | Journey có bước làm lại / eligible journeys | Bao nhiêu công việc phải lặp do lỗi hoặc thiếu thông tin? |
-| Abandonment rate | Journey abandoned / started journeys | Người dùng bỏ dở ở bước nào? |
-| First-use success rate | Journey đạt first successful use / eligible journeys | Developer có sử dụng được kết quả không? |
-| Approval wait time | Thời gian từ approval requested tới decision | Governance đang tạo thời gian chờ bao nhiêu? |
-| Support resolution time | Thời gian từ case created tới resolved | Support xử lý nhanh đến đâu? |
-| Residual support demand | Cases/effort theo reason code sau automation | Cần cải tiến capability nào tiếp theo? |
+Một case được giải quyết ngay ở lần đầu nếu user có thể tiếp tục công việc và không cần follow-up trong một cửa sổ phù hợp. Ticket bị đóng bởi support agent không đủ chứng minh user đã được unblock.
 
-Không cần biến tất cả chỉ số thành mục tiêu SLO. Chọn một nhóm KPI outcome và giữ các metric chi tiết để chẩn đoán.
+### 6.3. Support resolution khác ticket closure
 
-## 22. Những sai lầm thường gặp
+Ticket có thể được đóng với “documentation sent” nhưng developer vẫn mắc. Nếu có thể, ghi outcome:
+- User unblocked.
+- Workaround supplied.
+- Product defect fixed.
+- Access granted.
+- Request declined with reason.
+- Duplicate/invalid.
+- No response/unknown.
 
-**Chỉ đếm ticket.** Nhiều hỗ trợ diễn ra qua chat hoặc cuộc gọi. Hãy kết hợp ticket, interaction, survey và sampling.
+### 6.4. Không tối ưu giảm ticket bằng cách làm support khó tiếp cận
 
-**Coi mọi approval là friction.** Một số approval là control bắt buộc. Hãy phân biệt intentional control với unplanned help.
+Một support channel khó tìm có thể giảm contact count và tăng thời gian mắc kẹt. Luôn kết hợp support demand với completion, abandonment, satisfaction và unresolved journey age.
 
-**Chỉ đếm click.** Click không phản ánh effort hoặc độ phức tạp. Hãy đo manual task có ý nghĩa và active effort.
+## 7. Journey-level measurement: nối manual work với kết quả
 
-**Dùng elapsed time làm effort.** Một request chờ ba ngày không có nghĩa support làm việc ba ngày. Hãy tách active và waiting time.
+Một journey có thể có:
+- Một parent journey ID.
+- Nhiều operation IDs.
+- Nhiều manual intervention records.
+- Không hoặc nhiều support cases.
+- Một hoặc nhiều human decisions.
+- Một terminal outcome.
 
-**Bỏ journey abandoned khỏi mẫu số.** Self-service rate có thể tăng giả tạo. Hãy theo dõi cả abandonment và failure.
+~~~mermaid
+flowchart TD
+    J["Self-service journey"] --> AUTO["Automated stages"]
+    J --> MANUAL["Manual interventions"]
+    J --> SUPPORT["Support contacts"]
+    J --> APPROVAL["Required human decisions"]
+    AUTO --> OUTCOME["Journey outcome"]
+    MANUAL --> OUTCOME
+    SUPPORT --> OUTCOME
+    APPROVAL --> OUTCOME
+    OUTCOME --> ANALYSIS["Completion, duration, effort, quality"]
+~~~
 
-**Không chuẩn hóa theo số journey.** Ticket count có thể tăng chỉ vì adoption tăng. Hãy báo cáo case trên 100 journey hoặc cohort tương đương.
+### 7.1. Ví dụ journey tạo service
 
-**Không đo công việc chuyển sang platform team.** Developer ít ticket hơn nhưng operator làm nhiều việc hơn. Hãy đo effort hai phía.
+Một developer:
+1. Chọn template và submit.
+2. Nhờ platform team thêm repo permission.
+3. Platform engineer chạy script tạo secret binding.
+4. Developer mở ticket vì CI runner không tìm thấy credential.
+5. Support engineer hướng dẫn cập nhật reference.
+6. Pipeline pass và service đạt first deploy.
 
-**Reason code quá chung.** Không tìm được root cause. Hãy dùng taxonomy đủ chi tiết và review định kỳ.
+Journey có thể thành công, nhưng có hai manual interventions, một support case với hai contacts và một lần rework. Nếu chỉ ghi service creation completed, platform bỏ lỡ friction.
 
-**Không liên kết event và support case.** Không biết ticket thuộc journey nào. Hãy truyền correlation ID qua portal, workflow và helpdesk.
+### 7.2. Actor và beneficiary
 
-**Dùng dữ liệu để xếp hạng cá nhân.** Làm giảm niềm tin và khuyến khích che giấu vấn đề. Hãy dùng dữ liệu tổng hợp để cải tiến sản phẩm.
+Phân biệt:
+- **Requester:** người bắt đầu journey.
+- **Actor:** người thực hiện intervention.
+- **Beneficiary:** developer/team/service nhận giá trị.
+- **Executor:** automation/service account.
+- **Resolver:** người/nhóm xử lý support case.
 
-## 23. Danh sách kiểm tra triển khai đo lường
+Không tính operator action như developer self-service.
 
-- [ ] Chọn journey, capability và cohort cần đo.
-- [ ] Định nghĩa start event và end event phản ánh kết quả dùng được.
-- [ ] Phân biệt manual step, human touch, support case, interaction và effort.
-- [ ] Có taxonomy reason code và intentional-control flag.
-- [ ] Đo manual steps trên mỗi journey và phân phối p50/p90.
-- [ ] Tách active effort, system processing, waiting và rework.
-- [ ] Theo dõi self-service, assisted, abandoned, failed và exceptional outcomes.
-- [ ] Chuẩn hóa support case theo số journey/developer active.
-- [ ] Liên kết portal, workflow, catalog và helpdesk bằng correlation ID.
-- [ ] Xử lý duplicate, late event và missing telemetry.
-- [ ] Phân đoạn theo capability, template, team, environment và cohort.
-- [ ] Có baseline trước cải tiến và cùng định nghĩa sau rollout.
-- [ ] Theo dõi guardrail: reliability, security, completion và satisfaction.
-- [ ] Đo cả effort developer và support/operator.
-- [ ] Có dashboard root cause và backlog owner.
-- [ ] Công bố mục đích thu thập và bảo vệ privacy.
-- [ ] Không dùng KPI để xếp hạng năng suất cá nhân.
-- [ ] Review taxonomy, data quality và tác động định kỳ.
+### 7.3. Journey outcome và assistance outcome
 
-## 24. Bài tập áp dụng
+Một journey có thể completed nhưng assisted; completed với workaround; blocked; failed; hoặc abandoned. Đừng gộp tất cả completed thành “zero friction”.
 
-Chọn hai hành trình của IDP: tạo service từ template và provision database staging. Với mỗi hành trình, vẽ các bước từ start tới first successful use. Đánh dấu bước tự động, manual step, human control và support interaction. Định nghĩa event name, correlation ID, reason code và dữ liệu cần thu thập.
+## 8. Manual step hay human approval?
 
-Tiếp theo, giả sử trong 100 journey tạo service có 30 journey cần support, 75 manual step và 600 phút support effort. Sau khi cải tiến template, cohort tương đương có 12 journey cần support, 28 manual step và 240 phút support effort. Tính support rate, manual steps/journey và support effort/journey trước/sau; nêu guardrail cần kiểm tra để chắc rằng kết quả không đến từ abandonment hoặc chuyển effort sang operator.
+Một số human steps cần tồn tại vì risk, compliance hoặc ownership. Cần đo riêng thay vì gộp với workaround.
 
-Cuối cùng, phân loại 20 support case còn lại theo capability gap, documentation, access, policy và automation reliability. Chọn ba cải tiến có tác động cao nhất, xác định owner và chỉ số sẽ dùng để kiểm chứng kết quả sau rollout.
+| Human activity | Phân loại | Metric nên theo dõi |
+| --- | --- | --- |
+| Approve production change theo policy | Required decision | Approval wait, reviewer effort |
+| Review exception/data access | Required expert judgment | Decision time, exception volume |
+| Platform engineer copy config cho từng request | Manual workaround | Steps, effort, automation candidate |
+| Developer tìm owner qua chat | Discovery/support friction | Contact rate, time-to-owner |
+| Operator chạy script để provision | Assisted execution | Assisted journey rate, execution effort |
+| Developer xác nhận destructive action | User control | Confirmation friction, misoperation |
+| Security reviewer kiểm tra evidence được tạo tự động | Human review | Review effort, evidence completeness |
+| Nhập lại metadata đã có trong catalog | Duplicate work | Re-entry count, data integration gap |
 
-## Kết luận
+### 8.1. Approval không phải lúc nào cũng cần tự động hóa
 
-Theo dõi số bước thủ công và nhu cầu hỗ trợ còn lại giúp đánh giá IDP từ góc nhìn công việc developer thực sự hoàn thành. Cần định nghĩa rõ journey, phân biệt manual step với human control, đo support case cùng active effort và waiting time, đồng thời liên kết event từ portal, workflow và helpdesk. Khi dữ liệu được chuẩn hóa theo cohort, có baseline và đi kèm guardrail về chất lượng, đội nền tảng có thể tìm đúng điểm ma sát, giảm rework và chuyển các câu hỏi lặp lại thành cải tiến cho template, policy, documentation và automation.
+Có thể cải thiện bằng cách:
+- Tự động thu thập evidence.
+- Resolve approver theo ownership.
+- Hiển thị policy và reason.
+- Route request tới người có thẩm quyền.
+- Áp dụng pre-approved policy cho request rủi ro thấp nếu governance cho phép.
+
+### 8.2. Không dùng số manual steps làm KPI tuyệt đối
+
+Một journey có một approval độc lập có thể an toàn hơn journey không có approval. Đánh giá manual work cùng risk, quality và policy correctness.
+
+### 8.3. Phân biệt mandatory và avoidable
+
+Mỗi intervention nên có classification:
+- Mandatory control.
+- User choice.
+- Expert review.
+- Missing automation.
+- Missing integration.
+- Documentation/UX gap.
+- Incident response.
+- Unknown.
+
+## 9. Support demand ngoài ticketing system
+
+Để không bỏ sót demand, cần một mô hình ghi nhận đa kênh với data minimization.
+
+### 9.1. Kênh cần xem xét
+
+- Support portal/ticket.
+- Chat channel và direct message.
+- Office hours.
+- Pairing/debug session.
+- Platform on-call/incident.
+- Pull request review có nội dung support.
+- Manual request được tạo trong workflow khác.
+- Feedback form và “need help” action trong portal.
+
+Không cần ingest toàn bộ nội dung chat. Có thể tạo support interaction record tối thiểu qua form, bot workflow hoặc người hỗ trợ tự ghi nhận category, journey reference và effort.
+
+### 9.2. Support interaction record
+
+Một record tối thiểu có:
+- Interaction ID.
+- Case ID nếu có.
+- Journey ID nếu liên kết được.
+- Channel category.
+- Issue category/reason code.
+- Actor/resolver role, có thể pseudonymous.
+- Start/end hoặc effort estimate.
+- Outcome.
+- Created/resolved timestamps.
+- Privacy classification.
+
+### 9.3. Direct message và ad hoc help
+
+Không phải mọi tin nhắn đồng nghiệp đều là support demand. Chỉ ghi nhận tương tác có mục đích hỗ trợ một platform task, có friction đáng kể hoặc tạo intervention. Không giám sát nội dung chat cá nhân để suy ra productivity.
+
+### 9.4. Unrecorded demand
+
+Có thể dùng tín hiệu gián tiếp:
+- Journey pending quá lâu.
+- Nhiều retries.
+- Nhiều lần policy denied cùng reason.
+- Developer rời journey ở cùng stage.
+- Operator thực hiện action thay requester.
+- FAQ/search queries không có kết quả.
+
+Đây là **potential unmet demand**, cần xác minh qua research; không tự động coi mỗi tín hiệu là support case.
+
+## 10. Support taxonomy và reason codes
+
+Reason code ổn định giúp biết nhu cầu hỗ trợ đến từ đâu.
+
+| Category | Reason code ví dụ | Hành động sản phẩm |
+| --- | --- | --- |
+| Access | missing-role, wrong-team-scope | Sửa role mapping/visibility |
+| Catalog | owner-unknown, component-not-found | Bổ sung metadata/search |
+| Template | no-matching-template, unclear-field | Cải thiện template discovery/schema |
+| Provisioning | quota-denied, provider-timeout | Giải thích quota, reliability |
+| CI/CD | runner-unavailable, secret-ref-invalid | Diagnostics/automation |
+| Policy | requirement-unclear, evidence-missing | Policy explanation/evidence |
+| Deployment | target-mismatch, rollout-failed | Preflight/health guidance |
+| Observability | telemetry-not-connected, dashboard-missing | Golden path onboarding |
+| Documentation | doc-not-found, stale-example | Content ownership/versioning |
+| Ownership | wrong-owner, no-support-route | Catalog ownership governance |
+| Platform defect | API-error, stale-state, integration-bug | Product/engineering fix |
+| Training | unfamiliar-workflow, role-confusion | Guided onboarding |
+| Exception | legitimate-policy-exception | Governance review |
+
+### 10.1. Reason code và free text
+
+Reason code hỗ trợ phân tích; free text có thể giúp hiểu nuance nhưng cần redaction, access control và retention. Không đưa raw chat/ticket body vào warehouse chung.
+
+### 10.2. Unknown là một category hợp lệ
+
+Nếu agent không biết lý do, dùng unknown và bổ sung follow-up sampling. Không ép chọn một category sai để đủ form.
+
+### 10.3. Taxonomy có owner
+
+Platform product owner và support lead review category định kỳ. Category quá rộng làm mất hành động; quá chi tiết làm người hỗ trợ không phân loại nhất quán.
+
+## 11. Đo effort và toil có thể quy đổi
+
+Số contacts không thể hiện công sức. Một case có thể cần 10 phút trả lời; một incident cần ba người trong hai giờ.
+
+### 11.1. Active effort
+
+Đo thời gian người hỗ trợ thực sự làm việc, tách khỏi wall-clock waiting:
+- Time spent by resolver.
+- Time spent by requester khi thực hiện workaround.
+- Time spent by approver/reviewer.
+- Time spent by operator.
+- Time spent on rework/retry.
+
+### 11.2. Support labor
+
+Có thể tính:
+- Tổng support effort theo category.
+- Effort per 100 journeys.
+- Effort per newly onboarded developer.
+- Effort per service created.
+- Effort theo team/platform capability.
+
+### 11.3. Requester effort
+
+Developer cũng tốn thời gian:
+- Tìm đúng tài liệu.
+- Thu thập thông tin.
+- Chuyển ngữ cảnh.
+- Chờ phản hồi.
+- Thử workaround.
+- Cập nhật lại request.
+
+Requester effort khó đo chính xác nếu không có self-report hoặc task observation. Đừng suy ra từ wall-clock delay toàn bộ là active user effort.
+
+### 11.4. Cost estimate có giới hạn
+
+Có thể quy đổi effort thành capacity/cost estimate bằng rate nội bộ nếu được phép, nhưng đây là công cụ lập kế hoạch, không phải đo chính xác giá trị kinh tế. Nêu giả định và không công bố dữ liệu lương cá nhân.
+
+## 12. Self-service success và assisted journey
+
+Một platform cần biết developer thực sự tự hoàn thành được bao nhiêu công việc.
+
+### 12.1. Self-service completion
+
+Journey được tính self-service nếu:
+- Requester hoặc automation được ủy quyền thực hiện action qua contract chuẩn.
+- Không có người khác làm thay phần chính ngoài workflow.
+- Required policy/approval vẫn được đáp ứng đúng quy trình.
+- Completion được xác minh từ source có thẩm quyền.
+
+### 12.2. Assisted completion
+
+Journey có người can thiệp để hoàn tất. Chia mức:
+- **Guided:** chỉ hướng dẫn, developer tự thực hiện.
+- **Reviewed:** người khác review/approve theo policy.
+- **Intervened:** operator thay đổi resource/config.
+- **Executed-for-user:** platform/support thực hiện phần chính thay developer.
+- **Recovered:** human intervention khắc phục automation failure.
+
+### 12.3. Không gắn nhãn assistance như thất bại
+
+Hướng dẫn đúng lúc là một phần sản phẩm tốt. Điều cần giảm là hỗ trợ lặp lại do UX, docs, API hoặc automation thiếu sót; không phải mọi expert review.
+
+### 12.4. Deflection không phải tự phục vụ thành công
+
+Deflection thường là user không mở ticket sau khi được cung cấp docs/bot answer. Nhưng họ có thể vẫn mắc kẹt. Đo resolution/success và task completion, không chỉ ticket avoidance.
+
+### 12.5. Assisted rate theo journey type
+
+Một production change có approval là expected human involvement. Một standard dev database request cần operator tạo hộ có thể là automation gap. Segment theo risk/capability.
+
+## 13. Công thức và ví dụ metric
+
+Giả sử trong một kỳ có 200 eligible journeys:
+- 120 hoàn tất hoàn toàn self-service.
+- 45 hoàn tất với hướng dẫn hoặc review.
+- 25 cần operator intervention.
+- 10 pending/unknown.
+- Có 70 support contacts liên quan 50 cases.
+- Có 180 manual interventions được ghi nhận.
+
+Một số metric:
+
+| Metric | Cách tính | Kết quả minh họa |
+| --- | --- | ---: |
+| Self-service completion share | 120 / 200 | 60% |
+| Assisted completion share | 70 / 200 | 35% |
+| Pending/unknown share | 10 / 200 | 5% |
+| Support cases per 100 journeys | 50 / 200 × 100 | 25 |
+| Support contacts per 100 journeys | 70 / 200 × 100 | 35 |
+| Manual steps per journey | 180 / 200 | 0,9 |
+| Journey with support rate | 50 / 200 | 25% |
+
+Cần tránh giả định 45 guided/reviewed và 25 operator interventions là hoàn toàn tách biệt nếu một journey có thể vừa được hướng dẫn vừa được operator can thiệp. Ví dụ trên giả định các outcome buckets không overlap.
+
+### 13.1. Manual steps có thể vượt một trên mỗi journey
+
+Một journey có nhiều intervention. Báo median/p90, category mix và effort; không chỉ mean.
+
+### 13.2. Unique cases và contacts
+
+50 cases tạo ra 70 contacts. Nếu chỉ đếm contact, có thể nghĩ có 70 vấn đề; nếu chỉ đếm case, bỏ qua số vòng trao đổi. Cả hai đều hữu ích.
+
+### 13.3. Assisted completion và completion rate
+
+Một journey assisted vẫn có thể completed. Báo completion rate cùng self-service share, không loại assisted journeys khỏi outcome.
+
+### 13.4. Pending/unknown
+
+Không coi 10 journey này là self-service success hoặc failure nếu chưa xác minh. Theo dõi age và reconcile.
+
+## 14. Event taxonomy cho manual work và support
+
+Một tập event tham khảo:
+
+| Domain | Event |
+| --- | --- |
+| Journey | journey.started, journey.completed, journey.blocked |
+| Manual work | manual.intervention.started, manual.intervention.completed |
+| Handoff | journey.handoff.created, journey.handoff.accepted |
+| Support | support.contact.created, support.case.linked, support.case.resolved |
+| Assistance | assistance.guidance.provided, assistance.operator-action.performed |
+| Rework | manual.rework.started, manual.rework.completed |
+| Approval | approval.requested, approval.decided |
+| Self-service | self-service.action.completed, self-service.action.failed |
+| Feedback | friction.reason.submitted, journey.feedback.submitted |
+
+### 14.1. Event phát từ đâu?
+
+- IDP orchestrator: journey state, request/correlation.
+- Portal: help actions, form validation, user feedback.
+- Support system: case/contact lifecycle.
+- Chat/office-hour intake: interaction metadata tối thiểu.
+- Operator workflow: intervention records.
+- CI/CD/provisioning: automated vs manual operation outcomes.
+- Approval service: required human decision timing.
+
+### 14.2. Không phát manual event chỉ từ UI click
+
+Một click “Need help” cho biết user yêu cầu trợ giúp, nhưng chưa chứng minh support đã xảy ra. Một support contact được tạo trong ticket/chat workflow hoặc được xác nhận bởi resolver mới là evidence.
+
+### 14.3. Capture friction inline
+
+Khi user cần workaround, portal có thể cho chọn reason code hoặc mở support case đã gắn journey ID. Cần giữ thao tác nhẹ, tránh bắt user điền form dài trong lúc họ đang mắc kẹt.
+
+## 15. Event schema cho intervention và support contact
+
+Ví dụ manual intervention event:
+
+~~~json
+{
+  "eventId": "evt-manual-001",
+  "eventName": "manual.intervention.completed",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-01T10:20:00Z",
+  "source": "platform-operator-workflow",
+  "journeyId": "jny-42",
+  "interventionId": "int-17",
+  "actor": {
+    "principalType": "human",
+    "roleGroup": "platform-operator"
+  },
+  "beneficiaryTeamId": "team-rentals",
+  "category": "access-binding",
+  "classification": "avoidable-workaround",
+  "activeEffortMinutes": 12,
+  "outcome": "completed"
+}
+~~~
+
+Ví dụ support contact event:
+
+~~~json
+{
+  "eventId": "evt-support-001",
+  "eventName": "support.contact.created",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-01T10:22:00Z",
+  "source": "support-intake",
+  "caseId": "case-88",
+  "contactId": "contact-91",
+  "journeyId": "jny-42",
+  "channel": "office-hours",
+  "category": "ci-cd",
+  "reasonCode": "secret-ref-invalid",
+  "requesterType": "developer",
+  "status": "open"
+}
+~~~
+
+### 15.1. Data minimization
+
+Không đưa raw chat body, ticket description, secret, command output hoặc source code vào event analytics. Lưu reason code và link reference có access control nếu cần điều tra.
+
+### 15.2. Pseudonymous identities
+
+Dùng pseudonymous actor/requester/resolver IDs khi cần cohort/effort attribution. Dashboard product mặc định aggregate, không hiển thị leaderboard cá nhân.
+
+### 15.3. Event time và ingestion time
+
+Giữ occurredAt và ingestedAt để xử lý late events. Event support có thể được ghi sau khi cuộc trao đổi chat đã diễn ra; nếu có thể, ghi thời điểm thực và recordedAt riêng.
+
+## 16. Correlation và data model
+
+Một model phân tích có thể gồm:
+
+- Journey fact: một row cho một parent journey.
+- Intervention fact: một row cho mỗi manual intervention.
+- Support case fact: một row cho mỗi issue/case.
+- Contact fact: một row cho mỗi support interaction.
+- Stage fact: một row cho mỗi stage/attempt.
+- Identity/team dimension: effective-dated mapping.
+- Capability/service dimension: owner, class, platform version.
+
+### 16.1. Correlation IDs
+
+Dùng:
+- journeyId cho công việc đầu-cuối.
+- operationId cho backend operation.
+- interventionId cho manual work.
+- caseId cho support issue.
+- contactId cho mỗi contact.
+- componentId/serviceId cho beneficiary resource.
+- teamId cho context.
+- traceId cho distributed tracing.
+
+Không dùng caseId thay journeyId: một case có thể ảnh hưởng nhiều journey; một journey có thể tạo nhiều cases.
+
+### 16.2. Data grain
+
+Không join raw interventions và contacts vào journey table rồi đếm trực tiếp mà không aggregate trước; một journey có 4 interventions và 3 contacts sẽ tạo 12 rows. Tạo aggregates theo journey trước khi join.
+
+### 16.3. Effective-dated ownership
+
+Team owner, resolver group và component owner có thể thay đổi. Lưu mapping theo thời điểm event, tránh gán intervention lịch sử cho owner hiện tại.
+
+### 16.4. Outcome model
+
+Journey outcome, support case outcome và intervention outcome là ba trạng thái khác nhau. Case có thể resolved nhưng journey vẫn blocked; intervention có thể completed nhưng service verification chưa pass.
+
+## 17. Support demand chưa được ghi nhận và unmet need
+
+Không phải mọi developer đều mở ticket. Một số tự xử lý workaround, hỏi teammate hoặc bỏ journey.
+
+### 17.1. Tín hiệu phát hiện unmet demand
+
+- Journey dừng lâu ở một stage.
+- User retry nhiều lần với cùng reason.
+- Nhiều request bị denied cùng một policy reason.
+- Operator action xuất hiện mà không có linked request.
+- Template được chọn rồi abandon.
+- Support contact xuất hiện sau khi journey đã failed.
+- Search query không có kết quả hoặc help link được mở nhiều lần.
+- Developer quay lại cùng issue trong thời gian ngắn.
+
+### 17.2. Tín hiệu không phải kết luận
+
+Một request pending có thể là bình thường; nhiều retries có thể do user đang thử cấu hình; search không có kết quả có thể do query typo. Dùng sampling/interview để xác minh.
+
+### 17.3. Unmet demand estimate
+
+Có thể tạo một category “potential support need” từ các friction signals. Không cộng nó vào confirmed support cases; hiển thị riêng mức độ confidence và phương pháp ước lượng.
+
+### 17.4. Cần kênh support rõ ràng
+
+Nếu portal không chỉ ra nơi xin trợ giúp, support demand sẽ đi vào DM và không được ghi nhận. Hiển thị owner, support route, expected response và context link.
+
+## 18. Segmentation và phân tích nguyên nhân
+
+Phân nhóm theo:
+
+| Dimension | Câu hỏi |
+| --- | --- |
+| Capability | Provisioning, template, deploy, catalog nào cần hỗ trợ nhiều? |
+| Persona | Developer, owner, SRE, approver có nhu cầu khác nhau? |
+| Team maturity | Team mới có nhiều manual steps hơn? |
+| Service class | Stateful service có nhiều intervention hơn API stateless? |
+| Environment/risk | Production cần human approval nào? |
+| Template/platform version | Release nào làm tăng support contacts? |
+| Support channel | Ticket, chat, office hours có khác resolution? |
+| Reason code | Lý do nào lặp lại? |
+| Outcome | Journey completed, assisted, blocked, failed? |
+| Ownership | Team/system nào có thể sửa root cause? |
+
+### 18.1. Normalize theo volume
+
+Một team có 100 journeys và 20 contacts có rate 20%; team có 5 journeys và 2 contacts có rate 40%. Cần hiển thị rate cùng volume và uncertainty.
+
+### 18.2. Simpson's paradox
+
+Tổng support rate có thể giảm vì nhiều journey đơn giản hơn, trong khi từng capability đều không cải thiện. Luôn xem breakdown.
+
+### 18.3. Small sample và privacy
+
+Team nhỏ hoặc một resolver duy nhất có thể bị nhận diện. Áp minimum group size, suppression và access controls. Không hiển thị bảng xếp hạng người cần hỗ trợ hoặc người hỗ trợ.
+
+### 18.4. Phân tích theo lifecycle
+
+Support demand của team mới onboard khác support demand của team mature sau platform migration. Dùng cohort và platform version để nhận diện regression.
+
+## 19. Dashboard manual work và support demand
+
+### 19.1. Executive/product overview
+
+- Manual-step journey rate.
+- Manual steps per 100 journeys.
+- Self-service completion share.
+- Assisted journey rate.
+- Support cases per 100 journeys.
+- Support effort per 100 journeys.
+- First-contact resolution.
+- Repeat-contact rate.
+- Unresolved support demand.
+
+### 19.2. Journey analysis
+
+- Journey completion/blocked/failed/pending.
+- Manual interventions theo stage/category.
+- Handoff count.
+- Rework/retry count.
+- Requester effort và support effort.
+- Assisted vs self-service.
+
+### 19.3. Support operations
+
+- Contacts by channel/category.
+- Time to first response/resolution.
+- Escalation rate.
+- Case reopen/repeat contact.
+- Backlog age.
+- Unlinked support contacts.
+- Cases without user-unblocked confirmation.
+
+### 19.4. Product opportunity
+
+- Top avoidable manual work.
+- Top repeated reason codes.
+- Template/API capability gaps.
+- Documentation gaps.
+- Manual operations with high effort/frequency.
+- Automation candidates and owner.
+
+### 19.5. Ví dụ dashboard summary
+
+| Metric | Kỳ này | Kỳ trước | Diễn giải |
+| --- | ---: | ---: | --- |
+| Eligible journeys | 500 | 430 | Volume tăng |
+| Journeys with avoidable manual work | 145 | 150 | Rate giảm từ 34,9% xuống 29% |
+| Manual interventions | 260 | 290 | Tổng bước giảm |
+| Support cases | 90 | 88 | Volume gần như giữ nguyên |
+| Cases per 100 journeys | 18 | 20,5 | Rate giảm |
+| Support contacts | 145 | 160 | Ít vòng liên hệ hơn |
+| First-contact resolution | 62% | 55% | Cải thiện |
+| Assisted completion share | 21% | 25% | Giảm |
+| Support effort per 100 journeys | 310 phút | 380 phút | Effort giảm |
+| Pending without linked owner | 14 | 9 | Cần xử lý ownership |
+
+Số liệu minh họa. Support case volume có thể gần như không đổi trong khi normalized rate và effort giảm do journey volume tăng; cần đọc cả absolute và normalized values.
+
+## 20. Baseline, target và guardrails
+
+### 20.1. Baseline trước khi đặt target
+
+Thu thập đủ chu kỳ và các kênh support. Kiểm tra:
+- Contact capture coverage.
+- Journey correlation coverage.
+- Manual intervention recording coverage.
+- Category consistency.
+- Eligible denominator.
+- Duplicate cases/contacts.
+- Privacy and access policy.
+
+### 20.2. Target theo capability
+
+Standard service creation có thể hướng tới rất ít operator intervention; production IAM change vẫn cần review. Đặt target riêng cho avoidable work, required review và support resolution.
+
+### 20.3. Không đặt target “zero support”
+
+Zero support có thể có nghĩa developer không biết cách xin trợ giúp. Mục tiêu nên là giảm support lặp lại do friction, tăng resolution và tăng self-service completion.
+
+### 20.4. Guardrail metrics
+
+Khi manual steps/support demand giảm, kiểm tra:
+- Unauthorized access.
+- Policy bypass/exception.
+- Misconfigured resource.
+- Deployment failure/incident.
+- Security findings.
+- False success.
+- User satisfaction and trust.
+- Unresolved/abandoned journeys.
+
+### 20.5. Deflection guardrail
+
+Nếu bot trả lời để user không mở ticket, cần xác minh task đã hoàn tất. Theo dõi helpfulness/resolution, repeat search/contact và abandonment sau câu trả lời.
+
+## 21. Ưu tiên automation và cải tiến
+
+Một cơ hội cải tiến có thể được đánh giá theo:
+
+~~~text
+Opportunity priority =
+  frequency of the manual step
+  x affected journey volume
+  x effort or delay impact
+  x confidence that the step is avoidable
+  / implementation cost and risk
+~~~
+
+Đây là heuristic để sắp xếp backlog, không phải công thức giá trị tuyệt đối.
+
+### 21.1. Automation candidates
+
+- Auto-provision resource qua self-service API.
+- Tự resolve owner/approver từ catalog.
+- Sinh repository/CI config từ template.
+- Tự gắn secret references theo policy.
+- Preflight validation trước submit.
+- Tự động kiểm tra readiness và smoke tests.
+- Hiển thị status và next action theo reason code.
+- Đồng bộ metadata giữa catalog, SCM và deployment system.
+
+### 21.2. Documentation/UX candidates
+
+- Contextual help tại field gây lỗi.
+- Template comparison và examples.
+- Error messages có reason, owner và remediation.
+- Progress timeline cho async operation.
+- Search docs theo capability/service class.
+- Hướng dẫn support route ngay trong portal.
+
+### 21.3. Governance candidates
+
+- Policy-as-code và pre-approved low-risk paths.
+- Approval routing theo ownership.
+- Evidence auto-collection.
+- Delegated approvals trong scope.
+- Exception workflow có expiry/audit.
+
+### 21.4. Không tự động hóa judgment không thể chuẩn hóa
+
+Nếu quyết định cần đánh giá data sensitivity hoặc business risk, tự động hóa việc thu thập evidence và routing; giữ người có thẩm quyền đưa ra quyết định.
+
+## 22. Experimentation: xác minh support demand có giảm thật
+
+Ví dụ hypothesis:
+
+“Thêm owner và next action trực tiếp vào policy denial message sẽ giảm support cases thuộc nhóm access/policy trên 100 journeys, tăng blocked-to-resolved rate và không làm tăng policy bypass.”
+
+### 22.1. Primary metrics
+
+- Support cases per 100 eligible journeys.
+- Manual intervention rate.
+- Support effort per 100 journeys.
+- Blocked-to-resolved conversion.
+- Self-service completion share.
+
+### 22.2. Guardrails
+
+- Unauthorized access.
+- Incorrect policy decisions.
+- Abandoned journeys.
+- Repeat contacts.
+- Developer satisfaction.
+- False self-service classification.
+
+### 22.3. Experiment unit
+
+Nếu team chia sẻ docs/template, thử theo team hoặc cohort. Với portal help text, có thể staged rollout. Ghi contamination và các thay đổi đồng thời.
+
+### 22.4. Không kết luận từ ticket count trước/sau
+
+Ticketing channel có thể thay đổi, support intake có thể được cải tiến, hoặc số journeys tăng. Normalize theo eligible opportunities và kiểm tra capture coverage.
+
+## 23. Privacy và responsible support analytics
+
+Support records thường chứa nội dung nhạy cảm: error logs, repo names, security findings, user identifiers và đôi khi secrets.
+
+### 23.1. Data minimization
+
+Analytics cần:
+- Category/reason code.
+- Channel type.
+- Journey/case/contact reference.
+- Role group.
+- Effort/duration.
+- Outcome.
+- Capability/team context theo scope.
+
+Không đưa raw chat transcripts, ticket body, secret, tokens, source code hoặc customer data vào dataset analytics mặc định.
+
+### 23.2. Purpose limitation
+
+Dùng dữ liệu để cải thiện platform và support process. Không dùng để xếp hạng developer theo số ticket, hay xếp hạng support engineer theo số case đóng.
+
+### 23.3. Pseudonymization và aggregation
+
+Dùng pseudonymous IDs khi cần link journey/case; aggregate theo team/capability. Hạn chế quyền xem raw support content và audit access.
+
+### 23.4. Retention
+
+Raw support content, interaction metadata, aggregate metrics và security incidents có retention khác nhau. Giữ raw content theo support policy; chỉ giữ derived category/effort cần cho product analytics trong thời hạn đã định.
+
+### 23.5. Access controls
+
+Resolver có thể cần đọc nội dung case; product analyst thường chỉ cần reason code, category và outcome. Tách quyền theo purpose.
+
+## 24. Data quality và metric governance
+
+Kiểm tra:
+- Unique journey/case/contact/intervention IDs.
+- Duplicate/reopened cases.
+- Journey-to-case correlation coverage.
+- Support channels coverage.
+- Manual intervention capture coverage.
+- Actor/beneficiary/resolver classification.
+- Category/reason-code completeness.
+- Active effort vs wall-clock duration.
+- Event timestamp and ingestion lag.
+- Effective-dated team/ownership mapping.
+- Outcome resolution semantics.
+- Denominator and opportunity snapshot.
+- Privacy classification and access audit.
+
+### 24.1. Missing channel coverage
+
+Nếu chat/office hours không được ghi nhận, support demand sẽ thấp giả. Công bố capture coverage và không so sánh các kỳ có cách ghi nhận khác nhau mà không hiệu chỉnh.
+
+### 24.2. Duplicate and reopened cases
+
+Một case có thể được reopen hoặc tạo ticket follow-up. Định nghĩa case identity và repeat-contact window. Không đếm reopened status như issue mới nếu cùng vấn đề.
+
+### 24.3. Metric versioning
+
+Nếu taxonomy đổi, mapping reason code cũ/mới phải rõ. Nếu manual step definition thay đổi, tạo metric version và annotate time series.
+
+### 24.4. Metric owner
+
+Platform product owner chịu trách nhiệm metric meaning/action; support lead xác nhận case/contact semantics; domain owners xác nhận manual operation; analytics/data owner đảm bảo model/quality.
+
+## 25. Runbooks khi manual work hoặc support demand tăng
+
+### 25.1. Nhiều request cần operator tạo resource hộ
+
+1. Xác định capability và service class.
+2. Kiểm tra API/self-service contract có hỗ trợ use case không.
+3. Xem policy/quota reason và owner.
+4. Phân biệt mandatory approval với workaround.
+5. Đề xuất API/controller hoặc guided flow.
+6. Theo dõi assisted rate và resource correctness sau cải tiến.
+
+### 25.2. Support contact tăng ở bước CI bootstrap
+
+1. Segment theo template/platform version.
+2. Phân loại runner, secret reference, permission và workflow errors.
+3. Đối chiếu CI source events với support cases.
+4. Kiểm tra examples và preflight validation.
+5. Sửa template/diagnostics hoặc integration.
+6. Đo cases per 100 journeys và repeat-contact rate.
+
+### 25.3. Ticket giảm nhưng journey abandonment tăng
+
+1. Kiểm tra support channel/capture coverage.
+2. Xem pending/abandoned journey theo stage.
+3. Kiểm tra help links và discoverability.
+4. Interview/sample developer trong cohort bị ảnh hưởng.
+5. Cải thiện route to help và next actions.
+6. Không tuyên bố support demand giảm khi unresolved need tăng.
+
+### 25.4. Manual interventions không có journey link
+
+1. Xác định operation source và actor role group.
+2. Tạo correlation/reference khi có thể.
+3. Phân loại intervention type.
+4. Reconcile với request/case records.
+5. Thêm event capture vào operator workflow.
+6. Theo dõi unlinked intervention rate.
+
+### 25.5. Support effort tăng dù case count giảm
+
+1. Xem case complexity và escalations.
+2. Phân tích active effort theo role/category.
+3. Kiểm tra repeat contacts và reopen.
+4. Xác định incident/exception mix.
+5. Tách effort bắt buộc khỏi avoidable toil.
+6. Điều chỉnh staffing hoặc cải tiến root cause.
+
+## 26. Anti-pattern thường gặp
+
+| Anti-pattern | Hậu quả | Cách cải thiện |
+| --- | --- | --- |
+| Chỉ đếm ticket | Bỏ sót chat/office hours | Multi-channel support metadata |
+| Coi mọi click là manual step | Phóng đại toil | Chỉ tính qualifying human work |
+| Gộp approval với workaround | Động cơ bỏ control | Tách required decision/avoidable work |
+| Đếm contact thành case | Issue volume bị thổi phồng | Separate case/contact grain |
+| Ticket đóng = user unblocked | False resolution | Capture outcome/confirmation |
+| Deflection = success | User vẫn mắc kẹt | Task completion/resolution guardrail |
+| Mục tiêu zero support | Ngăn user hỏi trợ giúp | Reduce repetitive friction, preserve help |
+| Không normalize theo journeys | So sánh sai khi volume đổi | Rate per 100 eligible journeys |
+| Không đo requester effort | Bỏ phần việc developer | Effort sampling/feedback |
+| Không ghi operator actions | Self-service giả | Intervention events |
+| Manual step count là KPI duy nhất | Một bước rủi ro bị xem như xấu | Effort/risk/outcome breakdown |
+| Không phân loại mandatory | Tự động hóa sai chỗ | Mandatory vs avoidable taxonomy |
+| Join raw tables trực tiếp | Fan-out đếm trùng | Aggregate by journey first |
+| Chỉ lấy ticket system | Support rate thấp giả | Channel coverage |
+| Raw chat vào analytics | Privacy/security exposure | Minimal metadata/restricted source |
+| Xếp hạng người hỏi support | Mất niềm tin | Aggregate product analytics |
+| Xếp hạng resolver theo case closed | Khuyến khích đóng case sớm | Resolution quality/effort |
+| Không link case với journey | Không tìm được friction stage | Correlation IDs |
+| Unknown ép vào category | Root cause sai | Unknown + follow-up |
+| Giảm ticket nhưng abandonment tăng | Unmet need bị che | Joint support/completion metrics |
+| Tự động hóa mọi approval | Policy risk | Risk-based automation |
+| Taxonomy đổi âm thầm | Trend mất comparability | Versioned taxonomy/metrics |
+| Không có owner cho root cause | Vấn đề lặp lại | Action owner and review loop |
+
+## 27. Bài thực hành: đo manual work và support demand cho Rental App
+
+**Bối cảnh:** IDP của Rental App có 500 journeys trong tháng, gồm service creation, provisioning và deployment:
+- 300 journeys hoàn tất qua self-service không cần operator intervention.
+- 100 journeys hoàn tất với hướng dẫn hoặc review.
+- 60 journeys cần operator thay đổi resource/config.
+- 25 journeys đang pending/unknown.
+- 15 journeys failed/cancelled.
+- 90 support cases được ghi nhận, tạo ra 145 contacts.
+- 210 manual interventions; trong đó 80 là required approvals/reviews, 90 là avoidable workarounds và 40 chưa phân loại.
+- 420 giờ active effort của platform/support roles.
+- 30 operator actions chưa liên kết được với journey ID.
+
+### 27.1. Nhiệm vụ A — Phân loại
+
+1. Tách required human decisions và avoidable workarounds.
+2. Phân biệt guided, reviewed, intervened và executed-for-user.
+3. Xác định case/contact/intervention/journey grains.
+4. Xác định 40 intervention chưa phân loại cần xử lý thế nào.
+5. Phân loại 30 operator actions chưa link.
+
+### 27.2. Nhiệm vụ B — Tính metric
+
+1. Tính self-service completion share trên 500 journeys.
+2. Tính assisted completion share nếu guided/reviewed và operator-intervened là hai nhóm không overlap.
+3. Tính support cases per 100 journeys.
+4. Tính contacts per 100 journeys.
+5. Tính manual interventions per 100 journeys.
+6. Tính support effort per 100 journeys.
+7. Giải thích tại sao không tính 80 required approvals là avoidable toil.
+
+### 27.3. Nhiệm vụ C — Root cause
+
+1. Phân nhóm 90 avoidable workarounds theo access, template, CI, provisioning, policy và documentation.
+2. Chọn 3 cơ hội automation có tần suất/effort cao.
+3. Xác định support demand chưa được ghi nhận.
+4. Thiết kế correlation từ support case tới journey/stage.
+5. Chọn primary và guardrail metrics cho một experiment.
+
+### 27.4. Nhiệm vụ D — Governance
+
+1. Thiết kế privacy-safe intervention event.
+2. Định nghĩa reason code taxonomy.
+3. Quy định minimum group size và access tới raw support data.
+4. Đặt metric owner cho manual work/support.
+5. Viết runbook khi ticket giảm nhưng abandonment tăng.
+
+### 27.5. Đáp án định hướng
+
+- Self-service completion share = 300/500 = **60%**.
+- Assisted completion share = 160/500 = **32%** nếu 100 guided/reviewed và 60 operator-intervened không overlap.
+- Pending/unknown = 25/500 = **5%**.
+- Failed/cancelled = 15/500 = **3%**.
+- Support cases per 100 journeys = 90/500 × 100 = **18**.
+- Contacts per 100 journeys = 145/500 × 100 = **29**.
+- Manual interventions per 100 journeys = 210/500 × 100 = **42**.
+- Support effort per 100 journeys = 420 giờ/500 × 100 = **84 giờ**.
+- 80 required approvals/reviews thuộc human governance work; chỉ đưa vào avoidable toil nếu evidence cho thấy quy trình không cần thiết hoặc bị lặp lại do lỗi.
+- 40 unclassified interventions và 30 unlinked operator actions là data-quality gaps; cần điều tra, không tự gán vào self-service hoặc avoidable category.
+- Nếu guided/reviewed và operator intervention overlap, phải deduplicate theo journey ID trước khi tính assisted share.
+
+## 28. Câu hỏi tự kiểm tra
+
+**Câu 1.** Manual step có đồng nghĩa mọi click của con người?  
+**Đáp án:** Không. Chỉ tính công việc con người phải làm thêm/ngoài luồng chuẩn theo taxonomy.
+
+**Câu 2.** Approval production có luôn là avoidable toil?  
+**Đáp án:** Không. Có thể là control bắt buộc; đo riêng decision/wait/effort.
+
+**Câu 3.** Ticket count giảm chứng minh support demand giảm?  
+**Đáp án:** Không. Hỗ trợ có thể chuyển sang chat/office hours hoặc unmet demand tăng.
+
+**Câu 4.** Contact và case khác nhau thế nào?  
+**Đáp án:** Một case có thể có nhiều contacts.
+
+**Câu 5.** Journey completed có thể vẫn assisted?  
+**Đáp án:** Có. Outcome và assistance classification là hai dimension riêng.
+
+**Câu 6.** Deflection có đồng nghĩa self-service success?  
+**Đáp án:** Không. Cần xác minh task completion/resolution.
+
+**Câu 7.** Vì sao cần manual effort ngoài step count?  
+**Đáp án:** Vì các bước có độ dài và số người tham gia khác nhau.
+
+**Câu 8.** Platform operator tạo resource hộ có được tính self-service?  
+**Đáp án:** Không. Đó là assisted execution.
+
+**Câu 9.** Có nên gộp required review và workaround?  
+**Đáp án:** Không. Chúng có mục đích/risk khác nhau.
+
+**Câu 10.** Một journey có nhiều interventions và contacts được đếm thế nào?  
+**Đáp án:** Một journey, nhiều intervention/contact records; giữ đúng grain.
+
+**Câu 11.** Vì sao cần link support case với journey?  
+**Đáp án:** Để biết friction xảy ra ở stage/capability nào.
+
+**Câu 12.** Một support case đóng có nghĩa user đã unblock?  
+**Đáp án:** Chưa chắc. Cần resolution outcome hoặc evidence tiếp tục journey.
+
+**Câu 13.** Có nên ingest toàn bộ chat transcript vào analytics?  
+**Đáp án:** Không. Dùng metadata/reason codes tối thiểu và giữ raw content theo quyền riêng.
+
+**Câu 14.** Vì sao cần normalized support rate?  
+**Đáp án:** Để so sánh khi journey volume thay đổi.
+
+**Câu 15.** Manual step count giảm có luôn tốt?  
+**Đáp án:** Không nếu bỏ mất approval hoặc verification cần thiết.
+
+**Câu 16.** Unknown intervention nên gán category nào?  
+**Đáp án:** Giữ unknown và điều tra; không đoán.
+
+**Câu 17.** Ticket giảm nhưng abandonment tăng nghĩa là gì?  
+**Đáp án:** Có thể người dùng không tìm được support; cần kiểm tra unmet demand.
+
+**Câu 18.** Có nên xếp hạng developer theo số support tickets?  
+**Đáp án:** Không. Dùng aggregate để cải thiện sản phẩm.
+
+**Câu 19.** Vì sao cần actor, beneficiary và resolver?  
+**Đáp án:** Để phân biệt ai thao tác, ai nhận giá trị và ai hỗ trợ.
+
+**Câu 20.** Khi automation làm giảm manual work, cần giữ metric nào?  
+**Đáp án:** Completion, correctness, policy/security guardrails, reliability và developer satisfaction.
+
+## 29. Checklist theo dõi manual steps và support demand
+
+- [ ] Manual step, human decision, approval, support contact và automated operation được định nghĩa riêng.
+- [ ] Taxonomy có category, reason code, classification và owner.
+- [ ] Mandatory controls tách khỏi avoidable workarounds.
+- [ ] Journey, intervention, case và contact có grain/ID riêng.
+- [ ] Actor, requester, beneficiary, executor, resolver được phân biệt.
+- [ ] Manual-step journey rate và steps per journey có denominator rõ.
+- [ ] Active effort được tách khỏi wall-clock wait.
+- [ ] Handoff, retry, rework và manual intervention được ghi nhận.
+- [ ] Support demand được thu thập từ các kênh phù hợp, không chỉ ticket.
+- [ ] Support cases và contacts được đếm riêng.
+- [ ] Resolution xác nhận user được unblock, không chỉ ticket closed.
+- [ ] Self-service, guided, reviewed, intervened và executed-for-user được phân loại.
+- [ ] Deflection không được coi là success nếu journey chưa hoàn tất.
+- [ ] Support demand được normalize theo eligible journeys/opportunities.
+- [ ] Unmet demand signals được xác minh, không cộng như confirmed cases.
+- [ ] Event schema có journeyId/caseId/contactId/interventionId.
+- [ ] Raw chat/ticket content không vào analytics mặc định.
+- [ ] Pseudonymization, aggregation, access và retention được định nghĩa.
+- [ ] Data quality theo dõi channel coverage, unlinked events và unknown category.
+- [ ] Dashboard có volume, normalized rate, effort, resolution và completion.
+- [ ] Automation backlog ưu tiên theo frequency, effort, impact, confidence và risk.
+- [ ] Required approval/security controls không bị bỏ để đạt zero manual work.
+- [ ] Experiments có primary metrics và guardrails.
+- [ ] Metric/taxonomy có version, owner và review cadence.
+- [ ] STEP 4/readback không đồng nghĩa support telemetry đã triển khai hoặc QA học thuật.
+
+## 30. Tổng kết
+
+**Theo dõi số bước thủ công và nhu cầu hỗ trợ còn lại** giúp nhìn thấy phần công việc con người mà một dashboard completion đơn giản thường bỏ qua. Manual steps phản ánh thao tác ngoài luồng chuẩn, workaround, rework và handoff; support demand phản ánh nhu cầu trợ giúp qua ticket, chat, office hours, escalation hoặc các tín hiệu friction chưa được ghi nhận. Hai nhóm cần được đo theo journey, capability và eligible opportunity.
+
+Một metric framework đáng tin phải phân biệt journey, intervention, support case và contact; phân loại required human decisions với avoidable toil; đo số bước, active effort, wait, repeat contacts và resolution. Self-service completion cần xác minh bằng domain outcome, không chỉ ticket deflection. Journey có thể completed nhưng assisted; ticket có thể closed nhưng user chưa unblock. Những trạng thái này phải được biểu diễn riêng.
+
+Mục tiêu là giảm công việc lặp lại, chuyển hỗ trợ thành hướng dẫn đúng lúc, cải thiện template/API/integration và làm rõ ownership. Đồng thời giữ các approval, security review và expert judgment thực sự cần thiết. Theo dõi completion, quality, privacy, satisfaction và unresolved demand để tránh tạo động cơ che giấu hỗ trợ.
+
+Khi service catalog cung cấp metadata đáng tin, template và self-service API giảm thao tác lặp, workflow ghi nhận intervention/support với correlation rõ, dashboard chỉ ra nguyên nhân và owner, **Internal Developer Platform trở thành sản phẩm nội bộ giúp developer hoàn thành công việc với ít thao tác thủ công có thể tránh, ít vòng hỗ trợ lặp lại và mức tự phục vụ cao hơn mà vẫn giữ guardrails**.

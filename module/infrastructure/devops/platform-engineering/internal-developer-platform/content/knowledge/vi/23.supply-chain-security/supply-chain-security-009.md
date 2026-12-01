@@ -1,646 +1,1133 @@
 # Phân định kiểm tra tự động với quyết định chấp nhận rủi ro có trách nhiệm
 
-Pipeline bảo mật chuỗi cung ứng có thể tự động quét dependency, mã nguồn, container image, Infrastructure as Code (IaC), secret và provenance của artifact. Các công cụ này phát hiện tín hiệu, đối chiếu policy và cung cấp bằng chứng để nhóm phát triển xử lý. Tuy nhiên, kết quả scanner không tự trả lời được một câu hỏi quản trị quan trọng: tổ chức có chấp nhận phần rủi ro còn lại để phát hành hay không?
+## 1. Pipeline xanh không đồng nghĩa rủi ro đã được chấp nhận đúng cách
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Một golden path cần tự động hóa kiểm tra nhất quán nhưng cũng phải xác định rõ ai có thẩm quyền quyết định khi còn rủi ro. Scanner có thể phát hiện một dependency dễ bị tấn công; policy engine có thể chặn artifact theo quy tắc; nhưng việc chấp nhận rủi ro còn lại cần một người hoặc vai trò chịu trách nhiệm, có đủ ngữ cảnh, phạm vi, biện pháp giảm thiểu và thời hạn xem xét. Bài viết trình bày ranh giới này và cách đưa nó vào workflow phát hành.
+Một team muốn triển khai service thanh toán qua Internal Developer Platform (IDP). Pipeline chạy thành công: unit tests pass, image scan không có finding ở mức critical, chữ ký hợp lệ, provenance khớp source commit và policy engine trả về kết quả allow. Nhưng một advisory mới vừa được công bố cho dependency bắc cầu. Scanner chưa cập nhật feed; package có trong image, nhưng chưa rõ code path có thể được gọi từ request bên ngoài hay không. Service owner muốn triển khai ngay vì đang gần deadline.
 
-## 1. Tách ba hoạt động: phát hiện, đánh giá và quyết định
+Một tình huống khác: scanner báo một vulnerability high, nhưng package chỉ nằm trong build-time test tool đã bị loại khỏi runtime image. Team security có bằng chứng về phạm vi ảnh hưởng hạn chế, còn platform policy yêu cầu review trước production. Nếu chỉ nhìn điểm scanner, team có thể chặn một release không cần thiết; nếu tự bỏ qua finding vì "chắc không reachable", họ có thể chấp nhận rủi ro mà không có bằng chứng hoặc thẩm quyền.
 
-Một quy trình supply chain security thường có ba hoạt động liên tiếp nhưng khác nhau:
+Hai tình huống cho thấy cần phân định rõ hai hoạt động:
 
-1. **Phát hiện (detection):** công cụ thu thập bằng chứng như CVE, secret, license, malware indicator, cấu hình yếu hoặc provenance thiếu.
-2. **Đánh giá (assessment):** kết hợp bằng chứng với bối cảnh của artifact, workload, môi trường, mức độ phơi lộ, khả năng khai thác và tác động nghiệp vụ để xác định mức rủi ro.
-3. **Quyết định (decision):** chọn chặn phát hành, yêu cầu khắc phục, chấp nhận rủi ro có thời hạn, hoặc cho phép tiếp tục với biện pháp kiểm soát bổ sung.
+- **Kiểm tra tự động** thu thập và xác minh bằng chứng, áp dụng quy tắc đã định nghĩa, phát hiện sai lệch và thực thi các điều kiện bắt buộc.
+- **Quyết định chấp nhận rủi ro** đánh giá phần rủi ro còn lại trong bối cảnh cụ thể, cân nhắc tác động và lựa chọn có tiếp tục hay không bởi người được trao thẩm quyền.
 
-Scanner thực hiện tốt phần phát hiện và cung cấp đầu vào cho đánh giá. Policy engine có thể tự động áp dụng quyết định đã được tổ chức định nghĩa trước, ví dụ chặn secret đã xác nhận trong artifact hoặc từ chối image không có provenance bắt buộc. Khi kết quả cần cân nhắc bối cảnh, trách nhiệm quyết định phải thuộc vai trò được ủy quyền.
+Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP giúp developer tự tạo service, cấp tài nguyên và triển khai qua những *golden paths*. Service catalog, template, self-service API, build pipeline, policy engine và deployment controller phối hợp để giảm thao tác thủ công. Nhưng tốc độ tự phục vụ chỉ an toàn khi các quyết định về supply chain có owner và trách nhiệm rõ ràng.
 
-### 1.1. Không đồng nhất điểm số với quyết định
+**Nguyên tắc trung tâm:** tự động hóa có thể chứng minh một điều kiện đã được kiểm tra và thực thi policy đã được phê duyệt; nó không tự tạo ra quyền chấp nhận mọi residual risk. Con người có thẩm quyền phải quyết định những ngoại lệ thuộc phạm vi được phép, dựa trên evidence, impact, mitigation, thời hạn và trách nhiệm được ghi nhận.
 
-Một vulnerability scanner có thể gán điểm CVSS cao. Điểm đó là thông tin về mức độ nghiêm trọng theo mô hình đánh giá của CVSS, không tự động phản ánh đầy đủ khả năng khai thác trong hệ thống cụ thể, phạm vi truy cập, mức phơi lộ hay biện pháp giảm thiểu đang có.
+### Kết quả học tập
 
-Ngược lại, một finding có điểm thấp vẫn có thể quan trọng nếu nó nằm trên đường truy cập dữ liệu nhạy cảm hoặc có exploit đang được khai thác thực tế. Vì vậy, không nên thiết kế quy tắc “CVSS dưới ngưỡng thì luôn pass” hoặc “CVSS trên ngưỡng thì luôn block” mà không xem xét loại finding, asset và môi trường.
+Sau bài này, bạn có thể:
 
-### 1.2. Ba kết quả không được trộn lẫn
+1. Phân biệt automated check, policy decision, risk assessment, risk acceptance, exception và waiver.
+2. Xác định điều kiện nào phải block cứng và điều kiện nào có thể đưa ra review.
+3. Đánh giá chất lượng, độ mới, tính đầy đủ và subject binding của evidence.
+4. Thiết kế policy outcomes rõ ràng: pass, block, review, unknown và exception.
+5. Xây risk assessment theo exploitability, exposure, impact, privilege, blast radius và uncertainty.
+6. Phân quyền người đánh giá, người chấp nhận và người thực thi quyết định.
+7. Quản lý exception có scope hẹp, mitigation, expiry và re-evaluation.
+8. Tích hợp quyết định vào golden path, CI/CD và production deployment.
+9. Lưu audit trail và đo hiệu quả kiểm tra lẫn chất lượng quyết định.
+10. Xử lý emergency release mà vẫn giữ trách nhiệm và khả năng truy vết.
 
-| Kết quả | Ý nghĩa | Ai hoặc hệ thống tạo ra |
-|---|---|---|
-| Finding | Bằng chứng về vấn đề hoặc điều kiện không phù hợp | Scanner, analyzer hoặc kiểm tra thủ công |
-| Risk assessment | Nhận định về mức rủi ro trong một bối cảnh cụ thể | Policy engine, security analyst và service owner theo quy trình |
-| Risk acceptance | Quyết định có trách nhiệm chấp nhận phần rủi ro còn lại trong phạm vi xác định | Risk owner hoặc approver được ủy quyền |
+## 2. Các khái niệm cần tách biệt
 
-Một finding có thể được đánh dấu false positive sau khi có bằng chứng. Đó là kết luận về tính đúng của finding, không phải risk acceptance. Tương tự, việc policy engine trả `allow_with_exception` không có nghĩa scanner không còn phát hiện vấn đề.
+Nhiều tổ chức dùng từ "approved" cho cả kết quả scan, policy evaluation, security review và quyết định của người quản lý. Điều này khiến audit không biết ai đã quyết định điều gì.
 
-## 2. Vai trò của tự động hóa trong supply chain security
+| Khái niệm | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| **Automated check** | Kiểm tra máy thực hiện theo rule/tool | Verify chữ ký, digest, SBOM hoặc dependency scan |
+| **Finding** | Quan sát/cảnh báo được công cụ tạo ra | Một package version match advisory |
+| **Evidence** | Dữ liệu hỗ trợ một kết luận | SBOM gắn digest, provenance, scan result |
+| **Policy evaluation** | Áp quy tắc đã cấu hình lên evidence/context | Block image không có provenance bắt buộc |
+| **Risk assessment** | Phân tích likelihood, impact, exposure và uncertainty | Xác định vulnerability có reachable từ ingress không |
+| **Risk treatment** | Lựa chọn giảm, tránh, chuyển giao hoặc chấp nhận rủi ro | Patch, disable feature, restrict egress |
+| **Risk acceptance** | Quyết định có thẩm quyền chấp nhận residual risk trong phạm vi/thời hạn | Cho phép một service staging dùng dependency chưa có fixed release |
+| **Exception** | Quy trình cho phép lệch khỏi một policy có thể được miễn trừ | Cho thêm thời gian nâng runtime |
+| **Waiver** | Cách gọi một sự miễn trừ; phải có scope, authority và expiry | Miễn một check cụ thể trong thời hạn |
+| **Attestation** | Tuyên bố có issuer/subject/evidence được xác định | Builder attests artifact được tạo từ source revision |
+| **Approval** | Quyết định của actor được ủy quyền trong workflow | Security approver chấp thuận exception |
 
-Tự động hóa giúp kiểm tra mọi thay đổi theo cùng một tiêu chuẩn, giảm phụ thuộc vào trí nhớ và rút ngắn thời gian phản hồi. Nó đặc biệt hữu ích khi số lượng repository, image, dependency và lần triển khai tăng nhanh.
+Một kết quả PASS của công cụ chỉ có nghĩa **check đó đạt theo rule, dữ liệu và thời điểm của nó**. Nó không chứng minh hệ thống không có rủi ro khác, cũng không thay thế quyết định chấp nhận residual risk.
 
-### 2.1. Các nhóm kiểm tra thường gặp
+## 3. Ba lớp quyết định trong một golden path
 
-| Nhóm kiểm tra | Bằng chứng có thể phát hiện | Hành động tự động thường phù hợp |
-|---|---|---|
-| SCA/dependency scanning | CVE, dependency lỗi thời, package không được phép | Chặn dependency bị cấm; tạo finding và đề xuất nâng cấp |
-| SAST | Pattern lỗi bảo mật trong source code | Chặn lỗi thuộc policy rõ; tạo finding cần review |
-| Secret scanning | Credential hoặc key có khả năng bị commit | Chặn commit/artifact khi secret được xác nhận; kích hoạt quy trình revoke |
-| Container/image scanning | Package OS/app có CVE, image cấu hình yếu | Chặn image vi phạm baseline hoặc vulnerability policy |
-| IaC scanning | Public exposure, quyền quá rộng, encryption thiếu | Chặn cấu hình vi phạm guardrail đã định nghĩa |
-| License compliance | License không được phép hoặc nghĩa vụ chưa đáp ứng | Chặn license bị cấm; chuyển review pháp lý khi cần |
-| Malware/artifact analysis | Mẫu độc hại hoặc hành vi đáng ngờ | Quarantine hoặc block theo policy đã xác nhận |
-| SBOM validation | Thiếu thành phần, metadata hoặc định dạng không hợp lệ | Yêu cầu tạo/cập nhật SBOM |
-| Provenance/signature verification | Artifact không có nguồn gốc hoặc chữ ký hợp lệ | Chặn artifact không đáp ứng yêu cầu integrity |
-| Policy-as-code | Vi phạm rule đã được chuẩn hóa | Enforce rule theo môi trường và mức rủi ro |
+Một golden path nên tách ba câu hỏi:
 
-### 2.2. Kiểm tra tự động không phải lúc nào cũng cần người duyệt
+1. **Evidence có đáng tin và đủ dùng không?** Artifact có digest nào? Ai build? Source revision nào? SBOM/provenance/signature có khớp subject không?
+2. **Policy cho phép hành động này không?** Có vi phạm hard gate, entitlement, environment rule hoặc risk threshold không?
+3. **Phần rủi ro còn lại có được chấp nhận không?** Ai có thẩm quyền quyết định? Scope, mitigation và expiry là gì?
 
-Nếu một điều kiện rõ ràng và ít cần diễn giải, tổ chức nên tự động quyết định. Ví dụ:
+~~~mermaid
+flowchart TD
+    Request["Developer request / release candidate"] --> Evidence["Collect and verify evidence"]
+    Evidence --> Policy["Automated policy evaluation"]
+    Policy --> Outcome{"Policy outcome"}
+    Outcome -->|PASS| Gate["Continue standard release gate"]
+    Outcome -->|BLOCK| Stop["Deny and explain required remediation"]
+    Outcome -->|REVIEW| Assess["Risk assessment with context"]
+    Outcome -->|UNKNOWN| Investigate["Collect missing or stale evidence"]
+    Assess --> Authority["Authorized risk decision"]
+    Authority -->|Reject| Stop
+    Authority -->|Accept with conditions| Exception["Scoped, time-bound exception"]
+    Authority -->|Accept| Gate
+    Exception --> Gate
+    Gate --> Deploy["Deploy exact approved digest"]
+    Deploy --> Observe["Observe runtime and re-evaluate"]
+~~~
 
-- Artifact không có chữ ký bắt buộc: từ chối deploy.
-- Secret value được xác nhận nằm trong image: quarantine artifact và yêu cầu xử lý secret.
-- Image chạy với cấu hình cấm rõ ràng: block theo baseline.
-- License nằm trong danh sách bị cấm: chặn hoặc chuyển quy trình phê duyệt pháp lý đã định nghĩa.
+Máy thực hiện những bước có thể lặp lại, kiểm tra được và có quy tắc xác định. Người có thẩm quyền xử lý phần cần phán đoán, trade-off và chấp nhận residual risk. Deployment controller vẫn phải enforce kết quả và exact artifact identity.
 
-Đưa mọi finding vào hàng đợi phê duyệt con người sẽ tạo nút thắt, khiến người duyệt bị quá tải và làm giảm ý nghĩa của guardrail. Tự động hóa nên xử lý những quyết định đã có quy tắc rõ, còn ngoại lệ và phần rủi ro còn lại cần được đánh giá theo thẩm quyền.
+## 4. Tại sao automated checks không thể tự quyết định mọi rủi ro?
 
-### 2.3. Khi nào cần quyết định của con người?
+Công cụ kiểm tra có phạm vi và giả định riêng. Một scanner có thể biết package version nhưng không biết service có public ingress, data classification hay quyền production nào. Policy engine có thể áp threshold nhưng chỉ biết context được cung cấp. Một feed có thể chưa cập nhật advisory mới.
 
-Con người cần tham gia khi:
+### Những giới hạn thường gặp
 
-- Scanner không đủ ngữ cảnh để phân biệt mức độ ảnh hưởng.
-- Có rủi ro còn lại nhưng chưa thể khắc phục trước thời điểm cần phát hành.
-- Finding có thể là false positive và cần xác minh bằng chứng.
-- Có nhiều lựa chọn giảm thiểu với tác động vận hành hoặc nghiệp vụ khác nhau.
-- Việc chấp nhận rủi ro vượt quyền của service owner hoặc liên quan dữ liệu/khách hàng quan trọng.
-- Có xung đột giữa yêu cầu phát hành và policy bảo mật, pháp lý hoặc tuân thủ.
+- **Coverage:** tool không nhìn thấy mọi package, runtime download hoặc generated artifact.
+- **Freshness:** advisory feed, SBOM, inventory hoặc signature revocation data có thể cũ.
+- **Context:** scanner không biết đầy đủ business criticality, tenant boundary, data sensitivity và exposure.
+- **Reachability:** static analysis có thể không chứng minh chính xác code path có thể được gọi.
+- **False positive:** rule match có thể không áp dụng cho platform/configuration cụ thể.
+- **False negative:** tool có thể bỏ sót package, malware behavior hoặc exploit path.
+- **Identity:** evidence có thể được tạo bởi builder/issuer đang bị nghi ngờ.
+- **Scope:** kết quả cho staging không tự áp dụng cho production.
+- **Time:** trạng thái tại lúc scan có thể khác lúc deploy.
+- **Trade-off:** quyết định chấp nhận residual risk cần người chịu trách nhiệm về hậu quả.
 
-## 3. Đánh giá rủi ro theo ngữ cảnh
+### Hệ quả
 
-Risk assessment phải đặt finding vào bối cảnh artifact và hệ thống sử dụng nó. Một lỗ hổng trong package có thể không reachable từ code đang chạy, nhưng vẫn có thể ảnh hưởng đến build tool hoặc plugin được thực thi trong pipeline. Một image có CVE có thể nằm trong registry nhưng chưa được deploy; mức rủi ro khi đó khác với image đang phục vụ traffic production.
+Không nên diễn giải "không có finding" thành "không có rủi ro". Cũng không nên coi mọi finding là bằng chứng compromise. Cần ghi nhận **điều công cụ đã kiểm tra, điều nó không thể kiểm tra, thời điểm, subject và độ tin cậy**.
 
-### 3.1. Các chiều bối cảnh cần xem xét
+## 5. Những gì nên tự động hóa
 
-- **Severity:** mức nghiêm trọng theo CVSS hoặc taxonomy phù hợp.
-- **Exploitability:** khả năng khai thác, điều kiện tiên quyết và độ phức tạp.
-- **Exploit activity:** exploit đã được công bố, có trong danh mục exploited vulnerabilities hoặc có tín hiệu khai thác thực tế hay chưa.
-- **Reachability:** thành phần có được sử dụng hoặc đường code có thể gọi đến không.
-- **Exposure:** workload public-facing, internal-only, isolated hay chỉ tồn tại trong build environment.
-- **Asset criticality:** dịch vụ có ảnh hưởng đến nghiệp vụ, dữ liệu hoặc nền tảng quan trọng không.
-- **Environment:** development, staging, production hoặc build pipeline.
-- **Privilege and data:** quyền mà thành phần có thể đạt được và loại dữ liệu có thể truy cập.
-- **Compensating controls:** network isolation, runtime policy, WAF, sandbox, least privilege hoặc giám sát bổ sung.
-- **Fix availability:** bản vá đã có chưa, có tương thích không và cần bao lâu để triển khai.
+Tự động hóa hiệu quả nhất khi kiểm tra các điều kiện rõ, có thể tái hiện và có dữ liệu xác định.
 
-### 3.2. Dùng nhiều nguồn thông tin
+| Nhóm | Kiểm tra tự động phù hợp |
+| --- | --- |
+| Artifact identity | Digest, media type, immutable reference |
+| Signature | Chữ ký, certificate chain, signer identity, revocation status |
+| Provenance | Subject digest, source repo/revision, builder, invocation |
+| SBOM | Subject binding, schema, coverage metadata, dependency inventory |
+| Vulnerability | Advisory match, affected range, known exploit signal |
+| Malware | Scan theo engine/rule version và policy threshold |
+| Build policy | Builder identity, isolated runner, required workflow |
+| Dependency policy | Pinning, approved registry, license policy |
+| IaC/Kubernetes | Resource policy, IAM scope, host access, public exposure |
+| Template | Source integrity, generated output checks, action references |
+| Deployment | Exact digest, target environment, admission requirements |
+| Exception lifecycle | Scope, approver role, expiry, review date, status |
+| Audit | Record actor, evidence reference, policy version và decision |
 
-CVSS mô tả mức độ nghiêm trọng của lỗ hổng theo các thuộc tính kỹ thuật. EPSS có thể cung cấp ước lượng xác suất khai thác trong một khoảng thời gian dựa trên mô hình thống kê. Danh mục như CISA Known Exploited Vulnerabilities (KEV) cho biết lỗ hổng đã được ghi nhận bị khai thác trong thực tế. Những nguồn này bổ sung cho nhau, nhưng không thay thế phân tích hệ thống nội bộ.
+Tự động hóa cả việc thu thập context, gợi ý owner, tạo PR remediation và nhắc deadline. Những thao tác này giảm toil mà không tự trao quyền chấp nhận rủi ro.
 
-Khi sử dụng nguồn ngoài, cần lưu thời điểm dữ liệu và phiên bản feed. Điểm hoặc trạng thái exploit có thể thay đổi; quyết định phải có snapshot bằng chứng để giải thích vì sao được đưa ra tại thời điểm đó.
+## 6. Những gì cần quyết định có trách nhiệm
 
-### 3.3. Reachability cần được diễn giải cẩn thận
+Các quyết định sau thường cần con người có thẩm quyền và hiểu bối cảnh:
 
-Một công cụ có thể báo dependency không được gọi trong call graph hiện tại. Điều đó có thể giảm mức ưu tiên nhưng không nhất thiết chứng minh an toàn tuyệt đối. Dynamic loading, plugin, reflection, cấu hình runtime hoặc đường thực thi hiếm có thể khiến kết luận reachability chưa đầy đủ.
+- Có chấp nhận residual risk khi vulnerability chưa có fixed version không?
+- Có cho phép production release khi một evidence source tạm thời unavailable không?
+- Có thể dùng workaround nào mà không làm tăng risk khác?
+- Có chấp nhận migration chậm do compatibility/data constraint không?
+- Có thể giới hạn scope/environment để giảm impact không?
+- Có cần dừng release hoặc disable capability dù ảnh hưởng business continuity không?
+- Ai chịu trách nhiệm nếu assumption về reachability/exposure sai?
+- Khi nào exception phải được review hoặc thu hồi?
 
-Nếu dùng reachability để giảm severity, cần biết công cụ đã phân tích loại code nào, test coverage ra sao và giới hạn nào còn tồn tại. Không biến `not reachable` thành miễn trừ vĩnh viễn nếu artifact hoặc cấu hình thay đổi.
+Người quyết định phải xem evidence và uncertainty, có quyền trong risk appetite đã phê duyệt, và chịu trách nhiệm về scope/thời hạn. Một nút "approve" trong UI không tự làm cho người bấm trở thành đúng role.
 
-### 3.4. Ví dụ ma trận đánh giá
+## 7. Hard gate, review gate và điều kiện có thể miễn trừ
 
-| Finding | Bối cảnh | Hướng xử lý có thể phù hợp |
-|---|---|---|
-| CVE nghiêm trọng trong package public-facing, exploit đang hoạt động | Production, reachable, có dữ liệu quan trọng | Block release hoặc triển khai containment/patch khẩn cấp; chỉ ngoại lệ theo cấp thẩm quyền cao và thời hạn rất ngắn |
-| CVE trong dependency không được nạp ở runtime nhưng nằm trong build tool | Build pipeline có quyền truy cập registry và signing credential | Đánh giá rủi ro pipeline; nâng cấp hoặc cô lập build step, không chỉ dựa vào runtime reachability |
-| CVE mức trung bình trong image development dùng một lần | Không có dữ liệu nhạy cảm, runtime cô lập | Có thể cho phép theo policy với deadline cập nhật; theo dõi trong backlog |
-| License chưa rõ trong dependency mới | Chưa có đánh giá nghĩa vụ phân phối | Tạm dừng phát hành artifact liên quan và chuyển review pháp lý/licensing |
-| Secret scanner phát hiện token thật trong source | Credential có khả năng còn hiệu lực | Block, revoke/rotate và xử lý bản sao; không dùng risk acceptance để giữ secret đã lộ |
+Không phải mọi policy đều nên có nút override. Cần phân loại trước khi thiết kế workflow.
 
-Bảng chỉ minh họa cách suy luận. Quyết định cụ thể phải theo policy, threat model, nghĩa vụ pháp lý và thẩm quyền của tổ chức.
+| Loại control | Hành vi | Ví dụ |
+| --- | --- | --- |
+| **Hard gate** | Luôn block; không được chấp nhận bằng exception thông thường | Digest bị revoke do compromise đã xác nhận |
+| **Mandatory control** | Chỉ mở lại theo emergency authority đặc biệt nếu policy tổ chức cho phép | Trust root compromise, malware confirmed |
+| **Review gate** | Tạm dừng để đánh giá context và authority | Vulnerability high chưa rõ reachability |
+| **Waivable requirement** | Có thể exception với scope, mitigation và expiry | Runtime upgrade cần thêm maintenance window |
+| **Advisory signal** | Cảnh báo/gợi ý, không tự block | Package có bản mới nhưng chưa có security finding |
 
-## 4. Phân biệt false positive, accepted risk và remediation pending
+### Ví dụ hard gate
 
-Các trạng thái này thường bị gộp nhầm khiến dashboard báo “resolved” dù vấn đề vẫn tồn tại.
+- Artifact digest bị revoke.
+- Signature không hợp lệ hoặc signer không còn được tin cậy theo policy.
+- Provenance subject không khớp artifact được triển khai.
+- Artifact được xác nhận là malware/compromised.
+- Deployment target không có authorization hợp lệ.
+- Required approval bị thiếu hoặc actor không đúng role.
+- Artifact identity không xác định được trong một control bắt buộc.
 
-| Trạng thái | Khi sử dụng | Bằng chứng cần có |
-|---|---|---|
-| `false_positive` | Finding không đúng hoặc không áp dụng cho artifact/đường code đã phân tích | Lý do kỹ thuật, phạm vi, người xác minh và dữ liệu scanner liên quan |
-| `accepted_risk` | Finding là thật hoặc rủi ro còn tồn tại nhưng được chấp nhận trong phạm vi/thời hạn | Risk assessment, owner, approver, rationale, controls và expiry |
-| `remediation_pending` | Đã xác định cần khắc phục nhưng chưa hoàn tất | Ticket, owner, deadline và kế hoạch xử lý |
-| `mitigated` | Biện pháp giảm thiểu đã được áp dụng và kiểm chứng | Bằng chứng control, phạm vi và thời điểm xác minh |
-| `remediated` | Nguyên nhân/finding đã được xử lý và kiểm tra lại không còn áp dụng | Scan/test mới, artifact digest và kết quả xác minh |
-| `risk_rejected` | Yêu cầu chấp nhận rủi ro bị từ chối | Approver, lý do và hành động tiếp theo |
+Một exception không được phép biến hard gate thành allow. Nếu policy có emergency override, nó phải là **một control path riêng**, với authority, scope, thời gian, audit và compensating controls được định nghĩa trước.
 
-### 4.1. False positive không phải ngoại lệ phát hành
+## 8. Policy outcome cần rõ hơn PASS/FAIL
 
-Nếu scanner nhầm một file fixture với credential thật, nhóm có thể xác minh đó là dữ liệu giả và ghi nhận false positive theo rule hẹp. Không nên tạo một exception rộng cho toàn repository hoặc tắt secret scanning vì một finding sai.
+Một boolean pass/fail thường không đủ để biểu diễn trạng thái evidence và quyết định.
 
-### 4.2. Accepted risk không xóa finding
+| Outcome | Ý nghĩa | Hành động |
+| --- | --- | --- |
+| **PASS** | Evidence đủ và policy được đáp ứng | Tiếp tục gate kế tiếp |
+| **BLOCK** | Vi phạm control bắt buộc | Dừng; chỉ tiếp tục sau remediation hoặc quy trình emergency hợp lệ |
+| **REVIEW** | Cần risk assessment/approval | Giữ operation pending |
+| **UNKNOWN** | Thiếu, stale hoặc không xác minh được evidence/context | Thu thập lại; không tự coi là pass |
+| **EXCEPTION** | Có exception hợp lệ, còn hiệu lực và đúng scope | Tiếp tục với điều kiện/monitoring đã ghi |
+| **EXPIRED** | Exception hết hạn | Quay lại policy evaluation; block hoặc review |
+| **REVOKED** | Trust/approval đã bị thu hồi | Dừng tiêu thụ artifact/decision |
+| **NOT_APPLICABLE** | Rule không áp dụng theo context được xác minh | Ghi rationale và evidence |
 
-Finding vẫn cần được lưu và liên kết với exception. Dashboard có thể hiển thị trạng thái “được chấp nhận có thời hạn”, nhưng không nên biến nó thành “không có vấn đề”. Khi exception hết hạn, finding quay lại trạng thái cần quyết định nếu chưa được khắc phục.
+UNKNOWN không có nghĩa là fail về mặt kỹ thuật, nhưng cũng không phải bằng chứng để cho phép release. Hành động an toàn phụ thuộc mức criticality và policy; với control bắt buộc, UNKNOWN thường giữ gate đóng cho tới khi có evidence.
 
-### 4.3. Remediation pending không đồng nghĩa được phép deploy
+## 9. Evidence contract: quyết định chỉ tốt khi evidence đúng subject
 
-Việc tạo ticket hoặc đặt deadline không tự cấp quyền phát hành. Policy có thể cho phép một số finding ở trạng thái remediation pending trong môi trường nhất định, nhưng điều đó phải là quy tắc đã được phê duyệt, có điều kiện và thời hạn rõ.
+Một kết quả scan cần chỉ rõ nó kiểm tra cái gì. Nếu SBOM của image A được gắn nhầm vào image B, hoặc provenance chỉ tới tag mutable, policy có thể đưa ra quyết định sai.
 
-## 5. Xác định risk owner và thẩm quyền chấp nhận
+### Evidence record nên có
 
-Risk acceptance là quyết định quản trị: một người hoặc vai trò chịu trách nhiệm chấp nhận hậu quả tiềm tàng trong một phạm vi xác định. Người tạo finding hoặc người cần phát hành gấp không mặc nhiên có quyền tự chấp nhận.
+- Evidence ID và loại evidence.
+- Subject type và immutable digest.
+- Source repository/revision hoặc component identity.
+- Issuer/builder/scanner identity.
+- Tool name/version và policy/rule set version.
+- CreatedAt, observedAt và expiry/freshness policy.
+- Result/findings và severity mapping.
+- Scope: environment, architecture, platform, tenant.
+- Signature/attestation verification result.
+- Raw evidence reference và integrity hash.
+- Confidence, coverage và known limitations.
 
-### 5.1. Các vai trò thường gặp
+### Subject binding
 
-| Vai trò | Trách nhiệm |
-|---|---|
-| Developer/Service team | Hiểu ứng dụng, cung cấp context, đề xuất remediation hoặc compensating controls |
-| Service owner | Chịu trách nhiệm rủi ro vận hành và tác động của dịch vụ trong phạm vi được ủy quyền |
-| Security reviewer | Đánh giá threat, mức rủi ro, control và tính hợp lệ của đề xuất |
-| Risk owner | Chịu trách nhiệm chấp nhận phần rủi ro còn lại theo thẩm quyền |
-| Compliance/legal owner | Đánh giá nghĩa vụ pháp lý, license, dữ liệu hoặc yêu cầu tuân thủ khi liên quan |
-| Platform owner | Bảo đảm policy engine, evidence và exception workflow hoạt động đúng |
-| Approver cấp cao | Phê duyệt rủi ro vượt ngưỡng hoặc liên quan hệ thống/dữ liệu trọng yếu |
+- SBOM phải gắn với digest của artifact được xét.
+- Provenance subject phải trùng exact digest.
+- Scan result phải nêu digest/image layers/package snapshot.
+- Approval phải gắn với artifact, target, action và policy version.
+- Exception phải gắn với component/digest hoặc version range được xác định rõ.
+- Runtime observation phải gắn với actual image/process identity.
 
-Một người có thể giữ nhiều vai trò ở tổ chức nhỏ, nhưng cần tránh xung đột lợi ích. Người đề xuất ngoại lệ không nên tự phê duyệt ngoại lệ có tác động cao nếu policy yêu cầu độc lập.
+Evidence không có subject binding đủ mạnh nên được coi là incomplete/unknown.
 
-### 5.2. Ma trận thẩm quyền
+## 10. Độ mới và tính đầy đủ của evidence
 
-Tổ chức nên định nghĩa ma trận dựa trên criticality, environment và mức rủi ro. Ví dụ:
+Evidence có thể đúng khi tạo nhưng không còn đủ mới khi deploy.
 
-| Phạm vi | Người có thể quyết định | Điều kiện tham khảo |
-|---|---|---|
-| Development, rủi ro thấp | Service owner | Có deadline và không chứa dữ liệu nhạy cảm |
-| Staging, rủi ro trung bình | Service owner + security reviewer | Có kiểm soát bổ sung và kế hoạch khắc phục |
-| Production, rủi ro cao | Business/service risk owner + security approver | Có lý do, tác động, compensating controls và expiry ngắn |
-| Rủi ro nghiêm trọng hoặc nghĩa vụ pháp lý | Cấp thẩm quyền được chỉ định, có thể gồm security/compliance/legal leadership | Không được tự động override bằng pipeline |
+### Ví dụ evidence stale
 
-Đây là ví dụ cấu trúc. Tổ chức cần định nghĩa vai trò và ngưỡng cụ thể trong governance policy của mình.
+- Vulnerability scan chạy trước khi image được rebuild.
+- Signature verification dùng trust bundle chưa nhận revocation.
+- SBOM được tạo từ source dependency graph nhưng không phản ánh final bundle.
+- Runtime inventory báo version cũ do agent offline.
+- Policy evaluation dùng policy bundle đã bị thay thế.
+- Approval gắn với tag, trong khi tag đã trỏ sang digest khác.
 
-### 5.3. Người chịu trách nhiệm phải hiểu điều gì đang được chấp nhận
+### Freshness policy
 
-Approver cần thấy finding gốc, asset bị ảnh hưởng, môi trường, khả năng khai thác, tác động, control hiện có, phương án thay thế, thời hạn và hậu quả nếu xảy ra sự cố. Một nút “Approve” kèm điểm CVSS không cung cấp đủ cơ sở để quyết định có trách nhiệm.
+Định nghĩa theo loại evidence:
 
-## 6. Hồ sơ risk acceptance phải có cấu trúc
+- Signature/provenance: xác minh lại khi artifact identity hoặc trust state thay đổi.
+- Vulnerability/malware: re-evaluate khi advisory feed hoặc artifact digest thay đổi.
+- SBOM: yêu cầu subject digest chính xác và generation time theo release.
+- Runtime inventory: yêu cầu observed time trong khoảng cho phép.
+- Approval/exception: giới hạn thời hạn và target.
+- Policy bundle: ghi version/digest tại thời điểm quyết định.
 
-Một exception có giá trị khi người khác có thể đọc lại và hiểu quyết định đã được đưa ra trên cơ sở nào. Hồ sơ cần liên kết finding cụ thể với artifact, service và thời hạn.
+Không dùng một TTL chung cho mọi evidence. Một vulnerability feed có thể cập nhật thường xuyên; provenance gắn digest bất biến có lifecycle khác.
 
-### 6.1. Trường thông tin bắt buộc
+## 11. Xác minh chữ ký và trust roots
 
-- Finding ID và nguồn scanner.
-- Package/component, version và artifact digest hoặc commit.
-- Service, environment và asset criticality.
-- Mô tả rủi ro, exploitability và impact.
-- Lý do chưa thể remediation ngay.
-- Phương án remediation và deadline.
-- Compensating controls đang áp dụng.
-- Risk owner và approver.
-- Phạm vi exception: service, artifact, version, environment và rule.
-- Ngày bắt đầu, ngày hết hạn và điều kiện revoke sớm.
-- Liên kết evidence, ticket, incident hoặc change record.
-- Trạng thái review và lịch sử gia hạn.
+Chữ ký cho biết nội dung được ký bởi một identity theo một trust model. Nó không tự chứng minh source code tốt, builder sạch hoặc artifact không có vulnerability.
 
-### 6.2. Ví dụ exception record
+### Automated signature verification
 
-```yaml
-apiVersion: security.platform.example.io/v1
+- Parse signature/attestation theo format hỗ trợ.
+- Xác minh cryptographic signature.
+- Xác minh certificate chain hoặc key identity.
+- Kiểm tra issuer, subject, audience và trust policy.
+- Kiểm tra validity/revocation theo trust model.
+- Ràng buộc signer identity với repository/workflow/environment được phép.
+- Ràng buộc subject digest với artifact đang xét.
+- Ghi verifier version và trust bundle version.
+
+### Những điều chữ ký không chứng minh
+
+- Source revision đã được review đúng.
+- Builder không bị compromise.
+- Dependency không có malware.
+- Runtime config an toàn.
+- Artifact được triển khai đúng digest.
+- Người phê duyệt có thẩm quyền chấp nhận residual risk.
+
+Vì vậy, signature verification là một automated check quan trọng trong evidence chain, nhưng không thay thế provenance review, vulnerability assessment hay risk acceptance.
+
+## 12. Provenance và SBOM: kiểm tra nguồn gốc, không suy diễn chất lượng
+
+Provenance mô tả artifact được tạo như thế nào; SBOM mô tả các thành phần được phát hiện trong artifact. Cả hai giúp xác định nguồn và nội dung, nhưng cần hiểu phạm vi của chúng.
+
+### Provenance checks
+
+- Source repository và revision có nằm trong allowlist không?
+- Builder identity có thuộc trusted build service không?
+- Build invocation có dùng workflow được quản lý không?
+- Subject digest có khớp final artifact không?
+- External parameters/dependencies có được ghi lại không?
+- Attestation issuer có còn được tin cậy không?
+- Có thay đổi source/builder giữa approval và build không?
+
+### SBOM checks
+
+- SBOM có đúng format/schema không?
+- Subject digest có khớp artifact không?
+- Có package identity/version/license không?
+- Tool/version và generation time có rõ không?
+- Coverage/omissions có được khai báo không?
+- Dependency graph có đủ direct/transitive relation không?
+- Có match với advisory và policy hiện hành không?
+
+Một SBOM hợp lệ không có nghĩa mọi dependency an toàn. Provenance hợp lệ không có nghĩa builder không có rủi ro chưa được phát hiện. Risk assessment phải xét cả chất lượng nguồn evidence lẫn giới hạn của nó.
+
+## 13. Risk assessment: đánh giá context, không chỉ severity score
+
+Risk assessment cần trả lời: nếu threat xảy ra, khả năng xảy ra trong deployment này là bao nhiêu và hậu quả là gì?
+
+### Các yếu tố
+
+- **Exploitability:** exploit có tồn tại, điều kiện có đơn giản không, có active exploitation không?
+- **Reachability:** code path vulnerable có được gọi từ request, event, build hoặc user action không?
+- **Exposure:** public ingress, partner network, internal-only hay isolated build?
+- **Privilege:** component có đọc secret, deploy, ghi catalog hoặc sửa IAM không?
+- **Data impact:** dữ liệu nào có thể đọc/sửa/xóa?
+- **Blast radius:** một service, một tenant hay shared control plane?
+- **Compensating controls:** egress restriction, feature disable, authz hoặc isolation có được enforce không?
+- **Uncertainty:** inventory, runtime observation hoặc advisory có thiếu/stale không?
+- **Business impact:** downtime, data loss, compliance, customer trust và recovery cost.
+- **Change risk:** patch/migration có thể gây outage hoặc data corruption không?
+
+### Không cộng điểm một cách máy móc
+
+Một mô hình scoring có thể hỗ trợ phân loại và ưu tiên, nhưng không nên che giấu điều kiện đặc biệt. Signer compromise, malware confirmed hoặc active exploitation có thể kích hoạt hard gate bất kể tổng điểm thấp.
+
+## 14. Severity, risk và business criticality
+
+Ba khái niệm thường bị nhầm:
+
+- **Severity** mô tả mức nghiêm trọng kỹ thuật của vulnerability/finding theo một scoring system.
+- **Risk** mô tả likelihood và impact trong context cụ thể.
+- **Business criticality** mô tả hậu quả nếu service hoặc capability bị gián đoạn/compromise.
+
+Ví dụ, một vulnerability severity high trong tool chỉ chạy offline trên runner cô lập có risk khác với cùng vulnerability trong plugin public-facing có quyền đọc secret. Một plugin nội bộ có severity medium nhưng quyền ghi catalog toàn tổ chức có thể tạo blast radius lớn.
+
+### Bảng minh họa
+
+| Finding | Context | Cách xử lý |
+| --- | --- | --- |
+| High CVSS, package chỉ ở test image không deploy | Không có runtime consumer; build system vẫn cần review | Tạo update task cho builder/toolchain; không gán nhầm production exposure |
+| Medium severity, plugin shared control plane | Quyền rộng, nhiều tenant, input từ repo ngoài | Risk có thể cao; review/mitigation ngay |
+| High severity, chưa có SBOM đúng digest | Không xác định được artifact có bị ảnh hưởng không | UNKNOWN; thu thập inventory, không kết luận safe |
+| Advisory có exploit in the wild, public ingress | Reachable và exposed | Critical treatment theo policy |
+| False positive có evidence từ vendor/VEX | Context loại trừ affected configuration | Reviewer xác minh rationale, lưu evidence và policy result |
+
+## 15. Risk appetite và hard limits phải được phê duyệt trước
+
+Risk appetite là mức và loại rủi ro tổ chức sẵn sàng chấp nhận trong một phạm vi cụ thể. Nó phải được xác định trước incident/release, không được tạo ra tùy tiện khi một team đang cần deploy.
+
+### Policy/risk appetite cần quy định
+
+- Loại control nào là non-waivable.
+- Risk tier nào được chấp nhận ở development, staging và production.
+- Ai có thẩm quyền cho từng tier và loại tài sản.
+- Mức residual risk tối đa theo data classification/service criticality.
+- Mitigation tối thiểu bắt buộc.
+- Thời hạn exception tối đa và lịch review.
+- Khi nào cần security, privacy, legal, compliance hoặc business owner.
+- Emergency authority và giới hạn của nó.
+- Các trường hợp không được chấp nhận dù business deadline cấp bách.
+
+### Ví dụ hard limits
+
+- Không triển khai artifact đã bị revoke hoặc xác nhận compromised.
+- Không chấp nhận artifact không xác định được digest khi exact identity là control bắt buộc.
+- Không bỏ qua authorization hoặc required approval.
+- Không cho signer/builder identity bị compromise tự xác nhận artifact của chính nó.
+- Không dùng exception để hợp thức hóa credential đã biết bị lộ.
+- Không coi UNKNOWN là PASS trong control critical.
+
+Risk appetite phải được owner của tổ chức phê duyệt và version hóa. Một team/service owner có thể quyết định trong delegated authority, nhưng không thể tự mở rộng risk appetite toàn platform.
+
+## 16. Ma trận quyền chấp nhận theo scope
+
+Quyền quyết định nên tương xứng với impact và blast radius.
+
+| Scope | Ví dụ người có thể chịu trách nhiệm | Điều kiện |
+| --- | --- | --- |
+| Development cá nhân | Team lead/service owner theo policy | Không truy cập production data/secret; scope hẹp |
+| Staging của một service | Service owner và security delegate | Có mitigation, test và expiry |
+| Production một service | Service owner + security/risk approver theo tier | Impact rõ, residual risk được ghi nhận |
+| Shared IDP control plane | Platform owner + security leadership | Blast radius nhiều team/tenant; independent review |
+| Signing/build trust root | Security/platform authority được chỉ định | Key management, provenance và artifact scope |
+| Data nhạy cảm/quy định | Data/business owner và risk/compliance role | Tuân thủ policy/regulatory obligation |
+| Emergency cross-platform | Incident commander theo delegated emergency authority | Thời hạn ngắn, audit, review sau incident |
+
+Bảng này là mô hình tham khảo. Tổ chức phải gắn role với identity group, policy và delegation chính thức. Không suy ra thẩm quyền chỉ từ chức danh hiển thị trong chat hoặc ticket.
+
+## 17. Separation of duties: người đề xuất không tự duyệt rủi ro của mình
+
+Nếu cùng một actor có thể tạo exception, tự phê duyệt và deploy, risk acceptance dễ trở thành thủ tục hình thức.
+
+### Phân tách vai trò
+
+- **Requester:** cung cấp lý do, scope, evidence và phương án mitigation.
+- **Service owner:** xác nhận business impact, consumer và khả năng vận hành.
+- **Security/risk reviewer:** kiểm tra threat, residual risk, hard limits và policy.
+- **Approver:** ra quyết định trong delegated authority.
+- **Policy engine:** enforce decision và điều kiện.
+- **Deployment controller:** chỉ deploy exact artifact/target đã được allow.
+- **Auditor/reviewer:** có thể xem lại quyết định và evidence độc lập.
+
+### Các kiểm soát
+
+- Requester không tự approve exception của chính request.
+- Maintainer không tự xác nhận publisher/builder identity của chính artifact khi identity đó bị nghi ngờ.
+- Approver phải là role được policy xác định và còn hiệu lực.
+- Production approval cần target và digest cụ thể.
+- Approver không thể chỉnh evidence sau khi quyết định.
+- Emergency approver phải được định nghĩa trước; không tạo role tùy tiện trong incident.
+- Khi tổ chức nhỏ không thể tách người hoàn toàn, cần compensating review và audit sau bởi người độc lập.
+
+## 18. Quy trình risk acceptance và exception
+
+Một quyết định có trách nhiệm cần một workflow có thể truy vết. Không nên nhận lời đồng ý qua chat rồi tự đánh dấu policy pass.
+
+### Các bước
+
+1. **Request:** requester khai báo finding/policy, artifact, target, business need và deadline.
+2. **Evidence:** đính kèm exact digest, scan/provenance/SBOM, scope và thời điểm.
+3. **Assessment:** xác định likelihood, impact, exploitability, exposure, uncertainty và residual risk.
+4. **Treatment:** nêu patch, workaround, isolation, feature disable hoặc lý do chưa thể remediation.
+5. **Review:** service owner, security/risk và các role liên quan kiểm tra.
+6. **Decision:** approver chấp nhận, từ chối hoặc yêu cầu bổ sung trong authority.
+7. **Conditions:** gắn mitigation, monitoring, expiry, review date và owner.
+8. **Enforcement:** policy engine phát hành decision token/record đúng scope.
+9. **Observation:** deployment/runtime theo dõi điều kiện và trạng thái.
+10. **Expiry/reassessment:** hết hạn hoặc context thay đổi thì re-evaluate; không tự gia hạn.
+
+### Request phải trả lời
+
+- Rủi ro/finding nào cần chấp nhận?
+- Artifact/component/digest nào?
+- Service, tenant, environment và action nào?
+- Ai là owner chịu trách nhiệm?
+- Vì sao remediation chưa thực hiện được?
+- Nếu không chấp nhận thì tác động kinh doanh là gì?
+- Mitigation nào đang enforce và bằng chứng nào xác minh?
+- Residual risk còn lại là gì?
+- Khi nào phải patch/remove?
+- Ai có thẩm quyền phê duyệt?
+
+## 19. Exception phải có scope hẹp và thời hạn
+
+Exception toàn platform thường che giấu một vấn đề nhỏ trong một service. Hãy giới hạn ngoại lệ ở đúng đối tượng cần thiết.
+
+### Các chiều scope
+
+- Component/package identity và version/digest.
+- Artifact subject digest.
+- Service/repository/tenant.
+- Environment (dev, staging, production).
+- Action (build, test, deploy, runtime).
+- Policy/rule ID cụ thể.
+- Region/cluster nếu có khác biệt.
+- Thời gian hiệu lực và expiry.
+- Consumer identity hoặc workload principal.
+
+Không dùng wildcard nếu có thể xác định consumer cụ thể. Nếu version range buộc phải dùng, giới hạn range và giải thích tại sao digest chưa khả thi.
+
+### Time-bound exception
+
+- Có start time và expiry rõ.
+- Thời hạn phù hợp với risk tier.
+- Có reminder/escalation trước expiry.
+- Hết hạn tự quay về policy evaluation.
+- Không tự động gia hạn.
+- Mọi renewal cần evidence/context mới và approval mới.
+- Exception revoked khi threat/evidence thay đổi.
+
+Exception là quyết định tạm thời; nó không biến component thành trusted hoặc finding thành fixed.
+
+## 20. Mitigation và compensating controls phải được kiểm chứng
+
+Một lời hứa "sẽ theo dõi" không đủ làm mitigation. Mỗi biện pháp cần mô tả exploit path bị giảm và cách xác minh.
+
+| Mitigation | Cần chứng minh |
+| --- | --- |
+| Tắt feature vulnerable | Feature flag đã enforce ở mọi instance/replica |
+| Giới hạn ingress | Network policy/gateway chặn đúng nguồn |
+| Egress restriction | Destination policy được áp ở runtime/runner |
+| Giảm permission | Effective IAM/RBAC scope thực tế đã giảm |
+| Cô lập worker | Không còn host mounts/secret/network path ngoài scope |
+| Pin fixed transitive version | Final artifact chứa đúng resolved version |
+| Tắt plugin hook | Loader/worker không thực thi hook đó |
+| Giám sát bổ sung | Signal, owner, threshold và response path đã hoạt động |
+
+### Mitigation record
+
+- Risk/finding và exploit path.
+- Biện pháp, cấu hình và enforcement point.
+- Consumer/environment áp dụng.
+- Test/telemetry xác minh.
+- Owner và ngày bắt đầu.
+- Residual risk.
+- Expiry và điều kiện gỡ.
+- Action remediation cuối cùng.
+
+Không chấp nhận mitigation chỉ dựa trên cấu hình mong muốn. Cần observed state hoặc test chứng minh nó đang có hiệu lực.
+
+## 21. Exception không được bỏ qua các control độc lập
+
+Một exception cho vulnerability không có nghĩa có thể bỏ qua signature, provenance, authorization hoặc data policy.
+
+Ví dụ, team được cho thêm thời gian nâng một dependency chưa có fixed release. Artifact vẫn phải có digest xác định, source/builder provenance hợp lệ, signer được tin cậy và deployment authorization đúng. Exception chỉ áp dụng rule vulnerability được nêu trong quyết định.
+
+### Rule composition
+
+- Mỗi exception tham chiếu rule ID cụ thể.
+- Policy engine tiếp tục chạy các rule khác.
+- Hard gates vẫn block.
+- Exception không ghi đè identity/authorization.
+- Exception không làm thay đổi risk appetite.
+- Exception không được áp dụng cho artifact khác chỉ vì cùng tên service.
+- Nếu policy bundle thay đổi, exception được đánh giá lại theo semantics mới.
+
+**Một ngoại lệ có scope hẹp giúp quyết định chính xác.** Không dùng global skip, ignore-all hoặc disable scanner để giải quyết một finding đơn lẻ.
+
+## 22. Policy-as-code: máy thực thi policy đã được phê duyệt
+
+Policy engine nên trả kết quả deterministic dựa trên evidence/context có version. Policy authoring và risk acceptance là hai hoạt động khác nhau.
+
+### Policy lifecycle
+
+1. Policy owner định nghĩa control và risk appetite.
+2. Policy được version hóa, review và test.
+3. Unit tests kiểm tra allow/deny/boundary cases.
+4. Policy bundle được ký và publish.
+5. Environment nhận policy version đã được duyệt.
+6. Evaluation ghi policy digest/version và evidence references.
+7. Policy changes được canary/shadow khi phù hợp.
+8. Rollback policy có kiểm soát và không phục hồi rule đã biết nguy hiểm.
+
+### Ví dụ rule minh họa
+
+~~~yaml
+policy:
+  id: production-artifact-trust
+  version: "4.2"
+  target: deployment
+  rules:
+    - id: artifact-digest-required
+      outcome: BLOCK
+      when: subject.digest == null
+    - id: revoked-artifact
+      outcome: BLOCK
+      when: trust.revoked == true
+    - id: provenance-required
+      outcome: BLOCK
+      when: provenance.verified != true
+    - id: vulnerability-review
+      outcome: REVIEW
+      when: vulnerability.high_count > 0
+    - id: approved-exception
+      outcome: EXCEPTION
+      when: exception.valid_for_exact_subject_and_target == true
+~~~
+
+Đây là pseudoconfiguration, không phải syntax của một policy engine cụ thể. Rule thực tế cần fail-safe semantics, schema validation, test coverage và bảo vệ policy authoring permissions.
+
+### Không để requester sửa policy
+
+- Policy source nằm trong repository/control plane do policy owner quản lý.
+- Requester không thể sửa threshold để release của mình pass.
+- Exception không sửa policy bundle; nó tạo decision record được kiểm tra theo rule.
+- Policy version được ghi vào evaluation và deployment audit.
+- Policy engine không tự phê duyệt exception chỉ vì có comment hoặc label trong PR.
+
+## 23. Quyết định phải gắn với exact artifact và deployment target
+
+Một approval cho version 2.4 không nên cho phép deploy bất kỳ bytes nào mang tag đó. Approval phải tham chiếu immutable subject và context.
+
+### Approval binding
+
+- Artifact digest.
+- Component/source revision.
+- Target service/tenant/environment.
+- Action được phép (promote/deploy/run).
+- Policy version/digest.
+- Evidence bundle digest/reference.
+- Exception/decision ID.
+- Approver identity/role.
+- Decision time và expiry.
+- Conditions/mitigations.
+
+Nếu artifact được rebuild, digest đổi; cần đánh giá lại evidence và approval. Nếu target chuyển từ staging sang production, cần policy/authority phù hợp cho target mới.
+
+### Chống TOCTOU
+
+Giữa lúc đánh giá và lúc deploy, artifact tag, policy, trust root hoặc runtime context có thể thay đổi. Deployment gate cần:
+
+- Resolve tag thành digest trước evaluation.
+- Recheck exact digest trước khi pull/deploy.
+- Revalidate trust revocation và policy version.
+- Kiểm tra exception chưa hết hạn.
+- Gắn operation với decision ID và subject digest.
+- Reject nếu bất kỳ input quan trọng nào đã đổi.
+
+## 24. Tích hợp vào CI/CD và IDP self-service
+
+Một developer nên thấy trạng thái và hành động tiếp theo ngay trong golden path. Risk acceptance cần đi qua workflow được quản lý, không tạo một lối tắt riêng.
+
+### Luồng tham khảo
+
+~~~mermaid
+flowchart TD
+    PR["Pull request / build request"] --> Build["Build in isolated runner"]
+    Build --> Evidence["SBOM / provenance / signature / scans"]
+    Evidence --> Verify["Verify evidence and subject digest"]
+    Verify --> Eval["Policy engine"]
+    Eval -->|PASS| Release["Release candidate"]
+    Eval -->|BLOCK| Fix["Explain remediation and block"]
+    Eval -->|UNKNOWN| Refresh["Refresh evidence / inventory"]
+    Eval -->|REVIEW| Risk["Risk assessment"]
+    Risk --> Decision{"Authorized decision"}
+    Decision -->|Reject| Fix
+    Decision -->|Accept with conditions| Record["Create scoped exception"]
+    Decision -->|Accept| Record
+    Record --> Gate["Re-evaluate all remaining controls"]
+    Gate --> Deploy["Deploy exact digest"]
+    Deploy --> Runtime["Runtime verification and monitoring"]
+~~~
+
+### Portal/API/CLI behavior
+
+- Hiển thị policy result, evidence freshness và reason code.
+- Phân biệt blocked, review pending và unknown.
+- Tạo request risk acceptance với artifact/target đã resolve.
+- Chỉ role được phép mới nhìn thấy action approve.
+- Hiển thị expiry và conditions sau approval.
+- Cập nhật operation state khi evidence/policy thay đổi.
+- Không cho client gửi trường approved=true để bypass backend.
+- API, CLI, GitOps và portal phải dùng cùng policy/authorization semantics.
+
+## 25. Emergency release: quyết định nhanh nhưng vẫn có trách nhiệm
+
+Một sự cố production có thể cần hotfix trong khi một check chưa chạy được hoặc scanner feed đang unavailable. Emergency process cần được thiết kế trước.
+
+### Emergency decision record
+
+- Incident/change ID và lý do khẩn cấp.
+- Artifact digest, source revision và target.
+- Control/evidence nào chưa đạt hoặc unavailable.
+- Risk và uncertainty đã biết.
+- Mitigation/containment đang enforce.
+- Người quyết định và delegated emergency authority.
+- Thời gian bắt đầu, expiry và next review.
+- Required post-deployment checks.
+- Rollback/forward-fix/disable strategy.
+- Người chịu trách nhiệm theo dõi.
+
+### Điều kiện tối thiểu
+
+- Không bỏ identity/authorization.
+- Không chấp nhận artifact đã revoke hoặc compromise confirmed.
+- Exact digest vẫn phải được xác định.
+- Scope chỉ giới hạn ở incident/service cần thiết.
+- Có người được ủy quyền ra quyết định.
+- Có audit và retrospective review.
+- Sau emergency window, quay lại policy chuẩn hoặc quyết định mới.
+
+Emergency approval không phải cách biến một hard gate thành soft gate. Nếu tổ chức cho phép emergency override một số control, policy phải nêu rõ control nào, ai được quyền, điều kiện và giới hạn.
+
+## 26. Từ chối, yêu cầu thêm evidence và chấp nhận có điều kiện
+
+Một workflow tốt có nhiều kết quả hơn "approved/rejected".
+
+| Quyết định | Khi dùng | Hành động tiếp |
+| --- | --- | --- |
+| **Accept** | Residual risk nằm trong authority/risk appetite | Enforce exact decision và monitoring |
+| **Accept with conditions** | Có thể tiếp tục nếu mitigation/expiry được đáp ứng | Tạo exception và recheck conditions |
+| **Reject** | Risk vượt appetite hoặc control không được miễn | Block, yêu cầu remediation |
+| **Need more evidence** | Chưa đủ dữ liệu để kết luận | Giữ pending, yêu cầu scan/inventory/context |
+| **Defer** | Chưa thể quyết định nhưng không cần emergency action | Giữ gate đóng, đặt review date |
+| **Escalate** | Vượt thẩm quyền người review | Chuyển tới risk owner cấp cao hơn |
+| **Revoke** | Evidence/context mới làm quyết định cũ không còn hợp lệ | Thu hồi approval/exception và dừng hành động tiếp |
+
+Approver cần có quyền từ chối mà không bị ép chọn allow. Một quyết định "need more evidence" là kết quả hợp lệ khi uncertainty còn lớn.
+
+## 27. Decision record: lưu đủ thông tin để người khác hiểu và kiểm tra lại
+
+Risk acceptance không nên chỉ là một dòng "approved". Record phải cho biết ai quyết định, quyết định điều gì, dựa trên evidence nào và trong điều kiện nào.
+
+### Decision record minh họa
+
+~~~yaml
+apiVersion: risk.idp.example.internal/v1
 kind: RiskAcceptance
 metadata:
-  id: risk-2026-0184
-  serviceId: orders-api
-  environment: staging
+  decisionId: RA-2026-0184
 spec:
-  finding:
-    source: dependency-scanner
-    findingId: VULN-4821
-    component: example-library
-    version: "4.2.1"
-    artifactDigest: "sha256:ab12...ef90"
-    severity: high
-  assessment:
-    exploitability: limited
-    reachability: not-observed-in-current-build
-    impact: "Có thể ảnh hưởng bước xử lý dữ liệu đầu vào nếu đường gọi được kích hoạt"
-    rationale: "Bản vá đang được kiểm tra tương thích; staging được cô lập và không dùng dữ liệu production"
-  controls:
-    - "Không public endpoint staging"
-    - "Giới hạn quyền workload và outbound network"
-    - "Theo dõi request pattern liên quan"
-  decision:
-    status: accepted
-    riskOwner: team-order-service-owner
-    approvedBy: security-reviewer
-    approvedAt: "2026-12-01T08:00:00Z"
-    expiresAt: "2026-12-08T08:00:00Z"
-  remediation:
-    ticket: SEC-4821
-    owner: team-order-platform
-    dueDate: "2026-12-07"
-```
-
-Ví dụ chỉ minh họa cấu trúc và dữ liệu giả định. `not-observed-in-current-build` không phải bằng chứng tuyệt đối rằng dependency không thể được gọi; cần lưu giới hạn của reachability analysis.
-
-### 6.3. Phạm vi exception phải hẹp
-
-Không chấp nhận “bỏ qua mọi CVE của service này trong 30 ngày”. Exception nên gắn với finding ID, package/version, artifact hoặc rule cụ thể. Nếu package nâng version hoặc artifact digest thay đổi, hệ thống phải đánh giá exception còn áp dụng hay không.
-
-### 6.4. Expiry và revalidation
-
-Exception cần thời hạn. Khi hết hạn, hệ thống phải yêu cầu đánh giá lại hoặc chặn phát hành theo policy; không tự động gia hạn vì ticket chưa đóng. Nếu exploit intelligence thay đổi, có bản vá mới hoặc workload chuyển sang production, exception cần được xem xét sớm.
-
-## 7. Compensating controls và kế hoạch remediation
-
-Chấp nhận rủi ro không nên là hành động đơn độc. Nếu chưa thể loại bỏ finding, cần giảm khả năng khai thác hoặc tác động trong thời gian ngoại lệ.
-
-### 7.1. Ví dụ compensating controls
-
-- Giới hạn network exposure hoặc chỉ cho phép nguồn tin cậy.
-- Giảm quyền workload/service account theo least privilege.
-- Cô lập build job hoặc dependency trong sandbox.
-- Bật runtime detection và tăng giám sát cho hành vi liên quan.
-- Tắt feature hoặc code path dễ bị ảnh hưởng nếu có thể làm an toàn.
-- Áp dụng WAF/rule bảo vệ ở lớp phù hợp, có test để tránh false confidence.
-- Giới hạn dữ liệu, tenant hoặc environment được truy cập.
-- Tăng tần suất review và kiểm tra artifact mới.
-
-Control phải liên quan trực tiếp đến đường rủi ro. Ví dụ, WAF có thể giảm một số request khai thác qua HTTP nhưng không giải quyết lỗ hổng trong build plugin hoặc code signing process.
-
-### 7.2. Kế hoạch remediation có owner
-
-Mỗi exception nên có ticket hoặc action item với owner, due date và tiêu chí hoàn tất. “Sẽ nâng cấp sau” không phải kế hoạch đủ rõ. Kế hoạch có thể gồm nâng version, thay package, rebuild image, sửa code, thay pipeline tool hoặc loại bỏ component.
-
-### 7.3. Kiểm chứng compensating controls
-
-Không chỉ ghi rằng network policy đã bật. Cần có bằng chứng như policy ID, test result, configuration revision hoặc runtime observation. Control có thể bị thay đổi bởi một deployment khác; do đó cần kiểm tra trạng thái còn hiệu lực trong thời gian exception.
-
-### 7.4. Không dùng risk acceptance cho hành vi bị cấm
-
-Một số điều kiện có thể bị policy, pháp luật hoặc hợp đồng cấm tuyệt đối, ví dụ secret đã xác nhận bị lộ, artifact có dấu hiệu malware đáng tin cậy hoặc thiếu kiểm soát bắt buộc. Không nên biến mọi hard gate thành ngoại lệ tùy ý. Nếu tổ chức có quy trình break-glass cho tình huống đặc biệt, quy trình đó cần thẩm quyền cao hơn và không được làm mất nghĩa vụ xử lý nền tảng.
-
-## 8. Thiết kế policy gate theo mức độ và môi trường
-
-Policy gate chuyển kết quả kiểm tra thành hành động nhất quán. Một policy tốt phân biệt hard fail, review required, allow with time-bound exception và informational finding.
-
-### 8.1. Các hành động policy
-
-| Hành động | Ý nghĩa | Ví dụ |
-|---|---|---|
-| `block` | Không cho tiếp tục workflow | Artifact có secret thật hoặc thiếu signature bắt buộc |
-| `require_remediation` | Phải khắc phục trước khi qua gate | Finding thuộc ngưỡng không được chấp nhận |
-| `require_review` | Cần người có thẩm quyền đánh giá | License chưa rõ hoặc rủi ro phụ thuộc bối cảnh |
-| `allow_with_exception` | Cho phép trong phạm vi và thời hạn đã duyệt | Vulnerability có control bổ sung và kế hoạch vá |
-| `allow` | Đáp ứng policy hiện hành | Không có finding vi phạm rule bắt buộc |
-| `inform` | Ghi nhận và theo dõi | Dependency update được khuyến nghị |
-
-### 8.2. Khác biệt theo môi trường
-
-Development có thể cho phép một số finding để hỗ trợ thử nghiệm, nhưng không được mặc định rằng mọi thứ sẽ được phép vào production. Staging cần phản ánh policy production đủ gần để phát hiện vấn đề trước release. Production thường có yêu cầu chặt hơn về provenance, artifact integrity, critical vulnerability và approval.
-
-Policy phải tránh lỗ hổng kiểu “scan pass ở dev nên deploy được production” nếu môi trường đích có tiêu chuẩn cao hơn. Khi promote, đánh giá lại artifact theo policy và context của môi trường đích.
-
-### 8.3. Hard gate và review gate
-
-Hard gate nên dành cho điều kiện rõ ràng, có bằng chứng đủ tin cậy và không được phép override bởi vai trò thông thường. Review gate dành cho tình huống cần diễn giải, nhưng phải có SLA xử lý để không biến thành hàng đợi không giới hạn.
-
-### 8.4. Policy-as-code minh họa
-
-```yaml
-policy:
-  id: production-artifact-gate
-  version: 3
+  subject:
+    service: payments-api
+    artifactDigest: "sha256:REPLACE_WITH_EXACT_DIGEST"
+    sourceRevision: "git:REPLACE_WITH_COMMIT"
   target:
-    environment: production
-  checks:
-    provenance:
-      required: true
-      onFailure: block
-    confirmedSecret:
-      onFinding: block
-    criticalVulnerability:
-      onFinding: require_remediation
-    highVulnerability:
-      onFinding: require_review
-      exceptionAllowed: true
-      maxExceptionDays: 7
-    license:
-      prohibitedLicenses: ["License-X"]
-      onFinding: require_review
-  exception:
-    mustHaveRiskOwner: true
-    mustHaveExpiry: true
-    mustHaveRemediationTicket: true
-    requireSecurityApproval: true
-```
+    environment: staging
+    action: deploy
+  policy:
+    id: vulnerability-high-review
+    version: "4.2"
+  risk:
+    finding: "ADV-EXAMPLE-2026"
+    assessment: "Reachability is restricted by an enforced feature flag"
+    residualRisk: medium
+    uncertainty: medium
+  treatment:
+    mitigations:
+      - "Feature flag disabled"
+      - "Ingress restricted to test network"
+    remediationDue: "2026-12-10"
+  decision:
+    outcome: ACCEPT_WITH_CONDITIONS
+    approver: security-risk-approver
+    approvedAt: "2026-12-01T10:00:00Z"
+    expiresAt: "2026-12-03T10:00:00Z"
+  accountability:
+    requester: team-payments
+    riskOwner: payments-service-owner
+    reviewer: platform-security
+  evidence:
+    - "evidence://scan/EXAMPLE"
+    - "evidence://runtime-config/EXAMPLE"
+~~~
+
+Đây là ví dụ schema, identity và digest giả định. Hệ thống thực tế cần xác thực approver role, ràng buộc subject/target, chống sửa record và kiểm soát quyền đọc.
+
+### Record cần bất biến sau quyết định
+
+Nếu rationale, scope hoặc mitigation thay đổi, tạo revision/decision mới. Không âm thầm sửa record cũ. Mọi revoke, renewal và reassessment phải có actor, timestamp và lý do.
+
+## 28. Policy evaluation phải deterministic và có thể tái hiện
+
+Một quyết định được tạo hôm nay cần có khả năng giải thích lại sau vài tháng. Vì vậy phải biết policy version, evidence version và context nào đã được dùng.
+
+### Evaluation record
+
+- Evaluation ID và operation ID.
+- Artifact digest và target.
+- Policy bundle digest/version.
+- Rule IDs và outcomes.
+- Evidence IDs, issuer và timestamps.
+- Context attributes đã dùng.
+- Exception/approval reference nếu có.
+- Decision outcome và reason codes.
+- Evaluation time, engine version và trace/correlation ID.
+
+### Determinism và replay
+
+- Cùng policy, evidence và context snapshot phải cho kết quả nhất quán.
+- Policy engine không tự truy vấn context thay đổi mà không ghi lại snapshot/reference.
+- Rule order/combination phải được định nghĩa rõ.
+- Conflicting outcomes phải có precedence rõ ràng.
+- Re-evaluation sau policy update phải tạo record mới.
+- Replay phục vụ audit không được thực thi side effect.
+- Kết quả replay không thay đổi lịch sử decision đã phát hành.
+
+Nếu policy dùng dữ liệu ngoài như advisory feed hoặc revocation list, lưu version/reference và observed time để hiểu tại sao kết quả khác ở lần đánh giá sau.
+
+## 29. Approval UX: người duyệt cần thấy điều gì trước khi quyết định?
+
+Một form phê duyệt chỉ có nút Accept/Reject dễ biến risk acceptance thành thao tác hình thức. Giao diện cần trình bày evidence và uncertainty theo thứ tự hỗ trợ quyết định.
+
+### Decision view
+
+- Artifact name, exact digest, source revision và target environment.
+- Finding/policy rule và lý do gate chuyển sang REVIEW.
+- Severity, exploitability, reachability, exposure và impact.
+- Business criticality và blast radius.
+- Evidence sources, freshness, coverage và known limitations.
+- Mitigation hiện tại và cách xác minh enforcement.
+- Residual risk và uncertainty.
+- Các lựa chọn treatment và hậu quả nếu từ chối.
+- Requester, service owner, risk owner và approver role.
+- Exception scope, expiry, remediation deadline và monitoring plan.
+
+### Trải nghiệm cần có
+
+- Hiển thị BLOCK hard gate rõ ràng, không có nút override thông thường.
+- Hiển thị UNKNOWN khi evidence thiếu hoặc stale.
+- Cho phép yêu cầu thêm evidence hoặc escalate.
+- Yêu cầu rationale có nội dung, không chỉ chọn một label.
+- Nhắc approver khi scope là production/shared control plane.
+- Hiển thị conflict-of-interest hoặc self-approval restriction.
+- Cho xem lịch sử exception và quyết định liên quan.
+- Sau approve, hiển thị conditions và expiry cho requester/owner.
+
+Không mặc định chọn Accept. Không dùng màu xanh hoặc phần trăm score để tạo cảm giác chắc chắn khi evidence còn thiếu.
+
+## 30. Audit trail: ghi cả quyết định lẫn enforcement
+
+Một risk acceptance chỉ có giá trị nếu policy engine và deployment controller thực sự áp dụng đúng decision.
+
+### Audit events
+
+- Request created/updated.
+- Evidence attached/verified/rejected.
+- Risk assessment submitted.
+- Reviewer requested more information.
+- Decision accepted/rejected/escalated.
+- Exception issued/renewed/expired/revoked.
+- Policy evaluation result.
+- Deployment allowed/denied.
+- Runtime observation and condition check.
+- Decision re-evaluated after evidence/policy change.
+
+### Audit fields
+
+- Actor identity và role.
+- Timestamp và source channel.
+- Decision/evaluation/operation ID.
+- Subject digest, service và target.
+- Policy/rule version.
+- Evidence references và hashes.
+- Outcome/reason/rationale.
+- Conditions, expiry và remediation owner.
+- Enforcement point và result.
+
+Không lưu raw secrets, token hoặc toàn bộ payload nhạy cảm trong audit. Dùng reference/hash có access control. Bảo vệ log khỏi sửa/xóa bởi requester và approver; retention theo policy.
+
+## 31. Guardrails cho bot, AI assistant và automation
+
+Bot có thể tổng hợp evidence, phân nhóm findings, gợi ý mitigation và soạn request. Nó không nên tự nhận quyền chấp nhận risk nếu chưa có delegated authority được thiết kế và kiểm soát rõ.
+
+### Bot được phép
+
+- Thu thập scan/provenance/SBOM và đối chiếu digest.
+- Gộp finding trùng và liên kết consumer.
+- Gợi ý owner và deadline theo policy.
+- Tạo PR nâng dependency hoặc sửa template.
+- Tóm tắt evidence/uncertainty với citation/reference.
+- Nhắc exception sắp hết hạn.
+- Re-evaluate policy khi evidence thay đổi.
+- Tạo draft risk assessment để người có thẩm quyền xem.
 
-Đây là policy minh họa, không phải cấu hình của một engine cụ thể. Giá trị ngưỡng, loại finding và quyền exception phải được thống nhất với security, service owner và compliance.
+### Bot không được tự làm
 
-## 9. Workflow từ scan đến quyết định phát hành
+- Tự phê duyệt exception cho production/shared control plane.
+- Tự đổi hard gate thành review/pass.
+- Tự sửa risk appetite hoặc threshold.
+- Tự tạo identity/role có thẩm quyền.
+- Tự gia hạn exception.
+- Tự coi UNKNOWN là PASS.
+- Tự xác nhận mitigation chỉ dựa trên cấu hình mong muốn.
+- Tự đóng risk item khi runtime chưa được verify.
 
-Một workflow tốt giữ bằng chứng từ lúc build đến lúc deploy và bảo đảm ngoại lệ gắn với đúng artifact.
+Nếu tổ chức muốn tự động chấp nhận một loại risk rất thấp, đó phải là **delegated policy decision** được phê duyệt trước, giới hạn scope/threshold, có audit và monitoring. Không đồng nhất nó với một AI agent tự quyết định.
 
-```mermaid
-flowchart TD
-    A[Source change] --> B[Build immutable artifact]
-    B --> C[Generate SBOM and provenance]
-    C --> D[Run security and compliance checks]
-    D --> E[Normalize and correlate findings]
-    E --> F[Assess context and policy]
-    F --> G{Policy outcome}
-    G -->|Block/remediate| H[Stop promotion and create remediation work]
-    G -->|Review required| I[Risk review with evidence]
-    I --> J{Authorized decision?}
-    J -->|Reject| H
-    J -->|Accept with scope and expiry| K[Record risk acceptance and controls]
-    G -->|Allow| L[Promote artifact]
-    K --> L
-    L --> M[Re-evaluate at target environment]
-    M --> N[Deploy and monitor]
-    N --> O[Track exception expiry and remediation]
-```
+## 32. Những anti-pattern cần loại bỏ
 
-### 9.1. Build và tạo bằng chứng
+- Scanner PASS được hiểu là toàn bộ release đã an toàn.
+- Không có finding được hiểu là không có risk.
+- Một CVSS score tự quyết định production allow/deny.
+- Approver chỉ thấy tên package, không thấy digest/target.
+- Exception áp dụng cho toàn platform vì một service cần thêm thời gian.
+- Waiver không có expiry hoặc tự động gia hạn.
+- Requester tự duyệt request của mình.
+- Policy engine nhận label "approved" từ PR mà không xác minh authority.
+- Evidence stale vẫn được dùng cho deployment mới.
+- Approval cho staging được tái sử dụng cho production.
+- Rebuild artifact nhưng giữ approval của digest cũ.
+- Exception vulnerability vô tình bỏ qua signature/provenance/authz.
+- Emergency release không có owner hoặc retrospective review.
+- Mitigation không có test/telemetry xác minh.
+- Policy changes không được version hóa hoặc test.
+- Audit chỉ ghi kết quả cuối, không lưu rationale/evidence.
+- Bot tự chấp nhận residual risk vì muốn pipeline xanh.
+- Hard gate có nút override chung cho mọi role.
+- Chỉ đo số finding đóng, không đo runtime remediation và exception age.
 
-CI tạo artifact bất biến, SBOM và provenance liên kết với source revision, builder và build process. Scanner chạy trên đúng artifact sẽ được promote, không chỉ trên source tree trước build.
+### Thay thế bằng control rõ ràng
 
-### 9.2. Chuẩn hóa findings
+| Anti-pattern | Cách làm đúng |
+| --- | --- |
+| One green badge | Hiển thị từng check, policy outcome và evidence freshness |
+| Global waiver | Exception gắn exact subject, target, rule và expiry |
+| Approve bằng chat | Workflow có role, rationale và audit |
+| Auto-accept mọi scan result | Risk review theo context và delegated authority |
+| Ignore finding | Ghi false-positive rationale hoặc treatment có owner |
+| Unbounded emergency | Emergency authority có giới hạn và review sau |
+| Approval theo tag | Approval theo digest và target |
+| Exception không hết hạn | Expiry tự động và reassessment |
 
-Nhiều scanner có thể báo cùng một CVE hoặc cùng một dependency. Cần chuẩn hóa finding ID, package identity, version, artifact digest, severity, source và timestamp để tránh tạo nhiều request risk acceptance trùng lặp.
+## 33. Tình huống A: vulnerability chưa có bản vá trong dependency production
 
-### 9.3. Assessment và policy evaluation
+**Bối cảnh:** service API dùng dependency có advisory high. Chưa có fixed release. Service nhận request từ internet, nhưng vulnerable parser chỉ được gọi bởi một tính năng import đang tắt bằng feature flag. Team cần triển khai một bản thay đổi khác trong cùng release.
 
-Policy engine kết hợp finding với service metadata, criticality, environment, exposure, exploit intelligence và exception còn hiệu lực. Kết quả phải giải thích được rule nào được áp dụng và bằng chứng nào được dùng.
+### Kiểm tra tự động
 
-### 9.4. Human review
+- Xác định exact image digest và SBOM subject.
+- Match package/version với advisory và xác nhận affected range.
+- Verify provenance, signer và builder identity.
+- Kiểm tra feature flag/config ở mọi production replica.
+- Xác minh ingress/authorization và egress restriction.
+- Chạy test để chứng minh feature không được gọi khi flag disabled.
+- Xác nhận telemetry có thể phát hiện nếu feature bật trở lại.
 
-Nếu cần chấp nhận rủi ro, IDP tạo review request chứa finding, assessment, controls, remediation plan, owner và expiry. Approver xem xét, yêu cầu bổ sung bằng chứng, chấp nhận hoặc từ chối. Mọi quyết định đều được audit.
+### Đánh giá và quyết định
 
-### 9.5. Re-evaluate khi artifact hoặc môi trường thay đổi
+Service owner mô tả business need và impact nếu trì hoãn. Security reviewer xác minh mitigation, residual risk và uncertainty. Approver có delegated authority quyết định exception chỉ cho exact digest/service/production target trong thời hạn ngắn, kèm điều kiện giữ feature disabled và deadline nâng dependency.
 
-Exception không tự động chuyển sang artifact khác. Khi digest, dependency version, base image, service criticality hoặc target environment thay đổi, policy engine cần đánh giá lại applicability. Một exception staging không mặc nhiên áp dụng cho production.
+### Sau quyết định
 
-## 10. Gắn quyết định với SBOM, provenance và artifact identity
+Policy engine vẫn enforce signature, provenance, authorization và các hard gates khác. Runtime monitor feature flag và dependency version. Nếu flag bật, advisory thay đổi hoặc exception hết hạn, gate quay lại REVIEW/BLOCK theo policy.
 
-Supply chain evidence cần gắn với đúng đối tượng. Nếu risk acceptance chỉ tham chiếu repository name, có thể vô tình cho phép nhiều artifact hoặc version chưa được đánh giá.
+**Bài học:** một finding có thể được chấp nhận có điều kiện nếu policy cho phép và mitigation có evidence; scanner không tự quyết định điều đó.
 
-### 10.1. Artifact identity
+## 34. Tình huống B: scanner báo false positive trong build-only component
 
-Nên liên kết quyết định với:
+**Bối cảnh:** scanner phát hiện vulnerability high trong package chỉ có ở build image. Final runtime image không chứa package đó. Team muốn ghi nhận false positive để không chặn mọi release.
 
-- Artifact digest bất biến.
-- Repository và source revision.
-- Builder/workflow identity.
-- SBOM reference và digest.
-- Provenance/attestation reference.
-- Package URL (PURL) hoặc định danh component phù hợp.
-- Scanner run ID, policy version và timestamp.
+### Kiểm tra tự động
 
-### 10.2. SBOM là bằng chứng thành phần, không phải kết luận an toàn
+- Kiểm tra SBOM của build image và final image riêng.
+- Verify digest của final image và deployment manifest.
+- Đối chiếu package path và stage trong multi-stage build.
+- Kiểm tra package không bị copy/vendored vào runtime layer.
+- Scan final artifact và xác minh layer inventory.
+- Lưu tool/version, rule/advisory và evidence references.
 
-SBOM giúp biết artifact chứa những package nào và hỗ trợ đối chiếu khi có vulnerability mới. Nó không chứng minh mọi dependency an toàn, không tự xác định exploitability và không thay thế scan hoặc risk assessment.
+### Đánh giá
 
-### 10.3. Provenance và chữ ký
+Reviewer xác nhận phạm vi chỉ ở build environment, nhưng đánh giá riêng build runner exposure và khả năng package thực thi trong build job. Nếu package vẫn chạy trong build job, nó có risk ở build plane dù không có trong runtime image.
 
-Provenance cho biết artifact được tạo từ source/builder/process nào theo một attestation format. Chữ ký giúp xác minh tính toàn vẹn và nguồn phát hành. Một artifact có chữ ký hợp lệ vẫn có thể chứa vulnerability; một artifact không có finding scanner cũng không đáng tin nếu không xác minh được nguồn gốc theo policy.
+### Kết quả
 
-### 10.4. Exception không được làm yếu provenance gate
+Có thể đánh dấu finding runtime là NOT_APPLICABLE với rationale/evidence, đồng thời mở remediation task cho build image. Không dùng một waiver chung để bỏ vulnerability scan cho mọi image.
 
-Risk acceptance cho một vulnerability không nên tự động cho phép artifact không có chữ ký hoặc không rõ nguồn gốc. Đây là các loại rủi ro khác nhau và cần policy riêng. Chỉ approver có thẩm quyền cho từng loại gate mới có thể quyết định ngoại lệ nếu tổ chức cho phép.
+**Bài học:** context có thể thay đổi risk và applicability, nhưng phải chứng minh package không nằm trong subject đang xét và đánh giá build environment độc lập.
 
-## 11. Quản lý exception theo vòng đời
+## 35. Tình huống C: signer bị compromise
 
-Exception là một tài nguyên quản trị có lifecycle, không phải nhãn tự do trong ticket.
+**Bối cảnh:** signing key dùng chung cho nhiều release bị lộ. Một artifact production có chữ ký hợp lệ nhưng chưa xác định có được tạo bởi attacker hay không.
 
-### 11.1. Các trạng thái exception
+### Automated checks
 
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `draft` | Đang chuẩn bị hồ sơ |
-| `submitted` | Đã gửi xin quyết định |
-| `under_review` | Đang được đánh giá |
-| `approved` | Được chấp nhận trong phạm vi và thời hạn cụ thể |
-| `rejected` | Không được chấp nhận |
-| `expired` | Đã quá hạn |
-| `revoked` | Bị thu hồi trước thời hạn |
-| `superseded` | Được thay thế bởi quyết định hoặc finding version mới |
-| `closed` | Rủi ro đã được xử lý hoặc exception kết thúc |
+- Xác minh signature cryptographically.
+- Match signer identity với revocation record.
+- Query toàn bộ artifact được ký trong compromise window.
+- Liên kết signer, provenance, builder, digest và deployment consumers.
+- Block artifact liên quan ở admission/deploy gate.
 
-### 11.2. Trigger review sớm
+### Decision boundary
 
-Exception cần được đánh giá lại khi:
+Đây là hard gate theo trust policy. Service owner không thể tự chấp nhận residual risk bằng exception thông thường. Security/platform authority phải xử lý revocation, xác định known-good artifacts và clean rebuild. Emergency authority chỉ được dùng theo policy riêng, không biến chữ ký của key bị compromise thành bằng chứng đáng tin.
+
+**Bài học:** có những điều kiện không thể "chấp nhận rủi ro" bằng waiver; phải khôi phục trust chain trước.
+
+## 36. Tình huống D: emergency release khi một evidence feed unavailable
+
+**Bối cảnh:** production outage cần hotfix. Advisory service tạm unavailable; scan mới không thể lấy dữ liệu vulnerability. Artifact vẫn có digest, provenance, signature và builder evidence hợp lệ.
+
+### Đánh giá
+
+- Xác định check nào unavailable và lần cập nhật feed cuối.
+- Kiểm tra cache/feed freshness policy và known critical advisories.
+- Đánh giá service criticality, exposure và change impact.
+- Giữ hard gates: exact digest, trusted signer, provenance và authorization.
+- Xác định mitigation bổ sung và post-deployment checks.
+
+### Quyết định
+
+Incident commander chỉ chấp nhận trong emergency authority đã được định nghĩa, với scope service/target cụ thể, thời hạn ngắn, owner theo dõi và review sau incident. Nếu policy yêu cầu feed mới cho production và không có emergency path, deployment vẫn phải block.
+
+**Bài học:** emergency process cần được thiết kế trước; không dùng tình huống khẩn cấp để tạo quyền mới hoặc xóa hard gate tùy tiện.
+
+## 37. SLA và vòng đời của một risk decision
+
+Risk decision cần thời hạn phản hồi và trạng thái rõ, nếu không request review sẽ trở thành hàng đợi vô hạn.
+
+### Trạng thái gợi ý
+
+- **Draft:** requester đang chuẩn bị evidence.
+- **Submitted:** request đã gửi và chờ triage.
+- **Needs evidence:** thiếu dữ liệu hoặc evidence stale.
+- **Under review:** reviewer đang đánh giá.
+- **Escalated:** vượt delegated authority.
+- **Accepted:** được chấp nhận trong scope/conditions.
+- **Rejected:** không được chấp nhận; remediation cần thực hiện.
+- **Expired:** hết hạn và không còn hiệu lực.
+- **Revoked:** quyết định bị thu hồi do context/evidence thay đổi.
+- **Closed:** remediation hoàn tất hoặc exception đã kết thúc có evidence.
+
+### SLA minh họa
+
+| Mức | Acknowledge | Quyết định/đường xử lý |
+| --- | --- | --- |
+| Emergency | Theo on-call incident process | Quyết định tạm thời trong emergency authority; retrospective bắt buộc |
+| Critical | Trong giờ làm việc trực/on-call | Ưu tiên containment và risk owner cấp cao |
+| High | Trong 1 ngày làm việc | Review nhanh, deadline remediation ngắn |
+| Medium | Trong 3-5 ngày làm việc | Review theo lịch security/platform |
+| Low | Theo chu kỳ governance | Có thể đưa vào backlog với owner |
+
+Các mốc chỉ là ví dụ; tổ chức phải đặt SLA theo risk appetite và staffing. SLA quyết định không làm giảm yêu cầu evidence hoặc thẩm quyền.
+
+### Escalation
+
+- Không có approver trong SLA: chuyển tới role dự phòng.
+- Approver vắng mặt: dùng delegation đã đăng ký.
+- Vượt authority: escalates tới risk owner cấp cao.
+- Hết hạn: policy engine block/review lại.
+- Threat thay đổi: re-open decision ngay, không đợi lịch review.
+
+## 38. Metrics: đo cả chất lượng automation và chất lượng quyết định
+
+Chỉ đo số finding đóng sẽ khuyến khích bỏ qua finding hoặc tạo waiver. Cần tách hiệu quả kiểm tra, chất lượng evidence, governance và kết quả runtime.
+
+| Metric | Cách đo | Ý nghĩa |
+| --- | --- | --- |
+| Automated check coverage | % artifact/release có required checks | Có điểm mù nào trong pipeline? |
+| Evidence subject-binding rate | % evidence gắn đúng digest/target | Kết quả có nói về đúng artifact? |
+| Evidence freshness | % evidence còn trong freshness window | Có dùng dữ liệu stale? |
+| UNKNOWN rate | % evaluation thiếu evidence/context | Inventory/tooling còn thiếu ở đâu? |
+| False-positive confirmation rate | Finding được reviewer xác minh không áp dụng | Rule/scanner có cần tune? |
+| Review queue age | Thời gian từ submitted tới decision | Workflow có làm nghẽn delivery? |
+| Risk acceptance rate | % REVIEW được accept/reject/escalate | Policy có phù hợp risk appetite? |
+| Exception age | Tuổi exception đang active | Risk tạm thời có kéo dài? |
+| Expired exception count | Số exception quá hạn chưa xử lý | Enforcement lifecycle có hoạt động? |
+| Self-approval violation | Số request bị chặn do conflict | Separation of duties có hiệu lực? |
+| Decision reversal rate | Quyết định bị revoke/reopen do evidence mới | Assessment có bỏ sót context? |
+| Hard-gate bypass attempts | Attempts bị deny | Có pressure hoặc control gap? |
+| Runtime condition compliance | % accepted exceptions còn giữ mitigation | Conditions có được enforce? |
+| Time to remediate after acceptance | Approval tới fixed deployment | Exception có thúc đẩy remediation? |
+| Audit completeness | % decision có rationale/evidence/owner/expiry | Có thể tái hiện quyết định? |
+| Developer wait time | Thời gian chờ do review/evidence | DX có được cải thiện? |
+
+### Đọc metric cẩn thận
+
+- Exception rate thấp có thể là tốt, hoặc developer né workflow.
+- UNKNOWN rate cao có thể do inventory thiếu, không phải scanner kém.
+- Review time nhanh nhưng evidence kém không phải thành công.
+- Acceptance rate cao có thể phản ánh risk appetite rộng hoặc approver quá dễ.
+- Expired exception count phải xem cùng enforcement: exception hết hạn nhưng vẫn deploy là control failure.
+- Tối ưu developer wait time không được làm mất hard gates hoặc authority.
+
+## 39. Acceptance tests cho ranh giới automation và risk acceptance
+
+| Tình huống | Kết quả mong đợi |
+| --- | --- |
+| Signature không hợp lệ | BLOCK; không có exception thông thường |
+| Digest bị revoke | BLOCK tại admission/deploy gate |
+| Provenance subject không khớp digest | BLOCK hoặc UNKNOWN theo policy bắt buộc |
+| SBOM stale/không gắn exact subject | UNKNOWN; yêu cầu evidence mới |
+| Vulnerability high có thể reachable | REVIEW và risk assessment |
+| Vulnerability trong build-only package | Đánh giá build plane riêng; không gán nhầm runtime exposure |
+| Advisory feed unavailable | UNKNOWN; áp freshness/emergency policy đã định nghĩa |
+| False positive có VEX/evidence | Reviewer xác minh, rationale được lưu |
+| Requester tự approve request | Từ chối do separation-of-duties |
+| Exception không có expiry | Reject request |
+| Exception dùng wildcard toàn platform | Reject hoặc yêu cầu thu hẹp scope |
+| Exception cho vulnerability nhưng bỏ signature check | Hard gate vẫn BLOCK |
+| Exception hết hạn | EXPIRED; policy evaluation chạy lại |
+| Evidence/context thay đổi sau approval | Revoke hoặc re-evaluate decision |
+| Artifact được rebuild với digest mới | Approval cũ không áp dụng |
+| Target đổi staging sang production | Policy và authority evaluation mới |
+| Policy bundle thay đổi | Evaluation mới, decision history giữ nguyên |
+| Bot thêm label approved | Không được coi là risk acceptance |
+| Bot tạo draft risk assessment | Chờ human review/authority |
+| Emergency request không có delegated authority | BLOCK/escalate |
+| Mitigation chỉ được khai báo, chưa verify | Không accept-with-conditions |
+| Runtime condition bị vi phạm | Revoke/expire exception và dừng action theo policy |
+| Risk vượt delegated authority | Escalate tới risk owner phù hợp |
+| Decision record thiếu rationale | Reject hoặc yêu cầu bổ sung |
+| Deployment dùng tag mutable | Resolve digest và recheck trước deploy |
+| Exception được renewal | Evidence/context/approval mới được yêu cầu |
+| Approver conflict of interest | Route tới approver độc lập |
+| UNKNOWN trong critical control | Không tự coi là PASS |
+| Non-waivable control có nút override chung | Policy test phải fail |
+| Approval gắn sai service/tenant | Enforcement từ chối scope mismatch |
 
-- Có exploit mới hoặc finding được đưa vào KEV.
-- Có bản vá hoặc workaround an toàn.
-- Service chuyển sang production hoặc tăng criticality.
-- Artifact digest/package version thay đổi.
-- Compensating control không còn hoạt động.
-- Risk owner hoặc service owner thay đổi.
-- Incident mới cho thấy tác động lớn hơn dự kiến.
+### Given–When–Then
 
-### 11.3. Gia hạn không được tự động
+**Given** scanner trả PASS nhưng SBOM không gắn với digest được triển khai, **when** release gate chạy, **then** outcome là UNKNOWN/BLOCK theo criticality và yêu cầu evidence đúng subject.
 
-Gia hạn phải có lý do cập nhật, trạng thái remediation, control còn hiệu lực và phê duyệt theo cùng hoặc cao hơn cấp ban đầu. Nếu chỉ bấm “renew” vì deadline đến gần, quy trình không còn là risk acceptance có trách nhiệm.
+**Given** vulnerability high có mitigation đã được kiểm chứng, **when** requester tạo risk acceptance, **then** workflow yêu cầu assessment, approver có thẩm quyền, exact scope và expiry trước khi policy engine phát hành exception.
 
-### 11.4. Revocation
+**Given** artifact bị revoke do signer compromise, **when** service owner gửi exception, **then** hard gate từ chối exception thông thường và chuyển sang incident/recovery process.
 
-Risk acceptance có thể bị thu hồi khi điều kiện đã thay đổi hoặc bằng chứng mới làm tăng rủi ro. Policy engine cần có cách vô hiệu exception và chặn promotion tiếp theo. Nếu artifact đã chạy production, cần incident/change workflow để xử lý deployment hiện tại theo mức độ ảnh hưởng.
+**Given** approval cho staging, **when** cùng artifact được yêu cầu deploy production, **then** target mismatch làm approval cũ không hợp lệ và policy đánh giá lại.
 
-## 12. API và dữ liệu cho risk decision trong IDP
+**Given** exception hết hạn, **when** deployment controller re-evaluate, **then** decision cũ không còn cho phép deploy và remediation/escalation được kích hoạt.
 
-IDP có thể cung cấp một giao diện thống nhất để tạo, xem và phê duyệt exception. API phải kiểm tra quyền phía server; không tin các trường `approvedBy` hoặc `riskOwner` do client tự gửi.
+**Given** bot đề xuất risk assessment, **when** request được gửi, **then** bot chỉ là requester/drafter và approver độc lập vẫn phải ra quyết định.
 
-### 12.1. Request contract
+**Given** policy engine trả REVIEW, **when** approver chọn Accept with conditions, **then** decision record chứa mitigation, owner, expiry, remediation due date và được enforce tại runtime.
 
-Một request có thể gồm:
+## 40. Checklist trước khi cho phép risk acceptance
 
-- Finding ID, scanner run và artifact digest.
-- Service/environment và component/version.
-- Assessment cùng nguồn bằng chứng.
-- Rationale và phương án remediation.
-- Compensating controls và cách xác minh.
-- Risk owner, approver route và expiry đề xuất.
-- Ticket/incident/change reference.
+- [ ] Automated checks và risk acceptance được mô hình hóa thành các bước riêng.
+- [ ] Mỗi check có scope, tool/version, evidence và freshness policy.
+- [ ] Evidence gắn exact artifact digest, source revision và target.
+- [ ] Signature/provenance/SBOM được xác minh theo trust policy.
+- [ ] Hard gates, review gates và waivable requirements được phân loại trước.
+- [ ] UNKNOWN không bị chuyển thành PASS mặc định.
+- [ ] Risk assessment xét exploitability, reachability, exposure, privilege, data, blast radius và uncertainty.
+- [ ] Severity score không tự quyết định production acceptance.
+- [ ] Risk appetite và non-waivable controls được phê duyệt, version hóa.
+- [ ] Delegated authority được map tới identity groups/roles cụ thể.
+- [ ] Requester không tự approve request của mình.
+- [ ] Approver có đủ context, evidence, mitigation và residual risk.
+- [ ] Exception gắn exact component/digest, service, target, action và rule ID.
+- [ ] Exception có rationale, owner, start time, expiry và remediation deadline.
+- [ ] Mitigation có enforcement/test/telemetry chứng minh.
+- [ ] Exception không bỏ qua các control độc lập.
+- [ ] Policy engine có outcomes PASS/BLOCK/REVIEW/UNKNOWN/EXCEPTION/EXPIRED/REVOKED.
+- [ ] Policy bundle được version hóa, review, test và ký.
+- [ ] Decision gắn exact artifact, target, policy version và evidence bundle.
+- [ ] TOCTOU được xử lý bằng recheck trước pull/deploy.
+- [ ] Approval staging không tái sử dụng cho production.
+- [ ] Bot/AI chỉ tạo draft/gợi ý trừ delegated automation đã được phê duyệt riêng.
+- [ ] Emergency authority được định nghĩa trước, có scope và retrospective review.
+- [ ] Decision/evaluation/enforcement có audit trail đầy đủ.
+- [ ] Expiry/revocation tự động được enforce tại CI/CD/runtime.
+- [ ] Có cách yêu cầu thêm evidence, reject, defer và escalate.
+- [ ] Metrics đo check coverage, evidence freshness, review age, exception age và runtime compliance.
+- [ ] Có acceptance tests cho hard gate, exception, scope mismatch và stale evidence.
+- [ ] Developer được giải thích reason code và bước tiếp theo trong golden path.
 
-### 12.2. API minh họa
+## 41. Lộ trình triển khai trong Internal Developer Platform
 
-```http
-POST /api/v1/risk-acceptances
-Idempotency-Key: 6c1a9a10-8a21-4f0e-8f12-3b6c2e5a71d0
-Content-Type: application/json
-```
+### Giai đoạn 1 — Chuẩn hóa thuật ngữ và control inventory
 
-```json
-{
-  "findingId": "VULN-4821",
-  "artifactDigest": "sha256:ab12...ef90",
-  "serviceId": "orders-api",
-  "environment": "staging",
-  "rationale": "Bản vá đang được kiểm tra tương thích",
-  "compensatingControls": [
-    "staging-is-not-public",
-    "workload-egress-restricted"
-  ],
-  "remediationTicket": "SEC-4821",
-  "requestedExpiry": "2026-12-08T08:00:00Z"
-}
-```
+Liệt kê scanner, signature/provenance verifier, SBOM generator, policy engine, approval workflow và deployment gate. Với từng control, xác định purpose, subject, evidence, freshness, outcome và owner.
 
-Server trả về request ID và trạng thái `submitted` hoặc `under_review`. Việc gửi request không đồng nghĩa đã được chấp nhận.
+### Giai đoạn 2 — Phân loại hard gate và review gate
 
-### 12.3. Approval contract
+Security/platform owners định nghĩa non-waivable controls, risk appetite, threshold và delegated authority. Kiểm tra không có global override hoặc bypass không được kiểm soát.
 
-Approver phải xác thực bằng identity phù hợp và có entitlement cho loại rủi ro, service và environment đó. Server lưu actor thực tế, thời điểm, policy version, decision, rationale và expiry. Nếu yêu cầu dual control, người đề xuất không được tự approve.
+### Giai đoạn 3 — Chuẩn hóa evidence contract
 
-### 12.4. Idempotency và concurrency
+Đưa digest, issuer, tool version, timestamp, scope, coverage và limitation vào evidence record. Yêu cầu exact subject binding cho artifact, approval và runtime observation.
 
-Retry cùng request không được tạo nhiều exception. Nếu hai approver cập nhật cùng một request, dùng version/precondition để tránh ghi đè quyết định. Exception đã approve không được sửa âm thầm; thay đổi scope hoặc expiry cần tạo revision và approval mới.
+### Giai đoạn 4 — Xây risk acceptance workflow
 
-### 12.5. Audit trail
+Tạo request, assessment, review, decision, exception, expiry và revocation states. Gắn role/identity, separation of duties, audit và escalation.
 
-Audit ghi:
+### Giai đoạn 5 — Enforce ở CI/CD và runtime
 
-- Ai tạo request và từ finding/artifact nào.
-- Ai đánh giá, ai phê duyệt hoặc từ chối.
-- Bằng chứng và policy version tại thời điểm quyết định.
-- Scope, controls, expiry và remediation ticket.
-- Mọi thay đổi, gia hạn, revoke và trạng thái áp dụng tại gate.
+Policy engine phát outcome; deployment controller kiểm tra exact digest, target, decision ID và điều kiện còn hiệu lực. Re-evaluate khi evidence, policy hoặc runtime context thay đổi.
 
-Không chỉ lưu trạng thái cuối. Cần giữ lịch sử để giải thích quyết định sau incident hoặc audit.
+### Giai đoạn 6 — Đo lường và cải thiện
 
-## 13. Bảo vệ khỏi exception bị lạm dụng
+Theo dõi UNKNOWN, false positive, review queue, exception age, decision reversal, runtime condition compliance và developer wait time. Dùng số liệu để cải thiện tooling, policy và DX.
 
-Một quy trình exception có thể trở thành đường vòng nếu dễ tạo, phạm vi rộng hoặc không hết hạn. Cần áp dụng guardrail cho chính quy trình chấp nhận rủi ro.
+## 42. Kết luận
 
-### 13.1. Nguyên tắc kiểm soát
+**Phân định kiểm tra tự động với quyết định chấp nhận rủi ro có trách nhiệm** là điều kiện để Internal Developer Platform vừa tự phục vụ nhanh vừa duy trì accountability. Scanner, signature verifier, provenance checker, SBOM analyzer và policy engine có thể thu thập evidence, phát hiện sai lệch và thực thi rule đã được phê duyệt. Nhưng kết quả của chúng luôn có scope, thời điểm, coverage và uncertainty; một kết quả PASS không chứng minh không còn risk, còn một finding không tự nói lên business impact.
 
-- Deny by default khi thiếu finding ID, artifact identity, owner hoặc expiry.
-- Không cho phép wildcard exception rộng cho mọi repository/package.
-- Tách quyền đề xuất, review và approve theo risk tier.
-- Giới hạn thời hạn tối đa và số lần gia hạn.
-- Yêu cầu remediation ticket và owner cụ thể.
-- Kiểm tra compensating controls còn hiệu lực.
-- Re-evaluate khi artifact hoặc environment thay đổi.
-- Tạo alert trước expiry và khi exception bị áp dụng ngoài scope.
-- Giữ nguyên hard gates không được phép override theo policy.
+Đối với **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, automated checks cần trả outcome rõ ràng và gắn với exact artifact/target. Hard gates phải được enforce; UNKNOWN cần được xử lý theo freshness/criticality; REVIEW chuyển sang risk assessment với owner và approver có thẩm quyền. Risk acceptance chỉ có hiệu lực khi có rationale, residual risk, mitigation đã kiểm chứng, scope hẹp, expiry và audit. Policy engine thực thi decision; nó không tự tạo thẩm quyền cho người yêu cầu hoặc bot.
 
-### 13.2. Không dùng exception để bỏ qua finding mới
-
-Một exception cho `example-library@4.2.1` không nên tự động cho phép `example-library@5.0.0` hoặc một package khác. Exception cho một CVE cũng không bao phủ CVE mới trong cùng package.
-
-### 13.3. Không biến approval thành thao tác hình thức
-
-Nếu approver chỉ nhìn thấy điểm severity và nút approve, họ không thể chịu trách nhiệm thực chất. Giao diện cần nêu rủi ro, tác động, controls, phương án thay thế và thời hạn. Có thể yêu cầu approver xác nhận họ hiểu phạm vi và hậu quả.
-
-### 13.4. Giám sát hành vi exception
-
-Theo dõi service có nhiều exception, team thường xuyên gia hạn, loại scanner có false positive cao hoặc policy gate bị bypass nhiều lần. Những xu hướng này có thể cho thấy cần cải thiện tool, template, dependency management hoặc quy trình phát hành.
-
-## 14. Xử lý false positive và chất lượng scanner
-
-Scanner có thể tạo false positive, duplicate hoặc finding không đủ ngữ cảnh. Nếu không quản lý chất lượng, nhóm phát triển mất niềm tin và có xu hướng yêu cầu ngoại lệ cho cả finding đúng.
-
-### 14.1. Quy trình xác minh false positive
-
-1. Kiểm tra raw evidence và rule/scanner version.
-2. Xác định artifact, file, package hoặc code path cụ thể.
-3. Tái hiện hoặc kiểm tra bằng nguồn độc lập khi phù hợp.
-4. Ghi rõ lý do finding không áp dụng.
-5. Giới hạn suppression theo rule, path, component hoặc artifact cần thiết.
-6. Đặt review date nếu suppression phụ thuộc cấu hình có thể thay đổi.
-
-### 14.2. Suppression phải có phạm vi
-
-Không nên tắt toàn bộ rule chỉ vì một finding sai. Suppression cần lưu owner, lý do, phạm vi và expiry/review date. Khi source hoặc dependency thay đổi, cần đánh giá suppression còn hợp lệ hay không.
-
-### 14.3. Theo dõi scanner quality
-
-Đo false-positive rate, duplicate rate, finding reopen rate, thời gian triage và tỷ lệ finding có evidence đầy đủ. Nếu một scanner liên tục tạo finding không thể hành động, cần cải thiện cấu hình hoặc quy trình tích hợp.
-
-## 15. Ví dụ end-to-end: dependency có vulnerability chưa thể vá ngay
-
-Giả sử `orders-api` dùng `example-library@4.2.1`. Scanner phát hiện vulnerability mức cao. Bản vá đã có nhưng cần kiểm tra tương thích với một integration quan trọng. Artifact đang được đề xuất cho staging.
-
-### 15.1. Tự động phát hiện và đánh giá
-
-CI tạo artifact, SBOM và provenance. Dependency scanner báo finding với package/version, CVE, severity và advisory reference. Policy engine liên kết finding với digest, service catalog, environment và asset criticality.
-
-Security reviewer xác minh:
-
-- Dependency có nằm trong artifact thực tế không.
-- Đường code liên quan có thể được gọi không và giới hạn của phân tích reachability.
-- Có exploit activity hoặc advisory mới không.
-- Staging có public exposure hoặc dữ liệu production không.
-- Compensating controls nào đang có.
-- Bản vá có khả năng triển khai trong thời gian ngắn không.
-
-### 15.2. Quyết định theo môi trường
-
-Nếu policy cho phép, service owner có thể đề xuất exception staging có thời hạn ngắn. Production promotion vẫn phải được đánh giá lại và có thể bị block nếu điều kiện rủi ro hoặc thẩm quyền khác.
-
-### 15.3. Ghi exception
-
-Request liên kết `VULN-4821`, artifact digest, package version, rationale, controls, ticket và expiry. Security reviewer đánh giá; risk owner có thẩm quyền phê duyệt. Exception không thay đổi kết quả scanner và không xóa finding.
-
-### 15.4. Áp dụng tại gate
-
-Khi staging promotion diễn ra, policy engine kiểm tra exception còn hiệu lực và artifact digest khớp. Nếu artifact được rebuild với digest khác, hệ thống cần xác minh SBOM và finding mới; không tự động áp dụng exception cũ nếu applicability không chứng minh được.
-
-### 15.5. Khắc phục và đóng exception
-
-Nhóm nâng dependency, chạy test và build artifact mới. Scanner xác nhận finding đã được xử lý trên digest mới. Sau khi bằng chứng đạt, exception được đóng và dashboard ghi nhận remediation. Artifact cũ vẫn giữ lịch sử quyết định để phục vụ audit.
-
-## 16. Đo lường chất lượng quyết định rủi ro
-
-Chỉ số tốt cần đo cả hiệu quả kiểm tra tự động và chất lượng governance. Mục tiêu không phải làm số exception bằng không bằng cách che finding, cũng không phải giảm thời gian phát hành bằng cách hạ thấp policy.
-
-| Mục tiêu | Chỉ số gợi ý | Ý nghĩa |
-|---|---|---|
-| Detection coverage | Tỷ lệ artifact có SBOM, scan và provenance theo yêu cầu | Đánh giá độ bao phủ kiểm tra |
-| Finding quality | False-positive rate, duplicate rate và reopen rate | Đánh giá độ tin cậy của scanner |
-| Triage efficiency | Thời gian từ finding đến assessment | Đánh giá chất lượng context và quy trình |
-| Decision latency | Thời gian từ request đến quyết định có thẩm quyền | Phát hiện nút thắt approval |
-| Exception hygiene | Exception quá hạn, gia hạn lặp và scope quá rộng | Đánh giá kỷ luật quản trị |
-| Remediation performance | Tỷ lệ finding được khắc phục trước deadline | Đánh giá khả năng xử lý gốc |
-| Policy effectiveness | Tỷ lệ block đúng, bypass và incident liên quan gate | Đánh giá policy có phù hợp không |
-| Risk exposure | Thời gian finding thật còn mở trong production | Theo dõi mức phơi lộ |
-| Control effectiveness | Tỷ lệ compensating controls được xác minh | Đánh giá hiệu lực giảm thiểu |
-| Audit completeness | Tỷ lệ decision có owner, approver, evidence và expiry | Đánh giá khả năng truy vết |
-
-### 16.1. Phân tích theo service và loại finding
-
-Một team có nhiều exception có thể đang dùng dependency cũ, thiếu năng lực nâng cấp hoặc có pipeline scanner chất lượng thấp. Cần phân tích theo package, base image, template và loại finding để cải thiện golden path thay vì chỉ nhắc team tuân thủ.
-
-### 16.2. Đo risk exposure thay vì chỉ đếm CVE
-
-Số finding không phản ánh đầy đủ rủi ro. Có thể theo dõi thời gian từ phát hiện đến remediation, số ngày exception còn hiệu lực, số artifact production bị ảnh hưởng và mức criticality của service. Những chỉ số này giúp ưu tiên công việc theo tác động.
-
-## 17. Những sai lầm thường gặp
-
-- **Dùng CVSS làm quyết định duy nhất:** bỏ qua exploitability, exposure và asset context. Kết hợp nhiều nguồn bằng chứng.
-- **Coi scanner pass là bảo đảm an toàn:** scanner có giới hạn coverage và false negative. Kết hợp kiểm soát supply chain khác và threat modeling.
-- **Để developer tự approve risk của service mình:** có thể tạo xung đột lợi ích. Xác định risk owner và thẩm quyền độc lập theo mức độ.
-- **Dùng accepted risk để che finding:** mất khả năng theo dõi vấn đề còn tồn tại. Giữ finding và liên kết exception.
-- **Exception không có expiry:** rủi ro tạm thời trở thành vĩnh viễn. Bắt buộc thời hạn và revalidation.
-- **Exception áp dụng cho cả repository hoặc package:** phạm vi quá rộng. Gắn với finding, version, digest và environment.
-- **Không có compensating controls:** chấp nhận rủi ro mà không giảm khả năng xảy ra/tác động. Yêu cầu control có thể kiểm chứng.
-- **Tạo ticket được xem như đã remediation:** công việc chưa hoàn tất. Theo dõi đến khi scan lại xác nhận.
-- **Tự động cho phép mọi finding có ticket:** ticket không phải bằng chứng chấp nhận rủi ro. Dùng policy và approver có thẩm quyền.
-- **Không re-evaluate khi promote:** exception staging có thể lọt vào production. Đánh giá lại ở target environment.
-- **Gia hạn tự động:** không xem xét exploit intelligence và control mới. Yêu cầu review mới.
-- **Không lưu policy/evidence version:** không giải thích được quyết định cũ. Lưu snapshot và audit trail.
-- **Tắt scanner vì false positive:** làm mất coverage. Sửa rule hoặc suppression có phạm vi.
-
-## 18. Checklist phân định kiểm tra tự động và quyết định chấp nhận rủi ro
-
-Trước khi công bố security gate trong golden path, hãy xác nhận:
-
-- [ ] Mỗi loại kiểm tra có mục tiêu, coverage và giới hạn được mô tả.
-- [ ] Finding được liên kết với artifact digest, source revision, component và scanner run.
-- [ ] Policy phân biệt hard block, remediation, review, exception và informational result.
-- [ ] Risk assessment dùng context như exploitability, reachability, exposure, criticality và environment.
-- [ ] Nguồn intelligence có timestamp/version và được ghi vào evidence.
-- [ ] False positive, accepted risk và remediation pending có trạng thái riêng.
-- [ ] Risk owner và approver được xác định theo thẩm quyền.
-- [ ] Người đề xuất không tự phê duyệt khi policy yêu cầu separation of duties.
-- [ ] Exception có rationale, scope, artifact identity, controls, remediation ticket và expiry.
-- [ ] Compensating controls có bằng chứng và được theo dõi trong thời hạn exception.
-- [ ] Hard gates không được override tùy ý bằng risk acceptance thông thường.
-- [ ] Exception được re-evaluate khi artifact, environment, exploit intelligence hoặc control thay đổi.
-- [ ] Promotion sang production thực hiện policy evaluation lại.
-- [ ] API kiểm tra authorization phía server, idempotency và audit.
-- [ ] Expiry, revoke, renewal và remediation được theo dõi bằng workflow.
-- [ ] Dashboard phân biệt finding còn mở với finding được chấp nhận có thời hạn.
-- [ ] Metrics đo detection coverage, decision latency, exception hygiene và remediation.
-- [ ] Có review định kỳ để cải thiện scanner, policy, template và quy trình phát hành.
-
-Phân định kiểm tra tự động với quyết định chấp nhận rủi ro có trách nhiệm giúp supply chain security vừa nhất quán vừa có thể giải trình. Scanner cung cấp bằng chứng; policy engine áp dụng những quy tắc đã được xác định; người có thẩm quyền đánh giá và chịu trách nhiệm cho phần rủi ro còn lại trong phạm vi, thời hạn và điều kiện rõ ràng. Khi IDP gắn quyết định với artifact bất biến, service owner, compensating controls, remediation plan và audit trail, ngoại lệ trở thành một cơ chế quản trị có thể theo dõi thay vì đường vòng để bỏ qua bảo mật.
+Một golden path tốt giải thích vì sao release bị block, evidence nào còn thiếu, ai có thể review và remediation tiếp theo là gì. Khi risk được chấp nhận có điều kiện, runtime phải tiếp tục giám sát và thu hồi quyết định nếu context thay đổi. **Tự động hóa để kiểm tra và enforce; con người có thẩm quyền để chịu trách nhiệm về residual risk; audit để chứng minh cả hai đã làm đúng vai trò** là nền tảng của một quy trình supply-chain security đáng tin cậy.

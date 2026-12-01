@@ -1,599 +1,890 @@
 # Cung cấp hợp đồng chạy dịch vụ, tác vụ nền và công việc theo lịch
 
-Internal Developer Platform (IDP) cần cung cấp một cách nhất quán để lập trình viên đưa phần mềm từ repository đến môi trường thực thi. Một nhóm có thể xây dựng API phục vụ request liên tục, một nhóm khác chạy worker xử lý message, còn nhóm thứ ba có các batch job chạy theo lịch. Dù mô hình tải khác nhau, các nhóm đều cần biết cách khai báo workload, cấp tài nguyên, cấu hình danh tính, kết nối mạng, theo dõi trạng thái và xử lý khi có lỗi.
+## 1. Nền tảng thực thi là một sản phẩm nội bộ, không chỉ là một cụm máy chủ
 
-**Runtime platform** là tập hợp năng lực và môi trường được quản lý để chạy các workload đó. **Runtime contract** là hợp đồng mà nền tảng công bố cho developer: loại workload được hỗ trợ, trường cấu hình, mặc định, giới hạn, trạng thái vòng đời, hành vi khi triển khai và trách nhiệm vận hành. Hợp đồng tốt giúp nhóm phát triển tập trung vào logic ứng dụng, trong khi nền tảng đảm nhiệm các cơ chế thực thi dùng chung.
+Trong một **Internal Developer Platform (IDP)**, lập trình viên mong đợi có thể chọn một lộ trình chuẩn, tạo ứng dụng, xin tài nguyên và triển khai mà không phải tự học toàn bộ Kubernetes, CI/CD, IAM, mạng, quan sát và quy trình vận hành. Đội nền tảng không nên chỉ đưa ra một cluster rồi yêu cầu các đội tự giải quyết mọi khác biệt về cách chạy ứng dụng.
 
-Trong module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, runtime platform là phần nối giữa self-service interface, project template, service catalog và môi trường chạy ứng dụng. Nền tảng cần hỗ trợ ba hình thức chính: dịch vụ chạy liên tục, tác vụ nền và công việc theo lịch. Các hình thức này có đặc tính khác nhau, vì vậy hợp đồng cần thể hiện rõ những điểm khác biệt mà vẫn giữ được một cách khai báo và vận hành dễ hiểu.
+Một năng lực trọng tâm của IDP là **runtime platform**: cung cấp một **hợp đồng chạy (runtime contract)** rõ ràng giữa ứng dụng và nền tảng. Hợp đồng xác định ứng dụng phải tuân thủ những điều kiện nào để được vận hành và nền tảng bảo đảm cung cấp những khả năng nào trong phạm vi được công bố.
 
-## Runtime platform giải quyết công việc gì?
+Ví dụ, đội Checkout có ba thành phần:
 
-Sau khi developer tạo repository và pipeline, ứng dụng vẫn cần một nơi để chạy. Nếu mỗi nhóm tự chọn cách tạo máy ảo, cấu hình container, mở cổng mạng, gắn secret, thiết lập giám sát và xử lý restart, tổ chức sẽ có nhiều quy trình không đồng nhất. Điều đó làm tăng công sức vận hành, tạo ra cấu hình khó kiểm soát và khiến việc hỗ trợ trở nên tốn kém.
+- `orders-api`: nhận HTTP request và trả kết quả với độ trễ thấp.
+- `payment-events-worker`: tiêu thụ sự kiện từ hàng đợi, xử lý bất đồng bộ.
+- `daily-reconciliation`: chạy đối soát một lần theo lịch mỗi ngày.
 
-Runtime platform cung cấp các năng lực chung:
+Cả ba cần image đáng tin cậy, định danh service, log, secret, quota, cảnh báo và cách triển khai. Nhưng mô hình xử lý, health, retry, scaling và tiêu chí thành công **khác nhau đáng kể**. Một hợp đồng “container có cổng 8080” không đủ diễn đạt cho worker hoặc scheduled job.
 
-- Nhận khai báo workload và xác thực cấu hình.
-- Chọn môi trường thực thi phù hợp với loại workload.
-- Cấp compute, memory, network và storage theo policy.
-- Cung cấp danh tính workload và cách truy cập secrets.
-- Quản lý rollout, restart, scale và vòng đời tài nguyên.
-- Kết nối log, metrics, traces, health checks và cảnh báo.
-- Công bố trạng thái để portal, API và service catalog hiển thị.
-- Áp dụng guardrails về bảo mật, quota, chi phí và vận hành.
+**Ý tưởng chính:** developer mô tả **ý định chạy workload**; nền tảng chuyển ý định đó thành tài nguyên phù hợp, thực thi guardrails và trả thông tin vận hành có thể kiểm chứng. Hợp đồng cần rõ những gì được chuẩn hóa, những gì ứng dụng sở hữu và trường hợp nào phải có ngoại lệ.
 
-Runtime platform không nhất thiết là một sản phẩm đơn lẻ. Nó có thể bao gồm Kubernetes, máy ảo, container service, serverless, scheduler, ingress, service mesh, secret manager và hệ thống quan sát. Developer nên tương tác qua một hợp đồng ổn định của IDP; các adapter và controller chuyển hợp đồng đó thành cấu hình cụ thể cho từng môi trường đích.
+### Sau bài học, bạn có thể
 
-## Phân biệt control plane của IDP và runtime plane
+1. Phân biệt online service, background worker và scheduled job theo hành vi thực thi.
+2. Thiết kế hợp đồng khai báo chung cùng các trường riêng cho từng loại workload.
+3. Xác định startup, health, shutdown, retry, concurrency, idempotency và deadline chính xác.
+4. Nối runtime contract với service catalog, project template, self-service API, policy và quan sát.
+5. Thiết kế luồng tạo/triển khai và xác minh trạng thái thực tế trong các môi trường.
+6. Đánh giá tính an toàn, chi phí, độ tin cậy và trải nghiệm developer qua tiêu chí nghiệm thu.
 
-Control plane của IDP tiếp nhận ý định và điều phối năng lực nền tảng. Runtime plane cung cấp nơi workload thực sự chạy. Hai phần phối hợp qua API, controller, workflow và tín hiệu quan sát.
+## 2. Ba kiểu workload, ba ngữ nghĩa vận hành
 
-| Thành phần | Trách nhiệm chính |
-|---|---|
-| Developer portal và CLI | Khám phá runtime profile, khai báo workload và xem trạng thái |
-| Self-service API | Tiếp nhận yêu cầu, xác thực caller và tạo operation |
-| Service catalog | Lưu owner, loại workload, môi trường, repository và liên kết vận hành |
-| Policy engine | Kiểm tra quyền, quota, loại tài nguyên và điều kiện triển khai |
-| Runtime controller hoặc adapter | Chuyển khai báo của IDP thành tài nguyên trên môi trường đích |
-| Scheduler/orchestrator | Chọn nơi chạy và điều phối workload |
-| Runtime infrastructure | Chạy process, container, job và cung cấp network/storage |
-| Observability platform | Thu thập tín hiệu và trả trạng thái về portal |
+| Thuộc tính | Online service | Background worker | Scheduled job |
+| --- | --- | --- | --- |
+| Trigger | Request HTTP/gRPC hoặc kết nối trực tiếp | Message/event/task trong queue/stream | Lịch, sự kiện thời gian hoặc lệnh kích hoạt |
+| Hành vi | Thường chạy liên tục, phục vụ request | Poll/subscribe, xử lý nhiều nhiệm vụ | Tạo một lần chạy có điểm bắt đầu/kết thúc |
+| Đầu vào | Request với timeout, identity, schema | Message với ID, payload và metadata | Thời điểm lịch, cửa sổ dữ liệu, tham số lần chạy |
+| Thành công | Request xử lý đúng theo hợp đồng | Message được xử lý và ack đúng semantics | Run hoàn tất trước deadline với kết quả có thể đối chiếu |
+| Failure | Error response, timeout, crash | Retry, requeue, dead-letter, poison message | Retry có giới hạn, job failed, lịch chạy kế tiếp |
+| Health | Readiness/liveness, latency/error | Liveness, kết nối broker, backlog/lag và tiến độ | Trạng thái run gần nhất, duration, missed deadlines |
+| Scaling | Theo CPU, traffic hoặc metric phù hợp | Theo queue depth, lag, throughput, giới hạn downstream | Theo số lần chạy song song và quota |
+| Dừng | Ngừng nhận request, drain, shutdown | Ngừng nhận message, hoàn tất hoặc bàn giao in-flight | Cho run hoàn tất, hủy/timeout theo policy |
+| Vấn đề đặc thù | Traffic routing, rollout, backpressure | Delivery semantics, idempotency, DLQ | Timezone/DST, trùng lịch, missed runs |
 
-Một yêu cầu tạo service có thể được tiếp nhận bởi control plane và xử lý bất đồng bộ. Runtime controller tạo tài nguyên, scheduler đặt workload vào node hoặc môi trường phù hợp, sau đó health checks và telemetry cho biết workload đã sẵn sàng hay chưa.
+Cả ba là các **lớp ứng dụng được IDP hỗ trợ**, không phải ba loại tài nguyên Kubernetes cố định. Nền tảng có thể dùng Kubernetes Deployment/Job/CronJob, serverless, queue consumer service hay hệ thống scheduler được quản lý. **Hợp đồng cần ổn định với developer** trong khi cơ chế triển khai có thể thay đổi có kiểm soát.
 
-Không nên để portal trực tiếp gọi từng API hạ tầng với credential quản trị. Quyền và policy cần được thực thi tại ranh giới API và controller. Nhờ đó, portal, CLI và pipeline cùng sử dụng một hợp đồng và cùng chịu các quy tắc.
+### Không nhầm phương thức chạy với ngôn ngữ lập trình
 
-## Ba loại workload cần được hỗ trợ
+Một chương trình Node.js có thể chạy như API, worker hoặc job. Loại workload được xác định bởi **hành vi và giao ước thực thi**, không phải framework hay tên thư mục. Cùng một repository thậm chí có thể có nhiều workload với identity, resource profile và deployment lifecycle riêng.
 
-### Dịch vụ chạy liên tục
+## 3. Runtime contract gồm những tầng nào?
 
-Long-running service là workload tồn tại để xử lý request hoặc kết nối trong thời gian dài. Ví dụ gồm HTTP API, frontend backend, gRPC service và các thành phần phục vụ giao tiếp nội bộ.
+Một runtime contract hữu ích không chỉ là sơ đồ cấu trúc YAML. Nó gồm tối thiểu bốn tầng:
 
-Đặc điểm thường gặp:
+1. **Declarative interface:** developer khai báo loại workload, artifact, cổng, nguồn event, lịch chạy và giới hạn tài nguyên thông qua template, manifest hoặc API.
+2. **Behavioral obligations:** ứng dụng phải khởi động, phục vụ probe, xử lý tín hiệu dừng, ack message, thoát bằng exit code hoặc phát telemetry theo kiểu workload.
+3. **Platform guarantees:** nền tảng cung cấp identity, runtime được hỗ trợ, tài nguyên theo quota, logging/monitoring, networking, rollout, policy và phương thức xem trạng thái.
+4. **Operational boundaries:** ai chịu trách nhiệm khi lỗi, phạm vi SLO, hỗ trợ, version compatibility, deprecation và ngoại lệ.
 
-- Có một hoặc nhiều replica chạy liên tục.
-- Có cổng hoặc endpoint để nhận traffic.
-- Cần readiness và liveness checks phù hợp.
-- Có thể scale theo CPU, memory, request rate hoặc concurrency.
-- Cần chiến lược rollout để cập nhật phiên bản mà không gây gián đoạn ngoài mục tiêu.
-- Cần xử lý graceful shutdown để hoàn tất request đang chạy.
-- Thường cần network identity, TLS và service discovery.
+### Phân biệt ý định, kết quả mong muốn và quan sát thực
 
-Runtime contract nên cho phép developer khai báo image, port, resource profile, replica/scaling, health checks và exposure policy. Nền tảng có thể cung cấp mặc định an toàn cho ingress, TLS, logging và metrics.
+| Lớp | Ví dụ cho `orders-api` | Nguồn dữ liệu |
+| --- | --- | --- |
+| **Intent** | “Chạy HTTP API, port 8080, profile small, private ingress” | Manifest/runtime contract do đội ứng dụng khai báo |
+| **Desired state** | Replica 2, image digest D2, route đã kiểm soát | GitOps hoặc control plane của nền tảng |
+| **Observed state** | 2/2 ready, route nhận traffic, image D2 đã deploy | Kubernetes/provider, health và telemetry |
+| **Service outcome** | Request thành công, độ trễ nằm trong SLO | Metrics, traces và phép kiểm thử |
 
-### Tác vụ nền
+Manifest đúng schema **không chứng minh** workload đã chạy. Container ở trạng thái `Running` cũng **chưa chứng minh** request nghiệp vụ thành công. Khi hiển thị “Ready” trong portal, nền tảng phải công bố điều kiện nào đã được kiểm tra.
 
-Background worker xử lý công việc không diễn ra trực tiếp trong request của người dùng cuối. Worker thường lấy message từ queue, đọc dữ liệu từ storage hoặc xử lý tác vụ được giao bởi một workflow.
+### Hợp đồng nên có phần chung và phần chuyên biệt
 
-Đặc điểm thường gặp:
+Phần chung gồm `serviceRef`, `ownerRef`, artifact image đã duyệt, environment, identity, cấu hình/secret references, resource profile, telemetry và rollout policy. Phần chuyên biệt gồm `http` cho online service, `queue` cho worker hoặc `schedule` cho job.
 
-- Có thể chạy liên tục để tiêu thụ message hoặc chỉ khởi chạy khi có việc.
-- Throughput phụ thuộc số worker, concurrency và tốc độ của dependency.
-- Cần xử lý message trùng, redelivery, retry và dead-letter.
-- Cần backpressure để không nhận việc nhanh hơn khả năng xử lý.
-- Cần shutdown có kiểm soát để không mất message đang xử lý.
-- Autoscaling có thể dựa trên queue depth, consumer lag hoặc số tác vụ đang chờ.
+Không nên bắt developer nhập hàng trăm tham số Kubernetes ở form tạo dự án. Phần lớn cấu hình phải có **mặc định an toàn** và một số extension point được kiểm soát; các quyết định nhạy cảm phải do policy engine áp dụng.
 
-Runtime contract cần mô tả queue binding, concurrency, số worker tối thiểu/tối đa, thời gian xử lý tối đa, tín hiệu readiness và hành vi khi dừng. Các thông tin nhạy cảm để kết nối broker nên được cung cấp qua workload identity hoặc secret reference.
+## 4. Thiết kế hợp đồng khai báo bằng cấu trúc phân loại workload
 
-### Công việc theo lịch
+Dưới đây là ví dụ **schema nội bộ do một tổ chức tự định nghĩa**, không phải YAML có sẵn của Backstage, Kubernetes hay một sản phẩm cụ thể. Nó minh họa cách nhận một hợp đồng thống nhất và có trường riêng theo workload.
 
-Scheduled job hoặc cron job chạy tại những thời điểm hoặc chu kỳ được xác định. Ví dụ: tổng hợp báo cáo mỗi đêm, xóa dữ liệu hết hạn, đồng bộ catalog hoặc chạy batch đối soát.
-
-Đặc điểm thường gặp:
-
-- Có lịch chạy, múi giờ và chính sách khi bỏ lỡ một lần chạy.
-- Mỗi lần chạy có thể tạo một execution riêng.
-- Cần giới hạn concurrency để tránh hai lần chạy cùng tác động dữ liệu.
-- Cần timeout, retry và deadline cho từng execution.
-- Cần lưu lịch sử, kết quả, log và lý do thất bại.
-- Cần idempotency vì một lần chạy có thể được retry hoặc chạy bù.
-
-Runtime contract nên quy định cú pháp lịch, timezone, concurrency policy, starting deadline, retention của execution history và quyền được dùng. Mặc định cần tránh tạo nhiều execution đồng thời ngoài ý muốn.
-
-### So sánh ba hình thức
-
-| Tiêu chí | Service | Background worker | Scheduled job |
-|---|---|---|---|
-| Mục đích | Phục vụ request liên tục | Xử lý công việc được giao | Chạy tác vụ theo lịch hoặc batch |
-| Vòng đời | Dài hạn | Dài hạn hoặc theo nhu cầu | Mỗi lần chạy có vòng đời riêng |
-| Điểm vào | HTTP, gRPC, TCP hoặc event | Queue, stream hoặc task source | Scheduler/time trigger |
-| Scale | Traffic, CPU, memory, concurrency | Queue lag, throughput, concurrency | Số execution và lịch chạy |
-| Health | Readiness, liveness, startup | Khả năng nhận và xử lý công việc | Trạng thái execution và kết quả |
-| Shutdown | Ngừng nhận traffic, drain request | Dừng nhận message, hoàn tất hoặc trả lại message | Hoàn tất, timeout hoặc hủy theo policy |
-| Trạng thái cần theo dõi | Replica, rollout, endpoint | Consumer lag, retry, DLQ | Schedule, execution, lần chạy bỏ lỡ |
-| Rủi ro đặc thù | Gián đoạn traffic, overload | Xử lý trùng hoặc mất message | Chạy chồng, chạy bù gây tải hoặc side effect trùng |
-
-Ba loại workload có thể cùng chạy dưới dạng container, nhưng ngữ nghĩa vận hành khác nhau. Chỉ đổi tên một service thành worker không đủ để nền tảng hiểu cách health check, scale hoặc shutdown đúng.
-
-## Runtime contract cần mô tả điều gì?
-
-Một hợp đồng runtime nên có các phần ổn định, được version hóa và có tài liệu. Hợp đồng không nên phơi bày mọi chi tiết của nhà cung cấp hạ tầng; nó nên mô tả khả năng và hành vi mà developer có thể dựa vào.
-
-| Nhóm hợp đồng | Thông tin cần khai báo hoặc cam kết |
-|---|---|
-| Identity | Tên workload, owner, service ID, môi trường và nhóm chịu trách nhiệm |
-| Workload kind | Service, worker hoặc scheduled job |
-| Artifact | Image, digest, entrypoint và phiên bản ứng dụng |
-| Compute | CPU, memory, ephemeral storage và profile |
-| Lifecycle | Replicas, restart policy, rollout và shutdown |
-| Network | Port, exposure, service discovery, ingress và egress |
-| Configuration | Environment variables, config references và secret references |
-| Identity/security | Workload identity, permissions, isolation và policy |
-| Health | Startup, readiness, liveness và completion criteria |
-| Scaling | Min/max replicas, target metrics và concurrency |
-| Scheduling | Lịch, timezone, concurrency policy và deadline cho job |
-| Observability | Log, metrics, traces, dashboards và alert ownership |
-| Status | Desired state, observed state, conditions và operation reference |
-| Cost/quota | Resource limits, budget, retention và giới hạn sử dụng |
-
-Hợp đồng cần phân biệt trường do developer quản lý với trường do platform controller quản lý. Ví dụ, developer có thể chọn resource profile và số replica trong giới hạn, nhưng không nên tự ghi trạng thái Ready hoặc thay đổi trường audit do controller tạo ra.
-
-### Một manifest minh họa
+### 4.1. Online service
 
 ~~~yaml
-apiVersion: platform.example/v1
-kind: Workload
+# runtime-service.yaml - ví dụ hợp đồng của IDP
+apiVersion: idp.example/v1
+kind: RuntimeWorkload
 metadata:
   name: orders-api
-  owner: team-commerce
-  environment: development
+  ownerRef: group:default/team-checkout
 spec:
-  type: service
+  workloadType: onlineService
+  environment: dev
   artifact:
-    image: registry.example.internal/team-commerce/orders-api
-    digest: sha256:0123456789abcdef
-  runtime:
-    profile: web-standard
+    image: registry.example.internal/checkout/orders-api
+    digest: "sha256:<digest-da-kiem-chung>"
+  execution:
+    runtimeProfile: small
     replicas:
       min: 2
-      max: 5
-    resources:
-      cpu: "500m"
-      memory: "512Mi"
+      max: 6
+  identity:
+    serviceAccountRef: orders-api-dev
   network:
-    port: 8080
     exposure: internal
-  health:
-    startupPath: /health/startup
-    readinessPath: /health/ready
-    livenessPath: /health/live
+    http:
+      port: 8080
+      readinessPath: /readyz
+      livenessPath: /healthz
   observability:
-    logs: enabled
-    metrics: enabled
-    traces: enabled
+    serviceName: orders-api
+    profile: standard-http
 ~~~
 
-Đây là manifest khái niệm, không phải schema chuẩn của một nền tảng cụ thể. Trong triển khai thực tế, cần định nghĩa schema, default, validation, enum, đơn vị đo và chính sách tương thích. Digest phải được xác minh từ artifact thực tế; ví dụ trên chỉ minh họa trường dữ liệu.
+Các tên domain, image và digest là **placeholder minh họa**. Một hệ thống thực cần resolve digest từ artifact đã kiểm định, kiểm tra quota và mapping tới profile được duyệt, thay vì tin mọi field trong manifest. Nếu ứng dụng chạy trong Kubernetes, các probe phải trỏ đúng cổng và hành vi mà ứng dụng cung cấp.
 
-Một workload worker có thể dùng cùng API nhưng khai báo type là worker và queue binding thay cho network exposure. Scheduled job có thể dùng kind hoặc type riêng cùng schedule, timezone và concurrency policy. Không nên ép mọi loại workload vào một tập trường mơ hồ mà mỗi client tự diễn giải khác nhau.
+### 4.2. Background worker
 
-## Runtime profile và mặc định có kiểm soát
+~~~yaml
+apiVersion: idp.example/v1
+kind: RuntimeWorkload
+metadata:
+  name: payment-events-worker
+  ownerRef: group:default/team-checkout
+spec:
+  workloadType: backgroundWorker
+  environment: dev
+  artifact:
+    image: registry.example.internal/checkout/payment-worker
+    digest: "sha256:<digest-da-kiem-chung>"
+  execution:
+    runtimeProfile: small
+    scaling:
+      metric: queueBacklog
+      minReplicas: 1
+      maxReplicas: 8
+      targetMessagesPerReplica: 20
+  queue:
+    bindingRef: checkout-payment-events-dev
+    deliveryAssumption: at-least-once
+    processingTimeoutSeconds: 120
+    maxAttempts: 5
+    deadLetterBindingRef: checkout-payment-events-dlq-dev
+  identity:
+    serviceAccountRef: payment-worker-dev
+  observability:
+    serviceName: payment-events-worker
+    profile: standard-worker
+~~~
 
-Developer không nên phải chọn mọi tham số hạ tầng cho mỗi workload. Runtime profile cung cấp cấu hình đã được platform team kiểm chứng cho một nhóm nhu cầu phổ biến.
+Trong ví dụ này, `bindingRef` chỉ trỏ một binding đã được cấp và kiểm tra quyền ở provisioning API. Nền tảng phải định nghĩa semantics của broker thực sự. Trường `deliveryAssumption` là mô tả hợp đồng xử lý của ứng dụng, **không thể tự biến broker thành bảo đảm at-least-once** nếu triển khai và cấu hình không phù hợp.
 
-Ví dụ:
+### 4.3. Scheduled job
 
-| Profile | Phù hợp với | Mặc định có thể bao gồm |
-|---|---|---|
-| web-standard | API nội bộ có tải vừa | Resource request/limit, readiness, ingress nội bộ, log và metrics |
-| web-high-availability | Service quan trọng | Nhiều replica, spread policy, disruption budget và autoscaling |
-| worker-standard | Worker tiêu thụ queue | Concurrency, graceful shutdown, retry signal và scale theo queue lag |
-| batch-standard | Job xử lý dữ liệu theo đợt | Giới hạn runtime, resource profile, retry và execution history |
-| scheduled-standard | Công việc định kỳ | Timezone, concurrency policy, deadline và alert khi bỏ lỡ lịch |
+~~~yaml
+apiVersion: idp.example/v1
+kind: RuntimeWorkload
+metadata:
+  name: daily-reconciliation
+  ownerRef: group:default/team-finance
+spec:
+  workloadType: scheduledJob
+  environment: dev
+  artifact:
+    image: registry.example.internal/finance/reconciliation
+    digest: "sha256:<digest-da-kiem-chung>"
+  execution:
+    runtimeProfile: batch-small
+    timeoutSeconds: 1800
+    retryLimit: 2
+  schedule:
+    cron: "0 2 * * *"
+    timeZone: Etc/UTC
+    concurrency: Forbid
+    missedStartPolicy: skip-after-deadline
+    startDeadlineSeconds: 600
+  observability:
+    serviceName: daily-reconciliation
+    profile: standard-batch
+~~~
 
-Profile cần có owner, phiên bản, phạm vi hỗ trợ và ngày xem xét. Nếu profile thay đổi, phải xác định thay đổi áp dụng cho workload mới hay cả workload đang chạy. Không nên âm thầm đổi cấu hình của một service production chỉ vì template hoặc profile mặc định được cập nhật.
+Một trường như `missedStartPolicy` ở đây là phần **hợp đồng IDP tự định nghĩa**. Nếu backend triển khai bằng Kubernetes CronJob, phải map sang các khả năng được controller hỗ trợ và công bố giới hạn thực tế; đừng giả định mọi provider đều hỗ trợ cùng chính sách.
 
-Mặc định tốt cần giảm lựa chọn không cần thiết nhưng vẫn giải thích các quyết định quan trọng. Developer cần biết profile có giới hạn gì, loại tải nào phù hợp và khi nào cần yêu cầu ngoại lệ.
+### Kiểm tra schema phân biệt theo loại
 
-## Vòng đời workload từ khai báo đến vận hành
+| `workloadType` | Trường bắt buộc | Trường không nên chấp nhận |
+| --- | --- | --- |
+| `onlineService` | `network.http.port`, probe contract và rollout strategy | `schedule.cron`, DLQ-only settings |
+| `backgroundWorker` | `queue.bindingRef`, completion/ack semantics, retry policy | HTTP public ingress mặc định, cron |
+| `scheduledJob` | `schedule.cron` hoặc cơ chế trigger hợp lệ, timeout, concurrency | Ingress phục vụ request liên tục, queue consumer autoscale |
+| Tất cả | Owner, artifact, identity, resource profile, môi trường, telemetry | Quyền tùy ý vượt policy hoặc giá trị không thuộc schema |
 
-Runtime platform thường dùng mô hình khai báo: developer mô tả trạng thái mong muốn; control plane và controller tạo hoặc điều chỉnh tài nguyên để đạt trạng thái đó.
+API cần **từ chối các tổ hợp mâu thuẫn** thay vì lặng lẽ bỏ qua trường. Version schema và compatibility phải được công bố, vì khi triển khai IDP sang engine khác các giới hạn có thể thay đổi.
 
-Một vòng đời điển hình:
+## 5. Online service: hợp đồng phục vụ request và vòng đời tiến trình
 
-1. **Register:** developer chọn runtime profile và khai báo owner, môi trường, loại workload.
-2. **Validate:** API xác thực schema, quyền, quota, artifact và policy.
-3. **Resolve:** platform xác định môi trường đích, runtime class, network và capability cần thiết.
-4. **Provision:** controller cấp tài nguyên hoặc cấu hình phụ thuộc.
-5. **Deploy:** workload được tạo hoặc cập nhật từ artifact bất biến.
-6. **Observe:** health checks, scheduler và telemetry cung cấp trạng thái thực tế.
-7. **Operate:** nền tảng quản lý restart, scale, rollout, alert và thay đổi cấu hình.
-8. **Retire:** workload được dừng, traffic được ngắt, tài nguyên được thu hồi và metadata được lưu theo policy.
+Đối với HTTP/gRPC service, platform thường bảo đảm một endpoint triển khai có thể được route theo policy và quan sát được trạng thái. Ứng dụng phải có hành vi rõ về startup, health, timeout và graceful termination.
 
-Sơ đồ khái niệm:
+### 5.1. Startup, readiness và liveness
+
+- **Startup:** tiến trình nạp cấu hình, xác thực yêu cầu tối thiểu, khởi tạo listener và hoàn tất công việc khởi động. Startup probe có thể bảo vệ giai đoạn khởi động chậm trong engine hỗ trợ.
+- **Readiness:** cho biết instance hiện **có thể nhận request mới** hay chưa. Khi draining hoặc chưa sẵn sàng, nên báo không ready để route/load balancer ngừng gửi traffic mới theo cơ chế của nền tảng.
+- **Liveness:** cho biết tiến trình đang ở trạng thái cần restart để phục hồi. Không nên biến liveness thành phép gọi trực tiếp một database chập chờn rồi gây restart hàng loạt khi dependency outage.
+- **Business health:** metrics và synthetic/contract tests xác minh request quan trọng hoạt động, khác với việc một probe trả HTTP 200.
+
+Ví dụ với Kubernetes, các probe có cấu hình và semantics khác nhau. Hợp đồng IDP nên mô tả **đường dẫn hoặc phép kiểm tra được ứng dụng cung cấp** và **mục tiêu** của từng probe, thay vì chỉ yêu cầu mọi dịch vụ có file YAML.
+
+### 5.2. Nhận và xử lý tín hiệu dừng
+
+Một quy trình dừng an toàn thường gồm:
+
+1. Instance nhận tín hiệu chuẩn bị ngừng (`SIGTERM` hoặc sự kiện tương đương).
+2. Ứng dụng chuyển readiness sang không sẵn sàng và ngừng nhận yêu cầu mới.
+3. Các request đang xử lý được hoàn tất hoặc kết thúc theo deadline đã công bố.
+4. Ứng dụng flush telemetry và đóng kết nối trong thời gian cho phép.
+5. Tiến trình thoát; nếu quá thời hạn, runtime có thể buộc dừng.
+
+**Không phải mọi load balancer đều ngừng gửi traffic ngay khi readiness đổi.** Cần phối hợp lifecycle hooks, connection draining, idle timeout và thời gian grace phù hợp provider; kiểm thử bằng traffic thực thay vì chỉ lý thuyết.
+
+### 5.3. Một ví dụ Deployment trên Kubernetes
+
+~~~yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+  labels:
+    app.kubernetes.io/name: orders-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orders-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: orders-api
+    spec:
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: api
+          image: registry.example.internal/checkout/orders-api@sha256:REPLACE_WITH_REAL_DIGEST
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+~~~
+
+Đây là **đoạn minh họa**, chưa phải manifest production hoàn chỉnh. Cần thay digest thật; cấu hình filesystem, user của image, CPU limits, Service/Ingress, NetworkPolicy, service account, security profile và các giá trị probe phải theo policy cụ thể. `runAsNonRoot` chỉ hoạt động nếu image tương thích; `allowPrivilegeEscalation: false` không tự giải quyết mọi yêu cầu bảo mật.
+
+### 5.4. Những trường hợp biên
+
+- Service giữ WebSocket/stream lâu cần shutdown và routing phù hợp; thời gian grace ngắn có thể cắt kết nối.
+- API thực hiện thao tác ghi cần idempotency hoặc transaction hợp lệ khi client retry sau timeout.
+- Service có dependency chậm trong startup cần tránh loop restart liên tục.
+- Ingress public cần xác thực, TLS, rate limit, WAF hoặc guardrail mạng theo mức dữ liệu, không tự cho public chỉ vì application có HTTP port.
+
+## 6. Background worker: hợp đồng xử lý tác vụ bất đồng bộ
+
+Worker thường **không nhận traffic HTTP như online service**. Nó nhận nhiệm vụ từ queue/stream, xử lý side effect rồi xác nhận kết quả với broker. Runtime contract phải quy định cách xử lý bản tin bị lặp, lỗi tạm thời, lỗi không thể phục hồi và shutdown.
+
+### 6.1. Delivery semantics và trách nhiệm của ứng dụng
+
+Phần lớn luồng tiêu thụ bất đồng bộ cần chuẩn bị cho **message bị giao lại**. Ví dụ worker ghi kết quả vào database nhưng bị crash trước khi xác nhận message; broker có thể gửi lại message đó. Nếu handler tăng số dư hoặc gửi email lần nữa mà không kiểm tra idempotency, nghiệp vụ bị lặp.
+
+Nên thiết kế với giả định **at-least-once hoặc semantics thực tế đã được broker công bố**, xác nhận message sau khi commit side effect và dùng idempotency key cho thao tác nghiệp vụ. Không được hứa “exactly once” end-to-end chỉ vì broker có transaction hoặc idempotent producer: hiệu lực đối với database, API downstream và email vẫn phải được chứng minh.
+
+~~~mermaid
+sequenceDiagram
+    participant Q as Queue/Broker
+    participant W as Worker
+    participant DB as Business Store
+    Q->>W: Message (messageId, businessKey)
+    W->>DB: Kiểm tra idempotency / xử lý trong transaction
+    DB-->>W: Committed hoặc already processed
+    W->>Q: Ack sau khi xác nhận commit
+    Note over W,Q: Crash trước Ack có thể dẫn tới redelivery
+~~~
+
+### 6.2. Retry và dead-letter policy
+
+| Tình huống | Hành vi mong đợi |
+| --- | --- |
+| Lỗi mạng tạm thời | Retry với backoff/jitter trong số lần được phép |
+| Dependency quá tải | Giảm concurrency/backpressure; không flood retry |
+| Message sai schema vĩnh viễn | Quarantine hoặc DLQ với reason code có kiểm soát |
+| Side effect đã commit, Ack thất bại | Redelivery không tạo tác dụng nghiệp vụ trùng |
+| Worker crash giữa nhiệm vụ | Broker lease/visibility timeout hoặc recovery semantics xử lý lại |
+| Message vượt hạn xử lý | Timeout, retry hoặc đưa tới luồng điều tra theo policy |
+| Queue trống lâu | Worker không bị coi là unhealthy chỉ vì không có message |
+
+DLQ không phải thùng rác có thể bỏ qua. Cần owner, alert, retention, cách xem nội dung có phân quyền và quy trình **replay có kiểm soát**. Replay không được gây side effect trùng hoặc bỏ qua rule bảo mật.
+
+### 6.3. Pseudocode xử lý idempotent
+
+~~~typescript
+// Ví dụ minh họa; interface queue và kho lưu phụ thuộc triển khai.
+async function processMessage(message: PaymentMessage) {
+  const key = message.businessEventId;
+
+  // Thao tác lưu trạng thái nghiệp vụ phải có bảo vệ uniqueness/transaction.
+  const result = await businessStore.applyOnce(key, async (tx) => {
+    return tx.recordPaymentEvent(message.payload);
+  });
+
+  if (!result.committed && !result.alreadyApplied) {
+    throw new Error("Uncertain business transaction outcome");
+  }
+}
+
+async function onDelivery(delivery: QueueDelivery) {
+  try {
+    await processMessage(delivery.message);
+    await delivery.ack();
+  } catch (error) {
+    await delivery.retryOrDeadLetter(error); // Policy hữu hạn ở broker/worker
+  }
+}
+~~~
+
+Đây là **pseudocode**, không phải API cụ thể của Kafka, RabbitMQ, SQS hay thư viện nào. `applyOnce` phải thật sự áp dụng uniqueness/transaction ở nơi có side effect; cách `ack`, visibility timeout và chuyển DLQ thay đổi theo broker. Với side effect ở nhiều hệ thống, cân nhắc transactional outbox, workflow state và reconciliation thay cho một transaction tưởng tượng bao trùm tất cả.
+
+### 6.4. Worker shutdown và scaling
+
+Khi scale down hoặc deploy version mới, worker nên:
+
+1. Ngừng lấy message mới, tạm dừng consumer/polling phù hợp broker.
+2. Cho nhiệm vụ đang chạy hoàn thành trong grace period hoặc hủy theo điểm checkpoint an toàn.
+3. Ack/nack/requeue đúng hợp đồng; cập nhật lease nếu xử lý lâu và broker cho phép.
+4. Flush log/telemetry, đóng kết nối và thoát.
+5. Khi khởi động lại, xử lý message được giao lại một cách idempotent.
+
+Autoscaling dựa trên queue depth có thể giảm backlog, nhưng không được tăng concurrency vô hạn nếu database/downstream chỉ chịu được mức nhỏ. Một vài broker còn yêu cầu partition assignment, rebalance hoặc giới hạn consumer group. Platform cần hỗ trợ extension point theo nguồn queue và chính sách riêng của đội ứng dụng.
+
+## 7. Scheduled job: hợp đồng thời gian, kết thúc và chạy lặp an toàn
+
+**Scheduled job** khác online service vì mỗi run có điểm bắt đầu/kết thúc, trạng thái thành công/thất bại và thời điểm kỳ vọng. Khác worker, nó không nhất thiết chờ message; scheduler kích hoạt một instance công việc theo lịch đã công bố.
+
+### 7.1. Hợp đồng lịch chạy phải rõ hơn biểu thức cron
+
+Ít nhất cần xác định:
+
+- **Schedule expression** và **múi giờ** được hiểu theo provider thực tế.
+- **Deadline bắt đầu:** nếu scheduler bị gián đoạn, một run trễ bao lâu còn có ý nghĩa?
+- **Concurrency policy:** cho phép các run gối nhau, bỏ run mới hay thay run cũ.
+- **Timeout/deadline của run:** công việc tối đa được chạy bao lâu?
+- **Retry limit/backoff:** lỗi transient được thử lại thế nào; retry có tạo side effect lặp?
+- **Idempotency/run key:** một logical period như ngày đối soát có thể bị trigger hai lần.
+- **History/retention:** logs, result, output artifact và job objects được giữ bao lâu?
+- **Manual trigger/backfill:** ai được chạy lại ngày cũ và giới hạn tác động?
+
+Các từ “mỗi ngày lúc 02:00” chưa đủ để phân biệt ngày ở UTC, giờ địa phương và tình huống đổi giờ mùa hè (**DST**). Khi cần nhất quán tuyệt đối về bucket dữ liệu, chọn múi giờ và period key tường minh, có quy tắc xử lý giờ bị lặp hoặc bị bỏ.
+
+### 7.2. Ví dụ Kubernetes CronJob
+
+~~~yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: daily-reconciliation
+spec:
+  schedule: "0 2 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: reconcile
+              image: registry.example.internal/finance/reconcile@sha256:REPLACE_WITH_REAL_DIGEST
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+~~~
+
+Đoạn YAML minh họa **các trường Kubernetes phổ biến khi phiên bản cụm hỗ trợ**; cần kiểm tra version/controller, image digest, identity, network và quota thực tế. Với `concurrencyPolicy: Forbid`, một lần chạy theo lịch có thể bị **bỏ qua** khi run trước vẫn còn hoạt động; điều này khác với xếp hàng mọi run đến khi được chạy. `Replace` có thể làm gián đoạn run trước; `Allow` có thể chạy chồng nhau. Không chính sách nào tự cung cấp exactly-once business processing.
+
+### 7.3. Thiết kế idempotency theo kỳ nghiệp vụ
+
+Nếu đối soát doanh thu ngày 2026-12-01, job nên dùng business key như `reconciliation:2026-12-01` và một bản ghi trạng thái duy nhất cho logical run. Khi scheduler trigger lặp hoặc người vận hành backfill, workflow kiểm tra run đã hoàn tất, đang chạy hay có thể replay. Cần phân biệt:
+
+- **Scheduled time:** thời điểm lẽ ra phải khởi động.
+- **Actual start time:** thời điểm execution thật bắt đầu.
+- **Business period:** khoảng dữ liệu cần xử lý, có thể khác cả hai thời điểm trên.
+
+Dùng `now()` để suy ngày nghiệp vụ ở từng retry có thể khiến cùng một run xử lý hai ngày khác nhau qua mốc nửa đêm. Nên truyền/ghi **period key bất biến** khi tạo run, có timezone rõ.
+
+### 7.4. “Chạy thành công” không chỉ là exit code 0
+
+Một job có thể exit 0 dù chỉ xử lý một phần dữ liệu hoặc không xuất output theo hợp đồng. Đội ứng dụng cần xác định invariant nghiệp vụ, số record mong đợi, checksum hoặc watermark và cách báo cáo hoàn tất. Nền tảng nên ghi `runId`, start/end, exit status, retry count, deadline và kết quả nghiệp vụ có thể quan sát, nhưng không tự nhận biết tính đúng đắn của đối soát nếu thiếu hợp đồng từ owner.
+
+## 8. Một mô hình lifecycle chung nhưng có tiêu chí cuối khác nhau
+
+Platform có thể cung cấp state model để dễ hiển thị trên portal; tuy nhiên cần phân biệt **trạng thái cấp phát**, **trạng thái rollout** và **trạng thái thực thi một nhiệm vụ**.
 
 ~~~mermaid
 flowchart TD
-    Dev["Developer / CI"]
-    Portal["Portal / Self-service API"]
-    Policy["Identity, validation, quota, policy"]
-    Controller["Runtime controller"]
-    Scheduler["Scheduler / orchestrator"]
-    Runtime["Runtime environment"]
-    Workload["Service, worker hoặc scheduled job"]
-    Observe["Health, logs, metrics, traces"]
-    Catalog["Service catalog và operation status"]
-
-    Dev --> Portal
-    Portal --> Policy
-    Policy --> Controller
-    Controller --> Scheduler
-    Scheduler --> Runtime
-    Runtime --> Workload
-    Workload --> Observe
-    Observe --> Catalog
-    Controller --> Catalog
+    A[Runtime request] --> B[Validate owner, quota, policy]
+    B --> C[Resolve image, config, identity]
+    C --> D[Reconcile desired resource]
+    D --> E{Kind?}
+    E -->|onlineService| F[Rollout + readiness + routing]
+    E -->|backgroundWorker| G[Consumer running + broker connectivity]
+    E -->|scheduledJob| H[Schedule registered + test run nếu yêu cầu]
+    F --> I[Observe service traffic SLI]
+    G --> J[Observe lag, retries, DLQ]
+    H --> K[Observe mỗi run, lateness, completion]
 ~~~
 
-Các thao tác cấp phát hoặc rollout có thể mất thời gian. API nên trả operation ID và cho phép truy vấn trạng thái. Khi resource đã được tạo, controller tiếp tục đối soát desired state với actual state trong suốt vòng đời.
+Nền tảng nên công bố các trạng thái như `ACCEPTED`, `VALIDATED`, `PROVISIONING`, `CONFIGURED`, `ACTIVE`, `DEGRADED`, `FAILED` theo **định nghĩa từng workload**. Ví dụ:
 
-## Compute, resource request và giới hạn
+- Online service có thể chỉ được coi `ACTIVE` khi endpoint/route và replicas đã vượt qua readiness theo contract.
+- Worker có thể `ACTIVE` khi consumer đã khởi động đúng binding, nhưng điều đó không chứng minh message nghiệp vụ xử lý thành công; cần SLI riêng.
+- Scheduled job có thể `SCHEDULED` khi lịch đã đăng ký, trong khi run đầu tiên chưa tới; không nên gắn “RUN_SUCCESS” giả.
 
-CPU và memory ảnh hưởng đến hiệu năng, chi phí và mức độ cô lập giữa workload. Runtime contract cần giải thích rõ developer đang khai báo nhu cầu tối thiểu, giới hạn tối đa hay một profile trừu tượng.
+Một scheduled job **không có pod chạy giữa hai lịch** là bình thường, khác với một Deployment API bị mất toàn bộ replicas. Vì vậy rule cảnh báo và trạng thái không được áp dụng chung một cách máy móc.
 
-Với container runtime, resource request thường giúp scheduler quyết định workload có thể đặt ở đâu; resource limit giới hạn mức sử dụng được phép theo cơ chế của runtime. Ý nghĩa chi tiết có thể khác theo nền tảng và loại tài nguyên.
+## 9. Tài nguyên, placement, isolation và autoscaling theo workload
 
-Một số nguyên tắc:
+Cung cấp runtime có trách nhiệm nghĩa là nền tảng phải quản lý quota, placement và mức cô lập hợp lý; developer chỉ chọn một số **resource profile** đã được duyệt thay vì yêu cầu mọi khả năng cloud.
 
-- Dùng profile cho workload phổ biến và cho phép tùy chỉnh trong giới hạn.
-- Nêu rõ đơn vị CPU, memory và storage.
-- Kiểm tra request/limit trước khi schedule.
-- Đặt quota theo team, namespace, môi trường hoặc loại tài nguyên.
-- Theo dõi throttling, memory pressure, OOM kill và saturation.
-- Tránh đặt limit quá thấp khiến ứng dụng thường xuyên bị throttling hoặc restart.
-- Tránh request quá cao làm giảm khả năng schedule và lãng phí capacity.
-- Cung cấp hướng dẫn thay đổi profile khi workload tăng tải.
+| Khía cạnh | Online service | Worker | Scheduled job |
+| --- | --- | --- | --- |
+| Requests/limits | Dựa vào load và latency | Dựa vào cost/task và throughput | Dựa vào peak memory, run duration |
+| Scale | Replicas/HPA dựa CPU/traffic/custom metrics | Queue depth/lag, max concurrency, downstream capacity | Parallelism, concurrency policy và job quota |
+| Availability | Nhiều replicas, zone/pod spread khi có SLO | Consumer group và khả năng phục hồi | Retry có hạn, lịch dự phòng/backfill |
+| Capacity guardrail | Traffic limit và scale max | Broker/downstream protection | Concurrent run cap, per-run deadline |
+| Placement | Region, topology, network | Gần broker/dữ liệu, network policy | Batch pool riêng hoặc ưu tiên thấp theo chính sách |
+| Chi phí | Idle capacity và autoscale | Polling/scale-to-zero phù hợp semantics | Thời lượng × tài nguyên mỗi run |
 
-Nền tảng có thể dùng autoscaling nhưng không nên coi autoscaling là cách khắc phục mọi vấn đề. Nếu dependency chậm, queue bị nghẽn hoặc database đã bão hòa, tăng replica có thể làm tải phía sau tăng thêm.
+### Resource profile là hợp đồng, không phải “một size cho mọi thứ”
 
-## Networking và service discovery
+Ví dụ `small` có thể map thành CPU/memory requests và limits mặc định, nhưng phải có **mức hợp lệ theo workload**, cảnh báo overcommit và khả năng yêu cầu ngoại lệ. Một `batch-small` có deadline dài khác với một API `small` yêu cầu latency thấp; chi phí/priority phải được quyết định theo chính sách.
 
-Runtime platform cần cung cấp cách để workload giao tiếp với nhau và với người dùng cuối. Contract nên mô tả exposure, port, service discovery, TLS, ingress và egress theo cách nhất quán.
+Với Kubernetes, **requests** chủ yếu ảnh hưởng scheduling và chia sẻ tài nguyên; **limits** giới hạn mức sử dụng theo cơ chế thực tế của CPU/memory. Không nên viết rằng setting CPU limit luôn cải thiện hiệu năng; một limit quá thấp có thể gây throttling và tăng latency.
 
-Các quyết định thường gặp:
+### Scale-to-zero không áp dụng giống nhau
 
-- Service nội bộ hay có thể truy cập từ bên ngoài.
-- Port và protocol mà ứng dụng lắng nghe.
-- Cách cấp DNS name hoặc service identity.
-- TLS được kết thúc ở ingress, proxy hay workload.
-- Network policy cho traffic vào và ra.
-- Egress đến API bên ngoài, registry hoặc hệ thống dữ liệu.
-- Cách giới hạn kết nối giữa các nhóm hoặc môi trường.
+Worker có thể scale-to-zero nếu queue scaler và broker integration bảo đảm không mất thông báo, nhưng có cold start/latency. Online service có thể hỗ trợ scale-to-zero trong một số runtime, song SLO và tính sẵn sàng phải được xem xét. Scheduled job vốn chỉ chạy khi được kích hoạt; không nên đặt một “min replicas = 1” chung khiến job chạy liên tục ngoài lịch.
 
-Không nên mặc định mọi workload đều được mở public endpoint. Mặc định nên theo nguyên tắc tối thiểu: service chỉ nhận traffic cần thiết, egress được kiểm soát và môi trường production có policy rõ.
+## 10. Service identity, configuration, secret và network là hợp đồng chung
 
-Nếu sử dụng service mesh, platform có thể cung cấp mTLS, traffic policy và telemetry ở tầng mạng. Tuy nhiên, ứng dụng vẫn cần xử lý timeout, retry và lỗi dependency ở tầng nghiệp vụ; service mesh không thay thế logic đó.
+Một IDP không nên để template tự điền cloud credential hoặc tạo secret tĩnh trong repository. **Workload identity** và **secret references** phải được quyết định qua policy, provisioning và provider.
 
-## Configuration, secrets và workload identity
+### Giao ước tối thiểu
 
-Ứng dụng thường cần cấu hình môi trường như endpoint database, feature flags hoặc mức log. Secrets như password, token và private key cần được quản lý theo cơ chế riêng.
+- Mỗi workload có danh tính workload riêng theo môi trường, không dùng token admin chung.
+- Chỉ được truy cập những queue, database, bucket, API và secret đúng owner/scope.
+- Credential ngắn hạn hoặc federation/workload identity khi môi trường hỗ trợ; không nhúng private key vào image.
+- Config và secret tách biệt. Config có thể khai báo trong repo; secret value nằm ở secret manager hoặc cơ chế được bảo vệ.
+- Network egress/ingress có mặc định an toàn. Worker và job không cần public ingress chỉ vì chạy container.
+- Phân loại dữ liệu ảnh hưởng đến region, log retention, volume encryption và quyền quan sát.
 
-Runtime contract nên phân biệt:
-
-- **Configuration:** giá trị không bí mật, có thể được version hóa và cập nhật theo policy.
-- **Secret reference:** tham chiếu đến secret được lưu trong secret manager.
-- **Workload identity:** danh tính của process để truy cập hệ thống khác.
-- **Permission:** phạm vi hành động danh tính đó được phép thực hiện.
-
-Không nên yêu cầu developer đưa secret vào manifest hoặc repository. Runtime platform có thể cấp workload identity ngắn hạn, sau đó workload dùng identity đó để lấy đúng secret hoặc gọi dịch vụ được ủy quyền.
-
-Một số kiểm soát cần có:
-
-- Tách danh tính theo workload và môi trường.
-- Cấp quyền tối thiểu, tránh credential quản trị dùng chung.
-- Không ghi secret vào log, event hoặc output build.
-- Hỗ trợ rotation và thu hồi.
-- Audit truy cập secret và API nhạy cảm.
-- Hạn chế quyền đọc secret production từ workload development.
-- Kiểm tra policy trước khi tạo binding hoặc cấp identity.
-
-Khi workload restart hoặc được reschedule sang node khác, danh tính cần tiếp tục hoạt động theo cơ chế được nền tảng hỗ trợ, không phụ thuộc vào một file credential cố định trên máy cũ.
-
-## Health checks và trạng thái sẵn sàng
-
-Health checks giúp runtime và load balancer hiểu workload có thể nhận traffic hay cần được khởi động lại. Các loại probe có mục tiêu khác nhau:
-
-- **Startup probe:** cho phép ứng dụng có thời gian khởi động; trước khi startup hoàn tất, các probe khác có thể chưa được áp dụng.
-- **Readiness probe:** cho biết instance đã sẵn sàng nhận traffic hay chưa.
-- **Liveness probe:** phát hiện process ở trạng thái không thể tự phục hồi và cần restart.
-
-Readiness không nên được dùng như liveness. Nếu dependency tạm thời chậm và readiness thất bại, runtime có thể ngừng gửi traffic đến instance; nhưng nếu liveness cũng thất bại cùng lúc, tất cả replica có thể bị restart liên tục và làm sự cố nặng hơn.
-
-Probe nên phản ánh khả năng phục vụ của workload và có timeout, interval, threshold phù hợp. Một endpoint health không nên thực hiện truy vấn tốn kém hoặc tạo side effect. Với worker, readiness có thể phản ánh khả năng kết nối broker và sẵn sàng nhận việc; liveness nên phát hiện process bị treo, không chỉ việc queue đang trống.
-
-Scheduled job có ngữ nghĩa khác: mỗi execution có trạng thái Pending, Running, Succeeded hoặc Failed. Không nên dùng probe của service dài hạn để biểu diễn kết quả một lần chạy batch.
-
-## Rollout và cập nhật phiên bản
-
-Khi developer phát hành phiên bản mới, runtime platform cần quản lý cách thay đổi workload. Một số chiến lược:
-
-| Chiến lược | Cách hoạt động | Phù hợp khi |
-|---|---|---|
-| Rolling update | Thay dần instance cũ bằng instance mới | Service hỗ trợ chạy song song nhiều phiên bản |
-| Blue-green | Chuẩn bị môi trường mới rồi chuyển traffic | Cần khả năng chuyển đổi nhanh và có capacity dự phòng |
-| Canary | Chuyển một phần traffic sang phiên bản mới, quan sát rồi mở rộng | Có telemetry và tiêu chí đánh giá đủ tốt |
-| Recreate | Dừng phiên bản cũ rồi tạo phiên bản mới | Workload không thể chạy song song hoặc không yêu cầu liên tục |
-
-Runtime contract cần mô tả availability expectation, readiness gate, rollout timeout, rollback behavior và cách xử lý khi phiên bản mới không khỏe. Với worker, cập nhật có thể cần drain message đang xử lý trước khi thay instance. Với scheduled job, cần xác định phiên bản nào sẽ chạy nếu lịch đến trong lúc rollout.
-
-Artifact nên được tham chiếu bằng digest hoặc định danh bất biến để có thể biết chính xác phiên bản nào đã được triển khai. Tag có thể hữu ích cho con người, nhưng tag có thể thay đổi; hệ thống cần lưu digest thực tế.
-
-## Scaling theo loại workload
-
-Autoscaling phải dựa trên tín hiệu phù hợp với công việc.
-
-### Service scaling
-
-Service có thể scale theo CPU, memory, request rate, concurrency hoặc custom metric. Cần đặt min/max replica, cooldown và hành vi khi metric không có. Min replica giúp giữ năng lực sẵn sàng; max replica bảo vệ quota và dependency.
-
-### Worker scaling
-
-Worker thường scale theo queue depth, consumer lag, age of oldest message hoặc throughput. Nếu chỉ scale theo CPU, worker có thể không tăng dù backlog lớn nhưng process đang chờ I/O.
-
-Cần đặt giới hạn concurrency và tốc độ nhận message. Nếu database phía sau chỉ chịu được 20 request đồng thời, tăng worker lên 200 có thể làm database quá tải. Backpressure và dependency budget cần được tính cùng autoscaling.
-
-### Scheduled job scaling
-
-Scheduled job có thể chạy một hoặc nhiều execution tùy loại batch. Nếu nhiều lịch cùng kích hoạt vào đầu giờ, nền tảng cần quota, concurrency cap và scheduling window để tránh đỉnh tải. Với job có thể chia nhỏ, cần xác định cách phân vùng input và tổng hợp kết quả.
-
-## Scheduled execution: lịch, múi giờ và lần chạy bị bỏ lỡ
-
-Công việc theo lịch có những tình huống riêng mà một cron expression đơn giản không mô tả hết.
-
-Runtime contract nên quy định:
-
-- Cú pháp lịch được hỗ trợ.
-- Múi giờ, mặc định và cách xử lý daylight saving time.
-- Điều gì xảy ra khi scheduler ngừng hoạt động vào giờ chạy.
-- Có chạy bù các lần bị bỏ lỡ hay chỉ chạy lần kế tiếp.
-- Có cho phép nhiều execution chồng lấn hay không.
-- Starting deadline và execution timeout.
-- Retry policy của từng execution.
-- Retention của lịch sử và log.
-- Cách dừng hoặc vô hiệu hóa schedule.
-
-Concurrency policy thường có ba lựa chọn khái niệm:
-
-- **Allow:** cho phép execution mới bắt đầu dù execution trước chưa kết thúc.
-- **Forbid:** bỏ qua hoặc trì hoãn execution mới khi một execution trước vẫn đang chạy, tùy contract.
-- **Replace:** dừng execution cũ trước khi bắt đầu execution mới, nếu hành vi đó an toàn.
-
-Cần giải thích rõ cách xử lý missed schedule. Nếu hệ thống tự chạy bù hàng trăm lần sau một đợt gián đoạn, batch job có thể tạo tải lớn hoặc lặp side effect. Với một số công việc, chỉ chạy lần gần nhất là phù hợp; với công việc khác, mọi khoảng thời gian đều phải được xử lý. Quyết định này thuộc nghiệp vụ và cần được khai báo.
-
-Múi giờ cũng quan trọng. Lịch “02:30 mỗi ngày” có thể rơi vào khoảng giờ không tồn tại hoặc xuất hiện hai lần khi daylight saving time thay đổi. Nền tảng cần công bố cách diễn giải và lưu timezone cùng lịch để tránh hiểu nhầm giữa các môi trường.
-
-## Reliability, shutdown và xử lý lỗi
-
-Runtime platform cần bảo đảm workload có thể được khởi động lại, reschedule và cập nhật mà không tạo ra tác động không mong muốn.
-
-Với service:
-
-- Dừng nhận traffic mới trước khi shutdown.
-- Cho request đang chạy thời gian hoàn tất trong giới hạn.
-- Đóng connection và flush telemetry.
-- Dùng termination grace period phù hợp.
-- Có nhiều replica và phân bố failure domain khi yêu cầu availability cao.
-- Dùng disruption budget hoặc cơ chế tương đương để hạn chế việc dừng quá nhiều instance cùng lúc.
-
-Với worker:
-
-- Ngừng nhận message mới khi bắt đầu shutdown.
-- Hoàn tất công việc đang xử lý hoặc trả message về queue theo contract.
-- Chỉ ACK sau khi side effect đã được ghi nhận bền vững.
-- Có idempotency để xử lý redelivery.
-- Giới hạn thời gian xử lý và retry để tránh worker giữ message vô hạn.
-
-Với scheduled job:
-
-- Ghi nhận execution ID và checkpoint nếu job dài.
-- Có thể resume hoặc chạy lại an toàn khi phù hợp.
-- Xác định rõ partial completion và cleanup.
-- Không chạy song song cùng một partition dữ liệu nếu chưa có concurrency control.
-- Ghi trạng thái và kết quả cuối của từng execution.
-
-Không nên coi restart là cách xử lý mọi lỗi. Restart liên tục có thể che giấu memory leak, cấu hình sai hoặc dependency failure. Runtime cần hiển thị restart count, exit reason, probe failure và lịch sử rollout để nhóm sở hữu điều tra.
-
-## Observability và runtime status
-
-Developer cần biết workload đang ở trạng thái nào và có thể làm gì tiếp theo. Runtime contract nên công bố trạng thái mong muốn, trạng thái quan sát được và các điều kiện giải thích.
-
-Ví dụ trạng thái:
-
-| Trạng thái | Ý nghĩa |
-|---|---|
-| Accepted | Yêu cầu đã được tiếp nhận |
-| Provisioning | Đang cấp môi trường hoặc tài nguyên |
-| Deploying | Artifact đang được triển khai |
-| Progressing | Workload đang khởi động hoặc hội tụ |
-| Ready | Đạt điều kiện phục vụ hoặc điều kiện sẵn sàng đã định nghĩa |
-| Degraded | Vẫn hoạt động nhưng một số điều kiện không đạt |
-| Failed | Thao tác hoặc workload thất bại theo tiêu chí |
-| Terminating | Đang dừng và thu hồi tài nguyên |
-| Terminated | Đã dừng theo vòng đời |
-
-Trạng thái Ready cần có ý nghĩa riêng cho từng loại workload. Với service, Ready thường có nghĩa instance đủ điều kiện nhận traffic. Với worker, Ready có thể nghĩa consumer kết nối và sẵn sàng nhận message. Với scheduled job, trạng thái của schedule và trạng thái của từng execution phải được tách biệt.
-
-Các tín hiệu cần có:
-
-- **Logs:** sự kiện và thông tin chi tiết phục vụ điều tra.
-- **Metrics:** request rate, latency, error rate, resource usage, queue lag và execution duration.
-- **Traces:** liên kết request qua các service và dependency.
-- **Events/conditions:** lý do workload chưa Ready, rollout bị chặn hoặc job thất bại.
-- **Ownership:** nhóm chịu trách nhiệm và liên kết đến runbook.
-
-Nên gắn service ID, environment ID, deployment ID, workload kind và owner vào telemetry. Tránh đưa secret hoặc dữ liệu nhạy cảm vào log và label có cardinality cao.
-
-## Bảo mật và cô lập workload
-
-Runtime platform thường chạy nhiều workload từ nhiều nhóm trên hạ tầng dùng chung. Cần kiểm soát ranh giới giữa tenant, môi trường và workload.
-
-Các biện pháp thường có:
-
-- Workload identity riêng và quyền tối thiểu.
-- Namespace, project hoặc execution boundary theo nhóm và môi trường.
-- Network policy và egress allowlist.
-- Image provenance, vulnerability scanning và artifact digest.
-- Pod/container security context hoặc sandbox phù hợp.
-- Giới hạn CPU, memory, process và ephemeral storage.
-- Không mount host path hoặc socket quản trị nếu không có lý do.
-- Secret manager và rotation.
-- Audit thay đổi cấu hình, quyền và rollout.
-- Policy riêng cho production và dữ liệu nhạy cảm.
-
-Không phải mọi workload đều cần cùng mức cô lập. Một batch job xử lý dữ liệu nhạy cảm có thể cần môi trường hoặc identity khác service nội bộ thông thường. Runtime profile nên mô tả mức cô lập và policy đi kèm để developer hiểu phạm vi hỗ trợ.
-
-## Phân chia trách nhiệm vận hành
-
-Runtime platform là sản phẩm dùng chung, nhưng không có nghĩa đội nền tảng chịu trách nhiệm cho mọi lỗi ứng dụng.
-
-| Công việc | Đội platform | Nhóm sở hữu workload |
-|---|---|---|
-| Cung cấp runtime và scheduler | Thiết kế, duy trì, cập nhật và giám sát | Sử dụng theo contract |
-| Runtime profile | Định nghĩa mặc định, quota và giới hạn | Chọn profile phù hợp, đề xuất thay đổi khi cần |
-| Mã nguồn và artifact | Cung cấp pipeline và registry tích hợp | Xây dựng, kiểm thử và phát hành artifact |
-| Cấu hình ứng dụng | Cung cấp cơ chế config/secret an toàn | Khai báo giá trị và sử dụng đúng cách |
-| Health checks | Cung cấp contract và cơ chế thực thi | Xây dựng endpoint hoặc tín hiệu đúng |
-| Scaling | Cung cấp autoscaler và guardrails | Chọn mục tiêu, theo dõi dependency và tải |
-| Sự cố hạ tầng | Xử lý scheduler, node, network và runtime | Phối hợp và cung cấp thông tin workload |
-| Sự cố logic ứng dụng | Cung cấp telemetry và môi trường hỗ trợ | Điều tra mã, dữ liệu và dependency nghiệp vụ |
-| Lịch job | Cung cấp scheduler và lịch sử execution | Chọn lịch, timezone và bảo đảm job idempotent |
-
-Ranh giới có thể khác theo mô hình tổ chức. Điều quan trọng là service catalog phải ghi rõ owner và runbook; alert cần đến đúng nhóm; hợp đồng cần nêu nền tảng cam kết điều gì và developer chịu trách nhiệm phần nào.
-
-## Chỉ số đánh giá runtime platform
-
-Nên đo cả chất lượng nền tảng và kết quả của workload.
-
-| Nhóm | Chỉ số | Ý nghĩa |
-|---|---|---|
-| Provisioning | Time to Ready, provisioning success rate | Tốc độ và độ tin cậy cấp runtime |
-| Availability | Runtime control-plane availability, workload availability | Khả năng quản lý và phục vụ |
-| Performance | Scheduling latency, startup time, request latency | Thời gian chờ và hiệu năng |
-| Capacity | CPU/memory utilization, saturation, pending workloads | Khả năng sử dụng tài nguyên |
-| Reliability | Restart rate, failed deployment, crash loop, job failure | Độ ổn định |
-| Worker | Queue lag, oldest message age, processing duration | Khả năng xử lý backlog |
-| Scheduled job | Schedule miss rate, execution duration, overlap count | Độ tin cậy của lịch |
-| Developer experience | Time to first deploy, manual intervention, support requests | Mức dễ sử dụng của runtime |
-| Cost | Cost per workload, idle capacity, resource waste | Hiệu quả sử dụng tài nguyên |
-
-Không nên dùng một chỉ số tổng hợp để thay thế mọi góc nhìn. Runtime có thể cấp workload rất nhanh nhưng tỷ lệ crash cao; CPU utilization thấp có thể là lãng phí hoặc là capacity dự phòng cần thiết cho availability. Cần đọc metrics theo loại workload, môi trường, mức quan trọng và owner.
-
-## Ví dụ: một sản phẩm có API, worker và scheduled job
-
-Giả sử nhóm commerce xây dựng hệ thống xử lý đơn hàng. Hệ thống có ba workload:
-
-1. orders-api nhận request tạo đơn hàng.
-2. orders-worker tiêu thụ sự kiện đơn hàng để xử lý nghiệp vụ nền.
-3. orders-reconciliation chạy mỗi đêm để đối soát dữ liệu.
-
-Runtime platform cung cấp hợp đồng chung về artifact, owner, environment, resource profile, identity, telemetry và lifecycle. Mỗi workload khai báo những thuộc tính riêng.
+Ví dụ tham chiếu secret trong Deployment Kubernetes:
 
 ~~~yaml
-apiVersion: platform.example/v1
-kind: Workload
-metadata:
-  name: orders-api
-  owner: team-commerce
-spec:
-  type: service
-  artifact:
-    image: registry.example.internal/commerce/orders-api
-    digest: sha256:api-digest
-  profile: web-standard
-  network:
-    exposure: internal
-    port: 8080
-  scaling:
-    minReplicas: 2
-    maxReplicas: 5
-  health:
-    readiness: /health/ready
-    liveness: /health/live
----
-apiVersion: platform.example/v1
-kind: Workload
-metadata:
-  name: orders-worker
-  owner: team-commerce
-spec:
-  type: worker
-  artifact:
-    image: registry.example.internal/commerce/orders-worker
-    digest: sha256:worker-digest
-  profile: worker-standard
-  queue:
-    binding: orders-events
-    concurrency: 8
-  scaling:
-    minReplicas: 1
-    maxReplicas: 10
-    metric: consumer-lag
-  shutdown:
-    drainTimeout: 45s
----
-apiVersion: platform.example/v1
-kind: ScheduledWorkload
-metadata:
-  name: orders-reconciliation
-  owner: team-commerce
-spec:
-  artifact:
-    image: registry.example.internal/commerce/orders-reconciliation
-    digest: sha256:job-digest
-  schedule:
-    expression: "0 2 * * *"
-    timeZone: Asia/Ho_Chi_Minh
-    concurrencyPolicy: Forbid
-    startingDeadline: 15m
-  execution:
-    timeout: 40m
-    retries: 2
+env:
+  - name: PAYMENT_API_ENDPOINT
+    value: "https://payment.internal.example"
+  - name: PAYMENT_API_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: payment-worker-credentials
+        key: token
 ~~~
 
-Các trường trong ví dụ chỉ minh họa một contract thống nhất. Một nền tảng thực tế cần xác định schema và cách ánh xạ sang runtime đích.
+Đây là một ví dụ cơ chế **đọc secret từ Kubernetes Secret**, không có nghĩa đây luôn là lựa chọn bảo mật tốt nhất: Kubernetes Secret vẫn cần encryption at rest, RBAC, quyền tạo/sửa, rotation và chính sách phân phối phù hợp. Nếu có workload identity gọi API không cần static token, nên cân nhắc tránh token dài hạn.
 
-orders-api cần endpoint nội bộ và readiness để load balancer chỉ gửi traffic đến instance sẵn sàng. orders-worker cần queue binding, concurrency và shutdown drain để không mất message đang xử lý. orders-reconciliation cần timezone, concurrency policy, timeout và retry để tránh hai lần đối soát cùng chạy trên cùng dữ liệu.
+### Không coi cấu hình ở template là policy enforcement
 
-Cả ba workload có thể được hiển thị trong service catalog dưới cùng một service hoặc system. Developer nhìn thấy owner, môi trường, trạng thái, phiên bản artifact, dashboard và runbook. Đội nền tảng có thể áp dụng policy và theo dõi năng lực dùng chung theo một cách nhất quán.
+Nếu template sinh `runAsNonRoot`, một đội có thể sửa manifest sau đó. Nền tảng phải dùng CI policy, admission/IAM/network/provider rules phù hợp để **chặn thay đổi trái chính sách tại điểm áp dụng**. Tương tự, request API có `ownerRef` hợp lệ về cú pháp chưa chứng minh caller được tạo tài nguyên cho đội đó.
 
-## Những sai lầm cần tránh
+## 11. Artifact, deployment và ranh giới giữa build với run
 
-- **Chỉ cung cấp một loại runtime:** ép service, worker và scheduled job dùng cùng health, scaling và lifecycle semantics.
-- **Đưa quá nhiều chi tiết hạ tầng vào contract:** client phụ thuộc vào implementation cụ thể và khó chuyển môi trường.
-- **Ẩn mọi mặc định:** developer không hiểu workload được cấp bao nhiêu tài nguyên hoặc vì sao bị giới hạn.
-- **Không version hóa contract:** thay đổi schema có thể làm hỏng manifest hoặc template cũ.
-- **Không phân biệt desired và observed state:** portal báo Ready dựa trên cấu hình mong muốn thay vì trạng thái thực tế.
-- **Dùng liveness để kiểm tra mọi dependency:** sự cố dependency có thể khiến toàn bộ replica restart liên tục.
-- **Autoscale không có guardrail:** tăng worker hoặc replica có thể làm database và API phụ thuộc quá tải.
-- **Không định nghĩa missed schedule:** job bị bỏ lỡ có thể chạy bù hàng loạt ngoài ý muốn.
-- **Không hỗ trợ graceful shutdown:** request hoặc message đang xử lý bị mất khi rollout.
-- **Đưa secrets vào manifest:** credential có thể xuất hiện trong repository, log hoặc lịch sử API.
-- **Không có owner và runbook:** alert không đến đúng nhóm và sự cố kéo dài.
-- **Đồng nhất runtime availability với application availability:** control plane hoạt động không có nghĩa mọi workload đang khỏe mạnh.
+Runtime contract chỉ có ý nghĩa nếu biết **artifact nào thực sự được chạy**. Một project template có thể sinh `Dockerfile` và workflow, nhưng platform runtime nên nhận artifact đã build/scan/approve với định danh bất biến.
 
-## Checklist thiết kế runtime contract
+### Chuỗi phát hành đề xuất
 
-| Nhóm | Câu hỏi cần xác nhận |
-|---|---|
-| Workload kind | Service, worker và scheduled job có semantics riêng rõ ràng không? |
-| Contract | Schema, default, version và trạng thái có được công bố không? |
-| Artifact | Image/digest và nguồn phát hành có thể xác minh không? |
-| Compute | Request, limit, profile và quota có rõ đơn vị không? |
-| Network | Exposure, port, TLS, discovery và egress có được kiểm soát không? |
-| Identity | Workload identity và quyền tối thiểu đã được xác định chưa? |
-| Configuration | Config và secret reference có tách biệt không? |
-| Health | Startup, readiness, liveness và completion criteria có phù hợp loại workload không? |
-| Lifecycle | Rollout, restart, shutdown, drain và deletion có quy định không? |
-| Scaling | Metric, min/max, concurrency và dependency capacity có được tính đến không? |
-| Scheduling | Timezone, missed run, overlap, deadline và retry có rõ không? |
-| Observability | Logs, metrics, traces, events, owner và runbook có liên kết không? |
-| Security | Isolation, network policy, image policy, secrets và audit có đầy đủ không? |
-| Ownership | Trách nhiệm giữa platform team và application team có được công bố không? |
-| Experience | Developer có thể khai báo, theo dõi và xử lý lỗi mà không cần thao tác thủ công không? |
+1. Đội ứng dụng thay source, chạy test và build image/package.
+2. CI kiểm tra dependency, secret, policy, provenance/SBOM theo quy định.
+3. Artifact được push lên registry và được định danh bằng **digest/immutable revision**.
+4. CD hoặc GitOps ghi desired state cho đúng environment cùng config/identity được duyệt.
+5. Runtime reconcile artifact vào hạ tầng, xác minh rollout, health/lag/job registration tùy loại.
+6. Portal hiển thị version source, artifact digest, desired/observed state và đường tới log/dashboard.
+7. Trong canary/rollback, việc chuyển revision phải đi theo quyền và chính sách từng môi trường.
 
-## Kết luận
+### Tránh “build lại” trong runtime provisioning
 
-Runtime platform cung cấp môi trường và hợp đồng thống nhất để chạy dịch vụ liên tục, tác vụ nền và công việc theo lịch. Một runtime contract tốt mô tả loại workload, artifact, tài nguyên, mạng, danh tính, cấu hình, health, scaling, rollout, scheduling, trạng thái và trách nhiệm vận hành.
+Một luồng `create workload` không nên tự ý cài package từ internet và build source bằng quyền cluster-admin. Tách build môi trường untrusted khỏi deploy môi trường được bảo vệ giúp có provenance, khả năng tái lập và giới hạn phạm vi credential. Nếu IDP cung cấp source-to-image, quá trình build vẫn cần sandbox và hợp đồng đầu ra rõ, không trộn tùy tiện với hành động cấp quyền production.
 
-Đối với IDP, hợp đồng này giúp portal, CLI, template và pipeline cùng tạo workload theo những quy tắc nhất quán. Runtime controller chuyển khai báo thành tài nguyên thực thi; telemetry phản ánh trạng thái thật; policy bảo vệ tài nguyên và dữ liệu; service catalog kết nối workload với owner và quy trình hỗ trợ. Khi ba loại workload được hỗ trợ theo đúng semantics riêng, developer có thể tự phục vụ và vận hành ứng dụng với ít ma sát hơn, còn đội nền tảng duy trì được tính an toàn, độ tin cậy và khả năng mở rộng.
+### Khả năng rollback theo loại workload
 
+- API: có thể rollback image khi lỗi, nhưng phải xem API/data compatibility và request đang xử lý.
+- Worker: phiên bản mới/cũ có thể xử lý chung một queue trong rollout; cần schema message và khả năng tiêu thụ tương thích.
+- Scheduled job: rollback image chỉ ảnh hưởng run tương lai nếu chưa được kích hoạt; run đang xử lý và output đã ghi cần cơ chế phục hồi riêng.
+
+**Rollback code không tự rollback dữ liệu hoặc side effects**. Cần xử lý migration database, ack message và output batch bằng quy trình ứng dụng/đội sở hữu.
+
+## 12. Kết nối runtime contract với project templates và self-service API
+
+Ở tầng trải nghiệm, developer không cần biết mọi chi tiết resource, nhưng cần nhìn thấy lựa chọn và kết quả có ý nghĩa.
+
+### Một luồng tạo runtime workload
+
+~~~mermaid
+sequenceDiagram
+    participant D as Developer Portal
+    participant A as Self-service API
+    participant P as Policy + Identity
+    participant T as Template/Runtime Registry
+    participant C as Control Plane
+    participant R as Runtime Provider
+    participant S as Service Catalog
+    D->>A: Create workload (kind, owner, profile)
+    A->>P: Validate caller + scope + quota
+    A->>T: Resolve supported contract/template version
+    T-->>A: Version + approved capabilities
+    A->>C: Operation ID + desired workload
+    C->>R: Reconcile resources with scoped identity
+    R-->>C: Provider resource IDs + observed status
+    C->>S: Register/update component & links
+    C-->>A: Operation state + actual outputs
+    A-->>D: Repo/deployment/catalog/dashboard URLs
+~~~
+
+### Cấu trúc API minh họa
+
+~~~json
+{
+  "templateId": "node-http-service",
+  "service": {
+    "name": "orders-api",
+    "ownerRef": "group:default/team-checkout"
+  },
+  "runtime": {
+    "kind": "onlineService",
+    "environment": "dev",
+    "profile": "small",
+    "exposure": "internal"
+  },
+  "idempotencyKey": "request-8127"
+}
+~~~
+
+Đây là schema **nội bộ minh họa**. Backend phải kiểm tra identity thật thay vì tin `ownerRef` từ request, xác nhận resource profile/visibility được phép và trả `operationId` có trạng thái. Khi một bước như catalog registration lỗi sau khi Deployment đã có, API phải hiển thị **partial failure** và hỗ trợ retry an toàn thay vì tạo lại mọi tài nguyên.
+
+### Output contract cho developer
+
+| Output | Vì sao cần |
+| --- | --- |
+| `serviceRef` / catalog entity | Tìm owner, tài liệu, dependency và lifecycle |
+| `workloadId` / provider resource ID | Hỗ trợ vận hành, reconciliation, audit |
+| `environment` và `revision` | Biết workload nào đang được triển khai |
+| Endpoint/queue binding/schedule ref | Tương ứng loại workload, không suy đoán URL |
+| CI/CD run link | Xem build, policy và rollout |
+| Logs, metrics, traces, dashboard | Điều tra và đo hoạt động |
+| Current operation status | Biết đang cấp phát, chờ, ready hay failed |
+| Runbook và support route | Người chịu trách nhiệm khi sự cố xảy ra |
+
+Dữ liệu output phải lấy từ provider/catalog đã đọc lại, **không tạo URL bằng cách nối chuỗi rồi tuyên bố sẵn sàng**.
+
+## 13. Service catalog như một bảng điều khiển vòng đời runtime
+
+Service catalog không chỉ là danh sách repository. Nó nên giúp developer và đội vận hành hiểu **một service có những workload nào**, ai sở hữu, trạng thái môi trường, phụ thuộc và đường xử lý sự cố.
+
+### Đề xuất mô hình entity
+
+Một component nghiệp vụ có thể liên kết tới nhiều runtime workload. Ví dụ:
+
+~~~text
+Component: checkout-platform
+Owner: team-checkout
+Repository: example-org/checkout-platform
+
+Workloads:
+  - orders-api
+    kind: onlineService
+    envs: dev, staging, production
+    ingress: internal
+    status: healthy
+  - payment-events-worker
+    kind: backgroundWorker
+    envs: dev, production
+    queue: checkout-payment-events
+    status: running, lag monitored
+  - daily-reconciliation
+    kind: scheduledJob
+    envs: dev, production
+    schedule: 02:00 UTC
+    status: scheduled, last run outcome available
+~~~
+
+Đây là **cách trình bày khái niệm**, không khẳng định một catalog sản phẩm cụ thể hỗ trợ các trường trên mặc định. Có thể cần custom entity kinds, relations hoặc annotations có schema. Catalog metadata nên liên kết đến nguồn sự thật provider để tránh tình trạng repo ghi “healthy” từ tuần trước trong khi runtime đang lỗi.
+
+### Những liên kết nên có
+
+- Ownership và runtime support profile.
+- API route hoặc queue/job binding, với quyền xem phù hợp.
+- Deployment revision, current image digest, workload configuration version.
+- Logs/traces/metrics, alerts, SLO và incident runbooks.
+- Dependency và data classification/region.
+- Template/contract version đang dùng và deprecation notice.
+
+Những giá trị nhạy cảm như secret, token, raw payload hay dữ liệu cá nhân không nên được đưa lên catalog. Việc catalog “đã đăng ký” cũng không thay thế kiểm chứng **đã chạy đúng trạng thái**.
+
+## 14. Quan sát theo hợp đồng: telemetry chung, tín hiệu chuyên biệt
+
+Nền tảng nên cung cấp OpenTelemetry hoặc cơ chế chuẩn hóa signals/logs tương đương, nhưng **không áp cùng một bộ SLI cho mọi workload**.
+
+| Workload | Signals quan trọng | Ví dụ tiêu chí cảnh báo |
+| --- | --- | --- |
+| API | Request rate, error rate, latency distribution, saturation, readiness | Error budget burn, latency vượt mục tiêu |
+| Worker | Queue depth, oldest message age, processing duration, success/retry/DLQ, consumer lag | Lag tăng lâu, DLQ phát sinh, throughput giảm |
+| Scheduled job | Scheduled vs actual start, run duration, completed/failed, missed runs, last successful logical period | Chưa hoàn thành kỳ đúng deadline |
+| Chung | CPU/memory, restarts, OOM, image revision, config version, deployment errors | Resource pressure, crash loop, rollout thất bại |
+
+**Tránh kết luận dựa trên một metric đơn lẻ.** Queue depth 0 có thể là bình thường khi không có nhiệm vụ. Job không có pod giữa hai lịch cũng là bình thường. API trả readiness 200 không chứng minh mức lỗi request nghiệp vụ nằm trong SLO.
+
+### Ví dụ tên metric do tổ chức tự định nghĩa
+
+~~~text
+http_server_request_duration_seconds{service_name="orders-api",route="/orders"}
+worker_messages_processed_total{service_name="payment-events-worker",outcome="success"}
+worker_oldest_unprocessed_age_seconds{service_name="payment-events-worker"}
+scheduled_job_last_success_timestamp_seconds{job_name="daily-reconciliation"}
+scheduled_job_run_duration_seconds{job_name="daily-reconciliation",result="success"}
+~~~
+
+Tên và label chỉ mang tính minh họa; khi triển khai thực tế cần căn theo **semantic conventions/metric naming** của telemetry stack đang dùng. Không đưa `userId`, request ID, order ID hay message ID không giới hạn vào metric labels vì cardinality có thể bùng nổ; dùng tracing/log đã kiểm soát để liên kết chi tiết.
+
+### Tracing xuyên kiểu workload
+
+Một HTTP request có thể phát event cho worker, sau đó worker ghi kết quả mà scheduled job đối soát. Nếu middleware/SDK hỗ trợ, nên truyền context theo chuẩn trace context tương ứng qua broker, nhưng không để việc mất trace context làm hỏng nghiệp vụ. **Correlation ID** và business key phải được phân biệt: trace phục vụ quan sát, idempotency key phục vụ tính đúng đắn.
+
+## 15. SLO và trách nhiệm khi workload lỗi
+
+Runtime contract cần xác định **SLO do platform cam kết** và **SLO do service owner cam kết**. Không thể bảo đảm API business thành công chỉ nhờ Kubernetes healthy; cũng không thể quy lỗi queue provider cho business logic khi broker có sự cố.
+
+### Phân lớp trách nhiệm
+
+| Bề mặt | Platform Team chịu trách nhiệm chính | Application/Service Owner chịu trách nhiệm chính |
+| --- | --- | --- |
+| Runtime availability | Cluster/runner/service discovery theo SLO đã công bố | App handler, dependency và behavior |
+| Deployment path | Control plane, GitOps/CD integration, artifact policy | Phiên bản ứng dụng và quyết định rollout |
+| Resource/quotas | Profile, scheduling, capacity planning và policy | Chọn profile phù hợp, tuning app |
+| HTTP behavior | Routing/load balancer infrastructure | Endpoint, readiness semantics, request correctness |
+| Queue/broker integration | Broker capability, binding và metric exposure | Handler idempotency, retry semantics, DLQ triage |
+| Scheduler | Cơ chế kích hoạt, lịch và trạng thái job | Tính đúng đắn từng run, deadline nghiệp vụ |
+| Telemetry | Collector/backend, các mặc định và dashboard nền | Instrumentation nghiệp vụ, SLO, runbook |
+| Security | Identity, admission, secret distribution, network guards | Xử lý dữ liệu, code, library và quyền cần thiết |
+
+Một trách nhiệm có thể được chia trong tổ chức nhỏ, nhưng hợp đồng vẫn cần **ai điều tra đầu tiên**, **ai sửa nguồn lỗi** và **khi nào escalation**. Lịch trực/on-call phải dựa trên cấu hình/đội thực sự, không tự tạo từ service name.
+
+### Ví dụ SLO có thể kiểm chứng
+
+- Online service: trong cửa sổ được công bố, tỷ lệ request hợp lệ thành công theo định nghĩa business và độ trễ dưới ngưỡng.
+- Worker: một tỷ lệ nhiệm vụ hợp lệ được xử lý trong thời gian từ enqueue đến hoàn tất; DLQ theo ngưỡng và có người điều tra.
+- Scheduled job: mỗi business period cần hoàn tất trước deadline; báo nếu không có run hoặc last successful period bị tụt.
+- Platform: provisioning API nhận/hoàn tất operation trong thời gian cam kết khi provider khả dụng; deployment controller phản ánh desired state đúng với giới hạn vận hành.
+
+Không nên bịa các mức “99.9%” hay “dưới 200 ms” là cam kết mặc định của IDP. Giá trị mục tiêu phải được sản phẩm nền tảng và đội dịch vụ thống nhất theo nhu cầu, capacity và chi phí thực.
+
+## 16. Guardrails và chính sách chạy theo loại workload
+
+**Golden path** phải giảm rủi ro mà không làm mất quyền tự chủ. Những policy nên rõ, có lý do và thực thi tại nơi có thẩm quyền.
+
+| Chính sách | Online service | Worker | Scheduled job |
+| --- | --- | --- | --- |
+| Workload identity và least privilege | Bắt buộc | Bắt buộc cho broker/downstream | Bắt buộc khi job truy cập dữ liệu |
+| Approved image/provenance | Có | Có | Có |
+| Resource profile/quota | Requests, replicas, autoscale max | Worker count/concurrency, queue quota | Run parallelism, timeout, compute budget |
+| Network ingress | Chọn internal/public theo duyệt | Mặc định không public | Mặc định không public |
+| Data classification | TLS/access/log redaction | Message payload/retention/DLQ | Output/period data/retention |
+| Restart/retry guard | Tránh crash-loop và retries vô hạn | Bounded retries, poison handling | Bounded attempts, deadlines |
+| Telemetry/ownership | Route/error/latency và owner | Backlog/DLQ và owner | Last run/deadline và owner |
+
+**Policy-as-code ở CI** giúp phát hiện nhanh file cấu hình sai, nhưng authorization/quota/admission phải được áp dụng thêm ở self-service API, CD/provider và runtime nơi thao tác có side effect. Một manifest sinh từ template chuẩn có thể bị chỉnh sau đó, vì vậy không coi “file ban đầu đúng” là bằng chứng tuân thủ vĩnh viễn.
+
+### Xử lý ngoại lệ
+
+Một online service đặc thù có WebSocket lâu có thể cần grace period dài; một worker xử lý ML có thể cần GPU; một job đối soát có deadline sau 6 giờ. IDP nên có **extension point và approval path**: ghi lý do, owner, phạm vi, thời hạn và phép kiểm tra bổ sung. Nếu mọi yêu cầu phải đi qua ticket thủ công, platform chưa tạo được giá trị self-service thực sự.
+
+## 17. Nâng version runtime contract mà không phá dịch vụ đang chạy
+
+Khi platform phát hành `idp.example/v2`, không nên giả định các manifest `v1` sẽ tự chuyển và mọi workload vẫn tương thích. Cần **versioning, compatibility matrix và migration path**.
+
+| Thay đổi | Rủi ro | Kế hoạch |
+| --- | --- | --- |
+| Đổi tên `execution.runtimeProfile` | Repo cũ không parse | API version/schema migration, alias có thời hạn |
+| Đổi mặc định readiness | Pod không nhận traffic | Test với golden repos và rollout theo cohort |
+| Nâng base image/toolchain | Runtime incompatibility | Build/test consumer apps, image scan |
+| Đổi broker delivery policy | Message bị lặp hoặc mất tiến độ | Contract test, replay/idempotency review |
+| Thay scheduler timezone | Business period có thể khác | Migration theo lịch, kiểm tra DST và period keys |
+| Thay quota/autoscale defaults | Cost/latency và overload downstream | Preview ảnh hưởng, thông báo owner |
+| Nâng module IaC/Helm dùng chung | Resource diff và khả năng thay thế | Plan, approval, canary, rollback/roll-forward |
+
+**Phiên bản contract, phiên bản template, phiên bản deployment và image digest là các đối tượng khác nhau.** Nâng template chỉ tác động các lần tạo dự án tương lai trừ khi có cơ chế update riêng; nâng một API runtime trung tâm có thể ảnh hưởng consumers hiện tại ngay nếu hợp đồng không giữ tương thích.
+
+Khi thay đổi không tương thích, nên hỗ trợ giai đoạn cùng tồn tại v1/v2, adapter có kiểm soát hoặc migration PR/codemod, có support window và telemetry đo còn bao nhiêu consumers dùng contract cũ.
+
+## 18. Kiểm thử hợp đồng trước khi công bố golden path
+
+Một runtime contract phải được kiểm thử **như một sản phẩm**, không chỉ kiểm tra schema có parse được. Đội nền tảng cần test cả output của template và các thao tác runtime thật trong sandbox.
+
+### Ma trận nghiệm thu
+
+| Kiểm tra | API | Worker | Scheduled job |
+| --- | --- | --- | --- |
+| Schema và input validation | Port/probe hợp lệ | Binding/concurrency hợp lệ | Cron/timezone/deadline hợp lệ |
+| Build từ template | Biên dịch và test | Biên dịch và test | Biên dịch và test |
+| Deploy sandbox | Endpoint/route có thật | Consumer kết nối broker test | Schedule/job đăng ký được |
+| Health/lifecycle | Readiness và graceful shutdown | Drain, ack/nack/requeue | Exit code, timeout, job status |
+| Failure semantics | Downstream timeout không crash-loop | Redelivery, DLQ, retry | Missed run, overlap, backfill |
+| Autoscaling/quota | HPA/route test | Backlog/lag scaling, downstream cap | Parallelism và deadline |
+| Security/policy | Image, identity, ingress | Queue secret, egress, DLQ access | Dữ liệu và retention |
+| Observability | Request rate/error/latency | Throughput, lag, retries, DLQ | Last success, duration, deadline |
+| Handoff/catalog | Endpoint và owner đúng | Queue binding/ref và owner đúng | Schedule/last run và owner đúng |
+| Reconciliation | Provider timeout, rollback | Consumer crash, reconnect | Scheduler downtime/duplicate trigger |
+
+### BDD: online service
+
+~~~text
+Given: orders-api được tạo từ approved template
+And:   image đã qua policy, owner có quyền triển khai dev
+When:  runtime triển khai revision mới
+Then:  route chỉ gửi traffic đến instance ready
+And:   ứng dụng có thể xử lý request thử theo hợp đồng
+When:  instance nhận tín hiệu dừng
+Then:  nó ngừng nhận request mới và xử lý in-flight trong grace period
+And:   dashboard/observed revision phản ánh trạng thái thực
+~~~
+
+### BDD: background worker
+
+~~~text
+Given: payment-events-worker nhận message E với business key K
+When:  handler commit side effect rồi crash trước khi Ack
+Then:  broker có thể giao lại E theo semantics đang dùng
+And:   handler không tạo side effect nghiệp vụ trùng với key K
+When:  message lỗi vĩnh viễn và vượt retry policy
+Then:  message được quarantine/DLQ và có tín hiệu vận hành
+~~~
+
+### BDD: scheduled job
+
+~~~text
+Given: daily-reconciliation chạy lúc 02:00 UTC hằng ngày
+And:   run của ngày trước vẫn đang xử lý
+When:  scheduler đến lịch tiếp theo với concurrency=Forbid
+Then:  không có hai run chồng nhau theo policy controller
+And:   trường hợp run bị bỏ/trễ được ghi nhận để đánh giá business deadline
+When:  run bị trigger lại với cùng business period
+Then:  ứng dụng không nhân đôi side effect cho kỳ đã xử lý
+~~~
+
+Không chạy fault injection trên môi trường production chỉ để “thử chịu lỗi”. Sử dụng broker/namespace/schedule sandbox có quyền giới hạn, cleanup tự động có điều kiện và giữ bằng chứng test đã làm sạch dữ liệu nhạy cảm.
+
+## 19. Tình huống tổng hợp: một sản phẩm, ba runtime workloads
+
+Giả sử đội Checkout muốn vận hành quy trình đặt hàng và thanh toán trên cùng IDP:
+
+| Workload | Hợp đồng chủ yếu | Điều kiện bàn giao |
+| --- | --- | --- |
+| `orders-api` | HTTP 8080, internal route, ready/liveness, min 2 replicas, profile small | Route và 2 instances healthy; contract smoke thành công |
+| `payment-events-worker` | Queue binding, at-least-once handling, retry/DLQ, scaling theo backlog | Consumer nối được broker, quyền đúng, test redelivery đạt |
+| `daily-reconciliation` | Lịch 02:00 UTC, Forbid overlap, deadline, logical period key | Lịch đã đăng ký, test run hợp lệ, có cảnh báo khi run trễ/lỗi |
+
+### Quy trình tạo và triển khai
+
+**Bước 1 — Developer chọn golden path.** Portal cho phép chọn kiểu online, worker hoặc scheduled job. Các field hiện ra theo loại workload; owner và quota được kiểm tra bằng identity thật.
+
+**Bước 2 — Template sinh repository.** Project template tạo source skeleton, test, CI caller, tài liệu, catalog metadata và runtime manifest. Các component chung được tham chiếu theo version, không copy toàn bộ logic nền tảng.
+
+**Bước 3 — CI build artifact và kiểm tra chính sách.** Từ checkout sạch, dự án lint/test/build thành công; dependency và image được scan theo policy, artifact phát hành theo digest.
+
+**Bước 4 — Self-service API nhận deployment request.** Backend kiểm tra caller, owner, environment, resource profile, queue binding/schedule, quota và manifest version. Operation ID được cấp để theo dõi bất đồng bộ.
+
+**Bước 5 — Runtime control plane reconcile.** Với API tạo Deployment/Service/route; worker tạo consumer và binding; job đăng ký schedule. Engine có thể khác nhau nhưng giữ output contract nhất quán.
+
+**Bước 6 — Kiểm chứng theo workload.** API kiểm tra readiness/traffic; worker kiểm tra consumer/ack test; job kiểm tra schedule/run history. IDP không gắn một cờ “Pod Running” chung cho ba workload.
+
+**Bước 7 — Đăng ký catalog và quan sát.** Catalog cung cấp owner, artifact, tài nguyên, dashboard, runbooks. Alert cho API dựa error/latency; worker dựa lag/DLQ; job dựa missed deadline/last success.
+
+**Bước 8 — Vận hành sau bàn giao.** Application Team sở hữu business behavior, idempotency và chất lượng kết quả; Platform Team sở hữu runtime capability, identity, policy, scaling mechanism và hỗ trợ. Hai bên phối hợp qua SLO, versioning, incident response và migration.
+
+### Khi có sự cố, hướng điều tra khác nhau
+
+- **API liên tục 5xx:** kiểm tra revision mới, route/readiness, downstream, traces, error rate và có thể rollback app.
+- **Worker lag tăng:** phân biệt producer traffic, worker throughput, broker outage, poison messages và giới hạn downstream. Tăng replicas bừa bãi có thể làm database quá tải.
+- **Job không chạy hôm nay:** kiểm tra scheduler, timezone, concurrency/missed-start policy, quota, run history và business period; không coi “không có pod chạy ngay bây giờ” là bằng chứng lỗi.
+
+## 20. Các phản mẫu thường gặp
+
+| Phản mẫu | Vì sao gây vấn đề | Thiết kế thay thế |
+| --- | --- | --- |
+| Mọi workload là Deployment HTTP | Worker/job bị ép có ingress, cron không có run history | Hợp đồng phân loại workload |
+| Chỉ kiểm tra container `Running` | Không chứng minh readiness, xử lý message hay batch success | SLI/acceptance theo loại |
+| Tất cả dùng chung token cloud admin | Tăng blast radius và rủi ro rò rỉ | Workload identity và least privilege |
+| Retry message vô hạn | Poison message, tải downstream và chi phí | Backoff hữu hạn, DLQ và runbook |
+| Worker ack trước khi commit nghiệp vụ | Có thể mất xử lý khi crash | Ack theo business transaction semantics |
+| CronJob luôn “đúng một lần” | Controller/broker không bảo đảm exactly-once side effect | Idempotency theo logical period và reconciliation |
+| Liveness phụ thuộc database mọi lúc | Outage downstream có thể gây restart storm | Liveness nội bộ, readiness/degraded và metrics riêng |
+| Scale chỉ theo CPU cho worker | Queue lag có thể tăng dù CPU thấp | Lag/backlog và capacity downstream |
+| Mặc định public ingress | Mở bề mặt tấn công không cần thiết | Private network + explicit exposure approval |
+| Đổi template là tự cập nhật runtime cũ | Snapshot và dependency được pin không tự đổi | Version inventory và migration/release riêng |
+| Cùng dashboard/alert cho tất cả | Báo giả hoặc bỏ lọt lỗi nghiệp vụ | Profile telemetry per workload |
+| Không có contract ownership | Sự cố giữa platform/app không ai xử lý | Handoff, runbook, SLO và escalation |
+
+## 21. Đo trải nghiệm nhà phát triển và hiệu quả runtime platform
+
+Đội nền tảng cần đo giá trị theo **hành trình developer**: từ chọn template, khởi tạo, build, triển khai đến vận hành. Không chỉ đếm số namespace hoặc Deployment.
+
+| Chỉ số | Cách đo | Câu hỏi cần trả lời |
+| --- | --- | --- |
+| Time to first running workload | Từ yêu cầu hợp lệ đến trạng thái nghiệm thu theo workload | Golden path có giúp đi vào vận hành nhanh? |
+| First deployment success rate | Tỷ lệ triển khai đầu tiên đạt acceptance | Template/runtime contract có khớp? |
+| Provisioning failure rate | Lỗi theo template version, kind và step | Vấn đề ở schema, policy, provider hay artifact? |
+| Time to first observable signal | Từ deploy đến log/metric/trace hoặc job result đầu tiên | Developer có tự điều tra được? |
+| Runtime policy denial rate | Deny theo lý do, kind, environment | Form/default có gây khó hiểu? |
+| Rollback/recovery time | Thời gian phát hiện và khôi phục sự cố triển khai | Runbook và platform control plane có hiệu quả? |
+| Worker lag/DLQ visibility | % worker có metric/alert thích hợp | Có thấy được lỗi bất đồng bộ? |
+| Scheduled job deadline coverage | % job có kỳ thành công/deadline được theo dõi | Công việc theo lịch có thể tin cậy? |
+| Runtime resource efficiency | CPU/memory utilization, cost theo workload profile | Profile có phù hợp thực tế? |
+| Developer satisfaction | Phản hồi về template, deploy, log, quota, ngoại lệ | Platform có được dùng như sản phẩm? |
+
+Phân đoạn theo kind, template/runtime contract version, environment và owner class ở mức thích hợp; không đưa thông tin nhạy cảm hoặc high-cardinality IDs vào metric labels. Kết hợp số liệu với phỏng vấn để biết lý do chọn đường vòng ngoài golden path.
+
+### Cách diễn giải kết quả
+
+Nếu service deploy thành công 98% nhưng worker có tỷ lệ DLQ cao, việc tối ưu tốc độ tạo Deployment không giải quyết đúng vấn đề. Cần xem message schema, idempotency, retry và năng lực quan sát/triage. Nếu các scheduled job thường trễ deadline dù pod không lỗi, cần đánh giá quota, concurrency, thời gian chạy, missed schedule hoặc quy tắc business period.
+
+Chỉ số runtime tốt phải phản ánh **kết quả người dùng cần**, không chỉ tài nguyên hạ tầng đã tồn tại.
+
+## 22. Checklist thiết kế hợp đồng chạy trong IDP
+
+### Hợp đồng và kiến trúc
+
+- [ ] Có phân loại rõ online service, background worker và scheduled job.
+- [ ] Có schema/version cho phần chung, phần riêng và các tổ hợp được hỗ trợ.
+- [ ] Có contract về input, output, failure, trạng thái và trách nhiệm owner.
+- [ ] Template, reusable component, artifact và runtime contract được version hóa riêng.
+- [ ] Có mặc định an toàn và đường xin ngoại lệ có kiểm chứng.
+
+### Vận hành theo workload
+
+- [ ] Online service có startup/readiness/liveness hợp lý, graceful shutdown và route policy.
+- [ ] Worker có delivery assumption, idempotency, ack timing, bounded retry, DLQ và drain.
+- [ ] Scheduled job có cron/timezone, concurrency, missed-start, deadline, logical period và backfill.
+- [ ] Mỗi loại có resource profile, quota, scaling policy và bảo vệ downstream phù hợp.
+- [ ] Image digest, secret references, identity, network, dữ liệu và policy được kiểm tra tại điểm thực thi.
+
+### Tích hợp và nghiệm thu
+
+- [ ] Self-service API xác thực caller/owner, kiểm tra quota và operation idempotency.
+- [ ] Control plane đọc lại provider resource IDs/observed state; không suy READY từ file manifest.
+- [ ] Service catalog có owner, môi trường, revision, links và support route đúng thực tế.
+- [ ] Monitoring theo loại workload: latency/error, queue lag/DLQ và scheduled job deadlines.
+- [ ] Có sandbox end-to-end, failure injection, consumer tests, rollout/canary và rollback policy.
+- [ ] Có chỉ số DX: first running workload, lỗi ban đầu, time to telemetry và hỗ trợ.
+- [ ] Có hướng dẫn migration/deprecation khi contract hoặc runtime engine thay đổi.
+
+**Kết luận:** cung cấp hợp đồng chạy dịch vụ, tác vụ nền và công việc theo lịch là cách Internal Developer Platform chuyển các khả năng hạ tầng phức tạp thành **giao diện tự phục vụ có cam kết rõ ràng**. Online service cần bảo đảm phục vụ request và shutdown; worker cần xử lý message an toàn, idempotent; scheduled job cần bảo đảm quy tắc lịch và kết quả của từng run. Khi hợp đồng này được gắn với template, self-service API, policy bảo vệ, catalog và telemetry, developer có thể tập trung vào nghiệp vụ trong khi nền tảng duy trì những tiêu chuẩn vận hành có thể kiểm chứng.

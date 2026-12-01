@@ -55,12 +55,13 @@ class KnowledgeReportTests(unittest.TestCase):
         self.assertEqual(first.get("noKnowledgeFiles"), second.get("noKnowledgeFiles"))
 
     def test_incremental_handles_whitespace_edits_additions_and_deletions(self):
-        self.add_module("finished", {"vi/a.md": "\ufeffComplete"})
+        self.add_module("finished", {"vi/a.md": "\ufeffComplete", "en/empty.md": ""})
         partial = self.add_module(
-            "partial", {"vi/content.md": "actual text", "en/empty.md": " \n\t "}
+            "partial", {"vi/content.md": "actual text", "vi/empty.md": " \n\t ",
+                        "en/ignored.md": "English content"}
         )
-        self.add_module("blank", {"vi/empty.md": ""})
-        self.add_module("no-files", {})
+        self.add_module("blank", {"vi/empty.md": "", "en/filled.md": "English"})
+        self.add_module("no-files", {"en/filled.md": "English"})
 
         initial, scanner = self.scan()
         self.assertEqual(
@@ -75,6 +76,7 @@ class KnowledgeReportTests(unittest.TestCase):
         )
         self.assertEqual(scanner.stats["contentReads"], 3)
         self.assertEqual(len(scanner.updated), 3)  # Zero-byte files need no cache entry.
+        self.assertTrue(all("/content/knowledge/vi/" in key for key in scanner.updated))
         report_script.write_scan_cache(self.cache_path, self.root, scanner.updated)
         cache = report_script.load_scan_cache(self.cache_path, self.root)
 
@@ -83,8 +85,8 @@ class KnowledgeReportTests(unittest.TestCase):
         self.assertEqual(scanner.stats["contentReads"], 0)
         self.assertEqual(scanner.stats["cacheHits"], 3)
 
-        whitespace = partial / "content" / "knowledge" / "en" / "empty.md"
-        whitespace.write_text("Translated content", encoding="utf-8")
+        whitespace = partial / "content" / "knowledge" / "vi" / "empty.md"
+        whitespace.write_text("Written content", encoding="utf-8")
         # Force a distinct timestamp even when Windows updates it at coarse resolution.
         info = whitespace.stat()
         os.utime(whitespace, ns=(info.st_atime_ns, info.st_mtime_ns + 2_000_000_000))
@@ -97,6 +99,8 @@ class KnowledgeReportTests(unittest.TestCase):
         self.assert_same_data(refreshed, exhaustive)
         self.assertEqual(refreshed["summary"]["filledMarkdownFiles"], 3)
         self.assertEqual(refreshed["summary"]["blankMarkdownFiles"], 1)
+        self.assertEqual(refreshed["summary"]["finishedModules"], 2)
+        self.assertEqual(refreshed["summary"]["modulesWithoutMarkdown"], 1)
         self.assertEqual(scanner.stats["contentReads"], 2)
         self.assertEqual(scanner.stats["cacheHits"], 1)
         self.assertEqual(brute.stats["contentReads"], 3)
@@ -147,8 +151,8 @@ class KnowledgeReportTests(unittest.TestCase):
         summary = yaml.safe_load((self.root / "out" / "knowledge-finished.yml").read_text(
             encoding="utf-8"
         ))["summary"]
-        self.assertEqual(summary["finishedModules"], 0)
-        self.assertEqual(summary["unfinishedModules"], 1)
+        self.assertEqual(summary["finishedModules"], 1)
+        self.assertEqual(summary["unfinishedModules"], 0)
         self.assertEqual(summary["blankModules"], 1)
 
 

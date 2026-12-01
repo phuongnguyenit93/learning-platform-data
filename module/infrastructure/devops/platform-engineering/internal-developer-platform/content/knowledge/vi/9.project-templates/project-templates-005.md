@@ -1,528 +1,599 @@
 # Kiểm tra nội dung sinh ra bằng build, test và kiểm tra chính sách
 
-## Template chỉ đáng tin khi đầu ra được kiểm chứng
+## 1. Vì sao project template phải được kiểm tra như một sản phẩm?
 
-Project template trong Internal Developer Platform (IDP) giúp lập trình viên bắt đầu một dịch vụ hoặc thành phần mới với cấu trúc, cấu hình và quy trình đã được chuẩn hóa. Một template có thể tạo repository, mã nguồn khởi đầu, pipeline, cấu hình triển khai, dashboard, tài liệu và metadata catalog. Tuy nhiên, việc công cụ tạo được các file không chứng minh dự án sinh ra có thể build, chạy đúng hoặc đáp ứng chính sách của tổ chức.
+Trong một **Internal Developer Platform (IDP)**, developer tạo dịch vụ bằng một project template được tổ chức hỗ trợ. Kết quả có thể gồm repository, mã ứng dụng, dependency lockfile, pipeline CI/CD, manifest triển khai, metadata service catalog và cấu hình quan sát. Nếu một phần trong đó lỗi, trải nghiệm **self-service** bị gián đoạn ngay sau thao tác “Create service”.
 
-Template có thể chứa lỗi trong mã nguồn mẫu, dependency đã lỗi thời, cấu hình sai, đường dẫn không được thay thế, quyền quá rộng hoặc tài liệu không khớp với kết quả thực tế. Một thay đổi nhỏ trong biến đầu vào cũng có thể tạo ra một dự án không hợp lệ. Vì vậy, đội nền tảng cần kiểm tra cả template và nội dung được sinh ra trước khi phát hành phiên bản mới.
+Ví dụ, template `node-http-service` sinh repo `orders-api` với cấu trúc có vẻ hợp lệ, nhưng `npm run build` thất bại vì thiếu file `tsconfig.json`; hoặc pipeline chạy xanh nhưng Kubernetes Deployment yêu cầu container đặc quyền, trái chính sách nền tảng. Cả hai trường hợp đều cho thấy **render thành công không đồng nghĩa dự án có thể sử dụng và đủ điều kiện vận hành**.
 
-Một quy trình kiểm chứng đáng tin cậy thường kết hợp nhiều lớp:
+Project template cần được kiểm tra ở ba thời điểm riêng:
 
-1. Kiểm tra cấu trúc và metadata của chính template.
-2. Sinh dự án từ các bộ đầu vào đại diện.
-3. Kiểm tra nội dung, placeholder, file và cấu hình sau khi sinh.
-4. Build và chạy test của dự án được sinh ra.
-5. Quét dependency, mã nguồn, secret và cấu hình hạ tầng.
-6. Đánh giá policy và guardrail của nền tảng.
-7. Kiểm tra hành trình tạo dự án trong môi trường thử nghiệm.
-8. Lưu kết quả, artifact và bằng chứng để quyết định phát hành.
+1. **Trước khi phát hành template:** đội nền tảng render các tổ hợp đầu vào đại diện, chạy build/test và kiểm tra policy trên những repository thử nghiệm.
+2. **Trong mỗi lần tạo dự án:** scaffolder xác thực đầu vào, render, kiểm tra những thuộc tính bắt buộc và áp chính sách trước khi cấp tài nguyên.
+3. **Sau khi tạo repository:** CI của chính repository tiếp tục xác minh ứng dụng mỗi lần code hoặc dependency thay đổi; control plane thực thi lại các chính sách có ảnh hưởng đến tài nguyên.
 
-Mục tiêu là phát hiện lỗi ở đúng lớp, đưa phản hồi dễ hiểu cho người duy trì template và bảo đảm mỗi phiên bản được công bố có thể tái tạo và kiểm chứng.
+Mục tiêu không phải chạy tất cả phép kiểm tra ở mọi bước, mà là **đặt mỗi kiểm tra ở nơi phát hiện lỗi sớm, đáng tin và có khả năng chặn hành động không phù hợp**.
 
-## Phân biệt kiểm tra template và kiểm tra dự án được sinh ra
+### Mục tiêu học tập
 
-Hai đối tượng cần kiểm tra có liên quan nhưng không giống nhau:
+Sau bài học, bạn có thể:
 
-- **Template** là nguồn tạo dự án: metadata, schema đầu vào, template file, helper, hook, script và quy tắc sinh nội dung.
-- **Generated project** là kết quả sau khi áp dụng template với một bộ tham số cụ thể: mã nguồn, cấu hình, manifest, pipeline, tài liệu và các file liên quan.
+- Thiết kế chuỗi kiểm định từ schema, render, cấu trúc file đến build, test, policy và integration.
+- Tạo bộ fixture để kiểm thử project template với những tổ hợp đầu vào hợp lệ và không hợp lệ.
+- Kiểm chứng repository được sinh bằng công cụ build/test thực của stack.
+- Phân biệt kiểm tra policy tĩnh trong CI với quyền và chính sách thực thi khi provisioning/deploy.
+- Thiết kế trạng thái thất bại, kết quả kiểm định, retry và trách nhiệm sửa lỗi.
+- Đo chất lượng template bằng tỷ lệ build xanh, lỗi chính sách và thời gian đến lần chạy đầu tiên.
 
-Một template có thể hợp lệ về cú pháp nhưng vẫn sinh ra dự án không build được. Ví dụ, template YAML có thể parse thành công nhưng thay thế biến `serviceName` thành một tên package không hợp lệ. Ngược lại, một bộ đầu vào cụ thể có thể sinh dự án chạy tốt trong khi một nhánh điều kiện khác của template tạo ra cấu hình sai.
+## 2. Phân biệt các cấp chất lượng và nơi thực thi
 
-Do đó, cần kiểm tra cả hai cấp:
+Một vòng kiểm tra hoàn chỉnh thường có nhiều cổng nối tiếp. Mỗi cổng chứng minh một khía cạnh khác nhau của “dự án sẵn sàng”.
 
-| Đối tượng | Điều cần xác minh | Ví dụ kiểm tra |
-|---|---|---|
-| Template metadata | Schema, tên, phiên bản, owner và tham số | Parse YAML/JSON, kiểm tra trường bắt buộc |
-| Template logic | Điều kiện, helper, placeholder và file sinh ra | Unit test helper, kiểm tra biểu thức và nhánh điều kiện |
-| Generated files | Cấu trúc, nội dung, đường dẫn và quyền file | So sánh expected files, tìm placeholder còn sót |
-| Generated configuration | Cấu hình có hợp lệ với runtime và công cụ đích không | Parse manifest, lint pipeline, validate IaC |
-| Generated application | Có build và test thành công không | Compile, unit test, integration test, smoke test |
-| Generated security posture | Có đáp ứng guardrail không | Secret scan, dependency scan, policy-as-code |
-| User journey | Người dùng có thể tạo và tiếp tục sử dụng dự án không | Kiểm thử tạo repository, pipeline và catalog trong sandbox |
+| Lớp | Câu hỏi cần trả lời | Công cụ hoặc cách kiểm chứng | Khi nào chạy |
+| --- | --- | --- | --- |
+| Hợp đồng đầu vào | Tên, owner, workload, environment có hợp lệ? | JSON Schema + semantic validation | Form/API và tạo dự án |
+| Render | Biến có thay đúng, file bắt buộc có đủ? | Render smoke test, tree inspection | Template PR và tạo dự án |
+| Cú pháp/cấu trúc | YAML, JSON, IaC, workflow, metadata đọc được? | Parser, schema validator, lint | Template PR, CI |
+| Build | Mã có compile/package được từ checkout sạch? | `npm ci`, `npm run build` hoặc tương đương | Template PR, CI của repo |
+| Test | Hành vi khởi tạo có đúng? | Unit, contract, integration, smoke test | Template PR, CI, sandbox |
+| Security/supply chain | Artifact có bí mật, lỗ hổng, dependency không tin cậy? | Secret scan, SCA, SBOM, signature/provenance | Template PR, CI phát hành |
+| Policy | Repository, CI, workload có đáp ứng guardrail? | Policy-as-code + provider/admission check | Trước provisioning, CI, deploy |
+| Tích hợp | Repo/catalog/pipeline/tài nguyên có kết nối đúng? | Sandbox end-to-end và API readback | Test phát hành, sau provisioning |
+| Vận hành | Service start, health và telemetry hoạt động? | Runtime smoke, metrics/log/trace check | Sandbox và môi trường dev |
 
-Không nên chỉ kiểm tra template bằng cách chạy build trên repository chứa template. Build đó thường kiểm tra công cụ tạo template hoặc mã nguồn của generator, không kiểm tra ứng dụng mà lập trình viên sẽ nhận được.
+Có thể hình dung chuỗi kiểm định như sau:
 
-## Xác định hợp đồng đầu vào và đầu ra trước khi kiểm thử
-
-### Đầu vào cần có schema rõ ràng
-
-Mỗi template cần định nghĩa những tham số mà người dùng được phép cung cấp, gồm kiểu dữ liệu, tính bắt buộc, giá trị mặc định, miền giá trị và quy tắc tương tác. Ví dụ, template dịch vụ web có thể nhận:
-
-- `serviceName`: tên dịch vụ theo quy ước đặt tên.
-- `owner`: nhóm sở hữu phải tồn tại trong danh mục nhóm.
-- `runtime`: runtime nằm trong danh sách được hỗ trợ.
-- `region`: vùng triển khai được phép.
-- `exposure`: phạm vi truy cập như `internal` hoặc `public`, nếu loại dịch vụ cho phép.
-- `database`: lựa chọn có hoặc không tạo database đi kèm.
-
-Không nên coi mọi chuỗi do người dùng nhập là an toàn để chèn vào tên file, package, URL hoặc cấu hình. Cần xác thực và chuẩn hóa theo ngữ cảnh sử dụng. Ví dụ, `serviceName` có thể hợp lệ theo DNS label nhưng chưa chắc hợp lệ với tên package Java hoặc module Go. Nếu một giá trị được dùng ở nhiều nơi, template cần chuyển đổi theo từng quy tắc thay vì chèn nguyên văn.
-
-### Đầu ra cần có tiêu chí chấp nhận
-
-Trước khi viết test, hãy xác định một dự án được sinh ra phải có những gì. Ví dụ:
-
-- Có cấu trúc source và test theo quy ước.
-- Có manifest build với dependency được quản lý.
-- Có pipeline kiểm tra và build.
-- Có cấu hình triển khai theo profile đã chọn.
-- Có health check, logging và metadata owner.
-- Có hướng dẫn chạy local và triển khai.
-- Không còn placeholder chưa được thay thế.
-- Không chứa secret, file tạm hoặc cấu hình môi trường của người tạo template.
-
-Tiêu chí cần kiểm tra được bằng máy ở những nơi có thể. Những yêu cầu cần đánh giá bằng con người, chẳng hạn tài liệu có dễ hiểu hay không, vẫn cần review nhưng nên có checklist cụ thể.
-
-## Lớp 1: Kiểm tra cấu trúc và metadata template
-
-Trước khi sinh dự án, xác minh template có thể được hệ thống catalog hoặc scaffolder đọc đúng.
-
-Các kiểm tra thường gồm:
-
-- Metadata có ID, tên, mô tả, owner và phiên bản theo schema.
-- Các trường đầu vào được khai báo đầy đủ và không trùng tên.
-- Giá trị mặc định thuộc miền hợp lệ.
-- Các lựa chọn có điều kiện tham chiếu tới trường tồn tại.
-- Đường dẫn template nằm trong phạm vi được phép.
-- Hook hoặc script được khai báo có file tương ứng.
-- Phiên bản công cụ tạo template nằm trong phạm vi hỗ trợ.
-- Tài liệu mô tả đúng các tham số và kết quả được sinh ra.
-
-Ví dụ, nếu template khai báo `runtime` có các lựa chọn `java-21` và `node-22`, mọi điều kiện trong file template phải tham chiếu đúng hai giá trị đó. Nếu metadata mặc định là `python-3.12` nhưng lựa chọn này không được khai báo, template cần bị chặn trước khi phát hành.
-
-Kiểm tra schema phát hiện lỗi cấu trúc sớm và rẻ. Tuy nhiên, nó không chứng minh logic sinh file đúng hoặc công cụ đích có thể sử dụng cấu hình được tạo ra.
-
-## Lớp 2: Sinh dự án với bộ đầu vào có chủ đích
-
-### Kiểm thử bộ đầu vào đại diện
-
-Không nên chỉ sinh dự án với một bộ tham số mặc định. Hãy chọn các trường hợp đại diện cho những nhánh quan trọng:
-
-| Trường hợp | Bộ đầu vào minh họa | Mục tiêu |
-|---|---|---|
-| Mặc định | Runtime và profile mặc định | Xác minh hành trình phổ biến |
-| Runtime thay thế | `node-22` thay cho `java-21` | Kiểm tra nhánh sinh file theo runtime |
-| Có database | `database: true` | Kiểm tra file migration, secret reference và dependency |
-| Không có database | `database: false` | Bảo đảm file liên quan được bỏ qua sạch sẽ |
-| Public exposure | `exposure: public` | Kiểm tra gateway, TLS và policy bổ sung |
-| Tên biên hợp lệ | Tên ngắn hoặc gần giới hạn cho phép | Phát hiện lỗi chuẩn hóa và độ dài |
-| Giá trị không hợp lệ | Tên có ký tự cấm hoặc runtime không hỗ trợ | Bảo đảm request bị từ chối với lỗi rõ ràng |
-
-Ma trận test nên dựa trên các nhánh logic và rủi ro, không nhất thiết thử mọi tổ hợp tham số. Nếu có nhiều trường độc lập, số tổ hợp tăng rất nhanh. Có thể dùng equivalence partitioning, boundary testing và pairwise testing để chọn tập đầu vào đủ đại diện.
-
-### Kiểm tra đường dẫn và placeholder
-
-Sau khi sinh dự án, kiểm tra:
-
-- Các file bắt buộc có mặt.
-- File chỉ dành cho một lựa chọn không xuất hiện khi lựa chọn đó bị tắt.
-- Tên file và thư mục phản ánh đúng tham số.
-- Placeholder như `{{serviceName}}`, `${OWNER}` hoặc marker của template không còn sót trong file cần hoàn chỉnh.
-- Không có file tạm, log generator hoặc metadata nội bộ không được phép phát hành.
-- Không có đường dẫn bất thường thoát khỏi thư mục đích.
-- Quyền file và bit thực thi của script đúng với mục đích.
-
-Một số placeholder có thể được giữ lại có chủ đích trong file mẫu mà người dùng cần điền sau này. Khi đó, cần có allowlist rõ ràng cho placeholder được phép tồn tại; không nên bỏ qua mọi chuỗi có dạng `${...}` vì có thể che giấu lỗi thay thế.
-
-### Kiểm tra nội dung sinh ra
-
-Kiểm tra nội dung theo từng loại file. Ví dụ:
-
-- `package.json` có tên package hợp lệ và dependency đúng runtime.
-- `pom.xml` hoặc `build.gradle` có group, artifact và version phù hợp.
-- `go.mod` có module path hợp lệ.
-- Manifest Kubernetes có namespace, label và resource request phù hợp.
-- Pipeline dùng đúng đường dẫn build và test.
-- File catalog có owner và system hợp lệ.
-- README có lệnh chạy local khớp với dự án được tạo.
-
-Nên parse bằng công cụ hiểu định dạng thay vì chỉ tìm chuỗi. Một file YAML có thể chứa từ khóa mong đợi nhưng vẫn sai cấu trúc hoặc kiểu dữ liệu.
-
-## Lớp 3: Build dự án được sinh ra
-
-Build xác minh mã nguồn và cấu hình đủ nhất quán để công cụ build tạo artifact. Tùy runtime, bước này có thể gồm:
-
-- Cài dependency từ lockfile hoặc phiên bản đã khóa.
-- Compile hoặc transpile mã nguồn.
-- Kiểm tra type và lint.
-- Tạo binary, package hoặc container image.
-- Kiểm tra artifact có thể được đóng gói và truy xuất.
-
-Ví dụ, một dự án Node.js có thể chạy `npm ci`, `npm run lint`, `npm test` và `npm run build`. Dự án Java có thể chạy build tool với dependency cache sạch. Dự án Go có thể chạy `go test ./...` và `go build ./...`.
-
-Build nên chạy trong môi trường CI sạch và có phiên bản công cụ được xác định. Nếu build chỉ thành công vì máy của người tạo template có package hoặc file cấu hình cục bộ, dự án sinh ra có thể thất bại ở môi trường của nhóm khác.
-
-### Tái lập build
-
-Một kết quả build có thể tin cậy cần tái lập được. Để đạt điều đó:
-
-- Khóa phiên bản dependency bằng lockfile hoặc cơ chế tương đương.
-- Xác định phiên bản runtime và build tool.
-- Tránh phụ thuộc vào file hoặc biến môi trường chỉ có trên máy cá nhân.
-- Dùng nguồn package được phê duyệt và kiểm soát checksum khi phù hợp.
-- Không tải dependency không giới hạn phiên bản trong lúc build.
-- Ghi nhận commit template, tham số test và phiên bản generator.
-
-Nếu dependency được cập nhật tự động, cần có quy trình kiểm tra và cập nhật lockfile. Mục tiêu không phải giữ mọi dependency bất biến mãi mãi mà là biết chính xác phiên bản nào đã được kiểm thử và có thể tái tạo kết quả.
-
-## Lớp 4: Chạy test trên dự án được sinh ra
-
-### Unit test và kiểm tra logic cơ bản
-
-Unit test kiểm tra các đơn vị mã nguồn mà template tạo ra. Template nên có test mẫu có ý nghĩa, không chỉ một test luôn trả về thành công. Ví dụ, service có thể kiểm tra validation đầu vào, xử lý lỗi, mapping dữ liệu và logic nghiệp vụ mẫu.
-
-Nếu template có helper hoặc script sinh file, cần kiểm tra riêng các helper đó. Ví dụ, hàm chuẩn hóa tên dịch vụ cần test với chữ hoa, dấu gạch, chuỗi rỗng, ký tự không hợp lệ và giới hạn độ dài.
-
-### Integration test
-
-Integration test kiểm tra các thành phần làm việc cùng nhau. Tùy template, có thể kiểm tra:
-
-- Service kết nối tới database thử nghiệm.
-- API gọi được dependency giả lập hoặc test service.
-- Message producer gửi được event và consumer xử lý được.
-- Authentication middleware từ chối request không hợp lệ.
-- Health endpoint phản ánh trạng thái ứng dụng.
-- Cấu hình migration chạy được trên database tạm.
-
-Ưu tiên dependency ephemeral hoặc mock có ranh giới rõ. Không dùng database production, tài khoản cloud thật hoặc secret của người dùng trong quá trình test template. Nếu cần kiểm tra tích hợp với cloud, hãy dùng account sandbox và giới hạn quota, quyền cùng thời gian tồn tại.
-
-### Smoke test và kiểm tra khởi động
-
-Sau khi build artifact, có thể khởi động service trong môi trường thử nghiệm rồi kiểm tra:
-
-- Process khởi động thành công.
-- Health endpoint trả kết quả mong đợi.
-- Cấu hình bắt buộc được nạp.
-- Service không thoát ngay sau khi khởi động.
-- Log không chứa secret hoặc thông tin nhạy cảm.
-- Một request cơ bản có thể đi qua luồng chính.
-
-Smoke test không thay thế integration test hoặc kiểm thử hiệu năng. Nó xác nhận một số điều kiện tối thiểu để biết artifact có thể khởi động và phản hồi.
-
-### Test theo lựa chọn của template
-
-Nếu template sinh ra nhiều biến thể, cần chạy test trên những nhánh quan trọng. Ví dụ, biến thể có database phải build và test với migration; biến thể không có database phải không tham chiếu tới cấu hình hoặc secret database. Biến thể public cần có cấu hình TLS và policy phù hợp; biến thể internal không nên vô tình tạo endpoint public.
-
-Không nên giả định rằng test của biến thể mặc định chứng minh mọi biến thể khác đều đúng.
-
-## Lớp 5: Kiểm tra chính sách và bảo mật
-
-Build thành công không có nghĩa dự án an toàn. Generated project cần được đánh giá theo các guardrail mà Platform cam kết.
-
-### Kiểm tra dependency và supply chain
-
-Các bước thường gặp:
-
-- Quét dependency để phát hiện lỗ hổng đã biết.
-- Kiểm tra dependency có nguồn từ registry được phép.
-- Phát hiện package không còn duy trì hoặc license không phù hợp với chính sách tổ chức.
-- Kiểm tra lockfile và tính nhất quán giữa manifest với dependency thực tế.
-- Quét container base image và artifact nếu template tạo image.
-- Tạo hoặc lưu Software Bill of Materials (SBOM) nếu quy trình yêu cầu.
-- Kiểm tra provenance hoặc chữ ký artifact khi hệ thống build hỗ trợ.
-
-Kết quả scan cần được đánh giá theo mức độ nghiêm trọng và policy hiện hành. Không nên chỉ hiển thị số lượng lỗ hổng mà không cho biết điều kiện nào chặn phát hành, điều kiện nào cần theo dõi và cách cập nhật dependency.
-
-### Secret scanning
-
-Template không được chứa token, mật khẩu, private key hoặc credential thật. Generated project cần được quét để phát hiện:
-
-- Secret vô tình được đưa vào file cấu hình.
-- Credential mẫu có hình dạng giống secret thực.
-- File `.env` cá nhân hoặc file cấu hình local bị sinh ra ngoài ý muốn.
-- Giá trị nhạy cảm bị ghi vào README, pipeline hoặc log.
-
-Nếu cần cung cấp cấu hình bí mật, template nên tạo secret reference hoặc hướng dẫn người dùng lấy secret từ hệ thống quản lý bí mật. Không đưa giá trị secret vào tham số template hoặc output của generator.
-
-### Static analysis và kiểm tra mã nguồn
-
-Static analysis có thể phát hiện lỗi bảo mật, cấu hình không an toàn và vấn đề chất lượng trước khi chạy ứng dụng. Các kiểm tra có thể gồm:
-
-- Quy tắc phân tích mã theo ngôn ngữ.
-- Kiểm tra injection, xử lý dữ liệu và xác thực.
-- Kiểm tra cấu hình CORS, TLS, authentication và authorization.
-- Kiểm tra Dockerfile và container configuration.
-- Kiểm tra quyền file, user chạy container và capability.
-- Kiểm tra dependency được khai báo nhưng không dùng hoặc bị bỏ quên.
-
-Template nên tạo ra cấu hình an toàn theo mặc định. Những lựa chọn yếu như tắt authentication hoặc chạy container bằng root không nên xuất hiện như mặc định thuận tiện.
-
-### Policy-as-code cho cấu hình hạ tầng
-
-Nếu template sinh Kubernetes manifest, Terraform, Helm hoặc cấu hình hạ tầng khác, cần chạy policy-as-code trên output thực tế. Ví dụ, policy có thể kiểm tra:
-
-- Container khai báo CPU và memory requests/limits.
-- Image dùng registry được phép và không dùng tag `latest` nếu chính sách cấm.
-- Workload không chạy privileged và không dùng host namespace ngoài phạm vi cho phép.
-- Secret không được nhúng trực tiếp vào manifest.
-- Ingress public phải có TLS và cơ chế bảo vệ bắt buộc.
-- Storage hoặc database dùng mã hóa và cấu hình backup phù hợp.
-- Tài nguyên có owner, environment và cost allocation metadata.
-- Region và loại tài nguyên nằm trong allowlist.
-
-Policy cần được áp dụng trên file được sinh ra sau khi tham số đã được thay thế. Kiểm tra template nguồn có chứa chuỗi `readOnlyRootFilesystem: true` không đủ; giá trị cuối cùng có thể bị một nhánh điều kiện hoặc overlay ghi đè.
-
-### Phân biệt lỗi chặn và cảnh báo
-
-Không phải mọi phát hiện đều cần chặn quá trình phát hành. Có thể phân loại:
-
-| Kết quả | Hành vi | Ví dụ |
-|---|---|---|
-| Blocker | Dừng phát hành template hoặc generated project | Secret thật, policy bắt buộc bị vi phạm, build thất bại |
-| Error | Không đạt hợp đồng hoặc chức năng chính | Thiếu file bắt buộc, test thất bại, manifest sai schema |
-| Warning | Có rủi ro hoặc khuyến nghị cần xử lý | Dependency sắp hết hỗ trợ, thiếu một dashboard tùy chọn |
-| Info | Ghi nhận thông tin phục vụ theo dõi | Phiên bản runtime hoặc danh sách artifact được tạo |
-
-Ngưỡng chặn cần được công bố và áp dụng nhất quán. Nếu mọi cảnh báo đều làm pipeline thất bại, người duy trì có thể tìm cách tắt kiểm tra. Nếu lỗi nghiêm trọng chỉ được ghi nhận như cảnh báo, template có thể phát hành một dự án không an toàn.
-
-## Lớp 6: Kiểm tra hành trình tạo dự án trong môi trường thử nghiệm
-
-Unit test và build không xác minh toàn bộ trải nghiệm từ Portal tới repository. Một kiểm thử end-to-end có thể chạy quy trình scaffolding trong sandbox:
-
-1. Gửi yêu cầu tạo dự án với một bộ tham số đã định.
-2. Kiểm tra generator tạo đúng repository hoặc thư mục output.
-3. Xác nhận metadata catalog và owner được đăng ký đúng.
-4. Kiểm tra pipeline được tạo và nhận diện đúng project.
-5. Chạy pipeline hoặc các bước build/test tương đương.
-6. Xác minh trạng thái và liên kết được hiển thị cho người dùng.
-7. Thu hồi tài nguyên thử nghiệm sau khi hoàn tất.
-
-Kiểm thử end-to-end cần dùng tenant, repository, namespace và credential sandbox. Đặt giới hạn thời gian và quota để tránh rò rỉ tài nguyên hoặc tạo chi phí ngoài dự kiến. Không dùng repository production hay gửi thông báo tới nhóm thật khi chỉ đang kiểm tra template.
-
-Nếu không thể tạo tài nguyên cloud thật trong mọi lần test, có thể chia thành hai cấp: kiểm tra adapter bằng mock hoặc fake service trong CI thường xuyên, và kiểm thử tích hợp trên môi trường sandbox theo lịch hoặc trước phiên bản quan trọng.
-
-## Tổ chức pipeline kiểm chứng template
-
-Một pipeline tham khảo có thể được tổ chức theo thứ tự từ nhanh tới tốn kém:
-
-```mermaid
+~~~mermaid
 flowchart TD
-    A[Pull request thay đổi template] --> B[Kiểm tra metadata và schema]
-    B --> C[Unit test helper và template logic]
-    C --> D[Sinh project theo ma trận đầu vào]
-    D --> E[Kiểm tra file, placeholder và nội dung]
-    E --> F[Lint và validate cấu hình]
-    F --> G[Build và unit test generated project]
-    G --> H[Integration test và smoke test]
-    H --> I[Security scan và policy-as-code]
-    I --> J[End-to-end sandbox nếu cần]
-    J --> K[Tổng hợp bằng chứng và kết quả]
-    K --> L{Đạt release gate?}
-    L -->|Có| M[Đưa template vào kênh phát hành]
-    L -->|Không| N[Trả lỗi cho owner và sửa]
-```
+    A[Template PR hoặc Create Project] --> B[Validate input & identity]
+    B --> C[Render skeleton]
+    C --> D{File + schema hợp lệ?}
+    D -->|Không| X[FAIL: báo lỗi và ngừng]
+    D -->|Có| E[Build + unit / integration test]
+    E --> F{Test đạt?}
+    F -->|Không| X
+    F -->|Có| G[Static security + policy check]
+    G --> H{Policy đạt?}
+    H -->|Không| X
+    H -->|Có| I[Provision với authorization / quota]
+    I --> J[Readback provider + runtime smoke]
+    J --> K{Đạt output contract?}
+    K -->|Có| L[READY]
+    K -->|Không| M[PARTIAL_FAILURE / hướng khôi phục]
+~~~
 
-Các bước có thể chạy song song sau khi project được sinh ra, chẳng hạn build và quét dependency. Tuy nhiên, nên giữ thứ tự phụ thuộc: chưa thể kiểm tra output trước khi sinh, và chưa thể chạy test ứng dụng nếu build chưa tạo được artifact cần thiết.
+Sơ đồ là **luồng logic**, không bắt buộc triển khai đồng bộ toàn bộ build trước mọi yêu cầu tạo repo. Ví dụ một scaffolder có thể dựa vào bản template đã qua kiểm thử phát hành, chỉ render/validate trong lúc tạo, rồi để pipeline của repo mới chạy build thật. Hợp đồng phải nói rõ trạng thái `READY` có bao gồm **first green build** hay chỉ chứng minh repo và tích hợp bắt buộc đã được cấu hình.
 
-Ví dụ một pipeline CI tổng quát:
+## 3. Định nghĩa đầu ra bắt buộc và tiêu chí nghiệm thu
 
-```yaml
-stages:
-  - validate-template
-  - generate
-  - verify-output
-  - build-and-test
-  - security-and-policy
-  - publish
+Trước khi viết test, cần biết project template cam kết tạo những gì. Đội nền tảng nên quản lý **output contract** theo từng loại workload và template version.
 
-validate-template:
-  script:
-    - platform-template validate ./templates/web-service
-    - platform-template test ./templates/web-service
+Ví dụ HTTP service `orders-api`:
 
-generate:
-  script:
-    - platform-template render ./templates/web-service --values ./tests/fixtures/default.yml --output ./generated/default
-    - platform-template render ./templates/web-service --values ./tests/fixtures/with-database.yml --output ./generated/with-database
+| Hạng mục | Artifact hoặc trạng thái mong đợi | Điều kiện đạt |
+| --- | --- | --- |
+| Mã ứng dụng | `src/`, entry point, health handler | Compile; start và phản hồi health request |
+| Kiểm thử | `test/`, script test | Chạy từ checkout sạch, exit code 0 |
+| Dependency | `package.json`, `package-lock.json` | `npm ci` hoàn thành, lockfile nhất quán |
+| Container | `Dockerfile`, `.dockerignore` | Build image được; không chạy mặc định với root nếu policy cấm |
+| CI | `.github/workflows/ci.yml` | YAML/workflow hợp lệ, chỉ gọi scripts tồn tại |
+| Triển khai | `deploy/` hoặc module được version hóa | Manifest/IaC hợp lệ, vượt qua policy tương ứng |
+| Catalog | `catalog-info.yaml` | Đúng schema, owner tồn tại, entity đăng ký được |
+| Quan sát | Instrumentation và cấu hình hợp lệ | Cùng `service.name`; smoke test phát tín hiệu khi yêu cầu |
+| Tài liệu | `README.md`, hướng dẫn vận hành | Lệnh hướng dẫn khớp với repo được sinh |
+| Nguồn template | `template.lock.yaml` hoặc metadata tương đương | Ghi template version không nhạy cảm |
 
-verify-output:
-  script:
-    - ./scripts/check-generated-files.ps1 ./generated/default
-    - ./scripts/check-generated-files.ps1 ./generated/with-database
+Điều kiện nghiệm thu phải **định lượng hoặc kiểm chứng được**. “Có file pipeline” yếu hơn “pipeline parse thành công, gọi script có thật và một lần chạy kiểm định xanh”. “Có catalog YAML” khác với “entity đã xuất hiện trong catalog với đúng owner”.
 
-build-and-test:
-  script:
-    - ./scripts/verify-generated-projects.ps1 ./generated
+Không đòi mọi workload có artifact không phù hợp. Library có thể không có Deployment; background worker không nhất thiết có HTTP health endpoint; worker cần test retry/idempotency và queue metrics. Output contract nên công bố file **bắt buộc**, **có điều kiện** và **không áp dụng**.
 
-security-and-policy:
-  script:
-    - ./scripts/scan-generated-projects.ps1 ./generated
-    - ./scripts/check-policies.ps1 ./generated
+### Ba tập điều kiện cần tách
 
-publish:
-  script:
-    - platform-template publish ./templates/web-service
-  only:
-    - protected-branch
-```
+- **Acceptance của template release:** chất lượng skeleton cho mọi tổ hợp được hỗ trợ.
+- **Acceptance của một operation tạo dịch vụ:** tài nguyên, owner, link và trạng thái đã cấp phát theo hợp đồng.
+- **Acceptance của service runtime:** build hiện tại, health, policy admission và telemetry khi chạy thực tế.
 
-Đây là ví dụ minh họa cấu trúc pipeline, không phải cú pháp bắt buộc của một CI provider cụ thể. Lệnh thực tế cần được thay bằng công cụ và script của tổ chức. Bước publish chỉ chạy sau khi các gate bắt buộc đạt và theo quyền phát hành đã quy định.
+Nếu gộp ba tập vào một cờ “success”, đội nền tảng sẽ khó biết lỗi do generator, pipeline, catalog hay ứng dụng sau khi người dùng chỉnh sửa.
 
-## Quản lý fixture, ma trận và tính tái lập
+## 4. Dựng bộ fixture kiểm thử template
 
-### Lưu bộ đầu vào test cùng template
+Một template có tham số: `serviceName`, `ownerTeam`, `workloadKind`, `visibility`, `dataClassification`, `deploymentTarget`. Chỉ render một input “happy path” dễ bỏ sót những nhánh có điều kiện.
 
-Fixture là các bộ tham số đại diện được lưu trong repository để mọi lần chạy có thể tái tạo. Ví dụ:
+### Ví dụ fixture đầu vào hợp lệ
 
-```yaml
-# tests/fixtures/default.yml
-serviceName: orders-api
-owner: team-commerce
-runtime: java-21
-resourceProfile: standard
-database: false
-exposure: internal
-```
+~~~json
+{
+  "templateId": "node-http-service",
+  "templateVersion": "2.1.0",
+  "parameters": {
+    "serviceName": "orders-api",
+    "displayName": "Orders API",
+    "ownerTeam": "group:default/team-checkout",
+    "dataClassification": "internal",
+    "visibility": "private",
+    "deploymentTarget": "kubernetes",
+    "region": "ap-southeast-1"
+  }
+}
+~~~
 
-```yaml
-# tests/fixtures/with-database.yml
-serviceName: inventory-api
-owner: team-commerce
-runtime: java-21
-resourceProfile: standard
-database: true
-exposure: internal
-```
+Đây là dữ liệu **minh họa**, không khẳng định tổ chức hỗ trợ region hay template version này. Fixture thực tế phải dùng các giá trị mà môi trường kiểm thử cấp quyền.
 
-Fixture không nên chứa secret thật. Nếu cần kiểm tra secret reference, dùng giá trị giả có định dạng rõ hoặc ID tham chiếu sandbox. Không dùng fixture để lưu token của pipeline hay mật khẩu của môi trường thử nghiệm.
+Nên có các nhóm fixture:
 
-### Chọn test theo rủi ro
+| Nhóm | Input ví dụ | Kết quả mong đợi |
+| --- | --- | --- |
+| Đường chuẩn | `orders-api`, owner hợp lệ, triển khai dev | Render, build, test và policy đạt |
+| Tối giản | Deploy target `none`, trường tùy chọn bỏ trống | Không sinh manifest không dùng |
+| Ranh giới | Tên dài đúng mức tối đa, ký tự Unicode ở display name | Canonical slug đúng quy tắc, text được escape |
+| Sai cú pháp | `Orders_API`, path `../x`, unknown field | Từ chối trước render với lỗi theo field |
+| Sai tham chiếu | Owner group không tồn tại | Từ chối bằng semantic validation |
+| Không được phép | Caller tạo dự án cho đội khác | Từ chối bằng authorization |
+| Vượt quota | Tạo yêu cầu hạ tầng vượt hạn mức | Từ chối bằng policy/quota |
+| Trùng tên | Hai request cùng slug/scope | Chỉ một reservation thành công |
+| Retry | Cùng idempotency key/payload | Cùng operation, không tạo tài nguyên thứ hai |
+| Lỗi một phần | Repo tạo được, catalog đăng ký lỗi | Giữ repo; báo trạng thái và bước retry |
 
-Có thể chia ma trận thành:
+**Không cần kiểm tra toàn bộ tích Descartes** của mọi tham số. Hãy dùng pairwise hoặc risk-based testing: đảm bảo những cặp có ảnh hưởng đến cấu hình/security (data classification × visibility, workload × deployment target, runtime × CI workflow) có đại diện; tăng độ phủ khi lỗi thực tế chỉ ra tổ hợp chưa được kiểm chứng.
 
-- **Happy path**: các cấu hình phổ biến và được khuyến nghị.
-- **Boundary**: tên dài nhất, số replica tối thiểu/tối đa, thời hạn nhỏ nhất/lớn nhất.
-- **Conditional**: bật/tắt database, public/internal, loại runtime hoặc profile.
-- **Invalid input**: enum không tồn tại, trường bắt buộc thiếu, ký tự không được phép.
-- **Compatibility**: phiên bản generator và runtime còn được hỗ trợ.
-- **Security-sensitive**: lựa chọn có thể ảnh hưởng quyền, mạng, secret hoặc dữ liệu.
+### Đảm bảo kết quả render tái lập
 
-Nếu mỗi nhánh điều kiện tạo ra nhiều file khác nhau, cần ít nhất một fixture kiểm tra từng nhánh quan trọng. Nếu có thể, dùng test property hoặc invariant để kiểm tra những quy tắc phải luôn đúng với mọi đầu vào hợp lệ, chẳng hạn mọi workload đều phải có owner và resource limits.
+Để test ổn định, cố định template version, input, phiên bản công cụ, clock/timestamp nếu có trong artifact, dependency được lock và seed khi sinh dữ liệu giả. Tránh snapshot chứa URL/ID ngẫu nhiên từ provider thật.
 
-### Ghi nhận nguồn gốc kết quả
+Nếu file chứa giá trị thời gian hoặc random ID bắt buộc, so sánh **hình dạng và invariant** thay vì ép trùng byte với bản snapshot. Ví dụ kiểm tra URL đúng loại, ref đúng owner, revision có định dạng hợp lệ và không trùng nơi không được phép.
 
-Mỗi lần kiểm chứng nên ghi lại:
+## 5. Kiểm tra file sau render: nhanh, cụ thể và không gây tác dụng phụ
 
-- Commit hoặc version của template.
-- Phiên bản generator và toolchain.
-- Fixture hoặc bộ tham số đã dùng.
-- Image hoặc môi trường chạy test.
-- Kết quả build, test, scan và policy.
-- Artifact hoặc báo cáo được tạo.
-- Thời điểm và pipeline run ID.
+Đây là lớp test dễ chạy nhất và nên chặn sớm lỗi của generator. Nội dung cần xác nhận cả **sự tồn tại**, **định dạng**, **quan hệ giữa file**, **an toàn đường dẫn** và **việc thay placeholder**.
 
-Những thông tin này giúp đội nền tảng tái tạo lỗi và chứng minh phiên bản được phát hành đã qua các gate nào. Không đưa dữ liệu nhạy cảm của môi trường thử nghiệm vào artifact báo cáo.
+### Những kiểm tra nên có
 
-## Xử lý lỗi và phản hồi cho người duy trì template
+1. Các file được yêu cầu theo output contract đều tồn tại và không rỗng ở chỗ bắt buộc.
+2. Không còn token placeholder như `{{ serviceName }}`, `__OWNER__` hoặc biến renderer chưa thay.
+3. Mọi file nằm dưới output root cho phép; không có path traversal, symlink thoát workspace hoặc tên file bị cấm.
+4. JSON/YAML/TOML/HCL được parse bằng công cụ/schema tương ứng; file cấu hình không mâu thuẫn.
+5. `package.json`, lockfile và lệnh được tham chiếu trong pipeline/README nhất quán.
+6. Catalog component, image, metric `service.name` và tên repository ánh xạ từ cùng canonical slug.
+7. Không có secret, token, khóa riêng hoặc dữ liệu nhạy cảm trong nội dung sinh ra.
+8. File không vô tình chứa shell expression hoặc nội dung có thể bị thực thi do đầu vào được render sai ngữ cảnh.
 
-Một pipeline chỉ hữu ích khi lỗi chỉ ra được vấn đề và nơi cần sửa. Thay vì chỉ báo “template failed”, kết quả nên nêu:
+Lưu ý: một biểu thức như `${{ github.sha }}` trong GitHub Actions là **cú pháp hợp lệ của pipeline**. Test phát hiện placeholder chưa render phải biết phạm vi engine của template, để tránh gắn nhãn nhầm những biểu thức runtime hợp lệ.
 
-- Giai đoạn thất bại: render, validation, build, test, scan hay policy.
-- Fixture hoặc bộ tham số gây lỗi.
-- File và dòng liên quan nếu có thể.
-- Mã lỗi ổn định và thông điệp có thể hành động.
-- Quy tắc policy bị vi phạm và cách khắc phục.
-- Liên kết tới log hoặc artifact với quyền truy cập phù hợp.
+### Minh họa một phép kiểm tra cấu trúc
 
-Ví dụ:
+~~~typescript
+// Pseudocode kiểm định cây file sau render; không phụ thuộc framework cụ thể.
+async function verifyGeneratedProject(root: string, contract: OutputContract) {
+  assertAllFilesInsideRoot(root);
+  assertRequiredPaths(root, contract.requiredFiles);
+  assertNoUnresolvedScaffolderTokens(root, contract.templateSyntax);
+  assertNoSensitiveValues(root);
 
-```text
-GATE: policy
-FIXTURE: with-public-exposure.yml
-FILE: generated/with-public/k8s/ingress.yaml
-RULE: PUBLIC_INGRESS_REQUIRES_TLS
-RESULT: BLOCKED
-DETAIL: Ingress public chưa khai báo cấu hình TLS.
-ACTION: Bổ sung cấu hình TLS từ profile được hỗ trợ rồi chạy lại validation.
-```
+  const packageJson = readJson(root, "package.json");
+  assertHasScripts(packageJson, ["lint", "test", "build"]);
+  assertLockfileMatchesManifest(root);
 
-Thông báo không nên đưa secret, token, toàn bộ environment variables hoặc dữ liệu nhạy cảm vào log. Nếu test thất bại do dependency bên ngoài không khả dụng, pipeline cần phân biệt lỗi hạ tầng kiểm thử với lỗi của template. Có thể retry có giới hạn đối với lỗi tạm thời, nhưng không nên tự động retry vô hạn hoặc biến mọi lỗi thành pass.
+  const ci = readYaml(root, ".github/workflows/ci.yml");
+  assertCiCallsExistingScripts(ci, packageJson.scripts);
+  assertCiPermissions(ci, { contents: "read" });
 
-## Quản lý artifact và môi trường kiểm thử an toàn
+  const catalog = readYaml(root, "catalog-info.yaml");
+  assertEqual(catalog.metadata.name, contract.serviceName);
+  assertEqual(catalog.spec.owner, contract.ownerRef);
+}
+~~~
 
-Generated project có thể chứa mã nguồn, cấu hình và metadata nhạy cảm. Artifact test cần được lưu ở nơi có quyền truy cập phù hợp, thời hạn lưu giữ rõ và quy trình xóa sau khi hết nhu cầu.
+Hàm trên là **pseudocode** để biểu đạt invariant; các hàm như `assertAllFilesInsideRoot` cần xử lý đường dẫn canonical và symlink thực sự. Không coi việc tìm chuỗi bằng regex là đủ để kiểm định YAML, GitHub Actions hay manifest Kubernetes.
 
-Một môi trường kiểm thử an toàn nên:
+### Snapshot/golden tests có giới hạn nào?
 
-- Chạy trong container hoặc runner cô lập với quyền tối thiểu.
-- Không dùng credential production.
-- Giới hạn network egress nếu template hoặc script không cần truy cập mạng rộng.
-- Không chạy hook hoặc script không đáng tin cậy trên runner có quyền quản trị.
-- Dùng filesystem và workspace riêng cho từng lần chạy.
-- Giới hạn CPU, memory, thời gian và dung lượng artifact.
-- Thu hồi repository, namespace, database và resource sandbox sau kiểm thử.
-- Giữ log đủ để điều tra nhưng loại bỏ secret và dữ liệu không cần thiết.
+Snapshot hữu ích để phát hiện file bị thay ngoài ý muốn, nhưng test chỉ so toàn bộ nội dung dễ bị nhiễu bởi whitespace, formatter và version của generator. Kết hợp snapshot với kiểm tra ngữ nghĩa: field catalog khớp owner, quyền CI đúng, health endpoint có, policy không bị tắt. Khi thay snapshot, reviewer cần hiểu **vì sao hành vi đã đổi**; không duyệt hàng loạt ảnh chụp mới mà bỏ qua khác biệt.
 
-Template có thể chứa script tùy biến do người duy trì viết. Các script này cần được review và chạy trong sandbox vì khi thực thi chúng có thể đọc file, truy cập mạng hoặc gọi công cụ trên runner. Không nên chạy mã template chưa được kiểm tra với quyền của tài khoản phát hành.
+## 6. Kiểm định build trên repository được sinh
 
-## Release gate và chính sách phát hành
+Mục tiêu của build test là chứng minh một developer có thể checkout repo mới, cài dependency qua lộ trình chuẩn và tạo artifact mà không cần chỉnh sửa thủ công.
 
-Không nên phát hành template chỉ vì pipeline có màu xanh ở một bước. Cần xác định gate tối thiểu theo mức rủi ro và loại template.
+Với dự án Node.js/TypeScript, một chuỗi kiểm chứng thường gồm:
 
-Ví dụ gate cho template dịch vụ web:
+~~~bash
+# Chạy trong thư mục repo ĐÃ RENDER, với công cụ/runtime đã pin.
+npm ci
+npm run lint
+npm test
+npm run build
+~~~
 
-| Gate | Điều kiện đạt | Hành vi khi không đạt |
-|---|---|---|
-| Metadata/schema | Parse được và đáp ứng schema | Chặn phát hành |
-| Render matrix | Tất cả fixture bắt buộc sinh được output | Chặn phát hành |
-| Output validation | File bắt buộc đúng, không còn placeholder ngoài allowlist | Chặn phát hành |
-| Build | Generated project build thành công | Chặn phát hành |
-| Tests | Unit và integration tests bắt buộc đạt | Chặn phát hành |
-| Security | Không có phát hiện vượt ngưỡng chặn | Chặn hoặc yêu cầu xử lý theo policy |
-| Policy | Generated manifest đáp ứng guardrail bắt buộc | Chặn phát hành |
-| Documentation | README và hướng dẫn khớp với output | Chặn hoặc yêu cầu review tùy mức ảnh hưởng |
-| Provenance | Có commit, phiên bản tool và báo cáo kiểm chứng | Không đưa vào kênh phát hành chính thức |
+Template cần sinh đủ `package.json`, `package-lock.json`, `tsconfig.json`, các script tương ứng, file nguồn và test. `npm ci` chỉ thành công khi manifest/lockfile phù hợp; đó là lợi thế của test từ checkout sạch, thay vì `npm install` có thể tự cập nhật lockfile và che lỗi generator.
 
-Với template thử nghiệm nội bộ, tổ chức có thể dùng gate nhẹ hơn nhưng phải ghi rõ trạng thái và phạm vi người dùng. Với template production hoặc tạo tài nguyên nhạy cảm, cần kiểm tra sâu hơn về bảo mật, quyền, khả năng rollback và vận hành.
+### Build/test cần khớp stack
 
-Phát hành cũng cần quản lý phiên bản và deprecation. Khi sửa lỗi template, không nên âm thầm thay đổi kết quả cho những dự án đã được sinh trước đó. Cần xác định thay đổi áp dụng cho dự án mới hay có migration cho dự án hiện hữu.
+| Loại project | Kiểm định tham khảo | Điểm lưu ý |
+| --- | --- | --- |
+| Node.js/TypeScript | `npm ci`, lint, unit test, `tsc` hoặc bundler | Pin Node và package manager phù hợp |
+| Java/Gradle | Build + test qua wrapper đã kiểm duyệt | Không giả định máy runner có Gradle toàn cục |
+| Java/Maven | Maven wrapper, test và package | JDK/toolchain và repository artifact |
+| Python | Tạo environment, cài package theo lock, test, build wheel | Pin interpreter, kiểm tra sdist/wheel |
+| Go | `go test ./...` và `go build ./...` | Module dependency và toolchain version |
+| Container | Build image trong môi trường cô lập, kiểm tra metadata | Base image, user, architecture, provenance |
+| Terraform/IaC | Format, init/validate, plan trong sandbox có quyền | Không apply vào tài nguyên thật ở vòng unit test |
 
-## Ví dụ xuyên suốt: kiểm chứng template `web-service`
+Đây là các **lộ trình ví dụ**, cần điều chỉnh theo các runtime còn được đội nền tảng hỗ trợ. Không chạy workflow bằng toolchain “có sẵn trên máy developer” mà không khai báo version: template sẽ sinh dự án khó tái lập.
 
-Đội nền tảng duy trì template `web-service` để tạo dịch vụ HTTP. Template hỗ trợ runtime Java hoặc Node.js, profile `small` hoặc `standard`, và lựa chọn database.
+### Build trong môi trường sạch
 
-**Bước 1 – Kiểm tra metadata:** pipeline xác minh schema, runtime và profile được khai báo đúng, owner của template hợp lệ và các script hook tồn tại.
+Một test chỉ chạy được trên máy người soạn template có thể đã phụ thuộc vào global package, file `.env`, cache hoặc credential cũ. Runner test nên có image/toolchain được quản lý; cài dependency từ nguồn được phê duyệt; loại bỏ file ngoài repository và không cấp quyền production.
 
-**Bước 2 – Sinh các biến thể:** pipeline tạo dự án mặc định Java, dự án Node.js và dự án Java có database. Một fixture dùng exposure public để kiểm tra nhánh cấu hình TLS.
+Khi cần kết nối dependency thật (database, message queue), nên chạy test containers/service containers tạm thời hoặc sandbox riêng. Phần unit test phải chạy độc lập với tài nguyên production.
 
-**Bước 3 – Kiểm tra output:** pipeline xác nhận tên package, cấu trúc thư mục, pipeline, README và metadata catalog. Nó tìm placeholder chưa được thay thế, file không được phép và secret giả có thể bị đưa vào output.
+## 7. Kiểm thử hành vi của ứng dụng được sinh
 
-**Bước 4 – Build và test:** mỗi dự án được build trong runner sạch. Unit test chạy trên mã nguồn được sinh. Integration test dùng database ephemeral cho biến thể có database. Smoke test khởi động service và gọi health endpoint.
+Build xanh chỉ chứng minh mã có thể biên dịch/đóng gói. Template cần cung cấp **hành vi tối thiểu dùng được ngay**: entry point, health/readiness phù hợp, cấu hình validation, shutdown an toàn và kết nối telemetry khi được yêu cầu.
 
-**Bước 5 – Security và policy:** dependency scan kiểm tra lỗ hổng, secret scan kiểm tra credential, container scan đánh giá image base và policy-as-code xác minh resource limits, non-root user, network exposure và TLS.
+### Các mức kiểm thử
 
-**Bước 6 – End-to-end:** một lần chạy sandbox tạo repository thử nghiệm, xác nhận pipeline được liên kết và catalog ghi đúng owner. Sau khi kiểm tra, tài nguyên sandbox được thu hồi.
+- **Unit test:** cấu hình parse đúng, handler trả kết quả kỳ vọng, lỗi đầu vào được xử lý.
+- **Contract test:** API/SDK hoặc interface do template hứa hẹn tuân theo schema/format.
+- **Integration test:** ứng dụng kết nối các dependency được dựng trong sandbox; xác nhận cấu hình endpoint, credential ngắn hạn và retry.
+- **Runtime smoke test:** khởi động binary/container đã build, kiểm tra health và shutdown.
+- **Observability smoke:** gửi một request rồi xác nhận metric/span/log có identity đúng, không chứa bí mật.
 
-**Bước 7 – Phát hành:** nếu các gate bắt buộc đạt, báo cáo được lưu cùng commit template và phiên bản generator. Owner phát hành phiên bản mới theo quy trình được bảo vệ.
+Ví dụ ma trận cho HTTP template:
 
-Nếu fixture public tạo ingress thiếu TLS, policy gate phải chặn và chỉ ra file cùng rule vi phạm. Nếu build Java thất bại do dependency không tương thích, pipeline phải báo fixture và log build để người duy trì sửa template hoặc cập nhật phiên bản dependency. Nếu database sandbox tạm thời không khả dụng, lỗi cần được phân loại là lỗi môi trường test và xử lý theo retry policy riêng.
+| Tình huống | Điều kiện đạt |
+| --- | --- |
+| Khởi động với config tối thiểu hợp lệ | App chạy và trả status healthy |
+| Thiếu biến cấu hình bắt buộc | App báo lỗi dễ hiểu, không in secret |
+| Request đến `GET /healthz` | Trả HTTP 200 khi sẵn sàng theo hợp đồng |
+| Shutdown theo tín hiệu | Ngừng nhận request và hoàn tất graceful shutdown |
+| Downstream không kết nối được | Trả lỗi phù hợp, log có correlation |
+| Một request thử nghiệm | Thấy `service.name=orders-api` trong tín hiệu telemetry |
 
-## Những sai lầm thường gặp
+Không đánh đồng **liveness** với **readiness**. Một dịch vụ có thể còn chạy nhưng chưa sẵn sàng nhận traffic do thiếu kết nối quan trọng; những probe này phải phản ánh nhu cầu thật của workload. Với background worker, bài smoke test nên kiểm tra xử lý message, idempotency, retry và hành vi khi shutdown, thay vì ép có endpoint HTTP.
 
-- **Chỉ kiểm tra template nguồn**: generator có thể parse nhưng output sai. Hãy sinh dự án và kiểm tra các file thực tế.
-- **Chỉ test bộ tham số mặc định**: nhánh runtime hoặc điều kiện tùy chọn có thể bị hỏng. Hãy tạo fixture cho các nhánh quan trọng.
-- **Build repository template thay vì generated project**: không chứng minh ứng dụng mới build được. Hãy chạy toolchain trên output.
-- **Dùng môi trường cá nhân để test**: kết quả phụ thuộc cache và file cục bộ. Hãy dùng runner sạch và toolchain được khóa phiên bản.
-- **Chỉ kiểm tra cú pháp cấu hình**: manifest hợp lệ vẫn có thể vi phạm policy. Hãy chạy policy-as-code trên output sau render.
-- **Bỏ qua test âm**: giá trị sai có thể tạo file hoặc resource ngoài ý muốn. Hãy xác minh đầu vào không hợp lệ bị từ chối an toàn.
-- **Đưa secret thật vào fixture**: artifact và log có thể làm lộ credential. Hãy dùng dữ liệu giả và secret reference sandbox.
-- **Tắt gate khi pipeline lỗi**: lỗi môi trường và lỗi sản phẩm bị trộn lẫn. Hãy phân loại nguyên nhân và xử lý đúng lớp.
-- **Không kiểm tra tài liệu**: người dùng nhận dự án nhưng lệnh chạy hoặc mô tả không khớp. Hãy kiểm tra ví dụ và hướng dẫn trên output thật.
-- **Không lưu bằng chứng phát hành**: khó tái tạo kết quả sau này. Hãy lưu version, commit, fixture và báo cáo gate.
+### Ví dụ BDD cho template
 
-## Checklist trước khi phát hành project template
+~~~text
+Given: node-http-service@2.1.0 đã render với serviceName=orders-api
+When:  cài dependency từ lockfile và chạy build/test
+Then:  mọi lệnh được README/CI tham chiếu đều có script tương ứng
+And:   test cơ bản và build hoàn thành
+When:  chạy artifact trong sandbox với cấu hình tối thiểu hợp lệ
+Then:  health endpoint đáp ứng theo hợp đồng
+And:   ứng dụng gắn định danh orders-api vào telemetry
+~~~
 
-- [ ] Metadata và schema của template hợp lệ.
-- [ ] Đầu vào có kiểu, miền giá trị, giá trị mặc định và quy tắc xác thực rõ ràng.
-- [ ] Có fixture cho happy path, nhánh điều kiện, biên và đầu vào không hợp lệ.
-- [ ] Generated project có đúng file, đường dẫn và nội dung cần thiết.
-- [ ] Placeholder còn lại được kiểm tra theo allowlist.
-- [ ] Build chạy trong môi trường sạch và có thể tái lập.
-- [ ] Unit, integration và smoke tests phù hợp với loại dự án.
-- [ ] Dependency, secret, source code và container được quét theo policy.
-- [ ] Manifest và cấu hình hạ tầng được kiểm tra bằng policy-as-code.
-- [ ] Kiểm thử end-to-end dùng sandbox, quyền tối thiểu và có bước thu hồi tài nguyên.
-- [ ] Lỗi chỉ rõ fixture, file, rule và hành động khắc phục.
-- [ ] Artifact và báo cáo có provenance, quyền truy cập và thời hạn lưu giữ.
-- [ ] Release gate, owner, version và kế hoạch deprecation được công bố.
+Không dùng test “`assert(true)`” hoặc test chỉ xác nhận có một file `app.ts` để chứng minh dự án chạy được. Test có giá trị phải bao phủ hành vi người dùng thật sẽ gặp sau khi bấm Create service.
 
-Kiểm tra build, test và policy trên nội dung sinh ra biến project template thành một sản phẩm có thể tin cậy. Khi mỗi thay đổi được kiểm chứng qua các bộ đầu vào đại diện, môi trường sạch và guardrail thực tế, đội nền tảng có thể phát hành template với bằng chứng rõ ràng. Lập trình viên nhận được dự án có khả năng build, kiểm thử và vận hành theo lộ trình chuẩn ngay từ bước khởi đầu.
+## 8. Kiểm tra chính sách: điều gì phải được chặn?
+
+**Policy check** là phép đối chiếu artifact hoặc yêu cầu tạo tài nguyên với quy tắc bảo vệ mà tổ chức công bố. Nó bổ sung cho build/test: mã compile thành công vẫn có thể vi phạm quyền truy cập, phân loại dữ liệu, cấu hình bảo mật hoặc ngân sách.
+
+Những lớp policy phổ biến trong IDP:
+
+| Phạm vi | Ví dụ quy tắc | Nơi thực thi đáng tin cậy |
+| --- | --- | --- |
+| Quyền tạo dịch vụ | Người gọi được phép tạo cho `ownerTeam` | Backend/API authorization |
+| Repository | Dữ liệu `confidential` không được tạo public repo | Self-service API + Git host policy |
+| Branch/CI | Nhánh chính cần checks và review bắt buộc | Git host branch/ruleset |
+| CI token | Verify job chỉ có quyền tối thiểu | Workflow lint + CI provider enforcement |
+| Container | Không privileged, không chạy bằng quyền root theo policy | Image scan + admission policy |
+| Hạ tầng | Chỉ region/instance class được cho phép, đủ quota | Policy engine + provisioning backend |
+| Network | Giới hạn ingress/egress; không mở public không cần thiết | IaC checks + network/admission controls |
+| Data/logging | Không đưa secret và PII ra telemetry | Code review, test, collector/policy |
+| Catalog | Entity có owner tồn tại và lifecycle hợp lệ | Catalog validation + API readback |
+| Chi phí | Request/limit và ngân sách của đội phù hợp | Quota, policy, cost controls |
+
+**Điểm phân biệt trọng yếu:** một CI job cảnh báo policy giúp developer sửa nhanh nhưng **không thay thế** việc từ chối ở nơi có quyền tạo/sửa tài nguyên. Nếu ai đó tắt check trong file repo, backend vẫn phải xác thực quyền; admission controller hoặc provider vẫn phải chặn cấu hình trái policy ở bước áp dụng.
+
+### Ví dụ kiểm tra Kubernetes Deployment bằng policy-as-code
+
+Dưới đây là ví dụ **Rego v1 minh họa** cho cấu trúc Deployment đã được parse thành JSON. Policy từ chối container yêu cầu `privileged: true`:
+
+~~~rego
+package idp.kubernetes
+
+import rego.v1
+
+deny contains msg if {
+  input.kind == "Deployment"
+  some c in input.spec.template.spec.containers
+  c.securityContext.privileged == true
+  msg := sprintf("Container %s yêu cầu privileged=true", [c.name])
+}
+~~~
+
+Nếu container bỏ trống `securityContext.privileged`, quy tắc trên **không tự yêu cầu field tồn tại**. Tổ chức có thể cần thêm policy bắt buộc `allowPrivilegeEscalation: false`, `runAsNonRoot`, seccomp, capabilities hoặc các quyền khác tùy môi trường. Rego là ngôn ngữ được dùng trong một số hệ thống OPA; hệ thống của tổ chức phải xác định phiên bản, input shape và cách nạp policy trước khi chạy kiểm thử.
+
+Một phép kiểm định trong CI có thể được tổ chức bằng công cụ phù hợp như Conftest, Gatekeeper/Kyverno policies, Terraform plan policy hoặc cơ chế kiểm tra của cloud provider. Chọn công cụ theo **artifact đích** và vị trí enforcement, không cố dùng một parser cho mọi định dạng.
+
+### Ba thời điểm thực thi policy
+
+1. **Trước render/provision:** kiểm tra caller, owner, template version, region/quota và phân loại dữ liệu; từ chối yêu cầu chưa hợp lệ.
+2. **Trên artifact đã render:** scan CI/IaC/manifest/container, báo rule, file, dòng và cách sửa trước khi tạo tài nguyên.
+3. **Khi áp dụng ở hệ thống đích:** provider, Git host, Kubernetes admission hoặc cloud IAM xác thực lại trạng thái thực tế, kể cả khi file đã từng qua CI.
+
+Ở bước ba, cần xử lý **TOCTOU** (time-of-check to time-of-use): tên, quota hoặc quyền có thể thay đổi giữa lúc preview và lúc tạo. Backend dùng reservation/authorization tại thời điểm thao tác; CI pass hôm qua không phải giấy phép dùng tài nguyên hôm nay.
+
+## 9. Bảo vệ supply chain và dữ liệu khi chạy kiểm định
+
+Khi test repository được sinh, runner có thể tải package từ mạng, thực thi install script và chạy mã chưa được tin cậy. Điều này cần có mô hình bảo mật riêng, nhất là nếu tổ chức cho phép cộng tác ngoài nhóm.
+
+### Các loại kiểm tra cần phối hợp
+
+- **Secret scanning:** chặn token, khóa riêng, mật khẩu thật trong file sinh, lịch sử commit hoặc artifact test.
+- **SCA/dependency scan:** theo dõi lỗ hổng và license policy trong dependency lockfile; quyết định chặn dựa trên rủi ro và ngưỡng đã công bố.
+- **SAST:** kiểm tra mẫu lỗi ở source; dùng như tín hiệu chứ không thay thế review và runtime policy.
+- **IaC/container scan:** phân tích manifest, Dockerfile, base image, tài nguyên và quyền.
+- **SBOM/provenance:** ghi danh sách thành phần và nguồn gốc artifact khi phát hành theo yêu cầu của tổ chức.
+- **Artifact integrity:** tag được kiểm soát, hash/digest bất biến; deploy đúng artifact đã kiểm định.
+
+Một pipeline có thể có **false positive**. Quy trình ngoại lệ nên yêu cầu rule ID, lý do, owner, người duyệt, phạm vi và thời hạn hết hiệu lực; không cho phép tắt toàn bộ bộ kiểm tra bằng một biến môi trường không được giám sát.
+
+### Nguyên tắc chạy kiểm định an toàn
+
+- Chạy build/test của pull request trong runner cô lập, quyền tối thiểu, không đưa secret production hoặc write token vào job kiểm định.
+- Pin runtime, actions, base image và dependency theo cơ chế phù hợp; với GitHub Actions dùng commit SHA đã phê duyệt khi đưa vào thực tế.
+- Phân tách pipeline verify với pipeline publish/deploy, chỉ cấp quyền OIDC/registry cho job và môi trường đã được bảo vệ.
+- Kiểm soát egress và quyền truy cập registry để hạn chế dependency confusion hoặc tải mã từ nguồn chưa tin cậy.
+- Bảo vệ log, test report và artifact khỏi dữ liệu nhạy cảm; sanitize dữ liệu người dùng trước khi render vào shell/YAML.
+- Dùng image/runner chuẩn và xóa workspace tạm theo chính sách sau test.
+
+Không cho caller truyền tùy ý command, URL template source hoặc script để CI chạy với credential của nền tảng. Nếu có script plugin mở rộng, cần chính sách trust, sandbox và giới hạn quyền rõ ràng.
+
+## 10. Tổ chức pipeline kiểm định template và repository tiêu thụ
+
+Có **hai pipeline khác nhau** với mục đích bổ trợ:
+
+- **Template CI:** chạy khi đội nền tảng sửa skeleton/generator hoặc component dùng chung. Nó render các fixture, kiểm tra mọi file và build/test output thử nghiệm.
+- **Service CI:** được tạo/đăng ký cho từng repository ứng dụng. Nó kiểm tra thay đổi mã của đội sản phẩm, sử dụng workflow hoặc công cụ nền tảng được version hóa.
+
+Một lỗi thường gặp là template CI chỉ test mã của generator (ví dụ unit test thay placeholder) nhưng **không build repository sau render**; test như vậy bỏ sót script, lockfile, config và dependency thực tế.
+
+### Ví dụ job trong Template CI
+
+~~~text
+template-ci
+  |
+  +-- schema-and-parameter-tests
+  |     +-- valid/invalid fixtures
+  |     +-- reserved names / authorization mocks
+  |
+  +-- render-matrix
+  |     +-- render HTTP service, deploy=none
+  |     +-- render HTTP service, deploy=kubernetes
+  |     +-- render worker, queue target (nếu được hỗ trợ)
+  |
+  +-- generated-output-lint
+  |     +-- parse YAML/JSON/catalog/CI
+  |     +-- unresolved placeholders / path-safety / secrets
+  |
+  +-- generated-project-build
+  |     +-- clean install + lint + unit test + build
+  |     +-- runtime smoke (sandbox)
+  |
+  +-- generated-policy-check
+  |     +-- CI permissions + IaC/container policy
+  |     +-- required metadata / ownership
+  |
+  +-- publish-template-version
+        +-- chỉ khi các cổng bắt buộc đạt và được phê duyệt
+~~~
+
+Luồng trên có thể chạy song song những job độc lập, nhưng **phát hành template** phải phụ thuộc vào tập kết quả bắt buộc. Dữ liệu test có quyền tạo tài nguyên thật nên tách khỏi job untrusted PR và chỉ chạy theo chính sách cho những revision đã được tin cậy.
+
+### Ví dụ workflow verify được sinh trong repository
+
+Ví dụ GitHub Actions dành cho repo Node.js, nơi skeleton chắc chắn sinh `package-lock.json`, `.nvmrc` và các scripts tương ứng:
+
+~~~yaml
+name: Verify generated service
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install from lockfile
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Build
+        run: npm run build
+~~~
+
+`actions/checkout@v4` và `actions/setup-node@v4` mang tính minh họa; workflow production nên pin bằng **commit SHA được đội nền tảng phê duyệt** và nâng cấp có kiểm thử. Nếu công ty dùng reusable workflow, template có thể sinh một file mỏng gọi workflow chung ở revision bất biến, với kiểm thử contract giữa caller và called workflow.
+
+**Không nên cấp token có quyền triển khai hoặc registry credential cho job verify** vì code từ pull request có thể chưa được tin cậy. Các bước publish cần chạy sau điều kiện merge/approval phù hợp, được provider bảo vệ và có kiểm tra policy riêng.
+
+## 11. Kiểm thử policy phủ định và những lỗi thường bị bỏ sót
+
+Một bộ kiểm thử tốt không chỉ chứng minh input hợp lệ được nhận, mà còn chứng minh cấu hình nguy hiểm bị **từ chối đúng lý do**.
+
+| Tình huống | Kỳ vọng |
+| --- | --- |
+| Deployment có `privileged: true` | Policy từ chối và chỉ rõ container/rule |
+| Container chạy root khi môi trường cấm | Policy từ chối theo chuẩn tương ứng |
+| Secret thật xuất hiện trong YAML/README | Secret scan chặn phát hành template |
+| CI job verify có `contents: write` không cần thiết | Policy/workflow lint từ chối |
+| Image không thuộc registry được duyệt | Kiểm tra policy chặn trước deploy |
+| Repo `public` nhưng `dataClassification=confidential` | Backend từ chối trước khi tạo |
+| `catalog-info.yaml` thiếu owner | Catalog schema/semantic validation báo lỗi |
+| `ownerTeam` bị mạo nhận | Authorization từ chối dù schema hợp lệ |
+| Đổi flag bỏ kiểm tra security của pipeline | Rule bắt buộc không thể bị tắt từ repo ứng dụng |
+| Tên có `../` hoặc ký tự điều khiển | Validation/path safety từ chối trước render |
+| Fixture có shell metacharacters trong description | Renderer escape thành dữ liệu, không thực thi |
+| Registry/module dùng ref không tồn tại | Build/init fail với thông báo liên quan version |
+
+**Lưu ý tính đầy đủ của rule:** một rule từ chối `privileged: true` không tự chứng minh container an toàn. Có thể cần những rule khác về user, capability, seccomp, network, provenance và quyền deploy. Tương tự, pass secret scanning không chứng minh repo không chứa mọi dữ liệu nhạy cảm. Mỗi cổng có phạm vi rõ và phải được kết hợp phù hợp với loại service.
+
+### Test idempotency và xử lý cạnh tranh
+
+Hai request có thể cùng thấy tên `orders-api` còn trống khi preview. Backend cần thao tác đặt giữ chỗ mang tính nguyên tử hoặc unique constraint ở scope phù hợp; CI test cần mô phỏng hai request đồng thời và xác minh **chỉ một** operation nhận được định danh.
+
+Retry với cùng idempotency key + payload phải trả cùng operation ID hoặc kết quả, không tạo thêm repo. Retry dùng key cũ nhưng payload khác phải báo conflict. Lỗi xảy ra sau khi tạo repo phải giữ trạng thái thực tế, không trả “template invalid” chung chung.
+
+## 12. End-to-end verification trong sandbox
+
+Để chứng minh template tạo được một dịch vụ có thể dùng thật, cần chạy thử tích hợp với Git host, service catalog, CI provider và provisioning API. Vì các bước này có tác dụng phụ, chỉ dùng **sandbox hoặc tenant chuyên kiểm thử**, quota, danh tính riêng và chính sách dọn dẹp đã định nghĩa.
+
+### Quy trình integration test tham khảo
+
+1. Chọn fixture hợp lệ với tên duy nhất trong namespace sandbox.
+2. Gọi self-service API bằng danh tính test có quyền tối thiểu.
+3. Nhận `operationId`, theo dõi state transition và đợi trạng thái kết thúc theo timeout hữu hạn.
+4. Truy cập repo bằng URL thật từ provider; clone bằng credential test được giới hạn.
+5. Xác nhận chính sách repository, pipeline và artifact không cần quyền cao hơn phạm vi đã cho.
+6. Kiểm tra entity catalog đọc lại được với owner và link đúng.
+7. Nếu được cấp workload dev, kiểm tra deployment status, health và telemetry cơ bản.
+8. Lưu báo cáo pass/fail có mã lỗi, component/version và artifact test đã làm sạch dữ liệu.
+9. Dọn tài nguyên theo quy trình sandbox, chỉ khi chắc chắn ownership và phạm vi dọn dẹp.
+
+Có thể dùng các điều kiện chờ có timeout/retry hợp lý cho provider eventual consistency: catalog index chưa cập nhật ngay không nhất thiết là lỗi cuối cùng. Tuy nhiên, việc chờ quá lâu không hạn chế cũng là lỗi chất lượng; phải đặt deadline và trả trạng thái cụ thể.
+
+### Không nhầm “tạo được” với “bàn giao được”
+
+| Cột mốc | Kết quả cần xác minh |
+| --- | --- |
+| `RENDERED` | File đầy đủ, parse/build/policy ban đầu đạt |
+| `REPOSITORY_CREATED` | Repo tồn tại, đúng quyền và revision |
+| `PIPELINE_CONFIGURED` | Workflow được ghi nhận, được quyền chạy theo hợp đồng |
+| `CATALOG_REGISTERED` | Entity thực sự có thể truy vấn |
+| `DEPLOYED_DEV` | Workload đã được tạo đúng đích, khi có yêu cầu |
+| `RUNTIME_VERIFIED` | Health và tín hiệu vận hành được quan sát |
+| `READY` | Điều kiện bàn giao đã cam kết được đáp ứng |
+
+Nếu một template không yêu cầu triển khai dev, nó không cần `DEPLOYED_DEV` để đánh dấu `READY`. Cần công bố **định nghĩa trạng thái theo template** và tránh quảng cáo hoàn tất những bước không có thật.
+
+## 13. Xử lý kết quả test và thất bại một phần
+
+Đối với developer, thông báo `Something went wrong` không đủ để tự khắc phục. Mỗi check nên báo **tên cổng**, **đối tượng liên quan**, **rule hoặc mã lỗi**, **thao tác sửa**, và **liên kết tới log đã được làm sạch**.
+
+Ví dụ lỗi có cấu trúc:
+
+~~~json
+{
+  "operationId": "op-8127",
+  "status": "VALIDATION_FAILED",
+  "check": "generated-policy-check",
+  "ruleId": "K8S_DENY_PRIVILEGED",
+  "file": "deploy/base/deployment.yaml",
+  "message": "Container api có privileged=true",
+  "remediation": "Bỏ privileged và dùng security context chuẩn",
+  "retryable": false
+}
+~~~
+
+Đây là **định dạng API minh họa**, không phải schema chuẩn của một IDP cụ thể. Mã lỗi, file và hướng dẫn nên nhất quán trong CLI, portal và API; không trả nội dung secret hoặc payload nhạy cảm trong lỗi.
+
+### Phân loại lỗi để quyết định hành động
+
+| Loại thất bại | Ví dụ | Hành động đúng |
+| --- | --- | --- |
+| `INVALID_INPUT` | Slug sai regex hoặc owner không hợp lệ | Người dùng chỉnh form, không provisioning |
+| `RENDER_FAILED` | Placeholder không được cung cấp | Đội nền tảng sửa template/generator |
+| `BUILD_FAILED` | Script hoặc lockfile không nhất quán | Chặn template release; cung cấp log đã làm sạch |
+| `POLICY_DENIED` | Repo public trái phân loại dữ liệu | Từ chối; giải thích rule và yêu cầu có thể sửa |
+| `PROVIDER_TRANSIENT` | Git/catalog API timeout | Retry có giới hạn và idempotency |
+| `PARTIAL_FAILURE` | Repo đã tạo, catalog lỗi | Giữ output thành công, retry bước còn thiếu |
+| `RUNTIME_FAILED` | Container crash hoặc readiness fail | Giữ trạng thái chính xác và cung cấp log/dashboard |
+
+**Không rollback mù quáng** sau khi đã tạo repository hoặc resource. Một repo có thể chứa commit do developer thêm ngay khi được cấp; xóa tự động sẽ gây mất dữ liệu. Cơ chế bù trừ chỉ áp dụng khi có bằng chứng tài nguyên do operation tạo ra, chưa được người dùng tiếp quản và đã được cho phép dọn dẹp.
+
+Một hệ thống đáng tin cậy lưu kết quả từng bước cùng `operationId`, template version và resource identifiers; chỉ retry bước cần thiết. Thông tin này cũng phục vụ audit, support và kiểm tra chất lượng template sau phát hành.
+
+## 14. Quy trình phát hành template có cổng chất lượng
+
+Đội nền tảng nên vận hành template như một sản phẩm có owner, version, changelog và pipeline release. Mọi thay đổi cấu trúc dự án, dependency, workflow hoặc policy đều có thể tác động nhiều repo được sinh trong tương lai.
+
+### Một quy trình phê duyệt điển hình
+
+~~~mermaid
+flowchart LR
+    A[PR sửa template] --> B[Review owner / security khi cần]
+    B --> C[Render fixture matrix]
+    C --> D[Build + unit/integration tests]
+    D --> E[Security + policy gates]
+    E --> F[Canary tạo repo sandbox]
+    F --> G{Đạt acceptance?}
+    G -->|Không| H[Fix và chạy lại]
+    H --> C
+    G -->|Có| I[Release template version]
+    I --> J[Portal chỉ định version hỗ trợ]
+~~~
+
+Nên ghi version của cả template và **các thành phần được tham chiếu** như reusable workflow, package, Terraform module hoặc chart. Nếu template mới dùng version của dependency cũ, kiểm thử có thể pass hôm nay nhưng bỏ lỡ bản vá security. Vì vậy vừa cần pin/version để tái lập, vừa cần lịch đề xuất nâng cấp.
+
+**Thay đổi tương thích:** thêm tài liệu, sửa log hoặc cải thiện test có thể không làm đổi hợp đồng đầu vào; vẫn cần build/render test. **Thay đổi không tương thích:** đổi tên file script, bỏ input, đổi interface CI/SDK, đổi định danh catalog hoặc naming rule cần version/migration rõ và thông báo cho người dùng.
+
+### Khi nào cần re-test repository đã sinh?
+
+Template mới **không tự cập nhật** những repository cũ. Nhưng các thay đổi ở reusable workflow, SDK, image nền tảng hoặc module IaC có thể làm ảnh hưởng những repo đang tiêu thụ phiên bản đó. Cần xây inventory biết repo nào dùng component/version nào, kiểm thử một cohort đại diện và phát PR nâng cấp có review.
+
+Không nên làm “kiểm tra chính sách để sửa” bằng cách tự ghi đè mọi repository cũ. Đội sản phẩm cần review tác động đến business logic và deployment; đội nền tảng cung cấp automation, hướng dẫn và cơ chế rollback.
+
+## 15. Đo hiệu quả kiểm định và trải nghiệm nhà phát triển
+
+Một IDP tốt không chỉ có nhiều bước kiểm tra, mà giúp developer **phát hiện vấn đề sớm, sửa được và có first green build nhanh**.
+
+| Chỉ số | Cách đo | Ý nghĩa |
+| --- | --- | --- |
+| Tỷ lệ template release pass | Version đạt cổng / số bản release candidate | Chất lượng kiểm định trước phát hành |
+| Tỷ lệ render hợp lệ | Render thành công / yêu cầu hợp lệ | Chất lượng generator/fixture |
+| First green build rate | Repo mới có CI xanh đầu tiên / repo tạo thành công | Khả năng dùng ngay của skeleton |
+| Time to first green build | Từ repo tạo đến CI xanh đầu tiên | Ma sát developer thực gặp |
+| Tỷ lệ policy denied | Yêu cầu bị chặn / yêu cầu hợp lệ, phân theo rule | Cần cải thiện form/default hay rủi ro tăng? |
+| False-positive rate | Exception hợp lý / số cảnh báo theo nhóm rule | Độ tin cậy của policy gate |
+| Tỷ lệ lỗi một phần | Operation có tài nguyên tạo dở / số operation | Độ tin cậy của workflow cấp phát |
+| Recovery time | Từ lỗi đến retry/khắc phục hoàn tất | Khả năng tự phục hồi và hỗ trợ |
+| Ticket sau khởi tạo | Số ticket / 100 repo mới | Chất lượng tài liệu, pipeline, thông báo lỗi |
+
+Mỗi metric nên phân theo template ID/version, workload, cổng kiểm định và loại lỗi, với cardinality được kiểm soát. Không dùng email, token hoặc request body làm metric label; log/audit cần phù hợp chính sách bảo mật và retention.
+
+Ví dụ: nếu **render success 99%** nhưng first green build thấp, hãy kiểm tra lockfile, scripts, toolchain và runner CI, thay vì chỉ tối ưu tốc độ scaffolder. Nếu policy denied tập trung vào một mặc định do template sinh, đây là **lỗi của sản phẩm nền tảng** cần sửa tại nguồn, không nên bắt từng developer xin ngoại lệ.
+
+## 16. Tình huống thực hành: kiểm định template tạo `orders-api`
+
+**Bối cảnh:** tổ chức cung cấp `node-http-service@2.1.0`. Developer nhóm Checkout muốn sinh một HTTP service tên `orders-api`, repository private, có CI, catalog và triển khai môi trường dev theo policy.
+
+**Bước 1 — Kiểm tra hợp đồng.** Fixture đầu vào có owner, tên, data classification và deployment target hợp lệ. Backend kiểm tra người gọi có quyền tạo dịch vụ cho đội, quota và tên chưa bị giữ. Test từ chối được owner giả mạo hoặc slug không hợp lệ.
+
+**Bước 2 — Render và kiểm tra cấu trúc.** Generator sinh bộ file dự kiến; kiểm tra placeholder, JSON/YAML, đường dẫn, script, workflow, `catalog-info.yaml`, file telemetry và secret scan. `serviceName` phải là `orders-api` ở repo, catalog và `service.name`.
+
+**Bước 3 — Chạy build/test.** Trong runner sạch, thực hiện `npm ci`, lint, unit test và build. Khởi động artifact trong sandbox, kiểm tra health endpoint và cấu hình sai phải báo lỗi rõ. Test telemetry có thể dùng collector giả hoặc collector sandbox.
+
+**Bước 4 — Kiểm tra policy.** Lint quyền CI; kiểm tra container/IaC, không privileged, registry/network/resource rules phù hợp. Backend xác thực lại visibility, owner, quota tại thời điểm cấp phát; Kubernetes admission/nhà cung cấp cloud tiếp tục enforce khi apply.
+
+**Bước 5 — Integration test.** Tạo repo sandbox, đọc lại repository policy, pipeline và catalog entity; nếu tạo workload dev thì xác nhận health và dấu hiệu telemetry. Dùng operation ID để biết bước nào đang chạy hoặc thất bại.
+
+**Bước 6 — Bàn giao.** Chỉ thông báo trạng thái `READY` khi những điều kiện đã công bố hoàn thành; trả liên kết thực tế đến repo, CI, catalog và tài liệu. Nếu bước catalog lỗi, trả `PARTIAL_FAILURE` kèm repo đã tạo, không yêu cầu tạo project mới với tên khác.
+
+### Checklist nghiệm thu template trước khi công bố
+
+- [ ] Có output contract rõ cho từng loại workload và template version.
+- [ ] Fixture bao phủ happy path, input sai, ranh giới và tổ hợp policy có rủi ro.
+- [ ] Render không để sót placeholder, không ghi ra ngoài workspace và không sinh secret.
+- [ ] JSON/YAML/workflow/catalog/IaC được parse và validate theo schema thực tế.
+- [ ] Mọi lệnh README/CI gọi đều tồn tại, dependency lockfile và toolchain nhất quán.
+- [ ] Repository sinh từ checkout sạch vượt qua lint, unit test, build và runtime smoke phù hợp.
+- [ ] Kiểm tra security, supply chain và policy có rule ID, mức chặn, cách khắc phục.
+- [ ] Backend/provisioner và provider/admission thực thi quyền, quota và policy độc lập với CI.
+- [ ] Sandbox integration xác minh repo, pipeline, catalog và tài nguyên thực tế.
+- [ ] Test tên trùng, idempotency, retry, timeout và trạng thái lỗi một phần.
+- [ ] Báo cáo lỗi có ngữ cảnh mà không lộ dữ liệu nhạy cảm.
+- [ ] Có version, changelog, compatibility test, canary và chỉ số first green build.
+
+Một project template đạt chuẩn phải chứng minh rằng **nội dung được sinh ra có thể build, được kiểm thử bằng hành vi thực và đáp ứng các chính sách ở đúng điểm thực thi**. Khi tổ chức hóa việc kiểm chứng này trong pipeline phát hành template và CI của từng dịch vụ, Internal Developer Platform mới có thể cung cấp con đường tự phục vụ vừa nhanh, vừa an toàn và đủ đáng tin để mở rộng cho nhiều đội phát triển.

@@ -1,409 +1,699 @@
 # Xác định khi nào có thể hủy và khi nào cần thao tác bù
 
-Trong Internal Developer Platform (IDP), một yêu cầu tự phục vụ thường kích hoạt workflow gồm nhiều bước: xác thực quyền, kiểm tra chính sách, tạo repository, cấp tài nguyên, thiết lập secret, cập nhật service catalog và khởi chạy pipeline. Người dùng có thể đổi ý, nhập sai thông tin hoặc phát hiện yêu cầu không còn cần thiết trong khi workflow đang chạy. Hệ thống cần cung cấp cách dừng công việc an toàn và xử lý những thay đổi đã xảy ra.
+Một lập trình viên dùng **Internal Developer Platform (IDP)** để cấp PostgreSQL cho một dịch vụ. Sau khi gửi yêu cầu, họ phát hiện chọn nhầm môi trường và bấm **Hủy**. Lúc đó job có thể còn ở hàng đợi, đang gọi cloud API, vừa tạo xong database, hoặc đã gắn cấu hình truy cập và đăng ký tài nguyên vào service catalog. Cùng một nút **Hủy** nhưng hành động đúng ở từng thời điểm rất khác nhau.
 
-Không phải workflow nào cũng có thể dừng bằng cách kết thúc tiến trình. Một số bước chưa tạo ra tác động bên ngoài nên có thể hủy trực tiếp. Một số bước đã tạo tài nguyên, gửi thông báo, cấp quyền hoặc thay đổi cấu hình ở hệ thống khác. Khi đó, dừng các bước tiếp theo không làm những tác động trước đó biến mất. Nền tảng cần thực hiện thao tác bù để đưa hệ thống về trạng thái chấp nhận được.
+Nếu công việc chưa gây tác động, nền tảng có thể chặn nó bắt đầu. Nếu đã tạo tài nguyên, dừng worker không tự xóa những thay đổi đã thực hiện. Có trường hợp cần **thao tác bù (compensation)** để thu hồi quyền, xóa tài nguyên mới tạo hoặc hoàn trả quota; cũng có trường hợp không thể hoàn tác an toàn vì tài nguyên chứa dữ liệu hay đang phục vụ người khác.
 
-Trong `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, thiết kế đúng ranh giới giữa hủy và bù giúp tránh tài nguyên mồ côi, quyền truy cập tồn tại ngoài dự kiến, catalog sai trạng thái và chi phí tiếp tục phát sinh. Bài học này giải thích cách quyết định, mô hình hóa workflow và vận hành quá trình khôi phục.
+Trong module **`DEVOPS_INTERNAL_DEVELOPER_PLATFORM`**, IDP là **sản phẩm nội bộ** cho phép lập trình viên tạo dịch vụ, cấp tài nguyên và triển khai qua các **lộ trình chuẩn (golden paths)**. Chương **Quy trình yêu cầu** cần mô tả rõ lúc nào người dùng được hủy, khi nào nền tảng chỉ dừng bước tiếp theo, lúc nào phải bù các tác động đã xảy ra, và lúc nào phải chuyển sang xử lý có giám sát. Bài viết sử dụng ví dụ cấp PostgreSQL nhưng nguyên tắc áp dụng cho service catalog, template, self-service API, chính sách bảo vệ và nhiều workflow khác.
 
-## 1. Hủy và thao tác bù là hai hành động khác nhau
+## 1. Ba khái niệm cần phân biệt
 
-**Hủy (cancellation)** là yêu cầu dừng một công việc đang chờ hoặc đang thực hiện, để workflow không tiếp tục các bước chưa chạy. Nếu workflow chưa tạo ra side effect, việc hủy có thể kết thúc công việc mà không cần thay đổi tài nguyên bên ngoài.
-
-**Thao tác bù (compensation)** là hành động nghiệp vụ hoặc kỹ thuật được thực hiện sau khi một bước đã tạo side effect, nhằm giảm hoặc đảo ngược tác động đó. Ví dụ, nếu workflow đã tạo database nhưng thất bại trước khi hoàn tất đăng ký dịch vụ, thao tác bù có thể xóa database vừa tạo, thu hồi secret và cập nhật trạng thái yêu cầu.
-
-Hai hành động có thể xuất hiện trong cùng một yêu cầu. Người dùng gửi yêu cầu hủy khi workflow đang chạy; hệ thống ngừng những bước chưa bắt đầu, kiểm tra các bước đã hoàn thành và thực hiện bù cho những side effect cần được thu hồi.
-
-| Khái niệm | Mục đích | Ví dụ |
+| Khái niệm | Ý nghĩa | Ví dụ |
 |---|---|---|
-| Hủy | Ngăn workflow tiếp tục thực hiện công việc | Dừng một yêu cầu tạo môi trường đang ở hàng đợi |
-| Rollback giao dịch | Hủy thay đổi chưa commit trong một giao dịch có cơ chế rollback | Database transaction rollback trước khi commit |
-| Thao tác bù | Tạo hành động mới để xử lý side effect đã commit ở một hoặc nhiều hệ thống | Xóa database đã tạo, thu hồi credential đã cấp |
-| Khôi phục thủ công | Con người xử lý khi không thể bù tự động hoặc cần quyết định nghiệp vụ | Owner xác minh dữ liệu rồi phục hồi từ backup |
+| **Hủy yêu cầu (cancel request)** | Người có quyền yêu cầu không tiếp tục hoàn tất ý định đã gửi | Hủy yêu cầu đang chờ chủ ngân sách phê duyệt |
+| **Dừng thực thi (stop execution)** | Ngừng khởi động bước mới, thử dừng bước đang chạy nếu kỹ thuật cho phép | Không chạy bước cấu hình network sau khi người dùng bấm Hủy |
+| **Thao tác bù (compensate)** | Thực hiện một hành động mới nhằm giảm hoặc đảo ngược tác động của những bước đã thành công | Thu hồi quyền truy cập và xóa database do chính job vừa tạo |
+| **Thu hồi tài nguyên (deprovision)** | Một yêu cầu mới để xóa/giải phóng tài nguyên đã được bàn giao và có vòng đời riêng | Xóa database `SUCCEEDED` theo quy trình quản lý dữ liệu |
 
-Không nên dùng từ “rollback” cho mọi trường hợp. Một giao dịch database có thể rollback trước commit, nhưng một workflow phân tán đã gọi API tạo tài nguyên ở nhiều hệ thống thường không có một giao dịch nguyên tử bao trùm tất cả. Thao tác bù là một thay đổi mới; nó không xóa lịch sử việc thay đổi trước đó đã xảy ra.
+**Hủy không đồng nghĩa hoàn tác.** Gửi tín hiệu dừng đến worker chỉ ngăn những bước mà worker còn có thể kiểm soát. Một request đã gọi cloud API có thể vẫn tạo tài nguyên dù worker bị dừng. Ngược lại, một thao tác bù như xóa database là **tác động mới**, có thể thất bại hoặc nguy hiểm, chứ không phải phép đảo ngược thời gian.
 
-## 2. Câu hỏi đầu tiên: side effect đã xảy ra chưa?
+Trong phạm vi một database transaction, `ROLLBACK` có thể phục hồi các thay đổi chưa commit của **chính giao dịch đó**. Nhưng cấp hạ tầng thường đi qua cloud API, Kubernetes, IAM, secret manager và service catalog: các hệ thống này không chia sẻ một transaction nguyên tử. Vì vậy, workflow nhiều bước thường cần mô hình **Saga/compensating actions** hoặc quy trình phục hồi tiến về phía trước (*forward recovery*).
 
-Để quyết định hủy hay bù, workflow cần biết từng bước đã đạt tới đâu và tác động nào đã được tạo ra. Trạng thái “đang chạy” chung chung không đủ để đưa ra quyết định an toàn.
+## 2. Xác định điểm quyết định theo trạng thái request
 
-Với mỗi bước, hãy xác định:
+Một thiết kế tốt dựa trên **trạng thái đã ghi bền vững và tác động thực tế**, thay vì dựa vào nút nào đang được hiển thị ở portal.
 
-- Bước mới được lên lịch, đang chạy hay đã hoàn thành?
-- Bước có thay đổi hệ thống bên ngoài hay chỉ tính toán dữ liệu?
-- Thay đổi có được commit hoặc hệ thống đích xác nhận chưa?
-- Có thể kiểm tra trạng thái thực tế nếu kết quả gọi API không rõ không?
-- Có thao tác bù đã được định nghĩa và kiểm thử không?
-- Thao tác bù có thể gây mất dữ liệu hoặc ảnh hưởng consumer khác không?
-
-Một bước có thể trả về timeout dù hệ thống đích đã thực hiện thành công. Vì vậy, “không nhận được response” không đồng nghĩa với “không có side effect”. Trước khi thử lại, hủy hoặc bù, workflow phải truy vấn trạng thái thực tế bằng request ID, resource ID hoặc idempotency key nếu API đích hỗ trợ.
-
-### 2.1. Bước chưa bắt đầu
-
-Nếu bước chưa chạy, workflow thường có thể bỏ qua nó và đánh dấu là cancelled hoặc skipped. Không cần thao tác bù cho một tác động chưa xảy ra.
-
-### 2.2. Bước đang chạy
-
-Khả năng hủy phụ thuộc vào công cụ và thao tác. Một tác vụ xử lý nội bộ có thể nhận cancellation signal và dừng ở điểm an toàn. Một lệnh đang tạo cloud resource có thể không dừng ngay được hoặc hệ thống đích vẫn tiếp tục xử lý sau khi client ngắt kết nối.
-
-Trong trường hợp này, workflow cần chờ kết quả hoặc kiểm tra trạng thái của hệ thống đích. Nếu tài nguyên được tạo sau khi người dùng gửi yêu cầu hủy, workflow phải ghi nhận side effect đó và quyết định có cần bù hay không.
-
-### 2.3. Bước đã hoàn thành
-
-Nếu bước đã tạo side effect, hủy các bước tiếp theo không đủ để đưa hệ thống về trạng thái trước đó. Cần xác định tác động nào phải được giữ lại, tác động nào có thể bù và tác động nào cần xử lý thủ công.
-
-Ví dụ, một workflow đã tạo repository và đăng ký catalog. Nếu người dùng hủy trước bước cấp database, có thể giữ repository theo chính sách hoặc xóa nó nếu chưa có nội dung và chưa được sử dụng. Quyết định này cần dựa trên hợp đồng của workflow và trạng thái thực tế, không thể mặc định rằng mọi thứ đã tạo đều phải xóa.
-
-## 3. Phân loại side effect theo khả năng đảo ngược
-
-Không phải side effect nào cũng có một hành động ngược chính xác. Trước khi tự động hóa một bước, đội nền tảng nên phân loại tác động và xác định cách xử lý khi workflow bị hủy hoặc thất bại.
-
-| Loại tác động | Đặc điểm | Cách xử lý có thể phù hợp |
-|---|---|---|
-| Không có side effect | Chỉ xác thực hoặc tính toán | Dừng bước và kết thúc yêu cầu |
-| Có thể xóa an toàn | Tài nguyên mới, chưa có consumer hoặc dữ liệu cần giữ | Xóa hoặc thu hồi theo ID đã ghi nhận |
-| Có thể khôi phục trạng thái | Cấu hình cũ được lưu và có API cập nhật lại | Áp dụng cấu hình trước đó, sau đó xác minh |
-| Cần hành động bù nghiệp vụ | Tác động đã được công bố hoặc hệ thống khác đã phản ứng | Tạo sự kiện/hành động bù, thông báo bên liên quan |
-| Không thể đảo ngược hoàn toàn | Email đã gửi, dữ liệu đã được đọc hoặc thông tin đã được công bố | Giảm tác động tiếp theo, ghi nhận sự kiện và thực hiện xử lý nghiệp vụ |
-| Cần người quyết định | Xóa dữ liệu, chuyển quyền sở hữu hoặc thay đổi có rủi ro cao | Chuyển sang hàng đợi xử lý thủ công có kiểm soát |
-
-Một thao tác bù không nhất thiết khôi phục trạng thái giống hệt ban đầu. Ví dụ, thu hồi quyền đã cấp có thể ngăn truy cập tiếp theo nhưng không thể làm cho một dữ liệu đã bị đọc trở thành chưa từng bị đọc. Hệ thống cần ghi nhận giới hạn này và áp dụng biện pháp giảm thiểu phù hợp.
-
-## 4. Các yếu tố quyết định hủy hay bù
-
-### 4.1. Điểm commit và ranh giới giao dịch
-
-Trong một giao dịch ACID, thay đổi chưa commit có thể được rollback theo cơ chế của database. Sau khi commit, thay đổi đã trở thành dữ liệu được xác nhận. Nếu workflow gọi nhiều dịch vụ độc lập, mỗi dịch vụ thường có ranh giới commit riêng.
-
-Ví dụ, tạo database qua cloud API có thể hoàn tất và commit trước khi catalog cập nhật. Không có một lệnh rollback chung để xóa cả database và catalog. Workflow cần một thao tác bù riêng cho từng side effect.
-
-### 4.2. Khả năng đảo ngược và dữ liệu phát sinh
-
-Xóa một namespace mới tạo có thể đơn giản nếu chưa chứa workload. Xóa database sau khi ứng dụng đã ghi dữ liệu có thể làm mất thông tin cần giữ. Thay đổi cấu hình mạng có thể được hoàn tác bằng cách áp dụng cấu hình cũ, nhưng kết nối đã được thiết lập trong thời gian đó vẫn có thể đã truyền dữ liệu.
-
-Hãy xác định liệu có thể khôi phục trạng thái, dữ liệu và quan hệ phụ thuộc hay chỉ có thể ngăn tác động tiếp tục.
-
-### 4.3. Tài nguyên có consumer hay chưa
-
-Một tài nguyên vừa được tạo có thể đã được workflow khác hoặc người dùng bắt đầu sử dụng. Trước khi xóa, cần kiểm tra owner, consumer, dữ liệu, dependency và trạng thái thực tế. Không được xóa tài nguyên dùng chung chỉ vì workflow ban đầu yêu cầu tạo nó đã bị hủy.
-
-### 4.4. Phạm vi ảnh hưởng
-
-Nếu side effect chỉ ảnh hưởng tới tài nguyên riêng của yêu cầu, thao tác bù tự động có thể phù hợp. Nếu thay đổi ảnh hưởng tới nhiều dịch vụ, môi trường production hoặc hệ thống dùng chung, cần đánh giá thêm và có thể chuyển sang quy trình phê duyệt hoặc xử lý thủ công.
-
-### 4.5. Nghĩa vụ lưu giữ và kiểm toán
-
-Một yêu cầu bị hủy vẫn có thể cần giữ audit record, lịch sử phê duyệt, log và thông tin về side effect. Không xóa bằng chứng chỉ để làm cho trạng thái giao diện giống như yêu cầu chưa từng xảy ra. Dữ liệu nghiệp vụ có yêu cầu retention phải được xử lý theo chính sách tương ứng.
-
-### 4.6. Chi phí và thời gian
-
-Tài nguyên tiếp tục tồn tại có thể phát sinh chi phí. Tuy nhiên, xóa ngay có thể làm mất dữ liệu hoặc gây gián đoạn. Workflow cần cân bằng chi phí với khả năng khôi phục, chính sách retention và thời hạn xử lý thủ công.
-
-## 5. Mô hình trạng thái của yêu cầu
-
-Trạng thái yêu cầu nên phân biệt việc người dùng đã gửi yêu cầu hủy, hệ thống đã dừng các bước mới và quá trình bù đã hoàn tất hay chưa.
-
-```mermaid
-flowchart TD
-    A[Nhận yêu cầu hủy] --> B[Ngăn bước mới và dừng tại điểm an toàn]
-    B --> C{Đã có side effect?}
-    C -->|Chưa| D[Đánh dấu cancelled]
-    C -->|Có| E[Kiểm kê tác động đã xảy ra]
-    E --> F{Có thể bù an toàn?}
-    F -->|Có| G[Thực hiện compensation]
-    G --> H{Đã xác minh hết tác động?}
-    H -->|Có| I[Đánh dấu compensated]
-    H -->|Chưa| J[Chuyển xử lý thủ công]
-    F -->|Không| J
-    J --> K[Đánh dấu partially compensated hoặc compensation failed]
-```
-
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `submitted` | Yêu cầu đã được tiếp nhận |
-| `validating` | Đang kiểm tra dữ liệu, quyền và chính sách |
-| `queued` | Đang chờ thực thi |
-| `running` | Workflow đang thực hiện các bước |
-| `cancel_requested` | Đã nhận yêu cầu hủy, đang xác định điểm dừng an toàn |
-| `cancelling` | Đang dừng bước đang chạy và ngăn các bước tiếp theo |
-| `compensation_pending` | Còn side effect cần xử lý bù |
-| `compensating` | Các thao tác bù đang được thực hiện |
-| `cancelled` | Đã dừng và không còn tác động cần bù theo chính sách |
-| `compensated` | Các thao tác bù cần thiết đã hoàn tất và được xác minh |
-| `partially_compensated` | Một số tác động đã được xử lý, một số còn tồn tại hoặc cần quyết định |
-| `compensation_failed` | Thao tác bù thất bại và cần retry hoặc xử lý thủ công |
-| `completed` | Workflow hoàn tất theo mục tiêu ban đầu |
-| `failed` | Workflow thất bại; có thể còn tác động cần xử lý |
-
-Tên trạng thái có thể khác giữa các workflow engine. Điều quan trọng là không gộp `cancelled`, `compensated` và `failed` thành một trạng thái chung. Người dùng cần biết yêu cầu đã dừng hay chưa, tài nguyên nào còn tồn tại và liệu có hành động tiếp theo cần thực hiện.
-
-### 5.1. Yêu cầu hủy không đồng nghĩa đã hủy xong
-
-API có thể trả về `202 Accepted` khi đã nhận yêu cầu hủy nhưng workflow còn phải dừng một bước đang chạy hoặc kiểm tra side effect. Giao diện nên hiển thị “Đang xử lý yêu cầu hủy” thay vì khẳng định “Đã hủy”. Chỉ chuyển sang trạng thái cuối khi hệ thống xác nhận điều kiện tương ứng.
-
-### 5.2. Hoàn tất workflow và yêu cầu hủy đến đồng thời
-
-Có thể xảy ra race condition: người dùng gửi yêu cầu hủy đúng lúc bước cuối vừa hoàn tất. Workflow cần một quy tắc phân xử dựa trên trạng thái được lưu có tính nhất quán, version hoặc compare-and-swap. Nếu workflow đã hoàn thành trước khi yêu cầu hủy được chấp nhận, hệ thống nên trả trạng thái hoàn tất và hướng dẫn quy trình xóa hoặc decommission nếu người dùng muốn thu hồi kết quả.
-
-## 6. Điểm hủy an toàn (cancellation point)
-
-Workflow nên xác định những điểm mà việc dừng không để lại trạng thái nửa vời. Một điểm hủy an toàn thường nằm giữa hai bước có side effect hoặc sau khi bước hiện tại đã lưu kết quả rõ ràng.
-
-Ví dụ, workflow cấp database có thể có các bước:
-
-1. Xác thực yêu cầu và quyền.
-2. Kiểm tra quota và policy.
-3. Tạo database.
-4. Chờ database sẵn sàng.
-5. Tạo secret hoặc credential.
-6. Ghi quan hệ vào service catalog.
-7. Trả thông tin sử dụng cho người dùng.
-
-Điểm hủy an toàn có thể được kiểm tra sau mỗi bước. Nếu yêu cầu hủy đến khi đang tạo database, workflow không nên giả định API đã dừng chỉ vì client đã ngắt kết nối. Nó cần kiểm tra trạng thái tài nguyên. Nếu database được tạo, ghi lại ID rồi thực hiện chính sách bù tương ứng.
-
-Một số tác vụ không thể bị ngắt giữa chừng. Ví dụ, thao tác thay đổi schema hoặc chuyển dữ liệu có thể cần hoàn tất một đơn vị công việc nhỏ rồi mới dừng. Khi đó, cancellation signal nên được kiểm tra tại checkpoint, không phải bằng cách kết thúc tiến trình đột ngột.
-
-## 7. Thao tác bù và mô hình Saga
-
-Trong workflow phân tán, một quy trình dài thường gồm nhiều giao dịch cục bộ tại các hệ thống khác nhau. Mỗi giao dịch có thể commit độc lập. Saga là một mẫu thiết kế điều phối chuỗi giao dịch đó, đồng thời định nghĩa hành động bù cho các bước cần xử lý khi quy trình không thể tiếp tục.
-
-Ví dụ, một luồng tạo dịch vụ có thể gồm:
-
-| Bước | Side effect | Hành động bù có thể có |
-|---|---|---|
-| Tạo repository | Repository mới xuất hiện | Archive hoặc xóa repository nếu chưa được sử dụng và policy cho phép |
-| Đăng ký catalog | Bản ghi service được tạo | Đánh dấu registration cancelled hoặc xóa bản ghi tạm theo chính sách |
-| Cấp database | Database được tạo và có thể phát sinh chi phí | Xóa database nếu chưa có dữ liệu cần giữ; nếu đã dùng, chuyển sang review |
-| Tạo secret | Credential được cấp | Thu hồi hoặc rotate credential |
-| Tạo network rule | Luồng truy cập được mở | Gỡ rule nếu không còn consumer hợp lệ |
-| Khởi tạo pipeline | Pipeline hoặc webhook được kích hoạt | Disable hoặc xóa cấu hình được tạo bởi yêu cầu |
-
-Một chuỗi bù thường chạy theo thứ tự ngược với các bước đã hoàn tất, vì bước sau có thể phụ thuộc bước trước. Tuy nhiên, thứ tự ngược chỉ là điểm khởi đầu. Quan hệ phụ thuộc thực tế và yêu cầu an toàn có thể buộc workflow thu hồi quyền trước, dừng consumer trước hoặc giữ lại tài nguyên để bảo toàn dữ liệu.
-
-### 7.1. Saga orchestration
-
-Trong orchestration, một workflow coordinator theo dõi các bước, trạng thái và hành động bù. Coordinator quyết định bước tiếp theo, phát tín hiệu hủy và gọi compensation khi cần.
-
-Ưu điểm là luồng điều khiển và trạng thái tập trung, dễ xem tiến độ và điều tra. Đổi lại, coordinator cần được vận hành tin cậy, lưu trạng thái bền vững và xử lý lỗi khi chính nó bị gián đoạn.
-
-### 7.2. Saga choreography
-
-Trong choreography, các dịch vụ phát và phản ứng với sự kiện mà không có một coordinator điều khiển mọi bước. Khi một dịch vụ phát sự kiện thất bại, dịch vụ khác có thể thực hiện hành động bù theo quy tắc.
-
-Cách này giảm phụ thuộc vào một coordinator trung tâm nhưng làm luồng tổng thể khó quan sát hơn. Cần correlation ID, event schema, quy tắc idempotency, timeout và cơ chế theo dõi trạng thái xuyên dịch vụ.
-
-### 7.3. Compensation không phải phép đảo ngược toán học
-
-Hành động bù thường không thể khôi phục hoàn toàn thế giới trước đó. Ví dụ, gửi email xác nhận không thể bị “thu hồi” khỏi hộp thư người nhận. Hệ thống có thể gửi email đính chính. Cấp credential rồi thu hồi có thể ngăn sử dụng tiếp nhưng không thể chứng minh credential chưa từng bị lộ. Công bố một endpoint rồi đóng lại không xóa được những lần truy cập đã xảy ra.
-
-Vì vậy, compensation cần được mô tả theo kết quả nghiệp vụ mong muốn: ngăn tác động tiếp tục, khôi phục cấu hình, hoàn tiền, thu hồi quyền, đánh dấu bản ghi hoặc thông báo bên liên quan. Không nên hứa rằng mọi yêu cầu đều có thể “quay về trạng thái ban đầu”.
-
-## 8. Idempotency, retry và kiểm tra trạng thái thực tế
-
-Hủy và bù thường diễn ra khi có timeout, lỗi mạng hoặc hệ thống đích phản hồi không rõ ràng. Nếu thao tác được thử lại nhiều lần, workflow có thể xóa nhầm tài nguyên hoặc thực hiện compensation trùng.
-
-### 8.1. Idempotency cho thao tác gốc
-
-Mỗi yêu cầu nên có `request_id` hoặc idempotency key. Khi gọi API tạo tài nguyên, dùng cùng khóa cho những lần thử lại của cùng một thao tác. Hệ thống đích có thể trả lại kết quả đã tạo thay vì tạo tài nguyên thứ hai.
-
-### 8.2. Idempotency cho compensation
-
-Hành động bù cũng cần idempotent. Nếu thu hồi secret đã bị thu hồi, thao tác nên trả kết quả xác nhận trạng thái thay vì gây lỗi không thể xử lý. Nếu xóa database đã không còn tồn tại, workflow cần xác minh rằng tài nguyên thực sự đã được thu hồi và không bị thay thế bởi tài nguyên khác có cùng tên.
-
-### 8.3. Dùng định danh tài nguyên, không chỉ tên
-
-Compensation nên nhắm tới `resource_id` hoặc ID được hệ thống đích trả về. Không nên xóa theo tên chung như `invoice-db` nếu tên có thể được tái sử dụng hoặc tài nguyên đã được chuyển owner. Ghi lại liên kết giữa request ID, bước workflow và resource ID ngay khi có kết quả.
-
-### 8.4. Retry có giới hạn và backoff
-
-Lỗi tạm thời có thể được thử lại với số lần giới hạn và backoff. Lỗi policy, thiếu quyền hoặc tài nguyên đã được consumer khác sử dụng thường không được giải quyết bằng retry liên tục. Workflow cần phân loại lỗi để quyết định retry, dừng, bù hoặc chuyển người xử lý.
-
-### 8.5. Đối soát trước khi hành động
-
-Nếu không biết bước gốc đã thành công hay chưa, hãy truy vấn hệ thống có thẩm quyền trước khi tạo hoặc xóa. Tránh hành động dựa trên trạng thái cache cũ hoặc suy đoán từ việc không nhận được response.
-
-## 9. Thiết kế hợp đồng hủy cho API và giao diện
-
-Người dùng cần biết một yêu cầu có thể hủy đến giai đoạn nào, việc hủy có thể tạo tác động gì và tài nguyên nào có thể còn lại. Hợp đồng API nên làm rõ những điều này.
-
-Một API minh họa:
-
-```http
-POST /requests/req-123/cancel
-Idempotency-Key: cancel-req-123
-```
-
-Phản hồi có thể cho biết yêu cầu hủy đã được nhận:
-
-```json
-{
-  "request_id": "req-123",
-  "status": "cancel_requested",
-  "message": "Yeu cau huy da duoc tiep nhan",
-  "status_url": "/requests/req-123"
-}
-```
-
-Đây là ví dụ minh họa. API thực tế cần xác thực người gửi có quyền hủy yêu cầu, kiểm tra trạng thái hiện tại và xử lý yêu cầu lặp an toàn.
-
-Giao diện nên:
-
-- Hiển thị thao tác hủy khi yêu cầu còn trong giai đoạn có thể yêu cầu dừng.
-- Nêu rõ việc hủy có thể kích hoạt thu hồi tài nguyên hoặc cần xử lý thủ công.
-- Phân biệt “đã nhận yêu cầu hủy” với “đã hủy xong”.
-- Hiển thị các side effect đã xảy ra và tài nguyên còn tồn tại nếu người dùng có quyền xem.
-- Cung cấp trạng thái và thời gian dự kiến nếu compensation đang chạy.
-- Cho biết khi nào cần người dùng hoặc owner thực hiện bước tiếp theo.
-
-Không nên hứa “hủy tức thì” nếu workflow có các bước không thể ngắt hoặc cần compensation. Một nút hủy có thể gửi yêu cầu ngay lập tức nhưng kết quả cuối cần thời gian để xác minh.
-
-## 10. Hủy và bù theo từng giai đoạn
-
-| Giai đoạn | Có thể hủy trực tiếp? | Có thể cần bù? | Cách xử lý gợi ý |
+| Trạng thái | Có thể nhận yêu cầu hủy? | Có cần bù? | Hành vi hợp lý |
 |---|---|---|---|
-| Chưa gửi hoặc đang soạn | Có | Không | Xóa bản nháp hoặc bỏ qua |
-| Đã gửi, đang validate | Thường có | Không nếu chưa có side effect | Dừng kiểm tra và ghi nhận cancelled |
-| Đang chờ phê duyệt | Thường có | Không nếu chưa tạo tài nguyên | Hủy approval request và thông báo người duyệt |
-| Đang chờ trong queue | Có nếu worker chưa nhận | Không | Thu hồi job hoặc đánh dấu cancelled trước khi claim |
-| Đang tạo tài nguyên | Tùy API đích | Có thể | Kiểm tra trạng thái tài nguyên, dừng bước tiếp theo và bù nếu đã tạo |
-| Đã cấp quyền hoặc secret | Không thể chỉ dừng | Có | Thu hồi quyền hoặc rotate/revoke credential |
-| Đã triển khai workload | Có thể dừng các bước tiếp theo | Có thể cần | Rollback deployment hoặc decommission theo policy |
-| Đã gửi thông báo hoặc công bố endpoint | Không thể thu hồi hoàn toàn | Có thể cần hành động giảm thiểu | Gửi thông báo đính chính, đóng endpoint hoặc thu hồi quyền |
-| Workflow đã hoàn tất | Không còn là hủy workflow | Có thể cần quy trình xóa/decommission riêng | Tạo yêu cầu mới để thu hồi kết quả |
+| `PENDING_APPROVAL` | Thường có | Chưa có tác động cấp phát thì không | Đóng approval, vô hiệu callback, đánh dấu `CANCELLED` |
+| `QUEUED`, worker chắc chắn chưa claim | Có | Có thể cần trả quota/target reservation | Cấm claim mới, giải phóng reservation và ghi `CANCELLED` |
+| `RUNNING` trước bước có side effect | Có | Thường không, ngoài cleanup chuẩn bị | Đặt cờ dừng, thoát tại checkpoint an toàn |
+| `RUNNING` với cloud API đang xử lý | Có thể tiếp nhận | Chưa xác định cho tới khi đối soát | Chuyển `CANCEL_REQUESTED`, xác minh kết quả provider |
+| `RUNNING` đã tạo tài nguyên mới | Có thể tiếp nhận | Thường có, nếu thu hồi an toàn | Bù theo thứ tự và kiểm chứng kết quả |
+| `RUNNING` đã thay đổi dữ liệu thật | Có thể bị hạn chế | Bù có thể không an toàn/không khả thi | Dừng bước mới, chuyển xử lý có thẩm quyền |
+| `SUCCEEDED` | Thường không hủy request đã hoàn tất | Dùng workflow deprovision riêng | Không sửa lịch sử thành `CANCELLED` |
+| `FAILED` | Không khởi động một lần hủy song song thiếu kiểm soát | Tùy side effect còn lại | Theo dõi cleanup/recovery riêng |
+| `CANCEL_REQUESTED` / `CANCELLING` | Retry cùng ý định hủy là hợp lệ | Đang xác định/đang bù | Trả trạng thái hiện có, không khởi động cleanup trùng |
+| `CANCELLED` | Đã kết thúc theo tiêu chí công bố | Không tự bù lần nữa | Giữ kết quả và bằng chứng; không nhận event cũ để khởi chạy lại |
 
-Khả năng hủy thực tế phụ thuộc vào workflow engine và API của từng hệ thống đích. Bảng này là hướng dẫn thiết kế, không phải cam kết rằng mọi hệ thống đều hỗ trợ dừng tức thì.
+Bảng chỉ là **hợp đồng tham khảo**. Với workflow có tác động quan trọng hoặc dữ liệu người dùng, tổ chức phải xác định quyền hủy, thời điểm không thể dừng, yêu cầu phê duyệt và trách nhiệm vận hành cụ thể.
 
-## 11. Ví dụ: hủy yêu cầu tạo dịch vụ `invoice-api`
+### 2.1. Những điểm hủy an toàn (*safe cancellation points*)
 
-Giả sử `team-finance` gửi yêu cầu tạo dịch vụ mới. Workflow đã thực hiện một số bước:
+Một workflow có thể chia thành các mốc:
 
-1. Tạo repository `invoice-api` thành công.
-2. Đăng ký service ID trong catalog thành công.
-3. Tạo database staging thành công.
-4. Đang tạo secret để ứng dụng kết nối database.
-5. Chưa tạo pipeline và chưa triển khai workload.
+- **Trước admission:** request còn đang kiểm tra input/quyền, chưa phát hành job. Client có thể bỏ thao tác; nếu đã lưu record thì cần chính sách hủy rõ.
+- **Chờ phê duyệt:** chưa có job cấp phát; hủy thường chỉ vô hiệu hóa yêu cầu duyệt.
+- **Đã queue, chưa chạy:** có thể ngăn worker claim bằng cập nhật trạng thái có điều kiện; reservation phải được giải phóng an toàn.
+- **Giữa hai bước:** worker kiểm tra `cancellationRequested` trước khi bắt đầu bước tiếp theo.
+- **Đang gọi provider:** chỉ hủy trực tiếp nếu API provider hỗ trợ và có thể xác minh kết quả. Nếu không, phải đợi/đối soát.
+- **Sau một bước đã commit tác động:** phải xét phương án bù; không chỉ dừng tiến trình.
+- **Sau khi bàn giao:** coi là tác vụ quản lý vòng đời hoặc thu hồi tài nguyên riêng.
 
-Người dùng phát hiện đã chọn nhầm nhóm sở hữu và gửi yêu cầu hủy.
+Đừng định nghĩa “có thể hủy” chỉ bằng thời gian trôi qua. Hai job cùng chạy 30 giây có thể ở các điểm khác nhau: một job chưa có side effect, một job đã di chuyển dữ liệu và không thể hoàn tác.
 
-Workflow không nên chỉ dừng tiến trình và đánh dấu `cancelled`, vì repository, catalog entry và database đã tồn tại. Nó cần:
+## 3. Khi nào cần thao tác bù?
 
-1. Ghi nhận yêu cầu hủy và ngăn các bước pipeline/deployment chưa bắt đầu.
-2. Chờ bước tạo secret hoàn tất hoặc xác minh trạng thái tại hệ thống secret manager.
-3. Xác định repository đã có commit hoặc consumer chưa; nếu chưa được sử dụng và policy cho phép, archive hoặc xóa theo chính sách. Nếu đã có nội dung, giữ lại và chuyển owner hoặc review.
-4. Thu hồi secret nếu đã tạo.
-5. Kiểm tra database có dữ liệu hoặc kết nối nào chưa. Nếu chưa có consumer và được phép, xóa database; nếu có dữ liệu cần giữ, chuyển sang xử lý owner thay vì xóa tự động.
-6. Cập nhật catalog thành trạng thái cancelled/retired hoặc trạng thái chờ xử lý phù hợp, giữ audit và liên kết tới yêu cầu gốc.
-7. Xác minh từng side effect đã được xử lý và cập nhật trạng thái cuối.
+Thao tác bù cần được xem xét khi **một hoặc nhiều bước đã có side effect** mà kết quả cuối của yêu cầu không còn được tiếp tục: hủy, lỗi không thể phục hồi hoặc policy thay đổi khiến workflow phải dừng.
 
-Nếu database đã có dữ liệu thử nghiệm mà nhóm muốn giữ, compensation có thể chỉ thu hồi secret và quyền truy cập, còn database được chuyển owner hoặc giữ trong thời hạn có kiểm soát. Kết quả có thể là `partially_compensated` thay vì giả vờ toàn bộ hệ thống đã quay về trạng thái ban đầu.
+Một bước có thể có ba loại kết quả:
 
-## 12. Khi nào cần xử lý thủ công?
+1. **Chưa thực hiện:** không có tác động, bỏ qua bù.
+2. **Đã hoàn tất và bù được:** chạy một hành động mới để thu hồi tác động, với kiểm tra trước/sau và quyền thích hợp.
+3. **Không chắc chắn / không bù an toàn:** đối soát hoặc chuyển xử lý thủ công; không mặc định đã thành công hay đã xóa sạch.
 
-Không nên tự động bù khi hệ thống không thể xác định chắc chắn tác động hoặc hành động bù có nguy cơ làm mất dữ liệu, ảnh hưởng consumer khác hay vi phạm chính sách.
+### 3.1. Ma trận quyết định cho bước có side effect
 
-Các trường hợp nên chuyển sang review:
+| Tác động đã xảy ra | Có bù tự động an toàn không? | Ví dụ cách xử lý |
+|---|---|---|
+| Giữ quota/target reservation chưa tiêu dùng | Thường có | Giải phóng đúng reservation ID |
+| Tạo namespace trống do job sở hữu, có nhãn request | Có điều kiện | Xác minh owner/không có workload rồi xóa namespace |
+| Tạo database mới, chưa có dữ liệu người dùng và chưa bàn giao | Có điều kiện | Thu hồi credential, kiểm tra thuộc request, xóa nếu policy cho phép |
+| Cấp role IAM tạm thời cho service | Thường có | Thu hồi đúng grant do job tạo, không xóa các quyền có từ trước |
+| Tạo một secret version mới | Có điều kiện | Vô hiệu hóa/revoke đúng version, không xóa secret dùng chung |
+| Đăng ký tài nguyên mới vào catalog | Có điều kiện | Đánh dấu retired/xóa liên kết mới khi tài nguyên đã được xử lý |
+| Gửi email/thông báo phê duyệt | Không thể “thu hồi việc đã đọc” | Gửi thông báo sửa đổi nếu cần, giữ audit |
+| Migrate schema chứa dữ liệu thật | Thường không bảo đảm | Kế hoạch phục hồi dữ liệu/forward fix có giám sát |
+| Ghi dữ liệu vào hệ thống bên ngoài không hỗ trợ đảo ngược | Không thể cam kết bù | Xử lý nghiệp vụ, đối soát và phê duyệt riêng |
+| Triển khai production đã nhận lưu lượng | Rollback phiên bản có thể được, dữ liệu có thể không | Chuyển traffic/rollback có kiểm soát; đánh giá tác động dữ liệu |
 
-- Không xác định được API đích đã tạo tài nguyên hay chưa.
-- Tài nguyên đã có consumer hoặc chứa dữ liệu cần giữ.
-- Tài nguyên dùng chung có nhiều owner hoặc nhiều dịch vụ phụ thuộc.
-- Compensation có thể làm gián đoạn production.
-- Hành động bù cần quyết định về retention, chi phí hoặc trách nhiệm dữ liệu.
-- Nguồn có thẩm quyền không khả dụng và trạng thái thực tế chưa thể xác minh.
-- Thao tác bù đã thất bại sau số lần retry cho phép.
-- Không có compensation an toàn được định nghĩa cho side effect.
+**Không đồng nhất “bước có hàm undo” với “luôn có thể undo”.** Một database vừa tạo có thể đã được nhóm khác sử dụng; namespace có thể chứa workload; secret có thể đã được tiêu thụ; IAM grant có thể đã bị chỉnh bởi một quy trình khác. Trước khi bù phải kiểm tra **định danh, chủ sở hữu, phạm vi, trạng thái mới nhất và điều kiện an toàn**.
 
-Yêu cầu xử lý thủ công cần có owner, mức ưu tiên, thông tin bước đã hoàn tất, resource ID, hành động đã thử, lỗi, rủi ro và lựa chọn được đề xuất. Người xử lý cần có quyền phù hợp và mọi quyết định phải được ghi audit.
+### 3.2. Bù ngược, phục hồi tiến và xử lý thủ công
 
-## 13. Bảo vệ dữ liệu và tài nguyên trong quá trình bù
+**Compensation** phù hợp khi side effect có thể được đảo bằng hành động bù xác định và an toàn. Ví dụ thu hồi một quyền truy cập vừa cấp.
 
-Compensation có thể nguy hiểm hơn thao tác ban đầu nếu nó xóa nhầm hoặc thu hồi sai tài nguyên. Cần thiết kế các guardrail:
+**Forward recovery** phù hợp khi giữ lại và hoàn tất bước còn thiếu an toàn hơn bù. Ví dụ đã cấp database đúng yêu cầu nhưng bước đăng ký catalog lỗi tạm thời: thử lại `register-catalog` có thể an toàn hơn xóa database rồi tạo lại.
 
-- Chỉ bù những side effect do đúng request hoặc workflow tạo ra; dùng resource ID và correlation ID.
-- Kiểm tra owner, consumer và dependency trước khi xóa hoặc thu hồi.
-- Không xóa dữ liệu chỉ vì yêu cầu gốc bị hủy; tuân theo retention và backup policy.
-- Thu hồi quyền hoặc credential theo đúng phạm vi đã cấp, tránh ảnh hưởng credential dùng chung.
-- Dùng quyền tối thiểu cho compensation worker.
-- Yêu cầu phê duyệt hoặc xác nhận bổ sung cho hành động bù có rủi ro cao.
-- Giữ audit record và lịch sử trạng thái; không xóa bằng chứng của workflow.
-- Đặt timeout, retry limit và dead-letter hoặc hàng đợi xử lý thủ công.
-- Theo dõi chi phí của tài nguyên còn tồn tại trong lúc chờ xử lý.
+**Manual remediation** phù hợp khi không thể xác định provider đã thực hiện gì, khi tài nguyên đã có dữ liệu hoặc khi tác động ảnh hưởng người dùng khác. Hệ thống cần ghi lại tài nguyên còn tồn tại, người chịu trách nhiệm, deadline xử lý và bằng chứng. Không tự động gọi thao tác xóa nguy hiểm chỉ để đạt một trạng thái đẹp trên dashboard.
 
-Một thao tác bù cần được xem là hành động có rủi ro riêng. Việc người dùng đã yêu cầu hủy không tự động cấp quyền cho workflow xóa mọi tài nguyên liên quan.
+## 4. Thiết kế máy trạng thái hủy và bù
 
-## 14. Kiểm thử và quan sát quy trình hủy/bù
+Một nút “Hủy” không nên chuyển thẳng `RUNNING → CANCELLED`. Cần phân biệt **đã nhận yêu cầu hủy** với **đã dừng và xử lý tác động**.
 
-Workflow chỉ đáng tin cậy nếu các đường hủy và bù được kiểm thử giống như luồng thành công. Các tình huống cần thử gồm:
+~~~mermaid
+stateDiagram-v2
+    [*] --> PENDING_APPROVAL
+    PENDING_APPROVAL --> CANCELLED: Cancel accepted, no executable job
+    PENDING_APPROVAL --> QUEUED: Approved and revalidated
 
-1. Hủy trước khi worker bắt đầu.
-2. Hủy trong lúc một API đích đang xử lý.
-3. API đích đã thành công nhưng response bị timeout.
-4. Hủy sau khi một hoặc nhiều side effect đã hoàn tất.
-5. Hai yêu cầu hủy được gửi gần như đồng thời.
-6. Workflow hoàn tất đúng lúc yêu cầu hủy đến.
-7. Compensation được gửi lặp do retry.
-8. Compensation thất bại vì hệ thống đích tạm thời không khả dụng.
-9. Tài nguyên đã có consumer trước khi compensation chạy.
-10. Workflow engine khởi động lại trong khi đang bù.
+    QUEUED --> STOPPING: Cancel wins worker-claim race
+    QUEUED --> RUNNING: Worker claims job
 
-Các chỉ số vận hành nên gồm:
+    RUNNING --> SUCCEEDED: Postconditions verified
+    RUNNING --> FAILED: Failure needs recovery
+    RUNNING --> CANCEL_REQUESTED: Authorized cancel request
 
-| Chỉ số | Ý nghĩa |
+    CANCEL_REQUESTED --> SUCCEEDED: Completion committed before stop
+    CANCEL_REQUESTED --> STOPPING: Worker sees cancellation
+    STOPPING --> CANCELLED: No side effects; reservations released
+    STOPPING --> COMPENSATING: Side effects require undo
+    STOPPING --> MANUAL_REMEDIATION: Cannot stop or safely compensate
+    COMPENSATING --> CANCELLED: Required compensation verified
+    COMPENSATING --> MANUAL_REMEDIATION: Compensation unsafe or failed
+
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+    CANCELLED --> [*]
+    MANUAL_REMEDIATION --> [*]
+~~~
+
+`MANUAL_REMEDIATION` là trạng thái minh họa cho một trường hợp cần can thiệp, có thể là trạng thái riêng hoặc `FAILED` đi kèm `cleanupStatus=NEEDS_ATTENTION`. **Đừng tự nhận đã hủy sạch** khi bước bù không hoàn tất. Đồng thời, thao tác cleanup có thể tiếp diễn sau khi kết thúc request theo một quy trình quản trị riêng; phải công bố rõ phạm vi cam kết của `CANCELLED`.
+
+### 4.1. Bảng chuyển trạng thái có guard
+
+| Chuyển trạng thái | Điều kiện bắt buộc | Hệ quả |
+|---|---|---|
+| `PENDING_APPROVAL → CANCELLED` | Request chưa được duyệt/phát job, actor có quyền hủy | Đóng approval, vô hiệu callback và giải phóng reservation liên quan |
+| `QUEUED → STOPPING → CANCELLED` | Worker chưa claim; hủy thắng claim và reservation đã được thu hồi/kiểm chứng | Không có job mới được chạy; chỉ kết thúc sau cleanup |
+| `RUNNING → CANCEL_REQUESTED` | Có quyền hủy, chưa terminal, request version hợp lệ | Ghi ý định hủy bền vững; không giả định worker đã dừng |
+| `CANCEL_REQUESTED → STOPPING` | Worker xác nhận tín hiệu và đặt checkpoint | Dừng bước mới, xem tác động đã commit |
+| `STOPPING → COMPENSATING` | Có side effect và tồn tại kế hoạch bù phù hợp | Chạy các bước bù được kiểm soát |
+| `STOPPING → CANCELLED` | Chưa có side effect, cleanup chuẩn bị đã được xác minh | Hoàn tất hủy |
+| `COMPENSATING → CANCELLED` | Mọi hậu điều kiện bù bắt buộc được kiểm chứng | Ghi kết quả bù và lịch sử |
+| `COMPENSATING → MANUAL_REMEDIATION` | Bù không an toàn/không hoàn tất | Giữ trạng thái tác động, mở nhiệm vụ hỗ trợ |
+| `CANCEL_REQUESTED → SUCCEEDED` | Thứ tự commit chứng minh hoàn tất trước khi hủy có hiệu lực | Báo kết quả thật; nếu muốn thu hồi dùng action mới |
+
+Đội nền tảng phải kiểm thử những guard này ở **server và worker**. Chỉ ẩn nút Hủy trên portal không bảo vệ API khỏi lệnh hủy trực tiếp hoặc callback cũ.
+
+## 5. Ví dụ xuyên suốt: cấp PostgreSQL qua golden path
+
+Giả sử IDP thực hiện action `database.postgresql.provision` theo các bước sau:
+
+| Thứ tự | Bước thực thi | Side effect | Thao tác bù dự kiến | Điều kiện an toàn |
+|---|---|---|---|---|
+| 1 | `reserve-quota` | Giữ quota/target | `release-reservation` | Đúng reservation ID; không còn job sử dụng |
+| 2 | `create-database` | Tạo database | `delete-created-database` | Đúng resource ID, owner và request; chưa có dữ liệu cần giữ |
+| 3 | `configure-access` | Cấp quyền truy cập | `revoke-job-grants` | Thu hồi **đúng grants được tạo bởi job** |
+| 4 | `store-credential-reference` | Tạo secret version/metadata | `revoke-created-secret-version` | Version chưa bị thay/không dùng chung |
+| 5 | `register-resource` | Thêm bản ghi vào catalog | `unregister-created-record` | Bản ghi do job tạo; không xóa metadata lịch sử cần audit |
+| 6 | `verify-ready` | Kiểm tra database và liên kết | Không tạo side effect mới nếu chỉ đọc | Báo `SUCCEEDED` khi mọi postconditions đạt |
+
+Thông thường, khi bù một chuỗi đã hoàn tất, cần chạy **theo thứ tự ngược các phụ thuộc**: hủy liên kết catalog thích hợp, thu hồi secret/quyền, xóa tài nguyên mới tạo nếu an toàn, rồi giải phóng reservation. Thứ tự không phải công thức cứng: ví dụ phải chặn kết nối mới trước khi xóa DB, và có thể cần giữ catalog record ở trạng thái `DECOMMISSIONING` để người vận hành còn tìm được tài nguyên trong khi cleanup.
+
+### 5.1. Hủy khi chưa có side effect
+
+~~~text
+09:00 Client gửi request req_8001.
+09:01 Request vào QUEUED, chưa được worker claim.
+09:02 Người dùng gửi yêu cầu hủy.
+09:02 Backend atomically chặn worker claim và ghi ý định hủy.
+09:02 Worker/cleanup service giải phóng, xác minh quota reservation.
+09:03 Backend ghi CANCELLED sau kiểm chứng; worker bỏ qua event cũ.
+~~~
+
+Không có database nào cần xóa. **Tác vụ thu hồi reservation** vẫn phải được thực hiện có idempotency; không để giữ quota mãi vì coi cleanup nhẹ là không quan trọng.
+
+### 5.2. Hủy sau bước tạo database
+
+~~~text
+09:00 Job J1 bắt đầu.
+09:01 Cloud nhận lệnh CreateDatabase với operation token T1.
+09:02 Cloud tạo resource R1; worker ghi được resource ID.
+09:03 Người dùng gửi Cancel.
+09:03 API ghi CANCEL_REQUESTED; worker ngừng bước mới.
+09:04 Worker kiểm tra trạng thái thực của R1 và policy xóa.
+09:05 Worker thu hồi quyền/secret mới tạo nếu có, xóa R1 nếu an toàn.
+09:06 Worker xác minh R1 đã bị thu hồi, quota đã được trả.
+09:06 Request chuyển CANCELLED.
+~~~
+
+Nếu cloud tạo R1 nhưng worker mất phản hồi, hệ thống phải **tra cứu theo operation token/ID ổn định trước khi xóa hoặc quyết định không cần bù**. Không tự giả định “call timeout nên chưa có resource”.
+
+### 5.3. Hủy khi database đã được bàn giao
+
+Nếu request đã `SUCCEEDED` và database có thể đã nhận dữ liệu, một lệnh `cancel` không còn diễn đạt đúng ý định. Thay vào đó, IDP nên cung cấp **“Thu hồi PostgreSQL”** như một action riêng: kiểm tra owner, backup/retention, phụ thuộc, quyền truy cập và quy trình phê duyệt xóa. Đây là **deprovision**, không phải bù cho một request còn dang dở.
+
+Một rollback schema hoặc rollback triển khai cũng không chắc đưa dữ liệu về trạng thái ban đầu. Trong trường hợp tác động dữ liệu thật, cần quy trình phục hồi và trách nhiệm nghiệp vụ riêng.
+
+## 6. Saga: mô hình quản lý tác động nhiều bước
+
+**Saga** chia workflow thành các giao dịch/bước độc lập; mỗi bước có kết quả được ghi nhận và có thể có thao tác bù tương ứng. Khi một bước thất bại hoặc có tín hiệu hủy, orchestrator quyết định **tiếp tục, retry, bù hoặc yêu cầu can thiệp**, tùy trạng thái thực tế.
+
+~~~mermaid
+flowchart TD
+    A["Start: request đủ quyền và policy"] --> B["Reserve quota"]
+    B --> C["Create database"]
+    C --> D["Configure access and secret"]
+    D --> E["Register catalog"]
+    E --> F["Verify postconditions"]
+    F -->|Pass| G["SUCCEEDED"]
+    B -->|Failure or cancel| H["Release reservation"]
+    C -->|Failure or cancel| I["Reconcile provider operation"]
+    D -->|Failure or cancel| I
+    E -->|Failure or cancel| I
+    F -->|Failure| I
+    I --> J{"Compensation safe?"}
+    J -->|Yes| K["Revoke access/secret, retire catalog, delete owned DB"]
+    K --> L{"Cleanup verified?"}
+    L -->|Yes| H
+    L -->|No| M["MANUAL_REMEDIATION + alert"]
+    J -->|No / unknown| M
+    H --> N["CANCELLED or FAILED with cleanup result"]
+~~~
+
+**Bù không được coi là bảo đảm nguyên tử.** Một bước bù cũng có thể bị timeout, thất bại hoặc được gọi lặp lại. Hệ thống cần ghi kết quả từng bước và đối soát tài nguyên thật.
+
+### 6.1. Hợp đồng cho từng bước
+
+Mỗi bước trong template nên xác định ít nhất:
+
+| Thuộc tính | Ý nghĩa |
 |---|---|
-| Cancellation request rate | Tần suất người dùng yêu cầu hủy theo loại workflow |
-| Cancellation completion time | Thời gian từ khi nhận yêu cầu hủy đến khi đạt trạng thái cuối |
-| Compensation rate | Tỷ lệ workflow cần thực hiện bù sau khi có side effect |
-| Compensation success rate | Tỷ lệ thao tác bù hoàn tất và được xác minh |
-| Partial compensation count | Số workflow còn tác động cần xử lý tiếp |
-| Compensation retry count | Số lần thử lại và loại lỗi gây retry |
-| Manual recovery backlog | Số yêu cầu chờ người xử lý và tuổi của chúng |
-| Orphaned resource count | Tài nguyên còn tồn tại nhưng không có quan hệ owner/request hợp lệ |
-| Residual cost | Chi phí tiếp tục phát sinh từ tài nguyên chưa thu hồi |
+| `stepId` và `operationId` | Định danh ổn định xuyên retry |
+| `forwardAction` | Tác động cần thực hiện |
+| `preconditions` | Quyền, policy, trạng thái trước khi chạy |
+| `sideEffectRecord` | Provider ID, owner, resource ref, phiên bản, dấu thời gian |
+| `cancellableBefore` | Checkpoint cuối có thể dừng mà không cần bù |
+| `compensatingAction` | Hành động bù nếu được hỗ trợ |
+| `compensationPreconditions` | Điều kiện an toàn để bù (owner, không có dữ liệu, chưa bàn giao...) |
+| `postconditions` | Dấu hiệu bước chính hoặc bù đã thành công |
+| `retryPolicy` | Retry/backoff/jitter và giới hạn |
+| `timeoutPolicy` | Khi nào phải đối soát, khi nào báo lỗi |
+| `onUnsafeCompensation` | Giữ tài nguyên và chuyển xử lý có thẩm quyền |
 
-Log và trace cần liên kết request ID, workflow ID, step ID, resource ID và compensation ID. Không đưa secret hoặc dữ liệu nhạy cảm vào log. Khi một yêu cầu kết thúc ở `partially_compensated`, dashboard vận hành phải giúp đội phụ trách tìm được side effect còn lại và người chịu trách nhiệm xử lý.
+Nếu không có `sideEffectRecord`, worker khó xác định chính xác tài nguyên do mình tạo, nhất là sau restart. Không được tìm tài nguyên chỉ theo tên do người dùng nhập rồi xóa, vì tên có thể bị trùng hoặc resource đã đổi owner.
 
-## 15. Những sai lầm thường gặp
+### 6.2. Ví dụ hợp đồng YAML mang tính minh họa
 
-**Đánh dấu cancelled ngay khi nhận yêu cầu.** Workflow có thể còn bước đang chạy hoặc tài nguyên đã tạo. Hãy dùng trạng thái `cancel_requested` và chỉ kết thúc khi đã xác minh kết quả.
+~~~yaml
+# Đặc tả khái niệm, không phải schema chạy trực tiếp của công cụ IDP.
+action:
+  id: database.postgresql.provision
+  version: 1
+  template: postgresql-standard-v1
+  execution: asynchronous
 
-**Cho rằng ngắt kết nối sẽ dừng hệ thống đích.** Client timeout không đảm bảo API đích đã hủy công việc. Hãy kiểm tra trạng thái bằng request ID hoặc resource ID.
+cancelPolicy:
+  authorizedRoles:
+    - request-owner
+    - service-owner
+    - platform-operator
+  allowWhen:
+    - PENDING_APPROVAL
+    - QUEUED
+    - RUNNING
+  terminalWhen:
+    - SUCCEEDED
+    - FAILED
+    - CANCELLED
+  receiptState: CANCEL_REQUESTED
+  executionState: CANCELLING
+  verifyCleanupBeforeCancelled: true
+  onUnsafeCleanup: MANUAL_REMEDIATION
 
-**Xóa tất cả tài nguyên đã tạo.** Tài nguyên có thể đã có dữ liệu hoặc consumer. Hãy kiểm tra ownership, dependency và retention trước khi bù.
+steps:
+  - id: reserve-quota
+    effect: quota-reservation
+    compensate: release-own-reservation
+    verify: reservation-released
+  - id: create-database
+    effect: create-resource
+    operationToken: "stable-per-request-and-step"
+    compensate: delete-own-new-database
+    compensationGuards:
+      - provider-identity-verified
+      - resource-owned-by-request
+      - not-handed-over
+      - no-protected-user-data
+    onGuardFailure: MANUAL_REMEDIATION
+  - id: configure-access
+    effect: create-job-scoped-grants
+    compensate: revoke-only-created-grants
+  - id: register-catalog
+    effect: register-resource
+    compensate: retire-job-created-record
 
-**Không ghi lại side effect từng bước.** Khi workflow restart, hệ thống không biết cần bù những gì. Hãy lưu trạng thái bền vững sau mỗi bước có tác động.
+observability:
+  include:
+    - requestId
+    - jobId
+    - stepId
+    - operationId
+    - sideEffectRef
+    - compensationStatus
+    - reasonCode
+    - correlationId
+~~~
 
-**Compensation không idempotent.** Retry có thể xóa nhầm hoặc gây lỗi lặp. Hãy thiết kế hành động bù an toàn khi chạy nhiều lần.
+Một triển khai thật phải chi tiết hóa cách đánh giá mỗi guard, nguồn dữ liệu đáng tin, cách xử lý thứ tự thao tác và cơ chế lưu trạng thái. Không cho client tự khai `safeToDelete=true` để vượt qua điều kiện bù.
 
-**Coi compensation là rollback hoàn hảo.** Một số tác động đã được bên ngoài quan sát hoặc không thể thu hồi. Hãy định nghĩa kết quả bù thực tế và ghi nhận giới hạn.
+## 7. Thiết kế API hủy: nhận lệnh không đồng nghĩa đã hoàn tất
 
-**Chạy bù theo thứ tự tùy ý.** Bù một tài nguyên trước khi dừng consumer có thể làm phát sinh lỗi hoặc mất dữ liệu. Hãy xác định dependency và thứ tự xử lý phù hợp.
+Giả sử request `req_8001` đang `RUNNING`. Người dùng đã xác thực gửi:
 
-**Không có đường xử lý thủ công.** Khi bù thất bại, yêu cầu bị treo hoặc tài nguyên mồ côi. Hãy có hàng đợi, owner, SLA và hướng dẫn xử lý.
+~~~http
+POST /v1/requests/req_8001/cancel
+Authorization: Bearer <access-token>
+Idempotency-Key: 3bb8cd13-d8f4-46ed-a99b-f587b3bc66b8
+Content-Type: application/json
 
-**Dùng hủy workflow thay cho decommission.** Nếu workflow đã hoàn tất, cần một yêu cầu mới để ngừng dịch vụ và thu hồi tài nguyên theo vòng đời, không giả lập hủy một công việc đã xong.
+{
+  "reason": "Đã chọn nhầm môi trường staging"
+}
+~~~
 
-## 16. Danh sách kiểm tra thiết kế
+Backend kiểm tra quyền đối với **request và tài nguyên đích**, trạng thái hiện tại, quy tắc hủy và tính lũy đẳng. Nếu hợp lệ, response bất đồng bộ có thể là:
 
-- [ ] Mỗi bước được phân loại theo side effect và khả năng hủy.
-- [ ] Workflow lưu trạng thái bền vững của từng bước và resource ID.
-- [ ] Có cancellation point và quy tắc xử lý bước đang chạy.
-- [ ] Timeout được phân biệt với thất bại chắc chắn của hệ thống đích.
-- [ ] Có compensation được định nghĩa cho từng side effect cần xử lý.
-- [ ] Hành động bù có idempotency, retry limit và xác minh kết quả.
-- [ ] Thứ tự bù xét tới dependency và consumer.
-- [ ] Xóa hoặc thu hồi kiểm tra owner, dữ liệu, retention và phạm vi ảnh hưởng.
-- [ ] Trạng thái cancelled, compensated, partially compensated và failed được phân biệt.
-- [ ] Race condition giữa hoàn tất và yêu cầu hủy được xử lý nhất quán.
-- [ ] Có quy trình chuyển xử lý thủ công khi không thể bù an toàn.
-- [ ] Audit và telemetry liên kết được request, step, resource và compensation.
-- [ ] Giao diện nói rõ yêu cầu hủy đã nhận hay đã hoàn tất.
-- [ ] Có kiểm thử lỗi, retry, restart và compensation thất bại.
+~~~http
+HTTP/1.1 202 Accepted
+Location: /v1/requests/req_8001
+Content-Type: application/json
 
-## 17. Bài tập áp dụng
+{
+  "requestId": "req_8001",
+  "status": "CANCEL_REQUESTED",
+  "cancellation": {
+    "status": "PENDING",
+    "requestedAt": "2026-12-01T09:03:00Z"
+  },
+  "statusUrl": "/v1/requests/req_8001"
+}
+~~~
 
-Chọn một workflow tạo dịch vụ gồm các bước: tạo repository, đăng ký catalog, cấp database, tạo secret, cấu hình mạng và triển khai staging. Với mỗi bước, ghi side effect, điểm commit, resource ID, khả năng hủy, hành động bù và điều kiện phải chuyển sang xử lý thủ công.
+`202 Accepted` **chỉ xác nhận đã nhận yêu cầu hủy**. Portal/CLI tiếp tục truy vấn `GET /v1/requests/req_8001` để biết job dừng tới đâu, bước bù nào chạy và còn tài nguyên nào cần xử lý.
 
-Sau đó mô phỏng ba tình huống: người dùng hủy trước khi cấp database; người dùng hủy sau khi database và secret đã tạo; người dùng hủy đúng lúc bước triển khai hoàn tất. Xác định trạng thái workflow, các bước cần dừng, compensation cần chạy và thông tin giao diện phải hiển thị. Bài tập hoàn thành khi bạn giải thích được vì sao một trường hợp kết thúc ở `cancelled`, trường hợp khác ở `compensated` hoặc `partially_compensated`.
+### 7.1. Ví dụ đang bù
 
-## Kết luận
+~~~json
+{
+  "requestId": "req_8001",
+  "status": "CANCELLING",
+  "cancellation": {
+    "status": "COMPENSATING",
+    "currentStep": "delete-created-database",
+    "completedSteps": ["revoke-access", "retire-catalog-record"],
+    "updatedAt": "2026-12-01T09:05:00Z"
+  },
+  "cleanup": {
+    "status": "IN_PROGRESS",
+    "affectedResourceRefs": ["cloud://postgres/pg-8001"]
+  }
+}
+~~~
 
-Hủy phù hợp khi workflow còn có thể dừng mà không để lại side effect cần xử lý. Khi một hoặc nhiều bước đã thay đổi hệ thống bên ngoài, nền tảng phải xác định tác động còn tồn tại và thực hiện thao tác bù an toàn hoặc chuyển sang xử lý thủ công. Việc lưu trạng thái từng bước, dùng định danh ổn định, thiết kế compensation idempotent, kiểm tra consumer và phân biệt trạng thái cuối giúp IDP xử lý yêu cầu hủy một cách có thể dự đoán, đồng thời hạn chế tài nguyên mồ côi, mất dữ liệu và chi phí ngoài dự kiến.
+### 7.2. Khi hủy thành công và kiểm chứng được
+
+~~~json
+{
+  "requestId": "req_8001",
+  "status": "CANCELLED",
+  "isTerminal": true,
+  "cancellation": {
+    "status": "SUCCEEDED",
+    "finishedAt": "2026-12-01T09:06:00Z"
+  },
+  "cleanup": {
+    "status": "SUCCEEDED",
+    "remainingResourceRefs": []
+  }
+}
+~~~
+
+Nếu cleanup còn tài nguyên chưa thể xóa, **không dùng payload như trên**. Trả trạng thái `MANUAL_REMEDIATION`/`FAILED` kèm `cleanup.status=NEEDS_ATTENTION`, tham chiếu tài nguyên bị ảnh hưởng và nhiệm vụ vận hành. Có thể dùng trạng thái `CANCELLED_WITH_RESIDUALS` nếu sản phẩm định nghĩa rõ, nhưng không được che giấu tác động còn lại.
+
+### 7.3. Mã lỗi và phản hồi thường gặp
+
+| Tình huống | HTTP tham khảo | Điều người dùng cần biết |
+|---|---|---|
+| Không có quyền hủy | `403 Forbidden` | Không thay đổi workflow |
+| Request đã `SUCCEEDED` | `409 Conflict` | Dùng action deprovision riêng nếu muốn thu hồi |
+| Request đã `CANCEL_REQUESTED` | `200` hoặc `202`, trả trạng thái hiện tại | Không tạo tiến trình hủy thứ hai |
+| Request chưa bắt đầu và hủy ngay | `200` hoặc `202` theo contract | Có thể sớm thành `CANCELLED` |
+| Không thể xác định trạng thái provider | `202` và trạng thái đang đối soát | Không khẳng định đã hủy xong |
+| API hủy không khả dụng tạm thời | `503 Service Unavailable` | Retry cùng key, giữ request ID |
+| Request ID không tồn tại/ngoài quyền xem | `404` hoặc `403` theo policy | Không rò rỉ dữ liệu service khác |
+
+Hủy là một hành động **có side effect**, nên dùng POST hoặc endpoint theo hợp đồng có xác thực/quyền, không để `GET` bất ngờ dừng công việc. Client gửi lại cùng lệnh hủy phải được xử lý **lũy đẳng**.
+
+## 8. Phân xử cuộc đua giữa hủy, hoàn tất và worker claim
+
+Một lỗi phổ biến: người dùng bấm hủy đúng lúc worker đã hoàn thành, hai tiến trình cùng ghi trạng thái. Nếu backend chỉ cập nhật `status` theo `requestId`, trạng thái cuối có thể thành `CANCELLED` dù database thực tế vẫn hoạt động.
+
+### 8.1. Sử dụng state guard và optimistic concurrency
+
+Ví dụ SQL khi tiếp nhận hủy từ `RUNNING`:
+
+~~~sql
+UPDATE self_service_requests
+SET status = 'CANCEL_REQUESTED',
+    status_version = status_version + 1,
+    updated_at = NOW()
+WHERE request_id = :request_id
+  AND status = 'RUNNING'
+  AND status_version = :expected_version;
+~~~
+
+Worker muốn hoàn tất:
+
+~~~sql
+UPDATE self_service_requests
+SET status = 'SUCCEEDED',
+    status_version = status_version + 1,
+    updated_at = NOW()
+WHERE request_id = :request_id
+  AND status = 'RUNNING'
+  AND status_version = :expected_version;
+~~~
+
+Ứng dụng **kiểm tra số dòng thực sự được cập nhật**. Chỉ một cập nhật với cùng phiên bản có thể thắng. Nếu worker thấy status đã chuyển `CANCEL_REQUESTED`, nó phải kiểm tra trạng thái và quyết định dừng/đối soát; nếu request đã `SUCCEEDED` trước đó, lệnh hủy phải trả kết quả phù hợp, không tự sửa lịch sử.
+
+Hủy khi `QUEUED` và worker `claim` cũng cần **cùng cơ chế phân xử**. Hệ thống không được vừa kết luận “hủy khi chưa chạy” vừa để worker bắt đầu cấp phát qua message cũ.
+
+### 8.2. Event trùng, đến muộn và worker mất lease
+
+- Event `CancelRequested` có thể đến **nhiều lần**; consumer kiểm tra `eventId`, status/version và cleanup state.
+- Worker có thể mất lease nhưng cloud operation vẫn chạy; **mất lease không có nghĩa đã hủy provider call**.
+- Một worker mới chỉ được tiếp tục compensation bằng **operation ID và side-effect ledger cũ**, không tạo bản sao tác động.
+- Kết quả `ProvisionSucceeded` đến muộn phải được đối chiếu với trạng thái thực và thứ tự commit; không đẩy request `CANCELLED` trở lại `RUNNING`.
+- Cần dùng outbox hoặc cơ chế tương đương để lưu chuyển trạng thái và ý định gửi sự kiện trong một ranh giới nhất quán.
+
+## 9. Compensation cũng cần idempotency, retry và đối soát
+
+Công việc bù thường được kích hoạt đúng lúc hệ thống đã lỗi hoặc mất kết nối. Vì vậy compensation phải được thiết kế **chịu lỗi tốt ít nhất tương đương forward workflow**.
+
+### 9.1. Lưu vết tác động trước khi quên
+
+Mỗi bước có side effect cần một record bền vững:
+
+~~~yaml
+# Ví dụ ghi nhận một bước đã tạo tài nguyên.
+requestId: req_8001
+jobId: job_9001
+stepId: create-database
+operationId: req_8001.create-database.v1
+forwardStatus: SUCCEEDED
+providerResourceRef: cloud://postgres/pg-8001
+resourceOwner: billing-api
+createdByRequestId: req_8001
+compensation:
+  action: delete-created-database
+  status: PENDING
+  attempt: 0
+  lastErrorCode: null
+~~~
+
+Nếu worker crash **sau khi cloud tạo resource nhưng trước khi lưu kết quả**, hệ thống không thể coi `forwardStatus` còn trống là bằng chứng không có tài nguyên. Phải tìm theo **provider idempotency token, tag/identity đáng tin** rồi ghi nhận kết quả đối soát.
+
+### 9.2. Quy tắc retry compensation
+
+- Dùng **định danh ổn định** theo request/step/resource, không tạo operation mới mỗi lần retry.
+- Chỉ retry tự động lỗi **tạm thời** như 429/503 hoặc mất mạng khi đã biết cách xác minh tác động.
+- Áp dụng backoff, jitter, giới hạn số lần thử và deadline phục hồi.
+- Trước thao tác xóa, xác nhận **đúng resource**, quyền sở hữu hiện tại, dữ liệu/đối tượng phụ thuộc và guardrail.
+- Nếu provider trả “resource không tồn tại”, xác minh bằng cách phù hợp; khi đã chắc chắn mục tiêu bù đạt, coi bước bù là hoàn tất thay vì báo lỗi vô hạn.
+- Nếu tác động không chắc chắn hoặc việc xóa có nguy cơ mất dữ liệu, chuyển `NEEDS_ATTENTION` với owner và bằng chứng, **không retry mù quáng**.
+
+### 9.3. Compensation theo thứ tự ngược có điều kiện
+
+Không nên xóa database trước khi ngăn client mới kết nối hoặc trước khi xác minh dữ liệu cần giữ. Một trình tự an toàn hơn có thể là:
+
+1. Đánh dấu resource đang dọn dẹp trong catalog, không cho tạo phụ thuộc mới.
+2. Ngăn truy cập mới, thu hồi **các quyền/secret do job cấp**.
+3. Xác minh database mới tạo vẫn thuộc request và chưa có dữ liệu hoặc phụ thuộc được bảo vệ.
+4. Xóa database nếu đủ điều kiện; kiểm chứng provider xác nhận thu hồi.
+5. Cập nhật/retire catalog record theo policy, không xóa audit.
+6. Hoàn trả quota/reservation, cập nhật cost/cleanup và trạng thái kết thúc.
+
+Với tài nguyên có phụ thuộc phức tạp, **thứ tự phải xuất phát từ dependency graph và điều kiện an toàn**, không chỉ từ đảo ngược một danh sách bước kỹ thuật.
+
+## 10. Khi nào không được bù tự động?
+
+Phải tạm dừng và chuyển cho người có thẩm quyền khi không thể bảo đảm an toàn. Một số dấu hiệu:
+
+| Dấu hiệu | Vì sao nguy hiểm? | Xử lý |
+|---|---|---|
+| Tài nguyên chứa dữ liệu người dùng | Xóa có thể gây mất dữ liệu | Giữ lại, xác định retention/backup và xin quyết định |
+| Resource đã được bàn giao cho dịch vụ khác | Chủ sở hữu/phụ thuộc đã thay đổi | Kiểm tra catalog/IAM và phạm vi sử dụng |
+| Provider không cho biết kết quả create | Có thể đã tạo tài nguyên nhưng chưa quan sát được | Đối soát theo operation ID, tránh create/delete mù |
+| Secret đã dùng cho một hệ thống khác | Revoke có thể gây gián đoạn ngoài phạm vi request | Phân tích tác động, lập phương án thay thế |
+| Migration dữ liệu không có cơ chế khôi phục | Rollback code không khôi phục dữ liệu | Kế hoạch phục hồi được chủ dữ liệu phê duyệt |
+| Xóa đụng tài nguyên chia sẻ | Một hành động bù ảnh hưởng nhiều team | Chặn bù tự động và chuyển quản trị tài nguyên |
+| Bằng chứng owner không đáng tin hoặc đã đổi | Có thể xóa tài nguyên không thuộc request | Không xóa; xác minh quyền/tài nguyên |
+| Chính sách pháp lý/lưu giữ yêu cầu bảo toàn | Vi phạm chính sách dữ liệu | Giữ dữ liệu và xử lý theo quy trình có thẩm quyền |
+
+**“Không bù tự động” không có nghĩa bỏ mặc.** Phải có mã request, trạng thái cleanup, người phụ trách, cảnh báo, hướng xử lý và thời gian mục tiêu. Nếu sản phẩm muốn cung cấp nút “Buộc xóa”, đó phải là một **hành động quản trị riêng**, không âm thầm bỏ qua guardrail của cancellation.
+
+## 11. Ví dụ pseudocode cho orchestrator
+
+~~~text
+cancelRequest(requestId, authenticatedActor, idempotencyKey):
+    request = authorizeCancelAndLoad(requestId, authenticatedActor)
+
+    if request.status in [CANCELLED, CANCEL_REQUESTED, CANCELLING]:
+        return currentCancellationResponse(request)
+
+    if request.status in [SUCCEEDED, FAILED]:
+        return conflict("USE_RESOURCE_LIFECYCLE_OR_RECOVERY_ACTION")
+
+    if request.status == PENDING_APPROVAL:
+        atomicallyCloseApprovalAndCancel(requestId, idempotencyKey)
+        return currentCancellationResponse(requestId)
+
+    if request.status == QUEUED:
+        if markQueueCancellationBeforeClaimAtomically(requestId):
+            scheduleReservationReleaseOnce(requestId)
+            return currentCancellationResponse(requestId)
+        # Worker có thể vừa claim: nạp lại trạng thái.
+
+    if request.status == RUNNING:
+        requestCancellationConditionally(requestId, idempotencyKey)
+        signalWorkerForSafeCheckpoint(requestId)
+        return accepted("CANCEL_REQUESTED")
+
+workerAtCheckpoint(jobId):
+    job = loadVerifiedJob(jobId)
+    if not job.cancellationRequested:
+        continueNextStep()
+
+    stopStartingNewSideEffects()
+    ledger = loadSideEffectLedger(job.requestId)
+
+    for step in reverseDependencyOrder(ledger):
+        outcome = reconcileForwardEffect(step)
+        if outcome == NOT_APPLIED:
+            continue
+        if outcome == UNKNOWN:
+            markNeedsAttention(step, "UNKNOWN_PROVIDER_OUTCOME")
+            break
+        if not compensationGuardsPass(step, currentTrustedContext()):
+            markNeedsAttention(step, "COMPENSATION_UNSAFE")
+            break
+        compensateWithStableOperationId(step)
+        verifyCompensationPostconditions(step)
+
+    if allRequiredCleanupVerified(job.requestId):
+        transitionConditionally(job.requestId, "CANCELLED")
+    else:
+        transitionToManualRemediationWithEvidence(job.requestId)
+~~~
+
+Pseudocode mô tả **logic**, không giải quyết sẵn giao dịch xuyên cloud/API. Với trạng thái `PENDING_APPROVAL` cũng phải đóng callback đúng cách; với `QUEUED` cần xử lý cuộc đua hủy/worker claim; với `RUNNING` cần đợi bước provider đang chạy ổn định hoặc xác minh kết quả trước khi bù. Hệ thống thật phải có quyền hạn, locking/CAS, unique constraint, retry, outbox, deadline và reconciliation cụ thể.
+
+## 12. Đặt tiêu chí thành công cho việc hủy và thao tác bù
+
+Không nên sử dụng tiêu chí “worker process đã dừng” để xác nhận `CANCELLED`. Cần **postconditions của cancellation**:
+
+1. Không còn bước cấp phát mới được phép bắt đầu cho request đã hủy.
+2. Mọi provider operation đã phát trước đó được ghi nhận hoặc đang có trạng thái đối soát rõ.
+3. Các tài nguyên được tạo **chỉ bởi request** đã được thu hồi hoặc ghi rõ ngoại lệ không thể bù.
+4. Quyền truy cập, secret và reservation do job tạo đã được xử lý theo kế hoạch.
+5. Catalog không còn quảng bá tài nguyên chưa bàn giao như sẵn sàng cho người dùng.
+6. Audit có người yêu cầu hủy, lý do, thời điểm, các bước bù, người thực thi và kết quả.
+7. Trạng thái trả về cho người dùng phản ánh đúng phần đã xử lý và phần còn tồn đọng.
+
+Nếu contract quy định `CANCELLED` nghĩa là **không còn side effect bắt buộc cần xử lý**, chỉ chuyển trạng thái này khi các kiểm chứng đó đạt. Nếu tổ chức chấp nhận một trạng thái cuối **còn dư tác động**, phải đặt tên/thể hiện rõ `remainingResources`, `cleanupStatus` và người chịu trách nhiệm.
+
+### 12.1. Mẫu kết quả có tác động còn lại
+
+~~~json
+{
+  "requestId": "req_8002",
+  "status": "MANUAL_REMEDIATION",
+  "cancellation": {
+    "requested": true,
+    "reasonCode": "COMPENSATION_UNSAFE"
+  },
+  "cleanup": {
+    "status": "NEEDS_ATTENTION",
+    "remainingResourceRefs": ["cloud://postgres/pg-8002"],
+    "blockedStep": "delete-created-database",
+    "reason": "Tài nguyên đã có dữ liệu cần được xem xét trước khi xóa."
+  },
+  "support": {
+    "correlationId": "corr_8002",
+    "ownerTeam": "platform-engineering"
+  }
+}
+~~~
+
+Thông tin nhạy cảm trong `remainingResourceRefs` phải được lọc theo quyền của người xem. `GET` nên trả trạng thái nghiệp vụ này với HTTP `200 OK` khi truy vấn thành công; không biến tình trạng cleanup thành lỗi HTTP của chính GET.
+
+## 13. Quan sát, kiểm toán và vận hành cleanup
+
+IDP cần theo dõi cả thời gian từ lúc bấm hủy tới lúc dừng, số bước bù và số tài nguyên còn dư.
+
+| Chỉ số | Câu hỏi cần trả lời |
+|---|---|
+| Tỷ lệ yêu cầu hủy theo action/template | Người dùng thường chọn nhầm ở đâu, form có gây hiểu lầm không? |
+| Thời gian `CANCEL_REQUESTED → CANCELLED` p50/p95 | Hủy có mất quá lâu không? |
+| Tỷ lệ hủy trước khi job chạy | Bao nhiêu yêu cầu dừng được mà chưa có side effect? |
+| Tỷ lệ phải chạy compensation | Workflow tạo side effect sớm hay khó dừng ở checkpoint? |
+| Tỷ lệ compensation thành công/thất bại theo step | Bước bù nào thiếu tin cậy? |
+| Số request `NEEDS_ATTENTION`/quá deadline cleanup | Có tài nguyên mồ côi hoặc tồn đọng cần xử lý không? |
+| Số tài nguyên còn tồn sau yêu cầu hủy | Bảo vệ quota/chi phí có hiệu quả không? |
+| Số race giữa `SUCCEEDED` và `CANCEL_REQUESTED` | State guard và trải nghiệm nút hủy có rõ không? |
+| Số retry/duplicate event được xử lý an toàn | Cơ chế lũy đẳng hoạt động thế nào? |
+| Thời gian trung bình bù mỗi loại resource | Cần cải thiện thao tác/provider nào? |
+
+Trong log/audit, lưu `requestId`, `jobId`, actor, action, policy/template version, transition, step ID, provider operation ID, resource ref, compensation status, timestamp và correlation ID. **Không log mật khẩu, token, khóa bí mật hoặc toàn bộ payload chưa được lọc**.
+
+Nên có dashboard cho đội nền tảng xem request đang `CANCELLING` quá lâu, tài nguyên có `cleanupStatus=PENDING/FAILED`, compensation retry quá ngưỡng và các ngoại lệ cần con người. Cảnh báo phải đi kèm chủ sở hữu và đường truy cập sự kiện, không chỉ một dòng “cleanup failed”.
+
+## 14. Thiết kế trải nghiệm người dùng cho hủy
+
+**Trước khi hủy**, portal nên hiển thị tình trạng thực tế: “Chưa chạy”, “Đang cấp phát”, “Đã có tài nguyên”, “Không thể hủy bằng quy trình hiện tại”. Có thể hiển thị ảnh hưởng dự kiến như reservation sẽ được trả hoặc tài nguyên mới tạo sẽ được xem xét dọn dẹp.
+
+**Ngay sau khi bấm Hủy**, nếu job đang chạy, phản hồi nên là:
+
+> “Đã tiếp nhận yêu cầu hủy. Hệ thống đang kiểm tra các thay đổi đã thực hiện và sẽ dọn dẹp những tài nguyên có thể thu hồi an toàn. Bạn có thể theo dõi tiến độ bằng mã yêu cầu.”
+
+**Khi bù đang chạy**, thể hiện bước hiện tại và lần cập nhật gần nhất. Khi kết thúc, phân biệt rõ “Đã hủy và thu hồi xong”, “Đã dừng nhưng còn tài nguyên cần xử lý”, và “Yêu cầu đã hoàn tất trước khi lệnh hủy có hiệu lực”. Không hiển thị nút “Đã hủy” khi chưa có bằng chứng.
+
+**Với CLI/API**, hủy phải có response chứa `requestId`, trạng thái và status URL để automation poll; không bắt client gửi một yêu cầu cấp phát mới để biết tiến độ. Khi người dùng muốn xóa resource `SUCCEEDED`, gợi ý đúng **deprovision action** trong service catalog.
+
+## 15. Kiểm thử ranh giới hủy và bù
+
+| Trường hợp | Kết quả mong đợi | Điều cần xác minh |
+|---|---|---|
+| Hủy `PENDING_APPROVAL` | `CANCELLED` | Không có executable job, callback duyệt muộn bị bỏ |
+| Hủy `QUEUED` trước worker claim | `CANCELLED` | Worker không tạo tài nguyên, reservation được trả |
+| Hủy và worker claim cùng lúc | Chỉ một nhánh thắng guard | Không vừa báo hủy sạch vừa cấp resource |
+| Hủy `RUNNING` trước side effect đầu | Dừng ở checkpoint, cleanup chuẩn bị | Không có tài nguyên mới |
+| Hủy khi cloud create request đang in-flight | `CANCEL_REQUESTED` và reconcile | Không kết luận chưa có resource từ timeout |
+| Cloud create thành công, callback thất lạc | Đối soát theo token/ID ổn định | Không tạo lại hoặc bỏ sót DB |
+| Tài nguyên mới, trống, đúng owner | Bù nếu policy cho phép | Provider xác nhận xóa, quota đã trả |
+| DB đã có dữ liệu cần bảo vệ | `MANUAL_REMEDIATION` | Không xóa tự động, có owner và cảnh báo |
+| IAM grant được cấp bởi job | Thu hồi đúng grant | Quyền có từ trước không bị ảnh hưởng |
+| Secret version dùng chung | Không xóa bừa | Xác minh version/phụ thuộc |
+| Compensation API trả 503 | Retry có backoff | Không xóa/thu hồi nhiều đối tượng khác |
+| Compensation worker crash giữa chừng | Resume từ side-effect ledger | Không chạy bù trùng |
+| Người gửi không có quyền hủy | Từ chối | Request không đổi |
+| `SUCCEEDED` và cancel xảy ra đồng thời | Kết quả theo CAS/version | Không ghi đè terminal state |
+| Client gửi cancel hai lần cùng key | Cùng tiến trình hủy | Không có hai luồng cleanup cạnh tranh |
+| Event cũ đến sau `CANCELLED` | Giữ terminal state | Không quay về `RUNNING` |
+| Job `FAILED` nhưng còn DB | Cleanup/recovery riêng | Không coi là không có side effect |
+| Bù catalog trước khi xóa DB bị kẹt | Catalog phản ánh trạng thái thực | Không mất dấu tài nguyên |
+| Quota reservation release thất bại | Theo dõi `cleanupStatus` | Không tuyên bố giải phóng đã hoàn tất |
+| Resource đã chuyển owner trong lúc chạy | Chặn xóa tự động | Không tác động nhầm tài nguyên khác |
+
+Cần kiểm thử **cùng lúc ở API, request store, queue, worker, provider và catalog**. Các tình huống crash nên được tạo có kiểm soát tại các mốc: trước cloud call, sau cloud thành công nhưng trước khi lưu kết quả, trong compensation, và khi nhận event trùng. Đối chiếu tài nguyên thực chứ không chỉ mã HTTP.
+
+## 16. Những lỗi thiết kế thường gặp
+
+| Sai lầm | Hậu quả | Cách sửa |
+|---|---|---|
+| Bấm nút Hủy là ghi `CANCELLED` ngay | Worker/provider còn chạy và tài nguyên vẫn tồn tại | Phân biệt yêu cầu hủy, dừng, bù và xác minh |
+| Chỉ gửi tín hiệu kill process | Tác động cloud đã commit không mất đi | Side-effect ledger và compensation |
+| Hủy xong là xóa mọi tài nguyên theo tên | Có thể xóa nhầm dữ liệu/tài nguyên của nhóm khác | Xác minh provider ID, owner và điều kiện an toàn |
+| Coi rollback database transaction là rollback cloud | Không có transaction chung | Saga, outbox, đối soát và bù |
+| Chạy compensation mà không ghi trạng thái | Crash khiến không biết đã bù bước nào | Persistent compensation ledger |
+| Retry xóa vô hạn khi provider timeout | Có thể tác động nhầm resource đã thay đổi | Idempotency, guard và reconciliation |
+| Xóa DB sau khi đã bàn giao cho người dùng | Mất dữ liệu, vi phạm retention | Deprovision action với kiểm soát riêng |
+| Coi `FAILED` là không có tài nguyên | Tài nguyên mồ côi và tăng chi phí | Ghi remainingResourceRefs và cleanupStatus |
+| Không chặn callback muộn | Request hủy có thể được khởi chạy lại | State guard, version, dedup event |
+| Bù bằng tài khoản quyền admin toàn hệ thống | Phạm vi tác động quá rộng | Quyền tối thiểu, giới hạn target, audit |
+| Không có đường xử lý khi bù không an toàn | Request treo mãi hoặc tự động xóa bừa | Manual remediation có owner/SLO |
+| Chỉ đo thời gian job thành công | Không thấy chi phí vận hành cleanup | Theo dõi cancel/compensation metrics |
+
+## 17. Checklist trước khi công bố một action trong service catalog
+
+Khi tạo template hoặc self-service API mới, đội nền tảng cần thống nhất:
+
+1. Người nào có quyền hủy request ở từng trạng thái? Hủy có cần duyệt riêng không?
+2. Các **checkpoint an toàn** nằm trước/sau bước nào? Có bước nào không thể ngắt?
+3. Mỗi bước tạo side effect gì, ở hệ thống nào và lưu provider ID ra sao?
+4. Có thao tác bù phù hợp cho từng side effect không? Guard an toàn gồm những gì?
+5. Đã xác định **điểm bàn giao/commit nghiệp vụ** sau đó chỉ dùng deprovision chưa?
+6. Khi provider timeout, worker đối soát trạng thái đã tạo bằng token/identity nào?
+7. Bước bù có idempotency, retry, timeout và phục hồi sau crash không?
+8. Quy tắc hủy/worker claim/hoàn tất có được phân xử bằng state guard/version không?
+9. Nếu không thể xóa an toàn, trạng thái, người chịu trách nhiệm và phương án khắc phục là gì?
+10. `CANCELLED` được chứng minh bằng postconditions nào? Cleanup còn dư có được công bố không?
+11. Portal/CLI/API có thể hiện tiến độ và hướng xử lý mà không rò rỉ secret không?
+12. Audit và metric có giúp tìm tài nguyên mồ côi và các bước bù lỗi không?
+
+### Bài tập thực hành: hủy môi trường preview
+
+IDP cung cấp action **“Tạo preview environment cho pull request”**. Workflow gồm: giữ quota, tạo namespace, triển khai workload, tạo secret version, mở private endpoint và đăng ký URL preview vào service catalog. Preview dùng dữ liệu giả và có TTL 48 giờ.
+
+Hãy phân tích bốn tình huống:
+
+- **A:** Người dùng hủy khi `QUEUED`, worker chưa claim. Nền tảng phải **ngăn claim và giải phóng reservation**, không chạy bước triển khai.
+- **B:** Người dùng hủy sau khi tạo namespace trống nhưng chưa triển khai workload. Nền tảng xác minh namespace thuộc request, không có phụ thuộc/dữ liệu được bảo vệ; sau đó **xóa namespace và trả quota** theo policy.
+- **C:** Worker mở private endpoint, rồi mất kết nối trước khi lưu ID. Nền tảng phải **đối soát endpoint theo operation ID/nhãn đáng tin**, không mặc định chưa tạo và không xóa theo tên tùy ý.
+- **D:** Preview đã được service khác dùng để thử nghiệm và chứa dữ liệu được yêu cầu giữ lại. Yêu cầu hủy đến sau khi các bước cấp phát thành công. Nền tảng cần **xem xét điểm bàn giao và quy trình deprovision**, không tự xóa dữ liệu chỉ vì có một lệnh cancel.
+
+Từ đó, hãy xây bảng `forward step → side effect → compensation → safety guard → postcondition`, thiết kế một endpoint `POST /v1/requests/{requestId}/cancel`, vẽ máy trạng thái và viết test cho cuộc đua giữa `SUCCEEDED` với `CANCEL_REQUESTED`.
+
+**Hủy an toàn là khả năng biết chính xác có thể dừng ở đâu và còn phải xử lý điều gì.** IDP chỉ nên trả kết quả “đã hủy” sau khi đạt tiêu chí đã công bố; với tác động không thể bù, hệ thống cần bảo toàn dữ liệu, công bố trạng thái và giao việc cho đúng người chịu trách nhiệm. Nhờ vậy, lộ trình tự phục vụ vẫn nhanh và dễ dùng mà không đánh đổi an toàn tài nguyên, chi phí và trải nghiệm của đội phát triển.

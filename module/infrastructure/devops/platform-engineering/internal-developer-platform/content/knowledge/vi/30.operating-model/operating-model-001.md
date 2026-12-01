@@ -1,515 +1,1351 @@
 # Phân định trách nhiệm giữa nhóm nền tảng, nhóm hạ tầng và nhóm ứng dụng
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, Internal Developer Platform (IDP) được thiết kế như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Để sản phẩm này vận hành ổn định, cần có sự phối hợp giữa ba nhóm chính: nhóm nền tảng xây dựng và cung cấp năng lực self-service; nhóm hạ tầng quản lý các nền tảng kỹ thuật dùng chung; nhóm ứng dụng phát triển và chịu trách nhiệm về dịch vụ nghiệp vụ.
+> **Chương:** Tổ chức vận hành  
+> **Ngữ cảnh module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM — thiết kế Internal Developer Platform như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua các lộ trình chuẩn; kết hợp service catalog, template, self-service API, guardrails, vận hành nền tảng và đo trải nghiệm nhà phát triển.  
+> **Trọng tâm:** Xác định quyền quyết định, trách nhiệm thực thi, ranh giới dịch vụ và cơ chế phối hợp giữa platform team, infrastructure team và application team trong toàn bộ vòng đời sản phẩm, hạ tầng và workload.  
+> **Quy ước:** Tên team, SLA/SLO, RACI, cấu trúc tổ chức và ví dụ trong bài là mô hình tham khảo. Mỗi tổ chức cần điều chỉnh theo quy mô, năng lực, quy định và hợp đồng vận hành thực tế.
 
-Nếu ranh giới trách nhiệm không rõ, công việc dễ bị đẩy qua lại. Nhóm ứng dụng có thể cho rằng mọi vấn đề runtime thuộc nhóm hạ tầng; nhóm hạ tầng có thể cho rằng cấu hình workload là trách nhiệm của ứng dụng; nhóm nền tảng có thể bị biến thành đội tiếp nhận mọi yêu cầu thủ công. Khi xảy ra sự cố, không rõ ai quyết định, ai thực hiện và ai phải thông báo. Ngược lại, nếu mỗi nhóm chỉ tối ưu phần việc riêng, các điểm giao nhau như identity, network, deployment, observability và incident response có thể bị bỏ trống.
+## Mục tiêu học tập
 
-Operating model cần xác định rõ mục tiêu, quyền quyết định, trách nhiệm vận hành, giao diện phối hợp và cơ chế giải quyết xung đột. Nhóm nền tảng chịu trách nhiệm về trải nghiệm và năng lực của sản phẩm IDP; nhóm hạ tầng chịu trách nhiệm về nền tảng tài nguyên và các dịch vụ hạ tầng dùng chung; nhóm ứng dụng chịu trách nhiệm về mã nguồn, cấu hình và kết quả vận hành của service mình. Các nhóm cùng chịu trách nhiệm về độ tin cậy toàn hệ thống theo những hợp đồng đã thống nhất.
+Sau bài này, bạn có thể:
 
-## 1. Ba nhóm và mục tiêu chính
+1. Phân biệt vai trò của **platform team**, **infrastructure team** và **application team** trong một Internal Developer Platform.
+2. Giải thích sự khác nhau giữa platform engineering, infrastructure engineering, application/service ownership và operations.
+3. Xác định ai chịu trách nhiệm cuối cùng, ai thực thi, ai tư vấn và ai cần được thông báo cho từng loại quyết định.
+4. Thiết kế service ownership model, RACI/decision matrix và responsibility boundaries có thể kiểm chứng.
+5. Phân định trách nhiệm cho service catalog, templates, self-service APIs, cloud accounts, clusters, networks, databases, secrets và deployments.
+6. Xây dựng paved roads/golden paths để developer tự phục vụ trong guardrails đã được thống nhất.
+7. Thiết lập service contract, support tier, SLO, OLA, escalation và handoff giữa các nhóm.
+8. Tổ chức incident response, change management, capacity planning, security, vulnerability remediation và disaster recovery theo trách nhiệm rõ ràng.
+9. Tránh những khoảng trống và chồng lấn ownership khiến công việc bị đẩy qua lại.
+10. Chọn mô hình tổ chức phù hợp: centralized platform, federated/platform-as-product, embedded enablement hoặc hybrid.
+11. Thiết kế governance để platform không trở thành ticket queue và infrastructure không trở thành bottleneck.
+12. Đo developer experience, platform adoption, reliability, operational toil, ownership coverage và hiệu quả phối hợp.
+13. Áp dụng mô hình vào case study có nhiều team, shared services và production workload.
+14. Lập checklist để khởi tạo hoặc cải thiện operating model cho IDP.
 
-### Nhóm nền tảng (Platform Team)
+## 1. Vì sao phải phân định trách nhiệm?
 
-Nhóm nền tảng xây dựng IDP như một sản phẩm nội bộ. Người dùng trực tiếp của nhóm là developer, service owner và các team kỹ thuật sử dụng self-service capabilities.
+Một developer tạo service qua portal. Template sinh repository, pipeline và deployment. Self-service API cấp database, secret và network binding. Ứng dụng được triển khai thành công. Nhưng khi production có sự cố, các câu hỏi bắt đầu xuất hiện:
 
-Trách nhiệm chính:
+- Platform team có chịu trách nhiệm sửa lỗi code của ứng dụng không?
+- Infrastructure team có chịu trách nhiệm khôi phục database mà app team tạo không?
+- App team có phải tự vá Kubernetes node hay managed database engine không?
+- Ai xử lý certificate hết hạn?
+- Ai quyết định quota, budget và capacity?
+- Ai chịu trách nhiệm khi template tạo ra cấu hình bảo mật sai?
+- Ai trực on-call cho service catalog hoặc provisioning API?
+- Ai thông báo khi provider thay đổi API hoặc ngừng hỗ trợ một version?
+- Ai xác nhận backup có thể restore và dữ liệu nghiệp vụ đúng?
+- Ai có quyền approve production deployment hoặc emergency change?
 
-- Xác định nhu cầu developer và ưu tiên product roadmap.
-- Phát triển portal, service catalog, API, CLI và workflow tự phục vụ.
-- Duy trì project templates, golden paths và capability packages.
-- Chuẩn hóa quy trình tạo service, provision, deploy và vận hành.
-- Tích hợp các dịch vụ hạ tầng vào trải nghiệm self-service.
-- Xây dựng policy guardrails, authorization integration và audit.
-- Cung cấp tài liệu, hướng dẫn, ví dụ và hỗ trợ onboarding.
-- Đo adoption, developer experience, reliability và hiệu quả của IDP.
+Nếu không có operating model rõ, tổ chức thường gặp ba vấn đề:
 
-Nhóm nền tảng không sở hữu logic nghiệp vụ của mọi ứng dụng và không thay thế nhóm hạ tầng trong việc vận hành mọi tài nguyên nền tảng. Nhóm chịu trách nhiệm biến năng lực kỹ thuật thành giao diện và workflow nhất quán, có thể tự phục vụ.
+1. **Ownership gap:** một nhiệm vụ quan trọng không có owner.
+2. **Ownership overlap:** nhiều team cùng nghĩ team khác chịu trách nhiệm.
+3. **Coordination bottleneck:** mọi thay đổi đều phải xin một team trung tâm, kể cả việc developer có thể tự thực hiện an toàn.
 
-### Nhóm hạ tầng (Infrastructure Team)
+Operating model xác định cách tổ chức biến năng lực kỹ thuật thành dịch vụ có người sở hữu, có giao diện, có tiêu chuẩn và có cơ chế hỗ trợ.
 
-Nhóm hạ tầng cung cấp và vận hành các nền tảng kỹ thuật mà IDP và ứng dụng dựa vào, chẳng hạn compute, network, storage, Kubernetes, cloud landing zone, DNS, load balancer và các dịch vụ nền tảng dùng chung.
+### 1.1. Trách nhiệm không chỉ là danh sách công việc
 
-Trách nhiệm chính:
+Một responsibility boundary cần trả lời:
 
-- Thiết kế kiến trúc hạ tầng, network và môi trường cloud.
-- Quản lý cluster, node pool, storage, backup và connectivity.
-- Duy trì capacity, quota provider và khả năng mở rộng.
-- Quản lý baseline bảo mật ở tầng hạ tầng.
-- Cung cấp API, module IaC hoặc service contract cho platform team.
-- Vận hành hạ tầng dùng chung, patching, upgrade và disaster recovery.
-- Theo dõi health, capacity, cost và reliability của hạ tầng.
-- Xử lý incident ở tầng provider, network, cluster và shared infrastructure.
+- Ai **accountable** cho kết quả?
+- Ai có quyền **decide**?
+- Ai **implements/operates**?
+- Ai cung cấp dữ liệu hoặc chuyên môn?
+- Ai nhận thông báo?
+- Khi lỗi vượt ranh giới, ai điều phối?
+- Bằng chứng nào xác nhận công việc đã hoàn tất?
 
-Nhóm hạ tầng cần cung cấp năng lực theo contract có thể tiêu thụ được. Nếu mỗi yêu cầu đều phải trao đổi thủ công, IDP khó đạt mục tiêu self-service. Infrastructure team cũng cần làm việc với platform team để biến các primitive kỹ thuật thành profile, quota và workflow có guardrail.
+Ví dụ, platform team có thể sở hữu workflow tạo database, infrastructure team vận hành managed database control plane, còn application team sở hữu schema và dữ liệu nghiệp vụ. Ba team cùng tham gia nhưng chịu trách nhiệm cho ba lớp khác nhau.
 
-### Nhóm ứng dụng (Application Team)
+### 1.2. Một IDP là sản phẩm nội bộ có khách hàng
 
-Nhóm ứng dụng sở hữu service hoặc sản phẩm nghiệp vụ được xây dựng và triển khai thông qua IDP. Nhóm hiểu hành vi, dữ liệu, dependency và yêu cầu của người dùng cuối.
+Platform team có developer và product teams làm khách hàng. Vì vậy platform team cần:
+- Hiểu nhu cầu và friction trong developer journey.
+- Công bố capabilities, support model và roadmap.
+- Cung cấp self-service workflow có tài liệu.
+- Đo adoption, lead time và satisfaction.
+- Duy trì backward compatibility và deprecation policy.
+- Hỗ trợ migration, onboarding và incident.
+- Quản lý chi phí vận hành của chính platform.
 
-Trách nhiệm chính:
+Infrastructure team cung cấp những capabilities nền tảng để platform và application hoạt động. Application team chịu trách nhiệm về service behavior và business outcomes. Operating model phải kết nối ba nhóm như một chuỗi dịch vụ, không phải ba silo.
 
-- Phát triển, kiểm thử và phát hành mã nguồn ứng dụng.
-- Quản lý cấu hình, dependency và schema thuộc service.
-- Xác định SLO, criticality, data classification và owner.
-- Chọn platform package/profile phù hợp với workload.
-- Duy trì health check, telemetry, alert và runbook của service.
-- Xử lý lỗi ứng dụng, performance và incident thuộc phạm vi service.
-- Quản lý migration, backup/restore ở tầng dữ liệu theo hợp đồng.
-- Theo dõi chi phí và capacity của service; thực hiện rightsizing.
-- Giữ service tuân thủ các policy của tổ chức và platform.
+## 2. Ba nhóm và ba phạm vi trách nhiệm cốt lõi
 
-Nhóm ứng dụng không phải tự quản lý mọi chi tiết của cloud provider hoặc cluster control plane. Nhóm cần hiểu contract mà nền tảng cung cấp, cấu hình service theo contract và chủ động vận hành phần thuộc quyền sở hữu của mình.
+### 2.1. Platform team: sở hữu trải nghiệm và năng lực developer platform
 
-## 2. Phân biệt ownership theo lớp kỹ thuật
+Platform team xây dựng và vận hành Internal Developer Platform như một sản phẩm nội bộ.
 
-Một cách hữu ích để tránh khoảng trống là xác định ownership theo lớp:
+Phạm vi thường gồm:
+- Developer portal và service catalog.
+- Software templates và golden paths.
+- Self-service APIs/workflows.
+- Provisioning orchestration và resource abstractions.
+- Developer identity/bindings integration.
+- Policy guardrails và policy feedback.
+- Documentation, onboarding và migration paths.
+- Platform observability, SLO và support.
+- Product discovery, roadmap và developer experience.
+- Platform lifecycle/versioning và integration contracts.
 
-| Lớp | Owner chính | Trách nhiệm điển hình |
-|---|---|---|
-| Developer experience và IDP product | Platform team | Portal, catalog, API, templates, workflows |
-| Cloud landing zone và network foundation | Infrastructure team | Account, VPC/VNet, routing, firewall, connectivity |
-| Cluster và shared runtime | Infrastructure team | Cluster lifecycle, node pool, control plane, storage integration |
-| Platform controllers và self-service adapters | Platform team, phối hợp Infrastructure | Operator, workflow, provider integration, policy enforcement |
-| Service source code và business logic | Application team | Code, tests, release, application configuration |
-| Workload deployment contract | Platform team định nghĩa; Application team sử dụng | Golden path, deployment policy, resource profile |
-| Runtime behavior của service | Application team | Health, performance, logs, error handling |
-| Shared observability platform | Platform/Infrastructure theo kiến trúc | Collector, backend, retention, tenancy |
-| Service dashboards và alerts | Application team | Service-level SLI, alert thresholds, runbook |
-| Identity foundation | Infrastructure/Security | Identity provider, federation, directory |
-| Platform authorization model | Platform team, phối hợp Security | Role mapping, resource scope, policy integration |
-| Application access policy | Application team trong guardrails | Business authorization và service-level permissions |
+Platform team quyết định cách developer tương tác với capabilities, cách các workflow được chuẩn hóa và những guardrails nào được thể hiện trong product experience. Platform team không mặc nhiên sở hữu mọi workload hoặc mọi hạ tầng mà portal có thể tạo ra.
 
-Bảng này là điểm bắt đầu. Mỗi tổ chức cần xác định cụ thể ai sở hữu từng component và service. Có thể một nhóm khác chịu trách nhiệm security, database platform hoặc SRE; khi đó cần thêm họ vào operating model và tránh để trách nhiệm mặc định rơi vào một trong ba nhóm.
+### 2.2. Infrastructure team: sở hữu nền tảng hạ tầng và các shared capabilities
 
-## 3. Platform team sở hữu sản phẩm IDP
+Infrastructure team xây dựng và vận hành hạ tầng nền tảng dùng chung.
 
-IDP nên được quản lý như sản phẩm có người dùng, roadmap, support model và kết quả đo lường. Platform team cần hiểu developer journey từ lúc tạo service tới khi vận hành, thay vì chỉ hoàn thành một tập hợp công cụ.
+Phạm vi có thể gồm:
+- Cloud accounts/projects/subscriptions và landing zones.
+- Network, routing, DNS, firewall, private connectivity.
+- Kubernetes clusters, compute, storage và foundational runtime.
+- Identity federation, IAM primitives và key management.
+- Base images, node pools, patching và host lifecycle.
+- Shared database/broker/cache/storage platforms nếu được giao.
+- Infrastructure monitoring, capacity và resilience.
+- Provider contracts, quotas và foundational cost controls.
+- Backup/DR của các lớp hạ tầng mà team sở hữu.
+- Infrastructure standards, automation và IaC modules.
 
-Platform team chịu trách nhiệm:
+Infrastructure team chịu trách nhiệm reliability và security của những components trong ownership boundary. Team có thể cung cấp managed capabilities cho platform team, nhưng không tự động nhận trách nhiệm với code, schema hoặc business data của mọi application.
 
-- Xác định nhóm người dùng và vấn đề cần giải quyết.
-- Thu thập feedback qua developer interviews, support tickets và usage telemetry.
-- Thiết kế các capability có API contract và UX nhất quán.
-- Cung cấp catalog để người dùng khám phá dịch vụ và template.
-- Giảm bước thủ công trong bootstrap, provisioning và deployment.
-- Tích hợp policy vào workflow ở thời điểm phù hợp.
-- Quản lý version của API, schema, template và capability packages.
-- Duy trì compatibility, migration và deprecation policy.
-- Đo lead time, self-service success rate, adoption và satisfaction.
-- Quản lý platform SLO và incident của chính IDP.
+### 2.3. Application team: sở hữu service và business outcomes
 
-Một platform capability chỉ được xem là sẵn sàng khi có owner, tài liệu, support path, metrics, policy và lifecycle rõ ràng. Một API hoạt động nhưng không có hướng dẫn, không có observability và không có cách xử lý lỗi chưa phải capability hoàn chỉnh.
+Application team sở hữu ứng dụng mà họ phát triển và vận hành.
 
-## 4. Infrastructure team sở hữu nền tảng tài nguyên
+Phạm vi thường gồm:
+- Source code, API và business logic.
+- Service architecture và dependency choices.
+- Application configuration và feature flags.
+- Schema, data model, migrations và data correctness.
+- Application-level authentication/authorization behavior.
+- Unit, integration, contract và end-to-end tests.
+- Runtime configuration trong phạm vi được giao.
+- Service dashboards, alerts và SLO.
+- Release, deployment readiness và rollback strategy.
+- Incident triage, remediation và customer communication.
+- Dependency/library updates và vulnerability fixes.
+- Business continuity và data recovery validation.
 
-Infrastructure team cần cung cấp một lớp tài nguyên có thể dự đoán, an toàn và có capacity rõ ràng. Platform team có thể xây dựng portal và workflow, nhưng không thể đảm bảo trải nghiệm tốt nếu hạ tầng thiếu quota, thay đổi ngoài kế hoạch hoặc không có contract.
+Application team sử dụng platform và infrastructure capabilities theo contract. Họ không cần tự vận hành mọi lớp hạ tầng, nhưng vẫn phải hiểu behavior, limits và failure modes của dependency mà service dùng.
 
-Trách nhiệm hạ tầng thường gồm:
+### 2.4. So sánh nhanh
 
-- Cloud account/subscription/project structure.
-- Network topology, routing, DNS, firewall và private connectivity.
-- Kubernetes/control plane, node pool và runtime foundation.
-- Storage class, persistent volume, backup infrastructure.
-- Load balancer, ingress và shared gateway ở tầng hạ tầng.
-- Base image, host patching và node security.
-- Capacity planning, quota request và provider relationship.
-- Shared infrastructure monitoring và incident response.
-- Disaster recovery cho các thành phần hạ tầng dùng chung.
+| Dimension | Platform team | Infrastructure team | Application team |
+| --- | --- | --- | --- |
+| Primary customer | Developers/product teams | Platform và application consumers | End users/business |
+| Product | Developer platform capabilities | Foundational infrastructure services | Business application |
+| Main outcome | Developer flow, safe self-service | Reliable, secure, scalable infrastructure | Correct business behavior |
+| Typical artifacts | Portal, catalog, templates, APIs | Accounts, clusters, network, IaC modules | Code, schemas, service configs |
+| Main SLO | Platform workflow availability/latency | Infrastructure service availability/capacity | Application SLO/user journey |
+| Main on-call | Portal/provisioning/control plane | Infrastructure services | Application/service behavior |
+| Decision scope | Platform UX/contracts/guardrails | Infrastructure standards and operations | App design/release/data behavior |
+| Typical customer signal | Developer feedback and adoption | Capacity, reliability and support demand | User/customer outcomes |
 
-Infrastructure team nên cung cấp service catalog hoặc API cho những primitive hạ tầng thường dùng. Platform team tiêu thụ các primitive này để tạo workflow và profile phù hợp với developer. Khi cần thay đổi hạ tầng có ảnh hưởng tới contract, infrastructure team cần thông báo và phối hợp migration với platform team trước khi rollout.
+Đây là phân định điển hình. Một tổ chức nhỏ có thể gộp platform và infrastructure; một tổ chức lớn có thể tách database operations, network, security platform, runtime và developer experience thành các nhóm chuyên trách.
 
-## 5. Application team sở hữu service và kết quả nghiệp vụ
+## 3. Phân biệt platform engineering, infrastructure engineering và DevOps
 
-Application team chịu trách nhiệm về service mà họ phát triển, kể cả khi service chạy trên hạ tầng do nhóm khác quản lý. Việc dùng IDP không chuyển ownership ứng dụng sang platform team.
+Các thuật ngữ thường bị dùng thay thế nhau, nhưng mô tả những góc nhìn khác nhau.
 
-Application team cần:
+| Khái niệm | Trọng tâm | Câu hỏi chính |
+| --- | --- | --- |
+| Infrastructure engineering | Nền tảng compute/network/storage/identity | Hạ tầng có an toàn, bền vững và đủ capacity? |
+| Platform engineering | Năng lực self-service và developer workflows | Developer có thể hoàn thành công việc qua paved road? |
+| Application engineering | Phần mềm và business behavior | Service có đáp ứng yêu cầu người dùng? |
+| DevOps | Cách phối hợp delivery và operations | Team có feedback nhanh và chịu trách nhiệm xuyên vòng đời? |
+| SRE | Reliability engineering và service operations | SLO, risk, toil và incident được quản lý ra sao? |
+| Security engineering | Security controls và assurance | Rủi ro được ngăn chặn/phát hiện/khắc phục thế nào? |
 
-- Khai báo service identity, owner, dependencies và criticality.
-- Duy trì source code, test, build và release.
-- Quản lý API contract và compatibility với consumer.
-- Thiết kế health/readiness/liveness phù hợp.
-- Instrument logs, metrics và traces theo chuẩn.
-- Xác định SLI/SLO và alert actionable.
-- Quản lý secret reference và quyền workload theo policy.
-- Đảm bảo resource requests/limits phù hợp workload.
-- Duy trì runbook, recovery procedure và escalation contact.
-- Phản hồi finding về security, compliance, reliability và cost.
+### 3.1. Platform không chỉ là một Kubernetes cluster
 
-Application team cần gọi đúng support path khi gặp sự cố. Ví dụ, lỗi business logic thuộc application team; cluster API unavailable thuộc infrastructure team; workflow IDP không tạo được deployment request có thể thuộc platform team. Nếu sự cố đi qua nhiều lớp, incident commander điều phối và các nhóm cùng xử lý theo evidence.
+Kubernetes có thể là một phần infrastructure hoặc một runtime platform. Nhưng IDP bao gồm cả:
+- Catalog và discoverability.
+- Templates và bootstrap.
+- Service lifecycle.
+- Provisioning APIs.
+- Identity/binding.
+- Policy feedback.
+- Documentation và support.
+- Developer analytics.
 
-## 6. Xác định quyền quyết định
+Nếu platform team chỉ cấp cluster mà developer vẫn phải tự tìm tài liệu, tự tạo pipeline, tự xin quyền và tự ghép dịch vụ, platform experience còn nhiều bước thủ công.
 
-Ownership không chỉ là ai thực hiện công việc. Cần chỉ rõ ai có quyền đưa ra quyết định cuối cùng đối với từng loại thay đổi.
+### 3.2. Infrastructure không chỉ là ticket fulfillment
+
+Infrastructure team cần productize các năng lực của mình:
+- Cung cấp service catalog cho network/database/compute.
+- Có SLO và support contract.
+- Tự động hóa provisioning và patching.
+- Có capacity forecast.
+- Có version/deprecation policy.
+- Có incident communication.
+- Có API hoặc workflow cho platform tích hợp.
+
+Infrastructure team vận hành dịch vụ nền tảng; platform team tích hợp và trình bày những dịch vụ đó thành trải nghiệm self-service.
+
+### 3.3. DevOps không có nghĩa mọi team làm mọi việc
+
+DevOps thúc đẩy ownership xuyên development và operations, feedback loop và automation. Điều đó không loại bỏ chuyên môn hoặc ranh giới trách nhiệm. Application team có thể sở hữu service SLO trong khi infrastructure team sở hữu cluster SLO và platform team sở hữu provisioning SLO.
+
+Các SLO phải liên kết để developer thấy trải nghiệm end-to-end và team biết phần nào nằm trong quyền kiểm soát của mình.
+
+## 4. Responsibility boundaries theo các lớp của IDP
+
+Một cách phân định hữu ích là nhìn theo layer và service boundary.
+
+~~~mermaid
+flowchart TB
+    DEV["Developer / Product team"]
+    APP["Application team<br/>Service code, data, API, SLO"]
+    IDP["Platform team<br/>Portal, catalog, templates, workflows, guardrails"]
+    INF["Infrastructure team<br/>Cloud, network, clusters, storage, identity"]
+    EXT["Provider / external services"]
+    DEV --> APP
+    APP --> IDP
+    IDP --> INF
+    INF --> EXT
+~~~
+
+Developer tương tác với application team và platform experience. Platform team điều phối provisioning và policy. Infrastructure team cung cấp những nền tảng mà workflow sử dụng. Provider có thể vận hành một phần backend theo contract.
+
+### 4.1. Application layer
+
+Application team sở hữu:
+- Code và runtime behavior.
+- API contract.
+- Data schema và business validation.
+- App-level secrets/configuration use.
+- Release readiness.
+- Application SLO và user-facing incidents.
+
+Platform team cung cấp:
+- Template, CI/CD integration và deployment workflow.
+- Standard health check/telemetry patterns.
+- Policy validation.
+- Service catalog metadata.
+
+Infrastructure team cung cấp:
+- Runtime capacity và network primitives.
+- Cluster/node availability.
+- Base platform patching và foundational observability.
+
+### 4.2. Platform/control plane layer
+
+Platform team sở hữu:
+- Portal/API availability.
+- Catalog metadata contract.
+- Workflow state machine.
+- Provisioning orchestration.
+- Template lifecycle.
+- Policy UX và developer-facing error messages.
+- Audit correlation và operation status.
+
+Infrastructure team sở hữu:
+- Underlying control plane dependencies được giao.
+- Cluster/network/identity availability.
+- Provider quota/capacity interfaces.
+- Shared infrastructure API/automation.
+
+Application team:
+- Khai báo yêu cầu workload.
+- Cung cấp owner, criticality, data class và configuration đúng.
+- Xác nhận application-specific constraints.
+- Xử lý lỗi trong app config hoặc code.
+
+### 4.3. Infrastructure/data layer
+
+Infrastructure team có thể sở hữu backend database cluster, object storage account, network và key service. Platform team sở hữu self-service abstraction và integration. Application team sở hữu data semantics, schema, access pattern và recovery validation của business data.
 
 Ví dụ:
+- Infrastructure team vá engine hoặc cluster theo contract.
+- Platform team cung cấp database offering, provisioning API và binding.
+- Application team quản lý migration của bảng orders và xác nhận dữ liệu sau restore.
 
-- Platform team quyết định UX, API contract và roadmap của IDP trong guardrails được phê duyệt.
-- Infrastructure team quyết định topology và lifecycle của hạ tầng trong kiến trúc và policy tổ chức.
-- Application team quyết định implementation và release của service trong contract platform.
-- Security/compliance owner quyết định baseline và mức chấp nhận ngoại lệ theo thẩm quyền.
-- Architecture governance quyết định các chuẩn có ảnh hưởng liên miền.
-- Incident commander điều phối ưu tiên và quyết định operational trong incident theo runbook.
+### 4.4. Một nhiệm vụ phải có một accountable owner
 
-Một quyết định cần có owner rõ ràng, người được tham vấn và nhóm cần được thông báo. Không nên yêu cầu mọi nhóm phê duyệt mọi thay đổi; điều đó tạo bottleneck. Thay vào đó, xác định decision boundary và escalation khi thay đổi vượt boundary.
+Nhiều team có thể cùng tham gia, nhưng mỗi quyết định quan trọng cần một accountable owner. Nếu cả ba nhóm cùng “chịu trách nhiệm chung” mà không có quyền quyết định cuối cùng, sự cố dễ bị trì hoãn.
 
-## 7. Dùng RACI để làm rõ trách nhiệm
+## 5. Decision rights: ai có quyền quyết định điều gì?
 
-RACI giúp mô tả vai trò trong một hoạt động:
+RACI hữu ích nhưng chưa đủ. Operating model phải nêu rõ quyền quyết định và ranh giới authority.
 
-- **Responsible (R):** trực tiếp thực hiện.
-- **Accountable (A):** chịu trách nhiệm cuối cùng và bảo đảm kết quả.
-- **Consulted (C):** được tham vấn trước quyết định.
-- **Informed (I):** được thông báo về kết quả hoặc thay đổi.
+### 5.1. Decision domains
 
-Mỗi hoạt động nên có một Accountable rõ ràng. Có thể có nhiều Responsible hoặc Consulted. Không nên biến RACI thành bảng quá chi tiết cho từng thao tác nhỏ; chỉ dùng cho hoạt động có giao thoa giữa nhóm.
+| Domain | Default decision owner | Input cần có |
+| --- | --- | --- |
+| Portal UX và developer journey | Platform product owner | Developer research, app teams |
+| Service catalog schema | Platform service owner | Infrastructure providers, app consumers |
+| Template defaults | Platform team | App architecture/security |
+| Golden path lifecycle | Platform product owner | Application teams, security |
+| Cloud landing zone | Infrastructure/cloud owner | Security, platform |
+| Network architecture | Network owner | Platform/app architecture |
+| Cluster lifecycle | Runtime/infrastructure owner | Platform, workload owners |
+| Database engine offering | Data infrastructure owner | Platform, data/app owners |
+| Application schema | Application/data owner | DBA/platform guidance |
+| Application release | Application owner | Change/reliability policy |
+| Platform release | Platform owner | Infrastructure dependencies |
+| Infrastructure maintenance | Infrastructure owner | Impacted consumers |
+| Security baseline | Security authority | Platform, infrastructure, app owners |
+| Exception/risk acceptance | Designated risk owner | Security, service owner |
+| Business data retention | Data owner/governance | Application, legal/compliance |
+| Service SLO | Service owner | Customers/dependencies |
+| Shared platform SLO | Platform owner | Infrastructure and consumers |
 
-Ví dụ RACI:
+### 5.2. Quyền quyết định không đồng nghĩa tự làm tất cả
 
-| Hoạt động | Platform | Infrastructure | Application |
-|---|---|---|---|
-| Roadmap IDP portal/API | A/R | C | C |
-| Vận hành cloud landing zone | C | A/R | I |
-| Nâng cấp Kubernetes control plane | C | A/R | I |
-| Phát hành project template | A/R | C | C |
-| Phát triển business logic | I | I | A/R |
-| Khai báo SLO service | C | C | A/R |
-| Vận hành platform workflow | A/R | C | I |
-| Vận hành network foundation | I | A/R | C |
-| Service-level incident | C | C | A/R |
-| Cluster-wide incident | C | A/R | C |
-| IDP API incident | A/R | C | I |
-| Rightsizing workload | C | C | A/R |
-| Capacity planning cluster | C | A/R | C |
-| Thay đổi policy dùng chung | R | C | C; Security/Policy owner A |
+Platform owner có thể quyết định offering contract nhưng infrastructure team thực hiện backend changes. Application owner có thể quyết định schema migration nhưng DBA/infrastructure hỗ trợ engine constraints. Security có thể đặt baseline nhưng từng service owner chịu trách nhiệm áp dụng control vào workload.
 
-Bảng minh họa cần được điều chỉnh nếu tổ chức có SRE, Security, DBA hoặc Cloud Center of Excellence. Quan trọng là không để một hoạt động có nhiều Accountable hoặc không có ai chịu trách nhiệm cuối cùng.
+### 5.3. Decision record
 
-## 8. Xây dựng service contract giữa các nhóm
+Với quyết định ảnh hưởng nhiều team, ghi:
+- Problem/context.
+- Options considered.
+- Decision owner.
+- Consulted teams.
+- Chosen option và rationale.
+- Consequences/trade-offs.
+- Effective date và review date.
+- Exceptions và expiry.
+- Affected services/contracts.
 
-Service contract mô tả một nhóm cung cấp gì, nhóm tiêu thụ phải đáp ứng điều kiện nào và cách hai bên xử lý lỗi.
+Decision record giảm tình trạng một quyết định chỉ tồn tại trong cuộc họp hoặc chat.
 
-Một contract giữa infrastructure và platform có thể nêu:
+## 6. RACI: phân công trách nhiệm có thể vận hành
 
-- API hoặc module IaC được hỗ trợ.
-- Resource types và region khả dụng.
-- Quota, rate limit và capacity.
-- SLO/availability của dịch vụ hạ tầng.
-- Authentication và authorization.
-- Versioning và deprecation.
-- Error model, timeout và retry semantics.
-- Maintenance window và thông báo thay đổi.
-- Incident escalation và support hours.
-- Cost allocation và metadata bắt buộc.
+### 6.1. RACI là gì?
 
-Contract giữa platform và application có thể nêu:
+- **R — Responsible:** người/nhóm thực hiện công việc.
+- **A — Accountable:** người/nhóm chịu trách nhiệm cuối cùng và quyết định kết quả.
+- **C — Consulted:** được tham vấn trước khi quyết định.
+- **I — Informed:** được thông báo.
 
-- Template, API và golden path được hỗ trợ.
-- Parameter schema và resource profile.
-- SLO của platform workflow.
-- Policy và guardrail bắt buộc.
-- Trách nhiệm về code, config và runtime.
-- Logging/metrics/tracing requirements.
-- Secret handling và workload identity.
-- Support boundary và escalation path.
-- Version support và migration notice.
+Mỗi dòng nên có một A rõ ràng. Có thể có nhiều R/C/I. Tránh gán tất cả mọi team vào mọi dòng vì bảng sẽ không còn giá trị.
 
-Contract không nhất thiết là một tài liệu pháp lý dài. Nó có thể gồm API schema, SLO, runbook, ownership metadata và support agreement, miễn là người dùng tìm được và hiểu được.
+### 6.2. RACI tham chiếu
 
-## 9. Ma trận trách nhiệm theo vòng đời service
+| Hoạt động | Platform | Infrastructure | Application | Security |
+| --- | --- | --- | --- | --- |
+| Developer portal | A/R | C | C | I |
+| Service catalog UX/schema | A/R | C | C | C |
+| Golden path/template | A/R | C | R/C | C |
+| Cloud landing zone | C | A/R | I | C |
+| Cluster/node lifecycle | C | A/R | I | C |
+| Network primitives | C | A/R | C | C |
+| Self-service provisioning workflow | A/R | R/C | C | C |
+| Provider API integration | A/R | R/C | I | C |
+| Application code | I | I | A/R | C |
+| Application schema/data model | C | C | A/R | C |
+| Application deployment readiness | C | C | A/R | C |
+| Runtime platform patching | C | A/R | I | C |
+| Application dependency patching | I/C | I | A/R | C |
+| Platform control-plane incident | A/R | R/C | I | C |
+| Infrastructure incident | C | A/R | C | C |
+| Application incident | C | C | A/R | C |
+| Security baseline | C | C | R | A |
+| Application data restore validation | C | R/C | A/R | I/C |
+| Infrastructure backup platform | C | A/R | I | C |
+| Platform SLO | A/R | C | C | I |
+| Infrastructure SLO | C | A/R | I | C |
+| Application SLO | C | C | A/R | I |
+| Capacity planning | C | A/R | R/C | I |
+| Cost allocation/showback | A/R for platform | A/R for infra | A/R for app spend | I |
+| Decommission app-owned resource | C | R/C | A | C |
 
-Trách nhiệm thay đổi theo giai đoạn của service. Có thể mô hình hóa vòng đời như sau:
+Bảng này là mẫu khởi đầu. Cần thay tên team theo operating model thực tế, đặc biệt với database operations, SRE, FinOps và security engineering.
+
+### 6.3. RACI không giải quyết mọi ambiguity
+
+Nếu một dòng có nhiều A, hãy tách thành các quyết định nhỏ hơn. Ví dụ “Database reliability” quá rộng:
+- Cluster availability: infrastructure/database platform owner.
+- Provisioning workflow: platform owner.
+- Schema correctness: application/data owner.
+- Backup execution: owner của backup service.
+- Restore request authorization: data owner.
+- Application validation after restore: application owner.
+
+## 7. Ownership theo service lifecycle
+
+Trách nhiệm thay đổi theo giai đoạn, nhưng phải được handoff rõ.
 
 ~~~mermaid
 flowchart LR
-    A[Discover and Design] --> B[Bootstrap]
-    B --> C[Build and Test]
-    C --> D[Provision]
-    D --> E[Deploy]
-    E --> F[Operate]
-    F --> G[Improve and Scale]
-    G --> H[Retire]
+    DISC["Discover need"] --> DESIGN["Design contract"]
+    DESIGN --> BUILD["Build offering"]
+    BUILD --> ONBOARD["Onboard consumers"]
+    ONBOARD --> OPERATE["Operate and support"]
+    OPERATE --> IMPROVE["Measure and improve"]
+    IMPROVE --> RETIRE["Deprecate / retire"]
+    RETIRE --> DISC
 ~~~
 
-| Giai đoạn | Platform team | Infrastructure team | Application team |
-|---|---|---|---|
-| Discover/design | Catalog, template, standards | Hạ tầng khả dụng và constraints | Requirements, architecture, ownership |
-| Bootstrap | Portal, project template, workflow | Account/network prerequisites | Chọn template, cung cấp metadata |
-| Build/test | CI integration, runner interface | Runner infrastructure nếu sở hữu | Code, tests, dependency |
-| Provision | API, workflow, policy | Resource primitives, quota | Chọn profile, cấu hình service |
-| Deploy | Deployment workflow, guardrails | Cluster/runtime availability | Release artifact và rollout config |
-| Operate | Platform observability/workflow | Shared infrastructure health | Service SLO, alerts, incident |
-| Improve/scale | Product roadmap và capability | Capacity và topology | Rightsizing, performance, growth |
-| Retire | Workflow cleanup và catalog lifecycle | Xóa/giải phóng hạ tầng | Data retention, owner approval |
+### 7.1. Discover
 
-Các giai đoạn có thể chồng lấn. Trách nhiệm quan trọng là xác định điểm chuyển giao và bằng chứng hoàn tất. Ví dụ, platform workflow có thể tạo deployment nhưng application team vẫn phải xác minh service health và nghiệp vụ sau release.
+- Platform team nghiên cứu developer journey và nhu cầu lặp lại.
+- Infrastructure team xác nhận capabilities, constraints và capacity.
+- Application team mô tả use cases, criticality và service requirements.
+- Security tham gia sớm với controls và threat model.
 
-## 10. Quản lý ownership metadata trong Service Catalog
+### 7.2. Design
 
-Service catalog là nguồn thông tin quan trọng để tìm đúng owner khi có incident, policy finding hoặc thay đổi. Mỗi service nên khai báo:
+- Platform team thiết kế offering contract, UX và workflow.
+- Infrastructure team thiết kế backend architecture và operational model.
+- Application team xác nhận workload/data/runtime needs.
+- Security xác định policy gates và evidence.
+- Service owner được chỉ định trước khi build.
 
-- Service ID và tên hiển thị.
-- Business owner và technical owner.
-- Team chịu trách nhiệm vận hành.
-- Repository và pipeline.
-- Runtime/environment.
-- Dependencies và consumers.
-- Criticality và data classification.
+### 7.3. Build và validate
+
+- Platform team triển khai portal/API/template.
+- Infrastructure team triển khai hoặc expose backend capabilities.
+- Application team thử golden path với workload đại diện.
+- Security kiểm thử controls.
+- Tất cả nhóm xác nhận support route và failure behavior.
+
+### 7.4. Onboard và operate
+
+- Platform team hỗ trợ discovery, onboarding và workflow issues.
+- Infrastructure team hỗ trợ backend availability/capacity.
+- Application team vận hành service và business behavior.
+- Incident commander điều phối khi sự cố xuyên nhiều layer.
+- Service catalog ghi owner, SLO, dependencies và escalation.
+
+### 7.5. Improve và retire
+
+- Platform team dùng feedback/metrics để cải tiến product.
+- Infrastructure team cập nhật lifecycle và capacity.
+- Application team nâng cấp workload/dependency theo deprecation plan.
+- Owner thông báo và xử lý consumers trước khi retire.
+- Không retire offering khi chưa có migration path và người chịu trách nhiệm.
+
+## 8. Service ownership: mỗi dịch vụ có một owner nhìn xuyên vòng đời
+
+### 8.1. Service owner là ai?
+
+Service owner chịu trách nhiệm về:
+- Outcome và service contract.
+- Roadmap/lifecycle.
+- SLO và support model.
+- Risk/exception decisions trong quyền hạn.
+- Dependency inventory.
+- Incident coordination.
+- Documentation và operational readiness.
+- Handover/deprecation.
+
+Service owner không nhất thiết là người viết mọi dòng code hoặc trực tiếp quản lý mọi hạ tầng. Họ bảo đảm các trách nhiệm được giao đúng người và kết quả có thể kiểm chứng.
+
+### 8.2. Một service có thể có nhiều layer owners
+
+Ví dụ PostgreSQL offering:
+- Product owner: platform team.
+- Provisioning workflow owner: platform engineering.
+- Database backend owner: infrastructure/data platform.
+- Backup service owner: backup platform team.
+- Application schema/data owner: application team.
+- Security/key owner: security/KMS team.
+- Cost owner: team tiêu thụ hoặc cost center.
+
+Catalog nên biểu diễn các role này riêng, thay vì chỉ có một trường teamOwner.
+
+### 8.3. Ownership metadata mẫu
+
+~~~yaml
+apiVersion: platform.example.org/v1
+kind: ServiceOwnership
+metadata:
+  serviceId: orders-api
+spec:
+  applicationOwner:
+    team: team-orders
+    contact: orders-oncall
+  platformDependencies:
+    - serviceId: developer-portal
+      ownerTeam: platform-engineering
+  infrastructureDependencies:
+    - serviceId: postgres-production
+      ownerTeam: data-infrastructure
+  security:
+    policyOwner: security-engineering
+  serviceSlo:
+    availabilityTarget: "99.9%"
+  support:
+    tier: production
+    escalation: orders-oncall
+  lifecycle:
+    reviewDate: "2027-03-01"
+~~~
+
+Đây là metadata ví dụ. Không đưa email, secret hoặc dữ liệu cá nhân vào catalog nếu không cần thiết; contact có thể là group/on-call alias theo policy.
+
+## 9. Platform team: trách nhiệm sản phẩm và vận hành
+
+### 9.1. Product management
+
+Platform team cần:
+- Xác định personas và developer journeys.
+- Ưu tiên friction dựa trên evidence.
+- Quản lý roadmap và service lifecycle.
+- Thu thập feedback và adoption metrics.
+- Công bố changelog, deprecation và migration guides.
+- Quản lý backward compatibility của portal/API/templates.
+- Đo time-to-first-service và time-to-change.
+- Cân bằng self-service, guardrails và assisted support.
+
+### 9.2. Engineering
+
+- Portal, catalog và search.
+- API gateway/workflow orchestration.
+- Template generation và repository integration.
+- Identity/binding automation.
+- Policy integration và feedback.
+- Audit trail và operation status.
+- Platform telemetry và SLO.
+- Integration với cloud/provider/CI/CD.
+- Upgrade path và compatibility tests.
+
+### 9.3. Operations
+
+Platform team trực tiếp vận hành control plane:
+- Availability của portal/API.
+- Queue/workflow health.
+- Provisioning success và latency.
+- Failed operation reconciliation.
+- Catalog freshness.
+- Template release health.
+- Rate limits và tenant isolation.
+- Incident communication.
+- Backup/recovery của platform state theo contract.
+
+Nếu portal down nhưng workload đang chạy bình thường, đây là platform incident. Nếu portal tạo ra cấu hình sai khiến workload fail, platform và application/infrastructure owners cần cùng triage theo layer.
+
+### 9.4. Platform team không trở thành đội vận hành mọi application
+
+Platform team cung cấp paved roads, tooling, policy và enablement. App team vẫn chịu trách nhiệm service behavior, application SLO và data correctness. Platform team có thể hỗ trợ incident nhưng không mặc nhiên nhận ownership của workload chỉ vì workload được tạo qua portal.
+
+## 10. Infrastructure team: trách nhiệm nền tảng và shared services
+
+### 10.1. Foundational services
+
+Infrastructure team thường sở hữu:
+- Cloud landing zones/accounts/projects.
+- Network, DNS, routing và private connectivity.
+- Compute, cluster, node pools và storage.
+- Base OS/container images/runtime foundations.
+- IAM federation, KMS và foundational secrets.
+- Shared database, cache, broker hoặc object platforms nếu được giao.
+- Infrastructure observability và capacity.
+- Provider lifecycle, quotas và support relationships.
+
+### 10.2. Operational contract
+
+Mỗi infrastructure offering cần nêu:
+- Scope và supported configurations.
+- Availability/maintenance expectations.
+- Provisioning/update/delete semantics.
+- Capacity/quota/limits.
+- Backup/restore responsibility.
+- Security baseline.
+- Version lifecycle.
+- Incident/support route.
+- Change notification.
+- Consumer obligations.
+
+### 10.3. Infrastructure team không chịu trách nhiệm business correctness
+
+Ví dụ database team có thể đảm bảo:
+- Cluster có HA theo tier.
+- Engine được patch theo policy.
+- Backup job chạy.
+- Metrics/alerts hoạt động.
+- Restore operation hoàn thành theo runbook.
+
+Application/data owner phải xác minh:
+- Bảng và schema đúng.
+- Transaction/business invariant còn đúng.
+- Dữ liệu sau restore phù hợp.
+- App có thể kết nối và phục vụ business flow.
+
+## 11. Application team: service ownership và production readiness
+
+### 11.1. Trách nhiệm kỹ thuật
+
+Application team chịu trách nhiệm:
+- Source code và architecture.
+- API/data contracts.
+- Dependencies và libraries.
+- Configuration/feature flags.
+- Schema migration.
+- Application-level security.
+- Tests và release.
+- Telemetry và service SLO.
+- Runbook và incident response.
+- Backup/restore validation cho business data.
+
+### 11.2. Trách nhiệm khi dùng managed services
+
+Managed service giảm gánh nặng vận hành hạ tầng, nhưng không loại bỏ trách nhiệm ứng dụng:
+- Chọn tier/capacity phù hợp.
+- Dùng connection pool/retry an toàn.
+- Quản lý schema và indexes.
+- Thiết kế idempotency cho async operations.
+- Hiểu quotas và failure modes.
+- Xác định retention/data classification.
+- Test failover và restore behavior.
+- Nâng client/driver theo compatibility matrix.
+
+### 11.3. Application team cần khai báo metadata trung thực
+
+Self-service chỉ hoạt động nếu consumer cung cấp:
+- Owner/on-call.
+- Environment và criticality.
+- Data classification.
+- Expected load/capacity.
+- Dependencies.
+- Backup/retention requirements.
 - SLO và support tier.
-- On-call/escalation contact.
-- Runbook và dashboard.
-- Cost center và lifecycle state.
+- Deployment/runtime configuration.
 
-Metadata cần được cập nhật theo vòng đời service. Nếu owner chuyển team hoặc service được chuyển giao, catalog phải phản ánh thay đổi và audit lại người xác nhận. Không nên để owner chỉ nằm trong file README hoặc một danh sách email không được quản lý.
+Platform không thể tự suy ra business criticality hoặc data purpose chỉ từ tên repository.
 
-Platform team sở hữu schema và trải nghiệm catalog; application team duy trì metadata của service; infrastructure team cung cấp metadata của resource do họ quản lý. Cần có validation và reminder để tránh dữ liệu lỗi thời.
+## 12. Shared responsibility: nơi ba nhóm phải phối hợp
 
-## 11. Phân định trách nhiệm về bảo mật và quyền truy cập
+Một số domain không thể gán hoàn toàn cho một team.
 
-Bảo mật là trách nhiệm chung nhưng từng lớp cần có owner:
+| Domain | Platform | Infrastructure | Application |
+| --- | --- | --- | --- |
+| Provisioning | Own workflow/API | Own backend capability | Supply valid request/metadata |
+| Security | Encode guardrails/UX | Secure infrastructure | Secure code/data/config |
+| Reliability | Control-plane SLO | Infrastructure SLO | Application SLO |
+| Observability | Platform telemetry standards | Infrastructure metrics | App logs/traces/business metrics |
+| Capacity | Aggregate demand/product quotas | Backend capacity | Forecast workload |
+| Backup/restore | Workflow/integration | Backup platform execution | Data owner authorization and validation |
+| Incident | Coordinate platform failures | Restore infra layer | Restore business behavior |
+| Change | Platform release/contract | Infrastructure maintenance | App release/schema |
+| Cost | Platform cost visibility | Shared infrastructure cost | Workload consumption and optimization |
+| Lifecycle | Offering deprecation | Backend/version retirement | Consumer migration |
 
-- Security/identity foundation: identity provider, federation, authentication, directory và tổ chức policy.
-- Infrastructure team: network segmentation, host/node security, cloud IAM baseline và encryption foundation.
-- Platform team: authorization trong portal/API, workflow policy enforcement, audit và secret integration.
-- Application team: business authorization, service-level access, data protection và xử lý secret trong ứng dụng.
+### 12.1. Shared responsibility không phải trách nhiệm mơ hồ
 
-Ví dụ, infrastructure team cung cấp workload identity federation và role nền tảng. Platform team tích hợp cơ chế này vào golden path, đảm bảo worker chỉ nhận scope cần thiết. Application team khai báo service identity và không nhúng credential dài hạn vào source code.
+Mỗi domain cần:
+- Một owner cuối cùng cho mỗi quyết định.
+- Các interfaces giữa team.
+- Handoff conditions.
+- Escalation route.
+- Evidence/telemetry.
+- Service contract.
+- Review cadence.
 
-Khi phát hiện credential bị lộ, security incident owner điều phối; application team xác định nơi sử dụng; platform team hỗ trợ secret rotation workflow; infrastructure team thu hồi quyền hoặc credential ở provider nếu thuộc phạm vi của họ. Một incident có thể cần nhiều nhóm nhưng phải có một incident commander và một owner điều phối.
+### 12.2. Ví dụ: database restore
 
-## 12. Phân định trách nhiệm về reliability và SLO
+1. Application owner yêu cầu restore, xác định scope và business purpose.
+2. Data owner phê duyệt point-in-time và data handling.
+3. Platform workflow xác thực request và điều phối operation.
+4. Infrastructure/database team thực hiện restore theo runbook.
+5. Security xác minh access/keys nếu cần.
+6. Application team kiểm tra schema, records và business behavior.
+7. Platform cập nhật operation state/catalog.
+8. Service owner quyết định mở traffic.
 
-Cần tách SLO của IDP, shared infrastructure và application service:
+Một bước restore provider thành công không đồng nghĩa business service đã phục hồi.
 
-- Platform team sở hữu SLO của portal, API, catalog, workflow engine và self-service journey.
-- Infrastructure team sở hữu SLO của cluster, network, storage và shared infrastructure service.
-- Application team sở hữu SLO của business service, API và data processing.
-- Các nhóm cùng thống nhất dependency SLO và error budget khi một service phụ thuộc vào thành phần dùng chung.
+## 13. Service contracts, OLAs và support boundaries
 
-Nếu deployment workflow thành công nhưng ứng dụng không đạt readiness, platform team có thể đã hoàn thành trách nhiệm orchestration; application team cần xử lý lỗi ứng dụng. Nếu nhiều workload cùng mất kết nối do network outage, infrastructure team điều tra nền tảng network. Nếu portal không thể tạo request do bug API, platform team chịu trách nhiệm.
+### 13.1. Service contract
 
-SLO cần được đo ở góc nhìn người dùng. Một API khỏe không đủ nếu toàn bộ journey tạo service thất bại do workflow hoặc provider adapter.
+Một service contract giữa platform/infrastructure và consumer nên nêu:
+- Capabilities được cung cấp.
+- Supported use cases và exclusions.
+- Request/response và lifecycle semantics.
+- Limits, quotas và rate limits.
+- SLO/availability.
+- Maintenance/deprecation.
+- Security responsibilities.
+- Consumer obligations.
+- Support hours/severity/escalation.
+- Data/backup/retention responsibilities.
 
-## 13. Phân định trách nhiệm về observability
+### 13.2. SLA, SLO và OLA
 
-Observability cần có chuẩn chung và ownership ở từng lớp:
-
-| Thành phần | Owner | Nội dung |
-|---|---|---|
-| Telemetry backend và collector | Platform/Infrastructure theo kiến trúc | Ingestion, storage, tenancy, retention |
-| Instrumentation convention | Platform team | Naming, labels, trace context, SDK |
-| Service metrics và business indicators | Application team | Latency, error, throughput, business health |
-| Cluster/node metrics | Infrastructure team | CPU, memory, network, storage, node health |
-| Platform workflow metrics | Platform team | Queue, operation duration, failure, adoption |
-| Dashboard và alert service | Application team | Service SLO và actionable alerts |
-| Dashboard hạ tầng | Infrastructure team | Shared infrastructure health |
-| Dashboard IDP | Platform team | Developer journey và platform SLO |
-
-Platform team nên cung cấp SDK, collector config và dashboard template để giảm công sức. Application team vẫn phải chọn metric phản ánh đúng hành vi nghiệp vụ và duy trì alert/runbook của service.
-
-## 14. Phân định trách nhiệm về chi phí và capacity
-
-Chi phí hạ tầng cần được gắn với owner và workload. Infrastructure team quản lý capacity và cost của nền tảng dùng chung; platform team cung cấp package, profile, quota và showback trong IDP; application team chịu trách nhiệm theo dõi và tối ưu tài nguyên service của mình.
+- **SLO:** mục tiêu reliability/quality cho một service.
+- **SLA:** cam kết chính thức với hậu quả hoặc remedy nếu vi phạm.
+- **OLA:** thỏa thuận nội bộ giữa các nhóm để hỗ trợ service-level outcome.
 
 Ví dụ:
+- Portal SLO: 99.9% request availability.
+- Provisioning workflow OLA: 95% standard database requests hoàn tất trong 15 phút, ngoại trừ provider outage.
+- Infrastructure OLA: cluster API và network dependencies đạt mức availability đã thống nhất.
+- Application SLO: 99.9% successful order requests.
 
-- Infrastructure team dự báo cluster capacity, provider quota và shared storage.
-- Platform team công bố resource profile, quota policy và cost estimate.
-- Application team chọn profile, theo dõi usage, rightsizing và cleanup environment không còn dùng.
-- Finance/FinOps định nghĩa rate card và cost allocation policy nếu tổ chức có vai trò này.
+Không cộng hoặc nhân các con số này một cách cơ học. End-to-end availability phụ thuộc topology, failure modes và dependency behavior.
 
-Khi cluster thiếu capacity, infrastructure team xác định giới hạn vật lý/provider; platform team áp admission control và thông báo quota; application team điều chỉnh workload hoặc thời gian triển khai. Không nên để platform team tự hứa capacity mà infrastructure chưa xác nhận.
+### 13.3. Support tier
 
-## 15. Quản lý change và compatibility giữa các nhóm
+| Tier | Ví dụ workload | Support model |
+| --- | --- | --- |
+| Development | Có thể recreate, không có customer data | Business hours, best effort |
+| Standard production | Có user traffic và backup | On-call theo team, defined escalation |
+| Critical production | Business-critical, strict recovery | 24x7/on-call, tested DR, change controls |
+| Regulated/high sensitivity | Data/security obligations cao | Controls và approvals bổ sung |
 
-Thay đổi ở một lớp có thể phá consumer của lớp khác. Cần có change process phù hợp với mức tác động:
+Tier phải gắn với capability thực tế. Không hứa 24x7 nếu không có người, runbook và provider support tương ứng.
 
-- Infrastructure team thông báo trước thay đổi cluster API, network, storage class hoặc provider quota.
-- Platform team đánh giá ảnh hưởng tới API, templates, workflows và capability packages.
-- Application team kiểm tra service compatibility và thực hiện migration khi cần.
-- Security/compliance owner đánh giá thay đổi policy có tác động tới baseline.
-- Owner thay đổi duy trì migration guide, deprecation window và rollback/forward-fix plan.
+## 14. Incident management xuyên ranh giới
 
-Không phải mọi thay đổi cần họp nhiều bên. Thay đổi nội bộ không ảnh hưởng contract có thể do owner tự triển khai. Thay đổi contract, security boundary, shared resource hoặc production availability cần tham vấn đúng nhóm và có kế hoạch truyền thông.
+### 14.1. Ai nhận incident?
 
-Versioning cần có compatibility matrix và consumer inventory để biết service nào đang dùng contract cũ. Không nên cập nhật shared platform rồi kỳ vọng mọi application tự thích nghi mà không có cảnh báo.
+- Portal/provisioning/API failure: platform on-call.
+- Cluster/network/storage outage: infrastructure on-call.
+- Application error/business flow: application on-call.
+- Identity/security incident: security owner cùng affected service owners.
+- Multi-layer outage: incident commander điều phối, từng team điều tra layer của mình.
 
-## 16. Incident management và escalation
+### 14.2. Triage theo service boundary
 
-Khi xảy ra incident liên quan nhiều lớp, cần phân biệt:
+~~~mermaid
+flowchart TD
+    ALERT["Alert / developer report"] --> IMPACT["Identify affected service and scope"]
+    IMPACT --> LAYER{"Primary failing layer?"}
+    LAYER -->|Portal / workflow| PLATFORM["Platform on-call"]
+    LAYER -->|Network / cluster / storage| INFRA["Infrastructure on-call"]
+    LAYER -->|Code / schema / business flow| APP["Application on-call"]
+    LAYER -->|Identity / policy| SEC["Security + relevant owner"]
+    PLATFORM --> IC["Incident commander if multi-team"]
+    INFRA --> IC
+    APP --> IC
+    SEC --> IC
+    IC --> RESTORE["Mitigate, verify, communicate"]
+    RESTORE --> REVIEW["Post-incident review and actions"]
+~~~
 
-- Incident commander: điều phối, xác định ưu tiên, cập nhật trạng thái và quyết định escalation.
-- Technical lead: dẫn dắt điều tra kỹ thuật.
-- Service owner: xác định ảnh hưởng nghiệp vụ và consumer.
-- Communications owner: truyền thông tới người dùng và stakeholder.
-- Scribe: ghi timeline, quyết định và hành động.
+### 14.3. Handoff không được làm chậm mitigation
 
-Một nhóm có thể đảm nhiệm nhiều vai trò trong incident nhỏ. Incident lớn cần phân công rõ để tránh nhiều người cùng điều phối hoặc không ai cập nhật status.
+Nếu chưa biết root cause:
+- Incident commander điều phối.
+- Team nhận symptom trước tiên giữ incident ownership tạm thời.
+- Platform/infrastructure/application teams cùng thu thập evidence.
+- Không đóng incident bằng cách chuyển ticket.
+- Handoff chỉ hoàn tất khi receiving team xác nhận và có context/evidence.
 
-### Ví dụ phân loại incident
+### 14.4. Incident communication
 
-| Triệu chứng | Nhóm dẫn dắt ban đầu | Nhóm phối hợp |
-|---|---|---|
-| Portal/API IDP lỗi | Platform | Infrastructure, application representatives |
-| Cluster control plane unavailable | Infrastructure | Platform, affected application teams |
-| Một service trả 5xx do bug | Application | Platform, infrastructure nếu cần |
-| Nhiều service mất kết nối do network | Infrastructure | Application, platform |
-| Template sinh pipeline lỗi | Platform | Application, security |
-| Provider quota cạn | Infrastructure/Cloud owner | Platform, application |
-| Secret rotation workflow lỗi | Platform | Infrastructure, application, security |
+Một incident nhiều lớp cần một status page/channel hoặc update route thống nhất:
+- Customer impact.
+- Affected services/regions.
+- Current mitigation.
+- Owners investigating.
+- Next update time.
+- Recovery verification.
+- Follow-up actions.
 
-Đây là phân loại ban đầu, không thay thế incident command. Nếu nguyên nhân chưa rõ, nhóm nhận alert cần giữ trách nhiệm điều phối ban đầu cho tới khi chuyển giao rõ ràng.
+Mỗi team có thể cập nhật chuyên môn của mình, nhưng người dùng nội bộ cần một bức tranh end-to-end.
 
-## 17. Phối hợp xử lý incident theo evidence
+## 15. Change management và release coordination
 
-Một incident nhiều lớp cần dùng dữ liệu chung:
+### 15.1. Các loại change
 
-1. Xác định service/resource và owner từ catalog.
-2. Lấy operation ID, deployment revision và change timeline.
-3. Đối chiếu application metrics, platform workflow và infrastructure health.
-4. Xác định dependency và failure domain.
-5. Chọn mitigation có blast radius thấp.
-6. Thông báo các nhóm bị ảnh hưởng.
-7. Xác minh service và journey phục hồi.
-8. Ghi lại nguyên nhân và action item theo owner.
+- Platform product release.
+- Infrastructure maintenance/patching.
+- Provider engine/API upgrade.
+- Template/CI pipeline change.
+- Policy/security baseline change.
+- Application release/schema migration.
+- Network/DNS/certificate rotation.
+- Shared service deprecation.
 
-Không nên bắt đầu bằng việc chuyển ticket sang nhóm khác chỉ vì alert nằm ở hệ thống của họ. Cần phân biệt nơi phát hiện, nơi gây ra và nơi có khả năng khắc phục. Nhóm phát hiện vẫn hỗ trợ cung cấp evidence và duy trì thông tin cho tới khi owner mới nhận việc.
+Mỗi loại change có owner, blast radius và approval model riêng.
 
-## 18. Hỗ trợ developer và phân cấp support
+### 15.2. Responsibility boundaries
 
-IDP cần support model giúp developer biết nên tìm trợ giúp ở đâu:
+| Change | Decision owner | Implementer | Consumer responsibility |
+| --- | --- | --- | --- |
+| Portal UX/API contract | Platform | Platform | App teams adopt changes |
+| Template default | Platform | Platform | App owner review generated code |
+| Cluster patch | Infrastructure | Infrastructure | App team validate workload behavior |
+| DB engine upgrade | Database/infrastructure owner | Infrastructure/provider | App owners validate driver/schema/business |
+| App schema migration | Application/data owner | Application | Platform/DBA advise |
+| Security baseline | Security authority | Relevant platform/infra/app owners | App owner remediate workload |
+| App release | Application owner | Application | Platform/infra support paved road |
+| Offering deprecation | Platform product owner | Platform + infrastructure | Consumer teams migrate |
 
-- **Self-service documentation:** hướng dẫn, FAQ, template và runbook.
-- **Platform support:** lỗi portal, API, catalog, workflow, template và policy integration.
-- **Infrastructure support:** cluster, network, storage, cloud account và shared resource.
-- **Application on-call:** lỗi business service, data và runtime behavior.
-- **Security escalation:** credential exposure, access violation hoặc policy exception.
-- **Incident channel:** sự cố ảnh hưởng nhiều service hoặc shared platform.
+### 15.3. Change calendar và compatibility windows
 
-Ticket hoặc support request nên có service ID, environment, operation ID, timestamp, correlation ID và mô tả tác động. Không yêu cầu người dùng gửi secret hoặc token. Portal có thể tự đính kèm metadata không nhạy cảm để giảm trao đổi qua lại.
+Platform/infrastructure nên công bố:
+- Maintenance windows.
+- Deprecation dates.
+- Supported version ranges.
+- Migration guides.
+- Breaking changes.
+- Emergency change process.
+- Consumer action deadlines.
+- Contact/escalation.
 
-## 19. Quản lý thay đổi ownership và handover service
+Application teams phải đăng ký critical workloads và blackout periods nếu quy trình yêu cầu.
 
-Service có thể chuyển từ một team sang team khác, được tách/gộp hoặc chuyển trạng thái lifecycle. Handover cần bao gồm:
+### 15.4. Emergency changes
 
-- Technical owner và business owner mới.
-- Repository, pipeline và artifact access.
-- Runtime environment và resource inventory.
-- Dependency/consumer graph.
-- SLO, alert, dashboard và runbook.
-- Secret references và workload identity ownership.
-- Backup, restore và data retention.
-- Cost center, quota và package.
-- Open incidents, known risks và exceptions.
-- Quyền truy cập và escalation contacts.
+Security incident hoặc provider emergency có thể cần rút ngắn notice. Khi đó:
+- Authority quyết định emergency scope.
+- Incident/change record được mở.
+- Impacted owners được thông báo sớm nhất có thể.
+- Compensating controls được ghi.
+- Validation và post-change review bắt buộc.
+- Exception có expiry.
 
-Platform catalog nên yêu cầu xác nhận từ team nhận bàn giao và cập nhật ownership có audit. Không nên đổi owner field đơn lẻ rồi coi handover hoàn tất nếu quyền truy cập, on-call và tài liệu vẫn thuộc team cũ.
+## 16. Security ownership theo shared responsibility
 
-## 20. Cơ chế giải quyết xung đột và ngoại lệ
+### 16.1. Platform team
 
-Xung đột có thể xảy ra khi application team cần cấu hình ngoài golden path, infrastructure team không hỗ trợ một resource profile hoặc platform team muốn thay đổi API nhưng consumer chưa sẵn sàng.
+- Cung cấp secure defaults trong templates/workflows.
+- Enforce policy-as-code ở provisioning/deployment boundaries.
+- Không để secret lộ trong logs/outputs.
+- Cung cấp identity/binding flows.
+- Ghi audit và policy feedback.
+- Quản lý security của portal/control plane.
 
-Một quy trình exception tốt cần:
+### 16.2. Infrastructure team
 
-- Mô tả nhu cầu và lý do không thể dùng standard path.
-- Xác định resource, service và môi trường bị ảnh hưởng.
-- Đánh giá security, reliability, cost và support impact.
-- Chỉ định owner và người phê duyệt.
-- Xác định compensating controls.
-- Đặt thời hạn và điều kiện hết ngoại lệ.
-- Ghi lại cách quay về standard path nếu có thể.
+- Bảo vệ cloud accounts, network, clusters, base images và foundational services.
+- Patch node/host/runtime theo ownership.
+- Quản lý KMS/identity primitives và security monitoring.
+- Cấu hình segmentation, encryption và backup controls.
+- Xử lý infrastructure vulnerabilities.
+- Bảo đảm provider contracts/controls được hiểu.
 
-Không nên biến exception thành một đường triển khai không có owner. Mỗi ngoại lệ cần được đo để xem có nhu cầu chung đủ lớn để đưa thành capability chính thức hay không.
+### 16.3. Application team
 
-## 21. Operating cadence và diễn đàn phối hợp
+- Secure coding, dependency updates và threat modeling.
+- App authentication/authorization.
+- Data classification và minimization.
+- Secret usage đúng cách.
+- Validate inputs và business permissions.
+- Fix application vulnerabilities.
+- Bảo vệ logs và customer data.
+- Thực hiện incident response cho app.
 
-Một operating model cần nhịp làm việc để các nhóm chia sẻ ưu tiên và rủi ro. Ví dụ:
+### 16.4. Security team
 
-- **Platform product review:** platform team xem adoption, developer feedback, roadmap và SLO.
-- **Infrastructure capacity review:** infrastructure team xem quota, forecast, utilization và provider risks.
-- **Service ownership review:** application teams rà soát owner, SLO, runbook, dependency và cost.
-- **Architecture/change review:** xem thay đổi có ảnh hưởng contract hoặc security boundary.
-- **Incident review:** phân tích incident và action item liên nhóm.
-- **Quarterly service review:** xem package fit, lifecycle, exception và technical debt.
+Security team đặt standards, threat/risk review, assurance và escalation. Không thể trở thành owner vận hành mọi application control. Application/platform/infrastructure owners vẫn phải triển khai controls trong phạm vi của họ.
 
-Cadence cần phục vụ quyết định cụ thể. Không nên tạo cuộc họp định kỳ chỉ để đọc dashboard. Mỗi diễn đàn cần owner, input, decision rights và action tracking.
+## 17. Reliability, backup và disaster recovery ownership
 
-## 22. Thiết kế RACI cho ví dụ tạo và vận hành một service
+### 17.1. Tách reliability theo layer
 
-Giả sử team commerce tạo service mới bằng IDP. Quy trình gồm chọn template, tạo repository, cấp environment, deploy và vận hành.
+| Layer | Owner chính | Ví dụ SLI |
+| --- | --- | --- |
+| Developer portal | Platform | Request availability/latency |
+| Provisioning workflow | Platform | Success rate/time to provision |
+| Cloud/network/cluster | Infrastructure | API availability, node/network health |
+| Managed database backend | Database/infrastructure owner | Availability, failover, backup job |
+| Application | Application | Successful user transactions |
+| Business workflow | Business/application owner | Orders processed correctly |
 
-| Bước | Platform team | Infrastructure team | Application team |
-|---|---|---|---|
-| Công bố template và parameter schema | A/R | C | C |
-| Cung cấp cloud/network prerequisites | C | A/R | I |
-| Chọn template và khai báo owner | I | I | A/R |
-| Tạo repository qua workflow | A/R | I | C |
-| Cấp runtime resource | R (workflow) | A (hạ tầng) | C |
-| Viết business code và tests | I | I | A/R |
-| Tích hợp telemetry convention | R (standard/tooling) | C (backend) | R (instrumentation) |
-| Deploy qua golden path | R (orchestration) | C (runtime) | A (release/service outcome) |
-| Xác minh business health | C | C | A/R |
-| Xử lý lỗi portal/workflow | A/R | C | I |
-| Xử lý lỗi cluster/network | C | A/R | C |
-| Xử lý lỗi ứng dụng | C | C | A/R |
-| Theo dõi cost và rightsizing | C (profile/report) | C (shared capacity) | A/R |
+### 17.2. Backup responsibility
 
-Bảng nhấn mạnh rằng tạo resource và vận hành service là hai trách nhiệm liên quan nhưng khác nhau. Platform workflow có thể thực hiện thao tác kỹ thuật thay mặt người dùng; application team vẫn chịu trách nhiệm về kết quả service; infrastructure team chịu trách nhiệm về nền tảng tài nguyên theo contract.
+Cần phân biệt:
+- Backup infrastructure/cluster configuration.
+- Backup database engine/data.
+- Application-consistent backups.
+- Data retention and legal hold.
+- Restore operation execution.
+- Application/data validation.
+- Business recovery sign-off.
 
-## 23. Đo lường hiệu quả operating model
+Platform team có thể cung cấp workflow yêu cầu restore. Infrastructure team có thể chạy backup/restore backend. Application/data owner quyết định dữ liệu cần phục hồi và xác nhận kết quả nghiệp vụ.
 
-Cần đo xem các ranh giới trách nhiệm có giúp công việc đi nhanh và đáng tin cậy hay tạo thêm handoff.
+### 17.3. DR exercise
 
-| Nhóm | Chỉ số gợi ý | Owner chính |
-|---|---|---|
-| Developer experience | Time-to-first-deploy, self-service success rate, satisfaction | Platform |
-| Platform reliability | API availability, workflow success, queue delay | Platform |
-| Infrastructure reliability | Cluster/network/storage SLO, capacity headroom | Infrastructure |
-| Application reliability | Service SLO, change failure rate, MTTR | Application |
-| Ownership quality | Tỷ lệ service có owner, runbook và on-call hợp lệ | Application, Platform hỗ trợ |
-| Handoff efficiency | Số lần chuyển ticket, thời gian xác định owner | Các nhóm phối hợp |
-| Change safety | Change failure, rollback và compatibility issue | Owner của change |
-| Security posture | Policy coverage, finding age, exception expiry | Security/Platform/Infrastructure/Application theo control |
-| Cost efficiency | Cost per service/operation, idle resource, rightsizing | Application và Infrastructure, Platform hỗ trợ |
-| Support quality | First response, resolution time, ticket recurrence | Nhóm support tương ứng |
+Một DR drill cần:
+- Scenario và scope.
+- Incident/DR commander.
+- Infrastructure recovery owner.
+- Platform control-plane recovery owner.
+- Application validation owner.
+- Data owner.
+- Communications.
+- RTO/RPO measurement.
+- Evidence và follow-up.
 
-Nên phân tích theo capability và loại incident. MTTR tổng thể không cho biết bottleneck nằm ở việc tìm owner, thiếu evidence, chờ approval hay chờ provider. Có thể đo thời gian ở từng giai đoạn để cải thiện operating model.
+Nếu chỉ khôi phục cluster mà không deploy app hoặc kiểm tra business flow, DR exercise chưa chứng minh service recovery end-to-end.
 
-## 24. Những sai lầm cần tránh
+## 18. Capacity, performance và FinOps
 
-- **Platform team bị biến thành đội làm thay mọi thứ:** self-service không phát triển và ownership ứng dụng bị mờ.
-- **Infrastructure team chỉ cung cấp tài nguyên thủ công:** platform không thể tự động hóa các primitive ổn định.
-- **Application team cho rằng dùng IDP đồng nghĩa chuyển giao trách nhiệm vận hành:** service owner vẫn chịu trách nhiệm về hành vi ứng dụng.
-- **Không có Accountable rõ ràng:** nhiều nhóm cùng tham gia nhưng không ai quyết định.
-- **RACI quá chi tiết:** tạo tài liệu khó duy trì và làm chậm công việc.
-- **Không có service contract:** các nhóm dựa vào giả định về SLO, API và support.
-- **Ownership metadata lỗi thời:** incident và finding bị chuyển sai nhóm.
-- **Đưa mọi dependency vào một support queue:** khó phân loại và kéo dài thời gian xử lý.
-- **Không phân biệt platform incident với application incident:** xử lý sai tầng.
-- **Thay đổi shared contract không thông báo:** gây lỗi cho consumer cũ.
-- **Không có handover khi chuyển team:** quyền, runbook và on-call bị bỏ sót.
-- **Exception không có expiry:** đường ngoài chuẩn tồn tại vô thời hạn.
-- **Đo hiệu quả theo số ticket đóng:** không phản ánh developer outcome hoặc reliability.
-- **Chỉ tối ưu từng nhóm:** kết quả toàn bộ developer journey có thể vẫn kém.
+### 18.1. Capacity responsibilities
 
-## 25. Tiêu chí của một operating model IDP rõ ràng
+- Infrastructure team dự báo backend capacity và provider limits.
+- Platform team dự báo aggregate demand qua offerings và quotas.
+- Application team dự báo traffic, storage growth và workload pattern.
+- FinOps phối hợp cost allocation/optimization.
+- Service owners xử lý capacity risks trong SLO.
 
-Một operating model tốt thường đáp ứng:
+### 18.2. Cost ownership
 
-- Platform team có product ownership, roadmap và SLO của IDP.
-- Infrastructure team sở hữu shared infrastructure, capacity và lifecycle theo contract.
-- Application team sở hữu source code, business behavior, service SLO và runtime configuration trong phạm vi được giao.
-- Security, SRE, Data hoặc FinOps được đưa vào mô hình khi có trách nhiệm riêng.
-- Ownership được xác định theo component, service và lifecycle.
-- Decision rights và RACI rõ, mỗi hoạt động có một Accountable.
-- Service contracts công bố API, SLO, quota, versioning và support boundary.
-- Service catalog lưu owner, dependency, criticality, runbook và escalation.
-- Security, reliability, observability và cost có trách nhiệm theo từng lớp.
-- Incident command và escalation hoạt động xuyên nhóm.
-- Change/deprecation có consumer inventory và migration plan.
-- Service handover cập nhật quyền, tài liệu, on-call và cost.
-- Exception có owner, approval, compensating control và expiry.
-- Operating cadence tạo quyết định và action item cụ thể.
-- Metrics phản ánh developer outcome, reliability, handoff và cost.
+| Chi phí | Owner thường gặp |
+| --- | --- |
+| Portal/control plane | Platform |
+| Shared clusters/network | Infrastructure |
+| Dedicated workload resources | Application/cost center |
+| Shared service base capacity | Infrastructure/service owner |
+| Per-tenant usage | Consumer/application team |
+| Logs/metrics/traces | Owner của telemetry service và consumer theo retention |
+| Egress/transfer | Theo source/destination cost contract |
+| Idle/orphaned resources | Resource owner; platform hỗ trợ discovery |
 
-Khi trách nhiệm giữa nhóm nền tảng, nhóm hạ tầng và nhóm ứng dụng được phân định rõ, IDP có thể cung cấp trải nghiệm self-service nhất quán mà không làm mất ownership của service. Platform team tập trung cải thiện sản phẩm nội bộ; infrastructure team bảo đảm nền tảng tài nguyên có capacity và độ tin cậy; application team tập trung vào logic nghiệp vụ và kết quả vận hành. Các contract, RACI, catalog và quy trình incident kết nối ba nhóm thành một mô hình phối hợp có thể mở rộng.
+### 18.3. Quota và guardrails
 
+Platform team thể hiện quota và budget feedback trong developer workflow. Infrastructure team quản lý hard limits/backend capacity. Application team chọn sizing phù hợp và chịu trách nhiệm khi workload tăng vượt forecast.
+
+Không đặt quota chỉ theo khả năng kỹ thuật; cần tier, criticality, fairness và exception path.
+
+## 19. Service catalog là nguồn ownership có thể tra cứu
+
+### 19.1. Metadata tối thiểu
+
+Mỗi service/resource nên có:
+- Unique ID và type.
+- Environment/tier/criticality.
+- Product/service owner.
+- Application/data owner nếu có.
+- Infrastructure/platform owner.
+- Support/on-call route.
+- SLO/OLA.
+- Dependencies và consumers.
+- Data class/retention.
+- Backup/restore responsibility.
+- Cost center.
+- Lifecycle state/version.
+- Runbooks, dashboards và escalation.
+- Review date.
+
+### 19.2. Owner roles tách biệt
+
+Một service có thể có các trường:
+- `productOwner`
+- `applicationOwner`
+- `infrastructureOwner`
+- `dataOwner`
+- `securityContact`
+- `supportGroup`
+- `costCenter`
+
+Đừng ép tất cả vào một trường `ownerTeam` nếu các quyết định cần nhiều authority khác nhau.
+
+### 19.3. Catalog freshness
+
+- Owner xác nhận định kỳ.
+- Binding/deployment metadata cập nhật tự động.
+- Dependency graph reconcile với telemetry.
+- Stale owner được nhắc/escalate.
+- Service orphaned chuyển trạng thái review.
+- Decommission chỉ khi owner/dependencies rõ hoặc có governance decision.
+
+## 20. Paved roads và self-service không xóa ownership
+
+### 20.1. Platform chịu trách nhiệm paved road
+
+Platform team đảm bảo:
+- Template có defaults an toàn.
+- Workflow có validation và clear errors.
+- Provisioning idempotent và observable.
+- Documentation và examples cập nhật.
+- Upgrade/migration path có hướng dẫn.
+- Consumer có thể xem operation state.
+- Support route rõ.
+
+### 20.2. Application chịu trách nhiệm sử dụng đúng
+
+Application team:
+- Cung cấp metadata chính xác.
+- Review code/config sinh từ template.
+- Chọn tier phù hợp.
+- Bảo vệ dữ liệu và secrets.
+- Kiểm tra application readiness.
+- Theo dõi SLO và xử lý lỗi app.
+- Nâng cấp khi offering deprecated.
+
+### 20.3. Infrastructure chịu trách nhiệm backend contract
+
+Infrastructure team:
+- Công bố supported capabilities/limits.
+- Vận hành backend và capacity.
+- Cập nhật version/maintenance.
+- Bảo đảm network/identity/storage contracts.
+- Cung cấp metrics và incident signals.
+- Phối hợp khi provider/backend failure.
+
+### 20.4. Exception không phải bypass vô hạn
+
+Một workload cần custom network, larger quota hoặc legacy engine phải có:
+- Business reason.
+- Risk owner.
+- Compensating controls.
+- Expiry/review date.
+- Migration path.
+- Approval.
+- Audit.
+
+## 21. Escalation và conflict resolution
+
+### 21.1. Escalation path
+
+1. Consumer/application owner mô tả impact và evidence.
+2. Service owner xác định layer và priority.
+3. Platform/infrastructure owner nhận action thuộc boundary.
+4. Incident/change commander điều phối nếu nhiều team.
+5. Domain owner/engineering manager giải quyết capacity/priority conflict.
+6. Risk authority quyết định exception/security trade-off.
+7. Product/technology leadership giải quyết xung đột roadmap dài hạn.
+
+### 21.2. Khi hai team không thống nhất ownership
+
+- Đưa symptom và service contract ra làm bằng chứng.
+- Xác định resource/decision cụ thể, không tranh luận chung chung.
+- Kiểm tra RACI và decision record.
+- Chỉ định một interim owner để không bỏ trống incident.
+- Escalate theo thời hạn.
+- Cập nhật contract/catalog sau khi quyết định.
+
+### 21.3. Không chuyển ticket qua lại
+
+Ticket chỉ được chuyển khi:
+- Receiving team xác nhận.
+- Context/evidence đầy đủ.
+- Customer impact và mitigation được giữ.
+- Ownership mới rõ.
+- Incident commander vẫn theo dõi end-to-end.
+
+## 22. Mô hình tổ chức: chọn cấu trúc phù hợp
+
+### 22.1. Centralized platform team
+
+Một nhóm trung tâm sở hữu portal, templates và workflow.
+
+**Phù hợp khi:**
+- Tổ chức đang chuẩn hóa developer experience.
+- Có nhiều nhu cầu lặp lại.
+- Cần guardrails thống nhất.
+- Đội app chưa đủ capacity xây tooling.
+
+**Rủi ro:**
+- Platform trở thành bottleneck.
+- Roadmap xa nhu cầu domain.
+- Central team bị kéo vào application support.
+
+### 22.2. Federated/platform-as-product
+
+Một platform core team sở hữu core experience và contracts; domain platform teams cung cấp capabilities chuyên biệt.
+
+Ví dụ:
+- Developer experience core.
+- Data platform.
+- Runtime platform.
+- Network/connectivity platform.
+- Security platform.
+
+**Lợi ích:** chuyên môn sâu và ownership gần domain.  
+**Rủi ro:** nhiều portal/API/policy khác nhau nếu thiếu contract chuẩn.
+
+### 22.3. Embedded enablement
+
+Platform engineers làm việc gần application teams để xây paved roads và cải thiện workflows.
+
+**Lợi ích:** hiểu friction và domain constraints.  
+**Rủi ro:** kiến thức bị phân tán, khó duy trì reusable capabilities.
+
+### 22.4. Hybrid
+
+Một core platform team sở hữu UX/API/catalog, infrastructure/domain teams sở hữu backend capabilities, application teams sở hữu workload. Đây thường là điểm khởi đầu thực dụng cho IDP có nhiều shared services.
+
+### 22.5. Sơ đồ mô hình hybrid
+
+~~~mermaid
+flowchart TB
+    CORE["Core platform product team"]
+    DX["Developer experience / portal"]
+    ORCH["Provisioning and policy orchestration"]
+    INF["Infrastructure domain teams"]
+    DATA["Data platform"]
+    NET["Network / identity"]
+    RUNTIME["Runtime / compute"]
+    APP1["Application teams"]
+    APP2["Product teams"]
+    CORE --> DX
+    CORE --> ORCH
+    ORCH --> INF
+    INF --> DATA
+    INF --> NET
+    INF --> RUNTIME
+    APP1 --> DX
+    APP2 --> DX
+~~~
+
+## 23. Cách khởi tạo operating model
+
+### 23.1. Bắt đầu từ service inventory
+
+Liệt kê:
+- Platform products.
+- Infrastructure offerings.
+- Applications.
+- Shared services.
+- Critical dependencies.
+- Owners/support groups.
+- SLOs và contracts.
+- Current operational gaps.
+
+Không bắt đầu bằng cách vẽ sơ đồ tổ chức rồi ép mọi service vào các ô.
+
+### 23.2. Chọn ownership boundaries
+
+Với mỗi service, xác định:
+- Product/service owner.
+- Technical implementer.
+- Operational owner.
+- Data owner.
+- Security authority.
+- Consumer obligations.
+- Escalation path.
+
+### 23.3. Viết service contracts
+
+Mô tả capabilities, limits, lifecycle, SLO, support, security, data responsibility và change notice.
+
+### 23.4. Chạy thử bằng incident/change scenario
+
+Kiểm tra model với:
+- Portal down.
+- Cluster outage.
+- Database restore.
+- Application vulnerability.
+- Certificate expiry.
+- Provider API deprecation.
+- Quota exhaustion.
+- Tenant decommission.
+- Cross-team security incident.
+
+Nếu scenario không chỉ ra ai quyết định và ai hành động, boundary chưa đủ rõ.
+
+### 23.5. Review và cải tiến
+
+- Đo handoff delays.
+- Xem incident root causes.
+- Thu thập developer feedback.
+- Review orphaned services/owners.
+- Điều chỉnh RACI.
+- Cập nhật contracts.
+- Tái đánh giá workload growth và team capacity.
+
+## 24. Metrics cho operating model
+
+### 24.1. Developer experience
+
+| Metric | Ý nghĩa |
+| --- | --- |
+| Time to first service | Thời gian từ request đến service deploy được |
+| Self-service completion | Tỷ lệ workflow hoàn tất không cần manual handoff |
+| Developer satisfaction | Đánh giá trải nghiệm và usability |
+| Platform adoption | Tỷ lệ team/workload dùng paved roads |
+| Time waiting for ownership | Thời gian chờ team nhận trách nhiệm |
+| Documentation success | Tỷ lệ task hoàn thành qua docs/workflow |
+
+### 24.2. Operational effectiveness
+
+- Incident MTTR theo layer và end-to-end.
+- Handoff count và handoff delay.
+- Change failure rate.
+- Provisioning success/latency.
+- Infrastructure availability.
+- Platform workflow availability.
+- Application SLO attainment.
+- Capacity forecast accuracy.
+- Vulnerability remediation time.
+- Backup restore test success.
+- Ownership metadata completeness.
+- Orphaned service/resource count.
+
+### 24.3. Collaboration quality
+
+- Ticket reassignment rate.
+- Incidents thiếu accountable owner.
+- Thời gian xác định incident commander.
+- Số exception quá hạn.
+- Số dependency không có owner.
+- Tỷ lệ change có impact assessment.
+- Tỷ lệ action item post-incident được đóng.
+- Tỷ lệ handover được receiving team chấp nhận.
+
+### 24.4. Không tối ưu một metric riêng lẻ
+
+Giảm ticket count có thể chỉ vì app team không biết nơi xin hỗ trợ. Tăng self-service rate có thể che workflow tự động nhưng tạo resource sai. MTTR giảm có thể do incident được đóng sớm mà chưa khôi phục business flow.
+
+Kết hợp speed, quality, reliability, security và developer outcomes.
+
+## 25. Anti-patterns trong phân định trách nhiệm
+
+| Anti-pattern | Hậu quả | Cách khắc phục |
+| --- | --- | --- |
+| Platform owns every application created by portal | Platform trở thành bottleneck | App team giữ service ownership |
+| Infrastructure only accepts tickets | Provisioning chậm, thiếu product contract | API/service catalog và automation |
+| App team phải tự quản mọi hạ tầng | Toil và security drift | Managed capabilities với clear shared responsibility |
+| Không có accountable owner | Incident bị đẩy qua lại | Một A cho từng decision |
+| Một ownerTeam cho mọi layer | Không rõ ai restore, patch, validate | Tách product/app/infra/data/security roles |
+| RACI có quá nhiều A | Không ai quyết định cuối | Tách decision thành các hoạt động cụ thể |
+| Platform là Kubernetes cluster | Bỏ qua developer journey và workflow | Productize catalog, templates, APIs, docs |
+| SLO không liên kết | Mỗi team xanh nhưng user journey đỏ | End-to-end SLI và dependency contracts |
+| Managed database nghĩa app không cần DBA thinking | Schema/query/recovery sai | App owner giữ data correctness |
+| Security chỉ thuộc security team | App/platform không sửa lỗi | Shared responsibility theo layer |
+| DevOps nghĩa mọi người làm mọi thứ | Ownership mơ hồ | Skill collaboration + explicit boundaries |
+| Incident chuyển ticket không handoff | MTTR tăng | Incident commander và accepted handoff |
+| Template không có owner/version | Generated projects stale | Template lifecycle và compatibility |
+| Platform release không thông báo | Nhiều consumer bị break | Changelog/deprecation/migration path |
+| Infrastructure change không consumer inventory | Outage bất ngờ | Change impact và maintenance contract |
+| Không có support tier | Kỳ vọng không thực tế | Tier theo criticality và capability |
+| App metadata không chính xác | Quota/backup/security sai | Server validation và owner attestation |
+| Exception không expiry | Legacy risk tồn tại mãi | Time-bound exception |
+| Cost không có owner | Chi phí shared không ai quản | Cost allocation và usage attribution |
+| Handover chỉ đổi tag | Alerts/permissions còn sai | Operational acceptance |
+| Central platform team nhận mọi custom request | Roadmap vỡ | Product principles và exception governance |
+| Không đo developer friction | Platform xây feature không cần | Research, journey metrics và feedback |
+
+## 26. Case study: vận hành IDP cho nhiều nhóm sản phẩm
+
+**Bối cảnh giả định:** Công ty Mây Biển có 35 nhóm ứng dụng và một Internal Developer Platform. Cấu trúc hiện tại:
+
+- Platform team: 8 engineers, sở hữu portal, service catalog, templates và provisioning workflows.
+- Infrastructure team: 10 engineers, sở hữu cloud landing zones, Kubernetes, network, IAM và shared database/broker.
+- Security team: 4 engineers, sở hữu baseline, policy authority và incident escalation.
+- Application teams: mỗi team sở hữu service, code, schema, release và SLO.
+
+Một incident xảy ra: portal tạo database production thành công, nhưng application không kết nối được do network policy mới. Developer mở ticket cho platform. Platform cho rằng provisioning đã thành công; infrastructure cho rằng network policy là default đúng; app team cho rằng golden path phải hoạt động end-to-end.
+
+### 26.1. Phân tích boundary
+
+- Platform team chịu trách nhiệm workflow và contract phải hiển thị network requirement, binding state và validation.
+- Infrastructure team chịu trách nhiệm network capability, policy implementation và network telemetry.
+- Application team chịu trách nhiệm khai báo workload identity/namespace/egress needs đúng và kiểm tra app connection.
+- Security team chịu trách nhiệm baseline và exception authority.
+- Incident commander phối hợp mitigation và communication.
+
+### 26.2. Triage
+
+1. Platform kiểm tra operation ID, provisioning state và binding output.
+2. Infrastructure kiểm tra network policy, route, DNS và flow logs.
+3. Application kiểm tra runtime identity, connection config và client errors.
+4. Security xác minh policy intent và exception nếu cần.
+5. Team xác định mismatch giữa template contract và backend network capability.
+6. Mitigate bằng cấu hình đã được duyệt.
+7. Cập nhật template/workflow validation và infrastructure documentation.
+8. Thêm integration test từ representative workload tới database.
+9. Ghi owner/action/deadline trong post-incident review.
+
+### 26.3. Quyết định dài hạn
+
+Platform team cập nhật service contract để provisioning completion bao gồm binding/network readiness checks. Infrastructure team công bố network profile và failure signals. Application team cập nhật readiness checks và metadata. Security review guardrail. Không chuyển toàn bộ trách nhiệm cho một team chỉ vì incident được phát hiện qua portal.
+
+## 27. Bài tập thực hành: xây responsibility model cho một IDP
+
+**Bối cảnh giả định:** Một tổ chức có 18 nhóm ứng dụng. Họ đang triển khai IDP với:
+- Developer portal và service catalog.
+- Templates cho Java/Node services.
+- Self-service PostgreSQL, cache và queue.
+- Kubernetes runtime.
+- Central IAM, secrets và network.
+- CI/CD và observability.
+- Backup/restore workflows.
+
+Ba nhóm chính:
+- Platform team có 6 engineers.
+- Infrastructure team có 9 engineers.
+- Application teams có on-call riêng.
+- Security là nhóm tư vấn và authority cho policy.
+
+Các vấn đề hiện tại:
+- App team chờ platform cấp quyền production.
+- Platform team trực tiếp sửa application deployment khi lỗi.
+- Infrastructure team chỉ nhận ticket, không có SLO công bố.
+- Không rõ ai xác nhận database restore.
+- Một certificate hết hạn làm 4 services gián đoạn.
+- Shared broker có topic không owner.
+- Developer feedback nói template thiếu migration guide.
+
+### 27.1. Nhiệm vụ
+
+1. Viết charter ngắn cho platform, infrastructure và application teams.
+2. Xác định 10 decision domains và một accountable owner cho từng domain.
+3. Lập RACI cho portal, cluster patch, DB restore, schema migration, secret rotation, app release, network change và decommission.
+4. Phân biệt platform product SLO, infrastructure SLO và application SLO.
+5. Thiết kế service catalog metadata với product/app/infra/data/security/support owners.
+6. Định nghĩa self-service boundary cho dev/staging/production.
+7. Xây support tiers và escalation route.
+8. Thiết kế incident handoff khi lỗi liên quan portal, network và application.
+9. Đề xuất OLA giữa platform và infrastructure cho provisioning.
+10. Xác định ai thực hiện và ai xác nhận database restore.
+11. Thiết kế certificate lifecycle/rotation responsibilities.
+12. Đưa ra quy trình tìm owner cho shared broker topic orphaned.
+13. Viết deprecation/change communication cho template có breaking update.
+14. Đề xuất mô hình tổ chức centralized, federated hoặc hybrid và giải thích.
+15. Chọn 8 metrics đo developer experience và collaboration.
+16. Xây 90-day plan để cải thiện ownership model.
+
+### 27.2. Gợi ý hướng giải
+
+- Platform team sở hữu portal/workflow/template và developer-facing contracts.
+- Infrastructure team sở hữu cluster/network/IAM primitives/shared backend theo charter.
+- Application team sở hữu code, schema, business data correctness, release và service SLO.
+- Security giữ policy authority; từng team triển khai controls trong layer mình quản lý.
+- Database restore: data owner authorize, infrastructure/DBA thực hiện backend restore, app team validate business data, platform workflow ghi operation state.
+- Certificate: infrastructure/security sở hữu issuance/rotation capability; service owner xác nhận hostname/consumer và rollout readiness.
+- Topic không owner: block deletion/change, discovery producer/consumer, xác định accountable owner.
+- Template breaking update: version, changelog, migration guide, deprecation window, compatibility test.
+- OLA provisioning phải đo từ request accepted tới resource và binding usable, không chỉ provider create success.
+- 90-day plan bắt đầu từ service inventory, ownership metadata, RACI, support contracts, incident drills và metric baseline.
+
+## 28. Checklist thiết lập operating model
+
+| Câu hỏi | Bằng chứng cần có |
+| --- | --- |
+| Platform team có product charter? | Mission, customers, scope, roadmap |
+| Infrastructure team có service catalog? | Capabilities, owners, SLO, support |
+| Application team có service owner? | Team/on-call/criticality |
+| Decision domains được phân định? | Decision matrix và decision records |
+| Mỗi quyết định có accountable owner? | RACI/authority |
+| RACI không có nhiều A mơ hồ? | Review từng dòng |
+| Platform/API/template có owner/version? | Catalog/changelog |
+| Infrastructure offerings có contract? | Limits, SLO, lifecycle |
+| Application metadata đầy đủ? | Owner, data class, dependencies |
+| Shared responsibility có rõ? | Layer boundary và handoff |
+| Incident commander/escalation rõ? | Runbook và contact route |
+| Incident handoff được xác nhận? | Accepted ownership/context |
+| Platform/infrastructure/app SLO liên kết? | SLI map/dependency graph |
+| Backup/restore responsibilities rõ? | Authorize/execute/validate |
+| Security responsibilities theo layer? | Control ownership |
+| Change/deprecation communication có quy trình? | Calendar, notice, migration guide |
+| Capacity và quota có owner? | Forecast, limits, exception |
+| Cost center và showback có owner? | Billing tags/report |
+| Support tier khớp năng lực? | Hours/on-call/restore evidence |
+| Exception có expiry? | Risk owner và review date |
+| Service catalog freshness được duy trì? | Owner review automation |
+| Developer feedback được thu thập? | Journey research/survey |
+| Metrics cân bằng speed và reliability? | Scorecard |
+| Có diễn tập cross-team? | Incident/restore/decommission drills |
+| Post-incident action có owner/deadline? | Action tracking |
+| Operating model được review định kỳ? | Governance cadence |
+
+## 29. Ghi nhớ
+
+- **Platform team sở hữu developer platform như một sản phẩm nội bộ:** portal, catalog, templates, self-service APIs, workflows, guardrails và developer experience.
+- **Infrastructure team sở hữu foundational infrastructure và shared capabilities trong charter:** cloud, network, cluster, storage, identity, capacity và vận hành backend.
+- **Application team sở hữu service và business outcomes:** code, API, schema, data correctness, release, application SLO và incident remediation.
+- Một resource có thể có nhiều layer owners; catalog nên tách product owner, application owner, infrastructure owner, data owner, security contact và support group.
+- Mỗi decision cần một accountable owner rõ. RACI hỗ trợ phân công nhưng phải đi cùng decision rights, service contracts và escalation.
+- Self-service không loại bỏ ownership: platform tạo paved road, infrastructure bảo đảm backend contract, application khai báo và vận hành workload đúng cách.
+- Security, reliability, backup, capacity, cost và incident là shared domains; cần chia theo layer và outcome.
+- Khi sự cố xuyên nhiều team, incident commander điều phối end-to-end; không chuyển ticket qua lại để né ownership.
+- Platform/infrastructure/application SLO cần liên kết thành developer và user journey; một layer xanh không bảo đảm toàn hệ thống khỏe.
+- Operating model phù hợp có thể centralized, federated, embedded hoặc hybrid; lựa chọn theo quy mô và nhu cầu, không theo sơ đồ tổ chức có sẵn.
+- Đo developer experience, reliability, handoff, ownership coverage, operational toil và cost; không tối ưu riêng ticket count hoặc self-service rate.
+- Một IDP trưởng thành làm rõ **ai quyết định, ai thực hiện, ai vận hành, ai xác nhận và ai hỗ trợ** ở mọi giai đoạn của service lifecycle.
+
+**Câu hỏi tự kiểm tra:** Một provisioning workflow tạo database thành công nhưng ứng dụng không kết nối được vì network policy; platform cho rằng resource đã sẵn sàng, infrastructure cho rằng policy đúng, application cho rằng golden path bị lỗi. Bạn sẽ xác định incident commander, accountable owner, các bằng chứng cần thu và thay đổi operating model nào để tránh lặp lại?

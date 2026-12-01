@@ -1,695 +1,951 @@
 # Chọn gọi API, webhook, sự kiện hoặc đối soát định kỳ theo bài toán
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, Internal Developer Platform (IDP) kết nối developer với service catalog, source control, CI/CD, cloud provider, Kubernetes, secret manager, registry và các hệ thống vận hành. Mỗi tích hợp cần trao đổi thông tin hoặc yêu cầu một hành động. Cách trao đổi ảnh hưởng trực tiếp đến độ trễ, độ tin cậy, khả năng phục hồi, chi phí vận hành và trải nghiệm self-service.
+Một **Internal Developer Platform (IDP)** tốt giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn mà không phải hiểu chi tiết Git provider, CI, Kubernetes hay cloud. Phía sau nút **Create service** hoặc **Deploy**, nền tảng cần yêu cầu hệ thống khác thực hiện thay đổi, tiếp nhận tín hiệu trạng thái, thông báo cho nhiều thành phần và kiểm tra xem tài nguyên thật đã đạt điều kiện mong muốn chưa.
 
-Không có một cơ chế tích hợp phù hợp cho mọi tình huống. Gọi API phù hợp khi caller cần phản hồi cho một yêu cầu cụ thể hoặc cần đọc dữ liệu ngay. Webhook phù hợp khi một hệ thống muốn thông báo cho hệ thống khác rằng một việc đã xảy ra. Event phù hợp khi nhiều consumer cần nhận một sự kiện nghiệp vụ hoặc trạng thái mà không phụ thuộc trực tiếp vào producer. Đối soát định kỳ (polling/reconciliation) phù hợp khi provider không phát sự kiện đáng tin cậy, khi cần phát hiện thay đổi bị bỏ lỡ hoặc khi cần kiểm tra lại trạng thái thực tế.
+Bốn cơ chế phổ biến là **gọi API (request/response)**, **webhook**, **sự kiện qua broker hoặc stream (event-driven messaging)** và **đối soát định kỳ (periodic reconciliation)**. Chúng khác nhau ở ai chủ động giao tiếp, bảo đảm khi giao nhận, độ trễ, độ phụ thuộc và cách kiểm chứng kết quả. Chọn sai cơ chế có thể làm job bị kẹt khi worker restart, mất tín hiệu khi webhook không đến, tạo database trùng do retry hoặc báo Deploy thành công trong khi ứng dụng chưa chạy đúng phiên bản.
 
-Một IDP thực tế thường kết hợp các cơ chế: gọi API để khởi tạo operation, nhận webhook để cập nhật nhanh, phát event nội bộ cho các consumer và chạy reconciliation để sửa trạng thái bị lệch. Quyết định đúng bắt đầu từ câu hỏi nghiệp vụ: ai cần biết điều gì, vào thời điểm nào, cần phản hồi ngay hay chỉ cần hội tụ về trạng thái đúng, và hệ thống nào có thẩm quyền cho dữ liệu đó.
+Bài học thuộc chương **Tích hợp hệ thống** của mô-đun `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`. Trong bối cảnh thiết kế IDP **như một sản phẩm nội bộ**, mục tiêu là dùng service catalog, template, self-service API, policy guardrails và quy trình vận hành để tích hợp hệ thống bên dưới theo cách **có thể dự đoán, bảo mật, quan sát và phục hồi**. Bài giải thích cách chọn từng cơ chế theo yêu cầu nghiệp vụ, rồi phối hợp khi một cơ chế không đủ bảo đảm.
 
-## Bốn cơ chế trao đổi chính
+## 1. Chọn theo ngữ nghĩa công việc, không theo công nghệ quen dùng
 
-### Gọi API trực tiếp
+Cùng một đối tượng `orders-api` có thể phát sinh những nhu cầu tích hợp khác nhau:
 
-API request/response cho phép một thành phần gọi endpoint của thành phần khác và nhận phản hồi. Đây là lựa chọn tự nhiên khi caller cần kết quả của một thao tác hoặc truy vấn để tiếp tục một luồng tương tác.
+| Nhu cầu | Bản chất | Cơ chế nên xem xét |
+| --- | --- | --- |
+| Developer yêu cầu tạo repository | **Command:** đề nghị thay đổi có quyền | Gọi API qua Git adapter |
+| Portal cần xem database đã tồn tại chưa | **Query:** đọc trạng thái có thẩm quyền | API đọc trực tiếp hoặc projection có freshness |
+| CI báo run build hoàn tất | **Notification:** hệ thống ngoài thông báo | Webhook được xác thực |
+| Service được đăng ký và nhiều consumer cần biết | **Domain event:** sự thật nghiệp vụ đã commit | Transactional outbox và broker |
+| Worker timeout sau khi gọi CreateDatabase | **Unknown outcome:** có thể đã có side effect | API observe + reconciliation |
+| Controller cần giữ Deployment theo revision mong muốn | **Desired/observed convergence** | Watch/event để đánh thức và reconcile |
+| Catalog projection bị mất owner-change event | **Repair:** phục hồi từ nguồn chính | Periodic reconciliation |
 
-Ví dụ trong IDP:
+**Điểm quan trọng:** API, webhook, event và reconciliation **không phải bốn lựa chọn luôn loại trừ nhau**. Một workflow có thể gọi API để submit, nhận webhook để biết sớm, dùng event để fan-out nội bộ và định kỳ reconcile để xác minh trạng thái thật khi thông báo bị mất.
 
-- Portal gọi API control plane để lấy service catalog.
-- Control plane gọi source control API để tạo repository.
-- Adapter gọi cloud API để tạo database hoặc bucket.
-- IDP gọi CI/CD API để trigger pipeline và nhận run ID.
-- Portal gọi API để lấy trạng thái operation hoặc deployment.
+### Command, event và observation khác nhau
 
-API thường phù hợp với:
+- **Command** yêu cầu một hành động như `ProvisionDatabase`, có target, người yêu cầu, quyền, deadline và trạng thái tiếp nhận.
+- **Event** diễn tả một sự thật đã xảy ra ở nguồn có thẩm quyền, như `ServiceRegistered` sau khi catalog commit thành công.
+- **Observation** là bằng chứng trạng thái resource đang được đọc, như database `CREATING` hoặc Deployment có `observedGeneration=12`.
 
-- Đọc dữ liệu cần hiển thị ngay.
-- Validate request và trả lỗi đồng bộ.
-- Tạo operation và trả operation ID.
-- Thao tác có thời gian phản hồi ngắn, giới hạn và dự đoán được.
-- Những hành động cần caller biết provider đã chấp nhận hay từ chối.
+Không phát `DatabaseReady` khi provider mới trả `202 Accepted` và đang tạo resource. Tên event và trạng thái workflow phải phản ánh điều kiện thực sự đã đạt.
 
-API không đồng nghĩa thao tác phía sau đã hoàn tất. Với provisioning, build hoặc deployment, endpoint nên trả 202 Accepted cùng operation ID khi công việc chạy bất đồng bộ. Caller truy vấn trạng thái hoặc nhận callback/event sau đó. Không nên giữ HTTP connection mở trong nhiều phút chỉ để chờ một job dài.
+## 2. So sánh bốn cơ chế theo cùng một hệ tiêu chí
 
-### Webhook
-
-Webhook là HTTP callback do hệ thống phát sự kiện gọi đến endpoint đã đăng ký. Thay vì consumer liên tục hỏi “đã có gì mới chưa?”, producer gửi thông báo khi một sự kiện xảy ra.
-
-Ví dụ:
-
-- Source control gửi webhook khi có push hoặc pull request.
-- CI/CD gửi callback khi pipeline hoàn tất.
-- Cloud provider gửi notification khi resource state thay đổi.
-- Certificate service thông báo certificate sắp hết hạn hoặc renew thất bại.
-- Ticketing system gửi callback khi approval được chấp thuận.
-
-Webhook phù hợp khi:
-
-- Producer hỗ trợ push notification.
-- Consumer cần cập nhật nhanh.
-- Sự kiện có thể được xác định và xử lý độc lập.
-- Consumer có endpoint nhận dữ liệu ổn định, được bảo vệ và có khả năng chịu retry.
-
-Webhook thường là một cách vận chuyển sự kiện qua HTTP, không phải một bảo đảm rằng consumer sẽ nhận đúng một lần. Producer có thể gửi lại khi timeout, consumer có thể nhận trùng, sự kiện có thể đến sai thứ tự hoặc endpoint có thể tạm thời không truy cập được. Vì vậy, webhook receiver cần xác thực, deduplicate, lưu bền vững trước khi trả success và xử lý bất đồng bộ.
-
-### Event-driven messaging
-
-Event là bản ghi bất biến mô tả một điều đã xảy ra, được gửi qua broker hoặc event bus đến một hay nhiều consumer. Producer không cần biết từng consumer đang chạy ở đâu; consumer đăng ký topic, stream hoặc subscription phù hợp.
-
-Ví dụ:
-
-- ServiceCreated được gửi đến catalog indexer, policy evaluator và onboarding notifier.
-- RepositoryProvisioned được gửi đến CI configurator và service page updater.
-- PipelineCompleted được gửi đến release tracker, metrics aggregator và deployment coordinator.
-- SecretRotated được gửi đến các consumer cần cập nhật reference hoặc xác minh rollout.
-
-Event-driven phù hợp khi:
-
-- Một sự kiện có nhiều consumer độc lập.
-- Producer và consumer cần giảm phụ thuộc thời gian chạy trực tiếp.
-- Consumer có thể xử lý bất đồng bộ và cần retry riêng.
-- Lưu trữ/stream event giúp replay, audit hoặc xây projection.
-- Luồng nghiệp vụ có nhiều bước và cần tách trách nhiệm.
-
-Event bus tăng khả năng mở rộng nhưng thêm các thành phần cần vận hành: broker, schema registry, consumer group, partition, retention, dead-letter queue và observability. Không nên đưa message broker vào chỉ vì muốn tách hai service; cần có nhu cầu thực sự về fan-out, buffering, replay hoặc xử lý bất đồng bộ.
-
-### Đối soát định kỳ (polling/reconciliation)
-
-Polling là việc consumer định kỳ gọi API hoặc truy vấn nguồn dữ liệu để xem trạng thái đã thay đổi chưa. Reconciliation là quá trình so sánh trạng thái mong muốn với trạng thái thực tế rồi xử lý sai lệch.
-
-Ví dụ:
-
-- IDP định kỳ truy vấn CI/CD để tìm run đã kết thúc nhưng webhook bị mất.
-- Controller kiểm tra cloud resource có tồn tại đúng cấu hình catalog hay không.
-- Certificate monitor kiểm tra expiry và trạng thái renew.
-- Integration worker đối chiếu repository được ghi trong catalog với source control.
-- Kubernetes controller liên tục quan sát desired state và actual state.
-
-Polling phù hợp khi:
-
-- Provider không có webhook/event.
-- API có giới hạn hoặc sự kiện không đủ tin cậy.
-- Cần phát hiện drift hoặc thay đổi bị bỏ lỡ.
-- Độ trễ vài phút hoặc vài giờ được chấp nhận.
-- Cần kiểm tra lại nguồn có thẩm quyền thay vì tin trạng thái đã cache.
-
-Polling có thể gây tải và độ trễ nếu chu kỳ không hợp lý. Reconciliation cần idempotent, có backoff, rate limit, cursor và phạm vi kiểm tra rõ. Không nên quét toàn bộ organization mỗi vài giây khi chỉ cần theo dõi một số resource đang có operation.
-
-## So sánh để chọn cơ chế
-
-| Tiêu chí | API request/response | Webhook | Event bus | Polling/reconciliation |
+| Tiêu chí | Gọi API | Webhook | Broker/event stream | Periodic reconciliation |
 | --- | --- | --- | --- | --- |
-| Hướng khởi tạo | Caller gọi provider | Producer gọi consumer | Producer publish, consumer subscribe | Consumer chủ động hỏi nguồn |
-| Tính chất | Request hoặc command/query | Notification/callback | Event bất đồng bộ | Đọc trạng thái theo chu kỳ |
-| Độ trễ thường gặp | Thấp theo thời gian request | Thấp nếu endpoint sẵn sàng | Thấp đến trung bình tùy broker/consumer | Phụ thuộc chu kỳ |
-| Coupling | Caller biết endpoint và contract | Producer biết callback URL/contract | Producer biết schema/topic, không cần biết consumer | Consumer phụ thuộc API/read model |
-| Fan-out | Caller tự gọi nhiều nơi | Producer cần nhiều subscription/callback | Tự nhiên qua nhiều consumer | Mỗi consumer tự poll |
-| Retry | Caller/provider client | Producer và receiver | Broker/consumer | Lần poll sau hoặc retry có backoff |
-| Duplicate | Có thể khi client retry | Thường phải dự kiến | Có thể theo delivery semantics | Cùng trạng thái có thể được đọc nhiều lần |
-| Replay | Không tự nhiên | Thường hạn chế | Có thể theo retention/offset | Đọc lại trạng thái hiện tại, không phải lịch sử đầy đủ |
-| Nguồn dữ liệu | Response của provider | Payload do producer gửi | Event payload | Query nguồn có thẩm quyền |
-| Phù hợp nhất | Yêu cầu cụ thể và đọc ngay | Thông báo thay đổi đến một receiver | Phát sự kiện cho nhiều consumer | Phát hiện drift và sửa sai lệch |
+| Ai chủ động? | Caller | Hệ thống ngoài push | Producer publish sau thay đổi | Scheduler/controller đọc lại |
+| Kiểu giao tiếp | Request → response | HTTP callback đến ingress | Publish → broker → consumer | Read/compare, có thể repair |
+| Phù hợp | Command, query, check | Provider notification | Decoupling, fan-out | Hội tụ, drift, khôi phục tín hiệu mất |
+| Độ trễ | Theo request | Theo provider delivery | Theo producer/broker/consumer lag | Theo tần suất scan |
+| Coupling runtime | Caller phụ thuộc nguồn đích | Endpoint nhận phụ thuộc nguồn gửi | Tách producer khỏi consumer | Phụ thuộc API đọc nguồn thật |
+| Duplicate/retry | Caller có thể gửi lại | Provider có thể gửi lại | Broker thường có redelivery | Mỗi scan thấy lại cùng trạng thái |
+| Thứ tự | Một request riêng | Không mặc định đảm bảo | Có thể theo key/partition | Dựa trên state lúc quan sát |
+| Dữ liệu hiện hành | Có nếu API đọc authoritative | Chỉ notification | Event history cần projection | Rất phù hợp nếu API quan sát tin cậy |
+| Rủi ro chính | Timeout mơ hồ, coupling | Replay/giả mạo/mất webhook | Schema/backlog/order | Poll storm, eventual consistency |
 
-Các thuộc tính trong bảng là xu hướng, không phải cam kết của mọi nhà cung cấp. API có thể bất đồng bộ; webhook có thể được broker trung gian; event bus có thể cung cấp delivery semantics khác nhau; polling có thể chạy rất thường xuyên. Cần kiểm tra contract thực tế của provider.
+Bảng chỉ mô tả hành vi điển hình. **Không mặc định** mọi provider có webhook đáng tin, mọi broker bảo đảm thứ tự toàn cục hoặc mọi read API có strong consistency. Cần kiểm contract thật của hệ thống bên dưới và công bố giới hạn của adapter.
 
-## Bắt đầu từ yêu cầu nghiệp vụ
+## 3. Bộ câu hỏi ra quyết định trước khi tích hợp
 
-Trước khi chọn công nghệ, hãy trả lời:
+Với mỗi điểm nối vào Git, CI, cloud hay Kubernetes, hãy trả lời:
 
-1. **Ai khởi tạo?** Developer, IDP, provider hay một controller?
-2. **Điều gì được trao đổi?** Query, command, notification, event hay trạng thái thực tế?
-3. **Ai cần nhận?** Một caller, một receiver hay nhiều consumer?
-4. **Khi nào cần biết?** Ngay trong UI, vài giây, vài phút hay theo lịch?
-5. **Cần kết quả gì?** Provider đã nhận request, thao tác đã hoàn tất hay trạng thái đã hội tụ?
-6. **Nguồn nào có thẩm quyền?** API provider, event producer, catalog hay runtime controller?
-7. **Nếu mất thông điệp thì sao?** Có retry, replay, polling hoặc reconciliation không?
-8. **Có thể xử lý trùng không?** Operation có idempotency key và event có event ID không?
-9. **Dữ liệu nhạy cảm nào đi qua?** Token, payload, personal data, resource metadata?
-10. **Ai vận hành?** Owner của endpoint, broker, adapter và consumer là ai?
-
-Một câu hỏi quan trọng là caller cần biết “đã nhận lệnh” hay “đã hoàn thành”. API có thể trả lời điều đầu tiên nhanh chóng; webhook/event thường thông báo điều thứ hai; reconciliation xác minh kết quả cuối cùng. Nếu trộn các trạng thái này, portal có thể báo provision thành công ngay khi provider chỉ mới nhận request.
-
-## Ma trận quyết định theo tình huống IDP
-
-| Tình huống | Cơ chế khởi đầu | Cơ chế bổ trợ | Lý do |
-| --- | --- | --- | --- |
-| Developer tìm service trong catalog | API query | Cache/invalidation event | Cần phản hồi nhanh, dữ liệu đọc có thể cache |
-| Tạo repository mới | API command | Webhook/event khi repository sẵn sàng; reconcile | Caller cần operation ID, provisioning có thể lâu |
-| Source control báo pull request | Webhook | Polling/reconcile run status | Producer chủ động báo thay đổi |
-| Trigger CI pipeline | API command | Webhook kết quả và polling dự phòng | Cần xác nhận lệnh được nhận, sau đó theo dõi bất đồng bộ |
-| Nhiều consumer cần biết service mới | Event bus | Replay/reconciliation | Fan-out và consumer độc lập |
-| Cloud resource thay đổi ngoài IDP | Webhook/event nếu có | Periodic reconciliation | Phát hiện drift và cập nhật catalog |
-| Certificate sắp hết hạn | Scheduled poll hoặc provider event | Event nội bộ cho owner/renewal workflow | Cần phát hiện theo thời gian và xử lý theo owner |
-| Đồng bộ trạng thái deployment | Webhook/event | Query controller để xác minh | Event cập nhật nhanh, controller giữ actual state |
-| Provider không có callback | Polling | Backoff và cursor | Chỉ còn API đọc trạng thái |
-| Phát hiện resource mồ côi | Reconciliation scan | Event khi resource được tạo/xóa | Cần đối chiếu inventory và ownership |
-
-Đừng chọn event bus chỉ vì một workflow có nhiều bước. Nếu một operation chỉ cần IDP gọi một API rồi chờ kết quả, API + webhook có thể đơn giản hơn. Ngược lại, nếu nhiều consumer cần cùng một sự kiện và mỗi consumer có nhịp xử lý riêng, event bus giúp tránh việc producer phải gọi từng hệ thống.
-
-## Kết hợp API, webhook, event và reconciliation
-
-Một kiến trúc đáng tin cậy thường dùng nhiều cơ chế cho những mục đích khác nhau:
+1. **Cần ra lệnh hay chỉ cần biết?** Command, query, notification, event hay desired-state convergence?
+2. **Ai có thẩm quyền?** Catalog cho service owner, Git/CRD cho desired revision, Kubernetes/cloud cho observed state?
+3. **Ai chủ động?** IDP gửi lệnh, hay provider báo một thay đổi không dự đoán chính xác thời điểm?
+4. **Kết quả cần nhanh tới đâu?** Vài giây cho validation hay vài phút để resource đạt Ready?
+5. **Nếu thông báo mất thì sao?** Có API để tra cứu lại trạng thái hiện hành không?
+6. **Gửi lại lệnh có an toàn không?** Có idempotency token, resource key ổn định và owner/version precondition?
+7. **Fan-out bao nhiêu consumer?** Một workflow hay nhiều projection/compliance/analytics?
+8. **Nguồn hỗ trợ những gì?** Webhook, polling status, watch/change cursor, pagination, sequence, rate limit?
+9. **Rủi ro side effect?** Read-only hay deploy production/delete database?
+10. **Khả năng phục hồi thế nào?** Durable inbox/outbox, job store, retry, deadline và operator action?
 
 ~~~mermaid
-flowchart LR
-    D[Developer] -->|API request| I[IDP Control Plane]
-    I -->|API command| P[Provider / CI / Cloud]
-    P -->|Webhook callback| W[Webhook Receiver]
-    W -->|Persist verified event| E[Internal Event Bus]
-    E --> C[Consumers]
-    C --> S[Service Catalog / Operation Store]
-    R[Reconciliation Worker] -->|Read current state| P
-    R -->|Repair drift / missing event| S
-    S --> I
-    I --> D
+flowchart TD
+    A["Xác định nhu cầu"] --> C{"Command hoặc query trực tiếp?"}
+    C -->|Có| API["API qua adapter"]
+    C -->|Không| N{"Nguồn hỗ trợ push notification?"}
+    N -->|Có| WH["Webhook ingress: verify + durable inbox"]
+    N -->|Không| POLL["Polling/watch theo source contract"]
+    API --> L{"Write async hoặc outcome không rõ?"}
+    L -->|Có| VER["Verify/reconcile observed state"]
+    L -->|Không| RES["Đánh giá completion contract"]
+    WH --> BUS["Normalize + broker nếu cần fan-out"]
+    POLL --> VER
+    BUS --> VER
+    RES --> DONE["Persist outcome + audit"]
+    VER --> DONE
 ~~~
 
-Ví dụ, khi developer tạo database:
+Đây là **hướng dẫn chọn ban đầu**, không phải một quy tắc áp dụng tuyệt đối. Provider có webhook vẫn có thể cần reconciliation; một query nhanh không nhất thiết cần broker.
 
-1. Portal gọi API IDP.
-2. IDP xác thực caller, kiểm tra policy và tạo operation.
-3. Adapter gọi cloud API; provider trả resource operation ID hoặc accepted response.
-4. IDP trả 202 Accepted và operation ID cho portal.
-5. Provider gửi webhook khi database sẵn sàng.
-6. Webhook receiver xác thực chữ ký, lưu event và trả 2xx.
-7. Event bus phát DatabaseProvisioned cho catalog updater và secret configurator.
-8. Reconciliation worker định kỳ đọc provider state để phát hiện event bị mất hoặc resource drift.
-9. Portal hiển thị trạng thái READY sau khi trạng thái nguồn được xác minh.
+## 4. Gọi API: phù hợp với lệnh, truy vấn và precondition rõ
 
-API khởi tạo command; webhook giúp giảm độ trễ; event bus tách consumer; reconciliation bảo đảm hội tụ. Mỗi cơ chế có trách nhiệm riêng.
+API request/response là lựa chọn tự nhiên khi:
+- Developer gửi yêu cầu self-service.
+- Workflow muốn gọi `EnsureRepository` hoặc `ProvisionDatabase`.
+- Adapter cần `DescribeResource` để xác minh owner/UID/trạng thái.
+- Một bước cần xác nhận schema, capability hoặc quota.
+- Thao tác ghi cần expected version, ETag/CAS, idempotency và quyền rõ ràng.
 
-## Thiết kế API cho command và query
-
-API cần phân biệt thao tác đọc với yêu cầu thay đổi trạng thái. Query nên trả dữ liệu hiện tại hoặc snapshot có timestamp. Command nên xác định rõ request, phạm vi và kết quả tiếp nhận.
-
-### API đồng bộ cho thao tác ngắn
-
-Ví dụ query:
+Ví dụ nhận yêu cầu:
 
 ~~~http
-GET /api/services/svc-7f31/environments/staging
-Authorization: Bearer <access-token>
-~~~
-
-Response:
-
-~~~json
-{
-  "serviceId": "svc-7f31",
-  "environment": "staging",
-  "status": "READY",
-  "observedAt": "2026-12-01T04:30:00Z"
-}
-~~~
-
-Response nên có timestamp hoặc version để client biết dữ liệu mới đến đâu. Nếu lấy từ cache, cần thể hiện freshness hoặc ETag.
-
-### API bất đồng bộ cho operation dài
-
-Ví dụ tạo resource:
-
-~~~http
-POST /api/services/svc-7f31/resources
-Authorization: Bearer <access-token>
-Idempotency-Key: req-82d1
+POST /v1/services HTTP/1.1
+Authorization: Bearer <user-access-token>
+Idempotency-Key: create-billing-api-71
 Content-Type: application/json
-~~~
 
-~~~json
 {
-  "type": "database",
-  "environment": "staging",
-  "profile": "standard-postgres"
+  "serviceId": "billing-api",
+  "template": "http-service",
+  "environment": "dev"
 }
 ~~~
 
-Response:
+API ghi job, step state và outbox trong transaction rồi mới trả:
 
 ~~~http
 HTTP/1.1 202 Accepted
-Location: /api/operations/op-82d1
-Retry-After: 3
+Location: /v1/operations/op-71
 Content-Type: application/json
-~~~
 
-~~~json
 {
-  "operationId": "op-82d1",
-  "status": "ACCEPTED",
-  "statusUrl": "/api/operations/op-82d1"
+  "operationId": "op-71",
+  "status": "ACCEPTED"
 }
 ~~~
 
-202 Accepted chỉ xác nhận IDP đã tiếp nhận request. Nó không khẳng định provider đã tạo resource. Client có thể GET status URL hoặc nhận notification qua cơ chế khác.
+**`202 Accepted` không đồng nghĩa repository/database đã tạo hoặc deployment đã Ready.** Nó chỉ nên được trả khi IDP đã tiếp nhận bền vững ý định; worker và observer tiếp tục thực thi và xác minh.
 
-### API cần contract rõ
+### Đồng bộ và bất đồng bộ là hai contract khác nhau
 
-- Versioning và compatibility policy.
-- Authentication và authorization theo action/resource.
-- Input schema, validation và error code.
-- Idempotency cho command có side effect.
-- Timeout, rate limit và retry guidance.
-- Pagination/filter cho query.
-- Correlation ID và operation ID.
-- ETag/version hoặc observedAt cho dữ liệu có thể thay đổi.
-- Quy tắc deprecation và migration.
+| Kiểu | Ví dụ | Hành vi phù hợp |
+| --- | --- | --- |
+| Synchronous query | `GET /repos/{id}` | Timeout ngắn, quyền phù hợp, freshness rõ |
+| Synchronous validation | Kiểm profile/owner/policy | Lỗi rõ, không side effect |
+| Synchronous write | Cập nhật catalog với CAS | Commit trước response và có version |
+| Asynchronous write | `CreateDatabase → 202 + requestId` | Lưu request ID, observe đến completion |
+| Long-running rollout | Deploy qua GitOps | Ghi desired revision rồi kiểm rollout, không giữ HTTP request lâu |
 
-Không nên trả raw provider error, secret hoặc stack trace trong API response. Dùng error code ổn định, correlation ID và thông tin an toàn để developer xử lý.
+Một provider có thể nhận lệnh ngay nhưng hoàn thành sau nhiều phút. Hợp đồng IDP cần tách `submit` và `observe` thay vì chờ HTTP cho đến khi Ready.
 
-## Thiết kế webhook receiver đáng tin cậy
+## 5. API timeout: phản hồi thất bại không chứng minh side effect chưa xảy ra
 
-Webhook là endpoint nhận dữ liệu từ một producer bên ngoài. Receiver phải coi payload là input chưa được tin cậy cho đến khi xác thực và kiểm tra.
+Ví dụ:
 
-Một receiver nên:
-
-1. Xác minh TLS và nguồn gửi.
-2. Kiểm tra signature hoặc cơ chế xác thực tương đương.
-3. Kiểm tra timestamp, event ID và replay window.
-4. Validate schema, provider, tenant/project và resource mapping.
-5. Deduplicate event.
-6. Lưu event bền vững hoặc ghi vào durable queue.
-7. Trả 2xx sau khi đã nhận trách nhiệm xử lý.
-8. Xử lý logic nghiệp vụ bất đồng bộ.
-9. Ghi metric cho delivery, invalid signature, duplicate và processing lag.
-
-Không nên trả 2xx trước khi lưu event nếu hệ thống không có durable queue. Nếu process crash sau khi trả success nhưng trước khi lưu, producer sẽ không gửi lại và sự kiện bị mất.
-
-Ví dụ payload:
-
-~~~json
-{
-  "eventId": "evt-0192",
-  "eventType": "pipeline.completed",
-  "occurredAt": "2026-12-01T04:31:00Z",
-  "provider": "ci-primary",
-  "projectId": "project-42",
-  "runId": "ci-run-991",
-  "serviceId": "svc-7f31",
-  "status": "SUCCEEDED"
-}
+~~~text
+09:00:00  IDP -> Cloud API: CreateDatabase(opKey=op71:db)
+09:00:02  Cloud nhận lệnh và bắt đầu tạo database
+09:00:05  Response mất do network timeout
+09:00:30  Provider hoàn tất tạo database
+09:01:00  Retry bằng một tên khác có thể tạo database thứ hai
 ~~~
 
-Payload trên là minh họa. Signature thường được tính trên raw request body cùng timestamp hoặc metadata theo contract của provider. Không parse rồi serialize lại payload trước khi kiểm tra signature nếu điều đó làm thay đổi byte sequence được ký.
+Vì vậy sau timeout của lệnh ghi, worker phải lưu `UNKNOWN_OUTCOME/VERIFYING` rồi tra provider theo operation key, resource ID hoặc request ID. Không thêm suffix ngẫu nhiên khi gặp `AlreadyExists`; cần kiểm owner, account, region và spec của resource hiện có.
 
-### Xác thực webhook
+Các tầng timeout cần tách biệt: API admission, provider call, step deadline, operation deadline, resource readiness deadline và lease/visibility timeout. Hết lease không có nghĩa cloud đã hủy lệnh tạo DB.
 
-Các biện pháp thường gặp:
+### API write cần concurrency control
 
-- HMAC signature với shared secret được lưu trong secret manager.
-- Asymmetric signature và public key được xác minh.
-- Mutual TLS khi hai bên quản lý certificate phù hợp.
-- OAuth client credentials hoặc token có audience/scope giới hạn.
-- IP allowlist như một lớp bổ sung, không phải bằng chứng duy nhất.
+Nếu hai operation cùng sửa catalog entity hoặc desired deployment, cần expected version/ETag/CAS hoặc resource serialization. `409 Conflict` không nên bị xem là lỗi mạng để retry đến khi ghi được. Phải đọc lại **ý định hiện hành** và policy, tránh job cũ ghi đè job mới.
 
-Webhook secret cần có rotation và key ID để hỗ trợ giai đoạn overlap. So sánh signature theo constant-time khi dùng HMAC. Giới hạn body size, request rate và thời gian xử lý để giảm nguy cơ DoS.
+## 6. Webhook: để hệ thống ngoài báo tín hiệu kịp thời
 
-### Xử lý duplicate và sai thứ tự
+Webhook phù hợp khi hệ thống bên dưới chủ động thông báo:
+- Git provider có PR/repository update.
+- CI service báo pipeline/build complete.
+- Cloud provider có callback long-running operation.
+- Approval/identity system báo quyết định hoặc group membership thay đổi.
+- SaaS quản trị gửi trạng thái mà IDP khó đoán thời điểm.
 
-Producer có thể retry cùng event nhiều lần. Receiver cần lưu event ID hoặc idempotency key với unique constraint. Nếu event trùng, trả success sau khi xác định event đã được tiếp nhận.
+~~~mermaid
+sequenceDiagram
+    participant CI as CI provider
+    participant IN as IDP webhook ingress
+    participant DB as Durable inbox
+    participant W as Event consumer
+    participant JOB as Workflow store
+    participant P as CI API
 
-Sự kiện có thể đến sai thứ tự. Ví dụ PipelineCompleted đến trước PipelineStarted do retry hoặc đường truyền khác nhau. Consumer không nên ghi đè state mới bằng event cũ. Có thể dùng sequence/version của producer, event time kết hợp quy tắc transition hoặc query lại nguồn có thẩm quyền.
+    CI->>IN: POST build completed + signature
+    IN->>IN: Verify sender, signature, schema, limits
+    IN->>DB: Commit event ID + correlation + payload an toàn
+    DB-->>IN: Commit OK
+    IN-->>CI: 2xx ACK
+    W->>DB: Claim pending event
+    W->>JOB: Match runId, operation, attempt
+    W->>P: Verify current run nếu cần
+    P-->>W: Status + artifact digest
+    W->>JOB: Conditional transition + outbox
+~~~
 
-Không dùng timestamp đơn lẻ để sắp thứ tự nếu clock có thể lệch. Nếu provider có monotonic sequence hoặc run revision, ưu tiên trường đó.
+**Ingress nên ACK sau khi đã lưu tín hiệu bền vững**, không phải chỉ sau khi parse JSON trong RAM. HTTP 2xx từ ingress có thể chỉ nghĩa **đã tiếp nhận notification**; consumer xử lý nghiệp vụ ở pha sau.
 
-## Thiết kế event và event bus
+## 7. Webhook là đầu vào không tin cậy cho đến khi xác minh
 
-Event mô tả sự kiện đã xảy ra, không phải yêu cầu consumer thực hiện điều gì. DatabaseProvisioned là event; CreateDatabase là command. Đặt tên và semantics rõ giúp consumer hiểu event là fact, không phải một instruction có thể chạy lại tùy ý.
+Một webhook có thể tự khai `operationId=op-71` và `status=SUCCEEDED`. Nếu tin trực tiếp, IDP có thể mở bước deploy production trái policy.
 
-### Envelope event
+Các kiểm soát:
+1. Xác thực chữ ký HMAC, mTLS hoặc cơ chế của provider.
+2. Kiểm integration binding/tenant/account/repository/project.
+3. Chống replay bằng event ID và timestamp/nonce nếu contract có.
+4. Validate schema/version, Content-Type, kích thước và event type.
+5. Liên kết provider request ID/run ID đến operation đã lưu, không tin job ID tự khai.
+6. Kiểm **source authority**: Git webhook không có quyền đổi catalog owner khi catalog governance là nguồn chính.
+7. Redact token, password và payload nhạy cảm trong log.
+8. Tách ingress role chỉ nhận/lưu khỏi worker role có quyền tạo/xóa resource.
+9. Rate/size limits để chống quá tải và chi phí ingest bất thường.
+10. Audit những event được áp, bỏ qua, xử lý trùng hoặc bị quarantine.
 
-Một event envelope có thể chứa:
+**Authenticity khác authority:** chữ ký xác minh nguồn gửi, không trao quyền quyết định mọi dữ liệu mà payload đề cập. Cũng không cho webhook chỉ định URL tùy ý để worker có cloud credential gọi theo, tránh nguy cơ SSRF/confused deputy.
+
+## 8. Webhook duplicate, callback muộn và sai thứ tự
+
+Một run có thể phát các tín hiệu sau:
+
+~~~text
+e-12: pipeline RUNNING
+e-14: pipeline SUCCEEDED
+e-13: pipeline FINISHING (đến sau e-14)
+
+Không được chuyển SUCCEEDED về RUNNING chỉ vì e-13 nhận sau.
+~~~
+
+Giải pháp:
+- Inbox key `(integrationId, source, eventId)` khi event ID đáng tin.
+- Correlate run ID, request ID, step attempt, desired revision.
+- Không dùng thời điểm nhận làm thứ tự nghiệp vụ.
+- Nếu thiếu sequence đáng tin, đọc API lấy state hiện hành.
+- State machine chặn terminal transition lùi.
+- Callback của job canceled/superseded vẫn có thể là evidence side effect, nhưng không hồi sinh job.
+- Có scheduled resync khi callback bị mất hoặc cửa sổ retry của provider hết hạn.
+
+~~~sql
+CREATE TABLE webhook_inbox (
+    integration_id       TEXT NOT NULL,
+    source               TEXT NOT NULL,
+    event_id             TEXT NOT NULL,
+    event_type           TEXT NOT NULL,
+    schema_version       TEXT,
+    provider_request_id  TEXT,
+    received_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    event_payload        JSONB NOT NULL,
+    processing_status    TEXT NOT NULL DEFAULT 'RECEIVED',
+    processed_at         TIMESTAMPTZ,
+    PRIMARY KEY (integration_id, source, event_id)
+);
+~~~
+
+Đây là schema **minh họa**; production cần tenant isolation, retention, claim/fencing, indexes, giới hạn payload và bảo mật dữ liệu. Inbox chỉ giúp chống duplicate delivery; không tự xử lý stale generation hoặc authorization.
+
+## 9. Event broker/stream: fan-out sự thật đã commit
+
+Khi một thay đổi nghiệp vụ **đã commit** và nhiều hệ thống cùng cần biết, event broker phù hợp hơn việc service A gọi HTTP lần lượt sang B, C, D:
+
+- Service đã đăng ký: portal search, docs index, compliance và analytics nhận thông báo.
+- Release approved: deployment scheduling, audit và notification cùng cập nhật.
+- Resource provisioned: inventory, cost attribution và dashboard cần biết.
+- Ownership transfer committed: policy projection, Git/CI permission sync và on-call automation nhận tín hiệu.
+
+~~~mermaid
+flowchart LR
+    AUTH[("Authoritative IDP state")] --> OUT[("Transactional outbox")]
+    OUT --> RELAY["Outbox relay"]
+    RELAY --> BUS[("Event broker / stream")]
+    BUS --> CAT["Catalog index"]
+    BUS --> INV["Resource inventory"]
+    BUS --> AUD["Audit/compliance"]
+    BUS --> UI["Notification / portal"]
+    BUS --> MET["Analytics"]
+~~~
+
+Broker giảm coupling vì producer không phải chờ mọi consumer. Nhưng nó thêm trách nhiệm: schema evolution, consumer lag, retention, ordering, DLQ, ACL, replay và monitoring.
+
+### Đặt tên event theo sự thật
+
+Phát `ServiceRegistered` sau khi catalog authority commit. Nếu mới có request, dùng `ServiceRegistrationRequested` hoặc `Accepted`. Phát `DatabaseReadyVerified` chỉ sau khi điều kiện provider/owner/spec được xác minh; không phát khi mới nhận HTTP 202.
+
+## 10. Event envelope, scope và schema
+
+Ví dụ event nội bộ:
 
 ~~~json
 {
-  "id": "evt-0192",
-  "type": "platform.database.provisioned",
-  "specVersion": "1.0",
-  "source": "idp/cloud-provisioner",
-  "subject": "services/svc-7f31/resources/db-01",
-  "time": "2026-12-01T04:31:00Z",
-  "correlationId": "op-82d1",
-  "tenantId": "tenant-commerce",
+  "eventId": "evt-8fb",
+  "eventType": "platform.service.registered",
+  "eventVersion": 2,
+  "producer": "idp-service-catalog",
+  "tenantId": "tenant-a",
+  "aggregateType": "Service",
+  "aggregateId": "billing-api",
+  "aggregateRevision": 17,
+  "occurredAt": "2026-12-01T09:00:00Z",
+  "correlationId": "corr-op-71",
+  "causationId": "op-71",
   "data": {
-    "serviceId": "svc-7f31",
-    "environmentId": "env-staging",
-    "resourceId": "db-01",
-    "providerState": "AVAILABLE"
+    "serviceId": "billing-api",
+    "ownerTeamId": "team-payments",
+    "catalogRevision": "cat-r17"
   }
 }
 ~~~
 
-Envelope trên chỉ là mẫu. Cần tránh đưa secret value, private key hoặc payload nhạy cảm vào event. Dùng resource reference hoặc secret reference có quyền truy cập thay vì nội dung bí mật.
+Schema **giả định**, không phải định dạng chung của mọi broker. Các trường quan trọng:
+- `eventId` để dedup; `eventType/version` là hợp đồng consumer.
+- `aggregateId/revision` để nhận biết ordering theo đối tượng nếu authority cấp revision.
+- `occurredAt` để điều tra, không tự quyết định thứ tự nếu clock lệch.
+- `correlationId/causationId` để trace golden path xuyên hệ thống.
+- `tenantId` để hỗ trợ isolation, nhưng phải xác minh nguồn và quyền.
+- `data` tối thiểu; không phát tokens, secrets, passwords hoặc toàn bộ SDK payload.
 
-### Topic, partition và consumer group
+Khi đổi schema, cần compatibility tests và quy trình versioning. Không âm thầm đổi nghĩa `ResourceCreated` từ “provider đã nhận” sang “ứng dụng đã Ready”. Consumer cũ có thể xử lý sai dù JSON không đổi cấu trúc.
 
-Topic nên được chia theo domain hoặc capability, không tạo topic tùy tiện cho từng service nếu số lượng service rất lớn. Partition key cần cân bằng tải và giữ ordering trong phạm vi cần thiết. Ví dụ serviceId có thể giữ thứ tự event của cùng một service trong một partition, nhưng một service quá lớn có thể tạo hot partition.
+## 11. Transactional outbox chống lỗ hổng commit rồi chết trước publish
 
-Consumer group cho phép nhiều instance của cùng một consumer chia tải. Hai consumer group khác nhau có thể nhận cùng event độc lập. Điều này phù hợp khi catalog updater và notification service đều cần xử lý ServiceCreated.
+Phản ví dụ:
 
-### At-least-once và idempotent consumer
-
-Nhiều hệ thống messaging ưu tiên at-least-once delivery: event sẽ được gửi lại khi chưa xác nhận xử lý. Điều này tránh mất dữ liệu nhưng cho phép duplicate. Consumer cần idempotent:
-
-- Lưu event ID đã xử lý hoặc dùng unique key.
-- Upsert projection thay vì insert mù.
-- Áp dụng transition chỉ khi version mới hơn.
-- Dùng idempotency key cho side effect gọi provider.
-- Ghi inbox record cùng transaction với cập nhật business state khi có thể.
-
-Exactly-once thường chỉ áp dụng trong một phạm vi kỹ thuật cụ thể của broker/transaction và không tự bảo đảm side effect bên ngoài xảy ra đúng một lần. Khi consumer gọi cloud API, email hoặc CI/CD, vẫn cần idempotency và reconciliation.
-
-### Transactional outbox và inbox
-
-Nếu IDP cập nhật database rồi publish event, có thể xảy ra lỗi giữa hai thao tác: database commit thành công nhưng publish thất bại, hoặc event được gửi trước khi transaction rollback. Transactional outbox giải quyết bằng cách ghi business state và outbox record trong cùng database transaction; một publisher riêng gửi record ra broker và đánh dấu đã publish.
-
-Inbox giúp consumer lưu event ID và xử lý event trong cùng transaction với thay đổi trạng thái cục bộ. Nếu event được gửi lại, unique constraint ngăn side effect lặp.
-
-~~~mermaid
-flowchart LR
-    A[API / Operation handler] --> T[(Database transaction)]
-    T --> S[Business state]
-    T --> O[Outbox record]
-    O --> P[Outbox publisher]
-    P --> B[Event broker]
-    B --> C[Consumer]
-    C --> I[Inbox / dedup store]
-    I --> U[Consumer state update]
+~~~text
+1. INSERT service vào database.
+2. COMMIT.
+3. Publish ServiceRegistered vào broker.
+Nếu tiến trình chết giữa bước 2 và bước 3, service tồn tại nhưng event mất.
 ~~~
 
-Outbox không làm cho provider API trở thành transactional. Nó chỉ bảo đảm thay đổi cục bộ và ý định publish được lưu cùng nhau. Consumer vẫn cần retry, idempotency và xử lý poison message.
+Giải pháp: ghi trạng thái và outbox trong **cùng transaction**:
 
-## Đối soát định kỳ và reconciliation loop
+~~~sql
+BEGIN;
 
-Polling đơn giản hỏi provider theo chu kỳ. Reconciliation có thêm mục tiêu hội tụ: so sánh desired state và actual state, sau đó thực hiện hành động để đưa hệ thống về trạng thái mong muốn.
+INSERT INTO services (tenant_id, service_id, owner_team_id, revision)
+VALUES (:tenant_id, :service_id, :owner_team_id, 1);
 
-Trong IDP:
+INSERT INTO outbox_events (
+    id, aggregate_type, aggregate_id, event_type, payload, created_at
+)
+VALUES (
+    :event_id, 'Service', :service_id,
+    'ServiceRegistered', :event_payload, now()
+);
 
-- Desired state có thể nằm trong service catalog hoặc resource specification.
-- Actual state đến từ cloud provider, Kubernetes, CI/CD hoặc registry.
-- Reconciler đọc hai phía, tính diff và quyết định hành động.
-- Sau mutation, reconciler đọc lại actual state để xác nhận kết quả.
+COMMIT;
+~~~
+
+Relay sau đó publish những outbox events chưa gửi. Nếu publish thành công nhưng relay chết trước khi mark published, message có thể phát lần hai. **Outbox không mang lại exactly-once trên toàn chuỗi**; consumer phải xử lý duplicate.
+
+~~~sql
+BEGIN;
+
+INSERT INTO consumed_events (consumer_name, event_id)
+VALUES (:consumer, :event_id)
+ON CONFLICT DO NOTHING;
+
+-- Chỉ xử lý update projection nếu event được claim lần đầu,
+-- có thẩm quyền cho field và còn đúng aggregate revision.
+
+COMMIT;
+~~~
+
+SQL chỉ minh họa ý tưởng; thực tế cần kiểm row counts, transaction isolation, retry khi DB conflict và ràng buộc tenant.
+
+## 12. Ordering của event có phạm vi, không có thứ tự chung cho mọi nguồn
+
+Giả sử catalog phát:
+- `OwnerChanged(service=orders-api, revision=41, owner=A)`
+- `OwnerChanged(service=orders-api, revision=42, owner=B)`
+
+Nếu consumer nhận revision 42 rồi mới 41, **không ghi owner trở lại A**. Có thể chọn partition key `tenantId/serviceId` nếu broker bảo đảm order theo partition/message group. Tuy nhiên:
+
+- Nhiều producer không nhất thiết xuất bản đúng thứ tự commit.
+- Redelivery/replay có thể mang event cũ đến sau.
+- Consumer chạy song song có thể áp dữ liệu ngoài thứ tự nếu thiếu guard.
+- Callback cloud/Git/K8s không có global sequence dùng chung.
+- Git commit SHA không có quan hệ lớn-hơn/nhỏ-hơn theo chuỗi; token Kubernetes `resourceVersion` không nên so tùy tiện ngoài semantics API.
+
+Khi nguồn không có comparator đáng tin, event nên là **invalidation/wake-up signal** để consumer đọc lại authoritative state. Đừng dùng `last event received wins` cho catalog owner, desired revision hoặc quyền.
+
+## 13. Event chỉ là bằng chứng trong phạm vi thẩm quyền của nguồn
+
+| Sự kiện | Chứng minh được | Chưa chứng minh được |
+| --- | --- | --- |
+| `BuildSucceeded` | CI run hoàn tất theo CI | Artifact được phê duyệt deploy production |
+| `ReleaseApproved` | Approval đã commit theo policy | Approval còn hiệu lực lúc worker thực thi |
+| `DesiredRevisionCommitted` | Desired state đã được ghi | Cluster đã sync và Ready |
+| `DeploymentReadyObserved` | Observer từng thấy một revision Ready | Revision hiện hành vẫn Ready |
+| `DatabaseProvisioningAccepted` | Provider nhận thao tác | Database đã dùng được |
+| `ServiceOwnerChanged` | Catalog authority đổi owner | Git/cloud IAM đã đồng bộ |
+| `PreviewExpired` | TTL đến hạn | Có quyền xóa resource chứa dữ liệu |
+
+Một notification hoặc event có thể đánh thức workflow, nhưng **policy và completion contract** phải được kiểm tại điểm thực thi/verify phù hợp. Không dùng event `PreviewExpired` làm giấy phép xóa mọi namespace theo tên.
+
+## 14. Đối soát định kỳ: tìm sự thật khi tín hiệu bị mất hoặc trạng thái trôi
+
+Periodic reconciliation đọc desired state, catalog/resource inventory và observed state để phát hiện:
+- Resource đúng owner và version đã được tạo chưa?
+- Deployment đã đạt desired generation/Ready?
+- Job `VERIFYING` có provider request còn chưa xác minh?
+- Webhook nào bị mất khi ingress/broker down?
+- Catalog projection có stale so với authority?
+- Resource nào tồn tại ở provider nhưng không liên kết operation/owner?
+- Drift nào do thao tác ngoài IDP hoặc controller khác?
 
 ~~~mermaid
 flowchart TD
-    A[Load desired state] --> B[Read actual state]
-    B --> C{States match?}
-    C -->|Yes| D[Record observed version]
-    C -->|No| E[Evaluate policy and ownership]
-    E --> F{Action allowed?}
-    F -->|No| G[Report drift / require approval]
-    F -->|Yes| H[Apply bounded correction]
-    H --> B
-    D --> I[Wait until next trigger or interval]
-    G --> I
-    I --> A
+    TIMER["Durable resync timer"] --> SCAN["Bounded scan resource keys"]
+    SIGNAL["Webhook/event/watch"] --> SCAN
+    SCAN --> DES["Read desired state + owner/policy"]
+    DES --> OBS["Observe authoritative provider state"]
+    OBS --> CMP{"Compare theo completion contract"}
+    CMP -->|Matched/Ready| OK["Persist evidence / no-op"]
+    CMP -->|Đang hội tụ| WAIT["Schedule next check"]
+    CMP -->|Outcome chưa rõ| VERIFY["Verify request ID + resource UID"]
+    CMP -->|Drift có thể sửa| GUARD{"Owner/rights/version hợp lệ?"}
+    GUARD -->|Có| APPLY["Guarded reconcile"]
+    GUARD -->|Không| BLOCK["Needs action / quarantine"]
+    CMP -->|Unknown owner hoặc dữ liệu nhạy cảm| BLOCK
+    APPLY --> WAIT
 ~~~
 
-Reconciler cần:
+**Reconciliation không đồng nghĩa mutate.** Nhiều lần chỉ đọc và so sánh. Với field không thuộc IDP sở hữu, hoặc xóa tài nguyên chứa dữ liệu/backup, hành động đúng có thể là báo drift và chờ approval.
 
-- Idempotent action.
-- Scope rõ theo service, environment và resource owner.
-- Backoff có jitter khi provider lỗi.
-- Rate limit và concurrency limit.
-- Checkpoint/cursor để xử lý tập dữ liệu lớn.
-- Ngưỡng drift và policy cho auto-remediation.
-- Audit cho mọi mutation.
-- Timeout và giới hạn số lần sửa liên tục.
-- Cách xử lý resource không còn owner hoặc có lifecycle deleting.
+## 15. Polling, watch và adaptive resync
 
-Không tự động xóa resource chỉ vì nó không xuất hiện trong catalog. Có thể catalog chưa đồng bộ, provider API bị giới hạn hoặc resource được dùng chung. Cleanup cần xác minh ownership, dependency, retention và approval theo policy.
-
-### Chu kỳ polling và adaptive backoff
-
-Chu kỳ polling cần dựa trên:
-
-- Độ trễ tối đa nghiệp vụ chấp nhận.
-- Rate limit của provider.
-- Số lượng resource/run đang theo dõi.
-- Mức độ thay đổi dự kiến.
-- Chi phí query và dữ liệu trả về.
-- Trạng thái operation.
-
-Có thể poll nhanh trong thời gian đầu sau khi trigger, rồi giãn dần:
-
-| Tuổi operation | Chu kỳ ví dụ | Mục đích |
+| Cơ chế quan sát | Ưu điểm | Giới hạn |
 | --- | --- | --- |
-| 0-30 giây | 3-5 giây | Phát hiện provider nhận và bắt đầu xử lý |
-| 30 giây-5 phút | 10-20 giây | Theo dõi tiến trình thông thường |
-| 5-30 phút | 30-60 giây | Giảm tải khi công việc kéo dài |
-| Sau timeout kỳ vọng | 2-5 phút hoặc theo policy | Chờ hoàn tất, mở cảnh báo khi quá hạn |
+| Poll từng resource | Đơn giản, dễ giới hạn retry | Nhiều API calls nếu số resource lớn |
+| List + pagination | Phù hợp inventory/full resync | Độ trễ snapshot, quota và xử lý pagination |
+| Watch/change stream | Có tín hiệu thay đổi nhanh | Reconnect/relist khi connection mất/compaction |
+| Webhook + targeted read | Tín hiệu sớm, kiểm chứng state | Duplicate/late/missed callbacks |
+| Periodic full resync | Phát hiện drift/orphan không có event | Tốn quota, cần batch, rate budget |
 
-Đây là lịch minh họa, phải điều chỉnh theo API limit và SLA. Nếu provider hỗ trợ Retry-After, cursor hoặc long polling, hãy tôn trọng contract đó. Dùng jitter để tránh mọi worker cùng poll vào một thời điểm.
+Kubernetes watch là ví dụ: client có thể nhận event resource thay đổi nhưng phải thiết kế reconnect/relist và xử lý event mất/compacted theo API. Không tạo webhook riêng cho mọi Pod event nếu watch và controller đã giải quyết tốt; chỉ thêm thành phần khi có nhu cầu fan-out liên hệ thống.
 
-### Polling gia tăng và đồng bộ có checkpoint
+### Điều chỉnh tần suất dựa trên giai đoạn
 
-Khi provider hỗ trợ cursor, change token hoặc bộ lọc updated-since, hãy dùng chúng để chỉ lấy thay đổi kể từ lần đồng bộ trước. Mỗi lần chạy cần lưu checkpoint sau khi đã xử lý bền vững toàn bộ trang dữ liệu tương ứng; không cập nhật checkpoint trước khi commit kết quả, nếu không một lỗi giữa chừng có thể làm bỏ qua thay đổi.
+Ngay sau submit CreateDatabase, verifier có thể kiểm nhanh hơn; sau khi resource Ready và đã giao cho lifecycle controller, có thể poll chậm hơn. Khi provider `429/503`, giảm tần suất, backoff/jitter và tôn trọng `Retry-After`. Không đặt một cron “quét mọi tài nguyên mỗi giây” cho toàn cloud account.
 
-Một số nguyên tắc:
+Một HTTP `404` ngay sau create không phải bằng chứng chắc chắn provider chưa nhận lệnh: **eventual consistency** khiến lệnh ghi và read view cập nhật khác thời điểm. Cần provider operation-status API và idempotency semantics để phân biệt `NOT_FOUND_PENDING` với `CONFIRMED_NOT_APPLIED`.
 
-- Dùng pagination cursor hoặc continuation token do provider cấp; không tự suy ra cursor từ số trang nếu provider không bảo đảm thứ tự ổn định.
-- Nếu dùng updated-since, giữ một khoảng overlap nhỏ để bao phủ clock skew và dữ liệu cập nhật trễ; deduplicate theo resource ID và version.
-- Lưu checkpoint cùng transaction với projection đã cập nhật khi có thể.
-- Xử lý tombstone hoặc deletion event để nhận biết resource đã bị xóa; danh sách hiện tại không phải lúc nào cũng cho biết vì sao một item biến mất.
-- Định kỳ chạy full reconciliation để kiểm tra checkpoint, pagination hoặc event stream không bỏ sót thay đổi lâu ngày.
-- Dùng ETag/If-None-Match hoặc conditional request khi provider hỗ trợ để giảm payload và tải query.
-- Khi cursor hết hạn hoặc provider báo invalid token, chạy resync có kiểm soát, không tiếp tục từ checkpoint không còn hợp lệ.
+## 16. Lịch verify phải bền vững thay vì ngủ trong worker
 
-Checkpoint là trạng thái vận hành quan trọng. Cần lưu provider, tenant/project, scope filter, cursor, thời điểm đồng bộ thành công và schema version; bảo vệ dữ liệu này khỏi sửa đổi tùy ý. Khi thay đổi filter hoặc mapping, có thể cần tạo checkpoint mới và chạy backfill có giới hạn.
+Không nên giữ worker qua một vòng ngủ hàng phút:
 
-## Nguồn có thẩm quyền và trạng thái tổng hợp
+~~~python
+# Phản ví dụ: trạng thái chính nằm trong tiến trình.
+while not provider_is_ready():
+    await sleep(10)
+~~~
 
-Một integration có thể lấy cùng một trạng thái từ nhiều nơi: webhook, event bus, cache, API query và catalog. Cần xác định system of record cho từng loại dữ liệu.
+Thay vào đó, lưu trạng thái verify:
 
-| Dữ liệu | Nguồn có thẩm quyền gợi ý | Vai trò của IDP |
-| --- | --- | --- |
-| Service owner/lifecycle | Service catalog và identity directory được chỉ định | Lưu mapping, hiển thị và kiểm tra quyền |
-| Repository state | Source control provider | Hiển thị, liên kết và đồng bộ |
-| Pipeline run/job | CI/CD provider | Trigger, nhận event, query và tổng hợp |
-| Artifact digest | Artifact registry/build provenance | Liên kết với service và release |
-| Cloud resource state | Cloud provider API | Cache/observe và reconcile |
-| Kubernetes workload state | Kubernetes API/controller | Hiển thị desired/actual và rollout |
-| Certificate validity | Certificate authority/secret manager hoặc certificate controller | Theo dõi expiry và trạng thái rotation |
-| Approval decision | Approval/change system được tổ chức chỉ định | Điều phối và lưu reference |
+~~~json
+{
+  "operationId": "op-71",
+  "stepKey": "provision_database",
+  "status": "VERIFYING",
+  "providerRequestId": "req-1009",
+  "resourceKey": "tenant-a/billing-api/dev/database",
+  "desiredGeneration": 7,
+  "nextVerifyAt": "2026-12-01T09:10:15Z",
+  "verificationDeadlineAt": "2026-12-01T09:20:00Z",
+  "attempts": 4,
+  "lastObservation": {
+    "state": "CREATING",
+    "observedAt": "2026-12-01T09:10:00Z"
+  }
+}
+~~~
 
-Webhook/event là thông báo về thay đổi, có thể đến trễ hoặc bị mất. Nếu cần kết luận trạng thái hiện tại, query lại nguồn có thẩm quyền. IDP có thể lưu projection để truy vấn nhanh, nhưng phải giữ timestamp/version và cách làm mới projection.
+Scheduler chọn batch đến hạn; verifier claim bằng lease/fencing rồi đọc provider. Khi restart, `nextVerifyAt` vẫn ở database:
 
-Không để một event cũ ghi đè state mới hơn. Dùng version, sequence hoặc resource generation nếu provider hỗ trợ. Nếu không có version, áp dụng state transition hợp lệ và query provider khi có xung đột.
+~~~sql
+SELECT operation_id, step_key, resource_key
+FROM verification_tasks
+WHERE status IN ('VERIFYING', 'WAITING_CONVERGENCE')
+  AND next_verify_at <= now()
+  AND deadline_at > now()
+ORDER BY next_verify_at
+FOR UPDATE SKIP LOCKED
+LIMIT 100;
+~~~
 
-## Độ tin cậy: timeout, retry, circuit breaker và backpressure
+Đây là SQL phác thảo: cần transaction/claim, indexes, quyền tenant, timeout và giới hạn số task xử lý. Sau outage, không gửi đồng thời hàng nghìn request chỉ vì chúng đều đến hạn.
 
-Mỗi cơ chế đều cần xử lý lỗi:
+## 17. Mô hình phối hợp: API submit, webhook đánh thức, reconcile xác nhận
 
-### Timeout
-
-Đặt timeout kết nối, timeout đọc và deadline tổng thể. Timeout không có nghĩa provider chưa thực hiện hành động. Nếu request mutation timeout, cần query operation/resource bằng idempotency key hoặc correlation ID trước khi gửi lại.
-
-### Retry
-
-Retry lỗi tạm thời như timeout, 429 hoặc 5xx theo policy; không retry mù lỗi validation, authorization hoặc schema. Dùng exponential backoff với jitter và giới hạn số lần. Tôn trọng Retry-After.
-
-### Circuit breaker
-
-Khi provider lỗi liên tục, circuit breaker tạm ngừng gọi để tránh khuếch đại sự cố. Operation có thể chờ hoặc báo degraded. Khi thử lại, dùng half-open probe giới hạn.
-
-### Backpressure
-
-Nếu consumer chậm, queue sẽ tăng. Cần giới hạn concurrency, pause/resume consumption, scale consumer có kiểm soát và theo dõi queue age. Không nhận vô hạn webhook/event rồi giữ trong memory.
-
-### Dead-letter queue
-
-Message không thể xử lý sau số lần retry quy định có thể chuyển vào dead-letter queue (DLQ). DLQ cần owner, retention, cảnh báo và quy trình replay. Không replay hàng loạt trước khi sửa nguyên nhân; consumer phải idempotent.
-
-### Timeout và retry không tạo side effect trùng
-
-Với command có side effect, dùng idempotency key ổn định theo request logic. Nếu client retry cùng request do mất response, server trả operation cũ. Nếu developer chủ động chạy lại sau khi operation kết thúc, đó là command mới và dùng key mới.
-
-## Bảo mật và quản trị tích hợp
-
-API, webhook, event bus và polling đều cần identity và authorization phù hợp.
-
-- API: OAuth/OIDC, workload identity, mTLS hoặc credential broker; scope theo action và resource.
-- Webhook: signature, timestamp, replay protection, key rotation và body-size limit.
-- Event bus: ACL theo topic/consumer group, encryption, tenant isolation và schema validation.
-- Polling: read-only credential nếu chỉ query; giới hạn project/account và rate.
-- Mọi cơ chế: không log token, private key hoặc secret payload.
-- Ghi actor, adapter, operation, resource, provider request ID và policy decision vào audit.
-- Kiểm tra quyền trước mutation và trước khi xử lý event có thể kích hoạt side effect.
-
-Không tin serviceId, tenantId hoặc environment chỉ vì các trường đó xuất hiện trong webhook/event. Xác minh resource mapping với catalog hoặc provider. Event không được phép tự nâng quyền consumer.
-
-### Schema và contract evolution
-
-API và event schema cần versioning có kế hoạch:
-
-- Thêm field optional theo cách tương thích ngược.
-- Không đổi nghĩa field đang tồn tại mà không tăng version hoặc migration.
-- Consumer bỏ qua field không biết khi contract cho phép.
-- Producer không xóa field cũ trước khi consumer migration hoàn tất.
-- Có schema registry/contract test khi số consumer tăng.
-- Đặt deprecation window và owner cho schema.
-- Không đưa secret hoặc dữ liệu cá nhân không cần thiết vào payload.
-
-Event nên có eventId, type, source, time, specVersion, correlationId và resource subject phù hợp. API nên có version, idempotency và error model ổn định.
-
-## Chọn push hay pull khi provider có cả hai
-
-Một số provider hỗ trợ cả webhook và API query. Khi đó:
-
-- Dùng webhook để biết thay đổi nhanh.
-- Dùng API query để xác minh trạng thái hoặc làm mới chi tiết.
-- Dùng polling/reconciliation với tần suất thấp để phát hiện event bị bỏ lỡ.
-- Dùng event bus nội bộ để phân phối cho nhiều consumer.
-
-Không nên để webhook payload là nguồn duy nhất cho một quyết định quan trọng như production promotion hoặc cleanup. Hãy xác minh trạng thái và policy ở nguồn có thẩm quyền trước mutation.
-
-Nếu provider có event stream đáng tin cậy, có thể giảm polling. Tuy nhiên, vẫn cần cơ chế resync sau outage, consumer offset mất hoặc subscription bị thay đổi. Nếu provider có webhook retry nhưng không có lịch sử replay, reconciliation càng quan trọng.
-
-## Ví dụ end-to-end: tạo service mới từ Golden Path
-
-Developer chọn template “Standard Container Service” trong IDP và nhập tên order-api, team team-commerce cùng environment development.
-
-1. Portal gọi API POST /services với idempotency key.
-2. Control plane xác thực developer, kiểm tra owner, naming policy và quota.
-3. Operation op-82d1 được tạo và trả 202 Accepted.
-4. Source control adapter gọi API tạo repository từ template.
-5. Provider trả repository ID; IDP lưu mapping và phát event RepositoryRequested.
-6. Source control gửi webhook khi repository sẵn sàng hoặc default branch được tạo.
-7. Webhook receiver xác thực signature, deduplicate event và ghi bền vững.
-8. Event bus phát RepositoryProvisioned cho CI configurator và catalog updater.
-9. CI configurator gọi API tạo pipeline integration.
-10. CI/CD gửi webhook khi pipeline đầu tiên hoàn tất.
-11. IDP cập nhật service page; reconciler kiểm tra repository, webhook và pipeline mapping đã đúng.
-12. Nếu webhook mất, polling worker query provider để tìm trạng thái mới và sửa projection.
+Đây là mẫu phổ biến cho **long-running cloud operations**:
 
 ~~~mermaid
 sequenceDiagram
-    participant D as Developer
-    participant I as IDP
-    participant S as Source Control
-    participant W as Webhook Receiver
-    participant B as Event Bus
-    participant C as CI Adapter
-    participant R as Reconciler
-    D->>I: Create order-api
-    I->>I: Authorize + validate + create operation
-    I-->>D: 202 Accepted, op-82d1
-    I->>S: Create repository via API
-    S-->>I: Repository request accepted
-    S->>W: Repository ready webhook
-    W->>W: Verify + deduplicate + persist
-    W-->>S: 2xx
-    W->>B: RepositoryProvisioned
-    B->>C: Configure pipeline
-    C->>S: Configure integration
-    R->>S: Reconcile repository state
-    R->>I: Repair mapping if needed
-    I-->>D: Service ready with links
+    actor Dev as Developer
+    participant API as IDP API
+    participant DB as Job + outbox
+    participant W as Worker/adapter
+    participant P as Cloud provider
+    participant H as Webhook ingress
+    participant V as Verifier/reconciler
+    participant UI as Portal
+
+    Dev->>API: Provision database
+    API->>DB: Commit job + intent
+    API-->>Dev: 202 + operationId
+    DB-->>W: Dispatch qua outbox/queue
+    W->>P: CreateDatabase(opKey=stable)
+    P-->>W: 202 + providerRequestId
+    W->>DB: SUBMITTED/VERIFYING + nextVerifyAt
+    P-->>H: Provider event, nếu hỗ trợ
+    H->>DB: Verify + durable inbox
+    DB-->>V: Wake verification
+    V->>P: Describe operation/resource
+    P-->>V: AVAILABLE + owner/tier/region
+    V->>DB: Commit verified READY + outbox
+    UI->>DB: GET operation status
+    DB-->>UI: SUCCEEDED + evidence
 ~~~
 
-Ở đây API tạo request, webhook báo kết quả, event bus thông báo cho consumer độc lập và reconciler bảo đảm trạng thái cuối cùng. Portal không cần chờ một HTTP connection mở trong suốt quá trình tạo repository và cấu hình pipeline.
+Nếu webhook không đến, durable timer vẫn chạy. Nếu callback đến nhưng provider chưa hội tụ, verifier chờ và đọc lại. Nếu response Create mất, stable operation key và resource identity giúp lookup. Mẫu này **dùng push để giảm độ trễ, pull để xác minh và phục hồi**.
 
-## Ví dụ: CI/CD và deployment
+### Không nhất thiết mọi bước cần cả bốn
 
-Khi developer chọn deploy staging:
+Một API query đơn giản không cần broker. Một event audit nội bộ sau commit có thể không cần webhook. Controller đã có watch và resync có thể không cần thêm webhook proxy. Chỉ thêm cơ chế khi nhu cầu fan-out, độ trễ, quyền, phục hồi hoặc freshness cho thấy lợi ích rõ.
 
-- IDP gọi CI/CD API để trigger pipeline với commit SHA và parameters đã được allowlist.
-- CI/CD trả run ID, status QUEUED và URL.
-- IDP ghi operation-to-run mapping.
-- CI/CD webhook gửi pipeline.completed.
-- Receiver xác thực và publish event nội bộ.
-- Release tracker cập nhật artifact digest.
-- Deployment controller/GitOps tiếp tục reconcile desired state.
-- IDP query controller để xác nhận rollout HEALTHY.
-- Polling dự phòng sửa trạng thái nếu webhook bị mất.
+## 18. Ví dụ IDP 1: tạo repository và đăng ký service catalog
 
-CI success không đồng nghĩa deployment healthy. Mỗi trạng thái phải đến từ nguồn có thẩm quyền tương ứng. Nếu pipeline event báo success nhưng artifact registry không có digest, hoặc deployment controller báo degraded, IDP cần thể hiện các bước riêng.
+Lộ trình `CreateService` minh họa:
 
-## Ví dụ: certificate expiry và renewal
+1. API nhận ý định, kiểm identity, owner từ catalog, template revision và idempotency.
+2. Workflow gọi Git adapter `EnsureRepository` bằng repository key, owner và template commit ổn định.
+3. Git API trả repo ID hoặc conflict/`AlreadyExists`.
+4. Adapter đọc repo thực, kiểm owner, template revision, default branch và các guardrail cần thiết.
+5. Workflow ghi resourceRef/evidence rồi gọi catalog authority đăng ký entity.
+6. Catalog transaction commit entity cùng outbox `ServiceRegistered`.
+7. Broker phân phối event đến search index, portal notification, compliance, analytics.
+8. Periodic reconciliation đối chiếu catalog entity ↔ Git repo ID/owner/URL và phát hiện drift.
 
-Certificate controller hoặc provider có thể gửi webhook khi certificate sắp hết hạn. Event bus phân phối cho service catalog, owner notification và renewal workflow. Một scheduled reconciler vẫn quét expiry theo lịch để phát hiện event bị bỏ lỡ hoặc certificate được tạo ngoài IDP.
+| Việc cần làm | Cơ chế chính | Lý do |
+| --- | --- | --- |
+| Tạo repository | API qua adapter | Command có precondition và kết quả rõ |
+| Repo permission/branch thay đổi ngoài IDP | Git webhook nếu có | Tín hiệu nhanh từ provider |
+| Catalog entity đã commit | Domain event qua outbox | Nhiều consumer cập nhật |
+| Repo bị xóa, webhook mất | Periodic reconciliation | Đọc lại authority và resource thật |
 
-Khi bắt đầu renewal, IDP gọi API secret/certificate manager để tạo request. Provider xử lý bất đồng bộ và gửi callback khi certificate mới sẵn sàng. Adapter cập nhật certificate reference; consumer cập nhật workload rollout và xác minh TLS handshake. Reconciler kiểm tra certificate đang được workload sử dụng, không chỉ trạng thái certificate mới đã phát hành.
+**Tránh đồng bộ hai chiều không có chủ sở hữu.** Nếu catalog là authority của `ownerTeamId`, Git webhook không được overwrite field đó; nó chỉ tạo drift/proposal. Nếu Git metadata là authority được chọn, portal phải tạo PR/chờ ingestion thay vì sửa catalog database trực tiếp.
 
-Private key không được đưa vào event, webhook hoặc log. Event chỉ chứa certificate ID, version, expiry, issuer/fingerprint nếu được phép và operation reference.
+## 19. Ví dụ IDP 2: CI pipeline, artifact và release approval
 
-## Đo chất lượng tích hợp
+~~~mermaid
+flowchart LR
+    G["Git commit"] --> CI["CI build/test/scan"]
+    CI --> WH["BuildCompleted webhook"]
+    WH --> IN[("Inbox + verification")]
+    IN --> V["GET CI run + artifact digest"]
+    V --> EV["BuildVerified event"]
+    EV --> AP["Release policy/approval"]
+    AP --> DS[("Desired release")]
+    DS --> CTRL["Deployment controller"]
+    CTRL --> OBS["Runtime observed state"]
+~~~
 
-Đội platform cần đo cả tốc độ, độ tin cậy và khả năng hội tụ:
+Lựa chọn cơ chế:
+- **API:** yêu cầu chạy pipeline hoặc đọc build run/artifact theo run ID.
+- **Webhook:** CI báo hoàn tất để tránh polling quá thường xuyên.
+- **Domain event:** IDP phát `BuildArtifactVerified` sau khi kiểm run ID, commit, digest, provenance; các consumer tiếp tục theo quyền.
+- **Reconciliation:** tìm webhook bị mất, kiểm pipeline config và artifact thực tế.
 
-| Chỉ số | Ý nghĩa |
+**Không để webhook `BuildSucceeded` tự động deploy production chỉ vì nó chứa service name.** Cần kiểm artifact digest, release approval và desired revision. Pipeline thành công không có nghĩa Deployment đã Ready.
+
+### Tại sao artifact digest thay vì tag?
+
+Tag có thể được gắn lại; digest xác định nội dung artifact theo cách registry cung cấp. Artifact được approved phải gắn commit, build run, provenance và digest; release desired state dùng digest đã duyệt; observer kiểm revision/digest đang chạy. Mỗi bước có nguồn thẩm quyền riêng.
+
+## 20. Ví dụ IDP 3: Kubernetes/GitOps — watch cho nhanh, reconcile để đúng
+
+Kubernetes controller thường vận hành theo desired-state reconciliation: đọc trạng thái mong muốn, quan sát trạng thái thực rồi áp điều chỉnh có kiểm soát. Watch giúp phản ứng nhanh, nhưng controller vẫn cần relist/resync khi kết nối ngắt hoặc event bị bỏ qua.
+
+Một golden path:
+1. Developer gửi lệnh Deploy qua self-service API; policy kiểm service owner, environment, artifact và approval.
+2. Workflow ghi desired revision trong Git/CRD/release store có version.
+3. GitOps/controller nhận watch/event hoặc quét lại desired state.
+4. Controller cập nhật resource Kubernetes thuộc field ownership của nó.
+5. Verifier kiểm desired image/digest, observed generation, ReplicaSet/Pod readiness và endpoint nếu contract yêu cầu.
+6. Khi đúng điều kiện, job ghi verified evidence và thông báo.
+7. Lifecycle reconciler tiếp tục kiểm drift về sau.
+
+~~~mermaid
+flowchart TD
+    APP["IDP Deploy command"] --> REV[("Desired revision 42")]
+    REV --> WATCH["Watch/event wake"]
+    WATCH --> REC["Reconciler đọc latest desired"]
+    RESYNC["Periodic resync"] --> REC
+    REC --> K["Kubernetes Deployment"]
+    K --> OBS["Observed generation/image/conditions"]
+    OBS --> CMP{"Đúng revision 42 và Ready?"}
+    CMP -->|Có| DONE["Verified deploy"]
+    CMP -->|Chưa| WAIT["Tiếp tục chờ / điều tra"]
+~~~
+
+### Vì sao không chỉ dựa vào Kubernetes watch?
+
+Watch có thể bị ngắt, event đến trễ hoặc phản ánh nhiều phiên bản. Khi restart phải relist và kiểm state theo semantics của API; không dùng event arrival time làm desired generation. Một `Deployment.status.observedGeneration` phù hợp và `readyReplicas` đầy đủ là bằng chứng quan trọng, nhưng nếu IDP hứa **URL truy cập được** còn cần kiểm Ingress/Service/TLS/health phù hợp.
+
+### Tránh hai writer cùng trường
+
+Nếu GitOps đã quản lý `spec.image`, workflow không nên đồng thời patch trực tiếp Deployment bằng một adapter khác. Hai writer có thể giằng co. Chọn một nguồn desired state và field owner, dùng version/resourceVersion/SSA theo khả năng Kubernetes thực tế và so desired generation trước khi ghi.
+
+## 21. Ví dụ IDP 4: cloud database không hỗ trợ webhook
+
+Giả sử cloud provider chỉ có `CreateDatabase`, `GetOperation` và `DescribeDatabase`.
+
+Phương án thích hợp:
+- API submit trả provider request ID.
+- Lưu `SUBMITTED/VERIFYING`, deadline và `nextVerifyAt` bền vững.
+- Scheduler poll API trạng thái bằng interval/backoff, rate limits và per-account concurrency.
+- Khi provider báo `AVAILABLE`, kiểm account, region, tier, owner và secret/network binding theo completion contract.
+- Ghi evidence và phát event `DatabaseReadyVerified` nếu inventory/portal/cost attribution cùng cần.
+- Periodic inventory reconciliation tìm orphan database từ crash hoặc provider callback không có.
+
+**Không cần dựng “webhook giả” để ứng dụng tự gửi HTTP cho chính nó.** Polling là lựa chọn hợp lệ khi provider không có push API đáng tin. Nếu provider read trả `404` ngay sau timeout, vẫn phải xét eventual consistency và operation status trước retry ghi.
+
+## 22. Ví dụ IDP 5: danh tính, entitlement và service ownership
+
+Một IDP phải kiểm quyền Deploy production và quản lý vòng đời team/service.
+
+| Nhu cầu | Cơ chế | Ý nghĩa |
+| --- | --- | --- |
+| Login | OIDC/SAML với IdP | Authentication và token/session |
+| Cho phép Deploy production | PDP với identity/catalog/approval facts | Authorization theo scope và policy hiện hành |
+| Đồng bộ tạo/disable account | SCIM/directory integration | User/group lifecycle có độ trễ |
+| Thông báo group membership thay đổi | Event/webhook nếu nguồn hỗ trợ | Cập nhật projection nhanh |
+| Sửa missed deprovisioning | Periodic reconciliation | Đối chiếu directory authority |
+| Chuyển owner service | Catalog authoritative API/change workflow | Không tự sửa theo group claim từ token |
+
+Webhook `GroupChanged` không trực tiếp cấp quyền. Ingress xác thực source; projection đồng bộ theo version; policy kiểm quyền ở thời điểm cần thiết. Token đã phát có thể chứa group cũ đến khi hết hạn/thu hồi, nên môi trường nhạy cảm có freshness và revocation strategy riêng.
+
+## 23. Thiết kế lựa chọn theo SLA, volume, latency và độ lệch chấp nhận được
+
+Một cách tư duy:
+
+| Tiêu chí | API | Webhook | Event broker | Reconciliation |
+| --- | --- | --- | --- | --- |
+| Phản hồi ban đầu | Tốt cho command/query ngắn | Theo lúc provider gửi | Theo event lag | Theo lịch/scan |
+| Fan-out | Không tối ưu nếu gọi chuỗi | Một endpoint nhận | Rất phù hợp | Không phải kênh fan-out chính |
+| Dữ liệu hiện hành | Tốt khi API authoritative | Chỉ là tín hiệu | Cần projection hoặc replay | Tốt cho observed state |
+| Recovery khi mất thông báo | Retry/query | Inbox + provider retry + resync | Retention/replay + resync | Quét lại nguồn |
+| Chi phí vận hành | API rate, timeout, coupling | Ingress, chữ ký, monitoring | Broker, schema registry, consumer lag | Polling budget, scan, drift |
+| Bảo vệ quyền | Authz/adapter | Verify source + isolate ingress | ACL/topic/tenant | Read-only verifier, mutate worker tách riêng |
+| Long-running outcome | Cần observe | Callback giúp biết sớm | Có thể phát tiến trình | Xác minh trạng thái thực |
+| Lifecycle drift lâu dài | Không tự động | Chỉ các event được gửi | Nếu producer đủ coverage | Cơ chế nền tảng |
+
+Ví dụ product SLO có thể yêu cầu “build complete xuất hiện trong portal gần thời gian thực” nên dùng webhook/event; “database được cấp trong nhiều phút và trạng thái đúng” nên dùng submit+reconcile; “drift production được nhận ra sớm” nên dùng watch/event và thêm resync. **Không có mốc thời gian mặc định**; hãy chọn ngưỡng bằng số liệu provider, UX và mức rủi ro.
+
+## 24. Tách ingress, scheduler và worker theo quyền và trách nhiệm
+
+~~~mermaid
+flowchart LR
+    USER["Developer/CI"] --> API["IDP API + policy"]
+    EXT["External webhook"] --> ING["Ingress: auth + durable inbox"]
+    API --> JOB[("Job/intent store + outbox")]
+    ING --> JOB
+    JOB --> SCHED["Scheduler + quotas"]
+    SCHED --> WORK["Restricted execution workers"]
+    WORK --> GIT["Git"]
+    WORK --> K8S["Kubernetes"]
+    WORK --> CLOUD["Cloud"]
+    JOB --> VER["Read-only verifier"]
+    VER --> GIT
+    VER --> K8S
+    VER --> CLOUD
+~~~
+
+- **Ingress** nhận và lưu tín hiệu, không có quyền xóa database.
+- **Consumer event** cập nhật projection trong phạm vi authority, không tự nhận quyền admin.
+- **Execution worker** có workload identity theo account/namespace/action.
+- **Verifier** đọc thực trạng bằng quyền tối thiểu.
+- **Mutating reconciler** dùng identity riêng, policy, owner/UID/version check, max affected resources.
+- **Scheduler** giới hạn rate/concurrency/retry budget, không lấy webhook body làm authorization.
+
+Tách quyền giúp ngăn **confused deputy**: một nguồn ngoài không thể “mượn” quyền cloud của IDP bằng notification giả hoặc payload bị sửa.
+
+## 25. Hợp đồng integration thống nhất cho adapter
+
+Workflow nên hiểu một tập trạng thái và lỗi ổn định thay vì chi tiết HTTP/SDK của từng provider:
+
+~~~typescript
+type DeliverySignal = {
+  source: string;
+  eventId: string;
+  correlationId: string;
+  providerRequestId?: string;
+  resourceRef?: string;
+};
+
+type Submission =
+  | { kind: "APPLIED"; resourceRef: string }
+  | { kind: "ACCEPTED"; providerRequestId: string }
+  | { kind: "UNKNOWN_OUTCOME"; operationKey: string }
+  | { kind: "REJECTED"; code: string };
+
+type Observation =
+  | { kind: "MATCHED_READY"; evidenceRef: string }
+  | { kind: "MATCHED_NOT_READY"; nextCheckHint?: string }
+  | { kind: "NOT_FOUND_PENDING" }
+  | { kind: "OWNERSHIP_CONFLICT" }
+  | { kind: "CONFIG_CONFLICT" }
+  | { kind: "OBSERVATION_UNAVAILABLE"; code: string };
+
+interface ResourceIntegration<TIntent, TLookup> {
+  submit(intent: TIntent, operationKey: string): Promise<Submission>;
+  observe(lookup: TLookup): Promise<Observation>;
+}
+~~~
+
+Đây là TypeScript **minh họa**, không phải SDK production. Triển khai thật cần scope/tenant, actor, policy decision reference, deadline, expected version, provider capability và typed resource ref.
+
+**Adapter** biết provider API/status/errors. **Workflow** quyết định thứ tự, approval, deadline, retry/compensation. **Policy** quyết định ai được phép làm gì. **Verifier/reconciler** so desired/observed. Không biến một adapter thành cả workflow engine và policy engine.
+
+## 26. Khi API, webhook và polling báo trạng thái mâu thuẫn
+
+Tình huống:
+- Webhook báo `DatabaseReady`.
+- Poll ngay sau đọc `CREATING` vì read view còn trễ.
+- Một callback khác báo `AVAILABLE`.
+- Worker attempt cũ trả `TIMEOUT` sau đó.
+
+Nếu “response cuối đến thắng”, step có thể lùi từ `READY` thành `CREATING` hoặc `FAILED`. Quy tắc an toàn:
+
+1. Xác định source có thẩm quyền cho observed state.
+2. So resource ID/UID, account, owner và provider request ID.
+3. So desired generation/attempt hiện hành.
+4. Kiểm freshness/version; đọc lại authority khi mâu thuẫn.
+5. Chỉ cho transition hợp lệ, không để callback cũ hồi sinh canceled job.
+6. Phân biệt **job success lịch sử** với **resource health hiện tại**.
+7. Ghi evidence và audit về những observation conflict.
+
+Mẫu **wake then read**:
+
+~~~python
+async def on_provider_notification(event):
+    await verify_signature_schema_and_scope(event)
+
+    # Operation mapping phải đến từ IDP registry; không tin job ID tự khai.
+    operation = await request_registry.resolve(
+        provider_request_id=event.provider_request_id,
+        source=event.source,
+    )
+
+    if not await inbox.insert_if_new(event, operation):
+        return "DUPLICATE_IGNORED"
+
+    await scheduler.wake_verification_if_current(
+        operation_id=operation.id,
+        provider_request_id=event.provider_request_id,
+    )
+    return "ACCEPTED_FOR_VERIFICATION"
+~~~
+
+Mã giả. Trong production, inbox commit và dispatch/wake cần transaction/outbox hoặc recovery tương đương. Notification **đánh thức việc kiểm chứng**, không tự quyết định trạng thái Ready.
+
+## 27. Retry và backpressure: bốn cơ chế đều có thể khuếch đại tải
+
+Một request tạo preview có thể gây:
+- Client gọi lại API sau timeout.
+- Provider retry webhook vì thiếu ACK.
+- Broker redeliver vì consumer chết trước ACK.
+- Reconciler poll dồn dập vì chưa thấy resource.
+
+Nếu không có giới hạn, một resource có thể bị đọc hoặc tạo hàng trăm lần.
+
+| Cơ chế an toàn | Mục tiêu |
 | --- | --- |
-| API success/error rate | Tỷ lệ request thành công, phân loại theo provider và error code |
-| API latency P50/P95/P99 | Thời gian phản hồi và thời gian tiếp nhận command |
-| Async operation completion time | Thời gian từ accepted đến terminal state |
-| Webhook delivery latency | Thời gian từ event occurrence đến receiver |
-| Webhook verification failure | Số signature/authentication failure |
-| Duplicate event rate | Tỷ lệ event bị gửi trùng |
-| Event consumer lag | Độ trễ consumer so với stream/broker |
-| DLQ depth and age | Số message và tuổi message chưa xử lý |
-| Polling request volume | Tải query lên provider |
-| Reconciliation drift count | Số resource/state không khớp desired state |
-| Reconciliation convergence time | Thời gian từ drift đến khi trạng thái hội tụ |
-| Missed-event recovery rate | Tỷ lệ thay đổi được phát hiện qua reconciliation |
-| Idempotency conflict rate | Tỷ lệ request trùng được nhận diện đúng |
-| Schema validation failure | Tỷ lệ payload không tương thích contract |
+| Stable idempotency key ở API/side effect | Không tạo duplicate |
+| Inbox dedup và conditional state transitions | Không xử lý lặp callback |
+| Provider token bucket | Giới hạn request/giây |
+| Concurrency pools theo tenant/provider | Chặn quá nhiều outstanding requests |
+| Bounded retry/deadline | Không retry vô hạn |
+| Exponential backoff + jitter | Tránh retry storm |
+| Circuit breaker | Giảm tải dependency đang lỗi |
+| Bounded reconciliation batch | Quét inventory theo quota |
+| DLQ/re-drive có điều kiện | Không replay sai quyền/version |
+| Queue age/capacity | Backpressure rõ với developer |
 
-Phân đoạn theo provider, adapter, operation type, environment và tenant. Một P95 tốt có thể che giấu một consumer group bị kẹt hoặc một tenant bị rate limit. Cần theo dõi queue age, DLQ và drift để biết integration có thực sự hoàn tất công việc.
+**Retry không được miễn quota vì đó là recovery.** Khi webhook storm hoặc broker backlog, ưu tiên task quan trọng nhưng vẫn tuân thủ rate limit, fairness và provider health.
 
-## Các lỗi thiết kế thường gặp
+### DLQ không phải nơi xóa lỗi nghiệp vụ
 
-- **Dùng API đồng bộ cho job dài:** giữ connection quá lâu và dễ timeout.
-- **Coi 202 Accepted là success cuối:** provider mới tiếp nhận request, resource có thể chưa sẵn sàng.
-- **Webhook không xác thực:** payload giả có thể kích hoạt thay đổi trạng thái hoặc mutation.
-- **Trả success trước khi persist event:** process crash có thể làm mất event vĩnh viễn.
-- **Không deduplicate:** producer retry tạo side effect hoặc notification trùng.
-- **Không xử lý sai thứ tự:** event cũ ghi đè trạng thái mới.
-- **Dùng event cho mọi thao tác:** tăng độ phức tạp broker và schema khi API đơn giản đã đủ.
-- **Không có reconciliation:** webhook bị mất khiến trạng thái IDP sai vô thời hạn.
-- **Polling quá dày:** vượt rate limit và làm tăng tải provider.
-- **Retry không idempotent:** timeout tạo resource hoặc pipeline run trùng.
-- **Exactly-once assumption:** tin broker bảo đảm side effect bên ngoài chỉ chạy một lần.
-- **Không có DLQ owner:** message lỗi bị bỏ quên.
-- **Không có schema evolution:** producer đổi payload làm consumer ngừng xử lý.
-- **Tin payload tenant/service ID:** webhook hoặc event bị dùng để truy cập chéo phạm vi.
-- **Không đo convergence:** UI có thể giữ trạng thái cũ dù API và event vẫn hoạt động.
+Event không tương thích schema hoặc thiếu mapping có thể đưa vào quarantine/DLQ với evidence. Re-drive sau khi sửa phải kiểm event version, current job state, owner, idempotency và policy. Không đưa toàn bộ DLQ vào broker bằng lệnh admin rồi coi như hoàn tất.
 
-## Lộ trình triển khai
+## 28. Bảo mật theo từng đường tích hợp
 
-1. **Inventory integration:** liệt kê producer, consumer, API, webhook, event, polling, owner và nguồn có thẩm quyền.
-2. **Phân loại tương tác:** query, command, notification, domain event hay reconciliation.
-3. **Đặt yêu cầu latency và consistency:** xác định thời gian phản hồi, độ trễ cập nhật và trạng thái terminal.
-4. **Chuẩn hóa contract:** API schema, webhook envelope, event schema, error code và version.
-5. **Xây operation model:** operation ID, idempotency key, correlation ID và trạng thái bất đồng bộ.
-6. **Bảo vệ endpoint và channel:** authentication, signature, ACL, tenant scope và secret handling.
-7. **Bổ sung durable delivery:** inbox/outbox, retry, deduplication và DLQ khi cần.
-8. **Xây reconciliation:** query nguồn có thẩm quyền, cursor, backoff và drift policy.
-9. **Pilot theo domain:** bắt đầu với repository provisioning hoặc CI pipeline integration.
-10. **Kiểm thử failure mode:** timeout sau mutation, webhook duplicate, event out-of-order, broker outage, rate limit và missed event.
-11. **Đo hiệu quả:** latency, completion, consumer lag, polling volume và convergence.
-12. **Mở rộng theo nhu cầu:** chỉ thêm event bus hoặc polling worker khi fan-out, replay hoặc drift detection mang lại lợi ích cụ thể.
+| Cơ chế | Nguy cơ | Kiểm soát |
+| --- | --- | --- |
+| API call | Credential lộ, SSRF, over-privileged client | Workload identity, TLS, endpoint allowlist, redaction |
+| Webhook | Giả mạo/replay, forged correlation, oversized payload | Signature/mTLS, schema, inbox, rate/size limit |
+| Event broker | Lộ dữ liệu giữa tenant, consumer có quyền quá rộng | Topic ACL, isolation, minimal event, encryption |
+| Reconciliation | Read access rộng, auto-delete nhầm, poll storm | Read-only verification, UID/owner/version, bounded batches |
+| Identity events | Group claim cũ thành quyền mới | Canonical principal, authoritative lookup/freshness |
+| Audit/projections | Sao chép PII/secret lâu dài | Data minimization, access, retention và redaction |
 
-## Checklist chọn cơ chế tích hợp
+Không gửi kubeconfig, cloud token hoặc database password trong event payload. Một sự kiện có chữ ký hợp lệ không tự được phép thay ownership hoặc xóa resource có dữ liệu.
 
-1. Tương tác là query, command, notification, event hay yêu cầu hội tụ trạng thái?
-2. Caller cần phản hồi ngay hay chỉ cần operation ID?
-3. Provider có API đồng bộ/bất đồng bộ và contract rõ không?
-4. Provider có webhook/event đáng tin cậy, retry và signature không?
-5. Có bao nhiêu consumer cần nhận cùng một sự kiện?
-6. Có cần replay hoặc lưu lịch sử sự kiện không?
-7. Nếu webhook/event bị mất, cách phát hiện và khôi phục là gì?
-8. Polling cadence có phù hợp latency mục tiêu và rate limit không?
-9. Có xác định system of record cho từng trạng thái không?
-10. Command có idempotency key và consumer có deduplication không?
-11. Có xử lý duplicate, out-of-order, late event và schema evolution không?
-12. Có timeout, backoff, jitter, circuit breaker và backpressure không?
-13. Có inbox/outbox hoặc durable queue khi cần đảm bảo giao nhận không?
-14. Có DLQ, owner và quy trình replay không?
-15. API/webhook/event có identity, authorization và tenant isolation phù hợp không?
-16. Payload có tránh secret và dữ liệu cá nhân không cần thiết không?
-17. Reconciliation có scope, audit và policy cho auto-remediation không?
-18. Có metric cho latency, lag, drift, duplicate, DLQ và convergence không?
+## 29. Observability: phân biệt tín hiệu đến, xử lý và hội tụ
 
-## Kết luận
+| Metric | Câu hỏi vận hành |
+| --- | --- |
+| `integration_api_requests_total{provider,operation,result}` | API nào timeout/429/503? |
+| `integration_api_latency_seconds{provider,operation}` | Provider call mất bao lâu? |
+| `webhook_received_total{source,type}` | Webhook có đến không? |
+| `webhook_auth_failures_total{source}` | Chữ ký/endpoint có vấn đề? |
+| `webhook_inbox_age_seconds{source}` | Đã nhận nhưng xử lý chậm? |
+| `webhook_duplicates_total{source}` | Provider retry nhiều? |
+| `outbox_publish_lag_seconds{event_type}` | Commit → publish chậm bao lâu? |
+| `broker_consumer_lag{group}` | Consumer theo kịp stream không? |
+| `event_stale_ignored_total{event_type}` | Callback cũ nhiều không? |
+| `reconcile_duration_seconds{resource_type}` | Đối soát có chậm? |
+| `reconcile_drift_total{reason}` | Bao nhiêu resource lệch desired? |
+| `reconcile_observation_age_seconds{type}` | Bằng chứng thực đã cũ? |
+| `unknown_side_effects_total{provider}` | Còn bao nhiêu lệnh ghi chưa rõ? |
+| `idp_time_to_verified_ready_seconds{template}` | Developer nhận kết quả dùng được khi nào? |
 
-Chọn gọi API, webhook, sự kiện hoặc đối soát định kỳ theo bản chất của tương tác. API phù hợp để query hoặc khởi tạo command; webhook báo thay đổi từ producer; event bus phân phối sự kiện cho nhiều consumer; polling và reconciliation phát hiện thay đổi bị bỏ lỡ, kiểm tra actual state và sửa drift. Một IDP có thể kết hợp cả bốn: API nhận request, webhook cập nhật nhanh, event bus điều phối consumer và reconciler xác minh kết quả cuối cùng.
+Metric labels nên có cardinality thấp; không đưa operation ID, user ID hay resource UID vào labels. Log/trace có phân quyền có thể chứa correlation ID, event ID, provider request ID, desired revision và resourceRef, nhưng không chứa secret.
 
-Độ tin cậy đến từ contract rõ, system of record, xác thực nguồn gửi, idempotency, deduplication, retry có backoff, xử lý sai thứ tự, durable delivery và reconciliation. Khi chọn cơ chế dựa trên yêu cầu latency, fan-out, replay, consistency và khả năng vận hành, IDP có thể tích hợp các hệ thống khác nhau mà vẫn giữ trạng thái service và operation nhất quán, có thể truy vết và phục hồi.
+### Ba độ trễ nên đo độc lập
+
+1. **Delivery latency:** provider phát event → inbox commit.
+2. **Processing latency:** inbox commit → job/projection transition.
+3. **Convergence latency:** intent commit → tài nguyên đạt completion contract.
+
+Webhook nhanh không làm database được cấp nhanh hơn. Provider nhanh nhưng consumer lag lớn vẫn khiến portal chậm cập nhật. Tách số đo mới biết đúng nút thắt.
+
+## 30. Runbook: pipeline green nhưng portal vẫn hiển thị RUNNING
+
+1. Lấy operation ID, expected revision và completion contract. `BuildSucceeded` không chứng minh Deploy Ready.
+2. Đọc durable job/step store: bước đang `WAITING_EXTERNAL, VERIFYING, RETRY_WAIT` hay `SUBMITTED`?
+3. Kiểm webhook ingress: event đến chưa, chữ ký hợp lệ, inbox đã commit?
+4. Kiểm outbox/broker: event `StepReady` publish chưa, consumer lag/DLQ có tăng?
+5. Đọc authoritative state: CI run, Git desired revision, Kubernetes observed generation/Pod image, cloud resource status.
+6. So owner/resource UID/version: callback có thuộc attempt hoặc generation cũ?
+7. Kích hoạt **read-only reconcile** có kiểm soát, không replay Create/Deploy mù.
+8. Kiểm policy/quota/rate: worker có bị chặn đúng quyền hoặc provider đang 429/503?
+9. Sửa đúng lớp: ingress, consumer schema, adapter, desired config hoặc runtime issue.
+10. Lưu evidence mới và cập nhật portal với lý do chờ/next action; không xóa lịch sử để “làm đẹp” status.
+
+Không dùng “xóa mọi resource rồi tạo lại” làm bước điều tra đầu tiên. Với production/database cần retention, backup, approval và owner validation.
+
+## 31. Ma trận kiểm thử và fault injection
+
+| Kịch bản | Kết quả phải đạt |
+| --- | --- |
+| Client POST CreateService bị timeout sau DB commit | Idempotency key trả operation cũ |
+| Provider 202 nhưng resource chưa Ready | Status `SUBMITTED/VERIFYING`, không success sớm |
+| Worker chết sau CreateDB trước lưu resource ID | Observe theo key/request ID, không create trùng |
+| Webhook đến, ingress chết trước inbox commit | Không ACK giả; retry/resync khôi phục |
+| Inbox commit nhưng ingress chết trước ACK | Duplicate được dedup |
+| Webhook chữ ký sai | Reject/quarantine, không side effect |
+| Webhook đúng chữ ký nhưng tenant/resource sai | Không áp vào job tenant khác |
+| Callback `Succeeded` đến trước `Running` | Terminal state không chuyển lùi |
+| Callback thuộc generation cũ | Không hoàn tất revision hiện hành |
+| ServiceRegistered event phát trùng | Consumer idempotent, không tạo projection sai |
+| Outbox relay chết sau publish trước mark sent | Redelivery không nhân side effect |
+| Producer commit state rồi chết trước publish | Outbox relay phục hồi event |
+| Broker retention hết trước khi consumer hồi phục | Resync/backfill từ authority |
+| Schema event mới không tương thích consumer | Contract tests/migration chặn rollout |
+| Git webhook owner khác catalog authority | Drift/proposal; không overwrite owner |
+| CI báo build success nhưng artifact không tồn tại | API verify và không phát BuildVerified sai |
+| Git desired B, Kubernetes vẫn image A | Job chưa Ready, reconcile theo B |
+| Kubernetes watch ngắt/compacted | Relist/resync, không bỏ lỡ state |
+| Provider GET trả 404 ngay sau create | Không coi là chắc chắn chưa tạo |
+| Provider 429 khi polling | Rate limit, jitter, Retry-After và retry budget |
+| 10.000 verification tasks cùng đến hạn sau outage | Bounded batch, fairness và quotas |
+| Resource cùng tên có UID mới | Không nhận nhầm resource của job cũ |
+| Preview expired nhưng DB có retention | Policy chặn auto-delete |
+| Owner/approval bị thu hồi khi job chờ webhook | Recheck trước mutation |
+| Tenant A đoán operation ID tenant B | Không lộ/ghi trạng thái cross-tenant |
+| Re-drive DLQ sau workflow upgrade | Kiểm schema/version/owner/idempotency |
+
+**Tiêu chí PASS** phải kiểm tài nguyên và quyền thực, không chỉ HTTP 200 của ingress hoặc broker ack. Test crash ở ranh giới commit/publish/ACK, provider timeout, event lặp và sai thứ tự.
+
+## 32. Bài tập tình huống
+
+### Bài tập 1 — Cloud API không có webhook
+
+Cloud provider có `CreateDatabase` và `GetDatabase`; database cần 5–12 phút để Ready. Chọn kiến trúc nào?
+
+**Gợi ý:** API submit + durable job/verification state + bounded polling và API observation + event nội bộ khi Ready đã xác minh. Không giữ HTTP request nhiều phút, không dựng webhook giả.
+
+### Bài tập 2 — Webhook CI bị mất
+
+CI gửi `BuildCompleted` nhưng IDP ingress down quá thời hạn retry; portal mãi `WAITING_BUILD`.
+
+**Gợi ý:** periodic reconciliation hoặc scan CI run status theo run ID; webhook giúp nhanh, không phải nguồn duy nhất cho kết quả.
+
+### Bài tập 3 — Broker giao trùng
+
+Relay publish `ServiceRegistered` hai lần sau crash; consumer gửi hai email chào mừng.
+
+**Gợi ý:** event ID ổn định, inbox idempotency và side-effect idempotency key riêng cho notification. Outbox không tự bảo đảm exactly-once ở email provider.
+
+### Bài tập 4 — Git webhook sửa owner
+
+Catalog governance quyết định `orders-api` thuộc team B, nhưng Git webhook có `owner=team A` và consumer cập nhật catalog.
+
+**Gợi ý:** sai nguồn authority. Webhook có thể báo drift/proposal, không overwrite `ownerTeamId` khi catalog là source chính.
+
+### Bài tập 5 — Event sai thứ tự
+
+Pipeline phát `run-71:RUNNING` rồi `run-71:SUCCEEDED`, broker giao `SUCCEEDED` trước.
+
+**Gợi ý:** dùng event sequence/version nếu có; nếu không, đọc run hiện hành, chỉ cập nhật state machine hợp lệ, không last-arrival-wins.
+
+### Bài tập 6 — Deployment Ready nhưng URL lỗi
+
+Kubernetes báo 3 replicas Ready, Ingress vẫn 502. Golden path hứa URL sử dụng được.
+
+**Gợi ý:** completion contract chưa đạt; ngoài Deployment cần Service/Ingress/TLS hoặc health probe phù hợp. Watch chỉ là tín hiệu, verified readiness là mục tiêu.
+
+### Bài tập 7 — Dùng webhook cho mọi trạng thái
+
+Đội platform muốn mọi Git/CI/cloud/Kubernetes webhook tự cập nhật `job=SUCCEEDED`.
+
+**Gợi ý:** rủi ro sai authority, callback trùng/muộn, mất event, chưa Ready, owner mismatch, thiếu recheck policy. Cần normalize, inbox, workflow transitions, authoritative read và reconcile.
+
+### Bài tập 8 — Polling gây quá tải
+
+Sau outage có 8.000 database jobs cùng đến hạn poll; provider trả 429.
+
+**Gợi ý:** batch, per-account rate/concurrency, backoff/jitter, deadline, fair scheduling và circuit breaker; không đổ toàn bộ backlog một lúc.
+
+### Bài tập 9 — Xóa trả 202 nhưng resource chưa biến mất
+
+Cleanup namespace được Kubernetes nhận nhưng còn finalizer.
+
+**Gợi ý:** API submit chuyển sang `DELETING`, verifier quan sát UID/finalizers đến completion policy rồi mới `REMOVED`; 202 không chứng minh resource đã xóa.
+
+## 33. Checklist chọn cơ chế tích hợp cho IDP
+
+1. **Phân loại đúng:** command, query, notification, domain event hay convergence.
+2. **Xác định authority:** nơi quyết định identity, owner, desired revision và observed resource.
+3. **Chọn cơ chế chính:** API cho command/query; webhook cho nguồn ngoài; broker cho fan-out; reconciliation cho sự thật cuối.
+4. **Kết hợp khi cần:** API submit → webhook/event wake → authoritative read → verified completion.
+5. **Có completion contract:** `ACCEPTED, APPLIED, READY, REMOVED` mang nghĩa khác nhau.
+6. **Durable execution:** job/step/effect, outbox, inbox, nextVerifyAt và deadline sống qua restart.
+7. **Identity vững:** operation key, provider request ID, tenant/service/env, resource UID, desired generation.
+8. **Chống trùng/sai thứ tự:** idempotency, inbox dedup, revision/CAS và state machine.
+9. **Webhook security:** verify sender, replay protection, schema, source scope và correlation.
+10. **Event governance:** schema/version, producer authority, retention, tenant ACL và consumer tests.
+11. **Không coi callback là Ready tuyệt đối:** quan sát resource thật và ghi evidence.
+12. **Giới hạn polling/resync:** provider rate, concurrency, backoff/jitter, circuit breaker, batch.
+13. **Recheck policy/approval:** trước side effect có quyền cao, không tin cache cũ.
+14. **Tách worker roles:** ingress, consumer, verifier và mutating reconciler quyền tối thiểu.
+15. **Tôn trọng eventual consistency:** `NOT_FOUND_PENDING` khác `CONFIRMED_NOT_APPLIED`.
+16. **Bảo vệ secret:** không đưa credential trong message hoặc raw log.
+17. **Giám sát theo chuỗi:** delivery lag, processing lag, observation age, time-to-verified-ready.
+18. **Runbook và DLQ:** re-drive có kiểm schema, owner, version và idempotency.
+19. **Fault tests định kỳ:** timeout, webhook mất, duplicate/out-of-order, broker downtime, restart, stale generation.
+20. **UX minh bạch:** developer thấy tài nguyên đã tạo, lý do chờ, last observed và hành động tiếp theo.
+
+## Ghi nhớ
+
+**API, webhook, event và đối soát định kỳ là bốn công cụ bổ trợ, không phải bốn nhãn công nghệ để chọn theo sở thích.** API phù hợp với command/query có hợp đồng trực tiếp; webhook giúp nhận tín hiệu từ hệ thống ngoài nhanh; event giúp nhiều consumer xử lý sự thật đã commit mà không ghép chặt; reconciliation đọc nguồn thật, phát hiện drift và khôi phục khi tín hiệu bị mất.
+
+Với Internal Developer Platform, một mẫu đáng tin là **nhận ý định và commit job → gọi adapter/provider bằng stable idempotency key → dùng webhook/event đánh thức → quan sát nguồn có thẩm quyền → chỉ công bố hoàn tất khi completion contract đạt**, cùng periodic resync để sửa sai lệch. Khi chọn đúng vai trò, self-service có thể **nhanh mà không báo thành công sai, linh hoạt mà không mất quyền kiểm soát và vận hành được cả khi hệ thống bên dưới gián đoạn**.

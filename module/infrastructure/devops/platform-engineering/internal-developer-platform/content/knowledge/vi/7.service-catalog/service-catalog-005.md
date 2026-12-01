@@ -1,561 +1,666 @@
 # Tìm kiếm, phân loại và lọc dịch vụ theo ngữ cảnh sử dụng
 
-Service catalog là nơi developer khám phá các dịch vụ, thành phần, template và năng lực đã được tổ chức ghi nhận. Catalog chỉ hữu ích khi người dùng tìm được đúng thông tin cho công việc đang làm. Một danh sách dài các service với tên kỹ thuật, nhãn tùy ý và bộ lọc khó hiểu có thể chứa đầy đủ dữ liệu nhưng vẫn không giúp developer trả lời những câu hỏi thực tế: “Tôi nên dùng dịch vụ nào để phát sự kiện?”, “Ai sở hữu API này?”, “Thành phần nào đã được hỗ trợ cho production?” hoặc “Có template nào phù hợp với workload Java của team tôi?”.
+## Mục tiêu học tập
 
-Vì vậy, tìm kiếm và phân loại trong Internal Developer Platform (IDP) cần bắt đầu từ ngữ cảnh sử dụng. Developer có thể tìm theo tên, capability, công việc, loại workload, owner, môi trường, mức độ hỗ trợ hoặc quan hệ phụ thuộc. Hệ thống cần kết hợp metadata có cấu trúc, taxonomy ổn định, tìm kiếm văn bản, bộ lọc và cách xếp hạng phù hợp. Mục tiêu là giúp người dùng tìm thấy lựa chọn có thể sử dụng, hiểu vì sao lựa chọn đó phù hợp và biết bước tiếp theo để sử dụng nó.
+Sau bài học, bạn có thể:
 
-Bài viết trình bày cách tổ chức metadata, thiết kế taxonomy và facets, xây dựng luồng tìm kiếm, áp dụng ngữ cảnh vào ranking, xử lý trường hợp không có kết quả, bảo vệ dữ liệu và đo chất lượng discovery trong service catalog.
+1. Phân biệt **tìm kiếm (search)**, **khám phá theo danh mục (browse)**, **phân loại (classification)** và **lọc (filtering)** trong software catalog.
+2. Thiết kế bộ metadata và taxonomy để developer tìm đúng dịch vụ theo **nhiệm vụ, nhóm sở hữu, miền nghiệp vụ, vòng đời, loại thành phần** và điều kiện vận hành.
+3. Chọn chiến lược tìm kiếm, xếp hạng, tự động gợi ý và facets phù hợp với các ngữ cảnh onboarding, phát triển, xử lý sự cố, thay đổi API và triển khai.
+4. Mô tả kiến trúc đồng bộ dữ liệu, chỉ mục, kiểm soát truy cập và cách xử lý thông tin lỗi thời trong Internal Developer Platform (IDP).
+5. Đo mức thành công của tác vụ tìm kiếm, phát hiện nguyên nhân của kết quả sai hoặc trống và thiết kế vòng cải thiện liên tục.
 
-## Bắt đầu từ nhiệm vụ của developer
+## 1. Vấn đề: biết mình muốn làm gì nhưng không biết tên dịch vụ
 
-Người dùng hiếm khi nghĩ về catalog theo cấu trúc dữ liệu nội bộ. Họ thường bắt đầu từ một nhiệm vụ hoặc một câu hỏi. Ví dụ:
+Một lập trình viên mới nhận yêu cầu “thêm kiểm tra khuyến mãi trước khi xác nhận đơn hàng”. Họ biết các khái niệm **đặt hàng**, **khuyến mãi** và **giỏ hàng**, nhưng không biết hệ thống dùng các tên kỹ thuật `checkout-api`, `pricing-worker`, `cart-service` hay một tên khác.
 
-- “Tôi cần một message broker để xử lý sự kiện bất đồng bộ.”
-- “Dịch vụ nào đang sở hữu endpoint `/v1/payments`?”
-- “Có database nào được phê duyệt cho dữ liệu production không?”
-- “Tôi muốn tạo một worker Python có logging và deployment chuẩn.”
-- “Những service nào thuộc team `payments` và đang chạy ở production?”
-- “Dịch vụ nào cung cấp identity hoặc secrets cho ứng dụng?”
-- “Một service đang phụ thuộc vào những hệ thống nào?”
+Trong cùng tổ chức, một kỹ sư SRE lại hỏi: “Những service **production** do team Checkout sở hữu, có runbook và liên quan tới thanh toán là những service nào?”. Một người phát triển API muốn tìm “API nào cung cấp dữ liệu đơn hàng?”. Còn platform engineer cần “các service Kubernetes chưa có owner hợp lệ để lập kế hoạch tiếp nhận”.
 
-Các câu hỏi này thể hiện nhiều kiểu ý định khác nhau. Có câu tìm một thực thể đã biết; có câu khám phá theo capability; có câu lọc theo thuộc tính; có câu truy tìm quan hệ hoặc người chịu trách nhiệm. Một ô tìm kiếm chỉ khớp chuỗi tên service sẽ không giải quyết đủ các trường hợp đó.
+Nếu catalog chỉ hỗ trợ tìm chính xác tên repository, cả bốn người có thể mất nhiều thời gian. Họ cần một **khả năng tra cứu dựa trên ngữ cảnh công việc**, cho phép phối hợp từ khóa nghiệp vụ, loại thực thể, thuộc tính và mối quan hệ giữa các hệ thống.
 
-### Nhận diện ý định tìm kiếm
+Trong mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, mục tiêu là thiết kế **Internal Developer Platform như một sản phẩm nội bộ**: developer có thể tự tạo dịch vụ, cấp tài nguyên, triển khai qua lộ trình chuẩn (**golden path**), sử dụng service catalog, template, self-service API, guardrail và các năng lực vận hành. Trải nghiệm tìm kiếm là cửa vào quan trọng: phải tìm được service hoặc hành động đúng thì developer mới có thể tự phục vụ một cách hiệu quả.
 
-Có thể nhóm các nhiệm vụ discovery như sau:
+**Nguyên tắc cốt lõi:** thành công không nằm ở chỗ ô tìm kiếm trả nhiều kết quả; thành công là người dùng **nhận diện đúng thực thể, hiểu nó có phù hợp với nhiệm vụ hay không và biết bước tiếp theo cần làm**.
 
-| Ý định | Ví dụ câu hỏi | Kết quả cần ưu tiên |
-| --- | --- | --- |
-| Tìm thực thể đã biết | “ledger-api”, “Kafka cluster dev” | Kết quả khớp tên, alias, ID hoặc endpoint |
-| Tìm theo capability | “event streaming”, “feature flag”, “secret management” | Service hoặc platform capability cung cấp chức năng đó |
-| Tìm theo loại workload | “HTTP service”, “scheduled job”, “data pipeline” | Template và service phù hợp với dạng workload |
-| Tìm theo owner | “service của team payments” | Các thực thể do team đó sở hữu |
-| Tìm theo trạng thái hỗ trợ | “database được hỗ trợ production” | Resource có lifecycle, support tier và environment phù hợp |
-| Tìm theo quan hệ | “service gọi customer-profile” | Dependency, consumer, provider và resource liên quan |
-| Tìm theo hướng dẫn | “cách rotate secret” | Tài liệu, runbook hoặc workflow liên quan |
+## 2. Bốn hoạt động bổ sung cho nhau
 
-Ý định có thể được suy ra từ truy vấn, bộ lọc được chọn, trang hiện tại hoặc ngữ cảnh repository. Tuy nhiên, suy luận chỉ nên hỗ trợ xếp hạng và gợi ý. Các điều kiện quan trọng như quyền truy cập, environment được phép hoặc trạng thái hỗ trợ phải được thể hiện rõ và kiểm tra bằng dữ liệu chuẩn.
+| Hoạt động | Người dùng bắt đầu từ đâu? | Sản phẩm cần làm gì? | Ví dụ |
+|---|---|---|---|
+| **Search** | Từ khóa hoặc câu hỏi chưa chính xác | Tìm và xếp hạng thực thể phù hợp | Nhập “đặt hàng” để tìm checkout-api |
+| **Browse** | Một hệ phân cấp hoặc nhóm quen thuộc | Dẫn người dùng qua domain, system hoặc team | Domain Commerce → System Checkout |
+| **Classification** | Quy ước metadata do tổ chức định nghĩa | Gắn mỗi thực thể vào các nhóm có nghĩa, ổn định | type=service, lifecycle=production |
+| **Filtering** | Một tập kết quả hoặc toàn danh mục | Thu hẹp theo điều kiện có cấu trúc | owner=checkout-team và lifecycle=production |
 
-## Mô hình dữ liệu cho discovery
+**Phân loại** tạo nền tảng để **lọc** đáng tin. **Search** tìm các ứng viên theo mức liên quan; **filter** loại bỏ ứng viên không thỏa điều kiện. **Browse** hữu ích khi người dùng chưa biết từ khóa nên tìm.
 
-Chất lượng tìm kiếm phụ thuộc trực tiếp vào chất lượng metadata. Trước khi thiết kế ranking, cần xác định catalog lưu những loại thực thể nào, mỗi loại có thuộc tính gì, thuộc tính nào là chuẩn và quan hệ giữa chúng ra sao.
+Chẳng hạn, hai truy vấn sau không nhất thiết giống nhau:
 
-### Phân biệt thực thể, thuộc tính và quan hệ
+- “checkout” là tìm kiếm tự do, có thể tìm ở `name`, `description`, `tags`, `system`, bí danh hoặc tên API liên quan.
+- `owner=checkout-team AND lifecycle=production` là ràng buộc có cấu trúc, kết quả phải đáp ứng **cả hai điều kiện** và không thể được đưa vào chỉ vì tên gần giống.
 
-Một catalog có thể chứa nhiều loại thực thể:
+### 2.1. Software catalog và service catalog của nền tảng
 
-| Loại thực thể | Ví dụ | Mục đích discovery |
-| --- | --- | --- |
-| Service | `ledger-api`, `customer-profile` | Tìm dịch vụ đang được phát triển hoặc vận hành |
-| API | `Payments API`, `Customer API` | Tìm hợp đồng giao tiếp và endpoint |
-| Component | `payment-worker`, `fraud-detector` | Tìm thành phần trong một hệ thống |
-| Resource | Database, queue, bucket, namespace | Tìm tài nguyên hạ tầng và chủ sở hữu |
-| Template | `http-service`, `batch-worker` | Tìm điểm bắt đầu để tạo workload |
-| Capability | Event streaming, secrets, observability | Tìm năng lực nền tảng theo nhu cầu |
-| Team | `payments-platform`, `identity` | Tìm owner và nhóm hỗ trợ |
-| Documentation | Runbook, onboarding guide, architecture decision | Tìm hướng dẫn liên quan |
+Trong một IDP, “catalog” có thể chỉ hai thứ:
 
-Thuộc tính mô tả một thực thể, ví dụ tên, mô tả, owner, lifecycle, runtime, criticality hoặc môi trường. Quan hệ mô tả cách các thực thể liên kết, ví dụ service gọi API, service sử dụng database, component thuộc system hoặc team sở hữu service. Không nên biến quan hệ thành chuỗi tag vì catalog sẽ khó truy vấn tác động và khó duy trì tính nhất quán.
+- **Software catalog:** danh sách các thành phần đang được phát triển hoặc vận hành như Component, API, Resource, System và Group.
+- **Danh mục khả năng self-service:** các template và quy trình nền tảng cung cấp, ví dụ “Tạo REST API”, “Yêu cầu PostgreSQL”, “Cấp môi trường thử nghiệm”.
 
-### Chọn metadata có giá trị cho tìm kiếm
+Người dùng tìm “PostgreSQL” có thể muốn **tìm resource đang tồn tại** hoặc **tạo database mới**. Giao diện cần cho biết kết quả thuộc nhóm nào; nếu có tìm kiếm hợp nhất, phải phân biệt “thực thể” với “hành động tạo mới” bằng tiêu đề, mô tả và quyền phù hợp.
 
-Metadata nên trả lời câu hỏi người dùng thực sự đặt ra. Một service record có thể gồm:
+## 3. Ngữ cảnh sử dụng quyết định cách tìm kiếm
 
-| Nhóm metadata | Trường gợi ý | Ví dụ |
-| --- | --- | --- |
-| Nhận diện | `name`, `display_name`, `description`, `aliases`, `entity_type` | `ledger-api`, “Ledger API”, “ghi sổ giao dịch” |
-| Phân loại | `domain`, `capability`, `system`, `tags` được kiểm soát | `payments`, `ledger`, `transaction-processing` |
-| Ownership | `owner_team`, `support_channel`, `on_call` hoặc tham chiếu tới lịch trực | `payments-platform` |
-| Công nghệ | `runtime`, `language`, `framework`, `protocol`, `data_store` | `java`, `spring`, `http`, `postgresql` |
-| Vận hành | `lifecycle`, `criticality`, `support_tier`, `environment` | `production`, `tier-1` |
-| Tuân thủ | `data_classification`, `policy_profile`, `certification` | `internal`, `production-approved` |
-| Khám phá | `search_keywords`, `documentation_url`, `repository_url` | Từ đồng nghĩa, hướng dẫn, mã nguồn |
-| Thời gian | `created_at`, `updated_at`, `last_verified_at` | Thời điểm metadata được xác nhận gần nhất |
+Trước khi chọn công nghệ search, hãy mô tả các **nhiệm vụ người dùng**. Những nhiệm vụ khác nhau cần mặc định, bộ lọc và cách hiển thị khác nhau.
 
-Không phải mọi trường đều cần xuất hiện trong kết quả tìm kiếm. Một số trường phục vụ lọc; một số chỉ dùng để xếp hạng; một số chỉ hiển thị trong trang chi tiết; một số có thể nhạy cảm và không được đưa vào index công khai.
+| Ngữ cảnh | Câu hỏi thật | Tiêu chí tìm/lọc quan trọng | Hành động sau khi tìm |
+|---|---|---|---|
+| **Developer mới** | “Service xử lý đơn hàng là gì?” | Tên, mô tả, alias, domain, system, ngôn ngữ nghiệp vụ | Mở overview, docs, repo, owner |
+| **Sửa lỗi/feature** | “Phần nào xử lý giá và API liên quan?” | Component, API, tag chức năng, `providesApi`, `consumesApi` | Đọc hợp đồng, xem dependency, sửa mã |
+| **SRE/incident** | “Service production của Checkout đang lỗi nằm ở đâu?” | owner, lifecycle, system, môi trường, on-call | Mở dashboard, logs, runbook |
+| **Migration** | “Ai còn tiêu thụ API v1?” | API, consumer relation, version, owner | Lập kế hoạch tương thích và liên hệ nhóm |
+| **Platform engineering** | “Service nào chưa có runbook/owner?” | loại, maturity/quality, metadata còn thiếu, phạm vi tổ chức | Sửa metadata, nhắc owner, cải thiện golden path |
+| **Tạo dịch vụ** | “Mẫu worker nào phù hợp với Kafka?” | template, công nghệ, khả năng cấp tài nguyên, mức hỗ trợ | Chạy workflow self-service có policy |
 
-Ví dụ record minh họa:
+**Ngữ cảnh không nhất thiết phải được hệ thống đoán tự động.** Người dùng có thể chủ động chọn một chế độ “Sự cố”, “Tìm API”, “Tìm template” hoặc mở catalog từ trang một system cụ thể. Ngữ cảnh có thể đến từ đường dẫn hoặc bộ lọc được chọn; mọi suy đoán dựa trên vai trò hoặc lịch sử cần minh bạch và cho phép đổi.
 
-```yaml
-apiVersion: catalog.platform.example/v1
-kind: Service
+### 3.1. Mục tiêu của một trang kết quả
+
+Mỗi kết quả nên giúp người dùng quyết định có đáng mở hay không. Một dòng kết quả hữu ích có thể gồm:
+
+- **Tên và loại:** `checkout-api · Component / service`.
+- **Mô tả ngắn:** “Xác nhận giỏ hàng và tạo đơn”.
+- **Owner và system:** `checkout-team · commerce`.
+- **Lifecycle:** `production` (giai đoạn quản lý, không phải trạng thái sức khỏe runtime).
+- **Mối liên quan đến truy vấn:** ví dụ trùng tag `checkout` hoặc khớp mô tả “đặt hàng”.
+- **Đường đi tiếp:** trang chi tiết, tài liệu, repository hoặc hành động có quyền truy cập.
+
+Một trang chỉ hiện `component:default/checkout-api` mà không có mô tả, owner hay ngữ cảnh buộc người dùng mở nhiều trang để nhận diện đúng dịch vụ.
+
+## 4. Taxonomy: mô hình phân loại có kiểm soát
+
+**Taxonomy** là tập quy ước phân loại và các giá trị được chấp nhận. Nó hỗ trợ lọc, thống kê, điều hướng và chính sách. Không nên để mỗi team tự đặt vô hạn cách viết như `prod`, `production`, `live`, `prd` rồi coi đó là bốn lifecycle khác nhau.
+
+### 4.1. Những chiều phân loại thường cần
+
+| Chiều phân loại | Ví dụ | Mục đích |
+|---|---|---|
+| **Entity kind** | Component, API, Resource, System, Group | Xác định đang tìm loại thực thể nào |
+| **Component type** | service, website, library, worker | Phân biệt trách nhiệm của thành phần |
+| **Lifecycle** | experimental, production, deprecated | Hiểu giai đoạn hỗ trợ/quản lý |
+| **Domain / System** | sales / commerce | Điều hướng theo kiến trúc và nghiệp vụ |
+| **Owner group** | checkout-team | Lọc theo trách nhiệm hỗ trợ |
+| **Functional tags** | checkout, payments, reporting | Tìm theo tính năng/chủ đề |
+| **Technology** | java, go, nodejs, kafka | Hữu ích khi tìm ví dụ kỹ thuật hoặc nâng cấp stack |
+| **Criticality / tier** | tier-1, tier-2 | Hỗ trợ vận hành và chính sách theo mức quan trọng |
+| **Compliance / data class** | internal, confidential | Dùng cho quản trị nếu quyền hiển thị cho phép |
+| **Metadata quality** | owner-verified, missing-runbook | Theo dõi độ sẵn sàng của catalog |
+| **Environment presence** | dev, staging, production | Tra cứu nơi có deployment, dựa trên nguồn runtime |
+
+**Không có nghĩa mọi chiều trên đều là trường chuẩn Backstage.** Ví dụ, `kind`, `metadata.tags`, `spec.type`, `spec.lifecycle`, `spec.owner`, `spec.system` của Component có cách biểu diễn quen thuộc; nhưng criticality, môi trường triển khai, dữ liệu compliance hoặc chất lượng metadata thường cần schema mở rộng hay integration riêng.
+
+### 4.2. Phân loại theo thực thể, tránh trộn lẫn các lớp
+
+`Component` có thể có lifecycle `production` ngay cả khi workload production đang **Degraded**. Một service thuộc system commerce không có nghĩa nó **chạy trong cùng cluster** với tất cả component khác. `Group` là owner của service không phải nhất thiết là team trực cảnh báo 24/7.
+
+Khi thiết kế facet, cần đặt tên đúng ý:
+
+- **Lifecycle: production** — component đang ở giai đoạn sản xuất.
+- **Has deployment in: production** — integration đã thấy một deployment sản xuất.
+- **Runtime health: Degraded** — số đo có timestamp từ công cụ quan sát.
+
+Trộn ba thuộc tính thành một bộ lọc “Production OK” sẽ gây hiểu nhầm, nhất là khi ingestion chậm hoặc dữ liệu thiếu.
+
+### 4.3. Các giá trị chuẩn, alias và tag tự do
+
+Một taxonomy thường cần cả hai:
+
+1. **Controlled vocabulary:** những trường dùng để lọc chính xác hoặc áp policy, chẳng hạn lifecycle, type, domain, owner, tier. Có cơ chế chọn từ danh sách hợp lệ.
+2. **Free-form tags có quản trị:** từ khóa chức năng như `checkout`, `promotions`, `order-fulfillment`. Cho phép mở rộng nhưng có quy tắc chuẩn hóa tên và phát hiện tag trùng nghĩa.
+
+Ví dụ “payments”, “payment” và “thanh-toán” có thể được ánh xạ về một nhóm từ khóa tìm kiếm, trong khi giá trị chuẩn trong metadata là `payments`. Cần phân biệt **alias phục vụ search** với việc tự động đổi tên canonical tag. Thay đổi taxonomy ảnh hưởng tới filter, dashboard, query bookmark và policy; nên có quy trình migration.
+
+### 4.4. Hierarchy và graph không phải một
+
+**Domain → System → Component** có thể dùng để browse theo cấu trúc, nhưng thực tế một component vẫn có quan hệ phụ thuộc xuyên system hoặc nhiều API consumer ngoài domain. Breadcrumb thể hiện vị trí tổ chức logic; dependency graph thể hiện các quan hệ có ngữ nghĩa khác.
+
+Không nên dùng “cùng Domain” như bằng chứng chắc chắn rằng hai service phụ thuộc nhau.
+
+## 5. Thiết kế metadata để tìm được dịch vụ
+
+Khả năng tìm kiếm phụ thuộc vào **chất lượng dữ liệu đầu vào**. Một search engine tốt không thể suy ra mục đích một service nếu metadata chỉ có tên viết tắt khó hiểu.
+
+| Trường | Dùng trong tìm kiếm | Quy tắc đề xuất |
+|---|---|---|
+| Canonical ID | Exact lookup, resolve liên kết | Duy nhất theo kind/namespace/name |
+| Display title | Hiển thị dễ đọc | Ngắn, rõ, không chứa thông tin bí mật |
+| Description | Tra cứu bằng ngôn ngữ tự nhiên | Mô tả “làm gì” và ranh giới trách nhiệm |
+| Aliases / synonyms | Từ khóa lịch sử, tiếng Việt/Anh, tên cũ | Có mapping được duy trì và kiểm tra |
+| Tags | Chức năng, công nghệ, mục đích | Chuẩn hóa dạng từ và tránh tag mơ hồ |
+| Kind/type | Facet phân loại | Dùng giá trị thống nhất |
+| Owner | Facet, contact và filter | Resolve được tới group có thật |
+| System/domain | Browse và filter | Không tự suy ra chỉ từ repo path |
+| Lifecycle | Lọc theo vòng đời | Từ vựng chuẩn và owner cập nhật |
+| APIs/dependencies | Tìm theo quan hệ | Có ref resolve được và provenance |
+| Docs/repo links | Bước tiếp sau tìm kiếm | Link hợp lệ, phân quyền thích hợp |
+| Source and updatedAt | Đánh giá độ mới, chẩn đoán | Phân biệt metadata khai báo và runtime |
+
+Không cần đưa mọi field vào chỉ mục full-text. Ví dụ địa chỉ endpoint nội bộ, account ID hoặc đường dẫn chứa dữ liệu nhạy cảm có thể cần giới hạn quyền hoặc chỉ lập chỉ mục riêng cho người được phép.
+
+### 5.1. Viết mô tả tốt giúp tìm bằng nghiệp vụ
+
+**Mô tả yếu:** “Service xử lý checkout”.
+
+**Mô tả hữu ích:** “Tiếp nhận giỏ hàng, xác thực điều kiện đặt hàng và tạo đơn; cung cấp Checkout API cho web và mobile. Không xử lý hoàn tiền.”
+
+Mô tả thứ hai hỗ trợ các truy vấn “giỏ hàng”, “đặt hàng”, “checkout API” và giúp người dùng loại bỏ kết quả khi muốn tìm chức năng hoàn tiền.
+
+### 5.2. Tên khác nhau, cùng một ý nghĩa
+
+Trong tổ chức đa ngôn ngữ, tên doanh nghiệp và tên kỹ thuật không luôn trùng nhau:
+
+| Người dùng nhập | Từ/định danh liên quan có thể mở rộng |
+|---|---|
+| đặt hàng | order, checkout, order-create |
+| giá, khuyến mãi | pricing, promotion, discount |
+| thanh toán | payment, billing, charge |
+| báo cáo | reporting, analytics |
+| giỏ hàng | cart, shopping-cart |
+
+Các ánh xạ này là **ví dụ**, không phải từ điển đúng cho mọi doanh nghiệp. Chẳng hạn “billing” đôi khi là xuất hóa đơn chứ không phải thanh toán. Synonym expansion nên được quản trị theo ngữ cảnh và quan sát truy vấn thực tế để tránh kéo nhiều kết quả sai.
+
+### 5.3. Ví dụ catalog descriptor
+
+Ví dụ minh họa một `Component` theo mô hình Backstage; đường dẫn và tên group là giả định:
+
+~~~yaml
+# catalog-info.yaml
+apiVersion: backstage.io/v1alpha1
+kind: Component
 metadata:
-  name: ledger-api
-  displayName: Ledger API
-  description: API ghi nhận và truy vấn bút toán thanh toán
-  aliases:
-    - ledger service
-    - transaction ledger
-  domain: payments
-  capabilities:
-    - transaction-processing
-    - ledger-query
-  ownerTeam: payments-platform
-  lifecycle: active
-  criticality: high
-  supportTier: tier-1
+  name: checkout-api
+  title: Checkout API
+  description: >
+    Tiếp nhận giỏ hàng, xác thực yêu cầu đặt hàng và tạo đơn.
+    Cung cấp API checkout cho các giao diện khách hàng.
+  tags:
+    - checkout
+    - order
+    - commerce
+  annotations:
+    github.com/project-slug: example-org/checkout-api
+  links:
+    - url: https://example.org/docs/checkout-api
+      title: Tài liệu checkout-api
+    - url: https://example.org/runbooks/checkout-api
+      title: Runbook vận hành
 spec:
-  runtime: java
-  framework: spring-boot
-  protocols:
-    - http
-  environments:
-    - development
-    - staging
-    - production
-  documentation:
-    - title: API reference
-      url: https://docs.example.invalid/ledger-api
-  repository: https://git.example.invalid/payments/ledger-api
-```
+  type: service
+  lifecycle: production
+  owner: group:default/checkout-team
+  system: commerce
+  providesApis:
+    - checkout-public-api
+  dependsOn:
+    - component:default/pricing-api
+    - resource:default/orders-db
+~~~
 
-Đây là cấu trúc minh họa. Tên trường, schema và URL thực tế cần theo hợp đồng catalog của tổ chức. Các giá trị phân loại như `domain`, `lifecycle`, `criticality` và `supportTier` nên được kiểm tra bằng schema hoặc registry để tránh mỗi team tự đặt một cách.
+Ở đây, thông tin có thể dùng để lập chỉ mục tên, title, description, tags, type, lifecycle, owner, system và quan hệ API/dependency. Các thực thể `Group`, `System`, `API`, `Resource` được tham chiếu cần tồn tại hoặc được provider phát hiện thì liên kết mới đầy đủ.
 
-### Metadata phải có owner và nguồn chuẩn
+**Lưu ý:** đoạn YAML không định nghĩa alias tiếng Việt hoặc một field `environments` chuẩn. Nếu muốn tìm “đặt hàng” từ “checkout”, có thể cấu hình synonyms ở tầng search hoặc bổ sung metadata được quản trị theo schema tùy chỉnh. Môi trường triển khai cần tới từ CI/CD, GitOps hoặc inventory; không suy ra chỉ từ `spec.lifecycle`.
 
-Metadata không tự duy trì. Một trường như `ownerTeam` có thể lấy từ cấu hình repository hoặc hệ thống quản lý team; `runtime` có thể lấy từ manifest; `lifecycle` và `criticality` có thể cần owner xác nhận; `last_verified_at` do quy trình đồng bộ cập nhật.
+## 6. Truy vấn: từ khóa, trường chính xác và quan hệ
 
-Với mỗi trường quan trọng, hãy xác định:
+Tùy sản phẩm, có thể dùng nhiều hình thức truy vấn kết hợp:
 
-- nguồn dữ liệu có thẩm quyền;
-- nhóm hoặc service chịu trách nhiệm;
-- quy tắc cập nhật và đồng bộ;
-- cách xác thực giá trị;
-- thời hạn được coi là còn mới;
-- hành vi khi thiếu, sai hoặc quá hạn.
+| Kiểu truy vấn | Phù hợp khi | Ví dụ |
+|---|---|---|
+| **Exact ID / prefix** | Người dùng biết định danh hoặc một phần tên | `checkout-api`, `component:default/checkout-api` |
+| **Full-text** | Biết khái niệm nhưng không biết tên | “tạo đơn hàng” |
+| **Fuzzy / typo tolerance** | Gõ sai chính tả hoặc thiếu ký tự | `checkuot` → `checkout` |
+| **Synonym expansion** | Tên nghiệp vụ khác tên kỹ thuật | “đặt hàng” → “checkout” |
+| **Structured filters** | Biết điều kiện bắt buộc | `owner=checkout-team AND lifecycle=production` |
+| **Graph-based query** | Muốn tìm provider, consumer hoặc dependency | “Service nào cung cấp checkout-public-api?” |
+| **Browse taxonomy** | Chưa biết từ khóa hoặc muốn xem nhóm | Domain Sales → System Commerce |
 
-Không nên cho phép nhiều nguồn cùng ghi một trường mà không có quy tắc ưu tiên. Ví dụ, owner team được khai báo trong repository có thể không còn đúng sau khi tái cơ cấu. Catalog cần có quy trình xác minh và xử lý xung đột, không chỉ chọn giá trị cập nhật gần nhất.
+Các cách tìm kiếm trên có mức hỗ trợ khác nhau tùy search engine, mô hình entity và plugin. Không nên hứa rằng tìm bằng mọi câu hỏi ngôn ngữ tự nhiên sẽ tự hoạt động chỉ vì catalog đã lưu metadata.
 
-## Taxonomy: phân loại bằng ngôn ngữ chung
+### 6.1. Chuẩn hóa truy vấn
 
-Taxonomy là hệ thống phân loại có cấu trúc, giúp các nhóm mô tả service và capability theo cùng một cách. Nó khác với một tập tag tự do. Tag có thể hữu ích cho nhãn linh hoạt, nhưng nếu mọi team tự tạo từ đồng nghĩa như `messaging`, `message-bus`, `event-queue` và `streaming-platform` thì người dùng không biết nên lọc theo giá trị nào.
+Với tiếng Việt, có thể cân nhắc:
 
-Một taxonomy hợp lý cần:
+- Chuẩn hóa Unicode và chữ hoa/chữ thường theo quy ước của bộ máy tìm kiếm.
+- Hỗ trợ truy vấn có dấu và không dấu, ví dụ “thanh toán” và “thanh toan”.
+- Ánh xạ thuật ngữ tiếng Việt/Anh, bí danh và tên service cũ.
+- Tách từ phù hợp ngôn ngữ; các thuật ngữ kỹ thuật có dấu gạch ngang hoặc ký tự đặc biệt cần xử lý riêng.
+- Giữ **exact match** cho canonical ID, tên API và định danh được sao chép từ code.
 
-- phản ánh cách developer tìm và phân biệt năng lực;
-- có định nghĩa rõ cho từng category và giá trị;
-- tránh trộn lẫn các chiều phân loại khác nhau;
-- cho phép mở rộng mà không phá vỡ giá trị hiện có;
-- có owner quản trị, quy trình đề xuất và loại bỏ giá trị;
-- hỗ trợ alias hoặc synonym khi nhiều thuật ngữ có cùng ý nghĩa.
+Không phải cứ bật fuzzy matching tối đa là tốt. Với các tên gần nhau như `billing-api` và `build-api`, việc sửa lỗi gõ quá rộng có thể trả về hệ thống hoàn toàn khác. Nên ưu tiên khớp chính xác rồi mới mở rộng khi cần.
 
-### Phân loại theo nhiều chiều
+### 6.2. Xếp hạng theo mức liên quan
 
-Không nên cố gắng tạo một cây thư mục duy nhất cho mọi loại thông tin. Một service có thể đồng thời thuộc domain `payments`, cung cấp capability `transaction-processing`, chạy runtime `java`, có lifecycle `production` và support tier `tier-1`. Đây là các chiều độc lập và nên được biểu diễn thành thuộc tính hoặc facets riêng.
+Một chiến lược minh họa:
 
-Ví dụ taxonomy:
+1. Ưu tiên **canonical ID** hoặc tên entity trùng khớp chính xác.
+2. Tiếp theo là `title`, alias đã quản trị, tên API liên quan và tên system.
+3. Sau đó là mô tả và tag chức năng.
+4. Khi cần, điều chỉnh theo ngữ cảnh đã chọn như owner, system hoặc loại entity.
+5. Có thể dùng độ tin cậy metadata làm tín hiệu phụ, nhưng không giấu kết quả cần thiết chỉ vì trường chất lượng chưa đủ.
 
-| Chiều phân loại | Giá trị minh họa | Câu hỏi được hỗ trợ |
-| --- | --- | --- |
-| Domain | `payments`, `identity`, `commerce`, `data` | Service phục vụ miền nghiệp vụ nào? |
-| Capability | `event-streaming`, `secret-management`, `feature-flags` | Service cung cấp khả năng gì? |
-| Entity type | `service`, `api`, `database`, `template`, `documentation` | Tôi đang tìm loại thực thể nào? |
-| Workload type | `http-api`, `worker`, `batch`, `frontend`, `data-pipeline` | Tôi đang xây loại workload nào? |
-| Runtime | `java`, `nodejs`, `python`, `go` | Nền tảng hỗ trợ công nghệ nào? |
-| Lifecycle | `experimental`, `active`, `deprecated`, `retired` | Có nên bắt đầu dùng hoặc tiếp tục dùng không? |
-| Support tier | `community`, `standard`, `tier-1` | Mức hỗ trợ và cam kết ra sao? |
-| Environment | `development`, `staging`, `production` | Năng lực có sẵn ở môi trường nào? |
+Một hàm xếp hạng khái niệm có thể viết:
 
-Các chiều cần có ý nghĩa rõ. `lifecycle=production` mô tả trạng thái vòng đời của service; `environment=production` mô tả nơi một instance đang chạy hoặc nơi service được hỗ trợ. Hai khái niệm này không thể thay thế nhau. Một service có thể ở lifecycle `active` nhưng chỉ triển khai trong development; một service production có thể đang trong giai đoạn `deprecated` và cần kế hoạch chuyển đổi.
+~~~text
+relevance(query, entity, context)
+  = text_match_score(query, name/title/description/tags)
+  + alias_match_bonus(query, verified_aliases)
+  + exact_id_bonus(query, canonical_ref)
+  + context_fit_bonus(context, kind/system/relations)
+  - stale_or_unverified_penalty(entity)
+~~~
 
-### Quản lý synonym và thuật ngữ
+Đây là **mô hình tư duy**, không phải công thức chuẩn của Backstage hoặc cấu hình có thể dùng trực tiếp. Trọng số, thuật toán BM25/vector và giới hạn áp dụng cần thử nghiệm bằng tập câu hỏi thực của người dùng.
 
-Developer có thể tìm bằng từ viết tắt, tên cũ, tên thương mại hoặc ngôn ngữ nghiệp vụ. Catalog nên hỗ trợ synonym có kiểm soát:
+**Không dùng độ phổ biến làm tín hiệu duy nhất.** Nếu luôn đẩy service nhiều lượt xem lên đầu, các service nhỏ nhưng đúng chức năng có thể không bao giờ được khám phá. Kết quả nên có phần mô tả lý do liên quan để người dùng tự đánh giá.
 
-| Thuật ngữ chuẩn | Synonym hoặc cách gọi khác | Lưu ý |
-| --- | --- | --- |
-| `event-streaming` | event bus, streaming, event platform | Có thể cần phân biệt queue với stream nếu semantics khác nhau |
-| `secret-management` | secrets, credential vault, key store | Không đưa tên secret thật vào index |
-| `http-api` | REST API, web API | Không coi mọi HTTP endpoint đều là RESTful |
-| `scheduled-job` | cron job, batch schedule | Phân biệt lịch chạy với workload batch tổng quát |
-| `service-owner` | owner team, responsible team | Dùng một trường chuẩn cho dữ liệu owner |
+## 7. Faceted filtering: thiết kế bộ lọc giúp thu hẹp đúng
 
-Synonym nên được quản lý theo ngữ cảnh và loại thực thể. Từ “queue” có thể chỉ message queue hoặc hàng đợi công việc; việc mở rộng truy vấn cần tránh trả kết quả sai chủ đề. Nếu một synonym quá rộng, có thể dùng để gợi ý chứ không tự động thay thế truy vấn.
+**Facet** là một chiều phân loại có thể chọn để lọc, thường kèm số lượng kết quả theo từng giá trị. Ví dụ:
 
-## Thiết kế facets và bộ lọc theo ngữ cảnh
+~~~text
+Tìm kiếm: "checkout"
 
-Facet là một chiều dữ liệu có thể dùng để thu hẹp tập kết quả. Bộ lọc tốt giúp developer biến một truy vấn rộng thành danh sách lựa chọn phù hợp mà không cần biết chính xác tên service.
+Loại thực thể
+  Component (12)    API (4)       Resource (2)
 
-### Chọn bộ lọc theo quyết định của người dùng
+Owner
+  checkout-team (9) commerce-team (5) platform-team (2)
 
-Các bộ lọc phổ biến trong service catalog:
+Lifecycle
+  Production (13)   Experimental (3)   Deprecated (2)
 
-| Facet | Ví dụ giá trị | Khi nào hữu ích |
-| --- | --- | --- |
-| Loại thực thể | Service, API, Database, Template, Documentation | Khi kết quả có nhiều loại khác nhau |
-| Capability | Event streaming, authentication, secrets, observability | Khi bắt đầu từ nhu cầu chức năng |
-| Domain hoặc system | Payments, Identity, Commerce | Khi biết miền nghiệp vụ |
-| Owner team | Payments Platform, Identity Team | Khi tìm người chịu trách nhiệm hoặc tài sản của team |
-| Runtime hoặc framework | Java, Go, Python, Node.js, Spring | Khi có ràng buộc công nghệ |
-| Workload type | API, Worker, Batch, Frontend, Data pipeline | Khi chọn template hoặc mô hình triển khai |
-| Lifecycle | Experimental, Active, Deprecated, Retired | Khi đánh giá khả năng tiếp tục sử dụng |
-| Support tier | Tier 1, Standard, Community | Khi cần biết mức hỗ trợ |
-| Environment | Development, Staging, Production | Khi cần xác định nơi có thể triển khai |
-| Criticality | Low, Medium, High, Critical | Khi lựa chọn theo mức độ quan trọng |
+System
+  Commerce (15)     Retail Platform (3)
+~~~
 
-Không nên hiển thị tất cả facets cùng lúc. Hãy ưu tiên những chiều thường giúp ra quyết định, đặt bộ lọc nâng cao ở vị trí dễ mở và giữ lại các bộ lọc đã chọn để người dùng hiểu vì sao kết quả thay đổi.
+Con số chỉ để minh họa. Khi người dùng chọn `kind=Component`, `owner=checkout-team` và `lifecycle=production`, tập kết quả phải đáp ứng **tất cả các chiều đang ràng buộc**.
 
-### Phân biệt filter bắt buộc và tín hiệu xếp hạng
+### 7.1. Kết hợp nhiều giá trị
 
-Một số điều kiện cần được áp dụng như filter cứng. Ví dụ, người dùng chỉ được xem service mà họ có quyền đọc; template đã retired không nên được đề xuất để tạo mới; một thao tác production phải tuân thủ policy production. Các điều kiện khác phù hợp hơn với ranking, chẳng hạn service được team sử dụng thường xuyên hoặc template được cập nhật gần đây.
+Một quy tắc dễ hiểu:
 
-| Loại điều kiện | Cách áp dụng | Ví dụ |
-| --- | --- | --- |
-| Access control | Filter trước khi trả kết quả | Chỉ hiển thị resource mà principal được phép xem metadata |
-| Policy constraint | Filter hoặc chặn action theo policy | Template không được phép dùng cho production |
-| User-selected facet | Filter chính xác theo lựa chọn | `runtime=java` |
-| Context signal | Tăng hoặc giảm điểm phù hợp | Team hiện tại thuộc domain `payments` |
-| Popularity/freshness | Ranking phụ, có giới hạn | Service được cập nhật gần đây hoặc được dùng nhiều |
+- **OR trong cùng facet** nếu chọn nhiều giá trị, ví dụ owner là `checkout-team` **hoặc** `commerce-team`.
+- **AND giữa các facet**, ví dụ owner thuộc hai team nói trên **và** lifecycle là `production` **và** kind là `Component`.
+- **Text query** được áp dụng cùng với các filter; những kết quả không thỏa filter không được xếp hạng để quay trở lại.
 
-Không dùng ranking để thay thế điều kiện bắt buộc. Nếu người dùng lọc `lifecycle=active`, kết quả retired không được xuất hiện chỉ vì nó phổ biến. Nếu người dùng không có quyền xem một service, không nên trả metadata nhạy cảm của service đó rồi chỉ ẩn liên kết chi tiết.
+Ví dụ:
 
-### Bộ lọc phải giải thích được
+~~~text
+query = "đặt hàng"
+kind IN ["Component", "API"]
+owner IN ["checkout-team", "commerce-team"]
+lifecycle IN ["production"]
 
-Một facet tốt có nhãn dễ hiểu, giá trị có định nghĩa, số lượng kết quả và hành vi rõ khi kết hợp với facet khác. Ví dụ, khi chọn `runtime=java` và `environment=production`, người dùng cần hiểu kết quả là những service Java có triển khai hoặc được hỗ trợ ở production theo semantics đã công bố.
+predicate = text_matches("đặt hàng")
+        AND kind IN ("Component", "API")
+        AND owner IN ("checkout-team", "commerce-team")
+        AND lifecycle = "production"
+~~~
 
-Các thực hành hữu ích:
+Không phải API entity nào cũng cùng tập field với Component. Nếu một facet như `lifecycle` không áp dụng cho vài loại entity, giao diện phải nói rõ quy tắc: ẩn/disable tùy loại hay lọc bỏ thực thể thiếu trường. Tránh diễn giải thiếu giá trị thành một giá trị hợp lệ như “production”.
 
-- Hiển thị số lượng kết quả cho từng giá trị khi chi phí tính toán cho phép.
-- Cho phép xóa từng filter hoặc xóa toàn bộ filter.
-- Giữ filter trong URL để có thể chia sẻ hoặc quay lại trạng thái trước.
-- Không thay đổi giá trị facet âm thầm sau khi metadata được cập nhật.
-- Phân biệt “không có dữ liệu” với “không có quyền xem dữ liệu”.
-- Với facet có nhiều giá trị, hỗ trợ tìm trong danh sách thay vì buộc cuộn dài.
-- Dùng nhãn và mô tả giải thích các giá trị khó hiểu như lifecycle hoặc support tier.
+### 7.2. Lựa chọn facets theo nhiệm vụ
 
-## Kiến trúc luồng tìm kiếm
+- **Tìm thành phần để sửa code:** owner, system, kind/type, technology, repository.
+- **Tìm API:** provider, consumer, lifecycle, API type, contract version, system.
+- **Xử lý sự cố:** owner/on-call, system, production deployment, health status có timestamp, runbook availability.
+- **Cải thiện chất lượng catalog:** missing owner, broken docs link, stale metadata, unverified relation.
+- **Tìm template tự phục vụ:** loại workload, runtime, support tier, khả năng cấp tài nguyên, yêu cầu phê duyệt.
 
-Một luồng tìm kiếm thường gồm các bước chuẩn hóa truy vấn, xác định phạm vi, truy xuất ứng viên, áp dụng quyền và filter, xếp hạng, sau đó trả kết quả cùng metadata giải thích.
+Không nên đưa mọi facet lên một màn hình. Giao diện có thể hiển thị vài facet phổ biến trước, cho mở rộng “Bộ lọc nâng cao”, và lưu những tổ hợp được dùng thường xuyên.
 
-```mermaid
-flowchart TD
-    Q[Truy vấn và filter từ developer] --> N[Chuẩn hóa từ khóa và synonym]
-    N --> C[Phân tích intent và context]
-    C --> R[Truy xuất ứng viên: text và metadata]
-    R --> A[Áp dụng quyền truy cập và policy]
-    A --> F[Áp dụng filter đã chọn]
-    F --> S[Xếp hạng theo mức phù hợp]
-    S --> H[Hiển thị kết quả và facets]
-    H --> E[Click, chọn, sửa truy vấn hoặc không có kết quả]
-    E --> M[Telemetry và cải thiện catalog]
-```
+### 7.3. Số lượng kết quả (facet counts)
 
-### Chuẩn hóa truy vấn
+Facet counts cần phản ánh **tập dữ liệu mà người dùng được quyền nhìn thấy và bộ lọc đang có hiệu lực**. Ví dụ, đang lọc `kind=Component` thì số `owner=checkout-team` không nên đếm cả những Resource bị loại.
 
-Chuẩn hóa có thể gồm chuyển chữ hoa/thường, xử lý dấu câu, khoảng trắng, tokenization, alias và synonym. Với tiếng Việt, cần cân nhắc dấu, cách viết không dấu, từ ghép và thuật ngữ kỹ thuật tiếng Anh. Một developer có thể tìm `quan ly secret`, `secret management` hoặc `vault`; hệ thống nên có cách ánh xạ phù hợp nhưng không được mở rộng truy vấn tới những chủ đề không liên quan.
+Với multi-select facet, thường cần **định nghĩa rõ cách tính counts** theo bộ lọc hiện tại: có tính cả lựa chọn khác cùng facet không, có đang loại giá trị đang chọn khỏi điều kiện đếm không. Các cách tính khác nhau đều có thể hợp lý; UI nên nhất quán và có test hành vi.
 
-Không nên loại bỏ toàn bộ ký tự đặc biệt. Tên service, package, API path và resource ID có thể chứa dấu gạch nối, dấu chấm hoặc dấu gạch dưới. Search cần nhận diện khi truy vấn có vẻ là định danh chính xác để ưu tiên exact match.
+**Yêu cầu bảo mật:** không được dùng tổng counts không phân quyền để suy ra có bao nhiêu service bí mật. Search, facet aggregation, autocomplete và các gợi ý liên quan đều cần cùng mức kiểm soát truy cập.
 
-### Truy xuất ứng viên
+## 8. Kiến trúc tìm kiếm trong IDP
 
-Có thể kết hợp nhiều chiến lược:
+Một thiết kế phổ biến:
 
-- **Exact match:** khớp chính xác tên, alias, resource ID hoặc endpoint.
-- **Prefix match:** tìm theo phần đầu tên hoặc từ khóa.
-- **Full-text search:** tìm trong display name, description, documentation và capability.
-- **Structured search:** tìm theo owner, domain, runtime, lifecycle hoặc các thuộc tính chuẩn.
-- **Relationship search:** tìm theo dependency, consumer, provider hoặc thành phần thuộc một system.
-- **Semantic retrieval:** tìm theo ý nghĩa khi câu truy vấn diễn đạt nhu cầu thay vì dùng đúng thuật ngữ metadata.
+~~~mermaid
+flowchart LR
+    G["Git / Catalog descriptors"] --> I["Ingestion"]
+    A["API registry / Docs / Group directory"] --> I
+    R["CI/CD / Cloud / Kubernetes / GitOps"] --> I
+    I --> N["Normalize identity, metadata & relations"]
+    N --> V["Validation / Reconciliation / Provenance"]
+    V --> C["Catalog data & entity graph"]
+    C --> X["Search indexing & facets"]
+    X --> Q["Query API / Authorization"]
+    Q --> UI["Developer Portal"]
+    UI --> S["Docs / Repo / Dashboard / Self-service workflow"]
+    UI -.->|Báo metadata sai hoặc kết quả thiếu| V
+~~~
 
-Exact match thường nên có trọng số cao khi người dùng nhập một định danh cụ thể. Semantic retrieval hữu ích cho câu hỏi như “nơi lưu credential cho workload”, nhưng cần kết hợp filter và kiểm tra để tránh trả về nội dung gần nghĩa nhưng không đáp ứng yêu cầu kỹ thuật.
+Đây là sơ đồ logic. Trong triển khai thật, một số plugin có thể lấy dữ liệu trực tiếp từ nguồn khi render trang, hoặc index được tạo từ các processor khác nhau.
 
-### Xếp hạng theo mức phù hợp
+### 8.1. Tách nhiệm vụ của các lớp
 
-Ranking quyết định thứ tự kết quả khi có nhiều ứng viên. Một mô hình ban đầu có thể tính điểm từ:
+**Ingestion:** thu thập dữ liệu từ catalog descriptor, SCM, provider và các hệ thống vận hành. Có lịch đồng bộ, retry, error log và khả năng xử lý dữ liệu thiếu.
 
-- độ khớp tên và alias;
-- độ khớp capability và mô tả;
-- loại thực thể phù hợp với intent;
-- mức phù hợp với domain hoặc project hiện tại;
-- lifecycle và support tier;
-- độ mới và chất lượng metadata;
-- mức độ phổ biến hoặc sử dụng gần đây.
+**Normalization:** chuẩn hóa canonical ID, tên nhóm, từ khóa, alias, kind, taxonomy và relation. Đây là nơi xử lý mâu thuẫn `checkout-svc` với `checkout-api` nếu chứng cứ đủ tin cậy.
 
-Ví dụ công thức minh họa:
+**Validation:** kiểm tra schema, owner tồn tại, lifecycle hợp lệ, reference có thể giải quyết, URL quan trọng và nguồn metadata. Cần phân biệt lỗi chặn với cảnh báo để không làm developer mắc kẹt.
 
-```text
-score(result, query, context)
-  = 5.0 * exact_name_match
-  + 3.0 * alias_match
-  + 2.5 * capability_match
-  + 1.5 * description_match
-  + 1.0 * context_domain_match
-  + 0.5 * metadata_freshness
-```
+**Catalog graph:** lưu thực thể và quan hệ logic, phục vụ trang chi tiết, truy vấn owner, API consumer, dependency và khám phá theo system.
 
-Các trọng số chỉ là điểm bắt đầu để thử nghiệm. Chúng cần được điều chỉnh dựa trên truy vấn thực tế và đánh giá của người dùng. Lifecycle hoặc policy constraint thường nên là filter hoặc guardrail, không chỉ là điểm cộng/trừ nhỏ. Không để popularity đẩy một service phổ biến nhưng đã deprecated lên trên lựa chọn được hỗ trợ.
+**Search index:** lưu các trường phục vụ full-text và faceted search. Có thể dùng search engine hoặc plugin phù hợp quy mô; bản chỉ mục là **bản dẫn xuất**, cần cơ chế cập nhật khi dữ liệu gốc thay đổi.
 
-Ranking phải có khả năng giải thích. Một kết quả có thể hiển thị “Khớp capability event streaming”, “Thuộc domain payments” hoặc “Được hỗ trợ cho production”. Giải thích giúp developer đánh giá kết quả và giúp nhóm platform tìm lỗi trong ranking.
+**Query API + authorization:** nhận query và filter, áp quyền truy cập, xếp hạng, phân trang và trả kết quả cùng metadata cần thiết.
 
-## Sử dụng ngữ cảnh mà không làm mất quyền kiểm soát
+**UI:** trình bày kết quả dễ đánh giá, cho phép chuyển sang hành động như mở repo, runbook, pipeline hoặc template mà người dùng có quyền.
 
-Ngữ cảnh giúp catalog giảm số thao tác lọc. Một portal có thể biết developer đang ở project nào, repository thuộc team nào hoặc đang xem một service cụ thể. Từ đó, nó có thể gợi ý template phù hợp hoặc ưu tiên service cùng domain.
+### 8.2. Eventual consistency và trạng thái chỉ mục
 
-Các nguồn context có thể gồm:
+Khi developer tạo service từ template, workflow có thể commit `catalog-info.yaml`, nhưng catalog ingestion và search index chưa cập nhật ngay. Do đó:
 
-- project hoặc team đang hoạt động;
-- repository hiện tại và metadata đã xác minh;
-- loại workload mà developer đang tạo;
-- environment mục tiêu;
-- role và quyền được cấp;
-- trang hoặc resource đang được xem;
-- các filter mà người dùng đã chọn trong phiên hiện tại.
+- Không nên hiện “Đã sẵn sàng để tìm kiếm” ngay khi repository vừa được tạo.
+- Workflow có thể hiển thị `CREATED`, `REGISTERING`, `INDEXING`, `READY` hoặc `FAILED` theo quy trình riêng.
+- Cho phép mở entity URL trực tiếp và theo dõi trạng thái ingestion.
+- Log phải phân biệt **file metadata chưa hợp lệ**, **entity chưa được ingest**, **đã ingest nhưng chưa index**, **quyền truy cập bị từ chối** và **truy vấn không khớp**.
 
-Context cần được áp dụng theo nguyên tắc:
+Các trạng thái trên là **ví dụ trạng thái workflow của IDP**, không phải enum chuẩn do mọi nền tảng cung cấp. Tính nhất quán cuối cùng phải được giải thích cho developer để họ không nghĩ service đã bị mất.
 
-1. **Minh bạch:** cho biết khi kết quả được ưu tiên theo project hoặc team hiện tại.
-2. **Có thể điều chỉnh:** người dùng có thể đổi project, environment hoặc bỏ context không còn phù hợp.
-3. **Có thể tắt:** tìm kiếm tổng quát vẫn phải khả dụng khi người dùng muốn khám phá ngoài team của mình.
-4. **Được xác minh:** project, team và quyền lấy từ danh tính hoặc metadata đáng tin cậy, không chỉ từ chuỗi người dùng nhập.
-5. **Tối thiểu hóa dữ liệu:** chỉ dùng context cần thiết, tránh thu thập lịch sử hoạt động cá nhân không phục vụ discovery.
+### 8.3. Chỉ mục đa nguồn và dữ liệu thay đổi nhanh
 
-Ngữ cảnh không nên biến thành bộ lọc ẩn. Nếu portal tự giới hạn kết quả vào team hiện tại mà không thông báo, developer có thể tưởng rằng các service dùng chung không tồn tại. Hãy hiển thị chip như “Trong project payments” và cho phép chuyển sang “Tất cả catalog” khi quyền cho phép.
+Các trường như tên, mô tả và owner có thể thay đổi ít hơn health/sync status của deployment. Không nhất thiết index đầy đủ health mỗi vài giây nếu yêu cầu chỉ là tìm service theo chức năng. Có thể:
 
-### Ví dụ: tìm năng lực xử lý sự kiện
+1. Dùng catalog index cho danh tính, ownership và thông tin tương đối ổn định.
+2. Truy vấn deployment/observability integration khi cần hiển thị trạng thái hiện hành.
+3. Nếu hỗ trợ lọc theo health, thiết kế cơ chế đồng bộ, timestamp và trạng thái `unknown` khi nguồn quá cũ.
 
-Developer đang làm việc trong project `payments` và cần một nền tảng event streaming cho môi trường development. Họ nhập “event streaming”, chọn `Environment = development` và `Support tier = Standard or Tier 1`.
+Điểm quan trọng là **một kết quả tìm kiếm không được tự biến metadata lịch sử thành tuyên bố về sức khỏe production hiện tại**.
 
-Hệ thống có thể thực hiện:
+## 9. Hợp đồng truy vấn và kết quả: ví dụ API giả định
 
-1. Mở rộng truy vấn bằng synonym đã duyệt như `event bus` và `streaming platform`.
-2. Tìm capability `event-streaming` trong metadata và mô tả.
-3. Chỉ giữ các kết quả mà developer có quyền xem.
-4. Lọc theo environment và support tier đã chọn.
-5. Ưu tiên service có tài liệu onboarding, owner rõ và phù hợp với domain `payments`.
-6. Hiển thị lý do xếp hạng, trạng thái hỗ trợ, owner và liên kết tạo resource.
+Giả sử platform team xây một endpoint tìm kiếm hợp nhất. API dưới đây là **minh họa do tổ chức tự thiết kế**, không phải endpoint được đảm bảo có sẵn trong Backstage:
 
-Ví dụ kết quả:
+~~~http
+POST /platform/v1/catalog/search
+Authorization: Bearer <access-token>
+Content-Type: application/json
 
-| Kết quả | Capability | Environment | Support | Vì sao phù hợp |
-| --- | --- | --- | --- | --- |
-| Event Hub | Event streaming | Development, Staging, Production | Tier 1 | Có tài liệu onboarding và được hỗ trợ cho project hiện tại |
-| Message Queue | Message queue | Development, Staging | Standard | Phù hợp cho xử lý hàng đợi; không thay thế stream nếu cần replay dài hạn |
-| Stream Sandbox Template | Tạo môi trường thử nghiệm streaming | Development | Standard | Phù hợp để thử nghiệm, không phải lựa chọn production |
-
-Người dùng có thể xem chi tiết để hiểu retention, throughput, delivery semantics, quota, chi phí và owner trước khi chọn. Search result không nên chỉ hiện tên và một nút “Use”; nó cần đủ thông tin để phân biệt những lựa chọn có semantics khác nhau.
-
-## Thiết kế trang kết quả và trang chi tiết
-
-Kết quả tìm kiếm cần giúp người dùng quyết định nhanh nhưng vẫn đủ thông tin để tránh chọn nhầm. Một result card có thể gồm:
-
-- tên và loại thực thể;
-- mô tả ngắn về capability;
-- owner team;
-- lifecycle và support tier;
-- environment hoặc runtime được hỗ trợ;
-- dấu hiệu metadata đã được xác minh gần đây;
-- lý do kết quả khớp truy vấn;
-- hành động tiếp theo như xem chi tiết, mở tài liệu hoặc bắt đầu workflow.
-
-Không nên đưa quá nhiều metadata vào card. Các thuộc tính nâng cao như dependency graph, policy profile, criticality hoặc lịch sử thay đổi có thể nằm trong trang chi tiết. Tuy nhiên, thông tin có ảnh hưởng tới quyết định sử dụng — ví dụ trạng thái deprecated hoặc chỉ hỗ trợ development — cần xuất hiện đủ sớm để tránh lựa chọn sai.
-
-Trang chi tiết nên trả lời:
-
-1. Đây là service, resource hay template gì?
-2. Nó cung cấp capability nào và không phù hợp với trường hợp nào?
-3. Ai sở hữu và ai hỗ trợ?
-4. Có thể sử dụng ở môi trường và với loại workload nào?
-5. Có policy, quota, chi phí hoặc giới hạn nào?
-6. Nó phụ thuộc vào hoặc được sử dụng bởi những thành phần nào?
-7. Tài liệu, runbook, repository và workflow liên quan ở đâu?
-8. Metadata được cập nhật hoặc xác minh lần cuối khi nào?
-
-## Xử lý không có kết quả và truy vấn mơ hồ
-
-Không có kết quả là một trạng thái sản phẩm quan trọng. Nếu chỉ hiển thị “No results found”, người dùng không biết cần sửa từ khóa, đổi filter hay đề xuất năng lực mới.
-
-Một empty state hữu ích nên:
-
-- giữ lại truy vấn và các filter đã chọn;
-- chỉ ra filter nào đang làm tập kết quả rỗng;
-- gợi ý bỏ một filter hoặc thử synonym gần nghĩa;
-- hiển thị các truy vấn phổ biến liên quan nếu có căn cứ;
-- cung cấp đường dẫn tới taxonomy hoặc yêu cầu bổ sung catalog;
-- cho phép báo metadata sai hoặc thiếu owner;
-- không đề xuất kết quả người dùng không có quyền xem.
-
-Ví dụ, khi truy vấn `python worker` không có kết quả vì filter `environment=production` đang bật, có thể gợi ý “Có 4 template Python worker cho development; bỏ filter production để xem”. Nếu không có template nào, có thể hướng dẫn tạo request cho platform team kèm loại workload, runtime và mục đích sử dụng.
-
-Truy vấn mơ hồ cũng cần xử lý cẩn trọng. “Queue” có thể chỉ message queue hoặc hàng đợi xử lý công việc. Hệ thống có thể hiển thị nhóm kết quả theo capability hoặc hỏi người dùng chọn ngữ cảnh thay vì âm thầm quyết định.
-
-## API và cách biểu diễn filter
-
-Một API search nên cho phép truy vấn văn bản, filter có cấu trúc, sort, pagination và context rõ ràng. Ví dụ:
-
-```http
-GET /v1/catalog/search?q=event%20streaming
-  &entityType=service
-  &capability=event-streaming
-  &environment=development
-  &supportTier=tier-1
-  &sort=relevance
-```
-
-Một response có thể chứa:
-
-```json
 {
-  "query": "event streaming",
-  "appliedFilters": {
-    "entityType": ["service"],
-    "capability": ["event-streaming"],
-    "environment": ["development"],
-    "supportTier": ["tier-1"]
+  "query": "đặt hàng",
+  "filters": {
+    "kinds": ["Component", "API"],
+    "owners": ["group:default/checkout-team"],
+    "lifecycles": ["production"]
   },
-  "total": 1,
+  "sort": "relevance",
+  "pageSize": 20,
+  "cursor": null
+}
+~~~
+
+Phản hồi minh họa:
+
+~~~json
+{
   "items": [
     {
-      "id": "service:event-hub",
-      "name": "event-hub",
-      "displayName": "Event Hub",
-      "entityType": "service",
-      "ownerTeam": "platform-messaging",
-      "lifecycle": "active",
-      "supportTier": "tier-1",
-      "matchedOn": ["capability", "description"]
+      "ref": "component:default/checkout-api",
+      "title": "Checkout API",
+      "kind": "Component",
+      "description": "Tiếp nhận giỏ hàng và tạo đơn đặt hàng",
+      "ownerRef": "group:default/checkout-team",
+      "systemRef": "system:default/commerce",
+      "lifecycle": "production",
+      "matchedFields": ["description", "tags"],
+      "catalogUrl": "/catalog/default/component/checkout-api"
     }
   ],
   "facets": {
-    "environment": [
-      {"value": "development", "count": 1},
-      {"value": "staging", "count": 1}
-    ]
-  }
+    "kinds": [{"value": "Component", "count": 1}],
+    "owners": [{"value": "group:default/checkout-team", "count": 1}]
+  },
+  "nextCursor": null
 }
-```
+~~~
 
-API thực tế cần định nghĩa pagination, sort ổn định, giới hạn truy vấn, cách mã hóa giá trị filter và semantics của `total`/facet count. Nếu có quyền khác nhau giữa các user, count và facet cũng phải được tính trên tập kết quả mà principal được phép xem để tránh rò rỉ sự tồn tại của resource.
+**Nguyên tắc hợp đồng:**
 
-Không nên cho client truyền một biểu thức query tùy ý có thể truy cập trường nội bộ hoặc làm truy vấn quá tốn kém. Dùng allowlist các trường có thể lọc và giới hạn độ phức tạp. Query parser cần validate giá trị và áp dụng timeout, rate limit phù hợp.
+- Dùng canonical entity ref để mở trang, không dựa vào display title.
+- `filters` là điều kiện bắt buộc; `sort=relevance` chỉ sắp xếp phần kết quả còn lại.
+- Phân trang phải ổn định nhất có thể; cursor có thể gắn với snapshot/index version khi kết quả biến động.
+- `matchedFields` có thể giúp giải thích vì sao service xuất hiện.
+- Chỉ trả thông tin người gọi được phép xem; quyền phải được kiểm tra ở backend, không chỉ ẩn bằng UI.
+- Giới hạn `pageSize` và chi phí truy vấn để tránh tải quá mức. Ghi log theo cách bảo vệ dữ liệu truy vấn nhạy cảm.
 
-## Chất lượng metadata và quản trị catalog
+### 9.1. Trường hợp tìm kiếm theo quan hệ
 
-Search tốt không thể bù cho metadata sai. Một service có owner lỗi thời, lifecycle không cập nhật hoặc support tier thiếu sẽ xuất hiện trong kết quả nhưng không giúp developer ra quyết định đúng.
+Nếu người dùng hỏi “ai tiêu thụ checkout-public-api?”, nên dùng graph hoặc index quan hệ. Thay vì tìm chuỗi `checkout-public-api` trong mô tả của mọi service, có thể truy vấn các `consumesApi` ref có target phù hợp; sau đó trả Component, owner và ngữ cảnh.
 
-### Đo độ đầy đủ và độ mới
+Một cách khác là xây index mở rộng chứa các trường **provider refs**, **consumer refs**, **dependency refs**. Cần phân biệt cạnh được khai báo, cạnh suy luận và cạnh quan sát runtime, đồng thời đảm bảo filter không trộn ý nghĩa.
 
-Những kiểm tra cơ bản:
+## 10. Trải nghiệm tìm kiếm và bộ lọc trên giao diện
 
-- tỷ lệ service có owner hợp lệ;
-- tỷ lệ record có description đủ ý nghĩa;
-- tỷ lệ service có lifecycle và support tier;
-- tỷ lệ record có link tài liệu và repository còn hoạt động;
-- tuổi của metadata theo từng trường;
-- số record có giá trị taxonomy không còn được hỗ trợ;
-- số quan hệ dependency không hợp lệ hoặc trỏ tới resource đã retired.
+Giao diện tốt cần hỗ trợ **tốc độ xác định kết quả**, khả năng quay lại bộ lọc và xử lý khi tìm không thấy.
 
-Không nên dùng một điểm chất lượng tổng hợp để che mất trường quan trọng bị thiếu. Owner, lifecycle và trạng thái hỗ trợ thường quan trọng hơn một tag mô tả phụ. Hãy đặt quality gate theo loại entity và mức độ quan trọng.
+### 10.1. Khu vực tìm kiếm
 
-### Quản lý thay đổi taxonomy
+- Ô tìm kiếm rõ ràng với placeholder có ví dụ phù hợp, chẳng hạn “Tên service, chức năng, team hoặc API…”.
+- Autocomplete nên ưu tiên entity hợp lệ và gợi ý truy vấn rõ nghĩa; tránh tự động điền thuật ngữ sai.
+- Hỗ trợ bàn phím, trạng thái loading, khả năng xóa từ khóa và thông báo lỗi truy vấn.
+- Giữ từ khóa đã nhập khi người dùng chuyển facet hoặc quay lại từ trang chi tiết.
+- Với tìm kiếm theo chức năng, có thể hiển thị “khớp mô tả” hoặc “khớp alias” để tăng khả năng giải thích.
 
-Khi thêm hoặc đổi giá trị taxonomy:
+### 10.2. Bộ lọc và cấu trúc trang
 
-1. Xác định nhu cầu mới và lý do taxonomy hiện tại chưa biểu diễn được.
-2. Kiểm tra xem giá trị hiện có hoặc synonym có đáp ứng được không.
-3. Định nghĩa tên chuẩn, mô tả, owner và phạm vi áp dụng.
-4. Đánh giá ảnh hưởng tới API, filter, dashboard và automation.
-5. Công bố thay đổi và hướng dẫn migration nếu đổi hoặc loại bỏ giá trị.
-6. Theo dõi giá trị cũ còn được dùng ở đâu trước khi ngừng hỗ trợ.
+- Hiển thị các facet theo task: kind/type, owner, system, lifecycle trước; công nghệ hoặc metadata quality trong phần mở rộng.
+- Dùng **chips** hoặc đoạn mô tả điều kiện đang áp dụng; có nút xóa từng filter và xóa tất cả.
+- Với danh sách dài (hàng trăm team), cho phép tìm trong facet và giới hạn số giá trị hiển thị.
+- Làm rõ các giá trị `Unknown`, `Not provided`, `Not applicable` thay vì gộp hết thành trống.
+- Cho người dùng chia sẻ URL hoặc lưu một saved view nếu sản phẩm hỗ trợ; URL cần xử lý phù hợp khi chứa truy vấn nhạy cảm.
 
-Không đổi nghĩa một giá trị đang được dùng âm thầm. Ví dụ, nếu `active` trước đây nghĩa là “được phép tạo mới” nhưng sau này đổi thành “đang có instance chạy”, filter và báo cáo có thể thay đổi mà người dùng không nhận ra. Khi semantics khác, tạo trường hoặc giá trị mới và có kế hoạch chuyển đổi.
+### 10.3. Empty state có ích
 
-## Bảo mật và quyền riêng tư trong discovery
+Khi không có kết quả:
 
-Catalog có thể chứa thông tin về kiến trúc nội bộ, owner, endpoint, dependency và mức độ quan trọng của service. Đây là dữ liệu hữu ích cho developer nhưng cũng có thể nhạy cảm. Tìm kiếm không được trở thành cách vượt qua quyền truy cập.
+1. Nói rõ đã dùng query và filter nào.
+2. Đề xuất bỏ một số filter quá hẹp hoặc đổi từ khóa/bí danh.
+3. Cho phép duyệt theo domain/system hoặc liên hệ owner/platform support.
+4. Nếu nguồn chưa index hoặc có lỗi đồng bộ, hiển thị trạng thái tương ứng.
+5. Nếu người dùng không có quyền, không tiết lộ tên entity bị hạn chế; giải thích theo chính sách ở mức phù hợp.
 
-Các nguyên tắc:
+Tránh gợi ý “Hãy thử lại” chung chung nếu hệ thống đã biết nguyên nhân nằm ở ingestion hoặc phân quyền.
 
-- Kiểm tra authorization trước khi trả entity và metadata nhạy cảm.
-- Áp dụng cùng quyền cho search, direct lookup, autocomplete, facet count và export.
-- Không tiết lộ tên resource, owner hoặc dependency qua suggestion nếu principal không được phép xem.
-- Phân loại trường công khai nội bộ, hạn chế và nhạy cảm; chỉ index trường được phép.
-- Không index secret, token, credential hoặc dữ liệu khách hàng.
-- Ghi audit cho truy cập hoặc export có rủi ro cao theo chính sách tổ chức.
-- Giới hạn lưu query log; loại bỏ hoặc giả danh dữ liệu nhận diện cá nhân khi có thể.
-- Chống truy vấn enumeration bằng rate limit, pagination limit và kiểm soát kết quả.
+### 10.4. Khả năng tiếp cận và tính nhất quán
 
-Autocomplete và facet count thường bị bỏ sót trong threat model. Nếu trang chi tiết đã bảo vệ nhưng autocomplete gợi ý tên database nhạy cảm, người dùng vẫn có thể suy ra sự tồn tại của tài nguyên. Mọi đường trả metadata đều cần áp dụng authorization nhất quán.
+Các facet, ô tìm và thẻ kết quả cần có nhãn rõ, hỗ trợ điều hướng bàn phím, tiêu điểm dễ nhìn, thông báo số kết quả khi bộ lọc thay đổi và bố cục dùng được trên màn hình hẹp. Không chỉ dùng màu sắc để thể hiện lifecycle hoặc health; phải có chữ mô tả.
 
-## Đo lường chất lượng tìm kiếm
+## 11. Phân quyền, riêng tư và chính sách bảo vệ
 
-Không nên chỉ đo số lượt tìm kiếm. Một tìm kiếm tốt giúp người dùng tìm được đúng thực thể và hoàn thành nhiệm vụ. Một truy vấn nhiều lần có thể cho thấy người dùng đang khám phá, nhưng cũng có thể là dấu hiệu search không hiểu ý định.
+Software catalog có thể chứa thông tin nhạy cảm về kiến trúc, owner, API, cluster, dữ liệu và đối tác. Một thiết kế search tốt cần **ủy quyền ngay tại lớp truy vấn và dữ liệu trả về**.
 
-Các chỉ số hữu ích:
+### 11.1. Lọc theo quyền trước khi hiển thị và tổng hợp
 
-| Nhóm | Chỉ số | Cách diễn giải |
-| --- | --- | --- |
-| Khả năng tìm thấy | Search success rate | Tỷ lệ phiên tìm kiếm dẫn tới mở hoặc chọn kết quả có liên quan |
-| Không có kết quả | Zero-result rate | Tỷ lệ truy vấn không trả kết quả sau khi áp dụng quyền và filter |
-| Mức phù hợp | Click-through hoặc selection rate theo vị trí | Kết quả có khớp ý định và ranking có hữu ích không? |
-| Hiệu quả | Time to selected result | Người dùng mất bao lâu để chọn được kết quả phù hợp? |
-| Truy vấn lại | Query reformulation rate | Người dùng có phải sửa truy vấn nhiều lần không? |
-| Bộ lọc | Facet usage và filter removal rate | Facet có hữu ích hay tạo rào cản? |
-| Hoàn thành nhiệm vụ | Tỷ lệ đi từ catalog tới workflow thành công | Discovery có dẫn tới kết quả self-service không? |
-| Chất lượng dữ liệu | Metadata completeness/freshness | Kết quả có đáng tin cậy không? |
+Một người chỉ được xem tập thực thể `Visible(user)`. Kết quả đúng về mặt an toàn là giao của:
 
-Metric cần định nghĩa rõ phiên tìm kiếm, cửa sổ thời gian, click có được tính là thành công hay không và cách xử lý người dùng mở nhiều kết quả. Click-through cao không luôn có nghĩa ranking tốt; người dùng có thể mở nhiều kết quả vì card thiếu thông tin. Kết hợp telemetry với phỏng vấn và usability test để hiểu nguyên nhân.
+~~~text
+Results(user, query, filters)
+  = Visible(user)
+    INTERSECT MatchText(query)
+    INTERSECT MatchFilters(filters)
+~~~
 
-### Bộ truy vấn đánh giá (search relevance set)
+Các số liệu facets, autocomplete, truy vấn graph và export cũng phải tuân theo phạm vi `Visible(user)`. Nếu đếm toàn bộ entity trước rồi chỉ ẩn hàng kết quả trong UI, số lượng hoặc từ gợi ý có thể làm lộ sự tồn tại của các service mà người dùng không được phép biết.
 
-Nhóm catalog có thể duy trì một tập truy vấn đại diện, kèm kết quả được chuyên gia hoặc developer đánh giá là phù hợp. Tập này nên bao gồm:
+Ở quy mô lớn, kiểm tra quyền có thể dùng **security-trimmed index**, query-time authorization hoặc cơ chế khác. Cách chọn phụ thuộc mô hình quyền và công nghệ, nhưng yêu cầu vẫn là **kết quả và thống kê không vượt quá quyền người gọi**.
 
-- exact name và alias;
-- capability theo ngôn ngữ kỹ thuật và ngôn ngữ nghiệp vụ;
-- truy vấn tiếng Việt có dấu và không dấu;
-- từ viết tắt và synonym;
-- truy vấn có nhiều điều kiện filter;
-- truy vấn mơ hồ;
-- truy vấn theo owner, lifecycle và dependency;
-- truy vấn không có kết quả hợp lệ.
+### 11.2. Quyền xem không phải quyền thao tác
 
-Với mỗi truy vấn, đánh giá kết quả top-k theo độ liên quan, mức độ hỗ trợ và khả năng hành động. Có thể dùng precision@k hoặc NDCG khi có nhãn relevance, nhưng cần đọc cùng phản hồi của người dùng và tỷ lệ hoàn thành nhiệm vụ.
+Trang catalog có thể dẫn tới nút “Deploy”, “Create resource”, “Rollback” hoặc “Change owner”. Mọi hành động vẫn phải được kiểm tra ở backend và công cụ thực thi như IAM, CI/CD, provisioning controller hoặc GitOps. Kết quả search chỉ giúp tìm đúng đích, không tự cấp quyền.
 
-## Ví dụ: cải thiện một truy vấn khó tìm
+### 11.3. Log và dữ liệu truy vấn
 
-Giả sử developer tìm `database cho service java` nhưng catalog chỉ trả về các database theo tên sản phẩm. Người dùng không biết database nào được hỗ trợ cho workload Java hoặc môi trường production.
+Truy vấn search có thể chứa tên khách hàng, ID sự cố hoặc thông tin chưa công khai. Cần xác định rõ logging, thời hạn lưu giữ, cách ẩn danh khi đo sử dụng và quyền truy cập dữ liệu telemetry. Không nên lưu secret trong metadata catalog hay trong nội dung tìm kiếm.
 
-Quá trình cải thiện có thể là:
+## 12. Chất lượng dữ liệu và những tình huống khó
 
-1. Quan sát truy vấn và các lần sửa từ khóa; phỏng vấn developer về quyết định cần đưa ra.
-2. Kiểm tra metadata hiện có: loại database, protocol, runtime compatibility, environment, lifecycle, support tier và owner.
-3. Bổ sung capability và synonym có kiểm soát như `relational-database`, `SQL`, `database service`.
-4. Thêm facets `Environment`, `Support tier`, `Data classification` và `Database type`.
-5. Đưa điều kiện production approval thành filter bắt buộc theo policy; dùng runtime compatibility làm tín hiệu xếp hạng nếu phù hợp.
-6. Hiển thị owner, support tier, giới hạn, tài liệu và lý do kết quả khớp.
-7. Đo zero-result rate, thời gian tới khi chọn, tỷ lệ mở tài liệu và tỷ lệ workflow tạo database thành công.
+| Tình huống | Nguyên nhân thường gặp | Cách điều tra/xử lý |
+|---|---|---|
+| **Tên đúng nhưng không xuất hiện** | Entity chưa ingest, chưa index, sai namespace hoặc không có quyền | Kiểm tra nguồn, trạng thái ingest, index và quyền theo thứ tự |
+| **Nhiều bản ghi cùng tên** | Khác namespace/kind; import trùng hoặc đổi tên chưa reconcile | Hiển thị canonical ref, phân biệt bản ghi hợp lệ, xử lý duplicate |
+| **Tìm “đặt hàng” không ra checkout** | Mô tả thiếu ngữ nghĩa; chưa có synonym; tokenization | Cập nhật description/tags, alias và bộ kiểm thử truy vấn |
+| **Filter owner trả sai team** | Group ref cũ, owner string không giải quyết được | Xác minh group, quy trình chuyển ownership, đồng bộ directory |
+| **Service production không hiện khi lọc môi trường** | Lifecycle và deployment presence bị nhầm | Tách hai facet, hiển thị nguồn và thời điểm runtime |
+| **API v1 và v2 bị gộp** | Không có entity/version quy ước | Xác định model version và relation consumer |
+| **Facet counts không khớp số kết quả** | Cách tính multi-select, phân trang, ACL hoặc index lag | Công bố ngữ nghĩa facet, kiểm tra snapshot và ủy quyền |
+| **Kết quả phổ biến lấn át đúng kết quả** | Ranking ưu tiên popularity hoặc metadata trùng lặp | Bổ sung test relevance, exact match boost, đánh giá theo tác vụ |
+| **Thông tin cập nhật nhưng search vẫn cũ** | Chậm đồng bộ giữa catalog và search index | Theo dõi last indexed, retry, kiểm tra pipeline |
+| **Kết quả đúng nhưng không thể dùng** | Tài liệu/repo bị hỏng hoặc người dùng không có quyền | Link check, owner feedback, thông báo đường yêu cầu quyền |
 
-Nếu sau cải thiện developer tìm được database nhanh hơn nhưng vẫn gửi yêu cầu sai cấu hình, vấn đề có thể nằm ở form hoặc schema của workflow tiếp theo. Discovery và self-service phải được đánh giá trên toàn hành trình, không chỉ trên trang kết quả.
+### 12.1. Quy trình chẩn đoán “Không tìm thấy service”
 
-## Những lỗi thiết kế thường gặp
+Một đường điều tra hợp lý:
 
-| Lỗi | Hệ quả | Cách cải thiện |
-| --- | --- | --- |
-| Chỉ tìm theo tên service | Không hỗ trợ khám phá theo capability hoặc nhiệm vụ | Kết hợp text search với metadata có cấu trúc |
-| Dùng tag tự do cho mọi thứ | Trùng nghĩa, khó lọc và khó thống kê | Dùng taxonomy có owner, schema và synonym |
-| Trộn lifecycle với environment | Kết quả khiến người dùng hiểu sai trạng thái hỗ trợ | Tách trường và định nghĩa semantics |
-| Hiển thị quá nhiều facets | Người dùng khó biết bắt đầu từ đâu | Ưu tiên filter theo nhiệm vụ và dùng progressive disclosure |
-| Dùng popularity làm ranking chính | Service phổ biến nhưng lỗi thời có thể đứng đầu | Ưu tiên exact/capability match và áp dụng guardrail |
-| Áp dụng context như filter ẩn | Developer tưởng catalog không có lựa chọn khác | Hiển thị context, cho phép đổi hoặc bỏ |
-| Không xử lý zero-result | Người dùng phải tự đoán cách sửa truy vấn | Gợi ý bỏ filter, synonym và đường gửi yêu cầu |
-| Không kiểm soát autocomplete/facet | Rò rỉ sự tồn tại của resource | Áp dụng authorization trên mọi đường truy xuất |
-| Metadata không có owner | Catalog nhanh lỗi thời | Gắn nguồn chuẩn, owner và freshness policy |
-| Đo lượt search thay cho outcome | Không biết developer có tìm thấy và dùng được service không | Theo dõi selection, task completion và thời gian |
+~~~mermaid
+flowchart TD
+    A["Người dùng không tìm thấy service"] --> B{"Có canonical ref/URL?"}
+    B -->|Có| C["Mở trực tiếp entity"]
+    B -->|Không| D["Tra nguồn SCM/inventory đã được phép"]
+    C --> E{"Entity tồn tại và truy cập được?"}
+    E -->|Không| F["Kiểm tra ingestion, định danh và quyền"]
+    E -->|Có| G["Kiểm tra index, alias, tokenization, query"]
+    D --> F
+    F --> H["Sửa dữ liệu ở nguồn chuẩn / sync lại"]
+    G --> I["Điều chỉnh metadata hoặc search config"]
+    H --> J["Xác minh kết quả đã tìm được"]
+    I --> J
+~~~
 
-## Checklist trước khi phát hành discovery
+Đây là luồng hướng dẫn hỗ trợ kỹ thuật, không phải lý do bỏ qua kiểm soát truy cập: việc tra inventory chỉ được thực hiện với người/công cụ có quyền.
 
-Trước khi mở rộng search và filter cho service catalog, nhóm nền tảng nên xác nhận:
+### 12.2. Metadata cần người chịu trách nhiệm
 
-- loại entity, schema, thuộc tính và quan hệ được định nghĩa;
-- metadata quan trọng có nguồn chuẩn, owner và freshness policy;
-- taxonomy có định nghĩa, synonym và quy trình thay đổi;
-- facets phản ánh quyết định của developer và có semantics rõ;
-- filter bắt buộc được tách khỏi tín hiệu ranking;
-- search hỗ trợ exact, alias, full-text và structured query phù hợp;
-- context được xác minh, hiển thị và có thể điều chỉnh;
-- kết quả nêu owner, lifecycle, support tier và lý do phù hợp;
-- zero-result và truy vấn mơ hồ có hướng xử lý;
-- authorization áp dụng cho search, autocomplete, facet count và export;
-- telemetry đo được relevance, zero-result, thời gian chọn và task completion;
-- có bộ truy vấn đại diện để đánh giá chất lượng sau mỗi thay đổi.
+Search index có thể xây lại, nhưng metadata sai phải sửa tại **nguồn có thẩm quyền**. Ví dụ:
 
-Service catalog trở thành công cụ khám phá đáng tin cậy khi developer có thể tìm theo cách họ suy nghĩ về công việc, thu hẹp kết quả bằng những thuộc tính có ý nghĩa và hiểu lựa chọn nào phù hợp với ngữ cảnh của mình. Metadata có cấu trúc, taxonomy được quản trị, filter minh bạch và ranking có thể giải thích giúp IDP kết nối nhu cầu của developer với service, template và năng lực nền tảng có thể sử dụng an toàn.
+- Description và functional tags: service owner sửa descriptor qua PR.
+- Group owner: cập nhật theo directory và quy trình nhận trách nhiệm.
+- Deployment environment: integration sửa mapping từ CI/CD, GitOps hoặc inventory.
+- Synonym nghiệp vụ: platform team và owner sản phẩm cùng rà soát dữ liệu truy vấn.
+
+Developer nên có thao tác “Báo kết quả không đúng” hoặc “Đề xuất sửa metadata”, tạo phản hồi có canonical ref để người phụ trách xử lý.
+
+## 13. Đo chất lượng search như một sản phẩm nội bộ
+
+Vì IDP là sản phẩm cho developer, chỉ số phải phản ánh **khả năng hoàn thành công việc** và **độ tin cậy của dữ liệu**, không chỉ số lượt truy vấn.
+
+| Chỉ số | Cách đo hoặc định nghĩa | Hỏi điều gì? |
+|---|---|---|
+| **Task success rate** | Tỷ lệ người dùng tìm đúng entity/API/template và hoàn tất tác vụ trong bài thử hoặc feedback | Search có giúp làm việc không? |
+| **Time to find** | Trung vị thời gian từ bắt đầu tìm đến mở đúng entity/owner/docs | Tìm có nhanh hơn không? |
+| **Zero-result rate** | Truy vấn hợp lệ không trả kết quả / tổng truy vấn hợp lệ | Thuật ngữ hoặc dữ liệu nào bị thiếu? |
+| **Reformulation rate** | Phiên phải sửa query/filter nhiều lần / tổng phiên tìm | Kết quả đầu có phù hợp không? |
+| **Top-k relevance** | Tỷ lệ truy vấn benchmark có kết quả đúng trong k vị trí đầu | Ranking có đưa đúng kết quả lên đầu? |
+| **Owner/domain coverage** | Entity có owner và system/domain hợp lệ / tổng entity thuộc phạm vi | Có đủ metadata để lọc? |
+| **Index freshness** | Tỷ lệ entity index mới hơn ngưỡng phù hợp / tổng entity thuộc phạm vi | Search có phản ánh dữ liệu gốc? |
+| **Broken link rate** | Liên kết repo/docs/hành động hỏng / tổng link được kiểm tra | Tìm thấy rồi có dùng được không? |
+| **Authorization leakage** | Số vi phạm được phát hiện trong kiểm thử quyền và facets | Quyền có nhất quán không? |
+| **Search latency** | P50/P95 thời gian trả query theo loại tải | Trải nghiệm có phản hồi tốt không? |
+
+Không nên diễn giải **zero-result rate** thấp tự động là thành công: search quá rộng có thể trả nhiều kết quả sai. Tương tự, số click cao có thể phản ánh người dùng phải mở nhiều entity để đoán đúng.
+
+### 13.1. Tập kiểm thử relevance có câu trả lời chuẩn
+
+Tạo một bộ câu hỏi do developer, SRE và platform team đóng góp:
+
+| Câu hỏi benchmark | Entity/kết quả mong đợi | Kiểu kiểm tra |
+|---|---|---|
+| “dịch vụ tạo đơn” | checkout-api | Synonym và description |
+| “owner của checkout-api” | checkout-team qua entity | Navigation/owner |
+| “API checkout” | checkout-public-api | Kind + graph |
+| “dịch vụ production của checkout-team” | Tập component đúng | Filters AND |
+| “ai tiêu thụ checkout-public-api” | Tập consumer đã khai báo | Relation traversal |
+| “template tạo worker có message queue” | Template phù hợp và được hỗ trợ | Tìm khả năng self-service |
+
+Chạy bộ này sau thay đổi taxonomy, synonyms, indexer hoặc ranking. Với tên và dữ liệu demo, kết quả là mục tiêu kiểm thử giả định; trong doanh nghiệp phải lấy câu trả lời từ các nguồn có owner xác nhận.
+
+### 13.2. Ví dụ đo lường
+
+Giả sử trong một đợt thử nghiệm có **60 tác vụ tìm service được giao cho developer**, **51 tác vụ hoàn thành đúng theo tiêu chí đã thống nhất**. Task success rate là:
+
+~~~text
+51 / 60 × 100% = 85%
+~~~
+
+Nếu thời gian tìm tăng hoặc tỷ lệ click vào kết quả sai cao, cần xem lại mô tả, alias, bộ lọc và cách xếp hạng chứ không chỉ tăng lượng dữ liệu được index.
+
+Phải phân biệt người dùng mới với người đã quen hệ thống, loại tác vụ và mức độ phức tạp. So sánh trước/sau chỉ có ý nghĩa khi quy trình đo và tập tác vụ đủ tương đồng.
+
+## 14. Lộ trình triển khai khả năng tìm kiếm cho platform team
+
+Một phương án triển khai theo nhu cầu thực tế:
+
+1. **Nghiên cứu các tác vụ quan trọng:** phỏng vấn developer mới, service owner, SRE và người vận hành nền tảng để biết họ đang tìm gì, thất bại ở bước nào.
+2. **Chốt mô hình thực thể và metadata tối thiểu:** kind, ID, title, description, owner, system, type, lifecycle, tags, docs/repo links; phân biệt trường khai báo và runtime.
+3. **Chuẩn hóa taxonomy:** kiểm soát owner/group ref, lifecycle, type, system/domain; thống nhất từ khóa nghiệp vụ và quy trình alias.
+4. **Tạo search index cơ bản:** tìm theo ID/name/title/description/tags; filter kind/owner/system/lifecycle; kiểm tra ingestion và quyền truy cập.
+5. **Thiết kế giao diện theo task:** kết quả có mô tả, owner, link hành động; facet phổ biến; empty state và khả năng báo sai.
+6. **Tích hợp quan hệ và ngữ cảnh:** tìm API provider/consumer, dependency; mở sẵn ngữ cảnh system hoặc owner; phân biệt service và template.
+7. **Bổ sung synonyms và relevance tuning:** dựa trên bộ benchmark, truy vấn thực và phản hồi; không chỉ dựa vào giả định tên kỹ thuật.
+8. **Đưa vào golden path:** service tạo từ template có metadata tìm kiếm tốt, được ingest/index và có URL catalog ngay khi hoàn tất.
+9. **Vận hành và cải tiến:** theo dõi stale index, unresolved refs, zero-result, task success, latency và lỗi phân quyền; phân công owner xử lý.
+
+Tránh triển khai hàng chục facet trong khi dữ liệu vẫn thiếu owner hoặc description. Trước tiên hãy tạo một hành trình hoàn chỉnh: **gõ mục đích → nhận diện đúng service → mở được owner/repo/docs → hoàn thành công việc**.
+
+## 15. Bài tập thực hành: thiết kế search cho một IDP
+
+**Bối cảnh:** Tổ chức có 180 Component, 25 API, 40 Resource, 12 System và 30 template self-service. Các nhóm dùng cả tiếng Anh và tiếng Việt. Một số service có tên `order-svc`, `checkout-api`, `cart-worker` và `payment-gateway`; 20 Component chưa có owner hợp lệ; một số service production chỉ có dashboard mà thiếu runbook. Platform team muốn phục vụ ba nhiệm vụ ưu tiên:
+
+- Developer mới tìm thành phần tạo đơn hàng.
+- SRE tìm các service production thuộc nhóm phụ trách có runbook đầy đủ.
+- Developer API tìm consumer của hợp đồng `checkout-public-api` trước khi thay đổi phiên bản.
+
+**Yêu cầu:**
+
+1. Đề xuất các trường index full-text và tối thiểu năm facets, nói rõ nguồn dữ liệu chuẩn cho từng field.
+2. Xây bộ alias/synonym nhỏ cho “đặt hàng”, “giỏ hàng”, “thanh toán”; chỉ ra một nguy cơ mở rộng quá mức.
+3. Viết điều kiện filter cho “Component production của checkout-team”, có thể bổ sung runbook availability.
+4. Giải thích cách truy vấn consumer của `checkout-public-api` qua graph khác với full-text query.
+5. Nêu cách tính facet count và query result khi người dùng không có quyền xem một số Component.
+6. Thiết kế empty state khi người dùng tìm “order” nhưng không có kết quả: phân biệt do query, filter, ingestion, hay quyền.
+7. Chọn ba chỉ số đánh giá tác động của thay đổi, trong đó ít nhất một chỉ số phản ánh hoàn thành tác vụ.
+
+**Gợi ý lời giải:**
+
+- Index tên, title, mô tả, tags, alias có kiểm soát, tên system/API liên quan nếu có quy tắc ánh xạ; lọc theo kind, owner, system, lifecycle, type và metadata quality. Runtime health chỉ là facet nếu integration có timestamp và quyền phù hợp.
+- Ánh xạ “đặt hàng” ↔ order/checkout; “giỏ hàng” ↔ cart; “thanh toán” ↔ payment sau khi xác minh ý nghĩa nghiệp vụ. Không gộp payment với billing nếu hai khả năng khác nhau.
+- Điều kiện: `kind=Component AND lifecycle=production AND owner=group:default/checkout-team`, cộng `hasRunbook=true` khi cần. “Has runbook” chỉ chứng minh có liên kết đã kiểm tra, không chứng minh runbook hữu ích.
+- API consumer dùng quan hệ `consumesApi` hướng tới API ref; trả các Component consumer có owner và trạng thái xác minh. Full-text chỉ tìm văn bản có chuỗi liên quan, không đảm bảo quan hệ.
+- ACL phải áp vào kết quả, facet counts, suggestions và graph traversal. Empty state cần tách các nguồn lỗi mà không làm lộ entity bị ẩn.
+- Đo task success, time-to-find, top-k relevance hoặc zero-result rate kết hợp benchmark; theo dõi độ mới index và owner coverage để tìm nguyên nhân gốc.
+
+## 16. Câu hỏi tự kiểm tra
+
+1. Search khác browse và filter ở điểm nào? Vì sao một IDP cần cả ba?
+2. Vì sao giá trị `lifecycle=production` không thể tự thay thế filter “có deployment production đang Healthy”?
+3. Khi nào nên dùng controlled vocabulary, khi nào nên dùng tag tự do?
+4. Kết quả tìm theo từ khóa “đặt hàng” có thể khớp `checkout-api` bằng những trường hoặc cơ chế nào?
+5. Vì sao filter chọn hai owner và một lifecycle thường dùng OR trong owner nhưng AND giữa owner và lifecycle?
+6. Tại sao canonical ID nên ổn định khi repo đổi tên và vẫn được dùng để điều hướng từ kết quả?
+7. Facet counts có thể làm lộ thông tin gì nếu không áp quyền truy cập?
+8. Khi đã commit catalog descriptor nhưng search chưa thấy service, cần phân biệt những công đoạn nào?
+9. Vì sao “nhiều click” hoặc “ít truy vấn không có kết quả” chưa chứng minh search tốt?
+10. Cần thêm metadata và nguồn nào để lọc theo API consumer hoặc runtime deployment thay vì chỉ tìm toàn văn?
+11. Đối với service ít người biết nhưng đúng chức năng, cơ chế ranking nào giúp tránh bị che khuất bởi popularity?
+12. Nếu developer tìm thấy đúng service nhưng runbook không truy cập được, lỗi nằm ở tầng nào và ai nên sửa?
+
+## Kết luận
+
+Tìm kiếm trong software catalog là một **trải nghiệm hoàn thành công việc**: cần dữ liệu có ngữ nghĩa, phân loại nhất quán, bộ lọc dễ hiểu, xếp hạng có thể giải thích và đường dẫn tới người hoặc công cụ phù hợp. Search giúp tìm ứng viên; taxonomy và facets giúp thu hẹp; đồ thị quan hệ giúp trả lời ai cung cấp, tiêu thụ hoặc phụ thuộc vào điều gì.
+
+Trong **Internal Developer Platform**, các năng lực này kết nối **service catalog, template, self-service API, guardrail và vận hành nền tảng**. Đội platform phải coi khả năng tìm kiếm như một sản phẩm nội bộ có owner, telemetry, chính sách phân quyền và vòng cải thiện dựa trên tác vụ thực; nhờ đó developer tìm được đúng thành phần và tiếp tục công việc với ít trở ngại hơn.

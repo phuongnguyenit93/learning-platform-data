@@ -1,769 +1,1090 @@
 # Di chuyển metadata và trạng thái công việc có kiểm chứng
 
-## Thay đổi mô hình dữ liệu mà vẫn giữ được tính liên tục
+## 1. Vì sao metadata và trạng thái công việc cần được di chuyển có kiểm chứng?
 
-Internal Developer Platform (IDP) lưu và trao đổi nhiều loại metadata: service catalog, owner, tenant, project, environment, resource profile, template version, artifact reference, deployment record, policy binding và trạng thái workflow. Các thành phần này thường được sử dụng đồng thời bởi Portal, API, controller, pipeline, worker và hệ thống quan sát. Khi mô hình metadata thay đổi, Platform cần di chuyển dữ liệu mà vẫn duy trì khả năng đọc, ghi và vận hành của các thành phần đang chạy.
+Một **Internal Developer Platform (IDP)** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Trong quá trình nền tảng tiến hóa, tổ chức có thể thay service catalog, đổi schema của resource, chuyển workflow engine, thay API quản lý operation hoặc hợp nhất nhiều hệ thống metadata. Khi đó, dữ liệu cần chuyển không chỉ là tên service hay một vài nhãn. Nó còn gồm owner, dependency, runtime profile, policy reference, desired state, observed state, operation history và trạng thái những công việc đang chạy.
 
-Một thay đổi schema có thể đơn giản như đổi tên trường owner thành ownerTeamId, hoặc phức tạp hơn như chuyển quan hệ từ một owner duy nhất sang nhiều contributor, chuẩn hóa tên environment, tách một trường status thành desired state và observed state, hay chuyển workflow engine sang mô hình operation có version. Nếu chỉ sửa schema và cập nhật một service, các thành phần còn lại có thể tiếp tục ghi định dạng cũ, đọc sai dữ liệu hoặc hiển thị trạng thái không còn đúng.
+Hãy xét một platform có portal cũ lưu service ownership trong catalog, workflow engine lưu trạng thái provision, Kubernetes controller giữ observed state, CI pipeline lưu deployment status và một hệ thống ticket lưu approval. Platform Team muốn chuyển sang catalog và operation API mới. Nếu chỉ copy các record, metadata có thể mất quan hệ owner; operation đang chạy có thể bị đánh dấu hoàn tất dù provider chưa tạo tài nguyên; job đã retry có thể bị chạy lại; status cũ có thể ghi đè status mới do event đến trễ. Portal mới nhìn thấy mọi thứ màu xanh nhưng service thực tế chưa sẵn sàng.
 
-Di chuyển metadata (metadata migration) là quá trình chuyển dữ liệu và hợp đồng giữa các phiên bản mô hình. Trạng thái công việc có kiểm chứng (verifiable work status) là cách ghi nhận tiến độ và kết quả bằng các sự kiện, bằng chứng và phép kiểm tra có thể truy xuất. Hai khả năng này cần đi cùng nhau: sau migration, Platform phải biết dữ liệu đã chuyển tới đâu, bản ghi nào hợp lệ, workflow nào đang chạy và trạng thái nào đã được xác minh.
+**Di chuyển metadata và trạng thái công việc là di chuyển cả dữ liệu lẫn ý nghĩa của dữ liệu.** Cần bảo toàn identity, quan hệ, nguồn gốc, thứ tự sự kiện, state transition và bằng chứng về trạng thái thực tế. Một migration chỉ được coi là hoàn tất khi dữ liệu đích có thể được đối chiếu, các invariant còn đúng và hệ thống downstream hiểu cùng một trạng thái.
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, metadata migration hỗ trợ tiến hóa service catalog, project template, resource model và policy. Trạng thái có kiểm chứng giúp Portal và operator biết một thao tác provisioning, migration, deployment hoặc decommission đã thực sự hoàn tất hay chỉ mới được yêu cầu.
+### Kết quả học tập
 
-Một quy trình đáng tin cậy cần trả lời:
+Sau bài học, bạn có thể:
 
-- Schema cũ và schema mới khác nhau ở đâu?
-- Những producer và consumer nào đang sử dụng metadata đó?
-- Có thể chạy đồng thời phiên bản cũ và mới trong bao lâu?
-- Bản ghi nào đã được migrate, bản ghi nào lỗi hoặc cần xử lý thủ công?
-- Làm thế nào chứng minh dữ liệu mới giữ nguyên ý nghĩa nghiệp vụ?
-- Trạng thái workflow được cập nhật bởi thành phần nào và dựa trên bằng chứng nào?
-- Nếu worker crash, event đến trễ hoặc hệ thống đích thay đổi ngoài dự kiến, trạng thái có được khôi phục chính xác không?
+1. Phân loại metadata và trạng thái công việc trong một IDP.
+2. Xác định source of truth, owner, identity và quan hệ giữa các record.
+3. Thiết kế schema mapping, state mapping và migration contract.
+4. Di chuyển dữ liệu có checkpoint, idempotency, provenance và audit.
+5. Bảo toàn trạng thái job/operation đang chạy bằng lease, fencing và recovery plan.
+6. Xử lý event ordering, duplicate delivery, retry và trạng thái không xác định.
+7. Kiểm chứng migration bằng counts, hashes, invariants, reconciliation và business evidence.
+8. Tổ chức cutover, rollback/roll-forward, retention và retirement an toàn.
 
-## Phân biệt các loại version và trạng thái
+## 2. Metadata trong IDP gồm những gì?
 
-### Schema version, object version và application version
+Metadata là thông tin mô tả, định danh, phân loại, quản trị và liên kết tài nguyên. Nó có thể nằm trong service catalog, Git, API database, Kubernetes annotations/labels, cloud tags, registry, workflow engine hoặc CMDB.
 
-Một hệ thống thường có nhiều loại version cùng tồn tại. Không nên dùng một trường version cho mọi mục đích.
+### Các nhóm metadata chính
 
-| Loại version | Mô tả | Ví dụ |
-|---|---|---|
-| Schema version | Phiên bản cấu trúc và ý nghĩa của metadata | service-catalog schema v2 |
-| Object version | Phiên bản của một bản ghi cụ thể | service revision 18 |
-| API version | Hợp đồng request/response của API | platform API v1 |
-| Event version | Cấu trúc và ý nghĩa của event | workspace.created v2 |
-| Template version | Phiên bản template dùng tạo project hoặc resource | node-service template 3.4 |
-| Application version | Phiên bản phần mềm đang chạy | catalog-api 2.8.0 |
-| Migration version | Phiên bản migration đã áp dụng | migration 2026.12.05 |
+| Nhóm | Ví dụ | Mục đích |
+| --- | --- | --- |
+| Identity | Service ID, resource ID, operation ID | Nhận diện ổn định qua các hệ thống |
+| Ownership | Team, owner, escalation contact | Biết ai chịu trách nhiệm |
+| Classification | Tier, criticality, data class | Áp dụng governance và support |
+| Relationships | Depends-on, owned-by, runs-on | Mô tả graph phụ thuộc |
+| Runtime intent | Profile, region, environment, resource class | Diễn đạt mong muốn của workload |
+| Policy | Policy bundle, exception, approval reference | Kiểm soát và giải thích quyết định |
+| Provenance | Source repo, revision, image digest, generator version | Truy vết nguồn tạo tài nguyên |
+| Lifecycle | Created, deprecated, retired, support state | Quản lý vòng đời |
+| Desired state | Replicas, endpoint, runtime profile | Mô tả trạng thái mong muốn |
+| Observed state | Ready conditions, provider ID, actual version | Mô tả trạng thái được quan sát |
+| Operational history | Operation, attempt, timestamps, reason codes | Điều tra và phục hồi |
 
-Schema version trả lời metadata được biểu diễn theo quy tắc nào. Object version giúp phát hiện một bản ghi đã thay đổi kể từ lần đọc trước. API và event version điều khiển khả năng tương thích giữa producer và consumer. Application version mô tả binary đang chạy, không tự cho biết dữ liệu đã được chuyển đổi hay chưa.
+Không phải mọi metadata đều có cùng mức độ tin cậy. Một label do developer nhập, một field được controller quan sát và một approval record từ hệ thống governance là ba loại evidence khác nhau.
 
-Ví dụ, catalog-api phiên bản 2.8.0 có thể đọc cả schema v1 và v2 trong giai đoạn chuyển đổi. Một service record có schemaVersion=2 và objectVersion=18. Việc application đã nâng phiên bản không chứng minh tất cả record đã migrate.
+### Metadata không phải tất cả đều là source of truth
 
-### Metadata version khác với business version
+Service catalog có thể là nguồn chính thức của ownership; Git là nguồn của declared configuration; provider API là nguồn quan sát tài nguyên thực; operation store là nguồn trạng thái workflow. Một migration cần xác định nguồn đúng cho từng field, không chọn một database rồi coi tất cả record ở đó là sự thật.
 
-Service có thể có business version hoặc release version như 2.8.0. Metadata của service có thể được chỉnh sửa nhiều lần mà không tạo release mới. Ví dụ, owner team thay đổi hoặc service được gắn thêm dependency không nhất thiết làm thay đổi artifact.
+## 3. Phân biệt metadata mô tả, desired state và observed state
 
-Hãy tách:
+Một lỗi phổ biến là gom mọi thông tin vào một object rồi không phân biệt ai đã khai báo và điều gì đã xảy ra.
 
-- Artifact/application version: phần mềm được build và triển khai.
-- Service metadata version: cấu trúc hoặc revision của bản ghi catalog.
-- Resource configuration revision: cấu hình runtime hoặc desired state.
-- Workflow definition version: logic điều phối công việc.
-- Workflow execution version: phiên bản cụ thể của một lần chạy.
+| Loại | Ví dụ | Nguồn điển hình | Có thể sửa bởi |
+| --- | --- | --- | --- |
+| Descriptive metadata | Description, tags, docs URL | Catalog/Git | Service owner |
+| Ownership metadata | Team, escalation route | Identity/catalog | Owner/governance |
+| Desired state | Runtime profile, replica target | Git/self-service API | Authorized developer |
+| Observed state | Actual replicas, Ready condition | Controller/provider | Reconciler/provider |
+| Operation state | Provisioning, retrying, succeeded | Workflow engine | Operation orchestrator |
+| Approval state | Pending, approved, denied | Governance system | Approver/workflow |
+| Evidence | Provider readback, test result, attestation | Provider/CI/security | Trusted producer |
 
-Nếu các version bị gộp, audit và rollback sẽ khó xác định thay đổi nào đã xảy ra.
+**Không ghi observed state vào field desired state để làm dashboard trông xanh.** Nếu developer khai `status: READY` trong manifest, đó chỉ là input không đáng tin. Controller phải đọc provider state và phát sinh condition/evidence riêng.
 
-### Desired state, observed state và verification state
-
-Một thao tác provisioning có thể có ba góc nhìn:
-
-- **Desired state**: người dùng hoặc policy yêu cầu trạng thái nào.
-- **Observed state**: hệ thống đích hiện đang ở trạng thái nào.
-- **Verification state**: bằng chứng đã được kiểm tra và xác nhận tới mức nào.
-
-Ví dụ, desired state của workspace là RUNNING. Controller gửi lệnh tạo namespace và deployment. Kubernetes đã tạo namespace nhưng Pod vẫn chưa Ready; observed state chưa đáp ứng yêu cầu. Portal không nên hiển thị workspace đã sẵn sàng chỉ vì API tạo namespace trả thành công.
-
-Verification state có thể là PENDING, VERIFIED, FAILED hoặc STALE. Nó cho biết lần kiểm tra gần nhất đã chứng minh điều gì và dữ liệu đó còn mới hay không.
-
-## Xác định phạm vi metadata cần di chuyển
-
-### Lập inventory trước khi thay schema
-
-Trước khi thay đổi metadata, cần tìm tất cả nơi lưu, tạo, đọc, biến đổi và xuất dữ liệu. Với một service catalog, inventory có thể gồm:
-
-- Catalog database và API.
-- Developer Portal và CLI.
-- Project template và scaffolder.
-- Pipeline, workflow engine và background worker.
-- Policy engine và authorization service.
-- Kubernetes controller hoặc cloud provisioner.
-- Observability collector, dashboard và alert router.
-- Export, reporting, billing và audit pipeline.
-- Integration webhook và event consumer.
-- Script vận hành hoặc công cụ migration đã được phê duyệt.
-
-Không chỉ tìm tên trường trong database. Một field có thể được sao chép vào event payload, cache, search index, config file, template output hoặc báo cáo. Nếu chỉ migrate database, các bản sao có thể tiếp tục mang semantics cũ.
-
-### Phân loại dữ liệu và mức độ quan trọng
-
-Metadata có thể được phân nhóm:
-
-| Nhóm | Ví dụ | Yêu cầu migration |
-|---|---|---|
-| Identity và ownership | tenantId, ownerTeamId, membership | Giữ đúng ranh giới quyền và lịch sử |
-| Catalog metadata | service name, system, lifecycle, dependency | Bảo toàn liên kết và khả năng tìm kiếm |
-| Provisioning metadata | profile, region, resource size | Không thay đổi ý nghĩa resource request |
-| Runtime metadata | environment, cluster, namespace | Giữ đúng mapping tới tài nguyên thực |
-| Workflow metadata | operation ID, state, step, retry count | Không làm mất tiến độ hoặc chạy lặp side effect |
-| Audit metadata | actor, timestamp, policy reference | Giữ tính toàn vẹn và khả năng truy xuất |
-| Derived data | search index, cache, dashboard model | Có thể rebuild từ nguồn authoritative |
-
-Phân loại giúp quyết định thứ tự migration, retention, kiểm tra và rollback. Audit, entitlement và ownership thường cần kiểm soát chặt hơn cache hoặc search index có thể tái tạo.
-
-### Xác định source of truth
-
-Một giá trị có thể xuất hiện ở nhiều hệ thống. Cần chỉ rõ nơi nào có thẩm quyền:
-
-- Identity provider là nguồn danh tính và group membership.
-- Service catalog là nguồn service ownership và metadata sản phẩm theo hợp đồng của tổ chức.
-- Policy engine hoặc entitlement store là nguồn quyết định quyền hiệu lực.
-- Workflow store là nguồn trạng thái operation.
-- Hệ thống runtime là nguồn observed state của workload.
-- Audit store là nguồn bằng chứng lịch sử.
-
-Không nên để migration chọn giá trị ngẫu nhiên giữa các bản sao. Nếu owner trong catalog khác owner trong cache hoặc template output, cần xác định nguồn authoritative và cách xử lý xung đột.
-
-### Lập bản đồ schema cũ sang schema mới
-
-Một migration cần ghi rõ:
-
-- Field cũ và field mới.
-- Thay đổi kiểu dữ liệu, cardinality hoặc semantics.
-- Giá trị mặc định và cách xử lý null.
-- Quy tắc chuyển đổi và chuẩn hóa.
-- Quan hệ cần tạo hoặc xóa.
-- Consumer cần nâng cấp.
-- Điều kiện validation.
-- Cách xử lý dữ liệu không thể ánh xạ tự động.
-
-Ví dụ, schema cũ có một trường owner dạng string:
+### Ví dụ resource intent và status
 
 ~~~yaml
-service:
-  name: orders-api
-  owner: team-commerce
-  environment: prod
-~~~
-
-Schema mới tách owner thành một định danh team và chuẩn hóa environment:
-
-~~~yaml
-service:
-  name: orders-api
-  ownerTeamId: team-commerce
-  environments:
-    - production
-  schemaVersion: 2
-~~~
-
-Đây không chỉ là đổi tên field. Nếu owner cũ chứa email cá nhân, group name hoặc alias không ổn định, migration cần tra identity/catalog mapping để tìm team ID hợp lệ. Nếu environment có các giá trị prod, prd và live, cần một bảng mapping đã được xác nhận.
-
-## Thiết kế migration tương thích
-
-### Expand-contract pattern
-
-Expand-contract là cách tiến hóa schema theo nhiều giai đoạn để phiên bản cũ và mới có thể cùng hoạt động trong một khoảng chuyển tiếp.
-
-**Expand:**
-
-- Thêm field hoặc cấu trúc mới.
-- Giữ field cũ để consumer hiện tại chưa bị lỗi.
-- Nâng cấp reader để hiểu cả định dạng cũ và mới.
-- Bắt đầu ghi field mới hoặc dual-write có kiểm soát.
-
-**Migrate:**
-
-- Chuyển dữ liệu cũ sang cấu trúc mới.
-- Backfill theo batch có checkpoint.
-- Đối chiếu dữ liệu và sửa trường hợp lỗi.
-- Theo dõi producer nào còn ghi định dạng cũ.
-
-**Contract:**
-
-- Ngừng ghi định dạng cũ.
-- Xác nhận không còn consumer đọc field cũ.
-- Xóa field cũ hoặc compatibility adapter.
-- Tăng schema version và cập nhật tài liệu/hợp đồng.
-
-Không nên xóa field cũ ngay khi đã thêm field mới. Các instance application chưa được nâng cấp có thể vẫn cần đọc hoặc ghi field cũ.
-
-### Tương thích ngược và tương thích xuôi
-
-Backward compatibility nghĩa là consumer mới có thể đọc dữ liệu cũ hoặc tương tác với producer cũ theo hợp đồng đã định. Forward compatibility nghĩa là consumer cũ có thể bỏ qua hoặc chịu được phần mở rộng từ producer mới trong giới hạn đã thiết kế.
-
-Ví dụ, thêm một field optional thường dễ tương thích hơn việc đổi kiểu của field hiện có. Tuy nhiên, consumer cũ có thể từ chối field lạ nếu schema validation quá nghiêm. Một enum mới có thể làm consumer cũ lỗi nếu không có nhánh xử lý unknown value.
-
-Trước khi rollout, cần xác định ma trận:
-
-| Producer | Consumer | Câu hỏi cần xác minh |
-|---|---|---|
-| Cũ | Cũ | Hành vi hiện tại vẫn hoạt động |
-| Mới | Cũ | Consumer cũ có chịu được dữ liệu mới không? |
-| Cũ | Mới | Consumer mới có đọc được dữ liệu cũ không? |
-| Mới | Mới | Hai bên dùng cùng semantics mới không? |
-
-Trong hệ thống nhiều service, rollout không xảy ra đồng thời. Ma trận tương thích giúp tránh tình trạng API mới phát field mà worker cũ không hiểu.
-
-### Thay đổi additive và breaking change
-
-Các thay đổi additive thường ít rủi ro hơn:
-
-- Thêm field optional.
-- Thêm metadata không làm thay đổi semantics hiện tại.
-- Thêm event type mới mà consumer có thể bỏ qua theo hợp đồng.
-- Thêm một giá trị mặc định rõ ràng.
-
-Các thay đổi có thể phá vỡ tương thích:
-
-- Xóa hoặc đổi tên field đang được sử dụng.
-- Đổi string thành object hoặc array.
-- Thay đổi ý nghĩa của một enum hiện có.
-- Chuyển quan hệ một-nhiều thành nhiều-nhiều.
-- Đổi đơn vị đo hoặc timezone.
-- Thay đổi cách diễn giải trạng thái terminal.
-- Đổi identity key hoặc tenant boundary.
-
-Một thay đổi có thể additive về cú pháp nhưng breaking về ngữ nghĩa. Ví dụ, trường owner vẫn tồn tại nhưng đổi nghĩa từ “team chịu trách nhiệm” thành “tenant tính chi phí”. Consumer có thể tiếp tục chạy mà đưa ra quyết định sai. Do đó, migration phải kiểm tra semantics, không chỉ kiểm tra JSON/YAML schema.
-
-### Versioning cho API và event
-
-API và event contract nên có version hoặc cơ chế schema registry rõ ràng. Khi thay đổi breaking, có thể tạo endpoint/event version mới hoặc một giai đoạn tương thích được công bố.
-
-Không nên tăng event version cho mọi thay đổi nội bộ không ảnh hưởng contract. Ngược lại, không nên giữ nguyên version nếu semantics hoặc required fields đã thay đổi theo cách consumer cần xử lý khác.
-
-Consumer nên:
-
-- Kiểm tra version được hỗ trợ.
-- Xử lý unknown optional fields.
-- Từ chối version không tương thích một cách rõ ràng.
-- Ghi nhận event không hỗ trợ vào quarantine hoặc dead-letter.
-- Có thể chạy contract test với producer trước khi rollout.
-
-## Thực hiện backfill có kiểm soát
-
-### Chia migration thành batch
-
-Với số lượng lớn service hoặc resource, không nên migrate tất cả trong một transaction dài. Chia thành batch nhỏ giúp kiểm soát lock, tải database, thời gian retry và phạm vi lỗi.
-
-Mỗi batch cần:
-
-- Xác định tập record đầu vào.
-- Có cursor hoặc checkpoint ổn định.
-- Có giới hạn số record và thời gian.
-- Ghi số lượng thành công, bỏ qua và lỗi.
-- Cho phép retry an toàn.
-- Không bỏ qua record lỗi mà không có báo cáo.
-
-Có thể chia theo tenant, namespace, thời điểm tạo hoặc hash range. Cách chia phải tránh một tenant lớn chiếm hết tài nguyên hoặc làm một batch quá lâu.
-
-### Idempotent backfill
-
-Backfill cần có thể chạy lại mà không làm dữ liệu sai hoặc nhân đôi. Ví dụ, cập nhật ownerTeamId chỉ khi chưa được migrate hoặc khi revision vẫn bằng giá trị đã đọc. Tạo quan hệ contributor nên dùng khóa duy nhất theo service/team/role.
-
-Không nên thực hiện một thao tác kiểu “append mọi quan hệ” mỗi lần retry nếu không có uniqueness constraint. Với migration cần chuyển đổi nhiều bảng, dùng transaction hoặc operation marker để bảo đảm các bước liên quan không bị tách rời.
-
-### Checkpoint và migration ledger
-
-Migration ledger ghi nhận tiến độ theo phiên bản và phạm vi. Ví dụ:
-
-~~~yaml
-apiVersion: platform.example.io/v1
-kind: MetadataMigration
+apiVersion: idp.example/v1
+kind: Workload
 metadata:
-  id: service-catalog-v1-to-v2
+  id: component:default/orders-api
+  ownerRef: group:default/team-checkout
 spec:
-  sourceSchema: 1
-  targetSchema: 2
-  batchSize: 250
-  strategy: expand-backfill-contract
+  runtimeProfileRef: http-standard@4.0.0
+  replicas: 3
 status:
-  phase: BACKFILLING
-  lastCheckpoint: service-0750
-  processed: 750
-  succeeded: 742
-  skipped: 5
-  failed: 3
-  startedAt: "2026-12-01T02:00:00Z"
-  updatedAt: "2026-12-01T02:18:00Z"
+  observedGeneration: 12
+  phase: READY
+  conditions:
+    - type: Available
+      status: "True"
+      reason: MinimumReplicasAvailable
+      observedAt: "2026-12-01T10:30:00Z"
 ~~~
 
-Đây là metadata minh họa. Ledger cần có migration ID, source/target schema, phạm vi, checkpoint, counts, trạng thái và thời điểm. Có thể lưu lỗi theo record ở bảng riêng để tránh nhồi payload nhạy cảm vào ledger.
+Đây là schema IDP minh họa. `spec` mô tả desired state; `status` do control plane/provider cập nhật. `observedGeneration` giúp biết status đang xác nhận generation nào. Nếu spec tăng generation lên 13 nhưng status vẫn quan sát generation 12, portal không được báo READY cho desired state mới.
 
-Checkpoint phải biểu diễn ranh giới đã commit. Nếu worker xử lý xong batch nhưng crash trước khi cập nhật checkpoint, lần chạy sau cần phát hiện record đã migrate và không lặp side effect. Nếu checkpoint được cập nhật trước dữ liệu, record có thể bị bỏ qua vĩnh viễn. Thứ tự commit và idempotency phải được thiết kế cùng nhau.
+## 4. Trạng thái công việc trong platform là một state machine
 
-### Xử lý record không thể migrate tự động
+Một operation có thể cấp service, tạo database, triển khai workload, rotate credential hoặc nâng cấp capability. Nó thường chạy bất đồng bộ, có retry và có thể tồn tại lâu hơn một request HTTP.
 
-Một số record có thể thiếu owner, environment không hợp lệ, reference bị dangling hoặc chứa giá trị không còn ánh xạ. Không nên tự điền giá trị mặc định không có căn cứ.
-
-Có thể phân loại:
-
-- **Migrated**: chuyển đổi thành công và vượt validation.
-- **Skipped**: đã ở schema đích hoặc được miễn trừ có lý do.
-- **Needs review**: thiếu thông tin hoặc có xung đột.
-- **Failed**: lỗi kỹ thuật hoặc vi phạm constraint.
-- **Quarantined**: dữ liệu nghi ngờ hoặc không an toàn để tiếp tục.
-
-Mỗi record ngoại lệ cần có lý do, owner xử lý và đường dẫn khắc phục. Migration chỉ được coi là hoàn tất khi tỷ lệ record chưa xử lý nằm trong ngưỡng được phê duyệt và không ảnh hưởng ranh giới quyền hoặc dữ liệu quan trọng.
-
-## Xác minh tính đúng đắn sau migration
-
-### Kiểm tra cấu trúc và ràng buộc
-
-Các kiểm tra cơ bản gồm:
-
-- Tất cả field bắt buộc có mặt.
-- Kiểu dữ liệu và enum hợp lệ.
-- ID không trùng trong phạm vi cần duy nhất.
-- Foreign key hoặc reference trỏ tới đối tượng tồn tại.
-- Quan hệ không vi phạm cardinality mới.
-- Tenant và owner scope hợp lệ.
-- Timestamp, timezone và đơn vị đo được chuẩn hóa.
-- Không còn field cũ ngoài phạm vi được phép trong giai đoạn contract.
-
-Schema validation là cần thiết nhưng chưa đủ. Một record có thể đúng cú pháp nhưng sai nghiệp vụ, ví dụ service production bị gán sang tenant development hoặc owner không chịu trách nhiệm về service.
-
-### Kiểm tra invariant nghiệp vụ
-
-Invariant là điều kiện phải luôn đúng sau migration. Ví dụ:
-
-- Mỗi service production có một owner team hợp lệ.
-- Mỗi resource thuộc một tenant quản lý chính hoặc có quy tắc shared ownership.
-- Environment trong catalog khớp với deployment inventory.
-- Quota con không vượt giới hạn cha theo mô hình phân bổ cứng.
-- Mọi workflow đang chạy có operation ID và state hợp lệ.
-- Mọi entitlement tạm thời có expiration.
-- Mọi deployment record trỏ tới artifact digest tồn tại.
-
-Kiểm tra invariant giúp phát hiện sai lệch mà schema validator không thể nhận biết.
-
-### Đối chiếu số lượng và checksum
-
-Với migration có chuyển dữ liệu hàng loạt, có thể so sánh:
-
-- Tổng số record theo tenant/type.
-- Số record migrated, skipped, failed và quarantined.
-- Số quan hệ trước và sau.
-- Tổng resource count theo environment.
-- Hash hoặc checksum của các field cần bảo toàn.
-- Tổng quota, usage hoặc cost allocation.
-
-Không phải field nào cũng có thể so sánh byte-for-byte vì schema mới có thể chuẩn hóa dữ liệu. Cần định nghĩa canonical representation và invariant tương đương trước khi tính checksum.
-
-### Shadow read và so sánh kết quả
-
-Trong giai đoạn chuyển tiếp, một số request có thể đọc cả schema cũ và mới nhưng chỉ dùng một nguồn làm kết quả chính. Kết quả từ nguồn còn lại được so sánh ở chế độ shadow.
-
-Ví dụ, Portal tiếp tục hiển thị owner từ field cũ trong khi backend tính ownerTeamId từ schema mới. Hệ thống ghi nhận mismatch để xử lý mà không ảnh hưởng người dùng.
-
-Shadow read hữu ích khi:
-
-- Muốn kiểm tra mapping trên traffic thật.
-- Chưa sẵn sàng chuyển toàn bộ consumer.
-- Có thể so sánh kết quả mà không tạo side effect.
-
-Không nên để shadow path gọi API destructive hoặc tạo resource. Nó chỉ nên đọc và đánh giá.
-
-### Canary migration
-
-Thay vì migrate toàn bộ tenant cùng lúc, có thể chọn một nhóm nhỏ có dữ liệu đại diện. Sau khi validation và quan sát đạt, mở rộng dần.
-
-Canary cần chọn cả trường hợp bình thường và trường hợp biên: tenant lớn, shared service, service có nhiều environment, owner đã thay đổi và record cũ. Nếu chỉ chọn một tenant đơn giản, kết quả có thể không đại diện.
-
-## Quản lý trạng thái công việc có kiểm chứng
-
-### Trạng thái phải phản ánh điều đã xảy ra
-
-Một workflow có thể có trạng thái QUEUED, RUNNING, SUCCEEDED hoặc FAILED. Tuy nhiên, tên trạng thái chỉ có giá trị khi có quy tắc chuyển tiếp và bằng chứng hỗ trợ.
-
-Ví dụ, worker gửi yêu cầu tạo database rồi nhận HTTP 202. Điều đó chỉ chứng minh request được tiếp nhận, không chứng minh database đã sẵn sàng. Trạng thái operation nên là PROVISIONING hoặc WAITING_FOR_RESOURCE, cho tới khi controller xác minh resource tồn tại và đạt điều kiện Ready.
-
-Tương tự, một migration worker ghi xong record không chứng minh dữ liệu mới hợp lệ. Cần có validation result và checkpoint được commit.
-
-### State machine rõ ràng
-
-Một state machine cho operation có thể gồm:
-
-| State | Ý nghĩa |
-|---|---|
-| REQUESTED | Yêu cầu được tạo |
-| VALIDATING | Kiểm tra input, quyền và policy |
-| QUEUED | Đang chờ worker |
-| RUNNING | Một bước đang thực thi |
-| WAITING | Chờ dependency hoặc hệ thống ngoài |
-| VERIFYING | Đang kiểm tra kết quả |
-| SUCCEEDED | Mục tiêu đã đạt và được xác minh |
-| FAILED | Lỗi không thể tự tiếp tục |
-| RETRYING | Đang chờ hoặc thực hiện retry |
-| BLOCKED | Thiếu điều kiện hoặc cần quyết định |
-| CANCEL_REQUESTED | Có yêu cầu hủy |
-| CANCELLED | Đã dừng và xác minh trạng thái sau hủy |
-
-Các trạng thái terminal thường là SUCCEEDED, FAILED và CANCELLED, nhưng một số hệ thống có thể cho phép retry một operation FAILED bằng cách tạo attempt mới. Không nên âm thầm chuyển một operation đã kết thúc trở lại RUNNING; hãy tạo retry attempt hoặc operation revision có liên kết.
-
-### Quy tắc chuyển trạng thái
-
-State machine cần định nghĩa:
-
-- Trạng thái bắt đầu hợp lệ.
-- Những transition được phép.
-- Điều kiện trước khi chuyển.
-- Actor hoặc worker được phép chuyển.
-- Bằng chứng cần ghi.
-- Xử lý duplicate event.
-- Cách retry, cancel và resume.
-- Ý nghĩa terminal và cách tạo attempt mới.
-
-Ví dụ:
+### State machine mẫu
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> REQUESTED
-    REQUESTED --> VALIDATING
-    VALIDATING --> QUEUED
-    VALIDATING --> BLOCKED
-    VALIDATING --> FAILED
+    [*] --> SUBMITTED
+    SUBMITTED --> ACCEPTED
+    ACCEPTED --> QUEUED
     QUEUED --> RUNNING
-    RUNNING --> WAITING
-    WAITING --> RUNNING
-    RUNNING --> VERIFYING
-    VERIFYING --> SUCCEEDED
-    VERIFYING --> RETRYING
-    RETRYING --> QUEUED
+    RUNNING --> SUCCEEDED
+    RUNNING --> RETRY_WAIT
+    RETRY_WAIT --> RUNNING
     RUNNING --> FAILED
-    QUEUED --> CANCEL_REQUESTED
-    RUNNING --> CANCEL_REQUESTED
-    CANCEL_REQUESTED --> CANCELLED
-    BLOCKED --> VALIDATING
+    RUNNING --> CANCELLING
+    CANCELLING --> CANCELLED
+    RUNNING --> TIMED_OUT
+    SUCCEEDED --> [*]
+    FAILED --> [*]
+    CANCELLED --> [*]
+    TIMED_OUT --> [*]
 ~~~
 
-Sơ đồ là một ví dụ. Mỗi transition cần được kiểm tra trong backend. Không nên để client gửi tùy ý `status=SUCCEEDED` hoặc tự chuyển operation sang trạng thái terminal.
+Đây là state machine rút gọn. Một workflow thực tế có thể có states như `WAITING_APPROVAL`, `BLOCKED`, `PAUSED`, `COMPENSATING`, `PARTIALLY_SUCCEEDED` hoặc `UNKNOWN`.
 
-### Lưu state transition như event
+### Mỗi trạng thái phải có semantics rõ
 
-Thay vì chỉ ghi đè một cột status, có thể lưu transition event:
+| State | Ý nghĩa | Điều kiện |
+| --- | --- | --- |
+| SUBMITTED | Request đã được nhận vào API | Request validation đã bắt đầu/hoàn tất theo contract |
+| ACCEPTED | Operation ID đã được tạo | Caller có quyền và intent hợp lệ |
+| QUEUED | Đang chờ worker/capacity | Durable queue record tồn tại |
+| RUNNING | Một worker đang thực hiện | Lease/claim hợp lệ |
+| RETRY_WAIT | Chờ retry theo policy | Retryable failure và next-attempt time được ghi |
+| BLOCKED | Chờ dependency/approval | Block reason và owner/action rõ |
+| SUCCEEDED | Desired outcome đã được xác minh | Postconditions và provider evidence đạt |
+| FAILED | Không thể tiếp tục theo policy | Failure reason và recovery path rõ |
+| CANCELLING | Đang dừng có kiểm soát | Cancellation requested, side effects đang được xử lý |
+| CANCELLED | Operation dừng và trạng thái cuối đã được xác minh | Không còn worker/side effect chưa kiểm soát |
+| TIMED_OUT | Vượt deadline theo contract | Cần xác định provider operation có còn chạy không |
+| UNKNOWN | Không đủ evidence để xác định | Cần reconciliation; không được coi là success |
 
-~~~json
-{
-  "eventId": "op-9921-seq-7",
-  "operationId": "op-9921",
-  "sequence": 7,
-  "fromState": "VERIFYING",
-  "toState": "SUCCEEDED",
-  "occurredAt": "2026-12-01T03:18:45Z",
-  "actor": {
-    "type": "controller",
-    "id": "workspace-controller"
-  },
-  "evidence": [
-    {
-      "type": "resource-condition",
-      "reference": "k8s://cluster-a/ns-commerce/workspace-184",
-      "result": "Ready"
-    },
-    {
-      "type": "health-check",
-      "reference": "check-781",
-      "result": "passed"
-    }
-  ],
-  "reasonCode": "TARGET_STATE_VERIFIED"
-}
-~~~
+### Không đồng nhất “worker kết thúc” với “operation thành công”
 
-Transition event hỗ trợ dựng lại lịch sử, audit actor và xác định vì sao trạng thái thay đổi. Current state có thể được materialize để truy vấn nhanh, nhưng cần có event history hoặc bằng chứng tương đương để điều tra.
+Worker có thể kết thúc vì process bị kill, lease hết hạn hoặc network timeout. Provider có thể đã tạo resource dù worker không nhận được response. Operation cần reconciliation để xác định kết quả thực tế. Nếu evidence thiếu, state phù hợp là `UNKNOWN` hoặc `RECONCILING`, không phải `FAILED` hay `SUCCEEDED` theo phỏng đoán.
 
-### Optimistic concurrency và sequence
+## 5. Invariant trước khi di chuyển
 
-Hai worker có thể cùng cập nhật operation. Nếu không có kiểm soát, worker cũ có thể ghi RUNNING sau khi worker mới đã ghi SUCCEEDED.
+Invariant là điều kiện phải đúng trước và sau migration. Chúng làm rõ dữ liệu nào không được mất hoặc thay đổi semantics.
 
-Có thể dùng object version, sequence number hoặc compare-and-swap:
+### Invariant metadata
 
-~~~sql
-UPDATE operations
-   SET state = :next_state,
-       version = version + 1,
-       updated_at = CURRENT_TIMESTAMP
- WHERE operation_id = :operation_id
-   AND state = :expected_state
-   AND version = :expected_version;
-~~~
+- Mỗi resource identity vẫn duy nhất.
+- Mỗi service có owner hợp lệ hoặc được đánh dấu orphan có chủ đích.
+- Relationship không trỏ tới entity không tồn tại.
+- Criticality/data classification giữ nguyên hoặc có mapping được duyệt.
+- Desired state không bị ghi đè bởi observed state.
+- Source revision/image digest/provenance không bị mất.
+- Lifecycle status không tự chuyển sang trạng thái mới chỉ vì migration.
+- Exception/approval còn đúng scope và expiry.
 
-Nếu số dòng cập nhật bằng 0, trạng thái đã thay đổi hoặc worker đang dùng version cũ. Worker cần đọc lại state và quyết định bỏ qua, retry hoặc báo conflict. Không được ghi đè mù.
+### Invariant operation
 
-## Bằng chứng cho trạng thái hoàn tất
+- Operation ID không bị tái sử dụng.
+- State transition tuân theo state machine.
+- Terminal state không bị ghi đè bởi event cũ.
+- Attempt count và retry history không giảm/mất.
+- Idempotency key được bảo toàn trong scope.
+- Running operation có owner/lease hoặc được đưa vào recovery.
+- Job checkpoint và input reference được bảo toàn.
+- Success chỉ được ghi khi postconditions có evidence.
 
-### Evidence cần gắn với mục tiêu
+### Invariant business
 
-Mỗi operation nên xác định trước điều kiện thành công. Ví dụ:
+Một migration catalog có thể giữ đúng số record nhưng vẫn sai business nếu owner của payment service bị gán nhầm, dependency edge bị đảo hoặc một operation provision database bị đánh dấu thành công khi chưa có endpoint. Hãy viết invariant theo ý nghĩa nghiệp vụ, không chỉ theo cấu trúc database.
 
-| Operation | Bằng chứng có thể cần |
-|---|---|
-| Create workspace | Namespace tồn tại, workload Ready, endpoint hoạt động, owner/tenant mapping đúng |
-| Deploy service | Artifact digest được triển khai, rollout hoàn tất, health check đạt |
-| Grant entitlement | Entitlement active, scope đúng, expiry được đặt và enforcement xác nhận |
-| Migrate metadata | Record schema đích hợp lệ, invariant đạt, checkpoint được commit |
-| Decommission resource | Resource không còn tồn tại hoặc được giữ theo retention, quyền đã thu hồi |
-| Publish template | Template version được đăng ký, schema validation và consumer compatibility đạt |
+## 6. Xác định source of truth cho từng field
 
-Không nên dùng một dấu hiệu duy nhất nếu mục tiêu có nhiều điều kiện. Ví dụ, deployment rollout complete chưa chứng minh endpoint phục vụ request thành công; cần health/smoke check theo yêu cầu.
+Trước khi mapping, lập field ownership matrix.
 
-### Evidence reference và evidence snapshot
+| Field | Source of truth đề xuất | Nguồn quan sát/đối chiếu |
+| --- | --- | --- |
+| Service ID | Catalog identity registry | Git metadata, runtime labels |
+| Owner team | Identity/catalog governance | Directory/group membership |
+| Description/tags | Catalog hoặc repo metadata theo policy | Catalog API |
+| Declared runtime profile | Git/workload spec | Deployment manifest |
+| Observed runtime profile | Controller/provider | Runtime inventory |
+| Image digest | Artifact registry/deployment spec | Runtime container status |
+| Operation state | Workflow/operation store | Worker events, provider readback |
+| Approval status | Governance workflow | Audit record |
+| Provider resource ID | Provider API/controller state | Cloud inventory |
+| Exception expiry | Governance record | Policy engine |
+| Job checkpoint | Job engine/durable checkpoint store | Execution log |
 
-Evidence có thể là:
+Một field có thể có nhiều bản sao cache. Chỉ một nơi được quyền quyết định; các bản sao phải có source reference, revision và last-synced timestamp.
 
-- Resource condition từ Kubernetes hoặc cloud API.
-- Test report và policy decision.
-- Artifact digest và signature verification.
-- Health check hoặc synthetic transaction.
-- Audit event từ hệ thống đích.
-- Migration validation report.
-- Approval record.
-- Checkpoint và checksum.
+### Tránh “last write wins” cho mọi metadata
 
-Có thể lưu reference tới hệ thống nguồn cùng snapshot tối thiểu của kết quả. Reference cần ổn định và có quyền truy cập; snapshot giúp giữ kết luận ngay cả khi hệ thống nguồn hết retention. Với bằng chứng quan trọng, lưu cả nguồn, timestamp, version và integrity hash.
+Nếu owner được sửa trong Git và catalog cùng lúc, timestamp mới nhất không chứng minh thay đổi hợp lệ. Cần quy tắc authority: ví dụ owner chỉ đổi qua directory-backed catalog workflow, còn Git chỉ tham chiếu owner ID. Conflict phải được báo và giải quyết theo policy.
 
-### Freshness và stale status
+## 7. Identity mapping và giữ nguyên định danh
 
-Một status có thể từng đúng nhưng hiện đã cũ. Ví dụ, workspace được xác minh Ready lúc 10:00 nhưng node bị lỗi lúc 10:05. Portal cần hiển thị thời điểm xác minh và freshness, thay vì coi trạng thái VERIFIED là đúng mãi mãi.
+Di chuyển giữa hai hệ thống thường thay cách biểu diễn ID. Catalog cũ có thể dùng integer ID, catalog mới dùng URN hoặc compound key.
 
-Có thể lưu:
+### Yêu cầu
 
-- `verifiedAt`: thời điểm kiểm tra.
-- `validUntil` hoặc freshness window.
-- `observedResourceVersion`: version resource đã quan sát.
-- `evidenceSource`: nguồn bằng chứng.
-- `verificationPolicyVersion`: quy tắc xác minh.
-- `lastObservedAt`: lần cuối nhận trạng thái từ hệ thống đích.
+- Giữ stable external ID nếu contract cho phép.
+- Lưu mapping old ID → new ID.
+- Không tái sử dụng ID cũ cho resource khác.
+- Xử lý collision và namespace.
+- Giữ alias/reference trong migration window.
+- Chuyển mọi relationship và foreign key.
+- Ghi provenance về hệ thống nguồn.
+- Cho phép tra cứu ngược để điều tra lịch sử.
 
-Nếu quá freshness window hoặc nguồn telemetry bị mất, status có thể chuyển thành STALE hoặc UNKNOWN. Không nên tự động hiển thị SUCCEEDED vĩnh viễn nếu mục tiêu cần duy trì liên tục.
-
-### Trạng thái không xác định
-
-Timeout không đồng nghĩa thất bại. Nếu API cloud timeout sau khi tạo resource, operation có thể ở UNKNOWN hoặc RECONCILING cho tới khi query hệ thống đích. Nếu worker crash, trạng thái RUNNING có thể đã lỗi thời.
-
-Một hệ thống tốt phân biệt:
-
-- FAILED: có bằng chứng thao tác thất bại.
-- UNKNOWN: chưa đủ bằng chứng xác định kết quả.
-- STALE: bằng chứng trước đây đã quá cũ.
-- BLOCKED: cần điều kiện hoặc quyết định bên ngoài.
-
-Không nên biến mọi timeout thành FAILED rồi retry mù, vì side effect có thể đã xảy ra.
-
-## Reconciliation giữa trạng thái mong muốn và thực tế
-
-### Controller không chỉ phát lệnh
-
-Controller hoặc reconciler liên tục so sánh desired state với observed state. Nếu desired state là RUNNING nhưng workload không tồn tại, controller có thể tạo lại theo policy. Nếu desired state là DECOMMISSIONED nhưng resource vẫn tồn tại, reconciler có thể tạo task cleanup hoặc cảnh báo.
-
-Reconciliation giúp xử lý:
-
-- Worker crash giữa các bước.
-- Event bị mất hoặc đến trễ.
-- Resource bị thay đổi ngoài workflow.
-- API timeout sau khi side effect đã xảy ra.
-- State store và runtime không đồng bộ.
-- Migration đã commit dữ liệu nhưng chưa cập nhật ledger.
-
-Controller cần giới hạn quyền và tôn trọng policy. Không nên tự động sửa mọi drift nếu thay đổi có thể do một thao tác được phê duyệt hoặc incident response.
-
-### Desired state và observed state phải có nguồn
-
-Desired state thường đến từ user request, catalog hoặc policy. Observed state đến từ hệ thống đích. Nếu hai bên cùng ghi vào một field status, rất dễ mất dấu nguồn gốc.
-
-Nên lưu riêng:
+### Mapping record minh họa
 
 ~~~yaml
-spec:
-  desiredState: RUNNING
-status:
-  observedState: READY
-  verificationState: VERIFIED
-  observedAt: "2026-12-01T03:18:45Z"
-  evidenceRef: "check-781"
-  resourceVersion: "42"
+source:
+  system: catalog-v1
+  entityType: service
+  id: "svc-004281"
+target:
+  system: catalog-v2
+  entityType: Component
+  id: component:default/orders-api
+mapping:
+  migrationId: catalog-move-2026-12
+  mappedAt: "2026-12-01T11:00:00Z"
+  method: explicit-registry-map
+  verified: true
 ~~~
 
-Đây là cấu trúc minh họa theo mô hình desired/observed. Người dùng hoặc API có thể thay đổi spec trong phạm vi quyền; controller cập nhật status dựa trên quan sát và bằng chứng.
+Không tạo ID đích bằng cách cắt chuỗi hoặc slugify tên nếu có thể gây collision. Tên hiển thị có thể thay đổi; identity phải ổn định.
 
-### Reconciliation không thay thế audit
+## 8. Schema mapping và semantics mapping
 
-Controller có thể đưa resource về trạng thái mong muốn nhưng cần ghi lại vì sao nó làm vậy. Một thay đổi ngoài workflow có thể là drift hợp lệ, thao tác khẩn cấp hoặc hành vi trái phép. Audit event và change reference giúp phân biệt.
+Schema mapping chuyển field từ cấu trúc cũ sang mới. Semantics mapping xác định ý nghĩa tương đương, không chỉ đổi tên.
 
-Khi reconciler sửa resource, cần lưu actor/workload identity, policy version, resource version trước/sau và operation ID. Với thao tác nhạy cảm, có thể yêu cầu approval thay vì tự sửa.
+| Source field | Target field | Transformation | Verification |
+| --- | --- | --- | --- |
+| `team_slug` | `ownerRef` | Resolve qua team registry | Owner tồn tại và active |
+| `service_name` | `metadata.name` | Normalize theo naming policy | Unique trong namespace |
+| `runtime_class` | `runtimeProfileRef` | Lookup compatibility mapping | Profile được support |
+| `is_live` | `lifecycle.status` | Boolean mapping có rule | Không suy ra runtime Ready |
+| `last_deploy` | `lastDeploymentAt` | Parse timezone và format | So sánh source timestamp |
+| `cluster_name` | `providerRef` | Resolve cluster identity | Provider inventory match |
+| `job_state` | `operation.phase` | State transition mapping | State semantics tương đương |
 
-## Rollback và phục hồi khi migration gặp lỗi
+### Các trường hợp cần xử lý riêng
 
-### Rollback schema không phải lúc nào cũng an toàn
+- Null khác empty string.
+- Unknown enum không được map thành success.
+- Timestamp phải giữ timezone và precision.
+- Units cần được chuyển đổi rõ ràng.
+- Boolean legacy có thể gộp nhiều trạng thái khác nhau.
+- Relationship nhiều-nhiều cần kiểm tra cardinality.
+- Deprecated field có thể không có target tương đương.
+- Field nhạy cảm cần redaction hoặc loại bỏ theo retention policy.
 
-Nếu migration đã ghi field mới, consumer mới đã dùng field đó hoặc dữ liệu đã được chuẩn hóa mất thông tin cũ, rollback database có thể không khôi phục được trạng thái ban đầu.
+Nếu không thể map semantics một cách an toàn, giữ record ở trạng thái `UNMAPPED`/`REVIEW_REQUIRED` và đưa vào exception queue. Không tự đặt default có thể làm thay đổi quyền hoặc trạng thái vận hành.
 
-Trước migration cần xác định:
+## 9. Metadata migration plan theo từng giai đoạn
 
-- Có thể restore snapshot không?
-- Field mới có thể chuyển ngược về field cũ không?
-- Có mất thông tin khi chuẩn hóa không?
-- Consumer nào đã bắt đầu ghi schema mới?
-- Có event hoặc side effect đã phát ra không?
-- Có cần dừng write trong lúc rollback không?
+Một quy trình có thể kiểm chứng thường gồm:
 
-Với thay đổi destructive, ưu tiên expand-contract và giữ compatibility window đủ dài. Sau khi contract xóa field cũ, có thể chỉ còn forward fix hoặc restore từ backup.
-
-### Rollback dữ liệu và forward fix
-
-Rollback dữ liệu phù hợp khi mapping ngược không mất thông tin và các consumer chưa phụ thuộc schema mới. Forward fix phù hợp khi migration đã được sử dụng hoặc dữ liệu mới không thể chuyển ngược an toàn.
-
-Forward fix có thể:
-
-- Sửa mapping sai.
-- Chạy lại batch lỗi.
-- Tạo migration bổ sung.
-- Rebuild derived index.
-- Cập nhật consumer compatibility.
-- Reconcile resource state với hệ thống đích.
-
-Không nên chạy lại toàn bộ migration nếu chỉ một batch lỗi. Dùng ledger, checkpoint và record-level result để giới hạn phạm vi sửa.
-
-### Dừng migration theo ngưỡng
-
-Migration có thể tự pause nếu:
-
-- Error rate vượt ngưỡng.
-- Validation mismatch tăng bất thường.
-- Database latency hoặc lock vượt giới hạn.
-- Consumer compatibility failure xuất hiện.
-- Resource quota hoặc cost vượt dự kiến.
-- Có thay đổi ownership hoặc policy trong lúc chạy.
-
-Pause cần giữ checkpoint và trạng thái từng batch. Khi resume, workflow phải xác minh điều kiện trước khi tiếp tục. Nếu điều kiện không còn phù hợp, yêu cầu review hoặc tạo migration plan mới.
-
-## Quan sát và báo cáo tiến độ migration
-
-### Chỉ số vận hành
-
-Nên theo dõi:
-
-| Chỉ số | Ý nghĩa |
-|---|---|
-| migration_records_total | Tổng số record trong phạm vi |
-| migration_processed_total | Số record đã được xử lý |
-| migration_succeeded_total | Số record đã migrate và validate thành công |
-| migration_failed_total | Số record lỗi |
-| migration_skipped_total | Số record được bỏ qua có lý do |
-| migration_backlog | Số record còn lại |
-| migration_duration | Thời gian thực hiện |
-| migration_batch_duration | Thời gian mỗi batch |
-| migration_validation_mismatch | Số mismatch theo invariant |
-| legacy_write_rate | Tần suất producer còn ghi schema cũ |
-| workflow_stale_status | Số operation có status quá cũ |
-| evidence_missing_total | Số operation thiếu evidence bắt buộc |
-
-Metric label nên có migration ID, schema version và tenant tier với cardinality được kiểm soát. Record ID, operation ID và payload hash nên nằm trong log/trace hoặc bảng chi tiết thay vì metric label.
-
-### Dashboard tiến độ
-
-Portal hoặc operations dashboard nên hiển thị:
-
-- Migration ID, source/target schema và owner.
-- Phạm vi tenant/service/resource.
-- Phase hiện tại và thời điểm bắt đầu.
-- Tổng record, processed, succeeded, failed và skipped.
-- Checkpoint gần nhất và batch đang chạy.
-- Validation result và mismatch.
-- Consumer/producer còn dùng schema cũ.
-- Pause/block reason và hành động tiếp theo.
-- Liên kết audit, logs và migration report.
-
-Không nên chỉ hiển thị phần trăm hoàn thành. Một migration đạt 99% nhưng 1% còn lại là service production không có owner có thể chưa được phép cutover.
-
-### Báo cáo trạng thái có thể kiểm chứng
-
-Một status report nên cho biết:
-
-- Trạng thái được cập nhật lúc nào.
-- Ai hoặc controller nào tạo ra.
-- Bằng chứng nào hỗ trợ kết luận.
-- Bằng chứng còn mới không.
-- Các điều kiện chưa đạt.
-- Có bước nào cần con người phê duyệt không.
-
-Nếu report được xuất ra file hoặc gửi sang hệ thống khác, cần có migration ID, report version, timestamp và hash để người nhận biết report thuộc lần chạy nào.
-
-## Ví dụ xuyên suốt: migrate service catalog từ schema v1 sang v2
-
-Platform cần chuẩn hóa service catalog để thay field owner dạng tự do bằng ownerTeamId, chuẩn hóa environment và hỗ trợ nhiều contributor. Catalog v1 hiện được sử dụng bởi Portal, API, scaffolder, alert router và reporting.
-
-**1. Inventory:** Đội Platform xác định catalog database là nguồn authoritative. Portal và API đọc owner; scaffolder tạo record; alert router dùng owner để định tuyến; reporting xuất dữ liệu theo environment. Một số worker cũ vẫn ghi schema v1.
-
-**2. Thiết kế v2:** Schema mới thêm ownerTeamId, contributors, environments dạng danh sách và schemaVersion=2. Field owner cũ được giữ trong giai đoạn tương thích. Mapping từ alias owner sang team ID được chuẩn bị và các giá trị environment được chuẩn hóa.
-
-**3. Expand:** Database thêm các field mới. Reader được nâng cấp để đọc v2 và fallback v1. Producer mới ghi cả owner cũ và ownerTeamId theo quy tắc dual-write tạm thời. Producer cũ vẫn hoạt động.
-
-**4. Canary:** Một nhóm service đại diện được migrate. Shadow read so sánh owner và environment từ hai schema. Validation phát hiện một record có owner là email cá nhân thay vì team; record được đưa vào NEEDS_REVIEW và chưa cutover.
-
-**5. Backfill:** Worker xử lý batch 250 record, ghi migration ledger và checkpoint. Unique constraints bảo đảm contributor không bị thêm trùng. Một batch lỗi do team ID không tồn tại được retry sau khi catalog team được sửa.
-
-**6. Validate:** Platform so sánh tổng số service, mapping owner, environment, dependency và tenant scope. Các invariant production owner và tenant mapping đạt. Mismatch còn lại được phân loại và có owner xử lý.
-
-**7. Cutover:** Portal và alert router chuyển sang đọc ownerTeamId. Metrics cho thấy không còn request fallback v1. Scaffolder và các producer khác được nâng cấp để chỉ ghi v2.
-
-**8. Contract:** Sau compatibility window, field owner cũ được ngừng ghi và xóa trong migration riêng. Schema version tăng theo policy; consumer cũ không còn được phép triển khai.
-
-**9. Verify work status:** Migration operation chỉ chuyển SUCCEEDED khi ledger cho biết toàn bộ record trong scope đã được xử lý, validation report đạt, legacy write rate bằng 0 trong cửa sổ quan sát và audit evidence được lưu. Dashboard hiển thị số record NEEDS_REVIEW còn lại như ngoại lệ được phê duyệt nếu có.
-
-Sơ đồ rollout:
+1. **Discover:** inventory record, schema, relationships, consumers và owners.
+2. **Classify:** xác định source of truth, sensitivity, criticality và transformation.
+3. **Design:** viết mapping, invariants, error handling và rollback strategy.
+4. **Snapshot:** tạo consistent snapshot và watermark.
+5. **Dry-run:** chạy transform trên sample/copy, tạo report.
+6. **Backfill:** chuyển dữ liệu theo batch/checkpoint.
+7. **Shadow-read:** đọc song song source và target, so sánh kết quả.
+8. **Reconcile:** sửa mismatch có owner và audit.
+9. **Cutover:** chuyển reader/writer theo thứ tự.
+10. **Observe:** theo dõi drift, errors và downstream behavior.
+11. **Retire:** ngừng source cũ sau retention/recovery window.
 
 ~~~mermaid
 flowchart TD
-    A[Inventory producers and consumers] --> B[Define schema v2 and mapping]
-    B --> C[Expand database and readers]
-    C --> D[Dual-write and shadow-read]
-    D --> E[Canary migration]
-    E --> F[Backfill with checkpoints]
-    F --> G[Validate schema and business invariants]
-    G --> H{Validation passes?}
-    H -->|No| I[Pause, review and repair]
-    I --> F
-    H -->|Yes| J[Cut over readers and producers]
-    J --> K[Observe legacy usage]
-    K --> L[Contract old schema]
-    L --> M[Verify migration evidence]
-    M --> N[SUCCEEDED]
+    A[Discover and inventory] --> B[Define mapping and invariants]
+    B --> C[Snapshot with watermark]
+    C --> D[Dry-run and validate]
+    D --> E[Backfill target]
+    E --> F[Shadow-read and compare]
+    F --> G{Invariants pass?}
+    G -->|No| H[Reconcile and repeat]
+    H --> F
+    G -->|Yes| I[Cut over readers/writers]
+    I --> J[Observe and verify]
+    J --> K[Retire source after recovery window]
 ~~~
 
-Ví dụ này cho thấy migration không kết thúc khi câu lệnh update cuối cùng chạy xong. Cần chứng minh consumer đã chuyển, dữ liệu đúng semantics và trạng thái công việc được xác nhận từ nhiều nguồn.
+Không xóa source ngay sau khi backfill xong. Cần thời gian quan sát target trong điều kiện traffic/operations thật.
 
-## Những sai lầm thường gặp
+## 10. Consistent snapshot, watermark và change capture
 
-- **Đổi schema và deploy đồng thời mọi thành phần**: rollout không đồng bộ dễ làm producer/consumer lỗi. Hãy dùng expand-contract và compatibility matrix.
-- **Dùng application version thay cho schema version**: không biết record đã migrate hay chưa. Hãy tách version của application, schema và object.
-- **Chỉ kiểm tra cú pháp dữ liệu**: record có thể hợp lệ nhưng sai owner hoặc tenant. Hãy kiểm tra business invariant.
-- **Backfill một lần trong transaction lớn**: lock và retry khó kiểm soát. Hãy chia batch, checkpoint và đo tải.
-- **Không thiết kế migration idempotent**: retry có thể nhân đôi quan hệ hoặc side effect. Hãy dùng unique constraint và conditional update.
-- **Cập nhật checkpoint trước dữ liệu**: record có thể bị bỏ qua. Hãy commit dữ liệu và checkpoint theo transaction hoặc cơ chế phục hồi rõ.
-- **Bỏ qua record lỗi bằng default value**: tạo metadata sai nhưng trông có vẻ hoàn chỉnh. Hãy quarantine hoặc yêu cầu review.
-- **Xóa field cũ ngay khi thêm field mới**: consumer cũ có thể ngừng hoạt động. Hãy đợi compatibility window và legacy usage bằng 0.
-- **Chỉ ghi đè một cột status**: mất lịch sử và không biết ai chuyển trạng thái. Hãy lưu transition event và actor.
-- **Coi HTTP 202 hoặc API success là công việc hoàn tất**: resource có thể chưa Ready. Hãy xác minh trạng thái ở hệ thống đích.
-- **Không phân biệt UNKNOWN với FAILED**: timeout có thể khiến side effect bị lặp. Hãy reconcile trước khi retry.
-- **Không kiểm tra freshness của evidence**: trạng thái VERIFIED có thể đã cũ. Hãy lưu verifiedAt và freshness policy.
-- **Cho client tự cập nhật terminal state**: người dùng có thể khai báo giả SUCCEEDED. Hãy để backend/controller có thẩm quyền chuyển state.
-- **Rollback schema mà không xét dữ liệu đã chuyển đổi**: có thể mất thông tin. Hãy chọn rollback hoặc forward fix theo khả năng đảo ngược.
-- **Chỉ hiển thị phần trăm migration**: phần lỗi nhỏ có thể chứa dữ liệu quan trọng. Hãy hiển thị mismatch, exception và owner.
+Nếu source vẫn nhận writes trong khi migration, snapshot đơn lẻ sẽ nhanh chóng stale.
 
-## Checklist di chuyển metadata và xác minh trạng thái công việc
+### Ba cách phổ biến
 
-- [ ] Inventory đầy đủ producer, consumer, datastore, cache, event và báo cáo liên quan.
-- [ ] Xác định source of truth cho từng loại metadata.
-- [ ] Phân biệt schema version, object version, API/event version và application version.
-- [ ] Lập mapping field cũ/mới, semantics, null/default và exception.
-- [ ] Định nghĩa compatibility matrix cho producer và consumer.
-- [ ] Dùng expand-contract cho thay đổi cần rollout nhiều giai đoạn.
-- [ ] Migration có batch, checkpoint, ledger và idempotency.
-- [ ] Record không ánh xạ được có trạng thái, lý do và owner xử lý.
-- [ ] Validation kiểm tra schema, reference, ownership, tenant và business invariant.
-- [ ] Có checksum/count reconciliation và shadow read hoặc canary khi phù hợp.
-- [ ] Chỉ cutover khi validation đạt và consumer cũ được kiểm soát.
-- [ ] Contract schema cũ sau khi legacy read/write không còn hoạt động.
-- [ ] Workflow có state machine, transition rule và terminal state rõ.
-- [ ] Mỗi transition ghi actor, timestamp, sequence và correlation reference.
-- [ ] Desired state, observed state và verification state được tách riêng.
-- [ ] Operation completion dựa trên evidence từ hệ thống đích.
-- [ ] UNKNOWN, STALE, BLOCKED và FAILED được phân biệt.
-- [ ] Controller/reconciler xử lý drift và trạng thái không đồng bộ.
-- [ ] Rollback/forward-fix plan được xác định trước migration.
-- [ ] Dashboard hiển thị checkpoint, mismatch, stale status và evidence.
-- [ ] Audit giữ lịch sử migration, policy, actor và kết quả xác minh.
+- **Maintenance freeze:** tạm ngừng writes trong khoảng cutover; đơn giản nhưng có thể gây downtime.
+- **Snapshot + change data capture (CDC):** copy snapshot trước, sau đó áp dụng changes từ log theo thứ tự.
+- **Dual-write:** application ghi cả source và target; dễ tạo inconsistency nếu không có transaction/outbox và reconciliation.
 
-Di chuyển metadata và trạng thái công việc có kiểm chứng giúp IDP tiến hóa schema mà không làm mất tính liên tục của các nhóm sử dụng nền tảng. Khi migration có compatibility, checkpoint, validation và cutover rõ ràng, còn workflow có state machine cùng evidence từ hệ thống đích, Platform có thể giải thích dữ liệu đã thay đổi thế nào và chứng minh một công việc thực sự hoàn tất tới đâu.
+### Watermark
+
+Watermark đánh dấu điểm source snapshot đã bao phủ. Ví dụ:
+- Database transaction/log sequence number.
+- Event stream offset.
+- Catalog revision.
+- Monotonic update sequence.
+
+Migration phải biết snapshot bao phủ đến đâu và CDC đã áp dụng đến đâu. Timestamp wall-clock đơn thuần có thể không đủ vì clock skew, transaction commit order và updates cùng timestamp.
+
+### Snapshot consistency
+
+Với database, dùng consistent snapshot/transaction isolation phù hợp. Với nhiều nguồn, có thể cần một cutover barrier hoặc version vector để biết trạng thái các nguồn tại thời điểm nhất quán. Không tuyên bố snapshot toàn hệ thống consistent nếu các hệ thống được chụp ở các thời điểm khác nhau mà không có reconciliation.
+
+## 11. Idempotency và checkpoint cho migration
+
+Migration job có thể bị retry vì network timeout, worker restart hoặc quota. Một bước phải có thể chạy lại mà không nhân đôi hoặc làm hỏng dữ liệu.
+
+### Idempotent transform
+
+Một transform nên xác định target record bằng stable source ID và migration version. Khi retry:
+- Nếu target chưa có, tạo mới.
+- Nếu target có cùng source revision, xác minh và bỏ qua.
+- Nếu target có revision mới hơn, không ghi đè mù quáng.
+- Nếu target khác nội dung không tương thích, tạo conflict.
+- Ghi kết quả theo batch/checkpoint.
+
+### Checkpoint record
+
+~~~yaml
+migrationId: catalog-move-2026-12
+partition: services-0004
+sourceWatermark: "lsn:0000A91F"
+lastSourceId: "svc-004281"
+processed: 500
+created: 472
+updated: 18
+skipped: 7
+failed: 3
+targetRevision: "catalog-rev-8821"
+updatedAt: "2026-12-01T11:30:00Z"
+~~~
+
+Checkpoint cần được commit sau khi batch target đã durable. Nếu ghi checkpoint trước data commit, retry có thể bỏ qua record chưa được lưu. Nếu ghi data trước checkpoint, retry có thể gặp lại record; idempotency xử lý trường hợp đó.
+
+### Batch sizing
+
+Chọn batch size dựa trên API rate limit, database lock, payload size, retry cost và reconciliation time. Batch nhỏ dễ resume nhưng overhead cao; batch lớn nhanh nhưng failure blast radius lớn. Đo throughput và error rate trong dry-run/canary trước khi tăng.
+
+## 12. Di chuyển trạng thái công việc đang chạy
+
+Metadata tĩnh thường dễ di chuyển hơn operation đang ở `RUNNING`, vì operation có side effects và tài nguyên đang được tạo.
+
+### Phân loại operation trước cutover
+
+- Terminal: `SUCCEEDED`, `FAILED`, `CANCELLED`, `TIMED_OUT`.
+- Queued: đang chờ worker.
+- Running: worker đang giữ lease và có thể đã tạo side effect.
+- Retry wait: đã có retry schedule.
+- Blocked: chờ approval/dependency.
+- Unknown: không xác định được provider/worker đã làm gì.
+
+### Chiến lược theo trạng thái
+
+| Source state | Chiến lược |
+| --- | --- |
+| Terminal | Copy history, status, timestamps và evidence; không chạy lại |
+| Queued | Chuyển queue record có idempotency key và scheduling metadata |
+| Running | Drain, checkpoint hoặc handoff lease có kiểm soát |
+| Retry wait | Bảo toàn retry count, next-attempt time và error classification |
+| Blocked | Chuyển dependency/approval reference và owner |
+| Unknown | Reconcile provider trước khi quyết định retry hoặc kết thúc |
+
+Không copy `RUNNING` thành `RUNNING` ở hệ thống đích nếu không có worker lease/ownership tương ứng. Hai worker cùng tin rằng mình sở hữu một operation có thể tạo tài nguyên trùng.
+
+## 13. Lease, fencing token và worker ownership
+
+Lease cho phép worker tạm thời sở hữu một operation. Nhưng lease hết hạn không chứng minh worker cũ đã dừng; process có thể bị partition mạng và tiếp tục chạy.
+
+### Fencing token
+
+Mỗi lần claim operation, cấp một token tăng đơn điệu. Provider adapter hoặc state store chỉ chấp nhận side effect từ token mới nhất.
+
+~~~text
+Operation op-123
+  Worker A claims lease -> fencing token 41
+  Worker A loses network; lease expires
+  Worker B claims lease -> fencing token 42
+  Worker B performs update with token 42 -> accepted
+  Worker A resumes with token 41 -> rejected as stale
+~~~
+
+Fencing token phải được kiểm tra ở nơi side effect được commit, không chỉ trong worker memory. Nếu provider API không hỗ trợ token, dùng idempotency key, conditional update/ETag hoặc reconciliation để giảm rủi ro.
+
+### Handoff khi migration
+
+1. Ngừng nhận operation mới vào source queue.
+2. Đợi operation đang chạy tới checkpoint hoặc safe point.
+3. Thu hồi/expire lease theo protocol.
+4. Xác nhận worker cũ không còn được quyền commit.
+5. Chuyển operation và attempt metadata.
+6. Cấp lease/token mới cho worker đích.
+7. Resume từ checkpoint hoặc reconcile provider.
+8. Xác minh side effects không bị nhân đôi.
+
+Không kill worker đang chạy rồi giả định state đã an toàn. Nếu không có checkpoint/handoff, có thể phải chờ job hoàn tất hoặc đưa vào recovery queue.
+
+## 14. Status mapping phải bảo toàn semantics
+
+Một hệ thống cũ có thể có `DONE`, `ERROR`, `IN_PROGRESS`, trong khi hệ thống mới dùng state machine chi tiết hơn.
+
+### Mapping không nên suy đoán
+
+| Legacy state | Target state gợi ý | Điều kiện |
+| --- | --- | --- |
+| `NEW` | `SUBMITTED` | Request đã được ghi durable |
+| `WAITING` | `QUEUED` hoặc `BLOCKED` | Phân biệt chờ worker với chờ dependency |
+| `IN_PROGRESS` | `RUNNING` hoặc `UNKNOWN` | Có lease/worker evidence mới dùng RUNNING |
+| `DONE` | `SUCCEEDED` | Có completion evidence và postconditions |
+| `ERROR` | `FAILED` | Failure terminal; nếu retryable thì map khác |
+| `CANCELLED` | `CANCELLED` | Cancellation đã dừng side effects |
+| `TIMEOUT` | `TIMED_OUT` hoặc `UNKNOWN` | Xác định provider operation còn chạy hay không |
+| `PARTIAL` | `PARTIALLY_SUCCEEDED`/`RECONCILING` | Có một phần side effects đã commit |
+
+### Giữ legacy status và mapped status
+
+Lưu cả:
+- `sourceState` nguyên gốc.
+- `targetPhase` đã mapping.
+- `mappingRuleVersion`.
+- `migrationId`.
+- `evidenceRefs`.
+- `mappedAt`.
+- `confidence` hoặc `verificationStatus`.
+
+Nhờ vậy, khi mapping rule được sửa, có thể tính lại target state mà không mất trạng thái ban đầu.
+
+## 15. State transition versioning
+
+State machine cũng là một contract có version. Thêm state, đổi terminal state hoặc đổi transition có thể ảnh hưởng worker cũ, dashboards và automation.
+
+### Ví dụ transition rules
+
+~~~text
+SUBMITTED -> ACCEPTED
+ACCEPTED  -> QUEUED | BLOCKED | REJECTED
+QUEUED    -> RUNNING | CANCELLED
+RUNNING   -> SUCCEEDED | RETRY_WAIT | FAILED | CANCELLING | UNKNOWN
+RETRY_WAIT -> RUNNING | FAILED | CANCELLED
+BLOCKED   -> QUEUED | CANCELLED | FAILED
+CANCELLING -> CANCELLED | UNKNOWN
+UNKNOWN   -> RECONCILING
+RECONCILING -> SUCCEEDED | FAILED | RETRY_WAIT | MANUAL_REVIEW
+~~~
+
+Đây là ví dụ. Mỗi transition cần actor, precondition, expected generation/version và event record. Không cho client gửi trực tiếp `phase: SUCCEEDED` để cập nhật operation state.
+
+### Terminal state phải được bảo vệ
+
+Một event cũ `RUNNING` đến sau `SUCCEEDED` không được làm operation quay lại RUNNING. Dùng sequence number/generation, compare-and-set hoặc state transition validation. Nếu có correction sau terminal, ghi một correction/reconciliation event riêng với audit, không xóa lịch sử.
+
+## 16. Event ordering, duplicate và stale update
+
+Hệ thống phân tán thường giao event ít nhất một lần, có thể duplicate hoặc đến sai thứ tự. Migration không loại bỏ đặc tính đó.
+
+### Mỗi status event nên mang
+
+- Operation ID/resource ID.
+- Event ID duy nhất.
+- State sequence/version.
+- Attempt number.
+- Worker/fencing token.
+- Event type và schema version.
+- Occurred-at và recorded-at.
+- Correlation/causation ID.
+- Source system và migration lineage.
+
+### Quy tắc xử lý
+
+- Deduplicate theo event ID.
+- Reject hoặc quarantine sequence cũ.
+- Không dùng timestamp đơn lẻ làm ordering guarantee.
+- Validate transition trước khi apply.
+- Giữ raw event trong audit/retention scope.
+- Reconcile nếu sequence gap.
+- Tách event arrival time khỏi business occurrence time.
+
+### Sequence example
+
+Nếu target đã nhận sequence 18 `SUCCEEDED`, sau đó event sequence 16 `RUNNING` đến muộn, target bỏ qua state mutation nhưng vẫn có thể lưu raw event để audit. Nếu nhận sequence 20 mà thiếu 19, operation có thể chuyển sang `RECONCILING` để lấy snapshot mới từ source/provider.
+
+## 17. Transactional outbox và dual-write
+
+Khi một service vừa cập nhật database vừa phát event, có nguy cơ một thao tác thành công còn thao tác kia thất bại.
+
+### Transactional outbox
+
+Trong cùng transaction:
+1. Cập nhật operation/resource record.
+2. Ghi outbox event.
+3. Commit database.
+4. Publisher đọc outbox và phát event.
+5. Consumer deduplicate event và cập nhật projection.
+
+Điều này giảm tình trạng DB state thay đổi nhưng event bị mất. Nó không tự đảm bảo exactly-once end-to-end; consumer vẫn cần idempotency.
+
+### Dual-write giữa source và target
+
+Nếu migration ghi đồng thời vào hai catalog, một write có thể thành công còn write kia fail. Có thể dùng:
+- Single writer + CDC replication.
+- Outbox + target projector.
+- Write-through orchestrator có retry/reconciliation.
+- Temporary freeze và final delta sync.
+
+Không để hai hệ thống cùng là authority mà không có conflict policy. Nếu dual-write bắt buộc, ghi rõ ordering, idempotency, retry và conflict resolution.
+
+## 18. Metadata relationship và graph integrity
+
+Service catalog là graph: component, API, resource, team, system, domain và dependency. Chuyển node mà quên edge sẽ làm catalog trông đủ record nhưng mất topology.
+
+### Quan hệ cần kiểm tra
+
+- Service → owner/team.
+- Service → system/domain.
+- Service → API/event.
+- Workload → runtime profile/provider.
+- Service → database/queue.
+- Operation → resource/service.
+- Resource → environment/cluster/region.
+- Approval → operation/change.
+- Exception → policy/resource/owner.
+- Repository → source template/version.
+
+### Graph migration
+
+1. Migrate entity identities trước.
+2. Tạo old-to-new ID map.
+3. Migrate relationships sau khi target nodes tồn tại.
+4. Kiểm tra dangling edges và duplicate edges.
+5. Kiểm tra cardinality và direction.
+6. Rebuild indexes/search projections.
+7. So sánh dependency graph trước/sau.
+
+Một `dependsOn` edge đảo chiều có thể khiến impact analysis sai. Relationship phải có semantics được document, không chỉ là cặp ID.
+
+## 19. Migration metadata có phân loại nhạy cảm
+
+Metadata có thể chứa owner email, endpoint, data classification, secret reference hoặc internal topology. Di chuyển sang hệ thống mới cần giữ quyền truy cập phù hợp.
+
+### Security controls
+
+- Classify fields trước khi copy.
+- Chỉ migrate secret references/IDs, không export secret value nếu không cần.
+- Preserve RBAC/ABAC scope và tenant boundaries.
+- Validate target permissions trước cutover.
+- Encrypt data in transit/at rest theo policy.
+- Audit reads, exports, transforms và writes.
+- Redact payload/logs.
+- Không làm rộng visibility khi đổi namespace/project.
+- Retain source snapshot theo retention policy.
+- Xóa bản tạm theo quy trình đã duyệt.
+
+### Owner data
+
+Nếu `ownerRef` trỏ tới group không còn tồn tại, không map sang group mặc định. Đưa vào `OWNER_REVIEW_REQUIRED`, notify governance và ngăn resource quan trọng bị nhận ownership sai.
+
+## 20. Migration dry-run và preview
+
+Dry-run giúp phát hiện mapping errors trước khi thay đổi target.
+
+### Report nên có
+
+- Total records và relationships.
+- Created/updated/unchanged/skipped.
+- Invalid fields và unknown enum values.
+- ID collisions.
+- Missing owners/dependencies.
+- Status mapping ambiguities.
+- Sensitive fields excluded/redacted.
+- Expected API/provider calls.
+- Estimated duration and rate.
+- Records requiring manual review.
+- Source snapshot/watermark.
+
+### Không chỉ test sample ngẫu nhiên
+
+Chọn sample theo:
+- Mỗi resource type.
+- Mỗi lifecycle/status.
+- Mỗi owner/team/environment.
+- Legacy/edge-case schema.
+- High criticality.
+- Relationships nhiều-nhiều.
+- Record có exception/approval.
+- Operation đang queued/running/unknown.
+
+Sau sample, chạy full dry-run và review error distribution. Nếu một nhóm record không thể map, cần quyết định explicit: block, quarantine hoặc approved transformation.
+
+## 21. Verification: chứng minh target tương đương theo invariant
+
+Không có một phép so sánh duy nhất phù hợp mọi metadata.
+
+### Verification layers
+
+| Layer | Kiểm tra |
+| --- | --- |
+| Structural | Count, required fields, uniqueness, nullability |
+| Referential | Foreign keys, graph edges, owner/resource refs |
+| Semantic | State mapping, units, defaults, lifecycle meaning |
+| Temporal | Timestamps, event order, history continuity |
+| Operational | Provider resource exists, job state, worker lease |
+| Security | Access scope, secret refs, audit |
+| Business | Service ownership, deployability, operation outcomes |
+
+### Reconciliation counts
+
+So sánh theo resource type, owner, environment và status. Tổng record bằng nhau không đủ nếu record bị phân loại sai. Dùng count vectors thay vì một total duy nhất.
+
+### Hash/checksum
+
+Có thể tính canonical hash trên field được chọn:
+- Normalize field ordering.
+- Chuẩn hóa timestamp/units theo contract.
+- Exclude volatile fields như `updatedAt` nếu mục tiêu không so sánh chúng.
+- Không đưa secrets vào hash report công khai.
+- Lưu algorithm, canonicalization version và source snapshot ID.
+
+Hash khác nhau cần được phân loại: legitimate transformation, expected default, missing data hay corruption.
+
+## 22. Semantic verification và business invariants
+
+Một migration có thể pass structural validation nhưng sai semantics.
+
+### Ví dụ invariants
+
+- Số service critical theo team không thay đổi ngoài thay đổi được duyệt.
+- Mỗi production service có owner active hoặc exception/orphan status rõ.
+- Workload desired profile giữ nguyên trong migration.
+- Operation `SUCCEEDED` có provider resource ID và postcondition evidence.
+- `CANCELLED` operation không có worker active hoặc resource orphan chưa được xử lý.
+- Job checkpoint không vượt input watermark.
+- Event consumer offset không bị lùi hoặc bỏ qua message.
+- Approval gắn đúng operation và approver.
+- Exception scope không rộng hơn source.
+- Relationship dependency không mất hoặc đảo chiều.
+
+### Reconciliation output
+
+Mỗi mismatch cần:
+- Record/resource ID.
+- Source/target value reference.
+- Invariant violated.
+- Severity.
+- Owner.
+- Proposed action.
+- Resolution evidence.
+- Timestamp and audit reference.
+
+Không tự động “sửa” mọi mismatch bằng cách copy source đè target; target có thể đã nhận legitimate updates sau snapshot.
+
+## 23. Shadow-read và dual-read verification
+
+Shadow-read gửi cùng một logical read tới source và target nhưng chỉ một kết quả được trả cho user. Kết quả còn lại dùng so sánh.
+
+### Quy trình
+
+1. Chọn cohort và fields được phép compare.
+2. Đọc source theo snapshot/revision.
+3. Đọc target theo mapping revision tương ứng.
+4. Canonicalize values.
+5. Compare structural/semantic fields.
+6. Phân loại mismatch và ghi metrics.
+7. Không cho shadow path tạo side effects.
+
+### Dual-read trong cutover
+
+Khi target bắt đầu là primary, có thể fallback sang source nếu target thiếu dữ liệu trong thời gian giới hạn. Cần tránh fallback âm thầm che migration defects. Ghi metric, alert và deadline để loại fallback sau khi ổn định.
+
+## 24. Cutover: chuyển source of truth và write authority
+
+Cutover là thời điểm thay hệ thống được quyền quyết định. Cần xác định chính xác reader/writer nào chuyển trước.
+
+### Cutover sequence mẫu
+
+1. Announce freeze/cutover window.
+2. Chặn schema changes không liên quan.
+3. Capture final source watermark.
+4. Apply final CDC/delta.
+5. Verify invariants và reconciliation backlog.
+6. Quiesce source writers.
+7. Switch readers to target.
+8. Enable target writer.
+9. Verify new writes and observed status.
+10. Monitor error/drift.
+11. Keep source read-only trong recovery window.
+12. Retire source sau sign-off.
+
+### Tránh split-brain
+
+Không để source và target cùng nhận writes độc lập sau cutover. Nếu cần failback, phải có quy trình reverse replication/merge có kiểm chứng và xác định writer authority. DNS switch hoặc config flag đơn lẻ không đủ để chứng minh mọi client đã ngừng ghi source.
+
+## 25. Rollback và roll-forward cho metadata migration
+
+Rollback có thể an toàn trước khi target nhận writes mới. Sau cutover, target có thể chứa dữ liệu mới mà source không có.
+
+| Giai đoạn | Recovery thường phù hợp |
+| --- | --- |
+| Dry-run | Sửa mapping, chạy lại |
+| Backfill chưa cutover | Xóa/quarantine target batch theo migration ID hoặc resume |
+| Shadow-read | Giữ source primary, sửa target và compare lại |
+| Reader cutover, writer còn freeze | Chuyển reader về source nếu final delta không làm mất dữ liệu |
+| Target writer đã bật | Thường cần reverse sync hoặc roll-forward |
+| Source đã retired | Restore từ snapshot/backup hoặc phục hồi theo data migration contract |
+
+### Recovery plan cần có
+
+- Last known good snapshot/watermark.
+- Current writer authority.
+- Target/source revisions.
+- Delta direction and conflict policy.
+- Operation/job leases.
+- Provider resources already created.
+- Audit trail.
+- Stop conditions and decision owner.
+- Reconciliation procedure.
+
+Không xóa target batch nếu operation đã tạo external resource. Metadata rollback không tự xóa resource thật; resource lifecycle cần compensation hoặc reconciliation riêng.
+
+## 26. Job status migration và retry semantics
+
+Operation/job status phải bảo toàn attempt history và retry policy.
+
+### Fields quan trọng
+
+- Operation ID và parent/correlation ID.
+- State và state sequence.
+- Attempt number/maximum attempts.
+- Retryable/non-retryable classification.
+- Next retry time/backoff policy.
+- Started/updated/completed timestamps.
+- Worker/lease/fencing token.
+- Checkpoint/progress.
+- Input/output references.
+- Provider operation/resource IDs.
+- Error code, safe message và evidence.
+- Cancellation request and completion state.
+
+### Không reset attempt count khi chuyển hệ thống
+
+Nếu một job đã retry 4 lần và max attempts là 5, reset về 0 có thể làm nó chạy thêm nhiều lần, gây duplicate side effects. Giữ retry budget và lịch sử. Nếu target engine có retry semantics khác, map rõ và xin approval cho behavior mới.
+
+### Retry classification
+
+- Transient: network timeout, rate limit, temporary provider failure.
+- Permanent: invalid intent, unsupported capability, authorization denied.
+- Unknown outcome: request có thể đã thành công ở provider nhưng response mất.
+- Manual recovery: cần người xử lý hoặc external dependency.
+
+Unknown outcome cần query/reconcile trước retry. Không coi timeout là bằng chứng provider chưa tạo resource.
+
+## 27. Di chuyển job có checkpoint và progress
+
+Một job dài có thể chạy hàng giờ hoặc nhiều ngày. Chỉ copy phase `RUNNING` là không đủ.
+
+### Checkpoint cần mô tả
+
+- Input dataset/version/watermark.
+- Last completed unit/partition.
+- Output commit reference.
+- Progress unit và total.
+- Side effects đã commit.
+- Retry-safe boundary.
+- Resume token/state format version.
+- Code/artifact digest.
+- Runtime dependencies.
+- Timestamp và checkpoint checksum.
+
+### Safe point
+
+Chỉ handoff tại safe point mà job có thể tiếp tục mà không lặp hoặc bỏ sót công việc. Nếu job không có checkpoint, có thể:
+- Chờ job hoàn tất trước cutover.
+- Cancel và restart nếu side effects idempotent.
+- Tạo compensation/reconciliation.
+- Giữ worker cũ xử lý cohort trong thời gian chuyển đổi.
+
+### Checkpoint compatibility
+
+Checkpoint được serialize bởi code version cũ có thể không đọc được bởi code mới. Version hóa checkpoint schema và cung cấp converter hoặc giữ worker compatibility cho checkpoint cũ. Không deserialize untrusted payload tùy tiện.
+
+## 28. Job queue migration
+
+Queue migration có thể dùng broker bridge, mirror topic hoặc drain-and-switch.
+
+### Drain-and-switch
+
+1. Ngừng publish message mới vào queue cũ.
+2. Đợi consumer xử lý backlog tới ngưỡng 0/known.
+3. Chuyển publisher sang queue mới.
+4. Xác minh consumer group offsets và subscriptions.
+5. Resume producer/consumer theo cohort.
+6. Giữ queue cũ read-only trong replay window.
+7. Retire sau khi DLQ/archive đã được xử lý.
+
+### Mirror/bridge
+
+Có thể mirror message sang queue mới trong thời gian chuyển. Cần:
+- Stable message ID.
+- Partition/key mapping.
+- Ordering guarantee.
+- Duplicate detection.
+- Schema compatibility.
+- Offset/watermark mapping.
+- DLQ/replay policy.
+
+Mirror có thể tạo duplicate; consumer phải idempotent. Không tự tăng offset hoặc bỏ message chỉ để hai queue có cùng con số.
+
+## 29. Audit và lineage cho mỗi migration
+
+Mọi thay đổi dữ liệu và state cần trace được về nguồn và quy tắc.
+
+### Migration audit record
+
+~~~yaml
+migrationId: catalog-move-2026-12
+artifact: service-catalog
+source:
+  system: catalog-v1
+  snapshot: snapshot-2026-12-01-01
+  watermark: revision-8801
+target:
+  system: catalog-v2
+  schemaVersion: catalog/v3
+  revision: revision-8821
+transform:
+  mappingVersion: catalog-map/v2
+  codeDigest: sha256:MIGRATOR_DIGEST
+verification:
+  structural: PASS
+  semantic: PASS
+  relationships: PASS
+  security: PASS
+  observedAt: "2026-12-01T12:00:00Z"
+actor:
+  type: service
+  id: migration-controller
+~~~
+
+Không ghi secret values, raw customer payload hoặc sensitive token vào audit. Dùng references và access-controlled evidence.
+
+### Lineage cần bảo toàn
+
+- Source system/record/revision.
+- Transform rule version.
+- Migrator image/code digest.
+- Migration operation ID.
+- Target record ID/revision.
+- Verification result.
+- Manual correction/approver.
+- Timestamp and actor identity.
+
+Nếu mapping rule thay đổi, lineage cho biết record nào cần reprocess và bằng logic nào.
+
+## 30. API cho metadata và operation migration
+
+Self-service API có thể cung cấp workflow migration nhưng phải expose state rõ.
+
+### API shape minh họa
+
+~~~text
+POST /v1/migrations
+GET  /v1/migrations/{migrationId}
+POST /v1/migrations/{migrationId}/validate
+POST /v1/migrations/{migrationId}/apply
+POST /v1/migrations/{migrationId}/pause
+POST /v1/migrations/{migrationId}/resume
+GET  /v1/migrations/{migrationId}/reconciliation
+GET  /v1/operations/{operationId}/history
+~~~
+
+### Contract cần có
+
+- Idempotency key cho create/apply.
+- Expected source/target revision.
+- Owner authorization và scope.
+- Dry-run/plan output.
+- Async operation ID và polling/event subscription.
+- State transition semantics.
+- Retry/cancel/pause behavior.
+- Conflict/error reason codes.
+- Audit and evidence references.
+- Rate limits and quotas.
+
+`POST apply` trả HTTP 202 không có nghĩa migration thành công. Client phải theo dõi operation đến terminal state và đọc verification summary.
+
+## 31. Observability trong khi migration
+
+Cần đo cả tiến độ lẫn chất lượng.
+
+### Metrics gợi ý
+
+- Records discovered/processed/created/updated/skipped/failed.
+- Relationship count and dangling edges.
+- Batch throughput and latency.
+- Checkpoint age and resume count.
+- Source/target watermark lag.
+- CDC lag and duplicate event count.
+- State mapping distribution.
+- Unknown/unmapped status count.
+- Running jobs handed off/paused/reconciled.
+- Lease expiry and stale worker rejection.
+- Provider orphan resource count.
+- Reconciliation mismatch count/age.
+- Shadow-read mismatch rate.
+- Target API error rate.
+- Migration completion and recovery duration.
+
+### Dashboard nên hiển thị
+
+- Migration phase và current owner.
+- Source/target snapshot/watermark.
+- Batch progress và estimated remaining work.
+- State distribution trước/sau.
+- Failed/unmapped records và remediation.
+- Active leases/worker attempts.
+- Verification gates.
+- Cutover readiness.
+- Rollback/roll-forward status.
+
+Không dùng một progress percentage làm success indicator. 99% record đã copy nhưng 1% còn lại là critical payment services có thể khiến cutover chưa an toàn.
+
+## 32. Data retention và xóa source cũ
+
+Sau cutover, source cũ thường cần được giữ trong recovery/audit window.
+
+### Cần xác định
+
+- Retention period theo data classification.
+- Legal/audit hold.
+- Backup/snapshot expiry.
+- Read-only access và approver.
+- Encryption key lifecycle.
+- PII/secret deletion requirements.
+- Consumer access to historical operation records.
+- Disaster recovery restore path.
+- Evidence retention for compliance.
+
+### Retire source có kiểm soát
+
+- Chặn new writes.
+- Giữ read-only nếu policy cho phép.
+- Xác minh backup/restore.
+- Xác minh target coverage và reconciliation.
+- Thu hồi credentials/service accounts.
+- Gỡ replication/CDC.
+- Xóa temporary exports/snapshots theo retention.
+- Cập nhật catalog/docs/runbooks.
+- Lưu decommission record.
+
+Không giữ dữ liệu nhạy cảm vô thời hạn chỉ để tiện rollback. Recovery window và retention phải cân bằng risk, legal obligations và privacy.
+
+## 33. Case study: chuyển catalog và operation status sang control plane mới
+
+**Bối cảnh:** IDP có catalog v1 và workflow engine cũ. Platform muốn chuyển sang catalog v2 và operation API mới. Catalog v1 có 2.400 service/resource records; workflow store có 180 operations terminal, 23 queued, 7 running và 4 unknown.
+
+### Bước 1 — Inventory và source of truth
+
+Team xác định:
+- Ownership lấy từ directory-backed team registry.
+- Declared runtime profile lấy từ Git/workload spec.
+- Observed runtime state lấy từ provider/controller.
+- Operation state lấy từ workflow engine.
+- Approval state lấy từ governance service.
+
+Không lấy field `is_live` của catalog cũ làm runtime Ready vì semantics của nó chỉ có nghĩa service từng được deploy.
+
+### Bước 2 — Mapping và invariants
+
+- Giữ stable service IDs qua mapping table.
+- Chuyển `team_slug` sang `ownerRef`.
+- Chuyển runtime class sang profile reference bằng compatibility registry.
+- Giữ legacy operation state và map sang target phase.
+- Chuyển relationships sau khi entities đã tồn tại.
+- Đặt các owner không resolve được vào review queue.
+
+### Bước 3 — Dry-run và snapshot
+
+Tạo consistent snapshot, lưu catalog revision và workflow watermark. Dry-run phát hiện 12 duplicate service names, 9 missing owner refs, 3 invalid profile aliases và 2 operation states không rõ semantics. Các record này được phân loại, không tự map về default.
+
+### Bước 4 — Backfill metadata
+
+Chạy batch có checkpoint. Target catalog lưu source ID, mapping version và lineage. Shadow-read so sánh owner, relationship, lifecycle và runtime references. Team sửa mismatch theo owner approval.
+
+### Bước 5 — Handoff operations
+
+- 180 terminal operations được copy cùng history/evidence, không chạy lại.
+- 23 queued operations được chuyển với idempotency keys và next-attempt times.
+- 7 running operations được drain tới checkpoint hoặc chờ hoàn tất.
+- 4 unknown operations được query provider và đưa vào reconciliation; không retry mù.
+
+### Bước 6 — Cutover
+
+Ngừng source writes, áp dụng final delta, verify graph/invariants, chuyển portal/API readers sang catalog v2 và operation API mới. Target trở thành writer duy nhất. Source giữ read-only trong recovery window.
+
+### Bước 7 — Verification và retirement
+
+- Count và state distribution được đối chiếu theo resource type.
+- Owner/relationship invariants pass.
+- Provider readback xác nhận operations success.
+- Queued/running operations tiếp tục từ đúng checkpoint/lease.
+- No duplicate provisioned resources.
+- Dashboard hiển thị observed state và migration lineage.
+- Sau recovery window, retire source workflow/catalog theo retention policy.
+
+### Bằng chứng hoàn tất
+
+Migration chỉ được sign-off khi structural, semantic, operational và security verification đều đạt; các unknowns có resolution/exception; và service owners xác nhận các service critical.
+
+## 34. Anti-pattern khi di chuyển metadata và job status
+
+| Anti-pattern | Hậu quả | Cách khắc phục |
+| --- | --- | --- |
+| Copy mọi field rồi gọi là migration | Semantics/ownership sai | Source-of-truth và mapping contract |
+| Dùng tên service làm identity | Collision và broken references | Stable ID mapping |
+| Map unknown state thành SUCCEEDED | Báo thành công giả | UNKNOWN/REVIEW_REQUIRED |
+| Copy RUNNING mà không handoff lease | Hai worker chạy cùng operation | Lease/fencing/checkpoint |
+| Reset retry count | Side effects lặp quá nhiều | Preserve attempt history/budget |
+| Dùng timestamp để giải quyết mọi conflict | Clock skew và stale writes | Sequence/generation/authority |
+| Dual-write không reconciliation | Source/target drift | Outbox/CDC/single writer |
+| Checkpoint trước data commit | Bỏ sót record sau crash | Commit data rồi checkpoint |
+| So sánh mỗi tổng record | Bỏ sót graph/state errors | Counts theo dimension và invariants |
+| Đánh dấu success theo worker exit code | Provider resource có thể chưa sẵn sàng | Postcondition/provider readback |
+| Cutover khi còn unknown operations | Resource duplicate hoặc mất job | Reconcile hoặc quarantine trước |
+| Xóa source ngay sau copy | Không thể phục hồi/điều tra | Recovery window và retention |
+| Ghi status từ user input | Status giả mạo | Controller-owned status/evidence |
+| Không version mapping rules | Không tái lập được transform | Mapping version và lineage |
+
+## 35. Checklist migration có kiểm chứng
+
+### Discovery và thiết kế
+
+- [ ] Xác định metadata types, operation states và consumers.
+- [ ] Source of truth được định nghĩa theo từng field.
+- [ ] Stable identity và old-to-new mapping được lưu.
+- [ ] Schema/semantics mapping có version.
+- [ ] Invariants structural, semantic, operational, security và business được viết.
+- [ ] Unknown/unmapped values có quy trình review.
+- [ ] Running jobs có lease/checkpoint/handoff strategy.
+
+### Thực thi
+
+- [ ] Consistent snapshot và watermark được ghi.
+- [ ] Dry-run báo counts, collisions, missing refs và status ambiguities.
+- [ ] Transform idempotent và có checkpoint.
+- [ ] CDC/outbox/dual-write có ordering và reconciliation policy.
+- [ ] Worker ownership dùng lease/fencing khi cần.
+- [ ] Retry, event duplicate và stale status được xử lý.
+- [ ] Audit/lineage ghi source, mapping version và target revision.
+
+### Verification và cutover
+
+- [ ] Structural counts/uniqueness/nullability đạt.
+- [ ] Relationship graph không có dangling/duplicate edges ngoài dự kiến.
+- [ ] Desired/observed/operation/approval states không bị trộn.
+- [ ] Business invariants và provider postconditions đạt.
+- [ ] Shadow-read mismatch được xử lý.
+- [ ] Unknown operations được reconcile hoặc quarantine.
+- [ ] Source writer được quiesce và target là writer duy nhất.
+- [ ] Rollback/roll-forward dựa trên current writer authority và watermark.
+
+### Sau migration
+
+- [ ] Dashboard theo dõi drift, errors và operation status.
+- [ ] Source giữ read-only trong recovery window.
+- [ ] Retention, backup/restore và access controls được xác minh.
+- [ ] Temporary exports/secrets được xử lý đúng policy.
+- [ ] Catalog, runbooks và ownership được cập nhật.
+- [ ] Source retirement có approval và audit.
+- [ ] Post-migration review ghi lessons và corrective actions.
+
+### Câu hỏi tự luyện
+
+1. Vì sao metadata migration là chuyển cả ý nghĩa, không chỉ chuyển field?
+2. Source of truth khác observed state như thế nào?
+3. Tại sao một operation RUNNING không thể chỉ được copy sang target rồi tiếp tục?
+4. Fencing token giải quyết vấn đề gì khi worker cũ hồi phục sau khi lease hết hạn?
+5. Vì sao timestamp đơn lẻ không đủ để xử lý event ordering?
+6. Checkpoint cần được commit ở thời điểm nào so với batch data?
+7. Làm thế nào phân biệt FAILED với UNKNOWN khi provider response bị mất?
+8. Vì sao relationship graph cần được migrate sau khi identity map đã tồn tại?
+9. Những invariant nào cần kiểm tra trước cutover?
+10. Khi nào rollback metadata migration không còn đơn giản?
+11. Vì sao `POST apply` trả HTTP 202 không có nghĩa migration đã thành công?
+12. Bằng chứng nào cho phép retire source catalog/workflow an toàn?
+
+**Kết luận:** di chuyển metadata và trạng thái công việc có kiểm chứng đòi hỏi bảo toàn identity, ownership, relationships, provenance, state transitions, retry history và evidence về trạng thái thực tế. IDP cần source-of-truth matrix, schema/state mapping có version, snapshot/watermark, idempotent batch migration, checkpoint, lease/fencing cho job đang chạy, reconciliation và verification theo invariant. Chỉ chuyển writer authority sau khi target được đối chiếu về cấu trúc, semantics, operations và security; giữ source theo recovery/retention policy rồi mới retire. Khi trạng thái được xem như một hợp đồng có nguồn gốc và bằng chứng, platform có thể thay hệ thống catalog/workflow mà không tạo success giả, job trùng hoặc resource mồ côi.

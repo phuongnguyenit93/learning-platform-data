@@ -1,669 +1,1285 @@
 # Tiếp nhận dịch vụ đang chạy mà không buộc tạo lại toàn bộ
 
-Nhiều tổ chức triển khai Internal Developer Platform (IDP) sau khi đã có hàng trăm service chạy ổn định. Các service này có repository, pipeline, cloud resources, database, secrets, DNS, monitoring và quy trình vận hành riêng. Nếu yêu cầu mọi team tạo lại service theo template mới, tổ chức có thể phải thay đổi resource đang phục vụ production, di chuyển dữ liệu, đổi endpoint và tái lập quyền truy cập. Chi phí và rủi ro thường lớn hơn lợi ích của việc chuẩn hóa ngay lập tức.
+## 1. Vì sao IDP cần hỗ trợ dịch vụ đã tồn tại?
 
-Tiếp nhận dịch vụ đang chạy (brownfield onboarding) là quá trình đưa service hiện hữu vào mô hình quản lý của IDP theo từng bước, đồng thời giữ nguyên workload và resource đang hoạt động. IDP khám phá tài nguyên, xác minh owner, nhập metadata vào service catalog, liên kết trạng thái mong muốn với trạng thái thực tế, bổ sung quan sát và policy, rồi chuyển dần các thao tác quản lý sang self-service workflow.
+**Internal Developer Platform (IDP)** là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những **lộ trình chuẩn (golden paths)**. Một tổ chức thường đã có hàng trăm hoặc hàng nghìn dịch vụ trước khi IDP ra đời. Những dịch vụ này có lịch sử vận hành, người dùng, dữ liệu, pipelines, secrets, dashboards, cloud resources và các quyết định kiến trúc tích lũy qua nhiều năm.
 
-Mục tiêu là giúp service có khả năng được tìm thấy, hiểu, hỗ trợ và quản lý qua platform mà không phải tạo lại toàn bộ. Có thể bắt đầu bằng catalog-only adoption, sau đó thêm telemetry, policy checks, deployment integration và self-service capabilities. Mỗi bước cần có bằng chứng, owner chịu trách nhiệm và cách quay lại trạng thái trước đó.
+Nếu IDP chỉ hỗ trợ tạo service mới, platform team sẽ phục vụ một phần nhỏ nhu cầu trong khi phần lớn hệ thống vẫn nằm ngoài catalog, policy, observability và self-service workflows. Ép mọi team tạo lại service để được onboard có thể gây downtime, thay đổi endpoint, di chuyển dữ liệu, đổi identity, viết lại pipeline và tăng rủi ro không cần thiết.
 
-## 1. Brownfield onboarding và greenfield provisioning
+**Brownfield onboarding** là quá trình tiếp nhận một service đang chạy vào IDP theo từng bước có kiểm soát. Mục tiêu đầu tiên là làm cho service được khám phá, có owner, metadata và trạng thái đáng tin cậy. Sau đó mới bổ sung các capability phù hợp như policy checks, deployment integration, resource lifecycle và golden-path adoption. Service có thể tiếp tục dùng runtime, repository và toolchain hiện tại trong khi platform dần chuẩn hóa cách quản lý.
 
-Greenfield provisioning tạo service mới từ template và platform defaults. Brownfield onboarding tiếp nhận một service đã có lịch sử, state và dependency.
+Ví dụ, một service thanh toán đang chạy trên Kubernetes với Helm, Jenkins, Vault và Grafana. Team không cần tạo service thứ hai hoặc chuyển ngay sang template mới. Có thể bắt đầu bằng cách xác minh owner, đăng ký catalog entity, liên kết repository và production deployment, hiển thị dashboard/runbook, sau đó bổ sung policy evidence và chuẩn hóa pipeline ở lần thay đổi tiếp theo. Khi có lý do rõ ràng, team mới cân nhắc chuyển một phần sang golden path.
 
-| Khía cạnh | Greenfield | Brownfield |
-|---|---|---|
-| Điểm bắt đầu | Chưa có service/resource | Workload và resource đang tồn tại |
-| Cấu hình | Tạo từ template chuẩn | Khám phá và đối chiếu cấu hình hiện hữu |
-| Ownership | Gán owner khi tạo | Phải xác minh và giải quyết ownership cũ |
-| Infrastructure | Provision mới | Import/reference resource hiện hữu |
-| CI/CD | Dùng Golden Path ngay từ đầu | Có thể cần tích hợp pipeline hiện tại |
-| Secrets | Cấp qua platform workflow | Kiểm kê và liên kết secret an toàn |
-| Policy | Áp dụng baseline trước khi chạy | Đánh giá, cảnh báo và remediate theo giai đoạn |
-| Rủi ro | Chủ yếu ở quá trình tạo mới | Có thể ảnh hưởng production nếu reconcile sai |
+Bài **“Tiếp nhận dịch vụ đang chạy mà không buộc tạo lại toàn bộ”** thuộc chương **Triển khai áp dụng** của module **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Bài học tập trung vào chiến lược brownfield adoption, phân biệt mức độ tiếp nhận, giữ nguyên source of truth, xác minh ownership và runtime state, kiểm soát rủi ro, migration từng phần và chuyển giao vận hành.
 
-Không nên xem brownfield onboarding là một lần chạy import đơn giản. Nó là quá trình xác lập quan hệ quản lý giữa IDP và một hệ thống đã tồn tại.
+Sau bài học, người đọc có thể:
 
-### 1.1. Các mức độ tiếp nhận
+1. Phân biệt greenfield service creation với brownfield service onboarding.
+2. Khám phá service, repository, workloads, dependencies và owners hiện có.
+3. Đánh giá mức độ sẵn sàng và rủi ro của từng service.
+4. Chọn mức adoption phù hợp: discover, register, observe, govern, orchestrate hoặc migrate.
+5. Đưa service vào catalog mà không tạo duplicate identity hoặc ownership.
+6. Liên kết CI/CD, runtime, observability, security và cloud resources với service.
+7. Giữ source of truth và tránh dual-write trong quá trình tiếp nhận.
+8. Chuẩn hóa dần policy, metadata, pipelines và lifecycle.
+9. Lập kế hoạch migration, rollback, validation và operational handover.
 
-1. **Discover:** phát hiện service và resource, chưa thay đổi cấu hình.
-2. **Catalog:** ghi metadata, owner và dependency vào service catalog.
-3. **Observe:** liên kết logs, metrics, traces, deployment và incident.
-4. **Govern:** đánh giá policy, security posture và lifecycle; ban đầu có thể chỉ cảnh báo.
-5. **Integrate:** kết nối pipeline, repository, secrets và infrastructure state.
-6. **Manage:** cho phép IDP thực hiện một số thao tác self-service có giới hạn.
-7. **Standardize:** chuyển dần sang template, Golden Path và platform-managed lifecycle khi có kế hoạch riêng.
+> **Nguyên tắc:** Tiếp nhận service đang chạy trước hết là làm rõ identity, ownership, state và cách vận hành. Chỉ thay đổi runtime hoặc tái tạo service khi có lợi ích cụ thể, migration plan và bằng chứng cho thấy rủi ro nằm trong giới hạn chấp nhận.
 
-Service có thể dừng ở một mức phù hợp. Không phải mọi service đều cần chuyển sang cùng một mức quản lý hoặc cùng một thời điểm.
+## 2. Greenfield và brownfield adoption khác nhau
 
-## 2. Nguyên tắc bảo toàn workload hiện hữu
+Greenfield bắt đầu từ một service mới, chưa có nhiều state hoặc dependency lịch sử. Brownfield phải làm việc với tài nguyên đang phục vụ người dùng và nhiều nguồn dữ liệu đã tồn tại.
 
-Trong suốt onboarding, cần phân biệt rõ hành động đọc, hành động liên kết metadata và hành động thay đổi resource.
+| Dimension | Greenfield | Brownfield |
+| --- | --- | --- |
+| Service identity | Có thể tạo stable ID mới | Cần nhận diện và liên kết identity hiện hữu |
+| Ownership | Khai báo từ đầu | Có thể thiếu, cũ hoặc mâu thuẫn |
+| Runtime | Provision từ golden path | Đã tồn tại và đang phục vụ traffic |
+| IaC | Có thể sinh từ template | Có thể thiếu, drift hoặc quản lý một phần |
+| Pipeline | Chọn chuẩn từ đầu | Có scripts, runners và approvals cũ |
+| Secrets | Provision theo baseline | Cần inventory và chuyển quyền an toàn |
+| Observability | Bootstrap mặc định | Có dashboards/alerts/logging khác nhau |
+| Policy | Enforce ngay khi tạo | Cần assess, evidence và remediation plan |
+| Change risk | Thường giới hạn ở service mới | Có thể ảnh hưởng production và dữ liệu |
+| Migration | Không có legacy state | Cần coexistence và rollback |
 
-- Discover và inventory nên bắt đầu bằng quyền read-only.
-- Import vào catalog không được tự động đồng nghĩa với việc controller có quyền sửa resource.
-- Liên kết resource cần giữ nguyên external identity và ownership.
-- Reconciliation ban đầu nên ở chế độ observe hoặc dry-run.
-- Không tự động recreate resource chỉ vì IDP chưa hiểu cấu hình hiện tại.
-- Mọi thay đổi có side effect cần change plan, owner, approval và rollback path.
+### 2.1. Onboard không đồng nghĩa migrate
 
-### 2.1. Observe trước khi manage
+Onboard là đưa service vào khả năng quản lý/quan sát của IDP. Migrate là thay đổi cách service được build, deploy, provision hoặc vận hành. Một service có thể được onboard đầy đủ mà không cần migrate runtime.
 
-IDP cần quan sát trạng thái thực tế trước khi gửi desired state. Nếu controller nhận một resource chưa được mô tả đầy đủ rồi áp dụng default template, nó có thể xóa field, thay network policy hoặc restart workload.
+### 2.2. Catalog registration không phải control takeover
 
-Một quy tắc an toàn là bắt đầu bằng observe-only, tiếp theo là diff-only, rồi mới cho phép managed đối với các resource đã được xác minh. Chuyển mode phải là hành động rõ ràng và có audit.
+Đăng ký service vào catalog không tự động làm catalog trở thành authority cho mọi field hoặc cho phép IDP ghi vào provider. Cần xác định field nào chỉ được tham chiếu, field nào được đồng bộ và field nào có thể được quản lý sau khi owner chấp thuận.
 
-### 2.2. Không đồng nhất import với adoption hoàn tất
+### 2.3. Không lấy số service đã import làm adoption duy nhất
 
-Import một resource ID vào state store mới chỉ xác lập tham chiếu. Cần xác minh provider account, region, project, owner, configuration drift, dependency và quyền controller trước khi coi resource đã được platform quản lý.
+Một catalog có 500 entries nhưng owner sai, runtime mapping cũ và không có telemetry vẫn chưa phải 500 services được onboard tốt. Đo coverage, quality, ownership và khả năng sử dụng thực tế.
 
-### 2.3. Preserve identity
+## 3. Các mức brownfield adoption
 
-Giữ nguyên service ID, cloud resource ID, database identifier, repository URL và DNS identity nếu không có yêu cầu migration riêng. Tạo ID catalog mới có thể cần thiết, nhưng phải có mapping rõ tới các identity cũ để tránh tạo resource trùng hoặc mất lịch sử.
+Không phải service nào cũng cần đạt cùng mức tích hợp. Dùng các maturity levels để chọn bước phù hợp.
 
-## 3. Lập inventory trước khi tiếp nhận
+| Level | Mục tiêu | Capability |
+| --- | --- | --- |
+| 0. Discovered | Biết service tồn tại | Inventory và candidate record |
+| 1. Registered | Có identity và owner | Catalog, metadata, lifecycle contact |
+| 2. Observable | Nhìn thấy trạng thái | Repo, deployment, dashboards, alerts |
+| 3. Governed | Có evidence và guardrails | Policy status, ownership, security findings |
+| 4. Orchestrated | IDP điều phối một số workflows | Deploy/provision/approval integration |
+| 5. Standardized | Dần áp dụng golden path | Pipeline/template/profile migration |
+| 6. Optimized | Quản lý lifecycle và continuous improvement | Automated reconciliation, SLO, cost and adoption |
 
-Inventory là nền tảng của brownfield onboarding. Không nên bắt đầu bằng cách áp template lên mọi service có tên gần giống nhau.
+### 3.1. Level không phải một thang bắt buộc
 
-Thu thập tối thiểu:
+Một service có thể ở Level 3 về observability/governance nhưng vẫn dùng pipeline cũ. Một service khác có deployment orchestration qua IDP nhưng chưa thể migrate database provisioning. Ghi capability theo dimension thay vì gắn một badge tổng thể gây hiểu nhầm.
 
-- Service name, purpose và business criticality.
-- Repository, branch strategy và code owners.
-- Runtime, framework, build system và deployment model.
-- Environments, regions, clusters và namespaces.
-- Cloud accounts/projects và resource identifiers.
-- Database, queue, storage, DNS và network dependencies.
-- Secrets, certificates và workload identities.
-- CI/CD pipelines và deployment permissions.
-- Logs, metrics, traces, dashboards và alert routes.
-- SLO, on-call rotation, runbooks và incident history.
-- Data classification, compliance scope và retention needs.
+### 3.2. Mỗi bước cần outcome và owner
 
-### 3.1. Kết hợp nhiều nguồn dữ liệu
+Ví dụ, “registered” phải có stable service ID, owner được xác minh và repository/runtime references. “Observable” phải có telemetry links cập nhật và health semantics rõ. “Governed” phải có policy evidence, exceptions và remediation ownership.
 
-Service catalog hiện có, cloud inventory, Kubernetes API, source control, CI/CD, observability và CMDB có thể chứa thông tin khác nhau. Mỗi field cần có nguồn authoritative.
+### 3.3. Có thể dừng ở mức phù hợp
 
-| Dữ liệu | Nguồn có thể authoritative |
-|---|---|
-| Repository URL | Source control organization |
-| Runtime deployment | Cluster/API hoặc deployment controller |
-| Cloud resource ID | Cloud provider inventory |
-| Service owner | Service catalog đã được owner xác nhận |
-| On-call | Incident management/on-call system |
-| SLO | SLO registry hoặc observability configuration |
-| Data classification | Governance/security registry |
-| Pipeline definition | CI/CD system hoặc repository |
+Một service sắp retirement có thể chỉ cần owner, dependencies, cost và decommission plan. Không cần đầu tư migration golden path cho service còn vòng đời ngắn nếu risk không yêu cầu.
 
-Không nên chọn giá trị mới nhất theo timestamp một cách mù quáng. Hai nguồn có thể mô tả hai trạng thái khác nhau hoặc một nguồn đã stale.
+## 4. Bắt đầu bằng inventory và discovery
 
-### 3.2. Confidence và provenance
+Brownfield onboarding bắt đầu từ việc tìm service thật và các thành phần liên quan, không chỉ từ danh sách repository mà team gửi.
 
-Mỗi field được phát hiện nên có nguồn, thời điểm quan sát và confidence. Ví dụ, repository có thể được tìm thấy từ label trong deployment, nhưng owner suy ra từ commit gần nhất không phải bằng chứng ownership đủ mạnh.
+### 4.1. Các nguồn khám phá
 
-Giữ trạng thái như discovered, owner-confirmed, verified hoặc unknown. Không biến dữ liệu suy luận thành dữ liệu đã xác minh.
+- Git repositories và organization/group metadata.
+- Kubernetes namespaces, workloads, labels và ingress.
+- Cloud resources, accounts, projects và tags.
+- CI/CD pipelines, deployment jobs và artifacts.
+- DNS records, certificates và load balancers.
+- Observability dashboards, alerts và service maps.
+- Secrets manager paths/policies (chỉ metadata, không lấy secret values).
+- Databases, queues, topics, buckets và caches.
+- CMDB/service catalog hiện có.
+- Incident/on-call records và runbooks.
+- Billing/cost allocation exports.
+- API gateway, service mesh và network flow inventory.
 
-### 3.3. Phát hiện duplicate và alias
+### 4.2. Không giả định một repository bằng một service
 
-Một service có thể có nhiều tên, nhiều repository hoặc nhiều deployment. Trước khi tạo catalog entry mới, kiểm tra mapping giữa service ID, repository, workload labels, DNS và resource references. Nếu có ambiguity, đưa vào hàng đợi review thay vì tự hợp nhất.
+Một service có thể có nhiều repositories; một monorepo có thể chứa nhiều deployable services; một repository có thể là library hoặc infrastructure code. Cần xác định runtime boundary và ownership thay vì chỉ đếm repo.
 
-## 4. Xác minh ownership trước khi chuyển quyền quản lý
+### 4.3. Discovery record
 
-Ownership không chỉ là tên team trong file cấu hình. Nó bao gồm trách nhiệm thay đổi, vận hành, xử lý incident và chấp nhận rủi ro.
+| Field | Ý nghĩa |
+| --- | --- |
+| Candidate ID | ID tạm trong quá trình discovery |
+| Name/aliases | Tên hiện tại và tên cũ |
+| Repositories | Repo liên quan và vai trò |
+| Runtime targets | Cluster/account/namespace/service |
+| Environments | Dev, staging, production |
+| Owners candidates | Team/individual được khai báo hoặc suy ra |
+| Dependencies | DB, queue, APIs, secrets, external services |
+| Deployment mechanism | CI/CD/GitOps/manual |
+| Observability | Dashboards, logs, alerts, traces |
+| Data classification | Loại dữ liệu và mức nhạy cảm |
+| Lifecycle | Active, migrating, deprecated, unknown |
+| Evidence | Source, timestamp và confidence |
 
-Xác minh:
+### 4.4. Discovery bằng read-only trước
 
-- Team chịu trách nhiệm sản phẩm và service.
-- Technical owner và backup owner.
-- Người có quyền duyệt thay đổi production.
-- On-call và escalation route.
-- Cloud account/project owner.
-- Repository administrators và code owners.
-- Data owner hoặc security contact khi có dữ liệu nhạy cảm.
+Ban đầu ưu tiên đọc inventory và metadata. Không tự động gắn labels, đổi permissions, sửa deployment manifests hoặc import state vào IaC khi chưa xác định authority. Discovery collector nên có least privilege và audit.
 
-### 4.1. Ownership claim
+### 4.5. Đối chiếu nhiều nguồn
 
-IDP có thể gửi ownership claim tới team được suy ra từ inventory. Team cần xác nhận hoặc chỉ định owner mới. Claim nên có thời hạn để tránh service bị treo vô hạn ở trạng thái chưa rõ.
+Git metadata có thể nói owner là team A, catalog cũ nói team B, cloud tag ghi cost center C. Ghi conflict thay vì tự chọn một giá trị dựa trên nguồn dễ đọc nhất. Xác minh với team directory, service owner và resource authority.
 
-### 4.2. Ownership conflict
+## 5. Xác định service identity và tránh tạo bản ghi trùng
 
-Nếu repository ghi team A nhưng cloud project thuộc team B, cần phân biệt technical operator, business owner và cost owner. Không ép tất cả thành một trường owner duy nhất nếu thực tế có nhiều trách nhiệm.
+Một trong những lỗi phổ biến là import cùng service nhiều lần dưới tên hoặc repository khác nhau.
 
-### 4.3. Orphan services
+### 5.1. Stable logical service ID
 
-Service không có owner cần được phân loại:
+Tạo hoặc xác nhận một ID ổn định, độc lập với:
+- Display name.
+- Repository URL.
+- Namespace.
+- Cluster.
+- Cloud resource ID.
+- Team name.
+- Deployment tool.
 
-- Có người vận hành nhưng catalog thiếu metadata.
-- Service đã ngừng nhưng resource còn tồn tại.
-- Service thuộc vendor hoặc team ngoài tổ chức.
-- Service có owner đã rời tổ chức.
-- Resource dùng chung phục vụ nhiều service.
+Những giá trị này có thể đổi trong lifecycle; logical service ID cần giữ để nối history.
 
-Không tự động xóa orphan resource. Trước hết cần owner tạm thời, risk assessment và quy trình retirement riêng.
+### 5.2. Aliases và historical names
 
-## 5. Tạo catalog entry mà không đụng runtime
+Lưu tên cũ, repo rename, namespace rename và legacy IDs như aliases có nguồn và thời điểm. Không tạo service mới chỉ vì repository đã đổi tên.
 
-Service catalog là điểm tiếp nhận phù hợp vì có thể bổ sung discoverability và ownership mà không thay đổi workload.
+### 5.3. Mapping service tới resources
 
-Catalog entry ban đầu nên có:
+Một service có thể sở hữu nhiều runtime components và phụ thuộc resources. Phân biệt:
+- Owned resources: service team chịu trách nhiệm.
+- Shared resources: platform/shared service owner quản lý.
+- Consumed dependencies: service sử dụng nhưng không sở hữu.
+- External systems: dependency nằm ngoài tổ chức.
 
-- Stable service identifier.
-- Tên, mô tả và domain.
-- Owner và support channel.
-- Repository và documentation links.
-- Runtime/environment references.
-- Dependency links.
-- Criticality và data classification.
-- SLO/dashboard/runbook links.
-- Adoption level và verification state.
+Không gán ownership cho service chỉ vì resource có tag chứa tên service.
 
-### 5.1. Metadata không phải desired state
+### 5.4. Identity resolution
 
-Metadata mô tả service; desired state điều khiển resource. Không nên để việc nhập một catalog field vô tình kích hoạt controller thay đổi runtime.
+Dùng các evidence như deployment annotations, repository metadata, catalog references, IaC state và owner confirmation. Nếu confidence thấp hoặc có conflict, giữ trạng thái pending verification.
 
-### 5.2. Adoption status
+### 5.5. Duplicate detection
 
-Một số trạng thái minh họa:
+Có thể dùng composite signals:
+- Runtime workload identity.
+- Repository/deployment linkage.
+- Stable labels/annotations.
+- API/service name.
+- Owner confirmation.
+- Resource dependency graph.
 
-- DISCOVERED: phát hiện từ inventory.
-- CLAIM_PENDING: đang chờ owner xác nhận.
-- CATALOGED: có catalog entry và owner.
-- OBSERVED: đã kết nối telemetry.
-- POLICY_ASSESSED: đã đánh giá policy.
-- INTEGRATED: đã liên kết một số workflow/platform services.
-- MANAGED: platform controller được phép quản lý scope đã xác định.
-- EXCEPTION: có ngoại lệ được phê duyệt.
-- RETIRING: đang trong quy trình ngừng service.
+Không auto-merge hai records chỉ dựa vào tên giống nhau. Merge cần audit và khả năng undo.
 
-Trạng thái cần phản ánh bằng chứng thực tế, không chỉ việc một task đã được đánh dấu done.
+## 6. Ownership: xác minh ai chịu trách nhiệm
 
-## 6. Import resource và liên kết infrastructure state
+Service đang chạy có thể đã đổi team nhiều lần hoặc không còn người sở hữu rõ ràng.
 
-Đưa resource hiện hữu vào công cụ Infrastructure as Code (IaC) hoặc state manager cần đặc biệt thận trọng. Import thường ghi nhận resource ID vào state; nó không tự chứng minh cấu hình khai báo đã khớp với thực tế.
+### 6.1. Phân biệt các owner
 
-### 6.1. Quy trình import an toàn
+- Service owner: chịu trách nhiệm lifecycle và outcome.
+- Technical owner: duy trì code/runtime.
+- Operational owner: on-call và incident response.
+- Data owner: classification/access/retention.
+- Platform owner: shared capability hoặc infrastructure.
+- Cost owner: budget và allocation.
 
-1. Xác định chính xác account, region, project và resource ID.
-2. Xác minh resource owner và dependency.
-3. Export hoặc backup state hiện tại.
-4. Viết configuration mô tả resource đang tồn tại.
-5. Chạy import vào state riêng hoặc workspace thử nghiệm.
-6. Chạy plan/diff và phân loại mọi thay đổi.
-7. Chỉ cho phép apply khi plan không có thay đổi ngoài ý muốn.
-8. Theo dõi drift sau import.
+Một team có thể giữ nhiều vai trò, nhưng cần ghi rõ.
 
-### 6.2. Ví dụ Terraform import
+### 6.2. Xác minh ownership
+
+Dùng team directory, repository CODEOWNERS, on-call schedule, incident history, deployment approvals và xác nhận từ engineering manager. Không coi commit gần nhất là bằng chứng duy nhất của ownership.
+
+### 6.3. Owner unknown
+
+Nếu không xác minh được owner:
+- Gắn trạng thái OWNER_UNVERIFIED.
+- Route tới service stewardship hoặc engineering management.
+- Không cho phép destructive lifecycle actions.
+- Hạn chế cấp thêm resource đặc quyền.
+- Đặt deadline xác minh và giữ evidence.
+
+### 6.4. Ownership transfer
+
+Nếu service chuyển team trong lúc onboarding, cần transfer workflow: approver cũ/mới, effective date, access changes, cost center, alerts, secrets, runbooks và audit. Không chỉ đổi owner label.
+
+### 6.5. Không biến catalog thành directory không được duy trì
+
+Owner cần xác nhận theo chu kỳ hoặc khi có trigger như team rename, repository transfer, incident escalation hoặc HR/team directory change. Stale owner phải được phát hiện.
+
+## 7. Đánh giá service trước khi chọn adoption path
+
+Mỗi service cần assessment ngắn theo risk, complexity và readiness.
+
+### 7.1. Assessment dimensions
+
+| Dimension | Câu hỏi |
+| --- | --- |
+| Criticality | Ảnh hưởng nếu service gián đoạn? |
+| Data | Có dữ liệu nhạy cảm hoặc stateful? |
+| Ownership | Owner/on-call có xác minh? |
+| Architecture | Monolith, microservice, batch, event-driven? |
+| Runtime | VM, Kubernetes, serverless, managed platform? |
+| Deployment | Pipeline tự động hay manual? |
+| IaC | Resource có declarative state? |
+| Security | Secrets, identity, network và scans ra sao? |
+| Observability | Logs, metrics, traces, alerts đủ không? |
+| Dependencies | DB, queue, external APIs, shared components? |
+| Changeability | Có maintenance window và test coverage? |
+| Lifecycle | Active, legacy, deprecated hay chuẩn bị retire? |
+
+### 7.2. Risk classification
+
+Có thể chia:
+- Low: stateless, staging/non-critical, owner rõ, deployment lặp lại.
+- Medium: production service có rollback và observability, dependencies đã hiểu.
+- High: stateful, critical, restricted data, owner conflict hoặc manual operations.
+- Unknown: thiếu evidence về runtime, data hoặc ownership.
+
+Unknown không có nghĩa low risk. Với high/unknown, bắt đầu bằng read-only discovery và owner verification.
+
+### 7.3. Adoption suitability
+
+Một service có thể phù hợp register/observe nhưng chưa phù hợp automate deployment. Ghi riêng readiness theo capability:
+- Catalog.
+- Observability.
+- Policy.
+- Provisioning.
+- CI/CD.
+- Secrets/identity.
+- Lifecycle.
+
+### 7.4. Service cohorting
+
+Nhóm service theo pattern và risk:
+- Stateless HTTP services.
+- Stateful APIs.
+- Batch workers.
+- Event consumers/producers.
+- Legacy VM services.
+- Regulated/critical services.
+- Deprecated services.
+
+Cohorting giúp tái sử dụng onboarding playbook mà không áp một template cho mọi service.
+
+## 8. Chọn adoption path theo hiện trạng
+
+Có nhiều con đường để tiếp nhận; không có một migration template duy nhất.
+
+| Path | Mô tả | Khi phù hợp |
+| --- | --- | --- |
+| Register only | Đăng ký identity, owner, docs và lifecycle | Service ổn định, ít thay đổi |
+| Observe first | Liên kết runtime, deploy, telemetry | Cần visibility trước governance |
+| Govern in place | Thêm metadata, policy evidence và findings | Service cần kiểm soát nhưng chưa migrate |
+| Integrate existing pipeline | Kết nối CI/CD hiện tại | Toolchain đáp ứng yêu cầu |
+| Adopt IaC gradually | Import hoặc quản lý từng resource | Cần lifecycle automation từng phần |
+| Move to golden path | Chuyển pipeline/template/profile | Có value và migration window |
+| Replatform | Chuyển runtime/platform | Có lý do reliability/cost/security |
+| Retire | Đưa vào lifecycle decommission | Không còn nhu cầu hoặc có replacement |
+
+### 8.1. Register trước, thay đổi sau
+
+Với service production, registration và observability thường là bước rủi ro thấp. Chúng tạo visibility và ownership để các thay đổi sau có người chịu trách nhiệm.
+
+### 8.2. Integrate current pipeline
+
+Nếu pipeline hiện tại có quality gates, approvals, artifact provenance và rollback phù hợp, hãy liên kết status và metadata trước khi thay pipeline.
+
+### 8.3. Adopt IaC theo resource boundary
+
+Có thể import một namespace hoặc database vào IaC sau khi xác minh state, nhưng không cần import toàn bộ account/cluster. Mỗi resource cần owner và plan review.
+
+### 8.4. Replatform chỉ khi có driver rõ
+
+Ví dụ end-of-life runtime, unacceptable security risk, cost inefficiency hoặc SLO gap. Không replatform chỉ để service nhìn giống template mới.
+
+~~~mermaid
+flowchart TD
+    Candidate["Existing service discovered"] --> Owner{"Identity and owner verified?"}
+    Owner -->|No| Resolve["Resolve ownership and identity"]
+    Resolve --> Owner
+    Owner -->|Yes| Risk{"Risk and runtime mapping understood?"}
+    Risk -->|No| Observe["Read-only discovery and assessment"]
+    Observe --> Risk
+    Risk -->|Yes| Need{"What outcome is needed?"}
+    Need -->|Visibility| Register["Register and observe in place"]
+    Need -->|Governance| Govern["Add evidence and progressive controls"]
+    Need -->|Workflow automation| Integrate["Integrate existing CI/CD and tools"]
+    Need -->|Material platform gap| Migrate["Plan bounded migration with rollback"]
+    Register --> Validate["Owner acceptance and reconciliation"]
+    Govern --> Validate
+    Integrate --> Validate
+    Migrate --> Validate
+~~~
+
+## 9. Brownfield onboarding lifecycle
+
+Một lifecycle tham khảo giúp chia việc thành các cổng có thể kiểm chứng.
+
+~~~mermaid
+flowchart TD
+    Discover["Discover service and resources"] --> Resolve["Resolve identity and ownership"]
+    Resolve --> Assess["Assess risk and readiness"]
+    Assess --> Plan["Choose adoption path and change plan"]
+    Plan --> Register["Register catalog and metadata"]
+    Register --> Observe["Connect runtime, CI/CD and telemetry"]
+    Observe --> Govern["Apply policy evidence and guardrails"]
+    Govern --> Integrate["Automate selected workflows"]
+    Integrate --> Validate["Validate state, SLO and owner acceptance"]
+    Validate --> Mature["Adopt more golden-path capabilities"]
+    Assess -->|High risk or unknown| ReadOnly["Read-only inventory and remediation plan"]
+    ReadOnly --> Resolve
+~~~
+
+### 9.1. Gate 1: identity and ownership
+
+Không tiến hành resource mutations nếu service identity hoặc owner chưa được xác minh.
+
+### 9.2. Gate 2: runtime mapping
+
+Xác nhận production/staging targets, dependencies và deployment mechanism. Nếu mapping chưa chắc chắn, chỉ hiển thị candidate links.
+
+### 9.3. Gate 3: safe integration
+
+Đọc status trước; sau đó mới thử operation không destructive ở staging. Kiểm tra permission, idempotency, event delivery và rollback.
+
+### 9.4. Gate 4: owner acceptance
+
+Service owner xác nhận catalog data, links, policy findings và support path. Platform không tự tuyên bố service đã onboard chỉ vì import job hoàn tất.
+
+### 9.5. Gate 5: ongoing lifecycle
+
+Sau onboarding, reconciliation và owner reviews tiếp tục phát hiện drift, stale metadata và orphan resources.
+
+## 10. Service catalog: đăng ký hiện trạng mà không chiếm quyền
+
+Catalog là điểm khám phá và quản lý service identity, nhưng cần phân biệt metadata do team sở hữu và dữ liệu được đồng bộ từ hệ thống khác.
+
+### 10.1. Metadata tối thiểu
+
+- Stable service ID.
+- Display name và description.
+- Owning team/service owner.
+- Lifecycle state.
+- Criticality/environment.
+- Repository links.
+- Runtime/deployment references.
+- API/documentation/runbook links.
+- Dependencies.
+- Data classification.
+- Cost center hoặc billing reference.
+- On-call/incident contact.
+
+### 10.2. Field-level authority
+
+| Field | Authority gợi ý | Cách IDP sử dụng |
+| --- | --- | --- |
+| Service ID | Catalog registry | Stable key |
+| Owner team | Team directory + owner approval | Verified reference |
+| Repository URL | Git provider | Synchronized link |
+| Runtime target | Kubernetes/cloud inventory | Observed mapping |
+| Deployment revision | CD/GitOps system | Read-only status |
+| Lifecycle | Service owner/catalog workflow | Governed update |
+| Cost actual | Billing system | Read-only projection |
+| Classification | Data governance authority | Policy input |
+| On-call | Incident management | Link/route |
+| Docs/runbook | Repository/docs system | Link and freshness |
+
+### 10.3. Imported versus managed fields
+
+Ghi field provenance: source, observedAt, sync method và confidence. Field imported có thể read-only; field managed cần workflow và audit. Không để người dùng sửa một projection rồi tưởng đã đổi source.
+
+### 10.4. Catalog reconciliation
+
+Đối chiếu catalog với Git/runtime/provider inventory để tìm:
+- Service không có runtime.
+- Runtime không có service record.
+- Repository trỏ sai service.
+- Owner stale.
+- Duplicate records.
+- Resources không được quản lý.
+
+### 10.5. Catalog status
+
+Phân biệt DISCOVERED, REGISTERED, VERIFIED, STALE, OWNER_UNVERIFIED và RETIRING. Tránh một boolean onboarded che mất mức độ tin cậy.
+
+## 11. Kết nối repository và CI/CD hiện có
+
+Không buộc team chuyển source control hoặc pipeline chỉ để xuất hiện trong IDP.
+
+### 11.1. Repository linkage
+
+Lưu provider, organization/project, repository ID, URL, default branch và ownership evidence. Ưu tiên immutable repository ID hơn URL vì URL có thể đổi khi rename hoặc transfer.
+
+### 11.2. Pipeline discovery
+
+Tìm pipeline theo repository, service metadata, deployment target và artifact digest. Không match chỉ bằng tên job vì có thể trùng giữa nhiều projects.
+
+### 11.3. Status integration
+
+Hiển thị:
+- Last successful build.
+- Current pipeline run.
+- Artifact digest.
+- Deployment revision.
+- Approval status.
+- Last observedAt.
+- Link tới CI/CD system.
+
+Status stale phải được đánh dấu; pipeline success không đồng nghĩa runtime healthy.
+
+### 11.4. Giữ pipeline hiện tại
+
+Có thể tích hợp pipeline cũ bằng webhook, API hoặc polling. Sau khi có evidence về pain và capability gaps, chuẩn hóa từng stage hoặc chuyển sang shared pipeline library.
+
+### 11.5. Tránh trigger ngoài ý muốn
+
+Onboarding chỉ đọc pipeline metadata trước. Không tự trigger production deployment, đổi branch protection hoặc tạo webhook có quyền ghi rộng nếu chưa được owner duyệt.
+
+## 12. Kết nối runtime và cloud resources
+
+Runtime mapping là phần nhạy cảm vì nhầm resource có thể làm dashboard sai hoặc khiến automation tác động nhầm production.
+
+### 12.1. Runtime references
+
+Lưu:
+- Provider/account/project.
+- Region/zone.
+- Cluster/namespace.
+- Workload kind/name.
+- Stable labels/annotations.
+- External resource IDs.
+- Environment.
+- ObservedAt/source.
+
+Không expose credential hoặc internal topology ngoài scope.
+
+### 12.2. Verify mapping
+
+Dùng deployment manifests, GitOps application, workload labels, service endpoints, provider tags và owner confirmation. Với critical service, yêu cầu hai evidence sources độc lập hoặc owner attestation.
+
+### 12.3. Read-only first
+
+Bước đầu chỉ đọc resource inventory, status và health. Không patch labels, annotations, replicas, network policies hoặc IAM permissions để “làm sạch” metadata.
+
+### 12.4. Shared resources
+
+Một database cluster hoặc ingress controller có thể phục vụ nhiều services. Catalog cần thể hiện relationship consumed/shared/owned. Không gán toàn bộ shared resource cho một service.
+
+### 12.5. Runtime state và desired state
+
+Desired state có thể nằm trong Git/IaC; observed state nằm trong provider/Kubernetes. Giữ hai trạng thái riêng và hiển thị drift thay vì tự đồng bộ theo nguồn mới import.
+
+## 13. Observability onboarding cho service đang chạy
+
+Khi service đã có telemetry, ưu tiên liên kết và xác minh trước khi thay hệ thống monitoring.
+
+### 13.1. Liên kết telemetry
+
+- Logs query hoặc service label.
+- Metrics dashboard.
+- Distributed traces.
+- SLO/error budget dashboard.
+- Alerts và routing.
+- On-call schedule.
+- Runbook.
+- Incident history.
+
+### 13.2. Kiểm tra completeness
+
+Service owner xác nhận:
+- Có request/error/latency metrics?
+- Có health signals?
+- Logs có correlation IDs?
+- Alerts route đúng team?
+- Dashboard có environment filter?
+- Runbook xử lý lỗi thường gặp?
+- Telemetry retention phù hợp?
+
+### 13.3. Không tạo dashboard duplicate
+
+IDP có thể cung cấp link và summary. Chỉ tạo dashboard mới nếu có gap cụ thể hoặc cần standard view cho nhiều services.
+
+### 13.4. Alert ownership
+
+Một alert không có owner hoặc route tới team đã giải thể là operational gap. Onboarding nên phát hiện và tạo remediation item; không tự đổi paging policy khi chưa có owner approval.
+
+### 13.5. SLO baseline
+
+Nếu service đã có SLO, import reference và xác minh semantics. Nếu chưa có, bắt đầu với service owner xác định user-facing indicators và đo baseline trước khi đặt target.
+
+## 14. Security và policy cho brownfield services
+
+Service đang chạy có thể chưa đạt toàn bộ platform baseline. Cần phân biệt phát hiện, exception, remediation và enforcement.
+
+### 14.1. Assessment trước enforcement
+
+Thu thập:
+- Workload identity và permissions.
+- Secrets usage/rotation.
+- Network exposure.
+- Image provenance/vulnerability.
+- Runtime security context.
+- Data classification.
+- Audit logging.
+- Backup/restore evidence.
+- Owner/on-call.
+
+Không bật policy enforcement có thể block workload production trước khi hiểu tác động.
+
+### 14.2. Observe mode
+
+Có thể chạy policy ở audit/observe mode để tìm findings. Gắn severity, evidence, owner và remediation deadline. Không coi “policy evaluated” là “policy passed”.
+
+### 14.3. Exception có thời hạn
+
+Nếu service chưa thể đáp ứng control:
+- Ghi control/resource/scope.
+- Lý do và evidence.
+- Approver.
+- Compensating controls.
+- ExpiresAt và review date.
+- Remediation plan.
+
+Exception không được xóa observed violation khỏi dashboard.
+
+### 14.4. Progressive enforcement
+
+Có thể đi theo:
+1. Observe only.
+2. Warn và tạo finding.
+3. Block new unsafe changes.
+4. Enforce cho resources mới.
+5. Migrate existing resources theo cohort.
+6. Enforce đầy đủ sau remediation window.
+
+Critical security exposure có thể cần containment ngay theo incident process; progressive rollout không phải lý do trì hoãn ứng phó.
+
+### 14.5. Không tạo compliance giả
+
+Missing evidence, stale scanner result hoặc owner unknown không được tự đánh dấu PASS. Hiển thị UNKNOWN/STALE và yêu cầu khôi phục visibility.
+
+## 15. IaC adoption: import state từng phần
+
+Đưa resource hiện có vào IaC có thể giúp versioning và lifecycle management, nhưng import sai có thể dẫn tới replacement hoặc destructive plan.
+
+### 15.1. Trước khi import
+
+- Xác định resource external ID.
+- Xác nhận resource owner và change authority.
+- Backup state/configuration.
+- Đọc provider schema/version.
+- So sánh actual state với desired configuration.
+- Xác định immutable/replace-only attributes.
+- Thử import trong sandbox hoặc non-production.
+- Kiểm tra plan phải không có unintended changes.
+
+### 15.2. Import không phải apply
+
+Import liên kết resource hiện có với IaC state. Nó không tự chứng minh configuration đã chuẩn hoặc an toàn. Sau import, cần viết configuration phản ánh actual state trước rồi mới đề xuất thay đổi.
+
+### 15.3. Ví dụ quy trình Terraform minh họa
 
 ~~~bash
-terraform import \
-  -var-file=production.tfvars \
-  aws_db_instance.orders \
-  orders-db-prod-01
+# 1. Xác nhận resource ID và provider/account/region trước
+terraform init
+
+# 2. Import resource hiện có vào địa chỉ state đã chuẩn bị
+terraform import module.service.aws_instance.legacy i-0123456789abcdef0
+
+# 3. Đọc state và viết configuration phản ánh actual settings
+terraform state show module.service.aws_instance.legacy
+
+# 4. Tạo plan để review; không apply nếu còn replacement ngoài dự kiến
+terraform plan -out=onboarding.tfplan
+terraform show onboarding.tfplan
 ~~~
 
-Lệnh chỉ minh họa thao tác import. Cần có resource block tương ứng và backend state đúng. Sau import, chạy terraform plan để kiểm tra configuration có mô tả đúng resource hay không. Nếu plan đề xuất replace database, không apply chỉ để làm state sạch.
+Đây là ví dụ minh họa; địa chỉ resource, provider và import syntax phụ thuộc module/version. Không chạy các lệnh này trực tiếp trên production chỉ vì đang làm onboarding. Change approval và backup phải theo quy trình của tổ chức.
 
-### 6.3. State ownership
+### 15.4. Chia resource boundary
 
-Không để hai state backend cùng quản lý một resource. Trước khi chuyển state ownership, xác định state cũ, lock, resource address, module mapping và quy trình handover. Dùng import/move state có kiểm soát và kiểm tra state serial/version.
+Có thể import resource độc lập trước: namespace, DNS record hoặc managed database. Tránh import toàn bộ account hoặc shared cluster vào một state lớn nếu ownership không rõ.
 
-### 6.4. Shared resources
+### 15.5. Drift sau import
 
-Resource dùng chung cho nhiều service cần một owner platform hoặc shared-service owner. Không import cùng resource vào nhiều service state riêng vì có thể tạo drift và ghi đè lẫn nhau.
+Nếu plan đề xuất thay đổi ngoài dự kiến:
+- Dừng apply.
+- Xác định actual writer.
+- Kiểm tra provider defaults và computed fields.
+- Cập nhật configuration hoặc tách resource ownership.
+- Review lại plan.
+- Lưu decision và audit.
 
-## 7. Tiếp nhận workload Kubernetes đang chạy
+## 16. Chuẩn hóa pipeline và golden path theo từng bước
 
-Workload Kubernetes có thể được tạo bởi Helm, Kustomize, GitOps, operator hoặc pipeline tùy biến. IDP cần xác định nguồn quản lý trước khi can thiệp.
+Một service cũ không nhất thiết phải chuyển toàn bộ CI/CD ngay khi onboard.
 
-Kiểm tra:
+### 16.1. Bắt đầu bằng visibility
 
-- Namespace, labels, annotations và owner references.
-- Deployment/StatefulSet/DaemonSet và replica status.
-- Service, Ingress/Gateway và DNS.
-- ConfigMaps, Secret references và ServiceAccounts.
-- HPA, PDB, NetworkPolicy và admission policies.
-- Helm release hoặc GitOps application.
-- Operator và custom resources.
+Liên kết repository, pipeline, artifact và deployment. Xác định stage nào đã có quality/security gates, stage nào thiếu evidence hoặc đang manual.
 
-### 7.1. Không áp manifest mới ngay
+### 16.2. Chuẩn hóa phần ít rủi ro
 
-Nếu IDP tạo manifest mới từ template rồi apply lên workload hiện tại, field selector hoặc immutable field có thể không tương thích. Có thể xảy ra rollout không cần thiết hoặc resource replacement.
+Có thể thêm:
+- Shared lint/test steps.
+- Standard metadata labels.
+- Build provenance.
+- SBOM/artifact signing.
+- Deployment annotations.
+- Health checks.
+- Standard telemetry links.
 
-Bắt đầu bằng export/render diff. Xác định resource nào sẽ bị patch, resource nào sẽ bị recreate và field nào do controller khác quản lý.
+Thực hiện qua pull request và review của service owner.
 
-### 7.2. Controller ownership
+### 16.3. Giữ deployment mechanism cho tới khi có lý do chuyển
 
-Một resource nên có một controller authoritative cho desired state. Nếu Argo CD/Flux, Helm, operator và IDP controller cùng quản lý một field, chúng có thể liên tục ghi đè nhau.
+Nếu Jenkins/Argo CD hiện tại đáng tin cậy, IDP có thể trigger hoặc theo dõi chúng. Chuyển sang pipeline mới chỉ khi có lợi ích như reliability, security, maintainability hoặc developer workflow được chứng minh.
 
-Phân định ownership theo resource hoặc field ownership. IDP có thể điều phối workflow và catalog trong khi GitOps hiện tại vẫn là controller triển khai workload.
+### 16.4. Template adoption không nhất thiết regenerate repository
 
-### 7.3. Pod và service identity
+Có thể dùng template compliance checks, reusable workflows hoặc upgrade PR để đưa standards vào code hiện có. Không ghi đè custom code bằng cách regenerate toàn bộ repository.
 
-Giữ nguyên selector, service account, network identity và service endpoint hiện tại trong giai đoạn đầu. Thay đổi identity hoặc label có thể làm traffic routing, policy hoặc monitoring thay đổi.
+### 16.5. Compatibility và deprecation
 
-## 8. Tiếp nhận CI/CD mà không thay pipeline ngay
+Nếu chuyển pipeline:
+- Chạy parallel validation.
+- So sánh artifacts và test outcomes.
+- Giữ rollback path.
+- Chọn cutover window.
+- Theo dõi deployment success.
+- Retire pipeline cũ sau khi dependencies được chuyển.
 
-Pipeline hiện hữu có thể có nhiều logic đặc thù: signing, approvals, artifact promotion, release branch, database migration và deployment windows.
+## 17. Secrets, identity và access transition
 
-Một lộ trình an toàn:
+Secrets và permissions thường là phần khó nhất của brownfield onboarding vì chúng có thể tồn tại trong nhiều nơi và có tác động production.
 
-1. Catalog chỉ liên kết pipeline URL và owner.
-2. Đọc trạng thái pipeline và deployment.
-3. Chuẩn hóa metadata hoặc webhook events.
-4. Đưa một số thao tác read-only vào portal.
-5. Thêm policy checks hoặc reusable actions.
-6. Chuyển từng bước sang platform workflow khi tương đương chức năng đã được kiểm chứng.
+### 17.1. Inventory metadata, không dump secret values
 
-### 8.1. Giữ nguyên deployment authority
+Tìm secret references, consumers, owners, rotation dates và access policies. Không xuất giá trị secrets vào catalog hoặc onboarding report.
 
-Trong giai đoạn đầu, IDP không nên đồng thời trigger pipeline mới và pipeline cũ cho cùng một release. Chọn một nguồn authoritative cho deployment. Nếu cần chuyển, có handover point và idempotency key rõ.
+### 17.2. Workload identity
 
-### 8.2. Pipeline adapter
+Nếu service đang dùng static credentials, có thể lập kế hoạch chuyển sang workload identity. Bắt đầu ở staging, xác minh audience/subject, permissions và token refresh trước khi đổi production.
 
-Adapter có thể chuẩn hóa các thao tác như request deployment, xem status, cancel và lấy artifact reference. Adapter cần kiểm tra permission và không lộ token của CI/CD system cho developer.
+### 17.3. Dual credential window
 
-### 8.3. Không ép mọi service dùng cùng workflow
+Nếu cần chuyển credential:
+- Tạo credential mới với scope tối thiểu.
+- Cấu hình consumer hỗ trợ cả hai trong thời gian ngắn nếu an toàn.
+- Verify traffic/action dùng credential mới.
+- Revoke credential cũ.
+- Kiểm tra logs và failed auth.
+- Xóa secret cũ theo retention.
 
-Legacy service có thể cần build đặc thù hoặc manual approval theo compliance. IDP nên hỗ trợ capability profile và adoption exceptions có thời hạn, đồng thời ghi rõ rủi ro và owner.
+Không duy trì dual credentials vô thời hạn.
 
-## 9. Tiếp nhận secrets, certificates và workload identity
+### 17.4. Least privilege
 
-Secrets là một trong những phần nhạy cảm nhất khi đưa service cũ vào IDP.
+Không dùng onboarding service account có quyền admin toàn cluster/account. Adapter chỉ cần read scopes trong discovery; write scopes được cấp riêng cho operation cụ thể sau approval.
 
-Inventory cần xác định:
+### 17.5. Ownership transfer
 
-- Secret nằm ở secret manager, CI variable, Kubernetes Secret hay file cấu hình.
-- Ai có quyền đọc và rotate.
-- Workload dùng secret bằng cách nào.
-- Certificate issuer, expiry và renewal process.
-- Có secret dùng chung nhiều service không.
-- Có hard-coded secret trong repository hoặc image không.
+Khi service chuyển owner, rà soát repository teams, CI secrets, cloud roles, Vault policies, alerts và incident routing. Catalog owner update đơn lẻ chưa hoàn thành transfer.
 
-### 9.1. Liên kết trước, di chuyển sau
+## 18. Dependencies và service graph
 
-Nếu secret manager hiện tại an toàn và có ownership rõ, có thể bắt đầu bằng cách liên kết reference và metadata. Không cần rotate hoặc migrate mọi secret ngay trong lần onboarding đầu tiên.
+Một service không thể được tiếp nhận chính xác nếu không biết nó phụ thuộc và được tiêu thụ bởi những gì.
 
-### 9.2. Migration secret
+### 18.1. Dependency types
 
-Khi cần chuyển sang platform secret manager:
+- Runtime call dependency.
+- Database/storage dependency.
+- Queue/topic dependency.
+- Identity/authorization dependency.
+- Shared platform dependency.
+- External vendor/API.
+- Network/DNS/certificate.
+- Build/deploy dependency.
 
-1. Tạo secret mới với scope tương đương.
-2. Thiết lập quyền đọc cho workload.
-3. Cập nhật một consumer canary.
-4. Xác minh authentication và runtime behavior.
-5. Mở rộng theo cohort.
-6. Revoke secret cũ sau khi xác minh mọi consumer đã chuyển.
+### 18.2. Evidence sources
 
-Rollback cần tính đến secret cũ có còn hiệu lực hay không. Không giả định đổi config reference có thể khôi phục credential đã revoke.
+Dùng service mesh/trace, API gateway, network flow, manifests, configuration references, CI/CD, IaC và owner confirmation. Mỗi source có blind spots; dependency không có traffic trong một window chưa chắc không tồn tại.
 
-### 9.3. Workload identity
+### 18.3. Producer/consumer ownership
 
-Chuyển từ static credential sang workload identity nên là migration riêng. Đầu tiên quan sát quyền hiện tại, xác định tối thiểu quyền cần thiết, cấp identity mới, kiểm tra access rồi mới thu hồi credential cũ.
+Service A gọi service B không làm A sở hữu B. Catalog cần thể hiện consumes/provides, contract, criticality và owner của hai phía.
 
-## 10. Policy adoption theo chế độ cảnh báo trước
+### 18.4. Dependency health
 
-Service cũ có thể không đáp ứng ngay mọi baseline của IDP. Áp enforcement toàn bộ trong một lần có thể làm production bị chặn.
+Liên kết SLO/status và incident context của critical dependencies. Khi service onboarding, xác định dependency nào có thể làm journey hoặc runtime fail.
 
-Các chế độ:
+### 18.5. Vòng đời dependency
 
-- **Observe:** đánh giá và ghi nhận violation, không chặn.
-- **Warn:** hiển thị cảnh báo cho owner.
-- **Remediate:** tạo task hoặc đề xuất thay đổi.
-- **Enforce for new changes:** chỉ áp với thay đổi mới.
-- **Enforce:** chặn hành động vi phạm sau khi đã có kế hoạch và exception path.
+Nếu dependency bị deprecate, service owner cần nhận notification và migration guidance. Service graph giúp phát hiện impact trước khi retire một shared tool.
 
-### 10.1. Phân loại violation
+## 19. Cost attribution và resource hygiene
 
-| Loại | Ví dụ | Hướng xử lý |
-|---|---|---|
-| Critical security | Public storage chứa dữ liệu nhạy cảm | Escalate và remediation khẩn cấp |
-| High risk | Secret không có owner/rotation | Lập kế hoạch ưu tiên |
-| Operational | Thiếu runbook hoặc alert route | Tạo adoption task |
-| Metadata | Thiếu business description | Owner bổ sung |
-| Accepted exception | Legacy runtime chưa thể nâng | Exception có expiry và compensating control |
+Onboarding là cơ hội liên kết service với cloud spend, nhưng phải tránh gán cost sai.
 
-### 10.2. Exception
+### 19.1. Resource mapping
 
-Exception cần owner, lý do, scope, risk, compensating control, approver, expiry và review date. Exception không nên trở thành trạng thái mặc định vĩnh viễn.
+Map resource tới service bằng stable IDs, provider tags, account/namespace mapping và ownership evidence. Shared resources cần allocation rule riêng.
 
-### 10.3. Không làm suy yếu baseline
+### 19.2. Cost source of truth
 
-Observe mode là bước chuyển tiếp để hiểu impact, không phải lý do bỏ policy. Các hard security controls cần được đánh giá theo risk và xử lý ngay khi có nguy cơ nghiêm trọng.
+Billing export/provider billing là authority cho actual spend; catalog owner/cost center là metadata. IDP có thể hiển thị projection nhưng phải nêu billing period và freshness.
 
-## 11. Reconciliation giữa desired và observed state
+### 19.3. Missing tags
 
-Sau khi import, IDP có thể có catalog metadata và một số desired state. Nhưng runtime vẫn có thể thay đổi ngoài platform.
+Không tự gán resource cost cho service chỉ dựa trên tên. Tạo finding, route tới owner và sửa qua approved workflow.
 
-Phân biệt:
+### 19.4. Orphan resources
 
-- **Discovered state:** dữ liệu thu thập từ nguồn.
-- **Desired state:** trạng thái được owner hoặc controller khai báo.
-- **Observed state:** trạng thái thực tế ở provider/runtime.
-- **Managed state:** phần scope mà IDP được phép điều khiển.
-- **Drift:** khác biệt giữa desired và observed state.
+Resource không có owner/service mapping cần:
+- Discover.
+- Assess whether still active.
+- Identify consumers.
+- Assign temporary steward.
+- Plan owner resolution or retirement.
+- Never delete solely because catalog has no record.
 
-### 11.1. Chỉ reconcile trong scope được ủy quyền
+### 19.5. Cost hygiene
 
-Nếu IDP chỉ quản lý catalog metadata, controller không được sửa workload. Nếu chỉ quản lý DNS record, không được tự thay network policy.
+Theo dõi idle resources, duplicate environments, oversized profiles, unattached volumes và retention. Remediation cần owner approval khi có khả năng ảnh hưởng workload.
 
-Scope cần được lưu theo resource/field, không chỉ theo service tổng thể.
+## 20. Brownfield onboarding workflow và automation boundaries
 
-### 11.2. Drift không đồng nghĩa cần sửa ngay
+Có thể tự động hóa discovery, linking và validation dần dần; mutation phải có authority và guardrails.
 
-Một khác biệt có thể là thay đổi hợp lệ do emergency fix hoặc controller khác. Trước khi remediation, xác định nguồn thay đổi, owner và tác động. Có thể ghi nhận drift, tạo review hoặc đồng bộ desired state sau khi owner xác nhận.
-
-### 11.3. Reconciliation mode
-
-Cho phép chọn:
-
-- Observe-only.
-- Report-only diff.
-- Manual approval before apply.
-- Auto-reconcile trong scope được duyệt.
-
-Không bật auto-reconcile trên toàn service chỉ vì một resource đã được import thành công.
-
-## 12. Kế hoạch adoption theo giai đoạn
-
-Một service có thể đi qua các phase sau:
-
-| Phase | Kết quả | Thay đổi được phép |
-|---|---|---|
-| 0. Discover | Inventory và provenance | Read-only |
-| 1. Ownership | Owner và support route được xác nhận | Catalog metadata |
-| 2. Catalog | Service có entry đầy đủ | Catalog liên kết |
-| 3. Observe | Telemetry và deployment visibility | Read-only integrations |
-| 4. Assess | Policy, risk và exception được ghi nhận | Scan và report |
-| 5. Integrate | Pipeline/secret/IaC references được liên kết | Thao tác giới hạn |
-| 6. Manage selected scope | IDP quản lý một số resource | Apply trong scope được duyệt |
-| 7. Standardize | Golden Path adoption theo kế hoạch | Migration riêng nếu cần |
-
-### 12.1. Không cần đạt cùng phase cho mọi thành phần
-
-Một service có thể được catalog và observe đầy đủ nhưng vẫn giữ CI/CD hiện tại. Database có thể do DBA team quản lý, workload do GitOps quản lý, còn IDP quản lý ownership và self-service request. Adoption level nên thể hiện theo capability hoặc resource scope.
-
-### 12.2. Exit criteria
-
-Mỗi phase cần tiêu chí hoàn tất có thể xác minh, ví dụ owner đã xác nhận, external resource IDs đã đối chiếu, catalog links đã kiểm tra, telemetry đã nhận dữ liệu, policy findings có owner và disposition, controller scope đã được phê duyệt và rollback plan đã được thử.
-
-## 13. Pilot và chọn cohort
-
-Không nên bắt đầu với service quan trọng nhất hoặc service đơn giản nhất nếu chúng không đại diện cho các kiểu kiến trúc hiện có.
-
-Chọn pilot dựa trên:
-
-- Owner sẵn sàng tham gia.
-- Workload có test/staging environment.
-- Dependency đã biết.
-- Criticality phù hợp.
-- Có thể quan sát trạng thái và đo kết quả.
-- Có cách phục hồi nếu onboarding gây vấn đề.
-- Có đại diện cho một loại runtime hoặc deployment model.
-
-### 13.1. Pilot cohort
-
-Một cohort nhỏ có thể gồm một service stateless, một service có database và một service dùng pipeline đặc thù. Cách chọn giúp phát hiện vấn đề khác nhau mà vẫn giới hạn phạm vi.
-
-### 13.2. Không chọn pilot chỉ vì team dễ hợp tác
-
-Team tham gia cần có đủ thời gian và quyền quyết định. Nếu service có dependency hoặc compliance đặc biệt, cần chọn thêm đại diện tương ứng ở giai đoạn tiếp theo.
-
-### 13.3. Đo trước và sau
-
-Ghi baseline về thời gian tìm service, thời gian xử lý request, support effort, policy coverage và deployment reliability. Đo lại sau từng phase để biết adoption tạo giá trị gì và có phát sinh chi phí nào.
-
-## 14. Change management và phối hợp với service owner
-
-Brownfield onboarding thay đổi trách nhiệm và cách developer tương tác với platform. Cần thông báo:
-
-- IDP sẽ phát hiện và lưu dữ liệu nào.
-- Metadata nào cần owner xác nhận.
-- Resource nào được liên kết.
-- Hành động nào chỉ đọc và hành động nào có thể thay đổi resource.
-- Policy nào ở observe, warn hoặc enforce.
-- Ai có quyền phê duyệt và rollback.
-- Developer cần thực hiện bước nào.
-
-### 14.1. Adoption agreement
-
-Có thể ghi nhận thỏa thuận ngắn giữa platform team và service owner:
-
-- Phạm vi service và resource.
-- Mức adoption mục tiêu.
-- Owner và support route.
-- Thay đổi được phép.
-- Ngoại lệ và deadline.
-- SLO hoặc success criteria.
-- Cách xử lý incident trong rollout.
-
-### 14.2. Không biến onboarding thành audit bất ngờ
-
-Nếu phát hiện policy violation, giải thích nguồn và mức rủi ro, cho owner cách xử lý và thời hạn phù hợp. Các vấn đề critical vẫn cần escalation theo security process, nhưng không nên dùng onboarding như một đợt thu thập lỗi không có thông báo.
-
-## 15. Rollback và recovery khi onboarding gặp lỗi
-
-Onboarding có thể thất bại ở catalog import, resource state import, telemetry integration, identity mapping hoặc policy enforcement.
-
-### 15.1. Rollback catalog
-
-Nếu catalog entry sai, sửa hoặc xóa entry theo audit; không xóa workload. Giữ mapping để tránh tạo duplicate khi thử lại.
-
-### 15.2. Rollback IaC state import
-
-Nếu import state sai, dừng mọi apply, backup state và xử lý state theo quy trình của công cụ. Không dùng destroy để dọn state nếu resource thực tế đang tồn tại. Xác định state owner trước khi sửa.
-
-### 15.3. Rollback controller integration
-
-Nếu controller thay đổi resource ngoài dự kiến:
-
-1. Pause reconciliation.
-2. Xác định resource/field đã bị thay đổi.
-3. Khôi phục cấu hình theo change plan.
-4. Kiểm tra workload health và dependency.
-5. Thu hồi quyền controller nếu cần.
-6. Ghi incident và sửa scope/adapter.
-
-### 15.4. Rollback policy
-
-Nếu enforcement chặn workload hợp lệ, chuyển policy về observe/warn theo incident process, tạo exception có thời hạn và sửa rule. Không vô hiệu hóa toàn bộ security baseline nếu chỉ một rule có lỗi.
-
-## 16. Cutover sang platform-managed workflow
-
-Khi service đã được discover, catalog, observe và assess, có thể chuyển một capability sang IDP.
-
-Ví dụ chuyển provisioning database:
-
-1. Giữ database hiện tại và external ID.
-2. Tạo adapter để đọc metadata và trạng thái.
-3. Cho IDP tạo request workflow nhưng chưa tự provision.
-4. Service owner xác nhận request map tới database hiện hữu.
-5. Chuyển một thao tác an toàn, như tạo read-only access request.
-6. Kiểm thử create/update trên môi trường thử nghiệm.
-7. Chọn thời điểm chuyển quyền quản lý và cập nhật ownership.
-8. Tắt đường thao tác cũ sau khi chứng minh workflow mới đáp ứng yêu cầu.
-
-### 16.1. Single-writer rule
-
-Trong cutover, mỗi resource hoặc field cần một writer authoritative. Nếu IDP và pipeline cũ cùng thay đổi resource, cần coordination hoặc ownership transfer. Không để hai automation system chạy song song mà không có fencing.
-
-### 16.2. Coexistence period
-
-Có thể giữ pipeline cũ trong thời gian chuyển tiếp, nhưng phải xác định pipeline nào được quyền deploy, ai phê duyệt và khi nào đường cũ bị tắt. Coexistence không có thời hạn dễ tạo hai quy trình cạnh tranh.
-
-## 17. Ví dụ manifest mô tả service hiện hữu
-
-Một catalog adoption manifest có thể ghi reference tới resource đã có:
-
-~~~yaml
-apiVersion: platform.example/v1
-kind: ExistingServiceAdoption
-metadata:
-  name: orders-api
-  namespace: commerce
-spec:
-  service:
-    id: svc-orders-api
-    owner: team-orders
-    repository: https://git.example.com/commerce/orders-api
-    criticality: tier-1
-  adoption:
-    mode: observe-only
-    phase: catalog
-  runtime:
-    cluster: prod-asia-01
-    namespace: orders
-    workload:
-      kind: Deployment
-      name: orders-api
-  infrastructure:
-    - provider: cloud-a
-      account: commerce-prod
-      resourceId: db-orders-prod-01
-      management: external
-  integrations:
-    ci:
-      provider: existing-pipeline
-      mode: read-only
-    observability:
-      dashboard: https://observe.example.com/d/orders-api
-  policy:
-    enforcement: observe
-  ownership:
-    confirmedBy: service-owner
-    confirmationReference: ownership-review-2026-04
+~~~mermaid
+sequenceDiagram
+    participant Owner as Service owner
+    participant IDP as IDP onboarding
+    participant Inventory as Read-only collectors
+    participant Catalog as Service catalog
+    participant Policy as Policy evaluator
+    participant Ops as Platform operator
+    Owner->>IDP: Request onboarding
+    IDP->>Inventory: Discover candidate resources
+    Inventory-->>IDP: Evidence and confidence
+    IDP->>Owner: Confirm identity, owner and runtime mapping
+    Owner-->>IDP: Confirm or correct references
+    IDP->>Catalog: Register verified service
+    IDP->>Policy: Evaluate controls in observe mode
+    Policy-->>IDP: Findings, unknowns and exceptions
+    IDP->>Owner: Present adoption plan
+    Owner->>Ops: Approve selected changes
+    Ops->>IDP: Execute bounded integration steps
+    IDP-->>Owner: Status, evidence and next actions
 ~~~
 
-Đây là ví dụ minh họa. Không nên lưu credential, secret value hoặc thông tin nhạy cảm trực tiếp trong manifest. management external thể hiện resource vẫn do hệ thống hiện tại quản lý.
+### 20.1. Automation suitable early
 
-## 18. Kiểm thử brownfield adoption
+- Read-only discovery.
+- Candidate matching.
+- Metadata validation.
+- Link verification.
+- Observability deep links.
+- Stale data detection.
+- Policy evaluation in observe mode.
+- Report generation.
 
-Test cần chứng minh onboarding không làm thay đổi resource ngoài scope.
+### 20.2. Automation needing approval
 
-### 18.1. Inventory và mapping tests
+- Repository webhook creation.
+- Branch protection changes.
+- Pipeline edits.
+- Runtime labels/annotations.
+- IAM/secret changes.
+- IaC import/state mutation.
+- Production deployment integration.
+- Resource cleanup or deletion.
 
-- Resource discovery trả đúng account, region và external ID.
-- Duplicate service được phát hiện.
-- Owner không xác minh được giữ trạng thái pending.
-- Nguồn dữ liệu conflict được ghi nhận.
-- Catalog import không tạo resource runtime.
+### 20.3. Automation that should be blocked without authority
 
-### 18.2. Non-destructive tests
+- Deleting unrecognized resources.
+- Replacing production workloads.
+- Rotating secrets without consumer coordination.
+- Changing network exposure.
+- Transferring resource ownership.
+- Applying Terraform plans with replacement/destruction.
+- Disabling legacy pipeline before cutover validation.
 
-- Dry-run không gửi mutation request.
-- Import không tạo resource mới.
-- Terraform plan không có replace ngoài dự kiến.
-- Kubernetes diff không thay selector hoặc immutable fields.
-- Controller observe-only không patch resource.
-- Retry import không tạo catalog entry duplicate.
+### 20.4. Idempotency and reconciliation
 
-### 18.3. Ownership và access tests
+Mỗi onboarding step cần stable operation ID, idempotency key và checkpoint. Retry không được tạo duplicate catalog entities hoặc webhooks. Reconciliation phải phân biệt expected transition với drift.
 
-- Team khác không thể claim service nếu không có quyền.
-- Service owner chỉ quản lý scope được giao.
-- Controller không có quyền rộng hơn adoption manifest.
-- Secret reference không vượt tenant boundary.
-- Ownership transfer ghi audit và invalidates quyền cũ theo policy.
+## 21. Migration strategy: từ adopt-in-place tới gradual modernization
 
-### 18.4. Runtime safety tests
+Một service có thể ở lại runtime cũ lâu dài hoặc chuyển dần sang golden path. Chọn theo driver và risk.
 
-- Workload vẫn healthy trong lúc catalog import.
-- Deployment pipeline hiện tại vẫn hoạt động.
-- DNS, endpoint và network policy không thay đổi.
-- Telemetry integration không gây tải vượt ngưỡng.
-- Policy observe mode không chặn request.
+### 21.1. Adopt-in-place
 
-### 18.5. Failure injection
+Giữ code, runtime và pipeline; bổ sung catalog, ownership, observability, policy evidence và workflow links. Đây thường là lựa chọn ít rủi ro để bắt đầu.
 
-Mô phỏng catalog unavailable, provider inventory timeout, identity mapping lỗi, controller restart, telemetry backend chậm và state import conflict. Xác minh workflow dừng an toàn, có thể retry và không làm mất external resource reference.
+### 21.2. Incremental modernization
 
-## 19. Metrics theo dõi adoption
+Thay từng capability độc lập:
+- Static credentials → workload identity.
+- Manual namespace → managed namespace.
+- Custom CI scripts → shared pipeline library.
+- Ad hoc dashboards → standard observability profile.
+- Manual resource creation → approved self-service workflow.
 
-Đo adoption theo capability và cohort:
+Mỗi thay đổi có baseline, owner, rollback và verification.
+
+### 21.3. Strangler pattern
+
+Tạo capability mới bên cạnh legacy path, route một cohort hoặc workflow mới qua path mới, rồi chuyển dần khi behavior tương đương. Không chuyển toàn bộ traffic hoặc ownership trong một bước nếu chưa có evidence.
+
+### 21.4. Replatform/recreate
+
+Chỉ chọn khi:
+- Runtime hết hỗ trợ.
+- Security risk không thể khắc phục tại chỗ.
+- SLO/cost/performance có gap lớn.
+- Data architecture cần thay đổi.
+- Legacy dependencies cản trở vận hành.
+- Business roadmap yêu cầu capability mới.
+
+Cần migration plan riêng cho data, DNS, certificates, identities, traffic, dependencies và rollback.
+
+### 21.5. Không bắt buộc mọi service đạt cùng chuẩn trong cùng thời hạn
+
+Có thể đặt minimum mandatory controls cho mọi service, còn advanced golden-path capabilities theo cohort, criticality và lifecycle. Công khai exceptions và sunset dates.
+
+## 22. Cutover, rollback và continuity cho service đang phục vụ traffic
+
+Brownfield changes cần bảo vệ user-facing availability và data integrity.
+
+### 22.1. Change plan
+
+Ghi:
+- Service/resources bị ảnh hưởng.
+- Current/target state.
+- Owner và approvers.
+- Dependencies.
+- Change window.
+- Pre-checks.
+- Execution steps.
+- Success/stop criteria.
+- Rollback/forward-fix.
+- Communication plan.
+
+### 22.2. Pre-change checks
+
+- Backup/restore được xác minh nếu stateful.
+- Traffic/health baseline ổn.
+- Current configuration snapshot có.
+- Deployment revision được pin.
+- Credentials và permissions sẵn sàng.
+- Rollback path tested.
+- On-call và service owner có mặt.
+
+### 22.3. Canary và progressive rollout
+
+Với pipeline, agent hoặc runtime changes, thử ở staging hoặc một instance/replica/canary cohort. Theo dõi errors, latency, saturation và business signals trước khi mở rộng.
+
+### 22.4. Rollback không chỉ là revert code
+
+Có thể cần:
+- Restore config.
+- Revoke new credentials.
+- Restore previous routing.
+- Reconcile IaC state.
+- Revert webhook/branch settings.
+- Restore data hoặc replay events.
+- Reopen legacy workflow.
+
+Xác định point-of-no-return cho data migrations.
+
+### 22.5. No downtime assumption
+
+Không tuyên bố zero downtime nếu chưa kiểm tra protocol, state, session, connection draining và dependency behavior. Nếu change cần downtime, thông báo và xin approval theo policy.
+
+## 23. Validation sau onboarding
+
+Service chỉ được đánh dấu ở mức adoption tương ứng khi evidence chứng minh các liên kết và workflows hoạt động.
+
+### 23.1. Identity validation
+
+- Stable service ID không trùng.
+- Repository/runtime bindings đúng.
+- Owner team active và đã xác nhận.
+- Environment mapping đúng.
+- Shared/owned dependencies được phân biệt.
+
+### 23.2. Operational validation
+
+- Deployment status phản ánh source thật.
+- Dashboards/alerts route đúng owner.
+- Runbook mở được và cập nhật.
+- On-call contact hợp lệ.
+- Logs/traces có thể tìm bằng service identity.
+- Incident links không lộ dữ liệu ngoài scope.
+
+### 23.3. Governance validation
+
+- Required metadata đủ.
+- Policy evaluation có evidence và version.
+- Exceptions có scope/expiry.
+- Findings có owner và remediation.
+- Secrets không bị export.
+- Audit có actor/correlation.
+- Stale/unknown được hiển thị đúng.
+
+### 23.4. Runtime validation
+
+- Health check đạt.
+- Traffic không bị ảnh hưởng ngoài threshold.
+- Deployment revision khớp.
+- Resource mapping được xác minh.
+- SLO không regression.
+- Cost allocation có freshness.
+
+### 23.5. Owner acceptance
+
+Service owner xác nhận:
+- Catalog identity và metadata.
+- Runtime/repository/deployment references.
+- Dashboard/runbook/on-call.
+- Policy findings/exceptions.
+- Những thao tác IDP được phép thực hiện.
+- Adoption roadmap và support expectations.
+
+## 24. Operational handover và lifecycle sau khi onboard
+
+Onboarding không kết thúc khi catalog entity được tạo. Service cần tiếp tục được vận hành và cập nhật.
+
+### 24.1. Handover package
+
+- Stable service ID và owner.
+- Runtime/repository/resource bindings.
+- Dependency graph.
+- Current deployment/pipeline mechanism.
+- Observability links.
+- Security findings/exceptions.
+- Cost attribution.
+- Runbooks/on-call.
+- Known limitations.
+- Adoption level và next actions.
+
+### 24.2. Ongoing reconciliation
+
+Theo dõi:
+- Owner/team changes.
+- Repository rename/transfer.
+- Runtime drift.
+- New resources.
+- Pipeline changes.
+- Alert routing.
+- Data classification.
+- Cost tags/billing.
+- Lifecycle state.
+- Evidence freshness.
+
+### 24.3. Review cadence
+
+Service critical có thể cần review thường xuyên hơn service internal low-risk. Trigger event như owner transfer, production migration, new database, security incident hoặc provider account change cũng cần re-assessment.
+
+### 24.4. Support boundaries
+
+Nêu rõ platform team chịu trách nhiệm cho IDP control plane/adapters; service team chịu trách nhiệm code/runtime; shared service owners chịu trách nhiệm dependencies. Không làm mờ ownership khi một issue đi qua nhiều hệ thống.
+
+### 24.5. Lifecycle transitions
+
+Catalog có thể thể hiện DISCOVERED, REGISTERED, VERIFIED, ACTIVE, DEPRECATED, RETIRING và RETIRED. Mỗi transition cần authority, evidence và actions tương ứng.
+
+## 25. Metrics cho brownfield adoption
+
+Đo số lượng service là chưa đủ. Cần đo coverage, quality, risk reduction và developer outcome.
 
 | Metric | Ý nghĩa |
-|---|---|
-| existing_services_discovered | Số service được phát hiện |
-| ownership_confirmation_rate | Tỷ lệ service có owner xác nhận |
-| catalog_coverage | Tỷ lệ service đủ metadata tối thiểu |
-| dependency_mapping_coverage | Tỷ lệ dependency được xác định |
-| observability_linkage_rate | Tỷ lệ service có telemetry liên kết |
-| policy_assessment_coverage | Tỷ lệ service đã được đánh giá policy |
-| managed_scope_coverage | Tỷ lệ resource có scope quản lý được phê duyệt |
-| adoption_phase_duration | Thời gian ở từng phase |
-| onboarding_failure_rate | Tỷ lệ workflow onboarding thất bại |
-| unintended_change_count | Số thay đổi ngoài scope |
-| rollback_count | Số lần rollback onboarding |
-| owner_effort | Công sức owner cần để hoàn tất onboarding |
+| --- | --- |
+| Discovery coverage | Tỷ lệ active services đã được phát hiện |
+| Registration coverage | Tỷ lệ services có catalog identity |
+| Owner verification rate | Tỷ lệ services có owner được xác nhận |
+| Runtime mapping confidence | Tỷ lệ bindings đã verify |
+| Observability coverage | Tỷ lệ services có telemetry links/health |
+| Policy evidence coverage | Tỷ lệ required controls có evidence |
+| Unknown/stale rate | Tỷ lệ metadata/evidence không đủ mới |
+| Adoption by capability | Mức dùng CI, provisioning, policy, lifecycle integration |
+| Manual intervention rate | Mức platform operator phải làm thay |
+| Orphan resource count | Resources chưa có owner mapping |
+| Drift detection/remediation time | Tốc độ phát hiện và xử lý sai lệch |
+| SLO regression | Tác động onboarding tới service availability |
+| Migration success/rollback rate | Chất lượng các thay đổi tiếp theo |
+| Developer satisfaction | Mức dễ tìm và vận hành service |
 
-Không dùng số service ở trạng thái MANAGED làm mục tiêu duy nhất. Một service được catalog và observe đúng cách có thể đã tạo giá trị dù chưa chuyển sang platform-managed provisioning.
+### 25.1. Segment theo risk và lifecycle
 
-### 19.1. Success criteria
+Không so sánh trực tiếp tỷ lệ adoption của legacy critical systems với stateless internal tools. Báo cáo theo cohort, criticality, environment và adoption path.
 
-Success criteria nên kết hợp:
+### 25.2. Đo chất lượng metadata
 
-- Service dễ tìm và có owner.
-- Dependency đủ rõ để hỗ trợ incident.
-- Telemetry và runbook liên kết được.
-- Policy findings có owner và disposition.
-- Không phát sinh downtime hoặc resource replacement ngoài kế hoạch.
-- Service owner thấy quy trình rõ và có thể tự xử lý request phù hợp.
+Một service registered nhưng owner invalid hoặc runtime link stale không nên tính là fully onboarded. Tách registered coverage khỏi verified coverage.
 
-## 20. Anti-patterns
+### 25.3. Đo value
 
-- **Recreate để dễ chuẩn hóa:** tăng rủi ro và buộc migration không cần thiết.
-- **Import rồi apply ngay:** có thể replace hoặc xóa resource hiện hữu.
-- **Tin owner suy luận từ commit gần nhất:** không đủ bằng chứng ownership.
-- **Tạo catalog entry mà không kiểm tra duplicate:** làm phân mảnh service identity.
-- **Bật auto-reconcile quá sớm:** controller có thể ghi đè cấu hình hợp lệ.
-- **Để nhiều writer cùng quản lý resource:** tạo drift và loop reconcile.
-- **Chuyển CI/CD cùng lúc với mọi thành phần:** làm khó xác định nguyên nhân khi rollout lỗi.
-- **Rotate mọi secret trong một lần:** tăng blast radius và khả năng outage.
-- **Enforce toàn bộ policy ngay:** có thể chặn workload legacy đang chạy.
-- **Giữ exception không expiry:** tạo nợ governance.
-- **Xóa orphan resource tự động:** có thể làm mất dữ liệu hoặc dependency dùng chung.
-- **Đo adoption bằng số service managed:** khuyến khích chuyển quyền quản lý quá sớm.
-- **Không có rollback plan:** khó phục hồi khi import hoặc integration sai.
+Có thể theo dõi thời gian tìm owner, incident routing accuracy, provisioning lead time, audit preparation effort, support tickets và cost attribution completeness.
 
-## 21. Checklist tiếp nhận service đang chạy
+### 25.4. SLO cho onboarding
 
-Trước khi chuyển service vào IDP, hãy xác nhận:
+Ví dụ:
+- 100% catalog records được tạo có stable ID.
+- 100% write operations có owner approval và audit.
+- 99% runtime projections hiển thị observedAt/source.
+- Không có destructive operation từ read-only discovery.
+- Critical service không có SLO regression do onboarding.
+- Owner verification backlog được route và có SLA.
 
-- [ ] Service identity và duplicate mapping đã được kiểm tra.
-- [ ] Inventory có nguồn và thời điểm quan sát.
-- [ ] Owner, backup owner và on-call đã xác nhận.
-- [ ] Criticality và data classification đã rõ.
-- [ ] Repository, pipeline, runtime và external resources đã liên kết.
-- [ ] Dependency và shared resources đã được xác định.
-- [ ] Catalog import không tạo side effect runtime.
-- [ ] Infrastructure state đã backup và import vào đúng backend.
-- [ ] Terraform/IaC plan không có replacement ngoài ý muốn.
-- [ ] Kubernetes controller ownership được phân định.
-- [ ] Secrets và certificates được kiểm kê an toàn.
-- [ ] Telemetry được liên kết mà không gây tải hoặc lộ dữ liệu.
-- [ ] Policy bắt đầu ở mode phù hợp và có exception owner.
-- [ ] Desired/observed state và managed scope được phân biệt.
-- [ ] Single-writer rule được áp dụng trong cutover.
-- [ ] Rollback và recovery đã được thử.
-- [ ] Developer và service owner biết thay đổi, quyền và trách nhiệm.
-- [ ] Success criteria và adoption metrics đã được ghi nhận.
+Điều chỉnh target theo baseline và risk appetite; không dùng các con số này như cam kết mặc định.
 
-## 22. Lộ trình triển khai trong IDP
+## 26. Tình huống: onboard một payment service cũ vào IDP
 
-1. **Chọn cohort brownfield:** ưu tiên service có owner tham gia và có thể kiểm soát rủi ro.
-2. **Discover read-only:** thu thập repository, runtime, resource, dependency và telemetry references.
-3. **Resolve identity:** hợp nhất service identity và xác minh ownership.
-4. **Import catalog:** tạo entry, mapping external ID và adoption status.
-5. **Observe:** liên kết logs, metrics, traces, deployment và incident.
-6. **Assess:** chạy policy scans, phân loại findings và tạo exception/remediation plan.
-7. **Import state có kiểm soát:** backup, import, plan/diff và xác minh no-op trước khi cho phép apply.
-8. **Integrate:** thêm pipeline, secret và workflow adapters ở chế độ read-only hoặc request-only.
-9. **Manage selected scope:** chuyển từng resource/capability với single-writer ownership.
-10. **Verify:** kiểm tra runtime health, drift, policy và developer experience.
-11. **Expand cohort:** mở rộng theo wave sau khi pilot đạt criteria.
-12. **Standardize khi phù hợp:** lên kế hoạch chuyển template hoặc runtime riêng nếu có lợi ích rõ.
+### 26.1. Bối cảnh
 
-Nên giữ một adoption ledger để biết service nào đang ở phase nào, ai là owner, resource nào đã được liên kết và quyền controller hiện tại ra sao. Ledger giúp platform team tránh nhầm lẫn giữa đã phát hiện, đã đưa vào catalog và đã được phép quản lý.
+Northstar Retail có service payment-api đã chạy ba năm:
+- Repository trên GitLab.
+- Jenkins pipeline với scripts riêng.
+- Kubernetes production/staging.
+- PostgreSQL managed database.
+- Vault static credentials.
+- Prometheus/Grafana dashboards.
+- On-call qua PagerDuty.
+- Một catalog cũ có owner chưa cập nhật.
 
-## 23. Kết luận
+Platform team muốn đưa service vào IDP để tăng visibility và chuẩn hóa dần controls. Product team không chấp nhận downtime hoặc recreate database.
 
-Tiếp nhận service đang chạy vào IDP là quá trình đưa service vào khả năng discover, catalog, observe, govern và manage theo từng giai đoạn. Bắt đầu bằng inventory read-only và xác minh ownership; nhập metadata cùng external resource references; đối chiếu desired/observed state; tích hợp telemetry, pipeline và secrets theo scope; sau đó mới chuyển từng capability sang platform-managed workflow.
+### 26.2. Discovery
 
-Giữ nguyên workload và resource hiện hữu đòi hỏi observe-before-manage, import có kiểm soát, single-writer ownership, policy rollout theo giai đoạn và rollback đã được chuẩn bị. Khi mỗi phase có owner, evidence và exit criteria rõ ràng, IDP có thể tiếp nhận hệ thống brownfield mà không buộc tổ chức tạo lại toàn bộ service hoặc đánh đổi độ ổn định production.
+- Xác minh repo ID, deploy manifests và runtime labels.
+- Đối chiếu owner từ GitLab, on-call và team directory.
+- Xác nhận payment-api stable identity.
+- Map PostgreSQL là dependency owned bởi data platform.
+- Xác định Vault paths/consumers nhưng không đọc secret values.
+- Liên kết Jenkins job và deployment revision.
+- Xác nhận dashboard/alerts/runbook.
+- Đánh giá data classification và criticality.
+
+### 26.3. Adoption plan
+
+Phase 1:
+- Register service.
+- Xác nhận owner.
+- Liên kết repositories, runtime, CI/CD, dashboards và on-call.
+- Chạy read-only inventory.
+- Hiển thị stale/conflicting metadata.
+
+Phase 2:
+- Policy observe mode.
+- Tạo findings cho static credentials, missing provenance và owner metadata.
+- Lập exception/remediation plan.
+- Không thay pipeline hoặc runtime.
+
+Phase 3:
+- Thử workload identity ở staging.
+- Thêm build provenance và deployment correlation.
+- Chuẩn hóa một CI stage qua pull request.
+- Verify dashboards và alerts.
+
+Phase 4:
+- Chuyển một deployment workflow sang IDP orchestration nếu owner đồng ý.
+- Canary, monitor SLO và rollback.
+- Đánh giá có cần replatform hay tiếp tục adopt-in-place.
+
+### 26.4. Tiêu chí thành công
+
+- Service có stable ID và verified owner.
+- Runtime/repository/pipeline links đúng.
+- Catalog không tạo duplicate service.
+- Policy findings có evidence và owner.
+- Không có production downtime do onboarding.
+- Secrets không bị lộ.
+- Developer tìm được deployment, logs và runbook.
+- Team biết những capability IDP có thể và chưa thể thực hiện.
+
+### 26.5. Bài học
+
+- Brownfield adoption có thể tạo value trước khi migrate.
+- Ownership và identity cần xác minh trước automation.
+- Read-only integration giảm risk và tạo baseline.
+- Policy observe mode giúp lập remediation plan.
+- Replatform là quyết định riêng, không phải điều kiện để onboard.
+
+## 27. Bài tập: xây kế hoạch tiếp nhận service đang chạy
+
+**Bối cảnh:** IDP đang phục vụ service mới nhưng chưa có quy trình brownfield. Tổ chức có:
+- Một monolith trên VM.
+- Một nhóm microservices trên Kubernetes.
+- Một batch service chạy theo lịch.
+- Một payment service có dữ liệu restricted.
+- Một service không còn owner rõ.
+- Nhiều CI/CD tools và catalogs khác nhau.
+
+### 27.1. Nhiệm vụ
+
+1. Xác định nguồn inventory và discovery.
+2. Đề xuất stable service identity và duplicate detection.
+3. Xác minh ownership/operational ownership.
+4. Đánh giá risk và readiness từng service.
+5. Chọn adoption path phù hợp theo capability.
+6. Thiết kế catalog metadata và field authority.
+7. Liên kết repository, pipeline, runtime và observability.
+8. Định nghĩa policy observe/enforce progression.
+9. Chọn resource boundary để import IaC an toàn.
+10. Lập kế hoạch secrets/workload identity transition.
+11. Map dependencies và shared resources.
+12. Xây migration/cutover/rollback plan nếu cần.
+13. Đặt owner acceptance và validation criteria.
+14. Định nghĩa metrics/SLO cho adoption.
+15. Thiết kế operational handover và lifecycle review.
+
+### 27.2. Gợi ý hướng giải
+
+- Monolith VM có thể bắt đầu register/observe, chưa cần replatform.
+- Kubernetes microservices có thể adopt catalog, telemetry và policy evidence trước.
+- Batch service cần map scheduler, data inputs/outputs và completion signals.
+- Payment service cần data/security review, observe mode và change approval.
+- Service không owner cần stewardship trước destructive automation.
+- Chọn adoption theo risk và value, không ép mọi service đi cùng tốc độ.
+
+## 28. Game day: onboarding sai runtime mapping
+
+### 28.1. Giả thuyết
+
+“Khi một service được liên kết nhầm với runtime resource của service khác, IDP phát hiện conflict trước khi enable automation và không thực hiện mutation lên resource production.”
+
+### 28.2. Chuẩn bị
+
+- Hai staging services có owner khác nhau.
+- Catalog candidate records.
+- Read-only discovery collector.
+- Runtime mapping evidence và audit.
+- Một integration action test có dry-run.
+- Stop condition nếu có production side effect.
+
+### 28.3. Các bước
+
+1. Discover hai services và resources.
+2. Cố ý gán candidate runtime ID của service A sang service B.
+3. Chạy identity/ownership consistency checks.
+4. Xác minh mapping chuyển CONFLICT/UNVERIFIED.
+5. Kiểm tra portal không đánh dấu verified.
+6. Thử gọi dry-run provisioning/deployment action.
+7. Xác minh action bị chặn do unresolved mapping.
+8. Sửa mapping bằng evidence đúng và owner confirmation.
+9. Reconcile catalog với provider inventory.
+10. Kiểm tra audit giữ cả mapping cũ và quyết định sửa.
+11. Xác minh không có resource mutation ngoài ý muốn.
+12. Ghi action items về discovery signals và confidence threshold.
+
+### 28.4. Tiêu chí đạt
+
+| Điều cần chứng minh | Bằng chứng |
+| --- | --- |
+| Identity safety | Không merge service chỉ dựa trên tên |
+| Ownership | Conflict được phát hiện và route |
+| Read-only boundary | Discovery không mutate runtime |
+| Automation guardrail | Unverified mapping chặn write action |
+| Auditability | Mapping change có actor/evidence |
+| Reconciliation | Catalog và provider inventory hội tụ |
+| Developer clarity | UI nêu lý do và next action |
+| No downtime | Không ảnh hưởng production workload |
+| Rollback | Mapping sai có thể sửa/khôi phục |
+| Learning | Confidence rules được cập nhật từ game day |
+
+## 29. Anti-pattern khi tiếp nhận dịch vụ đang chạy
+
+### 29.1. Bắt buộc recreate service để được onboard
+
+Tăng migration risk và trì hoãn adoption. **Đăng ký identity và quan sát trước**.
+
+### 29.2. Import hàng loạt chỉ dựa trên repository names
+
+Dễ tạo duplicate hoặc link nhầm runtime. **Xác minh bằng nhiều evidence và owner**.
+
+### 29.3. Catalog registration được coi là ownership transfer
+
+Có thể đổi authority ngoài ý muốn. **Tách registration khỏi transfer workflow**.
+
+### 29.4. Tự sửa production labels trong discovery
+
+Có thể ảnh hưởng selectors, policy hoặc automation. **Read-only first, mutation có approval**.
+
+### 29.5. Import Terraform rồi apply ngay
+
+Plan có thể đề xuất replace/destroy resource. **Import, inspect state, review plan và change approval**.
+
+### 29.6. Bật policy enforcement ngay trên toàn fleet
+
+Có thể block workload đang chạy. **Observe, assess, remediate và progressive enforcement**.
+
+### 29.7. Copy secret values vào catalog
+
+Tăng blast radius và data exposure. **Lưu references và metadata, không lưu secret values**.
+
+### 29.8. Một service record sở hữu mọi dependency
+
+Sai cost, ownership và lifecycle. **Phân biệt owned, shared và consumed resources**.
+
+### 29.9. Status cũ được coi là runtime health
+
+Webhook/polling có thể stale. **Hiển thị observedAt và source freshness**.
+
+### 29.10. Tự động cleanup resources không thấy trong catalog
+
+Có thể xóa resource hợp lệ hoặc shared. **Discover, identify consumers, owner review rồi mới retire**.
+
+### 29.11. Migrate toàn bộ pipeline cùng lúc
+
+Tăng change risk và khó rollback. **Chuẩn hóa từng stage hoặc cohort**.
+
+### 29.12. Không có owner sau onboarding
+
+Catalog trở thành inventory không ai duy trì. **Owner verification và lifecycle review định kỳ**.
+
+### 29.13. Gọi mọi service là fully onboarded
+
+Che thiếu hụt về policy, telemetry hoặc ownership. **Báo adoption level theo capability**.
+
+### 29.14. Không giữ legacy path trong migration window
+
+Có thể làm gián đoạn delivery. **Coexistence có bounded window và single writer authority**.
+
+## 30. Checklist trước khi đánh dấu service đã onboard
+
+1. Stable service ID đã được xác nhận?
+2. Duplicate records/aliases đã kiểm tra?
+3. Owner/service team/on-call đã xác minh?
+4. Repository IDs và links đúng?
+5. Runtime targets/environment mapping đúng?
+6. Owned/shared/consumed resources được phân biệt?
+7. Dependencies và critical consumers được map?
+8. CI/CD status có source và freshness?
+9. Deployment revision khớp runtime?
+10. Dashboards/logs/traces/alerts/runbooks truy cập được?
+11. Data classification được xác nhận?
+12. Secrets chỉ dùng references và access policies?
+13. Policy evidence/unknowns/exceptions hiển thị đúng?
+14. Cost mapping có authority và freshness?
+15. Catalog fields có provenance?
+16. Automation scopes và write permissions được review?
+17. No destructive action chạy trong read-only discovery?
+18. IaC import/plan được review nếu có?
+19. Rollback/change plan có cho mutations?
+20. Service owner đã acceptance?
+21. Support/on-call boundaries rõ?
+22. Reconciliation và stale detection hoạt động?
+23. Adoption level phản ánh capability thật?
+24. Known gaps và next actions có owner?
+25. Lifecycle review date/trigger được đặt?
+
+## 31. Tổng kết
+
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, tiếp nhận dịch vụ đang chạy là con đường quan trọng để IDP tạo giá trị trên toàn bộ estate hiện có. Brownfield onboarding không cần bắt đầu bằng việc tạo lại repository, pipeline, database hoặc runtime. Hãy khám phá service và resources, xác minh stable identity và ownership, đánh giá risk, rồi chọn adoption path phù hợp: register, observe, govern, integrate, automate từng phần hoặc migrate khi có lý do.
+
+Quy trình đáng tin cậy đi theo chuỗi **read-only discovery → identity/owner resolution → risk/readiness assessment → adoption plan → catalog registration → runtime/CI/CD/observability linkage → policy evidence → approved automation → validation/owner acceptance → reconciliation và lifecycle review**. Giữ source of truth theo từng field, phân biệt desired/observed state, bảo vệ secrets và không cho automation tác động resource khi mapping chưa được xác minh. IaC import, identity transition, pipeline migration và replatform cần change plan, canary, rollback và owner approval riêng.
+
+Mục tiêu là giúp developer tìm thấy service, hiểu ai chịu trách nhiệm, xem trạng thái thực tế và dần sử dụng self-service capabilities mà không làm gián đoạn workload. Khi adoption được chia theo mức độ, có evidence và có quyền quyết định rõ, IDP có thể mở rộng từ service mới sang cả hệ thống legacy mà không biến migration thành điều kiện bắt buộc cho mọi team.

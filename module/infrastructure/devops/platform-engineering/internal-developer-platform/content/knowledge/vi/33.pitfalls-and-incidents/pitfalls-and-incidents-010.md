@@ -1,724 +1,677 @@
 # Trừu tượng hóa quá nhiều khiến người dùng không hiểu giới hạn và không thể chẩn đoán
 
-Internal Developer Platform (IDP) cần che bớt những chi tiết hạ tầng mà developer không phải tự xử lý mỗi ngày. Một Golden Path tốt giúp tạo service, cấp database, cấu hình identity và triển khai mà không buộc người dùng phải hiểu từng API của cloud provider. Tuy nhiên, nếu platform trừu tượng hóa quá sâu, người dùng có thể không biết hệ thống đang tạo resource gì, giới hạn ở đâu, thành phần nào chịu trách nhiệm và phải kiểm tra ở đâu khi workflow thất bại.
+Internal Developer Platform (IDP) được xây dựng để developer không phải tự học mọi chi tiết của Git hosting, CI/CD, cloud, Kubernetes, secrets, networking và observability trước khi tạo một service. Platform team gom các thao tác lặp lại thành catalog, template, self-service API và golden path để giảm cognitive load, chuẩn hóa bảo mật và rút ngắn thời gian đưa service vào production.
 
-Đây là một dạng lỗi thiết kế thường xuất hiện khi platform cố gắng cung cấp một giao diện duy nhất cho nhiều công nghệ khác nhau. Các khác biệt quan trọng giữa provider, runtime, network, storage, quota và failure semantics bị làm phẳng thành vài lựa chọn chung. Developer thấy thao tác rất đơn giản khi mọi thứ hoạt động, nhưng khi gặp lỗi chỉ nhận thông báo chung như “Provisioning failed” hoặc “Platform unavailable”. Họ không có operation ID, resource reference, trạng thái từng bước hay đường dẫn tới log phù hợp để tự chẩn đoán.
+Nhưng abstraction có thể đi quá xa. Một nút “Deploy” duy nhất có thể che giấu cluster, region, quota, approval, network policy, runner capacity và provider API. Một trạng thái “Failed” chung chung có thể che mất nguyên nhân thật là image pull denied, cloud quota exhausted, policy deny hay provider timeout. Developer không biết giới hạn nào đang áp dụng, không thể tự xử lý và phải mở ticket cho platform team. Khi đó IDP đã giảm số bước nhìn thấy nhưng tăng thời gian chẩn đoán và chi phí hỗ trợ.
 
-Mục tiêu của abstraction là giảm tải nhận thức và chuẩn hóa những phần lặp lại, đồng thời giữ lại thông tin cần thiết để người dùng hiểu khả năng, giới hạn và hành vi của hệ thống. Một abstraction tốt làm cho hành động phổ biến trở nên đơn giản, nhưng vẫn giải thích được nó đang làm gì, có thể thất bại ra sao và khi nào cần chuyển sang chế độ chuyên sâu.
+Bài thuộc chương **Sai lầm và sự cố**, mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Mục tiêu của mô-đun là thiết kế Internal Developer Platform như một sản phẩm nội bộ giúp developer tự tạo service, cấp tài nguyên và triển khai qua các lộ trình chuẩn. Abstraction tốt phải đơn giản hóa thao tác thường ngày, đồng thời giữ cho giới hạn, trạng thái, quyền và nguyên nhân lỗi có thể hiểu và kiểm chứng.
 
-## 1. Vì sao IDP cần trừu tượng hóa
+**Nguyên tắc cốt lõi:** ẩn chi tiết triển khai không cần thiết, nhưng không che giấu constraint ảnh hưởng quyết định; chuẩn hóa hành vi nhưng giữ lại evidence và provider context; đưa giới hạn vào contract; trả lỗi có nguyên nhân và bước tiếp theo; cung cấp diagnostics theo từng lớp; cho phép escape hatch có kiểm soát; đo khả năng developer tự hoàn thành và tự chẩn đoán, không chỉ số lần bấm nút.
 
-Developer không nên phải học mọi chi tiết của từng cloud provider, Kubernetes cluster, CI/CD engine hoặc secret manager chỉ để hoàn thành một công việc thông thường. Platform team tạo abstraction để:
+## 1. Dấu hiệu abstraction đã đi quá xa
 
-- Chuẩn hóa quy trình tạo và vận hành service.
-- Đóng gói cấu hình an toàn thành template và Golden Path.
-- Áp dụng policy, quota và security defaults nhất quán.
-- Giảm số bước thủ công và số quyết định lặp lại.
-- Cung cấp API ổn định trước thay đổi của provider.
-- Cho phép developer tập trung vào logic sản phẩm.
+Một số triệu chứng thường xuất hiện:
+- Developer chỉ thấy “Deployment failed” nhưng không biết bước nào lỗi.
+- Portal nói “Resource unavailable” mà không chỉ ra quota, region hay policy.
+- Một API chung nhận mọi loại workload nhưng không biểu diễn khác biệt về storage, network hoặc runtime.
+- Platform team phải tra log nội bộ để trả lời câu hỏi mà người dùng có thể tự kiểm tra.
+- Developer không biết operation đang chờ approval, queue, provider hay đang chạy.
+- Mọi lỗi từ provider bị chuyển thành một mã lỗi generic.
+- Tài liệu chỉ mô tả golden path và không nói giới hạn hoặc unsupported cases.
+- Workaround chính thức là nhờ platform engineer chạy lệnh thủ công.
+- Người dùng không thể biết mình có quyền thực hiện hành động hay cần approver nào.
+- Khi abstraction lỗi, không có cách lấy provider request ID hoặc diagnostic bundle.
 
-Ví dụ, một form “Tạo database cho service” có thể tự động chọn subnet, encryption, backup policy, monitoring và secret reference theo môi trường. Developer chỉ cần chọn engine, tier và data classification trong phạm vi được phép.
+Một abstraction tốt giảm số khái niệm cần học. Một abstraction xấu loại bỏ cả thông tin cần thiết để đưa ra quyết định và giải quyết sự cố.
 
-Nhưng form đó vẫn cần giải thích tier có giới hạn gì, region nào được hỗ trợ, quota còn bao nhiêu, database có thể scale tới đâu và cách truy cập endpoint. Nếu platform che cả những thông tin này, người dùng không thể đưa ra lựa chọn đúng hoặc hiểu vì sao request bị từ chối.
+## 2. Mục tiêu của abstraction: giảm công việc lặp lại, không xóa thực tế
 
-## 2. Phân biệt abstraction hữu ích và abstraction quá mức
+Abstraction nên giúp developer:
+- Chọn intent ở mức nghiệp vụ, ví dụ tạo API service hoặc provision database.
+- Dùng defaults an toàn và đã được kiểm thử.
+- Không phải tự viết lại IAM, network policy, CI workflow hoặc telemetry.
+- Nhìn thấy lựa chọn được hỗ trợ và các giới hạn.
+- Hiểu trạng thái operation và biết cách tiếp tục.
+- Tự tìm nguyên nhân lỗi phổ biến mà không cần quyền admin.
 
-Abstraction hữu ích loại bỏ chi tiết không cần thiết cho quyết định hiện tại nhưng vẫn giữ lại contract và thông tin vận hành quan trọng. Abstraction quá mức che đi những khác biệt ảnh hưởng tới kết quả, chi phí, hiệu năng, bảo mật hoặc khả năng phục hồi.
+Abstraction không nên giả vờ rằng mọi workload giống nhau, mọi provider có cùng capability hoặc mọi operation hoàn tất tức thì. Một interface đơn giản vẫn có thể phơi bày quota, approval, region, data class và failure state dưới dạng dễ hiểu.
 
-| Abstraction hữu ích | Abstraction quá mức |
-|---|---|
-| Cung cấp default an toàn và giải thích được | Áp một default duy nhất cho mọi workload |
-| Chuẩn hóa API nhưng giữ provider-specific capability có chủ đích | Làm phẳng mọi provider thành lowest common denominator |
-| Hiển thị giới hạn, quota và compatibility | Ẩn giới hạn để giao diện trông đơn giản |
-| Trả lỗi có ngữ cảnh và operation reference | Chỉ trả “request failed” |
-| Có advanced view và escape hatch được kiểm soát | Không cho xem cấu hình hoặc state thực tế |
-| Tách thao tác phổ biến khỏi cấu hình hiếm | Gộp nhiều thao tác có semantics khác nhau vào một nút |
-| Giữ resource identity và provider reference | Ẩn hoàn toàn resource ID và ownership |
+## 3. Phân biệt giảm độ phức tạp và che giấu giới hạn
 
-### 2.1. Dấu hiệu nhận biết
+| Giảm độ phức tạp hữu ích | Che giấu giới hạn nguy hiểm |
+| --- | --- |
+| Tạo network policy theo profile đã kiểm thử | Không cho biết profile chỉ hỗ trợ một số egress patterns |
+| Tự động tạo pipeline chuẩn | Không hiển thị runner architecture và quota |
+| Chọn database từ catalog đã chuẩn hóa | Không nêu engine/version/storage/region được hỗ trợ |
+| Tự động cấu hình secret reference | Không cho biết TTL, rotation và identity scope |
+| Gom nhiều bước thành một operation | Không cho biết operation đang chờ hay thất bại ở bước nào |
+| Chuẩn hóa lỗi thành taxonomy chung | Xóa mất provider code, request ID và reason |
 
-- Developer phải hỏi platform team về những giới hạn cơ bản của một capability.
-- Tài liệu nói “platform tự xử lý” nhưng không mô tả phạm vi và điều kiện.
-- Khi workflow lỗi, không biết lỗi thuộc portal, workflow engine, provider hay policy.
-- Support phải truy cập nhiều hệ thống mới tìm được operation tương ứng.
-- Người dùng phải mở ticket để thực hiện một thao tác hợp lệ nhưng không được expose.
-- Provider-specific behavior bị ẩn cho tới khi xảy ra incident.
-- Một thay đổi nhỏ trong abstraction làm hỏng nhiều workload khác nhau.
-- Workaround riêng xuất hiện trong script hoặc tài liệu của từng team.
+Một cách kiểm tra hữu ích: nếu người dùng gặp một trường hợp ngoài happy path, abstraction có cung cấp đủ thông tin để họ hiểu vì sao và chọn bước tiếp theo không? Nếu không, nó có thể đang che giấu constraint.
 
-### 2.2. Đo mức abstraction
+## 4. Bản đồ các lớp abstraction trong IDP
 
-Không nên đo chất lượng bằng số field bị ẩn hoặc số click giảm. Cần đo task completion, thời gian chẩn đoán, số lần escalation, tỷ lệ workaround, độ rõ của error message và số incident do kỳ vọng sai.
-
-## 3. Abstraction boundary trong kiến trúc IDP
-
-IDP thường có nhiều lớp abstraction:
-
-1. Developer portal và UX.
-2. Service catalog và ownership model.
-3. Template và Golden Path.
-4. Self-service API và workflow orchestration.
-5. Platform capability/resource model.
-6. Provider adapters và infrastructure APIs.
-7. Runtime, cloud resources và data plane.
-
-Mỗi lớp cần biết thông tin nào nó sở hữu, thông tin nào nó chỉ chuyển tiếp và thông tin nào phải được hiển thị cho người dùng.
-
-~~~mermaid
-flowchart TB
-    Dev["Developer"] --> Portal["Portal / CLI"]
-    Portal --> Catalog["Service catalog"]
-    Portal --> API["Self-service API"]
-    API --> Workflow["Workflow orchestration"]
-    Workflow --> Capability["Platform capability contract"]
-    Capability --> AdapterA["Cloud adapter"]
-    Capability --> AdapterB["Kubernetes adapter"]
-    Capability --> AdapterC["CI/CD adapter"]
-    AdapterA --> RuntimeA["Cloud resources"]
-    AdapterB --> RuntimeB["Cluster workloads"]
-    AdapterC --> RuntimeC["Delivery pipeline"]
-    RuntimeA --> Evidence["Operation state and evidence"]
-    RuntimeB --> Evidence
-    RuntimeC --> Evidence
-    Evidence --> Portal
-~~~
-
-Sơ đồ cho thấy kết quả và bằng chứng cần đi ngược về portal. Nếu abstraction chỉ truyền lệnh xuống provider mà không đưa operation state, resource reference và error context trở lại, developer sẽ bị mất khả năng chẩn đoán.
-
-### 3.1. Xác định abstraction owner
-
-Với mỗi lớp, ghi rõ:
-
-- Owner chịu trách nhiệm về contract.
-- Consumer và use case được hỗ trợ.
-- Provider hoặc dependency phía dưới.
-- Các giới hạn và non-goals.
-- Error model và observability contract.
-- Versioning và compatibility policy.
-
-Nếu không có owner rõ, mỗi team có thể hiểu capability theo một cách khác nhau.
-
-## 4. Không che giấu giới hạn của capability
-
-Mọi abstraction đều có phạm vi. Một API “Tạo database” cần công bố những điều kiện ảnh hưởng tới người dùng:
-
-- Engine và version được hỗ trợ.
-- Region và environment khả dụng.
-- Tier, CPU, memory, storage và connection limits.
-- Backup, restore và retention.
-- Encryption và key ownership.
-- Network reachability và private endpoint requirements.
-- Quota, cost profile và provisioning time.
-- Maintenance window và upgrade policy.
-- Các thao tác scale, resize hoặc restore có downtime hay không.
-
-### 4.1. Capability contract
-
-Capability contract nên có:
-
-| Thành phần | Nội dung |
-|---|---|
-| Purpose | Capability giải quyết công việc gì |
-| Inputs | Field bắt buộc, optional và default |
-| Constraints | Giới hạn, quota, region, version |
-| Side effects | Resource hoặc permission được tạo/thay đổi |
-| Outputs | Resource reference, endpoint và operation ID |
-| Lifecycle | Update, scale, backup, restore, delete |
-| Failure semantics | Retryable, terminal, partial hoặc unknown |
-| Observability | Logs, events, metrics và operation history |
-| Support boundary | Platform, provider hay service owner chịu trách nhiệm |
-
-### 4.2. Capability matrix
-
-Khi nhiều provider có khác biệt, công bố ma trận thay vì giả vờ chúng giống nhau:
-
-| Capability | Provider A | Provider B | Hành vi cần giải thích |
-|---|---|---|---|
-| Automated backup | Có | Có, giới hạn theo tier | Backup schedule và retention khác nhau |
-| Point-in-time restore | Có | Chỉ một số region | Điều kiện và recovery window |
-| Online resize | Có | Có thể restart | Downtime và maintenance behavior |
-| Private endpoint | Có | Cần network integration | Phụ thuộc VPC/project |
-| Cross-region replica | Có | Chưa hỗ trợ | Không được ẩn khác biệt này |
-
-Không cần đưa mọi khác biệt vào màn hình đầu tiên. Nhưng chúng phải có trong capability detail, validation và API response.
-
-## 5. Leaky abstraction: khi chi tiết bên dưới vẫn ảnh hưởng kết quả
-
-Một abstraction bị “rò rỉ” khi hành vi của hệ thống phía dưới vẫn tác động trực tiếp tới người dùng, dù giao diện đã cố che nó.
-
-### 5.1. Database provisioning
-
-Portal chỉ có lựa chọn “small/medium/large”, nhưng provider có quota connection khác nhau. Một service hoạt động tốt ở provider A có thể hết connection trên provider B.
-
-Giải pháp: hiển thị connection budget, tier mapping và giới hạn theo provider. Nếu capability không đáp ứng một workload, validation cần từ chối sớm và giải thích lý do.
-
-### 5.2. Kubernetes workload
-
-Portal cho chọn “High availability”, nhưng thực tế cần đủ node capacity, topology spread, PodDisruptionBudget và replica count. Nếu cluster không có capacity, request có thể tạo deployment nhưng pod không schedule được.
-
-Giải pháp: contract cần định nghĩa rõ HA profile, prerequisite, capacity validation và trạng thái SCHEDULED_PENDING_CAPACITY. Không hiển thị “Ready” chỉ vì manifest đã được apply.
-
-### 5.3. CI/CD abstraction
-
-Một nút “Deploy” che nhiều pipeline khác nhau. Một pipeline có approval, pipeline khác deploy trực tiếp; một pipeline tạo artifact trước, pipeline khác build trong lúc deploy.
-
-Giải pháp: chuẩn hóa intent và trạng thái chung, nhưng giữ release policy, approval requirement và artifact provenance trong operation detail.
-
-### 5.4. Secrets và identity
-
-Portal cho chọn “Connect to database” nhưng không nói workload identity có được hỗ trợ ở môi trường đó hay không. Người dùng tưởng secret đã được cấp trong khi service account chưa có quyền đọc.
-
-Giải pháp: capability contract phải mô tả identity mode, permission boundary, propagation delay và cách xác minh quyền.
-
-## 6. Thiết kế API không làm mất thông tin quan trọng
-
-API là contract thật của abstraction. Portal đơn giản không thể bù cho API mơ hồ.
-
-### 6.1. Input schema có validation rõ
-
-Ví dụ API request tạo database:
-
-~~~json
-{
-  "serviceId": "svc-orders",
-  "environment": "production",
-  "engine": "postgres",
-  "version": "16",
-  "sizeProfile": "medium",
-  "region": "asia-southeast1",
-  "dataClassification": "confidential",
-  "availabilityProfile": "multi-zone"
-}
-~~~
-
-API cần trả validation error có field, constraint và remediation. Không chấp nhận giá trị mơ hồ rồi để provider từ chối sau nhiều phút.
-
-### 6.2. Error envelope có thể hành động
-
-Ví dụ:
-
-~~~json
-{
-  "code": "CAPACITY_PROFILE_UNAVAILABLE",
-  "message": "Profile multi-zone chưa khả dụng tại region đã chọn.",
-  "details": {
-    "field": "availabilityProfile",
-    "requested": "multi-zone",
-    "region": "asia-southeast1",
-    "supportedProfiles": ["single-zone"],
-    "retryable": false
-  },
-  "operationId": "op-01JEXAMPLE",
-  "documentationUrl": "https://platform.example.com/docs/capabilities/database"
-}
-~~~
-
-Thông báo không nên lộ secret, internal hostname hoặc dữ liệu nhạy cảm. Nhưng cần đủ thông tin để người dùng hiểu điều kiện bị vi phạm và bước tiếp theo.
-
-### 6.3. Không chuẩn hóa mất error semantics
-
-Adapter có thể map provider error về canonical code, nhưng cần giữ:
-
-- Provider code và request ID.
-- Operation ID của platform.
-- Retryability và retry-after nếu có.
-- Resource reference.
-- Failure stage.
-- Partial/unknown outcome.
-
-Canonical error giúp người dùng không phải học từng provider; native detail giúp operator chẩn đoán khi canonical mapping chưa đủ.
-
-## 7. Thiết kế workflow có trạng thái quan sát được
-
-Workflow dài không nên chỉ có hai trạng thái SUCCESS và FAILED. Người dùng cần biết operation đang ở bước nào và điều gì đang chờ.
-
-Một state model minh họa:
-
-~~~text
-REQUESTED
-  -> VALIDATING
-  -> APPROVAL_PENDING
-  -> PROVISIONING
-  -> CONFIGURING
-  -> VERIFYING
-  -> READY
-
-Failure branches:
-  -> REJECTED
-  -> FAILED_RETRYABLE
-  -> FAILED_TERMINAL
-  -> OUTCOME_UNKNOWN
-  -> MANUAL_ACTION_REQUIRED
-  -> ROLLING_BACK
-  -> ROLLBACK_FAILED
-~~~
-
-### 7.1. Hiển thị step-level progress
-
-Mỗi step cần có:
-
-- Tên và mục đích.
-- Bắt đầu/kết thúc.
-- Trạng thái.
-- Dependency hoặc prerequisite.
-- Error code nếu thất bại.
-- Retry hoặc remediation action.
-- Resource reference được tạo hoặc thay đổi.
-
-### 7.2. Unknown outcome
-
-Nếu provider timeout sau khi đã commit resource, platform không được báo đơn giản là failed rồi tự tạo lại. Trạng thái OUTCOME_UNKNOWN cần cho biết platform đang xác minh provider state, operation ID và cách người dùng theo dõi.
-
-### 7.3. Không giấu partial success
-
-Một workflow có thể tạo database thành công nhưng thất bại ở bước cấp secret. Portal cần thể hiện database đã tồn tại và secret chưa được liên kết. Nếu chỉ báo “Create database failed”, người dùng có thể retry và tạo database thứ hai.
-
-## 8. Error message cần giúp người dùng hành động
-
-Một lỗi tốt trả lời bốn câu hỏi:
-
-1. Điều gì đã xảy ra?
-2. Ảnh hưởng tới resource hoặc workflow nào?
-3. Người dùng có thể làm gì tiếp theo?
-4. Khi nào cần chuyển cho platform team và cung cấp bằng chứng gì?
-
-| Thông báo yếu | Thông báo có ích hơn |
-|---|---|
-| Provisioning failed | Provider từ chối tạo database vì quota storage của project đã đạt giới hạn |
-| Deployment error | Deployment đã được tạo nhưng pod không schedule được do thiếu CPU trên node pool |
-| Permission denied | Workload identity thiếu quyền secretAccessor trên secret reference đã chọn |
-| Timeout | Provider chưa trả kết quả; operation đang xác minh resource state, không gửi request mới |
-| Policy failed | Request vi phạm policy prod-requires-private-endpoint; chọn network profile được hỗ trợ hoặc gửi exception request |
-
-### 8.1. Error taxonomy
-
-Phân loại lỗi theo nguyên nhân:
-
-- Input validation.
-- Authorization.
-- Policy decision.
-- Quota/capacity.
-- Provider/API.
-- Network/dependency.
-- Workflow/orchestration.
-- Configuration drift.
-- Partial failure.
-- Unknown outcome.
-- User action required.
-
-Error taxonomy giúp dashboard, support routing và tài liệu dùng cùng một ngôn ngữ.
-
-### 8.2. Error ownership
-
-Mỗi nhóm lỗi cần có owner:
-
-| Error class | Owner chính |
-|---|---|
-| Input invalid | Capability/API owner |
-| Policy rejected | Policy owner hoặc requester để sửa input |
-| Platform controller failure | Platform engineering |
-| Provider outage/quota | Cloud/provider owner |
-| Service configuration | Service owner cùng platform support |
-| Identity/permission | Identity/security owner |
-
-Không đẩy mọi lỗi về một hàng đợi “platform issue”.
-
-## 9. Debuggability và operation evidence
-
-Người dùng cần một đường đi từ request tới resource và từ error tới bằng chứng.
-
-Mỗi operation nên có:
-
-- Operation ID ổn định.
-- Request timestamp và requester/team context phù hợp.
-- Capability và version.
-- Input đã redact.
-- Workflow/step history.
-- Provider request ID.
-- Resource IDs và external links.
-- Policy decision và policy version.
-- Retry/compensation history.
-- Final state và verification result.
-
-### 9.1. Operation detail view
-
-Portal có thể hiển thị:
-
-~~~text
-Operation: op-01JEXAMPLE
-Capability: database.provision
-Status: MANUAL_ACTION_REQUIRED
-
-Steps:
-  validate-request       SUCCEEDED
-  check-policy           SUCCEEDED
-  create-database        SUCCEEDED
-  bind-workload-identity FAILED
-  verify-connectivity    BLOCKED
-
-Resource:
-  database: db-orders-prod-01
-  provider-request: req-7f92...
-
-Next action:
-  Review identity binding permission.
-~~~
-
-Đây là dữ liệu vận hành hữu ích hơn một thanh tiến trình không có chi tiết.
-
-### 9.2. Correlation
-
-Giữ correlation giữa:
-
-- Portal request ID.
-- Platform operation ID.
-- Workflow execution ID.
-- Provider request ID.
-- Trace ID.
-- Resource ID.
-- Incident ID nếu có.
-
-Correlation ID không nên chứa thông tin cá nhân hoặc secret. Có thể cung cấp một mã hỗ trợ để developer gửi cho platform team.
-
-### 9.3. Explain plan
-
-Trước khi apply thay đổi có side effect, platform nên có dry-run hoặc explain plan:
-
-- Resource nào được tạo/sửa/xóa.
-- Policy nào được áp dụng.
-- Chi phí hoặc quota dự kiến.
-- Dependency nào bị ảnh hưởng.
-- Thao tác nào có downtime.
-
-Explain plan làm rõ hành vi của abstraction trước khi người dùng xác nhận.
-
-## 10. Giữ escape hatch có kiểm soát
-
-Không phải workload nào cũng phù hợp với Golden Path chung. IDP cần cách xử lý trường hợp hợp lệ nằm ngoài abstraction.
-
-Escape hatch có thể gồm:
-
-- Advanced configuration trong giới hạn policy.
-- Provider-specific option được công bố.
-- Adapter hoặc extension có contract.
-- Request exception có owner và expiry.
-- Link tới native console hoặc tài liệu chuyên sâu với quyền phù hợp.
-- Handoff sang team chuyên trách.
-
-### 10.1. Escape hatch không phải bypass policy
-
-Một lựa chọn nâng cao vẫn phải tuân thủ identity, audit, security và ownership. Không nên cung cấp nút Raw provider access dùng credential admin chung.
-
-### 10.2. Ghi nhận nhu cầu ngoài Golden Path
-
-Nếu nhiều team liên tục cần cùng một escape hatch, đó có thể là dấu hiệu capability contract thiếu một option hợp lệ. Theo dõi tần suất, lý do và effort xử lý để quyết định có nên mở rộng abstraction.
-
-### 10.3. Có đường quay về
-
-Advanced option cần mô tả khả năng quay về default profile, điều kiện migration và các field không thể đổi sau khi resource được tạo.
-
-## 11. Progressive disclosure trong developer experience
-
-Không cần hiển thị mọi chi tiết cho mọi người ngay từ đầu. Dùng progressive disclosure:
-
-- Quick path: lựa chọn phổ biến với default an toàn.
-- Capability details: giới hạn, compatibility và cost profile.
-- Advanced settings: option cho use case đặc biệt.
-- Operation details: step state, provider reference và error evidence.
-- Troubleshooting: hướng dẫn theo error code và symptom.
-
-Người mới có thể hoàn thành task thông thường mà không bị quá tải. Người có kinh nghiệm vẫn có thể truy cập thông tin chuyên sâu khi cần.
-
-### 11.1. Hiển thị giới hạn đúng thời điểm
-
-Giới hạn cần được hiển thị trước khi submit nếu có thể kiểm tra trước. Ví dụ, quota còn lại, region availability, version compatibility và required approval nên được validate ở form/API trước khi bắt đầu provisioning.
-
-### 11.2. Default phải có giải thích
-
-Một default tốt nên nói rõ:
-
-- Vì sao được chọn.
-- Áp dụng cho môi trường nào.
-- Có thể thay đổi không.
-- Hệ quả chi phí/availability.
-- Ai phê duyệt nếu muốn đổi.
-
-Default ẩn có thể tạo ra một hệ thống khó dự đoán.
-
-## 12. Documentation là một phần của abstraction contract
-
-Tài liệu cần giúp người dùng hiểu cả happy path và giới hạn.
-
-Với mỗi capability, tài liệu nên có:
-
-1. Capability làm gì và không làm gì.
-2. Prerequisites và quyền cần thiết.
-3. Input, default và validation.
-4. Quota, region, version và compatibility.
-5. Resource hoặc side effect được tạo.
-6. Workflow states và thời gian thường gặp.
-7. Error codes và remediation.
-8. Cách xem operation history và logs.
-9. Cách retry, cancel hoặc rollback.
-10. Support boundary và thông tin cần gửi khi mở ticket.
-
-### 12.1. Ví dụ phải thể hiện cả giới hạn
-
-Một quickstart không nên chỉ có lệnh thành công. Cần có ví dụ lỗi quota, permission và unsupported region để developer biết platform sẽ phản hồi ra sao.
-
-### 12.2. Đồng bộ tài liệu với version
-
-Capability contract, API schema và docs cần có version tương thích. Khi thay đổi behavior, update release notes, migration guide và error reference.
-
-## 13. Phân biệt lỗi do abstraction và lỗi do provider
-
-Khi có incident, cần xác định tầng gây lỗi mà không bắt developer phải tự điều tra toàn bộ stack.
+Một IDP thường có nhiều lớp:
 
 ~~~mermaid
 flowchart TD
-    A["Developer request"] --> B{"Input valid?"}
-    B -- No --> C["Return field-level validation"]
-    B -- Yes --> D{"Authorization and policy pass?"}
-    D -- No --> E["Show policy/permission reason"]
-    D -- Yes --> F["Workflow orchestration"]
-    F --> G{"Adapter call succeeds?"}
-    G -- No --> H["Preserve provider error and request ID"]
-    G -- Yes --> I["Verify resource state"]
-    I --> J{"Resource ready?"}
-    J -- Yes --> K["Return resource reference and operation evidence"]
-    J -- No --> L["Show partial/unknown state and next action"]
+    DEV["Developer intent"] --> UX["Portal / CLI / API"]
+    UX --> CONTRACT["Platform capability contract"]
+    CONTRACT --> ORCH["Workflow / policy / catalog"]
+    ORCH --> ADAPTER["Provider adapters"]
+    ADAPTER --> PROVIDER["Git / CI / Cloud / Kubernetes / Secrets"]
+    PROVIDER --> STATE["Observed resource state"]
+    STATE --> ADAPTER
+    ADAPTER --> ORCH
+    ORCH --> DIAG["Operation status / diagnostics / evidence"]
+    DIAG --> UX
 ~~~
 
-### 13.1. Triage sequence
+Mỗi lớp cần có boundary rõ:
+- Interface diễn đạt intent và options.
+- Contract mô tả capability, limits, states và errors.
+- Orchestrator điều phối policy và workflow.
+- Adapter ánh xạ semantics của provider.
+- Provider thực thi và trả observed state.
+- Diagnostics nối các lớp bằng operation/correlation identity.
 
-1. Xác định operation ID và thời điểm.
-2. Kiểm tra input validation và policy decision.
-3. Kiểm tra workflow step thất bại.
-4. Đọc adapter/provider code và request ID.
-5. Xác minh resource thực tế.
-6. Kiểm tra quota, network, identity và dependency.
-7. Xác định retryability và side effect.
-8. Chọn retry, compensation, manual action hoặc escalation.
+Nếu chỉ có đường đi xuống mà không có đường evidence quay lại, người dùng sẽ thấy abstraction như một hộp đen.
 
-### 13.2. Tránh chuyển lỗi vòng quanh
+## 5. Constraint nào cần được hiển thị?
 
-Portal không nên đẩy mọi lỗi sang cloud team; cloud team không nên yêu cầu developer mở ticket mới nếu operation ID đã có đủ evidence. Hệ thống cần routing theo error class và giữ context xuyên suốt.
+Các giới hạn ảnh hưởng trực tiếp tới quyết định cần có mặt trong UI/API/docs:
+- Region và availability zone được hỗ trợ.
+- Runtime, language, framework và version.
+- CPU, memory, storage, IOPS và network limits.
+- Quota theo tenant, account, project và resource type.
+- Concurrency, rate limit và queue capacity.
+- Approval requirement và change window.
+- Data classification, residency và retention.
+- Network ingress/egress, private endpoint và DNS constraints.
+- Secret TTL, rotation và workload identity support.
+- Provider capability hoặc feature chưa được hỗ trợ.
+- Thời gian provisioning dự kiến và eventual consistency.
+- Chi phí ước lượng, budget và overage conditions.
 
-## 14. Ví dụ end-to-end: tạo database qua abstraction
+Không cần đưa toàn bộ chi tiết vào màn hình đầu tiên. Nhưng người dùng phải có cách xem chính xác trước khi commit một hành động có side effect.
 
-Developer cần database cho service orders. Golden Path cung cấp profile standard và high-availability.
+## 6. Thiết kế capability contract minh bạch
 
-### 14.1. Thiết kế quá trừu tượng
+Một capability contract nên mô tả:
+1. Intent và đối tượng được tạo/quản lý.
+2. Inputs, defaults và validation rules.
+3. Supported/partial/unsupported capabilities.
+4. Quota, limits và capacity dependencies.
+5. Authorization, approvals và tenant scope.
+6. Operation states và thời gian chờ dự kiến.
+7. Retry, idempotency và cancellation semantics.
+8. Failure taxonomy và diagnostic references.
+9. Version compatibility và deprecation.
+10. Owner, support path và escalation.
 
-Portal chỉ có một nút “Create database”. Khi request thất bại, nó hiển thị “Something went wrong”. Developer không biết:
+Ví dụ contract cho database provisioning cần cho biết engine/version, region, size tiers, backup/retention, network access, quota, approval, expected provisioning time và cách xử lý khi provider trả timeout sau khi đã tạo resource.
 
-- Engine/version nào được chọn.
-- Region và availability profile nào được dùng.
-- Resource đã được tạo hay chưa.
-- Quota nào bị thiếu.
-- Ai chịu trách nhiệm bước tiếp theo.
-- Có thể retry an toàn không.
+## 7. Công bố capability matrix thay vì giả định mọi provider tương đương
 
-Developer retry nhiều lần, tạo thêm resource và mở ticket thiếu operation reference.
+Khi platform hỗ trợ nhiều provider hoặc workload, biểu diễn khác biệt rõ ràng:
 
-### 14.2. Thiết kế có contract rõ
+| Capability | Provider A | Provider B | Cách hiển thị |
+| --- | --- | --- | --- |
+| Private networking | Supported | Partial | Nêu điều kiện và giới hạn |
+| Multi-zone database | Supported | Unsupported | Disable option ở B, giải thích lý do |
+| Dynamic credentials | Supported | Supported | Nêu TTL và renewal semantics |
+| Deployment approval | Provider-native | Platform-managed | Nêu nguồn approval record |
+| Artifact attestation | Supported | Partial | Hiển thị evidence thiếu |
+| Regional failover | Limited regions | Manual | Nêu region và thao tác cần thiết |
 
-Portal hiển thị:
+Không làm phẳng capability matrix thành một checkbox “Available”. Nếu capability chỉ hoạt động với một số region, tier hoặc account, điều kiện đó phải hiển thị.
 
-- Engine và version được hỗ trợ.
-- Profile và giới hạn connection/storage.
-- Region và availability options.
-- Cost estimate và quota availability.
-- Data classification và network requirements.
-- Expected provisioning time.
+## 8. Giới hạn phải xuất hiện trước khi người dùng commit
 
-Sau khi submit, operation detail cho biết validation, policy, provisioning, identity binding và connectivity verification. Nếu database tạo thành công nhưng identity binding thất bại, portal hiển thị database reference và action cần thiết, đồng thời khóa retry tạo database mới.
+Có ba thời điểm hiển thị:
+- **Discover:** cho biết lựa chọn nào tồn tại và ai đủ điều kiện.
+- **Configure:** kiểm tra quota, policy, compatibility và cost trước submit.
+- **Execute:** hiển thị operation state, provider constraint và bước tiếp theo.
 
-### 14.3. Acceptance criteria
+Ví dụ, nếu tenant chỉ còn quota cho hai database nhỏ, form nên hiển thị remaining quota và size tiers khả dụng trước khi người dùng submit. Nếu quota thay đổi giữa validate và provision, API vẫn phải kiểm tra lại ở thời điểm thực thi và trả lỗi có thể hành động.
 
-- Người dùng hiểu profile trước khi submit.
-- Input không hợp lệ bị từ chối trước provider call.
-- Mọi operation có ID và step history.
-- Partial success được thể hiện chính xác.
-- Retry không tạo duplicate resource.
-- Provider request ID và resource reference có thể truy xuất.
-- Error message có owner và next action.
-- Advanced option vẫn tuân thủ policy.
+Không dùng validation ở frontend làm nguồn sự thật duy nhất; quota và policy phải được enforce ở server.
 
-## 15. Kiểm thử abstraction và khả năng chẩn đoán
+## 9. Phân biệt hard limit, soft limit và advisory limit
 
-Test không chỉ kiểm tra API trả 200 hoặc portal render đúng. Cần kiểm tra developer có hiểu hành vi và xử lý lỗi được không.
+| Loại | Ý nghĩa | Hành vi |
+| --- | --- | --- |
+| Hard limit | Không thể vượt theo policy/provider | Chặn request và giải thích |
+| Soft limit | Có thể vượt với approval hoặc exception | Hiển thị approver và quy trình |
+| Advisory limit | Khuyến nghị để bảo vệ cost/performance | Cảnh báo, nêu tác động |
+| Dynamic capacity | Phụ thuộc tải/quota hiện thời | Hiển thị trạng thái và retry guidance |
+| Unknown | Chưa xác minh được | Không hứa khả năng; yêu cầu kiểm tra |
 
-### 15.1. Contract tests
+Không gọi mọi giới hạn là “quota”. Một policy cap, provider quota, concurrency cap và budget threshold có cơ chế khác nhau. Phải nói rõ loại giới hạn, phạm vi, thời điểm reset và owner có thể điều chỉnh.
 
-- Required field và default đúng.
-- Capability limits được validate.
-- Provider-specific constraints được expose.
-- Error mapping giữ native request ID.
-- API version và schema tương thích.
-- Unsupported combination bị từ chối rõ ràng.
+## 10. Giải thích quota và capacity theo đúng phạm vi
 
-### 15.2. Failure tests
+Một thông báo quota hữu ích trả lời:
+- Quota nào đã đạt?
+- Phạm vi là tenant, project, account, region hay toàn provider?
+- Current usage và allowed limit là bao nhiêu?
+- Khi nào quota reset hoặc capacity có thể giải phóng?
+- Có thể request increase hay dùng size/profile khác không?
+- Ai là owner/approver?
+- Operation đã được nhận hay bị từ chối trước khi tạo?
 
-- Provider quota exceeded.
-- Provider timeout sau commit.
-- Permission revoked giữa workflow.
-- Cluster capacity không đủ.
-- Secret binding thất bại.
-- Webhook đến trễ hoặc duplicate.
-- Policy reject sau khi resource đã được tạo.
-- Workflow engine restart giữa các step.
+Không hiển thị con số không đáng tin nếu usage sync bị trễ. Gắn lastUpdatedAt hoặc ghi “ước lượng” và kiểm tra lại ở server khi submit.
 
-### 15.3. Debuggability tests
+## 11. Trạng thái operation không nên bị ép thành một nhãn chung
 
-- Developer tìm được operation ID.
-- Operator truy được provider request ID.
-- Resource reference được hiển thị.
-- Step failure có timestamp và error code.
-- Retryability được phân biệt.
-- Partial success và unknown outcome không bị gộp thành failed chung.
-- Support có đủ evidence mà không cần yêu cầu developer gửi secret hoặc raw payload.
+Một workflow dài có nhiều trạng thái khác nhau:
+- VALIDATING: kiểm tra input và policy.
+- ACCEPTED: request đã được lưu bền vững.
+- QUEUED: chờ capacity.
+- WAITING_APPROVAL: cần người duyệt.
+- RUNNING: worker đang thực thi.
+- WAITING_PROVIDER: provider đang xử lý bất đồng bộ.
+- RETRYING: retry theo policy.
+- SUCCEEDED: hoàn tất và đã xác minh.
+- FAILED: thất bại đã xác định.
+- CANCELED: đã hủy theo semantics.
+- NEEDS_RECONCILIATION: side effect có thể đã xảy ra nhưng chưa xác minh.
+- UNKNOWN: chưa đủ bằng chứng về kết quả.
 
-### 15.4. Usability tests
+Nếu tất cả đều thành “In progress” hoặc “Failed”, developer không biết có nên chờ, approve, retry hay liên hệ support.
 
-Cho developer thực hiện task mà không được hướng dẫn trực tiếp. Quan sát:
+## 12. Error message cần có nguyên nhân và hành động tiếp theo
 
-- Họ hiểu profile và default không?
-- Họ biết giới hạn và prerequisite không?
-- Họ có dự đoán được side effect không?
-- Khi lỗi, họ biết bước tiếp theo không?
-- Họ có thể tìm tài liệu và operation history không?
+Một lỗi tốt thường có:
+- Tóm tắt dễ hiểu.
+- Bước hoặc capability bị lỗi.
+- Reason code ổn định.
+- Điều kiện hoặc limit bị vi phạm.
+- Hành động người dùng có thể thực hiện.
+- Correlation ID/operation ID.
+- Provider request reference khi an toàn.
+- Link tới runbook hoặc docs đúng ngữ cảnh.
+- Chỉ rõ retry có an toàn không.
 
-## 16. Governance và versioning cho abstraction
+Ví dụ kém: “Provision failed. Contact support.”
 
-Abstraction là API sản phẩm nên cần governance:
+Ví dụ tốt: “Database creation chưa được thực hiện vì quota database của project đã đạt 10/10. Request bị từ chối trước khi tạo resource. Chọn project có quota còn trống hoặc gửi yêu cầu tăng quota; tham chiếu: op-12345.”
 
-- Contract owner và consumer list.
-- Versioning và deprecation.
-- Compatibility matrix.
-- Change impact assessment.
-- Conformance test.
-- Error code registry.
-- Capability limits registry.
-- Documentation owner.
-- Release notes và migration path.
+Ví dụ tốt phải phản ánh evidence thực tế. Không nói quota đã đạt nếu provider trả timeout hoặc permission denied.
 
-### 16.1. Không thay đổi semantics âm thầm
+## 13. Chuẩn hóa error taxonomy nhưng giữ nguyên provider evidence
 
-Nếu profile standard thay đổi từ single-zone sang multi-zone, đó có thể là thay đổi chi phí và availability. Cần version hoặc thông báo rõ, đồng thời xác định resource hiện hữu có bị thay đổi hay không.
+Platform có thể ánh xạ lỗi thành taxonomy:
+- VALIDATION_ERROR.
+- AUTHENTICATION_REQUIRED.
+- AUTHORIZATION_DENIED.
+- POLICY_BLOCKED.
+- QUOTA_EXCEEDED.
+- RATE_LIMITED.
+- CAPACITY_UNAVAILABLE.
+- DEPENDENCY_TIMEOUT.
+- PROVIDER_ERROR.
+- CONFLICT.
+- UNKNOWN_OUTCOME.
+- INTERNAL_PLATFORM_ERROR.
 
-### 16.2. Deprecation
+Kèm provider name, provider error code, request ID, HTTP status, operation step và sanitized message. Không thay toàn bộ provider error bằng “Internal error”. Giữ raw evidence trong log/audit có quyền truy cập; hiển thị thông tin đã redacted cho developer.
 
-Khi bỏ option:
+## 14. Diagnostics phải đi xuyên suốt từ portal tới provider
 
-1. Xác định consumer đang dùng.
-2. Công bố lý do và timeline.
-3. Đề xuất replacement.
-4. Có migration guide.
-5. Theo dõi adoption.
-6. Chỉ remove khi đã qua thời hạn và xử lý exception.
+Một operation cần các định danh liên kết:
+- Request ID từ entry point.
+- Correlation ID xuyên service.
+- Operation ID cho workflow dài.
+- Idempotency key cho logical mutation.
+- Trace ID/span IDs cho distributed tracing.
+- Provider request ID/resource ID.
+- Change/approval reference nếu có.
 
-### 16.3. Provider capability drift
+~~~mermaid
+sequenceDiagram
+    participant D as Developer
+    participant P as Portal/API
+    participant O as Orchestrator
+    participant W as Worker
+    participant V as Provider
+    D->>P: Create service + request ID
+    P->>O: Validate and accept
+    O-->>D: Operation ID
+    O->>W: Enqueue with correlation ID
+    W->>V: Provider request
+    V-->>W: Error + provider request ID
+    W->>O: Failure evidence and step
+    O-->>P: Operation state + diagnostic reference
+    P-->>D: Actionable error and support bundle ID
+~~~
 
-Provider có thể thêm region, version hoặc feature. Adapter cần cập nhật capability registry và test, nhưng không tự động bật feature mới cho mọi tenant nếu policy chưa cho phép.
+Không tạo correlation ID mới ở mỗi hop mà không lưu quan hệ parent/child. Nếu không ghép được request với provider call, support phải tìm log bằng timestamp và đoán.
 
-## 17. Metrics đánh giá abstraction quality
+## 15. Diagnostic bundle và self-service troubleshooting
 
-Đo kết quả của abstraction bằng cả hiệu quả và khả năng chẩn đoán:
+Một diagnostic bundle có thể chứa:
+- Operation ID, request/correlation/trace IDs.
+- Timestamp, timezone và duration.
+- API/template/policy/adapter versions.
+- Operation step và state transition history.
+- Sanitized input summary.
+- Policy decision/reason code.
+- Provider name, endpoint class, request ID và response code.
+- Retry count, queue wait và timeout budget.
+- Resource references và observed state.
+- Relevant runbook links.
 
-| Metric | Ý nghĩa |
-|---|---|
-| task_completion_rate | Tỷ lệ task hoàn tất không cần hỗ trợ |
-| time_to_complete | Thời gian hoàn tất workflow |
-| self_service_success_rate | Tỷ lệ request thành công |
-| diagnostic_time | Thời gian từ lỗi tới xác định nguyên nhân |
-| first_contact_resolution | Tỷ lệ support xử lý được ở lần đầu |
-| escalation_rate | Tỷ lệ lỗi phải chuyển team |
-| generic_error_rate | Tỷ lệ lỗi chỉ có thông báo chung |
-| retry_duplicate_rate | Tỷ lệ retry tạo resource trùng |
-| escape_hatch_usage | Tần suất và lý do dùng advanced path |
-| undocumented_workaround_count | Số workaround ngoài platform |
-| capability_mismatch_rate | Request bị từ chối muộn do giới hạn không được công bố |
-| support_ticket_reopen_rate | Ticket bị mở lại do thiếu thông tin hoặc chẩn đoán sai |
+Không đưa token, secret, private key, PII hoặc raw payload nhạy cảm vào bundle. Cho developer xem phần đã redacted; phần nhạy cảm chỉ dành cho người có quyền và được audit.
 
-Không tối ưu một metric đơn lẻ. Ví dụ, giảm số field có thể giảm thời gian điền form nhưng tăng capability mismatch và support tickets.
+## 16. Progressive disclosure: đơn giản ở đầu, sâu khi cần
 
-### 17.1. Phân tích theo capability
+Một giao diện tốt có thể có nhiều mức:
+- **Default view:** intent, recommended profile, owner, estimate và các lựa chọn phổ biến.
+- **Advanced options:** runtime, size, region, network profile, retention và deployment strategy.
+- **Limits and compatibility:** quota, unsupported feature, version matrix và approval.
+- **Diagnostics:** operation steps, provider reason, logs/trace reference.
+- **Raw provider details:** chỉ hiển thị có kiểm soát cho người cần điều tra.
 
-Tách metric theo database, deployment, secrets, networking hoặc environment provisioning để biết abstraction nào đang gây khó. Dùng cohort đủ lớn và tuân thủ privacy policy khi phân tích developer experience.
+Progressive disclosure giúp màn hình đầu không quá tải, nhưng thông tin không được giấu khỏi người cần nó. Mỗi lựa chọn nâng cao cần giải thích tác động và ai chịu trách nhiệm.
 
-## 18. Anti-patterns
+## 17. Golden path phải có giới hạn và exception path
 
-- **One API for everything:** gộp các capability có lifecycle và failure semantics khác nhau.
-- **Lowest common denominator:** loại bỏ tính năng quan trọng của provider mà không có extension path.
-- **Magic defaults:** áp cấu hình ẩn và không giải thích.
-- **Generic error:** chỉ trả failed mà không có reason, operation ID hoặc next action.
-- **Opaque workflow:** không hiển thị step state và partial success.
-- **Hidden quota:** chỉ báo lỗi sau khi provider đã xử lý request.
-- **No escape hatch:** buộc mọi workload dùng một profile không phù hợp.
-- **Raw provider passthrough:** expose toàn bộ native API mà không có guardrail hoặc contract.
-- **Shared admin adapter:** che provider complexity bằng credential có quyền quá rộng.
-- **Abstraction without owner:** không ai chịu trách nhiệm về contract và compatibility.
-- **Silent semantic change:** thay đổi profile hoặc default mà không có versioning.
-- **Docs only happy path:** không mô tả giới hạn, lỗi và cách phục hồi.
-- **Dashboard without correlation:** có metrics nhưng không nối được request với resource.
-- **Retry on every failure:** có thể tạo duplicate resource sau unknown outcome.
-- **Support as the only debug path:** developer phải mở ticket cho mọi lỗi có thể tự xử lý.
+Golden path nên nói:
+- Workload nào được hỗ trợ.
+- Assumptions về runtime/network/storage/identity.
+- Default resource size và quota.
+- SLO/availability tier.
+- Approval và compliance requirements.
+- Những gì template tự động tạo.
+- Những gì developer vẫn phải sở hữu.
+- Khi nào cần platform review hoặc custom path.
 
-## 19. Checklist thiết kế abstraction có thể hiểu và chẩn đoán
+Exception path cần có quy trình rõ, không biến thành “mở ticket rồi chờ”. Ghi requirement chưa được hỗ trợ, owner, risk, compensating control, review date và hướng cải tiến golden path nếu nhu cầu lặp lại.
 
-Trước khi đưa capability vào IDP, hãy xác nhận:
+## 18. Safe escape hatch: cho phép đi sâu mà không bỏ guardrail
 
-- [ ] Problem và user task được xác định rõ.
-- [ ] Abstraction boundary và owner được ghi nhận.
-- [ ] Contract mô tả purpose, inputs, outputs và side effects.
-- [ ] Limits, quota, region và compatibility được công bố.
-- [ ] Provider-specific differences quan trọng không bị che.
-- [ ] Default có giải thích và có thể kiểm tra.
-- [ ] Validation diễn ra trước side effect khi có thể.
-- [ ] Error code có reason, owner và next action.
-- [ ] Retryability và unknown outcome được phân biệt.
-- [ ] Operation ID và provider request ID được liên kết.
-- [ ] Step history và partial success được hiển thị.
-- [ ] Resource reference và explain plan có sẵn.
-- [ ] Advanced path/escape hatch được kiểm soát.
-- [ ] Documentation có happy path và failure path.
-- [ ] Contract, schema và docs có version.
-- [ ] Có contract, failure và debuggability tests.
-- [ ] Có usability test với developer thực tế.
-- [ ] Metrics đo diagnostic time và escalation.
-- [ ] Support boundary và escalation path rõ.
-- [ ] Policy, privacy và least privilege vẫn được enforce.
+Escape hatch là đường thao tác ngoài golden path khi có nhu cầu hợp lệ. Nó cần:
+- Eligibility và role rõ.
+- Scope theo service/tenant/environment.
+- JIT access và approval cho mutation nhạy cảm.
+- Policy validation và audit.
+- Change record và rollback plan.
+- Expiry cho quyền tạm.
+- Drift detection và reconciliation.
+- Owner chịu trách nhiệm sau thao tác.
 
-## 20. Lộ trình khắc phục abstraction quá mức
+Không cho phép bypass security policy chỉ vì abstraction chưa hỗ trợ. Nếu platform thiếu capability, escape hatch phải là một workflow được kiểm soát và có kế hoạch đưa nhu cầu phổ biến trở lại platform.
 
-1. **Thu thập triệu chứng:** phân tích ticket, incident, workaround và lỗi generic.
-2. **Map user journey:** xác định nơi developer mất thông tin hoặc không hiểu giới hạn.
-3. **Trace capability contract:** nối portal field với API, workflow step, adapter và provider resource.
-4. **Phân loại thông tin bị ẩn:** limit, side effect, provider difference, state, error hoặc ownership.
-5. **Thiết kế lại contract:** thêm validation, capability metadata, error taxonomy và operation evidence.
-6. **Tạo debug surface:** operation history, correlation IDs, resource links và explain plan.
-7. **Bổ sung progressive disclosure:** quick path, details, advanced option và troubleshooting.
-8. **Kiểm thử failure:** timeout, quota, permission, partial success, provider outage và retry.
-9. **Thử với developer:** đo task completion và diagnostic time.
-10. **Rollout theo capability:** bắt đầu với một workflow có ticket rate cao.
-11. **Theo dõi kết quả:** generic error, escalation, workaround và user feedback.
-12. **Governance lâu dài:** version contract, review capability drift và deprecate abstraction không còn phù hợp.
+## 19. Ownership boundary: ai chịu trách nhiệm phần nào?
 
-### 20.1. Ví dụ kế hoạch cải tiến
+| Lớp | Platform team | Developer/service owner |
+| --- | --- | --- |
+| Portal/API availability | Sở hữu | Báo lỗi và cung cấp context |
+| Golden path/template | Sở hữu defaults và version | Chọn option, giữ service config đúng |
+| Provider integration | Adapter, auth pattern, reliability | Cung cấp service-specific requirements |
+| Application code | Cung cấp path/tooling | Sở hữu code và runtime behavior |
+| Resource policy | Định nghĩa/enforce baseline | Tuân thủ và xin exception |
+| Observability platform | Cung cấp collector/standard | Instrument business behavior |
+| Incident | Platform component incidents | Application incidents, phối hợp khi shared |
+| Cost | Cung cấp metering/guardrails | Chịu trách nhiệm usage theo ownership model |
 
-Một workflow provisioning database có tỷ lệ ticket cao vì thông báo lỗi chỉ ghi “failed”. Có thể triển khai theo wave:
+Abstraction không được khiến ownership mơ hồ. Nếu một deployment lỗi do image không tồn tại, developer cần thấy và sửa được; nếu lỗi do adapter dùng sai token scope, platform team cần nhận ownership.
 
-- Wave 1: thêm operation ID, step history và provider request ID.
-- Wave 2: thêm quota/region validation trước provisioning.
-- Wave 3: phân loại partial success và unknown outcome.
-- Wave 4: hiển thị capability matrix và advanced profile.
-- Wave 5: thêm troubleshooting theo error code và contract tests.
+## 20. Documentation phải mô tả giới hạn, không chỉ happy path
 
-Đo diagnostic time, duplicate retry rate và support escalation trước/sau mỗi wave.
+Mỗi capability page nên có:
+- Supported workload/profile.
+- Required inputs và defaults.
+- Quota/limits và cách xem usage.
+- Region/provider availability.
+- Approval và permission model.
+- Expected duration và async states.
+- Common errors và troubleshooting.
+- Retry/cancel semantics.
+- Unsupported scenarios.
+- Owner/support/escalation.
+- Version/deprecation policy.
 
-## 21. Kết luận
+Documentation gắn version với API/template/adapter. Không để tài liệu nói về capability mới trong khi user đang dùng template cũ mà không có dấu hiệu nhận biết.
 
-Trừu tượng hóa là một phần cốt lõi của IDP, nhưng giá trị của nó nằm ở việc giúp developer hoàn thành công việc với ít gánh nặng hơn mà vẫn hiểu được giới hạn và kết quả. Khi abstraction che mất provider behavior, quota, side effect, error semantics và resource state, nó tạo ra trải nghiệm dễ dùng lúc bình thường nhưng khó vận hành khi có sự cố.
+## 21. Observability dành cho developer và platform operator
 
-Một capability tốt cần contract rõ, giới hạn được công bố, error có thể hành động, operation history có thể truy vết, advanced path được kiểm soát và tài liệu bao gồm cả failure path. Hãy đo cả thời gian hoàn thành lẫn thời gian chẩn đoán. Khi người dùng biết hệ thống đang làm gì, đã thay đổi resource nào và cần làm gì tiếp theo, IDP vừa giữ được sự đơn giản vừa duy trì khả năng tự phục vụ và vận hành đáng tin cậy.
+Developer cần biết trạng thái và bước tiếp theo; operator cần biết nguyên nhân hệ thống. Thiết kế hai góc nhìn cùng một evidence:
+- Developer view: operation timeline, status, reason, action, support reference.
+- Operator view: metrics, logs, traces, provider response, policy evaluation, queue and worker state.
+
+Không bắt developer có quyền truy cập log tập trung hoặc cloud console. Đồng thời, không tạo dashboard operator mà không có cách liên kết tới operation ID hiển thị trong portal.
+
+## 22. Troubleshooting theo lớp thay vì mò toàn hệ thống
+
+Một cây chẩn đoán có thể đi theo:
+
+~~~mermaid
+flowchart TD
+    A["Operation failed or stalled"] --> B{"Operation accepted?"}
+    B -->|No| C["Validate input, auth, policy, quota"]
+    B -->|Yes| D{"Current operation state?"}
+    D -->|QUEUED| E["Queue age, capacity, admission"]
+    D -->|WAITING_APPROVAL| F["Approver and approval policy"]
+    D -->|RUNNING| G["Worker, step timeout, dependency"]
+    D -->|WAITING_PROVIDER| H["Provider operation and request ID"]
+    D -->|UNKNOWN| I["Reconcile before retry"]
+    C --> J["Actionable result"]
+    E --> J
+    F --> J
+    G --> J
+    H --> J
+    I --> J
+~~~
+
+Cây này giúp phân biệt request bị từ chối trước khi nhận với operation đã được lưu. Không yêu cầu người dùng retry nếu chưa biết side effect đã xảy ra hay chưa.
+
+## 23. Anti-pattern: một nút làm mọi thứ nhưng không có plan preview
+
+Một nút “Create environment” có thể đồng thời tạo namespace, database, secrets, DNS, runner và network rule. Nếu không có plan preview, developer không biết:
+- Resource nào sẽ được tạo.
+- Chi phí/quota nào bị tiêu thụ.
+- Region/account nào được dùng.
+- Approval nào cần thiết.
+- Resource nào có thể xóa khi thất bại.
+- Điều gì đã được tạo nếu operation dừng giữa chừng.
+
+Cải thiện bằng plan/diff, cost/quota estimate, operation steps và cleanup/compensation policy trước khi commit.
+
+## 24. Anti-pattern: một trạng thái duy nhất cho mọi failure
+
+“Failed” không đủ để phân biệt:
+- Validation fail.
+- Policy denied.
+- Queue full.
+- Approval timeout.
+- Provider 429.
+- Provider timeout với outcome unknown.
+- Worker crash.
+- Resource created nhưng catalog update thất bại.
+
+Dùng state machine và failure taxonomy có version. Hiển thị retryability và next action. Với UNKNOWN_OUTCOME, yêu cầu reconcile trước retry.
+
+## 25. Anti-pattern: abstraction giả định provider đồng nhất
+
+Hai cloud provider có thể khác về:
+- Quota scope và reset.
+- IAM role semantics.
+- Network model.
+- Database engine/feature.
+- Async operation lifecycle.
+- Error code và retry behavior.
+- Resource deletion/consistency.
+- Availability zones và region coverage.
+
+Không cố biến khác biệt thành một boolean. Canonical contract có thể chuẩn hóa intent chung nhưng phải có capability metadata và provider-specific extension. Nếu không hỗ trợ, nói rõ UNSUPPORTED hoặc PARTIAL.
+
+## 26. Anti-pattern: chỉ platform team hiểu hệ thống
+
+Nếu chỉ platform engineer biết cách:
+- Đọc operation logs.
+- Tìm provider request ID.
+- Kiểm quota và policy decision.
+- Phân biệt queue wait với provider wait.
+- Reconcile resource sau timeout.
+- Chọn retry hay không retry.
+
+thì self-service đang thất bại ở khâu chẩn đoán. Đầu tư vào user-facing status, diagnostic bundle, runbook theo lỗi và training cho service owner. Không nhất thiết mở toàn bộ log; cần mở đúng evidence an toàn.
+
+## 27. Anti-pattern: generic error để tránh lộ chi tiết
+
+Bảo mật không đồng nghĩa mọi lỗi đều phải thành “Something went wrong”. Có thể redaction secret và internal endpoint nhưng vẫn hiển thị:
+- Permission denied và quyền nào cần có.
+- Policy rule ID/reason đã được công bố.
+- Quota scope và limit.
+- Provider request reference.
+- Correlation ID.
+- Retryability.
+- Owner và escalation path.
+
+Không hiển thị internal stack trace, credential, private URL hoặc dữ liệu tenant khác. Phân tầng thông tin theo role và giữ nguyên evidence trong audit store.
+
+## 28. Thiết kế lại abstraction theo chu trình intent → plan → execute → explain
+
+Một flow tốt:
+1. Developer chọn intent và workload profile.
+2. Platform resolve defaults, compatibility, quota và policy.
+3. Hiển thị plan/diff và tác động quan trọng.
+4. Developer xác nhận hoặc xin approval.
+5. API tạo operation có idempotency key.
+6. Orchestrator chạy các step và lưu evidence.
+7. UI hiển thị timeline, trạng thái và reason.
+8. Khi lỗi, đưa ra action hoặc diagnostic bundle.
+9. Developer/operator xử lý và resume/reconcile theo contract.
+
+~~~mermaid
+flowchart LR
+    I["Intent"] --> P["Plan + constraints"]
+    P --> A["Approval / confirm"]
+    A --> E["Execute operation"]
+    E --> X["Explain status + evidence"]
+    X --> R["Resolve / resume / reconcile"]
+    R --> E
+~~~
+
+Đây là cách giữ abstraction ở mức intent mà không biến execution thành hộp đen.
+
+## 29. Versioning cho abstraction contract
+
+Khi thay đổi abstraction:
+- Version API schema và operation state.
+- Ghi template/policy/adapter version vào operation.
+- Giữ compatibility window cho CLI/SDK cũ.
+- Không đổi semantics của field/state âm thầm.
+- Thêm error code trước khi consumer phụ thuộc.
+- Công bố deprecation và migration path.
+- Giữ raw provider evidence để điều tra lịch sử.
+- Test consumer contract và async workers đang xử lý operation cũ.
+
+Nếu portal hiển thị “Provisioning” theo semantics mới nhưng worker cũ phát state cũ, diagnostics có thể sai. Version metadata cần đi cùng operation xuyên queue và callback.
+
+## 30. Đo abstraction có đang giúp developer không?
+
+Đừng đo chỉ số lượng thao tác được ẩn. Theo dõi:
+- Time-to-first-success.
+- Task completion rate.
+- Self-service completion without manual intervention.
+- Time-to-diagnose và time-to-recover.
+- Support tickets per successful workflow.
+- Tỷ lệ lỗi có actionable reason.
+- Tỷ lệ retry không cần thiết/duplicate operation.
+- Số bước manual sau khi dùng template.
+- Tỷ lệ capability được hiểu đúng trong usability test.
+- Escape hatch frequency và lý do.
+- Unsupported/exception rate.
+- Developer satisfaction và confidence.
+
+Nếu số click giảm nhưng ticket tăng và time-to-diagnose dài hơn, abstraction chưa tạo ra trải nghiệm tốt.
+
+## 31. Thiết kế usability test cho giới hạn và diagnostics
+
+Đưa cho developer các tình huống:
+- Quota đã hết.
+- Region không hỗ trợ profile.
+- Policy deny vì thiếu owner metadata.
+- Provider trả 429.
+- Operation đang WAITING_APPROVAL.
+- Provider timeout nhưng resource có thể đã tạo.
+- Secret hết TTL.
+- Template version không tương thích.
+
+Quan sát họ có thể trả lời:
+1. Điều gì vừa xảy ra?
+2. Vì sao?
+3. Điều gì đang bị ảnh hưởng?
+4. Có nên retry không?
+5. Ai có thể giải quyết?
+6. Làm sao tiếp tục an toàn?
+
+Nếu người dùng phải hỏi người thiết kế để hiểu màn hình, cần sửa contract/UI/error/docs.
+
+## 32. Review abstraction trước khi phát hành
+
+Dùng các câu hỏi:
+- Có intent rõ và user persona cụ thể không?
+- Abstraction giảm thao tác lặp lại nào?
+- Có workload nào không phù hợp không?
+- Limits/capabilities có được công bố trước commit?
+- Error taxonomy có đủ reason và action?
+- Provider evidence có thể truy vết?
+- Operation state có thể giải thích?
+- Quota, timeout, retry và eventual consistency có rõ?
+- Có safe escape hatch và ownership?
+- Docs có unsupported cases và support boundary?
+- Có thể debug mà không cần quyền admin?
+- Metrics có đo time-to-diagnose và support burden?
+
+Không phát hành một abstraction mới nếu không trả lời được cách người dùng sẽ xử lý failure path.
+
+## 33. Runbook: developer không thể chẩn đoán operation lỗi
+
+1. Thu operation ID, service/tenant scope và timestamp.
+2. Kiểm operation state và version metadata.
+3. Xác định request bị reject trước acceptance hay đã enqueue.
+4. Đọc failure taxonomy, policy reason và provider request reference.
+5. Kiểm quota, approval, queue age và dependency health.
+6. Xác định retryability và idempotency semantics.
+7. Nếu outcome unknown, reconcile provider state trước retry.
+8. Tạo diagnostic bundle đã redacted.
+9. Giao owner theo boundary: platform, provider hay service.
+10. Cập nhật user-facing error/docs nếu thiếu thông tin khiến incident phải escalated.
+
+## 34. Runbook: abstraction che giấu giới hạn và gây sự cố lặp lại
+
+1. Thu thập các ticket/incident có cùng capability.
+2. Phân loại constraint bị che: quota, region, policy, capacity, version hay provider semantics.
+3. Xác định bước nào người dùng không thể nhìn thấy hoặc không có evidence.
+4. Thêm capability/limit metadata vào contract.
+5. Bổ sung validation trước commit và server-side enforcement.
+6. Thêm reason code, operation step và provider correlation.
+7. Cập nhật portal/docs với progressive disclosure.
+8. Thêm self-diagnostic và safe escape path nếu cần.
+9. Chạy usability test với developer chưa tham gia thiết kế.
+10. Đo lại ticket rate, time-to-diagnose và successful self-service.
+
+## 35. Ma trận fault tests cho abstraction và diagnostics
+
+| Tình huống | Kết quả mong đợi |
+| --- | --- |
+| Quota hard limit reached | Hiển thị scope, usage, limit và next action |
+| Soft limit cần approval | Nêu approver/exception path |
+| Provider capability unsupported | Trả UNSUPPORTED/PARTIAL, không giả thành success |
+| Provider 429 | Hiển thị rate limited, retry guidance và provider reference |
+| Policy deny | Có reason code và owner có thể giải quyết |
+| Operation waiting in queue | Hiển thị QUEUED và queue context phù hợp |
+| Provider timeout sau side effect | UNKNOWN/NEEDS_RECONCILIATION, không retry mù |
+| Worker crash giữa workflow | Timeline chỉ ra step cuối và recovery state |
+| Secret TTL hết | Nêu identity/secret reference và rotate/renew path |
+| Region không hỗ trợ profile | Chặn trước commit và gợi ý region/profile hợp lệ |
+| API version cũ | Compatibility/deprecation message rõ |
+| Diagnostic bundle chứa secret | Redaction test chặn export |
+| Correlation ID mất giữa worker | Trace continuity test phát hiện |
+| Shared provider outage | Không làm sai trạng thái capability khác |
+| UI ẩn nút nhưng API vẫn nhận mutation | Backend policy vẫn enforce |
+| Generic error không có reason | Contract/usability test fail |
+| Quota cache stale | Gắn freshness và server revalidation |
+| Escape hatch vượt policy | Deny và audit |
+| Operation ID truy cập cross-tenant | Authorization deny |
+| Platform team không cần tra log để trả lời lỗi phổ biến | Self-diagnosis usability goal đạt |
+
+## 36. Bài tập tình huống
+
+### Bài 1 — Nút Deploy không có lựa chọn
+
+Developer bấm Deploy nhưng không biết workload sẽ chạy ở cluster/region nào.
+
+**Gợi ý:** hiển thị deployment target, environment, region/profile và policy constraints trong plan trước khi xác nhận. Default có thể được chọn sẵn nhưng phải giải thích.
+
+### Bài 2 — Mọi lỗi đều thành Failed
+
+Một database operation timeout và provider có thể đã tạo database.
+
+**Gợi ý:** biểu diễn UNKNOWN/NEEDS_RECONCILIATION, lưu provider request ID và hướng dẫn lookup trước retry.
+
+### Bài 3 — Quota bị ẩn tới cuối workflow
+
+Developer điền form dài rồi mới nhận quota exceeded.
+
+**Gợi ý:** hiển thị quota usage và size eligibility ở bước configure, nhưng server vẫn revalidate khi commit để tránh race.
+
+### Bài 4 — Abstraction không hỗ trợ workload stateful
+
+Template chỉ hỗ trợ stateless nhưng portal vẫn cho chọn persistent storage tự do.
+
+**Gợi ý:** capability matrix và validation rõ; unsupported path phải bị chặn hoặc chuyển sang exception review có owner.
+
+### Bài 5 — Platform team phải tra log cho mọi ticket
+
+Developer chỉ gửi ảnh chụp “Something went wrong”.
+
+**Gợi ý:** hiển thị operation ID, reason code, timestamp, step, retryability và diagnostic bundle đã redacted; hướng dẫn copy support reference.
+
+### Bài 6 — Provider B khác semantics Provider A
+
+API chuẩn hóa trả success cho cả hai dù Provider B chưa hỗ trợ multi-zone.
+
+**Gợi ý:** capability PARTIAL/UNSUPPORTED, không giả lập semantics; hiển thị điều kiện theo provider/region và test contract.
+
+### Bài 7 — Escape hatch bị dùng thường xuyên
+
+Hầu hết team phải gọi platform engineer để chỉnh network rule.
+
+**Gợi ý:** phân tích nhu cầu lặp lại; tạo network profile được policy kiểm soát hoặc cải tiến golden path. Escape hatch cần scope, approval, audit và drift reconciliation.
+
+### Bài 8 — Error message tiết lộ dữ liệu nhạy cảm
+
+Provider error chứa token hoặc internal endpoint được hiển thị nguyên văn.
+
+**Gợi ý:** tách public sanitized reason khỏi restricted raw evidence; redaction trước UI/export và kiểm thử secret scanning.
+
+### Bài 9 — Developer không biết operation đang chờ approval
+
+Portal hiển thị “In progress” trong nhiều giờ.
+
+**Gợi ý:** state WAITING_APPROVAL, hiển thị approver group, thời gian chờ và cách escalate; không để user retry tạo operation mới.
+
+### Bài 10 — Abstraction được xem là thành công vì giảm click
+
+Số bước giảm nhưng ticket và time-to-diagnose tăng.
+
+**Gợi ý:** đo task completion, support burden, actionable errors và self-diagnosis; redesign progressive disclosure và diagnostic flow.
+
+## 37. Checklist tránh trừu tượng hóa quá mức
+
+1. Abstraction bắt đầu từ developer intent và task thực tế.
+2. Có workload/profile được hỗ trợ và unsupported cases rõ.
+3. Capability matrix giữ khác biệt provider/region/tier.
+4. Hard, soft, advisory và dynamic limits được phân biệt.
+5. Quota/capacity có scope, freshness và next action.
+6. Constraint quan trọng xuất hiện trước khi commit.
+7. Server-side validation/policy là nguồn enforce cuối.
+8. Operation state phân biệt queued, approval, provider wait, failure và unknown.
+9. Error có reason code, step, action và retryability.
+10. Provider code/request ID được giữ trong evidence đã kiểm soát.
+11. Request, correlation, trace và operation IDs liên kết xuyên lớp.
+12. Diagnostic bundle được redacted và có access control.
+13. Portal có progressive disclosure thay vì giấu advanced constraints.
+14. Golden path mô tả assumptions, limits và ownership.
+15. Escape hatch có scope, approval, audit, expiry và reconciliation.
+16. Ownership boundary giữa platform/provider/service owner rõ.
+17. Documentation có quota, errors, unsupported cases và support path.
+18. Developer có thể xem operation timeline mà không cần admin log access.
+19. Version metadata đi cùng operation và async worker.
+20. Có usability tests cho quota, policy, timeout và provider failures.
+21. Đo time-to-diagnose, self-service success và support tickets.
+22. Không dùng click count làm thước đo duy nhất.
+23. Generic errors và UNKNOWN outcome được kiểm thử riêng.
+24. Có runbook cho diagnosis và abstraction redesign.
+25. Review abstraction khi provider, quota, workload hoặc policy thay đổi.
+
+## Ghi nhớ
+
+**Abstraction tốt làm cho công việc dễ hơn nhưng vẫn giải thích được giới hạn và failure.** Nó gom các bước lặp lại, áp defaults an toàn và chuẩn hóa contract; nó không xóa khác biệt provider, quota, policy, region, async state hay ownership. Developer cần biết operation đã được nhận chưa, đang ở bước nào, vì sao thất bại và hành động nào an toàn tiếp theo.
+
+Với Internal Developer Platform, hãy **bắt đầu từ intent → công bố capability và constraints → preview plan → thực thi có operation identity → giải thích state/error bằng evidence → cung cấp diagnostics và escape path có kiểm soát → đo self-service và time-to-diagnose**. Nhờ vậy platform có thể đơn giản hóa trải nghiệm developer mà không biến hệ thống thành hộp đen chỉ platform team mới hiểu.

@@ -1,662 +1,1117 @@
 # Quản lý phiên bản API, schema, template và gói khả năng nền tảng
 
-Trong module `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`, Internal Developer Platform (IDP) giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Nền tảng phát triển theo thời gian: API được bổ sung, schema dữ liệu thay đổi, project template được cải tiến và các gói khả năng như service catalog, observability, secrets, deployment hay self-service workflow được phát hành nhiều lần.
+## 1. Vì sao IDP cần một chiến lược versioning thống nhất?
 
-Nếu không có chiến lược versioning rõ ràng, thay đổi ở một thành phần có thể làm hỏng consumer đang sử dụng phiên bản cũ. Một API đổi tên field có thể khiến CLI ngừng hoạt động; một schema database bị xóa cột quá sớm có thể làm phiên bản ứng dụng đang rollout lỗi; một template mới có thể sinh project không tương thích với runtime platform; một gói capability cập nhật policy có thể thay đổi hành vi của nhiều workflow.
+Một **Internal Developer Platform (IDP)** giúp developer tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Khi số lượng service, team, environment và runtime provider tăng lên, nền tảng không chỉ quản lý phiên bản source code của ứng dụng. Nó còn phải quản lý **API tự phục vụ, schema dữ liệu, project templates, runtime profiles, policy bundles, provider adapters và các gói khả năng nền tảng**.
 
-Quản lý phiên bản trong IDP cần bao quát cả contract, dữ liệu, mã sinh ra, cấu hình và dependency giữa các capability. Mỗi phiên bản phải có định danh, phạm vi tương thích, nguồn phát hành và vòng đời hỗ trợ rõ ràng. Khi thay đổi không tương thích, nền tảng cần có kế hoạch migration, deprecation và rollout để consumer chuyển đổi có kiểm soát.
+Nếu các thành phần này thay đổi mà không có version contract, một template mới có thể sinh manifest không còn tương thích với cluster; API portal có thể gửi field mà backend cũ không hiểu; event producer có thể phát schema khiến consumer đang chạy lỗi; platform capability bundle có thể nâng controller nhưng không cập nhật CRD hoặc adapter; một service cũ có thể bị thay đổi hành vi dù không hề phát hành code.
 
-## 1. Vì sao IDP cần quản lý nhiều lớp phiên bản?
+Hãy xét nhóm Checkout đang dùng template `service-http@2.3`, API `workload-provisioning/v1`, schema event `OrderCreated/v4` và runtime profile `http-standard@3.2`. Platform Team chuẩn bị phát hành template 3.0, API v2, schema event v5 và capability bundle mới. Nếu không biết các phiên bản này liên hệ với nhau ra sao, developer có thể tạo service mới bằng template 3.0 nhưng backend provisioning chỉ hỗ trợ API v1; worker cũ nhận event v5 nhưng parser không hiểu; production cluster đang ở capability bundle cũ và thiếu controller cần thiết.
 
-IDP là một hệ sinh thái gồm nhiều thành phần phát triển độc lập nhưng có quan hệ phụ thuộc. Một thay đổi có thể đi qua nhiều lớp:
+**Versioning là hợp đồng về cấu trúc, hành vi, khả năng tương thích và vòng đời hỗ trợ.** Một số thành phần có thể nâng độc lập; một số cần được phát hành theo một tập tương thích đã kiểm chứng. IDP phải giúp consumer biết mình đang dùng phiên bản nào, có thể nâng lên đâu, cần migration gì và điều gì sẽ xảy ra khi một phiên bản hết hỗ trợ.
 
-- API được portal, CLI, automation và service khác gọi.
-- Schema định nghĩa cấu trúc dữ liệu trong database, message hoặc cấu hình.
-- Template tạo repository, pipeline, manifest và cấu trúc dự án ban đầu.
-- Capability package đóng gói một nhóm chức năng nền tảng cùng policy, workflow và tài liệu.
-- Runtime component thực thi workload và cung cấp API/contract cho ứng dụng.
-- Plugin hoặc provider adapter tích hợp hệ thống cloud, SCM, CI/CD, registry và secret manager.
+### Kết quả học tập
 
-Các lớp này có nhịp phát hành khác nhau. API có thể phát hành độc lập với portal; template có thể được cập nhật mà không thay đổi project đã sinh; schema event cần tương thích với nhiều consumer; capability package có thể yêu cầu một phiên bản tối thiểu của platform API.
+Sau bài học, bạn có thể:
 
-Vì vậy, không nên dùng một con số phiên bản duy nhất cho toàn bộ IDP. Cần version từng artifact và định nghĩa quan hệ tương thích giữa chúng.
+1. Phân biệt version của API, schema, template, runtime profile, capability bundle và provider adapter.
+2. Áp dụng semantic versioning và compatibility policy theo loại artifact.
+3. Thiết kế API versioning, contract evolution và backward/forward compatibility.
+4. Thay đổi database schema, event schema và configuration schema an toàn.
+5. Quản lý template version, generated project và các bản nâng cấp sau khi khởi tạo.
+6. Đóng gói runtime capabilities, policy và adapter thành bundle có dependency rõ.
+7. Xây registry/catalog, compatibility matrix, deprecation và migration workflow.
+8. Kiểm thử, rollout, rollback và đo mức độ adoption của từng version.
 
-| Lớp | Đối tượng được version | Consumer điển hình |
-|---|---|---|
-| API | Endpoint contract, request/response và semantics | Portal, CLI, automation, service |
-| Data schema | Database schema, event schema, config schema | Service, worker, integration |
-| Template | Template source, parameter schema và generator | Developer, project bootstrap workflow |
-| Capability package | Bộ API, template, policy, workflow, docs và dependency | Platform operator, team sử dụng IDP |
-| Runtime/provider | API version, controller, adapter và resource behavior | Workflow engine, workload |
-| CLI/SDK | Command contract và client behavior | Developer, pipeline |
+## 2. Version là định danh của một hợp đồng cụ thể
 
-Quản lý nhiều lớp giúp biết chính xác thành phần nào đã thay đổi, consumer nào cần nâng cấp và có thể rollback hoặc migration ở phạm vi nào.
+Không nên dùng một chuỗi `platform-version` duy nhất để đại diện cho mọi thành phần. Mỗi artifact có **owner, lifecycle, compatibility rules và consumer** khác nhau.
 
-## 2. Phân biệt version, revision, build và release
+| Loại artifact | Ví dụ | Consumer chính | Điều cần kiểm soát |
+| --- | --- | --- | --- |
+| Self-service API | `workload-api/v1` | Portal, CLI, automation | Request/response, auth, semantics |
+| API schema | OpenAPI `3.1` contract | Client generator, validator | Field, type, constraints, errors |
+| Data schema | `OrderCreated/v4` | Producers, consumers | Field evolution, semantics, ordering |
+| Database migration set | `orders-db/2026.12` | App, data platform | Schema state, migration order, rollback |
+| Project template | `service-http@2.3.0` | Developer tạo repository mới | Generated files, workflow, defaults |
+| Runtime profile | `http-standard@3.2.0` | Workload controller | Resource, health, scaling, lifecycle |
+| Policy bundle | `runtime-guardrails@5.1.0` | Admission/validation | Allow/deny behavior, exceptions |
+| Capability bundle | `cluster-runtime@7.0.0` | Cluster operators, adapters | Controller/CRD/config dependencies |
+| Provider adapter | `k8s-adapter@4.2.0` | IDP control plane | Mapping intent sang provider API |
+| SDK/CLI | `idp-cli@1.8.0` | Developer, pipeline | API compatibility, auth, UX |
 
-Các thuật ngữ này thường bị dùng thay thế nhau nhưng có ý nghĩa khác nhau:
+Một API có thể vẫn ở v1 trong khi template chuyển từ 2.x lên 3.x. Runtime profile có thể giữ semantic contract ổn định trong khi provider adapter được nâng để hỗ trợ Kubernetes version mới. **Đừng ép mọi artifact tăng cùng một số version** nếu chúng không có cùng compatibility boundary.
 
-- **Version:** định danh mức tương thích hoặc dòng phát triển của một artifact.
-- **Revision:** một lần thay đổi cụ thể trong cùng dòng version, ví dụ Git commit hoặc schema revision.
-- **Build:** kết quả tạo ra từ source, dependency và build configuration cụ thể.
-- **Release:** artifact đã được chọn để phát hành cho consumer hoặc môi trường.
-- **Digest:** định danh nội dung bất biến, thường là hash của artifact hoặc image.
-- **Channel:** kênh phát hành như preview, beta, stable hoặc long-term support.
+### Version identity nên có metadata
 
-Ví dụ, template `web-service` có version `2.4.0`; một release cụ thể có source commit `a1b2c3d`; package được đóng gói thành artifact digest; tổ chức đưa release đó vào stable channel sau khi kiểm thử. Version giúp consumer hiểu compatibility, commit và digest giúp truy xuất chính xác nội dung đã sử dụng.
+Mỗi version cần ít nhất:
 
-Không nên dùng timestamp hoặc tên branch thay cho version contract. Branch có thể thay đổi và timestamp không diễn tả được mức tương thích. Với artifact đã phát hành, cần có định danh bất biến để tái lập và điều tra.
+- Artifact ID và version.
+- Owner và source repository.
+- Immutable content digest hoặc source revision.
+- Release timestamp và changelog.
+- Supported consumers/providers/environments.
+- Dependencies và constraints.
+- Compatibility classification.
+- Support status, deprecation và end-of-support.
+- Migration guide và validation evidence.
 
-## 3. Áp dụng Semantic Versioning phù hợp
+Version string giúp con người đọc; digest/source revision giúp tái lập chính xác nội dung đã phát hành.
 
-Semantic Versioning (SemVer) thường biểu diễn phiên bản dạng:
+## 3. Semantic Versioning và khi nào nên dùng
 
-`MAJOR.MINOR.PATCH`
+**Semantic Versioning (SemVer)** phổ biến biểu diễn version theo dạng `MAJOR.MINOR.PATCH`:
 
-- **MAJOR:** thay đổi không tương thích với contract trước đó.
-- **MINOR:** bổ sung chức năng tương thích ngược.
-- **PATCH:** sửa lỗi tương thích với contract hiện tại.
+- **MAJOR:** thay đổi không tương thích theo contract đã công bố.
+- **MINOR:** thêm chức năng tương thích ngược.
+- **PATCH:** sửa lỗi tương thích ngược, không chủ ý đổi contract.
 
-Ví dụ:
+Ví dụ `2.4.1` có thể là bản vá của `2.4.0`; `2.5.0` thêm field optional; `3.0.0` loại bỏ field cũ hoặc thay đổi semantics mà consumer phải cập nhật.
 
-| Thay đổi | Phiên bản minh họa | Lý do |
-|---|---|---|
-| Sửa lỗi xử lý response nhưng giữ contract | 2.3.1 | Patch |
-| Thêm endpoint hoặc field optional | 2.4.0 | Minor |
-| Xóa endpoint hoặc đổi semantics | 3.0.0 | Major |
+### SemVer chỉ hữu ích khi contract được định nghĩa
 
-SemVer chỉ có ý nghĩa khi tổ chức định nghĩa rõ contract và compatibility. Không phải mọi thay đổi nội bộ đều cần tăng version công khai; ngược lại, một thay đổi tưởng nhỏ như đổi default timeout hoặc siết validation có thể phá consumer.
+Không thể gọi một thay đổi là PATCH chỉ vì code diff nhỏ. Một thay đổi một dòng có thể đổi default timeout, quyền truy cập hoặc thứ tự event và phá consumer. Ngược lại, thêm một endpoint độc lập có thể là MINOR nếu không làm thay đổi behavior cũ.
 
-Cần xem xét tác động thực tế:
+| Thay đổi | SemVer thường phù hợp | Điều kiện |
+| --- | --- | --- |
+| Sửa lỗi parser không theo spec | PATCH | Không thay đổi behavior hợp lệ đã công bố |
+| Thêm endpoint mới | MINOR | Endpoint cũ giữ nguyên semantics |
+| Thêm field response optional | MINOR | Client cũ bỏ qua field không bị lỗi |
+| Thêm required request field | MAJOR | Consumer cũ không thể gửi field mới |
+| Xóa field/endpoint | MAJOR | Có migration và deprecation trước |
+| Đổi default security policy | Có thể MAJOR | Consumer behavior/permissions thay đổi |
+| Tăng timeout mặc định | Có thể MINOR hoặc MAJOR | Dựa trên contract, SLO và compatibility |
+| Nâng implementation không đổi contract | PATCH/MINOR | Tests chứng minh behavior giữ nguyên |
 
-- Thêm enum value có thể phá client dùng exhaustive switch.
-- Thay đổi thứ tự hoặc semantics của pagination có thể làm consumer sai dữ liệu.
-- Thay default behavior có thể thay đổi kết quả dù schema không đổi.
-- Tăng giới hạn tối thiểu hoặc làm validation nghiêm hơn có thể phá request hợp lệ trước đây.
-- Thay đổi error code hoặc retry behavior có thể phá automation.
+### Pre-release và build metadata
 
-Vì vậy, quyết định MAJOR/MINOR/PATCH cần dựa trên contract tests và chính sách tương thích được công bố, không chỉ dựa vào số dòng code thay đổi.
+SemVer có thể dùng pre-release như `3.0.0-beta.2` và build metadata như `3.0.0+build.91827`. Pre-release có precedence thấp hơn release ổn định tương ứng. Build metadata không làm version có precedence cao hơn. Không dùng pre-release trong production trừ khi có policy/approval rõ ràng.
 
-## 4. Versioning API và contract công khai
+### Không phải mọi artifact đều cần SemVer
 
-API là hợp đồng giữa platform service và consumer. Một API version cần xác định:
+Một database schema có thể dùng migration sequence hoặc schema registry version; một image được định danh bằng digest; một cluster state có revision. Có thể gắn SemVer cho package nhưng phải giữ digest và revision bất biến để xác định nội dung thực.
 
-- Endpoint và HTTP method.
-- Request schema và validation.
-- Response schema và error model.
-- Authentication và authorization requirements.
-- Pagination, filtering và sorting behavior.
-- Idempotency và retry semantics.
-- Rate limit và quota.
-- Side effect và consistency behavior.
-- Deprecation và support policy.
+## 4. Compatibility: backward, forward và full compatibility
 
-Có nhiều cách thể hiện API version:
+Từ “compatible” phải nói rõ **ai tương thích với ai và theo hướng nào**.
 
-- **Path versioning:** `/v1/services`, `/v2/services`.
-- **Header/media type versioning:** client gửi version qua header hoặc media type.
-- **Query parameter:** truyền version trong query string; thường cần cân nhắc cache và tính nhất quán.
+- **Backward compatibility:** consumer mới vẫn làm việc với provider/schema cũ trong phạm vi contract.
+- **Forward compatibility:** consumer cũ có thể bỏ qua hoặc xử lý provider/schema mới theo contract.
+- **Full compatibility:** hai chiều cùng đáp ứng các điều kiện đã xác định.
+- **Source compatibility:** source code cũ vẫn compile với interface mới.
+- **Binary/runtime compatibility:** artifact cũ vẫn chạy với runtime/dependency mới.
+- **Behavioral compatibility:** kết quả và semantics không đổi ngoài phần được công bố.
+- **Operational compatibility:** workload vẫn deploy/scale/observe được trên platform capability mới.
 
-Path versioning dễ quan sát và thuận tiện cho nhiều consumer. Header versioning có thể phù hợp khi muốn giữ URI ổn định nhưng đòi hỏi công cụ và cache xử lý đúng. Tổ chức nên chọn một quy ước nhất quán cho API công khai của platform.
+Ví dụ thêm một field JSON optional thường backward-compatible với consumer cũ nếu consumer bỏ qua unknown fields. Nhưng đổi field `amount` từ đơn vị đồng sang đơn vị xu mà vẫn giữ tên/type là **breaking behavioral change**, dù schema JSON không đổi.
 
-Không cần tạo major version mới cho mọi thay đổi. Nếu contract cho phép bổ sung field optional mà consumer cũ bỏ qua được, có thể phát triển trong cùng major version. Khi xóa hoặc đổi nghĩa một field, đổi authentication model hoặc thay đổi semantics quan trọng, cần đánh giá breaking change và có thể phát hành major version mới.
+### Ma trận compatibility
 
-### Ví dụ API version
+| Provider/schema mới | Consumer cũ | Consumer mới |
+| --- | --- | --- |
+| Field optional được thêm | Thường tương thích nếu unknown fields được bỏ qua | Đọc field nếu cần |
+| Field bắt buộc được thêm vào request | Có thể không tương thích | Tương thích theo schema mới |
+| Field bị xóa | Consumer còn dùng field sẽ lỗi | Consumer đã migration có thể chạy |
+| Enum mới | Consumer exhaustive switch có thể lỗi | Consumer hiểu enum mới |
+| Meaning/default đổi | Có thể âm thầm sai nghiệp vụ | Cần contract mới/explicit opt-in |
+| Endpoint/route đổi | Client cũ có thể lỗi | Client mới dùng route mới |
 
-~~~http
-GET /platform/v1/services/orders-api
-Accept: application/json
-Authorization: Bearer <token>
+**Không suy ra compatibility chỉ từ JSON/YAML syntax.** Cần xét semantics, auth, defaults, ordering, error handling, performance và lifecycle.
+
+## 5. API versioning: quản lý contract cho portal, CLI và automation
+
+Self-service API có nhiều consumer: portal frontend, CLI, GitOps controller, automation, templates và internal integrations. Một API breaking change có thể làm mọi workflow cùng thất bại.
+
+### Các chiến lược thường gặp
+
+| Chiến lược | Ví dụ | Phù hợp |
+| --- | --- | --- |
+| URI path | `/v1/workloads`, `/v2/workloads` | API cần dễ quan sát |
+| Header/media type | `Accept: application/vnd.idp.v2+json` | Khi muốn giữ URI ổn định |
+| Query version | `?api-version=2026-01-01` | Một số API platform/cloud |
+| Schema evolution trong một endpoint | Thêm optional fields | Thay đổi additive, contract ổn định |
+
+Chọn một cách nhất quán và công bố policy. Không tạo nhiều cơ chế versioning cho cùng API nếu không có lý do và tooling hỗ trợ.
+
+### Ví dụ OpenAPI fragment
+
+~~~yaml
+openapi: 3.1.0
+info:
+  title: IDP Workload API
+  version: 1.4.0
+paths:
+  /v1/workloads:
+    post:
+      operationId: createWorkload
+      summary: Create a workload from a supported intent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkloadIntentV1'
+      responses:
+        '202':
+          description: Accepted for asynchronous reconciliation
+        '400':
+          description: Invalid intent
+        '403':
+          description: Caller is not authorized
+        '409':
+          description: Desired revision conflict
+components:
+  schemas:
+    WorkloadIntentV1:
+      type: object
+      required: [name, ownerRef, environment, runtimeProfile]
+      properties:
+        name:
+          type: string
+        ownerRef:
+          type: string
+        environment:
+          type: string
+          enum: [dev, staging, production]
+        runtimeProfile:
+          type: string
 ~~~
 
-Response:
+Ví dụ chỉ minh họa contract; OpenAPI document version `1.4.0` là version của document/API package, còn `/v1` là major version của endpoint. Hai con số có thể có quy ước riêng và cần được giải thích.
+
+### API response cũng là contract
+
+Chuẩn hóa error envelope gồm code, message an toàn, field violations, correlation ID, retryability và remediation link. Không để client phải parse text tự do hoặc dựa vào HTTP status một mình. Khi thêm reason code, giữ consumer cũ xử lý unknown code an toàn.
+
+## 6. Khi nào nên tạo API major version mới?
+
+Tạo major version mới khi thay đổi không thể giữ tương thích trong contract hiện tại, chẳng hạn:
+
+- Bỏ endpoint hoặc request/response field đang được hỗ trợ.
+- Đổi type/meaning của field.
+- Đổi auth model hoặc permission semantics theo cách phá consumer.
+- Thay đổi pagination/filtering/error semantics không tương thích.
+- Thay đổi operation lifecycle hoặc idempotency behavior.
+- Đổi resource identity hoặc reference format không thể chuyển đổi trong cùng version.
+
+Không tạo v2 chỉ vì muốn đổi tên field nội bộ hoặc refactor implementation. Nếu có thể thêm field, alias, optional behavior hoặc adapter mà không làm consumer cũ lỗi, hãy cân nhắc additive evolution.
+
+### Không duy trì nhiều major vô thời hạn
+
+Mỗi major API tăng chi phí:
+- Test matrix lớn hơn.
+- Documentation và SDKs phải hỗ trợ nhiều contract.
+- Security fixes phải backport.
+- Metrics và support cần phân biệt version.
+- Consumer migration kéo dài.
+
+Hãy công bố support window, migration tooling và sunset date ngay khi phát hành major mới. Có thể dùng compatibility facade/gateway để chuyển đổi dần nhưng cần owner và ngày kết thúc.
+
+## 7. Contract-first và consumer-driven contract testing
+
+Một API/schema không nên chỉ được suy ra từ implementation. **Contract-first** định nghĩa request/response, validation, errors và semantics trước; code generator/server/client có thể được xây từ contract.
+
+### Quy trình đề xuất
+
+1. Mô tả use case và consumers.
+2. Định nghĩa schema và behavior.
+3. Review compatibility với version đang hỗ trợ.
+4. Sinh server/client types nếu phù hợp.
+5. Viết provider contract tests.
+6. Consumer viết tests cho assumptions quan trọng.
+7. CI xác minh provider không phá consumer contracts.
+8. Publish immutable contract artifact và release notes.
+
+### Provider tests và consumer tests
+
+- Provider test chứng minh server thực hiện contract.
+- Consumer-driven contract test ghi assumptions thực tế của client.
+- Integration test kiểm tra wiring, auth và dependency thật trong môi trường thử nghiệm.
+- End-to-end test kiểm tra hành trình nghiệp vụ đại diện.
+
+Không dùng consumer-driven tests thay toàn bộ integration tests; chúng không luôn kiểm tra performance, network, policy hoặc data migration.
+
+### Ví dụ contract test intent
+
+~~~text
+Given: portal client uses workload API v1
+And:   client sends a valid WorkloadIntentV1
+When:  provider accepts the request
+Then:  response contains operationId and status
+And:   unknown additive response fields are ignored
+And:   existing error codes retain their documented meaning
+And:   authorization is evaluated against the authenticated caller
+~~~
+
+## 8. Schema evolution: schema là hợp đồng dữ liệu
+
+Schema xuất hiện ở nhiều lớp:
+
+- API request/response.
+- Event/message payload.
+- Database tables/columns/indexes.
+- Config files/environment variables.
+- Service catalog entities/relations.
+- Template inputs/outputs.
+- Policy and capability descriptors.
+
+Một thay đổi schema có thể **syntax-compatible nhưng semantics-breaking**. Ví dụ field `status` vẫn là string nhưng giá trị `READY` được dùng với nghĩa khác; consumer có thể xử lý sai mà không gặp lỗi parser.
+
+### Những câu hỏi khi thay schema
+
+1. Producer nào phát schema này?
+2. Consumer nào đọc nó và version nào đang chạy?
+3. Field có required/optional/default/nullable semantics gì?
+4. Unknown fields/enums được xử lý ra sao?
+5. Ordering, duplicate, retry và idempotency có ảnh hưởng không?
+6. Data migration/backfill có cần thiết không?
+7. Có thể chạy producer/consumer cũ và mới cùng lúc không?
+8. Ai sở hữu registry, compatibility mode và deprecation?
+
+**Schema owner phải quản cả syntax lẫn meaning.** Một schema registry không thể tự biết field `amount` là gross hay net nếu business contract không mô tả.
+
+## 9. Thay đổi API schema an toàn
+
+Các thay đổi additive thường dễ tương thích hơn nhưng vẫn cần điều kiện.
+
+| Thay đổi | Thường an toàn? | Điều kiện/rủi ro |
+| --- | --- | --- |
+| Thêm response field optional | Có thể | Consumer bỏ qua unknown fields |
+| Thêm request field optional | Có thể | Server có default hợp lệ |
+| Thêm enum value | Có điều kiện | Client phải xử lý unknown enum |
+| Xóa field optional | Không luôn | Consumer có thể còn dùng |
+| Đổi string thành number | Thường breaking | Client/parser/schema thay đổi |
+| Đổi nullable thành required | Breaking | Dữ liệu/request cũ thiếu field |
+| Đổi default | Có thể breaking | Behavior đổi dù payload không đổi |
+| Đổi ordering/side effects | Có thể breaking | Consumer assumptions thay đổi |
+
+### Field deprecation
+
+Một field deprecated cần:
+- Ghi rõ thay thế.
+- Giữ behavior cũ trong support window.
+- Emit warning/usage telemetry phù hợp, tránh log payload nhạy cảm.
+- Thông báo consumer owners.
+- Có migration guide.
+- Xác nhận usage đã về 0 hoặc có exception.
+- Xóa trong major version theo policy.
+
+Không xóa field chỉ vì grep repository hiện tại không thấy; consumer có thể ở repo khác, external integration hoặc deployed artifact cũ.
+
+## 10. Event schema: producer và consumer không deploy cùng lúc
+
+Trong hệ thống event-driven, producer và consumer thường có release cadence độc lập. Một event schema mới phải tương thích trong giai đoạn hai phiên bản cùng tồn tại.
+
+### Ví dụ event v1
 
 ~~~json
 {
-  "id": "orders-api",
-  "displayName": "Orders API",
-  "ownerTeam": "team-commerce",
-  "lifecycle": "active",
-  "links": {
-    "repository": "https://scm.example.internal/commerce/orders-api"
-  }
+  "eventType": "OrderCreated",
+  "eventVersion": 1,
+  "orderId": "ord-123",
+  "amountMinor": 125000,
+  "currency": "VND"
 }
 ~~~
 
-Nếu phiên bản mới bổ sung field `supportTier` mà consumer cũ có thể bỏ qua, đây thường là thay đổi additive. Nếu đổi `ownerTeam` từ string sang object bắt buộc và loại bỏ field cũ ngay, consumer cũ có thể hỏng; cần migration hoặc version mới.
+### Thêm field optional ở v2
 
-## 5. Quy tắc thay đổi tương thích API
+~~~json
+{
+  "eventType": "OrderCreated",
+  "eventVersion": 2,
+  "orderId": "ord-123",
+  "amountMinor": 125000,
+  "currency": "VND",
+  "salesChannel": "mobile"
+}
+~~~
 
-Một thay đổi được xem là tương thích khi consumer hợp lệ theo contract cũ vẫn hoạt động đúng với phiên bản mới trong phạm vi cam kết.
+Nếu consumer cũ bỏ qua field chưa biết, thêm `salesChannel` có thể tương thích. Nhưng nếu producer bắt đầu **đổi semantics** của `amountMinor` hoặc dùng enum mới mà consumer không hiểu, chỉ tăng `eventVersion` không tự giải quyết. Phải có contract và compatibility policy.
 
-Thường có thể tương thích nếu:
+### Envelope và payload
 
-- Thêm endpoint mới mà không thay đổi endpoint cũ.
-- Thêm response field optional mà consumer cũ bỏ qua field chưa biết.
-- Thêm request field optional có default tương thích.
-- Thêm operation mới không làm thay đổi quyền hoặc hành vi cũ.
-- Bổ sung metadata không làm thay đổi semantics hiện tại.
+Một event envelope thường chứa:
+- Event ID và type.
+- Schema/version reference.
+- Producer identity.
+- Occurred-at timestamp.
+- Correlation/causation IDs.
+- Payload.
+- Optional tenant/partition metadata theo policy.
 
-Có thể phá tương thích nếu:
+Không đưa secrets, raw customer data hoặc payload không cần thiết vào envelope/logs. Correlation IDs cần được kiểm soát retention và privacy.
 
-- Xóa hoặc đổi tên field, endpoint hay enum value.
-- Đổi kiểu dữ liệu hoặc định dạng.
-- Làm field optional trở thành required.
-- Thay đổi ý nghĩa hoặc default behavior.
-- Siết validation khiến request hợp lệ trước đó bị từ chối.
-- Thay đổi error semantics hoặc idempotency behavior.
-- Thay đổi quyền cần thiết mà không có migration.
-- Thay đổi thứ tự hoặc tính nhất quán của kết quả.
+### Consumer strategy
 
-| Thay đổi | Rủi ro với consumer cũ | Hướng xử lý |
-|---|---|---|
-| Thêm response field optional | Thấp nếu client bỏ qua field lạ | Kiểm thử contract |
-| Thêm request field optional | Thấp nếu có default phù hợp | Tài liệu hóa default |
-| Xóa field response | Cao | Deprecate trước, major version |
-| Đổi field type | Cao | Field mới và migration |
-| Thêm enum value | Trung bình đến cao | Kiểm tra client exhaustive |
-| Siết validation | Có thể cao | Phân tích request hiện có |
-| Đổi default behavior | Có thể cao | Flag hoặc versioned behavior |
-| Thay auth scope | Cao | Migration quyền và thông báo |
+- Ignore unknown optional fields.
+- Reject/route to quarantine unknown incompatible versions theo policy.
+- Hỗ trợ nhiều schema trong migration window khi cần.
+- Dùng idempotency key và xử lý redelivery.
+- Theo dõi schema parse failures và DLQ.
+- Không giả định mọi consumer nâng cấp cùng thời điểm.
 
-Cần chú ý cả consumer được viết bằng ngôn ngữ có kiểu chặt. Một response field mới có thể tương thích với client JavaScript linh hoạt nhưng làm code generation hoặc deserialization của client khác thất bại nếu client không cho phép unknown field.
+## 11. Database schema evolution: expand-and-contract
 
-## 6. Quản lý OpenAPI và client SDK
+Database migration là thay đổi có trạng thái và thường không rollback đơn giản. Một migration có thể tác động đồng thời app cũ, app mới, worker và báo cáo.
 
-Với REST API, OpenAPI document nên là contract có version và được phát hành cùng API. Nó mô tả endpoint, schema, authentication, response và error model.
-
-Một quy trình phù hợp:
-
-1. Cập nhật OpenAPI source cùng thay đổi API.
-2. Kiểm tra schema và lint theo quy ước.
-3. So sánh contract mới với release trước.
-4. Phát hiện breaking change bằng công cụ hoặc rule.
-5. Tạo client SDK từ contract đã duyệt nếu tổ chức có hỗ trợ.
-6. Chạy contract/integration test với consumer quan trọng.
-7. Phát hành tài liệu và version cùng API release.
-
-SDK cũng cần version riêng và ghi rõ API version mà nó hỗ trợ. Không nên giả định SDK version luôn bằng API version. Một SDK release có thể hỗ trợ nhiều API version hoặc nhiều minor release.
-
-Client cần có chiến lược xử lý unknown field, error code mới, pagination và retry. Khi API thay đổi authentication hoặc scope, SDK cần cập nhật rõ cách lấy credential và không tự mở rộng quyền.
-
-## 7. Versioning schema dữ liệu
-
-Schema xác định cấu trúc và quy tắc dữ liệu. Trong IDP, schema có thể tồn tại ở nhiều nơi:
-
-- Database table, column, index và constraint.
-- Event/message payload.
-- API request/response.
-- Configuration file và manifest.
-- Service catalog metadata.
-- Template parameter schema.
-- Workflow/job record.
-
-Schema version cần được quản lý độc lập khi nó có vòng đời và consumer riêng. API v2 không nhất thiết phải dùng database schema v2; một schema database có thể phục vụ nhiều API version. Ngược lại, event schema có thể tiến hóa mà API bên ngoài không thay đổi.
-
-Khi thay đổi schema, cần xét:
-
-- Producer nào ghi dữ liệu?
-- Consumer nào đọc dữ liệu?
-- Có phiên bản ứng dụng cũ đang chạy song song không?
-- Có dữ liệu lịch sử cần migrate không?
-- Thay đổi có thể thực hiện online không?
-- Có thể rollback hay cần forward-fix?
-- Có cần giữ field cũ trong thời gian chuyển tiếp?
-
-Không nên coi migration schema là một bước phụ nhỏ trong deployment. Schema là contract giữa các phiên bản ứng dụng và dữ liệu đã tồn tại.
-
-## 8. Thay đổi database theo chiến lược Expand-Migrate-Contract
-
-Một chiến lược phổ biến để thay đổi database mà vẫn hỗ trợ ứng dụng cũ và mới là expand-migrate-contract.
+### Quy trình expand-and-contract
 
 ~~~mermaid
-flowchart LR
-    A[Expand: add compatible schema] --> B[Deploy code supporting old and new]
-    B --> C[Backfill or migrate data]
-    C --> D[Switch reads and writes]
-    D --> E[Verify old usage has stopped]
-    E --> F[Contract: remove old schema]
+flowchart TD
+    A[Current schema + old application] --> B[Expand: add compatible structure]
+    B --> C[Deploy code compatible with old and new schema]
+    C --> D[Backfill / dual-read or dual-write if needed]
+    D --> E[Switch reads and verify correctness]
+    E --> F[Stop old writers and consumers]
+    F --> G[Contract: remove obsolete structure]
+    G --> H[New schema + new application only]
 ~~~
 
-Các giai đoạn:
+### Ví dụ thêm cột
 
-1. **Expand:** thêm cột, bảng hoặc index mới theo cách tương thích; tránh xóa cấu trúc cũ.
-2. **Deploy compatible code:** ứng dụng mới có thể đọc/ghi cả cấu trúc cũ và mới hoặc chỉ dùng cấu trúc mới khi dữ liệu đã sẵn sàng.
-3. **Migrate/backfill:** chuyển dữ liệu cũ theo batch, có checkpoint và khả năng chạy lại.
-4. **Switch:** chuyển consumer sang cấu trúc mới và theo dõi lỗi.
-5. **Verify:** xác nhận không còn phiên bản cũ hoặc query cũ sử dụng cấu trúc cần loại bỏ.
-6. **Contract:** xóa cột, bảng hoặc constraint cũ trong một release riêng khi an toàn.
+~~~sql
+-- Expand: thêm cột nullable để code cũ vẫn hoạt động
+ALTER TABLE orders ADD COLUMN fulfillment_region VARCHAR(32);
 
-Ví dụ đổi cột `owner` thành `owner_team_id`: trước tiên thêm cột mới, ghi song song hoặc đồng bộ; backfill dữ liệu; chuyển ứng dụng đọc cột mới; quan sát các consumer; sau đó mới ngừng ghi và xóa cột cũ.
-
-Migration cần idempotent hoặc có trạng thái/checkpoint rõ ràng. Với dữ liệu lớn, nên chạy theo batch, giới hạn lock và theo dõi replication lag. Không nên thực hiện migration phá hủy ngay trước khi biết mọi instance cũ đã dừng.
-
-## 9. Versioning event schema và message contract
-
-Event-driven architecture có producer và consumer phát hành độc lập. Một producer có thể gửi event tới nhiều consumer đang ở phiên bản khác nhau. Schema event cần có compatibility policy rõ ràng.
-
-Ví dụ event:
-
-~~~json
-{
-  "eventType": "order.created",
-  "eventVersion": 2,
-  "eventId": "evt-8f42",
-  "occurredAt": "2026-12-01T10:00:00Z",
-  "data": {
-    "orderId": "ord-123",
-    "customerRef": "cust-456",
-    "currency": "VND"
-  }
-}
+-- Backfill theo batch và theo dõi tiến độ.
+-- Chỉ sau khi mọi writer/consumer đã chuyển đổi mới cân nhắc NOT NULL.
 ~~~
 
-Có thể dùng schema registry và các định dạng như JSON Schema, Avro hoặc Protocol Buffers. Schema registry giúp kiểm tra schema mới có tương thích với policy của subject/topic hay không trước khi producer phát hành.
+Không chạy backfill khổng lồ trong một transaction nếu gây lock hoặc replication lag. Dùng batch, checkpoint, throttling, observability và khả năng resume.
 
-Các khái niệm compatibility thường gặp:
+### Contract phase cần trì hoãn
 
-- **Backward compatibility:** consumer mới có thể đọc dữ liệu được ghi theo schema cũ.
-- **Forward compatibility:** consumer cũ có thể đọc dữ liệu theo schema mới trong giới hạn quy tắc.
-- **Full compatibility:** đáp ứng cả backward và forward theo định nghĩa của registry.
-- **Transitive compatibility:** kiểm tra với nhiều phiên bản trước đó thay vì chỉ phiên bản liền kề.
+Chỉ xóa cột cũ sau khi:
+- Mọi writer cũ đã ngừng.
+- Mọi reader/reporting/ETL consumer đã migration.
+- Backfill và data validation đạt.
+- Retention/audit yêu cầu đã được xem xét.
+- Rollback window không còn cần schema cũ.
+- Owner chấp nhận việc không thể rollback về code cũ theo cách đơn giản.
 
-Khả năng tương thích thực tế phụ thuộc format và cấu hình. Với Protobuf, không nên tái sử dụng field number đã xóa; nên reserve field number/name khi loại bỏ. Với JSON Schema, cần định nghĩa rõ unknown properties và required fields. Với Avro, default value và writer/reader schema resolution ảnh hưởng khả năng đọc dữ liệu cũ.
+**Rollback app và rollback database schema là hai quyết định khác nhau.** Với destructive migration, roll-forward thường an toàn hơn.
 
-### Không chỉ version schema, cần giữ semantics
+## 12. Configuration schema và default evolution
 
-Một event giữ nguyên cấu trúc nhưng đổi ý nghĩa field vẫn là thay đổi contract. Ví dụ `amount` trước là tổng tiền trước thuế, sau lại được hiểu là tổng sau thuế. Schema registry có thể không phát hiện sự thay đổi semantics này. Cần tài liệu hóa đơn vị, ý nghĩa, thời điểm phát sinh và quy tắc xử lý duplicate/order.
+Configuration schema cũng là API của platform. Một field như `replicas`, `exposure`, `healthPath` hay `timeout` có thể xuất hiện trong project template, runtime profile và self-service API.
 
-## 10. Quản lý version template
+### Các rủi ro
 
-Project template là điểm khởi đầu cho repository, service, pipeline và cấu hình runtime. Template cần có version riêng vì nội dung sinh ra ảnh hưởng tới cấu trúc project và khả năng tương thích với platform.
+- Default mới thay đổi behavior của service đã tạo trước đây.
+- Field optional được đổi thành required khiến pipeline cũ fail.
+- Enum value bị đổi hoặc xóa.
+- Một field được đổi đơn vị nhưng giữ tên.
+- Unknown fields bị silently ignored ở adapter.
+- Environment overlays có precedence khác nhau.
 
-Một template release có thể bao gồm:
-
-- Template ID và version.
-- Parameter schema.
-- Source revision hoặc artifact digest.
-- Runtime/framework version.
-- Pipeline và policy mặc định.
-- Tài liệu và ví dụ.
-- Capability package dependencies.
-- Compatibility range với IDP/runtime.
-- Ngày phát hành, trạng thái và owner.
-
-Template đã phát hành nên bất biến. Nếu thay đổi nội dung, phát hành version mới thay vì sửa trực tiếp artifact cũ. Điều này giúp người dùng tái tạo project, điều tra sự cố và biết chính xác template nào đã được dùng.
-
-### Template version không phải version của project đã sinh
-
-Khi template `web-service@2.4.0` tạo repository, project đó không tự động trở thành một template version. Repository có lifecycle và version riêng. Cần ghi metadata nguồn gốc như template ID, template version, source commit và thời điểm bootstrap vào project để hỗ trợ cập nhật sau này.
-
-Cập nhật template không nên âm thầm ghi đè mã nguồn của mọi repository đã sinh. Nền tảng có thể cung cấp:
-
-- Thông báo có template release mới.
-- Báo cáo khác biệt giữa template version cũ và mới.
-- PR đề xuất cập nhật dependency hoặc pipeline.
-- Migration script có kiểm soát.
-- Hướng dẫn thủ công khi thay đổi không thể tự động hóa.
-
-Owner repository cần review và merge thay đổi theo quy trình của nhóm.
-
-## 11. Versioning parameter schema của template
-
-Parameter schema cũng là contract. Khi template thay đổi, cần xét các project bootstrap workflow hoặc portal đang gửi tham số theo schema cũ.
-
-Ví dụ:
-
-- Thêm parameter optional có default tương thích thường là additive.
-- Xóa parameter cũ có thể phá automation.
-- Đổi tên parameter cần có giai đoạn alias hoặc migration.
-- Đổi kiểu string sang object là breaking change.
-- Thay default có thể làm project mới được sinh với hành vi khác dù người dùng không đổi lựa chọn.
-- Thay enum values có thể làm form hoặc automation cũ gửi giá trị không còn hợp lệ.
-
-Template cần có schema version hoặc parameter contract được kiểm thử. Có thể hỗ trợ alias trong thời gian chuyển tiếp, nhưng cần ghi ngày loại bỏ và telemetry về việc sử dụng parameter cũ.
-
-Ví dụ metadata:
+### Ví dụ schema có version
 
 ~~~yaml
-template:
-  id: web-service
-  version: 2.4.0
-  parameterSchemaVersion: 3
-  compatibility:
-    platformApi: ">=1.8 <3.0"
-    runtimeProfile: "node-lts"
-  parameters:
-    serviceName:
-      type: string
-      required: true
-    environment:
-      type: enum
-      values: [development, staging]
-      default: development
-~~~
-
-Đây là ví dụ minh họa. Compatibility range cần dùng cú pháp được tooling của tổ chức hỗ trợ; không nên để các thành phần tự diễn giải semver range khác nhau.
-
-## 12. Định nghĩa gói khả năng nền tảng
-
-Gói khả năng nền tảng (platform capability package) là đơn vị phát hành một nhóm năng lực có liên quan mà team có thể cài đặt, bật, nâng cấp hoặc sử dụng như một bộ contract thống nhất.
-
-Ví dụ một package `service-observability` có thể gồm:
-
-- API hoặc adapter đăng ký telemetry.
-- Project template fragment và instrumentation defaults.
-- Collector configuration hoặc deployment resource.
-- Policy về metadata, retention và data protection.
-- Dashboard và alert template.
-- Workflow bootstrap và validation.
-- Documentation, runbook và sample.
-- Dependency với platform API, runtime và secret service.
-
-Một package `environment-provisioning` có thể đóng gói API request, workflow, provider adapters, policy quota, template parameter, audit integration và catalog metadata.
-
-Gói capability giúp phát hành và nâng cấp một năng lực theo đơn vị có owner, version và dependency rõ ràng. Nó cũng cho phép tổ chức quản lý những capability optional theo nhu cầu mà không buộc mọi team sử dụng mọi thành phần.
-
-### Package cần có ranh giới rõ
-
-Không nên gom mọi thành phần không liên quan vào một package lớn khiến một thay đổi nhỏ buộc tất cả consumer nâng cấp. Ngược lại, chia quá nhỏ làm dependency phức tạp và khó đảm bảo contract đồng bộ.
-
-Một package nên có:
-
-- Một mục đích hoặc capability rõ ràng.
-- Owner chịu trách nhiệm.
-- API và contract được công bố.
-- Dependency và compatibility range.
-- Cấu hình mặc định và policy.
-- Lifecycle và support window.
-- Hướng dẫn cài đặt, nâng cấp và gỡ bỏ.
-- Kiểm thử tích hợp và provenance.
-
-## 13. Version manifest và dependency của capability package
-
-Mỗi capability package nên có manifest mô tả nội dung, phiên bản, dependency và khả năng tương thích.
-
-Ví dụ:
-
-~~~yaml
-apiVersion: platform.example/v1
-kind: CapabilityPackage
+apiVersion: idp.example/v2
+kind: WorkloadIntent
 metadata:
-  name: service-observability
-  version: 2.3.0
-  owner: team-platform-observability
+  name: orders-api
 spec:
-  description: Standard logs, metrics and traces for platform services
-  provides:
-    - capability: structured-logging
-      version: 1
-    - capability: distributed-tracing
-      version: 2
-    - capability: service-dashboards
-      version: 1
-  requires:
-    platformApi: ">=1.8.0 <3.0.0"
-    runtime: ">=4.2.0"
-    dependencies:
-      - name: telemetry-collector
-        version: ">=2.1.0 <3.0.0"
-  artifacts:
-    template: web-service-observability@2.4.0
-    policyBundle: observability-policy@1.6.0
-    workflow: telemetry-bootstrap@3.1.0
+  runtimeProfileRef: http-standard@3.2.0
+  health:
+    readiness:
+      path: /readyz
+      initialDelaySeconds: 5
+  scaling:
+    minReplicas: 2
+    maxReplicas: 8
 ~~~
 
-Manifest minh họa cần được chuẩn hóa bằng schema và parser cụ thể của nền tảng. Trường version phải có semantics nhất quán; dependency range không nên phụ thuộc cách so sánh chuỗi đơn giản.
+Đây là schema IDP minh họa, không phải Kubernetes object mặc định. `apiVersion` định danh contract của WorkloadIntent; `runtimeProfileRef` định danh một capability/profile độc lập. Khi API v2 thay đổi, adapter cần biết cách đọc v1 và chuyển đổi có kiểm chứng nếu vẫn hỗ trợ.
 
-Cần xác định:
+### Default phải được version hóa hoặc materialize
 
-- Dependency bắt buộc và optional.
-- Version range được hỗ trợ.
-- Conflict với package khác.
-- Capability được cung cấp và capability bị thay thế.
-- Platform API/runtime tối thiểu và tối đa.
-- Migration khi nâng cấp.
-- Điều kiện enable/disable.
-- Cách xử lý khi dependency bị thu hồi.
+Nếu template chỉ sinh `replicas: 2` và không ghi profile version, runtime có thể nhận default mới sau này khiến workload thay đổi bất ngờ. Có thể:
+- Materialize các giá trị có ý nghĩa vào generated project.
+- Pin profile/version trong workload intent.
+- Có policy rõ cho defaults động và thông báo khi default thay đổi.
+- Dùng migration explicit cho existing services.
 
-### Dependency resolution
+Không để một bản cập nhật template âm thầm sửa mọi service đã tạo trước đó.
 
-Trước khi cài hoặc nâng cấp package, resolver cần tính một tập phiên bản thỏa mãn toàn bộ constraint. Nếu không có tập tương thích, phải báo conflict và giải thích package nào yêu cầu version nào.
+## 13. Project template versioning: template sinh code, không phải runtime controller
 
-Không nên âm thầm nâng dependency lớn hơn phạm vi đã khai báo. Với production, lockfile hoặc resolved manifest nên ghi lại phiên bản chính xác đã được triển khai để tái lập.
+Project template tạo repository và cấu hình khởi đầu: source skeleton, pipeline, manifest, docs, catalog metadata và default configuration. Sau khi repository được sinh, **nó trở thành một artifact độc lập do team sở hữu**, trừ khi có cơ chế update rõ.
 
-## 14. Compatibility matrix giữa các thành phần
+### Template version nên ghi gì?
+
+- Template ID/version và immutable revision.
+- Input schema và validation rules.
+- File set được sinh, conditional logic và hooks.
+- Runtime profile/API version dependencies.
+- CI/CD workflow version và security defaults.
+- Documentation/changelog.
+- Supported project types/languages.
+- Upgrade path và migration notes.
+- Owner/support channel.
 
-Trong IDP, compatibility thường là quan hệ nhiều chiều. Ví dụ, template cần platform API tối thiểu, capability package cần runtime version, CLI cần API version và schema event cần consumer hỗ trợ.
+### Ví dụ template metadata
 
-Có thể dùng compatibility matrix:
+~~~yaml
+apiVersion: idp.example/v1
+kind: ProjectTemplate
+metadata:
+  id: service-http
+  version: 2.3.0
+  ownerRef: group:default/developer-platform
+spec:
+  inputsSchema: schemas/service-http-inputs-v3.json
+  generated:
+    runtimeIntentApi: workload-api/v1
+    runtimeProfile: http-standard@3.2.0
+    catalogSchema: service-catalog/v2
+  support:
+    status: SUPPORTED
+    minimumCliVersion: 1.7.0
+~~~
 
-| Consumer | Contract/provider | Phiên bản được hỗ trợ |
-|---|---|---|
-| CLI 3.x | Platform API | 1.8.x–2.x |
-| Web portal 5.x | Platform API | 2.x |
-| Template web-service 2.x | Runtime platform | 4.2+ |
-| Observability package 2.x | Collector | 2.1.x–2.x |
-| Deployment worker 4.x | Workflow API | 3.x |
+Các trường trên là schema minh họa. Một template registry thật cần pin source digest, validate input schema và kiểm tra dependency references còn được hỗ trợ.
+
+### Template version không phải version ứng dụng sinh ra
+
+Nếu một template tạo project `orders-api`, version `service-http@2.3.0` mô tả nguồn khởi tạo. Sau đó team Checkout có thể phát hành app `2.4.1` hoặc commit khác; không nên tự động đổi app version theo template version.
+
+## 14. Template updates: sửa nguồn và nâng project đã sinh là hai việc
 
-Đây là ví dụ. Matrix thực tế cần được sinh hoặc kiểm tra từ manifest và integration tests để tránh tài liệu lỗi thời.
+Có hai loại thay đổi thường bị nhầm:
 
-Nên kiểm thử các tổ hợp quan trọng thay vì mọi tổ hợp có thể có. Có thể xác định supported combinations cho stable channel và chạy compatibility suite cho những cặp phiên bản nằm trong support window.
+1. **Template source update:** lần tạo project mới dùng nội dung template mới.
+2. **Generated project upgrade:** repository đã sinh nhận một migration/update có kiểm soát.
 
-## 15. Quản lý version trong môi trường phát triển và production
+Khi template chuyển từ 2.3 lên 3.0, các repository hiện hữu không tự nhiên nhận CI workflow, security defaults hoặc schema mới. Cần một **upgrade mechanism** riêng như generated patch, codemod, migration PR hoặc explicit user action.
 
-Không phải mọi môi trường nên nâng cấp cùng lúc. Một quy trình phát hành có thể có các channel:
+### Một quy trình nâng template
 
-- **Experimental:** thử nghiệm nội bộ, có thể thay đổi nhanh.
-- **Preview/Alpha:** người dùng thử nghiệm có chủ đích, contract có thể chưa ổn định.
-- **Beta:** đã có phạm vi kiểm thử rộng hơn, vẫn có thể thay đổi trước stable.
-- **Stable:** được hỗ trợ theo policy.
-- **LTS:** phiên bản được duy trì trong thời gian dài với phạm vi thay đổi hạn chế.
+1. Xác định version template hiện tại và file ownership trong project.
+2. So sánh template mới với generated project hiện tại.
+3. Chỉ rõ file do template quản, file do developer quản và conflict.
+4. Chạy migration/codemod trong branch hoặc PR riêng.
+5. Validate build, tests, policy, runtime compatibility.
+6. Developer review diff và merge.
+7. Cập nhật template version metadata sau khi migration đạt.
+8. Theo dõi adoption và các repository chưa nâng.
 
-Channel cần có tiêu chí vào/ra và thông tin support. Không nên gọi một release là stable nếu chưa có test compatibility, migration guide và owner hỗ trợ.
+### Không overwrite customizations
 
-Development có thể nhận preview sớm; staging xác minh tổ hợp gần production; production nâng cấp theo rollout có kiểm soát. Với platform capability shared, nên thử ở một nhóm nhỏ hoặc cluster canary trước khi áp dụng rộng.
+Nếu template update ghi đè toàn bộ `catalog-info.yaml`, workflow hoặc Dockerfile, nó có thể xóa thay đổi hợp lệ của team. Generated project nên có:
+- Marker/metadata chỉ rõ file generated.
+- Ownership boundaries hoặc merge strategy.
+- Migration scripts có version và idempotency.
+- Conflict report.
+- Preview diff và rollback bằng Git.
+- Human review cho file có customization.
 
-## 16. Pin version và quản lý update policy
+### Codemod không phải phép biến đổi vô hại
 
-Consumer có thể chọn version cố định hoặc theo một range/channel.
+Một codemod có thể thay hàng trăm file. Chạy trước trên representative repositories, test fixtures và dry-run. Không tự động merge PR thay đổi production behavior nếu policy yêu cầu owner review.
 
-- **Exact pin:** cố định một version cụ thể; dễ tái lập nhưng cần quy trình nâng cấp.
-- **Range:** chấp nhận các version trong khoảng; thuận tiện nhưng resolver phải có quy tắc xác định version.
-- **Channel tracking:** theo stable hoặc LTS; cần kiểm soát thời điểm cập nhật và thông báo.
-- **Digest pin:** cố định chính xác nội dung artifact.
+## 15. Runtime profiles và capability packages
 
-Với production, nên lưu resolved version hoặc digest thực tế. Nếu chỉ khai báo `stable`, lần triển khai sau có thể lấy version khác mà không có thay đổi trong repository. Điều này làm giảm khả năng tái lập.
+Runtime profile là hợp đồng về cách workload chạy: resources, health, scaling, networking bindings, lifecycle và observability. **Capability bundle** có phạm vi rộng hơn, có thể bao gồm controllers, CRDs, policy, adapters, shared services và supported profiles.
 
-Có thể áp dụng update policy:
+### Quan hệ khái niệm
 
-- Patch security có thể được ưu tiên nâng cấp theo thời hạn.
-- Minor update được đề xuất và kiểm thử trước.
-- Major update cần migration plan và approval phù hợp.
-- Unsupported version cần cảnh báo và thời hạn chuyển đổi.
-- Emergency fix có thể có quy trình phát hành nhanh nhưng vẫn cần provenance và audit.
+~~~mermaid
+flowchart TD
+    T[Project Template] --> I[Workload Intent API]
+    I --> R[Runtime Profile]
+    R --> A[Provider Adapter]
+    A --> K[Runtime Provider]
+    C[Platform Capability Bundle] --> R
+    C --> A
+    C --> P[Policy Bundle]
+    C --> S[Shared Services: DNS, gateway, telemetry]
+    P --> I
+~~~
 
-## 17. Migration plan cho breaking change
+Một template có thể tham chiếu API v1, runtime profile v3 và catalog schema v2. Capability bundle cluster có thể hỗ trợ tổ hợp đó; provider adapter ánh xạ intent sang Kubernetes hoặc managed runtime. **Không nhất thiết mọi component cùng có version 3**.
 
-Khi API, schema, template hoặc package có thay đổi breaking, cần xác định đường chuyển đổi cho consumer.
+### Bundle metadata
 
-Một migration plan nên có:
+Một capability bundle nên công bố:
+- Bundle ID/version/digest.
+- Required control-plane/adapter versions.
+- Provider and cluster compatibility.
+- CRD/API dependencies.
+- Runtime profiles và policy references.
+- Upgrade order, health checks và rollback/roll-forward.
+- Consumer inventory và support window.
+- Security review và release evidence.
 
-1. Mô tả thay đổi và lý do.
-2. Danh sách consumer và phiên bản hiện đang dùng.
-3. Contract cũ và mới.
-4. Bước chuẩn bị hoặc compatibility layer.
-5. Cách migrate dữ liệu/configuration/code.
-6. Thứ tự rollout producer và consumer.
-7. Thời gian hỗ trợ song song.
-8. Điều kiện xác minh hoàn tất.
-9. Kế hoạch rollback hoặc forward-fix.
-10. Ngày deprecation và sunset.
-11. Owner chịu trách nhiệm và kênh hỗ trợ.
+### Bundle là một tập đã kiểm chứng
 
-Migration cần chia nhỏ để có thể đo tiến độ. Ví dụ, khi đổi API field, server có thể tạm thời hỗ trợ cả field cũ và mới; client chuyển sang field mới; telemetry ghi nhận việc sử dụng field cũ; sau khi consumer coverage đạt, field cũ mới bị loại bỏ trong major release.
+Không chỉ gom các version strings vào một YAML. Bundle phải có integration tests chứng minh các controller, policy, adapters và profiles hoạt động cùng nhau trong provider/environment cụ thể.
 
-Không nên phát hành breaking change trước rồi yêu cầu mọi team tự sửa ngay nếu IDP có nhiều consumer và không có cơ chế cập nhật đồng bộ.
+## 16. Provider adapter và capability negotiation
 
-## 18. Deprecation và sunset
+Một IDP có thể chạy trên Kubernetes, VM, managed container hoặc serverless. Provider adapters chuyển một intent trung lập thành thao tác cụ thể. Nhưng các runtime không hỗ trợ cùng một feature.
 
-Deprecation thông báo một API, schema field, template version hoặc package version sẽ không còn được khuyến nghị và sẽ bị loại bỏ trong tương lai. Sunset là thời điểm hoặc giai đoạn chính thức ngừng hỗ trợ.
+### Capability negotiation
 
-Một quy trình nên gồm:
+Trước khi apply, control plane cần hỏi/resolve:
+- Provider/runtime type và version.
+- Region/cluster/environment.
+- Supported workload kinds.
+- Scaling modes và bounds.
+- Health/readiness semantics.
+- Identity, networking, storage và endpoint support.
+- Resource limits và quota.
+- Unsupported fields hoặc behavior differences.
+
+### Capability matrix ví dụ
+
+| Feature | Kubernetes cluster A | Managed container B | Serverless C |
+| --- | --- | --- | --- |
+| HTTP service | Supported | Supported | Supported |
+| Queue worker | Supported | Supported | Conditional |
+| Scale-to-zero | Adapter/controller dependent | Provider dependent | Supported by selected mode |
+| Custom node selector | Supported if pool exists | Unsupported | Unsupported |
+| Stateful volume | CSI/storage policy dependent | Provider dependent | Limited/unsupported |
+| Custom admission | Platform managed | Provider policy hooks only | Provider policy hooks only |
+| Per-pod identity | Workload identity integration | Task/service identity | Invocation/runtime identity |
 
-- Xác định phạm vi và lý do deprecate.
-- Công bố replacement hoặc migration path.
-- Ghi ngày deprecation và sunset.
-- Thông báo tới owner/consumer đã đăng ký.
-- Hiển thị cảnh báo trong portal, CLI và tài liệu.
-- Theo dõi usage để biết ai chưa chuyển.
-- Hỗ trợ migration và xử lý ngoại lệ.
-- Ngừng nhận consumer mới nếu phù hợp.
-- Loại bỏ sau khi điều kiện sunset được đáp ứng.
+Đây là bảng minh họa. **Không hardcode giả định** vào template; capability registry phải được cập nhật từ adapter/provider versions và tests.
+
+### Fail fast với field không hỗ trợ
+
+Nếu developer yêu cầu `nodeSelector` nhưng runtime managed không expose node scheduling, API phải trả `UNSUPPORTED_FIELD` hoặc đề xuất profile tương đương. Silently bỏ field có thể làm developer tin rằng workload được đặt trên phần cứng/region đã yêu cầu trong khi thực tế không phải vậy.
+
+## 17. Version dependency và compatibility matrix
 
-Deprecation cần có thời hạn đủ để consumer chuyển đổi theo chu kỳ release của họ. Với API nội bộ có ít consumer, thời gian có thể ngắn hơn; với schema event được nhiều hệ thống tiêu thụ, cần dài hơn và dựa trên bằng chứng usage.
+Mỗi artifact có dependencies và constraints. Một release template có thể yêu cầu CLI tối thiểu, API version, runtime profile và capability bundle.
+
+### Ví dụ dependency constraints
+
+~~~yaml
+artifact:
+  id: service-http
+  version: 3.0.0
+requires:
+  cli: ">=1.8.0 <3.0.0"
+  workloadApi: ">=2.0.0 <3.0.0"
+  runtimeProfile:
+    id: http-standard
+    range: ">=4.0.0 <5.0.0"
+  catalogSchema: ">=2.0.0 <3.0.0"
+~~~
+
+Ví dụ range là syntax minh họa; resolver phải định nghĩa semantics chính xác, đặc biệt prerelease, upper bound và transitive dependencies.
+
+### Compatibility matrix nên là dữ liệu có thể truy vấn
+
+| Template | CLI | Workload API | Runtime profile | Capability bundle | Status |
+| --- | --- | --- | --- | --- | --- |
+| service-http 2.3 | 1.7+ | v1 | http-standard 3.x | cluster-runtime 6.x | Maintenance |
+| service-http 3.0 | 1.8+ | v2 | http-standard 4.x | cluster-runtime 7.x | Supported |
+| worker-queue 2.1 | 1.8+ | v2 | queue-worker 2.x | cluster-runtime 7.x | Supported |
+| service-http 1.x | 1.4+ | v1 legacy | http-standard 2.x | cluster-runtime 5.x | Deprecated |
+
+Dữ liệu minh họa không thể dùng làm policy thật. Registry cần tính compatibility theo **tổ hợp và environment**, không chỉ nhìn version từng component độc lập.
+
+### Không tạo matrix bằng tay rồi để stale
+
+Có thể generate matrix từ package metadata, integration test results, provider capabilities và release records. Mỗi ô phải có source/evidence timestamp và trạng thái verified/unknown.
+
+## 18. Pinning, ranges và lockfiles
+
+Một workload nên biết nó đang dùng profile/bundle nào. Có ba kiểu dependency reference:
+
+- **Exact pin:** `http-standard@3.2.0`.
+- **Compatible range:** `>=3.2.0 <4.0.0`.
+- **Floating channel:** `stable`, `latest` hoặc `recommended`.
+
+### Khi nào dùng?
+
+| Cách | Ưu điểm | Rủi ro |
+| --- | --- | --- |
+| Exact pin | Tái lập và audit tốt | Có thể bỏ lỡ patch/security update |
+| Range | Tự nhận bản compatible trong phạm vi | Kết quả resolve có thể khác theo thời điểm |
+| Floating channel | Dễ dùng, luôn theo bản mới | Hành vi thay đổi mà không có commit rõ |
+| Lockfile/resolved manifest | Ghi lại phiên bản thực đã resolve | Cần refresh/upgrade có kiểm soát |
+
+### Khuyến nghị
+
+- Production workloads: pin hoặc lock resolved version/digest, có quy trình update.
+- Dev/preview: có thể dùng recommended channel nếu rủi ro được chấp nhận và version được materialize trong operation record.
+- Security patches: có thể cần policy override có audit và rollout khẩn cấp.
+- Template: pin minimum CLI/API/profile compatibility nhưng publish lock/resolution khi generate.
+- Capability bundle: pin toàn bộ component versions theo tested set.
+
+### Lockfile minh họa
+
+~~~yaml
+# idp-lock.yaml - schema khái niệm
+lockVersion: 1
+resolvedAt: "2026-12-01T09:00:00Z"
+artifacts:
+  workloadApi:
+    version: 2.1.0
+    digest: sha256:API_DIGEST
+  runtimeProfile:
+    version: 4.0.2
+    digest: sha256:PROFILE_DIGEST
+  capabilityBundle:
+    version: 7.0.1
+    digest: sha256:BUNDLE_DIGEST
+  providerAdapter:
+    version: 5.3.0
+    digest: sha256:ADAPTER_DIGEST
+~~~
+
+Không coi lockfile là quyền bypass policy. Apply vẫn phải xác thực artifact, signature, provider compatibility và current policy.
+
+## 19. Version registry và service catalog
+
+Một registry lưu artifact/version metadata; service catalog liên kết **consumer đang dùng version nào** và trạng thái lifecycle.
+
+### Registry nên cung cấp
+
+- Publish immutable versions.
+- Verify signature/digest.
+- Store schema/changelog/dependencies.
+- Track support/deprecation.
+- Resolve version constraints.
+- Query compatibility.
+- Retain artifacts/evidence.
+- Prevent overwrite/reuse of released version.
+
+### Catalog nên cung cấp
+
+- Service owner và environment.
+- Template version lúc khởi tạo và last migration.
+- API/schema/profile/bundle versions đang dùng.
+- Desired và observed runtime capability revisions.
+- Consumer/dependency links.
+- Support status, deprecation dates và exception.
+- Upgrade recommendation và migration status.
+
+### Nguồn sự thật
+
+| Metadata | Source of truth gợi ý |
+| --- | --- |
+| Template release version | Template registry |
+| API schema version | API contract repository/registry |
+| Event schema version | Schema registry |
+| Artifact digest | Image/artifact registry |
+| Runtime profile | Platform capability registry |
+| Cluster bundle | Platform release repository + observed inventory |
+| Service adoption | Catalog/runtime inventory |
+| Approval/exception | Governance/change record |
+| Migration completion | Upgrade operation/PR/provider readback |
+
+Không để mỗi hệ thống tự viết lại version của nhau. Catalog nên ingest references và verified observations, có timestamp và ownership rõ.
+
+## 20. Deprecation: thông báo trước khi ngừng hỗ trợ
+
+Deprecation là trạng thái cho biết artifact/capability **sẽ ngừng được khuyến nghị hoặc hỗ trợ vào một thời điểm**. Nó không nhất thiết có nghĩa lập tức ngừng chạy.
+
+### Vòng đời version
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> PREVIEW
+    PREVIEW --> SUPPORTED
+    SUPPORTED --> DEPRECATED
+    DEPRECATED --> END_OF_SUPPORT
+    END_OF_SUPPORT --> RETIRED
+    PREVIEW --> RETIRED
+    SUPPORTED --> RETIRED
+~~~
+
+### Các mốc cần công bố
+
+| Trạng thái | Ý nghĩa | Chính sách |
+| --- | --- | --- |
+| Preview | Thử nghiệm, giới hạn | Không có production support mặc định |
+| Supported | Có owner, tests, support | Được dùng trong scope công bố |
+| Deprecated | Có replacement hoặc lịch kết thúc | Không dùng cho project mới nếu đã công bố |
+| End of support | Không còn nhận bug/security fixes theo contract | Migration/exception bắt buộc theo risk |
+| Retired | Artifact/capability không còn được cung cấp | Không resolve cho operation mới |
+
+### Deprecation notice cần có
+
+- Artifact ID/version và consumer inventory.
+- Lý do: security, EOL, compatibility, cost hoặc product direction.
+- Replacement và migration guide.
+- Announcement date, support end date và retirement date.
+- Required action và owner.
+- Exception process và expiry.
+- Dashboard theo dõi adoption/migration.
+- Contact và escalation.
+
+**Không xóa version trước khi biết ai đang dùng.** Với API public hoặc event schema, consumer có thể nằm ngoài tổ chức; cần usage telemetry và communication phù hợp.
+
+## 21. Migration plan: chuyển consumer theo cohort
+
+Một migration lớn nên chia thành các cohort để kiểm soát risk.
+
+1. **Inventory:** tìm tất cả service/template/repo/environment đang dùng version cũ.
+2. **Classify:** production criticality, owner, dependency và customizations.
+3. **Validate target:** compatibility matrix, test evidence và provider support.
+4. **Pilot:** chọn service đại diện, chạy migration trên dev/staging.
+5. **Automate:** codemod, CLI migration hoặc PR generation nếu có thể.
+6. **Canary:** nâng một cohort production nhỏ.
+7. **Observe:** errors, deployment failures, policy denies, DX feedback.
+8. **Expand:** tiếp tục các cohort còn lại.
+9. **Enforce:** chặn version cũ theo deadline đã công bố, với exception có kiểm soát.
+10. **Retire:** xác nhận không còn consumers và thu hồi artifacts/resources.
+
+### Migration status minh họa
+
+~~~text
+DISCOVERED -> PLANNED -> PREVIEWED -> IN_PROGRESS
+            -> VALIDATING -> COMPLETED
+            -> BLOCKED -> EXCEPTION_REQUESTED
+            -> ROLLED_BACK / RETRY
+~~~
+
+Mỗi operation cần owner, source version, target version, expected revision, diff, logs, tests và rollback/recovery status. Không chỉ đánh dấu migrated khi PR được tạo; cần biết target version đã chạy ở environment nào.
+
+## 22. Migration tooling và generated project upgrades
 
-Không nên xóa một API chỉ vì tài liệu đã ghi deprecated. Cần có usage telemetry, owner confirmation hoặc policy rõ ràng để xác nhận không còn consumer quan trọng.
+Tooling có thể giảm toil nhưng cần an toàn:
 
-## 19. Rollout và rollback phiên bản
+- **CLI upgrade command:** phát hiện template/profile/API version và đề xuất thay đổi.
+- **Codemod:** chuyển cấu trúc code/config theo rule có test.
+- **Generated PR:** tạo branch/PR để owner review.
+- **Schema converter:** đọc payload cũ và chuyển sang schema mới.
+- **Compatibility shim:** hỗ trợ giai đoạn hai version cùng tồn tại.
+- **Policy linter:** cảnh báo deprecated fields/capabilities trước apply.
+- **Inventory scanner:** tìm repo/service chưa khai version hoặc đang dùng version cũ.
+
+### Yêu cầu cho migration tool
+
+- Idempotent: chạy lại không làm hỏng state.
+- Dry-run và diff.
+- Không xóa customization không thuộc template.
+- Có preconditions và postconditions.
+- Ghi operation ID và audit.
+- Fail rõ khi conflict/unknown syntax.
+- Có test fixtures cho các pattern thực tế.
+- Có cách phục hồi từ partial failure.
 
-Nâng cấp platform capability hoặc API có thể ảnh hưởng nhiều service. Nên rollout theo giai đoạn:
+### Đừng auto-merge mọi migration
 
-1. Kiểm thử trong môi trường development.
-2. Triển khai vào staging hoặc một nhóm canary.
-3. Theo dõi error rate, latency, resource health và compatibility failures.
-4. Mở rộng tới một phần consumer.
-5. Tiếp tục khi các guardrail đạt.
-6. Hoàn tất rollout và cập nhật catalog.
+Nếu migration thay security context, public endpoint, database schema hoặc business behavior, cần review của owner và có thể cả Security/Data Owner. Mức tự động hóa phải theo blast radius.
 
-Rollback cần được đánh giá theo loại artifact. API server có thể chạy song song hai major version; template cũ có thể tiếp tục được sử dụng; package có thể pin về version trước. Database migration có thể không rollback an toàn nếu đã xóa hoặc chuyển dữ liệu, vì vậy expand-contract thường giúp giảm rủi ro.
+## 23. Rollout phiên bản platform package an toàn
 
-Với thay đổi destructive, có thể cần forward-fix hoặc restore thay vì rollback. Kế hoạch cần nêu điều kiện nào cho phép quay lại version cũ và dữ liệu nào có thể không tương thích.
+Một capability bundle có thể nâng API server add-on, CRDs, controller, policy và adapter. Thứ tự nâng quan trọng.
 
-## 20. Kiểm thử compatibility tự động
+### Upgrade dependency order
 
-Compatibility không nên chỉ được xác nhận bằng review thủ công. Có thể tự động hóa các lớp kiểm thử:
+Ví dụ một bundle cần:
+1. Kiểm tra provider/Kubernetes compatibility.
+2. Nâng CRD/API definitions theo cách tương thích.
+3. Nâng controller/operator.
+4. Nâng provider adapter.
+5. Publish runtime profile/policy mới.
+6. Enable capability cho cohort.
+7. Verify observed status và consumers.
 
-- **API diff:** phát hiện endpoint, field, type, requiredness hoặc semantics thay đổi.
-- **Schema compatibility test:** kiểm tra writer/reader schema theo policy.
-- **Consumer-driven contract test:** consumer công bố contract mà provider cần đáp ứng.
-- **Integration test:** kiểm tra consumer thật với provider version mới.
-- **Template render test:** render template với bộ parameter chuẩn và biên.
-- **Template upgrade test:** kiểm tra migration hoặc update path từ template version cũ.
-- **Package dependency test:** resolver xác nhận dependency constraints.
-- **Platform matrix test:** chạy các tổ hợp version được hỗ trợ.
-- **Migration test:** chạy upgrade trên dữ liệu đại diện và đo thời gian.
-- **Rollback/restore test:** xác minh phương án phục hồi khi nâng cấp thất bại.
+Đây chỉ là thứ tự mẫu; một số hệ thống yêu cầu controller cũ chạy trước CRD mới hoặc migration cụ thể. **Phải theo upgrade contract của từng component**, không áp thứ tự chung.
 
-Test cần có cả trường hợp negative: consumer cũ không được âm thầm nhận contract breaking; package không tương thích phải bị chặn; schema migration phải dừng khi precondition không đạt.
+### Canary và health gates
 
-## 21. Provenance và tính bất biến của release
+- Controller reconcile success/queue age.
+- Admission latency/deny rates.
+- API error rate.
+- DNS/gateway/network synthetic tests.
+- Representative workloads.
+- Resource usage/capacity.
+- Consumer compatibility tests.
+- Security/audit pipeline health.
 
-Một version chỉ hữu ích khi nội dung tương ứng có thể xác định chính xác. Artifact release nên bất biến sau khi công bố. Nếu phát hiện lỗi, phát hành version mới thay vì thay nội dung dưới cùng một version hoặc tag mutable.
+Nếu bundle lỗi, dừng mở rộng cohort và xác định rollback/roll-forward. Không rollback CRD/storage/data migration một cách mù quáng nếu đã có object dùng schema mới.
 
-Metadata release có thể gồm:
-
-- Artifact name và version.
-- Digest/checksum.
-- Source repository và commit.
-- Build pipeline và builder identity.
-- Dependency lock hoặc manifest.
-- SBOM nếu phù hợp.
-- Test/approval result.
-- Signature và provenance attestation.
-- Release channel, thời điểm và owner.
-
-Template, capability package, SDK và workflow artifact đều nên có provenance. Điều này giúp tổ chức xác định service được tạo từ template nào, package nào đã được cài và phiên bản nào tạo ra hành vi lỗi.
-
-Với artifact container hoặc package, nên dùng digest để pin trong production. Tag như `latest` hoặc `stable` tiện cho discovery nhưng không đủ để tái lập chính xác nội dung đã chạy.
-
-## 22. Quản trị và quyền phát hành phiên bản
-
-Không phải mọi người dùng đều có quyền phát hành API, template hoặc capability package cho toàn tổ chức. Cần xác định ownership và approval theo mức tác động.
-
-Một mô hình trách nhiệm:
-
-| Hoạt động | Owner chính | Vai trò phối hợp |
-|---|---|---|
-| API contract | API/service owner | Platform architecture, consumer teams |
-| Database/event schema | Data/event owner | Producer và consumer |
-| Project template | Template owner | Developer experience, security |
-| Capability package | Capability owner | Platform operations, security, consumer |
-| Compatibility policy | Platform governance | Service owners |
-| Deprecation/sunset | Artifact owner | Consumer owners, support |
-| Release signing/provenance | Release engineering | Security, build platform |
-
-Release pipeline nên xác minh quyền publisher, source, tests, policy và signature trước khi đưa artifact vào stable channel. Package không được tự cấp quyền rộng cho consumer chỉ vì nó là capability nội bộ.
-
-## 23. Tích hợp versioning vào Service Catalog và Portal
-
-Service catalog có thể hiển thị phiên bản các thành phần mà một service đang sử dụng:
-
-- API version và SDK version.
-- Template ID/version đã bootstrap.
-- Capability packages đã bật.
-- Runtime profile và platform compatibility.
-- Event/schema versions được producer/consumer sử dụng.
-- Deprecated dependency và migration status.
-- Artifact digest và provenance.
-- Owner và ngày hỗ trợ kết thúc.
-
-Portal nên giúp owner biết có update nào cần hành động, mức độ ưu tiên, tác động và hướng dẫn migration. Cần phân biệt update bắt buộc do security với update tùy chọn để cải thiện tính năng.
-
-Không nên chỉ hiển thị một biểu tượng “out of date”. Người dùng cần biết version hiện tại, version đích, breaking change, dependency và thời hạn hỗ trợ.
-
-## 24. Ví dụ: nâng cấp capability package observability
-
-Giả sử một service sử dụng `service-observability@2.3.0`. Bản `2.4.0` bổ sung dashboard và exporter mới, còn bản `3.0.0` thay đổi schema cấu hình collector không tương thích.
-
-Quy trình:
-
-1. Package registry phát hành `2.4.0` với manifest, digest và compatibility range.
-2. Resolver xác nhận platform API và collector version hiện tại đáp ứng dependency.
-3. Staging nâng cấp package, render template và chạy integration test.
-4. Portal hiển thị update minor cho các service đang dùng `2.3.0`.
-5. Owner chọn rollout theo service hoặc channel stable.
-6. Với `3.0.0`, package owner công bố migration guide và deprecation của schema cũ.
-7. Migration tool chuyển cấu hình theo plan, giữ field cũ trong giai đoạn tương thích.
-8. Canary xác minh collector nhận config mới và telemetry không bị mất.
-9. Sau khi consumer coverage đạt, schema cũ được sunset.
-10. Catalog cập nhật version đã resolved và trạng thái migration.
-
-Nếu rollout `2.4.0` gây lỗi exporter, có thể pin về digest của `2.3.0` nếu contract và dữ liệu tương thích. Với `3.0.0`, rollback có thể phức tạp hơn nếu migration đã xóa cấu trúc cũ; cần dựa vào migration strategy đã chuẩn bị.
-
-## 25. Những sai lầm cần tránh
-
-- **Dùng một version cho toàn bộ IDP:** che giấu vòng đời độc lập của API, schema, template và package.
-- **Tăng version theo số lần build:** không phản ánh compatibility.
-- **Coi mọi field mới là tương thích:** enum, default và client deserialization có thể gây lỗi.
-- **Sửa artifact đã phát hành tại chỗ:** làm mất khả năng tái lập.
-- **Cập nhật template và ghi đè project cũ:** có thể phá thay đổi riêng của developer.
-- **Xóa database field trong cùng release với code mới:** instance cũ có thể vẫn cần field.
-- **Không kiểm tra consumer event:** producer mới có thể phá consumer cũ.
-- **Chỉ version schema mà bỏ semantics:** cùng cấu trúc nhưng ý nghĩa dữ liệu có thể đổi.
-- **Không khai báo dependency package:** resolver không biết tổ hợp nào hợp lệ.
-- **Dùng tag mutable cho production:** khó xác định chính xác artifact đã chạy.
-- **Không có deprecation window:** consumer không đủ thời gian migration.
-- **Không theo dõi usage trước sunset:** có thể xóa contract vẫn đang được dùng.
-- **Giả định rollback luôn an toàn:** migration dữ liệu có thể không đảo ngược.
-- **Không kiểm thử compatibility matrix:** lỗi chỉ xuất hiện khi các phiên bản kết hợp trong production.
-
-## 26. Tiêu chí của một quy trình versioning và evolution đáng tin cậy
-
-Một IDP quản lý tiến hóa tốt thường đáp ứng các tiêu chí sau:
-
-- API, schema, template và capability package có version riêng.
-- Version, revision, build, release, digest và channel được phân biệt.
-- SemVer có quy tắc rõ gắn với compatibility contract.
-- API contract được mô tả và kiểm tra bằng OpenAPI hoặc công cụ phù hợp.
-- Breaking change có migration path và thời gian chuyển tiếp.
-- Database schema dùng chiến lược expand-migrate-contract khi cần.
-- Event schema có compatibility policy và registry.
-- Template release bất biến, parameter schema được version và project có metadata nguồn gốc.
-- Capability package có manifest, dependency, conflict và compatibility range.
-- Production pin resolved version hoặc digest.
-- Deprecation/sunset có owner, ngày, consumer inventory và telemetry.
-- Rollout có canary, guardrail và kế hoạch rollback/forward-fix.
-- CI kiểm thử API, schema, template, package dependency và compatibility matrix.
-- Release có provenance, signature và quyền publisher được kiểm soát.
-- Service catalog hiển thị version, trạng thái hỗ trợ và migration action.
-
-Khi API, schema, template và capability package được quản lý bằng contract và vòng đời riêng, IDP có thể tiến hóa mà không buộc mọi consumer thay đổi cùng lúc. Nhóm nền tảng biết phiên bản nào tương thích, thay đổi nào cần migration và consumer nào còn sử dụng contract cũ. Lập trình viên nhận được template và capability có nguồn gốc rõ ràng, trong khi tổ chức có thể phát hành cải tiến theo từng giai đoạn với khả năng truy vết và phục hồi.
+## 24. API gateway và compatibility facade
 
+Khi cần hỗ trợ nhiều API versions, một facade có thể route hoặc transform request/response. Nhưng nó không thể tự sửa mọi semantic differences.
+
+### Khi facade hữu ích
+
+- Thêm alias cho endpoint mới.
+- Chuyển field cũ sang field mới có mapping rõ.
+- Chuyển auth token format trong migration.
+- Ghi usage telemetry theo API version.
+- Cho phép consumer migration từng bước.
+
+### Khi facade không đủ
+
+- Business meaning thay đổi.
+- Operation lifecycle khác.
+- Data consistency semantics đổi.
+- Một permission mới cần approval.
+- Old API behavior không thể mô phỏng an toàn.
+
+Không giữ facade vô hạn. Có owner, tests, sunset date và usage-based removal. Facade cũng là một production dependency cần SLO và security review.
+
+## 25. Policy bundle và versioning của security controls
+
+Policy version có thể thay đổi hành vi deploy dù API/schema không đổi. Ví dụ `runtime-guardrails@5.0` chặn image unsigned; một workload cũ vẫn dùng image hợp lệ về mặt syntax nhưng không đạt trust policy mới.
+
+### Policy release cần công bố
+
+- Policy ID/version/digest.
+- Scope: org, cluster, environment, namespace, workload type.
+- Rule changes và reason codes.
+- Audit-only/warn/enforce mode.
+- Exception/expiry semantics.
+- False-positive tests và negative tests.
+- Rollout plan và rollback/override authority.
+- Impacted consumer inventory.
+
+### Audit trước khi enforce
+
+Với policy mới, có thể chạy audit-only hoặc report mode để tìm workloads bị ảnh hưởng, sau đó remediation window, canary enforce và rollout theo cohort. Với lỗ hổng nghiêm trọng, enforcement khẩn cấp có thể cần thiết; phải ghi quyết định, risk và communication.
+
+**Không dùng policy version làm chi tiết ẩn.** Developer cần biết tại sao request bị deny, policy nào áp dụng và đường khắc phục hợp lệ.
+
+## 26. Versioning của CLI, SDK và portal
+
+Developer tooling cũng có compatibility lifecycle.
+
+| Client | Cần version gì? | Lưu ý |
+| --- | --- | --- |
+| CLI | Binary version, API versions supported | Có thể yêu cầu minimum version |
+| SDK | Package version và API model generation | Generated types có thể stale |
+| Portal frontend | Frontend release/API contract | Rollout nhiều browser sessions |
+| CI plugin/action | Plugin version, CLI/API compatibility | Pipeline cũ tồn tại lâu |
+| Template generator | Template engine/schema version | Output reproducibility |
+| GitOps controller | Controller version, CRDs, API compatibility | Reconcile behavior |
+| Provider adapter | Provider/runtime version matrix | Feature negotiation |
+
+### Client-server compatibility
+
+Một portal frontend mới có thể gọi API field chỉ backend mới hỗ trợ. Dùng staged rollout, backward-compatible API additions hoặc capability negotiation. Với CLI, server có thể trả `MINIMUM_CLIENT_VERSION` cùng hướng dẫn upgrade; không nên từ chối client cũ một cách đột ngột nếu chưa công bố support window, trừ yêu cầu bảo mật khẩn cấp.
+
+### Generated SDK
+
+Pin generator version và OpenAPI input digest để tái lập. Khi regenerate, review diff, unknown enums, nullable semantics, date/time format và retry behavior. Code generation không bảo đảm client semantics đúng.
+
+## 27. Security và supply chain của versioned artifacts
+
+Version registry là một bề mặt supply chain. Kẻ tấn công có thể cố publish version mới, thay tag, chiếm package name hoặc đưa dependency độc hại vào template.
+
+### Controls cần có
+
+- Publisher identity và role-based publish permission.
+- Immutable version/digest; không overwrite release.
+- Signature/attestation và trusted builder.
+- Dependency scanning/SBOM.
+- Review/approval cho template hooks và scripts.
+- Provenance của generated project.
+- Registry retention/backup và audit.
+- Namespace/name reservation để chống dependency confusion.
+- Consumer pinning/lockfiles.
+- Revocation/yank process khi artifact bị compromise.
+
+### Yank/revoke khác deprecate
+
+- **Deprecate:** khuyên consumer chuyển sang version khác theo lịch.
+- **Yank:** ngừng cung cấp version cho các resolve mới vì có vấn đề, nhưng có thể còn metadata.
+- **Revoke:** đánh dấu artifact/signature/identity không còn được tin cậy.
+- **Retire:** ngừng hỗ trợ và loại khỏi distribution theo lifecycle.
+
+Không xóa evidence khi revoke. Giữ audit và mapping consumer để tìm nơi đang chạy artifact bị ảnh hưởng.
+
+## 28. API/schema registry và governance
+
+Một registry tốt phải hỗ trợ cả publish lẫn consumer discovery.
+
+### Registry capabilities
+
+- Namespace và ownership.
+- Immutable schema versions.
+- Compatibility mode theo format.
+- Schema validation on publish/consume.
+- References/dependencies.
+- Deprecation and lifecycle metadata.
+- Usage/consumer inventory.
+- Audit and access controls.
+- Documentation/examples.
+- Migration and diff tooling.
+
+### Governance không nên biến thành bottleneck
+
+Đặt rule tự động cho thay đổi additive có test pass; yêu cầu review chuyên môn cho semantic breaking changes, data classification, public API hoặc security changes. Có thể phân loại:
+- Low risk: auto-validate và publish.
+- Medium risk: owner review.
+- High risk: consumer/security/data review và migration plan.
+
+Một schema registry không thay product/API ownership. Team vẫn cần chịu trách nhiệm semantics và consumer impact.
+
+## 29. Compatibility testing strategy
+
+Một version chỉ nên được đánh dấu supported khi có evidence tương ứng.
+
+### Các lớp test
+
+| Test | Phạm vi | Mục tiêu |
+| --- | --- | --- |
+| Schema validation | Một artifact | Syntax/types/constraints |
+| Compatibility diff | Old vs new schema | Phát hiện breaking changes |
+| Provider contract | API/service | Behavior theo spec |
+| Consumer contract | Client/consumer | Assumptions của consumer |
+| Golden fixtures | Template/config | Output ổn định và migration |
+| Adapter conformance | Provider adapter | Intent mapping chính xác |
+| Bundle integration | Capability bundle | Components tương thích |
+| Upgrade test | Old state to new | Migration và rollback/roll-forward |
+| Security negative tests | Policy | Deny behavior và bypass resistance |
+| End-to-end | Developer journey | Tạo, deploy, observe và upgrade |
+
+### Test matrix phải đại diện
+
+- Supported Kubernetes/provider versions.
+- Dev/staging/production policies.
+- Template generated projects hiện tại và cũ.
+- API clients/CLI versions trong support window.
+- Workload kinds: HTTP, worker, job, stateful.
+- Existing customizations và legacy schemas.
+- Partial failure/rollback.
+
+Không cần test mọi tổ hợp vô hạn. Chọn pairwise/representative matrix có risk-based coverage và công bố unsupported combinations.
+
+## 30. Quan sát adoption, compatibility và deprecation
+
+Versioning cần dữ liệu để biết ai bị ảnh hưởng.
+
+### Metrics gợi ý
+
+- Consumer count theo artifact/version.
+- % services trên supported versions.
+- % production workloads có pinned digest/profile.
+- Deprecated version adoption và age.
+- Migration completion/blocked/exception rates.
+- Breaking change escape rate.
+- API version usage và client distribution.
+- Schema validation failures/DLQ parse failures.
+- Template upgrade PR success/conflict rate.
+- Capability bundle rollout failure rate.
+- Time from release to adoption.
+- Support tickets liên quan version incompatibility.
+
+### Dashboard nên trả lời
+
+1. Có bao nhiêu consumer đang dùng version cũ?
+2. Consumer nào là production-critical?
+3. Phiên bản mới đã được kiểm chứng trên provider/environment nào?
+4. Ai đang bị block và lý do?
+5. Deadline deprecation gần nhất?
+6. Exception nào sắp hết hạn?
+7. Có thể retire version cũ chưa?
+
+Tránh chỉ đo “số version đã phát hành”. Nhiều version không đồng nghĩa tiến hóa tốt; quan trọng là consumer migration an toàn và chi phí duy trì hợp lý.
+
+## 31. Tình huống tổng hợp: nâng template, API, schema và capability bundle
+
+**Bối cảnh:** IDP đang hỗ trợ `service-http@2.3.0`, `workload-api/v1`, `OrderCreated/v4`, `http-standard@3.2.0` và `cluster-runtime@6.4.0`. Platform muốn đưa ra template 3.0, API v2, event schema v5, runtime profile 4.0 và capability bundle 7.0.
+
+### Bước 1 — Inventory
+
+Registry/catalog tìm:
+- Repository được tạo từ template 2.3.
+- CLI/portal clients đang gọi API v1.
+- Producers/consumers của event schema v4.
+- Workloads pin runtime profile 3.2.
+- Clusters đang chạy bundle 6.4 và adapter versions tương ứng.
+
+### Bước 2 — Compatibility review
+
+API v2 loại bỏ một field legacy; cần deprecation window và facade. Event v5 thêm metadata nhưng giữ consumer compatibility nếu unknown fields được bỏ qua. Runtime profile 4.0 đổi semantics shutdown timeout; cần test app readiness/drain. Template 3.0 đổi CI workflow và generated catalog schema; cần migration PR cho repo cũ. Bundle 7.0 nâng controller/CRD; cần provider upgrade order và canary.
+
+### Bước 3 — Phát hành theo dependency
+
+- Publish API v2 cùng giai đoạn hỗ trợ API v1.
+- Nâng adapter/backend để hỗ trợ v1 và v2.
+- Publish schema v5 với compatibility tests.
+- Publish runtime profile 4.0 và capability bundle 7.0 sau integration tests.
+- Publish template 3.0 với dependency constraints và minimum CLI.
+- Tạo migration tooling cho existing projects.
+
+### Bước 4 — Pilot
+
+Một service API, một worker và một scheduled job đại diện được nâng trên dev/staging. Tests xác minh:
+- Generated project build/deploy được.
+- API v2 client và facade hoạt động.
+- Producer/consumer event v4/v5 tương thích trong giai đoạn coexistence.
+- Runtime profile 4.0 không phá drain/health.
+- Bundle 7.0 hoạt động trên provider matrix.
+- Rollback/recovery có bằng chứng.
+
+### Bước 5 — Canary và adoption
+
+Nâng một cohort production nhỏ, theo dõi deployment failures, policy denies, latency, worker lag, schema parse errors và support tickets. Catalog hiển thị version desired/observed và migration state. Nếu lỗi, pause cohort; không ép toàn bộ teams nâng đồng loạt.
+
+### Bước 6 — Deprecate và retire
+
+Sau migration window:
+- Chặn tạo project mới từ template cũ.
+- Ngừng nhận request API v1 theo sunset plan.
+- Đảm bảo không còn consumers schema v4 trước khi ngừng publish.
+- Chuyển workloads khỏi profile cũ.
+- Nâng cluster bundles/adapter theo support matrix.
+- Xử lý exceptions có thời hạn.
+- Retire version cũ khi consumer inventory và evidence đạt.
+
+**Mỗi artifact có timeline riêng**, nhưng dependency map bảo đảm không loại một API/schema mà template hoặc adapter vẫn cần.
+
+## 32. Checklist nghiệm thu versioning và evolution
+
+### Identity và compatibility
+
+- [ ] Mỗi API/schema/template/profile/bundle/adapter có owner và version identity.
+- [ ] Released artifacts bất biến, có digest/source revision.
+- [ ] SemVer được áp theo contract và semantics, không theo kích thước code diff.
+- [ ] Backward/forward compatibility được định nghĩa theo consumer direction.
+- [ ] Dependency constraints và compatibility matrix có thể truy vấn.
+- [ ] Production pin/lock version và ghi resolved state.
+
+### Schema và API
+
+- [ ] API request/response/errors có schema và contract tests.
+- [ ] Major API changes có deprecation/sunset và migration path.
+- [ ] Event schemas xét producer/consumer coexistence, ordering và idempotency.
+- [ ] Database changes theo expand-and-contract và backfill verification.
+- [ ] Config defaults/units/enums được version hóa và không đổi âm thầm.
+- [ ] Unknown fields/enums có semantics được công bố.
+
+### Template và platform package
+
+- [ ] Template version tách khỏi app version sinh ra.
+- [ ] Existing generated projects có migration/update path.
+- [ ] Template updates có dry-run/diff, không overwrite customization.
+- [ ] Runtime profiles, policy bundles, capability bundles và adapters có dependencies rõ.
+- [ ] Provider capability negotiation từ chối field không hỗ trợ.
+- [ ] Bundle integration/upgrade tests chứng minh tested set tương thích.
+
+### Lifecycle và operations
+
+- [ ] Registry có immutable publish, signature, provenance và audit.
+- [ ] Catalog cho biết consumer/version/environment/observed state.
+- [ ] Deprecation có owner, reason, dates, replacement và exception expiry.
+- [ ] Migration chia cohort, có status và rollback/roll-forward.
+- [ ] Security yank/revoke/retire có consumer inventory và evidence retention.
+- [ ] Metrics theo dõi adoption, migration, incompatibility và support cost.
+- [ ] Có compatibility, upgrade, partial-failure và security negative tests.
+
+### Câu hỏi tự luyện
+
+1. Vì sao một PATCH release có thể vẫn phá behavior nếu default thay đổi?
+2. API document version và URL major version khác nhau thế nào?
+3. Khi thêm enum value, client cũ cần xử lý ra sao để tránh lỗi?
+4. Vì sao event producer và consumer phải tương thích trong giai đoạn deploy lệch thời điểm?
+5. Tại sao database schema migration thường dùng expand-and-contract?
+6. Template version có tự động cập nhật repository đã sinh không? Cần cơ chế gì?
+7. Khi capability bundle nâng controller và CRD, cần kiểm tra dependencies và thứ tự upgrade nào?
+8. Exact pin và floating channel có đánh đổi gì trong production?
+9. Deprecate, yank, revoke và retire khác nhau thế nào?
+10. Làm thế nào biết có thể ngừng hỗ trợ API/schema/template version cũ?
+
+**Kết luận:** quản lý phiên bản API, schema, template và gói khả năng nền tảng là cách IDP tiến hóa có kiểm soát khi số lượng consumer và runtime ngày càng lớn. Mỗi artifact cần identity, owner, compatibility rules, dependency constraints và lifecycle riêng; registry/catalog phải cho biết ai đang dùng gì; migration tooling và tests phải giúp consumer nâng cấp theo cohort; deprecation phải có thông báo, thời hạn và phương án phục hồi. Khi versioning trở thành một hợp đồng có thể kiểm chứng thay vì một nhãn số, platform có thể đổi mới nhanh mà vẫn giữ các service đang chạy ổn định, bảo mật và có thể tái lập.

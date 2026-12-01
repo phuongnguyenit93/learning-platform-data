@@ -1,681 +1,822 @@
 # Nền tảng tập hợp nhiều liên kết nhưng người dùng vẫn phải tự phối hợp mọi bước
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, Internal Developer Platform (IDP) được thiết kế như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. Một sai lầm thường gặp khi xây IDP là tập hợp các liên kết tới source control, CI/CD, cloud console, registry, secret manager, observability và tài liệu vào một portal rồi xem đó là self-service platform.
+> **Chương:** Sai lầm và sự cố  
+> **Module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM  
+> **Bối cảnh:** Internal Developer Platform (IDP) là sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua service catalog, template, self-service API, policy guardrails và các golden paths. Một portal có nhiều link tới Git, CI/CD, cloud, Kubernetes, secrets và tài liệu chưa đủ để trở thành IDP. Giá trị của nền tảng nằm ở việc điều phối hành trình từ ý định của developer tới kết quả có thể sử dụng, có kiểm soát và có thể vận hành.
 
-Portal tập hợp liên kết có thể giúp người dùng tìm công cụ nhanh hơn, nhưng không tự động kết nối quy trình giữa các công cụ. Developer vẫn phải biết thứ tự thao tác, tự sao chép dữ liệu, tự xin quyền, tự theo dõi trạng thái ở nhiều nơi, tự xử lý lỗi và tự xác định ai chịu trách nhiệm khi một bước thất bại. Các hệ thống phía sau vẫn hoạt động như những silo độc lập; portal chỉ đặt chúng cạnh nhau.
+## 1. Dấu hiệu: portal đẹp nhưng developer vẫn phải tự làm project management
 
-Một IDP có giá trị cần giúp developer hoàn thành một công việc đầu cuối. Nền tảng phải điều phối những bước cần thiết, chuyển ngữ cảnh giữa các hệ thống, quản lý trạng thái, áp dụng policy, xử lý lỗi và cung cấp một điểm quan sát nhất quán. Không phải mọi thao tác đều cần được tự động hóa, nhưng những bước lặp lại và có contract rõ nên được kết nối thành workflow có thể theo dõi.
+Một developer muốn tạo service mới. Portal có link tới template repository, tài liệu tạo namespace, form xin database, hướng dẫn cấu hình secret, trang CI/CD, biểu mẫu firewall và trang đăng ký monitoring. Mỗi link đều mở đúng hệ thống. Nhưng developer vẫn phải:
 
-Bài này phân tích anti-pattern “link hub”, những sự cố thường phát sinh khi người dùng vẫn phải tự phối hợp, và cách chuyển từ một portal điều hướng sang một sản phẩm self-service thực sự. Trọng tâm là developer journey, orchestration, ownership, state management, observability, recovery và đo lường kết quả.
+- Đọc nhiều tài liệu để hiểu thứ tự thao tác.
+- Tự tạo ticket cho từng team.
+- Tự biết cần database, network, DNS, secret và monitoring nào.
+- Theo dõi từng ticket qua Slack, email hoặc bảng tính.
+- Nhắc team khác khi một dependency bị chậm.
+- Sao chép ID/resource name từ hệ thống này sang hệ thống khác.
+- Tự kiểm tra quyền, môi trường và cấu hình bảo mật.
+- Ghép kết quả từ nhiều màn hình để biết service đã sẵn sàng chưa.
+- Tự tìm người xử lý khi một bước thất bại giữa chừng.
 
-## 1. Nhận diện anti-pattern link hub
+Portal có thể giúp khám phá công cụ, nhưng công việc điều phối vẫn nằm trên vai developer. Thời gian chờ, lỗi nhập liệu, thiếu dependency và trách nhiệm không rõ khiến self-service chỉ là tự phục vụ phần form.
 
-Một portal dễ bị biến thành link hub khi nó hiển thị các nút hoặc card như:
+**Một IDP phải biến ý định thành workflow có trạng thái và kết quả**, thay vì chỉ biến một danh sách bookmark thành giao diện thống nhất.
 
-- Tạo repository trong source control.
-- Mở trang pipeline của CI/CD.
-- Mở cloud console để cấp resource.
-- Truy cập registry để tìm image.
-- Mở secret manager để tạo credential.
-- Truy cập Kubernetes dashboard để deploy.
-- Mở observability tool để tìm dashboard.
-- Mở wiki để đọc hướng dẫn.
-- Mở ticketing system để xin approval.
+## 2. Phân biệt link portal, developer portal và Internal Developer Platform
 
-Những liên kết này có thể hữu ích như điểm truy cập, nhưng nếu người dùng vẫn phải tự thực hiện từng bước và tự giữ thông tin giữa chúng, nền tảng chưa giải quyết được công việc đầu cuối.
+Các khái niệm này có thể cùng tồn tại, nhưng mức độ trách nhiệm khác nhau.
 
-Dấu hiệu nhận biết:
-
-- Người dùng phải mở nhiều tab và chuyển qua lại giữa các hệ thống.
-- Cùng một thông tin như service name, owner, environment phải nhập nhiều lần.
-- Không có operation ID chung để liên kết các bước.
-- Portal không biết repository đã tạo hay pipeline đã cấu hình.
-- Người dùng phải tự kiểm tra bước trước đã hoàn tất chưa.
-- Một bước thất bại nhưng không có hướng dẫn tiếp tục từ trạng thái hiện tại.
-- Người dùng phải hỏi nhiều team để biết bước tiếp theo.
-- Dashboard chỉ đếm lượt click hoặc lượt mở link, không đo công việc đã hoàn thành.
-
-Link hub có thể là bước khởi đầu để khám phá công cụ, nhưng không nên được xem là bằng chứng IDP đã cung cấp self-service.
-
-## 2. Phân biệt portal điều hướng và platform product
-
-Một portal điều hướng giúp tìm nơi thực hiện công việc. Một platform product cung cấp contract, workflow và trạng thái để người dùng hoàn thành công việc qua một hành trình được hỗ trợ.
-
-| Khía cạnh | Link hub | Self-service platform |
+| Loại | Khả năng chính | Điều người dùng vẫn phải tự làm |
 |---|---|---|
-| Mục tiêu | Tìm đúng công cụ | Hoàn thành công việc |
-| Luồng xử lý | Người dùng tự nối các bước | Workflow điều phối bước cần thiết |
-| Dữ liệu | Nhập lại ở từng hệ thống | Metadata được truyền qua contract |
-| Trạng thái | Xem riêng ở từng công cụ | Operation state thống nhất |
-| Lỗi | Người dùng tự tìm nguyên nhân | Lỗi có ngữ cảnh và hướng khắc phục |
-| Quyền | Xin quyền từng nơi | Policy và identity được tích hợp |
-| Ownership | Người dùng tự tìm nhóm phụ trách | Service catalog và escalation rõ |
-| Audit | Log rời rạc | Correlation giữa request, action và kết quả |
-| Đo lường | Page view và click | Completion, lead time, success và effort |
-| Hỗ trợ | Wiki và liên kết | Golden path, runbook và support path |
+| Link portal | Tập hợp link, tài liệu, dashboard | Chọn công cụ, quyết định thứ tự và phối hợp |
+| Developer portal | Catalog, docs, ownership, search, discovery | Có thể vẫn phải mở ticket và gọi nhiều hệ thống |
+| Self-service frontend | Form/API cho một số tác vụ | Tự nối nhiều tác vụ và theo dõi trạng thái tổng |
+| IDP workflow | Điều phối capability, policy, dependency và lifecycle | Chỉ xử lý quyết định/ngoại lệ cần con người |
+| Productized platform | Workflow có owner, SLO, feedback, support và roadmap | Developer dùng golden path, platform team vận hành sản phẩm |
 
-Điểm khác biệt cốt lõi nằm ở trách nhiệm đối với hành trình. Nền tảng không nhất thiết phải thay thế các công cụ chuyên dụng; nó cần kết nối chúng thành năng lực nhất quán và giúp developer không phải tự quản lý những chi tiết phối hợp lặp lại.
+### Portal vẫn có giá trị
 
-## 3. Vì sao link hub thường xuất hiện?
+Portal là cửa vào quan trọng: giúp tìm service, xem owner, đọc tài liệu, khám phá template, xem health và mở workflow. Vấn đề xuất hiện khi tổ chức kỳ vọng portal tự tạo ra self-service chỉ bằng cách liên kết các công cụ hiện có.
 
-Anti-pattern này thường xuất phát từ những quyết định hợp lý ở phạm vi nhỏ nhưng không được tiến hóa thành product capability.
+### IDP cần có hành vi sản phẩm
 
-### Bắt đầu từ danh mục công cụ
+Một IDP cung cấp API/contract ổn định, workflow state, orchestration, policy evaluation, access binding, provider adapters, reconciliation, error handling và observability. Portal là trải nghiệm người dùng của các capability đó.
 
-Đội nền tảng có thể bắt đầu bằng việc liệt kê các công cụ hiện có rồi xây trang portal. Cách làm này cải thiện discovery nhưng không xuất phát từ developer journey.
+## 3. Hành trình developer cần được nhìn từ đầu đến cuối
 
-### Ownership bị chia cắt
+Hãy mô tả công việc theo outcome, không theo danh sách hệ thống mà platform team đang sở hữu.
 
-Mỗi hệ thống có một owner và quy trình riêng. Portal team có thể không có API hoặc quyền để kết nối các hệ thống đó. Vì vậy, họ chỉ liên kết tới giao diện hiện hữu.
+Ví dụ: "Tạo một API service production-ready" thường bao gồm:
 
-### Thiếu API và contract
+1. Chọn loại service và owner team.
+2. Khởi tạo repository từ template đúng chuẩn.
+3. Tạo CI pipeline và build artifact.
+4. Đăng ký service catalog và metadata.
+5. Cấp namespace/runtime environment.
+6. Cấp database, network và secret/access binding nếu cần.
+7. Thiết lập deployment và promotion path.
+8. Cấu hình logs, metrics, traces và alerts.
+9. Xác minh security, policy và readiness.
+10. Bàn giao service với owner, runbook và lifecycle.
 
-Nếu công cụ chỉ hỗ trợ thao tác thủ công hoặc API không ổn định, platform team khó tự động hóa. Người dùng tiếp tục thao tác qua UI.
+### Journey map
 
-### Tự động hóa theo từng bước rời rạc
+| Giai đoạn | Developer muốn biết | Platform cần cung cấp |
+|---|---|---|
+| Discover | Tôi nên dùng loại service nào? | Catalog, examples, template phù hợp |
+| Configure | Tôi cần cung cấp thông tin gì? | Form/schema có validation và defaults |
+| Provision | Những dependency nào được tạo? | Orchestration và progress |
+| Deploy | Build/deploy đã sẵn sàng chưa? | Pipeline, environment và promotion |
+| Verify | Service đã usable chưa? | Readiness, policy và dependency checks |
+| Operate | Khi lỗi liên hệ ai? | Ownership, dashboards, alerts, runbook |
+| Change/Retire | Cập nhật hoặc xóa service ra sao? | Lifecycle workflow và dependency-aware cleanup |
 
-Có thể đã có script tạo repository hoặc workflow provision resource, nhưng các bước không được kết nối thành một operation có trạng thái và recovery.
+### Đo hành trình, không chỉ đo lượt click
 
-### Đo sai thành công
+Một portal có thể có nhiều page views nhưng developer vẫn mất nhiều ngày để có service đầu tiên. Hãy đo time-to-first-success, số lần chuyển công cụ, số ticket thủ công, số lần nhập lại dữ liệu và tỷ lệ hoàn tất golden path.
 
-Số lượng link, lượt click hoặc số công cụ tích hợp được dùng làm chỉ số tiến độ. Các chỉ số này không chứng minh developer hoàn thành công việc nhanh hơn.
+## 4. Vì sao link portal không giải quyết được coordination cost?
 
-### Sợ tạo thêm một hệ thống trung tâm
+Các nguyên nhân thường xuất hiện cùng nhau:
 
-Một số tổ chức tránh orchestration vì lo platform trở thành điểm lỗi hoặc phải sở hữu quá nhiều logic. Kết quả là người dùng phải làm phần orchestration thủ công. Cách giải quyết là thiết kế workflow có boundary, owner và failure isolation rõ ràng thay vì bỏ trống trách nhiệm điều phối.
+- **Không có workflow owner:** mỗi team chỉ sở hữu hệ thống của mình; không ai chịu trách nhiệm outcome đầu-cuối.
+- **Không có shared contract:** các form dùng tên field, ID, environment và trạng thái khác nhau.
+- **Dependency ẩn:** developer phải biết thứ tự tạo network, database, identity và runtime.
+- **Ownership mơ hồ:** không rõ ai approve, ai thực thi, ai xử lý lỗi.
+- **State phân mảnh:** mỗi hệ thống có status riêng, không có operation tổng hợp.
+- **Policy tách khỏi workflow:** developer phải xin quyền ở một nơi và tạo resource ở nơi khác.
+- **Thiếu idempotency:** submit lại vì timeout có thể tạo resource trùng.
+- **Thiếu reconciliation:** portal không biết provider đã hoàn thành hay request chỉ được nhận.
+- **Thông báo không theo ngữ cảnh:** email/Slack không gắn operation, resource hoặc bước đang chờ.
+- **Không có product feedback loop:** platform team tối ưu số công cụ tích hợp, không tối ưu công việc developer.
 
-## 4. Chi phí phối hợp bị đẩy sang developer
+### Câu hỏi chẩn đoán
 
-Khi các công cụ chỉ được đặt cạnh nhau, developer phải tự làm công việc tích hợp:
+Nếu một developer cần hỏi "bây giờ tôi phải làm gì tiếp theo?" sau mỗi bước, platform chưa sở hữu đủ workflow. Nếu platform team không thể trả lời operation đang ở trạng thái nào, ai đang giữ việc và điều kiện nào còn thiếu, hệ thống thiếu control plane cho journey đó.
 
-- Nhớ thứ tự thao tác.
-- Sao chép identifier và cấu hình.
-- Kiểm tra quyền ở từng hệ thống.
-- Theo dõi trạng thái ở nhiều giao diện.
-- Tìm tài liệu phù hợp với version hiện tại.
-- Xử lý lỗi và xác định bước nào đã hoàn tất.
-- Giữ danh sách resource đã tạo để cleanup.
-- Liên hệ nhiều nhóm khi có vấn đề.
+## 5. Service catalog phải là nguồn ngữ cảnh, không chỉ là danh bạ
 
-Đây là coordination tax. Nó làm tăng thời gian chờ, khả năng nhập sai dữ liệu và chi phí chuyển ngữ cảnh. Một thao tác kỹ thuật chỉ mất vài phút có thể kéo dài nhiều ngày do ticket, approval, thiếu thông tin hoặc không rõ owner.
+Catalog hữu ích khi chứa dữ liệu để workflow ra quyết định. Một danh sách tên service và link repository không đủ.
 
-Chi phí này thường không xuất hiện trong dashboard của từng công cụ. CI/CD có thể báo pipeline thành công, cloud console báo resource đã tạo, còn developer vẫn chưa deploy được vì thiếu secret hoặc DNS. Mỗi hệ thống có thể khỏe trong khi toàn bộ journey thất bại.
+### Metadata cần có
 
-## 5. Vẽ developer journey trước khi chọn link hoặc tích hợp
+| Nhóm | Thuộc tính ví dụ | Dùng cho |
+|---|---|---|
+| Identity | service ID, canonical name, system/domain | Liên kết các hệ thống |
+| Ownership | team, technical owner, on-call, escalation | Route approval và support |
+| Lifecycle | status, tier, environment, retirement date | Policy và cleanup |
+| Runtime | language, framework, deployment model | Chọn template/golden path |
+| Dependencies | database, queue, API, network, secrets | Orchestration và impact |
+| Compliance | data classification, criticality, residency | Guardrails và approval |
+| Operations | SLO, dashboards, runbooks, alerts | Handoff và incident response |
+| Provisioning | resource references, operation refs, template version | Reconcile trạng thái |
 
-Để tránh xây portal từ danh sách công cụ, hãy bắt đầu bằng công việc mà developer cần hoàn thành.
+### Catalog cần có contract về dữ liệu
 
-Ví dụ journey “tạo một service mới và deploy lần đầu”:
+Mỗi field phải có owner, schema, validation, allowed values và semantics. Ví dụ `ownerTeam` phải là reference tới team registry, không phải free-text; `environment` phải dùng enum thống nhất; `serviceId` không đổi khi display name thay đổi.
 
-1. Khám phá template được hỗ trợ.
-2. Chọn runtime và nhập metadata.
-3. Xác thực owner và quyền tạo service.
-4. Tạo repository và cấu hình branch protection.
-5. Sinh project từ template.
-6. Tạo pipeline và quyền truy cập registry.
-7. Cấp namespace hoặc environment.
-8. Cấu hình workload identity và secret reference.
-9. Build và publish artifact.
-10. Deploy service.
-11. Kiểm tra health và telemetry.
-12. Đăng ký service, owner, dashboard và runbook trong catalog.
+### Catalog và provider state
 
-Với từng bước, ghi rõ input, output, hệ thống tham gia, owner, thời gian chờ, điều kiện hoàn tất và lỗi thường gặp. Sau đó xác định bước nào có thể tự động hóa, bước nào cần approval và bước nào phải do developer quyết định.
+Catalog lưu desired metadata và references; provider inventory/observer cung cấp observed state. Không để catalog tự tuyên bố database Ready chỉ vì request đã được gửi. Cần ghi rõ nguồn, timestamp và condition đã xác minh.
 
-Một journey map có thể cho thấy portal chỉ cần điều hướng ở một số bước, nhưng cần orchestration ở những bước có dependency và trạng thái liên quan.
+## 6. Golden path là workflow hoàn chỉnh có thể tùy biến trong guardrails
 
-## 6. Phân biệt discovery, action và orchestration
+Golden path không chỉ là template repository. Nó là con đường đã được platform team thiết kế để đưa developer tới một outcome tốt với quyết định mặc định hợp lý.
 
-Ba loại khả năng này bổ trợ nhau:
+### Một golden path nên bao gồm
 
-- **Discovery:** giúp người dùng tìm service, template, capability, tài liệu và owner.
-- **Action:** cho phép thực hiện một thao tác có contract, ví dụ tạo repository hoặc yêu cầu môi trường.
-- **Orchestration:** kết nối nhiều action thành workflow có trạng thái, retry, dependency và recovery.
+- Template source và version.
+- Input schema, defaults và validation.
+- Repository/project initialization.
+- CI/build/test/publish.
+- Catalog registration và ownership.
+- Provisioning dependencies.
+- Identity/access binding.
+- Deployment và environment promotion.
+- Security/policy checks.
+- Observability, alerting và runbook.
+- Lifecycle update, rollback và retirement.
 
-Link hub chủ yếu cung cấp discovery. Một portal có form gọi một API duy nhất đã cung cấp action. IDP thực sự giải quyết journey khi những action liên quan được orchestration thành một kết quả đầu cuối.
+### Golden path không có nghĩa ép mọi service giống nhau
 
-Không phải mọi link cần được thay bằng workflow. Link tới tài liệu tham khảo hoặc công cụ chuyên dụng có thể vẫn phù hợp. Cần ưu tiên những journey lặp lại, có nhiều handoff, dễ sai và có kết quả kiểm tra được.
+Cho phép lựa chọn có kiểm soát: runtime type, data tier, region, availability tier hoặc database profile. Platform đưa ra defaults và guardrails; các ngoại lệ có workflow, owner và expiry.
 
-## 7. Chọn workflow đầu tiên để thay thế phối hợp thủ công
+### Versioning và compatibility
 
-Không nên bắt đầu bằng việc tích hợp mọi hệ thống. Chọn một workflow có giá trị cao và scope có thể kiểm soát.
+Template thay đổi cần version, changelog, migration guidance và support window. Service đã tạo từ template cũ không nên bị thay đổi ngầm. Catalog phải ghi template version để platform biết service đang theo contract nào.
 
-Tiêu chí lựa chọn:
+## 7. Workflow orchestration: một yêu cầu, nhiều bước, một operation có trạng thái
 
-- Nhiều developer thực hiện lặp lại.
-- Có thời gian chờ hoặc nhiều lần handoff.
-- Các bước và kết quả có thể mô tả rõ.
-- Có API hoặc cơ chế automation được hỗ trợ.
-- Có owner ở từng dependency.
-- Có thể chạy trong môi trường an toàn.
-- Có thể đo baseline và kết quả.
-- Có thể xử lý lỗi mà không tạo side effect trùng.
+Khi developer yêu cầu tạo service, platform tạo một operation có ID và theo dõi các bước phụ thuộc.
 
-Ví dụ, workflow bootstrap service thường phù hợp vì có kết quả cụ thể: repository, pipeline, environment và catalog entry sẵn sàng. Nhưng nếu tổ chức chưa có API quản lý source control hoặc chưa có cách provision identity an toàn, nên thu hẹp phạm vi và giải quyết dependency trước.
-
-## 8. Thiết kế một workflow đầu cuối
-
-Workflow nên được định nghĩa theo các bước và contract thay vì chuỗi click UI.
-
-Ví dụ workflow bootstrap service:
+### Ví dụ workflow
 
 ~~~mermaid
 flowchart TD
-    A[Developer submits service request] --> B[Validate identity, owner and policy]
-    B --> C[Create operation record]
-    C --> D[Create repository]
-    D --> E[Generate project from template]
-    E --> F[Configure pipeline and registry]
-    F --> G[Provision development environment]
-    G --> H[Configure workload identity and secrets]
-    H --> I[Build and deploy]
-    I --> J[Verify health and register catalog]
-    J --> K[Return service URL, dashboard and runbook]
+    R["Developer request"] --> V["Validate inputs and ownership"]
+    V --> D["Evaluate policy and approvals"]
+    D --> G["Create operation and grant"]
+    G --> S["Initialize repository"]
+    S --> N["Provision namespace/network"]
+    N --> DB["Provision database"]
+    DB --> CI["Configure CI/CD and deployment"]
+    CI --> O["Configure observability"]
+    O --> Q["Verify readiness and catalog"]
+    Q --> READY["Ready"]
+    D -->|Denied / approval needed| WAIT["Blocked / AwaitingApproval"]
+    N -->|Failure| REC["Recovery / retry"]
+    DB -->|Failure| REC
+    CI -->|Failure| REC
+    REC --> Q
 ~~~
 
-Mỗi bước cần có:
+### Orchestrator chịu trách nhiệm
 
-- Input được kiểm tra theo schema.
-- Output có identifier ổn định.
-- Timeout và retry policy.
-- Idempotency hoặc cách reconciliation.
-- Owner và dependency.
-- Log, metric và trace.
-- Điều kiện thành công và thất bại.
-- Cách tiếp tục, bù trừ hoặc hủy.
+- Validate request và tạo operation.
+- Resolve dependencies và thứ tự thực thi.
+- Gọi capability adapters qua contract.
+- Lưu trạng thái, step attempts và outputs có kiểm soát.
+- Enforce policy, approval và grant.
+- Retry idempotent hoặc chuyển sang recovery.
+- Phát progress events và notifications.
+- Reconcile provider state và xác minh postconditions.
+- Hủy/compensate khi policy cho phép.
+- Trả kết quả cuối cùng và hướng dẫn bước tiếp theo.
 
-Workflow không nên phụ thuộc vào việc người dùng phải biết các bước nội bộ. Portal có thể trình bày tiến độ đơn giản, trong khi hệ thống orchestration giữ state chi tiết.
+### Không nhúng logic provider vào portal
 
-## 9. Quản lý operation state thống nhất
+Portal gửi high-level request tới API. Orchestrator chọn adapter và execution profile. Provider-specific logic nằm trong adapter, giúp UI không phải hiểu mọi API và workflow có thể được gọi từ CLI/API/portal.
 
-Khi nhiều hệ thống tham gia, người dùng cần một trạng thái tổng thể cho request. Ví dụ:
+## 8. Ownership đầu-cuối và mô hình trách nhiệm
 
-| Trạng thái | Ý nghĩa |
+Coordination thất bại khi mỗi team cho rằng phần việc của mình đã hoàn tất sau khi API trả success. Cần xác định owner cho journey và từng capability.
+
+| Vai trò | Trách nhiệm |
 |---|---|
-| Submitted | Người dùng gửi yêu cầu |
-| Validating | Kiểm tra dữ liệu, identity và policy |
-| Queued | Đang chờ worker hoặc quota |
-| Running | Các bước workflow đang thực thi |
-| WaitingApproval | Đang chờ người có quyền phê duyệt |
-| WaitingDependency | Một dependency tạm thời chưa sẵn sàng |
-| PartiallyCompleted | Một số bước đã xong, còn bước khác chưa |
-| ReconciliationRequired | Chưa xác định chắc chắn side effect của provider |
-| Succeeded | Kết quả đầu cuối đã được xác minh |
-| Failed | Không thể tiếp tục theo policy |
-| Cancelled | Đã hủy theo semantics được hỗ trợ |
+| Platform product owner | Outcome, roadmap, prioritization và developer feedback |
+| Workflow owner | End-to-end operation, SLO, dependencies và recovery |
+| Capability owner | Contract, adapter, policy và provider integration |
+| Service owner | Business/runtime ownership và acceptance |
+| Security/policy owner | Guardrails, risk tiers, approval requirements |
+| Operations/on-call | Incident, escalation và recovery |
+| Developer requester | Cung cấp input, lựa chọn và xác nhận ownership |
 
-Không nên hiển thị “Success” chỉ vì repository đã được tạo nếu pipeline hoặc environment vẫn chưa sẵn sàng. Trạng thái tổng thể cần dựa trên postcondition của journey.
+### Một operation có một accountable owner
 
-Khi một bước thất bại, người dùng cần biết bước nào hoàn tất, bước nào đang chờ, bước nào thất bại và có thể tiếp tục từ đâu.
+Các team có thể thực hiện nhiều step, nhưng workflow cần một owner chịu trách nhiệm khi operation bị kẹt. Owner đó không nhất thiết tự sửa provider; họ điều phối incident và giữ developer được cập nhật.
 
-## 10. Tránh trạng thái rời rạc giữa nhiều công cụ
+### Handoff phải rõ ràng
 
-Nếu mỗi hệ thống có một status riêng, portal cần ánh xạ chúng vào operation model chung mà không làm mất chi tiết.
+Khi một step chuyển sang team/provider khác, operation ghi owner, nextAction, dueAt, dependency và reason. Không dựa vào việc developer tự nhắn Slack để nhắc người nhận.
 
-Ví dụ:
+## 9. Dependency graph: platform tự biết thứ tự và tác động
 
-- Source control trả repository created.
-- CI/CD trả pipeline pending.
-- Cloud provider trả environment provisioning.
-- Secret manager trả credential version active.
-- Deployment controller trả rollout progressing.
+Provisioning một service có thể phụ thuộc vào network, identity, database, secrets, DNS, CI và observability. Nếu developer phải tự hiểu đồ thị đó, platform chưa productize dependency.
 
-Workflow engine lưu state chuyển đổi và correlation giữa các resource. Portal hiển thị tiến độ tổng thể, đồng thời cho phép xem chi tiết từng bước theo quyền.
+### Ví dụ dependency graph
 
-Không nên chỉ lưu một chuỗi status cuối cùng. Cần giữ event/history để điều tra và xác định bước nào gây lỗi. Mapping status phải có version hoặc được kiểm thử khi provider thay đổi semantics.
+~~~mermaid
+flowchart LR
+    TEAM["Owner team"] --> REPO["Repository"]
+    TEAM --> ID["Workload identity"]
+    REPO --> PIPE["CI pipeline"]
+    ID --> DB["Database access binding"]
+    NET["Private network"] --> DB
+    DB --> SECRET["Secret/reference binding"]
+    PIPE --> DEPLOY["Deployment"]
+    SECRET --> DEPLOY
+    NET --> DEPLOY
+    DEPLOY --> OBS["Logs, metrics, alerts"]
+    OBS --> READY["Service Ready"]
+~~~
 
-## 11. Duy trì context xuyên suốt journey
+### Dependency contract
 
-Một nguyên nhân lớn khiến người dùng phải phối hợp thủ công là dữ liệu không được truyền giữa công cụ.
+Mỗi dependency cần:
+- Reference/identity ổn định.
+- Preconditions và postconditions.
+- Owner và support route.
+- Version/capability requirements.
+- Timeout, retry và idempotency behavior.
+- Failure/compensation semantics.
+- Observed state và evidence.
 
-Context chung có thể gồm:
+### Phát hiện vòng phụ thuộc
 
-- Service ID và tên.
-- Owner team và contact.
-- Environment và region.
-- Repository và source revision.
-- Template ID/version.
-- Runtime profile.
-- Resource identifiers.
-- Operation ID và correlation ID.
-- Cost center và data classification.
-- Policy decision và approval reference.
+Catalog và workflow validator cần phát hiện cycle, dependency thiếu owner hoặc dependency đã retired. Không bắt đầu side effect nếu graph không hợp lệ hoặc target không thuộc đúng tenant/service.
 
-Context cần có nguồn sở hữu rõ. Ví dụ service ID được tạo một lần và dùng xuyên suốt; owner team được xác minh từ directory; resource ID được trả từ provider adapter. Không nên để mỗi bước tự tạo identifier khác nhau mà không có mapping.
+## 10. Policy và approval phải nằm trong journey
 
-Portal không nên yêu cầu developer nhập lại cùng một dữ liệu nếu đã có trong catalog hoặc identity context. Tuy nhiên, dữ liệu nhạy cảm phải được truyền qua secret reference hoặc secure channel, không đưa vào URL, log hoặc event công khai.
+Developer không nên phải gửi form xin quyền ở một hệ thống rồi quay lại portal để tiếp tục, trong khi portal không biết approval đã hoàn tất.
 
-## 12. Dùng API và adapter thay cho tự động hóa click UI
+### Policy-aware request
 
-Automation qua giao diện web thường mong manh vì phụ thuộc layout, session và thay đổi frontend. Khi có API hoặc SDK được hỗ trợ, nên dùng contract đó.
+1. Developer chọn high-level intent như `create-service` hoặc `bind-database`.
+2. API resolve actor, team, service, tenant và environment.
+3. Policy đánh giá capability, risk tier, data classification và ownership.
+4. Nếu cần approval, operation chuyển `AwaitingApproval` và route tới đúng reviewer.
+5. Khi approve, grant được tạo với action/resource/TTL cụ thể.
+6. Orchestrator thực thi step được phép và revalidate trước privileged action.
+7. Audit nối requester, reviewer, decision, grant, adapter và provider result.
 
-Một integration adapter có thể chuẩn hóa:
+### Không biến approval thành một checkbox
 
-- Authentication và authorization.
-- Request/response schema.
-- Error mapping.
-- Timeout và retry.
-- Idempotency.
-- Rate limit và quota.
-- Operation polling hoặc webhook.
-- Provider correlation ID.
-- Health và capability discovery.
+Approval cần reviewer có authority, scope rõ và thời hạn. Approver phải xem được target, side effects, risk và rollback. Nếu target/plan thay đổi sau approval, yêu cầu đánh giá lại theo policy.
 
-Nếu hệ thống không có API, cần đánh giá khả năng hỗ trợ automation chính thức, export/import hoặc yêu cầu provider cung cấp interface phù hợp. Dùng browser automation cho workflow production có thể là giải pháp tạm thời nhưng cần owner, monitoring và kế hoạch thay thế.
+### Developer nhìn thấy điều gì?
 
-Không nên xây một loạt script riêng chạy với credential cá nhân của developer. Automation cần workload identity, scope giới hạn và audit.
+Portal nên hiển thị trạng thái chờ, ai/nhóm nào cần hành động, lý do ở mức có thể công khai, SLA dự kiến nếu có dữ liệu và cách tiếp tục. Không hiển thị policy internals hoặc dữ liệu nhạy cảm.
 
-## 13. Phân biệt orchestration với việc gom tất cả logic vào một service
+## 11. Self-service API phải mô tả intent và contract, không chỉ proxy link
 
-Orchestration không có nghĩa một service trung tâm phải chứa toàn bộ business logic của source control, cloud, CI/CD và secrets.
+Một form portal gọi thẳng năm API của provider thường chỉ chuyển coordination từ người dùng sang frontend. API IDP cần nhận intent nghiệp vụ và tạo operation có thể theo dõi.
 
-Một kiến trúc có thể gồm:
-
-- API gateway hoặc platform API tiếp nhận request.
-- Workflow engine quản lý state và sequencing.
-- Capability service sở hữu contract của một hành trình.
-- Adapter tích hợp provider-specific API.
-- Event bus truyền trạng thái và notification.
-- Catalog lưu metadata và ownership.
-- Policy engine đánh giá guardrails.
-- Observability liên kết trace, log và metric.
-
-Mỗi component giữ ownership riêng. Workflow điều phối action và state; adapter hiểu provider; capability owner chịu trách nhiệm user outcome. Cách chia này giảm coupling và cho phép thay một provider mà không phải viết lại toàn bộ journey.
-
-## 14. Xử lý partial failure và side effect
-
-Một workflow nhiều bước không phải transaction database duy nhất. Nếu bước 5 thất bại sau khi bước 1–4 đã tạo resource, hệ thống cần biết giữ, retry, bù trừ hoặc yêu cầu can thiệp.
-
-Ví dụ:
-
-- Repository đã tạo.
-- Pipeline đã cấu hình.
-- Namespace provision thất bại do quota.
-- Developer retry request và vô tình tạo repository thứ hai.
-
-Để tránh điều này:
-
-1. Tạo operation ID trước khi chạy workflow.
-2. Dùng idempotency key cho các action có side effect.
-3. Ghi checkpoint sau mỗi bước thành công.
-4. Khi retry, kiểm tra kết quả đã có trước khi tạo lại.
-5. Phân loại lỗi transient và permanent.
-6. Dùng compensation khi có thể xóa an toàn.
-7. Chuyển sang reconciliation khi kết quả provider chưa rõ.
-8. Hiển thị rõ tài nguyên đã tạo và cách tiếp tục.
-
-Không phải mọi bước đều có thể rollback. Nếu repository đã chứa commit hoặc resource đã được sử dụng, xóa tự động có thể gây mất dữ liệu. Compensation cần được thiết kế theo semantics từng action.
-
-## 15. Approval là một bước có trạng thái, không phải một liên kết ticket
-
-Một workflow có thể cần phê duyệt cho production, quota lớn hoặc quyền nhạy cảm. Nếu portal chỉ mở ticketing system, developer vẫn phải tự theo dõi và nhập lại thông tin.
-
-Approval có thể được tích hợp bằng contract:
-
-- Ai là requester?
-- Resource hoặc action nào cần phê duyệt?
-- Policy nào kích hoạt approval?
-- Ai có quyền approve?
-- Approval hết hạn khi nào?
-- Có cần separation of duties không?
-- Điều gì xảy ra khi request thay đổi sau khi approve?
-- Approval reference được liên kết với operation ra sao?
-
-Portal có thể hiển thị WaitingApproval và người có quyền thực hiện quyết định trong hệ thống phù hợp. Nếu tổ chức giữ approval trong công cụ ticketing, adapter vẫn cần đồng bộ trạng thái và correlation thay vì chỉ mở một URL.
-
-## 16. Xây dựng trải nghiệm nhất quán trên portal, CLI và API
-
-Một IDP có thể có nhiều entry point, nhưng contract và trạng thái cần nhất quán.
-
-- Portal phù hợp với discovery, form và theo dõi tiến độ.
-- CLI phù hợp với developer thích thao tác từ terminal và automation.
-- API phù hợp với integration và pipeline.
-- ChatOps có thể là entry point nếu identity, approval và audit được bảo đảm.
-
-Tất cả entry point nên gọi cùng capability contract. Không nên có một logic riêng trong portal, một script riêng trong CLI và một workflow khác trong ChatOps cho cùng một hành động. Điều đó tạo ra hành vi khác nhau và khó hỗ trợ.
-
-Người dùng cần có thể bắt đầu request ở một entry point và theo dõi operation qua entry point khác nếu policy cho phép.
-
-## 17. Ownership và support boundary trong workflow liên nhóm
-
-Một workflow có thể đi qua platform, infrastructure, security và application team. Nếu không có ownership, người dùng lại phải tự tìm người để phối hợp.
-
-Cần chỉ rõ:
-
-- Capability owner chịu trách nhiệm end-to-end journey.
-- Integration owner chịu trách nhiệm adapter và provider contract.
-- Infrastructure owner chịu trách nhiệm resource nền tảng.
-- Application/service owner chịu trách nhiệm metadata và kết quả service.
-- Security/control owner định nghĩa policy và exception.
-- Incident commander điều phối khi nhiều nhóm cùng tham gia.
-
-Workflow nên gắn owner vào từng bước và cung cấp escalation path. Khi provider lỗi, capability owner vẫn điều phối trải nghiệm và thông tin cho người dùng; integration owner điều tra connector; provider owner xử lý hệ thống gốc.
-
-## 18. Error message phải giúp người dùng hành động
-
-Thông báo lỗi như “Request failed” hoặc “See cloud console” buộc developer tự điều tra.
-
-Một lỗi hữu ích nên cho biết:
-
-- Operation và bước nào thất bại.
-- Nguyên nhân đã biết.
-- Có thể retry hay không.
-- Có resource nào đã được tạo.
-- Cần người dùng hay owner nào hành động.
-- Link tới runbook hoặc hướng dẫn phù hợp.
-- Correlation ID để support điều tra.
-- Dữ liệu nhạy cảm nào không được đưa vào ticket.
-
-Ví dụ:
+### Ví dụ request
 
 ~~~json
 {
-  "operationId": "op-1042",
-  "step": "provision-development-environment",
-  "status": "waiting",
-  "reasonCode": "QUOTA_EXCEEDED",
-  "message": "Development quota is currently exhausted for this team.",
-  "nextAction": {
-    "type": "request-quota-review",
-    "owner": "team-infrastructure-capacity"
+  "service": {
+    "name": "invoice-api",
+    "ownerTeam": "team://billing",
+    "template": "golden-path://http-service/v3"
   },
-  "retryable": false,
-  "completedSteps": [
-    "create-repository",
-    "generate-project",
-    "configure-pipeline"
+  "environment": "staging",
+  "capabilities": [
+    {"type": "database", "profile": "managed-postgres-private"},
+    {"type": "observability", "profile": "service-default"}
   ]
 }
 ~~~
 
-Thông tin hiển thị cho developer cần đủ để hành động nhưng không lộ credential, provider response nhạy cảm hoặc nội bộ không cần thiết.
+Request không bắt developer tự gửi cloud account ID, subnet ID, role ARN hay secret path nếu các giá trị đó phải được resolve từ catalog/policy. API xác thực caller, validate schema, resolve ownership và trả operation reference.
 
-## 19. Observability xuyên suốt operation
+### API contract cần xác định
 
-Khi các bước nằm ở nhiều hệ thống, cần một cách liên kết log, metric và trace.
+- Input schema, defaults, validation và compatibility.
+- Stable service/resource/operation references.
+- Idempotency key và duplicate request behavior.
+- Authorization, approval và obligations.
+- Synchronous validation so với asynchronous execution.
+- Operation status/progress/event interface.
+- Error codes, retryability và next action.
+- Versioning, deprecation và migration.
+- Ownership, support và SLO.
 
-Mỗi operation nên có:
+HTTP 202 chỉ cho biết request được nhận để xử lý. Client cần operation ID để poll/subscribe progress; platform cần status rõ như AwaitingApproval, Provisioning, RecoveryRequired hoặc Ready.
 
-- Operation ID.
-- Correlation ID.
-- Trace ID hoặc trace context.
-- Service ID.
-- Actor/workload identity.
-- Step ID.
-- Provider request ID.
-- Resource references.
-- Policy decision reference.
+## 12. Operation state machine là nguồn trạng thái tổng hợp
 
-Các metric quan trọng:
+Mỗi self-service journey nên có operation record. Các step có trạng thái riêng nhưng operation tổng hợp cần phản ánh dependency và điều kiện hoàn tất.
 
-- Journey completion rate.
-- End-to-end duration.
-- Queue wait time.
-- Duration theo step.
-- Failure rate theo integration.
-- Retry và reconciliation count.
-- Manual intervention rate.
-- Operation age và stuck operation.
-- Số request bị chặn bởi policy hoặc quota.
+### State model tham khảo
 
-Không nên chỉ có dashboard riêng cho từng provider. Cần một view từ góc nhìn operation để thấy thời gian chờ và điểm lỗi trong toàn bộ journey.
-
-## 20. Reliability và failure containment
-
-Orchestration tạo dependency mới nên cần bảo vệ workflow khỏi lỗi lan truyền.
-
-Các cơ chế:
-
-- Timeout và deadline cho từng step.
-- Circuit breaker theo provider hoặc operation class.
-- Retry có giới hạn, backoff và jitter.
-- Bulkhead cho worker pool và integration.
-- Queue capacity và backpressure.
-- Idempotency cho side effect.
-- Reconciliation khi kết quả không chắc chắn.
-- Pause/resume khi chờ dependency hoặc approval.
-- Dead-letter queue và quy trình replay có kiểm soát.
-- Graceful degradation cho capability không liên quan.
-
-Nếu Git provider lỗi, workflow tạo repository có thể chờ hoặc thất bại có kiểm soát; catalog read và operation history vẫn có thể hoạt động. Không nên để một provider outage làm toàn bộ portal không truy cập được.
-
-## 21. Security: không biến orchestration thành quyền admin tập trung
-
-Workflow engine thường có quyền thực hiện action thay mặt developer. Đây là một boundary bảo mật quan trọng.
-
-Cần bảo đảm:
-
-- Requester được xác thực và authorization theo resource.
-- Workflow không nhận quyền cao hơn mức cần thiết.
-- Adapter dùng workload identity và credential ngắn hạn.
-- Scope được giới hạn theo team, service và environment.
-- Approval được kiểm tra ở server-side.
-- Plugin/action được allowlist và review.
-- Input được validate, không thực thi script tùy ý.
-- Secret được tham chiếu, không truyền qua log hoặc event.
-- Audit ghi actor, action, target, policy và outcome.
-- Workflow có thể bị revoke hoặc dừng khi có incident.
-
-Không nên dùng một credential admin chung cho mọi workflow chỉ để đơn giản hóa tích hợp. Nếu workflow engine có quyền quá rộng, một lỗi authorization hoặc input injection có thể tác động toàn bộ tổ chức.
-
-## 22. Khi nào vẫn nên giữ liên kết tới công cụ chuyên dụng?
-
-Không cần loại bỏ mọi link. Một số công cụ có UI chuyên biệt phù hợp cho công việc chuyên sâu.
-
-Có thể giữ link khi:
-
-- Người dùng cần điều tra sâu một resource.
-- Công cụ chuyên dụng có UI tốt hơn và không có hành trình lặp lại cần orchestration.
-- Thao tác hiếm, khó chuẩn hóa hoặc có rủi ro cao.
-- Người dùng cần quyền truy cập trực tiếp theo policy.
-- Link là phần bổ sung sau khi workflow hoàn tất.
-
-Tuy nhiên, link nên có ngữ cảnh. Ví dụ, mở cloud console đúng resource, registry đúng digest hoặc dashboard đúng service và time range. Tránh đưa người dùng tới trang chủ công cụ rồi bắt họ tìm lại dữ liệu.
-
-Link deep-link là cách cải thiện discovery và điều hướng; nó vẫn không thay thế operation state hoặc workflow khi có nhiều bước cần phối hợp.
-
-## 23. Maturity model: từ link hub tới platform capability
-
-Có thể đánh giá mức trưởng thành theo các giai đoạn:
-
-| Mức | Đặc điểm | Trải nghiệm developer |
-|---|---|---|
-| 0. Fragmented tools | Công cụ và quy trình rời rạc | Tự tìm, tự phối hợp |
-| 1. Link hub | Portal tập hợp liên kết và tài liệu | Tìm công cụ nhanh hơn |
-| 2. Unified entry | Form/API chuẩn cho một số action | Bắt đầu có self-service |
-| 3. Orchestrated journey | Workflow nhiều bước, state và recovery | Hoàn thành hành trình đầu cuối |
-| 4. Productized platform | Contract, ownership, SLO, metrics và lifecycle | Có thể tự phục vụ và tin cậy |
-| 5. Adaptive platform | Policy, capacity và recommendation dựa trên telemetry | Tối ưu liên tục theo nhu cầu |
-
-Maturity không nên được đánh giá bằng số lượng tính năng. Một capability ở mức 3 nhưng có workflow không ổn định chưa thể xem là productized. Cần đo theo journey và mức độ hỗ trợ thực tế.
-
-## 24. Chuyển từ link hub sang self-service theo từng bước
-
-Không cần viết lại portal ngay. Có thể tiến hóa theo lộ trình:
-
-1. Inventory các link và công cụ hiện có.
-2. Xác định developer journey nào có nhiều handoff nhất.
-3. Đo baseline: thời gian, ticket, lần nhập dữ liệu và lỗi.
-4. Chọn một workflow có scope rõ.
-5. Xác định API/contract và owner của từng dependency.
-6. Xây operation model và correlation ID.
-7. Tự động hóa một số bước lặp lại.
-8. Bổ sung state, error handling và recovery.
-9. Tích hợp policy, approval và audit.
-10. Đo completion và developer effort.
-11. Mở rộng sang journey tương tự.
-12. Giữ deep-link cho tác vụ chuyên sâu hoặc ít lặp lại.
-
-Nên ưu tiên journey có giá trị cao và khả năng tích hợp đủ tốt. Nếu dependency chưa có API, có thể tạo một action có phạm vi nhỏ hoặc làm việc với owner để xây contract trước.
-
-## 25. Ví dụ sự cố: tạo service qua nhiều link
-
-Một developer được hướng dẫn mở portal, bấm link tạo repository, sau đó mở CI/CD để tạo pipeline, vào cloud console xin namespace, mở secret manager tạo credential và cuối cùng tự deploy.
-
-Sự cố xảy ra:
-
-- Repository được tạo dưới personal namespace thay vì organization.
-- Pipeline không có quyền đọc registry.
-- Namespace được cấp nhưng thiếu workload identity.
-- Secret được tạo nhưng chưa được mount vào workload.
-- Developer deploy lại nhiều lần và tạo resource trùng.
-- Không có một operation ID để liên kết các bước.
-- Support team phải hỏi từng hệ thống để tái dựng lịch sử.
-
-Nguyên nhân gốc không phải một nút bấm bị thiếu. Thiết kế đã giao trách nhiệm điều phối cho developer và không có contract xuyên suốt.
-
-Cách khắc phục:
-
-1. Tạo một service request có schema.
-2. Xác minh owner và organization trước khi tạo repository.
-3. Tạo operation record và correlation ID.
-4. Workflow gọi repository, CI/CD và provisioning adapters.
-5. Mỗi bước ghi output và state.
-6. Identity/secret được cấu hình theo workload scope.
-7. Deployment được theo dõi tới khi health check pass.
-8. Portal hiển thị kết quả, resource references và runbook.
-9. Khi lỗi, workflow tiếp tục từ checkpoint hoặc yêu cầu action rõ ràng.
-10. Audit liên kết actor, policy và provider request.
-
-## 26. Ví dụ sự cố: một bước thành công nhưng người dùng không biết
-
-Giả sử cloud provider đã tạo database nhưng response bị timeout. Người dùng thấy portal không có kết quả và nhấn submit lại. Lần thứ hai tạo thêm database.
-
-Trong link hub, không có nơi lưu trạng thái chung hoặc kiểm tra side effect. Trong IDP có orchestration, workflow ghi operation ID và idempotency key trước khi gọi provider. Khi timeout, adapter tìm resource theo operation reference, xác định database đã tồn tại và cập nhật operation thành PartiallyCompleted hoặc Succeeded sau khi xác minh postcondition.
-
-Bài học: người dùng không nên phải suy đoán một thao tác đã thành công hay chưa. Workflow cần có state bền vững và reconciliation.
-
-## 27. Ví dụ thiết kế operation contract
-
-Một request có thể mô tả hành trình thay vì chỉ một action đơn lẻ:
-
-~~~yaml
-apiVersion: platform.example/v1
-kind: ServiceBootstrapRequest
-metadata:
-  serviceId: orders-api
-  ownerTeam: team-commerce
-spec:
-  template:
-    id: web-service
-    version: 2.4.0
-  source:
-    provider: git
-    organization: commerce
-  runtime:
-    profile: standard
-    environment: development
-  delivery:
-    pipeline: standard-build-deploy
-  integrations:
-    observability: default
-    secrets: workload-identity
+~~~mermaid
+stateDiagram-v2
+    [*] --> Submitted
+    Submitted --> Validating
+    Validating --> Rejected
+    Validating --> AwaitingApproval
+    Validating --> Queued
+    AwaitingApproval --> Queued: Approved
+    AwaitingApproval --> Cancelled: Rejected or expired
+    Queued --> Running
+    Running --> WaitingDependency
+    WaitingDependency --> Running
+    Running --> RecoveryRequired
+    RecoveryRequired --> Running: Retry/repair
+    Running --> Verifying
+    Verifying --> Ready
+    Verifying --> RecoveryRequired
+    Queued --> Cancelled
+    Running --> Cancelling
+    Cancelling --> Cancelled
+    Ready --> [*]
+    Rejected --> [*]
+    Cancelled --> [*]
 ~~~
 
-Workflow engine có thể chuyển request thành các step và lưu kết quả từng bước. Contract cần validate field, enum, owner và permission trước khi chạy. Không nên cho người dùng truyền shell command hoặc URL tùy ý vào request.
+### Operation record
 
-Operation response:
+Một record nên lưu:
+- Operation ID, type, schema version và idempotency key.
+- Requester, owner team, service và target references.
+- Current state, state version và timestamps.
+- Step graph, dependency, attempt và step outputs có kiểm soát.
+- Approval/grant/policy references.
+- Worker lease, execution profile và credential session references.
+- Error/reason code, retryability và next action.
+- Observed state, verification conditions và completion evidence.
 
-~~~json
-{
-  "operationId": "op-1042",
-  "serviceId": "orders-api",
-  "status": "running",
-  "currentStep": "provision-environment",
-  "completedSteps": [
-    "validate-request",
-    "create-repository",
-    "generate-project",
-    "configure-pipeline"
-  ],
-  "links": {
-    "status": "/platform/v1/operations/op-1042",
-    "service": "/platform/v1/services/orders-api"
-  }
-}
-~~~
+Không cho client tự set Ready hoặc Succeeded. Chỉ orchestrator/verified observer được chuyển state theo transition hợp lệ. Mọi transition ghi actor/producer, prior version, next version, reason và event reference.
 
-Đây là ví dụ minh họa. Contract thực tế cần định nghĩa state transitions, link authorization, retention và error schema.
+## 13. Điều phối dependency: chạy song song có kiểm soát
 
-## 28. Đo lường việc giảm coordination tax
+Một số step độc lập có thể chạy song song; một số phải tuần tự. Nếu portal yêu cầu developer tự chờ và bấm nút tiếp theo, orchestration chưa hoàn chỉnh.
 
-Để chứng minh chuyển từ link hub sang platform capability tạo giá trị, cần đo trước và sau.
-
-| Chỉ số | Link hub baseline | Self-service target |
+| Loại | Ví dụ | Hành vi |
 |---|---|---|
-| Time to first deploy | Thời gian từ yêu cầu tới deployment | Giảm thời gian end-to-end |
-| Manual handoffs | Số lần chuyển team/ticket | Giảm handoff |
-| Re-entered fields | Số lần nhập lại metadata | Dữ liệu truyền qua contract |
-| Workflow completion | Người dùng tự tổng hợp kết quả | Operation có kết quả xác minh |
-| Manual intervention | Số bước cần platform engineer | Giảm can thiệp lặp lại |
-| Failure diagnosis | Thời gian tìm hệ thống gây lỗi | Correlation và step-level evidence |
-| Duplicate resources | Resource trùng do retry mù | Idempotency và reconciliation |
-| Developer effort | Thao tác và chờ thủ công | Giảm effort và context switching |
-| Support routing | Số lần chuyển ticket | Owner và escalation rõ |
-| Adoption | Lượt click portal | Journey completion và repeat usage |
+| Hard dependency | Network endpoint trước DB private attach | Phải hoàn tất trước |
+| Soft dependency | Dashboard sau khi service đã deploy | Có thể chạy song song hoặc sau |
+| Approval dependency | Production reviewer | Chờ người có thẩm quyền |
+| External dependency | Quota/provider availability | Retry hoặc chuyển blocked |
+| Optional capability | Distributed tracing | Cho phép bỏ qua theo profile |
+| Shared dependency | Namespace/network dùng chung | Resolve ownership và reuse an toàn |
 
-Cần đo cả waiting time và active work time. Một journey có thể nhanh hơn nhờ giảm approval wait, nhưng thao tác kỹ thuật không thay đổi; cả hai đều có giá trị nhưng cần được phân tích riêng.
+### Parallelism và concurrency
 
-## 29. Tiêu chí nghiệm thu một self-service journey
+- Chỉ chạy song song các step không vi phạm dependency.
+- Giới hạn concurrency theo provider/account/tenant để tránh quota exhaustion.
+- Dùng lock/lease cho resource cần serialize.
+- Không giữ lock lâu khi chờ approval hoặc người dùng.
+- Phân biệt resource shared với resource riêng của operation.
+- Đặt timeout cho từng step và deadline tổng operation.
+- Có backpressure khi provider hoặc worker pool quá tải.
 
-Một journey không nên được xem là hoàn chỉnh chỉ vì portal có form và các link cần thiết.
+Nếu service owner thêm capability khi operation đang chạy, không tự ý sửa graph đã được duyệt. Tạo change/replan event, tính lại policy và approval cho phần thay đổi; giữ snapshot graph cũ để audit.
 
-Tiêu chí nghiệm thu:
+## 14. Human-in-the-loop phải là một bước workflow chính thức
 
-- Người dùng hiểu mục tiêu, điều kiện và kết quả.
-- Input được validate trước khi tạo side effect.
-- Identity và owner được xác minh.
-- Policy và approval được áp dụng ở đúng bước.
-- Workflow có operation ID và state bền vững.
-- Các action có timeout, retry và idempotency phù hợp.
-- Dependency có adapter và contract được hỗ trợ.
-- Partial failure có recovery hoặc compensation.
-- Portal/CLI/API hiển thị trạng thái nhất quán.
-- Error message có reason code và next action.
-- Observability liên kết được các bước.
-- Resource có owner, metadata và lifecycle.
-- Runbook và support path được công bố.
-- Journey được đo bằng completion, lead time và developer effort.
-- Có cách disable hoặc rollback khi workflow gây sự cố.
+Không thể tự động hóa mọi quyết định. Approval, chọn profile đặc biệt, xác nhận ownership và xử lý exception là các bước có người tham gia. Nhưng chúng vẫn phải được biểu diễn trong operation.
 
-## 30. Những sai lầm cần tránh
+### Human task cần có
 
-- **Đồng nhất portal với platform:** giao diện đẹp không thay thế orchestration.
-- **Đo số lượng link:** không phản ánh công việc hoàn thành.
-- **Bắt developer nhập lại metadata:** tăng lỗi và context switching.
-- **Không có operation state:** người dùng không biết request đang ở đâu.
-- **Tích hợp bằng click automation mong manh:** thay đổi UI làm workflow hỏng.
-- **Không có idempotency:** retry có thể tạo resource trùng.
-- **Không xử lý partial failure:** một bước lỗi khiến người dùng làm lại tất cả.
-- **Gom mọi logic vào core:** tạo coupling và blast radius lớn.
-- **Không có owner end-to-end:** các nhóm đẩy trách nhiệm cho nhau.
-- **Chỉ có status cuối:** không thể biết bước nào hoàn tất hoặc thất bại.
-- **Bỏ qua approval contract:** người dùng vẫn phải tự theo dõi ticket.
-- **Không truyền correlation ID:** support phải tái dựng lịch sử thủ công.
-- **Tự động hóa quá rộng ngay từ đầu:** scope lớn và khó vận hành.
-- **Xóa mọi link chuyên dụng:** làm mất khả năng điều tra sâu của công cụ gốc.
-- **Đánh dấu thành công khi mới tiếp nhận request:** che giấu backlog và operation chưa hoàn tất.
+- Task ID và operation reference.
+- Assignee hoặc reviewer group.
+- Authority/eligibility criteria.
+- Context: target, diff, risk, side effects và rollback.
+- Deadline, expiry và escalation.
+- Approve/reject/request changes actions.
+- Reason/comment và evidence.
+- State transition và audit trail.
 
-## 31. Tiêu chí của một IDP không còn là link hub
+Email/Slack có thể thông báo và mở deep link tới task. Quyết định cần được ghi trong hệ thống nguồn có authorization và audit. Một reply "OK" trong chat không nên tự động trở thành approval nếu chưa có integration đáng tin và policy cho phép.
 
-Một IDP giải quyết được vấn đề phối hợp thường có:
+Nếu reviewer vắng mặt hoặc task hết hạn, workflow phải có fallback owner/escalation. Không tự approve chỉ vì quá SLA. Nếu người duyệt mất quyền hoặc chuyển team, revalidate eligibility và route lại.
 
-- Developer journey được xác định từ đầu vào tới kết quả cuối.
-- Discovery, action và orchestration được phân biệt rõ.
-- API/adapter contract cho các hệ thống tham gia.
-- Một operation ID và context chung xuyên suốt workflow.
-- State machine thể hiện từng bước, partial failure và recovery.
-- Idempotency, timeout, retry và reconciliation cho side effect.
-- Policy, identity, approval và audit được tích hợp.
-- Ownership cho capability, integration và từng dependency.
-- Portal, CLI và API dùng cùng contract.
-- Error message có nguyên nhân, owner và next action.
-- Observability liên kết request, workflow, provider và resource.
-- Resource metadata, catalog và lifecycle được cập nhật tự động.
-- Runbook, support boundary và escalation rõ.
-- Failure isolation để một integration không làm sập toàn bộ journey.
-- Metrics đo end-to-end completion, lead time, handoff và developer effort.
-- Deep-link vẫn được dùng cho điều tra hoặc tác vụ chuyên sâu, có context phù hợp.
+## 15. Partial failure: workflow phải biết tiếp tục, bù trừ hay dừng
 
-Khi IDP chỉ tập hợp liên kết, developer vẫn là người tích hợp các công cụ và điều phối công việc. Khi nền tảng cung cấp workflow có contract, trạng thái, policy, ownership và recovery, các hệ thống chuyên dụng có thể tiếp tục tồn tại nhưng developer được trải nghiệm một hành trình thống nhất. Giá trị của IDP được thể hiện ở công việc hoàn thành nhanh hơn, ít handoff hơn, lỗi dễ chẩn đoán hơn và kết quả có thể kiểm chứng từ đầu tới cuối.
+Một workflow nhiều provider không phải transaction ACID. Repository có thể đã tạo, namespace thành công, database thất bại và CI pipeline chưa chạy.
+
+### Ba chiến lược
+
+- **Retry:** dùng khi lỗi tạm thời và action idempotent.
+- **Compensation:** đảo side effect đã thực hiện khi có thể và được policy cho phép.
+- **Recovery:** giữ resource hợp lệ, giao owner xử lý và tiếp tục từ checkpoint sau khi sửa lỗi.
+
+Xóa toàn bộ resource vì một step sau thất bại có thể gây mất dữ liệu hoặc ảnh hưởng consumer khác. Compensation phải biết resource thuộc operation hay shared; có owner, dependency graph và destructive approval khi cần.
+
+| Step | Kết quả | Xử lý |
+|---|---|---|
+| Repository | Created | Giữ lại |
+| Namespace | Ready | Giữ nếu owner/service đã đăng ký |
+| Private network | Ready | Kiểm tra shared consumer |
+| Database | Quota exceeded | Retry sau quota remediation |
+| CI/CD | Not started | Chờ database hoặc workflow policy |
+| Catalog | Provisioning | Không đánh dấu Ready |
+
+Operation chuyển RecoveryRequired hoặc WaitingDependency với next action rõ. Developer không cần tạo lại service từ đầu.
+
+## 16. Reconciliation: xác nhận trạng thái provider thay vì tin response
+
+API provider có thể trả Accepted, Queued hoặc timeout sau khi side effect đã xảy ra. Nếu platform chỉ lưu response tức thời, trạng thái tổng hợp dễ sai.
+
+- Desired state đến từ request, catalog, policy và approved plan.
+- Observed state đến từ provider API, inventory, controller status hoặc health checks.
+- Reconciliation so sánh hai phía và phát hiện drift.
+- Observer chỉ cập nhật condition mà nó có thẩm quyền xác minh.
+
+### Ví dụ điều kiện Ready
+
+Một service có thể chỉ Ready khi:
+- Repository và protected CI pipeline tồn tại.
+- Runtime resource đang healthy.
+- Database private endpoint hoạt động.
+- Workload identity và access binding đúng scope.
+- Secret reference đã bind, không cần lộ secret value.
+- Security/network policies đạt.
+- Logs/metrics/alerts có thể quan sát.
+- Catalog có owner và runbook.
+
+Created là provider đã tạo resource. Configured là các thuộc tính đã được thiết lập. Healthy là health check đạt. Ready là toàn bộ postconditions của golden path đã được xác minh. Các condition này cần được hiển thị riêng để developer hiểu còn thiếu gì.
+
+## 17. Error model: lỗi phải cho biết ai cần làm gì tiếp theo
+
+Thông báo "Something went wrong" khiến developer quay lại ticket/chat. Error model của IDP cần phân loại nguyên nhân và next action.
+
+| Nhóm lỗi | Ví dụ | Next action |
+|---|---|---|
+| Input validation | Tên service trùng, owner không hợp lệ | Sửa field và submit lại |
+| Authorization | Không có quyền tạo production resource | Request access hoặc chọn staging |
+| Approval | Chưa có reviewer/approval | Chờ hoặc escalate theo policy |
+| Quota/capacity | Provider hết quota | Platform owner xử lý quota |
+| Dependency | Network chưa Ready | Xem step và owner dependency |
+| Provider transient | Rate limit, timeout | Retry có backoff |
+| Provider permanent | Region/profile không hỗ trợ | Chọn profile khác hoặc platform change |
+| Policy violation | Public ingress bị cấm | Sửa intent hoặc tạo exception |
+| Partial failure | Một số resource đã tạo | Theo dõi recovery, không tạo lại |
+| Verification failure | Resource chưa đạt postcondition | Xem condition chưa đạt và owner |
+
+Một lỗi nên có code ổn định, category, retryable flag, affected step/resource, correlation ID, safe message, owner/next action và support reference. Stack trace/provider raw payload chỉ dành cho operator có quyền.
+
+Nếu provider quota, adapter bug hoặc catalog mapping lỗi, portal phải chỉ rõ platform team chịu trách nhiệm. Developer không nên được yêu cầu sửa một cấu hình hạ tầng mà họ không sở hữu.
+
+## 18. Ownership và support phải xuất hiện ngay trong operation
+
+Khi operation bị kẹt, người dùng cần biết ai đang giữ việc và cách escalation. Link tới trang team không đủ nếu không xác định đúng owner cho step lỗi.
+
+- Workflow owner chịu trách nhiệm outcome.
+- Step/capability owner chịu trách nhiệm adapter/provider integration.
+- Resource owner chịu trách nhiệm tài nguyên đã tạo.
+- Requester chịu trách nhiệm intent/input và lựa chọn.
+- Approver chịu trách nhiệm quyết định trong scope được giao.
+- On-call chịu trách nhiệm incident theo support model.
+
+Mỗi handoff nên ghi current owner, next owner, reason, action required, due time, operation state và evidence. Hệ thống thông báo người nhận, theo dõi acknowledgement và escalation nếu không có phản hồi.
+
+Developer sở hữu service không có nghĩa phải tự xử lý lỗi provider, quota hay adapter. Catalog cần phân biệt service owner với platform capability owner để route đúng.
+
+## 19. Observability của workflow: nhìn được toàn hành trình
+
+Một dashboard chỉ có uptime của portal không cho biết self-service có hoạt động. Cần quan sát operation và từng step xuyên qua provider.
+
+### Các lớp telemetry
+
+- **Metrics:** throughput, latency, queue age, success/failure, retry, approval wait.
+- **Logs:** structured events có operation/step/attempt references.
+- **Traces:** quan hệ API, orchestrator, adapter và provider call.
+- **Events:** state transitions, approvals, grant changes và verification.
+- **User feedback:** rating, support ticket, abandonment và time-to-success.
+
+Theo dõi số operation theo state/age, step chậm hoặc fail, queue wait, provider latency, approval wait, retry/duplicate rate, RecoveryRequired backlog, Ready verification latency và tỷ lệ hoàn tất không cần manual intervention.
+
+Portal request ID, operation ID, step ID, attempt ID, provider request ID và service ID cần liên kết. Không đưa secret/token vào logs/traces; dùng reference và redaction.
+
+## 20. Guardrails và security không được biến thành checklist ngoài workflow
+
+Một portal có link tới security checklist vẫn buộc developer tự hiểu và tự chứng minh mọi điều kiện. Policy nên được thực thi ở điểm tạo operation, cấp credential và thực hiện provider action.
+
+### Guardrails có thể tự động hóa
+
+- Owner team và environment eligibility.
+- Resource profile/region/data classification.
+- Network exposure và ingress policy.
+- Encryption, backup, retention và tagging.
+- Workload identity và secret/access binding.
+- Image provenance, vulnerability threshold và deployment checks.
+- Production approval và separation of duties.
+- Quota, cost limits và destructive action confirmation.
+
+Policy engine trả Allow/Deny/ApprovalRequired cùng obligations. Orchestrator lưu policy version, enforce obligations và revalidate trước side effect. Nếu plan, target hoặc principal thay đổi, decision cũ không mặc nhiên còn hợp lệ.
+
+Portal nên giải thích guardrail theo ngôn ngữ hành động: "Chọn private database profile" hoặc "Yêu cầu owner team approve production access". Không chỉ hiện mã policy hoặc lỗi 403 không có hướng xử lý.
+
+## 21. Sự cố 1: portal tạo repository nhưng service không thể deploy
+
+### Triệu chứng
+
+Developer chọn template, portal báo thành công và repository được tạo. Nhưng pipeline thiếu environment, workload identity chưa được cấp, namespace chưa tồn tại và service catalog chưa có owner. Developer phải mở bốn ticket khác nhau.
+
+### Nguyên nhân gốc
+
+- Portal chỉ gọi template service.
+- Không có workflow contract nối repository, CI, identity, namespace và catalog.
+- Template chỉ sinh code, không sinh operation plan.
+- Các team không có một owner chịu trách nhiệm outcome.
+- Portal hiển thị thành công theo response của bước đầu tiên.
+
+### Xử lý sự cố
+
+1. Xác định repository và operation/request ban đầu.
+2. Kiểm tra các capability đã chạy và dependency chưa có.
+3. Gắn resource đã tạo vào operation để tránh tạo trùng.
+4. Resolve owner team và environment từ catalog.
+5. Tiếp tục workflow từ step đầu tiên chưa hoàn tất.
+6. Nếu thiếu approval hoặc policy, chuyển operation sang trạng thái chờ.
+7. Chỉ hiển thị Ready sau khi deployment và postconditions được verify.
+
+### Phòng ngừa tái diễn
+
+Template phải là một phần của golden path có version; operation phải bao gồm repository, CI, runtime, identity, catalog và verification. Portal hiển thị progress theo step và một trạng thái tổng hợp.
+
+## 22. Sự cố 2: một dependency thất bại khiến developer tạo lại toàn bộ service
+
+### Triệu chứng
+
+Repository, namespace và network đã tạo. Database provider trả quota exceeded. Developer quay lại portal và submit lại từ đầu. Hệ thống tạo repository thứ hai, namespace trùng và thêm một yêu cầu network.
+
+### Nguyên nhân gốc
+
+- API không hỗ trợ idempotency key.
+- Operation không lưu step result và resource reference.
+- Retry được triển khai ở UI thay vì orchestrator.
+- Không phân biệt transient failure với permanent failure.
+- Không có recovery state và checkpoint.
+
+### Cách khôi phục
+
+- Giữ operation cũ và đánh dấu step database là retryable.
+- Kiểm tra provider đã tạo database một phần hay chưa.
+- Reuse resource đã tạo dựa trên stable reference và ownership.
+- Retry sau khi quota được xử lý, dùng cùng idempotency context.
+- Chỉ chạy lại step downstream khi dependency đã Ready.
+- Nếu resource cần cleanup, kiểm tra shared consumers và destructive policy trước.
+
+### Bài học
+
+Retry là hành vi của workflow engine. Developer có thể bấm Retry, nhưng platform quyết định step nào được chạy lại và bảo đảm side effect không bị nhân đôi.
+
+## 23. Sự cố 3: operation bị kẹt ở AwaitingApproval và không ai biết ai phải duyệt
+
+### Triệu chứng
+
+Một request production xuất hiện trạng thái pending nhiều ngày. Developer gửi email và chat cho nhiều nhóm. Team security cho rằng service owner phải duyệt; service owner không thấy task; portal không có thông tin assignee.
+
+### Nguyên nhân gốc
+
+- Approval policy chỉ trả về một boolean hoặc tên group.
+- Không có reviewer resolution theo service ownership/risk tier.
+- Human task không có assignee, deadline hoặc escalation.
+- Notification không gắn operation và deep link.
+- Approver mất quyền hoặc chuyển team nhưng task không được revalidate.
+
+### Cách xử lý
+
+1. Lấy operation và approval requirement.
+2. Xác định policy version, target và reviewer eligibility.
+3. Resolve reviewer từ ownership registry có thẩm quyền.
+4. Reassign task nếu reviewer cũ không còn hợp lệ.
+5. Thông báo người nhận và owner workflow.
+6. Ghi approval/rejection trong hệ thống có audit.
+7. Revalidate policy nếu target, plan hoặc requester thay đổi.
+
+### Phòng ngừa
+
+Approval là workflow step có state và SLA. Quá hạn phải escalation hoặc expire theo policy; không tự approve để làm đẹp metric.
+
+## 24. Tìm nút thắt bằng value stream mapping
+
+Trước khi xây thêm adapter, hãy đo hành trình thực tế và xác định thời gian chờ, thao tác thủ công và vòng lặp.
+
+### Ví dụ value stream
+
+| Bước | Thời gian thao tác | Thời gian chờ | Ma sát thường gặp |
+|---|---:|---:|---|
+| Chọn template | 10 phút | 0 | Không rõ template phù hợp |
+| Tạo repository | 5 phút | 2 giờ | Ticket tới Git admin |
+| Cấp namespace | 10 phút | 1 ngày | Team platform xử lý thủ công |
+| Database/network | 20 phút | 3 ngày | Hai ticket không biết dependency |
+| CI/CD | 30 phút | 1 ngày | Developer copy cấu hình |
+| Security review | 15 phút | 2 ngày | Thiếu metadata và evidence |
+| Monitoring | 20 phút | 1 ngày | Đăng ký riêng |
+| Verification | 20 phút | 4 giờ | Không có trạng thái tổng |
+
+Bảng chỉ là ví dụ minh họa; hãy đo bằng timestamp và quan sát người dùng trong môi trường thực tế.
+
+### Phân loại thời gian
+
+- Touch time: thời gian người hoặc hệ thống thực sự làm việc.
+- Wait time: thời gian chờ người, approval, queue hoặc provider.
+- Rework time: thời gian sửa lỗi, nhập lại hoặc chạy lại.
+- Handoff time: thời gian chuyển việc giữa team.
+- Discovery time: thời gian tìm tài liệu, owner và công cụ.
+
+### Ưu tiên theo tác động
+
+Tối ưu bước có wait time lớn, volume cao, lỗi lặp lại hoặc tạo nhiều context switching. Không tự động hóa một bước hiếm gặp trước khi giải quyết bottleneck ảnh hưởng phần lớn developer.
+
+## 25. Runbook cho operation bị kẹt
+
+Runbook nên bắt đầu từ operation ID và giúp operator biết step, owner, dependency, side effect và next action.
+
+### Trình tự triage
+
+1. Mở operation timeline và xác định state/age.
+2. Tìm step đầu tiên chưa đạt postcondition.
+3. Xác định lỗi validation, authorization, approval, queue, adapter hay provider.
+4. Kiểm tra dependency và ownership của resource.
+5. Đọc provider request ID và observed state để biết side effect đã xảy ra chưa.
+6. Chọn retry, wait, reassign, compensate hoặc recovery theo policy.
+7. Cập nhật owner và ETA cho developer.
+8. Sau khi sửa, reconcile các resource và step phụ thuộc.
+9. Đóng incident khi operation đạt Ready hoặc có disposition cuối cùng.
+
+### Không retry theo cảm tính
+
+Trước khi retry, xác minh idempotency và provider state. Nếu không rõ side effect đã xảy ra chưa, chuyển sang reconcile. Retry một lệnh create không idempotent có thể tạo resource trùng hoặc tăng chi phí.
+
+### Runbook metadata
+
+Mỗi capability cần owner, dashboard, alert, known failure modes, retry guidance, rollback/compensation limits, provider support contacts và escalation path.
+
+## 26. Lộ trình chuyển từ link portal sang workflow IDP
+
+Không cần thay toàn bộ hệ thống cùng lúc. Hãy chọn một developer journey có volume cao, pain rõ và provider APIs đủ khả năng tích hợp.
+
+### Giai đoạn A — Khám phá và baseline
+
+- Phỏng vấn developer, service owner và platform capability teams.
+- Theo dõi journey hiện tại từ request tới service usable.
+- Đo wait time, touch time, handoff, rework và ticket volume.
+- Lập inventory tool, API, data source, owner và provider limitations.
+- Xác định golden path đầu tiên và definition of Ready.
+
+**Đầu ra:** Journey map, baseline metrics, owner map và scope pilot.
+
+### Giai đoạn B — Chuẩn hóa contract và catalog
+
+- Định nghĩa service ID, team reference, environment, resource reference và operation ID.
+- Chuẩn hóa input schema, capability profiles và error codes.
+- Xác định catalog ownership, lifecycle và dependency metadata.
+- Định nghĩa approval/policy integration và audit references.
+- Viết API/adapter contracts và compatibility rules.
+
+**Đầu ra:** Shared data model và contract có owner.
+
+### Giai đoạn C — Orchestrate một golden path
+
+- Tạo operation API và state machine.
+- Kết nối repository, CI, runtime, network/database và observability theo nhu cầu.
+- Tích hợp approval, credential broker và policy guardrails.
+- Thêm idempotency, retry, recovery và reconciliation.
+- Hiển thị progress, error owner và next action trong portal.
+- Diễn tập partial failure và provider outage.
+
+**Đầu ra:** Một journey self-service có thể hoàn tất và vận hành đầu-cuối.
+
+### Giai đoạn D — Productize và mở rộng
+
+- Đặt SLO cho operation success, latency và recovery.
+- Thu feedback sau khi developer hoàn tất journey.
+- Cải thiện bottleneck theo data, không theo số lượng tích hợp.
+- Version golden paths, migration và deprecation.
+- Mở rộng capability khi có owner, support và contract rõ.
+- Review adoption, toil và exception định kỳ.
+
+**Đầu ra:** IDP có roadmap, product ownership và cải tiến liên tục.
+
+## 27. Developer experience: giảm việc phải nhớ và phối hợp
+
+Một IDP tốt giảm cognitive load. Developer nói mình muốn tạo loại service nào, cung cấp thông tin cần thiết và nhận tiến độ/kết quả có thể hiểu.
+
+### Trải nghiệm nên có
+
+- Catalog giúp chọn đúng loại service và profile.
+- Defaults an toàn, form ngắn và validation gần nơi nhập.
+- Một operation ID xuyên suốt mọi step.
+- Progress thể hiện step đang chạy, đang chờ ai và lý do.
+- Error message chỉ rõ người chịu trách nhiệm và next action.
+- Retry/recovery không bắt đầu lại từ đầu.
+- Link tới resource/dashboard/runbook được gắn với service.
+- Ownership và support route hiển thị ngay trong context.
+- CLI/API/portal dùng chung workflow contract.
+- Feedback được thu sau journey và chuyển thành backlog có owner.
+
+### Không che giấu quyết định cần con người
+
+Nếu cần chọn data classification, approve production hoặc xác nhận destructive action, portal phải giải thích tại sao cần quyết định và ai có authority. Mục tiêu là giảm phối hợp thủ công, không loại bỏ judgment cần thiết.
+
+### Accessibility và consistency
+
+Giữ tên trạng thái nhất quán giữa portal, CLI và notification. Hỗ trợ keyboard/screen reader, deep link ổn định, thời gian chờ có thông báo và không phụ thuộc màu sắc để truyền trạng thái.
+
+## 28. Metrics: đo outcome và coordination cost
+
+Đừng lấy số link, số tích hợp hoặc số form làm thước đo thành công. Đo developer có hoàn thành công việc và platform có giảm coordination hay không.
+
+| Metric | Cách đo | Ý nghĩa |
+|---|---|---|
+| Time to first usable service | Từ request tới Ready được verify | Tốc độ nhận giá trị |
+| Golden path completion rate | Operation Ready / operation hợp lệ | Khả năng hoàn tất |
+| Manual handoffs per journey | Số lần cần người ngoài workflow can thiệp | Coordination cost |
+| Ticket volume per service | Ticket thủ công để tạo/đổi service | Toil còn lại |
+| Context switches | Số tool/team cần developer tự chuyển | Cognitive load |
+| Wait time by step | Timestamp chờ theo dependency | Bottleneck |
+| First-pass success | Journey hoàn tất không rework | Chất lượng defaults/contracts |
+| Recovery time | Từ failure tới resume/Ready | Khả năng phục hồi |
+| Approval lead time | Từ approval request tới decision | Hiệu quả human workflow |
+| Policy exception rate | Tỷ lệ journey cần override | Chất lượng golden path/guardrails |
+| Orphan operation count | Operation không có owner hoặc stale | Vấn đề orchestration |
+| Developer satisfaction | Feedback theo journey/task | Cảm nhận người dùng |
+| Platform toil | Giờ vận hành thủ công của platform team | Khả năng mở rộng |
+
+### Phân đoạn số liệu
+
+Phân tích theo loại service, team, environment, capability và template version. Trung bình toàn platform có thể che một golden path đang gây lỗi cho nhóm developer cụ thể.
+
+### Tránh tối ưu sai
+
+- Tăng completion bằng cách đánh dấu Ready sớm sẽ làm giảm độ tin cậy.
+- Giảm approval time bằng cách bỏ review không phù hợp sẽ tăng risk.
+- Giảm ticket bằng cách bắt developer tự xử lý sẽ chuyển toil chứ không loại bỏ.
+- Tăng adoption bằng cách ép mọi service vào template không phù hợp sẽ làm tăng workaround.
+
+## 29. Các anti-pattern và dấu hiệu trưởng thành
+
+| Anti-pattern | Dấu hiệu | Cách chuyển đổi |
+|---|---|---|
+| Link farm | Developer tự mở nhiều hệ thống | Xây journey orchestration |
+| Form wrapper | Một form gọi một provider API | Nhận intent và tạo operation |
+| Human glue | Slack/email điều phối từng step | Workflow task, owner và escalation |
+| Status giả | Request accepted được hiển thị Ready | Reconcile observed state |
+| Giant portal | UI chứa logic của mọi provider | API/orchestrator/adapters tách trách nhiệm |
+| Template-only | Có repo nhưng thiếu runtime/ops | Golden path từ create tới operate |
+| Ticket automation | Ticket được tạo tự động nhưng vẫn chờ thủ công mọi bước | Tự động hóa capability và approval đúng chỗ |
+| Hidden coupling | Step dùng tên/ID không có contract | Stable references và schema |
+| Retry button only | User phải submit lại từ đầu | Idempotent step retry/recovery |
+| No owner | Operation kẹt không ai chịu trách nhiệm | Workflow/capability owner |
+| Metrics vanity | Đếm page view và link click | Đo time-to-success và coordination cost |
+| One-size-fits-all | Mọi service bị ép cùng profile | Golden paths theo archetype và exception có kiểm soát |
+
+### Maturity progression
+
+1. **Discoverability:** catalog và tài liệu giúp tìm đúng công cụ.
+2. **Repeatability:** template/defaults chuẩn hóa một phần công việc.
+3. **Self-service capability:** API thực hiện được tác vụ độc lập.
+4. **Orchestrated journey:** nhiều capability được điều phối qua operation.
+5. **Productized platform:** có owner, SLO, support, feedback, lifecycle và roadmap.
+6. **Continuous improvement:** metrics và user research liên tục cải thiện outcome.
+
+Các mức này là lộ trình tham khảo, không phải chứng nhận. Một platform có thể orchestration tốt ở một journey và mới ở mức discoverability ở journey khác.
+
+## 30. Checklist nghiệm thu: developer không còn phải tự điều phối từng bước
+
+- [ ] Có journey map từ ý định tới service usable và lifecycle.
+- [ ] Phân biệt rõ link portal, developer portal, self-service frontend và IDP workflow.
+- [ ] Mỗi golden path có outcome, owner, support model và definition of Ready.
+- [ ] Service catalog có stable IDs, owner/team, lifecycle, dependency và operational metadata.
+- [ ] Input schema, defaults, validation và capability profiles được version.
+- [ ] Self-service API nhận high-level intent và trả operation reference.
+- [ ] Portal, CLI và API dùng chung workflow contract.
+- [ ] Orchestrator quản lý dependency graph, step attempts và operation state.
+- [ ] State transition có guard; client không thể tự set Ready.
+- [ ] Policy/approval nằm trong journey và có reviewer, expiry, revalidation.
+- [ ] Human task có assignee, deadline, escalation, context và audit.
+- [ ] Mỗi step có capability owner, pre/postconditions, timeout và error contract.
+- [ ] Dependency có stable reference, ownership và shared-resource semantics.
+- [ ] Retry idempotent; partial failure có checkpoint và recovery path.
+- [ ] Compensation không xóa shared resource hoặc gây side effect ngoài ý muốn.
+- [ ] Reconciliation so sánh desired và observed state.
+- [ ] Created, Configured, Healthy và Ready được phân biệt.
+- [ ] Error message có reason, retryability, owner và next action.
+- [ ] Developer biết operation đang chờ ai và cách escalation.
+- [ ] Correlation nối request, operation, step, attempt và provider request.
+- [ ] Dashboard theo dõi queue, approval, failure, recovery và Ready latency.
+- [ ] Security guardrails được enforce trong API/orchestrator/provider boundary.
+- [ ] Credential/secret không nằm trong portal form, queue hoặc logs.
+- [ ] Có runbook cho operation stuck, provider outage và partial failure.
+- [ ] Có một workflow owner chịu trách nhiệm outcome đầu-cuối.
+- [ ] Template/golden path có version, migration và deprecation policy.
+- [ ] Metrics đo time-to-first-success, handoff, ticket, rework và satisfaction.
+- [ ] Developer feedback được đưa vào backlog có owner và priority.
+- [ ] Có roadmap chuyển đổi từ link portal theo các journey có tác động cao.
+- [ ] Chỉ công bố Ready khi postconditions và evidence đã được xác minh.
+
+### Kết luận
+
+**Nền tảng tập hợp nhiều liên kết nhưng người dùng vẫn phải tự phối hợp mọi bước** là dấu hiệu IDP mới giải quyết discovery, chưa giải quyết self-service journey. Developer vẫn phải hiểu dependency, mở ticket, tìm approver, theo dõi nhiều trạng thái và tự xử lý partial failure. Portal có thể là cửa vào tốt, nhưng coordination cần được chuyển thành workflow có contract, owner và state rõ ràng.
+
+Một IDP thực sự hữu ích kết hợp **service catalog giàu ngữ cảnh, golden paths có version, API theo intent, orchestration, dependency graph, policy/approval, operation state machine, idempotent recovery, reconciliation, observability và product metrics**. Khi platform chịu trách nhiệm điều phối từ request tới Ready, developer tập trung vào sản phẩm của họ; platform team có thể đo, hỗ trợ và cải tiến toàn bộ trải nghiệm thay vì chỉ duy trì một tập hợp link.
+
+
+
 

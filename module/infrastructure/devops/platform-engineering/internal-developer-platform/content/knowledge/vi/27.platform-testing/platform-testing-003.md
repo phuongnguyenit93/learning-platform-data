@@ -1,667 +1,1246 @@
 # Kiểm thử tích hợp adapter với môi trường nhà cung cấp có giới hạn
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, Internal Developer Platform (IDP) kết nối với source control, CI/CD, cloud provider, Kubernetes, container registry, secret manager, DNS và hệ thống quan sát thông qua các adapter. Adapter chuyển đổi capability nội bộ thành API, event và resource operation của nhà cung cấp. Một adapter có thể chạy đúng trong unit test nhưng vẫn thất bại khi gặp quota, quyền IAM, eventual consistency, giới hạn sandbox hoặc khác biệt giữa môi trường thử nghiệm và production.
+## Mục tiêu học tập
 
-Kiểm thử tích hợp adapter với môi trường nhà cung cấp có giới hạn cần tạo đủ bằng chứng về hành vi thực tế trong khi kiểm soát số lượng tài khoản, tài nguyên, request, quyền và chi phí. Sandbox của provider có thể không hỗ trợ mọi API, không có dữ liệu giống production, giới hạn số resource hoặc không gửi webhook ra ngoài. Một số nhà cung cấp không có sandbox riêng; khi đó cần kết hợp contract test, emulator, fake server, tài khoản test được cô lập và một số kiểm tra live có phạm vi hẹp.
+Sau bài học, bạn có thể:
 
-Mục tiêu là biết adapter xử lý đúng contract, authentication, mapping, retry, idempotency, trạng thái bất đồng bộ và cleanup trong các điều kiện được phép thử. Kết quả test phải nói rõ phần nào đã được kiểm tra với provider thật, phần nào chạy trên emulator hoặc mock, và giới hạn nào chưa được xác minh.
+1. Giải thích vai trò của **provider adapter** trong Internal Developer Platform và xác định ranh giới cần kiểm thử giữa domain logic với API của nhà cung cấp.
+2. Phân biệt unit test, fake, mock, emulator, contract test và integration test chạy trên sandbox/provider thật; chọn đúng mức kiểm thử theo rủi ro.
+3. Thiết kế **provider capability matrix** để mô tả giới hạn về API, region, quota, IAM, network, eventual consistency, rate limit và resource lifecycle.
+4. Xây dựng integration tests cho adapter quản lý compute, storage, database, identity, Kubernetes, network hoặc message services.
+5. Kiểm thử authentication, authorization, pagination, retry, idempotency, timeout, asynchronous operations và error mapping trong điều kiện nhà cung cấp giới hạn.
+6. Cô lập test data và resource bằng test-run ID, namespace, tenant, lease, TTL và cleanup; tránh ảnh hưởng tài nguyên của nhóm khác.
+7. Dùng fault injection, throttling, quota exhaustion và partial failure để kiểm tra resilience mà không tạo tải hoặc chi phí ngoài kiểm soát.
+8. Tích hợp provider tests vào CI/CD theo tầng fast, sandbox integration và scheduled verification; quản lý credential, budget, evidence và flakiness.
+9. Đo độ tin cậy adapter bằng contract pass rate, operation success, cleanup success, retry amplification, latency và developer task completion.
 
-## Vì sao môi trường provider thường bị giới hạn?
+## 1. Bối cảnh: adapter chạy tốt trong unit test nhưng thất bại với provider thật
 
-Môi trường thử nghiệm của nhà cung cấp thường được thiết kế để giảm rủi ro và chi phí, không phải để mô phỏng toàn bộ production. Các giới hạn thường gặp:
+Một IDP có adapter tạo database sandbox. Unit test mock SDK và xác nhận hàm create gọi đúng với tham số mong đợi. Tuy nhiên khi chạy trên môi trường nhà cung cấp, adapter thất bại:
 
-| Loại giới hạn | Ví dụ | Ảnh hưởng đến kiểm thử |
-| --- | --- | --- |
-| Account/tenant | Chỉ có một hoặc vài test account | Khó kiểm tra song song nhiều tenant |
-| Region/zone | Chỉ bật một region hoặc một zone | Không kiểm tra được mọi topology |
-| Product/API coverage | Một số API hoặc feature không có trong sandbox | Không thể kiểm thử end-to-end mọi capability |
-| Quota | Giới hạn số VM, database, repository hoặc webhook | Test phải lập lịch và dọn resource |
-| Rate limit | Hạn mức request theo phút hoặc ngày | Retry/load test có thể làm cạn quota |
-| Permission | Test role không có quyền quản trị hoặc một số action bị cấm | Cần phân biệt lỗi adapter với giới hạn policy |
-| Data | Dữ liệu giả lập, ít record hoặc không có edge case | Không đại diện đầy đủ cho dữ liệu production |
-| Async behavior | Webhook không phát hoặc trạng thái cập nhật chậm | Cần polling và test event giả lập |
-| Network | Callback URL, outbound connection hoặc private endpoint bị hạn chế | Không kiểm tra được toàn bộ đường đi |
-| Cost/lifecycle | Resource có phí hoặc tồn tại lâu | Cần TTL, budget và cleanup tự động |
-| Environment drift | Sandbox API version khác production | Contract test phải ghi nhận phiên bản |
+- Role của CI có quyền tạo database nhưng không có quyền gắn network policy.
+- Region được chọn không hỗ trợ database engine version mà profile yêu cầu.
+- API trả HTTP 202, nhưng adapter coi đó là trạng thái READY thay vì operation đang xử lý.
+- Provider trả rate limit theo từng account/region; retry đồng loạt làm tình trạng tệ hơn.
+- API list resources có pagination; adapter chỉ đọc trang đầu nên bỏ sót tài nguyên cần cleanup.
+- Provider có eventual consistency; resource vừa tạo chưa xuất hiện trong list hoặc describe API.
+- Sandbox chỉ có quota nhỏ; một test suite song song tạo quá nhiều VM và làm các test còn lại fail.
+- Credential hết hạn giữa quá trình provisioning; create thành công nhưng poll status hoặc cleanup thất bại.
+- Resource được tạo một phần: database tồn tại nhưng network binding lỗi.
+- Provider trả error code khác nhau cho cùng một tình huống giữa region hoặc API version.
+- SDK timeout trước khi nhận response, nhưng provider đã thực hiện thao tác; retry tạo resource thứ hai.
+- Delete API trả accepted nhưng resource vẫn tồn tại và tiếp tục tính phí.
+- CI chạy trên shared account, test cleanup nhầm resource của team khác.
+- Test pass trên emulator nhưng provider thật có semantics khác về IAM, TLS, encryption hoặc consistency.
 
-Không nên xem một test pass trong sandbox là bằng chứng rằng mọi hành vi production đều đúng. Sandbox có thể bỏ qua billing, scale, failover, policy hoặc network path thật. Ngược lại, một lỗi do sandbox thiếu capability cũng không tự động chứng minh adapter sai. Test report cần phân biệt rõ.
+Đây là khoảng cách giữa **logic adapter được kiểm tra bằng test doubles** và **hành vi của provider thật**. Adapter là nơi chuyển đổi domain intent thành API/provider-specific operations. Nó phải xử lý semantics, quyền, giới hạn và failure modes thực tế của hệ thống bên ngoài.
 
-## Xác định mục tiêu kiểm thử
+Trong mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, IDP cung cấp self-service API, template, service catalog, resource provisioning và golden path. Adapter có thể kết nối Kubernetes, cloud compute, managed database, object storage, DNS, secrets, identity hoặc observability. Nếu adapter hiểu sai provider behavior, developer sẽ gặp lỗi provisioning, workspace không sẵn sàng, resource mồ côi hoặc thời gian chờ khó giải thích.
 
-Trước khi chọn công cụ, hãy xác định các hành vi quan trọng của adapter:
+> **Nguyên tắc:** test double chứng minh logic của adapter theo giả định đã viết; integration test với provider sandbox kiểm chứng những giả định đó trong môi trường có thật và có giới hạn.
 
-- Nhận input theo contract nội bộ và validate đúng.
-- Ánh xạ capability nội bộ sang API/provider resource chính xác.
-- Dùng identity và permission scope được cấp.
-- Xử lý response, pagination, error code và version của provider.
-- Chịu được timeout, retry, rate limit và duplicate request.
-- Theo dõi operation bất đồng bộ đến trạng thái terminal.
-- Xác minh webhook/event và không tin payload chưa xác thực.
-- Ghi audit/telemetry đủ để truy vết nhưng không lộ secret.
-- Không tạo resource trùng khi request được gửi lại.
-- Cleanup đúng resource do test tạo và không ảnh hưởng resource khác.
-- Báo trạng thái rõ ràng khi provider hoặc sandbox không sẵn sàng.
+## 2. Provider adapter nằm ở đâu trong kiến trúc IDP?
 
-Mỗi test case nên gắn với một capability và một rủi ro. Ví dụ, adapter provision database cần test create, describe, wait-ready, timeout, duplicate, permission denied và cleanup. Không chỉ kiểm tra HTTP status 200; phải xác minh resource ID, ownership tag, trạng thái cuối và side effect.
+Adapter là ranh giới giữa domain model của nền tảng và giao thức/API cụ thể của provider.
 
-## Phân tầng kiểm thử
+~~~mermaid
+flowchart LR
+    Portal["Developer Portal / CLI"] --> API["Self-service API"]
+    API --> Domain["Platform domain service"]
+    Domain --> Port["Provider port / interface"]
+    Port --> Adapter["Provider adapter"]
+    Adapter --> SDK["Provider SDK / HTTP API"]
+    SDK --> Provider["Cloud / Kubernetes / SaaS provider"]
+    Adapter --> Translate["Normalize result and errors"]
+    Translate --> Domain
+    Domain --> State["Operation state / resource inventory"]
+    Provider --> Events["Provider events / callbacks"]
+    Events --> Adapter
+~~~
 
-Không phải mọi thay đổi đều cần gọi provider thật. Dùng nhiều tầng giúp test nhanh ở phần lớn vòng lặp và dành tài nguyên sandbox cho các hành vi cần xác minh thực tế.
+### 2.1. Ví dụ domain intent và provider operation
 
-| Tầng | Mục tiêu | Môi trường | Chi phí/tốc độ tương đối |
-| --- | --- | --- | --- |
-| Unit test | Mapping, validation, retry decision, state transition | Local, không gọi network | Rẻ và nhanh |
-| Contract/schema test | Request/response/event phù hợp contract đã định | Schema, fixture, provider spec | Rẻ và nhanh |
-| Adapter component test | HTTP client, auth injection, serialization, error mapping | Fake server hoặc stub có kiểm soát | Thấp |
-| Emulator test | Hành vi API/resource gần provider | Emulator/local container | Trung bình |
-| Provider sandbox integration | Xác minh API thật, permission, lifecycle và response | Sandbox hoặc test account | Cao hơn, quota giới hạn |
-| Cross-adapter workflow | Xác minh nhiều integration phối hợp | Dedicated integration environment | Cao |
-| Production verification | Kiểm tra hẹp sau release bằng hành động an toàn | Production có kiểm soát | Rất cao, chỉ theo policy |
+Domain yêu cầu: “Cấp một database sandbox cho component checkout-api, tại region được phê duyệt, có TTL 8 giờ, chỉ workload identity của workspace được kết nối.”
 
-Unit và contract test nên chiếm phần lớn số lượng test. Provider sandbox test tập trung vào những hành vi mà mock/emulator không thể xác minh: authentication thực, API mapping, permission, resource lifecycle và semantics của provider. Production verification chỉ dùng khi được phê duyệt, có blast radius nhỏ và không tạo side effect nguy hiểm.
+Adapter chuyển intent này thành các bước cụ thể:
+- Kiểm tra provider capability và region.
+- Chọn engine/version/instance class.
+- Tạo database instance hoặc schema.
+- Cấu hình subnet/security group/private endpoint.
+- Tạo credential hoặc workload identity binding.
+- Ghi resource ID và provider operation ID.
+- Poll tới khi endpoint sẵn sàng.
+- Cập nhật platform resource state.
+- Thu hồi resource theo TTL.
 
-### Unit test
+Domain không nên phụ thuộc trực tiếp vào tên error code, request object hoặc SDK class của một cloud provider. Adapter cô lập những khác biệt đó.
 
-Kiểm tra logic thuần không phụ thuộc network:
+### 2.2. Adapter contract
 
-- Chuyển resource profile thành provider request.
-- Tạo tên resource hợp lệ.
-- Map provider status sang trạng thái IDP.
-- Phân loại lỗi retryable và non-retryable.
-- Tính backoff và giới hạn retry.
-- Kiểm tra idempotency key.
-- Xác định resource có thuộc ownership của IDP hay không.
-- Tạo policy decision và error code.
+Một adapter interface có thể cung cấp:
+- create(resourceSpec, idempotencyKey)
+- get(operationOrResourceId)
+- list(selector, pageToken)
+- update(resourceId, patch)
+- delete(resourceId, idempotencyKey)
+- capabilities(region, resourceType)
+- health/checkConnectivity()
 
-Unit test nên dùng clock, random source và HTTP transport được inject để kết quả ổn định. Không để test phụ thuộc thời gian thực hoặc trạng thái ngoài tiến trình.
+Contract cần mô tả behavior và semantics, không chỉ chữ ký hàm:
+- Create trả operation ID hay resource ID?
+- Khi nào resource được xem là READY?
+- Delete accepted khác delete completed thế nào?
+- List có consistency/pagination guarantee nào?
+- Retry có an toàn không?
+- API nào có thể trả partial success?
+- Resource ID có unique toàn account hay chỉ trong region?
+- Adapter có thể khôi phục state sau process restart không?
 
-### Contract test
+### 2.3. Anti-corruption layer
 
-Contract test kiểm tra adapter tuân thủ interface nội bộ và schema của provider. Ví dụ:
+Provider-specific concepts nên được chuyển thành domain types:
+- Provider-specific state → platform lifecycle state.
+- Provider error → normalized error category.
+- Provider resource ID → resource reference có provider, account, region.
+- Provider quota → capacity/limit model.
+- Provider timestamp → UTC timestamp có nguồn.
+- Provider pagination token → cursor opaque trong adapter.
 
-- Field bắt buộc và kiểu dữ liệu.
-- Enum status và unknown value.
-- Header authentication và content type.
-- Pagination cursor và next-page link.
-- Error response khi 400, 401, 403, 404, 409, 429 và 5xx.
-- API version, deprecated field và optional field.
-- Webhook event type và signature metadata.
+Không ép domain dùng một abstraction quá chung đến mức mất capability cần thiết. Nếu provider có feature không thể biểu diễn bằng common interface, mô hình capability/extension rõ ràng thay vì âm thầm bỏ qua.
 
-Contract test không chứng minh provider đang vận hành đúng, nhưng phát hiện sớm adapter sử dụng sai contract hoặc thay đổi schema chưa được cập nhật.
+## 3. Chọn mức kiểm thử: fake, emulator hay provider thật?
 
-### Adapter component test
+Không phải mọi test đều cần gọi API nhà cung cấp. Chi phí, thời gian, credential và quota khiến integration tests phải được phân tầng.
 
-Component test chạy adapter thật nhưng thay provider bằng fake HTTP server hoặc stub có hành vi định trước. Có thể kiểm tra:
+| Mức | Môi trường | Xác minh tốt | Không chứng minh |
+|---|---|---|---|
+| **Unit test** | In-memory/mock | Mapping, branching, retry policy logic | SDK/network/provider semantics |
+| **Fake adapter** | Implementation đơn giản trong test | Domain behavior, state transitions | Provider API compatibility |
+| **SDK stub/mock server** | HTTP fixtures | Serialization, headers, status/error mapping | Provider behavior thật |
+| **Emulator/local stack** | Local service giả lập | Một số API/lifecycle flows | IAM, quota, region, consistency thật |
+| **Provider sandbox** | Account/project test thật | API semantics, permissions, quotas, lifecycle | Production scale/limits đầy đủ |
+| **Production canary** | Production scope có kiểm soát | Behavior trong production configuration | Dùng làm test suite thông thường |
 
-- Adapter gọi đúng method, path, header và body.
-- Secret được truyền qua đúng cơ chế và không xuất hiện trong log.
-- Timeout và connection reset được xử lý đúng.
-- Response body lỗi hoặc không hợp lệ không làm crash worker.
-- Retry không lặp mutation ngoài ý muốn.
-- Client đóng response body và quản lý connection đúng.
-
-Fake server nên có kịch bản rõ ràng, không chỉ trả một response 200 cho mọi request. Có thể mô phỏng 429 kèm Retry-After, 503, response chậm, JSON lỗi, cursor hết hạn hoặc duplicate callback.
-
-## Chọn mock, fake, emulator hay provider sandbox
-
-Các cách thay thế provider có mức độ tin cậy khác nhau:
-
-| Cách tiếp cận | Kiểm tra tốt điều gì? | Không chứng minh được điều gì? |
-| --- | --- | --- |
-| Mock | Nhánh logic và lời gọi dự kiến | HTTP behavior, provider semantics hoặc permission thật |
-| Fake server | Request/response, timeout, retry, serialization | Provider API thực sự chấp nhận request |
-| Recorded fixture | Mapping theo response đã ghi nhận | Hành vi mới, dynamic state hoặc semantics chưa có trong fixture |
-| Emulator | Một phần API/resource behavior cục bộ | Toàn bộ khác biệt, quota và production control plane |
-| Provider sandbox | API thật trong phạm vi sandbox | Các tính năng bị giới hạn hoặc production scale |
-| Dedicated test account | API, IAM, quota và resource lifecycle gần thực tế | Toàn bộ production data/traffic hoặc mọi region |
-| Production safe check | Một số đường đi thực tế với quyền hẹp | Hành vi destructive hoặc tình huống không được phép tạo ra |
-
-Mock phù hợp với logic nhỏ; fake server phù hợp với HTTP behavior; emulator phù hợp khi có độ tương đồng đã biết; sandbox/test account dùng cho xác minh thực tế. Không nên gọi mock test là integration test với provider thật.
-
-### Khi provider không có sandbox
-
-Một số provider chỉ cung cấp API production hoặc test mode cho một phần chức năng. Khi đó:
-
-1. Dùng contract test từ schema/spec và fixture đã được kiểm chứng.
-2. Dùng fake server để kiểm tra protocol, timeout, retry và error mapping.
-3. Dùng emulator nếu provider hoặc cộng đồng có emulator phù hợp, ghi rõ giới hạn.
-4. Tạo dedicated test account/project có quota thấp, dữ liệu giả và policy hẹp nếu provider cho phép.
-5. Giới hạn live test vào thao tác an toàn, resource nhỏ, chi phí thấp và cleanup tự động.
-6. Đánh dấu capability chưa được live-verified thay vì suy luận rằng test mock đã bao phủ.
-
-Không dùng tài khoản production chung của developer làm test account. Tài khoản test cần owner, ngân sách, quyền riêng, lịch cleanup và audit.
-
-## Lập inventory và capability matrix của sandbox
-
-Trước khi chạy test, ghi lại những gì môi trường provider thực sự hỗ trợ. Capability matrix giúp pipeline quyết định test nào có thể chạy và vì sao một test bị skip.
+### 3.1. Dùng unit/fake tests cho logic nhanh
 
 Ví dụ:
-
-| Capability | Sandbox hỗ trợ? | Cách xác minh | Test thay thế |
-| --- | --- | --- | --- |
-| Create repository | Có | API create trên test organization | Provider sandbox |
-| Configure branch protection | Có giới hạn | Kiểm tra policy được hỗ trợ | Contract + fake response |
-| Create managed database | Không | API trả unsupported trong sandbox | Emulator + contract; live test được duyệt |
-| Webhook callback | Có, nhưng callback public bị chặn | Poll delivery log | Fake callback receiver |
-| Delete resource | Chỉ resource do test tạo | Ownership tag và provider ID | Unit test cho guard |
-| Cross-region failover | Không | Feature không bật | Fault model/emulator |
-
-Capability matrix nên có provider name, API version, account/project, region, permission, quota, test data, ngày xác minh và owner. Khi sandbox thay đổi, cập nhật matrix qua một health check hoặc preflight job.
-
-Nếu một capability không được hỗ trợ, test phải được đánh dấu SKIPPED_UNSUPPORTED hoặc trạng thái tương đương kèm lý do. Không biến skip thành pass; cũng không coi skip là lỗi adapter nếu môi trường không có capability đó.
-
-## Chuẩn bị tài khoản và credential kiểm thử
-
-Tài khoản test phải tách biệt với production và có quyền tối thiểu:
-
-- Một account/project/organization dành cho integration test.
-- Identity riêng cho từng adapter hoặc test suite.
-- Role chỉ cho phép resource type và action cần kiểm tra.
-- Secret lưu trong secret manager hoặc CI protected variable.
-- Credential ngắn hạn nếu provider hỗ trợ federation hoặc STS.
-- Quota/budget và cảnh báo chi phí.
-- Audit log và owner chịu trách nhiệm.
-- Rotation và revocation khi test runner hoặc credential bị lộ.
-
-Không nhúng access key, refresh token, kubeconfig hoặc private key vào source, fixture, test report hay command line. Không chia sẻ credential giữa test suite không liên quan nếu có thể tạo identity riêng. Nếu test cần kiểm tra permission denied, dùng identity cố ý thiếu quyền trong sandbox, không thay đổi quyền production.
-
-### Preflight trước khi test
-
-Trước khi gọi provider:
-
-1. Kiểm tra provider endpoint và API version.
-2. Xác minh account/project/region đúng môi trường test.
-3. Kiểm tra identity và audience.
-4. Kiểm tra quyền cần thiết bằng read-only probe.
-5. Đọc quota hoặc số resource còn lại nếu API hỗ trợ.
-6. Xác minh test namespace/prefix/tag.
-7. Kiểm tra budget và concurrency limit.
-8. Xác nhận cleanup worker hoạt động.
-9. Kiểm tra webhook endpoint hoặc polling fallback.
-10. Ghi environment fingerprint vào test run.
-
-Nếu preflight thất bại do sandbox unavailable, quota cạn hoặc credential hết hạn, dừng trước khi tạo resource. Báo trạng thái môi trường riêng với test assertion failure.
-
-## Cô lập tài nguyên và dữ liệu kiểm thử
-
-Test tích hợp thường tạo resource thật. Nếu nhiều test cùng dùng một project hoặc organization, chúng có thể xung đột tên, ghi đè cấu hình hoặc xóa nhầm resource.
-
-Mỗi test run nên có:
-
-- Run ID duy nhất.
-- Resource name prefix có thể nhận diện.
-- Tag/label như managedBy, testRunId, owner và expiresAt.
-- Namespace hoặc project scope riêng khi khả thi.
-- Idempotency key riêng cho mỗi operation.
-- Giới hạn số resource và thời gian tồn tại.
-- Record ánh xạ test case đến provider resource ID.
-
-Ví dụ tag:
-
-~~~yaml
-metadata:
-  labels:
-    managedBy: idp-integration-tests
-    testRunId: run-20261201-0415
-    testCase: database-create-ready
-    owner: platform-test
-    expiresAt: "2026-12-01T06:15:00Z"
-~~~
-
-Không dựa riêng vào tên resource để quyết định cleanup. Trước khi xóa, kiểm tra provider ID nằm trong registry của test run, tag ownership khớp và resource không bị chuyển owner. Cleanup phải từ chối resource không chứng minh được quyền sở hữu.
-
-### Ephemeral resource và TTL
-
-Ưu tiên resource dùng tạm có thời hạn:
-
-- Tạo trước khi test.
-- Gắn TTL/expiry tag.
-- Lưu provider ID ngay khi tạo thành công.
-- Dọn khi test kết thúc dù pass hay fail.
-- Chạy sweeper định kỳ để tìm resource hết hạn còn sót.
-- Ghi kết quả cleanup và cảnh báo nếu thất bại.
-
-TTL tag chỉ là metadata nếu provider không tự xóa resource theo TTL. Cần cleanup controller thực sự đọc tag và xóa theo policy. Với database hoặc storage có dữ liệu, xác định retention và bảo toàn bằng chứng test trước khi cleanup.
-
-### Tránh xung đột khi chạy song song
-
-Có thể cô lập theo account, project, namespace, resource prefix hoặc lock theo capability. Nếu provider chỉ có một sandbox dùng chung và quota thấp, giới hạn concurrency hoặc serialize các test tạo resource đắt tiền. Không dùng một global lock cho toàn bộ suite nếu chỉ một vài resource type cần khóa.
-
-Test nên cleanup đúng resource do nó tạo. Không xóa toàn bộ resource có tên gần giống hoặc toàn bộ namespace chỉ vì test run thất bại.
-
-## Dữ liệu kiểm thử và fixture
-
-Fixture cần đủ để kiểm tra cả happy path và edge case:
-
-- Resource đã tồn tại.
-- Resource chưa sẵn sàng.
-- Resource ở trạng thái deleting hoặc failed.
-- Response có field optional bị thiếu.
-- Unknown enum/status.
-- Pagination có nhiều trang và cursor lặp.
-- Quota exceeded.
-- Permission denied.
-- Rate limit kèm Retry-After.
-- Timeout sau khi provider đã tạo resource.
-- Webhook duplicate, trễ hoặc sai thứ tự.
-- Provider trả request ID và error reference.
-
-Không dùng fixture chứa credential thật, dữ liệu khách hàng hoặc private key. Recorded response cần được sanitize và lưu kèm provider/API version, thời điểm ghi, capability và nguồn. Khi contract thay đổi, review fixture thay vì cập nhật hàng loạt để làm test pass.
-
-## Kiểm thử contract và mapping
-
-Adapter thường chuyển mô hình nội bộ sang mô hình provider. Lỗi mapping có thể tạo resource sai kích thước, region, network, permission hoặc lifecycle.
-
-Nên kiểm tra:
-
-- Field bắt buộc, default và optional.
-- Enum nội bộ được map sang provider enum.
-- Unit conversion và giới hạn numeric.
-- Resource naming và normalization.
-- Region/zone và availability constraint.
-- Tag/label ownership.
-- Network/security profile.
-- Pagination và sorting.
-- API version và deprecated field.
-- Response mapping ngược về model IDP.
-- Unknown field và unknown status.
-
-Ví dụ: IDP nhận profile standard-postgres với storage 100 GiB và region region-a. Adapter cần map đúng engine version, storage unit, subnet group và encryption setting của provider. Unit test kiểm tra mapping; contract test xác minh schema; sandbox test tạo resource nhỏ rồi đọc lại cấu hình để so sánh.
-
-### Kiểm tra round-trip
-
-Khi tạo resource, không chỉ xác minh response create. Gọi API describe/get sau đó để kiểm tra provider đã lưu cấu hình như mong muốn. Một số provider chấp nhận request nhưng chuẩn hóa giá trị, áp default hoặc áp policy khác. Round-trip giúp phát hiện khác biệt giữa request và actual state.
-
-Không yêu cầu mọi field phải giống byte-for-byte nếu provider có normalization hợp lệ. So sánh semantic fields đã định nghĩa trong contract.
-
-## Kiểm thử authentication và authorization
-
-Adapter cần kiểm tra:
-
-- Credential hợp lệ được chấp nhận.
-- Credential hết hạn được xử lý và refresh/exchange đúng.
-- Audience hoặc issuer sai bị từ chối.
-- Identity không có action cần thiết nhận lỗi 403 hoặc tương đương.
-- Resource ngoài scope không thể đọc, sửa hoặc xóa.
-- Token không bị gửi sang host khác do redirect.
-- Secret không xuất hiện trong log, exception hoặc test artifact.
-- Rotation credential không làm adapter dùng mã cũ vô thời hạn.
-
-Không coi HTTP 401 và 403 là cùng một lỗi. 401 thường liên quan authentication; 403 thường cho biết principal đã xác thực nhưng không được phép. Mapping cụ thể phụ thuộc provider contract.
-
-Test permission cần dùng identity có scope riêng. Không sửa role production để tạo tình huống deny. Với multi-tenant adapter, thêm test chéo tenant để bảo đảm service A không thể truy cập resource của service B chỉ bằng cách thay ID trong request.
-
-## Kiểm thử quota, rate limit và concurrency
-
-Sandbox có quota nhỏ nên test cần chủ động kiểm tra hạn mức:
-
-- Đọc quota trước khi tạo resource.
-- Không tạo số lượng resource lớn chỉ để test scale.
-- Kiểm tra 429 hoặc lỗi quota bằng fake server nếu không thể chủ động cạn quota thật.
-- Tôn trọng Retry-After.
-- Dùng exponential backoff có jitter.
-- Giới hạn số request song song.
-- Đảm bảo retry không tạo resource trùng.
-- Kiểm tra fairness giữa test suite và tránh một suite chiếm hết quota.
-- Ghi request volume và quota usage theo run.
-
-Không cố tình tạo load lớn lên sandbox dùng chung. Load test, stress test và chaos test cần môi trường được cấp riêng và giới hạn rõ. Với provider thật, ưu tiên kiểm thử logic rate-limit bằng fake response, sau đó dùng một số request sandbox có kiểm soát để xác minh header/error contract.
-
-## Kiểm thử timeout, retry và idempotency
-
-Một lỗi phổ biến xảy ra khi request tạo resource đã đến provider nhưng response bị mất. Adapter thấy timeout và retry; provider tạo resource thứ hai nếu không có idempotency hoặc cơ chế tra cứu.
-
-Test cần mô phỏng:
-
-1. Provider nhận request và tạo resource.
-2. Response bị timeout hoặc connection reset.
-3. Adapter retry cùng idempotency key hoặc tra cứu operation.
-4. Provider chỉ có một resource logic.
-5. Adapter trả cùng operation/resource reference.
-
-Với provider không hỗ trợ idempotency key, adapter có thể dùng client token nếu API có hỗ trợ, hoặc lưu operation mapping và query theo request tag trước khi retry. Không giả định mọi API create đều idempotent.
-
-Các nhóm lỗi nên được phân loại:
-
-| Lỗi | Hành vi thường phù hợp |
-| --- | --- |
-| Validation 400 | Không retry; trả lỗi input cụ thể |
-| Authentication 401 | Làm mới/exchange credential theo policy, sau đó thử lại có giới hạn |
-| Authorization 403 | Không retry liên tục; báo thiếu quyền |
-| Not found 404 | Xác minh resource/endpoint; không retry mù |
-| Conflict 409 | Query trạng thái hiện tại hoặc xử lý idempotency |
-| Rate limit 429 | Tôn trọng Retry-After và backoff |
-| Provider 5xx | Retry có giới hạn nếu operation an toàn |
-| Timeout/connection reset | Không biết mutation đã xảy ra hay chưa; tra cứu trước khi tạo lại |
-| Quota exceeded | Không retry cho đến khi quota được giải phóng hoặc điều chỉnh |
-
-## Kiểm thử operation bất đồng bộ
-
-Provisioning, build và deployment thường không hoàn tất trong một HTTP request. Adapter cần quản lý operation state:
-
-~~~mermaid
-stateDiagram-v2
-    [*] --> ACCEPTED
-    ACCEPTED --> RUNNING
-    RUNNING --> WAITING
-    WAITING --> RUNNING
-    RUNNING --> VERIFYING
-    VERIFYING --> SUCCEEDED
-    VERIFYING --> FAILED
-    RUNNING --> FAILED
-    ACCEPTED --> CANCELLED
-    RUNNING --> TIMED_OUT
-    FAILED --> [*]
-    SUCCEEDED --> [*]
-    CANCELLED --> [*]
-    TIMED_OUT --> [*]
-~~~
-
-Test cần xác minh:
-
-- Provider trả operation ID và adapter lưu mapping.
-- Polling không vượt rate limit.
-- Status chưa biết không làm parser crash.
-- Terminal state không bị ghi đè bởi response cũ.
-- Timeout không đồng nghĩa provider chưa tạo resource.
-- Cancel chỉ được báo thành công khi provider xác nhận hoặc trạng thái đã được kiểm tra.
-- Sau khi operation thành công, adapter đọc lại resource để xác minh.
-- Khi provider mất kết nối, trạng thái IDP thể hiện UNKNOWN hoặc WAITING phù hợp, không khẳng định thành công.
-
-Nếu provider hỗ trợ webhook, test receiver riêng với signature, duplicate và out-of-order event. Nếu sandbox không gửi callback, dùng fake webhook để kiểm tra consumer và polling thật để xác minh provider state.
-
-## Kiểm thử webhook và event callback
-
-Webhook là input không tin cậy cho đến khi xác thực. Test nên bao gồm:
-
-- Signature đúng và sai.
-- Timestamp quá cũ hoặc ngoài replay window.
-- Event ID đã nhận.
-- Payload thiếu field hoặc sai schema.
-- Body bị thay đổi sau khi ký.
-- Event đến trước/sau không đúng thứ tự.
-- Provider retry khi receiver trả 5xx.
-- Receiver lưu durable event rồi mới trả 2xx.
-- Consumer lỗi sau khi event đã được lưu.
-- Key rotation với giai đoạn chấp nhận key cũ và mới.
-
-Nếu sandbox không hỗ trợ callback public, có thể kiểm tra webhook receiver bằng signed fixture và fake producer. Báo cáo phải ghi rõ receiver logic đã được test nhưng đường callback từ provider thật chưa được xác minh.
-
-## Kiểm thử eventual consistency và trạng thái thực tế
-
-Provider có thể trả success trước khi resource xuất hiện trong list/get API. Một số field cập nhật chậm hơn field khác. Test cần chờ có điều kiện thay vì sleep cố định:
-
-- Poll describe/get theo deadline.
-- Dùng backoff có jitter.
-- Kiểm tra trạng thái terminal hoặc điều kiện semantic.
-- Phân biệt PENDING, PROVISIONING, AVAILABLE, DELETING và FAILED.
-- Xử lý list API có độ trễ so với describe API.
-- Xác minh resource cuối cùng bằng nguồn có thẩm quyền.
-- Không báo READY chỉ dựa vào response create.
-
-Một helper wait-until nên nhận deadline, predicate và retry policy. Khi hết thời gian, test report cần có operation ID, provider request ID, trạng thái cuối và thời gian đã chờ.
-
-## Kiểm thử cleanup và tính an toàn của test
-
-Cleanup cũng là một phần của adapter behavior. Test phải kiểm tra:
-
-- Chỉ xóa resource có provider ID nằm trong test registry.
-- Ownership tag/run ID khớp.
-- Không xóa resource dùng chung hoặc do người khác tạo.
-- Cleanup chạy cả khi assertion thất bại.
-- Cleanup có retry và báo lỗi riêng.
-- Resource không xóa được được đưa vào sweeper.
-- Test không coi cleanup failure là pass.
-- Không ghi secret hoặc dữ liệu nhạy cảm vào cleanup log.
-
-Có thể dùng teardown/finally để gọi cleanup, nhưng không chỉ dựa vào process exit. Runner có thể bị terminate hoặc network mất. Sweeper bên ngoài cần tìm resource hết TTL dựa trên tag đã xác minh và xóa theo allowlist. Nếu provider có soft-delete hoặc retention, test cần kiểm tra semantics đó.
-
-## Kiểm thử failure mode mà không gây hại sandbox
-
-Không nên cố tình làm hỏng provider hoặc cạn quota trong môi trường dùng chung. Dùng fake server, fault injection trong adapter transport hoặc emulator để mô phỏng:
-
-- DNS failure và connection refused.
-- TLS handshake error.
-- Timeout trước và sau khi gửi request.
-- Response body malformed hoặc truncated.
-- 429, 500, 502, 503 và Retry-After.
-- Credential expired giữa workflow.
-- Webhook duplicate hoặc out-of-order.
-- Provider API chậm hoặc list API stale.
-- Broker/queue unavailable.
-- Cleanup API lỗi.
-
-Với sandbox thật, chỉ thử failure có phạm vi và tác động được chấp nhận, chẳng hạn dùng identity test không có quyền để kiểm tra 403. Không chủ động xóa resource chung, revoke credential của team khác hoặc tạo request flood.
-
-## Kiểm thử bảo mật và dữ liệu
-
-Integration test phải kiểm tra cả dữ liệu được gửi và dữ liệu được ghi lại:
-
-- Không có secret trong source, fixture, console, trace hoặc report.
-- Credential có audience và scope đúng.
-- Adapter không theo redirect đến host không được phép khi gửi Authorization header.
-- TLS certificate được xác minh.
-- Webhook signature và replay protection hoạt động.
-- Resource scope không vượt tenant/project.
-- Error message không tiết lộ token, endpoint nội bộ hoặc response body nhạy cảm.
-- Test data không chứa dữ liệu khách hàng thật.
-- Artifact và log có retention phù hợp.
-- Test runner chỉ có quyền cần thiết và không chia sẻ credential quá rộng.
-
-Nếu scanner phát hiện secret trong test output, dừng pipeline, revoke/rotate credential nếu có khả năng đã bị lộ và xử lý artifact theo incident procedure. Không chỉ xóa dòng log rồi tiếp tục.
-
-## CI pipeline cho adapter integration
-
-Pipeline nên chia tầng để test nhanh chạy ở mọi pull request và test provider thật chạy theo lịch hoặc khi có thay đổi liên quan.
-
-~~~mermaid
-flowchart TD
-    A[Pull request] --> B[Lint and unit tests]
-    B --> C[Schema and contract tests]
-    C --> D[Adapter component tests with fake server]
-    D --> E[Security and secret scan]
-    E --> F{Provider sandbox required?}
-    F -->|No| G[Publish test report]
-    F -->|Yes| H[Sandbox preflight and quota check]
-    H --> I[Provision isolated test resources]
-    I --> J[Run provider integration tests]
-    J --> K[Verify actual state]
-    K --> L[Cleanup and verify cleanup]
-    L --> G
-    J -->|Failure| M[Capture sanitized diagnostics]
-    M --> L
-~~~
-
-Một cấu hình test plan minh họa:
+- Domain spec chuyển thành provider request.
+- Error code chuyển thành normalized error.
+- Retry chỉ áp dụng cho transient errors.
+- State machine không nhảy từ FAILED về READY.
+- TTL policy tính expiry đúng.
+- Idempotency key được giữ xuyên retries.
+
+Những test này chạy mỗi commit và không tiêu tốn provider quota.
+
+### 3.2. Dùng emulator có chọn lọc
+
+Emulator hữu ích cho:
+- API request/response shape.
+- Basic resource lifecycle.
+- Local development.
+- Test harness chạy nhanh.
+- Fault scenarios khó tái tạo trên provider thật.
+
+Nhưng emulator thường không phản ánh đầy đủ:
+- IAM evaluation.
+- Account/organization policy.
+- Region availability.
+- Quota enforcement.
+- Provider-specific eventual consistency.
+- Billing/minimum charges.
+- Network path và private endpoint.
+- SDK behavior khi token refresh hoặc endpoint redirect.
+
+Ghi rõ emulator coverage và provider-specific behaviors chưa được kiểm chứng.
+
+### 3.3. Provider sandbox để kiểm chứng những giả định rủi ro
+
+Chạy test thật cho:
+- Credential scope và token refresh.
+- API version/SDK compatibility.
+- Resource create/get/list/delete.
+- IAM và network permissions.
+- Quota/rate limit behavior ở mức an toàn.
+- Eventual consistency và polling.
+- Encryption/TLS/secret binding.
+- Cleanup và xác minh resource đã bị thu hồi.
+- Provider operation timeout/partial failure.
+- Capability differences giữa region hoặc account class.
+
+Không cần chạy toàn bộ matrix trên provider thật mỗi pull request. Chọn critical scenarios cho PR, matrix rộng hơn theo lịch và release candidate.
+
+## 4. Provider capability matrix và environment contract
+
+Môi trường sandbox thường bị giới hạn khác production. Trước khi viết test, cần biết chính xác giới hạn nào đang có và giới hạn nào không được test bằng cách tạo tải.
+
+### 4.1. Capability matrix
+
+| Dimension | Câu hỏi cần trả lời | Test evidence |
+|---|---|---|
+| Account/project | Test dùng account/project nào? | Account ID alias và owner |
+| Region/zone | Resource class có hỗ trợ ở đâu? | Capability query |
+| API version | Provider SDK/API version nào? | Version pin và smoke |
+| IAM | Role được phép create/list/delete gì? | Positive/negative permission tests |
+| Quota | Compute/storage/DB limits là bao nhiêu? | Quota snapshot hoặc approved test budget |
+| Rate limit | Request rate/burst được giới hạn thế nào? | Throttling response và Retry-After |
+| Network | Public/private endpoint, DNS, egress? | Connectivity/TLS checks |
+| Consistency | Create/list/delete có eventual consistency? | Polling observations |
+| Resource TTL | Sandbox có tự expire không? | Lease/TTL evidence |
+| Billing | Resource nào tính phí và tối thiểu bao lâu? | Cost tags/budget |
+| Availability | Maintenance window và service health? | Provider status |
+| Cleanup | API nào xóa resource và dependent resources? | Inventory reconciliation |
+| Data policy | Test data được phép ở region nào? | Classification and policy checks |
+
+### 4.2. Mô tả môi trường như một contract
+
+Ví dụ manifest giả định:
 
 ~~~yaml
 apiVersion: platform.example/v1
-kind: AdapterTestPlan
+kind: ProviderTestEnvironment
 metadata:
-  name: cloud-database-adapter
+  name: cloud-sandbox-dev
 spec:
-  provider:
-    name: cloud-test
-    environment: sandbox
-    apiVersion: v3
+  provider: example-cloud
+  accountRef: secret://test-accounts/idp-sandbox
+  regions:
+    - dev-region-a
+  allowedResourceTypes:
+    - small-vm
+    - sandbox-database
+    - private-bucket
   limits:
-    maxConcurrentRuns: 2
-    maxResourcesPerRun: 3
-    maxRequestsPerMinute: 30
-    maxRunDuration: 20m
-  isolation:
-    resourcePrefix: idp-it
-    requiredTags:
-      managedBy: idp-integration-tests
-      testRunId: from-run-context
-    ttl: 2h
-  suites:
-    - unit
-    - contract
-    - component
-    - provider-smoke
+    maxConcurrentRuns: 3
+    maxVmPerRun: 1
+    maxDatabasePerRun: 1
+    maxLifetimeMinutes: 90
+  network:
+    publicIngress: false
+    privateEgressProfile: integration-test
   cleanup:
-    alwaysRun: true
-    verifyDeleted: true
-  reporting:
-    includeProviderRequestId: true
-    redactSecrets: true
+    ttlMinutes: 90
+    requireOwnerTag: true
+    verifyDelete: true
+  cost:
+    budgetRef: idp-provider-test-monthly
+    alertAtPercent: 70
 ~~~
 
-Đây là cấu hình minh họa. Pipeline cần tách PASSED, FAILED, SKIPPED_UNSUPPORTED, BLOCKED_ENVIRONMENT và CLEANUP_FAILED. Không gộp tất cả thành một trạng thái xanh hoặc đỏ duy nhất vì chúng đòi hỏi hành động khác nhau.
+Đây là schema minh họa do tổ chức tự thiết kế. Account reference phải được resolve qua secret broker/identity system, không ghi credential trực tiếp. Giới hạn phải phản ánh quota thật và được owner sandbox phê duyệt.
 
-### Khi nào chạy provider test?
+### 4.3. Phân biệt quota, capacity và test budget
 
-- Mỗi pull request: unit, contract, fake server, security scan.
-- Khi thay adapter mapping hoặc API client: provider smoke test có phạm vi nhỏ.
-- Theo lịch: integration suite đầy đủ trong sandbox.
-- Trước release lớn: cross-adapter workflow trong dedicated environment.
-- Sau khi provider thay API/version hoặc sandbox capability: compatibility verification.
+- **Quota:** giới hạn account/project được phép dùng.
+- **Capacity:** provider còn khả năng cấp resource ở region/zone hay không.
+- **Rate limit:** tốc độ request API.
+- **Test budget:** mức chi phí được phép tiêu cho suite.
+- **Concurrency limit:** số test run được phép chạy đồng thời.
 
-Nếu quota thấp, có thể chạy smoke suite tuần tự và dùng fixture cho các nhánh lỗi hiếm. Pipeline cần lưu environment fingerprint để biết test pass với provider API version và permission set nào.
+Một request có thể còn quota nhưng region hết capacity; hoặc còn capacity nhưng vượt rate limit. Error mapping phải phân biệt các tình huống này.
 
-## Ví dụ end-to-end: cloud database adapter
+## 5. Thiết kế test harness cho provider sandbox
 
-Giả sử IDP có capability tạo database theo profile. Sandbox chỉ cho phép tối đa ba database test, một region và không hỗ trợ failover. Test plan cần xác minh những gì có thể thực hiện thật và chuyển các trường hợp còn lại sang fake server hoặc contract test.
+### 5.1. Test run có identity riêng
 
-1. Preflight kiểm tra account sandbox, region, quota, identity và cleanup worker.
-2. Test tạo run ID và resource name duy nhất.
-3. Adapter nhận yêu cầu tạo database với profile nhỏ, encryption bật và subnet test.
-4. Provider trả operation ID; adapter lưu mapping và bắt đầu poll với backoff.
-5. Test chờ database đạt AVAILABLE bằng describe API.
-6. Adapter đọc lại cấu hình để xác minh engine, storage, encryption và tag.
-7. Test gửi lại cùng idempotency key và xác minh không tạo database thứ hai.
-8. Test kiểm tra identity read-only không thể xóa database.
-9. Cleanup xóa database theo provider ID và ownership tag.
-10. Test xác minh resource không còn tồn tại; nếu cleanup thất bại, báo riêng và sweeper tiếp tục xử lý.
-11. Test report ghi provider/API version, request ID, quota usage, duration và phần capability bị skip.
+Mỗi run cần:
+- testRunId duy nhất.
+- owner/team và CI workflow identity.
+- provider account/project scope.
+- region.
+- template/adapter build revision.
+- resource tag/label chuẩn.
+- TTL/lease expiry.
+- cost center/budget tag.
+- correlation ID.
+- cleanup manifest.
+
+Không dùng tag đơn giản như `test=true` làm điều kiện xóa duy nhất. Một test run cần namespace hoặc owner marker đủ duy nhất để chỉ xóa tài nguyên của chính nó.
+
+### 5.2. Harness lifecycle
 
 ~~~mermaid
-sequenceDiagram
-    participant T as Test Runner
-    participant A as IDP Adapter
-    participant P as Provider Sandbox
-    participant R as Test Resource Registry
-    T->>T: Preflight account, quota and identity
-    T->>A: Create database with run ID
-    A->>P: Create request + idempotency key
-    P-->>A: Operation ID
-    A-->>T: Accepted
-    A->>P: Poll describe with backoff
-    P-->>A: AVAILABLE + resource ID
-    A->>R: Record owned resource
-    A-->>T: Sanitized result
-    T->>A: Retry same idempotency key
-    A->>P: Resolve existing operation
-    P-->>A: Same resource
-    T->>A: Cleanup owned resource
-    A->>P: Delete resource
-    P-->>A: Deleted
-    T->>P: Verify resource absent
+flowchart TD
+    Start["Start test run"] --> Check["Validate sandbox, budget, quota and identity"]
+    Check --> Lease["Acquire test lease / concurrency slot"]
+    Lease --> Create["Create tagged resources"]
+    Create --> Wait["Poll provider operation to ready"]
+    Wait --> Verify["Run integration assertions"]
+    Verify --> Fault["Run approved failure scenarios"]
+    Fault --> Delete["Delete owned resources"]
+    Delete --> Reconcile["List and verify cleanup"]
+    Reconcile --> Report["Publish evidence and release lease"]
+    Report --> End["End"]
 ~~~
 
-Sandbox test xác minh API thật trong region và profile được hỗ trợ. Nó không chứng minh failover hoạt động vì capability đó không có trong sandbox. Failover cần test riêng ở môi trường được cấp hoặc được đánh dấu chưa live-verified.
+Nếu test process bị kill hoặc runner mất kết nối, TTL janitor phải có thể tìm và dọn tài nguyên quá hạn. Cleanup trong finally/teardown là cần thiết nhưng không đủ; cần cơ chế reconcile độc lập.
 
-## Báo cáo kết quả và phân biệt trạng thái
+### 5.3. Test lease
 
-Test report nên cho biết bằng chứng nào đã thu được:
+Lease bảo vệ sandbox khỏi nhiều suite tranh nhau quota:
+1. Request lease với testRunId và resource profile.
+2. Sandbox controller kiểm tra concurrency/quota/budget.
+3. Cấp lease có expiry.
+4. Test tạo tài nguyên trong lease scope.
+5. Gia hạn lease nếu test còn hoạt động và policy cho phép.
+6. Release lease khi cleanup hoàn tất.
+7. Janitor thu hồi lease quá hạn và cảnh báo nếu còn resource.
 
-| Trạng thái | Ý nghĩa | Hành động |
-| --- | --- | --- |
-| PASSED | Assertion đã chạy và đạt | Có thể dùng làm bằng chứng cho phạm vi test |
-| FAILED | Assertion chạy và không đạt | Điều tra adapter hoặc provider |
-| SKIPPED_UNSUPPORTED | Sandbox không có capability | Ghi giới hạn và dùng tầng test khác |
-| BLOCKED_ENVIRONMENT | Credential, quota, endpoint hoặc sandbox không sẵn sàng | Sửa môi trường rồi chạy lại |
-| NOT_RUN | Test không được lên lịch hoặc không thuộc suite | Không suy ra kết quả |
-| CLEANUP_FAILED | Resource test chưa được dọn thành công | Cảnh báo owner và sweeper |
-| FLAKY | Kết quả không ổn định qua các lần chạy | Tìm race, timing hoặc dependency |
+Lease phải có owner và giới hạn thời gian. Không cho test giữ quota vô thời hạn vì runner bị treo.
 
-Không tính SKIPPED_UNSUPPORTED hoặc BLOCKED_ENVIRONMENT là pass. Dashboard cần hiển thị coverage theo capability và tầng test. Một adapter có 100% unit test pass nhưng không có provider integration test vẫn còn rủi ro chưa được xác minh ở provider boundary.
+### 5.4. Test setup và teardown idempotent
 
-## Chỉ số chất lượng kiểm thử
+Setup chạy lại không nên tạo resource trùng nếu lần trước đã thành công một phần. Teardown chạy nhiều lần phải an toàn: resource đã xóa thì coi là hoàn tất theo contract; resource không thuộc run thì từ chối; resource còn dependent resource thì xử lý theo dependency graph.
 
-Đội platform có thể theo dõi:
+## 6. Credential, authentication và authorization
 
-| Chỉ số | Ý nghĩa |
-| --- | --- |
-| Provider contract coverage | Tỷ lệ API/operation quan trọng có contract test |
-| Live integration coverage | Tỷ lệ capability đã được kiểm tra với provider thật |
-| Sandbox availability | Tỷ lệ lần preflight sandbox thành công |
-| Test pass rate by layer | Tỷ lệ pass theo unit, contract, component và provider |
-| Unsupported capability count | Số capability không thể thử trong sandbox |
-| Environment-blocked rate | Tỷ lệ test bị chặn bởi credential, quota hoặc endpoint |
-| Flaky test rate | Tỷ lệ test không ổn định |
-| Duplicate resource rate | Số resource trùng do retry/test concurrency |
-| Cleanup success rate | Tỷ lệ resource test được dọn đúng |
-| Orphan resource count | Số resource test còn tồn tại quá TTL |
-| Provider request volume | Request test theo provider và suite |
-| Quota consumption | Tỷ lệ quota test sử dụng |
-| Mean test duration | Thời gian chạy theo tầng và capability |
-| Secret leakage findings | Số lần phát hiện secret trong test output/artifact |
+### 6.1. Không dùng long-lived admin key
 
-Không tối ưu chỉ theo pass rate. Pass rate cao có thể do suite không chạy provider thật hoặc bỏ qua các test khó. Kết hợp coverage, unsupported count, cleanup và environment-blocked rate để đánh giá độ tin cậy của bằng chứng.
+Provider integration tests nên dùng:
+- Workload identity/OIDC federation khi hỗ trợ.
+- Short-lived role/session credentials.
+- Scope giới hạn vào sandbox project/account.
+- Permission tối thiểu cho loại resource test.
+- Credential rotation/refresh được kiểm thử.
+- Secret broker thay vì file secret trong repo.
+- Audit trail theo CI identity và testRunId.
 
-## Các lỗi thiết kế thường gặp
+Không đưa access token, private key hoặc connection string vào test report, environment dump hay command log.
 
-- **Chỉ dùng mock nhưng gọi là provider integration test:** không xác minh API, IAM hoặc resource lifecycle thật.
-- **Tin sandbox giống production hoàn toàn:** bỏ qua feature, quota, network và consistency khác biệt.
-- **Dùng chung tài khoản developer:** credential và resource test khó kiểm soát.
-- **Không preflight quota:** test tạo resource thất bại giữa chừng hoặc làm cạn hạn mức suite khác.
-- **Chạy quá nhiều test song song:** gây rate limit và tranh chấp resource.
-- **Dùng tên resource cố định:** các run ghi đè hoặc xóa nhầm nhau.
-- **Cleanup theo prefix đơn thuần:** có thể xóa resource không thuộc test run.
-- **Không cleanup khi test fail:** để lại resource tính phí.
-- **Retry mutation không idempotent:** tạo resource trùng.
-- **Sleep cố định cho async operation:** test chậm và dễ flaky.
-- **Chỉ kiểm tra response create:** không xác minh actual state.
-- **Bỏ qua webhook duplicate/out-of-order:** trạng thái operation bị sai.
-- **Không test permission boundary:** adapter có thể truy cập chéo tenant.
-- **Ghi credential vào test output:** tạo rò rỉ qua CI artifact.
-- **Đánh dấu unsupported là pass:** che khuất khoảng trống kiểm thử.
-- **Không có owner cho orphan resource:** quota và chi phí tích lũy.
+### 6.2. Authentication tests
 
-## Lộ trình triển khai
+Kiểm tra:
+- Credential hợp lệ được chấp nhận.
+- Credential hết hạn được refresh hoặc trả lỗi rõ.
+- Credential sai signature/audience bị từ chối.
+- Clock skew được xử lý theo policy.
+- Token refresh không làm mất request context.
+- Retry sau auth refresh không tạo duplicate operation.
 
-1. **Inventory adapter và provider:** liệt kê capability, API version, account, region, permission và owner.
-2. **Xây capability matrix:** đánh dấu sandbox hỗ trợ, giới hạn và test thay thế.
-3. **Chuẩn hóa test layers:** unit, contract, component, emulator, sandbox và live smoke.
-4. **Tạo dedicated test identity:** quyền tối thiểu, credential ngắn hạn và audit.
-5. **Thiết lập resource isolation:** run ID, tag, registry, TTL và sweeper.
-6. **Xây fake server/fixture:** mô phỏng timeout, 429, 5xx, duplicate, malformed response và async state.
-7. **Tạo provider smoke suite:** tập trung vào API mapping, auth, create/read/delete và round-trip.
-8. **Kiểm soát quota/concurrency:** budget, rate limit, schedule và lock theo resource type.
-9. **Bổ sung cleanup verification:** luôn chạy cleanup và theo dõi orphan.
-10. **Tích hợp CI:** test nhanh trên pull request, provider test theo lịch hoặc thay đổi adapter.
-11. **Báo cáo coverage và giới hạn:** phân biệt pass, fail, skip và environment blocked.
-12. **Review định kỳ:** cập nhật API version, sandbox capability, permission và fixture.
+### 6.3. Authorization tests
 
-Nên bắt đầu với một adapter có resource lifecycle rõ và chi phí thấp, ví dụ tạo repository hoặc namespace test. Sau khi có cơ chế identity, tagging, quota và cleanup đáng tin cậy, mở rộng sang cloud database, registry và certificate integration.
+| Principal | Hành động | Kết quả |
+|---|---|---|
+| Test role | Create resource được phép trong sandbox | Allow |
+| Test role | Create resource production | Deny |
+| Test role | List resource ngoài account scope | Deny |
+| Cleanup identity | Delete resource có tag/owner đúng run | Allow |
+| Cleanup identity | Delete resource của run khác | Deny |
+| Read-only identity | Describe resource | Allow |
+| Read-only identity | Modify/delete resource | Deny |
+| Expired identity | Tạo resource mới | Deny |
 
-## Checklist trước khi chạy provider integration test
+### 6.4. Kiểm tra least privilege bằng negative tests
 
-1. Test case có mục tiêu, capability và assertion rõ ràng không?
-2. Đã xác định tầng test cần chạy và giới hạn của từng tầng chưa?
-3. Provider sandbox/test account có đúng project, region và API version không?
-4. Capability cần thử có được sandbox hỗ trợ không?
-5. Identity test có quyền tối thiểu và credential được bảo vệ không?
-6. Quota, budget, rate limit và concurrency đã được kiểm tra chưa?
-7. Mỗi run có ID, resource prefix, tag ownership và TTL riêng không?
-8. Resource registry lưu provider ID ngay sau khi tạo không?
-9. Cleanup có chạy khi pass, fail, timeout và runner bị gián đoạn không?
-10. Có sweeper cho orphan resource và quy trình xử lý cleanup failure không?
-11. Fixture đã được sanitize và gắn API version/source chưa?
-12. Test mapping có round-trip read để xác minh actual state không?
-13. Timeout/retry có idempotency và tra cứu trước mutation lặp không?
-14. Có test 401/403, 409, 429, 5xx và quota exceeded không?
-15. Async operation có deadline, polling backoff và terminal-state handling không?
-16. Webhook có signature, replay protection, deduplication và out-of-order test không?
-17. Test có kiểm tra tenant isolation, permission boundary và secret leakage không?
-18. Report phân biệt PASSED, FAILED, SKIPPED_UNSUPPORTED, BLOCKED_ENVIRONMENT và CLEANUP_FAILED không?
-19. Có ghi provider request ID, environment fingerprint, quota usage và test version không?
-20. Có owner xử lý orphan, quota exhaustion và sandbox outage không?
+Chỉ test các thao tác được phép là chưa đủ. Cần xác minh adapter không cần quyền rộng hơn:
+- Không cần account administrator để tạo sandbox resource.
+- Không thể xóa resource không thuộc test run.
+- Không thể đọc secret ngoài scope.
+- Không thể mở public ingress khi policy cấm.
+- Không thể thay đổi organization-level policy.
+
+Negative authorization tests nên dùng resource test có kiểm soát và không gây side effect ngoài sandbox.
+
+## 7. Network, region và endpoint constraints
+
+Provider sandbox có thể nằm trong VPC/VNet hoặc cluster network riêng. Adapter cần xử lý:
+- DNS resolution và private endpoint.
+- TLS certificate chain và hostname verification.
+- Proxy/egress gateway.
+- IPv4/IPv6 nếu provider hỗ trợ.
+- Region/zone restrictions.
+- Service endpoint differences.
+- Network policy và security group.
+- Timeout khác nhau giữa control plane và data plane.
+
+### 7.1. Phân biệt control plane và data plane
+
+API control plane có thể trả “database READY”, nhưng client chưa kết nối được data endpoint do DNS, routing, security group hoặc credential binding chưa hoàn tất.
+
+Test nên có các bước riêng:
+1. Provider operation completed.
+2. Resource describe cho thấy expected state.
+3. Endpoint/hostname được trả về.
+4. DNS/TLS connectivity thành công từ đúng network.
+5. Authentication vào resource thành công.
+6. Smoke query/action được phép chạy.
+
+Không đánh dấu adapter success chỉ vì create API trả 2xx.
+
+### 7.2. Region capability
+
+Không hardcode region list trong nhiều nơi. Adapter nên lấy capability từ config/versioned policy hoặc provider discovery API, rồi validate request. Test matrix cần cover:
+- Region supported.
+- Region không hỗ trợ resource type.
+- Region bị cấm bởi data policy.
+- Region hết capacity.
+- Endpoint/credential khác theo region.
+
+Nếu sandbox chỉ có một region, ghi rõ test không bao phủ behavior của region khác.
+
+## 8. Quota, rate limit và concurrency
+
+### 8.1. Quota-aware tests
+
+Quota tests không nên tiêu thụ toàn bộ quota thật của sandbox. Có thể:
+- Dùng quota simulator/fake cho boundary logic.
+- Dùng provider sandbox quota nhỏ được cấp riêng.
+- Tạo request ngay dưới giới hạn.
+- Xác minh request vượt giới hạn bị từ chối.
+- Kiểm tra quota reservation được giải phóng khi provisioning fail.
+- Đối chiếu quota usage sau cleanup.
+
+Không cố tình exhaust account-wide quota dùng chung hoặc production quota.
+
+### 8.2. Rate limiting
+
+Adapter nên xử lý:
+- HTTP 429 hoặc provider-specific throttling code.
+- Retry-After header hoặc retry hint.
+- Exponential backoff với jitter.
+- Maximum attempts và total deadline.
+- Concurrency cap.
+- Retry budget để tránh khuếch đại tải.
+- Circuit breaker khi provider liên tục lỗi.
+
+Test có thể dùng mock server để tạo chuỗi 429/503 và chỉ dùng sandbox thật cho một throttling smoke được phê duyệt.
+
+### 8.3. Retry amplification
+
+Nếu mỗi request retry 5 lần và nhiều worker cùng retry, provider có thể nhận tải gấp nhiều lần. Đo:
+- Số API calls trên một logical operation.
+- Retry count và delay.
+- Tỷ lệ thành công sau retry.
+- Operation duplicate count.
+- Time spent throttled.
+- Provider quota/rate limit signals.
+
+Retry chỉ áp dụng lỗi transient và thao tác idempotent hoặc có idempotency key. Không retry validation error, permission denied hoặc unsupported region.
+
+### 8.4. Concurrent operations
+
+Kiểm tra:
+- Nhiều create dưới concurrency cap.
+- Request vượt concurrency cap nhận queue/429 theo contract.
+- Hai request cùng idempotency key.
+- Create và delete đồng thời.
+- Quota reservation race.
+- Một test run không thể cleanup tài nguyên run khác.
+
+## 9. Asynchronous operations và eventual consistency
+
+Nhiều provider API xử lý create/delete bất đồng bộ.
+
+### 9.1. State mapping
+
+Provider có thể trả trạng thái:
+- ACCEPTED / PENDING
+- CREATING / PROVISIONING
+- ACTIVE / AVAILABLE
+- UPDATING
+- DELETING
+- FAILED
+- UNKNOWN
+
+Adapter ánh xạ sang platform states như REQUESTED, PROVISIONING, READY, DELETING, FAILED, UNKNOWN. Mapping phải có policy cho state mới chưa biết; không mặc định UNKNOWN là READY.
+
+### 9.2. Polling contract
+
+Test polling:
+- Tần suất ban đầu và backoff.
+- Deadline tổng.
+- Retry transient describe errors.
+- Terminal state detection.
+- Operation ID persistence.
+- Resume polling sau adapter restart.
+- Cancellation semantics.
+- Correlation ID trong logs.
+- Timeout mapping nếu provider không hoàn tất.
+
+### 9.3. Eventual consistency
+
+Sau create, resource có thể chưa xuất hiện ngay trong list API. Sau delete, resource có thể còn hiển thị trong vài phút. Test nên:
+- Dùng bounded polling thay sleep cố định dài.
+- Xác định consistency deadline từ provider documentation/contract.
+- Phân biệt NOT_FOUND tạm thời với permanent.
+- Không tạo resource thứ hai chỉ vì list chưa thấy resource đầu tiên.
+- Reconcile bằng operation/resource ID thay vì dựa duy nhất vào list.
+
+### 9.4. Unknown states
+
+Nếu provider thêm state mới:
+- Adapter log/metric state chưa biết.
+- Không thực hiện side effect nguy hiểm.
+- Giữ operation ở trạng thái non-terminal/UNKNOWN theo policy.
+- Có alert/diagnostic.
+- Contract test fixture cho unknown value.
+- Nâng adapter sau khi xác minh semantics.
+
+## 10. Error mapping và partial failure
+
+### 10.1. Chuẩn hóa error categories
+
+| Provider failure | Domain category | Adapter behavior |
+|---|---|---|
+| Invalid parameter | Validation | Không retry, chỉ rõ field/rule |
+| Permission denied | Authorization | Không retry, báo scope/owner |
+| Quota exceeded | Quota | Không retry ngay; giải phóng/reschedule |
+| Rate limited | Throttled | Backoff/jitter trong deadline |
+| Capacity unavailable | Capacity | Queue hoặc chọn option được phép |
+| Resource not found | NotFound | Xét consistency và lifecycle |
+| Conflict/already exists | Conflict | Get/reconcile hoặc idempotent handling |
+| Timeout/network reset | Transient | Retry có điều kiện, giữ idempotency |
+| Provider unavailable | DependencyUnavailable | Circuit breaker/backoff |
+| Unsupported region/feature | Capability | Không retry; đề xuất option hợp lệ |
+| Partial operation | PartialFailure | Reconcile và compensating action |
+
+Không chuyển mọi provider error thành HTTP 500. Domain error giúp portal/CLI hiển thị remediation và giúp platform metrics phân loại nguyên nhân.
+
+### 10.2. Partial success
+
+Một workflow có thể tạo database thành công nhưng fail network binding. Adapter/orchestrator cần:
+- Ghi lại resource ID đã tạo.
+- Phân biệt step completed/failed.
+- Retry step idempotent nếu có thể.
+- Thực hiện compensation khi policy yêu cầu.
+- Giữ lại tài nguyên nếu xóa sẽ gây mất dữ liệu.
+- Ghi operation state và cleanup obligation.
+- Không báo READY khi dependency chưa hoàn tất.
+
+### 10.3. Mapping provider error không làm mất thông tin cần chẩn đoán
+
+Giữ provider request ID, error category, sanitized provider code, region, operation ID và correlation ID. Không lưu raw credential, request body nhạy cảm hoặc stack trace có secret.
+
+## 11. Kiểm thử adapter theo resource lifecycle
+
+Mỗi resource type có lifecycle và dependency riêng. Test phải bao phủ vòng đời, không chỉ create.
+
+| Operation | Assertions chính |
+|---|---|
+| Discover capabilities | Region/type/version được báo đúng |
+| Create | Resource/operation ID, tags, policy và state |
+| Describe/Get | Mapping fields, unknown state, permissions |
+| List | Pagination, filters, ordering semantics |
+| Update/Resize | Allowed transition, idempotency, drift |
+| Suspend/Resume | State, endpoint availability, data retention |
+| Delete | Accepted/completed, dependency order, cleanup |
+| Reconcile | Provider inventory so với platform inventory |
+| Expire/TTL | Lease expiry và cleanup |
+| Recover | Adapter restart và operation resume |
+
+### 11.1. Tags/labels là cơ sở ownership
+
+Mỗi resource do test tạo nên có:
+- platform-test-run-id.
+- platform-owner.
+- platform-component.
+- platform-resource-id.
+- created-at.
+- expires-at.
+- cost-center hoặc test-budget tag nếu provider hỗ trợ.
+
+Tag phải tuân theo naming/length constraints của provider. Nếu provider không hỗ trợ tag cho resource type đó, lưu mapping trong inventory có độ bền tương đương.
+
+### 11.2. Pagination tests
+
+List API có thể dùng nextToken, continuation token hoặc page number. Test:
+- Nhiều trang.
+- Trang rỗng giữa các trang nếu provider cho phép.
+- Token hết hạn.
+- Token lỗi.
+- Resource thay đổi trong lúc pagination.
+- Filter/region/account scope.
+- Duplicate item giữa pages.
+
+Cleanup phải duyệt hết pagination hoặc dùng direct resource IDs đã lưu. Không chỉ lấy trang đầu rồi kết luận đã xóa hết.
+
+### 11.3. Delete verification
+
+Delete accepted không phải cleanup complete. Test cần xác minh:
+- Resource không còn active.
+- Dependent resources được xử lý.
+- Credentials/access path bị thu hồi khi cần.
+- Inventory platform cập nhật.
+- Billing/resource usage dừng theo semantics provider.
+- Eventual consistency deadline được tôn trọng.
+
+Nếu provider giữ snapshot/backup theo retention, phân biệt retained data với resource live; không xóa retention hợp lệ để làm test pass.
+
+## 12. Provider SDK/API compatibility
+
+SDK là một dependency có version và có thể thay đổi serialization, retry, default timeout hoặc error classes.
+
+Kiểm tra:
+- SDK version pin.
+- API version được gọi.
+- TLS/HTTP transport configuration.
+- Retry middleware và default attempts.
+- Timeout/connect timeout/read timeout.
+- Pagination helpers.
+- Credential provider chain.
+- Region/endpoint resolution.
+- Serialization/deserialization.
+- Breaking changes khi nâng SDK.
+
+Không để SDK retry ngầm cộng thêm với retry loop của adapter mà không tính tổng attempts. Nếu SDK có auto-pagination, xác minh behavior và giới hạn page count. Với SDK upgrade, chạy provider sandbox smoke trước khi promote adapter version.
+
+## 13. Fault injection trong giới hạn an toàn
+
+Fault injection giúp kiểm tra resilience, nhưng provider sandbox có quota/cost thật. Ưu tiên mô phỏng lỗi ở adapter boundary và chỉ chạy failure scenarios thật khi có phê duyệt, scope và cleanup.
+
+### 13.1. Fault scenarios
+
+- DNS lookup failure.
+- TCP connect timeout.
+- TLS handshake/certificate failure.
+- HTTP 429 throttling.
+- HTTP 500/502/503.
+- Response body malformed.
+- Connection reset sau khi provider đã nhận request.
+- Credential expiry.
+- Permission denied.
+- Resource not found trong consistency window.
+- Provider operation stuck/pending.
+- Delete partial failure.
+- Pagination token invalid.
+- Event duplicate/out-of-order.
+
+### 13.2. Fault injection layers
+
+| Layer | Công cụ/phương pháp | Rủi ro |
+|---|---|---|
+| Unit | Stub/exception injection | Thấp |
+| HTTP client | Mock server/proxy fault rules | Thấp-trung bình |
+| Emulator | Delay/failure controls | Thấp-trung bình |
+| Sandbox provider | Approved quota/rate/permission scenarios | Có cost và side effect |
+| Production | Controlled canary/chaos experiment | Rủi ro cao, approval riêng |
+
+### 13.3. Retry and timeout budget
+
+Một logical operation nên có total deadline. Ví dụ:
+- Connect timeout: ngắn.
+- Request timeout: phù hợp API.
+- Backoff: exponential + jitter.
+- Max attempts: giới hạn.
+- Poll deadline: dựa operation SLO.
+- Cleanup deadline: riêng, có escalation.
+
+Không nhân timeout và retry lồng nhau không giới hạn. Tổng thời gian phải nằm trong request/job deadline của platform.
+
+## 14. Test isolation, resource ownership và cleanup
+
+### 14.1. Resource naming
+
+Dùng tên có testRunId rút gọn và random suffix nếu provider yêu cầu unique. Tránh dùng tên cố định như integration-test-db vì nhiều CI jobs sẽ tranh chấp.
+
+Tên phải:
+- Hợp lệ theo provider.
+- Không chứa PII.
+- Không vượt length.
+- Không tiết lộ branch/repo nhạy cảm.
+- Dễ map về run manifest.
+
+### 14.2. Cleanup strategy nhiều lớp
+
+1. Teardown trong test suite.
+2. Cleanup job sau CI job.
+3. TTL/lease trên resource khi provider hỗ trợ.
+4. Scheduled janitor quét resource quá hạn theo tag/owner.
+5. Reconciliation report cho resource mồ côi.
+6. Manual runbook có approval cho trường hợp không thể tự dọn.
+
+Không dựa duy nhất vào process exit/finally vì runner có thể bị kill hoặc network mất.
+
+### 14.3. Cleanup authorization
+
+Cleanup identity chỉ nên xóa:
+- Resource do test run sở hữu.
+- Resource có ID đã lưu trong manifest.
+- Resource không có retention/hold.
+- Resource không còn consumer hợp lệ.
+
+Trước khi delete, xác minh account, region, owner và resource ID. Không xóa bằng prefix name hoặc wildcard nếu chưa xác minh tập kết quả.
+
+### 14.4. Cleanup failure là test failure
+
+Bài test chức năng có thể pass nhưng resource vẫn tồn tại và tạo cost. Report nên có hai kết quả:
+- Functional assertions: PASS/FAIL.
+- Cleanup/reconciliation: PASS/FAIL.
+
+## 15. Test matrix cho adapter và provider capability
+
+Một adapter có thể hỗ trợ nhiều provider, region, resource class và API version. Test matrix cần phản ánh **những tổ hợp thực sự được cam kết hỗ trợ**.
+
+### 15.1. Ma trận chiều kiểm thử
+
+| Chiều | Ví dụ giá trị | Mục đích |
+|---|---|---|
+| Provider | Cloud A, Cloud B, Kubernetes | Kiểm tra adapter implementation |
+| Account class | Sandbox, shared integration | Khác biệt policy/quota |
+| Region | Region được phép, không được phép | Capability và policy |
+| Resource type | VM nhỏ, DB sandbox, bucket | Lifecycle theo resource |
+| API/SDK version | Current, candidate | Compatibility |
+| Identity | Valid, expired, read-only, restricted | AuthN/AuthZ |
+| Network | Private endpoint, proxy, DNS failure | Connectivity |
+| Operation | Create, get, list, update, delete | CRUD/lifecycle |
+| Failure | 429, 5xx, timeout, partial success | Resilience |
+| Concurrency | Single, bounded parallel, quota edge | Race/fairness |
+| Consistency | Immediate, delayed visibility | Poll/reconcile |
+| Cleanup | Success, timeout, partial failure | Resource hygiene |
+
+### 15.2. Chọn test theo risk
+
+Không cần full Cartesian product cho mọi chiều. Dùng:
+- Smoke matrix cho một happy path mỗi provider/resource class.
+- Pairwise cho tương tác region, identity, resource type và operation.
+- Risk-based cho quota, IAM, destructive actions và data retention.
+- Negative matrix cho permission denied, unsupported capability và invalid input.
+- Release matrix cho SDK/API version candidate.
+- Nightly matrix cho eventual consistency và bounded concurrency.
+
+Những tương tác critical cần explicit scenario. Pairwise không bảo đảm phát hiện lỗi chỉ xuất hiện khi nhiều điều kiện cùng xảy ra.
+
+### 15.3. Capability-driven test selection
+
+Adapter có thể expose capability descriptor:
+- Supported resource types.
+- Supported regions.
+- Supported API operations.
+- Max size/class.
+- Encryption modes.
+- Network modes.
+- Async/sync operation behavior.
+- Idempotency support.
+- Tag/label support.
+- Delete/retention semantics.
+
+Test harness đọc capability và chỉ chạy scenario tương ứng. Nếu một capability được tuyên bố hỗ trợ nhưng test không chạy được, đó là lỗi contract hoặc môi trường. Nếu capability không được hỗ trợ, adapter phải trả UnsupportedCapability có giải thích.
+
+### 15.4. Không bỏ qua provider-specific behavior
+
+Common interface giúp domain đơn giản, nhưng không được che giấu khác biệt quan trọng. Ví dụ provider A hỗ trợ atomic resize, provider B cần recreate resource; provider A trả delete completed đồng bộ, provider B cần poll. Capability matrix và test evidence phải nêu khác biệt này.
+
+## 16. CI/CD cho provider integration tests
+
+### 16.1. Pipeline theo tầng
+
+~~~mermaid
+flowchart TD
+    PR["Adapter pull request"] --> Unit["Unit + fake adapter tests"]
+    Unit --> Contract["SDK stub / HTTP contract tests"]
+    Contract --> Static["Policy and config validation"]
+    Static --> Sandbox["Provider sandbox smoke"]
+    Sandbox --> Lifecycle["Create / describe / delete lifecycle"]
+    Lifecycle --> Evidence["Collect logs, IDs, cost and cleanup evidence"]
+    Evidence --> Gate["Compatibility and cleanup gates"]
+    Gate --> Merge["Merge / release candidate"]
+    Merge --> Nightly["Nightly matrix and resilience scenarios"]
+~~~
+
+### 16.2. Tần suất đề xuất
+
+| Test suite | Tần suất | Lý do |
+|---|---|---|
+| Unit/fake | Mỗi commit/PR | Nhanh, không phụ thuộc provider |
+| SDK serialization/stub | Mỗi PR | Bắt lỗi request/response mapping |
+| Provider smoke | PR quan trọng hoặc pre-merge có giới hạn | Kiểm chứng API thật |
+| Full lifecycle | Nightly hoặc release candidate | Có chi phí và thời gian |
+| Region/capability matrix | Nightly/weekly | Coverage rộng |
+| Quota/concurrency | Scheduled với quota dành riêng | Tránh ảnh hưởng suite khác |
+| Credential rotation/expiry | Scheduled | Kiểm chứng lifecycle identity |
+| SDK upgrade | Release candidate | Phát hiện behavior change |
+| Cleanup reconciliation | Sau mỗi run và scheduled | Tìm resource mồ côi |
+
+### 16.3. PR gate và môi trường không ổn định
+
+Provider sandbox có thể maintenance hoặc quota tạm thời cạn. Gate cần phân biệt:
+- Adapter defect.
+- Sandbox outage.
+- Quota/capacity issue.
+- Credential/policy misconfiguration.
+- Test harness failure.
+
+Không biến mọi sandbox outage thành adapter failure, nhưng cũng không tự động bỏ qua mọi lỗi. Có thể dùng required fast checks và một provider smoke có retry/triage rõ; release candidate phải có evidence provider test gần nhất trong thời hạn quy định.
+
+### 16.4. Không để CI concurrency vượt quota
+
+Dùng concurrency group hoặc lease controller theo provider account/region. Giới hạn số run đồng thời và tổng resource budget. Nếu không lấy được lease, queue test thay vì cùng tạo resource rồi fail vì quota.
+
+### 16.5. CI identity và secrets
+
+- Dùng workload identity/OIDC khi provider hỗ trợ.
+- Tách role của PR, nightly, cleanup và release.
+- Không cấp production permission cho provider test.
+- Không in credential vào debug logs.
+- Không đưa secret vào generated artifact.
+- Ghi principal/role alias và testRunId trong evidence.
+- Rotation phải có owner và quy trình khẩn cấp.
+
+## 17. Cost guardrails và kiểm soát tác động sandbox
+
+Integration test có thể tạo resource tính phí. Chi phí cần được xem là một phần của test design.
+
+### 17.1. Các nguồn chi phí
+
+| Resource/meter | Rủi ro chi phí |
+|---|---|
+| VM/compute | Instance còn chạy sau test |
+| Managed database | Minimum billing period, storage và backup |
+| Block/object storage | Volume, snapshot, orphaned objects |
+| NAT/egress | Data transfer và gateway hourly cost |
+| Load balancer/IP | Resource tồn tại sau delete workflow |
+| Logs/metrics | Ingest và retention từ test noise |
+| Managed Kubernetes | Cluster/node/control plane |
+| Secrets/KMS | Request, key và rotation operations |
+| Provider API | Rate/operation charges tùy dịch vụ |
+
+### 17.2. Budget và cost attribution
+
+Mỗi resource test nên có owner, testRunId, cost center/budget tag, createdAt, expiresAt, provider account và region. Dashboard cần tổng hợp chi phí theo suite, adapter, resource type và test run.
+
+Nếu provider không hỗ trợ tag cho mọi resource, lưu mapping trong test inventory. Không để resource thiếu owner bị chia đều hoặc biến mất khỏi cost report.
+
+### 17.3. Guardrails
+
+- Max resources per run.
+- Max concurrent runs per account/region.
+- Max test duration.
+- Max lifetime/TTL.
+- Budget alert và hard stop.
+- Resource type allowlist.
+- Region allowlist.
+- Egress/network restrictions.
+- Cleanup verification.
+- Manual approval cho scenario đặc biệt.
+
+Budget alert có thể trễ; quota và lease là cơ chế giới hạn runtime. Không dựa duy nhất vào hóa đơn để dừng test.
+
+### 17.4. Tối ưu chi phí mà vẫn giữ coverage
+
+- Unit/fake tests bao phủ logic rộng.
+- Dùng một resource sandbox cho nhiều assertion tuần tự nếu state reset an toàn.
+- Reuse ephemeral environment trong một test run có lease, nhưng không share mutable data giữa test runs.
+- Chỉ chạy expensive scenario khi adapter/resource semantics thay đổi.
+- Chạy region matrix theo lịch.
+- Dùng TTL và janitor.
+- Theo dõi cost per successful provider test.
+
+Không reuse resource đã hết hạn hoặc không rõ owner chỉ để tiết kiệm chi phí.
+
+## 18. Evidence, logs và observability cho provider tests
+
+Một test result chỉ hữu ích khi có thể giải thích và tái tạo.
+
+### 18.1. Test evidence tối thiểu
+
+Mỗi run lưu:
+- TestRunId và CI workflow/run URL.
+- Adapter source revision.
+- SDK/API version.
+- Provider/account alias và region.
+- Capability snapshot.
+- Principal/role alias.
+- Resource IDs và operation IDs.
+- Test scenario/fixture.
+- Start/end timestamps.
+- Provider request IDs.
+- Normalized error category.
+- Retry attempts/delays.
+- Functional assertions.
+- Cleanup/reconciliation result.
+- Cost estimate hoặc budget meter nếu có.
+
+Không lưu access token, secret, private key, raw credential response hoặc payload có PII.
+
+### 18.2. Structured logs
+
+Một log event có thể gồm:
+~~~json
+{
+  "timestamp": "2026-12-01T10:15:00Z",
+  "testRunId": "run-7f32",
+  "adapter": "database-provider",
+  "operation": "CreateDatabase",
+  "provider": "example-cloud",
+  "region": "dev-region-a",
+  "resourceRef": "sandbox-db-123",
+  "providerRequestId": "req-provider-891",
+  "attempt": 2,
+  "durationMs": 820,
+  "result": "THROTTLED",
+  "errorCategory": "RATE_LIMITED"
+}
+~~~
+
+Đây là record minh họa. Resource IDs có thể nhạy cảm theo môi trường; áp dụng access controls và retention.
+
+### 18.3. Correlation
+
+Giữ correlation chain:
+- Developer request ID.
+- Platform operation ID.
+- Adapter request ID.
+- Provider request ID.
+- TestRunId.
+- Resource ID.
+
+Khi create timeout, correlation giúp xác định provider đã tạo resource hay chưa. Không có chain này dễ dẫn đến retry tạo duplicate hoặc cleanup nhầm.
+
+### 18.4. Dashboard và alert
+
+Theo dõi:
+- Success rate theo operation/provider/region.
+- P50/P95 operation latency.
+- 429/5xx/timeout rates.
+- Retry attempts per logical operation.
+- Unknown provider states.
+- Partial failures.
+- Orphaned resources và cleanup age.
+- Quota/capacity denials.
+- Test cost theo adapter/suite.
+- Sandbox lease utilization.
+
+Alert khi cleanup thất bại, resource quá TTL, error rate tăng sau SDK upgrade, credential sắp hết hạn, hoặc provider smoke không có evidence trong release window. Alert cần owner và runbook.
+
+## 19. Test resilience và recovery sau process restart
+
+Adapter không phải lúc nào cũng chạy liên tục. Pod/worker có thể restart giữa operation. Test cần xác minh trạng thái được lưu bền vững và có thể tiếp tục.
+
+### 19.1. Restart scenarios
+
+- Provider đã nhận create, adapter chưa lưu response.
+- Operation ID đã lưu, worker restart trước lần poll kế tiếp.
+- Resource tạo xong nhưng platform state chưa cập nhật.
+- Delete accepted nhưng adapter restart trước cleanup verification.
+- Credential refresh thất bại giữa poll.
+- Event callback đến khi consumer đang restart.
+
+### 19.2. Recovery behavior
+
+1. Persist operation intent trước side effect nếu kiến trúc yêu cầu.
+2. Dùng idempotency key ổn định qua retries.
+3. Lưu provider operation/resource IDs ngay khi có.
+4. Khi không rõ create đã thành công chưa, reconcile bằng idempotency key/provider metadata.
+5. Tiếp tục polling theo deadline.
+6. Không tạo resource mới chỉ vì response trước bị timeout.
+7. Ghi operation state và cleanup obligation.
+8. Cho phép operator truy vết và remediation.
+
+### 19.3. Exactly-once không phải giả định
+
+Network và provider APIs thường không cho guarantee exactly-once end-to-end. Thiết kế theo at-least-once delivery và idempotent side effects khi phù hợp; dùng deduplication, idempotency key, durable state và reconciliation.
+
+## 20. Contract của provider adapter và compatibility testing
+
+### 20.1. Shared adapter contract suite
+
+Một contract suite chung có thể chạy trên từng adapter:
+- Create valid spec.
+- Reject invalid spec.
+- Get created resource.
+- List với pagination.
+- Update supported property.
+- Delete resource.
+- Verify deleted state.
+- Map provider error.
+- Respect idempotency.
+- Preserve ownership tags.
+- Enforce timeout and retry budget.
+- Report capability.
+
+Mỗi provider có extension tests cho behavior riêng. Không ép adapter giả lập capability mà provider không hỗ trợ.
+
+### 20.2. Golden fixtures cho provider responses
+
+Lưu response fixtures đã sanitize:
+- Create accepted.
+- Resource ready.
+- Resource pending.
+- Resource failed.
+- Quota exceeded.
+- Throttled.
+- Permission denied.
+- Not found.
+- Unknown enum/state.
+- Partial operation.
+
+Fixture cần version/API source và sanitized fields. Không lấy fixture từ production nếu chứa account IDs, user data hoặc secret.
+
+### 20.3. SDK/API upgrade
+
+Khi nâng SDK:
+1. Review release notes và breaking changes.
+2. Chạy unit/stub tests.
+3. Diff serialized requests/responses.
+4. Chạy provider smoke.
+5. Chạy lifecycle và error mapping.
+6. Kiểm tra retry defaults/timeouts.
+7. So sánh operation latency và retry count.
+8. Promote theo canary hoặc staged rollout.
+
+## 21. Những sai lầm thường gặp
+
+| Sai lầm | Hậu quả | Cách sửa |
+|---|---|---|
+| Chỉ mock SDK | Bỏ qua IAM, quota, consistency thật | Provider sandbox tests |
+| Dùng admin credential | Test pass nhưng production role thiếu quyền | Least-privilege role |
+| Chạy full suite song song | Vượt quota và tranh resource | Lease/concurrency cap |
+| Retry mọi lỗi | Throttling và duplicate resource | Error taxonomy + idempotency |
+| Coi HTTP 202 là READY | Developer dùng resource chưa sẵn sàng | Poll state và data-plane smoke |
+| Chỉ lấy trang đầu khi list | Bỏ sót resource, cleanup thiếu | Pagination contract tests |
+| Chỉ cleanup trong finally | Runner chết để lại resource | TTL janitor và reconciliation |
+| Xóa theo tên prefix | Xóa nhầm resource khác | Exact IDs + ownership verification |
+| Dùng emulator làm bằng chứng duy nhất | Bỏ sót IAM/region/provider semantics | Nêu coverage và sandbox evidence |
+| Không ghi provider request ID | Khó điều tra timeout/duplicate | Correlation chain |
+| Test quota bằng cách exhaust account | Ảnh hưởng team khác và cost | Dedicated quota hoặc simulator |
+| Không test restart/recovery | Operation mồ côi sau worker restart | Durable operation/reconciliation tests |
+
+## 22. KPI đo chất lượng adapter
+
+| KPI | Định nghĩa gợi ý | Ý nghĩa |
+|---|---|---|
+| **Provider smoke pass rate** | Provider smoke scenarios pass / scenarios được chạy | Adapter tương thích cơ bản |
+| **Operation success rate** | Logical provider operations thành công / operations hợp lệ | Reliability |
+| **Create-to-ready latency P50/P95** | Từ create request đến data-plane ready | Provisioning experience |
+| **Retry amplification** | Provider API attempts / logical operations | Retry có gây tải dư? |
+| **Throttling rate** | Requests bị throttle / provider API requests | Rate limit/capacity pressure |
+| **Quota denial rate** | Operations bị quota reject / valid requests | Sandbox sizing/quota |
+| **Unknown state rate** | Provider states chưa được mapping / states quan sát | Contract drift |
+| **Partial failure rate** | Operations chỉ hoàn tất một phần / tổng operations | Orchestration resilience |
+| **Cleanup success rate** | Resources được xác minh cleanup / resources phải cleanup | Resource hygiene |
+| **Orphaned resource age** | Thời gian resource không owner/lease tồn tại | Cost/risk exposure |
+| **Credential refresh success** | Refresh thành công / refresh attempts | Identity reliability |
+| **Cost per successful integration run** | Sandbox cost / successful provider test runs | Test efficiency |
+| **Provider test flakiness** | Scenario không ổn định cùng input / scenario executions | Test reliability |
+| **Developer task completion** | Provisioning workflows hoàn tất / workflows được thử | Giá trị adapter với DX |
+
+### 22.1. Ví dụ retry amplification
+
+Trong một test window:
+- 100 logical operations.
+- Adapter gửi 145 provider API attempts do polling và retry.
+
+~~~text
+API attempts per logical operation = 145 / 100 = 1.45
+Retry/poll overhead = 45 extra attempts
+~~~
+
+Ví dụ này gộp polling và retries để minh họa. Dashboard thực tế nên tách polling attempts khỏi retry attempts; polling bình thường không phải retry amplification.
+
+### 22.2. Đọc KPI cùng context
+
+Phân nhóm theo provider, region, operation type, SDK version, account class, resource size và test suite. Success rate có thể giảm vì sandbox outage chứ không phải adapter regression. Cleanup rate cao nhưng delete mất hàng giờ vẫn có thể tạo cost; cần xem cleanup latency và orphan age.
+
+## 23. Runbook xử lý lỗi provider integration
+
+### 23.1. Create timeout nhưng không rõ resource đã được tạo chưa
+
+1. Lấy testRunId, idempotency key, platform operation ID và provider request ID.
+2. Tra provider operation/resource inventory trong đúng account/region.
+3. Tìm resource theo exact tag/metadata và idempotency reference nếu provider hỗ trợ.
+4. Nếu đã tạo, reconcile platform state và tiếp tục poll.
+5. Nếu chưa tạo và retry an toàn, dùng cùng idempotency key.
+6. Nếu không xác định được, dừng retry tự động và đưa operation vào reconciliation queue.
+7. Sau khi xác định ownership, cleanup resource thừa nếu có.
+
+Không gửi create mới với key khác chỉ vì request trước timeout.
+
+### 23.2. 429 hoặc throttling tăng
+
+1. Xác định API, account, region và operation gây throttle.
+2. Kiểm tra Retry-After/provider error metadata.
+3. Xem concurrency, polling interval và retry amplification.
+4. Giảm concurrency hoặc queue theo provider budget.
+5. Dùng backoff+jitter và tổng deadline.
+6. Không retry lỗi validation/authorization.
+7. Theo dõi rate sau thay đổi.
+
+### 23.3. Quota exceeded
+
+1. Xác định quota dimension và account/region scope.
+2. Phân biệt quota với capacity.
+3. Kiểm tra resources đang active và leases chưa release.
+4. Chạy reconciliation cho resource mồ côi.
+5. Giải phóng tài nguyên thuộc test run đã hết hạn.
+6. Nếu cần tăng quota, request qua owner/provider process.
+7. Điều chỉnh test concurrency/budget sau khi được duyệt.
+
+Không xóa tài nguyên của team khác để tạo chỗ trống.
+
+### 23.4. Create thành công nhưng data endpoint không kết nối được
+
+1. Xác minh provider operation state và resource describe.
+2. Kiểm tra endpoint/port được trả.
+3. Kiểm tra DNS, route, security group/network policy.
+4. Kiểm tra TLS hostname/certificate.
+5. Xác minh workload identity/credential binding.
+6. Chạy smoke query/action với quyền tối thiểu.
+7. Phân loại control-plane ready và data-plane ready riêng.
+8. Cleanup hoặc giữ resource theo runbook nếu lỗi không phục hồi.
+
+### 23.5. Cleanup không hoàn tất
+
+1. Xác minh exact resource IDs và testRunId.
+2. Kiểm tra dependent resources và retention.
+3. Kiểm tra permission của cleanup identity.
+4. Poll delete operation theo bounded deadline.
+5. Reconcile provider inventory.
+6. Escalate nếu resource vẫn billable/quá TTL.
+7. Ghi incident và sửa janitor/adapter nếu lỗi lặp lại.
+
+### 23.6. Sandbox outage
+
+1. Kiểm tra provider status và health endpoint.
+2. Xác minh credential/network từ runner.
+3. Chạy smoke read-only trước.
+4. Tạm dừng expensive/destructive tests.
+5. Đánh dấu suite là environment blocked, không quy kết adapter khi chưa có bằng chứng.
+6. Chạy lại sau khi provider phục hồi theo retry window.
+7. Lưu outage interval vào test evidence.
+
+## 24. Lộ trình triển khai provider adapter testing
+
+1. **Inventory adapters:** liệt kê provider, resource types, account/region, owner và critical workflows.
+2. **Định nghĩa port contract:** create/get/list/update/delete, capabilities, state, errors, idempotency.
+3. **Unit/fake suite:** test mapping, state machine, retry classification và domain invariants.
+4. **HTTP/SDK contract suite:** serialization, auth headers, pagination, error mapping và SDK behavior.
+5. **Sandbox environment contract:** account, region, quota, IAM, network, TTL, budget và cleanup.
+6. **Harness/lease:** testRunId, unique resource tags, concurrency slot và TTL.
+7. **Provider smoke:** create/describe/list/delete một resource nhỏ.
+8. **Lifecycle/negative tests:** async states, permission, unsupported capability, quota/rate behavior có giới hạn.
+9. **Recovery/cleanup:** restart, timeout, partial failure, janitor và reconciliation.
+10. **CI schedule:** fast PR checks, bounded sandbox smoke, nightly matrix và release candidate suite.
+11. **Observability/cost:** evidence, provider request IDs, cost attribution, cleanup dashboard.
+12. **Release governance:** SDK/API compatibility, capability changes, runbook và owner sign-off.
+
+### 24.1. MVP có ích
+
+MVP có thể bắt đầu với một adapter và một resource type ít rủi ro:
+- Unit tests cho request mapping/error mapping.
+- Stub tests cho 429, timeout, 5xx và malformed response.
+- Sandbox identity least privilege.
+- Test lease với concurrency bằng 1.
+- Create → describe → data-plane smoke → delete → verify cleanup.
+- Test idempotency khi create timeout.
+- TestRunId tags và resource inventory.
+- CI report chứa operation ID, provider request ID và cleanup result.
+- TTL janitor có cảnh báo.
+
+Sau khi MVP ổn định, thêm quota boundary, multi-region, parallelism, credential rotation, partial failure và SDK upgrade matrix.
+
+## 25. Bài tập tình huống: kiểm thử adapter cấp database sandbox
+
+**Bối cảnh:** IDP có Database Adapter kết nối một managed database provider. Developer Portal gọi self-service API để tạo database cho workspace. Sandbox account chỉ có một region, quota tối đa hai database nhỏ, rate limit thấp và TTL 60 phút. Provider trả create operation bất đồng bộ; database có thể xuất hiện trong list trễ. CI dùng workload identity có quyền create/describe/delete database trong sandbox.
+
+Hiện trạng:
+- Unit tests mock provider SDK và pass.
+- Integration test thỉnh thoảng tạo database trùng sau timeout.
+- Một số run fail do 429.
+- Cleanup job chỉ lấy trang đầu của list API.
+- Resource delete trả accepted nhưng vẫn tồn tại vài phút.
+- CI chạy tối đa 10 jobs song song.
+- Adapter trả READY ngay sau create 202.
+- Database endpoint đôi lúc chưa resolve DNS khi platform đánh dấu READY.
+- Không có cost attribution theo test run.
+
+### Yêu cầu thực hành
+
+1. **Adapter contract:** mô tả create/get/list/delete, operation state, idempotency và capability.
+2. **Sandbox contract:** xác định quota, rate limit, region, TTL, identity, budget và concurrency.
+3. **Test layers:** chọn unit, stub, emulator và provider-real tests cho từng behavior.
+4. **Idempotency:** mô phỏng timeout sau khi provider đã nhận create; xác minh retry không tạo database thứ hai.
+5. **Async lifecycle:** test 202, poll, pending, ready, failed và unknown state.
+6. **Data plane:** xác minh DNS, TLS, credential và smoke query trước READY.
+7. **Rate limit:** thiết kế backoff/jitter, max attempts, total deadline và concurrency lease.
+8. **Pagination:** test nhiều trang, token hết hạn và cleanup tất cả resources thuộc run.
+9. **Delete:** phân biệt accepted với completed và verify resource biến mất theo consistency deadline.
+10. **Authorization:** chứng minh CI role không thể xóa database ngoài test run.
+11. **Cleanup recovery:** runner bị kill giữa test; TTL janitor phát hiện và dọn resource.
+12. **Cost:** gắn testRunId/cost center và tính cost per successful run.
+13. **CI:** giới hạn concurrency từ 10 xuống mức phù hợp quota, queue khi không có lease.
+14. **Observability:** thiết kế correlation từ portal request tới provider request/resource ID.
+15. **KPI:** chọn operation success, create-to-ready P95, retry amplification, cleanup success và orphan age.
+
+### Gợi ý hướng giải
+
+Với quota hai database và CI có 10 jobs, không để mọi job tự tạo resource song song. Dùng lease controller/concurrency cap, có thể đặt tối đa một hoặc hai database đang tồn tại theo quota thực tế. Tách unit/stub tests chạy mỗi PR khỏi provider sandbox suite có giới hạn.
+
+Khi create timeout, dùng cùng idempotency key và tìm operation/resource theo metadata; không gửi request mới với key khác. Khi nhận 202, lưu operation ID và poll. Chỉ đánh dấu READY sau khi provider state đạt và data-plane smoke từ đúng network thành công. Xử lý 429 bằng Retry-After/backoff/jitter trong total deadline.
+
+Cleanup phải theo exact resource IDs hoặc pagination đầy đủ, xác minh owner/testRunId trước delete, poll tới completed và reconcile. TTL janitor là lớp dự phòng khi runner chết. Evidence cần gắn cost attribution, operation IDs và provider request IDs.
+
+### Tiêu chí đánh giá
+
+| Tiêu chí | Bài làm đạt khi |
+|---|---|
+| **Provider semantics** | Hiểu 202, eventual consistency và delete completion |
+| **Idempotency** | Retry timeout không tạo duplicate |
+| **Quota/fairness** | Lease/concurrency không vượt sandbox limits |
+| **Data-plane readiness** | DNS/TLS/auth/smoke được kiểm tra |
+| **Pagination/cleanup** | Mọi resource của run được reconcile |
+| **Security** | Least privilege và exact ownership |
+| **Resilience** | Có bounded retry, restart recovery và janitor |
+| **Cost** | Attribution, TTL và budget controls |
+| **Evidence** | Correlation IDs, resource IDs và reports |
+| **DX** | Portal nhận state/error/remediation dễ hiểu |
+
+## 26. Câu hỏi tự kiểm tra
+
+1. Provider adapter là ranh giới gì trong kiến trúc IDP?
+2. Unit test mock SDK chứng minh điều gì và không chứng minh điều gì?
+3. Fake, emulator và provider sandbox khác nhau thế nào?
+4. Vì sao IAM và quota cần được kiểm tra trên provider thật?
+5. Provider capability matrix nên có những chiều nào?
+6. Quota khác capacity, rate limit và test budget ra sao?
+7. Vì sao mỗi provider test run cần identity và resource ownership riêng?
+8. Workload identity giúp giảm rủi ro credential như thế nào?
+9. Control-plane READY khác data-plane READY ở đâu?
+10. Vì sao HTTP 202 không thể được ánh xạ thẳng thành READY?
+11. Eventual consistency ảnh hưởng create/list/delete tests thế nào?
+12. Khi timeout sau create, làm sao tránh tạo duplicate resource?
+13. Khi nào retry được và khi nào không?
+14. Retry amplification có thể làm provider outage nặng hơn thế nào?
+15. Vì sao phải giới hạn concurrency theo sandbox quota?
+16. Pagination bug có thể làm cleanup thất bại ra sao?
+17. Delete accepted khác delete completed như thế nào?
+18. Vì sao finally/teardown không đủ làm cleanup strategy?
+19. Test lease và TTL janitor bổ sung nhau thế nào?
+20. Partial failure giữa create database và network binding cần được xử lý ra sao?
+21. Làm thế nào kiểm thử provider unknown state an toàn?
+22. Vì sao SDK retry mặc định có thể xung đột retry loop của adapter?
+23. Test nào nên chạy mỗi PR và test nào chạy nightly?
+24. Evidence cần correlation IDs nào để điều tra provider timeout?
+25. KPI nào cho thấy adapter reliability tốt nhưng cleanup vẫn có vấn đề?
+
+## Thuật ngữ tham khảo
+
+| Thuật ngữ | Nghĩa |
+|---|---|
+| **Provider adapter** | Thành phần chuyển domain operation thành API/provider-specific calls |
+| **Provider port** | Interface mà domain dùng để yêu cầu capability từ provider |
+| **Fake** | Implementation đơn giản thay provider để kiểm thử logic |
+| **Emulator** | Môi trường mô phỏng một phần API/provider behavior |
+| **Sandbox** | Account/project/provider environment được giới hạn cho test |
+| **Capability matrix** | Bảng khả năng và giới hạn theo provider/region/resource |
+| **Workload identity** | Danh tính workload dùng để nhận credential theo môi trường |
+| **Idempotency key** | Khóa giúp retry cùng operation không tạo side effect trùng |
+| **Eventual consistency** | Dữ liệu trở nên nhất quán sau một khoảng thời gian |
+| **Rate limit** | Giới hạn tốc độ request |
+| **Quota** | Giới hạn tài nguyên/usage được cấp |
+| **Test lease** | Quyền sử dụng sandbox/resource trong thời gian giới hạn |
+| **TestRunId** | Định danh duy nhất của một lần chạy test |
+| **Reconciliation** | Đối chiếu state nền tảng với resource inventory của provider |
+| **Retry amplification** | Số request provider tăng thêm do retry/polling |
+| **Orphaned resource** | Resource còn tồn tại nhưng không còn owner/lease hợp lệ |
+| **Data-plane readiness** | Khả năng thực sự kết nối và sử dụng resource |
+| **Provider request ID** | ID do provider cấp để truy vết một API call |
+| **Compensating action** | Hành động bù để xử lý workflow thất bại một phần |
 
 ## Kết luận
 
-Kiểm thử tích hợp adapter với môi trường nhà cung cấp có giới hạn cần phối hợp nhiều tầng kiểm thử và mô tả trung thực phạm vi bằng chứng. Unit, contract và fake-server test kiểm tra logic, schema, protocol và failure handling với chi phí thấp; emulator giúp thử một phần hành vi; provider sandbox hoặc dedicated test account xác minh API, permission và resource lifecycle thật trong phạm vi được hỗ trợ.
+**Kiểm thử tích hợp adapter với môi trường nhà cung cấp có giới hạn** cần kết hợp unit/fake tests, SDK/HTTP contract tests, emulator và provider sandbox tests. Mỗi lớp có mục đích riêng. Provider sandbox xác minh những semantics mà mock thường không thể chứng minh: IAM, quota, rate limit, region, network, eventual consistency, asynchronous lifecycle và cleanup.
 
-Độ tin cậy phụ thuộc vào preflight, identity riêng, quota control, resource isolation, idempotency, async verification và cleanup. Khi sandbox thiếu capability, ghi rõ phần chưa được xác minh và dùng tầng test phù hợp. Khi mọi test đều có owner, giới hạn tài nguyên, kết quả phân loại rõ và cleanup được kiểm tra, IDP có thể duy trì chất lượng adapter mà không làm cạn sandbox hoặc tạo rủi ro cho môi trường production.
+Trong **Internal Developer Platform**, adapter phải chuyển domain intent thành provider operations có thể truy vết, idempotent và an toàn trong điều kiện lỗi. Test harness cần identity least privilege, capability matrix, test lease, resource tags, TTL, budget, cleanup janitor và reconciliation. CI cần phân tầng fast checks, bounded provider smoke và scheduled matrix; evidence cần correlation từ developer request tới provider request/resource ID. Đo **operation success, create-to-ready latency, retry amplification, cleanup success, orphan age và cost per successful run** giúp platform team giữ adapter đáng tin cậy, kiểm soát tác động sandbox và cung cấp trải nghiệm self-service có thể dự đoán.
+
+
+

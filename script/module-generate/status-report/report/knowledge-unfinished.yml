@@ -1,18 +1,18 @@
 unfinishedKnowledge:
-- location: learning-platform-data/module/platform/development/computer-science/mathematical-foundations
+- location: learning-platform-data/module/infrastructure/devops/runtime-delivery/deployment/gitops/argo-cd
   CURRENT_STEP: '3'
-  SERVICE_NAME: COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS
-  totalFiles: 443
-  blankFiles: 76
-  filledFiles: 367
+  SERVICE_NAME: DEVOPS_ARGO_CD
+  totalFiles: 324
+  blankFiles: 96
+  filledFiles: 228
 summary:
   totalModules: 569
   unfinishedModules: 1
-  blankModules: 354
-  finishedModules: 214
+  blankModules: 319
+  finishedModules: 249
   modulesWithoutMarkdown: 0
   missingMetadataModules: 0
-  totalMarkdownFiles: 218760
-  blankMarkdownFiles: 105824
-  filledMarkdownFiles: 112936
-  generatedAt: '2026-11-29T07:56:33+07:00'
+  totalMarkdownFiles: 180564
+  blankMarkdownFiles: 93706
+  filledMarkdownFiles: 86858
+  generatedAt: '2026-12-01T20:22:10+07:00'

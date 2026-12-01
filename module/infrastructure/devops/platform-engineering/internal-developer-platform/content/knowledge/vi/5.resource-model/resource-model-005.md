@@ -1,485 +1,1043 @@
 # Thiết kế hợp đồng yêu cầu đầu vào, kết quả đầu ra và trạng thái lỗi
 
-## Hợp đồng rõ ràng giúp khả năng tự phục vụ có thể sử dụng
+Trong một **Internal Developer Platform (IDP)**, developer có thể yêu cầu tạo dịch vụ, cấp database, tạo hàng đợi, triển khai phiên bản mới hoặc hủy một môi trường tạm thời. Các hành động ấy được thực hiện bởi nhiều hệ thống khác nhau: service catalog, policy engine, workflow controller, CI/CD, Kubernetes và cloud provider. Thời gian hoàn thành có thể từ vài giây đến nhiều phút; một phần yêu cầu có thể thành công trong khi phần khác gặp lỗi.
 
-Một Internal Developer Platform (IDP) cung cấp các khả năng như tạo dịch vụ, cấp môi trường, tạo database, đăng ký tài nguyên hoặc triển khai phiên bản. Để người dùng và hệ thống tự động sử dụng các khả năng đó một cách nhất quán, nền tảng cần định nghĩa một hợp đồng rõ ràng: người gọi phải gửi thông tin gì, hệ thống trả lại điều gì, quá trình được theo dõi ra sao và lỗi được biểu diễn như thế nào.
+Vì vậy, một self-service API tốt phải mô tả được ba điều **một cách rõ ràng và có thể kiểm chứng**:
 
-Hợp đồng (*contract*) là thỏa thuận có thể kiểm tra giữa bên gọi và bên cung cấp. Nó bao gồm cấu trúc dữ liệu, ý nghĩa của từng trường, quy tắc xác thực, quyền và điều kiện thực hiện, hình dạng phản hồi, trạng thái vòng đời, mã lỗi và quy tắc tương thích phiên bản. Một endpoint có tài liệu về URL và HTTP method nhưng không định nghĩa rõ các phần này vẫn là một hợp đồng chưa hoàn chỉnh.
+1. **Hợp đồng đầu vào:** người dùng được yêu cầu điều gì, trường nào bắt buộc, các ràng buộc nào phải thỏa?
+2. **Hợp đồng đầu ra:** hệ thống đã nhận yêu cầu chưa, tạo đối tượng logic nào, làm sao theo dõi tiến độ, khi nào kết quả thực sự sử dụng được?
+3. **Hợp đồng lỗi:** vì sao yêu cầu bị từ chối hoặc chưa hoàn thành, lỗi có thể thử lại không, người dùng cần làm gì tiếp theo?
 
-Hợp đồng tốt giúp:
+Bài học thuộc chương **Mô hình tài nguyên**, trong phạm vi **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**: thiết kế một nền tảng phát triển nội bộ như sản phẩm để developer tự tạo dịch vụ, cấp tài nguyên và triển khai theo golden path. Hợp đồng nhất quán là điểm nối giữa **service catalog, template, self-service API, chính sách bảo vệ, vận hành** và **đo trải nghiệm nhà phát triển**.
 
-- Người dùng biết cần cung cấp thông tin nào và giá trị nào được chấp nhận.
-- Portal, CLI, API và pipeline có thể sử dụng cùng một khả năng.
-- Client xử lý được cả kết quả thành công, đang xử lý và thất bại.
-- Đội nền tảng thay đổi phần triển khai mà không làm hỏng tích hợp của người dùng.
-- Hệ thống ghi nhận, truy vết và hỗ trợ sự cố dựa trên dữ liệu nhất quán.
+Các API, tên trường và đoạn mã dưới đây là **ví dụ thiết kế cho một IDP giả định**, không phải API chính thức của Kubernetes, Backstage, Terraform hoặc một cloud provider.
 
-Trong bài này, ví dụ xuyên suốt là yêu cầu tạo môi trường staging cho dịch vụ `orders-api`. Các tên endpoint, trường dữ liệu và mã trạng thái là ví dụ minh họa; một nền tảng thực tế cần công bố schema và quy tắc cụ thể của mình.
+## 1. Mục tiêu học tập
 
-## Phân biệt tài nguyên, yêu cầu và operation
+Sau bài này, bạn có thể:
 
-Trước khi thiết kế request và response, cần phân biệt ba đối tượng thường bị gộp chung:
+1. Xác định dữ liệu cần có khi developer yêu cầu một tài nguyên hoặc triển khai một component.
+2. Phân biệt **đầu vào khai báo ý định** với thông số triển khai của nhà cung cấp.
+3. Phân biệt **phản hồi HTTP đồng bộ** với **kết quả của operation bất đồng bộ**.
+4. Thiết kế response trả về ID ổn định, thông tin trạng thái, liên kết theo dõi và dữ liệu có thể sử dụng an toàn.
+5. Định nghĩa các **phase**, **condition**, **reason code** và **mô hình lỗi có cấu trúc**.
+6. Thiết kế retry/idempotency, cập nhật đồng thời, validation, authorization và kiểm soát dữ liệu nhạy cảm.
+7. Liên kết lỗi của provider với lỗi có ý nghĩa ở API sản phẩm nền tảng mà không làm mất khả năng chẩn đoán.
+8. Đưa ra bộ tình huống kiểm thử hợp đồng và các chỉ số đo mức thuận tiện khi self-service.
 
-- **Resource (tài nguyên)** mô tả một đối tượng được quản lý và có vòng đời, ví dụ dịch vụ `orders-api`, môi trường staging hoặc database.
-- **Request (yêu cầu)** mô tả ý định của người gọi và dữ liệu cần để yêu cầu một hành động, ví dụ yêu cầu tạo môi trường staging với profile `standard`.
-- **Operation (tiến trình thực hiện)** mô tả quá trình hệ thống xử lý request, gồm các bước, trạng thái, thời gian, lỗi và kết quả.
+## 2. Tình huống xuyên suốt: cấp database cho booking
 
-Một request có thể tạo ra một resource và một operation. Một request cập nhật có thể tác động lên resource đã tồn tại. Một operation có thể thất bại trong khi resource vẫn tồn tại ở trạng thái một phần hoặc cần xử lý. Vì vậy, không nên dùng một trường `status` duy nhất để đại diện đồng thời cho trạng thái request, operation và sức khỏe của resource.
+Nhóm phát triển một sản phẩm cho thuê có **System** <code>rental-core</code>, **Service** <code>booking</code> và **Component** <code>booking-api</code>. Developer muốn cấp PostgreSQL trên môi trường staging để kiểm thử API.
 
-| Đối tượng | Câu hỏi mà nó trả lời | Ví dụ |
-|---|---|---|
-| Resource | Đối tượng nào đang được quản lý? | `orders-api/staging` |
-| Request | Người gọi muốn nền tảng làm gì? | Tạo môi trường staging với profile `standard` |
-| Operation | Nền tảng đang xử lý yêu cầu đến đâu? | `op-8f31a` đang ở bước `PROVISIONING` |
+Yêu cầu từ góc nhìn developer:
 
-Resource thường có định danh ổn định và thông tin cấu hình hoặc trạng thái hiện tại. Request giữ lại ý định ban đầu và danh tính người yêu cầu. Operation giúp theo dõi công việc bất đồng bộ và có thể tham chiếu tới resource liên quan khi tài nguyên được tạo.
+> “Tôi cần một PostgreSQL tương thích phiên bản 16, dung lượng tối thiểu 20 GiB, cấp cho service booking trên staging; booking-api được phép sử dụng. Cho tôi biết lúc nào database và binding đã sẵn sàng.”
 
-## Thiết kế đầu vào của request
+Hệ thống phía sau có thể phải kiểm tra owner, quyền truy cập, quota, classification, region, service class, backup, network, secret manager, cloud API và kết quả kết nối. Developer không cần tự truyền toàn bộ tham số hạ tầng, nhưng cần **biết yêu cầu của mình có được đáp ứng đúng hay không**.
 
-### Chỉ yêu cầu thông tin cần cho kết quả
+Giả sử API chỉ trả:
 
-Mỗi trường đầu vào cần có lý do rõ ràng. Người dùng không nên phải cung cấp chi tiết hạ tầng mà Platform có thể quyết định từ cấu hình chuẩn, chính sách hoặc metadata đã có.
+~~~json
+{"success": true}
+~~~
 
-Ví dụ, để tạo môi trường staging, người dùng có thể cần cung cấp:
+Phản hồi này không rõ đang nói **hợp lệ**, **đã xếp hàng**, **đã tạo instance** hay **đã sử dụng được**. Nếu một bước cấp quyền thất bại, developer không biết có nên gửi lại yêu cầu và có nguy cơ tạo thêm database trùng hay không.
 
-- `serviceId`: dịch vụ mà môi trường thuộc về.
-- `environment`: loại môi trường cần tạo.
-- `region`: vùng triển khai nếu người dùng được phép chọn.
-- `resourceProfile`: profile tài nguyên nằm trong danh mục được hỗ trợ.
-- `ttlSeconds`: thời hạn tồn tại tính bằng giây nếu môi trường có vòng đời giới hạn và người dùng được chọn.
+Một hợp đồng mạnh hơn sử dụng một số khái niệm tách biệt:
 
-Người dùng thường không cần gửi cluster name, namespace name, subnet ID, cloud account hoặc tên node pool. Đây là chi tiết triển khai có thể thay đổi theo môi trường và nên được quyết định ở phía nền tảng trừ khi chúng thực sự là lựa chọn nghiệp vụ.
+| Khái niệm | Ý nghĩa trong tình huống | Ai quản lý |
+| --- | --- | --- |
+| **Resource claim** | Khai báo nhu cầu “booking staging cần database” | Developer tạo, registry quản lý |
+| **Operation** | Một lần yêu cầu thực hiện thay đổi, có ID và tiến độ riêng | Self-service API/workflow |
+| **Resource instance** | Database thực tế đã được provider tạo | Controller/provider |
+| **Binding** | Quyền kết nối được thiết lập giữa workload và database instance | Platform controller |
+| **Observed status** | Những điều kiện đã được xác nhận từ hệ thống thực tế | Controller/nguồn quan sát |
+| **Error record** | Lý do không thể tiếp tục hoặc chưa đáp ứng hợp đồng | Thành phần phát hiện lỗi, API chuẩn hóa |
 
-### Phân loại trường dữ liệu
+Một claim có thể tồn tại lâu hơn một operation. Một claim có thể trải qua nhiều operation như cấp phát, tăng dung lượng, thay version hoặc thu hồi. Đồng thời một operation có thể tạo các instance phụ trợ, nhưng phải ghi rõ đối tượng nào đang được theo dõi.
 
-Hợp đồng nên phân biệt các loại trường để client biết cách xử lý:
+## 3. Đặt ranh giới hợp đồng trước khi thiết kế JSON
 
-| Loại trường | Ý nghĩa | Ví dụ |
-|---|---|---|
-| Bắt buộc | Phải có để xác định ý định | `serviceId` |
-| Tùy chọn | Người gọi có thể cung cấp nếu cần | `ttl` |
-| Có giá trị mặc định | Nền tảng dùng giá trị công bố khi bỏ qua | `resourceProfile` mặc định là `standard` |
-| Chỉ đọc | Server tạo hoặc quản lý; client không được ghi | `resourceId`, `createdAt` |
-| Do server suy ra | Được xác định từ danh tính hoặc metadata đáng tin cậy | `requestedBy`, `tenantId` |
-| Nhạy cảm | Cần xử lý bằng cơ chế bí mật chuyên biệt | credential hoặc secret reference |
+Một mô hình API có thể chia thành bốn tầng:
 
-Không nên yêu cầu client gửi lại dữ liệu mà server đã biết từ token hoặc context xác thực. Nếu API cho phép khai báo `owner`, backend vẫn phải kiểm tra người gọi có quyền tạo tài nguyên thay mặt nhóm đó. Trường do client gửi không phải bằng chứng về quyền sở hữu.
+~~~mermaid
+flowchart TD
+    CLIENT["Developer / Portal / CI / Template"] --> API["Self-service API"]
+    API --> VALID["Schema + Authorization + Policy"]
+    VALID --> DESIRED["Resource Claim / Desired State"]
+    DESIRED --> OP["Operation + Workflow"]
+    OP --> ADAPTER["Provider Adapter / IaC / CI-CD"]
+    ADAPTER --> ACTUAL["Resource Instance / Deployment"]
+    ACTUAL --> OBS["Observed Status + Conditions"]
+    OBS --> API
+    API --> CLIENT
+~~~
 
-### Kiểu dữ liệu, miền giá trị và đơn vị
+**Hợp đồng public** là những gì client được phép dựa vào trong thời gian dài. **Hợp đồng nội bộ** là những chi tiết giữa API, controller, provider adapter và hệ thống vận hành. Khi cloud account hoặc Kubernetes cluster thay đổi, một hợp đồng public tốt không buộc mọi developer sửa lại template nếu năng lực sử dụng vẫn tương đương.
 
-Mỗi trường cần có kiểu dữ liệu và giới hạn rõ ràng. Ví dụ, tên dịch vụ là chuỗi theo quy tắc đặt tên; `ttl` là số nguyên kèm đơn vị; `resourceProfile` là một giá trị trong danh sách được hỗ trợ. Tránh dùng chuỗi tự do cho trường có miền giá trị hữu hạn vì client không thể biết trước lựa chọn hợp lệ.
+### 3.1. Tách điều người dùng quyết định và điều platform quyết định
 
-Đơn vị phải được công bố rõ. `ttl: 24` có thể là 24 giây, phút hay giờ; hợp đồng nên dùng tên có đơn vị hoặc một cấu trúc biểu diễn rõ ràng, ví dụ `ttlSeconds: 86400`. Tương tự, tài nguyên CPU và bộ nhớ cần quy định cách biểu diễn, đơn vị và giới hạn.
+| Dữ liệu | Thường thuộc hợp đồng đầu vào | Thường thuộc implementation/status |
+| --- | --- | --- |
+| Service và environment mục tiêu | Có: <code>serviceRef</code>, <code>environmentRef</code> | Mapping sang account, namespace, cluster |
+| Loại năng lực | Có: PostgreSQL, queue, HTTP workload | Tên sản phẩm provider cụ thể |
+| Phiên bản ứng dụng cần | Có, nếu ảnh hưởng tương thích | Image/runtime nội bộ của provider |
+| Tier/class và mức tối thiểu | Có: <code>class</code>, <code>minStorageGiB</code> | SKU, instance size, storage class được chọn |
+| Dữ liệu và consumers | Có: classification và consumer refs | IAM role, security group, secret path cụ thể |
+| Giới hạn chi phí / TTL | Có khi sản phẩm hỗ trợ | Quyết định placement và mức quota |
+| Provider external ID | Không bắt buộc với developer | Có trong observed status với phân quyền phù hợp |
+| Tiến độ và kết quả cấp phát | Không do developer tự khai báo | Controller cập nhật từ nguồn có thẩm quyền |
 
-Các giá trị như `null`, chuỗi rỗng và việc bỏ qua trường có thể mang ý nghĩa khác nhau. Ví dụ, bỏ qua `description` có thể dùng mô tả mặc định, còn `description: null` có thể yêu cầu xóa mô tả trong một API cập nhật. Hãy định nghĩa rõ hành vi này thay vì để mỗi client tự suy đoán.
+Một số ràng buộc như region hoặc loại engine có thể **cần** nằm trong intent vì ảnh hưởng tới tuân thủ hoặc tương thích. Không có quy tắc “cứ trường kỹ thuật là phải giấu”; điểm quyết định là **ai có trách nhiệm lựa chọn và hậu quả đối với ứng dụng**.
 
-### Giá trị mặc định phải có thể quan sát
+### 3.2. Tách ba câu hỏi mà API phải trả lời
 
-Giá trị mặc định giúp giảm số trường người dùng phải điền, nhưng chúng cần được công bố. Khi nền tảng tự chọn region hoặc profile, response nên cho biết giá trị hiệu lực để người dùng hiểu tài nguyên thực tế được tạo với cấu hình nào.
+- **Có chấp nhận yêu cầu hay không?** Kết quả validation, authentication, authorization và policy ở thời điểm nhận.
+- **Hệ thống đang làm tới đâu?** Operation phase, công việc chờ, retry và reason/condition.
+- **Năng lực đã sẵn sàng chưa?** Trạng thái instance và binding, cấu hình runtime đáp ứng contract, kiểm tra thành công.
 
-Nếu giá trị mặc định thay đổi theo nhóm, môi trường hoặc thời điểm, cần ghi lại giá trị đã áp dụng trong resource hoặc operation. Điều này giúp kết quả có thể truy vết và tránh việc cùng một request ở hai thời điểm tạo ra cấu hình khác nhau mà không giải thích được.
+Cả ba đều cần được thể hiện; không dùng cùng một trường <code>success</code> để thay thế.
 
-## Ví dụ hợp đồng tạo môi trường
+## 4. Hợp đồng đầu vào: tối thiểu nhưng đủ ngữ nghĩa
 
-Một request tạo môi trường staging có thể có cấu trúc như sau:
+Ví dụ một request cấp PostgreSQL, sử dụng **schema giả định của IDP**:
 
-```http
-POST /v1/environments
-Authorization: Bearer <access-token>
-Idempotency-Key: 6c9d4b2a-...
+~~~http
+POST /api/v1/resource-claims HTTP/1.1
 Content-Type: application/json
+Idempotency-Key: booking-db-staging-create-001
+Authorization: Bearer <access-token>
 
 {
-  "serviceId": "orders-api",
-  "environment": "staging",
-  "region": "ap-southeast-1",
-  "resourceProfile": "standard",
-  "ttlSeconds": 86400
+  "apiVersion": "platform.example/v1",
+  "kind": "DatabaseClaim",
+  "metadata": {
+    "tenant": "org-rental",
+    "name": "booking-data-staging"
+  },
+  "spec": {
+    "serviceRef": "service:org-rental/booking",
+    "environmentRef": "environment:org-rental/staging",
+    "engine": {
+      "family": "postgresql",
+      "majorVersion": "16"
+    },
+    "class": "standard",
+    "capacity": {
+      "minStorageGiB": 20
+    },
+    "data": {
+      "classification": "internal"
+    },
+    "consumers": [
+      "component:org-rental/booking-api"
+    ],
+    "deletionPolicy": "retain-until-approved"
+  }
 }
-```
+~~~
 
-Trong ví dụ này:
+Đây là payload minh họa. Giá trị token ở phần header chỉ là ký hiệu placeholder; không đặt credential thật trong tài liệu hoặc log request.
 
-- `serviceId`, `environment` và `resourceProfile` xác định mục tiêu nghiệp vụ.
-- `region` là lựa chọn được kiểm tra theo quyền và danh sách vùng được hỗ trợ.
-- `ttlSeconds` biểu diễn thời hạn bằng giây, tránh mơ hồ về đơn vị.
-- `Idempotency-Key` giúp nhận diện lần gửi lại cùng ý định khi client không nhận được phản hồi.
-- Danh tính người yêu cầu được xác định từ access token, không lấy từ trường do client tự khai báo.
+### 4.1. Phân loại trường đầu vào
 
-Một schema JSON giản lược có thể mô tả kiểu dữ liệu và miền giá trị:
+| Nhóm | Trường minh họa | Cần kiểm tra |
+| --- | --- | --- |
+| **Định danh và phiên bản schema** | <code>apiVersion</code>, <code>kind</code> | Giá trị hỗ trợ, cách diễn giải |
+| **Phạm vi yêu cầu** | <code>tenant</code>, <code>serviceRef</code>, <code>environmentRef</code> | Có tồn tại, caller có quyền, phạm vi nhất quán |
+| **Tên logic** | <code>metadata.name</code> | Cú pháp, độ dài, tính duy nhất theo scope |
+| **Năng lực/compatibility** | Engine family và major version | Provider/capability thực sự hỗ trợ |
+| **Chất lượng sản phẩm** | <code>class</code> | Class được phép trong environment |
+| **Dung lượng** | <code>minStorageGiB</code> | Giá trị dương, giới hạn quota/class |
+| **Quản trị dữ liệu** | <code>classification</code>, <code>deletionPolicy</code> | Policy, retention, phê duyệt |
+| **Quan hệ** | <code>consumers[]</code> | Component hợp lệ, cùng tenant, binding được phép |
+| **An toàn khi retry** | <code>Idempotency-Key</code> | Scope, độ dài, xung đột key/payload |
 
-```json
+**Trường bắt buộc** không nhất thiết đồng nghĩa với “người dùng phải nhập tay”. Portal hoặc template có thể điền <code>tenant</code> từ ngữ cảnh xác thực, đề xuất owner/serviceRef, và cung cấp lựa chọn class hợp lệ. Server vẫn phải kiểm tra mọi giá trị; dữ liệu do UI gửi không đáng tin hơn dữ liệu do script gửi.
+
+### 4.2. Bốn lớp validation
+
+1. **Cú pháp và schema:** JSON hợp lệ, kiểu dữ liệu, enum, độ dài, giá trị tối thiểu, giới hạn danh sách.
+2. **Ngữ nghĩa và tham chiếu:** service/environment/component tồn tại; engine/version hợp lệ; consumer cùng phạm vi được phép.
+3. **Quyền và chính sách:** người gọi được tạo claim cho service đó không; classification, residency, retention và quota có cho phép không.
+4. **Khả năng thực hiện:** có ít nhất một backend được phê duyệt đáp ứng class, version, placement và capacity không; nếu tính sẵn có thay đổi nhanh, kiểm tra lại khi chạy.
+
+Cần phân biệt lỗi **request không hợp lệ ngay từ đầu** với lỗi **điều kiện bên ngoài thay đổi sau khi đã nhận**. Ví dụ cùng yêu cầu PostgreSQL 16 có thể hợp lệ về schema nhưng không có backend hỗ trợ trong region được duyệt; đó là một dạng lỗi capability, không phải lỗi JSON.
+
+### 4.3. Default và trường bị bỏ qua
+
+Default là một phần của hợp đồng, không nên là quyết định ngầm không thể truy vết. Ví dụ, nếu người dùng bỏ <code>deletionPolicy</code> và server chọn <code>retain-until-approved</code>, response nên hiển thị **effective spec** có giá trị đã chọn.
+
+Nên công bố rõ:
+
+- Trường nào có default và default có phụ thuộc environment hay class không.
+- Trường không biết sẽ bị từ chối hay cho phép để tương thích tương lai.
+- Giá trị <code>null</code>, trường vắng mặt và chuỗi rỗng có mang nghĩa khác nhau không.
+- Server có chuẩn hóa alias, tên hoặc thứ tự danh sách không.
+- Nếu default thay đổi theo version, resource đã tạo có bị cập nhật lại hay không.
+
+Với trường ảnh hưởng dữ liệu hoặc chi phí, mặc định an toàn và khả năng quan sát thường quan trọng hơn việc giảm một lần nhấp.
+
+## 5. Thiết kế schema để máy kiểm tra được
+
+Schema đầu vào có thể được mô tả bằng OpenAPI/JSON Schema, sau đó dùng chung trong portal, SDK, CI và kiểm tra ở server. Ví dụ rút gọn dưới đây dùng **JSON Schema Draft 2020-12** để diễn đạt phần cấu trúc:
+
+~~~json
 {
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DatabaseClaimCreate",
   "type": "object",
   "additionalProperties": false,
-      "required": ["serviceId", "environment"],
+  "required": ["apiVersion", "kind", "metadata", "spec"],
   "properties": {
-    "serviceId": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 63
+    "apiVersion": { "const": "platform.example/v1" },
+    "kind": { "const": "DatabaseClaim" },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,62}$"
+        },
+        "tenant": { "type": "string", "minLength": 1 }
+      }
     },
-    "environment": {
-      "type": "string",
-      "enum": ["development", "staging", "production"]
-    },
-    "region": {
-      "type": "string",
-      "enum": ["ap-southeast-1", "ap-southeast-2"]
-    },
-    "resourceProfile": {
-      "type": "string",
-      "default": "standard",
-      "enum": ["small", "standard", "large"]
-    },
-    "ttlSeconds": {
-      "type": "integer",
-      "minimum": 3600,
-      "maximum": 604800
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "serviceRef",
+        "environmentRef",
+        "engine",
+        "class",
+        "capacity",
+        "consumers"
+      ],
+      "properties": {
+        "serviceRef": { "type": "string", "minLength": 1 },
+        "environmentRef": { "type": "string", "minLength": 1 },
+        "engine": {
+          "type": "object",
+          "required": ["family", "majorVersion"],
+          "additionalProperties": false,
+          "properties": {
+            "family": { "const": "postgresql" },
+            "majorVersion": { "type": "string", "pattern": "^[0-9]+$" }
+          }
+        },
+        "class": {
+          "type": "string",
+          "enum": ["sandbox", "standard", "business-critical"]
+        },
+        "capacity": {
+          "type": "object",
+          "required": ["minStorageGiB"],
+          "additionalProperties": false,
+          "properties": {
+            "minStorageGiB": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "consumers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "classification": {
+              "type": "string",
+              "enum": ["synthetic", "internal", "confidential"]
+            }
+          },
+          "additionalProperties": false
+        },
+        "deletionPolicy": {
+          "type": "string",
+          "enum": ["delete-when-unused", "retain-until-approved"]
+        }
+      }
     }
   }
 }
-```
+~~~
 
-Schema trên chỉ minh họa kiểm tra cấu trúc. Nó không thay thế kiểm tra quyền, quota, trạng thái dịch vụ, capacity hoặc policy. Ví dụ, `production` có thể hợp lệ về enum nhưng vẫn cần quyền đặc biệt và bước phê duyệt. Danh sách vùng trong schema cũng cần phản ánh những vùng mà nền tảng thực sự hỗ trợ.
+**Giới hạn quan trọng:** JSON Schema trên chỉ kiểm tra **hình dạng dữ liệu**. Nó không xác minh serviceRef có tồn tại, caller được quyền tạo resource, hay cloud có quota. Những điều kiện ấy nằm trong registry, policy engine, capability discovery và workflow. Ngoài ra, việc cho phép tenant trong payload không có nghĩa server được tin tenant do người gọi tự khai; phải đối chiếu với danh tính đã xác thực.
 
-## Thiết kế kết quả đầu ra
+### 5.1. Không để schema làm lộ chi tiết provider
 
-### Phản hồi thành công đồng bộ
+Nếu developer không có quyền chọn subnet, VPC hay security group, các trường đó không nên xuất hiện trong schema public. Có thể cung cấp **read-only status/diagnostics** cho operator được phân quyền, hoặc một đường yêu cầu ngoại lệ riêng.
 
-Với thao tác hoàn tất nhanh, API có thể trả resource representation cùng mã HTTP thành công phù hợp. Response nên cho biết định danh tài nguyên, trạng thái, cấu hình hiệu lực và các liên kết cần thiết.
+Schema tốt mô tả “có thể yêu cầu những năng lực nào”, trong khi provider adapter quyết định “cách triển khai năng lực đó tại vị trí đã chọn”.
 
-Ví dụ khi tạo một tài nguyên đơn giản hoàn tất ngay:
+## 6. Hợp đồng phản hồi: tách chấp nhận yêu cầu khỏi kết quả cuối
 
-```http
-HTTP/1.1 201 Created
-Location: /v1/environments/env-42
-Content-Type: application/json
+Có hai loại hành động phổ biến:
 
-{
-  "id": "env-42",
-  "serviceId": "orders-api",
-  "name": "staging",
-  "region": "ap-southeast-1",
-  "resourceProfile": "standard",
-  "lifecycleState": "READY",
-  "createdAt": "2026-12-01T02:00:00Z",
-  "links": {
-    "self": "/v1/environments/env-42",
-    "operation": "/v1/operations/op-8f31a"
-  }
-}
-```
+**Đồng bộ:** đăng ký một đối tượng catalog đơn giản hoặc cập nhật metadata có thể hoàn tất trong transaction ngắn. Server có thể trả <code>201 Created</code> hoặc <code>200 OK</code> kèm đối tượng sau cập nhật.
 
-Response chỉ nên chứa thông tin cần thiết cho người gọi. Không trả password, access token hoặc secret value trong resource representation. Nếu người dùng cần thông tin kết nối, hãy cung cấp một tham chiếu hoặc quy trình truy cập secret có kiểm soát.
+**Bất đồng bộ:** cấp database, tạo cluster namespace, phát hành container, cập nhật DNS hoặc xóa dữ liệu cần thời gian. Server thường trả <code>202 Accepted</code> khi đã ghi nhận operation, rồi cho client theo dõi.
 
-### Phản hồi tiếp nhận cho thao tác bất đồng bộ
+Không có quy tắc một mã HTTP cho mọi endpoint; điều quan trọng là **semantics nhất quán và được công bố**.
 
-Tạo môi trường hoặc cấp database thường phụ thuộc vào hệ thống bên ngoài và có thể mất nhiều thời gian. API nên tách thời gian tiếp nhận khỏi thời gian thực thi. Một phản hồi `202 Accepted` cho biết request đã được tiếp nhận để xử lý, kèm mã operation để client theo dõi.
+### 6.1. Ví dụ 202 Accepted
 
-```http
+~~~http
 HTTP/1.1 202 Accepted
-Location: /v1/operations/op-8f31a
-Retry-After: 3
 Content-Type: application/json
+Location: /api/v1/operations/op-01JBOOKINGDB001
+Retry-After: 5
+X-Request-Id: req-7f2a
 
 {
-  "requestId": "req-31d0",
-  "operationId": "op-8f31a",
-  "status": "PENDING",
-  "statusUrl": "/v1/operations/op-8f31a"
-}
-```
-
-Client có thể truy vấn `statusUrl`, dùng webhook hoặc cơ chế thông báo khác nếu được hỗ trợ. `Retry-After` là gợi ý thời gian chờ trước lần truy vấn tiếp theo; client vẫn cần áp dụng backoff và giới hạn polling để tránh tạo tải không cần thiết.
-
-### Phản hồi trạng thái operation
-
-Operation cần cung cấp đủ thông tin để client biết việc gì đang xảy ra và có thể làm gì tiếp theo:
-
-```http
-GET /v1/operations/op-8f31a
-```
-
-```json
-{
-  "id": "op-8f31a",
-  "requestId": "req-31d0",
-  "action": "environment.create",
-  "status": "RUNNING",
-  "currentStep": "connectivity-check",
-  "createdAt": "2026-12-01T02:00:00Z",
-  "updatedAt": "2026-12-01T02:01:14Z",
+  "operationId": "op-01JBOOKINGDB001",
+  "requestId": "req-7f2a",
   "resource": {
-    "id": "env-42",
-    "url": "/v1/environments/env-42"
+    "kind": "DatabaseClaim",
+    "id": "claim-7f2a",
+    "name": "booking-data-staging"
+  },
+  "phase": "Accepted",
+  "createdAt": "2026-12-01T08:00:00Z",
+  "links": {
+    "operation": "/api/v1/operations/op-01JBOOKINGDB001",
+    "resource": "/api/v1/resource-claims/claim-7f2a"
   }
 }
-```
+~~~
 
-Trong ví dụ, tài nguyên đã được tạo nhưng vẫn đang được xác minh. Client không nên diễn giải `resource.id` xuất hiện là đồng nghĩa với việc môi trường đã sẵn sàng. Trạng thái operation và trạng thái vòng đời của resource cần được biểu diễn riêng nếu chúng có ý nghĩa khác nhau.
+Phản hồi này chỉ khẳng định yêu cầu đã được chấp nhận và có đường theo dõi. <code>Location</code> hướng đến tài nguyên operation để polling; <code>Retry-After</code> là gợi ý về nhịp truy vấn, không phải dự đoán chắc chắn thời gian hoàn tất.
 
-## Thiết kế mô hình trạng thái
+Trong ví dụ, <code>claim-7f2a</code> được tạo như **đối tượng logic** ở bước nhận yêu cầu. Database vật lý chưa bắt buộc tồn tại lúc trả 202. Nếu thiết kế khác chỉ cấp claim ID sau planning, response phải nêu rõ cách truy xuất ID đó khi hoàn thành.
 
-### Tách trạng thái operation và trạng thái resource
+### 6.2. Hợp đồng đọc operation
 
-Operation mô tả kết quả của một lần thực hiện hành động. Resource mô tả tình trạng hiện tại của đối tượng được quản lý. Ví dụ, operation tạo môi trường có thể kết thúc `SUCCEEDED`, nhưng môi trường sau đó có thể chuyển sang `DEGRADED` vì một phụ thuộc bị lỗi. Không nên sửa lịch sử operation thành `FAILED` chỉ vì sức khỏe resource thay đổi sau đó.
+~~~http
+GET /api/v1/operations/op-01JBOOKINGDB001 HTTP/1.1
+Authorization: Bearer <access-token>
+~~~
 
-Một mô hình tham khảo:
-
-| Đối tượng | Trạng thái | Ý nghĩa |
-|---|---|---|
-| Operation | `PENDING` | Đã ghi nhận, chờ xử lý |
-| Operation | `RUNNING` | Các bước đang được thực hiện |
-| Operation | `SUCCEEDED` | Hành động hoàn tất theo điều kiện đã định |
-| Operation | `FAILED` | Hành động không hoàn tất |
-| Operation | `CANCELLED` | Hành động được hủy theo quy tắc cho phép |
-| Operation | `REQUIRES_ATTENTION` | Cần người dùng hoặc người vận hành can thiệp |
-| Resource | `PROVISIONING` | Đang được tạo hoặc cấu hình |
-| Resource | `READY` | Đạt điều kiện sẵn sàng đã công bố |
-| Resource | `DEGRADED` | Tồn tại nhưng một phần chức năng không đạt |
-| Resource | `UNAVAILABLE` | Không thể sử dụng theo điều kiện sức khỏe |
-| Resource | `DELETING` | Đang được thu hồi |
-| Resource | `DELETED` | Đã được thu hồi theo mô hình lưu trữ |
-
-Đây là tập trạng thái ví dụ. Nền tảng cần định nghĩa ý nghĩa và chuyển đổi hợp lệ cho từng loại tài nguyên. Một resource không nhất thiết cần mọi trạng thái trên. Ví dụ, một bản ghi catalog có thể không có `PROVISIONING`, còn một môi trường chạy ứng dụng có thể cần trạng thái `DEGRADED`.
-
-### Định nghĩa chuyển trạng thái hợp lệ
-
-Không nên cho phép client tự gửi một giá trị `status` để ép resource chuyển sang `READY`. Trạng thái cần được cập nhật bởi thành phần có thẩm quyền dựa trên kết quả thực thi và xác minh.
-
-Ví dụ luồng operation:
-
-```mermaid
-stateDiagram-v2
-    [*] --> PENDING
-    PENDING --> RUNNING
-    RUNNING --> SUCCEEDED
-    RUNNING --> FAILED
-    RUNNING --> REQUIRES_ATTENTION
-    PENDING --> CANCELLED
-    RUNNING --> CANCELLED
-    REQUIRES_ATTENTION --> RUNNING: Resume sau khi xử lý
-    SUCCEEDED --> [*]
-    FAILED --> [*]
-    CANCELLED --> [*]
-```
-
-Nếu thao tác cần các bước chi tiết, `RUNNING` có thể đi kèm `currentStep` như `VALIDATING`, `PROVISIONING`, `CONFIGURING` hoặc `VERIFYING`. Cách này tránh làm danh sách trạng thái tổng thể quá lớn, trong khi vẫn cho phép Portal hiển thị tiến độ. Nếu client cần xử lý theo từng bước, các giá trị `currentStep` cũng phải được công bố và quản lý tương thích.
-
-### Trạng thái cuối cùng và khả năng tiếp tục
-
-Một operation ở trạng thái cuối cùng không nên tự chuyển ngược sang trạng thái đang chạy. Nếu cần thử lại, nền tảng có thể tạo operation mới liên kết tới request hoặc resource trước đó, hoặc cung cấp một hành động resume rõ ràng khi operation ở trạng thái `REQUIRES_ATTENTION`.
-
-Nếu người dùng hủy operation giữa chừng, response cần cho biết việc hủy đã được chấp nhận hay tài nguyên đã được thu hồi. Hủy một workflow không tự động đảo ngược mọi tác động đã xảy ra. Trạng thái cuối cùng cần phản ánh kết quả thực tế và những tài nguyên còn tồn tại.
-
-## Thiết kế hợp đồng lỗi
-
-### Lỗi cũng là một phần của API
-
-Client cần phân biệt lỗi do request, quyền, chính sách, xung đột, giới hạn tốc độ, phụ thuộc hoặc sự cố nền tảng. Nếu mọi trường hợp đều trả `500 Internal Server Error` cùng thông báo “Something went wrong”, người dùng không thể tự sửa, còn hệ thống tự động không biết nên retry hay dừng.
-
-Một hợp đồng lỗi tốt cần có:
-
-- HTTP status code phù hợp với lớp lỗi.
-- Mã lỗi ổn định do nền tảng định nghĩa.
-- Thông điệp dễ hiểu cho người dùng hoặc người tích hợp.
-- Chi tiết trường dữ liệu vi phạm nếu lỗi nằm ở đầu vào.
-- Cờ hoặc hướng dẫn cho biết có nên retry không.
-- Request ID hoặc correlation ID để đội vận hành tra cứu.
-- Thông tin bổ sung an toàn, không tiết lộ bí mật hoặc chi tiết nội bộ nhạy cảm.
-
-### Dùng HTTP status code theo ý nghĩa
-
-| HTTP status | Trường hợp thường gặp | Client nên làm gì |
-|---|---|---|
-| `400 Bad Request` | JSON sai cú pháp hoặc request không thể phân tích | Sửa request trước khi gửi lại |
-| `401 Unauthorized` | Thiếu hoặc thông tin xác thực không hợp lệ | Xác thực lại theo cơ chế được hỗ trợ |
-| `403 Forbidden` | Danh tính hợp lệ nhưng không có quyền | Yêu cầu quyền phù hợp hoặc chọn tài nguyên được phép |
-| `404 Not Found` | Resource hoặc endpoint không tồn tại trong phạm vi truy cập | Kiểm tra định danh và quyền nhìn thấy tài nguyên |
-| `409 Conflict` | Trạng thái hiện tại xung đột với hành động yêu cầu | Đọc trạng thái mới và giải quyết xung đột |
-| `422 Unprocessable Content` | Cấu trúc đọc được nhưng dữ liệu vi phạm quy tắc nghiệp vụ | Sửa trường hoặc điều kiện được chỉ ra |
-| `429 Too Many Requests` | Vượt giới hạn tốc độ hoặc quota theo chính sách | Chờ theo hướng dẫn và giảm tần suất |
-| `500 Internal Server Error` | Lỗi không dự kiến trong dịch vụ nền tảng | Tra cứu bằng request ID; retry có kiểm soát nếu được xác định an toàn |
-| `502 Bad Gateway` / `503 Service Unavailable` | Phụ thuộc hoặc dịch vụ tạm thời không khả dụng | Retry theo backoff nếu response cho phép |
-| `504 Gateway Timeout` | Không nhận được kết quả từ phụ thuộc trong thời gian chờ | Kiểm tra trạng thái trước khi gửi lại thao tác tạo |
-
-Việc chọn giữa `400` và `422`, hoặc cách sử dụng một số status code khác, cần nhất quán trong API. HTTP status mô tả lớp kết quả ở mức giao thức; mã lỗi nghiệp vụ mới giúp client phân biệt chính xác nguyên nhân.
-
-### Cấu trúc lỗi có thể máy đọc được
-
-Nền tảng có thể dùng định dạng Problem Details cho HTTP API hoặc một cấu trúc tương đương. Ví dụ:
-
-```http
-HTTP/1.1 422 Unprocessable Content
-Content-Type: application/problem+json
-
+~~~json
 {
-  "type": "https://platform.example.com/problems/invalid-resource-profile",
-  "title": "Resource profile không hợp lệ",
-  "status": 422,
-  "detail": "Profile 'xlarge' không được hỗ trợ cho môi trường staging.",
-  "code": "RESOURCE_PROFILE_UNSUPPORTED",
-  "requestId": "req-31d0",
-  "retryable": false,
-  "errors": [
+  "operationId": "op-01JBOOKINGDB001",
+  "type": "ProvisionDatabase",
+  "targetRef": {
+    "kind": "DatabaseClaim",
+    "id": "claim-7f2a"
+  },
+  "phase": "Configuring",
+  "createdAt": "2026-12-01T08:00:00Z",
+  "updatedAt": "2026-12-01T08:03:00Z",
+  "progress": {
+    "step": "ConfigureConsumerBinding",
+    "completedSteps": 3,
+    "totalSteps": 4
+  },
+  "conditions": [
     {
-      "field": "resourceProfile",
-      "reason": "Giá trị phải thuộc danh sách profile được hỗ trợ.",
-      "allowedValues": ["small", "standard", "large"]
+      "type": "Provisioned",
+      "status": "True",
+      "reason": "ProviderConfirmed"
+    },
+    {
+      "type": "ConsumerAccessReady",
+      "status": "False",
+      "reason": "BindingPending"
     }
-  ]
+  ],
+  "result": null,
+  "error": null
 }
-```
+~~~
 
-Client có thể dùng `code` để quyết định hành vi và dùng `detail` để hiển thị thông tin. `errors` giúp Portal đánh dấu trường cần sửa. `requestId` cho phép đội nền tảng tra log. Trường `retryable` là gợi ý theo hợp đồng; client vẫn cần tuân theo HTTP status, retry policy và giới hạn của API.
+Tại thời điểm này, provider đã tạo database, nhưng quyền sử dụng của component chưa sẵn sàng. **Không trả phase Ready** chỉ vì resource instance xuất hiện.
 
-Không trả stack trace, tên máy chủ nội bộ, truy vấn cơ sở dữ liệu, token hoặc dữ liệu nhạy cảm trong `detail`. Nếu cần chẩn đoán sâu, cung cấp request ID và giữ thông tin kỹ thuật trong hệ thống log có kiểm soát quyền truy cập.
+Nếu endpoint công bố progress, số lượng bước phải có ý nghĩa rõ: <code>3/4</code> là số bước workflow hoàn tất, không bảo đảm 75% thời gian thực. Không có dữ liệu progress chính xác thì ưu tiên hiển thị tên bước và thời điểm quan sát.
 
-### Mã lỗi ổn định và thông điệp có thể thay đổi
+### 6.3. Operation hoàn tất
 
-Client nên dựa vào mã lỗi có cấu trúc như `RESOURCE_PROFILE_UNSUPPORTED`, `QUOTA_EXCEEDED` hoặc `SERVICE_NOT_FOUND`, không phân tích chuỗi thông báo tự do. Thông điệp có thể được cải thiện, dịch sang ngôn ngữ khác hoặc bổ sung ngữ cảnh; mã lỗi cần giữ ý nghĩa ổn định trong phạm vi phiên bản API.
+~~~json
+{
+  "operationId": "op-01JBOOKINGDB001",
+  "phase": "Succeeded",
+  "targetRef": {
+    "kind": "DatabaseClaim",
+    "id": "claim-7f2a"
+  },
+  "finishedAt": "2026-12-01T08:06:00Z",
+  "result": {
+    "claimRef": "claim:org-rental/claim-7f2a",
+    "resourceInstanceRef": "resource-instance:org-rental/ri-a125",
+    "bindingRef": "binding:org-rental/bnd-91f0",
+    "readiness": "Ready"
+  },
+  "error": null
+}
+~~~
 
-Một mã lỗi nên chỉ một điều kiện đủ rõ để client quyết định cách xử lý. Tránh dùng một mã chung như `INVALID_REQUEST` cho mọi lỗi từ thiếu trường, sai enum tới không đủ quota nếu client cần phản ứng khác nhau.
+Ở đây <code>Succeeded</code> là **trạng thái kết thúc của operation**; <code>Ready</code> là **trạng thái sử dụng của claim/resource** tại thời điểm xác nhận. Sau một thời gian, database có thể suy giảm hoặc đổi trạng thái mà không làm operation cấp phát lịch sử chuyển ngược sang <code>Failed</code>.
 
-## Retry, idempotency và xung đột cập nhật
+### 6.4. Phân biệt bốn loại định danh
 
-### Chỉ retry khi hành động an toàn
+| ID | Đại diện | Khi nào thay đổi? |
+| --- | --- | --- |
+| <code>requestId</code> | Một lần tiếp nhận HTTP/yêu cầu để truy vết | Mỗi request có thể khác, kể cả retry |
+| <code>operationId</code> | Một lần thay đổi đã ghi nhận vào workflow | Ổn định cho cùng thao tác, có thể trả lại qua idempotency |
+| <code>claimId</code> | Nhu cầu logic đã đăng ký | Giữ khi đổi tên hoặc đổi backend nếu claim còn nguyên |
+| <code>resourceInstanceId</code> | Một lần cấp phát tài nguyên thực tế | Mới khi instance cũ bị hủy và tạo lại |
 
-Không phải lỗi nào cũng nên retry. Lỗi validation, quyền hoặc policy cần sửa điều kiện. Lỗi tạm thời có thể retry nếu thao tác được thiết kế an toàn. Với timeout không rõ kết quả, client cần truy vấn operation hoặc resource trước khi gửi lại.
+Không dùng provider resource ID làm ID duy nhất của claim logic. Khi đổi backend, service vẫn cần tra cứu được cùng nhu cầu trong catalog, trong khi lịch sử instance được bảo toàn.
 
-API nên công bố hướng retry qua HTTP status, mã lỗi, `Retry-After` nếu phù hợp và tài liệu hợp đồng. Client cần dùng exponential backoff có giới hạn và jitter khi nhiều client có thể retry cùng lúc.
+## 7. Mô hình trạng thái: operation, claim và health không phải một
 
-### Idempotency cho thao tác tạo
+Hợp đồng nên tách **trạng thái xử lý yêu cầu** khỏi **trạng thái tài nguyên sau xử lý**.
 
-Với thao tác tạo resource, client có thể gửi `Idempotency-Key`. Server lưu khóa cùng danh tính gọi và dấu vân tay của request trong một khoảng thời gian được công bố. Nếu cùng khóa và cùng nội dung được gửi lại, server trả lại kết quả hoặc operation tương ứng. Nếu cùng khóa được dùng với nội dung khác, server trả lỗi xung đột rõ ràng.
+### 7.1. Operation phase
 
-Idempotency key không thay thế định danh resource, kiểm tra quyền hoặc kiểm tra trùng tên. Nó giúp một lần thử lại mạng không tạo thêm tác động ngoài ý muốn.
+Một state machine tham khảo cho operation:
 
-### Kiểm soát cập nhật đồng thời
+~~~mermaid
+stateDiagram-v2
+    [*] --> Accepted
+    Accepted --> Planning
+    Planning --> Provisioning
+    Provisioning --> Configuring
+    Configuring --> Succeeded
+    Planning --> Failed: Không đáp ứng constraints
+    Provisioning --> Failed: Lỗi không thể khắc phục
+    Configuring --> Failed: Binding / kiểm tra không đạt
+    Accepted --> Cancelling: Có thể hủy
+    Planning --> Cancelling: Có thể hủy
+    Provisioning --> Cancelling: Nếu backend hỗ trợ
+    Cancelling --> Cancelled: Đã xác nhận hủy
+    Cancelling --> Failed: Hủy thất bại
+    Succeeded --> [*]
+    Failed --> [*]
+    Cancelled --> [*]
+~~~
 
-Hai người dùng có thể cập nhật cùng một resource gần như đồng thời. Nếu API không phát hiện xung đột, cập nhật sau có thể ghi đè thay đổi của người trước.
+State machine này minh họa **tập pha cơ bản**, không yêu cầu mọi operation đi qua đúng từng bước. Một số hệ thống có pha <code>WaitingForApproval</code>, <code>Retrying</code> hoặc <code>Compensating</code>. Nếu dùng chúng, phải định nghĩa chúng là phase độc lập hay condition bổ trợ, không để client phải đoán.
 
-Với resource có phiên bản, API có thể trả `ETag` hoặc `version` và yêu cầu client gửi điều kiện cập nhật như `If-Match`. Nếu phiên bản đã thay đổi, server trả `412 Precondition Failed` hoặc một lỗi xung đột được công bố. Client đọc trạng thái mới, hợp nhất thay đổi và gửi lại khi phù hợp.
+**Operation terminal** (như <code>Succeeded</code>, <code>Failed</code>, <code>Cancelled</code>) là kết quả cuối của một lần xử lý. Nếu muốn thử lại một lỗi terminal bằng workflow mới, nên tạo **operation mới có ID mới** hoặc công bố rõ quy tắc retry; không âm thầm tái sử dụng operation terminal cho một hành động khác.
+
+### 7.2. Resource claim phase
+
+Resource claim có thể có trạng thái riêng:
+
+| Phase | Ý nghĩa |
+| --- | --- |
+| **Pending** | Đã khai báo, chưa đủ quan sát để kết luận |
+| **Provisioning** | Đang cấp phát hoặc cấu hình |
+| **Ready** | Đã xác nhận những điều kiện sử dụng mà contract yêu cầu |
+| **Degraded** | Có tồn tại nhưng một phần điều kiện vận hành không còn đạt |
+| **Blocked** | Không thể tiếp tục do policy, quota hoặc dependency cần xử lý |
+| **Deleting** | Đang thu hồi theo lifecycle |
+| **Deleted** | Hoàn tất thu hồi theo định nghĩa sản phẩm |
+
+Một claim có thể <code>Ready</code> ngay sau operation đầu tiên, sau đó chuyển <code>Degraded</code> khi backup bị hỏng hoặc network binding không còn đúng. Đây **không làm thay đổi** kết quả lịch sử của operation đã thành công.
+
+### 7.3. Runtime health lại là lớp khác
+
+- **Lifecycle logic:** Service <code>booking</code> đang <code>active</code>.
+- **Operation:** Lần cấp database vừa <code>Succeeded</code>.
+- **Claim status:** Database claim hiện <code>Ready</code>.
+- **Runtime health:** API booking trên production đang trả lỗi <code>5xx</code>.
+
+Bốn thông tin trả lời bốn câu hỏi khác nhau. Trộn tất cả thành một <code>status</code> sẽ khiến service catalog không thể phục vụ chính xác deployment, incident và vòng đời.
+
+### 7.4. Condition và reason
+
+Một phase tổng quát khó giải thích khi gặp lỗi. Nên trả thêm conditions:
+
+~~~yaml
+status:
+  observedGeneration: 4
+  phase: Degraded
+  lastObservedAt: "2026-12-01T08:15:00Z"
+  conditions:
+    - type: Provisioned
+      status: "True"
+      reason: ProviderResourceExists
+    - type: BackupPolicySatisfied
+      status: "False"
+      reason: BackupConfigurationDrift
+    - type: ConsumerAccessReady
+      status: "True"
+      reason: AccessBindingVerified
+~~~
+
+Các giá trị <code>True</code>, <code>False</code> và <code>Unknown</code> giúp phân biệt **đã xác nhận**, **chưa đạt** và **chưa có bằng chứng**. Tùy schema, conditions có thể có <code>message</code>, <code>lastTransitionTime</code>, nguồn quan sát và liên kết sự cố.
+
+Chỉ chủ thể có thẩm quyền mới được sửa <code>status</code>. Client khai báo <code>spec</code>; controller/provider cập nhật observed fields. <code>observedGeneration</code> giúp xác định status đã phản ánh phiên bản spec mới hay vẫn thuộc yêu cầu cũ.
+
+## 8. Hợp đồng lỗi: từ HTTP status đến hành động khắc phục
+
+Một câu trả lời như “500 Internal Server Error” không đủ để developer biết cần sửa manifest, chờ quota hay liên hệ đội platform. Một hợp đồng lỗi có cấu trúc giúp **API**, **CLI**, **portal**, **SDK** và **support** phân loại cùng một cách.
+
+### 8.1. Mẫu error envelope
+
+~~~json
+{
+  "error": {
+    "code": "CAPABILITY_UNAVAILABLE",
+    "message": "Không có backend được phê duyệt đáp ứng PostgreSQL 16 trong phạm vi staging này.",
+    "category": "capability",
+    "retryable": false,
+    "fieldErrors": [
+      {
+        "path": "spec.engine.majorVersion",
+        "code": "UNSUPPORTED_VALUE",
+        "message": "Phiên bản yêu cầu hiện không có backend phù hợp."
+      }
+    ],
+    "nextActions": [
+      {
+        "action": "VIEW_SUPPORTED_CAPABILITIES",
+        "label": "Xem engine và phiên bản được hỗ trợ"
+      },
+      {
+        "action": "REQUEST_EXCEPTION",
+        "label": "Yêu cầu đánh giá trường hợp đặc biệt"
+      }
+    ],
+    "requestId": "req-7f2a",
+    "operationId": null
+  }
+}
+~~~
+
+Các trường có nhiệm vụ riêng:
+
+- <code>code</code>: tên máy đọc được, ổn định giữa các lần thay đổi câu chữ.
+- <code>message</code>: giải thích ngắn gọn cho người dùng.
+- <code>category</code>: nhóm lỗi giúp tổng hợp và hướng dẫn.
+- <code>retryable</code>: tại thời điểm trả, server có đề nghị thử lại không; có thể đi kèm <code>retryAfterSeconds</code>.
+- <code>fieldErrors</code>: trỏ đúng trường đầu vào cần sửa, không bắt developer dò một chuỗi lỗi dài.
+- <code>nextActions</code>: gợi ý cụ thể như xem capability, giảm storage, yêu cầu quota hoặc mở trang runbook.
+- <code>requestId</code>: mã hỗ trợ tra log và audit; không nên chứa thông tin cá nhân hoặc secret.
+
+**Không chỉ dựa vào tên HTTP status để phân loại lỗi**. Hai lỗi đều là <code>422</code> có thể có hướng xử lý rất khác: một do dữ liệu đầu vào sai semantic, một do backend không thể đáp ứng constraint. Client cần dựa vào <code>code</code> đã công bố.
+
+### 8.2. Bảng trạng thái HTTP
+
+| HTTP status | Trường hợp điển hình | Developer nên làm |
+| --- | --- | --- |
+| **400 Bad Request** | JSON không parse được, header sai định dạng | Sửa cú pháp request |
+| **401 Unauthorized** | Thiếu hoặc không hợp lệ thông tin xác thực | Đăng nhập/lấy credential hợp lệ |
+| **403 Forbidden** | Caller đã xác thực nhưng không được phép thực hiện | Xem quyền và yêu cầu phê duyệt phù hợp |
+| **404 Not Found** | Tài nguyên không tồn tại hoặc bị che theo policy | Kiểm tra ref và quyền, không suy đoán thông tin không được phép |
+| **409 Conflict** | Slug đã có, idempotency key xung đột, revision không tương thích | Resolve conflict hoặc truy xuất operation cũ |
+| **412 Precondition Failed** | Header <code>If-Match</code> không khớp ETag hiện tại | Đọc trạng thái mới rồi cân nhắc cập nhật |
+| **422 Unprocessable Content** | Cú pháp đúng nhưng semantic/policy của spec không được đáp ứng | Sửa trường hoặc chọn class/capability khác |
+| **429 Too Many Requests** | Giới hạn request/rate | Tôn trọng <code>Retry-After</code>, backoff |
+| **500 Internal Server Error** | Lỗi nội bộ chưa phân loại | Tra requestId, báo support nếu kéo dài |
+| **502 Bad Gateway** | Phản hồi không hợp lệ từ dependency upstream | Backoff/truy xuất operation; tránh tạo trùng |
+| **503 Service Unavailable** | Nền tảng hoặc dependency chưa phục vụ được | Retry có kiểm soát theo hướng dẫn |
+| **504 Gateway Timeout** | API gateway hết thời gian đợi upstream | Kiểm tra operation hoặc idempotency trước khi gửi lại |
+
+Bảng là **mapping khuyến nghị tham khảo**; một tổ chức cần chuẩn hóa semantics thực tế của từng endpoint. Ví dụ chính sách chặn có thể được biểu diễn bằng <code>403</code> nếu caller không được quyền, hoặc <code>422</code> khi request đã được quyền nhưng vi phạm constraint nghiệp vụ. Quan trọng là code cụ thể và hành động khắc phục.
+
+### 8.3. Ba nhóm lỗi có vòng đời khác nhau
+
+**Lỗi tại thời điểm tiếp nhận:** schema sai, không có quyền, ref sai hoặc class bị cấm. API có thể trả 4xx, không tạo operation provision. Nếu có audit, ghi quyết định từ chối mà không lưu secret.
+
+**Lỗi sau khi operation đã được chấp nhận:** backend hết quota, provider timeout, tạo database được nhưng chưa binding, approval hết hạn. HTTP request ban đầu vẫn đã nhận đúng; operation chuyển sang <code>Failed</code> hoặc trạng thái đang retry với <code>error</code>/<code>conditions</code> phù hợp.
+
+**Lỗi trạng thái vận hành sau khi đã Ready:** backup drift, mất mạng, database degraded. Cập nhật **resource health/condition** và incident, không sửa ngược lịch sử operation đã thành công.
+
+Nhờ phân loại, portal không hiển thị lỗi vận hành như “request validation failed” và client không coi operation đã kết thúc thành một lỗi HTTP vô danh.
+
+## 9. Định nghĩa catalog mã lỗi ổn định
+
+Một error catalog nội bộ nên có tên, ý nghĩa, tính retry, chủ thể hỗ trợ và gợi ý sửa. Ví dụ:
+
+| Error code | Loại | Retry? | Cách xử lý |
+| --- | --- | --- | --- |
+| <code>INVALID_SCHEMA</code> | Validation | Không, nếu payload giữ nguyên | Sửa kiểu hoặc trường bắt buộc |
+| <code>UNKNOWN_SERVICE_REF</code> | Reference | Không trước khi sửa ref | Chọn service tồn tại và có quyền xem |
+| <code>ENVIRONMENT_BINDING_DENIED</code> | Policy | Không trước khi đổi yêu cầu/quyền | Không bind staging sang database production |
+| <code>CLASS_NOT_ALLOWED</code> | Policy | Không | Chọn class được phép hoặc xin ngoại lệ |
+| <code>CAPABILITY_UNAVAILABLE</code> | Capability | Thường không nếu constraints giữ nguyên | Chọn version/region/class được hỗ trợ |
+| <code>QUOTA_EXCEEDED</code> | Capacity/policy | Có điều kiện | Giảm nhu cầu, xin thêm quota |
+| <code>PROVIDER_RATE_LIMITED</code> | Transient | Có | Backoff theo retry policy |
+| <code>PROVIDER_TIMEOUT</code> | Unknown outcome | Có kiểm soát | Quan sát instance/operation trước khi retry |
+| <code>BINDING_FAILED</code> | Provisioning | Tùy nguyên nhân | Kiểm tra IAM/network, xem runbook |
+| <code>RESOURCE_HAS_ACTIVE_CONSUMERS</code> | Lifecycle | Không trước khi xử lý dependency | Gỡ binding hoặc migration |
+| <code>STALE_RESOURCE_VERSION</code> | Concurrency | Có sau khi đọc lại | Lấy ETag mới và áp dụng thay đổi tương thích |
+| <code>INTERNAL_ERROR</code> | Platform | Tùy phân loại | Dùng requestId để điều tra |
+
+Không khẳng định mọi lỗi tạm thời đều retry được an toàn. Với provider timeout, **không chắc** provider đã tạo tài nguyên hay chưa. Platform phải xác định kết quả theo operation ID/external resource ID hoặc thực hiện reconcile idempotent.
+
+### 9.1. Chuẩn hóa lỗi từ adapter
+
+Cloud provider có thể trả rất nhiều dạng lỗi: mã nguyên bản, thông điệp dài, endpoint nội bộ, vùng, identity hoặc thông tin nhạy cảm. Adapter nên dịch các lỗi đó sang code của platform có ý nghĩa, đồng thời giữ **diagnostic detail** ở log/tracing được phân quyền.
 
 Ví dụ:
 
-```http
-GET /v1/environments/env-42
-```
+~~~text
+Provider trả: Throttling / TooManyRequests
+       ↓
+Adapter: PROVIDER_RATE_LIMITED, retryable=true
+       ↓
+Operation: phase=Provisioning, condition=RetryScheduled
+       ↓
+Portal: "Nền tảng đang thử lại theo lịch; bạn không cần tạo yêu cầu mới."
+~~~
 
-```http
+Ngược lại, một lỗi <code>AccessDenied</code> từ provider có thể do **role của adapter được cấu hình sai**, chứ không phải developer thiếu quyền. Đừng trả <code>403 Forbidden</code> cho developer chỉ vì upstream trả 403; cần phân biệt quyền của caller và lỗi vận hành nội bộ.
+
+## 10. Idempotency: yêu cầu thử lại không được tạo tài nguyên trùng
+
+Giả sử client gửi yêu cầu tạo database, server nhận và lưu operation, nhưng kết nối HTTP bị cắt trước khi phản hồi tới client. Client **không biết** thao tác đã được chấp nhận hay chưa.
+
+Nếu gửi lại cùng payload mà không có cơ chế bảo vệ, có thể tạo:
+
+- Hai claim cho một nhu cầu logic.
+- Hai database instance và hai hóa đơn.
+- Hai binding đến những instance khác nhau.
+- Trạng thái catalog khó đối soát.
+
+### 10.1. Hợp đồng Idempotency-Key
+
+Một quy ước tốt:
+
+1. Client gửi <code>Idempotency-Key</code> duy nhất cho **ý định tạo một thao tác**.
+2. Server xác định phạm vi key theo tenant, caller hoặc resource/action được công bố; lưu fingerprint của request đã chuẩn hóa.
+3. **Cùng key + cùng payload** trong cửa sổ giữ key được trả về cùng operation hoặc kết quả tương đương.
+4. **Cùng key + payload khác** được từ chối bằng conflict có mã cụ thể.
+5. Khi key hết hạn, server vẫn phải dựa vào unique constraint/reconciliation để tránh tạo bản ghi logic trùng.
+6. Hệ thống worker/adapter dùng operation ID hoặc token riêng để tránh lặp resource khi retry nội bộ.
+
+Ví dụ client retry:
+
+~~~http
+POST /api/v1/resource-claims HTTP/1.1
+Idempotency-Key: booking-db-staging-create-001
+Content-Type: application/json
+
+{ "...": "cùng request đã gửi lần trước" }
+~~~
+
+Server trả lại operation <code>op-01JBOOKINGDB001</code> hoặc kết quả resource tương ứng theo hợp đồng. Phần body rút gọn chỉ minh họa cơ chế retry; payload thực phải giữ đúng schema và nội dung ban đầu.
+
+### 10.2. Operation ID khác request ID
+
+Một request HTTP retry mới có thể nhận <code>requestId</code> mới để tracing, nhưng **cùng operation ID** khi idempotency match. Hệ thống không nên gộp hai ID này hoặc coi requestId là định danh tác vụ dài hạn.
+
+### 10.3. Khi kết quả của provider chưa rõ
+
+Nếu provider timeout giữa chừng:
+
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    participant API as Self-service API
+    participant Store as Operation Store
+    participant Ctrl as Controller
+    participant Prov as Provider
+    Dev->>API: Tạo claim + idempotency key
+    API->>Store: Ghi claim và operation
+    API-->>Dev: 202 Accepted
+    Ctrl->>Prov: Tạo database theo operationId
+    Prov--xCtrl: Timeout, kết quả chưa rõ
+    Ctrl->>Prov: Tra cứu bằng tag/operationId/external ID
+    Prov-->>Ctrl: Database đã tồn tại
+    Ctrl->>Store: Liên kết instance, tiếp tục binding
+    Dev->>API: Retry cùng key
+    API->>Store: Đọc operation cũ
+    API-->>Dev: Trả cùng operationId + trạng thái hiện tại
+~~~
+
+Điểm quan trọng là **đối soát trước khi tạo lại**. Một lệnh <code>create</code> cloud có thể không idempotent tự thân. Adapter cần dùng token do provider hỗ trợ, external ID/labels, kiểm tra inventory và giao dịch nội bộ để giảm rủi ro cấp phát trùng.
+
+## 11. Cập nhật có điều kiện và kiểm soát cạnh tranh
+
+Self-service API không chỉ tạo mới; developer có thể tăng dung lượng, thêm consumer hoặc thay deletion policy. Hai người cùng cập nhật có thể ghi đè lẫn nhau.
+
+Một mẫu API:
+
+~~~http
+GET /api/v1/resource-claims/claim-7f2a HTTP/1.1
+~~~
+
+~~~http
 HTTP/1.1 200 OK
-ETag: "version-7"
-```
-
-```http
-PATCH /v1/environments/env-42
-If-Match: "version-7"
-Content-Type: application/merge-patch+json
+ETag: "claim-generation-4"
+Content-Type: application/json
 
 {
-  "resourceProfile": "large"
+  "id": "claim-7f2a",
+  "metadata": {
+    "generation": 4
+  },
+  "spec": {
+    "capacity": { "minStorageGiB": 20 },
+    "deletionPolicy": "retain-until-approved"
+  },
+  "status": {
+    "observedGeneration": 4,
+    "phase": "Ready"
+  }
 }
-```
+~~~
 
-Điều kiện phiên bản giúp bảo vệ thay đổi đồng thời. Cách biểu diễn phiên bản và semantics của PATCH cần được định nghĩa trong API.
+Sau đó client cập nhật:
 
-## Tương thích và tiến hóa hợp đồng
+~~~http
+PATCH /api/v1/resource-claims/claim-7f2a HTTP/1.1
+If-Match: "claim-generation-4"
+Content-Type: application/json
 
-Hợp đồng của Platform thường được sử dụng bởi nhiều nhóm và pipeline. Một thay đổi nhỏ trong schema có thể làm hỏng automation ở nơi đội nền tảng không kiểm soát trực tiếp. Vì vậy, cần phân biệt thay đổi tương thích và thay đổi phá vỡ.
+{
+  "spec": {
+    "capacity": { "minStorageGiB": 40 }
+  }
+}
+~~~
 
-### Thay đổi thường có thể tương thích
+Nếu generation hiện tại đã thay đổi, server trả <code>412 Precondition Failed</code> với <code>STALE_RESOURCE_VERSION</code> thay vì âm thầm ghi đè. Server cũng phải xác định semantics của PATCH: đây là merge patch, JSON Patch hay cập nhật nguyên object; đoạn request trên là ví dụ quy ước riêng, **không tự động tương đương với mọi chuẩn PATCH**.
 
-- Thêm một trường response tùy chọn mà client được yêu cầu bỏ qua trường chưa biết.
-- Thêm một endpoint mới mà không thay đổi endpoint hiện tại.
-- Thêm một mã lỗi mới khi client có nhánh xử lý mặc định an toàn.
-- Bổ sung metadata không làm thay đổi ý nghĩa trường hiện có.
+Việc thay đổi desired spec không đồng nghĩa instance đã tăng dung lượng xong. API có thể trả operation cập nhật riêng, rồi client theo dõi tới lúc observedGeneration bắt kịp.
 
-### Thay đổi có nguy cơ phá vỡ client
+### 11.1. Những thay đổi cần kế hoạch, không chỉ PATCH
 
-- Xóa hoặc đổi tên trường đang được sử dụng.
-- Đổi kiểu dữ liệu hoặc đơn vị của trường.
-- Chuyển trường tùy chọn thành bắt buộc.
-- Thay đổi ý nghĩa của trạng thái hoặc mã lỗi đã công bố.
-- Thu hẹp enum đầu vào theo cách khiến request hợp lệ trước đây bị từ chối.
-- Thay đổi semantics của thao tác, chẳng hạn một lệnh trước đây chỉ kiểm tra nhưng nay lại thay đổi resource.
+- Thay engine family hoặc major version.
+- Đổi vùng cư trú dữ liệu.
+- Hạ class từ business-critical xuống sandbox.
+- Thay retention/deletion policy của dữ liệu production.
+- Chuyển resource sang backend mới.
+- Thêm consumer bên ngoài phạm vi service/tenant ban đầu.
 
-Client nên bỏ qua trường response chưa biết khi hợp đồng cho phép, nhưng không được bỏ qua trường đầu vào bắt buộc mà nó không hiểu. Với enum trạng thái hoặc loại resource, cần có cách xử lý giá trị chưa biết để client không bị lỗi khi server bổ sung trạng thái mới. Cách xử lý an toàn cần được mô tả trong tài liệu API.
+Những thay đổi này có thể cần migration, backup, change window, approval và rollback plan. Hợp đồng phải mô tả bước **preview/plan** và người phê duyệt nếu có, tránh khiến người dùng nghĩ sửa JSON luôn là thao tác tức thời.
 
-### Quản lý phiên bản và ngừng hỗ trợ
+## 12. Hợp đồng xóa: an toàn theo quan hệ và dữ liệu
 
-Có thể dùng version trong URL như `/v1` hoặc cơ chế version header. Dù chọn cách nào, nền tảng cần công bố chính sách tương thích, thời gian hỗ trợ, quy trình thông báo và kế hoạch ngừng phiên bản cũ.
+Một developer muốn xóa database staging. Hệ thống cần trả lời: database còn consumer không, có data retention không, instance có được chia sẻ không?
 
-Khi cần thay đổi phá vỡ, nên cung cấp phiên bản mới hoặc lộ trình chuyển đổi rõ ràng. Có thể phát hành cảnh báo deprecation, tài liệu migration, ví dụ trước/sau và dữ liệu sử dụng để xác định client còn phụ thuộc. Không nên xóa endpoint đang dùng mà không có thời gian chuyển đổi đã công bố.
+Không nên chỉ cung cấp <code>DELETE /instances/{providerId}</code> rồi xóa ngay. Hợp đồng đề xuất hướng đến **claim logic** với kiểm tra quyền và phụ thuộc.
 
-Schema, tài liệu API, ví dụ request/response và bộ kiểm tra hợp đồng cần được quản lý cùng phiên bản. Contract test giữa client và server có thể phát hiện sớm việc triển khai không còn đáp ứng hợp đồng đã công bố.
+### 12.1. Ví dụ yêu cầu thu hồi
 
-## Bảo mật và quyền riêng tư trong hợp đồng
+~~~http
+POST /api/v1/resource-claims/claim-7f2a:deprovision HTTP/1.1
+Content-Type: application/json
+Idempotency-Key: deprovision-booking-db-staging-001
 
-Hợp đồng cần thể hiện rõ ranh giới tin cậy:
+{
+  "reason": "Đã kết thúc kiểm thử staging",
+  "retainSnapshot": true
+}
+~~~
 
-- Không tin trường `owner`, `requestedBy` hoặc `tenantId` do client gửi nếu server có thể xác định từ danh tính đã xác thực.
-- Không nhận secret dạng rõ nếu có thể dùng secret reference hoặc quy trình cấp phát qua secret manager.
-- Không trả credential trong response, operation detail, catalog hoặc log.
-- Kiểm tra quyền trên từng resource và hành động, kể cả endpoint đọc trạng thái operation.
-- Giới hạn kích thước request, số phần tử, độ dài chuỗi và tần suất gọi.
-- Kiểm tra các trường URL, path hoặc tên tài nguyên để tránh injection và truy cập ngoài phạm vi.
-- Giới hạn thông tin lỗi để không tiết lộ resource mà người gọi không có quyền nhìn thấy.
-- Ghi audit về quyết định và thay đổi quan trọng, đồng thời giới hạn quyền đọc audit.
+Đây là **đường API tự thiết kế**; dấu <code>:</code> trong path không phải bắt buộc. Có thể dùng <code>DELETE</code> nếu semantics phù hợp. Quan trọng là deprovision có kiểm tra và trạng thái riêng.
 
-Một API trả lỗi `404` thay vì `403` trong một số trường hợp có thể giúp tránh tiết lộ sự tồn tại của resource. Quyết định này cần nhất quán và được cân nhắc theo mô hình bảo mật của nền tảng.
+### 12.2. Hợp đồng lỗi khi còn consumer
 
-## Tài liệu hóa hợp đồng để nhiều giao diện cùng sử dụng
+~~~http
+HTTP/1.1 409 Conflict
+Content-Type: application/json
 
-Một hợp đồng không chỉ dành cho người gọi API trực tiếp. Portal cần biết trường nào hiển thị, cách kiểm tra và thông báo lỗi ra sao. CLI cần biết kiểu dữ liệu, exit code, trạng thái và quy tắc retry. Pipeline cần biết request có idempotent không và cách chờ operation. Tài liệu vì vậy nên mô tả:
+{
+  "error": {
+    "code": "RESOURCE_HAS_ACTIVE_CONSUMERS",
+    "category": "lifecycle",
+    "message": "Chưa thể thu hồi database vì còn workload đang sử dụng.",
+    "retryable": false,
+    "details": {
+      "activeBindingCount": 2
+    },
+    "nextActions": [
+      {
+        "action": "REVIEW_BINDINGS",
+        "label": "Xem các liên kết cần tháo hoặc chuyển đổi"
+      }
+    ],
+    "requestId": "req-delete-01"
+  }
+}
+~~~
 
-1. Mục đích và phạm vi của khả năng.
-2. Danh tính và quyền cần có.
-3. Endpoint, method và phiên bản.
-4. Schema đầu vào, trường bắt buộc, giá trị mặc định và miền giá trị.
-5. Response thành công đồng bộ hoặc bất đồng bộ.
-6. Resource representation và operation state model.
-7. Mã HTTP, mã lỗi nghiệp vụ và cách xử lý.
-8. Idempotency, retry, timeout và concurrency.
-9. Giới hạn, quota, rate limit và chính sách bảo vệ.
-10. Quy tắc tương thích, deprecation và migration.
+Chỉ trả danh sách consumer cụ thể khi caller được quyền xem. Không liệt kê workload của tenant khác chỉ để giải thích conflict.
 
-Tài liệu nên có ví dụ hoàn chỉnh cho luồng thành công, lỗi đầu vào, thiếu quyền, vượt quota, timeout và truy vấn trạng thái. Ví dụ cần được kiểm tra cùng schema để tránh tài liệu và triển khai bị lệch nhau.
+Nếu đủ điều kiện, trả <code>202 Accepted</code> với **operation thu hồi**. Ngay cả khi API đã chấp nhận, instance vẫn có thể còn trong trạng thái <code>Deleting</code> cho tới khi provider xác nhận; backup/retention có thể kéo dài hơn vòng đời workload.
 
-## Ví dụ hoàn chỉnh: tạo môi trường staging cho `orders-api`
+### 12.3. Không áp dụng cascade delete bừa bãi
 
-Giả sử lập trình viên gửi request tạo staging với profile `standard`.
+Ví dụ queue có thể phục vụ cả booking và notification; database có thể chứa dữ liệu theo chính sách retention. Việc xóa một Service entity khỏi catalog không nên tự động làm biến mất toàn bộ tài nguyên provider. Kiểm tra **reverse dependency**, owner, data classification và policy là một phần của hợp đồng, không phải xử lý thủ công sau khi sự cố xảy ra.
 
-**Trường hợp được tiếp nhận:** API xác thực người dùng, kiểm tra schema, quyền, policy và quota. Nếu hợp lệ, server lưu request, tạo operation `op-8f31a` và trả `202 Accepted`. Người dùng biết request đã được tiếp nhận và có URL để theo dõi.
+## 13. Bảo mật trong request, response và lỗi
 
-**Trong lúc xử lý:** operation chuyển từ `PENDING` sang `RUNNING`. Response trạng thái có thể cho biết `currentStep` là `provision-environment`, sau đó là `configure-access` và `verify-connectivity`. Resource có thể xuất hiện ở trạng thái `PROVISIONING` trước khi sẵn sàng.
+Một contract có thể rất tiện nhưng gây rủi ro nếu trả dữ liệu không đúng quyền. Những nguyên tắc cần áp dụng xuyên suốt:
 
-**Hoàn tất:** sau khi tài nguyên tồn tại, đúng profile, quyền truy cập hợp lệ và kiểm tra kết nối đạt, operation chuyển `SUCCEEDED`; resource chuyển `READY`. Client nhận định danh resource và các liên kết cần thiết.
+1. **Authentication:** xác định caller; phân biệt client người dùng, CI và controller.
+2. **Authorization:** kiểm tra quyền trên service, environment, resource và hành động; không suy ra quyền từ việc biết ID.
+3. **Tenant isolation:** mọi ref và truy vấn phải được phân giải trong phạm vi phù hợp, kể cả idempotency store và operation lookup.
+4. **Không trả secret trong status:** trả secret reference hoặc phương thức truy cập được cấp quyền qua hệ thống bí mật phù hợp.
+5. **Lọc lỗi:** không để raw provider errors lộ credential, account ID nhạy cảm, network private detail hoặc thông tin tenant khác.
+6. **Audit:** ghi ai yêu cầu gì, đối tượng nào, policy decision, operation ID và thời điểm; che dữ liệu nhạy cảm.
+7. **Rate limit và abuse protection:** bảo vệ endpoint tạo tài nguyên tốn chi phí.
+8. **Least privilege:** controller/adapter dùng identity chỉ có quyền tối thiểu với backend.
 
-**Sai profile:** nếu người dùng gửi `resourceProfile: "xlarge"` nhưng profile này không được hỗ trợ, API trả `422` với mã `RESOURCE_PROFILE_UNSUPPORTED`, trường lỗi là `resourceProfile` và danh sách giá trị được phép. Client sửa request trước khi gửi lại.
+### 13.1. Lỗi 404 hay 403 khi người gọi không có quyền xem?
 
-**Không đủ quota:** nếu nhóm đã hết quota, API trả mã `QUOTA_EXCEEDED` theo quy ước của nền tảng. Response có thể nêu giới hạn và thời điểm thử lại nếu có thông tin đáng tin cậy. Client không nên retry liên tục khi điều kiện quota chưa thay đổi.
+Cả hai cách có thể được dùng tùy chính sách tiết lộ thông tin. Ví dụ một tenant không nên biết service ID thuộc tenant khác có tồn tại hay không. API có thể trả <code>404</code> thống nhất cho đối tượng không thể xem. Tuy nhiên đối với tài nguyên caller có quyền đọc nhưng không được deploy, <code>403</code> cùng mã lỗi rõ ràng sẽ hữu ích hơn.
 
-**Timeout sau khi tiếp nhận:** nếu client không nhận được phản hồi nhưng đã gửi idempotency key, client gửi lại cùng request và cùng khóa. Server trả lại operation đã tạo, tránh tạo thêm môi trường.
+Quyết định cần nhất quán giữa API và portal, đồng thời giữ audit nội bộ đủ để support điều tra.
 
-**Lỗi xác minh:** nếu môi trường đã được tạo nhưng kết nối thử thất bại, operation không được đánh dấu `SUCCEEDED`. Server trả trạng thái đang xử lý, thất bại hoặc cần can thiệp theo mô hình đã công bố, kèm mã lỗi và request ID. Người dùng có thể theo dõi cùng operation và biết bước cần xử lý.
+### 13.2. Dữ liệu không nên xuất hiện trong phản hồi công khai
 
-## Checklist rà soát hợp đồng
+Không trả mật khẩu database, khóa ký, raw cloud credential, token triển khai, full provider request chứa secret hoặc thông tin nội bộ không liên quan. Với endpoint, có thể trả địa chỉ hoặc binding reference nếu user có quyền; còn thông tin đăng nhập cần cấp qua secret manager hoặc workload identity.
 
-Trước khi công bố API hoặc khả năng tự phục vụ, hãy kiểm tra:
+## 14. Quan sát trạng thái và đối soát
 
-- [ ] Resource, request và operation được phân biệt rõ.
-- [ ] Mỗi trường đầu vào có kiểu, ý nghĩa, đơn vị, giới hạn và tính bắt buộc rõ ràng.
-- [ ] Giá trị mặc định, `null` và trường bị bỏ qua có semantics được công bố.
-- [ ] Server xác định danh tính và kiểm tra quyền; không tin dữ liệu sở hữu do client tự khai báo.
-- [ ] Response phân biệt hoàn tất đồng bộ với tiếp nhận bất đồng bộ.
-- [ ] Resource state và operation state có ý nghĩa riêng và chuyển đổi hợp lệ.
-- [ ] Mã HTTP và mã lỗi nghiệp vụ đủ rõ để client quyết định hành động.
-- [ ] Lỗi có request ID, chi tiết an toàn và thông tin trường liên quan khi phù hợp.
-- [ ] Retry, idempotency và cập nhật đồng thời được định nghĩa.
-- [ ] Quy tắc versioning, tương thích và deprecation được công bố.
-- [ ] Response không làm lộ secret hoặc dữ liệu ngoài phạm vi quyền.
-- [ ] Ví dụ và tài liệu được kiểm tra cùng schema và triển khai.
+Self-service API có thể nhận yêu cầu thành công, nhưng backend vẫn thay đổi sau đó. Muốn trạng thái đáng tin cậy cần có **reconciliation**:
 
-Hợp đồng tốt giúp Platform cung cấp một khả năng theo cách có thể dự đoán và tích hợp. Khi đầu vào, kết quả, trạng thái và lỗi được định nghĩa rõ, lập trình viên có thể tự động hóa công việc, giao diện có thể hướng dẫn đúng và đội nền tảng có thể thay đổi hệ thống phía sau mà vẫn duy trì trải nghiệm ổn định.
+~~~mermaid
+flowchart TD
+    DES["Desired spec + generation"] --> CTRL["Controller / Reconciler"]
+    CTRL --> BACK["Provider / Runtime"]
+    BACK --> OBS["Observed instance, health, binding"]
+    OBS --> COMP{"Đáp ứng contract hiện tại?"}
+    COMP -->|"Có"| READY["Ready + observedGeneration"]
+    COMP -->|"Chưa"| RETRY{"Có thể sửa an toàn?"}
+    RETRY -->|"Có"| PLAN["Reconcile có backoff"]
+    PLAN --> CTRL
+    RETRY -->|"Không"| COND["Blocked / Degraded + reason"]
+    READY --> VIEW["Catalog / API / Portal"]
+    COND --> VIEW
+~~~
+
+Các trường tối thiểu nên được cân nhắc cho trạng thái:
+
+| Trường | Công dụng |
+| --- | --- |
+| <code>phase</code> | Nhìn nhanh trạng thái tổng thể |
+| <code>conditions[]</code> | Chỉ rõ từng điều kiện đáp ứng/chưa đáp ứng/chưa biết |
+| <code>observedGeneration</code> | Status tương ứng version spec nào |
+| <code>lastObservedAt</code> | Nguồn dữ liệu có còn mới không |
+| <code>resourceInstanceRef</code> | Truy vết instance cụ thể nếu đã tồn tại |
+| <code>bindingRefs[]</code> | Biết workload nào có quyền và kết nối được xác nhận |
+| <code>reasonCode</code> | Phân loại lỗi một cách máy đọc được |
+| <code>source</code> | Biết controller/provider nào xác nhận |
+| <code>links</code> | Dashboard, log, runbook theo quyền |
+
+**Consistency model** cũng là một phần của hợp đồng. Response có thể là ảnh chụp trạng thái mới nhất mà catalog đồng bộ được, không nhất thiết chứa trạng thái tuyệt đối tức thời của provider. Nên công bố khi nào dữ liệu được xem là stale hoặc chưa đủ bằng chứng.
+
+### 14.1. Ready là một cam kết kiểm tra được
+
+Đối với DatabaseClaim, định nghĩa Ready có thể bao gồm:
+
+- Có instance tồn tại và đạt trạng thái provider cần thiết.
+- Engine/version và class thực tế đáp ứng hợp đồng.
+- Cấu hình backup/network/security yêu cầu đã được xác nhận.
+- Consumer được phép có binding và secret/workload identity phù hợp.
+- Kiểm tra kết nối hoặc điều kiện tích hợp của platform đã thành công, nếu được cam kết trong class.
+
+Nếu chỉ “provider API trả <code>available</code>” mà client vẫn không kết nối được vì IAM chưa tạo, claim không nên được coi là Ready theo hợp đồng toàn phần.
+
+## 15. Hợp đồng giữa template, portal, CLI và CI/CD
+
+Các kênh truy cập khác nhau phải dùng **cùng semantics**, dù giao diện khác nhau.
+
+**Portal:** form được sinh từ schema, dùng API capability để lọc class, kiểm tra sớm các trường, hiển thị operation và đường sửa lỗi.
+
+**CLI:** nhận manifest, gọi cùng endpoint, in <code>operationId</code>; cho phép <code>--wait</code> theo contract nhưng không tự giả định mọi request hoàn thành sau một thời gian cố định.
+
+**Template:** sinh serviceRef, owner, environment và resource intents nhất quán; không hardcode thông số provider vào repository nếu platform đã nhận trách nhiệm quản lý.
+
+**CI/CD:** dùng identity của pipeline, permission cụ thể, idempotency key có phạm vi, và chỉ tiếp tục bước phụ thuộc khi readiness được xác nhận. CI không nên suy luận “202 nghĩa là Ready”.
+
+~~~mermaid
+sequenceDiagram
+    actor Dev as Developer
+    participant CLI as Portal / CLI
+    participant API as Self-service API
+    participant Store as Operation Store
+    participant Ctrl as Platform Controller
+    Dev->>CLI: Xin PostgreSQL staging
+    CLI->>API: POST DatabaseClaim
+    API->>Store: Lưu claim/operation
+    API-->>CLI: 202 + operationId
+    CLI-->>Dev: Đã tiếp nhận, đang cấp phát
+    Ctrl->>Store: Cập nhật phase/conditions
+    CLI->>API: GET /operations/{operationId}
+    API-->>CLI: Configuring
+    Ctrl->>Store: Succeeded + Ready
+    CLI->>API: GET /operations/{operationId}
+    API-->>CLI: Result + resource/binding refs
+    CLI-->>Dev: Database sẵn sàng để sử dụng
+~~~
+
+Nếu hỗ trợ callback/webhook, cần công bố cách xác thực sự kiện, xử lý gửi trùng, sự kiện đến lệch thứ tự và khả năng truy vấn lại operation. Polling vẫn là đường dự phòng hữu ích khi webhook bị mất.
+
+## 16. Phiên bản hóa và khả năng tương thích
+
+API là **sản phẩm nội bộ có client tồn tại lâu**. Đổi tên trường hoặc thay ý nghĩa mã lỗi có thể phá template, script CI và SDK.
+
+### 16.1. Những thành phần phải được coi là hợp đồng
+
+- Đường dẫn, method, HTTP status và header quan trọng.
+- Schema request/response, default, enum và quy tắc <code>null</code>.
+- Ý nghĩa của phase, condition và terminal state.
+- Error code và các trường <code>retryable</code>, <code>fieldErrors</code>.
+- Quy tắc idempotency, concurrency và retention của operation.
+- Phạm vi quyền, cách phân giải ref và tenant.
+- Readiness của mỗi product class.
+- Khả năng và giới hạn của policy/placement.
+
+Không thay <code>class=standard</code> thành một hành vi khác biệt đáng kể mà không có versioning, migration hoặc thông báo rõ. Một lần nâng cấp provider phía sau **không bắt buộc** phải tăng major version API nếu contract developer-facing vẫn được giữ đúng.
+
+### 16.2. Chiến lược phát triển schema
+
+1. Duy trì phiên bản rõ, ví dụ <code>platform.example/v1</code>.
+2. Với trường mới có default, đánh giá client cũ có bị thay semantics không.
+3. Với enum phase/error code mới, client nên có nhánh xử lý giá trị chưa biết theo chiến lược đã công bố.
+4. Tránh xóa field đang dùng ngay lập tức; đo lường mức sử dụng.
+5. Có migration/conversion và thời gian hỗ trợ chồng lấn khi thay đổi phá vỡ hợp đồng.
+6. Chạy **contract tests** cho portal, CLI, SDK và adapter, đặc biệt với lỗi và retry.
+
+### 16.3. Error code ổn định hơn error message
+
+Client không nên so sánh chuỗi tiếng Việt như “Database chưa sẵn sàng” để quyết định retry. Thay đổi ngôn ngữ, câu chữ hoặc localization sẽ làm script hỏng. Hãy dựa vào <code>error.code</code> và cờ/trạng thái được chuẩn hóa.
+
+## 17. Bộ tình huống kiểm thử hợp đồng
+
+Một số kiểm tra có giá trị cao trước khi mở self-service API cho các nhóm sử dụng:
+
+| Tình huống | Kết quả mong đợi |
+| --- | --- |
+| JSON sai cú pháp | 400 + code rõ, không tạo operation |
+| Thiếu <code>spec.environmentRef</code> | 422 hoặc mã validation được công bố + field error |
+| ServiceRef tồn tại nhưng caller không được sử dụng | 403/404 theo policy, không tiết lộ dữ liệu vượt quyền |
+| Slug trùng trong scope | 409 có lý do và hướng xử lý |
+| Engine/version hợp lệ nhưng không có backend đáp ứng | Lỗi capability có code và hướng chọn phương án |
+| Quota hết trước khi nhận yêu cầu | Lỗi quota, không tạo instance |
+| Quota hết sau khi đã Accepted | Operation thể hiện lỗi/blocked/retry, không giả kết quả thành công |
+| Cùng idempotency key và payload | Trả lại cùng operation hoặc kết quả theo hợp đồng |
+| Cùng key nhưng payload khác | 409, không tạo operation thứ hai |
+| Provider timeout sau lệnh create | Đối soát trước khi retry, tránh tạo instance trùng |
+| Database instance có nhưng binding thất bại | Operation chưa Succeeded, claim chưa Ready |
+| Hai caller PATCH cùng generation | Một cập nhật thành công; cập nhật stale nhận 412 |
+| Claim Ready nhưng health sau đó suy giảm | Claim chuyển Degraded; operation đã Succeeded không bị sửa ngược |
+| Yêu cầu xóa instance đang có consumers | 409 + reason, không deprovision |
+| RequestId hoặc error message bị chứa secret | Không log/trả giá trị nhạy cảm |
+| Truy vấn operation thuộc tenant khác | Từ chối theo policy, không lộ tiến độ/tài nguyên |
+| Schema version mới thêm enum lạ | Client xử lý fallback theo hợp đồng, không crash |
+
+Có thể tổ chức kiểm thử thành **consumer-driven contract tests**, kiểm thử controller/adapter, kiểm thử tích hợp trong môi trường thử nghiệm và kiểm thử một hành trình golden path từ đầu đến cuối. Với backend nhiều provider, cùng một bộ trường contract nên có test chứng minh các backend đáp ứng điều kiện cơ bản tương đương.
+
+## 18. Đo chất lượng hợp đồng bằng trải nghiệm developer
+
+Nếu hợp đồng đẹp trên giấy nhưng developer vẫn phải hỏi platform team “lỗi này là gì?”, mô hình chưa đạt mục tiêu sản phẩm nội bộ.
+
+| Chỉ số | Cách đo tham khảo | Ý nghĩa |
+| --- | --- | --- |
+| **First-time request success** | % yêu cầu hợp lệ không cần sửa nhiều lần | Khả năng hiểu và điền contract |
+| **Time to usable resource** | Từ Accepted đến claim Ready thực sự | Tốc độ quy trình tự phục vụ |
+| **Operation failure transparency** | % operation lỗi có code, hướng sửa và correlation ID | Chất lượng chẩn đoán |
+| **Self-service recovery rate** | % lỗi developer có thể tự khắc phục không cần ticket | Hiệu quả của error UX |
+| **Duplicate provisioning rate** | Số resource trùng do retry/workflow | Chất lượng idempotency/reconciliation |
+| **Unknown-status rate** | % operation thiếu tiến độ/condition quá thời gian chấp nhận | Khả năng quan sát |
+| **Support escalations per 100 requests** | Số lượt nhờ platform team hỗ trợ | Gánh nặng vận hành và developer |
+| **Policy-block clarity** | % lỗi policy có field và lý do rõ | Ma sát khi theo golden path |
+| **Contract compatibility incidents** | Số lỗi client sau thay API/schema | Chất lượng versioning |
+| **Developer satisfaction** | Phản hồi ngay sau hành trình tạo/cấp/triển khai | Trải nghiệm từ người sử dụng |
+
+Đánh giá kết hợp số liệu kỹ thuật và phản hồi người dùng. Số request thành công cao có thể che khuất một phần developer bỏ cuộc ngay từ form đầu vào; cần đo cả hành trình, từ lúc bắt đầu đến khi tài nguyên sử dụng được.
+
+## 19. Những sai lầm phổ biến
+
+| Sai lầm | Hệ quả | Cách sửa |
+| --- | --- | --- |
+| Trả <code>success: true</code> ngay khi xếp hàng | Developer dùng tài nguyên chưa Ready | Tách Accepted và Ready |
+| Dùng một <code>status</code> cho service, operation, resource | Mất nghĩa vòng đời và vận hành | State machine riêng cho từng lớp |
+| Trả raw cloud error cho client | Rò rỉ nội bộ, lỗi khó hiểu | Error catalog và adapter mapping |
+| Không công bố validation/default | Template khác portal, behavior khó đoán | Schema/version/default rõ |
+| Client tự chọn VPC, subnet cho mọi request | Gánh kiến thức hạ tầng, khó đổi provider | Intent contract và policy/placement |
+| Có response 202 nhưng không có operation URL | Developer không theo dõi được tiến độ | ID và endpoint trạng thái ổn định |
+| Chỉ dùng HTTP 500 cho mọi lỗi | Client không biết có thể sửa hay retry | Mã lỗi cấu trúc, retryable/nextActions |
+| Retry create không có idempotency | Tạo tài nguyên trùng | Idempotency key và reconcile |
+| Coi provider timeout là chắc chắn thất bại | Retry có thể tạo duplicate | Kiểm tra external ID và operation |
+| Bỏ qua generation khi cập nhật | Ghi đè cập nhật của người khác | ETag/If-Match/optimistic concurrency |
+| Cho client tự ghi Ready | Catalog sai với hạ tầng | Controller sở hữu observed status |
+| Deprovision không tra binding và retention | Xóa hỏng service khác hoặc mất dữ liệu | Dependency check và policy |
+| Giữ operation mãi mà không có retention | Phình dữ liệu, audit thiếu quy tắc | Công bố retention và lưu bằng chứng tối thiểu |
+| Mã lỗi đổi thường xuyên | SDK/CI phụ thuộc chuỗi bị hỏng | Versioning và conformance tests |
+
+## 20. Thực hành: thiết kế hợp đồng API cho một database và một deployment
+
+**Bối cảnh:** team-rentals có service <code>booking</code> và component <code>booking-api</code>. Platform cho phép tạo database staging, cấp binding và triển khai container từ template. Quy trình database dùng provider managed; quá trình tạo có thể kéo dài, và đôi khi provider timeout hoặc hết quota.
+
+### 20.1. Yêu cầu
+
+1. Viết **request schema** tối thiểu cho <code>DatabaseClaim</code> gồm serviceRef, environmentRef, engine/version, class, dung lượng, classification và consumers.
+2. Phân loại trường nào thuộc **intent** và trường nào do **adapter/provider** quản lý.
+3. Thiết kế phản hồi **202 Accepted** có <code>operationId</code>, <code>claimId</code> và link theo dõi.
+4. Định nghĩa **operation phase** và **claim phase** riêng; mô tả khi nào được coi là Ready.
+5. Viết error envelope cho ba tình huống: ref không có quyền, hết quota, provider timeout.
+6. Mô tả quy tắc retry với cùng idempotency key; tình huống request thứ hai có payload khác xử lý ra sao?
+7. Thiết kế API cập nhật dung lượng dùng ETag hoặc generation; cho biết response khi gặp stale version.
+8. Trình bày các bước bắt buộc trước khi thu hồi database có một binding hoạt động.
+9. Định nghĩa điều kiện CI chỉ được triển khai booking-api khi database claim/binding đã Ready.
+10. Chọn ba chỉ số giúp đánh giá liệu self-service API có giảm thời gian và yêu cầu hỗ trợ hay không.
+
+### 20.2. Một phương án tham khảo
+
+**Input:** chọn class <code>standard</code>, PostgreSQL 16, 20 GiB, booking staging, classification internal và consumer booking-api. Không cho developer tùy ý gửi cloud account/subnet trong luồng chuẩn.
+
+**Accepted response:** trả <code>202</code> với <code>claimId=claim-7f2a</code>, <code>operationId=op-01JBOOKINGDB001</code>, <code>Location</code> đến trang operation và <code>Retry-After</code> phù hợp.
+
+**Readiness:** chỉ báo Ready sau khi instance đã được provider xác nhận, đặc tính đáp ứng contract và consumer binding được áp dụng/kiểm chứng.
+
+**Error:** <code>RESOURCE_ACCESS_DENIED</code> cho quyền; <code>QUOTA_EXCEEDED</code> cho giới hạn; <code>PROVIDER_TIMEOUT</code> cho kết quả upstream chưa rõ. Lỗi timeout sau Accepted được phản ánh trên operation, với bước đối soát trước retry.
+
+**Idempotency:** cùng key + cùng payload trả cùng operation; key xung đột nội dung thì 409; adapter bảo vệ create bằng external ID/tag để ngăn duplicate.
+
+**Concurrency:** thay đổi desired spec bằng <code>If-Match</code>; generation mismatch trả 412. Nếu cập nhật được chấp nhận, controller vẫn phải theo dõi observedGeneration và trạng thái thực.
+
+**Deprovision:** kiểm tra owner, tenant, retention, quyền, tất cả binding; chặn nếu còn consumer hoặc mở workflow migration theo chính sách.
+
+**CI/CD:** pipeline đọc claim status hoặc operation đã hoàn tất, kiểm tra readiness mới tiếp tục; tránh suy diễn từ HTTP 202.
+
+**Metrics:** time to usable resource, self-service recovery rate và duplicate provisioning rate là ba phép đo khởi đầu phù hợp.
+
+### 20.3. Câu hỏi tự kiểm tra
+
+**Câu 1.** Một API trả <code>202 Accepted</code>. Có thể kết luận database đã sử dụng được không?  
+**Gợi ý:** Không. Yêu cầu đã được ghi nhận, nhưng cần theo dõi operation và readiness.
+
+**Câu 2.** Một operation <code>Succeeded</code> hôm qua; database hôm nay bị Degraded. Có cần đổi operation sang Failed không?  
+**Gợi ý:** Không. Operation là lịch sử một thay đổi; trạng thái hiện tại nằm ở claim/resource.
+
+**Câu 3.** API nhận request hợp lệ nhưng provider không hỗ trợ major version yêu cầu. Đây là lỗi JSON hay lỗi capability?  
+**Gợi ý:** Lỗi capability/semantic, nên có code và đường sửa cụ thể.
+
+**Câu 4.** Client retry sau timeout và không biết database đã tạo hay chưa. Cách an toàn là gì?  
+**Gợi ý:** Cùng idempotency key, tra operation/external resource và đối soát trước khi tạo lại.
+
+**Câu 5.** Một component staging muốn kết nối database production. Chỉ cần ID database hợp lệ là đủ?  
+**Gợi ý:** Không. Phải kiểm tra tenant, environment, quyền, data policy và binding.
+
+**Câu 6.** Vì sao không dùng nguyên message “AccessDenied” của provider làm error code public?  
+**Gợi ý:** Có thể là lỗi cấu hình role nội bộ; client cần lỗi platform được phân loại đúng và không làm lộ thông tin nội bộ.
+
+**Câu 7.** Tại sao cần <code>observedGeneration</code>?  
+**Gợi ý:** Để biết status đã phản ánh phiên bản desired spec mới nhất hay chưa.
+
+**Câu 8.** Chỉ có <code>resourceInstanceRef</code> trong status đã đủ báo Ready chưa?  
+**Gợi ý:** Chưa. Contract có thể còn yêu cầu backup, IAM, network, binding và kiểm tra kết nối.
+
+**Câu 9.** Nếu <code>If-Match</code> không khớp, server nên âm thầm nhận bản ghi mới?  
+**Gợi ý:** Không. Trả precondition failure để client đọc lại, tránh mất cập nhật.
+
+**Câu 10.** Error message và error code khác nhau ở điểm nào?  
+**Gợi ý:** Message để người dùng hiểu, có thể thay đổi theo ngôn ngữ; code để phần mềm ra quyết định, cần ổn định.
+
+## 21. Ghi nhớ
+
+Một **hợp đồng self-service đáng tin** mô tả rõ **điều người dùng yêu cầu**, **cách nền tảng trả kết quả**, **các trạng thái có thể quan sát** và **cách xử lý lỗi**. Thiết kế này cần gắn với ID ổn định cho claim/operation/instance, quan hệ giữa service, component, environment và resource, policy về quyền/capability/quota, cùng các điều kiện readiness xác nhận từ controller và provider.
+
+Khi request có schema rõ, response phân biệt **Accepted** với **Ready**, error code có hướng khắc phục, retry có idempotency và trạng thái có thể đối soát, developer có thể tạo dịch vụ, cấp tài nguyên và triển khai qua golden path mà không phải đoán hành vi của từng provider. Đó là nền tảng để **service catalog, template, self-service API và quy trình vận hành** hoạt động nhất quán, đồng thời cung cấp số liệu có ý nghĩa để liên tục cải thiện trải nghiệm nhà phát triển.

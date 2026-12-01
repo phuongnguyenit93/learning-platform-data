@@ -1,249 +1,579 @@
 # Bản đồ khái niệm: người dùng, khả năng nền tảng, dịch vụ, môi trường và quy trình
 
-## 1. Vì sao cần một bản đồ khái niệm?
+Một **Internal Developer Platform (IDP)** là sản phẩm nội bộ giúp lập trình viên tự thực hiện những công việc như tạo dịch vụ, cấp tài nguyên, triển khai và vận hành theo các lộ trình chuẩn. Để xây dựng nền tảng này nhất quán, tổ chức cần thống nhất **ngôn ngữ mô tả các đối tượng**, thay vì bắt đầu bằng việc chọn portal, công cụ CI/CD hay Kubernetes.
 
-Internal Developer Platform (IDP) tập hợp nhiều năng lực kỹ thuật và quy trình để lập trình viên có thể tạo, triển khai và vận hành phần mềm theo cách nhất quán. Khi nhìn vào một IDP, ta thường gặp các thuật ngữ như người dùng, service catalog, template, API tự phục vụ, dịch vụ, môi trường, pipeline, policy và workflow. Nếu không xác định rõ vai trò của từng khái niệm và mối quan hệ giữa chúng, rất dễ nhầm một công cụ riêng lẻ với toàn bộ sản phẩm nền tảng.
+Năm câu hỏi định hình bản đồ khái niệm:
 
-**Bản đồ khái niệm** mô tả những đối tượng chính trong IDP, trách nhiệm của chúng và cách chúng liên kết để hoàn thành công việc. Bản đồ này giúp đội nền tảng thiết kế kiến trúc, tổ chức catalog, xác định quyền sở hữu và giải thích trải nghiệm cho các nhóm phát triển.
+1. **Ai** đang sử dụng nền tảng và ai chịu trách nhiệm cho kết quả?
+2. **Khả năng nào** được nền tảng cung cấp theo hình thức tự phục vụ?
+3. **Dịch vụ hoặc tài nguyên nào** được tạo, thay đổi hay vận hành?
+4. **Môi trường nào** chịu tác động, với giới hạn bảo mật và độ tin cậy nào?
+5. **Quy trình nào** biến yêu cầu thành kết quả có thể kiểm tra được?
 
-Trong phạm vi module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, IDP được xem như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, yêu cầu tài nguyên và triển khai qua các lộ trình chuẩn. Vì vậy, bản đồ cần nối được hai góc nhìn: năng lực mà nền tảng cung cấp và công việc mà người dùng muốn hoàn thành.
+Năm nhóm khái niệm này liên kết với **service catalog, software templates, golden paths, self-service API, guardrails, observability và quản lý vòng đời**. Bài học tập trung vào quan hệ giữa các nhóm, cách biểu diễn chúng trong mô hình nền tảng, và những nhầm lẫn dễ khiến một IDP trở thành tập hợp công cụ rời rạc.
 
-## 2. Năm khái niệm trung tâm
+## 1. Bản đồ tổng quan: từ ý định đến kết quả
 
-### 2.1. Người dùng (users)
+| Câu hỏi | Khái niệm | Ví dụ minh họa |
+| --- | --- | --- |
+| Ai muốn làm việc? | Người dùng, team, vai trò, owner, machine identity | Một developer thuộc team-checkout tạo dịch vụ mới. |
+| Nền tảng làm được gì? | Capability, offering, API, template, golden path | Tạo HTTP service, cấp PostgreSQL, triển khai staging. |
+| Thay đổi cái gì? | Service, deployment, resource, dependency | Dịch vụ orders-api dùng PostgreSQL. |
+| Làm ở đâu? | Environment, tenant, project, runtime, region | Staging trong project và vùng cloud được cho phép. |
+| Thực hiện ra sao? | Workflow definition, workflow run, policy, approval | Kiểm tra quyền, tạo repo, cấp tài nguyên, triển khai và ghi catalog. |
 
-Người dùng là cá nhân hoặc nhóm tương tác với IDP để hoàn thành một nhiệm vụ phát triển và vận hành. Các vai trò thường gặp gồm:
+~~~mermaid
+flowchart TB
+    subgraph A["Người dùng và trách nhiệm"]
+      U["Developer / Platform / SRE / Security"]
+      T["Team và service owner"]
+    end
+    subgraph B["Trải nghiệm nền tảng"]
+      E["Portal / CLI / Self-service API"]
+      C["Service catalog"]
+      P["Capabilities"]
+      G["Templates / golden paths"]
+    end
+    subgraph D["Đối tượng được quản lý"]
+      S["Service"]
+      V["Environment"]
+      R["Resources / dependencies"]
+    end
+    subgraph X["Thực thi và kiểm soát"]
+      W["Workflow / execution"]
+      POL["Identity / policy / quota"]
+      BACK["Git / CI-CD / IaC / runtime / observability"]
+    end
+    U -->|"gửi yêu cầu"| E
+    T -->|"sở hữu"| S
+    E -->|"khám phá"| C
+    E -->|"sử dụng"| P
+    G -->|"đề xuất cách dùng"| P
+    P --> W
+    W <--> POL
+    W -->|"tạo / cập nhật"| S
+    W -->|"cấp / thay đổi"| R
+    W -->|"nhắm đến"| V
+    W --> BACK
+    S -->|"deploy vào"| V
+    S -->|"phụ thuộc"| R
+    C -. "hiển thị metadata" .-> S
+    BACK -. "đồng bộ trạng thái" .-> C
+~~~
 
-| Vai trò | Nhu cầu chính | Trách nhiệm tiêu biểu |
-|---|---|---|
-| Lập trình viên (developer) | Tạo dự án, dùng tài nguyên, build và triển khai phần mềm | Phát triển mã nguồn, cấu hình dịch vụ, xử lý lỗi ứng dụng |
-| Chủ sở hữu dịch vụ (service owner) | Quản lý vòng đời và chất lượng của một dịch vụ | Chịu trách nhiệm về vận hành, độ tin cậy, chi phí và cập nhật |
-| Đội nền tảng (platform team) | Cung cấp năng lực dùng chung và trải nghiệm tự phục vụ | Xây dựng, bảo vệ, duy trì và cải tiến IDP |
-| Đội vận hành hoặc SRE | Duy trì độ tin cậy và hỗ trợ xử lý sự cố | Xây tiêu chuẩn vận hành, phối hợp ứng cứu và cải thiện độ tin cậy |
-| Đội bảo mật hoặc quản trị | Đảm bảo việc sử dụng nền tảng tuân thủ yêu cầu | Xác định chính sách, quyền, quy trình phê duyệt và kiểm soát |
+Đây là **mô hình tham khảo**, không phải kiến trúc bắt buộc. Một nền tảng có thể dùng Git làm giao diện khai báo thay cho portal; có thể dùng pipeline thay cho workflow engine riêng; và có thể triển khai lên PaaS, Kubernetes hoặc máy ảo. Ý nghĩa của các quan hệ vẫn hữu ích dù công nghệ thay đổi.
 
-Một người có thể đảm nhiệm nhiều vai trò. Ví dụ, lập trình viên của một nhóm nhỏ cũng có thể là service owner. IDP cần nhận biết danh tính, nhóm và quyền của người đang thực hiện hành động để chỉ cung cấp những thao tác phù hợp.
+## 2. Người dùng, actor, vai trò và owner
 
-Người dùng không nhất thiết phải truy cập trực tiếp mọi hệ thống nền. Họ có thể dùng portal, CLI, API hoặc giao diện của công cụ quản lý mã nguồn; IDP điều phối các hệ thống phía sau theo quyền đã được xác thực.
+Nhóm **người dùng** không chỉ gồm lập trình viên thao tác trên portal. Nó còn có người phê duyệt, người vận hành, chủ sản phẩm nền tảng và các danh tính máy thực thi thay con người.
 
-### 2.2. Khả năng nền tảng (platform capabilities)
+| Đối tượng | Hành động hoặc nhu cầu | Phạm vi trách nhiệm |
+| --- | --- | --- |
+| **Application developer** | Khởi tạo repository, cấp tài nguyên, build, deploy, xem logs. | Chất lượng mã và hành vi ứng dụng, yêu cầu tài nguyên phù hợp. |
+| **Tech lead / service owner** | Quản lý vòng đời và độ tin cậy của dịch vụ. | Quyết định kỹ thuật, owner, tài liệu, chi phí và các tiêu chuẩn được giao. |
+| **Platform engineer** | Thiết kế API, template, golden path, workflow và tích hợp. | Chất lượng và vận hành khả năng nền tảng. |
+| **SRE / operations** | Theo dõi độ tin cậy, sự cố, năng lực runtime. | SLO, quan sát và hỗ trợ vận hành tùy mô hình tổ chức. |
+| **Security / compliance** | Định nghĩa quyền, quy tắc bảo vệ và bằng chứng kiểm soát. | Chính sách và đánh giá ngoại lệ theo rủi ro. |
+| **Platform product owner** | Hiểu nhu cầu người dùng nội bộ và ưu tiên cải tiến. | Lộ trình sản phẩm, mức sử dụng, trải nghiệm và phản hồi. |
+| **Machine identity / workload identity** | Gọi cloud API, deploy hay đọc secret theo ủy quyền. | Quyền kỹ thuật tối thiểu và khả năng kiểm toán; không thay owner nghiệp vụ. |
 
-Khả năng nền tảng là những chức năng dùng chung mà IDP cung cấp để nhiều nhóm có thể tái sử dụng. Một capability giải quyết một loại nhu cầu kỹ thuật hoặc quản trị, chẳng hạn tìm dịch vụ, sinh repository, cấp database hoặc áp dụng policy.
+### Actor và owner là hai quan hệ khác nhau
 
-Các nhóm capability phổ biến gồm:
+**Actor** là chủ thể khởi tạo hoặc thực hiện một hành động. **Owner** là đội hoặc cá nhân chịu trách nhiệm lâu dài với một dịch vụ, tài nguyên hoặc capability.
 
-| Nhóm khả năng | Chức năng | Ví dụ đầu ra hoặc kết quả |
-|---|---|---|
-| Khám phá và danh mục | Công bố dịch vụ, template, tài liệu và owner | Người dùng tìm được lộ trình phù hợp |
-| Khởi tạo dự án | Thu thập đầu vào và sinh cấu trúc dự án | Repository có mã nguồn và cấu hình ban đầu |
-| Self-service API | Nhận yêu cầu có cấu trúc và trả trạng thái | Yêu cầu tạo database hoặc namespace |
-| Điều phối workflow | Kết nối nhiều bước và hệ thống theo thứ tự | Một yêu cầu tạo dịch vụ được thực thi xuyên suốt |
-| Provisioning | Tạo và cấu hình tài nguyên hạ tầng | Compute, database, queue, bucket hoặc network |
-| CI/CD và artifact | Build, kiểm thử, đóng gói và phát hành | Artifact có phiên bản và kết quả kiểm tra |
-| Identity và access | Xác thực, phân quyền và kiểm tra quyền truy cập | Hành động được thực hiện trong phạm vi cho phép |
-| Policy và guardrails | Kiểm tra quy định và giới hạn sử dụng | Cấu hình đạt chuẩn hoặc lý do bị từ chối |
-| Secrets và cấu hình | Cấp cấu hình theo môi trường và quản lý bí mật | Dịch vụ nhận được cấu hình với quyền tối thiểu |
-| Observability | Thu thập và trình bày log, metric, trace, cảnh báo | Người sở hữu có thể theo dõi và chẩn đoán dịch vụ |
-| Tài liệu và hỗ trợ | Hướng dẫn, runbook và kênh hỗ trợ | Người dùng biết cách tiếp tục hoặc xử lý lỗi |
-| Đo lường trải nghiệm | Thu thập dữ liệu sử dụng và phản hồi | Đội nền tảng biết điểm nghẽn cần cải thiện |
+Ví dụ, lập trình viên An gửi yêu cầu tạo orders-api. Yêu cầu được ghi nhận với actor là An; owner dịch vụ là team-checkout; workflow được thực thi bằng danh tính kỹ thuật platform-provisioner. Người có quyền phê duyệt production, nếu cần, có thể là một người khác.
 
-Capability là năng lực có thể được nhiều lộ trình sử dụng. Chẳng hạn, provisioning database có thể phục vụ lộ trình tạo dịch vụ HTTP, lộ trình tạo worker và quy trình mở rộng một dịch vụ hiện có. Một capability không nhất thiết tương ứng với một sản phẩm hoặc máy chủ riêng; nó có thể được thực hiện bằng một API, một workflow hoặc sự kết hợp của nhiều hệ thống.
+~~~yaml
+# Ví dụ minh họa, không phải schema chính thức.
+request:
+  id: req-1042
+  requestedBy: user-an
+  actingTeam: team-checkout
+  action: create-service
+  targetService: orders-api
+  environment: staging
+execution:
+  identity: platform-provisioner
+ownership:
+  serviceTeam: team-checkout
+~~~
 
-### 2.3. Dịch vụ (services)
+Nếu mọi đối tượng đều dùng một trường tên owner mà không có quy ước, tổ chức sẽ khó trả lời: “Ai yêu cầu?”, “Ai đã phê duyệt?”, “Tài khoản nào thực thi?” và “Ai chịu trách nhiệm khi tài nguyên bị bỏ quên?”.
 
-Trong IDP, từ *service* có thể chỉ hai đối tượng khác nhau. Cần phân biệt chúng trong mô hình và tài liệu:
+### Mô hình quyền phải gắn với ngữ cảnh
 
-- **Dịch vụ sản phẩm (application service):** phần mềm do một nhóm phát triển sở hữu để cung cấp chức năng cho người dùng hoặc hệ thống khác. Ví dụ: dịch vụ quản lý đơn hàng, API thanh toán hoặc worker xử lý sự kiện.
-- **Dịch vụ nền tảng (platform service):** năng lực dùng chung mà đội nền tảng cung cấp cho các nhóm phát triển. Ví dụ: dịch vụ quản lý secrets, hệ thống CI/CD, registry artifact hoặc database-as-a-service.
+Quyền thường phụ thuộc **actor + hành động + đối tượng + môi trường + bối cảnh**. Một developer có thể triển khai staging cho dịch vụ của đội nhưng không được xóa database production. Một thành viên có thể thuộc nhiều đội; một đội sở hữu nhiều dịch vụ. Do đó không nên suy ra quyền chỉ từ tên tài khoản hoặc tên service.
 
-Service catalog có thể mô tả cả hai loại, nhưng cần thể hiện rõ loại đối tượng, owner, trạng thái, quan hệ phụ thuộc và cách sử dụng. Một application service thường được ghi nhận với các metadata như:
+**Authorization** kiểm tra việc được phép thực hiện hành động; **ownership** xác định trách nhiệm với đối tượng. Hai khái niệm có thể dùng các nguồn dữ liệu khác nhau, nhưng cần liên kết bằng định danh ổn định.
 
-- Tên định danh và mô tả mục đích.
-- Nhóm hoặc cá nhân sở hữu.
-- Repository mã nguồn và tài liệu vận hành.
-- Mức độ quan trọng và phân loại dữ liệu.
-- Các API, tài nguyên và platform service mà nó phụ thuộc.
-- Các môi trường đang triển khai và trạng thái vòng đời.
-- Dashboard, cảnh báo, runbook và thông tin hỗ trợ.
+## 3. Khả năng nền tảng: định nghĩa theo kết quả người dùng
 
-Metadata giúp IDP liên kết mã nguồn với tài nguyên và trách nhiệm vận hành. Khi một cảnh báo phát sinh, người trực có thể tìm owner và runbook; khi một platform service cần bảo trì, đội nền tảng có thể xác định những application service đang phụ thuộc vào nó.
+Một **platform capability** là năng lực nền tảng cung cấp để người dùng đạt kết quả cụ thể. Capability nên có tên và hợp đồng theo **ý định công việc**, không phụ thuộc trực tiếp vào tên công cụ.
 
-### 2.4. Môi trường (environments)
+| Khả năng | Kết quả người dùng nhận | Thành phần thực thi có thể sử dụng |
+| --- | --- | --- |
+| **Bootstrap service** | Repository, mã khởi tạo, cấu trúc kiểm thử và liên kết pipeline. | Git provider, scaffolder, catalog. |
+| **Provision database** | Database có owner, quota, quyền và thông tin kết nối an toàn. | IaC, cloud database API, secrets manager. |
+| **Deploy service** | Một phiên bản chạy trong môi trường đích, có trạng thái rollout. | CI/CD, GitOps, Kubernetes hoặc PaaS. |
+| **Expose endpoint** | Route, DNS, TLS và kiểm soát truy cập phù hợp. | Ingress, API gateway, service mesh hoặc networking. |
+| **Enable observability** | Logs, metrics, traces, alert và liên kết dashboard. | Telemetry, log/metric/tracing platform. |
+| **Manage resource lifecycle** | Xem, cập nhật, nâng cấp và thu hồi tài nguyên. | Platform API, IaC, hệ thống hạ tầng. |
 
-Môi trường là phạm vi triển khai có cấu hình, quyền truy cập và mục đích sử dụng xác định. Một vòng đời phổ biến có thể gồm local, development, test, staging và production. Tổ chức có thể dùng tên khác hoặc gộp một số môi trường tùy mô hình phát hành.
+Khả năng nền tảng tốt có **hợp đồng sử dụng**:
 
-| Môi trường | Mục đích thường gặp | Đặc điểm cần kiểm soát |
-|---|---|---|
-| Local | Phát triển và thử nghiệm trên máy lập trình viên | Dễ dựng lại, dữ liệu mẫu, không chứa bí mật production |
-| Development | Tích hợp thay đổi thường xuyên | Cấu hình linh hoạt, phản hồi nhanh, tài nguyên có giới hạn |
-| Test | Kiểm tra chức năng và tích hợp | Dữ liệu kiểm thử, điều kiện đủ ổn định để tái hiện lỗi |
-| Staging | Xác minh gần với điều kiện production | Cấu hình và quy trình phát hành tương đồng production |
-| Production | Phục vụ người dùng và hệ thống thật | Quyền chặt chẽ, giám sát đầy đủ, backup và quy trình ứng cứu |
+1. **Mục đích:** tác vụ nào được giải quyết, đối tượng người dùng nào được hỗ trợ?
+2. **Đầu vào:** tên, team owner, environment, workload, plan và tham số bắt buộc.
+3. **Đầu ra:** tài nguyên, dịch vụ hoặc thay đổi được xem là hoàn tất khi đáp ứng điều kiện gì?
+4. **Giới hạn:** quota, loại môi trường, quyền, chính sách dữ liệu và lựa chọn được hỗ trợ.
+5. **Trạng thái và lỗi:** mã yêu cầu, trạng thái từng bước, lỗi có thể sửa và đường hỗ trợ.
+6. **Vòng đời:** cách tạo, đọc, thay đổi, thu hồi; khả năng retry và tránh tạo trùng.
+7. **Vận hành:** owner của capability, tương thích phiên bản, hỗ trợ và mục tiêu độ tin cậy.
 
-Một dịch vụ có thể có nhiều bản triển khai ở các môi trường khác nhau. Các bản triển khai thường dùng cùng một artifact đã được build, trong khi cấu hình, secrets, endpoint và quyền truy cập được cung cấp riêng cho từng môi trường.
+Ví dụ, “Provision PostgreSQL” không đơn thuần là gọi một module IaC. Nó phải công bố gói dung lượng, phạm vi environment, backup, network, IAM, secret, trạng thái sẵn sàng, chi phí và quy trình thay đổi hoặc hủy tài nguyên.
 
-Môi trường cần có ranh giới rõ về danh tính, mạng, dữ liệu và quyền. Ví dụ, tài khoản dịch vụ dùng trong development không nên mặc nhiên có quyền truy cập dữ liệu production. Quy trình promotion phải xác định artifact nào được chuyển tiếp, ai có quyền phê duyệt và những kiểm tra nào cần đạt trước khi phát hành.
+### Capability, offering, template và golden path
 
-### 2.5. Quy trình (workflows)
+- **Capability** mô tả năng lực theo kết quả: cấp database, triển khai service, tạo môi trường.
+- **Offering / plan** là biến thể có giới hạn rõ: PostgreSQL staging gói small hoặc medium.
+- **Software template** là khung mã/cấu hình khởi tạo: ví dụ HTTP service có health check, pipeline và Dockerfile.
+- **Golden path** là lộ trình khuyến nghị từ đầu đến cuối: ví dụ tạo HTTP service, cấp danh tính, kiểm tra, triển khai staging và mở dashboard.
+- **Portal, CLI, API** là các giao diện sử dụng những khả năng trên.
 
-Workflow là chuỗi bước có thứ tự, điều kiện, trạng thái và kết quả để hoàn thành một nhiệm vụ. Workflow kết nối người dùng với các capability và hệ thống nền tảng. Nó có thể tự động hoàn toàn hoặc có bước cần người dùng xác nhận, phê duyệt.
+Một golden path có thể ghép nhiều capability; một capability có thể dùng lại trong nhiều golden path. Việc tách khái niệm giúp nền tảng tránh viết lại logic cấp tài nguyên cho mỗi template.
 
-Ví dụ, workflow tạo dịch vụ mới có thể gồm:
+## 4. Service, deployment và resource là các đối tượng khác nhau
 
-1. Người dùng chọn loại dịch vụ trong catalog.
-2. IDP thu thập tên, owner, runtime, phân loại dữ liệu và nhu cầu tài nguyên.
-3. Hệ thống xác thực danh tính, kiểm tra quyền và xác thực đầu vào.
-4. Template engine sinh repository cùng cấu hình ban đầu.
-5. Workflow gọi provisioning API để tạo tài nguyên cần thiết.
-6. CI/CD build, kiểm thử và lưu artifact.
-7. Policy engine kiểm tra các yêu cầu trước khi triển khai.
-8. Pipeline triển khai artifact vào môi trường được phép.
-9. Hệ thống đăng ký metadata, bật telemetry và trả liên kết vận hành cho owner.
+Từ **service** trong đời sống kỹ thuật đôi khi được dùng cho cả thành phần mã nguồn, quy trình triển khai và các instance đang chạy. Đối với IDP, cần phân biệt để tránh dữ liệu mơ hồ.
 
-Workflow cần có trạng thái dễ hiểu như pending, running, waiting for approval, succeeded hoặc failed. Với mỗi lỗi, người dùng cần biết bước nào thất bại, nguyên nhân có thể xác định và hành động tiếp theo. Những workflow có thể chạy lại cần được thiết kế để tránh tạo trùng tài nguyên hoặc thực hiện lặp một thao tác không an toàn.
+| Đối tượng | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| **System / domain** | Nhóm thành phần phục vụ một lĩnh vực nghiệp vụ. | Checkout system. |
+| **Service / component** | Đơn vị phần mềm có chức năng, owner và vòng đời riêng. | orders-api. |
+| **Build artifact** | Kết quả build có thể phát hành, có phiên bản hoặc digest. | Container image phiên bản 1.8.2. |
+| **Deployment** | Việc chạy một phiên bản/cấu hình cụ thể trong môi trường. | orders-api bản 1.8.2 ở staging. |
+| **Runtime instance** | Tiến trình, pod, máy ảo hoặc job thực tế chạy phần mềm. | Ba pod orders-api. |
+| **Resource** | Tài nguyên được quản lý hỗ trợ ứng dụng. | Database, bucket, queue, secret reference. |
+| **Dependency** | Quan hệ tiêu thụ giữa service và tài nguyên/service khác. | orders-api gọi inventory-api và đọc PostgreSQL. |
 
-## 3. Các mối quan hệ giữa năm khái niệm
+Một service có thể có nhiều deployment. Một deployment có thể gồm nhiều instance. Một service có thể dùng nhiều resource; một resource có thể được chia sẻ giữa nhiều service theo chính sách. Vì thế, không có phép đồng nhất bắt buộc “một service = một pod = một database”.
 
-Năm khái niệm không tồn tại độc lập. Người dùng khởi tạo workflow; workflow sử dụng các capability; capability thao tác với dịch vụ và tài nguyên; dịch vụ được triển khai vào môi trường; kết quả vận hành quay lại phục vụ người dùng và đội nền tảng.
+### Ví dụ: nhiều deployment của một service
 
-```mermaid
-flowchart TD
-    U[Người dùng và vai trò] -->|khám phá, yêu cầu, theo dõi| I[IDP: portal, CLI, API]
-    I -->|khởi chạy| W[Workflow]
-    W -->|gọi và kết hợp| C[Khả năng nền tảng]
-    C -->|sinh, cấu hình, cấp phát| S[Dịch vụ sản phẩm]
-    C -->|cung cấp phụ thuộc| P[Dịch vụ nền tảng]
-    S -->|được triển khai vào| E[Môi trường]
-    P -->|phục vụ| S
-    E -->|log, metric, trace, trạng thái| O[Quan sát và phản hồi]
-    O -->|cải tiến lộ trình và capability| W
-    O -->|thông tin vận hành| U
-```
+~~~mermaid
+flowchart LR
+    S["Service: orders-api"]
+    D1["Deployment: orders-api / staging"]
+    D2["Deployment: orders-api / production"]
+    E1["Environment: staging"]
+    E2["Environment: production"]
+    R1["PostgreSQL: orders-staging"]
+    R2["PostgreSQL: orders-prod"]
+    S --> D1
+    S --> D2
+    D1 --> E1
+    D2 --> E2
+    D1 --> R1
+    D2 --> R2
+~~~
 
-Có thể đọc sơ đồ theo các quan hệ chính sau:
+Nếu staging chạy phiên bản 1.9.0 và production vẫn ở 1.8.2, không thể chỉ ghi một trường version duy nhất trên service logic rồi coi đó là trạng thái của cả hai môi trường.
 
-- **Người dùng — IDP:** người dùng truy cập qua một hoặc nhiều giao diện, nhưng mọi hành động đều gắn với danh tính và quyền.
-- **IDP — workflow:** giao diện nhận yêu cầu và khởi chạy quy trình tương ứng. Một yêu cầu của người dùng có thể kích hoạt nhiều workflow hoặc một workflow có thể được gọi từ nhiều giao diện.
-- **Workflow — capability:** workflow điều phối các capability theo thứ tự và điều kiện. Một capability có thể được dùng lại trong nhiều workflow.
-- **Capability — service:** capability tạo, cấu hình, kiểm tra hoặc cung cấp phụ thuộc cho dịch vụ. Dịch vụ có thể sử dụng nhiều capability trong suốt vòng đời.
-- **Service — environment:** một dịch vụ có thể có nhiều bản triển khai ở các môi trường; mỗi môi trường chứa nhiều dịch vụ.
-- **Service — platform service:** application service có thể phụ thuộc vào một hoặc nhiều platform service, chẳng hạn secrets, database, message broker hoặc observability.
-- **Environment — observability — user:** dữ liệu vận hành cho biết dịch vụ hoạt động ra sao và giúp owner, đội vận hành, đội nền tảng cải thiện hệ thống.
+### Vòng đời của đối tượng
 
-Quan hệ giữa các đối tượng cần được ghi nhận bằng định danh ổn định và metadata có cấu trúc. Nếu catalog chỉ lưu tên hiển thị mà không lưu owner, môi trường, dependency và liên kết tài liệu, việc tự động hóa vận hành và xử lý sự cố sẽ khó tin cậy.
+Một service có thể qua các giai đoạn **đề xuất → khởi tạo → hoạt động → ngừng hỗ trợ → ngừng hoạt động**. Resource có vòng đời riêng **requested → provisioning → ready → updating → deleting → deleted**, kèm các trạng thái lỗi. Deployment cũng có rollout status, health và lịch sử phát hành riêng.
 
-## 4. Ví dụ xuyên suốt: tạo một dịch vụ API
+Không nên giả định xóa repository sẽ tự xóa database hoặc dữ liệu. Khi decommission service, cần rà soát owner, phụ thuộc, tài nguyên dùng chung, backup, dữ liệu lưu giữ, DNS, secrets, alert và quyền truy cập.
 
-Giả sử nhóm Commerce cần tạo một dịch vụ API để tra cứu trạng thái đơn hàng. Nhóm sử dụng IDP để khởi tạo và đưa dịch vụ vào production.
+## 5. Environment là ngữ cảnh logic, không đồng nghĩa cluster
 
-**Bước 1 — Người dùng và quyền:** một lập trình viên thuộc nhóm Commerce đăng nhập vào portal. IDP nhận diện người dùng, nhóm và quyền tạo dịch vụ trong phạm vi dự án Commerce.
+**Môi trường** xác định nơi một workload được triển khai và vận hành, cũng như các ràng buộc áp dụng: quyền, mức độ cô lập, dữ liệu, quota, chi phí, độ tin cậy và loại thay đổi cho phép.
 
-**Bước 2 — Khám phá và chọn dịch vụ:** lập trình viên tìm trong service catalog và chọn lộ trình API service. Mục catalog giải thích runtime được hỗ trợ, dữ liệu đầu vào, tài nguyên có thể yêu cầu, owner và các giới hạn.
+| Thuộc tính | Development / test | Staging | Production |
+| --- | --- | --- | --- |
+| **Mục đích** | Phát triển và thử nghiệm. | Xác minh tích hợp trước phát hành. | Phục vụ hoạt động thật. |
+| **Dữ liệu** | Thường dùng dữ liệu giả hoặc đã xử lý. | Theo nhu cầu kiểm thử và chính sách. | Có thể có dữ liệu thật và yêu cầu nghiêm ngặt. |
+| **Quyền** | Tự phục vụ rộng hơn trong quota. | Tự phục vụ với kiểm tra chuẩn. | Giới hạn và kiểm soát theo rủi ro. |
+| **Độ tin cậy** | Phụ thuộc nhu cầu; có thể dừng khi không dùng. | Phản ánh điều kiện kiểm thử quan trọng. | Theo SLO nghiệp vụ. |
+| **Quản lý chi phí** | Gói nhỏ, có thể có TTL. | Gói phù hợp để kiểm thử. | Dựa trên tải, dự phòng và ngân sách. |
 
-**Bước 3 — Workflow khởi tạo:** người dùng nhập tên `order-status-api`, owner là nhóm Commerce, mức độ quan trọng, phân loại dữ liệu và nhu cầu database. Workflow xác thực tên, kiểm tra quyền và kiểm tra các trường bắt buộc.
+Đây là những ví dụ phổ biến, không phải quy định chung. Staging có thể xử lý dữ liệu nhạy cảm và cần kiểm soát như production.
 
-**Bước 4 — Sử dụng capability:** template engine tạo repository; source control tạo project và cấu hình quyền; provisioning cấp namespace và database; secrets capability tạo tham chiếu bí mật; CI/CD thiết lập pipeline; policy engine áp dụng các kiểm tra cần thiết.
+### Tách tên môi trường và đích triển khai vật lý
 
-**Bước 5 — Triển khai theo môi trường:** pipeline build một artifact có định danh phiên bản. Artifact được triển khai vào development để kiểm tra, sau đó promotion sang staging và production theo quy tắc phê duyệt. Mỗi môi trường nhận cấu hình và quyền riêng.
+Người dùng có thể yêu cầu “deploy vào staging” nhưng hệ thống cần ánh xạ đến:
 
-**Bước 6 — Đăng ký và vận hành:** IDP ghi nhận service owner, repository, dependency, môi trường và liên kết dashboard. Owner theo dõi log, metric, trace và cảnh báo; khi có sự cố, đội vận hành tìm được người phụ trách và runbook.
+~~~text
+Environment: staging
+  -> cloud account / project
+  -> region được cho phép
+  -> cluster hoặc PaaS runtime
+  -> namespace hoặc application space của team
+  -> network, identity, secret, quota và policy tương ứng
+~~~
 
-```mermaid
+Cách ánh xạ này có thể thay đổi khi tổ chức chuyển cluster mà không buộc developer học lại toàn bộ quy trình. Tuy nhiên, những yêu cầu quan trọng như data residency, latency, isolation hoặc mức sẵn sàng phải được đưa vào hợp đồng capability khi chúng ảnh hưởng hành vi hệ thống.
+
+### Environment và tenant
+
+Environment mô tả bối cảnh triển khai; **tenant** mô tả ranh giới người dùng, tổ chức hoặc nhóm cần cô lập. Một tenant có thể có nhiều environment; một environment có thể chứa nhiều tenant nếu nền tảng có cơ chế cách ly phù hợp. Không nên mặc định mỗi team có một cluster hoặc mỗi cluster là một environment.
+
+## 6. Workflow: từ yêu cầu đến trạng thái có thể kiểm chứng
+
+**Workflow definition** là mô tả những bước, điều kiện và chính sách của một công việc. **Workflow run** là một lần thực thi cụ thể với input, actor, target, timestamp, bước xử lý và kết quả riêng.
+
+Ví dụ:
+
+- Workflow definition: create-http-service, phiên bản 3.
+- Workflow run: req-1042, actor user-an, mục tiêu orders-api/staging.
+- Workflow step: validate-request, create-repository, provision-identity, provision-database, deploy, publish-catalog.
+
+Một mô hình trạng thái tham khảo:
+
+~~~text
+requested -> validating -> accepted -> running -> succeeded
+                |             |          |
+              rejected      waiting     failed
+                              |          |
+                              +------> retrying -> running
+
+cancel_requested -> canceled (nếu hủy an toàn và thành công)
+~~~
+
+Các trạng thái này không phải chuẩn chung; quan trọng là phân biệt **đã nhận yêu cầu**, **đang chờ**, **đang thực thi** và **đầu ra thực sự sẵn sàng**. Workflow có thể chạy bất đồng bộ, gồm các bước song song, chờ phê duyệt hoặc lỗi một phần.
+
+### Automation khác orchestration
+
+**Automation** thực hiện một việc tự động, ví dụ tạo repository hoặc deploy một manifest. **Orchestration** phối hợp nhiều công việc qua các hệ thống, quản lý phụ thuộc, retry và trạng thái. Workflow là giao diện khái niệm của hành trình; nó có thể được hiện thực bằng CI/CD pipeline, workflow engine, GitOps hay bộ điều phối tự xây.
+
+### Những câu hỏi hợp đồng workflow phải trả lời
+
+1. Ai được gửi yêu cầu, và bộ dữ liệu đầu vào hợp lệ là gì?
+2. Những bước nào có thể tự động, bước nào phải kiểm tra policy hoặc phê duyệt?
+3. Khi nào yêu cầu hoàn tất: đã gửi lệnh tạo, đã tạo tài nguyên, hay có endpoint hoạt động?
+4. Người dùng tra trạng thái từng bước, nguyên nhân lỗi và kết quả ở đâu?
+5. Retry có tạo trùng tài nguyên hay làm sai trạng thái không?
+6. Hủy hoặc hoàn tác một yêu cầu đã chạy một phần thế nào?
+7. Quyết định và thay đổi được ghi audit ra sao?
+
+Một IDP tốt không cần che giấu mọi chi tiết kỹ thuật, nhưng phải thể hiện đủ **trạng thái và hành động tiếp theo** để người dùng không phải liên tục hỏi nhóm nền tảng.
+
+## 7. Quan hệ và bội số trong mô hình khái niệm
+
+Những mối quan hệ dưới đây cần được thỏa thuận giữa nhóm Platform Engineering, đội ứng dụng, SRE và bảo mật:
+
+| Quan hệ | Cách hiểu | Điều cần làm rõ |
+| --- | --- | --- |
+| Team **owns** Service | Đội chịu trách nhiệm duy trì service. | Owner chính, liên hệ hỗ trợ, xử lý khi đội thay đổi. |
+| Team **owns** Resource | Đội có trách nhiệm với chi phí và vòng đời tài nguyên. | Khác với actor tạo hoặc machine identity. |
+| User **requests** WorkflowRun | Người gửi một yêu cầu thay đổi. | Kiểm toán, quyền, team và bối cảnh lúc gửi. |
+| Capability **exposes** Operation | Năng lực cung cấp các thao tác có hợp đồng. | Phiên bản API, input/output và điều kiện hoàn tất. |
+| WorkflowRun **targets** Service/Environment | Lần thực hiện tác động đối tượng và bối cảnh. | Không vượt quyền hoặc sai môi trường. |
+| Service **has** Deployment | Một service có bản triển khai ở các môi trường. | Version, trạng thái và cấu hình theo môi trường. |
+| Deployment **runs in** Environment | Bản triển khai thuộc một bối cảnh logic. | Đích vật lý, quota, chính sách. |
+| Service **depends on** Resource/Service | Phụ thuộc chức năng và tài nguyên. | Chiều phụ thuộc, owner, chia sẻ và tác động khi xóa. |
+| Catalog **indexes** Service | Nơi khám phá metadata và liên kết. | Nguồn dữ liệu, độ mới, trạng thái thực tế. |
+| Policy **governs** Action | Ràng buộc ai được thực hiện gì trong điều kiện nào. | Nơi thực thi, ngoại lệ và bằng chứng. |
+
+~~~mermaid
+flowchart TB
+    TEAM["Team"] -->|"owns 1..n"| SVC["Service"]
+    USER["User"] -->|"requests 0..n"| RUN["Workflow run"]
+    CAP["Capability"] -->|"invoked by"| RUN
+    RUN -->|"targets"| SVC
+    RUN -->|"targets"| ENV["Environment"]
+    SVC -->|"has 0..n"| DEP["Deployment"]
+    DEP -->|"runs in"| ENV
+    SVC -->|"uses 0..n"| RES["Resource"]
+    CAT["Catalog"] -. "indexes" .-> SVC
+    POLICY["Policy"] -. "governs" .-> RUN
+    POLICY -. "constrains" .-> ENV
+~~~
+
+Trong thực tế, quan hệ nhiều-nhiều khá phổ biến: một user thuộc nhiều team; database dùng chung phục vụ nhiều service; một golden path kết hợp nhiều capability. Sơ đồ trên đơn giản hóa để giúp thảo luận, **không phải schema cơ sở dữ liệu triển khai nguyên trạng**.
+
+### Ranh giới cần kiểm tra khi thiết kế
+
+- **Service và deployment:** không lưu mọi thông tin phát hành vào một trường của service, vì nhiều environment có thể chạy khác phiên bản.
+- **Capability và workflow run:** capability là thứ nền tảng cung cấp lâu dài; run là một yêu cầu thực hiện tạm thời có lịch sử riêng.
+- **Owner và actor:** người bấm nút, người phê duyệt, tài khoản thực thi và đội quản lý đối tượng có thể khác nhau.
+- **Environment và cluster:** môi trường logic có thể ánh xạ nhiều đích, hoặc nhiều môi trường cùng chia sẻ hạ tầng được cô lập.
+- **Resource và consumer:** resource có thể dùng chung; không xóa nếu vẫn còn consumer hợp lệ.
+
+## 8. Ví dụ xuyên suốt: tạo và triển khai orders-api
+
+Giả sử **team-checkout** muốn tạo một dịch vụ **orders-api** có PostgreSQL ở **staging**.
+
+| Nhóm khái niệm | Giá trị trong yêu cầu |
+| --- | --- |
+| **Actor** | user-an, thành viên team-checkout. |
+| **Owner** | team-checkout sở hữu orders-api; platform team sở hữu các capability liên quan. |
+| **Capabilities** | bootstrap-http-service, provision-postgresql, deploy-service, enable-observability. |
+| **Golden path** | Tạo dịch vụ HTTP có template, pipeline, tài nguyên và theo dõi cơ bản. |
+| **Service** | orders-api là thành phần phần mềm logic. |
+| **Environment** | staging, có network, quyền, quota và chính sách phù hợp. |
+| **Resources** | PostgreSQL, workload identity, namespace/application space. |
+| **Workflow run** | req-1042 với các bước và trạng thái. |
+| **Điều kiện hoàn tất** | Repo có thể phát triển, tài nguyên sẵn sàng, deployment khỏe, owner và dashboard truy cập được. |
+
+### Trình tự từ yêu cầu đến kết quả
+
+~~~mermaid
 sequenceDiagram
-    actor Dev as Lập trình viên
-    participant IDP as IDP
+    actor Dev as Developer
+    participant API as Platform API
+    participant IAM as Identity / Policy
     participant WF as Workflow
-    participant Cap as Platform capabilities
-    participant Env as Environments
-    Dev->>IDP: Chọn lộ trình và nhập metadata
-    IDP->>WF: Gửi yêu cầu tạo dịch vụ
-    WF->>WF: Xác thực đầu vào và quyền
-    WF->>Cap: Sinh repository và cấp tài nguyên
-    Cap-->>WF: Trả kết quả và định danh tài nguyên
-    WF->>Cap: Thiết lập build, kiểm tra policy
-    Cap-->>WF: Artifact và kết quả kiểm tra
-    WF->>Env: Triển khai theo quyền và chính sách
-    Env-->>WF: Trạng thái triển khai
-    WF-->>IDP: Cập nhật catalog và liên kết vận hành
-    IDP-->>Dev: Trả kết quả và hướng dẫn tiếp theo
-```
+    participant Git as Git / CI-CD
+    participant Infra as IaC / Cloud / Runtime
+    participant Cat as Service Catalog
 
-Ví dụ này cho thấy người dùng không cần tự gọi từng hệ thống hạ tầng. IDP điều phối các capability để tạo ra một application service có metadata, tài nguyên, môi trường và thông tin vận hành đầy đủ. Đội nền tảng chịu trách nhiệm duy trì các năng lực dùng chung; nhóm Commerce vẫn chịu trách nhiệm về mã nguồn và hành vi của dịch vụ API.
+    Dev->>API: Tạo orders-api cho staging
+    API->>IAM: Kiểm tra quyền, quota, chính sách
+    alt Không hợp lệ
+      IAM-->>API: Từ chối và giải thích
+      API-->>Dev: Lỗi / điều kiện cần sửa
+    else Hợp lệ
+      IAM-->>API: Cho phép
+      API->>WF: Khởi tạo run req-1042
+      API-->>Dev: requestId + link theo dõi
+      WF->>Git: Tạo repo từ template
+      Git-->>WF: Repo sẵn sàng
+      WF->>Infra: Cấp database và workload identity
+      Infra-->>WF: Resource ready
+      WF->>Git: Build, test, deploy
+      Git->>Infra: Phát hành workload
+      Infra-->>WF: Deployment healthy
+      WF->>Cat: Đăng ký owner, service, môi trường, dashboard
+      Cat-->>WF: Catalog entry ready
+      WF-->>API: Workflow succeeded
+      Dev->>API: Xem kết quả req-1042
+      API-->>Dev: Endpoint, repo, dashboard, owner
+    end
+~~~
 
-## 5. Phân định trách nhiệm và quyền sở hữu
+Thực tế có thể chạy song song nhiều bước, xử lý bất đồng bộ và chờ phê duyệt. Sơ đồ minh họa trách nhiệm giữa các hệ thống, không quy định thứ tự bắt buộc cho mọi IDP.
 
-Một bản đồ khái niệm hữu ích phải trả lời được ai sở hữu từng đối tượng và ai có quyền thay đổi nó. Có thể dùng cách phân định sau làm điểm khởi đầu:
+### Khai báo ý định
 
-| Đối tượng | Chủ sở hữu chính | Trách nhiệm |
-|---|---|---|
-| IDP và trải nghiệm portal/API | Đội nền tảng | Tính sẵn sàng, khả năng sử dụng, tích hợp và lộ trình sản phẩm |
-| Platform capability | Đội cung cấp capability, thường là đội nền tảng hoặc đội chuyên trách | API, SLA/SLO nội bộ, bảo mật, phiên bản và hỗ trợ |
-| Application service | Nhóm sản phẩm hoặc service owner | Mã nguồn, cấu hình ứng dụng, độ tin cậy và vòng đời dịch vụ |
-| Platform service được dùng làm phụ thuộc | Đội sở hữu platform service | Vận hành dịch vụ dùng chung, công bố giới hạn và thay đổi |
-| Environment và policy nền | Đội nền tảng phối hợp với vận hành và bảo mật | Ranh giới, quyền, cấu hình chuẩn, kiểm soát và phê duyệt |
-| Workflow | Đội sở hữu quy trình, phối hợp các owner liên quan | Tính đúng đắn, khả năng phục hồi, thông báo và kiểm toán |
+Một yêu cầu có thể biểu diễn dưới dạng YAML. Đây là **cấu trúc giả định để học**, không phải API chính thức của một công cụ cụ thể:
 
-Quyền sở hữu có thể được chia sẻ, nhưng phải có một owner chịu trách nhiệm cuối cùng cho từng thành phần. Ví dụ, đội nền tảng duy trì workflow triển khai, trong khi service owner chịu trách nhiệm cung cấp cấu hình ứng dụng hợp lệ và phản hồi khi triển khai thất bại do mã nguồn.
+~~~yaml
+apiVersion: platform.example.org/v1alpha1
+kind: ServiceRequest
+metadata:
+  name: orders-api
+spec:
+  owner: team-checkout
+  template:
+    name: http-service
+    version: "3"
+  environment: staging
+  dependencies:
+    - capability: postgresql
+      plan: small
+  settings:
+    exposure: internal
+    observability: standard
+~~~
 
-IDP nên biểu diễn quyền theo vai trò và phạm vi. Một lập trình viên có thể được phép tạo dịch vụ trong nhóm của mình nhưng không có quyền thay đổi policy toàn tổ chức. Một workflow có thể tự động cấp tài nguyên development, trong khi production cần phê duyệt theo mức độ quan trọng hoặc phân loại dữ liệu.
+Khai báo thể hiện **mục đích**, còn nền tảng quyết định hoặc đề xuất chi tiết tài nguyên vật lý theo quy định. Người dùng vẫn cần chỉ định yêu cầu ảnh hưởng nghiệp vụ như vùng lưu trữ dữ liệu, mức bảo mật hoặc giới hạn hiệu suất nếu không thể suy ra an toàn.
 
-## 6. Metadata giúp nối các khái niệm
+### Kết quả minh họa
 
-Metadata là thông tin mô tả các đối tượng và quan hệ giữa chúng. Đây là lớp dữ liệu quan trọng để catalog, workflow, policy và hệ thống quan sát phối hợp được.
+~~~json
+{
+  "requestId": "req-1042",
+  "status": "succeeded",
+  "serviceId": "orders-api",
+  "owner": "team-checkout",
+  "environment": "staging",
+  "links": {
+    "repository": "https://git.example.org/team-checkout/orders-api",
+    "catalog": "https://platform.example.org/catalog/orders-api",
+    "deployment": "https://platform.example.org/deployments/dep-2048",
+    "dashboard": "https://observability.example.org/services/orders-api"
+  }
+}
+~~~
 
-Ví dụ, một bản ghi dịch vụ có thể chứa những trường khái niệm sau:
+Các URL chỉ là ví dụ. Kết quả đáng tin phải dựa trên **điều kiện hoàn tất**: deployment thực sự healthy, quyền và tài nguyên đã sẵn sàng, metadata owner và đường dẫn có thể sử dụng trong phạm vi quyền của người nhận.
 
-```yaml
-service:
-  id: order-status-api
-  type: application
-  owner: team-commerce
-  repository: source-control/commerce/order-status-api
-  criticality: medium
-  data_classification: internal
-  platform_dependencies:
-    - database-orders
-    - secrets-manager
-  deployments:
-    - environment: development
-      status: healthy
-    - environment: staging
-      status: healthy
-  operations:
-    dashboard: observability/order-status-api
-    runbook: docs/runbooks/order-status-api
-```
+## 9. Service catalog và metadata: nơi các quan hệ gặp nhau
 
-Đây là ví dụ minh họa cấu trúc thông tin, không phải schema bắt buộc của một công cụ cụ thể. Trong hệ thống thực tế, tên trường, kiểu dữ liệu và quy tắc tham chiếu cần được chuẩn hóa. Các liên kết như `owner`, `platform_dependencies` và `environment` nên trỏ tới định danh đã được quản lý để tránh dữ liệu trùng hoặc sai lệch.
+**Service catalog** cho phép lập trình viên khám phá dịch vụ, chủ sở hữu, vòng đời, repository, deployment, tài nguyên phụ thuộc và liên kết vận hành. Nó là **điểm tra cứu thống nhất**, nhưng không nhất thiết là nguồn thật của mọi dữ liệu.
 
-Metadata cần được cập nhật khi dịch vụ đổi owner, thêm dependency, chuyển môi trường hoặc ngừng hoạt động. Nếu metadata không còn đúng, policy có thể áp dụng sai, cảnh báo có thể gửi nhầm nhóm và danh mục không phản ánh được trạng thái thật.
+| Metadata | Đối tượng | Ý nghĩa |
+| --- | --- | --- |
+| serviceId, name, description | Service | Định danh và tìm kiếm. |
+| ownerTeamId, supportContact | Service, resource | Trách nhiệm vận hành và chi phí. |
+| repositoryUrl, sourceRevision | Service, build | Liên kết tới mã nguồn cụ thể. |
+| environmentId, region, tenant | Deployment, resource | Phạm vi thực thi và ràng buộc chính sách. |
+| artifactDigest, deploymentVersion | Build, deployment | Phiên bản chính xác được triển khai. |
+| resourceId, providerRef, plan | Resource | Tài nguyên vật lý, cấu hình và giới hạn. |
+| workflowRunId, requestedBy, approvedBy | Workflow / audit | Truy vết hành động, quyết định. |
+| createdAt, updatedAt, observedAt | Metadata / status | Phân biệt thời điểm tạo, cập nhật, quan sát. |
+| dashboardUrl, runbookUrl, onCall | Service / deployment | Thông tin xử lý sự cố. |
 
-## 7. Những nhầm lẫn cần tránh
+### Desired state và observed state
 
-- **Coi portal là toàn bộ IDP:** portal chỉ là một giao diện. Phía sau còn có API, workflow, capability, policy, hệ thống tài nguyên và dữ liệu vận hành.
-- **Coi capability là workflow:** capability cung cấp một chức năng có thể tái sử dụng; workflow kết hợp nhiều chức năng để hoàn thành một nhiệm vụ.
-- **Coi template là dịch vụ đã hoàn chỉnh:** template chỉ tạo điểm bắt đầu. Dịch vụ còn cần owner, tài nguyên, môi trường, pipeline, policy và khả năng vận hành.
-- **Dùng từ service cho mọi đối tượng:** cần phân biệt application service với platform service để tránh nhầm owner và trách nhiệm.
-- **Coi môi trường chỉ là tên namespace:** môi trường còn có ranh giới quyền, mạng, dữ liệu, cấu hình, mục đích và quy tắc promotion.
-- **Cho rằng triển khai thành công là hoàn tất:** sau triển khai vẫn cần quan sát, xử lý sự cố, cập nhật, mở rộng và retire dịch vụ.
-- **Bỏ qua metadata và ownership:** thiếu owner hoặc dependency làm giảm khả năng tự động hóa, hỗ trợ và kiểm toán.
+**Desired state** là trạng thái được khai báo mong muốn, ví dụ orders-api staging chạy ba replica. **Observed state** là trạng thái được hệ thống ghi nhận, ví dụ mới có hai replica healthy. Chênh lệch cần được xem là trạng thái chưa hội tụ hoặc drift, không nên tự động coi là thành công.
 
-## 8. Cách sử dụng bản đồ khi thiết kế IDP
+Mỗi thuộc tính cần có nguồn dữ liệu đáng tin:
 
-Khi bắt đầu thiết kế một năng lực hoặc lộ trình mới, hãy lần lượt trả lời các câu hỏi:
+- Git/IaC thường giữ cấu hình khai báo và lịch sử thay đổi.
+- CI/CD nắm build, kiểm thử và thời điểm phát hành.
+- Runtime/cloud API phản ánh các resource và workload hiện có.
+- IAM phản ánh quyền thực tế.
+- Catalog tổng hợp các mối liên kết, owner và thông tin khám phá.
 
-1. **Người dùng là ai?** Xác định vai trò, nhiệm vụ, quyền và vấn đề họ đang gặp.
-2. **Kết quả mong muốn là gì?** Là một repository mới, một application service, một tài nguyên nền tảng hay một lần triển khai?
-3. **Capability nào cần có?** Xác định năng lực sẵn có và những khoảng trống cần bổ sung.
-4. **Đối tượng dịch vụ nào được tạo hoặc thay đổi?** Ghi rõ loại service, owner, dependency và metadata.
-5. **Môi trường nào liên quan?** Xác định ranh giới, cấu hình, dữ liệu, quyền và thứ tự promotion.
-6. **Workflow kết nối các bước ra sao?** Mô tả trạng thái, điều kiện, phê duyệt, lỗi và khả năng chạy lại.
-7. **Kết quả được quan sát và cải tiến thế nào?** Xác định telemetry, chỉ số trải nghiệm, phản hồi và owner duy trì.
+Đối với thông tin đồng bộ, nên ghi **nguồn và thời điểm quan sát**; dữ liệu lỗi thời có thể gây quyết định sai trong triển khai và xử lý sự cố.
 
-Các câu hỏi này cũng giúp khoanh vùng nguyên nhân khi trải nghiệm không tốt. Nếu người dùng không tìm được lựa chọn phù hợp, vấn đề có thể nằm ở catalog; nếu yêu cầu bị treo, cần xem trạng thái workflow và capability liên quan; nếu dịch vụ chạy nhưng không ai nhận cảnh báo, cần kiểm tra metadata owner và tích hợp observability.
+## 10. Guardrails kết nối người dùng, thao tác và môi trường
 
-## 9. Kết luận
+Chính sách không phải một nút phê duyệt chung cho tất cả tác vụ. Một **policy/guardrail** là quy tắc xác định liệu chủ thể có thể thực hiện hành động lên đối tượng trong một bối cảnh cụ thể hay không, cùng các điều kiện kèm theo.
 
-Bản đồ IDP kết nối năm khái niệm: người dùng xác định ai cần hoàn thành công việc; capability mô tả những năng lực nền tảng có thể tái sử dụng; service biểu diễn phần mềm và dịch vụ dùng chung; environment xác định nơi workload được triển khai cùng các ranh giới; workflow nối các bước thành một hành trình có trạng thái và kết quả.
+Ví dụ:
 
-Khi các đối tượng có metadata, owner và quan hệ rõ ràng, IDP có thể cung cấp trải nghiệm tự phục vụ xuyên suốt từ khám phá, khởi tạo đến triển khai và vận hành. Bản đồ này là nền tảng để hiểu service catalog, template, self-service API, policy, golden path và cách đo trải nghiệm nhà phát triển trong các nội dung tiếp theo.
+> Developer thuộc team-checkout có thể tự cấp PostgreSQL gói small trong staging khi còn quota; đối với database production chứa dữ liệu nhạy cảm, yêu cầu bổ sung kiểm soát về backup, mã hóa, quyền và phê duyệt theo rủi ro.
+
+| Thành phần chính sách | Câu hỏi |
+| --- | --- |
+| **Actor** | Ai đã xác thực? Thuộc team/vai trò nào? |
+| **Action** | Tạo, deploy, đọc, sửa, cấp quyền hay xóa? |
+| **Object** | Service, database, secret, môi trường hay capability nào? |
+| **Context** | Staging/production, vùng dữ liệu, ngân sách và mức độ rủi ro? |
+| **Decision** | Cho phép, từ chối, yêu cầu phê duyệt hay bổ sung điều kiện? |
+| **Evidence** | Lý do, phiên bản policy, người phê duyệt và log thay đổi? |
+
+Kiểm soát có thể được thực hiện ở UI, self-service API, CI/CD, IaC, cloud IAM hoặc admission policy. Những quy định quan trọng phải được **cưỡng chế ở nơi có thẩm quyền thực thi**, vì người dùng có thể thao tác qua đường API hoặc công cụ khác. UI hỗ trợ giải thích chính sách nhưng không thay thế phân quyền tại backend.
+
+Guardrails tốt giúp đường chuẩn nhanh và an toàn: yêu cầu hợp lệ trong giới hạn có thể được xử lý tự động; yêu cầu ngoài chuẩn có lý do từ chối hoặc quy trình ngoại lệ rõ ràng.
+
+## 11. Ownership, tenancy và phụ thuộc chia sẻ
+
+IDP phục vụ nhiều đội cần phân biệt **người sở hữu**, **người sử dụng** và **ranh giới chia sẻ**. Một tài nguyên do một team yêu cầu có thể phục vụ nhiều service hoặc nhiều team. Ví dụ một PostgreSQL instance dùng chung có thể có:
+
+- Owner tài nguyên chịu trách nhiệm chi phí, backup và vòng đời.
+- Một hoặc nhiều service tiêu thụ, mỗi service có owner riêng.
+- Quyền truy cập riêng cho từng workload identity.
+- Chính sách môi trường và dữ liệu quyết định khả năng chia sẻ.
+
+Không nên mặc định xóa service tạo ra tài nguyên đầu tiên cũng có quyền xóa tài nguyên dùng chung. Workflow decommission cần kiểm tra consumer, retention và những yếu tố phụ thuộc trước khi thu hồi.
+
+**Tenancy** có thể được xác định theo doanh nghiệp, team, project hoặc tài khoản; **isolation** cần xét riêng đối với danh tính, dữ liệu, mạng, runtime và chi phí. Dùng chung một cluster không nhất thiết có nghĩa chia sẻ dữ liệu và quyền, và có namespace riêng chưa đủ chứng minh đã cách ly hoàn toàn.
+
+## 12. Quản lý trạng thái: request, resource, deployment và service
+
+Một lỗi mô hình thường gặp là dùng một trường status để mô tả toàn bộ mọi thứ. Cần phân biệt:
+
+| Trạng thái | Áp dụng cho | Diễn giải |
+| --- | --- | --- |
+| requested / running / failed / succeeded | Workflow run | Yêu cầu đã đi tới bước nào và có hoàn tất đúng hợp đồng không? |
+| provisioning / ready / deleting | Resource | Tài nguyên được cấp và hiện có sử dụng được không? |
+| deploying / healthy / degraded | Deployment/runtime | Bản phát hành trong môi trường có đáp ứng điều kiện sức khỏe không? |
+| active / deprecated / retired | Service | Dịch vụ logic đang ở giai đoạn vòng đời nào? |
+| operational / degraded / unavailable | Capability | Năng lực nền tảng hiện có phục vụ người dùng tốt không? |
+
+Một workflow tạo service có thể succeeded rồi vài giờ sau deployment trở nên degraded. Catalog cần cho thấy **trạng thái hiện tại** khác với **lịch sử kết quả của yêu cầu trước**.
+
+### Retry, idempotency và thất bại một phần
+
+Ba câu hỏi khi thiết kế quy trình cấp tài nguyên:
+
+1. **Yêu cầu được gửi lại:** nếu mạng timeout rồi developer bấm gửi lần hai, hệ thống có tạo trùng database không? Dùng request ID hoặc idempotency key và kiểm tra resource đã tồn tại.
+2. **Thành công một phần:** repository đã tạo nhưng database thất bại. Trạng thái phải phản ánh đúng từng bước, hỗ trợ retry hoặc dọn dẹp tài nguyên dang dở.
+3. **Thay đổi ngoài nền tảng:** nếu một tài nguyên bị sửa trực tiếp trên cloud, hệ thống phát hiện drift và reconcile theo chính sách ra sao?
+
+Tác vụ nhiều hệ thống không nên bị coi như một transaction nguyên tử. Một số thao tác không thể tự hoàn tác mà không có hậu quả dữ liệu; do đó cần thiết kế hướng xử lý lỗi cụ thể.
+
+## 13. Đo trải nghiệm phát triển theo từng đối tượng
+
+Mô hình khái niệm giúp gắn chỉ số với đúng ngữ cảnh:
+
+| Đối tượng | Chỉ số gợi ý | Điều muốn hiểu |
+| --- | --- | --- |
+| Người dùng/team | Task completion, phản hồi mức độ dễ dùng, số lần cần hỗ trợ. | Có tự chủ hơn không? |
+| Capability | Tỷ lệ thành công, độ trễ, số lần can thiệp thủ công. | Năng lực có đáng tin và hữu ích không? |
+| Service | Tỷ lệ có owner, runbook, alert và metadata hợp lệ. | Dịch vụ có được quản lý nhất quán không? |
+| Environment | Quota, chi phí, policy compliance, resource mồ côi. | Môi trường có an toàn và dễ kiểm soát không? |
+| Workflow | Thời gian đầu-cuối p50/p90, queue time, retry/failure/drop-off. | Nút thắt đang ở bước nào? |
+| Deployment | Tỷ lệ rollout thành công, lead time, tình trạng rollback. | Đường phát hành ổn định không? |
+
+Chọn một hành trình cụ thể để đo, ví dụ **“tạo HTTP service mới và triển khai staging có quan sát tối thiểu”**:
+
+- **Bắt đầu:** nhận được yêu cầu hợp lệ từ người dùng.
+- **Hoàn tất:** repository, pipeline, tài nguyên, deployment healthy, owner và dashboard sẵn sàng.
+- **Ngữ cảnh:** team, loại workload, môi trường, phiên bản template.
+- **Chỉ số:** thời gian đầu-cuối, thời gian chờ theo bước, tỷ lệ hoàn tất, nguyên nhân lỗi, mức hài lòng.
+- **Kiểm soát chất lượng:** quyền, quota, owner, audit và các tiêu chuẩn bảo mật vẫn đạt yêu cầu.
+
+Các chỉ số hiệu quả phân phối phần mềm như lead time for changes, deployment frequency, change failure rate và failed deployment recovery time có thể bổ sung bối cảnh nhưng còn chịu ảnh hưởng của nhiều yếu tố ngoài IDP. Không nên quy mọi thay đổi chỉ số đó trực tiếp cho nền tảng.
+
+## 14. Nguyên tắc biến bản đồ thành thiết kế IDP
+
+### 14.1. Đặt tên capability theo kết quả, giữ backend có thể thay thế
+
+Tên tác vụ như Create Service, Provision Database, Deploy Release phản ánh mục tiêu người dùng. Nền tảng có thể thay cloud provider, CI server hoặc module IaC phía sau nếu hợp đồng công khai vẫn được tôn trọng.
+
+### 14.2. Phân biệt mô hình khai báo và lịch sử hành động
+
+Service definition lưu owner, loại workload, dependency và tiêu chuẩn mong muốn; workflow run lưu actor, input, thời gian, trạng thái, quyết định policy và kết quả của **một lần thực hiện**. Không nên gộp thành một bản ghi rồi làm mất khả năng truy vết.
+
+### 14.3. Xác định nguồn thật và định danh ổn định
+
+Sử dụng serviceId, teamId, environmentId, resourceId đủ ổn định để giữ quan hệ khi tên hiển thị thay đổi. Catalog có thể tổng hợp các nguồn, nhưng cần chính sách đồng bộ và giải quyết dữ liệu mâu thuẫn.
+
+### 14.4. Viết điều kiện hoàn tất cụ thể
+
+Tạo database thành công nên có nghĩa resource usable, quyền và kết nối phù hợp, chứ không chỉ đã gửi yêu cầu IaC. Triển khai thành công phải có trạng thái rollout hoặc tiêu chí health đã định nghĩa.
+
+### 14.5. Thiết kế vòng đời và ngoại lệ
+
+Golden path có phiên bản, cách nâng cấp và đường hỗ trợ cho workload đặc thù. Resource có quy trình thu hồi. Quyền có kiểm tra và audit. Nếu chỉ thiết kế bước tạo mới, IDP sẽ sớm tích lũy dịch vụ và tài nguyên mồ côi.
+
+### 14.6. Vận hành nền tảng như sản phẩm nội bộ
+
+Capability cần có owner, tài liệu, giám sát, alert, runbook, quản lý phiên bản và kênh hỗ trợ. Người dùng cần biết nơi báo lỗi, xem tiến độ và gửi phản hồi. Nền tảng cũng có độ tin cậy cần quản lý như các dịch vụ mà nó hỗ trợ.
+
+## 15. Các nhầm lẫn thường gặp
+
+| Nhầm lẫn | Vấn đề phát sinh | Cách sửa |
+| --- | --- | --- |
+| Portal chính là IDP | Có giao diện nhưng tác vụ vẫn phải gửi ticket. | Xác định capability và workflow đầu-cuối. |
+| Service bằng pod hoặc deployment | Khó phân biệt môi trường, phiên bản và owner. | Tách service logic khỏi deployment và runtime. |
+| Environment bằng cluster | Khó thay đổi đích thực thi hoặc policy. | Định nghĩa môi trường logic và ánh xạ hạ tầng. |
+| Actor bằng owner | Kiểm toán và trách nhiệm dài hạn bị nhầm lẫn. | Tách requestedBy, approvedBy, execution identity và owner. |
+| Capability bằng workflow run | Không rõ một chức năng lâu dài và một lần thực hiện khác nhau thế nào. | Phân biệt hợp đồng capability, definition và run. |
+| Catalog là nguồn thật cho mọi trạng thái | Dữ liệu lỗi thời, mâu thuẫn runtime và CI/CD. | Xác định nguồn theo từng trường và thời điểm quan sát. |
+| Resource luôn thuộc một service duy nhất | Xóa nhầm tài nguyên dùng chung. | Theo dõi owner và consumer riêng. |
+| Kiểm tra policy chỉ bằng nút trong portal | API hoặc cloud có thể bị gọi vượt qua kiểm soát. | Cưỡng chế ở những điểm có thẩm quyền. |
+| Workflow báo succeeded ngay khi nhận yêu cầu | Người dùng tưởng đã có resource usable. | Định nghĩa completion criteria và kiểm chứng thực tế. |
+| Chỉ xây bước tạo mới | Không có cơ chế nâng cấp hoặc thu hồi tài nguyên. | Bao phủ vòng đời và đường xử lý lỗi. |
+
+## 16. Bài tập ứng dụng
+
+Một công ty có ba nhóm backend và một nhóm nền tảng. Nhóm thanh toán muốn tạo **billing-worker**, nhận sự kiện từ queue và ghi database, với deployment riêng ở staging và production.
+
+Hãy lập bản đồ:
+
+1. **Người dùng:** ai gửi yêu cầu, ai sở hữu worker, ai quản lý queue dùng chung, ai được phê duyệt production?
+2. **Capabilities:** cần bootstrap worker, cấp quyền queue, database, deploy, observability và chức năng vòng đời nào?
+3. **Service và resource:** phân biệt billing-worker với deployment, queue, database và những consumer khác của queue.
+4. **Environment:** staging và production khác nhau về quyền, vùng dữ liệu, quota, SLA và isolation ra sao?
+5. **Workflow:** những bước, điều kiện, quyết định chính sách, trạng thái, retry và cách xử lý thất bại một phần là gì?
+6. **Kết quả:** khi nào có thể báo workflow đã hoàn tất? Chỉ khi tạo repository hay khi worker chạy, kết nối tài nguyên và có tín hiệu quan sát?
+7. **Đo lường:** chọn ít nhất một chỉ số tốc độ, một chỉ số hoàn tất, một chỉ số chính sách và một chỉ số trải nghiệm người dùng.
+
+Nếu sơ đồ cuối cùng chưa trả lời được **ai được làm**, **ai chịu trách nhiệm**, **thay đổi đối tượng nào**, **ở đâu**, **thông qua khả năng nào** và **xác minh hoàn tất ra sao**, mô hình còn thiếu quan hệ cần làm rõ.
+
+## 17. Ghi nhớ
+
+- **Người dùng, actor và owner:** người gửi yêu cầu, người phê duyệt, danh tính thực thi và đội chịu trách nhiệm có thể khác nhau.
+- **Capability** là năng lực với hợp đồng đầu vào, đầu ra, policy và vòng đời; **template** là mẫu khởi tạo; **golden path** liên kết nhiều năng lực thành hành trình khuyến nghị.
+- **Service** là thành phần phần mềm logic; **deployment** là phiên bản/cấu hình chạy trong environment; **resource** là đối tượng hạ tầng hỗ trợ. Chúng có quan hệ nhiều-nhiều trong một số tình huống.
+- **Environment** là ngữ cảnh logic của triển khai, quyền, dữ liệu và quota, không bắt buộc tương đương một cluster.
+- **Workflow definition** mô tả cách làm; **workflow run** là lần thực thi cụ thể với trạng thái, kiểm toán, retry và xử lý lỗi.
+- **Catalog** kết nối service, owner, nguồn dữ liệu và trạng thái; **guardrails** bảo vệ mọi đường thực thi có hiệu lực.
+- **Đo trải nghiệm** theo hành trình từ yêu cầu đến kết quả usable, kết hợp thời gian, tỷ lệ thành công, chất lượng và phản hồi developer.
+
+**Câu hỏi tự ôn tập:** Khi một developer nói “Tôi muốn tạo dịch vụ và triển khai lên staging”, bạn có thể chỉ ra một ví dụ cụ thể cho từng nhóm **người dùng, khả năng nền tảng, dịch vụ, môi trường và quy trình**, mô tả quan hệ giữa chúng và xác định điều kiện nền tảng được báo “hoàn thành” hay không?

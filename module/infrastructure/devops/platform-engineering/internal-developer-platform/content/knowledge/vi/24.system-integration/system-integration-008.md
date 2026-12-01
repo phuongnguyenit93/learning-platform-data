@@ -1,459 +1,685 @@
 # Giới hạn quyền, bí mật và kết nối mạng của mỗi tích hợp
 
-## 1. Vì sao mỗi tích hợp cần ranh giới bảo vệ riêng?
+Internal Developer Platform (IDP) kết nối Git provider, CI/CD, cloud control plane, Kubernetes, identity provider, artifact registry, observability và hệ thống ticket. Mỗi kết nối có thể đọc metadata, tạo tài nguyên, cập nhật trạng thái, phát hành token hoặc kích hoạt workflow. Nếu tất cả tích hợp dùng chung một credential, một network path và một service account có quyền rộng, lỗi ở một adapter có thể trở thành đường truy cập toàn nền tảng.
 
-Internal Developer Platform (IDP) thường kết nối với nhiều hệ thống để cung cấp trải nghiệm tự phục vụ: Git provider để đọc repository và webhook, CI/CD để chạy pipeline, cloud provider để cấp tài nguyên, artifact registry để lưu image, secret manager để cấp credential, ticketing để theo dõi yêu cầu và observability platform để gửi telemetry. Mỗi tích hợp mở ra một đường trao đổi dữ liệu và một tập quyền mới.
+Bài thuộc chương **Tích hợp hệ thống**, mô-đun **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**. Mô-đun này thiết kế Internal Developer Platform như một sản phẩm nội bộ để developer tự tạo service, cấp tài nguyên và triển khai qua lộ trình chuẩn. Vì vậy, tích hợp phải có ranh giới quyền, bí mật và mạng rõ ràng; platform team cần vận hành được vòng đời cấp quyền, giám sát, thu hồi và điều tra.
 
-Nếu mọi tích hợp dùng chung một tài khoản quản trị, một token có scope rộng hoặc một network path mở tới toàn bộ hệ thống nội bộ, lỗi ở một connector có thể ảnh hưởng nhiều dịch vụ. Một webhook giả mạo có thể kích hoạt workflow; một token bị lộ có thể đọc repository ngoài phạm vi; một integration worker bị khai thác có thể truy cập metadata endpoint hoặc hệ thống nội bộ; một connector ghi log request có thể làm lộ secret.
+**Nguyên tắc thiết kế:** mỗi integration có identity riêng, quyền tối thiểu theo hành động và resource scope, credential ngắn hạn khi có thể, secret được quản lý tập trung, kết nối mạng chỉ tới đích cần thiết, mọi quyết định đều có audit và có đường thu hồi khẩn cấp. Một integration không được tự chọn tenant, credential, endpoint hoặc quyền của integration khác bằng dữ liệu trong payload.
 
-Vì vậy, mỗi tích hợp cần có ranh giới rõ về **danh tính, quyền, bí mật, dữ liệu và mạng**. IDP cần xác định tích hợp đại diện cho ai, được thực hiện hành động gì, trên tài nguyên nào, kết nối tới endpoint nào, credential được lưu và xoay vòng ra sao, dữ liệu nào được trao đổi và ai chịu trách nhiệm.
+## 1. Vì sao mỗi integration cần một security boundary riêng?
 
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, tích hợp hệ thống là capability dùng chung nhưng không nên có quyền dùng chung vô hạn. Một Git connector, cloud provisioner hay ticketing integration cần identity, scope, network policy và lifecycle riêng theo mục đích. Điều này giới hạn phạm vi ảnh hưởng khi xảy ra lỗi hoặc credential bị xâm phạm.
+Giả sử adapter Git chỉ cần đọc repository metadata nhưng đang dùng token có quyền quản trị toàn bộ organization. Nếu token bị lộ qua log hoặc adapter bị khai thác, attacker có thể sửa branch protection, thêm deploy key, đọc private repository và thay đổi webhook. Tương tự, một CI callback handler chỉ cần xác minh trạng thái build nhưng lại chạy trong pod có quyền tạo cloud resources.
 
-## 2. Lập inventory và mô hình trust boundary cho tích hợp
+Mỗi integration là một trust boundary vì nó có:
+- Một hệ thống nguồn và một danh tính được xác minh.
+- Một tập hành động được phép.
+- Một tenant/account/project/resource scope.
+- Một bộ credential hoặc trust material.
+- Một network path và egress destination.
+- Một owner, lifecycle và quy trình thu hồi.
+- Một tập dữ liệu được phép đọc, ghi hoặc phát ra.
 
-Trước khi cấu hình quyền, cần biết IDP đang kết nối với hệ thống nào và vì sao. Một integration record nên mô tả:
+| Nếu dùng chung | Hậu quả | Ranh giới nên có |
+| --- | --- | --- |
+| Một token cho mọi Git organization | Lộ một token ảnh hưởng nhiều tenant | Credential riêng theo installation/account |
+| Một cloud role cho mọi workflow | Adapter đọc/ghi quá rộng | Role theo workload, environment và action |
+| Một Kubernetes service account toàn cluster | Lateral movement giữa namespace | Service account và RBAC theo namespace/resource |
+| Egress mở toàn Internet | SSRF và exfiltration | Egress policy, proxy và allowlist |
+| Secret trong env/config chung | Khó biết consumer nào đã truy cập | Secret path, identity và audit riêng |
+| Một webhook endpoint xử lý mọi provider | Khó xác định trust contract | Integration binding và verifier theo provider |
 
-- Tên, loại và owner của integration.
-- Hệ thống đích, tenant/account/project và environment.
-- Luồng dữ liệu vào/ra và loại dữ liệu được trao đổi.
-- Danh tính dùng để kết nối: human delegated identity, service principal, workload identity hoặc certificate.
-- Các hành động và resource scope được phép.
-- Credential reference, issuer, audience và thời hạn nếu có.
-- Endpoint, protocol, port, DNS name và network path.
-- Cơ chế xác thực callback/webhook nếu có.
-- Data classification, retention và yêu cầu audit.
-- Ngày review, trạng thái, owner và quy trình decommission.
+Không phải lúc nào cũng cần một process, cluster hoặc network riêng cho từng integration. Điều cần tách là identity, authorization, secret access, network policy và audit context; isolation vật lý được quyết định theo mức độ rủi ro và yêu cầu compliance.
 
-### 2.1. Xác định trust boundary
+## 2. Lập integration security contract trước khi cấp quyền
 
-Trust boundary là ranh giới nơi dữ liệu hoặc quyền đi từ một miền kiểm soát sang miền khác. Ví dụ, IDP nhận webhook từ Git provider, gửi API request tới cloud control plane hoặc chuyển log sang observability platform. Mỗi lần vượt ranh giới cần xác thực, phân quyền, kiểm tra dữ liệu và giới hạn network.
+Mỗi integration nên có một contract được lưu và review như cấu hình sản phẩm:
 
-Không nên xem một hệ thống là đáng tin chỉ vì nó nằm trong mạng nội bộ. Một workload nội bộ vẫn có thể bị xâm phạm; một connector có thể nhận dữ liệu do user kiểm soát; một service account có thể bị cấu hình quyền quá rộng. Trust phải dựa trên identity, policy và mục đích cụ thể.
+| Trường | Nội dung |
+| --- | --- |
+| Integration ID | Định danh bất biến của integration |
+| Provider/account | Git org, cloud account, cluster, IdP tenant |
+| Owner | Team chịu trách nhiệm vận hành và review |
+| Purpose | Use case và lý do cần kết nối |
+| Inbound actions | Event types, callback endpoints, request origins |
+| Outbound actions | API methods/resources cần gọi |
+| Resource scope | Repository, project, namespace, account, region |
+| Identity | Workload identity, service principal hoặc credential |
+| Secret references | Vault path/key ID, không chứa secret value |
+| Network policy | Egress host/port, ingress source, private endpoint |
+| Data classification | Loại dữ liệu được đọc/ghi và retention |
+| Expiry/review | Ngày hết hạn, owner review, renewal process |
+| Incident contact | Người/team có thể revoke và xử lý |
 
-### 2.2. Phân loại tích hợp theo hướng kết nối
+Contract trả lời ba câu hỏi: integration cần làm gì, làm trên tài nguyên nào và gọi qua đường mạng nào. Nếu use case hoặc scope thay đổi, contract phải được review trước khi mở quyền mới. Không cấp quyền chỉ vì SDK yêu cầu một scope rộng hơn mà chưa chứng minh cần thiết.
 
-| Kiểu tích hợp | Ví dụ | Rủi ro cần kiểm soát |
-|---|---|---|
-| IDP gọi API bên ngoài | Cloud API, Git API, ticketing API | Credential theft, egress tới endpoint giả, scope quá rộng |
-| Hệ thống bên ngoài gọi IDP | Webhook, callback, event push | Giả mạo request, replay, payload độc hại và abuse |
-| Hai bên gọi lẫn nhau | Service-to-service automation | Identity mapping, mTLS, authorization và vòng đời certificate |
-| Đồng bộ dữ liệu định kỳ | Import repository, catalog, user/group | Data over-collection, stale permission và dữ liệu sai nguồn |
-| Agent/runner kết nối ngược | Self-hosted runner, cluster agent | Agent compromise, quyền truy cập mạng và credential tại runtime |
+## 3. Phân biệt authentication, authorization và network reachability
 
-Mỗi kiểu có điểm kiểm soát khác nhau. Một webhook inbound cần xác minh chữ ký và chống replay; một API client outbound cần kiểm tra endpoint, TLS, audience và quyền của token.
+Ba lớp này độc lập:
 
-## 3. Thiết kế danh tính riêng cho từng integration
+- **Authentication:** xác định workload, user hoặc provider là ai.
+- **Authorization:** identity đó được phép thực hiện action nào trên resource nào.
+- **Network reachability:** workload có thể mở kết nối tới endpoint hay không.
 
-Không dùng một credential hoặc service account duy nhất cho mọi connector. Tạo identity riêng theo integration, environment và tenant khi mức độ rủi ro yêu cầu.
+Một pod có thể kết nối được cloud API nhưng token không có quyền tạo database. Một service principal có role phù hợp nhưng network policy chặn endpoint. Một webhook có chữ ký hợp lệ vẫn không được phép yêu cầu thay đổi owner.
+
+| Trường hợp | Authentication | Authorization | Network |
+| --- | --- | --- | --- |
+| Token hợp lệ, role thiếu | PASS | DENY | Có thể PASS |
+| Role đúng, token hết hạn | FAIL | Chưa xét | Có thể PASS |
+| Identity và role đúng, egress bị chặn | PASS | PASS | DENY |
+| Webhook ký đúng nhưng tenant binding sai | Provider được xác thực | Scope DENY | PASS |
+
+Không gộp các lỗi này thành một lỗi “integration unavailable”. Log/metric phải phân biệt authentication failure, policy denial và network failure để xử lý đúng.
+
+## 4. Least privilege: cấp quyền theo action, resource và thời gian
+
+Least privilege không chỉ là chọn role có tên ít quyền. Cần giới hạn đồng thời:
+1. **Action:** get/list, create, update, delete, approve, rotate, execute.
+2. **Resource:** một repository, project, namespace, account hoặc resource group.
+3. **Condition:** environment, tag, owner, branch, network, approval hoặc time window.
+4. **Duration:** token/role session có thời hạn phù hợp.
+5. **Context:** workload identity, tenant binding và operation ID.
 
 Ví dụ:
-
-- Git catalog sync chỉ cần đọc metadata repository được chọn.
-- CI trigger integration chỉ cần kích hoạt workflow trong project được phép.
-- Cloud provisioner chỉ cần tạo loại resource được IDP hỗ trợ trong project/account cụ thể.
-- Artifact publisher cần quyền ghi vào repository image được chỉ định, không cần quyền xóa toàn registry.
-- Observability exporter chỉ cần gửi telemetry vào tenant/service tương ứng.
-
-Identity nên có owner và mục đích rõ. Nếu integration được cấu hình theo team, cần xác định nó đại diện cho tổ chức, team hay từng người dùng. Delegated user token có thể phù hợp với thao tác cần quyền của người dùng; service identity phù hợp với tác vụ tự động có owner và scope độc lập.
-
-### 3.1. Human delegation và service identity
-
-Với delegated access, người dùng cấp quyền cho IDP thực hiện một số thao tác thay mặt họ. Quyền có thể bị ảnh hưởng khi người dùng rời tổ chức, thu hồi consent hoặc đổi role. IDP cần thể hiện rõ thao tác nào chạy dưới danh tính người dùng và thao tác nào chạy dưới service identity.
-
-Với service identity, connector chạy dưới danh tính của hệ thống. Cần tránh biến service principal thành tài khoản quản trị chung. Mỗi integration nên có scope nhỏ và có thể thu hồi độc lập.
-
-### 3.2. Tách identity theo environment
-
-Development, staging và production nên dùng identity hoặc trust binding riêng. Connector thử nghiệm không nên giữ credential có thể thay đổi production. Nếu một integration phải hoạt động ở nhiều môi trường, policy cần kiểm tra environment ở phía server và resource server, không chỉ dựa vào tên hiển thị trong portal.
-
-## 4. Least privilege cho API scope và resource permission
-
-Least privilege nghĩa là chỉ cấp quyền cần thiết để hoàn thành nhiệm vụ. Khi cấu hình integration, cần chuyển yêu cầu nghiệp vụ thành danh sách hành động cụ thể và resource cụ thể.
-
-Ví dụ, một Git integration có thể cần đọc repository metadata, đọc file cấu hình và nhận webhook cho repository được chọn. Nó không nhất thiết cần quyền xóa repository, quản lý organization member hoặc thay đổi branch protection.
-
-Một cloud provisioner có thể cần tạo database, network binding và secret reference trong project được phép. Nó không nên có quyền quản trị toàn bộ organization nếu workflow chỉ tạo một số loại resource.
-
-| Tích hợp | Quyền tối thiểu có thể cần | Quyền nên tránh nếu không có nhu cầu |
-|---|---|---|
-| Git catalog sync | Read metadata/content trong repository được chọn | Delete repository, manage organization, bypass branch protection |
-| CI trigger | Trigger workflow hoặc đọc trạng thái run trong project được phép | Sửa mọi workflow, đọc toàn bộ secret, quản trị runner |
-| Artifact publisher | Push vào repository/package namespace xác định | Xóa toàn registry hoặc thay đổi quyền registry |
-| Cloud provisioner | Tạo/cập nhật loại resource được hỗ trợ trong project cụ thể | Organization admin hoặc quyền wildcard trên mọi resource |
-| Secret manager connector | Đọc/ghi secret path được cấp và metadata cần thiết | List/read mọi secret trong toàn bộ tenant |
-| Observability exporter | Ingest telemetry vào tenant hoặc endpoint xác định | Query/export dữ liệu của mọi team |
-| Ticketing integration | Tạo và cập nhật issue trong project được cấu hình | Quản trị user, xóa project hoặc đọc mọi ticket nhạy cảm |
-
-Scope cần được review định kỳ. Nếu một integration không còn dùng một quyền, thu hồi quyền đó thay vì giữ lại vì “có thể cần sau này”.
-
-## 5. OAuth scopes, audience và authorization ở resource server
-
-OAuth scope mô tả quyền mà client yêu cầu hoặc được cấp, nhưng ý nghĩa cụ thể phụ thuộc authorization server và API. Scope rộng như `admin`, `full_access` hoặc quyền toàn tổ chức cần được xem xét kỹ.
-
-Khi dùng access token:
-
-- Chọn scope theo hành động thực tế.
-- Giới hạn resource hoặc tenant nếu provider hỗ trợ.
-- Kiểm tra audience để token chỉ được dùng với API dự định.
-- Dùng thời hạn ngắn và refresh mechanism phù hợp.
-- Không coi token hợp lệ là bằng chứng mọi hành động đều được phép.
-- Resource server phải kiểm tra quyền trên từng resource và action.
-
-Một token có scope `repository:read` vẫn không nên đọc mọi repository nếu user chỉ kết nối một project. Có thể cần kết hợp scope với installation, tenant, repository allowlist hoặc policy phía IDP.
-
-Với API nội bộ, authorization nên xét subject, action, resource và context: integration identity nào, gọi endpoint nào, resource thuộc team nào, môi trường nào và approval có hiệu lực hay không.
-
-## 6. Quản lý secrets và credential của integration
-
-Credential của integration có thể là OAuth client secret, refresh token, API key, password, private key, certificate hoặc cloud temporary credential. Những dữ liệu này cần được xem là secret và có vòng đời rõ.
-
-### 6.1. Lưu trữ và phân phối
-
-- Lưu credential trong secret manager hoặc vault được tổ chức phê duyệt.
-- Chỉ lưu reference và metadata trong cấu hình ứng dụng; không lưu giá trị secret trong Git, YAML template, ticket hoặc log.
-- Cấp secret lúc runtime qua identity đã xác thực.
-- Giới hạn quyền đọc secret theo integration identity và environment.
-- Không đưa secret vào container image hoặc build artifact.
-- Hạn chế hiển thị secret trong portal; nếu cần nhập, chỉ gửi qua kênh bảo vệ và không trả lại giá trị sau khi lưu.
-- Tách credential cho từng integration để có thể revoke mà không ảnh hưởng connector khác.
-
-### 6.2. Ưu tiên credential ngắn hạn
-
-Nếu provider hỗ trợ workload identity federation, OAuth token exchange, signed assertion hoặc certificate ngắn hạn, ưu tiên cách đó thay cho API key dài hạn. IDP có thể dùng identity của workload để lấy token đúng audience và scope.
-
-Không phải hệ thống nào cũng hỗ trợ short-lived credentials. Với hệ thống cũ, dùng secret manager cùng rotation, scope nhỏ và audit truy cập là biện pháp chuyển tiếp. Cần ghi rõ credential nào còn tĩnh và có kế hoạch giảm phụ thuộc khi khả thi.
-
-### 6.3. Rotation và revocation
-
-Credential cần có owner, thời hạn hoặc lịch rotation, nơi sử dụng và quy trình thu hồi. Rotation nên hỗ trợ giai đoạn overlap có giới hạn nếu provider cần thời gian chuyển đổi. Sau khi consumer đã dùng credential mới, credential cũ phải được revoke và xác minh không còn request sử dụng.
-
-Khi có dấu hiệu lộ secret:
-
-1. Xác định integration, tenant và resource scope bị ảnh hưởng.
-2. Tạm dừng connector hoặc disable credential nếu cần.
-3. Revoke token/key/certificate cũ và tạo credential mới qua quy trình tin cậy.
-4. Kiểm tra audit log để xác định hành động đã thực hiện.
-5. Kiểm tra log, workflow, repository và cấu hình có thể đã chứa secret.
-6. Làm sạch bản sao và cập nhật consumer.
-7. Khôi phục integration sau khi xác minh quyền và network policy.
-
-Với token tự chứa, revocation có thể không có hiệu lực tức thời ở mọi resource server. TTL ngắn, audience chặt và khả năng disable identity tại gateway/resource server giúp giảm thời gian rủi ro.
-
-## 7. Bảo vệ webhook và callback inbound
-
-Webhook cho phép hệ thống bên ngoài gửi sự kiện tới IDP, ví dụ repository được tạo, pull request được cập nhật hoặc pipeline hoàn tất. Endpoint inbound cần xác minh request trước khi tạo side effect.
-
-Các kiểm soát quan trọng:
-
-- Xác minh chữ ký HMAC hoặc chữ ký bất đối xứng theo giao thức của provider.
-- So sánh chữ ký theo cách an toàn và dùng secret riêng cho endpoint/tenant khi hỗ trợ.
-- Kiểm tra timestamp và nonce/event ID để chống replay.
-- Giới hạn kích thước payload, content type và thời gian xử lý.
-- Xác minh event type, repository/tenant ID và resource owner.
-- Áp dụng rate limit và protection trước request flood.
-- Xử lý idempotently để retry không tạo tác dụng phụ trùng.
-- Đưa xử lý nặng vào queue sau khi request được xác thực.
-- Không thực thi lệnh hoặc biểu thức từ payload mà chưa validate.
-
-IP allowlist có thể là lớp bổ sung nếu provider công bố dải IP ổn định, nhưng không thay thế chữ ký và xác minh event. Một request từ IP được phép vẫn có thể giả mạo payload nếu endpoint không kiểm tra tính xác thực.
-
-### 7.1. Chống replay và xử lý event trùng
-
-Webhook provider có thể retry khi không nhận được response. IDP cần lưu event ID hoặc idempotency key trong thời hạn phù hợp và phát hiện event đã xử lý. Timestamp giúp giới hạn request cũ, nhưng cần tính clock skew và retry window được provider hỗ trợ.
-
-Không nên đánh dấu event đã xử lý trước khi trạng thái công việc được lưu bền vững. Nếu worker chết giữa chừng, queue và idempotency record cần cho phép retry an toàn.
-
-### 7.2. Tách xác thực webhook khỏi quyền thực hiện hành động
-
-Chữ ký hợp lệ chỉ chứng minh request đến từ nguồn có khóa tương ứng và payload không bị sửa theo cơ chế ký. Nó không tự cấp quyền thực hiện mọi thao tác. IDP vẫn phải kiểm tra repository, tenant, event type, policy và trạng thái workflow trước khi kích hoạt deployment hoặc thay đổi resource.
-
-## 8. Bảo vệ kết nối outbound và egress
-
-Connector thường cần gọi API bên ngoài hoặc hệ thống nội bộ. Nếu integration worker có thể kết nối tới mọi địa chỉ, lỗi SSRF hoặc compromise có thể trở thành đường truy cập vào metadata service, control plane hoặc mạng riêng.
-
-Một chính sách egress nên xác định:
-
-- Hostname/FQDN hoặc service identity được phép.
-- Port và protocol cần thiết.
-- DNS resolution và cách xử lý địa chỉ IP.
-- Proxy hoặc egress gateway được sử dụng.
-- TLS validation và certificate trust.
-- Timeout, retry, connection limit và rate limit.
-- Environment và tenant được phép kết nối.
-- Cách cập nhật allowlist khi provider thay đổi endpoint.
-
-Không nên cho phép connector tùy ý nhập URL rồi để worker truy cập trực tiếp. Nếu người dùng cấu hình endpoint, backend cần validate scheme, hostname, port, resolved IP và redirect chain theo policy.
-
-### 8.1. Phòng chống SSRF
-
-Server-Side Request Forgery (SSRF) xảy ra khi attacker điều khiển URL hoặc địa chỉ mà server truy cập, khiến server gọi tới tài nguyên không được dự định. Integration có chức năng fetch repository metadata, callback URL, package source hoặc custom endpoint cần đặc biệt cẩn thận.
-
-Biện pháp giảm thiểu:
-
-- Chỉ cho phép scheme cần thiết, thường là HTTPS.
-- Chặn loopback, link-local, private address hoặc metadata endpoint nếu không có nhu cầu được phê duyệt.
-- Kiểm tra cả IPv4 và IPv6 sau DNS resolution.
-- Xử lý DNS rebinding và thay đổi kết quả DNS giữa validation và connect.
-- Không theo redirect tới host không được phép; kiểm tra lại từng redirect.
-- Dùng egress proxy/gateway để enforce policy tại điểm kết nối.
-- Không chuyển credential của host ban đầu sang redirect host.
-- Giới hạn response size, timeout và content type.
-
-Chỉ kiểm tra chuỗi URL ban đầu là chưa đủ; hostname có thể resolve tới IP nội bộ hoặc thay đổi sau khi được xác thực. Policy cần được áp dụng gần thời điểm kết nối và trong network layer.
-
-## 9. TLS, mTLS và quản lý certificate
-
-Kết nối tới API hoặc service cần mã hóa và xác minh danh tính peer. TLS bảo vệ dữ liệu trên đường truyền và xác minh server theo certificate chain cùng hostname. Với service-to-service, mTLS có thể xác thực cả client và server.
-
-Các yêu cầu:
-
-- Bật TLS với protocol và cipher suite được hỗ trợ.
-- Xác minh certificate chain và hostname; không tắt verification để khắc phục lỗi tạm thời.
-- Quản lý trust bundle và cập nhật khi CA thay đổi.
-- Dùng certificate riêng cho từng integration hoặc workload khi phù hợp.
-- Tự động renew trước expiry và theo dõi certificate sắp hết hạn.
-- Thu hồi hoặc thay certificate khi private key bị lộ.
-- Giới hạn quyền đọc private key và không ghi key vào log hoặc image.
-- Có kế hoạch overlap khi rotate CA hoặc certificate để tránh downtime.
-
-mTLS xác thực peer ở tầng kết nối, nhưng không thay thế authorization ở API. Sau khi TLS handshake thành công, service vẫn cần xác định client được phép gọi endpoint nào và truy cập resource nào.
-
-## 10. Phân vùng mạng và triển khai integration worker
-
-Không phải mọi connector đều cần chạy trong cùng network zone. Một integration worker xử lý webhook công khai có yêu cầu khác với cloud provisioner truy cập control plane nội bộ.
-
-Có thể phân vùng theo chức năng:
-
-- **Ingress zone:** nhận webhook/callback qua gateway có WAF, rate limit và xác minh chữ ký.
-- **Integration execution zone:** chạy connector với egress allowlist, không có quyền truy cập mạng quản trị rộng.
-- **Privileged provisioning zone:** xử lý các thao tác cloud/control plane với identity riêng, network path giới hạn và audit chặt.
-- **Data/secret zone:** cung cấp secret manager hoặc token broker qua endpoint được kiểm soát.
-- **Management zone:** quản lý control plane, policy và vận hành; không cho workload thông thường truy cập trực tiếp.
-
-Tách zone giúp giới hạn đường đi khi một connector bị compromise. Tuy nhiên, phân vùng cần dựa trên luồng thực tế và khả năng vận hành; quá nhiều network segment mà không có owner sẽ làm tăng độ phức tạp và dễ tạo rule tạm thời không được dọn.
-
-### 10.1. Network policy theo integration
-
-Mỗi integration nên có egress policy riêng. Ví dụ Git connector chỉ cần tới Git API và identity provider; cloud provisioner chỉ cần tới STS/token broker và cloud API; telemetry exporter chỉ cần tới ingest endpoint.
-
-Không dùng một allowlist chung chứa mọi domain của tổ chức cho tất cả connector. Nếu một connector cần endpoint mới, owner phải khai báo mục đích, protocol, data flow và thời hạn; policy được review rồi cập nhật qua change có audit.
-
-## 11. Tách dữ liệu và tenant giữa các tích hợp
-
-Một integration platform có thể phục vụ nhiều organization hoặc team. Credential và dữ liệu trả về từ provider phải được gắn với tenant đúng để tránh lộ dữ liệu chéo tenant.
-
-Các nguyên tắc:
-
-- Mỗi installation hoặc tenant có credential và configuration scope riêng khi provider hỗ trợ.
-- Lưu mapping giữa provider tenant ID và IDP organization/project bằng nguồn có thẩm quyền.
-- Mọi truy vấn và cache phải có tenant key; không cache dữ liệu chỉ theo repository name hoặc username nếu tên có thể trùng.
-- Kiểm tra quyền trên từng resource trước khi trả dữ liệu cho người dùng.
-- Không để một webhook tenant này kích hoạt workflow cho tenant khác.
-- Phân vùng log, trace, event và audit theo access policy.
-- Xóa hoặc retention dữ liệu khi integration bị disconnect theo policy.
-
-Nếu provider chỉ cấp một credential tổ chức có thể nhìn thấy nhiều tenant, IDP cần tự enforce tenant boundary ở mọi API và storage access. Không nên dựa vào UI filter để ngăn truy cập chéo tenant.
-
-## 12. Giới hạn dữ liệu trao đổi và bảo vệ log
-
-Một integration chỉ nên thu thập dữ liệu cần thiết cho capability. Ví dụ service catalog sync có thể cần repository name, description, owner mapping và file metadata; nó không nhất thiết cần tải toàn bộ issue, commit diff hoặc secret scan result nếu chức năng không sử dụng.
-
-Trước khi bật integration, cần xác định:
-
-- Trường dữ liệu nào được đọc, ghi hoặc chuyển tiếp.
-- Mục đích sử dụng và hệ thống nhận dữ liệu.
-- Data classification, retention và vùng lưu trữ.
-- Dữ liệu nào cần masking hoặc redaction.
-- Ai được xem kết quả đồng bộ.
-- Cách xử lý dữ liệu khi integration bị ngắt kết nối.
-
-Không ghi access token, refresh token, API key, private key, password hoặc authorization header vào application log. Nếu cần chẩn đoán, log metadata như integration ID, tenant ID, endpoint class, status code và correlation ID; tránh ghi raw payload nếu chứa dữ liệu nhạy cảm.
-
-## 13. Rate limit, timeout và retry để tránh gây hại cho hệ thống đích
-
-Một integration có quyền hợp lệ vẫn có thể gây sự cố nếu gửi quá nhiều request hoặc retry không kiểm soát. Connector cần tôn trọng rate limit của provider và bảo vệ cả hệ thống đích lẫn IDP.
-
-- Đặt timeout kết nối và timeout toàn request.
-- Dùng exponential backoff với jitter cho lỗi tạm thời.
-- Tôn trọng `Retry-After` nếu provider hỗ trợ.
-- Giới hạn concurrency, queue depth và số request theo tenant.
-- Không retry vô hạn với lỗi authorization hoặc validation.
-- Dùng idempotency key cho thao tác tạo/cập nhật có side effect nếu API hỗ trợ.
-- Có circuit breaker hoặc cơ chế tạm dừng khi provider liên tục lỗi.
-- Phân biệt rate limit theo integration/tenant để một nhóm không làm cạn quota chung.
-
-Retry phải xét loại thao tác. GET thường có thể retry an toàn hơn một POST tạo resource hoặc trigger deployment. Với thao tác có side effect, cần idempotency hoặc truy vấn trạng thái trước khi gửi lại.
-
-## 14. Audit và quan sát hoạt động của integration
-
-Mỗi integration cần audit được cả cấu hình và hoạt động runtime. Khi xảy ra sự cố, đội vận hành phải biết connector nào đã kết nối, dùng identity nào, gọi endpoint nào, tác động lên resource nào và dữ liệu nào đã trao đổi ở mức được phép lưu.
-
-Audit record nên bao gồm:
-
-- Integration ID, version và owner.
-- Tenant, project và environment.
-- Subject/workload identity và credential reference, không phải raw secret.
-- Action, endpoint class, resource ID và decision.
-- Thời điểm, correlation ID và operation ID.
-- Kết quả, status code và reason code.
-- Policy version, approval hoặc exception reference.
-- Thay đổi scope, endpoint, certificate và network rule.
-
-Các chỉ số vận hành hữu ích:
-
-| Nhóm | Chỉ số |
-|---|---|
-| Availability | Connector success rate, provider availability, queue lag |
-| Latency | API latency, webhook processing time, token exchange time |
-| Security | Auth failure, signature failure, denied scope, suspicious egress |
-| Credential | Credential age, rotation status, expiry warning, revoke completion |
-| Network | Egress deny, TLS failure, DNS failure, connection timeout |
-| Abuse | Rate limit hit, payload rejection, replay detection, duplicate event |
-| Data | Sync volume, tenant mismatch, redaction count, retention cleanup |
-
-Alert cần có owner và runbook. Một đợt token expiry hàng loạt cần thông báo tới integration owner; một webhook signature failure tăng bất thường có thể cần điều tra giả mạo hoặc cấu hình secret sai.
-
-## 15. Vòng đời kết nối và quy trình thu hồi
-
-Integration không nên tồn tại vô thời hạn chỉ vì credential đã được tạo. IDP cần quản lý từ lúc đăng ký tới khi disconnect.
-
-```mermaid
-stateDiagram-v2
-    [*] --> requested
-    requested --> validated
-    validated --> connected
-    connected --> active
-    active --> rotating: credential or certificate renewal
-    rotating --> active
-    active --> suspended: policy violation or incident
-    suspended --> active: reviewed and restored
-    active --> disconnecting
-    suspended --> disconnecting
-    disconnecting --> revoked
-    revoked --> archived
-    archived --> [*]
-```
-
-Các bước chính:
-
-1. **Request:** owner chọn provider, tenant và capability cần tích hợp.
-2. **Validate:** IDP xác minh owner, scope, data flow, network và policy.
-3. **Connect:** cấp identity/credential hoặc thiết lập trust federation.
-4. **Operate:** connector thực hiện tác vụ trong giới hạn đã phê duyệt.
-5. **Review:** kiểm tra scope, owner, endpoint, usage và credential age định kỳ.
-6. **Rotate:** thay token, key hoặc certificate theo lịch hoặc khi có rủi ro.
-7. **Suspend:** tạm dừng khi có incident, policy violation hoặc owner không xác định.
-8. **Disconnect:** ngừng job/webhook, thu hồi credential, certificate và network binding.
-9. **Archive:** lưu audit/metadata theo retention và xóa dữ liệu không còn cần.
-
-Khi disconnect, cần xác minh provider đã revoke grant hoặc installation permission nếu có. Xóa credential khỏi secret manager mà không thu hồi quyền ở provider có thể để lại một integration còn hiệu lực ngoài dự kiến.
-
-## 16. Xử lý sự cố và break-glass cho integration
-
-Khi integration bị compromise hoặc gây ảnh hưởng, cần có khả năng cô lập nhanh mà không phải tắt toàn bộ IDP.
-
-Quy trình phản ứng có thể gồm:
-
-- Disable integration hoặc tenant binding bị ảnh hưởng.
-- Chặn egress tới endpoint nghi vấn.
-- Revoke token/key/certificate và thu hồi provider grant.
-- Tạm dừng webhook hoặc queue consumer.
-- Xác định resource đã bị đọc, tạo, sửa hoặc xóa.
-- Kiểm tra dữ liệu đã gửi ra ngoài và log có chứa secret hay không.
-- Rotate credential liên quan và kiểm tra các connector dùng chung trust.
-- Khôi phục từng capability sau khi xác minh policy và network.
-
-Break-glass chỉ dành cho sự cố khẩn cấp có owner, lý do, scope, thời hạn và audit. Không dùng một credential quản trị vĩnh viễn làm phương án dự phòng cho mọi connector. Nếu cần quyền khẩn cấp, cấp qua workflow riêng và thu hồi ngay sau khi xử lý.
-
-## 17. Ví dụ xuyên suốt: Git integration kích hoạt deployment qua cloud
-
-Nhóm Commerce kết nối repository `order-status-api` với IDP. Khi pull request được merge, Git provider gửi webhook tới IDP; IDP xác thực event, yêu cầu CI build artifact và sau khi approval hợp lệ, pipeline deploy lên cloud.
-
-**Git integration:** IDP dùng identity riêng chỉ đọc metadata/content cần thiết và nhận webhook từ repository được chọn. Webhook được xác minh chữ ký, timestamp và event ID. Payload được validate để xác định đúng repository và branch.
-
-**CI integration:** IDP trigger workflow bằng credential có scope giới hạn vào project. Build job dùng pipeline identity riêng để đọc source và publish artifact; không nhận cloud production credential.
-
-**Artifact registry:** publisher identity chỉ được push vào namespace của service. Artifact được ký và gắn digest, SBOM cùng provenance.
-
-**Cloud deployment:** deploy job lấy temporary credential qua federation sau khi approval và policy check đạt. Role chỉ cho phép cập nhật workload của service trong production project; không có quyền quản trị toàn cloud account.
-
-**Network:** webhook ingress đi qua gateway; integration worker chỉ egress tới Git API, CI API và token broker. Deploy runner có network path riêng tới cloud API. Không có connector nào được phép truy cập metadata endpoint hoặc mạng quản trị không liên quan.
-
-**Audit:** operation liên kết webhook event, commit SHA, artifact digest, approval, cloud identity và deployment result. Nếu Git token bị lộ, có thể thu hồi riêng Git integration mà không phải rotate credential của cloud provisioner.
-
-| Thành phần | Identity và quyền | Network boundary |
-|---|---|---|
-| Git webhook receiver | Xác minh chữ ký; chỉ chấp nhận repository/event đã đăng ký | Ingress gateway, rate limit và payload limits |
-| Git catalog/trigger connector | Read metadata và trigger workflow trong project | Egress tới Git API qua HTTPS |
-| CI build job | Đọc source, publish artifact | Runner zone, không có quyền cloud production |
-| Artifact publisher | Push vào namespace service cụ thể | Registry endpoint được allowlist |
-| Production deploy job | Temporary role sau approval, scope service/environment | Egress tới token broker và cloud API cần thiết |
-| Audit pipeline | Ghi operation và decision metadata | Endpoint audit/telemetry riêng, không chứa raw secret |
-
-Ví dụ này cho thấy mỗi mắt xích có identity và quyền riêng. Nếu một connector bị xâm phạm, blast radius được giới hạn theo scope và network path của nó.
-
-## 18. Mẫu cấu hình integration có kiểm soát
-
-Một cấu hình khai báo có thể giúp IDP review tích hợp trước khi cấp credential hoặc network path.
-
-```yaml
-apiVersion: platform.example/v1
-kind: SystemIntegration
+- Git catalog sync chỉ cần đọc repository, branch và team metadata.
+- CI status adapter chỉ cần đọc pipeline run/artifact metadata.
+- Provisioner cần tạo một loại resource trong một account/region và gắn owner tags.
+- Deployment controller cần cập nhật workload trong namespace được quản lý.
+- Identity sync chỉ cần đọc group membership, không cần reset password hoặc quản lý MFA.
+
+Tách read-only sync khỏi mutation workflow. Nếu một adapter vừa đọc inventory vừa có quyền xóa resource, lỗi parser hoặc logic sync có thể gây destructive action. Các quyền ghi/xóa nên nằm ở workload riêng, có policy decision và audit rõ.
+
+## 5. Thiết kế role theo integration capability
+
+Tránh một role kiểu PlatformAdmin cho mọi integration. Thiết kế capability nhỏ, có thể kết hợp theo use case:
+
+| Capability | Ví dụ quyền | Không bao gồm |
+| --- | --- | --- |
+| GitCatalogReader | Đọc repo metadata, topics, teams | Push code, sửa branch protection |
+| GitWebhookManager | Tạo/đọc/rotate webhook cho repo scope | Quản trị organization |
+| CIStatusReader | Đọc workflow/run/artifact metadata | Rerun hoặc cancel pipeline |
+| ArtifactReader | Đọc manifest, digest, provenance | Publish/delete artifact |
+| CloudProvisioner | Tạo resource class được duyệt trong account/region | IAM admin, billing admin |
+| ClusterDeployer | Apply resource trong namespace cho phép | Cluster-admin, đọc secret mọi namespace |
+| IdentityGroupReader | Đọc group và membership cần thiết | Reset credential, sửa MFA |
+| AuditReader | Đọc audit event theo scope | Xóa hoặc sửa audit |
+
+Role mapping phải phản ánh quyền thật của provider. Nếu provider không hỗ trợ scope nhỏ, dùng broker/adapter trung gian để kiểm tra scope và giới hạn API operations trước khi credential rộng được sử dụng. Ghi nhận đây là residual risk và có biện pháp bù trừ.
+
+## 6. Tách quyền theo environment và tenant
+
+Development, staging và production có blast radius khác nhau. Không tái sử dụng credential production trong dev hoặc staging.
+
+| Dimension | Cách tách |
+| --- | --- |
+| Environment | Principal/role, secret path, endpoint và policy riêng |
+| Tenant | Integration binding và authorization scope theo tenant |
+| Provider account | Role/account mapping cụ thể |
+| Region/cluster | Resource scope và egress destination riêng |
+| Operation | Read, provision, deploy, delete, rotate tách capability |
+| Data sensitivity | Access policy, retention và audit riêng |
+
+Tenant ID từ request hoặc webhook chỉ là dữ liệu đầu vào. Server phải resolve tenant từ authenticated principal và integration registry, sau đó kiểm resource binding. Không nối tenant do payload tự khai vào tên secret path hoặc cloud role ARN.
+
+Với shared integration phục vụ nhiều tenant, adapter giữ một provider installation identity nhưng mỗi request vẫn phải được kiểm tra theo tenant-resource mapping. Không để tenant A đoán repository/resource ID của tenant B rồi truy cập qua cùng integration.
+
+## 7. Workload identity: ưu tiên danh tính của workload
+
+Workload identity giúp service chứng minh danh tính với cloud, vault hoặc provider mà không cần nhúng static client secret vào image.
+
+Các cơ chế thường gặp:
+- Kubernetes ServiceAccount token có audience và thời hạn ngắn.
+- Cloud workload identity federation dựa trên OIDC issuer/subject.
+- Cloud instance/task identity gắn với runtime.
+- SPIFFE/SPIRE workload identity và X.509 SVID.
+- OAuth 2.0 client credentials khi provider yêu cầu confidential client.
+- Managed identity/service principal với credential rotation do platform quản lý.
+
+Identity nên gắn với workload cụ thể, namespace, service account, deployment và environment. Không dùng một identity chung cho mọi pod chỉ vì dễ cấu hình.
+
+## 8. Federation và token exchange
+
+Với workload federation, IDP workload lấy token từ identity provider nội bộ, sau đó exchange lấy token cloud/provider với audience và scope giới hạn.
+
+~~~mermaid
+sequenceDiagram
+    participant W as IDP workload
+    participant O as Internal OIDC issuer
+    participant STS as Cloud STS / token exchange
+    participant API as Provider API
+
+    W->>O: Request short-lived workload token
+    O-->>W: Signed token (subject, audience, expiry)
+    W->>STS: Exchange token for scoped role session
+    STS-->>W: Short-lived provider token
+    W->>API: Authorized API call
+    API-->>W: Response
+~~~
+
+Các claim cần kiểm:
+- iss: issuer đã tin cậy.
+- sub: subject đúng workload/service account.
+- aud: đúng token exchange/provider audience.
+- exp, nbf, iat: thời hạn và clock skew.
+- azp/client identity nếu protocol sử dụng.
+- Namespace, cluster, environment hoặc workload attributes theo trust policy.
+
+Không chấp nhận token chỉ vì chữ ký hợp lệ. Trust policy phải ràng buộc issuer, subject và audience cụ thể. Token có audience cho vault không nên dùng trực tiếp cho cloud API.
+
+## 9. Token audience, TTL và scope
+
+Token ngắn hạn giảm thời gian sử dụng được nếu bị lộ, nhưng TTL quá ngắn có thể gây lỗi khi provider chậm hoặc workflow kéo dài. Chọn TTL theo operation và provider contract.
+
+- Token dành cho API cụ thể có audience của API đó.
+- Scope chỉ chứa action cần thiết.
+- Access token ngắn hạn; refresh token nếu có phải được bảo vệ chặt và rotate/revoke.
+- Không dùng ID token như access token trừ khi protocol định nghĩa.
+- Không truyền token qua query string hoặc URL.
+- Không lưu token trong database operation record hay event payload.
+- Không log Authorization header.
+- Không cache token lâu hơn expiry hoặc qua ranh giới tenant/environment.
+
+Nếu workflow kéo dài, worker lấy token mới khi cần thay vì lưu một access token dài hạn trong job queue. Operation record chỉ giữ identity reference và credential reference, không giữ secret value.
+
+## 10. Secret manager: nơi lưu trữ bí mật có kiểm soát
+
+Static credential vẫn tồn tại ở những provider chưa hỗ trợ federation. Lưu secret trong secret manager/KMS-backed vault, không để trong:
+- Source code, repository, Docker image hoặc build artifact.
+- File YAML/JSON trong repo, ConfigMap hoặc Helm values plaintext.
+- CI logs, shell history, crash dump hoặc tracing baggage.
+- Ticket, chat, screenshot hoặc sample payload.
+- Environment dump hoặc debug endpoint.
+
+Mỗi secret cần metadata:
+- Secret ID/path và integration owner.
+- Provider/account/environment scope.
+- Credential type, key ID/version và createdAt.
+- Expiry/rotation deadline.
+- Consumers/identity được phép đọc.
+- Last accessed/last rotated/revokedAt.
+- Incident reference nếu bị revoke khẩn cấp.
+
+Secret path không phải authorization boundary duy nhất; vault policy phải xác thực workload identity và kiểm quyền đọc. Không để mọi integration pod đọc toàn bộ secret tree.
+
+## 11. Dynamic credentials và credential broker
+
+Nếu provider hỗ trợ, cấp credential động theo request:
+- Workload xác thực bằng identity ngắn hạn.
+- Credential broker kiểm integration binding, tenant, action và resource scope.
+- Broker xin token/role session từ provider STS.
+- Trả credential ngắn hạn hoặc thực hiện API call thay workload.
+- Audit request, policy decision, token metadata và operation ID.
+- Credential hết hạn tự nhiên hoặc revoke khi cần.
+
+Broker có thể giữ credential gốc có quyền cao hơn để tạo session scope hẹp. Vì vậy broker là security-critical service: cần isolation, hardening, rate limit, audit, high availability và policy review. Không biến broker thành endpoint ký request tùy ý mà không kiểm resource/action.
+
+## 12. Secret rotation và expiry
+
+Rotation cần được vận hành như một workflow có trạng thái, không chỉ đổi một giá trị trong vault.
+
+~~~text
+ACTIVE_OLD
+   |
+   v
+CREATE_NEW -> DISTRIBUTE_NEW -> VERIFY_NEW_USAGE
+   |                         |
+   |                         v
+   +--------------------> REVOKE_OLD
+                             |
+                             v
+                         CONFIRMED
+~~~
+
+Quy trình:
+1. Tạo credential mới trong provider.
+2. Ghi version mới vào secret manager.
+3. Cho consumer đọc version mới hoặc hỗ trợ overlap hai version.
+4. Kiểm tra API call thành công bằng credential mới.
+5. Theo dõi traffic và xác nhận không còn consumer dùng credential cũ.
+6. Revoke credential cũ tại provider.
+7. Xác minh credential cũ không còn dùng được.
+8. Cập nhật rotation timestamp và audit.
+
+Đặt alert trước expiry đủ lâu. Nếu provider không hỗ trợ overlap, lập kế hoạch cutover có rollback. Rollback không được khôi phục một credential đã xác định bị compromise.
+
+## 13. Revocation và xử lý secret bị lộ
+
+Khi credential bị lộ:
+1. Xác định secret version, integration, tenant, provider account và consumers.
+2. Revoke/disable credential ở provider hoặc identity issuer.
+3. Disable workload hoặc policy binding nếu cần ngăn token mới.
+4. Xóa secret khỏi cache/runtime theo khả năng; restart workload nếu credential còn trong memory.
+5. Kiểm tra audit logs, unusual API calls, resource changes và data access.
+6. Rotate credential liên quan và kiểm xem credential đó có được tái sử dụng ở nơi khác.
+7. Reconcile provider state để tìm resource/permission đã bị tạo trái phép.
+8. Khôi phục integration với quyền tối thiểu và xác minh hoạt động.
+9. Lưu incident timeline, scope và lessons learned.
+
+Không chỉ xóa secret khỏi vault rồi coi incident đã kết thúc. Credential có thể vẫn active ở provider, tồn tại trong pod memory, log hoặc cache. Revoke tại authority và xác minh hiệu lực.
+
+## 14. Secret access phải có policy và audit
+
+Vault policy nên ràng buộc:
+- Workload identity/subject cụ thể.
+- Secret path cụ thể.
+- Read/list/renew permissions cần thiết.
+- Environment và tenant scope.
+- TTL/lease và max renewal.
+- Network identity hoặc namespace nếu nền tảng hỗ trợ.
+
+Tránh cấp list permission trên toàn vault nếu workload chỉ cần đọc một secret path. Không cho app ghi secret vào path của integration khác. Audit event cần ghi principal, secret reference/version, action, decision, timestamp và request/correlation ID; không ghi secret value.
+
+## 15. Network segmentation: tách ingress, egress và control plane
+
+Một kiến trúc IDP thường có các nhóm workload:
+- Webhook ingress: nhận và xác minh notification, ghi inbox.
+- Sync worker: đọc Git/CI/identity APIs.
+- Provisioner: gọi cloud APIs tạo tài nguyên.
+- Deployer: truy cập Kubernetes API hoặc deployment controller.
+- Credential broker: cấp token/role session.
+- Portal/API: phục vụ developer request.
+- Reconciliation worker: đọc inventory và so sánh projection.
+
+Không cần tất cả workload truy cập tất cả endpoint. Chia network zone hoặc policy theo chức năng; ingress không cần kết nối tới database production hoặc cloud management API nếu nó chỉ ghi inbox. Provisioner không cần truy cập webhook ingress. Portal không nên trực tiếp giữ cloud admin credential.
+
+~~~mermaid
+flowchart LR
+    EXT["External providers"] --> EDGE["Ingress gateway"]
+    EDGE --> WH["Webhook verifier"]
+    WH --> INBOX[("Inbox store")]
+    SYNC["Sync workers"] -->|approved egress| PROXY["Egress gateway"]
+    PROV["Provisioner"] -->|scoped egress| PROXY
+    DEP["Deployer"] -->|private API path| KAPI["Kubernetes API"]
+    PROXY --> EXT
+    INBOX --> WORK["Async workers"]
+    WORK --> DB[("IDP data stores")]
+    BROKER["Credential broker"] --> VAULT["Secret manager / STS"]
+    SYNC --> BROKER
+    PROV --> BROKER
+~~~
+
+Network diagram phải thể hiện trust boundary, credential path, data path và admin path. Không coi subnet riêng là đủ nếu security group/network policy vẫn mở rộng.
+
+## 16. Egress allowlist và destination control
+
+Outbound connection là rủi ro lớn vì integration thường truy cập API ngoài tổ chức. Egress policy cần kiểm:
+- FQDN/hostname hoặc private endpoint được phép.
+- Port và protocol (thường HTTPS).
+- DNS resolver và cách xử lý DNS change.
+- Redirect policy và destination sau redirect.
+- Proxy identity và TLS verification.
+- Response size, timeout và connection limits.
+- Provider API hostnames phụ thuộc region/account.
+- Certificate pinning chỉ khi có lifecycle/rotation rõ và provider support.
+
+Allowlist chỉ theo IP có thể khó vận hành với CDN và IP động; allowlist chỉ theo hostname cũng chưa đủ nếu attacker điều khiển DNS/redirect hoặc proxy không kiểm destination thực. Dùng egress gateway/proxy có DNS resolution, destination validation và logging phù hợp.
+
+Không cho integration tự đặt arbitrary base URL trong request. Endpoint phải đến từ integration registry/config đã được admin review.
+
+## 17. Chống SSRF và DNS rebinding
+
+Nếu payload hoặc developer input chứa URL, worker có thể bị dụ gọi:
+- Loopback/localhost.
+- Link-local hoặc cloud metadata service.
+- Private network/internal admin endpoint.
+- Kubernetes API hoặc service discovery endpoint.
+- Host được DNS resolve sang IP nội bộ.
+- Public host redirect tới private IP.
+
+Biện pháp:
+1. Ưu tiên provider ID/immutable resource ID thay vì URL do payload gửi.
+2. Resolve endpoint từ trusted integration registry.
+3. Parse URL bằng thư viện chuẩn; chỉ cho scheme/host/port đã duyệt.
+4. Resolve DNS và kiểm mọi A/AAAA result theo policy.
+5. Chặn loopback, link-local, multicast, metadata và private ranges trừ khi endpoint private được cấu hình rõ.
+6. Kiểm lại destination sau redirect; mặc định tắt redirect hoặc giới hạn same-origin.
+7. Không forward Authorization header qua origin khác.
+8. Dùng network egress policy làm defense-in-depth.
+9. Giới hạn response size, timeout và content type.
+
+DNS rebinding nghĩa hostname hợp lệ có thể resolve sang IP khác theo thời gian. Proxy nên resolve và kết nối theo cùng decision, tránh validate DNS một lần rồi HTTP client tự resolve lại ở bước sau.
+
+## 18. Ingress controls cho webhook và callback
+
+Ingress cần một đường riêng, có giới hạn:
+- Public edge chỉ expose endpoint cần thiết.
+- TLS termination và certificate lifecycle rõ.
+- Request body size, header size, timeout và connection cap.
+- Provider signature/mTLS/OAuth validation theo contract.
+- Rate limit theo integration/source.
+- WAF/API gateway rules phù hợp với webhook payload.
+- Không cho ingress truy cập trực tiếp cloud admin API.
+- Ghi inbox bền vững trước ACK.
+- Tách callback endpoint theo integration hoặc dùng binding ID khó đoán nhưng vẫn xác thực cryptographic.
+
+Không xem IP allowlist là authentication. Provider có thể thay đổi IP hoặc dùng shared infrastructure. IP allowlist là lớp bổ sung, còn identity/signature và tenant binding vẫn phải được kiểm.
+
+## 19. TLS, mTLS và certificate lifecycle
+
+TLS bảo vệ confidentiality/integrity trên đường truyền và xác minh server certificate. mTLS bổ sung client certificate để xác minh peer client. Với integration:
+- Bật TLS version/cipher theo security baseline của tổ chức.
+- Verify hostname và certificate chain.
+- Không tắt certificate validation để xử lý lỗi kết nối.
+- Dùng private CA/trust bundle có rotation plan nếu provider yêu cầu.
+- Map client certificate identity tới integration ID.
+- Theo dõi certificate expiry và renew trước hạn.
+- Thu hồi certificate khi compromise hoặc integration decommission.
+- Nếu TLS terminate tại proxy, bảo vệ identity header từ proxy tới backend và chỉ tin proxy đã xác thực.
+
+mTLS không thay authorization. Một client certificate hợp lệ chỉ xác định peer; API vẫn phải kiểm scope/action/resource.
+
+## 20. Kubernetes: service account, RBAC và NetworkPolicy
+
+Trong Kubernetes, mỗi integration workload nên có ServiceAccount riêng:
+- Tắt automount service account token nếu workload không cần gọi Kubernetes API.
+- Nếu cần, dùng projected token có audience và expiry phù hợp.
+- Role/RoleBinding giới hạn namespace và verbs/resources.
+- Không cấp ClusterRoleBinding cluster-admin cho adapter.
+- Không mount Kubernetes Secret không liên quan.
+- Dùng NetworkPolicy/CNI policy để giới hạn ingress/egress.
+- Chạy non-root, read-only filesystem và drop capabilities theo baseline.
+- Tách namespace theo trust tier khi cần isolation mạnh hơn.
+
+Ví dụ Role chỉ cho phép đọc Deployment và Pod trong namespace team-a:
+
+~~~yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
 metadata:
-  name: commerce-git-catalog
-  owner: team-commerce
-spec:
-  provider: git-provider
-  tenant: commerce-org
-  environment: production
-  identity:
-    mode: workload-federation
-    subject: platform://commerce/production/git-catalog
-    audience: git-api-broker
-  permissions:
-    - repository.metadata.read
-    - repository.content.read
-    - webhook.events.receive
-  network:
-    egress:
-      - host: api.git.example
-        port: 443
-        protocol: https
-      - host: identity.example
-        port: 443
-        protocol: https
-  data:
-    classification: internal
-    retentionDays: 30
-  security:
-    verifyTls: true
-    verifyWebhookSignature: true
-    replayProtection: true
-    auditEnabled: true
-  lifecycle:
-    ownerReviewDays: 90
-```
+  name: deployment-observer
+  namespace: team-a
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+~~~
 
-Đây là schema minh họa, không phải định dạng chuẩn. Trong triển khai thực tế, secret reference, policy version, endpoint identity, tenant mapping và approval phải được xác minh từ nguồn tin cậy. Cấu hình không được chứa giá trị secret thật.
+Đây là ví dụ read-only. Deployer có thể cần verbs khác, nhưng chỉ thêm resource/action mà workflow yêu cầu. Không cho observer đọc Secret chỉ để lấy environment variables.
 
-## 19. Những sai lầm thường gặp
+## 21. Cloud IAM: role assumption theo workload và scope
 
-- **Dùng một service account cho mọi connector:** một credential bị lộ có thể ảnh hưởng toàn nền tảng. Hãy tách identity theo integration, tenant và environment.
-- **Cấp scope rộng để tránh lỗi permission:** tăng blast radius. Hãy bắt đầu từ hành động tối thiểu và mở rộng qua review.
-- **Lưu token trong YAML hoặc repository:** credential có thể bị sao chép và tồn tại lâu. Hãy dùng secret manager hoặc federation.
-- **Chỉ kiểm tra IP của webhook:** request giả mạo vẫn có thể lọt qua. Hãy xác minh chữ ký, timestamp và event ID.
-- **Tin chữ ký webhook là đủ để deploy:** chữ ký không thay thế authorization và policy check. Hãy xác minh repository, branch, environment và approval.
-- **Cho phép connector gọi URL tùy ý:** mở đường SSRF. Hãy kiểm tra hostname/IP/redirect và enforce egress qua gateway.
-- **Tắt TLS verification khi gặp lỗi certificate:** làm mất xác thực server. Hãy sửa trust bundle và quy trình certificate rotation.
-- **Dùng một egress allowlist chung:** connector có thể truy cập endpoint không cần thiết. Hãy giới hạn theo từng integration.
-- **Không phân tách dữ liệu tenant:** cache hoặc webhook có thể lộ dữ liệu chéo tenant. Hãy gắn tenant context và kiểm tra quyền ở backend.
-- **Retry vô hạn:** gây quá tải provider và tạo side effect trùng. Hãy dùng backoff, jitter, idempotency và circuit breaker.
-- **Ngắt integration nhưng không revoke ở provider:** grant vẫn có thể tồn tại. Hãy xác minh thu hồi ở cả hai phía.
-- **Không có owner và review date:** scope và endpoint cũ tồn tại lâu. Hãy quản lý lifecycle và review định kỳ.
+Cloud integration nên dùng workload federation/STS để assume role ngắn hạn. Trust policy ràng buộc issuer, subject, audience và environment. Permission policy giới hạn action/resource/condition.
 
-## 20. Kết luận
+Ví dụ capability:
+- Catalog sync: read-only list/describe resource trong account/region.
+- Provisioner: create/update một resource family với required tags và approved network profile.
+- Deletion worker: chỉ delete resource do IDP quản lý, có ownership tag và approval.
+- Audit collector: đọc audit stream, không sửa IAM.
+- Runtime deployer: cập nhật workload target, không cấp role IAM mới.
 
-Mỗi integration của IDP cần có identity, quyền, secret, data flow và network boundary riêng. Least privilege phải được áp dụng tới từng action và resource; credential cần được lưu trong secret manager hoặc cấp ngắn hạn qua federation; webhook inbound phải xác minh chữ ký, chống replay và kiểm tra authorization; outbound connection phải giới hạn endpoint, xác minh TLS và phòng chống SSRF.
+Không dùng wildcard resource/action nếu provider không yêu cầu. Khi API buộc wildcard cho một số action, ghi rõ action nào, vì sao và biện pháp giảm rủi ro (condition, permission boundary, separate account, broker).
 
-IDP nên quản lý các kiểm soát này qua integration inventory, policy-as-code, secret lifecycle, egress gateway, audit và quy trình disconnect. Khi một connector chỉ có quyền và đường mạng cần thiết, credential có thể thu hồi độc lập và mọi hoạt động đều truy vết được, nền tảng có thể tích hợp nhiều hệ thống mà không mở rộng ranh giới tin cậy vượt quá nhu cầu.
+## 22. Git và CI integrations: token scope hẹp
+
+Git provider:
+- Ưu tiên Git App/installation token hoặc workload federation thay personal access token lâu hạn.
+- Tách read metadata, webhook management và write repository capabilities.
+- Chỉ cài app vào organization/repository cần quản lý.
+- Không yêu cầu contents write nếu chỉ catalog sync.
+- Rotate webhook secret/private key theo quy trình.
+- Audit installation grants và repository selection.
+
+CI provider:
+- Dùng service principal/workload identity riêng cho adapter.
+- Read-only status integration không được rerun/cancel pipeline.
+- Pipeline deploy production dùng environment approval và scoped deployment identity.
+- Không cho job untrusted từ fork/PR đọc production secret.
+- Mask secrets trong log nhưng không coi masking thay việc không in secret.
+- Pin action/plugin dependency và giới hạn permission mặc định của job token.
+
+## 23. Identity provider và directory integrations
+
+Directory sync thường cần đọc users/groups/membership. Nó không nên có quyền:
+- Reset password hoặc MFA.
+- Disable user ngoài workflow được duyệt.
+- Tạo admin group.
+- Sửa federation/trust configuration.
+- Đọc thuộc tính nhạy cảm không cần cho catalog.
+
+Chỉ lấy attributes phục vụ mapping team/owner và access policy. Lưu source object ID, last sync time và source authority; tránh dùng email làm immutable identity vì email có thể đổi hoặc tái sử dụng.
+
+Nếu IDP cần tạo group/role, tách command workflow có approval và identity riêng khỏi read-only sync adapter.
+
+## 24. Data minimization và secret/data handling
+
+Không phải mọi metadata đều là secret, nhưng nhiều payload chứa PII, internal hostname, repository URL, artifact location hoặc security findings. Cần:
+- Chỉ lưu fields cần cho catalog/workflow.
+- Redact token, password, private key, authorization header và secret-like values.
+- Mã hóa at rest và TLS in transit.
+- Phân quyền đọc raw payload/audit.
+- Giới hạn retention và xóa theo policy.
+- Không đưa secret vào event, trace baggage, metric label hoặc error message.
+- Dùng secure reference tới secret manager thay vì serialize credential.
+- Kiểm soát export/download và backup access.
+
+Masking chỉ giúp giảm vô tình hiển thị; không phải biện pháp lưu trữ an toàn. Raw webhook cần retention và access policy riêng.
+
+## 25. Audit, access review và ownership
+
+Mỗi integration cần owner rõ ràng và lịch review quyền:
+- Owner team chịu trách nhiệm business purpose và provider relationship.
+- Platform security review role, scope và network policy.
+- Service owner xác nhận resource mapping/tenant scope.
+- Operations theo dõi health, expiry và failure.
+- Reviewer định kỳ xác nhận quyền còn cần thiết.
+
+Audit cần ghi ai/identity nào truy cập credential reference, assume role, gọi API action nào, trên resource scope nào, policy decision ra sao và operation/correlation ID. Không ghi credential value.
+
+Review quyền theo thay đổi use case, team ownership, incident và chu kỳ định kỳ. Khi integration không còn dùng, decommission cả provider app installation, OAuth client, role trust, secret, certificate, DNS/endpoint, firewall rule, webhook subscription và stored data theo retention policy.
+
+## 26. Break-glass và elevated access
+
+Một số incident cần quyền cao hơn bình thường, nhưng break-glass không nên biến thành credential thường trực.
+
+Quy trình:
+1. Người được ủy quyền mở incident/change có lý do và scope.
+2. Approver độc lập xác nhận nếu tình huống cho phép.
+3. Cấp role ngắn hạn, MFA/strong auth và session recording nếu có.
+4. Scope theo account/resource/action; đặt expiry ngắn.
+5. Alert khi session bắt đầu và kết thúc.
+6. Thu hồi ngay sau thao tác hoặc khi hết hạn.
+7. Review toàn bộ API audit và xác nhận không còn quyền tồn tại.
+
+Nếu emergency buộc một người tự phê duyệt, phải có hậu kiểm độc lập và ghi lý do. Không chia sẻ break-glass password qua chat hoặc lưu trong runbook.
+
+## 27. Network egress proxy và credential broker
+
+Egress proxy và credential broker giải quyết hai câu hỏi khác nhau:
+- Proxy quyết định workload được kết nối tới đâu.
+- Credential broker quyết định workload được dùng identity/credential nào và với scope nào.
+
+Có thể kết hợp chúng để enforce policy:
+1. Workload xác thực với broker.
+2. Broker kiểm identity, integration contract và action.
+3. Broker cấp token ngắn hạn hoặc ký request giới hạn.
+4. Workload gọi egress proxy.
+5. Proxy kiểm destination, DNS, TLS và request metadata.
+6. Audit liên kết identity, destination, operation và provider response.
+
+Không để proxy tự cấp quyền cloud hoặc broker tự cho phép URL tùy ý. Hai lớp phải có policy boundary và audit riêng.
+
+## 28. Decommission integration an toàn
+
+Khi một integration ngừng sử dụng:
+1. Dừng nhận request mới hoặc disable subscription.
+2. Drain inbox/queue và quyết định xử lý/cancel pending operations.
+3. Revoke provider token, app installation, client secret, role trust và certificate.
+4. Xóa vault access policy và secret versions theo retention/incident rules.
+5. Xóa egress allowlist, private endpoint, DNS record và firewall rules không còn cần.
+6. Xóa service account/RBAC/NetworkPolicy binding riêng.
+7. Archive audit và mapping metadata theo retention.
+8. Kiểm tra credential cũ không còn dùng được.
+9. Đánh dấu integration DECOMMISSIONED và owner xác nhận.
+
+Không xóa dữ liệu trước khi biết còn workflow hoặc resource cần reconcile. Decommission phải xử lý cả quyền và network path, không chỉ tắt một pod.
+
+## 29. Runbook: integration đột nhiên bị 401/403
+
+1. Xác định integration ID, workload identity, provider account và request ID.
+2. Phân biệt token expired/invalid (401) với permission/scope denial (403) theo provider contract.
+3. Kiểm issuer, subject, audience, expiry, clock skew và federation trust policy.
+4. Kiểm role binding, resource scope, environment và tenant mapping.
+5. Kiểm secret/certificate rotation hoặc provider grant vừa thay đổi.
+6. Không mở rộng role toàn cục để “thử cho chạy”.
+7. Nếu cần, cấp một test permission tối thiểu trong scope sandbox và thu hồi sau kiểm tra.
+8. Cập nhật integration contract và audit decision.
+9. Kiểm các operation pending có cần retry/reconcile không.
+
+## 30. Runbook: nghi ngờ credential hoặc network bị xâm phạm
+
+1. Xác định credential version, principal, workload, provider account và thời gian nghi ngờ.
+2. Revoke credential/trust binding tại provider; disable workload nếu cần.
+3. Chặn egress tới endpoint bị lạm dụng và cô lập integration scope.
+4. Kiểm audit logs, DNS/proxy logs, cloud API calls, resource creation và data access.
+5. Tìm token/secret trong logs, traces, artifacts, crash dumps và backups.
+6. Rotate related credentials và kiểm reuse.
+7. Reconcile resources/policies đã thay đổi; rollback theo change control.
+8. Restore integration bằng identity mới và scope tối thiểu.
+9. Kiểm thử access denied cho credential cũ và endpoint ngoài allowlist.
+10. Ghi incident report và bổ sung detection.
+
+## 31. Threat model: những đường lạm dụng thường gặp
+
+| Threat | Đường tấn công | Kiểm soát |
+| --- | --- | --- |
+| Credential theft | Log, image, repo, env dump | Vault, workload identity, redaction, short TTL |
+| Confused deputy | Payload khiến worker dùng quyền cloud gọi URL/resource tùy ý | Server-side binding, broker, destination allowlist |
+| Cross-tenant access | Thay tenant/resource ID trong request | Tenant binding và resource authorization |
+| Lateral movement | Pod compromise truy cập service khác | NetworkPolicy, identity riêng, namespace isolation |
+| Privilege escalation | Role wildcard hoặc service account dùng chung | Least privilege, scoped roles, access review |
+| Secret exfiltration | Egress tới host attacker | Egress proxy, DNS controls, data minimization |
+| Token replay | Token bị copy và dùng lại | Short TTL, audience, sender constraints nếu hỗ trợ |
+| Supply-chain compromise | Dependency/action độc hại | Pin versions, provenance, restricted job token |
+| Admin path abuse | Integration gọi metadata/admin endpoints | Egress segmentation, SSRF controls |
+| Persistence | Webhook/app grant hoặc role trust bị thêm | Audit, drift detection, periodic policy review |
+
+Threat model cần gắn với use case và provider capabilities; không phải mọi integration đều cần cùng mức kiểm soát, nhưng mọi ngoại lệ phải có owner và thời hạn.
+
+## 32. Ma trận kiểm thử quyền, secret và network
+
+| Test | Kết quả mong đợi |
+| --- | --- |
+| Git reader gọi contents write | 403/denied |
+| CI status reader rerun pipeline | Denied |
+| Tenant A dùng resource ID tenant B | Denied và audit |
+| Dev workload assume production role | Federation trust reject |
+| Token có audience sai | Reject |
+| Token hết hạn | Reject; worker lấy token mới theo flow |
+| Workload đọc secret path integration khác | Vault deny |
+| Secret rotation, consumer vẫn dùng version cũ | Alert/rotation gate phát hiện |
+| Credential cũ sau revoke | Provider reject |
+| Egress tới host không allowlist | Network deny |
+| URL resolve tới metadata IP | Block |
+| Redirect từ public host tới private IP | Block |
+| DNS answer đổi sang private address | Block theo egress policy |
+| TLS certificate hostname sai | Connection fail |
+| mTLS client certificate hết hạn | Handshake fail |
+| Pod observer đọc Secret namespace | RBAC deny |
+| Webhook ingress gọi cloud admin API | Network deny |
+| Provisioner gọi webhook ingress admin route | Network deny |
+| 403 trong full reconciliation | Scope UNKNOWN/PARTIAL, không xóa resource |
+| Break-glass hết hạn | Role/session bị thu hồi |
+| Integration decommissioned | Token, role, secret và network path không còn dùng được |
+
+Test cả positive và negative path. Một integration hoạt động được không chứng minh nó bị giới hạn đúng; phải xác minh những action, resource và destination ngoài scope thực sự bị từ chối.
+
+## 33. Bài tập tình huống
+
+### Bài 1 — Một token dùng cho cả Git catalog và deployment
+
+Catalog sync chỉ cần đọc metadata nhưng token có quyền push code và quản trị webhook. Tách quyền như thế nào?
+
+**Gợi ý:** GitCatalogReader riêng, webhook management riêng; deployment identity nằm ở CI/deployer. Tách app installation, token scope và secret path theo capability.
+
+### Bài 2 — Workload cần gọi cloud API
+
+Một provisioner đang dùng access key tĩnh trong environment variable. Có thể thay bằng gì?
+
+**Gợi ý:** workload identity federation/STS role session ngắn hạn, trust policy theo subject/audience và resource-scoped permission. Nếu chưa hỗ trợ, lưu key trong vault và rotation có kiểm chứng.
+
+### Bài 3 — Webhook chứa callback URL
+
+Payload yêu cầu worker fetch URL để lấy artifact; URL có thể trỏ vào metadata endpoint.
+
+**Gợi ý:** không tin URL payload. Dùng artifact ID/digest và registry endpoint; egress proxy kiểm DNS, IP, redirect, TLS và response limits.
+
+### Bài 4 — Tenant ID bị thay đổi
+
+Caller tenant A gửi request với tenantId B nhưng dùng integration chung.
+
+**Gợi ý:** resolve tenant từ authenticated principal/integration binding; kiểm resource mapping server-side, không lấy tenant từ body.
+
+### Bài 5 — Secret rotation làm gián đoạn workflow
+
+Provider chỉ cho phép một client secret active tại một thời điểm.
+
+**Gợi ý:** lập cutover có coordination, cập nhật vault, kiểm health bằng test operation, theo dõi traffic, revoke old theo provider semantics và chuẩn bị rollback an toàn.
+
+### Bài 6 — Pod bị compromise
+
+Attacker có shell trong webhook ingress pod. Cần giới hạn blast radius?
+
+**Gợi ý:** ingress không có cloud credential, service account tối thiểu, egress chỉ tới inbox/verification dependencies, read-only filesystem, non-root, network policy và audit.
+
+### Bài 7 — mTLS đã bật nhưng API vẫn bị gọi sai scope
+
+Certificate hợp lệ của integration A được dùng để gọi resource integration B.
+
+**Gợi ý:** map certificate identity tới integration A rồi authorize action/resource; mTLS chỉ authentication, không tự cấp quyền.
+
+### Bài 8 — Full scan làm cạn quota
+
+Reconciliation background chiếm quota provider khiến deploy bị 429.
+
+**Gợi ý:** global quota, reserved foreground capacity, tenant fairness, scan budget, adaptive concurrency và backpressure.
+
+### Bài 9 — Decommission một provider app
+
+Integration không còn dùng nhưng app installation, OAuth client và egress rule vẫn tồn tại.
+
+**Gợi ý:** revoke grant/role trust/secret/certificate, disable subscription, drain jobs, remove network policy và verify credential cũ fail.
+
+### Bài 10 — Break-glass kéo dài
+
+Incident role được cấp 24 giờ nhưng thao tác chỉ cần 15 phút.
+
+**Gợi ý:** cấp JIT role TTL ngắn, scope theo resource/action, approval, alert và hậu kiểm; tự thu hồi khi xong.
+
+## 34. Checklist bảo vệ từng integration
+
+1. Có integration ID, owner, purpose và security contract được review.
+2. Có identity riêng theo workload/capability/environment khi phù hợp.
+3. Dùng workload federation/managed identity thay static secret nếu provider hỗ trợ.
+4. Trust policy ràng buộc issuer, subject, audience và environment.
+5. Role giới hạn action, resource, condition và duration.
+6. Tách read-only sync khỏi provision/deploy/delete mutation.
+7. Tenant/account/project/resource scope được resolve server-side.
+8. Không tin tenant, endpoint, secret reference hoặc role name do payload tự khai.
+9. Token có audience đúng, TTL ngắn và không xuất hiện trong log/queue/URL.
+10. Static secret nằm trong vault, access policy riêng và metadata expiry/owner.
+11. Có rotation overlap/cutover, verify usage và revoke old credential.
+12. Có quy trình emergency revoke và kiểm tra credential cũ đã mất hiệu lực.
+13. Ingress, sync, provisioner, deployer và broker có network policy phù hợp.
+14. Egress destination/port/protocol được allowlist và kiểm DNS/redirect.
+15. Chống SSRF, DNS rebinding, metadata endpoint và credential forwarding.
+16. TLS hostname verification; mTLS/certificate lifecycle khi cần.
+17. Kubernetes ServiceAccount/RBAC/NetworkPolicy không cấp quyền thừa.
+18. Cloud IAM trust và permission policies không dùng wildcard tùy tiện.
+19. Git/CI/IdP grants chỉ gồm capability cần thiết.
+20. Data minimization, encryption, redaction và retention được định nghĩa.
+21. Audit ghi principal, action, resource, decision và operation reference.
+22. Có access review, owner renewal và expiry alert.
+23. Break-glass JIT có scope, TTL, approval/alert và hậu kiểm.
+24. Decommission thu hồi cả credential, trust, subscription, role và network path.
+25. Có runbook 401/403, secret compromise và network compromise.
+26. Test negative path cho action, tenant, secret path, endpoint và environment ngoài scope.
+27. Theo dõi drift của role, secret policy, network rules và provider grants.
+
+## Ghi nhớ
+
+**Mỗi integration là một ranh giới quyền và kết nối riêng.** Identity xác định workload; authorization giới hạn action/resource; secret manager bảo vệ credential; token ngắn hạn và federation giảm rủi ro lộ secret; network segmentation và egress policy giới hạn nơi workload có thể gọi; audit, access review, revocation và decommission giữ các quyền đó trong vòng đời có kiểm soát.
+
+Với Internal Developer Platform, hãy **xác định integration contract → cấp workload identity riêng → giới hạn role theo action/resource/tenant → lấy credential ngắn hạn từ broker/vault → chỉ mở network path cần thiết → ghi audit và đo drift → review/rotate/revoke theo lifecycle**. Nhờ đó Git, CI, cloud, Kubernetes và identity integrations có thể hỗ trợ self-service mà không biến một kết nối đơn lẻ thành quyền truy cập toàn nền tảng.

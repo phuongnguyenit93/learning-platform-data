@@ -1,537 +1,1182 @@
 # Tổ chức review kiến trúc và thay đổi chính sách có đại diện người dùng
 
-## 1. Vì sao review kiến trúc cần tiếng nói của người dùng?
-
-Internal Developer Platform (IDP) là sản phẩm nội bộ mà developer, service owner, platform operator và các nhóm bảo mật sử dụng để tạo service, cấp tài nguyên, triển khai và vận hành workload. Những quyết định kiến trúc của nền tảng thường trở thành quy tắc mà nhiều nhóm phải tuân theo: template nào được hỗ trợ, cách định danh service, môi trường nào được cấp, network exposure mặc định ra sao, cần approval ở bước nào và thông tin vận hành được hiển thị ở đâu.
-
-Nếu review kiến trúc chỉ có người thiết kế platform và chuyên gia kỹ thuật, quyết định có thể đúng về mặt hệ thống nhưng tạo ra ma sát cho người dùng. Một API có thể nhất quán nhưng quá khó để developer hiểu; một policy có thể giảm rủi ro nhưng buộc mọi thay đổi nhỏ phải chờ approval; một template có thể chuẩn hóa tốt nhưng không phù hợp với workload đặc thù. Các vấn đề này thường chỉ xuất hiện khi nhóm sử dụng thử hoặc phải vận hành theo quyết định mới.
-
-Tổ chức review kiến trúc và thay đổi chính sách có đại diện người dùng nghĩa là đưa tiếng nói của các vai trò chịu tác động vào quy trình trước khi quyết định được chốt, trong lúc triển khai và sau khi áp dụng. Đại diện người dùng không thay thế chuyên môn kiến trúc, bảo mật hay vận hành. Họ giúp hội đồng hiểu công việc thực tế, đánh giá tác động và kiểm chứng liệu giải pháp có thể sử dụng được trong bối cảnh của các nhóm.
-
-Trong module DEVOPS_INTERNAL_DEVELOPER_PLATFORM, mô hình vận hành cần cân bằng ba mục tiêu: giữ nền tảng an toàn và nhất quán, cho phép các nhóm giao hàng nhanh, và bảo đảm các quyết định có thể giải thích, thử nghiệm, phản hồi và điều chỉnh.
-
-## 2. Phạm vi của architecture review và policy review
-
-Hai loại review có phần giao nhau nhưng không hoàn toàn giống nhau.
-
-| Hoạt động | Nội dung xem xét | Ví dụ trong IDP |
-|---|---|---|
-| Architecture review | Cấu trúc hệ thống, ranh giới thành phần, luồng dữ liệu, tích hợp, khả năng mở rộng, độ tin cậy và trade-off | Chọn mô hình provisioning controller, service catalog và workflow engine |
-| Policy review | Quy tắc cho phép, giới hạn, điều kiện và bằng chứng phải đáp ứng | Thay đổi default network exposure, secret access hoặc approval rule |
-| Product/design review | Khả năng tìm hiểu, sử dụng và hoàn thành tác vụ | Thiết kế lại luồng tạo service và trang theo dõi operation |
-| Operational readiness review | Khả năng triển khai, hỗ trợ, quan sát và phục hồi | Runbook, alert, ownership, rollback và support path |
-| Security/privacy review | Rủi ro truy cập, dữ liệu, threat model và kiểm soát | Workload identity, audit retention, tenant isolation |
-
-Một thay đổi lớn có thể cần nhiều góc nhìn. Ví dụ, chuyển sang mô hình workload identity mới vừa là thay đổi kiến trúc, vừa thay đổi policy cấp quyền, luồng onboarding và trách nhiệm vận hành. Không nên tách các review thành những cuộc họp độc lập mà không có một decision record tổng hợp.
-
-### 2.1. Quyết định nào cần review?
-
-Các quyết định thường cần review liên nhóm gồm:
-
-- Thay đổi public contract của self-service API hoặc service catalog schema.
-- Thay đổi golden path, project template hoặc runtime baseline.
-- Thay đổi policy về identity, network, secrets, data classification hoặc approval.
-- Thay đổi mô hình tenancy, resource ownership hoặc cost allocation.
-- Tích hợp provider hoặc hệ thống nội bộ có quyền rộng.
-- Thay đổi ảnh hưởng tới nhiều team, production workload hoặc dữ liệu quan trọng.
-- Loại bỏ capability, API version, runtime hoặc template đang được sử dụng.
-
-Không phải mọi thay đổi code đều cần hội đồng. Sửa lỗi nhỏ trong implementation có thể đi qua review kỹ thuật thông thường nếu không thay đổi contract, policy hoặc phạm vi tác động. Mô hình tốt cần phân loại theo mức rủi ro để review tương xứng.
-
-## 3. Nguyên tắc tổ chức review có đại diện người dùng
-
-Một quy trình review hữu ích cần có những nguyên tắc sau:
-
-1. **Đại diện đúng nhóm chịu tác động:** người tham gia có kinh nghiệm trực tiếp với workload, quy trình hoặc capability bị thay đổi.
-2. **Tham gia từ sớm:** mời người dùng khi còn có thể thay đổi phương án, không chỉ thông báo sau khi quyết định đã hoàn tất.
-3. **Có bằng chứng:** dùng use case, dữ liệu vận hành, prototype, policy test và phản hồi thực tế thay cho ý kiến chung chung.
-4. **Quyền quyết định rõ:** phân biệt người tư vấn, người phê duyệt, người chịu trách nhiệm và người có quyền chấp nhận rủi ro.
-5. **Tương xứng với rủi ro:** thay đổi nhỏ có thể review bất đồng bộ; thay đổi lớn cần đánh giá tác động và thử nghiệm rộng hơn.
-6. **Minh bạch:** công bố proposal, quyết định, lý do, ngoại lệ và thời điểm có hiệu lực.
-7. **Có khả năng phản hồi:** người dùng có đường gửi vấn đề, yêu cầu xem xét lại và đề xuất điều chỉnh.
-8. **Không biến đại diện thành người phát ngôn duy nhất:** ý kiến của một người không mặc nhiên đại diện cho toàn bộ nhóm.
-
-Đại diện người dùng cần có khả năng ảnh hưởng thực chất đến lựa chọn. Nếu họ chỉ được mời nghe thông báo mà không có thời gian đặt câu hỏi hoặc không thấy phản hồi được ghi nhận, cơ chế đại diện sẽ mất giá trị.
-
-## 4. Xác định nhóm stakeholder cần có tiếng nói
-
-Thành phần tham gia phụ thuộc vào loại quyết định. Không cần mời tất cả mọi vai trò vào mọi review, nhưng cần xác định ai chịu tác động trực tiếp và ai có chuyên môn cần thiết.
-
-Các nhóm thường gặp trong IDP:
-
-| Nhóm | Góc nhìn cần mang vào review |
-|---|---|
-| Application developer | Tác vụ tạo service, cấu hình, deploy, tìm tài liệu và xử lý lỗi |
-| Service owner/tech lead | Ownership, dependency, SLO, migration và trách nhiệm vận hành |
-| Developer mới onboard | Khả năng hiểu thuật ngữ, tìm đường đi và hoàn thành tác vụ đầu tiên |
-| Developer của workload đặc thù | Nhu cầu khác với golden path thông thường, giới hạn và ngoại lệ |
-| Platform engineering | Kiến trúc, API, workflow, khả năng mở rộng và vận hành control plane |
-| SRE/operations | Reliability, alert, incident, capacity, recovery và support |
-| Security/privacy | Threat model, access policy, data handling và audit |
-| FinOps/finance | Quota, cost visibility, chargeback và tác động ngân sách |
-| Product/design/research | Discovery, usability, accessibility và feedback loop |
-| Architecture/technical governance | Tiêu chuẩn, dependency liên hệ thống và tính nhất quán dài hạn |
-
-Một nhóm review có thể có core members ổn định và invited representatives theo chủ đề. Ví dụ, thay đổi database provisioning cần service owner đang vận hành database, platform provisioner, security/data representative và người chịu trách nhiệm chi phí.
-
-## 5. Chọn và duy trì đại diện người dùng
-
-Đại diện nên được chọn dựa trên trải nghiệm thực tế và khả năng phản ánh nhu cầu của nhóm, không chỉ dựa vào chức danh hoặc mức độ thân thiết với đội platform.
-
-### 5.1. Tiêu chí lựa chọn
-
-- Đang thực hiện các tác vụ liên quan tới quyết định được review.
-- Đại diện được nhiều loại workload hoặc mức độ trưởng thành khác nhau khi phù hợp.
-- Có thể mô tả vấn đề và trade-off từ trải nghiệm thực tế.
-- Có thời gian đọc proposal và tham gia đúng hạn.
-- Có kênh thu thập ý kiến từ đồng nghiệp trong nhóm.
-- Có thể nêu rõ khi ý kiến của mình chỉ phản ánh một trường hợp.
-
-Nên có sự cân bằng giữa người dùng thường xuyên và người mới. Người dùng lâu năm hiểu workaround và giới hạn hệ thống; người mới phát hiện thuật ngữ hoặc luồng không hiển nhiên. Nhóm chỉ gồm power users có thể vô tình thiết kế nền tảng theo cách chỉ người đã biết hệ thống mới sử dụng được.
-
-### 5.2. Cơ chế nhiệm kỳ và luân phiên
-
-Có thể dùng nhiệm kỳ có thời hạn, luân phiên đại diện giữa các team hoặc mời đại diện theo từng proposal. Nhiệm kỳ giúp tích lũy kiến thức và giữ liên tục; luân phiên giúp giảm phụ thuộc vào một vài cá nhân và mở rộng cơ hội tham gia.
-
-Khi đại diện thay đổi, cần bàn giao proposal đang mở, decision record, các ngoại lệ và vấn đề chưa giải quyết. Không nên để quyết định quan trọng phụ thuộc vào ký ức của người đã rời vai trò.
-
-### 5.3. Thu thập ý kiến rộng hơn hội đồng
-
-Một đại diện không thể dự mọi tình huống của team. Có thể kết hợp:
-
-- Khảo sát ngắn theo chủ đề.
-- Open office hour hoặc design review.
-- Pilot với nhóm người dùng khác nhau.
-- Usability test theo tác vụ.
-- RFC comment công khai trong nội bộ.
-- Phân tích support ticket và usage data.
-- Phỏng vấn service owner bị ảnh hưởng trực tiếp.
-
-Phải ghi rõ nguồn bằng chứng và số lượng người tham gia. Không nên diễn giải một cuộc phỏng vấn nhỏ như sự đồng thuận của toàn tổ chức.
-
-## 6. Cấu trúc governance: core group và review theo chủ đề
-
-Một mô hình thực tế có thể gồm ba lớp:
-
-**Core architecture and policy group** duy trì nguyên tắc, tiêu chuẩn, lịch review và quyết định các thay đổi có phạm vi rộng. Nhóm này gồm đại diện platform, architecture, security/operations và đại diện developer/service owner.
-
-**Domain reviewers** được mời khi proposal liên quan tới domain cụ thể như identity, networking, data, CI/CD, runtime hoặc cost. Họ kiểm tra chuyên sâu trong phạm vi chuyên môn.
-
-**User representatives/community** cung cấp trải nghiệm thực tế, review use case, thử nghiệm proposal và phản ánh tác động tới các nhóm. Họ có thể tham gia core group theo nhiệm kỳ hoặc được mời theo proposal.
-
-Mô hình này giữ được tính liên tục mà không bắt mọi người tham gia mọi cuộc họp. Điều quan trọng là quyết định cuối cùng và lý do phải được ghi ở một nơi chung, có thể tìm lại.
-
-### 6.1. Decision rights
-
-Quyền quyết định cần được định nghĩa theo loại vấn đề:
-
-- Technical owner chịu trách nhiệm đề xuất và giải thích thiết kế.
-- Domain reviewer xác nhận các yêu cầu thuộc chuyên môn của mình.
-- User representative phản ánh tác động, kiểm tra use case và có quyền yêu cầu làm rõ hoặc thử nghiệm thêm.
-- Policy owner phê duyệt quy tắc trong phạm vi được giao.
-- Security/risk authority chấp nhận rủi ro hoặc ngoại lệ theo thẩm quyền.
-- Architecture group quyết định các nguyên tắc và contract liên nhóm.
-- Product/platform lead chịu trách nhiệm về ưu tiên, nguồn lực và kế hoạch rollout.
-
-Không nên để đại diện người dùng một mình chịu trách nhiệm phê duyệt rủi ro bảo mật hoặc quyết định kỹ thuật vượt thẩm quyền. Cũng không nên để người viết proposal tự phê duyệt ngoại lệ rủi ro cao mà không có review độc lập.
-
-## 7. Phân loại review theo mức độ tác động
-
-Review cần tương xứng với blast radius, độ khó đảo ngược và mức độ ảnh hưởng tới người dùng.
-
-| Mức | Đặc điểm | Cách review gợi ý |
-|---|---|---|
-| Low | Nội bộ một component, không đổi contract/policy, dễ rollback | Peer review và ghi chú ngắn |
-| Medium | Ảnh hưởng một capability hoặc một số team; có migration nhưng tương thích | RFC ngắn, domain review và đại diện người dùng liên quan |
-| High | Ảnh hưởng nhiều team, security boundary, API/schema hoặc production workflow | Architecture/policy review chính thức, impact assessment, pilot và approval rõ |
-| Critical | Thay đổi trust boundary, dữ liệu nhạy cảm, quyền đặc biệt hoặc khả năng phục hồi toàn nền tảng | Threat/risk review chuyên sâu, user impact review, rollout có kiểm soát và contingency plan |
-
-Độ khẩn cấp không làm mất nhu cầu ghi nhận quyết định. Với incident, có thể dùng emergency path để khôi phục dịch vụ; sau đó cần retrospective review, ghi lại lý do, phạm vi tạm thời và thời hạn loại bỏ biện pháp khẩn cấp.
-
-## 8. RFC: mời review trước khi chốt phương án
-
-Request for Comments (RFC) là tài liệu đề xuất một thay đổi để các bên liên quan có thể đọc, đặt câu hỏi và góp ý trước khi quyết định. RFC nên đủ ngắn để đọc được nhưng đủ thông tin để đánh giá tác động.
-
-Một RFC cho IDP nên gồm:
-
-1. **Problem statement:** vấn đề và người dùng đang gặp phải.
-2. **Goals/non-goals:** mục tiêu và phạm vi không giải quyết.
-3. **Current behavior:** cách hoạt động hiện tại, dữ liệu hoặc bằng chứng liên quan.
-4. **Proposal:** kiến trúc hoặc policy được đề xuất.
-5. **Alternatives:** các phương án đã cân nhắc và lý do loại bỏ.
-6. **User impact:** vai trò, team, workload và tác vụ bị ảnh hưởng.
-7. **Security/reliability/cost impact:** thay đổi về quyền, dữ liệu, vận hành và chi phí.
-8. **Migration/compatibility:** cách chuyển đổi consumer và xử lý legacy.
-9. **Rollout/rollback:** pilot, rollout ring, success criteria và điều kiện dừng.
-10. **Open questions:** điểm còn chưa rõ và người cần trả lời.
-11. **Decision owner/deadline:** ai quyết định và thời hạn nhận phản hồi.
-
-RFC cần có bản tóm tắt cho người không chuyên sâu. Đại diện người dùng không nên phải tự suy luận từ sơ đồ hạ tầng để hiểu điều gì thay đổi trong công việc của họ.
-
-### 8.1. Thời gian review và cách phản hồi
-
-Proposal cần có thời hạn phản hồi hợp lý, phụ thuộc độ phức tạp và mức tác động. Một thay đổi nhỏ có thể cần vài ngày làm việc; thay đổi lớn ảnh hưởng nhiều team cần thời gian để đại diện thu thập ý kiến và thử nghiệm.
-
-Comment nên được phân loại: câu hỏi cần làm rõ, rủi ro, yêu cầu thay đổi, use case chưa hỗ trợ hoặc ý kiến đồng thuận. Người đề xuất phải phản hồi từng vấn đề trọng yếu và ghi rõ cách xử lý.
-
-Im lặng không nên mặc nhiên được xem là đồng thuận đối với thay đổi có rủi ro cao. Nếu một nhóm không phản hồi, decision owner cần xác định có thể tiếp tục hay cần mời đại diện khác.
-
-## 9. ADR: ghi lại quyết định và lý do
-
-Architecture Decision Record (ADR) lưu quyết định đã được đưa ra, bối cảnh, phương án và hệ quả. RFC là tài liệu để thảo luận trước quyết định; ADR là bản ghi kết quả sau quyết định.
-
-ADR nên có:
-
-- ID và tiêu đề.
-- Trạng thái: proposed, accepted, rejected, superseded hoặc deprecated.
-- Bối cảnh và vấn đề.
-- Quyết định đã chọn.
-- Phương án thay thế.
-- Hệ quả tích cực và trade-off.
-- Nhóm/role đã tham gia review.
-- Link tới RFC, evidence, policy test và rollout plan.
-- Ngày quyết định và điều kiện xem xét lại.
-
-ADR không cần ghi lại toàn bộ cuộc họp. Nó phải giúp người đọc tương lai hiểu vì sao lựa chọn được đưa ra và điều kiện nào khiến cần xem xét lại.
-
-### 9.1. Decision log cho policy
-
-Policy change cũng cần decision record. Ghi rõ policy owner, version, rule thay đổi, đối tượng bị ảnh hưởng, lý do, exception, ngày hiệu lực và cách đánh giá sau rollout. Nếu policy được quản lý bằng code, decision record cần trỏ tới commit/release tương ứng.
-
-## 10. Quy trình review từ đề xuất tới quyết định
-
-Một lifecycle tiêu chuẩn có thể gồm các bước sau:
-
-1. **Intake:** ghi nhận vấn đề, owner, nhóm chịu tác động và mức khẩn cấp.
-2. **Triage:** phân loại low/medium/high/critical và xác định reviewer cần thiết.
-3. **Discovery:** thu thập use case, dữ liệu, support trend và giới hạn hiện tại.
-4. **Draft RFC:** mô tả phương án, lựa chọn thay thế và impact assessment.
-5. **User consultation:** mời đại diện đọc, phỏng vấn hoặc thử prototype.
-6. **Domain review:** đánh giá kiến trúc, security, operations, privacy và cost.
-7. **Resolve comments:** xử lý câu hỏi, ghi nhận bất đồng và cập nhật proposal.
-8. **Decision:** người có thẩm quyền chấp nhận, từ chối hoặc yêu cầu thêm bằng chứng.
-9. **Record:** tạo ADR/policy decision record.
-10. **Pilot and rollout:** triển khai trong phạm vi nhỏ, theo dõi tiêu chí thành công.
-11. **Post-change review:** thu thập phản hồi và kiểm tra tác động thực tế.
-
-```mermaid
+> **Chương:** Tổ chức vận hành  
+> **Ngữ cảnh module:** DEVOPS_INTERNAL_DEVELOPER_PLATFORM — thiết kế Internal Developer Platform như một sản phẩm nội bộ giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua những lộ trình chuẩn. IDP kết hợp service catalog, templates, self-service APIs, guardrails, vận hành nền tảng và đo trải nghiệm nhà phát triển.  
+> **Trọng tâm:** Thiết lập cơ chế review kiến trúc và thay đổi policy có sự tham gia thực chất của đại diện developer/consumer teams; làm rõ decision rights, quy trình đề xuất, đánh giá rủi ro, quyết định, triển khai, phản hồi và theo dõi tác động.  
+> **Quy ước:** Hội đồng, vai trò, thời hạn, quorum và ví dụ trong bài là mô hình tham khảo. Tổ chức cần điều chỉnh theo quy mô, quyền hạn, mức độ rủi ro và yêu cầu pháp lý của mình.
+
+## Mục tiêu học tập
+
+Sau bài này, bạn có thể:
+
+1. Giải thích vì sao architecture review và policy governance cần đại diện người dùng nền tảng.
+2. Phân biệt architecture review, design consultation, policy review, security approval và operational readiness review.
+3. Xác định charter, scope, authority và decision rights của architecture/policy review forum.
+4. Chọn đại diện developer/consumer có hiểu biết thực tế và tránh hình thức tham gia.
+5. Xây dựng architecture principles cho Internal Developer Platform.
+6. Xác định thay đổi nào cần review và mức review tương ứng với risk/blast radius.
+7. Viết RFC, ADR, policy change proposal và impact assessment.
+8. Tổ chức review bất đồng bộ, họp review, quorum, consensus và escalation.
+9. Quản lý policy lifecycle từ đề xuất đến rollout, exception, review và retirement.
+10. Đưa policy-as-code, test, simulation và staged rollout vào governance.
+11. Cân bằng security, reliability, developer experience, operability và cost.
+12. Ghi nhận ý kiến thiểu số, trade-offs, decision owner và điều kiện xem xét lại.
+13. Thiết kế communication, migration support, appeal và feedback loops.
+14. Đo chất lượng review qua decision latency, adoption, exception, policy friction và incident outcomes.
+15. Áp dụng mô hình vào case study về thay đổi network policy ảnh hưởng nhiều application teams.
+16. Lập checklist để đưa architecture/policy governance vào hoạt động thường xuyên.
+
+## 1. Vì sao review cần đại diện người dùng?
+
+Internal Developer Platform là sản phẩm nội bộ có nhiều nhóm tiêu thụ: application teams, service owners, platform engineers, infrastructure teams, security, data teams và operations. Một thay đổi kiến trúc hoặc policy có thể tác động tới tất cả, nhưng mức độ và cách tác động không giống nhau.
+
+Ví dụ, platform team đề xuất bắt buộc mọi service dùng một network profile chuẩn để giảm rủi ro. Security team ủng hộ vì giảm bề mặt truy cập. Infrastructure team thích vì dễ vận hành. Nhưng một nhóm ứng dụng cần kết nối tới hệ thống legacy qua private route; một nhóm data cần luồng streaming cross-region; nhóm khác có workload cần egress tới đối tác bên ngoài. Nếu không có tiếng nói consumer, policy có thể được thông qua về mặt kỹ thuật nhưng không khả thi trong thực tế.
+
+### 1.1. Đại diện người dùng giúp kiểm tra điều gì?
+
+- Use case có thực và phổ biến không?
+- Policy có chặn workflow hợp lệ không?
+- Developer có hiểu được lý do bị deny không?
+- Có paved road hoặc migration path để đáp ứng yêu cầu mới không?
+- Chi phí chuyển đổi rơi vào team nào?
+- Có workload legacy hoặc regulated cần xử lý riêng?
+- Default có an toàn nhưng vẫn usable không?
+- Tác động tới delivery lead time, on-call và support ra sao?
+
+### 1.2. Review không phải cuộc bỏ phiếu phổ thông
+
+Đại diện người dùng cung cấp evidence, phản biện và xác nhận usability. Họ không tự động có quyền phủ quyết mọi security control hoặc quyết định kiến trúc chỉ bằng đa số phiếu.
+
+Authority phải được xác định theo domain:
+- Security authority quyết định security baseline và risk acceptance trong phạm vi được giao.
+- Platform product owner quyết định product direction và developer experience.
+- Architecture decision owner quyết định technical direction trong domain.
+- Service/data owner quyết định nghĩa vụ và rủi ro thuộc service/data của họ.
+- Consumer representatives cung cấp use cases, impact và feedback có căn cứ.
+
+### 1.3. Mục tiêu là quyết định tốt và có thể thực hiện
+
+Một review tốt giúp:
+- Phát hiện tác động trước khi rollout.
+- Chọn phương án đáp ứng requirement với risk chấp nhận được.
+- Xác định owner và migration cost.
+- Tránh policy ngoại lệ không kiểm soát.
+- Ghi lại lý do để người đến sau hiểu.
+- Giảm thời gian tranh luận lặp lại.
+- Giữ developer trust qua quyết định minh bạch.
+
+## 2. Phân biệt các loại review và authority
+
+Không gom mọi quyết định vào một architecture board duy nhất. Mỗi loại review có câu hỏi, người tham gia và quyền quyết định khác nhau.
+
+| Review type | Câu hỏi chính | Output điển hình |
+| --- | --- | --- |
+| Architecture review | Thiết kế có phù hợp principles, boundaries và lifecycle? | ADR, design conditions |
+| Product/design consultation | Developer journey và use case có phù hợp? | UX feedback, product decision |
+| Policy review | Rule có cần thiết, rõ và enforce đúng? | Policy decision, test cases |
+| Security/privacy review | Threat, data và access risk có được kiểm soát? | Security approval/conditions |
+| Reliability review | Failure modes, SLO, recovery và operability có đủ? | Reliability actions |
+| Operational readiness review | Có owner, runbook, alerts và support? | Go-live acceptance |
+| Change review | Blast radius, compatibility và rollout có an toàn? | Change approval/plan |
+
+### 2.1. Review forum không thay thế accountable owner
+
+Forum có thể tư vấn, challenge và ghi nhận consensus. Nhưng mỗi quyết định phải có một accountable decision owner. Nếu hội đồng “cùng chịu trách nhiệm”, lúc xảy ra sự cố không ai biết ai có authority sửa hoặc rollback.
+
+### 2.2. Review depth phải tương xứng risk
+
+- Docs typo hoặc internal refactor không đổi contract: maintainer review.
+- Thay template default cho nhiều consumer: capability review và representative feedback.
+- Thay public API/schema: contract review và consumer impact.
+- Thay network/IAM/security policy: domain authority và security review.
+- Thay đổi có cross-region/data residency/privileged access: review chuyên sâu theo governance.
+
+## 3. Thiết lập architecture and policy review charter
+
+Charter xác định forum tồn tại để làm gì, quyền hạn đến đâu và cách forum hoạt động.
+
+### 3.1. Charter tối thiểu
+
+| Thành phần | Nội dung |
+| --- | --- |
+| Purpose | Chất lượng quyết định kiến trúc và policy cho IDP |
+| Scope | Platform architecture, shared contracts, guardrails, cross-team changes |
+| Non-scope | Implementation details rủi ro thấp thuộc quyền maintainer |
+| Decision domains | Architecture, policy, security, product, operations |
+| Decision owners | Vai trò có authority cuối cùng theo domain |
+| Membership | Platform, infrastructure, security, app/data consumers |
+| User representation | Cách chọn và luân phiên consumer representatives |
+| Review triggers | Risk, blast radius, contract change |
+| Process | RFC, async review, meeting, decision record |
+| Quorum | Vai trò bắt buộc theo loại quyết định |
+| SLA for review | Thời gian phản hồi mục tiêu |
+| Escalation | Domain owner, engineering leadership, risk authority |
+| Records | RFC, ADR, policy version, dissent, exception |
+| Review cadence | Định kỳ xem charter và hiệu quả |
+
+### 3.2. Scope của IDP architecture review
+
+Có thể bao gồm:
+- Product/capability boundaries.
+- Service catalog schema và ownership model.
+- Provisioning architecture và resource lifecycle.
+- API/event contracts.
+- Identity, secrets và network trust boundaries.
+- Multi-tenancy và isolation.
+- Deployment/runtime integration.
+- Observability/audit.
+- Resilience, backup/restore và disaster recovery.
+- Provider dependencies và portability.
+- Deprecation và migration của shared capabilities.
+
+### 3.3. Scope của policy review
+
+Có thể bao gồm:
+- Resource naming/tagging/ownership.
+- Quota và capacity guardrails.
+- Network ingress/egress.
+- Identity, role và privilege.
+- Secrets/certificate lifecycle.
+- Data classification/retention.
+- Deployment approvals.
+- Image/dependency/supply-chain controls.
+- Audit evidence.
+- Exception process và expiry.
+
+### 3.4. Công bố charter
+
+Charter phải được publish ở nơi consumer dễ tìm:
+- Portal governance page.
+- Engineering handbook.
+- Service catalog link.
+- Contribution/review guide.
+- Meeting calendar và submission instructions.
+
+Không để authority chỉ tồn tại trong sơ đồ tổ chức hoặc lời truyền miệng.
+
+## 4. Thành phần review forum và đại diện người dùng
+
+### 4.1. Vai trò thường gặp
+
+| Vai trò | Đóng góp |
+| --- | --- |
+| Architecture chair/facilitator | Điều phối review, bảo đảm scope và decision record |
+| Platform architect/lead | Platform boundaries, contracts, integration |
+| Platform product owner | Product outcomes và developer journey |
+| Infrastructure representative | Cloud, network, runtime, capacity, operations |
+| Security representative | Threat, identity, policy, risk |
+| Reliability/SRE representative | SLO, failure modes, recovery, on-call |
+| Application consumer representative | Workload reality, adoption cost, developer friction |
+| Data consumer representative | Data flow, residency, retention, schema |
+| Service owner | Operational impact và support commitments |
+| Decision owner | Authority cuối cùng cho domain đang review |
+| Recorder | Ghi quyết định, conditions và actions |
+
+Một người có thể giữ nhiều vai trò ở tổ chức nhỏ. Tuy nhiên, phải tách authority khỏi việc chỉ tham dự cuộc họp.
+
+### 4.2. Đại diện người dùng là ai?
+
+Consumer representative nên:
+- Đang sử dụng IDP hoặc có use case chuẩn bị onboard.
+- Hiểu developer journey và operational impact.
+- Có thể mô tả nhu cầu bằng evidence.
+- Có đủ thời gian đọc RFC và phản hồi.
+- Có mandate để phản ánh quan điểm của nhóm.
+- Sẵn sàng truyền đạt kết quả về team.
+- Có khả năng nêu cả lợi ích và trade-offs.
+
+Không chọn đại diện chỉ vì chức danh cao hoặc có nhiều thời gian họp.
+
+### 4.3. Đại diện cần bao phủ sự đa dạng use case
+
+Tùy quyết định, có thể cần:
+- Team dùng runtime phổ biến.
+- Team có legacy integration.
+- Team có workload critical/24x7.
+- Team có data-sensitive hoặc regulated workload.
+- Team mới onboard.
+- Team có mức trưởng thành platform khác nhau.
+- Team ở nhiều khu vực/timezone.
+
+Không cần tất cả nhóm tham gia mọi review. Chọn theo impact map và affected consumers.
+
+### 4.4. Luân phiên và continuity
+
+- Có primary và alternate representative.
+- Luân phiên theo chu kỳ phù hợp.
+- Có onboarding pack về charter và review process.
+- Lưu feedback/decision history.
+- Không để một team đại diện mãi cho mọi consumer.
+- Có cách thu thập ý kiến của team không tham gia forum.
+
+### 4.5. Đại diện không phải proxy cho mọi người dùng
+
+Một representative không thể tự khẳng định mọi application team đều đồng ý. Họ cần nêu:
+- Nhóm nào đã được hỏi.
+- Evidence đến từ đâu.
+- Use case nào chưa được đại diện.
+- Mức độ chắc chắn.
+- Những ý kiến khác biệt.
+
+~~~mermaid
 flowchart TD
-    A[Problem or policy change proposed] --> B[Classify impact and risk]
-    B --> C[Identify affected users and reviewers]
-    C --> D[Draft RFC and impact assessment]
-    D --> E[User consultation and domain review]
-    E --> F[Resolve comments and record dissent]
-    F --> G{Decision authority}
-    G -->|Needs more evidence| D
-    G -->|Reject| H[Record decision and rationale]
-    G -->|Approve| I[Create ADR and version policy]
-    I --> J[Pilot with representative teams]
-    J --> K{Success and safety criteria met?}
-    K -->|No| L[Pause, revise or rollback]
-    L --> D
-    K -->|Yes| M[Progressive rollout]
-    M --> N[Post-change review and feedback]
-```
-
-## 11. Tổ chức policy change như một vòng đời riêng
-
-Policy không chỉ là file cấu hình. Nó quyết định ai được làm gì, trong điều kiện nào, dữ liệu nào được sử dụng và ngoại lệ được xử lý ra sao. Thay đổi policy có thể ảnh hưởng tới hàng trăm service cùng lúc dù chỉ sửa một dòng rule.
-
-Một policy lifecycle nên có:
-
-- Owner và mục đích nghiệp vụ rõ ràng.
-- Phạm vi resource, identity, environment và action.
-- Rationale và risk model.
-- Version, effective date và changelog.
-- Test case allow/deny và regression test.
-- User impact assessment và migration path.
-- Exception/appeal process.
-- Monitoring và cách thu hồi policy nếu gây tác động ngoài dự kiến.
-
-### 11.1. Thay đổi policy có thể ảnh hưởng ngược
-
-Policy mới có thể khiến service đang hợp lệ bị deny ở lần deploy tiếp theo, hoặc buộc owner phải thêm metadata trước một deadline. Cần kiểm tra cả request mới và workload hiện tại. Không nên bật enforcement ngay mà chưa biết số consumer bị ảnh hưởng.
-
-### 11.2. Policy là contract giữa platform và người dùng
-
-Policy cần được công bố bằng ngôn ngữ người dùng có thể hiểu: yêu cầu gì, vì sao, áp dụng cho ai, từ khi nào và cần làm gì để tuân thủ. Reason code máy đọc được cần đi kèm thông điệp có hướng xử lý. Điều này giúp giảm support ticket và tránh developer tìm cách lách policy vì không hiểu mục đích.
-
-## 12. Đánh giá tác động trước khi đổi policy
-
-Impact assessment nên trả lời ai bị ảnh hưởng, mức độ ảnh hưởng và cần hỗ trợ gì.
-
-Các câu hỏi:
-
-- Bao nhiêu team, service, project và environment bị ảnh hưởng?
-- Có workload production hoặc dữ liệu nhạy cảm không?
-- Policy hiện tại đang được sử dụng theo cách nào?
-- Có consumer legacy hoặc integration không hỗ trợ rule mới không?
-- Thay đổi có yêu cầu sửa template, metadata, permission hoặc pipeline không?
-- Có thể tự động phát hiện và tạo remediation PR không?
-- Có ảnh hưởng tới thời gian provisioning, deployment hoặc approval không?
-- Có nhóm nào cần ngoại lệ hợp lệ vì workload đặc thù không?
-- Có thể rollout theo team, environment hoặc resource class không?
-- Điều kiện nào khiến phải pause hoặc rollback?
-
-Nên dùng catalog, policy evaluation logs, SBOM/resource inventory và telemetry để xác định phạm vi. Dữ liệu cần được tổng hợp theo team/service và quyền truy cập; không nên chia sẻ chi tiết nhạy cảm rộng hơn mục đích review.
-
-## 13. Tham vấn người dùng một cách có cấu trúc
-
-Tham vấn không chỉ là gửi RFC và chờ comment. Người dùng cần được cung cấp đủ bối cảnh và cách phản hồi phù hợp.
-
-Các cách tham vấn:
-
-- **Scenario walkthrough:** đại diện đi qua một tác vụ thực tế với policy mới.
-- **Prototype/policy simulation:** cho thấy request nào sẽ được allow/deny trước khi enforcement.
-- **Office hour:** hỏi đáp trực tiếp với policy owner và platform engineer.
-- **Representative review:** một nhóm đại diện tổng hợp phản hồi từ nhiều team.
-- **Pilot:** áp dụng ở nhóm tự nguyện hoặc workload có điều kiện phù hợp.
-- **Survey/interview:** đo mức hiểu, mức tác động và khó khăn.
-
-Khi thu thập phản hồi, hỏi người dùng về công việc và hậu quả cụ thể: “Bước nào bị chặn?”, “Bạn cần thay đổi gì để tiếp tục?”, “Có workload nào không thể áp dụng rule này?” Tránh chỉ hỏi “Bạn có đồng ý với policy không?” vì câu trả lời không cung cấp đủ thông tin thiết kế.
-
-### 13.1. Ghi nhận ý kiến bất đồng
-
-Không phải mọi nhóm đều đồng ý. Decision record nên ghi bất đồng trọng yếu, bằng chứng được đưa ra và lý do decision owner vẫn chọn phương án cuối cùng. Bất đồng có thể chỉ ra một nhóm use case chưa được hỗ trợ hoặc một trade-off cần theo dõi.
-
-Đại diện người dùng không có nghĩa mọi đề xuất phải được chấp nhận. Nhưng mọi phản hồi quan trọng cần được trả lời và có lý do rõ nếu không được đưa vào quyết định.
-
-## 14. Policy simulation và shadow mode
-
-Trước khi enforcement, có thể chạy policy mới ở chế độ mô phỏng hoặc shadow mode để biết rule sẽ tác động tới request thực tế như thế nào.
-
-Shadow mode có thể:
-
-- Đánh giá policy mới nhưng không chặn request.
-- Ghi decision dự kiến và reason code.
-- So sánh kết quả với policy hiện hành.
-- Xác định false positive, consumer legacy và nhóm cần migration.
-- Tạo báo cáo theo team, resource type và environment.
-
-Shadow mode cần kiểm soát dữ liệu và không được vô tình thực hiện side effect. Nếu policy engine chỉ mô phỏng một phần context, báo cáo phải nêu giới hạn. Không coi kết quả shadow là bảo đảm tuyệt đối khi enforcement thật.
-
-### 14.1. Test case cho policy
-
-Mỗi policy nên có test case:
-
-- Request hợp lệ được allow.
-- Request thiếu metadata bị deny với reason phù hợp.
-- Request vượt resource scope bị deny.
-- Role hoặc workload identity không đủ quyền bị deny.
-- Exception còn hiệu lực được áp dụng đúng phạm vi.
-- Exception hết hạn bị từ chối.
-- Environment khác nhau nhận policy đúng.
-- Legacy resource được xử lý theo migration rule.
-- Không có dữ liệu/context cần thiết thì policy fail theo hành vi đã định nghĩa.
-
-Policy test cần chạy trong CI và trước khi promote policy bundle. Regression test giúp tránh một thay đổi nhỏ vô tình mở quyền hoặc chặn nhầm workload.
-
-## 15. Rollout policy theo giai đoạn
-
-Sau khi review và test, không nhất thiết bật policy mới cho toàn tổ chức cùng một thời điểm.
-
-Một rollout có thể gồm:
-
-1. **Internal test:** kiểm tra với platform team và test workload.
-2. **Pilot:** áp dụng cho một số team đại diện và workload không quá rủi ro.
-3. **Warn mode:** hiển thị cảnh báo và remediation trước khi chặn, nếu policy cho phép giai đoạn chuyển tiếp.
-4. **Enforce by ring:** bật theo team, resource class hoặc environment.
-5. **Broad enforcement:** áp dụng rộng sau khi tiêu chí pilot đạt.
-6. **Legacy retirement:** kết thúc grace period và xử lý ngoại lệ còn lại.
-
-Với policy bảo vệ một rủi ro đang bị khai thác, có thể cần enforcement khẩn cấp thay vì rollout chậm. Trong trường hợp đó, cần ghi lý do, phạm vi tối thiểu, cách hỗ trợ người dùng và post-incident review. Không nên tạo ngoại lệ rộng không có thời hạn chỉ để giảm support burden.
-
-### 15.1. Success và stop criteria
-
-Trước pilot, xác định tiêu chí:
-
-- Tỷ lệ request bị deny ngoài dự kiến.
-- Số service cần remediation và tỷ lệ remediation thành công.
-- Tác động tới provisioning/deployment lead time.
-- Số exception được yêu cầu và lý do.
-- Sự cố security/reliability phát sinh.
-- Mức hiểu policy qua phản hồi người dùng.
-- Khả năng rollback policy bundle.
-
-Nếu false positive vượt ngưỡng hoặc workload quan trọng bị gián đoạn, pause rollout và điều tra. Nếu có rủi ro bảo mật thực tế, không tự động rollback policy về trạng thái kém an toàn; cần chọn mitigation được phê duyệt.
-
-## 16. Exception, appeal và xử lý trường hợp đặc thù
-
-Một policy chuẩn không thể dự đoán mọi workload. Exception là cơ chế quản lý trường hợp đặc biệt có kiểm soát, không phải đường vòng mặc định.
-
-Exception request nên có:
-
-- Policy/rule bị ảnh hưởng và resource cụ thể.
-- Mục đích nghiệp vụ và lý do không thể tuân thủ ngay.
-- Risk assessment và biện pháp giảm thiểu.
-- Owner chịu trách nhiệm và approver có thẩm quyền.
-- Scope, environment và thời hạn.
-- Kế hoạch remediation hoặc ngày review.
-- Bằng chứng kiểm thử và audit reference.
-
-Appeal là yêu cầu xem xét lại quyết định policy khi người dùng cho rằng rule được áp dụng sai hoặc context chưa được xem xét. Quy trình appeal cần có người xử lý, thời hạn phản hồi, reason code và đường escalation. Appeal không tự động cấp quyền trong lúc chờ xử lý.
-
-### 16.1. Phân biệt exception và bug
-
-Nếu request bị deny do policy engine đọc sai team owner hoặc dữ liệu catalog stale, đó có thể là lỗi dữ liệu/implementation chứ không phải trường hợp cần exception. Cần có cách phân loại để người dùng không phải xin ngoại lệ cho một lỗi hệ thống.
-
-## 17. Quản lý thay đổi kiến trúc ảnh hưởng tới developer workflow
-
-Thay đổi kiến trúc IDP thường đi kèm migration cho consumer. Ví dụ chuyển từ synchronous provisioning API sang asynchronous operation API có thể thay đổi cách client theo dõi trạng thái.
-
-Review cần xem:
-
-- API compatibility và versioning.
-- Client/CLI/automation consumer inventory.
-- Workflow state đang chạy và khả năng resume.
-- Data migration và backfill.
-- Template/golden path cần cập nhật.
-- Documentation, example và SDK.
-- Support team và runbook.
-- Deprecation window và sunset date.
-- Rollback/forward recovery.
-
-Đại diện developer cần thử luồng mới trong bối cảnh thật. Một API mới có thể tốt hơn về kiến trúc nhưng làm script cũ không còn hoạt động. Nếu migration có thời hạn, cần công bố rõ ai bị ảnh hưởng và cách kiểm tra mức độ sẵn sàng.
-
-## 18. Ví dụ xuyên suốt: thay đổi policy network exposure mặc định
-
-Đội Platform đề xuất thay đổi template service mới từ mặc định tạo ingress public sang ingress private. Mục tiêu là giảm exposure ngoài ý muốn. Thay đổi có thể ảnh hưởng developer cần endpoint public cho webhook, mobile client hoặc tích hợp đối tác.
-
-**Bước 1 — Intake:** policy owner mô tả rủi ro của public ingress mặc định, xác định service mới và template liên quan. Mức review được xếp High vì ảnh hưởng nhiều team và luồng triển khai.
-
-**Bước 2 — Đại diện người dùng:** mời developer từ Commerce và Logistics, service owner đang vận hành webhook public, security reviewer, network/platform engineer và product designer. Đại diện mô tả các use case cần public endpoint và cách họ đang xin quyền.
-
-**Bước 3 — RFC:** đề xuất private ingress làm default, thêm lựa chọn public có justification và approval theo data classification. RFC mô tả migration cho template, policy reason code, tác động tới service hiện tại và kế hoạch rollout.
-
-**Bước 4 — Simulation:** chạy policy ở shadow mode trên request/template mới, xác định nhóm service sẽ bị ảnh hưởng và số trường hợp cần public access. Kết quả cho thấy một số workload webhook hợp lệ cần public endpoint có kiểm soát.
-
-**Bước 5 — Điều chỉnh:** thêm capability khai báo ingress purpose, domain ownership và protection requirement. Public ingress yêu cầu owner, TLS và approval phù hợp; private ingress vẫn là default cho template mới.
-
-**Bước 6 — Pilot:** áp dụng cho hai team đại diện. Đo request denial, thời gian tạo service, số lần xin hỗ trợ và lỗi endpoint connectivity. Người dùng kiểm thử cả webhook inbound lẫn service-to-service private traffic.
-
-**Bước 7 — Decision:** policy group chấp nhận thay đổi với grace period cho template cũ và hướng dẫn migration. ADR ghi lý do, use case được hỗ trợ và điều kiện xem xét lại.
-
-**Bước 8 — Rollout:** công bố ngày hiệu lực, cập nhật template/catalog/docs, bật policy theo team ring và theo dõi metrics. Exception cho workload legacy có owner và expiry.
-
-| Thành phần | Quyết định |
-|---|---|
-| Default cho service mới | Private ingress |
-| Public ingress | Cho phép theo purpose, domain và approval policy |
-| Service hiện hữu | Không tự động đổi network; đánh giá theo migration plan |
-| Template | Version mới dùng private default; bản cũ có deprecation date |
-| Đại diện người dùng | Developer, service owner và team có webhook/public use case |
-| Kiểm chứng | Shadow policy, pilot, usability test và connectivity test |
-| Ngoại lệ | Theo resource cụ thể, owner, mitigation và expiry |
-| Rollout | Theo team ring với stop criteria |
-
-Ví dụ cho thấy đại diện người dùng giúp tìm ra use case hợp lệ trước khi policy được áp dụng rộng. Security objective vẫn được giữ, trong khi thiết kế có thêm cách hỗ trợ public endpoint có kiểm soát.
-
-## 19. Ghi nhận quyết định, bất đồng và cam kết hành động
-
-Sau review, cần có một bản ghi thống nhất để các team không phải dựa vào lời kể hoặc comment rời rạc.
-
-Decision record nên trả lời:
-
-- Vấn đề nào được xem xét?
-- Ai tham gia và nhóm người dùng nào được đại diện?
-- Bằng chứng và use case nào đã được cân nhắc?
-- Phương án nào được chọn và vì sao?
-- Ý kiến bất đồng trọng yếu nào còn tồn tại?
-- Điều kiện, giới hạn hoặc exception nào được chấp nhận?
-- Ai chịu trách nhiệm thực hiện và ai theo dõi outcome?
-- Ngày hiệu lực, review date và điều kiện xem xét lại là gì?
-
-Action item cần owner và deadline. Nếu quyết định yêu cầu cập nhật template, API, documentation và support runbook, từng hạng mục phải được giao rõ; nếu không, policy có thể được phê duyệt nhưng trải nghiệm thực tế vẫn không sẵn sàng.
-
-## 20. Truyền thông và hỗ trợ người dùng trước khi thay đổi có hiệu lực
-
-Thông báo policy hoặc kiến trúc cần đến đúng đối tượng, đúng thời điểm và nêu rõ hành động cần thực hiện.
-
-Một thông báo thay đổi nên có:
-
-- Điều gì thay đổi và vì sao.
-- Ai bị ảnh hưởng và ai không bị ảnh hưởng.
-- Ngày có hiệu lực và các mốc chuyển tiếp.
-- Tác động tới service hiện tại và request mới.
-- Hướng dẫn kiểm tra mức độ ảnh hưởng.
-- Migration guide, template/CLI version cần dùng.
-- Cách xin exception hoặc appeal.
-- Kênh hỗ trợ và owner.
-- Link tới RFC, ADR và policy version.
-
-Không chỉ gửi email hoặc đăng announcement rồi coi như đã truyền thông xong. Có thể dùng catalog banner, portal notification, CLI warning, release note và office hour. Thông báo cần được gắn với capability mà developer đang sử dụng.
-
-## 21. Theo dõi sau quyết định và vòng phản hồi liên tục
-
-Review không kết thúc khi proposal được chấp nhận. Sau rollout cần xem quyết định có tạo ra outcome dự kiến không và có tác động ngoài dự kiến nào xuất hiện.
-
-Các hoạt động sau thay đổi:
-
-- Theo dõi metric và alert liên quan.
-- Thu thập feedback từ pilot và các team đã rollout.
-- Kiểm tra support ticket, policy denial và exception request.
-- Xem lại usability và accessibility của luồng mới.
-- Đánh giá drift, reliability và security outcome.
-- Kiểm tra migration/deprecation có hoàn thành đúng hạn.
-- Cập nhật ADR nếu quyết định bị thay thế hoặc điều kiện thay đổi.
-
-Đặt review checkpoint sau pilot, sau rollout rộng và sau khi hết grace period. Thời điểm cụ thể phụ thuộc mức rủi ro và nhịp công việc; policy có tác động production cần theo dõi sát hơn thay đổi nhãn trong catalog.
-
-## 22. Metrics đánh giá chất lượng governance
-
-Không nên đo governance chỉ bằng số cuộc họp hoặc số RFC đã duyệt. Các chỉ số cần phản ánh chất lượng quyết định, mức tham gia và hiệu quả triển khai.
-
-| Nhóm | Metric gợi ý | Ý nghĩa |
-|---|---|---|
-| Participation | Tỷ lệ proposal có đại diện đúng nhóm chịu tác động | Tiếng nói người dùng có xuất hiện đúng lúc không? |
-| Representation | Độ đa dạng role, team, workload và tenure | Có bỏ sót nhóm người dùng quan trọng không? |
-| Review efficiency | Thời gian từ RFC tới decision, thời gian xử lý comment | Review có tạo độ trễ không cần thiết không? |
-| Decision quality | Số quyết định phải đảo ngược, số vấn đề nghiêm trọng phát hiện sau rollout | Bằng chứng trước quyết định có đủ không? |
-| Policy quality | False positive, appeal upheld, exception rate và exception age | Policy có chính xác và công bằng theo phạm vi không? |
-| Adoption | Tỷ lệ team áp dụng policy/architecture mới đúng hạn | Migration có khả thi không? |
-| Developer impact | Task completion, provisioning lead time, support ticket | Thay đổi có cải thiện công việc không? |
-| Operational outcome | Incident, drift, rollback và reliability impact | Quyết định có duy trì vận hành an toàn không? |
-| Transparency | Tỷ lệ decision record đầy đủ, action item quá hạn | Người dùng có thể hiểu và theo dõi quyết định không? |
-
-Metric participation không nên trở thành mục tiêu mời đủ số người cho có. Chất lượng đại diện và mức ảnh hưởng thực tế quan trọng hơn số lượng người tham dự.
-
-### 22.1. Theo dõi review burden
-
-Nếu mọi thay đổi đều cần hội đồng, thời gian chờ sẽ tăng và nhóm có thể tìm đường né governance. Theo dõi tỷ lệ thay đổi được xử lý qua fast path, thời gian review theo risk tier và số lần RFC bị gửi lại vì thiếu thông tin. Mục tiêu là giảm lãng phí mà vẫn giữ đủ kiểm soát cho quyết định có tác động lớn.
-
-## 23. Công cụ và nơi lưu trữ quy trình
-
-Không nhất thiết cần một sản phẩm governance riêng. Có thể tổ chức workflow bằng các công cụ hiện có nếu chúng giữ được traceability và quyền truy cập.
-
-Một bộ công cụ thường gồm:
-
-- Repository chứa RFC, ADR và policy-as-code.
-- Issue tracker cho action item, exception và migration.
-- CI kiểm tra schema, policy test và documentation link.
-- Portal/catalog hiển thị policy, owner, version và trạng thái áp dụng.
-- Analytics/dashboard theo dõi impact và adoption.
-- Discussion channel hoặc office hour để trao đổi.
-- Audit log cho approval và thay đổi policy.
-
-Mỗi quyết định cần có ID ổn định. Link từ policy tới RFC/ADR, từ ADR tới pull request và từ rollout record tới metric giúp người vận hành truy ngược được lý do của trạng thái hiện tại.
-
-## 24. Anti-patterns trong architecture và policy review
-
-- **Review chỉ có platform experts:** bỏ sót workflow và ràng buộc của developer. Hãy mời người dùng chịu tác động.
-- **Mời đại diện sau khi đã chốt:** feedback không còn ảnh hưởng tới phương án. Hãy tham gia từ discovery/RFC.
-- **Một người đại diện cho mọi team:** không phản ánh workload đa dạng. Hãy dùng core members và invited representatives theo chủ đề.
-- **Đồng nhất im lặng với đồng thuận:** nhóm bận có thể chưa đọc proposal. Hãy xác nhận phản hồi với thay đổi rủi ro cao.
-- **RFC quá kỹ thuật:** người dùng không hiểu tác động. Hãy có summary theo tác vụ và user impact.
-- **Không ghi bất đồng:** lý do quyết định bị mất và tranh luận lặp lại. Hãy lưu dissent cùng rationale.
-- **Dùng hội đồng cho mọi thay đổi:** tạo bottleneck. Hãy phân loại risk tier và fast path.
-- **Policy được ban hành mà không simulation:** không biết consumer nào bị chặn. Hãy chạy shadow mode và impact analysis.
-- **Không có appeal/exception:** người dùng tìm cách bypass. Hãy cung cấp đường xử lý minh bạch, có thời hạn.
-- **Không kiểm tra sau rollout:** policy có thể gây tác động xấu kéo dài. Hãy đặt checkpoint và metrics.
-- **Đo governance bằng số cuộc họp:** không phản ánh quyết định tốt. Hãy đo outcome và developer impact.
-- **Không có owner cho action item:** quyết định không được triển khai đồng bộ. Hãy gắn owner/deadline cho từng việc.
-
-## 25. Kết luận
-
-Review kiến trúc và thay đổi chính sách trong IDP cần kết hợp chuyên môn kỹ thuật với trải nghiệm của những người thực sự sử dụng nền tảng. Mô hình hiệu quả xác định đúng stakeholder, có đại diện developer/service owner tham gia từ sớm, phân loại review theo rủi ro, dùng RFC để thảo luận và ADR để lưu quyết định. Policy cần có owner, version, test, impact assessment, simulation, rollout và cơ chế appeal/exception rõ ràng.
-
-Sau khi quyết định được đưa ra, cần truyền thông theo nhóm chịu tác động, hỗ trợ migration, theo dõi metric và thu thập feedback để điều chỉnh. Khi tiếng nói người dùng được phản ánh bằng use case và bằng chứng, còn quyền quyết định và trách nhiệm được ghi rõ, governance có thể giữ kiến trúc nhất quán và policy an toàn mà vẫn giúp developer hoàn thành công việc qua IDP với ít ma sát hơn.
+    A["Define change scope and affected services"] --> B["Map consumers, criticality and dependencies"]
+    B --> C["Group consumers by distinct use case"]
+    C --> D["Select primary and alternate representatives"]
+    D --> E["Collect evidence and feedback from represented teams"]
+    E --> F["Record gaps and unrepresented constraints"]
+    F --> G["Feed findings into impact assessment and decision"]
+~~~
+
+## 5. Decision rights và ranh giới authority
+
+### 5.1. Phân chia authority theo domain
+
+| Domain | Accountable decision owner | Vai trò của user representatives |
+| --- | --- | --- |
+| Product vision/roadmap | Platform product owner | Nêu nhu cầu, value và adoption impact |
+| Platform architecture | Designated architecture owner | Kiểm tra usability và consumer impact |
+| Security baseline | Security authority | Phản biện friction, false positives và migration |
+| Network architecture | Network/infrastructure owner | Nêu connectivity use cases và disruption |
+| Data policy | Data governance/risk owner | Nêu data lifecycle và workload requirements |
+| Template defaults | Template/capability owner | Validate generated project behavior |
+| API contract | API/system owner theo boundary | Consumer compatibility feedback |
+| SLO/support tier | Service owner | Nêu business impact và expectations |
+| Exception/risk acceptance | Designated risk authority | Cung cấp context, không tự nhận risk thay owner |
+| Product prioritization | Product owner | Đánh giá shared value và urgency |
+
+### 5.2. Một quyết định có thể cần nhiều approvals
+
+Ví dụ thay đổi egress policy:
+- Network owner quyết định implementation/network boundary.
+- Security authority chấp thuận risk/control.
+- Platform owner xác nhận developer workflow và policy feedback.
+- Consumer representatives cung cấp affected use cases.
+- Application owners lập migration plan cho workload.
+
+Không đồng nghĩa mọi bên đều có veto ngang nhau. Charter phải nói rõ ai quyết định và điều kiện nào là mandatory approval.
+
+### 5.3. Decision record cần thể hiện
+
+- Decision ID và ngày.
+- Proposal/RFC reference.
+- Decision owner.
+- Consulted/reviewed roles.
+- User representatives và nhóm được hỏi.
+- Options/trade-offs.
+- Chosen option.
+- Security/reliability/product impact.
+- Conditions/actions.
+- Dissent hoặc unresolved concerns.
+- Effective date/version.
+- Review trigger/date.
+
+### 5.4. Dissent không làm decision record thất bại
+
+Nếu có bất đồng:
+- Ghi rõ quan điểm và evidence.
+- Xác định risk owner.
+- Nêu lý do chọn phương án.
+- Có thể ghi condition/guardrail.
+- Xác định trigger xem xét lại.
+- Không xóa ý kiến thiểu số chỉ để thể hiện consensus giả.
+
+## 6. Architecture principles cho Internal Developer Platform
+
+Principles giúp review nhất quán, tránh tranh luận lại từ đầu cho từng proposal.
+
+### 6.1. Developer experience as product
+
+- Bắt đầu từ developer journey và job-to-be-done.
+- API/UI/error messages cần có thể hiểu và hành động.
+- Self-service phải giảm handoff, không chỉ chuyển ticket sang form.
+- Có docs, examples và support route.
+
+### 6.2. Secure defaults and explicit boundaries
+
+- Least privilege.
+- Tenant isolation.
+- Secrets không xuất hiện trong logs/output.
+- Policy deny có reason và remediation.
+- Exceptions có owner và expiry.
+- Privileged actions có audit.
+
+### 6.3. Contract-first and backward compatibility
+
+- Public API/schema có version.
+- Breaking changes có migration/deprecation.
+- Consumers được inventory.
+- Error semantics ổn định.
+- Integration failure có correlation ID.
+
+### 6.4. Automate repeatable work
+
+- Paved roads cho use cases phổ biến.
+- Workflow idempotent và observable.
+- Reconciliation cho partial failure.
+- Manual intervention có reason và audit.
+- Automation có owner và maintenance plan.
+
+### 6.5. Operability and resilience by design
+
+- SLO/SLI rõ.
+- Failure mode và dependency được công bố.
+- Runbook, alert và on-call sẵn sàng.
+- Backup/restore được kiểm thử.
+- Capacity/quota được quản lý.
+- Decommission có kiểm tra dependency.
+
+### 6.6. Prefer composable capabilities
+
+- Capability có boundary và owner.
+- Reuse qua published interfaces.
+- Domain teams có thể đóng góp theo extension points.
+- Không tạo coupling không cần thiết.
+- Không ép mọi workload vào một abstraction nếu use case khác biệt có lý do.
+
+### 6.7. Evidence over assumption
+
+Review cần:
+- User journey data.
+- Incident/operational history.
+- Threat model.
+- Performance/capacity measurements.
+- Consumer interviews.
+- Prototype/pilot results.
+- Cost estimate.
+- Migration impact.
+
+## 7. Khi nào cần architecture hoặc policy review?
+
+### 7.1. Review triggers
+
+| Trigger | Ví dụ | Review level |
+| --- | --- | --- |
+| New shared capability | Self-service database offering | Architecture + capability |
+| Public contract change | Provisioning API schema | Contract/consumer review |
+| Security boundary change | IAM trust, egress, secret access | Security/domain authority |
+| Cross-team blast radius | Cluster-wide admission policy | Full impact review |
+| Data flow change | New region/provider/retention | Data/security review |
+| Runtime/platform upgrade | Kubernetes version change | Architecture/reliability |
+| New provider integration | Cloud API adapter | Integration/security/operations |
+| Breaking deprecation | Template v1 retirement | Product/consumer migration review |
+| Low-risk internal refactor | No contract/behavior change | Maintainer review |
+| Emergency mitigation | Active incident | Emergency authority + retrospective |
+
+### 7.2. Review levels
+
+- **Level 0 — Maintainer review:** low-risk change trong existing boundary.
+- **Level 1 — Domain review:** capability/API/template change có consumer impact giới hạn.
+- **Level 2 — Cross-functional review:** nhiều teams hoặc shared infrastructure bị ảnh hưởng.
+- **Level 3 — Critical review:** security, data, privileged access, broad blast radius hoặc regulatory impact.
+
+### 7.3. Không review mọi implementation detail
+
+Review forum tập trung vào:
+- Boundary.
+- Contract.
+- Risk.
+- Reuse.
+- Consumer impact.
+- Lifecycle.
+- Decision rights.
+
+Implementation details thuộc maintainer/engineering team nếu không vượt principles hoặc risk threshold.
+
+### 7.4. Khi cần review gấp
+
+Có thể dùng expedited review nếu:
+- Security risk đang diễn ra.
+- Provider deprecation có deadline ngắn.
+- Incident yêu cầu mitigation.
+- Critical vulnerability cần fix.
+
+Expedited review vẫn ghi decision owner, scope, evidence, affected consumers và retrospective.
+
+## 8. Impact assessment và consumer mapping
+
+### 8.1. Xác định ai bị ảnh hưởng
+
+Dùng service catalog/dependency graph để tìm:
+- Direct consumers.
+- Transitive consumers.
+- Environments/regions.
+- Criticality/tier.
+- Data class.
+- Custom configuration.
+- Version đang dùng.
+- On-call/support owner.
+- External integrations.
+
+### 8.2. Consumer impact questions
+
+- Workflow nào thay đổi?
+- Có downtime hoặc behavior change không?
+- Consumer cần làm hành động gì?
+- Có migration effort?
+- Có thể rollback không?
+- Có compatibility window?
+- Có workload không thể migrate ngay?
+- Support volume có thể tăng?
+- Có cost/capacity change?
+- Có impact tới security/data controls?
+
+### 8.3. Impact matrix
+
+| Impact | Scope | Review expectation |
+| --- | --- | --- |
+| Low | Một consumer, non-production, reversible | Owner review |
+| Medium | Nhiều consumer, có workaround | Domain + selected user reps |
+| High | Production/shared capability hoặc breaking contract | Cross-functional review + affected consumer consultation |
+| Critical | Security/data/tenant-wide/control-plane risk | Mandatory authority approvals và staged rollout |
+
+### 8.4. Unknown consumers là một risk
+
+Nếu registry không cho biết ai đang dùng capability:
+- Không giả định không có consumer.
+- Dùng telemetry/dependency discovery.
+- Công bố notice rộng hơn.
+- Tạo migration window.
+- Ghi uncertainty trong decision.
+- Cải thiện catalog ownership metadata.
+
+## 9. RFC và design proposal
+
+### 9.1. Khi nào viết RFC?
+
+Dùng RFC cho:
+- Architecture boundary mới.
+- Capability mới dùng chung.
+- API/schema breaking change.
+- Policy thay đổi behavior.
+- Provider/runtime migration.
+- Security/network/data flow change.
+- Significant cost hoặc operational model change.
+
+### 9.2. RFC template
+
+~~~markdown
+# RFC: <proposal title>
+
+## Summary
+## Problem and evidence
+## Goals and non-goals
+## Affected consumers and journeys
+## Current architecture / policy
+## Proposed design
+## Alternatives considered
+## API / event / data contracts
+## Security, privacy and compliance
+## Reliability and failure modes
+## Operational ownership and support
+## Cost and capacity impact
+## Migration and compatibility
+## Rollout and rollback
+## User representative feedback
+## Open questions and dissent
+## Decision owner and requested decision
+~~~
+
+### 9.3. RFC phải có owner và requested decision
+
+Không gửi RFC chỉ với câu “xin review”. Ghi rõ:
+- Ai chịu trách nhiệm proposal.
+- Muốn forum quyết định điều gì.
+- Deadline và lý do.
+- Những phần nào đã được validate.
+- Những câu hỏi còn mở.
+- Những approval nào là bắt buộc.
+
+### 9.4. RFC quality
+
+- Dùng diagram để mô tả boundary.
+- Link contract/current state.
+- Đưa evidence thay vì giả định.
+- Nêu rejected alternatives.
+- Ước lượng migration/maintenance.
+- Chỉ rõ consumer representative feedback.
+- Nêu điều kiện success và rollback.
+
+## 10. Quy trình review kiến trúc
+
+~~~mermaid
+flowchart TD
+    A["Proposal submitted"] --> B["Validate scope and review trigger"]
+    B --> C["Map owners, dependencies and consumers"]
+    C --> D["Assign review level and decision owner"]
+    D --> E["Async review and user representative feedback"]
+    E --> F{"Material concerns remain?"}
+    F -->|No| G["Record decision and conditions"]
+    F -->|Yes| H["Design session / alternatives"]
+    H --> I["Resolve, revise or escalate"]
+    I --> E
+    G --> J["Implement, validate and communicate"]
+    J --> K["Observe outcome and review decision"]
+~~~
+
+### 10.1. Intake
+
+- RFC có đủ context?
+- Review trigger nào được kích hoạt?
+- Có service/capability IDs?
+- Decision owner đã được chỉ định?
+- Consumers đã được inventory?
+- Security/data impact có được đánh dấu?
+
+### 10.2. Async review
+
+Reviewer ghi:
+- Blocking concern.
+- Non-blocking suggestion.
+- Question/request for evidence.
+- Approval/conditional approval.
+- Dissent.
+
+Dùng một RFC/decision record làm nguồn chính; tránh phân tán quyết định trong chat.
+
+### 10.3. Review meeting
+
+Meeting nên tập trung vào:
+- Vấn đề chưa giải quyết.
+- Trade-offs.
+- Impacted use cases.
+- Risk acceptance.
+- Decision options.
+- Conditions/owner/deadline.
+
+Không đọc lại toàn bộ RFC trong cuộc họp nếu mọi người đã có thời gian review.
+
+### 10.4. Decision outcome
+
+- APPROVED.
+- APPROVED_WITH_CONDITIONS.
+- NEEDS_REVISION.
+- DEFERRED.
+- REJECTED.
+- ESCALATED.
+
+Mỗi outcome cần decision owner, rationale và next action.
+
+## 11. User representation trong review process
+
+### 11.1. Tham gia từ đầu, không chỉ ở bước ký duyệt
+
+Consumer representatives nên tham gia:
+- Problem discovery.
+- Requirement framing.
+- Prototype/pilot.
+- Impact assessment.
+- RFC review.
+- Rollout planning.
+- Post-release feedback.
+
+Nếu chỉ mời developer tới cuộc họp cuối cùng để “approve”, phần lớn design choices đã cố định và feedback khó thay đổi kết quả.
+
+### 11.2. Chọn representatives theo impact
+
+Ví dụ policy thay đổi egress:
+- Team có workload chỉ gọi internal APIs.
+- Team có external partner integration.
+- Team vận hành production critical.
+- Team mới onboard.
+- Team có legacy constraints.
+
+Chọn đại diện theo affected use cases, không theo số lượng team ngẫu nhiên.
+
+### 11.3. Kênh lấy ý kiến ngoài forum
+
+- RFC comments.
+- Developer interviews.
+- Short survey.
+- Office hours.
+- Pilot cohort.
+- Support/incident trend.
+- Usage telemetry.
+- Product feedback channel.
+
+Đại diện có trách nhiệm tổng hợp ý kiến, nhưng decision owner vẫn phải xem evidence trực tiếp khi risk cao.
+
+### 11.4. Tránh token representation
+
+Không chỉ ghi “một application representative đã tham dự”. Cần lưu:
+- Team/domain represented.
+- Use cases consulted.
+- Feedback.
+- Unrepresented groups.
+- Response/decision.
+- Follow-up.
+
+### 11.5. Xung đột lợi ích
+
+Một representative có thể đại diện workload có nhu cầu đặc biệt. Họ cần công bố:
+- Constraint của team.
+- Lợi ích riêng.
+- Evidence cho use case chung.
+- Phần nào là exception request.
+
+Điều này giúp forum đánh giá công bằng và không biến yêu cầu riêng thành policy mặc định.
+
+## 12. Policy lifecycle và policy-as-code
+
+### 12.1. Policy lifecycle
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> PROPOSED
+    PROPOSED --> REVIEW
+    REVIEW --> APPROVED
+    REVIEW --> REVISED
+    REVISED --> REVIEW
+    APPROVED --> TESTED
+    TESTED --> PILOT
+    PILOT --> ACTIVE
+    PILOT --> REVISED
+    ACTIVE --> REVIEWED
+    REVIEWED --> ACTIVE
+    ACTIVE --> DEPRECATED
+    DEPRECATED --> RETIRED
+    ACTIVE --> ROLLED_BACK
+    ROLLED_BACK --> REVIEW
+~~~
+
+### 12.2. Policy proposal cần gì?
+
+- Problem/risk được giải quyết.
+- Policy intent.
+- Scope/resources/tenants/environments.
+- Rule logic và enforcement point.
+- Expected allow/deny examples.
+- False positive/negative risks.
+- Consumer impact.
+- Exception path.
+- Audit/evidence.
+- Rollout/rollback.
+- Owner và review date.
+
+### 12.3. Policy-as-code
+
+Policy nên:
+- Version-controlled.
+- Có unit/contract tests.
+- Có test cases cho allow/deny.
+- Có simulation/dry-run mode.
+- Có policy decision logs.
+- Có owner/reviewer.
+- Có release và rollback.
+- Có compatibility với metadata schema.
+- Có exception expiry.
+
+### 12.4. Policy decision phải giải thích được
+
+Developer cần biết:
+- Rule nào deny.
+- Resource/request nào không đạt.
+- Vì sao rule tồn tại.
+- Cần sửa metadata/config gì.
+- Có cách supported nào khác?
+- Nếu policy evaluation sai, báo ở đâu?
+- Exception cần ai phê duyệt và có thời hạn nào?
+
+Không trả thông báo chung chung “policy violation” nếu có thể cung cấp remediation an toàn.
+
+## 13. Review thay đổi policy
+
+### 13.1. Policy change workflow
+
+1. Policy owner mô tả risk/problem.
+2. Xác định scope và affected consumers.
+3. Đánh giá hiện trạng violations và false positives.
+4. Consumer representatives phản hồi use cases.
+5. Security/domain authority review.
+6. Viết rule và test cases.
+7. Chạy audit/simulation nếu có.
+8. Pilot với cohort.
+9. Publish notice và migration path.
+10. Enforce theo rollout plan.
+11. Theo dõi deny rate, support tickets và incidents.
+12. Review hiệu quả và điều chỉnh.
+
+### 13.2. Shadow/audit mode
+
+Trước khi enforce một policy mới:
+- Chạy ở audit-only mode nếu hệ thống hỗ trợ.
+- Đếm affected resources.
+- Phân loại true violation và false positive.
+- Xác định consumers cần migration.
+- Điều chỉnh message và remediation.
+- Chỉ bật enforcement sau khi risk/impact được chấp nhận.
+
+Không dùng shadow mode nếu policy đang cần containment khẩn cấp; khi đó dùng emergency authority và retrospective.
+
+### 13.3. Staged rollout
+
+Có thể rollout theo:
+- Dev/sandbox.
+- Pilot teams.
+- Non-production rộng.
+- Production low-criticality.
+- Production critical theo migration plan.
+
+Mỗi stage có success criteria, stop condition và rollback owner.
+
+### 13.4. Policy rollback
+
+Rollback phải:
+- Có authority.
+- Biết version cần phục hồi.
+- Hiểu risk khi policy cũ quay lại.
+- Ghi audit.
+- Thông báo impacted consumers.
+- Có điều kiện re-enable.
+- Không xóa evidence của policy decision.
+
+## 14. Security, privacy và risk review
+
+### 14.1. Các câu hỏi bắt buộc khi thay policy/architecture
+
+- Có mở thêm trust boundary?
+- Có tăng privilege?
+- Có thay data flow hoặc data residency?
+- Có secrets/credentials mới?
+- Có ảnh hưởng tenant isolation?
+- Có thể bypass audit?
+- Có external provider/subprocessor mới?
+- Có log thêm personal/customer data?
+- Có ảnh hưởng backup/retention?
+- Có thay đổi incident response hoặc recovery?
+
+### 14.2. Risk owner
+
+Security reviewer có thể tư vấn hoặc approve theo charter. Risk acceptance phải thuộc role có authority tương ứng. Product owner không tự nhận security risk nếu charter không giao quyền đó.
+
+### 14.3. Threat modeling proportionate
+
+Với high-risk change, xem:
+- Assets.
+- Actors/trust boundaries.
+- Entry points.
+- Abuse cases.
+- Privilege paths.
+- Data flow.
+- Detection/response.
+- Mitigations.
+- Residual risk.
+
+Không bắt mọi docs change phải có threat model đầy đủ.
+
+## 15. Quorum, consensus và cách xử lý bất đồng
+
+### 15.1. Quorum theo domain
+
+Quorum không nên chỉ là “đủ 5 người”. Cần có những vai trò bắt buộc theo quyết định:
+- Architecture decision owner.
+- Affected capability/service owner.
+- Security authority nếu security boundary đổi.
+- Data owner nếu data purpose/retention đổi.
+- Infrastructure/network owner nếu boundary tương ứng đổi.
+- Consumer representative(s) cho use case bị ảnh hưởng.
+
+### 15.2. Consensus
+
+Consensus nghĩa là nhóm hiểu và có thể hỗ trợ quyết định, không nhất thiết mọi người thích phương án đó. Nếu không đạt consensus:
+- Nêu options.
+- Ghi unresolved concern.
+- Xác định authority quyết định.
+- Ghi rationale.
+- Có risk acceptance khi cần.
+- Xác định review trigger.
+
+### 15.3. Deadlock resolution
+
+- Đưa tranh luận về evidence và principles.
+- Tách quyết định kỹ thuật khỏi risk acceptance.
+- Xác định interim safe option.
+- Escalate tới domain authority/engineering leadership.
+- Timebox decision.
+- Ghi dissent.
+- Đặt review date nếu chọn phương án tạm thời.
+
+### 15.4. Không dùng majority vote cho security risk
+
+Một đa số developer muốn bỏ guardrail không thay thế risk authority. Consumer feedback cần được dùng để cải thiện control, UX và exception path; quyền chấp nhận risk vẫn thuộc người được giao.
+
+## 16. Exception và waiver governance
+
+### 16.1. Khi nào cần exception?
+
+- Legacy workload chưa migrate.
+- External dependency có constraint.
+- Critical business requirement.
+- Provider limitation.
+- Migration cần thời gian.
+- Policy false positive chưa được sửa.
+
+### 16.2. Exception record
+
+- Requester/service owner.
+- Policy/rule ID.
+- Business justification.
+- Affected resources.
+- Risk assessment.
+- Compensating controls.
+- Risk acceptance owner.
+- Start/expiry date.
+- Review cadence.
+- Migration/exit plan.
+- Audit evidence.
+
+### 16.3. Exception không phải đường mặc định
+
+- Không cấp vô thời hạn.
+- Không cấp chỉ vì thiếu effort.
+- Không dùng một exception cho tenant/resource không liên quan.
+- Không để requester tự approve risk.
+- Không bỏ qua monitoring.
+- Tự động nhắc trước expiry.
+- Quá hạn phải re-approve hoặc enforcement theo policy.
+
+## 17. Communication, migration và appeal
+
+### 17.1. Change notice
+
+Một policy/architecture change notice cần:
+- Summary và reason.
+- Decision ID/owner.
+- Affected capabilities/services.
+- Impacted consumer groups.
+- Effective date.
+- Required action.
+- Migration guide.
+- Compatibility window.
+- Support route.
+- Exception process.
+- Rollback/status link.
+
+### 17.2. Notice period theo impact
+
+Thời gian thông báo tùy:
+- Breaking vs non-breaking.
+- Production impact.
+- Security urgency.
+- Number of consumers.
+- Migration complexity.
+- Provider deadline.
+- Regulatory obligations.
+
+Không dùng một notice period cố định cho mọi thay đổi. Emergency security change có thể cần hiệu lực nhanh hơn nhưng phải có communication và retrospective.
+
+### 17.3. Appeal path
+
+Consumer có thể:
+- Yêu cầu giải thích policy decision.
+- Gửi evidence về false positive.
+- Đề xuất alternative control.
+- Xin exception có scope/expiry.
+- Yêu cầu review decision khi có facts mới.
+
+Appeal không tự động suspend policy enforcement. Decision owner đánh giá risk và xác định safe interim behavior.
+
+### 17.4. Communication phải hai chiều
+
+- Publish decision và rationale.
+- Thu feedback sau rollout.
+- Theo dõi support/incident signals.
+- Trả lời unresolved comments.
+- Cập nhật docs/policy message.
+- Thông báo khi thay đổi quyết định.
+
+## 18. Operational readiness và post-decision follow-up
+
+### 18.1. Trước khi triển khai
+
+- Owner/maintainer được chỉ định.
+- Tests và policy simulation đạt.
+- Observability/alerts sẵn sàng.
+- Runbook và support route cập nhật.
+- Consumer inventory hoàn tất.
+- Migration plan có capacity.
+- Rollback/stop conditions rõ.
+- Status/communication chuẩn bị.
+- Exception process sẵn sàng.
+
+### 18.2. Sau khi triển khai
+
+- Theo dõi adoption và failure signals.
+- Đếm policy denies và false positives.
+- Kiểm tra support ticket volume.
+- Đo developer journey impact.
+- Theo dõi incidents và SLO.
+- Review exception usage.
+- Đóng action items.
+- Cập nhật ADR/policy docs.
+
+### 18.3. Review lại quyết định
+
+Một decision cần review khi:
+- Assumptions thay đổi.
+- Provider/API lifecycle thay đổi.
+- Consumer patterns thay đổi.
+- Incident chứng minh risk khác dự kiến.
+- Policy gây friction cao.
+- Security threat thay đổi.
+- Cost/capacity vượt forecast.
+- Exception volume tăng.
+
+## 19. Mô hình governance theo quy mô
+
+### 19.1. Small organization
+
+- Một architecture forum nhỏ.
+- Review async là mặc định.
+- Security/domain authority tham gia theo trigger.
+- Một vài rotating consumer representatives.
+- Decision record nhẹ.
+
+### 19.2. Medium organization
+
+- Core architecture/policy forum.
+- Domain reviewers cho data, runtime, network, security.
+- Consumer council hoặc rotating representatives.
+- RFC templates và decision registry.
+- Quarterly governance health review.
+
+### 19.3. Large/federated organization
+
+- Enterprise principles và guardrails.
+- Domain architecture groups.
+- Platform product council.
+- Security/data risk authorities.
+- Consumer advisory groups theo domain.
+- Published APIs/contracts và conformance tests.
+- Delegated decisions trong approved boundaries.
+
+### 19.4. Không tạo hội đồng chỉ để thêm tầng phê duyệt
+
+Governance có giá trị khi giảm rework, risk và surprise. Nếu review forum chỉ kéo dài lead time mà không cải thiện decision quality, cần thay charter, delegation hoặc review triggers.
+
+## 20. Metrics đánh giá architecture/policy governance
+
+### 20.1. Flow and decision metrics
+
+- Time from proposal to decision.
+- Async review turnaround.
+- Number of review cycles.
+- Percentage proposals with named decision owner.
+- Deferred proposal age.
+- Decision reversal rate.
+- Emergency decision/retrospective completion.
+
+### 20.2. User representation metrics
+
+- Percentage high-impact changes with affected consumer feedback.
+- Diversity of represented workloads/domains.
+- Representative rotation/coverage.
+- Unrepresented consumer impact.
+- Feedback resolution rate.
+- Developer understanding/satisfaction.
+
+### 20.3. Policy outcome metrics
+
+- Policy violation rate.
+- False-positive rate.
+- Exception count and age.
+- Time to remediate.
+- Policy bypass incidents.
+- Deny-to-success conversion after remediation.
+- Rollback rate.
+- Adoption of approved paved road.
+
+### 20.4. Architecture quality metrics
+
+- Cross-team incident rate.
+- Change failure rate.
+- Contract breaking incidents.
+- Dependency/ownership coverage.
+- SLO impact after changes.
+- Migration completion.
+- Operational toil introduced/removed.
+- Cost variance.
+
+### 20.5. Tránh metric gaming
+
+- Review speed không có nghĩa quyết định tốt.
+- Ít exception có thể do appeal khó, không phải policy tốt.
+- Nhiều consumer approvals không chứng minh đại diện thực chất.
+- Ít policy violations có thể do teams ngừng dùng platform.
+- Đo outcome, friction, risk và adoption cùng nhau.
+
+## 21. Anti-patterns trong architecture/policy review
+
+| Anti-pattern | Hậu quả | Cách khắc phục |
+| --- | --- | --- |
+| Review forum không có charter | Scope và authority mơ hồ | Publish charter |
+| Chỉ architect/security được nói | Bỏ sót developer reality | Consumer representatives |
+| Mời user ở phút cuối | Feedback không thay đổi design | Tham gia từ discovery |
+| Đại diện luôn là một team | Bias use case | Luân phiên theo impact |
+| Majority vote quyết định security | Risk không có owner | Risk authority |
+| Mọi thay đổi đều cần board | Bottleneck | Risk-based review levels |
+| Không có decision owner | Quyết định treo | Named accountable role |
+| Không ghi dissent | Consensus giả | Decision record |
+| RFC chỉ mô tả solution | Không rõ problem/evidence | Problem/outcome first |
+| Policy bật enforce ngay trên toàn bộ | False positives diện rộng | Simulation/pilot/staged rollout |
+| Policy deny không giải thích | Developer workaround nguy hiểm | Actionable messages |
+| Exception vô thời hạn | Policy drift | Expiry/compensating controls |
+| Không inventory consumers | Migration surprise | Catalog/dependency graph |
+| Không có rollback owner | Incident kéo dài | Stop/rollback plan |
+| User representative không có mandate | Token participation | Selection/feedback responsibilities |
+| Review chỉ qua chat | Mất decision history | Canonical RFC/ADR |
+| Governance không review metrics | Process phình to | Quarterly effectiveness review |
+| Emergency change không retrospective | Bỏ lỡ cải tiến | Post-change review |
+| Policy owner tự approve risk | Conflict of authority | Separate risk acceptance |
+| Không cập nhật docs/catalog | Consumer dùng rule cũ | Release and documentation gate |
+
+## 22. Case study: thay đổi network egress policy cho IDP
+
+**Bối cảnh giả định:** Công ty Sao Bắc có 30 application teams sử dụng IDP. Security đề xuất policy mới: production workloads chỉ được egress tới approved destinations qua central egress gateway. Mục tiêu là giảm data exfiltration risk và cải thiện audit.
+
+Affected consumers:
+- 18 teams chỉ gọi internal services.
+- 5 teams gọi external payment/partner APIs.
+- 3 teams dùng vendor-managed callbacks.
+- 2 teams có legacy systems cần static IP allowlist.
+- 2 teams có data pipelines cross-region.
+
+### 22.1. Proposal
+
+Security owner tạo RFC với:
+- Threat/risk evidence.
+- Proposed policy logic.
+- Scope production.
+- Expected deny behavior.
+- Egress gateway design.
+- Audit and telemetry.
+- Exception criteria.
+- Rollout/rollback.
+
+### 22.2. User representation
+
+Forum chọn:
+- Một đại diện service team dùng internal-only traffic.
+- Một đại diện payment/partner integration.
+- Một đại diện data pipeline.
+- Một đại diện legacy workload.
+- Một service owner vận hành production critical.
+
+Các đại diện xác nhận destinations, latency, failover, static IP và migration constraints. Họ cung cấp use case và evidence, không tự quyết định có bỏ security objective hay không.
+
+### 22.3. Review decision
+
+- Security authority giữ risk decision.
+- Network owner sở hữu gateway architecture.
+- Platform owner sở hữu developer workflow/policy feedback.
+- Application owners sở hữu workload migration.
+- Consumer representatives xác nhận usability và impact.
+- Decision record ghi các điều kiện: inventory destinations, test DNS/TLS, staged rollout và time-bound exceptions.
+
+### 22.4. Rollout
+
+1. Inventory current egress flows.
+2. Chạy audit-only policy.
+3. Phân loại true/false positives.
+4. Pilot với internal-only và một partner team.
+5. Cập nhật portal guidance và self-service request.
+6. Migrate non-production.
+7. Rollout production theo cohort.
+8. Theo dõi deny rate, latency, incidents và support tickets.
+9. Mở rộng sau khi success criteria đạt.
+10. Review exceptions và sunset legacy routes.
+
+### 22.5. Kết quả và bài học
+
+- Security objective được giữ.
+- Consumer constraints được phát hiện trước enforcement.
+- Migration có owner và timeline.
+- False positives được xử lý trước rollout rộng.
+- Policy trở thành paved road có workflow và feedback.
+- Governance record giải thích được vì sao chọn phương án và khi nào review lại.
+
+## 23. Bài tập thực hành: tổ chức review policy có đại diện người dùng
+
+**Bối cảnh giả định:** IDP có 24 application teams, một platform team, infrastructure/network, security và data platform. Có ba đề xuất:
+1. Bắt buộc mọi production service dùng workload identity.
+2. Thay đổi template mặc định để bắt buộc health/readiness probes.
+3. Giới hạn egress và yêu cầu mọi external destination phải đăng ký.
+
+Hiện trạng:
+- Architecture decisions lưu rải rác trong chat.
+- Security thường tham gia sau khi implementation xong.
+- Chỉ một application team thường được mời review.
+- Consumer không biết ai quyết định exception.
+- Policy rollout từng gây 403 cho nhiều production workloads.
+
+### 23.1. Nhiệm vụ
+
+1. Viết charter cho architecture/policy review forum.
+2. Xác định decision rights theo product, architecture, security, network và data.
+3. Chọn consumer representatives cho từng đề xuất.
+4. Xác định review level và mandatory approvals.
+5. Viết RFC cho workload identity và egress policy.
+6. Lập impact map/dependency inventory.
+7. Thiết kế policy-as-code tests và audit mode.
+8. Xác định quorum và cách ghi dissent.
+9. Định nghĩa exception/waiver record và expiry.
+10. Viết rollout/rollback plan cho ba thay đổi.
+11. Xây communication/migration notice.
+12. Chọn 10 governance metrics.
+13. Xây quarterly review để kiểm tra forum có tạo giá trị không.
+
+### 23.2. Gợi ý hướng giải
+
+- Workload identity và egress là high-risk/security boundary, cần security authority và system owners.
+- Health/readiness defaults cần template/capability owner và representative app teams có nhiều runtime.
+- Consumer representatives được chọn theo affected use cases, không chọn một team duy nhất cho tất cả.
+- Audit/simulation giúp đo false positives trước enforcement nếu không có emergency threat.
+- Exception phải có risk owner, compensating controls và expiry.
+- Policy decision record ghi authority, feedback, dissent, conditions và review trigger.
+- Review metrics cần đo cả decision latency, developer friction, false positives, incidents và migration completion.
+
+## 24. Checklist tổ chức architecture/policy review
+
+| Câu hỏi | Bằng chứng cần có |
+| --- | --- |
+| Forum có charter và scope? | Published charter |
+| Decision domains/authority rõ? | Decision matrix |
+| Product, platform, infrastructure và security có đại diện? | Membership map |
+| Consumer representatives được chọn theo impact? | Selection rationale |
+| Có primary/alternate và rotation? | Representative roster |
+| Feedback được thu từ nhóm không dự họp? | Survey/interviews/RFC comments |
+| Review triggers theo risk? | Review-level policy |
+| Consumer/dependency inventory có? | Catalog/graph |
+| RFC có problem, evidence và alternatives? | Proposal template |
+| Decision owner được chỉ định? | RFC metadata |
+| Security/data/privacy review đúng scope? | Review evidence |
+| Policy có allow/deny test cases? | Policy test suite |
+| Simulation/audit mode có khi phù hợp? | Dry-run report |
+| Staged rollout/rollback rõ? | Release plan |
+| Quorum theo domain được định nghĩa? | Charter |
+| Dissent được ghi? | Decision record |
+| Exception có risk owner và expiry? | Waiver registry |
+| Consumer notice có migration path? | Change communication |
+| Docs/catalog/paved road được cập nhật? | Release checklist |
+| On-call/support được handoff? | Runbook/support profile |
+| Metrics theo dõi outcome và friction? | Governance dashboard |
+| Emergency change có retrospective? | Post-change record |
+| Decision được review khi assumptions đổi? | Review date/trigger |
+| Forum có đo effectiveness định kỳ? | Quarterly governance review |
+
+## 25. Ghi nhớ
+
+- Architecture review và policy governance cần đại diện người dùng vì quyết định kỹ thuật có thể thay đổi trực tiếp developer journey, migration cost và operational burden.
+- Đại diện người dùng cung cấp use cases, evidence và feedback; họ không thay thế decision authority hoặc risk acceptance owner.
+- Charter phải công bố purpose, scope, non-scope, membership, decision rights, review triggers, quorum, escalation và records.
+- Chọn consumer representatives theo affected workloads, criticality, legacy constraints và maturity; có primary/alternate, rotation và feedback từ nhóm vắng mặt.
+- Dùng risk-based review levels để low-risk changes không bị chặn bởi hội đồng, còn security/data/network boundaries có authority phù hợp.
+- RFC bắt đầu từ problem/evidence, nêu alternatives, impact, ownership, migration, rollout/rollback và requested decision.
+- Policy-as-code cần version, tests, simulation/audit mode khi phù hợp, staged rollout, actionable deny message và rollback.
+- Ghi decision owner, rationale, conditions, dissent, exception và review trigger trong ADR/policy record.
+- Exception phải có risk owner, compensating controls, scope, expiry và exit plan.
+- Communication là hai chiều: công bố quyết định và thu feedback sau rollout.
+- Đo decision latency, representation quality, false positives, exception age, migration completion, incidents và developer friction.
+- Governance tốt giúp đưa ra quyết định có evidence, bảo vệ risk cần thiết và giữ cho paved roads khả thi với những người sử dụng chúng.
+
+**Câu hỏi tự kiểm tra:** Security đề xuất chặn toàn bộ production egress trừ destination đã đăng ký. Network team ủng hộ, nhưng một số application teams có partner APIs và legacy dependencies. Bạn sẽ chọn đại diện người dùng, xác định decision authority, tổ chức review/audit mode, xử lý exception và đo kết quả rollout như thế nào?

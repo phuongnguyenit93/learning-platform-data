@@ -1,500 +1,1165 @@
 # Xác định nguồn có thẩm quyền cho danh tính, catalog và trạng thái triển khai
 
-Internal Developer Platform (IDP) thường kết nối nhiều hệ thống: HRIS quản lý thông tin nhân sự, Identity Provider (IdP) xác thực người dùng, directory quản lý group, service catalog mô tả service và owner, Git lưu cấu hình mong muốn, CI/CD tạo release, artifact registry lưu binary, còn Kubernetes hoặc cloud control plane phản ánh tài nguyên đang chạy. Mỗi hệ thống nắm một phần dữ liệu có giá trị. Nếu không xác định rõ hệ thống nào có thẩm quyền cho từng thuộc tính, các bản ghi dễ mâu thuẫn: email khác nhau giữa hai nơi, service catalog ghi owner cũ, pipeline báo deploy thành công nhưng workload đã crash, hoặc portal hiển thị một release không còn chạy.
+Khi xây dựng **Internal Developer Platform (IDP)**, một trải nghiệm tự phục vụ có vẻ đơn giản — đăng nhập, chọn dịch vụ trong catalog, bấm **Deploy** rồi xem trạng thái — thực chất phải kết hợp thông tin từ nhiều hệ thống. Nhà cung cấp danh tính (Identity Provider, IdP) biết ai đang đăng nhập; hệ thống quản trị nhân sự hoặc directory có thể biết một nhân sự còn hoạt động hay không; service catalog lưu ai sở hữu dịch vụ; Git lưu cấu hình mong muốn; CI ghi kết quả build; container registry giữ artifact; Kubernetes hoặc cloud API cho biết tài nguyên thực đang tồn tại và khỏe đến đâu.
 
-Tích hợp hệ thống đáng tin cậy bắt đầu từ việc xác định nguồn có thẩm quyền (authoritative source) cho từng loại dữ liệu và từng trường dữ liệu. Một hệ thống có thể là nơi ghi nhận chính thức cho một thuộc tính, trong khi các hệ thống khác giữ bản sao phục vụ tìm kiếm, dashboard hoặc workflow. Bản sao cần biết nguồn gốc, thời điểm cập nhật và cách phát hiện khi dữ liệu đã lỗi thời. Khi có thay đổi, IDP phải đồng bộ có kiểm soát, xử lý event trùng hoặc đến sai thứ tự, và đối soát trạng thái thực tế với trạng thái mong muốn.
+Rủi ro xuất hiện khi các bản sao dữ liệu mâu thuẫn. Catalog ghi `orders-api` thuộc team A, còn một tệp trong repository ghi team B. Portal nói lần deploy mới đã thành công vì pipeline chạy xong, nhưng cluster vẫn phục vụ image cũ. Token đăng nhập còn hiệu lực một thời gian sau khi quyền production bị thu hồi. Một callback từ hệ thống bên ngoài báo resource `Ready` nhưng thuộc revision đã bị thay thế.
 
-Bài viết tập trung vào ba miền dữ liệu quan trọng: danh tính và quan hệ làm việc; service catalog và ownership; trạng thái triển khai và runtime. Nội dung cũng trình bày cách lập source-of-truth matrix, thiết kế integration contract, phân biệt desired state với observed state, xử lý xung đột, bảo đảm freshness và xây dựng quy trình reconciliation.
+Nếu IDP chọn “giá trị mới nhất nhận được” mà không xác định **ai có quyền quyết định giá trị đó**, nó có thể cấp quyền sai, ghi đè metadata sở hữu, báo trạng thái sai hoặc sửa hạ tầng dựa trên nguồn không đáng tin.
 
-## Authoritative source là gì?
+Bài học thuộc chương **Tích hợp hệ thống** trong mô-đun `DEVOPS_INTERNAL_DEVELOPER_PLATFORM`. Mục tiêu là thiết kế IDP **như một sản phẩm nội bộ** giúp lập trình viên tự tạo dịch vụ, cấp tài nguyên và triển khai qua golden paths chuẩn; kết hợp **service catalog, template, self-service API, policy guardrails, vận hành và đo trải nghiệm developer** trên cơ sở những ranh giới thẩm quyền có thể kiểm chứng.
 
-Authoritative source là hệ thống được tổ chức chỉ định làm nơi có thẩm quyền ghi nhận hoặc xác nhận một dữ liệu cụ thể. Nguồn có thẩm quyền chịu trách nhiệm về quy tắc tạo, sửa, hiệu lực và vòng đời của dữ liệu đó. Các hệ thống khác có thể tiêu thụ, cache hoặc tạo read model, nhưng không tự ý ghi đè dữ liệu gốc nếu không có hợp đồng đồng bộ rõ ràng.
+> **Ý chính:** nguồn có thẩm quyền (*authoritative source*) không nhất thiết là nơi hiển thị dữ liệu nhanh nhất hoặc nơi phát sự kiện mới nhất. Nó là nơi được **giao quyền xác định một sự thật cụ thể**, kèm phạm vi, phiên bản, quy tắc thay đổi và đường kiểm chứng. Cần xác định thẩm quyền **theo thực thể và thuộc tính**, không chỉ theo tên hệ thống.
 
-Không nên chỉ định một hệ thống làm nguồn chuẩn cho toàn bộ domain. Ví dụ, HRIS có thể là nguồn chuẩn về tình trạng employment, IdP là nguồn chuẩn về trạng thái xác thực, directory là nguồn chuẩn về group membership đã đồng bộ, còn authorization service quyết định quyền truy cập cuối cùng vào một resource. Những dữ liệu liên quan nhưng khác ngữ nghĩa cần có authority riêng.
+## 1. Nguồn có thẩm quyền khác kho lưu trữ và bản sao đọc
 
-### Phân biệt các vai trò dữ liệu
+Ba khái niệm thường bị gộp thành “source of truth”:
 
-| Vai trò | Ý nghĩa | Ví dụ |
+| Khái niệm | Chức năng | Ví dụ trong IDP |
 | --- | --- | --- |
-| Authoritative source | Nơi có thẩm quyền cho một field hoặc domain | HRIS cho employment status |
-| System of record | Hệ thống ghi nhận chính thức theo quy trình nghiệp vụ | Service catalog cho service ownership đã được phê duyệt |
-| System of action | Hệ thống thực thi thay đổi | IAM connector thêm group membership; deployment controller rollout workload |
-| Read model / replica | Bản sao tối ưu cho truy vấn hoặc hiển thị | Portal index service metadata để tìm kiếm |
-| Observed-state provider | Nguồn quan sát trạng thái thực tế | Kubernetes API hoặc cloud resource API |
-| Derived data producer | Hệ thống tính dữ liệu suy ra từ nhiều nguồn | Dashboard tính deployment health từ rollout và telemetry |
+| **Authoritative source** | Có quyền xác định hoặc phê duyệt giá trị của một thuộc tính | Directory/IdP xác nhận membership; catalog xác nhận service owner; GitOps repo xác định desired image |
+| **System of record** | Ghi nhận giao dịch/lịch sử chính thức cho một nghiệp vụ | HRIS cho employment lifecycle; release registry cho lịch sử promotion |
+| **Projection/cache/index** | Bản sao tối ưu cho tìm kiếm, hiển thị và liên kết | Portal search index, catalog UI cache, dashboard deploy status |
+| **Observed system** | Cung cấp bằng chứng trạng thái thực của tài nguyên | Kubernetes API cho Pod/Deployment; cloud provider cho database |
+| **Event producer** | Phát tín hiệu một thay đổi hoặc một sự kiện đã xảy ra | Webhook CI, sự kiện catalog, Kubernetes watch |
+| **Decision authority** | Đánh giá chính sách trên bối cảnh và dữ kiện hiện hành | Policy decision point (PDP) của IDP |
 
-Một hệ thống có thể đảm nhiệm nhiều vai trò. Điều quan trọng là ghi rõ vai trò theo từng dữ liệu. Portal có thể hiển thị service owner nhưng không nên trở thành nơi tự quyết định owner nếu catalog mới là system of record.
+Một hệ thống có thể đảm nhận nhiều vai trò, nhưng **không đồng nghĩa các vai trò có cùng bảo đảm**. Ví dụ catalog có thể là nguồn có thẩm quyền về `service.ownerTeamId`, nhưng chỉ chứa **projection** về `deployment.currentImage`; nó không thể thay thế việc đọc trạng thái thực từ Kubernetes.
 
-### Authority được xác định theo field
+### Năm câu hỏi để chỉ định thẩm quyền
 
-Ví dụ, một bản ghi service có thể chứa:
+Với mỗi trường dữ liệu cần hiển thị hoặc sử dụng để ra quyết định, hãy ghi rõ:
 
-- `service_id`: do service registry cấp và quản lý;
-- `display_name`: do service owner cập nhật qua catalog workflow;
-- `owner_team`: do service catalog quản lý sau approval;
-- `repository_url`: có thể lấy từ catalog hoặc repository metadata theo quy tắc đã chọn;
-- `desired_version`: được xác định từ release/configuration source;
-- `running_digest`: được quan sát từ runtime workload;
-- `deployment_health`: được tính từ rollout controller và health signals.
+1. **Ai được phép thay đổi?** Người dùng, team owner, hệ thống quản trị, controller hay workflow đã được duyệt?
+2. **Thay đổi ở đâu là quyết định chính thức?** Một giao dịch trong catalog, một commit được merge, một quyết định policy hoặc một resource version?
+3. **Đọc ở đâu để xác minh?** API authoritative, replica có freshness guarantee hay một hệ thống quan sát thực?
+4. **Xử lý bất đồng thế nào?** Source version, compare-and-set, quy trình review, quarantine hay manual resolution?
+5. **Điều gì xảy ra khi nguồn không truy cập được?** Đọc cache kèm cảnh báo, chặn quyền đặc biệt, hay đợi và retry?
 
-Không nên giả định tất cả field trong cùng một JSON object có cùng nguồn chuẩn. Cần có field-level ownership và quy tắc đồng bộ cho từng trường.
+Nếu không thể trả lời năm câu hỏi này, việc đồng bộ dữ liệu giữa các hệ thống sẽ dễ biến thành một cuộc cạnh tranh “ai ghi cuối cùng thắng” không kiểm soát.
 
-## Lập source-of-truth matrix
+## 2. Tình huống xuyên suốt: Deploy một service có nhiều nguồn dữ liệu
 
-Source-of-truth matrix là tài liệu nền tảng để thiết kế connector và xử lý xung đột. Mỗi dòng nên xác định field, nguồn chuẩn, hệ thống tiêu thụ, write path, read path, thời gian đồng bộ, owner và hành vi khi nguồn không khả dụng.
+Giả sử developer yêu cầu deploy `orders-api` lên môi trường `production`:
 
-### Ma trận gợi ý cho IDP
+| Thông tin cần dùng | Nguồn/cơ quan quyết định phù hợp | Điểm phải đối chiếu |
+| --- | --- | --- |
+| Người gọi là ai? | Identity provider phát token, có xác thực issuer/audience | `issuer + subject`, token validity và thời gian |
+| Người đó còn quyền deploy production? | Hệ thống policy/authorization hiện hành, dùng group/entitlement đã xác minh | Approval, service owner, environment, quyền đã thu hồi |
+| Service này thuộc team nào? | Service catalog với ownership governance | `serviceId → ownerTeamId` ổn định |
+| Team có những service/resources nào? | Catalog liên kết resource registry | Không tin label tự khai của caller |
+| Image nào đã build và kiểm chứng? | CI/build attestations + container registry | Immutable digest, provenance, scan/policy |
+| Image nào **được mong muốn** ở prod? | GitOps repo/CRD hoặc release desired-state store được chỉ định | Approved commit/generation |
+| Cluster đang chạy image nào? | Kubernetes API/controller status | Pod/ReplicaSet/Deployment, generation, digest |
+| Ứng dụng có thật sự Ready? | Kubernetes conditions + probe phù hợp hợp đồng | Revision hiện hành, replicas/endpoint |
+| Portal hiển thị gì? | Projection tổng hợp có source/time/version | Không gọi pipeline `green` là deployment `Ready` |
 
-| Domain / field | Nguồn có thẩm quyền | Hệ thống tiêu thụ | Ghi chú |
+~~~mermaid
+flowchart TD
+    DEV["Developer đăng nhập và yêu cầu Deploy"] --> API["IDP self-service API"]
+    IDP["Identity provider / directory"] --> AUTH["Authentication + subject"]
+    API --> AUTH
+    CAT[("Service catalog: owner và service identity")] --> PDP["Policy decision"]
+    AUTH --> PDP
+    API --> PDP
+    PDP -->|Allow theo scope| WF["Release workflow"]
+    CI["CI + registry: artifact digest"] --> WF
+    WF --> DS[("Desired deployment revision: Git/CRD")]
+    DS --> CTRL["GitOps / Kubernetes controller"]
+    CTRL --> CL["Cluster và workload"]
+    CL --> OBS["Observed state + health"]
+    DS --> REC["Status reconciler"]
+    OBS --> REC
+    CAT --> REC
+    REC --> UI["Portal: desired vs observed vs verified"]
+~~~
+
+Điểm mấu chốt là **không có một thành phần nào là nguồn duy nhất cho tất cả câu hỏi**. API IDP nên tổng hợp các câu trả lời, nhưng phải giữ thẩm quyền và phiên bản của từng câu để không biến kết quả tổng hợp thành một nguồn sự thật mới không được quản trị.
+
+## 3. Lập ma trận thẩm quyền ở cấp thuộc tính
+
+Một bản thiết kế có thể bắt đầu bằng **authority matrix**. Đây là hợp đồng tổ chức/kỹ thuật, không phải danh sách endpoint:
+
+| Thực thể / thuộc tính | Nguồn có thẩm quyền | Bản sao/consumer | Cách thay đổi hợp lệ |
 | --- | --- | --- | --- |
-| Person immutable ID | HRIS hoặc identity governance | IdP, directory, IDP, ứng dụng | Không dùng email làm khóa chính |
-| Employment status / effective date | HRIS hoặc contractor management | IdP, provisioning, access governance | Kích hoạt joiner/mover/leaver |
-| Authentication state | IdP | Portal, API gateway, ứng dụng | Disable login không tự thu hồi mọi session ở target |
-| Group membership | Directory/group management hoặc governance service | Git, CI/CD, cloud IAM, Kubernetes | Cần phân biệt group nguồn và group đích |
-| Application entitlement | IAM/authorization service hoặc application owner theo domain | Các hệ thống đích | Gắn với action và resource scope |
-| Service ID | Service registry/catalog | Portal, CI/CD, observability, inventory | ID ổn định, không phụ thuộc display name |
-| Service owner team | Service catalog sau approval | On-call, repository, cost, access policy | Ownership khác với người tạo service |
-| Service metadata/dependencies | Catalog hoặc source repo theo field ownership | Portal, architecture map, policy engine | Quy định field nào do catalog hay repo quản lý |
-| Desired deployment config | Git/GitOps repository hoặc release configuration service | Deployment controller | Đây là trạng thái mong muốn |
-| Build/release evidence | CI/CD và artifact registry | Promotion workflow, catalog | Commit, digest, provenance, test evidence |
-| Running workload state | Kubernetes/cloud control plane | Deployment view, inventory | Phản ánh trạng thái đã quan sát |
-| Runtime health | Monitoring/telemetry system và health controller | Portal, alerting | Dữ liệu suy ra, có freshness và sampling |
-| Resource inventory | Cloud inventory/control plane hoặc resource registry | Catalog, cost, policy | Cần đối soát resource orphan |
-| Cost and billing usage | Cloud billing/FinOps platform | Budget dashboard, catalog | Catalog có thể giữ cost center, không phải billing total |
+| Person employment status | HRIS hoặc nguồn nhân sự được tổ chức chỉ định | IdP/directory, onboarding | Quy trình nhân sự; không sửa từ portal IDP |
+| Login subject / authentication | IdP theo issuer cụ thể | IDP API, gateway | Quản trị danh tính, token/session lifecycle |
+| Team/group membership | Directory/IdP hoặc IAM governance theo tổ chức | Policy cache, catalog projection | Group management/SCIM với audit |
+| Service canonical ID | Catalog registry | Template, CI, observability | Catalog create/update theo governance |
+| Service owner | Catalog governance hoặc Git metadata **nếu được chỉ định là nguồn** | Policy, portal, inventory | Quy trình transfer ownership |
+| Template approved revision | Template registry/Git repository được quản trị | Workflow/job snapshot | Review/merge và policy |
+| Build artifact digest | Container registry và CI provenance | Release workflow, deployments | Pipeline được tin cậy xuất bản artifact |
+| Release approval | Release/change management system | Policy, job store | Quy trình phê duyệt có thời hạn/phạm vi |
+| Desired deployment config | GitOps main/release branch hoặc CRD/API desired store | GitOps/controller, portal | PR/merge hoặc CAS cập nhật desired generation |
+| Actual Deployment/Pod state | Kubernetes API/controller status | Reconciler, dashboard | Controller/watch/read; không tự ghi status từ portal |
+| Database actual state | Cloud provider resource API | Inventory, workflow verifier | Provider lifecycle/observe |
+| Resource logical owner mapping | Catalog + resource registry với governance | Worker, cleanup, policy | Managed provisioning/adoption/transfer |
+| Policy rules | Policy repository/service được quản trị | PDP và workers | Review/version/rollout policy |
+| Current permission decision | PDP trên context hiện hành | API admission, worker | Đánh giá, không copy `ALLOW` mãi mãi |
+| Secret value | Secret manager hoặc vault được phân quyền | Workload theo scope | Rotate/revoke qua nguồn quản trị |
+| Job progress / attempts | Durable workflow/job store | Portal, metrics | Conditional transition theo attempt/version |
 
-Ma trận trên là mẫu khởi đầu. Tổ chức cần chỉ định owner và authority thực tế cho từng field. Nếu hai hệ thống cùng có khả năng ghi, phải nêu rõ hệ thống nào được phép ghi trong trường hợp nào và cách giải quyết xung đột.
+**Không có một ma trận chung áp dụng cho mọi doanh nghiệp.** Ví dụ một tổ chức quản lý catalog owner từ tệp `catalog-info.yaml` trong Git; tổ chức khác cho phép cập nhật qua portal và lưu catalog database là nguồn chính. Phải **chọn một nơi ghi chính cho từng trường**, giải thích cơ chế review rồi kiểm thử đồng bộ theo lựa chọn đó.
 
-### Các thuộc tính cần ghi trong ma trận
+### Mẫu authority contract
 
-Ngoài tên nguồn, nên ghi:
+~~~yaml
+# Schema minh họa, không phải định dạng bắt buộc của Backstage/SCIM/GitOps.
+authorityContracts:
+  - field: service.ownerTeamId
+    authority: catalog-governance
+    key: [tenantId, serviceId]
+    writePath: catalog-reviewed-change
+    readPath: catalog-authoritative-api
+    projectionConsumers: [idp-portal, policy-cache, resource-inventory]
+    conflictPolicy: reject-stale-version
+    evidence: [catalogRevision, changedBy, approvedAt]
 
-- field name và schema/type;
-- business definition và allowed values;
-- authoritative system và accountable owner;
-- write path và actor có quyền thay đổi;
-- consumer và cách đọc;
-- effective time, updated time và source version;
-- expected freshness hoặc synchronization SLA;
-- behavior khi source unavailable;
-- conflict resolution rule;
-- retention và audit requirement;
-- cách reconcile với hệ thống đích.
+  - field: deployment.desiredImageDigest
+    authority: gitops-approved-revision
+    key: [serviceId, environment]
+    writePath: reviewed-git-commit
+    readPath: gitops-desired-state
+    projectionConsumers: [deployment-dashboard, release-workflow]
+    conflictPolicy: generation-or-commit-precondition
+    evidence: [commitSha, desiredGeneration, releaseId]
 
-Ma trận cần được version hóa và review khi thêm integration mới. Nếu một connector mới tạo thêm write path, cần cập nhật ma trận trước khi triển khai để tránh xuất hiện một nguồn ghi không được kiểm soát.
+  - field: deployment.actualReadiness
+    authority: kubernetes-observation
+    key: [clusterId, namespace, deploymentUid]
+    readPath: kubernetes-api
+    projectionConsumers: [idp-portal, slo-metrics]
+    conflictPolicy: reject-stale-observation
+    evidence: [resourceVersion, observedGeneration, observedAt]
+~~~
 
-## Quản lý nguồn chuẩn cho danh tính
+Tập trường trên giúp review kiến trúc và onboarding adapter mới; nó không cần là một cấu hình runtime duy nhất. Quan trọng là **ai có thẩm quyền quyết định, ai chỉ sao chép, và cách chứng minh giá trị đang dùng còn hợp lệ**.
 
-Danh tính thường bắt đầu từ HRIS hoặc hệ thống quản lý contractor, nhưng xác thực và authorization được thực hiện qua nhiều lớp. Cần phân biệt person record, digital identity, authentication state, group membership và entitlement.
+## 4. Danh tính con người: HRIS, directory và IdP có trách nhiệm khác nhau
 
-### Tách person, identity và principal
+Trong nhiều tổ chức, dữ liệu con người đi qua các tầng:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| Person | Con người hoặc cá nhân có quan hệ làm việc/hợp tác | Nhân viên, contractor, vendor |
-| Identity | Hồ sơ số dùng để xác thực trong một identity domain | Account trong IdP |
-| Principal | Định danh được hệ thống dùng để kiểm tra quyền | OIDC subject, user ID, service principal |
-| Group | Tập principal có chung membership rule | `team-payments-platform` |
-| Entitlement | Quyền được cấp cho principal/group trên resource | Deploy staging của `ledger-api` |
+~~~mermaid
+flowchart LR
+    HR["HRIS: vòng đời nhân sự"] --> DIR["Directory / identity governance"]
+    DIR --> IDP["IdP: tài khoản, group, authentication"]
+    IDP --> TOKEN["OIDC/SAML token / session"]
+    TOKEN --> API["IDP API"]
+    DIR --> PDP["Entitlement/group inputs"]
+    API --> PDP
+    CAT["Service catalog owner mapping"] --> PDP
+    PDP --> DEC["Quyết định quyền theo service/env/action"]
+~~~
 
-Một person có thể có nhiều identity trong các tenant hoặc hệ thống khác nhau. Một workload không phải person; workload identity cần có owner là team/service và lifecycle riêng. Mapping giữa các ID phải dựa trên immutable identifier hoặc federation subject ổn định, không dựa vào display name.
+Tuy nhiên phải **xác định theo hệ thống thực tế của tổ chức**:
 
-### Authority theo từng lớp identity
+- HRIS thường có thẩm quyền về thông tin tuyển dụng/nghỉ việc và một số thông tin nhân sự, **không nhất thiết** là nơi cấp role kỹ thuật cho production.
+- Directory/identity governance có thể quản lý vòng đời account và membership; một số group được cấp quyền bởi quản trị team hoặc qua approval workflow.
+- IdP có thẩm quyền về **xác thực token/session mà nó phát hành**, không tự biết owner của một service trong catalog trừ khi có đồng bộ đáng tin.
+- Policy engine có thẩm quyền về **quyết định cho phép thao tác trong một ngữ cảnh**, chứ không thay đổi bản chất danh tính hoặc ownership.
 
-- HRIS hoặc vendor management quản lý employment/contract status, manager, sponsor, team assignment và effective date.
-- IdP quản lý authentication, MFA, federation, session và trạng thái account đăng nhập.
-- Directory/group service quản lý group membership được provision.
-- IAM/authorization service quản lý entitlement hoặc policy decision theo resource/action.
-- IDP service catalog quản lý service owner, team contact và workload identity association.
-- Hệ thống đích như Git, cloud IAM và Kubernetes thực thi permission đã provision.
+### Định danh ổn định, không dùng email làm khóa chính
 
-Khi một người chuyển team, HRIS có thể phát event thay đổi team; directory cập nhật group; connector thay đổi permission ở hệ thống đích. Việc cập nhật HRIS không tự động chứng minh quyền cũ đã được gỡ khỏi mọi nơi. Cần acknowledgement và reconciliation.
+Một email có thể thay đổi do đổi tên, đổi domain, merge công ty hoặc tái sử dụng. Không nên lưu:
 
-### Dùng immutable identifier
+~~~text
+service.owner = "alice@example.com"
+authorization: "email == ownerEmail"
+~~~
 
-Email hoặc username có thể đổi khi đổi tên, domain hoặc đơn vị. Một địa chỉ email có thể được tái sử dụng theo policy của tổ chức. Vì vậy, dùng email làm khóa join giữa HRIS, IdP và ứng dụng có thể tạo mapping sai.
+Thay vào đó, dùng cặp `(issuer, subject)` từ IdP hoặc một **canonical principal ID** được tổ chức cấp, kèm bảng ánh xạ rõ ràng. Với OIDC, `sub` chỉ có ngữ nghĩa duy nhất trong phạm vi `iss`; một IdP có thể có pairwise subjects khác nhau giữa clients. Không được giả định `sub` ở hai issuer bằng nhau tức là cùng người.
 
-Nên lưu:
-
-- person ID ổn định từ nguồn chuẩn;
-- IdP issuer/tenant và subject;
-- principal ID ở hệ thống đích;
-- source version hoặc event sequence;
-- trạng thái và effective date;
-- mapping owner và thời điểm xác minh.
-
-Nếu không tìm thấy mapping, hệ thống nên đưa record vào trạng thái cần đối soát thay vì tự tạo một principal mới dựa trên email. Điều này đặc biệt quan trọng với leaver/rehire và external identity.
-
-### Identity lifecycle và đồng bộ quyền
-
-Joiner, mover và leaver là các event nghiệp vụ. IDP có thể orchestrate provisioning, nhưng cần giữ rõ nguồn chuẩn và trạng thái từng target:
-
-1. Nhận lifecycle event từ nguồn có thẩm quyền.
-2. Xác minh event ID, source version và effective time.
-3. Tính desired identity/group/entitlement state.
-4. Provision hoặc revoke ở IdP, directory và ứng dụng đích.
-5. Nhận acknowledgement và ghi kết quả.
-6. Retry lỗi tạm thời, xử lý dead-letter và reconciliation.
-7. Chỉ báo hoàn tất khi các target quan trọng đã đạt trạng thái yêu cầu hoặc có ngoại lệ được phê duyệt.
-
-Không nên để portal trở thành nơi sửa employment status. Portal có thể cho phép request quyền hoặc cập nhật profile không authoritative, nhưng thay đổi HR data phải đi qua nguồn có thẩm quyền.
-
-## Quản lý nguồn chuẩn cho service catalog
-
-Service catalog là nơi tổ chức hiểu service nào tồn tại, ai sở hữu, phụ thuộc vào đâu, đang ở lifecycle nào và có mức criticality ra sao. Catalog có thể là system of record cho metadata ownership, nhưng một số thông tin kỹ thuật có thể được đồng bộ từ repository hoặc runtime inventory.
-
-### Service identity ổn định
-
-Mỗi service cần một `service_id` ổn định. Display name, repository hoặc team có thể thay đổi mà không làm thay đổi định danh service. Nếu dùng tên repository làm ID, rename hoặc chuyển repository có thể làm đứt dashboard, alert, dependency map và deployment history.
-
-Một record catalog có thể gồm:
-
-| Nhóm field | Ví dụ | Authority gợi ý |
-| --- | --- | --- |
-| Identity | `service_id`, `display_name`, aliases | Service catalog/registry |
-| Ownership | `owner_team`, technical contact, escalation | Catalog sau owner approval |
-| Source | Repository, code path, CODEOWNERS reference | Catalog hoặc source control theo quy ước |
-| Lifecycle | Experimental, active, deprecated, retired | Catalog workflow |
-| Classification | Criticality, data classification, compliance tags | Owner + security/data governance |
-| Dependencies | Upstream/downstream service, database, queue | Catalog, IaC hoặc discovery có validation |
-| Runtime | Cluster, namespace, cloud account, region | Runtime inventory/control plane |
-| Delivery | Pipeline, artifact, release channel | CI/CD và registry |
-| Observability | Dashboard, SLO, alert route | Monitoring/catalog integration |
-| Cost | Cost center, budget owner | Catalog/FinOps master data |
-
-Không nên để mọi field đều do catalog operator nhập thủ công. Metadata kỹ thuật có thể được sync tự động từ Git hoặc runtime; ownership và classification thường cần approval. Mỗi field cần source và write policy riêng.
-
-### Git as source of truth hay catalog as source of truth?
-
-Hai mô hình đều có thể phù hợp, nhưng cần tránh hai nguồn cùng chỉnh một field mà không có quy tắc.
-
-**Catalog-first:** catalog là nơi chuẩn cho owner, lifecycle, classification và dependency declaration. Repository chứa metadata tham chiếu `service_id`; pipeline đọc catalog để áp dụng policy.
-
-**Git-first:** metadata dạng code trong repository là nguồn chuẩn cho một số field kỹ thuật; catalog index và hiển thị từ repository. Ownership hoặc lifecycle có thể vẫn được quản lý qua catalog workflow.
-
-**Hybrid theo field:** catalog quản lý owner và lifecycle; Git quản lý build/deployment configuration; runtime provider phản ánh resource đang chạy. Đây thường là mô hình rõ ràng nếu ma trận field-level authority được duy trì.
-
-Không nên dùng `last write wins` giữa Git và catalog cho mọi field. Một bot sync có thể ghi đè owner đã được phê duyệt bằng giá trị cũ trong repository. Thay đổi owner nên đi qua workflow có authorization và audit.
-
-### Xử lý service rename, split và merge
-
-Service có thể đổi tên, chuyển repository hoặc tách thành nhiều service. Catalog cần hỗ trợ alias và lifecycle relationship:
-
-- rename: giữ nguyên service ID, cập nhật display name và alias;
-- repository transfer: cập nhật source reference, giữ lịch sử release;
-- split: tạo service ID mới cho thành phần mới và xác định dependency/ownership;
-- merge: deprecate service cũ, liên kết successor và giữ lịch sử;
-- retirement: ngừng nhận release mới, cleanup resource và giữ metadata/audit theo retention.
-
-Không tái sử dụng service ID đã retired cho một ứng dụng khác. Điều đó làm lịch sử deployment và audit trở nên không thể diễn giải.
-
-## Quản lý nguồn chuẩn cho trạng thái triển khai
-
-“Deployment status” thường bị dùng như một trường duy nhất, nhưng thực tế có nhiều trạng thái khác nhau: cấu hình mong muốn, pipeline đã chạy, artifact đã tạo, rollout đang diễn ra và workload đang hoạt động. Các trạng thái này có nguồn có thẩm quyền khác nhau.
-
-### Phân biệt desired, released và observed state
-
-| Trạng thái | Câu hỏi | Nguồn có thẩm quyền gợi ý |
-| --- | --- | --- |
-| Desired state | Hệ thống được yêu cầu chạy cấu hình/version nào? | Git/GitOps repo hoặc deployment configuration service |
-| Build state | Pipeline đã tạo artifact nào và kết quả ra sao? | CI/CD build record |
-| Release state | Artifact nào đã được kiểm chứng/phê duyệt để promotion? | Release/promotion service và artifact registry evidence |
-| Deployment operation state | Lệnh deploy/promotion đang queued, validating, deploying hay failed? | CD controller/orchestrator operation record |
-| Observed runtime state | Workload/resource thực tế đang chạy phiên bản nào? | Kubernetes/cloud control plane hoặc runtime agent |
-| Health state | Workload có đáp ứng health/SLO không? | Health controller, monitoring và telemetry |
-
-Ví dụ, pipeline có thể báo `deploy succeeded` vì API đã chấp nhận manifest; sau đó Kubernetes rollout thất bại vì image pull error. Build record vẫn thành công, deployment operation có thể failed, observed state cho thấy replica chưa sẵn sàng và health state degraded. Một dashboard chỉ có `status=success` sẽ che khuất khác biệt này.
-
-### Nguồn chuẩn theo mô hình GitOps
-
-Trong GitOps, Git chứa desired configuration; reconciliation controller đọc commit đã được phê duyệt và áp dụng vào cluster. Kubernetes API phản ánh observed resource state. Hai nguồn không cạnh tranh:
-
-- Git trả lời “muốn chạy gì?”;
-- controller trả lời “đã áp dụng revision nào và có drift không?”;
-- cluster API trả lời “resource hiện đang ở trạng thái nào?”;
-- monitoring trả lời “ứng dụng có khỏe theo tín hiệu đã định nghĩa không?”.
-
-Nếu người dùng sửa trực tiếp cluster, observed state có thể lệch desired state. GitOps controller có thể revert thay đổi hoặc đánh dấu drift tùy policy. Không nên cập nhật Git tự động từ mọi thay đổi runtime nếu không có quy trình review; điều đó có thể biến drift ngoài ý muốn thành desired state mới.
-
-### Không suy ra running version từ pipeline cuối cùng
-
-Pipeline cuối cùng thành công chưa chắc là version đang chạy. Một deployment có thể bị rollback, canary chỉ rollout một phần, một region cập nhật chậm hoặc một workload cũ vẫn còn tồn tại. Portal nên hiển thị theo workload/region/replica hoặc deployment target, kèm thời điểm quan sát và rollout state.
-
-Artifact digest là định danh tốt để so sánh. Tag có thể mutable; version string có thể được tái sử dụng nếu registry không enforce immutability. Nên lưu digest, source revision, release ID, config revision và target environment trong deployment record.
-
-## Thiết kế integration contract giữa các hệ thống
-
-Khi đã xác định authority, cần định nghĩa cách hệ thống trao đổi dữ liệu. Contract bao gồm schema, semantics, authentication, versioning, event delivery, error handling và freshness.
-
-### API và event
-
-| Cơ chế | Phù hợp khi | Điều cần quản lý |
-| --- | --- | --- |
-| Synchronous API | Cần kiểm tra hoặc thay đổi ngay và caller cần response | Timeout, retry, rate limit, idempotency và authorization |
-| Webhook | Một hệ thống cần thông báo thay đổi tới consumer | Signature, replay protection, retry và delivery status |
-| Event bus | Nhiều consumer cần nhận lifecycle hoặc deployment event | Schema registry, ordering key, duplicate và dead-letter |
-| Polling | Source không hỗ trợ event hoặc cần periodic refresh | Cursor, rate limit, freshness và missed update |
-| Reconciliation job | Cần so desired state với actual state | Scope, diff, repair policy và audit |
-
-Event thường phù hợp để truyền thay đổi nhanh; API phù hợp để đọc snapshot hoặc thực hiện command; reconciliation bảo đảm hội tụ sau lỗi. Không nên chỉ dựa vào webhook mà không có cách lấy lại snapshot đầy đủ.
-
-### Event envelope
-
-Một event chuẩn nên có metadata dùng chung:
-
-```json
+~~~json
 {
-  "event_id": "evt-01JXYZ",
-  "event_type": "service.owner.changed",
-  "schema_version": "1.2",
-  "source": "service-catalog",
-  "subject": "service:ledger-api",
-  "occurred_at": "2026-12-01T10:30:00Z",
-  "published_at": "2026-12-01T10:30:01Z",
-  "source_version": 42,
-  "correlation_id": "transfer-2026-014",
-  "data": {
-    "previous_owner": "payments-core",
-    "new_owner": "payments-platform"
+  "principal": {
+    "issuer": "https://identity.example.internal",
+    "subject": "00u-user-419",
+    "canonicalPrincipalId": "person-419",
+    "type": "HUMAN"
+  },
+  "display": {
+    "name": "Người dùng nội bộ",
+    "email": "alias@example.internal"
+  },
+  "provenance": {
+    "source": "identity-directory",
+    "lastSyncedAt": "2026-12-01T08:00:00Z"
   }
 }
-```
+~~~
 
-Consumer dùng `event_id` để deduplicate và `source_version` để bỏ qua event cũ. `occurred_at` biểu thị thời điểm thay đổi nghiệp vụ; `published_at` biểu thị lúc event được phát. Hai thời điểm khác nhau giúp đo event lag.
+Đây là **dữ liệu minh họa**. `canonicalPrincipalId` phải được tạo và liên kết bởi một quy trình quản trị đáng tin; không lấy email rồi hash và coi đó là canonical identity bất biến. Tên/email là thuộc tính hiển thị, không nên là duy nhất căn cứ phân quyền.
 
-Không dùng timestamp đơn lẻ làm cơ chế ordering tuyệt đối vì clock skew và event replay có thể gây sai. Nếu source hỗ trợ sequence/version monotonic, ưu tiên dùng version. Nếu không, cần quy tắc xử lý conflict rõ và có thể lấy snapshot mới từ source.
+### Phân biệt bốn loại định danh
 
-### Idempotency và retry
-
-Provisioning hoặc synchronization command có thể được gửi lại do timeout. API mutation nên hỗ trợ idempotency key hoặc operation ID. Consumer event cần idempotent để cùng một event xử lý hai lần không tạo duplicate account, duplicate service hoặc lặp side effect.
-
-Retry chỉ phù hợp với lỗi tạm thời như timeout, rate limit hoặc service unavailable. Lỗi schema, permission hoặc mapping cần đưa vào trạng thái cần xử lý thay vì retry vô hạn. Dead-letter queue phải có owner, alert và quy trình replay sau khi sửa lỗi.
-
-## Giải quyết xung đột và thay đổi ngoài luồng
-
-Xung đột xảy ra khi hai hệ thống cùng sửa dữ liệu, event đến sai thứ tự hoặc target state bị thay đổi thủ công. Cách giải quyết phụ thuộc loại field và authority, không nên áp dụng một quy tắc chung cho mọi domain.
-
-### Các loại xung đột
-
-| Loại | Ví dụ | Cách xử lý |
+| Loại | Ví dụ | Dùng cho |
 | --- | --- | --- |
-| Competing writes | Catalog và Git cùng sửa owner | Chỉ một write path được phép; field còn lại read-only hoặc đề xuất change |
-| Stale event | Event team cũ tới sau event team mới | So source version/effective time và lấy snapshot authoritative |
-| Duplicate event | Webhook được gửi nhiều lần | Deduplicate bằng event ID và idempotent handler |
-| Target drift | Kubernetes resource sửa ngoài GitOps | Phát hiện drift; alert, revert hoặc tạo change request theo policy |
-| Missing target update | Directory đã đổi group nhưng Git chưa cập nhật | Reconciliation và retry connector |
-| Partial failure | Catalog owner đổi nhưng on-call route chưa đổi | Trạng thái transfer partial, action item và repair workflow |
-| Unknown owner/source | Resource không map được về service | Quarantine hoặc needs-owner; không tự gán tùy ý |
+| Human principal | `person-419` | Actor yêu cầu/approve, audit |
+| Team/group | `team-payments` | Ownership, delegation, entitlements |
+| Service identity | `service:orders-api` | Resource mapping/công khai dịch vụ |
+| Workload principal | ServiceAccount/workload identity của worker | Quyền gọi API cloud/Kubernetes thực tế |
 
-### Field ownership thay cho last-write-wins
+Một developer bấm Deploy dưới identity con người, nhưng worker thực thi bằng workload identity đã ràng buộc scope. **Không được đồng nhất quyền của workload với quyền của người yêu cầu.** IDP phải kiểm tra cả user authorization và worker scope; token workload có quyền cao không biến một request trái policy thành hợp lệ.
 
-`Last-write-wins` có thể hữu ích cho dữ liệu ít rủi ro như cache metadata, nhưng không phù hợp với employment status, service owner, security classification hoặc production deployment approval. Một bản sao cập nhật muộn có thể ghi đè quyết định có thẩm quyền.
+## 5. Quyền thao tác không thể suy trực tiếp từ một group claim
 
-Quy tắc tốt hơn:
+Việc người dùng thuộc group `team-payments` có thể là điều kiện cần để deploy `orders-api`, nhưng không nhất thiết đủ. Production còn có thể yêu cầu:
 
-1. Xác định field authority.
-2. Chỉ chấp nhận mutation từ actor/write path được phép.
-3. Kiểm tra source version và effective date.
-4. Ghi nhận conflict thay vì âm thầm ghi đè.
-5. Lấy snapshot mới từ authoritative source khi cần.
-6. Áp dụng desired state tới target bằng operation idempotent.
-7. Lưu before/after và audit decision.
+- Service thật sự thuộc group đó trong catalog đang được quản trị.
+- Người dùng có entitlement `deploy-production` hoặc role tương ứng.
+- Release artifact được build từ source và pipeline được phê duyệt.
+- Change window/approval còn hiệu lực.
+- Không có freeze hoặc security policy đang chặn.
+- Môi trường/account mapping chính xác.
+- Operation không bị cancel hoặc desired revision đã bị supersede.
 
-Với thay đổi ownership hoặc quyền production, có thể cần approval trước khi cập nhật source of record. Với observed runtime state, target provider là nguồn quan sát; không sửa observed state trong catalog chỉ để làm dashboard trông nhất quán.
+Một quyết định policy nên dựa trên tập context có nguồn rõ:
 
-### Manual override và emergency change
+~~~json
+{
+  "subject": "person-419",
+  "action": "DEPLOY",
+  "resource": {
+    "tenantId": "tenant-a",
+    "serviceId": "orders-api",
+    "environment": "production"
+  },
+  "facts": {
+    "identityMembershipRevision": "dir-r105",
+    "catalogOwnershipRevision": "cat-r82",
+    "releaseApprovalId": "approval-718",
+    "desiredRevision": "release-143"
+  },
+  "decision": "ALLOW",
+  "policyVersion": "deploy-policy-v9",
+  "evaluatedAt": "2026-12-01T08:05:00Z"
+}
+~~~
 
-Đôi khi operator phải thay đổi trực tiếp target trong incident. Override cần có incident/change reference, actor, scope, reason và expiry. Sau khi sự cố kết thúc, cần quyết định:
+Đây là model minh họa; không nhất thiết PDP trả mọi trường trên. Tuy nhiên việc lưu `policyVersion`, nguồn/ràng buộc và thời điểm sẽ giúp kiểm toán “vì sao một request từng được phép”.
 
-- giữ thay đổi bằng cách cập nhật desired source qua review;
-- revert target về desired state;
-- tạo exception có thời hạn;
-- hoặc mở remediation task.
+**Không lưu một quyết định `ALLOW` từ admission rồi dùng vô hạn.** Khi worker bắt đầu side effect sau hàng giờ chờ, cần kiểm lại những điều kiện nhạy cảm như owner, entitlement, approval và policy hiện tại. Nếu không thể xác minh, tác động đặc quyền nên **fail closed** hoặc đợi theo hợp đồng, không biến cache hết hạn thành quyền.
 
-Không để manual override tồn tại mà không có owner. Reconciliation có thể phát hiện drift nhưng không tự quyết định mọi thay đổi thủ công đều sai; policy cần phân biệt emergency change được phê duyệt với drift trái phép.
+## 6. Đồng bộ identity qua SCIM, directory events và token claims
 
-## Độ mới dữ liệu và trạng thái đồng bộ
+Identity data có thể được cấp phát qua **SCIM** (đồng bộ user/group), webhook quản trị, directory API, hoặc đọc claims tại thời điểm login. Mỗi đường có độ trễ và rủi ro khác nhau.
 
-Một read model có thể đúng tại thời điểm cập nhật nhưng đã cũ khi người dùng xem. Vì vậy, portal nên hiển thị freshness và sync health cho dữ liệu quan trọng.
-
-### Các mốc thời gian cần phân biệt
-
-- `occurred_at`: thời điểm thay đổi xảy ra ở source;
-- `published_at`: thời điểm source phát event;
-- `received_at`: thời điểm integration nhận event;
-- `processed_at`: thời điểm consumer xử lý xong;
-- `observed_at`: thời điểm target state được đọc;
-- `last_successful_sync_at`: lần đồng bộ gần nhất thành công.
-
-Các mốc này giúp xác định độ trễ nằm ở source, event bus, connector hay target API. Không nên chỉ lưu một `updated_at` do consumer ghi lại vì nó không cho biết dữ liệu gốc đã cũ bao lâu.
-
-### Freshness theo loại dữ liệu
-
-Freshness SLA phụ thuộc rủi ro:
-
-| Dữ liệu | Mức freshness thường cần | Vì sao |
+| Cơ chế | Phù hợp | Điều phải phòng |
 | --- | --- | --- |
-| Leaver/disable event | Rất nhanh, theo SLA security nội bộ | Giảm cửa sổ truy cập sau khi rời tổ chức |
-| Group/entitlement change | Nhanh và có reconciliation | Quyền mới/cũ cần phản ánh đúng trách nhiệm |
-| Service owner | Theo workflow change và catalog sync | Incident route và accountability cần chính xác |
-| Desired deployment config | Theo commit/reconciliation interval | Target cần hội tụ về revision được duyệt |
-| Observed deployment state | Gần thời gian thực hoặc polling interval công bố | Portal cần phản ánh rollout và drift |
-| Cost/billing usage | Theo chu kỳ provider/FinOps | Dữ liệu billing có thể trễ hơn runtime |
+| SCIM provisioning/deprovisioning | Tạo/disable account, đồng bộ group | Event đến trễ, duplicate, thiếu mapping ID |
+| OIDC token claims | Xác thực và vài claim tại thời điểm phát token | Claim có thể cũ đến khi token hết hạn |
+| Directory lookup | Kiểm membership hiện hành khi cần | Outage/latency/rate limit |
+| Event-driven identity projection | Tìm kiếm nhanh, prefill UI | Cần version, event replay và resync |
+| Periodic reconciliation | Phát hiện event mất và drift | Tránh ghi đè dựa trên snapshot cũ |
 
-Không nên gắn nhãn “real-time” nếu dữ liệu thực tế cập nhật theo batch. Hãy hiển thị `last_synced_at`, source status hoặc stale indicator khi quá freshness threshold.
+**SCIM là giao thức đồng bộ danh tính, không phải bảo đảm mọi hệ thống nhận cập nhật đồng thời.** Khi quyền bị thu hồi, phải xem xét:
+- Cửa sổ hiệu lực của token đã phát;
+- Chính sách session revocation;
+- Cache policy/group membership của IDP;
+- Các approval hoặc job đang chờ;
+- Credential workload/service account độc lập;
+- Quyền còn tồn tại tại Git/CI/cloud nếu có provisioning riêng.
 
-### Khi source unavailable
+Một nhân viên bị disable trong directory không tự động chứng minh một access token còn sống đã bị vô hiệu tức thì; các hệ thống downstream cần TTL, revocation, short-lived credential hoặc bước kiểm quyền bổ sung phù hợp mức rủi ro.
 
-Nếu authoritative source không khả dụng, hệ thống cần xác định hành vi theo dữ liệu:
+### Khi thông tin đồng bộ mâu thuẫn
 
-- dữ liệu đọc có thể hiển thị bản sao gần nhất kèm stale marker;
-- quyền mới không nên được cấp dựa trên snapshot quá cũ nếu rủi ro cao;
-- leaver/revocation có thể cần fail-safe hoặc emergency path;
-- deployment promotion có thể bị chặn nếu không xác minh được approval/policy;
-- resource cleanup cần tránh hành động phá hủy dựa trên owner metadata không chắc chắn.
+Ví dụ:
+- Directory API cho thấy user không còn trong group.
+- Token phát 40 phút trước vẫn chứa group cũ.
+- Catalog projection chưa nhận owner change event.
 
-Không có một fallback chung. Chính sách phải nêu rõ availability, freshness và risk trade-off cho từng workflow.
+Với thao tác production có rủi ro, không chọn “token có group nên cho qua”. PDP cần dùng chính sách **freshness và authoritative lookup** được định nghĩa; nếu lookup hiện hành không thực hiện được, quyết định deny/defer theo risk tier. Với việc chỉ hiển thị tên team, cache cũ có thể tạm dùng nếu được đánh dấu `stale` và không cấp quyền từ đó.
 
-## Bảo mật, audit và lineage của dữ liệu tích hợp
+## 7. Catalog: thẩm quyền về service identity và ownership
 
-Integration có thể mang dữ liệu nhân sự, owner, deployment và resource qua nhiều hệ thống. Cần bảo vệ cả nội dung lẫn quyền thực hiện thay đổi.
+Service catalog là trục liên kết **dịch vụ – nhóm sở hữu – repository – runtime – tài nguyên – API – documentation**. Nhưng catalog không tự động có thẩm quyền với mọi trường mà nó lưu.
 
-### Service identity và least privilege
+Một entity mẫu:
 
-- Mỗi connector có identity riêng theo source/target và operation.
-- Read-only sync không dùng credential có quyền admin nếu không cần.
-- Write connector chỉ được phép cập nhật field/resource được giao.
-- Token có audience, scope và TTL phù hợp.
-- Secret connector được cấp từ secret manager hoặc workload identity.
-- Không truyền user credential qua nhiều integration hop.
-- Tách quyền đọc dữ liệu nhạy cảm khỏi quyền thay đổi ownership hoặc deployment.
+~~~yaml
+# Ví dụ mô hình catalog entity, không bắt buộc là schema của sản phẩm cụ thể.
+apiVersion: internal.platform/v1
+kind: Component
+metadata:
+  name: orders-api
+  namespace: tenant-a
+  annotations:
+    git.repository: "git://source.example.internal/payments/orders-api"
+spec:
+  type: service
+  lifecycle: production
+  ownerTeamId: team-payments
+  systemId: commerce-platform
+  repositoryRef: repo-uid-123
+  runtimeRefs:
+    - clusterId: prod-cluster-a
+      namespace: payments
+      resourceUid: deployment-uid-456
+~~~
 
-### Audit và data lineage
+Với kiến trúc này, cần chọn thẩm quyền cho từng phần:
 
-Một thay đổi nên truy vết được:
+- `serviceId`: catalog cấp và giữ ổn định, không suy ngẫu nhiên từ URL repo mỗi lần.
+- `ownerTeamId`: quản trị catalog hoặc một tệp Git **được chọn làm nguồn chính**.
+- `repositoryRef`: liên kết đã xác minh với Git provider; catalog có thể quản lý mapping, nhưng Git API xác minh repo thực.
+- `runtimeRefs`: resource registry/control plane ghi nhận association; Kubernetes xác minh UID và trạng thái runtime.
+- `lifecycle`: quy trình governance, không được tự đánh “production” chỉ vì thấy Deployment trong cluster prod.
 
-- source system và source record/version;
-- event/request ID và correlation ID;
-- actor hoặc service principal;
-- field/resource được thay đổi;
-- giá trị trước/sau ở mức được phép ghi;
-- policy/approval reference;
-- target system và kết quả thực thi;
-- thời điểm, retry và reconciliation outcome.
+### Service ID ổn định quan trọng hơn display name
 
-Không ghi secret hoặc dữ liệu cá nhân không cần thiết vào audit. Với identity event, có thể dùng immutable ID hoặc reference thay vì sao chép toàn bộ hồ sơ nhân sự vào mọi hệ thống.
+Nếu service được đổi tên từ `orders-api` thành `checkout-api`, không nên tạo một service mới về mặt identity rồi làm mất lịch sử deploy/ownership. Dùng **canonical service ID bất biến** hoặc cơ chế alias/migration có audit; tên hiển thị và URL repo có thể thay đổi.
 
-### Không biến read model thành nơi rò rỉ dữ liệu
+Mọi resource ref phải được **namespace bởi tenant và provider scope**: `team-a/orders-api` và `team-b/orders-api` không phải cùng entity chỉ vì display name giống nhau.
 
-Portal index, search cache và analytics store có thể chứa bản sao dữ liệu owner, email, team hoặc deployment metadata. Chúng cần access control, retention và deletion propagation. Khi người dùng bị disable hoặc service chuyển owner, read model phải được cập nhật theo SLA; không để cache cũ duy trì quyền truy cập.
+## 8. Catalog từ Git hay catalog từ database: chọn một đường ghi chính
 
-## Reconciliation: đưa hệ thống về trạng thái nhất quán
+Hai mô hình thường gặp:
 
-Reconciliation là quá trình so sánh desired state từ nguồn có thẩm quyền với actual state ở hệ thống đích, rồi xác định hành động cần thiết. Đây là lớp bảo đảm sau event-driven sync vì event có thể bị mất, target có thể thay đổi ngoài luồng hoặc connector có thể lỗi.
+### Mô hình A — Git metadata là nguồn có thẩm quyền
 
-### Các bước reconciliation
+~~~mermaid
+flowchart LR
+    G["Reviewed metadata in Git"] --> ING["Catalog ingestion"]
+    ING --> DB[("Catalog read model")]
+    DB --> UI["Portal/search"]
+    DB --> PDP["Policy read projection"]
+    UI -->|Change request| PR["PR / review"]
+    PR --> G
+~~~
 
-1. Đọc snapshot authoritative cùng version và thời điểm.
-2. Đọc actual state từ target hoặc API quan sát.
-3. Chuẩn hóa schema và định danh để so sánh.
-4. Tính diff: missing, extra, outdated, conflicting hoặc unknown.
-5. Phân loại mức rủi ro và policy action.
-6. Tự sửa các drift được phép và an toàn.
-7. Tạo approval/remediation cho thay đổi nhạy cảm.
-8. Xác minh target sau khi áp dụng.
-9. Ghi audit và cập nhật sync status.
+Ưu điểm: audit qua commit, review cùng code, declarative state. Nhược điểm: thay owner cần PR; đồng bộ có độ trễ; metadata trong nhiều repo cần chuẩn hóa và governance; ai có quyền merge metadata phải được kiểm soát.
 
-Ví dụ với group membership: desired state nói user không còn thuộc `payments-admin`; actual state của cloud IAM vẫn có role admin. Reconciliation phát hiện extra entitlement và thực hiện revoke theo policy hoặc tạo urgent action nếu target cần approval. Với deployment, desired digest là `sha256:abc...` nhưng cluster đang chạy `sha256:def...`; controller xác định đây là drift hoặc rollout chưa hoàn tất và báo đúng trạng thái.
+Trong mô hình này, portal **không** nên sửa thẳng `ownerTeamId` trong database catalog rồi sau đó bị importer Git ghi đè. Portal tạo change request/PR, trạng thái hiển thị là `PENDING` đến khi commit được duyệt và ingestion hội tụ.
 
-### Không tự động sửa mọi drift
+### Mô hình B — Catalog API/database là nguồn có thẩm quyền
 
-Một số drift cần được sửa tự động, ví dụ xóa group membership không còn hợp lệ. Một số drift cần human review, ví dụ owner field thay đổi do service split chưa được phê duyệt. Một số drift chỉ là trạng thái quan sát tạm thời trong rollout. Reconciliation cần hiểu domain semantics và policy, không chỉ so sánh JSON rồi overwrite.
+~~~mermaid
+flowchart LR
+    UI["Portal/API"] --> GOV["Catalog governance + authz"]
+    GOV --> DB[("Catalog authoritative DB")]
+    DB --> EVT["Outbox/entity changed event"]
+    EVT --> G["Git metadata projection nếu cần"]
+    EVT --> SEA["Search index/projections"]
+    DB --> PDP["Policy read API"]
+~~~
 
-### Sync state trong portal
+Ưu điểm: thay đổi qua workflow giao dịch có cấu trúc, trải nghiệm UI nhanh. Nhược điểm: phải có audit, review, idempotency và quản lý projection; Git file nếu còn tồn tại phải có cơ chế phân biệt được **generated/projection**, không phải một writer độc lập.
 
-Portal có thể hiển thị:
+**Quy tắc:** hai mô hình đều có thể đúng; sai là để Git importer và portal API **cùng có quyền chỉnh cùng field theo những nguồn không điều phối**. Nếu tổ chức cần nhiều nơi khởi tạo thay đổi, chúng vẫn phải đi qua **một quy trình commit authoritative**.
 
-| Trạng thái | Ý nghĩa |
+## 9. Ownership không chỉ là một nhãn: transfer, orphan và accountability
+
+Ownership có thể thay đổi khi tái tổ chức. Một service được bàn giao từ team A sang team B không nên chỉ đổi chuỗi `ownerTeamId` rồi bỏ quên tài nguyên, quyền cloud, on-call và các workflow đang chờ.
+
+Một quy trình transfer có thể gồm:
+
+1. Kiểm tra service canonical ID và owner hiện hành.
+2. Xác minh team B tồn tại trong nguồn danh tính/organization được tin cậy.
+3. Có approval của owner/authority được quy định.
+4. Đổi ownership trong **nguồn chính**, tạo revision mới.
+5. Đồng bộ quyền Git/CI, cloud IAM, Kubernetes namespace binding, alerting/on-call và inventory theo kế hoạch.
+6. Đối soát những bước chưa hoàn tất và pending operations; ngăn worker cũ với policy context trước transfer thực thi trái quyền.
+7. Xác minh hiệu lực và cung cấp audit liên kết revision/approval/actor.
+8. Nếu một phần đồng bộ thất bại, ghi `TRANSFER_IN_PROGRESS/PARTIAL` thay vì báo hoàn tất.
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> OWNED_BY_A
+    OWNED_BY_A --> TRANSFER_PENDING: Bắt đầu yêu cầu chuyển
+    TRANSFER_PENDING --> APPROVED: Xác nhận đủ quyền
+    APPROVED --> REBINDING: Commit catalog revision và đồng bộ
+    REBINDING --> OWNED_BY_B: Các ràng buộc bắt buộc đã xác minh
+    REBINDING --> TRANSFER_PARTIAL: Một hệ thống chưa hội tụ
+    TRANSFER_PARTIAL --> REBINDING: Reconcile / sửa lỗi
+    TRANSFER_PENDING --> REJECTED: Không đủ quyền hoặc điều kiện
+~~~
+
+Không tự gán các resource không rõ owner cho team đang nhìn thấy chúng trên portal. **Orphan** cần điều tra, đối chiếu provider identity, catalog history, operation journal và retention trước khi adoption hoặc cleanup.
+
+## 10. Desired deployment state: GitOps, CRD hay release store?
+
+Một IDP có thể sử dụng một trong các phương án sau làm **nguồn có thẩm quyền cho desired deployment**:
+
+| Lựa chọn | Điểm commit authoritative | Cơ chế quan sát |
+| --- | --- | --- |
+| GitOps repository | Merge/commit vào branch/path đã được bảo vệ | Git revision + GitOps controller sync |
+| Kubernetes CRD desired state | API write được phê duyệt kèm resourceVersion/generation | CRD status/observedGeneration và workload |
+| Release/config database | Transaction/CAS cập nhật desired release | Controller đọc revision rồi reconcile xuống cluster |
+| Deployment service riêng | API release có revision/approval rõ | Deployment engine và runtime observers |
+
+Không nhất thiết Git luôn là nguồn chính. Nhưng **một trường/tài nguyên phải có một writer authority rõ tại một thời điểm**. Ví dụ:
+- Nếu Git là desired source, portal/CI cập nhật qua PR/commit; worker không patch trực tiếp cùng `spec.image` rồi mong GitOps tự hiểu.
+- Nếu CRD là desired source, các Git manifests liên quan phải được coi là projection hoặc do một pipeline duy nhất áp; tránh hai controller giằng co.
+- Nếu release store là nguồn chính, cần durable reconciliation và revision ordering để đáp ứng trạng thái sau restart.
+
+### Desired vs applied vs observed vs healthy
+
+| Cấp | Nội dung | Câu hỏi |
+| --- | --- | --- |
+| `DESIRED` | Revision đã được duyệt và commit ở nguồn chính | Muốn chạy image gì? |
+| `SUBMITTED/APPLIED` | Controller/cluster đã nhận desired revision | Cấu hình đã đến hệ thống đích chưa? |
+| `OBSERVED` | Controller thấy generation/revision nào | Thay đổi đã được quan sát chưa? |
+| `READY` | Tài nguyên của revision mong muốn đạt tiêu chí | Workload đã sẵn sàng theo contract chưa? |
+| `HEALTHY` | Tình trạng sử dụng trong thời gian tiếp theo | Ứng dụng hiện đang khỏe không? |
+| `DEGRADED/DRIFTED` | Runtime lệch desired/health | Cần sửa hoặc can thiệp gì? |
+
+**CI pipeline thành công không chứng minh production đã deploy.** CI có thể build image và tạo release candidate, nhưng chỉ authority của desired state xác nhận bản nào được chọn để rollout, và chỉ runtime observer xác nhận thực tế đang chạy/Ready.
+
+## 11. CI, artifact registry và release approvals có thẩm quyền khác nhau
+
+Một golden path an toàn thường gồm:
+
+~~~mermaid
+flowchart LR
+    SRC["Source Git commit"] --> BUILD["CI build/test"]
+    BUILD --> REG[("Artifact registry: immutable digest")]
+    BUILD --> AT["Provenance / attestations"]
+    REG --> VERIFY["Artifact policy / signature verification"]
+    AT --> VERIFY
+    VERIFY --> APP["Approval / release authority"]
+    APP --> DS[("Desired deployment revision")]
+    DS --> CTRL["Deploy controller"]
+    CTRL --> K8S["Runtime"]
+    K8S --> STATUS["Observed status"]
+~~~
+
+**Phân tách:**
+- Source repository ghi commit nguồn.
+- CI chứng minh pipeline nào chạy, test nào đạt và artifact nào được tạo theo quy trình tin cậy.
+- Registry giữ **artifact digest/bytes**, không tự quyết định artifact được phép deploy production.
+- Policy/approval quyết định release candidate có hợp lệ cho một môi trường.
+- Desired-state authority quyết định revision nào **được yêu cầu triển khai**.
+- Runtime observer xác minh revision/image nào **đang chạy**.
+
+Nên dùng image digest bất biến thay vì chỉ tag `latest`. Tag có thể được trỏ lại; artifact được xác minh phải liên kết với digest, provenance và policy. Một webhook `BuildSucceeded` phải được liên kết với đúng build/run, commit và digest, không chỉ service name. Không tin payload báo `productionReady=true` từ một CI job không được xác thực và không có quan hệ release approval.
+
+### Release ID khác deployment revision
+
+Một release candidate có thể được promote lần lượt qua dev, staging và production. Mỗi environment có **desired revision** và lịch sử riêng. Không dùng một timestamp “release mới nhất toàn hệ thống” để suy ra mọi môi trường đã cập nhật.
+
+## 12. Trạng thái triển khai thực: Kubernetes là nguồn quan sát, không phải mọi sự thật
+
+Trong Kubernetes, trạng thái thực có nhiều tầng:
+
+- `Deployment.spec`: cấu hình đã lưu trong API;
+- `metadata.generation`: thế hệ spec tại resource;
+- `status.observedGeneration`: thế hệ controller đã quan sát;
+- `updatedReplicas, readyReplicas, availableReplicas` và conditions;
+- ReplicaSet/Pod status: revision, image và readiness thực;
+- Service/Ingress/DNS/TLS: khả năng truy cập tùy lời hứa của IDP.
+
+Ví dụ snapshot **rút gọn**:
+
+~~~yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: payments
+  name: orders-api
+  uid: deployment-uid-456
+  generation: 23
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+        - name: app
+          image: registry.example.internal/orders@sha256:<digest-B>
+status:
+  observedGeneration: 23
+  updatedReplicas: 3
+  readyReplicas: 3
+  availableReplicas: 3
+~~~
+
+Các trường này là bằng chứng hữu ích, nhưng **không đủ cho mọi completion contract**. Deployment có ba Pod Ready vẫn có thể có Ingress cấu hình sai hoặc một ReplicaSet cũ chưa được thay thế hoàn toàn. Cần đối chiếu đúng revision/image và điều kiện rollout theo Kubernetes API thực tế, cộng health của endpoint nếu golden path hứa URL dùng được.
+
+### Status của Kubernetes có tính thời điểm
+
+Nếu job deploy được xác minh `Ready` lúc 09:00 rồi tới 09:30 Pod `CrashLoopBackOff`, có hai sự thật:
+
+1. **Job deploy đã đạt điều kiện kết thúc ở 09:00** — lịch sử operation cần được giữ.
+2. **Workload hiện suy giảm ở 09:30** — lifecycle/health projection cần cập nhật mới.
+
+Không sửa lịch sử thành “job chưa từng thành công”. Portal nên hiển thị **last verified at** và **current health** riêng, với nguồn và độ mới của quan sát.
+
+## 13. Resource inventory khác runtime state và service catalog
+
+Một cloud API có thẩm quyền về **resource tồn tại và thuộc account/region nào**, nhưng IDP cần biết resource đó được cấp cho service/tenant nào theo governance. Một resource registry/inventory có thể liên kết:
+
+~~~json
+{
+  "resourceKey": "tenant-a/orders-api/prod/database",
+  "serviceId": "orders-api",
+  "ownerTeamId": "team-payments",
+  "providerScope": {
+    "provider": "cloud-a",
+    "account": "prod-account-1",
+    "region": "region-1"
+  },
+  "resourceRef": {
+    "providerResourceId": "db-uid-219",
+    "resourceType": "ManagedPostgres"
+  },
+  "managedByOperation": "op-719",
+  "desiredProfile": "postgres-ha-v3",
+  "observedState": "AVAILABLE",
+  "observedAt": "2026-12-01T09:00:00Z",
+  "catalogOwnerRevision": "cat-r82"
+}
+~~~
+
+Đây là schema minh họa. **Resource ID/UID** thường đáng tin hơn tên hiển thị. Khi tài nguyên bị xóa rồi một tài nguyên mới dùng lại cùng tên, callback và cleanup cũ **không** được nhận resource mới là resource cũ.
+
+| Bản ghi | Thẩm quyền chính |
 | --- | --- |
-| `IN_SYNC` | Target khớp desired state trong lần đối soát gần nhất |
-| `SYNCING` | Đang áp dụng hoặc xác minh thay đổi |
-| `STALE` | Dữ liệu vượt freshness threshold |
-| `DRIFTED` | Actual state khác desired state |
-| `PARTIAL` | Một số target/field đã cập nhật, một số chưa |
-| `FAILED` | Đồng bộ thất bại và cần xử lý |
-| `UNKNOWN` | Không đủ thông tin để xác định trạng thái |
+| Catalog entity | Service identity và ownership |
+| Resource registry | Liên kết resource logic ↔ provider resource ↔ operation |
+| Cloud/Kubernetes API | Tài nguyên thực đang có và trạng thái ở thời điểm quan sát |
+| Desired-state store | Cấu hình tài nguyên cần hội tụ |
+| Job/effect journal | Thao tác nào đã gửi, có evidence gì, attempt nào sở hữu |
+| Audit/event log | Ai đã đổi gì và khi nào trong phạm vi tương ứng |
 
-Không nên hiển thị `IN_SYNC` nếu chỉ event handler trả success mà chưa kiểm tra target. Với operation bất đồng bộ, cần phân biệt accepted, applied và verified.
+**Không xóa một database chỉ vì catalog entry biến mất.** Catalog là nguồn governance; database tồn tại và dữ liệu/retention phải được xác minh với provider. Cleanup cần policy, owner, resource UID, backup và active consumers, không chỉ dựa trên việc tìm tên không còn trong catalog.
 
-## Ví dụ end-to-end: identity, service catalog và deployment
+## 14. Authority mapping cần một mô hình khóa liên kết chuẩn
 
-Team `payments-platform` tiếp nhận developer mới và phát hành một phiên bản mới của `ledger-api`.
+Kết nối các hệ thống bằng các trường `name` không đủ. IDP nên định nghĩa các khóa:
 
-1. **Identity source:** HRIS ghi nhận person ID, team, manager và effective start date.
-2. **Authentication:** IdP tạo/activate identity; directory đồng bộ group `payments-platform`.
-3. **Entitlement:** IAM policy tính quyền repository, development workspace và observability scope. Production deploy chưa được cấp mặc định.
-4. **Catalog:** service catalog giữ `service_id=ledger-api`, owner team, lifecycle, criticality và dependency declaration.
-5. **Source revision:** developer merge commit đã review; GitOps repository chứa desired deployment config và image digest.
-6. **Build/release:** CI tạo artifact, lưu digest và provenance; release service ghi test evidence và trạng thái promotion.
-7. **Deployment:** CD controller nhận desired revision, áp dụng vào staging rồi production sau gate/approval.
-8. **Observed state:** Kubernetes API báo image digest, replica readiness và rollout condition; monitoring cung cấp health signals.
-9. **Portal read model:** IDP hiển thị owner từ catalog, identity status từ IdP, desired revision từ GitOps, running digest từ cluster và health từ monitoring.
-10. **Reconciliation:** connector kiểm tra group, owner và deployment state; nếu một target lệch, portal hiển thị `PARTIAL` hoặc `DRIFTED` thay vì báo hoàn tất.
+| Khóa | Phạm vi/ý nghĩa |
+| --- | --- |
+| `principalId` / `(issuer, sub)` | Human/workload actor đã xác minh |
+| `teamId` | Nhóm canonical được quản trị |
+| `tenantId` | Phạm vi cách ly dữ liệu và quyền |
+| `serviceId` | Service canonical, ổn định qua đổi tên |
+| `environmentId` | Môi trường có policy và provider bindings |
+| `operationId` | Một yêu cầu self-service |
+| `releaseId` | Artifact/release candidate được duyệt |
+| `desiredRevision` | Phiên bản cấu hình mong muốn cho một service/env |
+| `providerRequestId` | Lệnh bất đồng bộ ở hệ thống đích |
+| `providerResourceId`/`resourceUid` | Tài nguyên vật lý đã được quan sát |
+| `correlationId` | Liên kết logs/traces/events, không phải khóa authz |
 
-Trong ví dụ này, không hệ thống nào có quyền ghi đè tất cả dữ liệu. HRIS không quyết định deployment health; Git không quyết định employment status; catalog không thể khẳng định image đang chạy chỉ từ release tag; Kubernetes không tự quyết định owner team. Mỗi nguồn chịu trách nhiệm cho dữ liệu mà nó có thẩm quyền xác nhận.
+Một record liên kết có thể là:
 
-## Chỉ số đánh giá chất lượng tích hợp
+~~~json
+{
+  "tenantId": "tenant-a",
+  "serviceId": "orders-api",
+  "environmentId": "production",
+  "desiredRevision": "release-143",
+  "resource": {
+    "clusterId": "prod-cluster-a",
+    "namespace": "payments",
+    "kind": "Deployment",
+    "name": "orders-api",
+    "uid": "deployment-uid-456"
+  },
+  "catalogOwnershipRevision": "cat-r82",
+  "lastObservedAt": "2026-12-01T09:10:00Z"
+}
+~~~
 
-| Nhóm | Chỉ số | Ý nghĩa |
+**Các quan hệ phải được xác minh khi tạo và khi thay đổi ownership.** Không cho một client gửi `teamId` hoặc `clusterId` tùy ý rồi khiến IDP dùng workload credential có quyền cao ghi vào tài nguyên ngoài phạm vi.
+
+## 15. Một kiến trúc đồng bộ: authority APIs, events, projections và reconciler
+
+IDP có thể đọc trực tiếp mọi nguồn ở mọi request, nhưng cách này có latency cao và phụ thuộc thời gian chạy của nhiều hệ thống. Có thể dùng **projection** để portal tìm kiếm nhanh, nhưng phải có đường trở về authority khi cần quyết định an toàn.
+
+~~~mermaid
+flowchart TD
+    ID["IdP / directory authoritative"] --> IE["Identity events / SCIM"]
+    CAT["Catalog authoritative"] --> CE["Catalog outbox/events"]
+    GIT["Git desired state"] --> GE["Approved revision events"]
+    K8S["Kubernetes runtime"] --> KE["Watch / observations"]
+    CLOUD["Cloud resources"] --> PE["Provider events / inventory scans"]
+    IE --> ING["Validate + normalize + dedup"]
+    CE --> ING
+    GE --> ING
+    KE --> ING
+    PE --> ING
+    ING --> PR[("IDP projections + provenance")]
+    PR --> UI["Portal/search/status APIs"]
+    PR --> REC["Reconciliation scheduler"]
+    REC --> ID
+    REC --> CAT
+    REC --> GIT
+    REC --> K8S
+    REC --> CLOUD
+    REC --> AUD["Drift / conflicts / audit"]
+~~~
+
+Thiết kế ingestion nên có:
+
+1. **Source binding**: sự kiện xuất phát từ hệ thống đáng tin nào, cho tenant/account nào?
+2. **Schema/version**: payload có thể giải mã và hiểu được không?
+3. **Identity correlation**: event thuộc user/service/resource UID nào?
+4. **Deduplication**: `source + eventId` và semantic dedup khi cần.
+5. **Ordering**: sequence/generation **trong phạm vi aggregate**; không giả định thứ tự toàn cục.
+6. **Freshness**: thời điểm nguồn quan sát/commit và thời điểm projection nhận.
+7. **Conflict rules**: chỉ source được giao thẩm quyền mới được ghi thuộc tính tương ứng.
+8. **Resync**: nếu bỏ lỡ event hoặc callback bị duplicate/out-of-order, đọc lại authority.
+9. **Audit**: ghi quyết định áp, bỏ qua hoặc quarantine, không chỉ ghi raw webhook.
+
+### Event thường là tín hiệu thay đổi, không phải giá trị authoritative vĩnh viễn
+
+Một event `ServiceOwnerChanged` có thể giúp cập nhật nhanh cache, nhưng nếu event đến muộn sau một owner change khác, **không** được ghi đè bằng giá trị cũ. Với dữ liệu có revision tin cậy, chỉ áp revision phù hợp; với dữ liệu không có reliable ordering, event nên **đánh thức reconciler** đọc latest state từ authority.
+
+## 16. Projection: lưu provenance, revision và độ mới dữ liệu
+
+Bản sao đọc phải giữ metadata đủ để đánh giá độ tin cậy:
+
+~~~sql
+-- PostgreSQL minh họa; cần tenant isolation, indexes và audit.
+CREATE TABLE authoritative_projections (
+    tenant_id         TEXT NOT NULL,
+    entity_type       TEXT NOT NULL,
+    entity_id         TEXT NOT NULL,
+    attribute_name    TEXT NOT NULL,
+    authority_source  TEXT NOT NULL,
+    authority_key     TEXT NOT NULL,
+    source_revision   TEXT,
+    value_json        JSONB NOT NULL,
+    source_observed_at TIMESTAMPTZ,
+    ingested_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    verification_state TEXT NOT NULL DEFAULT 'UNVERIFIED',
+    PRIMARY KEY (tenant_id, entity_type, entity_id, attribute_name)
+);
+
+CREATE TABLE authority_contracts (
+    entity_type       TEXT NOT NULL,
+    attribute_name    TEXT NOT NULL,
+    authority_source  TEXT NOT NULL,
+    contract_version  INTEGER NOT NULL,
+    conflict_policy   TEXT NOT NULL,
+    PRIMARY KEY (entity_type, attribute_name)
+);
+~~~
+
+**Không dùng** truy vấn kiểu “lấy bản ghi có `ingested_at` lớn nhất” để quyết định giá trị thẩm quyền. Một sự kiện cũ tới trễ có ingestion time mới hơn nhưng source revision thấp hơn. Nếu nguồn có revision chỉ có thứ tự trong phạm vi một aggregate, phải so sánh đúng phạm vi đó.
+
+Một lần cập nhật projection an toàn cần kiểm nguồn:
+
+~~~sql
+-- Pseudocode SQL: minh họa kiểm thẩm quyền + version.
+BEGIN;
+
+-- Tra authority_contracts cho đúng entity_type/attribute;
+-- chỉ cho phép source được chỉ định cập nhật field.
+-- Sau đó so source_revision theo quy tắc của source đó,
+-- kiểm row version/CAS và ghi event decision/audit.
+
+COMMIT;
+~~~
+
+Không nên biểu diễn `source_revision` mọi hệ thống bằng chuỗi rồi so sánh lexicographic tùy ý. Kubernetes `resourceVersion` là token API, Git commit SHA không có toán tử “lớn hơn”, directory revision có thể thuộc stream riêng. Adapter phải cung cấp **comparator hoặc freshness strategy** phù hợp; khi không thể so sánh, ưu tiên **re-read authority**.
+
+### ObservedAt khác IngestedAt
+
+- `sourceObservedAt`: thời điểm nguồn hoặc observer thật ghi nhận trạng thái.
+- `ingestedAt`: thời điểm projection nhận và lưu.
+- `verifiedAt`: thời điểm IDP xác minh contract bằng nguồn đủ tin.
+- `effectiveAt` (nếu có): thời điểm một thay đổi về mặt nghiệp vụ có hiệu lực.
+
+Những mốc này không thay thế nhau. **Timestamp của máy nguồn có thể lệch đồng hồ**, và một timestamp cũ không nhất thiết là dữ liệu không còn hợp lệ; điều quan trọng là version/contract và freshness guarantee.
+
+## 17. Đồng bộ có giới hạn độ trễ và chính sách dùng dữ liệu cũ
+
+Một portal có thể hiển thị danh sách service từ search index cập nhật cách đây vài phút; điều đó có thể chấp nhận được. Nhưng **phê duyệt xóa production database** không được dựa trên owner cache nhiều giờ trước.
+
+Hãy đặt **freshness policy theo mức rủi ro**:
+
+| Tình huống | Khi authority tạm thời không đọc được | Hướng thiết kế |
 | --- | --- | --- |
-| Authority coverage | Tỷ lệ field quan trọng có source và owner được khai báo | Độ rõ ràng về nguồn chuẩn |
-| Freshness | Event lag và last successful sync age | Dữ liệu có đủ mới không |
-| Provisioning | Target sync success rate và time to converge | Thay đổi có được áp dụng đầy đủ không |
-| Reconciliation | Drift count, unresolved drift age | Sai lệch tồn tại bao lâu |
-| Identity | Leaver revoke latency và stale entitlement count | Quyền có được cập nhật kịp thời không |
-| Catalog | Owner coverage, unknown service/resource count | Service có owner và metadata đáng tin cậy không |
-| Deployment | Desired/observed digest mismatch, rollout verification latency | Portal phản ánh đúng trạng thái runtime không |
-| Reliability | Connector error rate, retry/dead-letter count | Integration có ổn định không |
-| Audit | Tỷ lệ mutation có source, actor, approval và target outcome | Có thể truy vết quyết định không |
-| Developer experience | Time to discover service, time to resolve sync issue | Integration có giảm thao tác thủ công không |
+| Hiển thị tên service và mô tả | Có thể dùng cache nếu hiển thị độ cũ | `stale` badge/observedAt, không dùng làm authz |
+| Tìm kiếm tài liệu | Dùng index có thể trễ | Eventual consistency được công bố |
+| Bấm Deploy dev | Dựa vào policy/risk; có thể defer nếu ownership chưa xác minh | Không vượt tenant scope |
+| Deploy production | Cần entitlement, catalog owner, approval còn hiệu lực | Fail closed/defer khi dữ liệu thiết yếu không tin cậy |
+| Delete database hoặc rotate secret | Phải xác minh UID/owner/policy hiện hành | Không dựa vào cache cũ |
+| Xem tình trạng rollout | Hiển thị last observed + nguồn | Nêu rõ “chưa xác minh hiện tại” |
+| Sửa catalog owner | Đi qua authority write path | Không ghi cache thay cho commit |
 
-Metric cần có định nghĩa, mẫu số và phân loại theo source/target. Một tỷ lệ sync thành công cao nhưng dữ liệu sai do mapping lỗi vẫn là vấn đề. Cần kết hợp automated validation, reconciliation, audit sampling và phản hồi của team sử dụng.
+Mốc cache TTL phải dựa trên yêu cầu tổ chức và độ nhạy; không có một TTL chuẩn cho mọi field. Một **cache miss** không có nghĩa chủ thể/resource không tồn tại. Một **cache hit** không có nghĩa entitlement vẫn hợp lệ.
 
-## Những lỗi thiết kế thường gặp
+## 18. Conflict resolution: không dùng “last write wins” làm quy tắc chung
 
-| Lỗi | Hệ quả | Cách cải thiện |
+Giả sử:
+- `ownerTeamId` tại catalog authority là team B, revision 12.
+- Một webhook cũ từ Git metadata báo team A, revision không liên quan.
+- Một operator cập nhật portal cache thành team C.
+
+Nếu catalog đã được giao thẩm quyền, cả hai nguồn còn lại **không được** ghi trực tiếp lên `ownerTeamId`. Chúng có thể:
+1. Tạo **proposed change** cho authority xét duyệt;
+2. Phát cảnh báo drift/conflict;
+3. Cập nhật một thuộc tính khác, ví dụ `repositoryDeclaredOwner`, để phục vụ so sánh;
+4. Kích hoạt reconciler đọc lại catalog và sửa projection.
+
+### Ba loại xung đột khác nhau
+
+| Loại xung đột | Ví dụ | Cách giải |
 | --- | --- | --- |
-| Chọn một hệ thống làm nguồn chuẩn cho mọi thứ | Sai ngữ nghĩa và ghi đè dữ liệu domain khác | Xác định authority theo field/domain |
-| Dùng email làm khóa identity | Mapping hỏng khi email đổi hoặc tái sử dụng | Dùng immutable person/principal ID |
-| Coi IdP là nguồn chuẩn cho employment | Trạng thái nhân sự và account state có thể lệch | Tách HRIS employment với IdP authentication |
-| Cho portal tự sửa owner ngoài workflow | Catalog và ownership mất tính kiểm soát | Catalog workflow, approval và audit |
-| Dùng pipeline cuối cùng làm running state | Không phát hiện rollback hoặc rollout một phần | Lấy observed state từ runtime controller |
-| Chỉ dùng webhook, không reconciliation | Event mất hoặc connector lỗi khiến drift kéo dài | Event + snapshot API + reconciliation |
-| Dùng last-write-wins cho mọi field | Event cũ ghi đè quyết định mới | Source version và field-level conflict rule |
-| Báo sync thành công khi target mới accepted | Portal hiển thị trạng thái chưa được xác minh | Phân biệt accepted, applied và verified |
-| Không hiển thị freshness | Developer tin dữ liệu cũ là trạng thái hiện tại | `last_synced_at` và stale indicator |
-| Tự động sửa mọi drift | Emergency change hợp lệ bị revert hoặc dữ liệu sai bị lan | Domain-aware policy và approval |
-| Không ghi lineage/audit | Khó biết ai thay đổi field và từ nguồn nào | Event ID, source version, actor và target outcome |
-| Read model không nhận deletion/update | Người dùng vẫn thấy dữ liệu hoặc quyền cũ | Propagate lifecycle và reconcile cache/index |
+| **Authority conflict** | Git và portal cùng sửa owner | Chỉ một nguồn ghi chính; nguồn khác tạo change request |
+| **Version conflict** | Hai PR cùng sửa desired image trên một environment | CAS/merge/rebase/review, không ghi đè stale revision |
+| **Observation conflict** | K8s callback Ready thuộc generation 21, desired generation 22 | Không hoàn tất release 22; tiếp tục observe/reconcile |
 
-## Checklist thiết kế system integration cho IDP
+### Thứ tự theo authority trước, thời gian sau
 
-Trước khi kết nối một domain mới, platform team nên xác nhận:
+Một quy trình đánh giá cập nhật:
 
-- source-of-truth matrix được lập theo field, không chỉ theo hệ thống;
-- authoritative owner, write path và consumer được xác định;
-- person, identity, principal, service và resource dùng định danh ổn định;
-- employment, authentication, group membership và entitlement được phân biệt;
-- service catalog có service ID ổn định và field ownership rõ;
-- desired deployment, build/release, operation, observed runtime và health state được tách;
-- schema, API/event version và semantics được công bố;
-- event có ID, source version, correlation ID và timestamp semantics;
-- consumer idempotent, retry có giới hạn và dead-letter có owner;
-- freshness SLA và behavior khi source unavailable được định nghĩa;
-- conflict rule theo field, không dùng last-write-wins mặc định;
-- reconciliation phát hiện và xử lý drift theo policy;
-- mutation dùng service identity least privilege và audit;
-- read model hiển thị freshness, sync state và nguồn dữ liệu;
-- manual override có reason, owner, expiry và reconciliation path;
-- dashboard theo dõi sync lag, drift, failure và unresolved conflict.
+~~~mermaid
+flowchart TD
+    E["Nhận sự kiện / cập nhật"] --> A{"Source có authority cho field?"}
+    A -->|Không| P["Proposal / drift event, không overwrite"]
+    A -->|Có| V{"Revision/generation còn hợp lệ?"}
+    V -->|Cũ| D["Bỏ qua stale; lưu audit"]
+    V -->|Không so được| R["Read authoritative state"]
+    V -->|Hợp lệ| C["CAS/update projection + audit"]
+    R --> C
+    C --> N["Notify consumers và reconcile"]
+~~~
 
-IDP tích hợp đáng tin cậy khi mỗi hệ thống có một vai trò dữ liệu rõ ràng và các bản sao có thể truy ngược về nguồn chuẩn. Xác định authority theo từng field giúp tránh ghi đè sai; phân biệt desired với observed state giúp portal phản ánh đúng deployment; event sync kết hợp reconciliation giúp hệ thống hội tụ sau lỗi. Nhờ vậy, developer có thể dựa vào danh tính, catalog và trạng thái triển khai nhất quán để tự phục vụ, còn platform team có thể kiểm soát thay đổi và điều tra sai lệch một cách minh bạch.
+Không gộp version của identity group, catalog owner và deployment generation vào một số tăng chung. Chúng là **những sự thật độc lập có vòng đời khác nhau**; policy cần ghi lại tổ hợp revision nào đã được dùng khi ra quyết định.
+
+## 19. Trạng thái workflow/job có thẩm quyền khác runtime health
+
+Workflow engine hoặc job store có quyền quyết định **trạng thái tiến trình**: bước nào đang chạy, attempt nào sở hữu lease, retry lúc nào, operation đã được xác minh thành công ở mốc nào.
+
+Nhưng job store **không** tự biết Kubernetes/DB hiện nay có khỏe hay không nếu không quan sát nguồn thật.
+
+| Trường | Nguồn có thẩm quyền |
+| --- | --- |
+| `job.status, step.status, attempt, lease` | Durable workflow/job store |
+| `operation.requestedImage` | Immutable request snapshot |
+| `deployment.desiredImage` | Desired-state authority cho service/environment |
+| `deployment.observedImage` | Kubernetes/cloud runtime observer |
+| `deployment.lastVerifiedReadyAt` | Verification ledger kèm evidence |
+| `deployment.currentHealth` | Observability/runtime health theo contract |
+| `service.ownerTeamId` | Catalog governance |
+| `user.canDeploy` | Policy decision trên identity/owner/context hiện hành |
+
+Một job `SUCCEEDED` lúc 09:00 không cần trở thành `FAILED` chỉ vì app bị suy giảm lúc 10:00. Thay vào đó, lifecycle health chuyển sang `DEGRADED` với sự kiện mới. Nếu IDP quản lý toàn bộ vòng đời, reconciler phải có trách nhiệm xử lý drift; nếu IDP chỉ làm provisioning, ownership của runtime incident cần được giao rõ.
+
+## 20. API trạng thái nên trả desired, observed và nguồn bằng chứng
+
+Hợp đồng status của IDP có thể hiển thị đồng thời **ý định**, **thực tế** và **thời điểm quan sát**, thay vì một trạng thái mơ hồ.
+
+~~~http
+GET /v1/services/orders-api/environments/production/status HTTP/1.1
+Authorization: Bearer <user-access-token>
+~~~
+
+~~~http
+HTTP/1.1 200 OK
+Content-Type: application/json
+ETag: "service-status-r108"
+
+{
+  "serviceId": "orders-api",
+  "environment": "production",
+  "owner": {
+    "teamId": "team-payments",
+    "source": "service-catalog",
+    "catalogRevision": "cat-r82"
+  },
+  "deployment": {
+    "desired": {
+      "releaseId": "release-143",
+      "imageDigest": "sha256:<digest-B>",
+      "source": "gitops",
+      "commit": "git-commit-B"
+    },
+    "observed": {
+      "imageDigest": "sha256:<digest-B>",
+      "generation": 23,
+      "observedGeneration": 23,
+      "readyReplicas": 3,
+      "desiredReplicas": 3,
+      "source": "kubernetes",
+      "observedAt": "2026-12-01T09:12:30Z"
+    },
+    "verification": {
+      "result": "MATCHED_READY",
+      "verifiedAt": "2026-12-01T09:12:31Z"
+    }
+  },
+  "dataFreshness": "CURRENT_AS_OF_LAST_OBSERVATION"
+}
+~~~
+
+Đây là contract minh họa, không phải chuẩn công khai. Không nhất thiết tiết lộ mọi revision/provider ID trên UI. Nhưng API/portal nên cung cấp đủ:
+
+- **Source** của dữ liệu quan trọng.
+- **Version/revision** tương ứng.
+- **Observed/verified time**.
+- **Trạng thái khi không đủ bằng chứng**: `UNKNOWN`, `STALE` hoặc `VERIFYING`.
+- **Hành động người dùng**: đợi, sửa input, xin quyền hay liên hệ platform.
+
+ETag của **projection status** không tự biến projection thành authority. Nếu client dùng `If-Match` để sửa desired state, precondition phải được kiểm tại **desired-state authority**, không chỉ ở bản cache UI.
+
+### Authorization của read API
+
+Người dùng biết `serviceId` không nhất thiết có quyền xem secret refs, resource IDs hoặc thông tin production của tenant khác. API status phải kiểm quyền theo tenant/team/environment; **không sử dụng ID khó đoán như một biện pháp bảo mật duy nhất**.
+
+## 21. Webhook và sự kiện: xác thực nguồn trước khi chuyển authority
+
+Một webhook có thể báo `OwnerChanged`, `BuildSucceeded` hoặc `DeploymentReady`. Nếu consumer tin payload chỉ vì nó chứa service ID chính xác, attacker hoặc hệ thống cấu hình nhầm có thể ghi đè projection và kích hoạt workflow trái quyền.
+
+Các kiểm soát:
+
+1. Xác minh chữ ký HMAC/mTLS/token theo hợp đồng provider.
+2. Kiểm timestamp/nonce hoặc cơ chế replay protection được provider hỗ trợ.
+3. Tra `providerRequestId` và mapping đã đăng ký; không tin `operationId` do body tùy ý khai.
+4. Ánh xạ event source sang đúng **authority contract**.
+5. Kiểm tenant, account, resource UID và service mapping bằng dữ liệu tin cậy.
+6. Validate schema/event version; unknown enum không tự chuyển thành `SUCCEEDED`.
+7. Dùng inbox `source + eventId` chống duplicate; vẫn cần semantic dedup/versions.
+8. Không cho callback cũ ghi lùi desired/observed generation.
+9. Commit event ingestion và quyết định state transition trong giao dịch phù hợp; ACK sau durable commit.
+10. Quarantine/safe audit khi có mâu thuẫn hoặc giả mạo; không đưa raw secret vào log.
+
+### Event đúng nguồn vẫn có thể lỗi thời
+
+Một callback có chữ ký hợp lệ của Git provider về repository là bằng chứng nguồn gửi đáng tin, nhưng không có thẩm quyền đổi owner service nếu catalog governance là nguồn chính. **Authenticity khác authority.** Đó là ranh giới then chốt trong tích hợp hệ thống.
+
+## 22. Xây một policy decision an toàn từ nhiều nguồn
+
+Một authorization decision cần tổng hợp identity, ownership, environment và release context. Quy tắc thực hiện có thể mô tả:
+
+~~~python
+async def authorize_deploy(actor, service_id, environment, release_id):
+    principal = await identity.resolve_verified_principal(actor)
+
+    # Đọc authoritative hoặc projection có freshness được policy chấp nhận.
+    memberships = await identity.get_current_entitlements(principal)
+    service = await catalog.get_authoritative_service(service_id)
+    release = await releases.get_approved_release(release_id)
+    desired = await deployment_desired.get_current(service_id, environment)
+
+    context = {
+        "principalId": principal.id,
+        "teamMemberships": memberships.team_ids,
+        "serviceOwnerTeam": service.owner_team_id,
+        "environment": environment,
+        "releaseApproval": release.approval,
+        "desiredRevision": desired.revision,
+    }
+    decision = await policy.evaluate("DEPLOY", context)
+
+    if not decision.allowed:
+        raise PermissionDenied(decision.safe_reason)
+
+    return {
+        "decisionRef": decision.id,
+        "policyVersion": decision.version,
+        "identityRevision": memberships.revision,
+        "catalogRevision": service.revision,
+        "desiredRevision": desired.revision,
+    }
+~~~
+
+Đây là **mã giả**. Implementation thật cần timeout, caching policy, bảo mật dữ liệu và tránh TOCTOU. Khi một workflow bắt đầu thực thi sau thời gian chờ hoặc trước side effect đặc quyền, phải **đánh giá lại** những điều kiện còn hiệu lực. Một policy decision không có hiệu lực vĩnh viễn chỉ vì request ban đầu được chấp nhận.
+
+### Phân biệt read access và write authority
+
+Một engineer có thể có quyền **xem** catalog entity nhưng không có quyền **đổi owner**. Một worker có thể đọc trạng thái Deployments toàn cluster để hiển thị dashboard, nhưng chỉ được patch đúng namespace/service được duyệt. Một verifier có thể dùng read-only role; mutating reconciler dùng role khác cùng preconditions và audit.
+
+## 23. Reconciliation khi nguồn không đồng bộ hoặc mất sự kiện
+
+Không thể giả định webhook, SCIM delta, Git change event và Kubernetes watch luôn đến đúng một lần, đúng thứ tự. Cần cơ chế **đọc lại nguồn có thẩm quyền** và sửa projection.
+
+~~~mermaid
+sequenceDiagram
+    participant SRC as Authority
+    participant EVT as Event/notification
+    participant ING as IDP ingestion
+    participant PROJ as Projection store
+    participant REC as Reconciler
+
+    SRC->>EVT: Record changed at source revision r12
+    EVT->>ING: Event r12
+    ING->>PROJ: Apply if authoritative + valid revision
+    Note over ING: Event r11 đến muộn
+    EVT->>ING: Event r11
+    ING->>PROJ: Ignore stale r11 + audit
+    REC->>SRC: Periodic authoritative read
+    SRC-->>REC: Current revision r12
+    REC->>PROJ: Compare and repair if needed
+~~~
+
+### Ba kiểu reconciliation
+
+| Kiểu | Mục tiêu | Ví dụ |
+| --- | --- | --- |
+| **Projection repair** | Đưa cache/search/catalog read model về authoritative value | Owner team trong portal cache khác catalog |
+| **Desired vs observed convergence** | Đưa hạ tầng về trạng thái mong muốn đã phê duyệt | Kubernetes runtime dùng image khác Git desired |
+| **Resource inventory reconciliation** | Phát hiện thiếu/thừa/mồ côi và liên kết nhầm | Provider có DB không có operation/resource mapping |
+
+**Không dùng cùng một quyền cho cả ba**. Projection repair có thể chỉ sửa cache; deployment reconciliation có quyền thay workload; inventory cleanup có thể xóa dữ liệu. Mỗi loại phải có policy, phạm vi và approval phù hợp.
+
+### Mã giả cho reconcile projection
+
+~~~python
+async def reconcile_catalog_owner(service_id):
+    authoritative = await catalog_authority.get_service(service_id)
+    local = await projection_store.get(service_id, "ownerTeamId")
+
+    if local is None or local.source_revision != authoritative.revision:
+        await projection_store.upsert_if_current(
+            entity_id=service_id,
+            attribute="ownerTeamId",
+            authority_source="catalog-governance",
+            source_revision=authoritative.revision,
+            value=authoritative.owner_team_id,
+        )
+        await audit.record_projection_reconciliation(
+            service_id, authoritative.revision
+        )
+~~~
+
+Mã giả; `upsert_if_current` phải kiểm concurrency/version, tenant scope và authority tại transaction. Việc `local.source_revision != authoritative.revision` không mặc định một revision có thứ tự; phương pháp ở đây **đọc chính nguồn có thẩm quyền**, không tự so hơn-kém giữa các hệ thống khác nhau.
+
+## 24. Những trạng thái lỗi cần phân biệt trong tích hợp
+
+| Tình huống | Phân loại nên có | Không nên làm |
+| --- | --- | --- |
+| Identity provider không truy cập được | `IDENTITY_SOURCE_UNAVAILABLE` | Tự cấp quyền từ email hoặc cache hết hạn |
+| Catalog owner thiếu | `CATALOG_OWNER_UNKNOWN` | Gán owner đầu tiên tìm thấy |
+| Catalog projection trễ | `CATALOG_PROJECTION_STALE` | Coi stale cache là dữ liệu quyền hiện hành |
+| Owner trong Git khác catalog authority | `OWNERSHIP_PROPOSAL_CONFLICT` | Last write wins |
+| Build artifact đã có nhưng chưa approved | `RELEASE_NOT_APPROVED` | Đánh dấu production deploy hợp lệ |
+| Desired commit đã merge nhưng controller chưa sync | `DEPLOYMENT_PENDING_SYNC` | Báo Ready chỉ vì CI green |
+| Deployment đã sync spec nhưng Pod chưa Ready | `DEPLOYMENT_NOT_READY` | Coi patch 2xx là hoàn tất |
+| Runtime đang chạy digest khác desired | `DEPLOYMENT_DRIFT` | Patch theo bản job cũ không kiểm version |
+| Provider read trả `404` sau create | `RESOURCE_NOT_FOUND_PENDING` nếu eventual consistency | Retry Create mù |
+| Resource cùng tên nhưng UID/owner khác | `RESOURCE_IDENTITY_CONFLICT` | Adopt hoặc delete không kiểm tra |
+| Callback hợp lệ nhưng thuộc generation cũ | `STALE_RESULT` | Ghi đè current status |
+| Policy/approval hết hạn | `AUTHORIZATION_RECHECK_REQUIRED` | Dùng cached ALLOW vô hạn |
+| Nguồn identity/catalog mâu thuẫn không thể giải | `NEEDS_GOVERNANCE_ACTION` | Tự chọn ngẫu nhiên một nguồn |
+
+Một lỗi trạng thái đọc không nhất thiết là lỗi một job đã hoàn thành trước đây. API nên tách **job outcome lịch sử**, **desired state** và **current resource health** để không làm lịch sử mất ý nghĩa.
+
+## 25. Lifecycle: onboarding, transfer, offboarding và xóa tài nguyên
+
+Authority contract cần bao quát **cả vòng đời** chứ không chỉ Create:
+
+### Onboarding
+
+1. Identity/team có nguồn chính và canonical ID hợp lệ.
+2. Catalog service ID được cấp theo governance.
+3. Template và repository liên kết bằng resource/provider IDs ổn định.
+4. Lộ trình cấp tài nguyên ghi inventory và owner.
+5. Desired release revision được commit qua write authority.
+6. Runtime được xác minh rồi mới công bố dịch vụ Ready.
+
+### Transfer ownership
+
+1. Đề xuất/chấp thuận thay owner qua catalog authority.
+2. Kiểm team mới còn tồn tại/đủ điều kiện trong directory.
+3. Rebind permissions Git/CI/cloud/Kubernetes và on-call.
+4. Chặn pending jobs với owner revision cũ khi chúng chuẩn bị side effect.
+5. Đối soát, công bố trạng thái transfer hoàn tất hoặc một phần.
+
+### Offboarding/archive
+
+1. Đánh dấu service lifecycle `DECOMMISSIONING` tại nguồn governance.
+2. Xác định resource inventory, active consumers, retention và dữ liệu.
+3. Chặn deploy mới theo policy.
+4. Thực hiện từng thao tác archive/revoke/deprovision có approval, UID/version và audit.
+5. Quan sát provider deletion/retention trước khi ghi `REMOVED`.
+6. Giữ tombstone và lịch sử liên kết nếu callback cũ hoặc incident cần tra cứu.
+
+**Không dùng thao tác xóa catalog entry như chứng cứ mọi tài nguyên cloud đã được xóa.** Ngược lại, xóa resource ở provider không có nghĩa catalog lifecycle đã tự động đóng; cần sự kiện và đối soát qua ranh giới được chỉ định.
+
+## 26. Bảo mật và mô hình tin cậy xuyên hệ thống
+
+Vì IDP có thể giữ credentials tạo/xóa tài nguyên, một sai lầm về nguồn thẩm quyền có thể trở thành **privilege escalation**. Các biện pháp:
+
+- **Authentication:** chỉ chấp nhận token từ issuer được tin cậy; validate signature, audience, expiry, issuer, nonce/PKCE khi áp dụng.
+- **Authorization:** policy dựa trên verified subject, catalog owner, resource scope và approval hiện hành; không dựa trên display name.
+- **Least privilege:** worker/adapters dùng workload identity theo provider/account/namespace và action class.
+- **No client-supplied authority:** tenant ID, cloud account, cluster và group không được tin vì có trong request body.
+- **Secret boundaries:** secret manager có thẩm quyền lưu secret; job store giữ reference, không log raw credential.
+- **Webhook trust:** verify source, replay, correlation và authorization, không cho event tự nhận là authority.
+- **Audit:** lưu policy decision reference, source revision, action/result, actor, operation ID; kiểm retention và quyền xem.
+- **Cross-tenant isolation:** API read/write, inventory, projection và search đều phải kiểm tenant; ID khó đoán không phải biện pháp kiểm quyền.
+- **Reconciliation safety:** verifier read-only khi có thể; mutation dùng expected version, owner check và policy riêng.
+- **Fail closed theo rủi ro:** không tự dùng cache stale để xóa DB hoặc deploy production khi nguồn quyền không rõ.
+
+**Authenticity (đúng người/đúng hệ thống gửi)**, **authorization (được phép hành động)** và **authority (có quyền quyết định thuộc tính này)** là ba câu hỏi khác nhau. Một webhook có chữ ký hợp lệ vẫn không có quyền sửa service owner nếu catalog governance là nguồn chính.
+
+## 27. Contract tests và fault injection để kiểm ranh giới authority
+
+Một bộ test tích hợp cần xác nhận cả **schema** và **ngữ nghĩa nguồn có thẩm quyền**:
+
+| Kịch bản | Kết quả phải đạt |
+| --- | --- |
+| IdP token chứa group cũ nhưng directory quyền đã thu hồi | Không cho production deploy trái policy hiện hành |
+| User đổi email nhưng subject/canonical ID không đổi | Audit và ownership không bị tách thành người mới |
+| Hai IdP phát cùng `sub` nhưng khác `iss` | Không ghép nhầm principal |
+| SCIM event deprovision đến muộn | Quy trình reconciliation/phân quyền vẫn thu hồi theo policy |
+| Git metadata và catalog owner khác nhau | Chỉ authority được chọn ghi field; conflict có audit |
+| Hai proposal chuyển owner cùng lúc | CAS/revision ngăn lost update |
+| Team owner bị xóa/disable | Catalog báo owner-invalid/orphan, không tự chọn owner khác |
+| Git desired revision 20, cluster observed revision 19 | Portal báo chưa hội tụ, không Ready |
+| CI job thành công nhưng image chưa approved | Release không được promote production |
+| Tag image bị trỏ lại digest khác | Verification dùng digest/provenance bất biến |
+| Callback `Ready` của revision cũ đến sau revision mới | Không đánh dấu revision mới thành công |
+| Kubernetes Pod Ready nhưng Ingress 502 | Không báo URL usable khi contract yêu cầu endpoint health |
+| Cloud DB cùng tên nhưng account/UID khác | Không nhận nhầm hoặc xóa resource ngoài scope |
+| Catalog cache cũ nhưng authority API lỗi | UI ghi stale; thao tác đặc quyền không dựa cache cũ |
+| Event có chữ ký đúng nhưng source không có authority cho field | Không overwrite projection |
+| Webhook giả mạo hoặc replay | Reject/quarantine, không kích hoạt job trái quyền |
+| Ingestion crash sau commit trước ACK | Dedup/replay phục hồi không nhân side effect |
+| Event revision cũ đến sau revision mới | Bỏ qua stale, giữ audit |
+| Watch bị ngắt/mất event | Periodic authoritative resync sửa projection |
+| Scheduler restart giữa approval và deploy | Dùng durable workflow, recheck policy |
+| Owner transfer đang một phần | Portal thể hiện trạng thái; worker không dùng owner revision cũ tùy ý |
+| Offboarding chỉ xóa catalog entry | Inventory vẫn phát hiện resource còn tồn tại |
+| Resource bị xóa/tạo lại cùng tên | UID/tombstone ngăn callback cũ áp vào resource mới |
+| Adapter mới đổi semantics trạng thái Ready | Contract version/tests phát hiện false success |
+| Cross-tenant API query | Không lộ dữ liệu/secret reference/resource ID của tenant khác |
+
+**Tiêu chí PASS** phải đánh giá cả quan sát thực của provider, quyết định quyền và trạng thái projection, không chỉ kiểm một HTTP 200 từ adapter. Fault injection nên bao gồm outage identity/catalog, event đến sai thứ tự, network partition và rolling upgrade.
+
+## 28. Metrics và SLO cho chất lượng dữ liệu tích hợp
+
+Một catalog “có dữ liệu” nhưng owner sai hoặc stale có thể gây tác động nghiêm trọng hơn catalog tạm không mở được. Nên theo dõi cả **độ đúng, độ mới và khả năng hội tụ**:
+
+| Metric | Ý nghĩa |
+| --- | --- |
+| `identity_entitlement_lookup_errors_total` | Quyền bị không thể xác minh bao nhiêu lần |
+| `identity_projection_lag_seconds` | Độ trễ đồng bộ membership/profile |
+| `catalog_owner_conflicts_total` | Số lần owner giữa authority và projection mâu thuẫn |
+| `catalog_projection_age_seconds` | Độ cũ của bản sao catalog |
+| `catalog_orphan_services_total` | Service thiếu owner/không ánh xạ team hợp lệ |
+| `deployment_desired_observed_drift_total` | Bao nhiêu resource lệch desired |
+| `deployment_convergence_seconds` | Từ commit desired revision đến verified Ready |
+| `deployment_stale_callback_ignored_total` | Số kết quả cũ bị chặn đúng |
+| `resource_inventory_orphans_total` | Provider resources chưa ánh xạ inventory |
+| `authority_reconciliation_total{result}` | Tỷ lệ reconcile match/repair/conflict |
+| `policy_decision_deferred_total{reason}` | Quyết định phải trì hoãn vì thiếu dữ liệu tin cậy |
+| `source_read_failures_total{source}` | Độ sẵn sàng của từng authority |
+| `self_service_time_to_ready_seconds{template}` | Developer nhận resource dùng được khi nào |
+
+Metric labels phải có cardinality thấp; không đưa email, `principalId`, `serviceId` hay `resourceUid` vào labels nếu có nhiều giá trị. Log/trace có quyền đọc phù hợp mới chứa correlation IDs, source revisions và resource references.
+
+Một SLO minh họa có thể là: “95% thay đổi service owner được đồng bộ tới policy projection trong 2 phút” hoặc “95% release dev hợp lệ đạt Ready đúng revision trong 5 phút”. Đây **chỉ là ví dụ**; cần xác định thời điểm bắt đầu, ngoại lệ outage/approval và khả năng đo thực tế trước khi cam kết.
+
+Đừng tối ưu tốc độ propagation bằng cách bỏ kiểm authority. Một projection nhanh nhưng cấp quyền sai không phải thành công sản phẩm.
+
+## 29. Runbook khi các nguồn đưa ra thông tin trái ngược
+
+Ví dụ portal hiển thị owner team A; directory/team registry có team B; GitOps báo desired release 143; Kubernetes runtime vẫn dùng release 142. Không nên “đồng bộ mọi thứ về bản mới nhất” một cách mù quáng.
+
+### Bước 1 — Xác định câu hỏi đang tranh chấp
+
+Có phải lỗi **ownership**, **entitlement**, **desired revision**, **observed deployment** hay **cache display**? Một incident có thể có nhiều vấn đề độc lập.
+
+### Bước 2 — Đọc authority matrix và contract version
+
+Đừng suy đoán. Tra nơi có quyền quyết định field, write path, conflict rule, revision/sequence và policy risk tier.
+
+### Bước 3 — Thu thập evidence theo từng nguồn
+
+Ghi source, provider/resource ID, tenant, owner, source revision, observedAt, verification time và operation/correlation ID. Tránh dùng thông tin PII/secret không cần thiết trong ticket.
+
+### Bước 4 — Không biến thông tin không rõ thành quyền
+
+Nếu identity/owner/approval không xác minh được, trì hoãn thao tác đặc quyền. Nếu chỉ portal display cache stale, vẫn có thể hiển thị bản gần nhất kèm nhãn độ cũ và hướng xem nguồn.
+
+### Bước 5 — So sánh desired và observed bằng đúng revision
+
+Nếu Git desired 143, Kubernetes observed 142, cần kiểm controller sync/rollout; không sửa Git theo observed 142 chỉ vì cluster hiện đang chạy 142. Nếu cluster có một desired revision mới hơn hợp lệ từ nguồn khác, phải giải quyết authority conflict trước khi ghi.
+
+### Bước 6 — Sửa tại nơi có thẩm quyền
+
+Đổi owner qua catalog governance; đổi membership qua identity governance; đổi release qua desired-state write path. Sửa projection qua resync/replay, không dựng một writer mới để ghi đè thẩm quyền.
+
+### Bước 7 — Đối soát hệ thống phụ thuộc
+
+Sau owner transfer, xem Git/CI/cloud/Kubernetes permissions; sau release change, xem runtime readiness; sau resource deletion, xem inventory và retention.
+
+### Bước 8 — Đóng incident bằng trạng thái đã xác minh
+
+Ghi source revisions cuối, verifiedAt, quyết định policy và những trường còn stale/partial. Portal và audit phải phân biệt “đã sửa cache” với “quyền/resource thật đã thay đổi”.
+
+## 30. Bài tập thực hành
+
+### Bài tập 1 — Email thay đổi
+
+Một developer đổi email do thay domain công ty; catalog đang dùng email làm owner key. Hệ quả có thể xảy ra và cần sửa thế nào?
+
+**Gợi ý:** tạo user/owner giả mới, mất lịch sử và quyền sai. Chuyển sang canonical subject/team ID được identity governance cấp, giữ email là thuộc tính hiển thị và migration alias có audit.
+
+### Bài tập 2 — Hai nguồn cùng tự nhận owner authority
+
+File Git ghi owner team A, portal catalog cho đổi thành team B, importer Git chạy lại và đổi về A. Chọn cách thiết kế.
+
+**Gợi ý:** xác định duy nhất authoritative write path cho `ownerTeamId`. Nếu Git là nguồn chính, portal mở PR; nếu catalog API là nguồn chính, Git metadata là projection/đề xuất. Có revision và audit, không last-write-wins.
+
+### Bài tập 3 — Pipeline xanh, deployment đỏ
+
+CI build thành công image digest D. Git desired state đã merge digest D, nhưng Kubernetes Deployment vẫn chạy digest C và Pod chưa Ready. Portal có được hiển thị “Deploy thành công” không?
+
+**Gợi ý:** chưa đạt completion contract. CI chỉ xác minh artifact; Git xác minh desired; Kubernetes/runtime xác minh applied/observed/Ready đúng revision. UI thể hiện `WAITING_CONVERGENCE` và evidence.
+
+### Bài tập 4 — Người dùng bị thu hồi quyền
+
+User bị xóa khỏi group production, nhưng token đã phát trước đó còn hiệu lực và policy cache chưa nhận SCIM event. Worker đang chuẩn bị deploy sau 30 phút chờ approval. Hành động an toàn?
+
+**Gợi ý:** recheck entitlement/owner/approval hiện hành trước side effect; nếu không xác minh được, defer/fail closed theo risk policy. Không dùng `ALLOW` cũ mãi mãi.
+
+### Bài tập 5 — Resource mồ côi
+
+Cloud inventory thấy DB có tên `orders-api-prod` nhưng không có mapping trong catalog. Có được gán nó cho owner team hiện tại rồi xóa vì không có desired state?
+
+**Gợi ý:** không. Kiểm account/resource UID, creator/operation key, dữ liệu/backup và retention. Quarantine/triage, adoption hoặc cleanup qua governance riêng; tên không đủ làm bằng chứng.
+
+### Bài tập 6 — Event hợp lệ nhưng không có thẩm quyền
+
+Một CI webhook có chữ ký đúng gửi `serviceOwner=team-x` trong metadata build. Catalog authority đang ghi owner team-y. Có nên cập nhật owner không?
+
+**Gợi ý:** không. Chữ ký chứng minh nguồn event, không trao quyền sửa catalog. Ghi metadata riêng hoặc conflict proposal; chỉ catalog governance quyết định owner.
+
+### Bài tập 7 — Revision không so sánh bằng số
+
+Một catalog importer nhận hai Git commit SHA khác nhau. Handler chọn SHA “lớn hơn” theo thứ tự chuỗi làm bản mới. Điều này có đúng?
+
+**Gợi ý:** không. Git SHA không có thứ tự thời gian/tuyến tính theo giá trị chuỗi. Cần branch history, approved ref và nguồn có thẩm quyền; hoặc đọc trạng thái hiện tại từ Git.
+
+### Bài tập 8 — Đổi owner trong lúc job chạy
+
+`op-A` đã được team A phê duyệt, đang chờ quota. Catalog transfer service sang team B. Khi quota có lại, có cho `op-A` thực thi theo phê duyệt cũ không?
+
+**Gợi ý:** phải đánh giá lại quyền/owner revision hiện hành và policy. Có thể yêu cầu reapproval, cancel hoặc transition khác; không coi authorization từ thời điểm tiếp nhận là bất biến vô hạn.
+
+## 31. Checklist thiết kế nguồn có thẩm quyền cho IDP
+
+1. **Lập authority matrix theo từng trường:** identity, group, service ID, owner, template, release, desired, observed, inventory và policy.
+2. **Phân biệt authority với cache/index/event producer:** bản sao thuận tiện không được trở thành nơi ghi chính ngoài quy trình.
+3. **Dùng canonical IDs:** `issuer+subject` cho principal, canonical team/service IDs và provider resource UID.
+4. **Bảo vệ quyền dựa trên dữ kiện hiện hành:** danh tính, entitlement, catalog ownership, approval và environment.
+5. **Không dùng token claim cũ làm nguồn quyền duy nhất** cho thao tác đặc quyền; có freshness/revocation strategy.
+6. **Chọn một đường ghi chính cho owner:** Git reviewed metadata hoặc catalog governance API; không để hai writer giằng co.
+7. **Bảo vệ desired state bằng revision/CAS:** Git commit/CRD generation/release store có owner rõ.
+8. **Tách CI result khỏi deploy status:** digest/provenance khác desired release và khác runtime Ready.
+9. **Đọc observed state từ hệ thống thật:** Kubernetes/cloud API/health checks theo completion contract.
+10. **Liên kết resource registry:** tenant/service/environment ↔ account/cluster ↔ resource UID ↔ operation.
+11. **Lưu provenance và freshness:** source revision, observedAt, ingestedAt, verifiedAt, decision code.
+12. **Không dùng last-write-wins mặc định:** source authority và version semantics quyết định conflict.
+13. **Xác thực webhook:** authenticity, correlation, replay, tenant và source authority.
+14. **Có reconciliation và periodic resync:** chịu được event mất, trùng, sai thứ tự và cache stale.
+15. **Policy cho nguồn không sẵn sàng:** phân biệt read-only display với delete/production mutation.
+16. **Bảo vệ ownership lifecycle:** onboarding, transfer, offboarding có audit và kiểm resource còn tồn tại.
+17. **Phân tách quyền worker:** workload identity tối thiểu; không tin client-supplied account/namespace.
+18. **Giữ job history khác current health:** không viết lại thành công lịch sử vì runtime suy giảm về sau.
+19. **Thiết kế API minh bạch:** desired/observed/status source, last verified và hành động hợp lệ.
+20. **Contract tests và fault injection:** token cũ, Git/catalog conflict, stale callback, outage và resource UID mismatch.
+21. **Đo chất lượng dữ liệu:** projection lag, owner conflicts, drift, reconciliation, authorization deferrals và time-to-ready.
+22. **Có runbook giải quyết mâu thuẫn:** sửa ở authority, sau đó reconcile projection/dependencies.
+
+## Ghi nhớ
+
+**Không có một “source of truth” duy nhất cho toàn Internal Developer Platform.** Nguồn danh tính có thẩm quyền xác thực principal và quản trị membership theo thiết kế tổ chức; catalog có quyền xác định service identity và ownership theo governance; Git/CRD/release store xác định **deployment mong muốn**; CI và registry chứng minh artifact; Kubernetes/cloud API mô tả **tài nguyên thực**; policy engine quyết định quyền theo ngữ cảnh hiện hành; job store lưu tiến trình và kết quả lịch sử.
+
+IDP đáng tin phải **gán quyền quyết định theo thuộc tính**, giữ canonical IDs, provenance, revision và freshness, ngăn bản sao ghi đè nguồn chính, đối soát sai lệch và không thực hiện hành động đặc quyền dựa trên dữ liệu lỗi thời. Nhờ đó portal hiển thị đúng điều developer cần biết — **ai sở hữu dịch vụ, ai được phép thay đổi, bản nào được yêu cầu deploy và thực tế đang vận hành ra sao** — mà vẫn giữ khả năng tự phục vụ, kiểm toán và vận hành an toàn qua nhiều hệ thống.

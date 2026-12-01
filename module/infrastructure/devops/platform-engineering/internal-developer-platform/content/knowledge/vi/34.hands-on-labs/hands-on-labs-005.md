@@ -1,467 +1,1393 @@
-# Thực hành: Cấp môi trường và tài nguyên phụ trợ bằng công việc có trạng thái bền vững
+# Cấp môi trường và tài nguyên phụ trợ bằng công việc có trạng thái bền vững
 
-## Bối cảnh
+## 1. Mục tiêu của lab
 
-Một nhóm phát triển vừa tạo dịch vụ `catalog-api` từ service catalog. Để bắt đầu làm việc, nhóm cần một môi trường dùng chung gồm namespace chạy ứng dụng, cơ sở dữ liệu, bucket lưu tệp, thông tin kết nối được quản lý an toàn, bản ghi DNS và cấu hình quan sát. Việc tạo các thành phần này có thể mất vài phút; một số bước phụ thuộc vào bước trước, có thể bị giới hạn tốc độ hoặc tạm thời thất bại.
+Trong lab này, bạn sẽ thiết kế và triển khai một workflow cấp môi trường staging cho một service. Request được tiếp nhận qua self-service API, lưu trạng thái bền vững, đưa vào hàng đợi, thực thi qua worker và provider adapters, rồi trả kết quả có thể tra cứu cho developer.
 
-Nếu API tạo môi trường giữ kết nối HTTP mở cho đến khi mọi tài nguyên sẵn sàng, người dùng có thể gặp timeout dù hệ thống vẫn đang làm việc. Nếu API chỉ gửi một thông điệp vào hàng đợi rồi trả thành công, thông điệp có thể bị mất hoặc xử lý lặp mà trạng thái yêu cầu không phản ánh được kết quả thực tế. Người dùng cũng không biết yêu cầu đang chờ, đang chạy, thất bại hay đã hoàn tất.
+Một environment có thể gồm namespace, quota, network policy, workload identity, database/schema, queue/topic, secret references, DNS và cấu hình observability. Việc tạo các tài nguyên này có thể mất vài giây đến vài phút, phụ thuộc nhiều provider và có thể thất bại một phần. Vì vậy, API không nên giữ kết nối HTTP mở cho tới khi mọi bước hoàn tất. API nhận yêu cầu, tạo operation record bền vững và trả operation ID; worker thực thi độc lập và cập nhật tiến độ.
 
-Trong bài thực hành này, bạn xây dựng luồng cấp phát bất đồng bộ dựa trên một bản ghi công việc được lưu bền vững. API tiếp nhận yêu cầu và trả về mã theo dõi; worker thực hiện từng bước; người dùng truy vấn trạng thái; hệ thống có thể tiếp tục sau khi worker khởi động lại. Hàng đợi chỉ giúp đánh thức worker. Cơ sở dữ liệu lưu trạng thái và là nơi hệ thống dựa vào để khôi phục tiến trình.
+Lab sử dụng một kiến trúc minh họa với PostgreSQL làm durable operation store, một message broker hoặc queue, workflow workers và provider adapters. Bạn có thể thay broker bằng dịch vụ queue hiện có của tổ chức. Để thử nghiệm an toàn, bắt đầu bằng mock provider hoặc tài khoản sandbox có quota và quyền giới hạn.
 
-Kết quả mong đợi là một luồng có thể quan sát và kiểm tra được: một yêu cầu cấp môi trường có mã định danh, trạng thái rõ ràng, danh sách bước cấp phát, lịch sử thử lại, thông tin tài nguyên đã tạo và cách xử lý khi hủy hoặc dọn dẹp.
+Sau lab, bạn có thể:
 
-## Mục tiêu
+1. Thiết kế API bất đồng bộ trả về operation ID.
+2. Xây state machine có trạng thái, transition và audit rõ.
+3. Bảo đảm idempotency khi client gửi lại request.
+4. Dùng transactional outbox để không mất job giữa database và queue.
+5. Xây worker có lease, heartbeat và recovery sau restart.
+6. Tạo tài nguyên qua provider adapters với least privilege.
+7. Xử lý retry, timeout, partial failure và compensation.
+8. Áp policy, quota, approval và ownership trước side effects.
+9. Theo dõi operation bằng correlation ID, logs, metrics và events.
+10. Kiểm thử failure scenarios và chứng minh workflow có thể phục hồi.
 
-Sau khi hoàn thành, bạn có thể:
+**Kết quả cuối lab:** một developer có thể request môi trường staging, nhận operation ID ngay, theo dõi từng bước cấp tài nguyên, nhận thông tin endpoint/resource references khi hoàn tất và tra cứu được nguyên nhân cùng next action khi workflow thất bại.
 
-- Thiết kế API tiếp nhận yêu cầu cấp môi trường theo kiểu bất đồng bộ và trả về mã theo dõi ổn định.
-- Lưu yêu cầu, trạng thái tổng thể và trạng thái từng bước vào kho dữ liệu bền vững.
-- Tổ chức worker xử lý công việc có thể chạy lại an toàn sau lỗi hoặc khởi động lại.
-- Áp dụng tính lặp an toàn (idempotency), khóa/lease, retry có giới hạn và cơ chế đối soát tài nguyên.
-- Theo dõi tiến độ, lỗi, thời gian cấp phát và liên kết công việc với chủ sở hữu trong service catalog.
-- Hủy hoặc thu hồi môi trường theo thứ tự phụ thuộc, có kiểm soát và có thể kiểm toán.
+## 2. Bối cảnh và bài toán
 
-## Thời lượng và cách làm
+Một team muốn tạo môi trường staging cho service checkout-api. Quy trình thủ công hiện tại yêu cầu mở nhiều ticket:
 
-Thời lượng gợi ý: 100–140 phút. Làm cá nhân hoặc theo nhóm hai người. Một người phụ trách API và mô hình dữ liệu; người còn lại phụ trách worker, mô phỏng nhà cung cấp tài nguyên và kiểm thử lỗi. Đổi vai ở phần kiểm thử để cả hai cùng hiểu toàn bộ vòng đời.
+- Platform team tạo namespace.
+- Security/platform identity cấp workload identity.
+- Data platform tạo database/schema.
+- Messaging team tạo queue.
+- Network team áp network policy.
+- Developer tự cấu hình CI/CD và tìm endpoint.
+- Operator cập nhật trạng thái trong ticket.
 
-Các đoạn SQL, HTTP và giả mã trong bài là hợp đồng tham chiếu có thể triển khai bằng công nghệ của nhóm. Hãy thay tên endpoint, công cụ hàng đợi và API nhà cung cấp bằng thành phần trong sandbox của bạn. Nếu chưa có nền tảng IDP thật, dùng các adapter giả lập lưu tài nguyên vào một bảng hoặc tệp cục bộ; vẫn phải giữ nguyên các yêu cầu về trạng thái bền vững và xử lý lặp.
+Các bước phụ thuộc nhau. Database có thể được tạo trước namespace; identity provider có thể timeout; queue API có thể trả rate limit. Nếu người dùng gửi lại request vì không thấy phản hồi, hệ thống có thể tạo duplicate resource.
 
-## Điều kiện tiên quyết
+Mục tiêu là biến chuỗi công việc này thành một operation có trạng thái và ownership rõ ràng.
 
-- Đã hiểu service catalog, template tạo dịch vụ và quy trình self-service trong Internal Developer Platform.
-- Có thể đọc và gọi API HTTP, đọc JSON, và làm việc với một cơ sở dữ liệu quan hệ như PostgreSQL.
-- Có môi trường phát triển hoặc sandbox để chạy API, worker và cơ sở dữ liệu thử nghiệm.
-- Có quyền sử dụng các tài nguyên thử nghiệm hoặc adapter giả lập. Không dùng tài khoản cloud cá nhân có quyền quản trị rộng hay môi trường production.
-- Có thể xem log và cấu hình biến môi trường. Không đưa mật khẩu, token hoặc private key vào mã nguồn, log hay bằng chứng nộp bài.
+### 2.1. User story
 
-## Kiến trúc đích
+“Là developer thuộc team đã được cấp quyền, tôi muốn request một staging environment cho service của mình để nhận namespace, identity, database và queue theo profile được hỗ trợ mà không phải mở nhiều ticket riêng.”
 
-Luồng có năm thành phần:
+### 2.2. Definition of done
 
-1. **Portal hoặc service catalog** gửi yêu cầu tạo môi trường cùng định danh dịch vụ, chủ sở hữu, template và cấu hình mong muốn.
-2. **Provisioning API** xác thực người gọi, kiểm tra chính sách, ghi yêu cầu và các bước cần thực hiện vào cơ sở dữ liệu. API trả `202 Accepted` cùng `request_id`.
-3. **Outbox và hàng đợi** chuyển tín hiệu công việc đến worker. Bản ghi outbox được ghi cùng transaction với yêu cầu để tránh tình huống dữ liệu đã lưu nhưng thông điệp đánh thức worker bị mất.
-4. **Worker** nhận công việc, giành lease, thực hiện các bước cấp phát qua adapter, lưu kết quả từng bước và cập nhật trạng thái tổng thể.
-5. **Status API và giao diện portal** đọc trạng thái đã lưu, hiển thị tiến độ, lỗi có thể xử lý và liên kết đến tài nguyên.
+Operation chỉ được đánh dấu SUCCEEDED khi:
+- Service/team/owner đã được xác minh.
+- Policy và quota đã được kiểm tra.
+- Namespace và quota đã sẵn sàng.
+- Workload identity được cấp theo scope.
+- Database/schema và queue đã được provision.
+- Secret references được tạo hoặc liên kết.
+- Network policy và required labels đã áp dụng.
+- Catalog có resource references và owner.
+- Developer nhận endpoint/reference và hướng dẫn tiếp theo.
+- Audit, telemetry và cleanup metadata được lưu.
 
-```mermaid
-flowchart LR
-    U[Developer / Portal] --> API[Provisioning API]
-    API --> DB[(Durable job store)]
-    API --> OB[Transactional outbox]
-    OB --> Q[Queue]
-    Q --> W[Provisioning worker]
-    W --> DB
-    W --> A[Resource adapters]
-    A --> R[Namespace, database, bucket, DNS]
-    U --> S[Status API]
-    S --> DB
-    W --> M[Logs, metrics, events]
-```
+Nếu một capability chưa thuộc scope lab, ghi rõ limitation và không giả vờ rằng environment đã hoàn chỉnh.
 
-Hàng đợi có thể giao một thông điệp nhiều lần; worker có thể dừng ở bất kỳ thời điểm nào. Vì vậy, thông điệp chỉ mang `request_id` và gợi ý rằng có việc cần xử lý. Worker phải đọc trạng thái bền vững trước khi hành động. Một thông điệp trùng lặp không được tạo ra một môi trường thứ hai.
+### 2.3. Phạm vi không thuộc lab
 
-## Hoạt động 1 — Xác định yêu cầu và hợp đồng trạng thái
+Lab không triển khai production migration, không tạo quyền admin toàn cloud account, không lưu secret values trong operation record và không dùng resource production. Không cần xây portal đầy đủ; API và CLI/test client là đủ để chứng minh workflow.
 
-### 1.1. Chọn một yêu cầu mẫu
+## 3. Kiến trúc cần xây
 
-Sử dụng dịch vụ `catalog-api` trong không gian tên thử nghiệm. Yêu cầu mẫu có thể có dạng:
+Một request đi qua API, durable store, outbox, queue, worker và adapters. Operation state được lưu trong database; queue chỉ đánh thức worker. Nếu message bị mất hoặc trùng, outbox dispatcher và reconciler có thể khôi phục.
 
-```json
+~~~mermaid
+flowchart TD
+    Dev["Developer / CLI / Portal"] --> API["Self-service API"]
+    API --> Auth["Identity, authorization, policy"]
+    Auth --> DB["PostgreSQL: operations and outbox"]
+    DB --> Dispatcher["Outbox dispatcher"]
+    Dispatcher --> Queue["Durable queue"]
+    Queue --> Worker["Workflow worker"]
+    Worker --> Store["Operation state and event log"]
+    Worker --> NS["Namespace adapter"]
+    Worker --> Identity["Workload identity adapter"]
+    Worker --> Data["Database adapter"]
+    Worker --> MQ["Queue/topic adapter"]
+    Worker --> Secrets["Secret reference adapter"]
+    NS --> Providers["Cloud / Kubernetes / managed services"]
+    Identity --> Providers
+    Data --> Providers
+    MQ --> Providers
+    Secrets --> Providers
+    Store --> Status["Status API / event stream"]
+    Status --> Dev
+    Reconciler["Recovery and reconciliation loop"] --> Store
+    Reconciler --> Queue
+~~~
+
+### 3.1. Trách nhiệm từng thành phần
+
+| Thành phần | Trách nhiệm |
+| --- | --- |
+| Self-service API | AuthN/AuthZ, validate input, idempotency, tạo operation |
+| Policy evaluator | Kiểm tra eligibility, quota, region, profile và approvals |
+| Operation store | Lưu trạng thái, request snapshot, step results và audit |
+| Transactional outbox | Ghi message cùng transaction với operation |
+| Dispatcher | Publish outbox records sang queue |
+| Queue | Phân phối command; có thể deliver ít nhất một lần |
+| Workflow worker | Thực hiện state transitions và step orchestration |
+| Provider adapter | Gọi API provider với scope và contract chuẩn |
+| Status API | Trả state/timeline/next action |
+| Reconciler | Tìm operation kẹt, message thiếu và provider drift |
+
+### 3.2. Queue không phải source of truth
+
+Message có thể được redeliver, delayed hoặc xử lý sau restart. Database giữ trạng thái chuẩn. Message chỉ chứa operation ID, event/command ID và metadata tối thiểu để worker lấy operation hiện hành.
+
+### 3.3. Worker không phụ thuộc browser session
+
+Khi API trả 202 Accepted, client có thể đóng terminal hoặc browser. Workflow tiếp tục độc lập với session người dùng.
+
+## 4. Prerequisites và môi trường thử nghiệm
+
+Chuẩn bị một môi trường tách biệt có thể reset. Chọn implementation phù hợp với toolchain của tổ chức.
+
+### 4.1. Thành phần tối thiểu
+
+- PostgreSQL hoặc database hỗ trợ transaction và unique constraints.
+- Durable queue hoặc broker có acknowledgement.
+- Một API service.
+- Một worker process.
+- Mock provider hoặc sandbox provider APIs.
+- Identity test principal và team fixture.
+- Structured logging và metrics endpoint.
+- Test client để submit và poll operation.
+
+### 4.2. Provider lựa chọn
+
+Có thể dùng Kubernetes namespace trong cluster sandbox, cloud resource APIs trong sandbox account hoặc mock adapters. Không cần dùng nhiều cloud providers. Một adapter giả lập có thể inject delay, timeout, duplicate response và partial failure để kiểm tra workflow.
+
+### 4.3. Quyền truy cập
+
+Tạo test principal chỉ có quyền request một profile staging trong một tenant. Worker identity cần quyền tối thiểu trên sandbox namespace/project. Không dùng personal admin credentials hoặc chia sẻ token qua chat.
+
+### 4.4. Chuẩn bị fixtures
+
+Tạo:
+- Team: payments-dev.
+- Service: checkout-api.
+- Environment: staging.
+- Profile: standard-staging.
+- Quota: giới hạn namespace, CPU, memory và database size.
+- Resource TTL: ví dụ 72 giờ cho môi trường lab.
+- Approver: nếu profile yêu cầu approval.
+
+### 4.5. Ghi lại baseline
+
+Ghi latency request API, thời gian từng provider step, số retry, queue wait và số manual intervention. Bạn sẽ dùng các số liệu này khi kiểm thử failure scenarios.
+
+## 5. Thiết kế request contract
+
+API cần mô tả intent của developer, không cho client tự quyết định các quyền hoặc provider identifiers nhạy cảm.
+
+### 5.1. Request mẫu
+
+~~~http
+POST /v1/environments HTTP/1.1
+Authorization: Bearer <test-token>
+Idempotency-Key: payments-dev-checkout-staging-001
+Content-Type: application/json
+
 {
-  "service_id": "catalog-api",
-  "owner": "team-commerce",
-  "template": "standard-service-v2",
-  "environment": "development",
-  "region": "sandbox-region-1",
+  "serviceId": "payments/checkout-api",
+  "environment": "staging",
+  "profile": "standard-staging",
+  "region": "ap-southeast-1",
   "resources": {
-    "namespace": true,
-    "database": { "engine": "postgres", "size": "small" },
-    "object_storage": { "class": "standard", "quota_gib": 5 },
-    "dns": true,
-    "observability": true
+    "database": {
+      "class": "small"
+    },
+    "queue": {
+      "class": "standard"
+    }
   },
-  "ttl_hours": 72
+  "requestedTtlHours": 72
 }
-```
+~~~
 
-Đây là cấu hình mong muốn, không phải nơi lưu bí mật. Thông tin kết nối phải được tạo hoặc lấy từ secret manager; cơ sở dữ liệu công việc chỉ lưu tham chiếu đến secret, chẳng hạn `secret://sandbox/catalog-api/db-credentials`.
+Token chỉ là placeholder. Client không được tự gửi ownerTeamId, tenantId, privilegedRole hoặc cloud account credentials để backend tin cậy. Backend resolve những thông tin đó từ identity và registry.
 
-### 1.2. Thiết kế vòng đời
+### 5.2. Validation rules
 
-Dùng tập trạng thái tổng thể sau:
+- serviceId tồn tại và caller có quyền request.
+- Environment thuộc tập được hỗ trợ.
+- Profile được publish và chưa deprecated.
+- Region nằm trong allowlist.
+- Resource class được profile cho phép.
+- TTL nằm trong policy bounds.
+- Quota còn đủ hoặc có approval path.
+- Resource names được chuẩn hóa và không xung đột.
+- Input không chứa secret values.
 
-| Trạng thái | Ý nghĩa | Trạng thái tiếp theo hợp lệ |
-|---|---|---|
-| `QUEUED` | Đã lưu yêu cầu, đang chờ worker | `VALIDATING`, `CANCEL_REQUESTED`, `FAILED` |
-| `VALIDATING` | Đang kiểm tra quyền, quota và chính sách | `PROVISIONING`, `FAILED`, `CANCEL_REQUESTED` |
-| `PROVISIONING` | Đang tạo hoặc cấu hình tài nguyên | `READY`, `RETRY_WAIT`, `FAILED`, `CANCEL_REQUESTED` |
-| `RETRY_WAIT` | Có lỗi tạm thời; chờ thời điểm thử lại | `PROVISIONING`, `FAILED`, `CANCEL_REQUESTED` |
-| `READY` | Tất cả bước bắt buộc đã hoàn tất | `DELETING` |
-| `CANCEL_REQUESTED` | Đã nhận yêu cầu hủy; worker cần dừng an toàn và bù trừ | `CANCELLED`, `FAILED` |
-| `DELETING` | Đang thu hồi tài nguyên | `DELETED`, `DELETE_FAILED` |
-| `FAILED` / `DELETE_FAILED` | Công việc kết thúc với lỗi cần can thiệp | Chỉ tiếp tục qua thao tác retry/reconcile có kiểm soát |
-| `CANCELLED` / `DELETED` | Trạng thái kết thúc | Không tự chạy lại |
+### 5.3. Response 202 Accepted
 
-Không cho phép cập nhật trạng thái tùy ý. Mọi chuyển trạng thái cần kiểm tra trạng thái hiện tại và phiên bản bản ghi. Ví dụ, worker cũ không được ghi `READY` sau khi người dùng đã yêu cầu hủy.
-
-### 1.3. Chia yêu cầu thành các bước
-
-Tạo danh sách bước theo phụ thuộc. Một thứ tự tham khảo:
-
-| Thứ tự | Bước | Phụ thuộc | Bằng chứng đầu ra |
-|---:|---|---|---|
-| 1 | `validate_policy` | Không | Kết quả kiểm tra quyền, quota và template |
-| 2 | `create_namespace` | 1 | ID namespace và nhãn chủ sở hữu |
-| 3 | `create_database` | 2 | ID database và tham chiếu secret |
-| 4 | `create_bucket` | 1 | ID bucket và quota |
-| 5 | `configure_dns` | 2 | Tên DNS và bản ghi đã áp dụng |
-| 6 | `configure_observability` | 2 | ID dashboard hoặc cấu hình scrape |
-| 7 | `publish_ready` | 3, 4, 5, 6 | URL portal và thời điểm sẵn sàng |
-
-Nếu nhóm muốn chạy song song các bước không phụ thuộc, phải lưu rõ điều kiện hoàn tất và xử lý trường hợp một nhánh thành công trong khi nhánh khác thất bại.
-
-**Thực hiện:** Vẽ đồ thị phụ thuộc cho yêu cầu mẫu. Đánh dấu bước nào có thể chạy song song, bước nào tạo tài nguyên có tính phí, và bước nào cần bù trừ nếu quy trình thất bại. Ghi lại quyết định trong `provisioning-design.md` hoặc tài liệu tương đương.
-
-## Hoạt động 2 — Lưu công việc vào kho dữ liệu bền vững
-
-Tạo bảng yêu cầu và bảng bước. Điều chỉnh kiểu dữ liệu theo hệ quản trị của bạn; ví dụ sau dùng PostgreSQL:
-
-```sql
-CREATE TABLE environment_requests (
-    request_id        uuid PRIMARY KEY,
-    idempotency_key   text NOT NULL UNIQUE,
-    request_fingerprint text NOT NULL,
-    service_id        text NOT NULL,
-    owner             text NOT NULL,
-    requested_by      text NOT NULL,
-    spec              jsonb NOT NULL,
-    status            text NOT NULL,
-    status_reason     text,
-    version           bigint NOT NULL DEFAULT 1,
-    lease_owner       text,
-    lease_expires_at  timestamptz,
-    created_at        timestamptz NOT NULL DEFAULT now(),
-    updated_at        timestamptz NOT NULL DEFAULT now(),
-    expires_at        timestamptz,
-    completed_at      timestamptz
-);
-
-CREATE TABLE provisioning_steps (
-    step_id           uuid PRIMARY KEY,
-    request_id        uuid NOT NULL REFERENCES environment_requests(request_id),
-    step_name         text NOT NULL,
-    sequence_no       integer NOT NULL,
-    status            text NOT NULL,
-    attempt_count     integer NOT NULL DEFAULT 0,
-    next_attempt_at   timestamptz,
-    external_ref      text,
-    output_summary    jsonb,
-    error_code        text,
-    error_message     text,
-    started_at        timestamptz,
-    completed_at      timestamptz,
-    UNIQUE (request_id, step_name)
-);
-
-CREATE TABLE provisioning_outbox (
-    event_id          uuid PRIMARY KEY,
-    request_id        uuid NOT NULL REFERENCES environment_requests(request_id),
-    event_type        text NOT NULL,
-    created_at        timestamptz NOT NULL DEFAULT now(),
-    published_at      timestamptz
-);
-```
-
-Trong triển khai thật, bổ sung chỉ mục cho các truy vấn worker thường dùng, chẳng hạn công việc `QUEUED` hoặc `RETRY_WAIT` đến hạn. Giới hạn kích thước `spec` và `output_summary`; không lưu toàn bộ log hay dữ liệu bí mật vào hai trường JSON này.
-
-### 2.1. Tiếp nhận yêu cầu bằng transaction
-
-API nhận `Idempotency-Key` do portal tạo cho một thao tác gửi. Trong một transaction, API:
-
-1. Xác thực người gọi và quyền tạo môi trường cho `service_id`.
-2. Kiểm tra cấu hình theo schema, quota, template được phép và thời hạn TTL.
-3. Tạo `environment_requests` với `status = 'QUEUED'`.
-4. Tạo các hàng `provisioning_steps` ở trạng thái `PENDING`.
-5. Tạo sự kiện `REQUEST_CREATED` trong outbox.
-6. Commit rồi trả `202 Accepted`.
-
-Nếu cùng một `Idempotency-Key` được gửi lại, API tính fingerprint từ payload đã chuẩn hóa và so sánh với `request_fingerprint`. Nếu fingerprint trùng, API trả về `request_id` đã tồn tại và trạng thái hiện tại của yêu cầu đó. Nếu key cũ được dùng với payload khác, trả lỗi xung đột để người gọi không vô tình thay đổi yêu cầu đã ghi nhận.
-
-Ví dụ hợp đồng HTTP:
-
-```http
-POST /api/v1/environment-requests
-Idempotency-Key: 2c3d6a0e-8c12-4c45-a96f-0e0b3d0b8a11
-Content-Type: application/json
-Authorization: Bearer <sandbox-token>
-```
-
-```http
+~~~http
 HTTP/1.1 202 Accepted
-Location: /api/v1/environment-requests/8a60c4f7-...
+Location: /v1/operations/op-01JQ8M7V
 Content-Type: application/json
-```
 
-```json
 {
-  "request_id": "8a60c4f7-...",
+  "operationId": "op-01JQ8M7V",
   "status": "QUEUED",
-  "status_url": "/api/v1/environment-requests/8a60c4f7-..."
+  "serviceId": "payments/checkout-api",
+  "environment": "staging",
+  "statusUrl": "/v1/operations/op-01JQ8M7V",
+  "submittedAt": "2026-12-01T09:00:00Z"
 }
-```
+~~~
 
-**Thực hiện:** Viết handler tiếp nhận yêu cầu hoặc mô phỏng bằng transaction SQL. Gửi cùng một request hai lần với cùng key. Xác minh chỉ có một yêu cầu và một tập bước. Sau đó gửi cùng key với `ttl_hours` khác; xác minh API trả xung đột và không sửa yêu cầu ban đầu.
+202 có nghĩa request đã được chấp nhận và operation record đã được lưu bền vững. Nó không có nghĩa tài nguyên đã được tạo hoặc service đã sẵn sàng.
 
-### 2.2. Phát tín hiệu qua outbox
+### 5.4. Status endpoint
 
-Một tiến trình publisher đọc các hàng outbox chưa phát, gửi `request_id` đến hàng đợi rồi đánh dấu `published_at`. Nếu publisher dừng sau khi gửi nhưng trước khi đánh dấu, thông điệp có thể được gửi lại. Đây là hành vi chấp nhận được vì worker phải xử lý lặp an toàn.
+~~~http
+GET /v1/operations/op-01JQ8M7V HTTP/1.1
+Authorization: Bearer <test-token>
+~~~
 
-Không ghi yêu cầu vào database rồi mới gọi queue như hai thao tác độc lập mà không có outbox hoặc cơ chế tương đương. Nếu database commit thành công nhưng tiến trình dừng trước khi gửi queue, yêu cầu có thể nằm mãi ở `QUEUED`. Một bộ quét công việc đến hạn vẫn nên tồn tại để phát hiện và khôi phục những yêu cầu chưa được worker nhận.
+Response có thể gồm status, currentStep, progress summary, timestamps, retryability, safe error details, resource references, nextAction và links tới docs/runbook. Chỉ caller có quyền với tenant/service được xem operation.
 
-## Hoạt động 3 — Xây dựng worker có thể khôi phục
+## 6. Thiết kế operation state machine
 
-### 3.1. Giành quyền xử lý
+State machine là hợp đồng giữa API, worker, status UI, operator và support. Mỗi transition phải có điều kiện, actor và timestamp.
 
-Worker nhận `request_id`, đọc bản ghi từ database và chỉ tiếp tục nếu trạng thái cho phép. Dùng transaction ngắn để giành lease hoặc khóa công việc. Một cách làm với PostgreSQL là chọn công việc đến hạn bằng `FOR UPDATE SKIP LOCKED`; nếu dùng lease, lưu `lease_owner` và `lease_expires_at` ở bản ghi yêu cầu để worker khác có thể tiếp quản khi lease hết hạn.
+~~~mermaid
+stateDiagram-v2
+    [*] --> ACCEPTED
+    ACCEPTED --> VALIDATING
+    VALIDATING --> REJECTED
+    VALIDATING --> AWAITING_APPROVAL
+    VALIDATING --> QUEUED
+    AWAITING_APPROVAL --> REJECTED
+    AWAITING_APPROVAL --> QUEUED
+    QUEUED --> RUNNING
+    RUNNING --> RETRY_WAIT
+    RETRY_WAIT --> QUEUED
+    RUNNING --> COMPENSATING
+    RUNNING --> SUCCEEDED
+    RUNNING --> FAILED
+    RUNNING --> CANCELLING
+    CANCELLING --> CANCELLED
+    COMPENSATING --> FAILED
+    COMPENSATING --> PARTIAL
+    FAILED --> [*]
+    REJECTED --> [*]
+    SUCCEEDED --> [*]
+    CANCELLED --> [*]
+    PARTIAL --> [*]
+~~~
 
-Không giữ transaction database mở trong lúc gọi API cloud hoặc chờ một thao tác dài. Transaction chỉ nên bao quanh việc kiểm tra trạng thái, giành quyền xử lý và ghi kết quả. Khi worker dừng bất thường, lease hết hạn cho phép tiến trình khác tiếp tục.
+### 6.1. Ý nghĩa trạng thái
 
-Giả mã luồng xử lý:
+| State | Ý nghĩa |
+| --- | --- |
+| ACCEPTED | Operation record đã được lưu |
+| VALIDATING | Đang kiểm tra input, identity và policy |
+| AWAITING_APPROVAL | Chờ approval có thẩm quyền |
+| QUEUED | Sẵn sàng được worker nhận |
+| RUNNING | Worker đang thực hiện step |
+| RETRY_WAIT | Step có thể retry sau backoff |
+| CANCELLING | Đang dừng hoặc cleanup theo policy |
+| COMPENSATING | Đang undo/reconcile các side effects |
+| SUCCEEDED | Definition of done đã đạt |
+| FAILED | Kết thúc thất bại, không tự retry |
+| REJECTED | Bị từ chối trước khi thực thi |
+| CANCELLED | Đã dừng theo semantics đã định nghĩa |
+| PARTIAL | Còn tài nguyên hoặc side effects cần xử lý |
 
-```text
-handle(request_id):
-    request = load_request(request_id)
-    if request.status is terminal:
-        return
+### 6.2. Phân biệt FAILED và PARTIAL
 
-    lease = acquire_lease(request_id)
-    if lease not acquired:
-        return
+Nếu namespace đã tạo nhưng database provisioning thất bại và cleanup không hoàn tất, operation không nên báo FAILED như thể không có side effects. Dùng PARTIAL hoặc trạng thái tương đương có remediation owner.
 
-    while lease is valid:
-        request = reload_request(request_id)
-        if request.status == CANCEL_REQUESTED:
-            compensate_completed_steps_in_reverse_order()
-            mark CANCELLED
-            return
+### 6.3. Transition có guard
 
-        step = next_due_step_whose_dependencies_are_complete()
-        if no step remains:
-            mark READY
-            return
+Ví dụ RUNNING → SUCCEEDED chỉ hợp lệ khi tất cả required steps đạt definition of done. Worker phải kiểm tra current state/version trước khi ghi transition để tránh stale worker ghi đè kết quả mới.
 
-        mark step RUNNING and increment attempt_count
-        result = adapter.ensure_resource_exists(
-            desired_spec,
-            stable_idempotency_token = request_id + step_name
+### 6.4. State version
+
+Mỗi update tăng version hoặc dùng optimistic concurrency. Worker chỉ update khi version hiện tại khớp version đã đọc; conflict cần reload và quyết định lại.
+
+### 6.5. Terminal state
+
+SUCCEEDED, FAILED, REJECTED, CANCELLED và PARTIAL có semantics khác nhau. PARTIAL có thể cần remediation workflow riêng; không xóa operation history khi kết thúc.
+
+## 7. Thiết kế durable data model
+
+Operation record cần đủ thông tin để worker tiếp tục sau restart mà không phụ thuộc memory process.
+
+### 7.1. Bảng operations
+
+~~~sql
+CREATE TABLE operations (
+    operation_id        text PRIMARY KEY,
+    tenant_id           text NOT NULL,
+    service_id          text NOT NULL,
+    requester_id        text NOT NULL,
+    operation_type      text NOT NULL,
+    idempotency_key     text NOT NULL,
+    request_hash        text NOT NULL,
+    request_json        jsonb NOT NULL,
+    status              text NOT NULL,
+    current_step        text,
+    state_version       bigint NOT NULL DEFAULT 1,
+    attempt_count       integer NOT NULL DEFAULT 0,
+    submitted_at        timestamptz NOT NULL DEFAULT now(),
+    started_at          timestamptz,
+    completed_at        timestamptz,
+    next_attempt_at     timestamptz,
+    lease_owner         text,
+    lease_expires_at    timestamptz,
+    last_error_code     text,
+    last_error_safe     text,
+    correlation_id      text NOT NULL,
+    expires_at          timestamptz,
+    UNIQUE (tenant_id, requester_id, operation_type, idempotency_key)
+);
+~~~
+
+### 7.2. Bảng operation_steps
+
+~~~sql
+CREATE TABLE operation_steps (
+    operation_id       text NOT NULL REFERENCES operations(operation_id),
+    step_name          text NOT NULL,
+    step_order         integer NOT NULL,
+    status             text NOT NULL,
+    attempt_count      integer NOT NULL DEFAULT 0,
+    provider           text,
+    external_ref       text,
+    input_hash         text,
+    result_json        jsonb,
+    started_at         timestamptz,
+    completed_at       timestamptz,
+    last_error_code    text,
+    PRIMARY KEY (operation_id, step_name)
+);
+~~~
+
+Không lưu secret values trong result_json. Lưu secret reference hoặc provider handle có quyền truy cập giới hạn.
+
+### 7.3. Bảng operation_events
+
+~~~sql
+CREATE TABLE operation_events (
+    event_id          bigserial PRIMARY KEY,
+    operation_id      text NOT NULL REFERENCES operations(operation_id),
+    event_type        text NOT NULL,
+    from_state        text,
+    to_state          text,
+    actor_type        text NOT NULL,
+    actor_id          text,
+    event_json        jsonb NOT NULL DEFAULT '{}',
+    occurred_at       timestamptz NOT NULL DEFAULT now()
+);
+~~~
+
+Event log giúp dựng timeline và audit. Không sửa lịch sử event; correction nên là event mới.
+
+### 7.4. Bảng outbox
+
+~~~sql
+CREATE TABLE outbox (
+    outbox_id         bigserial PRIMARY KEY,
+    message_id        text NOT NULL UNIQUE,
+    aggregate_id      text NOT NULL,
+    event_type        text NOT NULL,
+    payload_json      jsonb NOT NULL,
+    created_at        timestamptz NOT NULL DEFAULT now(),
+    published_at      timestamptz,
+    publish_attempts  integer NOT NULL DEFAULT 0
+);
+~~~
+
+### 7.5. Index và retention
+
+Tạo index cho status/next_attempt_at, lease_expires_at, tenant/service và outbox published_at. Retention phải theo audit, privacy và operational policy. Không xóa operation còn partial resources hoặc remediation chưa xong.
+
+## 8. Idempotency: chống duplicate request và duplicate side effects
+
+Client có thể timeout sau khi server đã lưu operation. Khi gửi lại request, server cần nhận ra đây là cùng một ý định.
+
+### 8.1. Idempotency key
+
+Key được scope theo tenant, requester, operation type và endpoint/action. Không dùng một key toàn cục cho mọi user.
+
+### 8.2. Request hash
+
+Tính hash từ canonicalized request body và context được phép. Nếu cùng key nhưng payload hash khác, trả CONFLICT; không âm thầm dùng payload mới.
+
+### 8.3. Behavior mong đợi
+
+| Trường hợp | Kết quả |
+| --- | --- |
+| Key mới | Tạo operation |
+| Cùng key, cùng payload | Trả lại operation ID cũ |
+| Cùng key, payload khác | 409 Conflict |
+| Request đầu đang chạy | Trả operation hiện tại |
+| Request đầu đã thành công | Trả kết quả operation cũ |
+| Key hết retention window | Theo policy, có thể xem là request mới |
+
+### 8.4. Provider-level idempotency
+
+Idempotency ở API không đủ nếu worker gọi provider hai lần. Mỗi step cần deterministic resource name hoặc provider idempotency token, external reference và reconciliation logic.
+
+### 8.5. Ambiguous timeout
+
+Nếu provider tạo resource nhưng response bị mất, worker không được kết luận chắc chắn rằng create thất bại. Trước retry, query provider theo deterministic tag/name/operation reference để tìm resource đã được tạo.
+
+## 9. Transactional outbox: không để mất job
+
+Một lỗi phổ biến là commit operation vào database rồi publish queue message; nếu process chết giữa hai thao tác, operation bị kẹt ở QUEUED mà không có message.
+
+### 9.1. Atomic write
+
+Trong một transaction:
+1. Insert operation.
+2. Insert initial event.
+3. Insert outbox message.
+4. Commit.
+
+Nếu transaction rollback, cả operation và outbox đều không tồn tại.
+
+### 9.2. API pseudocode
+
+~~~python
+def submit_environment(request, principal):
+    context = authorize_and_resolve_context(request, principal)
+    normalized = validate_and_normalize(request, context)
+    key = require_idempotency_key()
+    request_hash = stable_hash(normalized)
+
+    with database.transaction():
+        existing = find_by_idempotency_scope(
+            context.tenant_id, principal.id, key
         )
-        persist external_ref and safe output summary
-        mark step SUCCEEDED
-```
+        if existing:
+            if existing.request_hash != request_hash:
+                raise Conflict("IDEMPOTENCY_KEY_REUSED")
+            return existing
 
-Đây là giả mã để thể hiện trình tự. Mã thật cần bắt lỗi theo từng loại, gia hạn lease cho công việc dài, xác minh lease trước khi ghi, và bảo đảm chỉ worker đang giữ lease hợp lệ mới được cập nhật trạng thái.
+        operation = create_operation(
+            context=context,
+            request=normalized,
+            request_hash=request_hash,
+            status="ACCEPTED"
+        )
+        append_event(operation, "OPERATION_ACCEPTED")
+        insert_outbox(
+            message_id=operation.operation_id + ":start",
+            aggregate_id=operation.operation_id,
+            event_type="START_ENVIRONMENT",
+            payload={"operationId": operation.operation_id}
+        )
+    return operation
+~~~
 
-### 3.2. Làm cho mỗi bước lặp an toàn
+Pseudocode minh họa transaction boundary. Việc xử lý unique constraint race phải dựa trên database constraint và retry/read existing record sau conflict.
 
-Worker có thể nhận cùng thông điệp nhiều lần. Worker cũng có thể tạo thành công tài nguyên bên ngoài rồi dừng trước khi ghi `SUCCEEDED`. Vì vậy, mỗi adapter cần thao tác kiểu `ensure`: tìm tài nguyên đã tồn tại theo định danh ổn định hoặc tạo mới nếu chưa có.
+### 9.3. Dispatcher
 
-Áp dụng các quy tắc sau:
+Dispatcher đọc outbox record chưa publish, publish message, rồi đánh dấu published. Nếu crash sau publish nhưng trước khi đánh dấu, message có thể được gửi lại; consumer vẫn phải idempotent.
 
-- Dùng tên hoặc tag ổn định chứa `request_id`, `service_id`, môi trường và chủ sở hữu.
-- Gửi idempotency token ổn định đến nhà cung cấp nếu API hỗ trợ.
-- Trước khi tạo, tìm tài nguyên đã gắn tag của yêu cầu và kiểm tra nó khớp cấu hình mong muốn.
-- Lưu `external_ref` của nhà cung cấp ngay khi có thể; chỉ lưu metadata cần thiết.
-- Nếu tài nguyên tồn tại nhưng cấu hình khác, dừng với lỗi xung đột có thể chẩn đoán; không tự ý ghi đè.
-- Không tạo tên ngẫu nhiên mới ở mỗi lần retry.
+### 9.4. Queue semantics
 
-Ví dụ, adapter `create_database` nên có hành vi tương đương `ensure_database(request_id, spec)`. Nếu lần chạy đầu đã tạo database `db-123` nhưng worker chết trước khi lưu kết quả, lần chạy tiếp theo tìm database có tag `provisioning-request=8a60c4f7-...`, xác minh cấu hình, rồi trả lại `db-123`.
+Thiết kế theo at-least-once delivery. Không dựa vào giả định message chỉ được giao đúng một lần. Deduplicate bằng message ID/operation state và step idempotency.
 
-### 3.3. Retry có giới hạn
+### 9.5. Outbox monitoring
 
-Phân loại lỗi trước khi thử lại:
+Theo dõi oldest unpublished record, publish attempts, queue lag và poison messages. Outbox backlog tăng liên tục là dấu hiệu workflow không còn nhận request đúng SLA.
 
-| Loại lỗi | Ví dụ | Xử lý |
-|---|---|---|
-| Tạm thời | Timeout, HTTP 429, lỗi 5xx, giới hạn API ngắn hạn | Retry với exponential backoff và jitter; tôn trọng `Retry-After` |
-| Cấu hình | Region không hợp lệ, quota vượt mức, template không tồn tại | Đánh dấu bước thất bại và cung cấp lý do có thể hành động |
-| Quyền | Người gọi hoặc service account thiếu quyền | Dừng; yêu cầu chủ sở hữu hoặc quản trị viên sửa quyền |
-| Xung đột | Tài nguyên cùng tên nhưng thuộc yêu cầu khác | Dừng an toàn và yêu cầu xử lý thủ công |
-| Không xác định | Adapter không phân loại được phản hồi | Giới hạn số lần thử, lưu mã lỗi và chuyển sang trạng thái cần can thiệp |
+## 10. Worker lifecycle: lease, heartbeat và recovery
 
-Một chính sách mẫu: tối đa 5 lần thử, thời gian chờ tăng theo cấp số nhân từ 5 giây, có jitter và không vượt 5 phút. Đây là thông số thực hành; điều chỉnh theo giới hạn của nhà cung cấp. Mỗi lần thử phải cập nhật `attempt_count`, `next_attempt_at`, mã lỗi và thời điểm. Không retry vô hạn vì sẽ che giấu lỗi cấu hình và tiêu tốn quota.
+Worker có thể crash, bị deploy lại hoặc mất kết nối provider. Lease giúp worker khác tiếp quản operation sau khi lease hết hạn.
 
-**Thực hiện:** Cố ý làm adapter database trả timeout ở hai lần đầu và thành công ở lần thứ ba. Xác minh yêu cầu chuyển sang `RETRY_WAIT`, bước database giữ nguyên định danh, bộ đếm lần thử tăng đúng và yêu cầu chỉ chuyển `READY` sau khi tất cả bước bắt buộc thành công.
+### 10.1. Claim operation
 
-## Hoạt động 4 — Tạo API theo dõi và thao tác công việc
+Worker atomically claim một operation QUEUED/RETRY_WAIT đủ điều kiện, gán lease_owner và lease_expires_at. Không để hai worker cùng sở hữu một operation tại cùng thời điểm nếu chưa có concurrency guard.
 
-Triển khai hoặc mô phỏng các endpoint:
+### 10.2. Heartbeat
 
-| Endpoint | Mục đích | Kết quả cần có |
-|---|---|---|
-| `POST /api/v1/environment-requests` | Tạo yêu cầu | `202`, `request_id`, `status_url` |
-| `GET /api/v1/environment-requests/{id}` | Xem trạng thái | Trạng thái, tiến độ, bước, thời gian, liên kết tài nguyên an toàn |
-| `POST /api/v1/environment-requests/{id}/cancel` | Yêu cầu hủy | `202` hoặc `409` nếu đã ở trạng thái không thể hủy |
-| `POST /api/v1/environment-requests/{id}/retry` | Yêu cầu thử lại có kiểm soát | Chỉ cho phép với lỗi được hỗ trợ và người có quyền |
+Trong lúc chạy step dài, worker gia hạn lease. Nếu không heartbeat trước lease expiry, operation có thể được worker khác claim. Step side effects vẫn cần idempotency vì lease không bảo đảm worker cũ đã dừng ngay lập tức.
 
-Ví dụ kết quả truy vấn trạng thái:
+### 10.3. Checkpoint
 
-```json
-{
-  "request_id": "8a60c4f7-...",
-  "service_id": "catalog-api",
-  "owner": "team-commerce",
-  "status": "PROVISIONING",
-  "progress": { "completed": 3, "total": 7 },
-  "steps": [
-    { "name": "validate_policy", "status": "SUCCEEDED", "attempts": 1 },
-    { "name": "create_namespace", "status": "SUCCEEDED", "attempts": 1 },
-    { "name": "create_database", "status": "RETRY_WAIT", "attempts": 2,
-      "next_attempt_at": "2026-12-01T06:10:00Z", "error_code": "PROVIDER_TIMEOUT" },
-    { "name": "create_bucket", "status": "SUCCEEDED", "attempts": 1 }
-  ],
-  "created_at": "2026-12-01T06:00:00Z",
-  "updated_at": "2026-12-01T06:08:00Z"
+Sau mỗi step:
+- Ghi step status.
+- Ghi external reference.
+- Ghi output metadata an toàn.
+- Append event.
+- Cập nhật current_step/state_version.
+
+Khi restart, worker đọc checkpoint và tiếp tục từ step chưa hoàn tất.
+
+### 10.4. Worker pseudocode
+
+~~~python
+def process_operation(operation_id, worker_id):
+    operation = claim_with_lease(operation_id, worker_id)
+    if operation is None:
+        return
+
+    try:
+        for step in ordered_steps(operation):
+            current = reload_operation(operation_id)
+            if current.status in TERMINAL_STATES:
+                return
+            if step_already_succeeded(operation_id, step.name):
+                continue
+
+            renew_lease(operation_id, worker_id)
+            mark_step_running(operation_id, step.name)
+
+            result = execute_idempotently(
+                operation=current,
+                step=step,
+                provider_key=step_key(operation_id, step.name)
+            )
+            persist_step_result(operation_id, step.name, result)
+            append_step_event(operation_id, step.name, "STEP_SUCCEEDED")
+
+        verify_definition_of_done(operation_id)
+        transition(operation_id, "SUCCEEDED")
+    except RetryableError as error:
+        schedule_retry(operation_id, classify(error))
+    except PartialFailure as error:
+        begin_compensation_or_mark_partial(operation_id, error)
+    except Exception as error:
+        fail_safely(operation_id, error)
+    finally:
+        release_lease_if_owned(operation_id, worker_id)
+~~~
+
+Code chỉ là pseudocode: cần transaction và concurrency control quanh claim, transition, checkpoint và lease.
+
+### 10.5. Stale worker
+
+Worker cũ có thể tiếp tục sau khi lease hết hạn do network partition. Mỗi write phải kiểm tra lease owner/version; provider action cần idempotency và fencing token nếu provider hỗ trợ.
+
+## 11. Chia workflow thành các provisioning steps
+
+Tách một environment thành các bước nhỏ có dependency rõ ràng. Không tạo một script dài không có checkpoint.
+
+### 11.1. Step plan mẫu
+
+| Order | Step | Dependency | Kết quả |
+| ---: | --- | --- | --- |
+| 1 | Validate service and owner | None | Verified identity |
+| 2 | Evaluate policy and quota | Step 1 | Approved plan |
+| 3 | Create namespace/project | Step 2 | Namespace reference |
+| 4 | Apply quota and network policy | Step 3 | Guardrails ready |
+| 5 | Create workload identity | Step 3 | Identity reference |
+| 6 | Create database/schema | Step 2 | Database reference |
+| 7 | Create queue/topic | Step 2 | Queue reference |
+| 8 | Create secret references | Steps 5-7 | Secret handles |
+| 9 | Register catalog resources | Steps 3-8 | Catalog links |
+| 10 | Verify and publish result | Step 9 | Environment ready |
+
+### 11.2. Dependency graph
+
+~~~mermaid
+flowchart TD
+    Validate["Validate service and owner"] --> Policy["Policy and quota"]
+    Policy --> Namespace["Create namespace"]
+    Namespace --> Guardrails["Apply quota and network policy"]
+    Namespace --> Identity["Create workload identity"]
+    Policy --> Database["Create database/schema"]
+    Policy --> Queue["Create queue/topic"]
+    Identity --> SecretRefs["Create secret references"]
+    Database --> SecretRefs
+    Queue --> SecretRefs
+    Guardrails --> Catalog["Register resource references"]
+    SecretRefs --> Catalog
+    Catalog --> Verify["Verify environment"]
+~~~
+
+### 11.3. Parallelism có giới hạn
+
+Database và queue có thể được provision song song sau policy approval. Nhưng concurrency phải giới hạn theo tenant, provider quota và rate limits. Không chạy tất cả step đồng thời nếu có dependency hoặc capacity constraints.
+
+### 11.4. Step contract
+
+Mỗi step định nghĩa:
+- Input/output schema.
+- Preconditions.
+- Provider identity/scope.
+- Idempotency key.
+- Timeout.
+- Retry classification.
+- Compensation behavior.
+- Audit event.
+- Verification query.
+
+### 11.5. Deterministic resource naming
+
+Resource name/tag nên chứa stable service ID, environment và resource kind, không chứa secret hoặc thông tin cá nhân. Naming phải tránh collision và tuân thủ provider limits.
+
+## 12. Provider adapters và resource contracts
+
+Workflow không nên phụ thuộc trực tiếp vào chi tiết từng cloud API. Adapter chuẩn hóa behavior nhưng giữ lại semantics cần thiết.
+
+### 12.1. Adapter interface minh họa
+
+~~~typescript
+type ProvisionRequest = {
+  tenantId: string;
+  serviceId: string;
+  environment: string;
+  operationId: string;
+  idempotencyKey: string;
+  profile: string;
+};
+
+type ProvisionResult = {
+  externalId: string;
+  resourceName: string;
+  status: "READY" | "PENDING";
+  observedAt: string;
+};
+
+interface NamespaceProvider {
+  ensureNamespace(input: ProvisionRequest): Promise<ProvisionResult>;
+  getNamespace(externalId: string): Promise<ProvisionResult>;
+  deleteNamespace(externalId: string, requestId: string): Promise<void>;
 }
-```
+~~~
 
-Chỉ trả thông tin cần thiết cho người gọi. Không trả access token, mật khẩu database, secret value, thông tin mạng nội bộ nhạy cảm hoặc stack trace. Phân quyền truy vấn theo service, owner hoặc vai trò quản trị. Ghi lại ai đã tạo, hủy, retry và xem thông tin quản trị.
+Interface này minh họa contract; production adapter cần typed errors, timeout/cancellation, authorization context, audit và provider-specific reconciliation.
 
-Giao diện portal nên hiển thị trạng thái và thời điểm cập nhật, tiến độ từng bước, lỗi có thể xử lý cùng hướng dẫn tiếp theo, và nút hủy khi trạng thái cho phép. Dùng polling có khoảng nghỉ tăng dần hoặc server-sent events/WebSocket nếu nền tảng hỗ trợ. Dù dùng cách cập nhật nào, status API vẫn phải đọc nguồn trạng thái bền vững.
+### 12.2. Ensure semantics
 
-**Thực hiện:** Gọi API tạo yêu cầu, lưu `request_id`, rồi truy vấn trạng thái định kỳ. Xác minh phản hồi ban đầu nhanh chóng trả về ngay cả khi các bước cấp phát vẫn đang chạy. Khi yêu cầu hoàn tất, portal hiển thị liên kết đến namespace, database hoặc dashboard theo quyền của người dùng.
+Ưu tiên thao tác ensure desired resource state thay vì create blindly. Nếu resource đã tồn tại và ownership tags khớp, adapter có thể trả reference hiện tại. Nếu resource tồn tại nhưng owner khác, trả conflict và không takeover.
 
-## Hoạt động 5 — Kiểm tra phục hồi, chạy lặp và hủy
+### 12.3. Ownership tags
 
-Đây là phần quan trọng nhất của bài thực hành. Một luồng chỉ chạy thành công trong điều kiện bình thường chưa chứng minh được trạng thái công việc bền vững.
+Gắn stable service ID, tenant, environment, operation ID và managed-by marker nếu provider hỗ trợ. Tags giúp reconcile và cleanup, nhưng không thay authorization.
 
-### 5.1. Gửi lặp cùng yêu cầu
+### 12.4. External references
 
-Gửi lại payload ban đầu với cùng `Idempotency-Key`. Xác minh API trả cùng `request_id`, số lượng bản ghi yêu cầu không tăng và không tạo thêm tài nguyên. Gửi cùng key với payload khác để kiểm tra xung đột.
+Lưu provider type, account/project, region, external ID và observedAt. Không trả credentials hoặc raw provider payload nhạy cảm cho client.
 
-### 5.2. Dừng worker giữa chừng
+### 12.5. Adapter conformance tests
 
-Cho worker dừng ngay sau khi adapter tạo database thành công nhưng trước khi bước `create_database` được đánh dấu `SUCCEEDED`. Khởi động lại worker hoặc để worker khác tiếp quản sau khi lease hết hạn.
+Mỗi adapter cần test cùng contract suite: create/ensure, duplicate request, timeout ambiguity, not found, permission denied, rate limit, partial result và cleanup.
 
-Xác minh:
+## 13. Retry, backoff và error classification
 
-- Yêu cầu vẫn tồn tại trong database và không bị mất khi tiến trình dừng.
-- Worker mới đọc lại trạng thái, phát hiện bước đang dở và gọi adapter theo cùng idempotency token.
-- Adapter tìm thấy database đã tạo và trả lại cùng `external_ref`.
-- Không có database trùng lặp và worker tiếp tục các bước còn lại.
+Retry chỉ phù hợp với lỗi tạm thời và thao tác có thể lặp an toàn.
 
-### 5.3. Yêu cầu hủy trong khi đang cấp phát
+### 13.1. Error categories
 
-Gửi yêu cầu hủy khi trạng thái là `PROVISIONING`. API chỉ ghi nhận `CANCEL_REQUESTED`; worker kiểm tra trạng thái giữa các bước, dừng tạo tài nguyên mới và thu hồi tài nguyên đã tạo theo thứ tự ngược với quan hệ phụ thuộc. Ví dụ, xóa DNS và cấu hình quan sát trước, sau đó bucket/database, cuối cùng namespace nếu không còn tài nguyên phụ thuộc.
+| Category | Ví dụ | Behavior |
+| --- | --- | --- |
+| Validation | Input sai | Không retry; REJECTED |
+| Authorization | Không đủ quyền | Không retry; cần owner/access action |
+| Policy denial | Region/profile không được phép | Không retry; giải thích policy |
+| Quota | Hết quota | Chờ quota/approval hoặc fail theo policy |
+| Rate limit | Provider 429 | Retry theo Retry-After/backoff |
+| Timeout | Không rõ provider đã tạo resource chưa | Reconcile trước khi retry |
+| Dependency unavailable | Provider 5xx/network | Retry bounded |
+| Conflict | Resource name thuộc owner khác | Dừng và cần remediation |
+| Permanent provider error | API không hỗ trợ capability | FAILED hoặc PARTIAL |
 
-Nếu một thao tác xóa thất bại, ghi bước bù trừ ở trạng thái lỗi và chuyển yêu cầu sang `DELETE_FAILED` hoặc trạng thái tương đương để có thể retry có kiểm soát. Không đánh dấu `CANCELLED` khi tài nguyên còn tồn tại mà hệ thống chưa ghi nhận rõ.
+### 13.2. Exponential backoff với jitter
 
-### 5.4. Đối soát định kỳ
+Một cách tính minh họa:
 
-Tạo một tác vụ reconciliation chạy định kỳ để tìm:
+\[
+delay_n = \min(maxDelay,\ baseDelay \times 2^n) + jitter
+\]
 
-- Yêu cầu `QUEUED` quá lâu chưa có worker nhận.
-- Lease đã hết hạn nhưng công việc chưa kết thúc.
-- Bước `RUNNING` quá thời gian dự kiến.
-- Tài nguyên có tag của yêu cầu nhưng không có `external_ref` tương ứng trong database.
-- Yêu cầu `READY` nhưng tài nguyên bắt buộc đã bị xóa hoặc mất khả năng truy cập.
-- Môi trường đã quá `expires_at`.
+Có thể dùng full jitter trong khoảng từ 0 đến exponential cap để tránh workers retry đồng loạt. Tôn trọng Retry-After nếu provider trả về.
 
-Reconciler so sánh trạng thái mong muốn trong database với trạng thái thực tế qua adapter. Nó có thể phát lại công việc an toàn, sửa tham chiếu thiếu, hoặc tạo cảnh báo để con người quyết định. Không tự động xóa tài nguyên chỉ dựa trên tên gần giống; cần đối chiếu tag, owner và `request_id`.
+### 13.3. Retry budget
 
-**Thực hiện:** Chạy ít nhất hai tình huống lỗi ở trên và lưu log, trạng thái trước/sau, số lần thử và danh sách tài nguyên. Ghi rõ hành động phục hồi nào tự động, hành động nào cần người vận hành.
+Giới hạn số lần retry, tổng thời gian và concurrency. Khi hết budget, chuyển FAILED hoặc chờ operator tùy classification. Không retry vô hạn khiến queue backlog tăng và provider bị quá tải.
 
-## Hoạt động 6 — Quan sát và vận hành
+### 13.4. Poison messages
 
-Gắn `request_id`, `service_id`, `owner`, `step_name` và `attempt` vào log có cấu trúc. Không ghi giá trị bí mật hoặc toàn bộ payload nhạy cảm. Tạo các chỉ số tối thiểu:
+Message không parse được hoặc operation không tồn tại cần được đưa vào dead-letter/quarantine với alert và quy trình điều tra. Không drop im lặng.
 
-| Chỉ số | Cách dùng |
-|---|---|
-| Số yêu cầu theo trạng thái | Phát hiện backlog và tỷ lệ lỗi |
-| Thời gian từ `QUEUED` đến `READY` | Đo thời gian người phát triển phải chờ |
-| Thời gian từng bước | Xác định adapter hoặc nhà cung cấp chậm |
-| Số lần retry theo bước và mã lỗi | Phát hiện lỗi chập chờn hoặc cấu hình sai |
-| Tuổi của công việc lâu nhất | Phát hiện công việc bị kẹt |
-| Số tài nguyên được tạo, xóa và còn mồ côi | Theo dõi chi phí và vệ sinh môi trường |
+### 13.5. Retry chỉ sau khi reconcile ambiguous outcome
 
-Tạo cảnh báo cho công việc quá SLA, backlog tăng liên tục, tỷ lệ lỗi cao, lease hết hạn lặp lại và tài nguyên mồ côi. Dashboard nên lọc được theo service, owner, môi trường và template. Khi xử lý sự cố, người vận hành phải đi từ `request_id` đến từng bước, lần thử, log tương ứng và ID tài nguyên bên ngoài.
+Timeout sau create có thể là success không nhận được response. Query provider theo operation tag/external reference trước khi gọi create lần nữa.
 
-**Thực hiện:** Tạo một dashboard hoặc báo cáo đơn giản hiển thị tổng yêu cầu theo trạng thái, thời gian cấp phát trung vị, số lần retry và công việc cũ nhất. Nếu chưa có hệ thống metrics, xuất các giá trị từ database và log thành bảng có thể kiểm tra.
+## 14. Partial failure và compensation
 
-## Hoạt động 7 — Hết hạn và dọn dẹp an toàn
+Provisioning nhiều resources là một distributed transaction. Không thể giả định mọi provider cùng hỗ trợ rollback nguyên tử.
 
-Môi trường phát triển cần TTL để tránh tài nguyên thử nghiệm tồn tại vô thời hạn. Khi tạo yêu cầu, lưu `expires_at` theo chính sách của template. Trước khi hết hạn, portal có thể thông báo cho owner và cho phép gia hạn nếu chính sách cho phép.
+### 14.1. Ví dụ partial failure
 
-Tác vụ hết hạn chỉ chọn môi trường `READY` đã quá hạn và xác minh owner, nhãn môi trường, `request_id` cùng chính sách lưu giữ. Sau đó chuyển sang `DELETING`, thu hồi tài nguyên theo thứ tự phụ thuộc ngược, ghi kết quả từng bước và kết thúc ở `DELETED` hoặc `DELETE_FAILED`.
+Namespace, quota và identity đã tạo thành công; database thành công; queue provider thất bại vĩnh viễn. Environment chưa đạt definition of done.
 
-Thực hành cleanup:
+### 14.2. Chọn compensation policy
 
-1. Chỉ dùng tài nguyên được tạo trong sandbox của bài.
-2. Lấy danh sách tài nguyên theo `request_id` từ database và đối chiếu tag ở nhà cung cấp.
-3. Kiểm tra không có dữ liệu cần giữ hoặc workload dùng chung.
-4. Thực hiện xóa qua cùng adapter có tính lặp an toàn; không xóa thủ công bằng wildcard.
-5. Xác minh tài nguyên đã biến mất hoặc được đánh dấu rõ là chưa xóa được.
-6. Giữ lại bản ghi công việc và lịch sử audit theo chính sách; xóa hoặc che dữ liệu nhạy cảm theo thời hạn lưu trữ.
+Có ba lựa chọn:
+- **Compensate all:** xóa các resources đã tạo nếu an toàn và policy yêu cầu.
+- **Keep partial:** giữ resources, đánh dấu PARTIAL, giao remediation cho owner.
+- **Forward recovery:** sửa dependency rồi tiếp tục các steps còn lại.
 
-Không xóa database dùng chung, namespace dùng chung, secret dùng chung hoặc tài nguyên không có tag chứng minh thuộc yêu cầu của bạn. Nếu không xác định được chủ sở hữu, dừng cleanup và chuyển cho người vận hành.
+Chọn theo data/state, cost, reversibility và business impact.
 
-## Bộ kiểm thử nghiệm thu
+### 14.3. Compensation không phải rollback database transaction
 
-Chạy các kiểm tra sau và ghi kết quả PASS/FAIL cùng bằng chứng:
+Xóa resource cloud là side effect độc lập, có thể thất bại. Compensation cũng cần idempotency, retries, audit và trạng thái riêng.
 
-| Mã | Kiểm tra | Điều kiện đạt |
-|---|---|---|
-| T01 | Tạo yêu cầu hợp lệ | API trả `202` và `request_id`; bản ghi cùng các bước được lưu |
-| T02 | Gửi lặp cùng idempotency key | Cùng `request_id`; không nhân đôi yêu cầu hoặc tài nguyên |
-| T03 | Dùng key cũ với payload khác | Trả xung đột; dữ liệu ban đầu không đổi |
-| T04 | Truy vấn khi đang chạy | Trạng thái và tiến độ phản ánh dữ liệu đã lưu |
-| T05 | Lỗi tạm thời ở một bước | Có retry hữu hạn, thời điểm retry và mã lỗi rõ ràng |
-| T06 | Worker dừng sau side effect | Worker khác tiếp tục mà không tạo tài nguyên trùng |
-| T07 | Hủy trong lúc chạy | Không tạo bước mới sau khi nhận hủy; bù trừ theo thứ tự phụ thuộc |
-| T08 | Lỗi khi cleanup | Không báo đã xóa hoàn tất; có trạng thái và cách retry |
-| T09 | Quyền truy cập | Người không sở hữu không đọc hoặc hủy yêu cầu trái phép |
-| T10 | Bảo vệ bí mật | Response, log và artifact không chứa secret value |
-| T11 | Hết TTL | Chỉ tài nguyên đúng owner và `request_id` được đưa vào quy trình xóa |
+### 14.4. Không xóa dữ liệu không thể phục hồi
 
-Yêu cầu chỉ được đánh dấu `READY` khi mọi bước bắt buộc thành công và trạng thái đã commit. Yêu cầu chỉ được đánh dấu `DELETED` khi tất cả tài nguyên bắt buộc đã được thu hồi hoặc có quy tắc lưu giữ được ghi nhận rõ.
+Nếu database đã chứa dữ liệu hoặc resource được dùng ngoài workflow, không tự xóa. Dừng ở PARTIAL và yêu cầu owner/operator quyết định.
 
-## Sản phẩm bàn giao và bằng chứng
+### 14.5. Partial resource inventory
 
-Nộp một thư mục hoặc liên kết artifact gồm:
+Operation phải lưu mọi external resource đã tạo, owner, creation time và cleanup status. Reconciler cần biết tài nguyên nào được phép cleanup và tài nguyên nào cần giữ.
 
-1. `provisioning-design.md`: sơ đồ thành phần, state machine, đồ thị phụ thuộc, chính sách retry, lease, idempotency và cleanup.
-2. Mã nguồn hoặc cấu hình của API, worker, outbox publisher và các adapter được dùng trong sandbox.
-3. Migration hoặc schema database cho request, step và outbox.
-4. Một request mẫu đã ẩn thông tin nhạy cảm, phản hồi `202`, cùng ảnh chụp hoặc JSON đã làm sạch từ status API ở các trạng thái `QUEUED`, `PROVISIONING`, `READY`.
-5. Bằng chứng kiểm thử T01–T11, bao gồm log hoặc truy vấn thể hiện phục hồi sau khi worker dừng giữa chừng và không tạo tài nguyên trùng lặp.
-6. Dashboard hoặc báo cáo chỉ số vận hành, kèm một ví dụ truy vết từ `request_id` đến lỗi của một bước.
-7. Bằng chứng cleanup: danh sách tài nguyên sandbox trước và sau khi dọn dẹp, cùng trạng thái cuối của yêu cầu.
 
-Trong artifact, thay token, địa chỉ nội bộ, thông tin định danh cá nhân và secret bằng giá trị giả. Mỗi ảnh chụp cần có chú thích ngắn nêu kiểm tra nào đang được chứng minh.
+## 15. Security, identity, approval và quota
 
-## Xử lý sự cố thường gặp
+Workflow provisioning có quyền tạo resource nên cần enforce security ở API, worker và provider boundary.
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
-|---|---|---|
-| Yêu cầu ở `QUEUED` quá lâu | Outbox publisher dừng, queue không hoạt động hoặc worker không đọc được DB | Kiểm tra tuổi outbox chưa phát, độ sâu queue, log publisher và quyền kết nối; chạy reconciliation sau khi khôi phục |
-| Yêu cầu ở `PROVISIONING` mãi | Worker chết, lease không hết hạn hoặc một adapter bị treo | Kiểm tra lease, heartbeat và thời gian bước; đặt timeout cho adapter, cho phép tiếp quản lease hết hạn |
-| Tài nguyên bị tạo trùng | Tên không ổn định, thiếu idempotency token hoặc worker không kiểm tra tag | Tra cứu theo `request_id`, sửa adapter theo kiểu `ensure`, rồi đối soát tài nguyên trước khi retry |
-| Retry liên tục nhưng không tiến triển | Lỗi cấu hình bị phân loại nhầm là tạm thời | Xem mã lỗi và phản hồi nhà cung cấp; chuyển lỗi vĩnh viễn sang `FAILED`, không retry vô hạn |
-| Portal báo `READY` nhưng tài nguyên thiếu | Worker cập nhật trạng thái quá sớm hoặc không kiểm tra kết quả adapter | Đối chiếu tất cả bước bắt buộc; chỉ publish `READY` sau khi kết quả đã lưu và được xác minh |
-| Hủy thành công trên API nhưng tài nguyên vẫn còn | API chỉ ghi yêu cầu hủy, worker chưa chạy bù trừ hoặc xóa thất bại | Hiển thị `CANCEL_REQUESTED`/`DELETE_FAILED`, theo dõi từng bước cleanup và retry có kiểm soát |
-| Người dùng xem được yêu cầu của nhóm khác | Thiếu kiểm tra quyền ở status API hoặc cancel API | Áp dụng authorization trên từng request theo owner/service; kiểm thử cả đọc, retry và hủy |
+### 15.1. Resolve caller context
 
-## Câu hỏi phản tư
+Từ verified token, backend resolve:
+- Principal ID.
+- Team membership.
+- Tenant.
+- Service ownership.
+- Allowed environment/profile.
+- Requested action.
+- Approval requirements.
 
-1. Nếu hàng đợi mất toàn bộ thông điệp nhưng các bản ghi yêu cầu còn trong database, hệ thống của bạn phát hiện và khôi phục công việc như thế nào?
-2. Có thể xảy ra tình huống nào mà adapter đã tạo tài nguyên nhưng database chưa ghi nhận? Bạn chứng minh lần chạy sau không tạo tài nguyên trùng bằng cách nào?
-3. Bước nào trong đồ thị cấp phát có thể chạy song song? Nếu một nhánh thất bại, tài nguyên của nhánh thành công được xử lý ra sao?
-4. Bạn chọn giới hạn retry và SLA cho từng bước dựa trên dữ liệu nào? Khi nào cần chuyển từ retry tự động sang can thiệp của người vận hành?
-5. Làm thế nào để người phát triển biết ai sở hữu môi trường, khi nào môi trường hết hạn và cách yêu cầu gia hạn?
-6. Nếu một tài nguyên bị xóa trực tiếp bên ngoài IDP, reconciliation nên tự sửa, cảnh báo hay đánh dấu môi trường không còn `READY`? Giải thích theo mức độ rủi ro của tài nguyên.
-7. Bạn cần lưu những trường nào để kiểm toán một yêu cầu mà vẫn tránh lưu secret hoặc dữ liệu cá nhân không cần thiết?
+Không tin các trường này nếu client tự gửi trong request body.
 
-## Tiêu chí hoàn thành
+### 15.2. Separate identities
 
-Bài thực hành hoàn tất khi bạn có thể chứng minh một yêu cầu cấp môi trường đi từ lúc gửi đến `READY`, có thể truy vấn bằng `request_id`, xử lý an toàn khi gửi lặp và khi worker dừng giữa chừng, retry lỗi tạm thời có giới hạn, và thu hồi được tài nguyên sandbox theo đúng thứ tự. Các trạng thái, lần thử, lỗi và tài nguyên phải truy vết được; không có bí mật trong log hoặc artifact. Nếu một kiểm tra chưa đạt, ghi rõ nguyên nhân, tác động và bước khắc phục tiếp theo thay vì đánh dấu PASS.
+Dùng identity riêng cho API, dispatcher và từng provider worker khi có thể. API nhận user request không cần quyền trực tiếp tạo cloud resources. Worker chỉ có scope cần cho profile và environment được hỗ trợ.
+
+### 15.3. Policy decision trước side effects
+
+Policy kiểm tra:
+- Caller có quyền với service/team?
+- Profile có được phép ở tenant/region?
+- Resource class và TTL trong bounds?
+- Quota có đủ?
+- Data classification có yêu cầu approval?
+- Required tags/owner có hợp lệ?
+- Environment có đang frozen hoặc incident mode?
+
+Persist policy version, decision, evidence và approver reference vào operation event.
+
+### 15.4. Quota reservation
+
+Nếu nhiều request cùng lúc, chỉ kiểm tra quota rồi provision có thể vượt giới hạn do race. Dùng quota reservation hoặc atomic accounting:
+1. Tính capacity hiện tại.
+2. Reserve mức cần thiết trong transaction.
+3. Provision.
+4. Commit actual usage hoặc release reservation khi thất bại.
+5. Reconcile reservation bị kẹt sau crash.
+
+### 15.5. Approval
+
+Approval là state rõ ràng trong workflow. Ghi approver, decision, reason, timestamp và expiry. Khi approval hết hạn hoặc request thay đổi payload, yêu cầu đánh giá lại theo policy.
+
+### 15.6. Secrets
+
+Operation record chỉ chứa secret references/handles. Không ghi secret value vào request_json, result_json, event payload, logs hoặc error message. Redact provider errors trước khi trả client.
+
+### 15.7. Cancellation authorization
+
+Chỉ requester, service owner hoặc operator có quyền mới được cancel. Cancellation phải kiểm tra current state và step đã thực hiện; không giả định dừng worker là cleanup xong.
+
+## 16. Audit, observability và developer status
+
+Một workflow bền vững cần trả lời được ai yêu cầu, chuyện gì đã xảy ra, tài nguyên nào được tạo và vì sao operation đang chờ hoặc thất bại.
+
+### 16.1. Correlation model
+
+Dùng các IDs riêng:
+- operationId: một yêu cầu cấp môi trường.
+- correlationId: nối logs/events xuyên service.
+- stepId: một bước trong workflow.
+- providerRequestId: request ID do provider trả.
+- externalResourceId: tài nguyên ở provider.
+- idempotencyKey: nhận diện retry cùng ý định.
+
+Không dùng một ID cho mọi mục đích.
+
+### 16.2. Structured logs
+
+Log các field:
+- timestamp.
+- severity.
+- service/component.
+- operationId/correlationId.
+- tenantId/serviceId.
+- stepName/attempt.
+- provider.
+- duration.
+- errorCode.
+- workerId.
+
+Không log access tokens, secret values, raw request headers hoặc payload nhạy cảm.
+
+### 16.3. Metrics
+
+Theo dõi:
+- Request acceptance rate và latency.
+- Queue depth/oldest message age.
+- Outbox backlog.
+- Operation duration p50/p95/p99.
+- Step duration và retry count.
+- Operation success/failure/partial rate.
+- Lease expiry/stale worker count.
+- Provider error/rate-limit/timeout.
+- Compensation/cleanup failures.
+- Manual remediation backlog.
+- Quota reservation age.
+
+### 16.4. Status timeline
+
+Developer nên thấy:
+- Request accepted.
+- Validation passed.
+- Approval pending/approved.
+- Namespace ready.
+- Identity ready.
+- Database ready.
+- Queue ready.
+- Catalog updated.
+- Environment verification.
+- Completed/failed/partial.
+
+Không hiển thị internal stack trace hoặc secret/provider diagnostics ngoài quyền.
+
+### 16.5. Next action
+
+Status API có thể trả:
+- WAIT_FOR_APPROVAL.
+- RETRY_AFTER.
+- CONTACT_SERVICE_OWNER.
+- OPEN_SUPPORT_CASE.
+- REVIEW_POLICY_DENIAL.
+- OPERATOR_REMEDIATION_REQUIRED.
+
+Next action phải khớp state và authorization. Không khuyên user retry nếu operation đang có side effects chưa reconcile.
+
+### 16.6. Alerting
+
+Alert cho queue backlog, outbox age, stuck operations, expired leases, repeated provider failures, dead-letter growth, cleanup failures và operation partials quá SLA. Route theo capability owner.
+
+## 17. Step-by-step lab: tạo operation API
+
+Bắt đầu bằng một API nhận request, xác minh caller và ghi operation/outbox trong một transaction.
+
+### 17.1. Bước 1 — Tạo schema
+
+Tạo các bảng operations, operation_steps, operation_events và outbox theo mẫu ở phần 7. Bổ sung:
+- Foreign keys và unique constraints.
+- Index cho polling/recovery.
+- Check constraints cho status nếu schema dùng enum/text validation.
+- Migration version.
+- Retention policy.
+
+### 17.2. Bước 2 — Implement authentication/authorization
+
+Tạo test principal thuộc payments-dev. Xác minh serviceId và environment theo registry/policy. Viết test cho:
+- Caller hợp lệ.
+- Caller không thuộc team.
+- Service không tồn tại.
+- Profile không được phép.
+- Region không nằm allowlist.
+- Quota vượt ngưỡng.
+
+### 17.3. Bước 3 — Implement idempotency
+
+Gửi request với một key. Gửi lại cùng payload và key; response phải trả cùng operation ID. Gửi payload khác cùng key; API phải trả conflict.
+
+### 17.4. Bước 4 — Atomic operation + outbox
+
+Trong một database transaction, insert operation, event ACCEPTED và outbox message. Inject database failure trước commit và xác minh không có operation nửa vời.
+
+### 17.5. Bước 5 — Return 202
+
+Chỉ trả 202 sau khi transaction commit. Nếu database không khả dụng hoặc không ghi được operation, trả lỗi server thích hợp; không trả 202 cho một request chưa được lưu bền vững.
+
+### 17.6. Acceptance checkpoint A
+
+- Operation có stable ID.
+- Request hash và idempotency scope được lưu.
+- Operation và outbox cùng commit/rollback.
+- Caller chỉ xem operation thuộc scope.
+- Response có status URL và correlation ID.
+- Không có secret values trong persisted request.
+
+## 18. Step-by-step lab: dispatcher và queue
+
+Dispatcher chuyển outbox records thành messages. Thiết kế để publish có thể lặp lại.
+
+### 18.1. Bước 1 — Claim outbox rows
+
+Dùng transaction/locking phù hợp để nhiều dispatcher không xử lý cùng một row đồng thời. Có thể dùng SKIP LOCKED nếu database hỗ trợ. Giới hạn batch size.
+
+### 18.2. Bước 2 — Publish message
+
+Message payload tối thiểu:
+
+~~~json
+{
+  "messageId": "op-01JQ8M7V:start",
+  "eventType": "START_ENVIRONMENT",
+  "operationId": "op-01JQ8M7V",
+  "schemaVersion": 1,
+  "createdAt": "2026-12-01T09:00:00Z"
+}
+~~~
+
+Không đưa toàn bộ request, secrets hoặc authorization token vào queue nếu worker có thể đọc operation từ store.
+
+### 18.3. Bước 3 — Mark published
+
+Sau khi broker xác nhận publish, cập nhật published_at và attempts. Nếu dispatcher crash sau publish trước khi update, message có thể được gửi lại. Worker phải deduplicate bằng operation state.
+
+### 18.4. Bước 4 — Consumer acknowledgement
+
+Consumer chỉ acknowledge message sau khi đã claim/persist trạng thái xử lý. Nếu worker crash trước khi ack, broker redeliver. Không ack ngay khi nhận message rồi mới xử lý trong memory.
+
+### 18.5. Acceptance checkpoint B
+
+- Outbox dispatcher publish pending records.
+- Duplicate message không tạo duplicate operation.
+- Broker outage không làm mất accepted operation.
+- Outbox backlog có metric/alert.
+- Message payload không chứa secret hoặc dữ liệu thừa.
+
+## 19. Step-by-step lab: worker và provider adapters
+
+Worker claim operation, kiểm tra state, chạy steps và lưu checkpoint.
+
+### 19.1. Bước 1 — Implement lease
+
+Dùng atomic update/transaction để claim operation đủ điều kiện. Lease có expiry và worker ID. Test hai workers cùng cố claim một operation.
+
+### 19.2. Bước 2 — Implement step runner
+
+Mỗi step đọc trạng thái trước khi chạy. Nếu step đã SUCCEEDED và external reference còn hợp lệ, skip. Nếu state chưa rõ, reconcile provider trước khi lặp lại side effect.
+
+### 19.3. Bước 3 — Implement mock adapters
+
+Bắt đầu với các adapters:
+- Namespace provider.
+- Workload identity provider.
+- Database provider.
+- Queue provider.
+- Secret reference provider.
+
+Mock adapter nên hỗ trợ cấu hình delay, timeout, rate limit, permanent error, success-after-timeout và partial success.
+
+### 19.4. Bước 4 — Persist checkpoints
+
+Sau mỗi step, ghi result metadata và external reference. Nếu worker restart, worker mới phải tiếp tục từ step đầu tiên chưa hoàn tất.
+
+### 19.5. Bước 5 — Verify final state
+
+Kiểm tra resource tồn tại, owner tags đúng, quota/network policy áp dụng, identity scope hợp lệ, database/queue reachable theo test connection và catalog references đúng.
+
+### 19.6. Acceptance checkpoint C
+
+- Hai workers không cùng thực thi step độc quyền.
+- Restart worker không mất progress.
+- Retry không tạo duplicate resources.
+- Provider timeout được reconcile.
+- Mỗi step có audit event và external reference.
+- Final success dựa trên verification, không chỉ provider create response.
+
+## 20. Thiết kế compensation và cleanup
+
+Environment có TTL cần lifecycle workflow riêng. Cleanup cũng phải có state, authorization và audit.
+
+### 20.1. Resource manifest
+
+Mỗi operation giữ manifest:
+- Logical resource ID.
+- Provider/account/region.
+- External resource ID.
+- Owner/service/environment.
+- Creation operation.
+- Dependency order.
+- Cleanup policy.
+- Retention/expiry.
+- Current observed state.
+
+### 20.2. Cleanup order
+
+Thông thường cleanup theo dependency reverse order:
+1. Ngừng hoặc detach consumers.
+2. Thu hồi secret references/credentials theo policy.
+3. Xóa queue/topic sau khi xác minh retention.
+4. Xóa database/schema sau backup/retention approval.
+5. Xóa workload identity bindings.
+6. Xóa namespace/resource group.
+7. Gỡ catalog references và đánh dấu lifecycle.
+8. Release quota reservation.
+
+Thứ tự thực tế phụ thuộc dependency và data retention; không tự động xóa stateful resources nếu chưa có approval.
+
+### 20.3. TTL controller
+
+Reconciler tìm environment hết hạn, thông báo owner, kiểm tra active usage/exception và tạo cleanup operation. TTL không phải quyền xóa vô điều kiện.
+
+### 20.4. Cleanup idempotency
+
+Cleanup có thể chạy lại sau timeout. Nếu resource đã xóa, adapter trả success-equivalent; nếu resource thuộc owner khác, cleanup dừng và tạo conflict.
+
+### 20.5. Retention và audit
+
+Giữ operation/event/audit records theo policy ngay cả khi environment đã xóa. Không xóa history cùng resource.
+
+## 21. Test strategy cho durable workflow
+
+Test cần chứng minh cả happy path và khả năng phục hồi. Một workflow chỉ pass khi state, provider và developer status nhất quán.
+
+### 21.1. Unit tests
+
+- State transition guards.
+- Policy validation.
+- Request canonicalization/hash.
+- Idempotency scope.
+- Retry classification/backoff.
+- Resource naming.
+- Compensation ordering.
+
+### 21.2. Integration tests
+
+- Database transaction/outbox.
+- Broker publish/ack/redelivery.
+- Worker lease and heartbeat.
+- Provider adapter contract.
+- Operation status API.
+- Authorization/tenant isolation.
+
+### 21.3. End-to-end tests
+
+Tạo một environment hoàn chỉnh trong sandbox, xác minh resource manifest, catalog, identity, endpoint và cleanup.
+
+### 21.4. Concurrency tests
+
+Gửi nhiều request đồng thời cùng idempotency key và khác key. Xác minh một operation cho cùng key, quota không vượt và provider không tạo duplicate.
+
+### 21.5. Restart tests
+
+Kill/restart API, dispatcher và worker ở các điểm:
+- Trước commit.
+- Sau commit trước publish.
+- Sau publish trước mark-published.
+- Sau provider create trước persist result.
+- Sau checkpoint trước next step.
+- Trong lúc lease hết hạn.
+
+### 21.6. Security tests
+
+- Cross-tenant status access.
+- Caller không có service permission.
+- Worker scope quá rộng.
+- Secret leakage trong logs/events.
+- Approval bypass.
+- Cleanup resource không thuộc operation.
+
+## 22. Failure injection và game day
+
+Thực hiện trong sandbox/mock provider. Mỗi lần inject failure cần biết operation nào bị ảnh hưởng và cách khôi phục.
+
+### 22.1. Failure matrix
+
+| Failure | Injection | Expected behavior |
+| --- | --- | --- |
+| API crash before commit | Dừng API trong transaction | Không có accepted operation |
+| API crash after commit | Dừng trước response | Client retry nhận operation cũ |
+| Broker unavailable | Chặn publish | Outbox giữ pending |
+| Duplicate message | Publish lại cùng message ID | Worker không tạo duplicate |
+| Worker crash | Kill giữa hai steps | Lease expiry và resume |
+| Provider timeout after create | Drop response | Reconcile resource trước retry |
+| Rate limit | Trả 429/Retry-After | Bounded backoff |
+| Permanent denial | Provider trả 403 | Không retry vô hạn |
+| Database outage | Chặn writes | Không ack/không báo success |
+| Compensation failure | Cleanup adapter lỗi | PARTIAL + remediation owner |
+| Approval expired | Hết hạn approval | Không tiếp tục privileged step |
+| Quota race | Nhiều request đồng thời | Reservation ngăn oversubscription |
+
+### 22.2. Game day flow
+
+~~~mermaid
+sequenceDiagram
+    participant Dev as Developer
+    participant API as Self-service API
+    participant DB as Operation store
+    participant Worker as Worker
+    participant Provider as Mock provider
+    Dev->>API: Submit request + idempotency key
+    API->>DB: Commit operation and outbox
+    API-->>Dev: 202 + operation ID
+    Worker->>DB: Claim operation and step
+    Worker->>Provider: Ensure namespace
+    Provider-->>Worker: Created resource
+    Note over Worker,Provider: Simulate worker crash before checkpoint
+    Worker->>DB: Lease expires without step completion
+    Worker->>Provider: Reconcile by operation tag
+    Provider-->>Worker: Existing resource found
+    Worker->>DB: Persist external reference and continue
+    Dev->>API: Get operation status
+    API-->>Dev: Current step and safe next action
+~~~
+
+### 22.3. Điều cần quan sát
+
+- Có duplicate resource không?
+- Operation có bị stuck không?
+- Lease có được giải phóng/expire?
+- Worker mới có reconcile trước retry?
+- Event log có timeline chính xác?
+- Status API có hiển thị pending/partial đúng?
+- Có alert khi operation vượt SLA?
+- Manual remediation có owner?
+
+### 22.4. Stop conditions
+
+Dừng game day nếu có side effect ngoài sandbox, cross-tenant access, secret exposure, resource deletion ngoài manifest hoặc queue backlog ảnh hưởng shared service.
+
+## 23. Troubleshooting và runbook
+
+Runbook cần hướng dẫn operator tìm operation, xác định state và phục hồi an toàn.
+
+### 23.1. Operation bị kẹt QUEUED
+
+Kiểm tra:
+- Outbox record đã publish chưa?
+- Queue có backlog hoặc consumer lag?
+- Message có vào dead-letter queue?
+- Worker có capacity?
+- Operation có bị lease cũ giữ?
+
+Không tạo operation mới chỉ để “thử lại”.
+
+### 23.2. Operation bị kẹt RUNNING
+
+Kiểm tra:
+- lease_owner và lease_expires_at.
+- worker heartbeat.
+- current_step và step attempts.
+- provider request status.
+- stale worker logs.
+- provider resource state.
+
+Chỉ reclaim sau khi xác minh worker cũ không còn thực thi hoặc có fencing/concurrency protection.
+
+### 23.3. Provider timeout
+
+Query provider theo deterministic name/tag/external reference. Nếu resource tồn tại và ownership khớp, persist reference và tiếp tục. Nếu không thể xác định outcome, chuyển NEEDS_RECONCILIATION hoặc trạng thái tương đương.
+
+### 23.4. PARTIAL operation
+
+Liệt kê resources đã tạo, step thất bại, cleanup status và owner. Quyết định retry, forward recovery hoặc compensation. Ghi remediation event và không xóa operation history.
+
+### 23.5. Retry thủ công
+
+Manual retry phải:
+- Xác thực operator.
+- Kiểm tra error retryable.
+- Reconcile provider state.
+- Giữ idempotency keys.
+- Ghi actor/reason.
+- Tạo audit event.
+- Giới hạn attempts.
+
+### 23.6. Support evidence
+
+Cung cấp operation ID, correlation ID, current step, error code, timestamps, provider request IDs và safe diagnostics. Không đính kèm token/secret values.
+
+## 24. Security và operational hardening
+
+Trước khi chuyển từ lab sang pilot nội bộ, cần harden các thành phần.
+
+### 24.1. API hardening
+
+- Authentication/authorization cho mọi endpoint.
+- Request size/schema limits.
+- Rate limiting theo principal/tenant.
+- Idempotency key validation.
+- CSRF/CORS nếu có browser client.
+- Input sanitization.
+- Safe error responses.
+- Audit và abuse detection.
+
+### 24.2. Worker hardening
+
+- Workload identity riêng.
+- Least-privilege provider scopes.
+- Network egress restrictions.
+- Queue message validation.
+- Secret retrieval qua secret manager.
+- Concurrency/resource limits.
+- Graceful shutdown và lease handling.
+- Dependency patching.
+
+### 24.3. Database/broker hardening
+
+- Encryption in transit/at rest.
+- Backup/restore.
+- Least privilege database roles.
+- Retention and partition strategy.
+- Broker auth/ACL.
+- Dead-letter retention.
+- Disaster recovery.
+- Connection pool limits.
+
+### 24.4. SLO và capacity
+
+Định nghĩa:
+- API acceptance availability.
+- Queue wait time.
+- Operation completion latency.
+- Provider step success.
+- Recovery time.
+- Partial operation rate.
+- Cleanup success.
+- Backlog age.
+
+Không cam kết operation completion SLA độc lập với provider dependency nếu chưa có dependency budget và degraded behavior.
+
+### 24.5. Release safety
+
+Deploy API/worker version tương thích với message schema. Version message, backward-compatible changes, canary worker, drain old messages và rollback. Không deploy worker mới đọc sai payload đang nằm trong queue.
+
+## 25. Acceptance criteria tổng thể
+
+Lab được xem là hoàn tất khi chứng minh được behavior dưới đây.
+
+| Area | Acceptance criteria |
+| --- | --- |
+| API | Trả 202 sau durable commit; có status URL |
+| AuthZ | Caller chỉ request và xem operation trong scope |
+| Idempotency | Retry cùng key/payload trả operation cũ |
+| Conflict | Cùng key, payload khác trả 409 |
+| Outbox | Operation và outbox cùng transaction |
+| Queue | Duplicate delivery được xử lý an toàn |
+| Worker | Lease, heartbeat và checkpoint hoạt động |
+| Recovery | Restart worker tiếp tục từ step chưa xong |
+| Provider | Ensure/reconcile tránh duplicate resource |
+| State machine | Transition hợp lệ, terminal state không bị ghi đè |
+| Partial failure | PARTIAL/compensation có resource manifest |
+| Security | Không lưu/log secret values |
+| Policy | Quota, ownership, region/profile được enforce |
+| Audit | Actor, operation, step và provider references có event |
+| Observability | Correlation ID nối API/queue/worker/provider |
+| UX | Status và next action phản ánh state thật |
+| Cleanup | TTL/cleanup có approval, idempotency và audit |
+
+### 25.1. Evidence cần lưu
+
+- API request/response đã sanitize.
+- Operation timeline.
+- Database records cho operation/outbox/events.
+- Worker logs theo correlation ID.
+- Provider resource manifest.
+- Test outputs.
+- Failure injection observations.
+- Cleanup confirmation.
+- Known limitations và next actions.
+
+### 25.2. Definition of done
+
+Developer có thể request, theo dõi và nhận kết quả; operator có thể chẩn đoán và phục hồi; platform owner có thể chứng minh idempotency, audit, security và cleanup.
+
+## 26. Bài tập mở rộng
+
+Sau khi hoàn thành core lab, chọn một hoặc nhiều bài mở rộng.
+
+### 26.1. Approval workflow
+
+Thêm AWAITING_APPROVAL với approver groups, expiry, reject reason và audit. Test approval hết hạn và approver không thuộc scope.
+
+### 26.2. Quota reservation
+
+Xây atomic reservation cho CPU/memory/database units. Test 20 requests đồng thời khi quota chỉ đủ cho 5.
+
+### 26.3. Multi-region
+
+Mở rộng profile cho hai regions với region-specific quotas, provider adapters và placement policy. Xử lý khi một region unavailable.
+
+### 26.4. Resource update
+
+Thêm operation update profile/scale. Phân biệt desired state, observed state, drift và concurrent update.
+
+### 26.5. Environment extension
+
+Cho phép gia hạn TTL. Kiểm tra owner permission, max TTL, cost impact và cleanup schedule.
+
+### 26.6. Manual remediation
+
+Xây operator action để resume/compensate PARTIAL operation. Yêu cầu reason, approval và audit.
+
+### 26.7. Event stream
+
+Expose operation events qua SSE/webhook. Xử lý reconnect, duplicate events, cursor và authorization.
+
+## 27. Anti-pattern thường gặp
+
+### 27.1. Giữ HTTP request mở tới khi provision xong
+
+Request dễ timeout và phụ thuộc browser. **Trả 202 sau durable commit và cung cấp status API**.
+
+### 27.2. Ghi database rồi publish queue riêng rẽ
+
+Crash giữa hai bước làm mất job. **Dùng transactional outbox**.
+
+### 27.3. Giả định queue exactly-once
+
+Duplicate delivery vẫn có thể xảy ra. **Thiết kế consumer và provider steps idempotent**.
+
+### 27.4. Chỉ lưu status cuối
+
+Không biết operation dừng ở đâu. **Lưu step checkpoints và event history**.
+
+### 27.5. Worker giữ state trong memory
+
+Restart làm mất progress. **Persist operation/step state và lease**.
+
+### 27.6. Retry mọi lỗi
+
+403, validation và conflict không tự hết khi retry. **Classify retryable/permanent errors**.
+
+### 27.7. Retry create sau timeout mà không reconcile
+
+Có thể tạo duplicate resource. **Query provider theo deterministic reference trước**.
+
+### 27.8. Xóa tất cả khi một step thất bại
+
+Có thể xóa resource đã có dữ liệu hoặc shared. **Chọn compensation policy theo reversibility và ownership**.
+
+### 27.9. Gọi PARTIAL là FAILED
+
+Che giấu resource còn tồn tại. **Hiển thị partial resources và remediation owner**.
+
+### 27.10. Tin tenant ID từ frontend
+
+Có thể dẫn tới cross-tenant provisioning. **Resolve tenant từ verified identity và enforce ở backend/provider**.
+
+### 27.11. Log toàn bộ provider response
+
+Có thể làm lộ secret hoặc dữ liệu nhạy cảm. **Redact và lưu safe diagnostic fields**.
+
+### 27.12. Cleanup theo tên mà không xác minh owner
+
+Có thể xóa resource của service khác. **Dùng manifest, owner tags và authorization**.
+
+## 28. Checklist vận hành trước pilot
+
+1. API acceptance chỉ sau durable commit?
+2. Idempotency scope và request hash rõ?
+3. Unique constraints chống concurrent duplicate?
+4. Outbox dispatcher có recovery?
+5. Queue có DLQ và monitoring?
+6. Worker có lease/heartbeat/fencing?
+7. Step checkpoints và event history có?
+8. Provider adapters có ensure/reconcile?
+9. Retry budget/backoff/jitter có?
+10. Partial failure/compensation có?
+11. Quota reservation tránh race?
+12. Approval có expiry/actor/reason?
+13. Least privilege cho API/worker/adapters?
+14. Secrets chỉ là references?
+15. Tenant isolation được test?
+16. Audit/correlation xuyên hệ thống?
+17. SLO/alerts cho stuck operations?
+18. Runbook retry/reconcile/cleanup có?
+19. Backup/restore database và broker có?
+20. Message schema compatibility được quản lý?
+21. TTL/cleanup có owner và approval?
+22. Pilot cohort và resource budget rõ?
+23. Stop conditions và rollback có?
+24. Support/on-call capacity sẵn sàng?
+
+## 29. Tổng kết
+
+Trong **DEVOPS_INTERNAL_DEVELOPER_PLATFORM**, cấp môi trường và tài nguyên phụ trợ là workflow dài, nhiều dependency và có side effects. Một API trả về success sớm hoặc một script chạy tuần tự không đủ để bảo đảm độ tin cậy. Hệ thống cần operation store bền vững, state machine, transactional outbox, durable queue, workers có lease/checkpoint, provider adapters idempotent, retry có giới hạn, reconciliation và compensation có audit.
+
+Luồng triển khai tham khảo là **authenticate/authorize → validate/policy/quota → persist operation + outbox → dispatch command → claim lease → execute/checkpoint từng step → verify resources → publish status → reconcile/cleanup theo lifecycle**. Portal hoặc CLI chỉ là client; database giữ operation state, provider giữ resource state và policy engine giữ decision evidence. Khi có timeout, duplicate message hoặc worker restart, workflow phải có thể tiếp tục mà không tạo tài nguyên trùng hoặc báo thành công giả.
+
+Lab hoàn tất khi developer theo dõi được operation tới outcome, operator xử lý được partial failure, và platform owner chứng minh được security, idempotency, audit, recovery và cleanup. Những nguyên tắc này tạo nền tảng cho self-service provisioning có thể mở rộng và vận hành được trong IDP.
+
